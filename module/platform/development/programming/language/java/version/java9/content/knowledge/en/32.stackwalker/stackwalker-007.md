@@ -1,16 +1,16 @@
-# Khung phản chiếu, khung ẩn và tùy chọn quan sát với `StackWalker`
+# Reflection Frames, Hidden Frames, and Observation Options with `StackWalker`
 
-Java 9 giới thiệu `java.lang.StackWalker`, API chuyên dụng để duyệt call stack của thread hiện tại. Mặc định, `StackWalker` tập trung vào các khung gọi hữu ích của ứng dụng và ẩn một số khung triển khai như khung phản chiếu (reflection frames) và khung ẩn do JVM đánh dấu (hidden frames). Khi cần chẩn đoán sâu hơn, có thể chọn các tùy chọn `SHOW_REFLECT_FRAMES`, `SHOW_HIDDEN_FRAMES` và `RETAIN_CLASS_REFERENCE`.
+Java 9 introduced `java.lang.StackWalker`, a dedicated API for traversing the call stack of the current thread. By default, `StackWalker` focuses on useful application call frames and hides implementation frames such as reflection frames and hidden frames marked by the JVM. When deeper diagnostics are needed, you can select the `SHOW_REFLECT_FRAMES`, `SHOW_HIDDEN_FRAMES`, and `RETAIN_CLASS_REFERENCE` options.
 
-Ba tùy chọn này phục vụ những mục đích khác nhau: quan sát khung phản chiếu, quan sát mọi khung ẩn, hoặc lấy tham chiếu `Class<?>` từ một stack frame. Chúng không thay đổi luồng thực thi; chúng chỉ điều chỉnh thông tin mà lần stack walk có thể quan sát.
+These three options serve distinct purposes: observing reflection frames, observing all hidden frames, or obtaining a `Class<?>` reference from a stack frame. They do not alter execution flow; they only adjust what information a stack walk can observe.
 
-## 1. Stack frame và cách StackWalker quan sát call stack
+## 1. Stack Frames and How StackWalker Observes the Call Stack
 
-Mỗi lần gọi phương thức tạo ra một frame trong call stack của thread. Frame chứa thông tin về phương thức đang hoạt động, lớp khai báo, vị trí mã nguồn nếu có và một số thuộc tính thực thi. Khi phương thức gọi phương thức khác, frame của lời gọi mới được đặt lên trên stack; khi phương thức kết thúc, frame đó được gỡ xuống.
+Each method invocation creates a frame on the thread's call stack. A frame holds information about the active method, its declaring class, source location if available, and certain execution attributes. When a method calls another method, a new frame is pushed onto the stack; when the method returns, that frame is popped.
 
-`StackWalker` cho phép duyệt các frame này theo thứ tự từ frame hiện tại đi ngược về các caller. Nó cung cấp stream `StackWalker.StackFrame`, nhờ đó ứng dụng có thể lọc, ánh xạ hoặc lấy một số frame cần thiết mà không nhất thiết phải tạo trước một mảng stack trace đầy đủ.
+`StackWalker` lets you walk these frames in order from the current frame back toward callers. It supplies a stream of `StackWalker.StackFrame`, enabling applications to filter, map, or take only needed frames without eagerly constructing a full stack trace array.
 
-Ví dụ đọc tên lớp và tên phương thức:
+Example reading class and method names:
 
 ```java
 StackWalker walker = StackWalker.getInstance();
@@ -18,42 +18,42 @@ walker.forEach(frame ->
     System.out.println(frame.getClassName() + "." + frame.getMethodName()));
 ```
 
-`StackWalker.getInstance()` tạo walker với các tùy chọn mặc định. Các frame phản chiếu và frame ẩn bị lọc khỏi kết quả mặc định, giúp call stack ít bị nhiễu bởi chi tiết nội bộ của cơ chế gọi.
+`StackWalker.getInstance()` creates a walker with default options. Reflection frames and hidden frames are filtered out of the default output, keeping the call stack less cluttered by internal invocation mechanics.
 
-## 2. Reflection frames là gì?
+## 2. What Are Reflection Frames?
 
-Reflection cho phép chương trình tìm lớp, phương thức hoặc constructor rồi gọi chúng khi chạy. Những lời gọi như `Method.invoke(...)` và `Constructor.newInstance(...)` đi qua các lớp triển khai reflection của JDK. Các frame nội bộ này có thể xuất hiện trong call stack trong lúc lời gọi phản chiếu đang diễn ra.
+Reflection allows a program to look up classes, methods, or constructors and invoke them at runtime. Calls such as `Method.invoke(...)` and `Constructor.newInstance(...)` pass through JDK reflection implementation classes. These internal frames can appear on the call stack while the reflective call is in progress.
 
-Ví dụ:
+For example:
 
 ```java
 Method method = Service.class.getDeclaredMethod("run");
 method.invoke(service);
 ```
 
-Trong lúc `run()` đang thực thi, call stack có thể chứa frame của phương thức ứng dụng, frame gọi `Method.invoke` và các frame triển khai reflection của JDK. Những frame triển khai này thường không giúp ích khi tìm caller nghiệp vụ, vì vậy `StackWalker` ẩn chúng theo mặc định.
+While `run()` is executing, the call stack may contain the application method's frame, the frame calling `Method.invoke`, and JDK reflection implementation frames. Those implementation frames usually do not help when finding the business caller, so `StackWalker` hides them by default.
 
-Reflection frame là một nhóm frame triển khai đặc biệt. Tùy chọn `SHOW_REFLECT_FRAMES` cho phép hiện nhóm này mà vẫn giữ cơ chế lọc các hidden frame khác.
+Reflection frames are a specific subset of implementation frames. The `SHOW_REFLECT_FRAMES` option shows this group while still filtering out other hidden frames.
 
-## 3. Hidden frames là gì?
+## 3. What Are Hidden Frames?
 
-Hidden frame là frame mà JVM đánh dấu là ẩn trong stack walk thông thường. Các frame hỗ trợ việc gọi method handle là một ví dụ quan trọng: JVM có thể dùng các frame nội bộ để thực thi lời gọi method handle, nhưng chúng không nhất thiết là một phần của call stack nghiệp vụ mà ứng dụng muốn hiển thị.
+A hidden frame is a frame that the JVM marks as hidden during a normal stack walk. Frames supporting method handle invocation are an important example: the JVM may use internal frames to execute a method handle call, but they are not necessarily part of the business call stack an application wants to display.
 
-Reflection frames cũng thuộc nhóm frame bị ẩn theo mặc định. Vì vậy, `SHOW_HIDDEN_FRAMES` là lựa chọn rộng hơn: nó yêu cầu hiển thị tất cả hidden frames, bao gồm reflection frames và các frame ẩn khác do JVM đánh dấu.
+Reflection frames also belong to the group of frames hidden by default. Therefore, `SHOW_HIDDEN_FRAMES` is the broader option: it requests showing all hidden frames, including reflection frames and other JVM-marked hidden frames.
 
-Không nên nhầm hidden frame với hidden class. Hidden frame là khái niệm về việc JVM có hiển thị một frame trong stack walk hay không; hidden class là một cơ chế định nghĩa lớp riêng của JVM. Hai khái niệm có liên quan đến runtime nhưng không đồng nghĩa.
+Do not confuse a hidden frame with a hidden class. A hidden frame concerns whether the JVM exposes a frame during a stack walk; a hidden class is a separate JVM class-definition mechanism. Both concepts relate to the runtime, but they are not synonymous.
 
-## 4. Ba tùy chọn quan sát của StackWalker
+## 4. StackWalker's Three Observation Options
 
-`StackWalker.Option` định nghĩa ba tùy chọn:
+`StackWalker.Option` defines three options:
 
-| Tùy chọn | Tác dụng | Khi nên dùng |
+| Option | Effect | When to Use |
 | --- | --- | --- |
-| `RETAIN_CLASS_REFERENCE` | Giữ khả năng lấy đối tượng `Class<?>` từ `StackFrame`. | Khi cần so sánh class identity, annotation, module hoặc metadata của lớp. |
-| `SHOW_REFLECT_FRAMES` | Hiển thị các frame reflection thường bị lọc. | Khi điều tra lời gọi thông qua reflection hoặc framework dựa trên reflection. |
-| `SHOW_HIDDEN_FRAMES` | Hiển thị tất cả hidden frames, gồm reflection frames và frame ẩn do JVM đánh dấu. | Khi phân tích sâu luồng gọi, method handle hoặc chi tiết runtime. |
+| `RETAIN_CLASS_REFERENCE` | Retains the ability to get the `Class<?>` object from `StackFrame`. | When you need to compare class identity, annotations, modules, or class metadata. |
+| `SHOW_REFLECT_FRAMES` | Shows reflection frames that are normally filtered out. | When investigating calls made through reflection or reflection-based frameworks. |
+| `SHOW_HIDDEN_FRAMES` | Shows all hidden frames, including reflection frames and JVM-marked hidden frames. | When deeply analyzing call flows, method handles, or runtime details. |
 
-Có thể tạo walker với một tùy chọn:
+You can create a walker with a single option:
 
 ```java
 StackWalker reflectionWalker =
@@ -66,7 +66,7 @@ StackWalker classWalker =
     StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 ```
 
-Hoặc kết hợp nhiều tùy chọn bằng một tập hợp:
+Or combine multiple options using a set:
 
 ```java
 StackWalker walker = StackWalker.getInstance(Set.of(
@@ -75,29 +75,29 @@ StackWalker walker = StackWalker.getInstance(Set.of(
 ));
 ```
 
-`Set.of(...)` có từ Java 9. Nếu cần vừa lấy `Class<?>` vừa quan sát reflection frames, có thể kết hợp hai tùy chọn trong cùng một walker.
+`Set.of(...)` was introduced in Java 9. If you need both `Class<?>` access and visibility into reflection frames, you can combine both options in the same walker.
 
-## 5. `SHOW_REFLECT_FRAMES` và `SHOW_HIDDEN_FRAMES` khác nhau thế nào?
+## 5. How Do `SHOW_REFLECT_FRAMES` and `SHOW_HIDDEN_FRAMES` Differ?
 
-Đây là khác biệt quan trọng nhất khi chọn chế độ quan sát:
+This is the most important distinction when choosing an observation mode:
 
-- Mặc định: reflection frames và hidden frames bị ẩn.
-- `SHOW_REFLECT_FRAMES`: hiện reflection frames; các hidden frame khác vẫn được lọc.
-- `SHOW_HIDDEN_FRAMES`: hiện tất cả hidden frames, bao gồm reflection frames và frame method handle do JVM đánh dấu.
+- Default: reflection frames and hidden frames are hidden.
+- `SHOW_REFLECT_FRAMES`: shows reflection frames; other hidden frames remain filtered out.
+- `SHOW_HIDDEN_FRAMES`: shows all hidden frames, including reflection frames and JVM-marked method handle frames.
 
-Bảng minh họa:
+Summary table:
 
-| Loại frame | Mặc định | `SHOW_REFLECT_FRAMES` | `SHOW_HIDDEN_FRAMES` |
+| Frame Type | Default | `SHOW_REFLECT_FRAMES` | `SHOW_HIDDEN_FRAMES` |
 | --- | --- | --- | --- |
-| Frame phương thức ứng dụng | Hiện | Hiện | Hiện |
-| Reflection frame | Ẩn | Hiện | Hiện |
-| Hidden frame khác, ví dụ method-handle plumbing | Ẩn | Ẩn | Hiện |
+| Application method frames | Shown | Shown | Shown |
+| Reflection frames | Hidden | Shown | Shown |
+| Other hidden frames, e.g., method-handle plumbing | Hidden | Hidden | Shown |
 
-`SHOW_HIDDEN_FRAMES` phù hợp khi cần quan sát rộng nhất. Tuy nhiên, kết quả có thể chứa nhiều chi tiết triển khai của JDK và JVM, khiến log dài hơn và phụ thuộc phiên bản runtime hơn.
+`SHOW_HIDDEN_FRAMES` is appropriate when you need the broadest visibility. However, results may contain many JDK and JVM implementation details, making logs longer and more dependent on the runtime version.
 
-## 6. `RETAIN_CLASS_REFERENCE` và đối tượng Class
+## 6. `RETAIN_CLASS_REFERENCE` and the Class Object
 
-Mặc định, `StackFrame` cung cấp tên lớp qua `getClassName()`. Nếu cần đối tượng lớp thực tế, phải tạo walker với `RETAIN_CLASS_REFERENCE` rồi gọi `getDeclaringClass()`.
+By default, `StackFrame` provides the class name via `getClassName()`. If you need the actual class object, create the walker with `RETAIN_CLASS_REFERENCE` and then call `getDeclaringClass()`.
 
 ```java
 StackWalker walker = StackWalker.getInstance(
@@ -109,15 +109,15 @@ Class<?> declaringClass = walker.walk(frames ->
         .getDeclaringClass());
 ```
 
-Khi walker không bật `RETAIN_CLASS_REFERENCE`, gọi `getDeclaringClass()` sẽ ném `UnsupportedOperationException`. Vì vậy, hãy bật tùy chọn này ngay từ lúc tạo walker nếu logic cần class identity.
+When a walker does not enable `RETAIN_CLASS_REFERENCE`, calling `getDeclaringClass()` throws `UnsupportedOperationException`. Therefore, enable this option when creating the walker if your logic requires class identity.
 
-`getClassName()` phù hợp khi chỉ cần tên để ghi log hoặc hiển thị. `getDeclaringClass()` hữu ích khi cần so sánh bằng `==`, kiểm tra annotation, đọc metadata hoặc thực hiện logic dựa trên chính đối tượng `Class<?>`.
+`getClassName()` is suitable when you only need a name for logging or display. `getDeclaringClass()` is useful when you need to compare with `==`, inspect annotations, read metadata, or execute logic based on the `Class<?>` object itself.
 
-`RETAIN_CLASS_REFERENCE` không tự hiện thêm reflection frames hay hidden frames. Nó độc lập với hai tùy chọn hiển thị frame; có thể kết hợp chúng khi cần cả class identity và stack trace chi tiết.
+`RETAIN_CLASS_REFERENCE` does not by itself reveal reflection frames or hidden frames. It is orthogonal to the two frame-visibility options; you can combine them when you need both class identity and a detailed stack trace.
 
-## 7. Tạo walker và duyệt frame
+## 7. Creating a Walker and Traversing Frames
 
-Các factory thường dùng:
+Common factories:
 
 ```java
 StackWalker.getInstance();
@@ -128,9 +128,9 @@ StackWalker.getInstance(Set.of(
 ));
 ```
 
-`StackWalker.getInstance(Set<Option> options, int estimateDepth)` còn cho phép cung cấp độ sâu stack ước lượng để tối ưu việc chuẩn bị vùng lưu trữ nội bộ. Đây là gợi ý về kích thước, không phải giới hạn số frame được phép duyệt.
+`StackWalker.getInstance(Set<Option> options, int estimateDepth)` also lets you supply an estimated stack depth to optimize internal buffer preparation. This is a sizing hint, not a limit on how many frames may be traversed.
 
-Có hai cách duyệt phổ biến:
+There are two common traversal patterns:
 
 ```java
 walker.forEach(frame -> inspect(frame));
@@ -140,30 +140,30 @@ List<String> methods = walker.walk(frames ->
         .toList());
 ```
 
-`forEach` phù hợp khi xử lý từng frame ngay trong callback. `walk` phù hợp khi cần lọc, tìm frame, ánh xạ sang dữ liệu khác hoặc tính kết quả tổng hợp.
+`forEach` is suitable when processing each frame immediately inside the callback. `walk` is suitable when you need to filter, find frames, map to other data, or compute an aggregate result.
 
-## 8. Các thông tin có thể lấy từ StackFrame
+## 8. Information Available from StackFrame
 
-`StackWalker.StackFrame` cung cấp các thông tin thường dùng:
+`StackWalker.StackFrame` provides these commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getClassName()` | Tên đầy đủ của lớp khai báo phương thức. |
-| `getMethodName()` | Tên phương thức. |
-| `getDeclaringClass()` | Đối tượng `Class<?>`; cần `RETAIN_CLASS_REFERENCE`. |
-| `getFileName()` | Tên file nguồn nếu runtime có thông tin. |
-| `getLineNumber()` | Số dòng nếu có thông tin debug phù hợp. |
-| `getByteCodeIndex()` | Chỉ số bytecode của vị trí thực thi nếu xác định được. |
-| `isNativeMethod()` | Cho biết frame có thuộc native method hay không. |
-| `toStackTraceElement()` | Chuyển frame thành `StackTraceElement`. |
+| `getClassName()` | Fully qualified name of the class declaring the method. |
+| `getMethodName()` | Method name. |
+| `getDeclaringClass()` | `Class<?>` object; requires `RETAIN_CLASS_REFERENCE`. |
+| `getFileName()` | Source file name if available from the runtime. |
+| `getLineNumber()` | Line number if suitable debug information exists. |
+| `getByteCodeIndex()` | Bytecode index of the execution point if determinable. |
+| `isNativeMethod()` | Indicates whether the frame belongs to a native method. |
+| `toStackTraceElement()` | Converts the frame into a `StackTraceElement`. |
 
-Không phải frame nào cũng có tên file hoặc số dòng. Ví dụ, mã không có thông tin debug, native method hoặc frame nội bộ có thể trả về giá trị không xác định. Không nên xem `getFileName()` và `getLineNumber()` là dữ liệu luôn có.
+Not every frame has a file name or line number. For instance, code without debug info, native methods, or internal frames may return undefined values. Do not treat `getFileName()` and `getLineNumber()` as data that is always present.
 
-## 9. Stream trong walk chỉ dùng trong phạm vi callback
+## 9. The Stream in walk Is Only Valid Within the Callback Scope
 
-`walk(Function<Stream<StackFrame>, T>)` cấp stream cho hàm callback và thực hiện stack walk trong phạm vi lời gọi đó. Hãy tiêu thụ stream ngay trong callback và trả về dữ liệu đã xử lý.
+`walk(Function<Stream<StackFrame>, T>)` supplies a stream to the callback function and executes the stack walk within the scope of that call. Consume the stream inside the callback and return the processed data.
 
-Đúng:
+Correct:
 
 ```java
 List<String> callers = walker.walk(frames ->
@@ -172,19 +172,19 @@ List<String> callers = walker.walk(frames ->
         .toList());
 ```
 
-Không nên trả nguyên stream ra ngoài để dùng sau:
+Do not return the stream itself for later use:
 
 ```java
-// Không dùng stream sau khi walk đã kết thúc.
+// Do not use the stream after walk has finished.
 Stream<StackWalker.StackFrame> frames =
     walker.walk(stream -> stream);
 ```
 
-Stream frame gắn với lần stack walk hiện tại; sau khi callback kết thúc, không thể giữ nó để duyệt tùy ý về sau. Nếu cần dùng sau đó, hãy chuyển các thông tin cần thiết thành `List<String>`, `List<StackTraceElement>` hoặc một cấu trúc dữ liệu khác ngay bên trong callback.
+The frame stream is bound to the current stack walk; once the callback finishes, you cannot retain it for arbitrary later traversal. If you need results afterward, convert the needed information into `List<String>`, `List<StackTraceElement>`, or another data structure inside the callback.
 
-## 10. Ví dụ hoàn chỉnh: quan sát reflection và method-handle frames
+## 10. Complete Example: Observing Reflection and Method-Handle Frames
 
-Chương trình dưới đây thực hiện hai lời gọi khác nhau: một lời gọi qua `Method.invoke`, một lời gọi qua `MethodHandle`. Nó so sánh ba chế độ quan sát và xác nhận `RETAIN_CLASS_REFERENCE` có thể lấy lớp khai báo.
+The program below makes two distinct calls: one via `Method.invoke`, and one via `MethodHandle`. It compares the three observation modes and verifies that `RETAIN_CLASS_REFERENCE` can retrieve the declaring class.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -268,14 +268,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, compile, and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Stdout trên môi trường JDK 17 dùng để kiểm thử:
+Stdout on the JDK 17 environment used for testing:
 
 ```text
 reflection: default=false, reflect-option=true, hidden-option=true
@@ -283,11 +283,11 @@ retained declaring class: Main
 method handles: default=false, reflect-option=false, hidden-option=true
 ```
 
-Kết quả cho thấy `SHOW_REFLECT_FRAMES` làm hiện reflection frames nhưng không làm hiện các frame method handle. `SHOW_HIDDEN_FRAMES` làm hiện cả hai nhóm trong ví dụ. Tên và số lượng frame nội bộ cụ thể có thể thay đổi theo JDK và JVM; chương trình kiểm tra nhóm frame theo package thay vì phụ thuộc vào toàn bộ stack trace.
+The output shows that `SHOW_REFLECT_FRAMES` reveals reflection frames without revealing method handle frames. `SHOW_HIDDEN_FRAMES` reveals both groups in this example. Specific internal frame names and counts can vary across JDKs and JVMs; the program checks frame groups by package rather than relying on the full stack trace.
 
-## 11. Lọc stack frame để tìm caller phù hợp
+## 11. Filtering Stack Frames to Find the Right Caller
 
-Trong ứng dụng, thường không cần in toàn bộ stack. Có thể lọc frame thuộc package nội bộ của framework hoặc bỏ qua một số lớp tiện ích để tìm frame ứng dụng gần nhất:
+In applications, printing the entire stack is rarely necessary. You can filter out internal framework package frames or skip utility classes to find the nearest application frame:
 
 ```java
 String caller = StackWalker.getInstance().walk(frames ->
@@ -298,55 +298,55 @@ String caller = StackWalker.getInstance().walk(frames ->
         .orElse("<unknown>"));
 ```
 
-Ví dụ này chỉ minh họa cách lọc theo tên lớp. Trong hệ thống thực tế, nên dùng package hoặc module namespace do ứng dụng kiểm soát; không dựa vào tên lớp nội bộ của JDK vì chúng có thể thay đổi giữa các bản phát hành.
+This example only illustrates filtering by class name. In real systems, use package or module namespaces controlled by the application; do not rely on JDK internal class names because they may change across releases.
 
-Khi cần caller dưới dạng `Class<?>`, dùng walker có `RETAIN_CLASS_REFERENCE` và `getCallerClass()` hoặc `StackFrame.getDeclaringClass()` theo nhu cầu. `getCallerClass()` là tiện ích cho trường hợp cần caller class mà không phải tự duyệt frame; nó yêu cầu walker giữ class reference.
+When the caller is needed as a `Class<?>`, use a walker with `RETAIN_CLASS_REFERENCE` and call `getCallerClass()` or `StackFrame.getDeclaringClass()` as needed. `getCallerClass()` is a convenience when you need the caller class without manually traversing frames; it requires a walker that retains class references.
 
-## 12. Khi nào nên bật từng tùy chọn?
+## 12. When Should Each Option Be Enabled?
 
-| Nhu cầu | Lựa chọn | Lý do |
+| Need | Choice | Reason |
 | --- | --- | --- |
-| Log caller của ứng dụng | Mặc định | Tránh nhiễu bởi chi tiết reflection và runtime. |
-| Điều tra framework gọi ứng dụng bằng reflection | `SHOW_REFLECT_FRAMES` | Quan sát đường gọi reflection. |
-| Điều tra method handle hoặc luồng gọi nội bộ JVM | `SHOW_HIDDEN_FRAMES` | Quan sát đầy đủ hơn các frame bị ẩn. |
-| So sánh lớp theo identity hoặc đọc metadata | `RETAIN_CLASS_REFERENCE` | Lấy đối tượng `Class<?>` thực tế. |
-| Vừa xem reflection vừa cần class identity | Kết hợp `SHOW_REFLECT_FRAMES` và `RETAIN_CLASS_REFERENCE` | Mỗi tùy chọn đảm nhiệm một mục đích riêng. |
+| Logging application callers | Default | Avoids noise from reflection and runtime details. |
+| Investigating a framework calling the application via reflection | `SHOW_REFLECT_FRAMES` | Observes the reflection call path. |
+| Investigating method handles or JVM-internal call flows | `SHOW_HIDDEN_FRAMES` | Observes hidden frames more completely. |
+| Comparing classes by identity or reading metadata | `RETAIN_CLASS_REFERENCE` | Obtains the actual `Class<?>` object. |
+| Inspecting reflection while needing class identity | Combine `SHOW_REFLECT_FRAMES` and `RETAIN_CLASS_REFERENCE` | Each option serves a separate purpose. |
 
-Không nên bật `SHOW_HIDDEN_FRAMES` cho mọi log mặc định nếu ứng dụng chỉ cần tên caller. Nó có thể làm log dài, thêm chi tiết phụ thuộc runtime và khiến việc đọc call stack nghiệp vụ khó hơn.
+Do not enable `SHOW_HIDDEN_FRAMES` for every default log if the application only needs caller names. It can lengthen logs, add runtime-dependent details, and make the business call stack harder to read.
 
-## 13. Hiệu năng và giới hạn quan sát
+## 13. Performance and Observation Limitations
 
-- **Chỉ duyệt khi cần:** stack walk có chi phí. Tránh lấy toàn bộ stack trong vòng lặp nóng hoặc trên mọi sự kiện có tần suất rất cao.
-- **Giới hạn số frame:** dùng `limit(n)` khi chỉ cần một số caller đầu tiên.
-- **Lọc sớm:** ánh xạ hoặc lọc ngay trong `walk` thay vì chuyển toàn bộ frame thành chuỗi rồi mới xử lý.
-- **Chỉ giữ class reference khi cần:** `RETAIN_CLASS_REFERENCE` cho phép lấy đối tượng lớp, nhưng nếu lưu các class này lâu dài có thể giữ tham chiếu đến class loader; chỉ giữ dữ liệu cần thiết.
-- **Không giả định frame luôn đầy đủ:** tên file, số dòng và bytecode index có thể không xác định.
-- **Không quan sát thread khác bằng walker hiện tại:** `StackWalker` duyệt call stack của thread đang thực hiện stack walk.
-- **Không phụ thuộc frame nội bộ:** reflection và method-handle implementation có thể thay đổi giữa các JDK; chỉ dùng chúng cho chẩn đoán phù hợp.
-- **Không xem stack trace là ranh giới bảo mật:** tên lớp và frame không nên được dùng thay cho xác thực hoặc kiểm soát quyền truy cập.
+- **Walk only when needed:** stack walking has overhead. Avoid capturing the entire stack in hot loops or on very high-frequency events.
+- **Limit frame count:** use `limit(n)` when only the first few callers are needed.
+- **Filter early:** map or filter inside `walk` instead of converting every frame into a string before processing.
+- **Retain class references only when needed:** `RETAIN_CLASS_REFERENCE` allows obtaining class objects, but keeping those classes long-term can retain references to class loaders; retain only needed data.
+- **Do not assume frames are always complete:** file names, line numbers, and bytecode indices may be undefined.
+- **Do not observe other threads with the current walker:** `StackWalker` traverses the call stack of the thread performing the stack walk.
+- **Do not rely on internal frames:** reflection and method-handle implementations may change across JDKs; use them only for appropriate diagnostics.
+- **Do not treat stack traces as a security boundary:** class names and frames must not replace authentication or access control.
 
-`StackWalker` cung cấp một góc nhìn tại thời điểm gọi. Nó không phải bản ghi lịch sử lời gọi, không theo dõi các thread trong tương lai và không thay thế profiler hoặc công cụ quan sát hiệu năng.
+`StackWalker` provides a snapshot view at the time of the call. It is not a call-history log, does not monitor future threads, and does not replace a profiler or performance monitoring tool.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-1. **Mặc định mong đợi thấy `Method.invoke`.** Reflection frames thường bị lọc; bật `SHOW_REFLECT_FRAMES` khi cần chẩn đoán.
-2. **Dùng `SHOW_REFLECT_FRAMES` để xem mọi hidden frame.** Tùy chọn này chỉ nhắm đến reflection; dùng `SHOW_HIDDEN_FRAMES` khi cần tất cả hidden frames.
-3. **Nghĩ `SHOW_HIDDEN_FRAMES` chỉ là tên khác của `SHOW_REFLECT_FRAMES`.** Nó rộng hơn và có thể hiện cả frame method handle do JVM đánh dấu.
-4. **Gọi `getDeclaringClass()` mà không bật `RETAIN_CLASS_REFERENCE`.** Lời gọi có thể ném `UnsupportedOperationException`; cấu hình walker đúng ngay từ đầu.
-5. **Bật `RETAIN_CLASS_REFERENCE` để hiện frame.** Tùy chọn này giữ class reference, không thay đổi chính sách hiển thị frame.
-6. **Trả stream từ `walk` để dùng về sau.** Stream chỉ dùng trong callback của lần stack walk; hãy chuyển kết quả cần thiết thành collection hoặc giá trị khác.
-7. **Dựa vào tên frame nội bộ của JDK.** Những tên như `jdk.internal.reflect...` hoặc `java.lang.invoke...` là chi tiết triển khai; không dùng làm hợp đồng nghiệp vụ.
-8. **Giả định mọi frame đều có file và số dòng.** Thông tin nguồn có thể không có hoặc không xác định.
-9. **In toàn bộ hidden frames trong log production.** Stack có thể rất dài và chứa chi tiết runtime không cần thiết; chỉ bật khi điều tra.
-10. **Dùng StackWalker để kiểm tra quyền.** Caller frame không phải cơ chế xác thực; dùng security boundary và kiểm tra quyền thực sự của ứng dụng.
+1. **Expecting to see `Method.invoke` by default.** Reflection frames are normally filtered out; enable `SHOW_REFLECT_FRAMES` when needed for diagnostics.
+2. **Using `SHOW_REFLECT_FRAMES` to see all hidden frames.** This option targets reflection only; use `SHOW_HIDDEN_FRAMES` when all hidden frames are needed.
+3. **Thinking `SHOW_HIDDEN_FRAMES` is just another name for `SHOW_REFLECT_FRAMES`.** It is broader and can expose JVM-marked method handle frames as well.
+4. **Calling `getDeclaringClass()` without enabling `RETAIN_CLASS_REFERENCE`.** The call can throw `UnsupportedOperationException`; configure the walker properly from the start.
+5. **Enabling `RETAIN_CLASS_REFERENCE` to reveal frames.** This option retains class references and does not change frame visibility policy.
+6. **Returning the stream from `walk` for later use.** The stream is valid only inside the stack walk callback; convert required results into a collection or another value.
+7. **Relying on internal JDK frame names.** Names like `jdk.internal.reflect...` or `java.lang.invoke...` are implementation details; do not use them as business contracts.
+8. **Assuming every frame has a file and line number.** Source information may be absent or undefined.
+9. **Printing all hidden frames in production logs.** Stacks can become very long and contain unnecessary runtime details; enable only during investigation.
+10. **Using StackWalker for permission checks.** Caller frames are not an authentication mechanism; use genuine application security boundaries and permission checks.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-1. `StackWalker` được giới thiệu trong Java 9 để duyệt call stack của thread hiện tại.
-2. Reflection frames và hidden frames bị lọc theo mặc định.
-3. `SHOW_REFLECT_FRAMES` hiện reflection frames.
-4. `SHOW_HIDDEN_FRAMES` hiện tất cả hidden frames, gồm reflection và method-handle frames.
-5. `RETAIN_CLASS_REFERENCE` cho phép `StackFrame.getDeclaringClass()` trả về `Class<?>`.
-6. `RETAIN_CLASS_REFERENCE` không tự thay đổi frame visibility; có thể kết hợp với tùy chọn hiển thị.
-7. `walk` và `forEach` nên xử lý frame trong phạm vi stack walk; không giữ stream để dùng sau callback.
-8. Tên và số lượng frame nội bộ phụ thuộc JDK/JVM; kiểm tra theo mục đích thay vì hard-code toàn bộ stack trace.
+1. `StackWalker` was introduced in Java 9 to traverse the current thread's call stack.
+2. Reflection frames and hidden frames are filtered out by default.
+3. `SHOW_REFLECT_FRAMES` reveals reflection frames.
+4. `SHOW_HIDDEN_FRAMES` reveals all hidden frames, including reflection and method-handle frames.
+5. `RETAIN_CLASS_REFERENCE` allows `StackFrame.getDeclaringClass()` to return `Class<?>`.
+6. `RETAIN_CLASS_REFERENCE` does not alter frame visibility on its own; it can be combined with visibility options.
+7. `walk` and `forEach` should process frames within the stack walk scope; do not retain the stream for use after the callback.
+8. Internal frame names and counts depend on the JDK/JVM; inspect for diagnostic intent rather than hard-coding the full stack trace.

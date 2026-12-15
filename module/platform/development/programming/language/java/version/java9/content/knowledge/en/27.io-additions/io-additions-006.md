@@ -1,39 +1,39 @@
-# Lỗi I/O, trạng thái luồng và dữ liệu đã chuyển một phần
+# I/O Errors, Stream State, and Partially Transferred Data
 
-Khi đọc hoặc ghi dữ liệu bằng Java I/O, một lời gọi không nhất thiết xử lý toàn bộ số byte mà ứng dụng yêu cầu. Nguồn có thể trả về ít byte hơn kích thước buffer; đích có thể ghi được một phần; lỗi có thể xuất hiện sau khi một phần dữ liệu đã đi qua. Vì vậy, mã I/O cần theo dõi số byte thực tế, nhận biết EOF, quản lý vòng đời tài nguyên và quyết định cách phục hồi khi thao tác thất bại.
+When reading or writing data with Java I/O, a single call does not necessarily process all the bytes the application requested. A source may return fewer bytes than the buffer size; a destination may write only partially; an error may occur after part of the data has already passed through. Therefore, I/O code must track actual byte counts, detect EOF, manage resource lifecycles, and decide how to recover when an operation fails.
 
-Bài này tập trung vào luồng I/O byte (`InputStream`, `OutputStream`) và kênh NIO (`ReadableByteChannel`, `WritableByteChannel`). Đây là trạng thái truyền dữ liệu của I/O, không phải `java.util.stream.Stream`.
+This lesson focuses on byte I/O streams (`InputStream`, `OutputStream`) and NIO channels (`ReadableByteChannel`, `WritableByteChannel`). This concerns I/O data transfer state, not `java.util.stream.Stream`.
 
-## 1. Các trạng thái cần phân biệt
+## 1. States to Distinguish
 
-Một luồng I/O không có một API trạng thái chung kiểu `isEOF()` hoặc `isFailed()` cho mọi implementation. Trạng thái thường được nhận biết từ kết quả đọc/ghi, ngoại lệ và vòng đời tài nguyên.
+An I/O stream does not have a universal state API like `isEOF()` or `isFailed()` across all implementations. State is typically determined from read/write results, exceptions, and resource lifecycles.
 
-| Trạng thái | Cách nhận biết | Ý nghĩa |
+| State | How to detect | Meaning |
 |---|---|---|
-| Đang mở | Đọc/ghi chưa báo lỗi đóng; với channel có thể kiểm tra `isOpen()` | Có thể tiếp tục thao tác theo hợp đồng của implementation |
-| Đã đến EOF | `InputStream.read(...)` trả `-1`; channel đọc trả `-1` | Nguồn không còn dữ liệu; đây không phải lỗi I/O |
-| Đã đóng | Ứng dụng đã gọi `close()`; channel trả `isOpen() == false` | Tài nguyên đã được giải phóng; thao tác tiếp theo thường thất bại |
-| Gặp lỗi I/O | Phương thức ném `IOException` hoặc subclass | Thao tác không hoàn tất như yêu cầu; trạng thái và lượng dữ liệu đã chuyển phụ thuộc API/implementation |
-| Bị gián đoạn hoặc timeout | Có thể gặp `InterruptedIOException`, `SocketTimeoutException`, `ClosedByInterruptException` hoặc ngoại lệ liên quan channel | Cần xử lý thời gian chờ, interrupt và tiến độ đã thực hiện theo loại API |
+| Open | Read/write has not reported a closed error; for channels, `isOpen()` can be checked | Operations can continue per the implementation's contract |
+| At EOF | `InputStream.read(...)` returns `-1`; reading a channel returns `-1` | The source has no more data; this is not an I/O error |
+| Closed | The application called `close()`; channel returns `isOpen() == false` | The resource has been released; subsequent operations typically fail |
+| I/O error | Method throws `IOException` or a subclass | The operation did not complete as requested; state and transferred byte count depend on the API/implementation |
+| Interrupted or timed out | May encounter `InterruptedIOException`, `SocketTimeoutException`, `ClosedByInterruptException`, or channel-related exceptions | Timeout, interruption, and progress already made must be handled according to the API type |
 
-EOF chỉ có ý nghĩa với phía đọc. Một `OutputStream` không có trạng thái EOF: ứng dụng ghi dữ liệu, flush và đóng luồng để kết thúc việc sử dụng tài nguyên.
+EOF only applies to the reading side. An `OutputStream` has no EOF state: the application writes data, flushes, and closes the stream to finish using the resource.
 
-Với `InputStream`, kết quả `-1` cho biết đã hết dữ liệu. Với `ReadableByteChannel`, `read(ByteBuffer)` trả `-1` khi đạt EOF. Một channel có thể đang mở nhưng nguồn đã hết dữ liệu; “mở” và “còn dữ liệu” là hai khái niệm khác nhau.
+For `InputStream`, a result of `-1` indicates no more data. For `ReadableByteChannel`, `read(ByteBuffer)` returns `-1` when EOF is reached. A channel may still be open while the source has no more data; "open" and "has data remaining" are two distinct concepts.
 
-`InputStream` không có phương thức `isOpen()` chung. Việc một stream đã đóng thường được quản lý bằng cấu trúc sở hữu tài nguyên, chẳng hạn `try-with-resources`. Hành vi đọc sau khi đóng phụ thuộc implementation; nhiều stream sẽ ném `IOException`.
+`InputStream` has no general `isOpen()` method. Whether a stream is closed is usually managed through resource-ownership constructs such as `try-with-resources`. Behavior when reading after closing depends on the implementation; many streams throw `IOException`.
 
-## 2. Đọc một phần: không giả định buffer luôn đầy
+## 2. Partial Reads: Do Not Assume the Buffer Is Always Full
 
-`InputStream.read(byte[], off, len)` cố gắng đọc tối đa `len` byte và trả về số byte thực tế đã đọc. Kết quả có thể nhỏ hơn `len`, ví dụ khi dữ liệu đến theo từng đợt hoặc nguồn chỉ cung cấp một phần tại thời điểm gọi.
+`InputStream.read(byte[], off, len)` attempts to read at most `len` bytes and returns the actual number of bytes read. The result can be smaller than `len`, for example when data arrives in bursts or the source only supplies a portion at the time of the call.
 
-Quy tắc quan trọng:
+Important rules:
 
-- Số dương: có đúng số byte đó được ghi vào vùng buffer bắt đầu từ `off`.
-- `-1`: đã đến EOF và không có byte nào được đọc trong lần gọi đó.
-- `0`: xảy ra khi `len == 0`; với `len > 0`, hợp đồng `InputStream` thông thường cố gắng đọc ít nhất một byte nếu chưa EOF.
-- `IOException`: thao tác đọc thất bại. Với một số lời gọi, dữ liệu có thể đã được lấy trước khi lỗi xuất hiện; API không phải lúc nào cũng trả lại số byte đó.
+- Positive number: that exact number of bytes was written into the buffer region starting at `off`.
+- `-1`: EOF has been reached and no bytes were read in that call.
+- `0`: occurs when `len == 0`; when `len > 0`, the normal `InputStream` contract attempts to read at least one byte if not at EOF.
+- `IOException`: the read operation failed. For some calls, data may already have been retrieved before the error occurred; the API does not always return that byte count.
 
-Cách đọc an toàn là xử lý đúng phần `[0, count)` mà lời gọi trả về:
+The safe way to read is to process exactly the `[0, count)` range returned by the call:
 
 ```java
 byte[] buffer = new byte[8192];
@@ -46,24 +46,24 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Không xử lý toàn bộ buffer nếu `count` nhỏ hơn kích thước mảng. Các byte sau `count` có thể là dữ liệu cũ từ lần đọc trước hoặc giá trị chưa được ghi.
+Do not process the entire buffer if `count` is smaller than the array length. Bytes after `count` may be stale data from a previous read or unwritten values.
 
-Nếu cần đọc tối đa một số byte xác định, Java 9 trở lên có `readNBytes`:
+If you need to read at most a specific number of bytes, Java 9 and later provide `readNBytes`:
 
 ```java
 byte[] header = input.readNBytes(16);
 if (header.length < 16) {
-    // Nguồn kết thúc trước khi có đủ header.
+    // The source ended before providing the full header.
 }
 ```
 
-`readNBytes(byte[], off, len)` trả về số byte thực tế đọc được và có thể trả ít hơn yêu cầu khi gặp EOF. `readAllBytes()` đọc toàn bộ phần còn lại của stream; chỉ dùng khi dữ liệu có kích thước hợp lý vì toàn bộ nội dung phải nằm trong bộ nhớ. `transferTo(OutputStream)` chuyển phần còn lại sang output và trả tổng số byte khi hoàn tất bình thường.
+`readNBytes(byte[], off, len)` returns the actual number of bytes read and may return fewer than requested upon hitting EOF. `readAllBytes()` reads the entire remainder of the stream; use it only when data size is reasonable because the entire content must fit in memory. `transferTo(OutputStream)` transfers the remainder to the output and returns the total byte count upon normal completion.
 
-Không dùng `InputStream.available()` để quyết định đã đọc hết dữ liệu hay để suy ra kích thước đầy đủ của file/socket. Phương thức này chỉ ước lượng số byte có thể đọc mà không bị chặn tại thời điểm gọi.
+Do not use `InputStream.available()` to decide whether all data has been read or to infer the full size of a file or socket. This method only estimates how many bytes can be read without blocking at the time of the call.
 
-### Đọc một bản ghi có kích thước cố định
+### Reading a Fixed-Size Record
 
-Nếu giao thức yêu cầu chính xác 16 byte cho một header, đọc được 7 byte rồi gặp EOF không phải là một header hợp lệ. Có thể dùng `DataInputStream.readFully`:
+If a protocol requires exactly 16 bytes for a header, reading 7 bytes and hitting EOF is not a valid header. You can use `DataInputStream.readFully`:
 
 ```java
 byte[] header = new byte[16];
@@ -73,33 +73,33 @@ try (DataInputStream data = new DataInputStream(input)) {
 }
 ```
 
-Nếu nguồn kết thúc trước khi đủ dữ liệu, `readFully` ném `EOFException`. Buffer đích có thể đã được điền một phần; không được coi nó là một header hoàn chỉnh. Đây là khác biệt giữa “đọc tối đa” và “đọc đủ chính xác”.
+If the source ends before enough data is read, `readFully` throws `EOFException`. The destination buffer may have been partially filled; do not treat it as a complete header. This is the difference between "reading at most" and "reading an exact amount".
 
-## 3. Ghi một phần: OutputStream không trả số byte đã ghi
+## 3. Partial Writes: OutputStream Does Not Return the Written Byte Count
 
-`OutputStream.write(byte[], off, len)` yêu cầu ghi các byte đã chỉ định nhưng không trả về số byte thực tế. Nếu phương thức ném `IOException`, một phần dữ liệu có thể đã được ghi ra đích trước khi lỗi xảy ra.
+`OutputStream.write(byte[], off, len)` requests writing the specified bytes but does not return the actual count written. If the method throws `IOException`, part of the data may already have been written to the destination before the error occurred.
 
-Điều này đặc biệt quan trọng với file, socket và output stream có buffer:
+This is especially important for files, sockets, and buffered output streams:
 
-- Ghi thành công không đồng nghĩa dữ liệu đã được ứng dụng phía bên kia xử lý.
-- `flush()` đẩy dữ liệu đang đệm xuống tầng output bên dưới theo hợp đồng của stream, nhưng không chứng minh peer đã nhận hoặc dữ liệu đã được lưu bền vững trên thiết bị.
-- `close()` kết thúc việc sử dụng stream và thường flush buffer của các wrapper có buffering.
-- Nếu ghi lỗi giữa chừng, không có số byte tổng quát để ứng dụng biết chính xác phần nào đã đến đích.
+- A successful write does not mean the data has been processed by the application on the other side.
+- `flush()` pushes buffered data down to the underlying output layer per the stream's contract, but it does not prove the peer received it or that the data is durably stored on the device.
+- `close()` ends usage of the stream and usually flushes buffers of buffering wrappers.
+- If a write fails midway, there is no universal byte count telling the application exactly which part reached the destination.
 
-Ví dụ, nếu gửi một thông điệp dài 100 byte và `write` ném lỗi sau khi một phần đã được gửi, gọi lại `write` với toàn bộ 100 byte có thể gửi lặp phần đầu. Với giao thức mạng, cần có framing, sequence number, acknowledgment hoặc cơ chế idempotency để xác định phần nào đã được xử lý.
+For example, if sending a 100-byte message and `write` throws an error after a portion was sent, retrying `write` with all 100 bytes may duplicate the initial part. For network protocols, you need framing, sequence numbers, acknowledgments, or idempotency mechanisms to determine which part was already processed.
 
-Với file cần thay thế nguyên vẹn, một mẫu an toàn là ghi vào file tạm, flush/đóng thành công rồi mới di chuyển file tạm đến tên đích. Có thể dùng `Files.move` với `StandardCopyOption.ATOMIC_MOVE` khi filesystem hỗ trợ; nếu không hỗ trợ, cần xác định chiến lược fallback phù hợp. Khi cần đảm bảo dữ liệu file được đẩy xuống thiết bị lưu trữ, xem xét `FileChannel.force(...)`; `flush()` đơn thuần không cam kết điều đó.
+For files that must be replaced intact, a safe pattern is to write to a temporary file, flush and close successfully, and only then move the temporary file to the target name. You can use `Files.move` with `StandardCopyOption.ATOMIC_MOVE` when the filesystem supports it; if not supported, define an appropriate fallback strategy. When you need to ensure file data is flushed to the storage device, consider `FileChannel.force(...)`; plain `flush()` does not guarantee that.
 
-## 4. Channel có thể báo chính xác tiến độ từng lần gọi
+## 4. Channels Can Report Exact Per-Call Progress
 
-NIO channel khác với `OutputStream`: `ReadableByteChannel.read(ByteBuffer)` và `WritableByteChannel.write(ByteBuffer)` trả về số byte đã đọc/ghi trong lần gọi.
+NIO channels differ from `OutputStream`: `ReadableByteChannel.read(ByteBuffer)` and `WritableByteChannel.write(ByteBuffer)` return the number of bytes read/written in the call.
 
-- Số dương: số byte đã chuyển.
-- `-1` từ thao tác đọc: EOF.
-- `0`: không có byte nào được chuyển trong lần gọi đó. Điều này có thể xảy ra với non-blocking channel; thao tác ghi cũng có thể trả 0 khi chưa thể ghi thêm.
-- Với `ByteBuffer`, vị trí (`position`) được cập nhật theo số byte đã chuyển.
+- Positive number: number of bytes transferred.
+- `-1` from a read operation: EOF.
+- `0`: no bytes were transferred in that call. This can happen with non-blocking channels; write operations can also return 0 when no more data can be written yet.
+- For `ByteBuffer`, the `position` is updated by the number of bytes transferred.
 
-Do đó, khi ghi một buffer qua channel, phải tiếp tục cho đến khi `hasRemaining()` là false nếu mục tiêu là gửi hết dữ liệu:
+Therefore, when writing a buffer through a channel, you must keep going until `hasRemaining()` is false if the goal is to send all data:
 
 ```java
 ByteBuffer buffer = ByteBuffer.wrap(payload);
@@ -107,15 +107,15 @@ ByteBuffer buffer = ByteBuffer.wrap(payload);
 while (buffer.hasRemaining()) {
     int written = channel.write(buffer);
     if (written == 0) {
-        // Non-blocking channel: chờ readiness bằng Selector
-        // rồi thử lại; tránh vòng lặp bận (busy loop).
+        // Non-blocking channel: wait for readiness using a Selector
+        // and retry; avoid a busy loop.
     }
 }
 ```
 
-Đoạn trên minh họa logic. Với channel blocking thông thường, lời gọi thường chờ để có tiến độ hoặc lỗi. Với non-blocking channel, không nên lặp liên tục khi nhận 0; đăng ký `OP_WRITE` với `Selector`, chờ channel sẵn sàng rồi tiếp tục.
+The snippet above illustrates the logic. With a normal blocking channel, the call usually waits to make progress or fail. With a non-blocking channel, do not loop continuously when receiving 0; register `OP_WRITE` with a `Selector`, wait until the channel is ready, and continue.
 
-Đọc từ channel cũng phải lặp nếu cần đủ dữ liệu:
+Reading from a channel must also loop if enough data is needed:
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(4096);
@@ -126,45 +126,45 @@ while (true) {
         break; // EOF
     }
     if (count == 0) {
-        // Non-blocking channel: chờ OP_READ.
+        // Non-blocking channel: wait for OP_READ.
         continue;
     }
-    // buffer.position() đã tăng thêm count.
+    // buffer.position() has increased by count.
 }
 ```
 
-Trong mã thực tế, phần xử lý `count == 0` cần phối hợp với cơ chế readiness của channel non-blocking; ví dụ không được biến thành busy loop.
+In real code, handling `count == 0` must coordinate with the non-blocking channel's readiness mechanism; for example, it must not become a busy loop.
 
-## 5. Ngoại lệ I/O và dữ liệu đã chuyển một phần
+## 5. I/O Exceptions and Partially Transferred Data
 
-`IOException` là lớp ngoại lệ checked tổng quát cho lỗi I/O. Nên bắt ngoại lệ cụ thể khi ứng dụng có cách xử lý khác nhau cho từng tình huống; nếu không, để lỗi truyền lên tầng có đủ ngữ cảnh để quyết định retry, báo lỗi hoặc rollback.
+`IOException` is the general checked exception class for I/O errors. Catch specific exceptions when the application handles different situations differently; otherwise, let the error propagate up to a layer with sufficient context to decide whether to retry, report the error, or roll back.
 
-| Ngoại lệ | Tình huống thường gặp | Cách suy nghĩ khi xử lý |
+| Exception | Common situation | How to reason when handling |
 |---|---|---|
-| `EOFException` | Đọc đủ bản ghi nhưng nguồn kết thúc sớm | Bản ghi chưa hoàn chỉnh; không dùng dữ liệu thiếu như dữ liệu hợp lệ |
-| `NoSuchFileException` | Đường dẫn không tồn tại trong NIO | Kiểm tra đường dẫn, tên file và thời điểm file được tạo |
-| `AccessDeniedException` | Không có quyền truy cập | Kiểm tra quyền và cấu hình môi trường; không retry liên tục |
-| `ClosedChannelException` | Thao tác trên channel đã đóng | Kiểm tra quyền sở hữu và vòng đời channel |
-| `SocketTimeoutException` | Socket hết thời gian chờ; đây là subclass của `InterruptedIOException` | Quyết định timeout là lỗi tạm thời hay hết hạn nghiệp vụ; không mặc định dữ liệu chưa được gửi |
-| `InterruptedIOException` | I/O bị gián đoạn | Trường `bytesTransferred` có thể cho biết số byte đã chuyển trước khi bị gián đoạn |
+| `EOFException` | Reading a full record but source ends early | The record is incomplete; do not use missing data as valid data |
+| `NoSuchFileException` | Path does not exist in NIO | Check path, filename, and when the file is created |
+| `AccessDeniedException` | Insufficient permissions | Check permissions and environment configuration; do not retry endlessly |
+| `ClosedChannelException` | Operation on a closed channel | Check ownership and channel lifecycle |
+| `SocketTimeoutException` | Socket timed out; subclass of `InterruptedIOException` | Decide whether timeout is a transient error or business deadline; do not assume no data was sent |
+| `InterruptedIOException` | I/O was interrupted | The `bytesTransferred` field may indicate how many bytes were transferred before interruption |
 
-Không phải mọi `IOException` đều chứa thông tin tiến độ. `InterruptedIOException.bytesTransferred` chỉ có ý nghĩa với loại ngoại lệ đó và implementation liên quan; không thể suy ra số byte đã chuyển cho mọi lỗi I/O.
+Not every `IOException` carries progress information. `InterruptedIOException.bytesTransferred` is only meaningful for that exception type and relevant implementations; you cannot infer the transferred byte count for arbitrary I/O errors.
 
-Lỗi cũng không tự động có nghĩa stream đã đóng hoặc có thể tiếp tục dùng an toàn. Hãy đọc hợp đồng của API cụ thể. Với socket, timeout khi đọc thường không chứng minh peer đã đóng kết nối; timeout khi ghi cũng không chứng minh peer chưa nhận dữ liệu. Với file, một lỗi giữa lúc ghi có thể để lại file đích chưa hoàn chỉnh.
+An error also does not automatically mean the stream is closed or can still be safely used. Read the contract of the specific API. For sockets, a read timeout generally does not prove the peer closed the connection; a write timeout also does not prove the peer did not receive the data. For files, a failure mid-write can leave the destination file incomplete.
 
-### Retry phải dựa trên khả năng xác định tiến độ
+### Retries Must Be Based on Determinable Progress
 
-Không retry mù quáng toàn bộ thao tác sau một lỗi:
+Do not blindly retry an entire operation after an error:
 
-- Với channel, dùng số byte trả về và vị trí `ByteBuffer` để tiếp tục phần còn lại khi channel vẫn ở trạng thái hợp lệ.
-- Với `OutputStream`, nếu `write` ném lỗi thì API không trả số byte đã ghi. Cần có chiến lược ở tầng ứng dụng hoặc bỏ output hiện tại và bắt đầu một giao dịch/file mới.
-- Với giao thức mạng, dùng message ID, offset, checksum và acknowledgment nếu cần phục hồi sau kết nối bị ngắt.
-- Với cập nhật file, ghi ra file tạm và chỉ công bố file mới sau khi toàn bộ nội dung đã ghi thành công.
-- Không retry thao tác không idempotent nếu chưa biết lần trước đã thực hiện được bao nhiêu.
+- With channels, use the returned byte count and `ByteBuffer` position to continue with the remainder when the channel is still in a valid state.
+- With `OutputStream`, if `write` throws an error, the API does not return the written byte count. You need an application-level strategy or to discard the current output and start a new transaction/file.
+- With network protocols, use message IDs, offsets, checksums, and acknowledgments if recovery after a dropped connection is needed.
+- With file updates, write to a temporary file and only publish the new file after the entire content has been written successfully.
+- Do not retry a non-idempotent operation without knowing how much the previous attempt performed.
 
-## 6. Quản lý vòng đời và try-with-resources
+## 6. Lifecycle Management and try-with-resources
 
-Tài nguyên I/O thường giữ file descriptor, socket hoặc bộ đệm. Hãy xác định rõ thành phần nào sở hữu tài nguyên và đóng nó đúng một lần khi hoàn tất.
+I/O resources often hold file descriptors, sockets, or buffers. Clearly define which component owns a resource and close it exactly once when finished.
 
 ```java
 try (InputStream input = Files.newInputStream(source);
@@ -175,19 +175,19 @@ try (InputStream input = Files.newInputStream(source);
 }
 ```
 
-`try-with-resources` tự đóng tài nguyên khi rời khỏi khối, kể cả khi thân khối ném ngoại lệ. Nếu cả thân khối và `close()` cùng lỗi, ngoại lệ từ thân khối là ngoại lệ chính; lỗi khi đóng được gắn vào danh sách suppressed exceptions và có thể xem bằng `getSuppressed()`.
+`try-with-resources` closes resources automatically when exiting the block, even if the block body throws an exception. If both the body and `close()` throw errors, the exception from the body is the primary exception; the error from closing is attached to the suppressed exceptions list and can be inspected with `getSuppressed()`.
 
-Một số lưu ý:
+A few notes:
 
-- Đóng stream ở tầng sở hữu nó; không đóng một stream dùng chung khi thành phần khác vẫn cần sử dụng.
-- Không tiếp tục đọc/ghi sau khi đã đóng tài nguyên.
-- Không bỏ qua lỗi từ `flush()` hoặc `close()` nếu tính toàn vẹn dữ liệu quan trọng.
-- Đừng dùng `available()` thay cho EOF và đừng giả định một lần `read` lấp đầy buffer.
-- Với `BufferedInputStream`, `BufferedOutputStream` và các wrapper khác, nhớ rằng dữ liệu có thể còn trong buffer cho đến khi đọc/flush/đóng.
+- Close a stream at the layer that owns it; do not close a shared stream while another component still needs to use it.
+- Do not continue reading/writing after closing a resource.
+- Do not ignore errors from `flush()` or `close()` if data integrity matters.
+- Do not use `available()` instead of EOF and do not assume a single `read` fills the buffer.
+- For `BufferedInputStream`, `BufferedOutputStream`, and other wrappers, remember that data may remain in the buffer until read/flushed/closed.
 
-## 7. Ví dụ Java chạy được: đọc từng phần, ghi lỗi và channel ghi từng phần
+## 7. Runnable Java Example: Partial Reads, Write Failures, and Partial Channel Writes
 
-Chương trình sau mô phỏng ba tình huống có thể xảy ra: input chỉ trả tối đa 3 byte mỗi lần đọc; output thất bại sau khi đã ghi một prefix; channel chỉ nhận tối đa 2 byte trong mỗi lần ghi.
+The following program simulates three scenarios that can occur: an input returning at most 3 bytes per read; an output failing after writing a prefix; and a channel accepting at most 2 bytes per write.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -311,14 +311,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, compile, and run with JDK 17 or later:
 
 ```bash
 javac --release 17 Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 Copied: ABCDEFGHIJ
@@ -329,23 +329,23 @@ Channel output: ABCDEFGHIJ
 Channel write calls: 5
 ```
 
-Giải thích:
+Explanation:
 
-1. `ChunkedInputStream` giới hạn mỗi lần đọc ở tối đa 3 byte. Buffer có 8 byte nhưng chương trình vẫn phải lặp cho đến khi nhận `-1`; vì vậy có bốn lần đọc để lấy đủ 10 byte và xác nhận EOF.
-2. Vòng lặp chỉ ghi `count` byte vào `ByteArrayOutputStream`. Nó không ghi cả 8 byte của buffer ở mỗi lượt.
-3. `FailingOutputStream` mô phỏng output nhận được 5 byte rồi ném `IOException`. Ví dụ biết prefix dài 5 vì implementation mô phỏng tự lưu số byte; `OutputStream` nói chung không cung cấp số byte đã ghi khi `write` ném lỗi.
-4. `ChunkedChannel` nhận tối đa 2 byte mỗi lần. `WritableByteChannel.write` trả số byte thực tế và cập nhật `ByteBuffer.position`, nên vòng lặp có thể tiếp tục cho đến khi buffer hết dữ liệu.
-5. Ví dụ channel này luôn có tiến độ. Với non-blocking channel thật, nếu `write` trả 0 thì phải chờ readiness, thường qua `Selector`, thay vì lặp bận.
+1. `ChunkedInputStream` limits each read to at most 3 bytes. The buffer is 8 bytes, yet the program must still loop until receiving `-1`; hence four reads are required to collect all 10 bytes and confirm EOF.
+2. The loop writes only `count` bytes into `ByteArrayOutputStream`. It does not write all 8 bytes of the buffer on each iteration.
+3. `FailingOutputStream` simulates an output accepting 5 bytes and then throwing `IOException`. The example knows the prefix is 5 bytes long because the simulated implementation records the byte count itself; `OutputStream` in general does not report how many bytes were written when `write` throws an error.
+4. `ChunkedChannel` accepts at most 2 bytes per call. `WritableByteChannel.write` returns the actual byte count and updates `ByteBuffer.position`, so the loop can continue until the buffer is exhausted.
+5. This example channel always makes progress. With a real non-blocking channel, if `write` returns 0, you must wait for readiness, typically via a `Selector`, instead of busy-looping.
 
-## 8. Checklist xử lý lỗi I/O
+## 8. I/O Error Handling Checklist
 
-- Vòng lặp đọc có xử lý cả số byte thực tế và EOF `-1` chưa?
-- Có dùng `available()` sai mục đích để xác định EOF hoặc kích thước dữ liệu không?
-- Khi đọc bản ghi cố định, có kiểm tra đủ số byte trước khi sử dụng không?
-- Sau lỗi ghi, ứng dụng có biết tiến độ hay có thể vô tình gửi lặp dữ liệu không?
-- Với channel, vòng lặp có kiểm tra `ByteBuffer.hasRemaining()` và xử lý trường hợp trả 0 không?
-- Khi gặp timeout hoặc interrupt, có phân biệt lỗi tạm thời với trạng thái kết nối/tài nguyên không?
-- Tài nguyên có được đóng bằng `try-with-resources` và lỗi `close()` có được giữ lại không?
-- Nếu dữ liệu cần nguyên vẹn, có cơ chế file tạm, checksum, acknowledgment hoặc giao dịch phù hợp không?
+- Does the read loop handle both the actual byte count and EOF `-1`?
+- Is `available()` being misused to determine EOF or data size?
+- When reading fixed records, do you check for the full byte count before using the data?
+- After a write error, does the application know its progress, or could it accidentally send duplicate data?
+- For channels, does the loop check `ByteBuffer.hasRemaining()` and handle the `0` return case?
+- When encountering a timeout or interrupt, do you distinguish transient errors from connection/resource state?
+- Are resources closed with `try-with-resources` and are `close()` errors preserved?
+- If data must remain intact, are appropriate temporary files, checksums, acknowledgments, or transactions in place?
 
-I/O là quá trình có thể tiến triển từng phần. Đọc phải dựa trên số byte thực tế và EOF; ghi phải tính đến khả năng đích đã nhận một prefix trước khi lỗi xuất hiện; channel cần lặp theo số byte trả về; và việc phục hồi phải dựa trên hợp đồng của API cùng khả năng xác định tiến độ. Quản lý đúng các trạng thái này giúp tránh mất dữ liệu, xử lý trùng lặp và đóng tài nguyên sai thời điểm.
+I/O is a process that can make partial progress. Reading must rely on actual byte counts and EOF; writing must account for the possibility that the destination already received a prefix before an error occurred; channels need to loop based on the returned byte count; and recovery must rely on the API contract and determinable progress. Managing these states properly helps prevent data loss, duplicate processing, and mistimed resource closing.

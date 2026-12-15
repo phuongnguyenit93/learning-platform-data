@@ -1,10 +1,10 @@
-# Kết hợp record với instanceof mà vẫn truy cập component bằng accessor
+# Combining records with instanceof while still accessing components via accessors
 
-## 1. Record và type pattern giải quyết hai việc khác nhau
+## 1. Records and type patterns solve two different problems
 
-Từ Java 16, `record` trở thành tính năng chính thức để khai báo các lớp dữ liệu. Record mô tả dữ liệu qua các *component*; trình biên dịch tự tạo constructor chuẩn, accessor cho từng component, cùng các phương thức `equals`, `hashCode` và `toString`.
+Since Java 16, `record` became an official feature for declaring data classes. A record describes data through *components*; the compiler automatically generates the canonical constructor, accessors for each component, along with `equals`, `hashCode`, and `toString` methods.
 
-Cũng từ Java 16, pattern matching for `instanceof` cho phép kiểm tra kiểu và khai báo biến trong cùng một biểu thức. Hai tính năng kết hợp tự nhiên khi chương trình nhận một giá trị tổng quát như `Object`, xác nhận nó là một record cụ thể, rồi đọc dữ liệu qua accessor:
+Also since Java 16, pattern matching for `instanceof` allows checking a type and declaring a variable in the same expression. The two features combine naturally when a program receives a general value such as `Object`, confirms it is a specific record, and then reads its data through accessors:
 
 ~~~java
 record Point(int x, int y) {
@@ -20,29 +20,29 @@ class PointReader {
 }
 ~~~
 
-Trong điều kiện `value instanceof Point point`:
+In the condition `value instanceof Point point`:
 
-1. Java kiểm tra đối tượng được tham chiếu bởi `value` có phải là một `Point` hay không.
-2. Nếu khớp, biến pattern `point` được khai báo với kiểu tĩnh `Point`.
-3. Trong nhánh đúng, chương trình gọi `point.x()` và `point.y()` để đọc các component.
+1. Java checks whether the object referenced by `value` is a `Point`.
+2. If it matches, the pattern variable `point` is declared with static type `Point`.
+3. Inside the true branch, the program calls `point.x()` and `point.y()` to read the components.
 
-Record định nghĩa hình dạng dữ liệu; type pattern giúp nhận diện kiểu record ở ranh giới nơi kiểu nguồn chưa cụ thể. Accessor là cách đọc component được cung cấp bởi record.
+A record defines the shape of the data; a type pattern helps identify the record type at boundaries where the source type is not yet specific. Accessors are the way to read components provided by the record.
 
-## 2. Accessor được tạo từ tên component
+## 2. Accessors are generated from component names
 
-Khi khai báo:
+When declaring:
 
 ~~~java
 public record Customer(String name, int age) {
 }
 ~~~
 
-Java cung cấp các accessor công khai:
+Java provides public accessors:
 
-- `name()` trả về component `name` với kiểu `String`.
-- `age()` trả về component `age` với kiểu `int`.
+- `name()` returns the `name` component with type `String`.
+- `age()` returns the `age` component with type `int`.
 
-Có thể sử dụng record từ một kiểu khác như sau:
+The record can be used from another type as follows:
 
 ~~~java
 class CustomerPrinter {
@@ -57,13 +57,13 @@ class CustomerPrinter {
 }
 ~~~
 
-Tên accessor trùng với tên component và không có tiền tố `get`. Ví dụ, component `accountId` có accessor `accountId()`, không phải `getAccountId()`.
+The accessor name matches the component name and has no `get` prefix. For example, component `accountId` has accessor `accountId()`, not `getAccountId()`.
 
-Các component được lưu trong những field `private final`. Mã bên ngoài record không truy cập trực tiếp field đó; hãy dùng accessor công khai. Cách gọi `customer.name()` cũng làm rõ rằng chương trình đang đọc component thông qua API của record.
+Components are stored in `private final` fields. Code outside the record does not access those fields directly; use the public accessors. Calling `customer.name()` also makes it clear that the program is reading the component through the record's API.
 
-## 3. Chuyển từ kiểm tra kiểu và ép kiểu thủ công
+## 3. Moving from manual type checking and casting
 
-Trước Java 16, một đoạn mã xử lý record từ `Object` thường phải kiểm tra rồi ép kiểu:
+Before Java 16, code handling a record from `Object` typically had to check and then cast:
 
 ~~~java
 record Money(long cents, String currency) {
@@ -80,7 +80,7 @@ class LegacyStyleReader {
 }
 ~~~
 
-Với type pattern, có thể gộp hai bước:
+With a type pattern, the two steps can be combined:
 
 ~~~java
 record Money(long cents, String currency) {
@@ -96,11 +96,11 @@ class PatternReader {
 }
 ~~~
 
-Biến `money` đã có kiểu `Money` sau khi pattern khớp. Không cần khai báo thêm biến và ép kiểu `(Money) value`. Cách viết này giảm lặp kiểu, đồng thời để trình biên dịch kiểm soát phạm vi sử dụng của biến.
+The variable `money` already has type `Money` once the pattern matches. There is no need to declare another variable and cast `(Money) value`. This style reduces type repetition while letting the compiler enforce the variable's scope.
 
-## 4. Dùng accessor sau guard clause
+## 4. Using accessors after a guard clause
 
-Pattern variable có phạm vi dựa trên luồng điều khiển (*flow scoping*). Nếu phương thức kết thúc khi giá trị không khớp, biến record có thể dùng ở phần còn lại:
+A pattern variable is scoped based on control flow (*flow scoping*). If a method terminates when the value does not match, the record variable can be used in the remainder of the method:
 
 ~~~java
 record Point(int x, int y) {
@@ -109,7 +109,7 @@ record Point(int x, int y) {
 class PointValidator {
     static int manhattanDistance(Object value) {
         if (!(value instanceof Point point)) {
-            throw new IllegalArgumentException("Cần một Point");
+            throw new IllegalArgumentException("A Point is required");
         }
 
         return Math.abs(point.x()) + Math.abs(point.y());
@@ -117,9 +117,9 @@ class PointValidator {
 }
 ~~~
 
-Nếu `value` là `null` hoặc không phải `Point`, pattern thất bại và phương thức ném ngoại lệ. Mọi đường đi tiếp tục đều đã khớp, nên `point` có thể được dùng ở câu lệnh `return`.
+If `value` is `null` or not a `Point`, the pattern fails and the method throws an exception. Every continuing path has matched, so `point` can be used in the `return` statement.
 
-Cũng có thể dùng pattern trong biểu thức điều kiện với `&&`:
+A pattern can also be used in a conditional expression with `&&`:
 
 ~~~java
 record Point(int x, int y) {
@@ -134,11 +134,11 @@ class PointChecks {
 }
 ~~~
 
-Vế phải chỉ được đánh giá khi pattern đúng. Vì vậy, nếu `value` là `null` hoặc không phải `Point`, các accessor không được gọi.
+The right-hand side is evaluated only when the pattern is true. Thus, if `value` is `null` or not a `Point`, the accessors are not called.
 
-## 5. Record vẫn có thể triển khai interface
+## 5. Records can still implement interfaces
 
-Record tự động kế thừa `java.lang.Record` và không thể kế thừa thêm một lớp khác; record vẫn có thể triển khai interface. Khi chỉ quan tâm đến hợp đồng hành vi, có thể kiểm tra interface và gọi phương thức qua biến pattern:
+A record automatically extends `java.lang.Record` and cannot extend another class; a record can still implement interfaces. When you only care about a behavioral contract, you can check the interface and invoke methods through the pattern variable:
 
 ~~~java
 interface Identified {
@@ -157,9 +157,9 @@ class IdentifierPrinter {
 }
 ~~~
 
-`UserId` là record và triển khai `Identified`. Pattern `Identified identified` chấp nhận một `UserId` cũng như bất kỳ đối tượng nào khác triển khai interface này. Biến `identified` có kiểu tĩnh `Identified`, nên chương trình chỉ gọi được các thành viên được khai báo trong interface.
+`UserId` is a record and implements `Identified`. The pattern `Identified identified` accepts a `UserId` as well as any other object implementing this interface. The variable `identified` has static type `Identified`, so the program can call only members declared in the interface.
 
-Nếu cần component riêng của record, hãy kiểm tra kiểu record cụ thể:
+If you need components specific to the record, check the concrete record type:
 
 ~~~java
 class UserRecordReader {
@@ -171,11 +171,11 @@ class UserRecordReader {
 }
 ~~~
 
-Record là kiểu `final`, nên một record không có các lớp con mở rộng thêm component. Điều này giúp ranh giới kiểu của record rõ ràng khi dùng trong pattern.
+Records are `final` types, so a record cannot have subclasses adding more components. This keeps the record's type boundary clear when used in patterns.
 
-## 6. Record lồng nhau: gọi accessor theo từng cấp
+## 6. Nested records: calling accessors level by level
 
-Component của record có thể là một record khác. Trong cú pháp Java 16, trước hết xác nhận kiểu record bên ngoài, sau đó gọi accessor để lấy record lồng và tiếp tục kiểm tra nếu cần:
+A component of a record can be another record. In Java 16 syntax, first verify the outer record type, then call the accessor to retrieve the nested record and continue checking if needed:
 
 ~~~java
 record Address(String city, String country) {
@@ -187,7 +187,7 @@ record Customer(String name, Address address) {
 class CustomerAddressPrinter {
     static void print(Object value) {
         if (value instanceof Customer customer) {
-            System.out.println("Khách hàng: " + customer.name());
+            System.out.println("Customer: " + customer.name());
 
             Address address = customer.address();
             if (address != null) {
@@ -199,20 +199,20 @@ class CustomerAddressPrinter {
 }
 ~~~
 
-Ở đây `customer.address()` trả về component `Address`. Vì component tham chiếu có thể là `null` nếu constructor không ngăn điều đó, mã kiểm tra trước khi gọi `city()` và `country()`.
+Here `customer.address()` returns the `Address` component. Because a reference component can be `null` if the constructor does not prevent it, the code checks before calling `city()` and `country()`.
 
-Cách làm này dùng type pattern thông thường cho record bên ngoài và accessor cho component bên trong. Đây là cú pháp ổn định tương thích Java 16.
+This approach uses a regular type pattern for the outer record and accessors for inner components. This is stable syntax compatible with Java 16.
 
-## 7. Generic record và type erasure
+## 7. Generic records and type erasure
 
-Record có thể khai báo tham số kiểu:
+A record can declare type parameters:
 
 ~~~java
 record Box<T>(T value) {
 }
 ~~~
 
-Khi nhận một giá trị chưa biết kiểu, có thể kiểm tra bằng `Box<?>`:
+When receiving a value of unknown type, you can check it using `Box<?>`:
 
 ~~~java
 record Box<T>(T value) {
@@ -231,14 +231,14 @@ class BoxReader {
 }
 ~~~
 
-Accessor `box.value()` trả về giá trị có kiểu tĩnh là `Object` khi biến pattern có kiểu `Box<?>`. Muốn dùng component như `String`, hãy kiểm tra component riêng.
+The accessor `box.value()` returns a value with static type `Object` when the pattern variable has type `Box<?>`. To use the component as a `String`, check the component separately.
 
-Không thể kiểm tra trực tiếp `Box<String>` trong type pattern:
+You cannot check `Box<String>` directly in a type pattern:
 
 ~~~java
 class InvalidBoxPattern {
     static void inspect(Object candidate) {
-        // Lỗi biên dịch: Box<String> không phải kiểu reifiable.
+        // Compile-time error: Box<String> is not a reifiable type.
         // if (candidate instanceof Box<String> box) {
         //     System.out.println(box.value());
         // }
@@ -246,11 +246,11 @@ class InvalidBoxPattern {
 }
 ~~~
 
-Do type erasure, JVM không giữ thông tin tham số kiểu để xác nhận `Box<String>` thay vì `Box<Integer>`. `Box<?>` là kiểu phù hợp để xác nhận cấu trúc generic ở runtime.
+Because of type erasure, the JVM does not retain type argument information to confirm `Box<String>` rather than `Box<Integer>`. `Box<?>` is the appropriate type to confirm the generic structure at runtime.
 
-## 8. Accessor không đồng nghĩa với bản sao sâu của component
+## 8. Accessors do not imply a deep copy of components
 
-Record có các field component là `private final`, nhưng điều đó không tự làm cho mọi đối tượng được tham chiếu trở nên bất biến. Nếu component là collection có thể sửa đổi, accessor trả về tham chiếu tới collection đó:
+A record's component fields are `private final`, but that does not automatically make every referenced object immutable. If a component is a mutable collection, the accessor returns a reference to that collection:
 
 ~~~java
 import java.util.List;
@@ -269,9 +269,9 @@ class SearchResultReader {
 }
 ~~~
 
-`result.items()` trả về component `items`. Nếu record được tạo với một `ArrayList`, mã bên ngoài vẫn có thể sửa danh sách đó thông qua tham chiếu được trả về. `final` chỉ ngăn gán lại field component, không khóa trạng thái bên trong collection.
+`result.items()` returns the `items` component. If the record was created with an `ArrayList`, external code can still modify that list through the returned reference. `final` only prevents reassigning the component field; it does not lock the internal state of the collection.
 
-Nếu muốn snapshot không thể sửa đổi cho collection đầu vào, có thể sao chép trong compact constructor:
+If you want an unmodifiable snapshot of the input collection, copy it in the compact constructor:
 
 ~~~java
 import java.util.List;
@@ -284,9 +284,9 @@ record SearchResult(List<String> items) {
 }
 ~~~
 
-Constructor này từ chối collection `null`, đồng thời `List.copyOf` cũng từ chối phần tử `null` và lưu bản sao không thể sửa đổi. `List.copyOf` có từ Java 10 và vẫn là API hiện hành. Đây là bản sao nông: nếu phần tử là đối tượng mutable, bản thân các phần tử vẫn có thể thay đổi.
+This constructor rejects a `null` collection, while `List.copyOf` also rejects `null` elements and stores an unmodifiable copy. `List.copyOf` has been available since Java 10 and remains the current API. This is a shallow copy: if elements are mutable objects, the elements themselves can still change.
 
-Khi đọc bằng pattern, accessor vẫn được gọi như bình thường:
+When reading via a pattern, the accessor is still called as usual:
 
 ~~~java
 class SearchResultSize {
@@ -298,11 +298,11 @@ class SearchResultSize {
 }
 ~~~
 
-Pattern matching không thay đổi quy tắc mutability của component; nó chỉ xác nhận kiểu record và cung cấp biến để gọi accessor.
+Pattern matching does not change component mutability rules; it simply verifies the record type and provides a variable for calling accessors.
 
-## 9. equals, hashCode và việc so sánh component
+## 9. equals, hashCode, and comparing components
 
-Record tự sinh `equals` và `hashCode` dựa trên các component. Nếu hai record cùng kiểu có các component tương ứng bằng nhau theo quy tắc của component, chúng được xem là bằng nhau:
+Records automatically generate `equals` and `hashCode` based on their components. If two records of the same type have corresponding components equal according to each component's rules, they are considered equal:
 
 ~~~java
 record Point(int x, int y) {
@@ -323,13 +323,13 @@ class PointEqualityDemo {
 }
 ~~~
 
-Ở đây `instanceof` chỉ giúp lấy hai biến có kiểu `Point`; việc so sánh giá trị có thể dùng `equals` tự sinh hoặc đọc từng component qua accessor. Không cần tự viết lại `equals` chỉ để có thể so sánh record theo component mặc định.
+Here `instanceof` only serves to obtain two variables of type `Point`; value comparison can use the auto-generated `equals` or read each component via accessors. You do not need to write `equals` manually just to compare records by their default components.
 
-Nếu record chứa collection, `equals` của collection sẽ được sử dụng. Với `List`, phép so sánh xét nội dung và thứ tự phần tử. Nếu collection có thể thay đổi, kết quả `equals` và `hashCode` của record cũng có thể thay đổi theo; hãy cân nhắc sao chép phòng vệ khi record được dùng làm giá trị hoặc khóa.
+If a record contains a collection, the collection's `equals` is used. For `List`, comparison checks element contents and order. If the collection is mutable, the record's `equals` and `hashCode` results can change accordingly; consider defensive copying when the record is used as a value or key.
 
-## 10. Giới hạn cú pháp cần nhớ khi viết mã Java 16
+## 10. Syntax limits to remember when writing Java 16 code
 
-Trong Java 16, cách kết hợp hai tính năng này là:
+In Java 16, the way to combine these two features is:
 
 ~~~java
 record Point(int x, int y) {
@@ -345,24 +345,24 @@ class Java16RecordPatternUsage {
 }
 ~~~
 
-Pattern variable `point` đại diện cho toàn bộ record; các component được lấy bằng accessor `x()` và `y()`.
+The pattern variable `point` represents the entire record; components are retrieved using the `x()` and `y()` accessors.
 
-Cú pháp phân rã trực tiếp component bên trong pattern, chẳng hạn:
+The syntax for deconstructing components directly inside a pattern, such as:
 
 ~~~java
-// Không phải cú pháp Java 16:
+// Not Java 16 syntax:
 // if (value instanceof Point(int x, int y)) { ... }
 ~~~
 
-được gọi là *record pattern* và thuộc một tính năng ngôn ngữ được chuẩn hóa ở phiên bản Java sau. Khi biên dịch với mức ngôn ngữ Java 16, hãy dùng type pattern `instanceof Point point` rồi gọi accessor. Cách này vẫn rõ ràng, ổn định và tiếp tục hợp lệ trong Java hiện đại.
+is called a *record pattern* and belongs to a language feature standardized in a later Java version. When compiling with the Java 16 language level, use the type pattern `instanceof Point point` and then call accessors. This remains clear, stable, and continues to be valid in modern Java.
 
-| Nhu cầu | Cách dùng với Java 16 |
+| Need | How to use with Java 16 |
 | --- | --- |
-| Xác nhận một `Object` là record `Point` | `value instanceof Point point` |
-| Đọc component nguyên thủy | `point.x()` hoặc `point.y()` |
-| Đọc component tham chiếu | `customer.name()` hoặc `customer.address()` |
-| Đọc record generic chưa biết tham số | `candidate instanceof Box<?> box` |
-| Kiểm tra component có kiểu cụ thể | Lấy bằng accessor, sau đó dùng `instanceof` cho component |
-| Kiểm tra hành vi qua interface | `value instanceof Identified identified` |
+| Confirm an `Object` is a `Point` record | `value instanceof Point point` |
+| Read a primitive component | `point.x()` or `point.y()` |
+| Read a reference component | `customer.name()` or `customer.address()` |
+| Read a generic record with unknown type arguments | `candidate instanceof Box<?> box` |
+| Check whether a component has a concrete type | Retrieve via accessor, then use `instanceof` on the component |
+| Check behavior via an interface | `value instanceof Identified identified` |
 
-**Ghi nhớ:** Với Java 16, type pattern tạo biến đại diện cho toàn bộ record, còn accessor như `point.x()` và `customer.name()` dùng để đọc từng component. Cách kết hợp này tận dụng record và pattern matching đã ổn định, giữ kiểm tra kiểu an toàn và không phụ thuộc vào cú pháp record pattern của các phiên bản Java sau.
+**Remember:** In Java 16, a type pattern creates a variable representing the entire record, while accessors such as `point.x()` and `customer.name()` are used to read each component. This combination leverages stable records and pattern matching, maintains type-safe checks, and does not depend on record pattern syntax from later Java versions.

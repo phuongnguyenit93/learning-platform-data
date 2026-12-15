@@ -1,17 +1,17 @@
-# Path, Files và thao tác tệp thư mục bằng NIO.2
+# Path, Files, and File and Directory Operations with NIO.2
 
-Khi ứng dụng Java làm việc với tệp cấu hình, báo cáo, dữ liệu tải lên hoặc thư mục lưu trữ, vấn đề không chỉ là đọc và ghi chuỗi. Ứng dụng cần xây dựng đường dẫn đúng trên nhiều hệ điều hành, lựa chọn chế độ tạo/ghi tệp, xử lý lỗi I/O, đóng tài nguyên, và tránh các giả định sai về symbolic link hay thứ tự duyệt thư mục.
+When a Java application works with configuration files, reports, uploaded data, or storage directories, the challenge goes beyond reading and writing strings. The application needs to build paths correctly across multiple operating systems, choose file creation/writing modes, handle I/O errors, close resources, and avoid false assumptions about symbolic links or directory traversal order.
 
-Trong Java 27, hai API nền tảng của **NIO.2** thuộc gói `java.nio.file` vẫn là:
+In Java 27, the two foundational **NIO.2** APIs in the `java.nio.file` package remain:
 
-- `Path`: mô tả một đường dẫn bên trong một file system, hỗ trợ kết hợp, phân rã, chuẩn hóa và chuyển thành đường dẫn tuyệt đối.
-- `Files`: tập hợp các phương thức tĩnh để **tác động lên hệ thống tệp**: kiểm tra thuộc tính, tạo, đọc, ghi, sao chép, di chuyển, xóa và duyệt thư mục.
+- `Path`: describes a path inside a file system, supporting combining, decomposing, normalizing, and converting to an absolute path.
+- `Files`: a collection of static methods to **act on the file system**: inspect attributes, create, read, write, copy, move, delete, and traverse directories.
 
-NIO.2 xuất hiện từ Java 7 và vẫn là một API hiện hành được hỗ trợ trong Java 27. Một số tiện ích như `Path.of`, `Files.readString` và `Files.writeString` được bổ sung sau đó, nhưng đều là tính năng ổn định. Bài viết tập trung vào cách dùng hiện đại của API, không dựa trên hành vi cũ hoặc tính năng preview.
+NIO.2 was introduced in Java 7 and remains a current, supported API in Java 27. Several utilities such as `Path.of`, `Files.readString`, and `Files.writeString` were added later, and all are stable features. This article focuses on modern usage of the API, without relying on legacy behavior or preview features.
 
-## 1. Phân biệt Path và Files
+## 1. Distinguishing Path and Files
 
-`Path` mô tả **vị trí logic** của một tệp hoặc thư mục. Tạo đối tượng `Path` thông thường **không** tạo tệp trên ổ đĩa và cũng không yêu cầu đích tồn tại.
+`Path` describes the **logical location** of a file or directory. Creating a `Path` object usually **does not** create a file on disk and does not require the target to exist.
 
 ```java
 import java.nio.file.Path;
@@ -19,10 +19,10 @@ import java.nio.file.Path;
 Path report = Path.of("data", "reports", "summary.txt");
 
 System.out.println(report.getFileName()); // summary.txt
-System.out.println(report.getParent());   // data/reports (trên hệ Unix)
+System.out.println(report.getParent());   // data/reports (on Unix systems)
 ```
 
-Khi cần thực sự tạo hoặc truy cập tệp, dùng `Files`:
+When you need to actually create or access a file, use `Files`:
 
 ```java
 import java.nio.file.Files;
@@ -33,34 +33,34 @@ import java.io.IOException;
 Path report = Path.of("data", "reports", "summary.txt");
 
 Files.createDirectories(report.getParent());
-Files.writeString(report, "Báo cáo Java 27\n", StandardCharsets.UTF_8);
+Files.writeString(report, "Java 27 Report\n", StandardCharsets.UTF_8);
 
 String content = Files.readString(report, StandardCharsets.UTF_8);
 System.out.println(content);
 ```
 
-Đoạn mã tạo các thư mục cha chưa tồn tại rồi ghi văn bản UTF-8. **Lưu ý:** đây là ví dụ có tác động lên thư mục `data/reports` tương đối với *working directory* của tiến trình. Hãy chọn nơi lưu thích hợp, kiểm soát quyền ghi và tránh ghi đè tệp nghiệp vụ ngoài ý muốn.
+This snippet creates any missing parent directories and then writes UTF-8 text. **Note:** this example affects the `data/reports` directory relative to the process's *working directory*. Choose an appropriate storage location, control write permissions, and avoid accidentally overwriting business files.
 
-`Path` không đồng nhất với `String`. Nó có quy tắc thành phần và phân tách đường dẫn tùy file system. Nên truyền đối tượng `Path` qua các tầng mã thay vì nối các chuỗi đường dẫn bằng dấu `/` hoặc `\\` thủ công.
+`Path` is not equivalent to `String`. It has component rules and path separators that depend on the file system. You should pass `Path` objects across code layers instead of manually concatenating path strings with `/` or `\\`.
 
-### Nhóm API thường dùng
+### Common API Groups
 
-| Nhiệm vụ | API |
+| Task | API |
 |---|---|
-| Tạo đối tượng đường dẫn | `Path.of(...)` |
-| Ghép đường dẫn | `resolve(...)`, `resolveSibling(...)` |
-| Lấy thành phần | `getFileName()`, `getParent()`, `getRoot()` |
-| Chuẩn hóa cú pháp | `normalize()` |
-| Lấy đường dẫn tuyệt đối | `toAbsolutePath()` |
-| Lấy đường dẫn thật của tệp có tồn tại | `toRealPath(...)` |
-| Kiểm tra tệp, thư mục | `Files.isRegularFile(...)`, `Files.isDirectory(...)` |
-| Đọc, ghi văn bản nhỏ | `Files.readString(...)`, `Files.writeString(...)` |
-| Duyệt thư mục | `Files.list(...)`, `Files.walk(...)`, `Files.walkFileTree(...)` |
-| Sao chép, di chuyển, xóa | `Files.copy(...)`, `Files.move(...)`, `Files.delete(...)` |
+| Create a path object | `Path.of(...)` |
+| Combine paths | `resolve(...)`, `resolveSibling(...)` |
+| Extract components | `getFileName()`, `getParent()`, `getRoot()` |
+| Normalize syntax | `normalize()` |
+| Get absolute path | `toAbsolutePath()` |
+| Get real path of an existing file | `toRealPath(...)` |
+| Check files and directories | `Files.isRegularFile(...)`, `Files.isDirectory(...)` |
+| Read/write small text files | `Files.readString(...)`, `Files.writeString(...)` |
+| Traverse directories | `Files.list(...)`, `Files.walk(...)`, `Files.walkFileTree(...)` |
+| Copy, move, delete | `Files.copy(...)`, `Files.move(...)`, `Files.delete(...)` |
 
-## 2. Khởi tạo và phân tích đường dẫn
+## 2. Creating and Analyzing Paths
 
-Có thể tạo đường dẫn từ một hoặc nhiều chuỗi:
+You can create a path from one or more strings:
 
 ```java
 Path root = Path.of("workspace");
@@ -68,66 +68,66 @@ Path logs = Path.of("workspace", "logs");
 Path today = logs.resolve("app.log");
 
 System.out.println(today.getFileName()); // app.log
-System.out.println(today.getParent());   // workspace/logs (trên Unix)
+System.out.println(today.getParent());   // workspace/logs (on Unix)
 ```
 
-Cách viết `Path.of("workspace", "logs", "app.log")` giúp API chọn dấu phân cách của file system tương ứng. Chuỗi biểu diễn khi in ra có thể khác giữa Windows và Linux/macOS; đừng viết kiểm thử giả định luôn có dấu `/`.
+Using `Path.of("workspace", "logs", "app.log")` lets the API choose the separator of the corresponding file system. The printed string representation may differ between Windows and Linux/macOS; do not write tests assuming `/` is always used.
 
-Một `Path` có thể là:
+A `Path` can be:
 
-- **Tương đối**, ví dụ `Path.of("logs", "app.log")`, được diễn giải dựa trên working directory khi truy cập.
-- **Tuyệt đối**, ví dụ `Path.of("/opt/app/data")` trên một hệ Unix. Cú pháp đường dẫn tuyệt đối phụ thuộc nền tảng; đường dẫn Unix trên Windows không nên được giả định là có cùng ý nghĩa.
+- **Relative**, for example `Path.of("logs", "app.log")`, resolved against the working directory when accessed.
+- **Absolute**, for example `Path.of("/opt/app/data")` on a Unix system. Absolute path syntax is platform-dependent; a Unix path on Windows should not be assumed to have the same meaning.
 
-Các phương thức phân tích:
+Inspection methods:
 
 ```java
 Path file = Path.of("incoming", "2026", "orders.csv");
 
 Path name = file.getFileName();  // orders.csv
-Path parent = file.getParent();  // incoming/2026 (trên Unix)
+Path parent = file.getParent();  // incoming/2026 (on Unix)
 int components = file.getNameCount(); // 3
 ```
 
-`getParent()` hoặc `getRoot()` có thể trả về `null` nếu đường dẫn không có thành phần tương ứng. Chẳng hạn, một đường dẫn chỉ gồm tên tệp tương đối thường không có parent.
+`getParent()` or `getRoot()` can return `null` if the path does not have that component. For instance, a relative path consisting only of a file name typically has no parent.
 
-### Ghép đường dẫn với resolve
+### Combining Paths with resolve
 
 ```java
 Path base = Path.of("data");
 Path path = base.resolve("exports").resolve("report.csv");
 ```
 
-`resolve` coi đường dẫn bên trái là gốc để gắn đường dẫn tương đối bên phải. **Nếu đối số bên phải là đường dẫn tuyệt đối**, quy tắc trên file system mặc định có thể khiến nó thay thế phần bên trái, thay vì được ghép vào base. Vì vậy, không được đưa nguyên văn đường dẫn không đáng tin cậy vào `resolve` rồi mặc định rằng nó luôn nằm dưới thư mục cho phép.
+`resolve` treats the path on the left as the base to append the relative path on the right. **If the right-hand argument is an absolute path**, the default file system rules may cause it to replace the left-hand side instead of being appended to the base. Therefore, never pass an untrusted path verbatim into `resolve` and assume it will always stay inside the allowed directory.
 
-`resolveSibling` tạo đường dẫn mới cùng cấp với đường dẫn ban đầu:
+`resolveSibling` creates a new path at the same level as the original path:
 
 ```java
 Path original = Path.of("reports", "draft.txt");
 Path renamed = original.resolveSibling("final.txt");
-// reports/final.txt (trên Unix)
+// reports/final.txt (on Unix)
 ```
 
-Chỉ tạo ra `Path` mới chưa đổi tên tệp. Để đổi tên thực sự, dùng `Files.move(original, renamed)`.
+Merely creating a new `Path` does not rename the file. To actually rename it, use `Files.move(original, renamed)`.
 
-## 3. normalize, toAbsolutePath, toRealPath: ba việc khác nhau
+## 3. normalize, toAbsolutePath, and toRealPath: Three Different Operations
 
-Ba phương thức trông gần giống nhưng có ý nghĩa rất khác nhau.
+These three methods look similar but have very different meanings.
 
 ```java
 Path raw = Path.of("reports", ".", "2026", "..", "summary.txt");
 
 System.out.println(raw.normalize());
-// reports/summary.txt (trên Unix)
+// reports/summary.txt (on Unix)
 ```
 
-`normalize()` là thao tác **cú pháp**: loại các thành phần dư thừa như `.` và các cặp tên/`..` có thể rút gọn. Nó không kiểm tra tệp tồn tại, không đọc ổ đĩa và không giải quyết symbolic link.
+`normalize()` is a **syntactic** operation: it removes redundant elements such as `.` and collapsible `name/..` pairs. It does not check whether the file exists, does not read the disk, and does not resolve symbolic links.
 
 ```java
 Path relative = Path.of("reports", "summary.txt");
 Path absolute = relative.toAbsolutePath();
 ```
 
-`toAbsolutePath()` trả đường dẫn tuyệt đối theo ngữ cảnh của file system, thường dựa vào working directory. Nó **không** cam kết tệp tồn tại hoặc đã giải quyết symbolic link.
+`toAbsolutePath()` returns an absolute path according to the file system context, usually based on the working directory. It **does not** guarantee that the file exists or that symbolic links have been resolved.
 
 ```java
 import java.io.IOException;
@@ -138,53 +138,53 @@ try {
     Path real = existing.toRealPath();
     System.out.println(real);
 } catch (IOException exception) {
-    System.err.println("Không lấy được đường dẫn thật: " + exception.getMessage());
+    System.err.println("Could not obtain real path: " + exception.getMessage());
 }
 ```
 
-`toRealPath()` truy cập file system, yêu cầu đích tồn tại và theo mặc định xử lý symbolic link để tìm đường dẫn thực tế. Nó có thể ném `IOException`.
+`toRealPath()` accesses the file system, requires the target to exist, and by default resolves symbolic links to find the actual path. It can throw `IOException`.
 
-| Phương thức | Truy cập file system? | Yêu cầu tệp tồn tại? | Mục đích |
+| Method | Accesses file system? | Requires file to exist? | Purpose |
 |---|---|---|---|
-| `normalize()` | Không | Không | Rút gọn các thành phần đường dẫn về mặt cú pháp |
-| `toAbsolutePath()` | Thông thường không cần kiểm tra tồn tại | Không | Lấy biểu diễn tuyệt đối |
-| `toRealPath()` | Có | Có | Xác định đường dẫn thực tế theo quy tắc provider |
+| `normalize()` | No | No | Syntactically simplifies path components |
+| `toAbsolutePath()` | Typically no existence check needed | No | Obtains an absolute representation |
+| `toRealPath()` | Yes | Yes | Determines the real path according to provider rules |
 
-Không xem `normalize()` là cơ chế bảo mật chống path traversal. Nếu một thành phần là symbolic link, phép rút gọn `..` thuần cú pháp có thể không tương đương việc truy cập thật qua link đó.
+Do not treat `normalize()` as a security mechanism against path traversal. If a component is a symbolic link, pure syntactic `..` collapsing may not correspond to actual traversal through that link.
 
-### relativize: lấy đường dẫn tương đối giữa hai vị trí
+### relativize: Getting a Relative Path Between Two Locations
 
 ```java
 Path base = Path.of("reports");
 Path file = Path.of("reports", "2026", "summary.csv");
 
 Path relativeToBase = base.relativize(file);
-// 2026/summary.csv (trên Unix)
+// 2026/summary.csv (on Unix)
 ```
 
-Hai đường dẫn phải có thể relativize với nhau theo quy tắc của file system/provider. Trộn đường dẫn thuộc các provider khác nhau hoặc một đường dẫn tương đối với một đường dẫn tuyệt đối có thể gây `IllegalArgumentException`.
+The two paths must be compatible for relativization according to the file system/provider rules. Mixing paths from different providers or mixing a relative path with an absolute path can throw `IllegalArgumentException`.
 
-## 4. Tạo file và thư mục
+## 4. Creating Files and Directories
 
-### createDirectory và createDirectories
+### createDirectory and createDirectories
 
 ```java
 Path dir = Path.of("output", "2026", "reports");
 
-// Tạo toàn bộ chuỗi thư mục cha chưa tồn tại:
+// Creates the entire chain of missing parent directories:
 Files.createDirectories(dir);
 ```
 
-`Files.createDirectory(dir)` chỉ tạo đúng một thư mục và thông thường yêu cầu parent đã tồn tại. Nếu đích đã tồn tại, nó thất bại. `Files.createDirectories(dir)` tạo các parent chưa có và thành công cả khi đường dẫn đích đã là thư mục phù hợp.
+`Files.createDirectory(dir)` creates only a single directory and normally requires the parent to already exist. If the target already exists, it fails. `Files.createDirectories(dir)` creates any missing parents and succeeds even if the target path is already a suitable directory.
 
 ```java
 Files.createDirectories(Path.of("output", "2026"));
 Files.createDirectory(Path.of("output", "2026", "archive"));
 ```
 
-`createDirectories` không phải một transaction: nếu lỗi giữa chừng, một số parent có thể đã được tạo. Ngoài ra, nếu có một tệp thường chặn đường dẫn, thao tác có thể thất bại.
+`createDirectories` is not a transaction: if an error occurs halfway through, some parent directories may have already been created. In addition, if a regular file blocks the path, the operation may fail.
 
-### createFile và tạo mới không ghi đè
+### createFile and Creating Without Overwriting
 
 ```java
 Path file = Path.of("output", "new.txt");
@@ -192,16 +192,16 @@ Files.createDirectories(file.getParent());
 Files.createFile(file);
 ```
 
-`createFile` tạo file trống và thất bại nếu đích đã tồn tại. Kiểm tra sự tồn tại rồi mới tạo là một chuỗi dễ gặp **race condition**:
+`createFile` creates an empty file and fails if the target already exists. Checking for existence before creating is a pattern prone to a **race condition**:
 
 ```java
-// KHÔNG NÊN dựa vào mẫu sau để bảo đảm tạo độc quyền:
+// DO NOT rely on the following pattern to guarantee exclusive creation:
 // if (Files.notExists(file)) {
 //     Files.createFile(file);
 // }
 ```
 
-Giữa bước kiểm tra và bước tạo, một tiến trình khác có thể tạo cùng file. Hãy gọi trực tiếp `Files.createFile` hoặc dùng `CREATE_NEW`, rồi xử lý `FileAlreadyExistsException`.
+Between the check and the creation step, another process may create the same file. Call `Files.createFile` directly or use `CREATE_NEW`, then handle `FileAlreadyExistsException`.
 
 ```java
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
@@ -210,17 +210,17 @@ import java.nio.charset.StandardCharsets;
 
 Files.writeString(
     Path.of("output", "report.txt"),
-    "Báo cáo mới\n",
+    "New report\n",
     StandardCharsets.UTF_8,
     CREATE_NEW, WRITE
 );
 ```
 
-`CREATE_NEW` kiểm tra việc tồn tại và tạo file như một thao tác nguyên tử theo hợp đồng API; điều này phù hợp hơn với yêu cầu tránh ghi đè dữ liệu so với kiểm tra trước rồi mở tệp.
+`CREATE_NEW` checks for existence and creates the file as an atomic operation under the API contract; this is better suited to preventing data overwrites than checking first and then opening the file.
 
-## 5. Đọc và ghi văn bản với UTF-8
+## 5. Reading and Writing Text with UTF-8
 
-Với tệp văn bản nhỏ hoặc trung bình, `Files.readString` và `Files.writeString` là lựa chọn đơn giản:
+For small or medium-sized text files, `Files.readString` and `Files.writeString` are simple choices:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -229,54 +229,54 @@ import java.nio.file.Path;
 
 Path notes = Path.of("notes.txt");
 
-Files.writeString(notes, "Xin chào Java 27\n", StandardCharsets.UTF_8);
+Files.writeString(notes, "Hello Java 27\n", StandardCharsets.UTF_8);
 String content = Files.readString(notes, StandardCharsets.UTF_8);
 ```
 
-Các overload không khai báo charset của `readString`/`writeString` mặc định dùng **UTF-8**, không phải charset mặc định của hệ điều hành. Tuy vậy, ghi `StandardCharsets.UTF_8` tường minh có thể làm hợp đồng dữ liệu dễ nhận biết hơn, đặc biệt khi trao đổi với hệ thống khác.
+The overloads of `readString`/`writeString` without a charset parameter default to **UTF-8**, not the operating system's default charset. Even so, specifying `StandardCharsets.UTF_8` explicitly makes the data contract clearer, especially when exchanging data with other systems.
 
-`readString` giữ các ký tự kết thúc dòng trong nội dung. `writeString` không tự thêm ký tự xuống dòng: muốn có `LF`, phải đưa `"\n"` vào chuỗi.
+`readString` preserves line terminators in the content. `writeString` does not automatically append a newline character: if you want `LF`, you must include `"\n"` in the string.
 
-### Chế độ mở file khi ghi
+### File Open Modes When Writing
 
-Mặc định, `Files.writeString(path, text)` tạo file khi chưa có và ghi đè nội dung của file đã tồn tại (mở để ghi với `CREATE` và `TRUNCATE_EXISTING`). Khi yêu cầu khác, cung cấp `StandardOpenOption`:
+By default, `Files.writeString(path, text)` creates the file if it does not exist and overwrites the contents of an existing file (opened for writing with `CREATE` and `TRUNCATE_EXISTING`). When different behavior is needed, supply `StandardOpenOption`:
 
-| Option | Ý nghĩa thường gặp |
+| Option | Common meaning |
 |---|---|
-| `CREATE` | Tạo file nếu chưa tồn tại |
-| `CREATE_NEW` | Tạo độc quyền; thất bại nếu đã tồn tại |
-| `TRUNCATE_EXISTING` | Cắt nội dung cũ khi mở để ghi |
-| `APPEND` | Ghi tiếp ở cuối file |
-| `WRITE` | Mở để ghi |
-| `READ` | Mở để đọc trong các API tương thích |
-| `SYNC`, `DSYNC` | Yêu cầu đồng bộ một số thay đổi xuống thiết bị lưu trữ theo hợp đồng provider |
+| `CREATE` | Create the file if it does not exist |
+| `CREATE_NEW` | Create exclusively; fail if the file already exists |
+| `TRUNCATE_EXISTING` | Truncate existing content when opened for writing |
+| `APPEND` | Append writes to the end of the file |
+| `WRITE` | Open for writing |
+| `READ` | Open for reading in compatible APIs |
+| `SYNC`, `DSYNC` | Request synchronization of certain changes to the storage device per the provider contract |
 
-Ví dụ nối thêm vào một file **đã tồn tại**:
+Example of appending to an **existing** file:
 
 ```java
 import static java.nio.file.StandardOpenOption.APPEND;
 import static java.nio.file.StandardOpenOption.WRITE;
 
-Files.writeString(notes, "Dòng tiếp theo\n",
+Files.writeString(notes, "Next line\n",
                   StandardCharsets.UTF_8, APPEND, WRITE);
 ```
 
-Nếu muốn tạo khi chưa tồn tại *và* nối thêm nếu đã có:
+If you want to create the file when it does not exist *and* append if it already exists:
 
 ```java
 import static java.nio.file.StandardOpenOption.CREATE;
 
-Files.writeString(notes, "Dòng mới\n",
+Files.writeString(notes, "New line\n",
                   StandardCharsets.UTF_8, CREATE, APPEND, WRITE);
 ```
 
-Không nhầm `APPEND` với `TRUNCATE_EXISTING`. Hãy chọn rõ hợp đồng ghi mới, thay thế hay nối thêm; nhất là với file cấu hình, nhật ký và báo cáo.
+Do not confuse `APPEND` with `TRUNCATE_EXISTING`. Choose the write contract explicitly—create new, replace, or append—especially for configuration files, logs, and reports.
 
-### Đọc từng dòng và giới hạn bộ nhớ
+### Reading Line by Line and Memory Limits
 
-`Files.readAllLines(path, charset)` trả về một `List<String>`; `Files.readString` trả về toàn bộ nội dung dạng `String`. Cả hai có thể tiêu thụ rất nhiều bộ nhớ nếu file lớn.
+`Files.readAllLines(path, charset)` returns a `List<String>`; `Files.readString` returns the entire content as a `String`. Both can consume a large amount of memory if the file is large.
 
-Để xử lý nhiều dòng mà không nạp tất cả vào một danh sách:
+To process many lines without loading them all into a list:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -290,13 +290,13 @@ try (var lines = Files.lines(log, StandardCharsets.UTF_8)) {
         .filter(line -> line.contains("ERROR"))
         .count();
 
-    System.out.println("Số dòng lỗi: " + errorCount);
+    System.out.println("Error lines: " + errorCount);
 }
 ```
 
-`Files.lines` trả về `Stream<String>` đọc dữ liệu khi tiêu thụ stream và **cần được đóng** bằng try-with-resources. Các lỗi I/O trong quá trình đọc lazy có thể được bọc trong `UncheckedIOException`.
+`Files.lines` returns a `Stream<String>` that reads data lazily as the stream is consumed and **must be closed** using try-with-resources. I/O errors during lazy reading may be wrapped in an `UncheckedIOException`.
 
-Nếu cần đọc theo giao thức có cấu trúc hoặc quản lý từng dòng sâu hơn:
+If you need structured parsing or finer control over each line:
 
 ```java
 try (var reader = Files.newBufferedReader(
@@ -308,21 +308,21 @@ try (var reader = Files.newBufferedReader(
 }
 ```
 
-`BufferedReader` cần được đóng. Try-with-resources bảo đảm đóng khi rời khối kể cả có ngoại lệ, giúp tránh giữ file handle không cần thiết.
+`BufferedReader` must be closed. Try-with-resources ensures it is closed when exiting the block even if an exception occurs, helping avoid holding onto file handles unnecessarily.
 
-## 6. Tệp nhị phân và I/O theo luồng
+## 6. Binary Files and Stream-Based I/O
 
-Không nên giải mã dữ liệu nhị phân (ảnh, PDF, ZIP) thành `String` tùy tiện. Dùng API xử lý byte:
+Do not arbitrarily decode binary data (images, PDFs, ZIPs) into a `String`. Use byte-oriented APIs:
 
 ```java
 Path source = Path.of("picture.png");
 
-// Chỉ phù hợp nếu file đủ nhỏ để nằm trong bộ nhớ:
+// Only suitable if the file is small enough to fit in memory:
 byte[] bytes = Files.readAllBytes(source);
 System.out.println(bytes.length);
 ```
 
-Với dữ liệu lớn, dùng stream:
+For large data, use streams:
 
 ```java
 import java.io.InputStream;
@@ -340,13 +340,13 @@ try (InputStream in = Files.newInputStream(input);
 }
 ```
 
-`InputStream.transferTo` chuyển các byte từ input sang output; các stream cần được đóng sau khi dùng. `Files.newOutputStream(output)` mặc định tạo file nếu chưa có và ghi đè nội dung cũ của file đã có, nên không dùng với đường dẫn quan trọng nếu chưa có ý định thay thế.
+`InputStream.transferTo` transfers bytes from input to output; streams must be closed after use. `Files.newOutputStream(output)` by default creates the file if it does not exist and overwrites existing content if it does, so do not use it on an important path unless replacement is intended.
 
-Nếu mục tiêu chỉ là sao chép toàn bộ file, `Files.copy(source, output)` thường trực tiếp hơn; ví dụ mở hai stream hữu ích khi phải kiểm soát hoặc biến đổi luồng byte.
+If the goal is simply to copy an entire file, `Files.copy(source, output)` is usually more direct; opening two streams is useful when you need to inspect or transform the byte stream.
 
-### Định dạng byte thành văn bản
+### Decoding Bytes as Text
 
-Nếu file có encoding khác UTF-8, phải chỉ ra charset thực tế:
+If a file uses an encoding other than UTF-8, specify the actual charset:
 
 ```java
 import java.nio.charset.Charset;
@@ -355,16 +355,16 @@ import java.nio.charset.StandardCharsets;
 String utf8 = Files.readString(Path.of("utf8.txt"),
                               StandardCharsets.UTF_8);
 
-// Chỉ khi file thực sự được mã hóa theo ISO-8859-1:
+// Only when the file is genuinely encoded in ISO-8859-1:
 String latin1 = Files.readString(
     Path.of("latin1.txt"), StandardCharsets.ISO_8859_1);
 ```
 
-Đừng thay đổi charset theo kiểu thử-ngẫu-nhiên rồi coi chuỗi “đọc được” là đúng. Sai encoding có thể làm mất hoặc biến dạng dữ liệu. Định dạng như JSON, XML hoặc CSV còn có quy tắc riêng về escape, cấu trúc và ký tự phân cách.
+Do not guess charsets by trial-and-error and assume a "readable" string is correct. A wrong encoding can lose or corrupt data. Formats such as JSON, XML, or CSV also have their own rules for escaping, structure, and delimiters.
 
-## 7. Kiểm tra sự tồn tại và đọc metadata
+## 7. Checking Existence and Reading Metadata
 
-`Files` cung cấp nhiều phương thức để kiểm tra tệp:
+`Files` provides several methods to inspect files:
 
 ```java
 Path path = Path.of("data", "report.csv");
@@ -375,9 +375,9 @@ boolean directory = Files.isDirectory(path);
 boolean readable = Files.isReadable(path);
 ```
 
-**Lưu ý quan trọng:** `Files.exists(path)` và `Files.notExists(path)` **không phải phủ định logic tuyệt đối** của nhau. Nếu Java không thể xác định trạng thái (chẳng hạn do lỗi truy cập), **cả hai đều có thể trả về `false`**.
+**Important note:** `Files.exists(path)` and `Files.notExists(path)` are **not exact logical negations** of each other. If Java cannot determine the status (for example, due to an access error), **both can return `false`**.
 
-Ngoài ra, các kết quả kiểm tra chỉ phản ánh một thời điểm. Một tệp có thể bị tạo, đổi, xóa hoặc thay thế ngay sau đó. Với thao tác quan trọng, hãy gọi API thật và xử lý ngoại lệ thay vì giả định `exists`/`isWritable` bảo đảm thao tác sau chắc chắn thành công.
+Furthermore, check results reflect only a single point in time. A file may be created, modified, deleted, or replaced immediately afterward. For critical operations, call the actual API and handle exceptions rather than assuming `exists`/`isWritable` guarantees the subsequent operation will succeed.
 
 ### BasicFileAttributes
 
@@ -396,15 +396,15 @@ System.out.println(attrs.size());
 System.out.println(attrs.lastModifiedTime());
 ```
 
-`BasicFileAttributes` cung cấp thông tin cơ bản như loại tệp, kích thước, thời gian tạo, thời gian sửa và `fileKey()` (nếu provider hỗ trợ). Một số giá trị thời gian hoặc độ phân giải thuộc tính có thể khác nhau giữa các file system.
+`BasicFileAttributes` provides basic information such as file type, size, creation time, modification time, and `fileKey()` (if supported by the provider). Some timestamp values or attribute resolutions may vary across file systems.
 
-`Files.size(path)` cũng trả về kích thước file theo byte; không dùng nó để suy ra số ký tự Unicode của văn bản. Với symbolic link, nếu yêu cầu kiểm tra chính bản thân link, truyền `LinkOption.NOFOLLOW_LINKS` cho API có hỗ trợ.
+`Files.size(path)` also returns the file size in bytes; do not use it to infer the number of Unicode characters in text. For symbolic links, if you need to inspect the link itself, pass `LinkOption.NOFOLLOW_LINKS` to APIs that support it.
 
-Các quyền truy cập cũng phụ thuộc nền tảng. Ví dụ `Files.getPosixFilePermissions` chỉ phù hợp với file store hỗ trợ thuộc tính POSIX; không giả định mọi file system Windows đều hỗ trợ.
+Access permissions are also platform-dependent. For example, `Files.getPosixFilePermissions` is only suitable for file stores that support POSIX attributes; do not assume all Windows file systems support it.
 
-## 8. Duyệt thư mục bằng list, walk và find
+## 8. Traversing Directories with list, walk, and find
 
-### Files.list: liệt kê một cấp
+### Files.list: Listing One Level
 
 ```java
 Path directory = Path.of("reports");
@@ -417,11 +417,11 @@ try (var entries = Files.list(directory)) {
 }
 ```
 
-`Files.list` trả về stream các entry **trực tiếp** trong thư mục, không tự đi sâu vào các thư mục con. Không có cam kết thứ tự duyệt, nên ví dụ dùng `sorted()` để có kết quả hiển thị ổn định.
+`Files.list` returns a stream of **direct** entries in the directory without descending into subdirectories. Traversal order is not guaranteed, so this example uses `sorted()` for stable output.
 
-Vì stream giữ một tài nguyên thư mục đang mở, **bắt buộc đóng** bằng try-with-resources hoặc cơ chế tương đương. Không nên trả một stream từ `Files.list` ra ngoài phạm vi tài nguyên đã đóng rồi mới cố tiêu thụ nó.
+Because the stream holds an open directory resource, it **must be closed** with try-with-resources or an equivalent mechanism. Do not return a stream from `Files.list` outside the closed resource scope and try to consume it later.
 
-### Files.walk: duyệt cây thư mục theo nhiều cấp
+### Files.walk: Multi-Level Directory Tree Traversal
 
 ```java
 Path root = Path.of("reports");
@@ -437,13 +437,13 @@ try (var paths = Files.walk(root)) {
 }
 ```
 
-`Files.walk` duyệt cây theo chiều sâu, mặc định **không theo symbolic link đến thư mục đích**. Stream chứa cả chính `root`. Dùng `Files.walk(root, maxDepth)` để giới hạn độ sâu khi cần.
+`Files.walk` traverses the tree depth-first and by default **does not follow symbolic links to target directories**. The stream includes `root` itself. Use `Files.walk(root, maxDepth)` to limit depth when needed.
 
-Nếu bật `FileVisitOption.FOLLOW_LINKS`, cần cân nhắc quyền truy cập, khả năng duyệt ra ngoài cây mong muốn và chu trình symbolic link. Đối với tập dữ liệu lớn, `.toList()` trong ví dụ cũng giữ mọi kết quả trong bộ nhớ; thay bằng xử lý tuần tự trên stream nếu không cần giữ danh sách.
+If you enable `FileVisitOption.FOLLOW_LINKS`, consider access permissions, the possibility of traversing outside the intended tree, and symbolic link cycles. For large datasets, `.toList()` in the example also holds all results in memory; replace it with sequential stream processing if you do not need to retain the list.
 
-### Files.find và walkFileTree
+### Files.find and walkFileTree
 
-`Files.find` giúp tìm tệp bằng một predicate nhận cả `Path` và `BasicFileAttributes`:
+`Files.find` lets you search for files using a predicate that receives both `Path` and `BasicFileAttributes`:
 
 ```java
 try (var found = Files.find(
@@ -456,9 +456,9 @@ try (var found = Files.find(
 }
 ```
 
-`Files.find` có thể tránh đọc lại attributes so với việc gọi `Files.walk(...).filter(path -> Files.readAttributes(...))` cho từng phần tử.
+`Files.find` can avoid re-reading attributes compared to calling `Files.walk(...).filter(path -> Files.readAttributes(...))` for every element.
 
-Khi cần kiểm soát lỗi theo từng thư mục, giới hạn độ sâu và xử lý trước/sau khi vào thư mục, dùng `Files.walkFileTree` cùng `FileVisitor`/`SimpleFileVisitor`:
+When you need per-directory error handling, depth limits, and pre/post-directory callbacks, use `Files.walkFileTree` with `FileVisitor`/`SimpleFileVisitor`:
 
 ```java
 import java.io.IOException;
@@ -482,9 +482,9 @@ Files.walkFileTree(tree, new SimpleFileVisitor<Path>() {
 });
 ```
 
-Nếu bài toán chỉ là lấy vài tên file trực tiếp trong một thư mục, `Files.list` đơn giản hơn. Nếu cần duyệt cây phức tạp hoặc xử lý lỗi theo entry, `walkFileTree` giúp biểu diễn rõ hơn.
+If the task is simply to retrieve a few file names directly inside a directory, `Files.list` is simpler. If you need complex tree traversal or per-entry error handling, `walkFileTree` expresses it more clearly.
 
-## 9. Sao chép, di chuyển và đổi tên
+## 9. Copying, Moving, and Renaming
 
 ### Files.copy
 
@@ -500,15 +500,15 @@ Files.createDirectories(backup.getParent());
 Files.copy(source, backup);
 ```
 
-Theo mặc định, `Files.copy` thất bại nếu đích đã tồn tại (trừ trường hợp source và target là cùng tệp theo quy tắc API). Nếu chủ đích muốn thay thế file đích:
+By default, `Files.copy` fails if the target already exists (unless source and target are the same file according to API rules). If you intentionally want to replace the target file:
 
 ```java
 Files.copy(source, backup, StandardCopyOption.REPLACE_EXISTING);
 ```
 
-Có thể yêu cầu sao chép thuộc tính phù hợp bằng `COPY_ATTRIBUTES`, nhưng tập thuộc tính và độ chính xác thời gian sao chép phụ thuộc file system.
+You can request copying compatible attributes with `COPY_ATTRIBUTES`, though the exact set of attributes and timestamp precision copied depends on the file system.
 
-**Sao chép thư mục không đồng nghĩa sao chép đệ quy:** `Files.copy` cho một đường dẫn thư mục chỉ tạo bản sao thư mục ở đích theo hợp đồng API, không tự sao chép mọi tệp con. Để copy cả cây cần chủ động xây dựng thuật toán phù hợp hoặc dùng `walkFileTree`.
+**Copying a directory does not mean recursive copying:** `Files.copy` on a directory path only creates the directory entry at the destination per the API contract, without copying child files. To copy an entire tree, implement an appropriate algorithm or use `walkFileTree`.
 
 ### Files.move
 
@@ -519,7 +519,7 @@ Path finalName = Path.of("data", "final.txt");
 Files.move(draft, finalName);
 ```
 
-`Files.move` dùng để đổi tên hoặc di chuyển file; đường dẫn cũ thường không còn trỏ đến file đó sau khi di chuyển thành công. Thao tác di chuyển qua hai file store có thể có hạn chế khác với rename trong cùng file store.
+`Files.move` renames or moves a file; the old path generally no longer points to that file after a successful move. Moving across two different file stores may have different limitations than renaming within the same file store.
 
 ```java
 Files.move(
@@ -529,9 +529,9 @@ Files.move(
 );
 ```
 
-Chỉ dùng `REPLACE_EXISTING` khi có chủ đích cho phép thay thế dữ liệu ở đích.
+Only use `REPLACE_EXISTING` when you intentionally allow replacing data at the target.
 
-### ATOMIC_MOVE và giới hạn
+### ATOMIC_MOVE and Its Limitations
 
 ```java
 Files.move(
@@ -541,17 +541,17 @@ Files.move(
 );
 ```
 
-`ATOMIC_MOVE` yêu cầu một thao tác di chuyển nguyên tử theo file system. Nếu provider không hỗ trợ, có thể ném `AtomicMoveNotSupportedException`. Đừng mặc định mọi file system, mọi ổ đĩa và mọi kiểu tệp đều hỗ trợ.
+`ATOMIC_MOVE` requests an atomic move operation from the file system. If the provider does not support it, `AtomicMoveNotSupportedException` may be thrown. Do not assume every file system, every drive, and every file type supports it.
 
-Khi `ATOMIC_MOVE` xuất hiện, các option khác có thể bị bỏ qua theo đặc tả; đặc biệt, việc xử lý **target đã tồn tại** là phụ thuộc implementation. Không thể lấy `ATOMIC_MOVE` kết hợp `REPLACE_EXISTING` làm một cam kết thay thế nguyên tử trên mọi hệ điều hành.
+When `ATOMIC_MOVE` is specified, other options may be ignored per the specification; in particular, handling of an **existing target** is implementation-dependent. You cannot rely on combining `ATOMIC_MOVE` with `REPLACE_EXISTING` as a guarantee of atomic replacement across all operating systems.
 
-## 10. Xóa file và thư mục an toàn
+## 10. Deleting Files and Directories Safely
 
 ```java
 Files.delete(Path.of("data", "obsolete.txt"));
 ```
 
-`delete` ném ngoại lệ khi đích không tồn tại hoặc không thể xóa. `deleteIfExists` trả về `false` nếu đích không có, nhưng vẫn có thể ném `IOException` trong các tình huống khác.
+`delete` throws an exception if the target does not exist or cannot be deleted. `deleteIfExists` returns `false` if the target does not exist, but can still throw `IOException` in other situations.
 
 ```java
 boolean removed = Files.deleteIfExists(
@@ -559,15 +559,15 @@ boolean removed = Files.deleteIfExists(
 );
 ```
 
-Muốn xóa một thư mục bằng `Files.delete` thì thư mục thường phải **rỗng**. Nếu thư mục không rỗng, hệ thống có thể ném `DirectoryNotEmptyException`. Không có cơ chế `Files.deleteDirectoryRecursively` mặc định để người dùng vô tình xóa mọi dữ liệu.
+To delete a directory with `Files.delete`, the directory must usually be **empty**. If the directory is not empty, the system may throw `DirectoryNotEmptyException`. There is no default `Files.deleteDirectoryRecursively` method to prevent users from accidentally wiping data.
 
-Khi thật sự cần xóa một cây thư mục, phải có logic đệ quy hoặc `walkFileTree`, xóa tệp con trước rồi xóa thư mục cha. Chỉ thực hiện thao tác này trên vùng dữ liệu **được xác định chắc chắn và thuộc quyền quản lý của ứng dụng**. Với đường dẫn do người dùng đưa vào, cần bảo vệ nghiêm ngặt khỏi path traversal và symbolic link.
+When you genuinely need to delete a directory tree, you must write recursive logic or use `walkFileTree` to delete child files before deleting parent directories. Only perform this operation on data areas **definitely identified and owned by the application**. For user-supplied paths, strictly guard against path traversal and symbolic links.
 
-Nếu `Path` trỏ đến symbolic link, `Files.delete` xóa **bản thân link**, không xóa tệp đích mà link tham chiếu tới.
+If a `Path` points to a symbolic link, `Files.delete` deletes **the link itself**, not the target file the link references.
 
-## 11. Symbolic link và các tình huống dễ nhầm
+## 11. Symbolic Links and Common Pitfalls
 
-Symbolic link là một entry trong file system trỏ đến vị trí khác. Tùy phương thức và option, API có thể thao tác lên link hoặc đối tượng đích.
+A symbolic link is a file system entry pointing to another location. Depending on the method and options, the API may act on the link or on the target object.
 
 ```java
 import java.nio.file.Files;
@@ -579,47 +579,47 @@ Path link = Path.of("data", "current");
 boolean isLink = Files.isSymbolicLink(link);
 
 boolean targetIsDirectory = Files.isDirectory(link);
-// Mặc định thường đi theo symbolic link.
+// By default, typically follows the symbolic link.
 
 boolean entryItselfIsDirectory =
     Files.isDirectory(link, LinkOption.NOFOLLOW_LINKS);
-// Kiểm tra bản thân entry, không đi theo link.
+// Checks the entry itself without following the link.
 ```
 
-Dùng `Files.readSymbolicLink(link)` để lấy đường dẫn đích được lưu trong link khi provider hỗ trợ; đường dẫn trả về có thể là tương đối và chưa chắc đích tồn tại.
+Use `Files.readSymbolicLink(link)` to retrieve the target path stored inside the link when supported by the provider; the returned path may be relative and the target is not guaranteed to exist.
 
-Không dùng `Path.normalize()` như biện pháp đảm bảo file nằm trong một thư mục an toàn. Ví dụ:
+Do not use `Path.normalize()` as a guarantee that a file lies within a safe directory. For example:
 
 ```java
 Path base = Path.of("uploads").toAbsolutePath().normalize();
 Path candidate = base.resolve(userSuppliedName).normalize();
 
 if (!candidate.startsWith(base)) {
-    throw new IllegalArgumentException("Đường dẫn nằm ngoài vùng cho phép");
+    throw new IllegalArgumentException("Path is outside the allowed area");
 }
 ```
 
-Đây là **kiểm tra ranh giới về mặt cú pháp** hữu ích trong một số luồng xử lý, nhưng không đủ làm security boundary đối với dữ liệu không đáng tin cậy: một symbolic link bên trong `uploads` vẫn có thể dẫn ra ngoài, và file system có thể thay đổi giữa lúc kiểm tra và lúc mở.
+This is a useful **syntactic boundary check** in some processing flows, but it is not sufficient as a security boundary for untrusted input: a symbolic link inside `uploads` can still lead outside, and the file system can change between the check and opening the file.
 
-Với yêu cầu an ninh cao, cần thiết kế cơ chế truy cập theo thư mục tin cậy, quyền hệ điều hành, hạn chế symbolic link và cân nhắc `SecureDirectoryStream` khi provider hỗ trợ. Không tự tuyên bố rằng một phép `startsWith` đã giải quyết hoàn toàn directory traversal hay TOCTOU.
+For high-security requirements, design access mechanisms around trusted directories, OS permissions, symbolic link restrictions, and consider `SecureDirectoryStream` when supported by the provider. Do not claim that a `startsWith` check completely solves directory traversal or TOCTOU.
 
-## 12. Lỗi I/O và try-with-resources
+## 12. I/O Errors and try-with-resources
 
-Hầu hết thao tác thực sự truy cập file system có thể thất bại: tệp bị xóa, không đủ quyền, thiếu dung lượng, sai kiểu file, không hỗ trợ option hoặc đường dẫn không hợp lệ.
+Most operations that actually access the file system can fail: the file is deleted, permissions are insufficient, disk space is full, the file type is wrong, an option is unsupported, or the path is invalid.
 
-Một số ngoại lệ thường gặp:
+Common exceptions:
 
-| Ngoại lệ | Tình huống |
+| Exception | Situation |
 |---|---|
-| `NoSuchFileException` | Đường dẫn nguồn/đích cần thiết không tồn tại |
-| `FileAlreadyExistsException` | Tạo file mới nhưng đích đã tồn tại |
-| `AccessDeniedException` | File system không cho phép truy cập |
-| `DirectoryNotEmptyException` | Xóa thư mục vẫn có entry |
-| `AtomicMoveNotSupportedException` | Không hỗ trợ atomic move theo yêu cầu |
-| `FileSystemException` | Lỗi file system có chi tiết về file và lý do |
-| `IOException` | Lỗi I/O tổng quát, bao gồm các lỗi chuyên biệt bên trên |
+| `NoSuchFileException` | A required source or target path does not exist |
+| `FileAlreadyExistsException` | Creating a new file when the target already exists |
+| `AccessDeniedException` | The file system denies access |
+| `DirectoryNotEmptyException` | Deleting a directory that still contains entries |
+| `AtomicMoveNotSupportedException` | Requested atomic move is not supported |
+| `FileSystemException` | File system error with details about the file and reason |
+| `IOException` | General I/O error, including the specific errors above |
 
-Ví dụ xử lý phân biệt trường hợp file không tồn tại và lỗi khác:
+Example distinguishing a missing file from other errors:
 
 ```java
 import java.io.IOException;
@@ -634,20 +634,20 @@ try {
     String text = Files.readString(config, StandardCharsets.UTF_8);
     System.out.println(text);
 } catch (NoSuchFileException exception) {
-    System.err.println("Chưa có tệp cấu hình: " + exception.getFile());
+    System.err.println("Configuration file not found: " + exception.getFile());
 } catch (IOException exception) {
-    System.err.println("Không đọc được cấu hình: " + exception.getMessage());
+    System.err.println("Could not read configuration: " + exception.getMessage());
     throw exception;
 }
 ```
 
-Không bắt `IOException` rồi trả về một chuỗi rỗng tùy tiện nếu chuỗi rỗng có thể bị hiểu thành dữ liệu hợp lệ. Khi lỗi có ý nghĩa cần caller xử lý, hãy truyền lỗi ra ngoài hoặc chuyển thành một kiểu kết quả phù hợp với hợp đồng ứng dụng.
+Do not catch `IOException` and arbitrarily return an empty string if an empty string could be misinterpreted as valid data. When an error is meaningful for the caller to handle, propagate it or convert it into a result type matching the application contract.
 
-**Try-with-resources** cần dùng cho `InputStream`, `OutputStream`, `BufferedReader`, `BufferedWriter`, các stream từ `Files.list`, `Files.walk`, `Files.find` và `Files.lines`. Riêng `readString`/`writeString` tự quản lý tài nguyên I/O bên trong nên không yêu cầu caller đóng đối tượng kết quả.
+**Try-with-resources** should be used for `InputStream`, `OutputStream`, `BufferedReader`, `BufferedWriter`, and streams returned by `Files.list`, `Files.walk`, `Files.find`, and `Files.lines`. By contrast, `readString`/`writeString` manage their internal I/O resources themselves and do not require the caller to close the returned object.
 
-## 13. Ghi thay thế file: tránh để lại nội dung dở dang
+## 13. Replacing a File: Avoiding Partial Content
 
-Ghi trực tiếp vào một file đang chứa dữ liệu quan trọng bằng chế độ `TRUNCATE_EXISTING` có thể khiến file bị cắt và chỉ ghi được một phần nếu tiến trình gặp lỗi. Một chiến lược phổ biến là ghi vào **file tạm cùng thư mục**, rồi chuyển sang đích:
+Writing directly to a file that holds important data using `TRUNCATE_EXISTING` can leave the file truncated and only partially written if the process fails. A common strategy is to write to a **temporary file in the same directory**, then move it to the target:
 
 ```java
 import java.io.IOException;
@@ -694,17 +694,17 @@ static void replaceText(Path target, String content) throws IOException {
 }
 ```
 
-Đây là **mẫu minh họa** cho thao tác thay thế tệp có kiểm soát, không phải một giao dịch hoàn chỉnh. Khi provider hỗ trợ `ATOMIC_MOVE`, cách xử lý trường hợp đích đã tồn tại có thể khác nhau giữa các file system; lệnh có thể thất bại thay vì thay thế. Nhánh fallback dùng `REPLACE_EXISTING` **không còn bảo đảm atomic**.
+This is an **illustrative pattern** for controlled file replacement, not a complete transaction. When the provider supports `ATOMIC_MOVE`, how an existing target is handled can vary across file systems; the call may fail instead of replacing. The fallback branch using `REPLACE_EXISTING` **no longer guarantees atomicity**.
 
-Ngoài ra, atomic rename không đồng nghĩa với khả năng khôi phục sau khi mất điện; nếu cần cam kết về durability, đồng bộ dữ liệu và thư mục cần được thiết kế theo hệ điều hành và yêu cầu lưu trữ. Với cấu hình có nhiều file phải cập nhật cùng lúc, một lần move cũng không tạo transaction xuyên nhiều tệp.
+Furthermore, an atomic rename does not equate to power-loss recovery; if durability guarantees are required, data and directory synchronization must be designed around the operating system and storage requirements. For configurations involving multiple files updated together, a single move does not create a multi-file transaction either.
 
-Nếu một hệ thống khác có thể thay đổi `target` đồng thời, cần thêm chiến lược điều phối hoặc kiểm soát phiên bản, không chỉ dùng file tạm.
+If another system can modify `target` concurrently, additional coordination or version control strategies are needed beyond merely using a temporary file.
 
-## 14. Chương trình thực hành hoàn chỉnh
+## 14. Complete Practice Program
 
-Chương trình sau tự tạo một **thư mục tạm riêng**, ghi hai dòng UTF-8, sao chép và đổi tên file, liệt kê thư mục, so sánh nội dung, rồi chỉ dọn dẹp chính cây thư mục tạm mà nó đã tạo. Điều này giúp thực hành mà không chủ động đụng vào tệp nghiệp vụ có sẵn.
+The following program creates its own **dedicated temporary directory**, writes two UTF-8 lines, copies and renames a file, lists the directory, compares file contents, and cleans up only the temporary directory tree it created. This lets you practice without touching existing business files.
 
-Lưu thành `Nio2FileDemo.java`:
+Save as `Nio2FileDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -725,7 +725,7 @@ public class Nio2FileDemo {
 
             Files.writeString(
                 source,
-                "Xin chào Java 27\n",
+                "Hello Java 27\n",
                 StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE
@@ -733,14 +733,14 @@ public class Nio2FileDemo {
 
             Files.writeString(
                 source,
-                "Dòng thứ hai\n",
+                "Second line\n",
                 StandardCharsets.UTF_8,
                 StandardOpenOption.APPEND,
                 StandardOpenOption.WRITE
             );
 
             String content = Files.readString(source, StandardCharsets.UTF_8);
-            System.out.println("Số dòng: " + content.lines().count());
+            System.out.println("Line count: " + content.lines().count());
 
             Path copied = reports.resolve("copy.txt");
             Files.copy(source, copied);
@@ -753,15 +753,15 @@ public class Nio2FileDemo {
                     .map(path -> path.getFileName().toString())
                     .sorted()
                     .toList();
-                System.out.println("Tệp: " + names);
+                System.out.println("Files: " + names);
             }
 
             System.out.println(
-                "Cùng nội dung: " + (Files.mismatch(source, archived) == -1L)
+                "Same content: " + (Files.mismatch(source, archived) == -1L)
             );
         } finally {
-            // root do chính chương trình vừa tạo; không thay bằng đường
-            // dẫn bên ngoài hoặc đường dẫn từ người dùng không tin cậy.
+            // root was created by this program; do not replace with an
+            // external path or an untrusted user-supplied path.
             try (var paths = Files.walk(root)) {
                 var ownedEntries = paths
                     .sorted(Comparator.reverseOrder())
@@ -776,72 +776,72 @@ public class Nio2FileDemo {
 }
 ```
 
-Chạy với JDK 27:
+Run with JDK 27:
 
 ```shell
 javac Nio2FileDemo.java
 java Nio2FileDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Số dòng: 2
-Tệp: [archived.txt, notes.txt]
-Cùng nội dung: true
+Line count: 2
+Files: [archived.txt, notes.txt]
+Same content: true
 ```
 
-`Files.mismatch(a, b)` trả `-1` nếu hai tệp có cùng nội dung byte; nếu khác nhau, nó trả vị trí byte khác đầu tiên. Trong `finally`, các đường dẫn được sắp theo thứ tự ngược để xóa tệp và thư mục con trước khi xóa thư mục cha. Đoạn dọn dẹp này chỉ an toàn nhờ `root` được tạo bởi `Files.createTempDirectory` ngay trong chương trình; **không** sao chép nguyên mẫu để xóa một đường dẫn tùy ý.
+`Files.mismatch(a, b)` returns `-1` if the two files have identical byte contents; if they differ, it returns the position of the first mismatching byte. In `finally`, paths are sorted in reverse order so files and subdirectories are deleted before their parent directories. This cleanup snippet is safe only because `root` was created by `Files.createTempDirectory` within the program itself; **do not** copy this snippet as-is to delete an arbitrary path.
 
-Nếu thao tác dọn dẹp cũng thất bại, `IOException` sẽ được báo ra caller. Trong hệ thống thực tế cần cân nhắc cách ghi nhận ngoại lệ, giữ lại tệp để điều tra và bảo đảm lỗi cleanup không làm mất thông tin về lỗi chính.
+If the cleanup operation also fails, an `IOException` will be propagated to the caller. In production systems, consider how to log exceptions, retain files for investigation, and ensure cleanup errors do not mask information about the primary error.
 
-## 15. Chọn API và tránh những hiểu lầm phổ biến
+## 15. Choosing APIs and Avoiding Common Misconceptions
 
-| Nhu cầu | Lựa chọn phù hợp | Điều cần nhớ |
+| Need | Suitable choice | Things to remember |
 |---|---|---|
-| Xây đường dẫn tương thích file system | `Path.of` và `resolve` | Không ghép chuỗi `/` thủ công |
-| Tạo thư mục nhiều cấp | `Files.createDirectories` | Không bảo đảm rollback mọi thư mục khi lỗi |
-| Tạo file nhưng không ghi đè | `Files.createFile` hoặc `CREATE_NEW` | Tránh kiểm tra `exists` rồi tạo |
-| Đọc tệp UTF-8 nhỏ | `Files.readString` | Toàn bộ nội dung vào bộ nhớ |
-| Ghi nội dung văn bản | `Files.writeString` | Chọn CREATE_NEW/APPEND/TRUNCATE rõ ràng |
-| Đọc file log lớn | `Files.lines` hoặc `newBufferedReader` | Đóng stream/reader đúng cách |
-| Sao chép toàn bộ file | `Files.copy` | Không copy đệ quy cả cây thư mục |
-| Đổi tên hay di chuyển | `Files.move` | Kiểm tra chính sách thay thế và atomic |
-| Liệt kê một cấp | `Files.list` | Không bảo đảm thứ tự, phải đóng stream |
-| Duyệt nhiều cấp | `Files.walk`, `walkFileTree` | Cẩn thận symbolic link và quyền |
-| Xem thông tin tệp | `Files.readAttributes` | Thuộc tính phụ thuộc file store |
-| Xóa một entry | `Files.deleteIfExists` | Thư mục thường phải rỗng |
-| Tệp tạm | `Files.createTempFile/Directory` | Quy hoạch vòng đời và cleanup |
-| Dữ liệu không tin cậy | Kiểm tra đường dẫn + biện pháp file-system-aware | `normalize` không tự chặn symlink/race |
+| Build file-system-compatible paths | `Path.of` and `resolve` | Do not manually concatenate `/` strings |
+| Create multi-level directories | `Files.createDirectories` | Does not guarantee rolling back all directories on error |
+| Create a file without overwriting | `Files.createFile` or `CREATE_NEW` | Avoid checking `exists` before creating |
+| Read small UTF-8 text files | `Files.readString` | Loads entire content into memory |
+| Write text content | `Files.writeString` | Explicitly choose CREATE_NEW/APPEND/TRUNCATE |
+| Read large log files | `Files.lines` or `newBufferedReader` | Close the stream/reader properly |
+| Copy an entire file | `Files.copy` | Does not recursively copy a directory tree |
+| Rename or move | `Files.move` | Check replacement policy and atomicity |
+| List one level | `Files.list` | No ordering guarantee; must close stream |
+| Traverse multiple levels | `Files.walk`, `walkFileTree` | Be careful with symbolic links and permissions |
+| Inspect file metadata | `Files.readAttributes` | Attributes depend on the file store |
+| Delete an entry | `Files.deleteIfExists` | Directories must usually be empty |
+| Temporary files | `Files.createTempFile/Directory` | Plan lifecycle and cleanup |
+| Untrusted input | Path validation + file-system-aware measures | `normalize` alone does not prevent symlinks/races |
 
-### Checklist trước khi đưa chức năng I/O vào sản phẩm
+### Checklist Before Shipping I/O Features to Production
 
-1. **Đường dẫn xuất phát từ đâu?** Working directory, cấu hình tin cậy hay input người dùng?
-2. **File có thể rất lớn không?** Có cần đọc streaming thay vì `readString`/`readAllBytes`?
-3. **Charset được xác định chưa?** Với văn bản, UTF-8 thường là lựa chọn tốt; không tự suy encoding theo máy.
-4. **File đã tồn tại thì sao?** Từ chối, nối thêm, thay thế hay tạo phiên bản mới?
-5. **Cần tính nguyên tử hoặc độ bền dữ liệu tới mức nào?** Atomic move không đồng nghĩa transaction/durability.
-6. **Tài nguyên nào phải đóng?** Reader, writer, input/output stream, directory stream.
-7. **Có symbolic link, path traversal, race condition hoặc quyền hạn file system không?**
-8. **Có cần thứ tự hiển thị ổn định không?** Liệt kê file rồi `sorted` thay vì dựa vào thứ tự của file system.
-9. **Khi lỗi xảy ra, caller phải biết gì?** Giữ nguyên nguyên nhân `IOException`, không nuốt lỗi.
-10. **Nếu tạo file tạm, ai chịu trách nhiệm dọn dẹp?** Chỉ xóa dữ liệu trong vùng do ứng dụng sở hữu.
+1. **Where do paths come from?** Working directory, trusted configuration, or user input?
+2. **Could files be very large?** Should you stream instead of calling `readString`/`readAllBytes`?
+3. **Is the charset explicitly defined?** For text, UTF-8 is usually a good choice; do not rely on the machine's default encoding.
+4. **What if the file already exists?** Reject, append, replace, or create a new version?
+5. **What level of atomicity or durability is required?** Atomic move does not mean transaction or durability.
+6. **Which resources must be closed?** Readers, writers, input/output streams, directory streams.
+7. **Are there symbolic links, path traversal, race conditions, or file system permission concerns?**
+8. **Is a stable display order needed?** List files and `sorted` them instead of relying on file system order.
+9. **When errors occur, what should the caller know?** Preserve the `IOException` cause; do not swallow errors.
+10. **If temporary files are created, who is responsible for cleanup?** Only delete data within areas owned by the application.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1 — Cấu trúc thư mục:** Từ `Path.of("storage")`, tạo `storage/2026/reports/monthly.txt` bằng `resolve`; tạo thư mục cha với `Files.createDirectories`; ghi chuỗi UTF-8 mà không được ghi đè tệp đã tồn tại.
+**Exercise 1 — Directory structure:** Starting from `Path.of("storage")`, build `storage/2026/reports/monthly.txt` using `resolve`; create parent directories with `Files.createDirectories`; write a UTF-8 string without overwriting an existing file.
 
-**Bài 2 — Đếm dòng log:** Viết phương thức nhận `Path` và trả số dòng chứa `WARN` bằng `Files.lines`. Dùng try-with-resources và khai báo `throws IOException`.
+**Exercise 2 — Count log lines:** Write a method taking a `Path` and returning the number of lines containing `WARN` using `Files.lines`. Use try-with-resources and declare `throws IOException`.
 
-**Bài 3 — Đổi tên file:** Giả sử `draft.txt` tồn tại. Viết `Files.move` để đổi thành `final.txt` trong cùng thư mục mà không ghi đè đích. Nếu `final.txt` đã tồn tại, bạn mong đợi điều gì?
+**Exercise 3 — Rename a file:** Assume `draft.txt` exists. Write `Files.move` to rename it to `final.txt` in the same directory without overwriting the target. If `final.txt` already exists, what do you expect?
 
-**Bài 4 — Path normalization:** So sánh `Path.of("a", "b", "..", "c").normalize()` với `toRealPath()`. Trường hợp nào cần truy cập file system?
+**Exercise 4 — Path normalization:** Compare `Path.of("a", "b", "..", "c").normalize()` with `toRealPath()`. Which case requires accessing the file system?
 
-**Bài 5 — Symbolic link:** Vì sao `base.resolve(input).normalize().startsWith(base)` chưa đủ để bảo vệ file upload? Nêu ít nhất một tình huống liên quan tới symbolic link.
+**Exercise 5 — Symbolic links:** Why is `base.resolve(input).normalize().startsWith(base)` insufficient to protect file uploads? Give at least one scenario involving a symbolic link.
 
-**Bài 6 — File lớn:** Một file log dài nhiều GB. Vì sao `Files.readAllLines` không phù hợp? Hãy nêu API đọc tuần tự thích hợp.
+**Exercise 6 — Large files:** A log file is several GBs long. Why is `Files.readAllLines` unsuitable? Name an appropriate sequential reading API.
 
-### Đáp án gợi ý
+### Suggested Answers
 
 ```java
 import java.io.IOException;
@@ -857,7 +857,7 @@ Path monthly = base.resolve("2026")
 
 Files.createDirectories(monthly.getParent());
 Files.writeString(
-    monthly, "Tổng kết tháng\n", StandardCharsets.UTF_8,
+    monthly, "Monthly summary\n", StandardCharsets.UTF_8,
     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
 );
 
@@ -868,22 +868,22 @@ static long countWarnings(Path file) throws IOException {
 }
 ```
 
-Với bài 3, dùng `Files.move(draft, finalName)` mà không truyền `REPLACE_EXISTING`; nếu đích tồn tại, thao tác mặc định thất bại thay vì được phép ghi đè. Với bài 4, `normalize` chỉ rút gọn đường dẫn ở mức cú pháp còn `toRealPath` truy cập file system và yêu cầu đích tồn tại. Bài 5 yêu cầu nhận biết symbolic link bên trong base có thể dẫn tới file nằm ngoài base. Bài 6 dùng `Files.lines` hoặc `Files.newBufferedReader` để đọc dần thay vì nạp tất cả vào bộ nhớ.
+For Exercise 3, call `Files.move(draft, finalName)` without passing `REPLACE_EXISTING`; if the target exists, the operation fails by default instead of overwriting. For Exercise 4, `normalize` only simplifies the path syntactically, whereas `toRealPath` accesses the file system and requires the target to exist. Exercise 5 requires recognizing that a symbolic link inside `base` can point to a file outside `base`. Exercise 6 uses `Files.lines` or `Files.newBufferedReader` to read incrementally instead of loading everything into memory.
 
-## 17. Tổng kết
+## 17. Summary
 
-Trong Java 27, `Path` là cách biểu diễn đường dẫn hiện đại, còn `Files` cung cấp các thao tác tệp và thư mục của NIO.2. Khi thiết kế I/O, cần phân biệt rõ **mô tả đường dẫn** với **truy cập file system**, lựa chọn chế độ mở file, charset, cách xử lý tài nguyên và chính sách lỗi.
+In Java 27, `Path` is the modern representation of paths, while `Files` provides NIO.2 file and directory operations. When designing I/O, clearly distinguish **describing a path** from **accessing the file system**, and choose appropriate file open modes, charsets, resource management, and error policies.
 
-Những nguyên tắc quan trọng nhất là: dùng `Path.of`/`resolve` để xây đường dẫn; dùng `Files` cho thao tác thực tế; đọc tuần tự khi file lớn; luôn đóng stream/reader và directory stream; không giả định thứ tự duyệt; không coi `Files.exists` hoặc `Path.normalize` là bảo đảm an ninh; và xác định rõ khi nào được phép thay thế, di chuyển hoặc xóa dữ liệu. Làm đúng các điểm này sẽ giúp mã I/O dễ bảo trì và hoạt động đáng tin cậy hơn trên nhiều file system.
+The most important principles are: use `Path.of`/`resolve` to build paths; use `Files` for actual operations; read sequentially for large files; always close streams/readers and directory streams; do not assume traversal order; do not treat `Files.exists` or `Path.normalize` as security guarantees; and explicitly define when replacing, moving, or deleting data is permitted. Following these principles keeps I/O code maintainable and reliable across file systems.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 API — Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): tạo, tách, kết hợp, normalize, toAbsolutePath và toRealPath.
-- [Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): tạo file/thư mục, readString/writeString, copy/move/delete, list/walk/find, metadata.
-- [Java SE 27 API — StandardOpenOption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardOpenOption.html): CREATE_NEW, CREATE, APPEND, TRUNCATE_EXISTING, SYNC và DSYNC.
-- [Java SE 27 API — StandardCopyOption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardCopyOption.html): REPLACE_EXISTING, COPY_ATTRIBUTES và ATOMIC_MOVE.
-- [Java SE 27 API — LinkOption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/LinkOption.html): NOFOLLOW_LINKS và ngữ nghĩa symbolic link.
-- [Java SE 27 API — BasicFileAttributes](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): các thuộc tính cơ bản của file.
-- [Java SE 27 API — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): xử lý tệp và thư mục trong quá trình duyệt cây.
-- [Java SE 27 API — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác theo directory entry để giảm một số rủi ro race condition khi provider hỗ trợ.
-- [Java SE 27 API — StandardCharsets](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn, bao gồm UTF-8.
+- [Java SE 27 API — Path](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): creating, splitting, combining, normalizing, `toAbsolutePath`, and `toRealPath`.
+- [Java SE 27 API — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): creating files/directories, `readString`/`writeString`, copy/move/delete, `list`/`walk`/`find`, metadata.
+- [Java SE 27 API — StandardOpenOption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW`, `CREATE`, `APPEND`, `TRUNCATE_EXISTING`, `SYNC`, and `DSYNC`.
+- [Java SE 27 API — StandardCopyOption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardCopyOption.html): `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, and `ATOMIC_MOVE`.
+- [Java SE 27 API — LinkOption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` and symbolic link semantics.
+- [Java SE 27 API — BasicFileAttributes](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): basic file attributes.
+- [Java SE 27 API — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): handling files and directories during tree traversal.
+- [Java SE 27 API — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-entry-relative operations to reduce certain race condition risks when supported by the provider.
+- [Java SE 27 API — StandardCharsets](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets, including UTF-8.

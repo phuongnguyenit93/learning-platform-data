@@ -1,41 +1,41 @@
-# Chu kỳ lấy mẫu và giá trị biểu thị không có số liệu trong Java System Metrics
+# Sampling Intervals and Unavailable-Metric Sentinels in Java System Metrics
 
-> **Bối cảnh:** Java 14 → **Số liệu hệ thống**. Bài làm rõ chu kỳ lấy mẫu, khoảng thời gian quan sát của các số liệu CPU/OS, cách hiểu giá trị âm biểu thị không có dữ liệu và sự khác biệt giữa polling MXBean với sự kiện JFR định kỳ. `com.sun.management.OperatingSystemMXBean.getCpuLoad()` xuất hiện từ **Java 14**; toàn bộ API và ví dụ bên dưới vẫn phù hợp Java 17+ và JDK hiện hành, không dạy phương thức đã deprecated như giải pháp mới.
+> **Context:** Java 14 → **System Metrics**. This lesson clarifies sampling intervals, observation windows of CPU/OS metrics, how to interpret negative values indicating missing data, and the difference between polling MXBeans and periodic JFR events. `com.sun.management.OperatingSystemMXBean.getCpuLoad()` was introduced in **Java 14**; all APIs and examples below remain valid in Java 17+ and current JDKs, without teaching deprecated methods as new solutions.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **khoảng poll**, **cửa sổ đo nội bộ**, **event period** và **độ trễ callback**.
-2. Đọc `getCpuLoad()`, `getProcessCpuLoad()`, `getSystemLoadAverage()`, `getProcessCpuTime()` mà không nhầm ý nghĩa và đơn vị.
-3. Phân biệt **0.0 = CPU rảnh theo phép đo hợp lệ** với **giá trị âm = không có số liệu**.
-4. Hiểu vì sao lần đầu gọi các CPU load APIs có khoảng quan sát **không xác định** và không cam kết nhận số đo hợp lệ ngay lập tức.
-5. Nhận biết người gọi khác có thể ảnh hưởng cửa sổ đo của `getCpuLoad()`, dù ứng dụng tự poll một nhịp cố định.
-6. Dùng timestamp, đồng hồ monotonic và trạng thái mẫu để xuất metrics đáng tin cậy.
-7. Tính CPU utilization từ chênh lệch `getProcessCpuTime()`, loại bỏ các mẫu không hợp lệ.
-8. Phân biệt JFR `jdk.CPULoad#period` với OS MXBean recent CPU usage và callback `RecordingStream.onEvent`.
-9. Viết/chạy ba chương trình Java 17+ gồm live polling, phép phân loại mẫu có output cố định và JFR periodic streaming.
-10. Thiết kế dashboard không biến unavailable thành zero, không hiển thị mẫu cũ như mẫu mới và có metric coverage.
-11. Hiểu ảnh hưởng của container/OS/runtime image và áp dụng checklist test, xử lý sự cố.
+1. Distinguish **polling interval**, **internal observation window**, **event period**, and **callback latency**.
+2. Read `getCpuLoad()`, `getProcessCpuLoad()`, `getSystemLoadAverage()`, and `getProcessCpuTime()` without confusing meanings and units.
+3. Distinguish **`0.0` = CPU idle per a valid measurement** from **negative value = no metric available**.
+4. Understand why the first invocation of CPU load APIs has an **undefined** observation interval and offers no guarantee of returning a valid measurement immediately.
+5. Recognize that other callers can affect `getCpuLoad()`'s observation window even if your application polls at a fixed cadence.
+6. Use timestamps, monotonic clocks, and sample statuses to emit reliable metrics.
+7. Compute CPU utilization from `getProcessCpuTime()` deltas while rejecting invalid samples.
+8. Distinguish JFR `jdk.CPULoad#period` from OS MXBean recent CPU usage and `RecordingStream.onEvent` callbacks.
+9. Write and run three Java 17+ programs covering live polling, deterministic sample classification, and JFR periodic streaming.
+10. Design dashboards that never turn unavailable into zero, never show stale samples as fresh, and track metric coverage.
+11. Understand the impact of containers/OS/runtime images and apply testing and troubleshooting checklists.
 
-**Nguyên tắc:** Tần suất chương trình **gọi** một API không nhất thiết là chu kỳ mà API **đo** dữ liệu. Và **missing không phải 0**.
+**Principle:** How often your program **calls** an API is not necessarily the period over which the API **measures** data. And **missing is not zero**.
 
-## 2. Phân biệt nguồn và kiểu metric
+## 2. Distinguishing Metric Sources and Types
 
-Java cung cấp nhiều nguồn chẩn đoán:
+Java provides several diagnostic sources:
 
-| Nguồn | API | Giá trị | Ý nghĩa thời gian |
+| Source | API | Value | Time Semantics |
 | --- | --- | --- | --- |
-| OS MXBean chuẩn | `java.lang.management.OperatingSystemMXBean` | `getSystemLoadAverage()`, `getAvailableProcessors()` | Load average 1 phút, CPU hữu dụng nhìn từ JVM |
-| OS MXBean mở rộng | `com.sun.management.OperatingSystemMXBean` | `getCpuLoad()`, `getProcessCpuLoad()` | Recent CPU load theo khoảng đo do implementation quyết định |
-| OS MXBean mở rộng | `getProcessCpuTime()` | Counter CPU time tích lũy, đơn vị nanoseconds | Cần hai lần đo hợp lệ để tính một rate |
-| JFR | `jdk.CPULoad` và `RecordingStream` | Periodic event CPU metrics | Event phát định kỳ, consumer nhận sau flush/dispatch |
-| ThreadMXBean | `java.lang.management.ThreadMXBean` | CPU time theo platform thread | Counter có thể unavailable/disabled |
-| Runtime/MemoryMXBean | `Runtime` và các memory beans | Heap/processor state | Snapshot, không đồng nghĩa recent CPU load |
+| Standard OS MXBean | `java.lang.management.OperatingSystemMXBean` | `getSystemLoadAverage()`, `getAvailableProcessors()` | 1-minute load average, available CPUs seen by JVM |
+| Extended OS MXBean | `com.sun.management.OperatingSystemMXBean` | `getCpuLoad()`, `getProcessCpuLoad()` | Recent CPU load over an implementation-defined interval |
+| Extended OS MXBean | `getProcessCpuTime()` | Cumulative CPU time counter, nanoseconds | Requires two valid reads to compute a rate |
+| JFR | `jdk.CPULoad` and `RecordingStream` | Periodic CPU metric events | Events emitted periodically, received by consumer after flush/dispatch |
+| ThreadMXBean | `java.lang.management.ThreadMXBean` | CPU time per platform thread | Counter may be unavailable/disabled |
+| Runtime/MemoryMXBean | `Runtime` and memory beans | Heap/processor state | Snapshot, not synonymous with recent CPU load |
 
-### 2.1. Hai interfaces trùng tên
+### 2.1. Two Interfaces Sharing the Same Name
 
-`ManagementFactory.getOperatingSystemMXBean()` trả interface chuẩn `java.lang.management.OperatingSystemMXBean` (module `java.management`). Với JDK có extension management, object còn implement `com.sun.management.OperatingSystemMXBean` (module `jdk.management`).
+`ManagementFactory.getOperatingSystemMXBean()` returns the standard interface `java.lang.management.OperatingSystemMXBean` (module `java.management`). On JDKs with the management extension, the object also implements `com.sun.management.OperatingSystemMXBean` (module `jdk.management`).
 
 ```java
 java.lang.management.OperatingSystemMXBean base =
@@ -44,143 +44,143 @@ java.lang.management.OperatingSystemMXBean base =
 
 if (base instanceof com.sun.management.OperatingSystemMXBean os) {
     double cpu = os.getCpuLoad();
-    // Xử lý theo miền giá trị và trạng thái availability.
+    // Handle according to value range and availability status.
 }
 ```
 
-Đây là đoạn minh họa bên trong method, không phải chương trình tự chạy. Kiểm tra `instanceof` giúp không giả định mọi JVM/remote implementation đều cung cấp extension.
+This is an illustrative snippet inside a method, not a runnable standalone program. Checking `instanceof` avoids assuming every JVM/remote implementation provides the extension.
 
-### 2.2. Tên API còn áp dụng trong Java hiện hành
+### 2.2. API Names Still Applicable in Current Java
 
-Theo Javadoc Java SE 25, các method sau có từ **Java 14** và tiếp tục hỗ trợ:
+Per Java SE 25 Javadoc, the following methods date from **Java 14** and remain supported:
 
-- `getCpuLoad()`: recent CPU usage của operating environment.
-- `getTotalMemorySize()` và `getFreeMemorySize()`: các số liệu memory tương ứng.
+- `getCpuLoad()`: recent CPU usage of the operating environment.
+- `getTotalMemorySize()` and `getFreeMemorySize()`: corresponding memory metrics.
 
-Các tên lịch sử `getSystemCpuLoad()`, `getTotalPhysicalMemorySize()` và `getFreePhysicalMemorySize()` được **deprecated since Java 14**; trong code mới hãy dùng các method thay thế nêu trên. `getProcessCpuLoad()` và `getProcessCpuTime()` cũng vẫn là API được tài liệu hóa, không cần dùng tên cũ.
+Historical names `getSystemCpuLoad()`, `getTotalPhysicalMemorySize()`, and `getFreePhysicalMemorySize()` have been **deprecated since Java 14**; in new code use the replacement methods listed above. `getProcessCpuLoad()` and `getProcessCpuTime()` also remain documented APIs without needing old names.
 
-Bài tập trung vào chu kỳ và số liệu unavailable, không xem sự có mặt của một getter là bằng chứng OS lúc nào cũng có dữ liệu cho getter đó.
+This lesson focuses on intervals and unavailable metrics, never treating the presence of a getter as proof the OS always has data for that getter.
 
-## 3. Bốn mốc thời gian không thể gộp làm một
+## 3. Four Timelines That Cannot Be Merged into One
 
-Giả sử một monitor dự định đọc CPU mỗi giây:
+Suppose a monitor plans to read CPU every second:
 
 ```text
 App poll:     t0         t1         t2         t3
               |----------|----------|----------|
-              schedule ~1 giây, có thể trễ bởi scheduler
+              scheduled ~1s, may be delayed by scheduler
 
 MXBean:       [recent observation windows]
-              phụ thuộc implementation và caller trước đó
+              depends on implementation and prior callers
 
 JFR producer:    E0          E1         E2
-                 |  period do JFR cấu hình
+                 |  period configured in JFR
 
 JFR consumer:        C0             C1      C2
-                      |  thêm đệm/flush/dispatch
+                      |  plus buffering/flush/dispatch
 ```
 
-1. **Polling interval:** Khoảng giữa các lần ứng dụng gọi một method; tự đặt qua `Thread.sleep()`, `ScheduledExecutorService` hoặc framework.
-2. **Observation interval:** Khoảng mà `getCpuLoad()` và `getProcessCpuLoad()` dùng để tính recent usage. Javadoc ghi rõ **implementation-specific** và thường liên quan thời lượng kể từ lần gọi trước.
-3. **Event period:** Setting `jdk.CPULoad#period` trong JFR, hoặc `withPeriod(Duration)`, điều chỉnh nhịp tạo periodic event.
-4. **Callback/arrival latency:** Thời gian từ event được tạo đến lúc consumer nhận; chịu ảnh hưởng của flush, batch, thread scheduling và callback work.
+1. **Polling interval:** The span between application calls to a method; configured via `Thread.sleep()`, `ScheduledExecutorService`, or a framework.
+2. **Observation interval:** The window `getCpuLoad()` and `getProcessCpuLoad()` use to compute recent usage. Javadoc states explicitly it is **implementation-specific** and often relates to the duration since the previous call.
+3. **Event period:** Setting `jdk.CPULoad#period` in JFR, or `withPeriod(Duration)`, controlling the cadence at which periodic events are emitted.
+4. **Callback/arrival latency:** Time from event creation until the consumer receives it; affected by flushing, batching, thread scheduling, and callback work.
 
-**Không có hợp đồng:** `Thread.sleep(1000)` → method được gọi đúng cách nhau 1000 ms → MXBean đo đúng 1000 ms → JFR callback đúng mỗi 1000 ms. Đây là bốn khái niệm khác nhau.
+**There is no contract saying:** `Thread.sleep(1000)` → method called exactly 1000 ms apart → MXBean measures exactly 1000 ms → JFR callback fires strictly every 1000 ms. These are four distinct concepts.
 
-### 3.1. Khoảng gọi thực tế cần được đo
+### 3.1. Actual Call Spacing Must Be Measured
 
-`Thread.sleep(1000)` chỉ yêu cầu thread nghỉ tối thiểu khoảng một giây; nó có thể thức dậy muộn do scheduler, GC, CPU throttling. Để xem khoảng cách giữa hai lần lấy mẫu, dùng `System.nanoTime()`:
+`Thread.sleep(1000)` only requests the thread sleep for roughly one second minimum; it can wake late due to scheduling, GC, or CPU throttling. To measure the gap between two samples, use `System.nanoTime()`:
 
 ```java
 long t0 = System.nanoTime();
-// Đọc mẫu thứ nhất.
+// Read first sample.
 
 Thread.sleep(1000);
 
 long t1 = System.nanoTime();
-// Đọc mẫu thứ hai.
+// Read second sample.
 
 double actualSeconds = (t1 - t0) / 1_000_000_000.0;
 ```
 
-Đây là đoạn minh họa trong một method `throws InterruptedException`. `actualSeconds` phản ánh khoảng do caller quan sát, **không** chứng minh MXBean cũng đo chính xác khoảng đó. `System.nanoTime()` phục vụ tính elapsed time; không phải Unix timestamp. Muốn gắn mốc lịch cho dashboard, dùng thêm `Instant.now()`.
+This is an illustrative snippet inside a method declaring `throws InterruptedException`. `actualSeconds` reflects the interval observed by the caller; it **does not** prove the MXBean measured that exact span. `System.nanoTime()` is for measuring elapsed duration, not Unix timestamps. To attach wall-clock timestamps for dashboards, also record `Instant.now()`.
 
-## 4. `getCpuLoad()` — CPU usage của môi trường
+## 4. `getCpuLoad()` — Environment CPU Usage
 
-Javadoc `com.sun.management.OperatingSystemMXBean.getCpuLoad()` Java SE 25 quy định:
+Java SE 25 Javadoc for `com.sun.management.OperatingSystemMXBean.getCpuLoad()` specifies:
 
-- Trả một `double` trong **`[0.0,1.0]`** khi có dữ liệu hợp lệ.
-- `0.0` nghĩa là CPUs nhàn rỗi trong recent period.
-- `1.0` nghĩa là CPUs bận toàn bộ trong recent period.
-- Giá trị trong khoảng thể hiện mức sử dụng tương đối.
-- **Giá trị âm** nghĩa là CPU usage **không có số liệu**.
-- Chu kỳ quan sát do **implementation quyết định**.
-- Ở **lần gọi đầu tiên**, recent observation period **không xác định**.
-- Các caller khác có thể ảnh hưởng observation interval và kết quả.
+- Returns a `double` in **`[0.0,1.0]`** when valid data is available.
+- `0.0` means CPUs were idle during the recent period.
+- `1.0` means CPUs were busy the entire recent period.
+- Intermediate values represent relative utilization.
+- **Negative value** means CPU usage is **unavailable**.
+- Observation interval is **implementation-defined**.
+- On the **first invocation**, the recent observation period is **undefined**.
+- Other callers can affect the observation interval and return value.
 
-| Raw value | Diễn giải |
+| Raw Value | Interpretation |
 | ---: | --- |
-| `0.0` | Hợp lệ: 0% CPU usage |
-| `0.125` | Hợp lệ: 12,5% |
-| `0.75` | Hợp lệ: 75% |
-| `1.0` | Hợp lệ: 100% |
-| `-1.0` | **UNAVAILABLE**, không phải -100% |
-| `-0.01` | **UNAVAILABLE** vì Javadoc nói negative, không chỉ đúng `-1.0` |
-| `NaN` hoặc `Infinity` | Không thuộc miền API công bố; nên phân loại **INVALID** |
-| `1.1` | Vượt miền `[0,1]`, nên phân loại **INVALID** |
+| `0.0` | Valid: 0% CPU usage |
+| `0.125` | Valid: 12.5% |
+| `0.75` | Valid: 75% |
+| `1.0` | Valid: 100% |
+| `-1.0` | **UNAVAILABLE**, not -100% |
+| `-0.01` | **UNAVAILABLE** because Javadoc specifies negative, not solely `-1.0` |
+| `NaN` or `Infinity` | Outside the documented API range; classify as **INVALID** |
+| `1.1` | Exceeds `[0,1]`; classify as **INVALID** |
 
-**Không đổi `-1.0` thành `0.0`.** Nếu bạn làm vậy, dashboard nói hệ thống không dùng CPU dù thực tế collector chưa đo được.
+**Do not convert `-1.0` to `0.0`.** If you do, the dashboard reports zero CPU usage even though the collector actually failed to obtain a measurement.
 
-### 4.1. Lần đầu không có cam kết giá trị
+### 4.1. No Value Guarantee on the First Call
 
-Câu «first observation period is undefined» không đồng nghĩa lần đầu *luôn* trả -1. Có JVM trả negative trong lần đầu; có JVM có thể trả một ratio hợp lệ. Logic đúng là kiểm tra **giá trị thực tế của từng lần gọi** chứ không dựa vào chỉ số lần gọi.
+"First observation period is undefined" does not mean the first call *always* returns -1. Some JVMs return a negative number on the first call; others may return a valid ratio. The right logic is to inspect the **actual value returned on each call** rather than branching on invocation count.
 
-Tương tự, «sau lần thứ hai chắc chắn có dữ liệu» cũng không phải bảo đảm. Nếu OS không hỗ trợ metric, một số mẫu hoặc tất cả mẫu có thể unavailable.
+Likewise, "data is guaranteed after the second call" is not promised. If the OS does not support the metric, some or all samples may remain unavailable.
 
-### 4.2. Caller khác có thể làm thay đổi cửa sổ
+### 4.2. Other Callers Can Alter the Window
 
-Ví dụ:
+Example:
 
 ```text
 Collector A: t=0.0s              t=1.0s
 Collector B:         t=0.4s               t=1.4s
 ```
 
-Nếu implementation dùng lần gọi gần nhất để xác định window, A không chắc luôn đo đúng 1.0 giây từ lần trước của **riêng A**. Java API Note cảnh báo các observers khác có thể tác động observation interval.
+If the implementation uses the most recent invocation to define its window, A is not guaranteed to measure a full 1.0 second since **A's own** prior call. The Java API Note warns that other observers can impact the observation interval.
 
-Một thiết kế vận hành tốt là có **một sampler chung** rồi chia sẻ giá trị đã được đánh dấu timestamp/status cho nhiều thành phần. Không để nhiều dashboard, library, autoscaler đọc cùng MXBean với polling nhịp rất ngắn và khác nhau nếu điều đó làm nhiễu phép đo.
+A sound operational design uses a **single shared sampler** and distributes timestamped/status-tagged values to consumers. Do not let multiple dashboards, libraries, and autoscalers poll the same MXBean on short conflicting schedules if that perturbs measurements.
 
-## 5. `getProcessCpuLoad()` — recent usage của JVM process
+## 5. `getProcessCpuLoad()` — Recent Usage of the JVM Process
 
-`getProcessCpuLoad()` có miền kết quả tương tự:
+`getProcessCpuLoad()` has a similar output domain:
 
-- Ratio hợp lệ: `[0.0,1.0]`.
+- Valid ratio: `[0.0,1.0]`.
 - Negative: unavailable.
 - First observation period undefined.
 - Recent observation interval implementation-specific.
-- Có thể bị ảnh hưởng bởi caller khác.
+- Can be affected by other callers.
 
-Khác `getCpuLoad()` ở **scope**: metric chỉ CPU usage **của JVM process**, bao gồm application threads **và** các internal JVM threads như GC/JIT. Nó không phải metric CPU riêng của một Java thread.
+It differs from `getCpuLoad()` in **scope**: the metric covers only the CPU usage **of the JVM process**, including application threads **and** internal JVM threads such as GC/JIT. It is not a CPU metric for a single Java thread.
 
-Giả sử:
+Suppose:
 
 ```text
 overallCpuLoad = 0.80   -> 80%
 processCpuLoad = 0.15   -> 15%
 ```
 
-Có thể nghi ngờ phần đáng kể CPU load đến từ các processes khác, nhưng không suy ra chính xác «65% thuộc một process cụ thể». Scope, thời gian quan sát và container/VM accounting có thể khác nhau.
+You may suspect significant CPU load comes from other processes, but do not conclude "exactly 65% belongs to a specific process". Scopes, observation times, and container/VM accounting may differ.
 
-**Lưu ý làm tròn:** Raw process CPU `0.002` là 0,2%; ép về số nguyên `(int)(cpu*100)` sẽ in 0 nhưng không có nghĩa số liệu 0 tuyệt đối. Nên giữ raw double trong telemetry; làm tròn chỉ tại tầng hiển thị.
+**Rounding note:** Raw process CPU `0.002` is 0.2%; truncating via `(int)(cpu*100)` prints 0 even though the true value is non-zero. Store raw doubles in telemetry and round only at the display layer.
 
-## 6. `getSystemLoadAverage()` — một phút nhưng không phải CPU %
+## 6. `getSystemLoadAverage()` — One Minute, but Not CPU %
 
-`java.lang.management.OperatingSystemMXBean.getSystemLoadAverage()` trả **system load average của một phút**, liên quan số runnable entities đang chạy hoặc chờ processor. OS có thể dùng cơ chế làm mượt và công thức riêng.
+`java.lang.management.OperatingSystemMXBean.getSystemLoadAverage()` returns the **1-minute system load average**, related to the number of runnable entities running or waiting for a processor. The OS may apply its own smoothing and formulas.
 
-- Nonnegative → có số liệu hợp lệ.
-- Negative → không có số liệu.
-- Giá trị **lớn hơn 1** hoàn toàn có thể hợp lệ.
-- Gọi method mỗi 100 ms không biến nó thành «load average 100 ms».
+- Non-negative → valid measurement.
+- Negative → unavailable.
+- Values **greater than 1** can be completely valid.
+- Calling the method every 100 ms does not turn it into a "100 ms load average".
 
 ```java
 var bean = java.lang.management.ManagementFactory
@@ -189,19 +189,19 @@ double avg = bean.getSystemLoadAverage();
 System.out.println(avg < 0 ? "UNAVAILABLE" : avg);
 ```
 
-Đây là snippet trong method; stdout phụ thuộc OS.
+This is a snippet inside a method; stdout depends on the OS.
 
-Một load average `4.0` **không phải 400% CPU**. Dù bạn chia load average cho `availableProcessors()` để tạo chỉ báo mang tính tương đối, đó vẫn không phải `getCpuLoad()` theo Java API. Trong container, số processors khả dụng và scope của load average có thể khác nhau.
+A load average of `4.0` **is not 400% CPU**. Even if you divide load average by `availableProcessors()` to produce a relative indicator, that still is not `getCpuLoad()` under the Java API. In containers, available processor counts and load-average scopes can diverge.
 
-## 7. `getProcessCpuTime()` — counter CPU time, không phải CPU load
+## 7. `getProcessCpuTime()` — CPU Time Counter, Not CPU Load
 
-`com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` trả CPU time tích lũy của JVM process tính bằng **nanoseconds** (đơn vị ns, độ chính xác không nhất thiết đến từng ns).
+`com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` returns cumulative CPU time of the JVM process in **nanoseconds** (ns units, though accuracy is not necessarily down to single nanoseconds).
 
-- Kết quả **`-1`** là sentinel **operation not supported**.
-- Counter không phải CPU phần trăm; nó có thể tăng hơn một giây CPU time trong một giây wall time nếu nhiều threads chạy song song.
-- Để suy ra usage, cần ít nhất hai mẫu hợp lệ từ **cùng process** và elapsed wall time hợp lệ.
+- Return value **`-1`** is the sentinel for **operation not supported**.
+- This counter is not a CPU percentage; it can grow by more than one CPU-second per wall-second when multiple threads run in parallel.
+- Deriving utilization requires at least two valid samples from the **same process** and a valid elapsed wall-time interval.
 
-Ví dụ toán học:
+Mathematical example:
 
 ```text
 wall:    0s       -> 1s          deltaWall = 1s
@@ -211,45 +211,45 @@ coreEquivalents = deltaCPU / deltaWall = 2 cores
 normalizedCpu   = deltaCPU / (deltaWall * availableCPUs)
 ```
 
-Với 4 CPUs: normalized CPU = `2/(1*4)=50%`. Với 2 CPUs: normalized CPU = `2/(1*2)=100%`. Đây là phép chuẩn hóa **do collector định nghĩa**, không phải con số mà mọi version của `getProcessCpuLoad()` bắt buộc phải khớp.
+With 4 CPUs: normalized CPU = `2/(1*4)=50%`. With 2 CPUs: normalized CPU = `2/(1*2)=100%`. This is a **collector-defined** normalization, not a figure every JDK version's `getProcessCpuLoad()` is required to match.
 
-### 7.1. Khi nào không được tính delta?
+### 7.1. When Must You Not Compute a Delta?
 
-Đừng lấy chênh lệch nếu:
+Do not compute a delta if:
 
-1. Một trong hai CPU counters là `-1`.
-2. Counter sau nhỏ hơn counter trước do reset, restart hoặc không cùng source.
+1. Either CPU counter is `-1`.
+2. The later counter is smaller than the earlier counter due to reset, restart, or mismatched sources.
 3. `deltaWall <= 0`.
-4. CPU count denominator bằng 0 hoặc không thể xác định cùng scope.
-5. Đo qua thay đổi CPU quota/affinity lớn mà vẫn giả định số CPU luôn cố định.
-6. Poll quá dày khiến counter chưa cập nhật theo độ phân giải thực tế.
+4. The CPU count denominator is 0 or cannot be determined for the same scope.
+5. Measurement spans a major CPU quota/affinity change while assuming constant CPU count.
+6. Polling is too fast for the counter's actual update resolution.
 
-Khi gặp điều kiện trên, trả **UNAVAILABLE/INVALID** với lý do, không dùng 0 để thay thế.
+Under those conditions, emit **UNAVAILABLE/INVALID** with a reason rather than substituting 0.
 
-## 8. Sentinel phải đọc theo từng API, không có `-1` chung cho mọi metric
+## 8. Sentinels Must Be Read Per API — There Is No Universal `-1` Rule
 
-| API | Quy tắc unavailable theo tài liệu | Chú ý |
+| API | Documented Unavailable Rule | Notes |
 | --- | --- | --- |
-| `getCpuLoad()` | **Bất kỳ giá trị âm** | `0.0` là idle hợp lệ |
-| `getProcessCpuLoad()` | **Bất kỳ giá trị âm** | Không phải CPU của một Java thread |
-| `getSystemLoadAverage()` | **Bất kỳ giá trị âm** | Load average có thể > 1 |
-| `getProcessCpuTime()` | Chính xác **`-1`** | Counter CPU time ns |
-| `getCommittedVirtualMemorySize()` | Chính xác **`-1`** khi không hỗ trợ | Byte count, không phải CPU load |
-| `ThreadMXBean.getThreadCpuTime(id)` | **`-1`** khi thread không sống/không tồn tại, measurement disabled hoặc virtual thread theo JDK hiện hành | Phải kiểm tra khả năng hỗ trợ và enabled |
-| `getFreeMemorySize()` / `getTotalMemorySize()` | Theo contract memory method tương ứng | Không tự suy ra negative CPU rule cho mọi memory getter |
-| JFR `jdk.CPULoad` | Có thể **không có event trong khoảng quan sát** | Event vắng mặt khác với event có giá trị 0 |
+| `getCpuLoad()` | **Any negative value** | `0.0` is valid idle |
+| `getProcessCpuLoad()` | **Any negative value** | Not the CPU of one Java thread |
+| `getSystemLoadAverage()` | **Any negative value** | Load average can be > 1 |
+| `getProcessCpuTime()` | Exactly **`-1`** | CPU time counter in ns |
+| `getCommittedVirtualMemorySize()` | Exactly **`-1`** when unsupported | Byte count, not CPU load |
+| `ThreadMXBean.getThreadCpuTime(id)` | **`-1`** when thread is not alive/doesn't exist, measurement disabled, or virtual thread per current JDK | Must verify support and enabled status |
+| `getFreeMemorySize()` / `getTotalMemorySize()` | Per corresponding memory method contract | Do not generalize CPU negative rules to every memory getter |
+| JFR `jdk.CPULoad` | May have **no event in the observation interval** | Absent event differs from an event with value 0 |
 
-**Ba trạng thái phân biệt:**
+**Three distinct statuses:**
 
-- **OK:** API trả dữ liệu đúng miền (kể cả 0).
-- **UNAVAILABLE:** API trả sentinel mà tài liệu nói là thiếu dữ liệu.
-- **INVALID:** API trả value ngoài miền chuẩn, chẳng hạn `NaN` hoặc CPU load > 1.
+- **OK:** API returned a value in valid range (including 0).
+- **UNAVAILABLE:** API returned a documented sentinel indicating missing data.
+- **INVALID:** API returned an out-of-range value, such as `NaN` or CPU load > 1.
 
-Ngoài ra ở tầng collector có thể có **STALE** (có mẫu cũ nhưng chưa có mẫu mới đúng hạn) và **NOT_SAMPLED** (collector chưa chạy hoặc task bị lỗi).
+At the collector layer, you can also track **STALE** (had an older valid sample, but no fresh sample arrived on time) and **NOT_SAMPLED** (collector not started, task failed, or source disabled).
 
-## 9. Ví dụ Java 17+ 1: poll MXBean ba lần, dữ liệu live
+## 9. Java 17+ Example 1: Polling MXBean Three Times with Live Data
 
-Chương trình hoàn chỉnh, đã được biên dịch bằng `javac --release 17` và chạy thử. Lưu file **`CpuSamplingDemo.java`**:
+Complete program, compiled with `javac --release 17` and tested. Save file **`CpuSamplingDemo.java`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -295,14 +295,14 @@ public class CpuSamplingDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17+ có module `jdk.management`:
+Compile/run with JDK 17+ containing `jdk.management`:
 
 ```bash
 javac --release 17 CpuSamplingDemo.java
 java CpuSamplingDemo
 ```
 
-**Một stdout thực tế từ lần chạy thử** (không phải kết quả cố định):
+**Actual stdout from a test run** (not a fixed result):
 
 ```text
 sample=1 env=UNAVAILABLE process=3.5% load-average=UNAVAILABLE process-cpu-time=AVAILABLE
@@ -310,23 +310,23 @@ sample=2 env=50.8% process=0.3% load-average=UNAVAILABLE process-cpu-time=AVAILA
 sample=3 env=46.9% process=0.2% load-average=UNAVAILABLE process-cpu-time=AVAILABLE
 ```
 
-**Giải thích code:**
+**Code explanation:**
 
-1. `ManagementFactory` lấy bean chuẩn, `instanceof` bảo đảm extension tồn tại trước khi dùng.
-2. `getCpuLoad()` và `getProcessCpuLoad()` lấy hai scopes khác nhau.
-3. `load` hiển thị negative/non-finite là UNAVAILABLE và ngoài khoảng > 1 là OUT_OF_RANGE; trong hệ thống thực cần phân loại non-finite là INVALID như phần 8.
-4. `getSystemLoadAverage()` chỉ kiểm tra nonnegative; không nhân 100 như CPU fraction.
-5. `getProcessCpuTime()` dùng `>= 0` để quyết định counter có dữ liệu, không coi nó là percentage.
-6. `Thread.sleep(1000)` đặt nhịp gọi gần một giây, không ràng buộc observation interval của MXBean.
-7. Chương trình kết thúc hữu hạn sau ba samples; không tạo background scheduler còn chạy.
+1. `ManagementFactory` retrieves the standard bean, and `instanceof` ensures the extension exists before use.
+2. `getCpuLoad()` and `getProcessCpuLoad()` read two distinct scopes.
+3. `load` displays negative/non-finite as UNAVAILABLE and > 1 as OUT_OF_RANGE; in real systems classify non-finite as INVALID per Section 8.
+4. `getSystemLoadAverage()` checks only non-negativity; do not multiply by 100 like a CPU fraction.
+5. `getProcessCpuTime()` uses `>= 0` to decide whether the counter has data, without treating it as a percentage.
+6. `Thread.sleep(1000)` sets roughly a one-second call cadence without constraining the MXBean's observation interval.
+7. The program terminates cleanly after three samples without leaving a background scheduler running.
 
-**Không thể hardcode stdout:** Mỗi OS/JDK/container và mức tải CPU khác nhau; ngay lần đầu một API cũng có thể trả giá trị hợp lệ hoặc unavailable. Điều có thể QA là code compile được, phân loại đúng miền giá trị và không in CPU âm thành phần trăm.
+**Cannot hardcode stdout:** Every OS/JDK/container and CPU load differs; even the first sample may be valid or unavailable. What QA can verify is that the code compiles, classifies value ranges properly, and never prints negative CPU as a percentage.
 
-## 10. Ví dụ Java 17+ 2: dữ liệu giả lập có output chính xác
+## 10. Java 17+ Example 2: Synthetic Inputs with Exact Output
 
-Đây là chương trình để unit-test logic «0 khác missing» và công thức counter delta **không phụ thuộc OS**.
+This program unit-tests the "0 differs from missing" logic and counter-delta formulas **independently of the OS**.
 
-Lưu file **`MetricSemanticsDemo.java`**:
+Save file **`MetricSemanticsDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -369,7 +369,7 @@ javac --release 17 MetricSemanticsDemo.java
 java MetricSemanticsDemo
 ```
 
-**Stdout chính xác** (đã kiểm thử trên JDK hiện hành với target Java 17):
+**Exact stdout** (verified on current JDK targeting Java 17):
 
 ```text
 negative=UNAVAILABLE
@@ -381,33 +381,33 @@ two-on-two=100.0%
 invalid-delta=UNAVAILABLE
 ```
 
-**Cách diễn giải:**
+**Interpretation:**
 
-- Negative = không có dữ liệu.
-- 0 = phép đo hợp lệ, 0%.
-- `NaN` không được hợp đồng CPU load quy định làm missing sentinel → INVALID.
-- Delta 2 giây CPU trong 1 giây wall = 2 core-equivalents; chia cho bốn CPUs bằng 50%, chia cho hai bằng 100%.
-- Không tính delta nếu giá trị CPU time là sentinel.
+- Negative = no data available.
+- 0 = valid measurement, 0%.
+- `NaN` is not defined as a missing sentinel by the CPU load contract → INVALID.
+- A delta of 2 CPU seconds in 1 wall second = 2 core-equivalents; divided by four CPUs is 50%, divided by two is 100%.
+- Do not compute a delta when a CPU time value is a sentinel.
 
-**Mẫu synthetic này chỉ kiểm tra công thức**, không xác minh phép đo thực trong container, không giả định CPU count không thể thay đổi. Trong code production cần lấy hai giá trị CPU time hợp lệ, wall elapsed đo bằng `System.nanoTime()`, tránh trộn samples trước/sau restart.
+**This synthetic sample only validates the formulas**; it does not verify live container measurements or assume CPU count cannot change. Production code must obtain two valid CPU time values, measure wall elapsed time with `System.nanoTime()`, and avoid mixing samples before/after restarts.
 
-## 11. JFR periodic event: `period` riêng, không phải MXBean polling
+## 11. JFR Periodic Event: Separate `period`, Not MXBean Polling
 
-JFR ghi sự kiện của JVM. Với loại `jdk.CPULoad` hỗ trợ periodic settings, có thể cấu hình:
+JFR records JVM events. For `jdk.CPULoad`, which supports periodic settings, you can configure:
 
 ```java
 stream.enable("jdk.CPULoad")
       .withPeriod(java.time.Duration.ofSeconds(1));
 ```
 
-Đây là snippet trong method có biến `stream` kiểu `RecordingStream`, không phải chương trình độc lập.
+This is a snippet inside a method with a `RecordingStream` variable `stream`, not a standalone program.
 
-Tài liệu `jdk.jfr` Java SE 25 cho ví dụ tên setting **`jdk.CPULoad#period`** với giá trị **`"1 s"`**. Setting `period` điều khiển nhịp producer **phát loại event định kỳ**; nó không hứa mỗi giây callback `onEvent` chắc chắn chạy đúng một lần.
+Java SE 25 `jdk.jfr` documentation illustrates setting **`jdk.CPULoad#period`** to **`"1 s"`**. The `period` setting governs the producer's **periodic event-emission cadence**; it does not promise that the `onEvent` callback runs exactly once every second.
 
 ```text
 JFR timer/periodic producer
        |
-       +-- thu thập event
+       +-- collects event
        |
        v
 JFR buffer / flush / batch
@@ -419,25 +419,25 @@ EventStream consumer dispatch
 onEvent(event)
 ```
 
-**Tách các trường hợp:**
+**Separate these cases:**
 
-- Event bị disable → không có dữ liệu ghi.
-- Recording vừa start, chạy quá ngắn → có thể chưa có event phù hợp.
-- Event đã ghi nhưng chưa flush → callback có thể chưa thấy.
-- Consumer chậm hoặc close sớm → thiếu callback quan sát được.
-- OS không hỗ trợ một nguồn metrics → không mặc định có event hợp lệ.
+- Event disabled → no data recorded.
+- Recording just started and ran too briefly → matching events may not exist yet.
+- Event recorded but not yet flushed → callback may not have seen it yet.
+- Slow consumer or early close → fewer observed callbacks.
+- OS lacks support for a metric source → do not assume valid events are guaranteed.
 
-Không có event **không** đồng nghĩa CPU 0%. Và JFR event with period **không** có cùng semantics với gọi `getCpuLoad()` qua MXBean.
+No event **does not** mean 0% CPU. And a periodic JFR event **does not** share the exact semantics of calling `getCpuLoad()` via MXBean.
 
-### 11.1. `onFlush` không phải lệnh ép flush mỗi giây
+### 11.1. `onFlush` Does Not Force a Flush Every Second
 
-Nếu đăng ký `stream.onFlush(action)`, callback đó được gọi theo cơ chế stream khi dữ liệu đã flush; nó **không** đặt lịch flush cho mỗi CPU sample, không đảm bảo `period=1s` tạo một batch 1s.
+Registering `stream.onFlush(action)` invokes that callback according to the stream's flushing mechanism when data has been flushed; it **does not** schedule a flush for each CPU sample or guarantee `period=1s` delivers 1-second batches.
 
-Độ trễ nhận event qua JFR gồm buffering, dispatch, callback scheduling. Một event có `getEndTime()` trước timestamp tại callback; khi phân tích event time, ưu tiên trường thời gian của `RecordedEvent` và giữ arrival time riêng nếu cần.
+JFR event arrival latency includes buffering, dispatch, and callback scheduling. An event's `getEndTime()` precedes the callback timestamp; when analyzing event timelines, prefer `RecordedEvent` timestamps and track arrival time separately if needed.
 
-## 12. Ví dụ Java 17+ 3: quan sát JFR `jdk.CPULoad`
+## 12. Java 17+ Example 3: Observing JFR `jdk.CPULoad`
 
-Lưu file **`JfrCpuPeriodDemo.java`**:
+Save file **`JfrCpuPeriodDemo.java`**:
 
 ```java
 import java.time.Duration;
@@ -474,14 +474,14 @@ public class JfrCpuPeriodDemo {
 }
 ```
 
-Biên dịch/chạy trên JDK 17+ có module `jdk.jfr`:
+Compile/run on JDK 17+ with `jdk.jfr`:
 
 ```bash
 javac --release 17 JfrCpuPeriodDemo.java
 java JfrCpuPeriodDemo
 ```
 
-**Một ví dụ stdout thực tế** (không phải output cố định):
+**Example real stdout** (not fixed output):
 
 ```text
 cpu-event jvmUser=0.0 jvmSystem=0.03625074028968811 machineTotal=0.4518463909626007
@@ -489,54 +489,54 @@ cpu-event jvmUser=0.0021144445054233074 jvmSystem=0.003700277768075466 machineTo
 observed-so-far=2
 ```
 
-**Giải thích:** `seen` là bộ đếm callback đã nhận tới lúc main đọc `seen.get()`; không nhất thiết bằng số events được tạo/ghi trong toàn bộ vòng đời recording. `startAsync()` chạy consumer ở thread riêng; `AtomicInteger` giúp chia sẻ count an toàn. `Thread.sleep(3500)` không hứa chính xác bao nhiêu lần callback. `try-with-resources` dừng stream khi rời block.
+**Explanation:** `seen` counts callbacks received by the time `main` reads `seen.get()`; it need not equal total events produced/recorded over the entire recording lifetime. `startAsync()` runs the consumer on a separate thread; `AtomicInteger` shares the count safely. `Thread.sleep(3500)` does not promise an exact callback count. `try-with-resources` stops the stream on block exit.
 
-Ba field `jvmUser`, `jvmSystem` và `machineTotal` là các giá trị của event `jdk.CPULoad`. **Đừng áp đặt sentinel contract của MXBean `getCpuLoad()` cho mọi field JFR**: một event có schema riêng và sự vắng mặt của event không phải numeric zero. Kiểm tra event field metadata trên JDK đang chạy nếu xây collector lâu dài.
+The three fields `jvmUser`, `jvmSystem`, and `machineTotal` belong to the `jdk.CPULoad` event. **Do not apply the MXBean `getCpuLoad()` sentinel contract blindly to all JFR fields**: events have their own schemas, and an absent event is not numeric zero. Inspect event field metadata on your target JDK when building long-lived collectors.
 
-## 13. Đặt lịch polling đúng cách
+## 13. Scheduling Polling Properly
 
-Ví dụ đơn giản `Thread.sleep()` phù hợp demo ngắn. Trong service chạy dài hạn, có thể dùng `ScheduledExecutorService`:
+Simple `Thread.sleep()` fits short demos. In long-running services, use `ScheduledExecutorService`:
 
 ```java
-// Snippet đặt trong service có vòng đời quản lý rõ:
+// Snippet placed inside a service with clear lifecycle management:
 java.util.concurrent.ScheduledExecutorService scheduler =
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
 
 var task = scheduler.scheduleAtFixedRate(() -> {
-    // Đọc MXBean, kiểm tra negative/invalid,
-    // ghi timestamp thực tế và publish sample.
+    // Read MXBean, check for negative/invalid,
+    // record actual timestamp and publish sample.
 }, 0, 1, java.util.concurrent.TimeUnit.SECONDS);
 
-// Khi service dừng:
+// On service shutdown:
 task.cancel(false);
 scheduler.shutdown();
 ```
 
-**Đây chỉ là đoạn code minh họa**, không phải chương trình Java hoàn chỉnh. Trong code thật, xử lý exception trong task để một lần lỗi không làm lịch định kỳ bị dừng, giới hạn công việc và shutdown scheduler đúng vòng đời.
+**This is only an illustrative snippet**, not a complete Java program. In real code, catch exceptions inside the task so a single error does not halt periodic scheduling, keep task work bounded, and shut down the scheduler cleanly.
 
-### 13.1. Fixed rate và fixed delay
+### 13.1. Fixed Rate vs. Fixed Delay
 
-- `scheduleAtFixedRate` cố bám lịch định sẵn. Nếu task chạy chậm, lần sau có thể khởi động muộn hoặc gần lần trước để bám lịch.
-- `scheduleWithFixedDelay` đợi một delay sau khi task **kết thúc** rồi mới khởi chạy tiếp; start-to-start thường dài hơn delay.
-- Cả hai **không** thay đổi internal observation interval của `getCpuLoad()`, chỉ thay nhịp gọi.
+- `scheduleAtFixedRate` attempts to adhere to a fixed cadence. If a task runs slowly, subsequent runs may start late or back-to-back to catch up.
+- `scheduleWithFixedDelay` waits a fixed delay after the previous task **finishes** before starting the next; start-to-start spacing is typically longer than the delay.
+- Neither changes the internal observation interval of `getCpuLoad()`; they change only the call cadence.
 
-Việc tăng polling từ 1 giây xuống 1 ms **không bảo đảm chất lượng mẫu tăng**; có thể chỉ đọc các giá trị quá dày so với độ phân giải thật, làm nhiễu dữ liệu và tăng overhead.
+Increasing polling from 1 second to 1 ms **does not guarantee better sample accuracy**; it may simply read faster than underlying counter granularity, adding noise and overhead.
 
-### 13.2. Các mốc nên lưu với mỗi sample
+### 13.2. Metadata to Store with Every Sample
 
-Một collector nên ghi:
+A collector should record:
 
-- **`Instant.now()`** tại thời điểm lấy để biểu diễn thời gian lịch.
-- **`System.nanoTime()`** khi cần elapsed duration nội bộ cùng JVM.
-- Giá trị raw và **status** đã được chuẩn hóa.
-- Nguồn metric và unit (`ratio`, `ns`, `bytes`, `load-average`).
-- Target poll period, và thực tế sample spacing nếu quan trọng.
+- **`Instant.now()`** at capture time to represent wall-clock calendar time.
+- **`System.nanoTime()`** when internal elapsed durations within the same JVM are needed.
+- Raw value and normalized **status**.
+- Metric source and unit (`ratio`, `ns`, `bytes`, `load-average`).
+- Target poll period, and actual sample spacing if important.
 
-Không dùng `System.nanoTime()` như timestamp Unix epoch hoặc so trực tiếp giữa JVM khác nhau.
+Never use `System.nanoTime()` as a Unix epoch timestamp or compare it directly across different JVMs.
 
-## 14. Mô hình trạng thái: OK, UNAVAILABLE, INVALID, STALE
+## 14. Status Model: OK, UNAVAILABLE, INVALID, STALE
 
-Một hệ thống telemetry có thể biểu diễn:
+A telemetry system can model samples as:
 
 ```text
 MetricSample:
@@ -546,52 +546,52 @@ MetricSample:
   status: "OK"
   value: 0.42
 
-Khi không có số liệu:
+When unavailable:
   status: "UNAVAILABLE"
   value: null
   reason: "negative CPU-load sentinel"
 ```
 
-Đây là **mô hình dữ liệu minh họa**, không phải class Java chuẩn hay JSON bắt buộc.
+This is an **illustrative data model**, not a standard Java class or mandatory JSON format.
 
-Các trạng thái:
+Statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **OK** | Có một value đúng miền; **0.0 vẫn hợp lệ** |
-| **UNAVAILABLE** | API báo không có số liệu, ví dụ CPU load negative |
-| **INVALID** | API trả non-finite/out-of-range, hoặc phép tính delta sai |
-| **STALE** | Từng có sample hợp lệ, nhưng chưa có sample mới đúng thời hạn |
-| **NOT_SAMPLED** | Collector chưa chạy, task bị lỗi hoặc nguồn bị disable |
-| **UNSUPPORTED** | Operation rõ ràng không được platform hỗ trợ, ví dụ counter CPU time = -1 |
+| **OK** | Value within valid range; **`0.0` is still valid** |
+| **UNAVAILABLE** | API reported no data, e.g., negative CPU load |
+| **INVALID** | API returned non-finite/out-of-range, or delta calculation was invalid |
+| **STALE** | Had a prior valid sample, but no fresh sample arrived within deadline |
+| **NOT_SAMPLED** | Collector has not run, task failed, or source is disabled |
+| **UNSUPPORTED** | Operation explicitly unsupported by platform, e.g., CPU time counter = -1 |
 
-Đừng gắn timestamp «bây giờ» cho một sample 30 giây trước rồi hiển thị như số đo mới. Tình trạng stale phải có cơ chế báo và thời điểm last success.
+Do not stamp "now" onto a sample from 30 seconds ago and display it as a current reading. Stale states must surface a warning and the timestamp of the last successful sample.
 
-### 14.1. Sai lầm thay unavailable bằng zero
+### 14.1. The Mistake of Replacing Unavailable with Zero
 
 ```java
 double cpu = os.getCpuLoad();
 if (cpu < 0) {
-    cpu = 0.0; // SAI: tạo ra một số đo CPU idle giả.
+    cpu = 0.0; // WRONG: fabricates an idle CPU measurement.
 }
 ```
 
-Đúng hơn:
+Better:
 
 ```java
 double cpu = os.getCpuLoad();
 if (!Double.isFinite(cpu) || cpu < 0 || cpu > 1) {
-    // Không publish 0.0; publish trạng thái và lý do.
+    // Do not publish 0.0; publish status and reason.
 } else {
-    // 0.0 và mọi giá trị [0,1] đều là hợp lệ.
+    // 0.0 and any value in [0,1] are valid.
 }
 ```
 
-Hai snippets giả định có biến `os` là extended OS MXBean và đặt bên trong method. Với số đo CPU âm, trạng thái **UNAVAILABLE**; non-finite hoặc ngoài khoảng được giữ riêng là **INVALID**, không trộn hết vào zero.
+Both snippets assume `os` is an extended OS MXBean inside a method. Negative CPU measurements get status **UNAVAILABLE**; non-finite or out-of-range values are kept distinct as **INVALID** rather than all being collapsed to zero.
 
-### 14.2. Một missing sample có thể làm trung bình sai
+### 14.2. One Missing Sample Can Skew an Average
 
-Giả sử ba mốc:
+Suppose three samples:
 
 ```text
 t0: 20%   OK
@@ -599,23 +599,23 @@ t1: -1    UNAVAILABLE
 t2: 40%   OK
 ```
 
-Lấy trung bình `(20+0+40)/3=20%` sau khi biến -1 thành 0 là **sai**. Có thể tính average `(20+40)/2=30%` trên **hai mẫu OK**, đồng thời báo coverage **2/3 samples**, nhưng không được gọi đó là average chính xác của cả khoảng chưa đo nếu các trọng số thời gian cũng không được biết.
+Averaging `(20+0+40)/3=20%` after turning -1 into 0 is **wrong**. You can compute an average of `(20+40)/2=30%` over the **two OK samples**, while reporting **2/3 sample coverage**, without claiming it is the exact average of the entire unmeasured period if time weights are also unknown.
 
-Với time series, có thể để gap/unavailable thay vì nối đường xuyên khoảng thiếu dữ liệu. Nếu ứng dụng nội suy để hiển thị, phải ghi chú «estimated», không giả vờ đã đo được.
+In time series, leave a gap/unavailable marker instead of drawing a line across missing intervals. If the UI interpolates for display, label it "estimated" rather than pretending it was measured.
 
-## 15. Container, VM và scope OS có thể làm số liệu khác nhau
+## 15. Containers, VMs, and OS Scopes Can Change Reported Numbers
 
-OS MXBean trả thông tin về **operating environment**. Môi trường đó có thể là hệ điều hành vật lý, VM hoặc container:
+The OS MXBean reports information about the **operating environment**. That environment may be a physical OS, a VM, or a container:
 
-- **CPU quota:** Giới hạn lượng CPU time tổng cộng một container được sử dụng.
-- **CPU cpuset/affinity:** Giới hạn logical CPUs process có thể chạy trên đó.
-- **Available processors của JVM:** Số processors JVM dùng cho nhiều heuristics; có thể khác physical cores.
-- **Host process khác:** Có thể góp CPU load ngoài JVM process.
-- **OS/platform support:** Một số getters có thể không có dữ liệu, trả sentinel theo contract.
+- **CPU quota:** caps total CPU time a container may consume.
+- **CPU cpuset/affinity:** restricts which logical CPUs the process can run on.
+- **JVM available processors:** processor count used by the JVM for many heuristics; may differ from physical cores.
+- **Other host processes:** can contribute CPU load outside the JVM process.
+- **OS/platform support:** certain getters may lack data and return contract sentinels.
 
-Vì vậy khi so sánh `getCpuLoad()` với `top` trên host, phải hỏi **hai nguồn có cùng scope không?** và **có cùng observation interval không?** Chênh lệch chưa chắc là bug.
+Therefore, when comparing `getCpuLoad()` with `top` on the host, ask **do both sources share the same scope?** and **do they share the same observation interval?** A difference is not automatically a bug.
 
-Trên Linux cgroup v2, một số lệnh chẩn đoán:
+On Linux cgroup v2, diagnostic commands include:
 
 ```bash
 cat /sys/fs/cgroup/cpu.max
@@ -624,24 +624,24 @@ cat /sys/fs/cgroup/cpuset.cpus.effective
 cat /sys/fs/cgroup/memory.max
 ```
 
-Các path phụ thuộc mount/cgroup version và quyền truy cập; chúng không nhất thiết tồn tại ở mọi container. Trên HotSpot có thể xem JVM hiểu system limits bằng:
+Paths depend on mount layout, cgroup version, and permissions; they need not exist in every container. On HotSpot, inspect how the JVM perceives system limits using:
 
 ```bash
 java -XshowSettings:system -version
 java -Xlog:os+container=debug -version
 ```
 
-Đây là **lệnh chẩn đoán**, không phải stdout có định dạng bất biến. Không ép số đo từ host và container bằng nhau nếu scope khác nhau.
+These are **diagnostic commands**, not fixed-format stdout. Never force host and container measurements to match if their scopes differ.
 
-### 15.1. Điều tra khi lần đầu unavailable
+### 15.1. Investigating Initial Unavailability
 
-Không đặt alarm chỉ vì một lần đầu `getCpuLoad()` trả negative. Javadoc cho biết initial period không xác định. Hãy retry theo nhịp phù hợp, vẫn lưu trạng thái, kiểm tra trong nhiều lần liên tiếp, nhưng **không hứa lần thứ hai chắc chắn available**.
+Do not trigger an alarm simply because the first `getCpuLoad()` call returns negative. Javadoc notes the initial period is undefined. Retry on a suitable cadence, retain the status, and observe across consecutive polls—while **never promising the second call is guaranteed available**.
 
-Nếu lâu dài luôn unavailable, kiểm tra bean implementation, JDK version, OS support, cgroup visibility và external collectors đang poll cùng nguồn.
+If it remains persistently unavailable, check the bean implementation, JDK version, OS support, cgroup visibility, and external collectors polling the same source.
 
-## 16. Checklist kiểm thử
+## 16. Testing Checklist
 
-### Unit tests cho phân loại raw value
+### Unit Tests for Raw Value Classification
 
 ```text
 getCpuLoad = -1.0        => UNAVAILABLE
@@ -651,163 +651,163 @@ getCpuLoad = 0.25        => OK, 25%
 getCpuLoad = 1.0         => OK, 100%
 getCpuLoad = 1.01        => INVALID
 getCpuLoad = NaN         => INVALID
-loadAverage = 4.0        => OK, không phải 400% CPU
+loadAverage = 4.0        => OK, not 400% CPU
 processCpuTime = -1      => UNSUPPORTED
 ```
 
-### Integration tests trên môi trường đích
+### Integration Tests on the Target Environment
 
-1. Biên dịch bằng `javac --release 17` và chạy `CpuSamplingDemo` trên OS/JDK mục tiêu.
-2. **Không assert một số phần trăm cố định**, chỉ kiểm tra miền hợp lệ/unavailable.
-3. Chấp nhận sample đầu unavailable; không hardcode lần hai luôn OK.
-4. Ghi khoảng cách thực tế giữa các polls bằng `System.nanoTime()`.
-5. Kiểm tra module `jdk.management` khi chạy custom runtime image.
-6. Với JFR, bật `jdk.CPULoad` và chạy đủ lâu với deadline hữu hạn; không assert N callbacks trong N giây.
-7. Có `onError` để kiểm tra lỗi stream; phân biệt event không đến với event có giá trị CPU 0.
-8. Thử stop/restart collector để xác minh STALE và NOT_SAMPLED.
-9. Thử synthetic negatives, NaN, 0 và ranh giới 1.0; không cho NaN làm hỏng average.
-10. Khi có cgroup, ghi nhận CPU quota/cpuset và OS scope để giải thích khác biệt.
-11. Nếu tính counter delta, thử reset/negative/zero wall elapsed và processors thay đổi.
-12. Theo dõi missing-sample ratio, collector error count và sample age trong dashboard.
+1. Compile with `javac --release 17` and run `CpuSamplingDemo` on the target OS/JDK.
+2. **Never assert a fixed CPU percentage**; assert only valid range/unavailable status.
+3. Allow the first sample to be unavailable; do not hardcode that the second is always OK.
+4. Measure actual spacing between polls with `System.nanoTime()`.
+5. Verify the `jdk.management` module when running a custom runtime image.
+6. With JFR, enable `jdk.CPULoad` and run long enough with a finite deadline; do not assert N callbacks in N seconds.
+7. Attach `onError` to check stream errors; distinguish missing events from events reporting 0 CPU.
+8. Test stopping/restarting the collector to verify STALE and NOT_SAMPLED.
+9. Test synthetic negatives, NaN, 0, and boundary 1.0; ensure NaN cannot corrupt averages.
+10. When cgroups apply, record CPU quota/cpuset and OS scope to explain differences.
+11. When computing counter deltas, test resets, negatives, zero wall elapsed, and changing processor counts.
+12. Track missing-sample ratio, collector error count, and sample age on dashboards.
 
-## 17. Lỗi phổ biến
+## 17. Common Pitfalls
 
-| Nhận định sai | Hành vi đúng |
+| Misconception | Correct Behavior |
 | --- | --- |
-| «Poll mỗi 1s nghĩa là JVM đo đúng 1s». | Observation period do implementation quyết định, có thể bị caller khác ảnh hưởng. |
-| «Lần đầu luôn -1, lần hai luôn OK». | First period undefined; xử lý mỗi lần theo raw result. |
-| «CPU 0.0 nghĩa là không có dữ liệu». | 0.0 là mẫu hợp lệ, CPU idle. |
-| «Chỉ -1.0 mới unavailable». | Javadoc CPU load quy định **bất kỳ negative**. |
-| «`getSystemLoadAverage=2` là CPU 200%». | Load average không phải CPU fraction. |
-| «`getProcessCpuTime` trực tiếp là phần trăm CPU». | Đó là counter ns, phải lấy delta. |
-| «`NaN` là sentinel của `getCpuLoad`». | Javadoc không quy định; coi là invalid. |
-| «Mọi method memory đều dùng -1 sentinel». | Kiểm tra contract từng method, không suy rộng. |
-| «`withPeriod(1s)` làm JFR callback chạy đúng mỗi giây». | Event producer period và callback timing khác nhau. |
-| «Không có JFR event nghĩa CPU = 0». | Có thể event disable, chưa flush, stream đóng hoặc collector chưa bắt đầu. |
-| «Thay missing bằng zero chỉ đổi cách trình bày». | Làm sai average, alarms và autoscaling. |
-| «`getAvailableProcessors` là số physical cores». | Nó là số processors JVM thấy khả dụng, có thể bị container hạn chế. |
-| «Tăng tần suất poll đến 1ms cho accuracy tốt hơn». | Có thể quá nhanh so với counter granularity, thêm overhead. |
-| «Một giá trị cũ đủ dùng làm giá trị hiện tại». | Phải đánh dấu stale và last successful timestamp. |
-| «Một JVM thread đại diện cả process CPU load». | Process metric gồm app threads, GC, JIT và JVM internal threads. |
+| "Polling every 1s means the JVM measures exactly 1s." | Observation period is implementation-defined and can be affected by other callers. |
+| "First call is always -1, second call is always OK." | First period is undefined; inspect each raw result independently. |
+| "0.0 CPU means no data." | 0.0 is a valid sample meaning CPU idle. |
+| "Only -1.0 means unavailable." | CPU load Javadoc specifies **any negative value**. |
+| "`getSystemLoadAverage=2` is 200% CPU." | Load average is not a CPU fraction. |
+| "`getProcessCpuTime` is directly a CPU percentage." | It is an ns counter; compute deltas. |
+| "`NaN` is the sentinel for `getCpuLoad`." | Not specified by Javadoc; treat as invalid. |
+| "Every memory method uses -1 as a sentinel." | Check each method's contract rather than generalizing. |
+| "`withPeriod(1s)` makes the JFR callback run strictly every second." | Event producer period and callback timing differ. |
+| "No JFR event means CPU = 0." | Event may be disabled, unflushed, stream closed, or collector not yet started. |
+| "Replacing missing with zero only affects display." | Corrupts averages, alerts, and autoscaling. |
+| "`getAvailableProcessors` is physical core count." | It is processors visible to the JVM, which containers can restrict. |
+| "Polling at 1ms improves accuracy." | May exceed counter granularity, adding noise and overhead. |
+| "An old value is fine as the current value." | Must mark stale and expose last successful timestamp. |
+| "One JVM thread represents the whole process CPU load." | Process metrics include app threads, GC, JIT, and JVM internal threads. |
 
-## 18. Bài tập và đáp án
+## 18. Exercises and Answers
 
-### Bài 1 — Negative và zero
+### Exercise 1 — Negative and Zero
 
-`getCpuLoad()` lần lượt là `-1`, `0`, `0.5`. Hãy đổi thành trạng thái.
+`getCpuLoad()` returns `-1`, `0`, and `0.5` in sequence. Convert each to a status.
 
-**Đáp án:** UNAVAILABLE, OK/0%, OK/50%. Không gán -1 là 0.
+**Answer:** UNAVAILABLE, OK/0%, OK/50%. Never map -1 to 0.
 
-### Bài 2 — Lịch poll và khoảng đo
+### Exercise 2 — Poll Schedule and Measurement Window
 
-Dùng `Thread.sleep(1000)` rồi gọi `getCpuLoad()`; có đo chính xác 1 giây CPU gần nhất không?
+Calling `Thread.sleep(1000)` then `getCpuLoad()` — does it measure exactly the last 1 second of CPU?
 
-**Đáp án:** Không có bảo đảm. Observation interval implementation-specific, scheduling và caller khác tác động được.
+**Answer:** No guarantee. The observation interval is implementation-specific, and scheduling plus other callers can affect it.
 
-### Bài 3 — Lần đầu
+### Exercise 3 — First Call
 
-Lần đầu `getProcessCpuLoad()` âm. Có phải chắc chắn lỗi Java?
+The first `getProcessCpuLoad()` is negative. Is that definitely a Java bug?
 
-**Đáp án:** Không. First recent observation period undefined; có thể unavailable hợp lệ.
+**Answer:** No. The first recent observation period is undefined; returning unavailable can be valid.
 
-### Bài 4 — Load average
+### Exercise 4 — Load Average
 
-`getSystemLoadAverage()=3.5` có thuộc miền hợp lệ không?
+Is `getSystemLoadAverage()=3.5` in the valid range?
 
-**Đáp án:** Có, nếu OS cung cấp load average. Nó không phải tỷ lệ `[0,1]` và không có nghĩa 350% CPU.
+**Answer:** Yes, if the OS supports load average. It is not a `[0,1]` ratio and does not mean 350% CPU.
 
-### Bài 5 — CPU time delta
+### Exercise 5 — CPU Time Delta
 
-Trong 1 giây wall time, CPU time tăng 2 giây; ngân sách 4 CPUs. Ratio là bao nhiêu?
+In 1 second of wall time, CPU time increases by 2 seconds; budget is 4 CPUs. What is the ratio?
 
-**Đáp án:** `2/(1*4)=0.5` → 50% của bốn CPUs, theo công thức chuẩn hóa đã định nghĩa.
+**Answer:** `2/(1*4)=0.5` → 50% of four CPUs, under the defined normalization formula.
 
-### Bài 6 — Counter unsupported
+### Exercise 6 — Unsupported Counter
 
-CPU time trả `-1`. Có được lấy chênh lệch với counter mẫu kế tiếp không?
+CPU time returns `-1`. Can you take a delta with the next sample's counter?
 
-**Đáp án:** Không. `-1` là sentinel unsupported; cặp mẫu không hợp lệ.
+**Answer:** No. `-1` is the unsupported sentinel; the sample pair is invalid.
 
-### Bài 7 — Hai collectors
+### Exercise 7 — Two Collectors
 
-A poll `getCpuLoad()` mỗi 1s, B poll mỗi 200ms. A có chắc được window đúng 1s?
+A polls `getCpuLoad()` every 1s, B polls every 200ms. Is A guaranteed an exact 1s window?
 
-**Đáp án:** Không. Javadoc cảnh báo callers khác có thể ảnh hưởng observation interval.
+**Answer:** No. Javadoc warns that other callers can affect the observation interval.
 
-### Bài 8 — JFR
+### Exercise 8 — JFR
 
-`jdk.CPULoad` được enable với period 1s, chương trình 3s nhận một callback. Các giây khác CPU có bằng 0 không?
+`jdk.CPULoad` is enabled with period 1s, and a 3s program receives one callback. Was CPU 0 during the other seconds?
 
-**Đáp án:** Không. Callback qua JFR batching/flush; không nhận được event không phải sample numeric zero.
+**Answer:** No. Callbacks go through JFR batching/flushing; not receiving an event is not a numeric zero sample.
 
-### Bài 9 — `NaN`
+### Exercise 9 — `NaN`
 
-CPU metric trả `Double.NaN`. Nên ghi 0% hay unavailable chuẩn theo Javadoc?
+A CPU metric returns `Double.NaN`. Should you record 0% or standard unavailable per Javadoc?
 
-**Đáp án:** Không. Đây là INVALID so với miền Javadoc; cần chẩn đoán.
+**Answer:** Neither. This is INVALID relative to the Javadoc domain and requires investigation.
 
-### Bài 10 — Stale data
+### Exercise 10 — Stale Data
 
-Collector lỗi 30s nhưng dashboard vẫn hiển thị «CPU 30% hiện tại» từ sample cũ.
+The collector has failed for 30s, yet the dashboard still shows "Current CPU 30%" from an old sample.
 
-**Đáp án:** Sai. Phải hiển thị last sample time và trạng thái STALE.
+**Answer:** Wrong. You must display the last sample timestamp and STALE status.
 
-### Bài 11 — Average và coverage
+### Exercise 11 — Average and Coverage
 
-Các mẫu là 20%, missing, 40%. Trung bình nào có thể báo?
+Samples are 20%, missing, 40%. What average can be reported?
 
-**Đáp án:** Average 30% **trên hai mẫu hợp lệ** nếu cùng trọng số, kèm coverage 2/3; không coi đó là đo đầy đủ toàn giai đoạn.
+**Answer:** An average of 30% **across the two valid samples** if equally weighted, accompanied by 2/3 coverage; do not claim it covers the entire period completely.
 
-### Bài 12 — Source scope
+### Exercise 12 — Source Scope
 
-`getCpuLoad` trả 80%, `getProcessCpuLoad` trả 20%. Có thể chắc chắn 60% thuộc một process khác không?
+`getCpuLoad` returns 80%, `getProcessCpuLoad` returns 20%. Can you be sure 60% belongs to one other process?
 
-**Đáp án:** Không. Cần so scope và window, có thể có nhiều processes khác hoặc chênh lệch môi trường đo.
+**Answer:** No. Compare scopes and windows; multiple other processes or measurement differences may be involved.
 
-### Bài 13 — Java 14 API
+### Exercise 13 — Java 14 API
 
-Trong code Java 17+ nên gọi `getCpuLoad()` hay `getSystemCpuLoad()`?
+In Java 17+ code, should you call `getCpuLoad()` or `getSystemCpuLoad()`?
 
-**Đáp án:** Dùng `getCpuLoad()` vì `getSystemCpuLoad()` đã deprecated since 14.
+**Answer:** Use `getCpuLoad()` because `getSystemCpuLoad()` has been deprecated since 14.
 
-### Bài 14 — Giá trị ratio ngoài miền
+### Exercise 14 — Out-of-Range Ratio
 
-Nếu `getCpuLoad()` trả `1.2`, nên clamp xuống 100% không?
+If `getCpuLoad()` returns `1.2`, should you clamp it down to 100%?
 
-**Đáp án:** Không nên che lỗi. Giá trị ngoài `[0,1]` nên được đánh dấu INVALID và xem lại provider/OS scope.
+**Answer:** Do not hide errors. Values outside `[0,1]` should be marked INVALID and the provider/OS scope investigated.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-1. Chọn **đúng source và scope**: OS environment, JVM process, platform thread, JFR event.
-2. Ghi **unit** rõ ràng: CPU ratio, load average, CPU time ns hoặc memory bytes.
-3. Xác định **poll interval** riêng, không tự đồng nhất với internal window.
-4. Với JFR, cấu hình **event period** và kiểm tra delivery latency riêng.
-5. Xử lý sentinel **theo API**, không có rule -1 cho mọi metric.
-6. Tách **OK/UNAVAILABLE/INVALID/STALE/NOT_SAMPLED** khỏi giá trị.
-7. Không xuất zero khi dữ liệu missing.
-8. Theo dõi **sample coverage**, last success và scheduler jitter.
-9. Dùng `System.nanoTime()` cho elapsed, `Instant.now()` cho timestamp.
-10. Tránh nhiều caller polling cùng nguồn với nhịp quá dày.
-11. Tính CPU rate từ counter chỉ khi cả hai mẫu hợp lệ và denominator được xác định.
-12. Không clamp giá trị out-of-range mà không chẩn đoán.
-13. Kiểm tra module và OS capabilities trong custom runtime/container.
-14. Dùng integration test không hardcode CPU percent, không hardcode JFR event count.
-15. Tối ưu cadence theo nhu cầu giám sát, không tối đa hóa tần suất mù quáng.
-16. Chú thích rõ khi dashboard nội suy/giữ giá trị cũ.
+1. Choose the **right source and scope**: OS environment, JVM process, platform thread, JFR event.
+2. Record **units** explicitly: CPU ratio, load average, CPU time ns, or memory bytes.
+3. Define **poll interval** separately; do not equate it with the internal window.
+4. For JFR, configure **event period** and evaluate delivery latency separately.
+5. Handle sentinels **per API**; there is no universal -1 rule for all metrics.
+6. Separate **OK/UNAVAILABLE/INVALID/STALE/NOT_SAMPLED** from values.
+7. Never emit zero when data is missing.
+8. Monitor **sample coverage**, last success, and scheduler jitter.
+9. Use `System.nanoTime()` for elapsed time and `Instant.now()` for timestamps.
+10. Avoid multiple callers polling the same source at high frequency.
+11. Compute CPU rate from counters only when both samples are valid and the denominator is defined.
+12. Never clamp out-of-range values without investigating.
+13. Verify modules and OS capabilities in custom runtimes/containers.
+14. Write integration tests that do not hardcode CPU percentages or JFR event counts.
+15. Tune cadence to monitoring needs instead of blindly maximizing frequency.
+16. Label clearly whenever dashboards interpolate or retain old values.
 
-## 20. Tài liệu chính thức còn áp dụng
+## 20. Current Official Documentation
 
-1. [Java SE 25 — `com.sun.management.OperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): `getCpuLoad` Since 14, implementation-specific observation period, first invocation undefined, negative unavailable; `getProcessCpuLoad` và `getProcessCpuTime`; các method memory hiện hành.
-2. [Java SE 17 — `com.sun.management.OperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): đối chiếu API khi biên dịch `--release 17`.
-3. [Java SE 25 — `java.lang.management.OperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html): `getSystemLoadAverage()` và `getAvailableProcessors()`.
-4. [Java SE 25 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ThreadMXBean.html): các trường hợp `getThreadCpuTime` không có dữ liệu.
-5. [Java SE 25 — JFR package `jdk.jfr`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): cấu hình periodic event `jdk.CPULoad#period`.
+1. [Java SE 25 — `com.sun.management.OperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): `getCpuLoad` Since 14, implementation-specific observation period, first invocation undefined, negative unavailable; `getProcessCpuLoad` and `getProcessCpuTime`; current memory methods.
+2. [Java SE 17 — `com.sun.management.OperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): API cross-reference when compiling with `--release 17`.
+3. [Java SE 25 — `java.lang.management.OperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/OperatingSystemMXBean.html): `getSystemLoadAverage()` and `getAvailableProcessors()`.
+4. [Java SE 25 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ThreadMXBean.html): cases where `getThreadCpuTime` has no data.
+5. [Java SE 25 — JFR package `jdk.jfr`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): configuring periodic event `jdk.CPULoad#period`.
 6. [Java SE 25 — `EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withPeriod(Duration)`.
-7. [Java SE 25 — `RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): streaming periodic events qua `onEvent`/`startAsync`.
-8. [Java SE 25 — `EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): batch delivery, flush và callback lifecycle.
-9. [Java SE 25 — `ScheduledExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): fixed rate/fixed delay và scheduler caveats.
-10. [Java SE 25 — `System.nanoTime`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): đo thời gian monotonic.
-11. [Java SE 25 — `java` launcher options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XshowSettings:system` và `-Xlog:os+container`.
-12. [dev.java — Configure JFR](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): JFR settings và event period.
+7. [Java SE 25 — `RecordingStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): streaming periodic events via `onEvent`/`startAsync`.
+8. [Java SE 25 — `EventStream`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): batch delivery, flush, and callback lifecycle.
+9. [Java SE 25 — `ScheduledExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): fixed rate/fixed delay and scheduler caveats.
+10. [Java SE 25 — `System.nanoTime`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic time measurement.
+11. [Java SE 25 — `java` launcher options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XshowSettings:system` and `-Xlog:os+container`.
+12. [dev.java — Configure JFR](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): JFR settings and event periods.
 
-**Ghi nhớ:** `getCpuLoad()` của Java 14+ cho recent CPU load theo **observation interval do implementation quyết định**, **không** được coi là đúng số giây giữa các lần polling. CPU load **âm là unavailable**, `0.0` mới là CPU 0% hợp lệ. `getProcessCpuLoad()` tương tự; `getSystemLoadAverage()` là 1-minute load average (không phải CPU%), `getProcessCpuTime()` là counter nanoseconds với `-1` unsupported. JFR có `period` riêng, callback có thể trễ. Hệ thống quan sát đúng luôn giữ **value + unit + timestamp + status**, không bịa số 0 cho missing sample.
+**Remember:** Java 14+'s `getCpuLoad()` provides recent CPU load over an **implementation-defined observation interval**, **not** the exact seconds between your polls. **Negative CPU load means unavailable**, while `0.0` is valid 0% CPU. `getProcessCpuLoad()` behaves similarly; `getSystemLoadAverage()` is a 1-minute load average (not CPU%), and `getProcessCpuTime()` is a nanosecond counter with `-1` for unsupported. JFR has its own `period`, and callbacks may arrive with latency. Sound observability always preserves **value + unit + timestamp + status**, never fabricating 0 for missing samples.

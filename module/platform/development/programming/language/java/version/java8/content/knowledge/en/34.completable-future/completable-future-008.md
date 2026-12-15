@@ -1,95 +1,95 @@
-# complete, completeExceptionally và cạnh tranh hoàn thành trong CompletableFuture
+# complete, completeExceptionally, and Completion Races in CompletableFuture
 
-> **Module:** Java 8 — CompletableFuture. Bài tập trung vào **chủ động hoàn thành một CompletableFuture** bằng `complete` hoặc `completeExceptionally`, cách nhiều luồng **cạnh tranh xác lập kết quả**, hệ quả với dependent stages, exception, cancellation, task nền và kiểm thử. Những API chính đều có từ Java 8 và vẫn là cơ chế hiện hành của `java.util.concurrent.CompletableFuture`.
+> **Module:** Java 8 — CompletableFuture. This article focuses on **actively completing a `CompletableFuture`** via `complete` or `completeExceptionally`, how multiple threads **race to establish the result**, consequences for dependent stages, exceptions, cancellation, background tasks, and testing. All primary APIs exist since Java 8 and remain the current mechanism of `java.util.concurrent.CompletableFuture`.
 
-## 1. Tư duy cốt lõi: ai được quyết định kết quả cuối cùng?
+## 1. Core Mindset: Who Decides the Final Result?
 
-`CompletableFuture<T>` là một đối tượng có hai vai trò:
+`CompletableFuture<T>` is an object with two roles:
 
-- **`Future<T>`:** đại diện cho một kết quả mà code khác có thể chờ và đọc.
-- **`CompletionStage<T>`:** cho phép xây dựng pipeline như `thenApply`, `thenCompose`, `handle`, `whenComplete` hoặc `exceptionally` để phản ứng khi kết quả sẵn sàng.
+- **`Future<T>`:** represents a result that other code can wait on and read.
+- **`CompletionStage<T>`:** allows building pipelines like `thenApply`, `thenCompose`, `handle`, `whenComplete`, or `exceptionally` to react when the result is ready.
 
-Một `CompletableFuture` có thể được hoàn thành bởi:
+A `CompletableFuture` can be completed by:
 
-1. Task được khởi chạy qua `supplyAsync` hoặc `runAsync`.
-2. Một thread/logic bên ngoài gọi `complete(value)`.
-3. Một thread/logic bên ngoài gọi `completeExceptionally(error)`.
-4. Một thao tác như `cancel(...)`.
-5. Kết quả của một dependent stage khi action của stage ấy kết thúc.
+1. A task launched via `supplyAsync` or `runAsync`.
+2. An external thread/logic calling `complete(value)`.
+3. An external thread/logic calling `completeExceptionally(error)`.
+4. An operation such as `cancel(...)`.
+5. The outcome of a dependent stage when that stage's action finishes.
 
-**Quy tắc căn bản:** Trong các thao tác hoàn thành thông thường cạnh tranh trên **cùng một CompletableFuture**, **chỉ một thao tác hoàn thành đầu tiên được chấp nhận**. Những thao tác hoàn thành sau trả về `false` và **không thay thế kết quả đã được xác lập**.
+**Fundamental rule:** Among ordinary completion operations racing on **the same `CompletableFuture`**, **only the first completion operation is accepted**. Later completion attempts return `false` and **do not overwrite the established result**.
 
 ~~~text
-                 CompletableFuture<T> chưa hoàn thành
-                               |
+                 Uncompleted CompletableFuture<T>
+                                |
                +---------------+-----------------+
                |               |                 |
         complete(value)   completeExceptionally  cancel(...)
                |               |                 |
-        giá trị T/null       Throwable          cancellation
+         value T/null       Throwable          cancellation
                |               |                 |
                +---------------+-----------------+
-                               |
-                    trạng thái đã hoàn thành
-                 (một kết quả thông thường)
-                               |
-                   completion attempt muộn
-                         trả false
+                                |
+                       completed state
+                    (single normal outcome)
+                                |
+                    late completion attempt
+                          returns false
 ~~~
 
-Sơ đồ mô tả các đường hoàn thành thường gặp; `obtrudeValue` và `obtrudeException` là **cơ chế ghi đè đặc biệt**, được bàn riêng vì chúng không tuân theo quy tắc bất biến kết quả của các lời gọi `complete` thông thường.
+The diagram illustrates common completion paths; `obtrudeValue` and `obtrudeException` are **special override mechanisms**, discussed separately because they do not follow the immutable-outcome rule of normal `complete` calls.
 
-### 1.1. Hoàn thành không đồng nghĩa bắt đầu xử lý
+### 1.1. Completing does not mean starting execution
 
-`CompletableFuture<String> future = new CompletableFuture<>()` tạo một future **chưa có kết quả**, không tự chạy một task. Trong khi đó `CompletableFuture.supplyAsync(supplier)` tạo future liên quan tới một tác vụ bất đồng bộ.
+`CompletableFuture<String> future = new CompletableFuture<>()` creates a future **with no result yet**, without running any task itself. By contrast, `CompletableFuture.supplyAsync(supplier)` creates a future bound to an asynchronous task.
 
 ~~~java
 CompletableFuture<String> pending = new CompletableFuture<>();
 
-// Chưa có code bất đồng bộ nào chạy chỉ nhờ constructor.
+// No async code ran solely from the constructor.
 boolean success = pending.complete("READY");
 
-// success == true; pending.join() trả "READY".
+// success == true; pending.join() returns "READY".
 ~~~
 
-Đây là **đoạn minh họa**, cần `import java.util.concurrent.CompletableFuture;`.
+This is an **illustrative snippet** requiring `import java.util.concurrent.CompletableFuture;`.
 
-Một `CompletableFuture` không nhất thiết được tính bởi CPU ở background. Nó còn có thể đóng vai trò **lời hứa do callback, sự kiện network, message bus hoặc thread khác giải quyết**.
+A `CompletableFuture` does not have to be computed by a background CPU task. It can also act as a **promise resolved by a callback, network event, message bus, or another thread**.
 
-### 1.2. Completion là một lần thắng race, không phải lệnh ghi giá trị tùy ý
+### 1.2. Completion is winning a race once, not an arbitrary value setter
 
-Một khi future được hoàn thành bình thường hoặc bất thường, `complete(value)` và `completeExceptionally(error)` tiếp theo sẽ trả `false`. Hãy hiểu chúng là **thử hoàn thành nếu còn chỗ trống**, không phải setter như `AtomicReference.set`.
+Once a future completes normally or exceptionally, subsequent `complete(value)` and `completeExceptionally(error)` calls return `false`. Think of them as **try to complete if still vacant**, not a setter like `AtomicReference.set`.
 
-Mô hình an toàn:
+Safe pattern:
 
 ~~~java
 boolean won = future.complete(result);
 if (won) {
-    // Lời gọi này đã xác lập kết quả của future.
+    // This call established the future's result.
 } else {
-    // Future đã được hoàn thành trước đó bởi một nguồn khác.
+    // The future was already completed earlier by another source.
 }
 ~~~
 
-Đây là **đoạn minh họa** với `future` và `result` đã có. Boolean của `complete` mô tả **lời gọi đã khiến future chuyển sang hoàn thành hay không**, không phải giá trị boolean của chính `result`.
+This is an **illustrative snippet** with `future` and `result` already present. The boolean from `complete` describes **whether the call transitioned the future into completed state**, not the boolean value of `result` itself.
 
-## 2. complete(T value): hoàn thành thành công
+## 2. `complete(T value)`: Completing with Success
 
-Chữ ký Java 8:
+Java 8 signature:
 
 ~~~java
 public boolean complete(T value)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Nếu future đang chưa hoàn thành: chuyển sang trạng thái **hoàn thành bình thường** với `value`, trả `true`.
-- Nếu future đã hoàn thành trước: không thay thế kết quả, trả `false`.
-- `value` có thể là `null` nếu `T` là kiểu tham chiếu; `CompletableFuture<Void>` thường dùng `complete(null)` như tín hiệu hoàn thành.
-- Future hoàn thành bình thường sẽ cho `join()`/`get()` trả giá trị đã chốt (hoặc null).
-- Các dependent stages đủ điều kiện có thể được kích hoạt khi completion xảy ra.
+- If the future is still uncompleted: transitions to **normal completion** with `value`, returns `true`.
+- If the future has already completed: does not replace the result, returns `false`.
+- `value` may be `null` if `T` is a reference type; `CompletableFuture<Void>` routinely uses `complete(null)` as a completion signal.
+- A normally completed future causes `join()`/`get()` to return the settled value (or null).
+- Eligible dependent stages can be triggered once completion occurs.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> result = new CompletableFuture<>();
@@ -102,9 +102,9 @@ System.out.println(second);       // false
 System.out.println(result.join()); // OK
 ~~~
 
-Đây là đoạn Java 8 minh họa. Lần hai không gây exception chỉ vì future đã completed; nó báo `false`.
+This is an illustrative Java 8 snippet. The second call does not throw an exception just because the future is already completed; it returns `false`.
 
-### 2.1. complete(null) hợp lệ
+### 2.1. `complete(null)` is valid
 
 ~~~java
 CompletableFuture<String> nullable = new CompletableFuture<>();
@@ -115,20 +115,20 @@ System.out.println(nullable.isDone());   // true
 System.out.println(nullable.join() == null); // true
 ~~~
 
-**Không** dùng `join() == null` như tín hiệu "chưa có dữ liệu": future có thể đã hoàn thành bình thường bằng null. Muốn kiểm tra trạng thái completion, dùng `isDone()`; muốn thể hiện kết quả không có giá trị và có ý nghĩa nghiệp vụ, định nghĩa contract riêng như `Optional<T>`.
+**Never** use `join() == null` as a signal of “no data yet”: a future can complete normally with null. To check completion state, use `isDone()`; to represent a semantically meaningful empty result, define an explicit contract such as `Optional<T>`.
 
-Với một lời hứa chỉ báo task hoàn tất:
+For a promise signaling only that a task finished:
 
 ~~~java
 CompletableFuture<Void> signal = new CompletableFuture<>();
 
-// Khi công việc thật sự hoàn thành thành công:
+// When the actual work completes successfully:
 signal.complete(null);
 ~~~
 
-Đoạn này minh họa **tín hiệu hoàn thành**, không có giá trị tính toán để trả về.
+This snippet illustrates a **completion signal** with no computed value to return.
 
-### 2.2. Không nhầm complete với completedFuture
+### 2.2. Do not confuse `complete` with `completedFuture`
 
 ~~~java
 CompletableFuture<String> a = new CompletableFuture<>();
@@ -138,17 +138,17 @@ CompletableFuture<String> b =
         CompletableFuture.completedFuture("DONE");
 ~~~
 
-Cả hai có thể đọc được `"DONE"` ngay. Khác biệt:
+Both allow reading `"DONE"` immediately. Differences:
 
-- `new CompletableFuture<>()` cho phép giữ một future pending để callback/logic sau đó chủ động gọi `complete`.
-- `completedFuture(value)` tạo **một CompletableFuture đã hoàn thành** ngay khi khởi tạo; phù hợp khi bạn đã có kết quả.
-- Gọi `b.complete("OTHER")` không làm thay kết quả của `b`; nó trả false.
+- `new CompletableFuture<>()` lets you hold a pending future so a callback/logic can actively call `complete` later.
+- `completedFuture(value)` creates an **already-completed `CompletableFuture`** at construction time; suitable when the result is already known.
+- Calling `b.complete("OTHER")` does not change `b`'s result; it returns `false`.
 
-Không tạo pending future rồi lập tức complete chỉ để thay thế `completedFuture` nếu mục tiêu đơn giản là có một giá trị đã biết.
+Do not create a pending future and immediately complete it just to replace `completedFuture` when the simple goal is holding an already-known value.
 
-### 2.3. isDone không đồng nghĩa success
+### 2.3. `isDone` does not mean success
 
-`isDone()` trả true khi future hoàn thành theo bất kỳ cách phù hợp: bình thường, exception hoặc cancellation.
+`isDone()` returns `true` when the future finishes in any valid way: normal, exception, or cancellation.
 
 ~~~java
 CompletableFuture<Integer> future = new CompletableFuture<>();
@@ -160,24 +160,24 @@ boolean failed = future.isCompletedExceptionally(); // false
 boolean cancelled = future.isCancelled(); // false
 ~~~
 
-Nếu chỉ cần biết future đã quyết định kết quả hay chưa, dùng `isDone()`. Nếu cần phân biệt success/exception/cancel, phải xét nhiều trạng thái hoặc xử lý bằng pipeline phù hợp.
+If you only need to know whether the future's outcome has been decided, use `isDone()`. If you need to distinguish success/exception/cancel, inspect multiple states or handle them through an appropriate pipeline.
 
-## 3. completeExceptionally(Throwable ex): hoàn thành với lỗi
+## 3. `completeExceptionally(Throwable ex)`: Completing with an Error
 
-Chữ ký:
+Signature:
 
 ~~~java
 public boolean completeExceptionally(Throwable ex)
 ~~~
 
-Nó cố gắng hoàn thành future ở trạng thái **exceptional completion**:
+It attempts to complete the future in **exceptional completion** state:
 
-- Khi future còn pending: lưu thông tin lỗi `ex`, trả `true`.
-- Khi đã completed: trả `false` và **không sửa kết quả trước đó**.
-- `ex` **không được null**; `completeExceptionally(null)` ném `NullPointerException`.
-- Lỗi được chuyển qua các pipeline phụ thuộc theo hợp đồng `CompletionStage`, trừ khi stage sau đó xử lý và khôi phục.
+- While pending: stores error `ex`, returns `true`.
+- Once completed: returns `false` and **does not alter the prior result**.
+- `ex` **must not be null**; `completeExceptionally(null)` throws `NullPointerException`.
+- The error propagates through dependent pipelines per the `CompletionStage` contract unless a subsequent stage handles and recovers it.
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<String> result = new CompletableFuture<>();
@@ -193,9 +193,9 @@ boolean second = result.complete("TOO_LATE");
 // result.isCompletedExceptionally() == true
 ~~~
 
-Đây là **đoạn minh họa**. Gọi `completeExceptionally` không ném ngay `IllegalStateException` tại nơi gọi; nó **đánh dấu future hoàn thành với lỗi**. Lỗi sẽ xuất hiện khi consumer gọi `get`/`join` hoặc qua dependent stage.
+This is an **illustrative snippet**. Calling `completeExceptionally` does not immediately throw `IllegalStateException` at the call site; it **marks the future as completed with an error**. The error surfaces when consumers call `get`/`join` or via dependent stages.
 
-### 3.1. Thứ tự ngược lại: normal thắng, exception thua
+### 3.1. Reverse order: normal wins, exception loses
 
 ~~~java
 CompletableFuture<String> result = new CompletableFuture<>();
@@ -209,41 +209,41 @@ boolean errorWon = result.completeExceptionally(
 // result.join().equals("SUCCESS") == true
 ~~~
 
-Lỗi đến muộn không tự biến thành trạng thái lỗi của future. **Tuy nhiên**, một lỗi do tác vụ hoặc nguồn dữ liệu đến muộn vẫn có thể cần log, metric hoặc xử lý nghiệp vụ — không thể chỉ dựa vào future để bảo đảm mọi lỗi bên ngoài đều được lưu.
+A late error does not magically turn into the future's error state. **However**, a late error from a task or data source may still need logging, metrics, or business handling—you cannot rely solely on the future to ensure every external error is recorded.
 
-### 3.2. Vì sao completeExceptionally(null) không giống complete(null)?
+### 3.2. Why is `completeExceptionally(null)` unlike `complete(null)`?
 
 ~~~java
 CompletableFuture<String> future = new CompletableFuture<>();
 
-future.complete(null); // Hợp lệ, hoàn thành bình thường.
+future.complete(null); // Valid, completes normally.
 
-// Phản ví dụ trên future khác:
-// future2.completeExceptionally(null); // Ném NullPointerException.
+// Counter-example on another future:
+// future2.completeExceptionally(null); // Throws NullPointerException.
 ~~~
 
-`complete(null)` là success với payload null. `completeExceptionally(null)` không có throwable hợp lệ để biểu diễn failure nên bị từ chối; future chưa hoàn thành không tự nhận một lỗi null.
+`complete(null)` is success with a null payload. `completeExceptionally(null)` has no valid throwable to represent failure and is rejected; an uncompleted future does not accept a null error.
 
-### 3.3. Chọn Throwable hợp lý
+### 3.3. Choosing a sensible `Throwable`
 
-Dù chữ ký nhận `Throwable`, thực tế nên dùng exception mô tả nguyên nhân, chẳng hạn `TimeoutException`, `IOException` (nếu truyền qua boundary thích hợp), `IllegalStateException` hoặc custom exception của domain. Đừng hoàn thành lỗi bằng một đối tượng vô nghĩa chỉ để đánh dấu fail.
+Although the signature accepts `Throwable`, in practice use an exception describing the cause, such as `TimeoutException`, `IOException` (when passed across appropriate boundaries), `IllegalStateException`, or a domain custom exception. Do not fail with a meaningless object just to mark failure.
 
-Nếu API công khai, xác định lỗi nào có thể xảy ra, liệu caller có thể retry không, có cần giữ nguyên cause không và có phải một completion bình thường mang object kiểu `Result<T,Error>` sẽ diễn đạt nghiệp vụ tốt hơn không.
+For public APIs, determine which errors can occur, whether callers can retry, whether causes must be preserved, and whether normal completion carrying a `Result<T,Error>` object expresses the domain better.
 
-## 4. Lỗi xuất hiện thế nào khi đọc Future?
+## 4. How Do Errors Surface When Reading a Future?
 
-Một CompletableFuture hoàn thành exceptional có thể được đọc bằng `get()` hoặc `join()`, nhưng **kiểu exception bên ngoài khác nhau**:
+An exceptionally completed `CompletableFuture` can be read with `get()` or `join()`, yet **their outer exception types differ**:
 
-| Cách đọc | Kết quả khi completed bình thường | Kết quả khi exceptional |
+| Read method | Result when completed normally | Result when exceptional |
 | --- | --- | --- |
-| `join()` | Trả `T` hoặc null | Thường ném `CompletionException` chứa nguyên nhân; cancellation có `CancellationException` |
-| `get()` | Trả `T` hoặc null | Ném `ExecutionException` với cause gốc; có checked `InterruptedException` |
-| `get(timeout, unit)` | Chờ tối đa thời hạn | Ngoài những exception của `get`, có thể ném `TimeoutException` nếu chờ quá hạn |
-| `getNow(fallback)` | Trả giá trị nếu đã completed | Trả fallback khi còn pending, có thể ném exception nếu đã failed |
-| `handle(...)` | Hàm nhận value + null error | Hàm nhận null value + Throwable, có thể chuyển thành giá trị khác |
-| `exceptionally(...)` | Không chạy recovery | Chạy recovery khi exceptional và có thể trả giá trị thay thế |
+| `join()` | Returns `T` or null | Typically throws `CompletionException` wrapping cause; cancellation throws `CancellationException` |
+| `get()` | Returns `T` or null | Throws `ExecutionException` with root cause; has checked `InterruptedException` |
+| `get(timeout, unit)` | Waits up to deadline | Besides `get`'s exceptions, may throw `TimeoutException` if wait expires |
+| `getNow(fallback)` | Returns value if completed | Returns fallback while pending; can throw exception if failed |
+| `handle(...)` | Function receives value + null error | Function receives null value + Throwable, can convert to another value |
+| `exceptionally(...)` | Recovery does not run | Runs recovery when exceptional and can return a replacement value |
 
-Ví dụ xử lý `join`:
+`join` handling example:
 
 ~~~java
 CompletableFuture<String> failed = new CompletableFuture<>();
@@ -258,27 +258,27 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần import `CompletionException`. Khi lỗi gốc đã là một `CompletionException`, cơ chế wrapping có thể giữ nguyên wrapper; đừng viết code chỉ trông đợi chính xác một lớp wrap trong mọi nguồn lỗi.
+This is an **illustrative snippet** requiring `import CompletionException`. When the underlying error is already a `CompletionException`, the wrapping mechanism may preserve that wrapper; do not write code assuming strictly one wrapper layer across every error source.
 
-Ví dụ xử lý `get`:
+`get` handling example:
 
 ~~~java
 try {
     failed.get();
 } catch (ExecutionException ex) {
     Throwable root = ex.getCause();
-    // Xử lý nguyên nhân.
+    // Handle the cause.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Trả trạng thái gián đoạn cho caller.
+    // Propagate interruption state to caller.
 }
 ~~~
 
-Đây là đoạn minh họa. `get` có checked interruption; khôi phục interrupt flag nếu đang thoát khỏi method thay vì nuốt ngầm.
+This is an illustrative snippet. `get` has checked interruption; restore the interrupt flag if exiting the method rather than swallowing it silently.
 
-### 4.1. Không tự thêm get() chỉ để xem lỗi trong một pipeline
+### 4.1. Do not add `get()` just to inspect errors inside a pipeline
 
-Nếu logic cần tiếp tục bằng phép biến đổi asynchronous, các combinator như `handle` hoặc `exceptionally` thường rõ hơn việc gọi `join()` ngay trên executor thread rồi gây blocking.
+If logic needs to continue with asynchronous transformations, combinators like `handle` or `exceptionally` are usually clearer than calling `join()` on an executor thread and causing blocking.
 
 ~~~java
 CompletableFuture<String> recovery = failed.exceptionally(
@@ -288,13 +288,13 @@ String usable = recovery.join();
 // FALLBACK
 ~~~
 
-**Điểm rất quan trọng:** `recovery` là **dependent stage mới** hoàn thành bình thường. `failed` vẫn hoàn thành exceptional; `exceptionally` **không sửa kết quả của future nguồn**.
+**Very important point:** `recovery` is a **new dependent stage** completing normally. `failed` remains exceptionally completed; `exceptionally` **does not alter the source future's result**.
 
-## 5. Truyền kết quả tới dependent stages
+## 5. Propagating Results to Dependent Stages
 
-Một trong những lý do mạnh nhất để dùng `CompletableFuture` là có thể đăng ký các bước xử lý trước hoặc sau completion.
+One of the strongest reasons to use `CompletableFuture` is being able to register processing steps before or after completion.
 
-### 5.1. Stage đăng ký trước completion
+### 5.1. Stage registered before completion
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -306,9 +306,9 @@ source.complete("DONE");
 System.out.println(length.join()); // 4
 ~~~
 
-`length` sẽ có kết quả 4 khi source hoàn thành bình thường. Trong ví dụ `String::length` không ném lỗi.
+`length` will yield 4 when `source` completes normally. In this example `String::length` throws no errors.
 
-### 5.2. Stage đăng ký sau completion
+### 5.2. Stage registered after completion
 
 ~~~java
 CompletableFuture<String> source =
@@ -320,9 +320,9 @@ CompletableFuture<Integer> length =
 System.out.println(length.join()); // 4
 ~~~
 
-Stage tạo sau khi future đã có kết quả vẫn hoạt động; không bị mất sự kiện completion như một callback listener được đăng ký quá muộn. **Không cần chủ động kiểm tra `isDone()` rồi quyết định có đăng ký hay không** trong những pipeline thông thường.
+A stage created after the future already has a result still works; the completion event is not lost like a callback listener registered too late. **You do not need to poll `isDone()` to decide whether to register** in normal pipelines.
 
-### 5.3. Lỗi nguồn khiến thenApply không thực thi logic chuyển đổi
+### 5.3. Source failure skips `thenApply` transformation logic
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -332,101 +332,101 @@ CompletableFuture<Integer> derived =
 source.completeExceptionally(
         new IllegalStateException("source failed"));
 
-// String::length KHÔNG được gọi với kết quả thất bại.
-// derived cũng hoàn thành exceptional theo hợp đồng.
+// String::length is NOT invoked on a failed outcome.
+// derived also completes exceptionally per contract.
 ~~~
 
-Nếu cần xác định đường hồi phục, gắn `exceptionally`, `handle` hoặc `whenComplete` theo đúng vai trò.
+If a recovery path is needed, attach `exceptionally`, `handle`, or `whenComplete` in their proper roles.
 
-### 5.4. exceptionally: chỉ đường lỗi
+### 5.4. `exceptionally`: error path only
 
 ~~~java
 CompletableFuture<String> recovered =
         source.exceptionally(ex -> "DEFAULT");
 
-// recovered có thể hoàn thành bình thường với "DEFAULT".
+// recovered can complete normally with "DEFAULT".
 ~~~
 
-Đây là đoạn minh họa tiếp nối ví dụ failed source. Khi source thành công, `exceptionally` truyền giá trị bình thường qua mà không gọi recovery. Khi source failed, recovery function nhận Throwable và trả một `T` thay thế.
+This illustrative snippet continues the failed-source example. When `source` succeeds, `exceptionally` passes the normal value through without calling recovery. When `source` fails, the recovery function receives the `Throwable` and returns a replacement `T`.
 
-### 5.5. handle: xử lý cả success và error
+### 5.5. `handle`: handling both success and error
 
 ~~~java
 CompletableFuture<String> classification = source.handle(
         (value, error) -> error == null ? "SUCCESS" : "ERROR");
 ~~~
 
-Trong ví dụ, `classification` hoàn thành bình thường thành `"ERROR"` nếu nguồn thất bại, miễn action không ném exception. Sự tồn tại của `classification` không khiến `source` đổi trạng thái.
+In this example, `classification` completes normally as `"ERROR"` if the source fails, provided the action throws no exception. The existence of `classification` does not change `source`'s state.
 
-**Đừng coi `error == null` luôn là kết quả success với non-null value.** Một future có thể hoàn thành bình thường bằng `null`. Khi đó `handle((value,error))` nhận cả hai tham số null.
+**Do not assume `error == null` always implies a success result with a non-null value.** A future can complete normally with `null`. In that case, `handle((value,error))` receives both parameters as `null`.
 
-### 5.6. whenComplete: quan sát, không phải lựa chọn chính để recovery
+### 5.6. `whenComplete`: observation, not the primary choice for recovery
 
 ~~~java
 CompletableFuture<String> observed = source.whenComplete(
         (value, error) -> {
             if (error != null) {
-                // Ghi metric hoặc log thất bại.
+                // Record failure metric or log.
             }
         });
 ~~~
 
-`whenComplete` thường dùng để quan sát kết quả hoặc giải phóng tài nguyên. Nếu action không ném lỗi, dependent stage giữ completion tương ứng nguồn. Nó **không tự biến exceptional thành success**. Để chuyển failed future thành value thay thế, dùng `exceptionally` hoặc `handle`.
+`whenComplete` is typically used to observe results or release resources. If the action throws no error, the dependent stage preserves the source's completion. It **does not turn exceptional into success**. To turn a failed future into a replacement value, use `exceptionally` or `handle`.
 
-Nếu callback của `whenComplete` tự ném lỗi, dependent stage có thể trở thành exceptional; khi nguồn vốn đã failed, nguyên nhân nguồn có quy tắc ưu tiên riêng. Hạn chế side effect phức tạp hoặc callback có thể throw trong observer.
+If the `whenComplete` callback itself throws an error, the dependent stage may become exceptional; when the source was already failed, the source cause follows specific precedence rules. Minimize complex side effects or throwing callbacks inside observers.
 
-## 6. Cạnh tranh hoàn thành giữa nhiều thread: điều gì được bảo đảm?
+## 6. Completion Races Between Threads: What Is Guaranteed?
 
-Đây là trọng tâm của bài. Giả sử hai nơi độc lập cùng muốn chốt **một CompletableFuture**:
+This is the centerpiece of the article. Suppose two independent parties both try to settle **one `CompletableFuture`**:
 
-- Thread A gọi `future.complete(value)`.
-- Thread B gọi `future.completeExceptionally(error)`.
+- Thread A calls `future.complete(value)`.
+- Thread B calls `future.completeExceptionally(error)`.
 
-Hai lời gọi có thể xảy ra gần như đồng thời. **Không có cam kết thread A hay thread B phải thắng**. Tuy nhiên, API bảo đảm trạng thái completion của future chỉ bị xác lập thành công một lần bởi các thao tác hoàn thành thông thường.
+The two calls may happen nearly simultaneously. **There is no guarantee Thread A or Thread B must win**. However, the API guarantees the future's completion state is successfully set only once by ordinary completion operations.
 
-### 6.1. Kết quả boolean thể hiện người thắng
+### 6.1. Boolean return values indicate the winner
 
 ~~~java
 CompletableFuture<String> f = new CompletableFuture<>();
 
-// Hai thread chạy cạnh tranh:
+// Two threads racing:
 boolean wonA = f.complete("OK");
 boolean wonB = f.completeExceptionally(
         new IllegalArgumentException("FAILED"));
 
-// Khi đúng hai thao tác này tranh trên một future chưa completed
-// và cả hai đã thực thi xong, đúng một boolean sẽ là true.
+// When exactly these two operations contend on an uncompleted future
+// and both finish executing, exactly one boolean will be true.
 ~~~
 
-Đây là **minh họa logic concurrency**, không phải chương trình hai thread độc lập. Không nên gán trước giá trị `wonA` và `wonB` bằng một chuỗi cố định trong bài test thật: thứ tự phụ thuộc scheduling.
+This is a **concurrency logic illustration**, not an independent two-thread program. Do not hardcode expected values for `wonA` and `wonB` in a real test: ordering depends on scheduling.
 
-Khi thực sự chạy cạnh tranh:
+When truly racing concurrently:
 
-- Nếu A thắng: `f.join()` trả `"OK"`, B nhận false.
-- Nếu B thắng: `f.join()` ném `CompletionException`, A nhận false.
-- `f.isDone()` là true sau khi cả hai thao tác kết thúc.
-- Không có trạng thái trung gian mà future thành công rồi bị `completeExceptionally` bình thường ghi đè.
+- If A wins: `f.join()` returns `"OK"`, and B gets `false`.
+- If B wins: `f.join()` throws `CompletionException`, and A gets `false`.
+- `f.isDone()` is `true` once both operations finish.
+- There is no intermediate state where the future succeeds and is then overwritten by an ordinary `completeExceptionally`.
 
-### 6.2. Race là nondeterministic, kiểm thử phải có invariant
+### 6.2. Races are nondeterministic; tests must check invariants
 
-Đừng viết bài test như:
+Do not write tests like:
 
 ~~~java
-// Sai về mặt kiểm thử concurrency:
-// assertEquals("OK", f.join()); // Tưởng thread A luôn thắng.
+// Wrong for concurrency testing:
+// assertEquals("OK", f.join()); // Assumes thread A always wins.
 ~~~
 
-Dòng minh họa này có thể fail hợp lệ nếu B thắng. Thay vào đó, kiểm tra những bất biến:
+This illustrative line can legitimately fail if B wins. Instead, assert invariants:
 
-1. Có đúng **một** lời gọi completion trả true trong hai người cạnh tranh.
-2. Future đã hoàn thành.
-3. Giá trị hoặc lỗi của future **phù hợp với lời gọi thắng**.
-4. Lời gọi thua **không sửa được kết quả đã chốt**.
-5. Không có dữ liệu shared mutable bị race ngoài chính future.
+1. Exactly **one** completion call returns `true` among the contenders.
+2. The future has completed.
+3. The future's value or error **matches the winning call**.
+4. The losing call **did not alter the settled result**.
+5. No shared mutable data suffered races outside the future itself.
 
-### 6.3. Dùng CountDownLatch để tạo cạnh tranh thật
+### 6.3. Using `CountDownLatch` to create real contention
 
-Đoạn đầy đủ sẽ xuất hiện trong chương trình cuối bài. Nguyên tắc:
+The full version appears in the final program. Principle:
 
 ~~~java
 CountDownLatch ready = new CountDownLatch(2);
@@ -440,61 +440,61 @@ Runnable contender = () -> {
         Thread.currentThread().interrupt();
         return;
     }
-    // Thử complete hoặc completeExceptionally tại đây.
+    // Attempt complete or completeExceptionally here.
 };
 ~~~
 
-Đây là **đoạn mã minh họa**, cần import `CountDownLatch`, `InterruptedException` từ `java.lang`, và lớp java.util.concurrent phù hợp. Test đợi cả hai thread sẵn sàng rồi mở gate `start`, làm tăng cơ hội cạnh tranh mà **không cố ép một thread phải thắng**.
+This is an **illustrative code snippet** requiring `CountDownLatch`, `InterruptedException` from `java.lang`, and relevant `java.util.concurrent` imports. The test waits for both threads to be ready and then opens the `start` gate, increasing contention probability without **forcing one thread to win**.
 
-Trong code test, còn cần đợi `Future.get()` hoặc join của các thread thực hiện hoàn thành trước khi đọc kết quả tổng hợp; nếu không, bộ đếm winner có thể chưa cập nhật xong.
+In test code, also await `Future.get()` or thread `join` of the contending threads before reading aggregate results; otherwise the winner counter may not have finished updating.
 
-### 6.4. Atomic chỉ đảm bảo completion của CompletableFuture, không đảm bảo nghiệp vụ ngoài nó
+### 6.4. Atomicity guarantees only `CompletableFuture` completion, not external business actions
 
-Giả sử trước khi gọi `complete`, mỗi contender đã:
+Suppose before calling `complete`, each contender already:
 
-- Gửi email xác nhận.
-- Ghi một bản ghi trong DB.
-- Trừ tiền trong hệ thống thanh toán.
+- Sent a confirmation email.
+- Inserted a DB record.
+- Charged a payment system.
 
-Dù chỉ một `complete` trả true, **các side effect xảy ra trước đó vẫn có thể đã thực hiện ở cả hai thread**. CompletableFuture không tự cung cấp transaction, lock, exactly-once delivery hoặc idempotency cho side effect ngoại vi.
+Even though only one `complete` returns `true`, **prior side effects may still have occurred on both threads**. `CompletableFuture` does not provide transactions, locks, exactly-once delivery, or idempotency for external side effects.
 
-Muốn một hành động nghiệp vụ chỉ chạy một lần, phải thiết kế cơ chế riêng như:
+To ensure a business action executes only once, design separate mechanisms such as:
 
-- Idempotency key tại service nhận.
-- Unique constraint/transaction tại DB.
-- Atomic state machine hoặc cơ chế phân quyền winner **trước side effect**.
-- Phân tách rõ "thử chốt promise" và "thực hiện thay đổi dữ liệu".
+- Idempotency keys at the receiving service.
+- Unique constraints/transactions in the DB.
+- Atomic state machines or winner-arbitration mechanisms **before side effects**.
+- Clearly separating “attempting to settle the promise” from “mutating external data.”
 
-**Chỉ một completion thắng không đồng nghĩa chỉ một task đã chạy.**
+**Only one completion winning does not mean only one task ran.**
 
-## 7. Cạnh tranh với tác vụ supplyAsync đang chạy
+## 7. Racing Against an Already-Running `supplyAsync` Task
 
-Một tình huống đặc biệt dễ hiểu sai:
+A scenario particularly easy to misunderstand:
 
 ~~~java
 CompletableFuture<String> f =
         CompletableFuture.supplyAsync(() -> performWork());
 
-// Trong lúc supplier còn chạy:
+// While the supplier is still running:
 boolean won = f.complete("MANUAL");
 ~~~
 
-Đây là **đoạn minh họa**, giả định có method `performWork()` và import `CompletableFuture`. Khi `complete("MANUAL")` thắng, nó chốt kết quả mà consumer nhìn thấy. Nhưng thao tác đó **không phải một lời hủy tác vụ supplier đang chạy**.
+This is an **illustrative snippet**, assuming `performWork()` and `CompletableFuture` import exist. When `complete("MANUAL")` wins, it locks in the result consumers see. However, that operation **is not a cancellation of the running supplier task**.
 
-Khi supplier sau đó trả `"WORKER_RESULT"`, nó sẽ thử hoàn thành cùng CompletableFuture, nhưng giá trị đã bị chốt; việc hoàn thành từ supplier không ghi đè `"MANUAL"`.
+When the supplier later returns `"WORKER_RESULT"`, it tries to complete the same `CompletableFuture`, yet the value is already settled; the supplier's completion does not overwrite `"MANUAL"`.
 
-### 7.1. Tác vụ có thể vẫn thực hiện side effect
+### 7.1. The task may still execute side effects
 
-Giả sử supplier gửi request, cập nhật trạng thái hoặc viết file. Nếu hoàn thành thủ công trước khi supplier kết thúc:
+Suppose the supplier sends a request, updates state, or writes a file. If manually completed before the supplier finishes:
 
-- Kết quả `f.join()` có thể là giá trị thủ công.
-- Supplier vẫn có thể tiếp tục chạy tới khi tự kết thúc.
-- Side effect trong supplier có thể vẫn xảy ra.
-- Exception bên trong supplier đến sau có thể không trở thành exception của `f` nếu future đã hoàn thành bằng giá trị khác.
+- `f.join()` may return the manual value.
+- The supplier may keep running until it finishes on its own.
+- Side effects inside the supplier may still occur.
+- A later exception inside the supplier may not become `f`'s exception if the future already completed with another value.
 
-Do đó, đừng dùng `complete(...)` để "tắt" một task nặng, ngăn gửi request trùng hoặc hủy I/O. Điều khiển lifecycle/cancellation của tác vụ nguồn là **một bài toán khác**.
+Therefore, do not use `complete(...)` to “kill” a heavy task, prevent duplicate requests, or abort I/O. Managing the source task's lifecycle/cancellation is **a separate problem**.
 
-### 7.2. completeExceptionally cũng không tự dừng supplier
+### 7.2. `completeExceptionally` also does not automatically stop the supplier
 
 ~~~java
 CompletableFuture<String> f =
@@ -504,17 +504,17 @@ boolean accepted = f.completeExceptionally(
         new TimeoutException("service timeout"));
 ~~~
 
-Đây là **đoạn minh họa**, cần `TimeoutException` và method `performWork()`. Future có thể báo lỗi sớm cho caller, nhưng supplier không được tự động ngắt chỉ vì `completeExceptionally`.
+This is an **illustrative snippet** requiring `TimeoutException` and `performWork()`. The future may report an early error to callers, yet the supplier is not automatically interrupted just because `completeExceptionally` was called.
 
-Khi cần cancel đúng nghĩa, ứng dụng phải quản lý riêng task handle, cooperative cancellation, interrupt hoặc timeout của I/O theo hợp đồng của công nghệ đang dùng. **`CompletableFuture.cancel(true)` cũng không bảo đảm interrupt underlying supplier**, như mục 9 giải thích.
+When genuine cancellation is required, the application must separately manage task handles, cooperative cancellation, interrupts, or I/O timeouts per the technology's contract. **`CompletableFuture.cancel(true)` also does not guarantee interrupting the underlying supplier**, as section 9 explains.
 
-### 7.3. Không suy diễn nguồn completion từ giá trị
+### 7.3. Do not infer the completion source from the value
 
-Nếu một future được hoàn thành `"MANUAL"`, caller không tự biết liệu supplier đã chạy hay chưa, trừ khi ứng dụng thiết kế trạng thái/metric riêng. `CompletableFuture` lưu kết quả cuối, không phải một audit trail đầy đủ của tất cả nỗ lực completion.
+If a future is completed with `"MANUAL"`, callers cannot automatically tell whether the supplier ran or not unless the application designs separate state/metrics. `CompletableFuture` stores the final result, not a full audit trail of every completion attempt.
 
-## 8. Cancellation tham gia cuộc đua hoàn thành
+## 8. Cancellation Joining the Completion Race
 
-`cancel(boolean mayInterruptIfRunning)` là một cách khác để hoàn thành `CompletableFuture` trong trạng thái bị hủy. Với CompletableFuture, cancellation được xử lý như một dạng exceptional completion với `CancellationException`.
+`cancel(boolean mayInterruptIfRunning)` is another way to complete a `CompletableFuture` in cancelled state. For `CompletableFuture`, cancellation is handled as a form of exceptional completion with `CancellationException`.
 
 ~~~java
 CompletableFuture<String> f = new CompletableFuture<>();
@@ -528,47 +528,47 @@ boolean normalAfter = f.complete("TOO_LATE");
 // f.isCompletedExceptionally() == true.
 ~~~
 
-**Quan trọng:** tham số `mayInterruptIfRunning` **không có tác dụng interrupt trong implementation CompletableFuture** theo Javadoc, vì nó không dùng interrupt làm cơ chế kiểm soát processing. Không được suy ra `cancel(true)` sẽ cắt ngay một tác vụ đang chạy qua `supplyAsync`.
+**Important:** the `mayInterruptIfRunning` parameter **has no interrupt effect in the `CompletableFuture` implementation** per Javadoc, because it does not use interrupts to control processing. Never deduce that `cancel(true)` will immediately cut off a task running via `supplyAsync`.
 
-### 8.1. CancellationException khi join
+### 8.1. `CancellationException` on `join`
 
 ~~~java
 try {
     f.join();
 } catch (CancellationException ex) {
-    // Cancellation được phản ánh tại caller.
+    // Cancellation is reflected at the caller.
 }
 ~~~
 
-Đây là **đoạn minh họa** trên future đã cancel ở ví dụ trước. Với **future nguồn bị cancel trực tiếp**, `join()` có thể ném trực tiếp `CancellationException`. Với **dependent stage** phát sinh từ future đó, lỗi có thể được gói bởi `CompletionException`; xử lý đúng ngữ nghĩa khi truyền qua pipeline.
+This is an **illustrative snippet** on the cancelled future from the prior example. On a **directly cancelled source future**, `join()` may throw `CancellationException` directly. On a **dependent stage** derived from that future, the error may be wrapped in `CompletionException`; handle semantics appropriately when propagating through pipelines.
 
-### 8.2. Cancellation không đồng nhất với generic failure
+### 8.2. Cancellation is not identical to a generic failure
 
-Một `TimeoutException` từ `completeExceptionally` nói một promise hết hạn theo chính sách ứng dụng. `CancellationException` nói luồng logic đã chọn trạng thái canceled. Hai loại có thể yêu cầu metric, retry hoặc logging khác nhau.
+A `TimeoutException` from `completeExceptionally` says a promise expired under application policy. `CancellationException` says the logic flow chose cancelled state. The two types may warrant different metrics, retries, or logging.
 
-`isCompletedExceptionally()` là phép kiểm tra rộng về exceptional completion, có thể đúng cả với cancelled future; nếu cần phân loại cancellation, kiểm tra `isCancelled()` hoặc xử lý loại exception thích hợp.
+`isCompletedExceptionally()` is a broad check for exceptional completion that is true even for cancelled futures; when you need to distinguish cancellation specifically, check `isCancelled()` or handle the appropriate exception class.
 
-### 8.3. Đừng coi cancel là điều khiển exactly-once
+### 8.3. Do not treat `cancel` as exactly-once control
 
-Nếu một task đã gửi request ra ngoài trước khi nhận cancellation, request đó có thể vẫn xử lý xong. Cancellation của future không làm giao dịch bên ngoài được rollback. Logic nghiệp vụ phải thiết kế idempotency và transaction độc lập.
+If a task already sent an external request before receiving cancellation, that request may still finish processing. Cancelling the future does not roll back external transactions. Business logic must design idempotency and transactions independently.
 
-## 9. obtrudeValue/obtrudeException: ngoại lệ đối với quy tắc "kết quả không đổi"
+## 9. `obtrudeValue`/`obtrudeException`: Exceptions to the “Immutable Result” Rule
 
-Java 8 có hai method chuyên biệt:
+Java 8 provides two specialized methods:
 
 ~~~java
 future.obtrudeValue(value);
 future.obtrudeException(throwable);
 ~~~
 
-Đây là **đoạn minh họa với `future` đã có**, không phải lời gọi thông thường nên dùng trong business flow.
+This is an **illustrative snippet with an existing `future`**, not a normal call to use in business flows.
 
-- `obtrudeValue` **ép** các lần `get`/`join` tiếp theo nhìn thấy giá trị được đưa vào.
-- `obtrudeException` ép các lần đọc tiếp theo thấy exceptional completion.
-- Khác `complete` và `completeExceptionally`, hai method này không thử thắng race rồi trả boolean; chúng là cơ chế **ghi đè cưỡng bức** đặc biệt.
-- Những dependent stages đã được kích hoạt hoặc đã hoàn thành dưới kết quả cũ **có thể không đồng nhất** với kết quả mới.
+- `obtrudeValue` **forces** subsequent `get`/`join` calls to see the supplied value.
+- `obtrudeException` forces subsequent reads to see exceptional completion.
+- Unlike `complete` and `completeExceptionally`, these two methods do not attempt to win a race and return a boolean; they are special **forcible override** mechanisms.
+- Dependent stages already triggered or completed under the old result **may be inconsistent** with the new result.
 
-### 9.1. Hệ quả "split brain" giữa future gốc và dependents
+### 9.1. “Split brain” consequence between root future and dependents
 
 ~~~java
 CompletableFuture<String> original =
@@ -577,30 +577,30 @@ CompletableFuture<String> original =
 CompletableFuture<Integer> length =
         original.thenApply(String::length);
 
-// length đã có 5 từ "FIRST".
+// length already got 5 from "FIRST".
 original.obtrudeValue("LONGER");
 
-// original.join() bây giờ có thể là "LONGER".
-// length.join() vẫn có thể là 5; không tự tính lại.
+// original.join() can now be "LONGER".
+// length.join() can still be 5; it does not automatically recompute.
 ~~~
 
-Đây là **đoạn minh họa** để giải thích rủi ro. Đừng dùng `obtrudeValue` làm thao tác cập nhật kết quả bình thường. Nó có thể tạo các pipeline phụ thuộc nhìn thấy lịch sử khác nhau, phá giả định của người đọc mã.
+This is an **illustrative snippet** explaining the risk. Do not use `obtrudeValue` as a regular result-update operation. It can leave dependent pipelines seeing conflicting histories, breaking assumptions of anyone reading the code.
 
-Nếu phát hiện một bug sau khi future hoàn tất, thường nên tạo **một future mới** hoặc xử lý retry/correction ở tầng nghiệp vụ. Chỉ cân nhắc obtrude trong những tình huống recovery đặc biệt được hiểu rõ và kiểm thử kỹ.
+If a bug is discovered after a future completes, it is usually better to create **a new future** or handle retries/corrections at the business layer. Only consider `obtrude` in well-understood, thoroughly tested special recovery situations.
 
-### 9.2. Không chọn obtrude để "sửa" người thua race
+### 9.2. Do not choose `obtrude` to “fix” a race loser
 
-Nếu một completion đến muộn, nó nên nhận `false`; không dùng `obtrudeValue` chỉ để biến người đến muộn thành winner. Điều đó làm mất tính nhất quán của dependent stages và không rollback side effect đã chạy.
+If a completion arrives late, it should receive `false`; do not use `obtrudeValue` just to make the latecomer the winner. That destroys consistency across dependent stages and does not roll back side effects that already ran.
 
-## 10. Thứ tự callback và mô hình thread
+## 10. Callback Ordering and Threading Model
 
-### 10.1. Non-async callbacks không có thread cố định
+### 10.1. Non-async callbacks have no fixed thread
 
-Những method như `thenApply`, `thenAccept`, `thenRun`, `whenComplete` có biến thể **không có hậu tố Async**. Với CompletableFuture, action của dependent stage không-async có thể chạy trong thread thực hiện completion hoặc một thread khác đang gọi completion, tùy ngữ cảnh triển khai.
+Methods like `thenApply`, `thenAccept`, `thenRun`, and `whenComplete` have variants **without the `Async` suffix**. With `CompletableFuture`, a non-async dependent stage's action may run on the thread performing completion or another thread invoking completion, depending on execution context.
 
-**Không dựa vào tên thread hoặc thứ tự thời gian của callback** để quyết định correctness. Đặc biệt, không viết UI hoặc transaction logic giả định callback của `thenApply` luôn chạy trên main thread.
+**Do not rely on thread names or callback timing order** to determine correctness. In particular, never write UI or transaction logic assuming a `thenApply` callback always runs on the main thread.
 
-### 10.2. Async callbacks dùng executor
+### 10.2. Async callbacks use an executor
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -615,19 +615,19 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa Java 8**, cần import `ExecutorService`, `Executors` và `CompletableFuture`.
+This is an **illustrative Java 8 snippet**, requiring imports `ExecutorService`, `Executors`, and `CompletableFuture`.
 
-`thenApplyAsync` với explicit executor cho ứng dụng quyền chọn môi trường chạy action. Nhưng lựa chọn executor **không thay đổi** luật chỉ một completion được chấp nhận của future nguồn. Nếu không truyền executor, các async method thường dựa trên cơ chế executor mặc định của CompletableFuture (thường liên quan ForkJoin common pool), với chi tiết phụ thuộc runtime.
+`thenApplyAsync` with an explicit executor gives the application control over where the action runs. However, choosing an executor **does not change** the source future's single-winner completion rule. Without an executor argument, async methods typically rely on `CompletableFuture`'s default executor mechanism (usually involving the ForkJoin common pool), with runtime-dependent details.
 
-### 10.3. Hạn chế blocking và deadlock do thiết kế executor
+### 10.3. Avoiding blocking and deadlock from executor design
 
-Nếu gọi `join()` bên trong một task trên executor có đúng một worker, trong khi task cần giải quyết future lại cũng được submit vào **chính executor đó**, có thể tạo deadlock do worker đang bị chiếm bởi việc chờ.
+Calling `join()` inside a task on an executor with a single worker, when the task needed to resolve that future is also submitted to **that very same executor**, can cause deadlock because the worker is occupied waiting.
 
-Không thay toàn bộ luồng bất đồng bộ bằng chuỗi `join` blocking. Ưu tiên `thenCompose`/`thenCombine`/`handle` để nối pipeline; chỉ blocking tại boundary phù hợp như command-line main, test hoặc thread được thiết kế riêng cho việc chờ.
+Do not replace an entire async flow with blocking `join` chains. Prefer `thenCompose`/`thenCombine`/`handle` to connect pipelines; block only at appropriate boundaries like command-line `main`, tests, or threads dedicated to waiting.
 
-### 10.4. Callback chạy nhanh không đồng nghĩa thứ tự in được bảo đảm
+### 10.4. Fast callbacks do not mean print order is guaranteed
 
-Ngay cả khi hai stage đều phụ thuộc cùng future, đừng giả định chúng luôn in log theo thứ tự đăng ký. Nếu cần xác định thứ tự nghiệp vụ giữa các bước, hãy **chain các stage** thay vì đăng ký hai callback độc lập:
+Even when two stages depend on the same future, never assume they always print logs in registration order. When business order between steps must be deterministic, **chain the stages** rather than registering two independent callbacks:
 
 ~~~java
 CompletableFuture<Void> ordered =
@@ -635,19 +635,19 @@ CompletableFuture<Void> ordered =
                 .thenRun(() -> stepTwo());
 ~~~
 
-Đây là **đoạn minh họa**, giả định có các method `stepOne`, `stepTwo` và biến `source`. Khi stage đầu thành công, stage tiếp theo chạy theo dependency chain. Không hứa thứ tự giữa những sibling callbacks không có quan hệ phụ thuộc.
+This is an **illustrative snippet**, assuming `stepOne`, `stepTwo`, and `source` exist. Once the first stage succeeds, the next runs along the dependency chain. Never promise ordering among sibling callbacks lacking a dependency edge.
 
-## 11. Timeout thủ công trong Java 8 là một cuộc đua completion
+## 11. Manual Timeout in Java 8 Is a Completion Race
 
-Mô hình phổ biến:
+Common pattern:
 
-- Tác vụ thật cố hoàn thành với result.
-- Một timer cố hoàn thành exceptional với `TimeoutException`.
-- Ai đến **trước** theo trạng thái atomic sẽ được chấp nhận.
-- Người đến sau nhận `false`.
-- Thắng timeout **không tự hủy tác vụ thật**.
+- The real task tries to complete with a result.
+- A timer tries to complete exceptionally with `TimeoutException`.
+- Whichever arrives **first** atomically is accepted.
+- The latecomer receives `false`.
+- Timeout winning **does not automatically cancel the real task**.
 
-Java 8 có thể hiện thực timer bằng `ScheduledExecutorService`:
+Java 8 can implement the timer with `ScheduledExecutorService`:
 
 ~~~java
 ScheduledExecutorService scheduler =
@@ -662,37 +662,37 @@ ScheduledFuture<?> timeoutTask = scheduler.schedule(
 result.whenComplete((value, error) ->
         timeoutTask.cancel(false));
 
-// Bên ngoài ví dụ còn cần đóng scheduler và quản lý nguồn tác vụ.
+// Outside the snippet, also shut down the scheduler and manage the task source.
 // scheduler.shutdown();
 ~~~
 
-Đây là **đoạn minh họa** (không phải chương trình tự chạy): cần `ScheduledExecutorService`, `Executors`, `ScheduledFuture`, `CompletableFuture`, `TimeoutException`, `TimeUnit`. Timer có thể thắng hoặc thua tùy nguồn kết quả và scheduling. `whenComplete` được dùng để cancel timer không cần thiết sau khi future đã hoàn thành.
+This is an **illustrative snippet** (not a self-running program): requires `ScheduledExecutorService`, `Executors`, `ScheduledFuture`, `CompletableFuture`, `TimeoutException`, `TimeUnit`. The timer may win or lose depending on the result source and scheduling. `whenComplete` is used to cancel the unneeded timer once the future completes.
 
-Khi dùng thật, phải bảo đảm scheduler và resource được giải phóng, đặc biệt với nhiều request. Cần một hệ thống timer có khả năng scale, không tạo thread riêng cho từng request nếu không cần thiết.
+In real use, ensure schedulers and resources are released, especially under high request rates. You need a scalable timer setup rather than spinning up a separate thread per request needlessly.
 
-### 11.1. Thận trọng với các method mới hơn Java 8
+### 11.1. Be careful with methods newer than Java 8
 
-Trong JDK mới, `orTimeout`, `completeOnTimeout` và `completeAsync` cũng tồn tại. Nhưng chúng **không phải API có trong Java 8 gốc**. Nếu bài học hoặc hệ thống phải chạy với `--release 8`, hãy dùng cơ chế Java 8 như `ScheduledExecutorService` hoặc nâng target có chủ đích.
+In newer JDKs, `orTimeout`, `completeOnTimeout`, and `completeAsync` also exist. However, they **are not APIs in original Java 8**. If the lesson or system must run with `--release 8`, use Java 8 mechanisms like `ScheduledExecutorService`, or intentionally raise the target.
 
-**Hướng dẫn đang áp dụng hiện nay:** Khi hệ thống đã dùng JDK hiện đại, có thể dùng API mới phù hợp; khi code buộc tương thích Java 8, không gọi các method được giới thiệu sau Java 8 và tưởng nó sẽ biên dịch.
+**Current guidance:** When a system already runs on a modern JDK, newer APIs can be used appropriately; when code must maintain Java 8 compatibility, do not call post-Java-8 methods expecting them to compile.
 
-### 11.2. Timing là một quyết định nghiệp vụ
+### 11.2. Timing is a business decision
 
-Nếu task và timer hoàn thành gần như đồng thời, kết quả nào thắng có thể không dự đoán được. Nếu nghiệp vụ yêu cầu strict deadline theo clock (ví dụ đã qua deadline thì luôn tính fail ngay cả khi callback result đến cùng thời điểm), cần kiểm tra timestamp/deadline trong một cơ chế quyết định duy nhất, không chỉ dựa vào thứ tự scheduling của hai runnable.
+If the task and timer finish nearly simultaneously, which one wins can be unpredictable. If business rules require a strict clock deadline (e.g., once past the deadline it always counts as failed even if the result callback arrives at the same instant), check timestamps/deadlines inside a single decision mechanism rather than relying only on runnable scheduling order.
 
-## 12. Ví dụ Java 8 hoàn chỉnh, có cạnh tranh thật và stdout ổn định
+## 12. Complete Java 8 Example with Real Contention and Stable Stdout
 
-Chương trình sau biểu diễn:
+The following program demonstrates:
 
-1. Completion bình thường rồi thử completion lần hai.
-2. Stage được đăng ký trước và sau khi source đã completed.
-3. Completion exceptional, `join`/`get` exception, recovery.
-4. `complete(null)` hợp lệ, `completeExceptionally(null)` bị từ chối.
-5. **Hai thread thực sự cạnh tranh** giữa normal và exceptional; không phụ thuộc thread nào thắng.
-6. Cancellation thắng normal completion đến muộn.
-7. Manual `complete` thắng khi supplier bất đồng bộ **đã bắt đầu nhưng chưa kết thúc**; supplier vẫn chạy mã.
+1. Normal completion followed by a second completion attempt.
+2. Stages registered both before and after `source` has completed.
+3. Exceptional completion, `join`/`get` exceptions, and recovery.
+4. Valid `complete(null)`, and `completeExceptionally(null)` rejected.
+5. **Two threads genuinely racing** between normal and exceptional completion; independent of which thread wins.
+6. Cancellation beating a late normal completion.
+7. Manual `complete` winning while an async supplier **has started but not yet finished**; the supplier still runs its code.
 
-Lưu thành **CompletionRaceDemo.java**. Toàn bộ method được dùng có từ Java 8. Không in tên worker thread hay giá trị winner ngẫu nhiên; stdout chỉ in các invariant ổn định.
+Save as **`CompletionRaceDemo.java`**. All methods used exist since Java 8. It does not print worker thread names or random winner values; stdout prints only stable invariants.
 
 ~~~java
 import java.util.concurrent.*;
@@ -834,14 +834,14 @@ public final class CompletionRaceDemo {
 }
 ~~~
 
-Biên dịch với JDK hỗ trợ tùy chọn `--release 8`:
+Compile with a JDK supporting `--release 8`:
 
 ~~~bash
 javac --release 8 CompletionRaceDemo.java
 java CompletionRaceDemo
 ~~~
 
-**Stdout đã được biên dịch và chạy kiểm tra:**
+**Compiled and verified stdout:**
 
 ~~~text
 normal first = true
@@ -872,281 +872,281 @@ manual result = MANUAL
 supplier code still ran = true
 ~~~
 
-### 12.1. Vì sao race in kết quả xác định?
+### 12.1. Why does the race print deterministic output?
 
-Hai contender cùng đợi `start` trước khi thử completion. Thread thắng và thread thua **không được dự đoán trước**. Chương trình chỉ in:
+Both contenders wait on `start` before attempting completion. Which thread wins and which loses **is not predicted upfront**. The program only prints:
 
-- `race successes = 1`: chính xác một lời gọi trả true.
-- `race settled = true`: future cuối cùng đã completed.
-- `race winner consistent = true`: outcome quan sát qua `handle` phù hợp với loại completion mà contender thắng đã ghi nhận.
+- `race successes = 1`: exactly one call returned `true`.
+- `race settled = true`: the future eventually completed.
+- `race winner consistent = true`: the outcome observed via `handle` matches the completion kind recorded by the winning contender.
 
-Sau `normalTask.get()` và `errorTask.get()`, cả hai runnable đã kết thúc nên các phép đọc biến `AtomicInteger`/`AtomicReference` dùng để kiểm tra là hợp lệ. Kết quả không phụ thuộc thread được JVM chọn hay thứ tự log. **Không dùng `Thread.sleep` để "cố" tạo race**, vì sleep chỉ là thời gian tương đối và không tạo rào chắn synchronization.
+After `normalTask.get()` and `errorTask.get()`, both runnables have finished so reads from `AtomicInteger`/`AtomicReference` used for verification are valid. The result does not depend on which thread the JVM picked or log ordering. **Never use `Thread.sleep` to “try” creating a race**, as sleep is only relative time and creates no synchronization barrier.
 
-### 12.2. Vì sao manual completion không dừng supplier?
+### 12.2. Why did manual completion not stop the supplier?
 
-`started` chỉ được giảm sau khi worker đã bắt đầu chạy lambda. Main chờ `started`, gọi `running.complete("MANUAL")` khi worker còn đợi `release`, sau đó giải phóng worker. Worker tiếp tục đặt `workerRan = true` và trả `SUPPLIER_RESULT`. Future đã completed bằng `MANUAL` nên kết quả supplier đến sau không thay thế.
+`started` is only decremented after the worker has started running the lambda. Main awaits `started`, calls `running.complete("MANUAL")` while the worker is still waiting on `release`, and then releases the worker. The worker proceeds to set `workerRan = true` and returns `SUPPLIER_RESULT`. Since the future already completed with `MANUAL`, the late supplier result does not replace it.
 
-Đây là bằng chứng riêng trong chương trình rằng **completion của future** và **lifecycle/side effect của task nguồn** là hai chiều khác nhau.
+This serves as direct in-program evidence that **completion of a future** and **lifecycle/side effects of the source task** are two distinct dimensions.
 
-### 12.3. Vì sao result của failed future vẫn lỗi sau exceptionally?
+### 12.3. Why does `failed` remain failed after `exceptionally`?
 
-`exceptionally` tạo **future mới** đại diện cho recovery, không sửa source. Chương trình gọi `failed.exceptionally(...).join()` và nhận `FALLBACK`, nhưng `failed.isCompletedExceptionally()` vẫn true, đúng với kết quả sau `completeExceptionally`.
+`exceptionally` creates a **new future** representing recovery without mutating the source. The program calls `failed.exceptionally(...).join()` and receives `FALLBACK`, while `failed.isCompletedExceptionally()` remains `true`, matching the outcome after `completeExceptionally`.
 
-## 13. Các lỗi phổ biến và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-### Lỗi 1 — Nghĩ complete là setter thay giá trị
+### Mistake 1 — Thinking `complete` is a value-replacing setter
 
-Sau khi future completed, `complete(other)` trả false và không sửa giá trị. **Sửa:** kiểm tra boolean và định nghĩa ai sở hữu quyền giải quyết promise.
+Once the future is completed, `complete(other)` returns `false` and leaves the value unchanged. **Fix:** check the boolean and define who owns permission to resolve the promise.
 
-### Lỗi 2 — Bỏ qua boolean return trong trường hợp nhiều nguồn completion
+### Mistake 2 — Ignoring the boolean return across multiple completion sources
 
-Khi có hai callback/network response/timer, bỏ qua return khiến code log sai là “đã hoàn thành” cho cả hai. **Sửa:** ghi nhận winner bằng boolean và chỉ gắn side effect winner-specific đúng chỗ thiết kế.
+When there are two callbacks/network responses/timers, ignoring the return causes code to falsely log “completed” for both. **Fix:** identify the winner via the boolean and attach winner-specific side effects only at the proper design point.
 
-### Lỗi 3 — Cho rằng completeExceptionally tự ném exception tại nơi gọi
+### Mistake 3 — Thinking `completeExceptionally` throws an exception at the call site
 
-Nó thường **lưu Throwable làm completion outcome**. Consumer đọc future bằng `join/get` hoặc dependent stage sẽ gặp exceptional completion. **Sửa:** kiểm tra outcome thay vì chờ một exception từ chính `completeExceptionally(ex)` (trừ lỗi gọi API không hợp lệ, như `ex == null`).
+It normally **stores the Throwable as the completion outcome**. Consumers reading the future via `join/get` or dependent stages encounter the exceptional completion. **Fix:** check the outcome rather than expecting an exception from `completeExceptionally(ex)` itself (apart from invalid API arguments like `ex == null`).
 
-### Lỗi 4 — Gọi completeExceptionally(null)
+### Mistake 4 — Calling `completeExceptionally(null)`
 
-`Throwable` không được null. **Sửa:** tạo exception có ý nghĩa; nếu đây là một kết quả success không giá trị, dùng `complete(null)` theo contract.
+`Throwable` must not be null. **Fix:** construct a meaningful exception; if this is a value-free success outcome, use `complete(null)` per contract.
 
-### Lỗi 5 — Dùng isDone làm dấu hiệu thành công
+### Mistake 5 — Using `isDone` as a sign of success
 
-`isDone` true cả khi completed exceptionally hoặc cancelled. **Sửa:** xử lý result/exception hoặc xét `isCompletedExceptionally` và `isCancelled` nếu cần.
+`isDone` is true even when completed exceptionally or cancelled. **Fix:** handle the result/exception or check `isCompletedExceptionally` and `isCancelled` as needed.
 
-### Lỗi 6 — Giả định join và get ném cùng loại exception
+### Mistake 6 — Assuming `join` and `get` throw the same exception type
 
-`join` thường bọc lỗi trong `CompletionException`, còn `get` dùng `ExecutionException` và checked interruption. **Sửa:** chọn API và tầng catch đúng.
+`join` typically wraps errors in `CompletionException`, whereas `get` uses `ExecutionException` and checked interruption. **Fix:** pick the right API and catch layer.
 
-### Lỗi 7 — Dùng complete để dừng một supplier đang chạy
+### Mistake 7 — Using `complete` to stop a running supplier
 
-`complete` chỉ cố quyết định outcome của future, không hủy tác vụ. **Sửa:** thiết kế cancellation/cooperation hoặc quản lý task handle/executor riêng.
+`complete` only tries to decide the future's outcome; it does not cancel tasks. **Fix:** design cooperative cancellation or manage task handles/executors separately.
 
-### Lỗi 8 — Nghĩ cancel(true) chắc chắn interrupt tác vụ CompletableFuture
+### Mistake 8 — Thinking `cancel(true)` guarantees interrupting a `CompletableFuture` task
 
-Trong `CompletableFuture`, tham số interrupt không vận hành như một cơ chế stop underlying computation. **Sửa:** không dựa vào cancel để rollback I/O hoặc ngăn side effect đang chạy.
+In `CompletableFuture`, the interrupt flag does not operate as a mechanism to stop the underlying computation. **Fix:** do not rely on `cancel` to roll back I/O or stop ongoing side effects.
 
-### Lỗi 9 — Cho rằng người đến sau thắng bằng completeExceptionally
+### Mistake 9 — Assuming a latecomer wins via `completeExceptionally`
 
-Kết quả chỉ được xác lập một lần bởi các completion thông thường. **Sửa:** dùng boolean return để phân biệt người thắng/thua và xử lý late error theo nghiệp vụ nếu cần.
+The outcome is established once by ordinary completion methods. **Fix:** use the boolean return to distinguish winners/losers and handle late errors per business rules if needed.
 
-### Lỗi 10 — Viết test concurrency đòi thread A luôn thắng
+### Mistake 10 — Writing concurrency tests requiring Thread A to always win
 
-Scheduling không xác định. **Sửa:** test invariant “chỉ một completion thắng”, “outcome khớp winner” thay vì assert chính xác thread thắng.
+Scheduling is non-deterministic. **Fix:** test invariants (“exactly one completion wins”, “outcome matches winner”) instead of asserting a specific winning thread.
 
-### Lỗi 11 — Ghi side effect trước khi quyết định winner
+### Mistake 11 — Executing side effects before deciding the winner
 
-Hai contender có thể cùng gửi email hoặc ghi DB trước khi chỉ một `complete` thành công. **Sửa:** thiết kế idempotency/transaction và quyết định ownership trước side effect khi có thể.
+Two contenders could both send emails or write to a DB before only one `complete` succeeds. **Fix:** design idempotency/transactions and arbitrate ownership before side effects whenever possible.
 
-### Lỗi 12 — Dùng khi source completed rồi vẫn bỏ qua dependent stages
+### Mistake 12 — Ignoring dependent stages once the source is already completed
 
-Có thể đăng ký `thenApply` hoặc `handle` cả trước lẫn sau completion. **Sửa:** dùng `CompletionStage` trực tiếp; không cần một polling loop kiểm tra `isDone`.
+You can register `thenApply` or `handle` both before and after completion. **Fix:** use `CompletionStage` directly; no polling loop checking `isDone` is needed.
 
-### Lỗi 13 — Nghĩ exceptionally sửa future nguồn
+### Mistake 13 — Thinking `exceptionally` fixes the source future
 
-`exceptionally` tạo dependent stage recovery, source vẫn exceptional. **Sửa:** giữ reference tới stage đã recovery nếu caller muốn đọc giá trị fallback.
+`exceptionally` creates a recovery dependent stage; the source stays exceptional. **Fix:** retain a reference to the recovered stage if callers want the fallback value.
 
-### Lỗi 14 — Dùng whenComplete để phục hồi lỗi bằng return value
+### Mistake 14 — Using `whenComplete` to recover errors by returning a value
 
-`whenComplete` dùng `BiConsumer` và không trả giá trị thay thế; return value của lambda là void. **Sửa:** dùng `handle`/`exceptionally` khi cần chuyển failed thành success.
+`whenComplete` takes a `BiConsumer` and returns no replacement value; the lambda's return type is void. **Fix:** use `handle`/`exceptionally` when converting failed into success.
 
-### Lỗi 15 — Không phân biệt null success với missing result
+### Mistake 15 — Confusing a `null` success with a missing result
 
-`complete(null)` hợp lệ. **Sửa:** dùng `isDone` hoặc result type để biểu diễn trạng thái; không dùng payload null làm tín hiệu Future còn pending.
+`complete(null)` is valid. **Fix:** use `isDone` or a result type to express state; do not use a null payload as a signal that the Future is still pending.
 
-### Lỗi 16 — Giả định callback không-Async luôn chạy trong cùng một thread
+### Mistake 16 — Assuming non-Async callbacks always run on the same thread
 
-JDK không cam kết thread cố định cho dependent action non-async. **Sửa:** nếu cần thread/executor cụ thể, dùng biến thể Async với explicit executor và tránh giả định lịch callback.
+The JDK promises no fixed thread for non-async dependent actions. **Fix:** when a specific thread/executor is required, use Async variants with an explicit executor and avoid scheduling assumptions.
 
-### Lỗi 17 — Blocking join trong single-thread executor gây deadlock
+### Mistake 17 — Blocking `join` inside a single-thread executor causing deadlock
 
-Nếu task cần giải quyết future cũng nằm trong executor bị chiếm bởi thread đang chờ join, không có worker để chạy tiếp. **Sửa:** dùng composition không blocking và tránh dependency cycle.
+If the task needed to resolve the future sits in the same executor occupied by the thread waiting on `join`, no worker can advance it. **Fix:** use non-blocking composition and avoid dependency cycles.
 
-### Lỗi 18 — Dùng obtrudeValue để sửa kết quả muộn
+### Mistake 18 — Using `obtrudeValue` to patch a late result
 
-`obtrudeValue` ép kết quả mới nhưng dependents đã tính theo kết quả cũ có thể không tính lại. **Sửa:** tránh cơ chế này trong flow thông thường; tạo future mới cho retry/correction.
+`obtrudeValue` forces a new result, yet dependents that already computed from the old result may not recompute. **Fix:** avoid this mechanism in normal flows; create a new future for retries/corrections.
 
-### Lỗi 19 — Bỏ quên việc dừng scheduler/executor trong test
+### Mistake 19 — Forgetting to stop schedulers/executors in tests
 
-Thread không dừng có thể giữ tiến trình sống hoặc gây rò resource. **Sửa:** `shutdown`/`shutdownNow` trong `finally` khi ứng dụng sở hữu executor; đóng tài nguyên theo lifecycle.
+Unstopped threads can keep processes alive or leak resources. **Fix:** `shutdown`/`shutdownNow` in `finally` when the application owns the executor; close resources per lifecycle.
 
-### Lỗi 20 — Dùng timeout Java 9+ khi mục tiêu Java 8
+### Mistake 20 — Using Java 9+ timeouts when targeting Java 8
 
-`orTimeout`, `completeOnTimeout`, `completeAsync` không có trong Java 8. **Sửa:** nếu target Java 8 thì dùng scheduler/cơ chế phù hợp, hoặc nâng baseline JDK và khai báo rõ.
+`orTimeout`, `completeOnTimeout`, and `completeAsync` do not exist in Java 8. **Fix:** when targeting Java 8 use appropriate schedulers/mechanisms, or raise the JDK baseline and state it clearly.
 
-### Lỗi 21 — Nhầm exceptional completion với cancellation
+### Mistake 21 — Confusing exceptional completion with cancellation
 
-Cả hai thuộc nhóm không thành công; `CancellationException` có nghĩa riêng và `isCancelled` phục vụ kiểm tra cụ thể. **Sửa:** phân loại outcome theo ngữ nghĩa, tránh biến mọi lỗi thành retry giống nhau.
+Both fall under unsuccessful outcomes; `CancellationException` has distinct meaning and `isCancelled` checks for it specifically. **Fix:** classify outcomes semantically, avoiding treating every failure as identical retries.
 
-### Lỗi 22 — Cho rằng "chỉ một completion thắng" đồng nghĩa exactly-once processing
+### Mistake 22 — Assuming “only one completion wins” equals exactly-once processing
 
-API chỉ bảo vệ **một future**. Nó không bảo đảm tác vụ nền chạy một lần, side effect ngoài hệ thống một lần hoặc message được tiêu thụ đúng một lần. **Sửa:** dựa vào idempotency key, unique DB key, transaction và cơ chế queue phù hợp.
+The API protects only **one future**. It does not guarantee a background task ran once, external side effects ran once, or messages were consumed once. **Fix:** rely on idempotency keys, unique DB keys, transactions, and proper queue mechanisms.
 
-## 14. Bảng chọn API theo mục tiêu
+## 14. API Selection Table by Goal
 
-| Bạn muốn | API phù hợp | Điều cần nhớ |
+| You want to | Appropriate API | Key thing to remember |
 | --- | --- | --- |
-| Chốt giá trị nếu chưa completed | `complete(value)` | Boolean true nếu chốt được |
-| Chốt lỗi nếu chưa completed | `completeExceptionally(error)` | Throwable khác null |
-| Tạo ngay một future đã có giá trị | `completedFuture(value)` | Không cần new + complete |
-| Đăng ký biến đổi khi success | `thenApply`/`thenCompose` | Không chạy action bình thường nếu source failed |
-| Chuyển failure thành fallback | `exceptionally` | Tạo stage mới; source vẫn lỗi |
-| Thống nhất xử lý success/error | `handle` | Nhận cả value và error |
-| Quan sát completion mà không chủ động recover | `whenComplete` | Không phải recovery operator |
-| Đọc kết quả, chấp nhận blocking | `get`/`join` | Khác exception wrapping; quản lý blocking |
-| Đợi với timeout khi đọc | `get(timeout,unit)` | Timeout của lệnh chờ không tự hủy supplier |
-| Chủ động ra tín hiệu cancellation | `cancel(...)` | Không bảo đảm interrupt task đang chạy |
-| Thực thi dependent action trên executor | `thenApplyAsync(...,executor)` | Không thay đổi luật completion winner |
-| Hết hạn promise trên Java 8 | `ScheduledExecutorService` + `completeExceptionally` | Completion race, quản lý timer và nguồn tác vụ |
-| Ép thay kết quả dù đã completed | `obtrudeValue`/`obtrudeException` | Rủi ro trạng thái dependents không đồng nhất; tránh dùng thông thường |
+| Settle value if not yet completed | `complete(value)` | Boolean `true` if this call settled it |
+| Settle error if not yet completed | `completeExceptionally(error)` | Non-null `Throwable` |
+| Immediately create a future with a value | `completedFuture(value)` | No need for `new` + `complete` |
+| Register transformation on success | `thenApply`/`thenCompose` | Does not run normal action if source failed |
+| Turn failure into fallback | `exceptionally` | Creates a new stage; source remains failed |
+| Handle success/error uniformly | `handle` | Receives both value and error |
+| Observe completion without actively recovering | `whenComplete` | Not a recovery operator |
+| Read result, accepting blocking | `get`/`join` | Different exception wrapping; manage blocking |
+| Wait with timeout when reading | `get(timeout,unit)` | Wait timeout does not auto-cancel supplier |
+| Actively signal cancellation | `cancel(...)` | Does not guarantee interrupting running task |
+| Execute dependent action on an executor | `thenApplyAsync(...,executor)` | Does not change completion winner rules |
+| Expire a promise on Java 8 | `ScheduledExecutorService` + `completeExceptionally` | Completion race; manage timer and task source |
+| Force-replace result even after completion | `obtrudeValue`/`obtrudeException` | Risks inconsistent dependent states; avoid normally |
 
-## 15. Checklist triển khai và kiểm thử
+## 15. Implementation and Testing Checklist
 
-### 15.1. Khi thiết kế CompletableFuture thủ công
+### 15.1. When designing manual `CompletableFuture`s
 
-1. Ai **tạo** future? Ai giữ reference có quyền gọi `complete`?
-2. Có bao nhiêu nguồn có thể hoàn thành? Callback chính, timeout, cancel, retry, shutdown?
-3. Khi nguồn A thắng, nguồn B đến muộn có cần log hay metric riêng không?
-4. Có cần xử lý **lỗi đến muộn** mà future không thể ghi đè không?
-5. `complete(null)` có ý nghĩa nghiệp vụ hợp lệ không?
-6. Đối tượng `Throwable` có đảm bảo non-null không?
-7. Đường success/exception/cancel được consumer phân biệt ra sao?
-8. Task thật có đang chạy dù future đã completed không?
-9. Ai chịu trách nhiệm ngừng/giải phóng task, network call hoặc executor?
-10. Side effect ngoài future có idempotency hoặc transaction bảo vệ không?
-11. Dependent stage sẽ dùng `thenApply`, `handle`, `whenComplete` hay `exceptionally`?
-12. Có callback blocking hoặc phụ thuộc vòng tròn gây deadlock không?
-13. Có cần explicit Executor cho dependent stages không?
-14. Testing có kiểm tra bất biến concurrency, không giả định winner cố định không?
-15. Đã test cạnh tranh giữa normal/exception/cancel và timeout chưa?
-16. Có cơ chế trace để phân biệt **winner** với **attempt đến muộn**?
-17. Có thật sự cần obtrude hay có thể dùng future mới?
-18. Nếu target Java 8, đã tránh method được thêm vào JDK 9+ chưa?
+1. Who **creates** the future? Who holds references authorized to call `complete`?
+2. How many sources can complete it? Main callback, timeout, cancel, retry, shutdown?
+3. When source A wins, does late source B need specific logging or metrics?
+4. Do **late errors** that the future cannot overwrite still need handling?
+5. Is `complete(null)` semantically valid in the business domain?
+6. Is the `Throwable` guaranteed non-null?
+7. How do consumers distinguish success/exception/cancel paths?
+8. Could the real task still be running even though the future completed?
+9. Who is responsible for stopping/releasing the task, network call, or executor?
+10. Are external side effects protected by idempotency or transactions?
+11. Should dependent stages use `thenApply`, `handle`, `whenComplete`, or `exceptionally`?
+12. Are there blocking callbacks or circular dependencies risking deadlock?
+13. Is an explicit Executor needed for dependent stages?
+14. Do tests verify concurrency invariants without assuming a fixed winner?
+15. Have races among normal/exception/cancel and timeouts been tested?
+16. Is there tracing to distinguish the **winner** from **late attempts**?
+17. Is `obtrude` truly necessary, or can a fresh future be used?
+18. If targeting Java 8, have methods added in JDK 9+ been avoided?
 
-### 15.2. Các trường hợp unit/integration test nên có
+### 15.2. Recommended unit/integration test cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| Future pending nhận `complete("OK")` | true và `join()=="OK"` |
-| Gọi complete lần hai | false; kết quả đầu không đổi |
-| `complete(null)` | true, `join()==null`, `isDone` true |
-| `completeExceptionally(error)` | true; `isCompletedExceptionally` true |
-| Gọi normal sau exception | false; exception vẫn là outcome |
-| Gọi exception sau normal | false; normal vẫn là outcome |
-| `completeExceptionally(null)` | `NullPointerException`; pending future chưa completed |
-| `join` trên failed future | `CompletionException` hoặc loại exception theo hợp đồng |
-| `get` trên failed future | `ExecutionException` với cause |
-| `exceptionally` sau fail | Stage mới trả fallback |
-| `whenComplete` observer không throw | Completion vẫn được truyền tới stage kế |
-| Dependent đăng ký trước completion | Kích hoạt sau khi source completed |
-| Dependent đăng ký sau completion | Kích hoạt được; không bỏ sót kết quả |
-| Hai thread normal/exception tranh | Đúng một winner; outcome khớp |
-| Cancel thắng rồi gọi complete | Complete trả false; canceled status |
-| Supplier đã bắt đầu + manual complete | Supplier vẫn có thể chạy, future giữ manual outcome |
-| Timeout timer so với result | Chỉ một completion bình thường được chấp nhận |
-| Long-running executor | Được shutdown và không rò thread |
-| Repeated concurrency test | Bất biến ổn định qua nhiều vòng, không dựa winner |
+| Pending future receives `complete("OK")` | `true` and `join()=="OK"` |
+| Calling `complete` a second time | `false`; first result unchanged |
+| `complete(null)` | `true`, `join()==null`, `isDone` true |
+| `completeExceptionally(error)` | `true`; `isCompletedExceptionally` true |
+| Calling normal after exception | `false`; exception remains the outcome |
+| Calling exception after normal | `false`; normal remains the outcome |
+| `completeExceptionally(null)` | `NullPointerException`; pending future remains uncompleted |
+| `join` on failed future | `CompletionException` or contract-specified exception type |
+| `get` on failed future | `ExecutionException` with cause |
+| `exceptionally` after failure | New stage returns fallback |
+| Non-throwing `whenComplete` observer | Completion still propagates to next stage |
+| Dependent registered before completion | Triggered after source completes |
+| Dependent registered after completion | Triggered; result not missed |
+| Two threads racing normal/exception | Exactly one winner; outcome matches |
+| Cancel wins then `complete` called | `complete` returns `false`; cancelled status |
+| Running supplier + manual `complete` | Supplier may keep running; future keeps manual outcome |
+| Timeout timer vs. result | Only one ordinary completion accepted |
+| Long-running executor | Properly shut down with no thread leaks |
+| Repeated concurrency test | Invariants stable across iterations without assuming winner |
 
-### 15.3. Một phương pháp test race có ý nghĩa
+### 15.3. A meaningful way to test races
 
-1. Tạo một `CompletableFuture` chưa completed.
-2. Tạo hai contender trên hai thread thật.
-3. Dùng `CountDownLatch` để xác nhận cả hai đã chuẩn bị.
-4. Mở cùng gate để chúng thử `complete`/`completeExceptionally`.
-5. Đợi cả hai contender kết thúc bằng `Future.get()`.
-6. Đếm return value `true` bằng `AtomicInteger`, kỳ vọng đúng 1.
-7. So actual outcome với contender thắng, không đoán thread.
-8. Lặp nhiều vòng nếu cần stress test; không dùng một lần thành công để kết luận race-free trong hệ thống toàn bộ.
+1. Create an uncompleted `CompletableFuture`.
+2. Create two contenders on two real threads.
+3. Use `CountDownLatch` to confirm both are ready.
+4. Open the same gate so both attempt `complete`/`completeExceptionally`.
+5. Wait for both contenders to finish via `Future.get()`.
+6. Count `true` return values with `AtomicInteger`, expecting exactly 1.
+7. Compare actual outcome with the winning contender without guessing the thread.
+8. Repeat for multiple rounds if stress-testing; never treat one passing run as proving the entire system is race-free.
 
-## 16. Câu hỏi tự kiểm tra và đáp án
+## 16. Self-Check Questions and Answers
 
-**Câu 1.** Hai thread cùng gọi `complete("A")` và `completeExceptionally(ex)` trên một pending future. Ai thắng?
+**Q1.** Two threads concurrently call `complete("A")` and `completeExceptionally(ex)` on a pending future. Who wins?
 
-**Đáp án:** Không thể dự đoán theo tên thread hay thứ tự trong source code. Một completion thông thường được chấp nhận trước; các lời gọi sau trả false.
+**Answer:** Cannot be predicted from thread names or source-code order. One ordinary completion is accepted first; later calls return `false`.
 
-**Câu 2.** `complete("OK")` gọi lại lần hai với `"NEW"` có sửa giá trị không?
+**Q2.** Does calling `complete("OK")` and then a second `complete("NEW")` modify the value?
 
-**Đáp án:** Không. Lần hai trả false và kết quả đầu được giữ.
+**Answer:** No. The second call returns `false` and the first result is preserved.
 
-**Câu 3.** `completeExceptionally(ex)` có ném `ex` trực tiếp cho caller không?
+**Q3.** Does `completeExceptionally(ex)` throw `ex` directly to the caller?
 
-**Đáp án:** Không. Nó cố đặt trạng thái future là exceptional; consumer gặp lỗi khi đọc hoặc trong pipeline, không phải tại nơi gọi method, trừ lỗi input API.
+**Answer:** No. It attempts to set the future's state to exceptional; consumers encounter the error when reading or in the pipeline, not at the method call site, unless the API input itself is invalid.
 
-**Câu 4.** `completeExceptionally(null)` làm gì?
+**Q4.** What does `completeExceptionally(null)` do?
 
-**Đáp án:** Ném `NullPointerException` vì throwable bắt buộc khác null. Một pending future không tự hoàn thành vì lời gọi không hợp lệ.
+**Answer:** Throws `NullPointerException` because the throwable must be non-null. A pending future does not complete from an invalid call.
 
-**Câu 5.** `complete(null)` có hợp lệ không?
+**Q5.** Is `complete(null)` valid?
 
-**Đáp án:** Có. Future hoàn thành bình thường với null; `isDone()` true.
+**Answer:** Yes. The future completes normally with null; `isDone()` is `true`.
 
-**Câu 6.** `isDone()` có chứng minh future thành công không?
+**Q6.** Does `isDone()` prove the future succeeded?
 
-**Đáp án:** Không. Exception và cancellation cũng khiến `isDone()` true.
+**Answer:** No. Exceptions and cancellations also make `isDone()` true.
 
-**Câu 7.** Vì sao `join()` và `get()` trên failed future có cách bắt lỗi khác nhau?
+**Q7.** Why do `join()` and `get()` on a failed future catch errors differently?
 
-**Đáp án:** `join` dùng unchecked `CompletionException` trong nhiều đường failure; `get` dùng checked `ExecutionException` và có `InterruptedException`.
+**Answer:** `join` uses unchecked `CompletionException` along many failure paths; `get` uses checked `ExecutionException` and also throws `InterruptedException`.
 
-**Câu 8.** `exceptionally` có đổi một `failed` source thành success không?
+**Q8.** Does `exceptionally` turn a failed source into a success?
 
-**Đáp án:** Không. Nó tạo **dependent stage mới** có thể hoàn thành bằng fallback; source không bị sửa.
+**Answer:** No. It creates a **new dependent stage** that can complete with a fallback; the source is not altered.
 
-**Câu 9.** `whenComplete` có phải operator phù hợp nhất để trả value fallback không?
+**Q9.** Is `whenComplete` the best operator for returning a fallback value?
 
-**Đáp án:** Không. Dùng `handle` hoặc `exceptionally`; `whenComplete` thường dùng để quan sát completion.
+**Answer:** No. Use `handle` or `exceptionally`; `whenComplete` is primarily for observing completion.
 
-**Câu 10.** Nếu manual `complete` thắng khi `supplyAsync` vẫn chạy, supplier có được dừng tự động không?
+**Q10.** If manual `complete` wins while `supplyAsync` is still running, is the supplier automatically stopped?
 
-**Đáp án:** Không. Nó có thể tiếp tục chạy và có side effect, nhưng kết quả đến sau không thay thế future đã completed.
+**Answer:** No. It may keep running and cause side effects, though its later result will not replace the already-completed future.
 
-**Câu 11.** `cancel(true)` có bảo đảm interrupt một supplier CompletableFuture không?
+**Q11.** Does `cancel(true)` guarantee interrupting a `CompletableFuture` supplier?
 
-**Đáp án:** Không. Theo hợp đồng CompletableFuture, tham số `mayInterruptIfRunning` không dùng để điều khiển interruption của nguồn công việc.
+**Answer:** No. Under the `CompletableFuture` contract, the `mayInterruptIfRunning` parameter is not used to control interrupting the source task.
 
-**Câu 12.** Kết quả của hai contender phải được test thế nào nếu cả hai có thể thắng?
+**Q12.** How should the outcome of two contenders be tested when either can win?
 
-**Đáp án:** Test đúng một boolean true, source completed, outcome khớp người thắng; không assert một người cụ thể thắng.
+**Answer:** Assert exactly one `true` boolean, source completed, and outcome matching the winner; do not assert a specific contender won.
 
-**Câu 13.** Gọi `complete` thành công có bảo đảm task bên ngoài chỉ gửi một email không?
+**Q13.** Does a successful `complete` call guarantee an external task sent only one email?
 
-**Đáp án:** Không. Future quản lý trạng thái completion, không bảo đảm exactly-once side effect; cần idempotency hoặc transaction.
+**Answer:** No. The future manages completion state, not exactly-once side effects; idempotency or transactions are required.
 
-**Câu 14.** Dùng `obtrudeValue` để sửa kết quả sau complete có an toàn cho dependent stages không?
+**Q14.** Is using `obtrudeValue` to fix a result after completion safe for dependent stages?
 
-**Đáp án:** Không nhất thiết. Dependents đã chạy với kết quả cũ có thể không tính lại, gây kết quả không nhất quán.
+**Answer:** Not necessarily. Dependents that already ran with the old result may not recompute, causing inconsistent outcomes.
 
-**Câu 15.** Có thể đăng ký `thenApply` sau khi source completed không?
+**Q15.** Can `thenApply` be registered after the source has completed?
 
-**Đáp án:** Có. Stage vẫn xử lý kết quả đã chốt; completion không bị "bỏ lỡ" như sự kiện chỉ phát một lần.
+**Answer:** Yes. The stage still processes the settled result; completion is not “missed” like a one-shot event.
 
-**Câu 16.** `completeAsync` và `orTimeout` có trong Java 8 gốc không?
+**Q16.** Do `completeAsync` and `orTimeout` exist in original Java 8?
 
-**Đáp án:** Không. Đây là những method được thêm sau Java 8; nếu target Java 8 cần giải pháp dựa trên API Java 8.
+**Answer:** No. Those are post-Java-8 methods; when targeting Java 8, solutions based on Java 8 APIs are needed.
 
-**Câu 17.** Nếu một timer gọi `completeExceptionally` thắng trước callback success, callback success có sửa future thành bình thường không?
+**Q17.** If a timer calls `completeExceptionally` and wins before a success callback, can the success callback reset the future to normal?
 
-**Đáp án:** Không; callback success gọi `complete` sẽ nhận false. Tuy nhiên, tác vụ/side effect ngoài future vẫn cần quản lý riêng.
+**Answer:** No; the success callback calling `complete` will get `false`. However, external tasks/side effects still require separate management.
 
-**Câu 18.** Khi muốn lấy kết quả đã có mà không chờ, `getNow(fallback)` có luôn trả fallback nếu future failed không?
+**Q18.** When reading an available result without waiting, does `getNow(fallback)` always return `fallback` if the future failed?
 
-**Đáp án:** Không. Khi future đã failed, `getNow` có thể ném exceptional completion; fallback chỉ dành cho trạng thái còn pending.
+**Answer:** No. When a future has failed, `getNow` can throw the exceptional completion; the fallback applies only while still pending.
 
-## 17. Tổng kết
+## 17. Summary
 
-- **`complete(value)`** thử hoàn thành bình thường; **`completeExceptionally(error)`** thử hoàn thành exceptional. Cả hai trả boolean cho biết lời gọi có **được chấp nhận** hay không.
-- **Chỉ một completion thông thường thắng** trên cùng pending CompletableFuture; completion đến muộn không sửa kết quả.
-- **`complete(null)` hợp lệ**, còn **`completeExceptionally(null)` ném NullPointerException**.
-- **`isDone` không đồng nghĩa success**. `isCompletedExceptionally` phản ánh kết quả bất thường; cancellation có trạng thái riêng.
-- **`get`/`join` khác cách biểu diễn exception**; dependent stages có thể hồi phục bằng `exceptionally`/`handle` hoặc quan sát qua `whenComplete`.
-- **Dependent stages đăng ký cả trước và sau completion đều được xử lý** theo hợp đồng.
-- **Race cần test invariant**, không giả định thread nào thắng. `CountDownLatch` và `AtomicInteger` giúp xác minh điều đó.
-- **Hoàn thành future không dừng supplier** đang chạy và không rollback side effect. `cancel(true)` cũng không bảo đảm interrupt một task CompletableFuture.
-- **`obtrudeValue`/`obtrudeException` là override đặc biệt** có rủi ro dependents không đồng nhất; không dùng trong flow thông thường.
-- **Timeout trên Java 8** có thể tạo bằng scheduler và cạnh tranh với result; quản lý lifecycle riêng.
-- Các API chính trong bài vẫn còn áp dụng trên Java hiện đại. Tránh tự giả định thread, thứ tự callback hoặc exactly-once behavior từ một boolean completion.
+- **`complete(value)`** attempts normal completion; **`completeExceptionally(error)`** attempts exceptional completion. Both return a boolean indicating whether the call was **accepted**.
+- **Only one ordinary completion wins** on the same pending `CompletableFuture`; late completions do not change the result.
+- **`complete(null)` is valid**, while **`completeExceptionally(null)` throws `NullPointerException`**.
+- **`isDone` does not mean success**. `isCompletedExceptionally` reflects abnormal outcomes; cancellation has its own status.
+- **`get`/`join` differ in exception representation**; dependent stages can recover with `exceptionally`/`handle` or observe via `whenComplete`.
+- **Dependent stages registered both before and after completion are processed** per contract.
+- **Races must test invariants**, never assuming which thread wins. `CountDownLatch` and `AtomicInteger` help verify this.
+- **Completing a future does not stop a running supplier** or roll back side effects. `cancel(true)` also does not guarantee interrupting a `CompletableFuture` task.
+- **`obtrudeValue`/`obtrudeException` are special overrides** risking inconsistent dependents; avoid them in normal flows.
+- **Timeouts on Java 8** can be built using a scheduler racing against the result; manage lifecycles separately.
+- The primary APIs in this article remain current in modern Java. Avoid assuming threads, callback ordering, or exactly-once behavior from a completion boolean.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Oracle Java SE 8 — CompletableFuture: complete, completeExceptionally, cancel, obtrude](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html)
 - [Oracle Java SE 8 — CompletionStage](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletionStage.html)
@@ -1154,4 +1154,4 @@ API chỉ bảo vệ **một future**. Nó không bảo đảm tác vụ nền c
 - [Oracle Java SE 8 — CountDownLatch](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CountDownLatch.html)
 - [Oracle Java SE 8 — ExecutorService](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ExecutorService.html)
 - [Oracle Java SE 8 — ScheduledExecutorService](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ScheduledExecutorService.html)
-- [Oracle Java SE 25 — CompletableFuture (API hiện hành)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+- [Oracle Java SE 25 — CompletableFuture (Current API)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html)

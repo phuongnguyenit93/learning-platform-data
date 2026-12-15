@@ -1,10 +1,10 @@
-# CharSequence.isEmpty và hợp đồng độ dài bằng không trong Java 15
+# CharSequence.isEmpty and the Zero-Length Contract in Java 15
 
-> **Mục tiêu:** Hiểu đúng phương thức `CharSequence.isEmpty()` được bổ sung từ Java 15, hợp đồng `length() == 0`, cách sử dụng thống nhất với `String`, `StringBuilder`, `StringBuffer`, `CharBuffer` và các kiểu `CharSequence` tự định nghĩa; phân biệt chuỗi rỗng với `null`, chuỗi chỉ có khoảng trắng, ký tự vô hình và trường hợp buffer đã đọc hết. Toàn bộ kiến thức và ví dụ sử dụng **API ổn định, còn áp dụng trên Java hiện đại**, không cần preview hay cách viết đã lỗi thời.
+> **Objective:** Properly understand the `CharSequence.isEmpty()` method added in Java 15, the `length() == 0` contract, how to use it consistently with `String`, `StringBuilder`, `StringBuffer`, `CharBuffer`, and custom `CharSequence` types; and distinguish an empty sequence from `null`, whitespace-only strings, invisible characters, and the case of a buffer that has been read to the end. All knowledge and examples use **stable APIs that still apply in modern Java**, without requiring preview features or obsolete patterns.
 
-## 1. Vì sao có `CharSequence.isEmpty()`?
+## 1. Why Does `CharSequence.isEmpty()` Exist?
 
-`CharSequence` là giao diện dùng chung cho những đối tượng biểu diễn một dãy ký tự, bao gồm `String`, `StringBuilder`, `StringBuffer`, `CharBuffer` và các implementation riêng. Trước Java 15, khi một biến được khai báo bằng kiểu `CharSequence`, kiểm tra rỗng thường viết:
+`CharSequence` is a common interface for objects representing a sequence of characters, including `String`, `StringBuilder`, `StringBuffer`, `CharBuffer`, and custom implementations. Before Java 15, when a variable was declared with type `CharSequence`, an emptiness check was typically written as:
 
 ~~~java
 static boolean empty(CharSequence value) {
@@ -12,7 +12,7 @@ static boolean empty(CharSequence value) {
 }
 ~~~
 
-Từ **Java 15**, giao diện có phương thức:
+Since **Java 15**, the interface has the method:
 
 ~~~java
 default boolean isEmpty() {
@@ -20,42 +20,42 @@ default boolean isEmpty() {
 }
 ~~~
 
-Đây là bản chất của **hợp đồng mặc định** theo Java API: một `CharSequence` là rỗng nếu và chỉ nếu số phần tử `char` của nó bằng **0**. `isEmpty()` có thể được gọi trực tiếp trên biến khai báo kiểu `CharSequence` và dùng làm method reference trong stream.
+This is the essence of the **default contract** according to the Java API: a `CharSequence` is empty if and only if its number of `char` elements equals **0**. `isEmpty()` can be called directly on a variable declared as `CharSequence` and used as a method reference in streams.
 
 ~~~java
 CharSequence text = new StringBuilder();
 System.out.println(text.isEmpty()); // true
 ~~~
 
-**Cần phân biệt mốc phiên bản:** `String.isEmpty()` đã có từ **Java 6**. Điều đáng học ở **Java 15** là đưa phép kiểm tra này lên **giao diện chung `CharSequence`** bằng một `default method`. Vì vậy người viết hàm nhận `CharSequence` không phải tự ép kiểu về `String` hoặc chuyển nó thành `String` chỉ để kiểm tra độ dài.
+**Distinguish the version milestones:** `String.isEmpty()` has existed since **Java 6**. What is worth learning in **Java 15** is bringing this check up to the **common `CharSequence` interface** via a `default method`. Therefore, anyone writing a method that accepts `CharSequence` does not have to cast it to `String` or convert it to a `String` just to check its length.
 
-## 2. Hợp đồng chính xác: `isEmpty()` tương ứng với `length() == 0`
+## 2. Exact Contract: `isEmpty()` Corresponds to `length() == 0`
 
-Javadoc quy định:
+The Javadoc specifies:
 
-- `CharSequence.length()` trả về số **đơn vị `char` 16 bit** trong dãy ký tự, tức số **UTF-16 code units**.
-- Triển khai mặc định của `CharSequence.isEmpty()` trả về `length() == 0`.
-- Nếu `length()` lớn hơn `0`, `isEmpty()` trả về `false` theo hợp đồng, ngay cả khi toàn bộ ký tự đều là khoảng trắng hoặc ký tự không nhìn thấy.
-- Phương thức không nhận tham số, không trả về nội dung và **không xóa ký tự**. Nó chỉ kiểm tra trạng thái hiện tại của dãy.
+- `CharSequence.length()` returns the number of **16-bit `char` units** in the character sequence, i.e., the number of **UTF-16 code units**.
+- The default implementation of `CharSequence.isEmpty()` returns `length() == 0`.
+- If `length()` is greater than `0`, `isEmpty()` returns `false` by contract, even when all characters are whitespace or non-visible characters.
+- The method takes no parameters, returns no content, and **does not clear characters**. It only inspects the current state of the sequence.
 
-Bảng kiểm tra:
+Verification table:
 
-| Dãy ký tự tại thời điểm gọi | `length()` | `isEmpty()` | Lý do |
+| Sequence at the time of call | `length()` | `isEmpty()` | Reason |
 | --- | ---: | --- | --- |
-| `""` | 0 | `true` | Không có `char` nào |
-| `" "` | 1 | `false` | Một dấu cách là một ký tự |
-| `"\t\n"` | 2 | `false` | Một tab và một newline |
-| `"0"` | 1 | `false` | Chữ số 0 là một ký tự, không phải chiều dài 0 |
-| `"\0"` | 1 | `false` | Ký tự NUL vẫn chiếm một `char` |
-| `"😀"` | 2 | `false` | Emoji này dùng hai UTF-16 code units, dù là một Unicode code point |
+| `""` | 0 | `true` | No `char` elements |
+| `" "` | 1 | `false` | A space is one character |
+| `"\t\n"` | 2 | `false` | One tab and one newline |
+| `"0"` | 1 | `false` | The digit 0 is a character, not length 0 |
+| `"\0"` | 1 | `false` | The NUL character still occupies one `char` |
+| `"😀"` | 2 | `false` | This emoji uses two UTF-16 code units, even though it is one Unicode code point |
 
-**Rỗng là khái niệm cấu trúc:** nó không đồng nghĩa “không có chữ có thể nhìn thấy”, “không có nội dung nghiệp vụ” hoặc “không có dữ liệu cần xử lý”. Nếu yêu cầu thực sự là “không chứa gì ngoài khoảng trắng”, xem mục về `String.isBlank()` bên dưới.
+**Emptiness is a structural concept:** it does not mean "has no visible letters", "has no business content", or "has no data to process". If the real requirement is "contains nothing other than whitespace", see the section on `String.isBlank()` below.
 
-**Không nhầm với Unicode code point:** `length()` đếm `char` 16 bit, không đếm số Unicode code points, grapheme clusters hoặc độ rộng hiển thị. Với `"😀"`, `length() == 2` và `codePointCount(0, length()) == 1`; cả hai cách đếm đều dẫn đến kết luận dãy **không rỗng**.
+**Do not confuse with Unicode code points:** `length()` counts 16-bit `char` values, not Unicode code points, grapheme clusters, or display width. For `"😀"`, `length() == 2` and `codePointCount(0, length()) == 1`; both counting methods lead to the conclusion that the sequence is **not empty**.
 
-## 3. `String`, `StringBuilder` và `StringBuffer` dùng như thế nào?
+## 3. How Do `String`, `StringBuilder`, and `StringBuffer` Behave?
 
-Vì các kiểu này triển khai `CharSequence`, một API chung có thể kiểm tra chúng bằng `isEmpty()`:
+Because these types implement `CharSequence`, a generic API can check them using `isEmpty()`:
 
 ~~~java
 CharSequence a = "";
@@ -67,14 +67,14 @@ System.out.println(b.isEmpty()); // true
 System.out.println(c.isEmpty()); // false
 ~~~
 
-| Kiểu | Có thể thay đổi nội dung? | Ý nghĩa `isEmpty()` |
+| Type | Mutable content? | Meaning of `isEmpty()` |
 | --- | --- | --- |
-| `String` | Không; là chuỗi bất biến | `length() == 0` của chuỗi đã tạo |
-| `StringBuilder` | Có | `length() == 0` tại thời điểm kiểm tra |
-| `StringBuffer` | Có; hỗ trợ đồng bộ hóa ở các phương thức của nó | `length() == 0` tại thời điểm kiểm tra |
-| Biến kiểu `CharSequence` trỏ đến các đối tượng trên | Phụ thuộc object thực tế | Dựa trên hợp đồng của implementation thực tế |
+| `String` | No; an immutable string | `length() == 0` of the created string |
+| `StringBuilder` | Yes | `length() == 0` at the time of check |
+| `StringBuffer` | Yes; supports synchronization on its methods | `length() == 0` at the time of check |
+| A `CharSequence` variable pointing to the above objects | Depends on the actual object | Based on the contract of the actual implementation |
 
-Ví dụ với builder:
+Example with a builder:
 
 ~~~java
 StringBuilder builder = new StringBuilder();
@@ -87,25 +87,25 @@ builder.setLength(0);
 System.out.println(builder.isEmpty()); // true
 ~~~
 
-**Điểm quan trọng:** `StringBuilder` có thể **trống về nội dung nhưng còn bộ nhớ dự trữ**. `builder.isEmpty()` không kiểm tra `capacity()` và không cho biết builder đã giải phóng bộ nhớ hay chưa. Cùng một đối tượng có thể chuyển từ rỗng sang không rỗng sau `append()` và quay lại rỗng sau `setLength(0)`.
+**Important point:** A `StringBuilder` can be **empty in content while still retaining reserved memory**. `builder.isEmpty()` does not check `capacity()` and does not indicate whether the builder has released memory. The same object can transition from empty to non-empty after `append()` and back to empty after `setLength(0)`.
 
-Đối với `StringBuffer`, các thao tác riêng lẻ có hỗ trợ đồng bộ hóa nhưng một chuỗi thao tác “kiểm tra rồi xử lý” không tự động trở thành một giao dịch nguyên tử:
+For `StringBuffer`, individual operations support synchronization, but a "check-then-act" sequence of operations does not automatically become an atomic transaction:
 
 ~~~java
 if (!buffer.isEmpty()) {
-    // Nếu nhiều luồng cùng sửa buffer, trạng thái có thể đã đổi ở đây.
+    // If multiple threads modify the buffer concurrently, the state may have changed here.
 }
 ~~~
 
-Khi cần logic đa luồng dựa trên trạng thái nhất quán, phải thiết kế việc đồng bộ hóa hoặc tạo snapshot thích hợp. `isEmpty()` là phép kiểm tra trạng thái, **không** khóa nội dung lại.
+When multithreaded logic requires a consistent state, appropriate synchronization or a snapshot must be designed. `isEmpty()` is a state check; it does **not** lock the content.
 
-## 4. Phân biệt `isEmpty()`, `isBlank()` và `null`
+## 4. Distinguishing `isEmpty()`, `isBlank()`, and `null`
 
-Ba khái niệm này thường bị dùng thay nhau nhưng mang ý nghĩa khác:
+These three concepts are often used interchangeably, yet they carry different meanings:
 
-- **`null`:** không có đối tượng `CharSequence` để gọi phương thức. Gọi `value.isEmpty()` trên `null` sẽ ném `NullPointerException`.
-- **Rỗng (`isEmpty()`):** đối tượng tồn tại và `length() == 0`.
-- **Chỉ có khoảng trắng (`String.isBlank()`):** đối tượng là `String` và mọi code point trong chuỗi được xem là khoảng trắng theo `Character.isWhitespace`, hoặc chuỗi không có ký tự nào. `isBlank()` có từ Java 11 và vẫn là API được dùng hiện nay.
+- **`null`:** there is no `CharSequence` object on which to call a method. Calling `value.isEmpty()` on `null` throws `NullPointerException`.
+- **Empty (`isEmpty()`):** the object exists and `length() == 0`.
+- **Whitespace-only (`String.isBlank()`):** the object is a `String` and every code point in the string is considered whitespace according to `Character.isWhitespace`, or the string has no characters. `isBlank()` has been available since Java 11 and remains the API used today.
 
 ~~~java
 String empty = "";
@@ -117,7 +117,7 @@ System.out.println(spaces.isEmpty()); // false
 System.out.println(spaces.isBlank()); // true
 ~~~
 
-`CharSequence` **không khai báo `isBlank()`**. Nếu hàm nhận bất kỳ `CharSequence` nào và nghiệp vụ muốn kiểm tra chuỗi trống hoặc toàn khoảng trắng, cách dễ hiểu là chuyển thành `String` **khi thực sự cần**:
+`CharSequence` **does not declare `isBlank()`**. If a method accepts any `CharSequence` and business logic needs to check for an empty or whitespace-only sequence, the straightforward approach is to convert it to `String` **when truly needed**:
 
 ~~~java
 static boolean missingOrBlank(CharSequence value) {
@@ -125,9 +125,9 @@ static boolean missingOrBlank(CharSequence value) {
 }
 ~~~
 
-Đoạn trên là **một phương thức đặt trong class**, không phải chương trình hoàn chỉnh. `value.toString()` có thể tạo bản sao dữ liệu; với đối tượng có thể thay đổi, thời điểm tạo chuỗi cũng quan trọng. Ngoài ra, định nghĩa “khoảng trắng” của `String.isBlank()` không phải mọi ký tự trông có vẻ trắng trong mọi ngôn ngữ, mà theo `Character.isWhitespace`.
+The snippet above is **a method placed inside a class**, not a complete program. `value.toString()` may create a copy of the data; for mutable objects, the moment the string is created also matters. In addition, `String.isBlank()`'s definition of "whitespace" is not every character that visually looks white across all languages, but follows `Character.isWhitespace`.
 
-Khi chỉ yêu cầu không có ký tự nào, **không cần `toString()`**:
+When you only require that there are no characters, **no `toString()` is needed**:
 
 ~~~java
 static boolean absentOrEmpty(CharSequence value) {
@@ -135,11 +135,11 @@ static boolean absentOrEmpty(CharSequence value) {
 }
 ~~~
 
-Biểu thức dùng **short-circuit `||`**: nếu `value == null` đúng thì Java không gọi vế phải. Đây là cách an toàn khi API nhận giá trị có thể `null`. Hãy đặt tên hàm đúng nghĩa: “không có object hoặc chuỗi rỗng” khác với “không có nội dung có ích”.
+The expression uses **short-circuit `||`**: if `value == null` is true, Java does not evaluate the right-hand side. This is a safe pattern when an API accepts nullable values. Name the method accurately: "absent object or empty sequence" is different from "no useful content".
 
-## 5. `CharBuffer`: rỗng nghĩa là không còn ký tự để đọc
+## 5. `CharBuffer`: Empty Means No Remaining Characters to Read
 
-`java.nio.CharBuffer` cũng là `CharSequence`, nhưng cần đặc biệt chú ý: `length()` của `CharBuffer` được xác định bằng số ký tự **còn lại giữa `position()` và `limit()`**, tương đương `remaining()`. Vì vậy:
+`java.nio.CharBuffer` is also a `CharSequence`, but requires special attention: `CharBuffer.length()` is defined as the number of characters **remaining between `position()` and `limit()`**, equivalent to `remaining()`. Therefore:
 
 ~~~java
 java.nio.CharBuffer buffer =
@@ -155,22 +155,22 @@ System.out.println(buffer.length());    // 0
 System.out.println(buffer.capacity());  // 3
 ~~~
 
-Sau khi di chuyển `position` tới `limit`, bộ đệm đã **hết phần còn lại** nên `isEmpty() == true` dù `capacity() == 3` và vùng lưu trữ chưa chắc đã bị xóa. Điều này không có nghĩa chuỗi gốc `"abc"` biến mất.
+After moving `position` to `limit`, the buffer has **no remaining elements**, so `isEmpty() == true` even though `capacity() == 3` and the backing storage has not necessarily been cleared. This does not mean the original string `"abc"` has disappeared.
 
-Đối với tác vụ đọc buffer, có thể dùng `buffer.hasRemaining()` để diễn đạt ý định “còn phần tử cho vòng lặp đọc”:
+For buffer-reading tasks, you can use `buffer.hasRemaining()` to express the intent "still has elements for the read loop":
 
 ~~~java
 while (buffer.hasRemaining()) {
     char next = buffer.get();
-    // Xử lý next
+    // Process next
 }
 ~~~
 
-**Chọn theo ngữ cảnh:** `CharBuffer.isEmpty()` cho biết phần dãy ký tự hiện đang được nhìn qua buffer có độ dài bằng 0; `hasRemaining()` thường trực quan hơn trong một vòng lặp tiêu thụ buffer. Không dùng `capacity() == 0` để xác định bộ đệm đang hết dữ liệu. Các thao tác thay đổi `position/limit` có thể làm `isEmpty()` đổi kết quả mà không sửa byte/char trong bộ nhớ đệm.
+**Choose by context:** `CharBuffer.isEmpty()` indicates that the character subsequence currently viewed through the buffer has length 0; `hasRemaining()` is usually more intuitive in a buffer-consuming loop. Do not use `capacity() == 0` to determine whether a buffer is out of data. Operations that alter `position/limit` can change the result of `isEmpty()` without modifying the bytes/chars in the buffer memory.
 
-## 6. Một chương trình đầy đủ: nhiều implementation cùng một hợp đồng
+## 6. A Complete Program: Multiple Implementations Under One Contract
 
-Tạo file **CharSequenceEmptyDemo.java**, dùng **Java 17+**. Trong ví dụ này, `Slice` là implementation tự định nghĩa bằng `record`; nó chỉ triển khai các phương thức cơ bản của `CharSequence` và **thừa hưởng default `isEmpty()`**. Record là cú pháp Java đã chính thức từ JDK 16 nên phù hợp với mức Java 17+ của chương trình.
+Create the file **CharSequenceEmptyDemo.java**, using **Java 17+**. In this example, `Slice` is a custom implementation using a `record`; it only implements the core methods of `CharSequence` and **inherits the default `isEmpty()`**. Records have been an official Java syntax since JDK 16, making them suitable for this program's Java 17+ level.
 
 ~~~java
 import java.nio.CharBuffer;
@@ -256,14 +256,14 @@ public class CharSequenceEmptyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 CharSequenceEmptyDemo.java
 java CharSequenceEmptyDemo
 ~~~
 
-Kết quả chuẩn đã đối chiếu bằng chương trình chạy thực tế:
+Standard output verified by running the actual program:
 
 ~~~text
 empty=true
@@ -282,19 +282,19 @@ sliceValue=av
 nullOrEmpty=true
 ~~~
 
-**Cách giải thích:**
+**Explanation:**
 
-1. `empty` chứa 0 `char` nên rỗng; `spaces` chứa dấu cách và tab nên không rỗng, dù chuyển sang `String` để gọi `isBlank()` thì là blank.
-2. Emoji trong ví dụ có **hai UTF-16 code units** nhưng chỉ một code point. `isEmpty()` không phụ thuộc cách đếm Unicode code point vì kết quả vẫn khác 0.
-3. `StringBuilder` chuyển từ rỗng thành không rỗng sau `append("Java")` mà không tạo builder mới.
-4. `CharBuffer` có thể rỗng về phần dữ liệu **còn lại để đọc** dù `capacity` vẫn bằng 3.
-5. Stream lọc bỏ hai phần tử rỗng (`""` và `new StringBuilder()`) nhưng **giữ chuỗi chỉ có khoảng trắng**. Vì thế `nonEmptySize=2` và `firstNonEmptyBlank=true`.
-6. `new Slice("Java", 2, 2)` có khoảng xem `[2,2)`, độ dài 0 nên nhận `isEmpty() == true` từ default method mà **không cần tự override**. `new Slice("Java",1,3)` biểu diễn `"av"`.
-7. `absentOrEmpty(null)` trả `true` nhờ chặn `null` trước khi gọi phương thức.
+1. `empty` contains 0 `char` units so it is empty; `spaces` contains a space and a tab so it is not empty, even though converting it to `String` and calling `isBlank()` returns true.
+2. The emoji in the example has **two UTF-16 code units** but only one code point. `isEmpty()` does not depend on Unicode code point counting because the result is still non-zero.
+3. `StringBuilder` transitions from empty to non-empty after `append("Java")` without creating a new builder.
+4. `CharBuffer` can be empty in terms of **remaining data to read** even while `capacity` remains 3.
+5. The stream filters out the two empty elements (`""` and `new StringBuilder()`) but **keeps the whitespace-only string**. Thus `nonEmptySize=2` and `firstNonEmptyBlank=true`.
+6. `new Slice("Java", 2, 2)` has view range `[2,2)` with length 0, so it receives `isEmpty() == true` from the default method **without overriding it**. `new Slice("Java",1,3)` represents `"av"`.
+7. `absentOrEmpty(null)` returns `true` by guarding against `null` before calling the method.
 
-## 7. Kết hợp `CharSequence::isEmpty` với Stream API
+## 7. Combining `CharSequence::isEmpty` with the Stream API
 
-Khi danh sách có nhiều loại `CharSequence` và muốn loại các phần tử rỗng, dùng method reference:
+When a list has multiple types of `CharSequence` and you want to remove empty elements, use a method reference:
 
 ~~~java
 List<CharSequence> inputs = List.of(
@@ -306,15 +306,15 @@ List<String> accepted = inputs.stream()
         .toList();
 ~~~
 
-Ở đây:
+Here:
 
-- Kiểu của luồng đầu vào là `Stream<CharSequence>`, nên method reference **`CharSequence::isEmpty`** kiểm tra đúng giao diện chung.
-- `Predicate.not(...)` (Java 11+) đảo vị từ, tức **giữ** phần tử không rỗng.
-- `map(CharSequence::toString)` tạo biểu diễn `String`, vì kết quả có thể cần được lưu hoặc sử dụng ngoài vòng đời của các đối tượng mutable.
-- `toList()` (Java 16+) tạo danh sách không cho phép sửa cấu trúc; cú pháp này phù hợp Java 17+.
-- **Chuỗi chỉ có dấu cách vẫn được giữ lại**, vì `isEmpty()` chỉ kiểm tra độ dài bằng 0.
+- The input stream type is `Stream<CharSequence>`, so the method reference **`CharSequence::isEmpty`** checks against the common interface.
+- `Predicate.not(...)` (Java 11+) negates the predicate, meaning it **keeps** non-empty elements.
+- `map(CharSequence::toString)` creates a `String` representation, since the result may need to be stored or used beyond the lifetime of mutable objects.
+- `toList()` (Java 16+) creates a structurally unmodifiable list; this syntax fits Java 17+.
+- **Whitespace-only strings are still retained**, because `isEmpty()` only checks for length 0.
 
-**Dữ liệu có thể `null`?** `List.of(...)` **không cho phép phần tử `null`**. Với nguồn có thể chứa `null`, cần lọc null trước:
+**What if the data can contain `null`?** `List.of(...)` **does not allow `null` elements**. For a source that may contain `null`, filter out nulls first:
 
 ~~~java
 List<String> accepted = source.stream()
@@ -324,74 +324,74 @@ List<String> accepted = source.stream()
         .toList();
 ~~~
 
-Đoạn trên giả định biến `source` có kiểu `List<CharSequence>` (hoặc một collection tương thích) và đã import `java.util.Objects`, `java.util.function.Predicate`; đây **không phải chương trình độc lập**. Nếu chính sách nghiệp vụ xem `null` là lỗi dữ liệu, hãy kiểm tra và báo lỗi thay vì âm thầm loại bỏ.
+The snippet above assumes `source` has type `List<CharSequence>` (or a compatible collection) and `java.util.Objects`, `java.util.function.Predicate` are imported; this is **not a standalone program**. If business policy treats `null` as invalid data, validate and report an error instead of silently filtering it out.
 
-Nếu muốn **loại cả phần tử blank**, có thể dùng `.filter(cs -> !cs.toString().isBlank())` sau bước lọc null. Khi ấy yêu cầu đã chuyển từ “không rỗng” sang “có nội dung ngoài khoảng trắng”; cần thể hiện rõ trong tên hàm và test.
+If you want to **also exclude blank elements**, you can use `.filter(cs -> !cs.toString().isBlank())` after the null-filtering step. At that point, the requirement has changed from "non-empty" to "contains non-whitespace content"; reflect this clearly in the method name and tests.
 
-## 8. Tự định nghĩa `CharSequence`: thực hiện đúng hợp đồng
+## 8. Implementing Custom `CharSequence`: Fulfilling the Contract
 
-Một class hoặc record tự viết `implements CharSequence` thường cung cấp ít nhất bốn phương thức trừu tượng/được kế thừa phù hợp: `length()`, `charAt(int)`, `subSequence(int,int)` và `toString()`. Từ Java 15, `isEmpty()` đã có default implementation; không bắt buộc viết lại.
+A custom class or record with `implements CharSequence` typically provides at least four abstract/inherited methods appropriately: `length()`, `charAt(int)`, `subSequence(int,int)`, and `toString()`. Since Java 15, `isEmpty()` has a default implementation; overriding it is not required.
 
-Ví dụ `Slice` ở mục 6 giữ một dãy ký tự bằng `source` và cặp chỉ số `start/end`, nên:
+The `Slice` example in Section 6 holds a character sequence via `source` and a `start/end` index pair, so:
 
-- `length()` trả đúng `end - start`; kết quả không âm vì constructor đã kiểm tra `start <= end`.
-- `charAt(i)` dùng chỉ số **tương đối với Slice**, rồi cộng `start` để tìm ký tự trong nguồn.
-- `subSequence(from,to)` tạo vùng con tương ứng; khi `from == to` thì kết quả rỗng.
-- `toString()` trả đúng các ký tự trong vùng xem, không cần kéo theo những ký tự ngoài vùng.
-- `isEmpty()` mặc định gọi `length() == 0`, nên tính rỗng nhất quán với các phương thức còn lại.
+- `length()` returns `end - start`; the result is non-negative because the constructor checks `start <= end`.
+- `charAt(i)` uses an index **relative to `Slice`**, then adds `start` to look up the character in the source.
+- `subSequence(from,to)` creates the corresponding subrange; when `from == to`, the result is empty.
+- `toString()` returns the exact characters in the view range, without pulling in characters outside the range.
+- `isEmpty()` calls `length() == 0` by default, so emptiness is consistent with the remaining methods.
 
-**Khi nào override `isEmpty()`?** Có thể override nếu có lý do đặc biệt và triển khai vẫn thỏa `isEmpty() == (length() == 0)`. Không nên override để định nghĩa “rỗng” thành “toàn dấu cách” hay “không có ký tự nhìn thấy”, vì điều đó làm sai hợp đồng chung, gây bất ngờ khi object được dùng qua kiểu `CharSequence`.
+**When should you override `isEmpty()`?** You may override it if there is a specific reason and the implementation still satisfies `isEmpty() == (length() == 0)`. Do not override it to redefine "empty" as "all spaces" or "no visible characters", because doing so violates the common contract and causes surprises when the object is used through the `CharSequence` type.
 
-Nếu implementation có nội dung **động**, `length()` và `isEmpty()` có thể cho kết quả khác nhau ở hai thời điểm khi dữ liệu đang bị thay đổi. Gọi `isEmpty()` một lần **không đảm bảo** một lệnh `charAt(0)` tiếp theo luôn hợp lệ. Khi yêu cầu snapshot nhất quán hoặc truy cập đa luồng, cần quản lý đồng bộ hóa và vòng đời dữ liệu theo implementation cụ thể.
+If an implementation has **dynamic** content, `length()` and `isEmpty()` can return different results at two different moments while the data is changing. Calling `isEmpty()` once **does not guarantee** that a subsequent `charAt(0)` call will always be valid. When a consistent snapshot or multithreaded access is required, synchronization and data lifecycle must be managed according to the specific implementation.
 
-## 9. Các trường hợp nên và không nên dùng
+## 9. When to Use and When Not to Use
 
-| Tình huống thực tế | Cách kiểm tra phù hợp | Vì sao |
+| Practical scenario | Appropriate check | Why |
 | --- | --- | --- |
-| Input `CharSequence` bắt buộc có ít nhất một `char` | `value != null && !value.isEmpty()` | Kiểm tra cả object và độ dài |
-| Input `String` phải chứa ký tự không phải whitespace | `value != null && !value.isBlank()` | `isEmpty()` không loại được `" \t"` |
-| Hàm tiện ích nhận nhiều loại chuỗi | `sequence.isEmpty()` sau khi xác định không null | Không ép kiểu, không chuyển sang `String` |
-| Danh sách `CharSequence` không có null, cần bỏ phần tử rỗng | `filter(Predicate.not(CharSequence::isEmpty))` | Dùng trực tiếp method reference trên interface |
-| `StringBuilder` trước/sau thêm nội dung | `builder.isEmpty()` | Trạng thái thay đổi theo thời điểm, không phụ thuộc capacity |
-| Đọc `CharBuffer` theo vị trí hiện tại | `buffer.hasRemaining()` hoặc `!buffer.isEmpty()` | Đo **remaining**, không phải kích thước bộ nhớ |
-| Cần số code points hoặc grapheme clusters | Dùng API Unicode/phân đoạn phù hợp | `length()` chỉ đếm UTF-16 code units |
-| Cần biết object có `null` hay không | `value == null` | `null` không phải một `CharSequence` rỗng |
+| `CharSequence` input required to have at least one `char` | `value != null && !value.isEmpty()` | Checks both object presence and length |
+| `String` input must contain a non-whitespace character | `value != null && !value.isBlank()` | `isEmpty()` does not reject `" \t"` |
+| Utility method accepting multiple sequence types | `sequence.isEmpty()` after confirming non-null | Avoids casting and converting to `String` |
+| Non-null `CharSequence` list needing empty elements removed | `filter(Predicate.not(CharSequence::isEmpty))` | Uses the interface method reference directly |
+| `StringBuilder` before/after adding content | `builder.isEmpty()` | State changes over time, independent of capacity |
+| Reading `CharBuffer` from current position | `buffer.hasRemaining()` or `!buffer.isEmpty()` | Measures **remaining**, not memory capacity |
+| Need number of code points or grapheme clusters | Use appropriate Unicode/segmentation APIs | `length()` only counts UTF-16 code units |
+| Need to know whether an object is `null` | `value == null` | `null` is not an empty `CharSequence` |
 
-**Điểm thiết kế API:** Nếu mục tiêu chỉ là thao tác với dãy ký tự, khai báo tham số kiểu `CharSequence` giúp hàm chấp nhận nhiều implementation. Tuy nhiên, không đổi mọi tham số `String` thành `CharSequence` một cách máy móc: `String` bất biến, còn `CharSequence` có thể trỏ tới dữ liệu mutable; yêu cầu nghiệp vụ về ổn định nội dung, equality hoặc lưu trữ dài hạn cần được cân nhắc.
+**API design note:** If the goal is solely to operate on a sequence of characters, declaring a parameter as `CharSequence` allows the method to accept multiple implementations. However, do not mechanically change every `String` parameter to `CharSequence`: `String` is immutable, whereas a `CharSequence` can point to mutable data; business requirements regarding content stability, equality, or long-term storage must be considered.
 
-## 10. Những hiểu nhầm phổ biến
+## 10. Common Misconceptions
 
-1. **“`isEmpty()` được thêm mới cho tất cả kiểu chuỗi từ Java 15.”** Sai: `String.isEmpty()` đã tồn tại từ Java 6; Java 15 bổ sung default method trên `CharSequence`.
-2. **“`isEmpty()` trả `true` khi toàn khoảng trắng.”** Sai: `" "` và `"\t"` có chiều dài lớn hơn 0. Dùng `String.isBlank()` cho nghiệp vụ blank.
-3. **“`null.isEmpty()` là một cách hợp lệ để kiểm tra thiếu dữ liệu.”** Sai: gọi phương thức trên `null` gây `NullPointerException`.
-4. **“`length()` đếm ký tự người dùng nhìn thấy.”** Sai: nó đếm `char` 16 bit, khác code point hoặc grapheme.
-5. **“`CharBuffer.isEmpty() == true` chứng tỏ vùng nhớ trống hoặc capacity bằng 0.”** Sai: có thể chỉ là `position == limit`.
-6. **“`StringBuilder.isEmpty()` cho cùng kết quả suốt vòng đời.”** Sai: builder mutable, có thể thêm/bớt ký tự.
-7. **“Cần gọi `toString()` rồi `String.isEmpty()`.”** Thường không cần; `CharSequence.isEmpty()` đã làm đúng việc kiểm tra độ dài, tránh chuyển đổi không cần thiết.
-8. **“`CharSequence` là bất biến và an toàn cho mọi thao tác đa luồng.”** Sai: điều này phụ thuộc implementation thực tế. `isEmpty()` không cung cấp bảo đảm nguyên tử cho các bước theo sau.
-9. **“Mọi implementation có thể override `isEmpty()` theo định nghĩa tùy ý.”** Không nên: vẫn phải tôn trọng ý nghĩa độ dài bằng 0 của giao diện.
-10. **“Chỉ cần lọc `isEmpty()` là dữ liệu input đã hợp lệ.”** Sai: không rỗng không đồng nghĩa đúng định dạng, đúng độ dài byte, đúng charset, hoặc không chứa ký tự điều khiển.
+1. **"`isEmpty()` was newly added for all string types in Java 15."** False: `String.isEmpty()` has existed since Java 6; Java 15 added the default method on `CharSequence`.
+2. **"`isEmpty()` returns `true` for whitespace-only strings."** False: `" "` and `"\t"` have length greater than 0. Use `String.isBlank()` for blank checks.
+3. **"`null.isEmpty()` is a valid way to check for missing data."** False: calling a method on `null` causes a `NullPointerException`.
+4. **"`length()` counts user-perceived characters."** False: it counts 16-bit `char` values, which differ from code points or graphemes.
+5. **"`CharBuffer.isEmpty() == true` proves the backing memory is empty or capacity is 0."** False: it may simply mean `position == limit`.
+6. **"`StringBuilder.isEmpty()` returns the same result throughout its lifetime."** False: a builder is mutable and characters can be added or removed.
+7. **"You must call `toString()` then `String.isEmpty()`."** Usually unnecessary; `CharSequence.isEmpty()` already performs the exact length check, avoiding unneeded conversion.
+8. **"`CharSequence` is immutable and safe for all multithreaded operations."** False: this depends on the actual implementation. `isEmpty()` provides no atomicity guarantee for subsequent steps.
+9. **"Any implementation can override `isEmpty()` with an arbitrary definition."** Bad practice: it must still honor the interface's zero-length meaning.
+10. **"Simply filtering `isEmpty()` means the input data is valid."** False: non-empty does not mean valid format, valid byte length, valid charset, or absence of control characters.
 
-## 11. Bài thực hành và tiêu chí đánh giá
+## 11. Practice Exercises and Evaluation Criteria
 
-**Bài 1 — Phân biệt rỗng và blank.** Dự đoán `isEmpty()` và `isBlank()` của `""`, `" "`, `"\t\n"` và `"Java"`. **Đạt** khi chỉ đúng mọi trường hợp và giải thích vì sao `" \t"` là nonempty nhưng blank.
+**Exercise 1 — Distinguish empty and blank.** Predict `isEmpty()` and `isBlank()` for `""`, `" "`, `"\t\n"`, and `"Java"`. **Pass** when all cases are identified accurately and you explain why `" \t"` is non-empty yet blank.
 
-**Bài 2 — Kế thừa default method.** Tạo implementation `CharSequence` cho một slice của chuỗi gốc, cài đặt đúng `length`, `charAt`, `subSequence`, `toString` nhưng **không override `isEmpty()`**. **Đạt** khi vùng con `[start,start)` cho `true` và vùng có ít nhất một `char` cho `false`.
+**Exercise 2 — Inherit the default method.** Create a `CharSequence` implementation for a slice of a source string, properly implementing `length`, `charAt`, `subSequence`, and `toString` while **not overriding `isEmpty()`**. **Pass** when the subrange `[start,start)` yields `true` and a range with at least one `char` yields `false`.
 
-**Bài 3 — Dữ liệu mutable.** Tạo `StringBuilder` rỗng, kiểm tra `isEmpty()`, thêm chữ, kiểm tra lại, gọi `setLength(0)` rồi kiểm tra lần cuối. **Đạt** khi kết quả lần lượt là `true`, `false`, `true` và biết tại sao `capacity()` không liên quan.
+**Exercise 3 — Mutable data.** Create an empty `StringBuilder`, check `isEmpty()`, append text, check again, call `setLength(0)`, and check one last time. **Pass** when the results are `true`, `false`, `true` in order and you understand why `capacity()` is unrelated.
 
-**Bài 4 — Dữ liệu buffer.** Tạo `CharBuffer.wrap("abc")`, đưa `position` tới `limit`. **Đạt** khi hiểu `isEmpty() == true` nhưng `capacity() == 3`; phân biệt phần remaining và bộ nhớ gốc.
+**Exercise 4 — Buffer data.** Create `CharBuffer.wrap("abc")` and advance `position` to `limit`. **Pass** when you understand `isEmpty() == true` yet `capacity() == 3`, distinguishing remaining elements from underlying memory.
 
-**Bài 5 — Stream đa kiểu.** Tạo `List<CharSequence>` gồm `String`, `StringBuilder` và chuỗi whitespace; dùng `CharSequence::isEmpty` để loại phần tử rỗng. **Đạt** khi biết `"  "` vẫn được giữ; sau đó dùng `String.isBlank()` nếu bài toán muốn loại whitespace-only.
+**Exercise 5 — Polymorphic stream.** Create a `List<CharSequence>` containing `String`, `StringBuilder`, and a whitespace string; use `CharSequence::isEmpty` to remove empty elements. **Pass** when you know `"  "` is retained, and then use `String.isBlank()` if the task requires removing whitespace-only entries.
 
-**Bài 6 — Null và Unicode.** Viết `absentOrEmpty(CharSequence)` không ném NPE, rồi kiểm tra `"😀".length()` và `codePointCount`. **Đạt** khi kết quả 2 và 1 được giải thích là UTF-16 code units so với code points, và `isEmpty() == false`.
+**Exercise 6 — Null and Unicode.** Write `absentOrEmpty(CharSequence)` without throwing NPE, then inspect `"😀".length()` and `codePointCount`. **Pass** when results 2 and 1 are explained as UTF-16 code units versus code points, and `isEmpty() == false`.
 
-## 12. Nguồn chính thức để kiểm chứng
+## 12. Official Sources for Verification
 
-- [Java SE 15 API — CharSequence](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/CharSequence.html): xác nhận `isEmpty()` là `default method` có từ Java 15 và triển khai mặc định `length() == 0`.
-- [Java SE 25 API — CharSequence](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/CharSequence.html): hợp đồng hiện hành và định nghĩa `length()` bằng số `char` 16 bit.
-- [Java SE 25 API — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): phân biệt `isEmpty()` và `isBlank()`, hợp đồng ký tự Unicode.
-- [Java SE 25 API — CharBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/CharBuffer.html): `length() == remaining()`, `isEmpty()` khi không còn phần tử.
-- [Oracle — JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15all-relnotes.html): ghi nhận việc thêm default `CharSequence.isEmpty()`.
+- [Java SE 15 API — CharSequence](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/CharSequence.html): confirms `isEmpty()` is a `default method` introduced in Java 15 with default implementation `length() == 0`.
+- [Java SE 25 API — CharSequence](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/CharSequence.html): current contract and definition of `length()` in terms of 16-bit `char` values.
+- [Java SE 25 API — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): distinguishes `isEmpty()` and `isBlank()`, and Unicode character contracts.
+- [Java SE 25 API — CharBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/CharBuffer.html): `length() == remaining()`, `isEmpty()` when no elements remain.
+- [Oracle — JDK 15 Release Notes](https://www.oracle.com/java/technologies/javase/15all-relnotes.html): notes the addition of default `CharSequence.isEmpty()`.
 
-**Ghi nhớ:** Với mọi `CharSequence` tuân thủ hợp đồng Java, **`isEmpty()` nghĩa là `length() == 0`**, không phải “nhìn có vẻ trống”. Đối tượng có thể là `String` bất biến, builder mutable hoặc `CharBuffer` với phần remaining bằng 0. Muốn kiểm tra nội dung nghiệp vụ, hãy định nghĩa rõ xử lý `null`, whitespace, Unicode và biến đổi trạng thái, rồi chọn API phù hợp.
+**Takeaway:** For any `CharSequence` adhering to the Java contract, **`isEmpty()` means `length() == 0`**, not "visually blank". The object may be an immutable `String`, a mutable builder, or a `CharBuffer` with zero remaining elements. To validate business content, explicitly define how to handle `null`, whitespace, Unicode, and state mutation, then choose the appropriate API.

@@ -1,88 +1,88 @@
-# Comparator.min, max và hợp đồng thứ tự
+# Comparator.min, max, and the Ordering Contract
 
-Từ Java 26, java.util.Comparator có hai default method mới là min(U, U) và max(U, U). Chúng trả về một trong hai đối tượng đầu vào theo thứ tự do chính comparator xác định. Đây là API Java SE chính thức, không phải preview hoặc incubator. Điểm đáng chú ý là nếu comparator xem hai đối tượng bằng nhau (compare trả về 0), cả min và max đều trả về đối số thứ nhất.
+Starting in Java 26, `java.util.Comparator` provides two new default methods: `min(U, U)` and `max(U, U)`. They return one of the two input objects according to the order defined by the comparator itself. These are official Java SE APIs, not preview or incubator features. Notably, if the comparator considers the two objects equal (`compare` returns 0), both `min` and `max` return the first argument.
 
-Hai phương thức này hữu ích khi xử lý từng cặp giá trị, ví dụ chọn thời điểm sớm hơn hoặc muộn hơn, chọn phiên bản ưu tiên hơn, hoặc hợp nhất hai kết quả theo một quy tắc sắp thứ tự. Để dùng đúng, cần hiểu hợp đồng của compare, cách xử lý giá trị bằng nhau, null và quan hệ giữa thứ tự của comparator với equals.
+These two methods are useful when processing pairs of values—for example, picking the earlier or later instant, choosing a preferred version, or merging two results under an ordering rule. To use them correctly, you must understand the contract of `compare`, how ties and `null` are handled, and the relationship between comparator ordering and `equals`.
 
-## 1. Comparator định nghĩa thứ tự như thế nào?
+## 1. How Does Comparator Define Ordering?
 
-Comparator<T> là một hàm so sánh hai đối tượng cùng miền kiểu. Phương thức compare(o1, o2) trả về:
+`Comparator<T>` is a comparison function over two objects of the same type domain. The `compare(o1, o2)` method returns:
 
-- Số âm nếu o1 đứng trước o2 theo thứ tự comparator.
-- Số 0 nếu comparator xem o1 và o2 tương đương về thứ tự.
-- Số dương nếu o1 đứng sau o2.
+- A negative integer if `o1` precedes `o2` in the comparator's order.
+- Zero if the comparator considers `o1` and `o2` equivalent in order.
+- A positive integer if `o1` follows `o2`.
 
-Giá trị trả về không cần là -1, 0 hoặc 1. Chỉ dấu âm, bằng 0 hay dương mới có ý nghĩa theo hợp đồng.
+The return value need not be `-1`, `0`, or `1`. Only the sign—negative, zero, or positive—is meaningful under the contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 Comparator<String> byLength =
     Comparator.comparingInt(String::length);
 
-System.out.println(byLength.compare("cat", "tiger")); // số âm
+System.out.println(byLength.compare("cat", "tiger")); // negative number
 System.out.println(byLength.compare("dog", "ant"));   // 0
-System.out.println(byLength.compare("elephant", "ox")); // số dương
+System.out.println(byLength.compare("elephant", "ox")); // positive number
 ~~~
 
-Comparator không nhất thiết dùng thứ tự tự nhiên của đối tượng. Nó có thể so sánh theo một thuộc tính, nhiều thuộc tính, thứ tự đảo ngược hoặc quy tắc nghiệp vụ riêng.
+A comparator does not have to use the object's natural order. It can compare by one property, multiple properties, reversed order, or custom business rules.
 
-Một comparator hợp lệ phải tạo ra một thứ tự nhất quán trên tập giá trị mà nó so sánh. Đây là điều kiện quan trọng khi dùng với sort, min/max, TreeSet, TreeMap và PriorityQueue.
+A valid comparator must induce a consistent ordering over the set of values it compares. This is an essential requirement when used with sorting, `min`/`max`, `TreeSet`, `TreeMap`, and `PriorityQueue`.
 
-## 2. Hợp đồng bắt buộc của compare
+## 2. Mandatory Contract of compare
 
-Java SE quy định ba điều kiện cốt lõi.
+Java SE specifies three core conditions.
 
-### 2.1. Tính đối xứng theo dấu
+### 2.1. Sign Symmetry
 
-Với mọi x và y:
+For all `x` and `y`:
 
 ~~~java
 signum(compare(x, y)) == -signum(compare(y, x))
 ~~~
 
-Nếu x nhỏ hơn y thì y phải lớn hơn x. Nếu compare(x, y) bằng 0 thì compare(y, x) cũng phải bằng 0. Hai chiều cũng phải có hành vi ném exception tương ứng.
+If `x` is less than `y`, then `y` must be greater than `x`. If `compare(x, y)` is 0, then `compare(y, x)` must also be 0. Both directions must also share corresponding exception-throwing behavior.
 
-Không được viết comparator mà kết quả phụ thuộc vào thứ tự gọi một cách tùy tiện.
+Do not write a comparator whose result depends arbitrarily on call order.
 
-### 2.2. Tính bắc cầu
+### 2.2. Transitivity
 
-Nếu x lớn hơn y và y lớn hơn z thì x phải lớn hơn z:
+If `x` is greater than `y` and `y` is greater than `z`, then `x` must be greater than `z`:
 
 ~~~java
 compare(x, y) > 0 && compare(y, z) > 0
     implies compare(x, z) > 0
 ~~~
 
-Tương tự, nếu x nhỏ hơn y và y nhỏ hơn z thì x phải nhỏ hơn z. Nếu vi phạm tính bắc cầu, thuật toán sắp xếp hoặc cấu trúc dữ liệu dựa trên thứ tự có thể cho kết quả sai hoặc ném IllegalArgumentException.
+Likewise, if `x` is less than `y` and `y` is less than `z`, then `x` must be less than `z`. Violating transitivity can cause sorting algorithms or order-based data structures to yield wrong results or throw `IllegalArgumentException`.
 
-### 2.3. Các phần tử bằng nhau theo comparator phải có quan hệ giống nhau với phần tử thứ ba
+### 2.3. Elements Considered Equal by the Comparator Must Relate Identically to Any Third Element
 
-Nếu compare(x, y) == 0 thì với mọi z:
+If `compare(x, y) == 0`, then for all `z`:
 
 ~~~java
 signum(compare(x, z)) == signum(compare(y, z))
 ~~~
 
-Nói cách khác, nếu comparator xem x và y là cùng một lớp tương đương về thứ tự, chúng phải có cùng vị trí tương đối với mọi phần tử khác. Điều này giúp thứ tự có tính nhất quán thay vì thay đổi tùy vào đối tượng được so sánh cùng.
+In other words, if the comparator treats `x` and `y` as belonging to the same ordering equivalence class, they must have the same relative position with respect to every other element. This keeps the ordering consistent rather than changing depending on which object is compared alongside.
 
-## 3. compare == 0 không bắt buộc đồng nghĩa equals
+## 3. compare == 0 Does Not Have to Mean equals
 
-Comparator thường được thiết kế sao cho:
+Comparators are often designed so that:
 
 ~~~java
 compare(x, y) == 0
 ~~~
 
-có cùng kết quả với:
+has the same result as:
 
 ~~~java
 x.equals(y)
 ~~~
 
-Tuy nhiên, hợp đồng Comparator không bắt buộc hai điều kiện này phải tương đương. Một comparator có thể chỉ xét một phần dữ liệu.
+However, the `Comparator` contract does not require these two conditions to be equivalent. A comparator may inspect only part of the data.
 
-Ví dụ:
+Example:
 
 ~~~java
 record User(String id, String displayName) { }
@@ -91,11 +91,11 @@ Comparator<User> byDisplayName =
     Comparator.comparing(User::displayName);
 ~~~
 
-Hai User khác id nhưng có cùng displayName sẽ được comparator xem là bằng nhau về thứ tự, mặc dù equals của record trả về false.
+Two `User`s with different `id`s but the same `displayName` will be treated as equal in order by the comparator, even though the record's `equals` returns `false`.
 
-Điều này có thể chấp nhận khi chỉ cần sắp xếp hoặc chọn một phần tử theo tên. Nhưng khi dùng comparator trong TreeSet hoặc TreeMap, compare == 0 được xem là cùng vị trí khóa/phần tử. Hai User khác nhau theo equals nhưng bằng nhau theo comparator có thể khiến TreeSet chỉ giữ một trong hai.
+This is acceptable when merely sorting or picking one element by name. However, when using a comparator in `TreeSet` or `TreeMap`, `compare == 0` is treated as the same key/element slot. Two `User`s distinct under `equals` yet equal under the comparator can cause `TreeSet` to retain only one of them.
 
-Nếu cần phân biệt từng User, thêm khóa phụ duy nhất:
+If individual `User`s must remain distinct, add a unique secondary key:
 
 ~~~java
 Comparator<User> byNameThenId =
@@ -103,18 +103,18 @@ Comparator<User> byNameThenId =
         .thenComparing(User::id);
 ~~~
 
-Khi đó các user có cùng displayName vẫn được sắp thứ tự theo id. Hãy quyết định rõ comparator đang biểu diễn thứ tự hiển thị hay định danh duy nhất.
+Users with the same `displayName` are then further ordered by `id`. Decide explicitly whether a comparator represents display ordering or unique identity.
 
-## 4. Comparator.min và Comparator.max từ Java 26
+## 4. Comparator.min and Comparator.max Starting in Java 26
 
-Java 26 thêm hai default method vào Comparator:
+Java 26 adds two default methods to `Comparator`:
 
 ~~~java
 default <U extends T> U min(U o1, U o2)
 default <U extends T> U max(U o1, U o2)
 ~~~
 
-Cách dùng:
+Usage:
 
 ~~~java
 Comparator<Integer> order = Comparator.naturalOrder();
@@ -123,9 +123,9 @@ int smaller = order.min(12, 7); // 7
 int greater = order.max(12, 7); // 12
 ~~~
 
-Đây là phương thức instance trên một comparator đã được cấu hình. Không gọi như một static method trên Comparator.
+These are instance methods on an already-configured comparator. Do not call them as static methods on `Comparator`.
 
-Về mặt hành vi, implementation tương đương:
+Behaviorally, the implementation is equivalent to:
 
 ~~~java
 // min
@@ -135,18 +135,18 @@ compare(o1, o2) <= 0 ? o1 : o2
 compare(o1, o2) >= 0 ? o1 : o2
 ~~~
 
-Cả hai phương thức đều trả về một trong hai đối số ban đầu; không tạo bản sao và không biến đổi đối tượng.
+Both methods return one of the two original arguments; they do not copy or mutate objects.
 
-### 4.1. Khi hai đối số bằng nhau theo comparator
+### 4.1. When Both Arguments Are Equal Under the Comparator
 
-Nếu compare(o1, o2) == 0:
+If `compare(o1, o2) == 0`:
 
-- min trả về o1.
-- max cũng trả về o1.
+- `min` returns `o1`.
+- `max` also returns `o1`.
 
-Đây là quy tắc API, không phải hành vi tình cờ của một implementation cụ thể.
+This is an API rule, not accidental behavior of a particular implementation.
 
-Ví dụ:
+Example:
 
 ~~~java
 record Candidate(String id, int score) { }
@@ -164,11 +164,11 @@ System.out.println(min.id()); // A
 System.out.println(max.id()); // A
 ~~~
 
-Comparator chỉ xét score nên hai candidate có cùng score. Cả min và max giữ đối số thứ nhất. Nếu nghiệp vụ yêu cầu chọn id nhỏ hơn khi điểm bằng nhau, phải thêm tie-breaker bằng thenComparing.
+Because the comparator inspects only `score`, both candidates have the same score. Both `min` and `max` keep the first argument. If business rules require choosing the smaller `id` on a tie, add a tie-breaker with `thenComparing`.
 
-### 4.2. Kiểu trả về giữ subtype
+### 4.2. Return Type Preserves Subtype
 
-Generic method dùng U extends T nên khi comparator được khai báo cho một kiểu cha, hai đối số cùng là subtype có thể được trả về dưới subtype đó.
+The generic methods use `U extends T`, so when a comparator is declared for a supertype, two arguments of the same subtype can be returned as that subtype.
 
 ~~~java
 Comparator<CharSequence> byLength =
@@ -177,11 +177,11 @@ Comparator<CharSequence> byLength =
 String shorter = byLength.min("Java", "JDK");
 ~~~
 
-Kết quả có kiểu String vì U được suy luận từ hai đối số, trong khi comparator có thể so sánh mọi CharSequence.
+The result has type `String` because `U` is inferred from the two arguments, while the comparator can compare any `CharSequence`.
 
-## 5. Chọn thời điểm sớm nhất hoặc muộn nhất
+## 5. Selecting the Earliest or Latest Point in Time
 
-Comparator.min/max đặc biệt hữu ích với các giá trị thời gian. Instant có thứ tự tự nhiên theo timeline, vì vậy có thể dùng Comparator.naturalOrder hoặc so sánh theo trường Instant trong một record.
+`Comparator.min`/`max` are especially handy with time values. `Instant` has a natural timeline order, so `Comparator.naturalOrder` or comparing by an `Instant` field on a record works cleanly.
 
 ~~~java
 import java.time.Instant;
@@ -203,7 +203,7 @@ public class EventSelection {
 }
 ~~~
 
-Nếu hai event có cùng Instant, comparator trên xem chúng tương đương về thứ tự. min/max trả event truyền ở vị trí đầu tiên. Nếu cần kết quả xác định độc lập với thứ tự đối số, thêm id làm khóa phụ:
+If two events share the same `Instant`, the comparator above treats them as equivalent in order. `min`/`max` returns the event passed in the first position. If a deterministic result independent of argument order is needed, add `id` as a secondary key:
 
 ~~~java
 private static final Comparator<Event> BY_TIME_THEN_ID =
@@ -211,11 +211,11 @@ private static final Comparator<Event> BY_TIME_THEN_ID =
         .thenComparing(Event::id);
 ~~~
 
-Điều này thường hữu ích với log, sự kiện, lịch sử giao dịch và bản ghi đồng bộ. Timestamp xác định thứ tự thời gian; id tạo thứ tự phụ ổn định khi nhiều bản ghi có cùng thời điểm.
+This is often useful for logs, events, transaction histories, and sync records. Timestamp determines chronological order; `id` provides a stable tie-breaker when multiple records share the same timestamp.
 
-## 6. Kết hợp nhiều khóa bằng thenComparing
+## 6. Combining Multiple Keys with thenComparing
 
-Comparator có thể mô tả thứ tự từ khóa ưu tiên cao đến khóa phụ:
+A comparator can express ordering from highest-priority key to secondary keys:
 
 ~~~java
 record Task(
@@ -230,39 +230,39 @@ Comparator<Task> taskOrder =
         .thenComparing(Task::id);
 ~~~
 
-Trong ví dụ, priority nhỏ hơn được xếp trước; nếu bằng nhau thì deadline sớm hơn được xếp trước; nếu cả hai vẫn bằng nhau thì id được dùng.
+In this example, lower `priority` comes first; on a tie, earlier `deadline` comes first; if both still tie, `id` is used.
 
-Sau đó có thể chọn giữa hai task:
+You can then choose between two tasks:
 
 ~~~java
 Task preferred = taskOrder.min(taskA, taskB);
 Task lessPreferred = taskOrder.max(taskA, taskB);
 ~~~
 
-Hãy đọc min/max theo thứ tự comparator, không theo cách diễn đạt mơ hồ như "ưu tiên cao nhất". Nếu priority 1 là mức cao nhất, comparator tự nhiên tăng dần sẽ làm min trả task có priority 1. Nếu quy ước số lớn hơn là ưu tiên cao hơn, cần dùng comparator tương ứng hoặc reversed.
+Read `min`/`max` in terms of comparator ordering, not vague phrasing like "highest priority." If priority 1 is the highest priority, ascending natural order makes `min` return the task with priority 1. If the convention is that larger numbers mean higher priority, use an appropriate comparator or `reversed`.
 
-## 7. Phân biệt Comparator.min/max với Collections và Stream
+## 7. Distinguishing Comparator.min/max from Collections and Stream
 
-Các API có tên gần nhau nhưng phạm vi khác nhau:
+These APIs have similar names but different scopes:
 
-| API | Đầu vào | Kết quả | Mục đích |
+| API | Input | Result | Purpose |
 |---|---|---|---|
-| Comparator.min(o1, o2) | Hai giá trị | Một trong hai giá trị | Chọn nhỏ hơn theo comparator |
-| Comparator.max(o1, o2) | Hai giá trị | Một trong hai giá trị | Chọn lớn hơn theo comparator |
-| Collections.min(collection, comparator) | Collection | Phần tử nhỏ nhất | Tìm min trên toàn collection |
-| Collections.max(collection, comparator) | Collection | Phần tử lớn nhất | Tìm max trên toàn collection |
-| Stream.min(comparator) | Stream | Optional<T> | Tìm min trong stream |
-| Stream.max(comparator) | Stream | Optional<T> | Tìm max trong stream |
-| BinaryOperator.minBy(comparator) | Comparator | BinaryOperator<T> | Tạo hàm chọn min để dùng trong reduce/merge |
-| BinaryOperator.maxBy(comparator) | Comparator | BinaryOperator<T> | Tạo hàm chọn max để dùng trong reduce/merge |
+| `Comparator.min(o1, o2)` | Two values | One of the two values | Pick smaller under the comparator |
+| `Comparator.max(o1, o2)` | Two values | One of the two values | Pick larger under the comparator |
+| `Collections.min(collection, comparator)` | Collection | Smallest element | Find min across an entire collection |
+| `Collections.max(collection, comparator)` | Collection | Largest element | Find max across an entire collection |
+| `Stream.min(comparator)` | Stream | `Optional<T>` | Find min in a stream |
+| `Stream.max(comparator)` | Stream | `Optional<T>` | Find max in a stream |
+| `BinaryOperator.minBy(comparator)` | Comparator | `BinaryOperator<T>` | Create a min-selecting function for reduce/merge |
+| `BinaryOperator.maxBy(comparator)` | Comparator | `BinaryOperator<T>` | Create a max-selecting function for reduce/merge |
 
-Ví dụ với hai phần tử:
+Example with two elements:
 
 ~~~java
 String smaller = byLength.min("pear", "fig");
 ~~~
 
-Ví dụ với collection:
+Example with a collection:
 
 ~~~java
 List<String> words = List.of("pear", "fig", "watermelon");
@@ -271,18 +271,18 @@ String shortest = Collections.min(words, byLength);
 String longest = Collections.max(words, byLength);
 ~~~
 
-Ví dụ với stream:
+Example with a stream:
 
 ~~~java
 Optional<String> shortest =
     words.stream().min(byLength);
 ~~~
 
-Comparator.min/max không thay thế Collections.min/max hoặc Stream.min/max. Chúng bổ sung thao tác chọn giữa đúng hai đối số, hữu ích trong reduce thủ công, hợp nhất hai kết quả hoặc xử lý cặp giá trị.
+`Comparator.min`/`max` do not replace `Collections.min`/`max` or `Stream.min`/`max`. They add the ability to pick between exactly two arguments, useful in manual reductions, merging two results, or pairwise value processing.
 
-## 8. Xử lý null một cách tường minh
+## 8. Handling null Explicitly
 
-Comparator.naturalOrder() và Comparator.reverseOrder() không chấp nhận null. Nếu có thể nhận null, cần chọn chính sách:
+`Comparator.naturalOrder()` and `Comparator.reverseOrder()` do not accept `null`. If `null` may occur, choose a policy:
 
 ~~~java
 Comparator<String> nullFirst =
@@ -292,22 +292,22 @@ Comparator<String> nullLast =
     Comparator.nullsLast(Comparator.naturalOrder());
 ~~~
 
-Với nullFirst, null được xem là nhỏ hơn mọi giá trị không null. Vì vậy:
+With `nullFirst`, `null` is considered less than any non-null value. Thus:
 
 ~~~java
 String min = nullFirst.min(null, "Java"); // null
 String max = nullFirst.max(null, "Java"); // "Java"
 ~~~
 
-Với nullLast, null được xem là lớn hơn mọi giá trị không null; kết quả min/max sẽ đảo theo chính sách đó.
+With `nullLast`, `null` is considered greater than any non-null value; `min`/`max` results invert according to that policy.
 
-Một chi tiết dễ bỏ qua: nullsFirst(null) hoặc nullsLast(null) không có comparator cho các giá trị khác null. Theo hợp đồng, trong trường hợp comparator bên trong là null, tất cả giá trị không null được xem là bằng nhau. Không dùng cách này nếu muốn sắp thứ tự các giá trị thông thường; hãy truyền comparator thật.
+An easily missed detail: `nullsFirst(null)` or `nullsLast(null)` supplies no comparator for non-null values. Per contract, when the inner comparator is `null`, all non-null values are considered equal. Do not use this if you want to sort ordinary values; pass a real comparator.
 
-Nếu null không phải giá trị hợp lệ trong miền nghiệp vụ, nên kiểm tra đầu vào và từ chối null thay vì âm thầm gán nó vào đầu hoặc cuối thứ tự.
+If `null` is not a valid value in the business domain, validate inputs and reject `null` rather than silently placing it at the start or end of the order.
 
-## 9. Đảo thứ tự và quan hệ giữa min/max
+## 9. Reversing Order and the Relationship Between min and max
 
-reversed() trả về comparator có thứ tự ngược. Vì vậy, với hai giá trị không có tie:
+`reversed()` returns a comparator with the opposite order. Thus, for two non-tying values:
 
 ~~~java
 Comparator<Integer> ascending =
@@ -323,31 +323,31 @@ ascending.max(3, 8);  // 8
 descending.max(3, 8); // 3
 ~~~
 
-Về mặt ý nghĩa:
+Semantically:
 
-- min của comparator đảo thứ tự tương đương max của comparator ban đầu.
-- max của comparator đảo thứ tự tương đương min của comparator ban đầu.
+- `min` of the reversed comparator corresponds to `max` of the original comparator.
+- `max` of the reversed comparator corresponds to `min` of the original comparator.
 
-Khi comparator xem hai đối số bằng nhau, quy tắc trả đối số thứ nhất vẫn áp dụng cho cả hai comparator. reversed không tạo tie-breaker mới.
+When the comparator considers two arguments equal, the rule returning the first argument still applies to both comparators. `reversed` does not introduce a new tie-breaker.
 
-## 10. Tránh comparator sai do phép trừ
+## 10. Avoiding Broken Comparators from Subtraction
 
-Không viết comparator số nguyên bằng cách lấy hiệu:
+Do not write integer comparators by taking a difference:
 
 ~~~java
 Comparator<Integer> wrong = (a, b) -> a - b;
 ~~~
 
-Nếu a và b ở gần hai đầu miền int, phép trừ có thể overflow và làm dấu kết quả đảo ngược. Điều đó phá vỡ hợp đồng thứ tự.
+If `a` and `b` are near opposite ends of the `int` range, subtraction can overflow and flip the sign of the result. That breaks the ordering contract.
 
-Dùng:
+Use:
 
 ~~~java
 Comparator<Integer> correct = Integer::compare;
 Comparator<Long> byLong = Long::compare;
 ~~~
 
-Khi so sánh field số trong object, dùng comparingInt hoặc comparingLong:
+When comparing numeric fields in objects, use `comparingInt` or `comparingLong`:
 
 ~~~java
 Comparator<Task> byPriority =
@@ -359,21 +359,21 @@ Comparator<Event> byEpochSecond =
     );
 ~~~
 
-Cách này diễn đạt rõ khóa so sánh và tránh phép trừ dễ overflow.
+This clearly expresses the sort key and avoids overflow-prone subtraction.
 
-## 11. Comparator không nên phụ thuộc trạng thái thay đổi
+## 11. Comparators Should Not Depend on Mutable State
 
-Comparator nên cho cùng kết quả khi so sánh cùng một cặp giá trị trong suốt thời gian một thao tác sắp xếp hoặc khi các phần tử nằm trong sorted collection.
+A comparator should produce the same result when comparing the same pair of values throughout a sort operation or while elements reside in a sorted collection.
 
-Tránh các mẫu:
+Avoid patterns such as:
 
-- Đọc thời gian hiện tại trong compare để quyết định thứ tự.
-- Dựa vào bộ đếm tăng dần hoặc số ngẫu nhiên.
-- So sánh theo field mutable có thể thay đổi trong lúc phần tử đang nằm trong TreeSet hoặc TreeMap.
-- Gọi dịch vụ mạng hoặc truy vấn database trong compare.
-- Dùng locale hoặc cấu hình có thể đổi giữa một lần sort mà không cố định snapshot.
+- Reading current time inside `compare` to decide order.
+- Relying on an incrementing counter or random number.
+- Comparing by a mutable field that can change while an element sits in a `TreeSet` or `TreeMap`.
+- Calling network services or querying a database inside `compare`.
+- Using a locale or configuration that can change mid-sort without fixing a snapshot.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 Comparator<Job> unstable =
@@ -382,9 +382,9 @@ Comparator<Job> unstable =
     );
 ~~~
 
-Kết quả so sánh thay đổi theo thời gian. Một cấu trúc dữ liệu đã được sắp theo comparator này có thể mất invariant khi thời gian trôi qua.
+Comparison results change over time. A data structure already sorted by this comparator can lose its invariant as time passes.
 
-Hãy tính trước khóa cần so sánh và dùng giá trị bất biến trong suốt vòng đời sắp xếp:
+Precompute the comparison key and use immutable values throughout the sort lifecycle:
 
 ~~~java
 record ScheduledJob(String id, Instant deadline) { }
@@ -394,11 +394,11 @@ Comparator<ScheduledJob> stable =
         .thenComparing(ScheduledJob::id);
 ~~~
 
-## 12. Kiểm thử hợp đồng comparator
+## 12. Testing the Comparator Contract
 
-Unit test chỉ kiểm tra một vài cặp cụ thể có thể bỏ sót lỗi bắc cầu hoặc lỗi khi có giá trị bằng nhau. Với comparator nghiệp vụ, nên kiểm tra các tính chất trên tập dữ liệu mẫu có biên và dữ liệu trùng khóa.
+Unit tests checking only a few specific pairs can miss transitivity bugs or tie-handling errors. For business comparators, test contract properties across sample datasets containing boundaries and duplicate keys.
 
-Ví dụ kiểm tra dấu đối xứng và bắc cầu:
+Example checking sign symmetry and transitivity:
 
 ~~~java
 static <T> void assertComparatorContract(
@@ -435,16 +435,16 @@ static <T> void assertComparatorContract(
 }
 ~~~
 
-Đoạn test trên kiểm tra cả ba điều kiện cốt lõi trên tập mẫu hữu hạn. Bộ dữ liệu nên chứa:
+The test above checks all three core conditions over a finite sample set. The dataset should include:
 
-- Giá trị nhỏ nhất/lớn nhất của kiểu số.
-- Các khóa bằng nhau nhưng object khác nhau.
-- Null nếu comparator cho phép.
-- Chuỗi khác chữ hoa/chữ thường nếu dùng comparator không phân biệt case.
-- Các thời điểm trùng nhau nhưng id khác nhau.
-- Giá trị biên của quy tắc nghiệp vụ.
+- Minimum/maximum values of numeric types.
+- Equal keys on distinct objects.
+- `null` if the comparator permits it.
+- Strings differing in letter case if using a case-insensitive comparator.
+- Equal timestamps with different IDs.
+- Boundary values of business rules.
 
-Ngoài kiểm tra contract, test riêng hành vi tie của Comparator.min/max:
+Beyond contract checks, separately test the tie behavior of `Comparator.min`/`max`:
 
 ~~~java
 Comparator<String> byLength =
@@ -461,29 +461,29 @@ if (byLength.max(first, second) != first) {
 }
 ~~~
 
-Hai chuỗi khác object identity nhưng cùng độ dài, nên comparator xem chúng bằng nhau và cả hai method trả đúng đối số đầu tiên.
+The two strings have distinct object identities but equal lengths, so the comparator treats them as equal and both methods return the exact first argument.
 
-## 13. Tương thích phiên bản và migration
+## 13. Version Compatibility and Migration
 
-Comparator.min và Comparator.max được thêm vào interface java.util.Comparator trong JDK 26 dưới dạng default methods. Chúng là API Java SE ổn định, không cần --enable-preview và không cần module bổ sung.
+`Comparator.min` and `Comparator.max` were added to interface `java.util.Comparator` in JDK 26 as default methods. They are stable Java SE APIs requiring no `--enable-preview` and no extra modules.
 
-| Môi trường | Có thể gọi Comparator.min/max? |
+| Environment | Can call `Comparator.min`/`max`? |
 |---|---|
-| JDK 25 trở xuống | Không, API chưa tồn tại |
-| JDK 26 trở lên | Có |
-| JDK 26 biên dịch với --release 25 | Không, API bị giới hạn theo release target |
-| JDK 26 với --release 26 | Có, không cần preview flag |
+| JDK 25 and earlier | No, API does not exist yet |
+| JDK 26 and later | Yes |
+| JDK 26 compiled with `--release 25` | No, API is restricted by release target |
+| JDK 26 with `--release 26` | Yes, no preview flag needed |
 
-Các method này tiếp tục có trong API JDK 27. Đây là thay đổi tương thích của interface: khi một lớp hoặc interface khác đã khai báo default method cùng chữ ký, compiler có thể yêu cầu lớp triển khai override để giải quyết xung đột default method. Nếu thư viện đa ngôn ngữ hoặc framework có interface kế thừa nhiều nguồn, hãy biên dịch lại và xử lý xung đột chữ ký khi nâng lên JDK 26.
+These methods continue in the JDK 27 API. This is a compatible interface addition: when another class or interface already declared a default method with the same signature, the compiler may require implementing classes to override it to resolve the default-method conflict. If multi-language libraries or frameworks inherit interfaces from multiple sources, recompile and resolve signature conflicts when upgrading to JDK 26.
 
-Ví dụ biên dịch:
+Compilation example:
 
 ~~~sh
 javac --release 26 ComparatorMinMaxDemo.java
 java ComparatorMinMaxDemo
 ~~~
 
-Nếu thư viện phải hỗ trợ JDK 25 trở xuống, không gọi trực tiếp các method mới trong bytecode chung. Có thể giữ helper tương thích:
+If a library must support JDK 25 or earlier, do not call the new methods directly in shared bytecode. You can maintain a compatibility helper:
 
 ~~~java
 static <T> T min(
@@ -496,45 +496,44 @@ static <T> T min(
 }
 ~~~
 
-Helper này thể hiện cùng quy tắc tie trả first. Nếu chỉ hỗ trợ JDK 26 trở lên, ưu tiên method chuẩn của Comparator để code thống nhất và dễ đọc.
+This helper embodies the same tie-returns-first rule. If only JDK 26 and later are supported, prefer the standard `Comparator` methods for consistency and readability.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi Comparator.min(a, b) như static method | Không đúng chữ ký API | Gọi comparator.min(a, b) |
-| Nghĩ min/max tìm trong cả collection | Chỉ so sánh đúng hai đối số | Dùng Collections.min/max hoặc Stream.min/max cho collection |
-| Nghĩ tie trả object bằng equals | Tie được xác định bằng compare == 0 | Thêm thenComparing nếu cần tie-break |
-| Comparator chỉ xét tên nhưng dùng làm TreeSet key | Phần tử khác nhau theo equals có thể bị xem là trùng | Thêm khóa phụ hoặc ghi rõ ordering không consistent with equals |
-| Comparator dùng phép trừ int/long | Overflow có thể đảo thứ tự | Dùng Integer.compare, Long.compare hoặc comparingInt/Long |
-| Comparator không bắc cầu | Sort hoặc sorted collection hoạt động sai | Sửa quy tắc so sánh và kiểm thử contract |
-| Không định nghĩa null policy | Có thể gặp NullPointerException | Dùng nullsFirst/nullsLast hoặc từ chối null sớm |
-| Comparator phụ thuộc dữ liệu mutable | Thứ tự thay đổi khi phần tử đã được lưu trong cấu trúc có thứ tự | So sánh theo khóa bất biến |
-| Dùng min/max để quyết định nghiệp vụ nhưng comparator thiếu tie-break | Kết quả có thể phụ thuộc thứ tự đối số | Bổ sung khóa phụ xác định |
-| Dùng API trên JDK 25 | Không biên dịch hoặc không liên kết được | Nâng target lên JDK 26 hoặc dùng helper tương thích |
+| Calling `Comparator.min(a, b)` as a static method | Does not match API signature | Call `comparator.min(a, b)` |
+| Thinking `min`/`max` searches an entire collection | Compares only two arguments | Use `Collections.min`/`max` or `Stream.min`/`max` for collections |
+| Thinking a tie returns an object equal by `equals` | Ties are determined by `compare == 0` | Add `thenComparing` if tie-breaking is needed |
+| Comparator checks only name but is used as a `TreeSet` key | Objects distinct under `equals` can be treated as duplicates | Add a secondary key or document that ordering is not consistent with equals |
+| Comparator uses `int`/`long` subtraction | Overflow can invert ordering | Use `Integer.compare`, `Long.compare`, or `comparingInt`/`Long` |
+| Non-transitive comparator | Sort or sorted collections behave incorrectly | Fix comparison rules and test the contract |
+| No defined null policy | Can throw `NullPointerException` | Use `nullsFirst`/`nullsLast` or reject `null` early |
+| Comparator depends on mutable data | Order changes while elements sit in an ordered structure | Compare by immutable keys |
+| Using `min`/`max` for business decisions without a tie-breaker | Result can depend on argument order | Add a deterministic secondary key |
+| Using the API on JDK 25 | Fails to compile or link | Upgrade target to JDK 26 or use a compatibility helper |
 
-## 15. Checklist áp dụng
+## 15. Adoption Checklist
 
-- [ ] Xác định rõ comparator đang biểu diễn thứ tự nào.
-- [ ] Đảm bảo dấu đối xứng, tính bắc cầu và quy tắc compare == 0.
-- [ ] Quyết định có cần consistent with equals hay không.
-- [ ] Nếu dùng TreeSet/TreeMap, hiểu rằng compare == 0 xác định phần tử/khóa trùng theo comparator.
-- [ ] Dùng Comparator.min/max cho đúng hai giá trị.
-- [ ] Nhớ tie trả về đối số thứ nhất ở cả min và max.
-- [ ] Thêm thenComparing khi cần kết quả xác định giữa các phần tử trùng khóa chính.
-- [ ] Chọn nullsFirst/nullsLast hoặc từ chối null rõ ràng.
-- [ ] Dùng Integer.compare/Long.compare/comparingInt/comparingLong thay phép trừ.
-- [ ] Không để comparator phụ thuộc thời gian, random, side effect hoặc trạng thái mutable.
-- [ ] Dùng Collections.min/max hoặc Stream.min/max khi cần tìm trên toàn bộ collection.
-- [ ] Xác nhận JDK target là 26 trở lên trước khi gọi hai method mới.
+- [ ] Clearly define what ordering the comparator represents.
+- [ ] Ensure sign symmetry, transitivity, and the `compare == 0` rule.
+- [ ] Decide whether consistency with `equals` is required.
+- [ ] If using `TreeSet`/`TreeMap`, understand that `compare == 0` determines duplicate elements/keys under the comparator.
+- [ ] Use `Comparator.min`/`max` for exactly two values.
+- [ ] Remember that ties return the first argument in both `min` and `max`.
+- [ ] Add `thenComparing` when deterministic results are needed among elements tying on the primary key.
+- [ ] Choose `nullsFirst`/`nullsLast` or reject `null` explicitly.
+- [ ] Use `Integer.compare`/`Long.compare`/`comparingInt`/`comparingLong` instead of subtraction.
+- [ ] Keep comparators free of time, randomness, side effects, or mutable state.
+- [ ] Use `Collections.min`/`max` or `Stream.min`/`max` when searching across an entire collection.
+- [ ] Verify the JDK target is 26 or later before calling the two new methods.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 — Comparator API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): chữ ký min/max, tie trả đối số đầu tiên, null behavior và hợp đồng compare.
-- [Java SE 27 — Comparator API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): xác nhận min/max tiếp tục có trong JDK 27.
-- [JDK 26 Release Notes — New default methods min(T, T) and max(T, T) in Comparator](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): xác nhận hai default method mới trong JDK 26, JDK-8356995.
-- [Java SE 26 — Collections API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html): min/max trên collection và hành vi khi collection rỗng.
-- [Java SE 26 — Stream API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): min/max trên stream và kết quả Optional.
-- [Java SE 26 — TreeSet API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html): cách comparator xác định thứ tự và tính duy nhất của phần tử trong sorted set.
-- [Java SE 26 — Comparator New API List](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html): xác nhận Comparator.min và Comparator.max được thêm ở release 26.
-
+- [Java SE 26 — Comparator API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): `min`/`max` signatures, tie returns first argument, null behavior, and `compare` contract.
+- [Java SE 27 — Comparator API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): confirms `min`/`max` continue in JDK 27.
+- [JDK 26 Release Notes — New default methods min(T, T) and max(T, T) in Comparator](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): confirms the two new default methods in JDK 26, JDK-8356995.
+- [Java SE 26 — Collections API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Collections.html): `min`/`max` on collections and empty collection behavior.
+- [Java SE 26 — Stream API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): `min`/`max` on streams and `Optional` result.
+- [Java SE 26 — TreeSet API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html): how comparators define order and element uniqueness in sorted sets.
+- [Java SE 26 — Comparator New API List](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html): confirms `Comparator.min` and `Comparator.max` were added in release 26.

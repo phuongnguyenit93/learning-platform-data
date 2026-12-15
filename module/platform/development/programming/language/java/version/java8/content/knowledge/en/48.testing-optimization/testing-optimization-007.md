@@ -1,14 +1,14 @@
-# Race condition, cancellation và deadline trong Java 8+
+# Race Conditions, Cancellation, and Deadlines in Java 8+
 
-> **Chủ đề cha:** Kiểm thử và tối ưu. Trong ứng dụng đa luồng, race condition làm kết quả phụ thuộc thứ tự thực thi; cancellation cho phép yêu cầu công việc dừng; deadline giới hạn thời gian toàn bộ công việc được phép tiêu thụ. Thiết kế đúng cần phối hợp Java Memory Model, đồng bộ hóa, interrupt hợp tác và một ngân sách thời gian dùng chung.
+> **Parent topic:** Testing and Optimization. In multithreaded applications, race conditions make results depend on execution order; cancellation lets callers request work to stop; deadlines cap how much total time an operation may consume. Correct design requires coordinating the Java Memory Model, synchronization, cooperative interruption, and a shared time budget.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể nhận diện race condition/data race; phân biệt atomicity, visibility và ordering; chọn synchronized, Lock, Atomic classes hoặc concurrent collections; thiết kế cancellation bằng interrupt/Future; xử lý InterruptedException; phân biệt timeout với deadline; dùng System.nanoTime() để tính thời gian còn lại; truyền deadline qua queue/lock/retry/downstream; xử lý race giữa cancel và commit; đóng ExecutorService có kiểm soát; và kiểm thử các hành vi này bằng Java 8.
+After this lesson, you will be able to identify race conditions and data races; distinguish atomicity, visibility, and ordering; choose among `synchronized`, `Lock`, `Atomic` classes, and concurrent collections; design cancellation via interrupts/`Future`; handle `InterruptedException`; distinguish timeouts from deadlines; use `System.nanoTime()` to compute remaining time; propagate deadlines across queues, locks, retries, and downstream calls; handle races between cancel and commit; shut down `ExecutorService` in a controlled manner; and test these behaviors in Java 8.
 
-## 2. Race condition là gì?
+## 2. What is a race condition?
 
-**Race condition** xảy ra khi kết quả hoặc hành vi chương trình phụ thuộc vào thứ tự/timing của thao tác đồng thời. Một trường hợp phổ biến là *data race*: nhiều thread truy cập cùng dữ liệu chia sẻ, có ít nhất một thao tác ghi, nhưng không được đồng bộ đúng cách.
+A **race condition** occurs when a program's outcome or behavior depends on the order or timing of concurrent operations. A common case is a *data race*: multiple threads access the same shared data, at least one access is a write, and accesses are not properly synchronized.
 
 ```java
 class Counter {
@@ -20,26 +20,26 @@ class Counter {
 }
 ```
 
-`value++` không phải một thao tác nguyên tử duy nhất. Về mặt logic, nó gồm đọc giá trị, tính giá trị mới rồi ghi lại. Nếu hai thread cùng đọc 0 trước khi một thread ghi, cả hai có thể cùng ghi 1. Kết quả cuối là 1 dù đã gọi increment hai lần. Đây là *lost update*.
+`value++` is not a single atomic operation. Logically, it consists of reading the value, computing the new value, and writing it back. If two threads both read `0` before either writes, both can write `1`. The final result is `1` even though `increment` was called twice. This is a *lost update*.
 
-### 2.1. Một interleaving gây mất cập nhật
+### 2.1. An interleaving that causes lost updates
 
-Giả sử `value=0`:
+Suppose `value=0`:
 
-| Thời điểm | Thread A | Thread B | value |
+| Step | Thread A | Thread B | value |
 | --- | --- | --- | ---: |
-| 1 | Đọc 0 | | 0 |
-| 2 | | Đọc 0 | 0 |
-| 3 | Tính 1 | | 0 |
-| 4 | | Tính 1 | 0 |
-| 5 | Ghi 1 | | 1 |
-| 6 | | Ghi 1 | 1 |
+| 1 | Read 0 | | 0 |
+| 2 | | Read 0 | 0 |
+| 3 | Compute 1 | | 0 |
+| 4 | | Compute 1 | 0 |
+| 5 | Write 1 | | 1 |
+| 6 | | Write 1 | 1 |
 
-Mong đợi là 2, kết quả là 1. Việc chương trình chạy đúng vài lần không chứng minh code thread-safe; interleaving xấu có thể hiếm xuất hiện trên máy developer nhưng xảy ra khi tải cao hoặc môi trường khác.
+Expected is `2`; actual is `1`. Passing a few runs does not prove code is thread-safe; bad interleavings may happen rarely on a developer machine yet surface under high load or different environments.
 
-### 2.2. Race condition rộng hơn data race
+### 2.2. Race conditions are broader than data races
 
-Không phải mọi race condition đều là truy cập biến không đồng bộ. Ví dụ hai request cùng kiểm tra tồn kho rồi cùng trừ hàng có thể gây oversell, ngay cả khi mỗi lần ghi riêng lẻ được bảo vệ. Đây là race giữa một chuỗi hành động nghiệp vụ (*check-then-act*).
+Not all race conditions are unsynchronized variable accesses. For instance, two requests both checking inventory and then deducting stock can oversell, even if each individual write is protected. This is a race across a sequence of business actions (*check-then-act*).
 
 ```text
 if (stock >= requested) {
@@ -48,38 +48,38 @@ if (stock >= requested) {
 }
 ```
 
-Cần thực hiện kiểm tra và cập nhật như **một thao tác nguyên tử đối với invariant**. Khóa riêng câu lệnh trừ stock sau khi đã kiểm tra là chưa đủ; hai request vẫn có thể cùng nhìn thấy số lượng cũ.
+Checking and updating must execute as **one atomic operation with respect to the invariant**. Locking only the stock deduction after the check is insufficient; two requests can still observe the old quantity concurrently.
 
-### 2.3. Vì sao sleep không sửa được race?
+### 2.3. Why does sleep not fix a race?
 
-Thêm Thread.sleep(10) trước hoặc sau lệnh ghi chỉ thay đổi xác suất interleaving. Nó không tạo mutual exclusion, atomicity hay happens-before. Khi CPU, scheduler, số core hoặc tải thay đổi, lỗi vẫn có thể xuất hiện. Dùng synchronization primitive để định nghĩa quan hệ đúng giữa các thread, không dùng delay để hy vọng chúng chạy theo thứ tự.
+Adding `Thread.sleep(10)` before or after a write only changes interleaving probabilities. It provides no mutual exclusion, atomicity, or happens-before guarantee. When CPU, scheduler, core count, or load changes, the bug can still reappear. Use synchronization primitives to define correct thread relationships, not delays hoping threads run in order.
 
-## 3. Bốn khái niệm cần tách biệt
+## 3. Four concepts to distinguish
 
-| Khái niệm | Câu hỏi | Cơ chế thường dùng |
+| Concept | Question | Common mechanisms |
 | --- | --- | --- |
-| Atomicity | Thao tác có bị xen giữa và mất cập nhật không? | synchronized, Lock, atomic classes |
-| Visibility | Thread khác có nhìn thấy giá trị đã ghi không? | volatile, monitor/lock, concurrent utilities |
-| Ordering | Các thao tác có quan hệ happens-before không? | monitor, volatile, executor/future, synchronizers |
-| Invariant | Nhiều field/bước nghiệp vụ có nhất quán cùng nhau không? | Một lock chung, transaction, immutable state/CAS |
+| Atomicity | Can the operation be interleaved and lose updates? | `synchronized`, `Lock`, atomic classes |
+| Visibility | Will other threads see the written value? | `volatile`, monitors/locks, concurrent utilities |
+| Ordering | Do operations have a happens-before relationship? | monitors, `volatile`, executors/futures, synchronizers |
+| Invariant | Do multiple fields/business steps stay consistent together? | A shared lock, transactions, immutable state/CAS |
 
-Một giải pháp có thể bảo đảm một thuộc tính nhưng không bảo đảm các thuộc tính còn lại. Ví dụ volatile có visibility và ordering cho biến đó, nhưng không làm phép value++ trở thành atomic.
+One solution may guarantee one property without guaranteeing the others. For example, `volatile` gives visibility and ordering for that variable, yet does not make `value++` atomic.
 
-## 4. Java Memory Model và happens-before
+## 4. Java Memory Model and happens-before
 
-Java Memory Model (JMM) xác định khi nào một thread được bảo đảm nhìn thấy hành động của thread khác. *Happens-before* là quan hệ thứ tự bộ nhớ: nếu A happens-before B, các ghi trước A được bảo đảm nhìn thấy bởi thao tác đọc sau B theo quy tắc JMM.
+The Java Memory Model (JMM) specifies when one thread is guaranteed to observe another thread's actions. *Happens-before* is a memory ordering relation: if A happens-before B, writes before A are guaranteed visible to reads after B under JMM rules.
 
-Một số quan hệ quan trọng:
+Several key relationships:
 
-- Unlock monitor happens-before lần lock tiếp theo trên cùng monitor.
-- Ghi vào biến volatile happens-before các lần đọc tiếp theo của cùng biến theo quy tắc volatile.
-- Các thao tác trước khi submit task vào ExecutorService happens-before hành động của task đó.
-- Hành động trong computation happens-before thao tác sau khi caller lấy kết quả qua Future.get().
-- Các thao tác trước CountDownLatch.countDown() happens-before thao tác sau await() thành công tương ứng.
+- Unlocking a monitor happens-before every subsequent lock on the same monitor.
+- Writing to a `volatile` variable happens-before every subsequent read of that same variable per volatile rules.
+- Actions prior to submitting a task to an `ExecutorService` happens-before actions performed by that task.
+- Actions in a computation happens-before actions after the caller retrieves the result via `Future.get()`.
+- Actions prior to `CountDownLatch.countDown()` happens-before actions following a corresponding successful `await()`.
 
-Đồng bộ hóa vừa điều phối thực thi, vừa tạo bảo đảm visibility/ordering.
+Synchronization both coordinates execution and establishes visibility/ordering guarantees.
 
-### 4.1. volatile không làm phép tăng atomic
+### 4.1. volatile does not make increments atomic
 
 ```java
 class PublishedState {
@@ -93,22 +93,22 @@ class PublishedState {
 }
 ```
 
-Nếu thread đọc `ready == true`, quy tắc volatile giúp nó nhìn thấy `data=42` đã ghi trước đó. Nhưng `volatile int count; count++` vẫn là read-modify-write, không atomic. Hai thread vẫn có thể đọc cùng giá trị rồi ghi đè nhau. Dùng AtomicInteger hoặc khóa nếu cần tăng chính xác.
+If a thread reads `ready == true`, volatile rules ensure it sees `data=42` written earlier. However, `volatile int count; count++` remains a read-modify-write and is not atomic. Two threads can still read the same value and overwrite each other. Use `AtomicInteger` or a lock when exact increments are needed.
 
 ### 4.2. Safe publication
 
-Một object có thể được tạo đúng nhưng thread khác vẫn quan sát trạng thái không mong muốn nếu reference được chia sẻ mà không có publication phù hợp. Các cách phổ biến:
-- Gán reference vào field volatile.
-- Công bố/đọc reference dưới cùng synchronized lock.
-- Lưu vào concurrent collection hoặc atomic reference.
-- Khởi tạo trong static initializer.
-- Dùng đúng final-field semantics và không để this thoát khỏi constructor.
+An object can be constructed properly yet another thread may observe unexpected state if the reference is shared without proper publication. Common approaches:
+- Assigning the reference to a `volatile` field.
+- Publishing/reading the reference under the same `synchronized` lock.
+- Storing in a concurrent collection or atomic reference.
+- Initializing in a static initializer.
+- Using `final`-field semantics properly and not letting `this` escape the constructor.
 
-Safe publication không làm object mutable tự nhiên trở nên thread-safe. Sau khi công bố, các thay đổi state vẫn cần synchronization hoặc thiết kế immutable.
+Safe publication does not automatically make a mutable object thread-safe. After publication, state mutations still require synchronization or an immutable design.
 
-## 5. Chọn công cụ sửa race
+## 5. Choosing tools to fix races
 
-### 5.1. synchronized bảo vệ invariant nhiều bước
+### 5.1. synchronized protects multi-step invariants
 
 ```java
 class BankAccount {
@@ -128,9 +128,9 @@ class BankAccount {
 }
 ```
 
-Cả kiểm tra và cập nhật nằm trong cùng critical section. Mọi thread truy cập account phải dùng cùng monitor; nếu method khác đọc/ghi field mà bỏ khóa, invariant vẫn có thể bị phá. Giữ critical section ngắn, tránh gọi remote service, chờ I/O hoặc chạy callback không kiểm soát khi đang giữ monitor.
+Both check and update reside inside the same critical section. Every thread accessing `account` must use the same monitor; if another method reads/writes the field without the lock, the invariant can still break. Keep critical sections short; avoid calling remote services, waiting on I/O, or running uncontrolled callbacks while holding a monitor.
 
-### 5.2. Atomic classes cho một biến độc lập
+### 5.2. Atomic classes for a single independent variable
 
 ```java
 AtomicInteger counter = new AtomicInteger();
@@ -139,18 +139,18 @@ int after = counter.incrementAndGet();
 int previous = counter.getAndAdd(5);
 ```
 
-AtomicInteger/AtomicLong cung cấp atomic read-modify-write cho một biến. compareAndSet(expected,updated) hữu ích khi state transition cần điều kiện:
+`AtomicInteger`/`AtomicLong` provide atomic read-modify-write for a single variable. `compareAndSet(expected, updated)` is useful for conditional state transitions:
 
 ```java
 AtomicInteger state = new AtomicInteger(0);
 boolean started = state.compareAndSet(0, 1);
 ```
 
-Chỉ một thread chuyển state từ 0 sang 1 thành công. Atomic classes không tự bảo vệ nhiều biến cùng lúc; nếu nhiều field phải đổi nhất quán, dùng lock hoặc immutable state qua AtomicReference/CAS.
+Only one thread succeeds in transitioning `state` from `0` to `1`. Atomic classes do not automatically protect multiple variables together; if multiple fields must update consistently, use a lock or immutable state via `AtomicReference`/CAS.
 
-### 5.3. Lock khi cần timeout hoặc interruptible acquisition
+### 5.3. Lock when timeouts or interruptible acquisition are needed
 
-ReentrantLock hỗ trợ lockInterruptibly() và tryLock(timeout,unit). Điều này hữu ích khi chờ khóa cũng phải tuân theo cancellation/deadline:
+`ReentrantLock` supports `lockInterruptibly()` and `tryLock(timeout, unit)`. This is useful when waiting for a lock must also respect cancellation/deadlines:
 
 ```java
 if (!lock.tryLock(remainingNanos, TimeUnit.NANOSECONDS)) {
@@ -163,30 +163,29 @@ try {
 }
 ```
 
-remainingNanos phải được tính từ cùng deadline của request; không cấp lại toàn bộ timeout mỗi lần thử. unlock() luôn nằm trong finally sau khi acquire thành công.
+`remainingNanos` must be computed from the request's single deadline; do not grant a fresh full timeout on each attempt. `unlock()` must always be in `finally` after successful acquisition.
 
-### 5.4. Concurrent collections và LongAdder
+### 5.4. Concurrent collections and LongAdder
 
-Dùng ConcurrentHashMap, BlockingQueue, CopyOnWriteArrayList hoặc concurrent utilities khi semantics của cấu trúc phù hợp. Các method putIfAbsent/computeIfAbsent có semantics atomic cho thao tác được mô tả; callback nên ngắn và tránh side effect khó lặp lại.
+Use `ConcurrentHashMap`, `BlockingQueue`, `CopyOnWriteArrayList`, or concurrent utilities when their semantics fit. Methods like `putIfAbsent`/`computeIfAbsent` provide atomic semantics for the described operation; callbacks should be short and avoid non-idempotent side effects.
 
-LongAdder phù hợp với counter thống kê có contention cao khi ưu tiên thông lượng. sum() không phải snapshot nguyên tử trong lúc cập nhật diễn ra. Không dùng nó làm số dư tài khoản, sequence number cần duy nhất hoặc điều kiện đồng bộ nghiệp vụ.
+`LongAdder` fits high-contention statistics counters when throughput is prioritized. `sum()` is not an atomic snapshot while updates are in flight. Do not use it for account balances, unique sequence numbers, or business synchronization conditions.
 
+## 6. Cancellation: requesting work to stop
 
-## 6. Cancellation: yêu cầu dừng công việc
+Cancellation in Java is normally **cooperative cancellation**: one thread requests a task to stop; the task must check for the request, clean up resources, and exit. Java provides no safe way to forcibly terminate an arbitrary thread at an arbitrary instruction.
 
-Cancellation trong Java thường là **cooperative cancellation**: một thread yêu cầu task dừng; task phải có cơ hội nhận biết yêu cầu, dọn dẹp tài nguyên và kết thúc. Java không cung cấp cách an toàn để cưỡng ép một thread bất kỳ dừng ngay lập tức tại một instruction tùy ý.
+Common APIs:
+- `Thread.interrupt()`: sets the interrupt status or wakes a thread waiting in an interruptible API.
+- `Future.cancel(boolean)`: requests cancellation of the computation represented by the `Future`; passing `true` permits the implementation to try interrupting the running thread if known.
+- `ExecutorService.shutdown()`: rejects new tasks and lets submitted tasks finish.
+- `ExecutorService.shutdownNow()`: best-effort interrupts running tasks and drains queued tasks; does not guarantee running tasks have terminated when the method returns.
 
-Các API phổ biến:
-- Thread.interrupt(): đặt interrupt status hoặc đánh thức thread đang chờ trong API interruptible.
-- Future.cancel(boolean): yêu cầu hủy computation được đại diện bởi Future; tham số true cho phép implementation thử interrupt thread đang chạy nếu biết thread đó.
-- ExecutorService.shutdown(): từ chối task mới, cho task đã submit hoàn tất.
-- ExecutorService.shutdownNow(): best-effort ngắt task đang chạy và lấy task đang chờ khỏi queue; không bảo đảm task đang chạy đã kết thúc khi method trả về.
+### 6.1. Interrupt is a signal, not a thread kill
 
-### 6.1. Interrupt là tín hiệu, không phải kill thread
+When a thread is inside `sleep`, `wait`, `join`, or another interruptible blocking operation, an interrupt can cause the method to throw `InterruptedException`. For many blocking operations, the exception is thrown after **the interrupt status is cleared**.
 
-Khi thread đang ở sleep, wait, join hoặc một số blocking operation interruptible, interrupt có thể làm method ném InterruptedException. Với nhiều thao tác blocking, exception được ném sau khi **interrupt status bị clear**.
-
-Với CPU loop không gọi blocking API, interrupt thường chỉ đặt cờ. Task phải tự kiểm tra:
+For CPU loops that call no blocking APIs, an interrupt usually only sets the flag. The task must check it:
 
 ```java
 while (!Thread.currentThread().isInterrupted()) {
@@ -195,11 +194,11 @@ while (!Thread.currentThread().isInterrupted()) {
 cleanup();
 ```
 
-Không viết vòng lặp vô hạn mà không có điểm kiểm tra cancellation, đặc biệt khi task chạy trong thread pool.
+Never write unbounded loops without cancellation checks, especially for tasks running in thread pools.
 
-### 6.2. Xử lý InterruptedException đúng
+### 6.2. Handling InterruptedException properly
 
-Nếu method hiện tại có thể truyền exception lên caller, hãy khai báo throws InterruptedException. Nếu không thể truyền, thường cần khôi phục interrupt status trước khi thoát:
+If the current method can propagate the exception to its caller, declare `throws InterruptedException`. If it cannot propagate it, usually restore the interrupt status before exiting:
 
 ```java
 try {
@@ -210,74 +209,74 @@ try {
 }
 ```
 
-Không nuốt exception rồi tiếp tục chạy như chưa có gì. Thread.interrupted() đọc **và xóa** interrupt status; Thread.currentThread().isInterrupted() đọc trạng thái mà không xóa.
+Never swallow the exception and continue as if nothing happened. `Thread.interrupted()` reads **and clears** the interrupt status; `Thread.currentThread().isInterrupted()` reads it without clearing.
 
-### 6.3. Vì sao không dùng Thread.stop()?
+### 6.3. Why not use Thread.stop()?
 
-Dừng thread cưỡng ép có thể khiến lock/monitor và invariant bị bỏ dở trong trạng thái không nhất quán. Thread.stop() và các API điều khiển thread kiểu cưỡng ép đã deprecated từ lâu; không dùng chúng để implement cancellation. Hãy dùng interrupt, cancellation state, timeout, resource close và cleanup ở ranh giới an toàn.
+Forcibly stopping a thread can leave locks/monitors and invariants in inconsistent states. `Thread.stop()` and similar coercive thread-control APIs have long been deprecated; never use them to implement cancellation. Use interrupts, cancellation state, timeouts, resource closing, and safe-boundary cleanup.
 
-## 7. Future.cancel và giới hạn thực tế
+## 7. Future.cancel and practical limits
 
 ```java
 Future<Result> future = executor.submit(task);
 
-// Khi caller không còn cần kết quả:
+// When the caller no longer needs the result:
 boolean accepted = future.cancel(true);
 ```
 
-- Nếu task chưa bắt đầu, executor sẽ không chạy task đó nếu cancellation thành công.
-- Nếu task đã chạy, cancel(true) thử interrupt worker thread đã biết.
-- Task có thể dừng nhanh nếu đang chờ trong API interruptible hoặc thường xuyên kiểm tra interrupt.
-- Task bỏ qua interrupt, kẹt trong API không interruptible hoặc chạy native code có thể tiếp tục.
-- isCancelled() và isDone() phản ánh trạng thái Future; chúng **không chứng minh side effect đã dừng**.
+- If the task has not started, the executor will not run it if cancellation succeeds.
+- If the task is running, `cancel(true)` attempts to interrupt the known worker thread.
+- The task can stop promptly if waiting in an interruptible API or checking interrupts regularly.
+- A task that ignores interrupts, is stuck in a non-interruptible API, or runs native code may keep executing.
+- `isCancelled()` and `isDone()` reflect `Future` state; they **do not prove side effects have stopped**.
 
-cancel(false) yêu cầu hủy mà không interrupt computation đang chạy. Nó vẫn có thể ngăn task chưa bắt đầu; không dùng nó nếu bạn cần đánh thức worker đang chờ.
+`cancel(false)` requests cancellation without interrupting an already-running computation. It can still prevent unstarted tasks; do not use it if you need to wake a waiting worker.
 
-### 7.1. Future.get(timeout) không tự hủy task
+### 7.1. Future.get(timeout) does not cancel the task automatically
 
 ```java
 try {
     Result result = future.get(200, TimeUnit.MILLISECONDS);
 } catch (TimeoutException timeout) {
-    future.cancel(true); // Gửi yêu cầu cancellation riêng.
+    future.cancel(true); // Issue a separate cancellation request.
 }
 ```
 
-get(timeout) chỉ giới hạn thời gian **caller chờ kết quả**. Khi hết timeout, task có thể vẫn đang chạy. Muốn yêu cầu dừng, phải gọi cancel hoặc một cancellation protocol phù hợp. Caller cũng phải xử lý ExecutionException, CancellationException và InterruptedException.
+`get(timeout)` only bounds how long **the caller waits for the result**. Upon timeout, the task may still be running. To request it to stop, call `cancel` or use an appropriate cancellation protocol. Callers must also handle `ExecutionException`, `CancellationException`, and `InterruptedException`.
 
-### 7.2. CompletableFuture trong Java 8 có khác biệt quan trọng
+### 7.2. CompletableFuture in Java 8 has an important difference
 
-CompletableFuture hữu ích để ghép các stage bất đồng bộ. Nhưng trong Java 8, cancel(mayInterruptIfRunning) được xử lý như một kiểu exceptional completion với CancellationException. Tham số mayInterruptIfRunning **không có tác dụng** trong implementation này vì CompletableFuture không kiểm soát trực tiếp computation đã tạo ra nó.
+`CompletableFuture` is great for composing async stages. However, in Java 8, `cancel(mayInterruptIfRunning)` behaves as a form of exceptional completion with `CancellationException`. The `mayInterruptIfRunning` parameter **has no effect** in this implementation because `CompletableFuture` does not directly control the computation that completes it.
 
-Nếu cần interrupt worker thật sự, giữ tham chiếu Future từ ExecutorService.submit hoặc tự xây cancellation token/bridge có vòng đời rõ. Hủy một stage không mặc nhiên dừng network call, task nguồn hay mọi stage đã được tạo trước đó.
+If you need to actually interrupt a worker, keep the `Future` returned by `ExecutorService.submit` or build a cancellation token/bridge with clear lifecycle. Cancelling one stage does not inherently stop network calls, source tasks, or previously created stages.
 
-Các method orTimeout và completeOnTimeout xuất hiện từ Java 9, không có trong Java 8. Với module Java 8, dùng Future.get(timeout), ScheduledExecutorService hoặc deadline tự quản lý.
+Methods like `orTimeout` and `completeOnTimeout` arrived in Java 9 and do not exist in Java 8. For Java 8 modules, implement timeouts with `Future.get(timeout)`, `ScheduledExecutorService`, or managed deadlines.
 
-## 8. Deadline và timeout khác nhau thế nào?
+## 8. How do deadlines and timeouts differ?
 
-**Timeout** thường là khoảng thời gian tối đa cho một thao tác chờ cụ thể, ví dụ chờ lock 100 ms hoặc chờ Future 200 ms.
+A **timeout** is typically the maximum duration for a single wait operation, such as waiting 100 ms for a lock or 200 ms on a `Future`.
 
-**Deadline** là giới hạn thời gian của cả công việc. Nhiều bước dùng chung deadline:
-- Chờ task được lấy khỏi queue.
-- Acquire lock.
-- Gọi downstream service.
-- Thử lại sau lỗi tạm thời.
-- Đọc/ghi I/O.
-- Hoàn thành xử lý và commit.
+A **deadline** is the time limit for the entire operation. Multiple steps share one deadline:
+- Waiting for the task to be picked from a queue.
+- Acquiring locks.
+- Calling downstream services.
+- Retrying after transient failures.
+- Performing I/O reads/writes.
+- Completing processing and committing.
 
-Nếu mỗi tầng tự bắt đầu timeout 500 ms mới, request có 4 tầng có thể kéo dài gần 2 giây, chưa kể queue/retry. End-to-end deadline bảo đảm các tầng cùng tiêu thụ **một ngân sách thời gian**.
+If each layer starts a fresh 500 ms timeout, a 4-layer request could stretch nearly 2 seconds, not counting queueing or retries. An end-to-end deadline guarantees all layers consume **a single time budget**.
 
-### 8.1. Dùng System.nanoTime() cho thời gian trôi qua
+### 8.1. Use System.nanoTime() for elapsed time
 
-System.nanoTime() đo thời gian monotonic tương đối trong cùng JVM, không đại diện giờ UTC hay timestamp lịch. Nó phù hợp để đo elapsed time và timeout. Không dùng System.currentTimeMillis() để đo khoảng thời gian vì wall clock có thể bị chỉnh bởi đồng bộ thời gian hoặc thao tác hệ thống.
+`System.nanoTime()` measures relative monotonic time within the same JVM; it does not represent UTC time or calendar timestamps. It is suited for measuring elapsed time and timeouts. Do not use `System.currentTimeMillis()` to measure intervals because wall clocks can be adjusted by time synchronization or OS operations.
 
-Để tránh tràn số khi cộng thời điểm kết thúc, dùng phép trừ:
+To avoid overflow when adding end timestamps, subtract instead:
 
 ```java
 long started = System.nanoTime();
 long budget = TimeUnit.MILLISECONDS.toNanos(500);
 
-// Sau một bước xử lý:
+// After a processing step:
 long elapsed = System.nanoTime() - started;
 long remaining = budget - elapsed;
 
@@ -286,11 +285,11 @@ if (remaining <= 0) {
 }
 ```
 
-Đừng kiểm tra System.nanoTime() >= started + budget. Phép cộng có thể overflow. Cách tính elapsed/remaining dùng hiệu hai giá trị, với khoảng đo thực tế nhỏ hơn khoảng 292 năm theo giới hạn signed long nanoseconds.
+Do not test `System.nanoTime() >= started + budget`. Addition can overflow. Elapsed/remaining calculations via subtraction work safely for practical intervals below roughly 292 years under signed `long` nanoseconds.
 
-### 8.2. Một deadline, nhiều tầng
+### 8.2. One deadline across multiple layers
 
-Tạo deadline **trước khi submit** để queue delay cũng được tính:
+Create the deadline **before submitting** so queue delay is counted as well:
 
 ```java
 long started = System.nanoTime();
@@ -307,21 +306,21 @@ if (remaining <= 0) {
 Result result = future.get(remaining, TimeUnit.NANOSECONDS);
 ```
 
-Mỗi tầng nhận cùng deadline/budget object hoặc tính remaining từ cùng mốc bắt đầu. Không tạo timeout mới ở mỗi lần gọi. Nếu retry, thời gian backoff cũng trừ vào ngân sách tổng.
+Each layer receives the same deadline/budget object or computes remaining time from the same start point. Never allocate a fresh timeout per call. When retrying, backoff delays also draw from the total budget.
 
-nanoTime có origin tùy ý theo JVM; không serialize trực tiếp giá trị nanoTime để truyền sang JVM/máy khác. Deadline phân tán cần protocol rõ, ví dụ deadline theo wall clock có quy tắc clock-skew hoặc remaining budget có tính đến thời gian truyền và hop overhead.
+`nanoTime` has an arbitrary JVM-local origin; never serialize raw `nanoTime` values across JVMs or hosts. Distributed deadlines require an explicit protocol, such as UTC wall-clock deadlines with clock-skew rules or remaining budgets accounting for transmission and hop overhead.
 
-### 8.3. Deadline không bảo đảm scheduler chạy đúng thời điểm
+### 8.3. Deadlines do not guarantee exact scheduler wakeups
 
-Timeout là giới hạn mà API cố gắng tuân thủ; scheduler/OS có thể khiến thread được đánh thức muộn. Không diễn giải timeout 100 ms thành cam kết CPU sẽ chạy lại chính xác sau 100 ms. API timed thường chờ ít nhất khoảng yêu cầu và phát hiện timeout theo best effort.
+A timeout is an upper bound the API tries to honor; the scheduler/OS can wake a thread late. Never interpret a 100 ms timeout as a guarantee that the CPU will resume execution at exactly 100 ms. Timed APIs generally wait at least the requested interval and detect expiration on a best-effort basis.
 
-### 8.4. Timeout từng tầng có thể vượt deadline tổng
+### 8.4. Per-layer timeouts can exceed the overall deadline
 
-Một kết nối có connect timeout 300 ms và read timeout 300 ms không đồng nghĩa toàn bộ request hoàn tất trong 300 ms. Có thể có nhiều lần đọc, retry hoặc queue delay. Adapter I/O phải nhận remaining budget và cấu hình timeout tương ứng; nếu API chỉ cung cấp timeout từng thao tác, cần kiểm tra deadline giữa các thao tác.
+A connection with a 300 ms connect timeout and a 300 ms read timeout does not mean the whole request finishes within 300 ms. Multiple reads, retries, or queue delays can occur. I/O adapters must accept the remaining budget and configure matching timeouts; if an API only supports per-operation timeouts, check the deadline between operations.
 
-## 9. Dùng remaining budget với các API timed
+## 9. Using remaining budget with timed APIs
 
-Tính remainingNanos từ cùng deadline rồi dùng cho từng lần chờ:
+Compute `remainingNanos` from the same deadline and pass it to each wait:
 
 ```java
 long remaining = deadline.remainingNanos();
@@ -339,17 +338,17 @@ try {
 }
 ```
 
-Các API thường có overload timeout:
-- Future.get(timeout,unit).
-- Lock.tryLock(timeout,unit).
-- CountDownLatch.await(timeout,unit).
-- BlockingQueue.poll(timeout,unit) và offer(timeout,unit).
-- Condition.awaitNanos(nanos).
-- ExecutorService.awaitTermination(timeout,unit).
+Common APIs with timeout overloads:
+- `Future.get(timeout, unit)`.
+- `Lock.tryLock(timeout, unit)`.
+- `CountDownLatch.await(timeout, unit)`.
+- `BlockingQueue.poll(timeout, unit)` and `offer(timeout, unit)`.
+- `Condition.awaitNanos(nanos)`.
+- `ExecutorService.awaitTermination(timeout, unit)`.
 
-Luôn kiểm tra giá trị trả về. Ví dụ CountDownLatch.await(timeout,unit) trả false khi hết thời gian; tryLock trả false nếu không lấy được lock; poll trả null khi không có phần tử trong thời hạn. Timeout không phải lúc nào cũng ném exception.
+Always check return values. For example, `CountDownLatch.await(timeout, unit)` returns `false` on timeout; `tryLock` returns `false` if the lock was not acquired; `poll` returns `null` if no element arrived in time. Timeouts do not always throw exceptions.
 
-### 9.1. Retry và backoff phải tiêu thụ cùng deadline
+### 9.1. Retries and backoff must consume the same deadline
 
 ```java
 while (true) {
@@ -371,31 +370,31 @@ while (true) {
 }
 ```
 
-Đây là pseudocode cần đặt trong method có throws InterruptedException, TimeoutException. Backoff không được reset deadline. Nếu sleep bị interrupt, hãy truyền interruption lên caller hoặc khôi phục interrupt status theo hợp đồng của method.
+This is pseudocode intended for a method declaring `throws InterruptedException, TimeoutException`. Backoff must not reset the deadline. If `sleep` is interrupted, propagate the interruption or restore the interrupt status per the method's contract.
 
-## 10. Race giữa cancellation và completion
+## 10. Races between cancellation and completion
 
-Một task có thể hoàn thành đúng lúc caller gửi cancel:
-- Task đã hoàn thành trước: cancel có thể trả false.
-- Task chưa hoàn thành: cancel có thể thành công và đánh dấu Future cancelled.
-- Task đã thực hiện side effect nhưng chưa publish kết quả: caller có thể thấy cancelled trong khi side effect đã xảy ra.
-- Task bỏ qua interrupt: Future đã cancelled nhưng code bên dưới vẫn có thể tiếp tục chạy.
+A task can complete right as the caller requests cancellation:
+- Task completed first: `cancel` may return `false`.
+- Task had not completed: `cancel` may succeed and mark the `Future` cancelled.
+- Task performed side effects before publishing the result: caller may see cancelled even though side effects already occurred.
+- Task ignores interrupts: `Future` is marked cancelled while underlying code keeps running.
 
-Do đó cancellation không phải rollback.
+Hence, cancellation is not rollback.
 
-### 10.1. Đặt ranh giới commit rõ ràng
+### 10.1. Set clear commit boundaries
 
-Với thao tác nghiệp vụ, tách:
-1. Tính toán/chuẩn bị dữ liệu.
-2. Kiểm tra cancellation/deadline.
-3. Commit bằng transaction hoặc thao tác atomic.
-4. Trả kết quả.
+For business operations, separate:
+1. Computing/preparing data.
+2. Checking cancellation/deadline.
+3. Committing via a transaction or atomic operation.
+4. Returning the result.
 
-Nếu cancellation đến sau khi commit thành công, ứng dụng phải xử lý như một kết quả đã commit, không giả vờ dữ liệu chưa thay đổi. Với request retry, dùng idempotency key/deduplication để tránh chạy side effect hai lần.
+If cancellation arrives after commit succeeds, the application must treat it as a committed outcome rather than pretending data did not change. For retried requests, use idempotency keys/deduplication to avoid running side effects twice.
 
-Một kiểm tra isInterrupted() ngay trước commit chỉ giảm cửa sổ race, không tự tạo atomicity giữa kiểm tra và commit. Nếu phải bảo đảm cancel thắng commit hoặc commit thắng cancel, cần state machine/lock/transaction điều phối hai sự kiện.
+Checking `isInterrupted()` immediately before commit only narrows the race window; it does not make check-and-commit atomic. If cancellation must strictly beat commit or commit must beat cancellation, use a state machine, lock, or transaction to arbitrate both events.
 
-### 10.2. Atomic state transition khi cần một bên thắng
+### 10.2. Atomic state transitions when one side must win
 
 ```java
 AtomicInteger state = new AtomicInteger(0);
@@ -405,15 +404,15 @@ boolean cancellationWon = state.compareAndSet(0, 1);
 boolean commitWon = state.compareAndSet(0, 2);
 ```
 
-Chỉ một transition từ RUNNING có thể thắng. Ví dụ này chỉ bảo vệ state transition trong bộ nhớ; nếu commit liên quan database, cần transaction/conditional update đồng bộ với state nghiệp vụ. AtomicInteger cục bộ không thay thế transaction phân tán.
+Only one transition out of `RUNNING` can win. This example protects only an in-memory state transition; if committing involves a database, use transactions or conditional updates synchronized with business state. A local `AtomicInteger` does not replace a distributed transaction.
 
-## 11. Executor lifecycle và cancellation
+## 11. Executor lifecycle and cancellation
 
-ExecutorService.shutdown() ngăn task mới và cho task đã submit hoàn tất. Nó **không chờ** tất cả task kết thúc. Muốn chờ, gọi awaitTermination.
+`ExecutorService.shutdown()` blocks new tasks and lets submitted tasks complete. It **does not wait** for all tasks to finish. To wait, call `awaitTermination`.
 
-shutdownNow() cố gắng interrupt task đang chạy và trả về task chưa bắt đầu; nó cũng không đợi task đang chạy kết thúc. Worker bỏ qua interrupt có thể giữ pool sống lâu hơn dự kiến.
+`shutdownNow()` attempts to interrupt running tasks and returns unstarted tasks; it likewise does not wait for running tasks to terminate. Workers that ignore interrupts can keep the pool alive longer than expected.
 
-Một pattern shutdown hai pha:
+A two-phase shutdown pattern:
 
 ```java
 executor.shutdown();
@@ -421,7 +420,7 @@ try {
     if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
         executor.shutdownNow();
         if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
-            // Ghi nhận pool chưa dừng.
+            // Log or record that pool did not terminate.
         }
     }
 } catch (InterruptedException ex) {
@@ -430,35 +429,33 @@ try {
 }
 ```
 
-Thời hạn chờ shutdown nên theo lifecycle/service deadline. Không bỏ qua kết quả awaitTermination; ghi nhận task không chịu dừng để điều tra. Không tạo thread pool mới cho từng request nếu không có kế hoạch quản lý tài nguyên.
+The shutdown wait timeout should align with the service/lifecycle deadline. Do not ignore the boolean return value of `awaitTermination`; record unresponsive tasks for investigation. Do not create a new thread pool per request without a resource management plan.
 
-## 12. Kiểm thử concurrency đúng cách
+## 12. Testing concurrency properly
 
-Test concurrency không nên chỉ chạy một vòng rồi hy vọng race xuất hiện. Cần điều khiển interleaving:
-- Dùng CountDownLatch để đồng bộ thời điểm bắt đầu/hoàn thành.
-- Dùng CyclicBarrier để ép nhiều thread cùng vượt một điểm trước khi ghi.
-- Dùng Future.get(timeout) để test không treo vô hạn.
-- Dùng timeout tổng cho test suite và cleanup executor trong finally.
-- Test cancellation ở trạng thái queued, đang chạy, đã hoàn thành và đang commit.
-- Test interruption khi task chờ và khi task chạy CPU loop.
-- Kiểm tra side effect, không chỉ Future.isCancelled().
-- Dùng stress test/JCStress khi cần tìm race ở memory-model level; một test đơn giản không chứng minh tuyệt đối thread-safe.
+Concurrency tests should not just run once and hope a race appears. Control interleavings explicitly:
+- Use `CountDownLatch` to synchronize start/completion points.
+- Use `CyclicBarrier` to force multiple threads to meet at a point right before writing.
+- Use `Future.get(timeout)` so tests never hang indefinitely.
+- Set an overall timeout on test suites and clean up executors in `finally`.
+- Test cancellation while queued, running, already completed, and committing.
+- Test interruption while waiting and while running a CPU loop.
+- Verify side effects, not just `Future.isCancelled()`.
+- Use stress tests or JCStress when searching for Java Memory Model-level races; a single unit test does not exhaustively prove thread safety.
 
-Không dựa vào Thread.sleep để điều phối interleaving. Sleep chỉ có thể dùng cho test thời gian với biên rộng; latch/barrier giúp test tái lập và ít flaky hơn.
+Do not rely on `Thread.sleep` to coordinate interleavings. Sleep is only suitable for coarse timing tests with wide margins; latches and barriers make tests reproducible and far less flaky.
 
+## 13. Complete Java 8 program
 
-## 13. Chương trình Java 8 hoàn chỉnh
+The program below verifies:
+- Forcing two threads to read the same value before writing to reproduce a lost update.
+- Using `AtomicInteger` to preserve both increments.
+- Creating a monotonic deadline and waiting for its budget to expire.
+- Using `Future.get(timeout)` to cap waiting time, then explicitly calling `cancel(true)`.
+- Task catching `InterruptedException`, recording the signal, and restoring the interrupt status.
+- Asserting outcomes with `AssertionError`; no `-ea` flag required.
 
-Chương trình dưới đây kiểm tra:
-- Ép hai thread đọc cùng giá trị trước khi ghi để tái hiện lost update.
-- Dùng AtomicInteger để giữ đủ hai lần tăng.
-- Tạo deadline monotonic và chờ ngân sách hết.
-- Dùng Future.get(timeout) giới hạn thời gian chờ, sau đó chủ động cancel(true).
-- Task bắt InterruptedException, ghi nhận tín hiệu và khôi phục interrupt status.
-- Kiểm tra kết quả bằng AssertionError; không cần -ea.
-
-Lưu thành `RaceCancellationDeadlineDemo.java`:
-
+Save as `RaceCancellationDeadlineDemo.java`:
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -653,29 +650,16 @@ public class RaceCancellationDeadlineDemo {
 }
 ```
 
-Biên dịch bằng JDK 9+ với target/API Java 8:
+Compile on JDK 9+ targeting Java 8 APIs/bytecode:
 
 ```bash
 javac --release 8 RaceCancellationDeadlineDemo.java
 java RaceCancellationDeadlineDemo
 ```
 
-Trên JDK 8, dùng `javac RaceCancellationDeadlineDemo.java` và `java RaceCancellationDeadlineDemo`.
+On JDK 8, run `javac RaceCancellationDeadlineDemo.java` and `java RaceCancellationDeadlineDemo`.
 
-**Stdout thực tế đã kiểm thử trên JDK 24:**
-
-```text
-unsafe counter after two increments: 1
-atomic counter after two increments: 2
-deadline initially had budget: true
-deadline expired: true
-Future.get timed out: true
-Future.cancel(true) accepted: true
-worker observed interrupt: true
-Future marked cancelled: true
-Future.get reports cancellation: true
-Checks passed.
-```
+**Actual stdout verified on JDK 24:**
 
 ```text
 unsafe counter after two increments: 1
@@ -690,21 +674,34 @@ Future.get reports cancellation: true
 Checks passed.
 ```
 
-### 13.1. Giải thích kết quả
+```text
+unsafe counter after two increments: 1
+atomic counter after two increments: 2
+deadline initially had budget: true
+deadline expired: true
+Future.get timed out: true
+Future.cancel(true) accepted: true
+worker observed interrupt: true
+Future marked cancelled: true
+Future.get reports cancellation: true
+Checks passed.
+```
 
-- Hai task của UnsafeCounter đọc cùng giá trị trước khi cùng vượt CyclicBarrier; mỗi task tính 0+1 và ghi 1. Kết quả cuối là 1 dù hai lần increment đã chạy.
-- AtomicInteger.incrementAndGet() là một thao tác read-modify-write nguyên tử, nên hai lần tăng cho kết quả 2.
-- Deadline lưu thời điểm bắt đầu và budget, rồi tính remaining bằng hiệu nanoTime; ví dụ chờ ngân sách 25 ms kết thúc với trạng thái expired.
-- Future.get(20 ms) timeout vì worker đang chờ CountDownLatch chưa được mở. Timeout chỉ dừng caller chờ.
-- cancel(true) gửi interrupt đến worker đang chạy. Worker đang ở await() nhận InterruptedException, ghi nhận tín hiệu, khôi phục interrupt status rồi thoát.
-- Future được đánh dấu cancelled và get() ném CancellationException; điều đó phản ánh trạng thái Future. Chương trình còn đợi latch để xác nhận worker thực sự đã quan sát interrupt.
-- Checks passed chỉ in sau khi mọi điều kiện được kiểm tra bằng AssertionError chủ động.
+### 13.1. Explaining the output
 
-**Giới hạn của demo:** UnsafeCounter cố ý chứa data race và chỉ dùng để tái hiện lỗi. Deadline là monotonic budget trong cùng JVM, không phải timestamp để truyền sang máy khác. Cancellation test dùng CountDownLatch interruptible; task không interruptible sẽ cần cơ chế dừng phù hợp với API/tài nguyên đang sử dụng.
+- Both tasks in `UnsafeCounter` read the same value before passing the `CyclicBarrier`; each computes `0 + 1` and writes `1`. The final value is `1` even though two increments ran.
+- `AtomicInteger.incrementAndGet()` performs an atomic read-modify-write, so two increments produce `2`.
+- `Deadline` captures start time and budget, then computes remaining via `nanoTime` subtraction; the example waits out a 25 ms budget and ends in the expired state.
+- `Future.get(20 ms)` times out because the worker is blocked on an unreleased `CountDownLatch`. Timeout only stops the waiting caller.
+- `cancel(true)` sends an interrupt to the running worker. Blocked in `await()`, the worker catches `InterruptedException`, records the signal, restores the interrupt status, and exits.
+- The `Future` is marked cancelled and `get()` throws `CancellationException`; that reflects the `Future` state. The program also awaits the latch to verify the worker actually observed the interrupt.
+- `Checks passed.` prints only after all conditions are actively verified via `AssertionError`.
 
-## 14. Mẫu deadline có thể tái sử dụng
+**Demo limitations:** `UnsafeCounter` intentionally contains a data race purely to reproduce the bug. `Deadline` is a JVM-local monotonic budget, not a timestamp for cross-host transmission. The cancellation test uses an interruptible `CountDownLatch`; non-interruptible tasks require stopping mechanisms tailored to their APIs or resources.
 
-Một lớp Deadline nhỏ giúp các tầng dùng chung một mốc bắt đầu và ngân sách:
+## 14. Reusable deadline pattern
+
+A small `Deadline` class lets multiple layers share a single start time and budget:
 
 ```java
 final class Deadline {
@@ -736,7 +733,7 @@ final class Deadline {
 }
 ```
 
-Ví dụ gọi qua nhiều tầng:
+Multi-layer invocation example:
 
 ```java
 Result handle(Request request, Deadline deadline)
@@ -762,20 +759,20 @@ Result handle(Request request, Deadline deadline)
 }
 ```
 
-Snippet cần đặt trong class có field executor và các kiểu Request/Result phù hợp. Deadline phải được tạo ở entry point trước khi request xếp hàng; tạo nó sau khi task bắt đầu sẽ bỏ sót queue delay. Các tầng downstream nhận cùng object deadline hoặc cùng mốc/budget, không tạo một ngân sách mới.
+The snippet belongs inside a class with an `executor` field and appropriate `Request`/`Result` types. The deadline must be created at the entry point before the request is queued; creating it after the task starts misses queue delay. Downstream layers receive the same `Deadline` object or start/budget rather than allocating a new budget.
 
-### 14.1. Chuyển deadline qua biên process
+### 14.1. Propagating deadlines across process boundaries
 
-Giá trị nanoTime không có ý nghĩa ngoài JVM đã tạo nó. Không gửi nguyên số nanoTime qua RPC, lưu database hoặc so sánh giữa hai host. Với hệ thống phân tán, chọn một protocol:
-- Truyền deadline wall-clock theo UTC, xác định chính sách clock skew và đồng bộ đồng hồ.
-- Truyền remaining budget nhưng trừ cả thời gian gửi/truyền/queue theo cách được protocol định nghĩa.
-- Dùng metadata deadline chuẩn của RPC framework nếu framework cung cấp semantics end-to-end.
+`nanoTime` values have no meaning outside the JVM that generated them. Never send raw `nanoTime` numbers over RPC, store them in a database, or compare them across two hosts. In distributed systems, choose a clear protocol:
+- Pass a UTC wall-clock deadline with explicit clock-skew and clock-sync policies.
+- Pass remaining budget while deducting serialization, transmission, and queue delays per protocol rules.
+- Use the RPC framework's standard deadline metadata when the framework provides end-to-end semantics.
 
-Không cộng lại timeout mặc định ở từng service vì cách đó làm tổng thời gian vượt SLA của request ban đầu.
+Do not add fresh default timeouts at each service hop, as that causes total duration to exceed the original request's SLA.
 
-## 15. Cancellation token cho tác vụ không sở hữu thread
+## 15. Cancellation tokens for tasks without thread ownership
 
-Đôi khi một component không giữ Future hoặc không điều khiển thread trực tiếp. Có thể truyền một cancellation token:
+Sometimes a component holds no `Future` or does not control threads directly. You can pass a cancellation token:
 
 ```java
 final class CancellationToken {
@@ -797,13 +794,13 @@ final class CancellationToken {
 }
 ```
 
-Worker kiểm tra token ở các điểm an toàn, ví dụ giữa các batch hoặc trước commit. Token không tự đánh thức thread đang block; nếu task chờ I/O/queue, cần interrupt hoặc đóng resource tương ứng. Có thể kết hợp token với deadline để task dừng khi **bị hủy hoặc hết thời gian**.
+Workers poll the token at safe points, such as between batches or before committing. A token does not automatically wake blocked threads; if the task waits on I/O or a queue, interrupt or close the underlying resource. Tokens can be paired with deadlines so tasks stop when **cancelled or out of time**.
 
-Không dùng một AtomicBoolean chung cho nhiều request độc lập nếu cancellation của request A có thể làm dừng request B. Token nên có scope rõ theo một operation/request.
+Do not share one `AtomicBoolean` across independent requests if cancelling request A could stop request B. Tokens should be scoped cleanly to one operation or request.
 
-## 16. Scheduled cancellation và timeout orchestration
+## 16. Scheduled cancellation and timeout orchestration
 
-ScheduledExecutorService có thể lên lịch gửi cancellation khi deadline hết:
+`ScheduledExecutorService` can schedule cancellation when a deadline expires:
 
 ```java
 ScheduledFuture<?> alarm = scheduler.schedule(
@@ -818,78 +815,78 @@ try {
 }
 ```
 
-Đây là pattern minh họa, cần quản lý race giữa task completion và timer firing. Hủy timer trong finally để không giữ task/tài nguyên thừa; timer callback phải idempotent và không thực hiện side effect nghiệp vụ. Nếu dùng get(timeout) cùng remaining như ví dụ, timer thường chỉ cần thiết khi hệ thống khác cần nhận tín hiệu cancellation, không phải để caller tự timeout.
+This is an illustrative pattern requiring care around races between task completion and timer firing. Cancel the alarm in `finally` to avoid retaining unneeded tasks/resources; the timer callback must be idempotent and perform no business side effects. When using `get(timeout)` with the same remaining budget as shown, a separate timer is usually only needed when another system must receive a cancellation signal, not merely for caller timeout.
 
-Không tạo ScheduledExecutorService mới cho mỗi request. Dùng scheduler có lifecycle được quản lý, đặt giới hạn queue/metric phù hợp và bảo đảm shutdown. Nếu callback timeout và task completion cùng xảy ra, state machine/atomic transition quyết định trạng thái cuối.
+Never create a new `ScheduledExecutorService` per request. Use a lifecycle-managed scheduler with appropriate queue limits, metrics, and shutdown handling. If the timeout callback and task completion fire almost simultaneously, a state machine or atomic transition decides the final state.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ count++ là atomic | Lost update | AtomicInteger hoặc lock |
-| Chỉ thêm volatile cho count++ | Có visibility nhưng vẫn mất cập nhật | Atomic read-modify-write |
-| Dùng sleep để tránh race | Lỗi chỉ ít xuất hiện hơn | Synchronization primitive |
-| Khóa riêng thao tác ghi sau check | Check-then-act vẫn race | Khóa toàn invariant |
-| Dùng AtomicInteger cho nhiều field liên quan | State có thể không nhất quán | Một lock hoặc immutable aggregate |
-| Coi cancel(true) là kill thread | Task có thể bỏ qua interrupt | Cooperative cancellation và cleanup |
-| Coi Future.get(timeout) tự hủy task | Task vẫn chạy sau TimeoutException | Gọi cancel/đóng resource rõ ràng |
-| Nuốt InterruptedException | Caller mất tín hiệu cancellation | Propagate hoặc restore interrupt |
-| Dùng Thread.interrupted() chỉ để kiểm tra | Vô tình clear cờ | Dùng isInterrupted() |
-| Coi Future.isCancelled() chứng minh task đã dừng | Side effect có thể còn chạy | Quan sát task termination/cleanup |
-| Hủy CompletableFuture và mong worker bị interrupt | Java 8 CompletableFuture không điều khiển worker | Giữ Future task thực hoặc token |
-| Tạo timeout mới ở mỗi service | Tổng thời gian vượt request SLA | Truyền chung deadline |
-| Dùng currentTimeMillis để đo elapsed | Clock có thể nhảy | nanoTime |
-| So sánh now >= start + timeout | Có thể overflow | now - start >= timeout |
-| Truyền nanoTime giữa máy | Origin khác nhau | Protocol deadline/remaining budget |
-| Nghĩ timeout đảm bảo scheduler chạy đúng hạn | Thread có thể được đánh thức muộn | Thiết kế biên thời gian và quan sát latency |
-| Dùng shutdownNow rồi giả định pool đã dừng | Task không interruptible có thể còn chạy | awaitTermination và kiểm tra kết quả |
-| Commit rồi mới kiểm tra cancellation | Side effect đã xảy ra | Định nghĩa ranh giới commit/state machine |
-| Retry reset timeout | Request kéo dài theo số lần retry | Dùng remaining budget chung |
+| Assuming `count++` is atomic | Lost updates | `AtomicInteger` or lock |
+| Adding only `volatile` to `count++` | Visibility without atomicity; still loses updates | Atomic read-modify-write |
+| Using `sleep` to avoid races | Bugs merely happen less often | Synchronization primitives |
+| Locking only the write after a check | Check-then-act still races | Lock the entire invariant |
+| Using `AtomicInteger` for multiple related fields | State can become inconsistent | Single lock or immutable aggregate |
+| Treating `cancel(true)` as a thread kill | Tasks may ignore interrupts | Cooperative cancellation and cleanup |
+| Assuming `Future.get(timeout)` cancels the task | Task keeps running after `TimeoutException` | Explicitly call `cancel` / close resources |
+| Swallowing `InterruptedException` | Caller loses cancellation signal | Propagate or restore interrupt |
+| Using `Thread.interrupted()` merely to check | Accidentally clears flag | Use `isInterrupted()` |
+| Treating `Future.isCancelled()` as proof task stopped | Side effects may still be running | Observe task termination/cleanup |
+| Cancelling `CompletableFuture` expecting worker interrupt | Java 8 `CompletableFuture` does not control workers | Keep real task `Future` or token |
+| Creating fresh timeouts at every service | Total time exceeds request SLA | Propagate shared deadline |
+| Using `currentTimeMillis` for elapsed time | Wall clock can jump | `nanoTime` |
+| Comparing `now >= start + timeout` | Can overflow | `now - start >= timeout` |
+| Sending `nanoTime` across hosts | Different origins | Protocol deadline/remaining budget |
+| Assuming timeouts guarantee exact wakeup time | Threads may wake late | Design time margins and monitor latency |
+| Calling `shutdownNow` and assuming pool stopped | Non-interruptible tasks may still run | `awaitTermination` and check return value |
+| Committing before checking cancellation | Side effects already occurred | Define commit boundaries/state machine |
+| Resetting timeouts on retries | Request stretches per retry | Share remaining budget |
 
-## 18. Kiểm thử và vận hành trong production
+## 18. Testing and operating in production
 
-### 18.1. Test race có chủ đích
+### 18.1. Deliberate race tests
 
-Dùng latch/barrier để buộc các thread gặp nhau ở điểm đã chọn. Kiểm tra invariant sau khi tất cả Future hoàn tất; đặt timeout để test không treo. Với race ở cấp Java Memory Model, dùng stress testing hoặc JCStress để tăng độ tin cậy; một unit test không chứng minh mọi interleaving đều an toàn.
+Use latches/barriers to force threads to meet at chosen points. Verify invariants after all `Future`s complete; apply timeouts so tests cannot hang. For Java Memory Model-level races, use stress testing or JCStress for higher confidence; a single unit test cannot prove all interleavings are safe.
 
-### 18.2. Test cancellation ở nhiều trạng thái
+### 18.2. Testing cancellation across states
 
-Kiểm tra task còn trong queue khi cancel; task đang block ở interruptible method; task đang chạy CPU loop và có điểm kiểm tra interrupt; task bỏ qua interrupt hoặc chờ API không hỗ trợ interrupt; task đã commit nhưng Future chưa được caller quan sát; caller bị interrupt trong khi gọi Future.get hoặc await; timer timeout và task completion xảy ra gần như đồng thời.
+Test tasks still queued when cancelled; tasks blocked in interruptible methods; tasks running CPU loops with interrupt checks; tasks ignoring interrupts or blocked on non-interruptible APIs; tasks that committed before the caller observed the `Future`; callers interrupted during `Future.get` or `await`; and timer timeouts colliding with task completion.
 
-Xác minh cả trạng thái Future, thread/task termination, resource cleanup và side effect. Không chỉ assert isCancelled().
+Verify `Future` status, thread/task termination, resource cleanup, and side effects—not just `isCancelled()`.
 
-### 18.3. Metric và log hữu ích
+### 18.3. Useful metrics and logs
 
-Theo dõi số request/task timeout theo tầng và tổng deadline; queue wait, lock wait, downstream latency và retry/backoff; số task cancellation được yêu cầu, số worker nhận interrupt và số task còn chạy sau cancel; executor active count, queue depth, rejected task và thời gian shutdown; số race/invariant violation và số lần CAS retry nếu có.
+Track request/task timeouts per layer and end-to-end deadline; queue wait, lock wait, downstream latency, and retry/backoff delays; requested cancellations, workers observing interrupts, and tasks still running post-cancel; executor active count, queue depth, rejected tasks, and shutdown duration; and race/invariant violations plus CAS retry counts if applicable.
 
-Không log dữ liệu nhạy cảm hoặc toàn bộ payload chỉ để debug concurrency. Correlation ID và operation ID thường đủ để nối log giữa các tầng.
+Do not log sensitive data or full payloads just to debug concurrency. Correlation IDs and operation IDs are usually sufficient to correlate logs across layers.
 
-### 18.4. Deadline cần có budget cho cleanup
+### 18.4. Deadlines need cleanup budget
 
-Nếu deadline nghiệp vụ đã hết, task có thể vẫn cần một khoảng ngắn để rollback/close file/return connection. Phân biệt thời gian hoàn tất công việc chính với thời gian cleanup; không để cleanup bị bỏ qua vì caller đã timeout. Cleanup phải bounded, idempotent và không giữ lock quá lâu.
+Even when a business deadline expires, a task may need a brief window to roll back, close files, or return connections. Distinguish core execution time from cleanup time; do not skip cleanup just because the caller timed out. Cleanup should be bounded, idempotent, and avoid holding locks too long.
 
-## 19. Phân biệt API Java 8 với API bổ sung ở các phiên bản mới
+## 19. Distinguishing Java 8 APIs from newer additions
 
-Các API cốt lõi dùng trong bài có từ Java 5–8: ExecutorService/Future, interrupt, synchronized, Lock, AtomicInteger, CountDownLatch, CyclicBarrier, ScheduledExecutorService, CompletableFuture và TimeUnit. Đây là những API hiện hành và vẫn phù hợp với Java 8 module.
+Core APIs used in this article have existed since Java 5–8: `ExecutorService`/`Future`, `interrupt`, `synchronized`, `Lock`, `AtomicInteger`, `CountDownLatch`, `CyclicBarrier`, `ScheduledExecutorService`, `CompletableFuture`, and `TimeUnit`. These remain current and appropriate for a Java 8 module.
 
-Một số tiện ích xuất hiện sau Java 8:
-- CompletableFuture.orTimeout/completeOnTimeout: từ Java 9.
-- ExecutorService.close(): từ Java 19.
-- Virtual threads: từ Java 21.
+Some utilities added after Java 8:
+- `CompletableFuture.orTimeout`/`completeOnTimeout`: since Java 9.
+- `ExecutorService.close()`: since Java 19.
+- Virtual threads: since Java 21.
 
-Các API mới có thể hữu ích trên JDK mới, nhưng không được dùng trong source phải compile với Java 8. Không dựa vào Thread.stop/suspend/resume hoặc các cơ chế cưỡng ép thread cũ để thiết kế cancellation.
+Newer APIs are useful on modern JDKs, but must not be used in code that must compile with Java 8. Never rely on `Thread.stop`/`suspend`/`resume` or legacy coercive thread mechanisms for cancellation.
 
-## 20. Tài liệu chính thức còn áp dụng
+## 20. Current official documentation
 
-- [Oracle Java SE 8 — Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html): interrupt, isInterrupted, interrupted và cách InterruptedException ảnh hưởng interrupt status.
-- [Oracle Java SE 8 — Future](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/Future.html): cancel, get(timeout), isCancelled và isDone.
-- [Oracle Java SE 8 — CompletableFuture](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html): cancellation không dùng interrupt để điều khiển computation.
-- [Oracle Java SE 26 — System.nanoTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): monotonic elapsed time và cách so sánh timeout tránh overflow.
-- [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): semantics cancel/get và best-effort interruption.
-- [Oracle Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown, shutdownNow, awaitTermination và memory consistency.
-- [Oracle Java SE 26 — AtomicInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic increment/CAS và side-effect-free update function.
-- [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): lockInterruptibly và tryLock(timeout).
-- [Oracle Java SE 26 — CountDownLatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html): await(timeout), interruption và happens-before.
-- [Java Language Specification — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): monitor, synchronization và Java Memory Model.
+- [Oracle Java SE 8 — Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html): `interrupt`, `isInterrupted`, `interrupted`, and how `InterruptedException` affects interrupt status.
+- [Oracle Java SE 8 — Future](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/Future.html): `cancel`, `get(timeout)`, `isCancelled`, and `isDone`.
+- [Oracle Java SE 8 — CompletableFuture](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html): cancellation without using interrupts to control computation.
+- [Oracle Java SE 26 — System.nanoTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html): monotonic elapsed time and overflow-safe timeout comparison.
+- [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): `cancel`/`get` semantics and best-effort interruption.
+- [Oracle Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, `awaitTermination`, and memory consistency.
+- [Oracle Java SE 26 — AtomicInteger](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic increment/CAS and side-effect-free update functions.
+- [Oracle Java SE 26 — ReentrantLock](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): `lockInterruptibly` and `tryLock(timeout)`.
+- [Oracle Java SE 26 — CountDownLatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html): `await(timeout)`, interruption, and happens-before.
+- [Java Language Specification — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): monitors, synchronization, and the Java Memory Model.
 
-**Ghi nhớ:** Race condition cần được giải quyết bằng atomicity, visibility và invariant phù hợp. Cancellation là tín hiệu hợp tác; interrupt không phải lệnh kill. Timeout giới hạn một lần chờ, còn deadline là ngân sách chung của toàn bộ request. Dùng nanoTime để tính remaining, truyền deadline qua mọi tầng, xử lý cancellation/commit race và xác minh task thực sự đã dừng trước khi coi công việc hoàn tất.
+**Takeaway:** Race conditions must be solved with appropriate atomicity, visibility, and invariants. Cancellation is a cooperative signal; an interrupt is not a kill command. Timeouts bound a single wait, while deadlines cap the shared budget of the entire request. Use `nanoTime` to compute remaining time, propagate deadlines through every layer, handle cancellation/commit races, and confirm tasks actually stop before considering work complete.

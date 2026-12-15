@@ -1,55 +1,55 @@
-# Đọc trường và kiểm tra giá trị hợp lệ — Ngày giờ cục bộ trong Java
+# Reading Fields and Validating Values — Local Date and Time in Java
 
-`LocalDate`, `LocalTime` và `LocalDateTime` thuộc API `java.time` của Java 8, tiếp tục được sử dụng trong các JDK hiện đại. Chúng mô hình hóa **ngày theo lịch ISO**, **giờ trong một ngày** và **ngày + giờ theo đồng hồ địa phương**. Việc chọn đúng kiểu sẽ khiến những trường có thể đọc và kiểm tra khác nhau một cách rõ ràng.
+`LocalDate`, `LocalTime`, and `LocalDateTime` belong to Java 8's `java.time` API and continue to be used in modern JDKs. They model **ISO calendar dates**, **time within a day**, and **date + time on a local clock**. Choosing the right type makes the readable and validatable fields clear and distinct.
 
-Chủ đề này tập trung vào: đọc thành phần ngày/giờ; dùng getter chuyên biệt và `ChronoField`; xác định ngày nhuận, số ngày trong tháng; phân biệt miền số hợp lệ với tổ hợp ngày hợp lệ; dùng factory `of` và parse `STRICT`; kiểm tra điều kiện nghiệp vụ như “ngày hẹn trong 30 ngày tới”; và nhận biết ngoại lệ từ đầu vào không hợp lệ. Các đoạn chương trình đầy đủ dùng Java 17+, còn phần lớn API cốt lõi đã có từ Java 8.
+This topic focuses on: reading date/time components; using dedicated getters and `ChronoField`; identifying leap days and month lengths; distinguishing valid per-field ranges from valid date combinations; using the `of` factory and `STRICT` parsing; checking business conditions such as "appointment within the next 30 days"; and recognizing exceptions from invalid input. Complete runnable programs use Java 17+, while most of the core APIs have existed since Java 8.
 
-## 1. Ba mức độ hợp lệ: cú pháp, lịch/giờ, nghiệp vụ
+## 1. Three Levels of Validity: Syntax, Calendar/Clock, Business
 
-Một dữ liệu ngày giờ không chỉ cần khớp định dạng mà còn cần có ý nghĩa:
+Date-time data does not merely need to match a format; it also needs to make sense:
 
-1. **Hợp lệ về cú pháp**: ví dụ chuỗi `"29/02/2024"` tuân theo mẫu `dd/MM/uuuu`.
-2. **Hợp lệ theo lịch và đồng hồ**: tháng 2 có ngày 29 **chỉ ở năm nhuận**; tháng 4 không có ngày 31; `LocalTime.of(24,0)` không hợp lệ vì `LocalTime` dùng giờ 0–23.
-3. **Hợp lệ theo nghiệp vụ**: một ngày đã tồn tại trên lịch vẫn có thể nằm ngoài thời hạn đăng ký hoặc vào ngày hệ thống không phục vụ.
+1. **Syntactic validity**: for example, the string `"29/02/2024"` conforms to the pattern `dd/MM/uuuu`.
+2. **Calendar and clock validity**: February has a 29th day **only in leap years**; April has no 31st day; `LocalTime.of(24,0)` is invalid because `LocalTime` uses hours 0–23.
+3. **Business validity**: a date that exists on the calendar may still fall outside a registration window or on a day when the system does not operate.
 
-Ví dụ:
+Example:
 
-| Giá trị nhập | Đúng miền riêng từng trường? | Tạo `LocalDate`/`LocalTime` thành công? | Vì sao? |
+| Input value | Each field in its own range? | `LocalDate`/`LocalTime` creation succeeds? | Why? |
 | --- | --- | --- | --- |
-| 29/02/2024 | Có | Có | Năm 2024 là năm nhuận |
-| 29/02/2023 | Có đối với tháng 2 và ngày 29 nhìn riêng | **Không** | Năm 2023 không nhuận |
-| 31/04/2024 | Có đối với tháng 4 và ngày 31 nhìn riêng | **Không** | Tháng 4 chỉ có 30 ngày |
-| 23:59:59 | Có | Có | Giờ/phút/giây trong miền |
-| 24:00 | **Không** theo `LocalTime.of` | **Không** | Giờ 24 nằm ngoài 0–23 |
-| 10:60 | **Không** | **Không** | Phút 60 nằm ngoài 0–59 |
+| 29/02/2024 | Yes | Yes | 2024 is a leap year |
+| 29/02/2023 | Yes for month 2 and day 29 individually | **No** | 2023 is not a leap year |
+| 31/04/2024 | Yes for month 4 and day 31 individually | **No** | April only has 30 days |
+| 23:59:59 | Yes | Yes | Hour/minute/second within range |
+| 24:00 | **No** under `LocalTime.of` | **No** | Hour 24 is outside 0–23 |
+| 10:60 | **No** | **No** | Minute 60 is outside 0–59 |
 
-`LocalDate.of`/`LocalTime.of` kiểm tra cấu trúc giá trị, còn các quy tắc kiểu “chỉ đặt lịch từ ngày hôm nay” là trách nhiệm của service ứng dụng. **Đừng trộn lỗi lịch với lỗi nghiệp vụ** thành một lý do không rõ ràng.
+`LocalDate.of`/`LocalTime.of` check structural value validity, whereas rules like "bookings allowed only from today onward" are the application service's responsibility. **Do not conflate calendar errors with business errors** into a single ambiguous reason.
 
-## 2. Các getter thông dụng theo kiểu
+## 2. Common Getters by Type
 
-| Trường | `LocalDate` | `LocalTime` | `LocalDateTime` |
+| Field | `LocalDate` | `LocalTime` | `LocalDateTime` |
 | --- | --- | --- | --- |
-| Năm | `getYear()` | Không | `getYear()` |
-| Tháng dạng enum | `getMonth()` | Không | `getMonth()` |
-| Tháng dạng số | `getMonthValue()` | Không | `getMonthValue()` |
-| Ngày trong tháng | `getDayOfMonth()` | Không | `getDayOfMonth()` |
-| Ngày trong năm | `getDayOfYear()` | Không | `getDayOfYear()` |
-| Thứ trong tuần | `getDayOfWeek()` | Không | `getDayOfWeek()` |
-| Giờ | Không | `getHour()` | `getHour()` |
-| Phút | Không | `getMinute()` | `getMinute()` |
-| Giây | Không | `getSecond()` | `getSecond()` |
-| Nanosecond trong giây | Không | `getNano()` | `getNano()` |
-| Lấy riêng phần ngày hoặc giờ | Chính nó | Chính nó | `toLocalDate()` / `toLocalTime()` |
+| Year | `getYear()` | No | `getYear()` |
+| Month as enum | `getMonth()` | No | `getMonth()` |
+| Month as integer | `getMonthValue()` | No | `getMonthValue()` |
+| Day of month | `getDayOfMonth()` | No | `getDayOfMonth()` |
+| Day of year | `getDayOfYear()` | No | `getDayOfYear()` |
+| Day of week | `getDayOfWeek()` | No | `getDayOfWeek()` |
+| Hour | No | `getHour()` | `getHour()` |
+| Minute | No | `getMinute()` | `getMinute()` |
+| Second | No | `getSecond()` | `getSecond()` |
+| Nanosecond within second | No | `getNano()` | `getNano()` |
+| Extract date or time part | Itself | Itself | `toLocalDate()` / `toLocalTime()` |
 
-**`getMonth()` khác `getMonthValue()`:** phương thức đầu trả enum `Month` như `FEBRUARY`; phương thức sau trả int `2`.
+**`getMonth()` differs from `getMonthValue()`:** the former returns a `Month` enum such as `FEBRUARY`; the latter returns int `2`.
 
-**`getDayOfWeek()` trả enum `DayOfWeek`**, không phải số từ lớp `Calendar`. `getDayOfWeek().getValue()` theo chuẩn ISO: **Monday = 1, Sunday = 7**. Không suy ra mọi API khác đều có cùng quy ước số thứ.
+**`getDayOfWeek()` returns a `DayOfWeek` enum**, not a number from `Calendar`. `getDayOfWeek().getValue()` follows the ISO standard: **Monday = 1, Sunday = 7**. Do not assume every other API shares the same weekday numbering convention.
 
-Cả ba kiểu là **immutable, thread-safe, value-based**. Phương thức `plusDays`/`plusHours`/`withMonth` tạo giá trị mới, không sửa biến đang giữ giá trị ban đầu. Dùng `equals` để so giá trị, không dựa vào so sánh identity `==`.
+All three types are **immutable, thread-safe, and value-based**. Methods like `plusDays`/`plusHours`/`withMonth` create a new value without modifying the variable holding the original value. Use `equals` to compare values rather than relying on `==` identity comparison.
 
-## 3. Đọc trường ngày bằng `LocalDate`
+## 3. Reading Date Fields with `LocalDate`
 
-Tạo một ngày ISO theo năm/tháng/ngày:
+Create an ISO date by year/month/day:
 
 ```java
 LocalDate date = LocalDate.of(2024, 2, 29);
@@ -62,24 +62,24 @@ int dayOfYear = date.getDayOfYear();   // 60
 DayOfWeek weekday = date.getDayOfWeek();// THURSDAY
 ```
 
-Đây là đoạn mã **đặt trong phương thức**, giả định đã import `java.time.*`. Thứ trong tuần là `THURSDAY`, ngày thứ 60 trong năm nhuận 2024.
+This code snippet is **placed inside a method**, assuming `java.time.*` has been imported. The weekday is `THURSDAY`, the 60th day of leap year 2024.
 
-`LocalDate` còn có các method:
-- `lengthOfMonth()`: số ngày của **tháng và năm đang lưu**.
-- `lengthOfYear()`: `365` hoặc `366`.
-- `isLeapYear()`: năm của ngày hiện tại là năm nhuận hay không.
-- `toEpochDay()`: số **ngày lịch** tính từ ngày ISO `1970-01-01`. Đây **không phải** epoch seconds/milliseconds của một `Instant`.
-- `getDayOfWeek()`: dùng trực tiếp cho logic cuối tuần hoặc lịch định kỳ.
+`LocalDate` also has these methods:
+- `lengthOfMonth()`: number of days in the **stored month and year**.
+- `lengthOfYear()`: `365` or `366`.
+- `isLeapYear()`: whether the current date's year is a leap year.
+- `toEpochDay()`: count of **calendar days** from ISO date `1970-01-01`. This is **not** epoch seconds/milliseconds of an `Instant`.
+- `getDayOfWeek()`: directly usable for weekend logic or recurring schedules.
 
-**Không thể gọi `LocalDate.getHour()`.** Một giá trị `LocalDate` không chứa giờ, không có ý nghĩa “giờ mặc định 0” để đọc. Nếu cần giờ, tạo `LocalTime` riêng hoặc ghép thành `LocalDateTime`.
+**You cannot call `LocalDate.getHour()`.** A `LocalDate` value contains no time, and has no "default hour 0" to read. If you need a time of day, create a separate `LocalTime` or combine them into a `LocalDateTime`.
 
-### Lịch ISO và năm nhuận
+### ISO Calendar and Leap Years
 
-Năm nhuận thông thường chia hết cho 4, trừ những năm tròn thế kỷ không chia hết cho 400. Không cần tự lập lại thuật toán trong từng service: dùng `Year.isLeap` hoặc `LocalDate.isLeapYear`. Các factory `LocalDate.of` đã hiểu cấu trúc lịch ISO, vì vậy tránh tự ghép năm/tháng/ngày bằng phép cộng giây hoặc mảng ngày cố định.
+Leap years are normally divisible by 4, except century years not divisible by 400. There is no need to repeat this algorithm in every service: use `Year.isLeap` or `LocalDate.isLeapYear`. The `LocalDate.of` factories already understand ISO calendar structure, so avoid manually computing year/month/day by adding seconds or using fixed day-count arrays.
 
-## 4. Chương trình Java: đọc trường và tính ngày nhuận
+## 4. Java Program: Reading Fields and Leap Dates
 
-Tạo tệp `DateFieldsDemo.java`:
+Create file `DateFieldsDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -124,20 +124,20 @@ next day = 2024-03-01
 original = 2024-02-29
 ```
 
-`next day` đã sang 1/3/2024, nhưng `original` vẫn là 29/2. `LocalDate` bất biến; quên gán kết quả `date = date.plusDays(1)` khi muốn thay biến là một lỗi lập trình thường gặp.
+`next day` has advanced to 2024-03-01, while `original` remains Feb 29. `LocalDate` is immutable; forgetting to assign `date = date.plusDays(1)` when intending to update a variable is a common programming mistake.
 
-## 5. Đọc `LocalTime` và ý nghĩa nanosecond
+## 5. Reading `LocalTime` and the Meaning of Nanoseconds
 
-`LocalTime` chứa giờ trong ngày không gắn ngày hoặc múi giờ. Nó hỗ trợ các trường:
+`LocalTime` holds a time of day without a date or time zone. It supports these fields:
 
-| Thành phần | Miền tạo bằng `LocalTime.of` |
+| Component | Creation range via `LocalTime.of` |
 | --- | --- |
 | `hour` | `0..23` |
 | `minute` | `0..59` |
 | `second` | `0..59` |
 | `nanoOfSecond` | `0..999_999_999` |
 
-Ví dụ:
+Example:
 
 ```java
 LocalTime time = LocalTime.of(23, 59, 58, 123_000_000);
@@ -150,15 +150,15 @@ time.toSecondOfDay(); // 86398
 time.toNanoOfDay();   // 86398123000000L
 ```
 
-`getNano()` trả **nano trong giây hiện tại**. `toNanoOfDay()` trả **tổng nano từ đầu ngày** nên dùng `long`. `toSecondOfDay()` là tổng giây từ `00:00:00`, không tính phần nano. Giá trị `123_000_000` nano tương đương 123 milli giây, nên cách in ISO của LocalTime ở đây là `23:59:58.123`.
+`getNano()` returns **nanoseconds within the current second**. `toNanoOfDay()` returns **total nanoseconds since the start of the day**, so it returns `long`. `toSecondOfDay()` is total seconds since `00:00:00`, excluding nanoseconds. `123_000_000` nanos equals 123 milliseconds, so the ISO printout of `LocalTime` here is `23:59:58.123`.
 
-`LocalTime.MIN` là `00:00`; `LocalTime.MAX` là `23:59:59.999999999`. Không tự gọi `LocalTime.of(24,0)` với ý nghĩa “cuối ngày”: factory sẽ ném `DateTimeException`. Nếu một giao thức riêng cho phép chuỗi `24:00`, ứng dụng phải quy định rõ việc chuyển thành **00:00 ngày kế tiếp** thay vì dùng `LocalTime.of(24,0)`.
+`LocalTime.MIN` is `00:00`; `LocalTime.MAX` is `23:59:59.999999999`. Do not call `LocalTime.of(24,0)` to mean "end of day": the factory throws `DateTimeException`. If a custom protocol permits `"24:00"`, the application must explicitly define converting it to **00:00 of the next day** instead of calling `LocalTime.of(24,0)`.
 
-Độ chính xác **kiểu dữ liệu** tới nanosecond không chứng minh đồng hồ vật lý của máy có độ chính xác một nanosecond. Đây là hai khái niệm khác nhau.
+**Data type** precision down to nanoseconds does not prove the machine's physical clock has one-nanosecond accuracy. Those are two different concepts.
 
-## 6. `LocalDateTime`: kết hợp trường ngày và giờ, không có timezone
+## 6. `LocalDateTime`: Combining Date and Time Fields, No Timezone
 
-`LocalDateTime` có thể tạo từ hai giá trị hợp lệ:
+`LocalDateTime` can be constructed from two valid values:
 
 ```java
 LocalDate day = LocalDate.of(2024, 2, 29);
@@ -171,17 +171,17 @@ dt.getYear();     // 2024
 dt.getHour();     // 23
 ```
 
-Đoạn mã minh họa trong phương thức có import `java.time.*`.
+Illustrative code inside a method with `import java.time.*`.
 
-Cần phân biệt:
-- `LocalDateTime` có **ngày và giờ theo mặt đồng hồ**, nhưng **không có offset** và **không có ZoneId**.
-- Không thể suy ra một `Instant` duy nhất chỉ từ một `LocalDateTime` nếu không chọn offset/zone và chính sách giải quyết DST.
-- `LocalDateTime.of(2024,3,10,2,30)` hợp lệ về lịch và cấu trúc giờ, dù tại một số múi giờ có DST (ví dụ New York) giờ địa phương 02:30 ngày đó không xảy ra.
-- Nếu cần lưu thời điểm sự kiện trên timeline, thường dùng `Instant` hoặc giá trị có offset/zone rõ ràng, thay vì xem `LocalDateTime` mặc nhiên là UTC.
+Keep these distinctions in mind:
+- `LocalDateTime` has **wall-clock date and time**, yet **no offset** and **no ZoneId**.
+- You cannot deduce a unique `Instant` from a `LocalDateTime` alone without choosing an offset/zone and DST resolution policy.
+- `LocalDateTime.of(2024,3,10,2,30)` is valid in terms of calendar and time structure, even though in some DST time zones (e.g., New York) local time 02:30 never occurred on that day.
+- If you need to store when an event occurred on the timeline, prefer `Instant` or a value with an explicit offset/zone, instead of assuming `LocalDateTime` defaults to UTC.
 
-## 7. Chương trình Java: LocalTime và LocalDateTime
+## 7. Java Program: LocalTime and LocalDateTime
 
-Tạo tệp `TimeFieldsDemo.java`:
+Create file `TimeFieldsDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -231,11 +231,11 @@ date-time year = 2024
 date-time hour = 23
 ```
 
-Đây là ví dụ có đầu vào cố định, không dùng `now()` hoặc múi giờ mặc định, vì vậy stdout không thay đổi theo thời điểm thực thi.
+This example uses fixed inputs, without `now()` or default time zones, so stdout does not vary with execution time.
 
-## 8. Truy cập động bằng `ChronoField` và `TemporalAccessor`
+## 8. Dynamic Access with `ChronoField` and `TemporalAccessor`
 
-Getter chuyên biệt thường dễ đọc nhất. Nhưng khi viết thành phần tổng quát nhận `TemporalAccessor`, có thể dùng các field trong `java.time.temporal.ChronoField`:
+Specialized getters are usually the most readable. However, when writing generic components accepting `TemporalAccessor`, you can use the fields in `java.time.temporal.ChronoField`:
 
 ```java
 LocalDate date = LocalDate.of(2024, 2, 29);
@@ -248,63 +248,63 @@ time.getLong(ChronoField.NANO_OF_DAY);   // 86398123000000L
 date.getLong(ChronoField.EPOCH_DAY);     // 19782L
 ```
 
-Đoạn minh họa giả định import `java.time.*` và `java.time.temporal.ChronoField`. Các method chính:
+Illustrative snippet assuming `import java.time.*` and `java.time.temporal.ChronoField`. Key methods:
 
-- `isSupported(field)` trả lời **kiểu temporal này có hỗ trợ field hay không**.
-- `get(field)` trả `int` nếu field hợp lệ và giá trị có thể biểu diễn qua API `get`.
-- `getLong(field)` trả `long`, cần dùng cho field có giá trị lớn như `NANO_OF_DAY`.
-- `range(field)` trả `ValueRange` — miền hợp lệ của field với ngữ cảnh temporal hiện tại.
+- `isSupported(field)` answers **whether this temporal type supports the field**.
+- `get(field)` returns `int` if the field is valid and its value fits in the `get` API.
+- `getLong(field)` returns `long`, required for fields with large values such as `NANO_OF_DAY`.
+- `range(field)` returns `ValueRange` — the valid range of the field in the current temporal context.
 
 | `ChronoField` | LocalDate | LocalTime | LocalDateTime |
 | --- | --- | --- | --- |
-| `YEAR`, `MONTH_OF_YEAR`, `DAY_OF_MONTH` | Hỗ trợ | Không | Hỗ trợ |
-| `DAY_OF_YEAR`, `EPOCH_DAY` | Hỗ trợ | Không | Hỗ trợ |
-| `HOUR_OF_DAY`, `MINUTE_OF_HOUR` | Không | Hỗ trợ | Hỗ trợ |
-| `SECOND_OF_DAY`, `NANO_OF_DAY` | Không | Hỗ trợ | Hỗ trợ |
-| `INSTANT_SECONDS` | Không | Không | **Không** |
-| `OFFSET_SECONDS` | Không | Không | Không |
+| `YEAR`, `MONTH_OF_YEAR`, `DAY_OF_MONTH` | Supported | No | Supported |
+| `DAY_OF_YEAR`, `EPOCH_DAY` | Supported | No | Supported |
+| `HOUR_OF_DAY`, `MINUTE_OF_HOUR` | No | Supported | Supported |
+| `SECOND_OF_DAY`, `NANO_OF_DAY` | No | Supported | Supported |
+| `INSTANT_SECONDS` | No | No | **No** |
+| `OFFSET_SECONDS` | No | No | No |
 
-`INSTANT_SECONDS` cần biết một thời điểm trên timeline. `LocalDateTime` chỉ có thông tin cục bộ nên `dt.isSupported(ChronoField.INSTANT_SECONDS)` trả false và nếu vẫn yêu cầu field thì ném `UnsupportedTemporalTypeException`.
+`INSTANT_SECONDS` requires knowing a point on the timeline. `LocalDateTime` only holds local information, so `dt.isSupported(ChronoField.INSTANT_SECONDS)` returns false and requesting the field throws `UnsupportedTemporalTypeException`.
 
-### `get` không thay thế `getLong`
+### `get` Does Not Replace `getLong`
 
-`ChronoField.NANO_OF_DAY` có miền tới gần 86.400 tỷ nano, vượt quá miền của `int`. Vì vậy `LocalTime.get(ChronoField.NANO_OF_DAY)` không phải phương thức đúng; dùng `getLong` hoặc `toNanoOfDay`. Lỗi này không được sửa bằng cách cast `long` xuống `int`, bởi cast sẽ làm mất phần thông tin.
+`ChronoField.NANO_OF_DAY` ranges up to nearly 86.4 trillion nanoseconds, exceeding `int` range. Thus `LocalTime.get(ChronoField.NANO_OF_DAY)` is not the right method; use `getLong` or `toNanoOfDay`. This error must not be "fixed" by casting `long` to `int`, as casting drops information.
 
-`ChronoField.EPOCH_DAY` tính **số ngày ISO kể từ ngày 1970-01-01**. Nó không phải timestamp tính bằng giây hoặc milli giây. Một `LocalDate` không biết timezone để tự trở thành `Instant`.
+`ChronoField.EPOCH_DAY` counts **ISO days since 1970-01-01**. It is not a timestamp in seconds or milliseconds. A `LocalDate` has no timezone to turn itself into an `Instant`.
 
-## 9. Range tổng quát và range theo ngữ cảnh
+## 9. Generic Range vs. Contextual Range
 
-`ChronoField.DAY_OF_MONTH.range()` cho miền **tổng quát** của ngày trong tháng. Tháng ngắn nhất có 28 ngày và tháng dài nhất có 31, nên nó biểu diễn dạng `1 - 28/31`.
+`ChronoField.DAY_OF_MONTH.range()` returns the **generic** range of day-of-month. The shortest month has 28 days and the longest has 31, so it prints as `1 - 28/31`.
 
-Trong khi đó:
-- `LocalDate.of(2024,2,29).range(ChronoField.DAY_OF_MONTH)` trả `1 - 29`.
-- `LocalDate.of(2023,2,28).range(ChronoField.DAY_OF_MONTH)` trả `1 - 28`.
-- `LocalDate.of(2024,4,30).range(ChronoField.DAY_OF_MONTH)` trả `1 - 30`.
+Meanwhile:
+- `LocalDate.of(2024,2,29).range(ChronoField.DAY_OF_MONTH)` returns `1 - 29`.
+- `LocalDate.of(2023,2,28).range(ChronoField.DAY_OF_MONTH)` returns `1 - 28`.
+- `LocalDate.of(2024,4,30).range(ChronoField.DAY_OF_MONTH)` returns `1 - 30`.
 
-`ValueRange` có `isValidValue(long)` và `checkValidValue(long, TemporalField)`, nhưng **range lấy từ đâu** mới quyết định câu hỏi được trả lời.
+`ValueRange` provides `isValidValue(long)` and `checkValidValue(long, TemporalField)`, yet **where the range comes from** determines what question is answered.
 
-**Không dùng** `ChronoField.DAY_OF_MONTH.range().isValidValue(31)` để kết luận ngày 31/2 hợp lệ. Range tổng quát chỉ nói `31` có thể là ngày của **một số tháng**, không phải tháng 2.
+**Do not use** `ChronoField.DAY_OF_MONTH.range().isValidValue(31)` to conclude Feb 31 is valid. The generic range only says `31` can be a valid day in **some months**, not February.
 
-Nếu mục tiêu là “Ngày `d` có hợp lệ trong tháng `m` năm `y` không?”, `YearMonth.of(y,m).isValidDay(d)` là API thích hợp và rõ hơn việc tự phân tích `ValueRange`.
+If the goal is "Is day `d` valid in month `m` of year `y`?", `YearMonth.of(y,m).isValidDay(d)` is the appropriate API and clearer than inspecting `ValueRange` manually.
 
-### Bảo vệ field không hỗ trợ
+### Guarding Unsupported Fields
 
-Trong một utility nhận `TemporalAccessor temporal`:
+In a utility taking a `TemporalAccessor temporal`:
 
 ```java
 if (temporal.isSupported(ChronoField.HOUR_OF_DAY)) {
     int hour = temporal.get(ChronoField.HOUR_OF_DAY);
-    // Sử dụng hour.
+    // Use hour.
 } else {
-    // Không có trường giờ cho type hiện tại.
+    // No hour field for the current type.
 }
 ```
 
-Đây là đoạn minh họa, giả định biến `temporal` đã có. Tránh yêu cầu một field không có nghĩa với type, ví dụ `LocalDate` không có `HOUR_OF_DAY`. Nếu luôn xử lý `LocalDateTime`, getter chuyên biệt `getHour()` thường đơn giản và dễ kiểm soát hơn.
+This is an illustrative snippet assuming `temporal` already exists. Avoid requesting a field meaningless for the type, e.g., `LocalDate` has no `HOUR_OF_DAY`. If you always work with `LocalDateTime`, the dedicated getter `getHour()` is usually simpler and safer.
 
-## 10. Chương trình Java: ChronoField, range và ngoại lệ
+## 10. Java Program: ChronoField, Ranges, and Exceptions
 
-Tạo tệp `TemporalFieldDemo.java`:
+Create file `TemporalFieldDemo.java`:
 
 ```java
 import java.time.*;
@@ -372,11 +372,11 @@ instant field = UnsupportedTemporalTypeException
 get nano-of-day = DateTimeException
 ```
 
-Hai lần catch trình bày hai vấn đề khác nhau. `INSTANT_SECONDS` không thuộc `LocalDateTime` vì thiếu timezone/offset, còn `NANO_OF_DAY` có thể đọc được ở `LocalTime` nhưng **phải dùng `getLong`**. `UnsupportedTemporalTypeException` là một subtype của `DateTimeException`.
+The two catch blocks demonstrate two different issues. `INSTANT_SECONDS` does not belong to `LocalDateTime` because it lacks a timezone/offset, whereas `NANO_OF_DAY` can be read on `LocalTime` yet **must use `getLong`**. `UnsupportedTemporalTypeException` is a subtype of `DateTimeException`.
 
-## 11. Kiểm tra năm nhuận bằng `Year`, `YearMonth` và `MonthDay`
+## 11. Checking Leap Years with `Year`, `YearMonth`, and `MonthDay`
 
-Để kiểm tra quy tắc calendar mà không cần tự viết thuật toán:
+To check calendar rules without writing algorithms manually:
 
 ```java
 Year.isLeap(2024);    // true
@@ -392,61 +392,61 @@ MonthDay.of(2, 29).isValidYear(2024); // true
 MonthDay.of(2, 29).isValidYear(2023); // false
 ```
 
-Đoạn minh họa trong phương thức sau khi import `java.time.*`.
+Illustrative snippet inside a method after `import java.time.*`.
 
-`YearMonth` là kiểu đại diện **một tháng trong một năm cụ thể**. `isValidDay(day)` trả lời ngày `day` có tồn tại trong tháng/năm ấy không. Nhưng `YearMonth.of(2024,13)` tự ném `DateTimeException`, vì **tháng 13 không tồn tại**; phải xử lý lỗi tạo YearMonth nếu tháng người dùng nhập chưa hợp lệ.
+`YearMonth` is the type representing **a month in a specific year**. `isValidDay(day)` answers whether `day` exists in that month/year. However, `YearMonth.of(2024,13)` itself throws `DateTimeException`, because **month 13 does not exist**; handle YearMonth creation errors if user-entered months may be invalid.
 
-`MonthDay` lưu **ngày và tháng nhưng không có năm**. `MonthDay.of(2,29)` hợp lệ vì 29/2 có xảy ra ở một số năm; gọi `isValidYear(2023)` mới trả lời nó có hợp lệ ở năm cụ thể đó không.
+`MonthDay` stores **day and month without a year**. `MonthDay.of(2,29)` is valid because Feb 29 occurs in some years; calling `isValidYear(2023)` answers whether it is valid in that specific year.
 
-`LocalDate.isLeapYear()` dùng khi đã có LocalDate. `Year.isLeap(year)` dùng khi chỉ có year. Không lấy `day>=1 && day<=31` làm quy tắc xác thực duy nhất; miền tháng và năm nhuận mới quyết định ngày thực sự tồn tại.
+`LocalDate.isLeapYear()` is used when you already have a `LocalDate`. `Year.isLeap(year)` is used when you only have a year. Never rely on `day>=1 && day<=31` as the sole validation rule; month length and leap-year rules govern which dates actually exist.
 
-## 12. `of(...)` kiểm tra cấu trúc và ném `DateTimeException`
+## 12. `of(...)` Checks Structure and Throws `DateTimeException`
 
-Các factory `LocalDate.of`, `LocalTime.of`, `LocalDateTime.of` kiểm tra giá trị và **không trả Optional.empty() hoặc null** khi sai lịch. Chúng ném `DateTimeException`:
+The factories `LocalDate.of`, `LocalTime.of`, and `LocalDateTime.of` validate values and **do not return `Optional.empty()` or `null`** when calendar/clock rules fail. They throw `DateTimeException`:
 
-| Lời gọi | Kết quả |
+| Call | Result |
 | --- | --- |
-| `LocalDate.of(2024,2,29)` | Tạo ngày hợp lệ |
+| `LocalDate.of(2024,2,29)` | Creates valid date |
 | `LocalDate.of(2023,2,29)` | `DateTimeException` |
 | `LocalDate.of(2024,4,31)` | `DateTimeException` |
 | `YearMonth.of(2024,13)` | `DateTimeException` |
-| `LocalTime.of(23,59,59,999_999_999)` | Tạo giờ hợp lệ |
+| `LocalTime.of(23,59,59,999_999_999)` | Creates valid time |
 | `LocalTime.of(24,0)` | `DateTimeException` |
 | `LocalTime.of(10,60)` | `DateTimeException` |
-| `LocalDateTime.of(2024,2,29,10,30)` | Tạo ngày giờ hợp lệ |
+| `LocalDateTime.of(2024,2,29,10,30)` | Creates valid date-time |
 | `LocalDateTime.of(2024,2,29,10,60)` | `DateTimeException` |
 
-Nếu API nhận các số từ biểu mẫu, có thể dùng `try/catch DateTimeException` tại **biên vào dữ liệu**, rồi đổi thành thông báo validation. Không nên `catch (Exception)` để giấu mọi lỗi logic hoặc lỗi hạ tầng. Nếu muốn hiển thị lỗi chi tiết cho một trường cụ thể, có thể kiểm tra miền trước rồi **vẫn gọi factory** làm bước tạo giá trị cuối.
+If an API receives numeric values from a form, you can use `try/catch DateTimeException` at the **input boundary**, then convert it into a validation message. Avoid `catch (Exception)` which hides logic or infrastructure errors. If you want field-specific error messages, check ranges first and **still invoke the factory** as the final construction step.
 
-Với input từ text, `DateTimeParseException` là loại chuyên biệt hơn và là subclass của `DateTimeException`.
+For text inputs, `DateTimeParseException` is a more specific subclass of `DateTimeException`.
 
-## 13. Tạo ngày sai khác với điều chỉnh một ngày đã tồn tại
+## 13. Creating an Invalid Date vs. Adjusting an Existing Date
 
-Hai trường hợp sau có hành vi khác nhau:
+The following two cases behave differently:
 
 ```java
-LocalDate.of(2023, 2, 29); // Ném DateTimeException.
+LocalDate.of(2023, 2, 29); // Throws DateTimeException.
 ```
 
 ```java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
 LocalDate feb = jan31.withMonth(2);
-// feb là 2024-02-29
+// feb is 2024-02-29
 
 LocalDate leapDay = LocalDate.of(2024, 2, 29);
 LocalDate nextYear = leapDay.withYear(2023);
-// nextYear là 2023-02-28
+// nextYear is 2023-02-28
 ```
 
-Đây là những đoạn minh họa được đặt trong phương thức đã import `LocalDate`. `LocalDate.of` yêu cầu một **tổ hợp ngày/tháng/năm phải tồn tại**. Trong khi đó `withMonth`/`withYear` nhận một ngày đang hợp lệ và cần điều chỉnh **day-of-month** về ngày cuối tháng của tháng/năm mới nếu cần thiết.
+These are illustrative snippets placed inside a method that has imported `LocalDate`. `LocalDate.of` requires that the **day/month/year combination exists**. In contrast, `withMonth`/`withYear` start from an existing valid date and adjust **day-of-month** to the last day of the new month/year if necessary.
 
-Ngược lại, `LocalDate.of(2024,2,29).withDayOfMonth(30)` ném `DateTimeException`, vì nó yêu cầu cụ thể **ngày 30 của tháng 2**.
+Conversely, `LocalDate.of(2024,2,29).withDayOfMonth(30)` throws `DateTimeException`, because it explicitly requests **the 30th of February**.
 
-**Không dùng `withYear` hay `withMonth` như validator của đầu vào người dùng**: việc chúng có thể tự điều chỉnh thành 28/2 hoặc 29/2 không có nghĩa người dùng đã nhập ngày đó. Nếu yêu cầu nghiêm ngặt, phải từ chối dữ liệu không hợp lệ thay vì âm thầm sửa.
+**Do not use `withYear` or `withMonth` as user input validators**: the fact that they can auto-adjust to Feb 28 or Feb 29 does not mean the user entered that date. When strictness is required, reject invalid input instead of silently fixing it.
 
-## 14. Chương trình Java: validate năm nhuận và ngoại lệ
+## 14. Java Program: Validating Leap Years and Exceptions
 
-Tạo tệp `ValidationDemo.java`:
+Create file `ValidationDemo.java`:
 
 ```java
 import java.time.*;
@@ -516,53 +516,53 @@ year adjusted = 2023-02-28
 invalid with day = DateTimeException
 ```
 
-`attempt` bắt `DateTimeException` chỉ quanh các thao tác ngày giờ đang kiểm tra và in **tên lớp**, thay vì phụ thuộc thông báo exception cụ thể. Kết quả xác nhận rõ `of` từ chối ngày sai, còn `withMonth`/`withYear` điều chỉnh ngày cuối tháng.
+`attempt` catches `DateTimeException` narrowly around the date-time operations under test and prints the **class name**, instead of depending on specific exception message text. The output clearly confirms that `of` rejects invalid dates whereas `withMonth`/`withYear` adjust to end-of-month.
 
-## 15. Parse văn bản: `ResolverStyle.SMART` khác `STRICT`
+## 15. Parsing Text: `ResolverStyle.SMART` vs. `STRICT`
 
-Khi nhận chuỗi từ form, CSV hoặc API, ngoài lịch hợp lệ còn cần quyết định cách parse. `DateTimeFormatter` có ba resolver style:
+When receiving strings from forms, CSVs, or APIs, besides valid calendar dates you must choose how parsing resolves fields. `DateTimeFormatter` has three resolver styles:
 
-- `ResolverStyle.STRICT`: từ chối tổ hợp ngày không hợp lệ.
-- `ResolverStyle.SMART`: với một số tổ hợp có thể **điều chỉnh** ngày về ngày cuối tháng hợp lệ. Đây là resolver style mặc định của `DateTimeFormatter.ofPattern(...)`.
-- `ResolverStyle.LENIENT`: cho phép chuẩn hóa trường vượt miền theo quy tắc cộng/trừ trong nhiều trường hợp, không thích hợp làm mặc định nếu yêu cầu từ chối ngày sai.
+- `ResolverStyle.STRICT`: rejects invalid date combinations.
+- `ResolverStyle.SMART`: for certain combinations, can **adjust** the day to the last valid day of the month. This is the default resolver style of `DateTimeFormatter.ofPattern(...)`.
+- `ResolverStyle.LENIENT`: allows normalizing out-of-range fields via addition/subtraction rules in many cases; unsuitable as a default when invalid dates must be rejected.
 
-Ví dụ **rất dễ bỏ sót khi review code**:
+An example **very easy to overlook in code reviews**:
 
 ```java
 DateTimeFormatter smart =
         DateTimeFormatter.ofPattern("uuuu-MM-dd");
 
 LocalDate.parse("2023-02-29", smart);
-// Trả 2023-02-28 vì SMART điều chỉnh.
+// Returns 2023-02-28 because SMART adjusts it.
 
 DateTimeFormatter strict =
         smart.withResolverStyle(ResolverStyle.STRICT);
 
 // LocalDate.parse("2023-02-29", strict);
-// Ném DateTimeParseException.
+// Throws DateTimeParseException.
 ```
 
-Đây là đoạn minh họa có import `LocalDate` và `java.time.format.*`. Quan trọng: `LocalDate.parse("2023-02-29")` **không giống** formatter `ofPattern` mặc định trên: overload không truyền formatter dùng `DateTimeFormatter.ISO_LOCAL_DATE`, được cấu hình giải quyết nghiêm ngặt và sẽ từ chối ngày sai.
+This is an illustrative snippet importing `LocalDate` and `java.time.format.*`. Importantly, `LocalDate.parse("2023-02-29")` **is not the same** as the default `ofPattern` formatter above: the single-argument overload uses `DateTimeFormatter.ISO_LOCAL_DATE`, which is configured with strict resolution and rejects invalid dates.
 
-### Chọn ký hiệu pattern đúng
+### Choosing the Right Pattern Symbols
 
-| Pattern | Nghĩa | Cạm bẫy |
+| Pattern | Meaning | Pitfall |
 | --- | --- | --- |
-| `uuuu` | Proleptic year | Phù hợp strict ISO parsing |
-| `yyyy` | Year-of-era | STRICT có thể cần thông tin era để giải quyết ngày |
-| `YYYY` | Week-based-year | **Không phải năm lịch**, có thể lệch quanh cuối năm |
-| `MM` | Tháng | Khác `mm` là phút |
-| `dd` | Ngày trong tháng | Khác `DD` là ngày trong năm |
-| `HH` | Giờ 0–23 | Khác `hh` là giờ 1–12, cần AM/PM khi dùng |
-| `SSS` | Fraction-of-second ở độ dài 3 | Thường hiển thị milli giây |
+| `uuuu` | Proleptic year | Suitable for strict ISO parsing |
+| `yyyy` | Year-of-era | STRICT may require era info to resolve dates |
+| `YYYY` | Week-based-year | **Not calendar year**, can differ around year-end |
+| `MM` | Month | Distinct from `mm` which is minute |
+| `dd` | Day of month | Distinct from `DD` which is day of year |
+| `HH` | Hour 0–23 | Distinct from `hh` which is 1–12 and requires AM/PM |
+| `SSS` | Fraction-of-second at width 3 | Typically displays milliseconds |
 
-Dùng `DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)` khi form công bố dạng ngày/tháng/năm này và phải từ chối ngày không tồn tại.
+Use `DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)` when a form specifies this day/month/year format and must reject nonexistent dates.
 
-**Regex chỉ biết cấu trúc chuỗi**, không biết năm nhuận hay tháng có bao nhiêu ngày. Không dùng regex đơn lẻ để xác nhận một `LocalDate`.
+**Regex only checks string structure**, not leap years or month lengths. Do not use regex alone to validate a `LocalDate`.
 
-## 16. Chương trình Java: SMART, STRICT và ISO parse
+## 16. Java Program: SMART, STRICT, and ISO Parsing
 
-Tạo tệp `ParseStrictDemo.java`:
+Create file `ParseStrictDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -627,13 +627,13 @@ VN valid = 2024-02-29
 format = 29/02/2024
 ```
 
-**Giá trị quan trọng:** cùng chuỗi `2023-02-29`, SMART **chuyển** thành 28/2/2023, còn STRICT **từ chối**. Khi đang xây API nhận ngày sinh hoặc ngày hẹn được người dùng nhập, thường cần STRICT để không âm thầm biến một ngày sai thành ngày khác.
+**Important takeaway:** for the same string `2023-02-29`, SMART **converts** it to Feb 28, 2023, while STRICT **rejects** it. When building APIs accepting user-entered birth dates or appointment dates, STRICT is normally needed so an invalid date is not silently turned into another date.
 
-`DateTimeFormatter` immutable và thread-safe, nên có thể định nghĩa một formatter dùng lại. `DateTimeParseException` là subclass của `DateTimeException`; chuyển loại lỗi này thành phản hồi form ở ranh giới input, không che các lỗi không liên quan bằng catch `Exception` rộng.
+`DateTimeFormatter` is immutable and thread-safe, so a formatter can be defined once and reused. `DateTimeParseException` is a subclass of `DateTimeException`; translate this exception into a form validation response at the input boundary rather than masking unrelated errors with a broad `catch (Exception)`.
 
-## 17. “Hợp lệ theo nghiệp vụ” là bước sau khi có LocalDate
+## 17. "Business Validity" Comes After Obtaining LocalDate
 
-Ngay cả một `LocalDate` đã đúng lịch cũng có thể không hợp lệ cho một tác vụ. Ví dụ chính sách chỉ cho phép đặt hẹn **từ hôm nay đến tối đa 30 ngày lịch sau hôm nay**, bao gồm hai đầu mút:
+Even a calendar-valid `LocalDate` can be invalid for a specific operation. For example, a policy allowing bookings only **from today up to 30 calendar days after today**, inclusive of both endpoints:
 
 ```java
 boolean within =
@@ -641,30 +641,30 @@ boolean within =
         && !requestedDate.isAfter(today.plusDays(30));
 ```
 
-Đoạn minh họa giả định `requestedDate` và `today` đều là `LocalDate` hợp lệ. `isBefore` và `isAfter` so sánh ngày cục bộ; không cần ép thành milliseconds.
+Illustrative snippet assuming `requestedDate` and `today` are valid `LocalDate`s. `isBefore` and `isAfter` compare local dates; there is no need to convert to milliseconds.
 
-### Định nghĩa ranh giới trước khi code
+### Define Boundaries Before Coding
 
-- Khoảng đóng `[start,end]`: gồm ngày đầu và ngày cuối.
-- Khoảng nửa mở `[start,end)`: gồm ngày đầu, **không** gồm ngày cuối; thường hữu ích khi lọc timestamp theo một ngày vì tránh phải tự tạo `23:59:59.999999999`.
-- Đối với ngày không có giờ, chọn khoảng theo **ngày lịch**.
-- Đối với thời điểm thực, chọn `Instant` và zone/offset phù hợp trước khi định nghĩa ranh giới.
+- Closed interval `[start,end]`: includes both first and last day.
+- Half-open interval `[start,end)`: includes start day, **excludes** end day; often useful when filtering timestamps for a day because it avoids constructing `23:59:59.999999999`.
+- For dates without times, define intervals by **calendar date**.
+- For real points in time, select `Instant` and the appropriate zone/offset before defining boundaries.
 
-`LocalTime.isBefore/isAfter` chỉ so giờ trong ngày, không biết ngày; `LocalDateTime.isBefore/isAfter` so ngày + giờ cục bộ, không thể tự xác định hai instant nằm ở hai múi giờ khác nhau.
+`LocalTime.isBefore/isAfter` only compare time of day without knowing the date; `LocalDateTime.isBefore/isAfter` compare local date + time and cannot determine the relative order of two instants in different time zones.
 
-### Dùng `Clock` thay vì phụ thuộc server timezone
+### Use `Clock` Instead of Depending on Server Timezone
 
-`LocalDate.now()` phụ thuộc đồng hồ/zone mặc định của máy. Backend có thể chạy UTC trong khi người dùng dùng `Asia/Ho_Chi_Minh`, dẫn đến “hôm nay” khác nhau quanh nửa đêm. Dùng `Clock` từ service được cấu hình theo domain và inject vào validator:
+`LocalDate.now()` depends on the machine's default clock and zone. A backend may run in UTC while users operate in `Asia/Ho_Chi_Minh`, leading to different "today" dates around midnight. Inject a domain-configured `Clock` into validators:
 
 ```java
 LocalDate today = LocalDate.now(clock);
 ```
 
-Trong test, `Clock.fixed(instant, zone)` làm kết quả lặp lại được. `Clock` có từ Java 8 và vẫn là API chuẩn. Không hardcode múi giờ mặc định của server để quyết định hạn cuối cho mọi người dùng.
+In tests, `Clock.fixed(instant, zone)` makes results repeatable. `Clock` has existed since Java 8 and remains the standard API. Do not hard-code the server's default time zone to decide deadlines for all users.
 
-## 18. Chương trình Java: kiểm tra ngày theo Clock cố định
+## 18. Java Program: Checking Dates Against a Fixed Clock
 
-Tạo tệp `BusinessRuleDemo.java`:
+Create file `BusinessRuleDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -710,17 +710,17 @@ today valid = true
 31 days valid = false
 ```
 
-Ở đây “hôm nay” theo `Clock` là 15/6/2024 tại Việt Nam; hai ngày hợp lệ về nghiệp vụ là 15/6 và 15/7. Các ngày còn lại vẫn **tồn tại trên lịch**, nhưng không đạt chính sách của ví dụ.
+Here "today" according to `Clock` is June 15, 2024 in Vietnam; the boundary valid business dates are June 15 and July 15. The other dates still **exist on the calendar**, yet fail this example's business policy.
 
-Trong ứng dụng thật cần xác nhận “30 ngày lịch” hay “720 giờ thật”, có cho phép ngày nghỉ hay không. Đó không phải nhiệm vụ của `LocalDate.of`.
+In real applications, confirm whether "30 calendar days" or "720 real hours" is meant, and whether non-working days are allowed. That is not the job of `LocalDate.of`.
 
-## 19. Validation của LocalDateTime chưa bao gồm tính hợp lệ tại một ZoneId
+## 19. LocalDateTime Validation Does Not Include Validity in a ZoneId
 
-`LocalDateTime.of(2024,3,10,2,30)` là giá trị **hợp lệ về cấu trúc**: ngày, tháng, năm và giờ đều trong miền. Nhưng tại `America/New_York`, 02:30 ngày 10/3/2024 thuộc **DST gap**, nên giờ địa phương ấy không ứng với một instant thật tại vùng đó.
+`LocalDateTime.of(2024,3,10,2,30)` is **structurally valid**: day, month, year, and time are all in range. Yet in `America/New_York`, 02:30 on March 10, 2024 falls in a **DST gap**, so that local time corresponds to no real instant in that region.
 
-Ngược lại, 01:30 ngày 3/11/2024 ở vùng ấy nằm trong **DST overlap**, có thể ứng với **hai offset** và hai instant khác nhau.
+Conversely, 01:30 on November 3, 2024 in that region falls in a **DST overlap**, corresponding to **two offsets** and two different instants.
 
-Nếu lịch hẹn bắt buộc gắn vùng, xác thực sau bước LocalDateTime:
+If an appointment must belong to a region, validate after creating `LocalDateTime`:
 
 ```java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -728,50 +728,50 @@ LocalDateTime local =
         LocalDateTime.of(2024, 3, 10, 2, 30);
 
 int count = zone.getRules().getValidOffsets(local).size();
-// 0 = gap; 1 = bình thường; 2 = overlap.
+// 0 = gap; 1 = normal; 2 = overlap.
 ```
 
-Đoạn minh họa trong phương thức với import `java.time.*`. Không tự đồng nhất “LocalDateTime hợp lệ” với “thời điểm đặt lịch hợp lệ trong mọi múi giờ”. `atZone(zone)` có cơ chế giải quyết mặc định cho gap/overlap; nếu nghiệp vụ đòi **từ chối** giờ không xảy ra hoặc bắt người dùng chọn offset khi đồng hồ quay lùi, phải đưa ra quy tắc riêng.
+Illustrative snippet inside a method with `import java.time.*`. Never equate "valid LocalDateTime" with "valid booking time in every time zone". `atZone(zone)` has default resolution rules for gaps and overlaps; if business rules require **rejecting** nonexistent times or letting the user pick an offset when clocks fall back, implement explicit rules.
 
-Việc chuyển ngày cục bộ sang timestamp chính xác cũng đòi zone/offset, không thể gọi `getLong(ChronoField.INSTANT_SECONDS)` trực tiếp trên một `LocalDateTime`.
+Converting a local date-time to an exact timestamp also requires a zone/offset; you cannot call `getLong(ChronoField.INSTANT_SECONDS)` directly on a `LocalDateTime`.
 
-## 20. Lỗi phổ biến và cách sửa
+## 20. Common Mistakes and How to Fix Them
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Tự cho phép mọi ngày 1–31 | Nhận 31/4, 31/6, 29/2 năm thường | `YearMonth.isValidDay` hoặc `LocalDate.of` |
-| Tính nhuận chỉ bằng `year % 4 == 0` | Sai ở một số năm thế kỷ | `Year.isLeap(year)` |
-| Lấy `MonthDay.of(2,29)` để kết luận 29/2 hợp lệ mọi năm | Thiếu năm | `MonthDay.isValidYear(year)` |
-| Gọi `getHour()` trên `LocalDate` | Trường giờ không tồn tại | `LocalTime`/`LocalDateTime` |
-| Dùng `time.get(NANO_OF_DAY)` | Field cần long, không thích hợp `int` | `getLong` hoặc `toNanoOfDay` |
-| Lấy `ChronoField.DAY_OF_MONTH.range()` để chứng minh 31/2 | Range tổng quát, không gắn năm/tháng | `YearMonth.of(y,m).isValidDay(d)` |
-| Coi `LocalDate.of` ngày sai trả null | Factory ném ngoại lệ | Catch `DateTimeException` có phạm vi |
-| Dùng `withYear` để validate dữ liệu ngày nhập | Có thể tự điều chỉnh 29/2 thành 28/2 | Factory `of` hoặc parse STRICT |
-| Dùng formatter `ofPattern` mặc định SMART để kiểm tra form | Có thể nhận và điều chỉnh ngày sai | `withResolverStyle(STRICT)` |
-| Dùng `yyyy` thay `uuuu` trong STRICT mà không xử lý era | Năm trong era khác proleptic year | `uuuu` theo nhu cầu ISO |
-| Dùng `YYYY-MM-dd` cho năm lịch | Week-based-year khác calendar year | `uuuu-MM-dd` |
-| Nhầm `MM` với `mm` | Tháng khác phút | Pattern đúng |
-| Gọi `getLong(INSTANT_SECONDS)` trên `LocalDateTime` | Không có zone/offset | Kết hợp `ZoneId` theo policy |
-| Dùng `LocalDate.now()` trong test kỳ vọng cố định | Kết quả thay đổi theo thời gian | Inject `Clock.fixed` |
-| Không phân biệt calendar valid và business valid | Nhận ngày không được phép | Tách hai tầng validation |
-| Lấy “hết ngày” bằng `23:59:59` | Bỏ qua phần nanosecond cuối giây | Dùng khoảng nửa mở đúng nghĩa |
-| Dùng giờ cục bộ qua DST mà không validate zone | Gap/overlap tạo giờ không tồn tại hoặc mơ hồ | `ZoneRules.getValidOffsets` |
-| Quên nhận kết quả `plusDays` | Date cũ không thay đổi | Gán đối tượng mới |
+| Allowing all days 1–31 | Accepts Apr 31, Jun 31, Feb 29 in non-leap years | `YearMonth.isValidDay` or `LocalDate.of` |
+| Checking leap year with `year % 4 == 0` alone | Wrong on certain century years | `Year.isLeap(year)` |
+| Using `MonthDay.of(2,29)` to conclude Feb 29 is valid in all years | Missing year | `MonthDay.isValidYear(year)` |
+| Calling `getHour()` on `LocalDate` | Hour field does not exist | `LocalTime`/`LocalDateTime` |
+| Calling `time.get(NANO_OF_DAY)` | Field needs `long`, does not fit in `int` | `getLong` or `toNanoOfDay` |
+| Using `ChronoField.DAY_OF_MONTH.range()` to prove Feb 31 exists | Generic range, not tied to year/month | `YearMonth.of(y,m).isValidDay(d)` |
+| Assuming `LocalDate.of` returns null for invalid dates | Factory throws an exception | Catch `DateTimeException` narrowly |
+| Using `withYear` to validate entered date | Can silently adjust Feb 29 to Feb 28 | `of` factory or STRICT parsing |
+| Using default SMART `ofPattern` formatter for form checks | Can accept and adjust invalid dates | `withResolverStyle(STRICT)` |
+| Using `yyyy` instead of `uuuu` in STRICT without handling era | Year-of-era differs from proleptic year | `uuuu` for ISO needs |
+| Using `YYYY-MM-dd` for calendar years | Week-based-year differs from calendar year | `uuuu-MM-dd` |
+| Confusing `MM` with `mm` | Month vs. minute | Correct pattern |
+| Calling `getLong(INSTANT_SECONDS)` on `LocalDateTime` | No zone/offset | Combine with `ZoneId` per policy |
+| Using `LocalDate.now()` in fixed-expectation tests | Results vary over time | Inject `Clock.fixed` |
+| Not separating calendar-valid from business-valid | Accepts disallowed dates | Separate the two validation layers |
+| Representing "end of day" as `23:59:59` | Misses nanoseconds of the last second | Use proper half-open intervals |
+| Using local times across DST without validating zone | Gap/overlap causes nonexistent or ambiguous times | `ZoneRules.getValidOffsets` |
+| Ignoring the return value of `plusDays` | Original date does not change | Assign the new object |
 
-**Đối với ngày giờ cục bộ, hầu hết lỗi bắt nguồn từ việc lẫn lộn kiểu dữ liệu, thiếu thông tin ngữ cảnh hoặc dùng API điều chỉnh thay cho API xác thực.**
+**For local date/time, most bugs stem from mixing up data types, missing contextual information, or using adjustment APIs in place of validation APIs.**
 
-## 21. Mẫu xử lý đầu vào thực tế
+## 21. Practical Input-Handling Pattern
 
-Với một form nhận ngày hẹn ở dạng `dd/MM/uuuu`:
+For a form accepting an appointment date in `dd/MM/uuuu` format:
 
-1. Công bố rõ **format** và cho biết có được phép khoảng trắng đầu/cuối hay không.
-2. Parse bằng `DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)`.
-3. Khi chuỗi không hợp lệ, bắt `DateTimeParseException` ở ranh giới nhập liệu và trả lỗi có nội dung. Không bắt `Exception` chung cho mọi thứ.
-4. Khi đã có `LocalDate`, kiểm tra **quy tắc nghiệp vụ** như nằm trong 30 ngày kể từ hôm nay theo `Clock` của vùng phù hợp.
-5. Nếu form còn có giờ và địa điểm, tạo `LocalDateTime` rồi áp dụng policy `ZoneId`/DST trước khi quy đổi sang `Instant` cho lưu trữ sự kiện.
-6. Viết test cho ngày nhuận, ngày cuối tháng, ranh giới khoảng được phép, chuỗi lỗi và zone khác nhau.
+1. Publish the **format** explicitly and state whether leading/trailing whitespace is allowed.
+2. Parse using `DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)`.
+3. When the string is invalid, catch `DateTimeParseException` at the input boundary and return a meaningful error. Do not catch generic `Exception` for everything.
+4. Once you have a `LocalDate`, verify **business rules** such as falling within 30 days from today using a `Clock` in the appropriate region.
+5. If the form also includes time and location, build a `LocalDateTime` and apply `ZoneId`/DST policies before converting to `Instant` for event storage.
+6. Write tests covering leap days, end-of-month dates, allowed-range boundaries, invalid strings, and different zones.
 
-Một ví dụ helper (**đoạn minh họa trong class**):
+Helper example (**illustrative snippet inside a class**):
 
 ```java
 private static final DateTimeFormatter INPUT =
@@ -792,97 +792,97 @@ static LocalDate parseRequiredDate(String text) {
 }
 ```
 
-Giả định import `java.time.LocalDate`, `java.time.format.*` và `java.util.Locale`. `String.isBlank` có từ **Java 11**; trên Java 8 dùng `text == null || text.trim().isEmpty()` nếu tương thích chính sách khoảng trắng. Không chuyển mọi trường hợp lỗi thành `null` hay một ngày mặc định như `1970-01-01` trừ khi hợp đồng API chủ đích quy định như vậy.
+Assumes importing `java.time.LocalDate`, `java.time.format.*`, and `java.util.Locale`. `String.isBlank` was added in **Java 11**; on Java 8 use `text == null || text.trim().isEmpty()` if compatible with your whitespace policy. Do not convert every error into `null` or a default date like `1970-01-01` unless the API contract intentionally specifies it.
 
-## 22. Checklist kiểm thử
+## 22. Testing Checklist
 
-**Ngày và lịch:**
-- Năm nhuận `2024-02-29` hợp lệ, `2023-02-29` bị từ chối.
-- Tháng 4 có ngày 30 nhưng không có ngày 31.
-- `getDayOfYear()` ở ngày 29/2 của năm nhuận đúng là 60.
-- `getMonth()` trả enum, `getMonthValue()` trả số nguyên.
-- `withMonth`/`withYear` có thể điều chỉnh ngày cuối tháng; `of` không chấp nhận ngày không tồn tại.
-- `MonthDay.of(2,29).isValidYear(2023)` false.
+**Dates and calendar:**
+- Leap year `2024-02-29` is valid; `2023-02-29` is rejected.
+- April has day 30 but not day 31.
+- `getDayOfYear()` on Feb 29 of a leap year is 60.
+- `getMonth()` returns an enum; `getMonthValue()` returns an integer.
+- `withMonth`/`withYear` can adjust end-of-month dates; `of` does not accept nonexistent dates.
+- `MonthDay.of(2,29).isValidYear(2023)` is false.
 
-**Giờ và field:**
-- `00:00:00.000000000` và `23:59:59.999999999` trong miền.
-- `24:00`, phút 60, giây 60 và nano 1_000_000_000 bị factory từ chối.
-- `getNano` khác `toNanoOfDay`.
-- `LocalDate.isSupported(HOUR_OF_DAY)` false.
-- `LocalDateTime.isSupported(INSTANT_SECONDS)` false.
-- `getLong(NANO_OF_DAY)` dùng được, `get(NANO_OF_DAY)` không phù hợp.
+**Times and fields:**
+- `00:00:00.000000000` and `23:59:59.999999999` are within range.
+- `24:00`, minute 60, second 60, and nano 1_000_000_000 are rejected by factories.
+- `getNano` differs from `toNanoOfDay`.
+- `LocalDate.isSupported(HOUR_OF_DAY)` is false.
+- `LocalDateTime.isSupported(INSTANT_SECONDS)` is false.
+- `getLong(NANO_OF_DAY)` works; `get(NANO_OF_DAY)` is inappropriate.
 
-**Parse và nghiệp vụ:**
-- `ResolverStyle.STRICT` từ chối ngày sai; formatter `ofPattern` mặc định SMART có thể điều chỉnh.
-- Dùng `uuuu` thay `yyyy`/`YYYY` khi muốn năm ISO đúng ý.
-- Locale, format, null/blank input theo hợp đồng.
-- `Clock.fixed` giúp test “hôm nay” không biến động.
-- Kiểm tra rõ ranh giới inclusive/exclusive.
-- Với lịch gắn zone, kiểm tra DST gap/overlap.
+**Parsing and business rules:**
+- `ResolverStyle.STRICT` rejects invalid dates; default SMART `ofPattern` formatters may adjust them.
+- Use `uuuu` instead of `yyyy`/`YYYY` when ISO calendar year semantics are desired.
+- Locale, format, and null/blank input match the contract.
+- `Clock.fixed` keeps "today" deterministic.
+- Verify inclusive/exclusive boundaries explicitly.
+- For zoned schedules, test DST gaps and overlaps.
 
-Các ca thử nên dùng những giá trị cố định, không phụ thuộc vào đồng hồ/múi giờ hệ thống. Nếu ứng dụng dùng JUnit, có thể chuyển các chương trình ví dụ thành assertions tương ứng mà không cần thay đổi semantics API.
+Test cases should use fixed values independent of system clock or timezone. If an application uses JUnit, the example programs can be converted into corresponding assertions without changing API semantics.
 
-## 23. Câu hỏi tự luyện
+## 23. Self-Practice Questions
 
-**Câu 1.** `LocalDate.of(2024,2,29).getDayOfYear()` trả gì?  
-**Đáp án:** `60`. Năm 2024 nhuận.
+**Question 1.** What does `LocalDate.of(2024,2,29).getDayOfYear()` return?  
+**Answer:** `60`. 2024 is a leap year.
 
-**Câu 2.** `getMonth()` và `getMonthValue()` khác gì?  
-**Đáp án:** Một cái trả enum `Month`, một cái trả số tháng 1–12.
+**Question 2.** How do `getMonth()` and `getMonthValue()` differ?  
+**Answer:** One returns the `Month` enum; the other returns the month number 1–12.
 
-**Câu 3.** Có thể đọc `HOUR_OF_DAY` từ LocalDate không?  
-**Đáp án:** Không. LocalDate không có field giờ. Dùng LocalTime/LocalDateTime khi cần.
+**Question 3.** Can you read `HOUR_OF_DAY` from a `LocalDate`?  
+**Answer:** No. `LocalDate` has no time field. Use `LocalTime`/`LocalDateTime` when needed.
 
-**Câu 4.** `LocalTime.of(24,0)` có hợp lệ không?  
-**Đáp án:** Không. Nó ném `DateTimeException`.
+**Question 4.** Is `LocalTime.of(24,0)` valid?  
+**Answer:** No. It throws `DateTimeException`.
 
-**Câu 5.** `LocalTime.get(ChronoField.NANO_OF_DAY)` có phải API đúng?  
-**Đáp án:** Không. Dùng `getLong` hoặc `toNanoOfDay` vì giá trị có thể vượt miền `int`.
+**Question 5.** Is `LocalTime.get(ChronoField.NANO_OF_DAY)` the right API?  
+**Answer:** No. Use `getLong` or `toNanoOfDay` because the value can exceed `int` range.
 
-**Câu 6.** `ChronoField.DAY_OF_MONTH.range().isValidValue(31)` có chứng minh 31/2 tồn tại không?  
-**Đáp án:** Không. Đây là range tổng quát; dùng `YearMonth.of(year,month).isValidDay(day)`.
+**Question 6.** Does `ChronoField.DAY_OF_MONTH.range().isValidValue(31)` prove Feb 31 exists?  
+**Answer:** No. That is a generic range; use `YearMonth.of(year,month).isValidDay(day)`.
 
-**Câu 7.** `YearMonth.of(2023,2).isValidDay(29)` là gì?  
-**Đáp án:** `false`, trong khi tháng 2 năm 2024 trả `true` cho 29.
+**Question 7.** What is `YearMonth.of(2023,2).isValidDay(29)`?  
+**Answer:** `false`, whereas February 2024 returns `true` for 29.
 
-**Câu 8.** Vì sao `MonthDay.of(2,29)` tạo được nhưng `isValidYear(2023)` false?  
-**Đáp án:** MonthDay chưa gắn năm; 29/2 có tồn tại trong các năm nhuận, không tồn tại trong 2023.
+**Question 8.** Why can `MonthDay.of(2,29)` be created while `isValidYear(2023)` is false?  
+**Answer:** `MonthDay` is not bound to a year; Feb 29 exists in leap years, not in 2023.
 
-**Câu 9.** `LocalDate.of(2023,2,29)` và `LocalDate.of(2024,2,29).withYear(2023)` có giống nhau?  
-**Đáp án:** Không. Factory ném lỗi còn `withYear` điều chỉnh thành `2023-02-28`.
+**Question 9.** Are `LocalDate.of(2023,2,29)` and `LocalDate.of(2024,2,29).withYear(2023)` the same?  
+**Answer:** No. The factory throws an error, whereas `withYear` adjusts to `2023-02-28`.
 
-**Câu 10.** `DateTimeFormatter.ofPattern("uuuu-MM-dd")` mặc định có luôn từ chối ngày 29/2/2023?  
-**Đáp án:** Không. `SMART` có thể điều chỉnh thành 28/2/2023. Dùng `STRICT` nếu phải từ chối ngày sai.
+**Question 10.** Does `DateTimeFormatter.ofPattern("uuuu-MM-dd")` always reject 2023-02-29 by default?  
+**Answer:** No. `SMART` can adjust it to Feb 28, 2023. Use `STRICT` if invalid dates must be rejected.
 
-**Câu 11.** `LocalDateTime` có `INSTANT_SECONDS` không?  
-**Đáp án:** Không. Thiếu zone/offset nên chưa xác định một instant duy nhất.
+**Question 11.** Does `LocalDateTime` have `INSTANT_SECONDS`?  
+**Answer:** No. Without a zone/offset, it does not determine a unique instant.
 
-**Câu 12.** Tại sao `LocalDate.now()` không thích hợp cho test kỳ vọng cố định?  
-**Đáp án:** Phụ thuộc đồng hồ và zone hệ thống. Inject `Clock.fixed` để test tái lập.
+**Question 12.** Why is `LocalDate.now()` unsuitable for tests with fixed expectations?  
+**Answer:** It depends on the system clock and zone. Inject `Clock.fixed` for reproducible tests.
 
-**Câu 13.** Ngày hẹn hợp lệ về lịch có thể không tồn tại tại một vùng múi giờ không?  
-**Đáp án:** Một **LocalDateTime** có giờ trong DST gap có thể không xảy ra tại vùng đó. Cần chọn `ZoneId` và kiểm tra offset hợp lệ.
+**Question 13.** Can a calendar-valid appointment date fail to exist in a time zone?  
+**Answer:** A `LocalDateTime` whose time falls in a DST gap may not occur in that region. Select a `ZoneId` and check valid offsets.
 
-**Câu 14.** Vì sao “hạn tới hết ngày” nên được mô hình hóa bằng ranh giới nửa mở?  
-**Đáp án:** Tránh bỏ sót nanosecond khi hardcode `23:59:59`; dùng ngày kế tiếp làm mốc kết thúc (exclusive) khi quy tắc domain phù hợp.
+**Question 14.** Why should "due by end of day" be modeled with a half-open boundary?  
+**Answer:** It avoids missing nanoseconds when hard-coding `23:59:59`; use the next day as an exclusive end bound when domain rules allow.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Ngày giờ cục bộ** không tự chứa múi giờ: `LocalDate` chỉ ngày, `LocalTime` chỉ giờ, `LocalDateTime` gồm cả hai.
-- Các getter chuyên biệt như `getYear`, `getMonthValue`, `getDayOfMonth`, `getHour`, `getMinute`, `getSecond`, `getNano` nên được ưu tiên khi type đã rõ.
-- Với xử lý generic, dùng `ChronoField`, `isSupported`, `range` và `getLong` khi field có miền lớn. Đừng yêu cầu `INSTANT_SECONDS` trên `LocalDateTime`.
-- **Đúng miền 1–31 chưa đủ để ngày hợp lệ**. Dùng `Year.isLeap`, `YearMonth.isValidDay`, `MonthDay.isValidYear` và factory `of`.
-- **`LocalDate.of` từ chối ngày sai; `withYear`/`withMonth` có thể tự điều chỉnh cuối tháng**. Không dùng phép điều chỉnh làm validator form.
-- **Parse SMART khác STRICT**: thiết lập `ResolverStyle.STRICT` khi phải từ chối ngày không tồn tại. Dùng `uuuu` thay `YYYY` cho năm lịch ISO.
-- **Hợp lệ theo lịch** là một bước, **hợp lệ theo nghiệp vụ** là bước khác. Dùng `Clock` và `ZoneId` rõ khi tính “hôm nay” hoặc chuyển LocalDateTime sang instant.
-- Ưu tiên API `java.time` vẫn được duy trì từ Java 8; không cần chuyển về các kiểu ngày giờ cũ chỉ để đọc field hoặc kiểm tra năm nhuận.
+- **Local date and time** carry no built-in time zone: `LocalDate` is date-only, `LocalTime` is time-only, and `LocalDateTime` combines both.
+- Dedicated getters such as `getYear`, `getMonthValue`, `getDayOfMonth`, `getHour`, `getMinute`, `getSecond`, and `getNano` should be preferred when the type is known.
+- For generic handling, use `ChronoField`, `isSupported`, `range`, and `getLong` for wide-range fields. Do not request `INSTANT_SECONDS` on `LocalDateTime`.
+- **Being in range 1–31 is not enough for a date to be valid**. Use `Year.isLeap`, `YearMonth.isValidDay`, `MonthDay.isValidYear`, and the `of` factory.
+- **`LocalDate.of` rejects invalid dates; `withYear`/`withMonth` may auto-adjust to end-of-month**. Never use adjustment methods as form validators.
+- **SMART vs. STRICT parsing**: configure `ResolverStyle.STRICT` when nonexistent dates must be rejected. Use `uuuu` instead of `YYYY` for ISO calendar years.
+- **Calendar validity** is one step; **business validity** is another. Use an explicit `Clock` and `ZoneId` when computing "today" or converting `LocalDateTime` to an instant.
+- Prefer the `java.time` API maintained since Java 8; there is no need to fall back to legacy date/time types just to read fields or check leap years.
 
-### Tài liệu Java API chính thức (còn hiệu lực)
+### Official Java API Documentation (Still Valid)
 
-- [`LocalDate`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): getter ngày, `isLeapYear`, `lengthOfMonth`, `range`, `withYear`.
-- [`LocalTime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalTime.html): getter giờ, `toSecondOfDay`, `toNanoOfDay` và miền hợp lệ.
-- [`LocalDateTime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html): đọc trường ngày giờ và giới hạn không có zone.
-- [`Year`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Year.html), [`YearMonth`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html), [`MonthDay`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/MonthDay.html): năm nhuận và ngày hợp lệ.
-- [`ChronoField`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoField.html), [`TemporalAccessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAccessor.html), [`ValueRange`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ValueRange.html): field, range, `isSupported`, `get` và `getLong`.
-- [`DateTimeFormatter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html) và [`ResolverStyle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html): parse STRICT/SMART, pattern và format.
-- [`Clock`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): kiểm thử điều kiện ngày/giờ độc lập môi trường.
+- [`LocalDate`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html): date getters, `isLeapYear`, `lengthOfMonth`, `range`, `withYear`.
+- [`LocalTime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalTime.html): time getters, `toSecondOfDay`, `toNanoOfDay`, and valid ranges.
+- [`LocalDateTime`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDateTime.html): reading date-time fields and timezone-free limitations.
+- [`Year`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Year.html), [`YearMonth`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/YearMonth.html), [`MonthDay`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/MonthDay.html): leap years and valid dates.
+- [`ChronoField`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ChronoField.html), [`TemporalAccessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAccessor.html), [`ValueRange`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/ValueRange.html): fields, ranges, `isSupported`, `get`, and `getLong`.
+- [`DateTimeFormatter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html) and [`ResolverStyle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html): STRICT/SMART parsing, patterns, and formatting.
+- [`Clock`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html): environment-independent date/time testing.

@@ -1,17 +1,17 @@
-# KEM.Encapsulated gồm secret key, encapsulation và tham số
+# `KEM.Encapsulated` Containing the Secret Key, Encapsulation, and Parameters
 
-Trong Java 21, API `javax.crypto.KEM` cung cấp cơ chế Key Encapsulation Mechanism (KEM). Ở phía gửi, `KEM.Encapsulator` tạo một shared secret và một key encapsulation message. Kết quả được đóng gói trong `KEM.Encapsulated`, gồm ba thành phần: `SecretKey key`, `byte[] encapsulation` và `byte[] params` tùy chọn.
+In Java 21, the `javax.crypto.KEM` API provides a Key Encapsulation Mechanism (KEM). On the sender side, `KEM.Encapsulator` creates a shared secret and a key encapsulation message. The result is packaged in `KEM.Encapsulated`, consisting of three components: `SecretKey key`, `byte[] encapsulation`, and an optional `byte[] params`.
 
-Ba thành phần có vai trò khác nhau. `key()` là bí mật dùng chung mà bên gửi phải giữ kín. `encapsulation()` là dữ liệu encapsulation được gửi cho bên nhận để decapsulate. `params()` chứa byte tham số bổ sung nếu thuật toán cần; giá trị này có thể là `null`. Bên nhận dùng private key cùng encapsulation message và tham số tương ứng để khôi phục cùng shared secret.
+These three components serve distinct roles. `key()` is the shared secret that the sender must keep confidential. `encapsulation()` is the encapsulation data sent to the recipient for decapsulation. `params()` holds additional parameter bytes if required by the algorithm; this value may be `null`. The recipient uses the corresponding private key along with the encapsulation message and matching parameters to recover the same shared secret.
 
-## 1. KEM và vai trò của KEM.Encapsulated
+## 1. KEM and the Role of `KEM.Encapsulated`
 
-KEM là cơ chế dùng public key của bên nhận để bên gửi tạo một shared secret. Bên gửi không truyền shared secret qua mạng. Thay vào đó, bên gửi gửi một key encapsulation message; bên nhận dùng private key tương ứng để decapsulate và thu được cùng shared secret.
+KEM is a mechanism that uses the recipient's public key so the sender can establish a shared secret. The sender does not transmit the shared secret over the network. Instead, the sender sends a key encapsulation message; the recipient uses the corresponding private key to decapsulate and obtain the same shared secret.
 
-Quy trình khái quát:
+High-level workflow:
 
 ```text
-Bên nhận                                      Bên gửi
+Recipient                                     Sender
    |                                             |
    |--- public key ----------------------------->|
    |                                             |
@@ -20,9 +20,9 @@ Bên nhận                                      Bên gửi
    |                                  encapsulate()
    |                                             |
    |                                  KEM.Encapsulated
-   |                                  + key (bí mật)
+   |                                  + key (secret)
    |                                  + encapsulation
-   |                                  + params (tùy chọn)
+   |                                  + params (optional)
    |                                             |
    |<---------- encapsulation + params ---------|
    |                                             |
@@ -30,53 +30,53 @@ KEM.Decapsulator                                 |
    |                                             |
 decapsulate(encapsulation)                       |
    |                                             |
-   +------ shared secret giống bên gửi ----------+
+   +------ same shared secret as sender ---------+
 ```
 
-`KEM.Encapsulated` là object kết quả ở phía gửi, không phải một gói tin mạng đã được serialize theo một protocol. Ứng dụng phải quyết định cách đóng gói và truyền các trường cần thiết cho bên nhận.
+`KEM.Encapsulated` is the result object on the sender side, not a network packet serialized according to a protocol. The application must decide how to package and transmit the necessary fields to the recipient.
 
-KEM không tự mã hóa toàn bộ dữ liệu ứng dụng. Nó tạo shared secret để hai bên có thể dùng làm đầu vào cho KDF (Key Derivation Function), sau đó dẫn xuất key phù hợp cho mã hóa đối xứng như AEAD. KEM cũng không tự xác thực danh tính người gửi; ứng dụng cần xác thực public key của bên nhận và dùng chữ ký hoặc một giao thức đã xác thực nếu cần xác minh người gửi.
+KEM does not encrypt the entire application payload on its own. It produces a shared secret that both parties can use as input to a KDF (Key Derivation Function), then derive suitable keys for symmetric encryption such as AEAD. KEM also does not authenticate the sender's identity; the application must authenticate the recipient's public key and use signatures or an authenticated protocol if sender verification is needed.
 
-## 2. Ba thành phần của KEM.Encapsulated
+## 2. Three Components of `KEM.Encapsulated`
 
-Java 21 định nghĩa `KEM.Encapsulated` với ba accessor:
+Java 21 defines `KEM.Encapsulated` with three accessors:
 
-| Accessor | Kiểu trả về | Ý nghĩa | Có gửi cho bên nhận? |
+| Accessor | Return Type | Meaning | Sent to Recipient? |
 |---|---|---|---|
-| `key()` | `SecretKey` | Shared secret được tạo ở phía gửi | Không. Phải giữ bí mật ở phía gửi |
-| `encapsulation()` | `byte[]` | Key encapsulation message; API cũng mô tả là ciphertext của KEM | Có. Bên nhận cần dữ liệu này để decapsulate |
-| `params()` | `byte[]` | Tham số bổ sung tùy chọn để tạo decapsulator tương ứng | Gửi khi thuật toán/protocol cần; có thể `null` |
+| `key()` | `SecretKey` | Shared secret generated on the sender side | No. Must be kept secret on the sender side |
+| `encapsulation()` | `byte[]` | Key encapsulation message; the API also describes it as the KEM ciphertext | Yes. The recipient needs this data to decapsulate |
+| `params()` | `byte[]` | Optional additional parameters for creating a matching decapsulator | Send when required by the algorithm/protocol; may be `null` |
 
-Điểm cần nhớ là `params()` trả về `byte[]`, không phải `AlgorithmParameterSpec`. Đây là dạng byte đã mã hóa để truyền hoặc lưu trữ. Khi bên nhận cần tham số dạng object, ứng dụng khôi phục `AlgorithmParameterSpec` thông qua `AlgorithmParameters` và provider phù hợp.
+A key detail to remember is that `params()` returns `byte[]`, not `AlgorithmParameterSpec`. This is an encoded byte form for transmission or storage. When the recipient needs the parameter object, the application reconstructs the `AlgorithmParameterSpec` via `AlgorithmParameters` and an appropriate provider.
 
-### key(): shared secret dạng SecretKey
+### `key()`: Shared Secret as a `SecretKey`
 
-`key()` trả về shared secret dưới dạng `javax.crypto.SecretKey`. Đây là thành phần bí mật của kết quả encapsulation. Bên gửi giữ key này để dẫn xuất key mã hóa hoặc sử dụng theo protocol; không gửi nó cùng encapsulation message và không ghi nó vào log.
+`key()` returns the shared secret as a `javax.crypto.SecretKey`. This is the confidential part of the encapsulation result. The sender keeps this key to derive encryption keys or use per protocol; never send it alongside the encapsulation message and never write it to logs.
 
-Lời gọi `encapsulate()` mặc định tương đương `encapsulate(0, secretSize(), "Generic")`. Key trả về có algorithm name là `Generic` và chứa toàn bộ byte của shared secret. Tài liệu API khuyến nghị shared secret này thường được đưa vào KDF làm input keying material.
+The default `encapsulate()` call is equivalent to `encapsulate(0, secretSize(), "Generic")`. The returned key has the algorithm name `Generic` and contains all bytes of the shared secret. The API documentation notes that this shared secret is typically passed into a KDF as input keying material.
 
-Không giả định `SecretKey.getEncoded()` luôn trả byte array. Provider có thể giữ key ở dạng opaque, không cho xuất key material. Ứng dụng nên làm việc qua API mật mã phù hợp và không cố log, serialize hoặc chuyển shared secret thành chuỗi.
+Do not assume `SecretKey.getEncoded()` always returns a byte array. A provider may keep the key in an opaque form that disallows exporting key material. Applications should operate through appropriate cryptographic APIs and avoid attempting to log, serialize, or convert the shared secret into a string.
 
-### encapsulation(): thông điệp encapsulation
+### `encapsulation()`: The Encapsulation Message
 
-`encapsulation()` trả về key encapsulation message do KEM tạo ra. Bên gửi truyền byte này cho bên nhận; bên nhận đưa nó vào `KEM.Decapsulator.decapsulate(...)` cùng private key tương ứng.
+`encapsulation()` returns the key encapsulation message generated by KEM. The sender transmits these bytes to the recipient; the recipient passes them to `KEM.Decapsulator.decapsulate(...)` along with the corresponding private key.
 
-Đây không phải ciphertext chứa payload nghiệp vụ như nội dung file hoặc HTTP body. Nó là dữ liệu mà thuật toán KEM cần để bên nhận tái tạo shared secret. Kích thước phụ thuộc thuật toán và key; có thể xem trước bằng `KEM.Encapsulator.encapsulationSize()`.
+This is not ciphertext containing business payloads such as file contents or an HTTP body. It is the data the KEM algorithm needs for the recipient to reconstruct the shared secret. Its size depends on the algorithm and key; it can be queried in advance via `KEM.Encapsulator.encapsulationSize()`.
 
-### params(): tham số bổ sung tùy chọn
+### `params()`: Optional Additional Parameters
 
-`params()` trả về byte array chứa thông tin bổ sung nếu quá trình tạo encapsulator dùng `AlgorithmParameterSpec` và thuật toán cần truyền một phần thông tin đó để bên nhận khởi tạo decapsulator tương ứng.
+`params()` returns a byte array containing extra information if creating the encapsulator used an `AlgorithmParameterSpec` and the algorithm needs to transmit part of that information so the recipient can initialize a matching decapsulator.
 
-- Nếu không có tham số bổ sung, `params()` trả về `null`.
-- Nếu có, bên gửi phải chuyển các byte này theo protocol cùng encapsulation message.
-- Bên nhận dùng `AlgorithmParameters` có cùng tên thuật toán KEM để khôi phục `AlgorithmParameterSpec` mà provider yêu cầu.
-- Không tự diễn giải hoặc sửa byte tham số theo giả định riêng; định dạng phụ thuộc thuật toán và provider.
+- If there are no additional parameters, `params()` returns `null`.
+- If present, the sender must transmit these bytes per protocol alongside the encapsulation message.
+- The recipient uses `AlgorithmParameters` with the same KEM algorithm name to reconstruct the `AlgorithmParameterSpec` required by the provider.
+- Do not interpret or alter parameter bytes based on custom assumptions; the format depends on the algorithm and provider.
 
-`params()` không phải public key, private key hay shared secret. Tuy vậy, nó có thể ảnh hưởng đến cách decapsulation được thực hiện, vì vậy cần gắn đúng tham số với đúng thuật toán, recipient key và encapsulation message trong protocol.
+`params()` is not a public key, private key, or shared secret. However, it can affect how decapsulation is performed, so the right parameters must be bound to the right algorithm, recipient key, and encapsulation message in the protocol.
 
-## 3. Tạo KEM.Encapsulated ở phía gửi
+## 3. Creating `KEM.Encapsulated` on the Sender Side
 
-Trong Java 21, `KEM` thuộc package `javax.crypto`. Ví dụ dưới đây dùng thuật toán `DHKEM` với cặp khóa X25519, theo cách sử dụng được minh họa trong API Java SE 21:
+In Java 21, `KEM` belongs to the `javax.crypto` package. The example below uses the `DHKEM` algorithm with an X25519 key pair, following the usage illustrated in the Java SE 21 API:
 
 ```java
 import java.security.KeyPair;
@@ -87,8 +87,8 @@ import javax.crypto.SecretKey;
 
 public class KemSender {
     public static void main(String[] args) throws Exception {
-        // Trong hệ thống thực tế, bên gửi nhận public key đã được xác thực
-        // từ bên nhận qua một kênh hoặc cơ chế quản lý khóa đáng tin cậy.
+        // In a real system, the sender receives an authenticated public key
+        // from the recipient through a trusted channel or key management mechanism.
         KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("X25519");
         KeyPair recipientKeyPair = keyPairGenerator.generateKeyPair();
 
@@ -105,19 +105,19 @@ public class KemSender {
         System.out.println("Encapsulation bytes: " + encapsulationMessage.length);
         System.out.println("Params present: " + (optionalParams != null));
 
-        // sharedSecret được giữ bí mật ở phía gửi.
-        // Chỉ encapsulationMessage và params (nếu có) được chuyển cho bên nhận.
+        // sharedSecret is kept secret on the sender side.
+        // Only encapsulationMessage and params (if any) are sent to the recipient.
     }
 }
 ```
 
-Trong ví dụ độc lập, cặp khóa được tạo cùng chương trình để minh họa hai phía. Trong hệ thống thật, bên gửi phải nhận public key của bên nhận qua một cơ chế xác thực; không tự tạo một cặp khóa mới cho mỗi lần gửi rồi coi đó là public key đã được tin cậy.
+In a standalone example, the key pair is generated in the same program to demonstrate both sides. In a real system, the sender must obtain the recipient's public key through an authenticated mechanism; never generate a fresh key pair per send and treat it as a trusted public key.
 
-`KEM.getInstance("DHKEM")` yêu cầu một security provider có hỗ trợ thuật toán đó. Việc API `KEM` có sẵn từ Java 21 không có nghĩa mọi provider đều hỗ trợ cùng danh sách thuật toán, loại key hoặc tham số. Nếu không provider nào hỗ trợ, lời gọi `getInstance` ném `NoSuchAlgorithmException`.
+`KEM.getInstance("DHKEM")` requires a security provider that supports that algorithm. Having the `KEM` API available starting in Java 21 does not mean every provider supports the same list of algorithms, key types, or parameters. If no provider supports it, `getInstance` throws `NoSuchAlgorithmException`.
 
-## 4. Bên nhận khôi phục shared secret
+## 4. Recipient Recovering the Shared Secret
 
-Bên nhận dùng private key khớp với public key đã dùng khi encapsulate. Với trường hợp không cần tham số bổ sung, có thể tạo decapsulator trực tiếp:
+The recipient uses the private key matching the public key used during encapsulation. When no additional parameters are needed, the decapsulator can be created directly:
 
 ```java
 KEM kem = KEM.getInstance("DHKEM");
@@ -126,31 +126,31 @@ KEM.Decapsulator decapsulator = kem.newDecapsulator(recipientPrivateKey);
 SecretKey receiverSecret = decapsulator.decapsulate(encapsulationMessage);
 ```
 
-`receiverSecret` là shared secret tương ứng với `result.key()` ở phía gửi. Bên nhận không cần và không được nhận secret key từ bên gửi; nó tự khôi phục key bằng private key và encapsulation message.
+`receiverSecret` is the shared secret matching `result.key()` on the sender side. The recipient does not need, and must not receive, the secret key from the sender; it recovers the key itself using its private key and the encapsulation message.
 
-Nếu protocol truyền `params()` khác null, bên nhận phải khôi phục tham số đúng theo thuật toán/provider rồi dùng overload `newDecapsulator(privateKey, spec)`. Ví dụ về trình tự xử lý:
+If the protocol transmits a non-null `params()`, the recipient must reconstruct the parameters according to the algorithm/provider and then use the `newDecapsulator(privateKey, spec)` overload. Example processing sequence:
 
-1. Đọc KEM algorithm identifier và byte `params` từ message đã xác thực.
-2. Tạo `AlgorithmParameters` với cùng tên thuật toán KEM.
-3. Gọi `init(paramsBytes)` để nạp byte tham số.
-4. Lấy `AlgorithmParameterSpec` có đúng lớp mà provider/thuật toán yêu cầu.
-5. Gọi `kem.newDecapsulator(privateKey, spec)` rồi `decapsulate(encapsulationBytes)`.
+1. Read the KEM algorithm identifier and `params` bytes from the authenticated message.
+2. Create `AlgorithmParameters` with the same KEM algorithm name.
+3. Call `init(paramsBytes)` to load the parameter bytes.
+4. Obtain the `AlgorithmParameterSpec` of the exact class required by the provider/algorithm.
+5. Call `kem.newDecapsulator(privateKey, spec)` and then `decapsulate(encapsulationBytes)`.
 
-Lớp `AlgorithmParameterSpec` cụ thể phụ thuộc thuật toán và provider. Không có một lớp spec chung áp dụng cho mọi KEM, nên protocol cần xác định thuật toán và cách giải mã tham số tương ứng. Nếu `params()` là `null` và thuật toán không yêu cầu spec, dùng `newDecapsulator(privateKey)`.
+The specific `AlgorithmParameterSpec` class depends on the algorithm and provider. There is no universal spec class applicable to every KEM, so the protocol must identify the algorithm and how to decode the corresponding parameters. If `params()` is `null` and the algorithm requires no spec, use `newDecapsulator(privateKey)`.
 
-## 5. Khi nào params khác null?
+## 5. When Is `params` Non-Null?
 
-`KEM.newEncapsulator(publicKey, spec, secureRandom)` cho phép cung cấp một `AlgorithmParameterSpec` tùy chọn. Một thuật toán có thể dùng spec để chỉ định cách dẫn xuất shared secret, ví dụ khi cùng một key có thể được sử dụng với những lựa chọn tham số khác nhau.
+`KEM.newEncapsulator(publicKey, spec, secureRandom)` allows supplying an optional `AlgorithmParameterSpec`. An algorithm may use a spec to specify how the shared secret is derived, such as when the same key can be used with different parameter choices.
 
-Nếu một phần thông tin trong spec cần được gửi để bên nhận tạo decapsulator tương ứng, provider đưa thông tin đó vào trường `params` của `KEM.Encapsulated`. Provider cần cung cấp `AlgorithmParameters` có cùng tên thuật toán KEM để bên nhận nạp byte và khôi phục spec.
+If part of the information in the spec needs to be transmitted so the recipient can create a matching decapsulator, the provider puts that information into the `params` field of `KEM.Encapsulated`. The provider must supply an `AlgorithmParameters` with the same KEM algorithm name so the recipient can load the bytes and reconstruct the spec.
 
-Ví dụ về API phía gửi:
+Sender-side API example:
 
 ```java
 KEM kem = KEM.getInstance("DHKEM");
 
-// ProviderSpecificParameterSpec là placeholder cho lớp spec
-// do thuật toán/provider cụ thể định nghĩa; không phải lớp Java chung.
+// ProviderSpecificParameterSpec is a placeholder for the spec class
+// defined by a specific algorithm/provider; not a general Java class.
 AlgorithmParameterSpec spec = obtainProviderSpecificSpec();
 
 KEM.Encapsulator encapsulator = kem.newEncapsulator(
@@ -163,31 +163,31 @@ KEM.Encapsulated result = encapsulator.encapsulate();
 byte[] paramsBytes = result.params();
 ```
 
-Đoạn `obtainProviderSpecificSpec()` chỉ biểu diễn nơi ứng dụng tạo spec theo tài liệu của provider; nó không phải method có sẵn trong JDK. Không nên tự tạo một lớp tham số tùy ý rồi kỳ vọng mọi provider hiểu được.
+`obtainProviderSpecificSpec()` only represents where the application constructs the spec per the provider's documentation; it is not a built-in JDK method. Do not invent a custom parameter class and expect every provider to understand it.
 
-## 6. Byte array được bảo vệ bằng defensive copy
+## 6. Byte Arrays Protected by Defensive Copies
 
-Constructor của `KEM.Encapsulated` nhận `SecretKey`, `byte[] encapsulation` và `byte[] params`. Hai mảng byte được sao chép khi object được tạo để thay đổi mảng ban đầu không làm thay đổi dữ liệu bên trong object.
+The constructor of `KEM.Encapsulated` accepts `SecretKey`, `byte[] encapsulation`, and `byte[] params`. Both byte arrays are copied when the object is created so modifying the original arrays does not mutate the internal state of the object.
 
-Hai accessor `encapsulation()` và `params()` cũng trả về bản sao mới của mảng byte. Vì vậy, sửa mảng nhận được không làm thay đổi nội dung lưu trong `KEM.Encapsulated`:
+The `encapsulation()` and `params()` accessors also return fresh copies of the byte arrays. Therefore, mutating a returned array does not alter the contents stored inside `KEM.Encapsulated`:
 
 ```java
 byte[] firstCopy = result.encapsulation();
 firstCopy[0] ^= 0x01;
 
 byte[] secondCopy = result.encapsulation();
-// secondCopy vẫn giữ dữ liệu encapsulation ban đầu.
+// secondCopy still retains the original encapsulation data.
 ```
 
-Quy tắc defensive copy giúp tránh việc một thành phần vô tình sửa dữ liệu mà thành phần khác đang sử dụng. Tuy nhiên, điều đó không có nghĩa có thể bỏ qua kiểm tra message hoặc chia sẻ byte array tùy tiện giữa các thread. Ứng dụng vẫn nên giữ quyền sở hữu dữ liệu và xác thực message ở ranh giới protocol.
+This defensive copying rule prevents one component from accidentally corrupting data used by another component. However, that does not mean message validation can be skipped or byte arrays can be casually shared across threads. The application should still maintain clear data ownership and validate messages at protocol boundaries.
 
-`key()` trả về `SecretKey`; không nên suy diễn rằng object key có thể được clone hoặc serialize giống hai mảng byte. Giữ key trong phạm vi cần dùng và tránh tạo thêm bản sao key material.
+`key()` returns a `SecretKey`; do not assume the key object can be cloned or serialized like the two byte arrays. Keep the key scoped strictly to where it is needed and avoid creating unnecessary copies of key material.
 
-## 7. Đóng gói message để truyền qua mạng
+## 7. Packaging Messages for Network Transmission
 
-`KEM.Encapsulated` không tự định nghĩa định dạng message mạng. Một protocol cần gửi tối thiểu thuật toán KEM, thông tin nhận diện public key của recipient, encapsulation bytes và params nếu có. Thường cũng cần version, context hoặc metadata để hai bên thống nhất cách dẫn xuất và sử dụng key.
+`KEM.Encapsulated` does not define a network message format on its own. A protocol must transmit at minimum the KEM algorithm, recipient public key identifying information, encapsulation bytes, and params if present. A version, context, or metadata is also typically needed so both parties agree on how to derive and use keys.
 
-Ví dụ mô hình message ở cấp ứng dụng:
+Application-level message model example:
 
 ```java
 record KemMessage(
@@ -199,58 +199,58 @@ record KemMessage(
 ) { }
 ```
 
-Đây chỉ là cấu trúc minh họa. Khi triển khai, cần chọn serialization có định dạng rõ ràng, giới hạn kích thước byte array, kiểm tra version và thuật toán được cho phép, đồng thời xác thực tính toàn vẹn và nguồn gốc của metadata theo protocol. Không đưa `SecretKey` vào `KemMessage`.
+This is purely an illustrative structure. When implementing, choose an explicit serialization format, enforce bounds on byte array lengths, validate allowed versions and algorithms, and authenticate the integrity and origin of metadata per the protocol. Never include `SecretKey` in `KemMessage`.
 
-Nếu dùng message làm đầu vào cho AEAD, các trường như version, algorithm identifier, recipient key ID và context có thể cần được ràng buộc làm associated data hoặc transcript theo thiết kế giao thức. Không tự thiết kế cách kết hợp KEM, KDF và AEAD nếu hệ thống cần một chuẩn đã được phân tích; ưu tiên protocol chuẩn và thư viện được đánh giá.
+If using the message as input for AEAD, fields such as version, algorithm identifier, recipient key ID, and context may need to be bound as associated data or part of the transcript per the protocol design. Do not design a custom combination of KEM, KDF, and AEAD if the system needs a vetted standard; prefer standard protocols and evaluated libraries.
 
-## 8. Phân biệt dữ liệu bí mật và dữ liệu được truyền
+## 8. Distinguishing Secret Data from Transmitted Data
 
-| Thành phần | Mức độ nhạy cảm | Xử lý |
+| Component | Sensitivity | Handling |
 |---|---|---|
-| `key()` | Bí mật | Giữ ở hai endpoint sau khi tạo/khôi phục; không gửi, log hoặc lưu dạng rõ |
-| `encapsulation()` | Không phải shared secret; cần truyền cho bên nhận | Gửi đúng byte do KEM tạo; không sửa hoặc cắt bỏ |
-| `params()` | Tham số tùy chọn, không phải secret key | Gửi nếu thuật toán yêu cầu; giữ đúng byte và gắn với đúng message |
-| Recipient public key | Công khai nhưng cần xác thực tính toàn vẹn và danh tính | Phân phối qua certificate, pinning hoặc cơ chế tin cậy phù hợp |
-| Recipient private key | Bí mật | Bảo vệ bằng keystore/HSM hoặc cơ chế quản lý khóa phù hợp |
+| `key()` | Secret | Retain at both endpoints after creation/recovery; never send, log, or store in plaintext |
+| `encapsulation()` | Not a shared secret; must be sent to recipient | Send exact bytes generated by KEM; do not modify or truncate |
+| `params()` | Optional parameters, not a secret key | Send if required by the algorithm; keep exact bytes and bind to the right message |
+| Recipient public key | Public, but integrity and identity must be authenticated | Distribute via certificate, pinning, or appropriate trust mechanism |
+| Recipient private key | Secret | Protect with keystore/HSM or appropriate key management mechanism |
 
-Không gọi `toString()` của object hoặc in `key().getEncoded()` ra log để debug. Nếu cần kiểm tra hoạt động, log algorithm identifier, provider name, độ dài encapsulation và trạng thái có/không có params; tránh log secret hoặc raw key material.
+Do not call `toString()` on objects or print `key().getEncoded()` to logs for debugging. If operational checks are needed, log the algorithm identifier, provider name, encapsulation length, and presence/absence of params; avoid logging secrets or raw key material.
 
-## 9. Kích thước secret và cách chọn key algorithm
+## 9. Secret Size and Selecting a Key Algorithm
 
-`KEM.Encapsulator.secretSize()` trả kích thước shared secret theo byte. `encapsulationSize()` trả kích thước key encapsulation message. Hai giá trị này có thể dùng để chuẩn bị buffer hoặc giới hạn kích thước protocol trước khi thực hiện encapsulation.
+`KEM.Encapsulator.secretSize()` returns the shared secret size in bytes. `encapsulationSize()` returns the key encapsulation message size. These two values can be used to size buffers or enforce protocol length limits before encapsulating.
 
-Overload `encapsulate(from, to, algorithm)` cho phép chọn một phần byte của shared secret và tên thuật toán cho `SecretKey` trả về. Ví dụ API mô tả `encapsulate(0, 16, "AES")` dùng 16 byte đầu làm AES-128 key. Tuy nhiên, implementation có thể không hỗ trợ mọi tổ hợp `from`, `to` và `algorithm`; có thể ném `UnsupportedOperationException`.
+The `encapsulate(from, to, algorithm)` overload allows selecting a byte slice of the shared secret and assigning an algorithm name for the returned `SecretKey`. For example, the API illustrates `encapsulate(0, 16, "AES")` using the first 16 bytes as an AES-128 key. However, an implementation may not support every combination of `from`, `to`, and `algorithm`; it may throw `UnsupportedOperationException`.
 
-Không chọn một đoạn byte tùy ý chỉ để khớp độ dài cipher. Với thiết kế mới, thường nên dùng toàn bộ shared secret làm input keying material cho KDF, rồi dẫn xuất key theo context, mục đích, chiều truyền và thuật toán sử dụng. KDF giúp tách biệt key theo mục đích và ràng buộc key với thông tin protocol.
+Do not pick an arbitrary byte slice merely to match a cipher's key length. For new designs, prefer passing the full shared secret as input keying material to a KDF, then deriving keys by context, purpose, transmission direction, and target algorithm. A KDF enforces purpose separation and binds keys to protocol details.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gửi `key()` cho bên nhận | Làm lộ shared secret, phá vỡ mục tiêu của KEM | Chỉ gửi encapsulation và params cần thiết |
-| Nghĩ `encapsulation()` là ciphertext của payload ứng dụng | Dùng sai dữ liệu KEM và bỏ qua bước mã hóa dữ liệu | Dùng shared secret qua KDF và AEAD để bảo vệ payload |
-| Nghĩ `params()` trả `AlgorithmParameterSpec` | Sai kiểu và không thể truyền trực tiếp cho `newDecapsulator` | Nhớ `params()` trả `byte[]`; khôi phục spec qua `AlgorithmParameters` |
-| Giả định params luôn khác null | Protocol xử lý sai trường hợp không có tham số | Kiểm tra null và dùng overload decapsulator phù hợp |
-| Bỏ params khi thuật toán yêu cầu | Bên nhận không thể tạo decapsulator tương thích | Truyền nguyên byte params và khôi phục đúng spec |
-| Sửa mảng byte nhận từ accessor rồi dùng lại | Tạo message không còn khớp dữ liệu ban đầu | Giữ bản sao nguyên vẹn; accessor đã trả defensive copy |
-| Giả định mọi provider hỗ trợ cùng KEM | `NoSuchAlgorithmException` hoặc lỗi key/spec | Kiểm tra thuật toán, provider, loại key và spec được hỗ trợ |
-| Log SecretKey hoặc key bytes | Rò rỉ khóa | Chỉ log metadata không nhạy cảm |
-| Coi KEM là cơ chế xác thực người gửi | Chấp nhận public key/message từ nguồn không đáng tin | Xác thực public key và dùng chữ ký/giao thức xác thực khi cần |
+| Sending `key()` to the recipient | Exposes the shared secret, defeating KEM's purpose | Send only the encapsulation and required params |
+| Treating `encapsulation()` as application payload ciphertext | Misuses KEM data and skips data encryption | Use the shared secret via KDF and AEAD to protect the payload |
+| Thinking `params()` returns `AlgorithmParameterSpec` | Wrong type and cannot be passed directly to `newDecapsulator` | Remember `params()` returns `byte[]`; reconstruct spec via `AlgorithmParameters` |
+| Assuming `params` is always non-null | Protocol mishandles parameterless cases | Check for null and use the matching decapsulator overload |
+| Dropping `params` when the algorithm requires them | Recipient cannot create a compatible decapsulator | Transmit raw params bytes and reconstruct the exact spec |
+| Modifying the byte array returned by an accessor and reusing it | Produces a message that no longer matches original data | Keep copies intact; accessors already return defensive copies |
+| Assuming every provider supports the same KEM | `NoSuchAlgorithmException` or key/spec errors | Verify the supported algorithm, provider, key type, and spec |
+| Logging `SecretKey` or key bytes | Key leakage | Log only non-sensitive metadata |
+| Treating KEM as a sender authentication mechanism | Accepts public keys/messages from untrusted sources | Authenticate public keys and use signatures/authenticated protocols when needed |
 
-## 11. Quy trình sử dụng KEM.Encapsulated
+## 11. Workflow for Using `KEM.Encapsulated`
 
-1. Chọn KEM algorithm và provider được hỗ trợ trên cả hai phía.
-2. Xác thực public key của bên nhận và xác định key ID tương ứng.
-3. Tạo `KEM.Encapsulator`, cung cấp spec nếu thuật toán yêu cầu.
-4. Gọi `encapsulate()` và lấy `key()`, `encapsulation()` cùng `params()`.
-5. Giữ `key()` bí mật ở phía gửi; không đưa key vào message hoặc log.
-6. Đóng gói algorithm ID, recipient key ID, encapsulation bytes và params nếu có theo protocol đã định nghĩa.
-7. Bên nhận khôi phục spec từ params nếu cần, tạo `KEM.Decapsulator` bằng private key rồi gọi `decapsulate()`.
-8. Hai bên dùng shared secret làm input cho KDF và dẫn xuất key theo context giao thức; dùng AEAD để mã hóa/xác thực payload.
-9. Xác thực metadata và nguồn gốc public key; dùng cơ chế xác thực sender riêng nếu yêu cầu bảo đảm danh tính người gửi.
-10. Không log hoặc serialize shared secret; quản lý vòng đời key và xóa tham chiếu khi không còn cần theo chính sách của ứng dụng.
+1. Choose a KEM algorithm and provider supported on both sides.
+2. Authenticate the recipient's public key and identify the corresponding key ID.
+3. Create a `KEM.Encapsulator`, supplying a spec if required by the algorithm.
+4. Call `encapsulate()` and extract `key()`, `encapsulation()`, and `params()`.
+5. Keep `key()` secret on the sender side; never put the key into messages or logs.
+6. Package the algorithm ID, recipient key ID, encapsulation bytes, and params (if any) per the defined protocol.
+7. The recipient reconstructs the spec from params if needed, creates a `KEM.Decapsulator` with its private key, and calls `decapsulate()`.
+8. Both sides feed the shared secret into a KDF and derive keys bound to the protocol context; use AEAD to encrypt/authenticate the payload.
+9. Authenticate metadata and the origin of the public key; use a separate sender authentication mechanism if sender identity guarantees are required.
+10. Never log or serialize the shared secret; manage key lifecycle and clear references when no longer needed per application policy.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
 - [Java SE 21 API — KEM.Encapsulated](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.Encapsulated.html)

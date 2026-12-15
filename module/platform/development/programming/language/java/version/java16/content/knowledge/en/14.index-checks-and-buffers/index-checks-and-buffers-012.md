@@ -1,38 +1,38 @@
-# Bulk put trên LongBuffer, FloatBuffer và DoubleBuffer
+# Bulk Put on LongBuffer, FloatBuffer, and DoubleBuffer
 
-## 1. Bulk put dùng để làm gì?
+## 1. What Is Bulk Put Used For?
 
-Các lớp `LongBuffer`, `FloatBuffer` và `DoubleBuffer` thuộc Java NIO, dùng để lưu và thao tác lần lượt với các giá trị primitive `long`, `float` và `double`. Ngoài thao tác ghi từng phần tử bằng `put(value)`, mỗi lớp còn cung cấp các phương thức bulk `put` để chuyển nhiều phần tử trong một lần gọi.
+`LongBuffer`, `FloatBuffer`, and `DoubleBuffer` belong to Java NIO and are used to store and manipulate primitive `long`, `float`, and `double` values respectively. Beyond single-element writes via `put(value)`, each class provides bulk `put` methods to transfer multiple elements in a single call.
 
-Bulk put hữu ích khi:
+Bulk put is useful when:
 
-- Chép một đoạn từ mảng primitive vào buffer.
-- Chuyển phần dữ liệu còn lại từ một typed buffer sang buffer khác cùng kiểu.
-- Ghi dữ liệu theo lô để giảm số lần gọi method trong code.
-- Chuẩn bị dữ liệu cho các bước xử lý NIO tiếp theo.
+- Copying a slice from a primitive array into a buffer.
+- Transferring remaining data from one typed buffer to another buffer of the same type.
+- Writing data in batches to reduce method-call overhead in code.
+- Preparing data for subsequent NIO processing steps.
 
-Các API bulk put của ba lớp có cùng mô hình sử dụng:
+The bulk put APIs of all three classes follow the same usage model:
 
-| Buffer | Mảng nguồn | Buffer nguồn |
+| Buffer | Source array | Source buffer |
 | --- | --- | --- |
 | `LongBuffer` | `long[]` | `LongBuffer` |
 | `FloatBuffer` | `float[]` | `FloatBuffer` |
 | `DoubleBuffer` | `double[]` | `DoubleBuffer` |
 
-Đây là các API NIO ổn định, có từ các phiên bản Java trước và vẫn dùng được trong Java hiện đại. Bài học đặt chúng trong môi trường JDK 16; không nên hiểu bulk put là một tính năng mới được giới thiệu riêng ở Java 16.
+These are stable NIO APIs present since earlier Java versions and still usable in modern Java. This lesson situates them in a JDK 16 environment; bulk put should not be mistaken for a new feature introduced specifically in Java 16.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Dùng `put(array)` và `put(array, offset, length)`.
-- Dùng `put(sourceBuffer)` để chuyển nhiều phần tử giữa các typed buffer.
-- Hiểu ảnh hưởng đến `position`, `limit` và `remaining`.
-- Phân biệt bulk put tương đối với thao tác ghi từng phần tử.
-- Xử lý `BufferOverflowException`, `ReadOnlyBufferException` và lỗi phạm vi mảng.
-- Chọn cách copy phù hợp mà không làm thay đổi trạng thái nguồn ngoài ý muốn.
+- Use `put(array)` and `put(array, offset, length)`.
+- Use `put(sourceBuffer)` to transfer multiple elements between typed buffers.
+- Understand the effects on `position`, `limit`, and `remaining`.
+- Distinguish relative bulk put from single-element write operations.
+- Handle `BufferOverflowException`, `ReadOnlyBufferException`, and array bounds errors.
+- Choose an appropriate copy approach without unintentionally altering source state.
 
-## 2. Các overload bulk put phổ biến
+## 2. Common Bulk Put Overloads
 
-Với `LongBuffer`, các overload thường dùng gồm:
+For `LongBuffer`, commonly used overloads include:
 
 ~~~java
 LongBuffer put(long[] src)
@@ -40,7 +40,7 @@ LongBuffer put(long[] src, int offset, int length)
 LongBuffer put(LongBuffer src)
 ~~~
 
-`FloatBuffer` và `DoubleBuffer` có các overload tương ứng với kiểu primitive của chúng:
+`FloatBuffer` and `DoubleBuffer` provide equivalent overloads for their respective primitive types:
 
 ~~~java
 FloatBuffer put(float[] src)
@@ -52,17 +52,17 @@ DoubleBuffer put(double[] src, int offset, int length)
 DoubleBuffer put(DoubleBuffer src)
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- `put(src)`: chép toàn bộ phần tử của mảng vào buffer đích.
-- `put(src, offset, length)`: chép `length` phần tử từ mảng nguồn, bắt đầu tại `offset`.
-- `put(srcBuffer)`: chép các phần tử còn lại của buffer nguồn, tức vùng từ `srcBuffer.position()` đến trước `srcBuffer.limit()`.
+- `put(src)`: copies all elements of the array into the destination buffer.
+- `put(src, offset, length)`: copies `length` elements from the source array, starting at `offset`.
+- `put(srcBuffer)`: copies the remaining elements of the source buffer, i.e., the region from `srcBuffer.position()` up to before `srcBuffer.limit()`.
 
-Các phương thức này là thao tác tương đối: khi thành công, `position` của buffer đích tăng theo số phần tử được ghi. Với overload nhận một buffer nguồn, `position` của buffer nguồn cũng được cập nhật sau khi chuyển dữ liệu.
+These methods are relative operations: on success, the destination buffer's `position` advances by the number of elements written. For the overload taking a source buffer, the source buffer's `position` is also updated after transferring data.
 
-## 3. Bulk put từ mảng bằng put(array)
+## 3. Bulk Put from an Array with put(array)
 
-Ví dụ với `LongBuffer`:
+Example with `LongBuffer`:
 
 ~~~java
 import java.nio.LongBuffer;
@@ -87,18 +87,18 @@ class LongArrayPut {
 }
 ~~~
 
-Sau `put(values)`:
+After `put(values)`:
 
-- Bốn phần tử của mảng được ghi vào buffer.
-- `position` của buffer đích tăng từ 0 lên 4.
-- `limit` vẫn là 6.
-- `remaining()` còn 2 vì buffer vẫn có thể nhận thêm hai phần tử.
+- Four elements from the array are written into the buffer.
+- Destination buffer's `position` increases from 0 to 4.
+- `limit` remains 6.
+- `remaining()` is 2 because the buffer can still accept two more elements.
 
-`put(values)` không thay đổi mảng nguồn. Mảng Java không có `position` hay `limit`; chỉ trạng thái của buffer đích được cập nhật.
+`put(values)` does not modify the source array. Java arrays have no `position` or `limit`; only the destination buffer's state is updated.
 
-### FloatBuffer và DoubleBuffer
+### FloatBuffer and DoubleBuffer
 
-Cách dùng tương tự, chỉ thay kiểu primitive:
+Usage is identical, differing only in the primitive type:
 
 ~~~java
 import java.nio.FloatBuffer;
@@ -120,11 +120,11 @@ class FloatingPointPut {
 }
 ~~~
 
-Không có chuyển đổi kiểu tự động giữa các typed buffer trong bulk put. `FloatBuffer` nhận `float[]` hoặc `FloatBuffer`; `DoubleBuffer` nhận `double[]` hoặc `DoubleBuffer`; `LongBuffer` nhận `long[]` hoặc `LongBuffer`.
+There is no automatic type conversion between typed buffers in bulk put. `FloatBuffer` takes `float[]` or `FloatBuffer`; `DoubleBuffer` takes `double[]` or `DoubleBuffer`; `LongBuffer` takes `long[]` or `LongBuffer`.
 
-## 4. Chép một đoạn mảng bằng put(array, offset, length)
+## 4. Copying an Array Slice with put(array, offset, length)
 
-Khi chỉ muốn chuyển một phần của mảng, dùng overload có `offset` và `length`:
+When transferring only part of an array, use the overload with `offset` and `length`:
 
 ~~~java
 import java.nio.LongBuffer;
@@ -146,33 +146,33 @@ class LongArraySlicePut {
 }
 ~~~
 
-Kết quả được ghi là `200`, `300`, `400`.
+The written values are `200`, `300`, `400`.
 
-Các tham số:
+Parameters:
 
-- `src`: mảng nguồn.
-- `offset`: index đầu tiên trong mảng nguồn.
-- `length`: số phần tử cần chép.
+- `src`: source array.
+- `offset`: first index in the source array.
+- `length`: number of elements to copy.
 
-Phạm vi nguồn là khoảng nửa mở `[offset, offset + length)`. Điều kiện phạm vi mảng phải hợp lệ: `offset >= 0`, `length >= 0` và `offset + length` không vượt quá `src.length`.
+The source range is the half-open interval `[offset, offset + length)`. Array bounds must be valid: `offset >= 0`, `length >= 0`, and `offset + length` must not exceed `src.length`.
 
-Có thể dùng overload này với `FloatBuffer` và `DoubleBuffer` theo cùng cách:
+You can use this overload with `FloatBuffer` and `DoubleBuffer` in the same way:
 
 ~~~java
 float[] floatSource = {1.0f, 2.0f, 3.0f, 4.0f};
 FloatBuffer floatTarget = FloatBuffer.allocate(3);
-floatTarget.put(floatSource, 1, 2); // Ghi 2.0f, 3.0f
+floatTarget.put(floatSource, 1, 2); // Writes 2.0f, 3.0f
 
 double[] doubleSource = {10.0, 20.0, 30.0, 40.0};
 DoubleBuffer doubleTarget = DoubleBuffer.allocate(3);
-doubleTarget.put(doubleSource, 0, 3); // Ghi cả ba phần tử đầu
+doubleTarget.put(doubleSource, 0, 3); // Writes the first three elements
 ~~~
 
-Nếu offset hoặc length không hợp lệ, phương thức ném `IndexOutOfBoundsException`. Nếu buffer đích không đủ chỗ, phương thức ném `BufferOverflowException`.
+If `offset` or `length` is invalid, the method throws `IndexOutOfBoundsException`. If the destination buffer lacks room, it throws `BufferOverflowException`.
 
-## 5. Bulk put từ một typed buffer khác
+## 5. Bulk Put from Another Typed Buffer
 
-Có thể chép phần còn lại của một buffer nguồn sang buffer đích cùng kiểu:
+You can copy the remaining part of a source buffer into a destination buffer of the same type:
 
 ~~~java
 import java.nio.LongBuffer;
@@ -196,15 +196,15 @@ class LongBufferToBuffer {
 }
 ~~~
 
-`source.position(1)` đặt vị trí đọc tiếp theo tại phần tử `22`. Vì `source.remaining()` bằng 3, bulk put chuyển các giá trị `22`, `33`, `44`.
+`source.position(1)` sets the next read position at element `22`. Because `source.remaining()` equals 3, bulk put transfers `22`, `33`, and `44`.
 
-Sau khi thành công:
+On success:
 
-- `source.position()` được đặt đến `source.limit()`.
-- `target.position()` tăng thêm số phần tử đã chép.
-- `limit` của hai buffer không thay đổi.
+- `source.position()` is advanced to `source.limit()`.
+- `target.position()` increases by the number of elements copied.
+- Both buffers' `limit` values remain unchanged.
 
-Ví dụ với các kiểu còn lại:
+Examples with the remaining types:
 
 ~~~java
 FloatBuffer floatSource = FloatBuffer.wrap(
@@ -213,7 +213,7 @@ FloatBuffer floatSource = FloatBuffer.wrap(
 floatSource.position(1);
 
 FloatBuffer floatTarget = FloatBuffer.allocate(4);
-floatTarget.put(floatSource); // Chép 2.5f, 3.5f
+floatTarget.put(floatSource); // Copies 2.5f, 3.5f
 
 DoubleBuffer doubleSource = DoubleBuffer.wrap(
     new double[] {10.0, 20.0, 30.0}
@@ -221,26 +221,26 @@ DoubleBuffer doubleSource = DoubleBuffer.wrap(
 doubleSource.position(1);
 
 DoubleBuffer doubleTarget = DoubleBuffer.allocate(4);
-doubleTarget.put(doubleSource); // Chép 20.0, 30.0
+doubleTarget.put(doubleSource); // Copies 20.0, 30.0
 ~~~
 
-Nguồn và đích phải có cùng kiểu buffer. Không thể truyền `DoubleBuffer` trực tiếp vào `FloatBuffer.put(...)` hoặc `LongBuffer.put(...)`.
+Source and destination must have the same buffer type. You cannot pass a `DoubleBuffer` directly into `FloatBuffer.put(...)` or `LongBuffer.put(...)`.
 
-## 6. Hiểu position, limit và remaining khi bulk put
+## 6. Understanding position, limit, and remaining During Bulk Put
 
-Bulk put tương đối ghi dữ liệu bắt đầu tại `position` hiện tại của buffer đích. Số phần tử có thể ghi là:
+Relative bulk put writes data starting at the destination buffer's current `position`. The number of writable elements is:
 
 \[
 remaining = limit - position
 \]
 
-Trước khi ghi `n` phần tử, buffer đích cần thỏa:
+Before writing `n` elements, the destination buffer must satisfy:
 
 \[
 n \le limit - position
 \]
 
-Ví dụ:
+Example:
 
 ~~~java
 LongBuffer buffer = LongBuffer.allocate(8);
@@ -253,25 +253,25 @@ long[] values = {10L, 20L, 30L};
 buffer.put(values);
 ~~~
 
-Buffer có `remaining() = 6 - 2 = 4`, nên có đủ chỗ ghi ba phần tử. Sau thao tác:
+The buffer has `remaining() = 6 - 2 = 4`, so there is enough room for three elements. Afterward:
 
-- `position` mới là 5.
-- `limit` vẫn là 6.
-- `remaining()` còn 1.
+- New `position` is 5.
+- `limit` remains 6.
+- `remaining()` is 1.
 
-Nếu buffer chỉ còn hai vị trí mà cần ghi ba phần tử, thao tác thất bại bằng `BufferOverflowException`.
+If a buffer only has two slots left when writing three elements, the operation fails with `BufferOverflowException`.
 
-### Capacity không đồng nghĩa với remaining
+### Capacity Is Not Equivalent to Remaining
 
-`capacity` là dung lượng được cấp phát, `limit` là biên hiện tại, còn `position` là vị trí thao tác tiếp theo. Bulk put tương đối dùng `remaining()`, không dùng toàn bộ `capacity` để quyết định có đủ chỗ hay không.
+`capacity` is the allocated storage, `limit` is the active boundary, and `position` is the next operation location. Relative bulk put uses `remaining()`, not the full `capacity`, to decide whether enough space is available.
 
-Ví dụ buffer có capacity 10 nhưng position 7 và limit 9 thì chỉ còn 2 phần tử có thể ghi. Việc capacity vẫn bằng 10 không cho phép ghi thêm ba phần tử ở trạng thái hiện tại.
+For example, a buffer with capacity 10 yet position 7 and limit 9 only has space for 2 elements. Having capacity 10 does not permit writing three more elements in the current state.
 
-Nếu muốn ghi vào toàn bộ dung lượng đã cấp phát, có thể gọi `clear()` trước khi ghi. `clear()` đặt position về 0 và limit về capacity; nó không xóa nội dung cũ trong bộ nhớ.
+If you want to write across the entire allocated capacity, call `clear()` before writing. `clear()` resets `position` to 0 and `limit` to `capacity`; it does not erase old content in memory.
 
-## 7. Kết hợp bulk put với flip và đọc dữ liệu
+## 7. Combining Bulk Put with flip and Reading Data
 
-Một quy trình thường gặp là ghi nhiều phần tử, sau đó chuyển buffer sang chế độ đọc bằng `flip()`:
+A common workflow is writing multiple elements and then switching the buffer to read mode with `flip()`:
 
 ~~~java
 import java.nio.FloatBuffer;
@@ -295,22 +295,22 @@ class FloatBatch {
 }
 ~~~
 
-Trước `flip()`, buffer đang ở chế độ ghi:
+Before `flip()`, the buffer is in write mode:
 
-- `position` bằng số phần tử đã ghi.
-- `limit` bằng capacity ban đầu (nếu chưa thay đổi).
+- `position` equals the number of elements written.
+- `limit` equals the initial `capacity` (if unchanged).
 
-Sau `flip()`:
+After `flip()`:
 
-- `limit` được đặt bằng position cũ.
-- `position` được đặt về 0.
-- Các thao tác đọc sẽ đi qua đúng vùng vừa được ghi.
+- `limit` is set to the old `position`.
+- `position` is set to 0.
+- Subsequent reads traverse the exact region just written.
 
-`flip()` không sao chép dữ liệu và không thay đổi các phần tử trong buffer; nó chỉ cập nhật trạng thái.
+`flip()` does not copy data or modify elements inside the buffer; it only updates state.
 
-## 8. Kiểm tra đủ chỗ trước khi bulk put
+## 8. Checking Sufficient Space Before Bulk Put
 
-Có thể chủ động kiểm tra `remaining()` để đưa ra thông báo dễ hiểu trước khi ghi:
+You can proactively check `remaining()` to provide clear diagnostics before writing:
 
 ~~~java
 import java.nio.BufferOverflowException;
@@ -327,11 +327,11 @@ class CheckedLongPut {
 }
 ~~~
 
-Trong hầu hết trường hợp, không cần tự kiểm tra trước vì `put` đã thực hiện kiểm tra và ném `BufferOverflowException` theo hợp đồng. Kiểm tra tường minh hữu ích khi muốn báo lỗi ở một lớp API riêng hoặc kết hợp nhiều điều kiện nghiệp vụ.
+In most cases, manual pre-checking is unnecessary because `put` already checks and throws `BufferOverflowException` per its contract. Explicit checking is useful when reporting errors at a custom API layer or combining multiple business rules.
 
-Nếu tự kiểm tra, hãy dùng `remaining()` thay vì `capacity() - position` để giữ đúng trạng thái hiện tại của buffer, kể cả khi `limit` nhỏ hơn capacity.
+If checking manually, use `remaining()` rather than `capacity() - position` to reflect the buffer's current state even when `limit` is smaller than `capacity`.
 
-Với nguồn là buffer khác, số phần tử cần chuyển là `source.remaining()`:
+When the source is another buffer, the number of elements to transfer is `source.remaining()`:
 
 ~~~java
 if (source.remaining() > target.remaining()) {
@@ -341,11 +341,11 @@ if (source.remaining() > target.remaining()) {
 target.put(source);
 ~~~
 
-Ví dụ này chủ động chuyển tình huống thiếu chỗ thành `IllegalArgumentException` theo hợp đồng helper. Nếu không có yêu cầu như vậy, có thể để `target.put(source)` tự ném `BufferOverflowException`.
+This example explicitly turns insufficient space into `IllegalArgumentException` per the helper's contract. Without such a requirement, you can let `target.put(source)` throw `BufferOverflowException`.
 
-## 9. Buffer chỉ đọc và ReadOnlyBufferException
+## 9. Read-Only Buffers and ReadOnlyBufferException
 
-Một buffer được tạo bằng `asReadOnlyBuffer()` không cho phép ghi. Mọi phương thức `put`, bao gồm bulk put, sẽ ném `ReadOnlyBufferException`.
+A buffer created via `asReadOnlyBuffer()` does not permit writing. Any `put` method, including bulk put, throws `ReadOnlyBufferException`.
 
 ~~~java
 import java.nio.LongBuffer;
@@ -355,13 +355,13 @@ class ReadOnlyExample {
         LongBuffer writable = LongBuffer.allocate(4);
         LongBuffer readOnly = writable.asReadOnlyBuffer();
 
-        // Ném ReadOnlyBufferException.
+        // Throws ReadOnlyBufferException.
         readOnly.put(new long[] {1L, 2L});
     }
 }
 ~~~
 
-Kiểm tra `isReadOnly()` khi API cần cung cấp thông báo hoặc quyết định hành vi trước khi ghi:
+Check `isReadOnly()` when an API needs to report an error or decide behavior before writing:
 
 ~~~java
 if (target.isReadOnly()) {
@@ -371,30 +371,30 @@ if (target.isReadOnly()) {
 target.put(values);
 ~~~
 
-Ở ví dụ này helper chọn exception riêng cho hợp đồng của nó. Nếu gọi trực tiếp API NIO, exception chuẩn là `ReadOnlyBufferException`.
+Here the helper chooses a custom exception for its own contract. When calling NIO APIs directly, the standard exception is `ReadOnlyBufferException`.
 
-Không nhầm buffer chỉ đọc với buffer có `remaining() == 0`:
+Do not confuse a read-only buffer with a buffer where `remaining() == 0`:
 
-- Read-only: không được phép ghi dù còn chỗ.
-- Không còn remaining: được phép ghi theo quyền truy cập nhưng không còn chỗ; bulk put sẽ ném `BufferOverflowException`.
+- Read-only: writes are forbidden even when space remains.
+- No remaining space: writes are permitted by access rights yet no space is left; bulk put throws `BufferOverflowException`.
 
-## 10. Các exception cần biết
+## 10. Exceptions to Know
 
-| Exception | Nguyên nhân thường gặp |
+| Exception | Common cause |
 | --- | --- |
-| `BufferOverflowException` | Số phần tử cần ghi lớn hơn `target.remaining()`. |
-| `ReadOnlyBufferException` | Buffer đích không cho phép ghi. |
-| `IndexOutOfBoundsException` | `offset` hoặc `length` của vùng mảng nguồn không hợp lệ. |
-| `NullPointerException` | Mảng nguồn hoặc buffer nguồn là null. |
-| `IllegalArgumentException` | Với `put(sourceBuffer)`, nguồn và đích là cùng một buffer object. |
+| `BufferOverflowException` | Number of elements to write exceeds `target.remaining()`. |
+| `ReadOnlyBufferException` | Destination buffer does not permit writes. |
+| `IndexOutOfBoundsException` | `offset` or `length` of the source array slice is invalid. |
+| `NullPointerException` | Source array or source buffer is null. |
+| `IllegalArgumentException` | For `put(sourceBuffer)`, source and destination are the exact same buffer object. |
 
-Với `put(sourceBuffer)`, không truyền chính buffer đích làm nguồn. Nếu cần đọc từ cùng vùng dữ liệu mà vẫn muốn có trạng thái position độc lập, có thể cân nhắc `duplicate()` hoặc `slice()` theo đúng ý nghĩa vùng dữ liệu; tuy nhiên phải hiểu chúng chia sẻ nội dung với buffer gốc.
+With `put(sourceBuffer)`, do not pass the destination buffer itself as the source. If you need to read from the same data region while keeping an independent position state, consider `duplicate()` or `slice()` according to the intended data region; however, understand that they share content with the original buffer.
 
-Các phương thức bulk put kiểm tra điều kiện trước khi hoàn tất thao tác. Khi gặp lỗi dung lượng hoặc quyền ghi, không nên dựa vào một phần dữ liệu đã được chép; hãy xử lý exception và trạng thái buffer theo hợp đồng API.
+Bulk put methods validate conditions before completing the operation. When a capacity or write-permission error occurs, do not rely on partial data having been copied; handle the exception and buffer state according to the API contract.
 
-## 11. Bảo toàn position của buffer nguồn
+## 11. Preserving the Source Buffer's Position
 
-`put(sourceBuffer)` cập nhật position của nguồn đến limit sau khi copy. Nếu cần giữ nguyên position của nguồn, dùng một view có trạng thái độc lập:
+`put(sourceBuffer)` advances the source's `position` to `limit` after copying. If you need to keep the source's position unchanged, use a view with independent state:
 
 ~~~java
 LongBuffer source = LongBuffer.wrap(new long[] {10L, 20L, 30L});
@@ -410,15 +410,15 @@ System.out.println(sourceView.position()); // 3
 System.out.println(target.position());     // 2
 ~~~
 
-`duplicate()` chia sẻ nội dung với buffer ban đầu nhưng có position, limit và mark riêng. Việc copy làm thay đổi position của `sourceView`, không thay đổi position của `source`.
+`duplicate()` shares content with the original buffer while maintaining separate `position`, `limit`, and `mark`. Copying updates `sourceView`'s position without altering `source`'s position.
 
-Cần lưu ý rằng `duplicate()` không tạo bản sao dữ liệu. Nếu một bên ghi vào vùng nhớ được chia sẻ, bên kia cũng quan sát được thay đổi nội dung theo vùng tương ứng.
+Note that `duplicate()` does not create a copy of the data. If one side writes to the shared memory, the other side observes the content change in the corresponding region.
 
-Nếu cần snapshot độc lập, hãy copy dữ liệu vào buffer hoặc mảng khác; không coi `duplicate()` là deep copy.
+If an independent snapshot is needed, copy the data into a separate buffer or array; do not treat `duplicate()` as a deep copy.
 
-## 12. Ví dụ tổng hợp cho ba loại typed buffer
+## 12. Synthesis Example for All Three Typed Buffers
 
-Ví dụ dưới đây minh họa bulk put từ mảng, từ buffer nguồn và cách đọc lại:
+The following example demonstrates bulk put from arrays, from a source buffer, and reading back:
 
 ~~~java
 import java.nio.DoubleBuffer;
@@ -459,45 +459,45 @@ public class TypedBufferBulkPut {
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-- `LongBuffer` ghi hai phần tử đầu, sau đó ghi hai phần tử từ mảng bắt đầu tại offset 1.
-- `FloatBuffer` nhận phần còn lại của `floatSource`, vì nguồn đã đặt position tại 1.
-- `DoubleBuffer` nhận toàn bộ mảng `double`.
-- Mỗi buffer gọi `flip()` trước khi đọc lại.
-- Kiểu primitive của nguồn và đích luôn tương ứng.
+- `LongBuffer` writes the first two elements, then writes two elements from an array starting at offset 1.
+- `FloatBuffer` receives the remaining portion of `floatSource`, since the source set `position` to 1.
+- `DoubleBuffer` receives the entire `double` array.
+- Each buffer calls `flip()` before reading back.
+- Primitive types of source and destination always match.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-1. **Nhầm `put(array, offset, length)` với `put(array, from, to)`:** tham số thứ ba là số phần tử, không phải cận trên.
-2. **Dùng `capacity()` để tính chỗ trống hiện tại:** bulk put tương đối dựa trên `remaining() = limit - position`.
-3. **Quên position tăng sau khi ghi:** sau bulk put, position đích tiến lên số phần tử đã chép.
-4. **Quên position nguồn thay đổi khi dùng `put(sourceBuffer)`:** nguồn được tiêu thụ đến limit; dùng `duplicate()` nếu cần giữ position ban đầu.
-5. **Ghi quá nhiều phần tử:** kiểm tra số lượng so với remaining hoặc xử lý `BufferOverflowException`.
-6. **Ghi vào read-only buffer:** kiểm tra `isReadOnly()` nếu cần hoặc xử lý `ReadOnlyBufferException`.
-7. **Truyền buffer khác kiểu primitive:** dùng đúng cặp `LongBuffer`/`long[]`, `FloatBuffer`/`float[]`, `DoubleBuffer`/`double[]`.
-8. **Dùng chính buffer đích làm nguồn:** `put(sourceBuffer)` không cho phép source là cùng object với destination.
-9. **Cho rằng `duplicate()` tạo bản sao dữ liệu:** nó chỉ tạo view với trạng thái độc lập; nội dung vẫn được chia sẻ.
-10. **Quên flip trước khi đọc dữ liệu vừa ghi:** sau khi ghi, position đang ở cuối vùng vừa ghi; gọi `flip()` để chuyển sang chế độ đọc.
+1. **Confusing `put(array, offset, length)` with `put(array, from, to)`:** the third parameter is the element count, not an upper bound.
+2. **Using `capacity()` to compute currently available space:** relative bulk put relies on `remaining() = limit - position`.
+3. **Forgetting position advances after writing:** after bulk put, destination `position` advances by the number of elements copied.
+4. **Forgetting source position changes when using `put(sourceBuffer)`:** the source is consumed up to `limit`; use `duplicate()` if you need to preserve the original position.
+5. **Writing too many elements:** check count against `remaining` or handle `BufferOverflowException`.
+6. **Writing to a read-only buffer:** check `isReadOnly()` if needed or handle `ReadOnlyBufferException`.
+7. **Passing a buffer of a different primitive type:** use matching pairs `LongBuffer`/`long[]`, `FloatBuffer`/`float[]`, `DoubleBuffer`/`double[]`.
+8. **Using the destination buffer itself as source:** `put(sourceBuffer)` does not allow `source` to be the same object as `destination`.
+9. **Assuming `duplicate()` copies data:** it only creates a view with independent state; content remains shared.
+10. **Forgetting to flip before reading written data:** after writing, `position` sits at the end of the written region; call `flip()` to switch to read mode.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Tạo `LongBuffer` có capacity 8, ghi một mảng 5 phần tử bằng `put(array)`. Ghi lại position, limit và remaining.
-2. Dùng `put(array, offset, length)` để chép ba phần tử giữa của một mảng `long[]`.
-3. Tạo `FloatBuffer` nguồn, thay đổi position của nguồn rồi dùng `put(sourceBuffer)`. Quan sát position của cả hai buffer sau copy.
-4. Làm lại bài trên với `DoubleBuffer`.
-5. Thử ghi nhiều phần tử hơn `target.remaining()` và quan sát `BufferOverflowException`.
-6. Tạo read-only buffer rồi gọi bulk put. Quan sát `ReadOnlyBufferException`.
-7. Dùng `duplicate()` để copy dữ liệu nhưng giữ nguyên position của buffer nguồn.
-8. Giải thích vì sao `put(array, offset, length)` không làm thay đổi mảng nguồn.
-9. Viết helper kiểm tra đủ chỗ bằng `remaining()` trước khi gọi bulk put.
-10. Giải thích vì sao `FloatBuffer` không nhận trực tiếp một `double[]` hoặc `DoubleBuffer`.
+1. Create a `LongBuffer` with capacity 8 and write a 5-element array using `put(array)`. Record `position`, `limit`, and `remaining`.
+2. Use `put(array, offset, length)` to copy the middle three elements of a `long[]` array.
+3. Create a source `FloatBuffer`, change its `position`, and use `put(sourceBuffer)`. Observe both buffers' positions after copying.
+4. Repeat the previous exercise with `DoubleBuffer`.
+5. Try writing more elements than `target.remaining()` and observe `BufferOverflowException`.
+6. Create a read-only buffer and call bulk put. Observe `ReadOnlyBufferException`.
+7. Use `duplicate()` to copy data while keeping the source buffer's `position` unchanged.
+8. Explain why `put(array, offset, length)` does not modify the source array.
+9. Write a helper checking sufficient space with `remaining()` before calling bulk put.
+10. Explain why `FloatBuffer` does not directly accept a `double[]` or `DoubleBuffer`.
 
-## Ghi nhớ
+## Key Takeaways
 
-`LongBuffer`, `FloatBuffer` và `DoubleBuffer` hỗ trợ bulk put từ mảng primitive cùng kiểu hoặc từ một buffer nguồn cùng kiểu. `put(array)` chép toàn bộ mảng; `put(array, offset, length)` chép một đoạn; `put(sourceBuffer)` chép phần còn lại từ position đến limit của nguồn. Với bulk put tương đối, position của đích tăng theo số phần tử ghi; khi nguồn là buffer, position nguồn cũng tiến đến limit sau khi copy thành công. Dung lượng có thể ghi được xác định bởi `remaining()`, không phải chỉ capacity. Buffer đích read-only gây `ReadOnlyBufferException`, thiếu chỗ gây `BufferOverflowException`, và vùng mảng sai gây `IndexOutOfBoundsException`. Dùng `duplicate()` khi cần position độc lập mà vẫn chia sẻ nội dung; dùng bản copy riêng nếu cần dữ liệu độc lập. Đây là API NIO ổn định và tiếp tục áp dụng trong Java hiện đại.
+`LongBuffer`, `FloatBuffer`, and `DoubleBuffer` support bulk put from primitive arrays or source buffers of the same type. `put(array)` copies the entire array; `put(array, offset, length)` copies a slice; `put(sourceBuffer)` copies the remaining region from `position` to `limit` of the source. For relative bulk put, destination `position` advances by the number of elements written; when the source is a buffer, source `position` also advances to `limit` upon success. Writable capacity is determined by `remaining()`, not merely `capacity`. Read-only destinations trigger `ReadOnlyBufferException`, insufficient space triggers `BufferOverflowException`, and invalid array ranges trigger `IndexOutOfBoundsException`. Use `duplicate()` when independent positions are needed while sharing content; make an explicit copy if independent data is required. These are stable NIO APIs and continue to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Java API – LongBuffer](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/LongBuffer.html)
 - [Java API – FloatBuffer](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/FloatBuffer.html)

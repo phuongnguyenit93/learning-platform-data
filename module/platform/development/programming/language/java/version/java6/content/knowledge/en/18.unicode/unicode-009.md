@@ -1,69 +1,69 @@
-# Unicode: Giới hạn chuẩn hóa đối với bảo mật tên và ký tự dễ nhầm
+# Unicode: Limitations of Normalization for Name Security and Confusable Characters
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Tên đăng nhập, tên tài khoản, tên miền, định danh tổ chức và tên hiển thị có thể chứa Unicode. Việc hai tên **trông giống nhau** nhưng có dãy ký tự khác nhau tạo ra các rủi ro như mạo danh, đăng ký tên gần giống thương hiệu, nhầm lẫn trong giao diện hoặc va chạm khóa dữ liệu sau khi chuyển đổi.
+Usernames, account names, domain names, organization identifiers, and display names can contain Unicode. When two names **look alike** yet have different character sequences, it creates risks such as impersonation, registering lookalike brand names, UI confusion, or data key collisions after transformation.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt **canonical equivalence**, **compatibility equivalence** và **visual confusability**. Chúng không phải một bài toán.
-- Giải thích giới hạn của `java.text.Normalizer.normalize(...)` và `isNormalized(...)`: **NFC/NFKC không phải bộ phát hiện mọi tên gây nhầm lẫn hay lớp phòng vệ bảo mật đầy đủ**.
-- Nhận ra homograph giữa chữ Latin và Cyrillic, ký tự fullwidth, ligature, ký tự có thể biến mất trong cách hiển thị, ký tự định dạng vô hình và những khác biệt giữa các hệ chữ viết.
-- Thiết kế **identifier profile** (tập ký tự được phép, độ dài, chữ hoa/thường, normalization form, ký tự cấm, quy tắc uniqueness), xử lý rủi ro Unicode theo ngữ cảnh thay vì áp dụng một mẹo chung.
-- Hiểu cách **Unicode Technical Standard #39 (UTS #39)** cung cấp cơ chế confusable detection, mixed-script checks và restriction levels; nhận biết rằng skeleton dành cho **so sánh nội bộ**, không dùng làm tên hiển thị hoặc tự động thay tên tài khoản.
-- Viết ví dụ Java 17+ chạy được, kiểm thử thực tế các ca **Unicode tương đương**, **ký tự nhìn giống nhưng không tương đương**, **chuẩn hóa có thể thay đổi ký tự**, **kiểm tra raw input trước khi biến đổi**, và một profile đăng nhập ASCII có giới hạn rõ ràng.
-- Lập checklist kiểm thử dữ liệu tên, chính sách migration/collision và bảo vệ giao diện, đồng thời **không loại trừ tùy tiện các ngôn ngữ hợp lệ** nếu sản phẩm có nhu cầu hỗ trợ Unicode.
+- Distinguish **canonical equivalence**, **compatibility equivalence**, and **visual confusability**. They are not the same problem.
+- Explain the limitations of `java.text.Normalizer.normalize(...)` and `isNormalized(...)`: **NFC/NFKC are neither detectors for all confusing names nor a complete security defense**.
+- Recognize Latin–Cyrillic homographs, fullwidth characters, ligatures, characters that can vanish visually, invisible format characters, and cross-script differences.
+- Design an **identifier profile** (allowed character set, length, case, normalization form, forbidden characters, uniqueness rules), addressing Unicode risks by context rather than applying a single generic trick.
+- Understand how **Unicode Technical Standard #39 (UTS #39)** provides confusable detection, mixed-script checks, and restriction levels; recognize that skeletons are for **internal comparison**, not for display names or automatically renaming accounts.
+- Write a runnable Java 17+ example testing **Unicode equivalence**, **lookalike yet non-equivalent characters**, **normalizations that alter characters**, **checking raw input before transformation**, and a strictly scoped ASCII login profile.
+- Build a test checklist for name data, migration/collision policies, and UI protections while **not arbitrarily excluding valid languages** when the product needs Unicode support.
 
-**Ngữ cảnh:** chủ đề *Unicode*. Bài học dùng những API và tiêu chuẩn **hiện hành**, bao gồm `java.text.Normalizer` của Java SE 26, Unicode Standard Annex #15, Unicode Standard Annex #31 và Unicode Technical Standard #39 bản Unicode 18.0. Không áp dụng giải pháp không còn phù hợp với Java/Unicode hiện đại.
+**Context:** *Unicode* topic. This lesson uses **current** APIs and standards, including `java.text.Normalizer` in Java SE 26, Unicode Standard Annex #15, Unicode Standard Annex #31, and Unicode Technical Standard #39 for Unicode 18.0. It does not apply solutions unsuitable for modern Java/Unicode.
 
-## 1. Vì sao Unicode normalization chưa đủ bảo vệ tên?
+## 1. Why Is Unicode Normalization Alone Insufficient to Protect Names?
 
-Một hệ thống chỉ dùng:
+A system that only calls:
 
 ```java
 String key = Normalizer.normalize(input, Normalizer.Form.NFC);
 ```
 
-đã giải quyết **một phần quan trọng**: những dãy ký tự Unicode *canonically equivalent* có thể đi về cùng dạng NFC. Nhưng nó **không** trả lời được:
+solves **one important part**: *canonically equivalent* character sequences converge to the same NFC form. Yet it **cannot** answer:
 
-- Người dùng nhập một chữ **Cyrillic а** (`U+0430`) trông rất giống chữ **Latin a** (`U+0061`) hay không?
-- Chuỗi có ký tự **ZERO WIDTH JOINER** (`U+200D`) hoặc những control/format characters khó quan sát hay không?
-- Chuỗi có trộn hai hệ chữ viết bất thường, hoặc tạo tên rất giống tài khoản đã tồn tại, hay không?
-- Tên có phù hợp quy tắc riêng của **username**, **display name**, **domain name** hay **mật khẩu** hay không?
-- Chuẩn hóa có làm hai tài khoản đang khác nhau thành **một khóa duy nhất**, gây collision hay không?
-- Hai chuỗi có giống nhau khi hiển thị bằng font, trình duyệt và thứ tự bidirectional (bidi) đang sử dụng không?
+- Did the user enter a **Cyrillic а** (`U+0430`) that closely resembles **Latin a** (`U+0061`)?
+- Does the string contain **ZERO WIDTH JOINER** (`U+200D`) or hard-to-spot control/format characters?
+- Does the string mix two scripts unusually, or create a name very similar to an existing account?
+- Does the name conform to specific rules for **username**, **display name**, **domain name**, or **password**?
+- Does normalization collapse two distinct accounts into **one unique key**, causing a collision?
+- Do two strings look identical when rendered with the active font, browser, and bidirectional (bidi) ordering?
 
 ```text
-Input Unicode
+Unicode Input
     |
     +--> Normalization (UAX #15)
     |       canonical / compatibility equivalence
     |
-    +--> Identifier profile (UAX #31 / policy ứng dụng)
-    |       tập ký tự, độ dài, case, dấu, quy tắc loại trừ
+    +--> Identifier profile (UAX #31 / application policy)
+    |       character set, length, case, marks, exclusion rules
     |
     +--> Unicode security checks (UTS #39)
     |       confusables, restriction levels, script mixing...
     |
     +--> Business/security checks
-            uniqueness, tên được bảo vệ, cảnh báo mạo danh,
-            màn hình hiển thị, quy trình xử lý xung đột
+            uniqueness, protected names, impersonation warnings,
+            UI display, conflict-resolution workflows
 ```
 
-**Không thay thế toàn bộ sơ đồ bằng một lệnh `normalize`.** Normalization chỉ là một phép biến đổi Unicode; bảo mật tên là việc xác định **những tên nào được chấp nhận, được gán cho ai và được hiển thị/so sánh ra sao**.
+**Never replace the entire diagram with a single `normalize` call.** Normalization is only a Unicode transformation; name security is deciding **which names are accepted, assigned to whom, and how they are displayed/compared**.
 
-## 2. Ba khái niệm dễ nhầm: canonical, compatibility và confusable
+## 2. Three Easily Confused Concepts: Canonical, Compatibility, and Confusable
 
-### 2.1. Canonical equivalence
+### 2.1. Canonical Equivalence
 
-Một chữ có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc bằng base letter + combining mark:
+An accented letter can be represented by a precomposed character or by base letter + combining mark:
 
 ```text
 U+00E9        "é"
 U+0065 U+0301 "e" + COMBINING ACUTE ACCENT
 ```
 
-Hai dạng này **canonically equivalent**. Ví dụ:
+These two forms are **canonically equivalent**. Example:
 
 ```java
 String one = "caf\u00E9";
@@ -77,16 +77,16 @@ boolean sameNfc =
 // sameNfc == true
 ```
 
-Đây là đoạn minh họa trong method, không phải một chương trình `main` độc lập. `String.equals` so nội dung code units; nó **không tự normalize**.
+This is an illustrative snippet inside a method, not a standalone `main` program. `String.equals` compares code unit contents; it **does not normalize automatically**.
 
-Canonical normalization còn phải xử lý thứ tự các dấu kết hợp theo Unicode. Không nên tự “xóa dấu rồi ghép lại” để mô phỏng NFC/NFD.
+Canonical normalization must also handle the ordering of combining marks per Unicode. Never “strip accents then re-add” to mimic NFC/NFD.
 
-### 2.2. Compatibility equivalence
+### 2.2. Compatibility Equivalence
 
-Có những ký tự không tương đương canonical nhưng được Unicode khai báo **tương đương theo mục đích tương thích** (compatibility). Ví dụ:
+Some characters are not canonically equivalent yet are declared by Unicode as **equivalent for compatibility purposes**. Examples:
 
-- `U+FF21 FULLWIDTH LATIN CAPITAL LETTER A` (Ａ) và `U+0041 LATIN CAPITAL LETTER A` (A).
-- `U+FB03 LATIN SMALL LIGATURE FFI` (ﬃ) và chuỗi `ffi`.
+- `U+FF21 FULLWIDTH LATIN CAPITAL LETTER A` (Ａ) and `U+0041 LATIN CAPITAL LETTER A` (A).
+- `U+FB03 LATIN SMALL LIGATURE FFI` (ﬃ) and the sequence `ffi`.
 
 ```java
 String fullwidthA = "\uFF21";
@@ -101,22 +101,22 @@ boolean sameNfkc =
             .equals(asciiA); // true
 ```
 
-**NFKC/NFKD có thể làm mất những khác biệt** mà NFC/NFD giữ nguyên. Với một hệ thống muốn gộp chữ fullwidth/ASCII khi lập khóa tìm kiếm, đây có thể là đặc tính hữu ích. Với tên pháp lý, dữ liệu cần bảo toàn hoặc những không gian tên có semantics riêng, việc gộp có thể là thay đổi không mong muốn.
+**NFKC/NFKD can lose distinctions** that NFC/NFD preserve. For a system wanting to fold fullwidth/ASCII when building search keys, this can be useful. For legal names, data requiring preservation, or namespaces with specific semantics, folding may be an unwanted change.
 
-Bốn form vẫn được Java hỗ trợ:
+All four forms remain supported by Java:
 
-| Form | Tương đương được xử lý | Kết quả |
+| Form | Equivalence Handled | Result |
 | --- | --- | --- |
-| `NFC` | Canonical | Phân rã rồi kết hợp canonical khi có thể |
-| `NFD` | Canonical | Phân rã canonical và chuẩn hóa thứ tự dấu |
-| `NFKC` | Compatibility (bao gồm canonical) | Phân rã compatibility rồi kết hợp canonical |
-| `NFKD` | Compatibility (bao gồm canonical) | Phân rã compatibility |
+| `NFC` | Canonical | Decomposes then canonically composes when possible |
+| `NFD` | Canonical | Canonically decomposes and normalizes mark order |
+| `NFKC` | Compatibility (including canonical) | Compatibility-decomposes then canonically composes |
+| `NFKD` | Compatibility (including canonical) | Compatibility-decomposes |
 
-Không có một form duy nhất đảm bảo phù hợp **mọi loại định danh**. Unicode UAX #15 và UAX #31 trình bày những lựa chọn theo mục đích.
+No single form guarantees suitability for **all identifier types**. Unicode UAX #15 and UAX #31 present choices by purpose.
 
-### 2.3. Visual confusability / homoglyph
+### 2.3. Visual Confusability / Homoglyphs
 
-Tên `paypal` (toàn chữ Latin) và `p\u0430ypal` (ký tự thứ hai **U+0430 CYRILLIC SMALL LETTER A**) có thể trông gần như nhau trong nhiều font. Nhưng `a` Latin và `а` Cyrillic là những ký tự **khác nhau**, không canonically hay compatibility equivalent trong ví dụ này.
+The name `paypal` (all Latin) and `p\u0430ypal` (second character **U+0430 CYRILLIC SMALL LETTER A**) can look nearly identical in many fonts. Yet Latin `a` and Cyrillic `а` are **different characters**, neither canonically nor compatibility equivalent in this example.
 
 ```java
 String genuine = "paypal";
@@ -133,40 +133,40 @@ boolean sameNfkc =
 // false
 ```
 
-Đó là rủi ro **visual confusable** mà chỉ gọi `normalize` không nhận diện được. Trong UTS #39, confusable detection là một cơ chế riêng; không nên tự suy luận “NFKC không sửa được thì không có rủi ro”.
+That is a **visual confusable** risk that simply calling `normalize` does not detect. In UTS #39, confusable detection is a separate mechanism; do not assume “if NFKC didn't catch it, there is no risk”.
 
-**Vì sao chúng vẫn khác?** Một chữ cái Cyrillic thực sự có vai trò ngôn ngữ riêng, không phải một bản copy lỗi của chữ Latin. Chỉ vì nét chữ có thể giống nhau không có nghĩa Unicode phải biến chúng thành cùng một code point. Bảo vệ tên phải **không làm hỏng nội dung đa ngôn ngữ**.
+**Why do they remain distinct?** A Cyrillic letter serves its own linguistic role, not as a broken copy of a Latin letter. Just because shapes can look similar does not mean Unicode should merge them into the same code point. Name protection must **avoid breaking multilingual content**.
 
-### 2.4. So sánh nhanh
+### 2.4. Quick Comparison
 
-| Cặp / hiện tượng | `NFC` gộp? | `NFKC` gộp? | Cần thêm chính sách bảo mật? |
+| Pair / Phenomenon | Does `NFC` fold? | Does `NFKC` fold? | Additional Security Policy Needed? |
 | --- | --- | --- | --- |
-| `é` và `e + U+0301` | Có | Có | Vẫn cần quy tắc tên/uniqueness |
-| `Ａ` và `A` | Không | Có | Có, vì có thể gây collision |
-| `ﬃ` và `ffi` | Không | Có | Có, vì mất compatibility distinction |
-| Latin `a` và Cyrillic `а` | Không | Không | Có, cần confusable/mixed-script policy |
-| Chuỗi có `U+200D` vô hình | Không tự loại bỏ | Không tự loại bỏ | Có, theo ngữ cảnh của hệ chữ viết |
-| Tên khác chữ hoa/thường | Không tự case-fold | Không thay hoàn toàn full case-fold | Có, nếu tên được thiết kế case-insensitive |
+| `é` and `e + U+0301` | Yes | Yes | Still need naming/uniqueness rules |
+| `Ａ` and `A` | No | Yes | Yes, because it can cause collisions |
+| `ﬃ` and `ffi` | No | Yes | Yes, because compatibility distinction is lost |
+| Latin `a` and Cyrillic `а` | No | No | Yes, needs confusable/mixed-script policy |
+| String with invisible `U+200D` | Not removed | Not removed | Yes, according to script context |
+| Names differing in case | Does not case-fold | Does not replace full case-fold | Yes, if names are designed case-insensitive |
 
-**NFKC không phải “phát hiện confusable”**. Ngay cả khi một số ký tự được gộp, những trường hợp khác vẫn là các tên khác nhau ở mức code points nhưng dễ bị người dùng nhìn nhầm.
+**NFKC is not “confusable detection”**. Even when some characters fold, others remain distinct code points yet are easily misread by users.
 
-## 3. Giới hạn của `java.text.Normalizer`
+## 3. Limitations of `java.text.Normalizer`
 
-`java.text.Normalizer` là API chuẩn hiện hành trong `java.base`, với hai phương thức quan trọng:
+`java.text.Normalizer` is the current standard API in `java.base`, with two key methods:
 
 ```java
 Normalizer.isNormalized(text, Normalizer.Form.NFC);
 Normalizer.normalize(text, Normalizer.Form.NFC);
 ```
 
-- `isNormalized(...)` kiểm tra chuỗi đã ở một normal form cụ thể hay chưa; không xác nhận chuỗi **an toàn** để làm username.
-- `normalize(...)` biến đổi dãy ký tự theo form; không kiểm tra tên được cấp phép, script, lịch sử quyền sở hữu hay danh sách tên được bảo vệ.
-- `String` bất biến: normalize trả chuỗi đầu ra, **không sửa input**.
-- Có thể normalize Unicode đúng quy tắc mà kết quả **vẫn chứa ký tự nguy hiểm hoặc khó hiểu trong một ngữ cảnh cụ thể**.
-- Normalization không phải case folding hoàn chỉnh, không phải spell checking, không phải transliteration tiếng Việt, không phải bộ lọc HTML/SQL và không phải bộ xử lý bidi.
-- Dữ liệu đã normalized có thể đổi sau khi nối với đoạn Unicode khác; nếu quy tắc đòi hỏi normal form thì cần normalize lại **giá trị hoàn chỉnh** khi cần.
+- `isNormalized(...)` checks whether a string is already in a specific normal form; it does not verify the string is **safe** as a username.
+- `normalize(...)` transforms the character sequence per form; it does not check permitted names, scripts, ownership history, or protected-name lists.
+- `String` is immutable: normalize returns an output string and **does not mutate the input**.
+- Text can be properly Unicode-normalized yet **still contain dangerous or misleading characters in a specific context**.
+- Normalization is not complete case folding, spell checking, Vietnamese transliteration, HTML/SQL filtering, or bidi handling.
+- Already-normalized data can change after concatenation with another Unicode segment; if rules require a normal form, re-normalize **the full value** when needed.
 
-Ví dụ một chuỗi có `ZERO WIDTH JOINER`:
+Example string with `ZERO WIDTH JOINER`:
 
 ```java
 String invisible = "us\u200Der";
@@ -176,24 +176,24 @@ boolean remains =
         nfc.contains("\u200D"); // true
 ```
 
-`U+200D` không tự biến mất trong trường hợp này. **Không nên tự động xóa tất cả ký tự format vô hình trong mọi ngôn ngữ**: joiners có vai trò hợp lệ trong một số hệ chữ viết và emoji sequences. Chính sách phải phụ thuộc loại trường nhập và người dùng cần hỗ trợ.
+`U+200D` does not disappear here. **Do not automatically strip all invisible format characters in every language**: joiners serve legitimate roles in certain scripts and emoji sequences. Policy must depend on input field type and supported user base.
 
-### `isNormalized == true` không phải một điều kiện bảo mật
+### `isNormalized == true` Is Not a Security Condition
 
-Một nickname có chữ Cyrillic nhìn giống Latin có thể hoàn toàn NFC, đồng thời vẫn tạo nguy cơ mạo danh. Vì vậy:
+A nickname containing Cyrillic letters resembling Latin can be completely NFC while still posing an impersonation risk. Therefore:
 
 ```java
 if (Normalizer.isNormalized(input, Normalizer.Form.NFC)) {
-    // Chỉ biết input đã NFC.
-    // KHÔNG suy ra input an toàn hoặc không gây nhầm lẫn.
+    // Only know input is already NFC.
+    // DO NOT infer input is safe or non-confusable.
 }
 ```
 
-Đây là ví dụ minh họa luồng logic. Không gộp “đã NFC” và “được cấp phát làm username” thành cùng một boolean.
+This illustrates the logic flow. Do not conflate “is NFC” and “safe to issue as a username” into the same boolean.
 
-## 4. Tại sao phải nghĩ đến normalization *trước và sau* validation?
+## 4. Why Consider Normalization *Before and After* Validation?
 
-Một bẫy tinh vi: **ngay NFC cũng có thể thay đổi một số ký tự không phải ASCII thành ASCII** theo canonical mapping. Ví dụ **`U+212A KELVIN SIGN` (K)** có canonical decomposition về chữ **K** (`U+004B`).
+A subtle trap: **even NFC can convert certain non-ASCII characters into ASCII** via canonical mapping. For example, **`U+212A KELVIN SIGN` (K)** has a canonical decomposition to the letter **K** (`U+004B`).
 
 ```java
 String raw = "\u212Aen";
@@ -202,64 +202,64 @@ String afterNfc = Normalizer.normalize(raw, Normalizer.Form.NFC);
 // afterNfc.equals("Ken") == true
 ```
 
-Giả sử mục tiêu an ninh là **chỉ chấp nhận đầu vào gõ từ tập chữ ASCII**. Nếu ứng dụng chỉ normalize rồi kiểm tra:
+Suppose the security goal is **accepting only inputs typed from the ASCII character set**. If the application normalizes first and then validates:
 
 ```java
 String key = Normalizer.normalize(input, Normalizer.Form.NFC);
 
 if (key.matches("[A-Za-z0-9_]{3,20}")) {
-    // ĐÃ BỎ QUA việc input ban đầu có thật sự ASCII không.
+    // SKIPPED checking whether the original input was truly ASCII.
 }
 ```
 
-thì `"\u212Aen"` có thể qua được kiểm tra vì đã biến thành `"Ken"`. Đó là **khác biệt giữa “chỉ cho phép ký tự ASCII trong kết quả canonical” và “chỉ cho phép ASCII trong đầu vào gốc”**.
+then `"\u212Aen"` passes the check because it became `"Ken"`. That is the **difference between “allowing only ASCII characters in the canonical output” and “allowing only ASCII in raw input”**.
 
-**Cả hai lựa chọn có thể hợp lệ tùy sản phẩm**, nhưng phải ghi rõ lựa chọn nào là contract:
+**Both choices can be valid depending on the product**, yet the contract must state which one applies:
 
-- **Profile A — raw ASCII-only:** reject đầu vào ngoài ASCII **trước** khi có phép biến đổi có thể thu hẹp ký tự. Phù hợp với một số username máy móc/quản trị, nhưng hạn chế người dùng đa ngôn ngữ.
-- **Profile B — canonical-key ASCII:** có thể chấp nhận một số ký tự Unicode ánh xạ thành ASCII, nếu policy đã công bố và các trường hợp collision được xử lý. Không được gọi đây là “raw ASCII-only”.
-- **Profile C — Unicode user names:** chọn subset ký tự Unicode, normalization/case handling, confusable checks và quy trình xử lý tên đã tồn tại. Không thể được xây đúng chỉ bằng regex ASCII.
+- **Profile A — raw ASCII-only:** reject non-ASCII input **before** any transformation that might narrow characters. Suitable for certain machine/admin usernames, though restrictive for multilingual users.
+- **Profile B — canonical-key ASCII:** may accept certain Unicode characters mapping to ASCII, if the policy is documented and collisions are handled. Must not be called “raw ASCII-only”.
+- **Profile C — Unicode usernames:** select an allowed Unicode subset, normalization/case handling, confusable checks, and existing-name conflict procedures. Cannot be built properly with an ASCII regex alone.
 
-Khi áp dụng validation nhiều bước, cần xem xét **cả biểu diễn thô lẫn biểu diễn canonical**, bởi một phép biến đổi có thể làm xuất hiện hoặc che đi điều kiện mà một bước kiểm tra khác coi là quan trọng.
+When applying multi-step validation, consider **both the raw representation and the canonical representation**, because a transformation can reveal or mask conditions that another validation step relies on.
 
-## 5. Xác định đối tượng bảo vệ và namespace trước khi chọn quy tắc
+## 5. Identify Protected Entities and Namespaces Before Choosing Rules
 
-Cùng một chuỗi có thể hợp lệ ở trường này và không hợp lệ ở trường khác:
+The same string can be valid in one field and invalid in another:
 
-| Loại chuỗi | Mục tiêu | Chính sách gợi ý |
+| String Type | Goal | Recommended Policy |
 | --- | --- | --- |
-| **Username/login handle** | Phân biệt tài khoản, tránh mạo danh, uniqueness | Identifier profile rõ; normalization và case policy nhất quán; protected names, collision/confusable warnings |
-| **Display name** | Hiển thị tên người dùng theo ngôn ngữ thực tế | Hỗ trợ Unicode rộng hơn; bảo toàn cách viết hợp lệ; xử lý ký tự điều khiển/hiển thị, báo giả mạo nhãn chính thức |
-| **Tên tổ chức/nhãn đã xác thực** | Chống người khác mạo danh nhãn đáng tin | Quy trình cấp quyền, verified badge, reserved names và các cảnh báo confusable |
-| **Domain/hostname** | Nhận diện đích network đúng với chuẩn domain | Dùng IDNA/UTS #46 tùy giao thức và thư viện phù hợp; không tự gọi NFKC rồi gán là domain an toàn |
-| **Email address** | Xác định hộp thư chính xác | Phân biệt phần local và domain; không tự áp dụng một luật lowercase/normalize chung cho toàn địa chỉ |
-| **Password/secret/token** | Kiểm tra chính xác dữ liệu xác thực | Theo giao thức/chuẩn xử lý secret; không tự normalize hay casefold làm mất phân biệt khi chưa có contract |
-| **Filename/path** | Truy cập đúng tài nguyên trên filesystem | Cân nhắc cách so tên của hệ thống đích; xử lý path traversal/permission riêng, không dựa vào NFC/NFKC để chống traversal |
+| **Username/login handle** | Distinguish accounts, prevent impersonation, uniqueness | Clear identifier profile; consistent normalization and case policy; protected names, collision/confusable warnings |
+| **Display name** | Show user's name in their actual language | Broader Unicode support; preserve valid spellings; handle control/display characters; flag spoofing of official labels |
+| **Organization / verified label** | Prevent impersonating trusted entities | Authorization workflow, verified badges, reserved names, and confusable alerts |
+| **Domain/hostname** | Identify network target per domain standards | Use IDNA/UTS #46 per protocol with suitable libraries; do not call NFKC and treat as a safe domain |
+| **Email address** | Identify exact mailbox | Distinguish local part and domain; do not apply one global lowercase/normalize rule across the whole address |
+| **Password/secret/token** | Verify exact credentials | Follow secret protocol/standards; do not normalize or casefold away distinctions without a contract |
+| **Filename/path** | Access the right filesystem resource | Account for target filesystem matching; handle path traversal/permissions separately; do not rely on NFC/NFKC against traversal |
 
-Đặc biệt, **display name Unicode không nên bị ép vào ASCII** chỉ vì một ví dụ minh họa security profile. Người Việt cần được viết tên có dấu; người dùng các hệ chữ viết khác cũng có nhu cầu tương tự. Một sản phẩm có thể dùng **username kỹ thuật hẹp** và **display name Unicode rộng** với những biện pháp bảo vệ hiển thị riêng.
+In particular, **Unicode display names should not be forced into ASCII** merely because an example illustrates a strict security profile. Vietnamese users need accented names; users of other scripts have the same need. A product can pair a **narrow technical username** with a **broad Unicode display name** guarded by appropriate UI protections.
 
-### Bài học về nguyên tắc “không gây hại cho người dùng hợp lệ”
+### Lesson on “Do No Harm to Legitimate Users”
 
-- Một tên Cyrillic **hoàn toàn hợp lệ** trong ngôn ngữ sử dụng Cyrillic.
-- Một chuỗi trộn Latin và Han/Kana có thể là cách viết bình thường của một số ngôn ngữ.
-- Một joiner có thể cần cho một chữ viết nhất định; cấm vô điều kiện khiến người dùng không nhập được tên đúng.
-- Những tên có hình thức gần nhau không nhất thiết là cùng tài khoản hoặc hành vi tấn công.
+- A Cyrillic name is **completely valid** in languages using Cyrillic.
+- Mixing Latin and Han/Kana can be normal writing in certain languages.
+- A joiner can be required in certain scripts; banning it unconditionally blocks users from typing valid names.
+- Visually similar names do not automatically mean the same account or malicious intent.
 
-Cảnh báo confusable là **tín hiệu rủi ro**, không tự động là bằng chứng ý định xấu. Cách xử lý (cảnh báo, yêu cầu lựa chọn tên khác, xác minh bổ sung, hạn chế dùng nhãn chính thức) nên dựa vào loại dịch vụ và chi phí false positives.
+Confusable flags are **risk signals**, not automatic proof of bad intent. Responses (warnings, asking for another name, extra verification, restricting official badges) should match the service type and false-positive cost.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: normalization và một ASCII username profile
+## 6. Complete Java 17+ Example: Normalization and an ASCII Username Profile
 
-Ví dụ chạy độc lập sau dùng duy nhất **Java SE**, không cần ICU4J hay thư viện ngoài. Mục đích là chứng minh:
+The following standalone example uses only **Java SE**, with no ICU4J or external libraries. It demonstrates:
 
-1. Canonical equivalents khác raw bytes nhưng giống nhau sau NFC.
-2. Latin/Cyrillic confusables có thể **vẫn khác** sau cả NFC và NFKC.
-3. NFKC chuyển fullwidth A và ligature theo compatibility mapping.
-4. NFC có thể chuyển Kelvin sign về K.
-5. Một **strict raw ASCII profile** từ chối ký tự ngoài tập cho phép **trước** khi normalize và lowercase.
-6. Zero width joiner không bị NFC xóa.
-7. Chính sách username tiếng Anh hẹp không đồng nghĩa một tên Unicode tiếng Việt có dấu “không an toàn”; nó chỉ **nằm ngoài profile chủ động chọn**.
+1. Canonical equivalents differ in raw bytes yet match after NFC.
+2. Latin/Cyrillic confusables **remain distinct** after both NFC and NFKC.
+3. NFKC converts fullwidth A and ligatures via compatibility mappings.
+4. NFC can convert Kelvin sign into K.
+5. A **strict raw ASCII profile** rejects characters outside the allowed set **before** normalizing and lowercasing.
+6. Zero width joiner is not removed by NFC.
+7. A narrow English username policy does not mean an accented Vietnamese Unicode name is “unsafe”; it is simply **outside the deliberately chosen profile**.
 
-Tạo file **`SecureNamesDemo.java`** với toàn bộ nội dung dưới đây:
+Create **`SecureNamesDemo.java`** with the full content below:
 
 ```java
 import java.text.Normalizer;
@@ -344,18 +344,18 @@ public final class SecureNamesDemo {
 }
 ```
 
-### 6.1. Cách chạy
+### 6.1. How to Run
 
-Đứng ở thư mục chứa file `SecureNamesDemo.java`. Dùng **JDK 17 hoặc cao hơn**:
+From the directory containing `SecureNamesDemo.java`, using **JDK 17 or higher**:
 
 ```bash
 javac --release 17 SecureNamesDemo.java
 java SecureNamesDemo
 ```
 
-Tên file phải là `SecureNamesDemo.java` vì lớp public có tên `SecureNamesDemo`. Mã chỉ dùng `java.text`, `java.util`, `java.util.regex` và các lớp trong `java.lang` có sẵn, không cần cấu hình dependency.
+The filename must be `SecureNamesDemo.java` because the public class is named `SecureNamesDemo`. The code uses only built-in `java.text`, `java.util`, `java.util.regex`, and `java.lang` classes, with no dependency configuration needed.
 
-### 6.2. Kết quả đã kiểm thử thực tế trên OpenJDK 24
+### 6.2. Verified Actual Output on OpenJDK 24
 
 ```text
 canonicalRawDifferent=true
@@ -378,31 +378,31 @@ unicodeWordDeniedByAsciiPolicy=true
 normalizedKeyStable=true
 ```
 
-Đây là **18 phép kiểm tra** từ chương trình đã được biên dịch bằng `javac --release 17` và chạy với JDK 24. `check(...)` ném `AssertionError` nếu điều kiện sai, nên mỗi dòng `...=true` là một điều kiện thật sự đã đạt chứ không chỉ là kết quả được in mặc định. Chương trình không cần in những ký tự dễ nhầm lên console; các mẫu nhạy về hiển thị được biểu diễn bằng Unicode escape trong Java source.
+These are **18 checks** from the program compiled with `javac --release 17` and run on JDK 24. `check(...)` throws `AssertionError` if any condition fails, so every `...=true` line represents a genuinely verified check rather than hard-coded output. The program avoids printing lookalike characters to the console; display-sensitive samples are expressed with Unicode escapes in Java source.
 
-### 6.3. Cách đọc kết quả
+### 6.3. Interpreting the Output
 
-| Kết quả | Ý nghĩa |
+| Output | Meaning |
 | --- | --- |
-| `canonicalRawDifferent`, `canonicalEqualAfterNfc` | Hai cách mã hóa của é khác nhau trước, giống nhau sau NFC. |
-| `confusableStillDifferentNfc/Nfkc` | Cyrillic а không bị NFC/NFKC biến thành Latin a trong ví dụ. |
-| `lookalikeContainsCyrillic` | Có thể xem code point `U+0430` thuộc Unicode script CYRILLIC. |
-| `fullwidthStillDifferentNfc` | NFC không gộp fullwidth A với ASCII A. |
-| `fullwidthEqualAfterNfkc` | NFKC gộp A fullwidth với ASCII A theo compatibility mapping. |
-| `ligatureChangedNfkc` | Ligature `ﬃ` được NFKC chuyển thành `ffi`. |
-| `kelvinMapsAfterNfc` | Ngay NFC cũng có canonical mapping `K` → `K`. |
-| `asciiKeyCasePolicy` | Profile username đã chọn biến các chữ ASCII hoa thành thường. |
-| `mixedScriptDeniedByProfile` | Strict raw ASCII policy từ chối tên có Cyrillic а. |
-| `fullwidthDeniedByProfile` | Raw ASCII policy từ chối fullwidth ngay từ input. |
-| `kelvinDeniedByRawProfile` | Dù có thể trở thành ASCII sau NFC, ký tự `K` vẫn bị từ chối trước biến đổi. |
-| `zwjPreservedByNfc` | NFC không tự loại bỏ `U+200D`. |
-| `invisibleDeniedByProfile` | Strict ASCII profile từ chối tên có joiner. |
-| `unicodeWordDeniedByAsciiPolicy` | Tên có dấu không thuộc **profile ASCII đã chọn**, không có nghĩa tên đó là độc hại. |
-| `normalizedKeyStable` | Một username đã canonical hóa theo policy trở lại cùng key khi xử lý lại. |
+| `canonicalRawDifferent`, `canonicalEqualAfterNfc` | Two encodings of é differ initially, match after NFC. |
+| `confusableStillDifferentNfc/Nfkc` | Cyrillic а is not converted into Latin a by NFC/NFKC in the example. |
+| `lookalikeContainsCyrillic` | Code point `U+0430` can be inspected as Unicode script CYRILLIC. |
+| `fullwidthStillDifferentNfc` | NFC does not fold fullwidth A with ASCII A. |
+| `fullwidthEqualAfterNfkc` | NFKC folds fullwidth A with ASCII A via compatibility mapping. |
+| `ligatureChangedNfkc` | Ligature `ﬃ` is converted to `ffi` by NFKC. |
+| `kelvinMapsAfterNfc` | Even NFC has canonical mapping `K` → `K`. |
+| `asciiKeyCasePolicy` | Selected username profile converts uppercase ASCII letters to lowercase. |
+| `mixedScriptDeniedByProfile` | Strict raw ASCII policy rejects names containing Cyrillic а. |
+| `fullwidthDeniedByProfile` | Raw ASCII policy rejects fullwidth directly at input. |
+| `kelvinDeniedByRawProfile` | Even though it could become ASCII after NFC, `K` is rejected before transformation. |
+| `zwjPreservedByNfc` | NFC does not automatically remove `U+200D`. |
+| `invisibleDeniedByProfile` | Strict ASCII profile rejects names containing joiners. |
+| `unicodeWordDeniedByAsciiPolicy` | Accented names fall outside the **chosen ASCII profile**, not because they are malicious. |
+| `normalizedKeyStable` | A username canonicalized under the policy produces the same key when processed again. |
 
-**Giới hạn chủ đích của demo:** `strictAsciiKey` là một **profile tên đăng nhập ASCII minh họa**, không phải hệ thống phát hiện homoglyph Unicode tổng quát. Nó chỉ cho phép `[A-Za-z0-9_]`, dài từ 3–20 UTF-16 code units (vì chỉ ASCII nên cũng là 3–20 ký tự), và định nghĩa tên không phân biệt hoa/thường theo lowercase ASCII. Chính sách thật còn phải có uniqueness, tên dự trữ, quyền sở hữu và xử lý cạnh tranh khi đăng ký.
+**Intentional demo limitation:** `strictAsciiKey` is an **illustrative ASCII username profile**, not a general Unicode homoglyph detection system. It allows only `[A-Za-z0-9_]`, 3–20 UTF-16 code units long (which equals 3–20 characters since it is ASCII-only), and defines case-insensitive names via ASCII lowercase. A real policy also needs uniqueness, reserved names, ownership, and concurrency handling on registration.
 
-## 7. Phân tích thứ tự xử lý trong `strictAsciiKey`
+## 7. Analyzing the Processing Order in `strictAsciiKey`
 
 ```java
 private static String strictAsciiKey(String candidate) {
@@ -415,104 +415,104 @@ private static String strictAsciiKey(String candidate) {
 }
 ```
 
-### Bước 1 — Xác định input policy trên giá trị thô
+### Step 1 — Enforce Input Policy on Raw Value
 
-Regex `[A-Za-z0-9_]{3,20}` yêu cầu **đầu vào ban đầu** chỉ chứa ASCII chữ cái, số và dấu gạch dưới. Không chấp nhận fullwidth A, Cyrillic а, Kelvin sign, dấu kết hợp hoặc emoji.
+Regex `[A-Za-z0-9_]{3,20}` requires the **initial input** to contain only ASCII letters, digits, and underscores. It rejects fullwidth A, Cyrillic а, Kelvin sign, combining marks, or emojis.
 
-**Quan trọng:** regex này cố ý chỉ phù hợp một namespace hẹp. Nó không phải phép đánh giá một chữ viết khác có hợp lệ hay an toàn hay không. Một ứng dụng quốc tế hóa không nên bê nguyên rule này áp cho tên hiển thị người dùng.
+**Important:** this regex intentionally suits only a narrow namespace. It is not an evaluation of whether another script is valid or safe. An internationalized app should not copy this rule onto user display names.
 
-### Bước 2 — Chuẩn hóa NFC
+### Step 2 — NFC Normalization
 
-Vì toàn bộ ký tự được cho phép đều nằm trong tập ASCII đơn giản, `Normalizer.normalize(candidate, NFC)` **không thay đổi giá trị** trong profile này. Gọi nó ở đây để thể hiện rõ contract/pipeline; trong code production chỉ cho ASCII, bước này có thể được lược bỏ sau khi chứng minh policy thực sự không cho phép bất kỳ ký tự nào có mapping ảnh hưởng.
+Because all permitted characters belong to the plain ASCII set, `Normalizer.normalize(candidate, NFC)` **does not alter the value** in this profile. Calling it here clarifies the pipeline/contract; in ASCII-only production code, this step can be elided once proven the policy genuinely blocks any character with affected mappings.
 
-Không nên hiểu việc có lệnh normalize là thành phần ngăn mạo danh: **bảo vệ chủ yếu trong ví dụ là allowlist đầu vào** và quy tắc namespace.
+Do not view the presence of `normalize` as the impersonation defense: **the primary protection in this example is the input allowlist** and namespace rules.
 
-### Bước 3 — Tạo key không phân biệt chữ hoa/thường
+### Step 3 — Generate a Case-Insensitive Key
 
-`toLowerCase(Locale.ROOT)` biến những chữ hoa ASCII thành chữ thường trong trường hợp này; `"ALICE_7"` thành `"alice_7"`. Vì đã giới hạn input ASCII, kết quả dễ dự đoán và không cần xử lý toàn bộ Unicode casefold.
+`toLowerCase(Locale.ROOT)` turns ASCII uppercase letters into lowercase in this case; `"ALICE_7"` becomes `"alice_7"`. Because input is restricted to ASCII, output is predictable without needing full Unicode case folding.
 
-Với tên Unicode rộng, **`String.toLowerCase(Locale.ROOT)` không đồng nghĩa với đầy đủ Unicode case folding hay NFKC_Casefold**. Đừng thay một chuẩn identifier protocol bằng cách ghép tùy tiện `NFKC` và `toLowerCase` nếu giao thức quy định thuật toán khác.
+For broad Unicode names, **`String.toLowerCase(Locale.ROOT)` is not synonymous with full Unicode case folding or NFKC_Casefold**. Never replace a standard identifier protocol by stitching `NFKC` and `toLowerCase` together if the protocol specifies another algorithm.
 
-### Bước 4 — Uniqueness phải dựa vào key đã thống nhất
+### Step 4 — Uniqueness Must Rely on the Unified Key
 
-Đăng ký tên `ALICE_7` rồi `alice_7` phải được xem là trùng trong profile này nếu hệ thống cho phép unique usernames case-insensitive. Cần enforce bằng **ràng buộc nguyên tử ở storage**, không chỉ:
+Registering `ALICE_7` and then `alice_7` must be treated as duplicate in this profile if the system enforces case-insensitive unique usernames. Enforce with an **atomic storage constraint**, not merely:
 
 ```text
-SELECT xem có tên chưa
+SELECT whether name exists
   |
-  +--> nếu không có: INSERT
+  +--> if absent: INSERT
 ```
 
-Hai request có thể cùng thấy chưa tồn tại rồi cùng ghi. Một unique constraint theo normalized key (cùng chính sách), thao tác transaction và xử lý xung đột là phần thiết yếu.
+Two requests can concurrently observe absence and both insert. A unique constraint on the normalized key (under the same policy), transactions, and duplicate-registration error handling are essential.
 
-### Đổi thứ tự có thể làm đổi quyền truy cập
+### Changing Order Can Change Access Behavior
 
-Nếu validate **chỉ sau** NFC, `"Ken"` có thể thành `"Ken"` rồi lọt qua regex ASCII. Nếu chuẩn hóa theo NFKC rồi validate, cả fullwidth `Ａlice` có thể thành `Alice` và được chấp nhận. Điều đó không tự động là “lỗ hổng” trong mọi hệ thống, nhưng **sai** với một contract yêu cầu raw input ASCII-only.
+If you validate **only after** NFC, `"\u212Aen"` can become `"Ken"` and pass the ASCII regex. If you NFKC-normalize before validating, even fullwidth `Ａlice` becomes `Alice` and gets accepted. That is not automatically a “vulnerability” in every system, yet it **violates** a contract requiring raw ASCII-only input.
 
-Đừng xây các lớp xác thực/định danh với **thứ tự transform khác nhau** giữa frontend, backend, database và các phiên đăng nhập.
+Never build authentication/identity layers with **different transform orders** across frontend, backend, database, and login sessions.
 
-## 8. UTS #39: cơ chế hiện hành để phát hiện confusables
+## 8. UTS #39: Current Mechanism for Detecting Confusables
 
-**Unicode Technical Standard #39 — Unicode Security Mechanisms** cung cấp những cơ chế cho các bài toán bảo mật Unicode. Bản Unicode **18.0.0, revision 34 (27/08/2026)** là tài liệu hiện hành tại thời điểm viết bài; xem [UTS #39](https://www.unicode.org/reports/tr39/).
+**Unicode Technical Standard #39 — Unicode Security Mechanisms** provides mechanisms for Unicode security problems. Unicode **18.0.0, revision 34 (2026-08-27)** is the current specification at the time of writing; see [UTS #39](https://www.unicode.org/reports/tr39/).
 
-Trong UTS #39, cần phân biệt:
+In UTS #39, distinguish:
 
-- **Confusable detection:** kiểm tra các chuỗi có thể bị nhầm về hình thức hiển thị, dựa trên dữ liệu mapping của Unicode.
-- **Mixed-script detection:** phân tích cách ký tự thuộc các hệ chữ viết được dùng trong một định danh.
-- **Restriction levels:** phân loại mức giới hạn script của identifier (ASCII-Only, Single Script, Highly Restrictive, v.v.).
-- **Identifier profile:** xác định tập ký tự có thể sử dụng làm identifier theo quy tắc chuẩn/giao thức và tùy biến ứng dụng.
-- **Invisible/mixed-number/bidi-related concerns:** những vấn đề khác cần xử lý theo chính sách hiển thị và threat model.
+- **Confusable detection:** checks whether strings can be visually confused, based on Unicode mapping data.
+- **Mixed-script detection:** analyzes how characters from different scripts are used in an identifier.
+- **Restriction levels:** classifies script restriction levels of identifiers (ASCII-Only, Single Script, Highly Restrictive, etc.).
+- **Identifier profile:** defines the character set usable in identifiers per standard/protocol rules and application customization.
+- **Invisible/mixed-number/bidi-related concerns:** additional issues handled per display policy and threat model.
 
-### 8.1. Skeleton dùng để so sánh, không phải “tên được chuẩn hóa”
+### 8.1. Skeleton Is for Comparison, Not a “Normalized Name”
 
-UTS #39 xây dựng một dạng xử lý trung gian gọi là **skeleton** (và trong định nghĩa hiện hành có cơ chế có xét hướng hiển thị bidi) để đánh giá tính confusable. Một cặp có skeleton tương ứng được so sánh theo cơ chế của tiêu chuẩn có thể được coi là confusable.
+UTS #39 constructs an intermediate processing form called a **skeleton** (and in the current definition includes a mechanism accounting for bidi display direction) to assess confusability. A pair whose skeletons match under the standard's mechanism can be flagged as confusable.
 
-**Nhưng skeleton không phải Normalizer NFC/NFKC.** Nó không phải dữ liệu người dùng nên thấy, cũng không phải phép chuẩn hóa nên dùng làm một username chính thức.
+**However, a skeleton is not Normalizer NFC/NFKC.** It is not data users should see, nor a normalization to use as an official username.
 
-UTS #39 hiện hành lưu ý:
+Current UTS #39 notes:
 
-- Skeleton là dữ liệu **so sánh nội bộ**.
-- Kết quả **không thích hợp hiển thị** cho người dùng.
-- Dữ liệu và skeleton có thể thay đổi giữa những phiên bản Unicode; nếu hệ thống lưu/caching kết quả để đánh giá confusable, cần có quy trình cập nhật/recompute theo phiên bản.
-- Cặp chuỗi bị đánh dấu tương tự không phải bằng chứng tuyệt đối rằng hai người dùng là một hoặc có ý định tấn công.
+- Skeletons are for **internal comparison**.
+- The output is **unsuitable for display** to users.
+- Data and skeletons can change across Unicode versions; if a system stores/caches confusable evaluation results, it needs a process to recompute across versions.
+- Two strings flagged as similar are not absolute proof that two users are the same person or have malicious intent.
 
-Đừng tự tạo “confusable skeleton” bằng cách thay các chữ Cyrillic trông như Latin trong một bảng nhỏ thủ công. Phương pháp này dễ bỏ sót case và có thể làm sai văn bản hợp lệ. Hãy dùng tiêu chuẩn và dữ liệu Unicode được cập nhật nếu sản phẩm thực sự cần chống spoofing.
+Never build a “confusable skeleton” by replacing Cyrillic lookalikes with Latin in a small manual lookup table. That misses cases and corrupts valid linguistic text. Use updated Unicode standards and data if the product truly needs anti-spoofing.
 
-### 8.2. Phân biệt các loại confusables
+### 8.2. Distinguishing Types of Confusables
 
-UTS #39 phân biệt những trường hợp như:
+UTS #39 distinguishes cases such as:
 
-| Nhóm | Ý tưởng |
+| Category | Idea |
 | --- | --- |
-| **Single-script confusable** | Hai chuỗi bị nhầm về hình thức nhưng thuộc phạm vi script có quan hệ tương ứng theo tiêu chuẩn. |
-| **Mixed-script confusable** | Chuỗi bị nhầm về hình thức giữa các script hoặc tổ hợp script không cùng resolved script set. |
-| **Whole-script confusable** | Trường hợp đặc biệt: từng chuỗi là single-script nhưng hai chuỗi thuộc các script khác nhau và dễ bị nhầm. |
+| **Single-script confusable** | Two strings visually confused while belonging to related script scopes per the standard. |
+| **Mixed-script confusable** | Strings visually confused across scripts or script combinations lacking a common resolved script set. |
+| **Whole-script confusable** | Special case: each string is single-script, yet the two strings belong to different scripts and look alike. |
 
-Một tên toàn Cyrillic có thể vẫn là whole-script confusable với tên toàn Latin. Vì vậy **chỉ cấm mixed-script trong từng chuỗi không tự loại bỏ mọi giả mạo**.
+An all-Cyrillic name can still be a whole-script confusable with an all-Latin name. Thus **merely banning mixed-script within a single string does not eliminate all impersonation**.
 
-### 8.3. Restriction levels không tương đương “an toàn tuyệt đối”
+### 8.3. Restriction Levels Do Not Equal “Absolute Safety”
 
-UTS #39 mô tả các mức như:
+UTS #39 describes levels such as:
 
-1. **ASCII-Only** — các ký tự đều trong vùng ASCII.
-2. **Single Script** — một hệ chữ viết theo quy tắc resolved script set.
-3. **Highly Restrictive** — cho phép một số tổ hợp script đã được tiêu chuẩn thiết kế cho ngôn ngữ đa hệ chữ viết.
-4. **Moderately Restrictive** — cho phép thêm một số tổ hợp.
-5. **Minimally Restrictive** — giới hạn thấp hơn.
-6. **Unrestricted** — trường hợp không đáp ứng những profile giới hạn trên.
+1. **ASCII-Only** — all characters are in the ASCII range.
+2. **Single Script** — one script per resolved script set rules.
+3. **Highly Restrictive** — permits specific script combinations designed by the standard for multi-script languages.
+4. **Moderately Restrictive** — permits additional combinations.
+5. **Minimally Restrictive** — lower restrictions.
+6. **Unrestricted** — cases not meeting the restrictive profiles above.
 
-Không nên đơn giản áp dụng “một script duy nhất” cho toàn cầu rồi coi tên người dùng đa ngôn ngữ là không hợp lệ. Các ngôn ngữ như tiếng Nhật có thể dùng Han, Hiragana và Katakana cùng nhau một cách bình thường. Chọn restriction level cần dựa vào mục tiêu sản phẩm và tập người dùng thực tế.
+Do not simply enforce “single script only” globally and treat multilingual usernames as invalid. Languages like Japanese legitimately combine Han, Hiragana, and Katakana together. Selecting a restriction level should reflect product goals and the real user base.
 
-## 9. Java `Character.UnicodeScript.of(...)` hữu ích nhưng chưa đủ
+## 9. Java `Character.UnicodeScript.of(...)` Is Helpful but Insufficient
 
-Java có API chuẩn:
+Java has the standard API:
 
 ```java
 Character.UnicodeScript script =
         Character.UnicodeScript.of(codePoint);
 ```
 
-và để đi qua mọi code points trong `String`, dùng:
+and to iterate over all code points in a `String`, use:
 
 ```java
 boolean hasCyrillic = input.codePoints()
@@ -520,117 +520,117 @@ boolean hasCyrillic = input.codePoints()
                 == Character.UnicodeScript.CYRILLIC);
 ```
 
-Đây là **đoạn minh họa**, cần biến `input` đã định nghĩa. Chương trình chạy đầy đủ ở mục 6 dùng chính cách này để chứng minh có ký tự Cyrillic trong chuỗi giả lập.
+This is an **illustrative snippet**, requiring `input` to be defined. The full runnable program in section 6 uses this exact pattern to confirm a Cyrillic character in the spoofed string.
 
-**Đừng lấy `UnicodeScript.of` rồi tuyên bố đã triển khai UTS #39.** Phát hiện mixed-script đúng theo tiêu chuẩn có thêm các vấn đề:
+**Do not call `UnicodeScript.of` and claim you implemented UTS #39.** Proper standard mixed-script detection involves additional concerns:
 
-- Thuộc tính Unicode **Script_Extensions** có thể chứa nhiều scripts, khác với một giá trị Script được nhìn theo cách đơn giản.
-- Các ký tự `Common` và `Inherited`, dấu kết hợp và quy tắc của nhiều hệ chữ viết cần được xử lý thích hợp.
-- Unicode data thay đổi theo phiên bản; một regex/script enum không tự bao gồm tất cả các thuật toán và dữ liệu confusable.
-- Ký tự cùng script cũng có thể confusable; restriction theo script chỉ giải quyết một lát cắt.
-- Giao diện hiển thị có thể bị ảnh hưởng bởi bidirectional text, ký tự điều khiển/format và font.
+- The Unicode **Script_Extensions** property can list multiple scripts, differing from a naive single-Script lookup.
+- `Common` and `Inherited` characters, combining marks, and multi-script rules require proper handling.
+- Unicode data evolves across versions; a regex or script enum does not encompass all confusable algorithms and data.
+- Same-script characters can also be confusable; script restrictions address only one slice.
+- UI display can be altered by bidirectional text, control/format characters, and fonts.
 
-Vì vậy `UnicodeScript.of` **hữu ích để quan sát hoặc làm diagnostic sơ bộ**, nhưng không được trình bày như một giải pháp phát hiện Unicode spoofing hoàn chỉnh.
+Therefore `UnicodeScript.of` is **useful for inspection or preliminary diagnostics**, but should not be presented as a complete Unicode spoofing solution.
 
-## 10. Dùng công cụ confusable checking chuyên dụng khi hỗ trợ tên Unicode
+## 10. Using Dedicated Confusable-Checking Tools When Supporting Unicode Names
 
-Nếu sản phẩm cho phép Unicode usernames và cần phát hiện visual spoofing ở mức có thể triển khai, cân nhắc thư viện Unicode được bảo trì như **ICU4J** với `com.ibm.icu.text.SpoofChecker`.
+If a product allows Unicode usernames and needs practical visual spoofing detection, consider a maintained Unicode library such as **ICU4J** with `com.ibm.icu.text.SpoofChecker`.
 
-ICU4J cung cấp các hướng kiểm tra hiện hành như:
+ICU4J provides current checking facilities such as:
 
-- `failsChecks(text)` theo một tập checks đã cấu hình.
-- `areConfusable(s1, s2)` để so sánh một cặp chuỗi.
-- Các checks liên quan **mixed-script**, **restriction level**, **invisible characters** hoặc **mixed-number systems** theo phiên bản API.
-- Chính sách allowed characters/restriction level qua cấu hình của checker.
+- `failsChecks(text)` against a configured set of checks.
+- `areConfusable(s1, s2)` to compare a pair of strings.
+- Checks covering **mixed-script**, **restriction level**, **invisible characters**, or **mixed-number systems** depending on API version.
+- Allowed-characters / restriction-level policies via checker configuration.
 
-**Lưu ý:** Đây là một thư viện ngoài Java SE; **không có sẵn trong `java.base`**. Bài không gán nhầm API `SpoofChecker` vào `java.text.Normalizer` và không đưa một ví dụ phụ thuộc ICU vào chương trình Java SE chạy độc lập. Nếu sử dụng ICU4J trong sản phẩm, chọn bản được bảo trì, đọc Javadoc đúng phiên bản và kiểm thử config với tên thực tế của người dùng.
+**Note:** This is an external library outside Java SE; it **is not included in `java.base`**. This lesson does not misattribute `SpoofChecker` to `java.text.Normalizer` and does not place an ICU-dependent example in the standalone Java SE demo. If using ICU4J in production, pick a maintained release, read the exact version's Javadoc, and test configuration against real user names.
 
-Cơ chế skeleton/confusable vẫn có **false positives và các ranh giới nhận diện**. Một kết quả bị cảnh báo có thể được dùng để gợi ý đổi tên, kiểm tra against protected names, yêu cầu xác minh thêm hoặc đưa vào hàng đợi review. Việc **tự động hợp nhất tài khoản** hay thay tên người dùng dựa trên confusable skeleton là thiết kế nguy hiểm.
+Skeleton/confusable mechanisms still have **false positives and detection boundaries**. A flagged result can suggest choosing another name, check against protected names, prompt extra verification, or enter a review queue. **Automatically merging accounts** or renaming users based on confusable skeletons is a dangerous design.
 
-Đọc thêm: [ICU4J SpoofChecker — API hiện hành](https://unicode-org.github.io/icu-docs/apidoc/released/icu4j/com/ibm/icu/text/SpoofChecker.html).
+Further reading: [ICU4J SpoofChecker — Current API](https://unicode-org.github.io/icu-docs/apidoc/released/icu4j/com/ibm/icu/text/SpoofChecker.html).
 
-## 11. Invisibility, bidi và hiển thị không đáng tin
+## 11. Invisibility, Bidi, and Untrusted Rendering
 
-Không phải mọi vấn đề visual spoofing đều là “chữ a trông giống chữ а”.
+Not every visual spoofing problem is “Latin a looking like Cyrillic а”.
 
-### 11.1. Format characters, zero-width và dấu kết hợp
+### 11.1. Format Characters, Zero-Width, and Combining Marks
 
-Các code points không hiển thị rõ ràng, như một số **format controls**, combining marks hoặc joiners, có thể tạo nhầm lẫn về một phần của tên. Chương trình trong mục 6 chứng minh `U+200D ZERO WIDTH JOINER` còn nguyên sau NFC.
+Code points without clear visible glyphs, such as certain **format controls**, combining marks, or joiners, can obscure parts of a name. The program in section 6 proves `U+200D ZERO WIDTH JOINER` survives NFC intact.
 
-**Không suy ra:** “Cứ xóa tất cả `Cf` là an toàn”. Có scripts và emoji sequences dùng các ký tự định dạng theo chuẩn. Thay vì xóa bừa, định nghĩa một **profile** theo loại tên; nếu cần hỗ trợ ngôn ngữ sử dụng joiners, áp dụng các context rules phù hợp.
+**Do not conclude:** “Simply deleting all `Cf` characters is safe.” Scripts and emoji sequences rely on standard format characters. Instead of stripping blindly, define a **profile** per name type; if supporting languages using joiners, apply appropriate context rules.
 
-### 11.2. Bidirectional (bidi) display
+### 11.2. Bidirectional (Bidi) Display
 
-Unicode cho phép văn bản trái-sang-phải và phải-sang-trái. Một số tổ hợp ký tự/điều khiển hướng có thể làm giao diện hiển thị khác thứ tự lưu trữ hoặc làm nhầm phạm vi các đoạn ký tự.
+Unicode supports both left-to-right and right-to-left text. Certain combinations of directional characters/controls can make the UI render in a different order than stored, or confuse the visual boundaries of segments.
 
-Do đó, tên hiển thị gần email, URL, quyền quản trị hoặc nhãn bảo mật cần cân nhắc **bidi isolation**, cách ghép tên vào UI và quy tắc render phù hợp. Normalizer không đảm bảo “hiển thị cùng thứ tự” hoặc “không thể giả mạo tên” trong mọi ngữ cảnh bidi.
+Consequently, display names adjacent to emails, URLs, admin roles, or security labels require **bidi isolation**, careful UI string composition, and proper rendering rules. Normalizer does not guarantee “identical visual ordering” or “unspoofable names” in every bidi context.
 
-### 11.3. Cách giúp người dùng nhận diện tài khoản thật
+### 11.3. Helping Users Identify Genuine Accounts
 
-Ngoài kiểm tra ở server, giao diện có thể dùng:
+Alongside server-side checks, UIs can apply:
 
-- **ID tài khoản ổn định, bất biến** trong thao tác nhạy cảm; display name chỉ là một thuộc tính trình bày.
-- **Nhãn xác minh** hoặc thông báo thuộc tổ chức đã xác thực khi nghiệp vụ yêu cầu; không dùng font/color giống dấu xác minh cho tên do người dùng tự đặt.
-- **Hiển thị thuộc tính bổ sung** (handle, domain xác thực, avatar đã xác minh, ID) khi chuyển tiền, cấp quyền hoặc xác nhận người nhận.
-- **Cảnh báo tên dễ nhầm với protected names** tại thời điểm đăng ký hoặc đổi tên, nhưng có cơ chế xử lý hợp lệ cho người dùng mang tên gần giống.
-- **Không dựa vào dấu cách/zero-width hay một nét chữ duy nhất** để người dùng phân biệt hai tài khoản có quyền truy cập khác nhau.
+- **Stable, immutable account IDs** during sensitive operations; display name is merely a presentation attribute.
+- **Verified badges** or verified-organization notices when business requires them; prevent user-chosen names from using fonts/colors mimicking verification marks.
+- **Displaying additional attributes** (handle, verified domain, verified avatar, ID) when transferring funds, granting permissions, or confirming recipients.
+- **Warning on names visually close to protected names** during registration or renaming, with a fair resolution path for legitimate users with similar names.
+- **Never relying on whitespace/zero-width characters or a single glyph nuance** for users to distinguish two accounts with different access rights.
 
-Normalizer có thể làm một phần của khóa so sánh, nhưng bảo vệ **người dùng khi ra quyết định trên giao diện** cũng rất quan trọng.
+Normalizer can form one part of comparison keys, yet protecting **users making decisions in the UI** is equally vital.
 
-## 12. Chính sách đăng ký tên: một pipeline có thể kiểm thử
+## 12. Name Registration Policy: A Testable Pipeline
 
-Một hệ thống hỗ trợ Unicode usernames có thể tổ chức pipeline theo các bước sau, nhưng thứ tự và thuật toán phải được **định nghĩa thành contract** trước khi đưa vào vận hành:
+A system supporting Unicode usernames can organize its pipeline as follows, provided order and algorithms are **defined as a contract** before going live:
 
 ```text
-Nhận raw name + context (username/display-name/domain...)
+Receive raw name + context (username/display-name/domain...)
              |
              v
-Kiểm tra giới hạn đầu vào & encoding
+Check input limits & encoding
              |
              v
-Áp dụng các điều kiện RAW bắt buộc
-(ví dụ cấm raw non-ASCII nếu profile raw ASCII-only)
+Apply mandatory RAW rules
+(e.g., reject raw non-ASCII if raw ASCII-only profile)
              |
              v
-Canonicalization theo chính sách:
-NFC hoặc NFKC / case handling / protocol profile...
+Policy-based canonicalization:
+NFC or NFKC / case handling / protocol profile...
              |
              v
-Kiểm tra canonical form:
-độ dài, ký tự, cấu trúc, những chuỗi không hợp lệ
+Validate canonical form:
+length, characters, structure, forbidden strings
              |
              v
-Tính unique key và kiểm tra trùng
+Compute unique key and check duplicates
 (transaction + unique index)
              |
              v
-Tùy nhu cầu: UTS #39 confusable/restriction checks,
-protected names, nhãn xác minh, review
+As needed: UTS #39 confusable/restriction checks,
+protected names, verification labels, review
              |
              v
-Lưu raw/display value (nếu cần),
-canonical key và phiên bản policy phù hợp
+Persist raw/display value (if needed),
+canonical key, and corresponding policy version
 ```
 
-### Không được làm mất phân biệt khi business policy yêu cầu giữ
+### Never Erase Distinctions Business Policy Requires Keeping
 
-Nếu bạn dùng NFKC và `toLowerCase(Locale.ROOT)` cho mọi loại tên mà không phân biệt trường, hai giá trị trước đó khác nhau có thể bị coi là trùng. Nếu tên đó là khóa tài khoản, việc đổi quy tắc còn có thể ảnh hưởng đăng nhập và khôi phục.
+If you apply NFKC and `toLowerCase(Locale.ROOT)` to every name regardless of field, two previously distinct values can collide. If that name serves as an account key, changing rules can also break login and account recovery.
 
-Một **schema hợp lý** trong một số hệ thống có thể chứa:
+A **sensible schema** in some systems might contain:
 
-| Cột ý tưởng | Vai trò |
+| Conceptual Column | Role |
 | --- | --- |
-| `account_id` | Khóa nội bộ **không phụ thuộc tên hiển thị**. |
-| `display_name_raw` | Tên người dùng muốn hiển thị theo ngôn ngữ của họ. |
-| `username_key` | Khóa canonical phục vụ uniqueness/login theo policy. |
-| `username_policy_version` | Giúp biết key được tính bằng quy tắc/Unicode version nào nếu có migration. |
-| `confusable_review_status` | Trạng thái review hoặc cảnh báo nội bộ, không thay thế tài khoản thật. |
+| `account_id` | Internal key **independent of display name**. |
+| `display_name_raw` | Name the user wants displayed in their language. |
+| `username_key` | Canonical key for policy-based uniqueness/login. |
+| `username_policy_version` | Tracks which rule/Unicode version computed the key for migrations. |
+| `confusable_review_status` | Internal review or alert status; does not replace real accounts. |
 
-Đây là **schema khái niệm**, không phải yêu cầu phải dùng đúng tên cột. Một hệ thống nhỏ chỉ có ASCII usernames có thể đơn giản hơn; hệ thống Unicode đa ngôn ngữ và có nhiều miền an toàn có thể cần thêm dữ liệu.
+This is a **conceptual schema**, not a requirement to use those exact column names. A small system with ASCII-only usernames can be simpler; a multilingual Unicode system with multiple security domains may need additional metadata.
 
-### Bảo vệ uniqueness dưới cạnh tranh
+### Protecting Uniqueness Under Concurrency
 
-Ngay cả khi việc normalize, validate và kiểm tra trùng đều đúng, hai yêu cầu có thể **đồng thời** xin một key. Không được chỉ làm:
+Even if normalization, validation, and duplicate checks are all correct, two requests can **simultaneously** request the same key. Never do only:
 
 ```text
 if (findByKey(key) == null) {
@@ -638,202 +638,202 @@ if (findByKey(key) == null) {
 }
 ```
 
-rồi nghĩ uniqueness đã được đảm bảo. Thao tác tìm rồi thêm không phải một khối nguyên tử. Cần **unique constraint/index** trên key đã tính theo cùng policy, kết hợp transaction và xử lý lỗi đăng ký trùng.
+and assume uniqueness is guaranteed. Checking then inserting is not atomic. You need a **unique constraint/index** on the key computed under the same policy, combined with transactions and duplicate-registration error handling.
 
-### Vì sao cần versioning cho confusable checks?
+### Why Version Confusable Checks?
 
-Dữ liệu của Unicode UTS #39 có thể được cập nhật. **Không nên lưu skeleton như một loại tên cố định được công bố rộng rãi** và giả định kết quả bất biến giữa các Unicode versions. Nếu dùng dữ liệu skeleton phục vụ review hoặc cảnh báo, ghi version, có quy trình recompute và thử collision/migration khi nâng thư viện/dữ liệu.
+Unicode UTS #39 data can be updated. **Do not store skeletons as public permanent names** or assume results stay invariant across Unicode versions. If using skeleton data for review or alerts, record the version, maintain a recomputation workflow, and test collisions/migrations when upgrading libraries/data.
 
-## 13. Rủi ro khi nâng chính sách normalization trên hệ thống đang có dữ liệu
+## 13. Risks When Tightening Normalization Policy on Existing Data
 
-Giả sử hệ thống cũ lưu raw usernames và chưa thực hiện normalization. Có thể tồn tại:
+Suppose a legacy system stored raw usernames without normalization. Existing data might contain:
 
-- `"caf\u00E9"` và `"cafe\u0301"` dưới hai account IDs khác nhau.
-- `"\uFF21lice"` và `"Alice"`, vốn khác nhau trước khi chọn NFKC.
-- `"ALICE_7"` và `"alice_7"` nếu tên trước đây phân biệt hoa/thường.
-- Hai tên được UTS #39 đánh giá dễ nhầm nhưng vẫn có chủ sở hữu hợp lệ khác nhau.
+- `"caf\u00E9"` and `"cafe\u0301"` under two distinct account IDs.
+- `"\uFF21lice"` and `"Alice"`, previously distinct before adopting NFKC.
+- `"ALICE_7"` and `"alice_7"` if names were formerly case-sensitive.
+- Two names flagged by UTS #39 as confusable yet legitimately owned by different users.
 
-Nếu bật một **quy tắc canonical mới** mà không migration:
+Enabling a **new canonical rule** without migration can cause:
 
-1. Hai username cũ có thể **đụng unique key**.
-2. User A có thể đăng nhập bằng tên giờ map sang key của User B.
-3. Một chức năng đổi tên hoặc khôi phục tài khoản có thể chọn **sai tài khoản** nếu dựa vào tên thay vì account ID bất biến.
-4. Dịch vụ có thể khóa nhầm tên hợp pháp khi cập nhật confusables data.
-5. Frontend và backend chạy policy khác phiên bản có thể cho kết quả chấp nhận khác nhau.
+1. Two legacy usernames to **collide on the unique key**.
+2. User A to log in using a name that now maps to User B's key.
+3. Account rename or recovery features to pick the **wrong account** if they rely on name rather than immutable account ID.
+4. Legitimate names to be wrongly locked when updating confusables data.
+5. Frontend and backend running different policy versions to disagree on acceptance.
 
-**Quy trình an toàn hơn:** thử tính key mới trên **bản sao dữ liệu**, lập báo cáo tất cả collisions, phân loại/giải quyết từng trường hợp theo business policy, kiểm thử đường login/recovery/rename, rồi mới triển khai có kiểm soát. Không tự ghép, đổi ownership hoặc ghi đè account vì hai tên có normal form hay skeleton trùng nhau.
+**Safer workflow:** dry-run new key computation on a **data snapshot**, report all collisions, triage and resolve each case per business policy, test login/recovery/rename flows, and then roll out with controlled deployment. Never auto-merge, reassign ownership, or overwrite accounts just because two names share a normal form or skeleton.
 
-### Không thay đổi secret một cách tùy tiện
+### Never Arbitrarily Alter Secrets
 
-Đối với password, passphrase hoặc cryptographic secrets, normalization có thể **làm đổi bytes**. Nếu giao thức xác thực không quy định sẵn bước xử lý đó, việc bổ sung `NFKC` hay lowercase có thể làm đổi ý nghĩa secret hoặc khiến dữ liệu cũ không còn xác thực được.
+For passwords, passphrases, or cryptographic secrets, normalization can **change bytes**. Unless the authentication protocol specifies that processing step, adding `NFKC` or lowercasing can change secret meaning or prevent existing credentials from verifying.
 
-Không áp một hàm `normalizeAndLowercase(...)` chung lên mọi chuỗi người dùng vì tiện tái sử dụng. Phân biệt rõ **identity strings**, **display strings** và **secrets**.
+Do not apply a single shared `normalizeAndLowercase(...)` helper to every user string out of convenience. Clearly separate **identity strings**, **display strings**, and **secrets**.
 
-## 14. Tên miền, URL và confusables
+## 14. Domain Names, URLs, and Confusables
 
-Internationalized Domain Names (IDNs) và URL có những yêu cầu riêng:
+Internationalized Domain Names (IDNs) and URLs have their own requirements:
 
-- Domain names phải được xử lý theo **IDNA và các tiêu chuẩn/giao thức liên quan**, với thư viện tương ứng. Không phải chỉ cần `Normalizer.normalize(domain, NFKC)` rồi coi mọi thứ hợp lệ.
-- Việc render domain thành Unicode hay ASCII-compatible representation ảnh hưởng cảm nhận của người dùng. Client/browser có cơ chế hiển thị và hạn chế riêng; không phải trình duyệt nào cũng hành xử giống nhau trong mọi trường hợp.
-- URL còn có scheme, host, path, query, percent-encoding và các quy tắc phân tách. Normalization văn bản đơn thuần không giải quyết hết những vấn đề parsing hoặc phishing.
-- Email có phần local và domain với quy tắc khác nhau; không tự lower/normalize toàn bộ địa chỉ thành một khóa duy nhất khi không có contract.
+- Domain names must be processed per **IDNA and related standards/protocols** using appropriate libraries. Calling `Normalizer.normalize(domain, NFKC)` alone does not make everything valid.
+- Rendering a domain in Unicode vs. ASCII-compatible encoding affects user perception. Clients/browsers have their own display policies and restrictions; not all browsers behave identically in every scenario.
+- URLs also have schemes, hosts, paths, queries, percent-encoding, and parsing rules. Plain text normalization does not solve parsing or phishing issues.
+- Emails have local and domain parts with differing rules; never blindly lowercase/normalize the whole address into one key without a contract.
 
-Đối với một ứng dụng chống phishing, nên xác định rõ **đâu là authority thực sự** (host được phân tích đúng bởi thư viện URL/IDNA phù hợp, danh tính nguồn gửi được xác thực) và đâu chỉ là một chuỗi được **hiển thị** cho người dùng.
+For an anti-phishing UI, clearly distinguish **the true authority** (host properly parsed by a compliant URL/IDNA library, authenticated sender identity) from what is merely a string **displayed** to the user.
 
-Các chữ viết hỗ trợ Unicode là một tính năng quan trọng, không phải lỗi bảo mật. Vấn đề là **khi hai mã định danh khác nhau có thể bị người dùng nhầm là một trong một thao tác nhạy cảm**.
+Scripts supporting Unicode are a vital feature, not a security flaw. The issue arises **when two different identifiers can be mistaken for each other during a sensitive action**.
 
-## 15. Phân loại đúng khi thấy các dấu hiệu đáng ngờ
+## 15. Properly Classifying Suspicious Signals
 
-### 15.1. Kết quả normalize khác input
+### 15.1. Normalized Result Differs from Input
 
-`!Normalizer.isNormalized(name, Form.NFC)` **không chứng minh có hành vi tấn công**. Một bộ gõ tiếng Việt có thể tạo combining sequences hợp lệ nhưng chưa NFC. Quy trình thông thường có thể normalize theo policy hoặc yêu cầu người dùng xác nhận thay đổi; không nên mặc định gắn nhãn nguy hiểm.
+`!Normalizer.isNormalized(name, Form.NFC)` **does not prove an attack**. A Vietnamese IME can produce valid combining sequences that are not yet NFC. Normal workflows can normalize per policy or ask users to confirm changes; do not label them malicious by default.
 
-### 15.2. Tên có trộn script
+### 15.2. Mixed-Script Name
 
-Một tên hỗn hợp Latin/Cyrillic có thể là dấu hiệu đáng chú ý trong một namespace bảo mật; nhưng cũng có những câu chữ, tên gọi và tổ chức đa ngữ hợp lệ. Quyết định reject/warn/review phụ thuộc **restriction level, ngữ cảnh, danh sách protected names và chính sách quốc tế hóa**.
+A mixed Latin/Cyrillic name can be a notable signal in a security-sensitive namespace; yet legitimate multilingual phrases, names, and organizations exist. Whether to reject, warn, or review depends on **restriction level, context, protected-name lists, and internationalization policy**.
 
-### 15.3. Hai tên có confusable skeleton tương ứng
+### 15.3. Two Names Have Matching Confusable Skeletons
 
-Đây là **tín hiệu dễ nhầm**, không phải kết luận hai tên bằng nhau ở mức Unicode canonical equality, không phải bằng chứng hai tài khoản cùng chủ, và không phải lý do tự merge/delete account.
+This is a **confusion signal**, not proof the two names are canonically equal in Unicode, not proof two accounts belong to the same owner, and not a reason to auto-merge or delete accounts.
 
-### 15.4. Có ký tự vô hình
+### 15.4. Invisible Characters Present
 
-Không phải mọi kí tự `Default_Ignorable_Code_Point` hoặc joiner đều độc hại. Một số phục vụ cách viết và trình bày hợp lệ. Nên dùng rules của profile và yêu cầu giao thức; UI có thể làm nổi bật hoặc cảnh báo trong ngữ cảnh nhạy cảm.
+Not every `Default_Ignorable_Code_Point` or joiner is malicious. Some serve valid writing and presentation. Follow profile rules and protocol requirements; UIs can highlight or warn in sensitive contexts.
 
-### 15.5. Một chuỗi đã NFC/NFKC
+### 15.5. String Is Already NFC/NFKC
 
-Đây chỉ là trạng thái **normal form**. Phải tiếp tục các bước kiểm tra tên, quyền cấp phát, uniqueness, hiển thị và chính sách đặc biệt của hệ thống.
+This is merely a **normal form** state. Continue checking name rules, issuance permissions, uniqueness, display behavior, and system-specific policies.
 
-## 16. Những sai lầm phổ biến khi lập trình Java
+## 16. Common Java Programming Mistakes
 
-| Sai lầm | Hậu quả | Thay thế đúng |
+| Mistake | Consequence | Right Alternative |
 | --- | --- | --- |
-| `normalize(name, NFC)` rồi coi là chống homograph | Bỏ sót Cyrillic/Latin lookalike | Dùng identifier policy, UTS #39 checks và kiểm tra tên được bảo vệ |
-| `normalize(name, NFKC)` cho mọi dữ liệu | Gộp fullwidth/ligatures, có thể gây collisions hoặc mất phân biệt | Chọn NFKC theo domain/protocol, kiểm thử các mappings |
-| Validate raw ASCII **sau** NFC mà tưởng đã kiểm tra raw | `U+212A` có thể map sang ASCII K | Validate raw input trước transform khi policy đòi raw ASCII |
-| Xóa mọi `U+200D`/format character | Phá hỏng một số tên/emoji/scripts hợp lệ | Contextual rules và profile phù hợp |
-| Chỉ cấm mixed script trong một chuỗi | Bỏ sót whole-script confusables | Dùng phân tích/rule theo UTS #39 nếu yêu cầu |
-| Tự thay bảng nhỏ Cyrillic → Latin | Không đầy đủ, dễ false positive, phá dữ liệu ngôn ngữ | Dùng bộ dữ liệu confusables và implementation được duy trì |
-| So sánh `String` chưa normalize khi domain cần canonical equality | Hai cách mã hóa cùng chữ bị coi khác | Normalize **cả hai** theo cùng policy |
-| Gọi `String.toLowerCase()` không locale rồi cho mọi identifier | Phụ thuộc locale mặc định, thiếu chính sách case | Dùng thuật toán case của protocol; ASCII profile có thể dùng `Locale.ROOT` |
-| Coi `toLowerCase(Locale.ROOT)` là Unicode casefold đầy đủ | Một số mappings không đúng contract identifier | Dùng quy tắc Unicode case folding/identifier profile phù hợp |
-| Dùng `Character.UnicodeScript.of` và tuyên bố đủ UTS #39 | Bỏ qua Script_Extensions, confusable data và các checks khác | Dùng UTS #39/ICU4J khi cần chống spoofing thực sự |
-| Dùng skeleton làm username chính thức | Làm sai tên, phụ thuộc dữ liệu Unicode, gây collision | Dùng skeleton **chỉ cho đánh giá confusable** |
-| Dùng tên hiển thị làm khóa cấp quyền | Tên có thể đổi/nhầm/gần giống | Dùng account ID bất biến, tên chỉ là thuộc tính |
-| Chỉ kiểm tra uniqueness bằng query rồi insert | Race condition | Unique constraint/transaction trên canonical key |
-| Tự nâng Unicode/normalization policy không kiểm tra dữ liệu cũ | Va chạm tên và thay đổi đường login | Migration plan, collision report và test |
-| Áp NFKC/lowercase lên password tùy tiện | Thay đổi bytes secret, có thể gây lỗi xác thực | Tuân theo protocol xác thực đã định nghĩa |
+| `normalize(name, NFC)` and assuming homograph defense | Misses Cyrillic/Latin lookalikes | Use identifier policy, UTS #39 checks, and protected-name checks |
+| `normalize(name, NFKC)` on all data | Folds fullwidth/ligatures, risking collisions or lost distinctions | Choose NFKC per domain/protocol; test mappings |
+| Validating raw ASCII **after** NFC thinking it checked raw | `U+212A` can map to ASCII K | Validate raw input before transform when policy requires raw ASCII |
+| Stripping all `U+200D`/format characters | Breaks valid names, emojis, and scripts | Contextual rules and appropriate profile |
+| Only banning mixed-script within a string | Misses whole-script confusables | Use UTS #39 analysis/rules if required |
+| Hand-rolling a small Cyrillic → Latin table | Incomplete, high false positives, breaks linguistic data | Use maintained confusables data and implementations |
+| Comparing unnormalized `String`s when domain needs canonical equality | Two encodings of the same letter appear different | Normalize **both** under the same policy |
+| Calling locale-less `String.toLowerCase()` on all identifiers | Depends on default locale, lacks case policy | Use protocol case algorithm; ASCII profiles can use `Locale.ROOT` |
+| Treating `toLowerCase(Locale.ROOT)` as full Unicode casefold | Certain mappings diverge from identifier contracts | Use appropriate Unicode case folding / identifier profile rules |
+| Using `Character.UnicodeScript.of` and claiming UTS #39 compliance | Misses Script_Extensions, confusable data, and other checks | Use UTS #39/ICU4J when real anti-spoofing is needed |
+| Using skeleton as the official username | Corrupts names, depends on Unicode version, causes collisions | Use skeleton **strictly for confusable evaluation** |
+| Using display name as authorization key | Names can change, confuse, or look alike | Use immutable account ID; display name is an attribute |
+| Checking uniqueness only by query then insert | Race condition | Unique constraint/transaction on canonical key |
+| Upgrading Unicode/normalization policy without checking legacy data | Name collisions and broken login paths | Migration plan, collision report, and tests |
+| Arbitrarily applying NFKC/lowercase to passwords | Alters secret bytes, breaking authentication | Follow defined authentication protocol |
 
-## 17. Chiến lược test cho namespace và security
+## 17. Testing Strategy for Namespaces and Security
 
-Ngoài những 18 checks của chương trình mẫu, hệ thống thực cần một **ma trận test** theo policy.
+Beyond the 18 checks in the sample program, a real system needs a policy-driven **test matrix**.
 
-| Loại test | Fixture gợi ý | Điều phải khẳng định |
+| Test Type | Suggested Fixture | Assertion to Verify |
 | --- | --- | --- |
-| Canonical equivalence | `"caf\u00E9"` và `"cafe\u0301"` | Key cùng nhau **nếu** policy sử dụng NFC/NFD |
-| Compatibility mapping | `"\uFF21lice"` và `"Alice"` | Khác hoặc trùng **đúng theo** policy NFC/NFKC |
-| Canonical singleton | `"\u212Aen"` và `"Ken"` | Raw ASCII rule không vô tình bị bỏ qua |
-| Cross-script lookalike | `"paypal"` và `"p\u0430ypal"` | Normalize không gộp; kiểm tra spoof policy riêng |
-| Whole-script confusable | Tên Latin và tên Cyrillic trông tương tự | Không phụ thuộc chỉ vào mixed-script detection |
-| Invisible characters | `"us\u200Der"` | Quy tắc identifier xử lý đúng; hiển thị không gây nhầm |
-| Chữ có dấu hợp lệ | Tên tiếng Việt dựng sẵn và tách | Unicode display policy chấp nhận và giữ dấu |
-| Case policy | `"ALICE_7"` và `"alice_7"` | Username key thống nhất/uniqueness đúng |
-| Multiscript hợp lệ | Tên dùng những script theo ngôn ngữ hỗ trợ | Không chặn người dùng hợp lệ trái với profile |
-| Bidi display | Chuỗi kết hợp RTL/LTR được cho phép | UI thể hiện rõ danh tính trong màn hình nhạy cảm |
-| Idempotence | Key sau khi áp policy lần 1/lần 2 | Kết quả không thay đổi nếu policy được định nghĩa idempotent |
-| Database collision | Hai giá trị raw khác nhưng canonical key giống | Phát hiện và giải quyết đúng, không chiếm quyền |
-| Concurrency | Hai request đăng ký cùng một canonical key | Chỉ một giao dịch thành công |
-| Version migration | Unicode/ICU version thay đổi | Không âm thầm đổi ownership hoặc xóa tên |
-| Limits | Chuỗi rất dài, combining marks lặp, surrogate bất thường | Giới hạn tài nguyên và validation ở ranh giới phù hợp |
+| Canonical equivalence | `"caf\u00E9"` and `"cafe\u0301"` | Keys match **if** policy uses NFC/NFD |
+| Compatibility mapping | `"\uFF21lice"` and `"Alice"` | Differ or collide **strictly per** NFC/NFKC policy |
+| Canonical singleton | `"\u212Aen"` and `"Ken"` | Raw ASCII rule is not bypassed |
+| Cross-script lookalike | `"paypal"` and `"p\u0430ypal"` | Normalization does not merge; separate spoof policy checks |
+| Whole-script confusable | Similar-looking Latin name and Cyrillic name | Do not rely solely on mixed-script detection |
+| Invisible characters | `"us\u200Der"` | Identifier rules handle properly; UI avoids confusion |
+| Valid accented letters | Precomposed and decomposed Vietnamese names | Unicode display policy accepts and preserves accents |
+| Case policy | `"ALICE_7"` and `"alice_7"` | Consistent username key / proper uniqueness |
+| Valid multiscript | Names using scripts permitted for supported languages | Do not block legitimate users contrary to profile |
+| Bidi display | Permitted mixed RTL/LTR strings | UI clearly presents identity in sensitive screens |
+| Idempotence | Key after applying policy 1st/2nd time | Output unchanged if policy is defined idempotent |
+| Database collision | Two distinct raw values yielding same canonical key | Detected and handled properly without account takeover |
+| Concurrency | Two requests registering the same canonical key | Only one transaction succeeds |
+| Version migration | Unicode/ICU version update | Does not silently reassign ownership or delete names |
+| Limits | Very long strings, repeated combining marks, abnormal surrogates | Resource limits and validation at proper boundaries |
 
-### Test nên phân biệt ba loại kết quả
+### Tests Should Distinguish Three Result Types
 
-1. **Equality:** hai giá trị canonical key thực sự bằng nhau theo contract.
-2. **Confusability:** hai giá trị có thể bị nhầm trong hiển thị theo cơ chế kiểm tra riêng.
-3. **Authorization:** người nào được phép dùng một tên hoặc được quyền với một account ID.
+1. **Equality:** two canonical key values are genuinely equal under the contract.
+2. **Confusability:** two values can be visually confused under a separate checking mechanism.
+3. **Authorization:** who is permitted to use a name or holds privileges for an account ID.
 
-Ba câu hỏi đó có thể trả lời khác nhau. Hai chuỗi confusable không nhất thiết equal; hai user có cùng display name cũng có thể là hai tài khoản độc lập; một user có tên giống tổ chức đã xác minh không đương nhiên được dùng dấu xác minh.
+Those three questions can have different answers. Two confusable strings are not necessarily equal; two users sharing a display name can still be independent accounts; a user with a name resembling a verified organization does not automatically receive a verification badge.
 
-### Test cả trạng thái “không phát hiện rủi ro”
+### Also Test “No Risk Detected” Cases
 
-Không nên viết bộ test chỉ gồm tên tấn công. Cần tên hợp lệ có dấu, nhiều scripts được policy cho phép, emoji/display names khi sản phẩm cho phép, và các kiểu chữ quốc tế. Nếu bộ lọc bắt quá nhiều false positives, người dùng thật có thể không đăng ký được hoặc buộc phải đổi tên không đúng ngôn ngữ.
+Do not build a test suite containing only attack names. Include valid accented names, permitted multi-script combinations, emojis/display names where the product allows them, and international scripts. If filters trigger excessive false positives, real users cannot register or are forced to alter their names unnaturally.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Tại sao `Normalizer.normalize(name, Form.NFKC)` không đủ chống giả mạo “paypal”?**
+**1. Why is `Normalizer.normalize(name, Form.NFKC)` not enough to prevent “paypal” spoofing?**
 
-Vì một chữ `а` Cyrillic (`U+0430`) có thể trông như `a` Latin nhưng không bị NFC/NFKC gộp thành cùng code point. Cần confusable detection/identifier policy riêng.
+Because Cyrillic `а` (`U+0430`) can look like Latin `a` without being folded by NFC/NFKC into the same code point. Dedicated confusable detection / identifier policies are required.
 
-**2. Vì sao `"caf\u00E9"` và `"cafe\u0301"` có thể được coi là cùng tên sau NFC?**
+**2. Why can `"caf\u00E9"` and `"cafe\u0301"` be treated as the same name after NFC?**
 
-Chúng canonically equivalent; cùng normal form NFC sẽ tạo cùng dãy Unicode trong ví dụ. Raw `String.equals` ban đầu vẫn có thể `false`.
+They are canonically equivalent; normalizing to NFC produces the same Unicode sequence in the example. Initial raw `String.equals` is still `false`.
 
-**3. NFKC và NFC khác nhau thế nào về mặt bảo mật tên?**
+**3. How do NFKC and NFC differ for name security?**
 
-NFKC có compatibility mappings làm thêm các chuỗi như fullwidth A/ASCII A hoặc ligature/letters trở nên giống nhau; NFC chỉ xử lý canonical equivalence. Việc dùng NFKC có thể hữu ích hoặc gây collision tùy contract.
+NFKC applies compatibility mappings that also make strings like fullwidth A / ASCII A or ligatures / letters match; NFC handles only canonical equivalence. Using NFKC can be helpful or cause collisions depending on the contract.
 
-**4. `U+212A KELVIN SIGN` có thể chứng minh bẫy nào?**
+**4. What pitfall does `U+212A KELVIN SIGN` demonstrate?**
 
-Ngay NFC cũng có thể biến một ký tự không phải ASCII thành ASCII K. Nếu requirement là raw ASCII-only, phải kiểm tra raw input trước khi normalize, không chỉ kiểm tra kết quả đã biến đổi.
+Even NFC can turn a non-ASCII character into ASCII K. If the requirement is raw ASCII-only, validate raw input before normalizing rather than only checking the transformed result.
 
-**5. Một tên đã `isNormalized(name, NFC) == true` có an toàn không?**
+**5. Is a name with `isNormalized(name, NFC) == true` guaranteed safe?**
 
-Không thể kết luận. NFC chỉ xác nhận normal form, không kiểm tra confusables, uniqueness, quyền sở hữu hay giao diện.
+No. NFC only confirms normal form; it does not check confusables, uniqueness, ownership, or UI display.
 
-**6. Có nên loại mọi tên có dấu, ký tự Cyrillic hoặc joiner khỏi mọi ứng dụng không?**
+**6. Should all accented names, Cyrillic characters, or joiners be banned from every application?**
 
-Không. Nhiều tên và hệ chữ viết hợp lệ cần các ký tự đó. Quy tắc phải theo sản phẩm và ngôn ngữ cần hỗ trợ, với kiểm tra phù hợp thay vì chặn Unicode vô điều kiện.
+No. Many valid names and scripts require those characters. Rules must fit the product and supported languages, using appropriate checks rather than unconditionally blocking Unicode.
 
-**7. Skeleton theo UTS #39 có nên được hiển thị làm tên đăng nhập chuẩn hóa không?**
+**7. Should a UTS #39 skeleton be displayed as a normalized username?**
 
-Không. Nó là dạng trung gian cho so sánh confusables, không phải username; không bảo đảm thích hợp để hiển thị và có thể thay đổi theo phiên bản dữ liệu Unicode.
+No. It is an intermediate form for confusable comparison, not a username; it is not guaranteed displayable and can change across Unicode data versions.
 
-**8. `Character.UnicodeScript.of(cp)` có phải implementation đầy đủ của UTS #39 không?**
+**8. Is `Character.UnicodeScript.of(cp)` a complete implementation of UTS #39?**
 
-Không. Đó chỉ là một API cho script value của code point; UTS #39 còn sử dụng Script_Extensions, dữ liệu confusable, restriction levels và các cơ chế khác.
+No. It only gives the script property of a single code point; UTS #39 also uses Script_Extensions, confusable data, restriction levels, and other mechanisms.
 
-**9. Tại sao phải có unique index cho canonical username key?**
+**9. Why is a unique index required for the canonical username key?**
 
-Vì hai request có thể đăng ký cùng một key đồng thời. Query kiểm tra tồn tại rồi insert không đảm bảo nguyên tử; storage phải enforce uniqueness.
+Because two requests can register the same key simultaneously. Querying for existence before inserting is not atomic; storage must enforce uniqueness.
 
-**10. Nếu chuyển từ raw-name equality sang NFKC + lowercase thì cần làm gì trước?**
+**10. What must be done first before switching from raw-name equality to NFKC + lowercase?**
 
-Chạy thử quy tắc trên toàn bộ dữ liệu, xác định collisions, kiểm thử login/rename/recovery và thống nhất contract giữa mọi tầng, sau đó triển khai migration có xử lý tranh chấp. Không tự gộp account.
+Dry-run the rule across all existing data, identify collisions, test login/rename/recovery, unify the contract across all layers, and then deploy a migration with dispute handling. Never auto-merge accounts.
 
-**11. Bài demo từ chối tên tiếng Việt có dấu. Có chứng minh tên đó không an toàn không?**
+**11. The demo rejects an accented Vietnamese name. Does that prove the name is unsafe?**
 
-Không. Demo dùng **strict ASCII input profile** nhằm minh họa một chính sách hẹp. Một hệ thống cho phép tên hiển thị hoặc username Unicode cần profile đa ngôn ngữ riêng.
+No. The demo uses a **strict ASCII input profile** to illustrate a narrow policy. A system supporting Unicode display names or usernames needs its own multilingual profile.
 
-**12. Có nên normalize hoặc lowercase password trước khi hash chỉ vì Java hỗ trợ Normalizer không?**
+**12. Should passwords be normalized or lowercased before hashing just because Java supports Normalizer?**
 
-Không. Secret phải tuân theo policy/giao thức xác thực được công bố. Tùy tiện chuyển đổi có thể làm đổi bytes và khả năng xác thực.
+No. Secrets must follow the published authentication policy/protocol. Arbitrary transformations can change bytes and break verification.
 
-## 19. Checklist triển khai an toàn
+## 19. Secure Implementation Checklist
 
-1. **Phân loại chuỗi**: username, display name, domain, email, filename hay secret.
-2. **Viết rõ threat model**: mạo danh nhãn đã xác minh, protected brand, nhầm người nhận, uniqueness hay chỉ canonical comparison.
-3. **Chọn identifier profile**: tập ký tự cho phép, độ dài, script/context rules và hình thức quốc tế hóa.
-4. **Định nghĩa normalization form**: NFC/NFKC hoặc form theo giao thức; không để các tầng tự chọn khác nhau.
-5. **Chọn case handling riêng**: case-sensitive, ASCII lowercase hay một Unicode identifier folding được quy định; đừng nhầm với normalization.
-6. **Xác định kiểm tra raw vs canonical**: yêu cầu raw ASCII-only thì validate raw trước khi transform; kiểm tra kết quả cuối cho điều kiện post-transform.
-7. **Dùng thư viện Unicode security đúng mục đích** nếu cần confusables/restriction checks, với version/test dữ liệu rõ ràng.
-8. **Không dùng skeleton làm tên hiển thị** hoặc tên khóa đăng nhập; nó chỉ là một tín hiệu so sánh nội bộ.
-9. **Bảo vệ tên đã xác minh** và quản lý cách hiển thị ở các thao tác nhạy cảm, kể cả bidi/invisible controls.
-10. **Tách account ID khỏi display name**; hạn chế dùng một chuỗi hiển thị làm authorization identity.
-11. **Dùng unique index + transaction** theo canonical key và kiểm tra race conditions.
-12. **Có migration/collision plan** khi nâng Unicode, ICU version, normalization/case policy hoặc namespace rules.
-13. **Kiểm thử đa ngôn ngữ** với cả tên hợp lệ và tên dễ nhầm; xử lý false positives như một yêu cầu sản phẩm thật.
-14. **Không normalize secret tùy tiện**; kiểm tra byte/protocol/case mapping theo loại dữ liệu.
-15. **Giới hạn tài nguyên**: độ dài chuỗi, số combining marks và chi phí xử lý confusable trong request lớn.
-16. **Giám sát kết quả**: log có bảo vệ dữ liệu cá nhân, phát hiện va chạm tên và cập nhật rules dựa trên kết quả kiểm thử thực tế.
+1. **Classify strings**: username, display name, domain, email, filename, or secret.
+2. **Document threat model**: impersonation of verified labels, protected brands, recipient confusion, uniqueness, or simple canonical comparison.
+3. **Choose identifier profile**: allowed character set, length, script/context rules, and internationalization scope.
+4. **Define normalization form**: NFC/NFKC or protocol-specified form; do not let layers pick different ones.
+5. **Choose case handling separately**: case-sensitive, ASCII lowercase, or a specified Unicode identifier folding; do not confuse with normalization.
+6. **Specify raw vs. canonical checks**: if raw ASCII-only is required, validate raw before transform; check final output for post-transform conditions.
+7. **Use a proper Unicode security library** if confusable/restriction checks are needed, with explicit data version and tests.
+8. **Never use skeletons as display names** or login keys; they are strictly internal comparison signals.
+9. **Protect verified names** and control rendering in sensitive flows, including bidi/invisible controls.
+10. **Separate account ID from display name**; avoid using a display string as authorization identity.
+11. **Use unique indexes + transactions** on canonical keys and test race conditions.
+12. **Prepare migration/collision plans** when upgrading Unicode, ICU versions, normalization/case policies, or namespace rules.
+13. **Test multilingual inputs** with both legitimate names and confusable names; treat false positives as real product bugs.
+14. **Never arbitrarily normalize secrets**; check byte/protocol/case-mapping rules per data type.
+15. **Enforce resource limits**: string length, combining mark count, and confusable-processing cost on large requests.
+16. **Monitor outcomes**: log with personal-data protection, detect name collisions, and refine rules from real test results.
 
-## Tài liệu chính thức đang có hiệu lực
+## Current Official Documentation
 
-- [Oracle Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): `normalize`, `isNormalized` và bốn `Normalizer.Form`.
-- [Unicode UAX #15 — Unicode Normalization Forms, Unicode 18.0](https://www.unicode.org/reports/tr15/): các khái niệm canonical/compatibility và sự ổn định normalization.
-- [Unicode UTS #39 — Unicode Security Mechanisms, Unicode 18.0](https://www.unicode.org/reports/tr39/): confusable detection, skeleton, mixed-script/restriction level và giới hạn bảo mật.
-- [Unicode UAX #31 — Unicode Identifiers and Syntax, Unicode 18.0](https://www.unicode.org/reports/tr31/): thiết kế identifier profile, normalization và case handling.
-- [ICU4J — `SpoofChecker` Javadoc](https://unicode-org.github.io/icu-docs/apidoc/released/icu4j/com/ibm/icu/text/SpoofChecker.html): một API chuyên biệt để thực hiện một số Unicode spoof checks; là thư viện ngoài Java SE.
-- [Oracle Java SE 26 — `Character.UnicodeScript`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.UnicodeScript.html): thuộc tính script cơ bản trong Java, không tự thay thế UTS #39.
+- [Oracle Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): `normalize`, `isNormalized`, and the four `Normalizer.Form` values.
+- [Unicode UAX #15 — Unicode Normalization Forms, Unicode 18.0](https://www.unicode.org/reports/tr15/): canonical/compatibility concepts and normalization stability.
+- [Unicode UTS #39 — Unicode Security Mechanisms, Unicode 18.0](https://www.unicode.org/reports/tr39/): confusable detection, skeletons, mixed-script/restriction levels, and security limits.
+- [Unicode UAX #31 — Unicode Identifiers and Syntax, Unicode 18.0](https://www.unicode.org/reports/tr31/): designing identifier profiles, normalization, and case handling.
+- [ICU4J — `SpoofChecker` Javadoc](https://unicode-org.github.io/icu-docs/apidoc/released/icu4j/com/ibm/icu/text/SpoofChecker.html): a specialized API for certain Unicode spoof checks; external to Java SE.
+- [Oracle Java SE 26 — `Character.UnicodeScript`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Character.UnicodeScript.html): basic script property in Java, not a standalone replacement for UTS #39.
 
-**Ghi nhớ:** **Normalization không đồng nghĩa bảo mật tên.** NFC/NFD giải quyết canonical equivalence; NFKC/NFKD xử lý cả compatibility mappings nhưng vẫn không tự phát hiện homoglyph Latin–Cyrillic, ký tự khó nhìn, bidi spoofing hoặc tên mạo danh. Để bảo vệ identifier, cần **chính sách rõ ràng về input/canonical form, kiểm thử Unicode security, uniqueness nhất quán, bảo vệ tên quan trọng và giao diện không gây hiểu nhầm**. Đồng thời phải bảo toàn khả năng dùng tên hợp lệ của người dùng đa ngôn ngữ.
+**Key takeaway:** **Normalization does not equal name security.** NFC/NFD resolve canonical equivalence; NFKC/NFKD also handle compatibility mappings yet still do not detect Latin–Cyrillic homoglyphs, hard-to-see characters, bidi spoofing, or impersonation names. Protecting identifiers requires **explicit input/canonical-form policies, Unicode security testing, consistent uniqueness, protection of important names, and non-misleading UI**. At the same time, preserve the ability of multilingual users to use valid names.

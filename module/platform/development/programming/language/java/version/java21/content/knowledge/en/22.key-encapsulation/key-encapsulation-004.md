@@ -1,66 +1,66 @@
-# KEM.getInstance với thuật toán được provider hỗ trợ
+# `KEM.getInstance` with Provider-Supported Algorithms
 
-Trong Java 21, javax.crypto.KEM cung cấp API Key Encapsulation Mechanism (KEM) theo kiến trúc Java Cryptography Architecture (JCA). Phương thức KEM.getInstance() tạo đối tượng KEM theo tên thuật toán mà một security provider hỗ trợ. Sau đó, ứng dụng tạo Encapsulator bằng public key của bên nhận hoặc Decapsulator bằng private key tương ứng.
+In Java 21, `javax.crypto.KEM` provides the Key Encapsulation Mechanism (KEM) API under the Java Cryptography Architecture (JCA). The `KEM.getInstance()` method creates a `KEM` object for an algorithm name supported by a security provider. Then, the application creates an `Encapsulator` using the recipient's public key or a `Decapsulator` using the corresponding private key.
 
-Điểm cần hiểu khi dùng getInstance() là tên thuật toán và provider là hai yếu tố riêng. Một thuật toán có thể được nhiều provider triển khai; ngược lại, một provider có thể chỉ hỗ trợ một số thuật toán hoặc một số loại key/curve nhất định. Tạo được đối tượng KEM chưa có nghĩa mọi key đều dùng được với thuật toán đó.
+The key point to understand when using `getInstance()` is that the algorithm name and the provider are two separate factors. One algorithm may be implemented by multiple providers; conversely, a provider may support only certain algorithms or specific key types/curves. Being able to create a `KEM` object does not mean every key can be used with that algorithm.
 
-## 1. Vai trò của KEM trong JCA
+## 1. Role of KEM in JCA
 
-KEM là cơ chế để hai bên thiết lập cùng một shared secret qua mật mã khóa công khai:
+KEM is a mechanism for two parties to establish the same shared secret via public-key cryptography:
 
-- Bên nhận tạo key pair và công bố public key; private key được giữ bí mật.
-- Bên gửi dùng public key để encapsulate, tạo shared secret và một key encapsulation message.
-- Bên gửi chuyển encapsulation message cho bên nhận.
-- Bên nhận dùng private key và encapsulation message để decapsulate, khôi phục cùng shared secret.
+- The recipient generates a key pair and publishes the public key; the private key is kept secret.
+- The sender uses the public key to encapsulate, producing a shared secret and a key encapsulation message.
+- The sender transmits the encapsulation message to the recipient.
+- The recipient uses the private key and the encapsulation message to decapsulate, recovering the same shared secret.
 
-KEM không phải thuật toán mã hóa dữ liệu ứng dụng hoàn chỉnh. Nó tạo shared secret làm đầu vào cho bước dẫn xuất khóa và giao thức bảo vệ dữ liệu tiếp theo. Trong thiết kế thực tế, cần kết hợp KEM với KDF và cơ chế mã hóa xác thực (AEAD) theo một giao thức đã được chuẩn hóa.
+KEM is not a complete application data encryption algorithm. It creates a shared secret as input for the subsequent key derivation step and data protection protocol. In practical designs, KEM must be combined with a KDF and an authenticated encryption mechanism (AEAD) according to a standardized protocol.
 
-Trong Java 21, API nằm trong module java.base, package javax.crypto; không cần thêm module bên ngoài chỉ để truy cập lớp KEM.
+In Java 21, the API resides in the `java.base` module, package `javax.crypto`; no external modules are needed just to access the `KEM` class.
 
-## 2. Tên thuật toán và tên provider
+## 2. Algorithm Name and Provider Name
 
-Hai thông tin này có ý nghĩa khác nhau:
+These two pieces of information have different meanings:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Tên KEM algorithm | DHKEM | Chọn loại cơ chế Key Encapsulation Mechanism |
-| Provider | SunJCE | Chọn implementation cung cấp thuật toán |
-| Key algorithm | X25519, XDH hoặc EC | Mô tả loại key được dùng để tạo encapsulator/decapsulator |
+| KEM algorithm name | DHKEM | Selects the type of Key Encapsulation Mechanism |
+| Provider | SunJCE | Selects the implementation supplying the algorithm |
+| Key algorithm | X25519, XDH, or EC | Describes the type of key used to create the encapsulator/decapsulator |
 
-Java Security Standard Algorithm Names của Java 21 quy định tên KEM chuẩn DHKEM, là DH-Based KEM theo RFC 9180. Tên chuẩn không phân biệt chữ hoa và chữ thường, nhưng nên dùng đúng cách viết DHKEM trong mã để dễ đối chiếu tài liệu.
+Java Security Standard Algorithm Names for Java 21 specifies the standard KEM name `DHKEM`, which is DH-Based KEM per RFC 9180. Standard names are case-insensitive, though you should use the exact spelling `DHKEM` in code for easy reference against documentation.
 
-Không nhầm DHKEM với DiffieHellman của KeyAgreement. KEM là một JCA engine riêng với quy trình encapsulate/decapsulate; KeyAgreement có API và hợp đồng khác.
+Do not confuse `DHKEM` with `DiffieHellman` of `KeyAgreement`. `KEM` is a separate JCA engine with an encapsulate/decapsulate workflow; `KeyAgreement` has a different API and contract.
 
-## 3. Ba dạng getInstance()
+## 3. Three Forms of `getInstance()`
 
-KEM cung cấp ba overload chính:
+`KEM` provides three main overloads:
 
 ~~~java
 KEM kem = KEM.getInstance("DHKEM");
 ~~~
 
-Yêu cầu implementation cho thuật toán từ danh sách provider đã đăng ký mà không khóa trước một provider cụ thể cho các encapsulator/decapsulator. Provider thực tế có thể được chọn khi tạo encapsulator hoặc decapsulator, dựa trên key và tham số. Đây là dạng phù hợp cho ứng dụng thông thường vì không gắn mã nguồn với một provider cụ thể.
+Requests an implementation for the algorithm from the list of registered providers without locking in a specific provider upfront for the encapsulators/decapsulators. The actual provider can be selected when creating the encapsulator or decapsulator, based on the key and parameters. This is the suitable form for general applications because it does not tie source code to a specific provider.
 
 ~~~java
 KEM kem = KEM.getInstance("DHKEM", "SunJCE");
 ~~~
 
-Chỉ định provider bằng tên. Provider phải được đăng ký trong security provider list. Dạng này ném NoSuchProviderException nếu không tìm thấy provider có tên đó.
+Specifies the provider by name. The provider must be registered in the security provider list. This form throws `NoSuchProviderException` if no provider with that name is found.
 
 ~~~java
 Provider provider = Security.getProvider("SunJCE");
 KEM kem = KEM.getInstance("DHKEM", provider);
 ~~~
 
-Chỉ định trực tiếp một đối tượng Provider. Dạng này hữu ích khi ứng dụng đã có tham chiếu provider được cấu hình hoặc cung cấp.
+Specifies a `Provider` object directly. This form is useful when the application already holds a configured or supplied provider reference.
 
-Các overload có provider vẫn ném NoSuchAlgorithmException nếu provider được chỉ định không cung cấp dịch vụ KEM cho thuật toán yêu cầu. Nếu truyền null cho provider, API tương đương với getInstance(String); vì vậy, khi provider là cấu hình bắt buộc, hãy kiểm tra null trước khi gọi để tránh vô tình chuyển sang lựa chọn mặc định.
+The overloads taking a provider still throw `NoSuchAlgorithmException` if the specified provider does not supply a `KEM` service for the requested algorithm. If `null` is passed for the provider, the API behaves identically to `getInstance(String)`; therefore, when a provider is a required configuration, check for `null` before calling to avoid accidentally falling back to the default selection.
 
-## 4. Provider hỗ trợ thuật toán có nghĩa là gì?
+## 4. What Does It Mean That a Provider Supports an Algorithm?
 
-Trong kiến trúc JCA, provider đăng ký các dịch vụ mật mã. Với KEM, dịch vụ có service type là KEM và tên thuật toán tương ứng, ví dụ DHKEM.
+In the JCA architecture, providers register cryptographic services. For KEM, the service has the service type `KEM` and the corresponding algorithm name, such as `DHKEM`.
 
-Có thể xem provider nào đang công bố dịch vụ DHKEM:
+You can check which providers publish the `DHKEM` service:
 
 ~~~java
 import java.security.Provider;
@@ -76,18 +76,18 @@ for (Provider provider : Security.getProviders()) {
 }
 ~~~
 
-Đoạn mã chỉ kiểm tra service đã được đăng ký. Nó không chứng minh provider hỗ trợ mọi key, curve hoặc tham số. Khả năng dùng thực tế còn phụ thuộc cấu hình mà provider triển khai.
+This snippet only checks whether the service is registered. It does not prove the provider supports every key, curve, or parameter. Practical usability also depends on the configurations implemented by the provider.
 
-Trong Oracle JDK 21, provider tích hợp SunJCE cung cấp dịch vụ KEM cho thuật toán DHKEM. Implementation này hỗ trợ:
+In Oracle JDK 21, the built-in `SunJCE` provider supplies the `KEM` service for the `DHKEM` algorithm. This implementation supports:
 
-- EC key trên các đường cong secp256r1, secp384r1 và secp521r1.
-- XDH key trên X25519 (Curve25519) và X448 (Curve448).
+- EC keys on the curves `secp256r1`, `secp384r1`, and `secp521r1`.
+- XDH keys on `X25519` (Curve25519) and `X448` (Curve448).
 
-Provider của một bản phân phối Java khác hoặc provider bên thứ ba có thể có danh sách hỗ trợ khác. Hãy kiểm tra tài liệu của đúng JDK/provider được triển khai.
+A provider from another Java distribution or a third-party provider may have a different support list. Check the documentation of the exact JDK/provider being deployed.
 
-## 5. Dùng getInstance() với provider mặc định
+## 5. Using `getInstance()` with the Default Provider
 
-Ví dụ sau tạo key pair X25519, sau đó dùng DHKEM để encapsulate và decapsulate:
+The following example generates an X25519 key pair, then uses `DHKEM` to encapsulate and decapsulate:
 
 ~~~java
 import java.security.KeyPair;
@@ -98,21 +98,21 @@ import javax.crypto.SecretKey;
 
 public class DhKemExample {
     public static void main(String[] args) throws Exception {
-        // Bên nhận tạo key pair và giữ private key.
+        // Recipient generates a key pair and keeps the private key.
         KeyPairGenerator keyPairGenerator =
                 KeyPairGenerator.getInstance("X25519");
         KeyPair recipientKeys = keyPairGenerator.generateKeyPair();
 
-        // Có thể dùng cùng KEM object để tạo hai phía.
+        // The same KEM object can be used to create both sides.
         KEM kem = KEM.getInstance("DHKEM");
 
-        // Bên gửi dùng public key để tạo shared secret và encapsulation.
+        // Sender uses the public key to generate a shared secret and encapsulation.
         KEM.Encapsulator encapsulator =
                 kem.newEncapsulator(recipientKeys.getPublic());
         KEM.Encapsulated encapsulated = encapsulator.encapsulate();
         SecretKey senderSecret = encapsulated.key();
 
-        // Bên nhận dùng private key và encapsulation để khôi phục secret.
+        // Recipient uses the private key and encapsulation to recover the secret.
         KEM.Decapsulator decapsulator =
                 kem.newDecapsulator(recipientKeys.getPrivate());
         SecretKey receiverSecret =
@@ -133,39 +133,39 @@ public class DhKemExample {
 }
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. KeyPairGenerator.getInstance("X25519") tạo key pair cho bên nhận. Đây là API tạo key, độc lập với KEM.getInstance().
-2. KEM.getInstance("DHKEM") lấy implementation của KEM algorithm từ provider phù hợp.
-3. newEncapsulator(publicKey) kiểm tra public key và tạo đối tượng phía gửi.
-4. encapsulate() tạo shared secret cùng encapsulation message.
-5. newDecapsulator(privateKey) tạo đối tượng phía nhận.
-6. decapsulate(encapsulation) khôi phục shared secret tương ứng.
+1. `KeyPairGenerator.getInstance("X25519")` generates the recipient's key pair. This is a key generation API, independent of `KEM.getInstance()`.
+2. `KEM.getInstance("DHKEM")` obtains the implementation of the KEM algorithm from an appropriate provider.
+3. `newEncapsulator(publicKey)` validates the public key and creates the sender-side object.
+4. `encapsulate()` generates the shared secret together with the encapsulation message.
+5. `newDecapsulator(privateKey)` creates the recipient-side object.
+6. `decapsulate(encapsulation)` recovers the matching shared secret.
 
-Ví dụ so sánh hai SecretKey để minh họa hai phía thu được cùng secret. Trong ứng dụng thực tế, không in hoặc ghi log secret; không truyền secret dưới dạng dữ liệu thông thường và cần đưa nó qua quy trình dẫn xuất khóa phù hợp.
+The example compares two `SecretKey` objects to demonstrate that both sides obtain the same secret. In real applications, never print or log secrets; never transmit secrets as plain data, and pass them through an appropriate key derivation process.
 
-## 6. Provider được chọn ở thời điểm nào?
+## 6. At What Point Is the Provider Selected?
 
-Khi gọi KEM.getInstance("DHKEM") mà không chỉ định provider, ứng dụng yêu cầu một implementation cho thuật toán. Tuy nhiên, provider dùng cho Encapsulator hoặc Decapsulator có thể được quyết định khi gọi newEncapsulator() hoặc newDecapsulator().
+When calling `KEM.getInstance("DHKEM")` without specifying a provider, the application requests an implementation for the algorithm. However, the provider used for `Encapsulator` or `Decapsulator` can be decided when calling `newEncapsulator()` or `newDecapsulator()`.
 
-Việc chọn provider ở các bước này dựa trên:
+Provider selection at these steps is based on:
 
-- Public key hoặc private key được truyền vào.
-- AlgorithmParameterSpec tùy chọn, nếu thuật toán yêu cầu hoặc sử dụng.
-- Khả năng hỗ trợ cấu hình tương ứng của provider.
+- The public key or private key passed in.
+- The optional `AlgorithmParameterSpec`, if the algorithm requires or uses one.
+- The provider's support for the corresponding configuration.
 
-Vì vậy, cùng một đối tượng KEM có thể tạo encapsulator và decapsulator từ hai provider khác nhau nếu không khóa provider. Có thể xem provider thực tế qua:
+Therefore, the same `KEM` object can create an encapsulator and a decapsulator from two different providers if no provider is locked in. You can inspect the actual provider via:
 
 ~~~java
 String senderProvider = encapsulator.providerName();
 String receiverProvider = decapsulator.providerName();
 ~~~
 
-Đối tượng KEM là immutable và cho phép gọi đồng thời nhiều lần newEncapsulator()/newDecapsulator(). Các đối tượng Encapsulator và Decapsulator cũng immutable, và API cho phép gọi nhiều lần encapsulate() hoặc decapsulate() đồng thời trên cùng instance theo hợp đồng của lớp.
+`KEM` objects are immutable and allow multiple concurrent calls to `newEncapsulator()`/`newDecapsulator()`. `Encapsulator` and `Decapsulator` objects are also immutable, and the API allows multiple concurrent calls to `encapsulate()` or `decapsulate()` on the same instance per the class contract.
 
-## 7. Khi cần chỉ định provider cụ thể
+## 7. When You Need to Specify a Particular Provider
 
-Nếu hệ thống có yêu cầu rõ ràng về provider, ví dụ provider được kiểm định hoặc cấu hình vận hành bắt buộc, hãy chỉ định provider nhất quán ở cả hai phía:
+If the system has explicit provider requirements, such as an accredited provider or mandatory operational configuration, specify the provider consistently on both sides:
 
 ~~~java
 import java.security.Provider;
@@ -180,64 +180,64 @@ if (provider == null) {
 KEM kem = KEM.getInstance("DHKEM", provider);
 ~~~
 
-Khi dùng kem để tạo encapsulator và decapsulator, các thao tác sẽ bị ràng buộc vào provider đã chỉ định. Nếu provider không hỗ trợ DHKEM, getInstance() ném NoSuchAlgorithmException.
+When using `kem` to create encapsulators and decapsulators, operations will be bound to the specified provider. If the provider does not support `DHKEM`, `getInstance()` throws `NoSuchAlgorithmException`.
 
-Cũng có thể chỉ định tên provider:
+You can also specify the provider name:
 
 ~~~java
 KEM kem = KEM.getInstance("DHKEM", "SunJCE");
 ~~~
 
-Dạng tên phù hợp khi provider đã được đăng ký. Nếu tên không tồn tại, phương thức ném NoSuchProviderException; nếu provider tồn tại nhưng không hỗ trợ DHKEM, phương thức ném NoSuchAlgorithmException.
+The name form is suitable when the provider is already registered. If the name does not exist, the method throws `NoSuchProviderException`; if the provider exists but does not support `DHKEM`, the method throws `NoSuchAlgorithmException`.
 
-Ứng dụng tổng quát thường nên để JCA chọn provider thay vì hard-code tên SunJCE. Việc chỉ định provider cụ thể có thể làm ứng dụng phụ thuộc vào một bản phân phối JDK hoặc cấu hình bảo mật nhất định, đồng thời ngăn provider khác cung cấp implementation tối ưu hơn.
+General-purpose applications should usually let JCA select the provider rather than hard-coding `SunJCE`. Specifying a particular provider can tie the application to a specific JDK distribution or security configuration while preventing another provider from supplying a more optimal implementation.
 
-## 8. Phân biệt lỗi khi lấy instance và lỗi khi tạo encapsulator
+## 8. Distinguishing Errors When Obtaining an Instance from Errors When Creating an Encapsulator
 
-Hai giai đoạn có thể thất bại vì những lý do khác nhau:
+The two stages can fail for different reasons:
 
-| Giai đoạn | Lỗi thường gặp | Ý nghĩa |
+| Stage | Common Error | Meaning |
 |---|---|---|
-| KEM.getInstance("DHKEM") | NoSuchAlgorithmException | Không có provider nào cung cấp KEM algorithm yêu cầu |
-| KEM.getInstance(algorithm, providerName) | NoSuchProviderException | Tên provider chưa được đăng ký |
-| KEM.getInstance(algorithm, provider) | NoSuchAlgorithmException | Provider đã chọn không hỗ trợ algorithm |
-| newEncapsulator(publicKey) | InvalidKeyException | Public key không hợp lệ hoặc không được provider hỗ trợ |
-| newDecapsulator(privateKey) | InvalidKeyException | Private key không hợp lệ hoặc không được provider hỗ trợ |
-| Tạo encapsulator/decapsulator với spec | InvalidAlgorithmParameterException | Tham số không hợp lệ hoặc cấu hình yêu cầu spec nhưng không được cung cấp |
-| Gọi overload không có spec trong khi provider yêu cầu spec | UnsupportedOperationException | Provider không hỗ trợ overload rút gọn đó |
+| `KEM.getInstance("DHKEM")` | `NoSuchAlgorithmException` | No provider offers the requested KEM algorithm |
+| `KEM.getInstance(algorithm, providerName)` | `NoSuchProviderException` | Provider name is not registered |
+| `KEM.getInstance(algorithm, provider)` | `NoSuchAlgorithmException` | The selected provider does not support the algorithm |
+| `newEncapsulator(publicKey)` | `InvalidKeyException` | Public key is invalid or unsupported by the provider |
+| `newDecapsulator(privateKey)` | `InvalidKeyException` | Private key is invalid or unsupported by the provider |
+| Creating encapsulator/decapsulator with spec | `InvalidAlgorithmParameterException` | Parameters are invalid or configuration requires a spec that was not supplied |
+| Calling overload without spec when provider requires spec | `UnsupportedOperationException` | Provider does not support that abbreviated overload |
 
-Không nên xử lý mọi lỗi bằng cách đổi sang một thuật toán khác một cách âm thầm. Nếu thuật toán hoặc provider bắt buộc không có, hãy báo lỗi cấu hình rõ ràng để người vận hành chọn provider/algorithm đã được phê duyệt.
+Do not handle every error by silently switching to another algorithm. If the required algorithm or provider is missing, report a clear configuration error so operators can select an approved provider/algorithm.
 
-## 9. Thuật toán và cấu hình được hỗ trợ trong Java 21
+## 9. Supported Algorithms and Configurations in Java 21
 
-Đối với Java 21, tên KEM chuẩn trong Java Security Standard Algorithm Names là DHKEM. Oracle JDK 21 cung cấp implementation DHKEM trong SunJCE, với các nhóm key/curve nêu ở trên.
+For Java 21, the standard KEM name in Java Security Standard Algorithm Names is `DHKEM`. Oracle JDK 21 provides the `DHKEM` implementation in `SunJCE`, with the key/curve groups noted above.
 
-Không giả định rằng một thuật toán xuất hiện trong tài liệu của JDK mới hơn sẽ có sẵn trong Java 21. Danh sách thuật toán chuẩn và implementation thay đổi theo phiên bản JDK và provider. Khi nâng cấp runtime hoặc thay provider, cần xác minh lại cả algorithm name lẫn key/parameter configuration.
+Do not assume that an algorithm appearing in documentation for a newer JDK will be available in Java 21. The standard algorithm list and implementations change across JDK versions and providers. When upgrading the runtime or changing providers, re-verify both the algorithm name and the key/parameter configuration.
 
-## 10. Những lưu ý bảo mật khi sử dụng KEM
+## 10. Security Notes When Using KEM
 
-- Xác thực public key của bên nhận theo giao thức ứng dụng; getInstance() không xác minh danh tính chủ sở hữu key.
-- Bảo vệ private key và không gửi private key qua mạng.
-- Truyền encapsulation message nguyên vẹn cho bên nhận; giao thức cần xác định cách đóng gói, định danh thuật toán và tham số.
-- Không xem KEM là cơ chế mã hóa payload; sử dụng KDF và AEAD theo giao thức đã được thiết kế, đánh giá.
-- Không ghi shared secret, private key hoặc dữ liệu nhạy cảm vào log.
-- Không chọn provider chỉ vì tên thuật toán giống nhau; kiểm tra nguồn gốc, cấu hình và mức độ tin cậy của provider.
-- Xử lý NoSuchAlgorithmException, InvalidKeyException và InvalidAlgorithmParameterException ở ranh giới cấu hình/khởi tạo, không che giấu bằng fallback không được phê duyệt.
+- Authenticate the recipient's public key per the application protocol; `getInstance()` does not verify the identity of the key owner.
+- Protect private keys and never send private keys over the network.
+- Transmit the encapsulation message intact to the recipient; the protocol must define framing, algorithm identifiers, and parameters.
+- Do not treat KEM as a payload encryption mechanism; use KDF and AEAD according to a designed and evaluated protocol.
+- Never write shared secrets, private keys, or sensitive data into logs.
+- Do not select a provider solely because the algorithm name matches; check the provider's origin, configuration, and trustworthiness.
+- Handle `NoSuchAlgorithmException`, `InvalidKeyException`, and `InvalidAlgorithmParameterException` at configuration/initialization boundaries, rather than masking them with unapproved fallbacks.
 
-## 11. Checklist chọn KEM instance
+## 11. Checklist for Choosing a KEM Instance
 
-- [ ] Xác định tên KEM algorithm theo Java Security Standard Algorithm Names.
-- [ ] Xác nhận runtime Java 21 và provider thực tế hỗ trợ algorithm đó.
-- [ ] Chọn getInstance(String) nếu không có yêu cầu khóa provider.
-- [ ] Dùng overload provider khi chính sách triển khai yêu cầu provider cụ thể.
-- [ ] Kiểm tra provider có hỗ trợ loại key, curve và tham số sẽ truyền vào.
-- [ ] Kiểm tra providerName() của encapsulator/decapsulator khi cần xác minh provider thực tế.
-- [ ] Phân biệt lỗi không tìm thấy algorithm/provider với lỗi key hoặc parameter không hợp lệ.
-- [ ] Dùng KEM như một phần của giao thức có KDF và AEAD phù hợp.
+- [ ] Identify the KEM algorithm name per Java Security Standard Algorithm Names.
+- [ ] Confirm the Java 21 runtime and actual provider support that algorithm.
+- [ ] Choose `getInstance(String)` if there is no requirement to pin a provider.
+- [ ] Use a provider overload when deployment policy requires a specific provider.
+- [ ] Verify the provider supports the key types, curves, and parameters to be passed in.
+- [ ] Inspect `providerName()` on the encapsulator/decapsulator when verifying the actual provider is needed.
+- [ ] Distinguish algorithm/provider-not-found errors from invalid key or parameter errors.
+- [ ] Use KEM as part of a protocol with an appropriate KDF and AEAD.
 
-KEM.getInstance() là điểm bắt đầu để yêu cầu một KEM implementation từ JCA provider. Lựa chọn đúng không chỉ là tên DHKEM, mà còn là provider, loại key và tham số được provider đó hỗ trợ. Khi hiểu rõ các giai đoạn này, ứng dụng có thể khởi tạo KEM tường minh, kiểm tra lỗi đúng chỗ và giữ tính tương thích giữa môi trường phát triển với runtime triển khai.
+`KEM.getInstance()` is the starting point for requesting a KEM implementation from a JCA provider. The right choice is not just the name `DHKEM`, but also the provider, key types, and parameters supported by that provider. Understanding these stages lets applications initialize KEM explicitly, handle errors at the right boundaries, and preserve compatibility between development environments and deployment runtimes.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)
 - [Java SE 21 — Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/21/docs/specs/security/standard-names.html)

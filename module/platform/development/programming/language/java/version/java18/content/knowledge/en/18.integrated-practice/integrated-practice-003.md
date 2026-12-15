@@ -1,25 +1,25 @@
-# Viết snippet cho ví dụ API thành công và ngoại lệ rồi xác minh bằng biên dịch cùng kiểm thử
+# Writing Snippets for Success and Exception API Examples and Verifying Them via Compilation and Tests
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objective
 
-Tài liệu API thường đưa ra đoạn mã mẫu nhưng không phải đoạn nào cũng được biên dịch hoặc chạy. Khi tên phương thức, kiểu tham số, quyền truy cập hay loại ngoại lệ thay đổi, ví dụ trong Javadoc có thể lỗi thời mà nhóm phát triển không phát hiện.
+API documentation often includes sample code, yet not every sample is compiled or executed. When method names, parameter types, visibility, or exception types change, examples in Javadoc can go stale without the team noticing.
 
-**JEP 413 — Code Snippets in Java API Documentation**, có từ Java 18, đưa vào tag `{@snippet}`. Một snippet có thể nằm trong Javadoc comment hoặc được lấy từ **file source bên ngoài**. Cách thứ hai đặc biệt hữu ích: source ví dụ có thể được `javac` kiểm tra và JUnit thực thi, đồng thời Standard Doclet lấy chính code đó để hiển thị. Đây vẫn là cách làm được hỗ trợ trên các JDK hiện đại.
+**JEP 413 — Code Snippets in Java API Documentation**, available since Java 18, introduces the `{@snippet}` tag. A snippet can live inside a Javadoc comment or be pulled from an **external source file**. The latter is especially valuable: example source can be checked by `javac` and executed by JUnit while the Standard Doclet extracts that exact code for display. This remains the recommended approach on modern JDKs.
 
-Bài tập xây dựng một API đọc lời chào từ file UTF-8 và tài liệu hóa ba hành vi:
+This exercise builds an API that reads a greeting from a UTF-8 file and documents three behaviors:
 
-1. **Success:** đọc một lời chào tiếng Việt có emoji và giữ nguyên newline.
-2. **Lỗi nghiệp vụ:** từ chối file chỉ chứa whitespace bằng `IllegalArgumentException`.
-3. **Lỗi encoding:** từ chối byte UTF-8 malformed bằng `IOException`.
+1. **Success:** reads a Vietnamese greeting containing an emoji and preserves the newline.
+2. **Business-rule error:** rejects a whitespace-only file with `IllegalArgumentException`.
+3. **Encoding error:** rejects malformed UTF-8 bytes with `IOException`.
 
-Sau đó xác minh độc lập bằng **biên dịch**, **JUnit** và **Javadoc**. Chỉ xem HTML được render đẹp chưa đủ: Standard Doclet **không tự biên dịch hoặc chạy snippet**.
+It then verifies them independently via **compilation**, **JUnit**, and **Javadoc**. Simply checking nicely rendered HTML is not enough: the Standard Doclet **does not compile or run snippets**.
 
-## 2. Một nguồn code, ba loại bằng chứng
+## 2. One Code Source, Three Types of Evidence
 
 ```text
              src/main/java/Utf8Greeting.java
                          |
-                   API được gọi
+                     API called
                          v
         src/test/java/Utf8GreetingExamplesTest.java
                          |
@@ -34,44 +34,44 @@ Sau đó xác minh độc lập bằng **biên dịch**, **JUnit** và **Javadoc
                              HTML API docs
 ```
 
-| Loại kiểm chứng | Công cụ | Điều được bảo đảm |
+| Verification Type | Tool | What Is Guaranteed |
 | --- | --- | --- |
-| Mã hợp lệ về cú pháp và kiểu | Compiler Java | Import, chữ ký hàm và cách gọi API đúng |
-| Hành vi thành công và lỗi | JUnit 5 | Test chạy thật, assertion về kết quả/ngoại lệ đúng |
-| Tham chiếu và trình bày | Javadoc Standard Doclet | Có file, đúng region và HTML chứa đoạn mã mong muốn |
-| Review nội dung | Người review hoặc kiểm tra HTML có mục tiêu | Snippet đủ ngữ cảnh, không mô tả sai hợp đồng |
+| Syntactically and type-valid code | Java compiler | Imports, method signatures, and API call sites are valid |
+| Success and failure behavior | JUnit 5 | Tests actually run, and assertions on results/exceptions pass |
+| Reference and rendering | Javadoc Standard Doclet | File exists, region matches, and HTML contains the expected snippet |
+| Content review | Reviewer or targeted HTML check | Snippet has sufficient context and does not misrepresent the contract |
 
-Test pass **không** chứng minh tag Javadoc đã chọn đúng region. Javadoc build pass **không** chứng minh exception trong snippet đã được ném. Pipeline phải có cả ba hoạt động.
+Passing tests do **not** prove the Javadoc tag selected the right region. A passing Javadoc build does **not** prove the exception in the snippet was actually thrown. The pipeline must execute all three gates.
 
-## 3. Xác định hợp đồng API trước khi viết ví dụ
+## 3. Defining the API Contract Before Writing Examples
 
-API giả định:
+Target API:
 
 ```java
 public static String readGreeting(Path file) throws IOException
 ```
 
-Hợp đồng:
+Contract:
 
-- Đọc **toàn bộ nội dung file** dưới dạng UTF-8.
-- Không đoán encoding từ tên file hay cách terminal hiển thị.
-- Giữ nguyên Unicode và các line terminator, không tự `strip()` dữ liệu trả về.
-- Nếu toàn bộ nội dung là whitespace, ném `IllegalArgumentException`.
-- Nếu gặp byte malformed/unmappable hoặc lỗi file I/O, ném `IOException`.
-- Nếu `file` là `null`, ném `NullPointerException`.
-- Đọc toàn bộ thành `String` chỉ phù hợp khi kích thước file có thể chứa trong bộ nhớ.
+- Read **the entire file content** as UTF-8.
+- Do not guess encoding from the filename or terminal display.
+- Preserve Unicode characters and line terminators; do not `strip()` the returned text.
+- If the entire content is whitespace, throw `IllegalArgumentException`.
+- If malformed/unmappable bytes or file I/O errors occur, throw `IOException`.
+- If `file` is `null`, throw `NullPointerException`.
+- Reading the entire file into a `String` is appropriate only when the file fits in memory.
 
-| Đầu vào | Tình huống | Kết quả |
+| Input | Scenario | Outcome |
 | --- | --- | --- |
-| `"Xin chào 🌍\n"` được ghi theo UTF-8 | Hợp lệ | Trả lại chính xác chuỗi |
-| `" \t\n"` theo UTF-8 | Dữ liệu nghiệp vụ không hợp lệ | `IllegalArgumentException` |
-| Hai byte `C3 28` | UTF-8 malformed | `IOException` |
+| `"Xin chào 🌍\n"` written as UTF-8 | Valid | Returns the exact string |
+| `" \t\n"` as UTF-8 | Invalid business data | `IllegalArgumentException` |
+| Two bytes `C3 28` | Malformed UTF-8 | `IOException` |
 
-Các tình huống lỗi không phải cùng một nhóm: **validation nghiệp vụ** chạy sau decode thành công; **lỗi encoding** xuất hiện ngay trong quá trình chuyển byte thành ký tự.
+The failure cases do not belong to the same category: **business validation** runs after decoding succeeds; **encoding errors** occur during byte-to-character conversion.
 
-## 4. Cấu trúc dự án
+## 4. Project Structure
 
-Bố cục minh họa theo quy ước Maven:
+Illustrative layout following Maven conventions:
 
 ```text
 utf8-snippet-lab/
@@ -90,13 +90,13 @@ utf8-snippet-lab/
     └── site/apidocs/
 ```
 
-`Utf8GreetingExamplesTest.java` là file có thể compile và chạy JUnit. Đồng thời, ba vùng mã trong file này sẽ được trích vào Javadoc. Không tạo một file snippet khác chỉ chứa bản sao của test: hai bản có thể bị lệch nhau khi sửa API.
+`Utf8GreetingExamplesTest.java` is a compilable, runnable JUnit class. At the same time, three code regions inside this file are extracted into Javadoc. Do not create a separate snippet file containing a copy of the tests: two copies can drift apart when the API changes.
 
-JUnit 5 là dependency ngoài Java SE; Maven hoặc Gradle cần được cấu hình để compile test source và chạy JUnit Jupiter qua JUnit Platform. Tên lớp kết thúc bằng `Test` cũng phù hợp với quy tắc discovery thông thường của Maven Surefire.
+JUnit 5 is an external dependency outside Java SE; Maven or Gradle must be configured to compile test sources and run JUnit Jupiter on the JUnit Platform. Naming the class with a `Test` suffix also aligns with standard Maven Surefire discovery rules.
 
-## 5. Cài đặt API và tham chiếu ba snippet trong Javadoc
+## 5. Implementing the API and Referencing Three Snippets in Javadoc
 
-Tạo `src/main/java/com/example/docs/Utf8Greeting.java`:
+Create `src/main/java/com/example/docs/Utf8Greeting.java`:
 
 ```java
 package com.example.docs;
@@ -154,21 +154,21 @@ public final class Utf8Greeting {
 }
 ```
 
-Các quyết định có ý nghĩa:
+Key design decisions:
 
-- `Files.readString(file, StandardCharsets.UTF_8)` không dựa vào `Charset.defaultCharset()`.
-- `Files.readString` có hợp đồng ném `IOException` khi gặp byte malformed/unmappable.
-- `String.isBlank()` có từ Java 11, vẫn dùng trên JDK hiện đại.
-- Không loại bỏ ký tự xuống dòng vì hợp đồng công bố giữ nguyên nội dung.
-- Không bắt `IOException` để âm thầm thử charset khác.
-- Ba `@throws` khớp ba nhóm lỗi khác nhau trong phần triển khai.
-- Ba tag `{@snippet}` trỏ vào **cùng một file test nguồn**.
+- `Files.readString(file, StandardCharsets.UTF_8)` does not rely on `Charset.defaultCharset()`.
+- `Files.readString` is specified to throw `IOException` on malformed/unmappable bytes.
+- `String.isBlank()`, introduced in Java 11, remains available on modern JDKs.
+- Line breaks are preserved because the published contract keeps exact content.
+- `IOException` is not caught to silently try another charset.
+- The three `@throws` tags match the three distinct failure paths in the implementation.
+- All three `{@snippet}` tags point to **the same test source file**.
 
-JEP 400 đã khiến UTF-8 thành default charset thông thường từ Java 18, nhưng mã vẫn chọn UTF-8 tường minh vì đó là định dạng của payload, không phải một sự tình cờ của môi trường chạy.
+JEP 400 made UTF-8 the standard default charset starting in Java 18, but the code still selects UTF-8 explicitly because it is the payload format, not an accident of the runtime environment.
 
-## 6. Viết external snippet trong source test thực sự chạy
+## 6. Writing External Snippets Inside an Executable Test Source
 
-Tạo `src/test/java/com/example/docs/Utf8GreetingExamplesTest.java`:
+Create `src/test/java/com/example/docs/Utf8GreetingExamplesTest.java`:
 
 ```java
 package com.example.docs;
@@ -227,26 +227,26 @@ class Utf8GreetingExamplesTest {
 }
 ```
 
-Điểm khác biệt so với một đoạn code chỉ để trình bày:
+How this differs from presentation-only code:
 
-- Source có `package`, import, class và method đầy đủ, nên compiler có thể kiểm tra.
-- `@Test` và `@TempDir` là API JUnit 5 thực; file được tạo ở vị trí test riêng, không phụ thuộc đường dẫn của máy cá nhân.
-- `Files.writeString(... UTF_8)` tạo file hợp lệ với charset đã công bố.
-- Byte `C3 28` là dữ liệu UTF-8 malformed đã biết trước, không phải chuỗi được “đoán” là sai từ cách hiển thị.
-- `assertThrows` thực sự gọi API. Nếu API không ném loại lỗi mong đợi, test thất bại.
+- The source has full `package`, imports, class, and methods, so the compiler can validate it.
+- `@Test` and `@TempDir` are real JUnit 5 APIs; files are created in an isolated test directory rather than personal machine paths.
+- `Files.writeString(... UTF_8)` creates a valid file in the declared charset.
+- Bytes `C3 28` are known malformed UTF-8 data, rather than a string "guessed" to be wrong from visual rendering.
+- `assertThrows` actually invokes the API. If the API fails to throw the expected exception type, the test fails.
 
-Dùng **chính class test làm external snippet source** tạo sự gắn kết giữa đoạn mã được nhìn thấy trong tài liệu và đoạn mã được thực thi.
+Using **the test class itself as the external snippet source** binds the code displayed in the documentation directly to the code that executes.
 
-## 7. Cách Javadoc tìm đúng named region
+## 7. How Javadoc Locates Named Regions
 
-Trong `Utf8Greeting.java`:
+In `Utf8Greeting.java`:
 
 ```java
 {@snippet file="com/example/docs/Utf8GreetingExamplesTest.java"
           region="success"}
 ```
 
-Trong `Utf8GreetingExamplesTest.java`:
+In `Utf8GreetingExamplesTest.java`:
 
 ```java
 // @start region=success
@@ -259,43 +259,43 @@ assertEquals(expected, actual);
 // @end region=success
 ```
 
-`@start` và `@end` ở đây nằm trong Java line comment, là **markup của snippet**, không phải annotation. Compiler bỏ qua các comment này, còn Standard Doclet dùng chúng để chọn vùng code.
+Here `@start` and `@end` reside inside Java line comments; they are **snippet markup**, not Java annotations. The compiler ignores these comments, while the Standard Doclet uses them to extract the code region.
 
-| Region | Test method | Mục đích |
+| Region | Test Method | Purpose |
 | --- | --- | --- |
-| `success` | `readsValidUtf8Greeting` | Đường đi thành công |
-| `blank-input` | `rejectsBlankGreeting` | Lỗi validation |
-| `malformed-utf8` | `rejectsMalformedUtf8` | Lỗi decode/I/O |
+| `success` | `readsValidUtf8Greeting` | Success path |
+| `blank-input` | `rejectsBlankGreeting` | Validation error |
+| `malformed-utf8` | `rejectsMalformedUtf8` | Decode/I/O error |
 
-Đặt tên region theo hành vi, không dựa vào số dòng. Nếu đổi tên region, phải cập nhật cả Javadoc tag và marker trong source test. Nếu chỉ đổi một bên, docs có thể báo lỗi không tìm thấy region.
+Name regions after behaviors, not line numbers. If you rename a region, update both the Javadoc tag and the marker in the test source. Updating only one side causes docs builds to fail with a missing-region error.
 
-Các vùng có thể được trích riêng từ một file. Đừng để một marker bị thiếu làm region kéo dài sang method khác hoặc chứa những dòng không được định giới rõ ràng.
+Regions can be extracted independently from a single file. Never let a missing marker cause a region to bleed into another method or include unbounded lines.
 
-## 8. Vì sao snippet cần có ngữ cảnh compile?
+## 8. Why Do Snippets Need Compilation Context?
 
-Vùng `success` dùng biến `tempDir` mà không khai báo bên trong region. Nó vẫn **biên dịch đúng trong file test** vì biến là tham số `@TempDir Path tempDir` của method bao quanh.
+The `success` region uses the variable `tempDir` without declaring it inside the region. It still **compiles cleanly in the test file** because the variable is the `@TempDir Path tempDir` parameter of the enclosing method.
 
-Khi hiển thị snippet trong tài liệu, nên chú thích rằng:
+When displaying the snippet in documentation, note clearly that:
 
-- `tempDir` là một `Path` do JUnit cung cấp.
-- `assertEquals` và `assertThrows` thuộc JUnit 5.
-- Ví dụ dành cho kiểm thử API, không phải đoạn code chạy độc lập ngoài test framework.
+- `tempDir` is a `Path` injected by JUnit.
+- `assertEquals` and `assertThrows` belong to JUnit 5.
+- The example targets API testing, not standalone execution outside a test framework.
 
-Nếu tài liệu nhắm đến người dùng không sử dụng JUnit, hãy tạo một lớp `main` đầy đủ hoặc method ví dụ hoàn chỉnh và trích vùng tương ứng. Không tuyên bố một fragment thiếu context có thể copy-paste nguyên trạng vào mọi project.
+If your documentation targets readers who do not use JUnit, write a complete `main` class or self-contained example method and extract that region instead. Never claim a context-dependent fragment can be copy-pasted verbatim into any project.
 
-Bài thực hành chọn JUnit fragment có chủ đích để đưa ra **bằng chứng test trực tiếp** cho cả success và exception.
+This exercise intentionally selects JUnit fragments to provide **direct test evidence** for both success and exception paths.
 
-## 9. Inline, external và hybrid snippet
+## 9. Inline, External, and Hybrid Snippets
 
-Từ Java 18, Standard Doclet hỗ trợ các cách cung cấp nội dung:
+Since Java 18, the Standard Doclet supports several ways of supplying snippet content:
 
-| Cách | Ưu điểm | Cần chú ý |
+| Mode | Advantage | Things to Watch |
 | --- | --- | --- |
-| Inline | Gọn, mã nằm ngay trong comment | Không tự compile/test, phải trích và tạo context |
-| External | Có file source thật, dễ chạy compiler/JUnit | Cần đúng đường dẫn và named region |
-| Hybrid | Có cả inline và external để đối chiếu | Hai phần sau xử lý phải khớp nhau |
+| Inline | Compact; code lives right inside the comment | Not automatically compiled/tested; must be extracted with context |
+| External | Backed by a real source file; easy to run compiler/JUnit | Requires valid paths and named regions |
+| Hybrid | Has both inline and external copies for cross-checking | Both parts after processing must match |
 
-Ví dụ inline ngắn:
+Short inline example:
 
 ```java
 {@snippet lang="java" :
@@ -304,13 +304,13 @@ String upper = text.toUpperCase(java.util.Locale.ROOT);
 }
 ```
 
-Inline phù hợp khi code ngắn và rõ ngữ cảnh. Nhưng do nằm trong Javadoc comment, inline không thể chứa ký hiệu kết thúc Java comment, các dấu `{` và `}` phải cân bằng và Unicode escape trong source có thể được Java xử lý từ rất sớm.
+Inline snippets fit short, self-explanatory code. However, because they sit inside a Javadoc comment, inline snippets cannot contain the comment-closing delimiter, `{` and `}` braces must balance, and Unicode escapes in source are processed very early by Java.
 
-Với bài này, ngoại lệ cần được tạo từ input thật và kiểm chứng bằng test runner nên **external snippet** thích hợp hơn.
+For this exercise, exceptions must be triggered by real inputs and verified by a test runner, so **external snippets** are preferable.
 
-## 10. Biên dịch code và xác minh source charset
+## 10. Compiling Code and Verifying Source Charset
 
-Ví dụ trên dùng string literal tiếng Việt và emoji. Nên bảo đảm file source là UTF-8 và xác định encoding khi cần biên dịch tường minh:
+The example uses Vietnamese string literals and emoji. Ensure the source files are saved in UTF-8 and specify the encoding explicitly during compilation:
 
 ```bash
 javac --release 18 -encoding UTF-8 \
@@ -318,31 +318,31 @@ javac --release 18 -encoding UTF-8 \
   src/main/java/com/example/docs/Utf8Greeting.java
 ```
 
-Trong đó:
+Where:
 
-- `--release 18` kiểm tra API và language level tương thích Java 18.
-- `-encoding UTF-8` áp dụng cho **file source Java**, không phải file dữ liệu runtime.
-- `-d` chỉ định thư mục chứa `.class` được tạo.
+- `--release 18` checks API and language-level compatibility with Java 18.
+- `-encoding UTF-8` applies to **Java source files**, not runtime data files.
+- `-d` specifies the output directory for generated `.class` files.
 
-Lệnh này biên dịch **source chính**. Nó không đủ để xác nhận class test chứa snippet đã compile. Test source có JUnit dependency nên cần thêm classpath/test runner được cấu hình bởi build tool.
+This command compiles the **main source**. It does not verify that the test class containing the snippets compiles. Test sources depend on JUnit and thus require the classpath and test runner configured by your build tool.
 
-Với dự án Maven đã cấu hình JUnit Jupiter và Surefire:
+For a Maven project configured with JUnit Jupiter and Surefire:
 
 ```bash
 mvn test
 ```
 
-Với Gradle và `useJUnitPlatform()`:
+For Gradle with `useJUnitPlatform()`:
 
 ```bash
 ./gradlew test --tests "com.example.docs.Utf8GreetingExamplesTest"
 ```
 
-Hai lệnh là phương án tương ứng với build tool khác nhau; không chạy cả hai nếu project chỉ sử dụng một build tool.
+These two commands correspond to different build tools; do not run both if the project uses only one.
 
-## 11. Kiểm tra kết quả test thật, không chỉ BUILD SUCCESS
+## 11. Checking Real Test Results, Not Just BUILD SUCCESS
 
-Kết quả mong đợi trong test report:
+Expected results in the test report:
 
 ```text
 Utf8GreetingExamplesTest
@@ -351,21 +351,21 @@ Utf8GreetingExamplesTest
   rejectsMalformedUtf8         PASS
 ```
 
-Một build có thể xanh dù test bị skip hoặc runner không phát hiện được test. Vì vậy cần xác minh số lượng thực thi, không phải chỉ nhìn dòng cuối trong terminal.
+A build can turn green even if tests were skipped or the runner failed to discover them. Always verify the executed test count rather than looking only at the final line in the terminal.
 
-Ba test chứng minh ba hợp đồng:
+The three tests prove three contracts:
 
-1. Thành công: chuỗi trả về bằng chuỗi mong đợi, gồm newline.
-2. Dữ liệu trống: `isBlank()` dẫn tới `IllegalArgumentException`, message đúng.
-3. Dữ liệu malformed: byte không hợp lệ làm `Files.readString(... UTF_8)` báo `IOException`.
+1. Success: returned string equals the expected string, including the newline.
+2. Blank input: `isBlank()` leads to `IllegalArgumentException` with the expected message.
+3. Malformed input: invalid bytes cause `Files.readString(... UTF_8)` to throw `IOException`.
 
-Nếu test về exception chỉ có `try/catch` rồi bỏ qua, nó có thể pass ngay cả khi API không ném lỗi. Dùng `assertThrows` để test thất bại trong tình huống đó.
+If an exception test merely uses `try/catch` and ignores missing throws, it can pass even when the API throws nothing. Use `assertThrows` so the test fails in that scenario.
 
-## 12. Sinh Javadoc với --snippet-path
+## 12. Generating Javadoc with `--snippet-path`
 
-Javadoc phải tìm được source test, dù trang tài liệu được sinh cho class trong `src/main/java`.
+Javadoc must locate the test source even though documentation is generated for classes under `src/main/java`.
 
-Ví dụ lệnh cho POSIX shell:
+Example command for POSIX shells:
 
 ```bash
 javadoc \
@@ -377,22 +377,22 @@ javadoc \
   com.example.docs
 ```
 
-Các tham số:
+Options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `-encoding UTF-8` | Đọc source Java bằng UTF-8 |
-| `-docencoding UTF-8` | Ghi HTML bằng UTF-8 |
-| `--snippet-path src/test/java` | Thư mục gốc tìm file bên ngoài của snippet |
-| `-sourcepath src/main/java` | Source tree chứa class cần sinh tài liệu |
-| `-d target/site/apidocs` | Nơi nhận HTML |
-| `com.example.docs` | Package cần tài liệu hóa |
+| `-encoding UTF-8` | Reads Java sources as UTF-8 |
+| `-docencoding UTF-8` | Writes HTML as UTF-8 |
+| `--snippet-path src/test/java` | Root directory for locating external snippet files |
+| `-sourcepath src/main/java` | Source tree containing classes to document |
+| `-d target/site/apidocs` | Destination directory for HTML |
+| `com.example.docs` | Package to document |
 
-Đường dẫn trong `file="com/example/docs/Utf8GreetingExamplesTest.java"` là đường dẫn **tương đối** so với root `src/test/java`.
+The path in `file="com/example/docs/Utf8GreetingExamplesTest.java"` is **relative** to the `src/test/java` root.
 
-Nếu sử dụng PowerShell, có thể truyền tất cả tham số trên một dòng, hoặc cấu hình qua task Javadoc của Maven/Gradle thay vì dùng cú pháp xuống dòng của POSIX shell.
+If using PowerShell, pass all arguments on a single line, or configure them via Maven/Gradle Javadoc tasks instead of POSIX line continuations.
 
-### 12.1. Bật kiểm tra tài liệu mạnh hơn
+### 12.1. Enabling Stricter Documentation Checks
 
 ```bash
 javadoc -Werror -Xdoclint:all \
@@ -404,26 +404,26 @@ javadoc -Werror -Xdoclint:all \
   com.example.docs
 ```
 
-`-Werror` biến warning thành lỗi; `-Xdoclint:all` tăng phạm vi kiểm tra tài liệu. Chúng giúp phát hiện lỗi comment/tag/reference nhưng **vẫn không chạy JUnit**.
+`-Werror` turns warnings into errors; `-Xdoclint:all` broadens documentation checks. They help catch broken comments, tags, or references, yet **still do not execute JUnit**.
 
-## 13. Xác minh HTML sau khi Javadoc build
+## 13. Verifying HTML After the Javadoc Build
 
-Sau khi sinh, mở trang `Utf8Greeting` và kiểm tra:
+After generation, open the `Utf8Greeting` page and verify:
 
-- Có đủ ba snippet cho `success`, `blank-input`, `malformed-utf8`.
-- Mã `Files.writeString(... UTF_8)` và `assertEquals` xuất hiện trong ví dụ success.
-- `assertThrows(IllegalArgumentException.class, ...)` xuất hiện trong ví dụ blank.
-- Byte fixture `C3 28` và `assertThrows(IOException.class, ...)` có trong ví dụ malformed.
-- Markup `@start`/`@end` không bị hiển thị như code cần thực thi.
-- Unicode tiếng Việt và emoji không bị mojibake.
-- Không có lỗi đường dẫn file, sai tên region hoặc comment không hợp lệ.
-- `@throws` trong Javadoc phản ánh các lỗi đúng như code.
+- All three snippets (`success`, `blank-input`, `malformed-utf8`) are present.
+- `Files.writeString(... UTF_8)` and `assertEquals` appear in the success example.
+- `assertThrows(IllegalArgumentException.class, ...)` appears in the blank-input example.
+- Fixture bytes `C3 28` and `assertThrows(IOException.class, ...)` appear in the malformed example.
+- `@start`/`@end` markup is not displayed as executable code.
+- Vietnamese Unicode characters and emoji show no mojibake.
+- There are no file-path errors, mismatched region names, or invalid comments.
+- `@throws` clauses in Javadoc accurately match the code's exceptions.
 
-Không nhất thiết so sánh toàn bộ HTML theo từng byte giữa các phiên bản JDK. Standard Doclet có thể thay đổi CSS hoặc cấu trúc markup mà nội dung snippet vẫn chính xác. Nếu viết kiểm tra HTML tự động, nên kiểm tra nội dung/region có ý nghĩa hơn là snapshot toàn bộ trang quá giòn.
+Do not compare entire HTML files byte-for-byte across JDK versions. The Standard Doclet can change CSS or markup structure while snippet contents remain accurate. If writing automated HTML checks, verify meaningful content and regions rather than brittle full-page snapshots.
 
-## 14. Phân biệt lỗi nghiệp vụ và lỗi encoding
+## 14. Distinguishing Business Errors from Encoding Errors
 
-Cùng là một ví dụ lỗi nhưng cách chẩn đoán rất khác nhau:
+Both are failure examples, yet their diagnosis differs significantly:
 
 ```text
 readGreeting(file)
@@ -431,9 +431,9 @@ readGreeting(file)
        v
 Files.readString(file, UTF_8)
        |
-       +-- Byte malformed --------> IOException
+       +-- Malformed bytes --------> IOException
        |
-       +-- Decode thành công
+       +-- Decode succeeded
                  |
                  v
              text.isBlank()
@@ -446,15 +446,15 @@ Files.readString(file, UTF_8)
 IllegalArgumentException   return text
 ```
 
-`" \t\n"` là UTF-8 hợp lệ, nên dùng charset khác không giải quyết được quy tắc nghiệp vụ. Ngược lại, `C3 28` không hợp lệ theo UTF-8 nên không nên âm thầm thay byte lỗi hoặc thử Latin-1 để test tiếp tục xanh.
+`" \t\n"` is valid UTF-8, so switching charsets will not satisfy the business rule. Conversely, `C3 28` is invalid UTF-8, so you must not silently replace invalid bytes or try Latin-1 just to keep a test green.
 
-`assertThrows(IOException.class, ...)` chấp nhận subtype của `IOException`, đúng với cách khai báo hợp đồng của API Files. Chỉ dùng `assertThrowsExactly` khi thư viện thực sự cam kết một exception class chính xác.
+`assertThrows(IOException.class, ...)` accepts subtypes of `IOException`, matching the `Files` API contract. Use `assertThrowsExactly` only when a library explicitly guarantees an exact exception class.
 
-## 15. Thêm fixture byte độc lập để kiểm tra encoding
+## 15. Adding an Independent Byte Fixture to Verify Encoding
 
-Test success ở mục 6 là integration test: producer dùng `Files.writeString(... UTF_8)` và consumer dùng `readGreeting`. Nếu cần kiểm tra thêm chính xác biểu diễn byte, dùng fixture byte đã biết thay vì chỉ round-trip theo cùng charset.
+The success test in Section 6 is an integration test: the producer uses `Files.writeString(... UTF_8)` and the consumer uses `readGreeting`. When you also need to verify exact byte representations, use a known byte fixture rather than only round-tripping with the same charset.
 
-Ví dụ cho `Café\n`:
+Example for `Café\n`:
 
 ```java
 @Test
@@ -469,13 +469,13 @@ void readsKnownUtf8Bytes(@TempDir Path tempDir) throws IOException {
 }
 ```
 
-Đây là ví dụ mở rộng, cần được thêm vào **bên trong lớp test** với các import đã có ở mục 6 nếu muốn chạy thật. Mục tiêu là xác nhận đầu vào UTF-8 theo byte fixture độc lập.
+This is an extension example; add it **inside the test class** using the imports from Section 6 to run it. The goal is to confirm UTF-8 input against an independent byte fixture.
 
-Không dùng ảnh terminal làm bằng chứng cho encoding; so sánh byte hoặc chuỗi Unicode trong test.
+Do not use terminal screenshots as encoding evidence; assert Unicode strings or bytes in tests.
 
-## 16. Kiểm thử các trường hợp biên khác
+## 16. Testing Additional Edge Cases
 
-Bên cạnh ba snippet được chọn cho tài liệu, test suite có thể chứa thêm:
+Alongside the three snippets chosen for documentation, the test suite can include:
 
 ```java
 @Test
@@ -495,24 +495,24 @@ void reportsMissingFile(@TempDir Path tempDir) {
 }
 ```
 
-`null` là lỗi tham số của caller; file không tồn tại là lỗi filesystem; byte malformed là lỗi decode; chuỗi blank là lỗi nghiệp vụ. Chúng không nên bị gom làm một lỗi chung nếu API cần giúp caller xử lý phù hợp.
+`null` is a caller argument error; a missing file is a filesystem error; malformed bytes are a decode error; a blank string is a business error. They should not be collapsed into a single generic error if the API needs to let callers handle each appropriately.
 
-Nếu người học thêm hai test này, phải đặt code vào class test với import JUnit tương ứng, không chỉ dán fragment tự do vào ngoài class.
+If learners add these two tests, place them inside the test class with the proper JUnit imports rather than pasting loose fragments outside the class.
 
-## 17. Giữ sự trung thực của snippet khi dùng markup trình bày
+## 17. Keeping Snippets Faithful When Using Presentation Markup
 
-JEP 413 còn có những markup như `@highlight`, `@replace`, `@link` để tăng khả năng đọc. Nhưng một code example được tô màu hoặc thay text trong HTML không nhất thiết giống hoàn toàn code chạy.
+JEP 413 also provides markup tags like `@highlight`, `@replace`, and `@link` to improve readability. However, a highlighted or text-replaced example in HTML does not necessarily match the executed code verbatim.
 
-Các rủi ro:
+Risks include:
 
-- Đổi tên method chỉ ở đoạn render, không đổi nguồn test.
-- Ẩn dòng setup quan trọng khiến exception xuất hiện không có nguyên nhân.
-- Thay literal lỗi bằng literal khác không được test.
-- Render ví dụ dùng biến hoặc type không có trong code thực tế.
+- Renaming a method only in rendered markup without updating the test source.
+- Hiding critical setup lines so an exception appears to lack a cause.
+- Replacing a failing literal with an untested literal.
+- Rendering examples that reference variables or types absent from real code.
 
-Nếu một đoạn mã trình bày khác hành vi được kiểm thử, hãy tạo test cho chính đoạn mã đó. Không dùng presentation markup để che sự thiếu đồng bộ giữa API và docs.
+If a presented snippet differs from tested behavior, write a test for that exact snippet. Never use presentation markup to mask drift between the API and documentation.
 
-## 18. Thiết kế pipeline CI đủ ba cổng
+## 18. Designing a CI Pipeline with All Three Gates
 
 ```text
 CHECKOUT
@@ -530,7 +530,7 @@ GENERATE Javadoc --snippet-path
 REVIEW HTML / publish docs artifact
 ```
 
-Với Maven project có JUnit 5 được cấu hình:
+With a Maven project configured for JUnit 5:
 
 ```bash
 mvn -q test
@@ -544,62 +544,61 @@ javadoc -Werror -Xdoclint:all \
   com.example.docs
 ```
 
-Trong CI thực tế, có thể cấu hình Maven Javadoc Plugin hoặc Gradle Javadoc task để quản lý option. Quan trọng là thứ tự và **exit code** của các bước, không phải việc dùng công cụ cụ thể nào.
+In real CI, you can configure the Maven Javadoc Plugin or Gradle Javadoc task to manage options. What matters is the order and **exit codes** of the steps, not which specific build tool is used.
 
-Hãy xác nhận có report ít nhất ba test success/error, Javadoc build không báo thiếu region và HTML chứa đúng ví dụ.
+Verify that the test report shows at least the three success/error tests, the Javadoc build reports no missing regions, and the HTML contains the right examples.
 
-## 19. Khắc phục các lỗi dễ gặp
+## 19. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Javadoc pass, code trong snippet không compile | Doclet không biên dịch ví dụ | Compile test source riêng |
-| Build success nhưng 0 tests | JUnit engine/test discovery cấu hình sai | Kiểm tra runner và tên lớp `*Test` |
-| Javadoc không thấy file | Sai `--snippet-path` hoặc file path | Đối chiếu root và package |
-| Region không tìm thấy | Tên region sai/thiếu `@start` | Kiểm tra marker và tag |
-| Exception test pass khi API không ném lỗi | `try/catch` không có assertion | Dùng `assertThrows` |
-| Test fail trên CI vì đường dẫn | Dùng đường dẫn cố định | Dùng `@TempDir` |
-| Unicode trên terminal sai | Output charset/font không khớp | Assert Unicode/byte trong test |
-| Javadoc hiển thị mã cũ | Dùng bản sao snippet hoặc build cache | Trích chính source test trong revision hiện tại |
-| Test lỗi với subtype khác | Assert exception cụ thể hơn hợp đồng | Bám vào `IOException` nếu đó là hợp đồng |
+| Javadoc passes, snippet code does not compile | Doclet does not compile examples | Compile test sources separately |
+| Build succeeds with 0 tests | Misconfigured JUnit engine/discovery | Check runner config and `*Test` class naming |
+| Javadoc cannot find file | Wrong `--snippet-path` or file path | Check root directory and package path |
+| Region not found | Wrong region name or missing `@start` | Check markers and tags |
+| Exception test passes when API throws nothing | `try/catch` without assertion | Use `assertThrows` |
+| Tests fail on CI due to paths | Hard-coded file paths | Use `@TempDir` |
+| Garbled Unicode in terminal | Output charset/font mismatch | Assert Unicode/bytes in tests |
+| Javadoc displays stale code | Duplicate snippet copy or build cache | Extract directly from current test source |
+| Test fails with another subtype | Asserted a narrower exception than the contract | Stick to `IOException` if that is the contract |
 
-## 20. Kiểm tra cuối trước khi merge
+## 20. Final Pre-Merge Checklist
 
-- [ ] API có hợp đồng thành công, validation error và I/O error rõ ràng.
-- [ ] `StandardCharsets.UTF_8` được truyền tường minh.
-- [ ] Source Java API có Javadoc và `@throws` phù hợp.
-- [ ] Source test có import, class và các method `@Test` hoàn chỉnh.
-- [ ] Các vùng `success`, `blank-input`, `malformed-utf8` nằm trong code chạy thật.
-- [ ] Javadoc tag và marker `@start`/`@end` trùng khớp.
-- [ ] Test success có assertion về nội dung Unicode và newline.
-- [ ] Test validation dùng `assertThrows(IllegalArgumentException.class, ...)`.
-- [ ] Test encoding dùng byte malformed và `assertThrows(IOException.class, ...)`.
-- [ ] Test runner thực thi test, không báo 0 test.
-- [ ] Main source và test source compile với JDK mục tiêu.
-- [ ] Javadoc dùng JDK 18+ và `--snippet-path`.
-- [ ] HTML đã được review về nội dung ba snippet.
-- [ ] Không duy trì hai bản mã ví dụ độc lập.
-- [ ] CI thất bại khi compile, JUnit hoặc Javadoc lỗi.
+- [ ] API defines clear success, validation error, and I/O error contracts.
+- [ ] `StandardCharsets.UTF_8` is passed explicitly.
+- [ ] Java API source has appropriate Javadoc and `@throws` tags.
+- [ ] Test source has complete imports, class, and `@Test` methods.
+- [ ] Regions `success`, `blank-input`, and `malformed-utf8` reside in real executable code.
+- [ ] Javadoc tags and `@start`/`@end` markers match.
+- [ ] Success test asserts Unicode content and newline.
+- [ ] Validation test uses `assertThrows(IllegalArgumentException.class, ...)`.
+- [ ] Encoding test uses malformed bytes and `assertThrows(IOException.class, ...)`.
+- [ ] Test runner executes tests and does not report 0 tests.
+- [ ] Main and test sources compile on the target JDK.
+- [ ] Javadoc runs with JDK 18+ and `--snippet-path`.
+- [ ] Generated HTML has been reviewed for all three snippets.
+- [ ] Two independent copies of example code are not maintained.
+- [ ] CI fails on compilation, JUnit, or Javadoc errors.
 
-## 21. Những nhận định sai thường gặp
+## 21. Common Misconceptions
 
-- **“`{@snippet}` tự biên dịch và chạy code.”** Sai. Standard Doclet hỗ trợ trình bày, không thực thi code.
-- **“Javadoc build pass chứng minh exception path đúng.”** Sai. Cần test tạo input gây lỗi.
-- **“Test pass bảo đảm HTML trích đúng.”** Sai. Javadoc vẫn có thể trỏ sai file/region.
-- **“Một dòng throw trong ví dụ đã kiểm thử ngoại lệ của API.”** Sai. Ngoại lệ phải phát sinh từ API xử lý input.
-- **“`assertThrows` chỉ chấp nhận đúng class, không nhận subtype.”** Sai. Nó chấp nhận subtype phù hợp.
-- **“Blank content và malformed UTF-8 là cùng một lỗi.”** Sai. Một lỗi validation, một lỗi decode.
-- **“Có @Test là chắc chắn runner chạy.”** Sai. Cần cấu hình JUnit Platform và kiểm tra report.
-- **“Từ Java 18 có thể bỏ mọi tham số charset.”** Sai. Encoding của payload thuộc hợp đồng, không phải default JVM.
-- **“Nếu ví dụ render đẹp thì có thể bỏ bước compile.”** Sai. Ví dụ có thể chứa import/signature không tồn tại.
-- **“Inline snippet luôn tốt hơn external.”** Không đúng; external có lợi thế lớn khi cần test runtime.
+- **"`{@snippet}` compiles and runs code automatically."** False. The Standard Doclet renders documentation; it does not execute code.
+- **"A passing Javadoc build proves exception paths are right."** False. You need tests that supply error-inducing inputs.
+- **"Passing tests guarantee HTML extracts the right region."** False. Javadoc can still point to the wrong file or region.
+- **"A `throw` statement in an example tests the API's exception."** False. The exception must originate from the API processing input.
+- **"`assertThrows` accepts only the exact class, not subtypes."** False. It accepts matching subtypes.
+- **"Blank content and malformed UTF-8 are the same error."** False. One is a validation error, the other a decoding error.
+- **"Having `@Test` guarantees the runner executes it."** False. JUnit Platform must be configured and the report checked.
+- **"Since Java 18 you can omit all charset arguments."** False. Payload encoding is part of the contract, not the JVM default.
+- **"If an example renders nicely, you can skip compilation."** False. Examples may contain nonexistent imports or signatures.
+- **"Inline snippets are always better than external ones."** Incorrect; external snippets have major advantages when runtime testing is required.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): thẻ snippet được giới thiệu từ Java 18.
-- [Programmer's Guide to Snippets — JDK 18](https://docs.oracle.com/en/java/javase/18/code-snippet/index.html): inline/external snippet, named region và cách kiểm thử bằng công cụ ngoài doclet.
-- [Javadoc Documentation Comment Specification — JDK 18](https://docs.oracle.com/en/java/javase/18/docs/specs/javadoc/doc-comment-spec.html): cú pháp tag và markup.
-- [Snippets — JDK 26](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): hướng dẫn áp dụng trên JDK hiện đại.
-- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString` và lỗi khi decode.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): `@Test`, `@TempDir`, `assertThrows` và chạy test.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): giải thích thay đổi default charset từ Java 18.
-
+- [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet tag introduced in Java 18.
+- [Programmer's Guide to Snippets — JDK 18](https://docs.oracle.com/en/java/javase/18/code-snippet/index.html): inline/external snippets, named regions, and testing outside the doclet.
+- [Javadoc Documentation Comment Specification — JDK 18](https://docs.oracle.com/en/java/javase/18/docs/specs/javadoc/doc-comment-spec.html): tag and markup syntax.
+- [Snippets — JDK 26](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): guidance for modern JDKs.
+- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, and decoding errors.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): `@Test`, `@TempDir`, `assertThrows`, and running tests.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): explains the default charset change starting in Java 18.

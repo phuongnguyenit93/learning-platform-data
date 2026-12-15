@@ -1,33 +1,33 @@
-# `ByteBuffer.put(index, src, offset, length)` bổ sung từ Java 16
+# `ByteBuffer.put(index, src, offset, length)` Added in Java 16
 
-Java 16 bổ sung overload `ByteBuffer.put(int index, ByteBuffer src, int offset, int length)` để sao chép một vùng byte từ buffer nguồn vào vị trí chỉ định của buffer đích. Đây là thao tác *absolute bulk put*: cả vị trí ghi ở buffer đích và vị trí đọc ở buffer nguồn đều được truyền tường minh, nên phương thức không thay đổi `position` của hai buffer.
+Java 16 added the `ByteBuffer.put(int index, ByteBuffer src, int offset, int length)` overload to copy a region of bytes from a source buffer into a specified position of a destination buffer. This is an *absolute bulk put* operation: both the write position in the destination buffer and the read position in the source buffer are passed explicitly, so the method does not alter the `position` of either buffer.
 
-API này hữu ích khi xử lý packet, header, frame hoặc vùng dữ liệu có cấu trúc, nơi cần sao chép một đoạn byte mà vẫn giữ nguyên trạng thái đọc/ghi hiện tại của các buffer. Cần nhớ rằng `index` và `offset` là chỉ số tuyệt đối tính từ đầu buffer và phạm vi hợp lệ được giới hạn bởi `limit()`, không phải `capacity()` hay `remaining()`.
+This API is useful when handling packets, headers, frames, or structured data regions where a slice of bytes must be copied while preserving the current read/write state of both buffers. Keep in mind that `index` and `offset` are absolute indices measured from the start of each buffer and valid ranges are bounded by `limit()`, not `capacity()` or `remaining()`.
 
-## 1. Chữ ký và ý nghĩa các tham số
+## 1. Signature and Parameter Meanings
 
 ```java
 public ByteBuffer put(int index, ByteBuffer src, int offset, int length)
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `index` | Chỉ số byte đầu tiên sẽ được ghi trong buffer đích (`this`). |
-| `src` | Buffer nguồn cung cấp byte. Không được là chính buffer đích. |
-| `offset` | Chỉ số byte đầu tiên được đọc trong buffer nguồn. |
-| `length` | Số byte cần sao chép. |
+| `index` | Index of the first byte to be written in the destination buffer (`this`). |
+| `src` | Source buffer providing bytes. Must not be the destination buffer itself. |
+| `offset` | Index of the first byte to be read in the source buffer. |
+| `length` | Number of bytes to copy. |
 
-Ví dụ, lời gọi:
+For example, the call:
 
 ```java
 destination.put(2, source, 4, 3);
 ```
 
-đọc ba byte tại các chỉ số `4`, `5`, `6` của `source`, rồi ghi vào các chỉ số `2`, `3`, `4` của `destination`.
+reads three bytes at indices `4`, `5`, and `6` of `source`, and writes them into indices `2`, `3`, and `4` of `destination`.
 
-Phương thức trả về chính buffer đích, nên có thể nối lời gọi nếu cần. Nó không tạo một `byte[]` trung gian trong mã ứng dụng và có thể được implementation tối ưu hiệu quả hơn vòng lặp sao chép từng byte. Tuy nhiên, API không cam kết đây là zero-copy; dữ liệu vẫn được sao chép từ vùng nguồn sang vùng đích.
+The method returns the destination buffer itself, enabling method chaining if needed. It does not allocate an intermediate `byte[]` in application code and may be optimized by the implementation more effectively than a byte-by-byte copy loop. However, the API does not guarantee zero-copy; data is still copied from the source region to the destination region.
 
-## 2. Ví dụ cơ bản: sao chép một đoạn byte mà không đổi position
+## 2. Basic Example: Copying a Byte Slice Without Changing Positions
 
 ```java
 import java.nio.ByteBuffer;
@@ -54,21 +54,21 @@ class AbsoluteBulkPutExample {
 }
 ```
 
-Lời gọi sao chép các byte tại chỉ số `1` đến `3` của `source`, tương ứng `B`, `C`, `D`, vào chỉ số `1` đến `3` của `destination`. Dù `source.position()` đang là `4` và `destination.position()` đang là `6`, hai giá trị này không tham gia xác định vùng sao chép và không thay đổi sau lời gọi.
+The call copies bytes at indices `1` through `3` of `source`—corresponding to `B`, `C`, `D`—into indices `1` through `3` of `destination`. Even though `source.position()` is `4` and `destination.position()` is `6`, neither value participates in determining the copy region and neither changes after the call.
 
-Điều này rất hữu ích khi một thành phần đang quản lý `position` để đọc hoặc ghi tuần tự, nhưng một thao tác phụ cần cập nhật một vùng cố định ở nơi khác trong buffer.
+This is very helpful when one component manages `position` for sequential reading or writing while a secondary operation needs to update a fixed region elsewhere in the buffer.
 
-## 3. `offset` không phải `source.position()` và `index` không phải `destination.position()`
+## 3. `offset` Is Not `source.position()` and `index` Is Not `destination.position()`
 
-Đây là khác biệt quan trọng nhất của overload mới. Các tham số `index` và `offset` là chỉ số tuyệt đối:
+This is the most important difference of the new overload. The `index` and `offset` parameters are absolute indices:
 
-- `offset` tính từ chỉ số `0` của buffer nguồn, không tính từ `source.position()`.
-- `index` tính từ chỉ số `0` của buffer đích, không tính từ `destination.position()`.
-- Việc sao chép không tự tăng position của nguồn hoặc đích.
+- `offset` is measured from index `0` of the source buffer, not from `source.position()`.
+- `index` is measured from index `0` of the destination buffer, not from `destination.position()`.
+- Copying does not advance the position of either source or destination.
 
-Trong ví dụ phần trước, `source.position()` là `4`, nhưng `offset` truyền vào là `1`. Vì vậy byte đầu tiên được đọc là `source.get(1)`, tức `B`, không phải byte tại position hiện tại là `E`.
+In the previous example, `source.position()` was `4`, but the passed `offset` was `1`. Thus the first byte read was `source.get(1)`, which is `B`, rather than the byte at the current position `E`.
 
-Nếu muốn sao chép dữ liệu bắt đầu từ position hiện tại của nguồn, hãy truyền position đó làm offset một cách tường minh:
+If you want to copy data starting from the source's current position, pass that position explicitly as `offset`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -80,9 +80,9 @@ int destinationIndex = 0;
 destination.put(destinationIndex, source, sourceOffset, count);
 ```
 
-Đoạn mã trên sao chép vùng `source` hiện còn lại vào đầu buffer đích, nhưng vẫn giữ nguyên position của cả hai buffer. Nếu cần tiêu thụ nguồn theo cách thông thường, hãy dùng overload tương đối `destination.put(source)` thay vì overload tuyệt đối.
+This snippet copies the currently remaining region of `source` to the start of the destination buffer while leaving both buffers' positions unchanged. If you need to consume the source in the usual sequential way, use the relative `destination.put(source)` overload instead of the absolute one.
 
-Vì position của destination không tự tăng, đừng gọi `flip()` với giả định nó sẽ tự nhận biết vùng vừa được ghi bằng absolute put. Ví dụ, nếu buffer đang có position bằng `0` và ghi vào index `5`, gọi `flip()` ngay sau đó sẽ đặt limit về `0`; vùng byte ở index `5` không thể được đọc bằng thao tác tương đối. Hãy thiết lập vùng đọc một cách tường minh:
+Because destination's position does not advance, do not call `flip()` assuming it will automatically detect the region written by absolute put. For instance, if a buffer has position `0` and you write at index `5`, calling `flip()` immediately afterward sets limit to `0`; the byte region at index `5` cannot be read via relative operations. Set the read region explicitly:
 
 ```java
 import java.nio.ByteBuffer;
@@ -93,40 +93,40 @@ view.limit(destinationIndex + length);
 
 while (view.hasRemaining()) {
     byte value = view.get();
-    // Xử lý byte
+    // Process byte
 }
 ```
 
-`duplicate()` cho một position/limit độc lập nhưng vẫn chia sẻ nội dung với destination. Vì vậy, việc duyệt `view` không làm thay đổi position của buffer gốc.
+`duplicate()` provides an independent position and limit while sharing content with `destination`. Thus, iterating `view` does not modify the original buffer's position.
 
-## 4. Phạm vi được kiểm tra theo limit, không theo capacity
+## 4. Ranges Are Checked Against limit, Not capacity
 
-Một `ByteBuffer` có ba khái niệm trạng thái:
+A `ByteBuffer` has three state properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `capacity` | Số byte tối đa mà buffer có thể chứa; không đổi sau khi tạo. |
-| `limit` | Chỉ số giới hạn mà thao tác đọc/ghi không được vượt qua. |
-| `position` | Chỉ số mà thao tác tương đối tiếp theo sẽ đọc hoặc ghi. |
+| `capacity` | Maximum number of bytes the buffer can hold; immutable after creation. |
+| `limit` | Boundary index that read/write operations must not exceed. |
+| `position` | Index where the next relative operation will read or write. |
 
-Với `put(index, src, offset, length)`, hai vùng phải nằm trong giới hạn hiện hành:
+With `put(index, src, offset, length)`, both regions must lie within their active limits:
 
 ```text
-Buffer nguồn:    [0 ........ offset ........ offset + length ........ limit]
-                                  |<--- length --->|
+Source buffer:      [0 ........ offset ........ offset + length ........ limit]
+                                      |<--- length --->|
 
-Buffer đích:     [0 ........ index .......... index + length ........ limit]
-                                  |<--- length --->|
+Destination buffer: [0 ........ index .......... index + length ........ limit]
+                                      |<--- length --->|
 ```
 
-Điều kiện thực tế:
+Practical conditions:
 
-- `index` và `length` phải xác định một vùng nằm trong `[0, destination.limit())`.
-- `offset` và `length` phải xác định một vùng nằm trong `[0, source.limit())`.
-- `length` không được âm.
-- Không dùng `capacity()` làm căn cứ duy nhất: buffer có thể đã được giới hạn bằng `limit()` nhỏ hơn capacity.
+- `index` and `length` must define a region within `[0, destination.limit())`.
+- `offset` and `length` must define a region within `[0, source.limit())`.
+- `length` must not be negative.
+- Do not rely solely on `capacity()`: a buffer may have been constrained by a `limit()` smaller than its capacity.
 
-Ví dụ buffer có capacity 16 nhưng limit 8 chỉ cho phép vùng ghi kết thúc không vượt quá chỉ số 8. Ghi vào chỉ số 10 vẫn không hợp lệ dù bộ nhớ vật lý của buffer còn đủ capacity.
+For example, a buffer with capacity 16 but limit 8 only allows a write region ending at or before index 8. Writing at index 10 is still invalid even though the underlying buffer memory has enough capacity.
 
 ```java
 import java.nio.ByteBuffer;
@@ -136,41 +136,41 @@ destination.limit(8);
 
 ByteBuffer source = ByteBuffer.wrap(new byte[] { 1, 2, 3, 4 });
 
-destination.put(5, source, 0, 3); // Hợp lệ: vùng đích [5, 8)
-// destination.put(6, source, 0, 3); // IndexOutOfBoundsException: [6, 9) vượt limit 8
+destination.put(5, source, 0, 3); // Valid: destination region [5, 8)
+// destination.put(6, source, 0, 3); // IndexOutOfBoundsException: [6, 9) exceeds limit 8
 ```
 
-## 5. Phương thức tuyệt đối khác với `put(ByteBuffer src)` tương đối
+## 5. How the Absolute Method Differs from Relative `put(ByteBuffer src)`
 
-Hai overload phục vụ hai cách quản lý trạng thái khác nhau:
+The two overloads serve different state-management models:
 
 ```java
 destination.put(source);
 ```
 
-`put(source)` tương đối sao chép các byte còn lại từ `source.position()` đến `source.limit()` vào vị trí hiện tại của destination. Sau khi thành công, position của cả hai buffer tăng theo số byte đã sao chép.
+Relative `put(source)` copies the remaining bytes from `source.position()` to `source.limit()` into the current position of `destination`. On success, the positions of both buffers increase by the number of bytes copied.
 
-Ngược lại:
+Conversely:
 
 ```java
 destination.put(destinationIndex, source, sourceOffset, length);
 ```
 
-Overload tuyệt đối sao chép đúng vùng được chỉ định, không phụ thuộc position hiện tại và không thay đổi position của hai buffer.
+The absolute overload copies the exact specified region, independent of current positions and leaving both buffers' positions unchanged.
 
-| Tiêu chí | `put(ByteBuffer src)` | `put(index, src, offset, length)` |
+| Criterion | `put(ByteBuffer src)` | `put(index, src, offset, length)` |
 | --- | --- | --- |
-| Cách xác định vùng nguồn | Từ `src.position()` đến `src.limit()` | Từ `offset` với độ dài `length` |
-| Cách xác định vùng đích | Bắt đầu tại `this.position()` | Bắt đầu tại `index` |
-| Thay đổi source position | Có, tăng theo số byte đọc | Không |
-| Thay đổi destination position | Có, tăng theo số byte ghi | Không |
-| Dùng khi | Muốn tiêu thụ dữ liệu tuần tự | Muốn sao chép một vùng cố định, giữ nguyên trạng thái buffer |
+| Source region determination | From `src.position()` to `src.limit()` | From `offset` with length `length` |
+| Destination region determination | Starting at `this.position()` | Starting at `index` |
+| Changes source position | Yes, advances by bytes read | No |
+| Changes destination position | Yes, advances by bytes written | No |
+| Use when | Consuming data sequentially | Copying a fixed region while preserving buffer state |
 
-Chọn overload theo ý nghĩa của thao tác. Không thay `put(source)` bằng overload tuyệt đối nếu code đang dựa vào việc position được cập nhật để đánh dấu dữ liệu đã tiêu thụ.
+Choose the overload matching the semantics of your operation. Do not replace `put(source)` with the absolute overload if code relies on positions advancing to track consumed data.
 
-## 6. Ứng dụng: chèn payload vào vùng cố định của packet
+## 6. Application: Inserting a Payload into a Fixed Packet Region
 
-Giả sử buffer đích dành tám byte đầu cho header và phần payload bắt đầu tại offset 8. Một buffer nguồn chứa nhiều trường, nhưng packet hiện tại chỉ cần sao chép một vùng con:
+Suppose a destination buffer reserves the first eight bytes for a header and the payload starts at offset 8. A source buffer holds multiple fields, yet the current packet only needs to copy a sub-region:
 
 ```java
 import java.nio.ByteBuffer;
@@ -205,19 +205,19 @@ class PacketBuilder {
 }
 ```
 
-`PacketBuilder` ghi header bằng các absolute put đơn byte và chèn payload bằng absolute bulk put. Position của `payloadSource` vẫn giữ nguyên để caller có thể tiếp tục đọc hoặc dùng buffer cho một thao tác khác. Ví dụ chỉ minh họa bố cục byte; một protocol thực tế cần định nghĩa đầy đủ kích thước header, byte order, kiểm tra độ dài và quy tắc xác thực dữ liệu.
+`PacketBuilder` writes the header with single-byte absolute puts and inserts the payload using absolute bulk put. The position of `payloadSource` remains untouched so the caller can keep reading or use the buffer for another operation. This example only illustrates byte layout; a real protocol must fully define header size, byte order, length checks, and data validation rules.
 
-## 7. Các ngoại lệ cần xử lý
+## 7. Exceptions to Handle
 
-Phương thức kiểm tra vùng nguồn và vùng đích trước khi sao chép. Các lỗi quan trọng:
+The method validates source and destination regions before copying. Key errors:
 
-| Ngoại lệ | Trường hợp |
+| Exception | Condition |
 | --- | --- |
-| `IndexOutOfBoundsException` | `index`, `offset` hoặc `length` âm; hoặc vùng nguồn/đích vượt quá `limit()`. |
-| `ReadOnlyBufferException` | Buffer đích là read-only. Buffer nguồn read-only vẫn có thể đọc bình thường. |
-| `IllegalArgumentException` | `src` chính là object buffer đích (`src == this`). |
+| `IndexOutOfBoundsException` | `index`, `offset`, or `length` is negative; or the source/destination region exceeds `limit()`. |
+| `ReadOnlyBufferException` | Destination buffer is read-only. A read-only source buffer can still be read normally. |
+| `IllegalArgumentException` | `src` is the exact same object as the destination buffer (`src == this`). |
 
-Ví dụ kiểm tra buffer đích chỉ đọc:
+Example checking a read-only destination buffer:
 
 ```java
 import java.nio.ByteBuffer;
@@ -229,15 +229,15 @@ ByteBuffer destination = ByteBuffer.allocate(8).asReadOnlyBuffer();
 try {
     destination.put(0, source, 0, 3);
 } catch (ReadOnlyBufferException exception) {
-    System.out.println("Buffer đích không cho phép ghi");
+    System.out.println("Destination buffer does not allow writing");
 }
 ```
 
-Không nên dùng exception làm cách kiểm soát luồng thông thường. Hãy xác thực kích thước và trạng thái buffer trước khi thực hiện copy nếu dữ liệu đến từ input không đáng tin cậy.
+Do not use exceptions as normal control flow. Validate buffer sizes and state before copying if data comes from untrusted input.
 
-## 8. Kiểm tra độ dài trước khi sao chép
+## 8. Checking Length Before Copying
 
-Với dữ liệu đến từ network hoặc file, độ dài payload có thể không hợp lệ. Hãy kiểm tra bằng phép tính tránh tràn số nguyên và dùng `limit()` làm ranh giới:
+With data coming from networks or files, payload lengths may be invalid. Validate using overflow-safe arithmetic with `limit()` as the boundary:
 
 ```java
 import java.nio.ByteBuffer;
@@ -255,7 +255,7 @@ class BufferCopy {
                 || sourceOffset < 0
                 || destinationIndex > destination.limit() - length
                 || sourceOffset > source.limit() - length) {
-            throw new IllegalArgumentException("Vùng sao chép không hợp lệ");
+            throw new IllegalArgumentException("Invalid copy region");
         }
 
         destination.put(destinationIndex, source, sourceOffset, length);
@@ -263,13 +263,13 @@ class BufferCopy {
 }
 ```
 
-Trong ví dụ, kiểm tra `length < 0` trước khi trừ để tránh trường hợp số âm làm điều kiện biên trở nên sai lệch. Sau kiểm tra, API vẫn tự xác thực các điều kiện của nó, bao gồm read-only destination và trường hợp source trùng object với destination.
+In the example, checking `length < 0` before subtraction prevents negative numbers from skewing boundary conditions. After the check, the API still validates its own invariants, including read-only destination and source being the same object as destination.
 
-Nếu dữ liệu đầu vào có thể bị thay đổi đồng thời bởi thread khác, việc kiểm tra rồi sao chép không tự tạo ra một snapshot nhất quán. Cần đồng bộ hóa quyền sở hữu buffer hoặc sao chép từ vùng dữ liệu đã được bảo vệ.
+If input data can be modified concurrently by another thread, checking before copying does not by itself produce a consistent snapshot. You must synchronize buffer ownership or copy from a protected data region.
 
-## 9. Buffer heap, direct, slice và duplicate
+## 9. Heap, Direct, Slice, and Duplicate Buffers
 
-Overload này làm việc với `ByteBuffer`, nên có thể dùng với buffer heap hoặc direct:
+This overload works on `ByteBuffer`, so it supports both heap and direct buffers:
 
 ```java
 import java.nio.ByteBuffer;
@@ -280,11 +280,11 @@ ByteBuffer direct = ByteBuffer.allocateDirect(1024);
 direct.put(0, heap, 0, 128);
 ```
 
-`allocateDirect()` có thể hữu ích cho một số I/O native hoặc workload cần giảm chi phí trung gian, nhưng không mặc định nhanh hơn trong mọi trường hợp. Cần đo trên workload thật; API `put()` không cam kết zero-copy.
+`allocateDirect()` can be helpful for certain native I/O or workloads looking to reduce intermediate copying overhead, though it is not faster by default in all cases. Benchmark on real workloads; the `put()` API does not guarantee zero-copy.
 
-`slice()` và `duplicate()` tạo buffer mới về mặt object nhưng có thể chia sẻ vùng nhớ với buffer gốc. `slice()` có chỉ số 0 tương ứng với position của buffer gốc tại lúc tạo; `duplicate()` giữ cùng nội dung và trạng thái ban đầu nhưng có position/limit độc lập.
+`slice()` and `duplicate()` create new buffer objects that can share memory with the original buffer. `slice()` has index 0 corresponding to the original buffer's position at creation time; `duplicate()` preserves the same content and initial state while having an independent position and limit.
 
-Vì các view có thể chia sẻ vùng nhớ, hãy cẩn thận nếu vùng nguồn và đích chồng lấn. Javadoc mô tả kết quả tương đương vòng lặp đọc từng byte tuyệt đối rồi ghi từng byte; do đó không giả định thao tác này có semantics như `memmove()` khi vùng nhớ chồng lấn. Nếu cần snapshot an toàn, hãy sao chép vùng nguồn sang một buffer tạm độc lập trước:
+Because views can share memory, be careful if source and destination regions overlap. The Javadoc specifies the result as equivalent to an absolute byte-by-byte read-and-write loop; therefore do not assume this operation has `memmove()` semantics when memory regions overlap. If a safe snapshot is required, copy the source region into an independent temporary buffer first:
 
 ```java
 import java.nio.ByteBuffer;
@@ -302,7 +302,7 @@ class OverlapSafeCopy {
                 || sourceOffset < 0
                 || destinationIndex > destination.limit() - length
                 || sourceOffset > source.limit() - length) {
-            throw new IndexOutOfBoundsException("Vùng sao chép không hợp lệ");
+            throw new IndexOutOfBoundsException("Invalid copy region");
         }
 
         ByteBuffer sourceView = source.duplicate();
@@ -318,13 +318,13 @@ class OverlapSafeCopy {
 }
 ```
 
-Buffer tạm bảo đảm dữ liệu nguồn được chụp lại trước khi ghi vào vùng đích. Cần xác thực range trước khi thiết lập position/limit của `sourceView` và trước khi ghi vào destination.
+The temporary buffer ensures source data is captured before writing to the destination region. Validate the range before setting `sourceView`'s position/limit and before writing to `destination`.
 
-## 10. Byte order không làm thay đổi byte được sao chép
+## 10. Byte Order Does Not Alter Copied Bytes
 
-`put(index, src, offset, length)` sao chép byte nguyên trạng. `ByteOrder.BIG_ENDIAN` hoặc `ByteOrder.LITTLE_ENDIAN` không làm đảo byte trong thao tác copy này. Byte order ảnh hưởng cách các thao tác đọc/ghi kiểu nhiều byte như `getInt()`, `putInt()`, `getLong()` diễn giải dữ liệu.
+`put(index, src, offset, length)` copies bytes verbatim. `ByteOrder.BIG_ENDIAN` or `ByteOrder.LITTLE_ENDIAN` does not reverse bytes during this copy operation. Byte order affects how multi-byte typed read/write operations such as `getInt()`, `putInt()`, and `getLong()` interpret data.
 
-Ví dụ copy bốn byte từ buffer nguồn sang buffer đích không chuyển đổi thứ tự byte:
+For example, copying four bytes from a source buffer to a destination buffer does not convert byte order:
 
 ```java
 import java.nio.ByteBuffer;
@@ -336,14 +336,14 @@ source.putInt(0, 0x01020304);
 ByteBuffer destination = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN);
 destination.put(0, source, 0, 4);
 
-// Các byte được copy nguyên trạng: 04 03 02 01
+// Bytes are copied verbatim: 04 03 02 01
 ```
 
-Nếu protocol yêu cầu một byte order cụ thể, hãy đặt byte order phù hợp trước khi đọc hoặc ghi các giá trị số. Đừng mong đợi bulk byte copy tự chuyển đổi endianness.
+If a protocol requires a specific byte order, set the appropriate byte order before reading or writing numeric values. Do not expect a bulk byte copy to convert endianness automatically.
 
-## 11. Kiểm thử position, vùng byte và ngoại lệ
+## 11. Testing Position, Byte Regions, and Exceptions
 
-JUnit 5 có thể kiểm tra những bảo đảm quan trọng của overload này:
+JUnit 5 can verify the key guarantees of this overload:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -401,36 +401,36 @@ class AbsoluteBulkPutTest {
 }
 ```
 
-Các test trên xác minh hành vi công khai: vùng byte được copy, position không đổi, giới hạn được kiểm tra và các trường hợp không hợp lệ bị từ chối. Không kiểm tra lớp triển khai nội bộ của buffer.
+These tests verify public behavior: the byte region is copied, positions remain unchanged, limits are enforced, and invalid cases are rejected. Do not test internal buffer implementation classes.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Truyền `source.position()` nhưng lại nghĩ `offset` tự tính từ position | Có thể copy nhầm vùng dữ liệu. | Tính offset rõ ràng; tham số là chỉ số tuyệt đối. |
-| Dùng `destination.position()` như thể API tự tăng position | Ghi nhầm vùng đích hoặc làm sai trạng thái buffer. | Truyền `index` rõ ràng và tự quản lý position nếu cần. |
-| Kiểm tra theo `capacity()` thay vì `limit()` | Có thể ghi vượt giới hạn hiện hành. | Kiểm tra cả vùng nguồn và đích theo `limit()`. |
-| Mong `put(index, src, offset, length)` tiêu thụ source | Các lần đọc tiếp theo vẫn thấy position cũ. | Dùng relative `put(src)` nếu cần tiêu thụ dữ liệu. |
-| Cho buffer đích read-only | Ném `ReadOnlyBufferException`. | Dùng buffer có quyền ghi. |
-| Truyền chính buffer đích làm nguồn | Ném `IllegalArgumentException`. | Dùng buffer nguồn riêng; cẩn thận với view chia sẻ bộ nhớ. |
-| Mong byte order chuyển đổi dữ liệu khi copy | Byte vẫn được sao chép nguyên trạng. | Chuyển đổi giá trị bằng typed get/put nếu protocol yêu cầu. |
-| Cho rằng API bảo đảm zero-copy | Hiểu sai chi phí và hiệu năng. | Xem đây là bulk copy có thể được tối ưu; đo trên workload thật. |
+| Passing `source.position()` assuming `offset` is relative to position | May copy the wrong data region. | Compute offset explicitly; the parameter is an absolute index. |
+| Using `destination.position()` assuming the API advances position | Writes to the wrong region or corrupts buffer state. | Pass `index` explicitly and manage position manually if needed. |
+| Checking against `capacity()` instead of `limit()` | May attempt to write past the active bound. | Check both source and destination regions against `limit()`. |
+| Expecting `put(index, src, offset, length)` to consume source | Subsequent reads still see the old position. | Use relative `put(src)` if data consumption is desired. |
+| Passing a read-only destination buffer | Throws `ReadOnlyBufferException`. | Use a writable buffer. |
+| Passing the destination buffer itself as the source | Throws `IllegalArgumentException`. | Use a separate source buffer; be careful with views sharing memory. |
+| Expecting byte order to convert data during copy | Bytes are still copied verbatim. | Convert values with typed get/put if the protocol requires it. |
+| Assuming the API guarantees zero-copy | Misunderstands cost and performance. | Treat it as a bulk copy that can be optimized; benchmark on real workloads. |
 
-## 13. Những điểm cần nhớ
+## 13. Key Points to Remember
 
-- Overload `put(int index, ByteBuffer src, int offset, int length)` được bổ sung từ Java 16.
-- `index` và `offset` là chỉ số tuyệt đối, không tính từ position.
-- Phạm vi copy phải nằm trong `limit()` của cả buffer nguồn và buffer đích.
-- Phương thức không thay đổi position của hai buffer.
-- `put(ByteBuffer src)` tương đối tiêu thụ phần remaining và tăng position của cả hai buffer.
-- Buffer đích read-only gây `ReadOnlyBufferException`; source không được là chính destination.
-- Byte được copy nguyên trạng, không chuyển đổi theo byte order.
-- Cẩn thận với slice/duplicate chia sẻ vùng nhớ và vùng copy chồng lấn.
-- API hỗ trợ bulk copy hiệu quả nhưng không cam kết zero-copy.
+- The `put(int index, ByteBuffer src, int offset, int length)` overload was added in Java 16.
+- `index` and `offset` are absolute indices, not measured from position.
+- The copy range must lie within `limit()` for both the source and destination buffers.
+- The method does not change the position of either buffer.
+- Relative `put(ByteBuffer src)` consumes the remaining part and advances the position of both buffers.
+- A read-only destination buffer throws `ReadOnlyBufferException`; source cannot be the destination itself.
+- Bytes are copied verbatim without byte-order conversion.
+- Be careful with `slice`/`duplicate` sharing memory and overlapping copy regions.
+- The API supports efficient bulk copying but does not promise zero-copy.
 
-Hãy dùng absolute bulk put khi cần sao chép một vùng byte xác định mà không làm thay đổi trạng thái đọc/ghi tuần tự của buffer. Khi cần tiêu thụ dữ liệu theo position, dùng overload tương đối; khi cần xử lý vùng nhớ chồng lấn, tạo snapshot tạm và xác thực phạm vi trước khi copy.
+Use absolute bulk put when you need to copy a specific byte region without disturbing the sequential read/write state of the buffers. When consuming data sequentially by position, use the relative overload; when handling overlapping memory regions, create a temporary snapshot and validate bounds before copying.
 
-## Tài liệu tham khảo
+## References
 
 - [ByteBuffer.put(int, ByteBuffer, int, int) – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/ByteBuffer.html#put(int,java.nio.ByteBuffer,int,int))
 - [ByteBuffer – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html)

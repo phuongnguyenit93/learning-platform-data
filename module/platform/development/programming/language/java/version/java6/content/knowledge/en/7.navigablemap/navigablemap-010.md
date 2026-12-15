@@ -1,22 +1,22 @@
-# Kiểm thử khóa biên, khoảng rỗng và thứ tự đảo
+# Testing Boundary Keys, Empty Ranges, and Reversed Order
 
-## 1. Kiểm thử điều gì thay vì chỉ in map?
+## 1. What to Test Instead of Just Printing the Map?
 
-Với `NavigableMap`, dữ liệu nằm giữa hai khóa thường cho kết quả dễ đoán. Các lỗi phổ biến lại xuất hiện ở nơi điều kiện thay đổi:
+With `NavigableMap`, inputs sitting between two keys usually produce predictable results. Common bugs instead show up where conditions change:
 
-- Mốc truy vấn bằng một khóa đã có.
-- Mốc nằm trước khóa nhỏ nhất hoặc sau khóa lớn nhất.
-- Hai biên khoảng bằng nhau.
-- Khoảng hợp lệ nhưng không chứa dữ liệu.
-- Map sử dụng thứ tự đảo chiều.
+- A query target equal to an existing key.
+- A target lying before the smallest key or after the largest key.
+- Equal range bounds.
+- A valid range containing no data.
+- A map using reversed order.
 
-Nếu chỉ in kết quả rồi nhìn bằng mắt, một thay đổi sai có thể bị bỏ qua. Một kiểm thử cần có **đầu vào cụ thể, kết quả mong đợi và điều kiện thất bại rõ ràng**.
+If you only print results and inspect them by eye, an incorrect change can slip past. A test needs **concrete inputs, expected outputs, and clear failure conditions**.
 
-Bài này dùng `TreeMap<Integer,String>` để giữ mô hình nhỏ và kiểm soát được. Mục tiêu là kiểm tra hợp đồng quan sát được của `NavigableMap`, không kiểm tra hình dạng cây bên trong JDK. API và cú pháp đều còn áp dụng trong Java hiện đại; chương trình độc lập dùng Java 17 trở lên.
+This article uses `TreeMap<Integer,String>` to keep the model small and controllable. The goal is to test the observable contract of `NavigableMap`, not internal JDK tree shapes. Both APIs and syntax apply in modern Java; the standalone program uses Java 17 or later.
 
-## 2. Bộ dữ liệu nhỏ phải chứa các điểm phân biệt
+## 2. Small Datasets Must Contain Distinguishing Points
 
-Dùng map tăng dần:
+Use an ascending map:
 
 ```text
 10 -> A
@@ -24,18 +24,18 @@ Dùng map tăng dần:
 30 -> C
 ```
 
-Các mốc truy vấn có chủ đích:
+Purposeful query targets:
 
-| Mốc | Vai trò |
+| Target | Role |
 | --- | --- |
-| 5 | Trước mọi khóa |
-| 10 | Đúng khóa đầu |
-| 20 | Đúng khóa giữa |
-| 25 | Không tồn tại, nằm giữa 20 và 30 |
-| 30 | Đúng khóa cuối |
-| 35 | Sau mọi khóa |
+| 5 | Before all keys |
+| 10 | Exact first key |
+| 20 | Exact middle key |
+| 25 | Absent, between 20 and 30 |
+| 30 | Exact last key |
+| 35 | After all keys |
 
-Ví dụ tại mốc 20:
+Example at target 20:
 
 ```text
 lowerEntry(20)   -> 10=A
@@ -44,44 +44,44 @@ ceilingEntry(20) -> 20=B
 higherEntry(20)  -> 30=C
 ```
 
-Tại mốc 25, `lower` và `floor` cùng chọn 20; `ceiling` và `higher` cùng chọn 30. Vì vậy chỉ thử 25 sẽ không phát hiện lỗi vô tình thay `floor` bằng `lower`.
+At target 25, `lower` and `floor` both pick 20; `ceiling` and `higher` both pick 30. Therefore, testing only 25 will not catch accidentally replacing `floor` with `lower`.
 
-Bốn phương thức trả null khi không có khóa phù hợp; điều kiện có/không chấp nhận bằng mốc khác nhau theo tên phương thức. Xem [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+The four methods return null when no key qualifies; whether equality with the target is accepted differs by method name. See [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Khi yêu cầu cần cả khóa và giá trị, đừng chỉ kiểm tra khóa. Kiểm tra thêm giá trị đã gắn với khóa được chọn để phát hiện lỗi ghép kết quả.
+When a requirement needs both key and value, do not verify only the key. Also verify the value paired with the selected key to catch mismatched result pairing.
 
-## 3. Tách bốn ý nghĩa của “rỗng”
+## 3. Separating Four Meanings of "Empty"
 
-### Map gốc không có ánh xạ nào
+### The Backing Map Has No Mappings
 
-Các truy vấn lân cận không tìm được Entry, bất kể mốc hợp lệ được chọn là gì.
+Neighbor queries find no Entry, regardless of which valid target is chosen.
 
-### Khoảng hợp lệ nhưng không có khóa bên trong
+### A Valid Range Contains No Keys Inside
 
-Ví dụ `[11,19]` không chứa khóa nào của dữ liệu mẫu. Nó là một khoảng hợp lệ, không phải lỗi.
+For example, `[11,19]` contains no keys of the sample data. It is a valid range, not an error.
 
-### Hai biên bằng nhau nhưng bị loại ở một phía
+### Equal Bounds Excluded on at Least One Side
 
-Khoảng `[20,20]` chứa khóa 20 nếu có; các khoảng `[20,20)`, `(20,20]` và `(20,20)` rỗng. Cần kiểm tra các tổ hợp để phát hiện nhầm cờ bao gồm biên.
+The range `[20,20]` contains key 20 if present; `[20,20)`, `(20,20]`, and `(20,20)` are empty. All combinations must be tested to catch mixed-up inclusivity flags.
 
-### Hai biên sai thứ tự
+### Out-of-Order Bounds
 
-Trên map tăng dần, từ 30 đến 10 không phải một khoảng rỗng hợp lệ. Yêu cầu bị từ chối bằng `IllegalArgumentException`.
+On an ascending map, from 30 to 10 is not a valid empty range. The request is rejected with `IllegalArgumentException`.
 
-Những trường hợp này không được gộp thành một nhánh “không có dữ liệu”. Hợp đồng khoảng của [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html) phân biệt khoảng hợp lệ, biên sai thứ tự và thao tác thêm khóa ngoài phạm vi view.
+These cases must not be collapsed into a single "no data" branch. The range contract of [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html) distinguishes valid empty ranges, out-of-order bounds, and inserting keys outside a view's range.
 
-## 4. Đảo thứ tự phải kiểm tra cả hướng điều hướng
+## 4. Reversed Order Must Test Navigation Direction as Well
 
-Map giảm dần của dữ liệu mẫu có thứ tự khóa `[30,20,10]`. Không chỉ vòng lặp duyệt đổi hướng; quan hệ điều hướng cũng đổi theo.
+The descending map of the sample data has key order `[30,20,10]`. Not only does iteration reverse direction; navigation relations reverse accordingly.
 
-| Truy vấn trên map giảm dần | Kết quả khóa |
+| Query on descending map | Key result |
 | --- | --- |
 | lowerKey(20) | 30 |
 | floorKey(20) | 20 |
 | ceilingKey(20) | 20 |
 | higherKey(20) | 10 |
 
-Với một map và `descendingMap()` của chính nó, có thể kiểm tra các quan hệ đối xứng trên cùng mốc k:
+With a map and its own `descendingMap()`, you can verify the symmetry relations on the same target k:
 
 ```text
 descending.lowerEntry(k)   = ascending.higherEntry(k)
@@ -90,15 +90,15 @@ descending.ceilingEntry(k) = ascending.floorEntry(k)
 descending.higherEntry(k)  = ascending.lowerEntry(k)
 ```
 
-Cả trường hợp kết quả null cũng phải tuân theo quan hệ này. Chọn nhiều mốc, gồm biên và mốc không tồn tại, giúp tránh một cặp dữ liệu ngẫu nhiên che lỗi.
+Null results must also obey these relations. Choosing multiple targets, including boundaries and absent keys, helps prevent a single lucky pair of inputs from masking bugs.
 
-Đồng thời phải đảo đúng thứ tự biên khoảng. Trên map giảm dần, khoảng từ 30 đến 10 là hợp lệ; từ 10 đến 30 không còn đúng thứ tự.
+At the same time, range bound order must be reversed properly. On a descending map, from 30 to 10 is valid; from 10 to 30 is no longer in order.
 
-## 5. Chương trình kiểm thử độc lập
+## 5. Standalone Test Program
 
-Chương trình tự ném `AssertionError` khi kết quả không đúng, nên không cần tùy chọn `-ea`. Nó không dùng từ khóa Java `assert`, và không cần JUnit để chạy.
+The program explicitly throws `AssertionError` when a result is wrong, so it does not require the `-ea` flag. It does not use Java's `assert` keyword and does not require JUnit to run.
 
-Lưu tệp `NavigableMapBoundaryTest.java`:
+Save the file as `NavigableMapBoundaryTest.java`:
 
 ```java
 import java.util.ArrayList;
@@ -254,14 +254,14 @@ public class NavigableMapBoundaryTest {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac --release 17 NavigableMapBoundaryTest.java
 java NavigableMapBoundaryTest
 ```
 
-Stdout khi tất cả kiểm tra đúng:
+Stdout when all checks pass:
 
 ```text
 navigation=PASS
@@ -270,61 +270,61 @@ reverse=PASS
 ALL PASS
 ```
 
-Nếu một kiểm tra thất bại, chương trình ném `AssertionError` với nhãn, giá trị mong đợi và giá trị thực tế. Nó không in các dòng PASS của những nhóm chưa hoàn thành.
+If a check fails, the program throws `AssertionError` with the label, expected value, and actual value. It does not print the PASS lines of uncompleted groups.
 
-## 6. Vì sao bộ kiểm thử được tổ chức như vậy?
+## 6. Why Is the Test Suite Organized This Way?
 
-### So sánh kết quả có xử lý null
+### Result Comparison Handles Nulls
 
-Hàm `equal` dùng `Objects.equals`, cho phép kiểm tra cả kết quả null mà không gọi phương thức trên null. Xem [Objects.equals](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#equals(java.lang.Object,java.lang.Object)).
+The `equal` method uses `Objects.equals`, allowing null results to be checked without invoking methods on null. See [Objects.equals](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#equals(java.lang.Object,java.lang.Object)).
 
-Đặc biệt, `equal(Map.entry(20,"B"), found,...)` kiểm tra cả khóa và giá trị. `Map.entry` không được dùng để tạo cặp có null trong ví dụ; trường hợp giá trị null được kiểm tra riêng sau đó.
+In particular, `equal(Map.entry(20,"B"), found,...)` checks both key and value. `Map.entry` is not used to create pairs with nulls in the example; the null-value case is tested separately afterward.
 
-### Ngoại lệ phải đúng loại
+### Exceptions Must Match the Expected Type
 
-`expectIllegalArgument` chỉ coi `IllegalArgumentException` là kết quả mong đợi. Nếu hành động không ném lỗi, chính hàm kiểm thử thất bại. Nếu có một loại lỗi khác, lỗi đó không bị nuốt.
+`expectIllegalArgument` only treats `IllegalArgumentException` as the expected outcome. If the action throws no error, the test helper itself fails. If a different error type occurs, that error is not swallowed.
 
-Điều này tránh kiểu kiểm thử bắt mọi `Exception` rồi kết luận thành công, dù chương trình thất bại vì nguyên nhân khác hoàn toàn.
+This avoids tests that catch every `Exception` and report success even when the program failed for a completely different reason.
 
-### Không dùng equals của map để kiểm tra thứ tự duyệt
+### Do Not Use Map.equals to Verify Iteration Order
 
-Hai map có cùng ánh xạ có thể bằng nhau theo `Map.equals` dù thứ tự duyệt khác nhau. Vì vậy chương trình chuyển các khóa thành `List` để kiểm tra chính xác `[30,20,10]`.
+Two maps with the same mappings can be equal under `Map.equals` even if their iteration orders differ. Therefore, the program converts keys to a `List` to verify `[30,20,10]` accurately.
 
-Kiểm tra `reverse twice` ở cuối chỉ xác nhận cùng ánh xạ; kiểm tra danh sách khóa phía trước mới xác nhận hướng duyệt.
+The `reverse twice` check at the end only confirms the same mappings; the key-list check earlier is what verifies traversal direction.
 
-### Mỗi nhóm có dữ liệu riêng
+### Each Group Has Its Own Data
 
-`sample()` tạo map mới cho từng nhóm. Thử giá trị null ở nhóm điều hướng không làm bẩn dữ liệu của nhóm khoảng. Việc thêm 15 để chứng minh view rỗng vẫn dùng được cũng không ảnh hưởng nhóm đảo chiều.
+`sample()` creates a fresh map for each group. Testing null values in the navigation group does not pollute data in the ranges group. Adding 15 to demonstrate that an empty view remains usable also does not affect the reverse group.
 
-### Kết quả mong đợi không gọi lại chính thao tác đang thử
+### Expected Results Do Not Re-Call the Operation Under Test
 
-Kiểm tra `floorKey(20)` dùng mong đợi cụ thể 20, không gọi thêm một lần `floorKey(20)` để tính “đáp án”. Các quan hệ đối xứng của map đảo chỉ là kiểm tra bổ sung; những kết quả cụ thể như `descending.lowerKey(20)=30` vẫn giúp định nghĩa rõ hướng cần có.
+Checking `floorKey(20)` uses the concrete expectation 20, rather than calling `floorKey(20)` again to compute the "answer". The symmetry checks on the reversed map are only supplementary checks; concrete assertions such as `descending.lowerKey(20)=30` still explicitly define the required direction.
 
-## 7. Các tình huống nên bổ sung theo ứng dụng
+## 7. Scenarios to Add According to Your Application
 
-Bộ ví dụ bao phủ những biên chính của khóa số nguyên, nhưng dữ liệu nghiệp vụ có thể cần thêm:
+The example suite covers core boundaries of integer keys, but business data may additionally need:
 
-- Khóa nhỏ nhất/lớn nhất thực tế của kiểu được dùng, nhất là khi mã ứng dụng tự cộng/trừ để tạo biên.
-- Khóa ghép có cùng tiêu chí chính nhưng khác tiêu chí phụ.
-- Comparator riêng với các khóa được coi là tương đương.
-- View con tại biên mà cha đã loại, để kiểm tra không mở rộng phạm vi.
-- Xóa một khoảng qua view và xác nhận chỉ các ánh xạ phù hợp bị xóa ở gốc.
-- Đổi giá trị trong map sau khi lấy Entry để kiểm tra hành vi ảnh chụp theo hợp đồng.
-- Map chỉ có một ánh xạ và map có nhiều khoảng trống giữa khóa.
+- Actual minimum/maximum keys of the type used, especially if application code manually adds/subtracts to form bounds.
+- Composite keys sharing the primary criterion while differing in the secondary criterion.
+- Custom comparators with keys considered equivalent.
+- Sub-views at bounds already excluded by the parent, to verify they do not widen the scope.
+- Clearing a range through a view and verifying that only qualifying mappings are removed from the backing map.
+- Changing values in the map after obtaining an Entry to verify snapshot behavior per contract.
+- Single-mapping maps and maps with large gaps between keys.
 
-Không tạo khóa “ngay trước/ngay sau” bằng phép cộng hoặc trừ tùy tiện khi kiểu khóa không có quy tắc kế tiếp rõ ràng. Hãy chọn dữ liệu mẫu phù hợp với thứ tự được định nghĩa.
+Do not synthesize "immediately before / immediately after" keys via arbitrary addition or subtraction when the key type lacks a well-defined successor rule. Choose sample data matching the defined ordering.
 
-Nếu ứng dụng dùng cấu trúc đồng thời, cần kiểm thử riêng các yêu cầu đồng thời. Một chương trình một luồng báo ALL PASS không chứng minh các chuỗi thao tác giữa nhiều luồng đã an toàn.
+If the application uses concurrent structures, concurrency requirements must be tested separately. A single-threaded program printing ALL PASS does not prove multi-threaded operation sequences are safe.
 
-## 8. Thử làm kiểm thử thất bại để xác nhận nó có ý nghĩa
+## 8. Try Making Tests Fail to Confirm They Are Meaningful
 
-Có thể thực hành trên bản mã riêng:
+You can practice on your own copy of the code:
 
-1. Trong kiểm tra điều hướng đầu tiên, thay `floorKey(20)` bằng `lowerKey(20)`. Kiểm tra phải báo mong đợi 20 nhưng thực tế 10.
-2. Đổi cờ biên trên của khoảng `[10,30)` thành true nhưng giữ đáp án `[10,20]`. Kiểm tra phải thất bại vì có thêm 30.
-3. Đổi `descending.lowerKey(20)` thành `descending.higherKey(20)` nhưng giữ đáp án 30. Kiểm tra phải nhận ra kết quả 10 là sai.
-4. Xóa lời gọi trong lambda của một kiểm tra ngoại lệ để hành động không làm gì. Hàm kiểm tra ngoại lệ phải thất bại.
+1. In the first navigation check, replace `floorKey(20)` with `lowerKey(20)`. The check must report expected 20 but actual 10.
+2. Change the upper bound flag of `[10,30)` to true while keeping expected `[10,20]`. The check must fail due to the extra 30.
+3. Change `descending.lowerKey(20)` to `descending.higherKey(20)` while keeping expected 30. The check must catch that 10 is wrong.
+4. Remove the call inside the lambda of an exception test so the action does nothing. The exception helper must fail.
 
-Các thử nghiệm này giúp xác nhận bộ kiểm thử có thể bắt đúng kiểu lỗi đang quan tâm. Khôi phục mã đúng sau từng lần để lỗi trước không che lỗi sau.
+These experiments help verify that the test suite catches the exact kinds of bugs you care about. Restore the valid code after each experiment so earlier failures do not mask later ones.
 
-Mục tiêu là xác nhận điều kiện bằng tại biên, phân biệt rỗng với sai phạm vi, và đọc mọi quan hệ theo đúng thứ tự của map. Số lượng kiểm tra chỉ có ý nghĩa khi từng trường hợp bảo vệ một khác biệt cụ thể.
+The goal is to confirm boundary equality behavior, distinguish emptiness from invalid bounds, and read every relation according to the map's actual ordering. Test count only matters when each case guards a concrete distinction.

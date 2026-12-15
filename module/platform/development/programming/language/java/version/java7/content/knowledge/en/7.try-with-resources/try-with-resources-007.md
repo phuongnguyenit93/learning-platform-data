@@ -1,10 +1,10 @@
-# Java 7 — try-with-resources: Quan hệ với catch, finally và return
+# Java 7 — try-with-resources: Relationship with catch, finally, and return
 
-## 1. Bản chất của try-with-resources
+## 1. Nature of try-with-resources
 
-**Try-with-resources** (TWR), được giới thiệu từ Java 7 và tiếp tục được sử dụng trong Java hiện đại, là cú pháp `try` giúp quản lý vòng đời của những đối tượng thực thi `AutoCloseable`. Điểm quan trọng không chỉ là “tự động gọi `close()`”, mà là **việc đóng tài nguyên diễn ra ở thời điểm xác định trong luồng điều khiển**, kể cả khi thân `try` ném ngoại lệ hoặc thực hiện `return`.
+**Try-with-resources** (TWR), introduced in Java 7 and continuing in use in modern Java, is a `try` construct for managing the lifecycle of objects implementing `AutoCloseable`. The key point is not merely “automatically calling `close()`”, but that **resource closing happens at a deterministic point in the control flow**, even when the `try` body throws an exception or executes `return`.
 
-Cú pháp đầy đủ có thể có `catch` và `finally`:
+The full syntax can include `catch` and `finally`:
 
 ```java
 try (ResourceType resource = acquire()) {
@@ -16,50 +16,50 @@ try (ResourceType resource = acquire()) {
 }
 ```
 
-Đây là **mã minh họa**, không phải chương trình có thể biên dịch độc lập vì các tên `ResourceType`, `acquire`, `use`, `SomeException`, `handle` và `finishUnrelatedWork` đại diện cho API của một dự án. Trong mã thực tế, `ResourceType` phải là subtype của `AutoCloseable`, và các ngoại lệ checked từ khởi tạo/thân `try`/`close()` phải được bắt hoặc khai báo qua `throws`.
+This is **illustrative code**, not a standalone compilable program because `ResourceType`, `acquire`, `use`, `SomeException`, `handle`, and `finishUnrelatedWork` represent a project's API. In real code, `ResourceType` must be a subtype of `AutoCloseable`, and checked exceptions from initialization/`try` body/`close()` must be caught or declared via `throws`.
 
-**Quy tắc cần nhớ:** Với cùng một câu lệnh TWR, quá trình thực hiện về mặt khái niệm là:
+**Rule to remember:** For a single TWR statement, execution conceptually proceeds as:
 
-1. Khởi tạo resource trong ngoặc `try (...)`.
-2. Thực hiện thân `try { ... }`.
-3. **Tự động đóng** các resource đã khởi tạo, dù thân chạy bình thường hay đang thoát vì `return`/exception.
-4. Nếu có ngoại lệ cần bắt, đi tới `catch` tương ứng **sau khi đã cố đóng resource**.
-5. Chạy `finally` nếu được khai báo, sau thân `try` và/hoặc `catch`.
-6. Hoàn thành hành vi đang chờ: trả giá trị, tiếp tục ném ngoại lệ hoặc đi tiếp.
+1. Initialize resources in the `try (...)` parentheses.
+2. Execute the `try { ... }` body.
+3. **Automatically close** initialized resources, whether the body completes normally or is exiting via `return`/exception.
+4. If an exception needs catching, enter the matching `catch` **after attempting to close resources**.
+5. Run `finally` if declared, after the `try` body and/or `catch`.
+6. Complete the pending action: return a value, propagate an exception, or continue execution.
 
-Một lược đồ đơn giản:
+A simple diagram:
 
 ```text
-Khởi tạo tài nguyên
+Initialize resources
        │
        ▼
-     Thân try ─── bình thường / return / throw
+    try body ─── normal / return / throw
        │
        ▼
-Đóng tài nguyên tự động (ngược thứ tự mở)
+Auto-close resources (reverse open order)
        │
-       ├── Có ngoại lệ còn cần xử lý ──► catch phù hợp (nếu có)
-       │                                       │
-       └───────────────────────────────────────┘
-                                               │
-                                               ▼
-                                           finally
-                                               │
-                                               ▼
-                                 Đi tiếp / return / propagate
+       ├── Unhandled exception remains ──► matching catch (if any)
+       │                                         │
+       └─────────────────────────────────────────┘
+                                                 │
+                                                 ▼
+                                              finally
+                                                 │
+                                                 ▼
+                                  Continue / return / propagate
 ```
 
-*Lưu ý:* Đây là **sơ đồ khái niệm**. Nếu việc khởi tạo resource thứ hai thất bại, các resource đã khởi tạo trước đó vẫn được đóng; lỗi từ khởi tạo và đóng cũng tham gia cơ chế exception/suppression.
+*Note:* This is a **conceptual diagram**. If initializing a second resource fails, previously initialized resources are still closed; errors from initialization and closing also participate in the exception/suppression mechanism.
 
-### 1.1. Vì sao `finally` không còn phải đảm nhiệm việc đóng tài nguyên?
+### 1.1. Why Does `finally` No Longer Handle Closing Resources?
 
-Trước khi có TWR, lập trình viên thường phải tự đặt `close()` trong `finally` và xử lý thêm lỗi có thể xuất hiện trong chính `close()`. Với resource thực thi `AutoCloseable`, hãy để TWR đảm nhận việc đóng. `finally`, nếu cần, dành cho hành vi **khác** như ghi nhận trạng thái, giải phóng một điều kiện không nằm trong `AutoCloseable`, hoặc cập nhật số liệu giám sát.
+Before TWR, developers had to place `close()` in `finally` themselves and handle additional errors that could occur inside `close()` itself. For resources implementing `AutoCloseable`, let TWR handle closing. `finally`, if needed, is reserved for **other** actions such as recording state, releasing a condition outside `AutoCloseable`, or updating monitoring metrics.
 
-Không phải mọi chương trình cần đủ ba khối: một TWR không có `catch` và `finally` là hoàn toàn hợp lệ nếu phương thức để exception truyền lên cho caller.
+Not every program needs all three blocks: a TWR without `catch` and `finally` is completely valid if the method lets exceptions propagate to its caller.
 
-## 2. Thứ tự: thân try → close → catch → finally
+## 2. Order: try body → close → catch → finally
 
-Xét ví dụ ngắn:
+Consider a short example:
 
 ```java
 try (var reader = java.nio.file.Files.newBufferedReader(path)) {
@@ -72,17 +72,17 @@ try (var reader = java.nio.file.Files.newBufferedReader(path)) {
 }
 ```
 
-Đây là **mã minh họa trong một phương thức**; `path`, `reportReadFailure`, `recordFinishedAttempt` phải được khai báo. `var` yêu cầu Java 10+, nên không phải cú pháp sẵn có trên JDK 7; nhưng TWR và quy tắc đóng trước catch/finally vẫn từ Java 7 và còn áp dụng. Trong mã chạy hoàn chỉnh ở phần sau, bài dùng kiểu resource tường minh để tránh nhầm lẫn.
+This is **illustrative code inside a method**; `path`, `reportReadFailure`, and `recordFinishedAttempt` must be declared. `var` requires Java 10+, so it was not available on JDK 7; yet TWR and the rule of closing before `catch`/`finally` are from Java 7 and still apply. In complete runnable code later, the lesson uses explicit resource types to avoid confusion.
 
-Nếu `reader.readLine()` thành công và `reader.close()` cũng thành công, giá trị trả về được xác định, resource đóng, `finally` thực hiện, rồi phương thức mới hoàn tất `return`. Khối `catch` không chạy.
+If `reader.readLine()` succeeds and `reader.close()` also succeeds, the return value is computed, the resource closes, `finally` executes, and only then does the method complete `return`. The `catch` block does not run.
 
-Nếu `readLine()` ném `IOException`, việc đóng resource được thử trước; sau đó `catch (IOException)` xử lý lỗi và `finally` vẫn chạy. Nếu `close()` tiếp tục ném lỗi, ngoại lệ đóng sẽ là **suppressed** của ngoại lệ đọc chính.
+If `readLine()` throws `IOException`, closing the resource is attempted first; afterward `catch (IOException)` handles the error and `finally` still runs. If `close()` also throws an error, the close exception becomes a **suppressed** exception on the primary read exception.
 
-Nếu `readLine()` thành công nhưng `close()` ném `IOException`, **khối catch vẫn có thể nhận lỗi từ `close()`**. Điều này đặc biệt quan trọng khi thân `try` có `return`: có thể tưởng phương thức đã trả về, nhưng trên thực tế quá trình đóng vẫn phải hoàn tất.
+If `readLine()` succeeds yet `close()` throws `IOException`, **the `catch` block can still receive the error from `close()`**. This is especially important when the `try` body has a `return`: it might seem the method already returned, when in reality closing must still complete first.
 
-### 2.1. Một catch có thể nhận lỗi từ ba vị trí
+### 2.1. A Single `catch` Can Receive Errors from Three Places
 
-Với TWR:
+With TWR:
 
 ```java
 try (var resource = open()) {
@@ -92,35 +92,35 @@ try (var resource = open()) {
 }
 ```
 
-Đây là ví dụ cấu trúc, trong một phương thức có các API thích hợp. `IOException` mà catch nhận được có thể đến từ:
+This is a structural example inside a method with appropriate APIs. The `IOException` caught by `catch` could originate from:
 
-- **Lúc khởi tạo:** `open()` thất bại; nếu có resource đã tạo trước đó, Java sẽ đóng chúng.
-- **Lúc xử lý:** `perform(resource)` ném lỗi.
-- **Lúc đóng:** `resource.close()` ném lỗi, khi không có ngoại lệ chính từ quá trình đang thực hiện trước đó.
+- **Initialization:** `open()` fails; if earlier resources were created, Java closes them.
+- **Processing:** `perform(resource)` throws an error.
+- **Closing:** `resource.close()` throws an error, when there was no prior primary exception from execution.
 
-Đừng mặc định mọi `IOException` trong catch đều đến từ thao tác “đọc” ở thân try. Khi cần nhận diện chính xác nguồn lỗi, giữ exception và stack trace, bổ sung ngữ cảnh có kiểm soát, hoặc tách pha xử lý theo hợp đồng nghiệp vụ.
+Do not assume every `IOException` in `catch` came from a “read” operation in the `try` body. When exact error origin must be identified, preserve the exception and stack trace, add controlled context, or split processing phases per the business contract.
 
-### 2.2. Resource có được sử dụng trực tiếp trong catch/finally không?
+### 2.2. Can Resources Be Used Directly in `catch`/`finally`?
 
-Resource **khai báo ngay trong ngoặc** `try (Type r = ...)` có phạm vi trong resource specification và thân `try`, không thể đơn giản tham chiếu tên `r` từ `catch` hoặc `finally` nằm ngoài. Ví dụ này cố ý sai:
+A resource **declared directly in `try (Type r = ...)`** is scoped to the resource specification and the `try` body; you cannot simply refer to `r` by name from an outer `catch` or `finally`. This example is intentionally invalid:
 
 ```java
 try (java.io.BufferedReader reader =
          java.nio.file.Files.newBufferedReader(path)) {
     reader.readLine();
 } finally {
-    // Sai phạm vi biến: reader không truy cập được bằng tên tại đây.
+    // Scope error: reader is not accessible by name here.
     System.out.println(reader);
 }
 ```
 
-Thông thường không cần giữ tham chiếu trong `finally` vì TWR đã lo đóng. Từ Java 9, có thể đưa một biến **đã khai báo trước và final/effectively final** vào resource specification với dạng `try (existingReader)`. Điều đó không làm thay đổi thứ tự đóng/catch/finally và không có nghĩa được phép đọc tiếp resource sau khi nó đã đóng.
+Normally there is no need to keep a reference in `finally` because TWR handles closing. Since Java 9, a **previously declared `final`/effectively final** variable can be placed in the resource specification as `try (existingReader)`. That does not alter the close/`catch`/`finally` order and does not permit continuing to read the resource after it has closed.
 
-## 3. `return` bên trong try: giá trị đang chờ, không bỏ qua close
+## 3. `return` Inside `try`: Pending Value, Does Not Skip Close
 
-Quy tắc gây nhầm lẫn nhiều nhất: **`return` trong thân TWR không nhảy ra khỏi phương thức ngay lập tức**. Java tính biểu thức trả về, sau đó đóng resource và chạy `finally` trước khi việc trả về hoàn thành, trừ khi quá trình thoát bị thay bằng một ngoại lệ hoặc hành vi khác.
+The most commonly misunderstood rule: **`return` in a TWR body does not jump out of the method immediately**. Java evaluates the return expression, then closes the resource and runs `finally` before the return completes, unless exit is replaced by an exception or another abrupt completion.
 
-Ví dụ đơn giản với resource đóng thành công:
+Simple example with a resource closing cleanly:
 
 ```java
 static String firstLine(java.nio.file.Path file) throws java.io.IOException {
@@ -131,36 +131,36 @@ static String firstLine(java.nio.file.Path file) throws java.io.IOException {
 }
 ```
 
-Đây là **phương thức hoàn chỉnh để đặt trong một lớp**, không phải chương trình tự chạy vì không có `main`. Khi đọc thành công, Java vẫn gọi `reader.close()` trước khi trả về chuỗi đã đọc. Nếu đọc hoặc đóng ném `IOException`, method có thể ném lỗi theo khai báo `throws IOException` thay vì trả chuỗi.
+This is a **complete method to place inside a class**, not a standalone runnable program since there is no `main`. On a successful read, Java still calls `reader.close()` before returning the read string. If reading or closing throws `IOException`, the method can throw the error under `throws IOException` instead of returning a string.
 
-Không cần viết:
+Do not write:
 
 ```java
 try (java.io.BufferedReader reader =
          java.nio.file.Files.newBufferedReader(file)) {
     String line = reader.readLine();
-    reader.close(); // Không nên đóng tay: TWR vẫn sẽ tự close.
+    reader.close(); // Do not close manually: TWR will still auto-close.
     return line;
 }
 ```
 
-Đoạn này cũng chỉ là mã minh họa; **tránh gọi `close()` thủ công trong thân TWR** nếu không có chủ đích đặc biệt. Tự đóng trước thời điểm quản lý tự động có thể gây double-close hoặc làm các thao tác về sau trên resource thất bại, và không bảo đảm mọi implementation của `AutoCloseable` đều hỗ trợ đóng lặp an toàn.
+This snippet is also illustrative only; **avoid calling `close()` manually in a TWR body** unless there is a specific reason. Closing manually before automatic management can trigger double-close or cause subsequent operations on the resource to fail, and not all `AutoCloseable` implementations guarantee safe repeated closes.
 
-### 3.1. Hai nhánh cần phân biệt
+### 3.1. Two Branches to Distinguish
 
-| Điều xảy ra khi thân try gặp `return value;` | Kết quả |
+| What Happens When the `try` Body Hits `return value;` | Outcome |
 | --- | --- |
-| Mọi resource đóng thành công; `finally` hoàn tất bình thường | Phương thức trả `value` đã được tính. |
-| `close()` ném ngoại lệ và không có lỗi chính trước đó | Việc `return` đang chờ **bị hủy**; ngoại lệ đóng có thể được catch xử lý hoặc truyền ra ngoài. |
-| `close()` ném ngoại lệ; một `catch` tương ứng xử lý và `return fallback;` | Return ban đầu không còn hiệu lực; khi finally hoàn tất bình thường, trả kết quả từ catch. |
-| `finally` ném exception mới | Exception mới có thể **ghi đè** return hoặc exception đang chờ; phải tránh nếu không chủ đích. |
-| `finally` có `return other;` | Giá trị từ finally có thể **ghi đè** cả return cũ và ngoại lệ; không nên thiết kế như vậy. |
+| Every resource closes cleanly; `finally` completes normally | Method returns the already-computed `value`. |
+| `close()` throws an exception and there was no prior primary error | The pending `return` is **discarded**; the close exception can be handled by `catch` or propagate outward. |
+| `close()` throws an exception; a matching `catch` handles it and executes `return fallback;` | The original return is no longer in effect; when `finally` completes normally, the result from `catch` is returned. |
+| `finally` throws a new exception | The new exception can **override** the pending return or exception; avoid unless intentional. |
+| `finally` executes `return other;` | The value from `finally` can **override** both the prior return and any exception; do not design code this way. |
 
-Bởi vậy “có `return` trong try thì chắc chắn trả giá trị” là **sai**. Hoàn thành việc đóng tài nguyên là một phần của quá trình kết thúc TWR.
+Thus, “having `return` in `try` guarantees returning that value” is **false**. Completing resource closing is part of finishing TWR.
 
-### 3.2. Biểu thức return được tính lúc nào?
+### 3.2. When Is the Return Expression Evaluated?
 
-Trong:
+In:
 
 ```java
 int result = 7;
@@ -169,13 +169,13 @@ try (MyResource resource = openResource()) {
 }
 ```
 
-Đây là đoạn minh họa trong một phương thức trả `int`, với lớp/method resource do ứng dụng định nghĩa. Biểu thức `result` được tính khi gặp `return`, sau đó Java mới đóng resource. Thay đổi giá trị của biến cục bộ trong một thao tác khác không làm “tính lại” biểu thức return đã tính. Nhưng nếu `close` ném lỗi, hành vi return có thể không hoàn tất.
+This is an illustrative snippet inside an `int`-returning method with application-defined resource class/method. The expression `result` is evaluated when `return` is encountered, after which Java closes the resource. Changing the local variable's value in another operation does not “recompute” the already-evaluated return expression. However, if `close` throws an error, the return action may fail to complete.
 
-Với return của **tham chiếu đối tượng**, đối tượng đó vẫn có thể là mutable; việc đã tính xong tham chiếu không có nghĩa đối tượng được đóng băng hoặc không thể bị sửa. Đây là vấn đề aliasing/mutability riêng với try-with-resources.
+When returning an **object reference**, that object itself may still be mutable; having evaluated the reference does not freeze the object or prevent it from being modified. That is an aliasing/mutability concern distinct from try-with-resources.
 
-## 4. `catch` chạy sau auto-close, kể cả khi lỗi đến từ close
+## 4. `catch` Runs After Auto-Close, Even When the Error Comes from Close
 
-Xét tài nguyên tự định nghĩa:
+Consider a custom resource:
 
 ```java
 static final class TestResource implements AutoCloseable {
@@ -185,7 +185,7 @@ static final class TestResource implements AutoCloseable {
 }
 ```
 
-Đây là **khai báo lớp để đặt trong một lớp chứa**, nhằm mô phỏng tình huống đóng thất bại.
+This is a **class declaration to place inside an enclosing class**, simulating a close failure.
 
 ```java
 static String attempt() {
@@ -197,13 +197,13 @@ static String attempt() {
 }
 ```
 
-Đây là **phương thức đặt trong cùng lớp đã khai báo TestResource**. Kết quả là `"fallback"`, **không** phải `"ready"`: khi Java cố đóng tài nguyên, `close()` ném IOException, hủy return đang chờ; catch bắt lỗi và quyết định giá trị khác.
+This is a **method placed in the same class declaring TestResource**. The result is `"fallback"`, **not** `"ready"`: when Java tries to close the resource, `close()` throws `IOException`, cancelling the pending return; `catch` catches the error and picks a different value.
 
-Một catch có thể có `return` hoặc `throw` riêng, nhưng `finally` của cùng câu lệnh TWR vẫn thực hiện sau catch khi JVM tiếp tục thực thi bình thường. Do đó đừng dựa vào `return` trong catch để “bỏ qua” logic finally.
+A `catch` block can have its own `return` or `throw`, yet `finally` on the same TWR statement still executes after `catch` during normal JVM execution. Therefore, do not rely on a `return` inside `catch` to “skip” `finally` logic.
 
-## 5. Quan hệ với finally: vẫn thực thi sau auto-close và catch
+## 5. Relationship with `finally`: Still Executes After Auto-Close and `catch`
 
-Thân TWR có thể có `finally`:
+A TWR statement can have a `finally`:
 
 ```java
 try (java.io.BufferedReader reader =
@@ -216,47 +216,47 @@ try (java.io.BufferedReader reader =
 }
 ```
 
-Đây là cấu trúc minh họa trong một phương thức. Thứ tự chính là:
+This is an illustrative structure inside a method. The exact order is:
 
-- Đọc/xử lý trong try.
-- Đóng `reader` theo cơ chế TWR.
-- Nếu lỗi được ném ra, chọn `catch` phù hợp.
-- Thực hiện `reportAttemptFinished()` trong `finally`.
-- Sau đó tiếp tục hoặc hoàn tất phương thức.
+- Read/process inside `try`.
+- Close `reader` via TWR.
+- If an error is thrown, select the matching `catch`.
+- Execute `reportAttemptFinished()` in `finally`.
+- Then continue or exit the method.
 
-Ngay cả khi try hoặc catch có `return`, `finally` vẫn được thực hiện trước khi return hoàn thành trong luồng thực thi Java thông thường. Nếu `finally` hoàn tất bình thường, nó **không thay thế** kết quả return/exception đang chờ.
+Even if `try` or `catch` has a `return`, `finally` still runs before the return completes under normal Java execution flow. If `finally` completes normally, it **does not replace** the pending return value or exception.
 
-**Ngoại lệ cần ghi nhớ:** `finally` không phải cam kết chạy khi toàn bộ JVM bị chấm dứt bất thường, ví dụ tiến trình bị cưỡng bức kết thúc. Đừng dùng finally như cơ chế đảm bảo lưu trữ dữ liệu tuyệt đối khi hệ thống mất điện hoặc bị kill.
+**Exception to keep in mind:** `finally` is not guaranteed to run if the entire JVM terminates abnormally, such as when the process is forcibly killed. Never use `finally` as an absolute data-durability guarantee when a system loses power or is killed.
 
-### 5.1. Đừng `return` trong finally
+### 5.1. Do Not `return` Inside `finally`
 
-Ví dụ **cố ý sai về thiết kế**:
+**Intentionally flawed design** example:
 
 ```java
 static int dangerous() {
     try {
         throw new IllegalStateException("original failure");
     } finally {
-        return 0; // Che mất ngoại lệ gốc.
+        return 0; // Masks the original exception.
     }
 }
 ```
 
-Mã trên có thể biên dịch, nhưng `finally` hoàn thành bằng `return 0`, khiến caller **không nhìn thấy IllegalStateException**. Trong code thực tế, tránh `return`/`break`/`continue` và exception không chủ đích từ finally vì chúng có thể ghi đè lý do thoát ban đầu. TWR giúp loại bỏ phần lớn nhu cầu đóng resource trực tiếp trong finally, giảm rủi ro này.
+The code above compiles, yet `finally` completes with `return 0`, causing the caller **not to see `IllegalStateException`**. In real code, avoid `return`/`break`/`continue` and unintended exceptions from `finally` because they can override the original exit reason. TWR eliminates most reasons to close resources directly in `finally`, reducing this risk.
 
-### 5.2. finally vẫn có ích ở đâu?
+### 5.2. Where Is `finally` Still Useful?
 
-- Ghi nhận thời điểm kết thúc một attempt, khi cách ghi nhận không làm hỏng luồng lỗi đang chờ.
-- Kết thúc một trạng thái/điều kiện không được biểu diễn bằng `AutoCloseable`, nếu thật sự cần.
-- Bổ sung telemetry đơn giản đã được kiểm soát lỗi.
+- Recording the end of an attempt, provided the recording cannot disrupt a pending error flow.
+- Ending a state/condition not represented by an `AutoCloseable`, if genuinely necessary.
+- Adding simple telemetry whose error handling is controlled.
 
-Với cleanup của resource **có thể triển khai `AutoCloseable`**, ưu tiên TWR. Nếu cleanup của finally tự có nguy cơ ném ngoại lệ, thiết kế để không vô tình che mất lỗi gốc; trong nhiều trường hợp, chuyển cleanup thành resource có quản lý vòng đời sẽ an toàn và dễ đọc hơn.
+For cleanup of a resource **that can implement `AutoCloseable`**, prefer TWR. If `finally` cleanup itself risks throwing an exception, design it so it does not accidentally mask the original error; in many cases, turning the cleanup into a lifecycle-managed resource is safer and cleaner.
 
-## 6. Khi thân try và close cùng ném lỗi: primary và suppressed
+## 6. When Both `try` Body and `close` Throw Errors: Primary and Suppressed
 
-Một đặc điểm quan trọng của TWR từ Java 7 là bảo toàn **ngoại lệ chính** (*primary exception*) và lưu **lỗi đóng tài nguyên** như *suppressed exceptions* khi có ngoại lệ trước đó.
+A major feature of TWR since Java 7 is preserving the **primary exception** and storing **resource-closing errors** as *suppressed exceptions* when a prior exception exists.
 
-Giả sử:
+Suppose:
 
 ```java
 try (FailingClose resource = new FailingClose()) {
@@ -269,26 +269,26 @@ try (FailingClose resource = new FailingClose()) {
 }
 ```
 
-Đây là đoạn minh họa trong một phương thức có lớp `FailingClose` thực thi `AutoCloseable` và ném lỗi trong `close()`. Khi try ném `IllegalStateException` rồi close ném lỗi, **lỗi ở thân try được giữ làm primary**, còn lỗi đóng được gắn vào `ex.getSuppressed()`. Nhờ vậy chương trình không đánh mất nguyên nhân ban đầu như một khối finally tự đóng resource có thể gây ra.
+This is an illustrative snippet inside a method with a `FailingClose` class implementing `AutoCloseable` and throwing in `close()`. When `try` throws `IllegalStateException` and then `close` throws an error, **the error in the `try` body is kept as primary**, while the close error is attached to `ex.getSuppressed()`. Thus the program does not lose the root cause the way a manual `finally` closing resources can.
 
-Cần phân biệt:
+Distinguish between:
 
-- **`ex.getCause()`:** mối liên hệ ngoại lệ nguyên nhân do code/API thiết lập.
-- **`ex.getSuppressed()`:** các ngoại lệ phụ gắn kèm một lỗi chính, thường từ việc tự động đóng resource.
+- **`ex.getCause()`:** a causal relationship established by code/API.
+- **`ex.getSuppressed()`:** secondary exceptions attached to a primary error, typically from automatic resource closing.
 
-Một Throwable có thể có cả cause và suppressed. Nếu log bằng API nhận nguyên `Throwable`, hệ thống logging thích hợp có thể in cả cause và suppressed; chỉ log `getMessage()` là không đủ để chẩn đoán.
+A `Throwable` can have both a cause and suppressed exceptions. If logged with an API accepting the `Throwable` itself, a proper logging system can print both cause and suppressed; logging only `getMessage()` is insufficient for diagnosis.
 
-### 6.1. Khi không có lỗi ở thân try nhưng nhiều close bị lỗi
+### 6.1. When There Is No `try`-Body Error Yet Multiple Closes Fail
 
-Nếu có hai tài nguyên `A`, `B` khởi tạo theo thứ tự đó, Java sẽ đóng **B trước, A sau**. Nếu thân try hoàn thành bình thường nhưng cả hai lần đóng đều ném lỗi, lỗi đóng của **B** thường trở thành primary exception; lỗi đóng của **A** được đính kèm như suppressed.
+If two resources `A`, `B` are initialized in that order, Java closes **B first, A second**. If the `try` body completes normally yet both closes throw errors, **B's** close error typically becomes the primary exception; **A's** close error is attached as suppressed.
 
-Ngược lại, nếu thân try đã ném lỗi, ngoại lệ từ thân là primary; lỗi close B và A lần lượt nằm trong danh sách suppressed. Các tài nguyên vẫn được cố đóng theo thứ tự dù `close()` của B gặp lỗi.
+Conversely, if the `try` body already threw an error, the body's exception is primary; B's and A's close errors appear in the suppressed list in that order. Resources are still attempted to be closed in order even when `B.close()` encounters an error.
 
-## 7. Chương trình Java 17+ hoàn chỉnh minh họa cả ba luồng
+## 7. Complete Java 17+ Program Illustrating All Three Flows
 
-Ví dụ này cố tình mô phỏng resource tự đóng, có/không ném ngoại lệ, để stdout **không phụ thuộc file hệ thống, database, mạng hoặc thời gian thực**.
+This example intentionally simulates self-closing resources, with or without throwing exceptions, so stdout **does not depend on the filesystem, database, network, or wall-clock time**.
 
-Tạo tệp **`ResourceFlowDemo.java`**:
+Create the file **`ResourceFlowDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -359,14 +359,14 @@ public class ResourceFlowDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 ResourceFlowDemo.java
 java ResourceFlowDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 open normal
@@ -391,53 +391,53 @@ suppressed closing A
 finally both
 ```
 
-### Phân tích từng luồng
+### Flow-by-Flow Analysis
 
-**Luồng 1 — `normalReturn()`:**
+**Flow 1 — `normalReturn()`:**
 
-1. In `open normal` khi khởi tạo.
-2. In `body normal` rồi gặp `return "ok"`.
-3. Trước khi thực sự trả `"ok"`, TWR gọi `close()` và in `close normal`.
-4. Vì đóng thành công, khối catch không chạy; finally in `finally normal`.
-5. Chỉ sau đó `main` mới in `result normal = ok`.
+1. Prints `open normal` on initialization.
+2. Prints `body normal`, then hits `return "ok"`.
+3. Before actually returning `"ok"`, TWR calls `close()` and prints `close normal`.
+4. Because closing succeeded, `catch` does not run; `finally` prints `finally normal`.
+5. Only afterward does `main` print `result normal = ok`.
 
-**Luồng 2 — `failedClose()`:**
+**Flow 2 — `failedClose()`:**
 
-1. In `open failed` và `body return pending`.
-2. `return "will be cancelled"` chuẩn bị trả kết quả, nhưng `close()` in `close failed` rồi ném `IOException("closing failed")`.
-3. Exception từ close **thay thế luồng return**, được `catch (IOException)` nhận, in `catch closing failed` và chọn `return "fallback"`.
-4. finally vẫn in `finally failed`.
-5. Cuối cùng `main` nhận và in `result failed = fallback`. Chuỗi `"will be cancelled"` không bao giờ trở thành kết quả trả về của lời gọi này.
+1. Prints `open failed` and `body return pending`.
+2. `return "will be cancelled"` prepares to return a result, yet `close()` prints `close failed` and throws `IOException("closing failed")`.
+3. The close exception **replaces the return flow**, is caught by `catch (IOException)`, prints `catch closing failed`, and chooses `return "fallback"`.
+4. `finally` still prints `finally failed`.
+5. Finally `main` receives and prints `result failed = fallback`. The string `"will be cancelled"` never becomes the return value of this call.
 
-**Luồng 3 — `bodyAndCloseFail()`:**
+**Flow 3 — `bodyAndCloseFail()`:**
 
-1. Khởi tạo lần lượt A rồi B, vì vậy log là `open A`, `open B`.
-2. Thân try in `body throws` và ném `IllegalStateException("body error")`.
-3. Auto-close chạy **B rồi A**, cả hai ném `IOException`, nhưng được gắn thành suppressed của lỗi body.
-4. `catch (IllegalStateException)` in `catch body error` và hai message suppressed theo thứ tự `closing B`, `closing A`.
-5. Sau cùng finally in `finally both`. Phương thức có thể hoàn tất bình thường vì khối catch đã xử lý lỗi chính; khai báo `throws IOException` vẫn là một hợp đồng được phép của phương thức.
+1. Initializes A then B, hence the log shows `open A`, `open B`.
+2. The `try` body prints `body throws` and throws `IllegalStateException("body error")`.
+3. Auto-close runs **B then A**; both throw `IOException`, yet they are attached as suppressed onto the body error.
+4. `catch (IllegalStateException)` prints `catch body error` and the two suppressed messages in order `closing B`, `closing A`.
+5. Finally, `finally` prints `finally both`. The method can complete normally because `catch` handled the primary error; declaring `throws IOException` remains a valid method contract.
 
-**Kết luận từ code:** TWR đóng tài nguyên **trước** khi các `catch`/`finally` cùng cấp thực hiện, không bỏ qua close khi có return, và không làm mất lỗi chính khi đóng resource cũng thất bại.
+**Conclusion from code:** TWR closes resources **before** `catch`/`finally` at the same level run, does not skip close on `return`, and does not lose the primary error when closing resources also fails.
 
-## 8. Các kịch bản và thứ tự hành vi cần ghi nhớ
+## 8. Scenarios and Behavioral Order to Remember
 
-| Trạng thái ở thân try | Đóng resource | catch | finally | Kết quả có thể quan sát |
+| Status in `try` Body | Resource Close | `catch` | `finally` | Observable Outcome |
 | --- | --- | --- | --- | --- |
-| Chạy hết, không có lỗi | Thành công | Không chạy | Chạy nếu có | Đi tiếp sau câu lệnh. |
-| Chạy hết, không có lỗi | Ném exception | Catch tương ứng chạy nếu có | Chạy nếu có | Exception đóng là lỗi cần xử lý hoặc truyền lên. |
-| `return value` | Thành công | Không chạy | Chạy nếu có | Return `value` (nếu finally không ghi đè). |
-| `return value` | Ném exception | Catch tương ứng có thể chạy | Chạy nếu có | Pending return bị thay thế bằng exception; catch có thể quyết định return khác. |
-| Body ném exception E | Close thành công | Catch E nếu có | Chạy nếu có | E được xử lý hoặc truyền lên. |
-| Body ném E | Close cũng ném F | Catch E nếu có | Chạy nếu có | E thường là primary; F ở `E.getSuppressed()`. |
-| Body ném E | Close ném F | Catch chỉ phù hợp F, không phù hợp E | Chạy nếu có | Catch F không xử lý được E; E tiếp tục truyền lên nếu không bị hành vi khác thay thế. |
-| Khởi tạo resource sau thất bại | Resource trước đó được đóng | Catch tương ứng với lỗi khởi tạo nếu có | Chạy nếu có | Không vào thân try; không bỏ quên resource đã khởi tạo. |
-| Catch có `return result` | Resource đã đóng | Return đang chờ | Finally vẫn chạy | Return từ catch nếu finally hoàn tất bình thường. |
+| Runs to end, no error | Succeeds | Does not run | Runs if present | Continues after statement. |
+| Runs to end, no error | Throws exception | Matching `catch` runs if present | Runs if present | Close exception is the error to handle or propagate. |
+| `return value` | Succeeds | Does not run | Runs if present | Returns `value` (if `finally` does not override). |
+| `return value` | Throws exception | Matching `catch` may run | Runs if present | Pending return is replaced by exception; `catch` may decide another return. |
+| Body throws exception E | Close succeeds | Catches E if present | Runs if present | E is handled or propagated. |
+| Body throws E | Close also throws F | Catches E if present | Runs if present | E is normally primary; F is in `E.getSuppressed()`. |
+| Body throws E | Close throws F | `catch` only matches F, not E | Runs if present | `catch` F cannot handle E; E continues propagating unless replaced by another behavior. |
+| Initializing later resource fails | Earlier resource is closed | `catch` matching init error if present | Runs if present | Does not enter `try` body; does not leave initialized resources behind. |
+| `catch` has `return result` | Resources already closed | Pending return | `finally` still runs | Returns from `catch` if `finally` completes normally. |
 
-Bảng giả định Java tiếp tục thực thi thông thường và chính khối `finally` không tự ném exception mới hay return để thay đổi kết quả. Khi finally hoàn thành đột ngột, quy tắc thay thế luồng điều khiển vẫn áp dụng như với `try/catch/finally` thông thường.
+The table assumes Java continues normal execution and the `finally` block itself does not throw a new exception or execute `return` to alter the outcome. When `finally` completes abruptly, standard control-flow replacement rules still apply just as with ordinary `try/catch/finally`.
 
-## 9. Nhiều resource: thứ tự mở/đóng và phạm vi catch
+## 9. Multiple Resources: Open/Close Order and `catch` Scope
 
-TWR cho phép nhiều resource:
+TWR allows multiple resources:
 
 ```java
 try (java.io.InputStream in = java.nio.file.Files.newInputStream(source);
@@ -450,27 +450,27 @@ try (java.io.InputStream in = java.nio.file.Files.newInputStream(source);
 }
 ```
 
-Đây là mã minh họa trong một phương thức có `source`, `target`, `handleCopyFailure` và `recordCopyFinished`. `InputStream.transferTo` có từ Java 9 và chạy trên JDK 17+; logic TWR đóng ngược thứ tự đã có từ Java 7.
+This is illustrative code inside a method with `source`, `target`, `handleCopyFailure`, and `recordCopyFinished`. `InputStream.transferTo` is from Java 9 and runs on JDK 17+; TWR reverse-closing logic has existed since Java 7.
 
-Trình tự khi mọi khởi tạo thành công:
+Sequence when all initializations succeed:
 
-1. Tạo `in`.
-2. Tạo `out`.
-3. Chạy `in.transferTo(out)`.
-4. Đóng `out`.
-5. Đóng `in`.
-6. Khi có ngoại lệ chưa xử lý, vào `catch`.
-7. Chạy `finally`.
+1. Create `in`.
+2. Create `out`.
+3. Run `in.transferTo(out)`.
+4. Close `out`.
+5. Close `in`.
+6. If there is an unhandled exception, enter `catch`.
+7. Run `finally`.
 
-Nếu tạo `out` thất bại, `in` **vẫn được đóng tự động** trước khi catch xử lý lỗi khởi tạo. Nếu đóng `out` thất bại, Java vẫn cố đóng `in`. Nếu lỗi ban đầu phát sinh từ `transferTo`, lỗi đóng trở thành suppressed.
+If creating `out` fails, `in` **is still closed automatically** before `catch` handles the initialization error. If closing `out` fails, Java still attempts to close `in`. If the initial error came from `transferTo`, close errors become suppressed.
 
-Với code sao chép file thực tế, cần xác định chế độ ghi đè, tính nguyên tử, cleanup của file đích khi sao chép thất bại, và quyền truy cập. **TWR quản lý đóng resource, không bảo đảm thao tác nghiệp vụ là giao dịch nguyên tử hoặc đã hoàn tất thành công.**
+In real file-copying code, you must consider overwrite mode, atomicity, cleanup of the destination file on copy failure, and permissions. **TWR manages closing resources; it does not guarantee a business operation is an atomic transaction or succeeded.**
 
-## 10. Checked exception từ close: phải tính trong thiết kế hàm
+## 10. Checked Exceptions from Close: Must Be Accounted for in Method Design
 
-`AutoCloseable.close()` có thể khai báo `throws Exception`; `java.io.Closeable.close()` khai báo `throws IOException`. Một implementation có thể thu hẹp hoặc không khai báo ngoại lệ checked nào. Compiler phân tích kiểu khai báo và thân try để xác định những checked exception cần bắt/khai báo.
+`AutoCloseable.close()` may declare `throws Exception`; `java.io.Closeable.close()` declares `throws IOException`. An implementation can narrow or declare no checked exceptions. The compiler analyzes declared types and the `try` body to determine which checked exceptions must be caught or declared.
 
-Ví dụ:
+Example:
 
 ```java
 static String readHeader(java.nio.file.Path path)
@@ -482,9 +482,9 @@ static String readHeader(java.nio.file.Path path)
 }
 ```
 
-Phương thức này hợp lệ vì `throws IOException` bao phủ các lỗi đọc và đóng reader. **Không cần có catch** nếu caller chịu trách nhiệm xử lý.
+This method is valid because `throws IOException` covers errors from reading and closing the reader. **No `catch` is needed** if the caller takes responsibility for handling it.
 
-Ngược lại, mã minh họa sau cố ý sai về hợp đồng checked exception:
+Conversely, the following illustrative code is intentionally wrong regarding the checked-exception contract:
 
 ```java
 static String unsafeHeader(java.nio.file.Path path) {
@@ -495,13 +495,13 @@ static String unsafeHeader(java.nio.file.Path path) {
 }
 ```
 
-Nó không biên dịch vì không bắt hoặc khai báo `IOException` có thể phát sinh từ mở/đọc/đóng. Việc có `return` không loại bỏ trách nhiệm này.
+It fails to compile because it neither catches nor declares `IOException` that could arise from opening/reading/closing. Having a `return` does not remove this obligation.
 
-Một điểm thực hành: với resource có `close()` được khai báo ném kiểu `Exception` rất rộng, phương thức có thể phải xử lý cả kiểu đó, dù thân try không ném; cân nhắc triển khai `Closeable` hoặc override `close()` với kiểu ngoại lệ phù hợp nếu domain của resource cho phép.
+A practical note: with a resource whose `close()` is declared to throw the very broad `Exception`, the method may have to handle that type even if the `try` body throws nothing; consider implementing `Closeable` or overriding `close()` with an appropriate exception type if the resource's domain permits.
 
-## 11. Vẫn cần catch riêng để chuyển lỗi sang ý nghĩa nghiệp vụ
+## 11. `catch` Is Still Needed to Translate Errors into Business Meaning
 
-TWR chỉ quản lý vòng đời, không quyết định lỗi nào cần hiển thị ở API/UI. Ví dụ phương thức đọc nội dung có thể chọn giữ `IOException` để caller xử lý, hoặc wrap thành lỗi nghiệp vụ có cause:
+TWR only manages lifecycles; it does not decide which errors to surface in an API/UI. For instance, a content-reading method might choose to keep `IOException` for the caller to handle, or wrap it into a business error with a cause:
 
 ```java
 static String loadRequiredConfig(java.nio.file.Path path) {
@@ -515,19 +515,19 @@ static String loadRequiredConfig(java.nio.file.Path path) {
 }
 ```
 
-Đây là phương thức có thể đặt trong lớp Java. Nó chủ động đổi IOException thành unchecked exception ở ranh giới yêu cầu cấu hình, đồng thời **giữ nguyên lỗi gốc bằng tham số `cause`**. Trong triển khai thực tế, chỉ dùng unchecked nếu đúng hợp đồng API và policy khởi động của hệ thống.
+This is a method suitable for placing in a Java class. It intentionally converts `IOException` into an unchecked exception at a required-configuration boundary while **preserving the original error via the `cause` parameter**. In real implementations, use unchecked exceptions only if they fit the API contract and the system's startup policy.
 
-Điểm quan trọng cho quan hệ với TWR:
+Key points about the relationship with TWR:
 
-- Nếu lỗi xảy ra trong thân try, TWR vẫn đóng reader trước khi catch nhận `IOException`.
-- Nếu lỗi xuất hiện từ close, catch cũng có thể bắt và wrap lỗi đó.
-- Nếu nhiều lỗi xảy ra, exception chính và suppressed vẫn được giữ trên đối tượng `ex`; wrapper mới chứa `ex` như cause nên không làm mất chẩn đoán.
+- If an error occurs inside the `try` body, TWR still closes the reader before `catch` receives `IOException`.
+- If an error originates from `close`, `catch` can also catch and wrap that error.
+- If multiple errors occurred, the primary and suppressed exceptions are preserved on `ex`; the new wrapper holds `ex` as its cause so diagnostics are not lost.
 
-**Đừng wrap chỉ bằng `ex.getMessage()`**: cách đó làm đứt cause chain và có thể che mất suppressed exceptions. Nếu chỉ muốn log, truyền chính `Throwable` cho logging API thích hợp.
+**Do not wrap using only `ex.getMessage()`**: doing so breaks the cause chain and can hide suppressed exceptions. If you only want to log, pass the `Throwable` itself to the appropriate logging API.
 
-## 12. So sánh với try-catch-finally truyền thống
+## 12. Comparison with Traditional try-catch-finally
 
-Ví dụ đóng tay bằng finally sau đây dễ xảy ra lỗi ưu tiên ngoại lệ:
+Manual closing in `finally` as below easily suffers from exception-priority bugs:
 
 ```java
 java.io.InputStream in = java.nio.file.Files.newInputStream(path);
@@ -538,9 +538,9 @@ try {
 }
 ```
 
-Đây là đoạn mã minh họa trong phương thức có `path`, `process` và chữ ký `throws IOException` phù hợp. Nếu `process(in)` ném lỗi E và `in.close()` ném lỗi F, một `finally` đóng tay có thể khiến F **ghi đè E** trong luồng exception truyền ra. Không nên tái tạo logic suppression phức tạp thủ công cho những resource có thể dùng TWR.
+This is illustrative code inside a method with `path`, `process`, and an appropriate `throws IOException` signature. If `process(in)` throws error E and `in.close()` throws error F, a manual `finally` close can cause F to **overwrite E** in the propagated exception flow. Do not manually recreate complex suppression logic for resources that can use TWR.
 
-Dùng TWR:
+Using TWR:
 
 ```java
 try (java.io.InputStream in =
@@ -549,73 +549,73 @@ try (java.io.InputStream in =
 }
 ```
 
-Nếu body ném E và `close()` ném F, cơ chế TWR giữ E là primary và F là suppressed. Còn nếu body thành công nhưng close lỗi, F trở thành exception được truyền ra — phù hợp vì đóng tài nguyên có thể là một bước thất bại quan trọng.
+If the body throws E and `close()` throws F, TWR preserves E as primary and attaches F as suppressed. And if the body succeeds yet close fails, F becomes the propagated exception—which is appropriate because closing a resource can be a critical failure step.
 
-**Không nên dùng cả TWR lẫn `finally { resource.close(); }` cho cùng một resource.** Đóng lặp có thể phát sinh lỗi, làm khó xác định ownership và đi ngược mục đích của TWR. Hãy xác định rõ ai sở hữu vòng đời resource.
+**Do not use both TWR and `finally { resource.close(); }` for the same resource.** Repeated closing can raise errors, obscure ownership, and defeat the purpose of TWR. Clarify who owns the resource lifecycle.
 
-## 13. Lỗi thường gặp khi kết hợp catch, finally và return
+## 13. Common Mistakes When Combining catch, finally, and return
 
-**Lỗi 1 — “Có `return` trong try thì `close()` không chạy.”** Sai. Auto-close chạy trước khi return hoàn tất.
+**Mistake 1 — “If there is a `return` in `try`, `close()` does not run.”** False. Auto-close runs before `return` completes.
 
-**Lỗi 2 — “`catch` chạy trước khi resource được đóng.”** Sai với các catch của cùng TWR: các resource đã được đóng hoặc đã được cố đóng trước khi catch thực hiện.
+**Mistake 2 — “`catch` runs before the resource is closed.”** False for `catch` blocks on the same TWR: resources have already been closed or attempted to be closed before `catch` executes.
 
-**Lỗi 3 — “Nếu thân try không ném lỗi, catch sẽ không bao giờ chạy.”** Sai. Lỗi từ khởi tạo/close cũng có thể khiến catch chạy.
+**Mistake 3 — “If the `try` body throws nothing, `catch` will never run.”** False. Errors from initialization or `close` can also trigger `catch`.
 
-**Lỗi 4 — “finally là nơi phải gọi close() cho resource đã đặt trong try(...).”** Sai. TWR đã quản lý close; finally có thể dùng cho trách nhiệm khác nếu cần.
+**Mistake 4 — “`finally` is where you must call `close()` for resources placed in `try(...)`.”** False. TWR already manages closing; `finally` can be used for other responsibilities if needed.
 
-**Lỗi 5 — “`return` trong finally chỉ giúp code rõ hơn.”** Sai. Nó có thể che ngoại lệ gốc hoặc ghi đè giá trị trả về từ try/catch.
+**Mistake 5 — “`return` in `finally` just makes code cleaner.”** False. It can mask original exceptions or overwrite return values from `try`/`catch`.
 
-**Lỗi 6 — “Cả body và close ném exception thì close mới là lỗi chính.”** Không đúng với TWR thông thường: lỗi body được giữ làm primary; lỗi close ở suppressed.
+**Mistake 6 — “If both body and close throw exceptions, close becomes the primary error.”** Incorrect for normal TWR: the body error is kept as primary; close errors go into suppressed.
 
-**Lỗi 7 — “Chỉ cần kiểm tra `getCause()` để biết mọi lỗi phát sinh khi đóng.”** Không. Lỗi đóng resource thường nằm trong `getSuppressed()` của lỗi chính, không tự động nằm trong cause.
+**Mistake 7 — “Checking `getCause()` alone reveals all errors during closing.”** No. Resource-closing errors normally appear in `getSuppressed()` on the primary error, not automatically in `cause`.
 
-**Lỗi 8 — “catch `IOException` chắc chắn chỉ bắt lỗi trong thân try.”** Sai: nó còn có thể nhận lỗi của resource initializer hoặc close.
+**Mistake 8 — “`catch (IOException)` definitely catches only errors in the `try` body.”** False: it can also receive errors from a resource initializer or `close`.
 
-**Lỗi 9 — “Sau khi catch được IOException, mọi resource có thể tiếp tục sử dụng.”** Sai. Auto-close đã được thử trước khi catch chạy; resource được khai báo trong ngoặc try cũng không nằm trong phạm vi của catch.
+**Mistake 9 — “After catching `IOException`, all resources can still be used.”** False. Auto-close was already attempted before `catch` ran; resources declared in the `try` parentheses are not even in scope inside `catch`.
 
-**Lỗi 10 — “TWR bảo đảm chương trình không có lỗi tài nguyên.”** Không. TWR giúp quản lý đóng resource nhưng resource vẫn có thể không mở được, thao tác thất bại, close lỗi hoặc bị chấm dứt do lỗi hạ tầng bên ngoài JVM.
+**Mistake 10 — “TWR guarantees the program has no resource errors.”** No. TWR helps manage closing resources, yet a resource can still fail to open, operations can fail, close can fail, or the process can be terminated by infrastructure failures outside the JVM.
 
-## 14. Checklist áp dụng vào code dự án
+## 14. Checklist for Project Code
 
-1. **Resource thực thi AutoCloseable?** Dùng TWR khi bạn sở hữu vòng đời của nó và cần đóng khi thoát scope.
-2. **Có bao nhiêu resource?** Viết rõ thứ tự khởi tạo, nhớ chúng được đóng ngược thứ tự.
-3. **Có `return` bên trong không?** Chấp nhận rằng close và finally chạy trước khi return hoàn tất; code phải tính đến khả năng close thất bại.
-4. **Có catch không?** Bắt đúng exception từ khởi tạo, body và close; tránh bắt rộng rồi âm thầm bỏ qua lỗi.
-5. **Có finally không?** Chỉ dùng khi có công việc ngoài việc close resource; tránh return/throw ngoài ý muốn làm mất lỗi ban đầu.
-6. **Có thể có nhiều lỗi?** Ghi lại Throwable khi cần, kiểm tra suppressed để không bỏ lỡ lỗi từ close.
-7. **Có khai báo đủ checked exceptions?** Tính cả `close()`, không chỉ các lời gọi trong thân try.
-8. **Có chuyển abstraction?** Nếu wrap, giữ cause: `new DomainException("context", ex)` thay vì chỉ giữ message.
-9. **Có test đường close lỗi?** Test cả body lỗi và close lỗi, cũng như return pending bị close exception hủy.
-10. **Có tuân theo JDK mục tiêu?** TWR có từ Java 7, cú pháp dùng biến có sẵn trong `try(existingVariable)` bắt đầu ở Java 9, `var` trong resource declaration bắt đầu từ Java 10. Với ứng dụng hiện đại, dùng JDK được hỗ trợ và chọn cú pháp tương ứng với mức `--release`.
+1. **Does the resource implement `AutoCloseable`?** Use TWR when you own its lifecycle and need it closed on scope exit.
+2. **How many resources?** Write initialization order clearly; remember they close in reverse order.
+3. **Is there a `return` inside?** Accept that close and `finally` run before the return completes; code must account for potential close failures.
+4. **Is there a `catch`?** Catch appropriate exceptions from initialization, body, and close; avoid catching broadly and silently ignoring errors.
+5. **Is there a `finally`?** Use only when there is work beyond closing resources; avoid unintended returns/throws that lose the original error.
+6. **Can multiple errors occur?** Log the `Throwable` when needed and inspect suppressed exceptions so close errors are not missed.
+7. **Are all checked exceptions declared?** Account for `close()`, not just calls in the `try` body.
+8. **Crossing an abstraction boundary?** When wrapping, preserve cause: `new DomainException("context", ex)` instead of keeping only the message.
+9. **Are close-failure paths tested?** Test both body failure and close failure, as well as a pending return cancelled by a close exception.
+10. **Does it match the target JDK?** TWR is from Java 7, existing-variable syntax `try(existingVariable)` starts in Java 9, and `var` in resource declarations starts in Java 10. In modern applications, use a supported JDK and choose syntax matching your `--release` level.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1.** Trong `try (R r = ...) { return "ok"; }`, `close()` có được gọi không? — **Có.** Close diễn ra trước khi return hoàn tất. Nếu close ném lỗi, return có thể bị thay thế.
+**1.** In `try (R r = ...) { return "ok"; }`, is `close()` called? — **Yes.** Close runs before the return completes. If close throws an error, the return can be replaced.
 
-**2.** Khi thân try ném `IllegalStateException`, còn close ném `IOException`, catch nào sẽ nhận ngoại lệ chính? — Catch phù hợp với **`IllegalStateException`**; `IOException` thường nằm trong `getSuppressed()` của lỗi chính.
+**2.** When the `try` body throws `IllegalStateException` and close throws `IOException`, which `catch` receives the primary exception? — A `catch` matching **`IllegalStateException`**; `IOException` normally resides in `getSuppressed()` on the primary error.
 
-**3.** `finally` của TWR chạy trước hay sau auto-close? — **Sau** khi các resource được đóng/cố đóng, và sau catch nếu catch tương ứng được thực thi.
+**3.** Does a TWR's `finally` run before or after auto-close? — **After** resources are closed / attempted to be closed, and after `catch` if a matching `catch` executed.
 
-**4.** Nếu resource B mở sau A, chúng đóng theo thứ tự nào? — **B rồi A**. Nếu mở B thất bại, A đã khởi tạo vẫn được đóng.
+**4.** If resource B opens after A, in what order do they close? — **B then A**. If opening B fails, already-initialized A is still closed.
 
-**5.** `return 1;` trong try, `return 2;` trong finally. Giá trị nào được trả? — **2**, nếu finally chạy tới return đó; đây là lỗi thiết kế nên tránh vì ghi đè luồng trước.
+**5.** `return 1;` in `try`, `return 2;` in `finally`. Which value is returned? — **2**, if `finally` reaches that return; this is a design bug to avoid because it overrides the prior flow.
 
-**6.** Đọc file thành công rồi `close()` ném `IOException`. Catch của TWR có thể bắt lỗi không? — **Có.** Lỗi từ close có thể làm hủy return đang chờ hoặc khiến câu lệnh thất bại.
+**6.** Reading a file succeeds, then `close()` throws `IOException`. Can the TWR's `catch` catch the error? — **Yes.** An error from close can cancel a pending return or cause the statement to fail.
 
-**7.** Bản thân TWR có bắt buộc phải có catch không? — **Không.** Chỉ cần xử lý hoặc khai báo checked exceptions theo hợp đồng; TWR tự đóng dù không có catch/finally.
+**7.** Is TWR required to have a `catch`? — **No.** You only need to handle or declare checked exceptions per contract; TWR auto-closes even without `catch`/`finally`.
 
-**8.** Ghi lại `ex.getMessage()` có đủ để giữ suppressed exceptions không? — **Không**. Giữ/log chính `Throwable` hoặc truyền nó làm cause khi wrap.
+**8.** Is logging `ex.getMessage()` enough to preserve suppressed exceptions? — **No**. Keep/log the `Throwable` itself or pass it as `cause` when wrapping.
 
-**9.** Có nên đóng cùng resource một lần trong thân try và thêm một lần trong finally không? — **Không nên.** Quản lý vòng đời nhất quán qua TWR để tránh double-close.
+**9.** Should you close the same resource once in the `try` body and again in `finally`? — **No.** Manage the lifecycle consistently through TWR to avoid double-close.
 
-**10.** TWR giúp quản lý việc đóng nhưng có đảm bảo ghi file thành công và giao dịch được commit không? — **Không**. Kết quả thao tác nghiệp vụ, commit/rollback và xử lý lỗi vẫn cần thiết kế riêng.
+**10.** TWR helps manage closing, yet does it guarantee file writes succeeded and transactions committed? — **No**. Operation outcomes, commit/rollback, and error handling still require dedicated design.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java Language Specification 17, §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): thứ tự khởi tạo/đóng resource, cơ chế suppressed exception, mối quan hệ với catch/finally.
-- [Java Language Specification 17, §14.20.2 — Execution of try-finally](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.2): quy tắc kiểm soát luồng và việc finally có thể thay thế hành vi thoát ban đầu.
-- [Java SE 17 API — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng đóng resource và các lưu ý khi `close()` ném ngoại lệ.
-- [Java SE 17 API — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getCause()` và `getSuppressed()`.
-- [dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): cách tiếp cận hiện đại với try/catch/finally/try-with-resources.
+- [Java Language Specification 17, §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): resource initialization/close order, suppressed exception mechanism, relationship with `catch`/`finally`.
+- [Java Language Specification 17, §14.20.2 — Execution of try-finally](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.2): control-flow rules and how `finally` can replace the initial exit behavior.
+- [Java SE 17 API — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): resource-closing contract and notes when `close()` throws exceptions.
+- [Java SE 17 API — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getCause()` and `getSuppressed()`.
+- [dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): modern approach to `try`/`catch`/`finally`/`try-with-resources`.
 
-**Ghi nhớ:** Trong TWR, **resource được đóng trước catch/finally**. `return` trong try là kết quả **đang chờ**, có thể bị lỗi close thay thế. Nếu thân try và close cùng thất bại, **lỗi chính được giữ, lỗi đóng được suppressed**. Hãy để TWR quản lý close, dùng catch để xử lý đúng exception và chỉ dùng finally khi thực sự cần công việc khác.
+**Remember:** In TWR, **resources are closed before `catch`/`finally`**. A `return` in `try` is a **pending** result that can be replaced by a close failure. If both the `try` body and close fail, **the primary error is kept and close errors are suppressed**. Let TWR manage closing, use `catch` to handle exceptions properly, and use `finally` only when additional non-close work is truly required.

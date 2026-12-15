@@ -1,34 +1,34 @@
-# HashMap xử lý va chạm khóa trong triển khai JDK hiện đại
+# How HashMap Handles Key Collisions in Modern JDK Implementations
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-`HashMap<K,V>` thuộc `java.util` là bản triển khai bảng băm của giao diện `Map<K,V>`: từ một **khóa** (key), chương trình tìm được **giá trị** (value). Khi các khóa phân bố tương đối đều trên các bucket, những thao tác cơ bản như `put` và `get` thường có thời gian trung bình gần **O(1)**. Nhưng bảng băm không thể tránh hoàn toàn **va chạm** (collision), và xử lý va chạm là phần quan trọng trong thiết kế `HashMap`.
+`HashMap<K,V>` in `java.util` is the hash-table implementation of the `Map<K,V>` interface: given a **key**, the program looks up a **value**. When keys distribute fairly evenly across buckets, basic operations such as `put` and `get` typically run in roughly **O(1)** average time. However, hash tables cannot completely avoid **collisions**, and collision handling is a central part of `HashMap` design.
 
-Trong OpenJDK hiện đại, một bucket có thể dùng **chuỗi nút (linked list)** hoặc **nút cây đỏ–đen (red-black tree bin)** khi số lượng phần tử va chạm đủ lớn và bảng đủ rộng. Khi bảng tăng kích thước, các nút lại được **phân phối vào bucket mới**. Đây là những chi tiết triển khai giúp cải thiện hiệu năng trong nhiều tình huống; ứng dụng vẫn phải dựa vào **hợp đồng công khai** của `Map`/`HashMap` thay vì phụ thuộc cấu trúc nội bộ.
+In modern OpenJDK, a bucket can use a **linked list of nodes (list bin)** or a **red-black tree (tree bin)** when the number of colliding elements is large enough and the table is wide enough. When the table grows, nodes are **redistributed into new buckets**. These are implementation details that improve performance in many scenarios; applications must still rely on the **public contract** of `Map`/`HashMap` rather than depending on internal structures.
 
-Bài học giúp bạn trả lời:
+This lesson helps you answer:
 
-1. Va chạm `hashCode()` và va chạm **bucket** khác nhau như thế nào?
-2. HashMap chọn bucket và kiểm tra `equals()` ra sao khi thêm, tìm, cập nhật hoặc xóa khóa?
-3. Tại sao triển khai OpenJDK có **list bin**, **tree bin**, các mốc `8`, `6`, `64` và bước `resize`?
-4. Vì sao cây đỏ–đen cải thiện nhiều trường hợp nhưng **không** biến mọi khóa băm tệ thành bảo đảm O(log n) tuyệt đối?
-5. Thiết kế `equals`/`hashCode`, khóa bất biến, capacity/load factor và xử lý đồng thời thế nào?
-6. Kiểm thử đúng tính chính xác khi có nhiều khóa cố tình trùng hash, không dựa vào reflection của nội bộ JDK.
+1. How do `hashCode()` collisions and **bucket** collisions differ?
+2. How does HashMap select a bucket and check `equals()` when inserting, looking up, updating, or removing a key?
+3. Why does the OpenJDK implementation have **list bins**, **tree bins**, the `8`, `6`, `64` thresholds, and the `resize` step?
+4. Why do red-black trees improve many cases yet **do not** turn every poorly hashed key into an absolute O(log n) guarantee?
+5. How should you design `equals`/`hashCode`, immutable keys, capacity/load factor, and concurrency?
+6. How do you properly test correctness when many keys deliberately share the same hash, without relying on reflection into JDK internals?
 
-**Phiên bản và mức cam kết:** Các ví dụ được thiết kế cho **Java 17+**. Phần về ngưỡng treeification và biểu thức tính bucket được đối chiếu với mã nguồn **OpenJDK JDK 25u**; đây là **chi tiết của một triển khai**, có thể thay đổi ở JDK, vendor hoặc bản sửa tương lai. Các quy tắc `Map`/`HashMap` như khóa duy nhất theo `equals`, `null`, thứ tự duyệt không được bảo đảm và tính không đồng bộ là hợp đồng công khai vẫn áp dụng hiện nay.
+**Version and commitment level:** Examples are designed for **Java 17+**. The sections on treeification thresholds and bucket index formulas are verified against **OpenJDK JDK 25u** source code; these are **details of one implementation** that may change across JDKs, vendors, or future revisions. Public `Map`/`HashMap` rules—such as unique keys by `equals`, `null` support, unspecified iteration order, and non-thread-safety—remain the current public contract.
 
-## 2. Từ `hashCode()` đến bucket: hiểu đúng hai loại va chạm
+## 2. From `hashCode()` to Bucket: Understanding Two Kinds of Collisions
 
-Hai đối tượng có thể liên quan đến va chạm theo hai cách:
+Two objects can be involved in collisions in two ways:
 
-- **Va chạm hash:** `a.hashCode() == b.hashCode()` dù `!a.equals(b)`. Phương thức `hashCode()` trả `int`, còn tập khóa có thể lớn hơn rất nhiều, nên không thể bảo đảm hash riêng cho mọi khóa.
-- **Va chạm bucket:** sau khi trộn bit và tính chỉ số bảng, **hai mã hash khác nhau** vẫn có thể chọn cùng một bucket vì số bucket hữu hạn.
+- **Hash collision:** `a.hashCode() == b.hashCode()` even though `!a.equals(b)`. Since `hashCode()` returns an `int` while the key space can be far larger, unique hashes for every possible key cannot be guaranteed.
+- **Bucket collision:** after bit-mixing and table index calculation, **two different hash codes** can still map to the same bucket because the number of buckets is finite.
 
-Va chạm hash chắc chắn khiến hai khóa cùng đi đến bucket trong một triển khai tính bucket theo hash; nhưng va chạm bucket không nhất thiết có cùng `hashCode()`.
+A hash collision guarantees two keys land in the same bucket in an implementation that indexes buckets by hash; however, a bucket collision does not necessarily mean the keys share the same `hashCode()`.
 
-### 2.1. Biểu thức tính bucket trong OpenJDK JDK 25u
+### 2.1. Bucket Index Expression in OpenJDK JDK 25u
 
-Mã nguồn dùng kỹ thuật trộn bit đơn giản (diễn giải tương đương, không phải API công khai):
+The source uses a simple bit-mixing technique (an equivalent illustration, not a public API):
 
 ```java
 int h = key.hashCode();
@@ -36,100 +36,100 @@ int spread = h ^ (h >>> 16);
 int index = (capacity - 1) & spread;
 ```
 
-Với khóa `null`, triển khai này dùng hash nội bộ bằng `0`. Khi đã cấp phát, `capacity` là độ dài mảng bucket và là lũy thừa của hai. Phép `& (capacity - 1)` chọn các bit thấp tương ứng để tính chỉ số trong bảng.
+For a `null` key, this implementation uses an internal hash of `0`. Once allocated, `capacity` is the bucket array length and is a power of two. The `& (capacity - 1)` operation selects the corresponding low bits to compute the table index.
 
-**Vì sao có `h ^ (h >>> 16)`?** Một số kiểu khóa có biến thiên chủ yếu ở các bit cao của `hashCode`. Nếu chỉ lấy bit thấp với một mảng ngắn, các khóa dễ rơi vào cùng bucket. Trộn một phần bit cao xuống thấp giúp phân tán chúng tốt hơn với chi phí nhỏ, nhưng **không sửa được** một `hashCode()` luôn trả cùng một hằng số.
+**Why `h ^ (h >>> 16)`?** Some key types vary primarily in the upper bits of `hashCode`. If only the lower bits are masked on a short array, keys easily cluster into the same bucket. Mixing part of the high bits into the low bits distributes them better at minimal cost, though it **cannot fix** a `hashCode()` that always returns a constant.
 
-Ví dụ có hai hash khác nhau: `1` và `17`.
+Example with two distinct hashes: `1` and `17`.
 
 ```text
 capacity = 16:
     (16-1) & spread(1)  = 1
     (16-1) & spread(17) = 1
-    => Hai hash khác nhau nhưng cùng bucket số 1.
+    => Two different hashes, yet the same bucket index 1.
 
 capacity = 32:
     (32-1) & spread(1)  = 1
     (32-1) & spread(17) = 17
-    => Khi bảng rộng hơn, chúng vào hai bucket khác nhau.
+    => When the table is wider, they go into two different buckets.
 ```
 
-Những kết quả trên đúng với **biểu thức nội bộ được trình bày**, không phải một phương thức `HashMap.bucketIndex()` mà ứng dụng có thể gọi. Không dùng công thức này để viết logic nghiệp vụ phụ thuộc chỉ số bucket, vì API công khai không bảo đảm công thức sẽ giữ nguyên mãi.
+These results hold for the **presented internal formula**, not a public `HashMap.bucketIndex()` method applications can call. Do not write business logic depending on bucket indices, as the public API does not promise the formula will remain unchanged forever.
 
-### 2.2. Va chạm không đồng nghĩa hai khóa bằng nhau
+### 2.2. A Collision Does Not Mean Two Keys Are Equal
 
-Ví dụ `Alice` và `Bob` tình cờ có cùng `hashCode()` vẫn là **hai key khác nhau** nếu `equals` trả `false`. HashMap phải giữ được **hai mapping**.
+For example, `Alice` and `Bob` happening to have the same `hashCode()` are still **two distinct keys** if `equals` returns `false`. HashMap must preserve **both mappings**.
 
-Ngược lại, nếu tạo một đối tượng khác nhưng `equals` cho rằng nó bằng khóa đã tồn tại, `put` sẽ **thay giá trị cũ** thay vì thêm mapping mới. Chỉ `hashCode` bằng nhau **không đủ** để coi hai key là trùng.
+Conversely, if you create a distinct object for which `equals` considers it equal to an existing key, `put` **replaces the old value** instead of adding a new mapping. Equal `hashCode` alone is **not enough** to treat two keys as duplicates.
 
-## 3. Các nút trong bucket và xử lý va chạm cơ bản
+## 3. Nodes in a Bucket and Basic Collision Handling
 
-Một cách hình dung:
+A conceptual diagram:
 
 ```text
-Bảng có nhiều bucket:
+Table with multiple buckets:
 index 0    -> null
 index 1    -> Node(key=A, value=...) -> Node(key=B, value=...) -> null
 index 2    -> null
 index 3    -> Node(key=C, value=...) -> null
 ...        -> ...
 
-Trong ví dụ, A và B rơi cùng bucket nhưng A không equals B.
+In the example, A and B land in the same bucket, yet A does not equal B.
 ```
 
-Trong OpenJDK JDK 25u, nút thông thường chứa thông tin tương đương: **hash đã trộn**, **key**, **value**, **next**. Những trường cụ thể này là nội bộ triển khai; code ứng dụng chỉ thấy `Map.Entry<K,V>` qua API.
+In OpenJDK JDK 25u, a regular node holds fields corresponding to: **mixed hash**, **key**, **value**, and **next**. These specific fields are internal implementation details; application code only sees `Map.Entry<K,V>` via the API.
 
-### 3.1. `put(key, value)` khi bucket đã có phần tử
+### 3.1. `put(key, value)` When the Bucket Already Has Elements
 
-Quy trình khái quát:
+General flow:
 
-1. Tính hash nội bộ cho key, xác định chỉ số bucket.
-2. Nếu bucket trống, tạo mapping mới.
-3. Nếu bucket có nút, kiểm tra khóa hiện tại có cùng hash phù hợp và **bằng nhau theo `equals`** không.
-4. Nếu tìm được khóa tương đương, cập nhật value và trả **giá trị cũ**; `size()` không tăng.
-5. Nếu không có khóa bằng nhau, thêm nút mới vào cấu trúc của bucket (list hoặc tree).
-6. Sau khi thêm mapping mới, cập nhật `size` và nếu cần thì `resize` theo ngưỡng bảng.
+1. Compute the internal hash for the key and determine the bucket index.
+2. If the bucket is empty, create a new mapping.
+3. If the bucket has nodes, check whether an existing key has a matching hash and is **equal according to `equals`**.
+4. If an equivalent key is found, update its value and return the **previous value**; `size()` does not increase.
+5. If no equal key exists, add a new node to the bucket's structure (list or tree).
+6. After adding a new mapping, update `size` and `resize` if needed per the table threshold.
 
-**Không có quy tắc “hai khóa cùng hash thì một khóa bị ghi đè”.** Việc ghi đè dựa vào **tính bằng nhau của khóa**, không chỉ vào hash.
+**There is no rule that "two keys with the same hash cause one key to overwrite the other".** Overwriting is based on **key equality**, not hash alone.
 
-### 3.2. `get(key)` khi bucket có nhiều mapping
+### 3.2. `get(key)` When a Bucket Has Multiple Mappings
 
-Quy trình khái quát:
+General flow:
 
-1. Dùng hash để định vị bucket.
-2. Tìm mapping có khóa tương đương theo `equals` trong bucket.
-3. Với list bin, duyệt các nút cần thiết; với tree bin, triển khai có thể dùng quy tắc tìm trên cây.
-4. Trả `value` nếu có mapping hoặc `null` nếu không có (và nếu value thực sự được lưu là null, `get` cũng trả null).
+1. Use the hash to locate the bucket.
+2. Search for a mapping whose key is equivalent under `equals` within that bucket.
+3. For a list bin, traverse the necessary nodes; for a tree bin, the implementation can use tree search rules.
+4. Return `value` if a mapping exists, or `null` if none exists (and if the stored value itself is null, `get` also returns null).
 
-`HashMap` **cho phép value null**, vì vậy `map.get(k) == null` không đủ kết luận `k` không tồn tại. Khi cần phân biệt, dùng `map.containsKey(k)`.
+`HashMap` **allows null values**, so `map.get(k) == null` is not enough to conclude `k` is absent. When you need to distinguish, use `map.containsKey(k)`.
 
-### 3.3. `remove(key)` khi có va chạm
+### 3.3. `remove(key)` Under Collisions
 
-`remove` xác định bucket theo hash, tìm **khóa tương đương**, rồi xóa đúng một mapping. Những khóa khác chỉ tình cờ nằm cùng bucket vẫn còn nguyên. Vì vậy việc kiểm thử collision cần bao gồm **thêm, tra cứu, cập nhật, xóa**, không chỉ đếm size ngay sau thêm.
+`remove` locates the bucket by hash, finds the **equivalent key**, and removes only that one mapping. Other keys that merely happen to sit in the same bucket remain intact. Therefore, collision testing must cover **insertion, lookup, update, and removal**, not just checking size immediately after insertion.
 
-## 4. Hợp đồng `equals` / `hashCode` quyết định tính đúng đắn
+## 4. The `equals` / `hashCode` Contract Determines Correctness
 
-Java quy định một số quan hệ quan trọng:
+Java specifies several vital relationships:
 
-- Nếu `a.equals(b) == true` thì **`a.hashCode() == b.hashCode()`**.
-- Chiều ngược lại **không đúng**: hai hash bằng nhau không buộc hai khóa `equals` bằng nhau.
-- `equals` cần tuân thủ phản xạ, đối xứng, bắc cầu, nhất quán và xử lý null đúng hợp đồng.
-- `hashCode` phải nhất quán khi thông tin dùng để so bằng nhau không thay đổi.
-- Khi override `equals` để định nghĩa đồng nhất nghiệp vụ, **override `hashCode` tương ứng**.
+- If `a.equals(b) == true`, then **`a.hashCode() == b.hashCode()`**.
+- The converse **is false**: equal hashes do not force two keys to be `equals`.
+- `equals` must obey reflexivity, symmetry, transitivity, consistency, and null handling per contract.
+- `hashCode` must remain consistent as long as information used in equality comparisons does not change.
+- Whenever you override `equals` to define business identity, **override `hashCode` correspondingly**.
 
-Ví dụ khóa tốt là một record bất biến chứa ID:
+A good key example is an immutable record holding an ID:
 
 ```java
 record UserKey(long id) {}
 ```
 
-Trong Java 17+, record tự tạo `equals` và `hashCode` dựa trên các thành phần. Nếu hai `UserKey(42)` được tạo ở hai vị trí khác nhau, chúng có thể được xem là cùng khóa vì bằng nhau theo giá trị.
+In Java 17+, records automatically generate `equals` and `hashCode` from their components. If two `UserKey(42)` instances are constructed in different places, they are treated as the same key because they are equal by value.
 
-**Lưu ý về record:** “record là bất biến” chỉ đúng ở mức **tham chiếu tới thành phần** (shallow); nếu thành phần là mảng hoặc đối tượng mutable, bạn vẫn phải thiết kế sự bất biến và ngữ nghĩa `equals`/`hashCode` cho đúng. Mảng mặc định so bằng tham chiếu, không so nội dung; đừng đưa mảng mutable làm khóa rồi cho rằng record tự xử lý deep equality.
+**Note on records:** "records are immutable" only holds at the level of **component references** (shallow); if a component is an array or mutable object, you must still design immutability and `equals`/`hashCode` semantics properly. Arrays default to reference equality rather than content equality; do not put a mutable array as a key assuming a record handles deep equality automatically.
 
-### 4.1. Khóa mutable là một lỗi rất nguy hiểm
+### 4.1. Mutable Keys Are a Very Dangerous Bug
 
-Giả sử key có `id` thay đổi và `hashCode` phụ thuộc `id`:
+Suppose a key has a mutable `id` and `hashCode` depends on `id`:
 
 ```java
 final class MutableKey {
@@ -142,123 +142,123 @@ final class MutableKey {
 }
 ```
 
-Đây là lớp **anti-pattern minh họa**; không phải thiết kế key được khuyến nghị.
+This is an **illustrative anti-pattern class**; it is not a recommended key design.
 
-Nếu bạn `map.put(key, value)` rồi đổi `key.id`, key có thể không tìm lại được ở bucket cũ, vì hash lúc tra cứu đã khác hash lưu khi thêm. Ngay cả việc dùng chính đối tượng key ban đầu cũng không cứu được sự bất nhất này. Theo hợp đồng `Map`, hành vi không được bảo đảm nếu thay đổi key theo cách ảnh hưởng `equals` khi key đang nằm trong map.
+If you call `map.put(key, value)` and then change `key.id`, the key may become unfindable in its old bucket because the lookup hash differs from the insertion hash. Even passing the original key object itself cannot rescue this inconsistency. Per the `Map` contract, behavior is unspecified if a key is mutated in a way that affects `equals` while inside the map.
 
-**Cách sửa:** chọn key bất biến và ổn định trong toàn bộ thời gian tồn tại mapping; tránh dùng các field bị thay đổi làm thành phần nhận dạng khóa.
+**How to fix:** choose immutable keys that stay stable for the entire lifetime of the mapping; avoid using mutable fields as key identity components.
 
-### 4.2. `Comparable` có vai trò gì?
+### 4.2. What Role Does `Comparable` Play?
 
-Trong tree bin của OpenJDK, khi cần phân biệt nút có hash trùng nhau, triển khai **có thể** tận dụng thứ tự tự nhiên của các khóa `Comparable` có kiểu phù hợp. Cách này giúp định hướng tìm kiếm trong nhiều tình huống.
+In OpenJDK's tree bins, when disambiguating nodes with identical hashes, the implementation **may** leverage the natural order of `Comparable` keys of compatible types. This helps guide tree searches in many situations.
 
-Nếu tự định nghĩa `Comparable<K>` cho key, nên làm cho `compareTo(a,b) == 0` nhất quán với `equals(a,b)` khi có thể. Không cài `compareTo` chỉ để tác động đến nội bộ HashMap; thiết kế thứ tự tự nhiên đúng nghiệp vụ trước.
+If you implement `Comparable<K>` for a key, make `compareTo(a,b) == 0` consistent with `equals(a,b)` when possible. Do not implement `compareTo` solely to influence HashMap internals; design natural ordering to match business semantics first.
 
-**Quan trọng:** Một key không cần triển khai `Comparable` mới dùng được trong `HashMap`. Việc có Comparable giúp tối ưu đường tìm ở một số trường hợp va chạm, nhưng `HashMap` vẫn cần dựa vào `equals` để xác nhận khóa thực sự bằng nhau.
+**Important:** A key does not need to implement `Comparable` to be used in a `HashMap`. Having `Comparable` helps optimize search paths in some collision cases, yet `HashMap` still relies on `equals` to confirm actual key equality.
 
-## 5. List bin và tree bin trong OpenJDK hiện đại
+## 5. List Bins and Tree Bins in Modern OpenJDK
 
-### 5.1. Vì sao list bin không đủ khi va chạm dày đặc?
+### 5.1. Why Are List Bins Insufficient Under Heavy Collisions?
 
-Khi nhiều khóa vào cùng một bucket, danh sách liên kết phải xét nhiều nút để tìm phần tử. Nếu bucket có `k` phần tử, tìm ở cuối list có thể cần **O(k)** bước, đặc biệt khi hash và equals không phân tán tốt.
+When many keys land in the same bucket, a linked list must inspect many nodes to find an element. If a bucket has `k` elements, searching near the end of the list can take **O(k)** steps, especially when hashes and equals do not spread well.
 
-Một đối tượng `HashMap` có thể vẫn có tổng số mapping vừa phải nhưng **một bucket quá đông**. Chỉ nhìn `map.size()` không biết được tình trạng phân bố giữa các bucket.
+A `HashMap` may have a modest total number of mappings yet **one overly crowded bucket**. Looking only at `map.size()` does not reveal bucket distribution.
 
-Để giảm chi phí với các bucket có nhiều nút, OpenJDK JDK 25u có **TreeNode** và chuyển bucket từ list sang cấu trúc **cây đỏ–đen** khi điều kiện phù hợp. Cây tự cân bằng, hỗ trợ định hướng tìm kiếm tốt hơn cho trường hợp khóa có thể so sánh hữu ích.
+To reduce cost on crowded buckets, OpenJDK JDK 25u uses **TreeNode** and converts a bucket from a list to a **red-black tree** structure when conditions are met. A self-balancing tree supports faster search guidance when keys can be usefully ordered.
 
-### 5.2. Các hằng số đáng biết — nhưng là chi tiết triển khai
+### 5.2. Notable Constants — Yet They Are Implementation Details
 
-Trong mã nguồn `HashMap.java` của **OpenJDK JDK 25u** có:
+In **OpenJDK JDK 25u**'s `HashMap.java` source code:
 
-| Hằng số nội bộ | Giá trị ở nguồn tham chiếu | Vai trò |
+| Internal Constant | Value in Reference Source | Role |
 | --- | --- | --- |
-| `TREEIFY_THRESHOLD` | `8` | Mốc nội bộ liên quan đến chuyển một list bin quá dài sang tree bin |
-| `UNTREEIFY_THRESHOLD` | `6` | Mốc được dùng khi chuyển tree bin thành list trong một số trường hợp, nhất là lúc phân chia khi resize |
-| `MIN_TREEIFY_CAPACITY` | `64` | Bảng phải có ít nhất 64 bucket mới treeify; nếu nhỏ hơn, quá trình có thể ưu tiên resize |
+| `TREEIFY_THRESHOLD` | `8` | Internal threshold related to converting an overly long list bin into a tree bin |
+| `UNTREEIFY_THRESHOLD` | `6` | Threshold used when converting a tree bin back into a list in certain cases, especially splitting on resize |
+| `MIN_TREEIFY_CAPACITY` | `64` | Table must have at least 64 buckets before treeifying; if smaller, the process can prefer resizing |
 
-**Đừng diễn giải sai “đủ 8 phần tử thì chắc chắn ngay lập tức thành cây”.** Với đường thêm thông thường `putVal` trong mã nguồn được tham chiếu, lời gọi `treeifyBin` xảy ra khi việc thêm nút mới làm một list bin đã có 8 nút tăng lên **9 nút**, và còn phụ thuộc capacity/đường xử lý. Với capacity dưới `64`, `treeifyBin` ưu tiên **resize bảng** thay vì lập tức chuyển sang tree bin. Vì vậy không dùng `map.size() == 8` hay `== 9` để khẳng định chắc chắn bên trong đang là cây.
+**Do not misinterpret "8 elements immediately guarantees a tree".** In the standard insertion path `putVal` of the referenced source, `treeifyBin` is invoked when adding a new node grows an existing 8-node list bin to **9 nodes**, and still depends on capacity and code path. When capacity is below `64`, `treeifyBin` prefers **resizing the table** rather than immediately converting to a tree bin. Therefore, never use `map.size() == 8` or `== 9` to assert that a map is internally using trees.
 
-**`UNTREEIFY_THRESHOLD = 6` cũng không có nghĩa cứ `remove` còn đúng 6 phần tử là một tree bin bắt buộc đổi thành list ngay.** Việc chuyển ngược phụ thuộc đường đi triển khai, bao gồm tách tree bin khi resize hoặc cấu trúc sau xóa; không coi con số là bảo đảm của API.
+**`UNTREEIFY_THRESHOLD = 6` also does not mean removing down to 6 elements immediately forces a tree bin back into a list.** Reversion depends on implementation paths, including splitting tree bins during resize or post-removal structure; do not treat these numbers as API guarantees.
 
-Các con số này **không xuất hiện như hằng số public của `HashMap`** để người dùng dựa vào. Chúng có thể khác trong các phiên bản/vender JDK. Kiến thức bền vững là: **va chạm được giữ đúng ngữ nghĩa; bucket có thể đổi cấu trúc để cải thiện hiệu năng, nhưng không làm thay đổi kết quả `Map`**.
+These constants **do not appear as public constants on `HashMap`** for users to rely on. They can differ across JDK versions or vendors. The durable knowledge is: **collisions preserve exact semantics; buckets may change internal structure for performance without altering `Map` results**.
 
-### 5.3. Tại sao cây đỏ–đen không phải lời hứa O(log n) tuyệt đối?
+### 5.3. Why Is a Red-Black Tree Not an Absolute O(log n) Promise?
 
-Cây đỏ–đen giữ chiều cao được cân bằng theo số nút. Nhưng ở trường hợp **tất cả khóa đều có hash giống hệt nhau và không thể định hướng tìm kiếm một cách phù hợp theo thứ tự khóa**, việc xác nhận `equals` của một key tìm kiếm có thể phải kiểm tra nhiều nút/subtree.
+A red-black tree keeps its height balanced relative to the number of nodes. However, in the case where **all keys have identical hashes and cannot be meaningfully ordered to guide search**, confirming `equals` for a lookup key may still require inspecting multiple nodes/subtrees.
 
-Do đó:
+Consequently:
 
-- Với khóa có hash phân tán tốt, `get`/`put` có hiệu năng trung bình kỳ vọng gần **O(1)**.
-- Với một list bin có `k` nút, tìm kiếm có thể là **O(k)**.
-- Với tree bin, có thể đạt hành vi gần **O(log k)** theo cấu trúc cây khi có đủ thông tin thứ tự/phân biệt khóa, nhưng **không hứa O(log k) trong mọi trường hợp đối tượng khóa phi Comparable cùng hash**.
-- Hash cực tệ vẫn làm tăng chi phí `equals`, xây cây, bộ nhớ và resize; treeification không thay thế thiết kế hash đúng.
+- For well-distributed keys, `get`/`put` achieve expected average performance near **O(1)**.
+- For a list bin of `k` nodes, lookup can be **O(k)**.
+- For a tree bin, lookup can approach **O(log k)** tree behavior when sufficient ordering/disambiguation exists, yet **does not promise O(log k) in all cases of non-Comparable keys sharing the same hash**.
+- Extremely poor hashes still increase `equals` calls, tree construction, memory usage, and resizing overhead; treeification does not replace good hash design.
 
-Kết luận thực dụng: **hãy ưu tiên một `hashCode` phân bố đủ tốt**. Tree bin là cơ chế bảo vệ/giảm thiểu, không phải giấy phép dùng `hashCode() { return 1; }` trong ứng dụng thật.
+Practical conclusion: **prioritize a well-distributed `hashCode`**. Tree bins are a defensive mitigation, not a license to write `hashCode() { return 1; }` in real applications.
 
-## 6. Resize, load factor và sự thay đổi bucket
+## 6. Resize, Load Factor, and Bucket Redistribution
 
-`HashMap` có hai tham số ảnh hưởng phân bố và chi phí:
+`HashMap` has two parameters affecting distribution and cost:
 
-- **Capacity:** số bucket hiện tại, không phải `size()`. `size()` là số mapping.
-- **Load factor:** mức tải mục tiêu dùng để quyết định khi nào tăng capacity.
+- **Capacity:** current number of buckets, not `size()`. `size()` is the number of mappings.
+- **Load factor:** target load ratio used to decide when to grow capacity.
 
-Trong các cấu hình mặc định của OpenJDK JDK 25u:
+In OpenJDK JDK 25u defaults:
 
-- Initial capacity mặc định khi cấp phát là **16 bucket**.
-- Load factor mặc định là **0.75**.
-- Khi ngưỡng tương ứng bị vượt, bảng thường được **tăng gấp đôi** (trong giới hạn hỗ trợ).
+- Default initial capacity upon allocation is **16 buckets**.
+- Default load factor is **0.75**.
+- When the corresponding threshold is exceeded, the table is usually **doubled** (within supported limits).
 
-Với capacity = 16 và load factor = 0.75, ngưỡng thông dụng là 12; thêm mapping thứ 13 thường dẫn đến resize. Đừng đồng nhất ngưỡng tổng số mapping với ngưỡng treeify **tại một bucket**. Đó là **hai cơ chế khác nhau**.
+With capacity = 16 and load factor = 0.75, the typical threshold is 12; adding the 13th mapping usually triggers a resize. Do not conflate the total-mapping resize threshold with the per-bucket treeify threshold **at one bucket**. They are **two separate mechanisms**.
 
-### 6.1. Khi resize, các khóa trong cùng bucket có thể tách ra
+### 6.1. During Resize, Keys in the Same Bucket Can Split
 
-OpenJDK dùng bảng có kích thước lũy thừa của 2. Khi capacity từ `oldCap` lên `2 * oldCap`, các nút từ bucket cũ ở vị trí `j` có thể:
+OpenJDK uses power-of-two table sizes. When capacity grows from `oldCap` to `2 * oldCap`, nodes from an old bucket at index `j` can either:
 
-- **Giữ nguyên** chỉ số `j` nếu bit tương ứng `oldCap` trong hash không bật.
-- **Chuyển** sang `j + oldCap` nếu bit đó bật.
+- **Stay** at index `j` if the bit corresponding to `oldCap` in the hash is unset.
+- **Move** to `j + oldCap` if that bit is set.
 
-Hình minh họa:
+Diagram:
 
 ```text
 capacity = 16:
     hash 1  -> bucket 1
-    hash 17 -> bucket 1  (va chạm bucket)
+    hash 17 -> bucket 1  (bucket collision)
 
 capacity = 32:
     hash 1  -> bucket 1
-    hash 17 -> bucket 17 (không còn va chạm bucket)
+    hash 17 -> bucket 17 (no longer a bucket collision)
 ```
 
-Do đó **resize đôi khi làm giảm va chạm bucket**, kể cả khi không đổi `hashCode()` của khóa. Nhưng nếu tất cả khóa đều trả **cùng một hash**, resize đơn thuần không thể tách chúng theo các bit hash.
+Thus **resizing sometimes reduces bucket collisions**, even without changing a key's `hashCode()`. However, if every key returns the **exact same hash**, resizing alone cannot separate them by hash bits.
 
-**Chi tiết kỹ thuật:** Mã nguồn OpenJDK 25u có thể phân phối lại các node đã lưu hash nội bộ bằng phép kiểm bit mà **không nhất thiết gọi lại `key.hashCode()` cho từng khóa** ở mọi lần resize. Tài liệu API thường mô tả tổng quát quá trình này là “rehash”. Đừng suy diễn thuật ngữ đó thành cam kết số lần gọi phương thức `hashCode` trên key.
+**Technical detail:** OpenJDK 25u source can redistribute nodes using their stored internal hashes via bit tests **without necessarily calling `key.hashCode()` again** for every key on every resize. API docs often describe this process broadly as "rehash". Do not read that term as a guarantee on how many times `hashCode` is invoked on keys.
 
-### 6.2. Chọn initial capacity như thế nào?
+### 6.2. How Should You Choose Initial Capacity?
 
-Nếu dự đoán cần lưu nhiều mapping, chọn capacity hợp lý để giảm số lần resize. Ví dụ:
+If you anticipate storing many mappings, choosing an appropriate capacity helps reduce resizes. Example:
 
 ```java
 Map<String, Integer> counts = new HashMap<>(128, 0.75f);
 ```
 
-Đây là đoạn minh họa, cần import `java.util.*`. Constructor nhận initial capacity (số bucket mục tiêu), **không phải số mapping được bảo đảm không resize**. Một số JDK hiện đại có factory `HashMap.newHashMap(expectedNumberOfMappings)` để diễn đạt số mapping dự kiến; không dùng nó trong ví dụ cần biên dịch tương thích Java 17 vì phương thức này được giới thiệu ở phiên bản mới hơn.
+This is an illustrative snippet requiring `import java.util.*`. The constructor takes initial capacity (target bucket count), **not the number of mappings guaranteed without resizing**. Newer JDKs provide `HashMap.newHashMap(expectedNumberOfMappings)` to express expected mappings directly; do not use it in code that must compile for Java 17 since that method was introduced in a later version.
 
-Capacity cao quá có thể tốn bộ nhớ và khiến việc duyệt `HashMap` chậm hơn do phải quét các bucket trống. Theo tài liệu Oracle, thời gian duyệt collection views phụ thuộc cả **capacity + size**. Không chọn capacity khổng lồ chỉ để hy vọng tránh va chạm; cần cân bằng với số mapping và phân phối hash.
+Overly high capacity wastes memory and slows down iterating `HashMap` because empty buckets must be scanned. Per Oracle docs, iterating collection views takes time proportional to **capacity + size**. Do not pick a huge capacity merely hoping to prevent collisions; balance it against mapping count and hash distribution.
 
-**Đừng tự chỉnh load factor** như một cách “sửa” hàm hash kém. Với các key liên tục có cùng hash, load factor thấp và resize nhiều vẫn không giải quyết gốc rễ. Load factor mặc định `0.75` thường là lựa chọn hợp lý, trừ khi có dữ liệu benchmark và yêu cầu bộ nhớ rõ ràng.
+**Do not tweak load factor** as a way to "fix" a poor hash function. When keys keep producing the same hash, a lower load factor and extra resizes still fail to solve the root cause. The default load factor `0.75` is usually appropriate unless benchmark data and memory constraints indicate otherwise.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: cố ý tạo va chạm nhưng kết quả vẫn đúng
+## 7. Complete Java 17+ Example: Deliberate Collisions, Correct Results
 
-Mục tiêu ví dụ là kiểm tra **hợp đồng public** của HashMap, không dùng reflection can thiệp vào `table`, `TreeNode` hay số bucket nội bộ. Để cố ý tạo va chạm, record `CollisionKey` sẽ trả một `hashCode` cố định. **Đây là key giả dùng cho kiểm thử, tuyệt đối không phải gợi ý thiết kế key thực tế.**
+The goal of this example is verifying HashMap's **public contract**, without using reflection to poke at `table`, `TreeNode`, or internal bucket counts. To intentionally cause collisions, the `CollisionKey` record returns a constant `hashCode`. **This is a synthetic test key, strictly not a real-world key design recommendation.**
 
-Tạo tệp **`HashCollisionDemo.java`**:
+Create file **`HashCollisionDemo.java`**:
 
 ```java
 import java.util.*;
 import java.util.stream.*;
 
 public class HashCollisionDemo {
-    // Chỉ dùng trong test: mọi key cố tình có hashCode() giống nhau.
+    // Test-only: every key intentionally returns the same hashCode().
     record CollisionKey(int id) implements Comparable<CollisionKey> {
         @Override
         public int hashCode() {
@@ -269,7 +269,7 @@ public class HashCollisionDemo {
         public int compareTo(CollisionKey other) {
             return Integer.compare(this.id, other.id);
         }
-        // equals() được record sinh từ trường id.
+        // equals() is generated by the record from id.
     }
 
     static void require(boolean condition, String label) {
@@ -278,8 +278,8 @@ public class HashCollisionDemo {
         }
     }
 
-    // Mô hình hóa đúng công thức spread/index của OpenJDK 25u;
-    // đây KHÔNG phải API public của HashMap.
+    // Models OpenJDK 25u's spread/index formula;
+    // this is NOT a public HashMap API.
     static int bucketFor(int hashCode, int capacity) {
         int spread = hashCode ^ (hashCode >>> 16);
         return (capacity - 1) & spread;
@@ -301,14 +301,14 @@ public class HashCollisionDemo {
         System.out.println("getFreshEquivalentKey=" +
                 map.get(new CollisionKey(19)));
 
-        // Đối tượng key mới nhưng equals theo id là true -> ghi đè.
+        // New key object, yet equals by id is true -> overwrites.
         System.out.println("replacePrevious=" +
                 map.put(new CollisionKey(3), "updated"));
         System.out.println("sizeAfterReplace=" + map.size());
         System.out.println("updatedValue=" +
                 map.get(new CollisionKey(3)));
 
-        // Xóa đúng một key; các key khác trong bucket vẫn tra được.
+        // Removes one key; other keys in the bucket remain retrievable.
         System.out.println("removedValue=" +
                 map.remove(new CollisionKey(10)));
         System.out.println("sizeAfterRemove=" + map.size());
@@ -320,7 +320,7 @@ public class HashCollisionDemo {
                 "remaining keys");
         System.out.println("allRemainingFound=" + complete);
 
-        // HashMap cho phép một null key và cả null value.
+        // HashMap allows one null key and null values.
         Map<String, Integer> nullable = new HashMap<>();
         nullable.put(null, 5);
         nullable.put("known", null);
@@ -329,7 +329,7 @@ public class HashCollisionDemo {
                 nullable.containsKey("known"));
         System.out.println("missingLookup=" + nullable.get("absent"));
 
-        // Kiểm tra nhiều va chạm, không dựa vào chi tiết TreeNode.
+        // Test many collisions without relying on TreeNode details.
         Map<CollisionKey, Integer> many = new HashMap<>(64);
         for (int i = 0; i < 1000; i++) {
             many.put(new CollisionKey(i), i);
@@ -345,14 +345,14 @@ public class HashCollisionDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or newer:
 
 ```bash
 javac HashCollisionDemo.java
 java HashCollisionDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 bucketAt16=1/1
@@ -372,36 +372,36 @@ manyCollisionLookups=PASS
 ALL TESTS PASSED
 ```
 
-### 7.1. Giải thích cơ chế qua output
+### 7.1. Explaining the Mechanism Through Output
 
-- `bucketAt16=1/1` và `bucketAt32=1/17` được tính bằng **mô hình công thức OpenJDK 25u**, minh họa rằng hai hash khác nhau có thể cùng bucket ở capacity nhỏ rồi tách khi resize.
-- `CollisionKey` là record có `equals` theo `id` và `hashCode` cố định `7`. Với 20 `id` khác nhau, tất cả có cùng hash nhưng là **20 khóa không bằng nhau**, nên `size()==20`.
-- `getFreshEquivalentKey=v19` chứng minh tra cứu bằng đối tượng `new CollisionKey(19)` vẫn tìm được mapping, dù đó không phải object cũ theo `==`.
-- `replacePrevious=v3` chứng minh `put` tìm đúng khóa tương đương và trả giá trị trước đó; `sizeAfterReplace=20` vì cập nhật không tăng số mapping.
-- `removedValue=v10` và `sizeAfterRemove=19` chứng minh `remove` chỉ loại một key; những key còn lại vẫn được tra cứu.
-- `nullKeyValue=5` xác nhận HashMap cho phép một khóa null. `containsNullValueKey=true` xác nhận key `"known"` tồn tại dù value bằng null.
-- `missingLookup=null` cho thấy cần `containsKey` khi phân biệt key vắng mặt với key có value null.
-- `manyCollisionLookups=PASS` xác nhận một nghìn khóa được giữ và tìm lại bằng khóa tương đương. Đây là test **tính đúng** dưới va chạm, không phải benchmark và **không xác nhận trực tiếp** nội bộ hiện là list hay tree.
+- `bucketAt16=1/1` and `bucketAt32=1/17` are computed via the **OpenJDK 25u formula model**, illustrating that two different hashes can share a bucket at a small capacity and separate on resize.
+- `CollisionKey` is a record with `equals` by `id` and a fixed `hashCode` of `7`. With 20 distinct `id` values, all share the same hash yet are **20 unequal keys**, so `size()==20`.
+- `getFreshEquivalentKey=v19` proves lookup using `new CollisionKey(19)` still finds the mapping, even though it is not the old object by `==`.
+- `replacePrevious=v3` proves `put` locates the equivalent key and returns the previous value; `sizeAfterReplace=20` because updating does not increase mapping count.
+- `removedValue=v10` and `sizeAfterRemove=19` prove `remove` deletes only one key; the remaining keys are still retrievable.
+- `nullKeyValue=5` confirms HashMap permits one null key. `containsNullValueKey=true` confirms `"known"` exists even though its value is null.
+- `missingLookup=null` shows `containsKey` is needed when distinguishing an absent key from a key mapped to null.
+- `manyCollisionLookups=PASS` confirms a thousand colliding keys are preserved and retrieved via equivalent keys. This is a **correctness** test under collisions, not a benchmark and **not direct confirmation** of whether the internals are currently a list or a tree.
 
-### 7.2. Vì sao `Comparable` được thêm vào khóa test?
+### 7.2. Why Was `Comparable` Added to the Test Key?
 
-`CollisionKey implements Comparable<CollisionKey>` với `compareTo` dựa trên `id`. Điều này tạo một thứ tự phù hợp với `equals` do record sinh, giúp OpenJDK dùng đường tìm kiếm hữu ích khi có tree bin. Nhưng:
+`CollisionKey implements Comparable<CollisionKey>` with `compareTo` based on `id`. This provides an ordering consistent with the record's `equals`, allowing OpenJDK to use a useful search path when a tree bin is active. However:
 
-- Code ứng dụng vẫn phải đúng trên bất kỳ `Map` nào đáp ứng hợp đồng, dù có hoặc không có tree bin.
-- Không được thiết kế `compareTo` trái ngược `equals` để “ép” nội bộ HashMap hoạt động theo ý mình.
-- Một key không Comparable vẫn hoàn toàn hợp lệ; key không cần Comparable để được dùng trong HashMap.
+- Application code must still be correct on any contract-compliant `Map`, with or without tree bins.
+- Never design `compareTo` to contradict `equals` to "force" HashMap internals to behave a certain way.
+- A non-Comparable key is completely valid; keys do not need to be Comparable to work in `HashMap`.
 
-### 7.3. Tại sao không in trực tiếp kiểu `TreeNode`?
+### 7.3. Why Not Print `TreeNode` Types Directly?
 
-Trường `table` và các class node bên trong là **chi tiết private/package-private**, không phải API ứng dụng. Kỹ thuật reflection vào `java.base/java.util` có thể bị chặn bởi module encapsulation, đòi hỏi cờ mở module và khiến test phụ thuộc phiên bản JDK.
+The `table` field and internal node classes are **private/package-private details**, not application APIs. Reflecting into `java.base/java.util` can be blocked by module encapsulation, requires module-opening flags, and couples tests to a specific JDK version.
 
-Trong ví dụ giáo dục, ta **đọc mã nguồn JDK để hiểu triển khai** và **kiểm thử API public để xác nhận ngữ nghĩa**. Nếu cần phân tích chi tiết nội bộ cho JVM cụ thể, hãy dùng công cụ chẩn đoán/JDK source phù hợp riêng; đừng biến reflection vào `HashMap.table` thành điều kiện để ứng dụng chạy đúng.
+In educational examples, we **read JDK source to understand implementations** and **test public APIs to verify semantics**. If you need internal diagnostics for a specific JVM, use dedicated diagnostic tools or JDK sources separately; never make reflection on `HashMap.table` a prerequisite for application correctness.
 
-## 8. Điều gì xảy ra với `null` và khóa có hash bằng 0?
+## 8. What Happens with `null` and Keys Whose Hash Is 0?
 
-`HashMap` cho phép **một mapping với key null** và nhiều key non-null. Trong OpenJDK 25u, `hash(null)` trả 0, vì vậy key null được phân tuyến đến bucket 0; nhưng **bucket 0 không dành riêng chỉ cho null** — các khóa khác có hash sau trộn cho index 0 cũng có thể ở đó.
+`HashMap` allows **one mapping with a null key** and multiple non-null keys. In OpenJDK 25u, `hash(null)` returns 0, so the null key routes to bucket 0; however, **bucket 0 is not reserved exclusively for null** — other keys whose mixed hash gives index 0 can also reside there.
 
-Khi tìm trong bucket, logic so khóa thích hợp phân biệt key null với key không null. Vì vậy:
+When searching a bucket, proper key comparison distinguishes the null key from non-null keys. Thus:
 
 ```java
 Map<String, Integer> m = new HashMap<>();
@@ -414,173 +414,173 @@ Integer absent = m.get("missing");           // null
 Integer existingNull = m.get("known");       // null
 ```
 
-Hai biến `absent` và `existingNull` có cùng giá trị `null`, nhưng chúng biểu thị tình trạng mapping **khác nhau**. Dùng `containsKey` khi cần kiểm tra sự tồn tại. Cần chú ý các phương thức như `computeIfAbsent` hoặc `putIfAbsent` có ngữ nghĩa xử lý key đã ánh xạ tới null riêng theo API; không đánh đồng null với “chưa từng tồn tại” trong toàn bộ thiết kế dữ liệu.
+Both `absent` and `existingNull` have the value `null`, yet they represent **different** mapping states. Use `containsKey` when checking presence. Pay attention to methods like `computeIfAbsent` or `putIfAbsent`, which have specific API semantics for keys mapped to null; do not equate null with "never existed" across your entire data design.
 
-**Đối chiếu với `ConcurrentHashMap`:** `ConcurrentHashMap` **không** cho phép khóa hoặc giá trị null. Nó cũng có cơ chế phân phối hash, quản lý va chạm và đồng thời riêng; không áp các chi tiết nội bộ của `HashMap` sang `ConcurrentHashMap` một cách máy móc.
+**Comparison with `ConcurrentHashMap`:** `ConcurrentHashMap` **does not** allow null keys or null values. It also has its own hash spreading, collision management, and concurrency mechanisms; do not mechanically transfer `HashMap` internal details to `ConcurrentHashMap`.
 
-## 9. HashMap không bảo đảm thứ tự và không an toàn khi cập nhật đồng thời
+## 9. HashMap Does Not Guarantee Order and Is Not Safe Under Concurrent Updates
 
-### 9.1. Thứ tự duyệt không được cam kết
+### 9.1. Iteration Order Is Not Guaranteed
 
-Ngay cả khi implementation đang dùng list hoặc tree và ở vài trường hợp có vẻ duyệt giống thứ tự chèn, **`HashMap` không bảo đảm insertion order**. Sau thêm/xóa/resize, thứ tự `keySet()`, `values()`, `entrySet()` có thể khác.
+Even when an implementation uses lists or trees and sometimes appears to iterate in insertion order, **`HashMap` does not guarantee insertion order**. After insertions, removals, or resizes, the order of `keySet()`, `values()`, and `entrySet()` can change.
 
-- Cần thứ tự chèn: cân nhắc `LinkedHashMap`.
-- Cần thứ tự theo comparator: cân nhắc `TreeMap`.
-- Cần chỉ một key tra value, không quan trọng thứ tự: `HashMap` thường phù hợp.
+- Need insertion order: consider `LinkedHashMap`.
+- Need comparator order: consider `TreeMap`.
+- Only need key-to-value lookup and order does not matter: `HashMap` is usually suitable.
 
-Không viết unit test kiểu `map.keySet().toString().equals("[a, b, c]")` nếu đối tượng thực là `HashMap` và yêu cầu không có thứ tự. Trong ví dụ hoàn chỉnh, kết quả in ra là các số, boolean và value tra theo key, **không in thứ tự duyệt Map**.
+Do not write unit tests like `map.keySet().toString().equals("[a, b, c]")` when the actual object is a `HashMap` and order is unspecified. In the complete example, printed outputs are numbers, booleans, and values looked up by key—**never Map iteration order**.
 
-### 9.2. Không cập nhật HashMap từ nhiều thread mà không phối hợp
+### 9.2. Do Not Update HashMap from Multiple Threads Without Coordination
 
-`HashMap` **không phải map đồng thời**. Khi nhiều thread truy cập và ít nhất một thread có thay đổi cấu trúc mà không có đồng bộ phù hợp, kết quả có thể sai hoặc không xác định theo cách ứng dụng mong đợi. Tree bin và resize **không biến HashMap thành thread-safe**.
+`HashMap` **is not a concurrent map**. When multiple threads access it and at least one thread structurally modifies it without proper synchronization, results can be wrong or fail to behave as the application expects. Tree bins and resizing **do not make HashMap thread-safe**.
 
-Tùy yêu cầu:
+Depending on requirements:
 
-- Chia sẻ map chỉ đọc sau khi khởi tạo an toàn: bảo đảm **safe publication** và không sửa cấu trúc/giá trị thiếu đồng bộ.
-- Nhiều thread cùng cập nhật: cân nhắc `ConcurrentHashMap` hoặc cơ chế đồng bộ thích hợp.
-- Bọc bằng `Collections.synchronizedMap` khi cần map đồng bộ, nhưng phải tuân thủ cách dùng và đồng bộ khi duyệt theo tài liệu.
+- Sharing a read-only map after safe initialization: ensure **safe publication** and do not mutate structure or values without synchronization.
+- Multiple threads updating concurrently: consider `ConcurrentHashMap` or an appropriate synchronization mechanism.
+- Wrapping with `Collections.synchronizedMap` when a synchronized map is needed, while following its documentation and synchronizing during traversal.
 
-Iterator của HashMap có tính chất **fail-fast best effort**. `ConcurrentModificationException` giúp phát hiện một số thay đổi cấu trúc ngoài ý muốn, **không phải bảo đảm phát hiện mọi data race** và không được dùng làm kỹ thuật điều phối luồng.
+HashMap's iterators are **best-effort fail-fast**. `ConcurrentModificationException` helps catch some unintended structural changes, **is not guaranteed to catch all data races**, and must not be used as a thread-coordination technique.
 
-## 10. Những ngộ nhận phổ biến khi giải thích collision
+## 10. Common Misconceptions When Explaining Collisions
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “Hai key cùng hash thì key sau ghi đè key trước” | `hashCode` chỉ dùng định vị ứng viên | Cần `equals` để quyết định key tương đương |
-| “HashMap không có collision vì đã trộn hash” | Không thể ánh xạ vô hạn khóa vào hữu hạn bucket mà tránh hết va chạm | Trộn hash chỉ giúp phân bố tốt hơn |
-| “Trùng bucket nghĩa là `hashCode()` trùng” | Chỉ số bucket sử dụng mask theo capacity | Hai hash khác nhau vẫn có thể cùng bucket |
-| “Cứ có 8 key trong Map là đã dùng tree” | Mốc áp dụng tại **một bin**, còn phụ thuộc capacity/đường thêm | Xem `TREEIFY_THRESHOLD`/`MIN_TREEIFY_CAPACITY` trong nguồn cụ thể |
-| “Xóa còn 6 nút thì luôn quay về list ngay” | Đường untreeify phụ thuộc cách xóa/resize | `UNTREEIFY_THRESHOLD` không là cam kết chuyển tức thời |
-| “Tree bin bảo đảm mọi truy vấn O(log n)” | Khóa đồng hash, không phân biệt thứ tự hữu ích có thể phải dò nhiều nhánh | Tối ưu hiệu năng không thay thế hash tốt |
-| “Resize giải quyết được hash luôn hằng số” | Mọi key vẫn có cùng bit hash | Phải sửa thiết kế hash/key |
-| “Capacity == size()” | Một bên là số bucket, một bên là số mapping | Phân biệt khi phân tích load factor |
-| “Record luôn tạo key bất biến sâu” | Thành phần có thể là đối tượng mutable hoặc mảng | Chọn thành phần ổn định và ngữ nghĩa value phù hợp |
-| “`get(k)==null` nghĩa không có key” | HashMap cho value null | Dùng `containsKey(k)` nếu cần biết tồn tại |
-| “HashMap có thứ tự vì list nối đuôi” | Cấu trúc nội bộ không thành API order | Dùng LinkedHashMap/TreeMap cho yêu cầu thứ tự |
-| “HashMap an toàn song song vì có tree” | Tree giải quyết tìm trong bucket, không giải quyết data race | Chọn cấu trúc thread-safe khi cần |
+| "Two keys with the same hash cause the second to overwrite the first" | `hashCode` only locates candidates | `equals` is required to decide key equivalence |
+| "HashMap has no collisions because hashes are mixed" | You cannot map an infinite key space into finite buckets collision-free | Mixing only improves distribution |
+| "Bucket collision means `hashCode()` matched" | Bucket index masks by capacity | Two different hashes can map to the same bucket |
+| "Having 8 keys in the Map means a tree is used" | Threshold applies to **a single bin** and depends on capacity/insertion path | Consult `TREEIFY_THRESHOLD`/`MIN_TREEIFY_CAPACITY` in the specific source |
+| "Removing down to 6 nodes always converts back to a list immediately" | Untreeify path depends on removal/resize | `UNTREEIFY_THRESHOLD` is not an immediate conversion guarantee |
+| "Tree bins guarantee O(log n) for all lookups" | Equal-hash keys without useful ordering may require inspecting multiple branches | Performance optimizations do not replace a good hash |
+| "Resizing fixes a constant hash function" | Every key still shares the exact same hash bits | You must fix the hash/key design |
+| "Capacity == size()" | One is bucket count, the other is mapping count | Distinguish them when analyzing load factor |
+| "Records always produce deeply immutable keys" | Components can be mutable objects or arrays | Choose stable components and proper value semantics |
+| "`get(k)==null` means the key is absent" | HashMap allows null values | Use `containsKey(k)` to check existence |
+| "HashMap is ordered because list bins append at the tail" | Internal bin structure is not API order | Use LinkedHashMap/TreeMap when order is required |
+| "HashMap is thread-safe because it has trees" | Trees address intra-bucket search, not data races | Choose a thread-safe structure when needed |
 
-## 11. Quy trình kiểm thử collision nên có
+## 11. Essential Collision Testing Process
 
-Đừng chỉ thử vài key tình cờ trùng hash. Kiểm thử một cách có chủ đích để phân biệt các hợp đồng:
+Do not merely test a couple of keys that happen to collide. Test intentionally to separate contracts:
 
-| Tình huống | Kỳ vọng đúng | Lỗi thường lộ ra |
+| Scenario | Correct Expectation | Bugs Commonly Exposed |
 | --- | --- | --- |
-| Nhiều key khác nhau nhưng `hashCode` bằng nhau | Mỗi key có một mapping độc lập | Đánh đồng hash với equals |
-| Hai instance bằng nhau theo `equals` | `put` cập nhật, không tăng size | Dựa vào tham chiếu `==` |
-| Sau update một key | Chỉ value của key ấy đổi | Cập nhật nhầm nút khác trong bin |
-| Sau xóa một key | Key ấy biến mất, các key còn lại vẫn tra được | Xóa sai liên kết |
-| Key null, value null | Hành vi đúng theo hợp đồng HashMap | Nhầm get-null và key vắng |
-| Hai hash 1 và 17 | Cùng bucket ở bảng 16, khác bucket ở bảng 32 theo công thức đang xét | Không hiểu mask/capacity |
-| Nhiều lần thêm tới ngưỡng resize/treeification | Tất cả mapping vẫn đúng | Mất/trùng entry khi tái phân phối |
-| Key mutable bị sửa | Đánh dấu là thiết kế sai, không coi kết quả `get` sau sửa là hợp đồng | Bỏ qua điều kiện ổn định hash/equals |
-| Hash phân bố thông thường | Kết quả bằng oracle độc lập | Lỗi logic nghiệp vụ bị đổ cho collision |
-| Map bị cập nhật đồng thời | Chỉ chạy với đồng bộ hoặc concurrent map hợp lệ | Data race bị nhầm thành lỗi hash |
+| Multiple unequal keys with equal `hashCode` | Each key keeps an independent mapping | Equating hash with equals |
+| Two instances equal under `equals` | `put` updates without increasing size | Relying on `==` reference equality |
+| Updating one key | Only that key's value changes | Updating the wrong node in a bin |
+| Removing one key | That key disappears; remaining keys are still retrievable | Broken link removal |
+| Null key, null value | Behavior matches HashMap contract | Confusing get-null with absent key |
+| Hashes 1 and 17 | Same bucket at capacity 16, different buckets at 32 under the examined formula | Misunderstanding masking/capacity |
+| Many inserts crossing resize/treeify thresholds | All mappings remain accurate | Lost/duplicate entries during redistribution |
+| Mutable key mutated | Flagged as bad design, not treating post-mutation `get` as a contract | Ignoring hash/equals stability conditions |
+| Normally distributed hashes | Results match an independent oracle | Blaming business logic bugs on collisions |
+| Concurrent map updates | Run only with valid synchronization or a concurrent map | Confusing data races with hash bugs |
 
-**Oracle độc lập:** Với các key được đánh số `0..999`, sau khi `put(new CollisionKey(i), i)` phải tra `get(new CollisionKey(i)) == i` cho mọi `i`. Đó là điều chương trình mẫu kiểm tra. So sánh với một map khác cùng kiểu `HashMap` có thể vẫn che khuất lỗi test; kiểm tra trực tiếp giá trị dự kiến theo key rõ ràng hơn.
+**Independent oracle:** For keys numbered `0..999`, after `put(new CollisionKey(i), i)`, `get(new CollisionKey(i)) == i` must hold for every `i`. That is what the sample program checks. Comparing against another `HashMap` could hide test bugs; verifying expected values per key directly is clearer.
 
-**Không đoán nội bộ từ thời gian chạy đơn lẻ:** Một test 20 key cực nhanh không chứng minh đang dùng tree bin. Một test 1000 key chậm cũng không chứng minh treeification thất bại. JVM warmup, JIT, phân phối key, loại phép toán và thời điểm GC đều có thể ảnh hưởng thời gian. Nếu muốn benchmark, dùng công cụ benchmark Java thích hợp như JMH với warmup, nhiều lần đo và workload thực tế; chỉ dùng số liệu đo làm căn cứ tối ưu.
+**Do not guess internals from a single timing run:** A very fast 20-key test does not prove a tree bin is used. A slow 1000-key test does not prove treeification failed. JVM warmup, JIT, key distribution, operation mix, and GC pauses all affect timing. If you want to benchmark, use a proper Java benchmarking tool like JMH with warmup, multiple iterations, and realistic workloads; rely only on measured data for optimization.
 
-### Kiểm tra với `equals`/`hashCode` bị viết sai
+### Testing Broken `equals`/`hashCode`
 
-Một ví dụ sai điển hình là ghi đè `equals` nhưng giữ `hashCode` mặc định dựa trên tham chiếu object. Khi hai object `equals` bằng nhau mà trả hash khác nhau, chúng có thể rơi vào bucket khác và vi phạm kỳ vọng của Map.
+A classic bug is overriding `equals` while keeping `Object`'s default reference-based `hashCode`. When two objects are `equals` yet return different hashes, they can land in different buckets and break Map expectations.
 
-Không nên thiết kế test với mục tiêu “HashMap phải tự cứu mọi key vi phạm hợp đồng”. HashMap có quyền dựa vào `hashCode` và `equals` đúng luật. Hãy kiểm thử **chính lớp key**: nếu `a.equals(b)` thì assert `a.hashCode()==b.hashCode()`; nếu object được dùng làm key lâu dài thì phần đồng nhất phải ổn định trong suốt vòng đời lưu trong map.
+Do not design tests expecting "HashMap must rescue every contract-violating key". HashMap has the right to rely on lawful `hashCode` and `equals`. Test **the key class itself**: if `a.equals(b)` then assert `a.hashCode()==b.hashCode()`; if an object serves as a long-lived key, its identity portion must stay stable throughout its lifetime in the map.
 
-## 12. Hướng dẫn áp dụng vào ứng dụng hiện nay
+## 12. Guidelines for Real Applications Today
 
-### 12.1. Thiết kế khóa trước khi chỉnh capacity
+### 12.1. Design Keys Before Tuning Capacity
 
-Một `hashCode` tốt nên:
+A good `hashCode` should:
 
-- Dựa vào các trường được `equals` dùng để nhận dạng đối tượng.
-- Phân phối đủ đều với dữ liệu có thật, không luôn trả một hằng số.
-- Giữ ổn định khi object đang được dùng làm key.
-- Tính toán đủ nhanh so với chi phí dùng map.
+- Depend on the fields `equals` uses to identify the object.
+- Distribute reasonably evenly across real data, never returning a constant.
+- Remain stable while the object is used as a key.
+- Be cheap enough relative to map usage cost.
 
-Java `Objects.hash(...)` hoặc `record` có thể giúp triển khai ngắn gọn trong nhiều trường hợp, nhưng không có lời hứa hash hoàn hảo. Với key ghép lớn, cân nhắc chi phí cấp phát và hash, rồi đo trên dữ liệu thực. Không phụ thuộc việc các lần chạy JVM luôn có cùng thứ tự duyệt map.
+Java's `Objects.hash(...)` or `record` can provide concise implementations in many cases, though neither guarantees a perfect hash. For large composite keys, consider allocation and hashing cost and measure on real data. Never depend on JVM runs having the same map iteration order.
 
-### 12.2. Có rất nhiều key và biết trước số lượng
+### 12.2. Large Known Key Counts
 
-Nếu dự kiến `n` mapping, constructor với initial capacity đủ lớn giúp tránh một số lần resize, nhưng không được quá cao làm lãng phí bộ nhớ. Load factor mặc định thường phù hợp. Các factory dành cho expected size trong JDK mới hơn giúp diễn đạt ý định rõ hơn, nhưng phải kiểm tra mức Java tối thiểu của dự án.
+If `n` mappings are expected, a constructor with sufficient initial capacity avoids several resizes, though it must not be excessive and waste memory. The default load factor is usually fine. Newer JDK factories for expected size express intent more clearly, yet you must check the project's minimum Java version.
 
-### 12.3. Key đến từ nguồn bên ngoài hoặc không kiểm soát được
+### 12.3. Keys from External or Untrusted Sources
 
-Nếu input do người dùng cung cấp có thể tạo nhiều collision cố ý, đừng xem treeification là phòng vệ an toàn tuyệt đối trước mọi trường hợp tấn công làm cạn tài nguyên. Cần kết hợp giới hạn kích thước, validation, rate limiting và biện pháp an toàn phù hợp ứng dụng; luôn chú ý thời gian xử lý `hashCode`/`equals` của key.
+If user-supplied input can deliberately induce heavy collisions, do not treat treeification as absolute protection against all resource-exhaustion attacks. Combine size limits, validation, rate limiting, and application-appropriate safeguards; always keep key `hashCode`/`equals` execution cost in mind.
 
-### 12.4. Chọn cấu trúc phù hợp với các yêu cầu khác
+### 12.4. Choosing the Right Structure for Other Needs
 
-| Yêu cầu | Cấu trúc thường phù hợp | Chú ý |
+| Requirement | Usually Suitable Structure | Caveat |
 | --- | --- | --- |
-| Tra cứu key → value, không cần thứ tự, một luồng hoặc có đồng bộ bên ngoài | `HashMap` | Hash/equals phải ổn định |
-| Cần giữ thứ tự chèn | `LinkedHashMap` | Không thay bằng HashMap rồi mong thứ tự |
-| Cần key theo thứ tự sắp xếp | `TreeMap` | Comparator/Comparable quyết định key equality trong tree map |
-| Cập nhật từ nhiều thread | `ConcurrentHashMap` | Không chấp nhận null key/value, hợp đồng khác |
-| Chỉ cần map nhỏ không sửa | `Map.of(...)` / `Map.copyOf(...)` | Không cho null; không cam kết insertion order |
+| Key → value lookup, no order needed, single-threaded or externally synchronized | `HashMap` | Hash/equals must be stable |
+| Need to preserve insertion order | `LinkedHashMap` | Do not use HashMap and expect order |
+| Need keys in sorted order | `TreeMap` | Comparator/Comparable governs key equality in tree maps |
+| Concurrent updates from multiple threads | `ConcurrentHashMap` | Disallows null keys/values; different contract |
+| Just need a small unmodifiable map | `Map.of(...)` / `Map.copyOf(...)` | Disallows null; no insertion order guarantee |
 
-Đây là lựa chọn kiến trúc, **không** có nghĩa các lớp này giống nhau về cách xử lý collision. Cụ thể `TreeMap` là cây sắp xếp theo key trong toàn bộ map, còn **tree bin của HashMap chỉ là cấu trúc nội bộ của một bucket**.
+These are architectural choices and do **not** mean these classes handle collisions the same way. Specifically, `TreeMap` is a key-sorted tree across the entire map, whereas **HashMap's tree bin is purely an internal structure of a single bucket**.
 
-## 13. Tự luyện tập và đáp án
+## 13. Self-Practice and Answers
 
-**Câu 1.** Hai key trả `hashCode()==7` nhưng `equals` trả `false`. Gọi `put` cho cả hai có được hai mapping không?
+**Question 1.** Two keys return `hashCode()==7` yet `equals` returns `false`. Does calling `put` for both produce two mappings?
 
-**Đáp án:** Có. Trùng hash **không** đồng nghĩa cùng key.
+**Answer:** Yes. Equal hashes do **not** mean the same key.
 
-**Câu 2.** Hai key là hai object khác nhau theo `==` nhưng `equals` bằng nhau và `hashCode` bằng nhau. Gọi `put` cho key thứ hai có tăng `size` không?
+**Question 2.** Two keys are distinct objects by `==` yet have equal `equals` and `hashCode`. Does calling `put` for the second key increase `size`?
 
-**Đáp án:** Không. Giá trị của mapping hiện tại được cập nhật.
+**Answer:** No. The value of the existing mapping is updated.
 
-**Câu 3.** Trong biểu thức bucket của OpenJDK 25u, hash `1` và `17` nằm đâu với capacity `16` và `32`?
+**Question 3.** Under OpenJDK 25u's bucket formula, where do hashes `1` and `17` land at capacities `16` and `32`?
 
-**Đáp án:** Capacity 16: cả hai index 1. Capacity 32: index 1 và 17.
+**Answer:** Capacity 16: both at index 1. Capacity 32: indices 1 and 17.
 
-**Câu 4.** `TREEIFY_THRESHOLD=8` có nghĩa `HashMap.size()==8` chắc chắn có cây không?
+**Question 4.** Does `TREEIFY_THRESHOLD=8` mean `HashMap.size()==8` definitely contains a tree?
 
-**Đáp án:** Không. Ngưỡng xét bucket, không phải tổng size; còn phụ thuộc capacity, đường thêm và chi tiết triển khai.
+**Answer:** No. The threshold applies per bucket, not total size; it also depends on capacity, insertion path, and implementation details.
 
-**Câu 5.** Tăng capacity có giúp tách các khóa mà **tất cả `hashCode` đều là 7** không?
+**Question 5.** Does increasing capacity separate keys whose **`hashCode` is all 7**?
 
-**Đáp án:** Không, vì tất cả vẫn có hash giống nhau. Tăng capacity có thể tách các hash **khác nhau** trước đó chỉ tình cờ cùng bucket.
+**Answer:** No, because all still share identical hashes. Increasing capacity can separate **different** hashes that previously only happened to share a bucket.
 
-**Câu 6.** Nếu map có `put("A", null)`, gọi `get("A")` và `get("B")` đều trả null, làm sao biết chỉ `"A"` tồn tại?
+**Question 6.** If a map has `put("A", null)`, both `get("A")` and `get("B")` return null; how do you know only `"A"` exists?
 
-**Đáp án:** Dùng `containsKey("A")` và `containsKey("B")`.
+**Answer:** Use `containsKey("A")` and `containsKey("B")`.
 
-**Câu 7.** Khi key có thể đổi trường ảnh hưởng `equals`/`hashCode` sau khi đã insert, có thể coi việc lookup là hợp đồng được bảo đảm không?
+**Question 7.** When a key can alter fields affecting `equals`/`hashCode` after insertion, can lookups remain contractually guaranteed?
 
-**Đáp án:** Không. Khóa cần có thông tin nhận dạng ổn định.
+**Answer:** No. Keys need stable identifying information.
 
-**Câu 8.** Khi một bucket trở thành cây đỏ–đen, liệu thứ tự duyệt cả HashMap có trở thành thứ tự sắp xếp không?
+**Question 8.** When a bucket becomes a red-black tree, does iterating the entire HashMap become sorted order?
 
-**Đáp án:** Không. Tree bin là chi tiết của một bucket; HashMap vẫn không bảo đảm thứ tự duyệt.
+**Answer:** No. Tree bins are a single-bucket detail; HashMap still does not guarantee iteration order.
 
-**Câu 9.** Có thể dùng HashMap để nhiều thread cùng `put` mà không đồng bộ vì đã có tree bins không?
+**Question 9.** Can multiple threads concurrently `put` into a HashMap without synchronization now that tree bins exist?
 
-**Đáp án:** Không. Tree bin không tạo ra an toàn luồng.
+**Answer:** No. Tree bins do not provide thread safety.
 
-**Câu 10.** Với khóa non-Comparable có cùng hash, có được hứa `get` luôn O(log n) trong mọi hoàn cảnh không?
+**Question 10.** For non-Comparable keys sharing the same hash, is `get` always guaranteed to be O(log n) in every situation?
 
-**Đáp án:** Không. Cơ chế cây có thể giảm chi phí nhiều trường hợp, nhưng tìm đúng key có thể cần kiểm tra nhiều nhánh, và hợp đồng công khai không bảo đảm độ phức tạp worst-case cố định cho từng truy vấn.
+**Answer:** No. The tree mechanism can reduce cost in many cases, yet finding the exact key may require checking multiple branches, and the public contract does not guarantee a fixed worst-case per-query complexity.
 
-## 14. Checklist trước khi đưa vào production
+## 14. Production Readiness Checklist
 
-- [ ] Khóa tuân thủ đầy đủ hợp đồng `equals`/`hashCode`.
-- [ ] Trường nhận dạng của key không thay đổi khi key ở trong map.
-- [ ] Đã xác định `null` key/value có được phép hay không; không dùng `get()==null` để suy luận không có mapping.
-- [ ] Không phụ thuộc insertion order của `HashMap`.
-- [ ] Chỉ cấu hình capacity/load factor khi hiểu số mapping dự kiến và chi phí bộ nhớ.
-- [ ] Không dựa vào `TREEIFY_THRESHOLD`/`MIN_TREEIFY_CAPACITY` như API công khai cố định.
-- [ ] Hiểu collision hash khác collision bucket, và resize không sửa hàm hash luôn hằng số.
-- [ ] Test thêm/đọc/sửa/xóa nhiều key va chạm, gồm tra cứu bằng instance khóa mới nhưng `equals` bằng nhau.
-- [ ] Nếu nhiều thread truy cập và sửa, chọn đồng bộ/`ConcurrentHashMap` phù hợp.
-- [ ] Tránh reflection phụ thuộc `HashMap.table`, `TreeNode` trong logic sản phẩm.
-- [ ] Khi cần chứng minh hiệu năng, đo với benchmark và dữ liệu thực; không suy đoán O(log n) tuyệt đối chỉ từ việc có tree bin.
+- [ ] Keys fully obey the `equals`/`hashCode` contract.
+- [ ] Key identity fields do not mutate while the key resides in the map.
+- [ ] Whether `null` keys/values are allowed is defined; `get()==null` is not used to infer a missing mapping.
+- [ ] Code does not rely on `HashMap` insertion order.
+- [ ] Capacity/load factor are tuned only with an understanding of expected mapping counts and memory cost.
+- [ ] Code does not depend on `TREEIFY_THRESHOLD`/`MIN_TREEIFY_CAPACITY` as fixed public APIs.
+- [ ] Hash collisions vs. bucket collisions are understood, and resizing does not fix constant hash functions.
+- [ ] Tests cover insert/read/update/remove across many colliding keys, including lookups with fresh `equals`-equivalent key instances.
+- [ ] If multiple threads access and mutate, proper synchronization/`ConcurrentHashMap` is chosen.
+- [ ] Avoid reflection depending on `HashMap.table` or `TreeNode` in production logic.
+- [ ] When performance claims are needed, measure with benchmarks and real data; never assume absolute O(log n) merely from tree bins.
 
-## Tài liệu tham khảo chính thức và mã nguồn hiện hành
+## Official References and Current Source Code
 
-1. [Oracle Java SE 25 — HashMap<K,V>: hành vi công khai, capacity, load factor, đồng thời và thứ tự](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html)
-2. [Oracle Java SE 25 — Map<K,V>: hợp đồng key và tác động khi sửa khóa](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
-3. [OpenJDK JDK 25u — java.util.HashMap.java: hash(), putVal(), treeifyBin(), resize() và hằng số treeification](https://github.com/openjdk/jdk25u/blob/master/src/java.base/share/classes/java/util/HashMap.java)
+1. [Oracle Java SE 25 — HashMap<K,V>: public behavior, capacity, load factor, concurrency, and order](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html)
+2. [Oracle Java SE 25 — Map<K,V>: key contracts and impact of mutating keys](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
+3. [OpenJDK JDK 25u — java.util.HashMap.java: hash(), putVal(), treeifyBin(), resize(), and treeification constants](https://github.com/openjdk/jdk25u/blob/master/src/java.base/share/classes/java/util/HashMap.java)
 4. [Oracle Java SE 25 — Object.hashCode() / equals()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html)
-5. [Oracle Java SE 25 — ConcurrentHashMap (để phân biệt yêu cầu đồng thời)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
+5. [Oracle Java SE 25 — ConcurrentHashMap (to distinguish concurrency requirements)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
 
-**Ghi nhớ:** Hợp đồng đúng của HashMap nằm ở khả năng lưu, tìm và cập nhật mapping theo khóa tương đương. List bin, tree bin, các mốc kích thước và cách resize là cơ chế cải thiện hiệu năng của triển khai được tham chiếu, không phải những chi tiết nên mã hóa cứng vào ứng dụng.
+**Remember:** HashMap's true contract lies in storing, finding, and updating mappings by equivalent keys. List bins, tree bins, size thresholds, and resizing mechanics are performance optimizations of the referenced implementation, not details to hardcode into applications.

@@ -1,56 +1,56 @@
-# Thông tin bổ sung về thời gian, luồng và tiến trình trong log JVM
+# Additional Time, Thread, and Process Information in JVM Logs
 
-Một log event như “request completed” thường chưa đủ để điều tra sự cố. Khi nhiều request chạy đồng thời, nhiều JVM cùng phục vụ một hệ thống hoặc log được xử lý bất đồng bộ, cần biết **sự kiện xảy ra lúc nào, trong process nào, trên thread nào và thuộc request/trace nào**.
+A log event like "request completed" is often insufficient for incident investigation. When multiple requests execute concurrently, multiple JVMs serve the same system, or logs are processed asynchronously, you need to know **when the event occurred, in which process, on which thread, and to which request/trace it belongs**.
 
-Trong Java, `java.util.logging` (JUL) cung cấp `LogRecord` để mang metadata của log event. `ProcessHandle` cung cấp thông tin tiến trình hệ điều hành. Từ các API này, ứng dụng có thể xây dựng formatter hoặc structured log chứa timestamp, process ID, thread name, thread ID, logger, level, source và correlation ID.
+In Java, `java.util.logging` (JUL) provides `LogRecord` to carry log event metadata. `ProcessHandle` provides operating system process information. From these APIs, an application can build formatters or structured logs containing timestamp, process ID, thread name, thread ID, logger, level, source, and correlation ID.
 
-Bài viết tập trung vào các API hiện hành trong Java 17+, đồng thời chỉ ra những method cũ đã deprecated để tránh đưa chúng vào code mới.
+This article focuses on current APIs in Java 17+, while pointing out deprecated older methods to avoid introducing them into new code.
 
-## 1. Những câu hỏi metadata cần trả lời
+## 1. Metadata Questions to Answer
 
-Một log event hữu ích thường có các nhóm thông tin sau:
+A useful log event typically includes the following information groups:
 
-| Nhóm | Trường thường ghi | Mục đích |
+| Group | Common fields | Purpose |
 | --- | --- | --- |
-| Thời gian | `timestamp` | Xác định thời điểm sự kiện được ghi nhận |
-| Process | `pid` | Phân biệt các JVM/process trên cùng máy |
-| Thread | `thread.name`, `thread.id` | Xác định luồng phát sinh log |
-| Logger | `logger`, `level` | Xác định thành phần và mức độ |
-| Source | `class`, `method` | Xác định vị trí phát sinh sự kiện |
-| Request context | `requestId`, `traceId` | Liên kết nhiều log event thuộc cùng một request/trace |
-| Event identity | `sequence` | Hỗ trợ phân biệt các record trong một JVM |
+| Time | `timestamp` | Identify when the event was recorded |
+| Process | `pid` | Distinguish JVMs/processes on the same machine |
+| Thread | `thread.name`, `thread.id` | Identify the thread emitting the log |
+| Logger | `logger`, `level` | Identify the component and severity level |
+| Source | `class`, `method` | Identify where the event originated |
+| Request context | `requestId`, `traceId` | Correlate multiple log events belonging to the same request/trace |
+| Event identity | `sequence` | Help distinguish records within a single JVM |
 
-Không phải mọi ứng dụng đều cần mọi trường. Hãy chọn metadata theo cách vận hành và yêu cầu điều tra sự cố; tránh ghi dữ liệu nhạy cảm hoặc thông tin không phục vụ chẩn đoán.
+Not every application needs every field. Choose metadata based on operational practices and incident investigation needs; avoid logging sensitive data or information that does not serve diagnostics.
 
-## 2. Thời gian của một log event
+## 2. Timestamp of a Log Event
 
-### `LogRecord.getInstant()` 
-Từ Java 9, `LogRecord` biểu diễn thời điểm sự kiện bằng `java.time.Instant`. Constructor của record tự khởi tạo instant hiện tại theo clock tốt nhất mà hệ thống cung cấp. Có thể đọc bằng:
+### `LogRecord.getInstant()`
+Since Java 9, `LogRecord` represents the event timestamp using `java.time.Instant`. The record's constructor automatically initializes it to the current instant using the best clock available on the system. It can be read with:
 
 ~~~java
 Instant eventTime = record.getInstant();
 String timestamp = DateTimeFormatter.ISO_INSTANT.format(eventTime);
 ~~~
 
-`Instant` biểu diễn một điểm trên timeline theo UTC và hỗ trợ độ phân giải nano giây. Độ phân giải biểu diễn không đồng nghĩa clock phần cứng luôn chính xác đến nano giây; độ chính xác thực tế phụ thuộc hệ điều hành và clock của máy.
+`Instant` represents a point on the timeline in UTC and supports nanosecond resolution. Representational resolution does not mean hardware clocks are always accurate to the nanosecond; actual precision depends on the operating system and machine clock.
 
-Nên ghi timestamp ở dạng ISO-8601 UTC, ví dụ:
+Timestamps should be logged in ISO-8601 UTC format, for example:
 
 ~~~text
 2026-11-06T10:15:30.123456789Z
 ~~~
 
-Dùng UTC giúp đối chiếu log từ các máy có timezone khác nhau. Nếu giao diện cần giờ địa phương, chuyển đổi khi hiển thị thay vì lưu timestamp không kèm timezone.
+Using UTC makes it easier to correlate logs across machines in different time zones. If a UI needs local time, convert at display time rather than storing timestamps without time zone information.
 
-### Event time khác thời điểm formatter xử lý
+### Event time differs from formatter processing time
 
-Một handler có thể xử lý record muộn hơn thời điểm logger tạo record, nhất là khi ghi log bất đồng bộ. `getInstant()` là thời điểm gắn với record; formatter không nên thay nó bằng `Instant.now()` tại lúc format vì như vậy timestamp sẽ phản ánh thời gian xử lý log thay vì thời gian sự kiện.
+A handler may process a record later than when the logger created it, especially with asynchronous logging. `getInstant()` is the timestamp attached to the record; a formatter should not replace it with `Instant.now()` during formatting, as that would reflect log processing time rather than event occurrence time.
 
-### Đo thời lượng bằng `System.nanoTime()`
+### Measuring duration with `System.nanoTime()`
 
-Timestamp lịch là clock thời gian thực và có thể được điều chỉnh. Không dùng phép trừ hai Instant hoặc hai giá trị epoch để đo timeout hay thời lượng chính xác trong cùng process.
+Wall-clock timestamps track real time and can be adjusted. Do not subtract two `Instant` values or two epoch values to measure timeouts or exact durations within the same process.
 
-Để đo elapsed time, dùng `System.nanoTime()`:
+To measure elapsed time, use `System.nanoTime()`:
 
 ~~~java
 long started = System.nanoTime();
@@ -59,69 +59,69 @@ long elapsedNanos = System.nanoTime() - started;
 long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
 ~~~
 
-`nanoTime()` là nguồn đo khoảng thời gian tương đối, không phải timestamp để đưa vào log như giờ/ngày. Có thể ghi cả `timestamp` và `durationNanos` nếu cần biết sự kiện xảy ra khi nào và thao tác kéo dài bao lâu.
+`nanoTime()` is a source for measuring relative intervals, not a wall-clock timestamp to log as date/time. You can log both `timestamp` and `durationNanos` if you need to know when an event occurred and how long an operation took.
 
-## 3. Thread name và thread ID
+## 3. Thread Name and Thread ID
 
-### Tên thread
+### Thread name
 
-Tên thread lấy từ:
+The thread name is obtained from:
 
 ~~~java
 String threadName = Thread.currentThread().getName();
 ~~~
 
-Tên dễ đọc giúp nhận ra các nhóm công việc như `http-worker-3`, `scheduler-1` hoặc `request-worker-1`. Có thể đặt tên trong `ThreadFactory` khi tạo executor:
+Readable names help identify work pools such as `http-worker-3`, `scheduler-1`, or `request-worker-1`. Names can be set in a `ThreadFactory` when creating an executor:
 
 ~~~java
 ThreadFactory factory = task -> new Thread(task, "request-worker-1");
 ExecutorService executor = Executors.newFixedThreadPool(4, factory);
 ~~~
 
-Tên thread là nhãn phục vụ quan sát. Nó có thể bị thay đổi, trùng nhau hoặc được runtime đặt mặc định; không dùng tên thread làm định danh duy nhất cho request.
+Thread names are observational labels. They can be changed, duplicated, or assigned defaults by the runtime; do not use thread names as unique request identifiers.
 
-### Thread ID trong LogRecord
+### Thread ID in LogRecord
 
-`LogRecord.getLongThreadID()` trả về thread ID dạng `long` của thread nơi log message phát sinh. API này có từ Java 16 và phù hợp hơn cho code hiện hành:
+`LogRecord.getLongThreadID()` returns the `long` thread ID of the thread where the log message originated. This API has been available since Java 16 and is preferred for current code:
 
 ~~~java
 long threadId = record.getLongThreadID();
 ~~~
 
-Thread ID này thuộc JVM; nó không nhất thiết là native thread ID mà hệ điều hành hiển thị. ID cũng không thay thế request ID hoặc trace ID.
+This thread ID belongs to the JVM; it is not necessarily the native thread ID displayed by the operating system. Nor does the ID replace a request ID or trace ID.
 
-`LogRecord.getThreadID()` và `setThreadID(int)` đã deprecated từ Java 16. Giá trị `int` cũ có thể được tổng hợp và không nhất thiết tương ứng với ID thread thực; code mới nên dùng `getLongThreadID()` và `setLongThreadID(long)`.
+`LogRecord.getThreadID()` and `setThreadID(int)` have been deprecated since Java 16. The legacy `int` value can be synthesized and does not necessarily correspond to the actual thread ID; new code should use `getLongThreadID()` and `setLongThreadID(long)`.
 
-### Thread ID trực tiếp từ Thread
+### Thread ID directly from Thread
 
-Trên Java 17, `Thread.getId()` vẫn có thể gặp trong code cũ. Từ Java 19, API này deprecated và được thay bằng `Thread.threadId()`:
+On Java 17, `Thread.getId()` may still appear in older code. From Java 19 onward, this API is deprecated and replaced by `Thread.threadId()`:
 
 ~~~java
 // Java 19+
 long id = Thread.currentThread().threadId();
 ~~~
 
-Nếu đang format JUL record, `getLongThreadID()` là lựa chọn trực tiếp vì ID đã được record ghi nhận tại thời điểm tạo.
+If formatting a JUL record, `getLongThreadID()` is the direct choice because the ID was already captured by the record at creation time.
 
 ### Virtual threads
 
-Trên Java 21+, virtual threads có thể được dùng cho nhiều tác vụ đồng thời. Không giả định một request luôn gắn với một platform thread cố định hoặc một thread name duy nhất. Hãy ghi request/trace ID như metadata riêng; thread name và thread ID chỉ bổ sung thông tin thực thi tại thời điểm log được tạo.
+On Java 21+, virtual threads may be used for many concurrent tasks. Do not assume a request is always bound to a fixed platform thread or a unique thread name. Log request/trace IDs as separate metadata; thread names and thread IDs merely supplement execution details at the moment the log was created.
 
-## 4. Process ID và thông tin tiến trình
+## 4. Process ID and Process Information
 
-`ProcessHandle` được bổ sung từ Java 9 để nhận diện và truy vấn native process. Lấy PID của JVM hiện tại bằng:
+`ProcessHandle` was added in Java 9 to identify and query native processes. Obtain the PID of the current JVM with:
 
 ~~~java
 long pid = ProcessHandle.current().pid();
 ~~~
 
-PID là số do hệ điều hành cấp cho process. Đây là metadata hữu ích khi một máy chạy nhiều JVM, nhiều worker process hoặc nhiều instance của cùng một service.
+The PID is a number assigned to the process by the operating system. This metadata is useful when one machine runs multiple JVMs, multiple worker processes, or multiple instances of the same service.
 
-PID có thể được hệ điều hành tái sử dụng sau khi process kết thúc. Nếu cần phân biệt một process qua nhiều lần khởi động, kết hợp PID với thời điểm khởi chạy khi thông tin đó có sẵn.
+A PID may be reused by the operating system after a process terminates. If you need to distinguish a process across restarts, combine the PID with its start time when that information is available.
 
 ### ProcessHandle.Info
 
-Có thể đọc snapshot thông tin tiến trình:
+You can read a snapshot of process information:
 
 ~~~java
 ProcessHandle handle = ProcessHandle.current();
@@ -133,9 +133,9 @@ Optional<String> command = info.command();
 Optional<String> user = info.user();
 ~~~
 
-Các trường của `ProcessHandle.Info` trả về `Optional` vì hệ điều hành hoặc quyền truy cập có thể không cung cấp thông tin. Luôn xử lý trường hợp rỗng; không giả định mọi nền tảng đều trả được command, user, arguments hoặc start time.
+Fields on `ProcessHandle.Info` return `Optional` because the operating system or access permissions may not provide the information. Always handle empty cases; do not assume every platform returns command, user, arguments, or start time.
 
-Ví dụ format an toàn:
+Safe formatting example:
 
 ~~~java
 String processStart = ProcessHandle.current().info()
@@ -144,70 +144,70 @@ String processStart = ProcessHandle.current().info()
         .orElse("unavailable");
 ~~~
 
-Không cần gọi `ProcessHandle.allProcesses()` để ghi PID của chính JVM. Phương thức đó tạo snapshot các process nhìn thấy được và có thể chịu giới hạn quyền của hệ điều hành.
+There is no need to call `ProcessHandle.allProcesses()` to log the JVM's own PID. That method creates a snapshot of visible processes and may be subject to operating system permission limits.
 
-### Thông tin process có thể nhạy cảm
+### Process information can be sensitive
 
-`commandLine()`, `arguments()`, đường dẫn executable và tên user có thể chứa dữ liệu nhạy cảm. Không đưa toàn bộ command line vào log mặc định; tham số khởi chạy đôi khi chứa token, mật khẩu hoặc thông tin môi trường. Chỉ thu thập khi có nhu cầu vận hành rõ ràng, có kiểm soát quyền truy cập và chính sách lưu giữ phù hợp.
+`commandLine()`, `arguments()`, executable paths, and user names may contain sensitive data. Do not include the full command line in default logs; startup arguments sometimes contain tokens, passwords, or environment secrets. Collect them only when there is a clear operational need, with access controls and appropriate retention policies.
 
-## 5. Metadata có sẵn trong JUL LogRecord
+## 5. Metadata Available in JUL LogRecord
 
-`java.util.logging.LogRecord` mang nhiều trường hữu ích:
+`java.util.logging.LogRecord` carries many useful fields:
 
-| API | Thông tin |
+| API | Information |
 | --- | --- |
-| `getInstant()` | Thời điểm event |
-| `getLongThreadID()` | Thread ID dạng long |
-| `getSequenceNumber()` | Sequence number được cấp trong JVM |
-| `getLoggerName()` | Tên logger |
-| `getLevel()` | Mức log |
-| `getSourceClassName()` | Tên class nguồn |
-| `getSourceMethodName()` | Tên method nguồn |
-| `getMessage()`, `getParameters()` | Message và tham số |
-| `getThrown()` | Exception/Throwable đi kèm |
+| `getInstant()` | Event timestamp |
+| `getLongThreadID()` | Thread ID as a long |
+| `getSequenceNumber()` | Sequence number assigned within the JVM |
+| `getLoggerName()` | Logger name |
+| `getLevel()` | Log level |
+| `getSourceClassName()` | Source class name |
+| `getSourceMethodName()` | Source method name |
+| `getMessage()`, `getParameters()` | Message and parameters |
+| `getThrown()` | Attached Exception/Throwable |
 
-Sequence number thường tăng khi các `LogRecord` được tạo trong cùng một VM. Nó hữu ích để phân biệt record, nhưng không phải sequence toàn cục, không thể so sánh trực tiếp giữa nhiều process và không bảo đảm thứ tự handler ghi ra khi xử lý bất đồng bộ.
+The sequence number typically increments as `LogRecord` instances are created within the same VM. It helps distinguish records, but it is not a global sequence, cannot be compared directly across multiple processes, and does not guarantee handler write ordering when processed asynchronously.
 
-`getMillis()` chỉ trả timestamp đã cắt xuống mili giây; khi cần đầy đủ độ phân giải hãy dùng `getInstant()`. `setMillis(long)` đã deprecated; dùng `setInstant(Instant)` khi cần gán thời điểm cho record.
+`getMillis()` only returns the timestamp truncated to milliseconds; use `getInstant()` when full resolution is needed. `setMillis(long)` is deprecated; use `setInstant(Instant)` when assigning a timestamp to a record.
 
-Nếu không đặt source class/method tường minh, `LogRecord` có thể suy ra chúng bằng cách phân tích call stack khi getter được gọi lần đầu. Với handler chuyển record sang thread khác, nên thiết lập source trước khi chuyển giao nếu cần giữ chính xác vị trí phát sinh.
+If source class/method are not set explicitly, `LogRecord` may infer them by inspecting the call stack when the getter is first called. For handlers that hand off records to another thread, set the source before handing off if you need to preserve the exact origin site.
 
-Sau khi đưa record vào logging framework, record thuộc quyền quản lý của framework; không tiếp tục sửa record từ code ứng dụng.
+Once a record is passed into the logging framework, the framework owns it; do not continue modifying the record from application code.
 
-## 6. Chụp metadata tại nơi phát sinh event
+## 6. Capturing Metadata at the Event Origin
 
-Một lỗi thường gặp trong logging bất đồng bộ là lấy thread name bằng `Thread.currentThread()` bên trong formatter chạy ở handler thread. Khi đó log hiển thị thread ghi log, không phải thread phát sinh event.
+A common bug in asynchronous logging is calling `Thread.currentThread()` inside a formatter running on a handler thread. When that happens, the log shows the logging thread rather than the thread that emitted the event.
 
-Hãy chụp context ngay khi tạo record:
+Capture context immediately when creating the record:
 
-- Timestamp từ `LogRecord` hoặc `Instant.now()`.
-- Thread ID từ `LogRecord.getLongThreadID()`.
-- Thread name từ `Thread.currentThread().getName()`.
-- PID từ `ProcessHandle.current().pid()`.
-- Request/trace ID từ context nghiệp vụ đã được truyền tới điểm log.
+- Timestamp from `LogRecord` or `Instant.now()`.
+- Thread ID from `LogRecord.getLongThreadID()`.
+- Thread name from `Thread.currentThread().getName()`.
+- PID from `ProcessHandle.current().pid()`.
+- Request/trace ID from the business context already propagated to the log site.
 
-Có thể dùng subclass của `LogRecord` hoặc một structured event object để mang các trường bổ sung. Ví dụ dưới đây dùng subclass để lưu PID, thread name và request ID tại thời điểm tạo record.
+You can use a `LogRecord` subclass or a structured event object to carry additional fields. The example below uses a subclass to store PID, thread name, and request ID at record creation time.
 
-## 7. Request ID và trace ID không phải thread ID
+## 7. Request ID and Trace ID Are Not Thread IDs
 
-Một request có thể đi qua nhiều thread và nhiều process. Một thread có thể xử lý nhiều request theo thời gian. Vì vậy:
+A single request may span multiple threads and multiple processes. A single thread may handle many requests over time. Therefore:
 
-- `pid` trả lời log đến từ process nào.
-- `thread.id` và `thread.name` trả lời log được phát sinh trên thread nào.
-- `requestId` liên kết các event của cùng một request.
-- `traceId` liên kết các span hoặc service call trong một distributed trace.
+- `pid` answers which process the log came from.
+- `thread.id` and `thread.name` answer which thread emitted the log.
+- `requestId` correlates events of the same request.
+- `traceId` correlates spans or service calls in a distributed trace.
 
-Nếu dùng `ThreadLocal` hoặc MDC của logging framework để lưu context, phải xác định cách context được truyền qua executor, callback và async stage. Context không tự động được bảo đảm truyền qua mọi ranh giới bất đồng bộ. Dùng wrapper/decorator hoặc cơ chế context propagation của framework; luôn xóa context ở nơi tái sử dụng thread để tránh request sau nhận nhầm dữ liệu request trước.
+If using `ThreadLocal` or a logging framework's MDC to hold context, you must define how context is propagated across executors, callbacks, and async stages. Context is not automatically guaranteed to cross every asynchronous boundary. Use wrappers/decorators or the framework's context propagation mechanism; always clear context where threads are reused so a subsequent request does not inherit stale data from a previous request.
 
-Với virtual threads, `ThreadLocal` có vòng đời gắn với từng thread, nhưng request/trace identity vẫn nên được mô hình hóa tường minh. Không dùng thread ID làm khóa thay thế cho correlation ID.
+With virtual threads, `ThreadLocal` has a lifetime tied to each thread, yet request/trace identity should still be modeled explicitly. Never use thread ID as a substitute key for correlation ID.
 
-## 8. Ví dụ hoàn chỉnh: JUL formatter có thời gian, thread và process
+## 8. Complete Example: JUL Formatter with Time, Thread, and Process
 
-Chương trình sau tạo một JUL `LogRecord` trong thread tên `request-worker-1`. Subclass của record chụp PID và thread name ngay tại constructor; `LogRecord` tự lưu thread ID dài. Formatter xuất timestamp, PID, thread, level, logger, request ID và source. Sau đó chương trình in thời điểm khởi chạy process nếu hệ điều hành cung cấp.
+The following program creates a JUL `LogRecord` on a thread named `request-worker-1`. The record subclass captures the PID and thread name directly in its constructor; `LogRecord` stores the long thread ID itself. The formatter outputs timestamp, PID, thread, level, logger, request ID, and source. The program then prints the process start time if provided by the operating system.
 
-Timestamp của record được đặt cố định trong demo để dễ kiểm tra định dạng. Trong ứng dụng thật, có thể giữ instant mặc định do constructor tạo ra.
+The record's timestamp is fixed in the demo to make format verification easy. In a real application, keep the default instant generated by the constructor.
 
-Tạo tệp `JvmLogContextDemo.java`:
+Create the file `JvmLogContextDemo.java`:
 
 ~~~java
 import java.lang.ProcessHandle;
@@ -334,29 +334,29 @@ public class JvmLogContextDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all JvmLogContextDemo.java
 java JvmLogContextDemo
 ~~~
 
-Kết quả của lần chạy kiểm thử:
+Test run output:
 
 ~~~text
 2026-11-06T10:15:30.123456789Z pid=3520 thread=request-worker-1[36] level=INFO logger=demo.request requestId=req-42 source=JvmLogContextDemo#handleRequest message=request completed
 process-start=2026-11-06T16:47:25.651Z
 ~~~
 
-PID, thread ID và process start time phụ thuộc lần chạy và hệ điều hành; chúng sẽ khác trên máy khác. Timestamp đầu tiên được cố định trong demo. Các trường còn lại được lấy tại runtime.
+PID, thread ID, and process start time depend on the run and operating system; they will differ on another machine. The first timestamp is fixed in the demo. The remaining fields are retrieved at runtime.
 
-Điểm quan trọng của ví dụ là thread name và PID được chụp trong constructor `ContextLogRecord`. Nếu thay handler bằng một handler bất đồng bộ, formatter vẫn in context của thread phát sinh event thay vì thread xử lý queue.
+The key point of this example is that thread name and PID are captured in the `ContextLogRecord` constructor. If the handler were replaced with an asynchronous handler, the formatter would still print the context of the thread that emitted the event rather than the thread draining the queue.
 
-## 9. Structured logging
+## 9. Structured Logging
 
-Trong production, nên cân nhắc log dạng structured data, thường là JSON hoặc định dạng key-value ổn định, thay vì chỉ nối chuỗi tự do.
+In production, consider structured data logs, typically JSON or a stable key-value format, instead of free-form string concatenation.
 
-Một event có thể có schema như sau:
+An event can have a schema like this:
 
 ~~~json
 {
@@ -373,36 +373,36 @@ Một event có thể có schema như sau:
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc. Trong ứng dụng thật, dùng JSON encoder hoặc logging appender đã được kiểm chứng để escape ký tự, serialize exception và xử lý kiểu dữ liệu đúng chuẩn. Không tự nối chuỗi JSON vì dấu nháy, newline hoặc dữ liệu đầu vào có thể làm hỏng định dạng.
+This example illustrates the structure only. In real applications, use a proven JSON encoder or logging appender to properly escape characters, serialize exceptions, and handle data types. Never build JSON strings manually via concatenation because quotes, newlines, or input data can corrupt the format.
 
-Tên field nên ổn định giữa các service. Ví dụ, thống nhất `timestamp`, `pid`, `thread.name`, `thread.id`, `request.id` và `trace.id` giúp hệ thống log dễ lọc và truy vấn hơn.
+Field names should be consistent across services. For instance, standardizing on `timestamp`, `pid`, `thread.name`, `thread.id`, `request.id`, and `trace.id` makes logs much easier to filter and query.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-- **Dùng `LogRecord.getThreadID()`**: method đã deprecated từ Java 16; dùng `getLongThreadID()`.
-- **Dùng `LogRecord.setMillis(long)`**: đã deprecated; dùng `setInstant(Instant)`.
-- **Chỉ ghi millisecond khi cần độ phân giải cao:** dùng `getInstant()` thay cho timestamp đã bị cắt bởi `getMillis()`.
-- **Lấy thread name trong async formatter:** có thể ghi nhầm handler thread; chụp tên thread lúc tạo event.
-- **Coi thread ID là OS thread ID:** ID trong `LogRecord` thuộc JVM và có thể không ánh xạ trực tiếp tới native thread.
-- **Dùng thread ID làm request ID:** một thread có thể xử lý nhiều request; dùng correlation ID riêng.
-- **Coi PID là định danh process vĩnh viễn:** hệ điều hành có thể tái sử dụng PID; kết hợp start time khi cần.
-- **Giả định `ProcessHandle.Info` luôn có dữ liệu:** các trường là Optional và phụ thuộc nền tảng/quyền truy cập.
-- **Ghi toàn bộ command line hoặc arguments:** có thể làm lộ token, mật khẩu hoặc dữ liệu nhạy cảm.
-- **Dùng timestamp để đo thời lượng:** dùng `System.nanoTime()` cho elapsed time.
-- **Giả định sequence number tạo thứ tự toàn hệ thống:** sequence chỉ có ý nghĩa trong phạm vi VM; distributed tracing cần trace/span ID.
-- **Không truyền context qua async boundary:** request ID có thể mất hoặc bị dùng nhầm; thiết kế context propagation rõ ràng.
+- **Using `LogRecord.getThreadID()`**: deprecated since Java 16; use `getLongThreadID()`.
+- **Using `LogRecord.setMillis(long)`**: deprecated; use `setInstant(Instant)`.
+- **Logging only milliseconds when high resolution is needed:** use `getInstant()` instead of the timestamp truncated by `getMillis()`.
+- **Reading thread name inside an async formatter:** may log the wrong handler thread; capture the thread name at event creation time.
+- **Treating thread ID as OS thread ID:** the ID in `LogRecord` belongs to the JVM and may not map directly to a native thread.
+- **Using thread ID as request ID:** a single thread can process multiple requests; use a dedicated correlation ID.
+- **Treating PID as a permanent process identifier:** the operating system can reuse PIDs; combine with start time when needed.
+- **Assuming `ProcessHandle.Info` always has data:** fields are Optional and depend on platform and permissions.
+- **Logging the entire command line or arguments:** may leak tokens, passwords, or sensitive data.
+- **Using timestamps to measure duration:** use `System.nanoTime()` for elapsed time.
+- **Assuming sequence numbers provide system-wide ordering:** sequences are meaningful only within a VM; distributed tracing requires trace/span IDs.
+- **Failing to propagate context across async boundaries:** request IDs may be lost or misused; design explicit context propagation.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-1. Ghi event time bằng `Instant`; xuất ISO-8601 UTC.
-2. Dùng `System.nanoTime()` cho thời lượng, timeout và latency.
-3. Ghi PID bằng `ProcessHandle.current().pid()` khi cần phân biệt JVM.
-4. Ghi thread name và `LogRecord.getLongThreadID()` tại nơi phát sinh event.
-5. Ghi logger, level, source và exception khi có ích cho chẩn đoán.
-6. Thêm request ID/trace ID độc lập với process ID và thread ID.
-7. Truyền context rõ ràng qua executor và async stage; không giả định ThreadLocal tự động được truyền.
-8. Xử lý `Optional` từ `ProcessHandle.Info` và chấp nhận dữ liệu không có sẵn.
-9. Không log command line, credentials hoặc thông tin cá nhân nếu không có mục đích và quyền phù hợp.
-10. Dùng formatter hoặc structured encoder nhất quán; giữ nguyên event metadata khi log được xử lý bất đồng bộ.
+1. Record event time with `Instant`; output ISO-8601 UTC.
+2. Use `System.nanoTime()` for durations, timeouts, and latencies.
+3. Log PID via `ProcessHandle.current().pid()` when distinguishing JVMs is needed.
+4. Capture thread name and `LogRecord.getLongThreadID()` at the event origin.
+5. Log logger, level, source, and exception when helpful for diagnostics.
+6. Add request ID/trace ID independent of process ID and thread ID.
+7. Propagate context explicitly across executors and async stages; do not assume ThreadLocal transfers automatically.
+8. Handle `Optional` values from `ProcessHandle.Info` and accept unavailable data.
+9. Do not log command lines, credentials, or personal data without clear purpose and authorization.
+10. Use a consistent formatter or structured encoder; preserve event metadata when logs are processed asynchronously.
 
-Thông tin thời gian, thread và process giúp đặt một log event vào đúng bối cảnh thực thi. `LogRecord` cung cấp timestamp và thread ID; `ProcessHandle` cung cấp PID và snapshot thông tin process; ứng dụng bổ sung thread name cùng request/trace context tại nơi phát sinh. Khi phân biệt đúng event time với processing time, thread identity với request identity và PID với process lifetime, log JVM sẽ hữu ích hơn cho việc điều tra lỗi và theo dõi hệ thống nhiều luồng, nhiều process.
+Time, thread, and process information place a log event into its proper execution context. `LogRecord` provides timestamp and thread ID; `ProcessHandle` provides PID and a snapshot of process info; the application supplies thread name and request/trace context at the origin. Properly distinguishing event time from processing time, thread identity from request identity, and PID from process lifetime makes JVM logs far more effective for troubleshooting and monitoring multi-threaded, multi-process systems.

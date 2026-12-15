@@ -1,194 +1,194 @@
-# Ảnh hưởng của thay đổi tới tùy chọn ZGenerational cũ
+# Impact of the Change on the Legacy ZGenerational Option
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** ZGC chỉ còn generational.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** ZGC Is Now Generational-Only.
 >
-> **Mục tiêu:** hiểu sự thay đổi của `-XX:ZGenerational` từ JDK 21 đến JDK 27; phân biệt **chế độ ZGC** với **lựa chọn garbage collector**; sửa cấu hình JVM cũ mà không làm ứng dụng dừng khởi động; thiết lập và kiểm tra Generational ZGC phù hợp trên JDK 24+.
+> **Objectives:** understand how `-XX:ZGenerational` changed from JDK 21 through JDK 27; distinguish **ZGC mode** from **garbage collector selection**; fix legacy JVM configurations without breaking application startup; configure and verify Generational ZGC properly on JDK 24+.
 
-**Kết luận áp dụng hiện nay:** **JEP 490 — ZGC: Remove the Non-Generational Mode** đã được tích hợp từ **JDK 24**. Kể từ đó, ZGC **chỉ có chế độ generational**: để chọn collector này, dùng **`-XX:+UseZGC`**, không cần và không nên đưa thêm `-XX:+ZGenerational` hoặc `-XX:-ZGenerational`. `ZGenerational` đã bị loại bỏ khỏi các tùy chọn được hỗ trợ. Một số HotSpot JDK 24/25 còn nhận cờ cũ chỉ để **cảnh báo rồi bỏ qua**; trên các bản JDK mới hơn như 26/27, cờ có thể gây lỗi **`Unrecognized VM option 'ZGenerational'`** ngay khi khởi động. Vì thế, **xóa cờ cũ khỏi cấu hình triển khai** là giải pháp đúng, không phải dựa vào warning tương thích tạm thời.
+**Current applicable takeaway:** **JEP 490 — ZGC: Remove the Non-Generational Mode** was integrated in **JDK 24**. Since then, ZGC **only has generational mode**: to select this collector, use **`-XX:+UseZGC`**, and do not add `-XX:+ZGenerational` or `-XX:-ZGenerational`. `ZGenerational` has been removed from supported options. Some HotSpot JDK 24/25 builds still accept the old flag merely to **warn and ignore it**; on newer JDKs such as 26/27, the flag can cause an **`Unrecognized VM option 'ZGenerational'`** error right at startup. Therefore, **removing the old flag from deployment configurations** is the right solution, rather than relying on temporary compatibility warnings.
 
-Đây là **thay đổi runtime/GC**, không phải tính năng ngôn ngữ Java, preview hay incubator. Không cần `--enable-preview`, không cần thay source code chỉ vì JEP 490, và `javac --release` cũng không điều khiển chế độ generational của GC.
+This is a **runtime/GC change**, not a Java language, preview, or incubator feature. `--enable-preview` is not required, no source code changes are needed solely for JEP 490, and `javac --release` does not control the GC's generational mode.
 
-## 1. Hiểu hai lựa chọn độc lập
+## 1. Understanding Two Independent Choices
 
-Có hai câu hỏi cần trả lời riêng:
+There are two separate questions to answer:
 
-1. **Ứng dụng có dùng ZGC không?** `-XX:+UseZGC` yêu cầu HotSpot chọn Z Garbage Collector.
-2. **Nếu đã dùng ZGC, ZGC chạy generational hay non-generational?** Trên **JDK 24+**, câu trả lời luôn là **generational**, vì non-generational đã bị xóa.
+1. **Does the application use ZGC?** `-XX:+UseZGC` instructs HotSpot to select the Z Garbage Collector.
+2. **If ZGC is used, does ZGC run generational or non-generational?** On **JDK 24+**, the answer is always **generational**, because non-generational has been removed.
 
 ```text
-               Chọn GC của HotSpot
+               HotSpot GC Selection
                        │
        ┌───────────────┴────────────────┐
        │                                │
-  -XX:+UseZGC                     GC khác / JVM tự chọn
-       │                           (ví dụ G1 tùy JDK)
+  -XX:+UseZGC                     Other GC / JVM default
+       │                           (e.g., G1 depending on JDK)
        │
        ▼
   JDK 24+:
-  ZGC GENERATIONAL DUY NHẤT
+  GENERATIONAL ZGC ONLY
        │
        ├─ Young generation
        ├─ Old generation
-       └─ Collector tự điều chỉnh theo workload
+       └─ Collector self-tunes to workload
 
-  Không còn nhánh “non-generational ZGC”
-  Không cần -XX:±ZGenerational
+  No "non-generational ZGC" branch remains
+  No need for -XX:±ZGenerational
 ```
 
-**Sự nhầm lẫn nguy hiểm:** “ZGC generational là mặc định từ JDK 23” **không** có nghĩa “ZGC là collector mặc định của mọi JVM”. Nếu không chỉ định `-XX:+UseZGC`, JVM chọn garbage collector theo chính sách của runtime, loại máy và flags đang dùng. **Đã chọn ZGC** thì nó hoạt động generational trên JDK 24+.
+**Dangerous confusion:** "Generational ZGC is the default since JDK 23" **does not** mean "ZGC is the default collector for every JVM." If `-XX:+UseZGC` is not specified, the JVM selects a garbage collector based on runtime policy, machine type, and active flags. **Once ZGC is selected**, it operates generationally on JDK 24+.
 
-## 2. Dòng thời gian JEP 439 → 474 → 490
+## 2. Timeline: JEP 439 → 474 → 490
 
-| Phiên bản | Mốc kỹ thuật | Mặc định **khi đã chọn ZGC** | Trạng thái `ZGenerational` |
+| Version | Technical Milestone | Default **Once ZGC Is Selected** | `ZGenerational` Status |
 | --- | --- | --- | --- |
-| **JDK 21** | **JEP 439 — Generational ZGC** được giới thiệu | **Non-generational** | `-XX:+ZGenerational` bật generational; `-XX:-ZGenerational` chọn chế độ cũ |
-| **JDK 22** | Hai mode tiếp tục tồn tại | **Non-generational** | Cờ vẫn dùng để chọn hai mode |
-| **JDK 23** | **JEP 474 — Generational Mode by Default** | **Generational** | `+ZGenerational` không còn cần thiết; `-ZGenerational` chọn mode cũ nhưng bị **deprecated for removal** |
-| **JDK 24** | **JEP 490 — Remove the Non-Generational Mode** | **Generational duy nhất** | Tùy chọn bị **loại bỏ**; một số bản HotSpot vẫn cảnh báo và bỏ qua cờ vì compatibility |
-| **JDK 25** | Tiếp tục chỉ có generational | **Generational duy nhất** | Một số build HotSpot vẫn bỏ qua flag cũ kèm warning; không phải bảo đảm hợp đồng |
-| **JDK 26–27** | Tiếp tục chỉ có generational | **Generational duy nhất** | Các build HotSpot hiện hành có thể **từ chối** `+/-ZGenerational` bằng lỗi `Unrecognized VM option` |
+| **JDK 21** | **JEP 439 — Generational ZGC** introduced | **Non-generational** | `-XX:+ZGenerational` enabled generational; `-XX:-ZGenerational` selected the old mode |
+| **JDK 22** | Both modes continued to exist | **Non-generational** | Flag still used to select between the two modes |
+| **JDK 23** | **JEP 474 — Generational Mode by Default** | **Generational** | `+ZGenerational` no longer needed; `-ZGenerational` selected the old mode but was **deprecated for removal** |
+| **JDK 24** | **JEP 490 — Remove the Non-Generational Mode** | **Generational only** | Option **removed**; some HotSpot builds still warn and ignore the flag for compatibility |
+| **JDK 25** | Continues generational-only | **Generational only** | Some HotSpot builds still ignore the old flag with a warning; not a guaranteed contract |
+| **JDK 26–27** | Continues generational-only | **Generational only** | Current HotSpot builds can **reject** `+/-ZGenerational` with an `Unrecognized VM option` error |
 
-Các hàng JDK 21–23 giải thích **ngữ cảnh lịch sử khi đọc cấu hình cũ**, **không phải khuyến nghị tiếp tục sử dụng non-generational mode**. Hãy chọn runtime đang được nhà cung cấp bảo trì và kiểm thử theo release cụ thể.
+The JDK 21–23 rows explain **historical context when reading legacy configurations**, **not a recommendation to continue using non-generational mode**. Choose a vendor-maintained runtime and test against the specific release.
 
-### 2.1. Vì sao lại bỏ non-generational?
+### 2.1. Why Remove Non-Generational?
 
-Generational collectors tận dụng một đặc tính phổ biến của nhiều chương trình Java: **phần lớn object chết trẻ**, trong khi một tập nhỏ sống lâu hơn. Bằng cách tách object thành **young** và **old generations**, ZGC có thể xử lý object ngắn hạn thường xuyên hơn mà không phải luôn làm lượng công việc tương đương trên toàn heap.
+Generational collectors exploit a common property of many Java programs: **most objects die young**, while a smaller subset lives longer. By separating objects into **young** and **old generations**, ZGC can process short-lived objects more frequently without repeatedly performing equivalent work across the entire heap.
 
-JEP 490 loại bỏ nhánh non-generational đã thành thừa để giảm chi phí duy trì và kiểm thử hai bộ thuật toán trong HotSpot. Việc chọn một implementation duy nhất giúp nhóm phát triển tập trung tối ưu Generational ZGC. **Nó không hứa rằng mọi workload sẽ giảm latency, CPU hoặc RSS** so với một mode cũ vốn đã bị loại bỏ; ứng dụng thật vẫn cần benchmark.
+JEP 490 removes the now-redundant non-generational branch to reduce the cost of maintaining and testing two algorithm sets in HotSpot. Standardizing on a single implementation lets the development team focus on optimizing Generational ZGC. **It does not promise that every workload will reduce latency, CPU, or RSS** compared to the removed old mode; real applications still need benchmarking.
 
-## 3. Ý nghĩa chính xác của dấu `+` và `-` trong cờ cũ
+## 3. Exact Meaning of `+` and `-` in the Old Flag
 
-Trên JVM cũ có hỗ trợ flag:
+On older JVMs that supported the flag:
 
 ```bash
-# LỊCH SỬ JDK 21/22: chọn Generational ZGC.
+# HISTORICAL JDK 21/22: select Generational ZGC.
 java -XX:+UseZGC -XX:+ZGenerational -jar app.jar
 
-# LỊCH SỬ JDK 21–23: chọn Non-generational ZGC.
+# HISTORICAL JDK 21–23: select Non-generational ZGC.
 java -XX:+UseZGC -XX:-ZGenerational -jar app.jar
 ```
 
-Dấu `+` nghĩa là bật boolean flag, dấu `-` nghĩa là tắt. **Nhưng** các lệnh trên **không phải cấu hình nên dùng cho JDK 24 trở lên** vì bản thân option `ZGenerational` đã bị loại bỏ.
+The `+` sign enables a boolean flag, and `-` disables it. **However**, the commands above **are not configurations to use for JDK 24 and later** because the `ZGenerational` option itself has been removed.
 
-Cú pháp hiện hành:
+Current syntax:
 
 ```bash
-# JDK 24+ và các JDK hiện đại: ZGC chỉ có generational.
+# JDK 24+ and modern JDKs: ZGC is generational-only.
 java -XX:+UseZGC -Xms256m -Xmx1g -jar app.jar
 ```
 
-Nếu muốn để JVM tự chọn GC, **bỏ `-XX:+UseZGC`**, không phải thêm `-XX:-ZGenerational`. Flag cũ chỉ từng chọn **mode trong ZGC**, không phải chọn G1, Serial GC hay Parallel GC.
+If you want the JVM to select a GC automatically, **remove `-XX:+UseZGC`**, rather than adding `-XX:-ZGenerational`. The old flag only ever chose a **mode within ZGC**, not G1, Serial GC, or Parallel GC.
 
-### 3.1. Từng cấu hình cũ nên sửa thế nào?
+### 3.1. How Should Each Old Configuration Be Fixed?
 
-| Cấu hình cũ | Vấn đề từ JDK 24+ | Thay thế trên JDK 24+ |
+| Old Configuration | Issue Starting JDK 24+ | Replacement on JDK 24+ |
 | --- | --- | --- |
-| `-XX:+UseZGC -XX:+ZGenerational` | Cờ generational dư thừa, đã bị remove | **`-XX:+UseZGC`** |
-| `-XX:+UseZGC -XX:-ZGenerational` | Yêu cầu mode không còn tồn tại | **`-XX:+UseZGC`**; kiểm thử lại hiệu năng |
-| `-XX:+ZGenerational` nhưng không `UseZGC` | Cờ vô nghĩa/không được hỗ trợ; không chọn ZGC | Bỏ `ZGenerational`; quyết định collector riêng |
-| `-XX:-ZGenerational` để “tăng throughput” | Mode cũ không còn; mẹo tuning đã lỗi thời | Đo ZGC hiện hành và các GC được hỗ trợ |
-| `-XX:+UseZGC` | Đã chọn ZGC đúng | **Giữ nguyên**, nhưng kiểm thử memory/latency trên JDK mới |
-| Không có cờ collector | JVM tự chọn GC | Không cần sửa vì JEP 490; xác minh GC đã được chọn |
+| `-XX:+UseZGC -XX:+ZGenerational` | Redundant generational flag, already removed | **`-XX:+UseZGC`** |
+| `-XX:+UseZGC -XX:-ZGenerational` | Requests a mode that no longer exists | **`-XX:+UseZGC`**; re-test performance |
+| `-XX:+ZGenerational` without `UseZGC` | Meaningless/unsupported flag; does not select ZGC | Remove `ZGenerational`; decide collector separately |
+| `-XX:-ZGenerational` to "boost throughput" | Old mode is gone; outdated tuning tip | Measure current ZGC and other supported GCs |
+| `-XX:+UseZGC` | Already selects ZGC properly | **Keep as is**, but test memory/latency on the new JDK |
+| No collector flag | JVM chooses GC automatically | No change needed for JEP 490; verify which GC was selected |
 
-Đặc biệt với `-XX:-ZGenerational`: **không có tùy chọn tương đương** để duy trì non-generational ZGC trên JDK 24+. Nếu trước đây workload dựa vào chế độ đó, phải đánh giá lại chính sách chọn GC trên bản JDK được hỗ trợ.
+Specifically for `-XX:-ZGenerational`: there is **no equivalent option** to retain non-generational ZGC on JDK 24+. If a workload previously depended on that mode, re-evaluate collector selection policy on a supported JDK release.
 
-## 4. Vì sao một cấu hình bị xóa vẫn có lúc khởi động được?
+## 4. Why Can a Removed Configuration Still Start Up Sometimes?
 
-Các HotSpot VM có thể giữ một flag trong danh sách **obsolete** trong một khoảng thời gian, chỉ để phát cảnh báo tương thích khi gặp option cũ. **Không đồng nghĩa tính năng non-generational vẫn tồn tại**.
+HotSpot VMs may keep a flag in an **obsolete** list for a period of time solely to emit a compatibility warning when encountering the old option. **This does not mean the non-generational feature still exists**.
 
-Quan sát thực tế có thể khác theo release/build:
+Actual observations may vary by release/build:
 
 ```text
-JDK 24/25 (một số build):
+JDK 24/25 (some builds):
   OpenJDK ... warning:
   Ignoring option ZGenerational; support was removed in 24.0
 
-JDK 26/27 (các build hiện hành):
+JDK 26/27 (current builds):
   Unrecognized VM option 'ZGenerational'
   Error: Could not create the Java Virtual Machine.
 ```
 
-Hai ví dụ là **dạng thông báo minh họa**, không phải mẫu output mà mọi nhà cung cấp JVM phải in y hệt. Có nơi phát warning, có nơi từ chối vì option không còn được công nhận. Trường hợp có warning, JVM vẫn **chạy Generational ZGC** khi đã bật `UseZGC`, bất kể bạn truyền dấu `+` hay `-` cho `ZGenerational`.
+Both examples are **illustrative message formats**, not exact strings every JVM vendor must print identically. Some builds emit warnings, while others reject the option as unrecognized. When a warning occurs, the JVM still **runs Generational ZGC** when `UseZGC` is enabled, regardless of whether `+` or `-` was passed to `ZGenerational`.
 
-**Quy tắc an toàn cho CI/CD:** build phải loại bỏ hoàn toàn chuỗi `ZGenerational` khỏi **các tùy chọn JVM đã được áp dụng**. Việc startup thành công trong JDK 24/25 **không chứng minh** cùng cấu hình sẽ startup trên JDK 26/27.
+**Safe rule for CI/CD:** builds must completely eliminate the `ZGenerational` string from **effective JVM options**. Successful startup on JDK 24/25 **does not guarantee** the same configuration will start on JDK 26/27.
 
-### 4.1. Phép thử nhanh không cần ứng dụng
+### 4.1. Quick Check Without an Application
 
 ```bash
-# Dùng đúng java của JDK mục tiêu.
+# Use the exact java binary of the target JDK.
 java --version
 
-# ĐÚNG: chọn Generational ZGC và in thông tin GC.
+# CORRECT: selects Generational ZGC and prints GC info.
 java -XX:+UseZGC -Xlog:gc=info -version
 ```
 
-Dòng log có thể cho biết collector là `The Z Garbage Collector`; trên JDK 24+ nó chỉ có mode generational. Không cần `-XX:+ZGenerational` để đạt điều đó.
+The log line can confirm the collector is `The Z Garbage Collector`; on JDK 24+, it only has generational mode. `-XX:+ZGenerational` is not needed to achieve this.
 
-Chỉ trong **môi trường kiểm thử**, có thể chạy lệnh sau để quan sát sự khác biệt giữa các bản Java (không dùng làm production command):
+Only in a **test environment**, you can run the following command to observe differences across Java versions (do not use as a production command):
 
 ```bash
-# LỆNH CŨ ĐỂ THỬ KHẢ NĂNG TƯƠNG THÍCH CỜ, KHÔNG KHUYẾN NGHỊ.
+# LEGACY COMMAND TO TEST FLAG COMPATIBILITY, NOT RECOMMENDED.
 java -XX:+UseZGC -XX:-ZGenerational -version
 ```
 
-Nếu nó chỉ in warning rồi tiếp tục, **đừng kết luận mode non-generational vẫn được hỗ trợ**. Nếu JVM từ chối, hãy bỏ cờ cũ từ nơi cấu hình được ghép. Đừng cố thêm `-XX:+IgnoreUnrecognizedVMOptions` để “giấu” lỗi trong production: nó có thể che cả những lỗi cấu hình JVM quan trọng khác.
+If it prints a warning and continues, **do not conclude that non-generational mode is still supported**. If the JVM rejects it, remove the old flag from where the configuration is assembled. Do not add `-XX:+IgnoreUnrecognizedVMOptions` to "hide" errors in production: it can mask other critical JVM configuration mistakes.
 
-## 5. Generational ZGC hoạt động như thế nào?
+## 5. How Does Generational ZGC Work?
 
-Generational ZGC là garbage collector ưu tiên **độ trễ thấp**, thực hiện phần lớn công việc nặng đồng thời với application threads. “Generational” nghĩa là phân biệt object theo độ tuổi nhằm tập trung nhiều chu kỳ thu gom vào những object ngắn hạn.
+Generational ZGC is a **low-latency**-focused garbage collector that performs most heavy work concurrently with application threads. "Generational" means distinguishing objects by age to concentrate more collection cycles on short-lived objects.
 
 ```text
-     Object được cấp phát
+     Object is allocated
              │
              ▼
        YOUNG GENERATION
              │
-       ├─ chết sớm → thu gom
+       ├─ dies early → collected
        │
-       └─ sống qua các lần GC phù hợp
+       └─ survives eligible GC cycles
                   │
             tenuring / aging
                   │
                   ▼
            OLD GENERATION
                   │
-            tồn tại dài hơn
+            longer-lived
                   │
                   ▼
-        thu gom khi cần thiết
+        collected when needed
 ```
 
-ZGC theo dõi các tham chiếu và duy trì metadata để collection diễn ra an toàn khi ứng dụng vẫn hoạt động. Khi thích hợp, các đợt **minor collections** tập trung vào young generation; các hoạt động **major collections** xử lý phạm vi lớn hơn, bao gồm old generation. JVM điều chỉnh kích thước generations, số GC threads và các ngưỡng chuyển tuổi theo tải.
+ZGC tracks references and maintains metadata so collection proceeds safely while the application continues running. When appropriate, **minor collections** focus on the young generation; **major collections** cover a broader scope, including the old generation. The JVM adjusts generation sizes, GC thread counts, and aging thresholds according to load.
 
-**Không được hiểu:** “young = một vùng RAM cố định”, “old = không bao giờ được thu gom” hoặc “major GC = luôn dừng toàn bộ ứng dụng rất lâu”. ZGC dùng các cơ chế concurrent riêng của nó và các định nghĩa/nhật ký GC cần được đọc theo đúng collector.
+**Do not assume:** "young = a fixed RAM region," "old = never collected," or "major GC = always pauses the entire application for a long time." ZGC uses its own concurrent mechanisms, and GC definitions and logs must be interpreted according to the collector itself.
 
-### 5.1. Tại sao generational thường hữu ích?
+### 5.1. Why Is Generational Usually Helpful?
 
-Với workload xử lý HTTP requests:
+For HTTP request-processing workloads:
 
-- Nhiều `String`, DTO, buffer, collection nhỏ chỉ sống qua một request.
-- Session/cache/metadata ứng dụng có thể sống nhiều phút hoặc giờ.
-- Nếu hệ thống phải xử lý lặp lại toàn bộ lượng object đã sống lâu trong mọi chu kỳ, chi phí collector có thể cao.
-- Theo dõi young/old cho phép collector tập trung nguồn lực vào vùng phát sinh nhiều garbage.
+- Many `String`s, DTOs, buffers, and small collections live only for a single request.
+- Sessions, caches, and application metadata may live for minutes or hours.
+- If the system had to repeatedly process the entire pool of long-lived objects in every cycle, collector overhead could be high.
+- Tracking young/old lets the collector focus resources on the area generating the most garbage.
 
-Đổi lại, việc theo dõi generations và các tham chiếu giữa generations cũng **tốn CPU, metadata và barrier work**. Không coi Generational ZGC là “miễn phí” hay là lựa chọn nhanh nhất cho mọi workload, đặc biệt khi ứng dụng CPU-bound hoặc bị giới hạn memory nghiêm ngặt.
+In return, tracking generations and inter-generational references also **costs CPU, metadata, and barrier work**. Do not treat Generational ZGC as "free" or the fastest choice for every workload, especially when an application is CPU-bound or tightly memory-constrained.
 
-## 6. Hai loại “mặc định” dễ nhầm
+## 6. Two Kinds of "Default" Easy to Confuse
 
-| Câu nói | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “Từ JDK 23, **khi dùng ZGC** thì generational là mode mặc định.” | **Đúng** | JEP 474 đổi default mode trong ZGC |
-| “Từ JDK 24, **chỉ còn generational ZGC**.” | **Đúng** | JEP 490 xóa mode non-generational |
-| “Từ JDK 24, mọi ứng dụng Java tự chạy ZGC.” | **Sai** | JVM vẫn lựa chọn GC theo policy/default nếu không `-XX:+UseZGC` |
-| “`-XX:+UseZGC` là đủ để chọn Generational ZGC trên JDK 24+.” | **Đúng** | Không cần `ZGenerational` |
-| “`-XX:-ZGenerational` từ JDK 24 trở lên chuyển sang G1.” | **Sai** | Option bị loại bỏ, không phải GC selector |
-| “`-XX:+ZGenerational` vẫn nên giữ vì JDK 25 chỉ cảnh báo.” | **Sai** | Compatibility warning không phải API ổn định và JDK mới có thể từ chối |
+| "Since JDK 23, **when using ZGC**, generational is the default mode." | **True** | JEP 474 changed the default mode inside ZGC |
+| "Since JDK 24, **only generational ZGC remains**." | **True** | JEP 490 removed non-generational mode |
+| "Since JDK 24, every Java application runs ZGC automatically." | **False** | The JVM still picks a GC by policy/default without `-XX:+UseZGC` |
+| "`-XX:+UseZGC` is enough to select Generational ZGC on JDK 24+." | **True** | No `ZGenerational` needed |
+| "`-XX:-ZGenerational` on JDK 24+ switches to G1." | **False** | The option was removed, and it was never a GC selector |
+| "`-XX:+ZGenerational` should still be kept because JDK 25 only warns." | **False** | Compatibility warnings are not a stable API, and newer JDKs can reject it |
 
-Các kiến thức lịch sử ở đây phục vụ **đọc cấu hình cũ để loại bỏ**, không phải dùng lại non-generational ZGC.
+The historical details here serve **to read legacy configurations for removal**, not to reuse non-generational ZGC.
 
-## 7. Một cấu hình ZGC tối thiểu còn đúng
+## 7. A Minimal Still-Valid ZGC Configuration
 
-Ví dụ cho dịch vụ JVM HotSpot JDK 24+:
+Example for a HotSpot JDK 24+ JVM service:
 
 ```bash
 java -XX:+UseZGC \
@@ -198,17 +198,17 @@ java -XX:+UseZGC \
      -jar service.jar
 ```
 
-Giải thích:
+Explanation:
 
-- `-XX:+UseZGC`: chọn collector; nó **luôn generational** ở JDK 24+.
-- `-Xms512m`: đặt heap initial/minimum theo option và implementation.
-- `-Xmx2g`: giới hạn trên của Java heap; đây là một **đòn bẩy tuning chính** của ZGC.
-- `-Xlog:gc*`: ghi GC logs để kiểm chứng collection, xem nguyên nhân chu kỳ và heap usage.
-- `gc.log`: cần quyền ghi và chính sách log rotation tương ứng production.
+- `-XX:+UseZGC`: selects the collector; it is **always generational** in JDK 24+.
+- `-Xms512m`: sets initial/minimum heap according to the option and implementation.
+- `-Xmx2g`: upper limit of the Java heap; this is a **primary tuning lever** for ZGC.
+- `-Xlog:gc*`: writes GC logs to verify collection, inspect cycle causes, and track heap usage.
+- `gc.log`: requires write permissions and an appropriate production log rotation policy.
 
-Đây là **ví dụ kích thước heap**, không phải khuyến nghị mặc định cho mọi dịch vụ. Chọn `-Xmx` dựa trên **live set**, allocation rate, p99 latency, concurrency và tổng memory limit/container. ZGC cần **headroom** để allocation tiếp tục trong lúc collection diễn ra; heap quá sát live set có thể làm application phải chờ vì thiếu bộ nhớ cấp phát.
+This is a **heap size example**, not a default recommendation for every service. Choose `-Xmx` based on **live set**, allocation rate, p99 latency, concurrency, and total memory/container limits. ZGC needs **headroom** so allocation can proceed while collection runs; a heap too tight against the live set can force the application to wait due to memory exhaustion.
 
-### 7.1. `SoftMaxHeapSize` không phải cờ thay thế `ZGenerational`
+### 7.1. `SoftMaxHeapSize` Is Not a Replacement for `ZGenerational`
 
 ```bash
 java -XX:+UseZGC -Xms512m -Xmx2g \
@@ -216,27 +216,27 @@ java -XX:+UseZGC -Xms512m -Xmx2g \
      -jar service.jar
 ```
 
-`-XX:SoftMaxHeapSize` là **mục tiêu mềm**: ZGC cố giữ heap dưới mức đó, nhưng được phép vượt tới `-Xmx` khi cần để tránh allocation stalls. Nó **không** đặt kích thước cố định cho young generation hoặc old generation và **không** bật non-generational mode. Giá trị cần lựa chọn qua đo đạc, không tự động đặt bằng một tỷ lệ phần trăm cố định.
+`-XX:SoftMaxHeapSize` is a **soft target**: ZGC tries to keep the heap below that level, but is permitted to exceed it up to `-Xmx` when needed to avoid allocation stalls. It **does not** pin the size of the young or old generation and **does not** enable non-generational mode. The value should be chosen via measurement, not set automatically to a fixed percentage.
 
-### 7.2. `ZUncommit` vẫn là chức năng khác, không phải cờ bị xóa
+### 7.2. `ZUncommit` Is a Different Feature, Not a Removed Flag
 
-Theo tài liệu Oracle JDK 24, ZGC có thể trả vùng heap không sử dụng về OS. Cơ chế này được điều khiển bằng `ZUncommit` và `ZUncommitDelay`:
+According to Oracle JDK 24 documentation, ZGC can return unused heap regions to the OS. This mechanism is controlled via `ZUncommit` and `ZUncommitDelay`:
 
 ```bash
-# Tùy chọn khi có mục tiêu latency/memory cụ thể, không bắt buộc.
+# Optional when targeting specific latency/memory goals, not mandatory.
 java -XX:+UseZGC -Xms512m -Xmx2g \
      -XX:-ZUncommit -jar service.jar
 ```
 
-**Phân biệt:** **`ZGenerational` đã bị loại bỏ**, còn **`ZUncommit`** là một tùy chọn ZGC khác vẫn được mô tả trong tài liệu JDK 24 và những bản mới hơn. Không xóa bừa mọi flag bắt đầu bằng `Z` khi chuyển JDK.
+**Distinguish:** **`ZGenerational` has been removed**, whereas **`ZUncommit`** is a different ZGC option still documented in JDK 24 and newer releases. Do not blindly delete every flag starting with `Z` when upgrading JDKs.
 
-Nếu `-Xms` bằng `-Xmx`, việc uncommit heap dưới mức `-Xms` sẽ không xảy ra. Cấu hình `-Xms = -Xmx` cộng `-XX:+AlwaysPreTouch` có thể hữu ích cho workload ưu tiên latency rất thấp, nhưng đánh đổi **thời gian khởi động và memory commitment**. Hãy đo thay vì áp dụng mặc định.
+If `-Xms` equals `-Xmx`, uncommitting heap below `-Xms` will not occur. Combining `-Xms = -Xmx` with `-XX:+AlwaysPreTouch` can be useful for workloads prioritizing ultra-low latency, at the cost of **startup time and memory commitment**. Measure rather than applying by default.
 
-## 8. Ví dụ ứng dụng Java để thực hành kiểm tra GC
+## 8. Java Application Example for Practicing GC Verification
 
-Chương trình sau không dùng API mới, preview hoặc phụ thuộc ngoài. Nó cấp phát một lượng object ngắn hạn và giữ lại một số ít object để mô phỏng workload có hai nhóm tuổi thọ.
+The following program uses no new APIs, preview features, or external dependencies. It allocates a batch of short-lived objects while retaining a small number of objects to simulate a workload with two lifetime groups.
 
-**Tệp:** `ZgcFlagMigrationDemo.java`
+**File:** `ZgcFlagMigrationDemo.java`
 
 ```java
 public class ZgcFlagMigrationDemo {
@@ -246,7 +246,7 @@ public class ZgcFlagMigrationDemo {
         int blocks = args.length == 0
                 ? 10_000 : Integer.parseInt(args[0]);
 
-        // Giữ lại khoảng 2 MiB dữ liệu khi vòng lặp hoàn tất.
+        // Retain roughly 2 MiB of data when the loop finishes.
         byte[][] ring = new byte[32][];
         long checksum = 0;
 
@@ -254,25 +254,25 @@ public class ZgcFlagMigrationDemo {
             byte[] data = new byte[64 * 1024];
             data[0] = (byte) i;
 
-            // Object cũ trong vị trí này trở thành garbage.
+            // The old object in this slot becomes garbage.
             ring[i % ring.length] = data;
             checksum += data[0] & 0xff;
         }
 
-        retained = ring; // Tránh ứng dụng loại bỏ tham chiếu sống.
+        retained = ring; // Prevent the optimizer from eliminating the live reference.
         System.out.println("blocks=" + blocks
                 + ", checksum=" + checksum);
     }
 }
 ```
 
-Compile với source level ổn định:
+Compile at a stable source level:
 
 ```bash
 javac --release 21 ZgcFlagMigrationDemo.java
 ```
 
-Chạy bằng đúng **JVM JDK 24 trở lên**:
+Run with an actual **JDK 24 or newer JVM**:
 
 ```bash
 java -XX:+UseZGC \
@@ -281,77 +281,77 @@ java -XX:+UseZGC \
      ZgcFlagMigrationDemo 10000
 ```
 
-Khi `blocks=10000`, tổng lượng mảng `byte[]` được cấp phát trong vòng lặp vào khoảng **625 MiB** (không tính headers và mảng khác), còn `ring` chỉ giữ 32 mảng gần cuối. Điều này giúp GC có cơ hội chạy khi heap giới hạn 256 MiB. **Không được hứa** số minor/major cycles hay thời gian pause cụ thể: JIT, collector, heap ergonomics, OS, mức tải và thời điểm chạy đều có thể ảnh hưởng.
+When `blocks=10000`, the total `byte[]` arrays allocated in the loop amount to about **625 MiB** (excluding headers and other arrays), while `ring` retains only the last 32 arrays. This gives the GC an opportunity to run when the heap is capped at 256 MiB. **No specific count** of minor/major cycles or pause durations can be guaranteed: JIT, collector, heap ergonomics, OS, system load, and runtime timing all affect behavior.
 
-Trường hợp không thấy hoạt động GC như mong đợi, tăng lượng việc ở **môi trường thử nghiệm có kiểm soát**, xem heap logs và tránh lấy một lần chạy để kết luận về hiệu năng collector.
+If you do not observe the expected GC activity, increase the workload in a **controlled test environment**, inspect heap logs, and avoid drawing collector performance conclusions from a single run.
 
-### 8.1. Chạy cùng bytecode trên hai phiên bản JDK
+### 8.1. Running the Same Bytecode on Two JDK Versions
 
-Có thể dùng cùng file `.class` tạo bằng `--release 21` để thử JVM 21 và 24/25/26/27, miễn runtime và module tương thích. Đối chiếu các flag **theo phiên bản**, không dùng một bộ flag chung đã lỗi thời:
+You can use the same `.class` file compiled with `--release 21` to test JDK 21 and 24/25/26/27, provided the runtime and modules are compatible. Match the flags **per version**, rather than sharing an obsolete flag set:
 
 ```bash
-# Lịch sử: nếu CẦN nghiên cứu Generational ZGC trên JDK 21.
-# KHÔNG dùng mẫu này cho JDK 24+.
+# Historical: only if NEEDING to study Generational ZGC on JDK 21.
+# DO NOT use this pattern on JDK 24+.
 java -XX:+UseZGC -XX:+ZGenerational ZgcFlagMigrationDemo
 
-# JDK 24+: không có ZGenerational.
+# JDK 24+: no ZGenerational.
 java -XX:+UseZGC ZgcFlagMigrationDemo
 ```
 
-Mục tiêu là xác minh **khả năng khởi động và kết quả chương trình**, không giả định performance giữa hai JDK chỉ khác duy nhất JEP 490. Những JDK đó có nhiều thay đổi compiler, GC và runtime khác.
+The goal is to verify **startup capability and program output**, not to assume performance differences between two JDKs stem solely from JEP 490. Those JDKs contain many other compiler, GC, and runtime changes.
 
-## 9. Tìm cờ cũ trong nơi cấu hình thực sự có hiệu lực
+## 9. Finding Old Flags Where Configurations Actually Take Effect
 
-`ZGenerational` thường không nằm trong Java source. Nó có thể đến từ entrypoint, container, service manager, chart triển khai hoặc môi trường của JVM.
+`ZGenerational` rarely lives in Java source code. It can come from entrypoints, containers, service managers, deployment charts, or the JVM environment.
 
-| Vị trí có thể chứa cờ | Ví dụ | Rủi ro |
+| Places That May Contain Flags | Example | Risk |
 | --- | --- | --- |
-| Shell launch script | `java -XX:+ZGenerational ...` | Script cũ dính theo JDK mới |
-| `JAVA_TOOL_OPTIONS` | Env tự được VM đọc | Ảnh hưởng nhiều process Java và các lần chạy qua JNI |
-| `JDK_JAVA_OPTIONS` | Env được Java launcher đọc | Thêm flag không thấy trong script chính |
-| `JAVA_OPTS`/`JVM_OPTS` | Biến **quy ước của ứng dụng**, không phải option chuẩn JVM | Entrypoint/service có thể chèn tùy chọn từ biến này |
-| Dockerfile / Compose | `ENV ...`, `command:`, `entrypoint:` | Layer cũ vẫn mang cờ sau khi thay base image |
-| Kubernetes / Helm | `env:`, `args:`, values templates | Deployment template dùng chung nhiều services |
-| Systemd | `ExecStart`, `Environment`, EnvironmentFile | Service restart trên host khác version có thể fail |
-| Maven/Gradle/JVM test fork | Surefire `argLine`, Gradle `jvmArgs`, IDE Run Configuration | Build thành công nhưng test hoặc ứng dụng không chạy |
-| Monitoring/agent launcher | Wrapper/daemon flags | Cờ được ghép từ nơi ít người kiểm tra |
+| Shell launch script | `java -XX:+ZGenerational ...` | Old scripts carried over to a new JDK |
+| `JAVA_TOOL_OPTIONS` | Env automatically read by the VM | Affects multiple Java processes and JNI launches |
+| `JDK_JAVA_OPTIONS` | Env read by the Java launcher | Injects flags invisible in the main script |
+| `JAVA_OPTS`/`JVM_OPTS` | **Application-convention** variables, not standard JVM options | Entrypoint/service scripts may inject options from these variables |
+| Dockerfile / Compose | `ENV ...`, `command:`, `entrypoint:` | Old layers still carry the flag after updating the base image |
+| Kubernetes / Helm | `env:`, `args:`, values templates | Shared deployment templates across multiple services |
+| Systemd | `ExecStart`, `Environment`, EnvironmentFile | Service restarts on hosts with newer versions can fail |
+| Maven/Gradle/JVM test forks | Surefire `argLine`, Gradle `jvmArgs`, IDE Run Configuration | Build succeeds but tests or application fail to run |
+| Monitoring/agent launchers | Wrapper/daemon flags | Flags assembled from places rarely inspected |
 
-Lưu ý: `JAVA_TOOL_OPTIONS` và `JDK_JAVA_OPTIONS` là hai cơ chế JDK có hành vi riêng; `JAVA_OPTS` chỉ có tác dụng nếu entrypoint hoặc build tool **tự đọc biến này**. Không nên coi `JAVA_OPTS` là system property Java chuẩn.
+Note: `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` are two JDK mechanisms with distinct behaviors; `JAVA_OPTS` takes effect only if the entrypoint or build tool **reads it explicitly**. `JAVA_OPTS` should not be treated as a standard Java system property.
 
-### 9.1. Tìm trong mã cấu hình do đội sở hữu
+### 9.1. Searching Configuration Code Owned by Your Team
 
-Ví dụ chạy trong thư mục cấu hình triển khai của **chính dự án**:
+Example run inside your **project's** deployment configuration directories:
 
 ```bash
 # Linux/macOS:
 grep -R -n -- 'ZGenerational' ./deploy ./scripts ./config
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-ChildItem .\deploy, .\scripts, .\config -File -Recurse |
     Select-String -Pattern 'ZGenerational'
 ```
 
-Hãy điều chỉnh các đường dẫn theo dự án thật. **Đừng chỉ sửa một file `Dockerfile`** nếu Helm chart còn thêm `ZGenerational` lúc chạy. Trong một deployment, so sánh **effective command line** và các env variables cuối cùng trong process.
+Adjust paths to match your actual project. **Do not edit only a `Dockerfile`** if a Helm chart still injects `ZGenerational` at runtime. In a deployment, compare the **effective command line** and final environment variables inside the running process.
 
-Không ghi lộ secrets/tokens từ environment vào log CI chỉ để tìm flag. Chỉ cần xác định chỗ đặt `ZGenerational` và bản JDK thực sự được dùng.
+Do not leak secrets/tokens from the environment into CI logs merely to search for flags. Only identify where `ZGenerational` is set and which JDK release is actually used.
 
-## 10. Chẩn đoán startup warning hoặc lỗi VM
+## 10. Diagnosing Startup Warnings or VM Errors
 
-### 10.1. Kiểm tra runtime thực tế
+### 10.1. Checking the Actual Runtime
 
 ```bash
 java --version
 
-# Kiểm tra collector được chọn khi chạy một tiến trình đơn giản.
+# Check which collector is selected when running a simple process.
 java -XX:+UseZGC -Xlog:gc=info -version
 ```
 
-Nếu chạy trong Docker/Kubernetes, **thực hiện với image/runtime đã deploy**, không chỉ trên máy dev. `java --version` của máy build có thể khác JVM của container, JVM do server launch hoặc Gradle test worker.
+If running in Docker/Kubernetes, **execute this against the deployed image/runtime**, not just a developer laptop. `java --version` on a build machine can differ from the container's JVM, a server-launched JVM, or a Gradle test worker.
 
-Trên HotSpot, có thể xem process còn sống:
+On HotSpot, you can inspect a live process:
 
 ```bash
 jcmd <PID> VM.command_line
@@ -359,73 +359,73 @@ jcmd <PID> VM.flags
 jcmd <PID> GC.heap_info
 ```
 
-`<PID>` là **placeholder**, thay bằng PID của Java process cần chẩn đoán. Output có thể khác theo build/JDK; `VM.command_line` không nhất thiết cho thấy mọi env flag nếu ứng dụng launcher tự biến đổi. Kết hợp kiểm tra effective configuration, stderr startup và GC logs.
+`<PID>` is a **placeholder**; replace it with the PID of the Java process being diagnosed. Output can vary by build/JDK; `VM.command_line` may not show every environment flag if an application launcher transforms options itself. Combine checks across effective configuration, startup stderr, and GC logs.
 
-### 10.2. Ma trận xử lý triệu chứng
+### 10.2. Symptom Troubleshooting Matrix
 
-| Quan sát | Khả năng | Hành động |
+| Observation | Likely Cause | Action |
 | --- | --- | --- |
-| `Ignoring option ZGenerational; support was removed in 24.0` | VM còn parser tương thích, **bỏ qua cờ cũ** | **Xóa cờ** ngay; không chờ đến khi runtime từ chối |
-| `Unrecognized VM option 'ZGenerational'` | Runtime mới không còn nhận option | Xóa cả `+ZGenerational` và `-ZGenerational` khỏi mọi nguồn |
-| JVM vẫn chạy nhưng ứng dụng đòi non-generational | Mode đó **không có** từ JDK 24 | Thiết kế lại GC policy/benchmark, không tìm flag thay thế tương đương |
-| Không thấy `Using The Z Garbage Collector` trong `-Xlog:gc` | JVM không dùng ZGC hoặc log cấu hình khác | Xác nhận `-XX:+UseZGC`, version, logs, flags thực tế |
-| JVM báo conflicting GC options | Chọn đồng thời nhiều collectors như G1 và ZGC | Chọn đúng **một** GC theo cấu hình mục tiêu |
-| GC latency/RSS thay đổi sau nâng JDK | Workload, heap ergonomics, VM thay đổi, không nhất thiết do `ZGenerational` | So sánh dữ liệu và GC logs giữa builds |
-| Build PASS nhưng deploy fail | Compile không kiểm tra VM flags của process production | Bổ sung smoke test startup với effective VM options |
+| `Ignoring option ZGenerational; support was removed in 24.0` | VM still has a compatibility parser, **ignores old flag** | **Remove flag** immediately; do not wait until the runtime rejects it |
+| `Unrecognized VM option 'ZGenerational'` | Newer runtime no longer recognizes the option | Remove both `+ZGenerational` and `-ZGenerational` from all sources |
+| JVM starts, but application demands non-generational | That mode **does not exist** as of JDK 24 | Redesign GC policy/benchmarks; do not look for an equivalent replacement flag |
+| `Using The Z Garbage Collector` missing from `-Xlog:gc` | JVM is not using ZGC or log config differs | Verify `-XX:+UseZGC`, version, logs, and effective flags |
+| JVM reports conflicting GC options | Multiple collectors like G1 and ZGC selected together | Select exactly **one** GC for the target configuration |
+| GC latency/RSS changed after JDK upgrade | Workload, heap ergonomics, or VM changed, not necessarily `ZGenerational` | Compare metrics and GC logs across builds |
+| Build PASSES but deploy FAILS | Compilation does not validate production process VM flags | Add a startup smoke test with effective VM options |
 
-**Không khuyến nghị:** đặt `-XX:+IgnoreUnrecognizedVMOptions` vào toàn bộ production fleet như workaround. Cách này có thể che lỗi gõ sai các GC, memory hoặc security options khác. Hãy kiểm soát flag theo version, loại bỏ option không còn được hỗ trợ và để JVM báo lỗi cấu hình thật sự.
+**Not recommended:** adding `-XX:+IgnoreUnrecognizedVMOptions` across the production fleet as a workaround. This can hide typos in other GC, memory, or security options. Manage flags by version, remove unsupported options, and let the JVM surface real configuration errors.
 
-## 11. Tối ưu heap sau khi bỏ cờ: đo thay vì tìm mode thay thế
+## 11. Optimizing the Heap After Removing the Flag: Measure Instead of Hunting for a Replacement Mode
 
-Khi một ứng dụng từ JDK 21/22 non-generational ZGC chuyển sang JDK 24+, **cơ chế GC đã thay đổi**. Xóa `-ZGenerational` là bước bắt buộc, nhưng còn phải đánh giá hiệu năng:
+When an application moves from JDK 21/22 non-generational ZGC to JDK 24+, **the GC mechanism has changed**. Removing `-ZGenerational` is mandatory, and performance must also be evaluated:
 
-1. **Live set:** số byte object vẫn sống khi một chu kỳ GC hoàn tất.
-2. **Allocation rate:** object mới được cấp phát nhanh đến đâu; có spike không?
-3. **Heap headroom:** phần dung lượng trống cho application cấp phát trong khi GC chạy concurrent.
-4. **Allocation stalls:** thread ứng dụng phải chờ GC cấp thêm dung lượng hay chưa?
-5. **CPU competition:** GC threads và application threads tranh CPU trong container có quota nhỏ hay không?
-6. **Latency mục tiêu:** p95/p99/p99.9 quan trọng hơn thông số “pause trung bình” trong dịch vụ đòi phản hồi nhanh.
-7. **Memory footprint:** heap committed, RSS, native memory và cgroup limit không hoàn toàn đồng nghĩa.
+1. **Live set:** bytes of objects remaining alive after a GC cycle finishes.
+2. **Allocation rate:** how fast new objects are allocated; are there spikes?
+3. **Heap headroom:** free space available for application allocations while GC runs concurrently.
+4. **Allocation stalls:** are application threads waiting for GC to free space?
+5. **CPU competition:** do GC threads and application threads contend for CPU in a container with a small quota?
+6. **Target latency:** p95/p99/p99.9 matter more than "average pause" in latency-sensitive services.
+7. **Memory footprint:** committed heap, RSS, native memory, and cgroup limits are not identical.
 
-### 11.1. Ba cấu hình minh họa (không phải kết luận sẵn)
+### 11.1. Three Illustrative Configurations (Not Prescriptive Defaults)
 
 ```bash
-# A: Baseline đơn giản cho service 2 GiB heap.
+# A: Simple baseline for a 2 GiB heap service.
 java -XX:+UseZGC -Xmx2g -jar app.jar
 
-# B: Có mục tiêu mềm dưới giới hạn cứng, giữ khoảng trống cho spike.
+# B: Soft target below the hard cap, leaving room for spikes.
 java -XX:+UseZGC -Xms512m -Xmx2g \
      -XX:SoftMaxHeapSize=1536m -jar app.jar
 
-# C: Ưu tiên latency, tránh heap uncommit liên tục.
+# C: Prioritizing latency, avoiding frequent heap uncommit.
 java -XX:+UseZGC -Xms2g -Xmx2g \
      -XX:+AlwaysPreTouch -jar app.jar
 ```
 
-So sánh cùng ứng dụng, cùng JVM build/OS/CPU, cùng memory quota, concurrency và workload. **Cấu hình C** tiêu thụ/chuẩn bị memory lớn hơn từ startup; không phù hợp mặc định cho môi trường scale-to-zero hoặc container thiếu RAM. **B** không bảo đảm RSS luôn dưới 1,5 GiB vì soft heap limit không phải tổng process memory cap.
+Compare the same application, same JVM build/OS/CPU, same memory quota, concurrency, and workload. **Configuration C** consumes/commits more memory from startup; it is not suitable by default for scale-to-zero environments or RAM-constrained containers. **B** does not guarantee RSS stays under 1.5 GiB because the soft heap limit is not a total process memory cap.
 
-### 11.2. ZGC không phải lựa chọn tốt nhất tuyệt đối
+### 11.2. ZGC Is Not Always the Best Choice
 
-Generational ZGC đặt ưu tiên lớn vào **low latency** và mở rộng khả năng hoạt động concurrent. Với một ứng dụng chú trọng **throughput** hoặc memory footprint hơn tail latency, G1/Parallel GC hoặc GC khác được JVM hỗ trợ có thể hợp lý hơn.
+Generational ZGC places high priority on **low latency** and expanding concurrent work. For an application prioritizing **throughput** or memory footprint over tail latency, G1, Parallel GC, or another JVM-supported GC may be more appropriate.
 
-Đừng chuyển collector chỉ vì thấy cờ `ZGenerational` bị remove. Quyết định phải dựa trên SLO, workload, CPU/memory budget và benchmark. Nếu chuyển từ ZGC sang G1, dùng `-XX:+UseG1GC` theo tài liệu runtime đích và **bỏ `-XX:+UseZGC`**, không dùng `-XX:-ZGenerational`.
+Do not switch collectors simply because `ZGenerational` was removed. Decisions must be grounded in SLOs, workload, CPU/memory budgets, and benchmarks. If switching from ZGC to G1, use `-XX:+UseG1GC` per the target runtime docs and **remove `-XX:+UseZGC`**, never using `-XX:-ZGenerational`.
 
-## 12. Kiểm thử CI/CD đa JDK để không tái phát lỗi
+## 12. Multi-JDK CI/CD Testing to Prevent Regressions
 
-Giả sử đội ngũ triển khai đồng thời JDK 21 và JDK 25/27 trong một giai đoạn nâng cấp. **Không cố dùng chung một bộ flags cũ** nếu chúng mang ý nghĩa khác nhau theo release.
+Suppose a team runs both JDK 21 and JDK 25/27 during an upgrade phase. **Do not force a single legacy flag set across both** if those flags mean different things across releases.
 
 ```text
              Source / application artifact
                          │
-               Chọn runtime target
+               Select target runtime
                          │
               ┌──────────┴───────────┐
               │                      │
        Legacy JDK 21            JDK 24+
-      (nếu còn dùng)           (chiến lược mới)
+      (if still used)         (new strategy)
               │                      │
-  quyết định GC mode          -XX:+UseZGC
-  theo yêu cầu riêng          không ZGenerational
+  choose GC mode per          -XX:+UseZGC
+  explicit requirement        no ZGenerational
               │                      │
               └──────────┬───────────┘
                          │
@@ -433,81 +433,81 @@ Giả sử đội ngũ triển khai đồng thời JDK 21 và JDK 25/27 trong m�
                          │
             API/integration/load test
                          │
-             Deploy và quan sát SLO
+             Deploy and monitor SLO
 ```
 
-### 12.1. Checklist tự động hóa
+### 12.1. Automation Checklist
 
-- **Ghi runtime JDK thực tế:** `java --version` trong mỗi runtime image/runner, không chỉ máy build.
-- **Kiểm tra flag text:** cấm `ZGenerational` trong template/env của deployment nhắm JDK 24+.
-- **Kiểm thử khởi động:** chạy một Java command ngắn sử dụng chính flags JVM thực tế; phát hiện `Unrecognized VM option`.
-- **Kiểm tra collector:** bật `-Xlog:gc` trong môi trường thử; xác minh ZGC được chọn nếu đó là yêu cầu.
-- **Giữ codebase độc lập GC mode:** compile một lần với `--release` thích hợp và test ở các JVM mục tiêu; không biến flag runtime thành flag compiler.
-- **Theo dõi hiệu năng:** cùng load generator, traffic mix, dữ liệu và container limits; ghi heap, pause metrics, allocation stalls, CPU và p99.
-- **Xem release notes của vendor:** việc một obsolete flag còn được cảnh báo/bỏ qua không phải hợp đồng đảm bảo ở bản mới.
-- **Bảo mật/vận hành:** giữ image/runtime đang được vá bảo mật, có rollback và quan sát GC sau rollout.
+- **Record actual JDK runtime:** run `java --version` inside every runtime image/runner, not just the build host.
+- **Check flag text:** forbid `ZGenerational` in deployment templates/env targeting JDK 24+.
+- **Startup test:** run a short Java command using the exact production JVM flags; catch `Unrecognized VM option`.
+- **Collector check:** enable `-Xlog:gc` in a test environment; verify ZGC is selected if required.
+- **Keep codebase GC-mode independent:** compile once with an appropriate `--release` and test on target JVMs; do not turn runtime flags into compiler flags.
+- **Monitor performance:** keep load generator, traffic mix, data, and container limits identical; record heap, pause metrics, allocation stalls, CPU, and p99.
+- **Review vendor release notes:** the fact that an obsolete flag still triggers a warning/ignore is not a contract guaranteed in newer releases.
+- **Security/operations:** keep images/runtimes on security-patched lines, with rollback plans and post-rollout GC observation.
 
-### 12.2. Ví dụ logic chọn flag theo bản JDK
+### 12.2. Example of Selecting Flags by JDK Version
 
-Trong quản trị triển khai, một phương án dễ bảo trì là giữ các cấu hình riêng:
+In deployment management, a maintainable approach is keeping separate configurations:
 
 ```text
-java21-options.conf   → các cờ có hiệu lực trên JDK 21
+java21-options.conf   → flags effective on JDK 21
 java25-options.conf   → -XX:+UseZGC -Xmx...
 java27-options.conf   → -XX:+UseZGC -Xmx...
 ```
 
-Khi target chỉ là JDK 24+, **đơn giản hóa thành một tập cờ không có `ZGenerational`** và kiểm thử theo đúng vendor/version. Nếu vẫn cần hỗ trợ JDK 21 trong thời gian chuyển đổi, cấu hình của nhánh đó nên được quản lý rõ và có kế hoạch ngừng sử dụng, không để cờ cũ rò sang JDK mới qua `JAVA_TOOL_OPTIONS`.
+Once targeting only JDK 24+, **simplify to a single flag set without `ZGenerational`** and test against the exact vendor/version. If JDK 21 still needs support during transition, manage that branch's configuration explicitly with a retirement plan, and prevent old flags from leaking to newer JDKs via `JAVA_TOOL_OPTIONS`.
 
-## 13. Những nhầm lẫn cần loại bỏ khỏi tài liệu cũ
+## 13. Misconceptions to Remove from Older Documentation
 
-| Nhận định không còn phù hợp | Sửa thành |
+| Outdated Statement | Correction |
 | --- | --- |
-| “Bật Generational ZGC trên Java mới bằng `+UseZGC +ZGenerational`.” | **JDK 24+: `-XX:+UseZGC` là đủ** |
-| “Muốn quay lại ZGC cổ điển, đặt `-ZGenerational`.” | **Không thể**: non-generational đã bị xóa từ JDK 24 |
-| “Java 24 vẫn hỗ trợ hai mode vì cờ cũ có warning.” | Warning chỉ có thể là cơ chế nhận diện **obsolete flag** |
-| “JDK 24 xóa cờ thì mọi build 24/25 đều crash ngay khi truyền cờ.” | Không chính xác: một số build **bỏ qua kèm warning**, bản mới hơn có thể crash |
-| “Không đặt `ZGenerational` nghĩa là quay về non-generational.” | **Sai**: ZGC JDK 24+ luôn generational |
-| “Generational ZGC là GC mặc định của mọi ứng dụng Java.” | **Sai**: phải phân biệt chọn GC với mode bên trong ZGC |
-| “Tất cả flag bắt đầu `Z` đã bị xóa.” | `ZUncommit`, `ZUncommitDelay` và các option ZGC khác vẫn có phạm vi sử dụng |
-| “`-XX:+IgnoreUnrecognizedVMOptions` là lời giải nâng cấp tốt.” | Nên **xóa option lỗi thời**, không vô hiệu hóa kiểm tra JVM flags |
-| “Cứ chọn ZGC sẽ giảm mọi p99 mà không cần thêm RAM.” | Phải có **headroom** và benchmark; collector có chi phí CPU/memory riêng |
+| "Enable Generational ZGC on modern Java with `+UseZGC +ZGenerational`." | **JDK 24+: `-XX:+UseZGC` is sufficient** |
+| "To revert to classic ZGC, set `-ZGenerational`." | **Impossible**: non-generational was removed in JDK 24 |
+| "Java 24 still supports two modes because the old flag emits a warning." | Warnings may just be the **obsolete flag** detection mechanism |
+| "Since JDK 24 removed the flag, every 24/25 build crashes immediately if passed." | Inaccurate: some builds **ignore with a warning**, while newer releases can fail |
+| "Omitting `ZGenerational` means reverting to non-generational." | **False**: JDK 24+ ZGC is always generational |
+| "Generational ZGC is the default GC for every Java application." | **False**: distinguish GC selection from ZGC's internal mode |
+| "All flags starting with `Z` have been removed." | `ZUncommit`, `ZUncommitDelay`, and other ZGC options remain applicable |
+| "`-XX:+IgnoreUnrecognizedVMOptions` is a good upgrade solution." | **Remove obsolete options** instead of disabling JVM flag validation |
+| "Simply choosing ZGC lowers every p99 without needing more RAM." | Requires **headroom** and benchmarking; the collector has its own CPU/memory costs |
 
-## 14. Câu hỏi tự đánh giá và bài thực hành
+## 14. Self-Assessment Questions and Exercises
 
-**Bài 1 — đọc bảng tương thích.** Trình bày trạng thái `ZGenerational` trên JDK 21, 22, 23, 24 và 27. Giải thích tại sao “được nhận nhưng bị bỏ qua” khác “được hỗ trợ và có tác dụng”.
+**Exercise 1 — Reading the compatibility table.** State the status of `ZGenerational` on JDK 21, 22, 23, 24, and 27. Explain why "recognized but ignored" differs from "supported and effective."
 
-**Bài 2 — sửa launch script.** Một script có:
+**Exercise 2 — Fixing a launch script.** A script contains:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational -Xmx4g -jar api.jar
 ```
 
-Hãy viết lại cho JDK 25/27 mà vẫn chọn ZGC. Nêu lý do không cần thêm `--enable-preview`.
+Rewrite it for JDK 25/27 while still selecting ZGC. State why `--enable-preview` is not needed.
 
-**Bài 3 — xử lý mode đã bị xóa.** Một service cũ chạy JDK 23 với `-XX:-ZGenerational` và throughput tốt. Khi chuyển JDK 26, nên làm gì ngoài việc xóa cờ để xác định collector/heap settings thích hợp?
+**Exercise 3 — Handling the removed mode.** A legacy service ran JDK 23 with `-XX:-ZGenerational` and good throughput. When moving to JDK 26, what should be done beyond removing the flag to determine appropriate collector/heap settings?
 
-**Bài 4 — tìm flag ẩn.** Một container chạy bình thường khi gọi `java --version` trên host nhưng báo `Unrecognized VM option ZGenerational` trong Kubernetes. Lập danh sách thứ tự kiểm tra Dockerfile, `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, Helm values và entrypoint.
+**Exercise 4 — Finding hidden flags.** A container runs fine when invoking `java --version` on the host, yet fails with `Unrecognized VM option ZGenerational` in Kubernetes. List the order to inspect the Dockerfile, `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, Helm values, and entrypoint.
 
-**Bài 5 — xác minh Generational ZGC.** Chạy `ZgcFlagMigrationDemo` bằng JDK 24+ với `-XX:+UseZGC -Xlog:gc*`, đọc GC logs và giải thích vì sao không nhất thiết nhìn thấy số lần minor/major bằng một con số định trước.
+**Exercise 5 — Verifying Generational ZGC.** Run `ZgcFlagMigrationDemo` on JDK 24+ with `-XX:+UseZGC -Xlog:gc*`, read the GC logs, and explain why you will not necessarily see a predetermined count of minor/major collections.
 
-**Bài 6 — heap headroom.** Với service có live set 1,5 GiB và các đợt allocation tăng đột biến, so sánh ý nghĩa `-Xmx=2g`, `-Xmx=4g` và `SoftMaxHeapSize`. Nêu vì sao soft max không thay cho hard memory limit.
+**Exercise 6 — Heap headroom.** For a service with a 1.5 GiB live set and sudden allocation spikes, compare the meaning of `-Xmx=2g`, `-Xmx=4g`, and `SoftMaxHeapSize`. Explain why soft max does not replace a hard memory limit.
 
-**Bài 7 — phân biệt Java compiler và JVM.** Vì sao `javac --release 21` không khiến JVM 27 chấp nhận `-XX:-ZGenerational`? Tầng nào quyết định ý nghĩa của GC flag?
+**Exercise 7 — Distinguishing Java compiler and JVM.** Why does `javac --release 21` not make JVM 27 accept `-XX:-ZGenerational`? Which layer determines the meaning of GC flags?
 
-**Bài 8 — migration checklist.** Viết một test pipeline bảo đảm mọi image nhắm JDK 24+ không chứa `ZGenerational`, khởi động với đúng GC và không vi phạm p99 latency SLO sau nâng cấp.
+**Exercise 8 — Migration checklist.** Write a pipeline test ensuring no image targeting JDK 24+ contains `ZGenerational`, starts with the intended GC, and does not violate the p99 latency SLO after upgrade.
 
-## 15. Nguồn chính thức và dữ liệu kiểm chứng theo phiên bản
+## 15. Official Sources and Version-Specific Verification Data
 
-1. [OpenJDK JEP 439 — Generational ZGC](https://openjdk.org/jeps/439): chế độ generational được đưa vào từ Java 21, ban đầu là lựa chọn có thể bật.
-2. [OpenJDK JEP 474 — ZGC: Generational Mode by Default](https://openjdk.org/jeps/474): chuyển default mode của ZGC ở Java 23; deprecate non-generational mode.
-3. [OpenJDK JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): xóa mode non-generational trong Java 24.
-4. [Oracle JDK 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html): xác nhận `ZGenerational` đã bị remove; `-Xmx`, `SoftMaxHeapSize`, `ZUncommit`/delay, large pages và các hướng tối ưu còn áp dụng.
-5. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): xác nhận JEP 490 trong JDK 24, phân biệt với các tính năng preview.
-6. [Oracle JDK 23 — Available Collectors](https://docs.oracle.com/en/java/javase/23/gctuning/available-collectors.html): tài liệu lịch sử xác nhận JDK 23 mặc định generational và mode cũ deprecated, chỉ dùng để hiểu quá trình migrate.
-7. [Oracle JDK 27 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html): vẫn ghi nhận mốc loại bỏ non-generational ZGC tại JDK 24.
-8. [Oracle JDK 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cách chọn collector với `-XX:+UseZGC` cùng các ZGC tuning flags được hỗ trợ.
-9. [Inside Java — Introducing Generational ZGC](https://inside.java/2023/11/28/gen-zgc-explainer/): mô tả nguyên tắc generations, memory headroom và phương pháp đo GC.
-10. [JDK 24/25/26/27 — Ví dụ output theo JVM thực tế](https://ankurm.com/git.app/asmhatre/javademos/src/branch/main/docs/output/88-zgc-generational.txt): ví dụ một số build cảnh báo/bỏ qua `ZGenerational` ở JDK 24/25 nhưng từ chối ở 26/27. Dùng như dữ liệu quan sát **theo build**, không thay thế đặc tả chính thức.
+1. [OpenJDK JEP 439 — Generational ZGC](https://openjdk.org/jeps/439): generational mode introduced in Java 21, initially as an opt-in option.
+2. [OpenJDK JEP 474 — ZGC: Generational Mode by Default](https://openjdk.org/jeps/474): switched ZGC's default mode in Java 23; deprecated non-generational mode.
+3. [OpenJDK JEP 490 — ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): removed non-generational mode in Java 24.
+4. [Oracle JDK 24 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html): confirms `ZGenerational` was removed; `-Xmx`, `SoftMaxHeapSize`, `ZUncommit`/delay, large pages, and tuning guidance remain applicable.
+5. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): confirms JEP 490 in JDK 24, distinct from preview features.
+6. [Oracle JDK 23 — Available Collectors](https://docs.oracle.com/en/java/javase/23/gctuning/available-collectors.html): historical documentation confirming JDK 23 defaulted to generational with the old mode deprecated, for understanding migration only.
+7. [Oracle JDK 27 — Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-and-components.html): continues noting the removal of non-generational ZGC at JDK 24.
+8. [Oracle JDK 25 — The `java` Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): selecting the collector with `-XX:+UseZGC` along with supported ZGC tuning flags.
+9. [Inside Java — Introducing Generational ZGC](https://inside.java/2023/11/28/gen-zgc-explainer/): describes generational principles, memory headroom, and GC measurement methodology.
+10. [JDK 24/25/26/27 — Sample Output Across Real JVMs](https://ankurm.com/git.app/asmhatre/javademos/src/branch/main/docs/output/88-zgc-generational.txt): example showing some builds warn/ignore `ZGenerational` in JDK 24/25 while rejecting it in 26/27. Use as **per-build** observational data, not a substitute for official specifications.
 
-**Ghi nhớ:** từ **JDK 24**, ZGC **chỉ còn generational**. **Giữ `-XX:+UseZGC`, xóa hoàn toàn `-XX:±ZGenerational`** khỏi cấu hình nhắm JDK 24+, và kiểm tra cả warning lẫn startup failures trên runtime thực tế. Không có một “mode non-generational tương đương” để bật lại. Sau khi bỏ flag, kiểm thử ZGC trên workload thật với **heap headroom, GC logging, tail latency, CPU và memory usage**, thay vì dựa vào công thức tuning của một mode đã được loại bỏ.
+**Takeaway:** since **JDK 24**, ZGC is **generational-only**. **Keep `-XX:+UseZGC`, completely remove `-XX:±ZGenerational`** from configurations targeting JDK 24+, and check both warnings and startup failures on the target runtime. There is no "equivalent non-generational mode" to re-enable. After removing the flag, test ZGC on real workloads with **heap headroom, GC logging, tail latency, CPU, and memory usage**, rather than relying on tuning formulas from a removed mode.

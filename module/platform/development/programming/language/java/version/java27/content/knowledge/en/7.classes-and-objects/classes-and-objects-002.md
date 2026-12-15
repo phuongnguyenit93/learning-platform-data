@@ -1,17 +1,17 @@
-# Field, phương thức instance và thành viên static
+# Fields, Instance Methods, and Static Members
 
-## 1. Thành viên của một lớp Java
+## 1. Members of a Java class
 
-Một lớp Java mô tả dữ liệu và hành vi của các đối tượng thuộc kiểu đó. Những khai báo nằm trực tiếp trong thân lớp có thể là field, constructor, phương thức, lớp lồng nhau hoặc các thành viên kiểu khác. Trong bài này, trọng tâm là field và phương thức, cùng sự khác biệt giữa thành viên gắn với từng đối tượng và thành viên gắn với lớp.
+A Java class describes the data and behavior of objects of that type. Declarations placed directly inside a class body can be fields, constructors, methods, nested classes, or other type members. In this article, the focus is on fields and methods, along with the difference between members tied to individual objects and members tied to the class.
 
-Hai nhóm quan trọng:
+Two key categories:
 
-- **Instance member** thuộc về một đối tượng cụ thể. Mỗi object có trạng thái instance riêng; phương thức instance được gọi trên một đối tượng và có thể truy cập trạng thái đó.
-- **Static member** thuộc về lớp. Field static được chia sẻ bởi các đối tượng của lớp; phương thức static được gọi qua tên lớp và không có đối tượng hiện tại.
+- **Instance members** belong to a specific object. Each object has its own instance state; an instance method is called on an object and can access that state.
+- **Static members** belong to the class. Static fields are shared by objects of the class; static methods are called via the class name and have no current object.
 
 ~~~mermaid
 flowchart TD
-    A[Lop BankAccount] --> B[Static state]
+    A[Class BankAccount] --> B[Static state]
     A --> C[Instance state]
     B --> D[NEXT_ID, accountCount]
     C --> E[Object A: id, balance]
@@ -20,11 +20,11 @@ flowchart TD
     D --> F
 ~~~
 
-Ví dụ, hai tài khoản ngân hàng có số dư riêng nhưng cùng sử dụng bộ đếm số tài khoản đã được tạo. Số dư là trạng thái instance; bộ đếm dùng chung là trạng thái static.
+For example, two bank accounts have separate balances yet share a counter of how many accounts have been created. The balance is instance state; the shared counter is static state.
 
-## 2. Field và biến cục bộ
+## 2. Fields and local variables
 
-**Field** là biến được khai báo trong thân lớp hoặc record, bên ngoài thân phương thức, constructor và block cục bộ. Field biểu diễn trạng thái của object hoặc trạng thái dùng chung của lớp.
+A **field** is a variable declared inside a class or record body, outside method bodies, constructors, and local blocks. Fields represent the state of an object or shared state of a class.
 
 ~~~java
 public class Product {
@@ -40,13 +40,13 @@ public class Product {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **name** và **price** là instance field; mỗi object Product giữ giá trị riêng.
-- **productCount** là static field; tất cả object Product trong cùng định nghĩa lớp được nạp chia sẻ một biến này.
-- **prefix** là biến cục bộ của lần gọi phương thức; nó không phải field và không trở thành trạng thái của object.
+- **name** and **price** are instance fields; each Product object holds its own values.
+- **productCount** is a static field; all Product objects within the same loaded class definition share this single variable.
+- **prefix** is a local variable for a method invocation; it is not a field and does not become part of the object's state.
 
-Field được gán giá trị mặc định khi vùng nhớ của object hoặc lớp được khởi tạo. Ví dụ, field kiểu số nguyên có giá trị mặc định **0**, kiểu boolean là **false**, còn field kiểu tham chiếu là **null**. Biến cục bộ không có giá trị mặc định có thể sử dụng; trình biên dịch yêu cầu biến cục bộ phải được gán chắc chắn trước khi đọc.
+Fields are assigned default values when the memory for the object or class is initialized. For instance, integer fields default to **0**, boolean fields default to **false**, and reference fields default to **null**. Local variables have no usable default value; the compiler requires a local variable to be definitely assigned before it is read.
 
 ~~~java
 public class Defaults {
@@ -56,18 +56,18 @@ public class Defaults {
 
     void run() {
         int attempts;
-        // System.out.println(attempts); // Compile error: chưa được gán
+        // System.out.println(attempts); // Compile error: not yet assigned
         attempts = 1;
         System.out.println(attempts);
     }
 }
 ~~~
 
-Không nên dựa vào giá trị mặc định để biểu diễn trạng thái nghiệp vụ khi điều đó gây mơ hồ. Hãy khởi tạo field theo bất biến của lớp, ví dụ số dư ban đầu, trạng thái đơn hàng hoặc tập hợp rỗng.
+Do not rely on default values to represent business state when doing so causes ambiguity. Initialize fields according to the class invariants—such as an opening balance, order status, or an empty collection.
 
-## 3. Instance field: trạng thái riêng của từng object
+## 3. Instance fields: per-object state
 
-Instance field lưu dữ liệu thay đổi theo từng đối tượng. Khi tạo hai object từ cùng một lớp, mỗi object có bản sao field riêng:
+Instance fields store data that varies per object. When two objects are created from the same class, each object has its own copy of the fields:
 
 ~~~java
 public class UserProfile {
@@ -104,13 +104,13 @@ System.out.println(alice.loginCount()); // 2
 System.out.println(bob.loginCount());   // 1
 ~~~
 
-Việc thay đổi **loginCount** của Alice không làm thay đổi trạng thái của Bob. Mỗi object có identity riêng và field instance là một phần trạng thái của identity đó.
+Updating Alice's **loginCount** does not alter Bob's state. Each object has its own identity, and instance fields form part of the state of that identity.
 
-Field có thể là kiểu nguyên thủy hoặc kiểu tham chiếu. Nếu field là kiểu tham chiếu, object giữ giá trị tham chiếu đến đối tượng khác; nó không tự động sao chép đối tượng được tham chiếu. Vì vậy, nhiều object có thể cùng tham chiếu một collection hoặc một đối tượng mutable. Khi thiết kế lớp, cần quyết định rõ dữ liệu nào được chia sẻ và ai có quyền thay đổi nó.
+A field can be a primitive type or a reference type. If a field has a reference type, the object holds the reference value to another object; it does not automatically copy the referenced object. Consequently, multiple objects can reference the same collection or mutable object. When designing a class, explicitly decide what data is shared and who has permission to mutate it.
 
-## 4. Static field: trạng thái dùng chung của lớp
+## 4. Static fields: class-level shared state
 
-Khai báo field với từ khóa **static** tạo thành viên cấp lớp. Một biến static gắn với định nghĩa lớp đã được nạp, thay vì được tạo riêng cho mỗi object. Nó thường dùng cho dữ liệu chung như hằng số, registry bất biến, bộ đếm hoặc cấu hình dùng chung đã được kiểm soát.
+Declaring a field with the **static** keyword creates a class-level member. A static variable is associated with the loaded class definition rather than being created separately for each object. It is commonly used for shared data such as constants, immutable registries, counters, or carefully controlled shared configuration.
 
 ~~~java
 public class Session {
@@ -141,15 +141,15 @@ System.out.println(second.id());            // 102
 System.out.println(Session.createdCount()); // 2
 ~~~
 
-**id** là instance field vì mỗi session có mã riêng. **createdCount** là static field vì lớp Session duy trì một bộ đếm chung.
+**id** is an instance field because each session has its own identifier. **createdCount** is a static field because the Session class maintains a shared counter.
 
-Nên truy cập thành viên static bằng tên lớp, ví dụ **Session.createdCount()**. Cách gọi này thể hiện rõ thành viên thuộc về lớp. Java cho phép một số cách truy cập static qua biểu thức tham chiếu, nhưng cách viết đó dễ gây hiểu nhầm rằng thành viên thuộc về object.
+Static members should be accessed via the class name, such as **Session.createdCount()**. This call style clearly indicates that the member belongs to the class. Java allows certain static accesses through a reference expression, but that style easily misleads readers into thinking the member belongs to an object.
 
-Static field được khởi tạo trong quá trình khởi tạo lớp. Mỗi lớp được định nghĩa bởi một class loader có trạng thái static riêng; nếu cùng một tên lớp được nạp bởi hai class loader khác nhau, chúng là hai định nghĩa lớp khác nhau và không chia sẻ static field với nhau.
+Static fields are initialized during class initialization. Each class defined by a class loader has its own static state; if the same class name is loaded by two different class loaders, they are two distinct class definitions and do not share static fields with each other.
 
-## 5. Hằng số và static final
+## 5. Constants and static final
 
-Từ khóa **final** ngăn việc gán lại biến sau khi đã được khởi tạo. Kết hợp **static final** thường dùng để khai báo hằng số cấp lớp:
+The **final** keyword prevents reassigning a variable after it has been initialized. The **static final** combination is commonly used to declare class-level constants:
 
 ~~~java
 public final class Limits {
@@ -162,31 +162,31 @@ public final class Limits {
 }
 ~~~
 
-Tên hằng số public thường dùng chữ hoa và dấu gạch dưới. Có thể truy cập bằng **Limits.MAX_RETRIES**. Các giá trị được khai báo final nên có ý nghĩa ổn định và không phụ thuộc vào trạng thái của từng object.
+Public constant names typically use uppercase letters and underscores. They can be accessed as **Limits.MAX_RETRIES**. Values declared final should have stable meaning and not depend on the state of individual objects.
 
-Cần hiểu rằng **final** trên một field tham chiếu chỉ ngăn thay đổi tham chiếu sau khởi tạo; nó không tự làm object được tham chiếu trở nên bất biến. Ví dụ:
+Understand that **final** on a reference field only prevents changing the reference after initialization; it does not automatically make the referenced object immutable. Example:
 
 ~~~java
 private static final java.util.List<String> ROLES =
     new java.util.ArrayList<>();
 
 void addRole(String role) {
-    ROLES.add(role); // Vẫn có thể thay đổi nội dung list
+    ROLES.add(role); // Still able to mutate the list contents
 }
 ~~~
 
-Nếu cần danh sách không cho sửa đổi, có thể dùng collection factory bất biến:
+If an unmodifiable list is needed, an immutable collection factory can be used:
 
 ~~~java
 private static final java.util.List<String> ROLES =
     java.util.List.of("ADMIN", "EDITOR", "VIEWER");
 ~~~
 
-Đối với hằng compile-time, Java có thể nhúng giá trị vào mã đã biên dịch của nơi sử dụng. Nếu một thư viện thay đổi giá trị hằng public kiểu primitive hoặc String, ứng dụng phụ thuộc có thể cần biên dịch lại để nhận giá trị mới. Với giá trị cấu hình có thể thay đổi theo lần chạy hoặc cần nạp động, không nên mô hình hóa nó như compile-time constant.
+For compile-time constants, Java may inline the value into the compiled bytecode of call sites. If a library changes the value of a public primitive or String constant, dependent applications may need to recompile to pick up the new value. Configuration values that may change per run or need dynamic loading should not be modeled as compile-time constants.
 
-## 6. Phương thức instance
+## 6. Instance methods
 
-Phương thức instance được khai báo không có **static**. Nó được gọi trên một object và có thể đọc hoặc thay đổi instance field của object đó. Trong phương thức instance, **this** tham chiếu đến object hiện tại.
+Instance methods are declared without **static**. They are called on an object and can read or modify that object's instance fields. Inside an instance method, **this** refers to the current object.
 
 ~~~java
 public class Counter {
@@ -224,13 +224,13 @@ System.out.println(first.value());  // 11
 System.out.println(second.value()); // 105
 ~~~
 
-Lời gọi **first.increment()** thực thi trên trạng thái của first; **second.add(5)** thực thi trên trạng thái của second. Cùng một phần mã phương thức được sử dụng cho nhiều object, nhưng mỗi lần gọi có receiver và trạng thái instance tương ứng.
+The call **first.increment()** executes against first's state; **second.add(5)** executes against second's state. The same method code is used for multiple objects, but each call has its corresponding receiver and instance state.
 
-**this** thường được dùng để phân biệt field với tham số cùng tên, như **this.value = value**, hoặc truyền object hiện tại cho phương thức khác. Không thể sử dụng **this** trong ngữ cảnh static vì ở đó không có object hiện tại.
+**this** is commonly used to distinguish fields from parameters of the same name, as in **this.value = value**, or to pass the current object to another method. **this** cannot be used in a static context because there is no current object there.
 
-## 7. Phương thức static
+## 7. Static methods
 
-Phương thức static thuộc về lớp và được gọi bằng tên lớp. Nó không có receiver instance ngầm định, không thể truy cập trực tiếp instance field hoặc gọi phương thức instance nếu chưa có tham chiếu đến một object.
+Static methods belong to the class and are invoked using the class name. They have no implicit instance receiver and cannot directly access instance fields or call instance methods without a reference to an object.
 
 ~~~java
 public final class Temperature {
@@ -252,9 +252,9 @@ double fahrenheit = Temperature.celsiusToFahrenheit(25.0);
 System.out.println(fahrenheit); // 77.0
 ~~~
 
-Phương thức static phù hợp với thao tác không cần trạng thái instance, ví dụ phép chuyển đổi, hàm kiểm tra, factory method hoặc tiện ích có đầu vào và kết quả rõ ràng. Nó có thể truy cập static field và gọi phương thức static khác của lớp.
+Static methods are suitable for operations that do not need instance state, such as conversions, validation functions, factory methods, or utilities with explicit inputs and outputs. They can access static fields and invoke other static methods of the class.
 
-Nếu cần dùng trạng thái instance, hãy nhận object làm tham số hoặc gọi phương thức instance thông qua một tham chiếu:
+If instance state is needed, accept the object as a parameter or invoke instance methods through a reference:
 
 ~~~java
 public class Invoice {
@@ -274,20 +274,20 @@ public class Invoice {
 }
 ~~~
 
-Không nên biến mọi phương thức thành static chỉ vì chúng có thể viết theo cách đó. Khi hành vi thuộc về một đối tượng và cần bảo vệ bất biến trạng thái của đối tượng, phương thức instance thường thể hiện mô hình tốt hơn.
+Do not turn every method into a static method just because it can be written that way. When behavior belongs to an object and needs to protect the object's state invariants, instance methods usually model it better.
 
-## 8. Phân biệt truy cập instance và static
+## 8. Distinguishing instance and static access
 
-Các quy tắc truy cập cơ bản:
+Basic access rules:
 
-| Vị trí gọi | Instance field/method | Static field/method |
+| Call site | Instance field/method | Static field/method |
 |---|---|---|
-| Phương thức instance | Truy cập trực tiếp qua object hiện tại | Truy cập trực tiếp qua lớp |
-| Phương thức static | Cần một tham chiếu object rõ ràng | Truy cập trực tiếp |
-| Bên ngoài lớp | Qua object và quyền truy cập phù hợp | Ưu tiên qua tên lớp và quyền truy cập phù hợp |
-| Constructor | Có thể khởi tạo trạng thái object | Có thể đọc hoặc cập nhật trạng thái lớp |
+| Instance method | Direct access via the current object | Direct access via the class |
+| Static method | Requires an explicit object reference | Direct access |
+| Outside the class | Via an object and appropriate access permission | Preferably via the class name and appropriate access permission |
+| Constructor | Can initialize object state | Can read or update class state |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 public class Example {
@@ -295,13 +295,13 @@ public class Example {
     private static int sharedValue = 20;
 
     public void instanceMethod() {
-        System.out.println(instanceValue); // Hợp lệ
-        System.out.println(sharedValue);   // Hợp lệ
-        staticMethod();                    // Hợp lệ
+        System.out.println(instanceValue); // Valid
+        System.out.println(sharedValue);   // Valid
+        staticMethod();                    // Valid
     }
 
     public static void staticMethod() {
-        System.out.println(sharedValue);   // Hợp lệ
+        System.out.println(sharedValue);   // Valid
         // System.out.println(instanceValue); // Compile error
         // instanceMethod();                 // Compile error
         // System.out.println(this);         // Compile error
@@ -316,11 +316,11 @@ public class Example {
 }
 ~~~
 
-Phương thức static có thể tạo object hoặc nhận object từ tham số; điều bị giới hạn là truy cập instance ngầm định. Từ bên ngoài, quyền truy cập vẫn chịu ảnh hưởng của **public**, **protected**, package access và **private**. Từ khóa static không thay thế cơ chế đóng gói.
+A static method can create objects or receive objects via parameters; what is restricted is implicit instance access. From outside, access is still governed by **public**, **protected**, package access, and **private**. The static keyword does not replace encapsulation.
 
-## 9. Khởi tạo field và thứ tự khởi tạo
+## 9. Field initialization and initialization order
 
-Field có thể được khởi tạo ngay tại nơi khai báo. Static field initializer và static initializer block chạy trong quá trình khởi tạo lớp; instance field initializer và instance initializer block chạy khi tạo object.
+Fields can be initialized directly at their declaration site. Static field initializers and static initializer blocks run during class initialization; instance field initializers and instance initializer blocks run during object creation.
 
 ~~~java
 public class InitializationOrder {
@@ -354,18 +354,18 @@ public class InitializationOrder {
 }
 ~~~
 
-Trong một lớp, các field initializer và initializer block cùng loại được thực hiện theo thứ tự văn bản. Quá trình khởi tạo lớp thực hiện phần khởi tạo static theo thứ tự khai báo; lớp cha được khởi tạo trước lớp con. Việc khởi tạo lớp chỉ xảy ra khi JVM thực hiện một hành động kích hoạt theo quy tắc của Java, chẳng hạn tạo instance, gọi phương thức static được khai báo trong lớp hoặc truy cập một static field không phải compile-time constant.
+Within a class, field initializers and initializer blocks of the same kind execute in textual order. Class initialization executes static initialization in declaration order; superclasses are initialized before subclasses. Class initialization occurs only when the JVM performs a triggering action according to Java rules, such as creating an instance, calling a static method declared in the class, or accessing a static field that is not a compile-time constant.
 
-Khi tạo object, các field instance trước tiên nhận giá trị mặc định. Constructor chain gọi constructor lớp cha; sau khi phần khởi tạo của lớp cha hoàn tất, initializer của lớp hiện tại và phần thân constructor tương ứng được thực thi theo quy tắc ngôn ngữ. Với constructor gọi constructor khác cùng lớp bằng **this(...)**, chuỗi constructor chỉ khởi tạo instance một lần.
+During object creation, instance fields first receive default values. The constructor chain invokes the superclass constructor; after superclass initialization completes, the current class's initializers and corresponding constructor body execute according to language rules. When a constructor delegates to another constructor in the same class via **this(...)**, the constructor chain initializes the instance only once.
 
-Nên giữ initializer đơn giản, dễ dự đoán. Tránh gọi phương thức có thể bị override từ constructor vì phương thức của lớp con có thể được dispatch khi các field lớp con chưa hoàn tất khởi tạo.
+Keep initializers simple and predictable. Avoid calling overridable methods from a constructor because the subclass method could be dispatched before subclass fields have finished initializing.
 
-## 10. Static method hiding và instance method overriding
+## 10. Static method hiding and instance method overriding
 
-Hai khái niệm này không giống nhau:
+These two concepts are not the same:
 
-- **Overriding:** phương thức instance của lớp con thay thế hành vi kế thừa từ lớp cha; lời gọi được phân giải động theo kiểu thực tế của object.
-- **Hiding:** phương thức static cùng chữ ký trong lớp con che khuất phương thức static cùng tên của lớp cha; lựa chọn dựa trên kiểu được dùng để tham chiếu, không dựa trên kiểu runtime của object.
+- **Overriding:** a subclass instance method replaces inherited behavior from the superclass; the call is dynamically resolved according to the actual runtime type of the object.
+- **Hiding:** a static method with the same signature in a subclass hides the static method of the same name in the superclass; selection is based on the type used for the reference, not the runtime type of the object.
 
 ~~~java
 class Parent {
@@ -393,16 +393,16 @@ class Child extends Parent {
 ~~~java
 Parent value = new Child();
 
-System.out.println(value.category());    // Parent: static method được chọn theo kiểu tham chiếu
-System.out.println(value.description()); // Child: instance method được dispatch theo object
+System.out.println(value.category());    // Parent: static method chosen by reference type
+System.out.println(value.description()); // Child: instance method dispatched by object
 System.out.println(Child.category());    // Child
 ~~~
 
-Dù Java cho phép gọi static method qua biểu thức tham chiếu như **value.category()**, cách đó dễ khiến người đọc hiểu nhầm. Hãy gọi bằng tên lớp: **Parent.category()** hoặc **Child.category()**. Static method không thể được override theo nghĩa đa hình; annotation **@Override** không hợp lệ trên một phương thức static.
+Although Java allows invoking a static method through a reference expression like **value.category()**, doing so easily confuses readers. Always call using the class name: **Parent.category()** or **Child.category()**. Static methods cannot be overridden polymorphically; the **@Override** annotation is invalid on a static method.
 
-## 11. Thiết kế field và phương thức an toàn
+## 11. Safe field and method design
 
-Field thường nên có mức truy cập **private** để lớp kiểm soát cách trạng thái được đọc và thay đổi. Cung cấp phương thức công khai theo nhu cầu nghiệp vụ thay vì mở trực tiếp field. Cách này cho phép kiểm tra dữ liệu, duy trì bất biến và thay đổi cách lưu trữ mà không làm hỏng hợp đồng bên ngoài.
+Fields should generally have **private** access so the class controls how state is read and modified. Expose public methods based on business needs rather than exposing fields directly. This allows validating data, maintaining invariants, and changing internal storage without breaking external contracts.
 
 ~~~java
 public class BankAccount {
@@ -438,20 +438,20 @@ public class BankAccount {
 }
 ~~~
 
-Ở đây, **accountNumber** không thay đổi sau khi khởi tạo; **balance** chỉ được cập nhật qua phương thức **deposit** có xác thực. Người dùng lớp không thể gán trực tiếp một số dư âm.
+Here, **accountNumber** does not change after initialization; **balance** is updated only via the validated **deposit** method. Users of the class cannot directly assign a negative balance.
 
-Nếu trả về một object mutable từ getter, việc đóng gói vẫn có thể bị phá vỡ vì caller có thể thay đổi object bên trong. Cân nhắc trả về kiểu immutable, bản sao phòng vệ (*defensive copy*) hoặc view không cho sửa đổi tùy theo hợp đồng dữ liệu.
+If a mutable object is returned from a getter, encapsulation can still be broken because the caller can modify the internal object. Consider returning an immutable type, a *defensive copy*, or an unmodifiable view depending on the data contract.
 
-## 12. Static state, vòng đời và an toàn đa luồng
+## 12. Static state, lifecycle, and multithreading safety
 
-Static field mutable được nhiều object và nhiều thread chia sẻ. Từ khóa **static** không tự cung cấp đồng bộ, visibility hay atomicity. Nếu nhiều thread đọc/ghi một biến static mà không có cơ chế phối hợp phù hợp, chương trình có thể gặp race condition hoặc dữ liệu không nhất quán.
+Mutable static fields are shared across multiple objects and multiple threads. The **static** keyword does not automatically provide synchronization, visibility, or atomicity. If multiple threads read/write a static variable without proper coordination, the program may suffer race conditions or inconsistent data.
 
 ~~~java
 public class RequestMetrics {
     private static long requestCount;
 
     public static void recordRequest() {
-        requestCount++; // Không an toàn khi nhiều thread gọi đồng thời
+        requestCount++; // Not safe when called concurrently by multiple threads
     }
 
     public static long requestCount() {
@@ -460,7 +460,7 @@ public class RequestMetrics {
 }
 ~~~
 
-Phép tăng **requestCount++** là thao tác đọc, cộng và ghi; nó không nguyên tử. Nếu cần bộ đếm đồng thời, có thể dùng **AtomicLong**:
+The increment **requestCount++** is a read-add-write operation; it is not atomic. If a concurrent counter is needed, **AtomicLong** can be used:
 
 ~~~java
 public final class RequestMetrics {
@@ -480,13 +480,13 @@ public final class RequestMetrics {
 }
 ~~~
 
-Với trạng thái phức tạp gồm nhiều field phải cập nhật nhất quán, hãy chọn một cơ chế đồng bộ phù hợp như **synchronized**, lock hoặc thiết kế immutable/atomic phù hợp. **volatile** hỗ trợ visibility và thứ tự truy cập theo memory model nhưng không biến phép cập nhật kết hợp như **count++** thành nguyên tử.
+For complex state involving multiple fields that must be updated consistently, choose an appropriate synchronization mechanism such as **synchronized**, locks, or suitable immutable/atomic designs. **volatile** provides visibility and access ordering under the memory model, but does not make compound updates like **count++** atomic.
 
-Static mutable state cũng tồn tại theo vòng đời của lớp trong class loader. Nó có thể làm test phụ thuộc thứ tự chạy, giữ dữ liệu giữa các request hoặc cản trở việc giải phóng class loader trong môi trường plugin. Ưu tiên dependency được truyền tường minh và trạng thái có vòng đời rõ ràng; chỉ dùng static mutable state khi có lý do kiến trúc và đã kiểm soát truy cập.
+Mutable static state also lives for the lifetime of the class in its class loader. It can make tests depend on execution order, retain data across requests, or impede class loader unloading in plugin environments. Prefer explicitly passed dependencies and state with a clear lifecycle; use mutable static state only when there is an architectural reason and access is controlled.
 
-## 13. Instance field trong record và giới hạn của record
+## 13. Instance fields in records and record limitations
 
-Record phù hợp để mô hình hóa dữ liệu có thành phần được xác định rõ. Các record component tạo ra field instance tương ứng, có tính **final**, cùng accessor và các phương thức được sinh tự động. Record có thể khai báo static field và static method như một kiểu lớp thông thường.
+Records are suited for modeling data with well-defined components. Record components generate corresponding instance fields, which are **final**, along with accessors and automatically generated methods. A record can declare static fields and static methods like an ordinary class.
 
 ~~~java
 public record Point(int x, int y) {
@@ -502,46 +502,46 @@ public record Point(int x, int y) {
 }
 ~~~
 
-Các component **x** và **y** là trạng thái instance của mỗi Point. **ORIGIN** là static field dùng chung. Phương thức **manhattanDistance()** là instance method vì nó tính toán dựa trên component của object; **origin()** là static method vì không cần một Point hiện tại.
+Components **x** and **y** represent the instance state of each Point. **ORIGIN** is a shared static field. The **manhattanDistance()** method is an instance method because it computes using the object's components; **origin()** is a static method because it does not need a current Point.
 
-Record không cho khai báo thêm instance field tùy ý bên ngoài các record component. Nếu mô hình cần trạng thái instance bổ sung có thể thay đổi, hãy cân nhắc dùng class thông thường. Field final của record cũng không làm sâu các object được tham chiếu trở nên immutable; nếu component là collection mutable, cần bảo vệ dữ liệu đầu vào theo hợp đồng của record.
+Records do not allow declaring arbitrary additional instance fields outside the record components. If a model requires additional mutable instance state, consider using a regular class. A record's final fields also do not deeply make referenced objects immutable; if a component is a mutable collection, input data must be protected according to the record's contract.
 
-## 14. Lựa chọn instance hay static
+## 14. Choosing between instance and static
 
-| Câu hỏi thiết kế | Lựa chọn thường phù hợp |
+| Design question | Usually suitable choice |
 |---|---|
-| Giá trị có khác nhau giữa các object không? | Instance field |
-| Dữ liệu là hằng số hoặc chính sách dùng chung? | Static final |
-| Hành vi cần đọc/cập nhật trạng thái của object hiện tại? | Instance method |
-| Phép tính chỉ phụ thuộc tham số đầu vào và không cần object hiện tại? | Static method |
-| Trạng thái dùng chung có thể thay đổi? | Static field chỉ khi có quản lý vòng đời và đồng bộ rõ ràng |
-| Dữ liệu phải được bảo vệ khỏi thay đổi bên ngoài? | Private field, accessor và kiểm tra bất biến |
+| Does the value differ between objects? | Instance field |
+| Is the data a constant or shared policy? | Static final |
+| Does the behavior need to read/update the current object's state? | Instance method |
+| Does the computation depend only on input parameters and need no current object? | Static method |
+| Mutable shared state? | Static field only with clear lifecycle management and synchronization |
+| Must data be protected from external mutation? | Private fields, accessors, and invariant checks |
 
-Một số lỗi thiết kế thường gặp:
+Some common design mistakes:
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Mọi object có cùng giá trị ngoài ý muốn | Dùng static cho dữ liệu cần riêng từng object | Chuyển thành instance field |
-| Static method không truy cập được field | Field là instance member và không có object hiện tại | Truyền object vào hoặc dùng instance method |
-| Một object thay đổi làm object khác đổi theo | Các object chia sẻ cùng tham chiếu mutable | Tạo bản sao hoặc dùng dữ liệu immutable |
-| Bộ đếm sai khi có nhiều thread | Cập nhật static field không nguyên tử | Dùng atomic hoặc cơ chế đồng bộ |
-| Giá trị static final vẫn thay đổi | final chỉ khóa việc gán lại tham chiếu | Dùng object immutable hoặc bản sao không cho sửa |
-| Gọi static method cho kết quả khó hiểu | Gọi static qua tham chiếu có kiểu khác kiểu runtime | Gọi qua tên lớp |
-| Constructor gọi hành vi lớp con quá sớm | Gọi phương thức có thể override trong constructor | Tránh gọi phương thức có thể override trong quá trình khởi tạo |
+| Every object unexpectedly has the same value | Using static for data that should be per-object | Change to an instance field |
+| Static method cannot access a field | The field is an instance member and there is no current object | Pass the object in or use an instance method |
+| Modifying one object changes another | Objects share the same mutable reference | Create a copy or use immutable data |
+| Counter is inaccurate under multiple threads | Non-atomic static field updates | Use atomics or a synchronization mechanism |
+| Static final value still changes | final only locks reference reassignment | Use an immutable object or unmodifiable copy |
+| Calling a static method gives confusing results | Calling static via a reference whose type differs from runtime type | Call via the class name |
+| Constructor calls subclass behavior too early | Calling an overridable method inside a constructor | Avoid calling overridable methods during initialization |
 
-## 15. Checklist khi thiết kế field và phương thức
+## 15. Checklist when designing fields and methods
 
-- [ ] Xác định dữ liệu thuộc riêng từng object hay được chia sẻ ở cấp lớp.
-- [ ] Dùng instance field cho trạng thái riêng và static field cho dữ liệu thực sự dùng chung.
-- [ ] Khởi tạo field theo bất biến của lớp thay vì phụ thuộc vào giá trị mặc định.
-- [ ] Để field ở mức private và cung cấp hành vi qua phương thức phù hợp.
-- [ ] Dùng **this** để thể hiện rõ object hiện tại trong instance method.
-- [ ] Dùng static method cho hành vi không cần trạng thái instance.
-- [ ] Gọi static member bằng tên lớp để thể hiện đúng phạm vi sở hữu.
-- [ ] Phân biệt static method hiding với instance method overriding.
-- [ ] Dùng static final cho hằng số và bảo đảm object tham chiếu có tính bất biến khi cần.
-- [ ] Kiểm soát đồng thời khi static mutable state được chia sẻ giữa nhiều thread.
-- [ ] Xác định vòng đời và khả năng reset trạng thái static trong kiểm thử.
-- [ ] Hiểu giới hạn instance field của record khi mô hình hóa dữ liệu.
+- [ ] Determine whether data belongs to individual objects or is shared at the class level.
+- [ ] Use instance fields for per-object state and static fields for genuinely shared data.
+- [ ] Initialize fields according to class invariants rather than relying on default values.
+- [ ] Keep fields private and expose behavior through appropriate methods.
+- [ ] Use **this** to clearly denote the current object inside instance methods.
+- [ ] Use static methods for behavior that does not require instance state.
+- [ ] Invoke static members by class name to reflect proper ownership scope.
+- [ ] Distinguish static method hiding from instance method overriding.
+- [ ] Use static final for constants and ensure referenced objects are immutable when needed.
+- [ ] Control concurrency when mutable static state is shared across threads.
+- [ ] Define the lifecycle and ability to reset static state in testing.
+- [ ] Understand record instance field limitations when modeling data.
 
-Thiết kế field và phương thức tốt bắt đầu từ việc xác định ai sở hữu trạng thái và trạng thái tồn tại trong bao lâu. Instance member mô tả từng object; static member mô tả dữ liệu hoặc hành vi thuộc lớp. Khi phạm vi sở hữu, quyền thay đổi và cơ chế đồng bộ được thể hiện rõ, lớp Java dễ sử dụng, dễ kiểm thử và an toàn hơn khi ứng dụng phát triển.
+Good field and method design starts with identifying who owns state and how long that state lives. Instance members describe each object; static members describe data or behavior belonging to the class. When ownership scope, mutability, and synchronization mechanisms are made explicit, Java classes are easier to use, easier to test, and safer as applications grow.

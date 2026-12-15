@@ -1,45 +1,45 @@
-# Thời gian tạo, sửa đổi và truy cập của tệp với `FileTime` trong Java 7+
+# File Creation, Modification, and Access Times with `FileTime` in Java 7+
 
-> **Chủ đề:** Đọc và xử lý ba mốc thời gian của tệp/thư mục: **thời gian tạo** (`creationTime`), **lần sửa đổi cuối** (`lastModifiedTime`) và **lần truy cập cuối** (`lastAccessTime`). Java NIO.2 cung cấp `java.nio.file.attribute.FileTime`, `BasicFileAttributes`, `BasicFileAttributeView` cùng các phương thức của `Files` từ **Java 7**. Các API này **vẫn được sử dụng trong Java 17+**. Bài phân biệt rõ giá trị trên trục thời gian, cách hiển thị theo múi giờ, độ chính xác của filesystem, tính khả dụng của từng thuộc tính, thao tác cập nhật và rủi ro khi dùng timestamp làm bằng chứng nghiệp vụ.
+> **Topic:** Reading and handling the three timestamps of a file/directory: **creation time** (`creationTime`), **last modified time** (`lastModifiedTime`), and **last access time** (`lastAccessTime`). Java NIO.2 provides `java.nio.file.attribute.FileTime`, `BasicFileAttributes`, `BasicFileAttributeView`, and `Files` methods since **Java 7**. These APIs **remain in active use in Java 17+**. This lesson clearly distinguishes values on the timeline, time-zone display formatting, file-system precision, availability of each attribute, update operations, and risks of using timestamps as business evidence.
 
-## 1. Một tệp có thể có những mốc thời gian nào?
+## 1. What Timestamps Can a File Have?
 
-Một đường dẫn như `reports/summary.txt` không chỉ có tên và nội dung. Filesystem có thể quản lý metadata mô tả **những thời điểm liên quan đến đối tượng**.
+A path such as `reports/summary.txt` has more than just a name and contents. A file system can maintain metadata describing **points in time associated with the object**.
 
-| Thuộc tính | API Java | Câu hỏi trả lời | Chú ý |
+| Attribute | Java API | Question Answered | Caveat |
 | --- | --- | --- | --- |
-| **Thời gian tạo** | `creationTime()` | Đối tượng được tạo vào lúc nào theo metadata của filesystem? | Không phải hệ thống nào cũng lưu được creation time thực |
-| **Lần sửa đổi cuối** | `lastModifiedTime()` | Nội dung/metadata được xem là sửa đổi gần nhất vào lúc nào theo provider? | Có thể thay khi ghi, được cập nhật thủ công, hoặc bị làm tròn |
-| **Lần truy cập cuối** | `lastAccessTime()` | Metadata ghi nhận lần truy cập cuối lúc nào? | Nhiều filesystem tắt, trì hoãn hoặc giới hạn việc cập nhật atime |
+| **Creation time** | `creationTime()` | When was the object created according to file-system metadata? | Not every system stores a true creation time |
+| **Last modified time** | `lastModifiedTime()` | When was content/metadata most recently considered modified per the provider? | May change on write, be updated manually, or be rounded |
+| **Last access time** | `lastAccessTime()` | When does metadata record the last access? | Many file systems disable, delay, or throttle atime updates |
 
-Chúng thường được gọi bằng các thuật ngữ **birth/creation time**, **mtime** và **atime** trong tài liệu hệ điều hành. Không nên đồng nhất **creation time** với trường **ctime** của Unix/POSIX: trong nhiều ngữ cảnh Unix, *ctime* là **thời điểm thay đổi trạng thái/metadata**, không phải thời điểm tạo tệp. API `BasicFileAttributes.creationTime()` không được mặc định hiểu là Unix ctime.
+They are often referred to as **birth/creation time**, **mtime**, and **atime** in operating-system documentation. Do not equate **creation time** with the Unix/POSIX **ctime** field: in many Unix contexts, *ctime* is the **status/metadata change time**, not the file creation time. The `BasicFileAttributes.creationTime()` API must not be assumed by default to mean Unix ctime.
 
-### 1.1. Ví dụ tình huống
+### 1.1. Scenario Example
 
-Một tệp được tạo lúc 09:00, được viết lại lúc 10:30, sau đó được đọc lúc 11:00 có thể có:
+A file created at 09:00, rewritten at 10:30, and then read at 11:00 might have:
 
 ```text
-creationTime      = 09:00  (khi tạo theo metadata)
-lastModifiedTime  = 10:30  (khi nội dung được sửa)
-lastAccessTime    = 11:00  (nếu filesystem có cập nhật access time)
+creationTime      = 09:00  (when created per metadata)
+lastModifiedTime  = 10:30  (when content was modified)
+lastAccessTime    = 11:00  (if the file system updates access time)
 ```
 
-Đây là **mô hình để hình dung**, không phải quy luật tất cả filesystem luôn lưu ba giá trị như vậy. Một số hệ thống không có creation time, có hệ thống không cập nhật last access trên mỗi lần đọc, và có ứng dụng chủ động chỉnh sửa timestamp sau khi copy/import.
+This is a **conceptual model**, not a rule that all file systems always store these three values that way. Some systems lack creation time, some do not update last access on every read, and some applications deliberately adjust timestamps after copying or importing.
 
-**Bài học chính:** ba thuộc tính có tên và ý nghĩa khác nhau nhưng không nhất thiết phản ánh một nhật ký hoạt động chính xác, đầy đủ hoặc không thể sửa đổi.
+**Main takeaway:** the three attributes have distinct names and meanings, but do not necessarily reflect an accurate, complete, or tamper-proof activity log.
 
-### 1.2. `Path` và `FileTime` có vai trò khác nhau
+### 1.2. `Path` and `FileTime` Have Different Roles
 
-- `Path` xác định **vị trí tệp/thư mục** theo provider, chẳng hạn `Path.of("data","report.txt")`.
-- `Files` thực hiện **truy cập filesystem** và đọc/ghi metadata.
-- `BasicFileAttributes` là **tập thuộc tính được đọc** ở một thời điểm, gồm ba mốc thời gian và các thuộc tính như `size`, `isRegularFile`.
-- `FileTime` là **kiểu dữ liệu biểu diễn một mốc thời gian**, không phải object mở file, không chứa đường dẫn và không tự cập nhật khi file thay đổi.
+- `Path` identifies **a file/directory location** for a provider, such as `Path.of("data","report.txt")`.
+- `Files` performs **file-system access** and reads/writes metadata.
+- `BasicFileAttributes` is the **read attribute set** at a point in time, containing the three timestamps and properties like `size` and `isRegularFile`.
+- `FileTime` is a **data type representing a point in time**, not an open-file object; it contains no path and does not update automatically when a file changes.
 
-Đừng nhầm việc tạo một `FileTime` mới với việc thay đổi timestamp của file. Chỉ những lời gọi tới `Files.setLastModifiedTime`, `BasicFileAttributeView.setTimes` hoặc các API thuộc tính tương ứng mới **yêu cầu cập nhật metadata** của file.
+Do not confuse creating a new `FileTime` with changing a file's timestamp. Only calls to `Files.setLastModifiedTime`, `BasicFileAttributeView.setTimes`, or equivalent attribute APIs **request a metadata update** on the file.
 
-## 2. Những import và API cần biết
+## 2. Imports and APIs to Know
 
-Các import thông dụng:
+Common imports:
 
 ```java
 import java.io.IOException;
@@ -54,7 +54,7 @@ import java.time.ZoneId;
 import java.util.concurrent.TimeUnit;
 ```
 
-Các API thường dùng:
+Commonly used APIs:
 
 ```java
 BasicFileAttributes attrs =
@@ -72,32 +72,32 @@ BasicFileAttributeView view =
 view.setTimes(newModified, newAccessed, newCreated);
 ```
 
-Đây là **các snippet trong một method có biến `path` và các giá trị FileTime tương ứng**, cần xử lý hoặc khai báo `IOException`. Không phải một chương trình Java độc lập để chép nguyên vào file.
+These are **snippets inside a method that already has `path` and the corresponding `FileTime` values**, and must handle or declare `IOException`. They are not a standalone Java program to copy verbatim into a file.
 
-### 2.1. Có cần cài thư viện ngoài?
+### 2.1. Do We Need External Libraries?
 
-Không. `FileTime` nằm trong `java.base` của JDK; `Files`, `Path` và các basic attribute interfaces cũng là Java standard library.
+No. `FileTime` is in the JDK's `java.base` module; `Files`, `Path`, and the basic attribute interfaces are also part of the Java standard library.
 
-**Các mốc phiên bản:**
+**Version milestones:**
 
-- **Java 7:** NIO.2 `Path`, `Files`, `FileTime`, `BasicFileAttributes`, `BasicFileAttributeView`, `FileTime.fromMillis`, `FileTime.from(long,TimeUnit)`, `FileTime.toMillis` và `setTimes`.
-- **Java 8:** `java.time.Instant` và các chuyển đổi `FileTime.from(Instant)`/`toInstant()`; cách biểu đạt UTC/zone hiện đại.
-- **Java 11:** `Path.of(...)`, `Files.writeString(...)` và `Files.readString(...)` được dùng để làm ví dụ Java 17 ngắn hơn.
-- **Java 17+:** các API trên tiếp tục được hỗ trợ. Khi dự án build target Java 7 thật, hãy thay các helper mới hơn cho phù hợp, nhưng không cần quay về `java.io.File` để đọc ba timestamp này.
+- **Java 7:** NIO.2 `Path`, `Files`, `FileTime`, `BasicFileAttributes`, `BasicFileAttributeView`, `FileTime.fromMillis`, `FileTime.from(long,TimeUnit)`, `FileTime.toMillis`, and `setTimes`.
+- **Java 8:** `java.time.Instant` and `FileTime.from(Instant)`/`toInstant()` conversions; modern UTC/zone representations.
+- **Java 11:** `Path.of(...)`, `Files.writeString(...)`, and `Files.readString(...)` are used to keep Java 17 examples concise.
+- **Java 17+:** all of the above APIs remain supported. When a project actually targets Java 7 builds, replace newer helpers accordingly, without needing to fall back to `java.io.File` to read these three timestamps.
 
-## 3. `FileTime` biểu diễn điều gì?
+## 3. What Does `FileTime` Represent?
 
-`FileTime` là một value type bất biến đại diện cho **một thời điểm trên trục thời gian**. Nó không chứa múi giờ hiển thị, không là “ngày giờ theo máy local” và cũng không cho biết tệp được tạo ra ở vị trí nào.
+`FileTime` is an immutable value type representing **a point on the timeline**. It does not carry a display time zone, is not “local machine date-time”, and does not indicate where the file was created.
 
-Khi `FileTime` dùng giá trị epoch, mốc cơ sở là:
+When `FileTime` uses an epoch value, the baseline is:
 
 ```text
 1970-01-01T00:00:00Z  (Unix epoch / UTC)
 ```
 
-Chữ `Z` biểu thị múi giờ UTC. Các số epoch có thể âm cho thời điểm **trước** epoch.
+The `Z` denotes UTC. Epoch numbers can be negative for points in time **before** the epoch.
 
-Tạo FileTime:
+Creating `FileTime`:
 
 ```java
 FileTime t1 = FileTime.fromMillis(1_577_934_245_123L);
@@ -106,9 +106,9 @@ FileTime t3 = FileTime.from(
         Instant.parse("2020-01-02T03:04:05.123Z"));
 ```
 
-Đây là snippet Java 8+ vì sử dụng `Instant`. Lưu ý: `t1` và `t3` cùng thời điểm tới millisecond trong ví dụ, nhưng `t2` chỉ có precision tới giây và sớm hơn 123 millisecond.
+This is a Java 8+ snippet because it uses `Instant`. Note: `t1` and `t3` represent the same instant to the millisecond in the example, whereas `t2` only has second precision and is 123 milliseconds earlier.
 
-Đọc FileTime:
+Reading `FileTime`:
 
 ```java
 long epochMilliseconds = t1.toMillis();
@@ -116,36 +116,36 @@ Instant instant = t1.toInstant();
 long seconds = t1.to(TimeUnit.SECONDS);
 ```
 
-Đây là snippet với `t1` đã khai báo.
+This is a snippet with `t1` already declared.
 
-### 3.1. Không nhân/chia 1.000 bằng cảm tính
+### 3.1. Do Not Multiply or Divide by 1,000 by Guesswork
 
-`FileTime.fromMillis(value)` hiểu tham số là **milli-giây tính từ epoch**. `FileTime.from(value, TimeUnit.SECONDS)` lại hiểu tham số là **giây**. Nếu nhập 1.577.934.245 vào overload milliseconds trong khi nguồn thật là seconds, kết quả sai rất xa thời điểm mong muốn.
+`FileTime.fromMillis(value)` interprets its parameter as **milliseconds since the epoch**. `FileTime.from(value, TimeUnit.SECONDS)` interprets its parameter as **seconds**. Passing 1,577,934,245 into the milliseconds overload when the true source is in seconds produces a result wildly far from the intended instant.
 
-Hãy lưu kèm tên trường rõ ràng như `epochMillis`, `epochSeconds`; dùng `TimeUnit` hoặc `Instant` để tránh sai đơn vị.
+Store clear field names such as `epochMillis` and `epochSeconds`; use `TimeUnit` or `Instant` to avoid unit mix-ups.
 
-### 3.2. `equals` và `compareTo`
+### 3.2. `equals` and `compareTo`
 
-`FileTime` hỗ trợ `equals` và `compareTo` để kiểm tra **cùng thời điểm** hoặc **thứ tự thời gian**. Không cần lấy `toString()` rồi so sánh từ điển.
+`FileTime` supports `equals` and `compareTo` to check for the **same instant** or **chronological order**. Do not call `toString()` and compare lexicographically.
 
-Ví dụ:
+Example:
 
 ```java
 boolean same = first.equals(second);
 boolean newer = first.compareTo(second) > 0;
 ```
 
-Đây là snippet với hai biến `FileTime first` và `second`. So sánh theo thời điểm, không phụ thuộc vào cách chuỗi được format cho UI.
+This is a snippet with two `FileTime` variables `first` and `second`. Comparison is by timeline instant, independent of how strings are formatted for the UI.
 
-### 3.3. `FileTime` là immutable, nhưng metadata tệp không bất biến
+### 3.3. `FileTime` Is Immutable, but File Metadata Is Not Immutable
 
-`FileTime.fromMillis(...)` tạo một value object. Sau khi `Files.readAttributes` trả về đối tượng FileTime, nếu một tiến trình khác sửa timestamp trên đĩa, **FileTime đã đọc không tự thay đổi**. Muốn nhận dữ liệu mới, cần đọc lại attributes từ filesystem.
+`FileTime.fromMillis(...)` creates a value object. After `Files.readAttributes` returns a `FileTime` object, if another process modifies the timestamp on disk, **the previously read `FileTime` does not change automatically**. To get fresh data, re-read attributes from the file system.
 
-Ngược lại, giá trị được tạo bằng `FileTime.from(...)` không tự được lưu lên tệp. Phải sử dụng một API ghi metadata và xử lý các lỗi có thể xảy ra.
+Conversely, a value created with `FileTime.from(...)` is not automatically persisted to a file. You must use a metadata-writing API and handle potential errors.
 
-## 4. Chương trình 1: `FileTime`, `Instant`, UTC và múi giờ
+## 4. Program 1: `FileTime`, `Instant`, UTC, and Time Zones
 
-Lưu thành `FileTimeValuesDemo.java`:
+Save as `FileTimeValuesDemo.java`:
 
 ```java
 import java.nio.file.attribute.FileTime;
@@ -173,14 +173,14 @@ public class FileTimeValuesDemo {
 }
 ```
 
-Lệnh biên dịch và chạy với JDK 17:
+Compile and run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 --release 17 FileTimeValuesDemo.java
 java FileTimeValuesDemo
 ```
 
-Stdout **đã được biên dịch và chạy kiểm chứng**:
+**Compiled and verified** stdout:
 
 ```text
 instant=2020-01-02T03:04:05.123Z
@@ -192,37 +192,37 @@ hcmLocal=2020-01-02T10:04:05.123
 exactIsLater=true
 ```
 
-### 4.1. Giải thích từng dòng
+### 4.1. Line-by-Line Explanation
 
-- `instant` có `Z` → thời điểm ở UTC.
-- `epochMillis=1577934245123` là số millisecond tính từ epoch, không gắn với timezone.
-- `millisEqual=true` vì nguồn có độ chính xác millisecond; `FileTime.fromMillis` khôi phục cùng thời điểm.
-- `secondsEqual=false` vì phiên bản theo seconds mất 123 millisecond lẻ.
-- `hcmLocal` hiển thị **cùng thời điểm** trong múi giờ `Asia/Ho_Chi_Minh` tại ngày ví dụ, tức UTC+07:00. Không có thao tác “đổi giá trị timestamp file” nào.
-- `exactIsLater=true` vì `exact` muộn hơn `seconds` 123 millisecond.
+- `instant` ends with `Z` -> instant in UTC.
+- `epochMillis=1577934245123` is the millisecond count since the epoch, unattached to any time zone.
+- `millisEqual=true` because the source has millisecond precision; `FileTime.fromMillis` restores the same instant.
+- `secondsEqual=false` because the seconds-based version drops the fractional 123 milliseconds.
+- `hcmLocal` displays the **same instant** in the `Asia/Ho_Chi_Minh` time zone on the example date, namely UTC+07:00. No operation “changed the file timestamp value”.
+- `exactIsLater=true` because `exact` is 123 milliseconds later than `seconds`.
 
-Trong ứng dụng, `FileTime.toInstant()` phù hợp để dùng với `ZonedDateTime` hoặc `DateTimeFormatter` nếu muốn hiển thị theo múi giờ người dùng. **Không** tự cộng 7 giờ vào epoch millisecond rồi lưu lại như một timestamp khác.
+In applications, `FileTime.toInstant()` pairs well with `ZonedDateTime` or `DateTimeFormatter` when displaying in a user's time zone. **Do not** manually add 7 hours to epoch milliseconds and store it as a different timestamp.
 
-### 4.2. `Instant` và `LocalDateTime` khác nhau ở điểm nào?
+### 4.2. How Do `Instant` and `LocalDateTime` Differ?
 
-`Instant` xác định một thời điểm tuyệt đối trên UTC timeline. `LocalDateTime` là biểu diễn ngày giờ **không kèm thông tin timezone/offset**. Trong demo, `atZone(ZoneId.of(...))` chuyển `Instant` thành giờ địa phương **để hiển thị**. `toLocalDateTime()` chỉ bỏ thông tin zone ở **giá trị hiển thị** cuối cùng.
+`Instant` identifies an absolute point on the UTC timeline. `LocalDateTime` is a date-time representation **without time-zone/offset information**. In the demo, `atZone(ZoneId.of(...))` converts `Instant` to local time **for display**. `toLocalDateTime()` only strips the zone information from the final **display value**.
 
-Nếu ứng dụng lưu `LocalDateTime` thay cho `Instant` mà không lưu timezone hoặc quy tắc offset, có thể gặp sai lệch khi chuyển máy, đổi múi giờ, DST ở các khu vực khác hoặc parse thời điểm lịch sử. Ưu tiên lưu `Instant`/epoch hoặc `FileTime` theo hợp đồng, rồi format ở giao diện.
+If an application stores `LocalDateTime` instead of `Instant` without storing the time zone or offset rule, discrepancies can occur when moving machines, switching zones, encountering DST in other regions, or parsing historical instants. Prefer storing `Instant`/epoch or `FileTime` per contract, then formatting at the UI layer.
 
-## 5. Độ chính xác: nano-giây, milli-giây và giới hạn provider
+## 5. Precision: Nanoseconds, Milliseconds, and Provider Limits
 
-`FileTime` có thể biểu diễn thời điểm ở các độ phân giải khác nhau, nhưng **filesystem không bắt buộc lưu chính xác tới nano-giây**.
+`FileTime` can represent instants at different resolutions, but **a file system is not required to store timestamps accurately down to the nanosecond**.
 
-Có **hai tầng độ chính xác**:
+There are **two levels of precision**:
 
-1. **Giá trị Java `FileTime`:** có thể được tạo từ số nano-giây, micro-giây, milli-giây, giây... theo `TimeUnit`.
-2. **Timestamp trên filesystem:** bị giới hạn bởi độ phân giải, epoch và phạm vi mà file store/provider hỗ trợ. Khi set, giá trị có thể bị làm tròn/cắt bớt hoặc không được hỗ trợ.
+1. **Java `FileTime` value:** can be created from nanoseconds, microseconds, milliseconds, seconds, etc., via `TimeUnit`.
+2. **Timestamp on the file system:** constrained by the resolution, epoch, and range supported by the file store/provider. When set, the value may be rounded/truncated or unsupported.
 
-Đừng nhầm “kiểu dữ liệu có thể biểu diễn nano-second” với “ổ đĩa của người dùng luôn lưu timestamp tới nano-second”.
+Do not confuse “the data type can represent nanoseconds” with “the user's disk always stores timestamps to the nanosecond”.
 
-### 5.1. Chương trình 2: precision loss khi chuyển sang millisecond
+### 5.1. Program 2: Precision Loss When Converting to Milliseconds
 
-Lưu thành `FileTimePrecisionDemo.java`:
+Save as `FileTimePrecisionDemo.java`:
 
 ```java
 import java.nio.file.attribute.FileTime;
@@ -246,7 +246,7 @@ javac -encoding UTF-8 --release 17 FileTimePrecisionDemo.java
 java FileTimePrecisionDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 instant=1970-01-01T00:00:01.234567890Z
@@ -255,27 +255,27 @@ millisEqual=false
 negativeSecond=1969-12-31T23:59:59Z
 ```
 
-**Tại sao `millisEqual=false`?** Giá trị gốc có 1 giây + 234.567.890 nano-giây. `toMillis()` đưa về **1.234 millisecond**, mất 567.890 nano-giây cuối; tạo lại `FileTime.fromMillis(1234)` chỉ biểu diễn thời điểm 1.234.000.000 nano-giây kể từ epoch.
+**Why is `millisEqual=false`?** The original value has 1 second + 234,567,890 nanoseconds. `toMillis()` reduces it to **1,234 milliseconds**, losing the trailing 567,890 nanoseconds; reconstructing `FileTime.fromMillis(1234)` only represents 1,234,000,000 nanoseconds since the epoch.
 
-`negativeSecond` cho thấy cách biểu diễn thời điểm trước 1970: giá trị âm là hoàn toàn hợp lệ, không phải “lỗi timestamp”.
+`negativeSecond` shows how pre-1970 instants are represented: negative values are completely valid, not a “timestamp error”.
 
-### 5.2. `toMillis()` có luôn là cách so sánh tốt nhất không?
+### 5.2. Is `toMillis()` Always the Best Way to Compare?
 
-Không. Hai FileTime khác nhau vài micro-/nano-giây có thể có **cùng** `toMillis()`. Nếu muốn biết FileTime nào mới hơn ở precision có sẵn, dùng `compareTo`; nếu cần làm việc theo trục thời gian Java 8+, dùng `toInstant()` nhưng lưu ý phạm vi cực lớn có thể được clamp khi chuyển đổi.
+No. Two `FileTime` values differing by a few microseconds or nanoseconds can have the **same** `toMillis()`. If you want to know which `FileTime` is newer at the available precision, use `compareTo`; if you need to work along the Java 8+ timeline, use `toInstant()`, noting that extremely large ranges can clamp during conversion.
 
-Theo Javadoc, `FileTime` có thể biểu diễn thời điểm xa hơn phạm vi của `Instant`; `toInstant()` trong trường hợp vượt phạm vi sẽ bão hòa về `Instant.MIN`/`Instant.MAX`. `toMillis()` cũng có quy tắc bão hòa khi phép chuyển đổi vượt phạm vi `long`. Với metadata thông thường của tệp, ít khi chạm điều kiện này, nhưng đừng dùng việc convert rồi so sánh như một phép chứng minh exact cho mọi giá trị cực hạn.
+According to the Javadoc, `FileTime` can represent instants beyond the range of `Instant`; out-of-range `toInstant()` calls saturate to `Instant.MIN`/`Instant.MAX`. `toMillis()` also has saturation rules when conversion exceeds the `long` range. Normal file metadata rarely hits these bounds, but do not treat converting and comparing as an exact proof for all extreme values.
 
-### 5.3. Kiểm thử setter phải chấp nhận khả năng làm tròn
+### 5.3. Setter Tests Must Tolerate Rounding
 
-Nếu ứng dụng set `2020-01-02T03:04:05.123456789Z` rồi đọc lại chỉ còn `.123Z`, điều đó **có thể do precision của filesystem**. Khi test trên nhiều provider, nên:
-- Chọn giá trị trong phạm vi được hỗ trợ.
-- Định nghĩa mức sai lệch cho phép theo hợp đồng filesystem.
-- Phân biệt lỗi “không hỗ trợ timestamp” với kết quả “bị làm tròn”.
-- Không mặc định kết quả `actual.equals(requested)` luôn true ở mọi file store.
+If an application sets `2020-01-02T03:04:05.123456789Z` and reading it back yields only `.123Z`, that **may be due to file-system precision**. When testing across providers:
+- Choose values within the supported range.
+- Define an acceptable tolerance per the file-system contract.
+- Distinguish an “unsupported timestamp” error from a “rounded” result.
+- Do not assume `actual.equals(requested)` is always true on every file store.
 
-## 6. Đọc ba mốc thời gian với `BasicFileAttributes`
+## 6. Reading All Three Timestamps with `BasicFileAttributes`
 
-Đây là cách học trực tiếp và thực tế nhất:
+This is the most direct and practical approach:
 
 ```java
 BasicFileAttributes attributes =
@@ -286,37 +286,37 @@ FileTime modified = attributes.lastModifiedTime();
 FileTime accessed = attributes.lastAccessTime();
 ```
 
-Đây là snippet với `Path path` đã có, trong method xử lý hoặc khai báo `IOException`.
+This is a snippet with an existing `Path path`, inside a method handling or declaring `IOException`.
 
-`BasicFileAttributes` còn có thông tin như `size()`, `isRegularFile()`, `isDirectory()`, `isSymbolicLink()` và `fileKey()`. Vì vậy với một tệp cần đọc **cả ba timestamp cùng loại**, đọc attributes trong một lời gọi thường rõ hơn gọi nhiều method riêng.
+`BasicFileAttributes` also holds information like `size()`, `isRegularFile()`, `isDirectory()`, `isSymbolicLink()`, and `fileKey()`. Therefore, when a file needs **all three timestamps along with file type**, reading attributes in one call is usually cleaner than calling multiple separate methods.
 
-**Tuy nhiên:** `readAttributes` đọc một tập thuộc tính như một bulk operation, nhưng Javadoc **không bắt buộc mọi provider đọc chúng nguyên tử với mọi thao tác filesystem khác**. Nếu file đang bị sửa đồng thời, đừng coi đó là snapshot bất biến của toàn hệ thống.
+**However:** `readAttributes` reads a set of attributes as a bulk operation, yet the Javadoc **does not require every provider to read them atomically with respect to all other file-system operations**. If the file is being concurrently modified, do not treat it as a system-wide immutable snapshot.
 
-### 6.1. Những mốc thời gian nào có thể thiếu?
+### 6.1. Which Timestamps Can Be Missing?
 
-API `BasicFileAttributes` trả về kiểu `FileTime` cho cả ba method, nhưng **giá trị không nhất thiết là thời gian thực được filesystem theo dõi**:
+The `BasicFileAttributes` API returns `FileTime` for all three methods, but **the values are not necessarily real times tracked by the file system**:
 
-- Nếu không hỗ trợ **creation time**, provider có thể trả về giá trị mặc định, thường là last-modified-time hoặc epoch.
-- Nếu không hỗ trợ **last-access-time**, provider có thể trả về last-modified-time hoặc epoch.
-- Nếu không hỗ trợ **last-modified-time**, provider có thể trả một giá trị mặc định, thường là epoch.
+- If **creation time** is unsupported, the provider may return a default value, often last-modified time or the epoch.
+- If **last-access time** is unsupported, the provider may return last-modified time or the epoch.
+- If **last-modified time** is unsupported, the provider may return a default value, typically the epoch.
 
-Đây là hành vi **được tài liệu hóa**, không phải lý do để giả định “creationTime() luôn đo chính xác lúc file được tạo”. Đặc biệt, một object `FileTime` **khác null** không chứng minh underlying file store thật sự hỗ trợ birth time.
+This is **documented** behavior, not a reason to assume “`creationTime()` always measures the exact moment the file was created”. In particular, a **non-null** `FileTime` object does not prove the underlying file store genuinely supports birth time.
 
-### 6.2. Vì sao ba timestamp có thể bằng nhau?
+### 6.2. Why Can All Three Timestamps Be Equal?
 
-Có nhiều khả năng:
+There are several possibilities:
 
-- File được tạo và ghi trong cùng một khoảng thời gian rất ngắn.
-- Hệ thống chỉ lưu độ phân giải thô (ví dụ làm tròn tới giây).
-- Một thuộc tính không được hỗ trợ và provider dùng fallback như `lastModifiedTime`.
-- File được copy/import với metadata đã được giữ hoặc bị viết lại.
-- Ứng dụng có quyền đã cố ý chỉnh mốc thời gian.
+- The file was created and written within the same very short interval.
+- The system stores only coarse resolution (for example, rounded to the second).
+- An attribute is unsupported and the provider uses a fallback such as `lastModifiedTime`.
+- The file was copied/imported with metadata preserved or rewritten.
+- An authorized application intentionally adjusted the timestamps.
 
-Không nên dùng phép so sánh `created.equals(modified)` để suy ra một sự kiện chắc chắn như “file chưa từng được sửa sau khi tạo”.
+Do not use `created.equals(modified)` to infer a certainty such as “the file has never been modified since creation”.
 
-## 7. Chương trình 3: đọc thời gian tạo/sửa/truy cập và file attributes
+## 7. Program 3: Reading Creation/Modification/Access Times and File Attributes
 
-Lưu thành `FileTimesReadDemo.java`:
+Save as `FileTimesReadDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -359,7 +359,7 @@ javac -encoding UTF-8 --release 17 FileTimesReadDemo.java
 java FileTimesReadDemo
 ```
 
-Stdout **đã chạy thành công trên provider mặc định của môi trường kiểm thử**:
+Stdout **successfully run on the test environment's default provider**:
 
 ```text
 regular=true
@@ -370,60 +370,60 @@ modifiedMatchesConvenience=true
 modifiedMatchesView=true
 ```
 
-### 7.1. Vì sao không in ngày giờ tạo/touch thực tế?
+### 7.1. Why Not Print Actual Creation/Touch Dates and Times?
 
-Vì `Files.createTempDirectory` và `Files.write` chạy ở thời điểm **khác nhau trên mỗi máy**, in trực tiếp các timestamp sẽ tạo stdout không tái lập. Demo thay bằng những kiểm tra mà người học có thể quan sát ổn định trong môi trường filesystem bình thường.
+Because `Files.createTempDirectory` and `Files.write` run at **different times on each machine**, printing timestamps directly would produce non-reproducible stdout. Instead, the demo checks invariants that learners can observe stably in a normal file-system environment.
 
-- `regular=true`: tệp tạm vừa ghi là regular file.
-- `bytes=4`: bốn byte được ghi bằng `Files.write`.
-- `viewName=basic`: basic attribute view có tên `"basic"` theo hợp đồng.
-- `threeFileTimesPresent=true`: các method trả các FileTime, **không phải bằng chứng hỗ trợ ba timestamp gốc**.
-- Hai dòng `modifiedMatches...` so sánh last-modified đọc qua ba đường API khác nhau khi test **không có writer đồng thời**.
+- `regular=true`: the newly written temporary file is a regular file.
+- `bytes=4`: four bytes were written by `Files.write`.
+- `viewName=basic`: the basic attribute view is named `"basic"` by contract.
+- `threeFileTimesPresent=true`: the methods return `FileTime` objects, **not proof of native three-timestamp support**.
+- The two `modifiedMatches...` lines compare last-modified read through three different API paths in a test **with no concurrent writer**.
 
-Nếu một tiến trình khác sửa file giữa các lần đọc, hai phép so sánh có thể false mà không chứng minh JDK lỗi.
+If another process modifies the file between reads, those two comparisons can be false without indicating a JDK bug.
 
-### 7.2. `BasicFileAttributeView` dùng để làm gì?
+### 7.2. What Is `BasicFileAttributeView` Used For?
 
-`Files.getFileAttributeView(path, BasicFileAttributeView.class)` cung cấp view để:
+`Files.getFileAttributeView(path, BasicFileAttributeView.class)` provides a view to:
 
-1. Gọi `view.readAttributes()` lấy `BasicFileAttributes`.
-2. Gọi `view.setTimes(modified, access, created)` yêu cầu cập nhật một hoặc nhiều timestamp.
+1. Call `view.readAttributes()` to retrieve `BasicFileAttributes`.
+2. Call `view.setTimes(modified, access, created)` to request updating one or more timestamps.
 
-Nếu provider không có attribute view yêu cầu, method có thể trả `null`; code production cần kiểm tra capability hoặc xử lý phù hợp, thay vì luôn dereference `view`. Provider mặc định trong ví dụ hỗ trợ `basic`.
+If the provider lacks the requested attribute view, the method can return `null`; production code should check capabilities or handle appropriately rather than unconditionally dereferencing `view`. The default provider in this example supports `basic`.
 
-## 8. `Files.getLastModifiedTime`: tiện ích cho một timestamp
+## 8. `Files.getLastModifiedTime`: Convenience for a Single Timestamp
 
-Khi chỉ cần **lần sửa đổi cuối**, bạn không nhất thiết phải đọc cả bộ thuộc tính:
+When only the **last modified time** is needed, you do not have to read the entire attribute set:
 
 ```java
 FileTime modified = Files.getLastModifiedTime(path);
 ```
 
-Method còn có overload với `LinkOption...`:
+The method also has an overload accepting `LinkOption...`:
 
 ```java
 FileTime linkOwnTime =
         Files.getLastModifiedTime(link, LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là snippets trong method có `throws IOException`, với `path`/`link` đã có.
+These are snippets inside a method declaring `throws IOException`, with `path`/`link` already defined.
 
-**Khác biệt quan trọng:** không có các tiện ích `Files.getCreationTime(path)` hay `Files.getLastAccessTime(path)` riêng tương đương trong API `Files`. Với hai thuộc tính đó, dùng `BasicFileAttributes`/`BasicFileAttributeView` hoặc dynamic attribute API.
+**Important difference:** there are no separate `Files.getCreationTime(path)` or `Files.getLastAccessTime(path)` convenience utilities on `Files`. For those two attributes, use `BasicFileAttributes`/`BasicFileAttributeView` or the dynamic attribute API.
 
-### 8.1. Khi nào dùng `readAttributes` thay vì `getLastModifiedTime`?
+### 8.1. When to Use `readAttributes` Instead of `getLastModifiedTime`?
 
-- Cần đồng thời creation/access/modified → `BasicFileAttributes` thường rõ ràng nhất.
-- Chỉ cần modified → `getLastModifiedTime` ngắn hơn.
-- Đang có `BasicFileAttributeView` để setTimes và đọc lại → `view.readAttributes()` thuận tiện.
-- Muốn lấy một tên thuộc tính theo chuỗi hoặc làm công cụ introspection → cân nhắc dynamic API, nhưng mất type safety và cần validate tên/value.
+- Need creation/access/modified together -> `BasicFileAttributes` is usually clearest.
+- Need only modified -> `getLastModifiedTime` is shorter.
+- Already holding `BasicFileAttributeView` to `setTimes` and read back -> `view.readAttributes()` is convenient.
+- Want to fetch an attribute name by string or build an introspection tool -> consider the dynamic API, at the cost of type safety and requiring name/value validation.
 
-### 8.2. Đường dẫn không tồn tại có gì khác?
+### 8.2. How Do Nonexistent Paths Behave?
 
-`Files.getLastModifiedTime` và `Files.readAttributes` thực hiện truy vấn hệ thống tệp thật, nên có thể ném `IOException` như `NoSuchFileException` hoặc `AccessDeniedException`. Không được dựa vào `Files.exists` trước đó như cách bảo đảm tệp vẫn tồn tại: file có thể bị xóa/thay thế giữa check và read.
+`Files.getLastModifiedTime` and `Files.readAttributes` perform real file-system queries, so they can throw `IOException` such as `NoSuchFileException` or `AccessDeniedException`. Do not rely on a prior `Files.exists` check as a guarantee that the file still exists: the file can be deleted or replaced between check and read.
 
-## 9. Đọc thuộc tính theo tên động: `Files.getAttribute`/`readAttributes`
+## 9. Reading Attributes by Dynamic Name: `Files.getAttribute`/`readAttributes`
 
-NIO.2 còn có cách làm việc theo tên thuộc tính:
+NIO.2 also supports working by attribute name:
 
 ```java
 FileTime created = (FileTime) Files.getAttribute(
@@ -436,9 +436,9 @@ FileTime accessed = (FileTime) Files.getAttribute(
         path, "basic:lastAccessTime");
 ```
 
-Đây là snippets với `Path path` đã có và method phải xử lý `IOException`. Tiền tố `basic:` chỉ attribute view, còn phần sau là tên thuộc tính. Với API generic, `getAttribute` trả `Object` nên cần cast đúng kiểu.
+These are snippets with an existing `Path path`, and the method must handle `IOException`. The `basic:` prefix specifies the attribute view, while the suffix is the attribute name. Because the generic API `getAttribute` returns `Object`, you must cast to the proper type.
 
-Muốn đọc nhiều thuộc tính bằng tên động:
+To read multiple attributes by dynamic name:
 
 ```java
 java.util.Map<String, Object> times =
@@ -446,11 +446,11 @@ java.util.Map<String, Object> times =
             path, "basic:creationTime,lastModifiedTime,lastAccessTime");
 ```
 
-Đây là snippet. Các value tương ứng có kiểu `FileTime`; key trong map là tên thuộc tính (ví dụ `"creationTime"`). Cách dùng này phù hợp với công cụ generic nhưng ít type-safe hơn `BasicFileAttributes` cho mã nghiệp vụ bình thường.
+This is a snippet. The corresponding values have type `FileTime`; map keys are attribute names (for example, `"creationTime"`). This style suits generic tooling, though it is less type-safe than `BasicFileAttributes` for ordinary business code.
 
-### 9.1. Không tự đoán tên thuộc tính
+### 9.1. Do Not Guess Attribute Names
 
-`BasicFileAttributes.creationTime()` không đồng nghĩa mọi filesystem luôn có trường tên `"birthtime"` hoặc `"ctime"` trong dynamic basic view. Các tên chuẩn trong `basic` là:
+`BasicFileAttributes.creationTime()` does not mean every file system has a field named `"birthtime"` or `"ctime"` in the dynamic basic view. The standard names in `basic` are:
 
 ```text
 creationTime
@@ -458,61 +458,61 @@ lastModifiedTime
 lastAccessTime
 ```
 
-Nếu cần thuộc tính đặc thù POSIX/DOS, phải xem attribute view/provider cụ thể. Các trường bổ sung không nhất thiết portable.
+If POSIX/DOS-specific attributes are needed, consult the specific attribute view/provider. Extra fields are not necessarily portable.
 
-### 9.2. Số lần đọc không phải một transaction
+### 9.2. Multiple Reads Are Not a Transaction
 
-Nếu gọi ba lần `Files.getAttribute` riêng, một writer khác có thể thay đổi file giữa các lần. Một lần `readAttributes` bulk giúp gom metadata trong một operation API, nhưng **không có bảo đảm toàn hệ thống bị đóng băng**. Với logic đòi hỏi tính nhất quán cao, cần cơ chế cấp filesystem/ứng dụng riêng.
+If you call `Files.getAttribute` three separate times, another writer can modify the file in between. A single bulk `readAttributes` groups metadata in one API operation, yet **still does not guarantee the entire system is frozen**. For logic requiring high consistency, a dedicated file-system or application-level mechanism is required.
 
-## 10. Sửa thời gian chỉnh sửa cuối bằng `Files.setLastModifiedTime`
+## 10. Modifying the Last Modified Time with `Files.setLastModifiedTime`
 
-Đây là setter tiện nhất khi chỉ cần cập nhật **last-modified time**:
+This is the most convenient setter when only **last-modified time** needs updating:
 
 ```java
 FileTime chosen = FileTime.fromMillis(1_577_934_245_000L);
 Files.setLastModifiedTime(path, chosen);
 ```
 
-Đây là snippet. Kết quả return là `Path` đã cung cấp, còn giá trị thực lưu trên filesystem cần **đọc lại** để kiểm chứng độ chính xác/provider support. Method có thể ném `IOException` và mất precision theo file store.
+This is a snippet. The return value is the supplied `Path`, while the actual value stored on the file system must be **read back** to verify precision/provider support. The method can throw `IOException` and lose precision according to the file store.
 
-### 10.1. Khi nào cần set mtime có chủ đích?
+### 10.1. When Is Setting mtime Intentionally Needed?
 
-- Khôi phục metadata khi di chuyển/sao chép từ một nguồn tin cậy.
-- Tạo fixture kiểm thử cho bộ lọc “thay đổi sau mốc T”.
-- Tích hợp công cụ đồng bộ/backup với một metadata policy đã định nghĩa.
-- Cài đặt một bước import có yêu cầu giữ thời gian sửa đổi ban đầu.
+- Restoring metadata when moving or copying from a trusted source.
+- Creating test fixtures for “modified after threshold T” filters.
+- Integrating synchronization/backup tools with a defined metadata policy.
+- Implementing an import step that must preserve original modification times.
 
-**Không coi setter này là cách lưu “sự kiện sửa đổi đã được chứng thực”.** Timestamp có thể bị thay bằng API, bởi hệ điều hành hoặc bởi người có quyền; nó không phải audit log bất biến.
+**Do not treat this setter as a way to record a “certified modification event”.** Timestamps can be altered via API, by the OS, or by privileged users; they are not an immutable audit log.
 
-### 10.2. Mtime khác content hash
+### 10.2. mtime Differs from a Content Hash
 
-Hai file có cùng `lastModifiedTime` nhưng **nội dung khác nhau** là điều có thể xảy ra, ví dụ:
-- Timestamp bị làm tròn tới cùng một đơn vị thời gian.
-- Một file được chỉnh sửa rồi mtime được đặt lại.
-- Một công cụ copy bảo toàn thời gian cũ.
-- Thời gian hệ thống có vấn đề hoặc metadata cache đã cũ.
+Two files having the same `lastModifiedTime` but **different contents** can certainly happen, for example when:
+- Timestamps are rounded to the same time unit.
+- A file is edited and its mtime is reset afterward.
+- A copy tool preserves old timestamps.
+- System clocks malfunction or metadata caches are stale.
 
-Vì thế bộ đồng bộ dữ liệu có thể dùng mtime như **heuristic hiệu năng**, nhưng nếu tính đúng đắn quan trọng hãy kết hợp size, checksum/hash, version hoặc cơ chế consistency khác.
+Therefore, data synchronizers can use mtime as a **performance heuristic**, but when correctness matters, combine it with size, checksum/hash, version, or another consistency mechanism.
 
-## 11. `BasicFileAttributeView.setTimes`: cập nhật một hoặc nhiều mốc
+## 11. `BasicFileAttributeView.setTimes`: Updating One or More Timestamps
 
-Để yêu cầu cập nhật ba thuộc tính, NIO.2 cung cấp:
+To request updating the three attributes, NIO.2 provides:
 
 ```java
 view.setTimes(lastModifiedTime, lastAccessTime, createTime);
 ```
 
-**Thứ tự tham số rất quan trọng:**
+**Parameter order is critical:**
 
 1. `lastModifiedTime`.
 2. `lastAccessTime`.
 3. `createTime`.
 
-Đừng chuyển nhầm `creationTime` vào tham số đầu chỉ vì bài học đang nói ba mốc theo thứ tự tạo/sửa/truy cập.
+Do not mistakenly pass `creationTime` as the first argument just because the lesson discusses the three timestamps in creation/modification/access order.
 
-### 11.1. `null` nghĩa là giữ thuộc tính tương ứng
+### 11.1. `null` Means Keep the Corresponding Attribute
 
-Các cách gọi:
+Ways to call it:
 
 ```java
 view.setTimes(newModified, null, null);
@@ -520,17 +520,17 @@ view.setTimes(null, newAccessed, null);
 view.setTimes(null, null, newCreated);
 ```
 
-Đây là các snippet với `BasicFileAttributeView view` và ba biến `FileTime` đã có.
+These are snippets with an existing `BasicFileAttributeView view` and three `FileTime` variables.
 
-Theo hợp đồng API, `null` nghĩa là không yêu cầu thay đổi thuộc tính tương ứng. Nếu **cả ba** là null thì method không có tác dụng.
+Under the API contract, `null` means no change is requested for that attribute. If **all three** are null, the method has no effect.
 
-**Cảnh báo tinh tế:** implementation có thể cần **đọc các thuộc tính hiện tại rồi ghi lại** khi chỉ cập nhật một vài giá trị; các thao tác đó có thể không atomic với thao tác filesystem khác và có thể làm giảm precision. Vì thế “tham số null không thay đổi thuộc tính” không phải lời hứa về một transaction đọc-sửa-ghi không mất độ chính xác trong mọi race.
+**Subtle warning:** an implementation may need to **read current attributes and write them back** when updating only some values; those operations may not be atomic with other file-system operations and may reduce precision. Therefore, “a null parameter does not change the attribute” is not a promise of a lossless read-modify-write transaction under every race.
 
-### 11.2. Có setter riêng cho creationTime/lastAccessTime không?
+### 11.2. Are There Separate Setters for `creationTime`/`lastAccessTime`?
 
-Không có `Files.setCreationTime(...)` hay `Files.setLastAccessTime(...)` riêng theo kiểu `setLastModifiedTime` trong API `Files`. Muốn cập nhật chúng, dùng `BasicFileAttributeView.setTimes` hoặc `Files.setAttribute` (đều phụ thuộc provider support).
+There are no separate `Files.setCreationTime(...)` or `Files.setLastAccessTime(...)` methods like `setLastModifiedTime` in the `Files` API. To update them, use `BasicFileAttributeView.setTimes` or `Files.setAttribute` (both subject to provider support).
 
-Ví dụ:
+Example:
 
 ```java
 Files.setAttribute(
@@ -539,27 +539,27 @@ Files.setAttribute(
         newAccessed);
 ```
 
-Đây là snippet trong method có `throws IOException`. Khi sử dụng `setAttribute`, truyền đúng `FileTime` thay vì String dạng ngày giờ; phương thức làm việc với Java object theo attribute view đã chọn.
+This is a snippet inside a method declaring `throws IOException`. When using `setAttribute`, pass a `FileTime` rather than a date-time `String`; the method works with Java objects matching the selected attribute view.
 
-### 11.3. Creation time có phải lúc nào cũng sửa được?
+### 11.3. Is Creation Time Always Modifiable?
 
-**Không.** Một số filesystem không theo dõi birth time, một số provider chỉ đọc hoặc không cho phép cập nhật, và có hệ thống hạn chế phạm vi thời gian. Javadoc của `setTimes` cho biết hành vi khi cố set một timestamp **không hỗ trợ** hoặc giá trị ngoài phạm vi file store là **không được xác định cứng**: implementation có thể ném IOException hoặc không.
+**No.** Some file systems do not track birth time, some providers are read-only or disallow updating it, and some systems restrict the supported time range. The Javadoc for `setTimes` states that behavior when attempting to set an **unsupported** timestamp or a value outside the file store's range is **not strictly specified**: an implementation may or may not throw `IOException`.
 
-Vì vậy:
-- Không hứa `setTimes(null,null,newCreated)` luôn đổi creation time.
-- Không hứa nếu method trả bình thường thì mọi timestamp đã được ghi **chính xác từng nanosecond**.
-- Nếu metadata có ý nghĩa nghiệp vụ, cần đọc lại và so theo chính sách precision.
-- Nếu không thể giữ creation time nhưng ứng dụng bắt buộc cần nó, lưu **metadata nghiệp vụ riêng** có nguồn tin cậy, thay vì bịa một timestamp “tạo gốc” từ filesystem.
+Therefore:
+- Do not promise `setTimes(null,null,newCreated)` always changes creation time.
+- Do not promise that returning normally means every timestamp was written **to exact nanosecond precision**.
+- If metadata has business significance, read it back and compare under a precision policy.
+- If creation time cannot be preserved but the application strictly requires it, store separate **business metadata** from a trusted source rather than fabricating an “original creation” timestamp from the file system.
 
-### 11.4. `setTimes` có atomic không?
+### 11.4. Is `setTimes` Atomic?
 
-Không có bảo đảm portable rằng cập nhật nhiều timestamp bằng `setTimes` là một thao tác nguyên tử. Provider có thể thực hiện đọc/sửa/ghi một hoặc nhiều thuộc tính. Cũng không có bảo đảm rằng một thao tác ghi file thực tế cùng với `setTimes` là **một transaction**.
+There is no portable guarantee that updating multiple timestamps with `setTimes` is an atomic operation. A provider may read/modify/write one or more attributes. Nor is there any guarantee that an actual file write together with `setTimes` forms **a single transaction**.
 
-Không dùng ba timestamp như trạng thái commit duy nhất nếu các thao tác khác cần nhìn thấy chúng đồng bộ cùng nội dung.
+Do not use the three timestamps as the sole commit marker if other operations must observe them synchronously with file contents.
 
-## 12. Chương trình 4: sửa mtime, dùng `BasicFileAttributeView` và thử atime
+## 12. Program 4: Updating mtime, Using `BasicFileAttributeView`, and Testing atime
 
-Lưu thành `FileTimeUpdateDemo.java`:
+Save as `FileTimeUpdateDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -612,7 +612,7 @@ javac -encoding UTF-8 --release 17 FileTimeUpdateDemo.java
 java FileTimeUpdateDemo
 ```
 
-Stdout **đã kiểm chứng trên file store của môi trường thử nghiệm**:
+Stdout **verified on the test environment's file store**:
 
 ```text
 modifiedRequested=2020-01-02T03:04:05Z
@@ -623,37 +623,37 @@ viewMatches=true
 accessUpdate=EXACT
 ```
 
-### 12.1. Vì sao test cố ý dùng thời điểm cũ?
+### 12.1. Why Does the Test Deliberately Use Old Instants?
 
-Dùng một timestamp cố định tách biệt với **thời điểm hiện tại** giúp quan sát setter đã hoạt động, không phụ thuộc ngày giờ lúc test chạy. Nó cũng giúp tránh sai khi gọi `FileTime.fromMillis(System.currentTimeMillis())` rồi kết quả đọc lại có chênh lệch ít millisecond do tiến trình chạy.
+Using a fixed timestamp separated from the **current instant** makes it clear that the setter worked, independent of the date and time the test runs. It also avoids discrepancies when calling `FileTime.fromMillis(System.currentTimeMillis())` where reading back could differ by a few milliseconds due to process timing.
 
-### 12.2. Có phải mọi filesystem đều cho output như trên?
+### 12.2. Does Every File System Produce This Exact Output?
 
-**Không.** Những giá trị `modifiedReadBack` và `viewModified` phản ánh file store của máy đã thử. Provider khác có thể:
-- Giữ timestamp với precision thô hơn.
-- Làm tròn số fractional second.
-- Không cho cập nhật atime/creation time.
-- Từ chối sửa do quyền truy cập hoặc giới hạn metadata.
-- Trả một giá trị đại diện khác nếu thuộc tính không được hỗ trợ.
+**No.** The `modifiedReadBack` and `viewModified` values reflect the file store of the tested machine. Another provider might:
+- Store timestamps at coarser precision.
+- Round fractional seconds.
+- Disallow updating atime or creation time.
+- Reject updates due to permissions or metadata limits.
+- Return another representative value if the attribute is unsupported.
 
-Đó là lý do `accessUpdate` trong code có **ba trạng thái**: `EXACT`, `ROUNDED_OR_DIFFERENT` hoặc `UNAVAILABLE`. Nếu trả `ROUNDED_OR_DIFFERENT`, cần phân tích tiếp xem đó là precision loss, giới hạn provider hay thao tác khác đã đổi timestamp; **không tự khẳng định cập nhật thành công đúng nghĩa nghiệp vụ**.
+That is why `accessUpdate` in the code has **three states**: `EXACT`, `ROUNDED_OR_DIFFERENT`, or `UNAVAILABLE`. If it returns `ROUNDED_OR_DIFFERENT`, you must analyze whether that was precision loss, a provider limit, or another operation changing the timestamp; **do not blindly assume the update succeeded in a business sense**.
 
-### 12.3. Tại sao không có bước sửa creationTime trong demo?
+### 12.3. Why Is Modifying `creationTime` Omitted from the Demo?
 
-Vì mục tiêu là ví dụ **có thể chạy trên nhiều hệ thống** và thuộc tính creation time có thể không hỗ trợ set. Việc “cố sửa ngày tạo” có thể thành công, bị bỏ qua hoặc lỗi tùy provider, nên không đưa nó vào expected stdout chuẩn cho mọi máy. Phần 11 đã chỉ cách gọi `setTimes(null,null,newCreated)` theo API và nêu điều kiện hỗ trợ; khi cần nghiệp vụ thật, hãy kiểm thử trên filesystem được triển khai.
+Because the goal is an example **that can run across many systems**, and the creation-time attribute may not support setting. Attempting to “modify creation date” might succeed, be ignored, or fail depending on the provider, so it is not included in the standard expected stdout across machines. Section 11 showed how to call `setTimes(null,null,newCreated)` per the API and stated support conditions; when real business needs require it, test on the target deployment file system.
 
-### 12.4. Cẩn trọng khi viết lại file sau khi set mtime
+### 12.4. Caution When Rewriting a File After Setting mtime
 
-Một lần `Files.write(...)` hoặc `Files.writeString(...)` thực hiện **sau** `Files.setLastModifiedTime(...)` có thể làm mtime đổi thêm lần nữa. Nếu muốn preserve một mtime từ nguồn sau khi chuyển nội dung, hãy hoàn tất ghi nội dung trước, rồi set mtime sau, và vẫn xử lý thay đổi đồng thời theo chính sách.
+Calling `Files.write(...)` or `Files.writeString(...)` **after** `Files.setLastModifiedTime(...)` can change mtime again. If you want to preserve a source mtime after transferring contents, finish writing the contents first, set mtime afterward, and still handle concurrent changes per policy.
 
-## 13. Đọc/ghi timestamps với symbolic link
+## 13. Reading/Writing Timestamps with Symbolic Links
 
-Một `Path` có thể là **symbolic link**, không phải file thông thường. Cần phân biệt:
+A `Path` may be a **symbolic link**, not a regular file. Distinguish:
 
-- **Thời gian của file đích** mà symlink trỏ tới.
-- **Thời gian metadata của chính symbolic link**.
+- **Timestamps of the target file** the symlink points to.
+- **Metadata timestamps of the symbolic link itself**.
 
-Theo mặc định, các phương thức `Files.readAttributes`/`Files.getLastModifiedTime` thường **theo symbolic link** khi provider hỗ trợ. Để lấy thuộc tính **của link**, truyền `LinkOption.NOFOLLOW_LINKS`:
+By default, `Files.readAttributes`/`Files.getLastModifiedTime` usually **follow symbolic links** when supported by the provider. To retrieve attributes **of the link**, pass `LinkOption.NOFOLLOW_LINKS`:
 
 ```java
 BasicFileAttributes attrsOfLink = Files.readAttributes(
@@ -667,15 +667,15 @@ FileTime mtimeOfLink = Files.getLastModifiedTime(
 );
 ```
 
-Đây là snippet có `Path symlink` đã có và cần xử lý IOException.
+This is a snippet with an existing `Path symlink` and requires handling `IOException`.
 
-**Không nhầm hai câu hỏi:** nếu muốn biết mtime của **file mà người dùng thực sự sẽ đọc khi đi theo link**, đọc attributes theo link có thể là đúng. Nếu muốn kiểm tra **entry symbolic link**, NOFOLLOW_LINKS phù hợp. Đây là quyết định rõ ràng về semantics, không phải “flag lúc nào cũng phải bật”.
+**Do not confuse the two questions:** if you want the mtime of the **file a user will actually read when following the link**, reading attributes by following the link may be right. If you want to inspect the **symbolic link entry**, `NOFOLLOW_LINKS` is appropriate. This is an explicit semantic choice, not a “flag that must always be enabled”.
 
-### 13.1. Cập nhật timestamp của link có khác không?
+### 13.1. Is Updating a Link's Timestamp Different?
 
-`Files.setLastModifiedTime(path,time)` không có overload nhận `LinkOption...`, nên đừng mặc nhiên xem nó là cách cập nhật **chính symlink** mà không đi theo link.
+`Files.setLastModifiedTime(path,time)` has no overload accepting `LinkOption...`, so do not assume it updates **the symlink itself** without following the link.
 
-Nếu provider hỗ trợ attribute view trên link, bạn có thể lấy view có `NOFOLLOW_LINKS`:
+If the provider supports an attribute view on the link, you can obtain a view with `NOFOLLOW_LINKS`:
 
 ```java
 BasicFileAttributeView linkView =
@@ -686,15 +686,15 @@ BasicFileAttributeView linkView =
         );
 ```
 
-Đây là snippet. Sau đó các thao tác `linkView.readAttributes()` và `linkView.setTimes(...)` sẽ áp dụng theo semantics của view và provider. **Không có bảo đảm mọi filesystem cho phép đặt timestamp của symbolic link**; các quyền và đặc tính hệ thống phải được kiểm thử.
+This is a snippet. Subsequent `linkView.readAttributes()` and `linkView.setTimes(...)` operations apply according to the view and provider semantics. **There is no guarantee every file system permits setting timestamps on a symbolic link**; permissions and system behavior must be tested.
 
-### 13.2. Không dùng metadata precheck như bảo đảm chống race
+### 13.2. Do Not Use Metadata Pre-Checks as a Race Guarantee
 
-Giả sử bạn kiểm tra `Files.isSymbolicLink(path)==false` rồi mới sửa mtime. Một tác nhân khác có quyền đổi directory entry có thể thay đường dẫn giữa check và use. Đây là **time-of-check to time-of-use** (TOCTOU). Nếu security boundary quan trọng, cần kiểm soát quyền thư mục, mô hình symlink và thao tác mở/truy cập dựa trên handle hoặc API phù hợp, không chỉ một lần `NOFOLLOW_LINKS`.
+Suppose you check `Files.isSymbolicLink(path)==false` before modifying mtime. Another actor with permission to change directory entries can swap the path between check and use. This is **time-of-check to time-of-use** (TOCTOU). When security boundaries matter, control directory permissions, symlink models, and handle-based opening/access or appropriate APIs rather than a single `NOFOLLOW_LINKS` call.
 
-## 14. Chương trình 5: phân biệt mốc thời gian của symlink và đích
+## 14. Program 5: Distinguishing Timestamps of a Symlink and Its Target
 
-Lưu thành `FileTimeSymlinkDemo.java`:
+Save as `FileTimeSymlinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -737,7 +737,7 @@ javac -encoding UTF-8 --release 17 FileTimeSymlinkDemo.java
 java FileTimeSymlinkDemo
 ```
 
-**Nếu tạo symlink được hỗ trợ và cho phép**, chương trình dự kiến in:
+**If symlink creation is supported and permitted**, the program is expected to print:
 
 ```text
 followRegular=true
@@ -745,35 +745,35 @@ noFollowIsLink=true
 noFollowModifiedAvailable=true
 ```
 
-**Kết quả thật trên môi trường kiểm thử không có quyền tạo symbolic link:**
+**Actual output in a test environment without privilege to create symbolic links:**
 
 ```text
 symlink=SKIPPED
 ```
 
-Không tuyên bố nhánh symlink đã được kiểm chứng thực nghiệm chỉ vì class biên dịch và thoát thành công ở nhánh SKIPPED. Nếu chức năng production dựa vào hành vi symbolic link, cần chạy integration test trên OS/provider có capability và quyền cần thiết.
+Do not claim the symlink branch was empirically verified just because the class compiled and exited cleanly via the `SKIPPED` branch. If production functionality relies on symbolic-link behavior, run integration tests on an OS/provider with the required capability and privileges.
 
-### 14.1. Tại sao không so sánh hai mốc time bằng cách phải khác nhau?
+### 14.1. Why Not Compare the Two Timestamps by Expecting Them to Differ?
 
-Thời gian của link và thời gian của file đích **có thể vô tình bằng nhau**, ví dụ do chúng được tạo gần cùng lúc hoặc filesystem làm tròn timestamp. Sự khác biệt chính xác cần quan sát ở đây là **loại đối tượng được đọc** (`regular file` hay `symbolic link`), không phải bắt buộc giá trị millisecond phải khác.
+The link's timestamp and the target file's timestamp **can coincidentally be equal**, for example because they were created around the same time or the file system rounds timestamps. The accurate difference to observe here is **the type of object being read** (`regular file` vs. `symbolic link`), not requiring millisecond values to differ.
 
-## 15. Sao chép file có giữ nguyên timestamps không?
+## 15. Does Copying a File Preserve Timestamps?
 
-`Files.copy(source,target)` về nguyên tắc tạo target với metadata theo chính sách mặc định của provider, **không mặc nhiên sao chép mọi timestamp/ACL**.
+`Files.copy(source,target)` in principle creates the target with metadata according to the provider's default policy, **without automatically copying all timestamps/ACLs**.
 
-Nếu mục tiêu là sao chép thuộc tính theo khả năng hỗ trợ, có option:
+If the goal is to copy attributes as supported, an option exists:
 
 ```java
 Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-Đây là snippet. Javadoc cho biết `COPY_ATTRIBUTES` yêu cầu copy metadata; những thuộc tính nào được bảo toàn và precision ra sao vẫn phụ thuộc file stores/providers, đặc biệt giữa các kiểu filesystem khác nhau.
+This is a snippet. The Javadoc states that `COPY_ATTRIBUTES` requests copying metadata; which attributes are preserved and at what precision still depend on file stores and providers, especially across different file-system types.
 
-**Đừng khẳng định:** “COPY_ATTRIBUTES luôn giữ cả creationTime, lastAccessTime, lastModifiedTime, quyền POSIX, owner và ACL y hệt”. Những metadata nào có thể copy cần kiểm tra từng môi trường. Với đồng bộ dữ liệu, thường nên thiết kế tính đúng đắn dựa trên **nội dung và quy tắc version** thay vì chỉ dựa vào timestamps.
+**Do not claim:** “`COPY_ATTRIBUTES` always preserves `creationTime`, `lastAccessTime`, `lastModifiedTime`, POSIX permissions, owner, and ACL identically”. Which metadata can be copied must be tested per environment. For data synchronization, correctness should usually be designed around **contents and versioning rules** rather than timestamps alone.
 
-### 15.1. Chương trình 6: copy có `COPY_ATTRIBUTES`
+### 15.1. Program 6: Copying with `COPY_ATTRIBUTES`
 
-Lưu thành `FileTimeCopyDemo.java`:
+Save as `FileTimeCopyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -814,7 +814,7 @@ javac -encoding UTF-8 --release 17 FileTimeCopyDemo.java
 java FileTimeCopyDemo
 ```
 
-Stdout đã xác minh **trên provider mặc định của máy kiểm thử**:
+Stdout verified **on the test machine's default provider**:
 
 ```text
 dataMatches=true
@@ -822,29 +822,29 @@ copyModifiedMatches=true
 sourceStillExists=true
 ```
 
-**Đọc output đúng mức:** có `COPY_ATTRIBUTES` và local file store đã giữ lastModified chính xác trong test. Kết quả này **không chứng minh** các file stores/provider khác giữ được tất cả metadata, và cũng không chứng minh creation/access time luôn được sao chép y hệt.
+**Interpret the output accurately:** with `COPY_ATTRIBUTES`, the local file store preserved `lastModified` accurately in the test. This result **does not prove** other file stores or providers preserve all metadata, nor does it prove creation/access times are always copied identically.
 
-`sourceStillExists=true` là đúng vì `Files.copy` tạo bản sao, không di chuyển/xóa source. Nếu muốn chuyển file, dùng `Files.move` với policy riêng; việc một move giữ metadata nào và có nguyên tử hay không là vấn đề khác.
+`sourceStillExists=true` is expected because `Files.copy` creates a copy rather than moving or deleting the source. To move a file, use `Files.move` with its own policy; which metadata a move preserves and whether it is atomic are separate questions.
 
-### 15.2. “Giữ mtime” trong backup có đủ không?
+### 15.2. Is “Preserving mtime” in a Backup Enough?
 
-Không. Một bản backup muốn có tính khôi phục cần kiểm tra file content, versioning, quyền, metadata quan trọng, trạng thái partial failure và khả năng file đã thay đổi trong lúc copy. Chỉ thấy hai mtime giống nhau không chứng minh nội dung giống nhau; demo có kiểm tra String để minh họa hai yếu tố **khác nhau**.
+No. A recoverable backup needs to verify file contents, versioning, permissions, important metadata, partial-failure handling, and the possibility of the file changing during copying. Seeing two identical mtimes does not prove identical contents; the demo checks the `String` to illustrate that these are **two separate factors**.
 
-## 16. Khi tệp không tồn tại hoặc không có quyền đọc metadata
+## 16. When a File Does Not Exist or Metadata Access Is Denied
 
-API đọc/ghi timestamp làm việc với **filesystem thật** nên có thể phát sinh lỗi:
+Timestamp read/write APIs interact with **a real file system**, so errors can occur:
 
-- `NoSuchFileException`: đường dẫn không tìm thấy tại thời điểm gọi, nếu provider sử dụng subclass này.
-- `AccessDeniedException`: không đủ quyền theo provider/OS.
-- `IOException` khác: network I/O, file store lỗi, trạng thái không đọc được.
-- `UnsupportedOperationException` ở một số API/provider hoặc cấu hình capability.
-- `IllegalArgumentException`/`NullPointerException` khi caller truyền tham số không hợp lệ theo hợp đồng.
+- `NoSuchFileException`: path not found at call time, if the provider uses this subclass.
+- `AccessDeniedException`: insufficient permissions per provider/OS.
+- Other `IOException`: network I/O failure, faulty file store, unreadable state.
+- `UnsupportedOperationException` on certain APIs/providers or capability configurations.
+- `IllegalArgumentException`/`NullPointerException` when the caller passes invalid arguments per contract.
 
-**Đừng biến tất cả thành epoch.** Nếu một call thật sự thất bại và bạn tự trả `FileTime.fromMillis(0)`, caller có thể hiểu nhầm đó là metadata gốc của file. Giá trị fallback do provider trả ra qua `BasicFileAttributes` là một khái niệm khác với việc ứng dụng **tự nuốt lỗi** và bịa timestamp.
+**Do not turn everything into the epoch.** If a call actually fails and you return `FileTime.fromMillis(0)`, the caller may mistake it for the file's original metadata. A provider returning a fallback value via `BasicFileAttributes` is a different concept from an application **swallowing errors** and fabricating a timestamp.
 
-### 16.1. Chương trình 7: xử lý file không tồn tại
+### 16.1. Program 7: Handling a Nonexistent File
 
-Lưu thành `FileTimeMissingDemo.java`:
+Save as `FileTimeMissingDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -887,7 +887,7 @@ javac -encoding UTF-8 --release 17 FileTimeMissingDemo.java
 java FileTimeMissingDemo
 ```
 
-Stdout đã kiểm chứng trên provider mặc định:
+Stdout verified on the default provider:
 
 ```text
 readMissing=NoSuchFileException
@@ -895,11 +895,11 @@ getMissing=NoSuchFileException
 setMissing=NoSuchFileException
 ```
 
-**Hàm ý:** cả ba API đều thật sự tra filesystem và ném lỗi khi file không có. `NoSuchFileException` là kết quả kiểm chứng trên provider này; code đa provider vẫn nên có lối xử lý IOException thích hợp.
+**Implication:** all three APIs actually query the file system and throw when the file is absent. `NoSuchFileException` is verified on this provider; multi-provider code should still include appropriate `IOException` handling.
 
-### 16.2. Tại sao không làm `Files.exists` trước?
+### 16.2. Why Not Check `Files.exists` First?
 
-Mẫu:
+Pattern:
 
 ```java
 if (Files.exists(path)) {
@@ -907,82 +907,82 @@ if (Files.exists(path)) {
 }
 ```
 
-Đây là **snippet**, không bảo đảm `getLastModifiedTime` thành công, vì file có thể biến mất **sau khi** `exists` trả true. Mỗi thao tác I/O phải xử lý lỗi của chính nó. `Files.exists` còn có thể trả false khi không đủ thông tin để xác nhận sự tồn tại, không nhất thiết chứng minh đối tượng chắc chắn không có.
+This is a **snippet** that does not guarantee `getLastModifiedTime` will succeed, because the file can disappear **after** `exists` returns true. Every I/O operation must handle its own errors. `Files.exists` can also return false when there is insufficient information to confirm existence, not necessarily proving the object is definitely absent.
 
-Đối với quy trình xử lý dữ liệu, hãy quyết định rõ:
-- File không có → bỏ qua, báo lỗi, hay tạo mới?
-- Không đủ quyền → báo lỗi riêng hay yêu cầu quản trị?
-- File store không hỗ trợ thuộc tính → fallback nghiệp vụ nào (nếu có)?
-- Metadata thay đổi trong lúc đọc → cần xác minh lại hay chấp nhận?
+For data-processing workflows, decide clearly:
+- File missing -> skip, report error, or create new?
+- Insufficient permissions -> report separately or escalate to administration?
+- File store does not support attribute -> which business fallback (if any)?
+- Metadata changes during reading -> re-verify or accept?
 
-## 17. `lastAccessTime` và atime không phải nhật ký truy cập
+## 17. `lastAccessTime` and atime Are Not an Access Audit Log
 
-Một hiểu nhầm dễ gặp là “mỗi khi tôi gọi `Files.readString`, `lastAccessTime` phải đổi sang `Instant.now()`”. Thực tế không có cam kết như vậy.
+A common misconception is “whenever I call `Files.readString`, `lastAccessTime` must change to `Instant.now()`”. In reality there is no such guarantee.
 
-Các filesystem/mount/configuration có thể:
-- Không hỗ trợ last-access timestamp.
-- Tắt cập nhật access time để giảm I/O.
-- Cập nhật có điều kiện hoặc trễ (ví dụ mô hình tương tự `relatime`).
-- Bị ảnh hưởng bởi caching, đồng bộ metadata hoặc các thao tác mở file khác.
-- Có độ phân giải timestamp không đủ để phân biệt hai lần đọc liên tiếp.
-- Trả fallback value như `lastModifiedTime` khi không lưu atime thực.
+File systems/mounts/configurations may:
+- Not support last-access timestamps.
+- Disable access-time updates to reduce I/O.
+- Update conditionally or lazily (for example, `relatime`-like behavior).
+- Be affected by caching, metadata synchronization, or other file-open operations.
+- Have insufficient timestamp resolution to distinguish two consecutive reads.
+- Return a fallback value such as `lastModifiedTime` when true atime is not stored.
 
-### 17.1. Dùng atime để biết “ai đã đọc file” có đúng không?
+### 17.1. Is Using atime to Know “Who Read the File” Valid?
 
-Không. `lastAccessTime` chỉ là metadata về **một mốc thời gian** khi provider có hỗ trợ; nó **không lưu danh tính**, số lần truy cập hay nội dung truy cập. Kể cả khi timestamp được cập nhật, bạn không thể suy ra **người dùng nào** đọc file chỉ từ atime.
+No. `lastAccessTime` is only metadata about **a timestamp** when supported by the provider; it **does not store identity**, access count, or access details. Even when the timestamp updates, you cannot deduce **which user** read the file from atime alone.
 
-Nếu cần audit truy cập, hãy dùng audit log/event system có xác thực và chính sách lưu trữ phù hợp. Đừng dùng atime như bằng chứng pháp lý hoặc security log duy nhất.
+If access auditing is required, use an authenticated audit log/event system with proper retention policies. Do not use atime as legal proof or a sole security log.
 
-### 17.2. Vì sao không nên test `lastAccessTime` phải tăng sau một lần read?
+### 17.2. Why Not Write a Test Expecting `lastAccessTime` to Increase After One Read?
 
-Vì test như vậy có thể thất bại hoàn toàn đúng trên hệ thống không cập nhật atime mỗi lần đọc. Bộ test nên tập trung vào:
-- API trả/đọc `FileTime` được hay không.
-- Khi thử set atime, provider có trả sai số/lỗi/capability phù hợp không.
-- Hệ thống nghiệp vụ có xử lý việc atime thiếu/không đáng tin không.
+Because such a test can legitimately fail on systems that do not update atime on every read. Test suites should focus on:
+- Whether the API returns/reads `FileTime`.
+- When attempting to set atime, whether the provider returns appropriate values/errors/capabilities.
+- Whether business logic handles missing or unreliable atime.
 
-Nếu sản phẩm **bắt buộc** kiểm soát last access, hãy lưu sự kiện truy cập tại **tầng ứng dụng** thay vì dựa vào một tùy chọn filesystem.
+If a product **must** track last access, record access events at the **application layer** instead of relying on an optional file-system setting.
 
-## 18. `creationTime` không phải một mã định danh bất biến của file
+## 18. `creationTime` Is Not an Immutable File Identifier
 
-Một số người muốn dùng bộ ba `(path, creationTime, size)` để xác minh “đây đúng là cùng một file”. Cách đó có thể sai vì:
+Some developers try to use the triple `(path, creationTime, size)` to verify “this is definitely the same file”. That can fail because:
 
-- Path có thể bị đổi tên hoặc thay thế bằng entry khác.
-- Creation time không được hỗ trợ và provider trả fallback.
-- Timestamp có thể bị sao chép/đặt lại.
-- Một file mới có thể trùng kích thước và timestamp với file cũ.
-- Đồng bộ tệp có thể tạo file mới rồi giữ lại mtime từ nguồn.
-- Hệ thống có nhiều file stores dùng các quy tắc thời gian khác nhau.
+- The path can be renamed or replaced by another entry.
+- Creation time may be unsupported and the provider returns a fallback.
+- Timestamps can be copied or reset.
+- A new file can happen to share the size and timestamp of an old file.
+- File synchronization may create a new file and preserve mtime from the source.
+- A system may have multiple file stores with different timestamp rules.
 
-Nếu cần đối chiếu danh tính đối tượng filesystem trong phạm vi phù hợp, xem `BasicFileAttributes.fileKey()`, nhưng key đó cũng **có thể null**, semantics phụ thuộc provider và không phải ID nghiệp vụ portable qua tất cả lần copy/rename. Nếu cần kiểm tra nội dung, dùng hash có điều kiện và mô hình quyền/khóa phù hợp.
+If you need to compare file-system object identity within an appropriate scope, look at `BasicFileAttributes.fileKey()`, though that key **may be null**, has provider-dependent semantics, and is not a portable business ID across copies/renames. If you need content verification, use conditional hashing and appropriate permissions/locking models.
 
-Đừng dùng `creationTime()==lastModifiedTime()` để kết luận file chưa từng được sửa. Provider có thể làm tròn thời gian hoặc dùng lastModified làm fallback cho creation time.
+Do not use `creationTime()==lastModifiedTime()` to conclude a file has never been modified. Providers may round timestamps or use `lastModified` as a fallback for creation time.
 
-## 19. Dữ liệu thời gian khi tạo, sửa, sao chép, đổi tên và xóa
+## 19. Timestamps During Creation, Modification, Copying, Renaming, and Deletion
 
-Các operation filesystem có thể ảnh hưởng timestamp, nhưng mức độ và thời điểm cập nhật phụ thuộc provider:
+File-system operations can affect timestamps, though the extent and timing of updates depend on the provider:
 
-| Operation | Điều có thể xảy ra | Điều không được tự khẳng định |
+| Operation | What May Happen | What Must Not Be Assumed |
 | --- | --- | --- |
-| Tạo file mới | Provider thiết lập creation/modified/access phù hợp | Cả ba giá trị đều độc lập và chính xác nanosecond |
-| Ghi nội dung | Thường làm lastModified thay đổi | Mỗi byte ghi đều tạo mtime riêng biệt được đọc thấy |
-| Đọc nội dung | Có thể cập nhật lastAccess theo cấu hình | Mỗi lần đọc đều cập nhật atime |
-| `Files.setLastModifiedTime` | Yêu cầu cập nhật mtime | Provider giữ đúng từng nano-second |
-| `view.setTimes` | Yêu cầu sửa một/vài timestamp | Cập nhật nhiều timestamp như một transaction |
-| `Files.copy(..., COPY_ATTRIBUTES)` | Cố sao chép các thuộc tính theo provider | Giữ toàn bộ creation/access/mtime/ACL giống hệt trên mọi hệ thống |
-| Đổi tên/di chuyển | Metadata có thể được giữ hoặc thay đổi tùy thao tác | “creationTime luôn giữ nguyên tuyệt đối” trên mọi provider |
-| Xóa rồi tạo lại cùng tên | Một object mới tại cùng Path | File đó vẫn có identity và timestamp giống file cũ |
+| Create new file | Provider sets creation/modified/access appropriately | All three are independent and nanosecond-accurate |
+| Write contents | Usually causes `lastModified` to change | Every written byte produces a distinct observable mtime |
+| Read contents | May update `lastAccess` depending on configuration | Every read updates atime |
+| `Files.setLastModifiedTime` | Requests updating mtime | Provider preserves exact nanoseconds |
+| `view.setTimes` | Requests modifying one or more timestamps | Multiple timestamps update as a single transaction |
+| `Files.copy(..., COPY_ATTRIBUTES)` | Attempts to copy attributes per provider | Preserves all creation/access/mtime/ACL identically on every system |
+| Rename/move | Metadata may be preserved or changed depending on operation | “`creationTime` is always preserved absolutely” on every provider |
+| Delete and recreate with same name | A new object at the same `Path` | That file has the same identity and timestamps as the old one |
 
-### 19.1. Vì sao phải tách timestamp của **nội dung** với timestamp của **directory entry**?
+### 19.1. Why Separate **Content** Timestamps from **Directory Entry** Timestamps?
 
-Khi tạo hoặc xóa một file trong thư mục, filesystem có thể cập nhật metadata của **thư mục cha** vì danh sách entry trong thư mục đã thay đổi. Điều đó không nhất thiết đồng nghĩa nội dung của một file con khác đã đổi. Vì thế khi xây bộ theo dõi thay đổi, phải hiểu đang quan sát **mtime của tệp**, **mtime của thư mục**, hay cả hai.
+When creating or deleting a file inside a directory, the file system may update the metadata of the **parent directory** because the directory's entry list changed. That does not mean the contents of another child file changed. When building change trackers, be clear whether you are observing a **file's mtime**, a **directory's mtime**, or both.
 
-### 19.2. Filesystem thời gian không phải đồng hồ nghiệp vụ
+### 19.2. File-System Time Is Not a Business Clock
 
-Clock hệ điều hành có thể được điều chỉnh; file store có thể ghi thời gian ở precision khác; ứng dụng có thể khôi phục metadata. Nếu ứng dụng cần sự kiện “người dùng tải tài liệu lên lúc T”, hãy ghi **server-side event timestamp** trong database/audit log theo hợp đồng, không dùng creation time của filesystem làm nguồn duy nhất.
+The OS clock can be adjusted; file stores may record times at different precisions; applications may restore metadata. If an application needs the event “user uploaded document at T”, record a **server-side event timestamp** in a database/audit log per contract rather than using file-system creation time as the sole source.
 
-## 20. Lọc file theo thời điểm: `FileTime.compareTo` và `Instant`
+## 20. Filtering Files by Instant: `FileTime.compareTo` and `Instant`
 
-Giả sử ứng dụng duyệt danh sách file và muốn chọn file có thời gian sửa đổi sau một mốc quy định:
+Suppose an application scans a list of files and wants to pick files modified after a specified threshold:
 
 ```java
 FileTime threshold = FileTime.from(
@@ -990,15 +990,15 @@ FileTime threshold = FileTime.from(
 
 FileTime actual = Files.getLastModifiedTime(path);
 if (actual.compareTo(threshold) > 0) {
-    // File có reported mtime sau threshold.
+    // File has reported mtime after threshold.
 }
 ```
 
-Đây là snippet với `Path path` đã có; method xử lý `IOException`. Ngữ nghĩa `> 0` là **sau mốc**, khác `>= 0` cho phép bằng nhau. Chú ý precision và timestamp do provider báo.
+This is a snippet with an existing `Path path`; the method handles `IOException`. `> 0` means **after the threshold**, unlike `>= 0` which allows equality. Pay attention to precision and provider-reported timestamps.
 
-### 20.1. Lọc theo “24 giờ gần nhất” cần tránh timezone nhầm
+### 20.1. Filtering for “Last 24 Hours” Must Avoid Time-Zone Confusion
 
-Một ranh giới hợp lý cho “trong 24 giờ vừa qua” theo **khoảng thời gian trôi qua** là:
+A reasonable boundary for “within the past 24 hours” by **elapsed duration** is:
 
 ```java
 Instant threshold = Instant.now().minus(
@@ -1007,29 +1007,29 @@ boolean recent =
         Files.getLastModifiedTime(path).toInstant().isAfter(threshold);
 ```
 
-Đây là snippet Java 8+; `path` đã khai báo và method xử lý IOException.
+This is a Java 8+ snippet; `path` is already declared and the method handles `IOException`.
 
-Nhưng “hôm nay theo giờ Việt Nam” là một **khoảng ngày lịch theo một timezone**, không nhất thiết giống “24 giờ vừa qua”. Khi xử lý lịch theo ngày, hãy dùng `ZoneId`, mốc đầu ngày/đầu ngày tiếp theo theo zone của người dùng; không tự trừ 24h rồi giả định đó luôn là toàn bộ một ngày địa phương ở mọi timezone/DST.
+However, “today in Vietnam time” is a **calendar day range in a time zone**, not necessarily the same as “the past 24 hours”. When handling calendar days, use `ZoneId` and the start of day / start of next day in the user's zone; do not simply subtract 24 hours and assume that always equals a full local day across all time zones and DST transitions.
 
-### 20.2. Dùng lastModified cho incremental backup có đủ không?
+### 20.2. Is `lastModified` Enough for Incremental Backups?
 
-mtime giúp tìm **ứng viên có thể thay đổi**, nhưng không bảo đảm phát hiện mọi sửa đổi. Một tệp có thể đổi nội dung nhưng mtime bị giữ lại hoặc nằm trong cùng độ phân giải của filesystem. Với yêu cầu đúng tuyệt đối, dùng thêm metadata versioning, checksums, manifests hoặc cơ chế change journal/provider phù hợp.
+mtime helps identify **candidates that may have changed**, but does not guarantee detecting every modification. A file's contents can change while mtime is preserved or falls within the same file-system resolution window. When strict correctness is required, also use metadata versioning, checksums, manifests, or an appropriate provider change journal.
 
-### 20.3. Kiểm tra hash và metadata trước/sau đọc
+### 20.3. Checking Hashes and Metadata Before/After Reading
 
-Nếu file có thể thay trong lúc hash hoặc copy, việc đọc `lastModifiedTime` trước và sau có thể là một lớp phát hiện, nhưng **không chứng minh tuyệt đối file không hề thay** (có thể bị thay rồi đặt lại mtime, precision không đủ, thay đổi đồng thời). Khi cần snapshot nhất quán, dùng cơ chế filesystem snapshot/locking hoặc storage version model phù hợp.
+If a file can change during hashing or copying, reading `lastModifiedTime` before and after can serve as an extra detection layer, yet **does not prove absolutely that the file did not change** (it could be modified and its mtime reset, resolution could be coarse, or changes could happen concurrently). When a consistent snapshot is required, use file-system snapshots/locking or an appropriate storage versioning model.
 
-## 21. Múi giờ, DST và hiển thị `FileTime` trong giao diện
+## 21. Time Zones, DST, and Displaying `FileTime` in the UI
 
-`FileTime` là mốc thời gian, không phải **giờ được tạo ở địa phương nào**. Khi hiển thị:
+`FileTime` is a point in time, not **“which local time it was created in”**. When displaying:
 
-- Dùng `toInstant()` để có một thời điểm UTC.
-- Dùng `atZone(ZoneId.of("..."))` để biểu diễn theo vùng địa lý.
-- Dùng `DateTimeFormatter` theo locale/zone của người dùng khi cần UI.
-- Không tự format thời gian bằng cách sửa `toMillis()` cộng hoặc trừ offset thủ công.
-- Không giả định timezone luôn có cùng offset suốt lịch sử; các zone có quy tắc chuyển đổi qua thời gian.
+- Use `toInstant()` to get a UTC instant.
+- Use `atZone(ZoneId.of("..."))` to represent it for a geographic region.
+- Use `DateTimeFormatter` with the user's locale/zone when rendering UI.
+- Do not format times by manually adding or subtracting offsets to `toMillis()`.
+- Do not assume a time zone has had the same offset throughout history; zones have transition rules over time.
 
-Một snippet format tùy chỉnh:
+A custom formatting snippet:
 
 ```java
 java.time.format.DateTimeFormatter fmt =
@@ -1039,174 +1039,174 @@ java.time.format.DateTimeFormatter fmt =
 String displayed = fmt.format(fileTime.toInstant());
 ```
 
-Đây là snippet Java 8+ với `FileTime fileTime` đã có. `Instant` giữ nguyên mốc, còn `String displayed` là cách hiển thị. Nếu mục tiêu là lưu dữ liệu trao đổi, ưu tiên biểu diễn rõ UTC/ISO-8601 hoặc epoch có đơn vị, thay vì chuỗi local không có zone.
+This is a Java 8+ snippet with an existing `FileTime fileTime`. `Instant` preserves the timeline instant, while `String displayed` is a display representation. If the goal is data interchange storage, prefer explicit UTC/ISO-8601 or epoch with units rather than zoneless local strings.
 
-### 21.1. Chuỗi `FileTime.toString()` có phù hợp lưu làm khóa không?
+### 21.1. Is `FileTime.toString()` Suitable to Store as a Key?
 
-`FileTime.toString()` cung cấp biểu diễn text của thời điểm nhưng không nên tự coi đó là **khóa nghiệp vụ ổn định** hay bằng chứng duy nhất để nhận diện một đối tượng. Nếu cần dữ liệu có thể trao đổi giữa các hệ thống, dùng schema rõ: milliseconds/seconds UTC, ISO instant, định nghĩa precision và nullable/unsupported policy.
+`FileTime.toString()` provides a text representation of an instant, but should not be treated as a **stable business key** or sole proof identifying an object. If data needs to be exchanged across systems, define a clear schema: UTC milliseconds/seconds, ISO instant, precision rules, and null/unsupported policy.
 
-### 21.2. Không nhầm ngày tạo của file với ngày tạo nội dung
+### 21.2. Do Not Confuse File Creation Date with Content Creation Date
 
-Một file được tải từ nơi khác về có thể là **file mới trên máy đích** nhưng nội dung có nguồn gốc lâu trước đó. Creation time của file tại nơi đích và ngày tài liệu được biên soạn là **hai dữ kiện khác nhau**. Ứng dụng quản lý tài liệu nên có metadata nghiệp vụ riêng khi cần nguồn gốc thông tin.
+A file downloaded from elsewhere may be a **new file on the destination machine** while its contents originated long before. The file's creation time at the destination and the date the document was authored are **two different facts**. Document-management applications should maintain dedicated business metadata when provenance is needed.
 
-## 22. Những lỗi phổ biến và cách khắc phục
+## 22. Common Mistakes and Fixes
 
-| Lỗi hoặc giả định sai | Vì sao sai | Cách làm đúng |
+| Mistake or False Assumption | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| Coi `FileTime` là “giờ địa phương” | FileTime đại diện một mốc thời gian | Dùng `Instant`/`ZoneId` để hiển thị |
-| Coi `FileTime.fromMillis(x)` nghĩa là x giây | Hàm nhận milliseconds | Đặt đúng đơn vị hoặc `from(x,SECONDS)` |
-| Dùng `toMillis` rồi tin giữ nguyên nano-second | Conversion có thể mất phần lẻ | Giữ `FileTime`/`Instant` ở precision cần thiết |
-| So sánh `toString` thay vì thời điểm | Chỉ là biểu diễn text | `compareTo`/`equals` |
-| Nghĩ `creationTime()` chắc chắn là birth time thực | Provider có thể trả fallback | Kiểm tra khả năng/đặc tính filesystem |
-| Nghĩ atime luôn đổi khi đọc | Filesystem có thể tắt/hoãn cập nhật | Không làm audit dựa trên atime |
-| Nghĩ `lastModifiedTime` không thể bị chỉnh | `setLastModifiedTime` có thể đổi nó | Đừng coi mtime là chứng thực bất biến |
-| Nghĩ `BasicFileAttributes` là snapshot toàn cây | Chỉ một lần đọc metadata có giới hạn | Xử lý concurrency/snapshot riêng |
-| Gọi `Files.getCreationTime` | Không có method tiện ích cùng tên | `readAttributes` hoặc `getAttribute` |
-| Dùng `BasicFileAttributeView.setTimes` sai thứ tự | Thứ tự là modified/access/creation | Dùng tên biến rõ ràng |
-| Nghĩ `null` trong `setTimes` xóa timestamp | `null` yêu cầu không đổi timestamp đó | Dùng null để bỏ qua trường không định set |
-| Cho rằng `setTimes` atomic | Implementation có thể read/modify/write | Không dùng làm transaction |
-| Nghĩ set creation luôn được hỗ trợ | Provider có thể bỏ qua hoặc báo lỗi | Kiểm tra capability/readback |
-| Nghĩ setter giữ nano-second chính xác | File store có độ phân giải riêng | Chấp nhận chính sách precision |
-| Set mtime rồi ghi lại file và mong mtime giữ nguyên | Ghi file có thể cập nhật mtime | Hoàn tất ghi trước, set sau |
-| Đọc metadata của symlink mà quên follow policy | Có thể đọc target thay vì link | `NOFOLLOW_LINKS` nếu cần metadata link |
-| Tin `isSymbolicLink` rồi open không còn race | Directory entry có thể thay | Mô hình quyền/TOCTOU phù hợp |
-| Coi `COPY_ATTRIBUTES` giữ mọi thuộc tính giống nhau | Phụ thuộc file stores | Test theo provider và metadata cần thiết |
-| Bắt IOException rồi tự trả epoch 0 | Che lỗi không tìm thấy/quyền | Phân biệt lỗi với unsupported/default |
-| Tin `Files.exists` đảm bảo lần get sau thành công | Có race check-then-use | Xử lý IOException tại operation |
-| Dùng mtime làm định danh tài liệu | Nhiều file trùng/được reset mtime | ID/version/hash phù hợp |
-| Dùng atime để suy ra ai đã đọc file | Atime không lưu identity | Audit log ở tầng ứng dụng |
-| Coi Unix ctime bằng Java creationTime | POSIX ctime thường là status change | Dùng đúng khái niệm per provider |
-| Dùng `Path.of` rồi biên dịch source target Java 7 | API này từ Java 11 | Java 7 dùng `Paths.get` |
-| Nghĩ mọi chương trình phải in cùng timestamp thực | Tạo file xảy ra ở thời điểm khác | Test theo invariant/readback thay vì giờ thực |
+| Treating `FileTime` as “local time” | `FileTime` represents a timeline instant | Use `Instant`/`ZoneId` for display |
+| Treating `FileTime.fromMillis(x)` as `x` seconds | The method takes milliseconds | Use the right unit or `from(x,SECONDS)` |
+| Using `toMillis` and assuming nanoseconds are kept | Conversion can drop fractional parts | Keep `FileTime`/`Instant` at needed precision |
+| Comparing `toString` instead of instants | Only a text representation | Use `compareTo`/`equals` |
+| Thinking `creationTime()` is definitely true birth time | Provider may return a fallback | Check file-system capabilities/characteristics |
+| Thinking atime always updates on read | File system may disable/delay updates | Do not build audits on atime |
+| Thinking `lastModifiedTime` cannot be edited | `setLastModifiedTime` can change it | Do not treat mtime as immutable proof |
+| Thinking `BasicFileAttributes` is a whole-tree snapshot | Only a bounded metadata read | Handle concurrency/snapshots separately |
+| Calling `Files.getCreationTime` | No convenience method with that name exists | Use `readAttributes` or `getAttribute` |
+| Using `BasicFileAttributeView.setTimes` in wrong order | Order is modified/access/creation | Use clear variable names |
+| Thinking `null` in `setTimes` clears a timestamp | `null` requests no change to that field | Use `null` to skip fields not being set |
+| Assuming `setTimes` is atomic | Implementation may read/modify/write | Do not use as a transaction |
+| Assuming setting creation time is always supported | Provider may ignore or error | Check capability and read back |
+| Assuming setters preserve exact nanoseconds | File stores have their own resolution | Adopt a precision policy |
+| Setting mtime then writing the file and expecting mtime to stay | Writing the file can update mtime | Finish writing first, then set mtime |
+| Reading symlink metadata while forgetting follow policy | May read target instead of link | Use `NOFOLLOW_LINKS` if link metadata is needed |
+| Trusting `isSymbolicLink` then opening is race-free | Directory entries can change | Use proper permissions/TOCTOU design |
+| Assuming `COPY_ATTRIBUTES` preserves all attributes identically | Depends on file stores | Test per provider and required metadata |
+| Catching `IOException` and returning epoch 0 | Hides missing-file/permission errors | Distinguish errors from unsupported/defaults |
+| Trusting `Files.exists` guarantees subsequent get succeeds | Check-then-use race exists | Handle `IOException` at the operation |
+| Using mtime as a document identifier | Multiple files can match or have mtime reset | Use proper ID/version/hash |
+| Using atime to infer who read a file | Atime stores no identity | Use application-layer audit logs |
+| Equating Unix ctime with Java `creationTime` | POSIX ctime is usually status change | Use the proper concept per provider |
+| Using `Path.of` while compiling with source target Java 7 | `Path.of` is from Java 11 | On Java 7 use `Paths.get` |
+| Expecting every program run to print the same real timestamp | File creation occurs at different instants | Test invariants/readback instead of wall clock |
 
-## 23. Checklist trước khi dùng timestamp filesystem trong ứng dụng
+## 23. Checklist Before Using File-System Timestamps in an Application
 
-1. Bạn đang cần **creation**, **modified** hay **access**? Có định nghĩa chính xác từ nghiệp vụ chưa?
-2. Hệ thống triển khai dùng file store/provider nào? Có hỗ trợ thuộc tính đó thật không?
-3. Nếu creation/access không hỗ trợ, có policy hợp lý cho fallback/unknown chưa?
-4. Timestamp cần precision bao nhiêu: giây, millis, micros hay nanos?
-5. Dữ liệu cần lưu là `FileTime`, `Instant` hay chuỗi hiển thị theo múi giờ?
-6. Bạn có đang vô tình so sánh local date-time với UTC epoch không?
-7. Nếu đọc ba trường, có dùng `BasicFileAttributes` thay vì gọi lặp nhiều lần không?
-8. Nếu sửa mtime, có dùng `setLastModifiedTime` và **đọc lại** để xác minh khi cần không?
-9. Nếu gọi `setTimes`, thứ tự modified/access/creation đã đúng chưa?
-10. Có dựa vào `setTimes` như một thao tác atomic không? Nếu có thì thiết kế cần đổi.
-11. Nếu path có symlink, bạn muốn đọc timestamp của link hay target?
-12. Nếu tệp có thể bị xóa/đổi trong lúc làm, có xử lý IOException và race không?
-13. Nếu đang copy file, việc giữ metadata có yêu cầu `COPY_ATTRIBUTES` và provider hỗ trợ không?
-14. Nếu file mới trên host đích, có cần giữ creation time từ nguồn hay lưu metadata nguồn riêng?
-15. Có đang dùng atime làm hệ thống audit? Nếu có, hãy dùng log ứng dụng thay thế.
-16. Có đang dùng mtime làm cơ chế xác nhận nội dung không? Cần hash/version thêm ở mức yêu cầu.
-17. Các test có tách thời gian **cố định** với file creation time thực đang thay đổi không?
-18. Các test symlink có kiểm tra capability hay báo `SKIPPED` đúng nghĩa không?
-19. Có phân biệt API có từ Java 7 với `Instant` (Java 8) và `Path.of` (Java 11) không?
-20. Dữ liệu/error response có vô tình tiết lộ full server path, timezone hay metadata nhạy cảm không?
+1. Do you need **creation**, **modified**, or **access**? Is there an exact business definition?
+2. Which file store/provider does the deployment system use? Does it genuinely support that attribute?
+3. If creation/access is unsupported, is there a sensible policy for fallback/unknown?
+4. What precision does the timestamp need: seconds, millis, micros, or nanos?
+5. Should stored data be `FileTime`, `Instant`, or a time-zone display string?
+6. Are you accidentally comparing local date-time against UTC epoch?
+7. When reading all three fields, are you using `BasicFileAttributes` instead of repeated separate calls?
+8. When updating mtime, are you using `setLastModifiedTime` and **reading back** to verify when necessary?
+9. When calling `setTimes`, is the modified/access/creation order correct?
+10. Are you relying on `setTimes` as an atomic operation? If so, change the design.
+11. If the path involves a symlink, do you want the timestamp of the link or the target?
+12. If the file can be deleted/modified concurrently, are `IOException` and races handled?
+13. When copying files, does preserving metadata require `COPY_ATTRIBUTES` and provider support?
+14. For new files on a destination host, do you need the source creation time or separate source metadata?
+15. Are you using atime as an audit system? If so, use application logs instead.
+16. Are you using mtime as content verification? Add hashes/versions where required.
+17. Do tests separate **fixed** timestamps from changing live file creation times?
+18. Do symlink tests check capabilities or report `SKIPPED` accurately?
+19. Are APIs from Java 7 distinguished from `Instant` (Java 8) and `Path.of` (Java 11)?
+20. Do data/error responses accidentally expose full server paths, time zones, or sensitive metadata?
 
-## 24. Bài tập thực hành có đáp án
+## 24. Practice Exercises with Answers
 
-**Câu 1.** Muốn lấy ba timestamp trong một lần đọc theo kiểu Java, dùng API nào?  
-**Đáp án:** `Files.readAttributes(path, BasicFileAttributes.class)`; sau đó gọi `creationTime()`, `lastModifiedTime()`, `lastAccessTime()`.
+**Q1.** To retrieve all three timestamps in one typed Java read, which API do you use?  
+**Answer:** `Files.readAttributes(path, BasicFileAttributes.class)`; then call `creationTime()`, `lastModifiedTime()`, `lastAccessTime()`.
 
-**Câu 2.** Có thể lấy last-modified mà không đọc BasicFileAttributes không?  
-**Đáp án:** Có, dùng `Files.getLastModifiedTime(path)`.
+**Q2.** Can you get last-modified without reading `BasicFileAttributes`?  
+**Answer:** Yes, use `Files.getLastModifiedTime(path)`.
 
-**Câu 3.** `FileTime.fromMillis(1000)` là mốc nào?  
-**Đáp án:** Một giây sau epoch, tức `1970-01-01T00:00:01Z`.
+**Q3.** What instant is `FileTime.fromMillis(1000)`?  
+**Answer:** One second after the epoch, i.e., `1970-01-01T00:00:01Z`.
 
-**Câu 4.** `FileTime.from(1000, TimeUnit.SECONDS)` có bằng trường hợp trên không?  
-**Đáp án:** Không. Nó là 1000 giây sau epoch, không phải 1000 milliseconds.
+**Q4.** Does `FileTime.from(1000, TimeUnit.SECONDS)` equal the case above?  
+**Answer:** No. That is 1000 seconds after the epoch, not 1000 milliseconds.
 
-**Câu 5.** Làm sao hiển thị timestamp theo múi giờ Việt Nam mà không đổi thời điểm gốc?  
-**Đáp án:** Dùng `fileTime.toInstant().atZone(ZoneId.of("Asia/Ho_Chi_Minh"))`.
+**Q5.** How do you display a timestamp in Vietnam time without changing the underlying instant?  
+**Answer:** Use `fileTime.toInstant().atZone(ZoneId.of("Asia/Ho_Chi_Minh"))`.
 
-**Câu 6.** Một `FileTime` có 1.234567890 giây từ epoch; `toMillis()` rồi `fromMillis(...)` có giữ nano-second không?  
-**Đáp án:** Không. Nó chỉ giữ 1234 millisecond, phần lẻ nano-giây bị mất.
+**Q6.** A `FileTime` is 1.234567890 seconds from the epoch; do `toMillis()` followed by `fromMillis(...)` preserve nanoseconds?  
+**Answer:** No. It only keeps 1234 milliseconds; the fractional nanoseconds are lost.
 
-**Câu 7.** Nếu `attrs.creationTime()` không null, có chắc filesystem hỗ trợ thời gian tạo thực không?  
-**Đáp án:** Không. Javadoc cho phép dùng fallback timestamp khi creation time không được hỗ trợ.
+**Q7.** If `attrs.creationTime()` is non-null, is it certain the file system supports true creation time?  
+**Answer:** No. The Javadoc permits returning a fallback timestamp when creation time is unsupported.
 
-**Câu 8.** Nếu vừa đọc file nhưng `lastAccessTime()` không thay đổi, Java có chắc lỗi không?  
-**Đáp án:** Không. Chính sách atime do OS/provider quyết định, có thể không cập nhật trên mỗi lần đọc.
+**Q8.** If a file was just read and `lastAccessTime()` did not change, is Java definitely broken?  
+**Answer:** No. Atime policy is determined by the OS/provider and may not update on every read.
 
-**Câu 9.** `view.setTimes(null, newTime, null)` cập nhật trường nào?  
-**Đáp án:** `lastAccessTime`, vì tham số thứ hai là access time.
+**Q9.** Which field does `view.setTimes(null, newTime, null)` update?  
+**Answer:** `lastAccessTime`, because the second parameter is access time.
 
-**Câu 10.** `view.setTimes(newTime,null,null)` có đảm bảo không ảnh hưởng precision của các trường khác trên mọi provider không?  
-**Đáp án:** Không tuyệt đối. Implementation có thể phải read/rewrite các trường hiện tại; một số trường có thể mất precision theo Javadoc.
+**Q10.** Does `view.setTimes(newTime,null,null)` guarantee the precision of other fields is unaffected across every provider?  
+**Answer:** Not unconditionally. Implementations may need to read and rewrite existing fields; some fields may lose precision per the Javadoc.
 
-**Câu 11.** Muốn set creationTime bằng API chuẩn, có method `Files.setCreationTime` không?  
-**Đáp án:** Không. Có thể thử `BasicFileAttributeView.setTimes(null,null,newCreated)` hoặc dynamic `setAttribute`, nhưng mức hỗ trợ là provider-specific.
+**Q11.** To set `creationTime` via standard APIs, is there a `Files.setCreationTime` method?  
+**Answer:** No. You can try `BasicFileAttributeView.setTimes(null,null,newCreated)` or dynamic `setAttribute`, though support is provider-specific.
 
-**Câu 12.** `Files.readAttributes(link, BasicFileAttributes.class)` và có `NOFOLLOW_LINKS` khác gì nhau?  
-**Đáp án:** Trường hợp mặc định thường lấy metadata đích theo symlink; `NOFOLLOW_LINKS` yêu cầu metadata của chính link.
+**Q12.** How do `Files.readAttributes(link, BasicFileAttributes.class)` and the `NOFOLLOW_LINKS` variant differ?  
+**Answer:** The default usually reads the target's metadata by following the symlink; `NOFOLLOW_LINKS` requests the metadata of the link itself.
 
-**Câu 13.** `Files.copy(source,target,COPY_ATTRIBUTES)` có buộc mọi timestamp giống nhau ở mọi filesystem không?  
-**Đáp án:** Không. Khả năng bảo toàn thuộc tính và precision phụ thuộc provider/file stores.
+**Q13.** Does `Files.copy(source,target,COPY_ATTRIBUTES)` force all timestamps to match across all file systems?  
+**Answer:** No. Attribute preservation and precision depend on the providers and file stores.
 
-**Câu 14.** Nên so sánh hai mốc FileTime bằng String hay `compareTo`?  
-**Đáp án:** `compareTo` để so thời điểm; String chỉ nên phục vụ hiển thị.
+**Q14.** Should two `FileTime` instants be compared using `String` or `compareTo`?  
+**Answer:** `compareTo` to compare instants; `String` should only be used for display.
 
-**Câu 15.** Nếu file không tồn tại, có nên trả `FileTime.fromMillis(0)` như một timestamp “mặc định” không?  
-**Đáp án:** Không. Hãy xử lý `IOException`/`NoSuchFileException` rõ ràng để không nhầm lỗi truy cập với một timestamp có nghĩa.
+**Q15.** If a file does not exist, should you return `FileTime.fromMillis(0)` as a “default” timestamp?  
+**Answer:** No. Handle `IOException`/`NoSuchFileException` explicitly so access errors are not confused with a meaningful timestamp.
 
-**Câu 16.** Có thể xác định chính xác ai đã đọc file từ `lastAccessTime` không?  
-**Đáp án:** Không. Nó không chứa danh tính hay lịch sử thao tác; cần audit log ứng dụng.
+**Q16.** Can you determine exactly who read a file from `lastAccessTime`?  
+**Answer:** No. It holds no identity or operation history; an application audit log is needed.
 
-**Câu 17.** Sao chép file rồi sửa mtime đích có tự làm nội dung file giống nhau không?  
-**Đáp án:** Không. Timestamp và nội dung là hai yếu tố độc lập; cần kiểm tra nội dung bằng hash, kích thước, version hay chính sách khác.
+**Q17.** Does copying a file and setting the destination mtime automatically make file contents identical?  
+**Answer:** No. Timestamps and contents are independent; contents must be verified via hashes, sizes, versions, or other policies.
 
-**Câu 18.** Tại sao output thời điểm tạo file tạm không nên hard-code trong test Java?  
-**Đáp án:** Vì file được tạo tại thời điểm thực tế khác mỗi lần chạy; hãy test invariant, thử timestamp cố định bằng setter hoặc in loại dữ liệu thay vì phụ thuộc clock.
+**Q18.** Why shouldn't temp-file creation timestamps be hardcoded in Java test outputs?  
+**Answer:** Because files are created at a different real time on each run; test invariants, fixed timestamps via setters, or types instead of relying on the wall clock.
 
-### Thực hành A — Ba timestamps
+### Practice A — Three Timestamps
 
-Chạy `FileTimesReadDemo`; bổ sung lệnh in `attrs.creationTime().toInstant()`, `attrs.lastModifiedTime().toInstant()` và `attrs.lastAccessTime().toInstant()`. Ghi chú vì sao ba giá trị có thể bằng nhau và vì sao output thực thay đổi qua các lần chạy.
+Run `FileTimesReadDemo`; add print statements for `attrs.creationTime().toInstant()`, `attrs.lastModifiedTime().toInstant()`, and `attrs.lastAccessTime().toInstant()`. Note why the three values may be equal and why actual output changes across runs.
 
-### Thực hành B — FileTime ở giây và milli-giây
+### Practice B — `FileTime` in Seconds and Milliseconds
 
-Sửa `FileTimeValuesDemo` để tạo cùng một thời điểm bằng `fromMillis` và `from(..., TimeUnit.SECONDS)` khi timestamp không có phần lẻ. Kiểm tra `equals` và `compareTo`.
+Modify `FileTimeValuesDemo` to construct the same instant using `fromMillis` and `from(..., TimeUnit.SECONDS)` when the timestamp has no sub-second fraction. Check `equals` and `compareTo`.
 
-### Thực hành C — Precision
+### Practice C — Precision
 
-Chạy `FileTimePrecisionDemo` và đổi `1_234_567_890L` thành một thời điểm có đúng mili-giây (bội số 1.000.000 nano-giây). Quan sát tại sao `millisEqual` có thể đổi thành true.
+Run `FileTimePrecisionDemo` and change `1_234_567_890L` to an instant with exact milliseconds (a multiple of 1,000,000 nanoseconds). Observe why `millisEqual` turns true.
 
-### Thực hành D — Setter mtime
+### Practice D — mtime Setter
 
-Chạy `FileTimeUpdateDemo`, thay thời điểm yêu cầu thành một ngày khác trong năm 2022. Đọc lại trên file store hiện tại, ghi rõ mức precision quan sát được. Không lấy một kết quả exact làm bảo đảm cho filesystem khác.
+Run `FileTimeUpdateDemo`, changing the requested instant to another date in 2022. Read it back on your current file store and note the observed precision. Do not treat an exact local result as a guarantee for other file systems.
 
-### Thực hành E — Thử creationTime
+### Practice E — Testing `creationTime`
 
-Trong một thư mục tạm do mình sở hữu, thử `view.setTimes(null,null,newCreated)` trong `try/catch` thích hợp. Đọc lại attributes. Phân loại thành accepted-exact, rounded/changed, unsupported hoặc error; không giả định mọi OS đều cho sửa birth time.
+In a temporary directory you own, try `view.setTimes(null,null,newCreated)` inside an appropriate `try/catch`. Read attributes back. Classify the outcome as accepted-exact, rounded/changed, unsupported, or error; do not assume every OS allows changing birth time.
 
-### Thực hành F — Link và target
+### Practice F — Link and Target
 
-Chạy `FileTimeSymlinkDemo` trên môi trường có quyền tạo symlink. Nếu ra `symlink=SKIPPED`, thực hiện test trong CI/provider hỗ trợ rồi ghi nhận `isSymbolicLink` khi NOFOLLOW và `isRegularFile` khi follow.
+Run `FileTimeSymlinkDemo` in an environment with privilege to create symlinks. If it outputs `symlink=SKIPPED`, run the test in CI or a supporting provider and record `isSymbolicLink` with `NOFOLLOW` and `isRegularFile` when following.
 
-### Thực hành G — COPY_ATTRIBUTES
+### Practice G — `COPY_ATTRIBUTES`
 
-Chạy `FileTimeCopyDemo`, sau đó bỏ `COPY_ATTRIBUTES` và đối chiếu lastModified của target. Tách biệt quan sát local file store với yêu cầu portable của ứng dụng.
+Run `FileTimeCopyDemo`, then remove `COPY_ATTRIBUTES` and compare the target's `lastModified`. Separate local file-store observations from portable application requirements.
 
-### Thực hành H — Không có file
+### Practice H — Missing File
 
-Chạy `FileTimeMissingDemo`, thay policy bắt `NoSuchFileException` thành một method trả kết quả `Optional<FileTime>` khi business thực sự cho phép “file không có”. Các IOException khác vẫn phải được báo ra, không âm thầm coi là empty.
+Run `FileTimeMissingDemo`, replacing the `NoSuchFileException` catch policy with a method returning `Optional<FileTime>` when business rules genuinely permit “missing file”. Other `IOException`s must still propagate, not silently become empty.
 
-### Thực hành I — Đồng bộ dữ liệu
+### Practice I — Data Synchronization
 
-Tạo hai file có cùng nội dung và mtime khác nhau, rồi hai file có nội dung khác nhau nhưng set mtime giống nhau. Viết kết luận về vì sao mtime là một heuristic chứ không phải checksum.
+Create two files with identical contents and different mtimes, then two files with different contents and the same mtime. Write a conclusion explaining why mtime is a heuristic rather than a checksum.
 
-### Thực hành J — Bộ lọc theo UTC
+### Practice J — UTC Filter
 
-Viết method nhận `Path` và `Instant threshold`, trả true khi `Files.getLastModifiedTime(path).toInstant().isAfter(threshold)`. Thử boundary bằng nhau, cũ hơn, mới hơn; dùng file tạm và timestamp cố định để test không phụ thuộc đồng hồ thực.
+Write a method taking `Path` and `Instant threshold` that returns true when `Files.getLastModifiedTime(path).toInstant().isAfter(threshold)`. Test equal, older, and newer boundaries; use a temp file and fixed timestamps so tests do not depend on the live clock.
 
-## 25. Tham chiếu Java chính thức
+## 25. Official Java References
 
-- [Oracle Java SE 17 — FileTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/FileTime.html): `fromMillis`, `from(long,TimeUnit)`, `from(Instant)`, `toMillis`, `toInstant`, `compareTo`, độ chính xác và giá trị cực hạn.
-- [Oracle Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `creationTime`, `lastModifiedTime`, `lastAccessTime`, các fallback khi filesystem không hỗ trợ.
-- [Oracle Java SE 17 — BasicFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): `readAttributes`, `setTimes`, thứ tự tham số, `null` semantics và sự thiếu bảo đảm atomicity/precision.
-- [Oracle Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `readAttributes`, `getAttribute`, `setAttribute`, `getLastModifiedTime`, `setLastModifiedTime`, `copy` và `getFileAttributeView`.
+- [Oracle Java SE 17 — FileTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/FileTime.html): `fromMillis`, `from(long,TimeUnit)`, `from(Instant)`, `toMillis`, `toInstant`, `compareTo`, precision, and extreme values.
+- [Oracle Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `creationTime`, `lastModifiedTime`, `lastAccessTime`, fallbacks when file systems lack support.
+- [Oracle Java SE 17 — BasicFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): `readAttributes`, `setTimes`, parameter order, `null` semantics, and lack of atomicity/precision guarantees.
+- [Oracle Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `readAttributes`, `getAttribute`, `setAttribute`, `getLastModifiedTime`, `setLastModifiedTime`, `copy`, and `getFileAttributeView`.
 - [Oracle Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
 - [Oracle Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): `COPY_ATTRIBUTES`.
-- [Oracle Java SE 17 — Instant](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Instant.html) và [ZoneId](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZoneId.html): điểm thời gian tuyệt đối và cách hiển thị theo múi giờ.
-- [Oracle Java SE 17 — TimeUnit](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): đơn vị thời gian khi tạo `FileTime`.
+- [Oracle Java SE 17 — Instant](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Instant.html) and [ZoneId](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/ZoneId.html): absolute instants and time-zone display.
+- [Oracle Java SE 17 — TimeUnit](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): time units when constructing `FileTime`.
 
-**Ghi nhớ:** `FileTime` là một **giá trị thời điểm**, còn `BasicFileAttributes` là cách đọc các mốc thời gian mà filesystem báo cho **một file cụ thể**. Dùng `creationTime()`, `lastModifiedTime()`, `lastAccessTime()` để đọc; `Files.getLastModifiedTime` khi chỉ cần mtime; `setLastModifiedTime` hoặc `BasicFileAttributeView.setTimes` khi cần cập nhật. Hãy tách **UTC timestamp** khỏi **giờ hiển thị**, xét **độ phân giải và mức hỗ trợ của provider**, không dùng atime/creation/mtime như bằng chứng bất biến và luôn xử lý `IOException`/symlink/concurrency theo hợp đồng ứng dụng.
+**Remember:** `FileTime` is a **point-in-time value**, whereas `BasicFileAttributes` is how you read timestamps reported by the file system for **a specific file**. Use `creationTime()`, `lastModifiedTime()`, `lastAccessTime()` to read; `Files.getLastModifiedTime` when only mtime is needed; `setLastModifiedTime` or `BasicFileAttributeView.setTimes` when updates are needed. Separate **UTC timestamps** from **display times**, account for **provider resolution and support**, never treat atime/creation/mtime as immutable proof, and always handle `IOException`/symlinks/concurrency per application contract.

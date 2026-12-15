@@ -1,55 +1,55 @@
-# Bật preview bằng `javac --enable-preview --release 24` và `java --enable-preview`
+# Enabling Preview Features with `javac --enable-preview --release 24` and `java --enable-preview`
 
-> **Chủ đề:** Cờ tính năng và tương thích trong Java 24. Bài hướng dẫn cách **tái hiện và kiểm thử các tính năng preview của JDK 24**, đồng thời chỉ rõ cách chuyển sang JDK mới hơn. **Tại ngày 29/11/2026, JDK 24 là bản non-LTS đã hết vòng cập nhật thông thường**; chỉ nên dùng để nghiên cứu hoặc kiểm tra tương thích có kiểm soát. Với ứng dụng cần bảo trì lâu dài, ưu tiên một dòng JDK còn nhận bản vá, chẳng hạn **JDK 25 LTS**.
+> **Topic:** Feature Flags and Compatibility in Java 24. This guide explains how to **reproduce and test JDK 24 preview features**, while clarifying how to migrate to a newer JDK. **As of November 29, 2026, JDK 24 is a non-LTS release that has reached the end of its regular update cycle**; it should only be used for study or controlled compatibility testing. For applications requiring long-term maintenance, prefer a JDK release line that still receives patches, such as **JDK 25 LTS**.
 
-## 1. Preview là gì, vì sao mặc định bị tắt?
+## 1. What Is Preview, and Why Is It Disabled by Default?
 
-**Preview** là trạng thái dành cho tính năng đã có thiết kế, đặc tả và hiện thực đủ để lập trình viên dùng thử, nhưng **chưa cam kết trở thành một phần cố định** của nền tảng Java. Trong bản JDK tiếp theo, tính năng có thể được điều chỉnh, tiếp tục preview, hoàn thiện (*final*) hoặc bị rút lại.
+**Preview** is a status for features whose design, specification, and implementation are complete enough for developers to try out, but which are **not yet committed to becoming a permanent part** of the Java platform. In subsequent JDK releases, the feature may be refined, continue in preview, be finalized (*final*), or be withdrawn.
 
-Các cờ thông dụng có trách nhiệm khác nhau:
+Commonly used flags have distinct responsibilities:
 
-| Cờ | Nơi sử dụng | Tác dụng |
+| Flag | Where Used | Effect |
 | --- | --- | --- |
-| `javac --enable-preview --release 24` | **Biên dịch bằng `javac` của JDK 24** | Cho phép mã nguồn dùng các preview được hỗ trợ trong **chính Java 24**, đồng thời xác định ngôn ngữ/API đích 24 |
-| `java --enable-preview` | **Chạy bằng `java` của JDK 24** | Cho phép JVM nạp/chạy mã phụ thuộc preview **của Java 24** |
-| `javac -Xlint:preview` | Biên dịch | Hiển thị cảnh báo chi tiết hơn về chỗ sử dụng preview |
-| `--release 24` | Biên dịch | Đặt mức mã nguồn, bytecode và API nền tảng đích là Java 24; **bản thân nó không bật preview** |
+| `javac --enable-preview --release 24` | **Compiling with JDK 24 `javac`** | Allows source code to use preview features supported in **Java 24 itself**, while specifying target language/API level 24 |
+| `java --enable-preview` | **Running with JDK 24 `java`** | Allows the JVM to load/run code that depends on **Java 24** preview features |
+| `javac -Xlint:preview` | Compilation | Displays more detailed warnings about where preview features are used |
+| `--release 24` | Compilation | Sets the target source code, bytecode, and platform API level to Java 24; **by itself it does not enable preview** |
 
-**Hai cờ phải đi đúng hai giai đoạn**: compiler phải chấp nhận nguồn preview, và runtime phải được bật để chạy các class có phụ thuộc preview. Bật preview tại compile **không tự động** bật trong JVM của test, IDE, server hoặc container.
+**Both flags must be applied across the two stages**: the compiler must accept preview source code, and the runtime must enable preview to execute classes with preview dependencies. Enabling preview at compile time **does not automatically** enable it in the JVM of tests, IDEs, servers, or containers.
 
-**Lưu ý theo phiên bản:** `--enable-preview` cho phép các preview của **phiên bản JDK đang sử dụng**, không phải công tắc bật mọi tính năng từng là preview ở bất cứ phiên bản Java nào. Không có cờ CLI chung để chỉ bật riêng một JEP preview.
+**Version note:** `--enable-preview` enables the preview features of **the JDK version currently in use**, not a universal switch that enables every feature that was ever in preview in any Java version. There is no general CLI flag to enable only a single preview JEP.
 
-## 2. Những tính năng nào thực sự cần preview trong JDK 24?
+## 2. Which Features Actually Require Preview in JDK 24?
 
-Trong Java SE 24, các **preview về cú pháp/ngôn ngữ** gồm:
+In Java SE 24, the **language/syntax preview features** include:
 
-| JEP | Tính năng | Trạng thái **trong Java 24** | Tình trạng cần lưu ý khi nâng cấp |
+| JEP | Feature | Status **in Java 24** | Status to Note When Upgrading |
 | --- | --- | --- | --- |
-| **JEP 488** | Primitive Types in Patterns, `instanceof`, and `switch` | Preview lần 2 | **Vẫn preview trong Java 27** (JEP 532, lần 5); phải xem đặc tả của từng bản |
-| **JEP 492** | Flexible Constructor Bodies | Preview lần 3 | **Final từ Java 25** (JEP 513) |
-| **JEP 494** | Module Import Declarations, ví dụ `import module java.base;` | Preview lần 2 | **Final từ Java 25** (JEP 511) |
-| **JEP 495** | Simple Source Files and Instance `main` Methods | Preview lần 4 | **Final từ Java 25** dưới tên *Compact Source Files and Instance Main Methods* (JEP 512); có thay đổi API tiện ích nhập/xuất |
+| **JEP 488** | Primitive Types in Patterns, `instanceof`, and `switch` | Second Preview | **Still preview in Java 27** (JEP 532, Fifth Preview); always check each release's specification |
+| **JEP 492** | Flexible Constructor Bodies | Third Preview | **Final in Java 25** (JEP 513) |
+| **JEP 494** | Module Import Declarations, e.g. `import module java.base;` | Second Preview | **Final in Java 25** (JEP 511) |
+| **JEP 495** | Simple Source Files and Instance `main` Methods | Fourth Preview | **Final in Java 25** under the name *Compact Source Files and Instance Main Methods* (JEP 512); includes changes to I/O utility APIs |
 
-JDK 24 còn có **API preview**, tiêu biểu **Scoped Values (JEP 487, lần 4)**, **Structured Concurrency (JEP 499, lần 4)** và **Key Derivation Function API (JEP 478, preview)**. API preview cũng cần kiểm tra đúng đặc tả, chữ ký và điều kiện bật của bản đang sử dụng; **không mặc định là API sản xuất ổn định**. Ví dụ, Scoped Values và KDF API được hoàn thiện trong JDK 25, còn Structured Concurrency vẫn là preview trong JDK 27.
+JDK 24 also includes **preview APIs**, notably **Scoped Values (JEP 487, Fourth Preview)**, **Structured Concurrency (JEP 499, Fourth Preview)**, and **Key Derivation Function API (JEP 478, Preview)**. Preview APIs likewise require checking the exact specification, signatures, and enablement conditions of the release in use; **they are not stable production APIs by default**. For example, Scoped Values and the KDF API were finalized in JDK 25, whereas Structured Concurrency remains in preview in JDK 27.
 
-Ngược lại, **không cần `--enable-preview` chỉ để dùng** các khả năng đã được phát hành ổn định trong JDK 24 như **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)**, cải tiến virtual threads với `synchronized` (**JEP 491**), mật mã **ML-KEM (JEP 496)**, **ML-DSA (JEP 497)**. **AOT Class Loading & Linking (JEP 483)** là khả năng runtime có quy trình/cờ cấu hình riêng, không phải preview của ngôn ngữ. **Vector API (JEP 489)** vẫn là *incubator module*, áp dụng cơ chế `--add-modules jdk.incubator.vector`, khác với preview.
+Conversely, **`--enable-preview` is not needed merely to use** capabilities already released as standard features in JDK 24, such as **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)**, virtual thread improvements with `synchronized` (**JEP 491**), and **ML-KEM (JEP 496)** / **ML-DSA (JEP 497)** cryptography. **AOT Class Loading & Linking (JEP 483)** is a runtime capability with its own workflow/configuration flags, not a language preview feature. The **Vector API (JEP 489)** remains an *incubator module*, using `--add-modules jdk.incubator.vector`, which is different from preview.
 
-**Quy tắc áp dụng lâu dài:** đọc **JEP và API specification theo đúng phiên bản runtime mục tiêu**. Nhãn preview của Java 24 không được chuyển nguyên xi thành nhãn preview của Java 25, 26 hoặc 27.
+**Long-term rule of thumb:** read the **JEP and API specification for the exact target runtime version**. A Java 24 preview label cannot be carried over unchanged as a preview label in Java 25, 26, or 27.
 
-## 3. Thực hành: biên dịch và chạy một preview của Java 24
+## 3. Hands-On: Compiling and Running a Java 24 Preview Feature
 
-Ví dụ dùng **Module Import Declarations (JEP 494)**, một cú pháp preview trong Java 24 nhưng đã trở thành chính thức ở Java 25. Đây là ví dụ phù hợp để thấy chính xác tác dụng của hai cờ.
+This example uses **Module Import Declarations (JEP 494)**, a preview syntax in Java 24 that became an official feature in Java 25. It is a good example for seeing the exact effect of the two flags.
 
-### Bước 1 — Xác minh đang dùng đúng JDK 24
+### Step 1 — Verify You Are Using JDK 24
 
-Chạy trong cùng terminal sẽ biên dịch:
+Run in the same terminal you will use to compile:
 
 ```sh
 java --version
 javac --version
 ```
 
-Với bài thử **Java 24 preview**, cả hai phải thuộc **feature release 24**; chẳng hạn `24.0.x`. Nếu máy có nhiều JDK, kiểm tra đường dẫn thực tế:
+For testing **Java 24 preview**, both must belong to **feature release 24**, such as `24.0.x`. If multiple JDKs are installed on the machine, check the actual executable paths:
 
 ```sh
 # Linux/macOS
@@ -61,12 +61,12 @@ where.exe java
 where.exe javac
 ```
 
-Một biến `JAVA_HOME` trỏ tới JDK 24 chưa đủ để kết luận hai lệnh trên dùng JDK 24; `PATH`, IDE hoặc toolchain có thể ghi đè. Với môi trường CI, khóa **nhà phân phối, phiên bản build và hệ điều hành** để bài thử có thể tái lập.
+A `JAVA_HOME` variable pointing to JDK 24 is not enough to conclude those two commands use JDK 24; `PATH`, the IDE, or a toolchain may override it. In CI environments, pin the **vendor, build version, and operating system** so the test is reproducible.
 
-### Bước 2 — Tạo `Preview24Demo.java`
+### Step 2 — Create `Preview24Demo.java`
 
 ```java
-import module java.base; // Preview trong JDK 24 (JEP 494)
+import module java.base; // Preview in JDK 24 (JEP 494)
 
 public class Preview24Demo {
     public static void main(String[] args) {
@@ -76,84 +76,84 @@ public class Preview24Demo {
 }
 ```
 
-Trong ví dụ này, `java.util.List` có thể dùng mà không cần `import java.util.List;`, vì `import module java.base;` import theo nhu cầu các kiểu được export từ module `java.base`. Cú pháp `import module` chính là phần cần preview trên JDK 24.
+In this example, `java.util.List` can be used without `import java.util.List;`, because `import module java.base;` imports on demand the types exported from the `java.base` module. The `import module` syntax is the part that requires preview on JDK 24.
 
-### Bước 3 — Biên dịch với preview
+### Step 3 — Compile with Preview Enabled
 
 ```sh
 javac --enable-preview --release 24 Preview24Demo.java
 ```
 
-Kết quả mong đợi: tạo `Preview24Demo.class`. `javac` có thể in ghi chú mã đang dùng tính năng preview. Muốn thấy cảnh báo chi tiết:
+Expected result: `Preview24Demo.class` is created. `javac` may print a note that the code uses preview features. To see detailed warnings:
 
 ```sh
 javac --enable-preview --release 24 -Xlint:preview Preview24Demo.java
 ```
 
-Để học cách compiler báo lỗi, có thể thử **có chủ đích** lệnh không bật preview:
+To observe how the compiler reports errors, you can **intentionally** try the command without enabling preview:
 
 ```sh
 javac --release 24 Preview24Demo.java
 ```
 
-Lệnh cuối **dự kiến thất bại** trên JDK 24 vì `import module` vẫn là cú pháp preview ở bản đó. Đây là thử nghiệm âm tính để xác nhận tính năng thực sự phụ thuộc cờ.
+This last command is **expected to fail** on JDK 24 because `import module` is still preview syntax in that release. This is a negative test to confirm the feature truly depends on the flag.
 
-### Bước 4 — Chạy trên JDK 24 với preview
+### Step 4 — Run on JDK 24 with Preview Enabled
 
 ```sh
 java --enable-preview Preview24Demo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java 24 preview
 ```
 
-Khi đã tạo `.class` dùng preview, chạy `java Preview24Demo` mà thiếu `--enable-preview` sẽ bị JVM từ chối nạp class phụ thuộc preview. Tương tự, **không thể lấy class preview của Java 24 sang JDK 25/26/27 và kỳ vọng `--enable-preview` trên JDK mới sẽ làm nó chạy được**.
+Once a `.class` file using preview has been compiled, running `java Preview24Demo` without `--enable-preview` will be rejected by the JVM when loading a class with preview dependencies. Likewise, **you cannot take a Java 24 preview class to JDK 25/26/27 and expect `--enable-preview` on the newer JDK to run it**.
 
-### Cách nhanh cho một tệp nguồn
+### Quick Option for a Single Source File
 
-JDK 24 hỗ trợ **source-file mode**: Java launcher biên dịch mã nguồn trong bộ nhớ và chạy luôn.
+JDK 24 supports **source-file mode**: the Java launcher compiles the source code in memory and runs it immediately.
 
 ```sh
 java --enable-preview Preview24Demo.java
 ```
 
-Cách này tiện cho mẫu mã nhỏ. Với dự án thực tế, vẫn nên dùng bước biên dịch và kiểm thử tách biệt để kiểm soát artifact, compiler options và dependencies.
+This approach is convenient for small code samples. For real-world projects, you should still use separate compile and test steps to control artifacts, compiler options, and dependencies.
 
-## 4. Vì sao class preview bị ràng buộc vào đúng phiên bản Java?
+## 4. Why Are Preview Classes Bound to an Exact Java Version?
 
-Java 24 dùng **class-file major version 68**. Khi một class phụ thuộc vào preview của phiên bản này, class file được đánh dấu **minor version 65535** (`0xFFFF`). Quy tắc nạp class của JVM từ chối class preview của **phiên bản khác**, kể cả khi người chạy đã bật preview trên JDK mới.
+Java 24 uses **class-file major version 68**. When a class depends on a preview feature of this version, the class file is marked with **minor version 65535** (`0xFFFF`). JVM class-loading rules reject preview classes from a **different version**, even if the runner has enabled preview on a newer JDK.
 
-Có thể kiểm tra sau khi biên dịch ví dụ bằng `javap`:
+You can inspect the compiled example with `javap`:
 
 ```sh
 javap -verbose Preview24Demo
 ```
 
-Xem các dòng `major version` và `minor version`: class sử dụng cú pháp preview của ví dụ thường cho thấy **68** và **65535**. Đây là lý do cấu hình “build bằng JDK 24, chạy bằng JDK 25” không thể sử dụng lại nguyên bytecode preview. Hãy **biên dịch lại mã nguồn bằng JDK mục tiêu**, giải quyết các thay đổi API/cú pháp và chạy test.
+Check the `major version` and `minor version` lines: a class using the preview syntax in the example typically shows **68** and **65535**. This is why a "build with JDK 24, run with JDK 25" setup cannot reuse preview bytecode as-is. **Recompile the source code with the target JDK**, address any API/syntax changes, and run the tests.
 
-Phân biệt với **class Java 24 bình thường** (không phụ thuộc preview): major 68, minor thông thường 0; runtime mới hơn thường có thể đọc bytecode cũ, **nhưng vẫn cần kiểm tra thư viện, API bị thay đổi và cờ JVM**. Một runtime cũ hơn Java 24 không hiểu major 68 dù preview có bật hay không.
+Distinguish this from a **normal Java 24 class** (no preview dependency): major 68, normal minor 0; a newer runtime can generally read older bytecode, **but you must still check libraries, changed APIs, and JVM flags**. A runtime older than Java 24 does not understand major 68 regardless of whether preview is enabled.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| JDK 24: `javac --enable-preview --release 24` + `java --enable-preview` | **Đúng** cho tính năng preview Java 24 |
-| JDK 24: `javac --release 24` với nguồn dùng `import module` | **Lỗi biên dịch** vì preview tắt |
-| JDK 24: chạy class preview mà thiếu `java --enable-preview` | **Lỗi nạp class** |
-| JDK 25+: chạy lại `.class` đã build từ preview JDK 24 | **Không tương thích class preview cũ**; phải biên dịch lại |
-| JDK 24: `javac --enable-preview --release 21` | **Không hỗ trợ** preview Java 21 từ compiler JDK 24 |
-| JDK 25+: dùng `javac --enable-preview --release 24` để tái hiện preview Java 24 | **Không hỗ trợ**: preview chỉ thuộc phiên bản hiện tại của compiler |
+| JDK 24: `javac --enable-preview --release 24` + `java --enable-preview` | **Valid** for Java 24 preview features |
+| JDK 24: `javac --release 24` with source using `import module` | **Compile error** because preview is disabled |
+| JDK 24: running a preview class without `java --enable-preview` | **Class-loading error** |
+| JDK 25+: re-running a `.class` built from JDK 24 preview | **Incompatible with old preview class**; must recompile |
+| JDK 24: `javac --enable-preview --release 21` | **Not supported** to use Java 21 preview from JDK 24 compiler |
+| JDK 25+: using `javac --enable-preview --release 24` to reproduce Java 24 preview | **Not supported**: preview only belongs to the compiler's current version |
 
-**Đừng nhầm `--release` với `--enable-preview`:** `--release 24` khóa mức Java đích của quá trình biên dịch; nó không hồi sinh một preview 24 trên compiler 25 và không làm artifact có thể chạy trên JDK 21.
+**Do not confuse `--release` with `--enable-preview`:** `--release 24` locks the target Java level of the compilation; it does not resurrect a Java 24 preview feature on compiler 25 and does not make an artifact runnable on JDK 21.
 
-## 5. Áp dụng trong Maven và Gradle
+## 5. Applying This in Maven and Gradle
 
-Trong công cụ build, phải cấu hình **compiler**, **JVM chạy test** và **JVM chạy ứng dụng**. Các ví dụ dưới đây dành cho **môi trường học/tương thích JDK 24**, không phải khuyến nghị tạo hệ thống production mới bằng JDK 24.
+In build tools, you must configure the **compiler**, the **test-runner JVM**, and the **application runtime JVM**. The examples below are for **JDK 24 learning/compatibility environments**, not a recommendation to build new production systems on JDK 24.
 
 ### Maven: `pom.xml`
 
-Trong dự án dùng `maven-compiler-plugin` từ phiên bản hỗ trợ `enablePreview` (có từ **3.10.1**), cấu hình:
+In a project using a `maven-compiler-plugin` version that supports `enablePreview` (available since **3.10.1**), configure:
 
 ```xml
 <properties>
@@ -162,7 +162,7 @@ Trong dự án dùng `maven-compiler-plugin` từ phiên bản hỗ trợ `enabl
 </properties>
 ```
 
-Đặt JVM arguments cho các test được Maven Surefire khởi chạy:
+Set JVM arguments for tests launched by Maven Surefire:
 
 ```xml
 <plugin>
@@ -174,16 +174,16 @@ Trong dự án dùng `maven-compiler-plugin` từ phiên bản hỗ trợ `enabl
 </plugin>
 ```
 
-Đây là **đoạn cấu hình minh họa** cho mục `<build><plugins>`, không phải toàn bộ `pom.xml`. Trong dự án thực tế cần **ghim phiên bản plugin tương thích** và **hợp nhất** `argLine` đang có (ví dụ các agent thu thập coverage), tránh vô tình xóa những tham số JVM khác. Với integration test được chạy bằng **Failsafe** hoặc runner riêng, cũng phải cấp `--enable-preview` cho JVM tương ứng.
+This is an **illustrative configuration snippet** for `<build><plugins>`, not a complete `pom.xml`. In a real project, **pin compatible plugin versions** and **merge** any existing `argLine` (for example coverage agents) to avoid accidentally removing other JVM arguments. For integration tests run by **Failsafe** or a separate runner, you must also pass `--enable-preview` to the corresponding JVM.
 
-Xác minh Maven dùng đúng JDK:
+Verify Maven is using the right JDK:
 
 ```sh
 mvn --version
 mvn test
 ```
 
-Nếu Maven chạy bởi một JDK khác nhưng dự án chọn JDK qua toolchains, hãy xác nhận **JDK thực sự được Maven Compiler Plugin chọn**, chứ không chỉ nhìn `mvn --version`.
+If Maven itself runs on a different JDK while the project selects a JDK via toolchains, verify the **JDK actually chosen by Maven Compiler Plugin**, rather than looking only at `mvn --version`.
 
 ### Gradle Kotlin DSL: `build.gradle.kts`
 
@@ -212,122 +212,122 @@ tasks.withType<JavaExec>().configureEach {
 }
 ```
 
-`toolchain` chỉ rõ JDK 24 dùng cho biên dịch/chạy các tác vụ Java được cấu hình; bản Gradle phải **hỗ trợ chạy và quản lý toolchain với Java 24**. Các tác vụ riêng như test tích hợp, công cụ sinh mã hoặc chương trình chạy bằng container vẫn cần xác minh JVM và tham số của chính chúng. Với Gradle, có thể kiểm tra bằng:
+`toolchain` specifies JDK 24 for compiling/running the configured Java tasks; the Gradle version must **support running and managing toolchains with Java 24**. Separate tasks such as integration tests, code generators, or containerized runs still need their own JVM and arguments verified. With Gradle, you can verify via:
 
 ```sh
 ./gradlew test
 ./gradlew run
 ```
 
-Lệnh `run` chỉ có khi dự án cấu hình application plugin (hoặc một task `run` tương ứng). Trên Windows, dùng `gradlew.bat`.
+The `run` command is only available when the project configures the application plugin (or an equivalent `run` task). On Windows, use `gradlew.bat`.
 
-## 6. Kiểm thử preview đúng cách trong IDE, CI và môi trường triển khai
+## 6. Testing Preview Features Properly in IDEs, CI, and Deployment Environments
 
-Mỗi nơi có thể tạo một tiến trình JVM riêng. Một hệ thống build “biên dịch thành công” không đảm bảo các test hoặc runtime triển khai đã bật preview.
+Each environment may spawn its own JVM process. A build system reporting "compilation succeeded" does not guarantee that tests or the deployed runtime have preview enabled.
 
-| Bối cảnh | Điều phải cấu hình / xác minh |
+| Context | What Must Be Configured / Verified |
 | --- | --- |
-| **Terminal** | `javac` và `java` cùng JDK 24, biên dịch có `--release 24 --enable-preview`, chạy có `--enable-preview` |
-| **IDE** | SDK/toolchain là JDK 24; mức ngôn ngữ 24 preview; Run/Debug Configuration đưa `--enable-preview` vào VM options |
-| **Unit test** | Compiler cho cả main/test source; JVM chạy JUnit/runner có `--enable-preview` |
-| **Integration test** | JVM test fork, service phụ trợ và môi trường dựng trong test có đúng JDK/flags |
-| **CI** | Ghim bản JDK 24 cho pipeline tái hiện preview 24, in `java --version`, `javac --version`, chạy âm tính/dương tính cần thiết |
-| **JAR/container** | Entry point phải dùng JDK 24 và đặt `--enable-preview` **trước** `-jar` hoặc tên main class |
-| **Nâng cấp** | Build sạch bằng JDK đích, kiểm tra preview nào đã final/đổi API, test trên runtime đích và bỏ cờ không cần thiết |
+| **Terminal** | `javac` and `java` from the same JDK 24; compile with `--release 24 --enable-preview`, run with `--enable-preview` |
+| **IDE** | SDK/toolchain is JDK 24; language level is 24 preview; Run/Debug Configuration includes `--enable-preview` in VM options |
+| **Unit tests** | Compiler for both main/test sources; JVM running JUnit/test runner has `--enable-preview` |
+| **Integration tests** | Forked test JVM, auxiliary services, and test-launched environments use the right JDK/flags |
+| **CI** | Pin JDK 24 for the pipeline reproducing 24 preview, print `java --version` and `javac --version`, and run required negative/positive checks |
+| **JAR/container** | Entry point must use JDK 24 and place `--enable-preview` **before** `-jar` or the main class name |
+| **Upgrade** | Clean build with the target JDK, check which previews became final or changed API, test on the target runtime, and remove unneeded flags |
 
-Ví dụ chạy JAR có sử dụng Java 24 preview:
+Example of running a JAR that uses Java 24 preview features:
 
 ```sh
 java --enable-preview -jar app.jar
 ```
 
-Chỉ sử dụng dòng này trong môi trường tái hiện JDK 24 có kiểm soát. Khi triển khai sản phẩm lâu dài, nên **migrate** sang JDK còn cập nhật, đánh giá trạng thái preview mới và có thể bỏ phụ thuộc preview ở các thành phần quan trọng.
+Only use this line in a controlled JDK 24 reproduction environment. For long-term production deployments, **migrate** to a still-updated JDK, re-evaluate new preview statuses, and consider removing preview dependencies in critical components.
 
-### Kiểm thử hai chiều
+### Two-Way Testing
 
-Một bộ kiểm thử tối thiểu nên gồm:
+A minimal test suite should include:
 
-1. **Positive compile:** mã preview biên dịch với `javac --enable-preview --release 24`.
-2. **Negative compile:** mã có cú pháp preview bị từ chối nếu bỏ `--enable-preview` trên JDK 24.
-3. **Positive run:** artifact preview chạy thành công với `java --enable-preview` trên JDK 24.
-4. **Negative run:** artifact preview bị từ chối nếu bỏ flag JVM, để xác minh tình trạng phụ thuộc preview.
-5. **Migration check:** biên dịch **lại từ source** trên JDK đích, chạy unit/integration test, kiểm tra API và khác biệt hành vi.
+1. **Positive compile:** preview code compiles with `javac --enable-preview --release 24`.
+2. **Negative compile:** code with preview syntax is rejected if `--enable-preview` is omitted on JDK 24.
+3. **Positive run:** preview artifact runs successfully with `java --enable-preview` on JDK 24.
+4. **Negative run:** preview artifact is rejected if the JVM flag is omitted, verifying the preview dependency status.
+5. **Migration check:** recompile **from source** on the target JDK, run unit/integration tests, and check for API and behavioral differences.
 
-Đây là phương pháp hữu ích khi lập tài liệu học hoặc đánh giá khả năng nâng cấp; không nên biến việc chạy JDK 24 không còn bảo trì thành điều kiện bắt buộc của pipeline production vô thời hạn.
+This is a useful methodology when writing educational documentation or evaluating upgrade readiness; do not turn running an unmaintained JDK 24 into an indefinite requirement of production pipelines.
 
-## 7. Lỗi thường gặp và hướng xử lý
+## 7. Common Errors and How to Resolve Them
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Compiler báo tính năng preview bị tắt | Thiếu `--enable-preview` ở **biên dịch** | Dùng compiler JDK 24 với `javac --enable-preview --release 24` |
-| Compiler nói preview chỉ được hỗ trợ cho release hiện tại | Phiên bản `--release` khác phiên bản compiler | Chọn đúng bộ JDK. Với preview 24, phải dùng **`javac` 24** |
-| `UnsupportedClassVersionError` hoặc thông báo preview feature không được bật | Chạy sai JDK hoặc JVM chưa bật preview | Đối chiếu `java --version`, class-file version và VM options |
-| IDE build được nhưng `mvn test` / `gradlew test` lỗi | JVM chạy test thiếu flag, hoặc build và IDE dùng JDK khác | Cấu hình test runner và toolchain rõ ràng |
-| Module import gây xung đột tên kiểu | `import module` có thể nhập nhiều kiểu trùng simple name | Dùng single-type import hoặc tên lớp đầy đủ để giải quyết |
-| Chuyển sang JDK mới nhưng cú pháp/API preview không hợp lệ | Tính năng đã final, đổi tên, đổi chữ ký hoặc tiếp tục preview | Đọc spec của JDK đích, sửa source, **clean build** |
-| Muốn dùng Stream Gatherers/ML-KEM nhưng nghĩ phải bật preview | Nhầm trạng thái của JEP | Dùng API/provider chuẩn với JDK hỗ trợ; chỉ bật các cờ thực sự cần |
+| Compiler reports preview features are disabled | Missing `--enable-preview` at **compile time** | Use JDK 24 compiler with `javac --enable-preview --release 24` |
+| Compiler says preview is only supported for the current release | `--release` version differs from compiler version | Select the right JDK. For 24 preview, you must use **`javac` 24** |
+| `UnsupportedClassVersionError` or message that preview feature is not enabled | Wrong JDK or JVM does not have preview enabled | Cross-check `java --version`, class-file version, and VM options |
+| IDE builds fine, but `mvn test` / `gradlew test` fails | Test-runner JVM lacks the flag, or build and IDE use different JDKs | Configure the test runner and toolchain explicitly |
+| Module import causes type name conflicts | `import module` can import multiple types with the same simple name | Use a single-type import or fully qualified class name to disambiguate |
+| Moved to a newer JDK and preview syntax/API is invalid | Feature became final, was renamed, changed signature, or remains in preview | Read the target JDK spec, update source code, and perform a **clean build** |
+| Want to use Stream Gatherers/ML-KEM and think preview must be enabled | Misunderstood the JEP's status | Use standard APIs/providers with a supporting JDK; only enable flags actually required |
 
-Không nên xử lý lỗi phiên bản bằng việc thêm ngẫu nhiên `--enable-preview` vào mọi lệnh. Đầu tiên hãy xác minh **feature release**, **trạng thái JEP** và **JDK thực tế của tiến trình gặp lỗi**.
+Do not fix version errors by randomly adding `--enable-preview` to every command. First verify the **feature release**, **JEP status**, and **actual JDK of the failing process**.
 
-## 8. Nâng cấp Java 24 preview sang JDK hiện hành
+## 8. Upgrading Java 24 Previews to Current JDKs
 
-Với ví dụ `import module java.base;`, từ **JDK 25** trở đi cú pháp đã là tính năng **final**. Khi dùng **`javac`/runtime của JDK 25**, có thể biên dịch lại mã nguồn:
+In the `import module java.base;` example, starting from **JDK 25**, the syntax is a **final** feature. When using **JDK 25 `javac`/runtime**, you can recompile the source:
 
 ```sh
-# Thực hiện khi java và javac đều là JDK 25
+# Run when both java and javac are JDK 25
 javac --release 25 Preview24Demo.java
 java Preview24Demo
 ```
 
-Không còn cần `--enable-preview` **cho riêng cú pháp module import**. Điều này không áp dụng tự động cho các tính năng còn preview khác trong cùng dự án. Để nâng cấp toàn bộ dự án, cần rà soát từng JEP:
+`--enable-preview` is no longer needed **for the module import syntax itself**. This does not automatically apply to other features in the same project that remain in preview. To upgrade the entire project, review each JEP individually:
 
-- **JEP 494**, **JEP 492**, **JEP 495**: đã thành final từ Java 25 (với JEP 495 có đổi tên thành Compact Source Files và thay đổi cách dùng `IO`).
-- **JEP 488**: vẫn preview ở **Java 27**; nếu ứng dụng sử dụng, phải xem kỹ thay đổi của Java 26/27 và dùng preview đúng bản JDK mục tiêu.
-- **Scoped Values**: API được final ở Java 25 (**JEP 506**); so sánh API của phiên bản đích trước khi sửa mã.
-- **Structured Concurrency**: vẫn preview trong Java 27 (**JEP 533**); không nên coi chữ ký API của JDK 24 là hợp đồng dài hạn.
-- **KDF API**: đã final ở Java 25 (**JEP 510**); kiểm tra provider/thuật toán trước khi dùng trong luồng bảo mật thực tế.
+- **JEP 494**, **JEP 492**, **JEP 495**: became final in Java 25 (with JEP 495 renamed to Compact Source Files and changes to how `IO` is used).
+- **JEP 488**: still preview in **Java 27**; if the application uses it, review Java 26/27 changes carefully and use preview on the exact target JDK.
+- **Scoped Values**: API finalized in Java 25 (**JEP 506**); compare the target version's API before modifying code.
+- **Structured Concurrency**: still preview in Java 27 (**JEP 533**); do not treat JDK 24 API signatures as a long-term contract.
+- **KDF API**: finalized in Java 25 (**JEP 510**); check providers/algorithms before using in real security flows.
 
-Lộ trình thực hành nên là: **xác định preview đang dùng → chọn JDK có hỗ trợ còn hiệu lực → so diff JEP/API → cập nhật mã và build config → clean build → chạy test toàn diện trên JDK đích → cập nhật tài liệu triển khai**. Nếu một tính năng đã final, cân nhắc **gỡ `--enable-preview`** khỏi build và runtime để tránh vô tình phụ thuộc preview khác.
+The practical roadmap should be: **identify previews in use → choose a supported JDK → diff JEPs/APIs → update code and build config → clean build → run comprehensive tests on target JDK → update deployment docs**. If a feature has been finalized, consider **removing `--enable-preview`** from build and runtime to avoid accidentally depending on other previews.
 
-**Không mang `.class` preview Java 24 sang phiên bản mới:** đây là ràng buộc định dạng class của JVM, không phải một cảnh báo có thể bỏ qua.
+**Do not carry Java 24 preview `.class` files to newer versions:** this is a JVM class-format constraint, not a warning you can ignore.
 
-## 9. Phân biệt preview, incubator và các tùy chọn JVM khác
+## 9. Distinguishing Preview, Incubator, and Other JVM Options
 
-Một số tính năng gắn với Java 24 thường bị gọi chung là “bật flag”, nhưng cơ chế khác nhau:
+Several capabilities associated with Java 24 are often loosely referred to as "enabling a flag", though their mechanisms differ:
 
-| Loại | Ví dụ trong JDK 24 | Công tắc hoặc cách truy cập | Ý nghĩa |
+| Category | Examples in JDK 24 | Switch or Access Mechanism | Meaning |
 | --- | --- | --- | --- |
-| **Preview ngôn ngữ/VM** | `import module`, flexible constructor bodies, primitive patterns | `javac --enable-preview --release 24`; `java --enable-preview` | Chưa final; ràng buộc chặt vào JDK 24 |
-| **Preview API** | Scoped Values, Structured Concurrency, KDF API | Dùng đúng JDK/spec; bật preview khi biên dịch/chạy theo hướng dẫn API | Có thể đổi chữ ký hoặc chuyển thành final |
-| **Incubator module** | Vector API, `jdk.incubator.vector` | `--add-modules jdk.incubator.vector` theo hướng dẫn incubator | API trong module thử nghiệm; không đồng nghĩa preview |
-| **Tính năng chuẩn** | Stream Gatherers, Class-File API, ML-KEM/ML-DSA | Sử dụng API, provider thích hợp; không cần flag preview | Đã là tính năng chính thức ở JDK 24 |
-| **Cấu hình runtime** | AOT Class Loading & Linking, GC, tối ưu JVM | Các tham số và quy trình riêng của JDK/runtime | Không biến thành preview chỉ vì có cờ CLI |
+| **Language/VM preview** | `import module`, flexible constructor bodies, primitive patterns | `javac --enable-preview --release 24`; `java --enable-preview` | Not yet final; strictly tied to JDK 24 |
+| **Preview API** | Scoped Values, Structured Concurrency, KDF API | Use exact JDK/spec; enable preview at compile/run per API docs | Signatures may change or become final |
+| **Incubator module** | Vector API, `jdk.incubator.vector` | `--add-modules jdk.incubator.vector` per incubator instructions | API in an experimental module; not synonymous with preview |
+| **Standard feature** | Stream Gatherers, Class-File API, ML-KEM/ML-DSA | Use appropriate API/provider; no preview flag needed | Official feature in JDK 24 |
+| **Runtime configuration** | AOT Class Loading & Linking, GC, JVM tuning | Dedicated JDK/runtime arguments and workflows | Does not become preview just because it has CLI flags |
 
-Ngay cả khi tên API vẫn giữ nguyên, **điều kiện dùng trong production phụ thuộc vào phiên bản JDK đang được bảo trì**, lộ trình cập nhật bảo mật, hỗ trợ từ nhà cung cấp và kiểm thử hiệu năng/ổn định.
+Even when API names stay the same, **production eligibility depends on a maintained JDK version**, security patch cadence, vendor support, and performance/stability testing.
 
-## 10. Checklist thực hành
+## 10. Practice Checklist
 
-Trước khi kết luận “đã bật preview thành công”, hãy kiểm tra:
+Before concluding "preview is successfully enabled", verify:
 
-- [ ] Đã xác minh **`java` và `javac` đều thuộc JDK 24** cho bài thử Java 24.
-- [ ] Đã xác định **JEP thực sự là preview trong phiên bản đang dùng**.
-- [ ] Biên dịch bằng **`javac --enable-preview --release 24`**, không chỉ đặt `--release 24`.
-- [ ] Runtime, IDE, JUnit, CI, container và tiến trình test fork đã nhận `java --enable-preview` ở nơi cần thiết.
-- [ ] Đã đối chiếu bytecode, warning và ít nhất một trường hợp thiếu cờ.
-- [ ] Đã ghi rõ phiên bản JDK, vendor, patch/build, nguồn tải và trạng thái hỗ trợ.
-- [ ] Đã có kế hoạch **biên dịch lại trên JDK được hỗ trợ** và loại bỏ những phụ thuộc preview đã không còn cần thiết.
+- [ ] Verified that **both `java` and `javac` belong to JDK 24** for Java 24 tests.
+- [ ] Confirmed **which JEPs are actually preview in the version being used**.
+- [ ] Compiled with **`javac --enable-preview --release 24`**, not just `--release 24`.
+- [ ] Runtime, IDE, JUnit, CI, container, and forked test processes receive `java --enable-preview` where needed.
+- [ ] Checked bytecode, warnings, and at least one missing-flag case.
+- [ ] Recorded exact JDK version, vendor, patch/build, download source, and support status.
+- [ ] Prepared a plan to **recompile on a supported JDK** and remove preview dependencies that are no longer needed.
 
-## Nguồn chính thức để tra cứu
+## Official References
 
-- [Oracle Java 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): quy tắc `javac --enable-preview --release n`, `java --enable-preview`.
+- [Oracle Java 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html): rules for `javac --enable-preview --release n` and `java --enable-preview`.
 - [Oracle JDK 24 — `javac` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): `--release`, `--enable-preview`, `-Xlint:preview`.
-- [Oracle JDK 24 — `java` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): chạy ứng dụng và source-file mode.
-- [Oracle JDK 24 — `javap` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javap.html): xem class file bằng `-verbose`.
-- [Oracle Java 24 — Language Changes Summary](https://docs.oracle.com/en/java/javase/24/language/java-language-changes-summary.html): bốn preview ngôn ngữ và JEP tương ứng.
-- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): preview API, tính năng chuẩn, incubator.
-- [Oracle Java 27 — Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): trạng thái đã final hoặc còn preview đến Java 27.
-- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): Structured Concurrency preview và các tính năng mới.
-- [Java SE 24 & JDK 24 — ClassFile API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): major version Java 24 và `PREVIEW_MINOR_VERSION`.
-- [Maven Compiler Plugin — `enablePreview`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): property `maven.compiler.enablePreview`.
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): compiler, test và run JVM flags.
-- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): vòng đời non-LTS/LTS để chọn runtime còn nhận bản vá.
+- [Oracle JDK 24 — `java` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): running applications and source-file mode.
+- [Oracle JDK 24 — `javap` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javap.html): inspecting class files with `-verbose`.
+- [Oracle Java 24 — Language Changes Summary](https://docs.oracle.com/en/java/javase/24/language/java-language-changes-summary.html): the four language previews and their corresponding JEPs.
+- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): preview APIs, standard features, and incubators.
+- [Oracle Java 27 — Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html): status of features finalized or still in preview up to Java 27.
+- [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): Structured Concurrency preview and new features.
+- [Java SE 24 & JDK 24 — ClassFile API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html): Java 24 major version and `PREVIEW_MINOR_VERSION`.
+- [Maven Compiler Plugin — `enablePreview`](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): `maven.compiler.enablePreview` property.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): compiler, test, and run JVM flags.
+- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): non-LTS/LTS lifecycles for choosing a runtime that still receives patches.

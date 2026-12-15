@@ -1,10 +1,10 @@
-# Xử lý lỗi khi khởi tạo một phần tài nguyên với try-with-resources trong Java
+# Handling Errors During Partial Resource Initialization with try-with-resources in Java
 
-## 1. Tại sao khởi tạo dở dang vẫn phải dọn dẹp?
+## 1. Why Must Partial Initialization Still Be Cleaned Up?
 
-Một thao tác thường cần **nhiều tài nguyên**: mở kết nối cơ sở dữ liệu rồi tạo câu lệnh, mở nguồn đọc rồi tạo bộ giải mã, hoặc cấp phát hai tài nguyên phụ thuộc nhau. Nếu tài nguyên thứ nhất mở thành công nhưng việc tạo tài nguyên thứ hai thất bại, chương trình chưa vào thân `try`. Tuy vậy, tài nguyên thứ nhất **vẫn cần được đóng**.
+An operation often requires **multiple resources**: opening a database connection and creating a statement, opening a read source and creating a decoder, or allocating two interdependent resources. If the first resource opens successfully yet creating the second resource fails, the program never enters the `try` body. Even so, the first resource **still needs to be closed**.
 
-Từ **Java 7**, `try-with-resources` giải quyết trường hợp này tự động cho các tài nguyên đã được khai báo và khởi tạo thành công trong phần đầu của câu lệnh:
+Since **Java 7**, `try-with-resources` handles this automatically for resources declared and successfully initialized in the statement header:
 
 ~~~java
 try (FirstResource first = openFirst();
@@ -13,15 +13,15 @@ try (FirstResource first = openFirst();
 }
 ~~~
 
-Đây chỉ là **mã minh họa cấu trúc**; `FirstResource`, `SecondResource`, `openFirst`, `openSecond` và `use` là các tên giả định, không phải một chương trình tự biên dịch. Nếu `openSecond(first)` ném ngoại lệ, Java vẫn gọi `first.close()` (nếu `first` khác `null`), dù `use(...)` chưa từng chạy.
+This is **structural illustrative code** only; `FirstResource`, `SecondResource`, `openFirst`, `openSecond`, and `use` are hypothetical names, not a self-compiling program. If `openSecond(first)` throws an exception, Java still calls `first.close()` (if `first` is non-`null`), even though `use(...)` never ran.
 
-Bài này tập trung vào **xử lý lỗi khi chỉ khởi tạo được một phần dãy tài nguyên**: thứ tự khởi tạo/đóng, ngoại lệ chính (*primary exception*), ngoại lệ bị đè xuống (*suppressed exception*) và giới hạn trách nhiệm dọn dẹp khi một **factory/constructor** tự thất bại giữa chừng.
+This lesson focuses on **handling errors when only part of a resource sequence is initialized**: initialization/closing order, the *primary exception*, *suppressed exceptions*, and the cleanup responsibility boundary when a **factory/constructor** fails mid-way on its own.
 
-**Phạm vi phiên bản:** Đây là cơ chế còn áp dụng trong Java hiện đại. Ví dụ sử dụng **Java 21**, không yêu cầu chạy JDK 7 cũ, API lỗi thời hay tính năng preview.
+**Version scope:** This mechanism remains applicable in modern Java. The examples use **Java 21**, without requiring an old JDK 7, legacy APIs, or preview features.
 
-## 2. Quy tắc của Java khi khởi tạo nhiều tài nguyên
+## 2. Java's Rules When Initializing Multiple Resources
 
-Với cú pháp:
+With the syntax:
 
 ~~~java
 try (Resource a = createA();
@@ -31,60 +31,60 @@ try (Resource a = createA();
 }
 ~~~
 
-Giả sử `Resource` triển khai `AutoCloseable`; các tên phương thức ở đây chỉ nhằm minh họa. Theo Java Language Specification `14.20.3`:
+Assume `Resource` implements `AutoCloseable`; method names here are illustrative only. According to Java Language Specification `14.20.3`:
 
-1. **Khởi tạo từ trái sang phải.** Java gọi `createA()`, rồi `createB()`, rồi `createC()`. Chỉ tiếp tục khi biểu thức trước hoàn thành bình thường.
-2. **Chỉ vào thân `try` sau khi tất cả biểu thức khởi tạo hoàn thành bình thường.** Nếu `createB()` ném ngoại lệ, `createC()` **không được gọi** và `doWork()` **không chạy**.
-3. **Các tài nguyên đã khởi tạo trước đó được tự động đóng.** Nếu `a` đã khởi tạo, nó được đóng khi `b` thất bại.
-4. **Đóng theo thứ tự ngược.** Nếu `a` và `b` đã khởi tạo rồi `c` thất bại, Java gọi `b.close()` trước, rồi `a.close()`.
-5. **Nếu đóng cũng lỗi, vẫn thử đóng các tài nguyên còn lại.** Một lỗi tại `close()` không làm Java bỏ qua toàn bộ tài nguyên khác.
-6. **Ngoại lệ khởi tạo là ngoại lệ chính.** Ngoại lệ từ `close()` sau khi đã có lỗi khởi tạo thường được gắn vào ngoại lệ chính bằng `Throwable.addSuppressed(...)`, đọc qua `getSuppressed()`.
-7. **Tài nguyên có giá trị `null` không bị gọi `close()`.** Nếu initializer trả về `null` một cách bình thường, đó không tự động là lỗi khởi tạo; hãy kiểm tra hợp đồng của API nếu `null` không hợp lệ.
+1. **Initialize from left to right.** Java calls `createA()`, then `createB()`, then `createC()`. It proceeds only when the preceding expression completes normally.
+2. **Enter the `try` body only after all initialization expressions complete normally.** If `createB()` throws an exception, `createC()` **is not called** and `doWork()` **does not run**.
+3. **Previously initialized resources are automatically closed.** If `a` was initialized, it is closed when `b` fails.
+4. **Close in reverse order.** If `a` and `b` initialized and then `c` fails, Java calls `b.close()` first, then `a.close()`.
+5. **If closing also fails, still attempt to close remaining resources.** A failure in one `close()` does not cause Java to skip all other resources.
+6. **The initialization exception is the primary exception.** Exceptions from `close()` after an initialization error are normally attached to the primary exception via `Throwable.addSuppressed(...)`, read via `getSuppressed()`.
+7. **Resources with value `null` do not have `close()` called.** If an initializer returns `null` normally, that is not automatically an initialization failure; check the API contract if `null` is invalid.
 
-### Bảng tình huống
+### Scenario Table
 
-| Diễn biến | Thân `try` chạy? | Tài nguyên được đóng | Lỗi chính |
+| Event | Does the `try` Body Run? | Resources Closed | Primary Error |
 | --- | --- | --- | --- |
-| `a`, `b`, `c` đều khởi tạo thành công | Có | `c` → `b` → `a` sau thân `try` | Không có nếu mọi thao tác/đóng đều thành công |
-| `createA()` ném ngoại lệ | Không | Không có tài nguyên nào đã hoàn tất khởi tạo trong header | Lỗi từ `createA()` |
-| `a` thành công, `createB()` ném | Không | `a` | Lỗi từ `createB()` |
-| `a` và `b` thành công, `createC()` ném | Không | `b` → `a` | Lỗi từ `createC()`; lỗi đóng có thể bị suppress |
-| `a` thành công, `createB()` ném, `a.close()` cũng ném | Không | Có gọi `a.close()`, dù nó lỗi | Lỗi `createB()`; lỗi `close()` nằm trong `getSuppressed()` |
+| `a`, `b`, `c` all initialize successfully | Yes | `c` → `b` → `a` after the `try` body | None if all operations/closes succeed |
+| `createA()` throws an exception | No | No resources finished initialization in the header | Error from `createA()` |
+| `a` succeeds, `createB()` throws | No | `a` | Error from `createB()` |
+| `a` and `b` succeed, `createC()` throws | No | `b` → `a` | Error from `createC()`; close errors may be suppressed |
+| `a` succeeds, `createB()` throws, `a.close()` also throws | No | `a.close()` is called, even though it fails | Error `createB()`; `close()` error is in `getSuppressed()` |
 
-**Phân biệt từ ngữ:** “Đã khởi tạo thành công” nghĩa là biểu thức initializer trong header **đã trả về bình thường** (có thể trả về `null`). Một factory có thể đã cấp phát tài nguyên bên trong nhưng **ném ngoại lệ trước khi trả về**; những thứ cấp phát nội bộ đó không tự nhiên trở thành tài nguyên đã được đăng ký trong header. Phần 6 giải thích trách nhiệm của factory.
+**Terminology distinction:** “Successfully initialized” means the initializer expression in the header **returned normally** (possibly returning `null`). A factory may have allocated internal resources yet **thrown an exception before returning**; those internal allocations do not automatically become resources registered in the header. Section 6 explains the factory's responsibility.
 
-## 3. Vì sao vẫn có thể rò rỉ nếu tự mở trước `try`?
+## 3. Why Can Leaks Still Happen If Opened Manually Before `try`?
 
-Xét cách tổ chức chưa an toàn:
+Consider this unsafe arrangement:
 
 ~~~java
 InputStream input = Files.newInputStream(path);
 OutputStream output = Files.newOutputStream(otherPath);
 try (input; output) {
-    // Xử lý.
+    // Process.
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần có `Path path`, `Path otherPath` và import phù hợp. Cú pháp dùng biến đã khai báo trong header `try (input; output)` được hỗ trợ từ **Java 9**, nếu các biến là `final` hoặc *effectively final*.
+This is an **illustrative snippet**, requiring `Path path`, `Path otherPath`, and appropriate imports. The syntax using pre-declared variables in the header `try (input; output)` has been supported since **Java 9**, provided the variables are `final` or *effectively final*.
 
-**Rủi ro:** nếu `Files.newOutputStream(...)` thất bại, chương trình **chưa đến lệnh `try`**; tài nguyên `input` mở trước đó không được header này quản lý để đóng. Đặt các lời gọi tạo tài nguyên **trực tiếp trong header** sẽ an toàn hơn:
+**Risk:** if `Files.newOutputStream(...)` fails, the program **has not yet reached the `try` statement**; the previously opened `input` resource is not managed by this header to be closed. Placing the resource-creation calls **directly inside the header** is safer:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
      OutputStream output = Files.newOutputStream(otherPath)) {
-    // Xử lý.
+    // Process.
 }
 ~~~
 
-Ở dạng thứ hai, nếu mở `output` thất bại, `input` đã được đăng ký và tự động đóng.
+In the second form, if opening `output` fails, `input` is already registered and automatically closed.
 
-Lưu ý: ví dụ có ý định chỉ ra **vị trí bắt đầu quản lý vòng đời**. Nó không nói rằng mọi biến khai báo trước `try` đều sai; nếu tài nguyên đã được mở trước đó và có vòng đời rộng hơn, bạn cần thiết kế rõ quyền sở hữu và bảo đảm cleanup từ điểm được cấp phát.
+Note: the example is meant to highlight **where lifecycle management begins**. It does not say that every variable declared before `try` is wrong; if a resource was already opened earlier and has a broader lifecycle, you must clearly design ownership and ensure cleanup from the allocation point.
 
-## 4. Ví dụ Java hoàn chỉnh: bốn kịch bản và thứ tự đóng
+## 4. Complete Java Example: Four Scenarios and Close Order
 
-Ví dụ dùng một `Tracked` tự triển khai `AutoCloseable`. Lời gọi `open(...)` in bước khởi tạo và có thể cố ý ném `IOException`; `close()` cũng in thông tin và có thể cố ý thất bại. Nhờ vậy, mọi đường đi đều **xác định**, không phụ thuộc tệp, cơ sở dữ liệu, mạng hoặc thời gian.
+The example uses a `Tracked` class implementing `AutoCloseable`. Calls to `open(...)` print the initialization step and can intentionally throw `IOException`; `close()` likewise prints information and can intentionally fail. This makes every path **deterministic**, independent of files, databases, networks, or timing.
 
-Tạo file `src/main/java/demo/PartialResourceInitExample.java`:
+Create the file `src/main/java/demo/PartialResourceInitExample.java`:
 
 ~~~java
 package demo;
@@ -145,14 +145,14 @@ public final class PartialResourceInitExample {
 }
 ~~~
 
-Trong thư mục chứa `src/`, dùng JDK có khả năng biên dịch mức Java 21:
+In the directory containing `src/`, use a JDK capable of compiling at the Java 21 level:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/PartialResourceInitExample.java
 java -cp out demo.PartialResourceInitExample
 ~~~
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ~~~text
 CASE:success
@@ -177,38 +177,38 @@ error=init:second
 suppressed=close:first
 ~~~
 
-### Đọc kết quả theo từng kịch bản
+### Reading Output Scenario by Scenario
 
-**A. Khởi tạo thành công (`success`)**
+**A. Successful initialization (`success`)**
 
-- `first` và `second` được khởi tạo theo đúng thứ tự khai báo.
-- Sau khi cả hai thành công, chương trình mới in `body:first+second`.
-- Khi rời thân `try`, Java tự gọi `second.close()` trước `first.close()`. Không cần viết `finally` đóng từng tài nguyên.
+- `first` and `second` are initialized in the exact order declared.
+- Only after both succeed does the program print `body:first+second`.
+- Upon leaving the `try` body, Java automatically calls `second.close()` before `first.close()`. No manual `finally` closing each resource is required.
 
-**B. Tài nguyên đầu tiên khởi tạo thất bại (`first-init-fail`)**
+**B. First resource fails to initialize (`first-init-fail`)**
 
-- Có `init:first`, sau đó `open("first", true, ...)` ném `IOException("init:first")`.
-- Chưa có tài nguyên nào được header khởi tạo hoàn chỉnh; `second` không được thử tạo và thân `try` không chạy.
-- Không thấy `close:first` vì `Tracked.open(...)` chưa trả về một tham chiếu `Tracked` để header quản lý.
+- `init:first` appears, then `open("first", true, ...)` throws `IOException("init:first")`.
+- No resource has been completely initialized by the header yet; `second` is not attempted and the `try` body does not run.
+- `close:first` does not appear because `Tracked.open(...)` never returned a `Tracked` reference for the header to manage.
 
-**C. Tài nguyên thứ hai khởi tạo thất bại (`second-init-fail`)**
+**C. Second resource fails to initialize (`second-init-fail`)**
 
-- `first` đã được tạo, nên sau `init:second` bị lỗi, Java gọi `first.close()`.
-- Không có dòng `body:...` hoặc `close:second`. `second` chưa được tạo xong và chưa trở thành tài nguyên đã khởi tạo của header.
-- `catch (IOException ex)` được thực thi **sau khi xử lý đóng tài nguyên đã đăng ký**; nó in lỗi khởi tạo thứ hai làm lỗi chính.
+- `first` was already created, so after `init:second` fails, Java calls `first.close()`.
+- There is no `body:...` or `close:second` line. `second` was not finished being created and did not become an initialized resource of the header.
+- `catch (IOException ex)` executes **after closing registered resources**; it prints the second initialization error as the primary error.
 
-**D. Khởi tạo thứ hai lỗi, đóng thứ nhất cũng lỗi (`second-init-and-close-fail`)**
+**D. Second initialization fails, first close also fails (`second-init-and-close-fail`)**
 
-- `second` ném lỗi `init:second`.
-- Java vẫn cố gắng đóng `first`, nhưng `close()` ném thêm `IOException("close:first")`.
-- `init:second` **giữ vai trò lỗi chính**; `close:first` được lưu trong danh sách `ex.getSuppressed()` nên stdout có cả hai dòng `error=...` và `suppressed=...`.
-- Việc gặp lỗi đóng không biến lỗi đóng thành nguyên nhân khởi tạo; hai sự cố cần được ghi nhận **phân biệt**.
+- `second` throws `init:second`.
+- Java still attempts to close `first`, yet `close()` throws an additional `IOException("close:first")`.
+- `init:second` **retains the role of primary error**; `close:first` is stored in `ex.getSuppressed()`, so stdout has both `error=...` and `suppressed=...` lines.
+- Encountering a close failure does not turn the close error into the initialization cause; the two failures must be recorded **distinctly**.
 
-Trong ví dụ `Tracked` chỉ để minh họa vòng đời. Với tài nguyên thật như stream, channel hoặc kết nối, các phương thức `close()` có thể giải phóng tài nguyên hệ điều hành, hủy phiên hoặc thực hiện những thao tác I/O nên cũng có thể phát sinh lỗi.
+In this example, `Tracked` only illustrates lifecycle behavior. With real resources such as streams, channels, or connections, `close()` methods may release OS resources, tear down sessions, or perform I/O operations and thus can also throw errors.
 
-## 5. Ngoại lệ chính và suppressed exception
+## 5. Primary Exception and Suppressed Exceptions
 
-Khi bộ khởi tạo tài nguyên thứ hai ném, lỗi đó là **primary exception** của quá trình thất bại. Nếu tài nguyên đã mở trước đó ném khi đóng, Java không nên che mất lỗi khởi tạo ban đầu. Thay vào đó, lỗi đóng được đính kèm dưới dạng **suppressed exception**:
+When the second resource's initializer throws, that error is the **primary exception** of the failed operation. If a previously opened resource throws when closing, Java should not mask the initial initialization error. Instead, the close error is attached as a **suppressed exception**:
 
 ~~~java
 try (Resource first = openFirst();
@@ -222,29 +222,29 @@ try (Resource first = openFirst();
 }
 ~~~
 
-Đây là **mã minh họa cấu trúc** với các loại/tên phương thức giả định, không phải file Java hoàn chỉnh.
+This is **structural illustrative code** with hypothetical types/method names, not a complete Java file.
 
-### Phân biệt ba khái niệm dễ nhầm
+### Distinguishing Three Easily Confused Concepts
 
-| Thành phần | Ý nghĩa | Khi gặp lỗi khởi tạo dở dang |
+| Component | Meaning | On Partial Initialization Failure |
 | --- | --- | --- |
-| Ngoại lệ chính (`ex` trong `catch`) | Lỗi đang được truyền ra từ quá trình thực hiện | Thường là ngoại lệ do initializer thất bại |
-| `ex.getSuppressed()` | Những ngoại lệ phụ được gắn vào lỗi chính khi cleanup cũng ném | Có thể chứa một hoặc nhiều lỗi `close()` của tài nguyên đã đăng ký |
-| `ex.getCause()` | Nguyên nhân mà người tạo exception chủ động khai báo qua constructor/`initCause` | **Không đồng nghĩa** danh sách lỗi `close()`; có thể là `null` |
+| Primary exception (`ex` in `catch`) | Error currently propagating out of execution | Usually the exception from the failed initializer |
+| `ex.getSuppressed()` | Secondary exceptions attached to the primary error when cleanup also throws | May contain one or more `close()` errors from registered resources |
+| `ex.getCause()` | Underlying cause explicitly declared by the exception creator via constructor/`initCause` | **Not synonymous** with the `close()` error list; may be `null` |
 
-**Chi tiết quan trọng:**
+**Important details:**
 
-- Nếu initializer thất bại rồi một hay nhiều `close()` cũng thất bại, các lỗi đóng được suppress thay vì làm mất lỗi initializer; chương trình vẫn tiếp tục cố đóng những tài nguyên khác.
-- Nếu không có lỗi khởi tạo hay lỗi từ thân `try`, nhưng `close()` thất bại, lỗi đóng **có thể chính là lỗi được ném ra**. Khi nhiều `close()` cùng thất bại, lỗi đóng phát sinh đầu tiên theo thứ tự đóng ngược có thể là lỗi chính; các lỗi đóng sau bị suppress.
-- `Throwable.getSuppressed()` trả về một mảng, có thể rỗng. Đừng giả định chỉ có tối đa một lỗi bị suppress khi quản lý nhiều tài nguyên.
-- Không nên chỉ ghi `ex.getMessage()` rồi bỏ mất `getSuppressed()` khi điều tra lỗi đóng tài nguyên. Logger xử lý stack trace của `Throwable` thường hiển thị các lỗi suppressed; hãy bảo đảm cấu hình logging không làm mất chúng.
-- `try-with-resources` không tự phục hồi lỗi I/O hoặc đảm bảo thao tác nghiệp vụ đã được rollback. Nó chỉ định nghĩa vòng đời đóng tài nguyên và thứ tự ngoại lệ được truyền ra.
+- If an initializer fails and then one or more `close()` calls also fail, the close errors are suppressed rather than losing the initializer error; the program continues attempting to close other resources.
+- If there are no initialization or `try`-body errors, yet `close()` fails, the closing error **may itself be the exception thrown**. When multiple `close()` calls fail, the first closing error encountered in reverse closing order may be primary; subsequent close errors are suppressed.
+- `Throwable.getSuppressed()` returns an array, which may be empty. Do not assume at most one suppressed error when managing multiple resources.
+- Do not log only `ex.getMessage()` and drop `getSuppressed()` when investigating resource-closing failures. Loggers that render a `Throwable`'s stack trace normally show suppressed errors; ensure your logging configuration does not discard them.
+- `try-with-resources` does not automatically recover from I/O errors or guarantee business operations were rolled back. It only defines the resource-closing lifecycle and the order in which exceptions propagate.
 
-## 6. Giới hạn quan trọng: lỗi **bên trong factory/constructor** không được header tự dọn dẹp
+## 6. Critical Limitation: Errors **Inside a Factory/Constructor** Are Not Automatically Cleaned Up by the Header
 
-Đây là phần thường gây hiểu nhầm nhất của “khởi tạo một phần tài nguyên”.
+This is the most frequently misunderstood part of “partial resource initialization”.
 
-Giả sử `openSecond()` đã mở một socket hoặc stream nội bộ, rồi bước cấu hình/validation tiếp theo bị lỗi **trước khi phương thức trả về**. Từ góc nhìn của header:
+Suppose `openSecond()` opened an internal socket or stream, and then a subsequent configuration/validation step failed **before the method returned**. From the header's perspective:
 
 ~~~java
 try (Resource first = openFirst();
@@ -253,11 +253,11 @@ try (Resource first = openFirst();
 }
 ~~~
 
-Java vẫn đóng `first` đã hoàn tất khởi tạo. **Nhưng** tài nguyên phụ mà `openSecond()` tự mở rồi chưa trả về **không tự động được header biết tới hoặc đóng giúp**. Factory/constructor phải có cơ chế dọn dẹp cho các bước *acquire → configure → publish* của chính nó.
+Java still closes `first`, which completed initialization. **However**, the secondary resource that `openSecond()` opened internally and never returned **is not automatically known to or closed by the header**. A factory/constructor must have its own cleanup mechanism for its *acquire → configure → publish* steps.
 
-### Ví dụ helper tự cleanup khi chưa trả tài nguyên cho caller
+### Example Helper Performing Its Own Cleanup When Not Yet Returning the Resource to the Caller
 
-Đoạn phương thức sau dùng các API hiện đại, biên dịch được khi đặt trong một lớp có đủ `import`. Nó minh họa việc mở stream trước, kiểm tra bước tiếp theo rồi **chỉ chuyển quyền sở hữu cho caller khi thành công**:
+The following method uses modern APIs and compiles when placed inside a class with sufficient `import`s. It illustrates opening a stream first, checking a subsequent step, and **transferring ownership to the caller only on success**:
 
 ~~~java
 static InputStream openValidated(Path path) throws IOException {
@@ -266,7 +266,7 @@ static InputStream openValidated(Path path) throws IOException {
         if (Files.size(path) == 0L) {
             throw new IOException("empty file");
         }
-        return input; // Thành công: caller nhận quyền đóng stream.
+        return input; // Success: caller takes over responsibility for closing the stream.
     } catch (IOException | RuntimeException | Error ex) {
         try {
             input.close();
@@ -278,116 +278,116 @@ static InputStream openValidated(Path path) throws IOException {
 }
 ~~~
 
-Các `import` tương ứng là `java.io.InputStream`, `java.io.IOException`, `java.nio.file.Path` và `java.nio.file.Files`. Phương thức này **không phải một chương trình độc lập**; nó được kiểm thử riêng bằng `javac --release 21`.
+The corresponding `import`s are `java.io.InputStream`, `java.io.IOException`, `java.nio.file.Path`, and `java.nio.file.Files`. This method is **not a standalone program**; it was verified separately with `javac --release 21`.
 
-- Nếu `Files.newInputStream(path)` thất bại, chưa có `input` để dọn ở phương thức này.
-- Nếu stream đã mở, nhưng `Files.size(path)` hoặc quy tắc kiểm tra ném, nhánh `catch` sẽ cố gắng đóng `input` trước khi ném lại lỗi.
-- Nếu đóng `input` cũng gây `IOException`, lỗi đóng được gắn vào lỗi ban đầu bằng `addSuppressed`.
-- Nếu hàm trả về thành công, **caller phải đặt tài nguyên được trả về vào `try-with-resources`** hoặc chuyển quyền sở hữu một cách rõ ràng.
-- Kiểm tra `Files.size(...)` chỉ là ví dụ về **một bước có thể thất bại sau khi acquire**; nó không thay thế việc validate nội dung tệp hay đảm bảo tệp không bị thay đổi đồng thời.
+- If `Files.newInputStream(path)` fails, there is no `input` to clean up in this method yet.
+- If the stream opened, yet `Files.size(path)` or a validation rule throws, the `catch` branch attempts to close `input` before rethrowing the error.
+- If closing `input` also causes an `IOException`, the close error is attached to the original error via `addSuppressed`.
+- If the function returns normally, **the caller must place the returned resource inside `try-with-resources`** or transfer ownership explicitly.
+- Checking `Files.size(...)` is merely an example of **a step that can fail after acquiring**; it does not replace validating file contents or guaranteeing the file is not concurrently modified.
 
-Ví dụ cách gọi (cần khai báo `path` và các biến nghiệp vụ phù hợp):
+Call-site example (requires declaring `path` and appropriate business variables):
 
 ~~~java
 try (InputStream input = openValidated(path)) {
-    // Đọc và xử lý input.
+    // Read and process input.
 }
 ~~~
 
-Trong code production, nên ưu tiên factory có hợp đồng **hoặc trả về một tài nguyên sẵn sàng để caller quản lý, hoặc tự đóng mọi thứ đã acquire nếu thất bại**. Tránh constructor mở nhiều handle rồi ném giữa chừng mà không cleanup.
+In production code, prefer factories with a contract to **either return a ready resource for the caller to manage, or close everything acquired if it fails**. Avoid constructors that open multiple handles and throw mid-way without cleanup.
 
-## 7. Thiết kế khởi tạo tài nguyên thực tế
+## 7. Designing Practical Resource Initialization
 
-### 7.1. Đặt các thao tác cấp phát liên quan trong cùng header
+### 7.1. Place Related Acquisition Operations in the Same Header
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
-    // Thực thi truy vấn bằng statement.
+    // Execute query using statement.
 } catch (SQLException ex) {
-    // Xử lý hoặc báo lỗi truy cập cơ sở dữ liệu.
+    // Handle or report database access error.
 }
 ~~~
 
-Đây là **mã minh họa**, cần `dataSource`, `sql`, `java.sql.Connection`, `java.sql.PreparedStatement`, `java.sql.SQLException`. Nếu `prepareStatement(...)` thất bại sau khi `connection` đã được trả về thành công, Java sẽ đóng `connection`.
+This is **illustrative code**, requiring `dataSource`, `sql`, `java.sql.Connection`, `java.sql.PreparedStatement`, `java.sql.SQLException`. If `prepareStatement(...)` fails after `connection` has already been returned successfully, Java will close `connection`.
 
-**Không suy diễn rằng đóng kết nối tự động rollback mọi thay đổi:** trạng thái transaction, auto-commit và rollback phải xử lý theo hợp đồng JDBC/nguồn dữ liệu. `try-with-resources` quản lý đóng tài nguyên, không thay thế chính sách giao dịch.
+**Do not infer that closing a connection automatically rolls back all changes:** transaction state, auto-commit, and rollback must follow the JDBC/datasource contract. `try-with-resources` manages closing resources; it does not replace transaction policy.
 
-### 7.2. Xếp thứ tự theo quan hệ phụ thuộc
+### 7.2. Order According to Dependencies
 
-Nếu tài nguyên `b` cần `a` để khởi tạo, thường mở `a` trước, `b` sau. Java đóng `b` trước `a`, phù hợp quan hệ “tài nguyên phụ thuộc phải đóng trước tài nguyên nền”.
+If resource `b` needs `a` to initialize, normally open `a` first and `b` second. Java closes `b` before `a`, matching “a dependent resource must close before the underlying resource”.
 
-Khi tài nguyên không độc lập, cần hiểu rõ **quyền sở hữu**: một wrapper có thể tự đóng tài nguyên nền khi đóng chính nó. Đặt đồng thời wrapper và tài nguyên nền trong header có thể gây đóng hai lần nếu API không cho phép hoặc không thiết kế idempotent. Đọc hợp đồng `close()` của từng API và chọn một nơi chịu trách nhiệm rõ ràng.
+When resources are not independent, clearly understand **ownership**: a wrapper may close the underlying resource automatically when it closes itself. Putting both the wrapper and the underlying resource in the header can cause double closing if the API does not allow it or is not designed to be idempotent. Read each API's `close()` contract and choose one clear point of responsibility.
 
-### 7.3. Phạm vi `try` phải bao phủ thời gian sử dụng thật
+### 7.3. The `try` Scope Must Cover the Actual Usage Period
 
-Một tài nguyên được khởi tạo trong header sẽ được đóng **khi câu lệnh `try-with-resources` kết thúc**, dù thân `try` hoàn thành bình thường, `return` sớm hay phát sinh ngoại lệ. Không trả về một đối tượng còn phụ thuộc vào stream/kết nối đã bị đóng, trừ khi API quy định rõ dữ liệu đã được sao chép độc lập.
+A resource initialized in the header will be closed **when the `try-with-resources` statement completes**, whether the `try` body finishes normally, executes an early `return`, or raises an exception. Do not return an object that still depends on a closed stream/connection unless the API explicitly guarantees the data has been copied independently.
 
-### 7.4. Không tự động nuốt hoặc thay thế ngoại lệ khởi tạo
+### 7.4. Do Not Automatically Swallow or Replace Initialization Exceptions
 
-Khi initializer thất bại, đừng cố gắng “phục hồi” bằng cách tiếp tục như thể tất cả tài nguyên đã sẵn sàng. Tách bạch lỗi thiết lập, lỗi nghiệp vụ và lỗi khi dọn dẹp; trả kết quả lỗi/throw exception phù hợp với API. Nếu cần retry, thực hiện một **lượt acquire mới** và bảo đảm lượt cũ đã được dọn dẹp.
+When an initializer fails, do not try to “recover” by proceeding as though all resources were ready. Separate setup failures, business errors, and cleanup errors; return an error result / throw an exception appropriate to the API. If a retry is needed, perform a **fresh acquisition attempt** and ensure the previous attempt was cleaned up.
 
-### 7.5. Trường hợp initializer trả về `null`
+### 7.5. When an Initializer Returns `null`
 
 ~~~java
 try (AutoCloseable handle = possiblyNullResource()) {
-    // handle có thể null nếu API cho phép.
+    // handle may be null if the API allows it.
 }
 ~~~
 
-Đây là đoạn minh họa. Cú pháp cho phép resource được khởi tạo bằng `null`; Java không gọi `close()` trên giá trị đó. Tuy nhiên, nếu thân `try` dùng `handle` mà không kiểm tra null, vẫn có thể gặp `NullPointerException`. Với API yêu cầu bắt buộc có handle, tốt hơn là factory trả về tài nguyên hợp lệ hoặc ném ngoại lệ rõ ràng, thay vì dùng `null` làm tín hiệu lỗi mơ hồ.
+This is an illustrative snippet. The syntax allows a resource to be initialized to `null`; Java does not call `close()` on that value. However, if the `try` body uses `handle` without checking for null, a `NullPointerException` can still occur. For APIs that strictly require a valid handle, it is better for the factory to return a valid resource or throw a clear exception rather than using `null` as an ambiguous error signal.
 
-## 8. Những hiểu nhầm cần tránh
+## 8. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Lỗi tại initializer thứ hai thì Java chưa vào `try`, nên resource thứ nhất sẽ rò rỉ.” | Các resource đã hoàn tất initializer trong **header** vẫn được tự động đóng |
-| “Java khởi tạo mọi resource trước khi đánh giá lỗi.” | Khởi tạo **trái → phải**, dừng khi một initializer ném |
-| “Thân `try` vẫn được chạy để cleanup.” | Thân không chạy nếu header thất bại; cleanup do cơ chế `try-with-resources` thực hiện |
-| “`close()` lỗi thì thay thế lỗi khởi tạo.” | Khi có lỗi khởi tạo trước đó, lỗi đóng thường được **suppressed** trên lỗi chính |
-| “Tài nguyên thứ hai đang mở dở chắc chắn được Java đóng.” | Header chỉ quản lý resource đã được khởi tạo thành công; factory phải dọn acquisition nội bộ nếu không trả về |
-| “Chỉ cần `getCause()` là thấy mọi lỗi đóng.” | Lỗi đóng bị suppress được đọc từ **`getSuppressed()`** |
-| “Không cần biết thứ tự tài nguyên.” | Đóng ngược thứ tự mở; thứ tự quan trọng với resource phụ thuộc |
-| “Tự mở resource trước, rồi sau đó mới `try (resource)` vẫn an toàn nếu khởi tạo cái khác lỗi.” | Rủi ro tồn tại trong khoảng **trước khi vào header**; nên đưa các bước acquire liên quan vào header |
-| “`try-with-resources` bảo đảm rollback giao dịch hoặc file sẽ không hỏng.” | Nó bảo đảm quy tắc đóng/cố gắng đóng và xử lý exception, không thay cho transaction/atomicity |
+| “If the second initializer fails, Java hasn't entered `try`, so the first resource will leak.” | Resources whose initializers already completed in the **header** are still automatically closed |
+| “Java initializes all resources before evaluating errors.” | Initialized **left → right**, stopping as soon as one initializer throws |
+| “The `try` body still runs to do cleanup.” | The body does not run if the header fails; cleanup is performed by the `try-with-resources` mechanism |
+| “A `close()` error replaces the initialization error.” | When a prior initialization error exists, close errors are normally **suppressed** onto the primary error |
+| “A partially opened second resource is definitely closed by Java.” | The header only manages resources that finished initialization; factories must clean up internal acquisitions if not returned |
+| “Checking `getCause()` alone reveals all close errors.” | Suppressed close errors are read from **`getSuppressed()`** |
+| “Resource order does not matter.” | Closes in reverse order of opening; order matters for dependent resources |
+| “Opening resources manually beforehand and then `try (resource)` is still safe if another initialization fails.” | A leak risk exists in the interval **before entering the header**; put related acquisition steps in the header |
+| “`try-with-resources` guarantees transaction rollback or that files won't be corrupted.” | It guarantees closing/attempting-to-close rules and exception handling, not transaction/atomicity semantics |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1 — Tài nguyên đầu tiên lỗi.** Có `try (A a = openA(); B b = openB())` và `openA()` ném ngoại lệ ngay trước khi trả tham chiếu. `openB()` và thân `try` có chạy không, `a.close()` có được gọi không?
+**Exercise 1 — First resource fails.** Given `try (A a = openA(); B b = openB())`, `openA()` throws an exception right before returning a reference. Do `openB()` and the `try` body run, and is `a.close()` called?
 
-**Đáp án:** Không. Vì `a` chưa hoàn tất initializer, header chưa quản lý một tham chiếu `a` để đóng; các bước sau không chạy. Nếu `openA()` đã tự cấp phát handle bên trong trước khi ném, chính nó phải cleanup handle đó.
+**Answer:** No. Because `a` never finished its initializer, the header does not yet manage a reference `a` to close; subsequent steps do not run. If `openA()` allocated internal handles before throwing, it must clean up those handles itself.
 
-**Bài 2 — Tài nguyên thứ ba lỗi.** `a` và `b` đã khởi tạo; `c` ném lúc khởi tạo. Thứ tự `close()` là gì?
+**Exercise 2 — Third resource fails.** `a` and `b` initialized; `c` throws during initialization. What is the `close()` order?
 
-**Đáp án:** `b.close()` rồi `a.close()`. Thân `try` không chạy.
+**Answer:** `b.close()` then `a.close()`. The `try` body does not run.
 
-**Bài 3 — Hai lỗi đồng thời.** `openB()` ném `IOException("openB")`, còn `a.close()` ném `IOException("closeA")`. Ngoại lệ nào là lỗi chính?
+**Exercise 3 — Two simultaneous errors.** `openB()` throws `IOException("openB")`, while `a.close()` throws `IOException("closeA")`. Which exception is primary?
 
-**Đáp án:** `openB` là lỗi chính. Ngoại lệ `closeA` được gắn dưới dạng suppressed và truy cập bằng `getSuppressed()`, trừ trường hợp đặc biệt có hành vi khác ngoài giả định (ví dụ lỗi hệ thống không phải exception thông thường).
+**Answer:** `openB` is primary. The `closeA` exception is attached as suppressed and accessed via `getSuppressed()`, barring exceptional cases outside the assumptions (such as a system error rather than a normal exception).
 
-**Bài 4 — Lỗi trong factory.** `openB()` tự mở một stream nội bộ, bước cấu hình thất bại trước khi nó trả về, còn `a` đã mở thành công trong header. Ai đóng gì?
+**Exercise 4 — Failure inside a factory.** `openB()` opens an internal stream on its own, a configuration step fails before it returns, while `a` already opened successfully in the header. Who closes what?
 
-**Đáp án:** Header đóng `a`. `openB()` phải tự đóng stream nội bộ đã acquire nhưng chưa chuyển quyền sở hữu; header không có tham chiếu tới stream đó.
+**Answer:** The header closes `a`. `openB()` must close the internal stream it acquired without transferring ownership; the header has no reference to that stream.
 
-**Bài 5 — Dùng biến có sẵn.** `InputStream a = openA(); OutputStream b = openB(); try (a; b) { ... }` có thể rò rỉ `a` nếu `openB()` ném không?
+**Exercise 5 — Using existing variables.** Can `InputStream a = openA(); OutputStream b = openB(); try (a; b) { ... }` leak `a` if `openB()` throws?
 
-**Đáp án:** Có, nếu không có một cơ chế cleanup khác. `a` đã mở **trước khi** chương trình đến câu lệnh `try`; cách viết `try (a; b)` không tự bảo vệ đoạn cấp phát bên ngoài.
+**Answer:** Yes, unless another cleanup mechanism exists. `a` was opened **before** execution reached the `try` statement; writing `try (a; b)` does not protect the external allocation steps.
 
-## 10. Checklist trước khi dùng trong dự án
+## 10. Pre-Production Checklist
 
-- [ ] Những lời gọi cấp phát tài nguyên liên quan được đặt trong header `try-with-resources` khi phù hợp.
-- [ ] Hiểu thứ tự khởi tạo từ trái qua phải và đóng từ phải qua trái.
-- [ ] Nếu initializer sau ném, các tài nguyên **đã khởi tạo trước** được tự động đóng; thân `try` không chạy.
-- [ ] Nếu `close()` lỗi sau lỗi khởi tạo, kiểm tra `getSuppressed()` và không đánh mất ngoại lệ chính.
-- [ ] Factory/constructor tự dọn các handle đã acquire nội bộ nhưng chưa chuyển quyền sở hữu khi khởi tạo thất bại.
-- [ ] Quy định tài nguyên nào sở hữu wrapper/stream/kết nối phụ thuộc; tránh đóng hai lần không an toàn.
-- [ ] Không nhầm đóng tài nguyên với rollback, atomicity hoặc recovery.
-- [ ] Code mẫu biên dịch/chạy trên JDK được hỗ trợ; kiểm tra đường đi thành công và từng vị trí initializer thất bại.
+- [ ] Related resource allocation calls are placed in the `try-with-resources` header when appropriate.
+- [ ] Left-to-right initialization and right-to-left closing order are understood.
+- [ ] If a later initializer throws, **previously initialized** resources are automatically closed; the `try` body does not run.
+- [ ] If `close()` fails after an initialization error, `getSuppressed()` is checked and the primary exception is not lost.
+- [ ] Factories/constructors clean up internally acquired handles whose ownership has not yet been transferred when initialization fails.
+- [ ] Clarify which resource owns dependent wrappers/streams/connections; avoid unsafe double-closing.
+- [ ] Do not confuse resource closing with rollback, atomicity, or recovery.
+- [ ] Sample code compiles/runs on a supported JDK; happy paths and failures at each initializer position are tested.
 
-**Tài liệu chính thức:**
+**Official documentation:**
 
-- [JLS SE 21 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): thứ tự khởi tạo/đóng, xử lý initializer lỗi và suppressed exception.
-- [Javadoc Java 21 — AutoCloseable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng phương thức `close()`.
-- [Javadoc Java 21 — Throwable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Throwable.html): `getSuppressed()`, `addSuppressed(...)` và `getCause()`.
+- [JLS SE 21 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): initialization/closing order, handling failing initializers, and suppressed exceptions.
+- [Java 21 Javadoc — AutoCloseable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html): `close()` method contract.
+- [Java 21 Javadoc — Throwable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Throwable.html): `getSuppressed()`, `addSuppressed(...)`, and `getCause()`.
 
-Các quy tắc trên vẫn còn áp dụng trong Java hiện đại; các ví dụ thực hành không dựa vào API đã legacy.
+The rules above remain applicable in modern Java; the practical examples do not rely on legacy APIs.

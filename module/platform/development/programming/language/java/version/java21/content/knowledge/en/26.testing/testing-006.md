@@ -1,27 +1,27 @@
-# Kiểm thử task chạy trên virtual thread theo hành vi cần bảo đảm
+# Testing Virtual-Thread Tasks Based on Guaranteed Behavior
 
-## Mục tiêu
+## Objective
 
-Virtual thread trong Java 21 cho phép chạy nhiều task với chi phí thread thấp hơn, đặc biệt khi task thường chờ I/O. Khi kiểm thử, điều quan trọng là xác nhận hành vi mà ứng dụng cần bảo đảm: kết quả đúng, lỗi được truyền về caller, task có thể phối hợp đồng thời và phản ứng với yêu cầu hủy.
+Virtual threads in Java 21 allow running many tasks with lower thread overhead, especially when tasks frequently wait on I/O. When testing, it is important to verify the behaviors the application must guarantee: correct results, error propagation to the caller, concurrent task coordination, and responsiveness to cancellation.
 
-Nếu hợp đồng của thành phần yêu cầu task phải chạy trên virtual thread, test cũng cần xác nhận loại thread thực thi. Tuy nhiên, test không nên phụ thuộc vào số carrier, tên thread nội bộ, thứ tự scheduler hoặc thời điểm lập lịch chính xác. Bài học này sử dụng JUnit Jupiter, `Future`, `CountDownLatch` và API thread ổn định của Java 21 để viết các kiểm thử xác định và ít phụ thuộc timing.
+If a component's contract requires tasks to run on virtual threads, tests should also verify the execution thread type. However, tests should not depend on carrier counts, internal thread names, scheduler ordering, or exact scheduling timing. This lesson uses JUnit Jupiter, `Future`, `CountDownLatch`, and stable Java 21 thread APIs to write deterministic tests with minimal timing sensitivity.
 
-## 1. Kiểm thử hợp đồng quan sát được
+## 1. Testing Observable Contracts
 
-Một test tốt tập trung vào kết quả hoặc hiệu ứng có ý nghĩa với caller. Với task chạy trên virtual thread, các hợp đồng thường cần xác nhận gồm:
+A good test focuses on outcomes or effects meaningful to the caller. For tasks running on virtual threads, contracts that typically need verification include:
 
-- Task trả về kết quả đúng hoặc tạo side effect đúng.
-- Exception của task được truyền qua cơ chế lấy kết quả.
-- Các task độc lập có thể tiến triển đồng thời khi thiết kế yêu cầu concurrency.
-- Task có thể phản ứng với interrupt khi caller yêu cầu hủy.
-- Nếu kiến trúc yêu cầu virtual thread, phần xử lý thực sự chạy trên virtual thread.
-- Tài nguyên và trạng thái task được dọn đúng khi task hoàn tất hoặc thất bại.
+- The task returns the expected result or produces the right side effect.
+- Task exceptions are propagated through the result-retrieval mechanism.
+- Independent tasks can make concurrent progress when the design requires concurrency.
+- The task responds to interruption when the caller requests cancellation.
+- If the architecture requires virtual threads, execution actually occurs on a virtual thread.
+- Resources and task state are properly cleaned up when the task completes or fails.
 
-Không nên viết test yêu cầu scheduler phải chọn một carrier cụ thể, virtual thread phải chạy theo thứ tự cố định, hoặc số platform thread phải bằng một giá trị chính xác. Những chi tiết đó không phải hợp đồng của `newVirtualThreadPerTaskExecutor()`.
+Do not write tests requiring the scheduler to pick a specific carrier, virtual threads to run in a fixed order, or the platform thread count to equal an exact number. Those details are not part of the `newVirtualThreadPerTaskExecutor()` contract.
 
-## 2. Kiểm thử task thực thi trên virtual thread
+## 2. Testing That a Task Executes on a Virtual Thread
 
-`Thread.currentThread().isVirtual()` cho biết thread hiện tại có phải virtual thread hay không. Nếu một API nội bộ hoặc thành phần hạ tầng cam kết thực thi task trên virtual thread, có thể kiểm tra điều kiện này ngay bên trong task.
+`Thread.currentThread().isVirtual()` indicates whether the current thread is a virtual thread. If an internal API or infrastructure component guarantees task execution on virtual threads, you can check this condition directly inside the task.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,13 +45,13 @@ class VirtualThreadExecutionTest {
 }
 ```
 
-Assertion nằm bên trong task nên kiểm tra đúng thread thực thi. Đọc `Thread.currentThread().isVirtual()` trong test thread JUnit chỉ cho biết test runner đang chạy trên loại thread nào; điều đó không chứng minh task được submit đã chạy trên virtual thread.
+The assertion sits inside the task, so it checks the actual execution thread. Calling `Thread.currentThread().isVirtual()` on the JUnit test thread only tells you what kind of thread the test runner is using; it does not prove a submitted task ran on a virtual thread.
 
-Chỉ nên assert `isVirtual()` khi loại thread là một phần của hợp đồng cần kiểm thử. Nếu ứng dụng chỉ yêu cầu kết quả nghiệp vụ đúng và không công khai loại thread, test nên tập trung vào kết quả, không khóa implementation vào virtual thread.
+Assert `isVirtual()` only when the thread type is part of the contract under test. If the application only requires correct business results and does not expose the thread type, tests should focus on results rather than locking the implementation to virtual threads.
 
-## 3. Kiểm thử virtual thread tạo trực tiếp
+## 3. Testing Directly Created Virtual Threads
 
-Khi code sử dụng `Thread.startVirtualThread()` hoặc builder, có thể kết hợp `FutureTask` để lấy kết quả và exception một cách rõ ràng:
+When code uses `Thread.startVirtualThread()` or a builder, you can pair it with `FutureTask` to retrieve results and exceptions cleanly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -78,13 +78,13 @@ class DirectVirtualThreadTest {
 }
 ```
 
-`FutureTask` giữ kết quả của callable, còn `Thread` chịu trách nhiệm thực thi nó. `get()` có timeout để test không chờ vô hạn nếu task không hoàn tất. `join()` đợi thread kết thúc trước khi test thoát.
+`FutureTask` holds the callable's result, while `Thread` executes it. `get()` includes a timeout so the test does not wait indefinitely if the task fails to finish. `join()` waits for the thread to terminate before the test exits.
 
-Không cần assert tên thread hoặc ID của worker. Tên trong ví dụ chỉ hỗ trợ đọc log khi điều tra lỗi.
+There is no need to assert the worker's thread name or ID. The name in the example only helps when reading logs during failure investigation.
 
-## 4. Kiểm thử kết quả nghiệp vụ, không chỉ kiểm tra loại thread
+## 4. Testing Business Results, Not Just Thread Type
 
-Loại thread chỉ là một thuộc tính thực thi. Test quan trọng hơn thường là task có trả kết quả đúng và giữ đúng quy tắc nghiệp vụ hay không.
+Thread type is only an execution property. More important tests usually verify whether the task returns the right result and preserves business rules.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -110,13 +110,13 @@ class VirtualTaskResultTest {
 }
 ```
 
-Trong ứng dụng thực tế, thay `calculateTotal()` bằng thao tác nghiệp vụ cần kiểm tra. Nếu logic không phụ thuộc thread, hãy tách phần nghiệp vụ để có thể test trực tiếp; chỉ cần thêm test executor ở nơi cần xác nhận cách chạy task.
+In a real application, replace `calculateTotal()` with the business operation under test. If logic does not depend on threads, extract the business logic so it can be tested directly; only add executor tests where execution behavior needs verification.
 
-## 5. Phối hợp task đồng thời mà không dựa vào `Thread.sleep()`
+## 5. Coordinating Concurrent Tasks Without Relying on `Thread.sleep()`
 
-Không nên dùng `Thread.sleep()` để giả định task A đã chạy trước task B hoặc scheduler đã chuyển sang một thread khác. Sleep chỉ trì hoãn thread trong một khoảng thời gian; nó không tạo ra bảo đảm đồng bộ.
+Do not use `Thread.sleep()` to assume task A ran before task B or that the scheduler switched threads. Sleep only pauses a thread for a duration; it provides no synchronization guarantee.
 
-`CountDownLatch` giúp test đợi đến khi các task đã tới một điểm xác định. Ví dụ sau xác nhận hai task đều bắt đầu trước khi test cho phép chúng đi tiếp:
+`CountDownLatch` lets a test wait until tasks reach a defined point. The following example verifies that two tasks both start before the test allows them to proceed:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -142,7 +142,7 @@ class VirtualTaskConcurrencyTest {
 
             try {
                 assertTrue(bothStarted.await(5, TimeUnit.SECONDS),
-                        "Cả hai task cần đạt điểm đồng bộ trước khi được giải phóng");
+                        "Both tasks must reach the sync point before being released");
             } finally {
                 release.countDown();
             }
@@ -158,20 +158,20 @@ class VirtualTaskConcurrencyTest {
             throws InterruptedException, TimeoutException {
         bothStarted.countDown();
         if (!release.await(30, TimeUnit.SECONDS)) {
-            throw new TimeoutException("Test không giải phóng task đúng hạn");
+            throw new TimeoutException("Test did not release task in time");
         }
         return value;
     }
 }
 ```
 
-Nếu executor chạy task tuần tự trên một worker duy nhất, task đầu sẽ chờ ở `release` và task thứ hai không thể giảm latch xuống 0; test sẽ thất bại sau timeout. Với virtual-thread-per-task executor, hai task có thể cùng tiến đến điểm đồng bộ.
+If an executor runs tasks sequentially on a single worker, the first task would wait on `release` and the second task could never decrement the latch to 0; the test would fail after the timeout. With a virtual-thread-per-task executor, both tasks can advance together to the synchronization point.
 
-Timeout trong test chỉ là giới hạn an toàn để test không treo. Nó không khẳng định scheduler phải hoàn tất trong đúng một khoảng thời gian xác định trên mọi máy. Điều test bảo đảm là cả hai task có cơ hội tiến triển trước khi test giải phóng latch.
+The timeout in the test is only a safety bound so the test does not hang. It does not claim the scheduler must finish within an exact wall-clock window on every machine. What the test guarantees is that both tasks have the opportunity to make progress before the test releases the latch.
 
-## 6. Kiểm thử exception từ task
+## 6. Testing Exceptions from Tasks
 
-Khi submit một `Callable`, exception phát sinh trong task được lưu trong `Future`. Caller nhận `ExecutionException` khi gọi `get()`; nguyên nhân gốc có thể được đọc qua `getCause()`.
+When submitting a `Callable`, an exception thrown inside the task is captured in the `Future`. The caller receives `ExecutionException` when calling `get()`; the original cause can be inspected via `getCause()`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -203,13 +203,13 @@ class VirtualTaskExceptionTest {
 }
 ```
 
-Test xác nhận lỗi được truyền về caller qua `Future`, không giả định exception tự động ném trên thread JUnit. Nếu ứng dụng có lớp chuyển đổi exception sang lỗi nghiệp vụ, hãy kiểm tra cả loại lỗi và thông tin cần giữ lại.
+The test confirms errors are propagated to the caller via `Future`, rather than assuming exceptions are automatically thrown on the JUnit thread. If the application has a layer that translates exceptions into business errors, check both the error type and any information that must be preserved.
 
-## 7. Kiểm thử cancellation theo cơ chế interrupt hợp tác
+## 7. Testing Cancellation via Cooperative Interruption
 
-`Future.cancel(true)` yêu cầu hủy task và có thể gửi interrupt đến thread thực thi. Nó không cưỡng chế dừng mọi đoạn code. Task cần gọi API blocking có thể phản ứng với interrupt hoặc tự kiểm tra trạng thái interrupt tại các điểm an toàn.
+`Future.cancel(true)` requests task cancellation and may send an interrupt to the executing thread. It does not forcibly terminate arbitrary code. Tasks must call interrupt-responsive blocking APIs or check their interrupt status at safe points.
 
-Test sau xác nhận task đã vào vùng chờ, nhận yêu cầu cancellation và quan sát được `InterruptedException`:
+The following test verifies that a task enters a wait state, receives a cancellation request, and observes `InterruptedException`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -241,21 +241,21 @@ class VirtualTaskCancellationTest {
             assertTrue(enteredWait.await(2, TimeUnit.SECONDS));
             assertTrue(task.cancel(true));
             assertTrue(interruptObserved.await(2, TimeUnit.SECONDS),
-                    "Task cần quan sát interrupt trước khi kết thúc");
+                    "Task must observe interrupt before finishing");
         }
     }
 }
 ```
 
-Test dùng latch để biết task đã vào vùng chờ trước khi gọi `cancel(true)`. Latch thứ hai xác nhận task thực sự quan sát interrupt; chỉ kiểm tra `cancel()` trả về `true` là chưa đủ để chứng minh code task đã chạy cleanup.
+The test uses a latch to know the task has entered the wait before calling `cancel(true)`. A second latch confirms the task actually observed the interrupt; checking only that `cancel()` returns `true` is insufficient to prove task cleanup ran.
 
-Trong production, phần `catch (InterruptedException)` thường cần dọn tài nguyên trong `finally`, truyền exception lên tầng gọi hoặc kết thúc theo hợp đồng hủy. Việc khôi phục interrupt status là phù hợp khi code không truyền tiếp `InterruptedException` nhưng muốn giữ tín hiệu cho tầng trên.
+In production, a `catch (InterruptedException)` block usually cleans up resources in `finally`, propagates the exception upward, or exits according to the cancellation contract. Restoring the interrupt status is appropriate when code does not propagate `InterruptedException` but wants to preserve the signal for upper layers.
 
-## 8. Kiểm thử task cleanup khi hoàn tất hoặc thất bại
+## 8. Testing Task Cleanup on Completion or Failure
 
-Task chạy trên virtual thread thường có vòng đời riêng, nhưng tài nguyên mà task sử dụng vẫn cần được đóng đúng cách: stream, socket, transaction, lock hoặc context. Hãy kiểm tra hiệu ứng cleanup thay vì chỉ kiểm tra thread đã kết thúc.
+Tasks running on virtual threads often have their own lifecycle, yet resources they use still need proper closing: streams, sockets, transactions, locks, or contexts. Verify the cleanup effect rather than merely checking that the thread ended.
 
-Ví dụ dùng `try-with-resources` để bảo đảm tài nguyên được đóng khi task thành công hoặc ném lỗi:
+Example using `try-with-resources` to ensure a resource closes whether the task succeeds or throws:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -305,62 +305,62 @@ class VirtualTaskCleanupTest {
 }
 ```
 
-Trong dự án thực tế, thay `TestResource` bằng abstraction tài nguyên cần kiểm tra hoặc mock/fake có thể quan sát được. Assertion nên xác nhận resource được đóng, transaction được rollback hoặc context được xóa theo đúng hợp đồng.
+In a real project, replace `TestResource` with the resource abstraction under test or an observable mock/fake. Assertions should confirm resources are closed, transactions are rolled back, or contexts are cleared according to contract.
 
-## 9. Không kiểm thử chi tiết triển khai của scheduler
+## 9. Avoid Testing Scheduler Implementation Details
 
-Virtual-thread scheduler là thành phần runtime của JDK. Test ứng dụng không nên khóa vào các chi tiết có thể thay đổi theo JDK, cấu hình hoặc môi trường:
+The virtual-thread scheduler is a JDK runtime component. Application tests should not lock onto details that can vary by JDK, configuration, or environment:
 
-- Số carrier thread chính xác.
-- Tên hoặc ID của carrier thread.
-- Thứ tự chính xác giữa các task đồng thời.
-- Thời gian task phải được scheduler đưa lên CPU.
-- Một virtual thread cụ thể phải luôn chạy trên cùng carrier.
-- Số virtual thread đang sống phải bằng số platform thread.
+- Exact number of carrier threads.
+- Carrier thread names or IDs.
+- Exact ordering among concurrent tasks.
+- Exact time before the scheduler puts a task on CPU.
+- That a specific virtual thread always runs on the same carrier.
+- That the number of live virtual threads equals the number of platform threads.
 
-Nếu cần kiểm tra performance, khả năng chịu tải hoặc số lượng task lớn, hãy dùng benchmark/load test riêng với môi trường kiểm soát được. Unit test nên kiểm tra tính đúng đắn và đồng bộ bằng latch, barrier, future hoặc các primitive phù hợp.
+If you need to test performance, load capacity, or high task counts, use separate benchmarks/load tests in a controlled environment. Unit tests should check correctness and synchronization with latches, barriers, futures, or appropriate primitives.
 
-## 10. Khi nào nên assert `isVirtual()`?
+## 10. When Should You Assert `isVirtual()`?
 
-Không phải mọi test có virtual thread đều cần gọi `isVirtual()`:
+Not every test involving virtual threads needs to call `isVirtual()`:
 
-| Loại thành phần | Có nên assert `isVirtual()`? | Lý do |
+| Component type | Should you assert `isVirtual()`? | Reason |
 |---|---|---|
-| Hạ tầng được thiết kế để luôn chạy task trên virtual thread | Có | Loại thread là một phần của hợp đồng thực thi |
-| Business service chỉ cần kết quả đúng | Thường không | Loại thread là chi tiết triển khai của caller |
-| Code dùng `ExecutorService` được inject từ bên ngoài | Chỉ khi cấu hình executor là hợp đồng | Test nên tôn trọng abstraction được inject |
-| Adapter chọn platform hay virtual thread theo cấu hình | Có, trong test cho từng cấu hình | Xác nhận cấu hình được áp dụng đúng |
-| Benchmark throughput hoặc latency | Không dùng unit assertion đơn giản | Cần đo trong workload và môi trường phù hợp |
+| Infrastructure designed to always run tasks on virtual threads | Yes | Thread type is part of the execution contract |
+| Business service that only needs correct results | Usually no | Thread type is an implementation detail of the caller |
+| Code using an externally injected `ExecutorService` | Only if executor configuration is part of the contract | Tests should respect the injected abstraction |
+| Adapter choosing platform vs. virtual threads by configuration | Yes, in tests for each configuration | Verifies configuration is applied properly |
+| Throughput or latency benchmark | Do not use simple unit assertions | Needs measurement under suitable workloads and environments |
 
-Nếu loại thread là cấu hình, hãy test cả hai nhánh hoặc kiểm tra wiring ở composition root. Tránh đưa điều kiện `isVirtual()` vào business logic chỉ để làm test pass.
+If thread type is configurable, test both branches or verify wiring at the composition root. Avoid adding `isVirtual()` checks into business logic just to make tests pass.
 
-## 11. Những lỗi kiểm thử thường gặp
+## 11. Common Testing Mistakes
 
-| Lỗi | Vì sao không đáng tin cậy | Cách làm phù hợp |
+| Mistake | Why it is unreliable | Appropriate approach |
 |---|---|---|
-| Dùng `Thread.sleep()` để chờ task bắt đầu | Không bảo đảm task đã đến điểm cần kiểm tra | Dùng `CountDownLatch`, `Phaser` hoặc `Future` |
-| Chỉ kiểm tra `Future.cancel(true)` trả về `true` | Chưa chứng minh task đã quan sát interrupt hoặc cleanup | Dùng tín hiệu đồng bộ từ task để xác nhận hành vi |
-| Assert số carrier thread cố định | Scheduler có thể thay đổi theo runtime và cấu hình | Assert kết quả task hoặc metric có scope rõ ràng |
-| Assert thứ tự output của các task đồng thời | Thứ tự lập lịch không được bảo đảm | Kiểm tra tập kết quả hoặc điều kiện đồng bộ cụ thể |
-| Chỉ assert `isVirtual()` | Không xác nhận kết quả nghiệp vụ | Kiểm tra cả kết quả, exception và side effect |
-| Chờ `Future.get()` không timeout trong test | Test có thể treo vô hạn khi lỗi | Dùng timeout hợp lý cho thao tác chờ |
-| Nghĩ `Future` bị cancel nghĩa là code đã dừng | Task có thể chưa phản ứng với interrupt | Quan sát điểm kết thúc hoặc cleanup riêng |
-| Chạy load test lớn trong unit test | Kết quả phụ thuộc máy và gây test suite chậm/flaky | Tách benchmark và load test khỏi unit test |
+| Using `Thread.sleep()` to wait for a task to start | Does not guarantee the task reached the checkpoint | Use `CountDownLatch`, `Phaser`, or `Future` |
+| Checking only that `Future.cancel(true)` returns `true` | Does not prove the task observed the interrupt or cleaned up | Use a sync signal from the task to confirm behavior |
+| Asserting a fixed carrier thread count | Scheduler behavior may change across runtimes and configurations | Assert task outcomes or clearly scoped metrics |
+| Asserting output order of concurrent tasks | Scheduling order is not guaranteed | Verify the result set or specific synchronization conditions |
+| Asserting only `isVirtual()` | Does not verify business outcomes | Verify results, exceptions, and side effects as well |
+| Calling `Future.get()` without a timeout in tests | Tests can hang indefinitely on errors | Use reasonable timeouts on waits |
+| Assuming a cancelled `Future` means code has stopped | The task may not yet have reacted to the interrupt | Observe completion or cleanup explicitly |
+| Running large load tests inside unit tests | Results depend on machine speed and make test suites slow/flaky | Separate benchmarks and load tests from unit tests |
 
-## 12. Checklist cho test virtual-thread task
+## 12. Checklist for Virtual-Thread Task Tests
 
-Trước khi hoàn tất bộ test, hãy xác nhận:
+Before finalizing a test suite, verify:
 
-1. Test đang kiểm tra hành vi công khai hoặc hợp đồng thực thi cần bảo đảm chưa?
-2. `isVirtual()` chỉ được assert khi loại thread là yêu cầu của thành phần chưa?
-3. Kết quả và exception của task có được lấy qua `Future` hoặc cơ chế tương ứng không?
-4. Đồng bộ giữa test thread và task có dùng latch/barrier thay vì sleep không?
-5. Mọi thao tác chờ trong test có timeout để tránh treo suite không?
-6. Cancellation test có xác nhận task thực sự quan sát interrupt hoặc chạy cleanup không?
-7. Tài nguyên có được đóng khi task thành công, lỗi hoặc bị hủy không?
-8. Test có tránh phụ thuộc số carrier, thread ID, tên thread và thứ tự scheduler không?
-9. Benchmark và kiểm thử tải có được tách khỏi unit test không?
+1. Are tests checking observable behavior or guaranteed execution contracts?
+2. Is `isVirtual()` asserted only when thread type is a requirement of the component?
+3. Are task results and exceptions retrieved via `Future` or an equivalent mechanism?
+4. Does synchronization between the test thread and tasks use latches/barriers instead of sleep?
+5. Do all wait operations in tests have timeouts to prevent hanging the suite?
+6. Do cancellation tests confirm the task actually observes interrupts or executes cleanup?
+7. Are resources closed when tasks succeed, fail, or are cancelled?
+8. Do tests avoid depending on carrier counts, thread IDs, thread names, and scheduler order?
+9. Are benchmarks and load tests separated from unit tests?
 
-## Kết luận
+## Conclusion
 
-Kiểm thử task chạy trên virtual thread nên tập trung vào hành vi mà ứng dụng cần bảo đảm: kết quả, exception, phối hợp đồng thời, cancellation và cleanup. Chỉ kiểm tra `Thread.currentThread().isVirtual()` khi loại thread là một phần của hợp đồng. Dùng `Future` để lấy kết quả, `CountDownLatch` để đồng bộ tại điểm xác định và timeout để test không chờ vô hạn. Tránh dựa vào sleep, số carrier hoặc thứ tự scheduler. Các nguyên tắc này giúp test ổn định trên Java 21 và ít phụ thuộc chi tiết triển khai của runtime.
+Testing tasks running on virtual threads should focus on behaviors the application must guarantee: results, exceptions, concurrent coordination, cancellation, and cleanup. Check `Thread.currentThread().isVirtual()` only when thread type is part of the contract. Use `Future` to retrieve results, `CountDownLatch` to synchronize at deterministic points, and timeouts so tests never wait forever. Avoid relying on sleep, carrier counts, or scheduler ordering. These principles keep tests stable on Java 21 and decoupled from runtime implementation details.

@@ -1,76 +1,76 @@
-# Đặt comment trước annotation và khai báo
+# Placing Comments Before Annotations and Declarations
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Bài học thuộc chương **Chất lượng tài liệu**, module `JAVA_VERSION_JAVA23`. Chủ đề trực tiếp là **đặt documentation comment vào đúng vị trí để Javadoc gắn nó với khai báo**: trước mọi Java annotation, modifier hoặc thành phần mở đầu declaration. Điều này quan trọng với code sử dụng `@Override`, `@Deprecated`, `@SuppressWarnings` và các annotations của framework: đặt comment sau annotation trông có vẻ gần tên method hơn nhưng **không được Javadoc xem là comment của declaration**.
+This lesson belongs to the **Documentation Quality** chapter, module `JAVA_VERSION_JAVA23`. The direct topic is **placing documentation comments in the right position so Javadoc associates them with the declaration**: before any Java annotation, modifier, or opening token of the declaration. This matters for code using `@Override`, `@Deprecated`, `@SuppressWarnings`, and framework annotations: placing a comment after an annotation may look closer to the method name, yet **Javadoc does not treat it as the declaration's comment**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện điểm bắt đầu của class, interface, method, constructor, field, enum constant, package và module declaration.
-2. Đặt comment kiểu **Markdown `///`** hoặc kiểu **truyền thống `/** ... * /`** (bỏ khoảng trắng giữa sao và slash khi viết code) **trước annotation đầu tiên**.
-3. Phân biệt Java annotation **ngoài** comment với Javadoc tags như `@param`, `@return`, `@throws` hay `@deprecated` **bên trong** comment.
-4. Hiểu các trường hợp `javac` vẫn compile nhưng tài liệu bị bỏ qua vì comment **dangling**.
-5. Dùng `-Xlint:dangling-doc-comments`, `-Xdoclint:all` và HTML output để kiểm tra thay vì chỉ xem mã nguồn.
-6. Viết ví dụ Java 23+ đúng cho nhiều loại declaration và bảo vệ vị trí comment khi IDE formatter/code generator di chuyển annotations.
-7. Xây checklist chất lượng tài liệu còn dùng được trên một JDK mới được vendor hỗ trợ.
+1. Identify the start of a class, interface, method, constructor, field, enum constant, package, and module declaration.
+2. Place **Markdown `///`** comments or **traditional `/** ... * /`** comments (remove the space between asterisk and slash in code) **before the first annotation**.
+3. Distinguish Java annotations **outside** the comment from Javadoc tags such as `@param`, `@return`, `@throws`, or `@deprecated` **inside** the comment.
+4. Understand cases where `javac` still compiles while documentation is ignored because the comment is **dangling**.
+5. Use `-Xlint:dangling-doc-comments`, `-Xdoclint:all`, and HTML output for verification instead of inspecting source code alone.
+6. Write proper Java 23+ examples across declaration kinds and preserve comment placement when IDE formatters or code generators move annotations.
+7. Build a documentation quality checklist usable on a modern vendor-supported JDK.
 
-> **Kiến thức vẫn còn hiệu lực đến 29/11/2026:** JEP 467 đưa **Markdown Documentation Comments** (`///`) vào **JDK 23** và tính năng vẫn được hỗ trợ trong JDK hiện đại, **không phải preview** và **không cần `--enable-preview`**. Quy tắc placement được nêu nhất quán ở Javadoc Specification **JDK 23** và **JDK 27**. JDK 23 là non-LTS đã qua chu kỳ cập nhật thông thường; production nên dùng JDK còn được vendor bảo trì. Bài tập có thể thực hiện với JDK 23 trong môi trường học tập hoặc trên JDK mới hơn.
+> **Valid through 2026-11-29:** JEP 467 introduced **Markdown Documentation Comments** (`///`) in **JDK 23**, and the feature remains supported in modern JDKs—**not preview** and **requiring no `--enable-preview`**. Placement rules are consistently specified in the **JDK 23** and **JDK 27** Javadoc Specifications. JDK 23 is a non-LTS release past its regular update cycle; production should use a vendor-maintained JDK. Exercises can be performed on JDK 23 in a learning environment or on a newer JDK.
 
-**Đúng phạm vi:** đây là **documentation comments** được `javadoc` đọc. Các comment thường `//` hoặc `/* ... * /` không trở thành tài liệu API chỉ vì đứng gần declaration. Phần chú thích Markdown có thể chứa CommonMark, Javadoc tags và links; nhưng vị trí gắn nó với Java declaration tuân theo cùng quy tắc với Javadoc truyền thống.
+**Exact scope:** these are **documentation comments** read by `javadoc`. Regular `//` or `/* ... * /` comments do not become API documentation merely by standing near a declaration. Markdown comments may contain CommonMark, Javadoc tags, and links; however, their attachment position to a Java declaration follows the same rule as traditional Javadoc.
 
-## 2. Quy tắc cốt lõi: đứng trước *phần bắt đầu* của declaration
+## 2. Core rule: stand before the *start* of the declaration
 
-Một declaration trong Java có thể **bắt đầu bằng annotation**, **modifier** hoặc một từ khóa/identifier. Theo đặc tả, documentation comment phải ở **trước phần bắt đầu đó** — không phải chỉ ở ngay trên dòng chứa tên method.
+A Java declaration can **start with an annotation**, a **modifier**, or a keyword/identifier. By specification, the documentation comment must appear **before that start**—not merely right above the line containing the method name.
 
 ```text
-ĐÚNG:
-    /// Mô tả phương thức.
+CORRECT:
+    /// Describes the method.
     @Override
     public String toString() {
         return "ok";
     }
-    ^ comment trước @Override: trước điểm bắt đầu declaration
+    ^ comment before @Override: before the start of the declaration
 
-SAI:
+WRONG:
     @Override
-    /// Comment đặt quá muộn.
+    /// Comment placed too late.
     public String toString() {
         return "ok";
     }
-    ^ declaration đã bắt đầu tại @Override
+    ^ declaration already started at @Override
 ```
 
-| Loại declaration | Comment đặt trước thành phần nào? | Không đặt ở đâu? |
+| Declaration kind | What does the comment precede? | Where must it NOT go? |
 |---|---|---|
-| Class / interface / enum / record | Annotation đầu tiên, nếu có; nếu không, modifier/keyword | Sau `@Deprecated` trước `public class` |
-| Method | `@Override`, `@Deprecated`, framework annotations, hoặc modifier đầu tiên | Giữa `@Override` và `public void m()` |
-| Field/constant | Annotation đầu tiên hoặc `public`/`private`/type đầu tiên | Sau `private` trước type |
-| Constructor | Annotation/modifier đầu tiên hoặc tên constructor | Sau `public` trước tên constructor |
-| Annotation interface | `@Target`/`@Retention`, hoặc `public @interface` | Giữa meta-annotations và `@interface` |
-| Enum constant | Annotation đầu tiên hoặc tên constant | Sau annotation của constant |
-| Package | Trong `package-info.java`, trước package annotation hoặc `package` keyword | Giữa annotation và `package` |
-| Module | Trong `module-info.java`, trước module annotation hoặc `module` keyword | Sau khi declaration đã bắt đầu |
+| Class / interface / enum / record | First annotation, if any; otherwise modifier/keyword | After `@Deprecated` before `public class` |
+| Method | `@Override`, `@Deprecated`, framework annotations, or first modifier | Between `@Override` and `public void m()` |
+| Field/constant | First annotation or `public`/`private`/type | After `private` before type |
+| Constructor | First annotation/modifier or constructor name | After `public` before constructor name |
+| Annotation interface | `@Target`/`@Retention`, or `public @interface` | Between meta-annotations and `@interface` |
+| Enum constant | First annotation or constant name | After the constant's annotation |
+| Package | In `package-info.java`, before package annotation or `package` keyword | Between annotation and `package` |
+| Module | In `module-info.java`, before module annotation or `module` keyword | After the declaration has started |
 
-### 2.1. Quy tắc áp dụng cho cả hai kiểu Javadoc
+### 2.1. The rule applies to both Javadoc styles
 
 ```java
-/// Đây là Markdown documentation comment, hỗ trợ từ JDK 23.
+/// This is a Markdown documentation comment, supported from JDK 23.
 @Deprecated(since = "23")
 public class NewStyle {}
 
 /**
- * Đây là documentation comment truyền thống.
+ * This is a traditional documentation comment.
  */
 @Deprecated(since = "23")
 class ClassicStyle {}
 ```
 
-Cả `///` và `/** ... */` đều đặt **trước** annotation. Thay đổi style comment **không sửa** lỗi placement.
+Both `///` and `/** ... */` are placed **before** the annotation. Switching comment styles **does not fix** a placement error.
 
-### 2.2. Annotation là một phần của declaration
+### 2.2. Annotations are part of the declaration
 
 ```java
-/// Đọc một giá trị để phục vụ tương thích.
+/// Reads a value for compatibility purposes.
 @Deprecated(since = "23", forRemoval = false)
 @SuppressWarnings("unused")
 public int legacyValue() {
@@ -78,23 +78,23 @@ public int legacyValue() {
 }
 ```
 
-Hai annotations bên trên cùng một method declaration. Comment phải đặt trên **annotation đầu tiên**. Khi thêm một annotation khác vào sau comment, hãy giữ nó **dưới** Javadoc. Nếu formatter sắp xếp lại annotations, comment vẫn phải ở phía trên cả nhóm.
+Both annotations above belong to the same method declaration. The comment must sit above **the first annotation**. When adding another annotation after commenting, keep it **below** the Javadoc. If a formatter reorders annotations, the comment must remain above the entire group.
 
-**Không nhầm giữa annotation và tag:**
+**Do not confuse annotations with tags:**
 
-- Java annotations như `@Override`, `@Deprecated`, `@Transactional` là metadata thuộc declaration, nằm **ngoài** doc comment.
-- Javadoc tags như `@param`, `@return`, `@throws`, `@deprecated` nằm **trong** doc comment, mô tả contract của API.
-- Các inline tags như `{@link #read()}` hay `{@code x}` cũng nằm **trong comment**.
+- Java annotations such as `@Override`, `@Deprecated`, `@Transactional` are metadata belonging to the declaration, located **outside** the doc comment.
+- Javadoc tags such as `@param`, `@return`, `@throws`, `@deprecated` sit **inside** the doc comment, describing the API contract.
+- Inline tags such as `{@link #read()}` or `{@code x}` also sit **inside the comment**.
 
-Một dòng `/// @param value mô tả` không phải Java annotation. Một dòng Java `@Deprecated` cũng **không tự thay thế nội dung mô tả deprecation trong Javadoc**.
+A line `/// @param value description` is not a Java annotation. A Java `@Deprecated` line also **does not replace deprecation explanation text inside Javadoc**.
 
-## 3. Ví dụ với method `@Override`
+## 3. Examples with `@Override` methods
 
-### 3.1. Đúng: comment nằm trên annotation
+### 3.1. Correct: comment sits above the annotation
 
 ```java
 public final class Job implements Runnable {
-    /// Chạy một tác vụ ngắn rồi kết thúc.
+    /// Runs a short task and finishes.
     @Override
     public void run() {
         System.out.println("done");
@@ -102,125 +102,125 @@ public final class Job implements Runnable {
 }
 ```
 
-`javadoc` gắn comment với `run()` vì comment đứng trước điểm bắt đầu của declaration. Java compiler vẫn kiểm quy tắc `@Override` bình thường.
+`javadoc` attaches the comment to `run()` because the comment precedes the start of the declaration. The Java compiler still enforces `@Override` rules normally.
 
-### 3.2. Sai: comment chen vào giữa annotation và method
+### 3.2. Wrong: comment inserted between annotation and method
 
 ```java
 public final class Job implements Runnable {
     @Override
-    /// Mô tả này không gắn vào run() như mong đợi.
+    /// This description does not attach to run() as expected.
     public void run() {
         System.out.println("done");
     }
 }
 ```
 
-Tài liệu API có thể **không chứa mô tả đó**, dù Java source hợp lệ và compile được. Bật `javac -Xlint:dangling-doc-comments` để tìm cảnh báo loại này và kiểm HTML.
+The API documentation may **omit that description**, even though the Java source is valid and compiles. Enable `javac -Xlint:dangling-doc-comments` to catch warnings of this kind and inspect the HTML.
 
-### 3.3. Sai: comment đứng sau modifier
+### 3.3. Wrong: comment sits after a modifier
 
 ```java
 public final class Job implements Runnable {
     public
-    /// Đã nằm sau modifier public.
+    /// Already positioned after the public modifier.
     void run() {
         System.out.println("done");
     }
 }
 ```
 
-Lỗi placement vẫn có ngay cả khi không dùng annotation: declaration đã bắt đầu với `public`. Sửa bằng cách **chuyển comment lên trước toàn bộ modifier và annotation**, không phải chỉ đổi từ `///` sang `/** ... */`.
+Placement errors occur even without annotations: the declaration already began with `public`. Fix by **moving the comment before all modifiers and annotations**, not merely changing `///` to `/** ... */`.
 
-## 4. Nhiều annotations và conventions của framework
+## 4. Multiple annotations and framework conventions
 
-Một method có thể mang đồng thời annotations cho transaction, validation, tracing hay serialization. Chẳng hạn mẫu **minh họa vị trí** sau không phải Java source chạy độc lập nếu thiếu dependencies cho `@Transactional` và `@Timed`:
+A method may carry simultaneous annotations for transactions, validation, tracing, or serialization. For instance, the following **placement illustration** is not standalone runnable Java source without dependencies for `@Transactional` and `@Timed`:
 
 ```java
-/// Cập nhật dữ liệu trong một giao dịch.
+/// Updates data within a transaction.
 ///
-/// @param accountId mã tài khoản
-/// @param amount số lượng thay đổi
+/// @param accountId account identifier
+/// @param amount delta amount
 @Transactional
 @Timed
 public void updateBalance(long accountId, long amount) {
-    // Implementation của hệ thống.
+    // System implementation.
 }
 ```
 
-| Thứ tự trong source | Đánh giá |
+| Order in source | Assessment |
 |---|---|
-| `/// mô tả` → `@A` → `@B` → `public void m()` | **Đúng** |
-| `@A` → `/// mô tả` → `@B` → `public void m()` | **Sai**, declaration đã bắt đầu |
-| `@A` → `@B` → `/// mô tả` → `public void m()` | **Sai**, dù comment gần tên method nhất |
-| `/// mô tả` → `public void m()` (không annotation) | **Đúng** |
+| `/// description` → `@A` → `@B` → `public void m()` | **Correct** |
+| `@A` → `/// description` → `@B` → `public void m()` | **Wrong**, declaration already started |
+| `@A` → `@B` → `/// description` → `public void m()` | **Wrong**, even though comment is closest to method name |
+| `/// description` → `public void m()` (no annotation) | **Correct** |
 
-**Lưu ý về chất lượng:** đừng chỉ chép lại rằng method “có `@Transactional`”. Tài liệu tốt phải giải thích hành vi người dùng API quan tâm: input/output, side effects, điều kiện lỗi, yêu cầu transaction/authorization và thread-safety khi cần. Annotation là metadata cho compiler/framework, còn Javadoc là contract mà người đọc sẽ dùng.
+**Quality note:** do not merely repeat that the method "has `@Transactional`". Good documentation must explain the behavior API users care about: inputs/outputs, side effects, error conditions, transaction/authorization requirements, and thread-safety when applicable. Annotations are metadata for compilers/frameworks, whereas Javadoc is the contract readers rely upon.
 
-Không giả định mọi custom annotation hợp lệ trên mọi declaration: Java có `@Target`; ví dụ `@Override` chỉ dành cho method, không thể đặt trên field hay class. Các ví dụ không có framework bên dưới sẽ dùng **chỉ annotations Java SE hợp lệ** để có thể tự kiểm chứng.
+Do not assume every custom annotation is valid on every declaration: Java uses `@Target`; for example `@Override` is only for methods and cannot be placed on fields or classes. The framework-free examples below use **only valid Java SE annotations** so they can be self-verified.
 
-## 5. Hai kiểu comment và trường hợp nhiều comments cùng một declaration
+## 5. Two comment styles and multiple comments on one declaration
 
-**Chỉ một documentation comment được dùng cho mỗi khai báo**. Nếu có nhiều documentation comments cùng xuất hiện trước một declaration, Javadoc dùng **comment cuối cùng gần điểm bắt đầu declaration nhất**; phần trước có thể bị coi là dangling.
+**Only one documentation comment is used per declaration**. If multiple documentation comments appear before one declaration, Javadoc uses **the last comment closest to the start of the declaration**; earlier ones may be treated as dangling.
 
-### 5.1. Không ghép hai documentation comments
+### 5.1. Do not stack two documentation comments
 
 ```java
-/// Đoạn giới thiệu A.
+/// Intro paragraph A.
 
-/** Đoạn giới thiệu B. */
+/** Intro paragraph B. */
 public final class TwoDocs {}
 ```
 
-Đừng trông chờ A và B được cộng thành hai paragraphs. **Nhóm B** gần declaration nhất có hiệu lực. Nếu muốn hai đoạn Markdown trong **một** comment:
+Do not expect A and B to merge into two paragraphs. **Group B**, closest to the declaration, takes effect. If you want two Markdown paragraphs in **one** comment:
 
 ```java
-/// Đoạn giới thiệu A.
+/// Intro paragraph A.
 ///
-/// Đoạn giới thiệu B.
+/// Intro paragraph B.
 public final class OneDoc {}
 ```
 
-Một dòng chỉ chứa `///` chính là **dòng rỗng thuộc Markdown documentation comment**. Một dòng source hoàn toàn trắng giữa hai nhóm `///` làm **tách** các nhóm; Javadoc không tự ghép lại.
+A line containing only `///` is a **blank line inside a Markdown documentation comment**. A completely blank source line between two `///` groups **splits** the groups; Javadoc does not merge them automatically.
 
-### 5.2. Không dùng hai style để tạo một comment duy nhất
+### 5.2. Do not mix two styles to form a single comment
 
 ```java
-/** Mô tả theo kiểu truyền thống. */
-/// Mô tả Markdown tưởng như nối tiếp.
+/** Traditional-style description. */
+/// Markdown description appearing as a continuation.
 public final class MixedDocs {}
 ```
 
-Đó vẫn là **hai documentation comments riêng**. Chọn **một** kiểu cho một declaration; tập hợp mô tả, links, `@param`, code examples và lưu ý tương thích trong cùng comment đó.
+Those are still **two separate documentation comments**. Pick **one** style for a declaration; gather descriptions, links, `@param`, code examples, and compatibility notes inside that same comment.
 
-### 5.3. Comment thường có thể nằm cạnh Javadoc nhưng không thay thế nó
+### 5.3. Regular comments can sit beside Javadoc without replacing it
 
 ```java
-// Ghi chú dành cho maintainer: không dùng public API này khi nội bộ lock.
-/// Đây mới là mô tả public API.
+// Maintainer note: do not call this public API while holding the internal lock.
+/// This is the actual public API description.
 public final class DocumentedApi {}
 ```
 
-Điểm cần nhớ: trong Java, `///` là tiền tố Markdown Javadoc còn `//` chỉ là comment thường. Đừng dùng nhiều dấu slash để thay thế quy ước tài liệu chuẩn. Để hạn chế mơ hồ về việc đặt comment, nên giữ **nhóm documentation comment sát khai báo** và đưa ghi chú implementation vào vị trí khác.
+Point to remember: in Java, `///` is the Markdown Javadoc prefix whereas `//` is just a regular comment. Do not use extra slashes to substitute for standard documentation conventions. To reduce ambiguity around placement, keep the **documentation comment group adjacent to the declaration** and place implementation notes elsewhere.
 
-**Tránh khẳng định mọi cách xen comment thường vào giữa declaration đều gây một lỗi compiler bắt buộc.** Đây chủ yếu là vấn đề Javadoc association; hãy để `-Xlint:dangling-doc-comments` và HTML output quyết định theo toolchain thực tế.
+**Avoid claiming that every way of inserting regular comments inside a declaration triggers a mandatory compiler error.** This is primarily a Javadoc association issue; let `-Xlint:dangling-doc-comments` and HTML output decide according to the actual toolchain.
 
-## 6. Các loại khai báo ngoài method
+## 6. Declaration kinds other than methods
 
-### 6.1. Class, enum, record và interface
+### 6.1. Class, enum, record, and interface
 
 ```java
-/// Mô tả contract cho một bản ghi bất biến.
+/// Describes the contract for an immutable record.
 ///
-/// @param id định danh
-/// @param label nhãn hiển thị
+/// @param id identifier
+/// @param label display label
 @SuppressWarnings("unused")
 public record Item23(long id, String label) {}
 ```
 
-Trong mẫu trên, `@SuppressWarnings` là annotation Java SE hợp lệ trên type. Comment đặt **trước** nó, còn `@param` trong comment giải thích **record components** và được Javadoc dùng khi sinh tài liệu record. Mẫu dành cho **file `Item23.java` riêng**, không copy hai public types vào một source file.
+In the sample above, `@SuppressWarnings` is a valid Java SE annotation on a type. The comment is placed **before** it, and `@param` inside the comment explains the **record components** and is used by Javadoc when generating record documentation. This sample is meant for a **separate `Item23.java` file**; do not copy two public types into one source file.
 
-Một annotation interface cũng tuân theo quy tắc này:
+An annotation interface follows this same rule:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -228,156 +228,156 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/// Đánh dấu một method cần được theo dõi.
+/// Marks a method to be audited.
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
 public @interface Audited23 {}
 ```
 
-Mẫu này nằm trong file `Audited23.java`. `@Retention`, `@Target` đều là Java annotations thuộc declaration của annotation interface. Việc đặt Javadoc **giữa** `@Retention` và `@Target` không tạo tài liệu hợp lệ cho `Audited23`.
+This sample belongs in `Audited23.java`. `@Retention` and `@Target` are Java annotations belonging to the annotation interface declaration. Placing Javadoc **between** `@Retention` and `@Target` does not produce valid documentation for `Audited23`.
 
-Ví dụ enum constants:
+Enum constants example:
 
 ```java
-/// Ba trạng thái công việc.
+/// Three job states.
 public enum Phase23 {
-    /// Chưa bắt đầu.
+    /// Not started yet.
     NEW,
 
-    /// Đang thực thi.
+    /// Currently executing.
     RUNNING,
 
-    /// Đã xong.
+    /// Completed.
     DONE
 }
 ```
 
-Mỗi enum constant là một đối tượng tài liệu riêng; comment đặt trước **tên constant**. Không viết một comment cuối danh sách enum rồi kỳ vọng nó mô tả tất cả constants.
+Each enum constant is an independent documented item; place the comment before the **constant name**. Do not write a single comment at the end of the enum list expecting it to document all constants.
 
-### 6.2. Field và constructor
+### 6.2. Field and constructor
 
 ```java
-/// Một immutable counter có giới hạn sử dụng.
+/// An immutable counter with a usage limit.
 public final class Counter23 {
-    /// Số lượng tối đa chấp nhận.
+    /// Maximum accepted count.
     public static final int MAX = 100;
 
     private int count;
 
-    /// Tạo counter với giá trị ban đầu.
+    /// Creates a counter with an initial value.
     ///
-    /// @param initial số lượng ban đầu
+    /// @param initial initial count
     public Counter23(int initial) {
         this.count = initial;
     }
 
-    /// Trả về giá trị hiện tại.
+    /// Returns the current value.
     ///
-    /// @return giá trị đã lưu
+    /// @return stored value
     public int get() {
         return count;
     }
 }
 ```
 
-Nếu field có một annotation, đưa phần mô tả **lên trước annotation**, chẳng hạn:
+If a field has an annotation, move the description **before the annotation**, for example:
 
 ```java
-/// Cấu hình cũ, chỉ giữ để tương thích.
+/// Legacy configuration, kept for compatibility only.
 ///
-/// @deprecated Dùng giá trị cấu hình mới.
+/// @deprecated Use the new configuration value.
 @Deprecated(since = "23", forRemoval = false)
 public static final String OLD_KEY = "old.key";
 ```
 
-Đây là **mảnh code khai báo field trong một class**, không phải một file Java độc lập. Kết hợp Java annotation `@Deprecated` với Javadoc tag `@deprecated` để biểu đạt cả **metadata cho compiler** lẫn **hướng dẫn migration cho người đọc**. Không tạo API mới phụ thuộc các symbol legacy chỉ vì ví dụ này còn chạy được.
+This is a **field declaration snippet inside a class**, not a standalone Java file. Combine the Java `@Deprecated` annotation with the Javadoc `@deprecated` tag to convey both **compiler metadata** and **migration guidance for readers**. Do not create new APIs depending on legacy symbols simply because this example still runs.
 
 ### 6.3. `package-info.java`
 
-Để tạo tài liệu cho package, dùng file `package-info.java` trong đúng thư mục package:
+To document a package, use `package-info.java` inside the right package directory:
 
 ```java
-/// Các API ví dụ về tài liệu và thứ tự annotation.
+/// Example APIs for documentation and annotation ordering.
 ///
-/// Mỗi public declaration nên được mô tả rõ contract.
+/// Every public declaration should have its contract clearly documented.
 package example.docs;
 ```
 
-Nếu dự án có **package annotations hợp lệ theo `@Target(ElementType.PACKAGE)`**, documentation comment của package phải ở **trước annotation đầu tiên**, rồi mới đến `package example.docs;`. Không đặt comment giữa package annotation và `package` keyword.
+If the project has **valid package annotations under `@Target(ElementType.PACKAGE)`**, the package documentation comment must come **before the first annotation**, followed by `package example.docs;`. Do not place the comment between a package annotation and the `package` keyword.
 
-Không cần dùng cách legacy `package.html` cho dự án mới. File `package-info.java` có vai trò chuẩn, dễ đồng bộ với compiler/doclet và cho phép package annotations khi có.
+There is no need to use legacy `package.html` for new projects. `package-info.java` has a standard role, aligns cleanly with the compiler/doclet, and supports package annotations when present.
 
 ### 6.4. `module-info.java`
 
-Trong một **named module**:
+Inside a **named module**:
 
 ```java
-/// Module cung cấp API cho ví dụ tài liệu.
+/// Module providing APIs for documentation examples.
 ///
-/// Tài liệu module được sinh cùng hệ thống JavaDoc.
+/// Module documentation is generated along with the JavaDoc system.
 module example.docs {
     exports example.docs;
 }
 ```
 
-Đây là **mẫu file `module-info.java`**, cần package `example.docs` tồn tại trong module khi biên dịch. Nếu có module annotations với `@Target(ElementType.MODULE)`, hãy đặt comment **trước tất cả annotations**.
+This is a **`module-info.java` file sample**, requiring package `example.docs` to exist in the module at compile time. If there are module annotations with `@Target(ElementType.MODULE)`, place the comment **before all annotations**.
 
-**Phân biệt module và package:** hai files trên mang documentation của **hai declaration khác nhau**, dù cùng chuỗi tên ví dụ. Không lấy comment của `package-info.java` để thay thế module documentation và ngược lại.
+**Distinguish modules from packages:** the two files above hold documentation for **two different declarations**, even though they share the sample name string. Do not take `package-info.java`'s comment as a substitute for module documentation or vice versa.
 
-## 7. Chương trình Java 23+ hoàn chỉnh để thực hành
+## 7. Complete Java 23+ program for practice
 
-Tạo một file có tên **`DocumentationPlacement23.java`** trong thư mục lab. Mẫu này chỉ dùng Java SE, không cần thư viện/framework và không sử dụng preview.
+Create a file named **`DocumentationPlacement23.java`** in a lab directory. This sample uses only Java SE, needs no libraries/frameworks, and uses no preview features.
 
 ```java
-/// Minh họa cách đặt Javadoc Markdown trước annotations.
+/// Demonstrates placing Markdown Javadoc before annotations.
 ///
-/// Lớp có cả method được đánh dấu deprecated và một method override.
+/// Class includes both a deprecated method and an overridden method.
 @SuppressWarnings("unused")
 public final class DocumentationPlacement23 {
 
-    /// Giá trị giới hạn mặc định.
+    /// Default limit value.
     public static final int DEFAULT_LIMIT = 100;
 
     private DocumentationPlacement23() {
-        // Utility class; constructor không thuộc public API.
+        // Utility class; constructor is not part of the public API.
     }
 
-    /// Tính tổng hai số nguyên.
+    /// Sums two integers.
     ///
-    /// @param left số hạng thứ nhất
-    /// @param right số hạng thứ hai
-    /// @return tổng của hai số
+    /// @param left first operand
+    /// @param right second operand
+    /// @return sum of the two numbers
     public static int sum(int left, int right) {
         return left + right;
     }
 
-    /// Tên phương thức cũ, chỉ giữ cho mã hiện có.
+    /// Legacy method name, kept only for existing code.
     ///
-    /// @param left số hạng thứ nhất
-    /// @param right số hạng thứ hai
-    /// @return tổng của hai số
-    /// @deprecated Dùng {@link #sum(int, int)}.
+    /// @param left first operand
+    /// @param right second operand
+    /// @return sum of the two numbers
+    /// @deprecated Use {@link #sum(int, int)}.
     @Deprecated(since = "23", forRemoval = false)
     public static int oldSum(int left, int right) {
         return sum(left, right);
     }
 
-    /// Một công việc có thể chạy trên thread.
+    /// A unit of work runnable on a thread.
     public static final class Work implements Runnable {
 
-        /// Khởi tạo công việc.
+        /// Constructs a work item.
         public Work() {}
 
-        /// Chạy một công việc ngắn và kết thúc.
+        /// Runs a short task and terminates.
         @Override
         public void run() {
             System.out.println("running");
         }
     }
 
-    /// Khởi chạy ví dụ.
+    /// Launches the example.
     ///
-    /// @param args đối số dòng lệnh, không sử dụng trong ví dụ
+    /// @param args command-line arguments, unused in this example
     public static void main(String[] args) {
         System.out.println(sum(2, 3));
         new Work().run();
@@ -385,17 +385,17 @@ public final class DocumentationPlacement23 {
 }
 ```
 
-**Điểm cần quan sát trong source:**
+**Things to observe in source:**
 
-- Javadoc của class nằm **trước** `@SuppressWarnings`.
-- Javadoc của `oldSum` nằm **trước** `@Deprecated`, đồng thời có `@deprecated` bên trong comment.
-- Javadoc của `Work.run` nằm **trước** `@Override`.
-- Field và method không annotations vẫn đặt comment **trước modifier**.
-- Private constructor không nằm trong public API, nhưng có thể được document khi yêu cầu tài liệu nội bộ và `-private`.
+- Class Javadoc sits **before** `@SuppressWarnings`.
+- `oldSum` Javadoc sits **before** `@Deprecated`, and also contains `@deprecated` inside the comment.
+- `Work.run` Javadoc sits **before** `@Override`.
+- Annotation-free fields and methods still place comments **before modifiers**.
+- The private constructor is not in the public API, though it can be documented when internal docs and `-private` are requested.
 
-### 7.1. Biên dịch, bật cảnh báo placement và sinh HTML
+### 7.1. Compiling, enabling placement warnings, and generating HTML
 
-Trên Linux/macOS/POSIX shell:
+On Linux/macOS/POSIX shells:
 
 ```bash
 java --version
@@ -417,7 +417,7 @@ javadoc -encoding UTF-8 -docencoding UTF-8 \
 java -cp out DocumentationPlacement23
 ```
 
-Trên Windows PowerShell, đặt options trên một dòng:
+On Windows PowerShell, put options on a single line:
 
 ```powershell
 javac --release 23 -Xlint:dangling-doc-comments -Werror -d out DocumentationPlacement23.java
@@ -425,285 +425,285 @@ javadoc -encoding UTF-8 -docencoding UTF-8 -Xdoclint:all -Werror -d docs Documen
 java -cp out DocumentationPlacement23
 ```
 
-**Kỳ vọng của chương trình Java:**
+**Expected Java program output:**
 
 ```text
 5
 running
 ```
 
-**Kỳ vọng về Javadoc:** file HTML của class xuất hiện dưới `docs/DocumentationPlacement23.html`, bao gồm mô tả type, field `DEFAULT_LIMIT`, methods `sum` và `oldSum`, nested type `Work`. Phần `oldSum` thể hiện deprecation, link tới `sum`; mô tả `run` gắn với method override.
+**Javadoc expectations:** the class HTML file appears under `docs/DocumentationPlacement23.html`, showing the type description, `DEFAULT_LIMIT` field, `sum` and `oldSum` methods, and nested type `Work`. The `oldSum` section displays deprecation and links to `sum`; `run`'s description is attached to the overridden method.
 
-**Vì sao dùng cả hai công cụ?** `javac -Xlint:dangling-doc-comments` kiểm **comment đặt thừa hoặc sai chỗ** gần declaration; `javadoc -Xdoclint:all` kiểm **nhóm lỗi của nội dung tài liệu**, chẳng hạn tham chiếu, tags và HTML. Hai nhóm kiểm tra bổ sung cho nhau, không thay thế nhau. Cờ `-Werror` biến warnings thành lỗi build: phù hợp một lab nghiêm ngặt nhưng project thật phải thiết kế chính sách cảnh báo trước khi bật rộng rãi.
+**Why use both tools?** `javac -Xlint:dangling-doc-comments` checks for **redundant or misplaced comments** near declarations; `javadoc -Xdoclint:all` checks **documentation content issues** such as references, tags, and HTML. The two checks complement rather than replace each other. `-Werror` turns warnings into build errors: suited to a strict lab, though real projects should design a warning policy before enabling it broadly.
 
-Nếu dùng JDK mới hơn, `--release 23` vẫn có thể biên dịch **source dùng API Java 23 hoặc cũ hơn** nếu JDK đích hỗ trợ target. Class-file thông thường của Java 23 có major **67**. Nhưng compiler/runtime `javadoc` trong lệnh vẫn là **công cụ JDK đang cài**, không tự đổi thành binary JDK 23 chỉ vì `--release 23`.
+When using a newer JDK, `--release 23` can still compile **source using Java 23 or older APIs** if the target JDK supports that target. Normal Java 23 class files have major version **67**. However, the `javadoc` compiler/runtime in the command is still **the installed JDK's tool**, not automatically switched to JDK 23 binaries because of `--release 23`.
 
-### 7.2. Kiểm output HTML bằng câu hỏi cụ thể
+### 7.2. Inspecting HTML output with concrete questions
 
-Sau khi chạy, mở trang HTML và xác nhận:
+After running, open the HTML page and verify:
 
-1. Description của class không bị bỏ vì có `@SuppressWarnings`.
-2. `oldSum` có mô tả, parameter docs, return docs và trạng thái deprecated.
-3. `Work.run` có câu mô tả `Chạy một công việc ngắn...`.
-4. Link từ `oldSum` đến `sum(int,int)` giải quyết được.
-5. Những ví dụ đặt sai ở phần sau **không được đưa vào HTML như comment hợp lệ** chỉ vì Java compile thành công.
+1. The class description was not dropped due to `@SuppressWarnings`.
+2. `oldSum` has description, parameter docs, return docs, and deprecated status.
+3. `Work.run` shows the description `Runs a short task...`.
+4. The link from `oldSum` to `sum(int,int)` resolves.
+5. Misplaced examples in the following section **do not appear in HTML as valid comments** merely because Java compiles cleanly.
 
-Không so HTML một cách tuyệt đối byte-for-byte khi nâng JDK: standard doclet có thể thay layout/CSS. Đo **ngữ nghĩa của tài liệu** và xem các cảnh báo `javadoc`.
+Do not compare HTML strictly byte-for-byte across JDK upgrades: the standard doclet can change layout/CSS. Measure **documentation semantics** and review `javadoc` warnings.
 
-## 8. Negative tests — lỗi vẫn có thể compile nhưng tài liệu thiếu
+## 8. Negative tests — errors that still compile while docs are missing
 
-Tạo file **`BadPlacement23.java`** trong thư mục lab riêng:
+Create **`BadPlacement23.java`** in a separate lab directory:
 
 ```java
-/// Lớp dùng để thử chẩn đoán comment đặt sai.
+/// Class used to test misplaced comment diagnostics.
 public final class BadPlacement23 implements Runnable {
 
     @Override
-    /// SAI: comment nằm sau annotation.
+    /// WRONG: comment appears after annotation.
     public void run() {
         System.out.println("done");
     }
 
     @Deprecated(since = "23", forRemoval = false)
-    /// SAI: comment đứng sau annotation.
+    /// WRONG: comment stands after annotation.
     public static int oldValue() {
         return 1;
     }
 
     public
-    /// SAI: comment nằm sau modifier.
+    /// WRONG: comment appears after modifier.
     int currentValue() {
         return 2;
     }
 }
 ```
 
-**Mục đích của file này là cố tình tạo warning**, không phải mã để đưa vào production. Chạy:
+**The purpose of this file is to trigger warnings intentionally**, not code for production. Run:
 
 ```bash
 javac --release 23 -Xlint:dangling-doc-comments BadPlacement23.java
 ```
 
-Cùng class có thể vẫn sinh được `.class`, nhưng diagnostics sẽ cho biết vị trí documentation comment **không gắn vào declaration**. Bật kiểm tra nghiêm ngặt:
+The class may still produce a `.class` file, yet diagnostics indicate that documentation comments are **not attached to declarations**. Enable strict checking:
 
 ```bash
 javac --release 23 -Xlint:dangling-doc-comments \
     -Werror BadPlacement23.java
 ```
 
-Nếu có warnings loại này, `-Werror` khiến build fail. Điều này là **mong đợi đối với negative test**, không phải blocker của JDK 23. Sau đó sinh Javadoc (không cần cờ `-Werror` để quan sát):
+When warnings of this kind occur, `-Werror` causes the build to fail. This is **expected for the negative test**, not a JDK 23 blocker. Next generate Javadoc (without `-Werror` to observe output):
 
 ```bash
 javadoc -d bad-docs -Xdoclint:all BadPlacement23.java
 ```
 
-Nếu documentation comments không được gắn, HTML có thể thiếu các mô tả method trong ví dụ; standard doclet có thể phát cảnh báo khác tùy policy/tùy chọn của phiên bản JDK. **Đừng cố so khớp nguyên văn một câu warning** giữa các vendor/update builds; tập trung vào loại warning và việc comment có xuất hiện ở đúng API hay không.
+Because documentation comments are unattached, the HTML may miss the method descriptions in the example; the standard doclet may issue varying warnings depending on JDK version policies/options. **Do not match warning sentences verbatim** across vendors/update builds; focus on the warning category and whether the comment appears on the right API.
 
-**Sửa đúng cả ba** bằng cách di chuyển documentation comment lên trước `@Override`, `@Deprecated` hoặc `public` tương ứng, rồi chạy lại cả `javac` và `javadoc`. Đừng xóa `-Xlint:dangling-doc-comments` hoặc dùng `@SuppressWarnings("dangling-doc-comments")` chỉ để che một sai sót placement có thể sửa được.
+**Fix all three properly** by moving the documentation comments before `@Override`, `@Deprecated`, or `public` respectively, then re-run both `javac` and `javadoc`. Do not remove `-Xlint:dangling-doc-comments` or use `@SuppressWarnings("dangling-doc-comments")` just to hide a fixable placement mistake.
 
-**Chú ý:** một số patterns tạo cảnh báo khác nhau giữa bản compiler, và `-Xlint` không chứng nhận **toàn bộ chất lượng tài liệu**. Vì thế bài cần thêm kiểm tra HTML thực tế.
+**Note:** some patterns emit different warnings across compiler versions, and `-Xlint` does not certify **overall documentation quality**. That is why the lesson adds real HTML inspection.
 
-## 9. Chẩn đoán: phân biệt kiểm tra vị trí với kiểm tra chất lượng nội dung
+## 9. Diagnostics: distinguishing placement checks from content quality checks
 
-Hai cơ chế thường được dùng cùng nhau nhưng **không tương đương**:
+The two mechanisms are often used together but are **not equivalent**:
 
-| Công cụ | Cờ | Mục tiêu chính | Không khẳng định được |
+| Tool | Flag | Primary goal | Cannot guarantee |
 |---|---|---|---|
-| `javac` | `-Xlint:dangling-doc-comments` | Cảnh báo **documentation comments thừa/đặt sai** gần declaration | Không bảo đảm nội dung dễ hiểu, link đúng hay HTML đúng |
-| `javac` | `-Xlint:all` | Bật nhiều warnings của compiler, bao gồm nhóm dangling | Nhiều warning không trực tiếp liên quan Javadoc |
-| `javac` | `-Werror` | Biến warnings thành lỗi compile | Không tự tìm lỗi nếu không có lint/check phù hợp |
-| `javadoc` | `-Xdoclint:all` | Kiểm syntax, missing docs, HTML, references, accessibility theo doclet | Không thay compiler lint chuyên biệt cho misplaced comments |
-| `javadoc` | `-Werror` | Biến warnings của Javadoc thành lỗi | Không chứng minh mô tả về nghiệp vụ đã chính xác |
-| HTML output | Mở trang/snapshot kiểm tra | Xác nhận comment **thật sự xuất hiện đúng declaration** | Không tự chứng minh API hành xử như được mô tả |
+| `javac` | `-Xlint:dangling-doc-comments` | Warns on **redundant/misplaced documentation comments** near declarations | Does not ensure readable text, valid links, or valid HTML |
+| `javac` | `-Xlint:all` | Enables many compiler warnings, including dangling | Many warnings are not directly Javadoc-related |
+| `javac` | `-Werror` | Turns warnings into compile errors | Cannot find issues without an appropriate lint/check |
+| `javadoc` | `-Xdoclint:all` | Checks syntax, missing docs, HTML, references, accessibility per doclet | Does not replace specialized compiler lint for misplaced comments |
+| `javadoc` | `-Werror` | Turns Javadoc warnings into errors | Does not prove business descriptions are accurate |
+| HTML output | Open page/snapshot check | Confirms comments **actually appear on the right declaration** | Does not prove the API behaves as described |
 
-**Thứ tự kiểm:** compiler lint → doclet diagnostics → HTML output → review nội dung contract. Nếu chỉ chạy `javadoc` và xem exit code 0, một misplaced comment có thể **âm thầm biến mất**. Nếu chỉ chạy `javac`, nội dung `@param` hoặc Markdown link có thể còn lỗi.
+**Check order:** compiler lint → doclet diagnostics → HTML output → contract content review. If you only run `javadoc` and check exit code 0, a misplaced comment can **silently vanish**. If you only run `javac`, `@param` contents or Markdown links might still be broken.
 
-### 9.1. Một số lỗi và dấu hiệu
+### 9.1. Common errors and symptoms
 
-| Hiện tượng | Nguyên nhân thường gặp | Xác minh/sửa |
+| Symptom | Common cause | Verify / fix |
 |---|---|---|
-| Source có `///` nhưng HTML thiếu mô tả của method | Comment nằm sau `@Override` hoặc `public` | Chuyển lên trước annotation/modifier đầu tiên, chạy lại lint và Javadoc |
-| Javadoc chỉ hiện đoạn cuối cùng | Hai nhóm `///` bị tách bởi dòng source trắng hoặc hai doc comments liên tiếp | Gom vào một nhóm bằng dòng rỗng `///` |
-| `-Xlint:dangling-doc-comments` phát warning | Comment không gắn vào declaration | Xem vị trí bắt đầu declaration, đừng suppress vô cớ |
-| HTML vẫn có docs dù method không viết comment | Có thể là **inherited documentation** từ method được override | Đánh giá contract của overriding method; không nhầm inherited text với custom comment đang đặt sai |
-| `@deprecated` xuất hiện nhưng API không mang metadata deprecated | Thiếu `@Deprecated` annotation | Thêm annotation đúng khi thực sự deprecate; đồng bộ hướng dẫn migration |
-| Comment có `@param` mà method không có parameter tương ứng | Copy docs sai signature | Sửa names/description, bật doclint và tham chiếu đúng API |
-| Comment ở trong method body không hiện | Javadoc tài liệu declaration, không mô tả local statement | Chuyển nội dung public API ra comment trước declaration; dùng `//` cho logic implementation |
-| `/** ... */` thành `/* ... */` | Thiếu một dấu sao, đổi thành comment thường | Dùng đúng syntax hoặc `///` hợp lệ |
-| Javadoc class chưa hiện trong HTML | Class không public/protected hoặc command/visibility filter không chọn | Kiểm access level và doclet options, không vội sửa comment |
-| Markdown `///` không được nhận | `javadoc` từ JDK cũ hơn 23 hoặc cấu hình tắt line-doc-comments | Xác nhận `javadoc --version` và options, dùng runtime được hỗ trợ |
-| Compiler báo duplicate/missing declarations | Ví dụ đã dán ở vị trí Java không hợp lệ | Kiểm cấu trúc source riêng, không cho rằng mọi lỗi là do Javadoc |
-| Gradle/Maven compile PASS nhưng docs sai | Build chỉ compile, task Javadoc không được chạy | Chạy task docs với đúng JDK/doclint và kiểm HTML |
+| Source has `///` yet HTML lacks the method description | Comment lies after `@Override` or `public` | Move before the first annotation/modifier, re-run lint and Javadoc |
+| Javadoc only shows the last paragraph | Two `///` groups separated by a blank source line or consecutive doc comments | Combine into one group with blank `///` lines |
+| `-Xlint:dangling-doc-comments` emits warning | Comment is not attached to a declaration | Inspect declaration start, do not suppress blindly |
+| HTML still shows docs even without a valid method comment | Likely **inherited documentation** from an overridden method | Evaluate overriding method contract; do not mistake inherited text for misplaced custom comments |
+| `@deprecated` appears yet API lacks deprecated metadata | Missing `@Deprecated` annotation | Add proper annotation when actually deprecating; align migration guide |
+| Comment has `@param` that method lacks | Copied docs with mismatched signature | Fix names/descriptions, enable doclint, reference the right API |
+| Comment inside method body does not appear | Javadoc documents declarations, not local statements | Move public API info to comment before declaration; use `//` for implementation logic |
+| `/** ... */` became `/* ... */` | Missing an asterisk, turned into regular comment | Use valid syntax or `///` |
+| Class Javadoc missing from HTML | Class is non-public/protected or excluded by command/visibility filter | Check access level and doclet options before editing comments |
+| Markdown `///` not recognized | `javadoc` from JDK older than 23 or line-doc-comments disabled | Confirm `javadoc --version` and options, use a supported runtime |
+| Compiler reports duplicate/missing declarations | Snippet pasted in invalid Java position | Check source structure separately; not all errors are Javadoc issues |
+| Gradle/Maven compile PASSES yet docs are wrong | Build only compiled, Javadoc task did not run | Run docs task with proper JDK/doclint and check HTML |
 
-### 9.2. Vì sao nội dung override cần kiểm đặc biệt?
+### 9.2. Why do overrides need special checking?
 
-Javadoc có cơ chế **kế thừa tài liệu** cho overriding methods. Vì thế một `run()` thiếu comment có thể hiển thị text có sẵn từ interface hoặc superclass, khiến việc review bằng mắt thoáng qua tưởng method đã được document. Với một method thực sự thay đổi tiền điều kiện hay chính sách lỗi (nếu type contract cho phép), phải viết **contract ở đúng vị trí** và kiểm nội dung riêng.
+Javadoc has a **documentation inheritance** mechanism for overriding methods. Thus a `run()` missing a comment may display existing text from an interface or superclass, making a quick visual review assume the method is documented. For a method that genuinely modifies preconditions or error policies (when allowed by the type contract), write the **contract in the right place** and inspect its content separately.
 
-Không nên tạo một bản sao y nguyên mô tả của superclass nếu thật sự không có gì khác. Khi cần, có thể dùng `{@inheritDoc}` hoặc cơ chế kế thừa được Javadoc hỗ trợ. Nhưng một comment `///` đặt **giữa `@Override` và `public`** không phải cách tạo bổ sung/inheritance hợp lệ.
+Do not create an identical copy of the superclass description if nothing differs. When needed, use `{@inheritDoc}` or Javadoc-supported inheritance. However, placing `///` **between `@Override` and `public`** is not a valid way to add or inherit docs.
 
-### 9.3. `@SuppressWarnings("dangling-doc-comments")` chỉ là ngoại lệ có lý do
+### 9.3. `@SuppressWarnings("dangling-doc-comments")` is only a justified exception
 
-Oracle JDK cho phép `@SuppressWarnings("dangling-doc-comments")` trên một enclosing declaration phù hợp để giảm compiler warnings. **Không dùng nó làm giải pháp mặc định**: warning thường chỉ ra một documentation comment bị bỏ quên, gây giảm chất lượng API docs. Nếu một generator hoặc fixture cố ý dùng dangling comments để test, giới hạn suppression trong fixture, có giải thích và giữ lint cho code sản xuất.
+Oracle JDK permits `@SuppressWarnings("dangling-doc-comments")` on a suitable enclosing declaration to silence compiler warnings. **Do not use it as a default solution**: warnings usually point to an overlooked documentation comment degrading API docs quality. If a generator or fixture intentionally uses dangling comments for testing, confine suppression to the fixture with an explanation and keep lint active for production code.
 
-## 10. Cách thay đổi annotation mà không làm mất Javadoc
+## 10. Changing annotations without losing Javadoc
 
-### 10.1. Thêm annotation mới lên method đã có docs
+### 10.1. Adding a new annotation to a documented method
 
-Trước:
+Before:
 
 ```java
-/// Trả về tên hiển thị.
+/// Returns the display name.
 ///
-/// @return chuỗi tên
+/// @return name string
 public String displayName() {
     return "demo";
 }
 ```
 
-**Đúng sau khi thêm annotation:**
+**Correct after adding annotation:**
 
 ```java
-/// Trả về tên hiển thị.
+/// Returns the display name.
 ///
-/// @return chuỗi tên
+/// @return name string
 @Override
 public String displayName() {
     return "demo";
 }
 ```
 
-Mẫu có `@Override` này giả định method **thực sự override** một method ở supertype. Nếu không override, compiler sẽ báo lỗi độc lập với Javadoc. **Không** tự áp dụng annotation chỉ để giống ví dụ khi code không có quan hệ kế thừa phù hợp.
+This `@Override` sample assumes the method **actually overrides** a supertype method. If not, the compiler reports an error independent of Javadoc. **Do not** apply annotations merely to mimic examples when no inheritance relationship applies.
 
-**Sai sau khi refactor:**
+**Wrong after refactoring:**
 
 ```java
 @Override
-/// Trả về tên hiển thị nhưng sẽ bị bỏ qua.
+/// Returns the display name but will be ignored.
 public String displayName() {
     return "demo";
 }
 ```
 
-Một IDE action “Add annotation” hoặc code generation tool phải giữ Javadoc nằm phía trên **toàn bộ declaration**. Trong code review, kiểm **diff có hiển thị vị trí comments**, không chỉ nhìn dòng annotation mới xuất hiện.
+An IDE "Add annotation" action or code generation tool must keep Javadoc above the **entire declaration**. During code review, check **whether the diff shows comment positions**, not just the newly added annotation line.
 
-### 10.2. Reorder annotations
+### 10.2. Reordering annotations
 
-Trước:
+Before:
 
 ```java
-/// Mô tả contract.
+/// Describes the contract.
 @Deprecated
 @SuppressWarnings("unused")
 public void oldMethod() {}
 ```
 
-Sau đổi thứ tự có chủ đích, comment vẫn cần ở trên:
+After intentional reordering, the comment must remain on top:
 
 ```java
-/// Mô tả contract.
+/// Describes the contract.
 @SuppressWarnings("unused")
 @Deprecated
 public void oldMethod() {}
 ```
 
-Ví dụ chỉ minh họa **placement**. Khi đánh dấu API `@Deprecated` thật, nên có `@deprecated` trong Javadoc với hướng dẫn thay thế. Cần cân nhắc quy ước annotation order, nhưng **không dùng thứ tự annotations để giải thích việc Javadoc không nhận comment**: lỗi xảy ra khi comment lọt vào giữa các thành phần của declaration.
+This example only illustrates **placement**. When actually marking an API `@Deprecated`, include `@deprecated` in Javadoc with replacement guidance. Annotation ordering conventions are worth considering, but **never blame annotation order for Javadoc failing to attach a comment**: the error happens when the comment slips between parts of the declaration.
 
-### 10.3. Thêm annotation trên field và constructor
+### 10.3. Adding annotations on fields and constructors
 
-Khi code generation thêm `@Inject` hoặc `@NotNull` vào constructor hoặc field, hãy giữ comment nguyên ở trên. Nếu annotation chỉ hợp lệ trên parameter (ví dụ một số validation constraints có `@Target(PARAMETER)`), nó **không phải annotation của declaration cấp method**, mà thuộc phần **parameter list**; không cần di chuyển Javadoc giữa các parameters.
+When code generation adds `@Inject` or `@NotNull` to a constructor or field, keep the comment in place above them. If an annotation is only valid on a parameter (for example, some validation constraints with `@Target(PARAMETER)`), it is **not a method-level declaration annotation**, but part of the **parameter list**; there is no need to move Javadoc between parameters.
 
-Phân biệt:
+Distinguish:
 
 ```java
-/// Cấp phát tài nguyên.
+/// Allocates resources.
 ///
-/// @param count số lượng tài nguyên
+/// @param count number of resources
 public Resource23(int count) {
     this.count = count;
 }
 ```
 
-Nếu code thực tế là `public Resource23(@Positive int count)`, annotation `@Positive` thuộc **parameter declaration**, không phải phần bắt đầu constructor. Documentation comment của constructor vẫn phải nằm **trước `public Resource23`**; `@param count` bên trong comment mô tả parameter.
+If the actual code is `public Resource23(@Positive int count)`, the `@Positive` annotation belongs to the **parameter declaration**, not the start of the constructor. The constructor's documentation comment must still precede **`public Resource23`**; `@param count` inside the comment describes the parameter.
 
-Cả `Resource23` và `@Positive` chỉ là **ví dụ về cấu trúc**; class/resource và annotation validation phải được định nghĩa/nhập từ dependency tương ứng trước khi compile một chương trình thực.
+Both `Resource23` and `@Positive` are **structural examples only**; the resource class and validation annotation must be defined/imported from their respective dependencies before compiling a real program.
 
-## 11. Đánh giá package và module documentation
+## 11. Evaluating package and module documentation
 
-Ngoài class/method, một codebase hiện đại có thể dùng `package-info.java` và `module-info.java`. Những files này không phải nơi “chỉ viết comment”; chúng thực sự chứa **declaration** và có thể mang annotations.
+Beyond classes and methods, a modern codebase may use `package-info.java` and `module-info.java`. These files are not "comment-only places"; they actually contain **declarations** and can carry annotations.
 
-| File | Document cái gì? | Đặt comment ở đâu? |
+| File | What is documented? | Where to place the comment? |
 |---|---|---|
-| `package-info.java` | Contract API ở cấp package, hướng dẫn chung và package annotations | Trước package annotations (nếu có), trước `package name;` |
-| `module-info.java` | Contract module, exports/requires/provides/uses | Trước module annotations (nếu có), trước `module name { ... }` |
-| `Class.java` | Contract type và các members | Trước mọi annotations/modifiers của từng declaration |
+| `package-info.java` | Package-level API contract, overview guidance, and package annotations | Before package annotations (if any), before `package name;` |
+| `module-info.java` | Module contract, exports/requires/provides/uses | Before module annotations (if any), before `module name { ... }` |
+| `Class.java` | Type and member contracts | Before all annotations/modifiers of each declaration |
 
-**Ví dụ package annotation dưới đây là sơ đồ vị trí** (không tự compile nếu chưa định nghĩa `@PackageMarker` với target PACKAGE):
+**The package annotation example below is a placement diagram** (will not compile on its own without defining `@PackageMarker` with target PACKAGE):
 
 ```java
-/// Package chứa các hợp đồng public.
+/// Package containing public contracts.
 @PackageMarker
 package example.docs;
 ```
 
-**Không làm thế này:**
+**Do not do this:**
 
 ```java
 @PackageMarker
-/// Đặt sau annotation của package là quá muộn.
+/// Placed after the package annotation is too late.
 package example.docs;
 ```
 
-**Ví dụ module có annotation custom cũng tương tự**: document trước annotation, rồi đến `module ...`. Đừng dùng `@SuppressWarnings` trên module nếu annotation target của phiên bản Java không cho phép; kiểm `@Target` của annotation thay vì giả định.
+**Modules with custom annotations work the same way**: document before the annotation, then `module ...`. Do not place `@SuppressWarnings` on a module if the Java version's annotation target disallows it; check the annotation's `@Target` instead of assuming.
 
-**Không nhầm với module source comment:**
+**Do not confuse with module source comments:**
 
 ```java
 module example.docs {
-    // Ghi chú triển khai cho maintainer.
+    // Implementation note for maintainers.
     exports example.docs;
 }
 ```
 
-Dòng `//` trong thân module chỉ là comment thường cho nguồn, **không phải** description của module. Tài liệu module phải được đặt trước module declaration (hoặc trong các tài liệu bổ trợ được Javadoc hỗ trợ), không ở sau `module` keyword.
+The `//` line inside the module body is merely a regular source comment, **not** the module description. Module documentation must appear before the module declaration (or in supplementary documentation supported by Javadoc), not after the `module` keyword.
 
-## 12. Kiểm soát trong IDE, build tools và CI
+## 12. Controlling in IDEs, build tools, and CI
 
-### 12.1. Những thao tác IDE dễ gây hồi quy
+### 12.1. IDE operations prone to regressions
 
-- **Generate/Override Methods:** IDE tạo method kèm `@Override`; khi bổ sung Javadoc, đặt comment trước `@Override` chứ không chỉ trước `public`.
-- **Add/Remove Annotation:** refactor thêm `@Deprecated`/`@SuppressWarnings`/annotations framework, giữ comment phía trên annotation đầu tiên.
-- **Convert comment style:** đổi `/** ... */` sang `///` không được cắt chuỗi hay di chuyển comment xuống bên dưới modifier.
-- **Format/Rearrange Code:** các dòng `///` phải liên tục; formatter không được biến một comment thành hai nhóm bằng dòng source trống.
-- **Copy/paste generated method:** tạo một documentation comment riêng cho mỗi declaration, không để nhiều comments đứng liên tiếp trước một method.
-- **Move method giữa interfaces/classes:** nếu chuyển đổi visibility/override contract, cập nhật `@param`, `@return`, `@throws` và link trong Javadoc.
+- **Generate/Override Methods:** IDEs generate methods with `@Override`; when adding Javadoc, place the comment before `@Override`, not just before `public`.
+- **Add/Remove Annotation:** refactorings adding `@Deprecated`/`@SuppressWarnings`/framework annotations must keep comments above the first annotation.
+- **Convert comment style:** switching `/** ... */` to `///` must not break lines or move the comment below modifiers.
+- **Format/Rearrange Code:** `///` lines must stay contiguous; formatters must not split one comment into two groups with blank source lines.
+- **Copy/paste generated method:** create one separate documentation comment per declaration, without leaving multiple consecutive comments before a method.
+- **Move method between interfaces/classes:** if visibility or override contracts change, update `@param`, `@return`, `@throws`, and links in Javadoc.
 
-### 12.2. CI tối thiểu cho source sử dụng Java 23+ Markdown Javadoc
+### 12.2. Minimal CI for Java 23+ Markdown Javadoc source
 
-Ví dụ pipeline logic:
+Logical pipeline example:
 
 ```text
-Checkout commit, pin JDK vendor/build còn được hỗ trợ
+Checkout commit, pin supported vendor/build JDK
                       |
                       v
-Kiểm javac và javadoc thực (không chỉ JAVA_HOME)
+Check actual javac and javadoc (not just JAVA_HOME)
                       |
                       v
-Compile với -Xlint:dangling-doc-comments
+Compile with -Xlint:dangling-doc-comments
                       |
                       v
-Fail warnings theo policy (-Werror khi phù hợp)
+Fail warnings per policy (-Werror when appropriate)
                       |
                       v
-Chạy Javadoc -Xdoclint:all
+Run Javadoc -Xdoclint:all
                       |
                       v
-Kiểm HTML summary, members, links, annotations
+Inspect HTML summary, members, links, annotations
                       |
                       v
-So sánh mẫu API docs + chấp nhận review
+Compare API docs sample + review sign-off
 ```
 
-Ví dụ POSIX shell với file Java ở mục 7:
+POSIX shell example with the Java file from section 7:
 
 ```bash
 javac --release 23 -Xlint:dangling-doc-comments \
@@ -714,268 +714,268 @@ javadoc -encoding UTF-8 -docencoding UTF-8 \
         -d docs DocumentationPlacement23.java
 ```
 
-Với Gradle/Maven, cần chạy **cả compilation** (với compiler lint) và **Javadoc task/plugin**; đừng xem `mvn compile` hoặc `gradle classes` là đủ bằng chứng rằng API docs được sinh đúng.
+With Gradle/Maven, run **both compilation** (with compiler lint) and the **Javadoc task/plugin**; do not treat `mvn compile` or `gradle classes` as sufficient proof that API docs are generated properly.
 
-**JDK nào thực sự chạy công cụ?** `--release 23` chỉ chọn ngôn ngữ/API/class target của compiler, không bắt JVM chạy tool tự chuyển về 23. Trên JDK 25/27 được vendor hỗ trợ, Javadoc Markdown vẫn hoạt động; dùng toolchain/plugin hỗ trợ đúng JDK và ghi rõ `javac --version`/`javadoc --version`.
+**Which JDK actually runs the tool?** `--release 23` only selects the compiler's language/API/class target, not switching the JVM running the tool to 23. On vendor-supported JDK 25/27, Javadoc Markdown still works; use a toolchain/plugin supporting the right JDK and log `javac --version`/`javadoc --version`.
 
-### 12.3. Scope và tiêu chí của doclint
+### 12.3. DocLint scope and criteria
 
-`-Xdoclint:all` có thể báo các vấn đề như thiếu docs hoặc link invalid cho API được chọn, và `-Werror` biến warnings thành build failure. Với một dự án kế thừa nhiều API thiếu tài liệu, nên **thiết kế lộ trình cải thiện theo module** thay vì tắt hẳn kiểm tra.
+`-Xdoclint:all` can report issues such as missing docs or invalid links for the selected API, and `-Werror` turns warnings into build failures. For legacy projects with many undocumented APIs, **design an incremental improvement roadmap by module** rather than disabling checks outright.
 
-Khi nâng JDK, output HTML của standard doclet có thể đổi layout. Để test ổn định, so **văn bản mô tả của member, liên kết, trạng thái deprecation, tên/mục @param** và những phần tử ngữ nghĩa, không so một HTML file byte-by-byte. Đặt tên output folder riêng cho mỗi CI run để tránh dùng nhầm HTML cũ.
+Across JDK upgrades, the standard doclet's HTML output may change layout. For stable tests, compare **member description text, links, deprecation status, `@param` names/entries**, and semantic elements rather than comparing HTML files byte-for-byte. Use a fresh output directory per CI run to avoid reusing stale HTML.
 
-### 12.4. Generated source và annotation processors
+### 12.4. Generated source and annotation processors
 
-Từ JDK 23, `javac` thay đổi chính sách mặc định **không tự khám phá/chạy annotation processors trên classpath** khi không yêu cầu rõ. Với Lombok, MapStruct, Dagger hoặc processors tạo source/docs, cần cấu hình processor path/plugin phù hợp và chạy **clean build**.
+Starting in JDK 23, `javac` changed its default policy **not to automatically discover/run annotation processors on the classpath** unless explicitly requested. For Lombok, MapStruct, Dagger, or processors generating source/docs, configure the proper processor path/plugin and run a **clean build**.
 
-Đây là vấn đề **khác với placement**. Một processor không chạy có thể làm thiếu declaration/generated API hoàn toàn; một Javadoc comment đặt sai có thể khiến declaration vẫn tồn tại nhưng **thiếu mô tả**. CI phải chẩn đoán hai lỗi bằng cách kiểm generated sources, compiler warnings và HTML docs, không gộp thành lỗi Javadoc Markdown.
+This is a **different issue from placement**. A processor failing to run can omit declarations/generated APIs entirely; a misplaced Javadoc comment can leave declarations intact while **missing descriptions**. CI must diagnose the two separately by inspecting generated sources, compiler warnings, and HTML docs rather than lumping them together as Javadoc Markdown issues.
 
-## 13. Bài tập áp dụng và đáp án giải thích
+## 13. Practical exercises and explained answers
 
-Hãy làm độc lập trước khi xem đáp án. Với các câu hỏi về Java source, **không tự khẳng định đã chạy** nếu bạn chưa có JDK phù hợp. Trong môi trường lab, dùng một JDK 23 hoặc JDK mới hơn còn được hỗ trợ và ghi rõ phiên bản.
+Work through these independently before reading the answers. For questions about Java source, **do not claim you ran them** if you do not have an appropriate JDK. In a lab environment, use JDK 23 or a newer supported JDK and record the version.
 
-### Bài 1 — Chọn đúng vị trí với annotation đầu tiên
+### Exercise 1 — Choosing the right position with the first annotation
 
-Cho:
+Given:
 
 ```java
 @Deprecated
-/// Mô tả quá muộn?
+/// Description too late?
 public class Api23 {}
 ```
 
-**Câu hỏi:** comment này có được Javadoc gắn với class không? Hãy sửa.
+**Question:** will Javadoc attach this comment to the class? Fix it.
 
-**Đáp án:** không theo quy tắc Javadoc, vì khai báo bắt đầu từ `@Deprecated`. Sửa:
+**Answer:** no under Javadoc rules, because the declaration starts at `@Deprecated`. Fix:
 
 ```java
-/// Mô tả API công khai.
+/// Public API description.
 @Deprecated(since = "23", forRemoval = false)
 public class Api23 {}
 ```
 
-Nếu đây là API deprecated thật, nên kèm lời giải thích thay thế bằng Javadoc tag `@deprecated` trong cùng comment, để người đọc biết đường migration.
+If this is a real deprecated API, accompany it with a replacement explanation using the Javadoc `@deprecated` tag in the same comment so readers know the migration path.
 
-### Bài 2 — Modifier nằm trước comment
+### Exercise 2 — Modifiers before the comment
 
 ```java
 public final class Example23 {
     public static
-    /// Tính tổng.
+    /// Computes the sum.
     int sum(int a, int b) {
         return a + b;
     }
 }
 ```
 
-**Đáp án:** comment nằm **sau các modifiers** `public static`, nên không ở vị trí documentation comment của method. Chuyển lên trên `public static` và thêm `@param a`, `@param b`, `@return` để hoàn chỉnh contract. Phép thử: chạy `javac -Xlint:dangling-doc-comments`, sau đó đọc Javadoc HTML.
+**Answer:** the comment appears **after the modifiers** `public static`, so it is not in the method's documentation comment position. Move it above `public static` and add `@param a`, `@param b`, `@return` to complete the contract. Verification: run `javac -Xlint:dangling-doc-comments`, then inspect the Javadoc HTML.
 
-### Bài 3 — Hai annotations
+### Exercise 3 — Two annotations
 
 ```java
 @Deprecated
-/// Comment đang nằm giữa hai annotations.
+/// Comment sits between two annotations.
 @SuppressWarnings("unused")
 public void old() {}
 ```
 
-**Đáp án:** đặt comment trước `@Deprecated`. Không cần đổi thứ tự annotations để sửa association. Ngoài ra, với `@Deprecated` nên bổ sung `@deprecated` Javadoc tag có đường thay thế khi phù hợp.
+**Answer:** place the comment before `@Deprecated`. There is no need to reorder annotations to fix association. Additionally, for `@Deprecated`, add a `@deprecated` Javadoc tag with a replacement path when appropriate.
 
-### Bài 4 — Phân biệt Javadoc tags với Java annotations
+### Exercise 4 — Distinguishing Javadoc tags from Java annotations
 
-Trong mẫu:
+In the sample:
 
 ```java
-/// Xử lý một số nguyên.
+/// Processes an integer.
 ///
-/// @param value giá trị đầu vào
-/// @return giá trị đã tăng
+/// @param value input value
+/// @return incremented value
 @Override
 public int process(int value) {
     return value + 1;
 }
 ```
 
-Hãy phân loại `@param`, `@return` và `@Override`.
+Classify `@param`, `@return`, and `@Override`.
 
-**Đáp án:** hai tag đầu là **Javadoc block tags nằm trong comment**; `@Override` là **Java annotation thuộc method declaration**. Comment đang đặt đúng **vị trí**; tuy nhiên method chỉ compile nếu thực sự override một method ở supertype. Việc gắn comment đúng không miễn kiểm tra tính hợp lệ của `@Override`.
+**Answer:** the first two are **Javadoc block tags inside the comment**; `@Override` is a **Java annotation belonging to the method declaration**. The comment is in the right **position**; however, the method compiles only if it actually overrides a supertype method. Correct comment attachment does not exempt `@Override` validity checks.
 
-### Bài 5 — Tài liệu class là A hay B?
+### Exercise 5 — Is the class documentation A or B?
 
 ```java
-/// Giới thiệu A.
+/// Introduction A.
 
-/// Giới thiệu B.
+/// Introduction B.
 public class Description23 {}
 ```
 
-**Đáp án:** hai nhóm `///` bị tách bởi một dòng source hoàn toàn rỗng. Theo quy tắc **một documentation comment mỗi declaration**, chỉ B gần khai báo hơn được dùng. Để giữ cả A và B, thay dòng trắng thành một dòng `///`.
+**Answer:** the two `///` groups are separated by a completely empty source line. Under the **one documentation comment per declaration** rule, only B—closer to the declaration—is used. To keep both A and B, replace the blank line with a `///` line.
 
-### Bài 6 — Tạo record có metadata
+### Exercise 6 — Creating a record with metadata
 
-Viết record `Order23(long id, String title)`, có annotation `@SuppressWarnings("unused")` ở type, với Javadoc Markdown mô tả hai components.
+Write a record `Order23(long id, String title)` with `@SuppressWarnings("unused")` on the type and Markdown Javadoc describing both components.
 
-**Một lời giải:**
+**One solution:**
 
 ```java
-/// Bản ghi mô tả một đơn hàng.
+/// Record describing an order.
 ///
-/// @param id định danh đơn hàng
-/// @param title tên hiển thị
+/// @param id order identifier
+/// @param title display name
 @SuppressWarnings("unused")
 public record Order23(long id, String title) {}
 ```
 
-Lời giải đặt Javadoc **trước annotation** và dùng `@param` để document components. Đặt file tên `Order23.java`; test bằng `javadoc -Xdoclint:all` trên target JDK.
+The solution puts Javadoc **before the annotation** and uses `@param` to document components. Name the file `Order23.java`; test with `javadoc -Xdoclint:all` on the target JDK.
 
-### Bài 7 — Package annotation
+### Exercise 7 — Package annotation
 
-Bạn có `@MyPackageMarker` do tổ chức định nghĩa với `@Target(ElementType.PACKAGE)`. Đâu là thứ tự hợp lệ trong `package-info.java`?
+You have an organization-defined `@MyPackageMarker` with `@Target(ElementType.PACKAGE)`. What is the valid order in `package-info.java`?
 
-**Đáp án:**
+**Answer:**
 
 ```java
-/// Hợp đồng API ở cấp package.
+/// Package-level API contract.
 @MyPackageMarker
 package org.example.docs;
 ```
 
-**Không** đặt documentation comment giữa annotation và `package` keyword. Ví dụ này yêu cầu `@MyPackageMarker` được định nghĩa/nhập hợp lệ; mục đích là **placement**, không phải cung cấp sẵn framework.
+**Do not** place the documentation comment between the annotation and the `package` keyword. This example requires `@MyPackageMarker` to be properly defined/imported; the goal is **placement**, not providing a pre-built framework.
 
-### Bài 8 — Kiểm tài liệu inherited
+### Exercise 8 — Checking inherited documentation
 
-Một method override có HTML documentation mặc dù source method không có comment hợp lệ.
+An overriding method has HTML documentation even though the source method has no valid comment.
 
-**Đáp án:** có thể do Javadoc **kế thừa nội dung từ supertype**. Không được dựa vào việc thấy một paragraph nào đó để khẳng định comment đặt sau `@Override` đã được nhận. Hãy kiểm tài liệu và test description cụ thể của method, đồng thời chạy `-Xlint:dangling-doc-comments`.
+**Answer:** this can happen because Javadoc **inherits content from the supertype**. Do not rely on seeing some paragraph to conclude a comment placed after `@Override` was picked up. Check the documentation and verify the method's specific description, while running `-Xlint:dangling-doc-comments`.
 
-### Bài 9 — Chọn hai công cụ kiểm tra
+### Exercise 9 — Choosing two checking tools
 
-Một dự án dùng `javadoc -Xdoclint:all` nhưng code review phát hiện `///` nằm sau annotation. Nên thêm công cụ nào?
+A project runs `javadoc -Xdoclint:all`, yet code review finds `///` placed after an annotation. Which tool should be added?
 
-**Đáp án:** bật `javac -Xlint:dangling-doc-comments` trên compilation task; khi phù hợp dùng `-Werror` để fail PR có warnings. **Giữ** `-Xdoclint:all` vì nó giải quyết nhóm chất lượng nội dung khác, và vẫn cần kiểm output HTML.
+**Answer:** enable `javac -Xlint:dangling-doc-comments` on the compilation task; when appropriate, use `-Werror` to fail PRs with warnings. **Keep** `-Xdoclint:all` because it catches a different set of content quality issues, and still inspect the HTML output.
 
-### Bài 10 — Sửa code sau khi IDE thêm annotation
+### Exercise 10 — Fixing code after an IDE adds an annotation
 
-Ban đầu có:
+Originally:
 
 ```java
-/// Đọc thông tin kết nối.
+/// Reads connection info.
 public String getConnectionInfo() {
     return "ok";
 }
 ```
 
-Một code action thêm `@Deprecated` thành:
+A code action adds `@Deprecated`, producing:
 
 ```java
 @Deprecated
-/// Đọc thông tin kết nối.
+/// Reads connection info.
 public String getConnectionInfo() {
     return "ok";
 }
 ```
 
-**Đáp án:** di chuyển comment lên **trước `@Deprecated`**. Sau đó cân nhắc có cần thêm `@deprecated` và liên kết tới API thay thế, vì annotation đánh dấu deprecated nhưng bản mô tả chưa giúp người dùng chuyển đổi.
+**Answer:** move the comment **before `@Deprecated`**. Then consider adding `@deprecated` and a link to the replacement API, because the annotation marks deprecation while the description does not yet help users migrate.
 
-### Bài 11 — Giữ mọi mô tả trong cùng một comment
+### Exercise 11 — Keeping all descriptions in one comment
 
-Chọn cách sửa khi người học thêm một `/** ... */` mới ở giữa `///` và class đã được document.
+Choose the fix when a learner inserts a new `/** ... */` between `///` and a documented class.
 
-**Đáp án:** gom nội dung vào **một** comment (chọn Markdown hoặc traditional). Hai comments không được nối tự động; chỉ comment gần declaration nhất được Javadoc sử dụng.
+**Answer:** merge the content into **one** comment (pick Markdown or traditional). Two comments are not concatenated automatically; only the comment closest to the declaration is used by Javadoc.
 
-### Bài 12 — Thực hành kiểm chứng end-to-end
+### Exercise 12 — End-to-end verification practice
 
-Chạy trên mã `DocumentationPlacement23.java` và một bản cố ý sai `BadPlacement23.java`:
+Run on `DocumentationPlacement23.java` and an intentionally wrong `BadPlacement23.java`:
 
-1. Ghi `javac --version`, `javadoc --version`.
-2. Với file đúng, chạy `javac --release 23 -Xlint:dangling-doc-comments -Werror`.
-3. Với file sai, chạy `javac --release 23 -Xlint:dangling-doc-comments`, ghi cảnh báo.
-4. Sửa ba comments đặt sai, chạy lại compile.
-5. Chạy `javadoc -Xdoclint:all -d docs`.
-6. Mở HTML và kiểm `oldSum`, `sum`, `run` và mô tả class.
-7. Tóm tắt **nguyên nhân** và **sửa chữa**; đừng chỉ chụp output “build success”.
+1. Record `javac --version`, `javadoc --version`.
+2. On the good file, run `javac --release 23 -Xlint:dangling-doc-comments -Werror`.
+3. On the bad file, run `javac --release 23 -Xlint:dangling-doc-comments`, noting warnings.
+4. Fix the three misplaced comments and re-compile.
+5. Run `javadoc -Xdoclint:all -d docs`.
+6. Open HTML and verify `oldSum`, `sum`, `run`, and the class description.
+7. Summarize **root causes** and **fixes**; do not merely screenshot "build success".
 
-**Đạt yêu cầu** khi chứng minh được comment đúng thực sự nằm trong tài liệu, comments sai bị cảnh báo/không hiển thị như mong đợi, và bạn giải thích được hai loại lint.
+**Pass criteria:** prove that valid comments actually appear in the docs, misplaced comments trigger warnings or fail to display as expected, and you can explain the two lint categories.
 
-## 14. Ma trận đánh giá chất lượng tài liệu trong một dự án thật
+## 14. Documentation quality evaluation matrix in a real project
 
-Có thể dùng checklist nghiệm thu sau khi nâng compiler, framework hoặc chuyển từ Javadoc truyền thống sang Markdown `///`.
+This acceptance checklist can be used after upgrading compilers, frameworks, or migrating from traditional Javadoc to Markdown `///`.
 
-| Tiêu chí | Bằng chứng | Rủi ro nếu bỏ qua |
+| Criterion | Evidence | Risk if skipped |
 |---|---|---|
-| JDK/doclet phù hợp | Full JDK vendor/build; `javac`/`javadoc --version` | `///` không được nhận nếu toolchain quá cũ |
-| Vị trí comment | Không có dangling warnings; review source | Documentation bị bỏ qua |
-| Tính liên tục | `///` các dòng liên tiếp, `///` rỗng khi cần | Tách nhóm, mất một phần mô tả |
-| Một comment/declaration | Không có hai doc comments gần một declaration | Chỉ comment cuối được chọn |
-| Annotation và modifiers | Documentation đứng trước annotation/modifier đầu tiên | Comment ở giữa declaration |
-| Contract đầy đủ | `@param`, `@return`, `@throws` phù hợp signature | Người dùng hiểu sai API |
-| Deprecation | `@Deprecated` và thông tin `@deprecated` đồng bộ | API cũ không có hướng migration |
-| Override/inheritance | Mô tả method override đúng, không dựa nhầm inherited text | HTML có text nhưng không đúng hành vi mới |
-| Package/module | `package-info.java`, `module-info.java` đúng vị trí | Mất API-level overview |
-| Code samples | Javadoc Markdown/fences và HTML hiển thị đúng | Ví dụ sai hoặc không đọc được |
-| Links | `{@link ...}`, references trong HTML resolve | Broken links |
-| CI | Compilation lint + doclint + HTML semantic checks | PR pass compile nhưng docs bị thiếu |
-| Tooling | Formatter/IDE code actions không chèn `///` giữa annotations | Hồi quy lặp lại |
-| Bảo mật | Không đưa secrets vào public API comments | Rò thông tin qua trang docs công khai |
+| Appropriate JDK/doclet | Full vendor/build JDK; `javac`/`javadoc --version` | `///` unrecognized if toolchain is too old |
+| Comment placement | Zero dangling warnings; source review | Documentation ignored |
+| Continuity | Contiguous `///` lines, blank `///` lines where needed | Split groups, partial description lost |
+| One comment/declaration | No two doc comments adjacent before one declaration | Only the last comment is chosen |
+| Annotations and modifiers | Documentation precedes first annotation/modifier | Comment trapped mid-declaration |
+| Complete contract | `@param`, `@return`, `@throws` match signature | Callers misunderstand the API |
+| Deprecation | `@Deprecated` and `@deprecated` info synchronized | Legacy API lacks migration guidance |
+| Override/inheritance | Override method doc is accurate, not falsely relying on inherited text | HTML displays text mismatched with new behavior |
+| Package/module | `package-info.java`, `module-info.java` properly positioned | Missing API-level overview |
+| Code samples | Javadoc Markdown/fences and HTML render cleanly | Broken or unreadable examples |
+| Links | `{@link ...}` and references resolve in HTML | Broken links |
+| CI | Compilation lint + doclint + HTML semantic checks | PR passes compile while docs are missing |
+| Tooling | Formatters/IDE code actions do not insert `///` between annotations | Recurring regressions |
+| Security | No secrets placed in public API comments | Information leaked on public docs pages |
 
-### 14.1. Vì sao code generator cũng cần quy tắc này?
+### 14.1. Why do code generators also need this rule?
 
-Một số hệ thống sinh Java source rồi sinh tiếp API docs. Nếu generator đặt `///` **sau** generated annotations, source có thể vẫn compile, nhưng Javadoc của generated types/methods sẽ thiếu. Do đó:
+Some systems generate Java source and then generate API docs. If the generator puts `///` **after** generated annotations, the source may still compile, yet Javadoc for generated types/methods will be missing. Therefore:
 
-- Generate **documentation comment trước toàn bộ annotations và modifiers**.
-- Dùng snapshot/source tests cho generator để giữ đúng order.
-- Trên output đã sinh, chạy `-Xlint:dangling-doc-comments` và `javadoc` như với code tự viết.
-- Không dùng `@SuppressWarnings` để vô hiệu lint hàng loạt trên generated code khi có thể sửa generator.
-- Khi annotation processor thay đổi version/JDK, chạy **clean build** để tránh stale generated source che lỗi placement.
+- Generate **the documentation comment before all annotations and modifiers**.
+- Use snapshot/source tests on the generator to preserve order.
+- Run `-Xlint:dangling-doc-comments` and `javadoc` on generated output just as on handwritten code.
+- Do not use `@SuppressWarnings` to disable lint wholesale on generated code when the generator can be fixed.
+- When annotation processor versions/JDKs change, run a **clean build** so stale generated source does not mask placement bugs.
 
-### 14.2. Review template ngắn
+### 14.2. Short review template
 
 ```text
-[ ] Documentation comment đứng trước annotation/modifier đầu tiên
-[ ] Không có dangling comments / comment bị ngắt nhóm
-[ ] Javadoc tags phù hợp Java signature
-[ ] @Deprecated và @deprecated đồng bộ khi API deprecated
-[ ] Javadoc compile/doclint pass trên JDK target
-[ ] HTML của public API có mô tả đúng và link hợp lệ
-[ ] IDE/code generator không di chuyển comments sau annotation
+[ ] Documentation comment precedes the first annotation/modifier
+[ ] No dangling comments / split comment groups
+[ ] Javadoc tags match the Java signature
+[ ] @Deprecated and @deprecated are synchronized when API is deprecated
+[ ] Javadoc compile/doclint pass on target JDK
+[ ] Public API HTML has accurate descriptions and valid links
+[ ] IDEs/code generators do not move comments after annotations
 ```
 
-Reviewer có thể dùng mẫu này trong pull request. Một checklist chỉ có giá trị khi CI hoặc kiểm bằng mắt cung cấp **bằng chứng thực tế**; không tự đánh dấu đạt chỉ vì `javac` đã compile.
+Reviewers can use this template in pull requests. A checklist only has value when CI or manual inspection provides **real evidence**; never mark it passed simply because `javac` compiled.
 
-## 15. Checklist ghi nhớ
+## 15. Retention checklist
 
-- [ ] Biết Javadoc Markdown `///` là tính năng **chuẩn từ Java 23** theo JEP 467, còn hiệu lực trên JDK mới.
-- [ ] Biết comment hợp lệ phải **trước phần bắt đầu của declaration**, không chỉ trước tên method.
-- [ ] Biết annotation đầu tiên, modifier đầu tiên hoặc từ khóa/type-name có thể là điểm bắt đầu declaration.
-- [ ] Đặt `///`/`/** ... */` **trước** `@Override`, `@Deprecated`, `@SuppressWarnings`, framework annotations khi có.
-- [ ] Không để comment nằm giữa hai annotations hoặc giữa modifier và type/name.
-- [ ] Hiểu Java annotations khác với Javadoc `@param`, `@return`, `@throws`, `@deprecated`.
-- [ ] Hiểu chỉ có **một documentation comment được dùng** cho mỗi declaration.
-- [ ] Không mong hai Javadoc comments đứng gần nhau được tự động ghép; dòng `///` nối phần Markdown còn dòng source trống có thể tách nhóm.
-- [ ] Biết comments trong method body không tạo mô tả API declaration.
-- [ ] Biết `package-info.java` và `module-info.java` cũng cần comment trước annotations/declaration.
-- [ ] Đặt `@Deprecated` và `@deprecated` có chủ đích, có hướng thay API cũ khi cần.
-- [ ] Biết tài liệu override có thể được kế thừa; không nhầm inherited text với comment mới.
-- [ ] Biết sử dụng `javac -Xlint:dangling-doc-comments` và `-Werror` khi policy yêu cầu.
-- [ ] Biết `javadoc -Xdoclint:all` giải quyết nhóm lỗi khác compiler lint.
-- [ ] Không tự tin chỉ với compiler success: đã mở HTML và kiểm descriptions/links.
-- [ ] Có tests cho code generator và formatter khi chúng chèn/di chuyển annotations.
-- [ ] Không dùng suppressions để giấu hàng loạt dangling comments.
-- [ ] Ưu tiên JDK còn được vendor hỗ trợ trong production, kiểm compatibility khi nâng JDK.
+- [ ] Know Markdown Javadoc `///` is a **standard feature since Java 23** under JEP 467, still supported on newer JDKs.
+- [ ] Know valid comments must **precede the start of the declaration**, not just the method name.
+- [ ] Know the first annotation, first modifier, or keyword/type-name can be the start of the declaration.
+- [ ] Place `///`/`/** ... */` **before** `@Override`, `@Deprecated`, `@SuppressWarnings`, and framework annotations when present.
+- [ ] Never place a comment between two annotations or between a modifier and type/name.
+- [ ] Understand Java annotations differ from Javadoc `@param`, `@return`, `@throws`, `@deprecated`.
+- [ ] Understand only **one documentation comment is used** per declaration.
+- [ ] Do not expect two adjacent Javadoc comments to merge automatically; `///` lines join Markdown sections whereas blank source lines split groups.
+- [ ] Know comments inside a method body do not generate API declaration descriptions.
+- [ ] Know `package-info.java` and `module-info.java` also require comments before annotations/declarations.
+- [ ] Place `@Deprecated` and `@deprecated` intentionally with replacement paths when needed.
+- [ ] Know override documentation can be inherited; do not confuse inherited text with a new comment.
+- [ ] Know how to use `javac -Xlint:dangling-doc-comments` and `-Werror` when required by policy.
+- [ ] Know `javadoc -Xdoclint:all` catches a different set of errors from compiler lint.
+- [ ] Do not rely solely on compiler success: open HTML and verify descriptions/links.
+- [ ] Have tests for code generators and formatters when they insert/move annotations.
+- [ ] Do not use suppressions to hide dangling comments wholesale.
+- [ ] Prefer vendor-supported JDKs in production and check compatibility on JDK upgrades.
 
-## 16. Tài liệu chính thức và còn được áp dụng
+## 16. Authoritative and still-applicable references
 
-1. [Oracle — JavaDoc Documentation Comment Specification (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — **Documentation Comments**, vị trí comment trước annotation/modifier/keyword, nhiều comments chỉ lấy cái gần nhất, Markdown từ Java 23.
-2. [Oracle — The `javadoc` Command (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — quy tắc association và cách dùng `javac -Xlint:dangling-doc-comments`; `-Xdoclint:all`, `-Werror`.
-3. [Oracle — The `javac` Command (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `-Xlint:dangling-doc-comments`, `-Xlint:all` và `-Werror`.
-4. [Oracle — JDK 27 Javadoc Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) — xác nhận comment vẫn phải đứng trước phần bắt đầu declaration và lint tương ứng trên JDK hiện đại.
-5. [Oracle — JDK 27 Doc Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html) — quy tắc hiện hành của standard doclet.
-6. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — bổ sung cú pháp `///` vào JDK 23; không phải preview, không thay association rule.
-7. [Oracle — Markdown in Documentation Comments (JDK 24)](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — hướng dẫn `///`, liên tục nhiều dòng, links, CommonMark và tags.
-8. [Oracle — jdk.compiler module summary (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/api/jdk.compiler/module-summary.html) — nhóm warnings `dangling-doc-comments` và khả năng suppress khi thực sự cần.
-9. [Java Language Specification — Annotations (JDK 23)](https://docs.oracle.com/javase/specs/jls/se23/html/jls-9.html) — annotation declaration, `@Target`, `@Deprecated` và `@Override` semantics.
-10. [Oracle — `java.lang.Deprecated` API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/Deprecated.html) — metadata cho deprecated declaration, khác với Javadoc text mô tả.
-11. [Oracle — JavaDoc Standard Doclet Guide (JDK 24)](https://docs.oracle.com/en/java/javase/24/javadoc/) — hướng dẫn sinh tài liệu và định dạng output.
-12. [Oracle — Java 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — mốc phát hành Javadoc Markdown và các thay đổi có thể ảnh hưởng toolchain/annotation processing.
+1. [Oracle — JavaDoc Documentation Comment Specification (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html) — **Documentation Comments**, comment placement before annotations/modifiers/keywords, multiple comments taking only the closest, Markdown from Java 23.
+2. [Oracle — The `javadoc` Command (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html) — association rules and usage of `javac -Xlint:dangling-doc-comments`; `-Xdoclint:all`, `-Werror`.
+3. [Oracle — The `javac` Command (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html) — `-Xlint:dangling-doc-comments`, `-Xlint:all`, and `-Werror`.
+4. [Oracle — JDK 27 Javadoc Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html) — confirms comments must still precede declaration start and corresponding lint on modern JDKs.
+5. [Oracle — JDK 27 Doc Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html) — current rules of the standard doclet.
+6. [OpenJDK — JEP 467: Markdown Documentation Comments](https://openjdk.org/jeps/467) — adds `///` syntax to JDK 23; not preview, does not alter association rules.
+7. [Oracle — Markdown in Documentation Comments (JDK 24)](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html) — guide to `///`, consecutive lines, links, CommonMark, and tags.
+8. [Oracle — jdk.compiler module summary (JDK 23)](https://docs.oracle.com/en/java/javase/23/docs/api/jdk.compiler/module-summary.html) — `dangling-doc-comments` warning category and suppression when genuinely needed.
+9. [Java Language Specification — Annotations (JDK 23)](https://docs.oracle.com/javase/specs/jls/se23/html/jls-9.html) — annotation declarations, `@Target`, `@Deprecated`, and `@Override` semantics.
+10. [Oracle — `java.lang.Deprecated` API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/lang/Deprecated.html) — metadata for deprecated declarations, distinct from Javadoc descriptive text.
+11. [Oracle — JavaDoc Standard Doclet Guide (JDK 24)](https://docs.oracle.com/en/java/javase/24/javadoc/) — guide to generating documentation and formatting output.
+12. [Oracle — Java 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html) — release milestone of Javadoc Markdown and changes that may affect toolchains/annotation processing.
 
-**Tóm tắt cách làm:** Đặt `///` **trước annotation đầu tiên hoặc modifier đầu tiên**, giữ một documentation comment cho mỗi declaration, bật `-Xlint:dangling-doc-comments` và `-Xdoclint:all`, rồi kiểm trang HTML do Javadoc tạo. Đó là cách bảo vệ chất lượng tài liệu khi nâng JDK và thay đổi framework/codegen.
+**Summary:** Place `///` **before the first annotation or first modifier**, keep one documentation comment per declaration, enable `-Xlint:dangling-doc-comments` and `-Xdoclint:all`, and inspect the generated HTML pages. That is how to protect documentation quality across JDK upgrades and framework/codegen changes.

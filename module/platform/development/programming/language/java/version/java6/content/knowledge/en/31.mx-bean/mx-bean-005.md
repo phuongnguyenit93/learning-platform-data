@@ -1,12 +1,12 @@
-# Đăng ký với MBeanServer và đặt ObjectName
+# Registering with MBeanServer and Naming ObjectName
 
-## 1. Bài toán: làm thế nào để JMX nhìn thấy MXBean của ứng dụng?
+## 1. Problem: how does JMX see an application's MXBean?
 
-**MXBean** là một dạng *Managed Bean* trong **Java Management Extensions (JMX)**. Nó cho phép ứng dụng công bố những **thuộc tính quản trị** (attributes), **thao tác quản lý** (operations) và, nếu thiết kế, **notifications** thông qua một giao diện rõ ràng. JMX tools/monitoring components giao tiếp với MBean qua **MBeanServer** và định danh mỗi MBean bằng một **ObjectName**.
+An **MXBean** is a form of *Managed Bean* in **Java Management Extensions (JMX)**. It allows an application to expose **management attributes**, **management operations**, and, when designed, **notifications** through a well-defined interface. JMX tools and monitoring components communicate with MBeans through **`MBeanServer`** and identify each MBean by an **`ObjectName`**.
 
-`javax.management.MXBean`, `JMX.newMXBeanProxy`, `StandardMBean` với chế độ MXBean và các khả năng liên quan đã có từ **Java 6**; những API này **vẫn được Java SE 26 duy trì**. Phần thực hành dùng Java 17+ nhưng giải thích **chỉ các cơ chế JMX còn áp dụng hiện nay**, không lấy Java 6 làm cớ khuyến nghị kỹ thuật quản lý/remote networking lỗi thời.
+`javax.management.MXBean`, `JMX.newMXBeanProxy`, `StandardMBean` in MXBean mode, and related capabilities have existed since **Java 6**; these APIs **continue to be maintained in Java SE 26**. The hands-on section uses Java 17+ while explaining **only JMX mechanisms still applicable today**, without using Java 6 as an excuse to recommend outdated management or remote networking practices.
 
-Điểm quan trọng: **tạo một object Java implement MXBean interface chưa khiến object xuất hiện trong JMX**. Cần gọi:
+Key point: **instantiating a Java object that implements an MXBean interface does not make it appear in JMX**. You must call:
 
 ~~~java
 MBeanServer mbs = ManagementFactory.getPlatformMBeanServer();
@@ -15,36 +15,36 @@ ObjectName name = new ObjectName(
 mbs.registerMBean(new Worker(), name);
 ~~~
 
-Đây là **đoạn trích**, chỉ biên dịch khi đã định nghĩa lớp `Worker` compliant và import các classes tương ứng. Sau khi đăng ký thành công, mỗi object có thể được truy vấn qua `MBeanServer` hoặc JMX tool hỗ trợ. Nếu không có connector hợp lệ/được cấp quyền, việc đăng ký **không tự động mở một HTTP endpoint hay public network port**.
+This is an **excerpt**; it compiles only once a compliant `Worker` class is defined and the corresponding classes are imported. After successful registration, the object can be queried via `MBeanServer` or supported JMX tools. Without a valid/authorized connector, registration **does not automatically open an HTTP endpoint or public network port**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **MXBean interface, implementation object, MBeanServer và ObjectName**.
-2. Chọn `ManagementFactory.getPlatformMBeanServer()` cho tiến trình thực, và `MBeanServerFactory.newMBeanServer(...)` khi cần server độc lập trong test.
-3. Biết interface `SomethingMXBean` hoặc `@MXBean`, vì sao public interface và signatures compliant quan trọng.
-4. Thiết kế ObjectName gồm **domain** và **key properties** theo namespace/identity rõ ràng.
-5. Sử dụng `ObjectName.quote(String)` cho **giá trị động**, tránh ký tự `,`, `=`, `:`, `*`, `?` tạo sai tên hoặc pattern ngoài ý muốn.
-6. Phân biệt **exact ObjectName dùng đăng ký** với **ObjectName pattern dùng query**.
-7. Gọi `registerMBean`, lấy `ObjectInstance`, kiểm tra `isRegistered`/`getAttribute`/`invoke`/`getMBeanInfo`.
-8. Truy cập MXBean qua `JMX.newMXBeanProxy` và hiểu `open type` conversion, ví dụ `Map<String,String>` thành `TabularData`.
-9. Xử lý `InstanceAlreadyExistsException`, `NotCompliantMBeanException` và cleanup bằng `unregisterMBean` đúng quyền sở hữu.
-10. Hiểu security: **ObjectName không phải authorization boundary**; các thao tác qua JMX connector được bật có thể nhạy cảm.
-11. Kiểm thử hai chương trình Java 17+ đã biên dịch và chạy thành công với stdout xác nhận được.
+1. Distinguish **MXBean interface, implementation object, MBeanServer, and ObjectName**.
+2. Choose `ManagementFactory.getPlatformMBeanServer()` for a running process, and `MBeanServerFactory.newMBeanServer(...)` when an isolated server is needed in tests.
+3. Understand `SomethingMXBean` or `@MXBean` interfaces, and why public interfaces and compliant signatures matter.
+4. Design an `ObjectName` with **domain** and **key properties** following a clear namespace/identity convention.
+5. Use `ObjectName.quote(String)` for **dynamic values**, preventing characters like `,`, `=`, `:`, `*`, and `?` from breaking the name or creating unintended patterns.
+6. Distinguish an **exact `ObjectName` used for registration** from an **`ObjectName` pattern used for queries**.
+7. Call `registerMBean`, obtain `ObjectInstance`, and verify `isRegistered`/`getAttribute`/`invoke`/`getMBeanInfo`.
+8. Access MXBeans via `JMX.newMXBeanProxy` and understand `open type` conversion, such as `Map<String,String>` to `TabularData`.
+9. Handle `InstanceAlreadyExistsException`, `NotCompliantMBeanException`, and clean up with `unregisterMBean` respecting ownership.
+10. Understand security: **`ObjectName` is not an authorization boundary**; operations exposed over an enabled JMX connector can be sensitive.
+11. Test two compiled, runnable Java 17+ programs with verifiable stdout.
 
 ~~~text
-      Ứng dụng Java
+      Java Application
             |
             +--> public MXBean interface  (management contract)
             |       getState(), getCount(), reset()...
             |
-            +--> implementation object  (trạng thái thật)
+            +--> implementation object  (actual state)
             |       Worker implements WorkerMetrics
             |
             +--> MBeanServer
                     |
-                    +-- ObjectName exact:
+                    +-- exact ObjectName:
                     |     com.example.app:type=Worker,name=payments
                     |
                     +-- registerMBean(object, objectName)
@@ -60,33 +60,33 @@ Sau bài này, bạn có thể:
                          Optional authorized JMX tools
 ~~~
 
-## 2. Bốn thành phần không được nhầm với nhau
+## 2. Four components that must not be confused
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **MXBean interface** | Xác định phần trạng thái và hành vi được quản lý | `WorkerMetrics` gắn `@MXBean` |
-| **Implementation** | Đối tượng Java cung cấp giá trị thật, logic thread-safe | `new Worker()` |
-| **MBeanServer** | Registry + management gateway trong JVM | `ManagementFactory.getPlatformMBeanServer()` |
-| **ObjectName** | Tên định danh một MBean trong một MBeanServer | `com.example.app:type=Worker,name=payments` |
-| **MXBean proxy** | Giao diện Java phía management client | `JMX.newMXBeanProxy(server, name, WorkerMetrics.class)` |
-| **Open types** | Định dạng chuyển đổi dữ liệu tương thích JMX clients | `CompositeData`, `TabularData` |
-| **MBeanServerConnection** | Giao diện chung cho access local hoặc remote | `MBeanServer` extends `MBeanServerConnection` |
+| **MXBean interface** | Defines the managed state and behavior | `WorkerMetrics` annotated `@MXBean` |
+| **Implementation** | Java object providing real values and thread-safe logic | `new Worker()` |
+| **MBeanServer** | Registry + management gateway in the JVM | `ManagementFactory.getPlatformMBeanServer()` |
+| **ObjectName** | Identifier of an MBean inside an `MBeanServer` | `com.example.app:type=Worker,name=payments` |
+| **MXBean proxy** | Client-side Java interface view | `JMX.newMXBeanProxy(server, name, WorkerMetrics.class)` |
+| **Open types** | Data conversion format compatible with JMX clients | `CompositeData`, `TabularData` |
+| **MBeanServerConnection** | Common interface for local or remote access | `MBeanServer` extends `MBeanServerConnection` |
 
-Một `MBeanServer` có thể có nhiều MXBeans cùng interface nhưng khác `ObjectName`. Ngược lại, một `ObjectName` cụ thể chỉ định danh **một registered MBean tại một thời điểm trong cùng server**. Không được suy rằng cùng ObjectName ở hai JVMs hoặc hai MBeanServers khác nhau là cùng object; namespace của nó là **per MBeanServer**.
+An `MBeanServer` can hold multiple MXBeans sharing the same interface with different `ObjectName`s. Conversely, a concrete `ObjectName` identifies **one registered MBean at a time within the same server**. Never assume the same `ObjectName` across two JVMs or two different `MBeanServer`s refers to the same object; its namespace is **per `MBeanServer`**.
 
-### 2.1. Registration khác publication qua network
+### 2.1. Registration differs from network publication
 
-`registerMBean(...)` đưa MBean vào registry trong JVM. Nó **không tự** cấu hình public JMX remote connector, TLS hoặc authentication. Nếu một connector/adaptor đã được gắn vào MBeanServer, các attributes/operations được công bố có thể truy cập từ các clients được connector cho phép. Vì vậy kiểm soát access **phải được thiết kế từ lúc tạo management interface**, không đợi đến khi mở remote port.
+`registerMBean(...)` places an MBean into an in-JVM registry. It **does not automatically** configure a public JMX remote connector, TLS, or authentication. If a connector/adaptor is attached to the `MBeanServer`, published attributes/operations become accessible to clients authorized by that connector. Therefore, access control **must be designed when creating the management interface**, not postponed until a remote port is opened.
 
-### 2.2. MXBean khác Standard MBean như thế nào?
+### 2.2. How does an MXBean differ from a Standard MBean?
 
-Một **Standard MBean** thường tuân naming `SomethingMBean` và exposure các Java types theo MBean rules. **MXBean** tập trung vào khả năng chuyển Java types được chấp nhận sang **JMX open types**, giúp clients ở JVM/version khác nhau đọc dữ liệu mà không nhất thiết tải class riêng của model.
+A **Standard MBean** typically follows `SomethingMBean` naming and exposes Java types per MBean rules. An **MXBean** focuses on converting supported Java types into **JMX open types**, enabling clients on different JVMs or versions to read data without needing custom model classes.
 
-Ví dụ `Map<String,String>` được MXBean chuyển thành một dạng **`TabularData`** khi đọc qua `MBeanServer.getAttribute`; khi đi qua typed `JMX.newMXBeanProxy`, Java client có thể nhận lại `Map<String,String>` theo contract tương ứng. Bài test thứ hai xác nhận chính xác hiện tượng này.
+For example, `Map<String,String>` is converted by MXBean into a form of **`TabularData`** when read via `MBeanServer.getAttribute`; when accessed via a typed `JMX.newMXBeanProxy`, the Java client receives `Map<String,String>` back per the contract. The second test program verifies this exact behavior.
 
-### 2.3. API module Java hiện đại
+### 2.3. Modern Java API module
 
-JMX APIs nằm ở **module `java.management`**:
+The JMX APIs reside in **module `java.management`**:
 
 ~~~java
 module com.example.monitoring {
@@ -94,14 +94,14 @@ module com.example.monitoring {
 }
 ~~~
 
-Đây là **đoạn khai báo module-info.java minh họa**, không phải chương trình runnable. Khi dùng classpath và JDK 17+, module `java.management` thông thường có thể được resolved mặc định; hai chương trình độc lập ở bài này biên dịch bằng `javac --release 17` và không cần thêm thư viện bên thứ ba.
+This is an **illustrative `module-info.java` declaration**, not a runnable program. When using the classpath on JDK 17+, the `java.management` module is resolved by default; both standalone programs in this lesson compile with `javac --release 17` and require no third-party libraries.
 
-## 3. Nhận diện MXBean interface: convention và @MXBean
+## 3. Recognizing an MXBean interface: convention and `@MXBean`
 
-JMX nhận diện một interface như MXBean khi:
+JMX recognizes an interface as an MXBean when:
 
-- Đó là **public interface** có tên kết thúc bằng `MXBean`, ví dụ `QueueMetricsMXBean`, và không gắn `@MXBean(false)`; **hoặc**
-- Interface được đánh dấu **`@MXBean` / `@MXBean(true)`** cho phép tên khác quy ước, ví dụ `WorkerMetrics`.
+- It is a **public interface** whose name ends with `MXBean`, such as `QueueMetricsMXBean`, and does not carry `@MXBean(false)`; **or**
+- The interface is annotated with **`@MXBean` / `@MXBean(true)`**, allowing names outside the convention, such as `WorkerMetrics`.
 
 ~~~java
 import javax.management.MXBean;
@@ -114,7 +114,7 @@ public interface WorkerMetrics {
 }
 ~~~
 
-Đây là **đoạn trích** của management interface, không phải file độc lập cùng main. `@MXBean` đặt ở **interface**, không đơn thuần đánh dấu implementation class rồi mong mọi public method trở thành management operation.
+This is an **excerpt** of a management interface, not a standalone file with `main`. `@MXBean` goes on the **interface**—do not simply annotate an implementation class and expect every public method to become a management operation.
 
 ### 3.1. Naming convention
 
@@ -125,22 +125,22 @@ public interface QueueStatsMXBean {
 }
 ~~~
 
-Interface public và hậu tố `MXBean` được JMX nhận diện mà không cần annotation, nếu signatures tuân rules. Nhưng nếu muốn tên interface thông thường hoặc một class implement nhiều interfaces, dùng `@MXBean` và/hoặc `StandardMBean(..., true)` để quản lý sự rõ ràng.
+A public interface with the `MXBean` suffix is recognized by JMX without an annotation, provided its signatures follow the rules. However, if you want an ordinary interface name or a class implementing multiple interfaces, use `@MXBean` and/or `StandardMBean(..., true)` to keep the selection explicit.
 
-### 3.2. Attribute và operation mapping
+### 3.2. Attribute and operation mapping
 
-Theo quy tắc JMX:
+According to JMX rules:
 
 | Java interface method | JMX exposure |
 | --- | --- |
 | `long getProcessedCount()` | Readable attribute `ProcessedCount` |
 | `String getState()` | Readable attribute `State` |
 | `boolean isHealthy()` | Boolean attribute `Healthy` |
-| `void setLimit(int value)` | Writable attribute `Limit` nếu có getter tương ứng hoặc theo accessor rules |
+| `void setLimit(int value)` | Writable attribute `Limit` if paired with a matching getter or per accessor rules |
 | `void reset()` | Operation `reset` |
-| `void recordProcessed(long n)` | Operation `recordProcessed` với argument `long` |
+| `void recordProcessed(long n)` | Operation `recordProcessed` with argument `long` |
 
-Ví dụ:
+Example:
 
 ~~~java
 Object state = server.getAttribute(name, "State");
@@ -149,74 +149,74 @@ server.invoke(name, "recordProcessed", new Object[] {2L},
         new String[] {"long"});
 ~~~
 
-**Đoạn trích**, tên attribute từ getter **không bao gồm tiền tố `get`**. `invoke` yêu cầu chữ ký Java type chính xác; `"long"` cho primitive, không phải `"java.lang.Long"`. Dùng `JMX.newMXBeanProxy` sẽ dễ bảo trì hơn so với tự viết strings cho mọi attributes/operations nếu client có management interface.
+**Excerpt:** the attribute name derived from a getter **excludes the `get` prefix**. `invoke` requires the exact Java type signature: `"long"` for the primitive, not `"java.lang.Long"`. Using `JMX.newMXBeanProxy` is easier to maintain than writing raw string names for every attribute and operation when the client has the management interface.
 
-### 3.3. Method return/parameter types phải MXBean-compliant
+### 3.3. Method return/parameter types must be MXBean-compliant
 
-Các kiểu Java được MXBean chuyển sang JMX open types theo rules chính thức: primitives/boxed types, String, một số collections/maps, enums và bean-like composite classes khi thỏa điều kiện mapping/reconstruction. Không trả một arbitrary object graph/cyclic model, JDBC Connection, Thread hay private business domain type không chuyển đổi được rồi mong nó tự serializable.
+Java types are converted by MXBean into JMX open types per the official rules: primitives/boxed types, `String`, certain collections/maps, enums, and bean-like composite classes that satisfy mapping/reconstruction rules. Do not return arbitrary/cyclic object graphs, JDBC `Connection`s, `Thread`s, or unconvertible private business domain types expecting automatic serialization.
 
-**Không nên lộ secrets** như access tokens, password, keystore contents, heap dump raw hoặc PII qua attributes, dù getter trả String hợp lệ. JMX là bề mặt quản lý có thể có remote access khi được bật.
+**Never expose secrets** such as access tokens, passwords, keystore contents, raw heap dumps, or PII via attributes, even though a getter returning `String` is valid. JMX is a management surface that may be accessed remotely when enabled.
 
-### 3.4. Kiểm tra interface nhận diện bằng API
+### 3.4. Checking interface recognition via API
 
 ~~~java
 boolean isMXBean = JMX.isMXBeanInterface(WorkerMetrics.class);
 ~~~
 
-Đoạn trích. `true` xác nhận interface được xem như MXBean interface theo naming/annotation, **chưa** đảm bảo implementation class hợp lệ, mọi types có mapping hay object đã được đăng ký. Dùng `registerMBean`/`getMBeanInfo` và integration tests để kiểm tra toàn bộ hợp đồng.
+Excerpt. `true` confirms the interface qualifies as an MXBean interface by naming/annotation; it **does not** guarantee the implementation class is valid, all types are mappable, or an object has been registered. Use `registerMBean`/`getMBeanInfo` and integration tests to validate the full contract.
 
-## 4. Chọn MBeanServer: platform dùng chung hay server độc lập?
+## 4. Choosing an `MBeanServer`: shared platform or isolated server?
 
-### 4.1. Platform MBeanServer cho service đang chạy
+### 4.1. Platform `MBeanServer` for a running service
 
 ~~~java
 MBeanServer server = ManagementFactory.getPlatformMBeanServer();
 ~~~
 
-Đây là lựa chọn thông thường cho ứng dụng muốn bổ sung application metrics/management vào cùng server chứa các JVM/platform MXBeans. Lần đầu gọi, `ManagementFactory.getPlatformMBeanServer()` tạo server và đăng ký các platform management MBeans; các lần gọi tiếp theo trong **cùng JVM** nhận reference của **platform MBeanServer** đã chia sẻ.
+This is the standard choice for an application adding metrics/management into the same server hosting JVM/platform MXBeans. On the first call, `ManagementFactory.getPlatformMBeanServer()` creates the server and registers platform management MBeans; subsequent calls within the **same JVM** return a reference to that shared **platform `MBeanServer`**.
 
-Ưu điểm:
-- Các công cụ JMX có quyền truy cập vào platform MBeanServer có thể nhìn thấy JVM metrics và application MXBeans trong một nơi.
-- Một management connection có thể truy vấn application và JVM measurements.
-- Không cần tự tạo server riêng cho từng component.
+Advantages:
+- JMX tools with access to the platform `MBeanServer` can view both JVM metrics and application MXBeans in one place.
+- A single management connection can query both application and JVM measurements.
+- No need to create separate servers per component.
 
-Lưu ý:
-- **Namespace chung trong một JVM**: các libraries/components có thể dùng cùng ObjectName.
-- Không ghi đè MBeans thuộc `java.lang` hoặc domain của framework khác.
-- Module/redeploy/restart trong cùng process cần cleanup tránh collisions.
-- Đăng ký không tự mở remote connector, nhưng khi connector có sẵn, các MBeans mới cũng nằm trong bề mặt quản lý của nó.
+Cautions:
+- **Shared namespace within one JVM**: libraries/components could collide on `ObjectName`s.
+- Never overwrite MBeans in `java.lang` or another framework's domain.
+- Module/redeploy/restart cycles in the same process must clean up to avoid collisions.
+- Registration does not open a remote connector automatically, yet when a connector is present, newly registered MBeans fall within its management surface.
 
-### 4.2. MBeanServerFactory.newMBeanServer cho test cô lập
+### 4.2. `MBeanServerFactory.newMBeanServer` for isolated tests
 
 ~~~java
 MBeanServer isolated = MBeanServerFactory.newMBeanServer("training");
 ~~~
 
-Đây là đoạn trích dùng **server riêng**, không đăng ký vào danh sách global servers do factory quản lý như `createMBeanServer`. `"training"` ở đây là **default domain** của MBeanServer, **không hạn chế** các domain mà MBeans bên trong có thể dùng. Bài test thứ hai dùng server cô lập để có kết quả query count xác định, không phụ thuộc platform MBeans của process.
+This snippet uses a **private server**, not registered in the factory's global list of created servers like `createMBeanServer`. Here `"training"` is the **`MBeanServer`'s default domain**, and **does not restrict** which domains MBeans inside it may use. The second test program uses an isolated server so query counts are deterministic and independent of the process's platform MBeans.
 
-### 4.3. createMBeanServer so với newMBeanServer
+### 4.3. `createMBeanServer` vs. `newMBeanServer`
 
-| Factory | Ý nghĩa |
+| Factory | Meaning |
 | --- | --- |
-| `MBeanServerFactory.createMBeanServer(domain)` | Tạo server và giữ reference trong danh sách do factory quản lý |
-| `MBeanServerFactory.newMBeanServer(domain)` | Tạo server mà factory **không giữ reference** như server created |
-| `ManagementFactory.getPlatformMBeanServer()` | Platform singleton quản lý JVM MXBeans, dùng chung process |
+| `MBeanServerFactory.createMBeanServer(domain)` | Creates a server and retains a reference in the factory-managed list |
+| `MBeanServerFactory.newMBeanServer(domain)` | Creates a server without **retaining a reference** in the factory's created-servers list |
+| `ManagementFactory.getPlatformMBeanServer()` | Platform singleton managing JVM MXBeans, shared across the process |
 
-Không đồng nhất một server riêng với platform server. MBeans đăng ký ở isolated server **không tự xuất hiện** khi bạn query platform server.
+Do not equate a private server with the platform server. MBeans registered in an isolated server **do not appear** when querying the platform server.
 
-### 4.4. Default domain không phải security domain
+### 4.4. Default domain is not a security domain
 
-Nếu ObjectName có domain rỗng trong vài trường hợp, MBeanServer có thể áp default domain. Nhưng ứng dụng thực tế nên dùng **domain tường minh** để tránh registry names khó dự đoán. Domain như `com.example.inventory` là **namespace**, không phải firewall, credential scope hay đơn vị cách ly đa tenant.
+If an `ObjectName` has an empty domain in certain cases, `MBeanServer` may apply the default domain. However, real applications should always specify an **explicit domain** to avoid unpredictable registry names. A domain like `com.example.inventory` is a **namespace**, not a firewall, credential scope, or multi-tenant isolation boundary.
 
-## 5. ObjectName: cú pháp và danh tính của MBean
+## 5. `ObjectName`: syntax and MBean identity
 
-Một ObjectName có dạng:
+An `ObjectName` has the form:
 
 ~~~text
 domain:key1=value1,key2=value2,...
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 com.example.monitoring:type=Worker,name=payments,instance=primary
@@ -224,27 +224,27 @@ com.example.monitoring:type=Queue,name=invoices,region=apac
 com.example.monitoring:type=DatabasePool,name=orders,instance=west-1
 ~~~
 
-- **Domain**: namespace, thường dùng reverse-DNS-style để giảm collision.
-- **Key properties**: cặp key=value cho biết `type`, `name`, `instance`, `region`, `tenant` đã được thiết kế.
-- Domain và keys/values có ràng buộc cú pháp; không ghép input tự do vào bất kỳ vị trí nào.
-- Trật tự các key properties về **định danh** không quan trọng: canonical representation sẽ sắp xếp chúng.
+- **Domain**: namespace, typically reverse-DNS-style to reduce collisions.
+- **Key properties**: `key=value` pairs specifying designed dimensions such as `type`, `name`, `instance`, `region`, or `tenant`.
+- Domains and keys/values have syntax constraints; never concatenate arbitrary input anywhere unchecked.
+- Order of key properties does not affect **identity**: the canonical representation sorts them.
 
-### 5.1. Reverse-DNS namespace là convention hữu ích
+### 5.1. Reverse-DNS namespace is a helpful convention
 
-Oracle khuyến nghị bắt đầu domain bằng reverse DNS của tổ chức, ví dụ `com.example.monitoring`, để tránh collisions. Trong bài dùng `com.example.lesson` và `com.example.training`, chỉ là các domain minh họa. Khi triển khai thật, chọn domain của tổ chức/project và quy ước key cố định; đừng lạm dụng `java.lang` để đặt MBean ứng dụng.
+Oracle recommends starting the domain with the organization's reverse DNS, e.g., `com.example.monitoring`, to prevent collisions. This lesson uses `com.example.lesson` and `com.example.training` solely as illustrative domains. In real deployments, choose your organization/project domain and fixed key conventions; never place application MBeans under `java.lang`.
 
-### 5.2. ObjectName exact và pattern khác nhau
+### 5.2. Exact `ObjectName` vs. pattern `ObjectName`
 
-`ObjectName` có thể biểu diễn:
-- **Exact name** dùng `registerMBean(object, name)`.
-- **Pattern** dùng `queryNames(pattern, null)` hoặc query MBeans.
+An `ObjectName` can represent:
+- An **exact name** used with `registerMBean(object, name)`.
+- A **pattern** used with `queryNames(pattern, null)` or MBean queries.
 
-Các ký tự wildcard:
-- `*`: khớp một chuỗi (có thể rỗng);
-- `?`: khớp một ký tự;
-- dấu `,*` trong key-property list: pattern cho phép **thêm properties** khác.
+Wildcard characters:
+- `*`: matches a string (possibly empty);
+- `?`: matches a single character;
+- `,*` in the key-property list: pattern allows **additional properties**.
 
-Ví dụ:
+Examples:
 
 ~~~text
 com.example.monitoring:type=Worker,name=payments
@@ -254,9 +254,9 @@ com.example.monitoring:*
 *:* 
 ~~~
 
-Dòng thứ nhất là exact name. Ba dòng tiếp là pattern từ hẹp đến rộng theo cú pháp; `*:*` là wildcard mọi domains/properties. **Không bao giờ dùng một query pattern làm registration identity**.
+The first line is an exact name. The next three lines are patterns from narrow to broad per syntax; `*:*` matches all domains and properties. **Never use a query pattern as a registration identity.**
 
-### 5.3. isPattern() nên là assertion trước đăng ký
+### 5.3. `isPattern()` should be asserted before registration
 
 ~~~java
 ObjectName exact = new ObjectName(
@@ -266,9 +266,9 @@ if (exact.isPattern()) {
 }
 ~~~
 
-**Đoạn trích**. Nó bảo vệ một số lỗi xây tên động, nhưng cần thêm validation cho domain/key values và ownership. MBeanServer cũng kiểm tra validity/compliance khi đăng ký.
+**Excerpt**. It guards against certain dynamic name construction bugs, though you still need validation for domain/key values and ownership. `MBeanServer` also checks validity and compliance at registration time.
 
-### 5.4. QueryNames cho tập MBeans
+### 5.4. `queryNames` for sets of MBeans
 
 ~~~java
 Set<ObjectName> found = server.queryNames(
@@ -276,9 +276,9 @@ Set<ObjectName> found = server.queryNames(
         null);
 ~~~
 
-**Đoạn trích**, cần import `java.util.Set`. Pattern `type=Worker,*` match các names có key `type=Worker` và có thể có thêm key properties như `name` hoặc `instance`. **Nếu bỏ `,*`**, một pattern chỉ có `type=Worker` có thể bị giới hạn theo danh sách properties, nên không suy rằng nó luôn match mọi Worker đã có nhiều properties.
+**Excerpt**, requiring `import java.util.Set`. Pattern `type=Worker,*` matches names with `type=Worker` that may also carry additional key properties like `name` or `instance`. **If you omit `,*`**, a pattern containing only `type=Worker` matches only the exact property list, so do not assume it matches every `Worker` that carries extra properties.
 
-### 5.5. Canonical order và equals
+### 5.5. Canonical order and `equals`
 
 ~~~java
 ObjectName a = new ObjectName(
@@ -289,11 +289,11 @@ boolean same = a.equals(b); // true.
 String canonical = a.getCanonicalName();
 ~~~
 
-Đây là đoạn trích. `ObjectName.equals` dựa trên **canonical form**; thứ tự properties không phân biệt identity. Không dùng raw `ObjectName.toString()` rồi tự so sánh chuỗi để quyết định một tên có giống tên khác hay không. `getCanonicalName()` sắp xếp properties theo thứ tự lexical để ổn định; có thể dùng cho logging/registry keys.
+Excerpt. `ObjectName.equals` is based on **canonical form**; property order does not distinguish identity. Never compare raw `ObjectName.toString()` strings to check whether two names are equal. `getCanonicalName()` sorts properties lexically for stability and can be used for logging or registry keys.
 
-## 6. ObjectName.quote: biến dữ liệu thành tên an toàn
+## 6. `ObjectName.quote`: turning data into safe names
 
-Đây là phần dễ phát sinh bug nhất nếu **instance ID, queue name hoặc tenant ID** có ký tự đặc biệt. Ví dụ tên logic:
+This is the easiest area to introduce bugs when an **instance ID, queue name, or tenant ID** contains special characters. For example, logical names:
 
 ~~~text
 billing,primary
@@ -303,15 +303,15 @@ north:prod
 worker\name
 ~~~
 
-Nếu nối trực tiếp vào:
+If concatenated directly into:
 
 ~~~java
-// SAI: dấu phẩy và wildcard có thể đổi ý nghĩa ObjectName.
+// WRONG: commas and wildcards can alter the ObjectName's meaning.
 ObjectName wrong = new ObjectName(
         "com.example.app:type=Worker,name=" + userSuppliedName);
 ~~~
 
-Đoạn phản ví dụ. `userSuppliedName` chứa dấu phẩy có thể làm parser nghĩ một key property mới, hoặc ký tự `*`/`?` tạo **pattern**. Đối với **giá trị** key-property, dùng:
+Counter-example. A `userSuppliedName` containing a comma can trick the parser into seeing a new key property, or `*`/`?` can turn it into a **pattern**. For key-property **values**, use:
 
 ~~~java
 String logicalName = "billing,primary";
@@ -320,9 +320,9 @@ ObjectName name = new ObjectName(
         + ObjectName.quote(logicalName));
 ~~~
 
-`ObjectName.quote` tự bọc value trong dấu nháy kép và escape các ký tự đặc biệt (`"`, backslash, `*`, `?`, newline) để chúng trở thành **literal data**. Sau đó kiểm tra `name.isPattern()==false`. **Chỉ dùng quote cho value**, không cho domain hoặc property key; những phần đó do code cố định/validate.
+`ObjectName.quote` wraps the value in double quotes and escapes special characters (`"`, backslash, `*`, `?`, newline) so they become **literal data**. Then verify `name.isPattern()==false`. **Use `quote` only for values**, never for the domain or property keys; those parts must come from fixed/validated code.
 
-### 6.1. Đọc lại giá trị quoted
+### 6.1. Reading back a quoted value
 
 ~~~java
 String stored = name.getKeyProperty("name");
@@ -330,11 +330,11 @@ String logical = ObjectName.unquote(stored);
 boolean same = "billing,primary".equals(logical);
 ~~~
 
-**Đoạn trích.** Nếu key property chứa quoted representation, `getKeyProperty(...)` có thể trả chuỗi còn dấu quote/escape, và `ObjectName.unquote` giúp lấy lại original value khi bạn biết nó được tạo bằng `quote`. Không gọi `unquote` mù quáng lên một unquoted property value, vì method có thể ném `IllegalArgumentException`.
+**Excerpt.** When a key property holds a quoted representation, `getKeyProperty(...)` returns the string still containing quotes/escapes, and `ObjectName.unquote` recovers the original value when you know it was produced by `quote`. Never call `unquote` blindly on an unquoted property value, as it can throw `IllegalArgumentException`.
 
-### 6.2. Wildcard trong quoted value
+### 6.2. Wildcards inside a quoted value
 
-Một tên logic `daily,*?` phải được hiểu **literal** khi đăng ký, không phải “mọi task tên daily...”. Bài test thứ hai tạo:
+A logical name `daily,*?` must be treated as **literal** when registered, not “every task named daily...”. The second test program constructs:
 
 ~~~java
 String original = "daily,*?";
@@ -346,19 +346,19 @@ if (name.isPattern()) {
 }
 ~~~
 
-`ObjectName.quote` escape `*` và `?` bên trong quote, nên `isPattern()==false`. Lưu ý **chỉ bọc value bằng dấu nháy không đủ** nếu bạn tự nối chuỗi vì `*`/`?` chưa được escape có thể vẫn được hiểu là wildcard theo grammar. Hãy dùng **API `ObjectName.quote`**, không tự viết escaping.
+`ObjectName.quote` escapes `*` and `?` inside the quotes, so `isPattern()==false`. Note that **simply wrapping a value in double quotes is not enough** if you concatenate manually, because unescaped `*`/`?` inside quotes are still interpreted as wildcards by the grammar. Always use the **`ObjectName.quote` API** rather than hand-rolling escaping.
 
-### 6.3. Tránh nhồi sensitive data vào ObjectName
+### 6.3. Avoid stuffing sensitive data into `ObjectName`
 
-ObjectName dễ được liệt kê bằng `queryNames` và management tools. Vì vậy:
-- Không dùng password, session ID, bearer token hoặc customer email làm ObjectName.
-- Với tenant IDs nhạy cảm, dùng stable surrogate ID không tiết lộ PII.
-- Không tạo hàng triệu ObjectNames theo từng request; mỗi registered MBean là quản trị object, có lifecycle và metadata.
-- Hạn chế việc cho client input trực tiếp tạo key/value ngay cả khi đã quote: quoted data vẫn có thể gây memory/cardinality explosion.
+`ObjectName`s are easily enumerated via `queryNames` and management tools. Therefore:
+- Never use passwords, session IDs, bearer tokens, or customer emails in `ObjectName`s.
+- For sensitive tenant IDs, use a stable surrogate ID that reveals no PII.
+- Never create millions of `ObjectName`s per request; each registered MBean is a management object with lifecycle and metadata.
+- Restrict allowing client input to directly generate keys/values even when quoted: quoted data can still trigger memory or cardinality explosions.
 
-### 6.4. Domain và key names nên cố định
+### 6.4. Domains and key names should be fixed
 
-Một helper nhận data có thể làm:
+An input-accepting helper can do:
 
 ~~~java
 static ObjectName workerName(String logicalId)
@@ -373,21 +373,21 @@ static ObjectName workerName(String logicalId)
 }
 ~~~
 
-Đây là **đoạn trích**, cần import `javax.management.*`. Nó là ví dụ giới hạn kích thước/empty name; trong production còn có thể cần whitelist/normalization business IDs, stable namespace versioning và không đưa PII vào name. Đừng cho một input thay đổi `domain`, `type` hay property keys nếu không thực sự có một quản lý registry policy rõ ràng.
+This is an **excerpt**, requiring `import javax.management.*`. It illustrates length/blankness bounds; production code may also need allowlisting/normalization of business IDs, stable namespace versioning, and stripping PII. Never let input alter the `domain`, `type`, or property keys unless governed by an explicit registry policy.
 
-## 7. Luồng đăng ký và hủy đăng ký chính xác
+## 7. Proper registration and unregistration flow
 
-Các bước điển hình:
+Typical steps:
 
-1. Định nghĩa **public MXBean interface** compliant.
-2. Tạo implementation với state an toàn khi nhiều threads gọi.
-3. Xác định đúng MBeanServer (platform hoặc isolated theo mục đích).
-4. Xây **exact ObjectName** với domain/key convention đã kiểm tra.
-5. Có thể gọi `isRegistered` để đưa ra lỗi thân thiện, nhưng **không coi đó là khóa concurrency**.
-6. Gọi `registerMBean(instance, name)` và nhận `ObjectInstance`.
-7. Truy cập bằng `getAttribute`, `invoke`, `getMBeanInfo` hoặc `JMX.newMXBeanProxy`.
-8. Khi component dừng, **unregister đúng MBean mà component đã register**.
-9. Đóng các resources riêng của implementation (executors, files, connections) theo lifecycle riêng.
+1. Define a compliant **public MXBean interface**.
+2. Create an implementation whose state is safe under concurrent calls from multiple threads.
+3. Select the right `MBeanServer` (platform or isolated as appropriate).
+4. Construct an **exact `ObjectName`** following a verified domain/key convention.
+5. Optionally call `isRegistered` to emit a friendly error, **without treating it as a concurrency lock**.
+6. Call `registerMBean(instance, name)` and receive `ObjectInstance`.
+7. Access via `getAttribute`, `invoke`, `getMBeanInfo`, or `JMX.newMXBeanProxy`.
+8. When the component stops, **unregister only the MBean owned by that component**.
+9. Close the implementation's own resources (executors, files, connections) in its own lifecycle.
 
 ~~~text
 Create implementation
@@ -398,9 +398,9 @@ Build exact ObjectName
          v
 MBeanServer.registerMBean
          |
-         +---- InstanceAlreadyExistsException --> không ghi đè ownership khác
+         +---- InstanceAlreadyExistsException --> do not overwrite another owner
          |
-         +---- NotCompliantMBeanException -----> sửa MXBean contract
+         +---- NotCompliantMBeanException -----> fix MXBean contract
          |
          v
 ObjectInstance (registered)
@@ -416,7 +416,7 @@ Application/component shutdown
 unregisterMBean / release resources
 ~~~
 
-### 7.1. registerMBean() nhận pre-existing object
+### 7.1. `registerMBean()` takes a pre-existing object
 
 ~~~java
 ObjectInstance result = server.registerMBean(
@@ -424,20 +424,20 @@ ObjectInstance result = server.registerMBean(
 ObjectName actual = result.getObjectName();
 ~~~
 
-**Đoạn trích.** `registerMBean` không tạo instance từ class name; instance đã được ứng dụng tạo. Nếu muốn factory tạo từ class name có `createMBean`, đó là một API khác có thêm requirements về classloading/constructors; với dependency-injected applications, `registerMBean` thường đơn giản và minh bạch hơn.
+**Excerpt.** `registerMBean` does not instantiate a class by name; the instance is already constructed by the application. If you want the server to instantiate from a class name, `createMBean` is a separate API with extra classloading/constructor requirements; for dependency-injected applications, `registerMBean` is typically simpler and clearer.
 
-### 7.2. Phải bảo vệ duplicate identity
+### 7.2. Guarding against duplicate identity
 
-Nếu hai components cùng đăng ký:
+If two components register the same name:
 
 ~~~java
 server.registerMBean(first, sameName);
 server.registerMBean(second, sameName);
 ~~~
 
-Lần thứ hai phải chịu **`InstanceAlreadyExistsException`** nếu tên đã có. Không tự gọi `unregisterMBean(sameName)` để “giải phóng” nếu không biết chắc đó là MBean do component của mình sở hữu: có thể xóa management bean của module khác.
+The second call must fail with **`InstanceAlreadyExistsException`** if the name is already taken. Never blindly call `unregisterMBean(sameName)` to “clear” it unless you know for certain your component owns that MBean: you could delete another module's management bean.
 
-### 7.3. isRegistered() là preflight, không atomic reservation
+### 7.3. `isRegistered()` is a preflight check, not an atomic reservation
 
 ~~~java
 if (!server.isRegistered(name)) {
@@ -445,39 +445,39 @@ if (!server.isRegistered(name)) {
 }
 ~~~
 
-Đây là đoạn minh họa **có race**: giữa lúc `isRegistered` trả false và `registerMBean`, worker khác có thể đăng ký tên đó. Vì vậy `registerMBean`/`InstanceAlreadyExistsException` mới là điểm phân xử cuối cùng. Nếu cần idempotent startup, thiết kế owner registry, lifecycle coordination và kiểm tra identity rõ thay vì “catch mọi exception rồi coi như thành công”.
+This snippet illustrates a **race condition**: between `isRegistered` returning false and `registerMBean`, another worker may register that name. Thus `registerMBean`/`InstanceAlreadyExistsException` is the final arbiter. For idempotent startup, design an owner registry, lifecycle coordination, and explicit identity checks rather than “catching every exception and pretending success”.
 
-### 7.4. Registration callbacks và exception bất ngờ
+### 7.4. Registration callbacks and unexpected exceptions
 
-MBean có thể implement `MBeanRegistration` với các lifecycle hooks:
+An MBean can implement `MBeanRegistration` for lifecycle hooks:
 - `preRegister`, `postRegister`;
 - `preDeregister`, `postDeregister`.
 
-Theo Javadoc `MBeanServer.registerMBean`, nếu `postRegister` ném runtime exception thì **có trường hợp registration đã thành công mặc dù method ném exception**. Điều này làm chiến lược retry một cách mù quáng trở nên nguy hiểm: sau lỗi không rõ, kiểm tra trạng thái và owner trước khi retry/cleanup. Các ví dụ bài này **không implement registration hooks**, nên không có trường hợp đó trong fixture.
+Per the `MBeanServer.registerMBean` Javadoc, if `postRegister` throws a runtime exception, **registration may still have succeeded even though the method threw an exception**. This makes blind retry strategies dangerous: after an unexpected error, inspect the actual state and ownership before retrying or cleaning up. The examples in this lesson **do not implement registration hooks**, so that case does not occur in the fixtures.
 
-### 7.5. unregisterMBean() không đồng nghĩa close toàn bộ service
+### 7.5. `unregisterMBean()` does not shut down the entire service
 
-`server.unregisterMBean(name)` xóa mapping trong MBeanServer. Nó **không** thay việc dừng thread pool, scheduler, DB client hoặc đóng files thuộc implementation, trừ khi MBean/component tự lập lifecycle phù hợp. Tách ownership:
-- **Registry ownership**: ai đăng ký thì người đó gỡ.
-- **Resource ownership**: ai tạo resource thì người đó đóng.
-- **Connector ownership**: ai khởi động JMXConnectorServer thì người đó dừng đúng thời điểm.
+`server.unregisterMBean(name)` removes the mapping in `MBeanServer`. It does **not** stop thread pools, schedulers, DB clients, or close files owned by the implementation unless the MBean/component explicitly wires that lifecycle. Separate ownership:
+- **Registry ownership**: whoever registered it unregisters it.
+- **Resource ownership**: whoever created a resource closes it.
+- **Connector ownership**: whoever started `JMXConnectorServer` stops it at the right time.
 
-## 8. Java 17+ runnable: MXBean register, proxy, query và cleanup
+## 8. Java 17+ runnable: MXBean register, proxy, query, and cleanup
 
-Chương trình `MxBeanRegistrationDemo.java` dùng `ManagementFactory.getPlatformMBeanServer()` ngay trong process, không mở network connector:
-- Interface `WorkerMetrics` public, có `@MXBean`.
-- `Worker` dùng `AtomicLong` để đếm processed items an toàn trước concurrent calls.
-- `ObjectName.quote("billing,primary")` để name có dấu phẩy vẫn là literal.
-- Gọi `registerMBean`, kiểm tra `ObjectInstance.getObjectName()` và `isRegistered`.
-- Getter `getState()` được JMX expose thành attribute `State`.
-- Dùng typed `JMX.newMXBeanProxy` gọi `recordProcessed(3)`.
-- Dùng `MBeanServer.invoke` gọi `recordProcessed(2)`, signature primitive `long`.
-- `getAttribute("ProcessedCount")` trả Long 5.
-- `queryNames("com.example.lesson:type=Worker,*")` tìm thấy name.
-- Đăng ký lại cùng name ném `InstanceAlreadyExistsException`.
-- Finally hủy đăng ký **chỉ khi chương trình đã đăng ký thành công** và kiểm tra sạch.
+The program `MxBeanRegistrationDemo.java` uses `ManagementFactory.getPlatformMBeanServer()` in-process without opening a network connector:
+- Public `WorkerMetrics` interface with `@MXBean`.
+- `Worker` uses `AtomicLong` to count processed items safely under concurrent calls.
+- `ObjectName.quote("billing,primary")` keeps a name containing a comma literal.
+- Calls `registerMBean`, verifying `ObjectInstance.getObjectName()` and `isRegistered`.
+- Getter `getState()` is exposed by JMX as attribute `State`.
+- Uses typed `JMX.newMXBeanProxy` to call `recordProcessed(3)`.
+- Uses `MBeanServer.invoke` to call `recordProcessed(2)` with primitive signature `"long"`.
+- `getAttribute("ProcessedCount")` returns `Long` 5.
+- `queryNames("com.example.lesson:type=Worker,*")` finds the name.
+- Re-registering the same name throws `InstanceAlreadyExistsException`.
+- `finally` unregisters **only if this program actually succeeded in registering it** and verifies cleanup.
 
-### 8.1. File MxBeanRegistrationDemo.java
+### 8.1. File `MxBeanRegistrationDemo.java`
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -574,16 +574,16 @@ public final class MxBeanRegistrationDemo {
 }
 ~~~
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compiling and running
 
-Lưu file đúng tên `MxBeanRegistrationDemo.java`, dùng JDK 17+:
+Save as `MxBeanRegistrationDemo.java`, using JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MxBeanRegistrationDemo.java
 java MxBeanRegistrationDemo
 ~~~
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24**, target Java 17:
+**Exact stdout verified on OpenJDK 24**, Java 17 target:
 
 ~~~text
 mxbean-interface=true
@@ -598,39 +598,39 @@ registered-after-cleanup=false
 tests=PASS
 ~~~
 
-### 8.3. Đọc đúng kết quả
+### 8.3. Reading the output accurately
 
-- `mxbean-interface=true`: `JMX.isMXBeanInterface(WorkerMetrics.class)` công nhận annotation.
-- `object-name-exact=true`: `ObjectName.isPattern()` là false; tên dùng được như identity.
-- `object-name-quoted-roundtrip=true`: dấu phẩy trong `billing,primary` là data, không tạo một property mới.
-- `registered=true`: MBeanServer đã đăng ký MBean với tên đó.
-- `state=running`: `getState()` ánh xạ thành attribute `State`.
-- `processed-count=5`: proxy operation + invoke đều cập nhật cùng đối tượng thật (3+2).
-- `query-matched=true`: ObjectName pattern tìm được MBean.
-- `duplicate-rejected=true`: server ngăn đăng ký trùng; **không** đè object cũ.
-- `registered-after-cleanup=false`: finally đã gỡ mapping.
-- `tests=PASS`: tất cả assertions đạt; không có remote connector được bật trong demo.
+- `mxbean-interface=true`: `JMX.isMXBeanInterface(WorkerMetrics.class)` recognizes the annotation.
+- `object-name-exact=true`: `ObjectName.isPattern()` is false; the name is usable as an identity.
+- `object-name-quoted-roundtrip=true`: the comma in `billing,primary` is data, not a new property delimiter.
+- `registered=true`: `MBeanServer` registered the MBean under that name.
+- `state=running`: `getState()` maps to attribute `State`.
+- `processed-count=5`: proxy operation + `invoke` both updated the same underlying object (3+2).
+- `query-matched=true`: the `ObjectName` pattern located the MBean.
+- `duplicate-rejected=true`: the server blocked duplicate registration; it did **not** overwrite the existing object.
+- `registered-after-cleanup=false`: `finally` removed the registration.
+- `tests=PASS`: all assertions passed; no remote connector was enabled in the demo.
 
-### 8.4. Vì sao dùng AtomicLong?
+### 8.4. Why use `AtomicLong`?
 
-Một MXBean có thể bị gọi đồng thời bởi nhiều management threads và chính application. `AtomicLong.addAndGet` bảo đảm tăng counter atomic, không làm lost updates như `long count; count += delta`. Đối với metrics lớn, cân nhắc `LongAdder`, nhưng khi cần atomic read/write/operation semantics cụ thể, dùng primitive concurrency phù hợp. Các getter nên nhanh và không giữ lock lâu.
+An MXBean can be invoked concurrently by multiple management threads and the application itself. `AtomicLong.addAndGet` ensures atomic counter increments without lost updates like `long count; count += delta`. For high-throughput metrics, consider `LongAdder`, though when strict atomic read/write/operation semantics are needed, use the appropriate concurrency primitive. Getters should be fast and never hold locks for long.
 
-### 8.5. Không để registration name va chạm với application đang chạy
+### 8.5. Avoiding name collisions with a running application
 
-Demo dùng `com.example.lesson:type=Worker,name="billing,primary"`. Trước khi chạy trong một **shared JVM** đã có component cùng namespace, xác định ownership. Ví dụ có precheck `isRegistered`, nhưng vẫn bắt `InstanceAlreadyExistsException` để đối phó registration đồng thời.
+The demo uses `com.example.lesson:type=Worker,name="billing,primary"`. Before running in a **shared JVM** that already has components in the same namespace, verify ownership. The example prechecks `isRegistered`, yet still handles `InstanceAlreadyExistsException` to guard against concurrent registrations.
 
-## 9. StandardMBean wrapper và MXBean annotation
+## 9. `StandardMBean` wrapper and `@MXBean` annotation
 
-JMX nhận diện implementation class theo một số đường:
+JMX recognizes implementation classes through several paths:
 
-- Implement **public interface tên kết thúc `MXBean`**;
-- Implement **public interface được gắn `@MXBean`**;
-- Bọc implementation trong `new StandardMBean(impl, interface, true)` để chọn rõ **MXBean mode**, ngay cả khi tên implementation không theo naming convention;
-- Các advanced implementations có thể dùng `DynamicMBean`, nhưng đó là tầng khác và không cần cho ví dụ cơ bản.
+- Implementing a **public interface ending in `MXBean`**;
+- Implementing a **public interface annotated `@MXBean`**;
+- Wrapping the implementation in `new StandardMBean(impl, interface, true)` to explicitly select **MXBean mode**, even when the implementation name does not follow naming conventions;
+- Advanced implementations can implement `DynamicMBean`, which is a different layer not needed for basic examples.
 
-### 9.1. Tại sao dùng StandardMBean(..., true)?
+### 9.1. Why use `StandardMBean(..., true)`?
 
-Ví dụ:
+Example:
 
 ~~~java
 StandardMBean wrapped =
@@ -638,18 +638,18 @@ StandardMBean wrapped =
 server.registerMBean(wrapped, objectName);
 ~~~
 
-**Đoạn trích**, `TaskStats` implements `TaskView`. Boolean `true` nói interface được đăng ký theo **MXBean semantics**, chứ không phải Standard MBean convention. Nếu đặt `false`, bạn có thể thay đổi loại MBean/kiểu dữ liệu được exposed. Bài test thứ hai xác minh descriptor MXBean và open-data mapping.
+**Excerpt**: `TaskStats` implements `TaskView`. The boolean `true` specifies that the interface is registered with **MXBean semantics**, rather than Standard MBean conventions. Passing `false` changes the MBean type and exposed data types. The second test verifies the MXBean descriptor and open-data mapping.
 
-### 9.2. Annotation khác tên interface hậu tố MXBean
+### 9.2. Annotation vs. `MXBean`-suffixed interface names
 
-Interface trong bài test thứ hai được đặt tên **`TaskView`**, không kết thúc bằng `MXBean`, nhưng có `@MXBean`. Vì vậy direct registration của `new TaskStats("direct")` vẫn được JMX chấp nhận. Điều đó chứng minh:
-- Hậu tố `MXBean` là **convention**, không phải điều kiện duy nhất.
-- Annotation `@MXBean` trên interface là một cách công khai/đọc được.
-- Wrapper `StandardMBean(..., true)` là cách explicit chọn management interface khi cần.
+The interface in the second test is named **`TaskView`**, not ending in `MXBean`, yet annotated with `@MXBean`. Thus direct registration of `new TaskStats("direct")` is still accepted by JMX. This proves:
+- The `MXBean` suffix is a **convention**, not the sole requirement.
+- `@MXBean` on an interface is an explicit, readable declaration.
+- The `StandardMBean(..., true)` wrapper is a way to explicitly select the management interface when needed.
 
-### 9.3. MBeanInfo/Descriptor xác minh điều gì?
+### 9.3. What does `MBeanInfo`/Descriptor verify?
 
-`MBeanServer.getMBeanInfo(name)` cung cấp metadata như attributes, operations, class name và descriptor. Trong SunJSSE/JMX implementation được kiểm thử, trường descriptor `mxbean` có giá trị **String `"true"`**, không phải `Boolean.TRUE`. Đừng ép kiểu boolean mù quáng:
+`MBeanServer.getMBeanInfo(name)` supplies metadata including attributes, operations, class name, and descriptor. In the tested JMX implementation, the `mxbean` descriptor field holds the **String `"true"`**, not `Boolean.TRUE`. Do not blindly cast to boolean:
 
 ~~~java
 Object flag = server.getMBeanInfo(name)
@@ -657,29 +657,29 @@ Object flag = server.getMBeanInfo(name)
 boolean mxbean = "true".equalsIgnoreCase(String.valueOf(flag));
 ~~~
 
-**Đoạn trích**. Tên field là `mxbean`; với descriptor tiêu chuẩn, bạn nên kiểm tra **giá trị theo contract**, không chỉ dựa vào `instanceof Boolean`. Một JMX client cần phân biệt metadata thực tế với suy đoán dựa trên tên class.
+**Excerpt**. The field name is `mxbean`; for standard descriptors, check the **value per contract**, not solely `instanceof Boolean`. A JMX client should rely on actual metadata rather than guessing from class names.
 
-## 10. Open type conversion của MXBean
+## 10. Open type conversion of MXBeans
 
-### 10.1. Vì sao open types quan trọng?
+### 10.1. Why do open types matter?
 
-Một MXBean có thể trả về một Java value như `Map<String,String>`, nhưng remote client không nhất thiết có class implementation/model giống server. JMX MXBean mapping chuyển những Java types được hỗ trợ sang `javax.management.openmbean` open data.
+An MXBean may return a Java value such as `Map<String,String>`, yet a remote client may not have the server's implementation/model classes. JMX MXBean mapping converts supported Java types into `javax.management.openmbean` open data.
 
-| Java MXBean interface type | Open data representation phổ biến |
+| Java MXBean interface type | Common open data representation |
 | --- | --- |
 | `String` | `String` |
 | `long` / `Long` | `Long` |
-| `long[]` | `long[]` hoặc mapped array type tương ứng |
+| `long[]` | `long[]` or corresponding mapped array type |
 | `Map<String,String>` | `TabularData` |
-| Bean-like composite values hợp chuẩn | `CompositeData` |
-| Enum hợp lệ | `String` theo enum naming |
-| Collections/arrays hợp lệ | Open array/mapped data tương ứng |
+| Compliant bean-like composite values | `CompositeData` |
+| Valid enum | `String` per enum naming |
+| Valid collections/arrays | Open array/mapped data accordingly |
 
-Không suy rằng mọi Java class đều tự động remote-friendly; MXBean specification có các quy tắc mapping và reconstructibility nghiêm ngặt.
+Never assume every Java class is automatically remote-friendly; the MXBean specification enforces strict mapping and reconstructibility rules.
 
-### 10.2. getAttribute() nhận open type, proxy nhận lại interface type
+### 10.2. `getAttribute()` receives open type, proxy receives interface type
 
-Giả sử interface có:
+Suppose the interface declares:
 
 ~~~java
 @MXBean
@@ -688,40 +688,40 @@ public interface TaskView {
 }
 ~~~
 
-**Đoạn trích**, cần imports. Khi đã đăng ký:
-- `server.getAttribute(name, "Labels")` có thể trả **`TabularData`**;
-- `JMX.newMXBeanProxy(server, name, TaskView.class).getLabels()` sẽ chuyển open data thành **`Map<String,String>`** theo interface contract.
+**Excerpt**, requiring imports. Once registered:
+- `server.getAttribute(name, "Labels")` returns **`TabularData`**;
+- `JMX.newMXBeanProxy(server, name, TaskView.class).getLabels()` converts open data back to **`Map<String,String>`** per the interface contract.
 
-Đó là mục đích của typed proxy: giúp caller không phải tự đọc hàng/cột của TabularData. Bài test thứ hai kiểm tra cả hai đường.
+That is the purpose of a typed proxy: sparing callers from manually reading rows and columns of `TabularData`. The second test verifies both paths.
 
-### 10.3. Không biến MXBean thành bulk-data endpoint
+### 10.3. Do not turn MXBeans into bulk-data endpoints
 
-JMX phù hợp với **management data**: counters, limited configuration, health snapshots, kích thước queue, trạng thái component. Không nên trả hàng chục MB hoặc millions of rows qua `getAttribute` mỗi lần:
-- JMX read có thể gây CPU/heap churn;
-- remote clients có thể gây áp lực nếu quá nhiều requests;
-- getter chậm kéo dài diagnostic tooling;
-- dữ liệu có thể chứa secrets/PII.
+JMX fits **management data**: counters, bounded configuration, health snapshots, queue sizes, and component states. Never return tens of megabytes or millions of rows from `getAttribute`:
+- JMX reads can cause CPU/heap churn;
+- remote clients can impose heavy load if polling frequently;
+- slow getters stall diagnostic tooling;
+- large payloads may expose secrets/PII.
 
-Thiết kế attributes nhẹ, bounded, thread-safe; dùng metrics APIs hoặc dữ liệu lưu trữ chuyên dụng khi cần telemetry tốc độ cao/high cardinality.
+Design lightweight, bounded, thread-safe attributes; use dedicated metrics APIs or storage pipelines for high-throughput or high-cardinality telemetry.
 
-## 11. Java 17+ runnable: ObjectName quoting, wrapper, OpenType và lỗi đăng ký
+## 11. Java 17+ runnable: `ObjectName` quoting, wrapper, OpenType, and registration errors
 
-Chương trình thứ hai `MxBeanNamesAndOpenTypesDemo.java` mở một **MBeanServer riêng** bằng `MBeanServerFactory.newMBeanServer("training")` để không làm thay đổi platform registry của JVM.
+The second program `MxBeanNamesAndOpenTypesDemo.java` opens an **isolated `MBeanServer`** using `MBeanServerFactory.newMBeanServer("training")` so it does not touch the JVM's platform registry.
 
-Nội dung kiểm thử:
-1. Tên logic `daily,*?` được `ObjectName.quote` biến thành literal value; `isPattern()==false`.
-2. Hai ObjectNames với thứ tự key properties đảo ngược vẫn `equals()==true`.
-3. `ObjectName.unquote(getKeyProperty(...))` khôi phục giá trị ban đầu.
-4. `queryNames(new ObjectName("com.example.training:type=Task,*"), null)` là một pattern hợp lệ.
-5. Đăng ký `TaskStats` bằng **`StandardMBean(..., true)`** dưới tên wrapped.
-6. Đăng ký trực tiếp một `TaskStats` khác thông qua interface `TaskView` có `@MXBean`.
-7. `server.getAttribute(wrapped,"Labels")` là **`TabularData`**; typed proxy chuyển về Map.
-8. Lấy `MBeanInfo.Descriptor` và xác nhận field `mxbean`.
-9. Query tìm đúng **hai MBeans**.
-10. Đăng ký `new Object()` bị từ chối bằng **`NotCompliantMBeanException`**.
-11. Finally gỡ cả hai và xác minh registry sạch.
+Tests covered:
+1. Logical name `daily,*?` is turned into a literal value by `ObjectName.quote`; `isPattern()==false`.
+2. Two `ObjectName`s with reversed key-property order still satisfy `equals()==true`.
+3. `ObjectName.unquote(getKeyProperty(...))` restores the original value.
+4. `queryNames(new ObjectName("com.example.training:type=Task,*"), null)` is a valid pattern.
+5. Registers `TaskStats` using **`StandardMBean(..., true)`** under the wrapped name.
+6. Directly registers another `TaskStats` via the `@MXBean`-annotated `TaskView` interface.
+7. `server.getAttribute(wrapped,"Labels")` is **`TabularData`**; the typed proxy converts it back to `Map`.
+8. Reads `MBeanInfo.Descriptor` and confirms the `mxbean` field.
+9. Query matches **two MBeans**.
+10. Registering `new Object()` is rejected with **`NotCompliantMBeanException`**.
+11. `finally` unregisters both and verifies a clean registry.
 
-### 11.1. File MxBeanNamesAndOpenTypesDemo.java
+### 11.1. File `MxBeanNamesAndOpenTypesDemo.java`
 
 ~~~java
 import java.util.Map;
@@ -829,14 +829,14 @@ public final class MxBeanNamesAndOpenTypesDemo {
 }
 ~~~
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compiling and running
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MxBeanNamesAndOpenTypesDemo.java
 java MxBeanNamesAndOpenTypesDemo
 ~~~
 
-**Stdout chính xác**, đã chạy thành công trên OpenJDK 24, target Java 17:
+**Exact stdout**, verified on OpenJDK 24, Java 17 target:
 
 ~~~text
 quoted-name-not-pattern=true
@@ -853,19 +853,19 @@ registered-after-cleanup=false
 tests=PASS
 ~~~
 
-### 11.3. Phân tích kết quả
+### 11.3. Analyzing the results
 
-`quoted-name-not-pattern=true` chứng minh `*` và `?` trong tên thực tế đã được escape như literal. `canonical-property-order-ignored=true` cho biết hai ObjectNames có các key-value giống nhau nhưng khác thứ tự là cùng định danh. `query-pattern=true` cho biết chỉ tên query mới dùng wildcard.
+`quoted-name-not-pattern=true` proves `*` and `?` in the actual name were escaped as literals. `canonical-property-order-ignored=true` shows two `ObjectName`s with identical key-values in different orders share the same identity. `query-pattern=true` shows only the query name uses wildcards.
 
-Hai registrations cho thấy có thể dùng **wrapper explicit** hoặc **direct annotated interface**. `labels-open-type=true` là `TabularData` ở đường MBeanServer; `proxy-map-converted=true` là typed proxy khôi phục Map. `mxbean-descriptor=true` là metadata đã được server cung cấp. `non-compliant-rejected=true` chứng minh không phải bất kỳ Java Object nào cũng được register. Cleanup xóa đúng hai MBeans do demo đã tạo.
+The two registrations demonstrate using either an **explicit wrapper** or a **direct annotated interface**. `labels-open-type=true` shows `TabularData` at the `MBeanServer` boundary; `proxy-map-converted=true` shows the typed proxy restoring the Map. `mxbean-descriptor=true` reflects server-provided metadata. `non-compliant-rejected=true` confirms not any arbitrary Java `Object` can be registered. Cleanup removes only the two MBeans created by the demo.
 
-### 11.4. Vì sao query-count=2 là kết quả đáng tin?
+### 11.4. Why is `query-count=2` a reliable result?
 
-Ví dụ dùng **`MBeanServerFactory.newMBeanServer` riêng**, nên pattern `com.example.training:type=Task,*` chỉ tìm hai MBeans do test đăng ký trong server đó. Nếu dùng platform server chung cho nhiều components, **không nên assert query count toàn domain** bằng số cố định trừ khi test kiểm soát hoàn toàn registry.
+The example uses an **isolated `MBeanServerFactory.newMBeanServer`**, so `com.example.training:type=Task,*` matches only the two MBeans registered by this test in that server. When using a shared platform server across multiple components, **never assert a domain-wide query count** against a fixed number unless the test controls the entire registry.
 
-## 12. Một naming convention có thể dùng ở ứng dụng thực
+## 12. A naming convention suitable for real applications
 
-Ví dụ đặt tên với các key có nghĩa:
+Examples with meaningful keys:
 
 ~~~text
 com.mycompany.orders:type=Queue,name=payment-events,instance=primary
@@ -873,28 +873,28 @@ com.mycompany.orders:type=WorkerPool,name=dispatch,region=apac,instance=west-1
 com.mycompany.orders:type=Cache,name=product-catalog,instance=local
 ~~~
 
-### 12.1. Domain để tránh collision
+### 12.1. Domain to avoid collisions
 
-Chọn domain dựa trên tổ chức + service. Tránh tên quá ngắn như `default` hoặc `app` nếu cùng process chạy nhiều libraries/agents. Không dùng `java.lang` vì đó là namespace JVM/platform MXBeans.
+Pick a domain based on organization + service. Avoid overly short names like `default` or `app` if multiple libraries/agents run in the same process. Never use `java.lang`, which is reserved for JVM/platform MXBeans.
 
-### 12.2. Key type, name, instance
+### 12.2. `type`, `name`, `instance` keys
 
-- `type`: phân loại resource (Queue/WorkerPool/Cache/ConnectionPool).
-- `name`: logical resource name, ổn định giữa những lần quét JMX.
-- `instance`: disambiguate nhiều instances (ví dụ deployment identity); đừng dùng timestamp cho mỗi request.
-- `region` hoặc `shard`: chỉ thêm khi nó giúp quản lý, không làm tăng cardinality không cần thiết.
+- `type`: resource category (`Queue`/`WorkerPool`/`Cache`/`ConnectionPool`).
+- `name`: logical resource name, stable across JMX scrapes.
+- `instance`: disambiguates multiple instances (e.g., deployment identity); never embed a per-request timestamp.
+- `region` or `shard`: add only when useful for management, without causing unnecessary cardinality growth.
 
-### 12.3. Cùng instance ID nhưng khác type có được không?
+### 12.3. Same instance ID with different `type`?
 
-Có: `domain:type=Queue,name=main` và `domain:type=WorkerPool,name=main` khác nhau vì key property `type`. Tuy nhiên, một physical resource không nên bị đăng ký dưới quá nhiều names không có giải thích, vì gây nhầm metrics/ownership và duplicate management actions.
+Yes: `domain:type=Queue,name=main` and `domain:type=WorkerPool,name=main` are distinct because of the `type` key property. However, a single physical resource should not be registered under excessive redundant names without reason, as it causes metric/ownership confusion and duplicate management actions.
 
-### 12.4. Stable names xuyên redeploy
+### 12.4. Stable names across redeploys
 
-Trong cùng JVM, nếu module/component reload, phải unregister old MBean trước khi new component đăng ký lại tên ổn định. Với nhiều pods/JVMs, mỗi process có một MBeanServer riêng nên **cùng logical ObjectName ở các JVMs khác nhau là bình thường**; management connector location/process identity dùng để phân biệt. Đừng cố nhồi hostname/port vào ObjectName như một authorization mechanism.
+Within the same JVM, if a module/component reloads, unregister the old MBean before the new component re-registers the stable name. Across multiple pods/JVMs, each process has its own `MBeanServer`, so **having the same logical `ObjectName` across different JVMs is normal**; the management connector endpoint/process identity distinguishes them. Never stuff hostnames/ports into `ObjectName` as an authorization mechanism.
 
-### 12.5. Quản lý ObjectName trong factory
+### 12.5. Centralizing `ObjectName` creation in a factory
 
-Thay vì string building rải rác:
+Instead of scattering string concatenation:
 
 ~~~java
 public final class MonitoringNames {
@@ -915,30 +915,30 @@ public final class MonitoringNames {
 }
 ~~~
 
-Đây là **snippet** không phải file độc lập; cần `javax.management.*`. ObjectName factory cố định domain/type, quote value, kiểm soát kích thước. Không tạo MBean cho từng user/request; dùng aggregates.
+This is a **snippet**, not a standalone file; it requires `javax.management.*`. The `ObjectName` factory fixes domain/type, quotes the value, and enforces length bounds. Never create an MBean per user or per request; use aggregates.
 
-## 13. Các exceptions thường gặp khi đăng ký/truy cập
+## 13. Common exceptions during registration/access
 
-| Exception | Khi nào xảy ra | Hướng xử lý |
+| Exception | When it occurs | Handling |
 | --- | --- | --- |
-| `MalformedObjectNameException` | Cú pháp ObjectName sai, ký tự bất hợp lệ | Dùng factory và `ObjectName.quote` cho dynamic values |
-| `InstanceAlreadyExistsException` | Có MBean khác đã đăng ký cùng ObjectName | Kiểm tra ownership, sửa namespace/lifecycle; không đè |
-| `NotCompliantMBeanException` | Object/interface không tuân JMX/MXBean rules | Kiểm tra public interface, naming/annotation, open type conversion |
-| `MBeanRegistrationException` | Lifecycle hook đăng ký/hủy đăng ký ném checked exception | Xem root cause, xác minh registry state |
-| `InstanceNotFoundException` | Query/invoke/unregister với name không còn tồn tại | Refresh registry state, xử lý component shutdown |
-| `AttributeNotFoundException` | `getAttribute` tên sai hoặc không được expose | Kiểm tra `getMBeanInfo`, getter mapping |
-| `ReflectionException` | Operation/constructor reflection không phù hợp | Kiểm tra method name/signature và classloading |
-| `MBeanException` | Implementation operation ném checked exception | Kiểm tra cause, không bỏ qua nghiệp vụ lỗi |
-| `RuntimeMBeanException` | Runtime exception từ managed code/lifecycle hook | Có thể có side effects; không retry mù |
-| `SecurityException` / connector auth errors | Access/security policy ngăn thao tác | Xem quyền, không tắt authentication |
+| `MalformedObjectNameException` | Invalid `ObjectName` syntax, illegal characters | Use a factory and `ObjectName.quote` for dynamic values |
+| `InstanceAlreadyExistsException` | Another MBean is already registered with the same `ObjectName` | Verify ownership, fix namespace/lifecycle; do not overwrite |
+| `NotCompliantMBeanException` | Object/interface violates JMX/MXBean rules | Check public interface, naming/annotation, open type conversion |
+| `MBeanRegistrationException` | Registration/deregistration lifecycle hook threw a checked exception | Inspect root cause, verify registry state |
+| `InstanceNotFoundException` | Query/invoke/unregister for a name that no longer exists | Refresh registry state, handle component shutdown |
+| `AttributeNotFoundException` | Wrong `getAttribute` name or not exposed | Inspect `getMBeanInfo`, getter mapping |
+| `ReflectionException` | Operation/constructor reflection mismatch | Check method name/signature and classloading |
+| `MBeanException` | Implementation operation threw a checked exception | Inspect cause; do not ignore business errors |
+| `RuntimeMBeanException` | Runtime exception from managed code/lifecycle hook | Side effects may have occurred; do not blindly retry |
+| `SecurityException` / connector auth errors | Access/security policy denies the operation | Check permissions; never disable authentication |
 
-Các lỗi trong bảng có thể được wrap/biểu diễn khác ở proxy hoặc remote transport. Một typed proxy không có nghĩa network partition hay connection refusal tự biến mất.
+Exceptions in this table may be wrapped/represented differently through proxies or remote transports. A typed proxy does not make network partitions or connection refusals disappear.
 
-### 13.1. Kiểm tra JMX names để phân loại lỗi
+### 13.1. Inspecting JMX names to triage errors
 
 ~~~java
 if (!server.isRegistered(name)) {
-    // Có thể component chưa register hoặc đã unregister.
+    // Component may not be registered yet or was already unregistered.
 }
 MBeanInfo info = server.getMBeanInfo(name);
 for (MBeanAttributeInfo attr : info.getAttributes()) {
@@ -946,243 +946,243 @@ for (MBeanAttributeInfo attr : info.getAttributes()) {
 }
 ~~~
 
-**Đoạn trích**, không phải runnable main. `getMBeanInfo` cung cấp names/types/metadata được expose. Không log sensitive attribute **values** một cách mặc định, chỉ in metadata trong môi trường test cần thiết.
+**Excerpt**, not a runnable `main`. `getMBeanInfo` provides exposed names, types, and metadata. Never log sensitive attribute **values** by default; print only metadata in test environments where needed.
 
-### 13.2. MBeanRegistration callback đặc biệt cần cẩn trọng
+### 13.2. `MBeanRegistration` callbacks require special care
 
-Lưu ý một tình huống theo Javadoc: nếu `postRegister` ném RuntimeException, `registerMBean` có thể ném exception **mặc dù MBean đã được thêm**. Vì vậy không nên dùng công thức “exception nghĩa là chắc chắn chưa register”. Chỉ khi bạn hiểu trạng thái thực tế và ownership mới quyết định rollback; tránh unregister MBean của module khác vì bạn không giữ bằng chứng ownership.
+Note an edge case from the Javadoc: if `postRegister` throws a `RuntimeException`, `registerMBean` can throw an exception **even though the MBean was already added**. Therefore, never follow a rule like “an exception guarantees registration did not happen”. Decide on rollback only when you know the actual registry state and ownership; never unregister another module's MBean without proof of ownership.
 
-### 13.3. Không catch Exception rồi tiếp tục
+### 13.3. Never catch `Exception` and continue blindly
 
-Nếu một management MBean bắt buộc cho observability/SLA, lỗi register cần được surfaced và xử lý trong startup. Nếu chỉ là optional, app có thể degrade theo policy, nhưng phải log rõ nguyên nhân, không che xung đột namespace rồi báo system healthy giả.
+If a management MBean is required for observability/SLA, registration failure should surface and be handled at startup. If optional, the application may degrade per policy, but must log the root cause clearly rather than hiding namespace conflicts and reporting false health.
 
-## 14. Access control và remote JMX security
+## 14. Access control and remote JMX security
 
-### 14.1. ObjectName không xác thực/ủy quyền
+### 14.1. `ObjectName` does not authenticate or authorize
 
-Một namespace như `com.mycompany.private:*` **không tạo access control**. MBeanServer + connector exposure mới xác định ai có thể đọc attributes hoặc gọi operations. Nếu bật remote JMX mà không thiết kế authentication/TLS/authorization và network isolation, các operations có thể bị lạm dụng.
+A namespace like `com.mycompany.private:*` **provides zero access control**. `MBeanServer` + connector exposure determine who can read attributes or invoke operations. Enabling remote JMX without designing authentication/TLS/authorization and network isolation invites abuse of exposed operations.
 
-### 14.2. Cẩn trọng với management operations
+### 14.2. Exercise caution with management operations
 
-Không expose những phương thức nguy hiểm qua MXBean không được bảo vệ, ví dụ:
+Never expose dangerous methods through an unprotected MXBean, such as:
 
-- đọc raw secrets hoặc access tokens;
-- thay đổi truststore/credentials không có auth;
-- xóa database/bảng dữ liệu/queue;
-- chạy shell commands hoặc arbitrary scripts;
-- thay đổi permission/roles;
-- start/stop các production subsystems không có audit.
+- reading raw secrets or access tokens;
+- modifying truststores/credentials without auth;
+- wiping databases, data tables, or queues;
+- executing shell commands or arbitrary scripts;
+- modifying permissions/roles;
+- starting/stopping production subsystems without auditing.
 
-Một operation `reset()` trong fixture không làm gì, nên an toàn. Với production, ngay cả `resetCounters()` cũng có thể ảnh hưởng monitoring/SLOs, nên phân loại read-only và write/manage operations, phân quyền và audit riêng.
+A no-op `reset()` in a fixture is harmless. In production, even `resetCounters()` can disrupt monitoring/SLOs, so separate read-only access from write/manage operations, with dedicated permissions and audit trails.
 
-### 14.3. MBeanServer local không phải remote endpoint
+### 14.3. Local `MBeanServer` is not a remote endpoint
 
-Các ví dụ **không** tạo `JMXConnectorServer`, RMI registry, user/password file hay remote port. Vì vậy stdout tests chỉ chứng minh local JMX APIs. Nếu muốn remote observability, xem tài liệu quản trị JMX tương ứng JDK/framework và chỉ cấu hình trên trusted networks qua authentication/TLS, role-based access và phù hợp threat model. Không “đơn giản hóa” bằng cách mở unauthenticated public JMX/RMI port.
+The examples do **not** create a `JMXConnectorServer`, RMI registry, password file, or remote port. Thus stdout tests prove only local JMX APIs. For remote observability, consult the JDK/framework JMX administration guide and configure it strictly on trusted networks with authentication/TLS and role-based access matching your threat model. Never “simplify” by opening an unauthenticated public JMX/RMI port.
 
-### 14.4. JMX được tools sử dụng nhưng không bắt buộc expose tất cả
+### 14.4. Tools use JMX, yet not everything must be exposed
 
-Một service có thể xuất metrics qua Prometheus/OpenTelemetry mà không cho remote invoke JMX operations. Hãy cân nhắc:
-- JMX thích hợp với **management MBeans** đã có của JVM/framework;
-- Metrics exporters đọc giới hạn và chuyển thành time series;
-- API health/readiness riêng có thể phục vụ load balancer;
-- high cardinality hoặc dữ liệu nhạy cảm cần chính sách exposure khác.
+A service can export metrics to Prometheus/OpenTelemetry without permitting remote JMX operation invocations. Consider:
+- JMX fits built-in JVM/framework **management MBeans**;
+- Metrics exporters perform bounded reads and produce time series;
+- Dedicated health/readiness endpoints serve load balancers;
+- High-cardinality or sensitive data needs distinct exposure policies.
 
-Không thay thế cả authorization và transport security của một management endpoint chỉ bằng ObjectName đẹp.
+Never replace endpoint authorization and transport security with a nice-looking `ObjectName`.
 
-## 15. Lifecycle, concurrency và hiệu năng
+## 15. Lifecycle, concurrency, and performance
 
-### 15.1. MXBean implementation là state thực, không phải DTO tạm
+### 15.1. An MXBean implementation holds live state, not a temporary DTO
 
-Nếu service đồng thời có worker threads cập nhật metrics, getter của MXBean có thể chạy trong management thread. Dùng `AtomicLong`, `LongAdder`, immutable snapshots hoặc synchronized blocks đúng phạm vi. Tránh:
-- `counter++` không atomic;
-- trả mutable collection tham chiếu nội bộ;
-- getter mất vài giây chờ network/database;
-- deadlock khi getter giữ lock trong khi management operation cần lock đó;
-- spam notifications theo mỗi request.
+While worker threads concurrently update metrics, MXBean getters can execute on a management thread. Use `AtomicLong`, `LongAdder`, immutable snapshots, or properly scoped synchronized blocks. Avoid:
+- non-atomic `counter++`;
+- returning references to internal mutable collections;
+- getters taking seconds waiting on network/database calls;
+- deadlocks where a getter holds a lock needed by a management operation;
+- spamming notifications on every request.
 
-### 15.2. QueryNames nhiều MBeans
+### 15.2. `queryNames` across many MBeans
 
-`queryNames(ObjectName pattern, QueryExp query)` là công cụ tìm MBeans. Không query `*:*` liên tục mỗi vài milliseconds trong production để monitor toàn hệ thống nếu số MBeans lớn; dùng patterns có scope, caching hợp lý hoặc một metrics pipeline. Với nhiều MBeans, kết quả trả về `Set<ObjectName>` **không được hứa có thứ tự**, nên nếu cần output ổn định hãy sort theo `getCanonicalName()`.
+`queryNames(ObjectName pattern, QueryExp query)` is a discovery tool. Do not query `*:*` every few milliseconds in production across large MBean populations; use scoped patterns, sensible caching, or a metrics pipeline. With many MBeans, the returned `Set<ObjectName>` **has no ordering guarantee**, so sort by `getCanonicalName()` when deterministic output is required.
 
-### 15.3. Khi nào đăng ký và gỡ?
+### 15.3. When to register and unregister?
 
-- Startup: dependency/metrics implementation sẵn sàng → register MBean.
-- During runtime: chỉ thay data/operations từ cùng instance, không re-register mỗi request.
-- Shutdown: stop nhận công việc, unregister MBean thuộc component, đóng resources.
-- Application redeploy: tránh classloader leaks, unregister listeners và MBeans do module cũ tạo.
-- Nếu registration fails, không tranh giành ObjectName của module khác.
+- Startup: once dependencies/metrics implementations are ready → register the MBean.
+- Runtime: update data/invoke operations on the existing instance; never re-register per request.
+- Shutdown: stop accepting work, unregister component-owned MBeans, and close resources.
+- Application redeploy: avoid classloader leaks; unregister listeners and MBeans created by the old module.
+- On registration failure, never fight over another module's `ObjectName`.
 
-### 15.4. Notification support là tùy chọn
+### 15.4. Notification support is optional
 
-MBeans có thể hỗ trợ `NotificationBroadcaster`/`NotificationEmitter` để thông báo các thay đổi, nhưng không phải MXBean nào cũng cần notifications. `NotificationBroadcasterSupport` là API còn sử dụng được, không nên phát một event cho từng metrics increment nếu có throughput lớn. Nếu có, cần sequence numbers, listener lifecycle, error handling và hiểu remote delivery khác local.
+MBeans can support `NotificationBroadcaster`/`NotificationEmitter` to emit change events, though not every MXBean needs notifications. `NotificationBroadcasterSupport` remains a valid API, but avoid emitting an event per metric increment at high throughput. When used, manage sequence numbers, listener lifecycles, error handling, and the differences between local and remote delivery.
 
-### 15.5. Register/unregister đúng ownership
+### 15.5. Ownership-safe register/unregister
 
-Bài demo dùng boolean `owned` để chỉ unregister nếu lời gọi register đã thành công. Trong production có thể quản lý registration handle (ObjectName + server + owner identity) với lifecycle/AutoCloseable. Tuy nhiên cần cẩn trọng `MBeanRegistration.postRegister` exception như đã nêu; một handle chỉ được coi là owned sau khi đã xác nhận phù hợp registry state.
+The demo uses a boolean `owned` so it unregisters only if registration succeeded. Production systems can manage a registration handle (`ObjectName` + server + owner identity) with lifecycle/`AutoCloseable` support. Still, account for the `MBeanRegistration.postRegister` exception edge case noted above; mark a handle as owned only after confirming the actual registry state.
 
-## 16. Checklist QA khi triển khai MXBean mới
+## 16. QA checklist for deploying a new MXBean
 
-| Bài kiểm tra | Kỳ vọng |
+| Check | Expectation |
 | --- | --- |
-| Public interface tên MXBean hoặc gắn @MXBean | JMX nhận diện đúng |
-| `JMX.isMXBeanInterface(...)` | True cho management interface |
-| Return/argument types | MXBean open type mapping hợp lệ |
-| Internal/PII/secrets trong methods | Không expose |
-| ObjectName domain | Reverse DNS unique theo organization |
-| Key names | `type,name,instance` theo convention |
-| Dynamic value có dấu phẩy | Được quote và roundtrip |
-| Dynamic value có `*`/`?` | Không biến exact name thành pattern |
-| Name exact dùng register | `isPattern()==false` |
-| Query pattern | `isPattern()==true` và match có kiểm soát |
-| Two ObjectNames key order khác nhau | Canonical equality đúng |
-| First register | `isRegistered==true` |
-| Duplicate register | `InstanceAlreadyExistsException` |
+| Public interface ending `MXBean` or `@MXBean` | JMX recognizes it properly |
+| `JMX.isMXBeanInterface(...)` | `true` for the management interface |
+| Return/argument types | Valid MXBean open type mapping |
+| Internals/PII/secrets in methods | Not exposed |
+| `ObjectName` domain | Organizationally unique reverse DNS |
+| Key names | `type,name,instance` per convention |
+| Dynamic value containing comma | Quoted and round-trips safely |
+| Dynamic value containing `*`/`?` | Does not turn exact name into a pattern |
+| Exact registration name | `isPattern()==false` |
+| Query pattern | `isPattern()==true` and scoped matching |
+| Two `ObjectName`s with different key order | Canonical equality holds |
+| First registration | `isRegistered==true` |
+| Duplicate registration | `InstanceAlreadyExistsException` |
 | Random `new Object()` | `NotCompliantMBeanException` |
-| Getter attribute | Correct JMX attribute name/type |
-| Operation invoke | Signature/parameter types đúng |
-| JMX.newMXBeanProxy | Typed access hoạt động |
-| Map attribute | Server trả `TabularData` |
-| Proxy map conversion | Client trả Map đúng contract |
-| getMBeanInfo descriptor | `mxbean` field phù hợp |
-| Two instances | Có ObjectNames riêng |
-| Isolated MBeanServer | Không trộn platform registry |
-| Server notifications | Nếu dùng, lifecycle và listener cleanup đúng |
-| Concurrent getter/update | Không race/lost updates |
-| Management getter latency | Không block quá lâu |
-| Registration failure | Không nuốt lỗi hay retry ghi đè |
-| Component shutdown | Unregister đúng owner |
+| Getter attribute | Accurate JMX attribute name/type |
+| Operation invoke | Exact signature/parameter types |
+| `JMX.newMXBeanProxy` | Typed access works |
+| Map attribute | Server returns `TabularData` |
+| Proxy map conversion | Client receives Map per contract |
+| `getMBeanInfo` descriptor | Accurate `mxbean` field |
+| Two instances | Distinct `ObjectName`s |
+| Isolated `MBeanServer` | Does not pollute platform registry |
+| Server notifications | If used, proper lifecycle and listener cleanup |
+| Concurrent getter/update | No races or lost updates |
+| Management getter latency | Does not block excessively |
+| Registration failure | Never swallows errors or overwrites on retry |
+| Component shutdown | Owner unregisters cleanly |
 | After cleanup | `isRegistered==false` |
-| JVM redeploy/classloader | Không giữ strong references cũ |
-| Remote JMX security | TLS/auth/authorization/network isolation nếu enabled |
-| Java 17/21/26 | API và open type behavior regression tests |
+| JVM redeploy/classloader | No retained stale strong references |
+| Remote JMX security | TLS/auth/authorization/network isolation if enabled |
+| Java 17/21/26 | API and open-type behavior regression tests |
 
-### 16.1. Đừng test toàn bộ platform MBean count
+### 16.1. Do not assert total platform MBean counts
 
-Platform server thường có JVM MXBeans và components của libraries. Đừng assert `server.queryNames(null,null).size()==N` cho một N cố định. Chỉ assert **ObjectName bạn sở hữu** có mặt/biến mất, hoặc dùng isolated MBeanServer để kiểm soát toàn bộ registry như chương trình thứ hai.
+The platform server includes JVM MXBeans and library components. Never assert `server.queryNames(null,null).size()==N` for a hardcoded `N`. Assert only that **your owned `ObjectName`** is present/absent, or use an isolated `MBeanServer` to control the entire registry as in the second program.
 
-### 16.2. Đừng dùng management test để vô tình kích hoạt production command
+### 16.2. Never use management tests to accidentally trigger production commands
 
-Các bài test nên dùng read-only getters hoặc operations có side effects nhỏ/được kiểm soát. Không dùng JMX operations nguy hiểm chỉ để đo JMX có kết nối hay chưa; nếu cần kiểm tra connection, lấy `MBeanInfo` hoặc đọc attribute không nhạy cảm.
+Tests should use read-only getters or tightly controlled, low-impact operations. Never invoke dangerous JMX operations just to check connectivity; to test a connection, fetch `MBeanInfo` or read a non-sensitive attribute.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-assessment questions
 
-**1.** MXBean object có tự hiện trong JMX chỉ vì implement interface không?
+**1.** Does an MXBean object automatically appear in JMX just by implementing the interface?
 
-**Đáp án:** Không. Cần đăng ký với MBeanServer bằng ObjectName (hoặc cơ chế container/framework tương đương có đăng ký thật).
+**Answer:** No. It must be registered with an `MBeanServer` under an `ObjectName` (or via a container/framework that performs actual registration).
 
-**2.** `ManagementFactory.getPlatformMBeanServer()` dùng khi nào?
+**2.** When should `ManagementFactory.getPlatformMBeanServer()` be used?
 
-**Đáp án:** Khi muốn đăng ký/tra cứu JVM và application MXBeans trong platform server của process.
+**Answer:** When registering/querying JVM and application MXBeans within the process's shared platform server.
 
-**3.** `MBeanServerFactory.newMBeanServer` có phải platform server không?
+**3.** Is `MBeanServerFactory.newMBeanServer` the platform server?
 
-**Đáp án:** Không, nó tạo một MBeanServer riêng, phù hợp cho isolated tests hoặc các use cases quản trị chuyên biệt.
+**Answer:** No; it creates a private `MBeanServer`, suitable for isolated tests or specialized management scopes.
 
-**4.** ObjectName gồm những phần nào?
+**4.** What parts make up an `ObjectName`?
 
-**Đáp án:** Domain và danh sách key properties, ví dụ `com.example.app:type=Worker,name=payments`.
+**Answer:** A domain and a list of key properties, e.g., `com.example.app:type=Worker,name=payments`.
 
-**5.** `ObjectName.quote` nên dùng ở đâu?
+**5.** Where should `ObjectName.quote` be used?
 
-**Đáp án:** Cho giá trị động của key property, tránh special chars/wildcards tạo sai cấu trúc hoặc pattern.
+**Answer:** On dynamic key-property values, preventing special characters/wildcards from breaking syntax or creating patterns.
 
-**6.** Có thể đưa ObjectName pattern vào registerMBean không?
+**6.** Can an `ObjectName` pattern be passed to `registerMBean`?
 
-**Đáp án:** Không nên/không hợp lệ cho identity đăng ký. Dùng exact ObjectName để register, pattern cho query.
+**Answer:** No—invalid for registration identity. Use exact `ObjectName`s to register, patterns to query.
 
-**7.** `ObjectName.equals` có phụ thuộc thứ tự key properties không?
+**7.** Does `ObjectName.equals` depend on key-property order?
 
-**Đáp án:** Không, canonical ordering của key properties quyết định identity.
+**Answer:** No, canonical ordering of key properties determines equality.
 
-**8.** Lợi ích của `JMX.newMXBeanProxy`?
+**8.** What is the benefit of `JMX.newMXBeanProxy`?
 
-**Đáp án:** Truy cập attributes/operations kiểu mạnh qua Java interface, với MXBean open type conversion.
+**Answer:** Strongly typed access to attributes/operations via a Java interface, with MXBean open type conversion.
 
-**9.** Getter `getProcessedCount` expose attribute tên gì?
+**9.** What attribute name does getter `getProcessedCount` expose?
 
-**Đáp án:** `ProcessedCount`.
+**Answer:** `ProcessedCount`.
 
-**10.** Dùng `invoke("recordProcessed",...,{"long"})` khác `{"java.lang.Long"}` không?
+**10.** Is `invoke("recordProcessed",...,{"long"})` different from `{"java.lang.Long"}`?
 
-**Đáp án:** Có, signature chính xác phải theo method parameter type; ví dụ primitive `long`.
+**Answer:** Yes, the exact signature must match the method parameter type—here, primitive `long`.
 
-**11.** Vì sao `getAttribute("Labels")` có thể trả TabularData, còn proxy trả Map?
+**11.** Why does `getAttribute("Labels")` return `TabularData`, while the proxy returns `Map`?
 
-**Đáp án:** MXBean mapping dùng open types tại MBeanServer boundary, typed proxy chuyển về interface Java types khi có thể.
+**Answer:** MXBean mapping converts to open types at the `MBeanServer` boundary, and the typed proxy reconstructs the interface's Java types where supported.
 
-**12.** Precheck `isRegistered==false` có đảm bảo register sẽ thành công không?
+**12.** Does prechecking `isRegistered==false` guarantee registration will succeed?
 
-**Đáp án:** Không, có race với registration của thread/component khác; phải xử lý `InstanceAlreadyExistsException`.
+**Answer:** No, there is a race with other threads/components registering; you must handle `InstanceAlreadyExistsException`.
 
-**13.** Có nên unregister tên đã tồn tại để giải phóng cho mình không?
+**13.** Should you unregister an existing name to claim it for yourself?
 
-**Đáp án:** Không nếu không có bằng chứng ownership; có thể xóa MBean của component khác.
+**Answer:** Not without proof of ownership; you could remove another component's MBean.
 
-**14.** `new StandardMBean(impl, interface, true)` có nghĩa gì?
+**14.** What does `new StandardMBean(impl, interface, true)` do?
 
-**Đáp án:** Wrap implementation theo interface với MXBean semantics.
+**Answer:** Wraps the implementation using the interface with MXBean semantics.
 
-**15.** `@MXBean` đặt ở class hay interface?
+**15.** Does `@MXBean` go on the class or interface?
 
-**Đáp án:** Ở management interface; implementation implements interface đó.
+**Answer:** On the management interface; the implementation implements that interface.
 
-**16.** Unregister có tự dừng thread pool/resource của implementation không?
+**16.** Does unregistering automatically stop the implementation's thread pools or resources?
 
-**Đáp án:** Không. Phải quản lý resource lifecycle riêng.
+**Answer:** No. Resource lifecycles must be managed separately.
 
-**17.** Đăng ký MBean có tự mở JMX remote port không?
+**17.** Does registering an MBean open a JMX remote port?
 
-**Đáp án:** Không; connector configuration là việc riêng, và cần authentication/TLS/authorization khi exposed.
+**Answer:** No; connector configuration is separate and requires authentication/TLS/authorization when exposed.
 
-**18.** Nếu `postRegister` ném RuntimeException, registration chắc chắn fail hoàn toàn?
+**18.** If `postRegister` throws a `RuntimeException`, did registration definitely fail completely?
 
-**Đáp án:** Không. Javadoc nêu có trường hợp MBean đã được đăng ký dù method báo exception; phải xác minh trạng thái trước khi retry/rollback.
+**Answer:** No. The Javadoc notes cases where the MBean was still registered despite the exception; verify state before retrying or rolling back.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Chạy `MxBeanRegistrationDemo` trên JDK 17/21/26; so sánh output.
-2. Thay `recordProcessed(3)` thành 7 và update asserted total thành 9; giải thích getter/proxy.
-3. Thử `ObjectName.quote("a,b=c")`, xác minh `unquote` roundtrip.
-4. Thử `ObjectName.quote("daily,*?")` và chứng minh exact name không phải pattern.
-5. Đảo thứ tự key properties và so sánh `equals`/`getCanonicalName`.
-6. Thêm property `instance=secondary` vào ObjectName; query với `type=Worker,*`.
-7. Đăng ký hai Worker instances khác name cùng một MBeanServer, chứng minh query có hai names.
-8. Thử duplicate registration song song; chỉ một operation đăng ký thành công, operation kia phải bị reject.
-9. Chạy `MxBeanNamesAndOpenTypesDemo`, kiểm tra Map thành `TabularData`.
-10. Đổi interface `TaskView` thành tên `TaskStatsMXBean` (vẫn public) và thử naming convention không cần annotation.
-11. Bỏ `@MXBean` ở interface không kết thúc bằng `MXBean`; quan sát `NotCompliantMBeanException` khi direct register.
-12. Dùng `StandardMBean(..., true)` để wrap implementation với management interface rõ.
-13. Thêm boolean `isHealthy()` và xác minh JMX attribute `Healthy`.
-14. Thử khai báo unsupported return type trong MXBean interface, ghi nhận lỗi compliance.
-15. Thử đọc `MBeanInfo`/descriptor, không đọc dữ liệu nhạy cảm.
-16. Đăng ký trên isolated server rồi query platform server; giải thích vì sao chúng khác registries.
-17. Thêm lifecycle component sở hữu registration + cleanup, kiểm tra không còn MBean sau close.
-18. Viết test khi getter/update được gọi đồng thời, xác minh AtomicLong không lost updates.
-19. Thiết kế ObjectName factory có length validation và key names cố định.
-20. Soát security review cho management interface: remove operations có destructive side effects, giới hạn JMX remote connector.
-21. Test redeploy trong cùng JVM với cùng ObjectName, xác nhận cleanup tránh collision.
-22. Tạo MXBean aggregate cho queue lengths (bounded), không đăng ký một MBean mới cho từng request.
+1. Run `MxBeanRegistrationDemo` on JDK 17/21/26; compare the output.
+2. Change `recordProcessed(3)` to `7` and update the asserted total to `9`; explain getter/proxy behavior.
+3. Test `ObjectName.quote("a,b=c")` and verify the `unquote` roundtrip.
+4. Test `ObjectName.quote("daily,*?")` and prove the exact name is not a pattern.
+5. Swap key-property order and compare `equals`/`getCanonicalName`.
+6. Add `instance=secondary` to the `ObjectName`; query with `type=Worker,*`.
+7. Register two `Worker` instances with different names in the same `MBeanServer`; prove the query returns both names.
+8. Attempt parallel duplicate registration; only one succeeds while the other is rejected.
+9. Run `MxBeanNamesAndOpenTypesDemo` and verify the `Map` maps to `TabularData`.
+10. Rename `TaskView` to `TaskStatsMXBean` (keeping it public) and test convention-based recognition without the annotation.
+11. Remove `@MXBean` from an interface not ending in `MXBean`; observe `NotCompliantMBeanException` on direct registration.
+12. Use `StandardMBean(..., true)` to wrap an implementation with an explicit management interface.
+13. Add `boolean isHealthy()` and verify JMX attribute `Healthy`.
+14. Declare an unsupported return type on an MXBean interface and observe the compliance error.
+15. Inspect `MBeanInfo`/descriptors without reading sensitive data.
+16. Register on an isolated server and query the platform server; explain why their registries are separate.
+17. Build a lifecycle component owning registration + cleanup, verifying no MBean remains after close.
+18. Write a concurrent getter/update test verifying `AtomicLong` loses no updates.
+19. Design an `ObjectName` factory enforcing length validation and fixed key names.
+20. Conduct a security review of a management interface: remove destructive operations and lock down the remote JMX connector.
+21. Test redeploying in the same JVM with the same `ObjectName`, confirming cleanup avoids collisions.
+22. Create a bounded aggregate MXBean for queue lengths rather than registering a new MBean per request.
 
-## 18. Tài liệu chính thức còn áp dụng
+## 18. Current official documentation
 
 - [Oracle Java SE 26 — MXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MXBean.html): naming/annotation detection, open types, compliant MXBean interfaces.
-- [Oracle Java SE 26 — MBeanServer](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServer.html): register/unregister/isRegistered và lifecycle/exception contracts.
+- [Oracle Java SE 26 — MBeanServer](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServer.html): register/unregister/`isRegistered` and lifecycle/exception contracts.
 - [Oracle Java SE 26 — MBeanServerConnection](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerConnection.html): attributes, operations, queries, local/remote connection interface.
 - [Oracle Java SE 26 — ObjectName](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/ObjectName.html): domain/key properties, quote/unquote, patterns, canonical names.
-- [Oracle Java SE 26 — StandardMBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/StandardMBean.html): explicit MXBean wrapping bằng isMXBean=true.
-- [Oracle Java SE 26 — JMX](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): MXBean interface detection và newMXBeanProxy.
-- [Oracle Java SE 26 — MBeanServerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerFactory.html): create/new server semantics.
+- [Oracle Java SE 26 — StandardMBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/StandardMBean.html): explicit MXBean wrapping via `isMXBean=true`.
+- [Oracle Java SE 26 — JMX](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/JMX.html): MXBean interface detection and `newMXBeanProxy`.
+- [Oracle Java SE 26 — MBeanServerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanServerFactory.html): `create`/`new` server semantics.
 - [Oracle Java SE 26 — ObjectInstance](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/ObjectInstance.html): registered object metadata.
-- [Oracle Java SE 26 — MBeanInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanInfo.html): attribute/operation metadata và descriptors.
-- [Oracle Java SE 26 — MBeanRegistration](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanRegistration.html): preRegister/postRegister và deregistration hooks.
+- [Oracle Java SE 26 — MBeanInfo](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanInfo.html): attribute/operation metadata and descriptors.
+- [Oracle Java SE 26 — MBeanRegistration](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/MBeanRegistration.html): `preRegister`/`postRegister` and deregistration hooks.
 - [Oracle Java SE 26 — InstanceAlreadyExistsException](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/InstanceAlreadyExistsException.html): duplicate identity.
 - [Oracle Java SE 26 — NotCompliantMBeanException](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/NotCompliantMBeanException.html): compliance failures.
 - [Oracle Java SE 26 — TabularData](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/openmbean/TabularData.html): open-data Map representation.
-- [Oracle Java SE 26 — ManagementFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): platform MBeanServer.
-- [Oracle Java SE 26 — java.lang.management](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/package-summary.html): platform MXBeans và JMX interoperability.
-- [Oracle Java SE 26 — NotificationBroadcasterSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/NotificationBroadcasterSupport.html): notifications khi cần.
+- [Oracle Java SE 26 — ManagementFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): platform `MBeanServer`.
+- [Oracle Java SE 26 — java.lang.management](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/package-summary.html): platform MXBeans and JMX interoperability.
+- [Oracle Java SE 26 — NotificationBroadcasterSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/NotificationBroadcasterSupport.html): notifications when needed.
 - [Oracle Java SE 26 — JMXConnectorServer](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/javax/management/remote/JMXConnectorServer.html): remote connector lifecycle/security implications.
 - [Oracle Java SE 17 — MXBean](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/MXBean.html): Java 17 target API availability.
-- [Oracle Java SE 17 — ObjectName](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/ObjectName.html): ObjectName grammar và quoting ở JDK17.
+- [Oracle Java SE 17 — ObjectName](https://docs.oracle.com/en/java/javase/17/docs/api/java.management/javax/management/ObjectName.html): `ObjectName` grammar and quoting in JDK17.
 
-**Ghi nhớ:** đăng ký MXBean cần **public MXBean interface + compliant implementation + MBeanServer + exact ObjectName**. Dùng platform server cho JVM/application management, isolated server cho kiểm thử, **ObjectName.quote** cho dynamic **values**, phân biệt query **pattern** với registration **identity**, kiểm tra duplicate/ownership và unregister khi component dừng. Đối với MXBean, các Java types được chuyển qua **JMX open types** và `JMX.newMXBeanProxy` cung cấp typed access. Đặc biệt: **ObjectName không cấp quyền bảo mật**, và remote JMX connector phải được cấu hình/kiểm soát riêng trước khi expose management operations.
+**Remember:** Registering an MXBean requires **a public MXBean interface + a compliant implementation + an `MBeanServer` + an exact `ObjectName`**. Use the platform server for JVM/application management, an isolated server for tests, **`ObjectName.quote`** for dynamic **values**, distinguish query **patterns** from registration **identities**, check duplicates/ownership, and unregister when the component stops. For MXBeans, Java types convert through **JMX open types**, and `JMX.newMXBeanProxy` provides typed access. Critically: **`ObjectName` grants no security permissions**, and remote JMX connectors must be independently configured and secured before exposing management operations.

@@ -1,22 +1,22 @@
-# Biên dịch một mô-đun hoặc nhiều mô-đun liên quan
+# Compiling One Module or Multiple Related Modules
 
-## 1. Tổng quan
+## 1. Overview
 
-Java Platform Module System (JPMS) cho phép javac biên dịch một named module, nhiều module có quan hệ phụ thuộc trong cùng một lượt, hoặc một module dựa trên các module đã được biên dịch trước.
+The Java Platform Module System (JPMS) allows `javac` to compile a single named module, multiple interdependent modules in a single pass, or a module against previously compiled modules.
 
-Khi biên dịch theo mô-đun, cần phân biệt ba vị trí:
+When compiling modularly, three locations must be distinguished:
 
-- **Module source path (`--module-source-path`)**: nơi chứa mã nguồn của các named module. Mỗi module có thư mục riêng, bên trong có `module-info.java` và các package.
-- **Module path (`--module-path`)**: nơi javac tìm các module đã được biên dịch, chẳng hạn exploded module hoặc modular JAR.
-- **Destination (`-d`)**: thư mục nhận các file `.class`. Khi biên dịch nhiều module, javac tạo thư mục output riêng cho từng module.
+- **Module source path (`--module-source-path`)**: where the source code of named modules resides. Each module has its own directory containing `module-info.java` and its packages.
+- **Module path (`--module-path`)**: where `javac` looks for already compiled modules, such as exploded modules or modular JARs.
+- **Destination (`-d`)**: the directory receiving the `.class` files. When compiling multiple modules, `javac` creates a separate output directory for each module.
 
-Một module có thể được biên dịch riêng nếu các dependency cần thiết đã có sẵn. Khi các module phụ thuộc nhau, có thể biên dịch chúng trong cùng một lệnh hoặc biên dịch dependency trước rồi đưa output lên module path.
+A module can be compiled on its own if its required dependencies are already available. When modules depend on one another, they can be compiled together in a single command, or the dependencies can be compiled first and their output placed on the module path.
 
-Các ví dụ dưới đây dùng cú pháp JPMS hiện hành và mã nguồn tương thích Java 17 trở lên.
+The examples below use current JPMS syntax and source code compatible with Java 17 and later.
 
-## 2. Cấu trúc source tree cho named module
+## 2. Source Tree Structure for Named Modules
 
-Với tùy chọn `--module-source-path`, cách bố trí phổ biến là một thư mục con cho mỗi module:
+With the `--module-source-path` option, the common layout is one subdirectory per module:
 
 ~~~text
 project/
@@ -36,15 +36,15 @@ project/
                     └── Main.java
 ~~~
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- Tên thư mục module tương ứng với tên module khai báo trong `module-info.java`.
-- `module-info.java` nằm ở gốc thư mục module, ngang cấp với các thư mục package.
-- Không đặt `module-info.java` bên trong một package và không khai báo `package` trong file này.
-- Các file Java thuộc package nằm theo cấu trúc thư mục của package.
-- Mỗi named module có module descriptor riêng.
+- The module directory name corresponds to the module name declared in `module-info.java`.
+- `module-info.java` resides at the root of the module directory, alongside the package directories.
+- Do not place `module-info.java` inside a package, and do not declare a `package` statement in this file.
+- Java files belonging to a package follow the package's directory hierarchy.
+- Each named module has its own module descriptor.
 
-Ví dụ, file `src/com.example.greeting/module-info.java`:
+For example, `src/com.example.greeting/module-info.java`:
 
 ~~~java
 module com.example.greeting {
@@ -64,7 +64,7 @@ public final class Greeter {
 }
 ~~~
 
-Module ứng dụng có descriptor tại `src/com.example.app/module-info.java`:
+The application module has its descriptor at `src/com.example.app/module-info.java`:
 
 ~~~java
 module com.example.app {
@@ -86,53 +86,53 @@ public final class Main {
 }
 ~~~
 
-Ứng dụng yêu cầu module thư viện bằng `requires`. Thư viện export package API để module ứng dụng có thể đọc các kiểu public trong package đó.
+The application requires the library module using `requires`. The library exports its API package so that the application module can read the public types in that package.
 
-## 3. Các tùy chọn javac cần biết
+## 3. Essential javac Options
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 |---|---|
-| `--module-source-path` | Chỉ định nơi chứa source tree của các named module |
-| `--module-path` hoặc `-p` | Chỉ định nơi tìm các module đã biên dịch hoặc modular JAR |
-| `--module` hoặc `-m` | Chọn một hoặc nhiều module cần biên dịch |
-| `-d` | Chỉ định thư mục đầu ra chứa class file |
-| `--release N` | Biên dịch theo API và quy tắc của Java release N |
-| `-g` | Sinh thông tin debug trong class file |
-| `-verbose` | Hiển thị thông tin chi tiết về các thao tác biên dịch |
+| `--module-source-path` | Specifies where the source trees of named modules are located |
+| `--module-path` or `-p` | Specifies where to find compiled modules or modular JARs |
+| `--module` or `-m` | Selects one or more modules to compile |
+| `-d` | Specifies the output directory for class files |
+| `--release N` | Compiles against the API and rules of Java release N |
+| `-g` | Generates debugging information in class files |
+| `-verbose` | Displays detailed information about compilation operations |
 
-Phân biệt các tùy chọn:
+Distinguishing the options:
 
-- `--module-source-path` trỏ tới mã nguồn của module.
-- `--module-path` trỏ tới module đã biên dịch hoặc JAR có thể được dùng làm dependency.
-- `-m` nhận tên module, không nhận tên package hay tên class.
-- Có thể chỉ định nhiều module cho `-m`, phân tách bằng dấu phẩy.
-- `-d` là thư mục gốc cho output; javac tự tạo thư mục con theo tên module.
+- `--module-source-path` points to module source code.
+- `--module-path` points to compiled modules or JARs that can serve as dependencies.
+- `-m` accepts module names, not package names or class names.
+- Multiple modules can be specified for `-m`, separated by commas.
+- `-d` is the root output directory; `javac` automatically creates subdirectories named after each module.
 
-Ví dụ tổng quát:
+General example:
 
 ~~~bash
 javac --module-source-path src -d out -m module.one,module.two
 ~~~
 
-Javac tìm source module trong `src`, biên dịch các module được chọn và đặt kết quả dưới `out`.
+`javac` searches for source modules in `src`, compiles the selected modules, and places the results under `out`.
 
-## 4. Biên dịch một module
+## 4. Compiling a Single Module
 
-Khi chỉ cần biên dịch module thư viện `com.example.greeting`, dùng:
+When only the library module `com.example.greeting` needs to be compiled, use:
 
 ~~~bash
 javac --module-source-path src -d out -m com.example.greeting
 ~~~
 
-Lệnh này thực hiện các bước:
+This command performs the following steps:
 
-1. Đọc source tree trong `src`.
-2. Xác định source module có tên `com.example.greeting`.
-3. Đọc `module-info.java` để biết tên module và các directive.
-4. Biên dịch các file Java thuộc module.
-5. Ghi `module-info.class` và các class file vào thư mục module bên trong `out`.
+1. Reads the source tree in `src`.
+2. Locates the source module named `com.example.greeting`.
+3. Reads `module-info.java` to determine the module name and directives.
+4. Compiles the Java files belonging to the module.
+5. Writes `module-info.class` and the class files into the module directory inside `out`.
 
-Kết quả:
+Result:
 
 ~~~text
 out/
@@ -142,26 +142,26 @@ out/
         └── Greeter.class
 ~~~
 
-Đây là output của một module thư viện. Vì module này không có main class nên không thể khởi chạy trực tiếp như một ứng dụng. Module sẽ được đưa lên module path khi biên dịch hoặc chạy module khác cần nó.
+This is the output of a library module. Because this module has no main class, it cannot be launched directly as an application. The module will be placed on the module path when compiling or running other modules that need it.
 
-Nếu source module có phụ thuộc vào một module khác, dependency đó cũng phải có thể được tìm thấy trong quá trình biên dịch, thông qua module source path hoặc module path.
+If a source module depends on another module, that dependency must also be findable during compilation, via either the module source path or the module path.
 
-## 5. Biên dịch nhiều module liên quan trong một lần
+## 5. Compiling Multiple Related Modules in One Pass
 
-Khi có cả module thư viện và module ứng dụng, có thể chỉ định hai module trong cùng lệnh:
+When both the library module and the application module are present, you can specify both modules in the same command:
 
 ~~~bash
 javac --module-source-path src -d out -m com.example.greeting,com.example.app
 ~~~
 
-Javac xử lý các module được chỉ định và quan hệ phụ thuộc giữa chúng. Trong ví dụ:
+`javac` processes the specified modules and the dependency relationships between them. In the example:
 
-- `com.example.greeting` cung cấp API.
-- `com.example.app` khai báo `requires com.example.greeting`.
-- Cả hai module đều có source nằm dưới `src`.
-- Kết quả của từng module được ghi vào thư mục riêng dưới `out`.
+- `com.example.greeting` provides the API.
+- `com.example.app` declares `requires com.example.greeting`.
+- Both modules have their source under `src`.
+- The output of each module is written to its own directory under `out`.
 
-Cấu trúc output:
+Output structure:
 
 ~~~text
 out/
@@ -173,31 +173,31 @@ out/
     └── com/example/app/Main.class
 ~~~
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 java --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 Hello, Java modules!
 ~~~
 
-Việc liệt kê tường minh các module trong `-m` giúp người đọc build script biết chính xác những module nào được yêu cầu biên dịch trong lượt đó.
+Explicitly listing modules in `-m` lets anyone reading the build script know exactly which modules are requested for compilation in that pass.
 
-## 6. Biên dịch module ứng dụng và để javac tìm source dependency
+## 6. Compiling the Application Module and Letting javac Locate Source Dependencies
 
-Khi module ứng dụng khai báo `requires` tới một module khác và cả hai source module đều có mặt trong module source path, javac có thể tìm và biên dịch source dependency theo module graph.
+When the application module declares `requires` on another module and both source modules exist on the module source path, `javac` can locate and compile the source dependency according to the module graph.
 
-Ví dụ, chỉ định module ứng dụng:
+For example, specifying only the application module:
 
 ~~~bash
 javac --module-source-path src -d out -m com.example.app
 ~~~
 
-Nếu `com.example.app` khai báo:
+If `com.example.app` declares:
 
 ~~~java
 module com.example.app {
@@ -205,7 +205,7 @@ module com.example.app {
 }
 ~~~
 
-và `com.example.greeting` có source hợp lệ trong `src`, javac tìm module nguồn đó để đáp ứng dependency. Output có thể chứa cả hai module:
+and `com.example.greeting` has valid source in `src`, `javac` locates that source module to satisfy the dependency. The output can contain both modules:
 
 ~~~text
 out/
@@ -213,19 +213,19 @@ out/
 └── com.example.app/
 ~~~
 
-Cách này hữu ích khi muốn bắt đầu build từ module ứng dụng hoặc module gốc. Nếu muốn kiểm soát rõ danh sách module được yêu cầu biên dịch, có thể liệt kê tường minh nhiều module như ở phần trước.
+This approach is useful when you want to start a build from the application or root module. If you want explicit control over the list of modules requested for compilation, you can list multiple modules explicitly as shown in the previous section.
 
-## 7. Biên dịch theo từng giai đoạn với dependency đã build
+## 7. Staged Compilation with Pre-Built Dependencies
 
-Trong dự án lớn, thư viện thường được build trước, sau đó ứng dụng được biên dịch dựa trên output của thư viện.
+In large projects, libraries are typically built first, and then the application is compiled against the library output.
 
-### 7.1. Giai đoạn 1: biên dịch module thư viện
+### 7.1. Stage 1: Compiling the library module
 
 ~~~bash
 javac --module-source-path src -d lib-out -m com.example.greeting
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 lib-out/
@@ -234,17 +234,17 @@ lib-out/
     └── com/example/greeting/api/Greeter.class
 ~~~
 
-### 7.2. Giai đoạn 2: biên dịch module ứng dụng
+### 7.2. Stage 2: Compiling the application module
 
-Đưa output thư viện lên module path:
+Place the library output on the module path:
 
 ~~~bash
 javac --module-path lib-out --module-source-path src -d app-out -m com.example.app
 ~~~
 
-Javac đọc descriptor và class file trong `lib-out` để kiểm tra directive `requires` của ứng dụng, sau đó ghi kết quả ứng dụng vào `app-out`.
+`javac` reads the descriptor and class files in `lib-out` to verify the application's `requires` directive, then writes the application output into `app-out`.
 
-Kết quả:
+Result:
 
 ~~~text
 app-out/
@@ -253,105 +253,105 @@ app-out/
     └── com/example/app/Main.class
 ~~~
 
-### 7.3. Chạy ứng dụng với hai output directory
+### 7.3. Running the application with two output directories
 
-Trên Linux hoặc macOS, dấu phân cách các phần tử module path là dấu hai chấm:
+On Linux or macOS, the separator for module path entries is a colon:
 
 ~~~bash
 java --module-path lib-out:app-out -m com.example.app/com.example.app.Main
 ~~~
 
-Trên Windows PowerShell, dấu phân cách là dấu chấm phẩy:
+On Windows PowerShell, the separator is a semicolon:
 
 ~~~powershell
 java --module-path "lib-out;app-out" -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả ở cả hai hệ điều hành:
+Result on both operating systems:
 
 ~~~text
 Hello, Java modules!
 ~~~
 
-Cách build theo từng giai đoạn hữu ích khi thư viện và ứng dụng thuộc các project hoặc pipeline build riêng. Khi dependency thay đổi, cần build lại module bị ảnh hưởng và bảo đảm runtime module path chứa đủ các module cần thiết.
+Staged builds are useful when libraries and applications belong to separate projects or build pipelines. When a dependency changes, affected modules must be rebuilt and the runtime module path must contain all required modules.
 
-## 8. Chọn cách biên dịch phù hợp
+## 8. Choosing the Right Compilation Approach
 
-| Tình huống | Cách làm |
+| Scenario | Approach |
 |---|---|
-| Một module độc lập | Dùng `--module-source-path`, `-d` và `-m module.name` |
-| Nhiều module có source cùng project | Dùng một lệnh `javac` và liệt kê module bằng `-m module.one,module.two` |
-| Ứng dụng cần module nguồn khác | Đặt các source module trong module source path và chọn module ứng dụng làm root |
-| Ứng dụng phụ thuộc module đã build | Đưa output dependency vào `--module-path` khi biên dịch ứng dụng |
-| Dependency đã đóng gói thành modular JAR | Đưa JAR lên `--module-path` |
-| Muốn build theo từng project/pipeline | Biên dịch dependency trước, sau đó biên dịch module tiêu thụ |
-| Muốn chọn API Java đích | Thêm `--release 17` hoặc release phù hợp với môi trường triển khai |
+| A standalone module | Use `--module-source-path`, `-d`, and `-m module.name` |
+| Multiple modules with source in the same project | Use a single `javac` command and list modules with `-m module.one,module.two` |
+| Application requiring another source module | Place the source modules in the module source path and select the application module as root |
+| Application depending on a pre-built module | Put the dependency output on `--module-path` when compiling the application |
+| Dependency packaged as a modular JAR | Put the JAR on `--module-path` |
+| Building per project or pipeline | Compile dependencies first, then compile the consuming module |
+| Targeting a specific Java API version | Add `--release 17` or the release matching the deployment environment |
 
-Không cần đưa module nguồn và module đã biên dịch vào cùng một nơi nếu quy trình build đã tách rõ hai giai đoạn. Dùng source path cho mã nguồn và module path cho dependency đã biên dịch để tránh nhầm lẫn.
+There is no need to place source modules and compiled modules in the same location if the build process cleanly separates the two stages. Use the module source path for source code and the module path for compiled dependencies to avoid confusion.
 
-## 9. Dùng modular JAR làm dependency
+## 9. Using a Modular JAR as a Dependency
 
-Sau khi biên dịch module thư viện thành exploded module, có thể đóng gói nó thành modular JAR.
+After compiling a library module into an exploded module, it can be packaged into a modular JAR.
 
 ~~~bash
 jar --create --file greeting.jar -C lib-out/com.example.greeting .
 ~~~
 
-Thư mục `com.example.greeting` chứa `module-info.class` ở gốc, vì vậy file JAR tạo ra giữ module descriptor và có thể đặt trên module path.
+The `com.example.greeting` directory contains `module-info.class` at its root, so the resulting JAR preserves the module descriptor and can be placed on the module path.
 
-Kiểm tra descriptor của JAR:
+Inspect the JAR's descriptor:
 
 ~~~bash
 jar --describe-module --file greeting.jar
 ~~~
 
-Biên dịch ứng dụng với JAR làm dependency:
+Compile the application using the JAR as a dependency:
 
 ~~~bash
 javac --module-path greeting.jar --module-source-path src -d app-out -m com.example.app
 ~~~
 
-Chạy ứng dụng trên Windows PowerShell:
+Run the application on Windows PowerShell:
 
 ~~~powershell
 java --module-path "greeting.jar;app-out" -m com.example.app/com.example.app.Main
 ~~~
 
-Trên Linux hoặc macOS, dùng `greeting.jar:app-out` làm giá trị module path.
+On Linux or macOS, use `greeting.jar:app-out` as the module path value.
 
-Nếu JAR không có `module-info.class` và được đặt trên module path, JDK có thể xem nó là automatic module theo quy tắc đặt tên module. Với thư viện được thiết kế cho JPMS, modular JAR có descriptor tường minh giúp tên module và ranh giới API ổn định hơn.
+If a JAR lacks `module-info.class` and is placed on the module path, the JDK may treat it as an automatic module according to module naming rules. For libraries designed for JPMS, a modular JAR with an explicit descriptor provides a more stable module name and API boundary.
 
-## 10. Phân biệt classpath và module path khi biên dịch
+## 10. Distinguishing Classpath and Module Path During Compilation
 
-Classpath và module path phục vụ hai mô hình phân giải khác nhau:
+Classpath and module path serve two different resolution models:
 
-- **Classpath (`--class-path` hoặc `-cp`)**: dùng cho class và JAR trên classpath, thường thuộc unnamed module.
-- **Module path (`--module-path` hoặc `-p`)**: dùng để tìm named module và automatic module.
-- **Module source path (`--module-source-path`)**: dùng để tìm source tree của named module.
+- **Classpath (`--class-path` or `-cp`)**: used for classes and JARs on the classpath, typically belonging to the unnamed module.
+- **Module path (`--module-path` or `-p`)**: used to locate named modules and automatic modules.
+- **Module source path (`--module-source-path`)**: used to locate the source trees of named modules.
 
-Với mã nguồn có `module-info.java`, hãy tổ chức source theo module và biên dịch bằng module source path. Dependency modular đã biên dịch nên được đặt trên module path.
+For source code that has `module-info.java`, organize the sources by module and compile using the module source path. Compiled modular dependencies should be placed on the module path.
 
-Không nên đưa một dependency named module vào classpath rồi mong javac áp dụng các directive `requires` và `exports` của nó. Nếu dự án đang dùng classpath, việc chuyển sang JPMS cần thiết kế module descriptor và cấu hình build tương ứng.
+Do not place a named module dependency onto the classpath and expect `javac` to enforce its `requires` and `exports` directives. If a project currently uses the classpath, migrating to JPMS requires designing module descriptors and updating the build configuration accordingly.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| `module not found` | Dependency không có trong module source path hoặc module path | Kiểm tra tên module và vị trí chứa source/JAR/output |
-| `module ... not found, required by ...` | Descriptor khai báo requires tới module không được tìm thấy | Bổ sung dependency vào module path hoặc source path phù hợp |
-| `package ... is not visible` | Module phụ thuộc không export package được import | Kiểm tra directive exports của module cung cấp API |
-| `module ... does not read ...` | Module hiện tại thiếu quan hệ requires cần thiết | Khai báo dependency trong module-info.java |
-| `module-info.java` không được tìm thấy | Cấu trúc thư mục không khớp với module source path | Kiểm tra thư mục gốc và tên module |
-| Class file được ghi sai vị trí | Dùng sai output directory hoặc compile source như classpath thông thường | Dùng `-d` và `--module-source-path` nhất quán |
-| Ứng dụng compile được nhưng chạy thiếu module | Runtime module path không chứa đủ dependency | Bổ sung output hoặc modular JAR vào `--module-path` khi chạy |
-| Package nằm trong nhiều named module | Cấu trúc project tạo split package | Sắp xếp package để mỗi package thuộc một named module phù hợp |
-| Nhầm tên module với tên package | `-m` nhận tên module, còn main class được chỉ định riêng khi chạy | Dùng tên trong `module-info.java` cho `-m`; dùng tên đầy đủ của main class sau dấu gạch chéo |
+| `module not found` | Dependency is missing from the module source path or module path | Check the module name and the location of the source/JAR/output |
+| `module ... not found, required by ...` | Descriptor declares `requires` on a module that cannot be found | Add the dependency to the appropriate module path or source path |
+| `package ... is not visible` | Dependency module does not export the imported package | Check the `exports` directive of the API-providing module |
+| `module ... does not read ...` | Current module lacks the necessary `requires` relationship | Declare the dependency in `module-info.java` |
+| `module-info.java` not found | Directory structure does not match the module source path | Check the root directory and module name |
+| Class files written to wrong location | Wrong output directory used or compiled like standard classpath sources | Use `-d` and `--module-source-path` consistently |
+| Application compiles but fails at runtime due to missing module | Runtime module path does not contain all dependencies | Add the output or modular JARs to `--module-path` at runtime |
+| Package appears in multiple named modules | Project layout creates a split package | Reorganize packages so each package belongs to a single appropriate named module |
+| Confusing module name with package name | `-m` takes a module name, while the main class is specified separately at runtime | Use the name in `module-info.java` for `-m`; use the fully qualified main class name after the slash |
 
-Khi gặp lỗi, kiểm tra lần lượt tên module, vị trí `module-info.java`, các directive requires/exports, source path, module path và output directory.
+When encountering errors, check in order: module names, `module-info.java` locations, `requires`/`exports` directives, source path, module path, and output directory.
 
-## 12. Kiểm tra kết quả build
+## 12. Verifying Build Output
 
-Sau khi biên dịch, kiểm tra cấu trúc output:
+After compiling, verify the output structure:
 
 ~~~text
 out/
@@ -363,42 +363,42 @@ out/
     └── com/example/app/Main.class
 ~~~
 
-Dùng `jar --describe-module` để kiểm tra tên và các directive của modular JAR:
+Use `jar --describe-module` to inspect the name and directives of a modular JAR:
 
 ~~~bash
 jar --describe-module --file greeting.jar
 ~~~
 
-Dùng `javap -v` để kiểm tra module descriptor ở dạng class file:
+Use `javap -v` to inspect a compiled module descriptor class file:
 
 ~~~bash
 javap -v out/com.example.greeting/module-info.class
 ~~~
 
-Khi xác minh một build, cần kiểm tra:
+When verifying a build, check that:
 
-- Mỗi module có đúng một `module-info.class` ở gốc output.
-- Các class file nằm dưới package tương ứng.
-- Module ứng dụng có thể đọc các package được export bởi dependency.
-- Module path lúc chạy có đầy đủ module bắt buộc.
-- Lệnh chạy chọn đúng module và main class.
-- Stdout của ứng dụng khớp với kết quả mong đợi.
+- Each module has exactly one `module-info.class` at the root of its output directory.
+- Class files reside under their corresponding package directories.
+- The application module can read the packages exported by its dependencies.
+- The runtime module path includes all required modules.
+- The launch command selects the right module and main class.
+- The application's stdout matches the expected output.
 
-## 13. Checklist thực hành
+## 13. Practical Checklist
 
-- Tạo thư mục source riêng cho từng named module.
-- Đặt `module-info.java` tại gốc từng thư mục module.
-- Xác định module nào cần biên dịch trong lượt build hiện tại.
-- Dùng `--module-source-path` cho source module.
-- Dùng `--module-path` cho dependency đã biên dịch hoặc modular JAR.
-- Dùng `-m` để chọn một hoặc nhiều module.
-- Dùng `-d` để đặt output vào thư mục build.
-- Với module phụ thuộc nhau, biên dịch cùng lúc hoặc build dependency trước.
-- Chạy ứng dụng bằng `java --module-path ... -m module/main-class`.
-- Kiểm tra descriptor, output tree và kết quả chạy.
+- Create a separate source directory for each named module.
+- Place `module-info.java` at the root of each module directory.
+- Determine which modules need to be compiled in the current build pass.
+- Use `--module-source-path` for source modules.
+- Use `--module-path` for compiled dependencies or modular JARs.
+- Use `-m` to select one or more modules.
+- Use `-d` to place output into the build directory.
+- For interdependent modules, compile together or build dependencies first.
+- Run the application with `java --module-path ... -m module/main-class`.
+- Verify the descriptor, output tree, and execution output.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Compiler — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — tùy chọn biên dịch, module source path, module path và chọn module.
-- [Java Archive Tool — jar](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html) — đóng gói và kiểm tra modular JAR.
-- [Java Platform Module System](https://docs.oracle.com/javase/9/docs/api/java/lang/module/package-summary.html) — khái niệm và API module nền tảng.
+- [Java Compiler — javac](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html) — compilation options, module source path, module path, and module selection.
+- [Java Archive Tool — jar](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html) — packaging and inspecting modular JARs.
+- [Java Platform Module System](https://docs.oracle.com/javase/9/docs/api/java/lang/module/package-summary.html) — foundational module concepts and APIs.

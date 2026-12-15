@@ -1,35 +1,35 @@
-# Snippet, biến kết quả tạm và trạng thái phiên làm việc trong JShell
+# Snippets, Scratch Variables, and Session State in JShell
 
-JShell là công cụ tương tác trong JDK, cho phép nhập, đánh giá và thử mã Java từng phần. Công cụ này hữu ích khi kiểm tra biểu thức, thử API, khai báo biến hoặc phương thức nhỏ và khám phá cách một kiểu dữ liệu hoạt động. JShell được đưa vào JDK từ Java 9 và vẫn có trong các JDK hiện hành.
+JShell is an interactive tool in the JDK that lets you enter, evaluate, and test Java code piece by piece. It is useful for testing expressions, trying APIs, declaring small variables or methods, and exploring how a data type behaves. JShell was introduced in the JDK in Java 9 and remains available in current JDKs.
 
-Ba khái niệm liên kết với nhau trong một phiên JShell:
+Three interrelated concepts in a JShell session:
 
-- **Snippet** là đơn vị mã hoặc lệnh mà JShell tiếp nhận và quản lý.
-- **Biến kết quả tạm (scratch variable)** là biến do JShell tạo để giữ kết quả của một biểu thức có giá trị chưa được gán vào biến do người dùng đặt tên.
-- **Trạng thái phiên (session state)** là các khai báo, biến, phương thức, kiểu và snippet còn hiệu lực trong tiến trình JShell hiện tại.
+- **Snippet** is a unit of code or command that JShell accepts and manages.
+- **Scratch variable** is a variable created by JShell to hold the result of an expression that produces a value not assigned to a user-named variable.
+- **Session state** consists of the active declarations, variables, methods, types, and snippets in the current JShell process.
 
-## 1. Snippet là đơn vị mã của JShell
+## 1. Snippets as JShell's Unit of Code
 
-Khi nhập mã, JShell phân tích đầu vào thành snippet. Mỗi snippet có một ID trong phiên để có thể xem, lưu, thay thế hoặc loại bỏ riêng.
+When you enter code, JShell parses the input into snippets. Each snippet has an ID within the session so it can be viewed, saved, replaced, or dropped individually.
 
-| Loại | Ví dụ | Tác dụng |
+| Kind | Example | Effect |
 |---|---|---|
-| Import | `import java.time.LocalDate;` | Cho phép dùng kiểu được import trong các lần nhập sau. |
-| Khai báo biến | `int retryCount = 3;` | Tạo biến có tên `retryCount`. |
-| Khai báo phương thức | `int square(int n) { return n * n; }` | Định nghĩa phương thức có thể gọi ở snippet khác. |
-| Khai báo kiểu | `record Point(int x, int y) {}` | Đưa kiểu vào trạng thái phiên. |
-| Câu lệnh | `System.out.println("Hello");` | Thực thi hành động, có thể tạo output hoặc tác dụng phụ. |
-| Biểu thức | `retryCount * 2` | Đánh giá biểu thức; nếu có giá trị, JShell lưu kết quả bằng scratch variable. |
+| Import | `import java.time.LocalDate;` | Allows using the imported type in subsequent inputs. |
+| Variable declaration | `int retryCount = 3;` | Creates a variable named `retryCount`. |
+| Method declaration | `int square(int n) { return n * n; }` | Defines a method that can be called in other snippets. |
+| Type declaration | `record Point(int x, int y) {}` | Adds the type to the session state. |
+| Statement | `System.out.println("Hello");` | Executes an action, which may produce output or side effects. |
+| Expression | `retryCount * 2` | Evaluates the expression; if it yields a value, JShell stores the result in a scratch variable. |
 
-JShell cho phép nhập trực tiếp khai báo, câu lệnh và biểu thức ở cấp cao nhất, không cần viết lớp chứa phương thức `main` như khi chạy chương trình Java thông thường.
+JShell lets you enter declarations, statements, and expressions directly at the top level, without writing a class containing a `main` method as required when running a normal Java program.
 
-Các lệnh điều khiển của JShell bắt đầu bằng dấu `/`, ví dụ `/list`, `/vars` và `/reset`. Đây là lệnh của công cụ, không phải cú pháp Java. Chúng thao tác trên trạng thái phiên hoặc lịch sử nhập mã.
+JShell control commands start with a `/`, such as `/list`, `/vars`, and `/reset`. These are tool commands, not Java syntax. They operate on the session state or input history.
 
-## 2. Biến kết quả tạm (scratch variable)
+## 2. Scratch Variables
 
-Khi một biểu thức trả về giá trị và người dùng không gán giá trị đó cho biến có tên, JShell tạo một scratch variable để giữ kết quả. Tên biến có dạng `$` theo sau bởi ID của snippet, ví dụ `$1`, `$2`, `$4`.
+When an expression returns a value and the user does not assign that value to a named variable, JShell creates a scratch variable to hold the result. The variable name has the form `$` followed by the snippet ID, such as `$1`, `$2`, `$4`.
 
-Ví dụ nhập lần lượt:
+Example entering inputs in order:
 
 ```
 8 + 5
@@ -40,7 +40,7 @@ System.out.println("side effect")
 /vars
 ```
 
-JShell hiển thị các giá trị:
+JShell displays the values:
 
 ```
 int $1 = 13
@@ -49,59 +49,59 @@ String language = "Java"
 String $4 = "Ja"
 ```
 
-Cách đọc kết quả:
+How to read the result:
 
-1. Biểu thức `8 + 5` tạo snippet số 1 và scratch variable `$1` có giá trị `13`.
-2. Biểu thức `$1 * 2` tạo snippet số 2, đọc `$1` và lưu kết quả `26` vào `$2`.
-3. Khai báo `String language = "Java";` tạo biến có tên `language`. Đây là snippet số 3, không tạo scratch variable.
-4. Biểu thức `language.substring(0, 2)` tạo snippet số 4 và biến kết quả `$4` có giá trị `"Ja"`.
-5. `System.out.println(...)` là câu lệnh trả về `void`. Nó in dòng `side effect` ra output và không tạo biến kết quả tạm.
+1. The expression `8 + 5` creates snippet 1 and scratch variable `$1` with value `13`.
+2. The expression `$1 * 2` creates snippet 2, reads `$1`, and stores the result `26` in `$2`.
+3. The declaration `String language = "Java";` creates a variable named `language`. This is snippet 3, and it does not create a scratch variable.
+4. The expression `language.substring(0, 2)` creates snippet 4 and result variable `$4` with value `"Ja"`.
+5. `System.out.println(...)` is a statement returning `void`. It prints `side effect` to output and does not create a scratch variable.
 
-ID của scratch variable gắn với ID snippet đã tạo ra nó. Dãy tên có thể không liên tiếp: khai báo biến hoặc câu lệnh có thể chiếm ID nhưng không tạo scratch variable. Không nên hiểu `$1`, `$2` là bộ đếm riêng cho số biểu thức có kết quả.
+A scratch variable's ID is tied to the ID of the snippet that created it. The sequence of names may be non-consecutive: variable declarations or statements can consume IDs without creating scratch variables. Do not treat `$1`, `$2` as a separate counter for expressions that return values.
 
-Scratch variable có kiểu cụ thể và có thể được tham chiếu trong các snippet tiếp theo của cùng phiên. Ví dụ, sau khi tạo `$1`, bạn có thể nhập `$1 + 100` để tính tiếp mà không cần khai báo biến trung gian mới.
+A scratch variable has a specific type and can be referenced in subsequent snippets of the same session. For example, after creating `$1`, you can enter `$1 + 100` to continue calculating without declaring a new intermediate variable.
 
-Scratch variable thuộc trạng thái của JShell. Khi snippet tạo ra biến bị loại bỏ, bị thay thế hoặc phiên bị reset, trạng thái của biến tương ứng cũng thay đổi. Đây là tên biến phục vụ tương tác; không nên đưa tên `$1` vào mã nguồn ứng dụng Java thông thường.
+Scratch variables belong to JShell's state. When the snippet that created the variable is dropped, replaced, or the session is reset, the state of the corresponding variable also changes. These are variable names for interactive use; you should not put names like `$1` into regular Java application source code.
 
-### 2.1. Biểu thức, khai báo và câu lệnh
+### 2.1. Expressions, Declarations, and Statements
 
-| Đầu vào | Scratch variable? | Giải thích |
+| Input | Scratch variable? | Explanation |
 |---|---|---|
-| `40 + 2` | Có | Biểu thức trả về một giá trị số. |
-| `"Java".length()` | Có | Biểu thức trả về giá trị kiểu `int`. |
-| `String name = "Ada";` | Không | Đây là khai báo biến có tên `name`. |
-| `System.out.println("Hi");` | Không | Đây là câu lệnh có kiểu trả về `void`. |
-| `new java.util.ArrayList<String>()` | Có | Biểu thức tạo và trả về một object. |
+| `40 + 2` | Yes | Expression returning a numeric value. |
+| `"Java".length()` | Yes | Expression returning a value of type `int`. |
+| `String name = "Ada";` | No | This is a declaration of a variable named `name`. |
+| `System.out.println("Hi");` | No | This is a statement with return type `void`. |
+| `new java.util.ArrayList<String>()` | Yes | Expression creating and returning an object. |
 
-Nếu kết quả sẽ được dùng nhiều lần hoặc cần tên dễ hiểu, hãy khai báo biến tường minh:
+If a result will be used multiple times or needs a meaningful name, declare an explicit variable:
 
 ```
 int total = 40 + 2;
 String upperName = "Ada".toUpperCase();
 ```
 
-Cách này làm rõ ý nghĩa dữ liệu và giúp các snippet tiếp theo dễ đọc hơn.
+This clarifies the meaning of the data and makes subsequent snippets easier to read.
 
-## 3. Kiểm tra trạng thái bằng các lệnh JShell
+## 3. Inspecting State with JShell Commands
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| `/vars` | Liệt kê các biến đang có hiệu lực cùng kiểu và giá trị. |
-| `/vars <name>` | Xem biến theo tên. |
-| `/list` | Liệt kê các snippet mã đang có hiệu lực, kèm ID và nội dung. |
-| `/list <id>` | Xem snippet theo ID. |
-| `/list -all` | Liệt kê cả snippet khởi tạo, lỗi, bị thay thế và đã drop. |
-| `/methods` | Liệt kê các phương thức đã khai báo. |
-| `/types` | Liệt kê các kiểu đã khai báo. |
-| `/imports` | Liệt kê các import hiện có hiệu lực. |
-| `/history` | Hiển thị lịch sử lệnh và snippet đã nhập trong phiên. |
+| `/vars` | List active variables along with their types and values. |
+| `/vars <name>` | View a variable by name. |
+| `/list` | List active code snippets, with IDs and contents. |
+| `/list <id>` | View a snippet by ID. |
+| `/list -all` | List all snippets including startup, failed, overwritten, and dropped ones. |
+| `/methods` | List declared methods. |
+| `/types` | List declared types. |
+| `/imports` | List currently active imports. |
+| `/history` | Display the history of commands and snippets entered in the session. |
 
-`/vars` và `/list` cung cấp hai góc nhìn khác nhau:
+`/vars` and `/list` provide two different views:
 
-- `/vars` cho biết hiện có thể tham chiếu những biến nào, kiểu và giá trị của chúng.
-- `/list` cho biết những snippet nào đã tạo nên trạng thái hiện tại, cùng ID và mã nguồn tương ứng.
+- `/vars` shows which variables can currently be referenced, along with their types and values.
+- `/list` shows which snippets created the current state, along with their IDs and corresponding source code.
 
-Ví dụ:
+Example:
 
 ```
 int quantity = 4;
@@ -112,15 +112,15 @@ label.toLowerCase()
 /list
 ```
 
-Sau khi đánh giá, `/vars` liệt kê `quantity`, `label` và scratch variable do hai biểu thức tạo ra. `/list` cho biết các snippet khai báo và biểu thức theo ID. Dùng ID hiển thị để xem một snippet cụ thể thay vì đoán thứ tự.
+After evaluation, `/vars` lists `quantity`, `label`, and the scratch variables created by the two expressions. `/list` shows the declaration and expression snippets by ID. Use the displayed ID to view a specific snippet instead of guessing the order.
 
-## 4. Thay đổi và loại bỏ snippet
+## 4. Modifying and Dropping Snippets
 
-Trạng thái phiên được cập nhật khi JShell đánh giá snippet. Khai báo biến, phương thức và kiểu có thể được sử dụng trong các lần nhập tiếp theo. Khi thay thế hoặc loại bỏ một snippet, các thành phần tương ứng không còn hoạt động theo trạng thái mới.
+Session state is updated as JShell evaluates snippets. Variable, method, and type declarations can be used in subsequent inputs. When a snippet is replaced or dropped, the corresponding elements are no longer active under the new state.
 
-### 4.1. Dùng /drop
+### 4.1. Using /drop
 
-Lệnh `/drop` loại bỏ một snippet theo tên hoặc ID. Ví dụ:
+The `/drop` command removes a snippet by name or ID. Example:
 
 ```
 int price = 100;
@@ -130,35 +130,35 @@ price + 20
 /vars
 ```
 
-Trước khi drop, `/vars` liệt kê biến `price` và scratch variable được tạo bởi biểu thức. Sau khi drop khai báo `price`, biến có tên đó không còn hiệu lực.
+Before dropping, `/vars` lists the `price` variable and the scratch variable created by the expression. After dropping the `price` declaration, that named variable is no longer active.
 
-Scratch variable được tạo bởi biểu thức là snippet riêng. Nếu nó đã chứa kết quả tính toán, giá trị đó có thể tiếp tục tồn tại dù biến nguồn bị drop. Sau khi drop, hãy dùng `/vars` và `/list` để kiểm tra trạng thái thực tế.
+A scratch variable created by an expression is a separate snippet. If it already holds a computed result, that value can continue to exist even if the source variable is dropped. After dropping, use `/vars` and `/list` to check the actual state.
 
-Có thể dùng `/drop 1` để loại bỏ snippet có ID 1. Nên xem `/list` trước để xác định chính xác ID hoặc tên cần thao tác.
+You can use `/drop 1` to remove the snippet with ID 1. You should check `/list` first to identify the exact ID or name to operate on.
 
-### 4.2. Dùng /reset
+### 4.2. Using /reset
 
-`/reset` xóa các mã đã nhập khỏi trạng thái thực thi của JShell và khởi động lại execution state. Các snippet khởi tạo được chạy lại. Biến, phương thức, kiểu và scratch variable do người dùng tạo trong phần tương tác trước đó không còn hoạt động.
+`/reset` removes entered code from JShell's execution state and restarts the execution state. Startup snippets are run again. User-created variables, methods, types, and scratch variables from the previous interactive part are no longer active.
 
-Đây là thao tác làm mới toàn bộ trạng thái phiên. Trước khi reset, nếu cần giữ mã đã nhập, hãy lưu snippet hoặc lịch sử ra file.
+This is a full refresh of the session state. Before resetting, if you need to keep entered code, save the snippets or history to a file.
 
-### 4.3. Dùng /reload
+### 4.3. Using /reload
 
-`/reload` khởi động lại trạng thái rồi phát lại các snippet hợp lệ cùng lệnh drop trong lịch sử tương ứng. Tùy chọn `/reload -restore` hỗ trợ khôi phục đoạn lịch sử giữa các mốc phiên theo cơ chế của JShell.
+`/reload` restarts the state and then replays valid snippets along with drop commands from the corresponding history. The `/reload -restore` option supports restoring history between session checkpoints according to JShell's mechanism.
 
-`/reset` bắt đầu lại trạng thái mặc định; `/reload` dựng lại trạng thái bằng cách đánh giá lại lịch sử. Chọn lệnh dựa trên việc bạn muốn xóa phiên hay tái tạo phiên trước đó.
+`/reset` starts over from the default state; `/reload` rebuilds the state by re-evaluating the history. Choose the command based on whether you want to clear the session or recreate a previous one.
 
-## 5. Lưu và nạp snippet
+## 5. Saving and Loading Snippets
 
-JShell có các lệnh để lưu mã nguồn hoặc lịch sử:
+JShell provides commands to save source code or history:
 
-- `/save <file>` lưu các snippet đang có hiệu lực vào file.
-- `/save -all <file>` lưu tất cả snippet, bao gồm cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo.
-- `/save -history <file>` lưu lịch sử tuần tự của các lệnh và snippet đã nhập kể từ khi JShell được khởi chạy.
-- `/save <id> <file>` lưu một hoặc nhiều snippet được chọn theo ID.
-- `/open <file>` đọc file và nạp nội dung như đầu vào JShell.
+- `/save <file>` saves currently active snippets to a file.
+- `/save -all <file>` saves all snippets, including failed, overwritten, dropped, and startup snippets.
+- `/save -history <file>` saves the sequential history of commands and snippets entered since JShell was launched.
+- `/save <id> <file>` saves one or more snippets selected by ID.
+- `/open <file>` reads a file and loads its contents as JShell input.
 
-Ví dụ:
+Example:
 
 ```
 /save active-snippets.jsh
@@ -166,13 +166,13 @@ Ví dụ:
 /open active-snippets.jsh
 ```
 
-`/save` lưu mã nguồn để có thể sử dụng lại; `/save -history` lưu chuỗi lệnh theo thứ tự đã nhập. `/open` đánh giá nội dung file trong phiên hiện tại. File không phải bản chụp toàn bộ bộ nhớ: các object đang tồn tại, trạng thái hệ thống bên ngoài và tác dụng phụ đã xảy ra không tự được tuần tự hóa.
+`/save` saves source code for reuse; `/save -history` saves the sequence of commands in the order they were entered. `/open` evaluates the file contents in the current session. A file is not a full memory snapshot: existing objects, external system state, and side effects that already occurred are not automatically serialized.
 
-Nếu file có lệnh JShell như `/drop` hoặc `/reset`, các lệnh đó cũng được xử lý khi nạp. Hãy xem nội dung file trước khi mở để biết những thao tác sẽ được thực hiện.
+If the file contains JShell commands such as `/drop` or `/reset`, those commands are also processed when loaded. Inspect the file contents before opening it to know what operations will be executed.
 
-## 6. Ví dụ thực hành có thể chạy
+## 6. Runnable Practice Example
 
-Tạo file `ScratchSessionDemo.jsh`:
+Create the file `ScratchSessionDemo.jsh`:
 
 ```
 8 + 5
@@ -189,13 +189,13 @@ System.out.println("side effect")
 /exit
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```
 jshell --feedback concise ScratchSessionDemo.jsh
 ```
 
-Output quan sát được:
+Observed output:
 
 ```
 side effect
@@ -214,35 +214,35 @@ side effect
   String $4 = "Ja"
 ```
 
-Giải thích:
+Explanation:
 
-1. Snippet 1 tính `8 + 5` và tạo `$1 = 13`.
-2. Snippet 2 sử dụng `$1`, tạo `$2 = 26`.
-3. Snippet 3 khai báo biến `language`, không tạo scratch variable.
-4. Snippet 4 trả về `"Ja"` trong `$4`; ID 3 đã được dùng cho khai báo nên số biến tạm bị khuyết.
-5. Snippet 5 in `side effect`. Vì phương thức trả về `void`, không có biến kết quả.
-6. `/vars` hiển thị các biến đang hoạt động; `/list` hiển thị mã và ID snippet.
-7. `/drop 1` loại bỏ snippet đầu tiên, vì thế `$1` biến mất. `$2` vẫn giữ giá trị đã tính là 26.
-8. `/reset` xóa trạng thái mã tương tác; `/vars` sau reset không còn biến do người dùng tạo.
+1. Snippet 1 computes `8 + 5` and creates `$1 = 13`.
+2. Snippet 2 uses `$1`, creating `$2 = 26`.
+3. Snippet 3 declares the variable `language`, creating no scratch variable.
+4. Snippet 4 returns `"Ja"` in `$4`; ID 3 was used for the declaration, so the scratch variable numbering has a gap.
+5. Snippet 5 prints `side effect`. Because the method returns `void`, there is no result variable.
+6. `/vars` displays the active variables; `/list` displays snippet code and IDs.
+7. `/drop 1` removes the first snippet, so `$1` disappears. `$2` still retains its already-computed value of 26.
+8. `/reset` clears interactive code state; `/vars` after reset has no user-created variables left.
 
-Transcript có thể thay đổi phần căn lề hoặc thông tin phụ theo JDK và feedback mode. Các giá trị, ID snippet và thay đổi trạng thái trong ví dụ đã được kiểm tra trên JDK 24 với feedback mode `concise`.
+The transcript may vary in alignment or extra details depending on the JDK and feedback mode. The values, snippet IDs, and state changes in the example were verified on JDK 24 with feedback mode `concise`.
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-1. **Cho rằng `$1`, `$2` đếm riêng số biểu thức:** tên scratch variable dựa trên ID snippet. Khai báo biến hoặc snippet khác có thể khiến số bị khuyết.
-2. **Nhầm scratch variable với biến đã khai báo:** scratch variable do JShell sinh ra; biến có tên do người dùng khai báo giúp mã dễ hiểu hơn.
-3. **Nghĩ rằng mọi đầu vào đều tạo biến tạm:** khai báo không tạo scratch variable; câu lệnh trả về `void` cũng không tạo biến kết quả.
-4. **Dùng `/vars` để xem mã nguồn:** `/vars` chỉ tập trung vào biến; dùng `/list` để xem snippet.
-5. **Drop theo ID mà không kiểm tra:** dùng `/list` để xác nhận ID và nội dung trước khi gọi `/drop`.
-6. **Reset trước khi lưu công việc:** `/reset` xóa trạng thái thực thi. Dùng `/save` hoặc `/save -history` nếu cần giữ mã và lệnh.
-7. **Coi file đã lưu là bản sao bộ nhớ:** file chỉ chứa mã nguồn hoặc lịch sử; object và tác dụng phụ runtime không được lưu thành snapshot.
-8. **Không kiểm tra tác dụng phụ khi nạp lại:** `/open` và `/reload` đánh giá lại mã, nên các lệnh in, ghi file hoặc thao tác bên ngoài có thể chạy lại.
+1. **Assuming `$1`, `$2` count only expressions:** scratch variable names are based on snippet IDs. Variable declarations or other snippets can cause gaps in the numbering.
+2. **Confusing scratch variables with declared variables:** scratch variables are generated by JShell; user-declared named variables make code easier to understand.
+3. **Thinking every input creates a scratch variable:** declarations do not create scratch variables; statements returning `void` do not create result variables either.
+4. **Using `/vars` to view source code:** `/vars` focuses only on variables; use `/list` to view snippets.
+5. **Dropping by ID without checking:** use `/list` to confirm the ID and contents before calling `/drop`.
+6. **Resetting before saving work:** `/reset` clears execution state. Use `/save` or `/save -history` if you need to keep code and commands.
+7. **Treating saved files as memory snapshots:** files only contain source code or history; runtime objects and side effects are not saved as a snapshot.
+8. **Not checking side effects when reloading:** `/open` and `/reload` re-evaluate code, so print statements, file writes, or external operations can run again.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- Snippet là đơn vị mã hoặc lệnh JShell quản lý bằng ID.
-- Biểu thức có giá trị có thể tạo scratch variable tên theo ID snippet, ví dụ `$1`.
-- Khai báo có tên, phương thức và kiểu dữ liệu được giữ trong trạng thái phiên.
-- `/vars` xem biến; `/list` xem snippet; `/drop` loại bỏ snippet.
-- `/reset` làm mới trạng thái; `/reload` phát lại lịch sử; `/save` và `/open` lưu, nạp mã và lệnh.
-- Trạng thái trong bộ nhớ thuộc phiên JShell đang chạy. Muốn tái sử dụng ở phiên khác, lưu mã hoặc lịch sử và nạp lại khi cần.
+- A snippet is a unit of code or command that JShell manages by ID.
+- Expressions that yield a value can create a scratch variable named after the snippet ID, such as `$1`.
+- Named declarations, methods, and data types are kept in session state.
+- `/vars` inspects variables; `/list` inspects snippets; `/drop` removes snippets.
+- `/reset` refreshes the state; `/reload` replays history; `/save` and `/open` save and load code and commands.
+- In-memory state belongs to the running JShell session. To reuse it in another session, save the code or history and reload it when needed.

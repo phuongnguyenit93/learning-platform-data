@@ -1,28 +1,28 @@
-# `strip()`, `stripLeading()` và `stripTrailing()` trong Java 11: xử lý khoảng trắng Unicode ở biên chuỗi
+# `strip()`, `stripLeading()`, and `stripTrailing()` in Java 11: Handling Unicode Whitespace at String Boundaries
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Dữ liệu văn bản từ biểu mẫu, tệp tin và API thường có khoảng trắng vô tình xuất hiện ở đầu hoặc cuối: dấu cách, tab, ký tự xuống dòng và nhiều loại khoảng trắng Unicode. Từ **Java 11**, lớp `java.lang.String` có ba phương thức xử lý trường hợp này:
+Text data from forms, files, and APIs often has accidental whitespace at the beginning or end: spaces, tabs, newline characters, and various Unicode whitespace characters. Starting in **Java 11**, the `java.lang.String` class has three methods to handle this case:
 
-- `strip()`: loại bỏ khoảng trắng được Java nhận diện **ở cả đầu lẫn cuối**.
-- `stripLeading()`: chỉ loại bỏ khoảng trắng **ở đầu**.
-- `stripTrailing()`: chỉ loại bỏ khoảng trắng **ở cuối**.
+- `strip()`: removes whitespace recognized by Java **at both the beginning and the end**.
+- `stripLeading()`: removes whitespace **only at the beginning**.
+- `stripTrailing()`: removes whitespace **only at the end**.
 
-Điểm cốt lõi của bài: ba phương thức dùng tiêu chí `Character.isWhitespace(int)`. Vì thế chúng xử lý được nhiều khoảng trắng Unicode mà `trim()` không xử lý, **nhưng không xóa mọi ký tự trông giống khoảng trắng**. Sự khác biệt vẫn cần chú ý trên JDK hiện đại, không chỉ trên Java 11.
+The core point of this lesson: the three methods use the `Character.isWhitespace(int)` criterion. Therefore, they handle many Unicode whitespace characters that `trim()` does not, **but they do not remove every character that looks like whitespace**. This distinction still matters on modern JDKs, not just Java 11.
 
-Sau bài này, người học cần tự xác định được nên dùng phương thức nào, dự đoán kết quả trên chuỗi có khoảng trắng Unicode, kiểm thử các ngoại lệ như NBSP và tránh sửa nhầm dữ liệu có khoảng trắng mang ý nghĩa nghiệp vụ.
+After this lesson, learners should be able to determine which method to use, predict results on strings containing Unicode whitespace, test exceptions such as NBSP, and avoid accidentally altering data where whitespace carries business meaning.
 
-## 2. Cơ chế của ba phương thức
+## 2. How the three methods work
 
-Giả sử chuỗi ban đầu là `"  Java 11 \n"`, trong đó `\n` là một ký tự xuống dòng, không phải hai ký tự `\` và `n`:
+Suppose the initial string is `"  Java 11 \n"`, where `\n` is a single newline character, not the two characters `\` and `n`:
 
-| Phương thức | Loại bỏ phần nào? | Giá trị nhận được (biểu diễn bằng Java literal) |
+| Method | Which part is removed? | Resulting value (shown as a Java literal) |
 | --- | --- | --- |
-| `s.strip()` | Khoảng trắng đầu và cuối | `"Java 11"` |
-| `s.stripLeading()` | Chỉ phần đầu | `"Java 11 \n"` |
-| `s.stripTrailing()` | Chỉ phần cuối | `"  Java 11"` |
+| `s.strip()` | Leading and trailing whitespace | `"Java 11"` |
+| `s.stripLeading()` | Leading part only | `"Java 11 \n"` |
+| `s.stripTrailing()` | Trailing part only | `"  Java 11"` |
 
-Cả ba đều là phương thức **không có tham số** và trả về một `String`. Chuỗi gốc không bị thay đổi vì `String` là immutable.
+All three are **no-argument** methods and return a `String`. The original string is unchanged because `String` is immutable.
 
 ```java
 String original = "  Java 11  ";
@@ -32,45 +32,45 @@ System.out.println("[" + original + "]");
 System.out.println("[" + cleaned + "]");
 ```
 
-Đoạn mã trên nằm trong một phương thức và sẽ in:
+The snippet above sits inside a method and will print:
 
 ```text
 [  Java 11  ]
 [Java 11]
 ```
 
-Những trường hợp biên quan trọng:
+Important edge cases:
 
-- `"".strip()` trả về `""`.
-- Nếu toàn bộ chuỗi chỉ gồm các code point được `Character.isWhitespace(int)` coi là khoảng trắng, kết quả của cả ba phương thức là `""`.
-- Nếu phần đầu hoặc cuối không có khoảng trắng phù hợp, giá trị chuỗi không thay đổi.
-- Chỉ xóa ở **biên** chuỗi: `" A  B ".strip()` là `"A  B"`, vẫn giữ nguyên hai dấu cách ở giữa.
-- Gọi `strip()`, `stripLeading()` hoặc `stripTrailing()` trên tham chiếu `null` sẽ gây `NullPointerException`. Chuỗi rỗng `""` và tham chiếu `null` là hai tình huống khác nhau.
-- Không dùng phép so sánh `==` để kết luận hai chuỗi có cùng nội dung; dùng `equals` khi cần so sánh giá trị.
+- `"".strip()` returns `""`.
+- If the entire string consists only of code points considered whitespace by `Character.isWhitespace(int)`, all three methods return `""`.
+- If the beginning or end has no matching whitespace, the string value does not change.
+- Removal happens only at string **boundaries**: `" A  B ".strip()` is `"A  B"`, preserving the two spaces in the middle.
+- Calling `strip()`, `stripLeading()`, or `stripTrailing()` on a `null` reference throws `NullPointerException`. An empty string `""` and a `null` reference are two different situations.
+- Do not use `==` comparison to conclude two strings have the same content; use `equals` when comparing values.
 
-## 3. “Khoảng trắng” trong Java 11 thực sự là gì?
+## 3. What is “whitespace” in Java 11 really?
 
-### 3.1. Java xét Unicode code point
+### 3.1. Java evaluates Unicode code points
 
-Unicode có nhiều ký tự phân cách ngoài khoảng trắng thông thường U+0020. `String.strip*` xét các **Unicode code point** từ rìa chuỗi và sử dụng `Character.isWhitespace(int)` để quyết định có bỏ đi hay không.
+Unicode has many separator characters beyond the ordinary space U+0020. `String.strip*` inspects **Unicode code points** from the edges of the string and uses `Character.isWhitespace(int)` to decide whether to remove them.
 
-Điều này chính xác hơn cách hiểu “xóa dấu cách ASCII” nhưng **không đồng nghĩa** với việc xóa tất cả ký tự vô hình hoặc tất cả ký tự có chữ “space” trong tên Unicode.
+This is more accurate than thinking of it as "removing ASCII spaces", **but it does not mean** removing all invisible characters or all characters with the word "space" in their Unicode name.
 
-| Ký tự | Mã Unicode | `Character.isWhitespace(int)` trên Java 11 | `strip()` ở biên |
+| Character | Unicode code | `Character.isWhitespace(int)` in Java 11 | `strip()` at boundaries |
 | --- | --- | --- | --- |
-| SPACE (dấu cách thường) | U+0020 | `true` | Xóa |
-| HORIZONTAL TAB (`\t`) | U+0009 | `true` | Xóa |
-| LINE FEED (`\n`) | U+000A | `true` | Xóa |
-| EM SPACE | U+2003 | `true` | Xóa |
-| IDEOGRAPHIC SPACE | U+3000 | `true` | Xóa |
-| NO-BREAK SPACE (NBSP) | U+00A0 | `false` | **Giữ lại** |
-| FIGURE SPACE | U+2007 | `false` | **Giữ lại** |
-| NARROW NO-BREAK SPACE | U+202F | `false` | **Giữ lại** |
-| ZERO WIDTH SPACE | U+200B | `false` | **Giữ lại** |
+| SPACE (ordinary space) | U+0020 | `true` | Removed |
+| HORIZONTAL TAB (`\t`) | U+0009 | `true` | Removed |
+| LINE FEED (`\n`) | U+000A | `true` | Removed |
+| EM SPACE | U+2003 | `true` | Removed |
+| IDEOGRAPHIC SPACE | U+3000 | `true` | Removed |
+| NO-BREAK SPACE (NBSP) | U+00A0 | `false` | **Retained** |
+| FIGURE SPACE | U+2007 | `false` | **Retained** |
+| NARROW NO-BREAK SPACE | U+202F | `false` | **Retained** |
+| ZERO WIDTH SPACE | U+200B | `false` | **Retained** |
 
-Ba khoảng trắng **không ngắt dòng** U+00A0, U+2007 và U+202F là ngoại lệ được mô tả rõ trong tài liệu `Character.isWhitespace`. `Character.isSpaceChar(int)` có thể trả `true` đối với chúng nhưng **đó là một hàm phân loại khác**, không phải quy tắc mà `strip()` sử dụng.
+The three **non-breaking** spaces U+00A0, U+2007, and U+202F are exceptions explicitly documented in `Character.isWhitespace`. `Character.isSpaceChar(int)` may return `true` for them, but **that is a different classification function**, not the rule used by `strip()`.
 
-Ví dụ:
+Example:
 
 ```java
 System.out.println(Character.isWhitespace(0x2003)); // true
@@ -78,35 +78,35 @@ System.out.println(Character.isWhitespace(0x00A0)); // false
 System.out.println(Character.isSpaceChar(0x00A0));   // true
 ```
 
-Cú pháp `\u2003` hoặc `\u00A0` cho phép thể hiện ký tự Unicode trong string literal mà không phải dựa vào việc người đọc có nhìn thấy một ký tự khoảng trắng đặc biệt trên màn hình hay không.
+Syntax such as `\u2003` or `\u00A0` lets you represent Unicode characters in a string literal without relying on whether a reader can visually see a special whitespace character on screen.
 
-### 3.2. Code point khác với số phần tử `char`
+### 3.2. Code points differ from `char` element count
 
-Trong Java, `String` lưu dữ liệu theo đơn vị mã UTF-16. Có những ký tự Unicode được biểu diễn bằng **hai đơn vị `char`** (surrogate pair), nhưng vẫn chỉ là **một Unicode code point**. API `Character.isWhitespace(int)` nhận code point; do đó nếu sau này tự viết thuật toán cắt khoảng trắng, hãy duyệt bằng `codePointAt`, `codePointBefore` và `Character.charCount` thay vì giả định mỗi ký tự chiếm đúng một `char`.
+In Java, `String` stores data in UTF-16 code units. Some Unicode characters are represented by **two `char` units** (a surrogate pair), yet are still **one Unicode code point**. The `Character.isWhitespace(int)` API accepts a code point; therefore, if you later write your own whitespace-trimming algorithm, iterate using `codePointAt`, `codePointBefore`, and `Character.charCount` rather than assuming every character occupies one `char`.
 
-Ba phương thức `strip*` đã xử lý việc duyệt code point cho người dùng. Không cần tự xử lý UTF-16 khi chỉ cần quy tắc khoảng trắng chuẩn Java.
+The three `strip*` methods already handle code point traversal for you. There is no need to handle UTF-16 manually when standard Java whitespace rules suffice.
 
-## 4. So sánh `strip()` và `trim()`
+## 4. Comparing `strip()` and `trim()`
 
-`trim()` vẫn là phương thức hợp lệ của Java, nhưng có quy tắc khác: nó bỏ các ký tự **ở đầu/cuối có mã UTF-16 không lớn hơn U+0020**. Còn `strip()` dựa vào `Character.isWhitespace(int)`, nên hiểu được nhiều khoảng trắng Unicode như U+2003, U+3000.
+`trim()` is still a valid Java method, but it has a different rule: it removes **leading/trailing characters whose UTF-16 code is no greater than U+0020**. By contrast, `strip()` relies on `Character.isWhitespace(int)`, so it understands many Unicode whitespace characters such as U+2003 and U+3000.
 
-| Dữ liệu đầu vào | `strip()` | `trim()` | Vì sao? |
+| Input data | `strip()` | `trim()` | Why? |
 | --- | --- | --- | --- |
-| `" \tJava\n "` | `"Java"` | `"Java"` | Các ký tự biên đều thuộc nhóm được cả hai xử lý |
-| `"\u2003Java\u2003"` | `"Java"` | Giữ nguyên | EM SPACE không nằm trong khoảng mã ≤ U+0020 |
-| `"\u00A0Java\u00A0"` | Giữ nguyên | Giữ nguyên | NBSP không được `isWhitespace` nhận diện và có mã > U+0020 |
-| `"A  B"` | `"A  B"` | `"A  B"` | Khoảng trắng nằm **bên trong** |
-| `"\u0000A\u0000"` | Giữ nguyên | `"A"` | U+0000 có mã ≤ U+0020 nhưng không phải Java whitespace |
+| `" \tJava\n "` | `"Java"` | `"Java"` | Boundary characters belong to the set handled by both |
+| `"\u2003Java\u2003"` | `"Java"` | Unchanged | EM SPACE is not in the code range ≤ U+0020 |
+| `"\u00A0Java\u00A0"` | Unchanged | Unchanged | NBSP is not recognized by `isWhitespace` and has code > U+0020 |
+| `"A  B"` | `"A  B"` | `"A  B"` | Whitespace is **inside** the string |
+| `"\u0000A\u0000"` | Unchanged | `"A"` | U+0000 has code ≤ U+0020 but is not Java whitespace |
 
-**Cách chọn:** nếu mục tiêu là loại bỏ khoảng trắng ở biên chuỗi trong dữ liệu văn bản thông thường, `strip()` diễn đạt ý định tốt và nhận diện Unicode rộng hơn `trim()`. Nếu hợp đồng dữ liệu quy định chính xác chỉ xử lý một nhóm ký tự khác, hãy thực hiện theo hợp đồng đó và viết test; không tự suy ra rằng `strip()` là phép “dọn sạch mọi ký tự vô hình”.
+**How to choose:** if the goal is to remove whitespace at string boundaries in general text data, `strip()` expresses the intent well and recognizes Unicode more broadly than `trim()`. If a data contract specifies handling a different exact set of characters, follow that contract and write tests; do not infer that `strip()` is a "clean all invisible characters" operation.
 
-Các cách cắt/biến đổi khác không tương đương: `replace(" ", "")` xóa dấu cách ở **mọi vị trí**, còn chuẩn hóa Unicode (NFC/NFKC) là một vấn đề riêng, không phải chức năng của `strip*`.
+Other trimming/transformation methods are not equivalent: `replace(" ", "")` removes spaces at **all positions**, while Unicode normalization (NFC/NFKC) is a separate concern, not the job of `strip*`.
 
-## 5. Chương trình Java 11 chạy độc lập và đầu ra chính xác
+## 5. Standalone runnable Java 11 program and exact output
 
-Ví dụ này dùng chuỗi có EM SPACE, dấu cách ASCII, tab và xuống dòng. Hàm `show` biến ký tự khó nhìn thấy thành nhãn `<EM_SPACE>`, `<SP>`, `<TAB>`, `<LF>`, `<NBSP>` và `<ZERO_WIDTH_SPACE>` để việc so sánh không phụ thuộc font chữ.
+This example uses a string containing EM SPACE, ASCII space, tab, and newline. The `show` helper turns hard-to-see characters into `<EM_SPACE>`, `<SP>`, `<TAB>`, `<LF>`, `<NBSP>`, and `<ZERO_WIDTH_SPACE>` labels so comparisons do not depend on fonts.
 
-Tạo tệp **`StripMethodsDemo.java`**:
+Create the file **`StripMethodsDemo.java`**:
 
 ```java
 public class StripMethodsDemo {
@@ -143,14 +143,14 @@ public class StripMethodsDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 11 hoặc JDK mới hơn có hỗ trợ `--release 11`**:
+Compile and run with **JDK 11 or a newer JDK supporting `--release 11`**:
 
 ```bash
 javac --release 11 -encoding UTF-8 StripMethodsDemo.java
 java StripMethodsDemo
 ```
 
-Kết quả tiêu chuẩn:
+Standard output:
 
 ```text
 input:         [<EM_SPACE><SP><TAB>Java<SP>11<LF><SP><EM_SPACE>]
@@ -165,23 +165,23 @@ blank NBSP:    false
 middle:        [A<SP><SP>B]
 ```
 
-**Giải thích từng kết quả:**
+**Explanation of each result:**
 
-1. `input.strip()` xóa toàn bộ chuỗi ký tự hợp lệ ở **hai biên**, nhưng giữ dấu cách giữa “Java” và “11”.
-2. `stripLeading()` chỉ bỏ phần `EM SPACE + SPACE + TAB` ở đầu; các ký tự `LF + SPACE + EM SPACE` cuối chuỗi vẫn còn.
-3. `stripTrailing()` làm điều ngược lại: giữ nguyên ba ký tự ở đầu, cắt toàn bộ nhóm cuối.
-4. `trim()` không loại bỏ ký tự nào ở ví dụ này vì cả **ký tự đầu tiên và cuối cùng đều là U+2003**, vượt phạm vi mà `trim()` xử lý. Nó không “nhảy qua” U+2003 để xóa SPACE hay TAB phía trong.
-5. NBSP và ZERO WIDTH SPACE còn nguyên vì không thuộc tập `Character.isWhitespace`.
-6. `isBlank()` cũng sử dụng ý niệm Java whitespace, nên chuỗi chỉ có EM SPACE/TAB là blank nhưng chuỗi chỉ có NBSP **không** blank.
-7. Hai dấu cách ở giữa `A` và `B` vẫn được giữ; `strip()` không rút gọn khoảng trắng nội bộ.
+1. `input.strip()` removes the entire sequence of valid characters at **both boundaries**, while keeping the space between “Java” and “11”.
+2. `stripLeading()` removes only `EM SPACE + SPACE + TAB` at the start; `LF + SPACE + EM SPACE` at the end remain.
+3. `stripTrailing()` does the reverse: it keeps the three leading characters and strips the entire trailing group.
+4. `trim()` removes nothing in this example because both **the first and last characters are U+2003**, outside the range `trim()` handles. It does not "skip over" U+2003 to remove the inner SPACE or TAB.
+5. NBSP and ZERO WIDTH SPACE remain intact because they do not belong to `Character.isWhitespace`.
+6. `isBlank()` also uses the Java whitespace concept, so a string containing only EM SPACE/TAB is blank, whereas a string containing only NBSP is **not** blank.
+7. The two spaces between `A` and `B` are preserved; `strip()` does not collapse internal whitespace.
 
-Chương trình chỉ dùng `java.lang`, không cần import hay thư viện ngoài. Các dấu kiểm tra được in thành nhãn nên đầu ra dễ đối chiếu kể cả khi môi trường console không hiển thị chính xác các khoảng trắng Unicode.
+The program uses only `java.lang`, requiring no imports or external libraries. Test markers are printed as labels so output is easy to verify even if the console environment does not display Unicode whitespace accurately.
 
-## 6. Áp dụng đúng tình huống
+## 6. Applying the right method to each scenario
 
-### 6.1. Chuẩn hóa nhãn hoặc trường nhập của người dùng
+### 6.1. Normalizing labels or user input fields
 
-Nếu hợp đồng nhập liệu cho phép người dùng gõ thừa khoảng trắng **ở hai đầu**, có thể kiểm tra null, kiểm tra blank, sau đó `strip()`:
+If the input contract allows users to accidentally type extra whitespace **at both ends**, you can check for null, check for blank, and then `strip()`:
 
 ```java
 static String requireDisplayName(String raw) {
@@ -192,43 +192,43 @@ static String requireDisplayName(String raw) {
 }
 ```
 
-Đây là **phương thức minh họa**, đặt bên trong một lớp. `isBlank()` có từ Java 11 và cùng dựa trên `Character.isWhitespace`. Sau phép kiểm tra này, `raw.strip()` có ít nhất một code point không thuộc Java whitespace; phương thức **không** xóa các dấu cách ở giữa tên.
+This is an **illustrative method**, placed inside a class. `isBlank()` has been available since Java 11 and relies on the same `Character.isWhitespace`. After this check, `raw.strip()` has at least one code point that is not Java whitespace; the method does **not** remove spaces inside the name.
 
-Lưu ý: nếu hệ thống coi NBSP hoặc ký tự vô hình là không hợp lệ, `isBlank()` và `strip()` **chưa đủ** để thực thi chính sách ấy; cần thêm kiểm tra được định nghĩa rõ.
+Note: if the system considers NBSP or invisible characters invalid, `isBlank()` and `strip()` are **not sufficient** to enforce that policy; explicitly defined checks must be added.
 
-### 6.2. Khi chỉ được phép sửa một bên
+### 6.2. When only one side may be modified
 
-- `stripLeading()` phù hợp nếu yêu cầu chỉ bỏ khoảng trắng đầu dòng, còn các ký tự cuối dòng phải được giữ theo hợp đồng dữ liệu.
-- `stripTrailing()` phù hợp nếu chỉ cần loại bỏ khoảng trắng ở cuối một giá trị, nhưng vẫn cần giữ thụt đầu dòng.
-- `strip()` phù hợp khi cả hai biên được coi là khoảng trắng thừa.
+- `stripLeading()` is suitable when only leading whitespace should be removed, while trailing characters must be preserved per the data contract.
+- `stripTrailing()` is suitable when only trailing whitespace on a value should be removed, while indentation needs to be preserved.
+- `strip()` is suitable when both boundaries are treated as extraneous whitespace.
 
-**Ví dụ cụ thể:** với chuỗi `"  | cột 1 | cột 2 |  "`, `stripTrailing()` xóa phần dấu cách cuối nhưng vẫn giữ hai dấu cách trước dấu `|` đầu tiên. Nếu thụt đầu dòng là một phần của định dạng, lựa chọn một bên giúp bảo toàn dữ liệu có chủ đích.
+**Concrete example:** with the string `"  | cột 1 | cột 2 |  "`, `stripTrailing()` removes the trailing spaces while preserving the two spaces before the first `|`. When indentation is part of the formatting, choosing a single-sided method preserves intentional data.
 
-### 6.3. Không tùy tiện xóa khoảng trắng trong dữ liệu nhạy cảm
+### 6.3. Do not arbitrarily strip whitespace in sensitive data
 
-Đừng tự động gọi `strip()` cho **mật khẩu, token, chữ ký số, thông điệp phải băm, chuỗi dùng đối chiếu byte chính xác** hoặc định dạng văn bản mà khoảng trắng biên có ý nghĩa. Hai chuỗi khác nhau có thể thành cùng một giá trị sau khi cắt, làm mất thông tin hoặc thay đổi dữ liệu đã ký.
+Do not automatically call `strip()` on **passwords, tokens, digital signatures, messages to be hashed, strings used for exact byte comparison**, or text formats where boundary whitespace is meaningful. Two different strings can become the same value after stripping, losing information or altering signed data.
 
-Với mã định danh, khóa bản ghi, địa chỉ email hoặc thông số giao thức, hãy tuân thủ **quy tắc chuẩn hóa được hệ thống định nghĩa**; “trông như một đoạn văn bản” không có nghĩa là luôn được phép cắt khoảng trắng.
+For identifiers, record keys, email addresses, or protocol parameters, follow the **normalization rules defined by the system**; "looking like a piece of text" does not mean stripping whitespace is always permitted.
 
-### 6.4. Không nhầm với tách dòng hoặc chuẩn hóa nội bộ
+### 6.4. Do not confuse with line splitting or internal normalization
 
-`"  A \n B  ".strip()` tạo chuỗi `"A \n B"`: ký tự xuống dòng và dấu cách **ở giữa** vẫn còn. Nếu cần tách từng dòng rồi loại bỏ khoảng trắng trên từng dòng, phải làm từng bước rõ ràng (ví dụ `lines()` kết hợp `map(String::strip)`). Việc này có thể thay đổi cấu trúc tệp nên cần kiểm thử theo định dạng dữ liệu.
+`"  A \n B  ".strip()` produces `"A \n B"`: the newline and **middle** spaces remain. If you need to split lines and then strip whitespace on each line, do so explicitly in steps (for example, `lines()` combined with `map(String::strip)`). This can alter file structure, so test according to the data format.
 
 ```java
 String source = "  A  \n  B  ";
 String result = source.lines()
         .map(String::strip)
         .collect(java.util.stream.Collectors.joining("\n"));
-// result là "A\nB".
+// result is "A\nB".
 ```
 
-Đây là **trích đoạn** cần nằm trong phương thức hoặc JShell. `lines()` là API Java 11; việc nối lại bằng `"\n"` có thể làm mất định dạng xuống dòng gốc và newline cuối, vì vậy không áp dụng khi cần bảo toàn byte hoặc format đầu vào.
+This is a **snippet** that must be inside a method or JShell. `lines()` is a Java 11 API; joining back with `"\n"` can lose original line-ending formatting and a trailing newline, so do not apply it when input bytes or formatting must be preserved.
 
-## 7. Nếu nghiệp vụ muốn xóa cả NBSP ở hai biên?
+## 7. What if business logic wants to strip NBSP at both ends too?
 
-Không nên sửa ý nghĩa `Character.isWhitespace` bằng cách tưởng rằng `strip()` đã xử lý NBSP. Trước tiên phải quyết định **đây có thực sự là yêu cầu nghiệp vụ không**. Nếu có, có thể chủ động mở rộng tập ký tự tại biên để bao gồm U+00A0, U+2007 và U+202F.
+You should not distort the meaning of `Character.isWhitespace` by assuming `strip()` already handles NBSP. First, decide **whether this is genuinely a business requirement**. If so, you can explicitly expand the boundary character set to include U+00A0, U+2007, and U+202F.
 
-Ví dụ sau là **hai phương thức tĩnh đặt trong một lớp Java**, không phải toàn bộ chương trình có `main`:
+The following example consists of **two static methods placed inside a Java class**, not a complete program with `main`:
 
 ```java
 static boolean isBoundaryWhitespace(int codePoint) {
@@ -266,65 +266,65 @@ static String stripIncludingNbsp(String input) {
 }
 ```
 
-Ví dụ `stripIncludingNbsp("\u00A0Java\u00A0")` cho kết quả `"Java"`, còn `stripIncludingNbsp("\u00A0")` cho `""`. Cách duyệt theo code point bảo toàn các cặp surrogate hợp lệ; hai biến `from` và `to` luôn là chỉ số UTF-16 hợp lệ của `substring`.
+For example, `stripIncludingNbsp("\u00A0Java\u00A0")` yields `"Java"`, while `stripIncludingNbsp("\u00A0")` yields `""`. Traversing by code point preserves valid surrogate pairs; the variables `from` and `to` are always valid UTF-16 indices for `substring`.
 
-Chỉ đưa phương thức mở rộng này vào dự án nếu đã có chính sách dữ liệu và test phù hợp. Việc xóa NBSP có thể làm mất ý nghĩa “không được ngắt dòng” trong nội dung văn bản. `Character.isSpaceChar(int)` cũng không thể thay trực tiếp cho `Character.isWhitespace(int)` vì nó có tập quy tắc khác, đặc biệt đối với tab hoặc dấu xuống dòng.
+Only add this extended method to a project if an appropriate data policy and tests are in place. Removing NBSP can lose the "do not break line" meaning in text content. `Character.isSpaceChar(int)` also cannot directly replace `Character.isWhitespace(int)` because it has a different rule set, especially for tabs and newlines.
 
-Nếu sử dụng phương thức mở rộng, kiểm tra chuỗi rỗng sau khi cắt bằng `.isEmpty()`; kiểm tra `.isBlank()` trực tiếp trên đầu vào vẫn không coi NBSP đơn lẻ là blank.
+If using the extended method, check for an empty string after stripping with `.isEmpty()`; calling `.isBlank()` directly on the input still will not treat a lone NBSP as blank.
 
-## 8. Hiệu năng, độ an toàn và khả năng bảo trì
+## 8. Performance, safety, and maintainability
 
-- **Chi phí:** ba phương thức duyệt từ biên chuỗi để tìm vị trí cần giữ; thời gian tương ứng với số ký tự cần kiểm tra và không cần regex. Đây là lựa chọn tự nhiên cho bước làm sạch dữ liệu thông thường.
-- **Bất biến:** chúng trả về `String` và không sửa đối tượng ban đầu. Không suy luận về việc JVM có tái sử dụng cùng reference hay tạo object mới; hãy kiểm tra **giá trị**.
-- **Tối ưu:** thường chỉ cần xử lý một lần tại ranh giới nhận dữ liệu, tránh lặp lại `strip()` ở nhiều tầng. Nếu ứng dụng thực sự gặp điểm nghẽn, đo bằng profiler/benchmark đại diện trước khi tự triển khai logic tối ưu.
-- **Đồng nhất:** nên đặt chính sách chuẩn hóa ở cùng một vị trí (ví dụ lớp validation hoặc boundary adapter), dùng test cho Unicode edge case và theo dõi các thay đổi nghiệp vụ. Không để nơi dùng `trim()`, nơi dùng `strip()`, nơi tự thay NBSP mà không có lý do.
-- **Tương thích:** `strip()`, `stripLeading()`, `stripTrailing()` và `isBlank()` đều được thêm từ **Java 11** và vẫn có trên các JDK được sử dụng hiện nay. Nếu ứng dụng phải chạy trên Java 8, các phương thức đó không có sẵn; cần chọn runtime hoặc giải pháp tương thích theo yêu cầu thực tế. `stripIndent()` là API xuất hiện ở Java sau 11, không sử dụng trong mã biên dịch mục tiêu Java 11.
-- **Unicode có thể phát triển:** tập code point mà thư viện Java phân loại phụ thuộc đặc tả và dữ liệu Unicode được JDK sử dụng. Với những ký tự đầu vào quan trọng, hãy có test cụ thể trên các phiên bản runtime mà dự án hỗ trợ.
+- **Cost:** the three methods scan from the string boundaries to find the range to keep; time is proportional to the characters checked and no regex is needed. This is a natural choice for standard data-cleaning steps.
+- **Immutability:** they return `String` and do not modify the original object. Do not rely on assumptions about whether the JVM reuses the same reference or allocates a new object; check **values**.
+- **Optimization:** usually you only need to process once at the data ingestion boundary, avoiding repeated `strip()` calls across multiple layers. If the application genuinely hits a bottleneck, measure with a representative profiler/benchmark before writing custom optimizations.
+- **Consistency:** centralize normalization policy in one place (such as a validation class or boundary adapter), write tests for Unicode edge cases, and track business-rule changes. Avoid having one place use `trim()`, another `strip()`, and another custom NBSP replacement without reason.
+- **Compatibility:** `strip()`, `stripLeading()`, `stripTrailing()`, and `isBlank()` were all added in **Java 11** and remain available in current JDKs. If the application must run on Java 8, those methods are unavailable; choose the runtime or compatibility solution based on actual requirements. `stripIndent()` is an API introduced after Java 11 and should not be used in code compiled targeting Java 11.
+- **Unicode can evolve:** the set of code points classified by Java libraries depends on the Unicode specification and data used by the JDK. For critical input characters, write specific tests on the runtime versions supported by the project.
 
-## 9. Lỗi thường gặp và cách khắc phục
+## 9. Common mistakes and fixes
 
-| Hiểu nhầm / lỗi | Hậu quả | Cách đúng |
+| Misconception / error | Consequence | Correct approach |
 | --- | --- | --- |
-| “`strip()` xóa mọi khoảng trắng Unicode” | NBSP, FIGURE SPACE, NARROW NBSP, ZERO WIDTH SPACE vẫn còn | Hiểu tiêu chí `Character.isWhitespace(int)`; thêm chính sách rõ nếu cần |
-| Dùng `trim()` thay `strip()` trong dữ liệu có EM SPACE | Khoảng trắng U+2003 vẫn tồn tại | Dùng `strip()` nếu mục tiêu là Java whitespace |
-| Muốn giữ khoảng trắng đầu nhưng gọi `strip()` | Mất indentation quan trọng | Dùng `stripTrailing()` |
-| Tưởng `stripLeading()` xóa hết whitespace | Ký tự cuối vẫn còn | Chọn `strip()` khi muốn xóa cả hai đầu |
-| Tưởng `strip()` làm gọn mọi dấu cách trong chuỗi | Khoảng trắng nội bộ không đổi | Xử lý nội bộ bằng quy tắc riêng, có test |
-| Gọi phương thức trên `null` | `NullPointerException` | Kiểm tra null theo hợp đồng đầu vào |
-| Tự động cắt password/token/dữ liệu ký | Thay đổi dữ liệu nguyên bản | Bảo toàn input khi giao thức yêu cầu |
-| Dùng `isBlank()` để phát hiện mọi chuỗi trông rỗng | NBSP không được coi là blank | Xác định tập ký tự chấp nhận và kiểm tra đúng tập |
-| So sánh `stripped == original` | Dựa vào identity không đảm bảo | So sánh nội dung bằng `equals` |
-| Tưởng `String.length()` là số Unicode code point | Có thể tính sai khi có ký tự bổ sung | Khi cần đếm code point, dùng `codePointCount` |
+| “`strip()` removes all Unicode whitespace” | NBSP, FIGURE SPACE, NARROW NBSP, ZERO WIDTH SPACE remain | Understand the `Character.isWhitespace(int)` rule; add an explicit policy if needed |
+| Using `trim()` instead of `strip()` on data with EM SPACE | U+2003 whitespace persists | Use `strip()` if the goal is Java whitespace |
+| Wanting to keep leading whitespace but calling `strip()` | Important indentation is lost | Use `stripTrailing()` |
+| Thinking `stripLeading()` removes all whitespace | Trailing whitespace remains | Choose `strip()` when removing from both ends |
+| Thinking `strip()` collapses all spaces in a string | Internal whitespace is unchanged | Process internal whitespace with a dedicated rule and tests |
+| Calling methods on `null` | `NullPointerException` | Check for null according to the input contract |
+| Automatically stripping passwords/tokens/signed data | Alters original data | Preserve input when required by the protocol |
+| Using `isBlank()` to detect every visually empty string | NBSP is not treated as blank | Define the accepted character set and check against that exact set |
+| Comparing `stripped == original` | Relies on unguaranteed reference identity | Compare content with `equals` |
+| Thinking `String.length()` is the Unicode code point count | Can miscount when supplementary characters exist | When counting code points, use `codePointCount` |
 
-## 10. Bài luyện tập tự kiểm tra
+## 10. Self-check exercises
 
-Cho các biểu thức Java 11 sau, hãy dự đoán kết quả **trước khi chạy**:
+Given the following Java 11 expressions, predict the results **before running them**:
 
-1. `" \tHello\n ".stripLeading()` còn ký tự nào ở cuối?
-2. `"\u2003Hello\u2003".trim()` và `"\u2003Hello\u2003".strip()` có giống nhau không?
-3. `" A  B ".strip()` có bao nhiêu dấu cách giữa `A` và `B`?
-4. `"\u00A0".strip().isEmpty()` và `"\u00A0".isBlank()` cho kết quả gì?
-5. Dùng phương thức nào để bỏ khoảng trắng cuối nhưng giữ nguyên đầu dòng?
+1. What characters remain at the end of `" \tHello\n ".stripLeading()`?
+2. Are `"\u2003Hello\u2003".trim()` and `"\u2003Hello\u2003".strip()` equal?
+3. How many spaces are between `A` and `B` in `" A  B ".strip()`?
+4. What do `"\u00A0".strip().isEmpty()` and `"\u00A0".isBlank()` return?
+5. Which method removes trailing whitespace while keeping leading indentation?
 
-**Đáp án và lý do:**
+**Answers and explanations:**
 
-1. Kết quả `"Hello\n "`: `stripLeading()` chỉ bỏ SPACE và TAB đầu chuỗi.
-2. Không: `trim()` giữ hai U+2003, còn `strip()` trả `"Hello"`.
-3. Hai dấu cách; `strip()` không tác động đến khoảng trắng nằm giữa hai chữ.
-4. Cả hai là `false`, vì NBSP không thuộc `Character.isWhitespace`.
+1. Result `"Hello\n "`: `stripLeading()` removes only the leading SPACE and TAB.
+2. No: `trim()` keeps both U+2003 characters, whereas `strip()` returns `"Hello"`.
+3. Two spaces; `strip()` does not affect whitespace between words.
+4. Both are `false`, because NBSP does not belong to `Character.isWhitespace`.
 5. `stripTrailing()`.
 
-## 11. Ghi nhớ và tài liệu chính thức
+## 11. Takeaways and official documentation
 
-- **`strip()`** = cắt Java whitespace ở **hai đầu**.
-- **`stripLeading()`** = cắt **đầu trái**.
-- **`stripTrailing()`** = cắt **đầu phải**.
-- **`Character.isWhitespace(int)`** quyết định code point nào được cắt; **NBSP không thuộc tập này**.
-- **`trim()` vẫn hợp lệ nhưng khác quy tắc**; chọn theo contract, không chọn theo thói quen.
-- Khi cần bảo toàn chính xác dữ liệu, **không tự ý cắt khoảng trắng**.
+- **`strip()`** = strips Java whitespace from **both ends**.
+- **`stripLeading()`** = strips the **left (leading) end**.
+- **`stripTrailing()`** = strips the **right (trailing) end**.
+- **`Character.isWhitespace(int)`** decides which code points are stripped; **NBSP is not in this set**.
+- **`trim()` is still valid but follows a different rule**; choose by contract, not by habit.
+- When exact data preservation is required, **do not strip whitespace arbitrarily**.
 
-Tài liệu API chính thức, còn phù hợp cho mã Java 11 và các JDK mới hơn:
+Official API documentation, applicable for Java 11 code and newer JDKs:
 
-- `String` (Java SE 11), phần `strip`, `stripLeading`, `stripTrailing`, `trim`, `isBlank`, `lines`: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html
-- `Character` (Java SE 11), phần `isWhitespace(int)` và `isSpaceChar(int)`: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html
-- `String` (Java SE 21), để đối chiếu sự hiện diện của API trên JDK mới: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html
+- `String` (Java SE 11), sections `strip`, `stripLeading`, `stripTrailing`, `trim`, `isBlank`, `lines`: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html
+- `Character` (Java SE 11), sections `isWhitespace(int)` and `isSpaceChar(int)`: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html
+- `String` (Java SE 21), to verify API presence on newer JDKs: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html

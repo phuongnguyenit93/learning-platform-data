@@ -1,31 +1,31 @@
-# Lựa chọn giữa kiểm tra đầy đủ lúc biên dịch và nhánh dự phòng theo nghiệp vụ
+# Choosing between compile-time exhaustiveness and a business fallback branch
 
-Khi viết `switch` trong Java 21, cần quyết định rõ chương trình có nên xử lý tường minh mọi trường hợp mà kiểu dữ liệu cho phép hay có một nhánh dự phòng dành cho giá trị chưa biết. Với một miền dữ liệu đóng như `enum` hoặc `sealed` hierarchy, để compiler kiểm tra tính đầy đủ giúp phát hiện trường hợp mới ngay khi biên dịch lại. Với dữ liệu mở đến từ giao thức, cấu hình hoặc hệ thống bên ngoài, một nhánh `default` có thể là quy tắc nghiệp vụ cần thiết để từ chối, ghi nhận hoặc chuyển trường hợp chưa nhận diện sang xử lý thủ công.
+When writing a `switch` in Java 21, you should clearly decide whether the program ought to handle every case allowed by the data type explicitly or provide a fallback branch for unknown values. For a closed data domain such as an `enum` or a `sealed` hierarchy, letting the compiler check exhaustiveness helps catch new cases immediately on recompilation. For open data coming from external protocols, configurations, or systems, a `default` branch can be a necessary business rule to reject, log, or route unrecognized cases for manual handling.
 
-Hai lựa chọn này phục vụ những mục tiêu khác nhau. Tính đầy đủ lúc biên dịch bảo vệ mô hình miền đã biết; nhánh dự phòng xác định hành vi khi gặp giá trị ngoài những trường hợp đã xử lý. Không nên thêm `default` chỉ để làm compiler hết báo lỗi nếu việc xuất hiện một trạng thái mới thực sự cần được lập trình viên xem xét.
+These two choices serve different goals. Compile-time exhaustiveness protects the known domain model; a fallback branch defines behavior when encountering values outside the handled cases. Do not add `default` just to silence compiler errors if the appearance of a new state genuinely warrants developer review.
 
-## 1. Tính đầy đủ của `switch` trong Java 21
+## 1. Exhaustiveness of `switch` in Java 21
 
-Một switch block được gọi là *exhaustive* (đầy đủ) khi mọi giá trị có thể thuộc phạm vi kiểu của selector đều có ít nhất một nhãn `case` phù hợp. Java 21 áp dụng yêu cầu này cho:
+A switch block is called *exhaustive* when every value within the selector type's domain has at least one matching `case` label. Java 21 enforces this requirement on:
 
-- Mọi `switch` expression. Biểu thức phải tạo ra một giá trị hoặc kết thúc bằng cách ném exception ở mọi nhánh có thể xảy ra.
-- Enhanced `switch` statement. Đây là switch statement dùng pattern hoặc nhãn `null`, hoặc có kiểu selector nằm ngoài nhóm kiểu nguyên thủy/wrapper số nguyên, `String` và `enum` được hỗ trợ bởi switch statement truyền thống.
+- Every `switch` expression. The expression must produce a value or terminate by throwing an exception on every possible branch.
+- Enhanced `switch` statements. These are switch statements that use patterns or a `null` label, or have a selector type outside the primitive/wrapper integer types, `String`, and `enum` supported by traditional switch statements.
 
-Switch statement truyền thống chỉ dùng các hằng `case` với selector kiểu số nguyên phù hợp, `String` hoặc `enum` vẫn được giữ hành vi không bắt buộc exhaustive để tương thích mã nguồn cũ. Nếu không có nhãn nào khớp và selector khác null, statement có thể kết thúc bình thường mà không chạy nhánh nào. Với mã mới cần kiểm tra đầy đủ, nên dùng switch expression hoặc enhanced switch statement.
+Traditional switch statements using only `case` constants with a compatible integer, `String`, or `enum` selector retain non-exhaustive behavior for legacy source compatibility. If no label matches and the selector is non-null, the statement can complete normally without running any branch. For new code requiring exhaustiveness checks, prefer switch expressions or enhanced switch statements.
 
-Ví dụ switch expression không đầy đủ:
+Example of a non-exhaustive switch expression:
 
 ```java
 static int classify(Object value) {
     return switch (value) {
         case String text -> text.length();
         case Integer number -> number;
-        // Lỗi biên dịch: Object còn có thể là nhiều kiểu khác.
+        // Compile error: Object can still be many other types.
     };
 }
 ```
 
-Thêm một nhánh `default` làm switch expression đầy đủ:
+Adding a `default` branch makes the switch expression exhaustive:
 
 ```java
 static int classify(Object value) {
@@ -37,13 +37,13 @@ static int classify(Object value) {
 }
 ```
 
-Trong ví dụ này, `default` bao phủ mọi giá trị khác không được xử lý bởi các pattern trước đó. Tuy nhiên, giá trị `null` vẫn cần được xem xét riêng: `default` không khớp với selector null.
+In this example, `default` covers every other value not handled by the preceding patterns. However, `null` still needs separate consideration: `default` does not match a `null` selector.
 
-## 2. Khi miền dữ liệu đóng, để compiler phát hiện trường hợp mới
+## 2. When the data domain is closed, let the compiler catch new cases
 
-### Enum: liệt kê mọi hằng số, không thêm `default`
+### Enum: list every constant, without `default`
 
-Một enum là tập hợp hữu hạn các hằng số đã khai báo. Switch expression có thể được compiler xác định là exhaustive khi tất cả hằng số enum đều được xử lý:
+An enum is a finite set of declared constants. A switch expression can be determined by the compiler to be exhaustive when all enum constants are handled:
 
 ```java
 enum OrderStatus {
@@ -54,20 +54,20 @@ enum OrderStatus {
 
 static String describe(OrderStatus status) {
     return switch (status) {
-        case CREATED -> "Đơn hàng mới tạo";
-        case PAID -> "Đã thanh toán";
-        case CANCELLED -> "Đã hủy";
+        case CREATED -> "Order newly created";
+        case PAID -> "Paid";
+        case CANCELLED -> "Cancelled";
     };
 }
 ```
 
-Không cần `default` vì compiler biết ba hằng số trên là toàn bộ các giá trị enum được khai báo trong phiên bản đang biên dịch. Nếu sau này thêm `REFUNDED` vào `OrderStatus` rồi biên dịch lại lớp `describe`, compiler báo switch expression chưa đầy đủ. Người phát triển phải quyết định `REFUNDED` có ý nghĩa gì trước khi build thành công.
+No `default` is needed because the compiler knows those three constants are all enum values declared in the version being compiled. If `REFUNDED` is later added to `OrderStatus` and the class containing `describe` is recompiled, the compiler reports that the switch expression is not exhaustive. The developer must decide what `REFUNDED` means before the build succeeds.
 
-Đây là lựa chọn phù hợp khi mọi trạng thái đều thuộc trách nhiệm nghiệp vụ của ứng dụng và trạng thái mới cần được xem xét trong code review. Một `default` như `default -> "Không xác định"` sẽ làm mất tín hiệu compile-time này.
+This is the right choice when every state is part of the application's business responsibility and new states must be reviewed during code review. A `default` such as `default -> "Unknown"` would mask this compile-time signal.
 
-### Sealed hierarchy: bao phủ mọi subtype được phép
+### Sealed hierarchy: cover every permitted subtype
 
-`sealed` class hoặc interface giới hạn những lớp con được phép triển khai hoặc kế thừa. Compiler có thể dùng danh sách permitted subtype để xác định switch đã xử lý hết miền kiểu hay chưa.
+A `sealed` class or interface restricts which subclasses may implement or extend it. The compiler can use the list of permitted subtypes to determine whether a `switch` handles the entire type domain.
 
 ```java
 sealed interface Payment permits CardPayment, CashPayment { }
@@ -77,54 +77,54 @@ record CashPayment(long receivedAmount) implements Payment { }
 
 static String describe(Payment payment) {
     return switch (payment) {
-        case CardPayment card -> "Thẻ: " + card.transactionId();
-        case CashPayment cash -> "Tiền mặt: " + cash.receivedAmount();
+        case CardPayment card -> "Card: " + card.transactionId();
+        case CashPayment cash -> "Cash: " + cash.receivedAmount();
     };
 }
 ```
 
-Switch expression trên exhaustive vì `CardPayment` và `CashPayment` là toàn bộ các subtype được phép của `Payment`. Nếu bổ sung `BankTransfer` vào mệnh đề `permits`, sau khi biên dịch lại, compiler yêu cầu bổ sung cách xử lý `BankTransfer`.
+The switch expression above is exhaustive because `CardPayment` and `CashPayment` are all permitted subtypes of `Payment`. If `BankTransfer` is added to the `permits` clause, upon recompilation the compiler requires adding handling for `BankTransfer`.
 
-Enhanced switch statement cũng có thể tận dụng tính đầy đủ của sealed hierarchy:
+An enhanced switch statement can also leverage sealed hierarchy exhaustiveness:
 
 ```java
 static void audit(Payment payment) {
     switch (payment) {
         case CardPayment card ->
-            System.out.println("Giao dịch thẻ: " + card.transactionId());
+            System.out.println("Card transaction: " + card.transactionId());
         case CashPayment cash ->
-            System.out.println("Tiền mặt: " + cash.receivedAmount());
+            System.out.println("Cash: " + cash.receivedAmount());
     }
 }
 ```
 
-Vì các nhãn là type pattern, đây là enhanced switch statement và phải exhaustive. Nếu thêm subtype mới mà không thêm nhánh tương ứng, mã nguồn sẽ không biên dịch.
+Because the labels are type patterns, this is an enhanced switch statement and must be exhaustive. Adding a new subtype without adding a corresponding branch prevents the source code from compiling.
 
-### Có thể kiểm tra đầy đủ mà không cần `default`
+### Exhaustiveness can be checked without `default`
 
-Compiler có thể xác định tính đầy đủ từ các trường hợp đã biết, thường gặp nhất là:
+The compiler can determine exhaustiveness from known cases, most commonly:
 
-| Kiểu selector | Cách chứng minh exhaustive |
+| Selector type | How exhaustiveness is proven |
 |---|---|
-| `enum` | Có nhãn cho tất cả hằng số enum |
-| `sealed` class/interface | Các pattern bao phủ tất cả permitted subtype có thể thuộc kiểu selector |
-| Record | Record pattern bao phủ kiểu của record và các component tương ứng |
-| Kiểu mở như `Object` hoặc `String` | Thường cần `default` vì không có tập subtype/hằng số hữu hạn để liệt kê hết |
+| `enum` | Labels exist for all enum constants |
+| `sealed` class/interface | Patterns cover all permitted subtypes that can belong to the selector type |
+| Record | Record patterns cover the record type and corresponding components |
+| Open types such as `Object` or `String` | Usually needs `default` because there is no finite set of subtypes/constants to enumerate |
 
-Với sealed generic hierarchy, compiler còn xét tham số kiểu của selector. Một permitted subtype không thể có kiểu tham số tương thích với selector có thể không cần một nhánh riêng. Do đó, không nên tự suy luận danh sách nhánh chỉ từ tên các lớp trong `permits`; hãy dựa vào kết quả kiểm tra của compiler và quy tắc type coverage trong JLS.
+For sealed generic hierarchies, the compiler also takes the selector's type arguments into account. A permitted subtype that cannot have a type parameterization compatible with the selector may not need its own branch. Thus, do not deduce the list of required branches solely from class names in `permits`; rely on the compiler's check and JLS type coverage rules.
 
-## 3. Khi nào nên có nhánh dự phòng theo nghiệp vụ?
+## 3. When should you have a business fallback branch?
 
-Một nhánh dự phòng hợp lý khi miền đầu vào có thể mở rộng độc lập với mã đang biên dịch, hoặc khi nghiệp vụ định nghĩa rõ cách xử lý dữ liệu chưa nhận diện. Ví dụ:
+A fallback branch makes sense when the input domain can evolve independently of the code being compiled, or when business rules clearly define how to handle unrecognized data. For example:
 
-- Đọc mã trạng thái từ API hoặc message broker do hệ thống khác quản lý.
-- Đọc cấu hình có thể được triển khai mới trước khi ứng dụng được nâng cấp.
-- Xử lý sự kiện có thể được bổ sung bởi phiên bản dịch vụ khác.
-- Chuyển trường hợp không hỗ trợ sang hàng đợi review, ghi log/metric hoặc trả lỗi có chủ đích.
+- Reading status codes from an API or message broker managed by another system.
+- Reading configuration that may be deployed new before the application is upgraded.
+- Handling events that may be added by another service version.
+- Routing unsupported cases to a review queue, logging/recording metrics, or returning an intentional error.
 
-Trong các trường hợp này, `default` là một chính sách xử lý, không đơn thuần là cách làm cho switch biên dịch được. Nhánh dự phòng cần có hành vi rõ ràng và an toàn.
+In these scenarios, `default` is a handling policy, not merely a way to make the `switch` compile. The fallback branch needs clear and safe behavior.
 
-Ví dụ một ứng dụng nhận mã trạng thái thanh toán từ giao thức bên ngoài:
+Example of an application receiving payment status codes from an external protocol:
 
 ```java
 enum PaymentStatus {
@@ -150,9 +150,9 @@ static Decision decide(PaymentStatus status) {
 }
 ```
 
-Nhánh `default` thể hiện chính sách: trạng thái chưa được ứng dụng nhận diện phải được đưa sang review. Nếu phiên bản thư viện enum ở runtime có thêm hằng số, nhánh dự phòng vẫn có thể nhận giá trị đó. Đổi lại, nếu enum được bổ sung hằng số rồi mã nguồn được biên dịch lại, compiler sẽ không yêu cầu lập trình viên viết một nhánh riêng cho hằng số mới.
+The `default` branch expresses a policy: statuses not recognized by the application must be routed to review. If the runtime enum library adds a constant, the fallback branch can still receive that value. Conversely, if a constant is added to the enum and the source code is recompiled, the compiler will not require the developer to write a separate branch for the new constant.
 
-Nếu muốn phân biệt dữ liệu không hợp lệ với một trạng thái hợp lệ nhưng chưa được hỗ trợ, có thể từ chối rõ ràng:
+If you want to distinguish invalid data from a valid but unsupported status, you can reject it explicitly:
 
 ```java
 static Decision decide(PaymentStatus status) {
@@ -161,16 +161,16 @@ static Decision decide(PaymentStatus status) {
         case PAID -> Decision.COMPLETE;
         case DECLINED -> Decision.RETRY;
         default -> throw new IllegalArgumentException(
-                "Trạng thái thanh toán chưa được hỗ trợ: " + status);
+                "Unsupported payment status: " + status);
     };
 }
 ```
 
-Nhánh `default` này không phải nhánh im lặng bỏ qua dữ liệu. Nó tạo ra hành vi từ chối có thể quan sát và kiểm thử. Nếu `PaymentStatus` là miền đóng do chính ứng dụng quản lý, hãy cân nhắc bỏ `default` để lần thêm trạng thái tiếp theo trở thành yêu cầu cập nhật code tại compile-time.
+This `default` branch is not a branch that silently ignores data. It produces observable, testable rejection behavior. If `PaymentStatus` is a closed domain managed by the application itself, consider removing `default` so the next added status becomes a compile-time code update requirement.
 
-### Dữ liệu giao thức dạng chuỗi
+### String-based protocol data
 
-Nếu đầu vào đến từ JSON, HTTP hoặc message bên ngoài, có thể giữ mã wire format ở dạng `String` và ánh xạ sang mô hình nội bộ. Vì `String` có vô số giá trị, switch expression cần nhánh dự phòng:
+If input arrives from JSON, HTTP, or external messages, you can keep the wire-format code as a `String` and map it to an internal model. Since `String` has infinitely many values, the switch expression needs a fallback branch:
 
 ```java
 static Decision fromWireStatus(String code) {
@@ -178,15 +178,15 @@ static Decision fromWireStatus(String code) {
         case "created" -> Decision.CONTINUE;
         case "paid" -> Decision.COMPLETE;
         case "declined" -> Decision.RETRY;
-        case null -> throw new IllegalArgumentException("Thiếu status");
+        case null -> throw new IllegalArgumentException("Missing status");
         default -> Decision.MANUAL_REVIEW;
     };
 }
 ```
 
-Ở đây, mã trạng thái chưa biết là một tình huống có thể xảy ra theo hợp đồng tích hợp, nên `default` là một phần của logic nghiệp vụ. Nhánh `null` được tách riêng để không nhầm dữ liệu bị thiếu với một mã mới chưa được hỗ trợ.
+Here, an unknown status code is an expected scenario under the integration contract, so `default` is part of the business logic. The `null` branch is separated so missing data is not confused with a new unsupported code.
 
-Nếu cả null và mọi giá trị chưa biết đều phải có cùng hành vi, Java 21 cho phép viết `case null, default`:
+If both `null` and any unknown value must share the exact same behavior, Java 21 allows writing `case null, default`:
 
 ```java
 static Decision fromWireStatus(String code) {
@@ -199,14 +199,14 @@ static Decision fromWireStatus(String code) {
 }
 ```
 
-Chỉ gộp hai trường hợp khi nghiệp vụ thật sự muốn xử lý chúng giống nhau. Trong nhiều hệ thống, null là lỗi dữ liệu còn mã mới là tình huống tương thích phiên bản; tách chúng ra giúp log, metric và phản hồi chính xác hơn.
+Combine the two cases only when business requirements truly want them handled identically. In many systems, `null` is a data error while an unknown code is a version-compatibility scenario; separating them makes logs, metrics, and responses more accurate.
 
-## 4. `default` làm thay đổi khả năng phát hiện thay đổi miền kiểu
+## 4. `default` changes how domain model changes are detected
 
-Hãy so sánh hai cách viết với enum:
+Compare two ways of writing a switch with an enum:
 
 ```java
-// A. Không có default: compiler buộc xử lý từng hằng số đã biết.
+// A. Without default: the compiler forces handling each known constant.
 static String label(OrderStatus status) {
     return switch (status) {
         case CREATED -> "Created";
@@ -217,7 +217,7 @@ static String label(OrderStatus status) {
 ```
 
 ```java
-// B. Có default: chấp nhận mọi hằng số khác theo chính sách fallback.
+// B. With default: accepts any other constant under a fallback policy.
 static String label(OrderStatus status) {
     return switch (status) {
         case CREATED -> "Created";
@@ -228,23 +228,23 @@ static String label(OrderStatus status) {
 }
 ```
 
-| Tiêu chí | Không có `default` | Có `default` |
+| Criterion | Without `default` | With `default` |
 |---|---|---|
-| Thêm enum constant rồi biên dịch lại | Compiler yêu cầu xử lý constant mới | Constant mới đi vào nhánh dự phòng |
-| Thêm permitted subtype vào sealed hierarchy rồi biên dịch lại | Compiler yêu cầu bổ sung pattern | Subtype mới đi vào nhánh dự phòng |
-| Dữ liệu mở/không biết trước | Cần mô hình đầu vào phù hợp và nhánh xử lý rõ ràng | Có thể xử lý giá trị chưa nhận diện |
-| Khả năng phát hiện thiếu logic nghiệp vụ khi phát triển | Cao hơn với miền kiểu đóng | Thấp hơn vì nhánh dự phòng che các trường hợp mới |
-| Trách nhiệm của code | Liệt kê từng trường hợp đã biết | Định nghĩa chính sách cho phần còn lại |
+| Adding an enum constant and recompiling | Compiler requires handling the new constant | New constant enters the fallback branch |
+| Adding a permitted subtype to a sealed hierarchy and recompiling | Compiler requires adding a pattern | New subtype enters the fallback branch |
+| Open/unforeseen data | Requires an appropriate input model and explicit handling branch | Can handle unrecognized values |
+| Ability to catch missing business logic during development | Higher for closed type domains | Lower because the fallback branch masks new cases |
+| Responsibility of code | Enumerate each known case | Define policy for the remainder |
 
-Đối với sealed hierarchy, hiệu ứng tương tự: thêm subtype được phép rồi biên dịch lại switch không có `default` sẽ tạo lỗi compile-time nếu subtype mới chưa được bao phủ. Có `default`, compiler xem switch đã đầy đủ và không yêu cầu nhánh riêng.
+For sealed hierarchies, the effect is similar: adding a permitted subtype and recompiling a `switch` without `default` produces a compile-time error if the new subtype is not covered. With `default`, the compiler considers the `switch` exhaustive and does not require a separate branch.
 
-Vì vậy, hãy xem `default` như một quyết định về khả năng tiến hóa của mô hình dữ liệu. Nếu mọi subtype mới cần một thuật toán hoặc quyết định nghiệp vụ riêng, bỏ `default`. Nếu hệ thống phải tiếp tục hoạt động khi nhận giá trị mới và đã có chính sách fallback an toàn, giữ `default`.
+Therefore, treat `default` as a decision about how the data model evolves. If every new subtype needs its own algorithm or business decision, omit `default`. If the system must keep operating when receiving new values and already has a safe fallback policy, keep `default`.
 
-## 5. Guard `when` không tự chứng minh tính đầy đủ
+## 5. `when` guards do not prove exhaustiveness by themselves
 
-Một pattern có guard chỉ khớp khi cả pattern lẫn điều kiện `when` đều đúng. Vì guard có thể trả về false, compiler không dùng một guarded pattern thông thường để chứng minh toàn bộ kiểu đã được bao phủ.
+A guarded pattern matches only when both the pattern and the `when` condition are true. Because a guard can evaluate to false, the compiler does not use an ordinary guarded pattern to prove that an entire type is covered.
 
-Ví dụ sau chưa exhaustive dù `Shape` chỉ có hai permitted subtype:
+The following example is not exhaustive even though `Shape` has only two permitted subtypes:
 
 ```java
 sealed interface Shape permits Circle, Rectangle { }
@@ -258,12 +258,12 @@ static double area(Shape shape) {
         case Rectangle rectangle
                 when rectangle.width() > 0 && rectangle.height() > 0 ->
             rectangle.width() * rectangle.height();
-        // Lỗi biên dịch: guard có thể false.
+        // Compile error: guards can be false.
     };
 }
 ```
 
-Có hai cách để xử lý đầy đủ. Cách thứ nhất là đặt logic điều kiện bên trong nhánh pattern không guard:
+There are two ways to handle this exhaustively. The first is to place conditional logic inside an unguarded pattern branch:
 
 ```java
 static double area(Shape shape) {
@@ -279,71 +279,71 @@ static double area(Shape shape) {
 }
 ```
 
-Cách thứ hai là giữ guard cho trường hợp chính và bổ sung pattern không guard cho cùng subtype để xử lý phần còn lại. Hãy chọn kết quả fallback theo quy tắc miền, ví dụ trả diện tích bằng 0, ném exception hoặc đánh dấu dữ liệu không hợp lệ.
+The second is to keep the guard for the primary case and add an unguarded pattern for the same subtype to handle the remainder. Choose the fallback result according to domain rules, such as returning area 0, throwing an exception, or flagging invalid data.
 
-## 6. Null là một trường hợp riêng
+## 6. Null is a separate case
 
-Trong Java 21, `default` không khớp với selector `null`. Nếu selector là null và switch không có nhãn `case null`, Java ném `NullPointerException`, kể cả khi switch đã có `default`.
-
-```java
-static String describe(String value) {
-    return switch (value) {
-        case "java" -> "Java";
-        default -> "Một giá trị khác";
-    };
-}
-```
-
-Gọi `describe(null)` sẽ ném `NullPointerException`. Nếu null có ý nghĩa nghiệp vụ, hãy mô tả rõ:
+In Java 21, `default` does not match a `null` selector. If the selector is `null` and the `switch` has no `case null` label, Java throws `NullPointerException`, even if the `switch` already has `default`.
 
 ```java
 static String describe(String value) {
     return switch (value) {
         case "java" -> "Java";
-        case null -> "Không có giá trị";
-        default -> "Một giá trị khác";
+        default -> "Another value";
     };
 }
 ```
 
-Với một switch cần bao phủ null và mọi giá trị còn lại bằng cùng một chính sách, dùng `case null, default`. Không viết `case null, String text`; Java 21 chỉ cho phép kết hợp nhãn null với `default` trong cùng một case label.
+Calling `describe(null)` throws `NullPointerException`. If `null` has business meaning, express it explicitly:
 
-## 7. Exhaustive lúc biên dịch vẫn có thể không khớp lúc chạy
+```java
+static String describe(String value) {
+    return switch (value) {
+        case "java" -> "Java";
+        case null -> "No value";
+        default -> "Another value";
+    };
+}
+```
 
-Tính đầy đủ mà compiler chứng minh dựa trên kiểu và các subtype/hằng số nhìn thấy lúc biên dịch. Khi các thành phần được biên dịch riêng và phiên bản kiểu thay đổi, runtime có thể gặp giá trị mà switch cũ chưa biết.
+When a `switch` needs to cover `null` and all remaining values with the same policy, use `case null, default`. Do not write `case null, String text`; Java 21 permits combining the `null` label only with `default` within a single case label.
 
-Ví dụ: một module khai báo sealed interface `Payment` với hai subtype `CardPayment` và `CashPayment`. Module khác biên dịch switch expression không có `default` dựa trên hai subtype đó. Sau này module khai báo `Payment` được bổ sung `BankTransfer`, nhưng module chứa switch vẫn dùng bytecode cũ. Nếu một `BankTransfer` đi vào switch, không có nhánh nào khớp và Java 21 có thể ném `MatchException`.
+## 7. Exhaustive at compile time can still fail to match at runtime
 
-Điều này cũng có thể xảy ra khi enum thay đổi tập hằng số giữa thời điểm biên dịch switch và thời điểm chạy, hoặc khi nested record pattern được xem là đầy đủ theo kiểu nhưng component thực tế là null. Vì thế:
+Exhaustiveness proven by the compiler is based on the types and subtypes/constants visible at compile time. When components are compiled separately and type versions change, the runtime may encounter a value unknown to the old `switch`.
 
-- Khi thay đổi enum hoặc sealed hierarchy, hãy biên dịch lại các module phụ thuộc có switch exhaustive.
-- Nếu ứng dụng phải tương thích với phiên bản thư viện hoặc dịch vụ có thể tiến hóa độc lập, cân nhắc `default` với hành vi dự phòng đã được định nghĩa.
-- Không xem `MatchException` là cách xử lý nghiệp vụ cho trạng thái mới. Đây là dấu hiệu switch exhaustive theo thông tin biên dịch nhưng không tìm được nhãn phù hợp lúc chạy.
-- Kiểm tra null ở selector và các component lồng nhau nếu mô hình dữ liệu cho phép null.
+For example: one module declares a sealed interface `Payment` with two subtypes `CardPayment` and `CashPayment`. Another module compiles a switch expression without `default` based on those two subtypes. Later, the module declaring `Payment` adds `BankTransfer`, while the module containing the `switch` still runs old bytecode. If a `BankTransfer` enters the `switch`, no branch matches and Java 21 can throw `MatchException`.
 
-`MatchException` là kiểu exception của Java 21, không phải API preview. Nó có thể xuất hiện khi một switch expression hoặc enhanced switch statement được xác định exhaustive lúc biên dịch nhưng không tìm thấy nhãn phù hợp ở runtime.
+This can also happen when an enum changes its set of constants between the switch's compile time and runtime, or when a nested record pattern is considered type-exhaustive yet the actual component is `null`. Therefore:
 
-## 8. Chọn cách viết theo loại miền dữ liệu
+- When changing an enum or sealed hierarchy, recompile dependent modules that contain exhaustive switches.
+- If the application must stay compatible with library or service versions that evolve independently, consider `default` with defined fallback behavior.
+- Do not treat `MatchException` as business handling for a new state. It signals that a `switch` was exhaustive according to compile-time information but found no matching label at runtime.
+- Check `null` on the selector and nested components if the data model permits `null`.
 
-| Bối cảnh | Cách viết nên cân nhắc | Lý do |
+`MatchException` is a Java 21 exception type, not a preview API. It can occur when a switch expression or enhanced switch statement was determined exhaustive at compile time but finds no matching label at runtime.
+
+## 8. Choosing a style by data domain
+
+| Context | Style to consider | Reason |
 |---|---|---|
-| Enum nội bộ do cùng ứng dụng quản lý | Switch expression liệt kê mọi constant, không `default` | Thêm constant sẽ tạo yêu cầu xử lý khi biên dịch lại |
-| Sealed hierarchy đại diện các biến thể nghiệp vụ | Pattern switch liệt kê mọi permitted subtype, không `default` | Thêm subtype buộc cập nhật logic xử lý |
-| Dữ liệu protocol có thể thêm mã mới | `default` ánh xạ sang trạng thái unknown/review hoặc từ chối | Dịch vụ vẫn có chính sách cho mã chưa nhận diện |
-| Selector có thể null và null cần xử lý | `case null` riêng hoặc `case null, default` | Null không được bao phủ bởi `default` đơn lẻ |
-| Guarded pattern có thể không đúng | Bổ sung pattern không guard hoặc `default` theo nghiệp vụ | Guard không chứng minh type coverage |
-| Thay đổi sealed/enum giữa các module triển khai độc lập | Cân nhắc fallback và quản lý phiên bản/recompile | Tránh để bytecode cũ gặp giá trị mới mà không có chính sách |
+| Internal enum managed by the same application | Switch expression listing every constant, no `default` | Adding a constant creates a handling requirement on recompilation |
+| Sealed hierarchy representing business variants | Pattern switch listing every permitted subtype, no `default` | Adding a subtype forces updating handling logic |
+| Protocol data where new codes may be added | `default` mapping to unknown/review status or rejecting | Service still has a policy for unrecognized codes |
+| Selector may be `null` and `null` needs handling | Separate `case null` or `case null, default` | `null` is not covered by `default` alone |
+| Guarded pattern may evaluate to false | Add an unguarded pattern or `default` per business rules | Guards do not prove type coverage |
+| Sealed/enum changes across independently deployed modules | Consider fallback and version/recompile management | Prevents old bytecode from encountering new values without a policy |
 
-Một số nguyên tắc thực hành:
+Some practical principles:
 
-1. Ưu tiên switch expression cho phép biến đổi một giá trị enum hoặc sealed type thành kết quả; compiler buộc mọi nhánh phải trả kết quả hoặc ném exception.
-2. Với miền kiểu đóng, không thêm `default` chỉ để tránh cập nhật switch khi mô hình thay đổi.
-3. Với miền đầu vào mở, viết `default` như một quy tắc nghiệp vụ: ghi log, tăng metric, chuyển review, trả trạng thái unknown hoặc từ chối rõ ràng.
-4. Xử lý null riêng nếu null có thể xuất hiện và có ý nghĩa khác với giá trị chưa biết.
-5. Không dựa vào guard `when` để chứng minh switch đã bao phủ một subtype.
-6. Khi nâng phiên bản enum hoặc sealed hierarchy, biên dịch lại các module có switch exhaustive và chạy kiểm thử tích hợp trên phiên bản kiểu mới.
+1. Prefer switch expressions when transforming an enum or sealed-type value into a result; the compiler forces every branch to return a result or throw an exception.
+2. For closed type domains, do not add `default` just to avoid updating the `switch` when the model changes.
+3. For open input domains, write `default` as a business rule: log, increment metrics, route to review, return an unknown status, or reject explicitly.
+4. Handle `null` separately if `null` can occur and means something different from an unknown value.
+5. Do not rely on `when` guards to prove a `switch` covers a subtype.
+6. When upgrading an enum or sealed hierarchy version, recompile modules with exhaustive switches and run integration tests against the new type version.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Oracle Java SE 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html)
 - [Java Language Specification, Java SE 21 — Exhaustive Switch Blocks (Section 14.11.1.1)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1)

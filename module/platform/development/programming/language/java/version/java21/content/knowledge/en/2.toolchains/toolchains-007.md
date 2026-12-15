@@ -1,41 +1,41 @@
-# Tạo project Java 21 với classpath hoặc module path phù hợp
+# Creating a Java 21 Project with the Appropriate Classpath or Module Path
 
-Khi tạo project Java 21, cần chọn cách phân giải thư viện phù hợp với cấu trúc ứng dụng. Với một ứng dụng nhỏ hoặc project chưa dùng Java Platform Module System (JPMS), **classpath** là lựa chọn đơn giản và tương thích rộng. Khi project được chia thành các module có tên, cần kiểm soát phụ thuộc và đóng gói API rõ ràng, hãy dùng **module path** cùng `module-info.java`.
+When creating a Java 21 project, choose the library resolution mechanism that fits your application structure. For a small application or a project not yet using the Java Platform Module System (JPMS), the **classpath** is simple and widely compatible. When a project is divided into named modules requiring explicit dependency control and API encapsulation, use the **module path** with `module-info.java`.
 
-Hai cách này đều được hỗ trợ trong Java 21. Việc chọn module path không phải yêu cầu bắt buộc chỉ vì project dùng JDK 21; hãy chọn theo kiến trúc và thư viện mà project thực sự cần.
+Both approaches are supported in Java 21. Choosing the module path is not mandatory just because the project uses JDK 21; choose based on the architecture and libraries the project actually needs.
 
-## 1. Chuẩn bị JDK 21
+## 1. Preparing JDK 21
 
-Project cần JDK để biên dịch và runtime tương thích để chạy. Mở terminal tại bất kỳ thư mục nào và kiểm tra:
+The project needs a JDK to compile and a compatible runtime to run. Open a terminal in any directory and check:
 
 ```shell
 java --version
 javac --version
 ```
 
-Cả hai lệnh cần trỏ đến bộ JDK 21 mà project dự định sử dụng. `java` là trình chạy ứng dụng; `javac` là trình biên dịch. Nếu `java` báo phiên bản 21 nhưng `javac` không tồn tại hoặc báo phiên bản khác, hãy kiểm tra `JAVA_HOME` và thứ tự thư mục `bin` trong `PATH` để terminal sử dụng cùng một JDK.
+Both commands must point to the JDK 21 installation the project intends to use. `java` is the application launcher; `javac` is the compiler. If `java` reports version 21 while `javac` does not exist or reports a different version, check `JAVA_HOME` and the order of `bin` directories in `PATH` so the terminal uses the same JDK.
 
-Khi biên dịch, dùng `--release 21` để giới hạn cả cú pháp ngôn ngữ và API Java ở mức phát hành 21. Tùy chọn này đặc biệt hữu ích khi project được biên dịch bằng một JDK mới hơn nhưng vẫn phải chạy trên Java 21. Chỉ đặt phiên bản JDK trong IDE hoặc biến môi trường là chưa đủ để bảo đảm mã nguồn không vô tình gọi API mới hơn; `--release` giúp kiểm tra điều đó ngay lúc biên dịch.
+When compiling, use `--release 21` to constrain both language syntax and Java APIs to release 21. This option is especially helpful when compiling on a newer JDK while still targeting Java 21 at runtime. Setting the JDK version in the IDE or environment variables alone does not guarantee source code will not accidentally call newer APIs; `--release` enforces that check at compile time.
 
-## 2. Hiểu đúng classpath và module path
+## 2. Understanding Classpath vs. Module Path
 
-| Tiêu chí | Classpath | Module path |
+| Criterion | Classpath | Module Path |
 |---|---|---|
-| Cách khai báo | `--class-path` hoặc `-cp` | `--module-path` hoặc `-p` |
-| Cấu trúc mã nguồn | Không bắt buộc có `module-info.java` | Mỗi module tường minh có `module-info.java` |
-| Khai báo phụ thuộc | Đưa thư mục lớp hoặc JAR vào classpath | Khai báo `requires` trong module descriptor và đặt module phụ thuộc trên module path |
-| Phạm vi đóng gói | Các lớp thường thuộc unnamed module | Module có tên, có thể khai báo package được export hoặc open |
-| Phù hợp khi | Ứng dụng đơn giản, thư viện/framework chủ yếu dùng classpath, hoặc chưa cần ranh giới module | Ứng dụng nhiều module, thư viện có module descriptor, cần ranh giới phụ thuộc và đóng gói rõ ràng |
+| How to specify | `--class-path` or `-cp` | `--module-path` or `-p` |
+| Source structure | `module-info.java` is not required | Each explicit module has `module-info.java` |
+| Dependency declaration | Put class directories or JARs on the classpath | Declare `requires` in the module descriptor and place required modules on the module path |
+| Encapsulation scope | Classes typically belong to the unnamed module | Named modules can declare exported or opened packages |
+| Best suited when | Simple apps, classpath-oriented libraries/frameworks, or when module boundaries are not needed yet | Multi-module apps, libraries with module descriptors, or when explicit dependency boundaries and encapsulation are needed |
 
-Classpath là danh sách thư mục chứa `.class` và các JAR mà trình biên dịch hoặc JVM cần tìm. Các lớp chạy theo cơ chế classpath thuộc unnamed module. Đây vẫn là cách tổ chức hợp lệ và phổ biến cho nhiều ứng dụng Java.
+The classpath is a list of directories containing `.class` files and JARs that the compiler or JVM searches. Classes run via the classpath belong to the unnamed module. This remains a valid and common organization for many Java applications.
 
-Module path chứa các module đã được đóng gói hoặc biên dịch. Một module tường minh có tên và mô tả phụ thuộc trong `module-info.java`. JPMS cho phép module chỉ công khai các package cần thiết bằng `exports`, đồng thời khai báo module cần dùng bằng `requires`.
+The module path contains packaged or compiled modules. An explicit module has a name and describes its dependencies in `module-info.java`. JPMS allows a module to expose only the necessary packages via `exports`, while declaring required modules via `requires`.
 
-Không trộn hai cơ chế một cách tùy tiện. Nếu chạy ứng dụng theo JPMS, hãy đặt các module cần thiết trên module path và khởi chạy module bằng tên module. Nếu ứng dụng dùng classpath, hãy bảo đảm các JAR cần thiết xuất hiện trên classpath ở cả lúc biên dịch lẫn lúc chạy.
+Do not mix the two mechanisms arbitrarily. If running an application with JPMS, place required modules on the module path and launch the module by module name. If the application uses the classpath, ensure required JARs appear on the classpath at both compile time and runtime.
 
-## 3. Tạo project Java 21 dùng classpath
+## 3. Creating a Java 21 Project Using the Classpath
 
-Đây là cấu trúc phù hợp cho một ứng dụng nhỏ, bài thực hành hoặc project chưa cần chia thành các module JPMS:
+This structure is suitable for a small application, a practice exercise, or a project that does not yet need to be split into JPMS modules:
 
 ```text
 java21-classpath/
@@ -48,9 +48,9 @@ java21-classpath/
 └── out/
 ```
 
-`src` chứa mã nguồn, `lib` là nơi có thể đặt các thư viện JAR bên ngoài, còn `out` chứa bytecode sau khi biên dịch. Tạo các thư mục này trước khi chạy lệnh biên dịch.
+`src` holds source code, `lib` is where external JAR libraries can be placed, and `out` holds compiled bytecode. Create these directories before running compilation commands.
 
-Nội dung `src/com/example/app/Main.java`:
+Contents of `src/com/example/app/Main.java`:
 
 ```java
 package com.example.app;
@@ -62,58 +62,58 @@ public class Main {
 }
 ```
 
-Tên package phải khớp với cấu trúc thư mục bên dưới `src`. Từ thư mục gốc `java21-classpath`, biên dịch bằng:
+The package name must match the directory hierarchy beneath `src`. From the `java21-classpath` root directory, compile with:
 
 ```shell
 javac --release 21 --source-path src -d out src/com/example/app/Main.java
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `--release 21`: biên dịch theo ngôn ngữ và API của Java 21.
-- `--source-path src`: nơi `javac` tìm thêm mã nguồn được tham chiếu khi cần.
-- `-d out`: ghi các file `.class` vào `out`, giữ cấu trúc package.
-- `src/com/example/app/Main.java`: file nguồn đầu vào.
+- `--release 21`: compiles against Java 21 language rules and APIs.
+- `--source-path src`: where `javac` searches for additional referenced source files when needed.
+- `-d out`: writes `.class` files into `out`, preserving the package structure.
+- `src/com/example/app/Main.java`: the input source file.
 
-Sau khi biên dịch thành công, chạy lớp chính bằng tên đầy đủ của nó:
+After successful compilation, run the main class using its fully qualified name:
 
 ```shell
 java --class-path out com.example.app.Main
 ```
 
-JVM tìm `com.example.app.Main` bên trong thư mục gốc classpath `out`, sau đó gọi phương thức `main`. Kết quả mong đợi:
+The JVM locates `com.example.app.Main` under the classpath root directory `out`, then invokes the `main` method. Expected output:
 
 ```text
 Hello from Java 21
 ```
 
-### Thêm thư viện JAR vào classpath
+### Adding JAR Libraries to the Classpath
 
-Giả sử project có các JAR nằm trực tiếp trong `lib`. Đưa chúng vào classpath khi biên dịch:
+Suppose the project has JARs located directly inside `lib`. Add them to the classpath when compiling:
 
 ```shell
 javac --release 21 --class-path "lib/*" --source-path src -d out src/com/example/app/Main.java
 ```
 
-Khi chạy, classpath phải chứa cả bytecode của project và thư viện:
+When running, the classpath must include both the project's bytecode and the libraries:
 
 ```shell
 # Windows PowerShell
 java --class-path "out;lib/*" com.example.app.Main
 
-# Linux hoặc macOS
+# Linux or macOS
 java --class-path "out:lib/*" com.example.app.Main
 ```
 
-Dấu phân cách giữa các phần tử classpath là `;` trên Windows và `:` trên Linux/macOS. Ký hiệu `lib/*` bao gồm các JAR nằm trực tiếp trong thư mục `lib`; nó không quét đệ quy các thư mục con. Mỗi thư viện cần thiết phải có mặt ở cả thời điểm biên dịch và thời điểm chạy. JVM cũng không tự động tìm JAR được lồng bên trong một JAR khác.
+The separator between classpath entries is `;` on Windows and `:` on Linux/macOS. The `lib/*` notation includes JARs located directly in `lib`; it does not recursively scan subdirectories. Every required library must be present at both compile time and runtime. The JVM also does not automatically locate JARs nested inside another JAR.
 
-Với project có nhiều file nguồn, có thể truyền tất cả file `.java` vào `javac` hoặc chỉ định lớp đầu vào và để `--source-path` tìm các file nguồn phụ thuộc. Khi project lớn dần, nên để Maven hoặc Gradle quản lý source set, thư viện và classpath thay vì tự duy trì danh sách lệnh dài.
+For projects with multiple source files, you can pass all `.java` files to `javac` or specify the entry class and let `--source-path` resolve dependent source files. As a project grows, let Maven or Gradle manage source sets, libraries, and classpaths instead of maintaining long manual command lists.
 
-## 4. Tạo project Java 21 dùng module path
+## 4. Creating a Java 21 Project Using the Module Path
 
-Chọn JPMS khi project có ranh giới module thực sự, chẳng hạn một ứng dụng gồm nhiều module hoặc một thư viện muốn công bố API theo từng package. Mỗi module tường minh có một file `module-info.java` ở thư mục gốc mã nguồn của module.
+Choose JPMS when a project has genuine module boundaries, such as a multi-module application or a library wanting to expose APIs per package. Each explicit module has a `module-info.java` file at the module's source root.
 
-Ví dụ project có một module ứng dụng:
+Example project with one application module:
 
 ```text
 java21-modules/
@@ -127,14 +127,14 @@ java21-modules/
 └── out/
 ```
 
-Tên thư mục `com.example.app` là tên module trong ví dụ này. Nội dung `src/com.example.app/module-info.java`:
+The directory name `com.example.app` is the module name in this example. Contents of `src/com.example.app/module-info.java`:
 
 ```java
 module com.example.app {
 }
 ```
 
-Nội dung `src/com.example.app/com/example/app/Main.java`:
+Contents of `src/com.example.app/com/example/app/Main.java`:
 
 ```java
 package com.example.app;
@@ -146,25 +146,25 @@ public class Main {
 }
 ```
 
-Từ thư mục gốc `java21-modules`, biên dịch module:
+From the `java21-modules` root directory, compile the module:
 
 ```shell
 javac --release 21 --module-source-path src -d out --module com.example.app
 ```
 
-`--module-source-path src` cho `javac` biết cấu trúc thư mục nguồn theo tên module. `--module com.example.app` yêu cầu biên dịch module đó; `-d out` ghi kết quả vào thư mục đầu ra theo cấu trúc module. Sau khi biên dịch, `out` chứa module đã biên dịch và có thể được dùng làm module path.
+`--module-source-path src` informs `javac` of the source directory layout organized by module name. `--module com.example.app` compiles that module; `-d out` writes the output into the output directory using the module layout. After compilation, `out` contains the compiled module and can be used as a module path.
 
-Chạy lớp chính bằng tên module kết hợp tên lớp đầy đủ:
+Run the main class using the module name combined with the fully qualified class name:
 
 ```shell
 java --module-path out --module com.example.app/com.example.app.Main
 ```
 
-Trong cú pháp `--module`, phần trước dấu `/` là tên module và phần sau là tên lớp chính. Cách khởi chạy này yêu cầu JVM phân giải module `com.example.app` từ module path.
+In the `--module` syntax, the part before `/` is the module name and the part after is the main class name. This launch style instructs the JVM to resolve the `com.example.app` module from the module path.
 
-### Khai báo phụ thuộc module
+### Declaring Module Dependencies
 
-Nếu mã nguồn sử dụng một module khác thuộc JDK, khai báo phụ thuộc bằng `requires`. Ví dụ, khi dùng API trong module `java.sql`:
+If the source code uses another module belonging to the JDK, declare the dependency with `requires`. For example, when using APIs in the `java.sql` module:
 
 ```java
 module com.example.app {
@@ -172,35 +172,35 @@ module com.example.app {
 }
 ```
 
-Tên sau `requires` là tên module, không phải tên package hay tên file JAR. Chỉ khai báo những module mà mã nguồn thực sự cần.
+The name after `requires` is the module name, not a package name or JAR file name. Declare only the modules that the source code actually needs.
 
-Với một thư viện bên ngoài đã được đóng gói thành module, đặt JAR của thư viện trong `lib`, thêm `requires <ten.module>` vào `module-info.java`, rồi đưa `lib` vào module path khi biên dịch:
+For an external library packaged as a module, place the library JAR in `lib`, add `requires <module.name>` to `module-info.java`, and include `lib` on the module path when compiling:
 
 ```shell
 javac --release 21 --module-path lib --module-source-path src -d out --module com.example.app
 ```
 
-Khi chạy, module path phải chứa cả module ứng dụng và các module phụ thuộc. Dùng đúng dấu phân cách theo hệ điều hành:
+When running, the module path must contain both the application module and its dependent modules. Use the appropriate OS path separator:
 
 ```shell
 # Windows PowerShell
 java --module-path "out;lib" --module com.example.app/com.example.app.Main
 
-# Linux hoặc macOS
+# Linux or macOS
 java --module-path "out:lib" --module com.example.app/com.example.app.Main
 ```
 
-Nếu chưa biết tên module mà một JAR công bố, kiểm tra metadata của JAR thay vì tự đoán từ tên file:
+If you do not know the module name declared by a JAR, inspect the JAR's metadata instead of guessing from its filename:
 
 ```shell
 jar --describe-module --file lib/example-library.jar
 ```
 
-Tên module cần dùng trong `requires` phải khớp với tên module mà JAR công bố. Một JAR không có module descriptor có thể được xử lý như automatic module khi đặt trên module path, nhưng tên module suy ra có thể phụ thuộc metadata hoặc tên file. Với project JPMS cần cấu hình ổn định, ưu tiên thư viện công bố module name rõ ràng và xác minh bằng công cụ `jar`.
+The module name used in `requires` must match the module name declared by the JAR. A JAR without a module descriptor may be treated as an automatic module when placed on the module path, though the derived module name can depend on metadata or filename. For JPMS projects requiring stable configuration, prefer libraries that declare an explicit module name and verify it with the `jar` tool.
 
-### `exports` và `opens` dùng để làm gì?
+### What Are `exports` and `opens` Used For?
 
-Module descriptor còn có thể kiểm soát khả năng truy cập package:
+A module descriptor can also control package accessibility:
 
 ```java
 module com.example.library {
@@ -208,27 +208,27 @@ module com.example.library {
 }
 ```
 
-`exports` cho phép module khác truy cập các kiểu `public` trong package được công bố. Những package không được export vẫn được giữ bên trong module theo quy tắc đóng gói của JPMS.
+`exports` allows other modules to access `public` types in the exported package. Packages that are not exported remain encapsulated inside the module under JPMS encapsulation rules.
 
-`opens` phục vụ truy cập phản chiếu sâu (deep reflection), thường cần trong một số framework hoặc thư viện ánh xạ dữ liệu. Chỉ mở đúng package cần thiết và cho đúng module khi có thể; không thêm `opens` đại trà nếu project không có yêu cầu đó. `exports` và `opens` giải quyết hai mục đích khác nhau, vì vậy không thay thế lẫn nhau.
+`opens` enables deep reflection access, often required by certain frameworks or data-mapping libraries. Open only the specific packages needed and only to specific modules when possible; do not add `opens` broadly unless the project requires it. `exports` and `opens` serve two different purposes and do not substitute for one another.
 
-## 5. Chọn cách tổ chức cho project
+## 5. Choosing How to Organize the Project
 
-| Tình huống | Lựa chọn nên bắt đầu | Lý do |
+| Scenario | Recommended Starting Choice | Reason |
 |---|---|---|
-| Bài tập, ứng dụng nhỏ hoặc công cụ nội bộ | Classpath | Ít cấu hình, dễ chạy trực tiếp bằng JDK |
-| Project dùng thư viện/framework chủ yếu hướng tới classpath | Classpath | Phù hợp với cách đóng gói và hướng dẫn của các thư viện đó |
-| Ứng dụng được chia thành nhiều module có tên | Module path | Khai báo phụ thuộc tường minh và phân định package được công bố |
-| Thư viện muốn định nghĩa API công khai và che giấu phần triển khai | Module path | Dùng `exports` và quy tắc đóng gói của JPMS |
-| Project hiện tại chạy ổn trên classpath, chưa cần ranh giới module | Tiếp tục classpath | Không cần thêm module descriptor nếu chưa có lợi ích kiến trúc cụ thể |
+| Exercises, small apps, or internal tools | Classpath | Minimal configuration, easy to run directly with the JDK |
+| Projects using classpath-oriented libraries/frameworks | Classpath | Matches how those libraries are packaged and documented |
+| Applications split into multiple named modules | Module path | Explicit dependency declarations and clear package export boundaries |
+| Libraries wanting to define public APIs and hide implementation details | Module path | Leverages `exports` and JPMS encapsulation rules |
+| Existing projects running smoothly on the classpath without needing module boundaries | Stay on classpath | No need to add module descriptors without a concrete architectural benefit |
 
-Một project có thể dùng thư viện JAR trên classpath mà không cần tự tạo module. Ngược lại, khi đã chọn JPMS, cần hiểu tên module, quan hệ `requires` và vị trí các module trên module path. Không quyết định chỉ dựa trên việc project có bao nhiêu file Java; hãy dựa trên cách project cần quản lý phụ thuộc và công khai API.
+A project can use library JARs on the classpath without creating modules itself. Conversely, once JPMS is chosen, you need to understand module names, `requires` relationships, and module placement on the module path. Do not decide solely based on how many Java files the project has; base the decision on how the project needs to manage dependencies and expose APIs.
 
-## 6. Dùng Maven hoặc Gradle để quản lý project
+## 6. Using Maven or Gradle to Manage Projects
 
-Các lệnh `javac` và `java` ở trên giúp hiểu trực tiếp compiler, output directory và cơ chế nạp lớp/module. Với ứng dụng thực tế có nhiều thư viện, Maven hoặc Gradle giúp quản lý dependency, source set và quy trình build lặp lại được. Build tool vẫn sử dụng compiler của JDK; hãy cấu hình rõ mức Java mà project hỗ trợ.
+The `javac` and `java` commands above help build a direct understanding of the compiler, output directory, and class/module loading mechanisms. For real-world applications with many libraries, Maven or Gradle manages dependencies, source sets, and repeatable builds. The build tool still invokes the JDK compiler; configure the supported Java level explicitly.
 
-Với Maven, đặt release trong `pom.xml`:
+With Maven, set the release in `pom.xml`:
 
 ```xml
 <properties>
@@ -236,9 +236,9 @@ Với Maven, đặt release trong `pom.xml`:
 </properties>
 ```
 
-Đảm bảo phiên bản Maven Compiler Plugin của project hỗ trợ thuộc tính `maven.compiler.release`, và Maven đang chạy bằng JDK phù hợp. Nếu project có `module-info.java`, cấu hình compiler và dependency theo mô hình JPMS của project.
+Ensure the project's Maven Compiler Plugin version supports `maven.compiler.release` and that Maven runs on a compatible JDK. If the project includes `module-info.java`, configure the compiler and dependencies according to the project's JPMS model.
 
-Với Gradle Groovy DSL, có thể yêu cầu JDK 21 bằng Java toolchain:
+With Gradle Groovy DSL, you can request JDK 21 via a Java toolchain:
 
 ```groovy
 java {
@@ -248,7 +248,7 @@ java {
 }
 ```
 
-Toolchain giúp Gradle chọn JDK dùng cho các tác vụ Java. Có thể đặt thêm mức API/ngôn ngữ đích rõ ràng cho tác vụ biên dịch:
+The toolchain lets Gradle choose the JDK used for Java tasks. You can also set the target API/language level explicitly for compile tasks:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -256,28 +256,28 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Khi dùng build tool, thêm thư viện qua cơ chế dependency của Maven/Gradle. Build tool sẽ chuẩn bị classpath cho project thông thường; với project JPMS, hãy giữ `module-info.java` và cấu hình dependency để compiler có thể phân giải các module cần thiết. Tránh duy trì đồng thời một danh sách JAR thủ công và một danh sách dependency của build tool vì hai nguồn cấu hình dễ lệch nhau.
+When using a build tool, add libraries through Maven/Gradle's dependency mechanism. The build tool prepares the classpath for standard projects; for JPMS projects, maintain `module-info.java` and dependency configuration so the compiler can resolve the required modules. Avoid maintaining both a manual list of JARs and a build-tool dependency list simultaneously, as the two configuration sources easily drift out of sync.
 
-## 7. Lỗi thường gặp và cách kiểm tra
+## 7. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| `invalid source release: 21` | `javac` đang chạy từ JDK thấp hơn 21 | Kiểm tra `javac --version`, `JAVA_HOME` và `PATH`; chọn đúng JDK 21 |
-| `package ... does not exist` | Thiếu JAR phụ thuộc, sai classpath hoặc sai source path/package | Kiểm tra `--class-path`, `--source-path` và dòng `package` so với cấu trúc thư mục |
-| `Could not find or load main class` | Chỉ định sai tên lớp hoặc classpath không trỏ đến thư mục gốc chứa package | Đưa `out` vào classpath và chạy bằng tên lớp đầy đủ, ví dụ `com.example.app.Main` |
-| `Module ... not found` | Thiếu module trên module path hoặc dùng sai tên module | Kiểm tra thư mục/JAR trên `--module-path` và dùng `jar --describe-module` để xác nhận tên |
-| `module ... does not read ...` hoặc không truy cập được package | Quan hệ `requires` hoặc quyền `exports` chưa phù hợp | Kiểm tra module descriptor của module sử dụng và module cung cấp API |
-| Chạy được lúc biên dịch nhưng lỗi thiếu lớp khi chạy | Thư viện có trong classpath lúc biên dịch nhưng thiếu khi chạy | Đưa cùng dependency cần thiết vào classpath lúc chạy; với JPMS, thêm module vào module path |
+| `invalid source release: 21` | `javac` is running from a JDK older than 21 | Check `javac --version`, `JAVA_HOME`, and `PATH`; select JDK 21 |
+| `package ... does not exist` | Missing dependency JAR, wrong classpath, or wrong source path/package | Check `--class-path`, `--source-path`, and `package` declaration against directory layout |
+| `Could not find or load main class` | Wrong class name specified, or classpath does not point to the package root directory | Add `out` to the classpath and run with the fully qualified class name, e.g., `com.example.app.Main` |
+| `Module ... not found` | Missing module on the module path or wrong module name | Check directories/JARs on `--module-path` and run `jar --describe-module` to verify the name |
+| `module ... does not read ...` or package inaccessible | Missing `requires` relationship or missing `exports` permission | Inspect the module descriptors of both the consuming module and the API-providing module |
+| Compiles cleanly, but fails with missing class at runtime | Library was on the compile classpath but missing at runtime | Include the same required dependencies on the runtime classpath; for JPMS, include modules on the module path |
 
-Khi debug, kiểm tra theo thứ tự: phiên bản JDK, lệnh biên dịch thực tế, thư mục output, tên package/module, rồi danh sách dependency ở cả compile time và runtime. Lỗi classpath thường liên quan đến vị trí lớp/JAR; lỗi JPMS thường liên quan thêm đến tên module và quan hệ đọc module.
+When debugging, check in order: JDK version, actual compile command, output directory, package/module names, and then the dependency list at both compile time and runtime. Classpath errors usually involve class/JAR locations; JPMS errors also involve module names and module read edges.
 
-## 8. Checklist trước khi bàn giao project
+## 8. Project Handoff Checklist
 
-- `java --version` và `javac --version` đều trỏ đến JDK 21 mong muốn.
-- Project đã chọn classpath hoặc module path dựa trên nhu cầu kiến trúc.
-- Lệnh biên dịch đặt `--release 21` khi cần bảo đảm tương thích API Java 21.
-- Tất cả dependency cần thiết đều có mặt ở thời điểm biên dịch và chạy.
-- Nếu dùng JPMS, mỗi module tường minh có `module-info.java`, các quan hệ `requires` hợp lệ và module path chứa đủ module phụ thuộc.
-- Lệnh chạy dùng đúng tên lớp đầy đủ với classpath, hoặc đúng tên module/lớp với module path.
+- `java --version` and `javac --version` both point to the intended JDK 21.
+- The project uses classpath or module path based on architectural needs.
+- Compilation commands set `--release 21` when Java 21 API compatibility must be guaranteed.
+- All required dependencies are present at both compile time and runtime.
+- If using JPMS, each explicit module has `module-info.java`, `requires` relationships are valid, and the module path contains all required modules.
+- The launch command uses the exact fully qualified class name for classpath, or the exact module/class name for module path.
 
-Sau khi hoàn tất các bước này, project có thể được biên dịch và chạy nhất quán bằng JDK 21. Khi chuyển từ project đơn giản sang kiến trúc nhiều module, có thể bắt đầu bằng cách xác định ranh giới API và dependency, sau đó bổ sung module descriptor theo từng module thay vì thêm `module-info.java` mà chưa có mục đích rõ ràng.
+Once these steps are complete, the project can be compiled and run consistently with JDK 21. When evolving from a simple project to a multi-module architecture, start by identifying API boundaries and dependencies, then add module descriptors per module rather than adding `module-info.java` without a clear purpose.

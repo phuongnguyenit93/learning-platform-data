@@ -1,14 +1,14 @@
-# Tránh dùng chuỗi day period làm định dạng trao đổi dữ liệu ổn định
+# Avoid using day-period strings as a stable data-exchange format
 
-Java 16 bổ sung ký hiệu mẫu `B` trong `DateTimeFormatter` để định dạng *day period* theo ngôn ngữ và quy tắc locale, chẳng hạn cách diễn đạt “buổi sáng”, “buổi chiều” hoặc “buổi tối”. Đây là công cụ hữu ích cho giao diện người dùng. Tuy nhiên, chuỗi day period là văn bản hiển thị phụ thuộc locale và dữ liệu ngôn ngữ; nó không phải định dạng trao đổi thời gian ổn định giữa các hệ thống.
+Java 16 added the `B` pattern symbol in `DateTimeFormatter` to format *day periods* according to language and locale rules, such as expressions for “in the morning”, “in the afternoon”, or “in the evening”. This is a helpful tool for user interfaces. However, a day-period string is display text that depends on locale and linguistic data; it is not a stable time-exchange format between systems.
 
-Không lưu hoặc truyền chuỗi như `in the morning`, `buổi sáng` hay `at night` làm giá trị thời gian chuẩn. Những chuỗi này không xác định chính xác giờ, ngày, múi giờ hoặc một thời điểm duy nhất. Để trao đổi dữ liệu, hãy dùng các kiểu `java.time` và định dạng ISO-8601 phù hợp: `LocalTime` cho giờ địa phương, `Instant` cho thời điểm UTC, `OffsetDateTime` cho thời điểm kèm offset, hoặc `ZonedDateTime` khi cần cả múi giờ vùng. `DateTimeFormatter.ISO_ZONED_DATE_TIME` là dạng ISO mở rộng của Java có thêm `ZoneId` trong dấu ngoặc vuông. Nếu nghiệp vụ thật sự có khái niệm “ca sáng”, hãy định nghĩa mã và ranh giới thời gian của nghiệp vụ một cách tường minh.
+Do not store or transmit strings like `in the morning`, `buổi sáng`, or `at night` as canonical time values. These strings do not specify an exact hour, date, time zone, or unique point in time. For data exchange, use appropriate `java.time` types and ISO-8601 formats: `LocalTime` for local wall-clock time, `Instant` for UTC instants, `OffsetDateTime` for instants with an offset, or `ZonedDateTime` when a regional time zone is also needed. `DateTimeFormatter.ISO_ZONED_DATE_TIME` is Java's extended ISO form that includes `ZoneId` in square brackets. If the business domain genuinely has a “morning shift” concept, explicitly define business codes and time boundaries.
 
-## 1. Day period là nhãn hiển thị theo locale
+## 1. Day periods are locale-specific display labels
 
-Trong `DateTimeFormatter`, ký hiệu mẫu `B` biểu diễn day period. Khác với `a` thường biểu diễn AM/PM, `B` hỗ trợ cách chia thời gian linh hoạt hơn theo quy tắc locale. Tùy ngôn ngữ và thời điểm trong ngày, văn bản có thể được diễn đạt như buổi sáng, buổi chiều, buổi tối, ban đêm hoặc một cách gọi đặc biệt cho khoảng giữa ngày.
+In `DateTimeFormatter`, the `B` pattern symbol represents a day period. Unlike `a`, which typically represents AM/PM, `B` supports more flexible time divisions according to locale rules. Depending on the language and time of day, text can be expressed as morning, afternoon, evening, night, or a special term for midday.
 
-Ví dụ định dạng giờ để hiển thị cho người dùng:
+Example formatting time for user display:
 
 ```java
 import java.time.LocalTime;
@@ -30,26 +30,26 @@ class DayPeriodDisplay {
 }
 ```
 
-Hai lời gọi có thể tạo ra cách diễn đạt khác nhau vì locale khác nhau. Cách viết cụ thể cũng phụ thuộc dữ liệu locale mà JDK sử dụng. Vì vậy, hãy tạo chuỗi `B` ở lớp hiển thị, gần nơi biết ngôn ngữ người dùng; không xem nó là một mã dữ liệu dùng chung giữa client, server, database và hệ thống tích hợp.
+The two calls can produce different phrasing because the locales differ. Exact wording also depends on the locale data used by the JDK. Therefore, generate `B` strings in the presentation layer, close to where the user's language is known; do not treat them as shared data codes across client, server, database, and integration systems.
 
-## 2. Vì sao chuỗi day period không phải dữ liệu thời gian chuẩn?
+## 2. Why are day-period strings not canonical time data?
 
-Một nhãn như “buổi sáng” không mang đủ thông tin để xác định một thời điểm:
+A label like “in the morning” does not carry enough information to identify a point in time:
 
-- **Không xác định chính xác giờ:** “buổi sáng” có thể chỉ một khoảng thời gian rộng, không cho biết 08:15 hay 11:45.
-- **Phụ thuộc locale:** ngôn ngữ khác nhau có cách chia và cách gọi day period khác nhau.
-- **Không phải quy tắc toàn cầu:** ranh giới giữa các period có thể khác theo locale và dữ liệu văn hóa.
-- **Không chứa ngày:** một nhãn day period không cho biết ngày nào.
-- **Không chứa múi giờ hoặc offset:** cùng một giờ địa phương có thể tương ứng với các thời điểm UTC khác nhau.
-- **Không phù hợp để round-trip:** từ nhãn hiển thị không thể khôi phục chắc chắn giờ ban đầu.
+- **Does not specify an exact hour:** “in the morning” can refer to a wide time span, without telling whether it is 08:15 or 11:45.
+- **Locale-dependent:** different languages divide and name day periods differently.
+- **Not a global rule:** boundaries between periods can vary by locale and cultural data.
+- **Contains no date:** a day-period label does not indicate which day it is.
+- **Contains no time zone or offset:** the same local time can correspond to different UTC instants.
+- **Unsuitable for round-trip:** the original hour cannot be reliably recovered from a display label.
 
-Ví dụ, nếu database lưu chuỗi `buổi sáng`, một dịch vụ khác không thể suy ra chính xác thời điểm cần gửi thông báo. Nếu sau này giao diện đổi locale sang tiếng Anh, chuỗi cũ cũng không thể được dùng trực tiếp như một nhãn tiếng Anh.
+For example, if a database stores the string `buổi sáng`, another service cannot deduce the exact time to send a notification. If the UI later switches to English, the old string cannot be used directly as an English label either.
 
-Ngay cả khi mọi hệ thống hiện tại cùng dùng một ngôn ngữ, việc lưu văn bản hiển thị vẫn tạo ra hợp đồng mong manh: thay đổi cách dịch hoặc dữ liệu locale có thể làm giá trị không còn nhận diện được.
+Even if all current systems share one language, storing display text creates a fragile contract: changes in translation or locale data can render stored values unrecognizable.
 
-## 3. Dùng `LocalTime` và ISO local time khi chỉ trao đổi giờ trên đồng hồ
+## 3. Use `LocalTime` and ISO local time when exchanging wall-clock time only
 
-Nếu dữ liệu chỉ là giờ trong ngày, không gắn với ngày hoặc múi giờ, dùng `LocalTime`. Có thể định dạng và parse bằng `DateTimeFormatter.ISO_LOCAL_TIME`:
+If the data is strictly a time of day without a date or time zone, use `LocalTime`. It can be formatted and parsed with `DateTimeFormatter.ISO_LOCAL_TIME`:
 
 ```java
 import java.time.LocalTime;
@@ -75,13 +75,13 @@ class LocalTimeExchange {
 }
 ```
 
-ISO local time biểu diễn các thành phần giờ, phút, giây và phần giây khi có. Nó không chứa ngày hoặc múi giờ. Đây là lựa chọn đúng cho dữ liệu như “cửa hàng mở lúc 09:30 theo giờ địa phương”, miễn là hợp đồng đã xác định rõ giờ thuộc múi giờ nào ở lớp nghiệp vụ.
+ISO local time represents hour, minute, second, and fractional seconds when present. It contains no date or time zone. This is the right choice for data such as “the store opens at 09:30 local time”, provided the contract clearly specifies which time zone applies in the business layer.
 
-Không dùng `LocalTime` một mình cho một sự kiện cần xác định thời điểm toàn cầu. `09:30` tại hai múi giờ khác nhau là hai thời điểm khác nhau.
+Do not use `LocalTime` alone for an event requiring a global point in time. `09:30` in two different time zones represents two different instants.
 
-## 4. Dùng `Instant` khi cần một thời điểm UTC duy nhất
+## 4. Use `Instant` when a unique UTC point in time is needed
 
-Nếu dữ liệu mô tả một sự kiện đã xảy ra hoặc một thời điểm tuyệt đối, dùng `Instant`. Đây là điểm trên dòng thời gian UTC và có thể trao đổi bằng định dạng ISO-8601 kết thúc bằng `Z`:
+If the data describes an event that occurred or an absolute point in time, use `Instant`. This is a point on the UTC timeline and can be exchanged using the ISO-8601 format ending in `Z`:
 
 ```java
 import java.time.Instant;
@@ -106,21 +106,21 @@ class InstantExchange {
 }
 ```
 
-`Instant` phù hợp cho timestamp log, thời điểm tạo giao dịch, thời điểm nhận sự kiện hoặc dữ liệu đồng bộ giữa các hệ thống. Nếu giao diện cần hiển thị theo múi giờ của người dùng, hãy chuyển `Instant` sang `ZonedDateTime` tại lớp trình bày rồi mới định dạng bằng locale tương ứng.
+`Instant` suits log timestamps, transaction creation times, event ingestion times, or data synchronized between systems. If the UI needs to display the user's time zone, convert `Instant` to `ZonedDateTime` in the presentation layer and only then format it with the appropriate locale.
 
-## 5. Dùng `OffsetDateTime` hoặc `ZonedDateTime` khi cần ngữ cảnh múi giờ
+## 5. Use `OffsetDateTime` or `ZonedDateTime` when time-zone context is needed
 
-Chọn kiểu dữ liệu dựa trên thông tin múi giờ mà hợp đồng cần bảo toàn:
+Choose the data type based on the time-zone information the contract needs to preserve:
 
-| Kiểu | Thông tin biểu diễn | Dùng khi |
+| Type | Information represented | When to use |
 | --- | --- | --- |
-| `LocalTime` | Giờ trên đồng hồ, không ngày và không zone | Giờ mở cửa hoặc giờ hẹn lặp lại khi zone được quản lý riêng. |
-| `OffsetTime` | Giờ trên đồng hồ kèm offset UTC, không ngày và không region zone | Dữ liệu giờ có offset nhưng không cần quy tắc lịch sử/tương lai của vùng. |
-| `Instant` | Một thời điểm tuyệt đối trên UTC timeline | Timestamp sự kiện hoặc đồng bộ hệ thống. |
-| `OffsetDateTime` | Ngày giờ kèm offset UTC | Timestamp cần bảo toàn offset đã gửi. |
-| `ZonedDateTime` | Ngày giờ, offset và `ZoneId` | Lịch hẹn hoặc sự kiện cần giữ múi giờ vùng như `Asia/Ho_Chi_Minh`. |
+| `LocalTime` | Wall-clock time, no date and no zone | Opening hours or recurring appointments when the zone is managed separately. |
+| `OffsetTime` | Wall-clock time with UTC offset, no date and no region zone | Time data with an offset where historical/future regional rules are not needed. |
+| `Instant` | An absolute point on the UTC timeline | Event timestamps or system synchronization. |
+| `OffsetDateTime` | Date and time with UTC offset | Timestamps needing to preserve the submitted offset. |
+| `ZonedDateTime` | Date, time, offset, and `ZoneId` | Appointments or events needing to retain a regional time zone such as `Asia/Ho_Chi_Minh`. |
 
-Ví dụ trao đổi một timestamp có offset:
+Example exchanging a timestamp with an offset:
 
 ```java
 import java.time.OffsetDateTime;
@@ -143,7 +143,7 @@ class OffsetDateTimeExchange {
 }
 ```
 
-Offset `+07:00` xác định quan hệ với UTC tại timestamp đó, nhưng không nói rõ vùng địa lý hoặc quy tắc thay đổi giờ của vùng. Nếu cần giữ danh tính vùng, dùng `ZonedDateTime`:
+Offset `+07:00` defines the relationship to UTC at that timestamp, but does not identify a geographic region or regional clock-change rules. If regional identity must be preserved, use `ZonedDateTime`:
 
 ```java
 import java.time.ZonedDateTime;
@@ -167,11 +167,11 @@ class ZonedDateTimeExchange {
 }
 ```
 
-`ZoneId` giữ danh tính vùng theo cơ sở dữ liệu múi giờ của nền tảng. Với lịch trong tương lai, quy tắc múi giờ có thể được cập nhật theo thay đổi pháp luật; hệ thống cần quyết định lưu ý định giờ địa phương theo vùng hay lưu một instant đã chốt. Nếu lịch lặp lại đi qua thời điểm đổi giờ mùa hè ở các vùng có áp dụng DST, hãy định nghĩa rõ cách xử lý giờ không tồn tại hoặc giờ xuất hiện hai lần.
+`ZoneId` preserves the region's identity according to the platform's time-zone database. For future schedules, time-zone rules can be updated due to legal changes; the system must decide whether to store a regional local-time intent or a fixed instant. If a recurring schedule crosses a Daylight Saving Time transition in DST-observing regions, clearly define how non-existent or ambiguous (twice-occurring) hours are handled.
 
-## 6. Lưu lịch lặp lại bằng giờ và `ZoneId`, không bằng nhãn day period
+## 6. Store recurring schedules using time and `ZoneId`, not day-period labels
 
-Giả sử một cửa hàng mở cửa mỗi ngày từ 09:00 đến 17:00 theo giờ địa phương. Dữ liệu nên lưu hai mốc giờ và múi giờ:
+Suppose a store opens daily from 09:00 to 17:00 local time. The data should store the two time marks and the time zone:
 
 ```java
 import java.time.LocalTime;
@@ -193,7 +193,7 @@ class BusinessHoursExample {
 }
 ```
 
-Một hợp đồng JSON tương ứng có thể biểu diễn bằng các trường có cấu trúc:
+A corresponding JSON contract can be represented with structured fields:
 
 ```json
 {
@@ -203,11 +203,11 @@ Một hợp đồng JSON tương ứng có thể biểu diễn bằng các trư�
 }
 ```
 
-Các giá trị này cho hệ thống nhận đủ thông tin để hiểu giờ địa phương và vùng áp dụng. Khi hiển thị, ứng dụng có thể tạo chuỗi day period theo locale người xem. Nếu lịch có thể qua nửa đêm, hãy định nghĩa rõ quy tắc ngày kết thúc; nếu lịch gắn với ngày cụ thể, kết hợp `LocalDate`, `LocalTime` và `ZoneId` để xác định thời điểm.
+These values give receiving systems enough information to understand the local time and applicable zone. At display time, the application can generate day-period strings in the viewer's locale. If a schedule can span midnight, explicitly define the end-day rule; if the schedule is tied to a specific date, combine `LocalDate`, `LocalTime`, and `ZoneId` to determine the instant.
 
-## 7. Nếu nghiệp vụ cần khái niệm “ca sáng”, hãy định nghĩa mã nghiệp vụ riêng
+## 7. If the business needs a “morning shift” concept, define a separate business code
 
-Đôi khi ứng dụng không chỉ cần một nhãn giao diện mà thực sự có khái niệm miền nghiệp vụ như ca sáng, ca chiều hoặc ca đêm. Trong trường hợp đó, đừng lấy chuỗi do `DateTimeFormatter` sinh ra làm mã chuẩn. Hãy định nghĩa enum hoặc mã ổn định của ứng dụng, đồng thời mô tả ranh giới thời gian:
+Sometimes an application needs not just a UI label, but an actual domain concept such as morning shift, afternoon shift, or night shift. In that case, do not take strings generated by `DateTimeFormatter` as canonical codes. Define an application enum or stable code, and describe its time boundaries:
 
 ```java
 enum WorkShift {
@@ -227,13 +227,13 @@ enum WorkShift {
 }
 ```
 
-Hợp đồng có thể gửi mã `MORNING` thay vì gửi nhãn đã dịch như `buổi sáng`. Nếu enum được tuần tự hóa để trao đổi hoặc lưu trữ lâu dài, hãy dùng mã tường minh như `code()`; không dùng `ordinal()` vì thứ tự khai báo enum có thể thay đổi. Enum chỉ là mã phân loại; hệ thống vẫn cần quy tắc xác định giờ bắt đầu, giờ kết thúc, ngày áp dụng và múi giờ. Các quy tắc đó nên nằm trong cấu hình hoặc dữ liệu nghiệp vụ có version rõ ràng.
+Contracts can transmit the code `MORNING` instead of a translated label like `buổi sáng`. If an enum is serialized for exchange or long-term storage, use an explicit code like `code()`; do not use `ordinal()` because enum declaration order can change. An enum is only a classification code; the system still needs rules defining start time, end time, effective dates, and time zone. Those rules should reside in explicitly versioned configuration or business data.
 
-Ví dụ, nếu ứng dụng quy định ca sáng là 06:00–12:00 tại một cơ sở cụ thể, hãy lưu hai mốc `LocalTime` cùng `ZoneId`. Không dựa vào ranh giới “morning” của CLDR để quyết định chấm công, tính lương hoặc quyền truy cập.
+For example, if an application defines the morning shift as 06:00–12:00 at a particular facility, store the two `LocalTime` bounds along with `ZoneId`. Do not rely on CLDR's “morning” boundary to drive timekeeping, payroll, or access permissions.
 
-## 8. Không parse chuỗi day period để khôi phục thời gian
+## 8. Do not parse day-period strings to recover times
 
-Pattern `B` phục vụ định dạng văn bản theo locale. Không thiết kế giao thức như sau:
+Pattern `B` serves locale-based text formatting. Do not design a protocol like this:
 
 ```text
 {
@@ -241,9 +241,9 @@ Pattern `B` phục vụ định dạng văn bản theo locale. Không thiết k�
 }
 ```
 
-Một hệ thống khác không thể biết chính xác chuỗi này được tạo bởi locale nào, có nghĩa chính xác là mấy giờ trong ngày nào, hay quy tắc day period nào đã được áp dụng. Việc parse còn phụ thuộc locale và dữ liệu ngôn ngữ; ngay cả parse thành công cũng không khôi phục được thông tin không có trong chuỗi.
+Another system cannot know for sure which locale generated this string, which exact date's hour it means, or which day-period rules were applied. Parsing also depends on locale and language data; even if parsing succeeds, it cannot recover information absent from the string.
 
-Giao thức nên gửi giá trị chuẩn:
+Protocols should transmit canonical values:
 
 ```json
 {
@@ -252,11 +252,11 @@ Giao thức nên gửi giá trị chuẩn:
 }
 ```
 
-Nếu chỉ là giờ lặp lại hàng ngày, có thể gửi `"09:30:00"` cùng `timeZone`. Nếu là một sự kiện đã chốt tại một thời điểm tuyệt đối, ưu tiên timestamp UTC như `"2026-11-27T02:30:00Z"`.
+If it is only a daily recurring time, `"09:30:00"` can be sent together with `timeZone`. If it is an event fixed at an absolute instant, prefer a UTC timestamp such as `"2026-11-27T02:30:00Z"`.
 
-## 9. Tách lớp dữ liệu và lớp trình bày
+## 9. Separate the data layer from the presentation layer
 
-Một thiết kế ổn định giữ giá trị thời gian chuẩn trong domain/API và chỉ tạo day period ở giao diện:
+A stable design keeps canonical temporal values in the domain/API and generates day periods only in the UI:
 
 ```java
 import java.time.LocalTime;
@@ -270,53 +270,53 @@ class AppointmentView {
 }
 ```
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ```text
-Giá trị thời gian chuẩn
+Canonical temporal value
 LocalTime / Instant / OffsetDateTime / ZonedDateTime
                  |
                  v
        API, database, message
-       ISO-8601 / cấu trúc có kiểu
+       ISO-8601 / typed structure
                  |
                  v
-          Lớp trình bày
-      chọn Locale của người dùng
+          Presentation layer
+      select user's Locale
                  |
                  v
-       DateTimeFormatter với B
+       DateTimeFormatter with B
                  |
                  v
-       Nhãn day period đã dịch
+       Localized day-period label
 ```
 
-Cách tách này cho phép thay đổi ngôn ngữ giao diện mà không phải di chuyển hoặc chuyển đổi dữ liệu đã lưu. Nó cũng giúp client và server trao đổi giá trị có ngữ nghĩa rõ ràng.
+This separation lets you change the UI language without migrating or converting stored data. It also allows clients and servers to exchange values with clear semantics.
 
-## 10. Chọn kiểu dữ liệu theo mục đích
+## 10. Choosing data types by purpose
 
-| Nhu cầu | Kiểu/định dạng nên dùng | Tránh dùng |
+| Need | Type/format to use | Avoid using |
 | --- | --- | --- |
-| Hiển thị “buổi sáng”, “buổi chiều” theo ngôn ngữ người dùng | `DateTimeFormatter` với pattern `B` và `Locale` phù hợp | Lưu nhãn đã format làm giá trị chuẩn. |
-| Trao đổi giờ mở cửa 09:30 | `LocalTime` và ISO local time | Chuỗi “9:30 in the morning”. |
-| Trao đổi timestamp sự kiện | `Instant` và ISO instant UTC | Day period hoặc giờ địa phương không kèm zone. |
-| Trao đổi timestamp có offset | `OffsetDateTime` và ISO offset date-time | Tự ghép chuỗi ngày giờ và nhãn locale. |
-| Giữ múi giờ vùng cho lịch hẹn | `ZonedDateTime` và formatter ISO zoned date-time của Java (có phần mở rộng `ZoneId`) | Chỉ lưu offset nếu cần quy tắc vùng. |
-| Biểu diễn ca làm việc của doanh nghiệp | Enum/mã nghiệp vụ cùng giờ bắt đầu, kết thúc và `ZoneId` | Dùng day period của CLDR làm quy tắc chấm công. |
+| Display “morning”, “afternoon” in user's language | `DateTimeFormatter` with `B` pattern and appropriate `Locale` | Storing formatted labels as canonical values. |
+| Exchange 09:30 opening hour | `LocalTime` and ISO local time | Strings like “9:30 in the morning”. |
+| Exchange event timestamps | `Instant` and UTC ISO instant | Day periods or local time without a zone. |
+| Exchange timestamps with offset | `OffsetDateTime` and ISO offset date-time | Manually concatenating date-time strings and locale labels. |
+| Preserve regional time zone for appointments | `ZonedDateTime` and Java's ISO zoned date-time formatter (with `ZoneId` extension) | Storing only offset if regional rules are needed. |
+| Represent company work shifts | Business enum/code with start time, end time, and `ZoneId` | Using CLDR day periods as attendance rules. |
 
-## 11. Những điểm cần nhớ
+## 11. Key points to remember
 
-- `B` là pattern day period của `DateTimeFormatter`, hữu ích để hiển thị theo locale.
-- Day period là nhãn văn bản, không xác định duy nhất giờ hoặc thời điểm.
-- Văn bản có thể khác theo locale và dữ liệu locale; không dùng nó làm protocol token ổn định.
-- Dùng `LocalTime` cho giờ địa phương, `Instant` cho thời điểm UTC, `OffsetDateTime` cho timestamp có offset và `ZonedDateTime` khi cần `ZoneId`.
-- Lịch lặp lại theo vùng thường cần giờ địa phương và `ZoneId`; lịch nghiệp vụ cần ranh giới được định nghĩa rõ.
-- Nếu có khái niệm “ca sáng” trong domain, dùng mã nghiệp vụ ổn định và quy tắc thời gian riêng.
-- Chỉ định dạng day period ở lớp trình bày, sau khi đã chọn locale của người dùng.
+- `B` is the day-period pattern in `DateTimeFormatter`, useful for locale-based display.
+- A day period is a text label; it does not uniquely identify a time or instant.
+- Text can vary by locale and locale data; do not use it as a stable protocol token.
+- Use `LocalTime` for local wall-clock time, `Instant` for UTC instants, `OffsetDateTime` for offset timestamps, and `ZonedDateTime` when `ZoneId` is needed.
+- Regional recurring schedules usually need local time and `ZoneId`; business schedules need clearly defined boundaries.
+- If a domain has a “morning shift” concept, use a stable business code and separate time rules.
+- Format day periods only in the presentation layer, after selecting the user's locale.
 
-Hãy giữ dữ liệu thời gian ở dạng có cấu trúc và có ngữ nghĩa rõ ràng; dùng day period để giúp con người đọc thời gian theo ngôn ngữ của họ. Việc tách hai mục đích này giúp dữ liệu trao đổi ổn định qua các hệ thống, locale và phiên bản JDK.
+Keep temporal data in structured, semantically clear forms; use day periods to help humans read times in their own language. Separating these two concerns keeps exchanged data stable across systems, locales, and JDK versions.
 
-## Tài liệu tham khảo
+## References
 
 - [DateTimeFormatter – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/time/format/DateTimeFormatter.html)
 - [DateTimeFormatter – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)

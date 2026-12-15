@@ -1,79 +1,79 @@
-# Phạm vi pattern variable trong nhánh if và else
+# Pattern variable scope in if and else branches
 
-Từ Java 16, pattern matching cho `instanceof` cho phép khai báo biến ngay trong phép kiểm tra kiểu. Biến đó được gọi là **pattern variable**. Compiler chỉ cho phép sử dụng biến tại những nhánh mà luồng điều khiển chứng minh pattern đã khớp.
+Since Java 16, pattern matching for `instanceof` allows declaring a variable directly inside a type check. That variable is called a **pattern variable**. The compiler only allows using the variable in branches where control flow proves the pattern has matched.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn được dùng trong Java hiện đại, bên cạnh `record` và các API Stream. Bài này tập trung vào cách pattern variable xuất hiện trong nhánh `if`, nhánh `else` và phần mã sau câu lệnh điều kiện. Các ví dụ sử dụng cú pháp đã được chuẩn hóa, không cần preview feature.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement still used in modern Java, alongside `record` and the Stream APIs. This lesson focuses on how a pattern variable appears in the `if` branch, the `else` branch, and the code following the conditional statement. The examples use standardized syntax and require no preview features.
 
-## 1. Pattern variable trong nhánh `if`
+## 1. Pattern variable in the `if` branch
 
-Với điều kiện kiểm tra trực tiếp, pattern variable nằm trong phạm vi của nhánh `if`, vì nhánh này chỉ được thực hiện khi pattern khớp:
+With a direct check condition, the pattern variable is in scope within the `if` branch, because this branch is executed only when the pattern matches:
 
 ```java
 static void printValue(Object value) {
     if (value instanceof String text) {
-        // Điều kiện đúng nên text đã được gán và có kiểu String.
+        // Condition is true, so text is assigned and has type String.
         System.out.println(text.toUpperCase());
     }
 }
 ```
 
-Compiler biết `text` là một `String` trong thân `if`, nên có thể gọi các phương thức của `String` mà không cần ép kiểu. Pattern `instanceof` cũng chỉ khớp khi giá trị không phải `null`; vì vậy nếu `value` là `null`, thân `if` không chạy.
+The compiler knows `text` is a `String` inside the `if` body, so `String` methods can be called without casting. An `instanceof` pattern also matches only when the value is non-`null`; therefore, if `value` is `null`, the `if` body does not run.
 
-Phạm vi này áp dụng cho toàn bộ statement làm thân `if`, kể cả khi thân là một câu lệnh đơn không có dấu ngoặc nhọn:
+This scope applies to the entire statement serving as the `if` body, even when the body is a single statement without curly braces:
 
 ```java
 if (value instanceof String text)
     System.out.println(text.length());
 ```
 
-Trong mã ứng dụng, dùng dấu ngoặc nhọn thường giúp thể hiện rõ ranh giới của nhánh và thuận tiện khi bổ sung thêm câu lệnh.
+In application code, using curly braces usually makes branch boundaries clear and makes it convenient to add more statements.
 
-## 2. Vì sao biến không nằm trong nhánh `else`?
+## 2. Why is the variable not in the `else` branch?
 
-Nhánh `else` chạy khi điều kiện `if` sai. Với điều kiện `value instanceof String text`, kết quả sai có nghĩa là pattern không khớp, nên `text` không được gán và không thể sử dụng trong nhánh `else`:
+The `else` branch runs when the `if` condition is false. With the condition `value instanceof String text`, a false result means the pattern did not match, so `text` is not assigned and cannot be used in the `else` branch:
 
 ```java
 static void describe(Object value) {
     if (value instanceof String text) {
-        System.out.println("Chuỗi có " + text.length() + " ký tự");
+        System.out.println("String has " + text.length() + " characters");
     } else {
-        System.out.println("Giá trị không phải String");
-        // text không nằm trong phạm vi ở đây.
+        System.out.println("Value is not a String");
+        // text is not in scope here.
     }
 }
 ```
 
-Nhánh `else` có thể được thực hiện khi `value` là một số, một đối tượng thuộc kiểu khác hoặc `null`. Vì thế, compiler không thể xem giá trị ban đầu là `String` trong nhánh này.
+The `else` branch can be executed when `value` is a number, an object of another type, or `null`. Therefore, the compiler cannot treat the original value as a `String` in this branch.
 
-Nếu cần xử lý giá trị ở cả hai nhánh, hãy khai báo biến pattern phù hợp trong từng điều kiện hoặc xử lý riêng trường hợp không khớp. Không dùng biến của nhánh đúng trong nhánh sai.
+If you need to process the value in both branches, declare an appropriate pattern variable in each condition or handle the non-matching case separately. Do not use the variable from the true branch in the false branch.
 
-## 3. Đảo điều kiện để dùng biến trong nhánh `else`
+## 3. Inverting the condition to use the variable in the `else` branch
 
-Khi phủ định phép kiểm tra, ý nghĩa của hai nhánh được đảo lại. Với `!(value instanceof String text)`, nhánh `if` chạy khi pattern không khớp; nhánh `else` chạy khi pattern khớp. Do đó, `text` được phép sử dụng trong nhánh `else`:
+When negating the check, the meanings of the two branches are reversed. With `!(value instanceof String text)`, the `if` branch runs when the pattern does not match; the `else` branch runs when the pattern matches. Consequently, `text` is allowed to be used in the `else` branch:
 
 ```java
 static void describe(Object value) {
     if (!(value instanceof String text)) {
-        System.out.println("Giá trị không phải String");
+        System.out.println("Value is not a String");
     } else {
-        // Điều kiện phủ định sai, vì vậy pattern instanceof đã đúng.
-        System.out.println("Chuỗi viết hoa: " + text.toUpperCase());
+        // Negated condition is false, so the instanceof pattern was true.
+        System.out.println("Uppercase string: " + text.toUpperCase());
     }
 }
 ```
 
-Có thể đọc điều kiện theo từng bước:
+You can read the condition step by step:
 
-1. `value instanceof String text` đúng khi `value` là một `String` khác `null`.
-2. Dấu `!` đảo kết quả đó.
-3. Thân `if` chạy khi phép kiểm tra kiểu không khớp.
-4. Nhánh `else` chạy khi phép kiểm tra kiểu khớp, nên `text` đã được gán.
+1. `value instanceof String text` is true when `value` is a non-`null` `String`.
+2. The `!` operator inverts that result.
+3. The `if` body runs when the type check does not match.
+4. The `else` branch runs when the type check matches, so `text` has been assigned.
 
-Đây là một cách viết hữu ích khi muốn xử lý trường hợp sai trước, rồi đặt phần xử lý chính trong nhánh `else`. Với guard clause, có thể viết gọn hơn và cho phép tiếp tục dùng biến sau câu lệnh `if`.
+This is a useful style when you want to handle the error case first and place the main processing in the `else` branch. With a guard clause, you can write this more concisely and continue using the variable after the `if` statement.
 
-## 4. Pattern variable sau câu lệnh `if`
+## 4. Pattern variable after an `if` statement
 
-Phạm vi của pattern variable có thể kéo dài đến các câu lệnh sau `if` nếu compiler chứng minh mọi luồng thực thi có thể đi tiếp đều đã khớp pattern. Điều này thường xảy ra khi nhánh không khớp kết thúc bằng `return` hoặc `throw`.
+The scope of a pattern variable can extend to the statements after `if` if the compiler proves that every execution path that can continue past it has matched the pattern. This commonly happens when the non-matching branch ends with `return` or `throw`.
 
 ```java
 static void printUpperCase(Object value) {
@@ -81,49 +81,49 @@ static void printUpperCase(Object value) {
         return;
     }
 
-    // Chỉ có thể đến đây khi pattern đã khớp.
+    // Execution can reach here only when the pattern has matched.
     System.out.println(text.toUpperCase());
 }
 ```
 
-Nếu điều kiện phủ định đúng, phương thức kết thúc tại `return`. Nếu chương trình tiếp tục đến câu lệnh cuối, điều kiện phủ định phải sai, nghĩa là `value instanceof String text` đã đúng. Vì vậy compiler cho phép dùng `text` sau câu lệnh `if`.
+If the negated condition is true, the method terminates at `return`. If the program continues to the final statement, the negated condition must be false, meaning `value instanceof String text` was true. Thus, the compiler allows using `text` after the `if` statement.
 
-Một cách viết tương đương là đặt xử lý trường hợp không hợp lệ trong nhánh `else` và kết thúc nhánh đó:
+An equivalent way to write this is to place the invalid-case handling in the `else` branch and terminate that branch:
 
 ```java
 static int stringLength(Object value) {
     if (value instanceof String text) {
-        System.out.println("Đã nhận chuỗi");
+        System.out.println("Received string");
     } else {
-        throw new IllegalArgumentException("Cần truyền String");
+        throw new IllegalArgumentException("A String must be passed");
     }
 
-    // Nhánh else không thể đi tiếp; luồng còn lại chứng minh pattern đã khớp.
+    // The else branch cannot continue; the remaining path proves the pattern matched.
     return text.length();
 }
 ```
 
-Hai cách viết đều thể hiện cùng một nguyên tắc: mọi đường đi có thể đến câu lệnh sử dụng `text` đều phải đi qua kết quả pattern đúng.
+Both styles demonstrate the same principle: every path that can reach the statement using `text` must pass through a true pattern outcome.
 
-## 5. Khi cả hai nhánh đều có thể tiếp tục
+## 5. When both branches can continue
 
-Nếu cả nhánh `if` và `else` đều có thể kết thúc bình thường, pattern variable không nằm trong phạm vi sau câu lệnh `if`, bởi chương trình có thể đi tiếp từ nhánh mà pattern không khớp.
+If both the `if` and `else` branches can complete normally, the pattern variable is not in scope after the `if` statement, because execution can continue from the branch where the pattern did not match.
 
 ```java
 static void inspect(Object value) {
     if (value instanceof String text) {
         System.out.println(text.length());
     } else {
-        System.out.println("Kiểu khác");
+        System.out.println("Other type");
     }
 
-    // Không thể dùng text tại đây.
+    // Cannot use text here.
 }
 ```
 
-Nhánh `if` chứng minh `text` hợp lệ, nhưng nhánh `else` vẫn có thể đi đến phần sau trong khi pattern đã thất bại. Compiler phải xét mọi luồng thực thi, không chỉ nhánh mà người viết dự định thường xảy ra.
+The `if` branch proves `text` is valid, yet the `else` branch can still reach what follows while the pattern has failed. The compiler must consider all execution paths, not just the branch the author expects to occur most often.
 
-Ngay cả khi không viết `else`, việc kết thúc nhánh `if` cũng không làm biến pattern khả dụng sau câu lệnh. Ví dụ dưới đây không biên dịch:
+Even without an `else`, terminating the `if` branch does not make the pattern variable available after the statement. The following example does not compile:
 
 ```java
 static void inspect(Object value) {
@@ -131,51 +131,51 @@ static void inspect(Object value) {
         return;
     }
 
-    // Luồng đi tiếp ở đây là trường hợp pattern không khớp.
-    System.out.println(text); // Lỗi biên dịch: text không nằm trong phạm vi.
+    // The path continuing here is the case where the pattern did not match.
+    System.out.println(text); // Compile error: text is not in scope.
 }
 ```
 
-Khi thân `if` chạy, phương thức kết thúc. Luồng duy nhất có thể đi đến câu lệnh cuối là điều kiện sai, tức pattern chưa khớp. Đây là điểm khác với guard clause dùng điều kiện phủ định ở phần trước.
+When the `if` body runs, the method returns. The only path that can reach the final statement is when the condition is false, meaning the pattern did not match. This differs from the guard clause using a negated condition in the previous section.
 
-So sánh với ví dụ sau:
+Compare with the following example:
 
 ```java
 static void inspect(Object value) {
     if (value instanceof String text) {
         System.out.println(text.length());
     } else {
-        System.out.println("Kiểu khác");
+        System.out.println("Other type");
         return;
     }
 
-    // Chỉ nhánh if có thể đi tới đây, nên text dùng được.
+    // Only the if branch can reach here, so text is usable.
     System.out.println(text.toUpperCase());
 }
 ```
 
-Khác biệt nằm ở `return` trong nhánh `else`. Nhánh đó không thể đi tới câu lệnh cuối, nên mọi luồng có thể đến vị trí dùng `text` đều bắt nguồn từ nhánh `if` đã khớp pattern.
+The difference lies in the `return` inside the `else` branch. That branch cannot reach the final statement, so every path that can reach the point using `text` originates from the `if` branch where the pattern matched.
 
-## 6. Kết hợp điều kiện với phạm vi trong nhánh
+## 6. Combining conditions with branch scope
 
-Khi điều kiện `if` có nhiều phần, phạm vi được xác định từ kết quả của toàn bộ biểu thức. Với `&&`, vế phải chỉ chạy khi vế trái đúng; vì vậy biến pattern có thể được dùng trong vế phải và trong thân `if` nếu toàn bộ điều kiện đúng:
+When an `if` condition has multiple parts, scope is determined from the outcome of the whole expression. With `&&`, the right-hand side runs only when the left-hand side is true; therefore, the pattern variable can be used on the right-hand side and in the `if` body if the entire condition is true:
 
 ```java
 static void printNonEmpty(Object value) {
     if (value instanceof String text && !text.isEmpty()) {
         System.out.println(text.strip());
     } else {
-        System.out.println("Không phải chuỗi không rỗng");
-        // text không được đảm bảo đã khớp trong nhánh else.
+        System.out.println("Not a non-empty string");
+        // text is not guaranteed to have matched in the else branch.
     }
 }
 ```
 
-Trong ví dụ này, nhánh `else` có thể được chạy vì `value` không phải `String`, hoặc vì nó là chuỗi rỗng. Do đó, không thể dùng `text` trong nhánh `else`.
+In this example, the `else` branch can be executed either because `value` is not a `String`, or because it is an empty string. Therefore, `text` cannot be used in the `else` branch.
 
-Tương tự, nếu điều kiện là `value instanceof String text || fallback`, nhánh `if` có thể chạy chỉ vì `fallback` đúng. Compiler không thể kết luận pattern đã khớp trong mọi trường hợp, nên không cho dùng `text` trong thân `if` dựa trên điều kiện đó.
+Similarly, if the condition is `value instanceof String text || fallback`, the `if` body could run solely because `fallback` is true. The compiler cannot conclude that the pattern matched in every case, so it does not allow using `text` in the `if` body based on that condition.
 
-Khi cần dùng biến sau một điều kiện kết hợp, hãy đảm bảo nhánh chứa mọi trường hợp pattern chưa khớp kết thúc luồng:
+When you need to use the variable after a compound condition, ensure the branch covering all non-matching cases terminates flow:
 
 ```java
 static void printNonEmpty(Object value) {
@@ -183,63 +183,63 @@ static void printNonEmpty(Object value) {
         return;
     }
 
-    // Điều kiện sai chỉ khi text là String và không rỗng.
+    // The condition is false only when text is a String and is not empty.
     System.out.println(text.strip());
 }
 ```
 
-Ở đây, `text` có thể được dùng trong vế phải của `||` vì vế phải chỉ được đánh giá khi phủ định ở vế trái sai. Sau `if`, nó tiếp tục dùng được vì mọi trường hợp làm điều kiện đúng đều đã kết thúc bằng `return`.
+Here, `text` can be used on the right-hand side of `||` because the right-hand side is evaluated only when the negation on the left-hand side is false. After `if`, it remains usable because every case that makes the condition true has terminated with `return`.
 
-## 7. Phạm vi trong các nhánh `else if` và điều kiện lồng nhau
+## 7. Scope in `else if` branches and nested conditions
 
-Mỗi nhánh `else if` có điều kiện riêng. Biến pattern của một điều kiện chỉ có mặt ở các vị trí mà kết quả của điều kiện đó chứng minh pattern đã khớp:
+Each `else if` branch has its own condition. A condition's pattern variable is present only in places where that condition's outcome proves the pattern has matched:
 
 ```java
 static void classify(Object value) {
     if (value instanceof String text) {
-        System.out.println("Chuỗi: " + text.strip());
+        System.out.println("String: " + text.strip());
     } else if (value instanceof Integer number) {
-        System.out.println("Số nguyên: " + number);
+        System.out.println("Integer: " + number);
     } else {
-        System.out.println("Kiểu khác hoặc null");
+        System.out.println("Other type or null");
     }
 }
 ```
 
-Trong nhánh đầu, `text` được dùng vì điều kiện đầu đúng. Nếu nhánh đầu không chạy, chương trình mới xét điều kiện tiếp theo; trong thân `else if`, `number` được dùng khi pattern `Integer` khớp. Nhánh cuối không có biến nào trong hai pattern trên được bảo đảm đã khớp.
+In the first branch, `text` is usable because the first condition is true. If the first branch does not run, the program evaluates the next condition; inside the `else if` body, `number` is usable when the `Integer` pattern matches. In the final branch, neither pattern variable is guaranteed to have matched.
 
-Điều kiện lồng nhau cũng tuân theo nguyên tắc này:
+Nested conditions follow the same principle:
 
 ```java
 if (value instanceof String text) {
     if (text.length() > 10) {
-        System.out.println("Chuỗi dài: " + text);
+        System.out.println("Long string: " + text);
     } else {
-        System.out.println("Chuỗi ngắn: " + text);
+        System.out.println("Short string: " + text);
     }
 }
 ```
 
-Cả hai nhánh bên trong đều có thể dùng `text`, vì câu lệnh `if` bên trong chỉ được thực hiện sau khi nhánh ngoài đã xác nhận `value` là `String`.
+Both inner branches can use `text`, because the inner `if` statement is executed only after the outer branch has confirmed `value` is a `String`.
 
-## 8. Bảng tra cứu nhanh
+## 8. Quick reference table
 
-| Cách viết điều kiện | Nhánh `if` | Nhánh `else` | Sau `if` |
+| Condition syntax | `if` branch | `else` branch | After `if` |
 |---|---|---|---|
-| `value instanceof String text` không có `else` | Dùng được | Không có nhánh `else` | Không dùng được |
-| `!(value instanceof String text)` | Không dùng được | Dùng được | Có thể dùng nếu nhánh `if` kết thúc luồng |
-| `value instanceof String text && test(text)` | Dùng được | Không được bảo đảm | Có thể dùng nếu nhánh `else` kết thúc luồng |
-| `value instanceof String text` với `else { return; }` | Dùng được | Không dùng được | Dùng được |
-| `value instanceof String text` với hai nhánh đều tiếp tục | Dùng được | Không dùng được | Không dùng được |
+| `value instanceof String text` without `else` | Usable | No `else` branch | Not usable |
+| `!(value instanceof String text)` | Not usable | Usable | Usable if the `if` branch terminates flow |
+| `value instanceof String text && test(text)` | Usable | Not guaranteed | Usable if the `else` branch terminates flow |
+| `value instanceof String text` with `else { return; }` | Usable | Not usable | Usable |
+| `value instanceof String text` with both branches continuing | Usable | Not usable | Not usable |
 
-## 9. Cách đọc lỗi compiler và áp dụng
+## 9. How to read compiler errors and apply this
 
-Khi compiler báo pattern variable không thể được tìm thấy tại một dòng lệnh, hãy kiểm tra ba điều:
+When the compiler reports that a pattern variable cannot be found on a line of code, check three things:
 
-1. Vị trí đó nằm trong nhánh nào: nhánh điều kiện đúng, nhánh `else`, hay phần sau câu lệnh `if`?
-2. Kết quả điều kiện có thật sự chứng minh pattern đã khớp trên mọi đường đi đến vị trí đó không?
-3. Nếu muốn dùng biến sau `if`, nhánh cho phép pattern thất bại đã kết thúc bằng `return`, `throw` hoặc một luồng điều khiển không thể đi tiếp chưa?
+1. Which branch is that location in: the true-condition branch, the `else` branch, or the code after the `if` statement?
+2. Does the condition's result truly prove the pattern matched along every path reaching that location?
+3. If you want to use the variable after `if`, does the branch allowing the pattern to fail terminate with `return`, `throw`, or another non-continuing control flow?
 
-Ưu tiên đặt phép kiểm tra kiểu gần nơi sử dụng, dùng nhánh `else` để xử lý trường hợp không khớp, và dùng guard clause khi cần bảo đảm phần còn lại của phương thức chỉ nhận giá trị đúng kiểu. Những cách viết này giúp compiler kiểm tra phạm vi rõ ràng và tránh ép kiểu thủ công.
+Prefer placing the type check close to where it is used, using the `else` branch to handle non-matching cases, and using a guard clause when you need to guarantee the rest of the method only receives values of the right type. These patterns help the compiler verify scope clearly and avoid manual casts.
 
-Pattern variable trong Java 16 được quản lý theo luồng điều khiển. Biến xuất hiện trong nhánh `if` khi điều kiện chứng minh pattern đúng, xuất hiện trong nhánh `else` khi điều kiện phủ định làm pattern đúng, và có thể tiếp tục tồn tại sau `if` khi mọi đường đi còn lại đều đã xác nhận pattern khớp. Quy tắc này vẫn hữu ích và được giữ trong Java hiện đại.
+Pattern variables in Java 16 are governed by control flow. The variable appears in the `if` branch when the condition proves the pattern is true, appears in the `else` branch when a negated condition makes the pattern true, and can remain available after `if` when every remaining path has confirmed the pattern matched. This rule remains useful and is preserved in modern Java.

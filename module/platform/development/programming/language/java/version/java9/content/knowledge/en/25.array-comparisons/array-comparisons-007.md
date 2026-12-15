@@ -1,28 +1,28 @@
-# Quy tắc null, NaN, +0.0 và -0.0 khi so sánh mảng
+# Rules for null, NaN, +0.0, and -0.0 When Comparing Arrays
 
-## 1. Vì sao cần phân biệt các quy tắc so sánh?
+## 1. Why Distinguish Comparison Rules?
 
-Khi so sánh mảng trong Java, kết quả phụ thuộc vào API được chọn và kiểu dữ liệu bên trong mảng. Có ba lớp hành vi thường bị nhầm lẫn:
+When comparing arrays in Java, the result depends on the chosen API and the data type inside the array. Three classes of behavior are commonly confused:
 
-- **Tham chiếu mảng:** hai biến có cùng trỏ đến một object mảng hay không.
-- **Nội dung mảng:** các phần tử tương ứng có bằng nhau theo quy tắc của kiểu phần tử hay không.
-- **Giá trị số thực:** các giá trị `NaN`, `+0.0` và `-0.0` được xem là bằng nhau như thế nào.
+- **Array reference:** whether two variables point to the same array object.
+- **Array contents:** whether corresponding elements are equal according to the element type's rules.
+- **Floating-point values:** how `NaN`, `+0.0`, and `-0.0` are treated as equal.
 
-`null` cũng có hai vị trí khác nhau: bản thân tham chiếu mảng có thể là null, và mảng kiểu tham chiếu như `Double[]` có thể chứa phần tử null. Mảng kiểu nguyên thủy như `double[]` không thể chứa null.
+`null` also appears in two different places: the array reference itself can be null, and a reference-type array such as `Double[]` can contain null elements. Primitive arrays such as `double[]` cannot contain null.
 
-Để so sánh chính xác, cần chọn đúng giữa `Objects.equals`, `Objects.deepEquals`, `Arrays.equals`, `Arrays.deepEquals`, `Double.equals` và `Double.compare`.
+To compare accurately, choose appropriately among `Objects.equals`, `Objects.deepEquals`, `Arrays.equals`, `Arrays.deepEquals`, `Double.equals`, and `Double.compare`.
 
-## 2. Quy tắc null: tham chiếu mảng và phần tử mảng
+## 2. Null Rules: Array References and Array Elements
 
-### So sánh hai tham chiếu có thể null
+### Comparing Two Nullable References
 
-`Objects.equals(a, b)` xử lý null trước:
+`Objects.equals(a, b)` handles null first:
 
-- Cả hai tham chiếu null: trả về `true`.
-- Chỉ một tham chiếu null: trả về `false`.
-- Cả hai khác null: gọi `a.equals(b)`.
+- Both references are null: returns `true`.
+- Only one reference is null: returns `false`.
+- Both are non-null: calls `a.equals(b)`.
 
-Với mảng, `equals` kế thừa từ `Object`, nên không so sánh nội dung. Hai mảng khác object vẫn không bằng nhau dù chứa cùng các phần tử.
+For arrays, `equals` is inherited from `Object`, so it does not compare contents. Two distinct array objects remain unequal even if they contain the same elements.
 
 ```java
 int[] first = {1, 2};
@@ -33,17 +33,17 @@ System.out.println(Objects.equals(first, second)); // false
 System.out.println(Objects.equals(first, first)); // true
 ```
 
-Nếu muốn so sánh nội dung, hãy dùng `Arrays.equals` hoặc `Objects.deepEquals` tùy cấu trúc mảng.
+If you want to compare contents, use `Arrays.equals` or `Objects.deepEquals` depending on array structure.
 
-### null ở cấp mảng với Arrays.equals
+### Null at the Array Level with Arrays.equals
 
-Các overload của `Arrays.equals` xử lý tham chiếu mảng null theo cùng nguyên tắc:
+`Arrays.equals` overloads handle null array references by the same principle:
 
-- Hai mảng null: `true`.
-- Một mảng null, một mảng khác null: `false`.
-- Hai mảng khác null: so sánh độ dài và các phần tử tương ứng.
+- Both arrays are null: `true`.
+- One array is null, one is non-null: `false`.
+- Both arrays are non-null: compares length and corresponding elements.
 
-Ví dụ:
+Example:
 
 ```java
 double[] missingA = null;
@@ -54,11 +54,11 @@ System.out.println(Arrays.equals(missingA, missingB)); // true
 System.out.println(Arrays.equals(missingA, empty));    // false
 ```
 
-Mảng null khác với mảng rỗng. Mảng rỗng là một object có độ dài bằng 0; null không trỏ đến object mảng nào.
+A null array is different from an empty array. An empty array is an object with length 0; null points to no array object.
 
-### null ở bên trong mảng kiểu tham chiếu
+### Null Inside Reference-Type Arrays
 
-`Double[]` có thể chứa null, vì mỗi phần tử là một tham chiếu. Khi dùng `Arrays.equals` trên hai `Double[]`, hai phần tử null ở cùng vị trí được xem là bằng nhau; một phần tử null và một phần tử khác null không bằng nhau.
+`Double[]` can contain null because each element is a reference. When using `Arrays.equals` on two `Double[]` arrays, two null elements at the same position are considered equal; one null element and one non-null element are not equal.
 
 ```java
 Double[] first = {null, 1.0};
@@ -67,11 +67,11 @@ Double[] second = {null, 1.0};
 System.out.println(Arrays.equals(first, second)); // true
 ```
 
-Ngược lại, `double[]` chứa giá trị số nguyên thủy và không thể chứa null. Nếu dữ liệu có trạng thái “không có số”, phải chọn một cách biểu diễn phù hợp như `Double[]`, một kiểu dữ liệu miền riêng hoặc một giá trị sentinel được định nghĩa rõ ràng.
+Conversely, `double[]` holds primitive numeric values and cannot contain null. If data has a "no number" state, choose an appropriate representation such as `Double[]`, a custom domain type, or a clearly defined sentinel value.
 
-## 3. Objects.equals không so sánh nội dung mảng
+## 3. Objects.equals Does Not Compare Array Contents
 
-`Objects.equals` là tiện ích so sánh null-safe cho object. Nó không tự biến so sánh mảng thành so sánh nội dung.
+`Objects.equals` is a null-safe comparison utility for objects. It does not automatically turn an array comparison into a content comparison.
 
 ```java
 String[] left = {"Java", "9"};
@@ -81,15 +81,15 @@ System.out.println(Objects.equals(left, right)); // false
 System.out.println(Objects.equals(left, left));  // true
 ```
 
-Kết quả đầu là false vì `left` và `right` là hai object mảng khác nhau. Để so sánh một chiều nội dung, dùng `Arrays.equals(left, right)`. Với mảng lồng nhau, cần xem xét `Arrays.deepEquals` hoặc `Objects.deepEquals`.
+The first result is false because `left` and `right` are two different array objects. To compare single-dimensional contents, use `Arrays.equals(left, right)`. For nested arrays, consider `Arrays.deepEquals` or `Objects.deepEquals`.
 
-## 4. Arrays.equals và deepEquals khác nhau thế nào?
+## 4. How Do Arrays.equals and deepEquals Differ?
 
-### Arrays.equals: so sánh một cấp
+### Arrays.equals: Single-Level Comparison
 
-`Arrays.equals` có overload cho mảng nguyên thủy và mảng object. Nó kiểm tra độ dài rồi so sánh các phần tử ở cùng vị trí.
+`Arrays.equals` has overloads for primitive arrays and object arrays. It checks length and then compares elements at matching positions.
 
-Với mảng nguyên thủy như `int[]`, `double[]`, phép so sánh dùng quy tắc dành cho kiểu phần tử đó. Với `Object[]`, các phần tử được so sánh bằng `equals`. Vì vậy, nếu phần tử lại là một mảng, phép so sánh ở cấp này vẫn chỉ kiểm tra tham chiếu của mảng con.
+For primitive arrays such as `int[]` or `double[]`, the comparison uses the rules for that element type. For `Object[]`, elements are compared using `equals`. Therefore, if an element is itself an array, comparison at this level still only checks the subarray's reference.
 
 ```java
 Object[] first = {new int[] {1, 2}};
@@ -98,11 +98,11 @@ Object[] second = {new int[] {1, 2}};
 System.out.println(Arrays.equals(first, second)); // false
 ```
 
-Hai phần tử ở đây là hai object `int[]` riêng biệt; `equals` của mảng con không so sánh nội dung.
+The elements here are two separate `int[]` objects; the subarray's `equals` does not compare contents.
 
-### Arrays.deepEquals: so sánh đệ quy các mảng lồng nhau
+### Arrays.deepEquals: Recursive Comparison of Nested Arrays
 
-`Arrays.deepEquals(Object[] a, Object[] b)` so sánh nội dung đệ quy. Khi gặp phần tử là mảng, nó tiếp tục so sánh nội dung mảng con; nó cũng xử lý các mảng nguyên thủy nằm bên trong mảng object.
+`Arrays.deepEquals(Object[] a, Object[] b)` compares contents recursively. When encountering an element that is an array, it continues comparing the subarray's contents; it also handles primitive arrays nested inside object arrays.
 
 ```java
 Object[] first = {new int[] {1, 2}};
@@ -111,11 +111,11 @@ Object[] second = {new int[] {1, 2}};
 System.out.println(Arrays.deepEquals(first, second)); // true
 ```
 
-Lưu ý chữ ký của `Arrays.deepEquals` nhận `Object[]` ở cấp ngoài cùng. Với một mảng nguyên thủy đơn cấp như `double[]`, hãy dùng overload `Arrays.equals(double[], double[])`. Nếu muốn một API nhận hai object tổng quát và xử lý cả mảng nguyên thủy ở cấp gốc, có thể dùng `Objects.deepEquals(a, b)`.
+Note that the signature of `Arrays.deepEquals` takes `Object[]` at the outermost level. For a single-level primitive array such as `double[]`, use the `Arrays.equals(double[], double[])` overload. If you want a general API taking two `Object`s that also handles top-level primitive arrays, you can use `Objects.deepEquals(a, b)`.
 
-### Objects.deepEquals: deep comparison qua hai object
+### Objects.deepEquals: Deep Comparison Across Two Objects
 
-`Objects.deepEquals(a, b)` xử lý null và so sánh sâu khi hai đối số là mảng. Với các object không phải mảng, nó hoạt động theo quy tắc `equals`. Do đó, phương thức này hữu ích khi kiểu tham chiếu ở thời điểm viết mã là `Object` và giá trị thực tế có thể là mảng.
+`Objects.deepEquals(a, b)` handles null and compares deeply when both arguments are arrays. For non-array objects, it operates according to `equals` rules. Thus, this method is useful when the reference type at compile time is `Object` and the actual runtime value may be an array.
 
 ```java
 Object left = new double[] {1.0, 2.0};
@@ -125,16 +125,16 @@ System.out.println(Objects.equals(left, right));     // false
 System.out.println(Objects.deepEquals(left, right)); // true
 ```
 
-Đối với hai mảng một chiều cùng kiểu, `Objects.deepEquals` có thể cho kết quả tương ứng với overload `Arrays.equals`. Với cấu trúc lồng nhau, dùng deep comparison để so sánh các cấp bên trong.
+For two one-dimensional arrays of the same type, `Objects.deepEquals` can produce results matching the `Arrays.equals` overload. For nested structures, use deep comparison to compare inner levels.
 
-## 5. Quy tắc của NaN và signed zero trong phép so sánh số thực
+## 5. Rules of NaN and Signed Zero in Floating-Point Comparisons
 
-Java dùng kiểu dấu phẩy động theo chuẩn IEEE 754. Điều này dẫn đến hai trường hợp đặc biệt:
+Java uses IEEE 754 floating-point types. This leads to two special cases:
 
-- `NaN` (Not-a-Number) biểu diễn kết quả số không xác định như `0.0 / 0.0`. Theo phép so sánh số nguyên thủy, NaN không bằng bất kỳ giá trị nào, kể cả chính nó.
-- `+0.0` và `-0.0` có cùng giá trị số khi dùng toán tử `==`, nhưng có biểu diễn bit khác nhau và có thể cho kết quả khác trong một số phép toán.
+- `NaN` (Not-a-Number) represents an undefined numeric result such as `0.0 / 0.0`. Under primitive numeric comparison, NaN is not equal to any value, including itself.
+- `+0.0` and `-0.0` have the same numeric value under the `==` operator, but have different bit representations and can produce different results in certain operations.
 
-Các quy tắc cơ bản:
+Basic rules:
 
 ```java
 double value = Double.NaN;
@@ -143,18 +143,18 @@ System.out.println(value == value); // false
 System.out.println(+0.0d == -0.0d); // true
 ```
 
-Không nên dùng riêng toán tử `==` để kiểm tra NaN. Hãy dùng `Double.isNaN(value)` hoặc `Double.isNaN` với giá trị primitive phù hợp.
+Do not use the `==` operator alone to check for NaN. Use `Double.isNaN(value)` or `Float.isNaN` with the appropriate primitive value.
 
-## 6. Double.equals và Double.compare
+## 6. Double.equals and Double.compare
 
-Khi số thực được đóng gói trong `Double`, quy tắc so sánh thay đổi so với toán tử `==`.
+When floating-point numbers are boxed in `Double`, comparison rules change compared to the `==` operator.
 
 ### Double.equals
 
-`Double.equals` dùng biểu diễn bit chuẩn hóa thông qua `Double.doubleToLongBits`:
+`Double.equals` uses canonicalized bit representation via `Double.doubleToLongBits`:
 
-- Mọi giá trị NaN được chuẩn hóa về cùng một biểu diễn và được xem là bằng nhau.
-- `+0.0` và `-0.0` có biểu diễn bit khác nhau nên không bằng nhau.
+- All NaN values are canonicalized to the same representation and are considered equal.
+- `+0.0` and `-0.0` have different bit representations and are therefore not equal.
 
 ```java
 Double nanA = Double.NaN;
@@ -164,18 +164,18 @@ System.out.println(nanA.equals(nanB)); // true
 System.out.println(Double.valueOf(+0.0d).equals(-0.0d)); // false
 ```
 
-Điều này cũng ảnh hưởng đến so sánh các phần tử trong `Double[]` bằng `Arrays.equals`, vì các phần tử object được so sánh bằng `equals`.
+This also affects comparing elements in `Double[]` using `Arrays.equals`, because object elements are compared with `equals`.
 
 ### Double.compare
 
-`Double.compare(a, b)` cung cấp thứ tự tổng hợp cho hai giá trị double:
+`Double.compare(a, b)` provides a total ordering for two double values:
 
-- Các NaN được xem là bằng nhau khi so sánh.
-- NaN được xếp lớn hơn dương vô cực.
-- `-0.0` được xếp nhỏ hơn `+0.0`.
-- Với các giá trị thông thường, kết quả âm, 0 hoặc dương biểu thị thứ tự tương ứng.
+- NaNs are considered equal when compared.
+- NaN is ordered greater than positive infinity.
+- `-0.0` is ordered less than `+0.0`.
+- For ordinary values, negative, 0, or positive results indicate the corresponding order.
 
-Ví dụ:
+Example:
 
 ```java
 System.out.println(Double.compare(Double.NaN, Double.NaN)); // 0
@@ -183,26 +183,26 @@ System.out.println(Double.compare(+0.0d, -0.0d));            // 1
 System.out.println(Double.compare(-0.0d, +0.0d));            // -1
 ```
 
-Quy tắc này hữu ích khi sắp xếp hoặc xây dựng comparator. Không nhầm `Double.compare(a, b) == 0` với toán tử `a == b`; hai cách có thể khác nhau với NaN và signed zero.
+This rule is useful when sorting or building a comparator. Do not confuse `Double.compare(a, b) == 0` with the `a == b` operator; the two can differ for NaN and signed zero.
 
-## 7. Arrays.equals với double[] và Double[]
+## 7. Arrays.equals with double[] and Double[]
 
-Với `double[]`, `Arrays.equals` dùng quy tắc tương đương so sánh biểu diễn bit chuẩn hóa của từng giá trị double:
+For `double[]`, `Arrays.equals` uses rules equivalent to comparing the canonicalized bit representation of each double value:
 
-- Hai phần tử NaN được xem là bằng nhau, kể cả khi payload bit NaN ban đầu khác nhau.
-- `+0.0` và `-0.0` được xem là khác nhau.
+- Two NaN elements are considered equal, even if their original NaN bit payloads differ.
+- `+0.0` and `-0.0` are considered different.
 
-Với `Double[]`, `Arrays.equals` so sánh từng phần tử bằng `Double.equals`:
+For `Double[]`, `Arrays.equals` compares each element using `Double.equals`:
 
-- Hai phần tử null cùng vị trí được xem là bằng nhau.
-- Hai phần tử NaN được xem là bằng nhau.
-- `+0.0` và `-0.0` được xem là khác nhau.
+- Two null elements at the same position are considered equal.
+- Two NaN elements are considered equal.
+- `+0.0` and `-0.0` are considered different.
 
-`Arrays.deepEquals` cũng áp dụng quy tắc phù hợp cho mảng primitive lồng trong mảng object. Vì vậy, deep comparison không biến signed zero thành cùng một giá trị; nó vẫn tuân theo quy tắc so sánh của kiểu phần tử.
+`Arrays.deepEquals` also applies the appropriate rules to primitive arrays nested inside object arrays. Therefore, deep comparison does not turn signed zeros into the same value; it still follows the comparison rules of the element type.
 
-## 8. Ví dụ chạy được: null, NaN và signed zero
+## 8. Runnable Example: null, NaN, and Signed Zero
 
-Chương trình sau kiểm tra null ở cấp mảng, mảng object, mảng primitive, deep comparison, NaN có payload khác nhau và hai dạng zero có dấu.
+The following program tests array-level null, object arrays, primitive arrays, deep comparison, NaNs with different payloads, and both forms of signed zero.
 
 ```java
 import java.util.Arrays;
@@ -273,14 +273,14 @@ public class ArrayNullNanRulesDemo {
 }
 ```
 
-Lưu mã nguồn trong `ArrayNullNanRulesDemo.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the source code in `ArrayNullNanRulesDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all ArrayNullNanRulesDemo.java
 java ArrayNullNanRulesDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Objects.equals null/null = true
@@ -305,44 +305,44 @@ Double bits canonicalize NaN = true
 Raw bits preserve NaN payload = true
 ```
 
-Ví dụ đã được biên dịch với `javac --release 17 -Xlint:all` và kết quả chạy khớp từng dòng. Hai giá trị NaN trong ví dụ có payload bit khác nhau; `doubleToLongBits` chuẩn hóa chúng, trong khi `doubleToRawLongBits` giữ lại payload gốc.
+The example was compiled with `javac --release 17 -Xlint:all` and the run output matches line by line. The two NaN values in the example have different bit payloads; `doubleToLongBits` canonicalizes them, while `doubleToRawLongBits` preserves the original payload.
 
-## 9. Khi cần so sánh bit chính xác
+## 9. When Exact Bit Comparison Is Needed
 
-So sánh giá trị số và so sánh biểu diễn bit là hai yêu cầu khác nhau.
+Comparing numeric values and comparing bit representations are two different requirements.
 
-- `Double.doubleToLongBits(value)` chuẩn hóa mọi NaN về một biểu diễn NaN chuẩn.
-- `Double.doubleToRawLongBits(value)` giữ nguyên bit NaN, bao gồm payload.
-- `Double.isNaN(value)` kiểm tra giá trị có phải NaN hay không.
-- `Double.isInfinite(value)` kiểm tra vô cực.
-- `Double.isFinite(value)` kiểm tra giá trị hữu hạn.
+- `Double.doubleToLongBits(value)` canonicalizes all NaNs to a single canonical NaN representation.
+- `Double.doubleToRawLongBits(value)` preserves NaN bits, including the payload.
+- `Double.isNaN(value)` checks whether a value is NaN.
+- `Double.isInfinite(value)` checks for infinity.
+- `Double.isFinite(value)` checks for a finite value.
 
-Nếu mục tiêu là so sánh nội dung số theo hợp đồng Java, dùng `Arrays.equals`, `Double.equals` hoặc `Double.compare` đúng với yêu cầu. Chỉ dùng raw bits khi ứng dụng thực sự cần phân biệt payload NaN hoặc kiểm tra định dạng nhị phân.
+If the goal is comparing numeric content under Java's contracts, use `Arrays.equals`, `Double.equals`, or `Double.compare` as required. Use raw bits only when the application genuinely needs to distinguish NaN payloads or inspect binary formats.
 
-Đừng tự thay phép so sánh chính xác bằng một ngưỡng sai số tùy ý. Nếu bài toán cần so sánh gần đúng, phải xác định tolerance theo đơn vị, thang đo, miền giá trị và cách xử lý riêng cho NaN/vô cực.
+Do not arbitrarily replace exact comparisons with an ad-hoc error threshold. If the problem requires approximate comparison, define the tolerance according to units, scale, value domain, and explicit handling for NaN/infinity.
 
-## 10. Chọn API đúng mục đích
+## 10. Choosing the Right API for the Purpose
 
-| Mục đích | API |
+| Purpose | API |
 |---|---|
-| So sánh hai object có thể null bằng `equals` | `Objects.equals(a, b)` |
-| So sánh sâu hai object có thể là mảng | `Objects.deepEquals(a, b)` |
-| So sánh nội dung mảng một cấp | `Arrays.equals(a, b)` |
-| So sánh đệ quy mảng lồng nhau | `Arrays.deepEquals(a, b)` |
-| So sánh hai giá trị Double theo hợp đồng wrapper | `Double.equals` |
-| Tạo thứ tự tổng hợp cho giá trị double | `Double.compare(a, b)` |
-| Kiểm tra NaN | `Double.isNaN(value)` |
-| So sánh bit NaN sau chuẩn hóa | `Double.doubleToLongBits(value)` |
-| Giữ nguyên payload bit NaN | `Double.doubleToRawLongBits(value)` |
+| Compare two nullable objects using `equals` | `Objects.equals(a, b)` |
+| Deeply compare two objects that may be arrays | `Objects.deepEquals(a, b)` |
+| Compare single-level array contents | `Arrays.equals(a, b)` |
+| Recursively compare nested arrays | `Arrays.deepEquals(a, b)` |
+| Compare two Double values per wrapper contract | `Double.equals` |
+| Establish a total ordering for double values | `Double.compare(a, b)` |
+| Check for NaN | `Double.isNaN(value)` |
+| Compare canonicalized NaN bits | `Double.doubleToLongBits(value)` |
+| Preserve NaN bit payload | `Double.doubleToRawLongBits(value)` |
 
-## 11. Checklist khi review
+## 11. Review Checklist
 
-1. Đối số có thể là null ở cấp mảng không?
-2. Cần so sánh tham chiếu hay nội dung mảng?
-3. Mảng có lồng mảng hoặc chứa mảng primitive bên trong không?
-4. Phần tử là primitive hay wrapper như `Double`?
-5. Dữ liệu có thể chứa NaN hoặc cả `+0.0` và `-0.0` không?
-6. Yêu cầu là so sánh theo giá trị số, theo `equals`, theo thứ tự `compare` hay theo raw bits?
-7. Nếu dùng mảng làm key hoặc thành phần của cấu trúc dữ liệu, logic `equals` và `hashCode` có cùng quy tắc không?
+1. Can arguments be null at the array level?
+2. Do you need to compare references or array contents?
+3. Does the array contain nested arrays or inner primitive arrays?
+4. Are the elements primitives or wrappers such as `Double`?
+5. Could the data contain NaN or both `+0.0` and `-0.0`?
+6. Is the requirement to compare by numeric value, by `equals`, by `compare` ordering, or by raw bits?
+7. If using arrays as keys or components of data structures, do the `equals` and `hashCode` logic follow the same rules?
 
-Kết quả so sánh chỉ có ý nghĩa khi API được chọn khớp với hợp đồng dữ liệu. Với mảng, hãy tách riêng null, identity và nội dung; với số thực, hãy xác định rõ cách xử lý NaN và signed zero trước khi so sánh.
+Comparison results are meaningful only when the chosen API matches the data contract. For arrays, separate null, identity, and contents; for floating-point numbers, explicitly define how NaN and signed zero are handled before comparing.

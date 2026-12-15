@@ -1,20 +1,20 @@
-# HTTP server gọn: HttpsServer, HttpsConfigurator và SSLContext
+# Lightweight HTTP Server: HttpsServer, HttpsConfigurator, and SSLContext
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-**`HttpsServer`** là biến thể của `HttpServer` hỗ trợ HTTPS qua TLS, thuộc **module `jdk.httpserver`** do JDK cung cấp. Muốn triển khai HTTPS, không thể chỉ đổi URL từ `http://` sang `https://`: server phải có **private key + X.509 certificate**, xây dựng **`SSLContext`**, gắn **`HttpsConfigurator`** rồi dùng **`SSLParameters`** để áp chính sách TLS. Phía client phải **tin đúng certificate chain và kiểm tra hostname/IP SAN**. Khi cần client cũng xuất trình certificate, đó là **mutual TLS (mTLS)**.
+**`HttpsServer`** is the variant of `HttpServer` supporting HTTPS over TLS, residing in the JDK's **`jdk.httpserver` module**. Enabling HTTPS takes more than changing URLs from `http://` to `https://`: the server must have a **private key + X.509 certificate**, build an **`SSLContext`**, attach an **`HttpsConfigurator`**, and use **`SSLParameters`** to enforce TLS policies. On the client side, it must **trust the proper certificate chain and verify the hostname/IP SAN**. When the client must also present a certificate, that is **mutual TLS (mTLS)**.
 
-Bài tập trung vào đúng ba đối tượng:
+This lesson focuses on three specific types:
 
-1. **`HttpsServer`:** TLS listener và HTTP contexts, executor, request handler, start/stop.
-2. **`HttpsConfigurator`:** liên kết SSLContext với HTTPS server, cấu hình SSLParameters cho mỗi HTTPS connection.
-3. **`SSLContext`:** JSSE context khởi tạo bằng **KeyManager[]** (identity), **TrustManager[]** (xác minh peer) và SecureRandom.
+1. **`HttpsServer`:** TLS listener and HTTP contexts, executor, request handlers, start/stop.
+2. **`HttpsConfigurator`:** binds an `SSLContext` to the HTTPS server and configures `SSLParameters` per HTTPS connection.
+3. **`SSLContext`:** JSSE context initialized with **`KeyManager[]`** (identity), **`TrustManager[]`** (peer verification), and `SecureRandom`.
 
-Sau bài học, bạn có thể nạp PKCS12 keystore, xây server/client SSLContext, tự tạo certificate tạm bằng `keytool` có SAN chính xác, cấu hình TLSv1.3/TLSv1.2 bằng `SSLParameters.setProtocols`, phân biệt one-way TLS và mTLS, lấy negotiated `SSLSession` từ `HttpsExchange` và kiểm tra các tình huống fail-handshake mà không cần tắt security verification.
+After this lesson, you will be able to load a PKCS12 keystore, construct server/client `SSLContext` instances, generate temporary test certificates with accurate SANs using `keytool`, configure TLSv1.3/TLSv1.2 via `SSLParameters.setProtocols`, distinguish one-way TLS from mTLS, retrieve the negotiated `SSLSession` from `HttpsExchange`, and test handshake-failure cases without disabling security verification.
 
-**Special Note:** Chỉ sử dụng kiến thức còn áp dụng hiện nay. Các setters `HttpsParameters.setProtocols`, `setCipherSuites`, `setNeedClientAuth` và `setWantClientAuth` **đã deprecated từ JDK 23**: cấu hình thay thế phải dùng **`SSLParameters`**, rồi truyền vào `HttpsParameters.setSSLParameters(ssl)`. Không khuyên dùng trust-all, bỏ hostname verification, SSLv3/TLSv1.0/TLSv1.1, thuật toán yếu hay chứng chỉ demo trong production. Mã hoàn chỉnh dùng Java 17+, được biên dịch với `javac --release 17` và chạy thực tế trên OpenJDK 24.
+**Special Note:** Only use knowledge that remains applicable today. The setters `HttpsParameters.setProtocols`, `setCipherSuites`, `setNeedClientAuth`, and `setWantClientAuth` were **deprecated starting in JDK 23**: the modern replacement is configuring **`SSLParameters`** and passing it to `HttpsParameters.setSSLParameters(ssl)`. Never use trust-all managers, disable hostname verification, enable SSLv3/TLSv1.0/TLSv1.1 or weak algorithms, or use demo certificates in production. The complete code uses Java 17+, compiled with `javac --release 17`, and was executed on OpenJDK 24.
 
-## 1. HTTPS có thêm TLS, còn HTTP handler vẫn là HTTP
+## 1. HTTPS Adds TLS, While the HTTP Handler Remains HTTP
 
 ```text
           Client HttpClient                         JDK HttpsServer
@@ -29,35 +29,35 @@ Sau bài học, bạn có thể nạp PKCS12 keystore, xây server/client SSLCon
                 |         status, headers, body          |
 ```
 
-Sơ đồ diễn giải khái niệm, không mô tả thứ tự cụ thể các handshake messages của TLS 1.2/1.3. Client phải xác minh server certificate trước khi tin kênh TLS. Dữ liệu HTTP được giải mã khi đến handler, vì vậy TLS **không thay thế** body validation, authorization, query/path validation, rate limits hoặc bảo vệ secrets tại storage/logs.
+This diagram illustrates the concept, not the exact sequence of TLS 1.2/1.3 handshake messages. The client must verify the server certificate before trusting the TLS channel. HTTP data is decrypted when it reaches the handler, so TLS **does not replace** body validation, authorization, query/path validation, rate limits, or protecting secrets in storage and logs.
 
-| TLS có thể bảo vệ | TLS không tự bảo vệ |
+| What TLS Protects | What TLS Does NOT Protect Automatically |
 | --- | --- |
-| Bảo mật truyền tải trên một TLS connection | DB, logs, queue và memory đã giải mã |
-| Server identity nếu certificate chain và SAN được client xác minh | Danh tính user cuối nếu chưa có application auth |
-| Client identity khi bật mTLS | Quyền truy cập business cho mọi endpoint |
-| Chọn TLS protocol/cipher suite | DoS bằng body lớn, HTTP routing bugs |
-| Integrity trên kênh | Data bị thay đổi sau TLS termination |
+| Transport confidentiality on a TLS connection | Decrypted DBs, logs, queues, and memory |
+| Server identity when client verifies certificate chain and SAN | End-user identity without application auth |
+| Client identity when mTLS is enabled | Business access permissions per endpoint |
+| Selecting TLS protocol and cipher suite | Large-body DoS, HTTP routing bugs |
+| Integrity over the channel | Data tampering after TLS termination |
 
-Khi kết nối đi qua gateway/reverse proxy, TLS có thể terminate ở proxy; hop proxy→backend **không tự được mã hóa**. Xác định trust boundary từng hop, không tin tùy tiện `Host`/`X-Forwarded-*` của client.
+When connections pass through a gateway/reverse proxy, TLS may terminate at the proxy; the proxy→backend hop is **not automatically encrypted**. Define trust boundaries per hop and never blindly trust client `Host`/`X-Forwarded-*` headers.
 
-## 2. Các classes và modules còn hiệu lực
+## 2. Current Applicable Classes and Modules
 
-| Java API | Module | Vai trò |
+| Java API | Module | Role |
 | --- | --- | --- |
 | `com.sun.net.httpserver.HttpsServer` | `jdk.httpserver` | HTTPS listener, contexts, lifecycle |
-| `com.sun.net.httpserver.HttpsConfigurator` | `jdk.httpserver` | SSLContext và TLS connection settings |
-| `com.sun.net.httpserver.HttpsParameters` | `jdk.httpserver` | Nhận SSLParameters qua `setSSLParameters` |
-| `com.sun.net.httpserver.HttpsExchange` | `jdk.httpserver` | `HttpExchange` có `getSSLSession` |
-| `javax.net.ssl.SSLContext` | `java.base` | Context TLS với key/trust managers |
+| `com.sun.net.httpserver.HttpsConfigurator` | `jdk.httpserver` | `SSLContext` and TLS connection settings |
+| `com.sun.net.httpserver.HttpsParameters` | `jdk.httpserver` | Receives `SSLParameters` via `setSSLParameters` |
+| `com.sun.net.httpserver.HttpsExchange` | `jdk.httpserver` | `HttpExchange` providing `getSSLSession` |
+| `javax.net.ssl.SSLContext` | `java.base` | TLS context with key/trust managers |
 | `javax.net.ssl.SSLParameters` | `java.base` | Protocols, cipher suites, client authentication |
 | `javax.net.ssl.SSLSession` | `java.base` | Negotiated protocol/cipher, certificate principals |
 | `java.security.KeyStore` | `java.base` | Identity private key entries / trusted certs |
-| `KeyManagerFactory` | `java.base` | Private key + certificate chain để chứng minh identity |
-| `TrustManagerFactory` | `java.base` | Trust anchors và xác minh peer certificate |
-| `java.net.http.HttpClient` | `java.net.http` | HTTPS client dùng trong integration fixture |
+| `KeyManagerFactory` | `java.base` | Private key + certificate chain proving identity |
+| `TrustManagerFactory` | `java.base` | Trust anchors and peer certificate verification |
+| `java.net.http.HttpClient` | `java.net.http` | HTTPS client used in the integration fixture |
 
-`jdk.httpserver` là **JDK-specific public module**, không phải internal `sun.*`. Nó có trong JDK 26, nhưng một runtime image tạo bởi `jlink` có thể không bao gồm nó nếu không yêu cầu. Trong ứng dụng named module dùng cả server và test client:
+`jdk.httpserver` is a **JDK-specific public module**, not internal `sun.*`. It exists in JDK 26, though a custom `jlink` runtime image may omit it unless requested. In a named-module application using both server and test client:
 
 ```java
 module demo.https {
@@ -66,13 +66,13 @@ module demo.https {
 }
 ```
 
-Đây là snippet của `module-info.java`, tách khỏi file classpath runnable phía dưới. Không cần `--add-exports` để dùng các public `com.sun.net.httpserver` APIs.
+This is a `module-info.java` snippet, separate from the classpath runnable file below. No `--add-exports` is needed to use the public `com.sun.net.httpserver` APIs.
 
-## 3. Server identity, trust và certificate
+## 3. Server Identity, Trust, and Certificates
 
-### Server phải có private key
+### The Server Must Have a Private Key
 
-Server cần `PrivateKeyEntry` gồm private key và certificate/certificate chain. Dùng `KeyStore.getInstance("PKCS12")` (kiểu chuẩn bắt buộc của Java SE 26) thay vì suy đoán file legacy JKS. `KeyManagerFactory` đọc private-key entry và cung cấp keys cho SSLContext:
+The server needs a `PrivateKeyEntry` containing a private key and a certificate/certificate chain. Use `KeyStore.getInstance("PKCS12")` (the mandatory standard type in Java SE 26) rather than assuming legacy JKS files. `KeyManagerFactory` reads the private-key entry and supplies keys to `SSLContext`:
 
 ```text
 server.p12  --load--> KeyStore
@@ -86,32 +86,32 @@ server.p12  --load--> KeyStore
                             SSLContext.init(...)
 ```
 
-**Không** gửi `server.p12` chứa private key cho client. Không commit credentials, không đặt password thực trong source.
+**Never** give `server.p12` containing the private key to clients. Never commit credentials or embed real passwords in source code.
 
-### Client chỉ cần tin server certificate (HTTPS một chiều)
+### Client Needs Only to Trust the Server Certificate (One-Way HTTPS)
 
-Client dùng `TrustManagerFactory` init từ trusted certificates/CA roots. Với self-signed certificate chỉ để test, client có thể tạo truststore trong bộ nhớ và **pin đúng certificate thử nghiệm**. Không tạo custom `X509TrustManager` với `checkServerTrusted()` rỗng.
+The client uses `TrustManagerFactory` initialized from trusted certificates/CA roots. For a test-only self-signed certificate, the client can build an in-memory truststore and **pin the exact test certificate**. Never create a custom `X509TrustManager` with an empty `checkServerTrusted()`.
 
-### mTLS đòi hai chiều
+### mTLS Requires Mutual Verification
 
-| HTTPS server-authenticated | mTLS |
+| Server-Authenticated HTTPS | mTLS |
 | --- | --- |
-| Server có KeyManagers/server cert | Server có KeyManagers/server cert |
-| Client có TrustManagers để xác minh server | Client có TrustManagers để xác minh server |
-| Client không buộc có keypair | Client có KeyManagers/client private key + cert |
-| Server không cần kiểm tra client cert | Server có TrustManagers để xác minh client chain |
+| Server has KeyManagers / server cert | Server has KeyManagers / server cert |
+| Client has TrustManagers to verify server | Client has TrustManagers to verify server |
+| Client does not need a keypair | Client has KeyManagers / client private key + cert |
+| Server does not inspect client cert | Server has TrustManagers to verify client chain |
 | `ssl.setNeedClientAuth(false)` | `ssl.setNeedClientAuth(true)` |
-| HTTP/app auth cần làm riêng | HTTP/app authorization **vẫn** cần làm riêng |
+| HTTP/app auth still handled separately | HTTP/app authorization **still** handled separately |
 
-**Chứng chỉ client hợp lệ không tự biến thành quyền business.** Hãy map subject/SAN/CA/workload identity tới principal, rồi áp chính sách authorization.
+**A valid client certificate does not automatically become business authorization.** Map subject/SAN/CA/workload identity to a principal, then enforce authorization policies.
 
-### SAN và EKU
+### SAN and EKU
 
-Certificate server dùng cho `https://127.0.0.1` phải có `IP SAN=127.0.0.1`. Tên `CN=localhost` **không thay** hostname/IP verification dựa trên SAN. Đối với demo, server cert có `EKU=serverAuth`, client cert có `EKU=clientAuth`. Khi production dùng CA thật, cần quản lý issuer/chain/expiry/revocation theo PKI policy.
+A server certificate used for `https://127.0.0.1` must include `IP SAN=127.0.0.1`. `CN=localhost` **does not replace** SAN-based hostname/IP verification. For the demo, the server cert has `EKU=serverAuth` and the client cert has `EKU=clientAuth`. In production with a real CA, manage issuer/chain/expiry/revocation according to PKI policy.
 
-## 4. Tạo hai certificates chỉ để kiểm thử bằng keytool
+## 4. Generating Two Test-Only Certificates with keytool
 
-Công cụ `keytool` nằm trong JDK. Mỗi test dùng **thư mục tạm mới** chứa `server.p12` và `client.p12`, validity 2 ngày, RSA-2048 và SHA256withRSA. Password sau đây là **giả lập**; command-line `-storepass` có thể bị ghi nhận trong process list, **không áp dụng cho secrets production**.
+The `keytool` utility comes with the JDK. Each test run uses a **fresh temporary directory** holding `server.p12` and `client.p12`, 2-day validity, RSA-2048, and SHA256withRSA. The password below is **for demonstration only**; command-line `-storepass` can appear in process listings, **never use it for production secrets**.
 
 ### Windows PowerShell
 
@@ -126,7 +126,7 @@ javac --release 17 HttpsServerTlsDemo.java
 java HttpsServerTlsDemo server.p12 client.p12
 ```
 
-### POSIX shell (Linux/macOS)
+### POSIX Shell (Linux/macOS)
 
 ```bash
 export TLS_DEMO_PASSWORD='demo-only-308-not-for-production'
@@ -149,16 +149,16 @@ javac --release 17 HttpsServerTlsDemo.java
 java HttpsServerTlsDemo server.p12 client.p12
 ```
 
-Đặt file Java trong cùng thư mục test với hai keystores. Nếu file đích đã tồn tại, **không overwrite keystore thật**; dùng thư mục khác. Sau test, xóa đúng hai files vừa tạo, unset `TLS_DEMO_PASSWORD` và không commit thư mục test. Trên Windows PowerShell khi đúng thư mục test:
+Place the Java file in the same test directory as the two keystores. If destination files already exist, **do not overwrite real keystores**; use another directory. After testing, delete only the two newly created files, unset `TLS_DEMO_PASSWORD`, and do not commit the test directory. On Windows PowerShell inside the test directory:
 
 ```powershell
 Remove-Item -LiteralPath server.p12, client.p12 -Force
 Remove-Item Env:TLS_DEMO_PASSWORD
 ```
 
-Chỉ xóa khi chắc chắn `server.p12`/`client.p12` là fixtures tạm do bạn tạo, không phải keys của service.
+Delete only when certain `server.p12`/`client.p12` are temporary fixtures you created, not service keys.
 
-## 5. Xây SSLContext cho server
+## 5. Building SSLContext for the Server
 
 ```java
 KeyStore serverKeys = KeyStore.getInstance("PKCS12");
@@ -173,17 +173,17 @@ SSLContext sslContext = SSLContext.getInstance("TLS");
 sslContext.init(kmf.getKeyManagers(), null, new SecureRandom());
 ```
 
-Đây là **snippet tích hợp**, yêu cầu `Path serverKeyPath` và `char[] password` cùng imports. `SSLContext.getInstance("TLS")` mới chỉ tạo JSSE context, **chưa nạp private key**. `SSLContext.init(...)` nhận danh sách key managers chứa server identity. Với HTTPS một chiều, server không yêu cầu client cert, nên chưa cần TrustManagers riêng cho client identity.
+This is an **integration snippet** requiring `Path serverKeyPath`, `char[] password`, and imports. `SSLContext.getInstance("TLS")` only creates the JSSE context—it **does not load a private key yet**. `SSLContext.init(...)` accepts the key managers holding the server identity. For one-way HTTPS, the server does not demand a client certificate, so no `TrustManager` for client identity is needed.
 
-`SSLContext.getDefault()` có thể phục vụ client system trust, nhưng **không được giả định** chứa đúng server certificate/private key của ứng dụng. Với server, hãy init explicit key material từ PKCS12 hoặc HSM/secret-manager integration.
+`SSLContext.getDefault()` may provide default system trust for clients, but **never assume** it contains your application's server certificate or private key. For a server, initialize explicit key material from PKCS12 or HSM/secret-manager integration.
 
-### TLS versions
+### TLS Versions
 
-Theo Java SE 26, TLS 1.2 và 1.3 là những `SSLContext` protocols bắt buộc được hỗ trợ. Sử dụng `SSLContext.getInstance("TLS")` cho TLS family rồi đặt `SSLParameters` phù hợp. Đừng dùng `SSLContext.getInstance("SSL")` làm lựa chọn security mới, đừng cố bật các giao thức TLS cũ hoặc ciphers yếu đã bị `jdk.tls.disabledAlgorithms` vô hiệu hóa.
+Per Java SE 26, TLS 1.2 and 1.3 are mandatory supported `SSLContext` protocols. Use `SSLContext.getInstance("TLS")` for the TLS family and configure `SSLParameters` appropriately. Never use `SSLContext.getInstance("SSL")` for new security setups, and never re-enable legacy TLS versions or weak ciphers disabled by `jdk.tls.disabledAlgorithms`.
 
-## 6. HttpsConfigurator sử dụng SSLParameters hiện đại
+## 6. HttpsConfigurator Using Modern SSLParameters
 
-`HttpsServer` yêu cầu một `HttpsConfigurator`. Javadoc mô tả `configure(HttpsParameters)` chạy khi **HTTPS connection** được thiết lập, không phải method chuyên xử lý từng HTTP request.
+`HttpsServer` requires an `HttpsConfigurator`. Javadoc states `configure(HttpsParameters)` runs when an **HTTPS connection** is established, not as a per-HTTP-request method.
 
 ```java
 server.setHttpsConfigurator(new HttpsConfigurator(sslContext) {
@@ -197,27 +197,27 @@ server.setHttpsConfigurator(new HttpsConfigurator(sslContext) {
 });
 ```
 
-Đây là snippet có `HttpsServer server`, `SSLContext sslContext` đã init. `getDefaultSSLParameters()` trả bản sao các cấu hình TLS mặc định của context/provider. Code thay protocols và client-auth policy có chủ đích, giữ tập cipher suites mặc định đã qua các JSSE security properties.
+This snippet assumes an initialized `HttpsServer server` and `SSLContext sslContext`. `getDefaultSSLParameters()` returns a copy of the context/provider's default TLS settings. The code explicitly sets protocols and client-auth policy while keeping default cipher suites already filtered by JSSE security properties.
 
-**Tránh API deprecated:** từ JDK 23, `HttpsParameters.setProtocols`, `setCipherSuites`, `setNeedClientAuth`, `setWantClientAuth` được khuyến nghị thay bằng `SSLParameters.setProtocols`/`setCipherSuites`/`setNeedClientAuth`/`setWantClientAuth`, sau đó gọi `params.setSSLParameters(ssl)`. Code demo **không** gọi các deprecated methods đó.
+**Avoid deprecated APIs:** since JDK 23, `HttpsParameters.setProtocols`, `setCipherSuites`, `setNeedClientAuth`, and `setWantClientAuth` are recommended to be replaced by calling those methods on `SSLParameters` and then invoking `params.setSSLParameters(ssl)`. The demo code **does not** call those deprecated methods.
 
-### Cấu hình theo kết nối, không theo request
+### Configured Per Connection, Not Per Request
 
-Một TCP/TLS connection có thể mang nhiều HTTP requests nhờ keep-alive. Vì thế nếu dùng `AtomicInteger configured` đếm số callbacks, con số **không bằng số requests** một cách chắc chắn. Hãy đo traffic ở HTTP handler/metrics layer, không suy luận request count từ TLS callback count.
+A single TCP/TLS connection can carry multiple HTTP requests via keep-alive. Therefore, if an `AtomicInteger configured` counts callbacks, the number **does not necessarily equal the request count**. Measure traffic at the HTTP handler/metrics layer, not by inferring request counts from TLS callback counts.
 
-### setNeedClientAuth và setWantClientAuth
+### setNeedClientAuth and setWantClientAuth
 
-- `ssl.setNeedClientAuth(false)`: không bắt buộc client cert.
-- `ssl.setWantClientAuth(true)`: yêu cầu tùy chọn, client thiếu cert **có thể vẫn kết nối**.
-- `ssl.setNeedClientAuth(true)`: bắt buộc client cert, handshake phải fail nếu không có chứng chỉ hợp lệ.
+- `ssl.setNeedClientAuth(false)`: does not require a client certificate.
+- `ssl.setWantClientAuth(true)`: optional request; a client without a cert **can still connect**.
+- `ssl.setNeedClientAuth(true)`: requires a client certificate; the handshake must fail without a valid certificate.
 
-Hai flags có semantics loại trừ nhau; gọi một method có thể reset trạng thái kia theo Javadoc. Với mTLS bắt buộc, dùng **need=true** và đúng server TrustManager.
+The two flags are mutually exclusive; setting one resets the other per Javadoc. For mandatory mTLS, use **`need=true`** alongside the proper server `TrustManager`.
 
-### Cipher suites
+### Cipher Suites
 
-`SSLParameters.setCipherSuites(...)` có thể áp allowlist theo policy, nhưng không copy danh sách cipher cũ. TLS 1.2 và TLS 1.3 có suites khác nhau; provider, certificate algorithms và `jdk.tls.disabledAlgorithms` còn giới hạn kết quả. Fixture **không hardcode một suite cụ thể**, chỉ kiểm tra `SSLSession.getCipherSuite()` không rỗng sau handshake.
+`SSLParameters.setCipherSuites(...)` can enforce a policy allowlist, rather than copying legacy lists blindly. TLS 1.2 and TLS 1.3 have distinct suites; providers, certificate algorithms, and `jdk.tls.disabledAlgorithms` also constrain negotiation. The fixture **does not hardcode a specific suite**, only verifying that `SSLSession.getCipherSuite()` is non-blank after the handshake.
 
-## 7. HttpsServer bind, handler, executor và stop
+## 7. HttpsServer Bind, Handler, Executor, and Stop
 
 ```java
 HttpsServer server = HttpsServer.create(
@@ -225,7 +225,7 @@ HttpsServer server = HttpsServer.create(
 server.setHttpsConfigurator(new HttpsConfigurator(sslContext));
 server.createContext("/secure", exchange -> {
     try (exchange) {
-        // Xử lý request và gửi response.
+        // Handle request and send response.
     }
 });
 ExecutorService executor = Executors.newFixedThreadPool(3);
@@ -233,15 +233,15 @@ server.setExecutor(executor);
 server.start();
 ```
 
-Đây là **skeleton** chưa có `finally` dừng server và executor; file hoàn chỉnh ở mục 10 có cleanup. `setExecutor` phải gọi trước `start`. Port `0` yêu cầu OS chọn ephemeral port; `getAddress().getPort()` cho port thật. Bind `127.0.0.1` giúp tránh expose test server cho Internet.
+This is a **skeleton** without a `finally` block stopping the server and executor; the complete file in section 10 includes cleanup. `setExecutor` must be called before `start`. Port `0` asks the OS for an ephemeral port; `getAddress().getPort()` returns the actual port. Binding `127.0.0.1` prevents exposing the test server to the Internet.
 
-`createContext` dùng prefix path matching, **không tự làm routing/authorization**. Một context `"/secure"` có thể match thêm URI bắt đầu cùng prefix; nếu business chỉ cho phép đúng một path, handler phải kiểm tra. HTTP exchange vẫn cung cấp `getRequestMethod`, `getRequestURI`, `getRequestHeaders`, `getRequestBody`, `sendResponseHeaders` và `getResponseBody`.
+`createContext` uses prefix path matching, **not automatic routing/authorization**. A context `"/secure"` can match other URIs sharing that prefix; if business logic allows only one exact path, the handler must check it. The HTTP exchange still provides `getRequestMethod`, `getRequestURI`, `getRequestHeaders`, `getRequestBody`, `sendResponseHeaders`, and `getResponseBody`.
 
-`server.stop(0)` và `executor.shutdownNow()` trong fixture phục vụ test ngắn; production cần graceful shutdown, timeout và thread-pool capacity policy. HTTPS không tự giới hạn body size, header count hay slow uploads.
+`server.stop(0)` and `executor.shutdownNow()` in the fixture suit short tests; production requires graceful shutdown, timeouts, and a thread-pool capacity policy. HTTPS does not automatically enforce body size limits, header counts, or slow-upload protections.
 
-## 8. SSLSession trong HTTPS handler và client
+## 8. SSLSession in HTTPS Handlers and Clients
 
-`HttpsExchange` mở rộng `HttpExchange`:
+`HttpsExchange` extends `HttpExchange`:
 
 ```java
 HttpsExchange https = (HttpsExchange) exchange;
@@ -250,17 +250,17 @@ String tlsProtocol = session.getProtocol();
 String negotiatedCipher = session.getCipherSuite();
 ```
 
-Đây là snippet bên trong HTTPS handler. `tlsProtocol` có thể là `TLSv1.3` hoặc `TLSv1.2`, **không** phải HTTP version. Với một HTTPS response, client `HttpResponse.sslSession()` có thể trả `Optional<SSLSession>` để kiểm tra tương tự.
+This snippet sits inside an HTTPS handler. `tlsProtocol` may be `TLSv1.3` or `TLSv1.2`—**not** the HTTP version. For an HTTPS response, the client's `HttpResponse.sslSession()` returns an `Optional<SSLSession>` for similar inspection.
 
-### Khi server không có client certificate
+### When the Server Has No Client Certificate
 
-Trong HTTPS một chiều, `getSSLSession().getPeerPrincipal()` phía server có thể ném `SSLPeerUnverifiedException`, vì **server không yêu cầu client certificate**. Điều đó không đồng nghĩa HTTPS server certificate verification ở phía client thất bại.
+In one-way HTTPS, `getSSLSession().getPeerPrincipal()` on the server throws `SSLPeerUnverifiedException` because **the server did not request a client certificate**. That does not mean server-certificate verification failed on the client.
 
-Trong mTLS, server có thể lấy verified client `Principal` rồi **map qua identity/role policy**. Đừng coi `CN=demo-client` tự cấp quyền admin hay quyền truy cập tài khoản bất kỳ.
+In mTLS, the server can extract the verified client `Principal` and **map it via an identity/role policy**. Never treat `CN=demo-client` as automatically granting admin rights or arbitrary account access.
 
-## 9. HTTPS client đúng cách: TrustManager và hostname verification
+## 9. Proper HTTPS Client: TrustManager and Hostname Verification
 
-Với server self-signed certificate test, client tạo truststore trong memory, chỉ chứa **đúng cert**:
+For a self-signed test server certificate, the client constructs an in-memory truststore containing **only that certificate**:
 
 ```java
 KeyStore trust = KeyStore.getInstance("PKCS12");
@@ -279,21 +279,21 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là snippet, cần `Certificate serverCertificate` từ fixture và imports. Không dùng custom trust-all `X509TrustManager`. Mặc định `HttpClient` thực hiện HTTPS endpoint identity checking; chứng chỉ thử có SAN IP 127.0.0.1, phù hợp URL `https://127.0.0.1`.
+This is a snippet needing `Certificate serverCertificate` from the fixture and imports. Never use a custom trust-all `X509TrustManager`. By default, `HttpClient` enforces HTTPS endpoint identity verification; the test certificate includes SAN IP `127.0.0.1`, matching URL `https://127.0.0.1`.
 
-### Default client bị từ chối là kết quả đúng
+### Default Client Rejection Is the Expected Result
 
-`HttpClient.newHttpClient()` dùng default trust anchors. Một self-signed certificate mới sinh trong test **không có trong truststore mặc định**, vì thế handshake thường thất bại. Không “sửa” bằng cách tắt certificate/hostname verification; phải cung cấp trust anchor hợp lệ.
+`HttpClient.newHttpClient()` uses default trust anchors. A newly generated self-signed test certificate **is not in the default truststore**, so the handshake normally fails. Never "fix" this by disabling certificate or hostname verification; supply a valid trust anchor instead.
 
-### Trust chain và hostname là hai điều kiện
+### Trust Chain and Hostname Are Two Separate Checks
 
-Ngay cả khi TrustManager tin certificate, URL hostname/IP phải khớp chứng chỉ SAN. Không dùng `jdk.internal.httpclient.disableHostnameVerification` hoặc `HttpsURLConnection.setDefaultHostnameVerifier` để bỏ qua. Nếu cần kết nối domain thật, có certificate và SAN đúng domain, không tái sử dụng demo localhost cert.
+Even when `TrustManager` trusts the certificate, the URL hostname/IP must match the certificate's SAN. Never use `jdk.internal.httpclient.disableHostnameVerification` or `HttpsURLConnection.setDefaultHostnameVerifier` to bypass checks. For real domains, obtain certificates with valid domain SANs rather than reusing localhost demo certs.
 
-## 10. Chương trình Java 17+ hoàn chỉnh, đã chạy thực tế
+## 10. Complete, Actually Executed Java 17+ Program
 
-**File:** `HttpsServerTlsDemo.java`. Trước tiên dùng `keytool` tạo `server.p12` và `client.p12` theo mục 4, đặt `TLS_DEMO_PASSWORD`. Chương trình mở hai HTTPS servers (mỗi server chỉ bind loopback). Tests gửi requests bằng `java.net.http.HttpClient` chứ không mock TLS. Một server không đòi client cert, server kia cấu hình mTLS với TrustManager chỉ tin cert thử nghiệm của client. Không có trust-all hoặc hostname bypass.
+**File:** `HttpsServerTlsDemo.java`. First generate `server.p12` and `client.p12` with `keytool` as in section 4, and set `TLS_DEMO_PASSWORD`. The program launches two HTTPS servers (each bound to loopback only). Tests send requests with `java.net.http.HttpClient` rather than mocking TLS. One server requires no client cert, while the other enforces mTLS with a `TrustManager` trusting only the test client certificate. There is no trust-all manager or hostname bypass.
 
-### 10.1. Source code
+### 10.1. Source Code
 
 ```java
 import com.sun.net.httpserver.Headers;
@@ -615,16 +615,16 @@ public final class HttpsServerTlsDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compiling and Running
 
 ```bash
 javac --release 17 HttpsServerTlsDemo.java
 java HttpsServerTlsDemo server.p12 client.p12
 ```
 
-`TLS_DEMO_PASSWORD` phải được thiết lập theo mật khẩu test khi tạo PKCS12. `System.getenv` trả Java String không thể xóa hoàn toàn khỏi memory; việc copy sang `char[]` rồi `Arrays.fill` chỉ hạn chế một bản sao, **không thay thế secret manager production**. Nếu dùng module-info, cần `requires jdk.httpserver;` và `requires java.net.http;`.
+`TLS_DEMO_PASSWORD` must match the test password used when generating the PKCS12 files. `System.getenv` returns a Java `String` that cannot be wiped completely from memory; copying to `char[]` and calling `Arrays.fill` only limits one copy and **does not replace a production secret manager**. If using `module-info`, include `requires jdk.httpserver;` and `requires java.net.http;`.
 
-### 10.3. Stdout chính xác đã chạy (OpenJDK 24)
+### 10.3. Exact Executed Stdout (OpenJDK 24)
 
 ```text
 pkcs12PrivateKeyAvailable=true
@@ -660,163 +660,163 @@ mutualTlsConfiguratorCalled=true
 mutualTlsRequiresClientCertificate=true
 ```
 
-**31/31 ASSERTIONS PASS.** Method `check` chỉ in `name=true` nếu điều kiện đúng, ngược lại ném `AssertionError`. Chương trình được biên dịch với `javac --release 17` và chạy trên Windows OpenJDK 24, hai keystore fixtures được tạo tạm bằng keytool và xóa sau khi chạy. Không hardcode port ngẫu nhiên/cipher suite để tránh output phụ thuộc hệ thống.
+**31/31 ASSERTIONS PASS.** `check` prints `name=true` only when the condition passes, otherwise throwing `AssertionError`. The program was compiled with `javac --release 17` and executed on Windows OpenJDK 24 with temporary keystores created via `keytool` and removed afterward. Random ports and cipher suite names are omitted so output is not environment-dependent.
 
-### 10.4. Nhóm kiểm thử và ý nghĩa
+### 10.4. Test Groups and What They Prove
 
-| Test group | Assertions | Điều chứng minh |
+| Test group | Assertions | What Is Proven |
 | --- | --- | --- |
-| Keystore | `pkcs12PrivateKeyAvailable`, `serverCertificateLoaded`, `clientCertificateLoaded` | Có PrivateKeyEntry và certificates |
-| SSLContext | `serverContextIsTls`, `clientContextIsTls` | Dùng TLS context |
-| Bind | `boundOnlyToLoopback`, `ephemeralPortAssigned` | Bind local, OS cấp port |
-| Configurator | `httpsConfiguratorInstalled`, `configuratorUsesExpectedContext`, `configuratorCalled` | HttpsServer dùng đúng SSLContext và callback |
-| HTTPS | `trustedHttpsStatus200`, `httpsSslSessionPresent` | Client trust certificate đúng kết nối thành công |
-| TLS details | `negotiatedModernTlsProtocol`, `cipherSuiteNegotiated`, `serverCertificatePrincipal` | Protocol 1.2/1.3, cipher và server certificate |
-| HTTP over TLS | `methodRead`, `pathRead`, `rawQueryRead`, `headerRead`, `utf8BodyRoundTrip` | Handler đọc request đúng sau handshake |
-| Server session | `serverSessionShowsModernTls`, `oneWayDoesNotAuthenticateClient` | TLS version và không có client cert trong one-way |
-| Trust fail | `defaultTrustRejectsSelfSigned` | Default client không tin cert tự ký test |
-| HTTP status | `methodNotAllowed405`, `methodAllowHeader` | TLS success nhưng GET sai method trả 405+Allow |
-| Mutual TLS | `mutualTlsStatus200`, `mutualTlsModernProtocol`, `mutualTlsPeerVerified`, `mutualTlsBodyRoundTrip`, `mutualTlsConfiguratorCalled` | Client cert được server tin, HTTPS request thành công |
-| Client cert required | `mutualTlsRequiresClientCertificate` | mTLS không chấp nhận client thiếu cert |
+| Keystore | `pkcs12PrivateKeyAvailable`, `serverCertificateLoaded`, `clientCertificateLoaded` | `PrivateKeyEntry` and certificates loaded |
+| SSLContext | `serverContextIsTls`, `clientContextIsTls` | Uses TLS context |
+| Bind | `boundOnlyToLoopback`, `ephemeralPortAssigned` | Local bind, OS-assigned port |
+| Configurator | `httpsConfiguratorInstalled`, `configuratorUsesExpectedContext`, `configuratorCalled` | `HttpsServer` uses right `SSLContext` and callback |
+| HTTPS | `trustedHttpsStatus200`, `httpsSslSessionPresent` | Client trusting cert connects successfully |
+| TLS details | `negotiatedModernTlsProtocol`, `cipherSuiteNegotiated`, `serverCertificatePrincipal` | Protocol 1.2/1.3, cipher, and server cert |
+| HTTP over TLS | `methodRead`, `pathRead`, `rawQueryRead`, `headerRead`, `utf8BodyRoundTrip` | Handler reads request properly post-handshake |
+| Server session | `serverSessionShowsModernTls`, `oneWayDoesNotAuthenticateClient` | TLS version and no client cert in one-way mode |
+| Trust fail | `defaultTrustRejectsSelfSigned` | Default client rejects test self-signed cert |
+| HTTP status | `methodNotAllowed405`, `methodAllowHeader` | TLS succeeds but wrong-method GET returns 405+Allow |
+| Mutual TLS | `mutualTlsStatus200`, `mutualTlsModernProtocol`, `mutualTlsPeerVerified`, `mutualTlsBodyRoundTrip`, `mutualTlsConfiguratorCalled` | Client cert trusted by server, HTTPS request succeeds |
+| Client cert required | `mutualTlsRequiresClientCertificate` | mTLS rejects clients without a certificate |
 
-**Giới hạn:** Tests chứng minh behavior trên JDK 24/provider fixture, không phải production security audit. Không kiểm thử public CA, CRL/OCSP, OCSP stapling, cert rotation, HTTP/2, TLS termination, load test, certificate expiry, TLS fallback hay hệ thống authZ thực. Chương trình có `in.readNBytes(1024)` cho payload nhỏ nên **không được coi là implementation hoàn chỉnh để reject body vượt hạn mức**; production phải đếm bytes, xử lý 413, timeouts và backpressure.
+**Limitations:** Tests demonstrate behavior on this JDK 24/provider fixture, not a production security audit. They do not test public CAs, CRL/OCSP, OCSP stapling, cert rotation, HTTP/2, TLS termination, load testing, certificate expiration, TLS fallback, or a real authZ system. The program uses `in.readNBytes(1024)` for a small payload and **must not be treated as a complete implementation for rejecting oversized bodies**; production must count bytes, return 413, and enforce timeouts and backpressure.
 
-## 11. TLS error khác HTTP status
+## 11. TLS Errors Differ from HTTP Statuses
 
-TLS handshake phải thành công trước khi một HTTP handler gửi response. Nếu server cert không được tin, SAN không khớp URL, cipher/protocol không tương thích hoặc mTLS thiếu client identity, client có thể gặp `SSLHandshakeException`/`IOException`; thường **không có HTTP 401/403**.
+The TLS handshake must succeed before an HTTP handler sends any response. If the server cert is untrusted, SAN mismatches the URL, ciphers/protocols do not overlap, or mTLS lacks a client identity, the client gets an `SSLHandshakeException`/`IOException`; there is **usually no HTTP 401/403**.
 
-| Lỗi/triệu chứng | Lớp | Cách xử lý |
+| Error/Symptom | Layer | Resolution |
 | --- | --- | --- |
-| `PKIX path building failed` | Trust chain TLS | Trust đúng CA/cert chain; không trust-all |
-| `No subject alternative names matching ...` | Endpoint identity | Sửa URL/SAN, không tắt hostname verification |
-| `handshake_failure` | TLS | Kiểm tra cert, supported cipher/protocol, clientAuth |
-| `certificate_required` | mTLS | Client có KeyManagers/client certificate, server trust |
-| `401 Unauthorized` | HTTP authentication | Kiểm tra credentials/session/token |
-| `403 Forbidden` | HTTP authorization | Kiểm tra principal/roles/policy |
-| `405 Method Not Allowed` | HTTP routing | Kiểm tra method và Allow |
+| `PKIX path building failed` | TLS trust chain | Trust the proper CA/cert chain; never trust-all |
+| `No subject alternative names matching ...` | Endpoint identity | Fix URL/SAN; do not disable hostname verification |
+| `handshake_failure` | TLS | Check cert, supported ciphers/protocols, `clientAuth` |
+| `certificate_required` | mTLS | Client needs `KeyManagers`/client cert; server needs trust |
+| `401 Unauthorized` | HTTP authentication | Check credentials/session/token |
+| `403 Forbidden` | HTTP authorization | Check principal/roles/policy |
+| `405 Method Not Allowed` | HTTP routing | Check method and `Allow` |
 | `500 Internal Server Error` | App handler | Error handling/structured logs |
 
-Có thể tạm dùng `-Djavax.net.debug=ssl:handshake` trong môi trường test để chẩn đoán, nhưng JSSE logs có thể chứa certificate metadata, không bật tràn lan trên production traffic. Không log private key/password, body và Authorization header của người dùng.
+You can temporarily pass `-Djavax.net.debug=ssl:handshake` in a test environment for diagnostics, though JSSE logs can contain certificate metadata—never enable indiscriminately on production traffic. Never log private keys, passwords, bodies, or `Authorization` headers.
 
-## 12. Triển khai production: các lưu ý bắt buộc
+## 12. Production Deployment: Mandatory Considerations
 
-- **Cấp phát key/certificate:** PKCS12 trong demo là tự ký. Production cần PKI issuer, SAN đúng, EKU phù hợp, expiry/revocation/renewal và key rotation.
-- **Key protection:** hạn chế quyền truy cập files, keystore password từ secret manager, HSM nếu cần. Không lưu private key trong nguồn hoặc artifacts public.
-- **TLS policy:** TLS 1.2/1.3, cipher suites theo security policy và provider, không bật lại thuật toán yếu bị `jdk.tls.disabledAlgorithms` cấm.
-- **Trust đúng:** Client dùng TrustManager có trust anchors hợp lệ và endpoint hostname check; server mTLS dùng đúng client CA/client identity allowlist.
-- **Authorization:** mTLS certificate chỉ xác thực peer, không thay business authorization.
-- **Resource limits:** body bytes, request duration, idle/timeouts, slow TLS handshakes, thread pool, max connections. TLS không ngăn DoS theo HTTP.
-- **Routing:** `createContext` prefix matching, không tự authZ hoặc path security.
-- **Certificate reload:** SSLContext được khởi tạo từ key material. Không suy ra sửa file `.p12` sẽ tự cập nhật TLS sessions; cần chiến lược reload/restart/edge rotation đã kiểm thử.
-- **Reverse proxy:** nếu TLS terminate trước backend, cần bảo vệ cả hop từ proxy tới app và cấu hình trusted proxy headers.
-- **Logging:** chỉ log protocol/cipher/status/correlation ID phù hợp; không log secrets hoặc toàn payload.
-- **Shutdown:** graceful server.stop và executor shutdown theo request latency, không dùng test-only `stop(0)` cho mọi workload.
-- **Runtime:** `jdk.httpserver` là lightweight JDK-specific module, không tự cung cấp OAuth/OIDC, WAF, HTTP/2 server stack, certificate automation, rate limits hoặc đầy đủ monitoring.
+- **Key/certificate issuance:** PKCS12 in the demo is self-signed. Production needs a PKI issuer, accurate SANs, proper EKU, expiry/revocation/renewal, and key rotation.
+- **Key protection:** restrict file permissions, fetch keystore passwords from a secret manager, use an HSM when needed. Never keep private keys in source or public artifacts.
+- **TLS policy:** TLS 1.2/1.3, cipher suites per security policy and provider; never re-enable weak algorithms blocked by `jdk.tls.disabledAlgorithms`.
+- **Proper trust:** Clients use `TrustManager` with valid trust anchors and endpoint hostname checks; mTLS servers use a proper client CA / client identity allowlist.
+- **Authorization:** mTLS certificates authenticate the peer only; they do not replace business authorization.
+- **Resource limits:** body bytes, request duration, idle/timeouts, slow TLS handshakes, thread pools, max connections. TLS does not prevent HTTP-layer DoS.
+- **Routing:** `createContext` prefix matching does not perform authZ or path security.
+- **Certificate reload:** `SSLContext` is initialized from key material. Do not assume editing a `.p12` file on disk updates active TLS sessions automatically; build a tested reload/restart/edge-rotation strategy.
+- **Reverse proxy:** if TLS terminates before the backend, protect the proxy-to-app hop as well and enforce trusted proxy headers.
+- **Logging:** log only appropriate protocol/cipher/status/correlation IDs; never log secrets or full payloads.
+- **Shutdown:** graceful `server.stop` and executor shutdown aligned with request latencies, rather than test-only `stop(0)` for every workload.
+- **Runtime:** `jdk.httpserver` is a lightweight JDK-specific module and does not provide OAuth/OIDC, WAF, an HTTP/2 server stack, certificate automation, rate limits, or full monitoring out of the box.
 
 ## 13. Troubleshooting
 
-| Vấn đề | Nguyên nhân khả dĩ | Khắc phục |
+| Issue | Possible Cause | Fix |
 | --- | --- | --- |
-| HttpsServer khởi động nhưng HTTPS không thông | Chưa set HttpsConfigurator/SSLContext thiếu identity | Gắn configurator và KeyManager |
-| Server chỉ có public certificate | Không có private key | PKCS12 PrivateKeyEntry |
-| TrustManager dùng thay KeyManager | Sai nhiệm vụ | KM cho identity, TM cho trust |
-| Client không trust server selfsigned | Cert không thuộc roots tin cậy | Pin cert test đúng, không bypass |
-| Client trust cert nhưng SAN sai | Hostname mismatch | Cấp cert có SAN hợp lệ |
-| mTLS thiếu client cert | Client không có keypair | Client KeyManagerFactory + PKCS12 |
-| Server không trust client cert | Server TrustManager không có anchor | Update trusted client CA/cert |
-| Dùng HttpsParameters.setNeedClientAuth | Setter deprecated | SSLParameters.setNeedClientAuth |
-| Dùng TLSv1.0/TLSv1.1 | Protocol yếu bị disable | TLS1.2/1.3 |
-| Ciphersuites không giao nhau | Hardcoded/unsupported algorithm policy | JSSE defaults/allowlist đã test |
-| Cipher suite khác giữa JDKs | Normal negotiation | Không hardcode tên suite trong test |
-| SSLSession.getProtocol bị hiểu là HTTP | Nhầm giao thức | Đọc TLS/HTTP metadata riêng |
-| configure count khác request count | Connection reuse | Metric tại HttpHandler |
-| HTTPS hoạt động nhưng API vẫn unauthorized | TLS khác HTTP auth | AuthN/AuthZ riêng |
-| Body lớn làm server chậm | Chưa có limit | Request bytes/quota/timeout |
-| Đổi PKCS12 mà cert không thay | Chưa reload SSLContext | Rotation lifecycle |
-| Proxy báo HTTPS nhưng backend plaintext | TLS terminate ở edge | Mã hóa và trust từng hop |
-| API được mở ra toàn Internet từ ví dụ | Bind interface sai | Loopback hoặc gateway/ACL |
-| Không dừng executor | Leak threads | shutdown theo lifecycle |
+| `HttpsServer` starts but HTTPS fails | Missing `HttpsConfigurator` or `SSLContext` lacks identity | Attach configurator and `KeyManager` |
+| Server has public certificate only | Missing private key | PKCS12 `PrivateKeyEntry` |
+| `TrustManager` used instead of `KeyManager` | Wrong role | `KM` for identity, `TM` for trust |
+| Client rejects self-signed server cert | Cert not in trusted roots | Pin exact test cert; do not bypass |
+| Client trusts cert but SAN mismatches | Hostname mismatch | Issue cert with valid SAN |
+| mTLS missing client cert | Client lacks keypair | Client `KeyManagerFactory` + PKCS12 |
+| Server rejects client cert | Server `TrustManager` lacks anchor | Update trusted client CA/cert |
+| Calling `HttpsParameters.setNeedClientAuth` | Deprecated setter | `SSLParameters.setNeedClientAuth` |
+| Using TLSv1.0/TLSv1.1 | Weak protocols disabled | TLS 1.2/1.3 |
+| Cipher suites do not intersect | Hardcoded/unsupported algorithm policy | Use tested JSSE defaults/allowlist |
+| Cipher suite varies across JDKs | Normal negotiation | Do not hardcode suite names in tests |
+| `SSLSession.getProtocol` mistaken for HTTP | Protocol confusion | Read TLS and HTTP metadata separately |
+| `configure` count differs from request count | Connection reuse | Track request metrics in `HttpHandler` |
+| HTTPS works yet API returns unauthorized | TLS ≠ HTTP auth | Separate AuthN/AuthZ |
+| Large bodies stall server | Missing limits | Request bytes/quotas/timeouts |
+| Replaced PKCS12 file without cert changing | `SSLContext` not reloaded | Implement rotation lifecycle |
+| Proxy claims HTTPS while backend is plaintext | Edge TLS termination | Encrypt and trust every hop |
+| Example API exposed to whole Internet | Wrong bind interface | Loopback or gateway/ACL |
+| Executor not stopped | Thread leak | Shut down per lifecycle |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — SAN:** Dùng `keytool -list -v -keystore server.p12 -storetype PKCS12` xem SAN. Vì sao URL `https://127.0.0.1` cần IP SAN?
+**Exercise 1 — SAN:** Run `keytool -list -v -keystore server.p12 -storetype PKCS12` to inspect the SAN. Why does URL `https://127.0.0.1` require an IP SAN?
 
-**Bài 2 — Mất trust:** Tạo client truststore chỉ chứa một cert test khác. Kết nối phải bị từ chối. Không sửa bằng trust-all.
+**Exercise 2 — Untrusted:** Create a client truststore containing only a different test cert. The connection must be rejected. Never fix it with trust-all.
 
-**Bài 3 — TLS 1.3 only:** Nếu runtime/client hỗ trợ, đặt `ssl.setProtocols(new String[] {"TLSv1.3"})` trong test, quan sát `SSLSession.getProtocol`. Không bật TLS yếu để làm bài.
+**Exercise 3 — TLS 1.3 only:** Where supported by runtime/client, set `ssl.setProtocols(new String[] {"TLSv1.3"})` in the test and observe `SSLSession.getProtocol`. Never enable weak TLS for exercises.
 
-**Bài 4 — Want vs need:** Trong fixture thử `setWantClientAuth(true)` với client không có cert; quan sát sự khác biệt so với `setNeedClientAuth(true)`.
+**Exercise 4 — Want vs. need:** In the fixture, try `setWantClientAuth(true)` with a client without a cert; observe how it differs from `setNeedClientAuth(true)`.
 
-**Bài 5 — Authentication vs authorization:** Dùng principal của certificate trong mTLS để ánh xạ identity, rồi áp allowlist đúng API resource. Không coi `CN=demo-client` tự là role.
+**Exercise 5 — Authentication vs. authorization:** Use the mTLS certificate principal to map an identity, then apply an API resource allowlist. Never treat `CN=demo-client` itself as a role.
 
-**Bài 6 — Unicode body:** Gửi payload tiếng Việt có emoji qua HttpClient; so body sau HTTPS round-trip.
+**Exercise 6 — Unicode body:** Send a Vietnamese payload with emoji via `HttpClient`; verify the body after the HTTPS round-trip.
 
-**Bài 7 — Bounded body:** Thay đoạn readNBytes(1024) ở demo bằng `MAX+1` và trả 413 khi vượt MAX; test 4095, 4096 và 4097 bytes, thêm timeout.
+**Exercise 7 — Bounded body:** Replace `readNBytes(1024)` in the demo with `MAX+1` and return 413 when `MAX` is exceeded; test 4095, 4096, and 4097 bytes and add timeouts.
 
-**Bài 8 — Key rotation:** Tạo server cert thứ hai có SAN đúng, diễn tập cập nhật truststore/SSLContext và đối chiếu client cũ/mới.
+**Exercise 8 — Key rotation:** Generate a second server cert with a valid SAN, rehearse updating the truststore/`SSLContext`, and compare old vs. new clients.
 
-**Bài 9 — HTTP vs TLS error:** Gửi GET đến /secure sau TLS handshake thành công (405), rồi client không tin server cert (lỗi TLS không có HTTP status).
+**Exercise 9 — HTTP vs. TLS error:** Send a GET to `/secure` after a successful TLS handshake (405), then test a client not trusting the server cert (TLS failure with no HTTP status).
 
-**Bài 10 — Edge TLS:** Vẽ client→gateway→backend, xác định các hop nào đã mã hóa, nơi giải mã bytes và nơi cần client/service identity.
+**Exercise 10 — Edge TLS:** Diagram client→gateway→backend, identifying which hops are encrypted, where bytes are decrypted, and where client/service identity is needed.
 
-## 15. Câu hỏi ôn tập
+## 15. Review Questions
 
-**1. HttpsServer thuộc module nào?** `jdk.httpserver`.
+**1. Which module does `HttpsServer` belong to?** `jdk.httpserver`.
 
-**2. SSLContext.getInstance("TLS") có private key server chưa?** Chưa, cần `init` với KeyManagers phù hợp.
+**2. Does `SSLContext.getInstance("TLS")` already contain the server's private key?** No, it must be initialized via `init` with proper `KeyManagers`.
 
-**3. Vì sao không đưa private key vào truststore client?** Client chỉ cần trust certificate/CA, không được sở hữu private key server.
+**3. Why never put the private key in the client's truststore?** The client only needs to trust the certificate/CA, never possess the server's private key.
 
-**4. KeyManagerFactory dùng làm gì?** Cung cấp identity key/certificate material cho TLS endpoint.
+**4. What is `KeyManagerFactory` used for?** Providing identity key/certificate material for a TLS endpoint.
 
-**5. TrustManagerFactory dùng làm gì?** Xác minh certificate của peer theo trust anchors.
+**5. What is `TrustManagerFactory` used for?** Verifying the peer's certificate against trust anchors.
 
-**6. PKCS12 còn hiện hành không?** Có, kiểu keystore chuẩn được Java SE 26 hỗ trợ.
+**6. Is PKCS12 still current?** Yes, it is the standard keystore type supported in Java SE 26.
 
-**7. API đúng để cấu hình HttpsServer TLS parameters?** `HttpsConfigurator.configure` tạo `SSLParameters` và gọi `HttpsParameters.setSSLParameters`.
+**7. What is the right API to configure `HttpsServer` TLS parameters?** Inside `HttpsConfigurator.configure`, construct `SSLParameters` and call `HttpsParameters.setSSLParameters`.
 
-**8. Vì sao không gọi HttpsParameters.setProtocols?** Deprecated từ JDK23; dùng `SSLParameters.setProtocols`.
+**8. Why avoid calling `HttpsParameters.setProtocols`?** Deprecated since JDK 23; use `SSLParameters.setProtocols`.
 
-**9. TLSv1.2 và TLSv1.3 được Java SE 26 hỗ trợ?** Có, theo SSLContext Javadoc.
+**9. Are TLSv1.2 and TLSv1.3 supported by Java SE 26?** Yes, per the `SSLContext` Javadoc.
 
-**10. Tại sao SAN quan trọng?** Hostname/IP trong URL phải khớp tên trong certificate.
+**10. Why does SAN matter?** The hostname/IP in the URL must match the names inside the certificate.
 
-**11. Trust-all có phải cách xử lý selfsigned test không?** Không. Pin đúng cert test trong truststore.
+**11. Is trust-all the right way to handle self-signed tests?** No. Pin the specific test cert in the truststore.
 
-**12. Server một chiều có nhất thiết biết client certificate không?** Không; `getPeerPrincipal` có thể ném `SSLPeerUnverifiedException`.
+**12. Does a one-way server necessarily know the client certificate?** No; `getPeerPrincipal` can throw `SSLPeerUnverifiedException`.
 
-**13. mTLS cần gì ngoài HTTPS?** Client identity KeyManager và server TrustManager, `setNeedClientAuth(true)`.
+**13. What does mTLS require beyond HTTPS?** Client identity `KeyManager` and server `TrustManager`, plus `setNeedClientAuth(true)`.
 
-**14. setWantClientAuth có bắt buộc client cert?** Không.
+**14. Does `setWantClientAuth` mandate a client cert?** No.
 
-**15. Có thể có HTTP 401 khi TLS handshake fail không?** Thường không; handshake fail trước HTTP handler.
+**15. Do you usually get HTTP 401 when the TLS handshake fails?** Usually no; the handshake fails before the HTTP handler runs.
 
-**16. getSSLSession().getProtocol() là HTTP version?** Không, đó là TLS protocol.
+**16. Is `getSSLSession().getProtocol()` the HTTP version?** No, it is the TLS protocol.
 
-**17. HTTPS có tự chặn body lớn?** Không; cần body/connection/time/resource limits.
+**17. Does HTTPS automatically block oversized bodies?** No; body/connection/time/resource limits are still required.
 
-**18. mTLS certificate hợp lệ có thay authorization?** Không, phải map principal và kiểm tra quyền.
+**18. Does a valid mTLS certificate replace authorization?** No; map the principal and enforce permissions.
 
-**19. Đổi server.p12 trên disk có auto reload SSLContext?** Không nên giả định, cần explicit rotation plan.
+**19. Does replacing `server.p12` on disk auto-reload `SSLContext`?** Do not assume so; an explicit rotation plan is needed.
 
-**20. 31/31 test pass có đủ chứng minh production-safe?** Không; bài chỉ kiểm tra các tình huống được test.
+**20. Does 31/31 passing tests prove production safety?** No; the lesson only verifies the tested scenarios.
 
-## Tài liệu chính thức còn hiệu lực
+## Current Official Documentation
 
-- [Oracle Java SE 26 — HttpsServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): TLS server cần HttpsConfigurator và các lifecycle APIs.
-- [Oracle Java SE 26 — HttpsConfigurator](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsConfigurator.html): configure theo connection và SSLParameters.
-- [Oracle Java SE 24 — HttpsParameters](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsParameters.html): các methods deprecated từ JDK 23.
-- [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): init key/trust managers, TLS 1.2/1.3.
-- [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): protocols, cipher, client-auth.
-- [Oracle Java SE 26 — HttpsExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsExchange.html): SSLSession phía server.
+- [Oracle Java SE 26 — HttpsServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html): TLS server requiring `HttpsConfigurator` and lifecycle APIs.
+- [Oracle Java SE 26 — HttpsConfigurator](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsConfigurator.html): per-connection configuration and `SSLParameters`.
+- [Oracle Java SE 24 — HttpsParameters](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsParameters.html): methods deprecated since JDK 23.
+- [Oracle Java SE 26 — SSLContext](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLContext.html): initializing key/trust managers, TLS 1.2/1.3.
+- [Oracle Java SE 26 — SSLParameters](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): protocols, ciphers, client-auth.
+- [Oracle Java SE 26 — HttpsExchange](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsExchange.html): server-side `SSLSession`.
 - [Oracle Java SE 26 — SSLSession](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSession.html): negotiated protocol/cipher, peer principal.
-- [Oracle Java SE 26 — KeyStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): PKCS12/PrivateKeyEntry.
+- [Oracle Java SE 26 — KeyStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): PKCS12/`PrivateKeyEntry`.
 - [Oracle Java SE 26 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): TLS identity.
 - [Oracle Java SE 26 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): TLS trust.
 - [Oracle Java SE 26 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/26/security/java-secure-socket-extension-jsse-reference-guide.html): TLS/hostname/certificate security.
-- [Oracle Java SE 26 — Security Properties File](https://docs.oracle.com/en/java/javase/26/security/security-properties-file.html): TLS disabledAlgorithms.
+- [Oracle Java SE 26 — Security Properties File](https://docs.oracle.com/en/java/javase/26/security/security-properties-file.html): TLS `disabledAlgorithms`.
 - [Oracle Java SE 26 — HttpClient](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): Java HTTPS client.
 - [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): contexts, executor, stop.
 - [Oracle Java SE 26 — keytool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html): X.509/PKCS12 test certificates.
 
-**Ghi nhớ:** `HttpsServer` cần **PKCS12 private key/cert → KeyManagerFactory → SSLContext.init → HttpsConfigurator → SSLParameters**. Client phải **TrustManager + hostname/SAN verification**; mTLS còn cần **server TrustManager cho client cert** và `SSLParameters.setNeedClientAuth(true)`. Không dùng deprecated setters trực tiếp trên HttpsParameters, không trust-all hoặc bỏ xác minh hostname. TLS bảo vệ kết nối chứ không thay HTTP authentication/authorization, body limits hay certificate lifecycle. Bài demo Java 17+ đã thử HTTPS một chiều và mTLS qua loopback với **31/31 assertions PASS**.
+**Takeaway:** `HttpsServer` requires **PKCS12 private key/cert → `KeyManagerFactory` → `SSLContext.init` → `HttpsConfigurator` → `SSLParameters`**. Clients must enforce **`TrustManager` + hostname/SAN verification**; mTLS additionally requires a **server `TrustManager` for client certs** and `SSLParameters.setNeedClientAuth(true)`. Never call deprecated setters directly on `HttpsParameters`, never use trust-all, and never skip hostname verification. TLS protects the transport rather than replacing HTTP authentication/authorization, body limits, or certificate lifecycles. The Java 17+ demo verified both one-way HTTPS and mTLS over loopback with **31/31 assertions PASS**.

@@ -1,28 +1,28 @@
-# Phân biệt lớp bao PEM với cấu trúc dữ liệu khóa hoặc chứng chỉ bên trong
+# Distinguishing the PEM Wrapper from Inner Key or Certificate Data Structures
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Trong các hệ thống Java tích hợp TLS, chữ ký số, xác thực client hoặc PKI doanh nghiệp, khóa và chứng chỉ thường được trao đổi dưới dạng tệp có phần mở rộng `.pem`, `.crt`, `.cer` hoặc `.key`. Một chuỗi bắt đầu bằng `-----BEGIN CERTIFICATE-----` trông giống một định dạng dữ liệu hoàn chỉnh, nhưng thực tế nó gồm nhiều lớp khác nhau.
+In Java systems integrating TLS, digital signatures, client authentication, or enterprise PKI, keys and certificates are often exchanged as files with `.pem`, `.crt`, `.cer`, or `.key` extensions. A string beginning with `-----BEGIN CERTIFICATE-----` looks like a single complete data format, yet in practice it consists of multiple distinct layers.
 
-**PEM (Privacy-Enhanced Mail)** là lớp biểu diễn văn bản để vận chuyển dữ liệu nhị phân. Phần thân PEM thường là Base64 của một cấu trúc nhị phân như ASN.1 DER. Cấu trúc bên trong mới mô tả đối tượng mật mã cụ thể: chứng chỉ X.509, SubjectPublicKeyInfo, khóa riêng PKCS #8, CRL hoặc một cấu trúc PKCS/CMS khác.
+**PEM (Privacy-Enhanced Mail)** is a text representation layer for transporting binary data. The PEM body is typically Base64 of a binary structure such as ASN.1 DER. It is the inner structure that describes the specific cryptographic object: an X.509 certificate, SubjectPublicKeyInfo, a PKCS #8 private key, a CRL, or another PKCS/CMS structure.
 
-Nếu chỉ nhìn nhãn PEM, ta có thể nhầm một khóa riêng PKCS #8 với khóa riêng RSA PKCS #1, hoặc nhầm một chứng chỉ X.509 với một yêu cầu ký chứng chỉ PKCS #10. Những cấu trúc này có thể cùng được bọc trong PEM nhưng không thể thay thế cho nhau.
+Looking only at the PEM label can lead to mistaking a PKCS #8 private key for a PKCS #1 RSA private key, or mistaking an X.509 certificate for a PKCS #10 certificate signing request. These structures can all be wrapped in PEM, yet they are not interchangeable.
 
-Bài **Phân biệt lớp bao PEM với cấu trúc dữ liệu khóa hoặc chứng chỉ bên trong**, thuộc chương **Mã hóa PEM** của lộ trình **JAVA_VERSION_JAVA25**, tập trung vào:
+The lesson **Distinguishing the PEM Wrapper from Inner Key or Certificate Data Structures**, belonging to the **PEM Encodings** chapter of the **JAVA_VERSION_JAVA25** track, focuses on:
 
-1. Cấu trúc văn bản PEM: BEGIN/END label và Base64.
-2. Quan hệ giữa PEM, ASN.1, DER và các chuẩn PKCS/X.509.
-3. Ý nghĩa của các nhãn `CERTIFICATE`, `PUBLIC KEY`, `PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`.
-4. Phân biệt PKCS #8, PKCS #1, SEC1, SubjectPublicKeyInfo và X.509 Certificate.
-5. Dùng API PEMDecoder, PEMEncoder, DEREncodable và PEMRecord của Java 25.
-6. Xác định điều gì được decoder phân tích và điều gì vẫn cần kiểm tra bảo mật ở tầng ứng dụng.
-7. Nhận biết thay đổi API qua JDK 26, 27 và JDK 28.
+1. PEM text structure: BEGIN/END labels and Base64.
+2. Relationships between PEM, ASN.1, DER, and PKCS/X.509 standards.
+3. Meanings of the `CERTIFICATE`, `PUBLIC KEY`, `PRIVATE KEY`, and `ENCRYPTED PRIVATE KEY` labels.
+4. Distinguishing PKCS #8, PKCS #1, SEC1, SubjectPublicKeyInfo, and X.509 Certificates.
+5. Using Java 25's `PEMDecoder`, `PEMEncoder`, `DEREncodable`, and `PEMRecord` APIs.
+6. Determining what the decoder parses and what still requires application-level security verification.
+7. Recognizing API changes across JDK 26, 27, and JDK 28.
 
-**Phạm vi phiên bản:** ví dụ API trong bài dùng JDK 25 và **JEP 470 – PEM Encodings (Preview)**. API này cần bật preview trong Java 25. Tại ngày 27/11/2026, JDK 27 vẫn có preview lần thứ ba; JEP 542 đã hoàn thiện API trong nhánh JDK 28 Early Access. Phần lịch sử phiên bản sẽ phân biệt chính xác các tên API để không trộn source code giữa các release.
+**Version scope:** API examples in this lesson use JDK 25 and **JEP 470 – PEM Encodings (Preview)**. This API requires enabling preview in Java 25. As of 2026-11-27, JDK 27 still holds the third preview; JEP 542 finalized the API in the JDK 28 Early Access branch. The version history section distinguishes exact API names so source code is not mixed across releases.
 
-## 2. PEM là lớp bao văn bản, không phải cấu trúc khóa
+## 2. PEM Is a Text Wrapper, Not a Key Structure
 
-Một khối PEM thường có dạng:
+A PEM block typically takes the form:
 
 ~~~text
 -----BEGIN CERTIFICATE-----
@@ -30,15 +30,15 @@ MIIB...Base64-encoded-data...==
 -----END CERTIFICATE-----
 ~~~
 
-Khối này gồm ba phần:
+This block comprises three parts:
 
-| Phần | Vai trò |
+| Part | Role |
 | --- | --- |
-| **BEGIN label** | Cho biết loại dữ liệu mà khối PEM tuyên bố chứa. |
-| **Base64 body** | Chuyển byte nhị phân thành ký tự ASCII để dễ lưu trữ và trao đổi. |
-| **END label** | Đóng khối; label phải tương ứng với label mở theo quy tắc định dạng. |
+| **BEGIN label** | States the type of data the PEM block claims to contain. |
+| **Base64 body** | Converts binary bytes into ASCII characters for easy storage and exchange. |
+| **END label** | Closes the block; the label must match the opening label per formatting rules. |
 
-Có thể hình dung luồng dữ liệu như sau:
+The data flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
@@ -46,120 +46,120 @@ flowchart TD
     B --> C["ASN.1 structure encoded as DER"]
     C --> D["Base64 text"]
     D --> E["PEM BEGIN label + body + END label"]
-    E --> F["File, email, config hoặc secret store"]
+    E --> F["File, email, config, or secret store"]
     F --> G["PEM decoder"]
     G --> H["Base64 decode"]
     H --> I["Binary ASN.1 payload"]
-    I --> J["Parse thành key / certificate / CRL"]
+    I --> J["Parse into key / certificate / CRL"]
 ~~~
 
-**PEM không tự mô tả toàn bộ cấu trúc mật mã.** Label là gợi ý loại cấu trúc được mong đợi; Base64 chỉ mã hóa biểu diễn byte. Muốn biết bên trong có trường nào, thuật toán nào, public key thuộc loại gì hoặc certificate do ai ký, phải phân tích payload theo chuẩn tương ứng.
+**PEM does not describe the entire cryptographic structure itself.** The label hints at the expected structure type; Base64 merely encodes the byte representation. To determine what fields are inside, which algorithm is used, what type of public key it is, or who signed a certificate, the payload must be parsed according to the corresponding standard.
 
-PEM cũng không tự mã hóa bí mật, không ký dữ liệu và không xác minh nguồn gốc. Bất kỳ ai cũng có thể Base64-encode một chuỗi byte rồi đặt nó giữa hai dòng BEGIN/END.
+PEM also does not encrypt secrets, sign data, or verify origin on its own. Anyone can Base64-encode a byte sequence and place it between two BEGIN/END lines.
 
-## 3. ASN.1 và DER nằm ở lớp bên trong
+## 3. ASN.1 and DER Sit at the Inner Layer
 
-Nhiều cấu trúc khóa và chứng chỉ trong hệ sinh thái PKI được mô tả bằng **ASN.1 (Abstract Syntax Notation One)**. ASN.1 định nghĩa cấu trúc dữ liệu độc lập với ngôn ngữ lập trình, ví dụ một Certificate có trường issuer, subject, validity, subject public key và chữ ký.
+Many key and certificate structures in the PKI ecosystem are described using **ASN.1 (Abstract Syntax Notation One)**. ASN.1 defines data structures independently of programming languages—for example, a Certificate having issuer, subject, validity, subject public key, and signature fields.
 
-ASN.1 là mô hình mô tả dữ liệu; nó không phải một chuỗi byte duy nhất. Muốn truyền cấu trúc ASN.1 thành byte cần một quy tắc mã hóa:
+ASN.1 is a data description model; it is not a single fixed byte sequence. Turning an ASN.1 structure into bytes requires an encoding rule:
 
-- **BER (Basic Encoding Rules):** họ quy tắc mã hóa ASN.1 linh hoạt.
-- **DER (Distinguished Encoding Rules):** tập con có tính canonical hơn của BER, quy định một cách biểu diễn chuẩn cho cấu trúc hợp lệ.
+- **BER (Basic Encoding Rules):** a flexible family of ASN.1 encoding rules.
+- **DER (Distinguished Encoding Rules):** a more canonical subset of BER, specifying a single canonical representation for valid structures.
 
-Nhiều định dạng khóa/chứng chỉ PKIX và PKCS sử dụng DER trong payload PEM. RFC 7468 mô tả textual encoding cho các cấu trúc PKIX, PKCS và CMS; một số cấu trúc cho phép BER, nhưng DER thường được ưu tiên để có biểu diễn ổn định.
+Many PKIX and PKCS key/certificate formats use DER inside PEM payloads. RFC 7468 describes textual encodings for PKIX, PKCS, and CMS structures; some structures allow BER, but DER is generally preferred for a deterministic representation.
 
 ~~~text
 PEM text
   └── Base64 decode
-        └── DER bytes (thường gặp)
+        └── DER bytes (common)
               └── ASN.1 value
                     └── Certificate / SubjectPublicKeyInfo /
                         PrivateKeyInfo / EncryptedPrivateKeyInfo ...
 ~~~
 
-### DER không phải Base64
+### DER Is Not Base64
 
-Base64 là lớp biểu diễn byte thành ký tự. DER là cách mã hóa một giá trị ASN.1 thành byte. Có thể Base64-encode bất kỳ byte nào, kể cả dữ liệu không phải DER. Vì vậy:
+Base64 is a layer representing bytes as characters. DER is how an ASN.1 value is encoded into bytes. Any bytes can be Base64-encoded, including non-DER data. Therefore:
 
-- Base64 decode thành công không chứng minh payload là DER hợp lệ.
-- DER parse thành công không chứng minh certificate đáng tin cậy.
-- Certificate parse thành công không chứng minh certificate hợp lệ cho hostname hoặc mục đích sử dụng.
+- Successful Base64 decoding does not prove the payload is valid DER.
+- Successful DER parsing does not prove the certificate is trustworthy.
+- Successful certificate parsing does not prove the certificate is valid for a hostname or intended usage.
 
-Mỗi lớp cần được kiểm tra bằng parser và quy trình xác thực phù hợp.
+Each layer must be checked with the appropriate parser and validation workflow.
 
-## 4. Ý nghĩa của PEM label
+## 4. Meaning of the PEM Label
 
-Các label phổ biến theo RFC 7468:
+Common labels per RFC 7468:
 
-| PEM label | Loại cấu trúc bên trong | Chuẩn thường liên quan |
+| PEM label | Inner structure type | Commonly related standard |
 | --- | --- | --- |
-| `CERTIFICATE` | Chứng chỉ X.509 | X.509 / RFC 5280 |
+| `CERTIFICATE` | X.509 certificate | X.509 / RFC 5280 |
 | `PUBLIC KEY` | SubjectPublicKeyInfo (SPKI) | X.509 / RFC 5280 |
-| `PRIVATE KEY` | PrivateKeyInfo hoặc OneAsymmetricKey không mã hóa | PKCS #8 / RFC 5208, RFC 5958 |
+| `PRIVATE KEY` | Unencrypted PrivateKeyInfo or OneAsymmetricKey | PKCS #8 / RFC 5208, RFC 5958 |
 | `ENCRYPTED PRIVATE KEY` | EncryptedPrivateKeyInfo | PKCS #8 |
 | `X509 CRL` | Certificate Revocation List | X.509 / RFC 5280 |
 | `CERTIFICATE REQUEST` | CertificationRequest | PKCS #10 / RFC 2986 |
-| `PKCS7` hoặc `CMS` | Cấu trúc SignedData/ContentInfo tương ứng | PKCS #7 / CMS |
+| `PKCS7` or `CMS` | Corresponding SignedData/ContentInfo structure | PKCS #7 / CMS |
 
-Label là định danh textual theo quy ước của loại payload. Nó không phải thuật toán mã hóa, không phải tên Java class và không chứng minh payload thực sự phù hợp với label.
+The label is a conventional textual identifier of the payload type. It is not an encryption algorithm, not a Java class name, and not proof that the payload actually matches the label.
 
-### Label chuẩn và label lịch sử
+### Standard Labels and Historical Labels
 
-Đối với chứng chỉ, RFC 7468 yêu cầu generator dùng label **`CERTIFICATE`**. Các label cũ như `X509 CERTIFICATE` hoặc `X.509 CERTIFICATE` đã xuất hiện trong một số công cụ. Parser có thể hỗ trợ chúng để tương thích, nhưng ứng dụng mới nên tạo label chuẩn.
+For certificates, RFC 7468 requires generators to use the **`CERTIFICATE`** label. Legacy labels such as `X509 CERTIFICATE` or `X.509 CERTIFICATE` appeared in some tools. Parsers may support them for compatibility, but new applications should emit the standard label.
 
-Đừng tự đổi label bằng cách sửa text. Ví dụ, đổi `BEGIN RSA PRIVATE KEY` thành `BEGIN PRIVATE KEY` không chuyển payload PKCS #1 thành PKCS #8; chỉ thay chữ trên lớp ngoài mà không thay cấu trúc ASN.1 bên trong.
+Do not alter labels by editing text manually. For example, changing `BEGIN RSA PRIVATE KEY` to `BEGIN PRIVATE KEY` does not convert a PKCS #1 payload into PKCS #8; it only changes the outer text without modifying the inner ASN.1 structure.
 
-## 5. Phân biệt các dạng khóa riêng thường gặp
+## 5. Distinguishing Common Private Key Forms
 
-Một nguyên nhân phổ biến gây lỗi tích hợp là coi mọi file có chữ `PRIVATE KEY` là cùng một cấu trúc.
+A common cause of integration errors is assuming all files containing `PRIVATE KEY` share the same structure.
 
-| Label | Cấu trúc bên trong | Mô tả |
+| Label | Inner structure | Description |
 | --- | --- | --- |
-| `PRIVATE KEY` | PKCS #8 `PrivateKeyInfo` hoặc RFC 5958 `OneAsymmetricKey` | Container tổng quát có algorithm identifier và private key bytes; có thể mang thêm public key trong dạng OneAsymmetricKey. |
-| `ENCRYPTED PRIVATE KEY` | PKCS #8 `EncryptedPrivateKeyInfo` | Container PKCS #8 chứa thuật toán mã hóa, tham số và dữ liệu private key đã mã hóa. |
-| `RSA PRIVATE KEY` | PKCS #1 `RSAPrivateKey` | Cấu trúc riêng cho khóa RSA, chứa các tham số RSA như modulus và private exponent. |
-| `EC PRIVATE KEY` | SEC 1 `ECPrivateKey` | Cấu trúc khóa riêng elliptic-curve theo SEC 1, không phải PKCS #8. |
+| `PRIVATE KEY` | PKCS #8 `PrivateKeyInfo` or RFC 5958 `OneAsymmetricKey` | General container with algorithm identifier and private key bytes; can carry a public key as well in OneAsymmetricKey form. |
+| `ENCRYPTED PRIVATE KEY` | PKCS #8 `EncryptedPrivateKeyInfo` | PKCS #8 container holding encryption algorithm, parameters, and encrypted private key data. |
+| `RSA PRIVATE KEY` | PKCS #1 `RSAPrivateKey` | RSA-specific key structure containing RSA parameters such as modulus and private exponent. |
+| `EC PRIVATE KEY` | SEC 1 `ECPrivateKey` | Elliptic-curve private key structure per SEC 1, not PKCS #8. |
 
-### PKCS #8: container tổng quát
+### PKCS #8: General Container
 
-PKCS #8 không định nghĩa một thuật toán khóa duy nhất. Nó cung cấp cấu trúc để chứa private key cùng định danh thuật toán và tham số liên quan. Do đó một khóa RSA, EC hoặc một thuật toán khác có thể được biểu diễn trong cùng loại container PKCS #8.
+PKCS #8 does not define a single key algorithm. It provides a structure to hold a private key along with an algorithm identifier and associated parameters. Thus, an RSA, EC, or other algorithm key can be represented in the same PKCS #8 container type.
 
-### PKCS #1: cấu trúc riêng cho RSA
+### PKCS #1: RSA-Specific Structure
 
-`RSAPrivateKey` của PKCS #1 chứa trực tiếp các tham số toán học RSA. Nó không phải cấu trúc PKCS #8. Java API `PKCS8EncodedKeySpec` mong đợi dữ liệu PKCS #8, nên không thể chỉ lấy Base64 của `RSA PRIVATE KEY` rồi truyền nguyên vào `PKCS8EncodedKeySpec`.
+PKCS #1 `RSAPrivateKey` directly contains the mathematical RSA parameters. It is not a PKCS #8 structure. Java's `PKCS8EncodedKeySpec` API expects PKCS #8 data, so you cannot simply Base64-decode `RSA PRIVATE KEY` and pass it directly into `PKCS8EncodedKeySpec`.
 
-### SEC 1: cấu trúc riêng cho EC
+### SEC 1: EC-Specific Structure
 
-`ECPrivateKey` theo SEC 1 là cấu trúc khác với PKCS #8. Một số công cụ xuất file `EC PRIVATE KEY`; khả năng đọc trực tiếp phụ thuộc thư viện/provider. API PEM của JDK 25 liệt kê hỗ trợ chuẩn cho `PRIVATE KEY`, còn implementation note có thể hỗ trợ thêm `RSA PRIVATE KEY`; không nên giả định `EC PRIVATE KEY` được mọi JDK hỗ trợ.
+SEC 1 `ECPrivateKey` is a different structure from PKCS #8. Some tools export `EC PRIVATE KEY` files; direct reading support depends on the library/provider. The JDK 25 PEM API lists standard support for `PRIVATE KEY`, while implementation notes may additionally support `RSA PRIVATE KEY`; do not assume `EC PRIVATE KEY` is supported by every JDK.
 
-Nếu hệ thống yêu cầu PKCS #8, hãy chuyển đổi bằng công cụ hoặc provider đáng tin cậy và xác minh lại key sau chuyển đổi. Không sửa label bằng tay để giả lập chuyển đổi định dạng.
+If a system requires PKCS #8, convert using a trusted tool or provider and verify the key again after conversion. Never manually edit labels to fake a format conversion.
 
-## 6. Phân biệt PUBLIC KEY và RSA PUBLIC KEY
+## 6. Distinguishing PUBLIC KEY and RSA PUBLIC KEY
 
-Hai dạng sau cũng không đồng nghĩa:
+The following two forms are also not synonymous:
 
-| Label | Cấu trúc | Nội dung |
+| Label | Structure | Content |
 | --- | --- | --- |
-| `PUBLIC KEY` | X.509 SubjectPublicKeyInfo | AlgorithmIdentifier và BIT STRING chứa public-key data. |
-| `RSA PUBLIC KEY` | PKCS #1 `RSAPublicKey` | Cấu trúc RSA trực tiếp gồm modulus và public exponent. |
+| `PUBLIC KEY` | X.509 SubjectPublicKeyInfo | AlgorithmIdentifier and BIT STRING containing public-key data. |
+| `RSA PUBLIC KEY` | PKCS #1 `RSAPublicKey` | Direct RSA structure comprising modulus and public exponent. |
 
-SPKI có thể mô tả nhiều thuật toán public key, không chỉ RSA. AlgorithmIdentifier trong payload cho biết thuật toán và tham số liên quan.
+SPKI can describe many public key algorithms, not only RSA. The AlgorithmIdentifier inside the payload specifies the algorithm and associated parameters.
 
-Đây là lý do `X509EncodedKeySpec` thường được dùng cho dữ liệu `PUBLIC KEY`, còn dữ liệu PKCS #1 `RSA PUBLIC KEY` cần được chuyển đổi hoặc parse bằng API tương ứng. Không được mặc định mọi public-key PEM đều có cùng binary layout.
+This is why `X509EncodedKeySpec` is typically used for `PUBLIC KEY` data, whereas PKCS #1 `RSA PUBLIC KEY` data must be converted or parsed with a corresponding API. Do not assume all public-key PEMs share the same binary layout.
 
-## 7. CERTIFICATE không đồng nghĩa với PUBLIC KEY
+## 7. CERTIFICATE Is Not Synonymous with PUBLIC KEY
 
-Một certificate X.509 không chỉ là public key. Cấu trúc Certificate chứa:
+An X.509 certificate is more than a public key. A Certificate structure contains:
 
-- Phiên bản và serial number.
+- Version and serial number.
 - Signature algorithm identifier.
-- Issuer và Subject.
+- Issuer and Subject.
 - Validity period.
 - SubjectPublicKeyInfo.
-- Extensions, chẳng hạn Subject Alternative Name, Key Usage và Basic Constraints.
-- Chữ ký của issuer trên phần dữ liệu certificate.
+- Extensions, such as Subject Alternative Name, Key Usage, and Basic Constraints.
+- The issuer's signature over the certificate data.
 
-Public key nằm bên trong certificate tại trường SubjectPublicKeyInfo, nhưng certificate còn ràng buộc key đó với subject, issuer, thời hạn và các thuộc tính khác.
+The public key resides inside the certificate in the SubjectPublicKeyInfo field, but the certificate also binds that key to a subject, issuer, validity period, and other attributes.
 
 ~~~text
 -----BEGIN CERTIFICATE-----
@@ -178,23 +178,23 @@ Base64(DER(ASN.1 Certificate {
 -----END CERTIFICATE-----
 ~~~
 
-Khi Java `PEMDecoder` đọc `CERTIFICATE`, nó tạo `X509Certificate`. Việc parse thành công chỉ chứng minh dữ liệu có thể được biểu diễn thành object certificate; ứng dụng vẫn phải kiểm tra trust chain, validity, hostname, key usage, policy và revocation theo nhu cầu.
+When Java `PEMDecoder` reads `CERTIFICATE`, it creates an `X509Certificate`. Successful parsing only proves the data can be represented as a certificate object; the application must still verify trust chain, validity, hostname, key usage, policy, and revocation as required.
 
-## 8. CRL, CSR và bundle cũng có payload riêng
+## 8. CRL, CSR, and Bundles Also Have Distinct Payloads
 
 ### CRL
 
-`X509 CRL` chứa danh sách chứng chỉ bị thu hồi do CA phát hành. Java có `X509CRL` và `CertificateFactory` để xử lý CRL. CRL không phải certificate và cũng không phải danh sách public key.
+`X509 CRL` contains a list of revoked certificates issued by a CA. Java provides `X509CRL` and `CertificateFactory` for processing CRLs. A CRL is neither a certificate nor a list of public keys.
 
 ### CSR
 
-`CERTIFICATE REQUEST` thường chứa cấu trúc PKCS #10 CertificationRequest, bao gồm subject, SubjectPublicKeyInfo, attributes và chữ ký của người yêu cầu. CSR chưa phải certificate đã được CA cấp.
+`CERTIFICATE REQUEST` typically contains a PKCS #10 CertificationRequest structure, including subject, SubjectPublicKeyInfo, attributes, and the requester's signature. A CSR is not yet a certificate issued by a CA.
 
-Trong Java 25, `PEMRecord` có thể giữ loại PEM và Base64 payload cho một số loại mà JDK chưa có cryptographic class tương ứng, ví dụ PKCS #10. Việc có `PEMRecord` không đồng nghĩa JDK đã xác minh chữ ký CSR hoặc kiểm tra nội dung ASN.1.
+In Java 25, `PEMRecord` can hold the PEM type and Base64 payload for certain types lacking a corresponding JDK cryptographic class, such as PKCS #10. Having a `PEMRecord` does not mean the JDK verified the CSR signature or checked the ASN.1 contents.
 
-### Certificate bundle/chain
+### Certificate Bundle/Chain
 
-Một file PEM có thể chứa nhiều khối liên tiếp:
+A PEM file may contain multiple consecutive blocks:
 
 ~~~text
 -----BEGIN CERTIFICATE-----
@@ -208,58 +208,58 @@ Một file PEM có thể chứa nhiều khối liên tiếp:
 -----END CERTIFICATE-----
 ~~~
 
-Đây là nhiều đối tượng PEM độc lập được đặt trong cùng một file, không phải một certificate ASN.1 duy nhất. Thứ tự thường được tổ chức theo leaf rồi intermediate, nhưng ứng dụng vẫn phải xác định và xác thực chuỗi chứng chỉ thay vì tin vào thứ tự file.
+These are multiple independent PEM objects placed in the same file, not a single ASN.1 certificate. The order is typically organized from leaf to intermediate, but the application must still identify and validate the certificate chain rather than trusting the file order.
 
-## 9. PEM có mã hóa dữ liệu không?
+## 9. Does PEM Encrypt Data?
 
-**Không. Base64 không phải encryption.** Bất kỳ ai có file PEM không mã hóa đều có thể Base64 decode để lấy payload nhị phân.
+**No. Base64 is not encryption.** Anyone with an unencrypted PEM file can Base64-decode it to obtain the binary payload.
 
-| Dạng | Có bí mật không? | Ý nghĩa |
+| Form | Secret? | Meaning |
 | --- | --- | --- |
-| `BEGIN CERTIFICATE` | Không | Certificate vốn được phân phối công khai. |
-| `BEGIN PUBLIC KEY` | Không | Public key được thiết kế để chia sẻ. |
-| `BEGIN PRIVATE KEY` | Không | Private key ở dạng PKCS #8 không mã hóa; cần bảo vệ file và quyền truy cập. |
-| `BEGIN ENCRYPTED PRIVATE KEY` | Có lớp mã hóa khóa riêng | Payload là PKCS #8 EncryptedPrivateKeyInfo, dùng PBE và password/key để giải mã. |
+| `BEGIN CERTIFICATE` | No | Certificates are meant to be distributed publicly. |
+| `BEGIN PUBLIC KEY` | No | Public keys are designed to be shared. |
+| `BEGIN PRIVATE KEY` | No | Private key in unencrypted PKCS #8 form; file and access permissions must be protected. |
+| `BEGIN ENCRYPTED PRIVATE KEY` | Has private-key encryption layer | Payload is PKCS #8 EncryptedPrivateKeyInfo, using PBE and password/key for decryption. |
 
-Không thể kết luận private key được bảo vệ tốt chỉ bằng cách nhìn thấy label `ENCRYPTED PRIVATE KEY`. Cần xem thuật toán mã hóa, tham số, chất lượng password và chính sách lưu trữ.
+You cannot conclude a private key is well-protected merely by seeing the `ENCRYPTED PRIVATE KEY` label. You must evaluate the encryption algorithm, parameters, password strength, and storage policy.
 
-### Không dùng nhầm định dạng mã hóa private key lịch sử
+### Do Not Misuse Historical Private Key Encryption Formats
 
-Một số công cụ cũ xuất private key PEM với header phụ như:
+Some older tools export private key PEMs with extra headers such as:
 
 ~~~text
 Proc-Type: 4,ENCRYPTED
 DEK-Info: ...
 ~~~
 
-Đây là dạng mã hóa PEM lịch sử, không phải cấu trúc PKCS #8 `EncryptedPrivateKeyInfo` hiện đại. Không nên chọn dạng này cho thiết kế mới. Ưu tiên encrypted PKCS #8 theo thuật toán PBE được hỗ trợ và chính sách mật mã hiện hành; khi cần đọc file cũ, kiểm tra khả năng tương thích của provider/công cụ thay vì giả định API PEM mới xử lý mọi biến thể lịch sử.
+This is a historical PEM encryption format, not the modern PKCS #8 `EncryptedPrivateKeyInfo` structure. It should not be chosen for new designs. Prefer encrypted PKCS #8 with supported PBE algorithms and current cryptographic policies; when reading legacy files, check provider/tool compatibility rather than assuming the new PEM API handles all historical variants.
 
-## 10. Java 25 bổ sung API PEM nào?
+## 10. Which PEM APIs Does Java 25 Add?
 
-**JEP 470 – PEM Encodings (Preview)** giới thiệu API trong module `java.base`, package `java.security`:
+**JEP 470 – PEM Encodings (Preview)** introduces APIs in module `java.base`, package `java.security`:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `PEMDecoder` | Đọc PEM text hoặc InputStream và chuyển payload thành Java cryptographic object khi loại dữ liệu được hỗ trợ. |
-| `PEMEncoder` | Chuyển cryptographic object sang PEM text hoặc byte array. |
-| `DEREncodable` | Marker interface preview cho các Java security object có thể biểu diễn bằng DER. |
-| `PEMRecord` | Giữ type label, Base64 content và dữ liệu đứng trước khối PEM nếu có. |
-| `EncryptedPrivateKeyInfo` | Biểu diễn encrypted private key theo PKCS #8; JDK 25 bổ sung các API preview để mã hóa/giải mã bằng password hoặc key. |
+| `PEMDecoder` | Reads PEM text or InputStream and converts payload into a Java cryptographic object when the data type is supported. |
+| `PEMEncoder` | Converts a cryptographic object into PEM text or a byte array. |
+| `DEREncodable` | Preview marker interface for Java security objects representable in DER. |
+| `PEMRecord` | Holds the type label, Base64 content, and data preceding the PEM block if any. |
+| `EncryptedPrivateKeyInfo` | Represents an encrypted private key per PKCS #8; JDK 25 adds preview APIs to encrypt/decrypt with a password or key. |
 
-Các API này là preview trong Java 25. Cần bật preview khi biên dịch và chạy; không đưa source code Java 25 preview vào thư viện công khai mà không tính đến thay đổi chữ ký ở release sau.
+These APIs are preview in Java 25. Preview must be enabled at compile time and runtime; do not put Java 25 preview source code into public libraries without accounting for signature changes in later releases.
 
-Vì các lớp nằm trong module `java.base`, không cần thêm module ngoài JDK. Ví dụ biên dịch và chạy một chương trình dùng PEM API:
+Because the classes reside in module `java.base`, no external modules beyond the JDK are needed. Example compiling and running a program using the PEM API:
 
 ~~~bash
 javac --enable-preview --release 25 -d out src/PemDemo.java
 java --enable-preview -cp out PemDemo
 ~~~
 
-Compiler và runtime phải cùng dùng JDK 25. Chỉ bật `--enable-preview` ở bước biên dịch là chưa đủ. Với JDK 27, phải biên dịch theo release 27 và dùng API `BinaryEncodable`/`PEM`; với JDK 28 EA theo JEP 542, API đã final và không cần `--enable-preview`.
+Compiler and runtime must both use JDK 25. Enabling `--enable-preview` only at compile time is insufficient. For JDK 27, compile targeting release 27 and use `BinaryEncodable`/`PEM`; for JDK 28 EA per JEP 542, the API is finalized and does not require `--enable-preview`.
 
-## 11. Đọc PEM thành Java object bằng PEMDecoder
+## 11. Reading PEM into Java Objects with PEMDecoder
 
-Ví dụ đọc certificate, public key và private key:
+Example reading a certificate, public key, and private key:
 
 ~~~java
 import java.security.PrivateKey;
@@ -283,18 +283,18 @@ public final class ReadPemObjects {
 }
 ~~~
 
-Overload `decode(String, Class)` yêu cầu kiểu kết quả phù hợp với PEM label và payload. Ví dụ:
+The `decode(String, Class)` overload requests a result type matching the PEM label and payload. For example:
 
-- `CERTIFICATE` có thể decode thành `X509Certificate`.
-- `PUBLIC KEY` có thể decode thành `PublicKey`.
-- `PRIVATE KEY` có thể decode thành `PrivateKey`.
-- `ENCRYPTED PRIVATE KEY` khi chưa cấu hình giải mã sẽ trả `EncryptedPrivateKeyInfo`.
+- `CERTIFICATE` can be decoded into `X509Certificate`.
+- `PUBLIC KEY` can be decoded into `PublicKey`.
+- `PRIVATE KEY` can be decoded into `PrivateKey`.
+- `ENCRYPTED PRIVATE KEY`, when decryption is not configured, returns `EncryptedPrivateKeyInfo`.
 
-Nếu kiểu được yêu cầu không phù hợp với PEM content, decoder có thể ném `ClassCastException` hoặc lỗi decode. Không bắt exception rồi tiếp tục sử dụng object rỗng như thể dữ liệu đã hợp lệ.
+If the requested type does not match the PEM content, the decoder may throw `ClassCastException` or a decode error. Do not catch the exception and continue using a null or empty object as though the data were valid.
 
-### Dùng decode không chỉ định class
+### Using Decode Without Specifying a Class
 
-Khi chưa biết chính xác loại object, có thể nhận `DEREncodable` rồi phân nhánh:
+When the exact object type is unknown, you can receive `DEREncodable` and branch:
 
 ~~~java
 import java.security.DEREncodable;
@@ -313,23 +313,23 @@ if (decoded instanceof X509Certificate certificate) {
     System.out.println(privateKey.getAlgorithm());
 } else {
     throw new IllegalArgumentException(
-            "PEM type chưa được ứng dụng xử lý: " + decoded.getClass());
+            "PEM type not yet handled by application: " + decoded.getClass());
 }
 ~~~
 
-Trong code thực tế nên xử lý thêm `X509CRL`, `EncryptedPrivateKeyInfo` và `PEMRecord`. Không coi nhánh default là dữ liệu an toàn; nó có thể là một loại PEM hợp lệ nhưng ứng dụng chưa hỗ trợ.
+In production code, you should also handle `X509CRL`, `EncryptedPrivateKeyInfo`, and `PEMRecord`. Do not treat the `else`/default branch as safe data; it may be a valid PEM type that the application does not yet support.
 
-## 12. PEMRecord giúp giữ payload chưa có Java class
+## 12. PEMRecord Holds Payloads Without a Java Class
 
-Trong Java 25, `PEMRecord` biểu diễn một PEM block theo ba thành phần:
+In Java 25, `PEMRecord` represents a PEM block with three components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `type()` | Label, ví dụ `CERTIFICATE REQUEST`. |
-| `content()` | Base64 text, không gồm BEGIN/END. |
-| `leadingData()` | Byte dữ liệu văn bản xuất hiện trước PEM header trong input. |
+| `type()` | Label, e.g., `CERTIFICATE REQUEST`. |
+| `content()` | Base64 text, excluding BEGIN/END. |
+| `leadingData()` | Text data bytes appearing before the PEM header in the input. |
 
-Ví dụ đọc CSR thành record:
+Example reading a CSR into a record:
 
 ~~~java
 import java.security.PEMDecoder;
@@ -346,13 +346,13 @@ String samePayloadTypePem =
         PEMEncoder.of().encodeToString(request);
 ~~~
 
-`PEMRecord` là lớp giữ cấu trúc PEM tổng quát; nó không tự parse hoặc xác minh ASN.1 payload. API `PEMEncoder` khi mã hóa record sẽ dùng `type()` và `content()` để tạo header/body/footer; `leadingData()` không được đưa trở lại output.
+`PEMRecord` is a class holding general PEM structure; it does not automatically parse or validate the ASN.1 payload. When encoding the record, `PEMEncoder` uses `type()` and `content()` to generate the header/body/footer; `leadingData()` is not emitted back to the output.
 
-Một lưu ý an toàn: constructor `PEMRecord` không xác minh content có phải Base64 hợp lệ hay có khớp với type label không. Trường `leadingData` là `byte[]` và không được defensive-copy đầy đủ theo hợp đồng Java 25. Không dùng record này làm ranh giới xác thực cho dữ liệu không tin cậy.
+A safety note: the `PEMRecord` constructor does not verify whether `content` is valid Base64 or matches the `type` label. The `leadingData` field is a `byte[]` and is not fully defensively copied under the Java 25 contract. Do not use this record as a validation boundary for untrusted data.
 
-## 13. Tạo PEM từ Java object bằng PEMEncoder
+## 13. Creating PEM from Java Objects with PEMEncoder
 
-Ví dụ chuyển certificate và key thành text:
+Example converting certificates and keys into text:
 
 ~~~java
 import java.security.KeyPair;
@@ -381,18 +381,18 @@ public final class WritePemObjects {
 }
 ~~~
 
-Theo API Java 25:
+Per the Java 25 API:
 
-- `X509Certificate` được encode với label `CERTIFICATE`.
-- `PublicKey` được encode với label `PUBLIC KEY` và payload SubjectPublicKeyInfo.
-- `PrivateKey` được encode với label `PRIVATE KEY` và payload PKCS #8.
-- `KeyPair` được encode thành OneAsymmetricKey theo PKCS #8 v2.0 với label `PRIVATE KEY`.
+- `X509Certificate` is encoded with the `CERTIFICATE` label.
+- `PublicKey` is encoded with the `PUBLIC KEY` label and SubjectPublicKeyInfo payload.
+- `PrivateKey` is encoded with the `PRIVATE KEY` label and PKCS #8 payload.
+- `KeyPair` is encoded as PKCS #8 v2.0 OneAsymmetricKey with the `PRIVATE KEY` label.
 
-Không phải mọi `PrivateKey` đều exportable. Một khóa nằm trong HSM hoặc provider chỉ cho phép thao tác ký có thể trả `null` từ `getEncoded()` hoặc không hỗ trợ xuất dữ liệu. PEMEncoder không thể biến một key không exportable thành PEM; giữ key trong provider/HSM và dùng API ký phù hợp.
+Not every `PrivateKey` is exportable. A key residing in an HSM or a signing-only provider may return `null` from `getEncoded()` or disallow exporting data. `PEMEncoder` cannot turn a non-exportable key into PEM; keep the key inside the provider/HSM and use the appropriate signing API.
 
-## 14. Mã hóa private key thành ENCRYPTED PRIVATE KEY
+## 14. Encrypting a Private Key into ENCRYPTED PRIVATE KEY
 
-JDK 25 cho phép cấu hình encoder để mã hóa private key bằng password:
+JDK 25 allows configuring an encoder to encrypt a private key with a password:
 
 ~~~java
 import java.security.PrivateKey;
@@ -411,15 +411,15 @@ static String encodeEncryptedPrivateKey(
 }
 ~~~
 
-Kết quả là PEM có label `ENCRYPTED PRIVATE KEY`, chứa ASN.1 `EncryptedPrivateKeyInfo` theo PKCS #8. Trong JDK 25, `withEncryption(char[])` dùng thuật toán mã hóa mặc định của runtime. Thuộc tính bảo mật `jdk.epkcs8.defaultAlgorithm` xác định thuật toán mặc định; tham số mặc định phụ thuộc provider.
+The result is a PEM with the `ENCRYPTED PRIVATE KEY` label, containing PKCS #8 ASN.1 `EncryptedPrivateKeyInfo`. In JDK 25, `withEncryption(char[])` uses the runtime's default encryption algorithm. The security property `jdk.epkcs8.defaultAlgorithm` determines the default algorithm; default parameters depend on the provider.
 
-Nếu cần chỉ định thuật toán PBE hoặc tham số rõ ràng, dùng API preview `EncryptedPrivateKeyInfo.encryptKey(...)` với `AlgorithmParameterSpec` và provider phù hợp, sau đó đưa object trả về cho PEMEncoder. Cần chọn thuật toán, iteration/cost và tham số dựa trên chính sách bảo mật hiện hành; không tự đặt một con số hoặc thuật toán cũ chỉ để làm ví dụ.
+If you need to specify an explicit PBE algorithm or parameters, use the preview API `EncryptedPrivateKeyInfo.encryptKey(...)` with an `AlgorithmParameterSpec` and appropriate provider, then pass the returned object to `PEMEncoder`. Choose the algorithm, iteration/cost, and parameters based on current security policies; never pick an arbitrary number or legacy algorithm just for illustration.
 
-`char[]` cho phép xóa bản sao do ứng dụng sở hữu sau khi dùng, nhưng không thể bảo đảm mọi bản sao nội bộ của provider/JVM bị xóa tức thì. Không ghi password vào log, command line, source control hoặc cấu hình công khai.
+`char[]` allows clearing the application-owned copy after use, but cannot guarantee every internal copy held by the provider/JVM is cleared immediately. Never write passwords into logs, command lines, source control, or public configurations.
 
-## 15. Giải mã ENCRYPTED PRIVATE KEY
+## 15. Decoding ENCRYPTED PRIVATE KEY
 
-Có thể cấu hình decoder bằng password:
+The decoder can be configured with a password:
 
 ~~~java
 import java.security.PEMDecoder;
@@ -438,19 +438,19 @@ static PrivateKey decodeEncryptedPrivateKey(
 }
 ~~~
 
-`withDecryption` trả một decoder mới được cấu hình để giải mã private key. Decoder cũng có thể đọc PEM không mã hóa. Nếu không cấu hình decryption, `ENCRYPTED PRIVATE KEY` được trả về dưới dạng `EncryptedPrivateKeyInfo`; ứng dụng có thể giải mã object đó bằng password/key và API tương ứng.
+`withDecryption` returns a new decoder configured to decrypt private keys. The decoder can also read unencrypted PEMs. If decryption is not configured, `ENCRYPTED PRIVATE KEY` is returned as `EncryptedPrivateKeyInfo`; the application can decrypt that object using the password/key and the corresponding API.
 
-Không nhầm ba bước:
+Do not confuse the three steps:
 
-1. PEM decoder loại bỏ lớp text/Base64 và parse cấu trúc PKCS #8.
-2. PBE decrypt giải mã nội dung private key bằng password hoặc encryption key.
-3. KeyFactory/provider chuyển encoded key material thành `PrivateKey` dùng được.
+1. The PEM decoder strips the text/Base64 layer and parses the PKCS #8 structure.
+2. PBE decryption decrypts the private key content using the password or encryption key.
+3. `KeyFactory`/provider turns the encoded key material into a usable `PrivateKey`.
 
-Sai password, sai thuật toán, payload hỏng hoặc provider không hỗ trợ có thể gây lỗi giải mã. Không thử lần lượt nhiều password trong một vòng lặp không giới hạn; hãy áp dụng chính sách xác thực và audit phù hợp.
+A wrong password, wrong algorithm, corrupted payload, or unsupported provider can cause a decryption error. Do not try multiple passwords sequentially in an unrestricted loop; apply appropriate authentication and audit policies.
 
-## 16. Provider và loại PEM được hỗ trợ
+## 16. Providers and Supported PEM Types
 
-PEMDecoder dùng `KeyFactory` và `CertificateFactory` để tạo Java cryptographic object. Trong Java 25, có thể chỉ định provider:
+`PEMDecoder` uses `KeyFactory` and `CertificateFactory` to construct Java cryptographic objects. In Java 25, a provider can be specified:
 
 ~~~java
 import java.security.PEMDecoder;
@@ -460,7 +460,7 @@ import java.security.cert.X509Certificate;
 
 Provider provider = Security.getProvider("SUN");
 if (provider == null) {
-    throw new IllegalStateException("Provider không khả dụng");
+    throw new IllegalStateException("Provider unavailable");
 }
 
 PEMDecoder decoder = PEMDecoder.of().withFactory(provider);
@@ -468,11 +468,11 @@ X509Certificate certificate =
         decoder.decode(certificatePem, X509Certificate.class);
 ~~~
 
-Chỉ định provider hữu ích khi môi trường yêu cầu provider cụ thể, nhưng làm giảm tính linh hoạt nếu tên provider không có ở runtime khác. Chỉ yêu cầu provider riêng khi biết chắc provider đó được cài đặt và cấu hình.
+Specifying a provider is useful when the environment requires a particular provider, but reduces portability if that provider name is absent in another runtime. Require a specific provider only when you know for sure that provider is installed and configured.
 
-### Các loại PEM được JDK 25 hỗ trợ
+### PEM Types Supported by JDK 25
 
-Theo Java SE 25 API, decoder ánh xạ các loại phổ biến:
+Per the Java SE 25 API, the decoder maps common types:
 
 | PEM type | Java object |
 | --- | --- |
@@ -480,172 +480,172 @@ Theo Java SE 25 API, decoder ánh xạ các loại phổ biến:
 | `X509 CRL` | `X509CRL` |
 | `PUBLIC KEY` | `PublicKey` |
 | `PRIVATE KEY` | `PrivateKey` |
-| `ENCRYPTED PRIVATE KEY` | `EncryptedPrivateKeyInfo`, hoặc `PrivateKey` khi cấu hình decryption |
-| Loại khác không có Java class tương ứng | `PEMRecord` |
+| `ENCRYPTED PRIVATE KEY` | `EncryptedPrivateKeyInfo`, or `PrivateKey` when decryption is configured |
+| Other types without a corresponding Java class | `PEMRecord` |
 
-Implementation của JDK 25 còn ghi nhận hỗ trợ thêm `X509 CERTIFICATE`, `X.509 CERTIFICATE`, `CRL` và `RSA PRIVATE KEY`. Đây là implementation note; không nên xem mọi alias đó là bảo đảm liên thông cho tất cả JDK/provider.
+The JDK 25 implementation also notes additional support for `X509 CERTIFICATE`, `X.509 CERTIFICATE`, `CRL`, and `RSA PRIVATE KEY`. This is an implementation note; do not treat all those aliases as an interoperability guarantee across every JDK/provider.
 
-Nếu decoder trả `PEMRecord`, điều đó chỉ cho biết API chưa ánh xạ payload sang Java cryptographic type. Ứng dụng cần parser phù hợp hoặc thư viện có hỗ trợ chuẩn tương ứng.
+If the decoder returns `PEMRecord`, it only indicates the API has not mapped the payload to a Java cryptographic type. The application needs a suitable parser or a library supporting the corresponding standard.
 
-## 17. PEM không thay thế xác thực certificate hoặc key
+## 17. PEM Does Not Replace Certificate or Key Validation
 
-Đọc PEM thành công không đồng nghĩa dữ liệu đáng tin cậy. Các bước kiểm tra phụ thuộc loại object:
+Successfully reading PEM does not mean the data is trustworthy. Verification steps depend on the object type:
 
-### Với X.509 certificate
+### For X.509 Certificates
 
-- Xác thực certificate path tới trust anchor được cấu hình.
-- Kiểm tra thời hạn `notBefore`/`notAfter`.
-- Kiểm tra hostname/SAN khi dùng TLS.
-- Kiểm tra Key Usage, Extended Key Usage và Basic Constraints.
-- Kiểm tra trạng thái thu hồi bằng CRL/OCSP nếu chính sách yêu cầu.
-- Kiểm tra thuật toán chữ ký và kích thước khóa theo policy.
+- Validate the certificate path up to a configured trust anchor.
+- Check `notBefore`/`notAfter` validity dates.
+- Check hostname/SAN when used for TLS.
+- Check Key Usage, Extended Key Usage, and Basic Constraints.
+- Check revocation status via CRL/OCSP if required by policy.
+- Check signature algorithms and key sizes against policy.
 
-### Với public/private key
+### For Public/Private Keys
 
-- Kiểm tra thuật toán và key size có được phép.
-- Nếu có key pair, xác nhận public key tương ứng private key bằng thao tác kiểm chứng phù hợp.
-- Bảo vệ private key bằng quyền file, secret manager hoặc HSM.
-- Không ghi private key, password hoặc encoded payload nhạy cảm vào log.
-- Không coi label là bằng chứng key thuộc người hoặc dịch vụ nào.
+- Check whether the algorithm and key size are allowed.
+- If a key pair is present, confirm the public key matches the private key using an appropriate verification operation.
+- Protect private keys using file permissions, secret managers, or HSMs.
+- Do not log private keys, passwords, or sensitive encoded payloads.
+- Do not treat labels as proof of which person or service owns a key.
 
-### Với CSR
+### For CSRs
 
-Kiểm tra chữ ký proof-of-possession của CSR và xác minh các subject/extension request theo chính sách CA. PEMRecord chỉ giữ dữ liệu; nó không thực hiện kiểm tra này.
+Verify the CSR's proof-of-possession signature and validate subject/extension requests per CA policy. `PEMRecord` only holds the data; it does not perform this check.
 
-## 18. Lỗi thường gặp khi phân tích PEM
+## 18. Common Errors When Parsing PEM
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `InvalidKeySpecException` khi tạo private key | Payload là PKCS #1/SEC1 nhưng code mong PKCS #8. | Xác định cấu trúc thực, chuyển đổi bằng công cụ/provider đáng tin cậy hoặc dùng parser tương ứng. |
-| `ClassCastException` từ PEMDecoder | Class yêu cầu không khớp label/payload. | Dùng đúng kiểu đích hoặc decode tổng quát rồi kiểm tra type. |
-| Decoder trả `PEMRecord` | Loại PEM chưa có Java class tương ứng. | Kiểm tra `type()` và dùng parser phù hợp; không giả định đã parse ASN.1. |
-| Decode certificate thành công nhưng TLS thất bại | Certificate không đúng hostname, chain thiếu hoặc trust anchor không phù hợp. | Xác thực path, SAN, validity và trust store. |
-| Sai password hoặc giải mã thất bại | Password sai, thuật toán/provider không hỗ trợ hoặc payload hỏng. | Kiểm tra nguồn password, PBE parameters và provider; không log secret. |
-| `PUBLIC KEY` không đọc được | Payload không phải SubjectPublicKeyInfo hoặc key algorithm chưa hỗ trợ. | Xác định cấu trúc inner payload và provider hỗ trợ. |
-| File có nhiều certificate nhưng chỉ lấy một | Một lần decode chỉ trả một đối tượng PEM. | Xử lý từng block riêng, giữ đúng thứ tự chain và xác thực đầy đủ. |
-| Đổi label nhưng vẫn parse lỗi | Label đã đổi nhưng cấu trúc ASN.1 không đổi. | Chuyển đổi payload thực sự, không sửa text label. |
-| File `.crt` bị hiểu sai là PEM | Phần mở rộng không xác định nội dung; file có thể là DER nhị phân. | Kiểm tra byte/file format trước khi chọn decoder. |
-| PEM parse được nhưng nội dung không đáng tin | Parse chỉ kiểm tra cú pháp/kiểu, không xác minh trust. | Thực hiện kiểm tra mật mã và chính sách ở tầng ứng dụng. |
+| `InvalidKeySpecException` when creating private key | Payload is PKCS #1/SEC1 while code expects PKCS #8. | Identify the actual structure, convert using a trusted tool/provider, or use a corresponding parser. |
+| `ClassCastException` from `PEMDecoder` | Requested class does not match label/payload. | Use the right target type or decode generally and inspect type. |
+| Decoder returns `PEMRecord` | PEM type has no corresponding Java class. | Check `type()` and use a suitable parser; do not assume ASN.1 was parsed. |
+| Certificate decodes successfully but TLS fails | Wrong hostname, missing chain, or mismatched trust anchor. | Validate path, SAN, validity, and trust store. |
+| Wrong password or decryption fails | Wrong password, unsupported algorithm/provider, or corrupted payload. | Check password source, PBE parameters, and provider; do not log secrets. |
+| `PUBLIC KEY` fails to read | Payload is not SubjectPublicKeyInfo or key algorithm is unsupported. | Identify inner payload structure and supporting provider. |
+| File has multiple certificates but only one is read | One decode call returns only one PEM object. | Process each block separately, preserve chain order, and validate completely. |
+| Label changed but parsing still fails | Label changed without changing ASN.1 structure. | Actually convert the payload; do not edit label text. |
+| `.crt` file misidentified as PEM | File extension does not dictate content; file may be binary DER. | Inspect bytes/file format before choosing a decoder. |
+| PEM parses but content is untrusted | Parsing checks syntax/type only, not trust. | Perform cryptographic and policy checks at the application layer. |
 
-### Checklist chẩn đoán
+### Diagnostic Checklist
 
-1. Đọc chính xác BEGIN/END label.
-2. Xác định cấu trúc được label đại diện: SPKI, PKCS #8, PKCS #1, SEC1, X.509 hay CSR.
-3. Base64 decode và kiểm tra payload nhị phân bằng parser đúng chuẩn.
-4. Xác định JDK release, provider và API preview/final đang dùng.
-5. Kiểm tra decoder trả Java cryptographic object hay record tổng quát.
-6. Nếu private key được mã hóa, xác minh PBE algorithm/parameters và password.
-7. Sau khi parse, xác thực certificate/key theo mục đích sử dụng.
+1. Read the exact BEGIN/END label.
+2. Identify the structure represented by the label: SPKI, PKCS #8, PKCS #1, SEC1, X.509, or CSR.
+3. Base64-decode and inspect the binary payload with a standards-compliant parser.
+4. Identify the JDK release, provider, and preview/final API in use.
+5. Check whether the decoder returns a Java cryptographic object or a general record.
+6. If the private key is encrypted, verify PBE algorithm/parameters and password.
+7. After parsing, validate the certificate/key according to its intended use.
 
-## 19. Khác biệt API PEM giữa Java 25, 26, 27 và 28
+## 19. PEM API Differences Across Java 25, 26, 27, and 28
 
-API PEM được preview nhiều lần; một số tên đã thay đổi. Đây là bảng quan trọng khi đọc ví dụ từ tài liệu hoặc thư viện ở các release khác nhau:
+The PEM API went through multiple previews; several names changed. This table is essential when reading examples from documentation or libraries across different releases:
 
-| JDK | JEP | Trạng thái | Tên API quan trọng |
+| JDK | JEP | Status | Important API Names |
 | --- | --- | --- | --- |
-| **JDK 25** | **JEP 470** | Preview lần đầu | `DEREncodable`, `PEMRecord` (record), `PEMDecoder.withFactory(...)`. |
-| **JDK 26** | **JEP 524** | Preview lần hai | Tiếp tục preview; API vẫn dùng tên `DEREncodable`/`PEMRecord`. |
-| **JDK 27** | **JEP 538** | Preview lần ba | `DEREncodable` đổi thành `BinaryEncodable`; `PEMRecord` đổi thành class `PEM`; `withFactory(...)` đổi thành `withFactoriesOf(...)`; có `CryptoException`. |
-| **JDK 28** | **JEP 542** | API final đã tích hợp vào Early Access | Dùng `BinaryEncodable`, class `PEM`, `withFactoriesOf(...)`; không cần preview flag trong JDK 28 EA. |
+| **JDK 25** | **JEP 470** | First preview | `DEREncodable`, `PEMRecord` (record), `PEMDecoder.withFactory(...)`. |
+| **JDK 26** | **JEP 524** | Second preview | Continued preview; API still used names `DEREncodable`/`PEMRecord`. |
+| **JDK 27** | **JEP 538** | Third preview | `DEREncodable` changed to `BinaryEncodable`; `PEMRecord` changed to class `PEM`; `withFactory(...)` changed to `withFactoriesOf(...)`; added `CryptoException`. |
+| **JDK 28** | **JEP 542** | Finalized API integrated in Early Access | Uses `BinaryEncodable`, class `PEM`, `withFactoriesOf(...)`; no preview flag needed in JDK 28 EA. |
 
-### Những đổi tên cần chú ý
+### Key Renames to Note
 
 | Java 25/26 | Java 27/28 |
 | --- | --- |
 | `DEREncodable` | `BinaryEncodable` |
 | `PEMRecord` | `PEM` |
 | `PEMDecoder.withFactory(provider)` | `PEMDecoder.withFactoriesOf(provider)` |
-| `PEMRecord` chứa Base64 `String` | `PEM` hỗ trợ content ở dạng byte và defensive copying |
-| Một số lỗi runtime trả `RuntimeException` | `CryptoException` cho lỗi xử lý mật mã |
+| `PEMRecord` holds Base64 `String` | `PEM` supports byte-based content and defensive copying |
+| Some runtime errors throw `RuntimeException` | `CryptoException` for cryptographic processing errors |
 
-`DEREncodable` được đổi thành `BinaryEncodable` vì interface đại diện cho đối tượng có biểu diễn nhị phân chuẩn, không nên hiểu là mọi payload đều chỉ có một encoding DER. Trong JDK 28 EA, API không còn được đánh dấu preview và có thể biên dịch/chạy mà không bật `--enable-preview`.
+`DEREncodable` was changed to `BinaryEncodable` because the interface represents objects with a standard binary representation, and should not imply that every payload has only a DER encoding. In JDK 28 EA, the API is no longer marked preview and can be compiled/run without `--enable-preview`.
 
-Tại ngày 27/11/2026, JDK 28 vẫn là Early Access, chưa phải bản GA. Vì vậy:
+As of 2026-11-27, JDK 28 is still Early Access, not yet GA. Therefore:
 
-- Khi học đúng Java 25, dùng API `DEREncodable`/`PEMRecord` và preview flags.
-- Khi triển khai trên JDK 27, dùng API preview lần thứ ba và tên `BinaryEncodable`/`PEM`.
-- Khi thử JDK 28 EA, dùng API final theo JEP 542; không mang `PEMRecord` hoặc `withFactory` từ Java 25 sang.
-- Khi ứng dụng cần chạy trên JDK GA hiện có mà không chấp nhận preview, cân nhắc API ổn định khác hoặc thư viện PKI đang được duy trì cho đến khi PEM API final có mặt trong bản GA.
+- When learning specifically for Java 25, use the `DEREncodable`/`PEMRecord` API and preview flags.
+- When deploying on JDK 27, use the third-preview API and `BinaryEncodable`/`PEM` names.
+- When trying JDK 28 EA, use the finalized API per JEP 542; do not carry over `PEMRecord` or `withFactory` from Java 25.
+- When an application must run on an existing GA JDK without accepting preview, consider other stable APIs or a maintained PKI library until the finalized PEM API arrives in a GA release.
 
-## 20. Bài tập thực hành và câu hỏi tự kiểm tra
+## 20. Hands-on Exercises and Self-Check Questions
 
-### Bài A — Phân tích một khối CERTIFICATE
+### Exercise A — Analyzing a CERTIFICATE Block
 
-1. Lấy một certificate thử nghiệm không chứa thông tin nhạy cảm.
-2. Xác định PEM label và phần Base64.
-3. Decode thành `X509Certificate` bằng PEMDecoder trên JDK 25.
-4. Đọc issuer, subject, validity và public-key algorithm.
-5. Giải thích vì sao parse thành công chưa có nghĩa certificate được trust.
+1. Obtain a test certificate containing no sensitive information.
+2. Identify the PEM label and the Base64 portion.
+3. Decode into `X509Certificate` using `PEMDecoder` on JDK 25.
+4. Read the issuer, subject, validity, and public-key algorithm.
+5. Explain why successful parsing does not mean the certificate is trusted.
 
-**Đạt:** phân biệt được PEM wrapper, DER/ASN.1 Certificate và quy trình xác thực trust chain.
+**Pass criterion:** distinguish the PEM wrapper, DER/ASN.1 Certificate, and trust chain validation workflow.
 
-### Bài B — So sánh PUBLIC KEY và PRIVATE KEY
+### Exercise B — Comparing PUBLIC KEY and PRIVATE KEY
 
-Tạo một KeyPair thử nghiệm. Encode public key và private key thành PEM. Đọc lại từng block bằng PEMDecoder; xác định cấu trúc SPKI và PKCS #8.
+Generate a test `KeyPair`. Encode the public key and private key to PEM. Read each block back with `PEMDecoder`; identify the SPKI and PKCS #8 structures.
 
-**Đạt:** giải thích vì sao hai block có cùng Base64 body format nhưng mang cấu trúc ASN.1 khác nhau và vì sao private key phải được bảo vệ.
+**Pass criterion:** explain why both blocks share the same Base64 body format yet carry different ASN.1 structures, and why the private key must be protected.
 
-### Bài C — So sánh PKCS #8 và PKCS #1
+### Exercise C — Comparing PKCS #8 and PKCS #1
 
-Dùng công cụ tin cậy tạo hai file RSA private key ở dạng PKCS #8 và PKCS #1. Quan sát label và cấu trúc; thử decode theo API Java 25. Ghi lại loại được hỗ trợ trực tiếp và loại cần chuyển đổi.
+Use a trusted tool to create two RSA private key files in PKCS #8 and PKCS #1 forms. Observe the labels and structures; attempt decoding with the Java 25 API. Record which type is directly supported and which requires conversion.
 
-**Đạt:** không dùng cách đổi label bằng tay để chuyển định dạng.
+**Pass criterion:** do not use manual label editing to convert formats.
 
-### Bài D — Mã hóa private key
+### Exercise D — Encrypting a Private Key
 
-Dùng `PEMEncoder.withEncryption(password)` để tạo `ENCRYPTED PRIVATE KEY`. Decode với password đúng và sai trong môi trường thử nghiệm; kiểm tra lỗi được xử lý mà không log password.
+Use `PEMEncoder.withEncryption(password)` to produce `ENCRYPTED PRIVATE KEY`. Decode with both correct and wrong passwords in a test environment; verify errors are handled without logging passwords.
 
-**Đạt:** phân biệt Base64 với PBE encryption và hiểu `EncryptedPrivateKeyInfo`.
+**Pass criterion:** distinguish Base64 from PBE encryption and understand `EncryptedPrivateKeyInfo`.
 
-### Bài E — PEMRecord với CSR
+### Exercise E — PEMRecord with a CSR
 
-Đọc một CSR bằng `PEMDecoder` và yêu cầu `PEMRecord.class`. Xem type/content/leadingData. Giải thích phần nào JDK đã xử lý và phần nào cần parser/validation PKCS #10.
+Read a CSR using `PEMDecoder` and request `PEMRecord.class`. Inspect type/content/leadingData. Explain what the JDK handled and what requires a PKCS #10 parser/validator.
 
-**Đạt:** không coi PEMRecord là bằng chứng CSR hợp lệ.
+**Pass criterion:** do not treat `PEMRecord` as proof of a valid CSR.
 
-### Bài F — Kiểm tra certificate chain
+### Exercise F — Verifying a Certificate Chain
 
-Đặt leaf và intermediate certificate trong cùng một file PEM. Xử lý từng block, xây dựng chuỗi và xác thực bằng trust anchor trong môi trường test.
+Place a leaf and intermediate certificate in the same PEM file. Process each block, build the chain, and validate against a trust anchor in a test environment.
 
-**Đạt:** phân biệt nhiều PEM blocks với một ASN.1 object và không tin thứ tự file như một cơ chế xác thực.
+**Pass criterion:** distinguish multiple PEM blocks from a single ASN.1 object and do not trust file ordering as a validation mechanism.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. PEM wrapper gồm những thành phần nào?
-2. Base64 khác DER ở vai trò nào?
-3. ASN.1 mô tả dữ liệu gì và DER làm nhiệm vụ gì?
-4. `PUBLIC KEY` thường chứa cấu trúc X.509 nào?
-5. `PRIVATE KEY` khác `RSA PRIVATE KEY` ở cấu trúc nào?
-6. Vì sao không thể đổi label PEM để chuyển PKCS #1 thành PKCS #8?
-7. `CERTIFICATE` chứa thêm thông tin gì ngoài public key?
-8. `ENCRYPTED PRIVATE KEY` dùng cấu trúc PKCS #8 nào?
-9. PEM có tự mã hóa hoặc xác minh tính toàn vẹn dữ liệu không?
-10. `PEMRecord` trong Java 25 dùng để làm gì và giới hạn gì?
-11. Vì sao parse certificate thành công không đồng nghĩa certificate được trust?
-12. JEP 470, 524, 538 và 542 tương ứng với các JDK nào?
-13. Vì sao `DEREncodable` được đổi thành `BinaryEncodable`?
-14. API PEM nào của Java 25 cần bật preview và API nào ở JDK 28 EA không cần preview?
+1. What components make up a PEM wrapper?
+2. How does Base64 differ in role from DER?
+3. What does ASN.1 describe, and what task does DER perform?
+4. What X.509 structure does `PUBLIC KEY` typically contain?
+5. In what structure does `PRIVATE KEY` differ from `RSA PRIVATE KEY`?
+6. Why can't you change the PEM label to convert PKCS #1 into PKCS #8?
+7. What information does `CERTIFICATE` contain besides the public key?
+8. Which PKCS #8 structure does `ENCRYPTED PRIVATE KEY` use?
+9. Does PEM encrypt or verify data integrity on its own?
+10. What is `PEMRecord` in Java 25 used for, and what are its limitations?
+11. Why does successful certificate parsing not equate to trusting the certificate?
+12. Which JDKs correspond to JEP 470, 524, 538, and 542?
+13. Why was `DEREncodable` renamed to `BinaryEncodable`?
+14. Which Java 25 PEM APIs require enabling preview, and which in JDK 28 EA do not require preview?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [RFC 7468 — Textual Encodings of PKIX, PKCS, and CMS Structures](https://www.rfc-editor.org/rfc/rfc7468): cú pháp BEGIN/END, Base64 body, label và các cấu trúc textual encoding.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): cấu trúc X.509 Certificate, SubjectPublicKeyInfo và CRL.
-- [RFC 5208 — PKCS #8: Private-Key Information Syntax](https://www.rfc-editor.org/rfc/rfc5208): cấu trúc PrivateKeyInfo và EncryptedPrivateKeyInfo.
-- [RFC 5958 — Asymmetric Key Packages](https://www.rfc-editor.org/rfc/rfc5958): OneAsymmetricKey, bao gồm khả năng chứa public key cùng private key.
-- [RFC 8017 — PKCS #1: RSA Cryptography Specifications](https://www.rfc-editor.org/rfc/rfc8017): cấu trúc RSA public/private key.
-- [RFC 2986 — PKCS #10: Certification Request Syntax](https://www.rfc-editor.org/rfc/rfc2986): cấu trúc CSR.
-- [JEP 470 — PEM Encodings (Preview)](https://openjdk.org/jeps/470): API PEM preview đầu tiên trong JDK 25.
-- [PEMDecoder — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/PEMDecoder.html): các loại PEM và cách decode.
-- [PEMEncoder — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/PEMEncoder.html): cách encode key/certificate và mã hóa private key.
-- [PEMRecord — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/PEMRecord.html): type, Base64 content và leading data.
-- [DEREncodable — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/DEREncodable.html): các Java cryptographic object có thể encode thành DER.
-- [EncryptedPrivateKeyInfo — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/EncryptedPrivateKeyInfo.html): encrypted private key theo PKCS #8.
-- [JCA Reference Guide — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): hướng dẫn PEMDecoder, PEMEncoder, PEMRecord và EncryptedPrivateKeyInfo.
-- [JEP 524 — PEM Encodings of Cryptographic Objects (Second Preview)](https://openjdk.org/jeps/524): vòng preview thứ hai trong JDK 26.
-- [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview)](https://openjdk.org/jeps/538): thay đổi API trong JDK 27.
-- [JEP 542 — PEM Encodings of Cryptographic Objects](https://openjdk.org/jeps/542): hoàn thiện API trong JDK 28.
-- [PEMDecoder — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/security/PEMDecoder.html): API BinaryEncodable, PEM, withFactoriesOf và giải mã không preview.
+- [RFC 7468 — Textual Encodings of PKIX, PKCS, and CMS Structures](https://www.rfc-editor.org/rfc/rfc7468): BEGIN/END syntax, Base64 body, labels, and textual encoding structures.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): X.509 Certificate, SubjectPublicKeyInfo, and CRL structures.
+- [RFC 5208 — PKCS #8: Private-Key Information Syntax](https://www.rfc-editor.org/rfc/rfc5208): PrivateKeyInfo and EncryptedPrivateKeyInfo structures.
+- [RFC 5958 — Asymmetric Key Packages](https://www.rfc-editor.org/rfc/rfc5958): OneAsymmetricKey, including capability to carry public key alongside private key.
+- [RFC 8017 — PKCS #1: RSA Cryptography Specifications](https://www.rfc-editor.org/rfc/rfc8017): RSA public/private key structures.
+- [RFC 2986 — PKCS #10: Certification Request Syntax](https://www.rfc-editor.org/rfc/rfc2986): CSR structure.
+- [JEP 470 — PEM Encodings (Preview)](https://openjdk.org/jeps/470): first preview PEM API in JDK 25.
+- [PEMDecoder — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/PEMDecoder.html): PEM types and decoding methods.
+- [PEMEncoder — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/PEMEncoder.html): encoding keys/certificates and encrypting private keys.
+- [PEMRecord — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/PEMRecord.html): type, Base64 content, and leading data.
+- [DEREncodable — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/DEREncodable.html): Java cryptographic objects encodable to DER.
+- [EncryptedPrivateKeyInfo — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/EncryptedPrivateKeyInfo.html): encrypted private key per PKCS #8.
+- [JCA Reference Guide — Java SE 25](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html): guide to PEMDecoder, PEMEncoder, PEMRecord, and EncryptedPrivateKeyInfo.
+- [JEP 524 — PEM Encodings of Cryptographic Objects (Second Preview)](https://openjdk.org/jeps/524): second preview round in JDK 26.
+- [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview)](https://openjdk.org/jeps/538): API changes in JDK 27.
+- [JEP 542 — PEM Encodings of Cryptographic Objects](https://openjdk.org/jeps/542): API finalization in JDK 28.
+- [PEMDecoder — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/security/PEMDecoder.html): BinaryEncodable, PEM, withFactoriesOf, and non-preview decoding.
 
-**Ghi chú tính hiện hành:** PEM là định dạng textual wrapper vẫn được sử dụng rộng rãi. Payload bên trong phải được hiểu theo chuẩn PKIX/PKCS/CMS tương ứng. API PEM của JDK 25 (JEP 470) là preview; API đã thay đổi ở JDK 27 và được hoàn thiện trong JDK 28 theo JEP 542. Không dùng label lịch sử hoặc biến thể mã hóa private key cũ làm lựa chọn mặc định cho hệ thống mới.
+**Currency note:** PEM remains a widely used textual wrapper format. Inner payloads must be understood per the corresponding PKIX/PKCS/CMS standard. The JDK 25 PEM API (JEP 470) is preview; the API changed in JDK 27 and was finalized in JDK 28 under JEP 542. Do not use historical labels or legacy private key encryption variants as the default choice for new systems.
 
-**Kết quả cần nộp:** một sơ đồ ba lớp PEM/Base64/ASN.1-DER; bảng đối chiếu ít nhất `CERTIFICATE`, `PUBLIC KEY`, `PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`, `RSA PRIVATE KEY`; chương trình Java 25 encode/decode một certificate và key; ví dụ xử lý `PEMRecord`; cùng phần giải thích vì sao parse PEM không thay thế xác thực certificate hoặc kiểm tra chính sách bảo vệ private key.
+**Deliverables:** a three-layer PEM/Base64/ASN.1-DER diagram; a comparison table covering at least `CERTIFICATE`, `PUBLIC KEY`, `PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`, and `RSA PRIVATE KEY`; a Java 25 program encoding/decoding a certificate and key; an example handling `PEMRecord`; and an explanation of why parsing PEM does not replace certificate validation or private key protection policy checks.

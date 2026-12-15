@@ -1,118 +1,118 @@
-# Xác minh hostname, địa chỉ kết nối và nội dung HTTP theo từng bước để định vị lỗi liên thành phần
+# Step-by-Step Verification of Hostname, Connection Address, and HTTP Content to Isolate Cross-Component Failures
 
-## 1. Mục tiêu: tìm đúng tầng đang lỗi thay vì đoán
+## 1. Objective: Pinpoint the Failing Layer Instead of Guessing
 
-Một request HTTP có thể thất bại ở nhiều tầng khác nhau: tên host không phân giải được, DNS trả về địa chỉ không đúng, ứng dụng kết nối sai cổng, server không lắng nghe ở địa chỉ đó, request HTTP nhận status lỗi, hoặc status `200 OK` nhưng body không đúng định dạng hoặc sai mã hóa UTF-8.
+An HTTP request can fail at many different layers: the hostname fails to resolve, DNS returns the wrong address, the application connects to the wrong port, the server is not listening on that address, the HTTP request receives an error status, or the status is `200 OK` while the body is malformed or has invalid UTF-8 encoding.
 
-Ví dụ khi gọi:
+For example, when calling:
 
 ~~~text
 http://api.example.test:8080/health
 ~~~
 
-ít nhất phải phân biệt ba câu hỏi:
+you must separate at least three questions:
 
-1. **Hostname:** `api.example.test` có được phân giải thành địa chỉ mạng thích hợp không?
-2. **Địa chỉ kết nối:** tiến trình có thể mở TCP tới một địa chỉ IP đã chọn và cổng `8080` không?
-3. **Nội dung HTTP:** server trả status, header và byte của response đúng hợp đồng ứng dụng chưa?
+1. **Hostname:** Does `api.example.test` resolve to an appropriate network address?
+2. **Connection address:** Can the process open a TCP connection to a chosen IP address and port `8080`?
+3. **HTTP content:** Do the server's returned status, headers, and response bytes match the application contract?
 
-Bài thuộc chương **Thực hành tổng hợp** của module `JAVA_VERSION_JAVA18`. Kiến thức còn áp dụng trên JDK hiện đại gồm `InetAddress`, `Socket`, `HttpClient`, UTF-8 tường minh (JEP 400) và công cụ HTTP đơn giản từ JDK 18 (JEP 408). Ta kết hợp chúng để xác định vị trí lỗi qua từng bằng chứng, không sử dụng giải pháp phụ thuộc cơ chế đã lỗi thời.
+This lesson belongs to the **Integrated Practice** chapter of module `JAVA_VERSION_JAVA18`. The techniques remain applicable on modern JDKs, covering `InetAddress`, `Socket`, `HttpClient`, explicit UTF-8 (JEP 400), and the simple HTTP tool introduced in JDK 18 (JEP 408). We combine them to isolate where failures occur using step-by-step evidence, without relying on deprecated mechanisms.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách đúng các trường `scheme`, `host`, `port` và `path` trong URI.
-- Kiểm tra danh sách IP bằng `InetAddress.getAllByName` mà không mặc định chỉ có một địa chỉ.
-- Kiểm tra TCP connection trực tiếp đến từng địa chỉ/cổng, phân biệt với kết nối HTTP thực tế.
-- Thu status, content type, content length và **byte gốc** của HTTP response.
-- Phát hiện body UTF-8 sai định dạng bằng `CharsetDecoder` với `CodingErrorAction.REPORT`.
-- Phân biệt các lỗi DNS, TCP, TLS, HTTP status, content type, encoding và dữ liệu nghiệp vụ.
-- Xây dựng một lab loopback có thể tái hiện, sau đó chuyển quy trình sang dịch vụ thật.
+- Extract `scheme`, `host`, `port`, and `path` fields accurately from a URI.
+- Inspect the IP list returned by `InetAddress.getAllByName` without assuming there is only one address.
+- Test direct TCP connectivity to each address/port, distinguishing it from the actual HTTP connection.
+- Capture status, content type, content length, and the **raw bytes** of an HTTP response.
+- Detect malformed UTF-8 bodies using `CharsetDecoder` with `CodingErrorAction.REPORT`.
+- Distinguish DNS, TCP, TLS, HTTP status, content type, encoding, and business-data failures.
+- Build a reproducible loopback lab and then transfer the diagnostic workflow to real services.
 
-## 2. Đường đi của request và điểm quan sát
+## 2. Request Path and Observation Points
 
 ~~~mermaid
 flowchart TD
-    A[URI: scheme, host, port, path] --> B[Phân giải hostname thành IP candidates]
-    B --> C[Kiểm tra TCP tới IP và port]
-    C --> D{Scheme HTTPS?}
-    D -- Có --> E[TLS handshake và kiểm tra certificate]
-    D -- Không --> F[Gửi HTTP request]
+    A[URI: scheme, host, port, path] --> B[Resolve hostname into IP candidates]
+    B --> C[Probe TCP to IP and port]
+    C --> D{HTTPS scheme?}
+    D -- Yes --> E[TLS handshake and certificate verification]
+    D -- No --> F[Send HTTP request]
     E --> F
-    F --> G[Nhận HTTP status và response headers]
-    G --> H[Nhận byte body]
-    H --> I[Giải mã UTF-8 theo hợp đồng nội dung]
-    I --> J[Kiểm tra JSON/schema/giá trị nghiệp vụ]
+    F --> G[Receive HTTP status and response headers]
+    G --> H[Receive body bytes]
+    H --> I[Decode UTF-8 per content contract]
+    I --> J[Validate JSON/schema/business values]
 ~~~
 
-Bảng phân loại theo **bằng chứng đã có**:
+Classification table based on **collected evidence**:
 
-| Tầng | Câu hỏi kiểm chứng | Ví dụ bằng chứng | Không chứng minh được điều gì? |
+| Layer | Verification Question | Example Evidence | What It Does Not Prove |
 | --- | --- | --- | --- |
-| URI | URL chứa host/cổng/path nào? | `uri.getHost()`, `uri.getPort()` | Không chứng minh host tồn tại. |
-| Resolver | Tên host có thành IP không? | `InetAddress.getAllByName(host)` | Không chứng minh cổng đang mở. |
-| TCP | Có mở kết nối đến IP:port không? | `Socket.connect(...)` | Không chứng minh server trả HTTP hợp lệ. |
-| TLS (nếu HTTPS) | Server xác thực được theo hostname không? | Kết quả TLS handshake của HTTP client | Không chứng minh status/body đúng. |
-| HTTP | Status và header là gì? | `HttpResponse.statusCode()`, `headers()` | `200` chưa đủ chứng minh dữ liệu đúng. |
-| Encoding | Byte body có là UTF-8 hợp lệ? | Decoder nghiêm ngặt | Không chứng minh JSON/schema đúng. |
-| Ứng dụng | Nội dung có đúng trường, kiểu, ý nghĩa? | Parser/schema check, assertions | Không thay thế kiểm tra các tầng bên dưới. |
+| URI | Which host/port/path does the URL contain? | `uri.getHost()`, `uri.getPort()` | Does not prove the host exists. |
+| Resolver | Does the hostname resolve to an IP? | `InetAddress.getAllByName(host)` | Does not prove the port is open. |
+| TCP | Can a connection open to IP:port? | `Socket.connect(...)` | Does not prove the server returns valid HTTP. |
+| TLS (if HTTPS) | Does the server authenticate for the hostname? | HTTP client TLS handshake result | Does not prove status or body is valid. |
+| HTTP | What are the status and headers? | `HttpResponse.statusCode()`, `headers()` | `200` alone does not prove the data is valid. |
+| Encoding | Are the body bytes valid UTF-8? | Strict decoder | Does not prove JSON or schema is valid. |
+| Application | Does content have the right fields, types, and meaning? | Parser/schema check, assertions | Does not replace lower-layer checks. |
 
-Không bỏ qua một tầng chỉ vì tầng trước đã thành công. DNS đúng không bảo đảm TCP; TCP đúng không bảo đảm HTTP; HTTP `200` không bảo đảm byte UTF-8 hoặc nội dung nghiệp vụ đúng.
+Never skip a layer just because the previous one succeeded. Valid DNS does not guarantee TCP; valid TCP does not guarantee HTTP; HTTP `200` does not guarantee valid UTF-8 bytes or business data.
 
-## 3. Phân biệt hostname, IP, địa chỉ bind và Host của HTTP
+## 3. Distinguishing Hostname, IP, Bind Address, and HTTP `Host`
 
-Trong URI `http://localhost:8080/health`:
+In the URI `http://localhost:8080/health`:
 
-- `localhost` là **host do client yêu cầu**.
-- `8080` là **cổng đích**; với HTTP không ghi cổng thì mặc định `80`, HTTPS là `443`.
-- `/health` là **đường dẫn tài nguyên** trên HTTP server.
-- Resolver có thể trả về `127.0.0.1`, `::1` hoặc nhiều địa chỉ khác tùy cấu hình máy.
-- Server chỉ nhận kết nối đến địa chỉ/cổng nó thực sự **bind/listen**.
+- `localhost` is the **host requested by the client**.
+- `8080` is the **target port**; for HTTP without an explicit port the default is `80`, and for HTTPS it is `443`.
+- `/health` is the **resource path** on the HTTP server.
+- The resolver may return `127.0.0.1`, `::1`, or multiple other addresses depending on machine configuration.
+- The server only accepts connections on the address and port it actually **binds/listens** on.
 
-Một ứng dụng có thể bind `127.0.0.1` nhưng client thử kết nối `::1`. Hai địa chỉ này đều là loopback nhưng thuộc hai address family khác nhau. Đừng giả định server bind IPv4 luôn nhận kết nối IPv6.
+An application might bind `127.0.0.1` while the client tries connecting to `::1`. Both are loopback addresses, yet they belong to different address families. Never assume a server bound to IPv4 automatically accepts IPv6 connections.
 
-### Hostname và IP không hoàn toàn thay thế nhau
+### Hostname and IP Are Not Fully Interchangeable
 
-Khi client dùng hostname, thông tin hostname có thể còn được dùng ở các tầng khác:
+When a client uses a hostname, that hostname may also be used at higher layers:
 
-- HTTP/1.1 dùng `Host` header để server chọn virtual host.
-- HTTP/2 dùng cơ chế authority tương ứng.
-- HTTPS còn dùng hostname trong quy trình kiểm tra chứng chỉ máy chủ; SNI có thể ảnh hưởng chứng chỉ được server trình bày.
+- HTTP/1.1 uses the `Host` header so the server can select a virtual host.
+- HTTP/2 uses the corresponding authority mechanism.
+- HTTPS also uses the hostname during server certificate verification; SNI can influence which certificate the server presents.
 
-Việc kết nối thành công đến một IP **không** chứng minh rằng yêu cầu dùng hostname mong muốn sẽ chọn đúng virtual host hoặc vượt qua kiểm tra chứng chỉ TLS.
+Connecting successfully to an IP **does not** prove that a request carrying the intended hostname will hit the right virtual host or pass TLS certificate checks.
 
-### Cẩn thận với địa chỉ bind
+### Be Careful with Bind Addresses
 
-- `127.0.0.1`: loopback IPv4, chỉ phục vụ kết nối cục bộ của máy.
-- `::1`: loopback IPv6.
-- `0.0.0.0`: địa chỉ **bind tất cả giao diện IPv4**, không phải hostname đích để client dùng như một URL dịch vụ.
-- Địa chỉ IP cụ thể của card mạng: chỉ lắng nghe trên giao diện tương ứng tùy cấu hình.
+- `127.0.0.1`: IPv4 loopback, serving local machine connections only.
+- `::1`: IPv6 loopback.
+- `0.0.0.0`: wildcard address to **bind all IPv4 interfaces**, not a target hostname for a client to use as a service URL.
+- A specific NIC IP address: listens only on that corresponding interface depending on configuration.
 
-Trong bài thực hành, server bind `127.0.0.1` để tránh vô tình mở một cổng HTTP ra mạng bên ngoài.
+In this exercise, the server binds `127.0.0.1` to avoid accidentally exposing an HTTP port to external networks.
 
-## 4. Kịch bản thực hành: một server, bốn kiểu phản hồi
+## 4. Lab Scenario: One Server, Four Response Behaviors
 
-Ta sẽ chạy một HTTP server cục bộ bằng `com.sun.net.httpserver.HttpServer` thuộc module `jdk.httpserver` và một client `java.net.http.HttpClient`. Tính năng server đơn giản nằm trong JDK và phù hợp cho thử nghiệm, không cần framework bên ngoài.
+We will run a local HTTP server using `com.sun.net.httpserver.HttpServer` from module `jdk.httpserver` and a client using `java.net.http.HttpClient`. The simple server API is built into the JDK and fits testing without external frameworks.
 
-Lab cung cấp bốn endpoint:
+The lab provides four endpoints:
 
-| Endpoint | HTTP status | Body | Mục tiêu |
+| Endpoint | HTTP Status | Body | Goal |
 | --- | ---: | --- | --- |
-| `/health` | `200` | JSON UTF-8 hợp lệ với tiếng Việt | Đường đi thành công. |
-| `/not-found` | `404` | JSON UTF-8 hợp lệ | TCP và HTTP vẫn hoạt động dù không tìm thấy tài nguyên. |
-| `/unready` | `503` | JSON UTF-8 hợp lệ | Server trả phản hồi nhưng ứng dụng chưa sẵn sàng. |
-| `/bad-utf8` | `200` | Byte `E2 82` bị cắt cụt | HTTP thành công nhưng nội dung vi phạm UTF-8. |
+| `/health` | `200` | Valid UTF-8 JSON with Vietnamese text | Success path. |
+| `/not-found` | `404` | Valid UTF-8 JSON | TCP and HTTP still work even when the resource is missing. |
+| `/unready` | `503` | Valid UTF-8 JSON | Server responds, but the application is not ready. |
+| `/bad-utf8` | `200` | Truncated bytes `E2 82` | HTTP succeeds, yet the content violates UTF-8. |
 
-Mục đích của endpoint cuối là chứng minh một lỗi liên thành phần: **status tốt nhưng body hỏng**. Nếu client chỉ xem status hoặc tự thay byte lỗi bằng ký tự `�`, nó có thể bỏ qua lỗi dữ liệu thực tế.
+The purpose of the last endpoint is to demonstrate a cross-component failure: **good status, corrupted body**. If a client checks only the status or replaces invalid bytes with ``, it can miss real data corruption.
 
-### Vì sao dùng cổng 0?
+### Why Use Port 0?
 
-Trong `new InetSocketAddress(bindAddress, 0)`, cổng `0` yêu cầu hệ điều hành cấp một cổng khả dụng. Sau khi server được tạo, lấy cổng thực tế bằng `server.getAddress().getPort()`. Điều này làm lab dễ tái chạy mà không cố chiếm cổng `8080` vốn có thể đang được dùng.
+In `new InetSocketAddress(bindAddress, 0)`, port `0` asks the OS to allocate an available port. After creating the server, retrieve the actual port via `server.getAddress().getPort()`. This makes the lab easy to re-run without trying to claim port `8080`, which might already be in use.
 
-Không hard-code cổng của bước HTTP client; hãy truyền cổng mà server thực sự lắng nghe.
+Never hard-code the port in the HTTP client step; pass the port the server is actually listening on.
 
-## 5. Chương trình Java đầy đủ
+## 5. Complete Java Program
 
-Tạo một tệp `HttpPathLab.java`. Chương trình chạy trên JDK 18 hoặc mới hơn; nó chỉ truy cập loopback, không cần Internet.
+Create `HttpPathLab.java`. The program runs on JDK 18 or newer; it only accesses loopback and requires no Internet connection.
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -147,7 +147,7 @@ public final class HttpPathLab {
     }
 
     public static void main(String[] args) throws Exception {
-        // Bind IPv4 loopback một cách tường minh.
+        // Bind IPv4 loopback explicitly.
         InetAddress bind = InetAddress.getByName("127.0.0.1");
         HttpServer server = HttpServer.create(
                 new InetSocketAddress(bind, 0), 0);
@@ -182,7 +182,7 @@ public final class HttpPathLab {
             int port = server.getAddress().getPort();
             String base = "http://127.0.0.1:" + port;
 
-            // Khám phá hostname riêng; không giả định localhost chỉ có IPv4.
+            // Inspect hostname resolution separately; never assume localhost is IPv4-only.
             System.out.println("Resolution of localhost:");
             try {
                 for (InetAddress address :
@@ -217,7 +217,7 @@ public final class HttpPathLab {
         System.out.println();
         System.out.println("=== " + uri + " ===");
 
-        // Bước 1: kiểm tra URI; không tự tách URL bằng split(":").
+        // Step 1: inspect the URI; do not parse URLs with split(":").
         String scheme = uri.getScheme();
         String host = uri.getHost();
         int port = uri.getPort() != -1 ? uri.getPort()
@@ -235,15 +235,15 @@ public final class HttpPathLab {
                 "URI: scheme=%s, host=%s, port=%d, path=%s%n",
                 scheme, host, port, uri.getRawPath());
 
-        // Bước 2: xem các địa chỉ resolver trả về.
+        // Step 2: check addresses returned by the resolver.
         InetAddress[] candidates = InetAddress.getAllByName(host);
         for (InetAddress address : candidates) {
             System.out.println("Address candidate: "
                     + address.getHostAddress());
         }
 
-        // Bước 3: thử TCP trực tiếp trên từng IP.
-        // Probe này độc lập với connection mà HttpClient sẽ chọn.
+        // Step 3: probe TCP directly against each IP.
+        // This probe is independent of the connection HttpClient chooses.
         boolean tcpReachable = false;
         for (InetAddress address : candidates) {
             try (Socket socket = new Socket()) {
@@ -264,7 +264,7 @@ public final class HttpPathLab {
                     "No candidate accepted a direct TCP connection");
         }
 
-        // Bước 4: gửi HTTP request; không tự động theo redirect.
+        // Step 4: send HTTP request without following redirects automatically.
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(5))
                 .header("Accept", "application/json")
@@ -293,7 +293,7 @@ public final class HttpPathLab {
                     "WARNING: response does not explicitly declare UTF-8");
         }
 
-        // Bước 5: giải mã nghiêm ngặt và giữ bằng chứng byte lỗi.
+        // Step 5: decode strictly and preserve invalid-byte evidence.
         boolean validUtf8;
         String decoded = null;
 
@@ -307,7 +307,7 @@ public final class HttpPathLab {
                     + ex.getClass().getSimpleName());
         }
 
-        // Bước 6: kiểm tra hợp đồng của lab, không chỉ nhìn status.
+        // Step 6: verify the lab contract, not just the status code.
         if (status != expectedStatus) {
             throw new AssertionError("Unexpected HTTP status: " + status);
         }
@@ -373,32 +373,32 @@ public final class HttpPathLab {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Từ thư mục chứa `HttpPathLab.java`:
+From the directory containing `HttpPathLab.java`:
 
 ~~~sh
 javac --add-modules jdk.httpserver,java.net.http HttpPathLab.java
 java --add-modules jdk.httpserver,java.net.http HttpPathLab
 ~~~
 
-`jdk.httpserver` cung cấp `HttpServer`, còn `java.net.http` cung cấp `HttpClient`. Việc nêu rõ các module trong lệnh giúp người học thấy chính xác API thuộc module nào.
+`jdk.httpserver` provides `HttpServer`, and `java.net.http` provides `HttpClient`. Specifying the modules in the commands lets learners see exactly which modules own these APIs.
 
-Server được tạo, chọn cổng, phục vụ các request thử nghiệm rồi dừng trong `finally`. Không cần sửa tệp hosts, cấu hình DNS công cộng hoặc mở quyền mạng ra ngoài máy.
+The server is created, binds a port, serves the test requests, and stops inside `finally`. No hosts file edits, public DNS configuration, or external network permissions are needed.
 
-### Ghi chú về mã mẫu
+### Notes on the Sample Code
 
-- Mỗi response gửi một body có số byte xác định; `sendResponseHeaders(status, bytes.length)` nhận **số byte**, không phải độ dài ký tự Java.
-- Đoạn client thu `byte[]` trước khi giải mã, nên có thể phân biệt lỗi truyền dữ liệu hoặc encoding với nội dung đã biến đổi.
-- Ví dụ dùng `String`, `CharBuffer` và `byte[]` trong bộ nhớ, chỉ thích hợp cho response có kích thước nhỏ/vừa. Với response lớn phải dùng streaming.
-- Code kiểm tra nội dung chính xác của endpoint `/health` bằng so sánh chuỗi; trong ứng dụng thật cần kiểm tra cấu trúc JSON bằng parser và schema thích hợp.
-- `HttpClient` có thể tái sử dụng connection; không khẳng định TCP probe là cùng connection mà HTTP client dùng.
-- Kiểm tra `contains("charset=utf-8")` chỉ dành cho header cố định của lab. Trong ứng dụng thật cần phân tích tham số `Content-Type` đúng cú pháp (kể cả dấu nháy và khoảng trắng), rồi áp dụng quy tắc charset của media type.
-- Nếu resolver của máy không phân giải được `localhost`, lab ghi cảnh báo nhưng vẫn tiếp tục dùng IP literal `127.0.0.1`. Nếu môi trường ép HTTP proxy, phải xác minh quy tắc bỏ qua proxy cho loopback trước khi xem lỗi request là lỗi server.
+- Each response sends a body with a known byte count; `sendResponseHeaders(status, bytes.length)` takes **the number of bytes**, not Java character length.
+- The client captures `byte[]` before decoding, so transport or encoding errors can be separated from altered content.
+- The example buffers `String`, `CharBuffer`, and `byte[]` in memory, which is suitable only for small/medium responses. Use streaming for large responses.
+- The code checks `/health` body accuracy via string equality; real applications should validate JSON structure with an appropriate parser and schema.
+- `HttpClient` can reuse connections; do not assume the TCP probe shares the same connection used by the HTTP client.
+- Checking `contains("charset=utf-8")` is tailored to the lab's fixed header. Real applications must parse `Content-Type` parameters syntactically (including quotes and whitespace) and apply the media type's charset rules.
+- If the machine's resolver cannot resolve `localhost`, the lab logs a warning and continues using the IP literal `127.0.0.1`. If the environment enforces an HTTP proxy, verify loopback bypass rules before blaming the server for request failures.
 
-## 6. Đọc kết quả theo từng bước
+## 6. Reading the Results Step by Step
 
-Một lần chạy thành công có các nhóm thông tin sau; địa chỉ `localhost` và số cổng được hệ điều hành chọn sẽ khác nhau giữa các máy:
+A successful run outputs the following sections; `localhost` addresses and the OS-assigned port vary across machines:
 
 ~~~text
 Resolution of localhost:
@@ -418,21 +418,21 @@ Decoded UTF-8: {"ok":true,"message":"Xin chào"}
 Expected lab result verified
 ~~~
 
-Dòng `Resolution of localhost` có thể chứa `::1` trước hoặc sau `127.0.0.1`. Đây không phải lỗi. Trong lab, URL dùng IP literal `127.0.0.1` để tránh phụ thuộc việc `localhost` ưu tiên IPv4 hay IPv6.
+`Resolution of localhost` may include `::1` before or after `127.0.0.1`. That is not an error. In the lab, URLs use the IP literal `127.0.0.1` to avoid depending on whether `localhost` prefers IPv4 or IPv6.
 
-Kết quả ba endpoint còn lại có ý nghĩa:
+Interpretation of the remaining three endpoints:
 
-| Endpoint | Kết luận đúng |
+| Endpoint | Correct Conclusion |
 | --- | --- |
-| `/not-found` → `404` với UTF-8 hợp lệ | DNS/TCP/HTTP đã đi qua, nhưng tài nguyên được hỏi không có. |
-| `/unready` → `503` với UTF-8 hợp lệ | Server có thể trả HTTP, nhưng tầng ứng dụng không sẵn sàng. |
-| `/bad-utf8` → `200` và `MalformedInputException` | HTTP status không bảo đảm body hợp lệ; lỗi thuộc encoding/content. |
+| `/not-found` → `404` with valid UTF-8 | DNS/TCP/HTTP succeeded, but the requested resource does not exist. |
+| `/unready` → `503` with valid UTF-8 | Server can return HTTP, but the application layer is not ready. |
+| `/bad-utf8` → `200` and `MalformedInputException` | HTTP status does not guarantee a valid body; the bug lies in encoding/content. |
 
-Chú ý `200` của `/bad-utf8` vẫn là status thành công của HTTP. Chương trình chủ động kết luận **không đạt hợp đồng nội dung** vì byte `E2 82` chưa hoàn chỉnh khi body đã kết thúc.
+Notice that `200` on `/bad-utf8` is still a successful HTTP status. The program actively concludes it **failed the content contract** because the bytes `E2 82` were incomplete when the body ended.
 
-## 7. Kiểm tra hostname và danh sách địa chỉ thực tế
+## 7. Checking Real Hostnames and Address Lists
 
-Với dịch vụ thật, bước đầu là phân tích URI và lấy danh sách địa chỉ hiện tại:
+For a real service, the first step is parsing the URI and listing current addresses:
 
 ~~~java
 URI uri = URI.create("https://service.example.com/health");
@@ -446,29 +446,29 @@ for (InetAddress address : addresses) {
 }
 ~~~
 
-Với hostname, `InetAddress.getAllByName` sử dụng resolver hiện hành của JVM. Kết quả có thể chịu ảnh hưởng bởi:
+For a hostname, `InetAddress.getAllByName` uses the JVM's active resolver. Results may be influenced by:
 
-- Bản ghi IPv4/IPv6 và thứ tự được resolver trả về.
-- Hosts file và cấu hình DNS của máy.
-- Caching kết quả phân giải của `InetAddress`.
-- Resolver provider tùy biến qua cơ chế `InetAddressResolverProvider` nếu ứng dụng có cấu hình này.
-- Cấu hình hệ điều hành và hạ tầng mạng nơi chương trình đang chạy.
+- IPv4/IPv6 records and the order returned by the resolver.
+- The machine's hosts file and DNS settings.
+- `InetAddress` resolution caching.
+- Custom resolver providers via `InetAddressResolverProvider` if configured by the application.
+- OS and network infrastructure configuration where the program runs.
 
-Không kết luận “DNS đúng” chỉ vì danh sách IP không rỗng. Cần so sánh với địa chỉ/hạ tầng dự kiến; một bản ghi DNS **hợp lệ về cú pháp** vẫn có thể chỉ tới server sai.
+Do not conclude "DNS is right" merely because the IP list is non-empty. Compare it against the expected address/infrastructure; a **syntactically valid** DNS record can still point to the wrong server.
 
-### Kết quả phân giải có thể được cache
+### Resolution Results Can Be Cached
 
-`InetAddress` cache cả kết quả phân giải thành công lẫn thất bại. Các security property như `networkaddress.cache.ttl` và `networkaddress.cache.negative.ttl` ảnh hưởng thời hạn cache tùy JVM/cấu hình.
+`InetAddress` caches both successful and failed resolutions. Security properties such as `networkaddress.cache.ttl` and `networkaddress.cache.negative.ttl` affect cache lifetimes depending on the JVM and configuration.
 
-Nếu bản ghi DNS vừa thay đổi nhưng process Java chưa nhìn thấy kết quả mới, kiểm tra cache và môi trường thực tế. Không suy ra rằng mỗi lần gọi `getAllByName` chắc chắn truy vấn DNS ra mạng.
+If a DNS record changed recently yet the Java process still sees the old result, check caching and the actual environment. Never assume every call to `getAllByName` queries network DNS.
 
-### Hostname trong URI và reverse lookup là hai việc khác nhau
+### URI Hostname and Reverse Lookup Are Separate Things
 
-`InetAddress.getHostName()` hoặc `getCanonicalHostName()` không thay thế kiểm tra IP mục tiêu. Reverse lookup có thể không có kết quả hoặc trả tên khác với hostname gốc. Để xác minh request, ưu tiên ghi **hostname trong URI** và **IP candidates** mà resolver cung cấp; reverse DNS chỉ là thông tin bổ trợ.
+`InetAddress.getHostName()` or `getCanonicalHostName()` cannot replace verifying target IPs. Reverse lookups may fail or return a name different from the original hostname. For request verification, prefer recording **the URI hostname** and **the IP candidates** supplied by the resolver; reverse DNS is only supplementary info.
 
-## 8. TCP probe giúp thu hẹp lỗi, nhưng không thay thế HTTP
+## 8. A TCP Probe Narrows Down Failures, but Does Not Replace HTTP
 
-Mã kiểm tra kết nối TCP:
+TCP connectivity probe code:
 
 ~~~java
 InetAddress target = InetAddress.getByName("127.0.0.1");
@@ -479,31 +479,31 @@ try (Socket socket = new Socket()) {
 }
 ~~~
 
-Thành công nghĩa là **kết nối TCP trực tiếp của probe** tới IP/cổng đó được thiết lập. Nó không chứng minh:
+Success means **the probe's direct TCP connection** to that IP and port was established. It does not prove:
 
-- HTTP server đọc và xử lý request đúng.
-- HTTP server chọn virtual host phù hợp.
-- TLS handshake/certificate đúng khi dùng HTTPS.
-- `HttpClient` đã dùng đúng IP mà probe dùng.
-- Nội dung response có đúng status, encoding hoặc schema.
+- The HTTP server reads and processes requests properly.
+- The HTTP server selects the right virtual host.
+- The TLS handshake and certificate are valid for HTTPS.
+- `HttpClient` used the same IP that the probe used.
+- Response content has the expected status, encoding, or schema.
 
-### Vì sao TCP probe khác kết nối của HttpClient?
+### Why Can a TCP Probe Differ from `HttpClient`'s Connection?
 
-`HttpClient` có thể có:
+`HttpClient` may have:
 
-- Proxy selector hoặc proxy được cấu hình.
-- Cơ chế chọn IP, retry hoặc kết nối lại khác probe.
-- Pool connection đang tồn tại từ request trước.
-- TLS handshake, SNI và kiểm tra chứng chỉ cho HTTPS.
-- Redirect nếu client cho phép đi theo redirect.
+- A proxy selector or configured proxy.
+- Different IP selection, retry, or reconnect logic than the probe.
+- An existing pooled connection from a previous request.
+- TLS handshake, SNI, and certificate verification for HTTPS.
+- Redirects if the client is configured to follow them.
 
-Probe `Socket` ở bài học tạo **kết nối trực tiếp** tới địa chỉ IP đã chọn. Nó là một quan sát bổ sung; không nên gọi `socket.getRemoteSocketAddress()` là “địa chỉ remote của request HttpClient” khi không có bằng chứng kết nối hai đối tượng cùng nhau.
+The `Socket` probe in this lesson creates a **direct connection** to the chosen IP address. It is an auxiliary observation; do not label `socket.getRemoteSocketAddress()` as "the remote address of the `HttpClient` request" without evidence linking the two connections.
 
-Nếu cần địa chỉ peer thực sự của request, hãy dùng log phía server, logging mạng, trace của client/transport hoặc công cụ quan sát kết nối thích hợp. API `HttpResponse` chuẩn không cung cấp một thuộc tính đơn giản bảo đảm phản ánh socket peer cho mọi implementation.
+When you need the actual peer address of a request, use server-side logs, network logging, client/transport tracing, or appropriate connection inspection tools. The standard `HttpResponse` API does not guarantee a simple property exposing the underlying socket peer across all implementations.
 
-## 9. Kiểm tra HTTP status, header và body như ba hợp đồng riêng
+## 9. Checking HTTP Status, Headers, and Body as Three Distinct Contracts
 
-Sau khi `HttpClient.send(...)` thành công, ứng dụng có:
+After `HttpClient.send(...)` succeeds, the application has:
 
 ~~~java
 int status = response.statusCode();
@@ -512,26 +512,26 @@ String contentType = response.headers()
 byte[] body = response.body();
 ~~~
 
-Cần kiểm tra cả ba:
+All three must be checked:
 
 ### 9.1. Status
 
-- `200`: request được xử lý thành công theo semantics của endpoint, nhưng **không** chứng minh body đúng.
-- `301`, `302`, `307`, `308`: redirect; xem `Location` và chính sách redirect của client.
-- `400`: request không hợp lệ theo hợp đồng server.
-- `401`: cần xác thực hợp lệ.
-- `403`: server từ chối quyền truy cập.
-- `404`: không có tài nguyên tương ứng ở URL này.
-- `429`: giới hạn tần suất.
-- `500`: server gặp lỗi khi xử lý.
-- `502` hoặc `504`: gateway/proxy gặp lỗi với upstream.
-- `503`: dịch vụ không sẵn sàng, quá tải hoặc đang bảo trì.
+- `200`: request succeeded according to endpoint semantics, yet **does not** prove the body is valid.
+- `301`, `302`, `307`, `308`: redirects; inspect `Location` and client redirect policy.
+- `400`: invalid request per server contract.
+- `401`: valid authentication required.
+- `403`: server refused authorization/access.
+- `404`: no matching resource at this URL.
+- `429`: rate limiting.
+- `500`: server encountered a processing error.
+- `502` or `504`: gateway/proxy failed communicating with upstream.
+- `503`: service unavailable, overloaded, or under maintenance.
 
-Không phải mọi `5xx` đều chứng minh DNS/client sai. Ngược lại, nhận được `404` nghĩa là có một HTTP server đã trả lời, nhưng vẫn có khả năng bạn đang gọi sai hostname/virtual host/path.
+Not every `5xx` proves DNS or the client is wrong. Conversely, receiving `404` means an HTTP server did respond, though you may still be hitting the wrong hostname, virtual host, or path.
 
-### 9.2. Header
+### 9.2. Headers
 
-Với JSON UTF-8, header thường gặp:
+For UTF-8 JSON, typical headers look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -539,20 +539,20 @@ Content-Type: application/json; charset=utf-8
 Content-Length: 33
 ~~~
 
-Đây là **ví dụ dạng header** cho body `{\"ok\":true,\"message\":\"Xin chào\"}` với 33 byte UTF-8; đừng xem `Content-Length: 33` là số byte bắt buộc của mọi response. Hãy dùng kích thước byte thực tế để xác minh, vì ký tự nhiều byte khiến `String.length()` khác byte length.
+This is an **example header block** for the body `{"ok":true,"message":"Xin chào"}` with 33 UTF-8 bytes; do not treat `Content-Length: 33` as a fixed byte count for every response. Always verify against actual byte length, since multi-byte characters make `String.length()` differ from byte length.
 
-Các điểm cần hỏi:
+Questions to ask:
 
-- `Content-Type` có đúng media type không?
-- Nếu header khai báo `charset`, charset đó có khớp hợp đồng không?
-- Có `Content-Encoding: gzip` hoặc cách nén khác không? Nếu có, phải giải nén theo semantics trước khi giải mã ký tự.
-- Response có `Location` vì redirect không?
-- Có header của proxy, cache hoặc gateway cho thấy request đi qua tầng trung gian không?
-- Nếu `Content-Length` vắng mặt, body có thể được truyền bằng cơ chế khác như chunked transfer; **thiếu header này không tự động là lỗi**.
+- Does `Content-Type` match the expected media type?
+- If the header declares a `charset`, does it match the contract?
+- Is `Content-Encoding: gzip` or another compression present? If so, decompress per HTTP semantics before decoding characters.
+- Is there a `Location` header due to a redirect?
+- Are there proxy, cache, or gateway headers showing the request traversed an intermediary?
+- If `Content-Length` is absent, the body may be framed via chunked transfer encoding; **its absence is not automatically an error**.
 
-### 9.3. Body bytes
+### 9.3. Body Bytes
 
-Khi cần kiểm chứng encoding, nhận byte trước:
+When encoding needs verification, capture bytes first:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
@@ -563,40 +563,40 @@ System.out.println(HexFormat.of().formatHex(
         bytes, 0, Math.min(bytes.length, 24)));
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Có thể lưu phần đầu ở dạng hex khi cần chẩn đoán.
-- Có thể kiểm tra byte bị cắt cụt hoặc sai UTF-8.
-- Không vô tình biến lỗi byte thành `U+FFFD` khi đã giải mã thay thế.
-- Có thể phân biệt lỗi transport/content-length với lỗi parser JSON.
+- Lets you log a bounded hex prefix for diagnosis.
+- Lets you detect truncated or invalid UTF-8 bytes.
+- Prevents silent replacement of invalid bytes with `U+FFFD` via lenient decoding.
+- Distinguishes transport/content-length truncation from JSON parser failures.
 
-`BodyHandlers.ofString()` thuận tiện cho trường hợp thông thường, nhưng không phải công cụ đầu tiên để kiểm chứng byte-level integrity. Với dữ liệu chẩn đoán, `ofByteArray()` và decoder có `REPORT` giúp bảo toàn bằng chứng.
+`BodyHandlers.ofString()` is convenient for normal cases, but it is not the right first tool for verifying byte-level integrity. For diagnostics, `ofByteArray()` plus a `REPORT` decoder preserves the evidence.
 
-## 10. Kiểm chứng UTF-8 không đồng nghĩa kiểm chứng JSON
+## 10. Verifying UTF-8 Does Not Mean Verifying JSON
 
-Với response JSON, các tầng kiểm tra có thể tách như sau:
+For JSON responses, checks can be separated into layers:
 
-| Kiểm tra | Ví dụ | Lỗi phát hiện |
+| Check | Example | Bugs Detected |
 | --- | --- | --- |
-| Byte length / body tồn tại | `response.body().length` | Body rỗng/truncated so với hợp đồng. |
-| Decode UTF-8 strict | `CharsetDecoder.onMalformedInput(REPORT)` | Byte sequence không hợp lệ. |
-| Parse JSON | Parser JSON phù hợp | Dấu ngoặc, dấu phẩy, chuỗi/number sai cú pháp. |
-| Validate schema | Trường `ok` phải là boolean, `message` phải là string | JSON hợp lệ nhưng không đúng cấu trúc. |
-| Validate nghiệp vụ | `ok=true` và thông báo kỳ vọng | Cấu trúc đúng nhưng nội dung sai. |
+| Byte length / body presence | `response.body().length` | Empty or truncated body relative to contract. |
+| Strict UTF-8 decode | `CharsetDecoder.onMalformedInput(REPORT)` | Invalid byte sequences. |
+| JSON parse | Appropriate JSON parser | Braces, commas, malformed strings/numbers. |
+| Schema validation | `ok` must be boolean, `message` must be string | Valid JSON with wrong structure. |
+| Business validation | `ok=true` and expected message | Valid structure with wrong data. |
 
-Trong lab, endpoint `/health` được kiểm tra bằng so sánh với chuỗi JSON kỳ vọng do chính server cung cấp. Với API thật, đừng so sánh chuỗi JSON thuần để suy ra tương đương ngữ nghĩa: thứ tự property, whitespace và escaping có thể khác dù JSON vẫn biểu diễn cùng dữ liệu.
+In the lab, `/health` is verified by comparing against the exact JSON string produced by the server itself. For real APIs, never compare raw JSON strings to infer semantic equivalence: property order, whitespace, and escaping can differ while representing the same data.
 
-Thư viện JSON chuyên dụng giúp parse/schema validation; Java SE không cung cấp sẵn một JSON parser tổng quát tương đương các thư viện chuyên dụng. Không cố biến `String.contains("ok")` thành một phép kiểm tra hợp đồng JSON đáng tin cậy.
+Dedicated JSON libraries handle parsing and schema validation; Java SE does not ship a general-purpose JSON parser comparable to dedicated libraries. Never treat `String.contains("ok")` as a reliable JSON contract check.
 
-### Mã hóa mặc định không quyết định mã hóa HTTP
+### Default Charset Does Not Dictate HTTP Encoding
 
-JEP 400 làm UTF-8 trở thành default charset cho nhiều Java SE API kể từ JDK 18, nhưng **không** có nghĩa mọi HTTP endpoint trên Internet đều gửi UTF-8. Hợp đồng HTTP do server, media type và header quyết định.
+JEP 400 makes UTF-8 the default charset for many Java SE APIs starting in JDK 18, yet that **does not** mean every HTTP endpoint on the Internet sends UTF-8. The HTTP contract is governed by the server, media type, and headers.
 
-Nếu ứng dụng yêu cầu UTF-8, hãy ghi rõ yêu cầu trong giao thức và dùng `StandardCharsets.UTF_8`. Nếu server gửi header khai báo charset khác, đừng tự gắn nhãn “UTF-8 đúng” trước khi xem dữ liệu và hợp đồng; có thể đó là lỗi content negotiation hoặc cấu hình server.
+If an application requires UTF-8, specify it in the protocol and use `StandardCharsets.UTF_8`. If a server sends headers declaring another charset, do not label it "valid UTF-8" before inspecting the data and contract; it may be a content negotiation or server configuration bug.
 
-## 11. Timeout, proxy, redirect và TLS: thêm các biến chẩn đoán
+## 11. Timeouts, Proxies, Redirects, and TLS: Additional Diagnostic Variables
 
-### Connect timeout khác request timeout
+### Connect Timeout vs. Request Timeout
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -611,38 +611,38 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ~~~
 
-- `connectTimeout` áp dụng cho **pha thiết lập kết nối mới**; nếu connection đã được tái sử dụng, timeout đó không có cùng tác dụng.
-- `HttpRequest.timeout` đặt thời hạn hoàn tất request theo hợp đồng HTTP client.
-- `HttpConnectTimeoutException` gợi ý không hoàn tất pha thiết lập kết nối trong giới hạn.
-- `HttpTimeoutException` gợi ý request không hoàn tất đúng hạn, không tự chứng minh DNS sai.
-- `ConnectException`, `UnknownHostException` hoặc các nguyên nhân lồng nhau cần được xem theo ngữ cảnh.
+- `connectTimeout` applies to **establishing a new connection**; if a pooled connection is reused, this timeout does not apply in the same way.
+- `HttpRequest.timeout` bounds total request completion time under the HTTP client contract.
+- `HttpConnectTimeoutException` indicates connection setup did not finish within the limit.
+- `HttpTimeoutException` indicates the request did not finish in time; it does not prove DNS failed.
+- `ConnectException`, `UnknownHostException`, and nested causes must be read in context.
 
-Đừng gộp mọi trường hợp “chờ lâu” thành DNS timeout. Phải ghi giai đoạn phát sinh và các exception/cause liên quan.
+Never lump every "slow wait" together as a DNS timeout. Record the failing phase and all relevant exceptions/causes.
 
-### Proxy có thể thay đổi đường đi
+### Proxies Can Alter the Network Path
 
-Nếu HTTP client dùng proxy, client có thể kết nối TCP tới **proxy**, không trực tiếp tới IP của hostname đích. Resolver của máy khách và resolver của proxy có thể khác nhau. Vì vậy, phép gọi `InetAddress.getAllByName(host)` tại client là bằng chứng về kết quả phân giải của **máy đó**, không bảo đảm proxy dùng cùng địa chỉ.
+If an HTTP client uses a proxy, it may open a TCP connection to **the proxy** rather than directly to the target hostname's IP. The client machine's resolver and the proxy's resolver can differ. Therefore, `InetAddress.getAllByName(host)` on the client only evidences **that machine's** resolution, not what IP the proxy uses.
 
-Khi so sánh kết quả với `curl` hoặc trình duyệt, ghi cả proxy settings, VPN, DNS và container namespace. Hai công cụ dùng hai đường đi mạng khác nhau có thể cho kết quả khác nhau mà không mâu thuẫn.
+When comparing results with `curl` or a browser, record proxy settings, VPNs, DNS, and container namespaces. Two tools taking different network paths can produce different results without contradiction.
 
-### HTTPS cần kiểm chứng riêng
+### HTTPS Requires Separate Verification
 
-Với HTTPS:
+For HTTPS:
 
-1. URI có hostname và cổng đích.
-2. Client có thể phải phân giải tên và mở kết nối TCP.
-3. TLS handshake diễn ra, bao gồm xác thực chứng chỉ theo hostname.
-4. Sau đó mới có HTTP request/response ở tầng ứng dụng.
+1. The URI provides a hostname and target port.
+2. The client may resolve the name and open a TCP connection.
+3. The TLS handshake executes, including hostname-based certificate verification.
+4. Only then does the application-layer HTTP request/response occur.
 
-Nếu nhận `SSLHandshakeException`, đừng sửa bằng cách vô hiệu hóa hostname verification hoặc tin cậy mọi chứng chỉ. Hãy kiểm tra hostname trong URL, SAN của chứng chỉ, trust store, ngày hiệu lực, certificate chain và endpoint TLS thực sự được chọn.
+If you encounter `SSLHandshakeException`, never fix it by disabling hostname verification or trusting all certificates. Inspect the URL hostname, certificate SANs, trust store, validity dates, certificate chain, and the actual TLS endpoint reached.
 
-Một phép TCP connect tới `443` thành công **không** phải bằng chứng rằng HTTPS đã thành công.
+A successful TCP connection to `443` is **not** proof that HTTPS succeeded.
 
-## 12. JDK 18 Simple Web Server: lựa chọn tối giản để xác minh file HTTP
+## 12. JDK 18 Simple Web Server: A Minimal Option for Verifying HTTP Files
 
-JDK 18 giới thiệu công cụ `jwebserver` (JEP 408) để dựng HTTP static file server phục vụ thử nghiệm. Khi không cần endpoint động để trả `503` hay byte hỏng, có thể dùng nó để kiểm tra hostname, bind address, port và nội dung một tệp tĩnh.
+JDK 18 introduced `jwebserver` (JEP 408) to launch a static HTTP file server for testing. When you do not need dynamic endpoints returning `503` or corrupted bytes, you can use it to verify hostname, bind address, port, and static file content.
 
-Ví dụ trên terminal Linux/macOS:
+Example on a Linux/macOS terminal:
 
 ~~~sh
 mkdir -p webroot
@@ -650,109 +650,109 @@ printf 'Xin chào Java 18!\n' > webroot/hello.txt
 jwebserver -b 127.0.0.1 -p 8000 -d webroot
 ~~~
 
-Ở terminal khác:
+In another terminal:
 
 ~~~sh
 curl -i http://127.0.0.1:8000/hello.txt
 curl -v http://127.0.0.1:8000/missing.txt
 ~~~
 
-Trên Windows PowerShell, có thể tạo thư mục/tệp bằng các lệnh tương ứng và dùng `curl.exe` để tránh nhầm với alias của một số phiên bản PowerShell.
+On Windows PowerShell, create the directory/file with the corresponding commands and invoke `curl.exe` to avoid hitting PowerShell's alias in some versions.
 
-Lưu ý:
+Notes:
 
-- `jwebserver` chỉ phục vụ nội dung tĩnh theo khả năng của công cụ; không thay thế ứng dụng HTTP đầy đủ.
-- Hỗ trợ GET/HEAD cho nhu cầu thử nghiệm; không dùng nó để suy ra semantics của API động.
-- Công cụ mặc định bind loopback; chỉ đổi bind address khi thực sự cần và đã xem xét quyền truy cập mạng.
-- Để tái hiện response 503 hoặc byte body không hợp lệ một cách có kiểm soát, dùng `HttpServer` như chương trình lab.
+- `jwebserver` serves static content within the tool's capabilities; it does not replace a full HTTP application.
+- Supports GET/HEAD for testing; do not use it to infer dynamic API semantics.
+- Binds loopback by default; change the bind address only when genuinely necessary and after reviewing network access permissions.
+- To reproduce `503` responses or invalid body bytes in a controlled manner, use `HttpServer` as shown in the lab program.
 
-## 13. Quy trình chẩn đoán một lỗi thực tế
+## 13. Workflow for Diagnosing a Real Failure
 
-Giả sử ứng dụng báo:
+Suppose an application reports:
 
 ~~~text
 Cannot fetch health information from https://service.example.com/health
 ~~~
 
-Thay vì thử thay URL hoặc sửa cấu hình ngẫu nhiên, đi theo thứ tự:
+Instead of randomly changing URLs or configurations, proceed in order:
 
-1. **Chụp trạng thái đầu vào:** hostname, scheme, cổng, path, môi trường chạy, JDK, thời điểm và cấu hình proxy. Không ghi token/password vào log.
-2. **Kiểm tra URI:** có viết nhầm `http` thành `https`, thiếu cổng, sai path hoặc có redirect ngoài dự kiến không?
-3. **Kiểm tra resolver:** `InetAddress.getAllByName(host)` trả IPv4/IPv6 nào? Các địa chỉ có thuộc hạ tầng mong đợi không?
-4. **Kiểm tra TCP trực tiếp khi phù hợp:** thử từng IP/port và ghi địa chỉ thực sự probe kết nối được. Không đồng nhất với đường đi proxy.
-5. **Kiểm tra TLS:** với HTTPS, ghi lỗi handshake/chứng chỉ chính xác, không bỏ qua xác thực.
-6. **Kiểm tra HTTP:** gửi GET với timeout cụ thể, tạm thời không tự theo redirect, ghi status, `Content-Type` và `Location` nếu có.
-7. **Kiểm tra body bytes:** số byte, prefix hex giới hạn và `Content-Encoding`. Không in toàn bộ body khi chứa thông tin riêng tư.
-8. **Giải mã đúng charset:** với API quy định UTF-8, dùng strict decoder; nếu lỗi, báo byte offset và số byte lỗi.
-9. **Kiểm tra dữ liệu:** parse JSON, validate schema/giá trị nghiệp vụ; không coi status `200` là đủ.
-10. **Khoanh vùng component:** client resolver, mạng, proxy/LB, server, content encoder hoặc logic ứng dụng. Đưa ra bằng chứng cho giả thuyết trước khi thay cấu hình.
-11. **Chạy lại sau sửa:** xác nhận cả status, body và điều kiện nghiệp vụ; đối chiếu với log server/correlation ID khi có.
+1. **Capture input state:** hostname, scheme, port, path, runtime environment, JDK, timestamp, and proxy settings. Never log tokens or passwords.
+2. **Check the URI:** was `http` mistyped as `https`, is a port missing, is the path wrong, or is there an unexpected redirect?
+3. **Check the resolver:** which IPv4/IPv6 addresses does `InetAddress.getAllByName(host)` return? Do they belong to the expected infrastructure?
+4. **Probe TCP directly when appropriate:** try each IP/port and record which address the probe actually reached. Do not equate this with a proxied path.
+5. **Check TLS:** for HTTPS, record exact handshake/certificate errors without disabling validation.
+6. **Check HTTP:** send a GET with an explicit timeout, temporarily without auto-redirects, and log status, `Content-Type`, and `Location` if present.
+7. **Check body bytes:** byte length, bounded hex prefix, and `Content-Encoding`. Never print full bodies containing private information.
+8. **Decode with the right charset:** for UTF-8 APIs, use a strict decoder; on failure, report the byte offset and error byte count.
+9. **Check data:** parse JSON and validate schema/business values; do not treat `200` as sufficient.
+10. **Isolate the component:** client resolver, network, proxy/LB, server, content encoder, or application logic. Support your hypothesis with evidence before changing settings.
+11. **Re-run after fixing:** verify status, body, and business conditions; correlate with server logs or correlation IDs where available.
 
-## 14. Bảng định vị lỗi liên thành phần
+## 14. Cross-Component Fault Isolation Table
 
-| Hiện tượng | Tầng nghi vấn | Bằng chứng cần lấy | Hành động tiếp theo |
+| Symptom | Suspected Layer | Evidence to Gather | Next Action |
 | --- | --- | --- | --- |
-| `uri.getHost() == null` | Cú pháp URI | URI/scheme/authority | Sửa URI hợp lệ trước khi chẩn đoán mạng. |
-| `UnknownHostException` | Resolver/hostname | Tên host, cấu hình DNS/hosts, resolver context | Kiểm tra tên, bản ghi, cache và mạng nội bộ. |
-| Có IP nhưng TCP `Connection refused` | TCP/port/service bind | IP:port cụ thể, process listen | Kiểm tra cổng, địa chỉ bind và service readiness. |
-| TCP timeout | Route/firewall/filter/service | IP, port, timeout, path mạng | Kiểm tra đường đi mạng; không vội kết luận DNS. |
-| TCP probe thành công, HTTP client thất bại | HTTP client/proxy/TLS/route khác | Proxy, TLS errors, request URI, HTTP logs | So sánh đường đi thực tế, không giả định hai kết nối giống nhau. |
-| HTTPS báo `SSLHandshakeException` | TLS/trust/hostname | Certificate chain, SAN, trust store | Sửa chứng chỉ/cấu hình trust, không tắt validation. |
-| HTTP `301/302/307/308` | Redirect | `Location` và chính sách follow | Kiểm tra endpoint cuối, scheme và host đích. |
-| HTTP `401/403` | Authentication/authorization | Status, auth scope, policy | Kiểm tra quyền, không in bí mật vào log. |
-| HTTP `404` | Route/virtual host/path | URL, `Host`/authority, server routing | Kiểm tra endpoint chính xác; TCP không phải vấn đề chính. |
-| HTTP `502/504` | Gateway/upstream | Gateway trace, upstream address/status | Chẩn đoán kết nối gateway tới backend. |
-| HTTP `503` | Service readiness/capacity | Server logs/health checks | Kiểm tra trạng thái ứng dụng, phụ thuộc downstream. |
-| HTTP `200` nhưng byte UTF-8 sai | Content encoding/generation | Hex body, strict decoder byte offset | Sửa encoder hoặc quá trình cắt/gom dữ liệu. |
-| HTTP `200`, UTF-8 đúng nhưng JSON sai | Serialization/content schema | JSON parser errors, schema | Sửa trả dữ liệu hoặc hợp đồng client/server. |
-| Một số máy lỗi, số khác không | DNS cache/IPv4-IPv6/proxy/load balancer | IP candidates và route của từng máy | So sánh môi trường trước khi sửa ứng dụng. |
+| `uri.getHost() == null` | URI syntax | URI/scheme/authority | Fix URI syntax before network diagnosis. |
+| `UnknownHostException` | Resolver/hostname | Hostname, DNS/hosts config, resolver context | Check name, records, cache, and internal network. |
+| Have IP, but TCP `Connection refused` | TCP/port/service bind | Specific IP:port, listening process | Check port, bind address, and service readiness. |
+| TCP timeout | Route/firewall/filter/service | IP, port, timeout, network path | Inspect network path; do not jump to DNS conclusions. |
+| TCP probe succeeds, HTTP client fails | HTTP client/proxy/TLS/different route | Proxy, TLS errors, request URI, HTTP logs | Compare actual paths; do not assume identical connections. |
+| HTTPS throws `SSLHandshakeException` | TLS/trust/hostname | Certificate chain, SAN, trust store | Fix certificate/trust config; never disable validation. |
+| HTTP `301/302/307/308` | Redirect | `Location` and follow policy | Check final endpoint, scheme, and target host. |
+| HTTP `401/403` | Authentication/authorization | Status, auth scope, policy | Check permissions without logging secrets. |
+| HTTP `404` | Route/virtual host/path | URL, `Host`/authority, server routing | Verify exact endpoint; TCP is not the primary issue. |
+| HTTP `502/504` | Gateway/upstream | Gateway trace, upstream address/status | Diagnose gateway-to-backend connectivity. |
+| HTTP `503` | Service readiness/capacity | Server logs/health checks | Check application health and downstream dependencies. |
+| HTTP `200` with invalid UTF-8 bytes | Content encoding/generation | Body hex, strict decoder byte offset | Fix encoder or byte chunking/concatenation. |
+| HTTP `200`, valid UTF-8, invalid JSON | Serialization/content schema | JSON parser errors, schema | Fix payload generation or client/server contract. |
+| Works on some machines, fails on others | DNS cache/IPv4-IPv6/proxy/load balancer | IP candidates and route per machine | Compare environments before editing application code. |
 
-## 15. Kiểm chứng trên CI và môi trường triển khai
+## 15. Verification in CI and Deployment Environments
 
-Một kiểm thử liên thành phần tốt không chỉ gọi một endpoint rồi assert `statusCode() == 200`. Nó cần kiểm tra các bất biến chính:
+A thorough cross-component test does more than hit an endpoint and assert `statusCode() == 200`. It checks the core invariants:
 
 ~~~text
-[ ] URI có scheme/host/path/cổng đúng
-[ ] Dịch vụ bind và client kết nối đúng address family
-[ ] TCP hoạt động tới địa chỉ/cổng dự kiến
-[ ] Status thuộc tập được hợp đồng cho phép
-[ ] Header Content-Type/Content-Encoding hợp lệ
-[ ] Byte response không bị cắt, sai framing hoặc sai encoding
-[ ] Body giải mã thành công với charset quy định
-[ ] Nội dung parse/schema/giá trị nghiệp vụ đúng
-[ ] Lỗi 404/503/malformed bytes được phát hiện đúng tầng
-[ ] Không rò rỉ token, cookie hoặc payload bí mật trong log chẩn đoán
+[ ] URI has expected scheme/host/path/port
+[ ] Service binds and client connects using matching address family
+[ ] TCP reaches expected address/port
+[ ] Status falls within contract-allowed set
+[ ] Content-Type/Content-Encoding headers are valid
+[ ] Response bytes are not truncated, misframed, or misencoded
+[ ] Body decodes cleanly under the specified charset
+[ ] Parsed content/schema/business values are valid
+[ ] 404/503/malformed-byte errors are caught at the right layer
+[ ] No tokens, cookies, or secret payloads leak into diagnostic logs
 ~~~
 
-Với lab `HttpPathLab`, bốn endpoint đã cho phép kiểm tra ba điều kiện rất khác nhau: HTTP success, HTTP application error và HTTP success nhưng encoding error.
+With the `HttpPathLab` lab, four endpoints verify three distinct situations: HTTP success, HTTP application error, and HTTP success with an encoding error.
 
-Trong CI:
+In CI:
 
-- Sử dụng địa chỉ loopback và cổng động để tránh xung đột giữa test jobs.
-- Có timeout cho cả kết nối và request.
-- Luôn dừng server và đóng tài nguyên khi test hoàn tất.
-- Phân biệt test mạng cục bộ với test integration qua DNS/proxy/load balancer thật.
-- Ghi phiên bản JDK đang chạy, vì resolver, network policy và HTTP implementation có thể bị cấu hình khác nhau.
-- Không hard-code IP của dịch vụ production vào test đơn vị; hệ thống triển khai có thể thay đổi địa chỉ.
+- Use loopback and dynamic ports to prevent collisions between test jobs.
+- Set timeouts for both connections and requests.
+- Always stop the server and close resources when tests finish.
+- Distinguish local network tests from integration tests traversing real DNS/proxies/load balancers.
+- Record the JDK version under test, since resolvers, network policies, and HTTP implementations may be configured differently.
+- Never hard-code production service IPs in unit tests; deployed environments can change addresses.
 
-## 16. Bảo mật và giới hạn của công cụ chẩn đoán
+## 16. Security and Boundaries of Diagnostic Tools
 
-Một công cụ tự động nhận URL do người dùng cung cấp có thể bị lạm dụng để gửi request tới mạng nội bộ (*server-side request forgery*, SSRF). Nếu triển khai bộ kiểm tra hostname/HTTP như một service, phải kiểm soát nguồn URL, hostname, IP được phép, redirect, proxy và chính sách egress.
+An automated tool accepting user-supplied URLs can be abused to send requests to internal networks (*server-side request forgery*, SSRF). If you deploy a hostname/HTTP checker as a service, restrict URL origins, allowed hostnames/IPs, redirects, proxies, and egress policies.
 
-Trong lab, ta cố định `127.0.0.1`, tạo một server thuộc chính tiến trình test và không gửi dữ liệu ra ngoài. Khi chuyển sang môi trường thật:
+In the lab, we fix `127.0.0.1`, run an in-process test server, and send nothing externally. When moving to real environments:
 
-- Chỉ probe những endpoint bạn được phép kiểm tra.
-- Không tự mở cổng lắng nghe `0.0.0.0` chỉ vì muốn thử nhanh.
-- Không log `Authorization` header, cookie, query chứa token hoặc toàn bộ payload nhạy cảm.
-- Chỉ in phần hex prefix đủ để chẩn đoán, kết hợp masking và retention policy phù hợp.
-- Không tắt xác thực TLS để “làm cho request chạy được”.
-- Không coi thành công khi kết nối TCP đến một cổng là sự xác nhận danh tính server.
+- Probe only endpoints you are authorized to test.
+- Never open a listener on `0.0.0.0` just for quick testing.
+- Never log `Authorization` headers, cookies, token-bearing query strings, or full sensitive payloads.
+- Print only a bounded hex prefix sufficient for diagnosis, paired with masking and proper retention policies.
+- Never disable TLS verification "just to make the request work".
+- Never treat a successful TCP port connection as verification of server identity.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1: Đọc đúng hostname và cổng
+### Exercise 1: Parse Hostname and Port Accurately
 
-Với các URI:
+Given these URIs:
 
 ~~~text
 http://localhost:8000/index.html
@@ -760,62 +760,61 @@ https://service.example.com/health
 http://127.0.0.1:9000/api/status
 ~~~
 
-Xác định `scheme`, `host`, `port` thực tế và `path`. Với URI không có cổng tường minh, sử dụng mặc định HTTP/HTTPS đúng. Dùng `URI`, không tự dùng `String.split(":")` vì IPv6 và phần scheme có dấu hai chấm.
+Determine `scheme`, `host`, actual `port`, and `path`. For URIs without an explicit port, apply the proper HTTP/HTTPS defaults. Use `URI`, never `String.split(":")`, because IPv6 literals and schemes contain colons.
 
-### Bài tập 2: Phân biệt localhost và IP loopback
+### Exercise 2: Distinguish `localhost` from Loopback IP
 
-Chạy `InetAddress.getAllByName("localhost")`, ghi IPv4/IPv6 được trả về. Giữ server bind `127.0.0.1` rồi thử đổi request sang hostname `localhost`. Nếu có sai khác giữa IPv4 và IPv6, giải thích tác động của address family và địa chỉ bind.
+Run `InetAddress.getAllByName("localhost")` and record the returned IPv4/IPv6 addresses. Keep the server bound to `127.0.0.1` and try changing the request to hostname `localhost`. If IPv4 and IPv6 behavior differs, explain the impact of address family and bind address.
 
-### Bài tập 3: Sai cổng
+### Exercise 3: Wrong Port
 
-Khởi chạy lab, ghi cổng động được cấp, thử một request tới cổng khác mà bạn biết không có service. Ghi exception chính xác. Không khẳng định một cổng tùy ý luôn đóng: hệ thống có thể đang có một process khác lắng nghe.
+Start the lab, record the allocated dynamic port, and send a request to another port where you know no service is running. Record the exact exception. Never assume an arbitrary port is always closed: another process on the system might be listening on it.
 
-### Bài tập 4: Status khác encoding
+### Exercise 4: Status vs. Encoding
 
-Chạy cả bốn endpoint và lập bảng ba cột: HTTP status, byte body hợp lệ UTF-8 hay không, nội dung nghiệp vụ đúng hay không. Giải thích vì sao `/bad-utf8` trả `200` mà vẫn là lỗi dữ liệu.
+Run all four endpoints and create a three-column table: HTTP status, whether body bytes are valid UTF-8, and whether business content is valid. Explain why `/bad-utf8` returns `200` yet is still a data failure.
 
-### Bài tập 5: Header sai nhưng byte hợp lệ
+### Exercise 5: Wrong Header with Valid Bytes
 
-Sửa endpoint `/health` để trả `text/plain` dù body vẫn là JSON UTF-8. Tạo check về `Content-Type` trong client. Kết luận HTTP có thể thành công nhưng vi phạm hợp đồng media type.
+Modify `/health` to return `text/plain` while keeping the body as UTF-8 JSON. Add a `Content-Type` check on the client. Conclude that HTTP can succeed while violating the media-type contract.
 
-### Bài tập 6: Giả lập JSON không hợp lệ
+### Exercise 6: Simulate Invalid JSON
 
-Trả body UTF-8 hợp lệ như `{"ok": tru}`. Giữ status `200` và `Content-Type: application/json`. Dùng một JSON parser của dự án để phát hiện lỗi cú pháp. Phân biệt rõ lỗi UTF-8 với lỗi JSON parsing.
+Return a valid UTF-8 body such as `{"ok": tru}`. Keep status `200` and `Content-Type: application/json`. Use a project JSON parser to detect the syntax error. Clearly distinguish UTF-8 errors from JSON parsing errors.
 
-### Bài tập 7: Thử jwebserver
+### Exercise 7: Try `jwebserver`
 
-Tạo tệp `hello.txt` chứa tiếng Việt trong thư mục tĩnh và chạy `jwebserver` trên loopback. Dùng `curl -i` để kiểm tra status, header và body, sau đó thử path không tồn tại. So sánh khả năng của static file server với lab `HttpServer` trả các trạng thái động.
+Create `hello.txt` containing Vietnamese text in a static directory and run `jwebserver` on loopback. Use `curl -i` to inspect status, headers, and body, then request a missing path. Compare the static file server's capabilities with the `HttpServer` lab returning dynamic statuses.
 
-### Bài tập 8: Chẩn đoán HTTPS
+### Exercise 8: Diagnose HTTPS
 
-Trong môi trường test được cấp quyền, gọi một HTTPS endpoint có chứng chỉ hợp lệ và một endpoint lỗi certificate do nhóm tự kiểm soát. Ghi nguyên nhân TLS handshake; không vô hiệu hóa hostname/certificate verification. Giải thích vì sao TCP thành công không có nghĩa HTTPS thành công.
+In an authorized test environment, call one HTTPS endpoint with a valid certificate and one team-controlled endpoint with a broken certificate. Record the TLS handshake cause; do not disable hostname/certificate verification. Explain why TCP success does not imply HTTPS success.
 
-### Bài tập 9: Viết báo cáo sự cố
+### Exercise 9: Write an Incident Report
 
-Tạo báo cáo ngắn gồm: URI, thời điểm, môi trường JVM, hostname, IP candidates, TCP probe result, HTTP status, Content-Type, body length, UTF-8 validity và kết luận tầng lỗi. Phân biệt điều đã **đo được** với giả thuyết cần kiểm chứng thêm.
+Produce a brief report containing: URI, timestamp, JVM environment, hostname, IP candidates, TCP probe result, HTTP status, `Content-Type`, body length, UTF-8 validity, and failing-layer conclusion. Distinguish **measured facts** from hypotheses requiring further verification.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- **Bắt đầu từ URI:** hostname, địa chỉ IP, cổng và path là các thành phần khác nhau.
-- **DNS thành công không bảo đảm TCP thành công.** `InetAddress.getAllByName` cho danh sách IP candidates, không cho kết quả kết nối.
-- **TCP thành công không bảo đảm HTTP thành công.** Địa chỉ bind, proxy, virtual host, TLS và routing vẫn có thể khác.
-- **TCP probe không phải peer chắc chắn của `HttpClient`.** Hai thao tác có thể dùng đường đi mạng khác nhau.
-- **Status HTTP không bảo đảm nội dung đúng.** `200` vẫn có thể trả byte UTF-8 sai, JSON không hợp lệ hoặc giá trị nghiệp vụ sai.
-- **Giữ byte gốc khi cần chẩn đoán mã hóa.** Dùng `BodyHandlers.ofByteArray()` và `CharsetDecoder` với `REPORT`.
-- **UTF-8 mặc định từ JDK 18 không thay thế hợp đồng HTTP.** Charset của payload phải được xác định rõ theo API/media type.
-- **JDK 18 có `jwebserver` để test file tĩnh.** Với endpoint động và các lỗi có chủ đích, `HttpServer` phù hợp hơn.
-- **Đo theo tầng và ghi bằng chứng.** Chỉ kết luận component gây lỗi sau khi đã phân biệt được resolver, TCP, TLS, HTTP và content/application.
+- **Start from the URI:** hostname, IP address, port, and path are distinct components.
+- **DNS success does not guarantee TCP success.** `InetAddress.getAllByName` yields IP candidates, not connection outcomes.
+- **TCP success does not guarantee HTTP success.** Bind address, proxies, virtual hosts, TLS, and routing can still differ.
+- **A TCP probe is not guaranteed to share `HttpClient`'s peer.** Both operations may take different network paths.
+- **HTTP status does not guarantee valid content.** `200` can still deliver invalid UTF-8 bytes, invalid JSON, or wrong business values.
+- **Preserve raw bytes when diagnosing encoding.** Use `BodyHandlers.ofByteArray()` and `CharsetDecoder` with `REPORT`.
+- **UTF-8 by default in JDK 18 does not replace the HTTP contract.** Payload charset must be determined explicitly by API/media type.
+- **JDK 18 includes `jwebserver` for static file testing.** For dynamic endpoints and intentional error injection, `HttpServer` is more suitable.
+- **Measure layer by layer and record evidence.** Conclude which component is at fault only after separating resolver, TCP, TLS, HTTP, and content/application layers.
 
-## Tài liệu chính thống
+## Official References
 
-- [Oracle Java SE 27 — InetAddress: Host Name Resolution, getAllByName và caching](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html).
-- [Oracle Java SE 27 — Socket.connect và InetSocketAddress](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/Socket.html).
-- [Oracle Java SE 27 — HttpClient và thời hạn kết nối](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Oracle Java SE 27 — InetAddress: Host Name Resolution, getAllByName, and Caching](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html).
+- [Oracle Java SE 27 — Socket.connect and InetSocketAddress](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/Socket.html).
+- [Oracle Java SE 27 — HttpClient and Connection Timeouts](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html).
 - [Oracle Java SE 27 — HttpResponse.BodyHandlers.ofByteArray](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html).
-- [Oracle Java SE 27 — HttpRequest và timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.html).
+- [Oracle Java SE 27 — HttpRequest and Timeouts](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpRequest.html).
 - [Oracle Java SE 27 — HttpServer API (module jdk.httpserver)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html).
-- [Oracle Java SE 27 — CharsetDecoder và CodingErrorAction.REPORT](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
+- [Oracle Java SE 27 — CharsetDecoder and CodingErrorAction.REPORT](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
 - [OpenJDK — JEP 408: Simple Web Server](https://openjdk.org/jeps/408).
 - [Oracle Java SE 18 — jwebserver Command](https://docs.oracle.com/en/java/javase/18/docs/specs/man/jwebserver.html).
-

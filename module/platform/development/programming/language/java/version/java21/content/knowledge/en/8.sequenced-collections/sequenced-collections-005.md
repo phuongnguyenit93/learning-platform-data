@@ -1,25 +1,25 @@
-# addFirst, addLast, removeFirst và removeLast
+# addFirst, addLast, removeFirst, and removeLast
 
-Java 21 bổ sung Sequenced Collections để biểu diễn các collection có thứ tự gặp phần tử được xác định rõ ràng. Thay vì phải nhớ cách thêm hoặc xóa ở đầu và cuối của từng kiểu collection, lập trình viên có thể dùng các phương thức thống nhất `addFirst`, `addLast`, `removeFirst` và `removeLast`.
+Java 21 adds Sequenced Collections to represent collections with a clearly defined element encounter order. Instead of having to remember how to add or remove at the beginning and end of each collection type, developers can use the unified methods `addFirst`, `addLast`, `removeFirst`, and `removeLast`.
 
-Bốn phương thức này thao tác trực tiếp với hai đầu của collection. Chúng hữu ích khi xây dựng danh sách có thứ tự ưu tiên, hàng đợi hai đầu, lịch sử thao tác hoặc xử lý phần tử theo thứ tự gần nhất/cũ nhất. Hiệu năng cụ thể phụ thuộc vào implementation, vì vậy cần chọn kiểu collection phù hợp với tần suất thao tác ở đầu hay cuối.
+These four methods operate directly on both ends of a collection. They are useful when building priority-ordered lists, double-ended queues, operation histories, or processing elements in most-recent/oldest order. Specific performance depends on the implementation, so choose a collection type suited to the frequency of operations at the front or back.
 
-## 1. SequencedCollection và thao tác ở hai đầu
+## 1. SequencedCollection and operations at both ends
 
-`SequencedCollection<E>` là interface trong `java.util`, được bổ sung từ Java 21. Interface này mở rộng `Collection<E>` và quy định thứ tự phần tử có thể được quan sát từ đầu đến cuối.
+`SequencedCollection<E>` is an interface in `java.util`, introduced in Java 21. This interface extends `Collection<E>` and specifies that element order can be observed from beginning to end.
 
-Các phương thức hai đầu quan trọng:
+Key two-ended methods:
 
-| Phương thức | Tác dụng | Kết quả |
+| Method | Effect | Return value |
 |---|---|---|
-| `addFirst(E element)` | Thêm phần tử vào đầu collection | Không trả về giá trị |
-| `addLast(E element)` | Thêm phần tử vào cuối collection | Không trả về giá trị |
-| `removeFirst()` | Xóa và lấy phần tử đầu tiên | Trả về phần tử vừa xóa |
-| `removeLast()` | Xóa và lấy phần tử cuối cùng | Trả về phần tử vừa xóa |
+| `addFirst(E element)` | Adds an element to the beginning of the collection | Returns no value |
+| `addLast(E element)` | Adds an element to the end of the collection | Returns no value |
+| `removeFirst()` | Removes and retrieves the first element | Returns the removed element |
+| `removeLast()` | Removes and retrieves the last element | Returns the removed element |
 
-Để đọc mà không xóa phần tử, interface còn cung cấp `getFirst()` và `getLast()`. Các phương thức này giúp kiểm tra hai đầu trước khi quyết định có xóa hay không.
+To read without removing elements, the interface also provides `getFirst()` and `getLast()`. These methods help inspect both ends before deciding whether to remove.
 
-Ví dụ khai báo:
+Declaration example:
 
 ```java
 import java.util.ArrayList;
@@ -40,13 +40,13 @@ class Main {
 }
 ```
 
-Khai báo biến theo interface `SequencedCollection` cho phép chương trình phụ thuộc vào hợp đồng thao tác theo thứ tự, thay vì phụ thuộc trực tiếp vào một implementation cụ thể như `ArrayList` hay `LinkedList`.
+Declaring a variable with the `SequencedCollection` interface allows the program to depend on the ordered-operations contract, rather than depending directly on a concrete implementation such as `ArrayList` or `LinkedList`.
 
-## 2. Thêm phần tử bằng addFirst và addLast
+## 2. Adding elements with addFirst and addLast
 
 ### 2.1. addFirst(E element)
 
-`addFirst` chèn phần tử vào vị trí đầu tiên của collection. Các phần tử đang có sẽ nằm sau phần tử mới theo thứ tự của collection.
+`addFirst` inserts an element at the first position of the collection. Existing elements follow the new element in the collection's order.
 
 ```java
 import java.util.ArrayList;
@@ -56,26 +56,26 @@ class Main {
     public static void main(String[] args) {
         SequencedCollection<String> names = new ArrayList<>();
 
-        names.addLast("Bình");
+        names.addLast("Binh");
         names.addLast("Chi");
         names.addFirst("An");
 
-        System.out.println(names); // [An, Bình, Chi]
+        System.out.println(names); // [An, Binh, Chi]
     }
 }
 ```
 
-Phương thức phù hợp khi phần tử mới cần được ưu tiên đứng trước các phần tử hiện tại, ví dụ:
+This method is suitable when a new element needs to take priority ahead of current elements, for example:
 
-- Thêm công việc có mức ưu tiên cao vào đầu danh sách chờ.
-- Đưa bản ghi mới nhất lên đầu lịch sử hiển thị.
-- Thêm một bước xử lý cần thực hiện trước các bước còn lại.
+- Adding a high-priority task to the front of a waiting list.
+- Bringing the latest record to the top of a display history.
+- Adding a processing step that must run before the remaining steps.
 
-`addFirst` không có nghĩa là collection luôn hoạt động như stack hoặc queue. Nó chỉ cung cấp thao tác chèn ở đầu; cách sử dụng collection trong thuật toán vẫn do chương trình quyết định.
+`addFirst` does not mean the collection always acts like a stack or queue. It only provides insertion at the front; how the collection is used in an algorithm remains up to the program.
 
 ### 2.2. addLast(E element)
 
-`addLast` chèn phần tử vào cuối collection. Đây là thao tác thường dùng khi muốn duy trì thứ tự thêm vào.
+`addLast` inserts an element at the end of the collection. This is the operation commonly used when you want to maintain insertion order.
 
 ```java
 SequencedCollection<String> events = new ArrayList<>();
@@ -88,17 +88,17 @@ System.out.println(events);
 // [User signed in, File uploaded, Report generated]
 ```
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Thêm công việc mới vào cuối hàng đợi.
-- Ghi sự kiện theo thứ tự phát sinh.
-- Tạo danh sách kết quả theo thứ tự thu thập.
+- Adding a new task to the end of a queue.
+- Recording events in the order they occur.
+- Building a result list in collection order.
 
-Với các kiểu collection có thứ tự như List, `addLast` tương ứng với việc thêm vào cuối danh sách. Với `SequencedSet`, tính duy nhất của phần tử vẫn được bảo toàn: nếu phần tử đã tồn tại, thao tác thêm ở đầu hoặc cuối sẽ đưa phần tử đó tới vị trí được yêu cầu thay vì tạo bản sao trùng lặp. Vì vậy, không nên giả định rằng mọi collection đều cho phép chứa phần tử trùng nhau.
+For ordered collection types like List, `addLast` corresponds to appending to the end of the list. For `SequencedSet`, element uniqueness is still preserved: if the element already exists, adding at the beginning or end moves that element to the requested position instead of creating a duplicate copy. Therefore, do not assume that every collection allows duplicate elements.
 
-### 2.3. Thứ tự sau nhiều lần thêm
+### 2.3. Order after multiple additions
 
-Hai phương thức có thể phối hợp để xây dựng collection từ cả hai đầu:
+Both methods can be combined to build a collection from both ends:
 
 ```java
 SequencedCollection<Integer> numbers = new ArrayList<>();
@@ -111,15 +111,15 @@ numbers.addFirst(5);
 System.out.println(numbers); // [5, 10, 20, 30]
 ```
 
-Mỗi lần gọi phương thức sẽ làm thay đổi thứ tự quan sát của collection. Các thao tác đọc, duyệt và chuyển đổi sang dạng khác sau đó sẽ nhìn thấy thứ tự mới này.
+Each method call changes the observable order of the collection. Subsequent read, traversal, and conversion operations will see this new order.
 
-## 3. Xóa phần tử bằng removeFirst và removeLast
+## 3. Removing elements with removeFirst and removeLast
 
-Khác với các phương thức thêm, hai phương thức xóa vừa thay đổi collection vừa trả về phần tử bị xóa. Điều này hữu ích khi cần lấy phần tử ra để xử lý ngay.
+Unlike the add methods, the two remove methods both mutate the collection and return the removed element. This is useful when you need to take an element out for immediate processing.
 
 ### 3.1. removeFirst()
 
-`removeFirst` xóa và trả về phần tử đầu tiên:
+`removeFirst` removes and returns the first element:
 
 ```java
 SequencedCollection<String> queue = new ArrayList<>();
@@ -134,11 +134,11 @@ System.out.println(nextTask); // Task A
 System.out.println(queue);    // [Task B, Task C]
 ```
 
-Thao tác này phù hợp với cách xử lý FIFO (First In, First Out) khi phần tử được đưa vào cuối và lấy ra ở đầu. FIFO là quy tắc sử dụng do chương trình tạo ra từ hai thao tác; bản thân `SequencedCollection` không áp đặt collection phải là queue.
+This operation fits FIFO (First In, First Out) processing when elements are added at the end and taken from the front. FIFO is a usage rule created by the program from the two operations; `SequencedCollection` itself does not enforce that the collection must be a queue.
 
 ### 3.2. removeLast()
 
-`removeLast` xóa và trả về phần tử cuối cùng:
+`removeLast` removes and returns the last element:
 
 ```java
 SequencedCollection<String> history = new ArrayList<>();
@@ -153,11 +153,11 @@ System.out.println(latestAction); // Save document
 System.out.println(history);      // [Open document, Edit document]
 ```
 
-Thao tác này phù hợp khi cần loại bỏ phần tử mới nhất hoặc xử lý theo hướng ngược lại với thứ tự thêm vào.
+This operation is suitable when you need to discard the newest element or process in the opposite direction of insertion order.
 
-### 3.3. Kết hợp thêm và xóa ở hai đầu
+### 3.3. Combining add and remove at both ends
 
-Khi kết hợp bốn phương thức, một collection có thể hoạt động như hàng đợi hai đầu (deque):
+When combining the four methods, a collection can operate as a double-ended queue (deque):
 
 ```java
 import java.util.ArrayDeque;
@@ -184,80 +184,80 @@ class Main {
 }
 ```
 
-Trong ví dụ này, công việc khẩn cấp được đưa vào đầu và lấy ra trước; công việc nền được đưa vào cuối và có thể lấy ra từ cuối khi cần.
+In this example, urgent work is placed at the front and taken first; background work is placed at the end and can be taken from the end when needed.
 
-## 4. Đọc phần tử trước khi xóa
+## 4. Reading elements before removing
 
-Nếu chỉ muốn quan sát hai đầu, hãy dùng `getFirst` và `getLast`:
+If you only want to observe both ends, use `getFirst` and `getLast`:
 
 ```java
 SequencedCollection<String> names = new ArrayList<>();
 names.addLast("An");
-names.addLast("Bình");
+names.addLast("Binh");
 
 String first = names.getFirst();
 String last = names.getLast();
 
 System.out.println(first); // An
-System.out.println(last);  // Bình
-System.out.println(names); // [An, Bình]
+System.out.println(last);  // Binh
+System.out.println(names); // [An, Binh]
 ```
 
-Hai phương thức này không làm thay đổi collection. Ngược lại, `removeFirst` và `removeLast` xóa phần tử sau khi lấy ra.
+These two methods do not modify the collection. Conversely, `removeFirst` and `removeLast` remove the element after retrieving it.
 
-| Mục đích | Đầu collection | Cuối collection |
+| Purpose | Beginning of collection | End of collection |
 |---|---|---|
-| Thêm | `addFirst` | `addLast` |
-| Đọc, không xóa | `getFirst` | `getLast` |
-| Đọc và xóa | `removeFirst` | `removeLast` |
+| Add | `addFirst` | `addLast` |
+| Read, without removing | `getFirst` | `getLast` |
+| Read and remove | `removeFirst` | `removeLast` |
 
-Sự phân biệt này giúp tránh việc vô tình xóa phần tử khi chỉ cần kiểm tra dữ liệu.
+This distinction helps avoid accidentally removing an element when you only need to inspect data.
 
-## 5. Xử lý collection rỗng
+## 5. Handling empty collections
 
-`getFirst`, `getLast`, `removeFirst` và `removeLast` đều ném `NoSuchElementException` nếu collection rỗng. Vì vậy, nếu collection có thể rỗng, hãy kiểm tra trước bằng `isEmpty()` hoặc xử lý exception phù hợp.
+`getFirst`, `getLast`, `removeFirst`, and `removeLast` all throw `NoSuchElementException` if the collection is empty. Therefore, if the collection might be empty, check beforehand with `isEmpty()` or handle the exception appropriately.
 
-Một số implementation như `ArrayList` và `LinkedList` cho phép chứa `null`. Khi đó, `getFirst()` hoặc `removeFirst()` có thể trả về `null` vì phần tử thực sự ở đầu là null; giá trị trả về null không nhất thiết có nghĩa collection rỗng. Dùng `isEmpty()` để kiểm tra trạng thái rỗng. `ArrayDeque` không cho phép phần tử null.
+Some implementations such as `ArrayList` and `LinkedList` allow storing `null`. In that case, `getFirst()` or `removeFirst()` may return `null` because the actual element at the beginning is null; a null return value does not necessarily mean the collection is empty. Use `isEmpty()` to check the empty state. `ArrayDeque` does not allow null elements.
 
 ```java
 static void processFirst(SequencedCollection<String> items) {
     if (items.isEmpty()) {
-        System.out.println("Không có phần tử để xử lý");
+        System.out.println("No elements to process");
         return;
     }
 
     String item = items.removeFirst();
-    System.out.println("Đã lấy: " + item);
+    System.out.println("Retrieved: " + item);
 }
 ```
 
-Không nên gọi trực tiếp `removeFirst` hoặc `getFirst` trên collection mà không biết trạng thái của nó nếu dữ liệu đầu vào có thể rỗng.
+Do not call `removeFirst` or `getFirst` directly on a collection without knowing its state if the input data can be empty.
 
-Nếu cần thao tác nguyên tử trong môi trường đa luồng, việc kiểm tra `isEmpty()` rồi gọi `removeFirst()` trên một collection không đồng bộ có thể phát sinh race condition: một luồng khác có thể thay đổi collection giữa hai thao tác. Hãy dùng cấu trúc dữ liệu đồng thời phù hợp với yêu cầu hoặc đồng bộ hóa toàn bộ đoạn thao tác. `SequencedCollection` tự nó không đảm bảo thread safety.
+If atomic operations are needed in a multithreaded environment, checking `isEmpty()` and then calling `removeFirst()` on an unsynchronized collection can introduce a race condition: another thread may modify the collection between the two calls. Use a concurrent data structure suited to your requirements or synchronize the entire operation block. `SequencedCollection` by itself does not guarantee thread safety.
 
-## 6. Collection không hỗ trợ sửa đổi
+## 6. Collections that do not support modification
 
-Không phải mọi đối tượng triển khai `SequencedCollection` đều có thể thêm hoặc xóa phần tử. Một collection không sửa đổi được có thể ném `UnsupportedOperationException` khi gọi `addFirst`, `addLast`, `removeFirst` hoặc `removeLast`.
+Not every object implementing `SequencedCollection` can add or remove elements. An unmodifiable collection may throw `UnsupportedOperationException` when `addFirst`, `addLast`, `removeFirst`, or `removeLast` is called.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
 
-var fixed = List.of("An", "Bình");
+var fixed = List.of("An", "Binh");
 
-// Ném UnsupportedOperationException vì List.of tạo danh sách không sửa đổi được.
+// Throws UnsupportedOperationException because List.of creates an unmodifiable list.
 // fixed.addFirst("Chi");
 ```
 
-Nếu cần thay đổi hai đầu, hãy tạo collection có thể sửa đổi:
+If you need to modify both ends, create a modifiable collection:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 import java.util.SequencedCollection;
 
-List<String> source = List.of("An", "Bình");
+List<String> source = List.of("An", "Binh");
 SequencedCollection<String> editable = new ArrayList<>(source);
 
 editable.addFirst("Chi");
@@ -266,35 +266,35 @@ editable.removeLast();
 System.out.println(editable); // [Chi, An]
 ```
 
-Khả năng gọi một phương thức trên kiểu interface không đồng nghĩa với việc mọi implementation đều hỗ trợ thao tác đó. Hãy xác định collection có thể sửa đổi hay không từ cách tạo, tài liệu API và hợp đồng của implementation.
+Being able to call a method on an interface type does not mean every implementation supports that operation. Determine whether a collection is modifiable from how it was created, the API documentation, and the implementation's contract.
 
-## 7. Hiệu năng phụ thuộc implementation
+## 7. Performance depends on the implementation
 
-`SequencedCollection` quy định ý nghĩa thao tác ở hai đầu, nhưng không cam kết mọi implementation có cùng độ phức tạp thời gian.
+`SequencedCollection` defines the meaning of operations at both ends, but it does not guarantee that every implementation has the same time complexity.
 
-| Implementation | `addFirst` / `removeFirst` | `addLast` / `removeLast` | Ghi chú |
+| Implementation | `addFirst` / `removeFirst` | `addLast` / `removeLast` | Notes |
 |---|---|---|---|
-| `ArrayList` | Thường O(n) do phải dịch chuyển phần tử | Thêm cuối thường O(1) khấu hao; xóa cuối O(1) | Phù hợp khi truy cập theo chỉ số và thao tác cuối danh sách là chủ yếu |
-| `LinkedList` | O(1) | O(1) | Có thể thao tác hai đầu hiệu quả, nhưng tốn bộ nhớ cho các node và không truy cập chỉ số nhanh |
-| `ArrayDeque` | O(1) khấu hao | O(1) khấu hao | Thích hợp cho hàng đợi hai đầu; không cho phép phần tử null |
+| `ArrayList` | Typically O(n) due to element shifting | Add last typically amortized O(1); remove last O(1) | Suitable when index access and end-of-list operations dominate |
+| `LinkedList` | O(1) | O(1) | Efficient at both ends, but incurs node memory overhead and lacks fast index access |
+| `ArrayDeque` | Amortized O(1) | Amortized O(1) | Suitable for double-ended queues; disallows null elements |
 
-Đây là đặc điểm của các implementation phổ biến, không phải bảo đảm độ phức tạp chung của interface. Khi lựa chọn:
+These are characteristics of common implementations, not general complexity guarantees of the interface. When choosing:
 
-- Dùng `ArrayList` nếu cần truy cập theo chỉ số thường xuyên và chủ yếu thêm ở cuối.
-- Dùng `ArrayDeque` nếu cần thêm/xóa liên tục ở cả hai đầu và không cần truy cập theo chỉ số.
-- Dùng `LinkedList` khi cần các đặc điểm của linked list và thao tác đầu/cuối; cân nhắc chi phí bộ nhớ và hiệu năng duyệt.
+- Use `ArrayList` if frequent index access is needed and additions are mainly at the end.
+- Use `ArrayDeque` if continuous additions/removals at both ends are needed and index access is not required.
+- Use `LinkedList` when linked-list characteristics and first/last operations are needed; weigh memory overhead and traversal performance.
 
-Không nên chọn implementation chỉ dựa trên tên phương thức. Hãy xem xét kiểu truy cập, số lượng phần tử, tần suất thêm/xóa và giới hạn dữ liệu thực tế.
+Do not choose an implementation based solely on method names. Consider access patterns, element count, add/remove frequency, and actual data constraints.
 
-## 8. Quan hệ với Deque và List
+## 8. Relationship with Deque and List
 
-`SequencedCollection` cung cấp một hợp đồng chung cho collection có thứ tự. Hai interface quen thuộc là `List` và `Deque` đều thuộc hệ phân cấp này trong Java 21.
+`SequencedCollection` provides a common contract for ordered collections. The two familiar interfaces `List` and `Deque` both belong to this hierarchy in Java 21.
 
-- Với `List`, các thao tác hai đầu giúp làm việc theo thứ tự mà không cần dùng chỉ số `0` hoặc `size() - 1`.
-- Với `Deque`, các thao tác hai đầu phù hợp trực tiếp với mô hình hàng đợi hai đầu.
-- Với `SequencedCollection`, mã nguồn có thể dùng chung các thao tác hai đầu mà không cần phụ thuộc vào toàn bộ API riêng của List hoặc Deque.
+- For `List`, two-ended operations allow working with order without using index `0` or `size() - 1`.
+- For `Deque`, two-ended operations align directly with the double-ended queue model.
+- For `SequencedCollection`, code can share two-ended operations without depending on the entire specific API of List or Deque.
 
-Ví dụ viết hàm nhận mọi SequencedCollection:
+Example of writing a function accepting any SequencedCollection:
 
 ```java
 static <E> E takeNewest(SequencedCollection<E> items) {
@@ -302,13 +302,13 @@ static <E> E takeNewest(SequencedCollection<E> items) {
 }
 ```
 
-Hàm này có thể làm việc với nhiều implementation có thứ tự, miễn là collection có thể sửa đổi và không rỗng tại thời điểm gọi. Nếu điều kiện đó không được bảo đảm, hàm cần kiểm tra hoặc quy định rõ hợp đồng đầu vào.
+This function can work with multiple ordered implementations, provided the collection is modifiable and non-empty at call time. If those conditions are not guaranteed, the function needs to check them or clearly specify the input contract.
 
-## 9. Kết hợp với reversed()
+## 9. Combining with reversed()
 
-`SequencedCollection` còn cung cấp `reversed()` để tạo view có thứ tự ngược với collection ban đầu. View này được liên kết với collection gốc; các thay đổi thông qua view sẽ phản ánh vào collection gốc và ngược lại.
+`SequencedCollection` also provides `reversed()` to create a view with the reversed order of the original collection. This view is linked to the backing collection; changes through the view are reflected in the backing collection and vice versa.
 
-Điều này có ý nghĩa khi gọi các thao tác hai đầu trên view đảo ngược:
+This matters when calling two-ended operations on the reversed view:
 
 ```java
 import java.util.ArrayList;
@@ -333,35 +333,35 @@ class Main {
 }
 ```
 
-Trong view đảo ngược, đầu và cuối được nhìn theo hướng ngược lại với collection gốc. Vì vậy, `reversed.addFirst(x)` tương ứng với việc thêm `x` vào cuối collection gốc. Đây là view, không phải bản sao độc lập; nếu cần một collection riêng, hãy tạo bản sao tường minh bằng constructor phù hợp.
+In the reversed view, the beginning and end are seen in the opposite direction of the original collection. Therefore, `reversed.addFirst(x)` corresponds to adding `x` to the end of the original collection. This is a view, not an independent copy; if you need a separate collection, create an explicit copy using an appropriate constructor.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | How to handle |
 |---|---|---|
-| Gọi `removeFirst` trên collection rỗng | Không có phần tử để lấy và xóa | Kiểm tra `isEmpty()` hoặc xử lý `NoSuchElementException` |
-| Dùng `getFirst` khi mục tiêu là xóa phần tử | Nhầm phương thức đọc với phương thức đọc và xóa | Dùng `removeFirst` khi muốn lấy ra khỏi collection |
-| Gọi `addFirst` trên `List.of(...)` | Collection không sửa đổi được | Tạo bản có thể sửa đổi như `new ArrayList<>(source)` |
-| Dùng `ArrayList` cho thao tác đầu/cuối với tần suất rất cao | Thao tác ở đầu cần dịch chuyển phần tử | Cân nhắc `ArrayDeque` hoặc `LinkedList` theo nhu cầu |
-| Giả định mọi SequencedCollection đều cho phép phần tử null | Quy tắc null phụ thuộc implementation | Kiểm tra hợp đồng của collection cụ thể |
-| Cho rằng interface đảm bảo thread safety | SequencedCollection không quy định đồng bộ hóa | Dùng cấu trúc đồng thời hoặc cơ chế đồng bộ phù hợp |
-| Coi `reversed()` là bản sao | Đây là view có liên kết với collection gốc | Tạo bản sao riêng nếu cần dữ liệu độc lập |
+| Calling `removeFirst` on an empty collection | No element to retrieve and remove | Check `isEmpty()` or handle `NoSuchElementException` |
+| Using `getFirst` when the goal is to remove an element | Confusing read-only method with read-and-remove method | Use `removeFirst` when you want to take the element out of the collection |
+| Calling `addFirst` on `List.of(...)` | Unmodifiable collection | Create a modifiable copy such as `new ArrayList<>(source)` |
+| Using `ArrayList` for very high-frequency first/last operations | Operations at the beginning require shifting elements | Consider `ArrayDeque` or `LinkedList` depending on needs |
+| Assuming every SequencedCollection allows null elements | Null rules depend on the implementation | Check the contract of the specific collection |
+| Assuming the interface guarantees thread safety | SequencedCollection does not specify synchronization | Use concurrent structures or an appropriate synchronization mechanism |
+| Treating `reversed()` as a copy | It is a view linked to the original collection | Create a separate copy if independent data is required |
 
-## 11. Hướng dẫn sử dụng trong Java 21
+## 11. Usage guidelines in Java 21
 
-Khi thao tác với hai đầu của một collection, hãy chọn phương thức theo mục đích:
+When operating on both ends of a collection, choose the method based on your purpose:
 
-1. Dùng `addFirst` khi phần tử mới cần đứng ở đầu.
-2. Dùng `addLast` khi phần tử mới cần đứng ở cuối.
-3. Dùng `getFirst` hoặc `getLast` khi chỉ cần quan sát.
-4. Dùng `removeFirst` hoặc `removeLast` khi cần lấy và loại bỏ phần tử.
-5. Kiểm tra collection rỗng trước khi đọc hoặc xóa nếu trạng thái rỗng có thể xảy ra.
-6. Xác nhận collection hỗ trợ sửa đổi và quy tắc null của implementation.
-7. Chọn implementation dựa trên tần suất thao tác hai đầu và yêu cầu truy cập dữ liệu.
+1. Use `addFirst` when a new element should stand at the beginning.
+2. Use `addLast` when a new element should stand at the end.
+3. Use `getFirst` or `getLast` when you only need to observe.
+4. Use `removeFirst` or `removeLast` when you need to retrieve and remove the element.
+5. Check for an empty collection before reading or removing if the empty state can occur.
+6. Confirm that the collection supports modification and check the implementation's null rules.
+7. Choose the implementation based on the frequency of two-ended operations and data access requirements.
 
-Các phương thức `addFirst`, `addLast`, `removeFirst` và `removeLast` giúp mã Java 21 diễn đạt trực tiếp ý định thao tác theo thứ tự. Khi kết hợp với `SequencedCollection`, chương trình có thể làm việc nhất quán với hai đầu của nhiều loại collection, đồng thời vẫn lựa chọn implementation phù hợp với hiệu năng và hợp đồng dữ liệu.
+The `addFirst`, `addLast`, `removeFirst`, and `removeLast` methods help Java 21 code directly express order-based manipulation intent. Combined with `SequencedCollection`, a program can work consistently with both ends of various collection types while still choosing implementations suited to performance and data contracts.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html)
 - [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431)

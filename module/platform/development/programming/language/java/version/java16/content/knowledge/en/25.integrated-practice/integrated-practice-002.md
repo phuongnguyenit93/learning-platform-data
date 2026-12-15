@@ -1,24 +1,24 @@
-# Tạo báo cáo nhóm theo khóa record bằng Stream và method reference
+# Creating Grouped Reports by Record Key Using Streams and Method References
 
-Một báo cáo tổng hợp thường cần gom các bản ghi theo nhiều thuộc tính, tính số lượng và điểm trung bình, rồi sắp xếp kết quả để hiển thị. Java 16 có thể giải quyết bài toán này bằng **record**, **Stream API**, **Collectors.groupingBy**, **Collectors.teeing** và **method reference**.
+A summary report often needs to group records by multiple attributes, compute counts and averages, and sort the results for display. Java 16 can solve this problem cleanly using **records**, the **Stream API**, **Collectors.groupingBy**, **Collectors.teeing**, and **method references**.
 
-Trong bài thực hành, ta xây dựng báo cáo điểm học viên theo hai khóa: phòng ban và cấp độ. Một record `GroupKey` đại diện cho khóa nhóm; `groupingBy` gom học viên theo khóa đó; các collector downstream tính thống kê và thu thập tên; cuối cùng Stream chuyển map thành danh sách báo cáo có thứ tự.
+In this practice, we build a student score report grouped by two keys: department and level. A `GroupKey` record represents the grouping key; `groupingBy` groups students by that key; downstream collectors compute statistics and collect names; and finally a stream converts the map into an ordered list of reports.
 
-Các kỹ thuật này vẫn áp dụng trong Java hiện đại. Record được hoàn thiện trong Java 16, `Stream.toList()` có từ Java 16, còn `Collectors.teeing()` đã có từ Java 12. Bài dùng cú pháp Java 16 và không dựa vào API thử nghiệm hoặc đã lỗi thời.
+These techniques remain applicable in modern Java. Records were finalized in Java 16, `Stream.toList()` was introduced in Java 16, and `Collectors.teeing()` has been available since Java 12. This lesson uses Java 16 syntax and does not rely on preview or deprecated APIs.
 
-## 1. Mục tiêu và dữ liệu đầu vào
+## 1. Objectives and Input Data
 
-Giả sử một ứng dụng đào tạo có danh sách học viên. Mỗi học viên có mã, tên, phòng ban, cấp độ và điểm số. Báo cáo cần hiển thị:
+Suppose a training application has a list of students. Each student has an ID, name, department, level, and score. The report needs to display:
 
-- Phòng ban và cấp độ.
-- Số học viên trong từng nhóm.
-- Điểm trung bình.
-- Điểm cao nhất.
-- Danh sách tên học viên.
+- Department and level.
+- Number of students in each group.
+- Average score.
+- Highest score.
+- List of student names.
 
-Dữ liệu mẫu:
+Sample data:
 
-| Mã | Học viên | Phòng ban | Cấp độ | Điểm |
+| ID | Student | Department | Level | Score |
 |---|---|---|---|---:|
 | S01 | An | Engineering | Junior | 86 |
 | S02 | Bình | Engineering | Junior | 91 |
@@ -27,25 +27,25 @@ Dữ liệu mẫu:
 | S05 | Dũng | Sales | Junior | 78 |
 | S06 | Giang | Sales | Junior | 82 |
 
-Ta muốn kết quả có ba nhóm:
+We want the result to contain three groups:
 
-- Engineering / Junior: 2 học viên, trung bình 88.5, cao nhất 91.
-- Engineering / Senior: 2 học viên, trung bình 92.0, cao nhất 95.
-- Sales / Junior: 2 học viên, trung bình 80.0, cao nhất 82.
+- Engineering / Junior: 2 students, average 88.5, highest 91.
+- Engineering / Senior: 2 students, average 92.0, highest 95.
+- Sales / Junior: 2 students, average 80.0, highest 82.
 
-Nếu nhóm theo riêng phòng ban, Junior và Senior sẽ bị gộp chung. Vì vậy, khóa nhóm cần chứa cả `department` và `level`.
+If we group by department alone, Junior and Senior would be merged together. Therefore, the grouping key needs to contain both `department` and `level`.
 
-## 2. Dùng record làm khóa nhóm
+## 2. Using a Record as the Grouping Key
 
-Record phù hợp với các kiểu dữ liệu chủ yếu dùng để mang giá trị. Java tự sinh constructor, accessor, `equals()`, `hashCode()` và `toString()` dựa trên các component của record.
+Records are well-suited for data types primarily used as value carriers. Java automatically generates the constructor, accessors, `equals()`, `hashCode()`, and `toString()` based on the record's components.
 
-Khai báo khóa nhóm:
+Declaring the grouping key:
 
 ```java
 record GroupKey(String department, String level) {}
 ```
 
-Hai đối tượng `GroupKey` có cùng `department` và `level` sẽ bằng nhau theo giá trị:
+Two `GroupKey` objects with the same `department` and `level` will be equal by value:
 
 ```java
 var first = new GroupKey("Engineering", "Junior");
@@ -54,15 +54,15 @@ var second = new GroupKey("Engineering", "Junior");
 System.out.println(first.equals(second)); // true
 ```
 
-Đặc điểm này làm record trở thành khóa tự nhiên cho `Map`. `Collectors.groupingBy()` dùng kết quả của hàm phân loại làm key; các học viên có cùng khóa record sẽ được đưa vào cùng một nhóm.
+This property makes records natural keys for `Map`. `Collectors.groupingBy()` uses the result of the classifier function as the map key; students with the same record key are placed into the same group.
 
-Khóa nhóm nên bất biến. `String` là kiểu bất biến, do đó record trên không giữ một đối tượng mutable có thể làm thay đổi kết quả `equals()` hoặc `hashCode()` sau khi đã được đưa vào map.
+Grouping keys should be immutable. `String` is immutable, so the record above does not hold a mutable object that could change `equals()` or `hashCode()` results after being placed into a map.
 
-Nếu component của record là collection hoặc một object mutable, cần cân nhắc sao chép phòng vệ và bảo đảm dữ liệu dùng làm khóa không thay đổi trong thời gian nằm trong map.
+If a record component is a collection or mutable object, consider defensive copying and ensure the data used as a key does not change while stored in the map.
 
-## 3. Khai báo record cho học viên và kết quả
+## 3. Declaring Records for Students and Results
 
-Ta dùng một record cho dữ liệu đầu vào:
+We use a record for the input data:
 
 ```java
 record Student(
@@ -78,9 +78,9 @@ record Student(
 }
 ```
 
-Phương thức `groupKey()` tạo khóa nhóm từ hai component. Khi truyền `Student::groupKey` vào `groupingBy`, Stream sẽ gọi phương thức này cho từng học viên.
+The `groupKey()` method creates a grouping key from the two components. When passing `Student::groupKey` to `groupingBy`, the stream calls this method for each student.
 
-Record chứa thống kê của một nhóm:
+Record holding a group's statistics:
 
 ```java
 record GroupMetrics(
@@ -95,21 +95,21 @@ record GroupMetrics(
 }
 ```
 
-`List.copyOf()` tạo bản sao không thể sửa đổi thông qua danh sách được trả về. Điều này giúp `GroupMetrics` không để lộ danh sách mutable do collector tạo ra.
+`List.copyOf()` creates a copy that cannot be modified through the returned list. This prevents `GroupMetrics` from exposing a mutable list created by the collector.
 
-Record báo cáo gắn khóa nhóm với thống kê:
+Report record pairing the grouping key with its metrics:
 
 ```java
 record GroupReport(GroupKey key, GroupMetrics metrics) {}
 ```
 
-Việc tách `GroupKey`, `GroupMetrics` và `GroupReport` làm rõ ba trách nhiệm: nhận diện nhóm, tính số liệu và biểu diễn kết quả. Trong một ứng dụng lớn, các record này có thể được đặt thành kiểu top-level trong những file riêng.
+Separating `GroupKey`, `GroupMetrics`, and `GroupReport` clarifies three responsibilities: identifying the group, holding computed metrics, and representing the final result. In a larger application, these records can be placed as top-level types in separate files.
 
-## 4. Gom nhóm bằng Collectors.groupingBy
+## 4. Grouping with Collectors.groupingBy
 
-`groupingBy()` nhận một classifier function. Function này nhận phần tử đầu vào và trả về khóa nhóm.
+`groupingBy()` accepts a classifier function. This function takes an input element and returns the grouping key.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 Map<GroupKey, List<Student>> groups =
@@ -117,26 +117,26 @@ Map<GroupKey, List<Student>> groups =
                 .collect(Collectors.groupingBy(Student::groupKey));
 ```
 
-Với mỗi `Student`, method reference `Student::groupKey` tương đương lambda:
+For each `Student`, the method reference `Student::groupKey` is equivalent to the lambda:
 
 ```java
 student -> student.groupKey()
 ```
 
-Kết quả là một `Map<GroupKey, List<Student>>`. Mỗi key là một giá trị `GroupKey`, còn value là danh sách học viên thuộc nhóm đó.
+The result is a `Map<GroupKey, List<Student>>`. Each key is a `GroupKey` value, and each value is the list of students belonging to that group.
 
-Cách này dễ hiểu, nhưng nếu chỉ cần thống kê, giữ toàn bộ danh sách trung gian có thể không cần thiết. Ta có thể truyền một downstream collector để tổng hợp từng nhóm ngay trong quá trình collect.
+This approach is easy to understand, but if you only need statistics, keeping the entire intermediate list may be unnecessary. You can pass a downstream collector to aggregate each group directly during collection.
 
-## 5. Kết hợp nhiều phép tổng hợp bằng Collectors.teeing
+## 5. Combining Multiple Aggregations with Collectors.teeing
 
-`Collectors.teeing()` kết hợp hai downstream collector trên cùng một luồng phần tử. Sau khi cả hai collector hoàn tất, một merger function nhận hai kết quả và tạo kết quả cuối cùng.
+`Collectors.teeing()` combines two downstream collectors on the same stream of elements. After both collectors finish, a merger function receives both results and produces the final result.
 
-Ta cần hai nhánh:
+We need two branches:
 
-1. `summarizingInt(Student::score)` tính số lượng, tổng, trung bình, nhỏ nhất và lớn nhất của điểm.
-2. `mapping(Student::name, toList())` lấy tên học viên và thu thập thành danh sách.
+1. `summarizingInt(Student::score)` computes count, sum, average, min, and max of scores.
+2. `mapping(Student::name, toList())` extracts student names and collects them into a list.
 
-Kết hợp chúng:
+Combining them:
 
 ```java
 var metricsCollector = Collectors.teeing(
@@ -151,19 +151,19 @@ var metricsCollector = Collectors.teeing(
 );
 ```
 
-`teeing()` nhận ba đối số:
+`teeing()` takes three arguments:
 
-- Collector thứ nhất: tính `IntSummaryStatistics`.
-- Collector thứ hai: thu thập danh sách tên.
-- Merger: kết hợp hai kết quả thành `GroupMetrics`.
+- First collector: computes `IntSummaryStatistics`.
+- Second collector: collects the list of names.
+- Merger: combines both results into `GroupMetrics`.
 
-Các method reference `Student::score` và `Student::name` trỏ tới accessor được record tự sinh. Chúng ngắn gọn khi một phương thức hiện có khớp với functional interface mà collector yêu cầu.
+The method references `Student::score` and `Student::name` point to the accessors generated automatically by the record. They are concise when an existing method matches the functional interface expected by the collector.
 
-Merger vẫn dùng lambda vì cần kết hợp hai kết quả độc lập (`statistics` và `names`) thành một object mới.
+The merger still uses a lambda because it needs to combine two independent results (`statistics` and `names`) into a new object.
 
-## 6. Hoàn thiện phép collect theo khóa record
+## 6. Completing the Collection by Record Key
 
-Ta truyền downstream collector vừa tạo vào overload của `groupingBy`:
+We pass the newly created downstream collector into the overload of `groupingBy`:
 
 ```java
 Map<GroupKey, GroupMetrics> metricsByGroup =
@@ -174,7 +174,7 @@ Map<GroupKey, GroupMetrics> metricsByGroup =
                 ));
 ```
 
-Toàn bộ phép tổng hợp có thể viết trực tiếp:
+The entire aggregation can be written inline:
 
 ```java
 Map<GroupKey, GroupMetrics> metricsByGroup =
@@ -197,7 +197,7 @@ Map<GroupKey, GroupMetrics> metricsByGroup =
                 ));
 ```
 
-Kết quả có dạng khái niệm:
+Conceptual result:
 
 ```text
 Engineering / Junior
@@ -219,11 +219,11 @@ Sales / Junior
   names = [Dũng, Giang]
 ```
 
-Lưu ý: downstream collector chỉ nhận các phần tử của một nhóm, không nhận trực tiếp key mà `groupingBy` đang dùng. Vì thế, map kết quả có key `GroupKey` và value `GroupMetrics`; bước sau sẽ ghép chúng thành `GroupReport`.
+Note: the downstream collector only receives the elements of a single group, not the key that `groupingBy` is using. Therefore, the resulting map has `GroupKey` keys and `GroupMetrics` values; the next step pairs them into `GroupReport`.
 
-## 7. Chuyển Map thành danh sách báo cáo
+## 7. Converting the Map into a Report List
 
-`groupingBy()` mặc định tạo map mà thứ tự duyệt không được bảo đảm. Nếu báo cáo cần thứ tự ổn định, hãy sắp xếp rõ ràng trước khi xuất.
+By default, `groupingBy()` creates a map whose iteration order is not guaranteed. If the report needs a stable order, sort explicitly before outputting.
 
 ```java
 List<GroupReport> reports =
@@ -241,15 +241,15 @@ List<GroupReport> reports =
                 .toList();
 ```
 
-Giải thích các bước:
+Step-by-step explanation:
 
-- `entrySet().stream()` tạo stream từ các cặp key/value.
-- `map()` chuyển mỗi entry thành `GroupReport`.
-- `GroupReport::key` lấy khóa nhóm từ báo cáo.
-- `GroupKey::department` và `GroupKey::level` tạo thứ tự sắp xếp theo phòng ban rồi cấp độ.
-- `toList()` thu kết quả thành danh sách.
+- `entrySet().stream()` creates a stream from the key/value pairs.
+- `map()` converts each entry into a `GroupReport`.
+- `GroupReport::key` extracts the grouping key from the report.
+- `GroupKey::department` and `GroupKey::level` define the sort order by department, then by level.
+- `toList()` collects the results into a list.
 
-`Stream.toList()` được bổ sung trong Java 16 và trả về danh sách không thể sửa đổi. Nếu bước tiếp theo cần thêm hoặc xóa phần tử, có thể dùng:
+`Stream.toList()` was added in Java 16 and returns an unmodifiable list. If the next step needs to add or remove elements, you can use:
 
 ```java
 List<GroupReport> mutableReports =
@@ -257,11 +257,11 @@ List<GroupReport> mutableReports =
                 .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Không nên dựa vào thứ tự hiện tại của `HashMap` để trình bày báo cáo. Sắp xếp tường minh làm kết quả dễ kiểm tra và ổn định giữa các lần chạy.
+Do not rely on the current iteration order of `HashMap` to present reports. Explicit sorting makes results easy to test and consistent across runs.
 
-## 8. Dùng method reference để định dạng và xuất báo cáo
+## 8. Using Method References to Format and Output the Report
 
-Ta viết một phương thức nhận `GroupReport` và trả về một dòng văn bản:
+We write a method that takes a `GroupReport` and returns a formatted line of text:
 
 ```java
 static String format(GroupReport report) {
@@ -281,7 +281,7 @@ static String format(GroupReport report) {
 }
 ```
 
-Sau đó dùng method reference cho phép biến đổi và xuất:
+Then use method references for transformation and output:
 
 ```java
 reports.stream()
@@ -289,12 +289,12 @@ reports.stream()
         .forEach(System.out::println);
 ```
 
-Hai method reference có vai trò khác nhau:
+The two method references serve different roles:
 
-- `GroupedReport::format` là tham chiếu tới phương thức static nhận một `GroupReport`.
-- `System.out::println` là tham chiếu tới phương thức instance `println` trên đối tượng `System.out`.
+- `GroupedReport::format` is a reference to a static method taking a `GroupReport`.
+- `System.out::println` is a reference to the instance method `println` on the `System.out` object.
 
-Chúng tương ứng với:
+They correspond to:
 
 ```java
 reports.stream()
@@ -302,11 +302,11 @@ reports.stream()
         .forEach(line -> System.out.println(line));
 ```
 
-Method reference không phải lúc nào cũng làm code dễ đọc hơn. Dùng nó khi phương thức đã có thể diễn đạt trực tiếp thao tác cần thực hiện; nếu cần biến đổi nhiều bước hoặc logic có điều kiện, lambda thường rõ ràng hơn.
+Method references do not always make code easier to read. Use them when an existing method directly expresses the needed operation; if multi-step transformations or conditional logic are required, a lambda is often clearer.
 
-## 9. Chương trình hoàn chỉnh chạy trên Java 16
+## 9. Complete Program Running on Java 16
 
-Tạo file `GroupedReport.java`:
+Create `GroupedReport.java`:
 
 ```java
 package vn.example.report;
@@ -462,18 +462,18 @@ public class GroupedReport {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Record mô hình hóa dữ liệu đầu vào, khóa nhóm và kết quả.
-- `groupingBy()` tạo nhóm theo nhiều component của record key.
-- `teeing()` kết hợp thống kê điểm và danh sách tên trong một lần collect.
-- Method reference biểu đạt các accessor và thao tác định dạng.
-- `toList()` tạo danh sách kết quả không thể sửa đổi.
-- Constructor compact của record kiểm tra dữ liệu và sao chép danh sách kết quả.
+- Records model the input data, grouping key, and result.
+- `groupingBy()` forms groups by multiple components of the record key.
+- `teeing()` combines score statistics and the list of names in a single collection pass.
+- Method references express accessors and formatting operations.
+- `toList()` creates an unmodifiable result list.
+- Record compact constructors validate input data and copy the result list.
 
-## 10. Biên dịch và chạy
+## 10. Compiling and Running
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 project/
@@ -485,26 +485,26 @@ project/
   out/
 ```
 
-Kiểm tra JDK:
+Check the JDK:
 
 ```bash
 java -version
 javac -version
 ```
 
-Biên dịch với Java 16 language/API target:
+Compile with the Java 16 language/API target:
 
 ```bash
 javac --release 16 -d out src/vn/example/report/GroupedReport.java
 ```
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 java -cp out vn.example.report.GroupedReport
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Department     | Level      | Count | Average | High | Students
@@ -514,13 +514,13 @@ Engineering    | Senior     |     2 |     92.0 |   95 | Chi, Hà
 Sales          | Junior     |     2 |     80.0 |   82 | Dũng, Giang
 ```
 
-Nếu dùng JDK mới hơn để biên dịch, `--release 16` giúp kiểm tra rằng mã chỉ sử dụng API có trong Java 16. Khi triển khai trên JDK mới, có thể biên dịch theo release target mà dự án hỗ trợ.
+If compiling with a newer JDK, `--release 16` verifies that the code only uses APIs present in Java 16. When deploying on a newer JDK, compile against the release target supported by the project.
 
-## 11. Vì sao record key phù hợp với groupingBy?
+## 11. Why Are Record Keys Suitable for groupingBy?
 
-Một khóa nhóm nên có equality và hash code ổn định. Record tự sinh `equals()` và `hashCode()` dựa trên các component, do đó hai khóa có cùng giá trị sẽ được xem là cùng nhóm.
+A grouping key should have stable equality and hash code behavior. Records automatically generate `equals()` and `hashCode()` based on their components, so two keys with equal values are treated as the same group.
 
-Ví dụ:
+Example:
 
 ```java
 var a = new GroupKey("Engineering", "Junior");
@@ -533,25 +533,25 @@ counts.merge(b, 1, Integer::sum);
 System.out.println(counts.get(a)); // 3
 ```
 
-Nếu dùng một class thông thường mà quên override `equals()` và `hashCode()`, các instance khác nhau có thể không được xem là cùng khóa dù thuộc tính giống nhau. Record tránh được lỗi thường gặp này khi mô hình hóa khóa theo giá trị.
+If you use a regular class and forget to override `equals()` and `hashCode()`, different instances may not be recognized as the same key despite having identical attributes. Records avoid this common mistake when modeling value-based keys.
 
-Tuy nhiên, record chỉ tạo equality theo component. Nếu component chứa object mutable, thay đổi object đó có thể ảnh hưởng tính ổn định của khóa. Với key trong map, nên dùng component bất biến như `String`, enum hoặc các record bất biến khác.
+However, a record only generates component-based equality. If a component holds a mutable object, mutating that object can affect the key's stability. For map keys, use immutable components such as `String`, enums, or other immutable records.
 
-## 12. Chọn collector phù hợp với yêu cầu báo cáo
+## 12. Choosing the Right Collector for Report Requirements
 
-Không phải báo cáo nào cũng cần `teeing()`. Chọn collector theo dữ liệu thực sự cần.
+Not every report needs `teeing()`. Choose collectors based on the data actually needed.
 
-| Nhu cầu | Collector phù hợp |
+| Requirement | Suitable Collector |
 |---|---|
-| Gom phần tử thành danh sách theo nhóm | `groupingBy(classifier)` |
-| Đếm phần tử theo nhóm | `counting()` |
-| Tính trung bình số nguyên | `averagingInt()` |
-| Tính tổng và thống kê min/max/average/count | `summarizingInt()` |
-| Chuyển đổi phần tử trước khi collect | `mapping()` |
-| Kết hợp hai kết quả downstream | `teeing()` |
-| Tạo map có thứ tự theo key | `groupingBy(classifier, mapFactory, downstream)` |
+| Group elements into a list by key | `groupingBy(classifier)` |
+| Count elements per group | `counting()` |
+| Compute average of integers | `averagingInt()` |
+| Compute sum and min/max/average/count statistics | `summarizingInt()` |
+| Transform elements before collecting | `mapping()` |
+| Combine two downstream results | `teeing()` |
+| Create a map ordered by key | `groupingBy(classifier, mapFactory, downstream)` |
 
-Nếu chỉ cần số học viên và điểm trung bình, có thể dùng collector đơn giản hơn:
+If you only need the student count and average score, a simpler collector can be used:
 
 ```java
 Map<GroupKey, Double> averageByGroup =
@@ -562,13 +562,13 @@ Map<GroupKey, Double> averageByGroup =
                 ));
 ```
 
-Nếu cần cả thống kê lẫn danh sách tên, `teeing()` giúp kết hợp hai downstream collector mà không phải duyệt lại danh sách học viên của từng nhóm trong code ứng dụng.
+If you need both statistics and a list of names, `teeing()` lets you combine two downstream collectors without iterating over each group's student list again in application code.
 
-## 13. Xử lý dữ liệu thiếu, nhóm rỗng và thứ tự
+## 13. Handling Missing Data, Empty Groups, and Ordering
 
-`groupingBy()` chỉ tạo key cho những nhóm có phần tử trong stream. Nếu báo cáo cần hiển thị cả nhóm chưa có học viên với count bằng 0, phải có danh sách nhóm kỳ vọng và bổ sung các nhóm còn thiếu sau bước collect.
+`groupingBy()` only creates keys for groups that have elements in the stream. If a report needs to display groups with zero students and a count of 0, you must have a list of expected groups and fill in the missing ones after collection.
 
-Ví dụ:
+Example:
 
 ```java
 List<GroupKey> expectedGroups = List.of(
@@ -579,76 +579,75 @@ List<GroupKey> expectedGroups = List.of(
 );
 ```
 
-Sau đó có thể tạo báo cáo đầy đủ từ `expectedGroups`, tra cứu metrics đã collect và cung cấp metrics mặc định cho nhóm chưa xuất hiện.
+You can then build the complete report from `expectedGroups`, looking up the collected metrics and supplying default metrics for groups that did not appear.
 
-Với dữ liệu đầu vào không hợp lệ, cần thống nhất chính sách:
+For invalid input data, establish a consistent policy:
 
-- Từ chối record thiếu key như phòng ban hoặc cấp độ.
-- Xác định điểm null/không có có được bỏ qua hay phải báo lỗi.
-- Không coi điểm 0 là dữ liệu thiếu nếu 0 là giá trị hợp lệ.
-- Chuẩn hóa chữ hoa/thường và khoảng trắng trước khi tạo khóa nếu quy tắc nghiệp vụ yêu cầu.
+- Reject records missing keys such as department or level.
+- Decide whether null/missing scores are skipped or must fail with an error.
+- Do not treat a score of 0 as missing data if 0 is a valid value.
+- Normalize letter case and whitespace before building the key if business rules require it.
 
-Record trong bài kiểm tra các trường bắt buộc và giới hạn điểm từ 0 đến 100. Quy tắc thực tế cần điều chỉnh theo miền nghiệp vụ.
+The record in this lesson validates required fields and restricts scores from 0 to 100. Real-world rules should be adjusted to fit the business domain.
 
-## 14. Dùng parallel stream có phù hợp không?
+## 14. Is Using a Parallel Stream Appropriate?
 
-Có thể thay `students.stream()` bằng `students.parallelStream()`, nhưng không nên mặc định rằng parallel sẽ nhanh hơn.
+You can replace `students.stream()` with `students.parallelStream()`, but do not assume parallel execution is automatically faster.
 
-`groupingBy()` trong parallel stream có thể tạo các map trung gian rồi kết hợp chúng. Chi phí merge, kích thước nhóm, số core và số phần tử ảnh hưởng đến hiệu quả. Nếu dữ liệu nhỏ, xử lý tuần tự thường đơn giản và có thể nhanh hơn.
+`groupingBy()` in a parallel stream may create intermediate maps and then merge them. Merge overhead, group sizes, core count, and element count all affect performance. If the dataset is small, sequential processing is simpler and often faster.
 
-Cân nhắc parallel stream khi:
+Consider a parallel stream when:
 
-- Tập dữ liệu đủ lớn.
-- Phép tính trong mỗi phần tử có chi phí đáng kể.
-- Collector có thể kết hợp kết quả an toàn.
-- Đã benchmark với tải và môi trường gần production.
+- The dataset is sufficiently large.
+- Per-element computation has significant cost.
+- The collector can safely combine results.
+- You have benchmarked with realistic load and an environment close to production.
 
-`groupingByConcurrent()` là lựa chọn khác khi cần concurrent reduction và không yêu cầu thứ tự kết quả. Tuy nhiên, nó không tự động nhanh hơn trong mọi trường hợp. Hãy cân nhắc tính chất nguồn stream, mức độ tranh chấp giữa các key và yêu cầu ordering.
+`groupingByConcurrent()` is another option when concurrent reduction is needed and result ordering is not required. However, it is not automatically faster in all cases. Consider stream source characteristics, contention across keys, and ordering requirements.
 
-Không sửa một collection dùng chung từ bên trong `map()` hoặc `forEach()` của parallel stream. Hãy để collector quản lý việc tích lũy kết quả.
+Do not mutate a shared collection from inside `map()` or `forEach()` in a parallel stream. Let the collector manage result accumulation.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-**Dùng nhiều field rời rạc làm key.** Nếu nhóm theo cả phòng ban và cấp độ, tạo `GroupKey` giúp equality/hash code dựa trên giá trị được xử lý nhất quán.
+**Using separate loose fields as keys.** If grouping by both department and level, creating `GroupKey` ensures value-based equality and hash codes are handled consistently.
 
-**Dùng record chứa component mutable làm key.** Thay đổi component sau khi đưa key vào map có thể làm lookup không còn hoạt động như mong đợi. Ưu tiên component bất biến.
+**Using a record with mutable components as a key.** Mutating a component after inserting the key into a map can break lookups. Prefer immutable components.
 
-**Cho rằng downstream collector nhận được key nhóm.** Collector trong `groupingBy(classifier, downstream)` chỉ nhận các phần tử của nhóm. Muốn ghép key vào báo cáo, hãy chuyển `entrySet()` sau khi collect.
+**Assuming the downstream collector receives the grouping key.** The collector in `groupingBy(classifier, downstream)` only receives the group's elements. To pair the key into the report, transform `entrySet()` after collecting.
 
-**Giả định map luôn có thứ tự.** Map mặc định không bảo đảm thứ tự hiển thị. Sắp xếp entries hoặc report trước khi xuất.
+**Assuming a map is always ordered.** Default maps do not guarantee display order. Sort entries or reports before outputting.
 
-**Duyệt danh sách nhiều lần để tính từng chỉ số.** Khi cần nhiều kết quả, `summarizingInt()` và `teeing()` có thể gom các phép tổng hợp vào cùng một collector.
+**Iterating over a list multiple times to compute individual metrics.** When multiple results are needed, `summarizingInt()` and `teeing()` can combine aggregations into a single collector.
 
-**Nhầm `Stream.toList()` với danh sách mutable.** `toList()` trả về danh sách không thể sửa đổi. Nếu cần danh sách mutable, chọn collector tạo collection cụ thể.
+**Confusing `Stream.toList()` with a mutable list.** `toList()` returns an unmodifiable list. If a mutable list is required, choose a collector that creates a specific collection.
 
-**Dùng method reference cho mọi lambda.** Nếu cần xử lý nhiều bước hoặc điều kiện, lambda có thể dễ đọc hơn.
+**Using method references for every lambda.** If multi-step processing or conditionals are needed, a lambda can be easier to read.
 
-**Cho rằng `parallelStream()` luôn tăng tốc.** Chi phí chia và kết hợp dữ liệu có thể lớn hơn lợi ích song song, nhất là với tập dữ liệu nhỏ.
+**Assuming `parallelStream()` always speeds things up.** The cost of splitting and combining data can outweigh parallel gains, especially on small datasets.
 
-**Không kiểm tra dữ liệu trước khi grouping.** Key null, chuỗi rỗng hoặc dữ liệu không chuẩn hóa có thể tạo nhóm sai hoặc làm phép collect thất bại. Kiểm tra đầu vào theo quy tắc nghiệp vụ.
+**Not validating data before grouping.** Null keys, empty strings, or unnormalized data can create wrong groups or cause collection to fail. Validate inputs according to business rules.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Record phù hợp để biểu diễn khóa nhóm theo giá trị.
-- `equals()` và `hashCode()` được sinh dựa trên component của record.
-- `Student::groupKey` là classifier method reference cho `groupingBy()`.
-- `Collectors.groupingBy()` gom các phần tử theo khóa.
-- `Collectors.teeing()` kết hợp hai downstream collector thành một kết quả.
-- `summarizingInt()` cung cấp count, sum, average, min và max.
-- `mapping()` chuyển phần tử trước khi collector downstream nhận dữ liệu.
-- `Map.entrySet().stream()` giúp chuyển map thành báo cáo có thể sắp xếp.
-- `Comparator.comparing()` và method reference giúp mô tả thứ tự theo nhiều component.
-- `Stream.toList()` có từ Java 16 và trả về danh sách không thể sửa đổi.
-- Parallel stream cần benchmark; không phải lựa chọn mặc định cho mọi báo cáo.
-- `Collectors.teeing()` có từ Java 12, vẫn dùng được trong Java 16 và các JDK hiện đại.
+- Records are well-suited for representing value-based grouping keys.
+- `equals()` and `hashCode()` are generated based on record components.
+- `Student::groupKey` serves as the classifier method reference for `groupingBy()`.
+- `Collectors.groupingBy()` groups elements by key.
+- `Collectors.teeing()` combines two downstream collectors into one result.
+- `summarizingInt()` provides count, sum, average, min, and max.
+- `mapping()` transforms elements before the downstream collector receives them.
+- `Map.entrySet().stream()` converts a map into a sortable report stream.
+- `Comparator.comparing()` and method references express multi-component ordering.
+- `Stream.toList()` was introduced in Java 16 and returns an unmodifiable list.
+- Parallel streams require benchmarking; they are not the default choice for every report.
+- `Collectors.teeing()` has existed since Java 12 and remains usable in Java 16 and modern JDKs.
 
-Bài thực hành kết hợp record, Stream và method reference để tạo báo cáo nhóm theo nhiều thuộc tính. Record cung cấp khóa giá trị ổn định; collector đảm nhiệm việc phân nhóm và tổng hợp; method reference làm rõ các phép truy cập và chuyển đổi. Cấu trúc này có thể mở rộng sang báo cáo doanh thu theo khu vực, số đơn hàng theo trạng thái hoặc thống kê nhân sự theo phòng ban và cấp bậc.
+This practice combines records, Streams, and method references to produce reports grouped by multiple attributes. Records provide stable value keys; collectors handle grouping and aggregation; method references clarify access and transformation operations. This structure can be extended to revenue reports by region, order counts by status, or employee statistics by department and level.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 395 – Records](https://openjdk.org/jeps/395) — record được hoàn thiện trong Java 16.
-- [Java Language Specification, Java SE 16 – Records](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10) — khai báo record và ngữ nghĩa của record class.
-- [Stream API – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — Stream operations và `Stream.toList()`.
-- [Collectors – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Collectors.html) — `groupingBy`, `teeing`, `mapping` và các collector thống kê.
-- [Method References – The Java Tutorials](https://docs.oracle.com/javase/tutorial/java/javaOO/methodreferences.html) — cú pháp và các dạng method reference.
-
+- [JEP 395 – Records](https://openjdk.org/jeps/395) — records finalized in Java 16.
+- [Java Language Specification, Java SE 16 – Records](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10) — record declarations and record class semantics.
+- [Stream API – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — Stream operations and `Stream.toList()`.
+- [Collectors – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Collectors.html) — `groupingBy`, `teeing`, `mapping`, and statistical collectors.
+- [Method References – The Java Tutorials](https://docs.oracle.com/javase/tutorial/java/javaOO/methodreferences.html) — syntax and kinds of method references.

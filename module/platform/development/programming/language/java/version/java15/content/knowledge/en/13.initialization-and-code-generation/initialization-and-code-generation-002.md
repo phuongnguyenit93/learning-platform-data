@@ -1,17 +1,17 @@
-# Phân biệt loading, linking và initialization trong Java 15+ — Khởi tạo và sinh mã
+# Distinguishing Loading, Linking, and Initialization in Java 15+ — Initialization and Code Generation
 
-## 1. Ba khái niệm khác nhau trong vòng đời một class
+## 1. Three Distinct Concepts in a Class Lifecycle
 
-Trong Java, việc JVM biết đến một class **không đồng nghĩa** mã trong khối `static` đã chạy. JVM phân biệt ba hoạt động:
+In Java, the fact that the JVM knows about a class **does not mean** the code inside its `static` block has executed. The JVM distinguishes three activities:
 
-1. **Loading (nạp lớp):** lấy biểu diễn nhị phân của một class/interface và tạo đối tượng `Class<?>` tương ứng trong JVM.
-2. **Linking (liên kết):** kiểm tra tính đúng đắn của class file và bytecode (*verification*), chuẩn bị vùng dữ liệu tĩnh (*preparation*), và phân giải tham chiếu tượng trưng (*resolution*) khi thích hợp.
-3. **Initialization (khởi tạo lớp):** chạy các bộ khởi tạo trường `static` và khối `static { ... }`; trong mô hình JVM, logic khởi tạo class tương ứng phương thức đặc biệt `<clinit>`.
+1. **Loading:** obtains the binary representation of a class/interface and creates the corresponding `Class<?>` object in the JVM.
+2. **Linking:** verifies the validity of the class file and bytecode (*verification*), prepares static storage (*preparation*), and resolves symbolic references (*resolution*) when appropriate.
+3. **Initialization:** executes `static` field initializers and `static { ... }` blocks; in the JVM model, class initialization logic corresponds to the special `<clinit>` method.
 
-Các cơ chế này vẫn được quy định trong Java Language Specification (JLS) §12.2–§12.4 và Java Virtual Machine Specification (JVMS) Chương 5, áp dụng trên Java 17+ và các JDK hiện đại. Trong module Java 15, chúng đặc biệt hữu ích khi hiểu `MethodHandles.Lookup.defineHiddenClass`, class loader và code generation.
+These mechanisms remain specified in the Java Language Specification (JLS) §12.2–§12.4 and Java Virtual Machine Specification (JVMS) Chapter 5, applying across Java 17+ and modern JDKs. In the Java 15 module, they are especially useful when understanding `MethodHandles.Lookup.defineHiddenClass`, class loaders, and code generation.
 
 ```text
-Mã .class / byte[] do compiler hoặc code generator tạo ra
+.class / byte[] produced by a compiler or code generator
                          |
                          v
               LOADING  → Class<?>
@@ -23,57 +23,57 @@ Mã .class / byte[] do compiler hoặc code generator tạo ra
                 - Resolution (*)
                          |
                          v
-              INITIALIZATION → chạy khối static và bộ khởi tạo static
+              INITIALIZATION → run static blocks and static initializers
                          |
                          v
-              Sử dụng class đã khởi tạo
+              Use initialized class
 ```
 
-**Dấu `(*)` quan trọng:** Resolution có thể được thực hiện sớm hoặc trì hoãn tới lúc sử dụng tham chiếu. Sơ đồ chỉ thể hiện quan hệ khái niệm, không cam kết mọi JVM sẽ phân giải toàn bộ dependency trước khi chạy phần khởi tạo tĩnh.
+**Important `(*)` note:** Resolution may be performed eagerly or deferred until a reference is used. The diagram only illustrates conceptual relationships and does not promise that every JVM will resolve all dependencies before executing static initialization.
 
-| Hoạt động | Kết quả chính | Bản thân thao tác có yêu cầu chạy static initializer không? |
+| Activity | Main outcome | Does the operation itself require running the static initializer? |
 | --- | --- | --- |
-| Loading | Tạo/nhận `Class<?>` đại diện lớp | Không |
-| Linking | Verify, prepare và resolve theo quy tắc JVM | Không |
-| Initialization | Thực thi code khởi tạo tĩnh của lớp | Có |
+| Loading | Creates/obtains the `Class<?>` representing the class | No |
+| Linking | Verifies, prepares, and resolves according to JVM rules | No |
+| Initialization | Executes the class's static initialization code | Yes |
 
-Quy tắc cốt lõi: một class **phải được nạp, xác minh và chuẩn bị trước khi khởi tạo**; nhưng việc nạp hoặc liên kết không bắt buộc kéo theo khởi tạo.
+Core rule: a class **must be loaded, verified, and prepared before initialization**; however, loading or linking does not necessarily trigger initialization.
 
-## 2. Loading: class được nhận diện trong JVM như thế nào?
+## 2. Loading: How Is a Class Identified in the JVM?
 
-Đối với class có tên thông thường, JVM thông qua `ClassLoader` tìm một biểu diễn nhị phân (thường là file `.class`) và tạo đối tượng `Class<?>` đại diện. Class loader có vai trò xác định danh tính và môi trường nạp class.
+For a normally named class, the JVM uses a `ClassLoader` to locate a binary representation (usually a `.class` file) and create the representing `Class<?>` object. The class loader plays a role in establishing class identity and the loading environment.
 
-Ví dụ dùng loader theo tên:
+Example using a loader by name:
 
 ```java
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
 Class<?> type = loader.loadClass("java.util.ArrayList");
 ```
 
-Lời gọi trên có thể trả về `Class<?>` của `ArrayList`; nó **không tự yêu cầu thực thi static initializer** của class. Danh tính một class thường được xác định bởi tên nhị phân (*binary name*) kết hợp defining class loader; cùng tên do hai loader khác nhau định nghĩa có thể là hai class khác nhau.
+The call above can return the `Class<?>` for `ArrayList`; it **does not itself request execution of the class's static initializer**. A class's identity is generally determined by its *binary name* combined with its defining class loader; the same name defined by two different loaders can be two distinct classes.
 
-Điều cần phân biệt:
+Distinctions to keep in mind:
 
-- *Tìm/nạp class* không tương đương *tạo đối tượng của class* bằng `new`.
-- Một class có `Class<?>` nhưng chưa được initialize vẫn là class hợp lệ trong runtime.
-- Khi tải class, JVM có thể phải nạp thêm superclass và những phụ thuộc cần thiết.
-- Class có thể được nạp từ bytecode do `javac` sinh hoặc từ cơ chế sinh class động được Java hỗ trợ.
+- *Finding/loading a class* is not equivalent to *creating an instance of the class* with `new`.
+- A class that has a `Class<?>` but has not yet been initialized is still a valid runtime class.
+- When loading a class, the JVM may also have to load its superclass and required dependencies.
+- A class can be loaded from bytecode produced by `javac` or from dynamic class-generation mechanisms supported by Java.
 
-**Riêng hidden class:** `Lookup.defineHiddenClass(byte[], ...)` tạo class từ `byte[]` và trả về `Lookup` của class mới. Hidden class vẫn có đối tượng `Class<?>`, nhưng **không có binary name để `Class.forName` hay `ClassLoader.loadClass` tìm lại theo tên**. Không nhầm hạn chế tra cứu tên với việc “không được nạp hoặc không được liên kết”.
+**Specifically for hidden classes:** `Lookup.defineHiddenClass(byte[], ...)` creates a class from `byte[]` and returns a `Lookup` for the new class. A hidden class still has a `Class<?>` object, but **it has no binary name for `Class.forName` or `ClassLoader.loadClass` to look up by name**. Do not confuse a name-lookup restriction with “not loaded or not linked”.
 
-## 3. Linking gồm ba hoạt động nào?
+## 3. What Three Activities Does Linking Include?
 
-### 3.1. Verification — xác minh bytecode
+### 3.1. Verification — Verifying Bytecode
 
-JVM kiểm tra định dạng và tính đúng đắn của class file/bytecode: opcode hợp lệ, kiểu operand stack phù hợp, vị trí nhảy đúng ranh giới instruction, chữ ký method và những cấu trúc JVM có liên quan.
+The JVM checks the format and correctness of the class file/bytecode: valid opcodes, matching operand stack types, branch targets aligned with instruction boundaries, method signatures, and related JVM structures.
 
-Một class file sai có thể dẫn tới `ClassFormatError`; class file có phiên bản không được JVM hiện tại hỗ trợ có thể dẫn tới `UnsupportedClassVersionError`; bytecode không vượt qua quy tắc verifier có thể dẫn tới `VerifyError`.
+A malformed class file can cause `ClassFormatError`; a class file whose version is unsupported by the current JVM can cause `UnsupportedClassVersionError`; bytecode that fails verifier rules can cause `VerifyError`.
 
-Các lỗi này **không cần chờ static initializer chạy**: với class sinh động, chỉ riêng việc định nghĩa/liên kết class cũng đã có thể phát hiện lỗi.
+These errors **do not wait for the static initializer to run**: for dynamically generated classes, simply defining/linking the class can already surface these errors.
 
-### 3.2. Preparation — chuẩn bị static fields
+### 3.2. Preparation — Preparing Static Fields
 
-Preparation tạo không gian và cấu trúc runtime cho các trường `static`, với giá trị mặc định theo kiểu dữ liệu. Các phép gán từ source code của bộ khởi tạo trường `static` thông thường được thực hiện ở **initialization**, không phải preparation.
+Preparation allocates runtime storage and structures for `static` fields, with default values according to their data types. Assignments from source code for ordinary `static` field initializers are executed during **initialization**, not preparation.
 
 ```java
 class Counter {
@@ -81,34 +81,34 @@ class Counter {
 }
 ```
 
-Ở preparation, `count` được chuẩn bị với giá trị mặc định của `int` là `0`; khi initialize class, phép gán `count = 10` mới chạy.
+During preparation, `count` is prepared with the `int` default value `0`; when the class is initialized, the assignment `count = 10` runs.
 
-**Ngoại lệ cần nhớ:** các *constant variables* như `static final int LIMIT = 10` có quy tắc `ConstantValue` và có thể được compiler nhúng vào bytecode nơi sử dụng. Đừng suy luận rằng mọi trường `static final` sẽ đợi chạy `<clinit>` mới có giá trị có thể đọc được.
+**Exception to remember:** *constant variables* such as `static final int LIMIT = 10` follow `ConstantValue` rules and can be embedded by the compiler directly into the bytecode at use sites. Do not infer that every `static final` field waits for `<clinit>` before its value can be read.
 
-### 3.3. Resolution — phân giải symbolic references
+### 3.3. Resolution — Resolving Symbolic References
 
-Class file có thể chứa tham chiếu tượng trưng đến class, method và field khác. Resolution là hoạt động chuyển các tham chiếu đó thành thành phần runtime phù hợp, đồng thời kiểm tra quyền truy cập và tính tương thích.
+A class file can contain symbolic references to other classes, methods, and fields. Resolution is the activity of converting those references into appropriate runtime entities, while also checking access rights and compatibility.
 
-Ví dụ: bytecode tham chiếu method có tên và descriptor, nhưng ở runtime phiên bản dependency đã thay đổi. JVM có thể báo `NoSuchMethodError`, `NoSuchFieldError` hoặc `IllegalAccessError` khi phân giải/thực sự sử dụng tham chiếu.
+For example: bytecode references a method by name and descriptor, but at runtime the dependency version has changed. The JVM may throw `NoSuchMethodError`, `NoSuchFieldError`, or `IllegalAccessError` when resolving or actually using the reference.
 
-**Không phải mọi resolution xảy ra trước initialization.** JVM được phép giải một số tham chiếu sớm, một số khác khi có nhu cầu sử dụng. Vì vậy, không thể dựa vào một bản in log để khẳng định lịch trình resolution cố định cho mọi JVM.
+**Not all resolution occurs before initialization.** The JVM is permitted to resolve some references eagerly and others lazily when needed. Therefore, you cannot rely on a single log output to claim a fixed resolution schedule across all JVMs.
 
-## 4. Initialization: khi nào `<clinit>` chạy?
+## 4. Initialization: When Does `<clinit>` Run?
 
-Initialization của class thực thi các biểu thức khởi tạo trường tĩnh và khối `static { ... }` theo thứ tự quy định. JVM tự đồng bộ hóa việc khởi tạo class trước nhiều luồng, và một class đã khởi tạo thành công sẽ không chạy lại static initializer mỗi lần được gọi.
+Class initialization executes static field initializer expressions and `static { ... }` blocks in the specified order. The JVM automatically synchronizes class initialization across multiple threads, and a successfully initialized class does not re-run its static initializer on every call.
 
-Những tình huống phổ biến **yêu cầu** class được initialize trước khi sử dụng:
+Common situations that **require** a class to be initialized before use include:
 
-- Tạo instance bằng `new` khi class đó chưa được khởi tạo.
-- Gọi phương thức `static` được khai báo bởi class.
-- Gán trường `static` hoặc đọc một trường `static` không phải *constant variable*.
-- Gọi `Class.forName(binaryName)` hoặc `Class.forName(binaryName, true, loader)`.
-- Một số thao tác reflection hoặc Method Handles có yêu cầu khởi tạo.
-- Chủ động gọi `MethodHandles.Lookup.ensureInitialized(clazz)` bằng lookup có quyền phù hợp.
+- Creating an instance with `new` when that class has not yet been initialized.
+- Invoking a `static` method declared by the class.
+- Assigning to a `static` field or reading a `static` field that is not a *constant variable*.
+- Calling `Class.forName(binaryName)` or `Class.forName(binaryName, true, loader)`.
+- Certain reflection or Method Handle operations that require initialization.
+- Explicitly calling `MethodHandles.Lookup.ensureInitialized(clazz)` using a lookup with appropriate access.
 
-Khi initialize một class, JVM cũng bảo đảm superclass cần thiết được khởi tạo trước; các superinterface khai báo default method có những điều kiện liên quan theo JLS §12.4.1. Không nên cho rằng mọi interface đều được initialize chỉ vì một class được nạp.
+When initializing a class, the JVM also ensures required superclasses are initialized first; superinterfaces declaring default methods have related conditions under JLS §12.4.1. You should not assume that every interface is initialized merely because a class is loaded.
 
-### 4.1. Những thao tác không tự yêu cầu initialization
+### 4.1. Operations That Do Not Automatically Request Initialization
 
 ```java
 Class<?> type = Example.class;
@@ -116,11 +116,11 @@ Class<?> loaded = loader.loadClass("com.example.Example");
 Class<?> found = Class.forName("com.example.Example", false, loader);
 ```
 
-`Example.class` (class literal), `ClassLoader.loadClass(String)` và `Class.forName(name, false, loader)` **không tự yêu cầu** khối `static` chạy. Tuy nhiên, class có thể đã qua loading hoặc linking, và các class liên quan có thể chịu những hoạt động riêng.
+`Example.class` (a class literal), `ClassLoader.loadClass(String)`, and `Class.forName(name, false, loader)` **do not themselves request** the `static` block to run. However, the class may already have undergone loading or linking, and related classes may undergo separate activities.
 
-Ngược lại, `Class.forName(name)` hoặc `Class.forName(name, true, loader)` yêu cầu class được khởi tạo. Vì vậy, khi đọc cấu hình class/plugin theo tên, lựa chọn tham số `initialize` có thể làm thay đổi thời điểm các side effect của static initializer xuất hiện.
+Conversely, `Class.forName(name)` or `Class.forName(name, true, loader)` requests that the class be initialized. Therefore, when reading class/plugin configuration by name, choosing the `initialize` parameter can change when static initializer side effects appear.
 
-### 4.2. Compile-time constant khác static field thông thường
+### 4.2. Compile-Time Constants vs. Ordinary Static Fields
 
 ```java
 class Config {
@@ -133,30 +133,30 @@ class Config {
 }
 ```
 
-Việc đọc `Config.VERSION` có thể chỉ sử dụng hằng `7` đã được compiler nhúng, **không kéo theo initialization** của `Config`. Nhưng đọc `Config.runtimeVersion` yêu cầu class khởi tạo, do đó `compute()` được thực thi.
+Reading `Config.VERSION` may only use the constant `7` inlined by the compiler, **without triggering initialization** of `Config`. However, reading `Config.runtimeVersion` requires the class to initialize, so `compute()` is executed.
 
-Đây là lỗi suy luận phổ biến khi kiểm thử “class đã initialize hay chưa” chỉ bằng việc đọc một trường `static final`.
+This is a common reasoning mistake when testing “whether a class has initialized” solely by reading a `static final` field.
 
-## 5. So sánh các API trong Java hiện đại
+## 5. Comparing APIs in Modern Java
 
-| API/tác vụ | Nhận class/định nghĩa class? | Có chủ động yêu cầu khởi tạo class đích? |
+| API / operation | Obtains / defines a class? | Proactively requests initialization of target class? |
 | --- | --- | --- |
-| `SomeClass.class` | Nhận `Class<?>` của class | Không |
-| `loader.loadClass(name)` | Tra cứu/nạp class có tên | Không |
-| `Class.forName(name, false, loader)` | Tìm/nạp, liên kết class khi cần | Không |
-| `Class.forName(name)` | Tìm/nạp class | Có |
-| `Class.forName(name, true, loader)` | Tìm/nạp class | Có |
-| `Lookup.defineHiddenClass(bytes, false)` | Định nghĩa và liên kết hidden class mới | Không |
-| `Lookup.defineHiddenClass(bytes, true)` | Định nghĩa và liên kết hidden class mới | Có |
-| `hiddenLookup.ensureInitialized(hidden)` | Sử dụng class đã có | Có, nếu class chưa init |
+| `SomeClass.class` | Obtains `Class<?>` of the class | No |
+| `loader.loadClass(name)` | Looks up / loads a named class | No |
+| `Class.forName(name, false, loader)` | Finds/loads, links class when needed | No |
+| `Class.forName(name)` | Finds/loads class | Yes |
+| `Class.forName(name, true, loader)` | Finds/loads class | Yes |
+| `Lookup.defineHiddenClass(bytes, false)` | Defines and links a new hidden class | No |
+| `Lookup.defineHiddenClass(bytes, true)` | Defines and links a new hidden class | Yes |
+| `hiddenLookup.ensureInitialized(hidden)` | Uses an existing class | Yes, if the class is not yet initialized |
 
-Ghi chú: **`initialize=false` không có nghĩa “chỉ load, không link”**. Với `defineHiddenClass`, đặc tả API nói rõ hidden class mới được JVM **linked** sau khi tạo; cờ `initialize` điều khiển việc có tiếp tục chạy class initialization hay không.
+Note: **`initialize=false` does not mean “load only, do not link”**. For `defineHiddenClass`, the API specification explicitly states that the new hidden class is **linked** by the JVM after creation; the `initialize` flag controls whether to proceed with running class initialization.
 
-## 6. Ví dụ Java 17+ đầy đủ, chạy độc lập
+## 6. Complete Standalone Java 17+ Example
 
-Ví dụ này dùng một named class, một class khác khởi tạo qua `Class.forName(..., true, ...)`, rồi dùng bytecode nested class làm khuôn tạo **hidden class**. Dòng log giúp phân biệt rõ thời điểm chạy static initializer.
+This example uses a named class, another class initialized via `Class.forName(..., true, ...)`, and then uses a nested class's bytecode as a template to create a **hidden class**. Log lines clearly distinguish when each static initializer executes.
 
-Tạo file **`ClassLifecycleDemo.java`**:
+Create the file **`ClassLifecycleDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -232,14 +232,14 @@ public class ClassLifecycleDemo {
 }
 ```
 
-Dùng JDK 17 trở lên, **biên dịch trước khi chạy** (để tạo cả file `ClassLifecycleDemo$Template.class`), rồi thực hiện:
+Use JDK 17 or newer, **compile before running** (so `ClassLifecycleDemo$Template.class` is also generated), then run:
 
 ```bash
 javac --release 17 ClassLifecycleDemo.java
 java ClassLifecycleDemo
 ```
 
-Output chính xác (đã kiểm chứng bằng JDK 24 khi biên dịch `--release 17`):
+Exact output (verified on JDK 24 when compiled with `--release 17`):
 
 ```text
 constant=7
@@ -259,28 +259,28 @@ afterHiddenInit
 hiddenCall=hidden-ready
 ```
 
-### 6.1. Giải thích phần named classes
+### 6.1. Explaining the Named Classes Section
 
-1. `constant=7` xuất hiện trước bất kỳ log `Named <clinit>` nào, vì `CONSTANT` là compile-time constant và được nhúng tại nơi dùng.
-2. `loadClass=Named` chứng minh `loader.loadClass(name)` tìm được class nhưng **chưa chạy** initializer.
-3. `forNameFalseSame=true` chứng minh overload `false` trả về cùng class object mà vẫn chưa init.
-4. Ngay khi đọc `Named.value`, JVM cần khởi tạo `Named`; vì vậy `Named <clinit>` xuất hiện **trước** `namedValue=42`.
-5. `namedValueAgain=42` không có log initializer lặp lại.
-6. `Class.forName(eagerName, true, loader)` yêu cầu khởi tạo `Eager`, nên `Eager <clinit>` xuất hiện giữa `beforeForNameTrue` và `afterForNameTrue`.
+1. `constant=7` appears before any `Named <clinit>` log, because `CONSTANT` is a compile-time constant and is inlined at the use site.
+2. `loadClass=Named` proves `loader.loadClass(name)` finds the class without **running** its initializer yet.
+3. `forNameFalseSame=true` proves the `false` overload returns the same `Class` object while still uninitialized.
+4. As soon as `Named.value` is read, the JVM must initialize `Named`; thus `Named <clinit>` appears **before** `namedValue=42`.
+5. `namedValueAgain=42` has no repeated initializer log.
+6. `Class.forName(eagerName, true, loader)` requests initialization of `Eager`, so `Eager <clinit>` appears between `beforeForNameTrue` and `afterForNameTrue`.
 
-### 6.2. Giải thích phần hidden class
+### 6.2. Explaining the Hidden Class Section
 
-1. `Template.class` và `getResourceAsStream` lấy bytecode của nested class nhưng không tự chạy static initializer của `Template`.
-2. `defineHiddenClass(..., false, NESTMATE)` **định nghĩa và liên kết** một hidden class mới từ bytecode. `false` không yêu cầu khởi tạo ngay; `hidden.isHidden()` vẫn trả về `true`.
-3. Dòng `beforeHiddenInit` xuất hiện rồi `hiddenLookup.ensureInitialized(hidden)` mới chạy mã `static`, tạo log `Hidden <clinit>`.
-4. Sau `afterHiddenInit`, việc gọi `ensureInitialized` lần hai không chạy static initializer lần nữa.
-5. `findStatic` tạo `MethodHandle` phù hợp; `invokeExact()` gọi được phương thức của hidden class và trả `hidden-ready` dù class không thể được tra cứu lại theo tên thông thường.
+1. `Template.class` and `getResourceAsStream` obtain the bytecode of the nested class without running `Template`'s static initializer.
+2. `defineHiddenClass(..., false, NESTMATE)` **defines and links** a new hidden class from the bytecode. `false` does not request immediate initialization; `hidden.isHidden()` still returns `true`.
+3. `beforeHiddenInit` appears, and then `hiddenLookup.ensureInitialized(hidden)` executes the `static` code, producing the `Hidden <clinit>` log.
+4. After `afterHiddenInit`, calling `ensureInitialized` a second time does not run the static initializer again.
+5. `findStatic` creates a matching `MethodHandle`; `invokeExact()` invokes the hidden class's method and returns `hidden-ready` even though the class cannot be looked up again by an ordinary name.
 
-`<clinit>` trong các log là chuỗi được code cố ý in ra, **không phải dòng JVM tự in**.
+`<clinit>` in the logs is a string intentionally printed by the code, **not a line printed automatically by the JVM**.
 
-## 7. `Lookup.defineHiddenClass`: loading, linking và initialization trong sinh mã
+## 7. `Lookup.defineHiddenClass`: Loading, Linking, and Initialization in Code Generation
 
-Với class sinh động, framework có thể tạo `byte[]` class file rồi gọi:
+For dynamically generated classes, a framework can build a class file `byte[]` and then call:
 
 ```java
 MethodHandles.Lookup hiddenLookup =
@@ -288,32 +288,32 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hidden = hiddenLookup.lookupClass();
 ```
 
-Điều kiện quan trọng của API là lookup cần quyền thích hợp và class file phải nằm cùng runtime package với lookup class theo hợp đồng. JVM định nghĩa class mới rồi **liên kết class**, nghĩa là các yêu cầu định dạng và xác minh không tự biến mất.
+An important requirement of the API is that the lookup must have appropriate privileges and the class file must belong to the same runtime package as the lookup class per the contract. The JVM defines the new class and then **links the class**, meaning format and verification requirements do not disappear.
 
-Nếu truyền `true`:
+If `true` is passed:
 
 ```java
 MethodHandles.Lookup hiddenLookup =
         lookup.defineHiddenClass(classBytes, true);
 ```
 
-hidden class còn được **khởi tạo ngay trước khi lời gọi trả về**. Nếu initializer có side effect, side effect sẽ xuất hiện tại đây.
+the hidden class is also **initialized immediately before the call returns**. If the initializer has side effects, they occur right here.
 
-Với `false`, khi cần khởi tạo rõ ràng sau đó:
+With `false`, when explicit initialization is needed later:
 
 ```java
 hiddenLookup.ensureInitialized(hidden);
 ```
 
-Hãy dùng `Lookup` có quyền đối với class tương ứng; việc tạo method handle hoặc gọi thành viên cũng chịu quy tắc truy cập Java hiện hành.
+Use a `Lookup` with access rights to the corresponding class; creating method handles or invoking members is also governed by standard Java access rules.
 
-**Không dùng `Class.forName(hidden.getName())` để tìm hidden class.** Tên `Class.getName()` của hidden class không phải binary name có thể dùng trong các API tìm class theo tên. Nếu cần dùng class ở bước sau, hãy lưu `Lookup`, `Class<?>`, instance hoặc method handle, không chỉ chuỗi tên.
+**Do not use `Class.forName(hidden.getName())` to locate a hidden class.** The `Class.getName()` string of a hidden class is not a binary name usable by name-based class-lookup APIs. If you need to use the class in a later step, retain its `Lookup`, `Class<?>`, instance, or method handle, not just a name string.
 
-Option `NESTMATE` trong ví dụ liên quan quyền truy cập giữa các nestmate; nó **không** thay thế cờ `initialize` và không làm bypass verifier.
+The `NESTMATE` option in the example relates to nestmate access privileges; it **does not** replace the `initialize` flag and does not bypass the verifier.
 
-## 8. Class initialization khác object construction
+## 8. Class Initialization vs. Object Construction
 
-Khởi tạo class chỉ thực thi phần `static`; nó khác việc tạo từng object và chạy constructor.
+Class initialization only executes the `static` part; it is different from creating individual objects and running constructors.
 
 ```java
 class Example {
@@ -327,73 +327,73 @@ class Example {
 }
 ```
 
-Lần đầu `new Example()`, JVM cần bảo đảm class đã initialize trước khi chạy logic tạo instance. Mỗi lần `new` có thể gọi constructor để tạo object mới, nhưng `static` initializer của cùng một class identity **không chạy lại** nếu đã thành công.
+On the first `new Example()`, the JVM ensures the class is initialized before running instance-creation logic. Every `new` invokes the constructor to create a new object, whereas the `static` initializer of the same class identity **does not run again** once it has succeeded.
 
-Cũng không nên nhầm resolution trong linking với việc gọi phương thức: resolution giải tham chiếu tượng trưng, không tự động thực thi body của mọi phương thức được tham chiếu.
+Nor should resolution during linking be confused with method invocation: resolution resolves symbolic references, without automatically executing the body of every referenced method.
 
-## 9. Vì sao class đã load mà lỗi vẫn xuất hiện muộn?
+## 9. Why Can Errors Appear Late Even After a Class Is Loaded?
 
-Bởi JVM có quyền chọn thời điểm resolution, một class có thể nạp thành công nhưng sau đó vẫn phát sinh lỗi khi sử dụng method/field của dependency khác. Ngoài ra, initialization có thể gọi code khác, khiến việc nạp/link class phụ thuộc xảy ra gián tiếp.
+Because the JVM has latitude in choosing when resolution happens, a class can load successfully and still fail later when using a method or field of another dependency. In addition, initialization can call other code, causing dependent classes to be loaded/linked indirectly.
 
-| Nơi phát sinh điển hình | Lỗi có thể gặp | Hướng kiểm tra |
+| Typical origin | Possible errors | What to check |
 | --- | --- | --- |
-| Loading/định nghĩa | `ClassNotFoundException` từ API theo tên; `NoClassDefFoundError` với lớp phụ thuộc | Class loader, module path, classpath, tên class |
-| Định dạng class file | `ClassFormatError`, `UnsupportedClassVersionError` | File magic, major/minor, compiler và phiên bản JVM |
-| Verification | `VerifyError` | Bytecode, kiểu trả về, stack/stack-map, công cụ sinh class |
-| Resolution/linking | `NoSuchMethodError`, `NoSuchFieldError`, `IllegalAccessError` | Dependency runtime, binary compatibility, quyền truy cập |
-| Initialization | `ExceptionInInitializerError` khi initializer ném exception phù hợp | Code trong `static`, thứ tự field init, dependency gọi khi init |
+| Loading / definition | `ClassNotFoundException` from name-based APIs; `NoClassDefFoundError` for dependent classes | Class loader, module path, classpath, class name |
+| Class file format | `ClassFormatError`, `UnsupportedClassVersionError` | File magic, major/minor versions, compiler and JVM version |
+| Verification | `VerifyError` | Bytecode, return types, stack/stack-maps, class generator |
+| Resolution / linking | `NoSuchMethodError`, `NoSuchFieldError`, `IllegalAccessError` | Runtime dependencies, binary compatibility, access rights |
+| Initialization | `ExceptionInInitializerError` when initializer throws an eligible exception | Code in `static`, field init order, dependencies called during init |
 
-Nếu một class đã **khởi tạo thất bại**, những lần sử dụng tiếp theo có thể thấy `NoClassDefFoundError` báo không thể khởi tạo class. Không phải mọi `NoClassDefFoundError` đều do file `.class` mất khỏi classpath.
+If a class has **failed initialization**, subsequent uses may encounter `NoClassDefFoundError` stating that the class could not be initialized. Not every `NoClassDefFoundError` is caused by a `.class` file missing from the classpath.
 
-Đặc biệt trong code generation:
+Specifically in code generation:
 
-- `defineHiddenClass(bytes, false)` vẫn có thể thất bại ở bước kiểm tra/định nghĩa/linking dù chưa chạy static initializer.
-- `defineHiddenClass(bytes, true)` ngoài các lỗi đó còn có thể thất bại do code trong bộ khởi tạo tĩnh.
-- Không sửa lỗi verifier bằng cách “tắt kiểm chứng”; hãy sửa bytecode sinh ra và đảm bảo class file khớp runtime.
+- `defineHiddenClass(bytes, false)` can still fail during checking/definition/linking even without running the static initializer.
+- `defineHiddenClass(bytes, true)` can fail for those reasons as well as due to code inside the static initializer.
+- Do not fix verifier errors by “disabling verification”; fix the generated bytecode and ensure the class file matches the runtime.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **“`ClassLoader.loadClass` đã gọi `static {}`.”** Sai: `loadClass(String)` không tự yêu cầu khởi tạo class.
-2. **“`Class.forName(name)` và `Class.forName(name, false, loader)` có cùng side effect.”** Sai: overload một tham số yêu cầu khởi tạo; overload `false` không.
-3. **“Chỉ cần có `SomeClass.class` thì class đã init.”** Sai: class literal không tự khởi tạo.
-4. **“Preparation thực thi `static int x = f()`.”** Sai: phép gọi `f()` thuộc initialization.
-5. **“Linking luôn phải giải xong mọi tham chiếu trước khi init.”** Sai: resolution có thể lazy.
-6. **“`static final int LIMIT = 7` bắt buộc kích hoạt `<clinit>` khi đọc.”** Sai với compile-time constant được nhúng.
-7. **“`defineHiddenClass(bytes, false)` không verify hoặc không link.”** Sai: hidden class vẫn được liên kết, dù chưa yêu cầu init.
-8. **“Hidden class không có class loader thì không thể init.”** Sai: hidden class vẫn có defining loader và có thể initialize; không thể *tìm lại theo tên* là chuyện khác.
-9. **“Mỗi lần gọi static method là chạy `<clinit>` lại.”** Sai: một class được khởi tạo thành công một lần cho mỗi class identity.
-10. **“Lỗi `NoClassDefFoundError` luôn chứng minh thiếu file.”** Sai: lỗi khởi tạo trước đó hoặc liên kết phụ thuộc cũng có thể dẫn đến lỗi này.
+1. **“`ClassLoader.loadClass` already runs `static {}`.”** False: `loadClass(String)` does not itself request class initialization.
+2. **“`Class.forName(name)` and `Class.forName(name, false, loader)` have the same side effects.”** False: the one-argument overload requests initialization; the `false` overload does not.
+3. **“Merely having `SomeClass.class` means the class is initialized.”** False: a class literal does not initialize on its own.
+4. **“Preparation executes `static int x = f()`.”** False: calling `f()` belongs to initialization.
+5. **“Linking must always resolve every reference before initialization.”** False: resolution can be lazy.
+6. **“`static final int LIMIT = 7` always triggers `<clinit>` when read.”** False for inlined compile-time constants.
+7. **“`defineHiddenClass(bytes, false)` does not verify or link.”** False: the hidden class is still linked, even though initialization is not requested.
+8. **“A hidden class has no class loader, so it cannot be initialized.”** False: a hidden class still has a defining loader and can be initialized; not being *discoverable by name* is a separate matter.
+9. **“Every call to a static method re-runs `<clinit>`.”** False: a class is initialized successfully once per class identity.
+10. **“`NoClassDefFoundError` always proves a missing file.”** False: a prior initialization failure or dependency linkage failure can also cause this error.
 
-## 11. Khi áp dụng vào dự án thực tế
+## 11. Applying This in Real Projects
 
-Nếu công cụ sinh mã cần **định nghĩa class nhưng chưa chạy static setup**, cân nhắc `defineHiddenClass(..., false)`; chuẩn bị dữ liệu class file hợp lệ và giữ tham chiếu `Lookup` để có thể sử dụng sau.
+If a code-generation tool needs to **define a class without running static setup yet**, consider `defineHiddenClass(..., false)`; prepare valid class file data and retain the `Lookup` reference for later use.
 
-Nếu cần **đảm bảo static setup hoàn tất trước khi chạy một thao tác**, hãy yêu cầu khởi tạo bằng API đúng:
+If you need to **guarantee that static setup completes before running an operation**, request initialization with the proper API:
 
 ```java
 Class.forName(className, true, loader);   // named class
-hiddenLookup.ensureInitialized(hidden);  // hidden class, có lookup thích hợp
+hiddenLookup.ensureInitialized(hidden);  // hidden class, with an appropriate lookup
 ```
 
-Khi kiểm thử thời điểm khởi tạo, nên chọn class chưa từng sử dụng trong lần chạy JVM đó, ghi log trong `static` initializer và đo hành vi theo **thứ tự log**; không suy luận toàn bộ hoạt động resolution chỉ từ việc class đã xuất hiện trong `ClassLoader`. Nếu test cần tái hiện một lần khởi tạo hoàn toàn mới, dùng class identity mới hoặc môi trường test cô lập thay vì hy vọng một class đã initialize sẽ tự reset.
+When testing initialization timing, choose a class never used earlier in that JVM run, log inside the `static` initializer, and measure behavior by **log order**; do not infer the entirety of resolution activity just from a class appearing in a `ClassLoader`. If a test needs to reproduce a fresh initialization, use a new class identity or an isolated test environment rather than hoping an initialized class will reset itself.
 
-Checklist cuối:
+Final checklist:
 
-- Đang cần nạp class, liên kết bytecode hay thực thi bộ khởi tạo?
-- Đã kiểm soát `initialize` trong `Class.forName` hoặc `defineHiddenClass` chưa?
-- Bytecode generated có hợp lệ về format, version và verifier?
-- Có trường `static final` compile-time constant nào gây nhầm về thời điểm init?
-- Có giữ `Class<?>`/`Lookup` cho hidden class không?
-- Có hiểu rằng resolution có thể xảy ra muộn và errors có thể xuất hiện ở điểm sử dụng dependency?
+- Do you need to load a class, link bytecode, or execute initializers?
+- Have you controlled `initialize` in `Class.forName` or `defineHiddenClass`?
+- Is generated bytecode valid in format, version, and verifier compliance?
+- Are there any `static final` compile-time constants causing confusion about initialization timing?
+- Are you retaining `Class<?>`/`Lookup` for hidden classes?
+- Do you understand that resolution can occur lazily and errors may surface at dependency use sites?
 
-**Ghi nhớ:** Loading tạo biểu diễn runtime; linking xác minh, chuẩn bị và có thể phân giải muộn; initialization mới chạy static initializer. Trong Java 15+, hidden class được `defineHiddenClass` **định nghĩa và liên kết ngay cả với `initialize=false`**.
+**Key takeaway:** Loading creates the runtime representation; linking verifies, prepares, and may resolve lazily; initialization is what runs static initializers. In Java 15+, a hidden class defined via `defineHiddenClass` is **defined and linked even with `initialize=false`**.
 
-## Tài liệu chuẩn còn áp dụng
+## Authoritative Documentation Still Applicable
 
-- [JLS Java SE 26 — Chương 12: Execution](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html): §12.2 loading, §12.3 linking và §12.4 initialization.
-- [JVMS Java SE 26 — Chương 5](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-5.html): ngữ nghĩa JVM của loading, linking, initialization và lỗi.
-- [Oracle Java SE 26 — MethodHandles.Lookup.defineHiddenClass](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): liên kết hidden class và cờ `initialize`.
-- [Oracle Java SE 26 — Class.forName](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html#forName(java.lang.String,boolean,java.lang.ClassLoader)): yêu cầu nạp và khởi tạo theo tham số.
-- [Oracle Java SE 26 — ClassLoader.loadClass](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html#loadClass(java.lang.String)): tra cứu/nạp class theo tên.
+- [JLS Java SE 26 — Chapter 12: Execution](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html): §12.2 loading, §12.3 linking, and §12.4 initialization.
+- [JVMS Java SE 26 — Chapter 5](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-5.html): JVM semantics of loading, linking, initialization, and errors.
+- [Oracle Java SE 26 — MethodHandles.Lookup.defineHiddenClass](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): linking hidden classes and the `initialize` flag.
+- [Oracle Java SE 26 — Class.forName](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html#forName(java.lang.String,boolean,java.lang.ClassLoader)): loading and initialization control via parameter.
+- [Oracle Java SE 26 — ClassLoader.loadClass](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html#loadClass(java.lang.String)): looking up/loading a class by name.
 
-Các cơ chế này tiếp tục là API và ngữ nghĩa chính thức của Java hiện đại; ví dụ tương thích Java 17+ và không dựa vào tính năng legacy hay preview đã hết hiệu lực.
+These mechanisms remain official APIs and semantics of modern Java; the examples are compatible with Java 17+ and do not rely on legacy or expired preview features.

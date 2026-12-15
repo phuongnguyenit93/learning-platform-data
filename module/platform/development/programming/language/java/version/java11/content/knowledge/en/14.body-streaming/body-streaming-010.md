@@ -1,21 +1,21 @@
-# Java 11 — Kiểm thử tải lớn, người đọc chậm và ngắt giữa chừng
+# Java 11 — Testing Large Payloads, Slow Readers, and Mid-Stream Interruptions
 
-**Chủ đề:** Java 11 → Body streaming. Bài học tập trung vào kiểm thử **HTTP response body được nhận theo luồng** bằng API chuẩn `java.net.http.HttpClient`: xử lý payload lớn mà không gom hết vào RAM, giả lập **consumer đọc chậm**, kiểm chứng **đóng sớm/cancel**, và phát hiện **server ngắt kết nối khi chưa gửi đủ body**. Nội dung chỉ dùng kiến thức vẫn áp dụng hiện nay và API có trong Java 11; không dựa vào HTTP Client incubator cũ, virtual thread, record hay những API chỉ có ở phiên bản Java mới hơn.
+**Topic:** Java 11 → Body streaming. This lesson focuses on testing **streamed HTTP response bodies** using the standard `java.net.http.HttpClient` API: processing large payloads without buffering everything in RAM, simulating a **slow consumer**, verifying **early close/cancel**, and detecting **server disconnects before delivering the full body**. The content uses only principles that remain applicable today and APIs present in Java 11; it does not rely on the old incubator HTTP Client, virtual threads, records, or APIs available only in newer Java versions.
 
-**Mục tiêu học:** Hiểu vòng đời `BodyHandlers.ofInputStream()` và `ofPublisher()`; xây fixture local tái hiện ba tình huống; đo số byte, tính toàn vẹn, thời gian và tài nguyên; phân biệt EOF hợp lệ với body bị cắt; kiểm thử backpressure, timeout và cleanup; tránh unit test phụ thuộc thời gian mạng và cơ chế buffer ngẫu nhiên.
+**Learning goals:** Understand the lifecycle of `BodyHandlers.ofInputStream()` and `ofPublisher()`; build local fixtures reproducing all three scenarios; measure bytes, integrity, timing, and resources; distinguish valid EOF from truncated bodies; test backpressure, timeouts, and cleanup; avoid unit tests dependent on network timing and random buffering behavior.
 
-## 1. Vì sao body streaming cần một chiến lược kiểm thử khác?
+## 1. Why does body streaming require a different testing strategy?
 
-Với response nhỏ:
+For small responses:
 
 ~~~java
 HttpResponse<byte[]> response = client.send(
     request, HttpResponse.BodyHandlers.ofByteArray());
 ~~~
 
-Đây là **đoạn minh họa**: `client`/`request` đã được khai báo. `ofByteArray()` phải gom dữ liệu body vào mảng byte trước khi response hoàn tất. Cách này thuận tiện cho JSON/ảnh nhỏ đã được giới hạn kích thước, nhưng rủi ro khi nhận file hàng trăm MB hoặc dữ liệu không đáng tin cậy.
+This is an **illustrative snippet**: `client`/`request` are already declared. `ofByteArray()` must buffer body data into a byte array before the response completes. This is convenient for small, size-bounded JSON/images, but risky when receiving multi-hundred-MB files or untrusted data.
 
-Đối với body lớn:
+For large bodies:
 
 ~~~java
 HttpResponse<InputStream> response = client.send(
@@ -30,85 +30,85 @@ try (InputStream body = response.body()) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, `consume` là hàm ứng dụng và code phải xử lý `IOException`/`InterruptedException`. `ofInputStream()` có trên Java 11. Khi `send` trả `HttpResponse<InputStream>`, **headers đã đến, nhưng body có thể chưa được nhận hết**. Phần đọc tiếp tục diễn ra trong vòng lặp sau đó.
+This is an **illustrative snippet**, where `consume` is an application method and code must handle `IOException`/`InterruptedException`. `ofInputStream()` is available in Java 11. When `send` returns `HttpResponse<InputStream>`, **headers have arrived, yet the body may not be completely received**. Further reading happens inside the subsequent loop.
 
-Điểm cốt lõi: **nhận được status 200 và một InputStream không có nghĩa đã tải xong nội dung**. Test phải đọc tới EOF hợp lệ, kiểm byte count/checksum/schema, và đóng stream trong cả nhánh thành công lẫn thất bại.
+Key point: **receiving status 200 and an `InputStream` does not mean the content finished downloading**. Tests must read to a valid EOF, verify byte counts/checksums/schemas, and close the stream on both success and failure paths.
 
-### 1.1. API streaming của Java 11
+### 1.1. Streaming APIs of Java 11
 
-| BodyHandler | Kiểu trả về của response | Đặc điểm | Quy tắc tài nguyên |
+| BodyHandler | Response return type | Characteristics | Resource rules |
 | --- | --- | --- | --- |
-| `BodyHandlers.ofByteArray()` | `byte[]` | Gom hết body trong RAM. | Chỉ dùng khi size đã kiểm soát. |
-| `BodyHandlers.ofString(charset)` | `String` | Gom và giải mã toàn bộ body. | Không dành cho body khổng lồ. |
-| `BodyHandlers.ofInputStream()` | `InputStream` | Stream từng phần khi bytes đến. | Đọc tới EOF **hoặc đóng** khi dừng. |
-| `BodyHandlers.ofLines()` | `Stream<String>` | Giải mã theo dòng. | Tiêu thụ hết **hoặc đóng** Stream. |
-| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Luồng reactive, subscriber kiểm soát demand. | Subscribe **đúng một lần**, đi tới terminal event hoặc cancel. |
-| `BodyHandlers.ofFile(path)` | `Path` | Ghi body xuống file. | Kiểm soát path, dung lượng và cleanup file partial. |
-| `BodyHandlers.discarding()` | `Void` | Tiêu thụ và bỏ bytes. | Không phù hợp khi cần kiểm body thực nhận. |
+| `BodyHandlers.ofByteArray()` | `byte[]` | Buffers entire body in RAM. | Use only when size is bounded. |
+| `BodyHandlers.ofString(charset)` | `String` | Buffers and decodes full body. | Not for massive bodies. |
+| `BodyHandlers.ofInputStream()` | `InputStream` | Streams incrementally as bytes arrive. | Read to EOF **or close** when stopping. |
+| `BodyHandlers.ofLines()` | `Stream<String>` | Decodes line by line. | Consume completely **or close** the Stream. |
+| `BodyHandlers.ofPublisher()` | `Flow.Publisher<List<ByteBuffer>>` | Reactive stream; subscriber controls demand. | Subscribe **exactly once**, run to terminal event or cancel. |
+| `BodyHandlers.ofFile(path)` | `Path` | Writes body to file. | Control path, disk space, and partial-file cleanup. |
+| `BodyHandlers.discarding()` | `Void` | Consumes and discards bytes. | Unsuitable when verifying received body contents. |
 
-`BodyHandlers.ofByteArrayConsumer(...)` có trên Java 11 nhưng **subscriber của factory này không flow-controlled** theo tài liệu JDK. Không chọn nó làm bằng chứng “consumer chậm sẽ tạo backpressure an toàn” nếu callback xử lý dữ liệu chậm hoặc bị block.
+`BodyHandlers.ofByteArrayConsumer(...)` exists in Java 11, yet **the subscriber of this factory is not flow-controlled** per the JDK documentation. Do not choose it as proof that "a slow consumer creates safe backpressure" if the callback processes data slowly or blocks.
 
-**Phân biệt hai chiều:** `HttpRequest.BodyPublisher` phát **request body đi lên server**. Bài này chủ yếu xử lý `HttpResponse.BodyHandler` và `BodySubscriber` nhận **response body từ server**. Khi thiết kế integration test hai chiều (upload/download), cần kiểm riêng cả producer và consumer.
+**Distinguish both directions:** `HttpRequest.BodyPublisher` emits an **outgoing request body to the server**. This lesson primarily covers `HttpResponse.BodyHandler` and `BodySubscriber` receiving an **incoming response body from the server**. When designing bidirectional (upload/download) integration tests, verify producer and consumer separately.
 
-## 2. Ba nhóm kiểm thử và các câu hỏi phải trả lời
+## 2. Three test groups and questions they must answer
 
-### 2.1. Tải lớn (large body)
+### 2.1. Large payloads (large body)
 
-Cần chứng minh:
+Must prove:
 
-- Client xử lý **đủ N byte** mà không dùng một mảng có kích thước N chỉ để nhận dữ liệu.
-- Mọi lần `read(buffer)` đều xử lý **đúng `n` byte vừa đọc**, không dùng `buffer.length` khi chưa được lấp đầy.
-- Nội dung không sai thứ tự, mất chunk, lặp chunk hoặc bị đổi mã hóa.
-- Không có tăng RAM/GC bất thường tỷ lệ với kích thước body do **ứng dụng** lưu trữ.
-- Body thực sự kết thúc bình thường và HTTP status/schema hợp lệ.
-- Không mất tài nguyên: đóng InputStream, file tạm, socket/stream trong các nhánh lỗi.
+- The client processes **all N bytes** without allocating an N-sized array just to receive data.
+- Every `read(buffer)` iteration processes **exactly the `n` bytes just read**, never using `buffer.length` when unfilled.
+- Content is not out of order, missing chunks, duplicating chunks, or mis-encoded.
+- No abnormal RAM/GC growth proportional to body size caused by **application** retention.
+- The body actually terminates normally and HTTP status/schema are valid.
+- No resource leaks: close `InputStream`, temp files, and sockets/streams on error branches.
 
-### 2.2. Người đọc chậm (slow consumer)
+### 2.2. Slow reader (slow consumer)
 
-Cần chứng minh:
+Must prove:
 
-- Client vẫn đúng khi đọc mỗi lần ít byte hoặc nghỉ giữa các lần xử lý.
-- Không tự tạo queue vô hạn giữa network và downstream.
-- Có chính sách timeout/deadline và giới hạn tài nguyên khi consumer chậm kéo dài.
-- Nếu dùng `Flow.Publisher`, demand được quản lý đúng; không gửi tín hiệu `request(n)` quá mức có thể xử lý.
-- Việc giảm tốc không làm tăng số byte cuối cùng hoặc đổi thứ tự dữ liệu.
+- The client stays correct when reading few bytes per iteration or pausing between processing steps.
+- No unbounded queue is created between the network and downstream.
+- Timeout/deadline policies and resource bounds exist when a consumer stays slow for long periods.
+- If using `Flow.Publisher`, demand is managed properly; never send `request(n)` signals exceeding processing capacity.
+- Slowing down does not inflate final byte counts or alter data ordering.
 
-**Lưu ý quan trọng:** Một `Thread.sleep(2)` sau mỗi lượt đọc **chỉ mô phỏng ứng dụng tiêu thụ chậm**. OS socket buffer và buffer nội bộ của JDK có thể hấp thụ toàn bộ response nhỏ trước khi bạn thấy network backpressure. Để kết luận producer bị làm chậm thực sự, cần tải đủ lớn, đo tốc độ gửi ở server, queue depth, heap/RSS và trạng thái demand dưới môi trường kiểm soát được.
+**Important note:** A `Thread.sleep(2)` after each read **only simulates a slow-consuming application**. OS socket buffers and JDK internal buffers can absorb an entire small response before you observe network backpressure. To prove the producer itself is throttled, use payloads large enough and measure server send rates, queue depth, heap/RSS, and demand state under controlled conditions.
 
-### 2.3. Ngắt giữa chừng (interrupted transfer)
+### 2.3. Mid-stream interruption (interrupted transfer)
 
-Có **ít nhất hai** tình huống khác nhau:
+There are **at least two** distinct scenarios:
 
-1. **Client chủ động ngừng đọc**: người dùng hủy download, đạt giới hạn dữ liệu hoặc đóng `InputStream` sớm. Đây là hành vi ứng dụng quyết định, không phải bằng chứng server truyền sai.
-2. **Server/đường truyền dừng sớm**: body đã công bố một độ dài nhưng truyền thiếu hoặc TCP connection bị reset. Đây là download **không hoàn chỉnh** và không được publish thành công.
-3. Một tình huống liên quan là **thread bị interrupt/timeout/cancel future**. Thời điểm hủy không bảo đảm server chưa gửi/nhận gì; cleanup và trạng thái nghiệp vụ cần tách riêng.
+1. **Client actively stops reading**: user cancels download, reaches a data limit, or closes `InputStream` early. This is an application-decided behavior, not evidence of faulty server transmission.
+2. **Server/network stops early**: the body declared a length yet sent fewer bytes, or the TCP connection reset. This is an **incomplete** download and must not be published as successful.
+3. A related scenario is **thread interruption/timeout/future cancellation**. Cancellation timing does not guarantee the server neither sent nor received anything; cleanup and business state must stay separate.
 
-Test không nên chỉ mong một exception class duy nhất cho mọi OS/JDK/proxy. Khi byte count mong đợi đã biết, hãy phát hiện **thiếu byte** dù thư viện ném `IOException` hay báo EOF sớm. Với body không biết length, cần checksum, trailer/manifest hoặc framing/schema đủ mạnh để xác định tính hoàn chỉnh theo hợp đồng.
+Tests should not expect a single exception class across every OS/JDK/proxy. When the expected byte count is known, detect **missing bytes** whether the library throws `IOException` or hits EOF early. For bodies of unknown length, use checksums, trailers/manifests, or strong framing/schemas to verify completeness per contract.
 
-## 3. Kế hoạch kiểm thử có thể đo được
+## 3. Measurable test plan
 
-| Case | Fixture | Assertion chính | Tránh khẳng định |
+| Case | Fixture | Primary assertion | Avoid claiming |
 | --- | --- | --- | --- |
-| Large fixed length | Server sinh 2 MiB byte `'Z'` theo block 4 KiB | Nhận đúng 2.097.152 byte; tất cả là `Z`. | “Heap của cả JVM không vượt 8 KiB”. |
-| Slow reader | Server sinh 64 KiB; client ngủ ngắn sau mỗi lần đọc | Nhận đúng 65.536 byte, không mất hoặc lặp. | “Server chắc chắn bị TCP backpressure”. |
-| Early close | Server bắt đầu gửi 2 MiB; client chỉ đọc 4 KiB rồi đóng | Client đã đọc đúng 4.096 byte, tài nguyên được đóng. | “Server chắc chắn dừng ngay tại byte 4.096”. |
-| Abrupt truncation | Raw server khai `Content-Length: 32768` nhưng gửi 1024 byte | Nhận diện thiếu body bằng exception **hoặc** byte count. | Exception message giống nhau giữa JDK. |
-| Empty response | Content-Length 0 hoặc status 204 đúng hợp đồng | EOF hợp lệ, không tự coi là lỗi. | “Mọi EOF đều là lỗi”. |
-| Unknown length | Chunked HTTP/1.1 hoặc H2 không có Content-Length | Theo dõi EOF framing và checksum/schema riêng. | “Không có Content-Length = lỗi”. |
-| Large concurrency | N response đồng thời, mỗi response có budget | Không OOM, không leak, không đổi body giữa request. | “Một request pass chứng minh N request pass”. |
+| Large fixed length | Server generates 2 MiB of byte `'Z'` in 4 KiB blocks | Receives exactly 2,097,152 bytes; all are `Z`. | "Whole JVM heap never exceeds 8 KiB". |
+| Slow reader | Server generates 64 KiB; client sleeps briefly after each read | Receives exactly 65,536 bytes, no drops or duplicates. | "Server definitely experienced TCP backpressure". |
+| Early close | Server starts sending 2 MiB; client reads 4 KiB then closes | Client read exactly 4,096 bytes and closed resources. | "Server definitely stopped right at byte 4,096". |
+| Abrupt truncation | Raw server declares `Content-Length: 32768` but sends 1024 bytes | Detects incomplete body via exception **or** byte count. | Identical exception messages across JDKs. |
+| Empty response | Content-Length 0 or status 204 per contract | Valid EOF, not treated automatically as error. | "Every EOF is an error". |
+| Unknown length | Chunked HTTP/1.1 or H2 without Content-Length | Monitor framing EOF and separate checksum/schema. | "Missing Content-Length = error". |
+| Large concurrency | N concurrent responses, each with a budget | No OOM, no leaks, no cross-request body mixing. | "One passing request proves N requests pass". |
 
-**Bộ đo cốt lõi:** số byte mong đợi và thực nhận; checksum/hash khi cần; status và Content-Type; latency/throughput (p50/p95/p99); thời gian chờ read; số request lỗi/timed out; RSS/heap/GC, CPU, socket/FD, số stream đang mở và dữ liệu chưa xử lý. Phân biệt chỉ số **đầu vào/đầu ra của ứng dụng** với metric do OS/network cung cấp.
+**Core measurements:** expected vs. received byte count; checksum/hash when needed; status and `Content-Type`; latency/throughput (p50/p95/p99); read wait time; failed/timed-out request counts; RSS/heap/GC, CPU, sockets/FDs, open stream counts, and queued unprocessed data. Distinguish **application input/output** metrics from OS/network metrics.
 
-## 4. Chương trình Java 11 hoàn chỉnh: cả ba tình huống trong một lần chạy
+## 4. Complete Java 11 program: all three scenarios in a single run
 
-Chương trình sau dùng `HttpServer` cục bộ cho tải lớn, người đọc chậm và đóng sớm; dùng một `ServerSocket` TCP tối giản để **cố ý gửi HTTP/1.1 response thiếu byte**. Nó chỉ cần JDK 11, không truy cập Internet và không có dependency ngoài. Tất cả endpoint bind vào loopback `127.0.0.1` và sử dụng cổng động.
+The following program uses a local `HttpServer` for large payload, slow reader, and early close, and a minimal TCP `ServerSocket` to **intentionally send a truncated HTTP/1.1 response**. It requires only Java 11, needs no Internet access, and has no external dependencies. All endpoints bind to loopback `127.0.0.1` on ephemeral ports.
 
-- `/large` trả 2 MiB ký tự byte `'Z'`, được tạo **theo từng block 4096 byte**, không phân bổ mảng 2 MiB tại server.
-- `/slow` trả 64 KiB tương tự, nhưng client nghỉ 2 ms sau mỗi `read` để mô phỏng consumer chậm.
-- `/early` trả 2 MiB, client chỉ đọc đủ 4096 byte rồi đóng stream dù body chưa được ứng dụng tiêu thụ hết.
-- Raw HTTP test trả header `Content-Length: 32768` rồi **chỉ gửi 1024 byte**, đóng socket để kích hoạt phát hiện body bị cắt.
+- `/large` returns 2 MiB of `'Z'` bytes generated **in 4096-byte blocks**, without allocating a 2 MiB array on the server.
+- `/slow` returns 64 KiB similarly, while the client sleeps 2 ms after each `read` to simulate a slow consumer.
+- `/early` returns 2 MiB; the client reads exactly 4096 bytes and closes the stream before consuming the rest.
+- The raw HTTP test sends header `Content-Length: 32768`, then **writes only 1024 bytes** and closes the socket to trigger truncated-body detection.
 
-**Lưu nguyên vẹn thành tệp `StreamingLoadDemo.java`:**
+**Save verbatim as `StreamingLoadDemo.java`:**
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -241,7 +241,7 @@ public final class StreamingLoadDemo {
                 total += n;
             }
             return total;
-        } // Đóng sớm: không tự đọc hết 2 MiB.
+        } // Early close: intentionally does not read all 2 MiB.
     }
 
     private static boolean truncatedResponse(HttpClient client)
@@ -284,9 +284,9 @@ public final class StreamingLoadDemo {
                     out.write(new byte[1024]);
                     out.flush();
                     sent.set(true);
-                    // Kết thúc socket sớm, không gửi đủ 32768 byte.
+                    // Close socket early without sending all 32768 bytes.
                 } catch (IOException ignored) {
-                    // Fixture được kiểm tra qua sent ở cuối.
+                    // Fixture checked via sent flag at the end.
                 }
             }, "truncated-response-fixture");
 
@@ -333,7 +333,7 @@ public final class StreamingLoadDemo {
             try {
                 serve(e, LARGE);
             } catch (IOException ignored) {
-                // Client có thể đã đóng stream giữa khi server ghi.
+                // Client may have closed stream while server was writing.
             }
         });
         server.start();
@@ -377,14 +377,14 @@ public final class StreamingLoadDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 11 với tệp source UTF-8; module `jdk.httpserver` là module JDK phục vụ fixture, không phải production server:
+Compile and run using JDK 11 with a UTF-8 source file; `jdk.httpserver` is a JDK module serving the fixture, not a production server:
 
 ~~~bash
 javac -encoding UTF-8 --add-modules jdk.httpserver StreamingLoadDemo.java
 java --add-modules jdk.httpserver StreamingLoadDemo
 ~~~
 
-**Stdout kỳ vọng khi loopback hoạt động bình thường và các assertion đều đạt:**
+**Expected stdout when loopback works normally and all assertions pass:**
 
 ~~~text
 large.bytes=2097152
@@ -395,30 +395,30 @@ early.read=4096
 truncated.detected=true
 ~~~
 
-**Giải thích và giới hạn của kết quả:**
+**Explanation and limitations of results:**
 
-1. Server tạo buffer 4096 byte rồi tái sử dụng để ghi; client dùng buffer 2048 byte để đọc. Chương trình **không chủ ý giữ cả 2 MiB response vào một mảng**. Tuy nhiên, điều đó **không chứng minh tổng heap/RSS của JVM đúng bằng 2048/4096 byte**: JDK, OS và HTTP implementation vẫn có bộ đệm riêng.
-2. Hàm `consume` kiểm từng byte có bằng `Z` hay không, cộng đúng số `n` trả về từ `read`. Response có 2 MiB nên số byte chính xác `2 × 1024 × 1024 = 2.097.152`.
-3. Case `slow` ngủ 2 ms sau mỗi lượt đọc. Tổng số byte vẫn 65.536; **không assert số lượt read hoặc tổng thời gian**, vì việc chia chunk phụ thuộc nhiều tầng.
-4. `stopEarly` chủ động đọc đúng 4 KiB rồi đóng `InputStream`. Đây là một **early close có kiểm soát**, không phải test chắc chắn server đã ngừng gửi tại thời điểm đó: dữ liệu có thể đang nằm trong socket buffers.
-5. Raw fixture gửi response header nêu rõ `Content-Length: 32768` nhưng chỉ gửi 1024 byte rồi đóng socket. Client phải nhận ra không đầy đủ; code coi **`IOException` hoặc byte count nhỏ hơn 32768** đều là bằng chứng lỗi.
-6. Raw fixture **chỉ phục vụ HTTP/1.1** và chỉ dùng cho kiểm thử trên loopback; không phải HTTP server đủ chức năng. Nó chờ đến hết request headers rồi mới trả response, tránh nhầm “client chưa gửi gì” thành lỗi truncation.
-7. Nếu thread fixture không phát được response, chương trình ném `IllegalStateException` thay vì in một kết quả “pass” giả. Nếu bind/connect loopback bị cấm, demo cũng không có đủ stdout như trên.
-8. `server.stop(0)` dọn server cục bộ; stream client đều được đóng với `try-with-resources`. Case client ngừng đọc có thể khiến server ghi gặp `IOException` và đó là hành vi có thể dự kiến của fixture này.
-9. Dùng cùng `HttpClient` với `HTTP_1_1` để các endpoint local đơn giản, không nhằm chứng minh hiệu năng HTTP/2. Trên hệ thống thực, stream/cancel có thể diễn ra khác giữa hai phiên bản giao thức.
+1. The server allocates a 4096-byte buffer and reuses it to write; the client uses a 2048-byte buffer to read. The program **does not intentionally hold the 2 MiB response in a single array**. However, this **does not prove total JVM heap/RSS equals 2048/4096 bytes**: the JDK, OS, and HTTP implementation maintain their own buffers.
+2. `consume` checks whether every byte equals `'Z'` and adds the exact `n` returned by `read`. The response is 2 MiB, so the exact byte count is `2 × 1024 × 1024 = 2,097,152`.
+3. The `slow` case sleeps 2 ms after each read. Total bytes remain 65,536; **do not assert read counts or total elapsed time**, since chunk splitting depends on multiple layers.
+4. `stopEarly` intentionally reads 4 KiB and closes `InputStream`. This is a **controlled early close**, not a test proving the server stopped sending at that exact instant: data may still sit in socket buffers.
+5. The raw fixture sends a response header declaring `Content-Length: 32768`, writes only 1024 bytes, and closes the socket. The client must detect incompleteness; the code treats **either `IOException` or a byte count below 32768** as failure evidence.
+6. The raw fixture **serves HTTP/1.1 only** and is strictly for loopback testing; it is not a full-featured HTTP server. It waits for the end of request headers before responding, avoiding mistaking "client hasn't sent anything yet" for truncation.
+7. If the fixture thread fails to send its response, the program throws `IllegalStateException` instead of printing a false "pass". If loopback bind/connect is blocked, the demo will likewise fail to produce the stdout above.
+8. `server.stop(0)` cleans up the local server; client streams are closed with `try-with-resources`. The client-stops-reading case can cause the server's write to hit `IOException`, which is expected for this fixture.
+9. The same `HttpClient` uses `HTTP_1_1` to keep local endpoints simple, not to benchmark HTTP/2 performance. In real systems, stream/cancel behavior can differ between the two protocol versions.
 
-## 5. Không giả định read() sẽ lấp đầy mảng
+## 5. Never assume `read()` fills the array
 
-Giả sử:
+Suppose:
 
 ~~~java
 byte[] buf = new byte[8192];
 int n = in.read(buf);
 ~~~
 
-`n` có thể là một số **nhỏ hơn 8192**, ngay cả khi vẫn còn hàng MB dữ liệu ở phía server. Chỉ vùng `[0,n)` mới là dữ liệu hợp lệ của lượt đọc. Nếu dùng `new String(buf, UTF_8)` hoặc `digest.update(buf)` mà không truyền số byte `n`, bạn có thể nạp byte cũ ở cuối mảng, làm sai checksum hoặc định dạng.
+`n` may be **less than 8192**, even when megabytes of data remain on the server. Only `[0, n)` holds valid data from this read. Calling `new String(buf, UTF_8)` or `digest.update(buf)` without passing `n` can feed stale bytes from the tail of the array, corrupting checksums or formatting.
 
-Đúng khi tính hash:
+Correct hash computation:
 
 ~~~java
 MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
@@ -432,11 +432,11 @@ while ((n = in.read(buf)) != -1) {
 byte[] digest = sha256.digest();
 ~~~
 
-Đây là **đoạn minh họa** với `in` là `InputStream` đã được quản lý và các import `java.security.MessageDigest`; cần xử lý `NoSuchAlgorithmException` và `IOException`. SHA-256 dùng để đối chiếu nội dung với hash đáng tin cậy, **không chỉ** xác nhận byte count. Nếu file đến từ nguồn không tin cậy, hash do chính cùng nguồn gửi qua kênh không xác thực không phải bằng chứng chống giả mạo.
+This is an **illustrative snippet** with a managed `InputStream in` and `java.security.MessageDigest` imports; handle `NoSuchAlgorithmException` and `IOException`. SHA-256 verifies content against a trusted hash, **not merely** byte counts. If a file comes from an untrusted source, a hash supplied by that same source over an unauthenticated channel is not tamper-proof evidence.
 
-### 5.1. Đọc ít byte liên tục không phải lỗi
+### 5.1. Repeated short reads are not errors
 
-Khi consumer chậm hoặc mạng chia nhiều phần, `read` có thể trả 1 byte, 7 byte, 4096 byte... miễn là hợp đồng InputStream được tôn trọng. **Không** áp đặt:
+When a consumer is slow or the network fragments data, `read` may return 1 byte, 7 bytes, 4096 bytes, etc., as long as the `InputStream` contract holds. **Do not** assert:
 
 ~~~java
 int n = in.read(buf);
@@ -445,11 +445,11 @@ if (n < buf.length) {
 }
 ~~~
 
-Đây là **đoạn cố tình sai**. Lượt đọc ngắn hoàn toàn bình thường. EOF `-1` chỉ đánh dấu hết stream; tính hợp lệ của EOF phụ thuộc framing/protocol và dữ liệu dự kiến.
+This snippet is **intentionally wrong**. Short reads are completely normal. EOF `-1` merely marks the end of the stream; whether EOF is valid depends on framing/protocol and expected data.
 
-## 6. Đọc đủ byte: Content-Length và EOF
+## 6. Reading all bytes: `Content-Length` and EOF
 
-Nếu server công bố `Content-Length` đáng tin theo giao thức, kết quả tải hoàn chỉnh phải có đúng số byte tương ứng (trong phạm vi representation trên wire được trả về, trước những phép biến đổi ngoài HTTP client nếu có). Khi đọc stream, đừng chỉ dừng ở “không ném exception”:
+If the server declares a protocol-trusted `Content-Length`, a complete download must match that exact byte count (for the wire representation returned, prior to any transformations outside HTTP client if applicable). When reading a stream, do not stop at "no exception thrown":
 
 ~~~java
 long expected = response.headers()
@@ -473,30 +473,30 @@ if (expected >= 0 && actual != expected) {
 }
 ~~~
 
-Đây là **đoạn minh họa**: `response` có kiểu `HttpResponse<InputStream>`, `MAX_BYTES` và `process` do ứng dụng xác định, có xử lý `IOException`. Nếu stream ném `IOException` trong khi đọc, đoạn kiểm sau stream có thể không chạy; tầng gọi vẫn phải coi đó là thất bại.
+This is an **illustrative snippet**: `response` has type `HttpResponse<InputStream>`, `MAX_BYTES` and `process` are application-defined, and `IOException` is handled. If the stream throws `IOException` while reading, the post-stream check may not run; the calling layer must still treat it as a failure.
 
-**Phạm vi của Content-Length:** Trong response chunked HTTP/1.1 hoặc HTTP/2, header này có thể không có. Không biến “không có header” thành 0. Nếu dữ liệu phải khớp một file/record cụ thể, dùng kích thước từ metadata đáng tin, hash, checksum hoặc framing ứng dụng để phát hiện thiếu dữ liệu khi không biết tổng byte qua header.
+**Scope of `Content-Length`:** In HTTP/1.1 chunked responses or HTTP/2, this header may be absent. Never turn "header absent" into `0`. If data must match a specific file/record, use sizes from trusted metadata, hashes, checksums, or application framing to detect missing data when header byte length is unknown.
 
-**Chú ý với nén:** `Content-Length` có thể mô tả **số byte của representation đã nén**, trong khi số byte sau khi giải nén lớn hơn nhiều. Nếu áp dụng `GZIPInputStream` hoặc decoder riêng, phải đo và giới hạn **cả compressed bytes và decompressed bytes** theo đúng hợp đồng từng lớp. Không so số byte UTF-8 sau decode với Content-Length của compressed response.
+**Note on compression:** `Content-Length` may describe the **byte count of the compressed representation**, while post-decompression size is much larger. If applying `GZIPInputStream` or a custom decoder, measure and limit **both compressed bytes and decompressed bytes** per each layer's contract. Do not compare decoded UTF-8 byte counts against a compressed response's `Content-Length`.
 
-### 6.1. Không tin tuyệt đối vào header do bên ngoài cung cấp
+### 6.1. Never blindly trust externally supplied headers
 
-Header có thể thiếu, không hợp lệ hoặc không khớp ngữ nghĩa ứng dụng. Java HTTP client có thể phát hiện lỗi protocol trước khi code kiểm thủ công. Bạn vẫn cần kiểm tra **số byte thật**, checksum/schema và giới hạn tài nguyên. `firstValueAsLong` có thể gặp giá trị không hợp lệ; production cần policy rõ cho header mâu thuẫn, không lấy một giá trị đáng ngờ rồi cấp phát mảng cùng độ dài.
+Headers can be missing, invalid, or mismatched with application semantics. Java HTTP client may catch protocol errors before manual checks run. You still must verify **actual byte counts**, checksums/schemas, and resource limits. `firstValueAsLong` can encounter invalid values; production code needs a clear policy for conflicting headers and must never take a suspicious value and allocate an array of that length.
 
-## 7. Người đọc chậm: backpressure nằm ở đâu?
+## 7. Slow readers: where does backpressure live?
 
-### 7.1. InputStream blocking
+### 7.1. Blocking `InputStream`
 
-Với `ofInputStream()`, người dùng gọi `read` theo nhịp xử lý. Nếu consumer dừng lâu, dữ liệu có thể được đệm trong JDK, kernel và server; về lâu dài các giới hạn buffer/flow-control sẽ ảnh hưởng tốc độ producer, tùy implementation và protocol. Nhưng **không có lời hứa một `Thread.sleep(100)` sẽ lập tức làm server chậm 100 ms**.
+With `ofInputStream()`, user code invokes `read` at its own processing pace. If the consumer pauses for long periods, data may be buffered in the JDK, kernel, and server; over time buffer/flow-control limits affect producer speed, depending on implementation and protocol. Still, **there is no promise that `Thread.sleep(100)` immediately slows the server by 100 ms**.
 
-Cần test hai loại người đọc chậm:
+Test two kinds of slow readers:
 
-- **Chậm vì CPU/validation:** consumer nhận chunk rồi tính toán nặng.
-- **Chậm vì sink:** ghi xuống disk, DB, object store hoặc gọi API khác có throughput thấp.
+- **Slow due to CPU/validation:** consumer reads chunks and runs heavy computation.
+- **Slow due to sink:** writing to disk, DB, object store, or calling another low-throughput API.
 
-Khi có sink chậm, không tự tạo một queue không giới hạn. Giải pháp thường là xử lý đồng bộ trong luồng tiêu thụ hoặc **queue bounded** với chính sách chặn/hủy/backpressure rõ ràng. Thời gian chờ trong bất kỳ queue nào cũng thuộc **end-to-end deadline** mà ứng dụng đặt ra.
+With a slow sink, never introduce an unbounded queue. Typical solutions process synchronously on the consuming thread or use a **bounded queue** with explicit blocking/cancellation/backpressure policies. Any wait time in a queue counts toward the application's **end-to-end deadline**.
 
-### 7.2. Flow.Publisher trong Java 11
+### 7.2. `Flow.Publisher` in Java 11
 
 ~~~java
 HttpResponse<Flow.Publisher<List<ByteBuffer>>> response =
@@ -506,11 +506,11 @@ Flow.Publisher<List<ByteBuffer>> publisher = response.body();
 publisher.subscribe(subscriber);
 ~~~
 
-Đây là **đoạn minh họa**, `subscriber` là `Flow.Subscriber<List<ByteBuffer>>` do ứng dụng định nghĩa, cần import `java.nio.ByteBuffer`, `java.util.List`, `java.util.concurrent.Flow`, `HttpResponse`. Publisher từ `ofPublisher()` **chỉ được subscribe một lần**; phải consume tới `onComplete/onError` hoặc `cancel` subscription nếu dừng.
+This is an **illustrative snippet**, where `subscriber` is an application-defined `Flow.Subscriber<List<ByteBuffer>>`, importing `java.nio.ByteBuffer`, `java.util.List`, `java.util.concurrent.Flow`, and `HttpResponse`. The publisher from `ofPublisher()` **can only be subscribed to once**; consume until `onComplete/onError` or `cancel` the subscription if stopping.
 
-Trong `onSubscribe(Flow.Subscription s)`, gọi `s.request(1)` nghĩa là yêu cầu **một phần tử Publisher** (ở đây là `List<ByteBuffer>`), **không phải một byte**. Một list có thể chứa nhiều ByteBuffer; mỗi ByteBuffer có `remaining()` riêng. Không suy từ số lần `onNext` ra số TCP packet, HTTP/2 frame hoặc số byte được gửi.
+Inside `onSubscribe(Flow.Subscription s)`, calling `s.request(1)` requests **one Publisher item** (here `List<ByteBuffer>`), **not one byte**. One list can hold multiple `ByteBuffer`s, each with its own `remaining()`. Never infer TCP packet counts, HTTP/2 frame counts, or byte counts from the number of `onNext` calls.
 
-Một subscriber đơn giản đếm byte theo batch:
+A simple subscriber counting bytes per batch:
 
 ~~~java
 Flow.Subscriber<List<ByteBuffer>> counter =
@@ -544,74 +544,74 @@ Flow.Subscriber<List<ByteBuffer>> counter =
     };
 ~~~
 
-Đây là **đoạn minh họa** (cần import `Flow`, `List`, `ByteBuffer`). Nó đếm `remaining()` nhưng chưa copy/parse data; không phải consumer production có deadline và cancellation đầy đủ. Để kiểm backpressure với consumer thật, chỉ gửi `request(1)` **sau khi xử lý xong** batch trước. Nếu việc xử lý là I/O chậm, dùng executor/queue bounded, không block tùy tiện trong callback đến mức kẹt thread phục vụ HTTP.
+This is an **illustrative snippet** (importing `Flow`, `List`, `ByteBuffer`). It sums `remaining()` without copying/parsing data; it is not a production consumer with full deadlines and cancellation. To test backpressure with a real consumer, send `request(1)` **only after finishing** the previous batch. If processing involves slow I/O, use a bounded executor/queue instead of blocking inside callbacks to the point of stalling threads serving HTTP.
 
-### 7.3. Cancel khác dừng server
+### 7.3. Cancel differs from stopping the server
 
-`Flow.Subscription.cancel()` báo rằng consumer không muốn nhận thêm phần tử. `InputStream.close()` kết thúc việc đọc phía client. Hành vi của underlying network connection phụ thuộc version HTTP và implementation; hủy stream có thể khiến kết nối không được tái sử dụng. **Không hứa `cancel()` hoặc `close()` hoàn tác request đã xử lý ở server**.
+`Flow.Subscription.cancel()` signals that the consumer no longer wants more items. `InputStream.close()` ends client-side reading. Underlying network connection behavior depends on HTTP version and implementation; cancelling a stream may prevent connection reuse. **Never promise that `cancel()` or `close()` rolls back requests already processed on the server.**
 
-## 8. Kiểm thử ngắt giữa chừng mà không bị “pass giả”
+## 8. Testing mid-stream interruptions without "false passes"
 
-### 8.1. Early close chủ động
+### 8.1. Intentional early close
 
-Trình tự:
+Sequence:
 
-1. Bắt đầu GET file lớn với `BodyHandlers.ofInputStream()`.
-2. Xác nhận status/headers.
-3. Đọc đúng 4096 byte, kiểm byte count.
-4. Đóng stream **trước khi ứng dụng tiêu thụ hết body**.
-5. Theo dõi server/exchange/kết nối được dọn hoặc bị hủy tùy implementation.
+1. Start GET for a large file with `BodyHandlers.ofInputStream()`.
+2. Verify status/headers.
+3. Read exactly 4096 bytes and verify byte count.
+4. Close the stream **before the application consumes the rest of the body**.
+5. Observe that server/exchange/connection resources are cleaned up or cancelled depending on implementation.
 
-**Assertion hợp lệ:** client chủ động ngừng đọc sau đúng 4096 byte, không leak handle theo bài test.
+**Valid assertion:** the client intentionally stops reading after exactly 4096 bytes and leaks no handles in the test.
 
-**Assertion không hợp lệ:** server chắc chắn chỉ gửi đúng 4096 byte lên dây. Hệ thống có thể đã đệm thêm bytes trước khi consumer đóng.
+**Invalid assertion:** the server definitely transmitted only 4096 bytes onto the wire. Lower layers may have already buffered additional bytes before the consumer closed.
 
-### 8.2. Server chủ động cắt body
+### 8.2. Server actively truncates body
 
-Khi server công bố `Content-Length: 32768` rồi đóng TCP sau 1024 byte, response **không hoàn chỉnh**. Có thể xảy ra:
+When the server advertises `Content-Length: 32768` and closes TCP after 1024 bytes, the response is **incomplete**. Possible outcomes:
 
-- `InputStream.read` ném `IOException` khi phát hiện thiếu payload.
-- Client/API phát hiện framing error ngay tại một bước khác và ném exception.
-- Ở một implementation/hệ thống test không kiểm đủ framing, consumer thấy EOF sớm; **byte-count check** vẫn từ chối kết quả.
+- `InputStream.read` throws `IOException` upon detecting missing payload.
+- Client/API detects a framing error at another step and throws an exception.
+- In an implementation/test harness lacking sufficient framing checks, the consumer sees an early EOF; **byte-count checks** still reject the result.
 
-Vì vậy điều kiện test nên là **“không publish thành công”**, chứ không phải `assertThrows(SpecificIOException.class)` duy nhất. Nếu phía nhận đang ghi file, phải xóa file tạm hoặc rollback, không rename thành tên chính thức chỉ vì đã nhận status 200.
+Therefore the test condition should be **"does not publish success"**, rather than a single `assertThrows(SpecificIOException.class)`. If the receiver is writing a file, delete the temp file or roll back—never rename it to the final path merely because status 200 arrived.
 
-### 8.3. Phân biệt timeout, interruption và EOF
+### 8.3. Distinguishing timeouts, interruptions, and EOF
 
-| Hiện tượng | Cơ chế | Cách báo cáo |
+| Phenomenon | Mechanism | How to report |
 | --- | --- | --- |
-| User hủy | `InputStream.close()`/subscription cancel do ứng dụng | `CANCELLED`, không báo server corrupt nếu chưa có bằng chứng. |
-| Server gửi thiếu bytes | EOF/IOException khi Content-Length chưa đủ | `INCOMPLETE_BODY` và byte count, giữ cause. |
-| Đợi quá lâu không có bytes | Read stall/deadline ứng dụng | `STREAM_STALLED` hoặc timeout rõ ràng. |
-| DNS/connect/TLS fail trước response | `IOException`/TLS exception từ `send` | `NO_RESPONSE`, không tự gán status. |
-| Thread bị interrupt | `InterruptedException` hoặc hủy từ task owner | Giữ interrupted flag khi bắt và cleanup. |
-| Tải xong đầy đủ | EOF đúng, size/hash/schema hợp lệ | `COMPLETED`. |
+| User cancels | Application calls `InputStream.close()` / subscription cancel | `CANCELLED`; do not report server corruption without evidence. |
+| Server sends too few bytes | EOF/`IOException` while `Content-Length` unfulfilled | `INCOMPLETE_BODY` with byte count; preserve cause. |
+| Waiting too long with no bytes | Read stall / application deadline | `STREAM_STALLED` or clear timeout. |
+| DNS/connect/TLS fails before response | `IOException`/TLS exception from `send` | `NO_RESPONSE`; do not fabricate a status code. |
+| Thread interrupted | `InterruptedException` or task-owner cancellation | Restore interrupted flag when catching and clean up. |
+| Full download finished | Valid EOF, size/hash/schema verified | `COMPLETED`. |
 
-Không dùng một biến boolean `success = response.statusCode()==200` trước khi tiêu thụ stream. Với body streaming, HTTP status 200 mới là **điều kiện cần**, chưa phải điều kiện đủ cho download thành công.
+Do not set a boolean `success = response.statusCode()==200` before consuming the stream. With body streaming, HTTP status 200 is only a **necessary condition**, not a sufficient condition for download success.
 
-## 9. Thời gian và tính ổn định của slow-reader tests
+## 9. Timing and stability of slow-reader tests
 
-Bài kiểm thử thường mắc lỗi `Thread.sleep(100)` rồi assert “request phải mất ít nhất 100 ms” hoặc “server phải block”. Các khẳng định này dễ flaky do scheduler, GC, hệ điều hành, socket buffer, HTTP connection reuse và độ tải của CI.
+Tests often make the mistake of calling `Thread.sleep(100)` and asserting "the request must take at least 100 ms" or "the server must block". Such assertions turn flaky due to OS schedulers, GC, socket buffers, HTTP connection reuse, and CI load.
 
-### 9.1. Phân loại test
+### 9.1. Test classification
 
-- **Unit test:** giả lập `InputStream` trả những đoạn rất ngắn, chậm hoặc ném IOException sau N byte. Chủ yếu kiểm logic reader, boundary và cleanup; không cần network.
-- **Local integration test:** `HttpServer` tạo response theo block, client Java HTTP đọc; kiểm byte count, status, close, invalid length.
-- **Fault injection test:** raw ServerSocket, Toxiproxy hoặc hạ tầng mạng kiểm soát được để cắt socket, reset, tăng latency, giảm bandwidth. Chạy trong environment dành riêng.
-- **Load/stress test:** đo concurrency, heap, CPU, GC, FD và latency trong một khoảng tải có budget; không ép chạy nặng ở mọi unit test commit.
-- **Soak test:** tải kéo dài để phát hiện file descriptor leak, thread/connection leak hoặc queue phình to theo thời gian.
+- **Unit test:** mock `InputStream` returning very short chunks, slow reads, or throwing `IOException` after N bytes. Primarily tests reader logic, boundaries, and cleanup; no network needed.
+- **Local integration test:** `HttpServer` emits responses in blocks while Java HTTP client reads; verifies byte counts, status, close, and invalid lengths.
+- **Fault injection test:** raw `ServerSocket`, Toxiproxy, or controlled network infrastructure to cut sockets, reset, add latency, or throttle bandwidth. Run in dedicated environments.
+- **Load/stress test:** measures concurrency, heap, CPU, GC, FDs, and latency within budgeted workloads; avoid forcing heavy runs into every commit unit test.
+- **Soak test:** sustained load to uncover file-descriptor leaks, thread/connection leaks, or queue growth over time.
 
-### 9.2. Khi thật sự muốn quan sát backpressure
+### 9.2. When you truly want to observe backpressure
 
-Chọn payload lớn hơn đáng kể so với buffer các tầng, áp dụng reader delay và đo **bytes producer đã ghi đến socket theo thời gian**. Nếu producer ghi bị chặn/chậm dần trong điều kiện đã loại trừ nguyên nhân khác, đó là dấu hiệu cần phân tích. Với HTTP/2, quan sát flow-control window/stream-level metrics khi hạ tầng cung cấp; với HTTP/1.1, xem TCP send buffer và throughput.
+Pick a payload substantially larger than layer buffers, apply reader delays, and measure **bytes written by the producer to the socket over time**. If producer writes block or slow down after excluding other causes, that is a signal to analyze. With HTTP/2, inspect flow-control windows/stream-level metrics when infrastructure exposes them; with HTTP/1.1, watch TCP send buffers and throughput.
 
-Đừng đánh giá backpressure chỉ bằng “client cuối cùng vẫn nhận đủ dữ liệu”. Hệ thống có thể âm thầm tích lũy dữ liệu trong RAM để đạt kết quả đúng một lần nhưng sẽ sập khi N client cùng đọc chậm.
+Never evaluate backpressure solely by checking "the client eventually got all the data". A system can silently buffer data in RAM to pass once and then crash when N slow clients run together.
 
-## 10. Kiểm thử bằng JUnit Jupiter 5.x, phù hợp Java 11
+## 10. Testing with JUnit Jupiter 5.x compatible with Java 11
 
-Những test sau tập trung vào **reader logic** mà không tạo socket, bổ sung cho chương trình HTTP cục bộ ở mục 4. Chúng chứng minh code không giả định mỗi read đầy buffer và có giới hạn byte.
+The following tests focus on **reader logic** without opening sockets, complementing the local HTTP program in Section 4. They verify that code neither assumes every read fills the buffer nor lacks byte caps.
 
-Lưu **`StreamingLoadDemoTest.java`** cùng package với `StreamingLoadDemo.java`. Cần dependency JUnit Jupiter bản tương thích JDK 11 và test runner được cấu hình; JUnit **không có sẵn** trong Java SE.
+Save **`StreamingLoadDemoTest.java`** in the same package as `StreamingLoadDemo.java`. A JDK 11-compatible JUnit Jupiter dependency and configured test runner are required; JUnit is **not included** in Java SE.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -670,13 +670,13 @@ class StreamingLoadDemoTest {
 }
 ~~~
 
-**Ý nghĩa:** test đầu đưa các lần `read` tối đa 7 byte vào reader, kiểm đủ 10.007 byte mà không lặp/mất; test thứ hai chứng minh giới hạn 1024 byte thực nhận, test cuối chứng minh đúng bằng giới hạn thì được chấp nhận. Đây không phải benchmark tốc độ mạng; network behavior đã được kiểm chứng riêng qua fixture.
+**Meaning:** the first test feeds reads of at most 7 bytes into the reader, verifying all 10,007 bytes arrive with no duplicates or drops; the second test proves the 1024-byte actual read cap; the last proves exact-limit inputs are accepted. This is not a network speed benchmark; network behavior is verified separately via fixtures.
 
-**Lưu ý:** đoạn `readBounded` kiểm giới hạn **sau khi lần đọc trả n byte**. Nó có thể đã nhận thêm vài byte vào buffer trước khi ném exception; giới hạn này ngăn dữ liệu bị **chấp nhận/tích lũy quá mức ở ứng dụng**, không cam kết network chỉ truyền đúng maxBytes byte. Để hạn chế tuyệt đối bytes chuyển qua mạng cần chính sách ở proxy/server và tầng network, không chỉ code sau khi đã đọc.
+**Note:** `readBounded` checks the limit **after a read returns `n` bytes**. It may have pulled a few extra bytes into its buffer before throwing; this limit prevents data from being **accepted/accumulated excessively in the application**, without guaranteeing the network transmitted at most `maxBytes` bytes. Strictly capping wire bytes requires proxy/server and network-layer policies, not just post-read code.
 
-### 10.1. Test fake InputStream ném lỗi giữa chừng
+### 10.1. Testing a fake `InputStream` that throws mid-stream
 
-Có thể tạo `InputStream` mô phỏng dữ liệu đứt sau N bytes; mục tiêu là đảm bảo caller **không publish output thành công** khi đã nhận một phần dữ liệu:
+You can build an `InputStream` simulating a disconnect after N bytes; the goal is ensuring the caller **does not publish output as successful** when only partial data arrived:
 
 ~~~java
 InputStream broken = new InputStream() {
@@ -693,11 +693,11 @@ InputStream broken = new InputStream() {
 };
 ~~~
 
-Đây là **đoạn minh họa**, không phải toàn lớp test. Dùng `assertThrows(IOException.class, () -> ...)` để kiểm reader, rồi assert staging/cleanup ở tầng lưu file. Test này phù hợp với unit level nhưng không chứng minh HTTP/1.1 chunked/TLS/proxy thực tế xử lý disconnect theo một exception message cố định.
+This is an **illustrative snippet**, not a complete test class. Use `assertThrows(IOException.class, () -> ...)` to test the reader, then assert staging/cleanup at the file-saving layer. This works well at the unit level, though it does not prove how real HTTP/1.1 chunked/TLS/proxies report disconnects via a fixed exception message.
 
-## 11. Một streaming download an toàn cần trạng thái hoàn tất rõ ràng
+## 11. A safe streaming download needs explicit completion states
 
-Với tệp quan trọng, nên dùng mô hình:
+For important files, use a state model like:
 
 ~~~text
 REQUESTED
@@ -713,7 +713,7 @@ RECEIVING_TO_TEMP
    v
 EOF + BYTE_COUNT + HASH + SCHEMA CHECK
    |                              |
-   |                              \-- sai --> FAILED, xóa file tạm
+   |                              \-- invalid --> FAILED, delete temp file
    v
 VERIFY_OK
    |
@@ -724,19 +724,19 @@ PUBLISH_AT_DESTINATION
 COMPLETED
 ~~~
 
-Các trạng thái phải được thiết kế theo hợp đồng dịch vụ, không coi đó là API Java bắt buộc. File đích phải nằm trong thư mục được phép, với quyền tối thiểu, tránh path traversal/symlink race; ghi file tạm rồi kiểm chứng trước khi chuyển/rename. Nếu cần atomicity/độ bền, xem giới hạn filesystem, `ATOMIC_MOVE` và kiểm soát concurrent writer.
+States must be designed per service contract rather than treated as a mandatory Java API. Target files must sit within allowed directories with least-privilege permissions, avoiding path traversal/symlink races; write to a temp file and verify before moving/renaming. When atomicity/durability matters, account for filesystem limits, `ATOMIC_MOVE`, and concurrent-writer control.
 
-**Nếu client ngắt giữa chừng:** xóa hoặc đánh dấu file tạm không hợp lệ, trả trạng thái CANCELLED/FAILED, giữ nguyên file đang sử dụng ở đích. Không trả `COMPLETED` chỉ vì đã tạo được một file có vài KB đầu.
+**If the client aborts mid-stream:** delete or mark the temp file invalid, return `CANCELLED`/`FAILED`, and keep the existing file at the destination intact. Never return `COMPLETED` just because a file holding the first few KB was created.
 
-**Với parse dữ liệu streaming:** nếu từng record đã được commit vào database trước khi phát hiện lỗi cuối stream, cần transaction/staging hoặc cơ chế bù trừ. Đừng để “download thất bại” nhưng dữ liệu nghiệp vụ đã được ghi một nửa mà không có chính sách.
+**When parsing streaming data:** if individual records are already committed to a database before an error occurs at the end of the stream, you need transactions/staging or compensating actions. Do not report "download failed" while half the business records remain committed without a policy.
 
-## 12. Quản lý timeout, deadline và cancellation
+## 12. Managing timeouts, deadlines, and cancellation
 
-`HttpClient.newBuilder().connectTimeout(...)` đặt thời hạn thiết lập kết nối mới. `HttpRequest.Builder.timeout(...)` đặt timeout cho request theo API. Tuy nhiên, với `ofInputStream()`, **HttpResponse có thể được trả về trước khi body đọc hết**. Đừng suy ra rằng chỉ một request timeout đảm bảo business operation đọc toàn bộ body được bảo vệ khỏi mọi kiểu **stall** sau đó.
+`HttpClient.newBuilder().connectTimeout(...)` sets the deadline for establishing a new connection. `HttpRequest.Builder.timeout(...)` sets the request timeout per API. However, with `ofInputStream()`, **`HttpResponse` may return before the body finishes reading**. Do not assume a single request timeout protects the entire business operation of reading the body against every subsequent **stall**.
 
-Cần thêm **end-to-end deadline** do tầng ứng dụng quản lý cho toàn bộ quá trình: thiết lập kết nối → nhận headers → nhận/giải mã body → ghi xuống sink → verify/publish. Deadline nên được áp dụng bằng task owner, cancellation, socket/network policy hoặc cơ chế supervision phù hợp; không dựa riêng vào `Thread.sleep`/`Future.get` mà thiếu xử lý dừng stream.
+Add an application-managed **end-to-end deadline** covering the whole process: connection setup → header reception → body reception/decoding → sink writes → verify/publish. Deadlines should be enforced through task ownership, cancellation, socket/network policies, or proper supervision; do not rely solely on `Thread.sleep`/`Future.get` without stopping the stream.
 
-Trong code demo, `Thread.sleep(2)` là **cố ý làm chậm test**, không phải retry hay backoff. Khi thực sự bắt `InterruptedException`:
+In the demo code, `Thread.sleep(2)` is an **intentional test slowdown**, not retry or backoff. When genuinely catching `InterruptedException`:
 
 ~~~java
 try {
@@ -748,130 +748,130 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, `delayMillis` và `closeOrCancelActiveStream()` thuộc ứng dụng, không phải API JDK. Khi propagate interruption, bảo toàn tín hiệu và dọn body. Một future bị cancel cũng không chứng minh server chưa xử lý request; không retry POST có side effect khi chưa biết idempotency contract.
+This is an **illustrative snippet**; `delayMillis` and `closeOrCancelActiveStream()` belong to the application, not JDK APIs. When propagating interruption, preserve the interrupt signal and clean up the body. A cancelled future also does not prove the server never processed the request; never retry side-effecting POSTs without knowing the idempotency contract.
 
-### 12.1. Chạy nhiều download đồng thời
+### 12.1. Running multiple concurrent downloads
 
-Nếu tải N file cùng lúc, giới hạn **concurrency và tài nguyên tổng**, không chỉ maxBytes mỗi file:
+When downloading N files simultaneously, cap **concurrency and aggregate resources**, not only `maxBytes` per file:
 
-- `maxConcurrentDownloads`; số socket/stream/file descriptor; số writer/worker.
-- `maxBytesPerDownload` và `maxBytesInFlight`.
-- Queue có kích thước cố định; policy từ chối hoặc chờ có deadline.
-- Đường dẫn lưu file được kiểm soát, phân quyền, quota disk và cleanup.
-- Memory budget gồm JDK/OS buffers, hashing/decompression và queue bên ứng dụng.
+- `maxConcurrentDownloads`; counts of sockets/streams/file descriptors; writer/worker counts.
+- `maxBytesPerDownload` and `maxBytesInFlight`.
+- Fixed-capacity queues; rejection policies or bounded waits with deadlines.
+- Controlled destination file paths, permissions, disk quotas, and cleanup.
+- Memory budget covering JDK/OS buffers, hashing/decompression, and application queues.
 
-Tránh tạo `CompletableFuture` không giới hạn rồi `join` từng cái, vì lượng request đã phát ra có thể vượt budget trước khi bạn chờ. Dùng semaphore/bounded executor và xử lý failure/cancel ở tầng điều phối.
+Avoid spawning unbounded `CompletableFuture` instances and `join`ing each one, as issued requests can exceed your budget before you await them. Use semaphores/bounded executors and handle failure/cancellation at the orchestration layer.
 
-## 13. HTTP/1.1, HTTP/2 và flow control
+## 13. HTTP/1.1, HTTP/2, and flow control
 
-`BodyHandlers.ofInputStream()` và `ofPublisher()` áp dụng cho HTTP response qua HTTP/1.1 lẫn HTTP/2; `response.version()` cho biết phiên bản thực tế của response đã nhận. Lưu ý:
+`BodyHandlers.ofInputStream()` and `ofPublisher()` work for HTTP responses over both HTTP/1.1 and HTTP/2; `response.version()` reports the actual protocol version of the received response. Note:
 
-- HTTP/1.1 truyền theo framing của giao thức đó; có thể dùng `Content-Length` hoặc chunked transfer encoding, không có cam kết mỗi `read` tương ứng một chunk HTTP.
-- HTTP/2 dùng stream và frame, có flow-control ở tầng HTTP/2; ranh giới `ByteBuffer`/`List<ByteBuffer>` của Flow API không phải frame ứng dụng.
-- Nếu client cancel hoặc đóng sớm, một HTTP/2 stream có thể được hủy theo cơ chế riêng, trong khi kết nối đến cùng origin có thể còn phục vụ stream khác; nhưng hành vi cụ thể của implementation có thể ảnh hưởng connection reuse.
-- Một benchmark local `HttpServer` ở bài này chỉ kiểm **HTTP/1.1**; không được dùng nó làm chứng cứ tính đúng đắn của H2 flow control. Khi H2 là yêu cầu sản phẩm, dùng server fixture hỗ trợ TLS/ALPN hoặc H2 rõ ràng và test riêng.
-- `Content-Encoding: gzip` là nén representation, không đồng nhất với HTTP/2. Đếm **bytes nén** và **bytes giải nén** ở đúng tầng.
+- HTTP/1.1 transfers using its own framing; it may use `Content-Length` or chunked transfer encoding, with no guarantee each `read` corresponds to one HTTP chunk.
+- HTTP/2 uses streams and frames with HTTP/2-layer flow control; `ByteBuffer`/`List<ByteBuffer>` boundaries in the Flow API are not application frames.
+- If the client cancels or closes early, an HTTP/2 stream may be reset via its own mechanism while the connection to the same origin continues serving other streams; exact implementation behavior can still affect connection reuse.
+- The local `HttpServer` benchmark in this lesson tests **HTTP/1.1 only**; do not treat it as proof of H2 flow-control correctness. When H2 is a product requirement, use a server fixture supporting TLS/ALPN or explicit H2 and test separately.
+- `Content-Encoding: gzip` is representation compression, distinct from HTTP/2. Count **compressed bytes** and **decompressed bytes** at their respective layers.
 
-**Quan trọng:** không nhầm `BodyHandlers.buffering(handler, 8192)` với giới hạn toàn bộ body 8192 byte. Đây là công cụ điều chỉnh kích thước nhóm dữ liệu giao cho downstream subscriber, **không giới hạn tổng dung lượng response**. Nếu downstream vẫn là `ofByteArray()`, cả body lớn vẫn có thể được tích lũy.
+**Important:** do not confuse `BodyHandlers.buffering(handler, 8192)` with an 8192-byte total body limit. It is a tool for adjusting chunk grouping passed to a downstream subscriber, **not a cap on total response size**. If downstream is still `ofByteArray()`, an entire large body will still accumulate.
 
-## 14. Kịch bản stress test vận hành
+## 14. Operational stress-test scenarios
 
-Khi chuyển từ demo sang performance/integration test, dùng workload có giới hạn, có thể tái lập, tách khỏi unit test nhanh.
+When moving from demos to performance/integration tests, use bounded, reproducible workloads separated from fast unit tests.
 
-| Kịch bản | Cách phát tải | Quan sát | Điều kiện cần quan tâm |
+| Scenario | Load generation | Observations | Key concerns |
 | --- | --- | --- | --- |
-| Một file lớn | 100 MiB được phát theo block nhỏ | Heap/RSS, số byte, hash, throughput | Không gom toàn bộ vào RAM, file đúng checksum. |
-| N file đồng thời | 10–50 request trong môi trường test có tài nguyên đủ | Peak RSS, FD, GC, pending tasks | Không rò rỉ sau khi dừng; không queue vô hạn. |
-| 10% consumer chậm | Delay có kiểm soát trong sink | Queue depth, server write latency | Producer không vượt budget, tiến triển khi có demand. |
-| Consumer tắt giữa body | Đóng/cancel sau một ngưỡng byte | File tạm, streams/FD, error categories | Không publish partial file, cleanup. |
-| Network cut | Đóng socket khi còn Content-Length | Byte mismatch, cause, retry policy | Không ghi nhận completed. |
-| Mạng nhiều lần `read` ngắn | Giảm kích thước chunk/fragment | Parser state, hash, count | Không lặp/mất byte hoặc hỏng UTF-8. |
-| File nén tỷ lệ cao | Payload compressed nhỏ, output lớn | Compressed/decompressed size, CPU | Dừng tại hạn mức, không OOM. |
-| Chạy liên tục | Lặp download/cancel hàng nghìn lần có giới hạn | FD/thread count, RSS theo thời gian | Không có xu hướng leak. |
+| Single large file | 100 MiB emitted in small blocks | Heap/RSS, byte count, hash, throughput | No full-RAM buffering; file matches checksum. |
+| N concurrent files | 10–50 requests in a properly resourced test env | Peak RSS, FDs, GC, pending tasks | No leaks after completion; no unbounded queues. |
+| 10% slow consumers | Controlled delays in sink | Queue depth, server write latency | Producer stays within budget; progresses with demand. |
+| Consumer aborts mid-body | Close/cancel after a byte threshold | Temp files, streams/FDs, error categories | No partial file published; proper cleanup. |
+| Network cut | Close socket while Content-Length remains | Byte mismatch, cause, retry policy | Never recorded as completed. |
+| Frequent short `read`s | Shrink chunk/fragment size | Parser state, hash, counts | No duplicated/dropped bytes or broken UTF-8. |
+| High compression ratio | Small compressed payload, huge output | Compressed/decompressed sizes, CPU | Stops at limit, no OOM. |
+| Long soak run | Repeat bounded downloads/cancellations thousands of times | FD/thread counts, RSS over time | No upward leak trend. |
 
-**Nguyên tắc thiết kế ngưỡng:** đặt budget theo hạ tầng cụ thể (RAM, CPU, network, disk, số kết nối). Không công bố một con số peak-heap mang tính phổ quát; các GC/JDK, nền tảng và cấu hình khác nhau. Tập trung vào xu hướng, regression và khả năng hoàn tất của workload.
+**Threshold design rule:** set budgets according to your specific infrastructure (RAM, CPU, network, disk, connection count). Do not publish a universal peak-heap number; GCs/JDKs, platforms, and configurations vary. Focus on trends, regressions, and workload completion.
 
-### 14.1. Tái hiện ổn định và tránh flaky CI
+### 14.1. Reproducibility and avoiding flaky CI
 
-- Dùng local loopback/fixture cho correctness; dùng network shaping chỉ trong integration environment có quyền điều khiển.
-- Chọn seed cố định cho dữ liệu ngẫu nhiên, hoặc pattern có checksum tính trước.
-- Không assert thời gian đến từng millisecond; dùng deadline rộng để ngăn treo và đo latency để phân tích, không làm phép test pass/fail dựa trên scheduler.
-- Nếu cần kiểm producer bị block, đo timestamp từ **chính producer** và đảm bảo payload đủ lớn, thay vì đo bằng số lần consumer sleep.
-- Dùng fault injection có cờ xác nhận fixture thật sự tạo lỗi; nếu không gửi được response như dự kiến, test phải thất bại vì lỗi fixture, không cho qua.
-- Ghi rõ loại protocol, JDK distribution/update, heap settings, số lần retry/timeout, OS và mức tải để so sánh công bằng.
-- Khi test lỗi không định danh exception class, vẫn assert **bất biến nghiệp vụ**: incomplete ≠ success; file tạm không thành file chính.
+- Use local loopback/fixtures for correctness; use network shaping only in controlled integration environments.
+- Choose fixed seeds for random data, or patterns with precomputed checksums.
+- Avoid asserting timing down to individual milliseconds; use generous deadlines to catch hangs and record latency for analysis rather than making scheduler jitter fail tests.
+- To verify producer blocking, record timestamps on the **producer itself** and ensure payloads are sufficiently large, rather than counting consumer sleeps.
+- Use fault injection with confirmation flags verifying the fixture actually injected the fault; if it failed to send the expected response, fail the test as a fixture error rather than letting it pass.
+- Record protocol type, JDK distribution/update, heap settings, retry/timeout counts, OS, and load level for fair comparisons.
+- When testing errors without pinning exception class names, still assert **business invariants**: incomplete ≠ success; temp files never become final files.
 
-## 15. Các sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ assert HTTP status 200 | Body vẫn có thể bị cắt/truncate. | Đọc tới EOF, so byte count/hash/schema. |
-| Dùng `ofByteArray()` để “test streaming 10 GB” | Gom toàn bộ body vào RAM. | `ofInputStream`, `ofPublisher` hoặc `ofFile` với limits. |
-| Dùng `buffer.length` thay vì `n` | Trộn byte cũ/byte rác vào kết quả. | Chỉ xử lý `[0,n)`. |
-| Test chờ đủ 8192 byte ở mỗi `read` | Thất bại giả trên mạng phân mảnh. | Chấp nhận short reads, vòng lặp tới EOF. |
-| Chỉ tin Content-Length header | Thiếu/chỉ đúng ở một tầng encoding, có thể không đáng tin. | Đếm bytes thực, hash/manifest, giới hạn tài nguyên. |
-| Gọi `response.body()` là xong | Stream có thể chưa được tiêu thụ. | Đọc và đóng/cancel đúng vòng đời. |
-| Quên đóng stream khi user cancel | Rò rỉ tài nguyên và kết nối. | `try-with-resources`/close trong mọi nhánh. |
-| Gọi `Thread.sleep` rồi khẳng định server đã backpressure | OS/JDK có buffer, không chứng minh được. | Đo producer latency, queue và memory dưới tải đủ lớn. |
-| Hủy consumer nhưng báo network error | Hành vi chủ động bị gộp vào thất bại server. | Phân loại CANCELLED riêng. |
-| Server gửi thiếu, client vẫn rename file tạm | Publish file corrupt. | Verify hoàn chỉnh rồi mới publish. |
-| Retry POST sau timeout không có idempotency | Có thể tạo side effect trùng. | Retry policy/idempotency key theo hợp đồng. |
-| Dùng `ofByteArrayConsumer` làm test backpressure | Subscriber này không flow-controlled. | `ofPublisher` và quản lý `Flow.Subscription`. |
-| Đọc `ByteBuffer.capacity()` làm byte count | Có thể đọc ngoài cửa sổ dữ liệu hợp lệ. | Dùng `remaining()`. |
-| Subscribe nhiều lần vào publisher của `ofPublisher()` | Subscriber sau bị lỗi theo contract. | Subscribe đúng một lần; tạo request mới nếu cần. |
-| Tin `cancel` bảo đảm server lập tức dừng gửi | Buffering/transport timing khác nhau. | Assert cleanup/semantics, không assert lượng network tuyệt đối. |
-| So sánh compressed Content-Length với decoded bytes | Kết luận nhầm mất dữ liệu. | Đo đúng tầng compressed/decompressed. |
-| Chỉ test một file mà tuyên bố memory bounded khi N kết nối | Tổng bộ đệm và queue có thể vượt budget. | Load test có concurrency limit, giám sát heap/RSS/FD. |
-| Lấy raw response body để log lỗi | Rò rỉ dữ liệu nhạy cảm, log bùng nổ. | Log status, bytes, timings và error category an toàn. |
+| Asserting only HTTP status 200 | Body may still be truncated. | Read to EOF; verify byte count/hash/schema. |
+| Using `ofByteArray()` to "test 10 GB streaming" | Buffers entire body in RAM. | `ofInputStream`, `ofPublisher`, or `ofFile` with limits. |
+| Using `buffer.length` instead of `n` | Mixes stale/garbage bytes into results. | Process only `[0, n)`. |
+| Tests expecting 8192 bytes on every `read` | False failures on fragmented networks. | Accept short reads; loop until EOF. |
+| Trusting only `Content-Length` header | Missing/applies to one encoding layer, may be untrusted. | Count actual bytes, hashes/manifests, resource caps. |
+| Assuming calling `response.body()` finishes everything | Stream may not be consumed yet. | Read and close/cancel per lifecycle. |
+| Forgetting to close stream on user cancel | Leaks resources and connections. | `try-with-resources`/close on all branches. |
+| Calling `Thread.sleep` and claiming server backpressure | OS/JDK buffers absorb small payloads; unproven. | Measure producer latency, queues, and memory under sufficient load. |
+| Cancelling consumer yet reporting network error | Intentional action conflated with server failure. | Classify `CANCELLED` separately. |
+| Server sends incomplete data, client still renames temp file | Publishes corrupt file. | Verify completeness before publishing. |
+| Retrying POST after timeout without idempotency | Can trigger duplicate side effects. | Retry policy/idempotency keys per contract. |
+| Using `ofByteArrayConsumer` for backpressure tests | This subscriber is not flow-controlled. | Use `ofPublisher` and manage `Flow.Subscription`. |
+| Reading `ByteBuffer.capacity()` as byte count | Can read outside valid data window. | Use `remaining()`. |
+| Subscribing multiple times to `ofPublisher()` | Subsequent subscriber fails per contract. | Subscribe once; issue a new request if needed. |
+| Believing `cancel` makes the server stop sending immediately | Buffering/transport timing varies. | Assert cleanup/semantics, not exact network wire volume. |
+| Comparing compressed `Content-Length` with decoded bytes | Falsely concludes data loss. | Measure compressed vs. decompressed at proper layers. |
+| Testing one file and claiming memory is bounded for N connections | Aggregate buffers and queues can exceed budget. | Load test with concurrency limits; monitor heap/RSS/FDs. |
+| Logging raw response bodies on error | Sensitive data leaks, log bloat. | Log status, bytes, timings, and error categories safely. |
 
-## 16. Checklist xác nhận một pipeline streaming hoạt động đúng
+## 16. Checklist to verify a streaming pipeline works properly
 
-1. **Đúng API:** `ofInputStream`/`ofPublisher`/`ofFile` phù hợp với loại body, thay vì gom vào `String`/`byte[]` vô hạn.
-2. **Trạng thái hoàn tất:** HTTP headers/status khác với body đã nhận hết; phân biệt streaming-in-progress, completed, failed và cancelled.
-3. **Giới hạn:** bytes, thời gian, số request đồng thời, bộ nhớ, disk và dữ liệu sau giải nén đều có budget.
-4. **Byte chính xác:** mỗi lần chỉ xử lý `n` byte thực nhận; có checksum/framing cho dữ liệu quan trọng.
-5. **Reader chậm:** downstream có bounded queue/demand; không có cơ chế tự động tích lũy vô hạn.
-6. **Hủy sớm:** caller đóng/cancel đúng cách, không publish dữ liệu partial; ghi nhận cancellation riêng.
-7. **Ngắt từ server:** incomplete content length/EOF/IO đều làm fail, không báo download hoàn chỉnh.
-8. **Test fixture:** lỗi test được tiêm thực sự; không dựa vào website công cộng hoặc timing scheduler.
-9. **Cleanup:** InputStream, Flow.Subscription, file tạm, thread và server fixture đều được quản lý.
-10. **Tương thích:** source và dependencies dùng được trên Java 11; không dùng API legacy hoặc API xuất hiện sau Java 11.
-11. **Observability:** bytes-in, bytes-out, latency, checksum result, cancel/error, memory/FD có thể quan sát mà không log raw nội dung nhạy cảm.
-12. **Tách hợp đồng:** với POST/PUT upload, replay/timeout còn liên quan idempotency và xác nhận server-side commit, không chỉ streaming response.
+1. **Right API:** `ofInputStream`/`ofPublisher`/`ofFile` matched to body type, instead of unbounded buffering into `String`/`byte[]`.
+2. **Completion states:** HTTP headers/status separated from full body reception; distinguish streaming-in-progress, completed, failed, and cancelled.
+3. **Budgets:** bytes, time, concurrent requests, memory, disk, and post-decompression data all budgeted.
+4. **Byte accuracy:** each iteration processes only `n` actually received bytes; checksums/framing for critical data.
+5. **Slow readers:** downstream uses bounded queues/demand; no accidental unbounded accumulation.
+6. **Early stop:** caller closes/cancels properly, never publishing partial data; records cancellation separately.
+7. **Server disconnects:** incomplete content length/EOF/IO all fail, never reporting download completion.
+8. **Test fixtures:** faults are genuinely injected; never depend on public websites or scheduler timing.
+9. **Cleanup:** `InputStream`, `Flow.Subscription`, temp files, threads, and fixture servers are all managed.
+10. **Compatibility:** source and dependencies target Java 11; no legacy APIs or post-Java 11 APIs.
+11. **Observability:** bytes-in, bytes-out, latency, checksum result, cancel/error, and memory/FDs are observable without logging raw sensitive content.
+12. **Separated contracts:** for POST/PUT uploads, replay/timeouts also involve idempotency and server-side commit confirmation, not just response streaming.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-**Bài 1 — thay kích thước:** Đổi `LARGE` từ 2 MiB lên 8 MiB, giữ buffer client 2048 byte. Giải thích vì sao số byte cuối đổi nhưng API streaming không bắt buộc ứng dụng tạo mảng 8 MiB.
+**Exercise 1 — changing size:** Increase `LARGE` from 2 MiB to 8 MiB while keeping the 2048-byte client buffer. Explain why the final byte count changes yet the streaming API never forces the application to allocate an 8 MiB array.
 
-**Bài 2 — short reads:** Dùng test `FilterInputStream` chỉ trả tối đa 7 byte. Thử sai bằng cách cộng `buf.length` thay vì `n`; quan sát test hash/count phát hiện lỗi.
+**Exercise 2 — short reads:** Use the `FilterInputStream` test returning at most 7 bytes. Intentionally introduce the bug of adding `buf.length` instead of `n`; observe how hash/count tests catch the bug.
 
-**Bài 3 — người đọc chậm:** Tăng delay từ 2 ms lên 10 ms. Đo wall-clock, server write duration, heap và số byte. Vì sao tăng delay không chắc kéo dài server write duration tương ứng khi response nhỏ hơn socket buffers?
+**Exercise 3 — slow reader:** Increase delay from 2 ms to 10 ms. Measure wall-clock time, server write duration, heap, and bytes. Why does increasing delay not necessarily lengthen server write duration proportionally when the response is smaller than socket buffers?
 
-**Bài 4 — early close:** Đổi ngưỡng đọc trước khi đóng từ 4096 thành 8192 byte. Assert đúng số byte ứng dụng đã đọc. Không assert server thực gửi đúng 8192 byte; giải thích buffer/network race.
+**Exercise 4 — early close:** Change the read-before-close threshold from 4096 to 8192 bytes. Assert the exact byte count read by the application. Do not assert the server sent exactly 8192 bytes; explain buffer/network races.
 
-**Bài 5 — truncated body:** Raw fixture khai 32768 byte nhưng gửi 1024. Thay 1024 thành 4096, xác nhận vẫn detect incomplete; sau đó sửa fixture gửi đủ 32768 để test mới xác nhận success. Không bỏ qua cờ `sent` dùng phát hiện lỗi fixture.
+**Exercise 5 — truncated body:** Raw fixture advertises 32768 bytes but sends 1024. Change 1024 to 4096 and verify incomplete detection still triggers; then update the fixture to send all 32768 bytes so a new test confirms success. Do not drop the `sent` flag checking fixture failures.
 
-**Bài 6 — Content-Length vắng mặt:** Tạo endpoint truyền chunked HTTP/1.1; kiểm rằng absence của header không tự khiến reader thất bại. Đề xuất checksum/trailer/schema để phát hiện response thiếu về mặt nghiệp vụ.
+**Exercise 6 — missing `Content-Length`:** Build an endpoint using chunked HTTP/1.1; verify that the header's absence does not itself cause the reader to fail. Propose a checksum/trailer/schema mechanism to detect business-level truncation.
 
-**Bài 7 — bộ nhớ và concurrency:** Chạy 10 download 8 MiB với queue bounded. Theo dõi peak heap/RSS và FD; so với cách `ofByteArray()` gom toàn bộ. Nêu vì sao bộ đệm nội bộ vẫn tồn tại dù code của bạn chỉ tạo buffer 2048 byte.
+**Exercise 7 — memory and concurrency:** Run 10 concurrent 8 MiB downloads with bounded queues. Track peak heap/RSS and FDs; compare against buffering everything with `ofByteArray()`. Explain why internal buffers still exist even though your code allocates only a 2048-byte buffer.
 
-**Bài 8 — File download:** Chuyển từ `ofInputStream` sang ghi file tạm với `ofFile`/streaming. Chỉ rename khi hash và byte count đúng; test server disconnect không tạo file “complete”.
+**Exercise 8 — file downloads:** Switch from `ofInputStream` to temp-file writing with `ofFile`/streaming. Rename only when hash and byte count match; test server disconnect without creating a "complete" file.
 
-**Bài 9 — Flow:** Dùng `ofPublisher()` với subscriber chỉ `request(1)` sau khi xử lý xong batch. Cố tình chậm consumer, đo queue; giải thích tại sao một yêu cầu `request(1)` không có nghĩa chỉ nhận một byte.
+**Exercise 9 — Flow:** Use `ofPublisher()` with a subscriber calling `request(1)` only after finishing each batch. Deliberately slow the consumer and measure the queue; explain why a single `request(1)` does not mean receiving only one byte.
 
-**Bài 10 — gzip bomb:** Tạo fixture test có compressed size nhỏ, uncompressed size cao trong môi trường giới hạn; đặt budget cho cả hai, abort khi vượt và kiểm cleanup.
+**Exercise 10 — gzip bomb:** Build a test fixture with small compressed size and large uncompressed size in a bounded environment; enforce budgets on both, abort on overflow, and verify cleanup.
 
-**Bài 11 — status 200 nhưng data sai:** Server gửi đủ 4096 byte nhưng một byte bị đổi từ `Z` sang `Y`. Tại sao byte count vẫn đúng mà content validation/hash phải fail?
+**Exercise 11 — status 200 with bad data:** Server sends all 4096 bytes, yet one byte flips from `Z` to `Y`. Why does byte count still pass while content validation/hash must fail?
 
-**Bài 12 — kiểm thử interruption:** Trong lúc tải, yêu cầu task owner cancel. Bảo đảm dọn InputStream/Flow subscription và báo `CANCELLED`, không tự động retry POST hay khẳng định server chưa thực hiện side effect.
+**Exercise 12 — interruption testing:** Mid-download, have the task owner cancel. Ensure cleanup of `InputStream`/Flow subscription and report `CANCELLED`, without automatically retrying POST or assuming the server produced no side effects.
 
-## 18. Nguồn chuẩn và ghi nhớ
+## 18. Official references and key takeaways
 
-- [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofInputStream`, `ofPublisher`, `ofFile`, `ofLines`, `discarding` và khác biệt thời điểm response sẵn sàng.
-- [Java SE 11 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): hợp đồng đóng stream, subscribe một lần, cancel và `ofByteArrayConsumer` không flow-controlled.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): vòng đời send/sendAsync, cấu hình client và response.
-- [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout và options.
-- [Java SE 11 — HttpExchange](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): server test, Content-Length cố định, đóng stream trước khi ghi đủ sẽ kết thúc exchange lỗi.
+- [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofInputStream`, `ofPublisher`, `ofFile`, `ofLines`, `discarding`, and differences in response readiness timing.
+- [Java SE 11 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): stream-closing contract, single-subscription rule, cancellation, and non-flow-controlled `ofByteArrayConsumer`.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send/sendAsync` lifecycle, client configuration, and responses.
+- [Java SE 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): request timeout and options.
+- [Java SE 11 — HttpExchange](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): test server, fixed `Content-Length`, closing the stream before writing all bytes terminates the exchange with failure.
 - [Java SE 11 — Flow](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/Flow.html): publisher/subscriber, subscription request/cancel.
 
-**Ghi nhớ:** Khi **body streaming**, kết quả HTTP 200 chưa đồng nghĩa tải hoàn tất. Hãy kiểm số byte và tính toàn vẹn tới EOF, dùng bộ đệm có giới hạn, kiểm reader chậm dưới tải thực tế, đóng/cancel đúng lúc và **phân biệt early-close chủ động với network truncation**. Những nguyên tắc này giúp các ứng dụng Java 11 xử lý response lớn an toàn và còn phù hợp cho hệ thống Java hiện nay.
+**Key takeaway:** With **body streaming**, an HTTP 200 outcome does not mean the download finished. Verify byte counts and integrity to EOF, use bounded buffers, test slow readers under realistic load, close/cancel promptly, and **distinguish intentional early close from network truncation**. These principles help Java 11 applications process large responses safely and remain applicable for modern Java systems.

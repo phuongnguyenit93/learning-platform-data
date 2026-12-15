@@ -1,16 +1,16 @@
-# Quan hệ giữa kiểu tĩnh, kiểu runtime và tính hợp lệ của pattern
+# Relationship between static type, runtime type, and pattern validity
 
-Khi viết pattern trong Java 21, cần phân biệt kiểu mà trình biên dịch biết tại thời điểm biên dịch với lớp thực tế của đối tượng khi chương trình chạy. Kiểu tĩnh quyết định pattern có hợp lệ về mặt ngôn ngữ hay không. Nếu pattern hợp lệ, giá trị và lớp thực tế của đối tượng quyết định phép khớp có thành công hay không.
+When writing patterns in Java 21, it is essential to distinguish the type the compiler knows at compile time from the actual class of the object when the program runs. The static type determines whether a pattern is valid under language rules. If the pattern is valid, the object's actual value and runtime class determine whether the match succeeds.
 
-Quy tắc này đặc biệt quan trọng với generics. Java kiểm tra phần lớn quan hệ kiểu generic khi biên dịch, nhưng type erasure khiến JVM không lưu đầy đủ type argument của từng đối tượng. Vì vậy, pattern chỉ được phép yêu cầu những phép chuyển đổi mà Java có thể bảo đảm an toàn theo quy tắc kiểu.
+This rule is especially important with generics. Java checks most generic type relationships at compile time, but type erasure prevents the JVM from storing full type arguments on each object. Therefore, a pattern is only permitted to request conversions that Java can guarantee to be safe according to its type rules.
 
-## 1. Kiểu tĩnh và kiểu runtime
+## 1. Static type and runtime class
 
-**Kiểu tĩnh (static type)** là kiểu mà trình biên dịch suy ra từ khai báo biến, tham số, biểu thức hoặc kiểu trả về của phương thức. Kiểu này được dùng để kiểm tra lời gọi phương thức, phép gán, ép kiểu và tính hợp lệ của pattern.
+The **static type** is the type the compiler infers from a variable declaration, parameter, expression, or method return type. This type is used to check method calls, assignments, casts, and pattern validity.
 
-**Lớp runtime (runtime class)** là lớp thực tế của đối tượng được tham chiếu tại thời điểm chạy. Một biến có kiểu tĩnh là interface hoặc lớp cha vẫn có thể tham chiếu đến đối tượng thuộc một lớp triển khai hoặc lớp con.
+The **runtime class** is the actual class of the referenced object at runtime. A variable whose static type is an interface or superclass can still reference an instance of an implementing class or subclass.
 
-Ví dụ:
+Example:
 
 ```java
 interface Payment {}
@@ -32,20 +32,20 @@ static void runExample() {
 }
 ```
 
-Trong ví dụ này, kiểu tĩnh của `payment` là `Payment`, còn lớp runtime của đối tượng được tạo là `CardPayment`. Kiểu tĩnh `Payment` cho phép trình biên dịch xem xét các lớp có thể triển khai interface đó. Khi chạy, `instanceof` kiểm tra đối tượng thực tế và chỉ khởi tạo biến `card` nếu đối tượng khớp `CardPayment`.
+In this example, the static type of `payment` is `Payment`, while the runtime class of the created object is `CardPayment`. The static type `Payment` lets the compiler consider classes that may implement that interface. At runtime, `instanceof` inspects the actual object and initializes `card` only if the object matches `CardPayment`.
 
-Kiểu tĩnh không nhất thiết cho biết chính xác lớp runtime. Ngược lại, lớp runtime không thể làm cho một biểu thức pattern vốn không hợp lệ theo kiểu tĩnh trở thành hợp lệ. Trình biên dịch phải kiểm tra được quan hệ kiểu trước khi chương trình được chạy.
+The static type does not necessarily reveal the exact runtime class. Conversely, the runtime class cannot make a pattern expression valid if it is invalid according to its static type. The compiler must verify type relationships before the program runs.
 
-## 2. Điều kiện kiểu tĩnh để một pattern hợp lệ
+## 2. Static type conditions for a pattern to be valid
 
-Theo Java Language Specification 21, một type pattern có biến kiểu tham chiếu `U` áp dụng được tại kiểu tĩnh `T` khi `T` *checked cast convertible* sang `U`. Record pattern có thêm điều kiện: kiểu tĩnh phải checked cast convertible sang kiểu record của pattern, đồng thời từng component pattern phải áp dụng được với kiểu component tương ứng.
+According to the Java Language Specification 21, a type pattern with a reference-type variable `U` is applicable at static type `T` if `T` is *checked cast convertible* to `U`. Record patterns have an additional condition: the static type must be checked cast convertible to the pattern's record type, and each component pattern must be applicable to the corresponding component type.
 
-Có thể hiểu quy tắc này qua hai câu hỏi:
+You can understand this rule through two questions:
 
-1. Dựa trên quan hệ kiểu được biết lúc biên dịch, phép chuyển đổi từ kiểu tĩnh sang kiểu pattern có khả thi và không cần unchecked narrowing conversion hay không?
-2. Nếu phép chuyển đổi đó khả thi, giá trị thực tế có khớp với pattern khi chạy hay không?
+1. Based on the type relationships known at compile time, is the conversion from the static type to the pattern type feasible without requiring an unchecked narrowing conversion?
+2. If that conversion is feasible, does the actual value match the pattern at runtime?
 
-Ví dụ, `Number` có thể tham chiếu đến một `Integer`, do đó pattern sau hợp lệ:
+For example, `Number` can reference an `Integer`, so the following pattern is valid:
 
 ```java
 static void printNumber(Number value) {
@@ -55,9 +55,9 @@ static void printNumber(Number value) {
 }
 ```
 
-Trình biên dịch biết `Integer` là một lớp con của `Number`, nên phép kiểm tra từ `Number` sang `Integer` có thể thực hiện bằng kiểm tra runtime. Khi chạy, nhánh `if` chỉ được thực hiện nếu đối tượng thực tế là `Integer`.
+The compiler knows `Integer` is a subclass of `Number`, so the check from `Number` to `Integer` can be performed with a runtime check. At runtime, the `if` branch executes only if the actual object is an `Integer`.
 
-Tương tự, một biểu thức có kiểu tĩnh `Object` có thể được kiểm tra với `String`:
+Similarly, an expression with static type `Object` can be tested against `String`:
 
 ```java
 static int lengthOf(Object value) {
@@ -68,26 +68,26 @@ static int lengthOf(Object value) {
 }
 ```
 
-Ngược lại, nếu kiểu tĩnh không thể là kiểu pattern do quan hệ kế thừa và khai báo lớp, trình biên dịch báo lỗi. Ví dụ `String` và `Integer` là hai lớp không có quan hệ kế thừa có thể giao nhau:
+Conversely, if the static type cannot be the pattern type due to inheritance and class declarations, the compiler reports an error. For example, `String` and `Integer` are two classes with no overlapping inheritance relationship:
 
 ```java
 String value = "Java";
 
-// Compile-time error: không thể chuyển String sang Integer.
+// Compile-time error: cannot convert String to Integer.
 if (value instanceof Integer number) {
     System.out.println(number);
 }
 ```
 
-Không cần chờ đến runtime để phát hiện trường hợp này. Mọi giá trị hợp lệ của biểu thức `value` đều không thể là một `Integer`, nên pattern không có phép chuyển đổi kiểu hợp lệ để kiểm tra.
+There is no need to wait until runtime to detect this case. No valid value of `value` can ever be an `Integer`, so the pattern has no valid type conversion to check.
 
-## 3. Checked cast và unchecked conversion
+## 3. Checked casts and unchecked conversions
 
-*Checked cast convertible* là khả năng chuyển đổi kiểu bằng casting conversion mà không cần một narrowing reference conversion thuộc loại unchecked. Với chuyển đổi checked, JVM có thể kiểm tra lớp thực tế ở runtime khi cần. Với chuyển đổi unchecked, thông tin kiểu bị thiếu khiến JVM không thể xác nhận đầy đủ tính đúng đắn của type argument.
+*Checked cast convertible* means a type can be converted via casting conversion without requiring an unchecked narrowing reference conversion. With a checked conversion, the JVM can check the actual class at runtime when needed. With an unchecked conversion, missing type information prevents the JVM from fully verifying the correctness of type arguments.
 
-Pattern matching yêu cầu phép chuyển đổi kiểu phải được kiểm tra an toàn. Đây là lý do một số phép ép kiểu có thể viết được nhưng pattern tương ứng lại bị từ chối khi biên dịch.
+Pattern matching requires that type conversions be safely checkable. This is why some casts can be written in Java, yet the corresponding pattern is rejected at compile time.
 
-Ví dụ với kiểu không generic:
+Example with non-generic types:
 
 ```java
 Object value = "Java 21";
@@ -97,9 +97,9 @@ if (value instanceof String text) {
 }
 ```
 
-Phép chuyển đổi từ `Object` sang `String` cần kiểm tra lớp runtime, nhưng không cần đoán type argument nào đã bị xóa. Nếu đối tượng không phải `String`, pattern đơn giản trả về `false`.
+Converting from `Object` to `String` requires a runtime class check, but does not require guessing any erased type arguments. If the object is not a `String`, the pattern simply returns `false`.
 
-Với generic type, cần xét thêm type argument:
+With generic types, type arguments must also be considered:
 
 ```java
 import java.util.ArrayList;
@@ -112,31 +112,31 @@ static void inspect(List<Integer> values) {
 }
 ```
 
-Pattern trên hợp lệ. Kiểu tĩnh `List<Integer>` và kiểu pattern `ArrayList<Integer>` có cùng type argument `Integer`; quan hệ giữa hai kiểu cho phép một checked narrowing conversion. Khi chạy, JVM kiểm tra lớp thực tế có phải `ArrayList` hoặc lớp con phù hợp hay không.
+The pattern above is valid. The static type `List<Integer>` and pattern type `ArrayList<Integer>` share the same type argument `Integer`; the relationship between the two types allows a checked narrowing conversion. At runtime, the JVM checks whether the actual class is `ArrayList` or a suitable subclass.
 
-Hai trường hợp sau không hợp lệ:
+The following two cases are invalid:
 
 ```java
 static void invalidPatterns(List<Integer> values, Object object) {
-    // Compile-time error: List<Integer> không thể chuyển thành ArrayList<String>.
+    // Compile-time error: List<Integer> cannot be converted to ArrayList<String>.
     if (values instanceof ArrayList<String> strings) {
         System.out.println(strings);
     }
 
-    // Compile-time error: Object -> List<String> cần unchecked conversion.
+    // Compile-time error: Object -> List<String> requires an unchecked conversion.
     if (object instanceof List<String> strings) {
         System.out.println(strings);
     }
 }
 ```
 
-Trường hợp đầu bị từ chối vì `Integer` và `String` là các type argument không tương thích của cùng hệ phân cấp generic. Trường hợp thứ hai bị từ chối vì từ `Object`, JVM chỉ có thể kiểm tra đối tượng có phải `List` hay không; JVM không thể xác minh đối tượng đó là `List<String>`.
+The first case is rejected because `Integer` and `String` are incompatible type arguments within the same generic hierarchy. The second case is rejected because from `Object`, the JVM can only check whether the object is a `List`; the JVM cannot verify that the object is a `List<String>`.
 
-## 4. Type erasure và reifiable types
+## 4. Type erasure and reifiable types
 
-Java thực hiện type erasure đối với generics. Type argument như `String` hoặc `Integer` chủ yếu phục vụ kiểm tra kiểu khi biên dịch và không được lưu như một phần của lớp runtime của từng đối tượng.
+Java performs type erasure on generics. Type arguments such as `String` or `Integer` primarily serve compile-time type checking and are not stored as part of each object's runtime class.
 
-Ví dụ, hai biến sau có thể tham chiếu đến các đối tượng cùng lớp runtime:
+For example, the following two variables can reference objects of the exact same runtime class:
 
 ```java
 List<String> names = new ArrayList<>();
@@ -145,18 +145,18 @@ List<Integer> numbers = new ArrayList<>();
 System.out.println(names.getClass() == numbers.getClass()); // true
 ```
 
-Trong cả hai trường hợp, lớp runtime là `ArrayList`. JVM không thể dùng `getClass()` hoặc một type pattern để phân biệt `ArrayList<String>` với `ArrayList<Integer>` chỉ dựa trên type argument.
+In both cases, the runtime class is `ArrayList`. The JVM cannot use `getClass()` or a type pattern to distinguish `ArrayList<String>` from `ArrayList<Integer>` based solely on type arguments.
 
-Một kiểu *reifiable* là kiểu có đủ thông tin để JVM biết đầy đủ tại runtime. Một số dạng thường gặp:
+A *reifiable* type is a type that retains enough information to be fully known to the JVM at runtime. Common forms include:
 
-- Kiểu lớp hoặc interface không generic, ví dụ `String`, `Number`.
-- Kiểu tham số hóa mà tất cả type argument là unbounded wildcard, ví dụ `List<?>`.
-- Raw type, ví dụ `List`.
-- Mảng có component type reifiable, ví dụ `String[]` hoặc `List<?>[]`.
+- Non-generic class or interface types, such as `String`, `Number`.
+- Parameterized types in which all type arguments are unbounded wildcards, such as `List<?>`.
+- Raw types, such as `List`.
+- Arrays whose component type is reifiable, such as `String[]` or `List<?>[]`.
 
-`List<String>` và `List<Integer>` không phải reifiable types. Ngược lại, `List<?>` là reifiable vì wildcard không yêu cầu JVM xác định một type argument cụ thể.
+`List<String>` and `List<Integer>` are not reifiable types. By contrast, `List<?>` is reifiable because the wildcard does not require the JVM to verify a specific type argument.
 
-Do đó, khi kiểu tĩnh chỉ là `Object`, pattern sau hợp lệ:
+Consequently, when the static type is only `Object`, the following pattern is valid:
 
 ```java
 static void inspectList(Object value) {
@@ -168,7 +168,7 @@ static void inspectList(Object value) {
 }
 ```
 
-Pattern chỉ xác nhận đối tượng là một `List`. Kiểu phần tử được xem là `Object` vì chương trình chưa có thông tin an toàn hơn về type argument. Nếu cần xử lý phần tử kiểu `String`, hãy kiểm tra từng phần tử:
+The pattern only confirms that the object is a `List`. The element type is treated as `Object` because the program does not have safer information about the type argument. If you need to process `String` elements, check each element individually:
 
 ```java
 static void printStrings(Object value) {
@@ -182,26 +182,26 @@ static void printStrings(Object value) {
 }
 ```
 
-Đây là cách kiểm tra đúng với dữ liệu chỉ biết ở runtime: kiểm tra container trước, sau đó kiểm tra kiểu thực tế của từng phần tử. Không nên suy luận rằng `List<?>` đã được xác nhận là `List<String>`.
+This is the proper check for data known only at runtime: check the container first, then check the actual type of each element. Do not infer that `List<?>` has been confirmed as `List<String>`.
 
-## 5. Generic record patterns và suy luận type argument
+## 5. Generic record patterns and type argument inference
 
-Record pattern cũng chịu ràng buộc của kiểu tĩnh và checked cast conversion. Java 21 có thêm quy tắc suy luận type argument cho generic record pattern: khi pattern không ghi type argument, trình biên dịch có thể suy ra chúng từ kiểu của giá trị được kiểm tra và các ràng buộc kiểu của record.
+Record patterns are also subject to static type and checked cast conversion constraints. Java 21 adds type argument inference rules for generic record patterns: when a pattern omits type arguments, the compiler can deduce them from the type of the tested value and the record's type constraints.
 
 ```java
 record Box<T>(T value) {}
 
 static void printBox(Box<String> box) {
     if (box instanceof Box(var value)) {
-        // value được suy luận là String.
+        // value is inferred as String.
         System.out.println(value.toUpperCase());
     }
 }
 ```
 
-Kiểu tĩnh của `box` là `Box<String>`. Từ kiểu đó, trình biên dịch suy luận pattern `Box(var value)` tương ứng với `Box<String>` và kiểu của `value` là `String`. Việc suy luận diễn ra lúc biên dịch, không phải do JVM đọc được type argument `String` từ đối tượng.
+The static type of `box` is `Box<String>`. From that type, the compiler infers that the pattern `Box(var value)` corresponds to `Box<String>` and that the type of `value` is `String`. Inference happens at compile time, not because the JVM reads the `String` type argument from the object.
 
-Có thể viết tường minh type argument khi kiểu nguồn cung cấp đủ thông tin:
+You can write explicit type arguments when the source type provides enough information:
 
 ```java
 static void printBoxExplicit(Box<String> box) {
@@ -211,20 +211,20 @@ static void printBoxExplicit(Box<String> box) {
 }
 ```
 
-Nếu nguồn chỉ có raw type, việc yêu cầu một type argument cụ thể không an toàn:
+If the source only has a raw type, demanding a concrete type argument is unsafe:
 
 ```java
 static void invalidRawBox(Box box) {
-    // Compile-time error: raw Box không chứng minh được Box<String>.
+    // Compile-time error: raw Box cannot prove Box<String>.
     if (box instanceof Box<String>(var value)) {
         System.out.println(value);
     }
 }
 ```
 
-Trong trường hợp này, compiler không thể suy ra hoặc xác minh `String` từ raw type. Không nên dùng cast hay `@SuppressWarnings` để che khuất vấn đề rồi coi pattern là đã xác nhận nội dung generic; hãy giữ kiểu generic cụ thể trong API và tại nơi tạo dữ liệu.
+In this case, the compiler cannot deduce or verify `String` from the raw type. Do not use casts or `@SuppressWarnings` to mask the issue and assume the pattern has verified the generic contents; keep concrete generic types in APIs and at data creation sites.
 
-Record pattern lồng nhau cũng áp dụng quy tắc tương tự. Kiểu của component được xác định từ kiểu record pattern sau khi suy luận generic; component pattern phải có khả năng chuyển đổi checked từ kiểu component đó.
+Nested record patterns follow the same rules. Component types are determined from the record pattern type after generic inference; each component pattern must be checked cast convertible from that component type.
 
 ```java
 record Payload<T>(T data) {}
@@ -232,33 +232,33 @@ record Message<T>(String id, Payload<T> payload) {}
 
 static void inspectMessage(Message<String> message) {
     if (message instanceof Message(var id, Payload(var data))) {
-        // id và data đều có kiểu String.
+        // id and data both have type String.
         System.out.println(id + ": " + data.toUpperCase());
     }
 }
 ```
 
-## 6. Phân biệt lỗi biên dịch và kết quả không khớp lúc chạy
+## 6. Distinguishing compile-time errors from runtime non-matches
 
-Không phải mọi pattern không khớp đều là lỗi. Cần xác định vấn đề xuất hiện ở giai đoạn nào:
+Not every failed pattern match is an error. You need to identify at which stage an issue occurs:
 
-| Tình huống | Giai đoạn phát hiện | Kết quả |
+| Scenario | Stage detected | Outcome |
 | --- | --- | --- |
-| Kiểu tĩnh không thể chuyển đổi checked sang kiểu pattern, ví dụ `String` sang `Integer` | Compile time | Compiler báo lỗi; chương trình không được biên dịch thành công. |
-| Kiểu tĩnh là `Object`, pattern là `String`, nhưng đối tượng thực tế là `Integer` | Runtime | Pattern không khớp; `instanceof` trả về `false`. |
-| Giá trị kiểm tra là `null` trong một biểu thức `instanceof` | Runtime | Kết quả là `false`; pattern variable không được khởi tạo. |
-| Kiểu generic yêu cầu unchecked narrowing conversion, ví dụ raw `List` sang `List<String>` | Compile time | Pattern bị từ chối vì JVM không thể xác minh type argument. |
-| Kiểu tĩnh generic tương thích, nhưng lớp runtime không phải kiểu pattern, ví dụ `List<Integer>` đang tham chiếu `LinkedList<Integer>` và pattern là `ArrayList<Integer>` | Runtime | Pattern không khớp; `instanceof` trả về `false`. |
-| Generic record pattern có thể suy luận type argument từ kiểu nguồn | Compile time và runtime | Compiler suy luận kiểu component; khi chạy, record và các component vẫn phải khớp pattern. |
+| Static type is not checked cast convertible to pattern type, e.g., `String` to `Integer` | Compile time | Compiler reports an error; program does not compile successfully. |
+| Static type is `Object`, pattern is `String`, but actual object is `Integer` | Runtime | Pattern does not match; `instanceof` returns `false`. |
+| Tested value is `null` in an `instanceof` expression | Runtime | Result is `false`; pattern variable is not initialized. |
+| Generic type requires an unchecked narrowing conversion, e.g., raw `List` to `List<String>` | Compile time | Pattern is rejected because the JVM cannot verify type arguments. |
+| Generic static type is compatible, but runtime class is not the pattern type, e.g., `List<Integer>` referencing `LinkedList<Integer>` and pattern is `ArrayList<Integer>` | Runtime | Pattern does not match; `instanceof` returns `false`. |
+| Generic record pattern can infer type arguments from source type | Compile time and runtime | Compiler infers component types; at runtime, the record and its components must still match the pattern. |
 
-Ví dụ cho trường hợp kiểu tĩnh hợp lệ nhưng giá trị runtime không khớp:
+Example of a case where the static type is valid but the runtime value does not match:
 
 ```java
 static void checkList(List<Integer> values) {
     if (values instanceof ArrayList<Integer> arrayList) {
         System.out.println("ArrayList: " + arrayList.size());
     } else {
-        System.out.println("Một kiểu List khác");
+        System.out.println("Another List type");
     }
 }
 
@@ -267,11 +267,11 @@ static void runCheckList() {
 }
 ```
 
-Kiểu tĩnh `List<Integer>` có thể chuyển đổi checked sang `ArrayList<Integer>`, vì vậy mã nguồn hợp lệ. Nhưng đối tượng được truyền vào là `LinkedList`, nên pattern trả về `false` và chương trình chạy nhánh `else`.
+The static type `List<Integer>` is checked cast convertible to `ArrayList<Integer>`, so the code is valid. However, the passed object is a `LinkedList`, so the pattern evaluates to `false` and the program executes the `else` branch.
 
-## 7. Quan hệ kiểu trong `switch` pattern
+## 7. Type relationships in `switch` patterns
 
-Các nhãn `case` dùng type pattern hoặc record pattern cũng phải phù hợp với kiểu tĩnh của selector. Chẳng hạn, selector có kiểu `Object` có thể được kiểm tra bằng các pattern `String` và `Integer`:
+`case` labels using type patterns or record patterns must also be compatible with the selector's static type. For instance, a selector of type `Object` can be tested with `String` and `Integer` patterns:
 
 ```java
 static String describe(Object value) {
@@ -284,29 +284,29 @@ static String describe(Object value) {
 }
 ```
 
-Ngoài tính hợp lệ của quan hệ kiểu, `switch` còn có quy tắc riêng về tính đầy đủ (exhaustiveness) và nhánh bị chi phối (dominance). Một nhãn tổng quát có thể bao phủ nhãn cụ thể phía sau và khiến switch không hợp lệ. Vì vậy, khi kiểm tra lỗi switch, hãy kiểm tra cả kiểu selector, khả năng chuyển đổi của từng pattern, thứ tự nhánh và độ bao phủ các giá trị.
+In addition to type relationship validity, `switch` has its own rules for exhaustiveness and dominance. A general label can dominate a more specific label placed after it and render the switch invalid. Therefore, when diagnosing switch errors, inspect the selector type, the convertibility of each pattern, the branch ordering, and value coverage.
 
-## 8. Quy trình xác định một pattern có hợp lệ hay không
+## 8. Process for determining whether a pattern is valid
 
-Khi gặp một pattern phức tạp, có thể lần lượt kiểm tra:
+When encountering a complex pattern, you can check step by step:
 
-1. Xác định kiểu tĩnh của biểu thức hoặc selector. Đừng dùng giá trị mẫu đang quan sát trong debugger để thay thế thông tin kiểu mà compiler nhìn thấy.
-2. Xác định kiểu pattern và quan hệ kế thừa/triển khai giữa kiểu nguồn với kiểu đích.
-3. Kiểm tra phép chuyển đổi có phải checked cast conversion hay có cần unchecked narrowing conversion.
-4. Với generic type, so sánh type argument và lưu ý type erasure. `List<?>` không chứng minh được `List<String>`.
-5. Với generic record pattern, xác định type argument tường minh hoặc kiểu mà compiler có thể suy luận từ kiểu nguồn.
-6. Nếu mã biên dịch thành công, xét lớp runtime và giá trị component để xác định pattern có khớp hay không.
-7. Với `switch`, kiểm tra thêm dominance và exhaustiveness.
+1. Determine the static type of the expression or selector. Do not use a sample value seen in a debugger as a substitute for the type information the compiler sees.
+2. Identify the pattern type and the inheritance/implementation relationship between the source type and target type.
+3. Check whether the conversion is a checked cast conversion or requires an unchecked narrowing conversion.
+4. For generic types, compare type arguments and keep type erasure in mind. `List<?>` does not prove `List<String>`.
+5. For generic record patterns, identify explicit type arguments or those the compiler can infer from the source type.
+6. If the code compiles, examine the runtime class and component values to determine whether the pattern matches.
+7. For `switch`, also check dominance and exhaustiveness.
 
-Nguyên tắc thực hành là giữ kiểu generic cụ thể xuyên suốt API, tránh raw type và unchecked cast. Khi chỉ có dữ liệu không rõ type argument, dùng wildcard như `List<?>`, rồi kiểm tra từng phần tử bằng pattern riêng nếu nghiệp vụ cần một kiểu cụ thể.
+The practical principle is to keep concrete generic types across APIs and avoid raw types and unchecked casts. When only data with unknown type arguments is available, use wildcards like `List<?>`, then check each element with a separate pattern if business logic requires a concrete type.
 
-## 9. Tài liệu tham khảo chính thức
+## 9. Official references
 
-- [Java Language Specification, Java SE 21 — §14.30 Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): tính áp dụng của type pattern và record pattern; cách khớp giá trị ở runtime.
-- [Java Language Specification, Java SE 21 — §15.20.2 The `instanceof` Operator](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.20.2): điều kiện kiểu tĩnh và kết quả kiểm tra lúc chạy.
-- [Java Language Specification, Java SE 21 — §5.5 Casting Contexts](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.5): checked cast compatibility và checked cast convertibility.
-- [Java Language Specification, Java SE 21 — §4.7 Reifiable Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7): các kiểu có thể được xác định đầy đủ tại runtime.
-- [Java Language Specification, Java SE 21 — §18.5.5 Record Pattern Type Inference](https://docs.oracle.com/javase/specs/jls/se21/html/jls-18.html#jls-18.5.5): quy tắc suy luận type argument cho generic record patterns.
-- [Oracle Java 21 — Pattern Matching for the `instanceof` Operator](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-instanceof.html): ví dụ type pattern, quan hệ kiểu và phạm vi biến pattern.
-- [Oracle Java 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): generic record patterns, suy luận kiểu và trường hợp unchecked conversion bị từ chối.
-- [Oracle Java 21 — Pattern Matching for `switch`](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): tính đầy đủ và dominance của các nhãn switch pattern.
+- [Java Language Specification, Java SE 21 — §14.30 Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): applicability of type patterns and record patterns; runtime matching behavior.
+- [Java Language Specification, Java SE 21 — §15.20.2 The `instanceof` Operator](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.20.2): static type conditions and runtime test results.
+- [Java Language Specification, Java SE 21 — §5.5 Casting Contexts](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.5): checked cast compatibility and checked cast convertibility.
+- [Java Language Specification, Java SE 21 — §4.7 Reifiable Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7): types that can be fully determined at runtime.
+- [Java Language Specification, Java SE 21 — §18.5.5 Record Pattern Type Inference](https://docs.oracle.com/javase/specs/jls/se21/html/jls-18.html#jls-18.5.5): type argument inference rules for generic record patterns.
+- [Oracle Java 21 — Pattern Matching for the `instanceof` Operator](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-instanceof.html): type pattern examples, type relationships, and pattern variable scope.
+- [Oracle Java 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): generic record patterns, type inference, and rejected unchecked conversion cases.
+- [Oracle Java 21 — Pattern Matching for `switch`](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): exhaustiveness and dominance of switch pattern labels.

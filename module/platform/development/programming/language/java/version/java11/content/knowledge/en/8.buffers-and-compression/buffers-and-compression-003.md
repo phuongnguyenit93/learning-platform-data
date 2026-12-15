@@ -1,23 +1,23 @@
-# Java 11 — position, limit và phần dữ liệu còn lại
+# Java 11 — position, limit, and remaining Data
 
-**Chủ đề:** Java 11 → Buffer và nén. Bài học giải thích cách Java NIO quản lý vùng dữ liệu đã ghi, đã đọc và chưa xử lý bằng ba thuộc tính `position`, `limit`, `capacity`; vì sao `remaining()` là số phần tử **có thể đọc/ghi trong cửa sổ hiện tại**; và cách tránh mất, lặp hoặc ghi dữ liệu thừa khi truyền file, kênh I/O hoặc xử lý luồng GZIP. Các API được trình bày có sẵn trên JDK 11 và tiếp tục là kiến thức nền tảng hữu ích trong ứng dụng Java hiện nay.
+**Topic:** Java 11 → Buffers and Compression. This lesson explains how Java NIO manages written, read, and unprocessed data regions using the three properties `position`, `limit`, and `capacity`; why `remaining()` is the number of elements **available to read/write in the current window**; and how to avoid losing, duplicating, or writing excess data when transferring files, using I/O channels, or processing GZIP streams. The APIs presented are available in JDK 11 and remain foundational knowledge in modern Java applications.
 
-**Kết quả mong đợi:** Người học có thể giải thích chính xác các trạng thái của `ByteBuffer`, tính `remaining()` sau từng thao tác, chọn `flip`/`clear`/`rewind`/`compact` đúng mục đích, quản lý đọc/ghi từng phần, và xử lý đúng **số byte thực sự nhận được** khi giải nén hoặc truyền dữ liệu.
+**Expected outcomes:** Learners will be able to explain `ByteBuffer` states accurately, compute `remaining()` after each operation, choose `flip`/`clear`/`rewind`/`compact` for the right purpose, manage partial reads/writes, and handle the **exact number of bytes actually received** during decompression or data transfer.
 
-## 1. Buffer là vùng chứa dữ liệu có con trỏ trạng thái
+## 1. A Buffer Is a Data Container with State Cursors
 
-Trong `java.nio`, một `Buffer` lưu một dãy hữu hạn phần tử cùng kiểu. `ByteBuffer` biểu diễn **byte**; các lớp như `CharBuffer`, `IntBuffer` hay `LongBuffer` dùng phần tử tương ứng. Buffer có **nội dung** và các thuộc tính **điều khiển cửa sổ truy cập**. Nội dung có thể còn trong bộ nhớ dù trạng thái không cho phép đọc đến nó.
+In `java.nio`, a `Buffer` stores a finite sequence of elements of the same type. `ByteBuffer` represents **bytes**; classes like `CharBuffer`, `IntBuffer`, or `LongBuffer` use their respective element types. A buffer has **content** and properties that **control the access window**. Content may still reside in memory even when the state does not permit reading up to it.
 
-| Thuộc tính | Ý nghĩa chính xác | Có thay đổi không? |
+| Property | Exact meaning | Does it change? |
 | --- | --- | --- |
-| `capacity()` | Số phần tử tối đa mà **instance** buffer có thể chứa, tính bằng byte với `ByteBuffer`. | Cố định trong đời sống instance. |
-| `limit()` | Chỉ số **đầu tiên không được truy cập** bởi thao tác tương đối; vùng hợp lệ kết thúc ngay trước `limit`. | Có thể thay đổi, từ 0 đến capacity. |
-| `position()` | Chỉ số phần tử **tiếp theo** mà thao tác `get` hoặc `put` tương đối sẽ dùng. | Tự tăng theo số phần tử đã chuyển; cũng có thể đặt tường minh. |
-| `remaining()` | Số phần tử từ position đến limit, **không gồm limit**. | Tính lại từ trạng thái hiện tại. |
-| `hasRemaining()` | Có ít nhất một phần tử còn trong vùng position..limit không? | Tương đương `remaining() > 0`. |
-| `mark()/reset()` | Đánh dấu một position để có thể quay lại khi cần parse/thử đọc. | Mark có thể mất khi thay đổi trạng thái. |
+| `capacity()` | Maximum number of elements a buffer **instance** can hold, measured in bytes for `ByteBuffer`. | Fixed for the lifetime of the instance. |
+| `limit()` | Index of the **first element that must not be accessed** by relative operations; the valid region ends right before `limit`. | Mutable, from 0 to capacity. |
+| `position()` | Index of the **next** element that a relative `get` or `put` operation will use. | Automatically increments by the number of elements transferred; can also be set explicitly. |
+| `remaining()` | Number of elements from position to limit, **excluding limit**. | Recomputed from current state. |
+| `hasRemaining()` | Is there at least one element left in the `position..limit` range? | Equivalent to `remaining() > 0`. |
+| `mark()/reset()` | Marks a position to return to later when parsing or probing reads. | The mark can be discarded on state transitions. |
 
-Bất biến luôn được giữ bởi API:
+Invariants always enforced by the API:
 
 ~~~text
 0 <= position <= limit <= capacity
@@ -25,110 +25,110 @@ remaining = limit - position
 hasRemaining = (remaining > 0)
 ~~~
 
-Khi mark có hiệu lực, `0 <= mark <= position`. Mark **có thể chưa được thiết lập**; gọi `reset()` khi chưa có mark sẽ ném `InvalidMarkException`.
+When a mark is defined, `0 <= mark <= position`. The mark **may be unset**; calling `reset()` when no mark is set throws `InvalidMarkException`.
 
-Hình dung cửa sổ truy cập của một `ByteBuffer` capacity 8, position 2, limit 6:
+Visualizing the access window of a `ByteBuffer` with capacity 8, position 2, limit 6:
 
 ~~~text
 Index:        0   1  |2   3   4   5|  6   7
                      ^position       ^limit  ^capacity=8
-Đã đi qua:   [0,2)
-Còn lại:     [2,6) = 4 byte
-Ngoài limit: [6,8) không được get/put tương đối lúc này
+Already passed: [0,2)
+Remaining:      [2,6) = 4 bytes
+Beyond limit:   [6,8) cannot be relative-get/put at this time
 ~~~
 
-**Điểm quan trọng:** `remaining()` **không phải tổng byte hữu ích đang nằm trong vùng nhớ**, cũng không luôn là số byte “chưa ghi”. Ý nghĩa nghiệp vụ phụ thuộc buffer đang được dùng để **ghi vào** hay **đọc ra**.
+**Key point:** `remaining()` **is not the total useful bytes sitting in memory**, nor is it always the number of "unwritten" bytes. Its business meaning depends on whether the buffer is currently being **written into** or **read from**.
 
-## 2. Ghi và đọc sử dụng cùng trạng thái nhưng hiểu khác nhau
+## 2. Writing and Reading Use the Same State with Different Interpretations
 
-### 2.1. Buffer mới: cửa sổ dùng để ghi
+### 2.1. A new buffer: window for writing
 
 ~~~java
 ByteBuffer buf = ByteBuffer.allocate(8);
 ~~~
 
-Ngay sau `allocate(8)`:
+Right after `allocate(8)`:
 
 ~~~text
 position=0, limit=8, capacity=8, remaining=8
 ~~~
 
-Buffer đang sẵn sàng cho thao tác `put`. Lúc này `remaining() == 8` nghĩa là **còn 8 ô có thể ghi**, không chứng minh 8 byte dữ liệu hợp lệ đã được cung cấp. Nội dung vùng nhớ được khởi tạo bằng byte 0, nhưng chúng **không tự động thành payload mà ứng dụng muốn gửi**.
+The buffer is ready for `put` operations. Here `remaining() == 8` means **there are 8 slots available to write**, not that 8 valid payload bytes have been supplied. The memory region is initialized with zero bytes, but those **do not automatically become payload the application intends to send**.
 
-Sau `buf.put(new byte[]{65,66,67,68,69})` (tương ứng ASCII `ABCDE`), position bằng 5, limit vẫn 8, remaining bằng 3. Ba ô còn lại là **chỗ trống để ghi thêm**. Nếu lập tức gọi `get()` mà chưa thay đổi trạng thái, bạn bắt đầu đọc ở index 5, tức là ngoài dữ liệu vừa ghi.
+After `buf.put(new byte[]{65,66,67,68,69})` (corresponding to ASCII `ABCDE`), position is 5, limit is still 8, and remaining is 3. The remaining three slots are **free space to write more**. If you immediately call `get()` without changing state, you start reading at index 5, which is outside the data just written.
 
-### 2.2. `flip()` chuyển cửa sổ sang đọc
+### 2.2. `flip()` switches the window to reading
 
 ~~~java
 buf.flip();
 ~~~
 
-`flip()` đặt:
+`flip()` sets:
 
 ~~~text
-limit = position cũ = 5
+limit = previous position = 5
 position = 0
 remaining = 5
 ~~~
 
-Giờ `remaining() == 5` nghĩa là **có 5 byte có thể lấy ra**, từ index 0 đến 4. Sau `buf.get()` hai lần, position bằng 2, remaining bằng 3: ba byte chưa đọc ở index 2, 3, 4 là `CDE`.
+Now `remaining() == 5` means **there are 5 bytes available to read**, from index 0 to 4. After calling `buf.get()` twice, position becomes 2 and remaining becomes 3: the three unread bytes at indices 2, 3, and 4 are `CDE`.
 
-### 2.3. Không dùng capacity thay cho limit
+### 2.3. Do not use capacity in place of limit
 
-Sai:
+Wrong:
 
 ~~~java
 byte[] data = new byte[buf.capacity()];
 buf.get(data);
 ~~~
 
-Nếu buffer đang ở chế độ đọc với `position=2`, `limit=5`, `capacity=8`, `get(data)` yêu cầu 8 byte nhưng chỉ còn 3; `BufferUnderflowException` sẽ xảy ra. Ngay cả khi đủ chỗ trong backing array, **limit mới là ranh giới của cửa sổ thao tác**.
+If the buffer is in read mode with `position=2`, `limit=5`, `capacity=8`, `get(data)` requests 8 bytes when only 3 remain; `BufferUnderflowException` will be thrown. Even when space exists in the backing array, **limit is the boundary of the active window**.
 
-Đúng khi muốn lấy chính xác phần chưa đọc:
+Correct when you want to read exactly the unread portion:
 
 ~~~java
 byte[] data = new byte[buf.remaining()];
 buf.get(data);
 ~~~
 
-Đây là **đoạn minh họa**, giả sử `buf` đã ở trạng thái đọc. Sau `get(data)`, position tăng đúng bằng độ dài `data` và thường đến limit. Với dữ liệu lớn, tránh tạo mảng theo `remaining()` không giới hạn nếu bên gửi có thể kiểm soát kích thước; xử lý theo chunk và giới hạn dung lượng.
+This is an **illustrative snippet**, assuming `buf` is already in read mode. After `get(data)`, position increases by the exact length of `data` and typically reaches limit. For large data, avoid allocating arrays of unbounded `remaining()` size if the sender controls the size; process in chunks and enforce capacity limits.
 
-## 3. Những thao tác chuyển trạng thái dễ nhầm
+## 3. Easily Confused State-Transition Operations
 
-| Thao tác | Position mới | Limit mới | Có di chuyển byte không? | Sử dụng khi |
+| Operation | New position | New limit | Does it move bytes? | When to use |
 | --- | --- | --- | --- | --- |
-| `flip()` | 0 | Position trước thao tác | Không | Đã `put`/channel-read xong một đợt, cần `get`/channel-write. |
-| `clear()` | 0 | Capacity | Không | Dữ liệu cũ đã xử lý xong hoặc có thể bỏ, muốn ghi lại từ đầu. |
-| `rewind()` | 0 | Giữ nguyên limit | Không | Muốn đọc lại cùng cửa sổ đã xác định. |
-| `compact()` của `ByteBuffer` | Số phần tử còn lại trước compact | Capacity | **Có**, chuyển phần chưa tiêu thụ về đầu | Cần giữ dữ liệu chưa đọc/chưa gửi để ghi bổ sung. |
-| `position(n)` | n | Giữ limit | Không | Di chuyển con trỏ trong cửa sổ hợp lệ. |
-| `limit(n)` | Không quá n; nếu position cũ > n thì hạ xuống n | n | Không | Thu hẹp/mở cửa sổ hợp lệ trong capacity. |
+| `flip()` | 0 | Previous position | No | Done with a batch of `put`/channel-read, ready to `get`/channel-write. |
+| `clear()` | 0 | Capacity | No | Old data is processed or disposable; want to write again from the start. |
+| `rewind()` | 0 | Keeps current limit | No | Want to re-read the same established window. |
+| `ByteBuffer.compact()` | Remaining element count before compact | Capacity | **Yes**, shifts unconsumed bytes to the start | Need to preserve unread/unsent data while appending more writes. |
+| `position(n)` | n | Keeps limit | No | Move cursor within valid window. |
+| `limit(n)` | At most n; if old position > n, reduced to n | n | No | Shrink or expand valid window within capacity. |
 
-Cả `flip`, `clear`, `rewind` và `compact` đều làm mark đã đặt mất hiệu lực. **`clear()` không xóa byte khỏi bộ nhớ**, cũng không phải thao tác bảo mật để xóa dữ liệu nhạy cảm; nó chỉ đổi con trỏ và giới hạn.
+`flip`, `clear`, `rewind`, and `compact` all discard any existing mark. **`clear()` does not zero out bytes in memory**, nor is it a security operation to wipe sensitive data; it only resets the cursor and limit.
 
-Ví dụ sau khi viết `ABCDE` và đọc `AB`:
+Example after writing `ABCDE` and reading `AB`:
 
 ~~~text
-Trước compact:
+Before compact:
 buffer:  A  B | C  D  E | ?  ?  ?
 position=2, limit=5, capacity=8, remaining=3
 
-Sau compact:
-buffer:  C  D  E | (vùng có thể ghi tiếp)
+After compact:
+buffer:  C  D  E | (region available for further writes)
 position=3, limit=8, capacity=8, remaining=5
 
-Sau put('F') rồi flip():
-buffer đọc: C  D  E  F
+After put('F') then flip():
+read buffer: C  D  E  F
 position=0, limit=4, capacity=8, remaining=4
 ~~~
 
-`compact()` giữ **đúng 3 byte chưa đọc** và tạo không gian để ghép thêm dữ liệu. Ngược lại, gọi `clear()` khi còn `CDE` sẽ cho phép ghi đè chúng và có thể làm mất bản tin chưa parse hết.
+`compact()` preserves **exactly the 3 unread bytes** and opens space to append more data. Conversely, calling `clear()` while `CDE` remains allows overwriting them and can lose an incomplete message.
 
-**Quy tắc nhớ:** `put → flip → get → compact/clear → put tiếp`. `compact` chỉ cần khi **còn dữ liệu phải bảo toàn**; nếu đã tiêu thụ hết, `clear` đơn giản hơn. Khi gọi `compact` trên buffer read-only, Java ném `ReadOnlyBufferException`.
+**Rule of thumb:** `put → flip → get → compact/clear → put more`. `compact` is only needed when **remaining data must be preserved**; if everything was consumed, `clear` is simpler. Calling `compact` on a read-only buffer throws `ReadOnlyBufferException`.
 
-## 4. Chương trình Java 11 hoàn chỉnh: mọi con số đều kiểm chứng được
+## 4. Complete Java 11 Program: Every Number Is Verifiable
 
-Chương trình sau kiểm tra trạng thái sau các bước ghi, đọc, compact và tạo view. Không cần Internet, thư viện ngoài hoặc filesystem. Lưu vào file **`BufferRemainingDemo.java`**:
+The following program checks buffer state after writes, reads, compaction, and creating views. It requires no Internet, external libraries, or filesystem access. Save as **`BufferRemainingDemo.java`**:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -189,14 +189,14 @@ public final class BufferRemainingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 11 trở lên, với tệp mã nguồn được lưu UTF-8:
+Compile and run with JDK 11 or later, with the source file saved in UTF-8:
 
 ~~~bash
 javac -encoding UTF-8 BufferRemainingDemo.java
 java BufferRemainingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 new: position=0 limit=8 capacity=8 remaining=8
@@ -214,52 +214,52 @@ slice-bytes=[30, 40, 50]
 original-window: position=2 limit=5 capacity=6 remaining=3
 ~~~
 
-**Lý giải output:**
+**Output explanation:**
 
-1. `new`: tất cả 8 ô còn nằm trong cửa sổ ghi, dù chưa ghi payload.
-2. `put5`: năm byte `ABCDE` được ghi, position tăng lên 5, còn 3 vị trí ghi tiếp.
-3. `flip`: giới hạn được hạ xuống 5; số byte có thể đọc trở thành 5.
-4. `get(first)` lấy hai byte `AB`, position tăng lên 2; ba byte `CDE` chưa đọc.
-5. `compact` dồn `CDE` về index 0..2, đặt position=3, limit=capacity=8.
-6. `putF` ghi tiếp vào index 3; `flip` và `get(rest)` xuất `CDEF`, kết thúc tại position=limit=4.
-7. `ByteBuffer.wrap(source, 2, 3)` **không tạo buffer capacity 3**: capacity vẫn bằng `source.length=6`, position=2, limit=5, remaining=3. `slice()` tạo view của vùng còn lại với position=0, limit=capacity=3, dùng chung byte nhưng con trỏ độc lập. Đọc hết `view` không đổi position của `wrapped`.
+1. `new`: all 8 slots are in the write window, even though no payload has been written yet.
+2. `put5`: five bytes `ABCDE` are written, position advances to 5, leaving 3 slots for further writes.
+3. `flip`: limit drops to 5; readable byte count becomes 5.
+4. `get(first)` reads two bytes `AB`, position advances to 2; three bytes `CDE` remain unread.
+5. `compact` shifts `CDE` to indices 0..2, setting position=3, limit=capacity=8.
+6. `putF` writes at index 3; `flip` and `get(rest)` output `CDEF`, finishing at position=limit=4.
+7. `ByteBuffer.wrap(source, 2, 3)` **does not create a buffer of capacity 3**: capacity remains `source.length=6`, with position=2, limit=5, remaining=3. `slice()` creates a view of the remaining region with position=0, limit=capacity=3, sharing bytes with independent cursors. Consuming `view` does not change `wrapped`'s position.
 
-Không suy từ `Arrays.toString(source)` hay `ByteBuffer.toString()` rằng tất cả byte trong backing array đều là payload đã xác thực; chúng có thể chứa byte cũ ngoài giới hạn hiện tại.
+Do not infer from `Arrays.toString(source)` or `ByteBuffer.toString()` that every byte in the backing array is validated payload; it may contain stale bytes outside the current bounds.
 
-## 5. get/put tương đối, tuyệt đối và lỗi ranh giới
+## 5. Relative vs. Absolute get/put and Boundary Errors
 
-`ByteBuffer` có hai loại truy cập:
+`ByteBuffer` has two access modes:
 
-- **Relative**: `get()`, `put(byte)`, `get(byte[])`, `put(byte[])` và các dạng với offset/length tác động từ **position hiện tại**, sau đó tăng position theo số phần tử chuyển.
-- **Absolute**: `get(index)`, `put(index, byte)`, `getInt(index)`... truy cập theo index, **không thay đổi position**. Index phải nằm trong phạm vi hợp lệ so với limit, không chỉ capacity.
+- **Relative**: `get()`, `put(byte)`, `get(byte[])`, `put(byte[])`, and offset/length variants operate starting at the **current position**, then advance position by the number of elements transferred.
+- **Absolute**: `get(index)`, `put(index, byte)`, `getInt(index)`... access by index and **do not change position**. The index must lie within the valid range relative to limit, not merely capacity.
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuffer b = ByteBuffer.wrap(new byte[]{10, 20, 30});
-System.out.println(b.get(1));        // 20, position vẫn 0.
-System.out.println(b.get());         // 10, position thành 1.
+System.out.println(b.get(1));        // 20, position remains 0.
+System.out.println(b.get());         // 10, position becomes 1.
 System.out.println(b.remaining());   // 2.
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.nio.ByteBuffer`.
+This is an **illustrative snippet**, requiring `import java.nio.ByteBuffer`.
 
-Nếu muốn đọc một `int` 4 byte bằng `getInt()`, kiểm tra `remaining() >= Integer.BYTES`. `getInt()` di chuyển position lên 4 byte, và cách giải thích số phụ thuộc `ByteOrder` (mặc định của byte buffer là big-endian; có thể chọn little-endian qua `order(ByteOrder.LITTLE_ENDIAN)`). Ngay cả khi `capacity() >= 4`, nếu `remaining() < 4` thì không đủ dữ liệu cho lần đọc.
+To read a 4-byte `int` with `getInt()`, check `remaining() >= Integer.BYTES`. `getInt()` advances position by 4 bytes, and numeric interpretation depends on `ByteOrder` (default for byte buffers is big-endian; little-endian can be selected via `order(ByteOrder.LITTLE_ENDIAN)`). Even if `capacity() >= 4`, if `remaining() < 4` there is not enough data for the read.
 
-Những exception cần hiểu:
+Exceptions to understand:
 
-| Exception | Khi nào xuất hiện |
+| Exception | When it occurs |
 | --- | --- |
-| `BufferUnderflowException` | `get` tương đối yêu cầu nhiều phần tử hơn `remaining`. |
-| `BufferOverflowException` | `put` tương đối cần nhiều ô hơn `remaining`. |
-| `IndexOutOfBoundsException` | Index, offset hoặc length không hợp lệ ở thao tác tuyệt đối/bulk. |
-| `ReadOnlyBufferException` | Ghi/compact trên buffer chỉ đọc. |
-| `InvalidMarkException` | `reset()` khi chưa có mark hiệu lực. |
-| `IllegalArgumentException` | Đặt position/limit không hợp lệ. |
+| `BufferUnderflowException` | Relative `get` requests more elements than `remaining`. |
+| `BufferOverflowException` | Relative `put` requires more slots than `remaining`. |
+| `IndexOutOfBoundsException` | Invalid index, offset, or length in absolute/bulk operations. |
+| `ReadOnlyBufferException` | Write/compact attempted on a read-only buffer. |
+| `InvalidMarkException` | `reset()` called when no valid mark exists. |
+| `IllegalArgumentException` | Invalid position/limit specified. |
 
-Một `put` số lượng lớn vào buffer không đủ chỗ thường thất bại thay vì tự tăng capacity. Khi cần dữ liệu lớn hơn, chọn buffer đủ kích thước, phân nhỏ chunk hoặc thiết kế pooling/streaming, thay vì mong ByteBuffer tự giãn.
+A bulk `put` into a buffer without enough room fails rather than auto-expanding capacity. When larger data is needed, size the buffer appropriately, split into chunks, or design pooling/streaming instead of expecting `ByteBuffer` to grow dynamically.
 
-### 5.1. Giới hạn của mảng đích
+### 5.1. Destination array bounds
 
 ~~~java
 byte[] destination = new byte[16];
@@ -267,32 +267,32 @@ int count = Math.min(buffer.remaining(), destination.length);
 buffer.get(destination, 0, count);
 ~~~
 
-Đây là đoạn minh họa với `buffer` đã ở chế độ đọc. `get(destination, 0, count)` chỉ đọc `count` byte và tăng position tương ứng. Nếu `count=0`, không có dữ liệu được lấy ra. Ở chiều ngược lại, `buffer.put(source, offset, count)` cũng phải bảo đảm đủ `remaining()` trong cửa sổ ghi.
+This is an illustrative snippet with `buffer` already in read mode. `get(destination, 0, count)` reads only `count` bytes and advances position accordingly. If `count=0`, no data is extracted. In the reverse direction, `buffer.put(source, offset, count)` must likewise ensure sufficient `remaining()` space in the write window.
 
-**Không dùng `buffer.array()` để tiết kiệm một lời gọi `get` khi chưa rõ trạng thái**: mảng có thể lớn hơn cửa sổ hợp lệ; buffer direct hoặc read-only có thể không cho truy cập backing array. Với buffer slice, offset tới array không nhất thiết bằng index trong view. Dùng `get`/`put` hoặc kiểm tra `hasArray()` và `arrayOffset()` khi thật sự cần tối ưu.
+**Do not reach for `buffer.array()` to save a `get` call when state is unclear**: the array may be larger than the active window; direct or read-only buffers may deny backing-array access. For sliced buffers, the offset into the array need not match the view's index. Use `get`/`put`, or check `hasArray()` and `arrayOffset()` when optimization is genuinely required.
 
-### 5.2. mark/reset để thử parse một phần
+### 5.2. mark/reset to attempt a partial parse
 
 ~~~java
 buffer.mark();
 if (buffer.remaining() >= 4) {
     int length = buffer.getInt();
-    // Dùng length sau khi kiểm tra giới hạn nghiệp vụ.
+    // Use length after validating business bounds.
 } else {
     buffer.reset();
-    // Chờ dữ liệu bổ sung rồi parse tiếp.
+    // Wait for additional data before parsing again.
 }
 ~~~
 
-Đây là **đoạn minh họa** với `buffer` ở chế độ đọc; giả sử khi thiếu 4 byte bạn muốn giữ position để thử lại. Trong ví dụ, vì không gọi `get` khi thiếu 4 byte nên `reset` không bắt buộc, nhưng vẫn minh họa khả năng phục hồi vị trí. Với parser thực sự đã đọc một phần header, mark/reset giúp đưa position về đầu phần chưa đủ, sau đó `compact` giữ phần đó lại. Đừng để nguồn cung cấp `length` chưa tin cậy quyết định phân bổ bộ nhớ vô hạn.
+This is an **illustrative snippet** with `buffer` in read mode, assuming that when fewer than 4 bytes are available you want to preserve position to retry later. In the example, because `get` is not called when fewer than 4 bytes exist, `reset` is not strictly required, yet it illustrates position restoration. For a real parser that already consumed part of a header, mark/reset returns position to the start of the incomplete frame, and `compact` preserves it. Never let an untrusted `length` drive unbounded memory allocation.
 
-Khi gọi `clear`, `flip`, `rewind`, `compact` hoặc thay đổi position/limit làm mất mark, đừng dựa vào `reset` để “khôi phục” trạng thái trước đó; cần tự bảo quản các ranh giới nghiệp vụ nếu cần.
+Calling `clear`, `flip`, `rewind`, `compact`, or changing position/limit discards the mark, so do not rely on `reset` to "restore" prior state afterward; track business boundaries explicitly if needed.
 
-## 6. FileChannel và SocketChannel: đọc/ghi một lần không chắc là đủ
+## 6. FileChannel and SocketChannel: One Read/Write May Not Be Enough
 
-Một kênh Java NIO sử dụng buffer tại **position hiện tại**. `channel.read(buffer)` có thể đọc một phần rồi trả số byte thực tế `n` (hoặc -1 khi hết luồng theo ngữ cảnh); `channel.write(buffer)` có thể ghi ít hơn `remaining()` ban đầu. Phải dùng giá trị trả về, position và limit để điều khiển vòng lặp.
+A Java NIO channel uses a buffer at its **current position**. `channel.read(buffer)` may perform a partial read and return the actual byte count `n` (or -1 at stream end depending on context); `channel.write(buffer)` may write fewer bytes than initial `remaining()`. You must use the return value, position, and limit to drive loops.
 
-### 6.1. Đọc từ FileChannel vào ByteBuffer
+### 6.1. Reading from FileChannel into ByteBuffer
 
 ~~~java
 try (FileChannel channel =
@@ -304,7 +304,7 @@ try (FileChannel channel =
             break;
         }
         if (n == 0) {
-            continue; // Với channel non-blocking cần chờ readiness thay vì spin.
+            continue; // For non-blocking channels, wait for readiness instead of spinning.
         }
 
         buf.flip();
@@ -317,11 +317,11 @@ try (FileChannel channel =
 }
 ~~~
 
-Đây là **đoạn minh họa**, giả sử `path` là `Path`, `process(byte)` đã định nghĩa và nội dung là **byte stream** có thể xử lý từng byte độc lập; cần import `java.nio.ByteBuffer`, `java.nio.channels.FileChannel`, `java.nio.file.StandardOpenOption` và `java.io.IOException`. Ở đây mọi byte sau `flip` đều được tiêu thụ, nên `clear` là hợp lý. Với kênh non-blocking, đọc trả 0 có thể nghĩa là tạm chưa có dữ liệu: tích hợp `Selector`/cơ chế chờ phù hợp, không busy-spin.
+This is an **illustrative snippet**, assuming `path` is a `Path`, `process(byte)` is defined, and the content is a **byte stream** processable one byte at a time; it requires importing `java.nio.ByteBuffer`, `java.nio.channels.FileChannel`, `java.nio.file.StandardOpenOption`, and `java.io.IOException`. Here every byte after `flip` is consumed, so `clear` is appropriate. With non-blocking channels, reading 0 can mean no data is currently available: integrate a `Selector`/appropriate readiness mechanism rather than busy-spinning.
 
-**Nếu mỗi bản tin có độ dài hoặc header và chưa đủ byte để parse trọn:** không được tiêu thụ/bỏ dữ liệu còn dở. Sau khi xử lý các frame hoàn chỉnh, để position chỉ tới đầu phần chưa hoàn chỉnh, rồi `compact`. Phần chưa đọc chuyển về đầu buffer, lần `channel.read` tiếp theo nối dữ liệu vào sau nó. Dùng `clear` ở đây có thể phá header đang đọc dở.
+**If each message has a length or header and lacks enough bytes to parse completely:** do not consume or discard the partial data. After processing complete frames, leave position pointing to the start of the incomplete portion, then call `compact`. Unread bytes shift to the start of the buffer, and the next `channel.read` appends after them. Calling `clear` here would destroy the partially read header.
 
-### 6.2. Ghi ra FileChannel phải xét partial write
+### 6.2. Writing to FileChannel must account for partial writes
 
 ~~~java
 try (FileChannel channel = FileChannel.open(
@@ -336,52 +336,52 @@ try (FileChannel channel = FileChannel.open(
 }
 ~~~
 
-Đây là **đoạn minh họa** với `path` kiểu `Path` và quyền ghi hợp lệ; cần import `FileChannel`, `ByteBuffer`, `StandardOpenOption`, `StandardCharsets` và xử lý `IOException`. `StandardCharsets.UTF_8.encode` tạo ByteBuffer ở trạng thái **sẵn sàng đọc**, nên **không gọi `flip()` thêm**. Vòng lặp chạy cho đến khi source.remaining() == 0; nếu chỉ gọi `write` một lần và giả định ghi hết, tệp có thể thiếu byte.
+This is an **illustrative snippet** given a `Path` `path` with valid write permissions; it requires importing `FileChannel`, `ByteBuffer`, `StandardOpenOption`, `StandardCharsets`, and handling `IOException`. `StandardCharsets.UTF_8.encode` returns a `ByteBuffer` already in **read mode**, so **do not call `flip()` again**. The loop runs until `source.remaining() == 0`; calling `write` once and assuming everything was written can leave the file missing bytes.
 
-Với `SocketChannel` non-blocking, `write` có thể trả 0; không tạo vòng lặp nóng chiếm CPU. Đăng ký quan tâm `OP_WRITE`/readiness và quản lý buffer qua các lần gửi. Với ứng dụng HTTP thông thường, ưu tiên client/framework được duy trì để quản lý nhiều chi tiết I/O thấp tầng; học ByteBuffer vẫn hữu ích khi phân tích hiệu năng, framing và lỗi dữ liệu.
+With a non-blocking `SocketChannel`, `write` can return 0; do not create a hot loop burning CPU. Register interest in `OP_WRITE`/readiness and manage the buffer across sends. For typical HTTP applications, prefer maintained clients/frameworks to handle low-level I/O details; learning `ByteBuffer` remains valuable when analyzing performance, framing, and data bugs.
 
-**Cảnh báo quan trọng:** các snippet trên làm việc với byte, không tự phân định ký tự UTF-8. Nếu một tiếng Việt/emoji bị chia giữa hai lần `read`, từng byte hoặc từng chunk có thể không phải một chuỗi hợp lệ độc lập; cần giữ byte còn dở hoặc dùng `CharsetDecoder` với trạng thái đúng.
+**Important warning:** these snippets work with raw bytes and do not automatically delimit UTF-8 characters. If a Vietnamese character or emoji is split across two `read` calls, individual bytes or chunks may not form a valid standalone string; retain incomplete bytes or use a stateful `CharsetDecoder`.
 
-## 7. Slice, duplicate, read-only và phần dữ liệu còn lại
+## 7. Slice, duplicate, read-only, and Remaining Data
 
-`ByteBuffer.wrap(array)` bọc mảng có sẵn, không sao chép nội dung. `wrap(array, offset, length)` đặt **position=offset**, **limit=offset+length**, còn **capacity=array.length**. Nó **không** có nghĩa buffer mới bắt đầu ở position 0 với capacity bằng length; xem `wrap-window` trong ví dụ hoàn chỉnh.
+`ByteBuffer.wrap(array)` wraps an existing array without copying its content. `wrap(array, offset, length)` sets **position=offset**, **limit=offset+length**, and **capacity=array.length**. It does **not** mean the new buffer starts at position 0 with capacity equal to length; see `wrap-window` in the complete example.
 
-`slice()` trên Java 11 tạo một view từ **position hiện tại đến limit**: position mới 0, limit=capacity mới bằng remaining của buffer gốc. Hai buffer **dùng chung byte**, nhưng position, limit và mark độc lập. Vì vậy:
+`slice()` in Java 11 creates a view from **current position to limit**: new position is 0, new limit=capacity equals the original buffer's remaining. Both buffers **share bytes**, while position, limit, and mark are independent. Therefore:
 
-- `slice.get()` tăng position của slice; **không tự tăng** position của buffer gốc.
-- Sửa nội dung thông qua slice có thể đổi byte mà buffer gốc nhìn thấy; đây không phải deep copy.
-- Nếu cần gửi view cho một consumer bất đồng bộ, phải quản lý vòng đời dữ liệu; producer không được tái sử dụng backing storage trước khi consumer xử lý xong.
-- `duplicate()` cũng dùng chung nội dung, có cửa sổ trạng thái độc lập và ban đầu sao chép position/limit; không được hiểu là clone dữ liệu.
-- `asReadOnlyBuffer()` chỉ cấm sửa **thông qua view chỉ đọc**, không bảo vệ khỏi thay đổi qua view khác cùng backing storage. Position/limit của view chỉ đọc vẫn đổi được.
+- `slice.get()` advances the slice's position; it **does not automatically advance** the original buffer's position.
+- Modifying content via the slice changes the bytes seen by the original buffer; this is not a deep copy.
+- If passing a view to an asynchronous consumer, manage data lifetimes; the producer must not reuse backing storage before the consumer finishes.
+- `duplicate()` also shares content, with an independent state window initially copying position/limit; do not mistake it for cloning data.
+- `asReadOnlyBuffer()` only forbids modification **through that read-only view**, not through other views sharing the same backing storage. The read-only view's position/limit can still change.
 
-Những view và buffer nói chung **không được bảo đảm thread-safe**. Không đưa cùng buffer đang biến đổi position vào hai thread đồng thời nếu thiếu cơ chế đồng bộ/ownership rõ ràng.
+Buffers and views in general **are not guaranteed thread-safe**. Do not pass the same buffer with mutating position across two threads concurrently without clear synchronization or ownership.
 
-Một cách an toàn khi muốn gửi đúng vùng còn lại mà không làm dịch chuyển buffer gốc:
+A safe pattern to pass just the remaining region without advancing the original buffer:
 
 ~~~java
 ByteBuffer window = original.slice();
 consumer.accept(window);
 ~~~
 
-Đây là đoạn minh họa với `original` đã ở chế độ đọc và `consumer` nhận `ByteBuffer`; việc consumer có thể giữ view bao lâu phải được thỏa thuận. Nếu cần cô lập nội dung trước khi chuyển cho thread khác, tạo bản sao dữ liệu có giới hạn thay vì giả định `slice()` đã copy byte.
+This is an illustrative snippet with `original` in read mode and `consumer` accepting a `ByteBuffer`; how long the consumer may retain the view must be agreed upon. If isolation is needed before handing off to another thread, make a bounded copy instead of assuming `slice()` copied the bytes.
 
-## 8. Kết nối với nén GZIP: số byte thực tế luôn quan trọng
+## 8. Connecting to GZIP Compression: Actual Byte Count Always Matters
 
-Các lớp `java.util.zip.GZIPOutputStream` và `GZIPInputStream` vẫn là API tiêu chuẩn trên Java 11 để ghi và đọc định dạng GZIP. `GZIPInputStream.read(byte[])` trả số byte **đã giải nén** thực sự đưa vào mảng trong lượt đọc, hoặc -1 khi hết; không bảo đảm lấp đầy mảng. Đây là nơi khái niệm position/limit/remaining giúp xử lý đúng chỉ phần dữ liệu hợp lệ.
+`java.util.zip.GZIPOutputStream` and `GZIPInputStream` remain standard APIs in Java 11 for writing and reading the GZIP format. `GZIPInputStream.read(byte[])` returns the actual number of **decompressed** bytes placed into the array in that read, or -1 at end of stream; it does not guarantee filling the array. This is where position/limit/remaining helps process only the valid portion.
 
-Giả sử một mảng tái sử dụng dài 4096 byte nhưng `read` chỉ trả `n=137`. Chỉ các byte trong `[0,137)` là phần hợp lệ mới nhận ở lượt đó; phần còn lại có thể chứa dữ liệu cũ. Nếu đóng gói vào `ByteBuffer.wrap(chunk, 0, n)` thì:
+Suppose a reusable array is 4096 bytes long, but `read` returns `n=137`. Only bytes in `[0,137)` are newly received valid data from that call; the rest may hold stale data. Wrapping it via `ByteBuffer.wrap(chunk, 0, n)` gives:
 
 ~~~text
 position=0, limit=137, capacity=4096, remaining=137
 ~~~
 
-Sau `get(new byte[remaining])`, chỉ 137 byte được chuyển tiếp. Nếu lấy `chunk.length` hoặc `capacity()` làm độ dài payload sẽ thêm byte rác, làm hỏng tệp/chuỗi sau giải nén.
+After `get(new byte[remaining])`, only 137 bytes are forwarded. Using `chunk.length` or `capacity()` as the payload length would append garbage bytes, corrupting the decompressed file or string.
 
-**GZIP không tự biến ByteBuffer thành một “buffer nén”.** GZIP stream xử lý định dạng nén; ByteBuffer/byte array kiểm soát **cửa sổ byte** được trao giữa các bước. Số byte nén và số byte đã giải nén khác nhau và không có quan hệ một-một theo các chunk.
+**GZIP does not automatically turn a ByteBuffer into a "compressed buffer".** GZIP streams handle the compression format; ByteBuffer/byte arrays control the **byte window** passed between steps. Compressed byte counts and decompressed byte counts differ and have no one-to-one chunk correspondence.
 
-### 8.1. Chương trình Java 11 GZIP có xử lý partial chunk
+### 8.1. Java 11 GZIP program handling partial chunks
 
-Lưu file **`GzipRemainingDemo.java`**:
+Save file **`GzipRemainingDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -426,93 +426,93 @@ public final class GzipRemainingDemo {
 }
 ~~~
 
-Lệnh biên dịch/chạy:
+Compile/run commands:
 
 ~~~bash
 javac -encoding UTF-8 GzipRemainingDemo.java
 java GzipRemainingDemo
 ~~~
 
-**Stdout chính xác** khi chương trình chạy thành công trong môi trường xuất Unicode chuẩn:
+**Exact stdout** when the program runs successfully in a standard Unicode output environment:
 
 ~~~text
 roundtrip=Xin chào Java 11
 equal=true
 ~~~
 
-**Các điểm quan trọng:**
+**Key points:**
 
-1. `GZIPOutputStream` phải được **đóng** trước khi lấy dữ liệu nén hoàn chỉnh; thao tác đóng hoàn tất phần cuối luồng GZIP. `ByteArrayOutputStream` giữ byte nén của ví dụ nhỏ.
-2. Mỗi lần `GZIPInputStream.read(reusable)` trả `n`, chỉ dùng đúng `n` byte. `wrap(reusable, 0, n)` đặt cửa sổ [0,n), `remaining()==n`, và `get(part)` không sao chép phần cũ ngoài limit.
-3. Một ký tự UTF-8 có thể bị chia giữa hai chunk 5 byte. Ví dụ **thu thập lại toàn bộ byte trước rồi mới tạo String** nên không cắt hỏng ký tự. Với dữ liệu lớn, dùng `InputStreamReader` hoặc `CharsetDecoder` dạng streaming để giữ trạng thái giải mã giữa các chunk.
-4. Ví dụ dùng bộ nhớ để đơn giản hóa demo. **Trong production, giới hạn tổng byte giải nén** và thời gian/tài nguyên; tệp nén nhỏ có thể mở rộng thành lượng dữ liệu rất lớn (“decompression bomb”). Ghi kết quả ra sink có kiểm soát thay vì gom mọi byte trong RAM.
-5. GZIP hỏng/truncated có thể gây `ZipException`/`IOException`. Đừng coi một lần `read` ít byte hơn kích thước mảng là lỗi: đó là hiện tượng bình thường. Đừng retry vô hạn khi dữ liệu nén sai định dạng.
+1. `GZIPOutputStream` must be **closed** before extracting complete compressed data; closing writes the GZIP stream trailer. `ByteArrayOutputStream` holds the compressed bytes for this small example.
+2. Each time `GZIPInputStream.read(reusable)` returns `n`, use only `n` bytes. `wrap(reusable, 0, n)` sets window `[0,n)`, `remaining()==n`, and `get(part)` avoids copying stale data past limit.
+3. A UTF-8 character can be split across two 5-byte chunks. The example **collects all bytes before constructing the String**, preventing broken characters. For large data, use `InputStreamReader` or a streaming `CharsetDecoder` to preserve decoding state across chunks.
+4. The example uses memory to simplify the demo. **In production, cap total decompressed bytes** and time/resources; a tiny compressed file can expand into massive data (a "decompression bomb"). Write output to a controlled sink rather than accumulating all bytes in RAM.
+5. Corrupt/truncated GZIP can throw `ZipException`/`IOException`. Do not treat a `read` returning fewer bytes than the array size as an error: that is normal behavior. Do not retry indefinitely on malformed compressed data.
 
-### 8.2. Nhận diện lỗi ở ranh giới nén và buffer
+### 8.2. Diagnosing bugs at compression and buffer boundaries
 
-| Dấu hiệu | Cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| File giải nén có byte rác cuối mỗi chunk | Có dùng `reusable.length`/capacity thay vì `n`/limit không? |
-| Dữ liệu cuối stream bị thiếu | Có bỏ qua partial final chunk hoặc không đóng GZIPOutputStream? |
-| Trùng một đoạn dữ liệu | Có `rewind` hoặc `compact` sai rồi gửi lại byte đã xử lý không? |
-| Dữ liệu mất ở giữa hai lượt đọc | Có gọi `clear` khi buffer vẫn còn phần frame chưa parse không? |
-| Tiếng Việt trở thành ký tự thay thế | Có decode UTF-8 độc lập từng chunk thay vì giữ decoder state? |
-| Thiếu data nhưng vẫn cố đọc số nguyên/header | Có kiểm tra `remaining() >= số byte cần` không? |
-| Hết bộ nhớ khi giải nén input lạ | Có giới hạn lượng byte giải nén và kích thước record không? |
-| CPU cao khi gửi non-blocking | Có retry trong while khi `write()==0` thay vì chờ readiness không? |
+| Decompressed file has garbage bytes at the end of each chunk | Did you use `reusable.length`/capacity instead of `n`/limit? |
+| End of stream is missing | Did you skip the partial final chunk or forget to close `GZIPOutputStream`? |
+| A segment of data is duplicated | Did you `rewind` or `compact` incorrectly and resend processed bytes? |
+| Data lost between two reads | Did you call `clear` while the buffer still held an unparsed partial frame? |
+| Vietnamese text turns into replacement characters | Did you decode UTF-8 independently per chunk instead of keeping decoder state? |
+| Out of data yet still trying to read integer/header | Did you check `remaining() >= required bytes`? |
+| Out of memory decompressing untrusted input | Did you limit decompressed byte count and record sizes? |
+| High CPU on non-blocking send | Are you retrying in a `while` loop when `write()==0` instead of waiting for readiness? |
 
-## 9. ByteBuffer không đồng nghĩa với backing byte[]
+## 9. ByteBuffer Is Not Synonymous with Backing byte[]
 
-Những cách tạo thường dùng:
+Common creation methods:
 
-| Factory | Đặc điểm | Lưu ý về vùng dữ liệu còn lại |
+| Factory | Characteristics | Notes on remaining data region |
 | --- | --- | --- |
-| `ByteBuffer.allocate(n)` | Heap-backed buffer mới; position=0, limit=capacity=n. | remaining=n ở chế độ ghi. |
-| `ByteBuffer.wrap(bytes)` | Dùng chung mảng có sẵn; position=0, limit=capacity=length. | Cần biết mảng đã chứa bao nhiêu byte hợp lệ. |
-| `ByteBuffer.wrap(bytes, off, len)` | Dùng chung mảng, position=off, limit=off+len, capacity=bytes.length. | remaining=len; không coi offset là arrayOffset. |
-| `ByteBuffer.allocateDirect(n)` | Direct buffer, hữu ích cho một số I/O cần giảm copy. | API position/limit/remaining giống heap buffer; không đương nhiên nhanh hơn. |
-| `buffer.slice()` | View chung nội dung từ position đến limit. | View mới có remaining bằng remaining của buffer gốc tại thời điểm tạo. |
-| `buffer.duplicate()` | View chung nội dung với con trỏ độc lập. | Ban đầu giữ cùng position/limit với buffer gốc. |
+| `ByteBuffer.allocate(n)` | New heap-backed buffer; position=0, limit=capacity=n. | remaining=n in write mode. |
+| `ByteBuffer.wrap(bytes)` | Shares existing array; position=0, limit=capacity=length. | Must know how many valid bytes the array already holds. |
+| `ByteBuffer.wrap(bytes, off, len)` | Shares array, position=off, limit=off+len, capacity=bytes.length. | remaining=len; do not treat offset as arrayOffset. |
+| `ByteBuffer.allocateDirect(n)` | Direct buffer, helpful for some I/O to reduce copies. | position/limit/remaining API is identical to heap buffers; not automatically faster. |
+| `buffer.slice()` | Shared-content view from position to limit. | New view has remaining equal to original buffer's remaining at creation time. |
+| `buffer.duplicate()` | Shared-content view with independent cursors. | Initially keeps the same position/limit as original buffer. |
 
-Direct buffer thường có chi phí tạo/thu hồi cao hơn và có thể sử dụng bộ nhớ ngoài Java heap. Chọn nó khi có **đo hiệu năng** cho tác vụ I/O phù hợp, thay vì chuyển toàn bộ buffer thành direct theo thói quen. Các khái niệm position/limit/remaining **không đổi** giữa direct và heap buffer.
+Direct buffers typically have higher allocation/reclamation costs and may use memory outside the Java heap. Choose them based on **performance measurements** for suitable I/O workloads rather than switching all buffers to direct out of habit. The `position/limit/remaining` concepts **remain unchanged** between direct and heap buffers.
 
-`ByteBuffer` không tự “mở rộng” capacity. Với giao thức nhiều bản tin, phải thiết kế hạn mức, pool/lifetime hoặc luồng chuyển dữ liệu, đặc biệt khi phía gửi có thể cung cấp length không tin cậy. Tránh phân bổ `byte[remaining()]` theo input chưa kiểm tra; với kích thước lớn, truyền dữ liệu theo chunk.
+`ByteBuffer` does not auto-grow capacity. For multi-message protocols, design quotas, pooling/lifetimes, or streaming pipelines, especially when the sender can supply untrusted lengths. Avoid allocating `byte[remaining()]` from unvalidated input; for large sizes, transfer data in chunks.
 
-## 10. Những sai lầm phổ biến
+## 10. Common Mistakes
 
-1. **Quên `flip()` sau `put`:** đọc từ phần chưa ghi hoặc gặp underflow; phải đưa limit về cuối payload đã ghi trước khi dùng `get`.
-2. **Gọi `flip()` hai lần liên tiếp:** lần thứ hai lấy position=0 làm limit, tạo cửa sổ rỗng. Hãy kiểm tra trạng thái trước khi chuyển chế độ.
-3. **Dùng `clear()` khi còn byte chưa xử lý:** dữ liệu còn lại có thể bị ghi đè; chọn `compact()` nếu cần giữ phần chưa đọc.
-4. **Tưởng `clear()` xóa dữ liệu:** nội dung cũ vẫn có thể nằm trong backing storage; không dùng `clear` để xóa bí mật.
-5. **Dùng `capacity()` làm số byte hiện có:** dễ gửi byte rác hoặc gặp underflow; dùng `remaining()` trong chế độ đọc.
-6. **Dùng `remaining()` trong chế độ ghi để báo “payload size”:** đây là chỗ trống còn ghi được, không phải lượng đã ghi.
-7. **Chỉ gọi `channel.write` một lần:** partial write có thể khiến payload bị cắt; phải dùng loop/quản lý readiness.
-8. **Gửi cả mảng tái sử dụng sau `read`:** phần chưa được ghi mới có thể chứa byte của chunk trước; chỉ chuyển đúng `n` byte.
-9. **Đọc một message/header khi `remaining()` chưa đủ:** phải chờ thêm dữ liệu hoặc thiết kế parser xử lý từng phần.
-10. **Đọc byte như ký tự UTF-8 độc lập:** ký tự nhiều byte có thể bị cắt giữa hai chunk; dùng decoder streaming hoặc ghép byte đúng.
-11. **Coi `slice/duplicate` là bản sao độc lập:** backing bytes vẫn được chia sẻ, dễ phát sinh race hoặc thay đổi dữ liệu ngoài dự kiến.
-12. **Dùng `buffer.array()` trên direct/read-only:** có thể không hỗ trợ; nên dùng thao tác `get/put` hoặc kiểm tra `hasArray`.
-13. **Dùng cùng một buffer đồng thời ở nhiều thread không phối hợp:** thay đổi position/limit bị tranh chấp; áp dụng ownership và đồng bộ.
-14. **Giải nén không giới hạn:** compressed input nhỏ có thể tạo uncompressed output cực lớn; đặt budget tài nguyên.
+1. **Forgetting `flip()` after `put`:** reads unwritten regions or hits underflow; move limit to the end of written payload before calling `get`.
+2. **Calling `flip()` twice in a row:** the second call sets limit to position=0, creating an empty window. Check state before switching modes.
+3. **Using `clear()` when unprocessed bytes remain:** remaining data can be overwritten; use `compact()` if unread bytes must be preserved.
+4. **Assuming `clear()` erases data:** old content can still sit in backing storage; do not use `clear` to scrub secrets.
+5. **Using `capacity()` as available byte count:** risks sending garbage bytes or underflow; use `remaining()` in read mode.
+6. **Using `remaining()` in write mode to report "payload size":** that is remaining writable space, not the amount written.
+7. **Calling `channel.write` only once:** partial writes can truncate the payload; use a loop/readiness handling.
+8. **Forwarding the whole reusable array after `read`:** unwritten tail slots may contain bytes from an earlier chunk; forward only `n` bytes.
+9. **Reading a message/header when `remaining()` is insufficient:** wait for more data or design an incremental parser.
+10. **Decoding bytes as standalone UTF-8 characters:** multi-byte characters can be split across chunks; use a streaming decoder or reassemble bytes properly.
+11. **Treating `slice/duplicate` as independent copies:** backing bytes are still shared, causing races or unexpected mutations.
+12. **Calling `buffer.array()` on direct/read-only buffers:** may be unsupported; use `get/put` operations or check `hasArray`.
+13. **Using the same buffer concurrently across threads without coordination:** position/limit mutations race; enforce ownership and synchronization.
+14. **Unbounded decompression:** small compressed input can produce huge uncompressed output; set resource budgets.
 
-## 11. Kiểm thử hành vi position, limit và remaining
+## 11. Testing position, limit, and remaining Behavior
 
-Ngoài việc xem stdout, bạn có thể viết unit tests theo những bất biến và trường hợp biên:
+Beyond inspecting stdout, you can write unit tests targeting these invariants and edge cases:
 
-| Case | Thiết lập | Điều cần khẳng định |
+| Case | Setup | Assertion |
 | --- | --- | --- |
-| Buffer mới | `allocate(8)` | position=0, limit=8, capacity=8, remaining=8. |
-| Ghi 5 byte | `put(new byte[5])` | position=5, limit=8, remaining=3. |
-| Chuyển đọc | `flip()` | position=0, limit=5, remaining=5. |
-| Đọc một phần | `get(new byte[2])` | position=2, remaining=3, dữ liệu chưa đọc là 3 byte. |
-| Bảo toàn còn lại | `compact()` | position=3, limit=8, byte chưa đọc giữ nguyên thứ tự. |
-| Đọc hết | `get(new byte[remaining])` | position=limit, hasRemaining=false. |
-| Không đủ dữ liệu | `getInt()` khi remaining<4 | `BufferUnderflowException`. |
-| Không đủ chỗ ghi | `put` vượt remaining | `BufferOverflowException`. |
-| View | `slice()` sau đặt position/limit | remaining của view bằng remaining gốc, vị trí view độc lập. |
-| Chunk cuối | GZIP read trả n<array.length | Chỉ n byte được chuyển tiếp, không có byte rác. |
+| New buffer | `allocate(8)` | position=0, limit=8, capacity=8, remaining=8. |
+| Write 5 bytes | `put(new byte[5])` | position=5, limit=8, remaining=3. |
+| Switch to read | `flip()` | position=0, limit=5, remaining=5. |
+| Partial read | `get(new byte[2])` | position=2, remaining=3, unread data is 3 bytes. |
+| Preserve remainder | `compact()` | position=3, limit=8, unread bytes keep their order. |
+| Read completely | `get(new byte[remaining])` | position=limit, hasRemaining=false. |
+| Insufficient data | `getInt()` when remaining<4 | `BufferUnderflowException`. |
+| Insufficient write space | `put` exceeding remaining | `BufferOverflowException`. |
+| View | `slice()` after setting position/limit | view remaining equals original remaining, view cursor is independent. |
+| Final chunk | GZIP read returns n<array.length | Only n bytes forwarded, no garbage bytes. |
 
-Nếu đã dùng JUnit Jupiter bản tương thích JDK 11, ví dụ test sau có thể đặt trong `BufferRemainingTest.java` (phải cấu hình JUnit trong Maven/Gradle; nó không nằm sẵn trong JDK):
+If using a JDK 11-compatible version of JUnit Jupiter, the following test can be placed in `BufferRemainingTest.java` (JUnit must be configured in Maven/Gradle; it is not bundled in the JDK):
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -549,45 +549,45 @@ class BufferRemainingTest {
 }
 ~~~
 
-Test đầu chứng minh byte 2 và 3 được giữ sau compact, test sau chứng minh slice có con trỏ độc lập. Chúng kiểm tra hành vi API quan sát được, không mô phỏng lại nội bộ ByteBuffer.
+The first test proves bytes 2 and 3 are preserved after `compact`, and the second proves `slice` has an independent cursor. They verify observable API behavior without mimicking `ByteBuffer` internals.
 
-Đối với I/O thật, bổ sung integration test với file/channel và đầu vào cắt ở **mọi vị trí chia chunk**, nhất là giữa header và payload hoặc giữa các byte của một ký tự UTF-8. Dùng dữ liệu nhỏ để xác thực tính đúng đắn trước khi tối ưu bằng direct buffers hoặc buffer pooling.
+For real I/O, add integration tests with files/channels and inputs split at **every chunk boundary**, especially between header and payload or between bytes of a UTF-8 character. Use small test data to verify correctness before optimizing with direct buffers or buffer pooling.
 
-## 12. Cách chẩn đoán lỗi trong ứng dụng
+## 12. Diagnosing Bugs in Applications
 
-Khi nghi dữ liệu bị thiếu/trùng/nhòe ở một pipeline NIO hoặc giải nén:
+When suspecting missing, duplicated, or garbled data in an NIO or decompression pipeline:
 
-1. Ghi nhận tại từng ranh giới **`position, limit, capacity, remaining`**, thao tác chuẩn bị chạy, kết quả `read/write` trả bao nhiêu byte và tổng byte đã xử lý.
-2. Xác minh **chế độ** hiện tại: vừa `put` xong đã `flip` chưa? Sau `get` đã `compact` hay `clear`? Có khả năng `flip` hai lần không?
-3. Đối chiếu **byte count**, không dựa vào kích thước array/buffer: tổng số byte đã gửi phải khớp tổng byte dữ liệu hợp lệ được tạo; sau giải nén so với số byte expected khi có thể.
-4. Với parser, xem **ranh giới frame**: có giữ header không đủ hoặc payload chưa đọc hết cho lượt kế tiếp không?
-5. Với UTF-8, giữ trạng thái decoder hoặc tái ghép byte rồi decode; không “sửa” lỗi bằng cách bỏ byte chưa đủ.
-6. Với GZIP, xác nhận stream đã đóng/flush phù hợp, dữ liệu đầu vào không corrupt và giới hạn output; phân biệt lỗi định dạng nén với lỗi buffer.
-7. Với concurrent I/O, xác định ai sở hữu buffer và bao lâu; view chung dữ liệu có bị producer tái sử dụng trước khi consumer hoàn tất không?
-8. Viết test tái hiện với chunk kích thước 1, 2, 3, 5... để bộc lộ giả định sai về kích thước read/write.
+1. Log **`position, limit, capacity, remaining`**, the upcoming operation, how many bytes `read/write` returned, and cumulative bytes processed at each boundary.
+2. Verify current **mode**: was `flip` called after `put`? After `get`, was `compact` or `clear` used? Could `flip` have been called twice?
+3. Cross-check **byte counts**, not array/buffer sizes: total bytes sent must match total valid bytes generated; after decompression, compare against expected byte count when available.
+4. For parsers, check **frame boundaries**: are incomplete headers or partially read payloads preserved for the next iteration?
+5. For UTF-8, retain decoder state or reassemble bytes before decoding; do not "fix" errors by dropping incomplete bytes.
+6. For GZIP, verify the stream was properly closed/flushed, input is not corrupt, and output is bounded; distinguish compression format errors from buffer errors.
+7. For concurrent I/O, determine who owns the buffer and for how long; could a producer reuse a shared view's data before the consumer finishes?
+8. Write reproduction tests with chunk sizes of 1, 2, 3, 5... to expose false assumptions about read/write sizes.
 
-Không log raw payload hoặc dữ liệu nhạy cảm chỉ để debug; giới hạn số lượng log, dùng request/operation ID khi cần nối chuỗi xử lý. Metrics có thể theo dõi byte input/output, số lỗi parse/giải nén và duration với nhãn cardinality hữu hạn.
+Do not log raw payloads or sensitive data purely for debugging; limit log volume and use request/operation IDs when correlating processing steps. Metrics can track input/output bytes, parse/decompression error counts, and duration with bounded-cardinality labels.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Tính trạng thái:** Buffer capacity 12 đang ở chế độ ghi, position 7, limit 12. Tính remaining. Sau `flip` rồi `get` 3 byte, tính position/limit/remaining mới. **Đáp án đối chiếu:** trước flip remaining=5 ô ghi; sau flip position=0, limit=7, remaining=7 byte đọc; sau 3 byte position=3, limit=7, remaining=4 byte chưa đọc.
+**Exercise 1 — State calculation:** A buffer of capacity 12 is in write mode, position 7, limit 12. Compute remaining. After `flip` then `get` 3 bytes, compute the new position/limit/remaining. **Reference answer:** before flip remaining=5 writable slots; after flip position=0, limit=7, remaining=7 readable bytes; after 3 bytes position=3, limit=7, remaining=4 unread bytes.
 
-**Bài 2 — Chọn thao tác:** Bạn đã nhận 10 byte, parse được 6 byte và còn 4 byte đầu của một frame chưa đủ. Nên dùng `clear()` hay `compact()` trước lượt read kế tiếp? Giải thích vị trí của 4 byte sau thao tác. **Đáp án:** `compact()` giữ 4 byte ở đầu, position=4, limit=capacity; lần ghi tiếp nối sau chúng.
+**Exercise 2 — Operation choice:** You received 10 bytes, parsed 6 bytes, and 4 bytes remain forming the start of an incomplete frame. Should you use `clear()` or `compact()` before the next read? Explain where the 4 bytes end up after the operation. **Answer:** `compact()` keeps the 4 bytes at the front, position=4, limit=capacity; the next write appends after them.
 
-**Bài 3 — Xác định bug:** Trình gửi file nén đọc 8192 byte vào mảng, lượt cuối chỉ nhận 41 byte rồi gửi cả mảng. Nêu nguyên nhân file hỏng và cách sửa bằng `n`/`remaining()`.
+**Exercise 3 — Bug spotting:** A compressed file sender reads into an 8192-byte array; on the last iteration it receives only 41 bytes and sends the entire array. State why the file gets corrupted and how to fix it with `n`/`remaining()`.
 
-**Bài 4 — Debug view:** Với `ByteBuffer.wrap(new byte[]{1,2,3,4,5}, 1, 3)`, tìm capacity, position, limit, remaining; gọi `slice()` thì state của slice ra sao? **Đáp án:** gốc cap=5, pos=1, lim=4, rem=3; slice cap=lim=3, pos=0, rem=3.
+**Exercise 4 — Debugging views:** Given `ByteBuffer.wrap(new byte[]{1,2,3,4,5}, 1, 3)`, find capacity, position, limit, remaining; if `slice()` is called, what is the slice's state? **Answer:** original cap=5, pos=1, lim=4, rem=3; slice cap=lim=3, pos=0, rem=3.
 
-**Bài 5 — Streaming:** Dùng `FileChannel` viết một tệp UTF-8; triển khai vòng lặp `while (buffer.hasRemaining())`. Nêu hành vi cần làm khác khi dùng non-blocking socket write trả 0. Đảm bảo không busy-spin.
+**Exercise 5 — Streaming:** Use `FileChannel` to write a UTF-8 file; implement the `while (buffer.hasRemaining())` loop. Describe what must be done differently when a non-blocking socket write returns 0. Ensure no busy-spin occurs.
 
-**Bài 6 — UTF-8 và GZIP:** Dùng GZIP demo, giảm mảng chunk xuống 1 byte. Quan sát vẫn giải mã đúng **sau khi ghép lại toàn bộ byte**; giải thích vì sao không được `new String(chunk, 0, n, UTF_8)` riêng trên mỗi chunk.
+**Exercise 6 — UTF-8 and GZIP:** Using the GZIP demo, reduce the chunk array size to 1 byte. Observe that it still decodes properly **after reassembling all bytes**; explain why you cannot call `new String(chunk, 0, n, UTF_8)` separately on each chunk.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
-- [Java SE 11 — Buffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/Buffer.html): định nghĩa capacity, limit, position, mark, remaining và các thao tác chuyển trạng thái.
-- [Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): get/put, wrap, slice, duplicate, compact, direct buffer, byte order.
-- [Java SE 11 — FileChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/FileChannel.html): đọc/ghi qua ByteBuffer.
-- [Java SE 11 — GZIPInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html): đọc dữ liệu giải nén và nhận số byte thực tế.
-- [Java SE 11 — GZIPOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPOutputStream.html): ghi luồng GZIP.
+- [Java SE 11 — Buffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/Buffer.html): definitions of capacity, limit, position, mark, remaining, and state transition operations.
+- [Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): get/put, wrap, slice, duplicate, compact, direct buffers, byte order.
+- [Java SE 11 — FileChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/FileChannel.html): reading/writing via ByteBuffer.
+- [Java SE 11 — GZIPInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html): reading decompressed data and receiving actual byte counts.
+- [Java SE 11 — GZIPOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPOutputStream.html): writing GZIP streams.
 
-**Ghi nhớ:** `capacity` cho biết kích thước buffer; `limit` là ranh giới hợp lệ; `position` là vị trí tiếp theo; **`remaining = limit - position`** là lượng còn có thể thao tác trong cửa sổ hiện tại. Khi **đọc**, remaining là số byte chưa tiêu thụ; khi **ghi**, remaining là số ô còn trống. `flip` đổi sang đọc, `compact` giữ dữ liệu chưa xử lý, `clear` bắt đầu ghi mới mà không xóa byte. Trong nén và I/O theo khối, luôn truyền đúng số byte thực tế đã nhận hoặc chưa gửi hết.
+**Takeaway:** `capacity` indicates buffer size; `limit` is the valid boundary; `position` is the next index; **`remaining = limit - position`** is the amount still available to process in the current window. When **reading**, remaining is unread bytes; when **writing**, remaining is free slots. `flip` switches to reading, `compact` preserves unprocessed data, and `clear` starts fresh writes without erasing bytes. In compression and block I/O, always transfer the exact number of bytes actually received or still unsent.

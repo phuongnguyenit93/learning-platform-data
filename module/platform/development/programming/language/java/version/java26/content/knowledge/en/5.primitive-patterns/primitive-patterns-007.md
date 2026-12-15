@@ -1,20 +1,20 @@
-# `switch` với selector nguyên thủy và các nhãn tương thích
+# `switch` with primitive selectors and compatible labels
 
-Java 26 mở rộng `switch` để biểu thức điều khiển có thể mang mọi kiểu nguyên thủy: `byte`, `short`, `char`, `int`, `long`, `float`, `double` và `boolean`. Các kiểu đóng hộp tương ứng (`Byte`, `Short`, `Character`, `Integer`, `Long`, `Float`, `Double`, `Boolean`) cũng được hỗ trợ. Nhờ đó, có thể phân nhánh trực tiếp theo giá trị `long`, số thực hoặc boolean, đồng thời dùng primitive type pattern để kiểm tra một phép chuyển kiểu có giữ nguyên giá trị hay không.
+Java 26 extends `switch` so that the selector expression can have any primitive type: `byte`, `short`, `char`, `int`, `long`, `float`, `double`, and `boolean`. Their corresponding boxed types (`Byte`, `Short`, `Character`, `Integer`, `Long`, `Float`, `Double`, `Boolean`) are also supported. Consequently, you can branch directly on `long`, floating-point, or boolean values, and use primitive type patterns to test whether a type conversion preserves the value.
 
-Phần mở rộng này thuộc **preview feature** Primitive Types in Patterns, `instanceof`, and `switch`: lần preview thứ tư trong Java 26 (JEP 530). Tại ngày 27-11-2026, Java 27 tiếp tục preview lần thứ năm (JEP 532), chưa trở thành tính năng ổn định. Các ví dụ dùng selector `long`, `float`, `double`, `boolean` hoặc primitive type pattern phải biên dịch và chạy với preview được bật. [Java Language Updates 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html) · [Java Language Changes Summary 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html).
+This extension belongs to the **preview feature** Primitive Types in Patterns, `instanceof`, and `switch`: the fourth preview in Java 26 (JEP 530). As of 2026-11-27, Java 27 continues the fifth preview (JEP 532) and it has not yet become a permanent feature. Examples using `long`, `float`, `double`, `boolean` selectors or primitive type patterns must be compiled and run with preview enabled. [Java Language Updates 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html) · [Java Language Changes Summary 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html).
 
-## 1. Phân biệt selector, constant label và pattern label
+## 1. Distinguishing selector, constant labels, and pattern labels
 
-Một `switch` có ba phần cần đọc tách biệt:
+A `switch` has three parts to read separately:
 
-- **Selector expression** là biểu thức trong ngoặc `switch (...)`. Kiểu tĩnh của biểu thức quyết định những nhãn `case` nào tương thích.
-- **Constant label** là nhãn chứa giá trị hằng, ví dụ `case 10L`, `case 1.5f` hoặc `case true`. Nó so sánh selector với giá trị cụ thể.
-- **Pattern label** là nhãn mô tả một kiểu và có thể khai báo biến mẫu, ví dụ `case byte b` hoặc `case long n`. Nó kiểm tra xem giá trị có thể được chuyển chính xác sang kiểu trong pattern hay không; nếu khớp, biến mẫu được khởi tạo bằng giá trị đã chuyển.
+- **Selector expression** is the expression inside `switch (...)`. Its static type determines which `case` labels are compatible.
+- **Constant label** is a label containing a constant value, such as `case 10L`, `case 1.5f`, or `case true`. It compares the selector against a specific value.
+- **Pattern label** is a label describing a type and optionally declaring a pattern variable, such as `case byte b` or `case long n`. It checks whether the value can be converted exactly to the type in the pattern; if it matches, the pattern variable is initialized with the converted value.
 
-Ví dụ, trong `switch (amount)`, `amount` là selector. `case 100L` là constant label, còn `case long n` là pattern label. Hai loại nhãn có quy tắc tương thích khác nhau: constant phải phù hợp với kiểu selector theo assignment compatibility hoặc quy tắc kiểu chính xác của JLS; pattern phải áp dụng được với kiểu selector theo testing conversion.
+For example, in `switch (amount)`, `amount` is the selector. `case 100L` is a constant label, while `case long n` is a pattern label. The two label kinds have different compatibility rules: constants must match the selector type via assignment compatibility or JLS exact-type rules; patterns must be applicable to the selector type via testing conversions.
 
-Java 26 hỗ trợ cả `switch` statement và `switch` expression. Dùng cú pháp mũi tên `->` để mỗi nhánh chạy độc lập, không rơi tiếp sang nhánh kế tiếp:
+Java 26 supports both `switch` statements and `switch` expressions. Use the arrow syntax `->` so that each branch executes independently without falling through to the next branch:
 
 ```java
 String result = switch (statusCode) {
@@ -24,23 +24,23 @@ String result = switch (statusCode) {
 };
 ```
 
-`switch` expression trả về một giá trị; mọi đường đi phải tạo ra giá trị hoặc ném ngoại lệ. `switch` statement dùng để thực hiện hành động. Khi statement là enhanced switch (ví dụ selector mới `long`, `float`, `double`, `boolean`, hoặc có pattern/null label), khối switch cũng phải exhaustive. Vì vậy, hãy kiểm tra tính đầy đủ của các nhánh thay vì giả định statement luôn có thể bỏ sót một giá trị.
+A `switch` expression returns a value; every path must yield a value or throw an exception. A `switch` statement is used to perform actions. When a statement is an enhanced switch (for instance, with the new `long`, `float`, `double`, `boolean` selectors, or with pattern/null labels), the switch block must also be exhaustive. Therefore, verify the completeness of branches rather than assuming a statement can always omit a value.
 
-## 2. Selector nào chấp nhận constant label nào?
+## 2. Which selector accepts which constant labels?
 
-JLS phân biệt nhóm kiểu selector cũ với nhóm được mở rộng trong Java 26:
+The JLS distinguishes the traditional group of selector types from the group added in Java 26:
 
-| Kiểu selector | Constant label tương thích | Ví dụ |
+| Selector type | Compatible constant label | Example |
 |---|---|---|
-| `byte`, `short`, `char`, `int` | Constant expression phải assignment-compatible với kiểu selector. | `switch (int n) { case 1 -> ...; }` |
-| `Byte`, `Short`, `Character`, `Integer` | Constant expression phải assignment-compatible với kiểu selector; giá trị boxed được unbox khi so sánh. | `switch (Integer n) { case 1 -> ...; }` |
-| `long` | Kiểu của constant expression phải chính xác là `long`. | `case 1L -> ...` |
-| `float` | Kiểu của constant expression phải chính xác là `float`. | `case 1.0f -> ...` |
-| `double` | Kiểu của constant expression phải chính xác là `double`. | `case 1.0d -> ...` |
-| `boolean` | Kiểu của constant expression phải chính xác là `boolean`. | `case true -> ...` |
-| `Long`, `Float`, `Double`, `Boolean` | Constant expression phải có kiểu primitive tương ứng: `long`, `float`, `double`, `boolean`. | `switch (Long n) { case 1L -> ...; }` |
+| `byte`, `short`, `char`, `int` | Constant expression must be assignment-compatible with the selector type. | `switch (int n) { case 1 -> ...; }` |
+| `Byte`, `Short`, `Character`, `Integer` | Constant expression must be assignment-compatible with the selector type; boxed value is unboxed on comparison. | `switch (Integer n) { case 1 -> ...; }` |
+| `long` | The type of the constant expression must be strictly `long`. | `case 1L -> ...` |
+| `float` | The type of the constant expression must be strictly `float`. | `case 1.0f -> ...` |
+| `double` | The type of the constant expression must be strictly `double`. | `case 1.0d -> ...` |
+| `boolean` | The type of the constant expression must be strictly `boolean`. | `case true -> ...` |
+| `Long`, `Float`, `Double`, `Boolean` | Constant expression must have the corresponding primitive type: `long`, `float`, `double`, `boolean`. | `switch (Long n) { case 1L -> ...; }` |
 
-Với selector `long`, `float`, `double` hoặc `boolean`, không tự dựa vào chuyển đổi số thông thường để viết nhãn constant. Ví dụ, `case 1` không tương thích với selector `long`, `case 1` cũng không tương thích với selector `float`; hãy viết `case 1L` và `case 1.0f` tương ứng. Với `double`, dùng literal `double`, ví dụ `1.0d` hoặc `1.0`.
+With `long`, `float`, `double`, or `boolean` selectors, do not rely on regular numeric conversions when writing constant labels. For example, `case 1` is incompatible with a `long` selector, and `case 1` is also incompatible with a `float` selector; write `case 1L` and `case 1.0f` respectively. For `double`, use a `double` literal such as `1.0d` or `1.0`.
 
 ```java
 static String classifyLong(long value) {
@@ -60,11 +60,11 @@ static String classifyFloat(float value) {
 }
 ```
 
-Hai ví dụ này dùng constant label nên không cần pattern variable. `case` constants phải là constant expressions theo JLS; một biến thông thường dù có giá trị không đổi trong thực tế vẫn không tự trở thành constant expression. Có thể dùng `static final` primitive constant nếu initializer là constant expression.
+These two examples use constant labels and therefore do not need pattern variables. `case` constants must be constant expressions according to the JLS; a regular variable whose value happens not to change in practice does not automatically become a constant expression. A `static final` primitive constant can be used if its initializer is a constant expression.
 
 ### Boolean selector
 
-`boolean` có đúng hai giá trị. Vì vậy, một switch expression có thể exhaustive chỉ bằng hai nhãn `true` và `false`:
+`boolean` has exactly two values. Thus, a switch expression can be exhaustive using just the two labels `true` and `false`:
 
 ```java
 static String describe(boolean enabled) {
@@ -75,11 +75,11 @@ static String describe(boolean enabled) {
 }
 ```
 
-Không thêm `default` sau khi đã có cả `case true` và `case false`; với selector kiểu `boolean` hoặc `Boolean`, JLS quy định tổ hợp có cả hai constant này và `default` là lỗi biên dịch vì `default` không còn giá trị nào để xử lý.
+Do not add `default` after both `case true` and `case false` are present; for a `boolean` or `Boolean` selector, the JLS specifies that combining both constants with `default` is a compile-time error because `default` has no remaining values to handle.
 
-### Selector là kiểu đóng hộp
+### Boxed selector types
 
-Các kiểu `Long`, `Float`, `Double`, `Boolean` là reference types, vì thế biến selector có thể chứa `null`. Khi dữ liệu có thể null, xử lý rõ ràng bằng `case null`:
+`Long`, `Float`, `Double`, and `Boolean` are reference types, so the selector variable can hold `null`. When data may be null, handle it explicitly with `case null`:
 
 ```java
 static String describe(Boolean enabled) {
@@ -91,18 +91,18 @@ static String describe(Boolean enabled) {
 }
 ```
 
-`default` không thay thế `case null`: nếu selector là null reference và switch không có nhãn null phù hợp, `default` không được chọn và việc thực thi switch thất bại. Nếu đầu vào có thể null, hãy biểu diễn trường hợp đó thành một nhánh riêng hoặc kiểm tra null trước switch.
+`default` does not replace `case null`: if the selector is a null reference and the switch has no matching null label, `default` is not selected and switch execution fails. If the input can be null, express that case as a separate branch or check for null before switching.
 
-## 3. Floating-point constant labels có quy tắc riêng
+## 3. Floating-point constant labels have special rules
 
-Với selector `float` hoặc `double`, constant label được so sánh theo **representation equivalence** của kiểu dấu phẩy động, không dùng trực tiếp phép so sánh số học `==`. Những điểm cần nhớ:
+With a `float` or `double` selector, constant labels are compared using floating-point **representation equivalence**, not directly with arithmetic `==`. Key points to remember:
 
-- `+0.0f` và `-0.0f` được phân biệt, nên có thể dùng làm hai constant label khác nhau.
-- Dương vô cực và âm vô cực tương đương với chính chúng và khác các giá trị khác.
-- Mọi bit pattern NaN đều được xem là cùng một giá trị khi xét constant label.
-- Hai literal khác cách viết nhưng sau khi làm tròn thành cùng một biểu diễn `float` hoặc `double` sẽ là nhãn trùng lặp và gây lỗi biên dịch.
+- `+0.0f` and `-0.0f` are distinguished, so they can be used as two distinct constant labels.
+- Positive infinity and negative infinity are equivalent to themselves and distinct from other values.
+- All NaN bit patterns are treated as the same value for constant labels.
+- Two differently written literals that round to the same `float` or `double` representation are duplicate labels and cause a compile error.
 
-Ví dụ sau minh họa các giá trị đặc biệt của `float`:
+The following example illustrates special `float` values:
 
 ```java
 static final float NAN = Float.NaN;
@@ -119,13 +119,13 @@ static int classifySpecialFloat(float value) {
 }
 ```
 
-Không viết hai nhãn constant biểu diễn cùng một giá trị. Ví dụ `1.0f` và `0.999999999f` cùng được làm tròn thành một giá trị `float`, vì vậy compiler báo duplicate case label. Quy tắc này đặc biệt đáng chú ý khi tạo nhãn từ các literal thập phân có nhiều chữ số.
+Do not write two constant labels representing the same value. For example, `1.0f` and `0.999999999f` round to the same `float` value, so the compiler reports a duplicate case label. This rule is especially notable when creating labels from decimal literals with many digits.
 
-## 4. Pattern label dùng testing conversion
+## 4. Pattern labels use testing conversions
 
-Pattern label không yêu cầu kiểu pattern phải giống hệt kiểu selector. JLS dùng **testing conversion** để xác định liệu giá trị có thể được chuyển sang kiểu pattern một cách chính xác hay không. Một phép chuyển được xem là khớp nếu kết quả không mất thông tin và không phát sinh ngoại lệ. Nếu phép chuyển làm mất độ lớn, độ chính xác, miền giá trị hoặc dấu, pattern không khớp và switch xét nhãn tiếp theo.
+Pattern labels do not require the pattern type to match the selector type identically. The JLS uses **testing conversion** to determine whether a value can be converted accurately to the pattern type. A conversion is considered a match if the result loses no information and throws no exception. If the conversion loses magnitude, precision, range, or sign, the pattern does not match and the switch evaluates the next label.
 
-Ví dụ, selector `int` có thể được thử với pattern `byte`:
+For example, an `int` selector can be tested against a `byte` pattern:
 
 ```java
 static String classifyInt(int value) {
@@ -136,9 +136,9 @@ static String classifyInt(int value) {
 }
 ```
 
-Nếu `value` nằm trong miền `byte` từ `-128` đến `127`, chuyển đổi `int` sang `byte` giữ nguyên giá trị và pattern khớp. Nếu `value` là `200`, phép chuyển kiểu `byte` sẽ làm thay đổi giá trị; pattern không khớp và nhánh `default` được chọn. Pattern matching không âm thầm cắt bớt bit như phép ép kiểu `(byte) value` thông thường.
+If `value` is within the `byte` range from `-128` to `127`, converting `int` to `byte` preserves the value and the pattern matches. If `value` is `200`, converting to `byte` alters the value; the pattern does not match and the `default` branch is selected. Pattern matching does not silently truncate bits like a normal `(byte) value` cast.
 
-Điều này cũng áp dụng cho các chuyển đổi số thực. Với selector `float`, pattern `int i` chỉ khớp khi giá trị float có thể chuyển sang int mà không mất phần thập phân, không tràn miền và không làm mất thông tin. Ví dụ `1000.0f` có thể khớp `int`, còn `1000.25f` không khớp pattern đó.
+This also applies to floating-point conversions. With a `float` selector, the pattern `int i` matches only when the float value can convert to int without losing a fractional part, overflowing range, or losing information. For instance, `1000.0f` can match `int`, whereas `1000.25f` does not match that pattern.
 
 ```java
 static String describeMeasurement(float value) {
@@ -150,35 +150,35 @@ static String describeMeasurement(float value) {
 }
 ```
 
-Các nhãn `case int whole` ở đây là primitive type patterns; `when` giới hạn giá trị sau khi pattern đã khớp. Giá trị `NaN`, vô cực hoặc số có phần thập phân không thể biểu diễn chính xác thành `int` sẽ đi tới `default`. Trong Java 26, primitive type pattern và việc dùng guard với primitive pattern ở cấp cao nhất thuộc preview feature.
+The labels `case int whole` here are primitive type patterns; `when` constrains values after the pattern has matched. `NaN`, infinity, or numbers with fractional parts that cannot be represented exactly as `int` go to `default`. In Java 26, primitive type patterns and using guards on top-level primitive patterns belong to the preview feature.
 
-## 5. Phân biệt constant compatibility với pattern applicability
+## 5. Distinguishing constant compatibility from pattern applicability
 
-Đây là khác biệt dễ gây nhầm lẫn nhất khi viết `switch` mới:
+This is the most common source of confusion when writing the new `switch`:
 
-| Cách viết | Kiểu kiểm tra | Điều kiện |
+| Syntax | Check kind | Condition |
 |---|---|---|
-| `case 10L` | Constant label | Constant expression có kiểu phù hợp chính xác với selector `long`. |
-| `case 10.0f` | Constant label | Constant expression có kiểu `float`, không phải `int` hoặc `double`. |
-| `case byte b` | Pattern label | Selector có testing conversion tới `byte`; tại runtime conversion phải exact. |
-| `case long n` | Pattern label | Selector có testing conversion tới `long`; biến `n` nhận giá trị đã chuyển nếu exact. |
-| `case int n when n > 0` | Pattern label có guard | Pattern phải khớp trước; sau đó biểu thức `when` phải trả về `true`. |
+| `case 10L` | Constant label | Constant expression has a type matching the `long` selector strictly. |
+| `case 10.0f` | Constant label | Constant expression has type `float`, not `int` or `double`. |
+| `case byte b` | Pattern label | Selector has a testing conversion to `byte`; at runtime the conversion must be exact. |
+| `case long n` | Pattern label | Selector has a testing conversion to `long`; variable `n` receives the converted value if exact. |
+| `case int n when n > 0` | Guarded pattern label | Pattern must match first; then the `when` expression must return `true`. |
 
-Ví dụ, với selector `float f`, nhãn constant `case 1.0f` là tương thích, còn `case 1` không tương thích vì constant có kiểu `int`. Tuy nhiên, một pattern `case int n` có thể được áp dụng cho selector `float`: nó kiểm tra từng giá trị có thể chuyển chính xác sang `int` hay không. Không dùng quy tắc của pattern để suy luận rằng constant label được phép chuyển đổi theo cách tương tự.
+For example, with a `float f` selector, the constant label `case 1.0f` is compatible, while `case 1` is incompatible because the constant has type `int`. However, a pattern `case int n` can be applied to a `float` selector: it checks each value to see whether it can convert exactly to `int`. Do not use pattern rules to infer that constant labels are allowed to convert in the same way.
 
-### Chọn kiểu pattern theo mục đích
+### Choosing a pattern type by intent
 
-- Chọn pattern cùng kiểu selector khi muốn bắt mọi giá trị của kiểu đó và đặt tên biến để dùng trong nhánh.
-- Chọn kiểu hẹp hơn khi muốn nhận riêng các giá trị có thể biểu diễn chính xác trong kiểu hẹp đó.
-- Chọn kiểu rộng hơn khi phép widening là chính xác với mọi giá trị selector và muốn xử lý ở kiểu đích.
-- Dùng `when` để kiểm tra điều kiện nghiệp vụ sau khi phép chuyển đổi trong pattern đã thành công.
-- Đặt nhãn constant cụ thể trước các pattern rộng khi cần xử lý giá trị đặc biệt riêng.
+- Choose a pattern of the same type as the selector when you want to capture every value of that type and bind a variable name for use in the branch.
+- Choose a narrower type when you want to specifically capture values representable exactly in that narrower type.
+- Choose a wider type when widening is exact for all selector values and you want to process them in the target type.
+- Use `when` to check business conditions after the pattern's conversion has succeeded.
+- Place specific constant labels before broad patterns when special values need separate handling.
 
-## 6. Pattern dominance và thứ tự nhãn
+## 6. Pattern dominance and label ordering
 
-Compiler kiểm tra **dominance** để phát hiện nhãn không thể được chọn. Một nhãn bị dominated khi mọi giá trị có thể khớp nhãn đó đã được một nhãn không guard đứng trước bắt trước. Điều này có thể xảy ra giữa hai pattern primitive khác kiểu, hoặc giữa pattern và constant label.
+The compiler checks **dominance** to detect labels that can never be selected. A label is dominated when every value that could match it has already been caught by a preceding unguarded label. This can happen between two primitive patterns of different types, or between a pattern and a constant label.
 
-Ví dụ sau bị lỗi biên dịch:
+The following example causes a compile error:
 
 ```java
 static void invalid(float value) {
@@ -190,7 +190,7 @@ static void invalid(float value) {
 }
 ```
 
-Mọi giá trị `float` chuyển chính xác được thành `byte` cũng chuyển chính xác được thành `int`. Do đó, `case int i` đứng trước đã bắt tất cả giá trị mà `case byte b` có thể bắt; compiler từ chối nhãn thứ hai. Nếu muốn phân loại theo miền hẹp trước, đặt `case byte b` trước `case int i`:
+Every `float` value that converts exactly to `byte` also converts exactly to `int`. Therefore, the preceding `case int i` already catches every value that `case byte b` could catch; the compiler rejects the second label. If you want to classify by narrower range first, place `case byte b` before `case int i`:
 
 ```java
 static String classifyIntByWidth(int value) {
@@ -201,28 +201,28 @@ static String classifyIntByWidth(int value) {
 }
 ```
 
-Trong ví dụ này, `case byte b` chỉ nhận phần giá trị có thể biểu diễn chính xác bằng byte. `case int i` bắt phần int còn lại; vì pattern `int` là unconditional đối với selector `int`, switch expression đã exhaustive và không cần `default`.
+In this example, `case byte b` receives only the values representable exactly as byte. `case int i` catches the remaining ints; because the `int` pattern is unconditional for an `int` selector, the switch expression is already exhaustive and needs no `default`.
 
-Một pattern cũng có thể làm một constant label phía sau bị dominated. Ví dụ với selector `int`, `case float f` đứng trước `case 100` sẽ bắt giá trị `100` vì chuyển `100` từ int sang float là value-based unconditionally exact. Compiler vì vậy từ chối `case 100` phía sau. Khi có nhiều loại nhãn, hãy sắp xếp constant cụ thể trước pattern có phạm vi bao phủ rộng.
+A pattern can also dominate a subsequent constant label. For example, with an `int` selector, `case float f` placed before `case 100` catches the value `100` because converting `100` from int to float is value-based unconditionally exact. Consequently, the compiler rejects the later `case 100`. When mixing label kinds, order specific constants before patterns with broad coverage.
 
-Guarded pattern không được xem như một nhãn unconditional cho dominance, vì compiler không thể kết luận biểu thức `when` sẽ luôn đúng chỉ bằng kiểu. Dù vậy, nên viết thứ tự dễ đọc: constant đặc biệt, pattern hẹp hoặc có guard, rồi pattern rộng không guard ở cuối. Không đặt một pattern bao phủ toàn bộ selector trước những nhánh còn cần xử lý.
+Guarded patterns are not treated as unconditional labels for dominance, because the compiler cannot conclude from types alone that a `when` expression is always true. Even so, write them in a readable order: special constants, narrow or guarded patterns, then broad unguarded patterns at the end. Never place a pattern covering the entire selector before branches that still need to be processed.
 
-## 7. Exhaustiveness của switch
+## 7. Switch exhaustiveness
 
-`switch` expression luôn cần bao phủ mọi giá trị có thể xảy ra hoặc kết thúc bằng exception. Enhanced `switch` statement cũng phải exhaustive. Một block có thể exhaustive khi có `default`, có `case null, default`, hoặc tập constant/pattern không guard bao phủ kiểu selector.
+A `switch` expression always needs to cover every possible value or terminate with an exception. An enhanced `switch` statement must also be exhaustive. A block can be exhaustive when it has `default`, `case null, default`, or a set of constants/unguarded patterns covering the selector type.
 
-Với selector primitive:
+With primitive selectors:
 
-- `boolean` có thể exhaustive bằng cả `case true` và `case false`; không cần `default`.
-- `long`, `float`, `double` thường dùng `default` để xử lý các giá trị chưa liệt kê, hoặc dùng một pattern không guard bao phủ toàn bộ kiểu ở cuối.
-- Pattern cùng kiểu primitive selector, ví dụ `case long n` trong `switch (long value)`, là unconditional và bao phủ mọi giá trị của kiểu đó.
-- Guarded pattern không tự bao phủ các giá trị khi guard trả về `false`; cần nhãn tiếp theo hoặc `default`.
+- `boolean` can be exhaustive using both `case true` and `case false`; no `default` is needed.
+- `long`, `float`, and `double` typically use `default` to handle unlisted values, or an unguarded pattern covering the whole type at the end.
+- A pattern of the same type as the primitive selector, e.g., `case long n` in `switch (long value)`, is unconditional and covers all values of that type.
+- Guarded patterns do not cover values when the guard returns `false`; a subsequent label or `default` is required.
 
-Với wrapper selector, nhớ rằng `null` là một trường hợp riêng. `case true` và `case false` bao phủ hai giá trị Boolean không null; nếu biến kiểu `Boolean` có thể null, hãy thêm `case null`. Exhaustiveness được phân tích theo các giá trị của kiểu và không làm cho null tự động khớp một primitive pattern; hãy xử lý null tường minh trước khi dựa vào các pattern nguyên thủy.
+With wrapper selectors, remember that `null` is a separate case. `case true` and `case false` cover the two non-null Boolean values; if a `Boolean` variable can be null, add `case null`. Exhaustiveness is analyzed over the values of the type and does not cause null to automatically match a primitive pattern; handle null explicitly before relying on primitive patterns.
 
-## 8. Ví dụ tổng hợp: phân loại ngưỡng và miền giá trị
+## 8. Comprehensive example: classifying thresholds and value ranges
 
-Một bộ đọc số đo có thể nhận `long` cho bộ đếm, `double` cho phép đo và `boolean` cho cờ bật/tắt. Primitive switch giúp biểu diễn nhánh giá trị rõ ràng:
+A measurement reader might receive `long` for counters, `double` for measurements, and `boolean` for toggle flags. Primitive switch helps express value branches clearly:
 
 ```java
 static String describeCounter(long count) {
@@ -255,61 +255,61 @@ static String describeFeature(boolean enabled) {
 }
 ```
 
-Trong `describeCounter`, nhãn `case long n` cuối cùng là pattern unconditional. Các pattern trước có guard nên chỉ nhận các miền đã nêu; nhánh cuối xử lý mọi giá trị còn lại. Trong `describeRatio`, các constant đặc biệt được xử lý trước, sau đó guard chia khoảng số hữu hạn. Nhãn `case double d` cuối cùng là pattern unconditional cho selector `double`, vì vậy switch exhaustive. `describeFeature` dùng hai constant boolean để bao phủ toàn bộ miền.
+In `describeCounter`, the final `case long n` label is an unconditional pattern. Earlier patterns have guards and therefore accept only the specified ranges; the final branch handles all remaining values. In `describeRatio`, special constants are handled first, then guards partition finite intervals. The final `case double d` label is an unconditional pattern for the `double` selector, so the switch is exhaustive. `describeFeature` uses two boolean constants to cover the entire domain.
 
-Khi dùng các giá trị dấu phẩy động đặc biệt, hãy kiểm tra đúng biểu diễn của hằng và thứ tự nhãn. Đặc biệt, `NaN`, vô cực và hai số 0 có dấu là những giá trị hợp lệ của `float`/`double`; đừng giả định chúng tuân theo các phép so sánh thông thường trong guard.
+When using special floating-point values, verify the exact constant representations and label order. Specifically, `NaN`, infinity, and the two signed zeros are valid `float`/`double` values; do not assume they follow normal comparisons inside guards.
 
-## 9. Preview status và cách biên dịch
+## 9. Preview status and compilation
 
-Primitive types in patterns, `instanceof`, and `switch` là preview trong Java 26 (JEP 530, lần thứ tư). Java 27 tiếp tục preview (JEP 532, lần thứ năm) và tài liệu JLS 27 ghi nhận không có thay đổi chuẩn tắc đối với đề xuất so với preview Java 26. Điều này có nghĩa cú pháp và quy tắc vẫn có thể thay đổi hoặc bị rút lại trong release sau; không coi chúng là hợp đồng ngôn ngữ đã final.
+Primitive types in patterns, `instanceof`, and `switch` is a preview feature in Java 26 (JEP 530, fourth preview). Java 27 continues the preview (JEP 532, fifth preview), and Java 27 JLS documentation notes no normative changes to the proposal compared to the Java 26 preview. This means syntax and rules may still change or be withdrawn in later releases; do not treat them as a finalized language contract.
 
-Biên dịch bằng JDK 26 khi thử preview Java 26:
+Compile with JDK 26 when testing the Java 26 preview:
 
 ```bash
 javac --release 26 --enable-preview -d out src/PrimitiveSwitch.java
 java --enable-preview -cp out PrimitiveSwitch
 ```
 
-Nếu thử preview lần thứ năm của Java 27, dùng JDK 27 để biên dịch và chạy:
+If testing Java 27's fifth preview, use JDK 27 to compile and run:
 
 ```bash
 javac --release 27 --enable-preview -d out src/PrimitiveSwitch.java
 java --enable-preview -cp out PrimitiveSwitch
 ```
 
-Preview phải được bật ở cả compiler lẫn runtime. Class file sử dụng preview được gắn với release đã biên dịch và không thể nạp trên release khác, ngay cả khi runtime mới cũng bật preview. Vì vậy, hãy biên dịch lại bằng JDK mục tiêu khi chuyển từ Java 26 sang Java 27; không dùng class file preview của Java 26 làm artifact chạy trên Java 27.
+Preview must be enabled in both the compiler and runtime. Class files using preview features are tied to the release they were compiled with and cannot be loaded on another release, even if the new runtime also enables preview. Therefore, recompile with the target JDK when moving from Java 26 to Java 27; do not use Java 26 preview class files as artifacts to run on Java 27.
 
-Các switch truyền thống dùng selector `byte`, `short`, `char`, `int`, enum hoặc `String` với constant label theo quy tắc đã ổn định từ trước vẫn có thể dùng bình thường mà không bật preview. Phần cần preview là việc mở rộng selector sang `long`, `float`, `double`, `boolean`, primitive type patterns và các khả năng primitive matching liên quan. Nếu một switch cũ bắt đầu dùng primitive pattern hoặc selector mới, toàn bộ class có sử dụng preview phải được biên dịch và chạy theo đúng release preview.
+Traditional switches using `byte`, `short`, `char`, `int`, enum, or `String` selectors with constant labels under previously stabilized rules continue to work normally without enabling preview. The part requiring preview is extending selectors to `long`, `float`, `double`, `boolean`, primitive type patterns, and related primitive matching capabilities. If an existing switch begins using primitive patterns or new selectors, the entire class using preview features must be compiled and run for the matching preview release.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `case 1` không tương thích với selector `long` | Constant có kiểu `int`, trong khi selector `long` yêu cầu constant kiểu `long`. | Dùng `case 1L`. |
-| `case 1` không tương thích với selector `float` | Java 26 không tự chuyển constant int sang float trong quy tắc constant label này. | Dùng `case 1.0f`. |
-| Hai nhãn float bị báo trùng | Hai literal khác nhau nhưng có cùng biểu diễn `float`. | Kiểm tra làm tròn IEEE 754 và loại bỏ nhãn tương đương. |
-| Pattern hẹp bị báo dominated | Một pattern đứng trước đã bắt mọi giá trị mà pattern sau có thể bắt. | Đặt pattern hẹp trước pattern rộng hoặc điều chỉnh guard. |
-| Pattern primitive không khớp một số giá trị | Testing conversion sẽ mất thông tin hoặc không thể hoàn tất chính xác. | Kiểm tra miền và độ chính xác; dùng nhánh fallback. |
-| Switch expression không exhaustive | Constant và pattern không bao phủ hết giá trị; guard có thể loại một phần giá trị. | Thêm `default` hoặc pattern unconditional cuối. |
-| Switch với wrapper gặp null | Wrapper là reference type và selector có thể null. | Thêm `case null` hoặc xác thực null trước switch. |
-| Compiler báo preview disabled | Chưa bật preview khi biên dịch. | Dùng JDK cùng release và `--enable-preview`. |
-| JVM từ chối class file preview | Chạy class file preview trên release khác với release biên dịch. | Biên dịch lại bằng JDK đích và chạy cùng release đó. |
+| `case 1` incompatible with `long` selector | Constant has type `int`, whereas `long` selector requires a `long` constant. | Use `case 1L`. |
+| `case 1` incompatible with `float` selector | Java 26 does not implicitly convert an int constant to float under this constant label rule. | Use `case 1.0f`. |
+| Two float labels reported as duplicate | Two different literals share the same `float` representation. | Check IEEE 754 rounding and remove equivalent labels. |
+| Narrow pattern reported as dominated | A preceding pattern already catches all values the later pattern can catch. | Place narrow patterns before broad patterns or adjust guards. |
+| Primitive pattern does not match some values | Testing conversion would lose information or cannot complete exactly. | Check range and precision; use a fallback branch. |
+| Switch expression is not exhaustive | Constants and patterns do not cover all values; guards may exclude some values. | Add `default` or a final unconditional pattern. |
+| Switch with wrapper encounters null | Wrappers are reference types and the selector can be null. | Add `case null` or validate null before switching. |
+| Compiler reports preview disabled | Preview was not enabled when compiling. | Use the JDK of the same release and `--enable-preview`. |
+| JVM rejects preview class file | Running a preview class file on a different release than the one that compiled it. | Recompile using the target JDK and run on that same release. |
 
-## 11. Checklist khi thiết kế primitive switch
+## 11. Checklist when designing a primitive switch
 
-- [ ] Đã xác định kiểu tĩnh của selector, kể cả trường hợp selector là wrapper.
-- [ ] Đã phân biệt constant label với pattern label.
-- [ ] Với `long`, `float`, `double`, `boolean`, đã dùng constant có kiểu tương thích chính xác.
-- [ ] Với pattern, đã xác minh testing conversion có thể chính xác cho giá trị cần xử lý.
-- [ ] Đã kiểm tra `float`/`double` về NaN, vô cực, signed zero và constant trùng biểu diễn.
-- [ ] Đã sắp xếp pattern hẹp trước pattern rộng và kiểm tra dominance.
-- [ ] Đã xử lý guard `when` và không dựa vào guarded pattern để chứng minh exhaustiveness.
-- [ ] Đã bảo đảm switch expression hoặc enhanced switch statement exhaustive.
-- [ ] Nếu selector là wrapper, đã quyết định rõ cách xử lý null.
-- [ ] Đã xác định phần code nào dùng preview và bật preview ở cả compile lẫn runtime.
-- [ ] Đã biên dịch lại với đúng JDK release khi chuyển từ Java 26 sang Java 27.
+- [ ] Identified the static type of the selector, including when the selector is a wrapper.
+- [ ] Distinguished constant labels from pattern labels.
+- [ ] For `long`, `float`, `double`, and `boolean`, used constants of strictly compatible types.
+- [ ] For patterns, verified that testing conversion can be exact for the values to be handled.
+- [ ] Checked `float`/`double` for NaN, infinity, signed zero, and duplicate-representation constants.
+- [ ] Ordered narrow patterns before broad patterns and checked dominance.
+- [ ] Handled `when` guards and avoided relying on guarded patterns to prove exhaustiveness.
+- [ ] Ensured the switch expression or enhanced switch statement is exhaustive.
+- [ ] If the selector is a wrapper, explicitly decided how to handle null.
+- [ ] Identified which parts of the code use preview and enabled preview at both compile and run time.
+- [ ] Recompiled with the matching JDK release when switching from Java 26 to Java 27.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Java Language Updates — Primitive Types in Patterns, `instanceof`, and `switch` (Java 26)](https://docs.oracle.com/en/java/javase/26/language/primitive-types-patterns-instanceof-switch.html)
 - [Primitive Types in Patterns, `instanceof`, and `switch` — JLS Fourth Preview (Java 26)](https://docs.oracle.com/javase/specs/jls/se26/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html)
@@ -322,4 +322,4 @@ Các switch truyền thống dùng selector `byte`, `short`, `char`, `int`, enum
 - [The `javac` Command — Java 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)
 - [JVM Specification — Preview Features and Class File Restrictions](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html)
 
-*Cập nhật nội dung: 27-11-2026. Primitive switch selector mở rộng và primitive patterns vẫn là preview ở Java 27; kiểm tra lại Java Language Changes Summary và JLS của release mục tiêu trước khi đưa vào mã sản phẩm.*
+*Content updated: 2026-11-27. Extended primitive switch selectors and primitive patterns remain preview in Java 27; re-check the Java Language Changes Summary and JLS of the target release before introducing them into production code.*

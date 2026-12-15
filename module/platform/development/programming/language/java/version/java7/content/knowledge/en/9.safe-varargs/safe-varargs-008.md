@@ -1,8 +1,8 @@
-# Rà soát thoát tham chiếu và ghi vào mảng varargs trong Java
+# Auditing Reference Escapes and Writes to Varargs Arrays in Java
 
-## 1. Mục tiêu và vấn đề cần phát hiện
+## 1. Goal and issues to detect
 
-Một phương thức Java dùng tham số *variable arity* (`varargs`) cho phép người gọi truyền nhiều đối số cùng loại:
+A Java method using a *variable arity* (`varargs`) parameter lets callers pass multiple arguments of the same kind:
 
 ~~~java
 static void printAll(String... values) {
@@ -12,22 +12,22 @@ static void printAll(String... values) {
 }
 ~~~
 
-Đằng sau cú pháp `...`, tham số `values` là **một mảng**. Khi kiểu phần tử chứa tham số generic, ví dụ `List<String>...` hoặc `List<T>...`, chương trình cần được rà soát kỹ vì **type erasure** có thể khiến mảng runtime không đủ thông tin để chặn một phép ghi sai kiểu.
+Behind the `...` syntax, the `values` parameter is **an array**. When the element type includes generic parameters, such as `List<String>...` or `List<T>...`, the program must be audited carefully because **type erasure** can leave the runtime array without enough information to block an invalidly typed write.
 
-Bài học này tập trung vào hai câu hỏi thực tế khi đọc hoặc review phương thức varargs:
+This lesson focuses on two practical questions when reading or reviewing a varargs method:
 
-1. **Có đường nào ghi vào mảng varargs không?** Kể cả ghi trực tiếp `args[0] = ...`, ghi qua `Object[]`, dùng các hàm thao tác mảng hoặc cho hàm khác ghi.
-2. **Tham chiếu tới mảng varargs có thoát khỏi phạm vi không?** Ví dụ trả mảng trực tiếp, lưu vào field, đưa vào callback/lambda dùng sau, trả một view có backing array hoặc truyền cho API có thể giữ lại nó.
+1. **Is there any path writing to the varargs array?** Including direct writes `args[0] = ...`, writes via `Object[]`, using array-manipulating utilities, or letting another function write to it.
+2. **Does a reference to the varargs array escape scope?** For example, returning the array directly, storing it in a field, passing it to a callback/lambda used later, returning an array-backed view, or passing it to an API that might retain it.
 
-Nếu một mảng varargs bị ghi sai hoặc bị lộ cho mã không kiểm soát, một tham chiếu khai báo `List<String>[]` có thể chứa phần tử `List<Integer>`. Đó là **heap pollution**: dữ liệu thực tế vi phạm hợp đồng generic mà phần mã khác đang tin tưởng. Lỗi có thể xuất hiện muộn dưới dạng `ClassCastException` khi đọc.
+If a varargs array is miswritten or exposed to uncontrolled code, a reference declared as `List<String>[]` can end up holding a `List<Integer>` element. That is **heap pollution**: actual data violates the generic contract that other code trusts. The error may surface later as a `ClassCastException` on read.
 
-**Mục tiêu sau bài:** biết tìm cả **đường ghi** và **đường thoát tham chiếu**, giải thích vì sao chúng nguy hiểm với kiểu non-reifiable, xác định tình huống chỉ gây tác dụng phụ chứ chưa gây heap pollution, sửa bằng defensive copy/collection, và chỉ dùng `@SafeVarargs` khi implementation thật sự đáp ứng cam kết an toàn.
+**Lesson objectives:** know how to locate both **write paths** and **reference escape paths**, explain why they are dangerous with non-reifiable types, distinguish cases that merely cause side effects without heap pollution, fix issues with defensive copies/collections, and apply `@SafeVarargs` only when the implementation genuinely satisfies the safety promise.
 
-**Phiên bản:** `varargs` và generics còn được sử dụng rộng rãi trong Java hiện đại; `@SafeVarargs` có từ Java 7 và các quy tắc này vẫn còn hiệu lực. Ví dụ chính sử dụng **Java 21** để tránh phụ thuộc JDK hoặc API đã legacy.
+**Version:** `varargs` and generics remain widely used in modern Java; `@SafeVarargs` has existed since Java 7 and these rules remain in force. Main examples use **Java 21** to avoid depending on legacy JDKs or legacy APIs.
 
-## 2. Mảng varargs thực sự hoạt động như thế nào?
+## 2. How do varargs arrays actually work?
 
-Khi khai báo:
+When declaring:
 
 ~~~java
 static void inspect(List<String>... batches) {
@@ -35,26 +35,26 @@ static void inspect(List<String>... batches) {
 }
 ~~~
 
-đây là **phương thức minh họa**, cần import `java.util.List` và đặt trong một lớp để chạy. Đối với compiler, kiểu của `batches` trong thân phương thức là `List<String>[]`.
+this is an **illustrative method**, requiring `import java.util.List` and placement inside a class to run. To the compiler, the type of `batches` in the method body is `List<String>[]`.
 
-Lời gọi dưới dạng nhiều đối số:
+A multi-argument call:
 
 ~~~java
 inspect(List.of("A"), List.of("B"));
 ~~~
 
-sử dụng *variable arity invocation*: compiler tạo mảng đối số phù hợp để truyền tới phương thức. Nhưng Java không có mảng runtime với component class riêng mang tên `List<String>`. Do **type erasure**, component type runtime của mảng tạo cho lời gọi đó là `java.util.List`. Mảng runtime có thể phân biệt `String[]` với `Integer[]`, nhưng **không** thể phân biệt `List<String>[]` với `List<Integer>[]` ở mức component class.
+uses a *variable arity invocation*: the compiler creates an appropriate argument array to pass to the method. However, Java has no runtime array with a distinct component class named `List<String>`. Due to **type erasure**, the runtime component type of the array created for that call is `java.util.List`. A runtime array can distinguish `String[]` from `Integer[]`, yet **cannot** distinguish `List<String>[]` from `List<Integer>[]` at the component-class level.
 
-| Kiểu trong mã nguồn | Type information ở runtime | Hệ quả khi ghi |
+| Type in source code | Runtime type information | Consequence on write |
 | --- | --- | --- |
-| `String[]` | Component type `String` | Ghi `Integer` qua `Object[]` bị `ArrayStoreException` |
-| `List<String>[]` do generic varargs tạo | Component type thực tế `List` | Một `List<Integer>` vẫn qua kiểm tra array store |
-| `List<?>[]` | Component type `List`; wildcard không cam kết kiểu phần tử | Không được đọc phần tử thành `String` nếu chưa kiểm tra |
-| `List<T>...` | Generic `T` bị erasure | Cần rà soát việc thay ô mảng hoặc để array thoát ra ngoài |
+| `String[]` | Component type `String` | Writing an `Integer` via `Object[]` triggers `ArrayStoreException` |
+| `List<String>[]` created by generic varargs | Actual component type `List` | A `List<Integer>` still passes the array store check |
+| `List<?>[]` | Component type `List`; wildcard promises no element type | Elements must not be read as `String` without checking |
+| `List<T>...` | Generic `T` is erased | Must audit swapping array slots or letting the array escape |
 
-Java không cho tạo trực tiếp `new List<String>[2]` vì `List<String>` là kiểu **non-reifiable**. Generic varargs vẫn được cho phép, nhưng có thể phát sinh cảnh báo **unchecked** tại khai báo và nơi compiler tạo mảng ở điểm gọi. Cảnh báo là dấu hiệu phải review; **không phải** bằng chứng mọi varargs method đã có lỗi.
+Java does not allow directly creating `new List<String>[2]` because `List<String>` is a **non-reifiable** type. Generic varargs is still allowed, though it can emit **unchecked** warnings at the declaration and where the compiler creates the array at the call site. Warnings are a sign to review; **not** proof that every varargs method already has a bug.
 
-### 2.1. Vì sao `Object[]` là đường ghi nguy hiểm?
+### 2.1. Why is `Object[]` a dangerous write path?
 
 ~~~java
 static String poisonArray(List<String>... batches) {
@@ -64,13 +64,13 @@ static String poisonArray(List<String>... batches) {
 }
 ~~~
 
-Đây là **đoạn minh họa cố ý không an toàn**. `alias` và `batches` cùng trỏ tới một mảng. Phép ghi `alias[0] = List.of(404)` có thể thành công vì phần tử mới vẫn là `List` ở runtime. Nhưng khai báo `batches[0]` lại hứa hẹn `List<String>`, nên khi đọc `get(0)` dưới dạng `String`, runtime sẽ ném `ClassCastException`.
+This is an **intentionally unsafe illustrative snippet**. `alias` and `batches` point to the same array. The write `alias[0] = List.of(404)` succeeds because the new element is still a `List` at runtime. Yet the `batches[0]` declaration promises `List<String>`, so when `get(0)` is read as a `String`, runtime throws `ClassCastException`.
 
-**Vị trí gây lỗi có thể khác vị trí vi phạm.** Heap pollution xảy ra khi tham chiếu mảng bị thay bằng dữ liệu sai hợp đồng; `ClassCastException` xuất hiện khi chương trình thực sự yêu cầu giá trị thành `String`. Vì vậy, khi debug lỗi cast ở nơi đọc, cần lần theo các **write path** ở nơi khác.
+**The failure site can differ from the violation site.** Heap pollution happens when the array reference is replaced with contract-breaking data; `ClassCastException` occurs when the program actually demands the value as a `String`. Therefore, when debugging a cast error at a read site, trace **write paths** elsewhere.
 
-### 2.2. Không phải mọi phép ghi vào mảng đều gây heap pollution
+### 2.2. Not every array write causes heap pollution
 
-Ví dụ có method:
+Suppose a method is:
 
 ~~~java
 static void replaceFirst(String... values) {
@@ -78,87 +78,87 @@ static void replaceFirst(String... values) {
 }
 ~~~
 
-Đây là phương thức minh họa. `String` là kiểu reifiable, nên phép ghi này hợp lệ về mặt kiểu. Tuy nhiên, nếu caller truyền **mảng có sẵn** qua `replaceFirst(existingArray)`, chính mảng của caller sẽ bị thay đổi.
+This is an illustrative method. `String` is a reifiable type, so this write is type-valid. However, if the caller passes an **existing array** via `replaceFirst(existingArray)`, the caller's own array is modified.
 
-Tương tự, ghi vào một ô của `List<String>[]` bằng một `List<String>` phù hợp **không tự động** gây heap pollution, nhưng vẫn có thể là **tác dụng phụ ngoài ý muốn** nếu array được chia sẻ. Cần phân biệt **vi phạm type safety** với **vi phạm ownership / mutation contract**. Audit phải xem cả hai, không kết luận “có ghi là chắc chắn heap pollution”.
+Similarly, writing a compatible `List<String>` into a slot of `List<String>[]` **does not automatically** cause heap pollution, yet it can still be an **unintended side effect** if the array is shared. Distinguish **type-safety violations** from **ownership / mutation contract violations**. Audits must check both, rather than concluding "any write is definitely heap pollution."
 
-## 3. Rà soát đường ghi: hỏi “ai có thể thay các ô của mảng?”
+## 3. Auditing write paths: ask "who can modify the array slots?"
 
-Một audit thực tế bắt đầu bằng cách xác định mọi tham chiếu đến **chính mảng varargs**, không chỉ các biến chứa từng danh sách.
+A practical audit starts by identifying every reference to **the varargs array itself**, not just variables holding individual lists.
 
-### 3.1. Ghi trực tiếp
+### 3.1. Direct writes
 
 ~~~java
-// Trong phương thức nhận List<String>... batches:
+// Inside a method receiving List<String>... batches:
 batches[0] = List.of("replacement");
 ~~~
 
-Đây là đoạn minh họa **giả định mảng không rỗng**. Phép gán đúng generic type của phần tử không nhất thiết gây pollution, nhưng nó vẫn **thay tham chiếu trong mảng**. Nếu caller truyền mảng trực tiếp, mutation này có thể quan sát được ở caller. Đừng nhầm thay `batches[0]` với việc thêm một phần tử vào danh sách mà `batches[0]` trỏ tới: đó là hai dạng mutation khác nhau.
+This illustrative snippet **assumes a non-empty array**. Assigning an element of the proper generic type does not necessarily cause pollution, yet it still **replaces a reference inside the array**. If the caller passed an array directly, this mutation is observable by the caller. Do not confuse replacing `batches[0]` with adding an element to the list that `batches[0]` points to: those are two different mutations.
 
-### 3.2. Ghi qua alias hoặc kiểu thô (raw)
+### 3.2. Writes via aliases or raw types
 
 ~~~java
 Object[] alias = batches;
-alias[0] = List.of(404); // Sai hợp đồng List<String>[]
+alias[0] = List.of(404); // Violates the List<String>[] contract
 ~~~
 
-Ghi qua `Object[]` làm trình biên dịch mất thông tin `List<String>`. Kiểm tra array store ở runtime chỉ nhìn component class `List` và không phát hiện generic mismatch.
+Writing via `Object[]` strips the compiler's `List<String>` knowledge. The runtime array store check only sees the `List` component class and misses the generic mismatch.
 
-Tương tự, cast sang raw types, unchecked array types, hoặc truyền mảng cho helper nhận `Object[]` có thể bỏ rơi bảo đảm generic. Review cả đường đi **trực tiếp** lẫn **gián tiếp**:
+Similarly, casting to raw types, unchecked array types, or passing the array to a helper accepting `Object[]` can drop generic guarantees. Review both **direct** and **indirect** paths:
 
-- `Object[] alias = batches;` và mọi lệnh ghi tiếp theo vào `alias`.
-- Lệnh `batches[i] = ...` và dữ liệu được dùng để gán.
-- `Arrays.fill(...)`, `System.arraycopy(...)`, reflection `Array.set(...)`, `Arrays.sort(...)` hoặc thư viện tự viết nhận mảng: chúng có thể thao tác trên các ô mảng. Không phải mọi lời gọi như vậy đều sai; cần xét hợp đồng từng phương thức và kiểu giá trị được ghi.
-- Helper hoặc callback được truyền mảng: liệu helper **chỉ đọc**, **thay phần tử**, **giữ lại tham chiếu** hay **trả một alias**?
-- Mọi đường cast, raw reference và `@SuppressWarnings("unchecked")` dọc theo dữ liệu.
+- `Object[] alias = batches;` and all subsequent writes to `alias`.
+- `batches[i] = ...` statements and the data assigned.
+- `Arrays.fill(...)`, `System.arraycopy(...)`, reflection `Array.set(...)`, `Arrays.sort(...)`, or custom utilities taking arrays: they can manipulate array slots. Not every such call is wrong; inspect each method's contract and the type of values written.
+- Helpers or callbacks passed the array: does the helper **only read**, **replace elements**, **retain the reference**, or **return an alias**?
+- Every cast, raw reference, and `@SuppressWarnings("unchecked")` along the data flow.
 
-### 3.3. Ghi vào **nội dung danh sách** khác với ghi vào **ô của mảng**
+### 3.3. Writing to **list contents** versus writing to **array slots**
 
 ~~~java
-// Giả định batches[0] là List<String> có thể thay đổi:
-batches[0].add("new");      // Thay đổi LIST của caller nếu cùng tham chiếu
-batches[0] = List.of("new"); // Thay đổi Ô MẢNG, không sửa list cũ
+// Assuming batches[0] is a mutable List<String>:
+batches[0].add("new");      // Mutates the caller's LIST if shared
+batches[0] = List.of("new"); // Mutates the ARRAY SLOT, leaves old list intact
 ~~~
 
-Hai lệnh là **đoạn minh họa**, và `add` có thể ném `UnsupportedOperationException` nếu list không cho sửa như `List.of(...)`. Dù compiler thấy hai lệnh hợp lệ về generic type, chúng tác động tới **hai đối tượng khác nhau** và có thể xung đột với hợp đồng “chỉ đọc” của API.
+Both statements are **illustrative snippets**, and `add` can throw `UnsupportedOperationException` if the list is unmodifiable such as `List.of(...)`. Even though the compiler considers both valid with respect to generic types, they act on **two different objects** and may conflict with a "read-only" API contract.
 
-Một method muốn nhận dữ liệu rồi tạo kết quả mới nên tránh cả **sửa list đầu vào** lẫn **sửa mảng varargs đầu vào**. Nếu việc sửa được cho phép, hãy ghi rõ trong Javadoc và kiểm thử khi caller dùng mảng truyền trực tiếp.
+A method meant to accept inputs and build a new result should avoid both **mutating input lists** and **mutating the input varargs array**. If mutation is permitted, document it clearly in Javadoc and test when callers pass arrays directly.
 
-## 4. Rà soát thoát tham chiếu: những đường đi cần tìm
+## 4. Auditing reference escapes: paths to look for
 
-*Escape* có nghĩa là **một code path khác ngoài phạm vi kiểm soát của method có thể tiếp tục dùng mảng gốc** sau hoặc ngoài khoảng thời gian dự kiến. Không phải mỗi lần truyền tham số cho helper đều là escape: cần xem helper có giữ hoặc công bố tham chiếu không. Các dạng thường gặp:
+*Escape* means **another code path outside the method's control can continue using the original array** after or beyond its intended lifetime. Not every pass to a helper is an escape: check whether the helper retains or publishes the reference. Common patterns:
 
-| Code pattern | Vấn đề cần kiểm tra | Hướng xử lý |
+| Code pattern | Issue to check | Resolution |
 | --- | --- | --- |
-| `return batches;` | Trả trực tiếp mảng `List<T>[]` cho caller; caller có thể ghi vào các ô mảng | Trả collection kết quả mới hoặc bản sao với hợp đồng rõ |
-| `this.saved = batches;` hoặc lưu vào static field | Mảng sống lâu hơn lời gọi; code khác có thể thay nó | Copy vào cấu trúc lưu trữ riêng, định nghĩa ownership |
-| `callback.accept(batches)` | Callback có thể ghi hoặc lưu mảng, nhất là với interface nhận `Object[]` | Xét hợp đồng callback; gửi snapshot nếu không kiểm soát |
-| Lambda/task captures `batches` | Mảng bị giữ trong closure và dùng sau khi phương thức trả về | Tạo immutable snapshot trước khi capture |
-| `return Arrays.asList(batches);` | Trả danh sách **backed by** mảng; `set(index, ...)` thay ô mảng gốc | Tạo defensive copy nếu yêu cầu cách ly |
-| `Object[] alias = batches;` rồi truyền `alias` | Alias mất generic information và có thể ghi sai | Tránh alias ghi được; truyền collection read-only thích hợp |
-| `return List.copyOf(...)` từ collection riêng | Không trả trực tiếp mảng; snapshot của cấu trúc ngoài | Vẫn kiểm tra độ sâu copy và tính mutable của phần tử |
+| `return batches;` | Directly returns the `List<T>[]` array to callers; callers can write into array slots | Return a new result collection or a copy with a clear contract |
+| `this.saved = batches;` or storing in a static field | The array outlives the call; other code can alter it | Copy into an owned storage structure and define ownership |
+| `callback.accept(batches)` | The callback may write to or retain the array, especially with interfaces accepting `Object[]` | Check the callback contract; pass a snapshot if uncontrolled |
+| Lambda/task captures `batches` | The array is held in a closure and used after the method returns | Create an immutable snapshot before capturing |
+| `return Arrays.asList(batches);` | Returns a list **backed by** the array; `set(index, ...)` mutates the original array slot | Make a defensive copy if isolation is required |
+| `Object[] alias = batches;` then passing `alias` | The alias loses generic information and allows invalid writes | Avoid writable aliases; pass an appropriate read-only collection |
+| `return List.copyOf(...)` from an owned collection | Does not return the array directly; snapshot of the outer structure | Still check copy depth and element mutability |
 
-### 4.1. Trả mảng: caller có thể thay phần tử sau khi method kết thúc
+### 4.1. Returning the array: callers can swap elements after the method ends
 
 ~~~java
 static List<String>[] leakArray(List<String>... batches) {
-    return batches; // LỘ MẢNG GỐC; không nên dùng như API an toàn
+    return batches; // EXPOSES ORIGINAL ARRAY; do not use as a safe API
 }
 ~~~
 
-Nếu caller lấy mảng trả về rồi alias thành `Object[]`, nó có thể đặt một `List<Integer>` vào chỗ vốn được mong đợi là `List<String>`. Đoạn trên là **phương thức minh họa không an toàn** và có thể gây cảnh báo tại khai báo/điểm gọi.
+If the caller takes the returned array and aliases it as `Object[]`, it can put a `List<Integer>` where `List<String>` is expected. The snippet above is an **unsafe illustrative method** and may trigger warnings at declaration and call sites.
 
-Một biến local `final` hoặc tham số đánh dấu `final` **không ngăn escape hoặc mutation nội dung mảng**. `final` chỉ ngăn gán lại biến tham chiếu; nó không tự biến object được trỏ tới thành immutable.
+A `final` local variable or a parameter marked `final` **does not prevent escaping or mutating array contents**. `final` only prevents reassigning the reference variable; it does not make the referenced object immutable.
 
-### 4.2. View dựa trên mảng khác với defensive copy
+### 4.2. Array-backed views versus defensive copies
 
 ~~~java
 List<List<String>> view = Arrays.asList(batches);
 ~~~
 
-Đây là **đoạn minh họa giả định `batches` có kiểu `List<String>[]` và đã import `java.util.Arrays`, `java.util.List`**. `Arrays.asList` tạo list kích thước cố định **được hỗ trợ bởi mảng truyền vào**. Không được `add`/`remove` để đổi kích thước, nhưng `view.set(0, anotherList)` có thể làm thay phần tử của mảng gốc. Nếu trả `view` ra ngoài, tức là đã gián tiếp **đưa khả năng ghi mảng** cho caller.
+This is an **illustrative snippet assuming `batches` has type `List<String>[]` and `java.util.Arrays`, `java.util.List` are imported**. `Arrays.asList` creates a fixed-size list **backed by the passed array**. You cannot `add`/`remove` to change size, yet `view.set(0, anotherList)` mutates the corresponding slot of the original array. Returning `view` externally indirectly **hands array-writing capability** to the caller.
 
-Để tạo cấu trúc không phơi bày mảng, chọn copy vào collection mới:
+To create a structure that does not expose the array, copy into a new collection:
 
 ~~~java
 List<List<String>> snapshot = new ArrayList<>();
@@ -168,17 +168,17 @@ for (List<String> batch : batches) {
 return List.copyOf(snapshot);
 ~~~
 
-Đây là **đoạn minh họa trong một phương thức có kiểu trả về phù hợp**, không phải file độc lập. `List.copyOf(batch)` sao chép cấu trúc danh sách con thành dạng unmodifiable; `List.copyOf(snapshot)` tạo lớp chứa bên ngoài unmodifiable. Không có tham chiếu tới **mảng varargs** được xuất bản.
+This is an **illustrative snippet inside a method with an appropriate return type**, not a standalone file. `List.copyOf(batch)` copies each sub-list structure into an unmodifiable form; `List.copyOf(snapshot)` makes the outer container unmodifiable. No reference to the **varargs array** is published.
 
-**Giới hạn quan trọng:** các phép copy này **không clone sâu object phần tử**. Nếu `T` là đối tượng mutable, caller vẫn có thể thay đổi trạng thái của chính các object đó. `List.copyOf(...)` cũng không chấp nhận phần tử `null`; code sản xuất cần có hợp đồng null rõ ràng hoặc cơ chế copy phù hợp.
+**Important limitation:** these copy calls **do not deep-clone element objects**. If `T` is a mutable object, callers can still modify the state of those objects themselves. `List.copyOf(...)` also rejects `null` elements; production code needs an explicit null contract or an appropriate copying mechanism.
 
-### 4.3. Escape thông qua callback hoặc code bất đồng bộ
+### 4.3. Escaping through callbacks or asynchronous code
 
 ~~~java
-// Đoạn minh họa: gửi thẳng mảng cho code có thể giữ lại nó:
+// Illustrative snippet: passing the raw array to code that might retain it:
 callback.accept(batches);
 
-// Nếu callback chạy sau, tạo snapshot rõ ràng trước:
+// If the callback runs later, create an explicit snapshot first:
 List<List<String>> snapshot = new ArrayList<>();
 for (List<String> batch : batches) {
     snapshot.add(List.copyOf(batch));
@@ -186,11 +186,11 @@ for (List<String> batch : batches) {
 callback.accept(List.copyOf(snapshot));
 ~~~
 
-Hai lời gọi là **hai phương án minh họa**, không phải code nối tiếp được khuyên chạy. `callback` phải có kiểu phù hợp với mỗi phương án. Mục đích là phân biệt **gửi trực tiếp mảng** với **gửi collection dữ liệu đã được sao chép**. Code ngoài method có thể vẫn dùng phần tử mutable nếu copy chỉ ở cấp collection; xác định rõ mức độ bất biến thật sự cần thiết.
+The two calls are **two illustrative options**, not sequential code recommended to run back-to-back. `callback` must have the appropriate type for each option. The goal is to contrast **passing the array directly** with **passing a copied data collection**. Code outside the method can still share mutable elements if the copy is only collection-level; decide carefully what degree of immutability is actually needed.
 
-## 5. Ví dụ Java 21 đầy đủ: đọc an toàn, copy an toàn, escape và ghi sai
+## 5. Complete Java 21 example: safe read, safe copy, escape, and invalid write
 
-Tạo file `src/main/java/demo/VarargsReviewExample.java`:
+Create the file `src/main/java/demo/VarargsReviewExample.java`:
 
 ~~~java
 package demo;
@@ -261,14 +261,14 @@ public final class VarargsReviewExample {
 }
 ~~~
 
-Từ thư mục chứa `src/`, sử dụng JDK hỗ trợ `--release 21`:
+From the directory containing `src/`, using a JDK supporting `--release 21`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/VarargsReviewExample.java
 java -cp out demo.VarargsReviewExample
 ~~~
 
-**Kết quả stdout chính xác:**
+**Exact stdout output:**
 
 ~~~text
 flatten=[Java, 21]
@@ -278,65 +278,65 @@ escaped=ClassCastException
 caller=[modified]
 ~~~
 
-### Diễn giải từng dòng
+### Line-by-line interpretation
 
-**`flatten=[Java, 21]`:** `flatten` chỉ đọc đầu vào và xây `ArrayList<T>` mới. Nó không trả, lưu hay ghi ô của mảng `batches`. `@SafeVarargs` ở đây có cơ sở, không phải cách “che” hành vi nguy hiểm.
+**`flatten=[Java, 21]`:** `flatten` only reads the inputs and builds a new `ArrayList<T>`. It does not return, store, or write slots of the `batches` array. `@SafeVarargs` is justified here, not a way to "mask" dangerous behavior.
 
-**`snapshot=[[A], [B]]`:** `snapshot` tạo cấu trúc collection mới; còn dùng `List.copyOf(batch)` để tách chính các list con khỏi sự chỉnh sửa cấu trúc bên ngoài. Phần tử bên trong là `String` nên không có vấn đề object mutable trong ví dụ này. Code không xuất bản mảng varargs.
+**`snapshot=[[A], [B]]`:** `snapshot` creates a new collection structure; it also uses `List.copyOf(batch)` to isolate the sub-lists themselves from external structural edits. The inner elements are `String`, so there is no mutable-object issue in this example. The code never publishes the varargs array.
 
-**`poison=ClassCastException`:** `poisonArray` ghi `List<Integer>` qua alias `Object[]` vào mảng mà chữ ký hứa `List<String>[]`. Không có `ArrayStoreException` khi ghi vì runtime component type là `List`. Lỗi chỉ xuất hiện khi đọc như `String`.
+**`poison=ClassCastException`:** `poisonArray` writes a `List<Integer>` via an `Object[]` alias into an array whose signature promises `List<String>[]`. There is no `ArrayStoreException` on write because the runtime component type is `List`. The failure only appears when reading as `String`.
 
-**`escaped=ClassCastException`:** `leakArray` trả thẳng tham chiếu mảng. Sau khi phương thức kết thúc, caller vẫn có thể ghi vào mảng qua `Object[]`. Bài kiểm thử cố ý gây pollution và lỗi khi đọc để chứng minh **việc thoát tham chiếu có thể chuyển quyền ghi không mong muốn cho code ngoài**.
+**`escaped=ClassCastException`:** `leakArray` returns the array reference directly. After the method ends, the caller can still write into the array via `Object[]`. The test intentionally induces pollution and a read failure to show that **reference escapes can hand unwanted write capability to external code**.
 
-**`caller=[modified]`:** `modifyCaller` có tham số `String...` là kiểu reifiable, không liên quan heap pollution generic trong ví dụ này. Nhưng caller đã truyền **mảng `String[]` có sẵn** nên phép gán vào `values[0]` sửa trực tiếp mảng ấy. Đây là một bug khác về **mutability/ownership** mà code review varargs cũng phải phát hiện.
+**`caller=[modified]`:** `modifyCaller` has a `String...` parameter, which is a reifiable type unrelated to generic heap pollution in this example. However, the caller passed an **existing `String[]` array**, so assigning to `values[0]` directly mutates that array. That is another bug regarding **mutability/ownership** that varargs code reviews must also catch.
 
-### Cảnh báo compiler là một phần của bài thử
+### Compiler warnings are part of the test
 
-Bản code cố tình chứa hai phương thức không an toàn (`leakArray`, `poisonArray`). Với `javac --release 21 -Xlint:all`, lệnh **biên dịch thành công** và dự kiến nhận bốn cảnh báo unchecked:
+The source intentionally contains two unsafe methods (`leakArray`, `poisonArray`). With `javac --release 21 -Xlint:all`, compilation **succeeds** and is expected to emit four unchecked warnings:
 
-- Hai cảnh báo ở khai báo mỗi phương thức với dạng `Possible heap pollution from parameterized vararg type List<String>`.
-- Hai cảnh báo ở nơi gọi tương ứng với dạng `unchecked generic array creation for varargs parameter of type List<String>[]`.
+- Two warnings at each method's declaration along the lines of `Possible heap pollution from parameterized vararg type List<String>`.
+- Two warnings at the corresponding call sites along the lines of `unchecked generic array creation for varargs parameter of type List<String>[]`.
 
-Đường dẫn, số dòng và cách hiển thị cảnh báo tùy máy. Hai phương thức có `@SafeVarargs` (`flatten`, `snapshot`) không phát cảnh báo trong ví dụ đã kiểm thử vì thân không công bố hoặc ghi sai mảng. **Không đưa `leakArray`/`poisonArray` vào API sản xuất**; chúng chỉ để quan sát rủi ro.
+Paths, line numbers, and warning formatting depend on the machine. The two `@SafeVarargs` methods (`flatten`, `snapshot`) emit no warnings in the tested example because their bodies neither publish nor miswrite the array. **Do not put `leakArray`/`poisonArray` into production APIs**; they exist solely to observe the risks.
 
-## 6. Đánh giá `@SafeVarargs`: chứng minh, không tin mù quáng
+## 6. Evaluating `@SafeVarargs`: prove it, never trust blindly
 
-`@SafeVarargs` nói rằng người viết đã kiểm tra phần thân method/constructor **không thực hiện thao tác tiềm ẩn mất an toàn trên mảng varargs**. Nó ngăn một số *unchecked warnings* ở khai báo và **điểm gọi**, nhưng không thay đổi kiểm tra kiểu runtime và không tự chứng minh implementation đúng.
+`@SafeVarargs` states that the author has verified the method/constructor body **performs no potentially unsafe operations on the varargs array**. It suppresses certain *unchecked warnings* at the declaration and **call sites**, yet does not alter runtime type checks and does not automatically prove the implementation is right.
 
-### 6.1. Khi nào annotation hợp lệ?
+### 6.1. When is the annotation valid?
 
-Trong Java 21, `@SafeVarargs` chỉ có thể đặt trên:
+In Java 21, `@SafeVarargs` can only be placed on:
 
-- Constructor nhận varargs.
-- Phương thức `static` nhận varargs.
-- Phương thức instance `final` nhận varargs.
-- Phương thức instance `private` nhận varargs.
+- Constructors accepting varargs.
+- `static` methods accepting varargs.
+- `final` instance methods accepting varargs.
+- `private` instance methods accepting varargs.
 
-Không đặt trên phương thức instance có thể bị override, không đặt trên phương thức không có varargs. Với varargs component type reifiable như `String` hay `int`, annotation thường không cần thiết vì cảnh báo generic-varargs đang nói tới không phát sinh.
+Do not place it on overridable instance methods or methods without varargs. For varargs with reifiable component types such as `String` or `int`, the annotation is usually unnecessary because the generic-varargs warnings discussed here do not arise.
 
-### 6.2. Sai lầm: gắn annotation lên method chưa an toàn
+### 6.2. Mistake: applying the annotation to an unsafe method
 
 ~~~java
-@SafeVarargs // CỐ Ý SAI VỀ NGỮ NGHĨA: annotation không sửa heap pollution
+@SafeVarargs // INTENTIONALLY SEMANTICALLY WRONG: annotation does not fix heap pollution
 static void mislabel(List<String>... batches) {
     Object[] alias = batches;
     alias[0] = List.of(404);
 }
 ~~~
 
-Đây là **đoạn phản ví dụ**, không phải code nên dùng. Ngay cả khi mã không phát warning unchecked như mong đợi, nó vẫn cho phép viết sai tham chiếu. Javadoc `SafeVarargs` có ví dụ tương tự; compiler không nhất thiết phát hiện và cấm mọi thao tác nguy hiểm được người viết che bằng annotation.
+This is a **counterexample snippet**, not code to use. Even if the code emits fewer unchecked warnings as expected, it still allows writing an invalid reference. The `SafeVarargs` Javadoc includes a similar example; the compiler does not necessarily detect and forbid every dangerous operation hidden behind the annotation by the author.
 
-Một điểm tinh tế: `-Xlint:varargs` vẫn có thể phát cảnh báo **trong thân** một phương thức đã gắn `@SafeVarargs` nếu mảng được truyền tới một API khác hoặc có code khiến compiler nghi ngờ. Annotation không phải “tắt mọi cảnh báo”. Tốt nhất là chứng minh được hợp đồng của helper; khi không cần truyền cả mảng, lặp từng phần tử và copy tường minh như `snapshot` thường dễ review hơn.
+A subtle point: `-Xlint:varargs` can still emit warnings **inside the body** of a method annotated with `@SafeVarargs` if the array is passed to another API or contains code the compiler deems suspicious. The annotation does not "turn off all warnings." Best practice is proving the helper's contract; when you do not need to pass the entire array, looping over each element and copying explicitly like `snapshot` is usually much easier to review.
 
-### 6.3. Vì sao `@SuppressWarnings("unchecked")` không thay thế việc review?
+### 6.3. Why `@SuppressWarnings("unchecked")` does not replace review
 
-`@SuppressWarnings("unchecked")` có phạm vi cảnh báo tương đối **cục bộ**; `@SafeVarargs` có thể làm mất cảnh báo ở cả call site. Cả hai chỉ ảnh hưởng quá trình báo warning, không khiến một `List<Integer>` trở thành `List<String>` thật.
+`@SuppressWarnings("unchecked")` has relatively **local** warning scope; `@SafeVarargs` can silence warnings at call sites as well. Both only affect warning reporting; neither turns a `List<Integer>` into a genuine `List<String>`.
 
-Hạn chế suppress trên cả class hoặc package. Nếu có một phép chuyển đổi unchecked không thể tránh, hãy cô lập nó trong một helper nhỏ, ghi rõ điều kiện bảo đảm kiểu và test đường đi thất bại. Nếu method thực hiện alias/ghi sai mảng, **sửa code trước**, đừng dùng annotation làm cách tránh review.
+Avoid suppressing an entire class or package. If an unchecked conversion is unavoidable, isolate it in a small helper, document the type-safety invariant, and test failure paths. If a method aliases/miswrites an array, **fix the code first**, instead of using annotations to skip review.
 
-## 7. Bài thử lỗi biên dịch: `@SafeVarargs` không hợp lệ trên method có thể override
+## 7. Compile-error test: invalid `@SafeVarargs` on an overridable method
 
-Tạo **file riêng** `src/main/java/demo/InvalidAnnotation.java`:
+Create a **separate file** `src/main/java/demo/InvalidAnnotation.java`:
 
 ~~~java
 package demo;
@@ -351,131 +351,131 @@ public class InvalidAnnotation {
 }
 ~~~
 
-Đây là **negative compile test**, không biên dịch chung với file hợp lệ phía trên. Chạy:
+This is a **negative compile test**; do not compile it together with the valid file above. Run:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -d out src/main/java/demo/InvalidAnnotation.java
 ~~~
 
-Trình biên dịch Java 21 phải trả mã khác 0; thông báo chính:
+The Java 21 compiler must exit with a non-zero status; key message:
 
 ~~~text
 error: Invalid SafeVarargs annotation. Instance method <T>notFinal(List<T>...) is neither final nor private.
 ~~~
 
-Lý do: phương thức `notFinal` là instance method có thể bị override; `@SafeVarargs` không phù hợp vì cam kết an toàn của lớp cha không được kiểm soát khi implementation bị ghi đè. Để hợp lệ, cần thiết kế method `final` hoặc `private` (nếu phù hợp về API), hoặc chuyển sang `static`. **Không tự đổi visibility/finality chỉ để tắt warning** nếu làm sai hợp đồng kế thừa mà code đang cần.
+Reason: `notFinal` is an overridable instance method; `@SafeVarargs` is inappropriate because a superclass's safety commitment is not enforced when an implementation is overridden. To be valid, design the method as `final` or `private` (if appropriate for the API), or make it `static`. **Do not arbitrarily change visibility/finality just to silence warnings** if doing so breaks the inheritance contract the code needs.
 
-Lưu ý: lỗi này là **lỗi compile-time về vị trí annotation**, khác với heap pollution runtime do `poisonArray`. Mã bị compiler từ chối không được thực thi, và tên file/dòng trong diagnostic có thể khác vị trí mô tả ở trên.
+Note: this error is a **compile-time error about annotation placement**, distinct from runtime heap pollution caused by `poisonArray`. Code rejected by the compiler is never executed, and filenames/line numbers in diagnostics may differ from the layout above.
 
-## 8. Quy trình review theo từng bước
+## 8. Step-by-step review workflow
 
-Khi nhận một method kiểu `method(List<T>... values)`, có thể dùng quy trình sau thay vì chỉ tìm `@SafeVarargs`:
+When encountering a method like `method(List<T>... values)`, follow this workflow instead of merely looking for `@SafeVarargs`:
 
-### Bước 1 — Xác định kiểu phần tử có non-reifiable không
+### Step 1 — Check whether the element type is non-reifiable
 
-Các ví dụ cần quan tâm: `T...`, `List<String>...`, `List<? extends Number>...`. Không đánh đồng với `int...` hay `String...` có kiểu phần tử reifiable.
+Examples to watch: `T...`, `List<String>...`, `List<? extends Number>...`. Do not equate them with `int...` or `String...`, which have reifiable element types.
 
-Đọc chữ ký method và các generic bounds; compiler có thể tạo mảng với component runtime thiếu thông tin của type argument. Bật `-Xlint:unchecked` hoặc `-Xlint:all` để thấy các chỗ cần xác minh.
+Read the method signature and generic bounds; the compiler may create an array whose runtime component lacks type-argument information. Enable `-Xlint:unchecked` or `-Xlint:all` to spot sites needing verification.
 
-### Bước 2 — Xác định *ownership* của mảng đầu vào
+### Step 2 — Determine *ownership* of the input array
 
-Caller có thể viết `f(a, b)` khiến compiler tạo mảng, hoặc `f(existingArray)` để truyền **chính mảng có sẵn** (nếu kiểu phù hợp). Không suy đoán rằng mảng trong method luôn mới và chỉ method có thể nhìn thấy nó.
+A caller can write `f(a, b)`, causing the compiler to create an array, or `f(existingArray)` to pass **an existing array directly** (if the type matches). Never assume the array inside the method is always fresh and visible only to the method.
 
-Nếu code sửa mảng, hãy kiểm tra người gọi có quyền trông đợi nó không bị thay đổi hay không. Kể cả `String...`, mutation vẫn có thể ảnh hưởng caller.
+If the code mutates the array, check whether callers are entitled to expect it to remain unchanged. Even with `String...`, mutation can still affect callers.
 
-### Bước 3 — Tìm toàn bộ đường ghi
+### Step 3 — Find all write paths
 
-Tìm phép gán chỉ số, alias `Object[]`, raw/unchecked conversion, reflection, `Arrays.fill`, `System.arraycopy`, method khác nhận mảng hoặc thành phần mảng. Xét **kiểu thực sự của đối tượng được ghi**, không chỉ kiểu khai báo của biến địa phương.
+Look for index assignments, `Object[]` aliases, raw/unchecked conversions, reflection, `Arrays.fill`, `System.arraycopy`, and other methods receiving the array or its components. Inspect the **actual type of the written object**, not just the local variable's declared type.
 
-Ghi phần tử cùng kiểu có thể **type-safe nhưng không phù hợp hợp đồng bất biến**; ghi phần tử sai generic type qua alias có thể gây **heap pollution**. Không gộp hai nhận định thành một.
+Writing an element of the same type may be **type-safe yet violate an immutability contract**; writing an element of the wrong generic type via an alias can cause **heap pollution**. Do not conflate those two findings.
 
-### Bước 4 — Tìm toàn bộ đường thoát
+### Step 4 — Find all escape paths
 
-Kiểm tra `return values`, gán field, giữ trong collection backed by array, capture trong lambda/task, gửi cho callback/visitor hoặc helper có thể lưu array. Khi một tham chiếu đã thoát, có thể rất khó chứng minh mọi đoạn code khác không bao giờ thay nội dung.
+Check `return values`, field assignments, retaining inside array-backed collections, captures in lambdas/tasks, passing to callbacks/visitors, or helpers that might store the array. Once a reference escapes, it can be very difficult to prove no external code ever alters its contents.
 
-Nếu không cần public array, trả **kết quả mới** hoặc immutable snapshot phù hợp; nếu cần giữ một cấu trúc, sao chép dữ liệu với mức độ sâu đúng mục tiêu.
+If publishing an array is unnecessary, return a **new result** or an appropriate immutable snapshot; if a structure must be kept, copy data to the right depth for the goal.
 
-### Bước 5 — Kiểm tra API/helper được gọi
+### Step 5 — Check called APIs/helpers
 
-Không mặc định mọi helper chỉ đọc. Nếu code chuyển mảng vào `Arrays.asList(values)`, nhớ đây là **backed view**; nếu view thoát ra ngoài, quyền sửa ô mảng cũng thoát. Nếu code gọi một API khác, đọc contract của nó: có giữ lại tham chiếu, mutate hoặc chạy bất đồng bộ không?
+Do not assume every helper is read-only. If code passes the array into `Arrays.asList(values)`, remember that is a **backed view**; if the view escapes, the ability to mutate array slots escapes too. If code calls another API, read its contract: does it retain the reference, mutate it, or run asynchronously?
 
-### Bước 6 — Chứng minh đủ điều kiện `@SafeVarargs`
+### Step 6 — Prove `@SafeVarargs` eligibility
 
-Chỉ gắn annotation khi method/constructor hợp lệ **và** implementation thực sự không thực hiện hành vi nguy hiểm. Cân nhắc case mảng rỗng, phần tử `null`, phần tử immutable/mutable, mảng có sẵn, xử lý ngoại lệ và generic bounds.
+Only add the annotation when the method/constructor is eligible **and** the implementation genuinely performs no dangerous actions. Consider empty arrays, `null` elements, immutable/mutable elements, pre-existing arrays, exception handling, and generic bounds.
 
-Với `List.copyOf`, nhớ API **từ chối `null`**. Nếu hợp đồng cho phép null, cần một cách copy khác thích hợp thay vì giả định copy thành công trong mọi trường hợp.
+For `List.copyOf`, remember the API **rejects `null`**. If the contract permits `null`, use a different suitable copy approach instead of assuming copying always succeeds.
 
-### Bước 7 — Kiểm thử và kiểm tra cảnh báo trong CI
+### Step 7 — Test and check warnings in CI
 
-Viết một positive test cho đường đi an toàn. Với code nghi ngờ pollution, viết một test riêng minh họa điều kiện failure mà không đưa hành vi sai vào production. So sánh output/error thật. Nếu cảnh báo biến mất sau `@SafeVarargs`, vẫn review logic ở method; **không coi việc build sạch là bằng chứng an toàn**.
+Write a positive test for the safe path. For suspected pollution code, write an isolated test demonstrating the failure condition without shipping the buggy behavior to production. Compare actual outputs/errors. If warnings vanish after `@SafeVarargs`, still review the method logic; **never treat a clean build as proof of safety**.
 
-## 9. Ma trận quyết định khi nhìn thấy code đáng nghi
+## 9. Decision matrix when spotting suspicious code
 
-| Phát hiện | Đánh giá | Hành động phù hợp |
+| Finding | Assessment | Appropriate action |
 | --- | --- | --- |
-| Lặp `for (T value : values)` để đọc và tạo collection mới | Thường an toàn, nếu không escape array và không ghi sai | Kiểm tra từng helper rồi cân nhắc `@SafeVarargs` |
-| `values[0] = compatibleValue` | Có mutation mảng, chưa chắc heap pollution | Xem contract và liệu caller có truyền mảng sẵn |
-| `Object[] x = values; x[0] = incompatibleValue` | Nguy cơ heap pollution rõ ràng | Xóa đường ghi sai, bỏ alias hoặc đổi thiết kế |
-| `return values` | Escape trực tiếp | Trả copy/collection khác nếu không chủ ý chuyển quyền quản lý |
-| `this.values = values` | Escape qua field | Copy và quản lý quyền sở hữu |
-| `return Arrays.asList(values)` | Escape qua view backed by array | Trả snapshot nếu cần cách ly |
-| `callback.accept(values)` | Chưa đủ thông tin | Đọc hợp đồng callback, có mutate/retain hay không |
-| `@SafeVarargs` trên code ghi sai | Cam kết không đúng, warning có thể bị che | Sửa code, không chỉ thay annotation |
-| `String... values` ghi đúng String | Không phải heap pollution generic, vẫn có side effect | Kiểm tra caller-provided array |
-| `List.copyOf(...)` | Snapshot cấu trúc collection, unmodifiable | Kiểm tra `null` và object mutable bên trong |
+| Iterating `for (T value : values)` to read and build a new collection | Usually safe, if no array escape and no invalid write | Inspect each helper, then consider `@SafeVarargs` |
+| `values[0] = compatibleValue` | Array mutation, not necessarily heap pollution | Check the contract and whether callers pass existing arrays |
+| `Object[] x = values; x[0] = incompatibleValue` | Clear heap pollution risk | Remove the invalid write, eliminate the alias, or redesign |
+| `return values` | Direct escape | Return a copy/different collection unless intentionally transferring ownership |
+| `this.values = values` | Escape via field | Copy and manage ownership |
+| `return Arrays.asList(values)` | Escape via array-backed view | Return a snapshot if isolation is needed |
+| `callback.accept(values)` | Insufficient information | Read the callback contract regarding mutation/retention |
+| `@SafeVarargs` on invalid-write code | Dishonest promise, warnings may be masked | Fix the code, not merely the annotation |
+| `String... values` writing valid Strings | Not generic heap pollution, still a side effect | Check caller-provided arrays |
+| `List.copyOf(...)` | Collection structural snapshot, unmodifiable | Check for `null` and mutable inner objects |
 
-## 10. Tự luyện và đáp án
+## 10. Practice exercises and answers
 
-**Câu 1.** Tại sao `return batches;` từ `List<String>... batches` lại là điểm đáng chú ý dù thân phương thức không sửa mảng?
+**Question 1.** Why is `return batches;` from `List<String>... batches` a red flag even if the method body never modifies the array?
 
-**Đáp án:** Nó làm mảng thoát khỏi method. Caller hoặc helper khác có thể alias nó qua `Object[]` rồi đặt `List<Integer>` vào một ô mảng; về sau lời hứa `List<String>[]` bị phá vỡ. Bản thân việc trả về không bắt buộc đã gây pollution ngay lúc trả, nhưng nó mở ra đường ghi khó kiểm soát.
+**Answer:** It lets the array escape the method. Callers or other helpers can alias it via `Object[]` and place a `List<Integer>` into an array slot; later, the `List<String>[]` promise is broken. Returning it does not necessarily cause pollution at the moment of return, but it opens an uncontrolled write path.
 
-**Câu 2.** `Arrays.asList(batches)` có phải một bản sao tách biệt khỏi mảng không?
+**Question 2.** Is `Arrays.asList(batches)` an isolated copy separate from the array?
 
-**Đáp án:** Không. List do `Arrays.asList` tạo là **fixed-size view backed by the original array**. `set` có thể làm thay mảng gốc, dù `add`/`remove` không đổi được số lượng phần tử.
+**Answer:** No. The list created by `Arrays.asList` is a **fixed-size view backed by the original array**. `set` mutates the original array, even though `add`/`remove` cannot change the number of elements.
 
-**Câu 3.** Vì sao `List.copyOf(Arrays.asList(batches))` khác với `Arrays.asList(batches)`?
+**Question 3.** Why does `List.copyOf(Arrays.asList(batches))` differ from `Arrays.asList(batches)`?
 
-**Đáp án:** `List.copyOf` tạo một kết quả unmodifiable theo hợp đồng và không công bố mảng varargs như backing mutable view. Tuy nhiên, copy chỉ ở cấp collection ngoài và có thể giữ tham chiếu tới các list/đối tượng con. Compiler cũng có thể cảnh báo `-Xlint:varargs` về việc truyền mảng sang helper; lặp/copy rõ như `snapshot` dễ review hơn.
+**Answer:** `List.copyOf` produces an unmodifiable result by contract and does not publish the varargs array as a mutable backing view. However, the copy is only at the outer collection level and still holds references to the child lists/objects. The compiler may also emit `-Xlint:varargs` warnings about passing the array to a helper; explicit looping/copying like `snapshot` is easier to review.
 
-**Câu 4.** Nếu `String[] values = {"old"}; modifyCaller(values);` rồi in `values[0]`, chuyện gì xảy ra? Có phải heap pollution không?
+**Question 4.** If `String[] values = {"old"}; modifyCaller(values);` runs and then `values[0]` is printed, what happens? Is it heap pollution?
 
-**Đáp án:** Sau lời gọi, `values[0]` là `"modified"`; caller đã truyền một mảng có sẵn. Đây là side effect có thể gây bug, nhưng không phải heap pollution generic vì vẫn là giá trị `String` phù hợp.
+**Answer:** After the call, `values[0]` is `"modified"`; the caller passed an existing array. This is a side effect that can cause bugs, yet it is not generic heap pollution because the value is still a valid `String`.
 
-**Câu 5.** Method có `List<String>...` chỉ đọc dữ liệu, không alias/ghi mảng, và tạo kết quả mới. Có chắc chắn cần loại bỏ varargs không?
+**Question 5.** A method takes `List<String>...`, only reads data, never aliases/writes the array, and builds a new result. Must varargs definitely be eliminated?
 
-**Đáp án:** Không. Generic varargs có rủi ro cần kiểm tra, nhưng một implementation read-only có thể an toàn. Nếu thiết kế varargs mang lại ích lợi rõ ràng và method đáp ứng điều kiện, `@SafeVarargs` là cách biểu diễn cam kết của tác giả.
+**Answer:** No. Generic varargs carry risks that must be checked, yet a read-only implementation can be safe. If the varargs design offers clear ergonomics and the method meets eligibility rules, `@SafeVarargs` expresses the author's commitment.
 
-**Câu 6.** Có thể đặt `@SafeVarargs` lên mọi public instance method có `List<T>...` để giảm warnings không?
+**Question 6.** Can `@SafeVarargs` be placed on every public instance method with `List<T>...` to reduce warnings?
 
-**Đáp án:** Không. Method instance có thể override mà không phải `final`/`private` không hợp lệ với `@SafeVarargs`. Ngoài ra, annotation chỉ đúng khi implementation thực sự không có thao tác unsafe.
+**Answer:** No. Overridable instance methods that are neither `final` nor `private` are invalid for `@SafeVarargs`. Furthermore, the annotation is only valid when the implementation truly performs no unsafe operations.
 
-**Câu 7.** Khi method có lệnh `batches[0].add("x")`, đây có phải thao tác ghi vào ô `batches[0]` không?
+**Question 7.** When a method runs `batches[0].add("x")`, is that writing into slot `batches[0]`?
 
-**Đáp án:** Không: nó thay **nội dung List** mà ô mảng đang tham chiếu, chứ không thay tham chiếu trong ô mảng. Tuy nhiên, nếu caller dùng cùng List, dữ liệu caller có thể bị sửa; nếu List là unmodifiable, `add` có thể ném `UnsupportedOperationException`. Đây vẫn là đường mutation cần audit.
+**Answer:** No: it mutates the **List contents** referenced by that array slot, rather than changing the reference stored in the array slot. However, if the caller shares the same `List`, caller data can be altered; if the `List` is unmodifiable, `add` can throw `UnsupportedOperationException`. This is still a mutation path requiring audit.
 
-## 11. Checklist áp dụng trong code review
+## 11. Code review checklist
 
-- [ ] Đánh dấu các varargs element type non-reifiable: `T...`, `List<T>...`, `List<String>...`.
-- [ ] Biết compiler có thể tạo mảng hoặc caller có thể truyền mảng hiện hữu.
-- [ ] Tìm mọi thao tác viết tới ô mảng, cả trực tiếp và qua `Object[]`/raw alias.
-- [ ] Phân biệt mutation ô mảng với mutation đối tượng bên trong ô.
-- [ ] Tìm mọi đường return, field store, callback, lambda, backed view hoặc API helper có thể làm **mảng thoát**.
-- [ ] Xác định rõ bất biến, ownership, lifetime, kiểu generic của các giá trị được ghi.
-- [ ] Ưu tiên tạo kết quả/immutable snapshot mới nếu không cần công bố mảng; kiểm tra nested mutable elements và `null`.
-- [ ] Kiểm tra `@SafeVarargs` đúng loại method/constructor, không dùng annotation che hành vi sai.
-- [ ] Bật `javac -Xlint:all`; xử lý cảnh báo bằng code review có lý do, không suppress cả module.
-- [ ] Chạy test có cả đường đi an toàn và đường đi cố ý gây lỗi trong môi trường độc lập.
-- [ ] Không đánh đồng `ClassCastException` với thời điểm heap pollution bắt đầu.
-- [ ] Khi đổi API sang collection, giữ đúng hợp đồng dữ liệu và mức độ copy cần thiết.
+- [ ] Flag non-reifiable varargs element types: `T...`, `List<T>...`, `List<String>...`.
+- [ ] Remember the compiler may create an array or callers may pass an existing array.
+- [ ] Locate every write to array slots, both direct and via `Object[]`/raw aliases.
+- [ ] Distinguish mutating an array slot from mutating an object inside a slot.
+- [ ] Locate every return, field store, callback, lambda, backed view, or helper API call that could let **the array escape**.
+- [ ] Clarify invariants, ownership, lifetime, and generic types of written values.
+- [ ] Prefer creating a new result/immutable snapshot when publishing the array is unnecessary; check nested mutable elements and `null`.
+- [ ] Verify `@SafeVarargs` is on an eligible method/constructor kind and not masking invalid behavior.
+- [ ] Enable `javac -Xlint:all`; resolve warnings with reasoned code review, without suppressing an entire module.
+- [ ] Run tests covering both safe paths and intentionally failing paths in an isolated environment.
+- [ ] Do not equate `ClassCastException` with the moment heap pollution begins.
+- [ ] When switching an API to a collection, preserve the data contract and required copy depth.
 
-## 12. Tài liệu chính thức (còn hiệu lực với Java hiện đại)
+## 12. Official references (still applicable to modern Java)
 
-- [Java Language Specification SE 21 `8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1): varargs là array parameter; cảnh báo unchecked với element type non-reifiable.
-- [JLS SE 21 `9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.4.7): ý nghĩa annotation, hạn chế vị trí dùng và tác động đến warnings.
-- [JLS SE 21 `4.12.2 — Heap Pollution](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.2): tham chiếu generic bị rơi khỏi hợp đồng type parameter.
-- [Javadoc Java SE 21 — SafeVarargs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html): ví dụ alias `Object[]` gây `ClassCastException` dù có annotation.
-- [Javadoc Java SE 21 — Arrays.asList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)): list kích thước cố định và được backed by array.
-- [Javadoc Java SE 21 — List.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): tạo list unmodifiable và yêu cầu không có `null`.
+- [Java Language Specification SE 21 §8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1): varargs as an array parameter; unchecked warnings with non-reifiable element types.
+- [JLS SE 21 §9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.4.7): meaning of the annotation, placement restrictions, and impact on warnings.
+- [JLS SE 21 §4.12.2 — Heap Pollution](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.2): generic references falling outside their type-parameter contract.
+- [Javadoc Java SE 21 — SafeVarargs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html): example of `Object[]` alias causing `ClassCastException` despite the annotation.
+- [Javadoc Java SE 21 — Arrays.asList](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)): fixed-size list backed by an array.
+- [Javadoc Java SE 21 — List.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): creates an unmodifiable list and forbids `null`.
 
-**Kết luận:** Với generic varargs, hỏi **“ai có thể ghi ô mảng?”** và **“mảng có thoát ra ngoài không?”** trước khi tin vào `@SafeVarargs`. Không phải mọi mutation đều là heap pollution, nhưng mỗi đường ghi và escape phải được giải thích bằng kiểu dữ liệu, hợp đồng API và quyền sở hữu cụ thể. Những cách thiết kế này tiếp tục áp dụng trên JDK được hỗ trợ hiện nay, không cần dựa vào API legacy.
+**Conclusion:** With generic varargs, ask **"who can write to the array slots?"** and **"does the array escape?"** before trusting `@SafeVarargs`. Not every mutation is heap pollution, yet every write path and escape path must be accounted for by data types, API contracts, and explicit ownership. These design principles continue to apply on currently supported JDKs without relying on legacy APIs.

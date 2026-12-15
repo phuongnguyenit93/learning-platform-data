@@ -1,41 +1,41 @@
-# GET và HEAD: kiểm tra status, header và sự khác biệt về response body
+# GET and HEAD: Checking Status, Headers, and Differences in Response Body
 
-## 1. GET và HEAD dùng để làm gì?
+## 1. What Are GET and HEAD Used For?
 
-Từ **Java 18**, JDK cung cấp **Simple Web Server** qua lệnh `jwebserver` để phục vụ tài nguyên tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Công cụ vẫn được hỗ trợ trên JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides **Simple Web Server** via the `jwebserver` command to serve static resources during development, testing, and debugging. The tool remains supported on modern JDKs, including JDK 27.
 
-Simple Web Server hỗ trợ hai HTTP method:
+Simple Web Server supports two HTTP methods:
 
-- **GET:** yêu cầu tài nguyên và nhận nội dung tài nguyên trong response body.
-- **HEAD:** yêu cầu metadata của cùng tài nguyên, nhận response headers nhưng không nhận response body.
+- **GET:** requests a resource and receives the resource content in the response body.
+- **HEAD:** requests metadata of the same resource, receiving response headers without a response body.
 
-Cả hai method đều có tính chất idempotent. Với cùng URL và cùng điều kiện request, HEAD được xử lý theo cùng cách chọn tài nguyên như GET. Điểm khác biệt chính là HEAD không gửi phần nội dung response.
+Both methods are idempotent. Given the same URL and request conditions, HEAD is processed using the exact same resource selection as GET. The main difference is that HEAD does not send the response content.
 
-Ví dụ, với một tệp HTML:
+For example, for an HTML file:
 
 ```http
 GET /index.html HTTP/1.1
 Host: 127.0.0.1:8080
 ```
 
-server trả status, headers và nội dung HTML.
+the server returns status, headers, and the HTML content.
 
-Request HEAD:
+A HEAD request:
 
 ```http
 HEAD /index.html HTTP/1.1
 Host: 127.0.0.1:8080
 ```
 
-server trả status và headers tương ứng, nhưng không gửi HTML body.
+causes the server to return the corresponding status and headers, without sending the HTML body.
 
-HEAD hữu ích khi muốn kiểm tra một URL có tồn tại hay không, kiểu nội dung, kích thước biểu diễn hoặc thông tin phản hồi mà không cần tải nội dung tệp về client.
+HEAD is useful when you want to check whether a URL exists, its content type, representation size, or response info without downloading the file content to the client.
 
-> **Phạm vi:** Simple Web Server chỉ phục vụ tài nguyên tĩnh qua HTTP/1.1. Công cụ không hỗ trợ HTTP/2, HTTPS, xác thực người dùng hoặc xử lý nghiệp vụ web động; phù hợp cho phát triển, thử nghiệm và gỡ lỗi, không dùng làm máy chủ production.
+> **Scope:** Simple Web Server only serves static resources over HTTP/1.1. The tool does not support HTTP/2, HTTPS, user authentication, or dynamic web business logic processing; it is suitable for development, testing, and debugging, not as a production server.
 
-## 2. Hiểu response gồm status line, headers và body
+## 2. Understanding a Response: Status Line, Headers, and Body
 
-Một HTTP response thường có ba phần:
+An HTTP response typically has three parts:
 
 ```text
 HTTP/1.1 200 OK                 <- Status line
@@ -46,30 +46,30 @@ Content-Length: 148
 <html>...</html>
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Status line | Phiên bản HTTP, mã trạng thái và cụm mô tả trạng thái. |
-| Response headers | Metadata về response và tài nguyên được chọn. |
-| Response body | Nội dung biểu diễn được gửi về client, nếu response có body. |
+| Status line | HTTP version, status code, and status reason phrase. |
+| Response headers | Metadata about the response and the selected resource. |
+| Response body | The representation content sent back to the client, if the response has a body. |
 
-Ví dụ, khi GET một tệp HTML thành công:
+For example, when GETting an HTML file succeeds:
 
-- Status có thể là `200 OK`.
-- `Content-Type` thường cho biết `text/html`.
-- `Content-Length`, nếu được gửi, cho biết số byte của nội dung.
-- Response body chứa nội dung HTML.
+- Status may be `200 OK`.
+- `Content-Type` typically indicates `text/html`.
+- `Content-Length`, if sent, indicates the number of bytes in the content.
+- Response body contains the HTML content.
 
-Khi HEAD cùng URL:
+When HEADing the same URL:
 
-- Status thường giống với GET cho cùng tài nguyên và cùng điều kiện request.
-- Các header mô tả biểu diễn được gửi tương ứng với GET.
-- Không có response body.
+- Status is normally the same as GET for the same resource and request conditions.
+- Headers describing the representation are sent corresponding to GET.
+- There is no response body.
 
-**Không nhầm response headers với request headers.** Request headers do client gửi lên, ví dụ `Host`, `User-Agent` và `Accept`. Response headers do server gửi về, ví dụ `Content-Type`, `Content-Length` và `Location`.
+**Do not confuse response headers with request headers.** Request headers are sent by the client, such as `Host`, `User-Agent`, and `Accept`. Response headers are sent back by the server, such as `Content-Type`, `Content-Length`, and `Location`.
 
-## 3. GET: lấy nội dung tài nguyên
+## 3. GET: Fetching Resource Content
 
-Giả sử thư mục phục vụ có cấu trúc:
+Suppose the served directory has the structure:
 
 ```text
 public/
@@ -81,19 +81,19 @@ public/
     └── sample.json
 ```
 
-Khởi động server từ thư mục cha:
+Start the server from the parent directory:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Gửi GET tới trang chủ:
+Send GET to the home page:
 
 ```sh
 curl -i http://127.0.0.1:8080/
 ```
 
-Tùy chọn `-i` yêu cầu curl hiển thị response headers cùng response body. Kết quả thành công có dạng minh họa:
+The `-i` option tells curl to display response headers along with the response body. A successful output looks illustratively like:
 
 ```http
 HTTP/1.1 200 OK
@@ -102,44 +102,44 @@ Content-type: text/html
 Content-length: 148
 
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 ...
 </html>
 ```
 
-Các giá trị ngày giờ, kích thước và header thực tế phụ thuộc tệp, JDK và môi trường. Đoạn trên chỉ minh họa cấu trúc response.
+Actual timestamps, sizes, and headers depend on the file, JDK, and environment. The snippet above only illustrates response structure.
 
-GET thực hiện hai việc có thể quan sát:
+GET performs two observable actions:
 
-1. Server tìm tài nguyên tương ứng với URI path trong document root.
-2. Nếu tài nguyên được phục vụ, server gửi nội dung biểu diễn trong response body.
+1. The server locates the resource matching the URI path in the document root.
+2. If the resource is served, the server sends the representation content in the response body.
 
-Một số request ví dụ:
+Some example requests:
 
 ```sh
-# Trang HTML:
+# HTML page:
 curl -i http://127.0.0.1:8080/about.html
 
-# Tệp CSS:
+# CSS file:
 curl -i http://127.0.0.1:8080/assets/app.css
 
-# Tệp JSON:
+# JSON file:
 curl -i http://127.0.0.1:8080/data/sample.json
 ```
 
-GET thích hợp khi cần xem nội dung thực tế, kiểm tra encoding, đọc JSON, xác minh HTML hoặc tải tệp.
+GET is appropriate when you need to view actual content, check encoding, read JSON, verify HTML, or download files.
 
-## 4. HEAD: chỉ lấy metadata, không lấy response body
+## 4. HEAD: Fetching Metadata Only, Without Response Body
 
-### 4.1. Gửi HEAD bằng curl
+### 4.1. Sending HEAD with curl
 
-Tùy chọn `-I` (hoặc `--head`) của curl gửi request HEAD:
+The `-I` (or `--head`) option of curl sends a HEAD request:
 
 ```sh
 curl -I http://127.0.0.1:8080/about.html
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -148,83 +148,83 @@ Content-type: text/html
 Content-length: 148
 ```
 
-Bạn nhận status và headers, nhưng không nhận nội dung HTML phía sau headers.
+You receive the status and headers, but not the HTML content after the headers.
 
-Đây là cách nhanh để kiểm tra metadata của tài nguyên. HEAD không tải phần biểu diễn body về client như GET.
+This is a quick way to inspect a resource's metadata. HEAD does not download the body representation to the client like GET does.
 
-### 4.2. HEAD không phải GET bị ẩn output ở terminal
+### 4.2. HEAD is not GET with terminal output hidden
 
-Hai thao tác sau khác nhau:
+The following two operations differ:
 
 ```sh
-# HEAD: server nhận request method HEAD và không gửi body:
+# HEAD: server receives request method HEAD and sends no body:
 curl -I http://127.0.0.1:8080/about.html
 
-# GET: server nhận GET; curl bỏ body khỏi output terminal:
+# GET: server receives GET; curl discards body from terminal output:
 curl -sS -D - -o /dev/null http://127.0.0.1:8080/about.html
 ```
 
-Lệnh thứ hai vẫn gửi GET và server vẫn tạo response body. Tùy chọn `-o /dev/null` chỉ yêu cầu curl bỏ nội dung nhận được tại phía client; `-D -` in response headers ra standard output.
+The second command still sends GET and the server still generates the response body. The `-o /dev/null` option merely tells curl to discard the received content on the client side; `-D -` prints response headers to standard output.
 
-Trên Windows PowerShell, có thể dùng:
+On Windows PowerShell, you can use:
 
 ```powershell
 # HEAD:
 curl.exe -I http://127.0.0.1:8080/about.html
 
-# GET, in headers và bỏ body:
+# GET, print headers and discard body:
 curl.exe -sS -D - -o NUL http://127.0.0.1:8080/about.html
 ```
 
-Trong Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`. Gọi rõ `curl.exe` để dùng curl thực.
+In Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`. Explicitly invoke `curl.exe` to use the real curl.
 
-### 4.3. HEAD không có nghĩa là server không xử lý tài nguyên
+### 4.3. HEAD does not mean the server skips processing the resource
 
-Server vẫn phải xác định tài nguyên và tạo response phù hợp với request. Với một tệp tĩnh, server có thể lấy metadata cần thiết như kiểu nội dung và kích thước. Khác biệt giao thức là client không nhận response body.
+The server still has to locate the resource and build a response appropriate for the request. For a static file, the server can gather necessary metadata such as content type and size. The protocol difference is that the client does not receive a response body.
 
-Không nên giả định HEAD luôn rẻ hơn GET trong mọi implementation hoặc mọi loại tài nguyên. Với Simple Web Server, mục đích trực tiếp của HEAD là lấy headers mà không truyền nội dung tệp về client.
+Do not assume HEAD is always cheaper than GET in every implementation or for every resource type. With Simple Web Server, the direct purpose of HEAD is to obtain headers without transferring the file content to the client.
 
-## 5. So sánh GET và HEAD
+## 5. Comparing GET and HEAD
 
-| Tiêu chí | GET | HEAD |
+| Criterion | GET | HEAD |
 | --- | --- | --- |
-| Mục đích | Lấy nội dung tài nguyên. | Kiểm tra metadata của tài nguyên. |
-| Response status | Mã trạng thái theo kết quả xử lý tài nguyên. | Thường tương ứng với GET cho cùng URL và điều kiện request. |
-| Response headers | Có. | Có, thường tương ứng với GET. |
-| Response body | Có nội dung khi response có body. | Không gửi response body. |
-| Tải nội dung tệp về client | Có. | Không. |
-| Dùng kiểm tra Content-Type | Được. | Được. |
-| Dùng kiểm tra Content-Length | Được. | Được nếu server gửi header này. |
-| Dùng đọc HTML/JSON/CSS | Được. | Không; HEAD không trả nội dung để đọc. |
-| Method được Simple Web Server hỗ trợ | Có. | Có. |
+| Purpose | Retrieve resource content. | Inspect resource metadata. |
+| Response status | Status code per resource handling result. | Typically matches GET for the same URL and request conditions. |
+| Response headers | Yes. | Yes, typically matching GET. |
+| Response body | Contains content when the response has a body. | Does not send a response body. |
+| Downloads file content to client | Yes. | No. |
+| Used to check Content-Type | Yes. | Yes. |
+| Used to check Content-Length | Yes. | Yes if the server sends this header. |
+| Used to read HTML/JSON/CSS | Yes. | No; HEAD returns no content to read. |
+| Method supported by Simple Web Server | Yes. | Yes. |
 
-Theo HTTP semantics, HEAD giống GET ngoại trừ việc server **không được gửi nội dung response**. Server nên gửi các header giống GET, nhưng có thể bỏ header mà giá trị chỉ xác định được trong lúc tạo nội dung. Nếu response HEAD có `Content-Length`, giá trị đó phải bằng số byte mà response GET tương ứng sẽ gửi.
+Per HTTP semantics, HEAD is identical to GET except that the server **MUST NOT send response content**. The server should send the same headers as GET, though it may omit headers whose values can only be determined while generating the content. If a HEAD response includes `Content-Length`, that value must equal the number of bytes the corresponding GET response would send.
 
-Do đó:
+Therefore:
 
-- Không thấy `Content-Length` trong HEAD không tự động có nghĩa request lỗi.
-- Nếu có `Content-Length`, hãy hiểu đó là kích thước biểu diễn GET tương ứng, không phải kích thước body HEAD (vì HEAD không có body).
-- Không dùng HEAD để xác minh nội dung tệp; dùng GET khi cần đọc hoặc kiểm tra body.
+- Not seeing `Content-Length` in HEAD does not automatically mean the request failed.
+- If `Content-Length` is present, interpret it as the size of the corresponding GET representation, not the HEAD body size (since HEAD has no body).
+- Do not use HEAD to verify file content; use GET when you need to read or check the body.
 
-## 6. Đọc các response headers thường gặp
+## 6. Reading Common Response Headers
 
 ### 6.1. Content-Type
 
-`Content-Type` cho biết kiểu media của biểu diễn được chọn.
+`Content-Type` indicates the media type of the selected representation.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: text/html
 ```
 
-hoặc:
+or:
 
 ```http
 Content-Type: application/json
 ```
 
-Simple Web Server dùng bảng MIME tích hợp để suy đoán kiểu nội dung từ phần mở rộng tệp. HEAD có thể giúp kiểm tra kiểu nội dung mà không tải nội dung file.
+Simple Web Server uses a built-in MIME table to infer content types from file extensions. HEAD can check the content type without downloading the file content.
 
 ```sh
 curl -I http://127.0.0.1:8080/about.html
@@ -232,66 +232,66 @@ curl -I http://127.0.0.1:8080/assets/app.css
 curl -I http://127.0.0.1:8080/data/sample.json
 ```
 
-Kiểu thực tế cần được kiểm tra từ response của JDK đang chạy; đừng chỉ suy đoán từ tên file.
+The actual type must be checked from the running JDK's response; do not merely guess from the filename.
 
 ### 6.2. Content-Length
 
-`Content-Length` biểu thị độ dài nội dung response tính theo **byte**, không phải số ký tự.
+`Content-Length` indicates the length of the response content in **bytes**, not character count.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Length: 148
 ```
 
-Với GET, giá trị này mô tả số byte của response body nếu được gửi theo cách có độ dài xác định. Với HEAD, nếu header được gửi, giá trị phải tương ứng với body mà GET cùng tài nguyên sẽ gửi.
+For GET, this value describes the byte length of the response body when sent with a known length. For HEAD, if the header is sent, the value must match the body that GET for the same resource would send.
 
-Một ký tự Unicode có thể chiếm nhiều byte trong UTF-8. Vì vậy, không lấy số ký tự nhìn thấy trong HTML rồi so sánh trực tiếp với `Content-Length`.
+A single Unicode character can occupy multiple bytes in UTF-8. Therefore, do not take the visible character count in HTML and compare it directly with `Content-Length`.
 
-### 6.3. Last-Modified và các header metadata khác
+### 6.3. Last-Modified and other metadata headers
 
-Một response có thể chứa các header metadata khác, chẳng hạn `Last-Modified`, `Date` hoặc `Location`, tùy loại tài nguyên và xử lý HTTP.
+A response may contain other metadata headers, such as `Last-Modified`, `Date`, or `Location`, depending on resource type and HTTP handling.
 
-Không phải mọi header đều bắt buộc xuất hiện trong mọi response. Hãy đọc headers thực tế thay vì giả định một danh sách cố định.
+Not every header is guaranteed to appear in every response. Read the actual headers instead of assuming a fixed list.
 
 ### 6.4. Location
 
-`Location` thường xuất hiện trong response redirect.
+`Location` typically appears in redirect responses.
 
-Ví dụ khi yêu cầu một thư mục thiếu dấu gạch chéo cuối:
+For example, when requesting a directory missing a trailing slash:
 
 ```http
 HTTP/1.1 301 Moved Permanently
 Location: /docs/
 ```
 
-HEAD tới URL đó cũng có thể nhận status redirect và header `Location`, nhưng không nhận body của response redirect.
+HEAD to that URL can also receive the redirect status and `Location` header, without receiving the redirect response body.
 
-Dùng:
+Use:
 
 ```sh
 curl -I http://127.0.0.1:8080/docs
 curl -I -L http://127.0.0.1:8080/docs
 ```
 
-Lệnh đầu quan sát redirect ban đầu; lệnh thứ hai yêu cầu curl theo redirect và hiển thị headers của các response trong quá trình đó.
+The first command observes the initial redirect; the second tells curl to follow redirects and displays headers of the responses along the way.
 
-## 7. GET và HEAD với các loại tài nguyên khác nhau
+## 7. GET and HEAD Across Different Resource Types
 
-### 7.1. Tệp tồn tại
+### 7.1. Existing file
 
-Với `/about.html`:
+For `/about.html`:
 
 ```sh
 curl -i http://127.0.0.1:8080/about.html
 curl -I http://127.0.0.1:8080/about.html
 ```
 
-Cả hai thường trả `200 OK`. GET trả HTML; HEAD chỉ trả headers.
+Both normally return `200 OK`. GET returns HTML; HEAD returns headers only.
 
-### 7.2. Thư mục có index file
+### 7.2. Directory with an index file
 
-Giả sử có:
+Suppose you have:
 
 ```text
 public/
@@ -300,110 +300,110 @@ public/
     └── guide.html
 ```
 
-Gửi:
+Send:
 
 ```sh
 curl -i http://127.0.0.1:8080/docs/
 curl -I http://127.0.0.1:8080/docs/
 ```
 
-GET trả nội dung index file. HEAD cho biết status và headers của biểu diễn index nhưng không gửi HTML body.
+GET returns the index file content. HEAD provides the status and headers of the index representation without sending the HTML body.
 
-### 7.3. Thư mục không có index file
+### 7.3. Directory without an index file
 
-Nếu thư mục không có index file, GET trả directory listing dạng HTML.
+If the directory lacks an index file, GET returns an HTML directory listing.
 
 ```sh
 curl -i http://127.0.0.1:8080/downloads/
 curl -I http://127.0.0.1:8080/downloads/
 ```
 
-HEAD vẫn cho phép kiểm tra status và headers của phản hồi directory listing mà không nhận HTML listing trong body.
+HEAD still allows checking the status and headers of the directory listing response without receiving the HTML listing in the body.
 
-Điều này hữu ích khi muốn biết URL thư mục được phục vụ mà không tải danh sách nội dung về client.
+This is useful when you want to verify a directory URL is served without downloading the content list to the client.
 
-### 7.4. Tài nguyên không tồn tại
+### 7.4. Non-existent resource
 
-Gửi:
+Send:
 
 ```sh
 curl -i http://127.0.0.1:8080/missing.html
 curl -I http://127.0.0.1:8080/missing.html
 ```
 
-Cả hai thường trả `404 Not Found`. Với GET, response có thể chứa body giải thích lỗi. Với HEAD, status được trả nhưng không có response body.
+Both typically return `404 Not Found`. With GET, the response may contain an error explanation body. With HEAD, the status is returned with no response body.
 
-HEAD hữu ích để kiểm tra trạng thái URL, nhưng không cho bạn nội dung trang lỗi.
+HEAD is useful for checking URL status, though it does not give you the error page content.
 
-### 7.5. Thư mục thiếu dấu gạch chéo cuối
+### 7.5. Directory missing a trailing slash
 
-Gửi:
+Send:
 
 ```sh
 curl -i http://127.0.0.1:8080/docs
 curl -I http://127.0.0.1:8080/docs
 ```
 
-Nếu `docs` là thư mục, server có thể trả `301 Moved Permanently` với header `Location: /docs/`. Với HEAD, response redirect không có body.
+If `docs` is a directory, the server may return `301 Moved Permanently` with the header `Location: /docs/`. With HEAD, the redirect response has no body.
 
-### 7.6. Bảng so sánh theo tài nguyên
+### 7.6. Comparison table by resource
 
-| Tài nguyên | GET | HEAD |
+| Resource | GET | HEAD |
 | --- | --- | --- |
-| Tệp tồn tại | Thường `200` và nội dung tệp. | Thường `200`, headers, không body. |
-| Thư mục có index | Nội dung index file. | Headers của biểu diễn index, không body. |
-| Thư mục không có index | HTML directory listing. | Headers của phản hồi listing, không body. |
-| Tệp không tồn tại | Thường `404`, có thể có body lỗi. | Thường `404`, không body. |
-| URL thư mục thiếu dấu `/` | Có thể nhận `301` và body redirect. | Có thể nhận `301` và header Location, không body. |
+| Existing file | Typically `200` and file content. | Typically `200`, headers, no body. |
+| Directory with index | Index file content. | Headers of index representation, no body. |
+| Directory without index | HTML directory listing. | Headers of listing response, no body. |
+| Non-existent file | Typically `404`, may have error body. | Typically `404`, no body. |
+| Directory URL missing `/` | May receive `301` and redirect body. | May receive `301` and Location header, no body. |
 
-Status và headers cụ thể phụ thuộc tài nguyên, request và implementation. Hãy kiểm tra response thực tế bằng curl.
+Exact statuses and headers depend on the resource, request, and implementation. Verify the actual response with curl.
 
-## 8. Kiểm tra method bằng log của jwebserver
+## 8. Checking Methods via `jwebserver` Logs
 
-Mức log mặc định `info` ghi request line và status. Ví dụ log có dạng:
+The default `info` log level records the request line and status. Example log output looks like:
 
 ```text
 127.0.0.1 - - [27/Nov/2026:05:00:00 +0000] "GET /about.html HTTP/1.1" 200 -
 127.0.0.1 - - [27/Nov/2026:05:00:01 +0000] "HEAD /about.html HTTP/1.1" 200 -
 ```
 
-Khi chạy:
+When running:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-bạn có thể gửi GET và HEAD từ terminal khác rồi quan sát log. Method trong request line giúp phân biệt hai loại request, còn status cho biết kết quả xử lý.
+you can send GET and HEAD from another terminal and observe the logs. The method in the request line distinguishes the two request types, while the status indicates the handling outcome.
 
-Nếu cần xem request headers và response headers, chạy với:
+If you need to inspect request headers and response headers, run with:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o verbose
 ```
 
-Mức `verbose` bổ sung headers và đường dẫn tuyệt đối tài nguyên được yêu cầu. Hãy rà soát log trước khi chia sẻ vì request headers có thể chứa dữ liệu nhạy cảm.
+The `verbose` level adds headers and the absolute path of the requested resource. Review logs before sharing because request headers may contain sensitive data.
 
-Mức `none` tắt log từng request; khi dùng mức này, không thể dựa vào console request log để so sánh GET và HEAD.
+The `none` level disables per-request logging; when using this level, you cannot rely on console request logs to compare GET and HEAD.
 
-## 9. Method khác GET/HEAD không được Simple Web Server phục vụ
+## 9. Methods Other Than GET/HEAD Are Not Served by Simple Web Server
 
-Simple Web Server là file server tĩnh, không phải API backend. Tài liệu CLI mô tả chỉ phục vụ idempotent GET và HEAD; các method khác nhận `501 Not Implemented` hoặc `405 Method Not Allowed` tùy đường xử lý.
+Simple Web Server is a static file server, not a backend API. The CLI documentation states that only idempotent GET and HEAD requests are served; other methods receive `501 Not Implemented` or `405 Method Not Allowed` depending on the handling path.
 
-Ví dụ thử POST:
+Example testing POST:
 
 ```sh
 curl -i -X POST -d "name=demo" http://127.0.0.1:8080/about.html
 ```
 
-Response thường là một trong các mã không hỗ trợ method, chẳng hạn `405` hoặc `501`. Không dùng POST, PUT hay DELETE để upload, ghi, sửa hoặc xóa tệp qua `jwebserver`.
+The response is typically one of the unsupported-method codes, such as `405` or `501`. Do not use POST, PUT, or DELETE to upload, write, modify, or delete files via `jwebserver`.
 
-Java SE 27 API của `SimpleFileServer.createFileHandler` cũng mô tả file handler hỗ trợ HEAD và GET; nếu cần thêm method, lập trình viên phải bổ sung handler riêng hoặc ghép handler bằng API HTTP server.
+The Java SE 27 API for `SimpleFileServer.createFileHandler` also states that the file handler supports HEAD and GET; if more methods are needed, developers must add custom handlers or compose handlers using the HTTP server APIs.
 
-## 10. Thực hành: đối chiếu GET và HEAD trên cùng tài nguyên
+## 10. Practice: Comparing GET and HEAD on the Same Resource
 
-### 10.1. Chuẩn bị document root
+### 10.1. Prepare the document root
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 demo/
@@ -419,82 +419,82 @@ demo/
         └── app.css
 ```
 
-Ví dụ nội dung `public/about.html`:
+Example content of `public/about.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>GET và HEAD</title>
+  <title>GET and HEAD</title>
 </head>
 <body>
-  <h1>Thử nghiệm HTTP method</h1>
-  <p>Trang này dùng để so sánh GET và HEAD.</p>
+  <h1>HTTP Method Test</h1>
+  <p>This page is used to compare GET and HEAD.</p>
 </body>
 </html>
 ```
 
-### 10.2. Khởi động server
+### 10.2. Start the server
 
-Từ thư mục `demo`:
+From the `demo` directory:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-### 10.3. Gửi GET
+### 10.3. Send GET
 
 ```sh
 curl -i http://127.0.0.1:8080/about.html
 ```
 
-Ghi lại status, `Content-Type`, `Content-Length` nếu có và nội dung body.
+Record the status, `Content-Type`, `Content-Length` if present, and body content.
 
-### 10.4. Gửi HEAD
+### 10.4. Send HEAD
 
 ```sh
 curl -I http://127.0.0.1:8080/about.html
 ```
 
-Ghi lại status và headers. Xác nhận terminal không hiển thị HTML body.
+Record the status and headers. Confirm the terminal displays no HTML body.
 
-### 10.5. So sánh headers của GET và HEAD
+### 10.5. Compare headers of GET and HEAD
 
-Có thể in headers của GET mà không hiển thị body:
+You can print GET headers without displaying the body:
 
 ```sh
 curl -sS -D - -o /dev/null http://127.0.0.1:8080/about.html
 ```
 
-Sau đó so sánh với:
+Then compare with:
 
 ```sh
 curl -sS -I http://127.0.0.1:8080/about.html
 ```
 
-Kiểm tra các header mô tả cùng biểu diễn. Nếu `Content-Length` xuất hiện ở cả hai response, giá trị của HEAD phải tương ứng với số byte body của GET. Nếu một header được lược bỏ, hãy xem đó có phải header chỉ xác định được trong lúc tạo body hay không.
+Check the headers describing the same representation. If `Content-Length` appears in both responses, the HEAD value must match the byte count of GET's body. If a header is omitted, check whether it is a header determinable only while generating the body.
 
-### 10.6. Kiểm tra các trường hợp khác
+### 10.6. Test other cases
 
 ```sh
-# File tồn tại:
+# Existing file:
 curl -I http://127.0.0.1:8080/assets/app.css
 
-# Thư mục có index:
+# Directory with index:
 curl -I http://127.0.0.1:8080/docs/
 
-# Thư mục không có index:
+# Directory without index:
 curl -I http://127.0.0.1:8080/downloads/
 
-# Tài nguyên không tồn tại:
+# Non-existent resource:
 curl -I http://127.0.0.1:8080/not-found.txt
 
-# Redirect thư mục:
+# Directory redirect:
 curl -I http://127.0.0.1:8080/docs
 ```
 
-Gửi GET tương ứng nếu cần kiểm tra body:
+Send corresponding GET requests if you need to inspect the body:
 
 ```sh
 curl -i http://127.0.0.1:8080/docs/
@@ -502,51 +502,51 @@ curl -i http://127.0.0.1:8080/downloads/
 curl -i http://127.0.0.1:8080/not-found.txt
 ```
 
-### 10.7. Bảng ghi kết quả
+### 10.7. Results recording table
 
-| URL | GET: status/body | HEAD: status/body | Header cần đối chiếu |
+| URL | GET: status/body | HEAD: status/body | Headers to compare |
 | --- | --- | --- | --- |
-| `/about.html` | Ghi status và HTML body. | Ghi status; body rỗng. | `Content-Type`, `Content-Length` nếu có. |
-| `/docs/` | Ghi status và index body. | Ghi status; body rỗng. | Metadata của biểu diễn index. |
-| `/downloads/` | Ghi status và HTML listing. | Ghi status; body rỗng. | `Content-Type` của listing và headers khác nếu có. |
-| `/not-found.txt` | Ghi status lỗi và body nếu có. | Ghi cùng kết quả trạng thái; body rỗng. | Status và headers lỗi nếu có. |
-| `/docs` | Ghi status redirect và body nếu có. | Ghi status redirect; body rỗng. | `Location`. |
+| `/about.html` | Record status and HTML body. | Record status; empty body. | `Content-Type`, `Content-Length` if present. |
+| `/docs/` | Record status and index body. | Record status; empty body. | Metadata of index representation. |
+| `/downloads/` | Record status and HTML listing. | Record status; empty body. | `Content-Type` of listing and other headers if present. |
+| `/not-found.txt` | Record error status and body if any. | Record matching status; empty body. | Error status and headers if any. |
+| `/docs` | Record redirect status and body if any. | Record redirect status; empty body. | `Location`. |
 
-Sau khi hoàn thành, dừng server bằng **Ctrl+C**.
+When finished, stop the server with **Ctrl+C**.
 
-## 11. Chẩn đoán vấn đề thường gặp
+## 11. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `curl -I` chỉ hiển thị headers | Đây là hành vi đúng của HEAD. | Dùng GET nếu cần xem response body. |
-| GET trả `200`, HEAD trả status khác | Request không giống nhau, có redirect, điều kiện hoặc khác biệt ở client/proxy. | Gửi cùng URL và điều kiện headers; dùng `curl -v` để xem request thực tế. |
-| HEAD không có `Content-Length` | Server có thể lược bỏ header mà giá trị chỉ tính được khi tạo nội dung. | Không kết luận tài nguyên lỗi chỉ từ header này; dùng GET để kiểm tra. |
-| `Content-Length` của HEAD khác GET | Request không chọn cùng biểu diễn hoặc có khác biệt response. | So sánh URL, query và request headers; xác minh trên cùng một tài nguyên. |
-| HEAD trả `404` | Tài nguyên không tồn tại hoặc không được phục vụ. | Kiểm tra URL path và document root bằng GET/HEAD. |
-| Curl báo không kết nối được | Server chưa chạy, sai port hoặc bind address không phù hợp. | Đọc startup banner và dùng đúng URL. |
-| POST trả `405` hoặc `501` | Method không được file server hỗ trợ. | Dùng GET/HEAD hoặc xây dựng backend/handler phù hợp. |
-| HEAD theo redirect nhưng không thấy body | HEAD không gửi response body kể cả response redirect. | Đọc `Location`; dùng GET nếu cần xem body của response. |
-| PowerShell gọi `curl` không có hành vi như ví dụ | `curl` có thể là alias của `Invoke-WebRequest`. | Gọi `curl.exe`. |
+| `curl -I` only shows headers | This is the right behavior for HEAD. | Use GET if you need to view the response body. |
+| GET returns `200`, HEAD returns a different status | Requests are not identical, or there is a redirect, conditional header, or client/proxy difference. | Send the same URL and header conditions; use `curl -v` to see the actual request. |
+| HEAD lacks `Content-Length` | The server may omit headers computable only while generating content. | Do not conclude the resource is broken from this header alone; test with GET. |
+| HEAD `Content-Length` differs from GET | Requests did not select the same representation or responses differed. | Compare URL, query, and request headers; verify on the exact same resource. |
+| HEAD returns `404` | Resource does not exist or is not served. | Check URL path and document root with GET/HEAD. |
+| Curl reports unable to connect | Server is not running, wrong port, or unsuitable bind address. | Read the startup banner and use the exact URL. |
+| POST returns `405` or `501` | Method is not supported by the file server. | Use GET/HEAD or build an appropriate backend/handler. |
+| HEAD follows redirect but shows no body | HEAD sends no response body even for redirect responses. | Read `Location`; use GET if you need to see the response body. |
+| PowerShell `curl` does not behave like examples | `curl` may be an alias for `Invoke-WebRequest`. | Invoke `curl.exe`. |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Gửi GET và HEAD tới cùng một tệp HTML. So sánh status, headers và response body.
-2. Dùng `curl -i` và `curl -I`. Giải thích method nào được gửi trong từng lệnh.
-3. Dùng `curl -sS -D - -o /dev/null` để in headers của GET nhưng bỏ body ở phía client. Giải thích vì sao thao tác này vẫn là GET.
-4. So sánh `Content-Type` của HTML, CSS và JSON qua HEAD.
-5. Kiểm tra `Content-Length` của GET và HEAD. Giải thích tại sao giá trị, nếu được gửi trong HEAD, mô tả body GET tương ứng chứ không phải body HEAD.
-6. Gửi HEAD tới thư mục có index và thư mục không có index. So sánh status và headers.
-7. Gửi HEAD tới tài nguyên không tồn tại. Giải thích vì sao response không có body nhưng vẫn thể hiện lỗi bằng status.
-8. Gửi HEAD tới URL thư mục thiếu dấu `/`. Đọc header `Location`.
-9. Gửi POST tới một tệp tĩnh và giải thích vì sao `jwebserver` không phải API upload.
-10. Chạy server với mức log `info` và quan sát method trong request log.
+1. Send GET and HEAD to the same HTML file. Compare status, headers, and response body.
+2. Use `curl -i` and `curl -I`. Explain which method is sent in each command.
+3. Use `curl -sS -D - -o /dev/null` to print GET headers while discarding the body client-side. Explain why this operation is still GET.
+4. Compare `Content-Type` of HTML, CSS, and JSON via HEAD.
+5. Inspect `Content-Length` of GET and HEAD. Explain why the value, if sent in HEAD, describes the corresponding GET body rather than a HEAD body.
+6. Send HEAD to a directory with an index and a directory without an index. Compare status and headers.
+7. Send HEAD to a non-existent resource. Explain why the response has no body yet still indicates the error via status.
+8. Send HEAD to a directory URL missing a trailing `/`. Read the `Location` header.
+9. Send POST to a static file and explain why `jwebserver` is not an upload API.
+10. Run the server with `info` log level and observe the method in the request log.
 
-**Tiêu chí hoàn thành:** bạn phân biệt chính xác GET và HEAD, dùng curl gửi đúng method, đọc status và response headers, hiểu quy tắc body rỗng của HEAD, diễn giải Content-Type/Content-Length/Location và nhận biết giới hạn method của Simple Web Server.
+**Completion criteria:** you accurately distinguish GET and HEAD, use curl to send the right method, read status and response headers, understand HEAD's empty-body rule, interpret Content-Type/Content-Length/Location, and recognize Simple Web Server's method limits.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): xác nhận Simple Web Server chỉ phục vụ HEAD và GET; method khác nhận 501 hoặc 405.
-- [Oracle Java SE 27 — SimpleFileServer API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): mô tả file handler hỗ trợ HEAD và GET; có thể bổ sung handler khác khi cần method bổ sung.
-- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2): định nghĩa HEAD giống GET nhưng không được gửi response content; giải thích các header trong response HEAD.
-- [curl — Command line options](https://curl.se/docs/manpage.html): mô tả tùy chọn `-I`/`--head`, `-i`/`--include`, `-D`/`--dump-header` và `-o`/`--output`.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục đích và phạm vi của Simple Web Server được giới thiệu trong Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): confirms Simple Web Server only serves HEAD and GET; other methods receive 501 or 405.
+- [Oracle Java SE 27 — SimpleFileServer API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): describes the file handler supporting HEAD and GET; additional handlers can be added when extra methods are needed.
+- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2): defines HEAD as identical to GET except no response content may be sent; explains headers in HEAD responses.
+- [curl — Command line options](https://curl.se/docs/manpage.html): describes `-I`/`--head`, `-i`/`--include`, `-D`/`--dump-header`, and `-o`/`--output`.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): purpose and scope of Simple Web Server introduced in Java 18.

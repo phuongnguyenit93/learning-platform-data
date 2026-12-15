@@ -1,53 +1,53 @@
-# Đọc cảnh báo unchecked và kiểm tra an toàn kiểu trong Java Generics
+# Reading Unchecked Warnings and Checking Type Safety in Java Generics
 
-**Ngữ cảnh:** Java 7 — Diamond (`<>`). **Đề bài:** Đọc cảnh báo unchecked và kiểm tra an toàn kiểu.  
-**Môi trường thực hành:** JDK 17+; các nguyên tắc generics, type erasure, unchecked conversion và diamond vẫn áp dụng trên Java hiện đại.
+**Context:** Java 7 — Diamond (`<>`). **Topic:** Reading unchecked warnings and checking type safety.  
+**Practice environment:** JDK 17+; generics, type erasure, unchecked conversions, and diamond principles still apply in modern Java.
 
-Khi viết `List<String> names = new ArrayList<>();`, trình biên dịch suy luận đối số kiểu `String` cho constructor mà vẫn kiểm tra hợp đồng generic. Ngược lại, khi đi qua một `List` *raw*, một phép ép kiểu `(List<String>)` hoặc một API mất thông tin kiểu, trình biên dịch có thể đưa ra **unchecked warning**: *“Tôi không đủ thông tin để chứng minh phép chuyển đổi hoặc thao tác này an toàn về kiểu.”*
+When you write `List<String> names = new ArrayList<>();`, the compiler infers the type argument `String` for the constructor while still enforcing the generic contract. Conversely, when passing through a *raw* `List`, a cast `(List<String>)`, or an API that lost type information, the compiler may emit an **unchecked warning**: *"I do not have enough information to prove this conversion or operation is type-safe."*
 
-Cảnh báo unchecked không đồng nghĩa chương trình **chắc chắn** lỗi khi chạy. Nhưng nó đánh dấu một nơi mà lỗi có thể chỉ lộ ra về sau, ví dụ `ClassCastException` khi đọc một phần tử. Mục tiêu là **đọc đúng cảnh báo, tìm nguồn mất kiểu, khôi phục hợp đồng kiểu hoặc xác thực dữ liệu**, thay vì chỉ tắt cảnh báo.
+An unchecked warning does not mean the program will **definitely** fail at runtime. However, it marks a spot where a bug may surface only later, such as a `ClassCastException` when reading an element. The goal is to **read warnings accurately, locate where type info was lost, restore the type contract or validate data**, rather than simply silencing warnings.
 
-## 1. Phân biệt compile error, warning và lỗi runtime
+## 1. Distinguish Compile Errors, Warnings, and Runtime Errors
 
-| Tình huống | Điều trình biên dịch biết | Kết quả |
+| Situation | What the compiler knows | Result |
 | --- | --- | --- |
-| `List<String> items = new ArrayList<>();` | Suy luận được `String` từ kiểu đích | Biên dịch an toàn, không có unchecked warning. |
-| `items.add(42);` khi `items` là `List<String>` | `Integer` không đáp ứng `String` | **Compile error**: thao tác bị từ chối. |
-| `List raw = new ArrayList();` | Kiểu phần tử bị bỏ qua vì dùng raw type | Có thể có **rawtypes warning** nếu bật lint tương ứng. |
-| `raw.add(42);` | Không biết tham số kiểu của lời gọi generic `add(E)` | **Unchecked call warning**. |
-| `List<String> assumed = raw;` | Không chứng minh được mọi phần tử là `String` | **Unchecked conversion warning**. |
-| `(List<String>) unknown` với `unknown` có kiểu không đủ cụ thể | Type erasure ngăn xác minh type argument lúc chạy | Có thể có **unchecked cast warning**. |
-| `String s = assumed.get(1);` sau khi dữ liệu sai kiểu đã lọt vào | Compiler tin vào hợp đồng `List<String>` nhưng runtime có thể chứa `Integer` | Có thể ném **ClassCastException** lúc đọc. |
+| `List<String> items = new ArrayList<>();` | Infers `String` from target type | Compiles safely with no unchecked warnings. |
+| `items.add(42);` when `items` is `List<String>` | `Integer` does not satisfy `String` | **Compile error**: operation is rejected. |
+| `List raw = new ArrayList();` | Element type is omitted due to raw type | May emit **rawtypes warning** if corresponding lint is enabled. |
+| `raw.add(42);` | Unknown type parameter on generic call `add(E)` | **Unchecked call warning**. |
+| `List<String> assumed = raw;` | Cannot prove every element is `String` | **Unchecked conversion warning**. |
+| `(List<String>) unknown` where `unknown` has insufficiently specific type | Type erasure prevents verifying type arguments at runtime | May emit **unchecked cast warning**. |
+| `String s = assumed.get(1);` after wrongly typed data slipped in | Compiler trusts the `List<String>` contract, but runtime may contain `Integer` | May throw **ClassCastException** on read. |
 
-**Sự khác biệt quan trọng:** compile error chặn chương trình sai kiểu đã chứng minh được; unchecked warning nói compiler **không thể chứng minh** phép thao tác an toàn; runtime exception chỉ phát sinh khi thực sự thực hiện một phép toán không tương thích. Đừng xem “biên dịch xong, chạy thử chưa lỗi” là bằng chứng type-safe.
+**Critical distinction:** a compile error blocks provably ill-typed programs; an unchecked warning says the compiler **cannot prove** the operation is safe; a runtime exception occurs only when an incompatible operation is actually executed. Do not treat "it compiled and didn't crash during a quick run" as proof of type safety.
 
-### 1.1. Cảnh báo raw type và unchecked khác nhau
+### 1.1. Raw type warnings and unchecked warnings differ
 
-- `rawtypes`: đang dùng kiểu generic mà **không cung cấp type argument**, như `List raw`, `new ArrayList()`, `Map map`.
-- `unchecked`: có lời gọi, chuyển đổi hoặc ép kiểu mà compiler **không kiểm chứng đầy đủ** theo generic type argument.
-- Một dòng code có thể kéo theo cảnh báo rawtype; các dòng dùng giá trị ấy có thể kéo theo thêm cảnh báo unchecked. Khi sửa, truy tới **điểm đầu tiên làm mất thông tin kiểu**.
+- `rawtypes`: using a generic type **without providing type arguments**, such as `List raw`, `new ArrayList()`, or `Map map`.
+- `unchecked`: a call, conversion, or cast that the compiler **cannot fully verify** against generic type arguments.
+- One line of code may trigger a rawtype warning; subsequent lines using that value may trigger additional unchecked warnings. When fixing, trace back to **the first point where type information was lost**.
 
-Ví dụ `new ArrayList<>()` dùng **diamond** (từ Java 7) và không phải raw constructor. `new ArrayList()` bỏ ngoặc góc nên là **raw constructor**; đây là một khác biệt rất dễ bỏ sót khi đọc code.
+For example, `new ArrayList<>()` uses **diamond** (since Java 7) and is not a raw constructor. `new ArrayList()` omits the angle brackets and is a **raw constructor**; this is an easy distinction to overlook when reading code.
 
-## 2. Hiện cảnh báo đầy đủ bằng `javac`
+## 2. Display Full Warnings with `javac`
 
-JDK cung cấp các tùy chọn lint để hiện vị trí và loại cảnh báo:
+The JDK provides lint options to display warning locations and categories:
 
 ```bash
 javac -encoding UTF-8 -Xlint:unchecked -Xlint:rawtypes UncheckedDemo.java
 java UncheckedDemo
 ```
 
-- `-Xlint:unchecked`: in chẩn đoán chi tiết về thao tác generic không được kiểm chứng.
-- `-Xlint:rawtypes`: báo những vị trí dùng raw generic type.
-- `-encoding UTF-8`: chỉ định mã hóa nguồn để lệnh có thể chạy ổn định trong các môi trường có cấu hình khác nhau.
-- Mỗi chẩn đoán có **tệp, vị trí, loại cảnh báo, kiểu mong đợi và kiểu thực tế** tùy trường hợp. Số dòng và nguyên văn thông báo có thể khác nhau giữa các phiên bản JDK; hãy dựa vào **loại** và **biểu thức bị đánh dấu**, không học thuộc toàn bộ văn bản compiler.
+- `-Xlint:unchecked`: prints detailed diagnostics about unchecked generic operations.
+- `-Xlint:rawtypes`: reports locations using raw generic types.
+- `-encoding UTF-8`: specifies source encoding so commands run consistently across differently configured environments.
+- Each diagnostic typically includes **file, location, warning kind, expected type, and actual type** depending on the case. Line numbers and exact wording can vary across JDK versions; rely on the **category** and **flagged expression** rather than memorizing exact compiler prose.
 
-Khi chỉ thấy thông báo kiểu “uses unchecked or unsafe operations”, biên dịch lại với `-Xlint:unchecked` để xem **dòng cụ thể**. Đừng vội đặt `@SuppressWarnings("unchecked")` ở mức class để “làm sạch” toàn bộ dự án.
+When you only see a message like "uses unchecked or unsafe operations", recompile with `-Xlint:unchecked` to inspect the **specific lines**. Do not rush to add class-level `@SuppressWarnings("unchecked")` to "clean up" the entire project.
 
-### 2.1. Ví dụ cố ý tạo cảnh báo, rồi quan sát lỗi runtime
+### 2.1. Deliberately Triggering Warnings, Then Observing Runtime Failure
 
-Tạo tệp `UncheckedDemo.java`:
+Create `UncheckedDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -72,36 +72,36 @@ public class UncheckedDemo {
 }
 ```
 
-Chạy hai lệnh ở đầu phần 2. **Đầu ra chuẩn (stdout)** của chương trình:
+Run the two commands from the start of Section 2. **Standard output (stdout)** of the program:
 
 ```text
 first
 caught ClassCastException
 ```
 
-**Đây là ví dụ cố ý không an toàn để học cách đọc cảnh báo; không sao chép mẫu này vào code sản phẩm.** Khi biên dịch với lint, hãy tìm ít nhất ba loại vị trí:
+**This is an intentionally unsafe example for learning how to read warnings; do not copy this pattern into production code.** When compiling with lint, look for at least three kinds of locations:
 
-1. `List raw = new ArrayList();`: cả khai báo lẫn khởi tạo đều là raw type; `-Xlint:rawtypes` cho biết đang mất đối số kiểu.
-2. `raw.add("first")` và `raw.add(42)`: phương thức `add(E)` được gọi trên `List` raw, nên compiler không ngăn việc thêm hai loại phần tử khác nhau.
-3. `List<String> assumed = raw;`: unchecked conversion từ `List` raw sang `List<String>`. Chương trình tuyên bố dữ liệu là chuỗi nhưng **không hề kiểm tra** các phần tử.
+1. `List raw = new ArrayList();`: both declaration and instantiation are raw types; `-Xlint:rawtypes` indicates missing type arguments.
+2. `raw.add("first")` and `raw.add(42)`: `add(E)` is invoked on a raw `List`, so the compiler cannot prevent mixing two different element types.
+3. `List<String> assumed = raw;`: unchecked conversion from raw `List` to `List<String>`. The program asserts the data consists of strings without **ever checking** the elements.
 
-Vì `assumed` được khai báo là `List<String>`, code đọc phần tử thứ hai cần nhận `String`. Java thực hiện kiểm tra kiểu tại vị trí cần chuyển đối tượng thành `String`; phần tử thực tế là `Integer` nên phát sinh `ClassCastException`. Việc bắt exception trong ví dụ giúp quan sát lỗi có kiểm soát, **không phải giải pháp sửa kiểu**.
+Because `assumed` is declared as `List<String>`, reading the second element expects a `String`. Java inserts a type check at the point where the object must be converted to `String`; the actual element is `Integer`, throwing `ClassCastException`. Catching the exception in the example lets us observe the error cleanly, **not as a type-safety fix**.
 
-Cách tốt nhất khi ứng dụng **tự tạo và sở hữu** collection là khai báo kiểu ngay từ đầu:
+The best approach when your application **creates and owns** the collection is to declare its type from the start:
 
 ```java
 List<String> names = new ArrayList<>();
 names.add("first");
-// names.add(42); // Compile error, bị chặn trước runtime.
+// names.add(42); // Compile error, blocked before runtime.
 ```
 
-Đây là **đoạn minh họa bên trong phương thức**, giả sử đã import `List` và `ArrayList`. Dùng `<>` làm compiler suy luận `String` từ vế trái, thay vì tạo raw collection rồi ép kiểu sau đó.
+This is an **illustrative snippet inside a method**, assuming `List` and `ArrayList` are imported. Using `<>` lets the compiler infer `String` from the left-hand side instead of creating a raw collection and casting later.
 
-## 3. Tại sao có unchecked warning? Type erasure
+## 3. Why Do Unchecked Warnings Exist? Type Erasure
 
-Java generics chủ yếu dùng **type erasure**. Khi biên dịch, compiler kiểm tra `List<String>` và `List<Integer>` theo hợp đồng kiểu, nhưng thông tin `String`/`Integer` của hai collection **không tồn tại như hai class runtime riêng biệt**.
+Java generics rely primarily on **type erasure**. At compile time, the compiler checks `List<String>` and `List<Integer>` against their type contracts, but the `String`/`Integer` information of those two collections **does not exist as two separate runtime classes**.
 
-Chẳng hạn:
+For example:
 
 ```java
 List<String> names = new ArrayList<>();
@@ -109,34 +109,34 @@ List<Integer> numbers = new ArrayList<>();
 System.out.println(names.getClass() == numbers.getClass());
 ```
 
-Đây là **mã minh họa** trong phạm vi phương thức, có import cần thiết. Kết quả là `true` vì cả hai đối tượng đều là `ArrayList` ở runtime. Điều đó **không xóa** kiểm tra kiểu của compiler: lợi ích của generics chủ yếu diễn ra ở compile time.
+This is **illustrative code** inside a method scope with required imports. The result is `true` because both objects are `ArrayList` at runtime. That **does not erase** compiler type checking: generics provide their main value at compile time.
 
-Do erasure:
+Because of erasure:
 
-- `value instanceof List<?>` hợp lệ vì chỉ kiểm tra đối tượng là một `List` nào đó.
-- `value instanceof List<String>` **không hợp lệ**: JVM không kiểm chứng được đối số kiểu `String` của `List` bằng phép kiểm tra này.
-- `List.class.isInstance(value)` cũng chỉ xác minh **lớp List**, không xác minh loại phần tử.
-- Cast `(List<String>) value` có thể đưa ra unchecked warning vì phần `<String>` không được runtime kiểm chứng.
-- Nếu một API bên ngoài trả dữ liệu kiểu `Object`/raw collection, muốn biến nó thành `List<String>` an toàn cần **kiểm tra toàn bộ phần tử** hoặc một hợp đồng nguồn đáng tin có thể chứng minh được.
+- `value instanceof List<?>` is valid because it only checks whether the object is some `List`.
+- `value instanceof List<String>` is **invalid**: the JVM cannot verify the `String` type argument of `List` via this check.
+- `List.class.isInstance(value)` also verifies only the **`List` class**, not the element type.
+- A cast `(List<String>) value` can emit an unchecked warning because `<String>` is not verified at runtime.
+- If an external API returns `Object`/raw collection data, turning it safely into `List<String>` requires **checking every element** or having a provably trustworthy source contract.
 
-**Cảnh báo không tự biến mất chỉ nhờ diamond.** Diamond làm sạch phần tạo đối tượng khi compiler còn thông tin kiểu, nhưng không thể khôi phục tính đúng đắn của dữ liệu đã đi qua một kênh mất kiểu.
+**Warnings do not vanish merely by using diamond.** Diamond cleans up object creation when the compiler still has type information, but it cannot restore correctness to data that already passed through an untyped channel.
 
-## 4. Quy trình đọc một cảnh báo unchecked
+## 4. A Process for Reading an Unchecked Warning
 
-Đứng tại vị trí được báo trong output compiler, làm lần lượt:
+At the location reported in compiler output, proceed step by step:
 
-1. **Tìm biểu thức gây cảnh báo.** Nó thuộc nhóm `raw type`, `unchecked method invocation`, `unchecked conversion`, `unchecked cast` hay `generic varargs`?
-2. **Ghi rõ kiểu nguồn và kiểu đích.** Ví dụ nguồn `List` raw, đích `List<String>`; câu hỏi là “ai bảo đảm mọi phần tử thực sự là String?”
-3. **Lần theo nguồn dữ liệu.** Collection được tạo ngay trong hàm, trả về từ API cũ, lấy qua reflection, JSON, plugin, thư viện hay cache? Có thể sửa hợp đồng ở nguồn không?
-4. **Chọn sửa kiểu gốc trước.** Thêm type arguments vào khai báo và constructor, thay raw API bằng generic API, hay diễn đạt kiểu chưa biết bằng `<?>` để giữ kiểm tra compile time.
-5. **Nếu kiểu thật không thể biết trước:** xác thực dữ liệu ở ranh giới, kiểm tra từng phần tử, tạo collection mới có kiểu đúng rồi chuyển cho phần còn lại của hệ thống.
-6. **Kiểm tra lại bằng lint và test.** Xác nhận cảnh báo mong muốn đã biến mất, code sai kiểu bị compiler chặn, và input hỗn hợp bị từ chối rõ ràng thay vì nổ ở nơi dùng cách xa nguồn.
+1. **Identify the expression causing the warning.** Does it belong to `raw type`, `unchecked method invocation`, `unchecked conversion`, `unchecked cast`, or `generic varargs`?
+2. **Write down source and target types.** For example, source raw `List`, target `List<String>`; ask "who guarantees every element is actually a String?"
+3. **Trace the data source.** Was the collection created locally, returned from a legacy API, obtained via reflection, JSON, plugin, library, or cache? Can the contract be fixed at the source?
+4. **Fix the root type first.** Add type arguments to declarations and constructors, replace raw APIs with generic APIs, or represent unknown types with `<?>` to preserve compile-time checks.
+5. **If the true type cannot be known upfront:** validate data at the boundary, check every element, build a new properly typed collection, and pass it to the rest of the system.
+6. **Re-verify with lint and tests.** Confirm the intended warnings are gone, ill-typed code is rejected by the compiler, and mixed input fails explicitly rather than crashing far from the source.
 
-Đừng sửa bằng cách gán bừa `Object` thành `String` hoặc cast từ `List<?>` sang `List<String>`. Cast ở đây không khám phá được type argument đã bị xóa; nó thường chỉ dịch chuyển rủi ro sang một vị trí khác.
+Do not fix it by blindly treating `Object` as `String` or casting `List<?>` to `List<String>`. Casting here does not recover an erased type argument; it usually just shifts risk elsewhere.
 
-### 4.1. Khi có thể sửa ngay tại nguồn
+### 4.1. When it can be fixed right at the source
 
-**Trước:**
+**Before:**
 
 ```java
 List raw = new ArrayList();
@@ -144,28 +144,28 @@ raw.add("alpha");
 List<String> items = raw;
 ```
 
-**Sau:**
+**After:**
 
 ```java
 List<String> items = new ArrayList<>();
 items.add("alpha");
 ```
 
-Hai khối minh họa này giả định nằm trong một phương thức và có import collection. Bản **sau** khôi phục hợp đồng từ lúc tạo, dùng diamond và không cần unchecked conversion.
+These two illustrative blocks assume they sit inside a method with collections imported. The **after** version restores the contract from creation time, uses diamond, and avoids unchecked conversions.
 
-Với `Map`, giữ đầy đủ **cả kiểu khóa lẫn kiểu giá trị**:
+For `Map`, keep **both key and value types** complete:
 
 ```java
 Map<String, Integer> counts = new HashMap<>();
 counts.put("success", 3);
-// counts.put(10, "wrong"); // Bị chặn khi biên dịch.
+// counts.put(10, "wrong"); // Blocked at compile time.
 ```
 
-Đây là mã minh họa, giả định đã import `Map` và `HashMap`. `new HashMap<>()` suy luận đồng thời `String` và `Integer` theo kiểu ở vế trái.
+This is illustrative code assuming `Map` and `HashMap` are imported. `new HashMap<>()` infers `String` and `Integer` simultaneously from the left-hand side type.
 
-### 4.2. Khi chỉ biết “một danh sách bất kỳ”: dùng `List<?>`
+### 4.2. When you only know "some list": use `List<?>`
 
-Nếu code **chỉ cần duyệt, đếm hoặc log dữ liệu** mà không cần biết kiểu phần tử, hãy dùng `List<?>`:
+If code **only needs to iterate, count, or log data** without knowing the element type, use `List<?>`:
 
 ```java
 static int countNonNull(List<?> values) {
@@ -179,20 +179,20 @@ static int countNonNull(List<?> values) {
 }
 ```
 
-Đây là phương thức minh họa, đặt trong lớp có import `List`. Wildcard `?` cho biết kiểu phần tử là **chưa biết**, nhưng compiler vẫn bảo vệ thao tác thêm phần tử không phù hợp. Có thể lấy phần tử ra dưới dạng `Object`; không thể tùy ý gọi `values.add("text")` vì kiểu thật của danh sách có thể là `Integer`.
+This is an illustrative method inside a class importing `List`. The wildcard `?` indicates the element type is **unknown**, while the compiler still guards against invalid additions. Elements can be read as `Object`; you cannot arbitrarily call `values.add("text")` because the list's true runtime type could be `Integer`.
 
-**`List<?>` không có nghĩa “danh sách chắc chắn an toàn để cast sang `List<String>`”.** Nó chỉ diễn đạt trung thực rằng thông tin type argument không có sẵn. Khi cần danh sách chuỗi, phải kiểm tra trước.
+**`List<?>` does not mean "a list guaranteed safe to cast to `List<String>`".** It simply states honestly that type argument information is unavailable. When a list of strings is needed, validate first.
 
-## 5. Sửa ở ranh giới dữ liệu: xác thực rồi tạo bản sao có kiểu
+## 5. Fixing at the Data Boundary: Validate Then Create a Typed Copy
 
-Khi nguồn là dữ liệu động hoặc thư viện trả một `List<?>`, một cách an toàn là:
+When the source is dynamic data or a library returning a `List<?>`, a safe pattern is:
 
-- Nhận đối tượng dưới dạng `List<?>`, không vội tuyên bố `List<String>`.
-- Kiểm tra lần lượt mỗi phần tử có đúng kiểu `String` hay không.
-- Chỉ sau khi mọi phần tử hợp lệ, đưa vào `List<String>` được tạo bằng diamond.
-- Trả bản sao để những người giữ tham chiếu đến collection gốc không thể thêm dữ liệu sai kiểu vào kết quả đã xác thực.
+- Accept the object as `List<?>`, without prematurely claiming `List<String>`.
+- Check each element in turn to verify it is a `String`.
+- Only after every element passes validation, add them to a `List<String>` created with diamond.
+- Return a copy so holders of references to the original collection cannot insert wrongly typed data into the validated result.
 
-Tạo `ValidatedCopyDemo.java`:
+Create `ValidatedCopyDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -232,31 +232,31 @@ public class ValidatedCopyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 -Xlint:unchecked -Xlint:rawtypes ValidatedCopyDemo.java
 java ValidatedCopyDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 [alpha, beta]
 element 1 is not String
 ```
 
-Phần quan trọng ở đây là **không có unchecked cast**. Toàn bộ phần tử đều được xác minh trước khi đưa vào danh sách có kiểu `List<String>`. `instanceof String text` là **pattern matching cho instanceof** được chuẩn hóa trong Java 16; mã chạy được trên JDK 17+. `List.of` (Java 9+) tạo danh sách bất biến; `List.copyOf` (Java 10+) trả danh sách không thể thay đổi bằng các phương thức sửa thông thường.
+The crucial detail here is **no unchecked casts**. Every element is verified before entering the `List<String>`. `instanceof String text` is **pattern matching for `instanceof`**, standardized in Java 16; the code runs on JDK 17+. `List.of` (Java 9+) creates an immutable list; `List.copyOf` (Java 10+) returns a list that cannot be modified via normal mutation methods.
 
-**Ranh giới về `null`:** ví dụ cố ý từ chối `null` vì `null` không thỏa `instanceof String`; `List.copyOf` cũng không cho phép phần tử `null`. Nếu hợp đồng ứng dụng cho phép `null`, phải viết một chính sách khác rõ ràng (và không dùng `List.copyOf` cho danh sách có null). `List.copyOf` không sao chép sâu các đối tượng mutable; ở đây `String` là immutable nên phù hợp.
+**Boundary regarding `null`:** the example intentionally rejects `null` because `null` does not satisfy `instanceof String`; `List.copyOf` also disallows `null` elements. If your application contract permits `null`, write an explicit policy (and do not use `List.copyOf` for lists containing `null`). `List.copyOf` does not deep-copy mutable objects; here `String` is immutable, so it fits well.
 
-**Giới hạn:** dù đã copy, nếu phần tử là một đối tượng có thể thay đổi, bản sao collection không tự làm đối tượng đó immutable. Vì vậy khái niệm “kiểu đúng” và “dữ liệu không thể đổi” là hai vấn đề khác nhau.
+**Limitation:** even after copying, if elements are mutable objects, copying the collection does not automatically make those objects immutable. Hence "right type" and "immutable data" are two distinct concerns.
 
-## 6. Kiểm tra kiểu bằng `Class<T>` khi làm việc với API generic
+## 6. Checking Types with `Class<T>` When Working with Generic APIs
 
-Một phương thức dùng chung cho nhiều loại phần tử có thể nhận **type token** `Class<T>` và kiểm tra từng phần tử bằng `Class.cast`. Cách này không phát sinh unchecked cast, vì `Class.cast` kiểm tra đối tượng ở runtime theo lớp được truyền vào.
+A reusable method supporting multiple element types can accept a **type token** `Class<T>` and check each element via `Class.cast`. This avoids unchecked casts because `Class.cast` checks each object at runtime against the passed class.
 
-Tạo `ClassTokenDemo.java`:
+Create `ClassTokenDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -302,18 +302,18 @@ java ClassTokenDemo
 rejected mixed types
 ```
 
-Ở đây:
+Here:
 
-- `static <T> List<T> checkedCopy(...)` khai báo **generic method type parameter**; lời gọi với `Integer.class` làm `T` được xác định là `Integer`.
-- `List<T> result = new ArrayList<>()` dùng diamond và bảo toàn thông tin kiểu trong phần xử lý nội bộ.
-- `elementClass.cast(item)` kiểm tra từng đối tượng có thể được coi là `T`; sai kiểu sẽ ném `ClassCastException` **ngay tại ranh giới**, trước khi phần tử sai lọt vào danh sách kết quả.
-- `List.copyOf` tạo kết quả không sửa được qua API collection; ví dụ từ chối null theo hợp đồng và không nhằm thay thế deep copy.
+- `static <T> List<T> checkedCopy(...)` declares a **generic method type parameter**; calling it with `Integer.class` determines `T` as `Integer`.
+- `List<T> result = new ArrayList<>()` uses diamond and preserves type information internally.
+- `elementClass.cast(item)` checks whether each object can be treated as `T`; a mismatch throws `ClassCastException` **right at the boundary**, before the bad element enters the result list.
+- `List.copyOf` produces an unmodifiable result through collection APIs; the example rejects `null` by contract and is not intended as a replacement for deep copying.
 
-**Giới hạn của `Class<T>`:** có thể lấy `String.class` hoặc `Integer.class`, nhưng **không có** literal `List<String>.class`. Khi cần kiểm tra dữ liệu kiểu lồng nhau như `List<List<String>>` hoặc `Map<String, List<Integer>>`, cần xác thực **từng cấp cấu trúc và từng phần tử**, hoặc dùng bộ giải mã dữ liệu có cơ chế diễn tả kiểu generic phù hợp rồi xác thực kết quả. `List.class` chỉ kiểm tra cấp container.
+**Limitation of `Class<T>`:** you can obtain `String.class` or `Integer.class`, but there is **no** literal `List<String>.class`. When validating nested generic data like `List<List<String>>` or `Map<String, List<Integer>>`, you must validate **every structural level and every element**, or use a data decoder with an appropriate generic type representation and validate the result. `List.class` checks only the container level.
 
-## 7. Diamond và suy luận kiểu: khi *không có warning* vẫn phải đọc kỹ
+## 7. Diamond and Type Inference: When *No Warning* Still Requires Care
 
-Không phải mọi vấn đề về kiểu đều sinh unchecked warning. Ví dụ Java 10+ có `var`:
+Not every type problem produces an unchecked warning. For instance, Java 10+ has `var`:
 
 ```java
 List<String> first = new ArrayList<>();
@@ -321,9 +321,9 @@ var second = new ArrayList<String>();
 var broad = new ArrayList<>();
 ```
 
-Đây là **mã minh họa**, giả định import `List`/`ArrayList` và đặt trong phương thức. Trong dòng đầu, target type `List<String>` giúp diamond suy ra `String`. Dòng hai dùng `var` nhưng constructor đã có `String` nên kiểu biến suy ra `ArrayList<String>`. Dòng ba không có ràng buộc kiểu phần tử đủ cụ thể, nên trong tình huống này suy ra `ArrayList<Object>` — **không có unchecked warning**, nhưng rộng hơn ý định nếu ứng dụng chỉ muốn chuỗi.
+This is **illustrative code**, assuming `List`/`ArrayList` imports inside a method. On the first line, target type `List<String>` lets diamond infer `String`. The second line uses `var`, but the constructor already specifies `String`, so the variable type is inferred as `ArrayList<String>`. The third line lacks a sufficiently concrete element constraint, so in this situation it infers `ArrayList<Object>` — **no unchecked warning**, yet broader than intended if the application expects only strings.
 
-Tạo `DiamondInferenceDemo.java`:
+Create `DiamondInferenceDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -358,112 +358,112 @@ java DiamondInferenceDemo
 Integer
 ```
 
-Lỗi ở đây, nếu có, nằm ở **ý định thiết kế kiểu**: muốn `List<String>` nhưng lại khai báo khiến compiler chọn `Object`. Compiler **đã kiểm tra đúng hợp đồng `ArrayList<Object>` mà code thực sự yêu cầu**, nên không có lý do phát unchecked warning.
+The bug here, if any, lies in **type design intent**: wanting `List<String>` while writing a declaration that leads the compiler to pick `Object`. The compiler **accurately checked the `ArrayList<Object>` contract that the code actually requested**, so it has no reason to emit an unchecked warning.
 
-**Cách viết rõ hơn cho ứng dụng hiện đại:** `List<String> values = new ArrayList<>();` nếu muốn expose interface; hoặc `var values = new ArrayList<String>();` khi thực sự cần `var`. Đừng kỳ vọng Java sẽ thay đổi kiểu `broad` sau khi nhìn thấy lệnh `add("two")`.
+**Clearer style for modern applications:** `List<String> values = new ArrayList<>();` to expose the interface; or `var values = new ArrayList<String>();` when `var` is genuinely desired. Do not expect Java to change `broad`'s type after seeing `add("two")`.
 
-## 8. Phân biệt những loại unchecked warning thường gặp
+## 8. Distinguishing Common Unchecked Warning Categories
 
 ### 8.1. Unchecked call
 
-Ví dụ `List raw = ...; raw.add(value);`. Compiler không có kiểu `E` cụ thể để bảo đảm đối số của `add(E)` đúng. **Sửa gốc:** loại bỏ raw declaration và khai báo đúng type argument; nếu dữ liệu thực sự chưa biết, dùng `List<?>` và không thêm bừa.
+For example, `List raw = ...; raw.add(value);`. The compiler has no concrete type `E` to verify the argument to `add(E)`. **Root fix:** remove the raw declaration and declare the proper type argument; if data is truly unknown, use `List<?>` and do not add arbitrarily.
 
 ### 8.2. Unchecked conversion
 
-Ví dụ `List<String> values = raw;`. Compiler không thể chứng minh mọi phần tử raw collection là `String`. **Sửa gốc:** nhận `List<?>` rồi xác thực và copy, hoặc cải tiến API nguồn để trả về `List<String>` với hợp đồng thật sự được thực thi.
+For example, `List<String> values = raw;`. The compiler cannot prove every element in the raw collection is `String`. **Root fix:** receive as `List<?>` then validate and copy, or improve the source API to return `List<String>` with an actually enforced contract.
 
 ### 8.3. Unchecked cast
 
-Ví dụ giả định `Object unknown` là một danh sách:
+Suppose `Object unknown` is expected to be a list:
 
 ```java
 if (unknown instanceof List<?> values) {
-    // Bây giờ có thể kiểm tra từng phần tử của values.
+    // Now each element of values can be checked.
 }
-// Tránh: List<String> names = (List<String>) unknown;
+// Avoid: List<String> names = (List<String>) unknown;
 ```
 
-Đây là **đoạn minh họa**, chưa khai báo `unknown`. Kiểm tra `instanceof List<?>` chỉ xác nhận container thuộc loại `List`; **không tự xác nhận** rằng mọi phần tử là `String`. Dùng quy trình ở phần 5 hoặc 6 để chuyển thành danh sách có kiểu.
+This is an **illustrative snippet**, without declaring `unknown`. Checking `instanceof List<?>` only confirms the container is a `List`; it **does not verify** that every element is `String`. Use the workflow in Section 5 or 6 to convert it into a typed list.
 
-### 8.4. Generic varargs và heap pollution
+### 8.4. Generic varargs and heap pollution
 
-Một cảnh báo unchecked khác có thể xuất hiện khi dùng **varargs của kiểu generic không được reifiable**, ví dụ phương thức nhận `List<String>...`. Varargs được hiện thực qua mảng; nếu mảng/alias bị dùng không an toàn, dữ liệu sai kiểu có thể lọt vào và lỗi chỉ xuất hiện khi đọc.
+Another unchecked warning can appear when using **varargs of a non-reifiable generic type**, such as a method taking `List<String>...`. Varargs are implemented via arrays; if the array or an alias is used unsafely, wrongly typed data can enter and fail only when read.
 
-**Heap pollution** là trạng thái một biến kiểu tham số hóa tham chiếu tới đối tượng không phù hợp với kiểu đó (thường do raw/unchecked operation hoặc generic array/varargs). Đừng giải quyết bằng cách thêm cast tùy tiện.
+**Heap pollution** is the state where a variable of a parameterized type refers to an object incompatible with that type (commonly from raw/unchecked operations or generic arrays/varargs). Do not resolve it by adding arbitrary casts.
 
-Có thể dùng `@SafeVarargs` trên phương thức hoặc constructor đủ điều kiện **chỉ sau khi kiểm tra phần triển khai thực sự không làm điều gì không an toàn với varargs array**. Annotation này là **cam kết của người viết API**, không phải kiểm chứng tự động. Nếu không chứng minh được, thay thiết kế bằng `List<List<T>>` hoặc đầu vào có cấu trúc generic khác dễ xác minh hơn; tránh suppress cảnh báo cả class.
+`@SafeVarargs` can be placed on eligible methods or constructors **only after verifying that the implementation truly does nothing unsafe with the varargs array**. This annotation is a **pledge by the API author**, not an automatic verification. If you cannot prove safety, switch to `List<List<T>>` or another easily verifiable generic input structure; avoid suppressing warnings on the entire class.
 
-## 9. Có khi nào được dùng `@SuppressWarnings("unchecked")`?
+## 9. When Is `@SuppressWarnings("unchecked")` Acceptable?
 
-Đôi khi code tích hợp với API cũ, reflection hoặc hạ tầng generic phức tạp cần một phép ép kiểu mà chương trình biết một **bất biến** không thể biểu diễn đầy đủ cho compiler. Khi đó có thể cần suppression, nhưng phải đáp ứng:
+Sometimes code integrating with legacy APIs, reflection, or complex generic infrastructure requires a cast where the program knows an **invariant** that cannot be fully expressed to the compiler. Suppression may then be needed, provided it satisfies:
 
-1. **Phạm vi nhỏ nhất:** đặt trên đúng local variable hoặc method liên quan, không tắt cảnh báo toàn package/class nếu không cần.
-2. **Có lập luận an toàn:** chứng minh bằng hợp đồng nguồn/đường đi dữ liệu rằng phần tử đáp ứng type argument mong muốn; không chỉ dựa vào “test trên máy tôi thấy đúng”.
-3. **Kiểm tra ở ranh giới nếu có thể:** nếu dữ liệu do bên ngoài cung cấp, xác thực từng phần tử hoặc đưa qua API typed trước.
-4. **Không giấu cảnh báo khác:** vẫn bật `-Xlint:unchecked` trong CI khi có thể, review vị trí suppression định kỳ.
-5. **Không đồng nhất suppression và sửa lỗi:** annotation **chỉ thay đổi chẩn đoán của compiler**; nó không chèn kiểm tra runtime và không ngăn heap pollution.
+1. **Smallest possible scope:** place it on the specific local variable or method involved, never silencing warnings for an entire package/class unnecessarily.
+2. **A sound safety argument:** prove from source contracts/data flow that elements match the desired type argument; do not rely solely on "it passed in my local tests".
+3. **Validate at boundaries when possible:** if data comes from outside, check individual elements or pass through typed APIs first.
+4. **Do not hide other warnings:** keep `-Xlint:unchecked` enabled in CI where feasible and review suppression sites periodically.
+5. **Do not equate suppression with fixing:** the annotation **only changes compiler diagnostics**; it inserts no runtime checks and does not prevent heap pollution.
 
-**Ưu tiên không cần suppression:** ví dụ `ValidatedCopyDemo` và `ClassTokenDemo` tạo kết quả typed bằng các phép kiểm tra thực sự. Nếu phải giữ suppression tại điểm chuyển đổi, code review cần nêu rõ **bất biến nào** bảo đảm phép chuyển đổi đó an toàn.
+**Prefer avoiding suppression:** `ValidatedCopyDemo` and `ClassTokenDemo` produce typed results via real checks. If suppression must remain at a conversion point, code review should state clearly **which invariant** guarantees the conversion is safe.
 
-## 10. Lưu ý về những vấn đề diamond không tự giải quyết
+## 10. Notes on Problems Diamond Does Not Automatically Solve
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Dùng `<>` thì mọi warning mất.” | Diamond chỉ suy luận type argument của constructor; nó không sửa dữ liệu không tin cậy hoặc cast unchecked. |
-| “`new ArrayList()` và `new ArrayList<>()` giống nhau.” | Dạng đầu là raw constructor, dạng sau là diamond với generic inference. |
-| “Unchecked warning chắc chắn gây exception.” | Warning chỉ báo compiler không chứng minh được; lỗi có thể xảy ra sau đó hoặc không xảy ra. |
-| “Không có warning nghĩa là hợp đồng nghiệp vụ đúng.” | `var xs = new ArrayList<>()` có thể suy ra `Object` đúng luật nhưng quá rộng so với nhu cầu. |
-| “Ép `(List<String>)` đã kiểm tra hết chuỗi.” | Erasure ngăn runtime kiểm tra type argument chỉ bằng cast đó. |
-| “`instanceof List<?>` chứng minh dữ liệu chỉ có String.” | Nó chỉ chứng minh container là List, chưa chứng minh kiểu phần tử. |
-| “`Class<List<String>>` lấy được bằng `List<String>.class`.” | Không tồn tại class literal cho parameterized type; kiểm tra các cấp bằng cơ chế khác. |
-| “`@SuppressWarnings` làm type-safe.” | Nó chỉ ẩn diagnostics; cần chứng minh hợp đồng hoặc validation thực tế. |
-| “`List.copyOf` xử lý được mọi dữ liệu sai kiểu.” | Nó tạo collection unmodifiable, kiểm tra null, nhưng **không tự kiểm tra** type argument tùy ý. |
-| “Kiểm tra một phần tử đầu là đủ.” | Với danh sách có dữ liệu động, phải kiểm tra **tất cả** phần tử theo hợp đồng. |
+| "Using `<>` removes all warnings." | Diamond only infers constructor type arguments; it does not fix untrusted data or unchecked casts. |
+| "`new ArrayList()` and `new ArrayList<>()` are the same." | The former is a raw constructor; the latter is diamond with generic inference. |
+| "An unchecked warning guarantees a runtime exception." | A warning only states the compiler cannot prove safety; failure may occur later or not at all. |
+| "No warnings means the business type contract is right." | `var xs = new ArrayList<>()` may validly infer `Object`, which is broader than needed. |
+| "Casting `(List<String>)` checks all strings." | Erasure prevents runtime verification of the type argument from that cast alone. |
+| "`instanceof List<?>` proves data contains only Strings." | It only proves the container is a `List`, not the element type. |
+| "`Class<List<String>>` can be obtained via `List<String>.class`." | Class literals do not exist for parameterized types; verify levels via other mechanisms. |
+| "`@SuppressWarnings` makes code type-safe." | It only hides diagnostics; you still need proven contracts or real validation. |
+| "`List.copyOf` handles all wrongly typed data." | It creates an unmodifiable collection and rejects `null`, but **does not enforce** arbitrary type arguments. |
+| "Checking only the first element is enough." | For lists with dynamic data, **every** element must be checked against the contract. |
 
-### 10.1. Những ranh giới đặc biệt
+### 10.1. Special boundaries
 
-**API trả `Object` hoặc raw `Map`:** không tự khẳng định là `Map<String, Integer>`. Kiểm tra đối tượng là `Map<?,?>` trước, sau đó xác thực từng entry: khóa có là `String` và giá trị có là `Integer` không, rồi sao chép vào `Map<String, Integer>`. Với cấu trúc lồng nhau, làm tương tự ở từng cấp.
+**APIs returning `Object` or raw `Map`:** do not assume it is `Map<String, Integer>`. Check that the object is `Map<?,?>` first, then validate each entry—whether the key is `String` and the value is `Integer`—before copying into `Map<String, Integer>`. For nested structures, do the same at each level.
 
-**Reflection và deserialization:** có thể tạo đối tượng mà hợp đồng generic ở compile time không biết. Cần xác thực dạng dữ liệu theo schema, loại phần tử và các giới hạn nghiệp vụ trước khi đưa vào lõi typed. Một cú cast không thay thế parsing/validation.
+**Reflection and deserialization:** can construct objects unknown to compile-time generic contracts. Validate data shape against schemas, element types, and business constraints before passing into the typed core. A cast is no substitute for parsing/validation.
 
-**Concurrent mutation:** dù vừa kiểm tra danh sách, thread khác vẫn có thể thay đổi nó trước khi copy nếu dữ liệu dùng chung có thể sửa đồng thời. Ở ranh giới đồng thời, cần bảo đảm sở hữu dữ liệu, snapshot nhất quán hoặc đồng bộ theo hợp đồng; duyệt một collection đang bị sửa không phải phép kiểm chứng atomic.
+**Concurrent mutation:** even right after checking a list, another thread could modify it before copying if shared data allows concurrent mutation. At concurrency boundaries, ensure data ownership, consistent snapshots, or contract-mandated synchronization; iterating over a concurrently modified collection is not an atomic verification.
 
-**External library warnings:** khi warning nằm trong mã do bạn biên dịch, nên sửa ở chỗ gọi API hoặc dùng phiên bản typed được hỗ trợ. Nếu nó phát sinh từ mã thư viện không kiểm soát, xác minh API và ràng buộc kiểu ở nơi nhập dữ liệu; không nên viết phép cast chỉ để loại warning.
+**External library warnings:** when warnings appear in code you compile, fix call sites or upgrade to supported typed APIs. If they originate inside uncontrolled library code, verify the API and type constraints where data enters; do not write casts just to silence warnings.
 
-## 11. Quy trình thực hành có thể dùng trong code review
+## 11. Practical Workflow for Code Review
 
-Giả sử có warning: “unchecked conversion: required `List<String>`, found `List`”. Hãy trả lời:
+Suppose you see the warning: "unchecked conversion: required `List<String>`, found `List`". Answer:
 
-1. **Nguồn dữ liệu từ đâu?** Đoạn code nào tạo danh sách? Có thể đổi `List raw` thành `List<String>` ngay ở đó không?
-2. **Ai thêm phần tử?** Danh sách có thể chứa `Integer`, `null` hay kiểu bất kỳ không? Có alias raw còn giữ quyền sửa sau khi cast không?
-3. **Có thể giữ kiểu chưa biết không?** Nếu chỉ duyệt/đếm, dùng `List<?>` mà không giả vờ đây là danh sách chuỗi.
-4. **Nếu downstream cần chuỗi:** kiểm tra mọi phần tử bằng `instanceof String` hoặc `String.class.cast`, copy sang `List<String>` rồi trả kết quả. Chọn chính sách lỗi rõ ràng.
-5. **Chạy lint và test:** biên dịch với `-Xlint:unchecked -Xlint:rawtypes`, thử dữ liệu chuẩn, dữ liệu hỗn hợp, `null`, danh sách rỗng và input có thể thay đổi.
-6. **Đảm bảo lỗi được chặn gần nguồn:** không để một phần tử kiểu sai lang thang qua nhiều tầng rồi mới phát sinh `ClassCastException` tại code đọc.
+1. **Where does the data come from?** Which code created the list? Can `List raw` be changed to `List<String>` right there?
+2. **Who adds elements?** Could the list contain `Integer`, `null`, or arbitrary types? Does a raw alias retain write access after casting?
+3. **Can the type remain unknown?** If you only iterate or count, use `List<?>` instead of pretending it is a list of strings.
+4. **If downstream requires strings:** validate every element with `instanceof String` or `String.class.cast`, copy into `List<String>`, and return that result. Choose an explicit error policy.
+5. **Run lint and tests:** compile with `-Xlint:unchecked -Xlint:rawtypes`, test normal data, mixed data, `null`, empty lists, and mutable inputs.
+6. **Ensure errors are stopped near the source:** do not let a wrongly typed element travel across layers only to throw `ClassCastException` in reading code.
 
-Nếu một chiến lược conversion cần giữ nguyên danh sách gốc thay vì copy, phải chứng minh ai sở hữu và có thể sửa dữ liệu, vì bên giữ raw alias có thể tiếp tục thêm dữ liệu sai kiểu. **Bản sao được xác thực** là cách đơn giản để cô lập các ranh giới không tin cậy trong nhiều tình huống.
+If a conversion strategy must keep the original list rather than copying, you must prove who owns and can mutate the data, because anyone holding a raw alias can keep adding wrongly typed elements. **Validated copies** are a simple way to isolate untrusted boundaries in many cases.
 
-## 12. Bài luyện tập
+## 12. Practice Exercises
 
-**Bài 1 — Tìm warning:** biên dịch `UncheckedDemo` với `-Xlint:unchecked -Xlint:rawtypes`. Phân loại các dòng bị cảnh báo thành rawtype, unchecked call và unchecked conversion. Giải thích vì sao exception chỉ xuất hiện khi chương trình đọc phần tử thứ hai.
+**Exercise 1 — Finding warnings:** compile `UncheckedDemo` with `-Xlint:unchecked -Xlint:rawtypes`. Classify the flagged lines into rawtypes, unchecked calls, and unchecked conversions. Explain why the exception occurs only when reading the second element.
 
-**Bài 2 — Sửa ngay tại nguồn:** đổi raw collection trong `UncheckedDemo` thành `List<String>` và `new ArrayList<>()`. Thử thêm `42`; xác nhận lỗi được bắt **khi biên dịch**. Bỏ phần thêm số, bỏ unchecked conversion và bắt exception; chạy lại để chương trình đúng kiểu ngay từ đầu.
+**Exercise 2 — Fixing at the source:** change the raw collection in `UncheckedDemo` to `List<String>` and `new ArrayList<>()`. Try adding `42`; confirm the error is caught **at compile time**. Remove the number insertion, remove the unchecked conversion and exception catch; re-run so the program is properly typed from the start.
 
-**Bài 3 — Xác thực dữ liệu lạ:** chạy `ValidatedCopyDemo` với `List.of("a", "b")`, dữ liệu chứa `Integer`, danh sách rỗng và tham số `null`. Mô tả rõ đường đi xử lý và dữ liệu nào bị từ chối. Bổ sung thông điệp lỗi có chỉ số phần tử.
+**Exercise 3 — Validating untrusted data:** run `ValidatedCopyDemo` with `List.of("a", "b")`, data containing `Integer`, an empty list, and a `null` argument. Describe the execution path and which inputs are rejected. Add the element index to the error message.
 
-**Bài 4 — Generic method:** dùng `checkedCopy(List<?>, Class<T>)` tạo `List<Integer>` từ danh sách chưa rõ kiểu. Thử truyền phần tử `String` để quan sát việc từ chối gần nguồn; giải thích vì sao `Class<List<String>>` không thể tạo trực tiếp.
+**Exercise 4 — Generic method:** use `checkedCopy(List<?>, Class<T>)` to build `List<Integer>` from an untyped list. Try passing a `String` element to observe rejection near the source; explain why `Class<List<String>>` cannot be created directly.
 
-**Bài 5 — Diamond + `var`:** chạy `DiamondInferenceDemo`. Chuyển `var broad = new ArrayList<>()` thành `var broad = new ArrayList<String>()`; thử thêm số `3` và xác nhận compiler chặn thao tác sai kiểu dù không có cảnh báo unchecked.
+**Exercise 5 — Diamond + `var`:** run `DiamondInferenceDemo`. Change `var broad = new ArrayList<>()` to `var broad = new ArrayList<String>()`; try adding `3` and verify the compiler blocks the invalid operation even without unchecked warnings.
 
-**Bài 6 — Code review:** một API nhận `Object` chứa `Map<?,?>`, đích cần `Map<String, Integer>`. Viết hàm kiểm tra tất cả entry rồi copy vào `Map<String, Integer>` bằng diamond. Không sử dụng unchecked cast hay tắt warning toàn class.
+**Exercise 6 — Code review:** an API receives an `Object` containing `Map<?,?>`, expecting `Map<String, Integer>`. Write a function that validates every entry and copies into `Map<String, Integer>` using diamond. Do not use unchecked casts or class-wide warning suppression.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Đọc warning là tìm lỗ hổng trong chứng cứ về kiểu**: phân biệt rawtype, unchecked call/conversion/cast và lỗi runtime.
-- **Diamond `<>` (Java 7+)** bảo toàn generic inference ở constructor khi ngữ cảnh đủ rõ; khác hẳn raw constructor không có ngoặc góc.
-- **Ưu tiên sửa tại nguồn**: khai báo `List<String>`/`Map<K,V>` rõ ràng, dùng `new ArrayList<>()`/`new HashMap<>()`, giữ type safety từ đầu.
-- **Không biết kiểu thì diễn đạt đúng sự thật** bằng `List<?>`, sau đó xác thực từng phần tử trước khi đưa dữ liệu vào collection typed.
-- **Erasure là lý do generic cast có thể unchecked**; `instanceof List<?>` và `Class<T>` chỉ kiểm tra được phần ngữ nghĩa mà chúng thực sự biểu diễn.
-- **Không dùng `@SuppressWarnings("unchecked")` như một cách sửa lỗi**. Nếu buộc phải dùng, hạn chế phạm vi và giải thích bất biến chứng minh an toàn.
-- **Không có warning vẫn cần xem lại thiết kế kiểu**: `var` kết hợp diamond thiếu target type có thể suy luận `Object`.
-- **Code mới trên JDK hiện đại** có thể sử dụng `List.of`, `List.copyOf`, pattern matching `instanceof` và `var` đúng chỗ, đồng thời tiếp tục hưởng lợi từ generics/diamond vốn đã có từ Java 7.
+- **Reading warnings means finding gaps in type evidence**: distinguish rawtypes, unchecked calls/conversions/casts, and runtime failures.
+- **Diamond `<>` (Java 7+)** preserves generic inference at constructors when context is clear; it is completely different from raw constructors without angle brackets.
+- **Prefer fixing at the source**: declare `List<String>`/`Map<K,V>` explicitly and use `new ArrayList<>()`/`new HashMap<>()`, maintaining type safety from the start.
+- **When types are unknown, state that truth** using `List<?>`, then validate every element before putting data into a typed collection.
+- **Erasure is why generic casts can be unchecked**; `instanceof List<?>` and `Class<T>` only verify the semantics they actually represent.
+- **Do not use `@SuppressWarnings("unchecked")` as a bug fix**. If forced to use it, minimize scope and document the invariant proving safety.
+- **Even without warnings, review your type design**: `var` combined with diamond lacking a target type can infer `Object`.
+- **New code on modern JDKs** can use `List.of`, `List.copyOf`, pattern matching `instanceof`, and `var` appropriately while continuing to benefit from Java 7's generics/diamond.

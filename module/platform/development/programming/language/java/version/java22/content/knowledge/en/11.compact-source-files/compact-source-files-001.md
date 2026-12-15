@@ -1,8 +1,8 @@
-# Từ JEP 463 trong Java 22 tới Compact Source Files chính thức từ JDK 25
+# From JEP 463 in Java 22 to Official Compact Source Files Starting in JDK 25
 
-## Mục tiêu của tính năng
+## Feature Goals
 
-Một chương trình Java nhỏ thường phải bắt đầu bằng khá nhiều cấu trúc mà người mới học chưa cần dùng ngay:
+A small Java program often has to start with quite a bit of structure that beginners do not need right away:
 
 ```java
 public class HelloWorld {
@@ -12,31 +12,31 @@ public class HelloWorld {
 }
 ```
 
-Để in một dòng chữ, người học đã phải làm quen với khai báo lớp, access modifier `public`, phương thức `static` và tham số `String[]`. Các cấu trúc này cần thiết trong nhiều chương trình thực tế, nhưng chúng có thể làm lu mờ những kiến thức đầu tiên như biến, biểu thức, điều kiện, vòng lặp và phương thức.
+Just to print a line of text, learners already have to become familiar with a class declaration, the `public` access modifier, the `static` method, and the `String[]` parameter. These constructs are necessary in many real-world programs, but they can obscure foundational concepts such as variables, expressions, conditionals, loops, and methods.
 
-**Compact Source Files** cùng **Instance Main Methods** cho phép viết một chương trình nhỏ bằng các khai báo ở cấp cao nhất của file. Trình biên dịch vẫn tạo một lớp Java ở phía sau; người viết chỉ không phải khai báo lớp đó ngay từ đầu. Đây vẫn là Java, không phải một ngôn ngữ hay một dialect riêng.
+**Compact Source Files** together with **Instance Main Methods** make it possible to write a small program using declarations at the top level of a file. The compiler still generates a Java class behind the scenes; the author simply does not have to declare that class up front. This is still Java, not a separate language or dialect.
 
-Tính năng được thiết kế cho việc học và các chương trình nhỏ, độc lập. Khi chương trình cần API có thể tái sử dụng, package, nhiều lớp hoặc cấu trúc hướng đối tượng rõ ràng, ta có thể chuyển sang khai báo lớp tường minh.
+The feature is designed for learning and for small, standalone programs. When a program needs a reusable API, packages, multiple classes, or an explicit object-oriented structure, you can transition to an explicit class declaration.
 
-## Quá trình từ preview đến tính năng chính thức
+## Evolution from Preview to Official Feature
 
-Tên gọi và một số chi tiết của tính năng đã thay đổi qua các bản preview. Mốc quan trọng là:
+The name and several details of the feature changed across preview releases. The key milestones are:
 
-| Phiên bản | JEP | Trạng thái và điểm đáng chú ý |
+| Version | JEP | Status and Notable Points |
 |---|---|---|
-| JDK 21 | [JEP 445](https://openjdk.org/jeps/445) | Bản preview đầu tiên, khi tính năng còn mang tên *Unnamed Classes and Instance Main Methods*. |
-| JDK 22 | [JEP 463](https://openjdk.org/jeps/463) | Preview lần thứ hai với tên *Implicitly Declared Classes and Instance Main Methods*. File nguồn có thể ngầm khai báo một lớp; tên lớp do môi trường triển khai quyết định. Quy tắc chọn `main` cũng ưu tiên phương thức có tham số `String[]` nếu có. |
-| JDK 23 | [JEP 477](https://openjdk.org/jeps/477) | Preview lần thứ ba. Bổ sung import tự động các kiểu công khai thuộc những package được `java.base` export và các phương thức I/O tĩnh của `java.io.IO`. |
-| JDK 24 | [JEP 495](https://openjdk.org/jeps/495) | Preview lần thứ tư, đổi tên thành *Simple Source Files and Instance Main Methods*. Đây vẫn là giai đoạn preview. |
-| JDK 25 | [JEP 512](https://openjdk.org/jeps/512) | Tính năng được hoàn thiện và trở thành một phần chính thức của Java. Tên cuối cùng là *Compact Source Files and Instance Main Methods*. API `IO` được chuyển sang `java.lang` và không còn tự động import các phương thức tĩnh. |
+| JDK 21 | [JEP 445](https://openjdk.org/jeps/445) | First preview, when the feature was still named *Unnamed Classes and Instance Main Methods*. |
+| JDK 22 | [JEP 463](https://openjdk.org/jeps/463) | Second preview under the name *Implicitly Declared Classes and Instance Main Methods*. A source file can implicitly declare a class; the class name is chosen by the implementation environment. The `main` selection rules also prioritize a method with a `String[]` parameter if present. |
+| JDK 23 | [JEP 477](https://openjdk.org/jeps/477) | Third preview. Added automatic import of public types belonging to packages exported by `java.base` and the static I/O methods of `java.io.IO`. |
+| JDK 24 | [JEP 495](https://openjdk.org/jeps/495) | Fourth preview, renamed to *Simple Source Files and Instance Main Methods*. This was still a preview stage. |
+| JDK 25 | [JEP 512](https://openjdk.org/jeps/512) | The feature was finalized and became an official part of Java. The final name is *Compact Source Files and Instance Main Methods*. The `IO` API was moved to `java.lang` and its static methods are no longer automatically imported. |
 
-Vì vậy, JEP 463 là mốc quan trọng trong quá trình phát triển của tính năng, nhưng mã nguồn dùng hiện nay nên theo đặc tả ổn định từ JDK 25. Với JDK 25 trở lên, không cần bật preview để dùng compact source files hoặc instance `main` methods.
+Therefore, JEP 463 is an important milestone in the development of the feature, but code used today should follow the stable specification from JDK 25. With JDK 25 and later, there is no need to enable preview to use compact source files or instance `main` methods.
 
-## Compact Source File được hiểu như thế nào?
+## How Is a Compact Source File Understood?
 
-Một source file trở thành **compact source file** khi có phương thức được khai báo bên ngoài một khai báo lớp tường minh. Các field, method và khai báo lớp thành viên ở cấp cao nhất của file được xem là thành viên của một lớp ngầm định.
+A source file becomes a **compact source file** when it contains a method declared outside an explicit class declaration. Fields, methods, and member class declarations at the top level of the file are treated as members of an implicitly declared class.
 
-Ví dụ, file `HelloWorld.java` có thể chỉ chứa:
+For example, the file `HelloWorld.java` may contain only:
 
 ```java
 void main() {
@@ -44,56 +44,56 @@ void main() {
 }
 ```
 
-Trình biên dịch ngầm khai báo một lớp cấp cao nhất để chứa phương thức `main`. Một số đặc điểm cần nhớ:
+The compiler implicitly declares a top-level class to contain the `main` method. Some key characteristics to remember:
 
-- Lớp ngầm định là `final`, có package access và thuộc unnamed package.
-- Lớp kế thừa `java.lang.Object`, không triển khai interface trực tiếp nào.
-- Lớp có constructor mặc định không tham số; không thể tự khai báo constructor khác cho lớp ngầm định.
-- Những field và method viết bên ngoài lớp tường minh trở thành thành viên của lớp ngầm định. Theo quy tắc thành viên Java thông thường, chúng mặc định có package access và là thành viên instance nếu không ghi `static`.
-- File phải có một `main` method có thể được Java launcher gọi.
-- Mã nguồn không thể tham chiếu lớp ngầm định bằng tên. Tên file class được sinh ra là chi tiết triển khai, không phải tên lớp để code khác sử dụng.
+- The implicit class is `final`, has package access, and belongs to the unnamed package.
+- The class extends `java.lang.Object` and does not directly implement any interface.
+- The class has a default no-argument constructor; you cannot explicitly declare another constructor for the implicit class.
+- Fields and methods written outside an explicit class become members of the implicit class. According to standard Java member rules, they have package access by default and are instance members unless marked `static`.
+- The file must have a `main` method that can be invoked by the Java launcher.
+- Source code cannot reference the implicit class by name. The generated class file name is an implementation detail, not a class name for other code to use.
 
-Các khai báo `import` vẫn được đặt ở đầu file. Compact source file không khai báo `package`; lớp ngầm định thuộc unnamed package. Các lớp trong unnamed package không thể được tham chiếu trực tiếp từ package có tên.
+`import` declarations are still placed at the top of the file. A compact source file does not declare a `package`; the implicit class belongs to the unnamed package. Classes in the unnamed package cannot be referenced directly from a named package.
 
-## Instance Main Method và quy tắc khởi chạy
+## Instance Main Method and Launch Rules
 
-Trong Java truyền thống, entry point quen thuộc là `public static void main(String[] args)`. Từ JEP 463, Java launcher hỗ trợ thêm các dạng `main` có thể là phương thức instance, không bắt buộc `public` và có thể không nhận tham số.
+In traditional Java, the familiar entry point is `public static void main(String[] args)`. Since JEP 463, the Java launcher additionally supports `main` forms that can be instance methods, are not required to be `public`, and may take no parameters.
 
-Với compact source file trong JDK 25, các dạng cơ bản sau đều có thể được chọn làm entry point:
+In a compact source file in JDK 25, the following basic forms can all be selected as the entry point:
 
 ```java
-// Instance main, không nhận tham số
+// Instance main, taking no parameters
 void main() {
-    IO.println("Xin chào!");
+    IO.println("Hello!");
 }
 ```
 
 ```java
-// Instance main, nhận đối số dòng lệnh
+// Instance main, receiving command-line arguments
 void main(String[] args) {
     if (args.length == 0) {
-        IO.println("Hãy truyền tên người dùng làm đối số.");
+        IO.println("Please pass a user name as an argument.");
         return;
     }
-    IO.println("Xin chào, " + args[0]);
+    IO.println("Hello, " + args[0]);
 }
 ```
 
-Phương thức được chọn phải có kiểu trả về `void` và có mức truy cập mà launcher có thể gọi: `public`, `protected` hoặc package access. Phương thức có thể là `static` hoặc instance.
+The selected method must have return type `void` and an access level that the launcher can invoke: `public`, `protected`, or package access. The method may be `static` or an instance method.
 
-Khi có nhiều ứng viên, launcher áp dụng thứ tự sau:
+When multiple candidates exist, the launcher applies the following order:
 
-1. Chọn `main(String[] args)` nếu có phương thức phù hợp và có thể truy cập.
-2. Nếu không có, chọn `main()` nếu có phương thức phù hợp và có thể truy cập.
-3. Nếu không có phương thức nào phù hợp, quá trình khởi chạy báo lỗi.
+1. Select `main(String[] args)` if a suitable and accessible method exists.
+2. Otherwise, select `main()` if a suitable and accessible method exists.
+3. If no suitable method exists, the launch process reports an error.
 
-Nếu phương thức được chọn là `static`, launcher gọi trực tiếp phương thức đó. Nếu là instance method, launcher tạo một instance bằng constructor không tham số của lớp rồi gọi `main` trên instance vừa tạo. Với lớp ngầm định, constructor này là constructor mặc định do Java cung cấp.
+If the selected method is `static`, the launcher invokes it directly. If it is an instance method, the launcher creates an instance using the class's no-argument constructor and then invokes `main` on that newly created instance. For an implicit class, this constructor is the default constructor provided by Java.
 
-Do các method và field trong compact source file mặc định là thành viên instance, chúng có thể gọi và sử dụng lẫn nhau mà không cần khai báo `static`:
+Because methods and fields in a compact source file are instance members by default, they can call and use each other without declaring `static`:
 
 ```java
 String greeting() {
-    return "Chào mừng đến với Java";
+    return "Welcome to Java";
 }
 
 void main() {
@@ -101,13 +101,13 @@ void main() {
 }
 ```
 
-## Import tự động từ module `java.base`
+## Automatic Imports from the `java.base` Module
 
-Trong compact source file, Java tự động import theo kiểu on-demand tất cả lớp và interface cấp cao nhất có thể truy cập công khai từ các package được module `java.base` export. Hiệu ứng tương đương với việc có khai báo `import module java.base;` ở đầu file.
+In a compact source file, Java automatically imports on demand all publicly accessible top-level classes and interfaces from the packages exported by the `java.base` module. The effect is equivalent to having an `import module java.base;` declaration at the top of the file.
 
-Nhờ đó, có thể dùng nhiều kiểu phổ biến như `List`, `Map`, `ArrayList`, `Arrays`, `Stream`, `LocalDate` mà không cần viết import riêng, miễn là kiểu đó thuộc package được `java.base` export.
+As a result, you can use many common types such as `List`, `Map`, `ArrayList`, `Arrays`, `Stream`, and `LocalDate` without writing separate imports, provided those types belong to packages exported by `java.base`.
 
-Ví dụ sau dùng `List` và `Map` mà không khai báo import:
+The following example uses `List` and `Map` without declaring imports:
 
 ```java
 void main() {
@@ -123,38 +123,38 @@ void main() {
 }
 ```
 
-Import tự động này chỉ áp dụng cho các package được `java.base` export. Nó không tự import các module khác như `java.sql` hoặc `java.desktop`; những kiểu thuộc module/package khác vẫn cần khai báo import phù hợp và cấu hình module tương ứng khi cần.
+This automatic import applies only to packages exported by `java.base`. It does not automatically import other modules such as `java.sql` or `java.desktop`; types belonging to other modules/packages still require appropriate import declarations and corresponding module configuration when needed.
 
-## I/O đơn giản với `java.lang.IO` trong JDK 25
+## Simple I/O with `java.lang.IO` in JDK 25
 
-JDK 25 cung cấp lớp `java.lang.IO` với các phương thức tĩnh phục vụ nhập và xuất văn bản theo dòng:
+JDK 25 provides the `java.lang.IO` class with static methods for line-oriented text input and output:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `IO.print(value)` | Ghi biểu diễn dạng chuỗi của giá trị ra standard output, không tự thêm ký tự kết thúc dòng. |
-| `IO.println(value)` | Ghi giá trị rồi thêm line separator. |
-| `IO.println()` | Chỉ ghi line separator. |
-| `IO.readln()` | Đọc một dòng từ standard input. |
-| `IO.readln(prompt)` | Hiển thị lời nhắc rồi đọc một dòng từ standard input. |
+| `IO.print(value)` | Writes the string representation of the value to standard output without automatically appending a line terminator. |
+| `IO.println(value)` | Writes the value and then appends a line separator. |
+| `IO.println()` | Writes only a line separator. |
+| `IO.readln()` | Reads a line from standard input. |
+| `IO.readln(prompt)` | Displays a prompt and then reads a line from standard input. |
 
-Ví dụ nhập tên và in lời chào:
+Example of reading a name and printing a greeting:
 
 ```java
 void main() {
-    String name = IO.readln("Tên của bạn: ");
-    IO.println("Xin chào, " + name + "!");
+    String name = IO.readln("Your name: ");
+    IO.println("Hello, " + name + "!");
 }
 ```
 
-`IO` thuộc package `java.lang`, nên tên lớp được tự động import như những kiểu khác trong package này. Tuy nhiên, các phương thức `static` của `IO` **không** được tự động static import trong JDK 25. Vì vậy, hãy gọi `IO.println(...)`, `IO.readln(...)` hoặc chủ động viết `import static java.lang.IO.*;` nếu muốn gọi phương thức không kèm tên lớp.
+`IO` belongs to the `java.lang` package, so the class name is automatically imported like other types in this package. However, the `static` methods of `IO` are **not** automatically static-imported in JDK 25. Therefore, call `IO.println(...)` and `IO.readln(...)`, or explicitly write `import static java.lang.IO.*;` if you want to call the methods without the class name.
 
-Điểm này khác với các bản preview trước JDK 25. JDK 23 và JDK 24 dùng `java.io.IO` và tự động static import các phương thức của lớp đó; mã nguồn preview viết `println(...)` hoặc `readln(...)` không có tiền tố lớp cần được cập nhật khi chuyển sang JDK 25. API `java.lang.IO` trong JDK 25 dựa trên `System.in` và `System.out`.
+This point differs from preview releases before JDK 25. JDK 23 and JDK 24 used `java.io.IO` and automatically static-imported that class's methods; preview code written as `println(...)` or `readln(...)` without a class prefix needs to be updated when migrating to JDK 25. The `java.lang.IO` API in JDK 25 is based on `System.in` and `System.out`.
 
-`IO` là tiện ích cho I/O cơ bản trong ví dụ nhỏ. Khi cần xử lý file, định dạng dữ liệu, encoding hoặc luồng I/O phức tạp, hãy chọn API phù hợp trong Java I/O thay vì cố dùng các phương thức đọc/ghi một dòng này cho mọi tình huống.
+`IO` is a utility for basic I/O in small examples. When you need file processing, data formatting, encodings, or complex I/O streams, choose the appropriate API in Java I/O rather than forcing these single-line read/write methods into every situation.
 
-## Ví dụ hoàn chỉnh chạy với JDK 25 trở lên
+## Complete Example Running on JDK 25 or Later
 
-Tạo file `CourseIntro.java` với nội dung:
+Create a file `CourseIntro.java` with the following contents:
 
 ```java
 String course = "Java 25";
@@ -165,11 +165,11 @@ List<String> topics = List.of(
 );
 
 void main() {
-    IO.println("Chủ đề: " + course);
+    IO.println("Topic: " + course);
     printTopics();
 
-    String learner = IO.readln("Tên người học: ");
-    IO.println("Xin chào, " + learner + "!");
+    String learner = IO.readln("Learner name: ");
+    IO.println("Hello, " + learner + "!");
 }
 
 void printTopics() {
@@ -179,44 +179,44 @@ void printTopics() {
 }
 ```
 
-Ví dụ này thể hiện các điểm chính:
+This example demonstrates the main points:
 
-- Không cần khai báo `class`, `package` hoặc `public static void main`.
-- `List` và `String` có thể được dùng mà không cần import riêng.
-- `course`, `topics`, `main` và `printTopics` là thành viên của lớp ngầm định.
-- `main` và `printTopics` là instance method, nên có thể gọi trực tiếp lẫn nhau.
-- I/O sử dụng `IO.println` và `IO.readln` theo API ổn định từ JDK 25.
+- No need to declare `class`, `package`, or `public static void main`.
+- `List` and `String` can be used without separate imports.
+- `course`, `topics`, `main`, and `printTopics` are members of the implicit class.
+- `main` and `printTopics` are instance methods, so they can call each other directly.
+- I/O uses `IO.println` and `IO.readln` according to the stable API from JDK 25.
 
-Kiểm tra JDK đang dùng và chạy file từ thư mục chứa file:
+Check the active JDK and run the file from the directory containing it:
 
 ```shell
 java --version
 java CourseIntro.java
 ```
 
-Java launcher biên dịch source file rồi chạy chương trình. Nếu muốn tạo class file trước, có thể dùng:
+The Java launcher compiles the source file and then runs the program. If you want to generate class files first, you can use:
 
 ```shell
 javac CourseIntro.java
 java CourseIntro
 ```
 
-Hãy dùng JDK 25 trở lên để biên dịch cú pháp compact source file mà không bật preview. Lệnh `java CourseIntro.java` là chế độ chạy source file của Java launcher; bản thân chế độ chạy source file và cú pháp compact source file là hai khả năng riêng, có thể được dùng cùng nhau.
+Use JDK 25 or later to compile compact source file syntax without enabling preview. The command `java CourseIntro.java` uses the Java launcher's source-file mode; source-file mode itself and compact source file syntax are two separate capabilities that can be used together.
 
-## Khi nào nên dùng và khi nào nên chuyển sang lớp tường minh?
+## When to Use It and When to Transition to an Explicit Class?
 
-Compact source file phù hợp khi chương trình có một điểm vào rõ ràng, ít thành phần và không cần công bố một lớp để code ở package khác tái sử dụng. Một số tình huống điển hình:
+A compact source file is suitable when a program has a clear entry point, few components, and no need to expose a class for code in other packages to reuse. Typical situations include:
 
-- Bài tập đầu tiên về biến, điều kiện, vòng lặp và phương thức.
-- Ví dụ minh họa một API hoặc một thuật toán ngắn.
-- Chương trình dòng lệnh nhỏ, độc lập.
-- Thử nhanh một đoạn Java mà chưa cần thiết kế package và cấu trúc lớp.
+- Initial exercises on variables, conditionals, loops, and methods.
+- Examples demonstrating an API or a short algorithm.
+- Small, standalone command-line programs.
+- Quickly trying out a piece of Java without needing to design packages and class structure yet.
 
-Khi chương trình cần được tổ chức thành nhiều thành phần có thể tái sử dụng, nên khai báo lớp tường minh. Lớp ngầm định thuộc unnamed package, không thể được tham chiếu bằng tên từ mã nguồn khác và không thể định nghĩa constructor riêng. Công cụ `javadoc` cũng không thể tạo tài liệu API cho chính lớp ngầm định vì lớp này không cung cấp API có thể truy cập từ lớp khác.
+When a program needs to be organized into multiple reusable components, you should declare explicit classes. The implicit class belongs to the unnamed package, cannot be referenced by name from other source code, and cannot define its own constructors. The `javadoc` tool also cannot generate API documentation for the implicit class itself because it provides no API accessible from other classes.
 
-Có thể chuyển các thành viên trong compact source file thành thành viên của một lớp thông thường bằng cách đặt chúng bên trong khai báo `class`. Khi chuyển đổi, hãy thêm các import cần thiết: import tự động từ `java.base` là quy tắc riêng của compact source file, không tự áp dụng cho một source file có lớp tường minh.
+You can turn the members of a compact source file into members of an ordinary class by placing them inside a `class` declaration. When converting, add the necessary imports: automatic import from `java.base` is a rule specific to compact source files and does not automatically apply to a source file with an explicit class.
 
-Ví dụ, chương trình nhỏ ở trên có thể phát triển thành:
+For example, the small program above can evolve into:
 
 ```java
 import java.util.List;
@@ -230,7 +230,7 @@ public class CourseIntro {
     );
 
     void main() {
-        IO.println("Chủ đề: " + course);
+        IO.println("Topic: " + course);
         for (String topic : topics) {
             IO.println("- " + topic);
         }
@@ -238,9 +238,9 @@ public class CourseIntro {
 }
 ```
 
-Đây là một lớp được khai báo tường minh, vì vậy nó có tên `CourseIntro` và có thể được tổ chức trong package như các lớp Java thông thường. Ví dụ vẫn dùng instance `main`, một khả năng đã trở thành tính năng chính thức từ JDK 25.
+This is an explicitly declared class, so it has the name `CourseIntro` and can be organized in packages like ordinary Java classes. The example still uses an instance `main`, a capability that became an official feature starting in JDK 25.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 463 — Implicitly Declared Classes and Instance Main Methods (JDK 22, Second Preview)](https://openjdk.org/jeps/463)
 - [JEP 477 — Implicitly Declared Classes and Instance Main Methods (JDK 23, Third Preview)](https://openjdk.org/jeps/477)

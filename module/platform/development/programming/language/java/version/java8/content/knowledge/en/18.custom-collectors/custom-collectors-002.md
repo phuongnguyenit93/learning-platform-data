@@ -1,51 +1,51 @@
-# Supplier, accumulator, combiner và finisher trong custom Collector
+# Supplier, accumulator, combiner, and finisher in a custom Collector
 
-## 1. Vì sao cần hiểu bốn thành phần này?
+## 1. Why understand these four components?
 
-Khi làm việc với Java Stream, một phép **mutable reduction** nhận nhiều phần tử đầu vào, tích lũy chúng vào một hoặc nhiều vùng chứa trung gian và trả về kết quả cuối. Ví dụ: tạo danh sách, gộp chuỗi, thống kê đơn hàng, tổng hợp một báo cáo hoặc tạo cấu trúc dữ liệu riêng cho nghiệp vụ.
+When working with Java Stream, a **mutable reduction** operation takes multiple input elements, accumulates them into one or more intermediate containers, and returns a final result. For example: building a list, joining strings, aggregating order statistics, summarizing a report, or constructing a domain-specific data structure.
 
-`Collector<T, A, R>` trong `java.util.stream` đóng gói quy trình này bằng bốn chức năng chính:
+`Collector<T, A, R>` in `java.util.stream` encapsulates this process using four main functions:
 
-1. **Supplier** — tạo vùng chứa tích lũy mới.
-2. **Accumulator** — thêm một phần tử đầu vào vào vùng chứa.
-3. **Combiner** — kết hợp hai vùng chứa kết quả trung gian.
-4. **Finisher** — chuyển vùng chứa đã tích lũy thành kết quả cuối.
+1. **Supplier** — creates a new accumulation container.
+2. **Accumulator** — adds an input element into a container.
+3. **Combiner** — merges two intermediate result containers.
+4. **Finisher** — converts the accumulated container into the final result.
 
-Một collector tùy biến dùng lại được có thể tạo bằng `Collector.of(...)`. Đây là API chuẩn có từ Java 8 và vẫn được hỗ trợ trong Java hiện đại. Điều quan trọng nhất là hiểu **từng chức năng, vòng đời, kiểu dữ liệu và hợp đồng kết hợp**; chỉ biết cách truyền bốn lambda là chưa đủ để viết collector đúng khi stream chạy song song.
+A reusable custom collector can be created with `Collector.of(...)`. This is a standard API introduced in Java 8 and still supported in modern Java. The most important part is understanding **each function's role, lifecycle, data types, and combination contract**; merely knowing how to pass four lambdas is not enough to write a collector that works correctly when a stream runs in parallel.
 
-Ví dụ nghiệp vụ: một danh sách `List<Integer>` có `[1, 2, 3, 4]`. Ta muốn trả về một `Report` có `count=4`, `sum=10` và `average=2.5`. Thay vì tạo một `Report` rồi cho mọi luồng cùng sửa, ta sẽ để supplier tạo các vùng chứa, accumulator thêm dữ liệu, combiner gộp kết quả từng phần, cuối cùng finisher tạo báo cáo.
+Business example: a `List<Integer>` contains `[1, 2, 3, 4]`. We want to return a `Report` with `count=4`, `sum=10`, and `average=2.5`. Instead of creating one `Report` and letting all threads mutate it concurrently, we let the supplier create containers, the accumulator add data, the combiner merge partial results, and finally the finisher build the report.
 
-## 2. Collector<T, A, R> và kiểu của từng thành phần
+## 2. Collector<T, A, R> and the types of each component
 
-Chữ ký tổng quát:
+General signature:
 
 ```java
 Collector<T, A, R>
 ```
 
-Ba tham số kiểu có vai trò khác nhau:
+The three type parameters play distinct roles:
 
-| Ký hiệu | Ý nghĩa | Ví dụ collector thống kê |
+| Symbol | Meaning | Statistics collector example |
 | --- | --- | --- |
-| `T` | Kiểu **mỗi phần tử đầu vào** của Stream | `Integer` |
-| `A` | Kiểu **vùng chứa tích lũy trung gian** | `StatsBox` có `count` và `sum` |
-| `R` | Kiểu **kết quả cuối** của `collect` | `Report` bất biến |
+| `T` | Type of **each input element** of the Stream | `Integer` |
+| `A` | Type of the **intermediate accumulation container** | `StatsBox` with `count` and `sum` |
+| `R` | Type of the **final result** of `collect` | Immutable `Report` |
 
-Bốn hàm tương ứng:
+The four corresponding functions:
 
-| Thành phần | Kiểu hàm | Đầu vào | Kết quả |
+| Component | Function type | Input | Result |
 | --- | --- | --- | --- |
-| Supplier | `Supplier<A>` | Không có tham số | Tạo **A mới** |
-| Accumulator | `BiConsumer<A, T>` | Container `A` và phần tử `T` | Thường sửa `A` tại chỗ; trả `void` |
-| Combiner | `BinaryOperator<A>` | Hai container trung gian `A` | Trả về một `A` đã gộp |
-| Finisher | `Function<A, R>` | Container `A` đã gộp | Trả kết quả cuối `R` |
+| Supplier | `Supplier<A>` | No parameters | Creates a **new A** |
+| Accumulator | `BiConsumer<A, T>` | Container `A` and element `T` | Usually mutates `A` in place; returns `void` |
+| Combiner | `BinaryOperator<A>` | Two intermediate containers `A` | Returns a merged `A` |
+| Finisher | `Function<A, R>` | Merged container `A` | Returns the final result `R` |
 
-**Phân biệt quan trọng:** accumulator của **Collector** là `BiConsumer<A,T>`, nên thường đổi trạng thái vùng chứa và trả `void`. Accumulator của một số overload `Stream.reduce(...)` là một hàm **trả giá trị rút gọn mới**. Không nên nhầm hai kiểu hợp đồng khi tự viết code.
+**Important distinction:** the accumulator of a **Collector** is a `BiConsumer<A,T>`, so it usually mutates the container's state and returns `void`. The accumulator of certain `Stream.reduce(...)` overloads is a function that **returns a new reduced value**. Do not confuse these two contracts when writing your own code.
 
-Hai factory method của `Collector.of`:
+The two factory methods of `Collector.of`:
 
 ```java
-// Dạng 1: A và R cùng kiểu; finisher là identity.
+// Form 1: A and R have the same type; finisher is identity.
 static <T, R> Collector<T, R, R> of(
     Supplier<R> supplier,
     BiConsumer<R, T> accumulator,
@@ -53,7 +53,7 @@ static <T, R> Collector<T, R, R> of(
     Collector.Characteristics... characteristics
 );
 
-// Dạng 2: A và R có thể khác kiểu; tự chỉ định finisher.
+// Form 2: A and R may have different types; explicitly specify finisher.
 static <T, A, R> Collector<T, A, R> of(
     Supplier<A> supplier,
     BiConsumer<A, T> accumulator,
@@ -63,33 +63,33 @@ static <T, A, R> Collector<T, A, R> of(
 );
 ```
 
-Đây là **chữ ký API minh họa**, không phải hai method độc lập để dán vào một file Java và chạy ngay. Tham số cuối là varargs, nên ở các ví dụ tiếp theo ta có thể gọi `Collector.of` mà không truyền thêm characteristics.
+These are **illustrative API signatures**, not two standalone methods to paste into a Java file and run immediately. The last parameter is varargs, so in subsequent examples we can call `Collector.of` without passing additional characteristics.
 
-## 3. Vòng đời: các bước chạy theo cách nào?
+## 3. Lifecycle: how do the steps execute?
 
-### 3.1. Với stream tuần tự
+### 3.1. With a sequential stream
 
-Có thể hình dung phép thu thập tuần tự như sau:
+Sequential collection can be visualized as follows:
 
 ```text
 Supplier.get()
     |
     v
-container A ban đầu
+initial container A
     |
     +-- Accumulator.accept(A, T1)
     +-- Accumulator.accept(A, T2)
     +-- Accumulator.accept(A, T3)
     |
     v
-Finisher.apply(A) --> kết quả R
+Finisher.apply(A) --> result R
 ```
 
-Khi nguồn là stream tuần tự đơn giản, runtime thường chỉ cần một vùng chứa và gọi accumulator cho từng phần tử. **Không nên viết code dựa vào giả định Java bắt buộc gọi supplier hay combiner một số lần cố định**. API mô tả kết quả và các ràng buộc cần giữ, còn runtime có thể tối ưu.
+When the source is a simple sequential stream, the runtime usually needs only one container and calls the accumulator for each element. **Do not write code assuming Java must call supplier or combiner a fixed number of times.** The API specifies the result and the constraints to preserve, while the runtime is free to optimize.
 
-### 3.2. Với stream song song
+### 3.2. With a parallel stream
 
-Runtime có thể chia dữ liệu thành nhiều phần:
+The runtime can split the data into multiple parts:
 
 ```text
                Stream<T>
@@ -109,13 +109,13 @@ Runtime có thể chia dữ liệu thành nhiều phần:
            finisher(A) -> R
 ```
 
-Sơ đồ mô tả **một khả năng phân chia**, không khẳng định chỉ có hai nhánh hoặc mỗi thread tương ứng một container. Trong thực tế có thể có nhiều container, nhiều cấp combiner; khi không cần gộp (chẳng hạn trong một lượt xử lý tuần tự), combiner có thể không được gọi.
+The diagram illustrates **one possible split**, not a guarantee of only two branches or a one-to-one mapping between threads and containers. In practice there may be many containers and multiple levels of combiner calls; when no merging is needed (such as in a single sequential pass), the combiner might not be called at all.
 
-**Collector đúng phải cho kết quả tương đương dù dữ liệu được chia và kết hợp khác nhau.** Đó là lý do supplier, accumulator và combiner phải tuân thủ các ràng buộc về identity và associativity; không được gắn nghiệp vụ với số lần runtime gọi từng hàm.
+**A correct collector must produce an equivalent result even when the data is split and combined differently.** That is why supplier, accumulator, and combiner must obey identity and associativity constraints; business logic must never depend on how many times the runtime invokes each function.
 
-## 4. Supplier — tạo vùng chứa tích lũy độc lập
+## 4. Supplier — creating independent accumulation containers
 
-`supplier()` là một `Supplier<A>`, thường viết dưới dạng constructor reference:
+`supplier()` is a `Supplier<A>`, often written as a constructor reference:
 
 ```java
 ArrayList::new
@@ -123,85 +123,85 @@ StringBuilder::new
 HashMap::new
 ```
 
-Hoặc lambda tạo kiểu vùng chứa riêng:
+Or a lambda creating a custom container type:
 
 ```java
 () -> new long[2]  // long[0] = count, long[1] = sum
 ```
 
-Supplier có thể được gọi nhiều lần khi collect chạy song song. **Mỗi lần gọi phải cấp một vùng chứa mới phù hợp với phép thu thập**, nhất là khi accumulator thay đổi vùng chứa tại chỗ. Một supplier trả về cùng một collection từ biến bên ngoài sẽ khiến các nhánh có thể dùng chung trạng thái và phá ý nghĩa của phép thu thập.
+The supplier may be called multiple times when `collect` runs in parallel. **Each call must allocate a new container suitable for the collection**, especially when the accumulator mutates the container in place. A supplier returning the same collection from an external variable would allow branches to share state and break collection semantics.
 
-Ví dụ **không đúng**:
+**Incorrect** example:
 
 ```java
-// Đoạn minh họa sai; không dùng làm collector thật.
+// Incorrect illustrative snippet; do not use as a real collector.
 List<String> shared = new ArrayList<>();
 Supplier<List<String>> badSupplier = () -> shared;
 ```
 
-Ví dụ **đúng**:
+**Correct** example:
 
 ```java
-// Đoạn minh họa; mỗi lời gọi trả danh sách mới.
+// Illustrative snippet; each call returns a new list.
 Supplier<List<String>> goodSupplier = ArrayList::new;
 ```
 
-Các đoạn minh họa này cần các import `java.util.*` và `java.util.function.*` nếu đặt trong chương trình độc lập. Supplier không nhất thiết tạo `List`: nó có thể tạo `StringBuilder`, `Map`, một lớp thống kê nội bộ hoặc kiểu container khác, miễn cấu trúc đó phục vụ quy trình tích lũy và gộp.
+These illustrative snippets require importing `java.util.*` and `java.util.function.*` if placed in a standalone program. A supplier does not have to create a `List`: it can create a `StringBuilder`, a `Map`, an internal statistics class, or another container type, as long as that structure serves the accumulation and merging workflow.
 
-## 5. Accumulator — thêm một phần tử vào vùng chứa
+## 5. Accumulator — adding one element into a container
 
-Kiểu của accumulator:
+Type of the accumulator:
 
 ```java
 BiConsumer<A, T>
 ```
 
-Nó nhận `A` và `T`, thay đổi dữ liệu trung gian rồi kết thúc mà không trả kết quả. Ví dụ:
+It accepts `A` and `T`, updates the intermediate data, and finishes without returning a value. Examples:
 
 ```java
-// Mã minh họa, T = String và A = List<String>
+// Illustrative code, T = String and A = List<String>
 (list, value) -> list.add(value)
 
-// Mã minh họa, T = String và A = StringBuilder
+// Illustrative code, T = String and A = StringBuilder
 (builder, value) -> builder.append(value)
 ```
 
-Để thống kê:
+For statistics:
 
 ```java
-// Mã minh họa, StatsBox có hai trường long count và sum.
+// Illustrative code, StatsBox has two fields: long count and sum.
 (box, number) -> {
     box.count++;
     box.sum += number;
 }
 ```
 
-Các mẫu này **được phép thay đổi container nội bộ** của collector: mutable reduction được thiết kế để hoạt động như vậy. Nhưng accumulator không nên sửa nguồn Stream, biến kết quả chia sẻ bên ngoài, hoặc dựa vào state thay đổi ngẫu nhiên của những lần gọi khác.
+These patterns **are allowed to mutate the collector's internal container**: mutable reduction is designed to work this way. However, the accumulator must not modify the Stream source, mutate an externally shared result variable, or rely on state that changes unpredictably across other invocations.
 
-Với collector thông thường không được khai báo `CONCURRENT`, runtime quản lý việc tích lũy sao cho mỗi container thích hợp không bị nhiều luồng cập nhật đồng thời; không vì thế mà `ArrayList` hay `StringBuilder` tự biến thành kiểu thread-safe. Không được tự mang container đó ra bên ngoài và cho nhiều thread sửa khi chưa có đồng bộ phù hợp.
+For a regular collector not declared `CONCURRENT`, the runtime manages accumulation so that each appropriate container is not updated concurrently by multiple threads; that does not magically make `ArrayList` or `StringBuilder` thread-safe types. Never take that container outside and let multiple threads mutate it without proper synchronization.
 
-## 6. Combiner — ghép hai kết quả trung gian
+## 6. Combiner — merging two intermediate results
 
-Kiểu:
+Type:
 
 ```java
 BinaryOperator<A>
 ```
 
-Combiner nhận hai container cùng kiểu `A`, trả về một `A` đại diện cho kết quả đã gộp. Nó **có thể** sửa một container rồi trả về container đó, hoặc tạo container mới. Ví dụ gộp danh sách:
+The combiner accepts two containers of the same type `A` and returns an `A` representing the merged result. It **may** mutate one container and return it, or create a new container. Example for merging lists:
 
 ```java
-// Mã minh họa; A = List<String>.
+// Illustrative code; A = List<String>.
 (left, right) -> {
     left.addAll(right);
     return left;
 }
 ```
 
-Ví dụ gộp thống kê:
+Example for merging statistics:
 
 ```java
-// Mã minh họa; A = StatsBox.
+// Illustrative code; A = StatsBox.
 (left, right) -> {
     left.count += right.count;
     left.sum += right.sum;
@@ -209,33 +209,33 @@ Ví dụ gộp thống kê:
 }
 ```
 
-Nếu `left` có `count=2, sum=30` và `right` có `count=3, sum=70`, kết quả gộp phải biểu diễn `count=5, sum=100`. Dù runtime kết hợp theo nhiều cấp khác nhau, tổng hợp vẫn đúng.
+If `left` has `count=2, sum=30` and `right` has `count=3, sum=70`, the merged result must represent `count=5, sum=100`. Regardless of how many levels the runtime merges across, the aggregation remains correct.
 
-**Combiner không phải hàm chỉ dùng để cho đủ tham số.** Nó quyết định collector có hoạt động đúng với parallel stream không. Viết combiner như `(left, right) -> left` sẽ âm thầm **vứt bỏ** dữ liệu của nhánh `right`. Mã có thể vẫn trông đúng khi chạy tuần tự nếu combiner chưa từng được gọi, nhưng sai trong môi trường song song.
+**The combiner is not merely a filler parameter.** It determines whether the collector works properly with parallel streams. Writing a combiner such as `(left, right) -> left` silently **discards** data from the `right` branch. The code may still appear to work sequentially if the combiner is never invoked, yet fail in a parallel environment.
 
-Ngoài ra, combiner của `Collector.of(...)` là `BinaryOperator<A>`, **phải trả về `A`**. Trong overload ba tham số của `Stream.collect(supplier, accumulator, combiner)`, tham số combiner lại là `BiConsumer<R,R>` và **trả `void`**. Hai API cùng khái niệm gộp kết quả nhưng khác kiểu hàm.
+Furthermore, the combiner in `Collector.of(...)` is a `BinaryOperator<A>`, which **must return `A`**. In the three-argument overload `Stream.collect(supplier, accumulator, combiner)`, the combiner parameter is instead a `BiConsumer<R,R>` and **returns `void`**. Both APIs share the concept of merging results, but they have different functional types.
 
-## 7. Finisher — tạo kết quả cuối, có thể khác kiểu A
+## 7. Finisher — producing the final result, possibly of a different type A
 
-`finisher()` có kiểu `Function<A,R>`. Nó được dùng sau khi có kết quả tích lũy để chuyển `A` sang `R`. Ví dụ:
+`finisher()` has type `Function<A,R>`. It is applied after accumulation completes to convert `A` into `R`. Examples:
 
-- `StringBuilder -> String` bằng `StringBuilder::toString`.
-- `StatsBox -> Report` bằng một hàm tạo báo cáo.
-- `ArrayList<String> -> List<String>` không thể chỉnh sửa bằng một phép sao chép và bao gói phù hợp.
+- `StringBuilder -> String` via `StringBuilder::toString`.
+- `StatsBox -> Report` via a report-constructing function.
+- `ArrayList<String> -> List<String>` unmodifiable via an appropriate copy and wrapper.
 
-Lý do tách `A` và `R`: kiểu mutable thường tiện cho việc tích lũy, trong khi kiểu immutable/read-only lại an toàn, rõ ý nghĩa hơn cho kết quả nghiệp vụ.
+The reason for separating `A` and `R`: a mutable type is convenient for accumulation, whereas an immutable/read-only type is safer and clearer in meaning for the business result.
 
-Khi không cần bước biến đổi và muốn trả chính container tích lũy, dùng overload `Collector.of(supplier, accumulator, combiner)`: `A` và `R` là cùng kiểu; collector được tạo có đặc tính `IDENTITY_FINISH`.
+When no transformation step is needed and you want to return the accumulation container itself, use the overload `Collector.of(supplier, accumulator, combiner)`: `A` and `R` have the same type, and the resulting collector has the `IDENTITY_FINISH` characteristic.
 
-Khi thật sự chuyển kiểu (`StatsBox` thành `Report`, `StringBuilder` thành `String`), dùng overload có finisher. **Không đánh dấu `IDENTITY_FINISH` cho collector có finisher chuyển kiểu**, bởi đặc tính đó cho phép runtime bỏ qua bước finisher và giả định có thể cast `A` thành `R`.
+When an actual type conversion takes place (`StatsBox` to `Report`, `StringBuilder` to `String`), use the overload with a finisher. **Do not mark `IDENTITY_FINISH` on a collector whose finisher converts types**, because that characteristic allows the runtime to skip the finisher step and assume `A` can be cast to `R`.
 
-### Finisher và số lần gọi
+### Finisher and invocation count
 
-Trong thu thập thông thường, finisher tạo kết quả sau bước tích lũy/gộp. Khi collector được sử dụng **lồng bên trong** `groupingBy`, phép biến đổi cuối có thể được áp dụng cho từng nhóm. Khi collector có `IDENTITY_FINISH`, runtime có thể bỏ qua việc gọi finisher. Vì vậy không nên xem finisher là nơi duy nhất có thể gây side effect toàn cục với giả định “chắc chắn chạy đúng một lần”.
+In normal collection, the finisher produces the result after the accumulation/merging phase. When a collector is used **nested inside** `groupingBy`, the final transformation may be applied once per group. When a collector has `IDENTITY_FINISH`, the runtime may omit calling the finisher altogether. Therefore, do not treat the finisher as a place guaranteed to perform a global side effect "exactly once".
 
-## 8. Ví dụ 1 — Collector.of với ba thành phần và IDENTITY_FINISH
+## 8. Example 1 — Collector.of with three components and IDENTITY_FINISH
 
-Ví dụ này tạo một `List<String>` theo thứ tự dữ liệu đầu vào, kể cả khi stream chạy song song. Tạo file **IdentityCollectorDemo.java**:
+This example creates a `List<String>` preserving input order, even when the stream runs in parallel. Create file **IdentityCollectorDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -267,34 +267,34 @@ public class IdentityCollectorDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên; các API trong ví dụ đã có từ Java 8:
+Run with JDK 17 or later; the APIs in the example have existed since Java 8:
 
 ```bash
 javac IdentityCollectorDemo.java
 java IdentityCollectorDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 steps=[read, check, write]
 identityFinish=true
 ```
 
-**Tại sao đúng?**
+**Why is this correct?**
 
-1. `ArrayList::new` tạo mỗi container mới khi supplier được gọi.
-2. `List::add` đưa từng phần tử vào container mà runtime cung cấp.
-3. Combiner `addAll` ghép hai danh sách, rồi trả `left`. Đối với stream có encounter order, collector không khai báo `UNORDERED` nên nó phải duy trì kết quả có thứ tự tương đương với việc duyệt nguồn.
-4. Không truyền finisher; kết quả cuối chính là vùng chứa `List<String>`. `IDENTITY_FINISH` được thiết lập tự động theo overload ba thành phần.
+1. `ArrayList::new` creates a new container each time the supplier is called.
+2. `List::add` inserts each element into the container provided by the runtime.
+3. The `addAll` combiner merges two lists and returns `left`. For streams with an encounter order, the collector does not declare `UNORDERED`, so it must preserve an ordered result matching source traversal.
+4. No finisher is passed; the final result is the `List<String>` container itself. `IDENTITY_FINISH` is set automatically by the three-component overload.
 
-Ví dụ này có giá trị học tập, nhưng **trong mã sản xuất** nên cân nhắc dùng `collect(Collectors.toCollection(ArrayList::new))`: ý định rõ ràng hơn và tránh tự viết lại collector chuẩn. Muốn trả một `List` không chỉnh sửa được trong Java hiện đại, có thể dùng `stream.toList()` (Java 16+) nếu hành vi và yêu cầu tương thích cho phép.
+This example is educational, but **in production code** you should consider `collect(Collectors.toCollection(ArrayList::new))`: the intent is clearer and avoids reimplementing a standard collector. To return an unmodifiable `List` in modern Java, you can use `stream.toList()` (Java 16+) if behavior and compatibility requirements allow.
 
-## 9. Ví dụ 2 — bốn thành phần: từ StatsBox sang Report
+## 9. Example 2 — four components: from StatsBox to Report
 
-Giả sử cần tổng hợp số lượng phần tử và tổng giá trị, rồi trả một báo cáo **không thể chỉnh sửa** với ba trường `count`, `sum`, `average`. Ta dùng `StatsBox` mutable làm `A` và `Report` làm `R`.
+Suppose we need to aggregate element count and sum of values, then return an **unmodifiable** report with three fields: `count`, `sum`, `average`. We use mutable `StatsBox` as `A` and `Report` as `R`.
 
-Tạo file **ReportCollectorDemo.java**:
+Create file **ReportCollectorDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -302,13 +302,13 @@ import java.util.Collections;
 import java.util.stream.Collector;
 
 public class ReportCollectorDemo {
-    // Container trung gian: chỉ dùng trong quá trình collect.
+    // Intermediate container: used only during collect.
     static class StatsBox {
         long count;
         long sum;
     }
 
-    // Kết quả cuối: các trường đều final.
+    // Final result: all fields are final.
     static final class Report {
         private final long count;
         private final long sum;
@@ -366,7 +366,7 @@ javac ReportCollectorDemo.java
 java ReportCollectorDemo
 ```
 
-Đầu ra xác định:
+Deterministic output:
 
 ```text
 summary=Report{count=4, sum=10, average=2.5}
@@ -374,22 +374,22 @@ empty=Report{count=0, sum=0, average=0.0}
 identityFinish=false
 ```
 
-**Phân tích đúng theo bốn thành phần:**
+**Breakdown by the four components:**
 
-- **Supplier:** mỗi lời gọi `StatsBox::new` cung cấp một hộp có `count=0`, `sum=0`.
-- **Accumulator:** mỗi số nguyên được đếm một lần và cộng vào `sum`.
-- **Combiner:** hai hộp được gộp bằng phép cộng `count` và `sum`. Phép cộng số nguyên `long` có tính kết hợp theo ngữ nghĩa modulo của Java; với đầu vào của ví dụ không có tràn.
-- **Finisher:** chuyển container sang `Report`, lấy trung bình `sum/count` và xử lý trường hợp rỗng để tránh chia cho 0.
+- **Supplier:** each call to `StatsBox::new` provides a box with `count=0`, `sum=0`.
+- **Accumulator:** each integer is counted once and added to `sum`.
+- **Combiner:** two boxes are merged by summing `count` and `sum`. `long` integer addition is associative under Java's modulo semantics; no overflow occurs with the example's inputs.
+- **Finisher:** converts the container to a `Report`, computes the average `sum/count`, and handles the empty case to avoid division by 0.
 
-Vì `StatsBox` và `Report` là **hai kiểu khác nhau**, collector này **không** mang `IDENTITY_FINISH`. Người dùng của collector chỉ nhận `Report` và không cần biết về lớp tích lũy mutable `StatsBox`.
+Because `StatsBox` and `Report` are **two different types**, this collector does **not** carry `IDENTITY_FINISH`. Callers of the collector only receive `Report` and do not need to know about the mutable accumulator class `StatsBox`.
 
-Trường hợp rỗng cho `Report{count=0, sum=0, average=0.0}` là **quy ước được ví dụ lựa chọn**, không phải quy tắc chung cho mọi báo cáo. Trong nghiệp vụ thật, có thể định nghĩa trung bình chưa có dữ liệu bằng `OptionalDouble` hoặc kiểu biểu diễn khác.
+Returning `Report{count=0, sum=0, average=0.0}` for the empty case is a **convention chosen for this example**, not a universal rule for all reports. In real business domains, an average with no data might be represented using `OptionalDouble` or another representation.
 
-## 10. Ví dụ 3 — StringBuilder là A, String là R
+## 10. Example 3 — StringBuilder as A, String as R
 
-Với phép nối chuỗi, `StringBuilder` thích hợp làm container mutable vì thêm chuỗi không phải liên tục tạo các `String` trung gian. `String` lại thích hợp làm kết quả cuối.
+For string concatenation, `StringBuilder` is suitable as the mutable container because appending strings avoids repeatedly allocating intermediate `String` objects. `String` is suitable as the final result.
 
-Tạo file **JoinCollectorDemo.java**:
+Create file **JoinCollectorDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -419,21 +419,21 @@ javac JoinCollectorDemo.java
 java JoinCollectorDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 joined=Java Stream Collector
 ```
 
-`StringBuilder` **không thread-safe**, nhưng ở đây supplier tạo các vùng chứa riêng và collector không khai báo `CONCURRENT`. Runtime tổ chức việc gộp kết quả trung gian theo hợp đồng Collector. Chỉ cần **một String cuối** chứ không cần trả StringBuilder có thể thay đổi được.
+`StringBuilder` **is not thread-safe**, but here the supplier creates separate containers and the collector does not declare `CONCURRENT`. The runtime orchestrates merging intermediate results according to the Collector contract. Only **one final String** is needed rather than returning a mutable StringBuilder.
 
-Ví dụ này cho thấy rõ công việc của finisher, nhưng khi chỉ muốn nối chuỗi, collector chuẩn `Collectors.joining()` hoặc `Collectors.joining(delimiter)` thường là lựa chọn dễ bảo trì hơn. Chỉ tự viết `Collector.of` nếu có logic nghiệp vụ đặc thù mà các collector dựng sẵn hoặc cách kết hợp chúng không diễn đạt rõ.
+This example clearly demonstrates the finisher's job, though when you only want to concatenate strings, the standard `Collectors.joining()` or `Collectors.joining(delimiter)` is usually easier to maintain. Only write `Collector.of` if you have specialized business logic that built-in collectors or their compositions cannot express clearly.
 
-## 11. Ví dụ 4 — dùng custom collector làm downstream của groupingBy
+## 11. Example 4 — using a custom collector as a downstream of groupingBy
 
-Một custom collector có thể dùng lại cho toàn Stream hoặc dùng làm **downstream collector** để tính kết quả trong từng nhóm. Ví dụ: mỗi nhóm nhân viên cần trả chuỗi `count=..., points=...`.
+A custom collector can be reused across an entire Stream or used as a **downstream collector** to compute a result within each group. Example: each team of employees should yield a string `count=..., points=...`.
 
-Ở ví dụ này, `A` là `long[2]`, với `[0]` chứa count và `[1]` chứa tổng điểm. `R` là `String`. Tạo file **GroupingCollectorDemo.java**:
+In this example, `A` is `long[2]`, where `[0]` holds count and `[1]` holds total points. `R` is `String`. Create file **GroupingCollectorDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -502,84 +502,84 @@ javac GroupingCollectorDemo.java
 java GroupingCollectorDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 {API=count=2, points=50, UI=count=1, points=30}
 ```
 
-**Tại sao ví dụ này quan trọng?** `groupingBy` quản lý nhiều container của downstream collector, tách biệt theo từng nhóm. Kết quả cuối là `Map<String,String>`; mỗi giá trị `String` đã qua finisher của collector được định nghĩa. `TreeMap::new` được dùng để đầu ra theo thứ tự khóa ổn định, không dựa vào thứ tự không được bảo đảm của một `HashMap`.
+**Why is this example important?** `groupingBy` manages multiple containers of the downstream collector, isolated per group. The final result is `Map<String,String>`; each `String` value has passed through the defined collector's finisher. `TreeMap::new` is used so the output has deterministic key ordering rather than relying on the unguaranteed ordering of a `HashMap`.
 
-Với bài toán thực, cũng có thể dùng các collector chuẩn để đếm và cộng, hoặc thiết kế một lớp báo cáo có kiểu dữ liệu rõ ràng thay vì chuỗi. Mục đích ở đây là chứng minh **cùng bốn thành phần vẫn hoạt động khi collector được lồng**.
+In real-world tasks, you could also use standard collectors to count and sum, or design a strongly typed report class instead of a string. The goal here is to prove that **the same four components still work when the collector is nested**.
 
-## 12. Hợp đồng bắt buộc: identity, associativity và equivalence
+## 12. Mandatory contract: identity, associativity, and equivalence
 
-Custom collector đúng cần hoạt động **tương đương** khi Stream chia dữ liệu thành nhiều nhánh và gộp với nhiều cách nhóm khác nhau. Javadoc của `Collector` xác định các yêu cầu quan trọng.
+A correct custom collector must behave **equivalently** when the Stream splits data into multiple branches and merges them under different groupings. The `Collector` Javadoc specifies the key requirements.
 
-### 12.1. Identity: gộp với container rỗng không làm đổi ý nghĩa
+### 12.1. Identity: merging with an empty container does not alter semantics
 
-Nếu `a` là một container đã tích lũy và `empty = supplier.get()` là container mới rỗng, thì:
+If `a` is an accumulated container and `empty = supplier.get()` is a newly created empty container, then:
 
 ```text
-combiner(a, empty) phải tương đương a
+combiner(a, empty) must be equivalent to a
 ```
 
-Trong ví dụ thống kê, container rỗng có `count=0`, `sum=0`. Gộp với nó giữ nguyên dữ liệu của `a`, nên identity hợp lệ.
+In the statistics example, an empty container has `count=0`, `sum=0`. Merging with it preserves the data of `a`, so identity holds.
 
-Nếu supplier tạo container mặc định `count=1` hoặc `sum=100` mà không có lý do đại số, việc gộp có thể thêm dữ liệu giả. Không được xem supplier như “khởi tạo một bản ghi mẫu” mang dữ liệu nghiệp vụ rồi chờ combiner tự sửa.
+If the supplier creates a container defaulting to `count=1` or `sum=100` without an algebraic justification, merging can inject spurious data. Never treat the supplier as "initializing a sample record" with business data and expect the combiner to fix it.
 
-### 12.2. Associativity: chia/gộp theo nhiều cách vẫn tương đương
+### 12.2. Associativity: splitting/merging in different ways remains equivalent
 
-Ví dụ đầu vào `[1, 2, 3]`:
+Example with input `[1, 2, 3]`:
 
 ```text
-Cách A:
+Way A:
   accumulator(1), accumulator(2), accumulator(3)
   -> count=3, sum=6
 
-Cách B:
-  A1 nhận [1]          -> count=1, sum=1
-  A2 nhận [2, 3]       -> count=2, sum=5
+Way B:
+  A1 receives [1]      -> count=1, sum=1
+  A2 receives [2, 3]   -> count=2, sum=5
   combiner(A1, A2)     -> count=3, sum=6
 ```
 
-Hai cách phải cho **kết quả cuối tương đương** sau finisher. Một phép combiner lấy `max` cho `sum` hoặc xóa một container sẽ phá kết quả, dù ví dụ tuần tự có vẻ đúng.
+Both ways must yield **equivalent final results** after the finisher. A combiner that takes `max` for `sum` or drops one container breaks the result, even if sequential tests look fine.
 
-Đối với collector có giữ thứ tự (không khai báo `UNORDERED`), kết quả phải tôn trọng encounter order của nguồn khi thứ tự đó là một phần ý nghĩa. Chẳng hạn collector nối chuỗi có thể cần phân biệt `"AB"` và `"BA"`; tuy phép cộng chuỗi có tính kết hợp, nó **không giao hoán**, nên combiner phải nối đúng hai đoạn được gộp theo thứ tự được yêu cầu.
+For an ordered collector (not declaring `UNORDERED`), the result must respect the source's encounter order when order is part of the semantics. For example, a string-joining collector may need to distinguish `"AB"` and `"BA"`; although string concatenation is associative, it is **not commutative**, so the combiner must join the two merged segments in the required order.
 
-### 12.3. Equivalence không nhất thiết nghĩa là cùng tham chiếu
+### 12.3. Equivalence does not necessarily mean the same reference
 
-Collector có thể tạo những container `A` khác nhau, miễn kết quả sau finisher là **tương đương** theo hợp đồng. Đối với collector có thứ tự, Javadoc dùng sự bằng nhau giữa các kết quả đã qua finisher như tiêu chuẩn tương đương. Với collector khai báo `UNORDERED`, so sánh có thể bỏ qua khác biệt thứ tự nếu đúng ngữ nghĩa của kết quả đó.
+A collector may produce different `A` containers, as long as the result after the finisher is **equivalent** under the contract. For ordered collectors, the Javadoc uses equality of the finished results as the equivalence criterion. For collectors declaring `UNORDERED`, comparisons may ignore order differences if that matches the result's semantics.
 
-Không nên kiểm tra collector bằng cách yêu cầu reference equality (`a == b`) giữa hai cách chạy. Kiểm tra **giá trị và cấu trúc kết quả cuối**.
+Do not test a collector by requiring reference equality (`a == b`) between two runs. Check **the values and structure of the final result**.
 
-## 13. Characteristics: metadata để runtime chọn cách thực hiện
+## 13. Characteristics: metadata for the runtime to choose an execution strategy
 
-Ngoài bốn hàm, `Collector` còn cung cấp `characteristics()`. Có ba thuộc tính chuẩn:
+In addition to the four functions, `Collector` provides `characteristics()`. There are three standard characteristics:
 
-| Characteristic | Nghĩa chính | Khi nào được khai báo |
+| Characteristic | Core meaning | When it may be declared |
 | --- | --- | --- |
-| `IDENTITY_FINISH` | Finisher là identity; runtime có thể bỏ qua và xem `A` là `R`. | Khi kết quả cuối đúng là container và việc cast từ `A` sang `R` hợp lệ; overload `Collector.of` ba hàm tự thêm. |
-| `UNORDERED` | Collector không cam kết giữ encounter order ở kết quả. | Khi đổi thứ tự đầu vào không ảnh hưởng ý nghĩa kết quả, ví dụ một số bài toán tập hợp hoặc phép tổng độc lập thứ tự. |
-| `CONCURRENT` | Accumulator có thể được gọi đồng thời trên **cùng một** container kết quả. | Chỉ khi container và accumulator thực sự hỗ trợ cập nhật đồng thời đúng đắn. |
+| `IDENTITY_FINISH` | The finisher is the identity function; the runtime may skip it and treat `A` as `R`. | When the final result is the container itself and casting `A` to `R` is valid; the three-function `Collector.of` overload adds it automatically. |
+| `UNORDERED` | The collector does not promise to preserve encounter order in the result. | When reordering input elements does not affect result meaning, e.g., certain set operations or order-independent sums. |
+| `CONCURRENT` | The accumulator may be called concurrently on **the same** result container. | Only when both the container and accumulator genuinely support safe concurrent updates. |
 
-**Không tự thêm characteristic để “tăng tốc” nếu không thỏa hợp đồng.**
+**Do not add a characteristic to "speed things up" if the contract is not met.**
 
-- Nếu `A = StringBuilder` và `R = String`, **không** khai báo `IDENTITY_FINISH`: cast từ `StringBuilder` thành `String` là không hợp lệ, finisher cần chạy.
-- Nếu collector dùng `ArrayList::add` mà không bảo vệ cập nhật đồng thời, **không** khai báo `CONCURRENT`.
-- Nếu collector nối chuỗi theo thứ tự với kết quả `"Java Stream Collector"`, **không** khai báo `UNORDERED`; thứ tự là một phần ý nghĩa.
-- `CONCURRENT` không có nghĩa cứ dùng `parallelStream()` là chắc chắn có nhiều thread cập nhật cùng container. Một collector concurrent nhưng vẫn đòi hỏi encounter order chỉ được đánh giá theo cách concurrent khi nguồn không có thứ tự theo điều kiện của Stream. Runtime còn có quyền chọn chiến lược thích hợp.
+- If `A = StringBuilder` and `R = String`, do **not** declare `IDENTITY_FINISH`: casting `StringBuilder` to `String` is invalid, so the finisher must run.
+- If the collector uses `ArrayList::add` without protecting concurrent updates, do **not** declare `CONCURRENT`.
+- If the collector concatenates strings in order yielding `"Java Stream Collector"`, do **not** declare `UNORDERED`; order is part of the meaning.
+- `CONCURRENT` does not mean using `parallelStream()` guarantees multiple threads update the same container. A concurrent collector that still requires encounter order is only evaluated concurrently when the source is unordered under Stream conditions. The runtime also retains the freedom to choose an appropriate strategy.
 
-**Không khai báo `CONCURRENT` vẫn có thể hỗ trợ parallel stream.** Nó chỉ có nghĩa runtime dùng các container trung gian theo hợp đồng collector, rồi gộp bằng combiner, thay vì cho nhiều thread mặc nhiên sửa chung một container.
+**Not declaring `CONCURRENT` still supports parallel streams.** It simply means the runtime uses intermediate containers per the collector contract and merges them via the combiner, rather than letting multiple threads concurrently mutate a single shared container by default.
 
-## 14. Phân biệt hai cách viết collect và các lựa chọn dựng sẵn
+## 14. Distinguishing two ways to write collect and built-in options
 
-### 14.1. Collector.of và Stream.collect ba tham số
+### 14.1. Collector.of and three-argument Stream.collect
 
-Hai API có thể nhìn gần giống nhau:
+Two APIs can look quite similar:
 
 ```java
-// Mã minh họa dùng trong hàm có biến Stream<String> stream.
+// Illustrative code used inside a method with a Stream<String> stream variable.
 stream.collect(
     ArrayList::new,
     ArrayList::add,
@@ -587,12 +587,12 @@ stream.collect(
 );
 ```
 
-Đây là overload **`Stream.collect(Supplier<R>, BiConsumer<R,T>, BiConsumer<R,R>)`**. Combiner là `BiConsumer`, nên `ArrayList::addAll` có thể dùng ở đây mà không cần trả container.
+This is the **`Stream.collect(Supplier<R>, BiConsumer<R,T>, BiConsumer<R,R>)`** overload. Its combiner is a `BiConsumer`, so `ArrayList::addAll` can be used here without returning the container.
 
-Ngược lại:
+By contrast:
 
 ```java
-// Mã minh họa về Collector.of.
+// Illustrative code for Collector.of.
 Collector<String, List<String>, List<String>> collector =
     Collector.of(
         ArrayList::new,
@@ -604,24 +604,24 @@ Collector<String, List<String>, List<String>> collector =
     );
 ```
 
-Ở `Collector.of`, combiner là `BinaryOperator<A>`, nên phải **return left** hoặc trả một container gộp khác. Sự khác biệt về kiểu tham số này thường gây lỗi biên dịch khi chuyển mã từ API này sang API kia.
+In `Collector.of`, the combiner is a `BinaryOperator<A>`, so it must **return left** or return another merged container. This difference in parameter type frequently causes compilation errors when porting code between the two APIs.
 
-Ngoài ra, một `Collector` là một đối tượng mô tả chiến lược thu thập nên có thể **tái sử dụng** trên nhiều stream mới hoặc truyền làm downstream collector. Bản thân các container trung gian do supplier tạo vẫn phải mới và được quản lý theo từng lần thu thập.
+Additionally, a `Collector` is an object describing a collection strategy, so it can be **reused** across multiple new streams or passed as a downstream collector. The intermediate containers created by the supplier must still be fresh and managed per collection.
 
-### 14.2. Ưu tiên ghép collector có sẵn khi đủ ý nghĩa
+### 14.2. Prefer composing built-in collectors when they express the intent
 
-Rất nhiều nhu cầu không cần viết custom collector:
+Many requirements do not need a custom collector:
 
-- Tạo danh sách: `Collectors.toList()` hoặc `Collectors.toCollection(ArrayList::new)` nếu cần chính xác `ArrayList`.
-- Nối chuỗi: `Collectors.joining(", ")`.
-- Thống kê: `Collectors.summarizingInt(...)`, `summarizingLong(...)`, `summarizingDouble(...)`.
-- Nhóm: `Collectors.groupingBy(...)`.
-- Biến đổi kết quả cuối của một collector có sẵn: `Collectors.collectingAndThen(downstream, finisher)`.
+- Building a list: `Collectors.toList()` or `Collectors.toCollection(ArrayList::new)` if an exact `ArrayList` is needed.
+- Joining strings: `Collectors.joining(", ")`.
+- Statistics: `Collectors.summarizingInt(...)`, `summarizingLong(...)`, `summarizingDouble(...)`.
+- Grouping: `Collectors.groupingBy(...)`.
+- Transforming the final result of an existing collector: `Collectors.collectingAndThen(downstream, finisher)`.
 
-Ví dụ về biến đổi kết quả cuối có thể viết:
+An example of transforming the final result can be written as:
 
 ```java
-// Đoạn minh họa Java 17+: nhận List không thể chỉnh sửa.
+// Java 17+ illustrative snippet: obtain an unmodifiable List.
 List<String> result = values.stream().collect(
     Collectors.collectingAndThen(
         Collectors.toList(),
@@ -630,114 +630,114 @@ List<String> result = values.stream().collect(
 );
 ```
 
-`values` là `List<String>` đã được khai báo trong chương trình. `List.copyOf` trả danh sách không chỉnh sửa được và **không chấp nhận phần tử null**. Nếu dùng Java 8 và muốn tạo một kết quả chỉ đọc, có thể bọc một bản sao bằng `Collections.unmodifiableList(new ArrayList<>(list))`. Khi đã có `collectingAndThen` hoặc collector chuẩn diễn đạt được ý định, không cần tự triển khai bốn hàm.
+`values` is a `List<String>` already declared in the program. `List.copyOf` returns an unmodifiable list and **does not accept null elements**. If using Java 8 and wanting a read-only result, you can wrap a copy using `Collections.unmodifiableList(new ArrayList<>(list))`. When `collectingAndThen` or a standard collector already expresses the intent, there is no need to implement the four functions yourself.
 
-## 15. Những lỗi thường gặp khi tự viết collector
+## 15. Common mistakes when writing your own collector
 
-### Lỗi 1 — supplier trả cùng một object
+### Mistake 1 — supplier returns the same object
 
-`() -> sharedList` trả một container dùng chung. Khi parallel, các nhánh có thể sửa cùng một object. Đổi thành `ArrayList::new` hoặc supplier cấp container độc lập.
+`() -> sharedList` returns a shared container. When running in parallel, branches can mutate the same object. Change it to `ArrayList::new` or a supplier that allocates an independent container.
 
-### Lỗi 2 — combiner bỏ dữ liệu của nhánh phải
+### Mistake 2 — combiner discards the right branch's data
 
-`(left, right) -> left` khiến kết quả từ `right` bị mất. Với danh sách, cần thực sự gộp: `left.addAll(right); return left;`. Với tổng/count, phải cộng các trường của hai kết quả trung gian.
+`(left, right) -> left` causes results from `right` to be lost. For lists, you must actually merge: `left.addAll(right); return left;`. For sums/counts, you must add the fields of both intermediate results.
 
-### Lỗi 3 — coi combiner là optional vì chạy sequential không gọi
+### Mistake 3 — treating combiner as optional because sequential runs do not call it
 
-Ngay cả khi các lần kiểm thử tuần tự đều thành công, collector vẫn phải định nghĩa combiner đúng để không hỏng khi được dùng với `parallelStream()` hoặc một cách chia việc khác. Không dựa vào log chỉ để đếm số lần combiner chạy.
+Even when sequential tests all pass, a collector must define a proper combiner so it does not break when used with `parallelStream()` or another partitioning strategy. Do not rely on logs simply to count how many times the combiner runs.
 
-### Lỗi 4 — dùng finisher chuyển kiểu nhưng khai báo IDENTITY_FINISH
+### Mistake 4 — using a type-converting finisher while declaring IDENTITY_FINISH
 
-Nếu `A` là `StringBuilder` và `R` là `String`, finisher `toString` không phải identity. Gắn sai characteristic có thể khiến runtime bỏ qua finisher và thực hiện cast không hợp lệ, dẫn tới kết quả sai hoặc lỗi runtime.
+If `A` is `StringBuilder` and `R` is `String`, the `toString` finisher is not an identity function. Declaring the wrong characteristic allows the runtime to skip the finisher and perform an invalid cast, leading to wrong results or runtime errors.
 
-### Lỗi 5 — thêm CONCURRENT cho container không thread-safe
+### Mistake 5 — adding CONCURRENT to a non-thread-safe container
 
-`ArrayList`, `StringBuilder` hoặc mảng thường không an toàn khi nhiều thread sửa cùng lúc. Không thêm `CONCURRENT` nếu accumulator không đáp ứng cập nhật đồng thời trên **cùng một vùng chứa**.
+`ArrayList`, `StringBuilder`, or ordinary arrays are not safe when multiple threads mutate them at the same time. Do not add `CONCURRENT` if the accumulator cannot handle concurrent updates on **the same container**.
 
-### Lỗi 6 — đánh dấu UNORDERED khi kết quả cần encounter order
+### Mistake 6 — marking UNORDERED when the result needs encounter order
 
-Collector tạo chuỗi, danh sách theo thứ tự hoặc dữ liệu có thứ tự nghiệp vụ cần bảo toàn encounter order của nguồn. `UNORDERED` không làm kết quả “ngẫu nhiên” theo định nghĩa, nhưng bỏ yêu cầu bảo toàn thứ tự.
+Collectors producing strings, ordered lists, or business-ordered data need to preserve the source's encounter order. `UNORDERED` does not make the result "random" by definition, but it removes the requirement to preserve order.
 
-### Lỗi 7 — accumulator hoặc finisher dùng side effect bên ngoài
+### Mistake 7 — accumulator or finisher uses external side effects
 
-Không phụ thuộc vào biến đếm toàn cục, trạng thái mutable chia sẻ, ghi log để suy ra lịch thực thi hoặc giả định finisher luôn chỉ chạy một lần. Các hàm phải tuân thủ hợp đồng **stateless** và **non-interfering**; accumulator thay đổi đúng container do runtime cấp là hợp lệ.
+Do not rely on global counters, shared mutable state, logging to infer execution schedules, or assume the finisher always runs once. The functions must obey the **stateless** and **non-interfering** contracts; mutating the specific container supplied by the runtime in the accumulator is valid.
 
-### Lỗi 8 — dùng container có dữ liệu khởi tạo không trung hòa
+### Mistake 8 — using a container with non-neutral initial data
 
-Supplier tạo `count=1` hoặc chứa sẵn một bản ghi không thuộc input có thể làm gộp nhiều nhánh cho ra số liệu bị cộng lặp. Supplier phải tạo container đóng vai trò phần tử trung hòa của phép kết hợp.
+A supplier creating `count=1` or pre-populating a record not from the input will cause merging multiple branches to double-count those values. The supplier must create a container that acts as the neutral identity element of combination.
 
-### Lỗi 9 — giả định số lần supplier/combiner hay thread là cố định
+### Mistake 9 — assuming fixed counts of supplier/combiner calls or threads
 
-`parallelStream()` không cam kết bao nhiêu partition, mỗi thread có đúng một container hay combiner chạy bao nhiêu lần. Những chi tiết này không phải một phần của contract nghiệp vụ.
+`parallelStream()` does not guarantee how many partitions exist, that each thread has exactly one container, or how many times the combiner runs. Those details are not part of the business contract.
 
-### Lỗi 10 — kiểm tra chỉ bằng một lần chạy tuần tự
+### Mistake 10 — testing only with a single sequential run
 
-Collector có thể đúng ở input nhỏ tuần tự nhưng sai ở input lớn hoặc parallel. Hãy so sánh kết quả theo **giá trị** giữa `stream()` và `parallelStream()` với nhiều trường hợp, đặc biệt dữ liệu rỗng, một phần tử, nhiều phần tử và nhiều cách chia nhóm.
+A collector can work on a small sequential input yet fail on large inputs or in parallel. Compare **value-based** results between `stream()` and `parallelStream()` across many cases, especially empty, single-element, multi-element, and multi-partition inputs.
 
-### Lỗi 11 — bỏ qua giới hạn số và tính chất phép gộp
+### Mistake 11 — ignoring numeric bounds and combination properties
 
-Ví dụ cộng `long` có thể tràn; phép tính `double` có thể sai khác nhỏ theo cách kết hợp do tính gần đúng của số chấm động. Nếu nghiệp vụ yêu cầu chính xác tuyệt đối, hãy định nghĩa kiểu số, độ chính xác và phép kết hợp thích hợp trước khi viết collector.
+For example, `long` addition can overflow; `double` arithmetic can vary slightly by grouping order due to floating-point approximation. If the business domain requires exact precision, define the numeric type, precision, and combination operation carefully before writing the collector.
 
-## 16. Cách tự kiểm thử một custom collector
+## 16. How to test a custom collector yourself
 
-Một checklist có thể dùng khi review code:
+A checklist you can use during code review:
 
-1. **Tạo container:** supplier có tạo vùng chứa mới, rỗng và đúng kiểu `A` mỗi lần gọi không?
-2. **Thêm phần tử:** accumulator có đưa từng `T` vào đúng container mà không sửa nguồn/biến chia sẻ không?
-3. **Gộp:** combiner có bảo toàn toàn bộ dữ liệu của hai nhánh và trả một `A` hợp lệ không?
-4. **Kết thúc:** finisher có chuyển từ `A` sang `R` đúng kiểu, xử lý input rỗng và tránh rò container mutable ngoài ý muốn không?
-5. **Đại số:** gộp với container rỗng có tương đương không đổi? Chia input thành các nhóm khác nhau có cho kết quả tương đương không?
-6. **Đặc tính:** `IDENTITY_FINISH`, `UNORDERED` và `CONCURRENT` có phản ánh đúng hành vi thực tế không?
-7. **Biên:** thử input rỗng, một phần tử, nhiều phần tử, dữ liệu trùng, dữ liệu lớn, giá trị biên và `null` nếu mô hình cho phép.
-8. **Parallel:** so sánh kết quả tuần tự/song song; với collector nhạy thứ tự, xác nhận encounter order được bảo toàn khi nguồn có thứ tự.
+1. **Container creation:** does the supplier create a new, empty container of type `A` on each call?
+2. **Adding elements:** does the accumulator add each `T` to its given container without mutating the source or shared variables?
+3. **Merging:** does the combiner preserve all data from both branches and return a valid `A`?
+4. **Finishing:** does the finisher convert `A` to `R` with the right type, handle empty input, and avoid leaking an unintended mutable container?
+5. **Algebra:** does merging with an empty container leave the result unchanged? Does splitting input into different groups produce equivalent results?
+6. **Characteristics:** do `IDENTITY_FINISH`, `UNORDERED`, and `CONCURRENT` accurately reflect actual behavior?
+7. **Boundaries:** test empty input, single element, multiple elements, duplicates, large datasets, boundary values, and `null` if the model permits it.
+8. **Parallel:** compare sequential/parallel results; for order-sensitive collectors, verify encounter order is preserved when the source is ordered.
 
-Ví dụ kiểm tra đối với collector `summary` ở phần trên:
+Verification example for the `summary` collector above:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh đã có summary và input.
+// Illustrative snippet assuming summary and input are already defined.
 Report sequential = input.stream().collect(summary);
 Report parallel = input.parallelStream().collect(summary);
-// So sánh giá trị các trường count, sum, average của hai report.
+// Compare the values of count, sum, and average fields between the two reports.
 ```
 
-Đây là đoạn kiểm tra ý tưởng, **không phải chương trình độc lập**. Để kiểm tra tự động, nên viết test cho số liệu thực tế và các bất biến thay vì so sánh hai object khác tham chiếu bằng toán tử `==`.
+This is a conceptual check snippet, **not a standalone program**. For automated testing, write assertions checking actual metrics and invariants instead of comparing two distinct object references with the `==` operator.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Với `Collector<String, StringBuilder, String>`, đâu là `T`, `A` và `R`?
+**Question 1.** For `Collector<String, StringBuilder, String>`, what are `T`, `A`, and `R`?
 
-**Trả lời:** `T=String` là phần tử đầu vào; `A=StringBuilder` là vùng chứa mutable; `R=String` là kết quả cuối. Finisher thường là `StringBuilder::toString`.
+**Answer:** `T=String` is the input element; `A=StringBuilder` is the mutable container; `R=String` is the final result. The finisher is typically `StringBuilder::toString`.
 
-**Câu 2.** Tại sao supplier `() -> sharedArrayList` có thể sai dù accumulator `List::add` tự nó đơn giản?
+**Question 2.** Why can the supplier `() -> sharedArrayList` be wrong even though the accumulator `List::add` itself is simple?
 
-**Trả lời:** Supplier trả cùng tham chiếu, khiến các nhánh hoặc lần thu thập dùng chung state mutable. Điều này có thể gây race, trùng hoặc mất dữ liệu. Supplier phải tạo container mới khi cần.
+**Answer:** The supplier returns the same reference, causing branches or collections to share mutable state. This can cause races, duplicate data, or lost data. The supplier must create a new container when needed.
 
-**Câu 3.** Vì sao collector muốn hỗ trợ parallel stream phải viết combiner đúng?
+**Question 3.** Why must a collector that wants to support parallel streams implement the combiner properly?
 
-**Trả lời:** Runtime có thể tạo nhiều kết quả trung gian rồi gộp. Nếu combiner bỏ dữ liệu hoặc không thỏa tính kết hợp, kết quả phụ thuộc cách phân chia input.
+**Answer:** The runtime may create multiple intermediate results and merge them. If the combiner drops data or violates associativity, the result will depend on how the input is partitioned.
 
-**Câu 4.** Collector có finisher chuyển `StatsBox -> Report` có được gắn `IDENTITY_FINISH` không?
+**Question 4.** Can a collector whose finisher converts `StatsBox -> Report` be marked `IDENTITY_FINISH`?
 
-**Trả lời:** Không. Hai kiểu khác nhau và bước chuyển đổi phải chạy; `IDENTITY_FINISH` cho phép runtime bỏ finisher.
+**Answer:** No. The two types are different and the conversion step must run; `IDENTITY_FINISH` allows the runtime to skip the finisher.
 
-**Câu 5.** Tại sao `Collector.of(...)` dùng combiner trả `A`, còn `Stream.collect(supplier, accumulator, combiner)` lại dùng combiner trả `void`?
+**Question 5.** Why does `Collector.of(...)` use a combiner returning `A`, while `Stream.collect(supplier, accumulator, combiner)` uses a combiner returning `void`?
 
-**Trả lời:** Đó là hai overload API với kiểu hàm khác nhau: `Collector.of` dùng `BinaryOperator<A>`, còn `Stream.collect` ba tham số dùng `BiConsumer<R,R>`. Khi chuyển mã phải viết đúng chữ ký.
+**Answer:** They are two API overloads with different functional types: `Collector.of` uses `BinaryOperator<A>`, whereas three-argument `Stream.collect` uses `BiConsumer<R,R>`. When porting code, you must match the expected signature.
 
-**Câu 6.** Có phải collector muốn dùng với parallel stream bắt buộc có `CONCURRENT`?
+**Question 6.** Must a collector have `CONCURRENT` to be used with a parallel stream?
 
-**Trả lời:** Không. Collector thông thường vẫn có thể thực thi song song thông qua các container trung gian và combiner. `CONCURRENT` chỉ dành cho collector cho phép nhiều thread tích lũy an toàn vào **cùng** một container theo điều kiện của Stream.
+**Answer:** No. A regular collector can still execute in parallel via separate intermediate containers and a combiner. `CONCURRENT` is only for collectors that allow multiple threads to accumulate safely into **the same** container under Stream conditions.
 
-**Câu 7.** Vì sao `finisher` không nên dùng để tăng một bộ đếm toàn cục và kỳ vọng nó được gọi đúng một lần?
+**Question 7.** Why should `finisher` not be used to increment a global counter with the expectation that it is called exactly once?
 
-**Trả lời:** Collector có thể được dùng trong downstream collector nhiều nhóm; collector có `IDENTITY_FINISH` có thể được tối ưu bỏ finisher. Side effect như vậy không thuộc kết quả nghiệp vụ ổn định của collector.
+**Answer:** The collector may be used as a downstream collector across many groups; a collector with `IDENTITY_FINISH` may have its finisher optimized away. Such side effects are not part of a collector's stable business result.
 
-## 18. Tài liệu API đang được hỗ trợ
+## 18. Currently supported API documentation
 
-- [Oracle Java SE 26 — `Collector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html): chữ ký các hàm, identity, associativity, cách hoạt động song song và characteristics.
-- [Oracle Java SE 26 — `Stream.collect`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): các overload của `collect` và hợp đồng mutable reduction.
-- [Oracle Java SE 26 — `Collectors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): collector chuẩn, `collectingAndThen`, `groupingBy` và các lựa chọn trước khi tự viết collector.
-- [dev.java — Creating Your Own Collector](https://dev.java/learn/api/collections-and-streams/streams/custom-collectors/): hướng dẫn chính thức về các thành phần collector.
-- [dev.java — Implementing the Collector Interface](https://dev.java/learn/api/collections-and-streams/streams/collector-interface/): phân biệt kiểu vùng chứa, kết quả và characteristics.
+- [Oracle Java SE 26 — `Collector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html): function signatures, identity, associativity, parallel behavior, and characteristics.
+- [Oracle Java SE 26 — `Stream.collect`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): overloads of `collect` and the mutable reduction contract.
+- [Oracle Java SE 26 — `Collectors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): standard collectors, `collectingAndThen`, `groupingBy`, and alternatives before writing a custom collector.
+- [dev.java — Creating Your Own Collector](https://dev.java/learn/api/collections-and-streams/streams/custom-collectors/): official guide to collector components.
+- [dev.java — Implementing the Collector Interface](https://dev.java/learn/api/collections-and-streams/streams/collector-interface/): distinguishing container types, results, and characteristics.
 
-**Điểm cần nhớ:** `supplier` tạo trạng thái trung gian độc lập; `accumulator` nhận từng phần tử và cập nhật trạng thái; `combiner` gộp các trạng thái để phép thu thập đúng khi chia nhánh; `finisher` biến trạng thái đã gộp thành kết quả cuối. **Bốn chức năng phải cùng thỏa hợp đồng identity, associativity, thứ tự và an toàn trạng thái**, để cùng một custom collector cho kết quả đúng với cả stream tuần tự lẫn song song.
+**Key takeaway:** `supplier` creates independent intermediate state; `accumulator` receives each element and updates the state; `combiner` merges states so collection remains correct across splits; `finisher` turns the merged state into the final result. **All four functions must jointly satisfy the identity, associativity, ordering, and state-safety contracts**, so that the same custom collector produces accurate results for both sequential and parallel streams.

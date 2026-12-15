@@ -1,23 +1,23 @@
-# StreamFilter, EventFilter và lọc dữ liệu trong StAX nâng cao
+# StreamFilter, EventFilter, and Filtering Data in Advanced StAX
 
-## 1. Từ XML đầy đủ đến luồng sự kiện có chọn lọc
+## 1. From Full XML to a Selective Event Stream
 
-StAX (*Streaming API for XML*) là bộ API Java để xử lý XML lần lượt theo các sự kiện, thay vì luôn dựng toàn bộ cây DOM trong bộ nhớ. Với dữ liệu lớn, ta thường muốn **chỉ nhìn thấy những sự kiện liên quan**, chẳng hạn các start element `<order>` đã thanh toán, hoặc loại các comment và whitespace chỉ dùng để thụt lề.
+StAX (*Streaming API for XML*) is the Java API suite for processing XML sequentially by events rather than always building a full DOM tree in memory. For large data, we often want to **see only relevant events**, such as paid `<order>` start elements, or strip comments and indentation-only whitespace.
 
-Trong Java hiện hành, hai interface nhỏ giải quyết nhu cầu này:
+In current Java, two small interfaces address this need:
 
-- **`javax.xml.stream.StreamFilter`** nhận **`XMLStreamReader`** đang ở một trạng thái sự kiện và quyết định trạng thái đó có được đưa ra từ một *filtered cursor reader* hay không.
-- **`javax.xml.stream.EventFilter`** nhận đối tượng **`XMLEvent`** và quyết định đối tượng sự kiện đó có được đưa ra từ một *filtered event reader* hay không.
+- **`javax.xml.stream.StreamFilter`** receives an **`XMLStreamReader`** positioned at an event state and decides whether that state is exposed by a *filtered cursor reader*.
+- **`javax.xml.stream.EventFilter`** receives an **`XMLEvent`** object and decides whether that event object is exposed by a *filtered event reader*.
 
-Cả hai đều làm việc qua các overload hiện hành của `XMLInputFactory.createFilteredReader`. Chúng **không thay thế XML parser**, **không xác thực XML Schema**, **không tự trích xuất subtree hoàn chỉnh** và **không bảo đảm chỉ parse những bytes đã chọn**. Parser bên dưới vẫn phải đọc dữ liệu để biết sự kiện nào phù hợp với predicate.
+Both work through the current overloads of `XMLInputFactory.createFilteredReader`. They **do not replace an XML parser**, **do not validate XML Schema**, **do not automatically extract complete subtrees**, and **do not guarantee that only selected bytes are parsed**. The underlying parser still has to read the data to determine which events satisfy the predicate.
 
-Tư duy quan trọng nhất:
+The most important mindset:
 
-> Filter chọn những **sự kiện được nhìn thấy bởi consumer**, chứ không tự tạo một XML document mới hoặc bảo đảm cấu trúc cha–con vẫn nguyên vẹn sau khi một số sự kiện bị ẩn.
+> A filter selects which **events are visible to the consumer**; it does not automatically create a new XML document or guarantee that parent–child structure stays intact after certain events are hidden.
 
-Bài viết dùng Java 17+ và API `java.xml` hiện còn áp dụng, phân biệt rõ lựa chọn filter, xử lý dữ liệu, giới hạn bảo mật và trường hợp phải giữ nguyên cấu trúc XML. Ví dụ `StaxFilterDemo.java` đã biên dịch bằng `javac --release 17` và chạy thành công trên JDK 24.
+This article uses Java 17+ and the currently supported `java.xml` API, clearly distinguishing filter selection, data processing, security boundaries, and cases where XML structure must be preserved. The `StaxFilterDemo.java` example compiled with `javac --release 17` and ran successfully on JDK 24.
 
-## 2. Hai họ API của StAX
+## 2. The Two StAX API Families
 
 ~~~text
 XML bytes / characters
@@ -40,23 +40,23 @@ XML bytes / characters
                          filtered XMLEventReader
 ~~~
 
-Cursor API và event API có những khác biệt thực tế:
+The cursor API and event API have practical differences:
 
-| Khía cạnh | `StreamFilter` | `EventFilter` |
+| Aspect | `StreamFilter` | `EventFilter` |
 | --- | --- | --- |
-| Input của predicate | `XMLStreamReader` | `XMLEvent` |
-| API được bọc | `XMLStreamReader` | `XMLEventReader` |
-| Kiểu kết quả | Filtered `XMLStreamReader` | Filtered `XMLEventReader` |
-| Dạng đọc thông thường | `getEventType()`, `next()`, `getName()` | `nextEvent()`, `peek()`, `StartElement` |
-| Truy cập thuộc tính | `getAttributeValue(...)` ở `START_ELEMENT` | `start.getAttributeByName(QName)` |
-| Dữ liệu để giữ lại | Trạng thái cursor hiện tại, dễ bị thay đổi ở `next()` | Đối tượng sự kiện đã được tạo |
-| Ưu điểm thường gặp | Ít lớp đối tượng trung gian, phù hợp loop thấp tầng | Cấu trúc event dễ chuyển qua nhiều bước xử lý |
-| Cẩn thận | Filtered cursor có thể đã đứng tại một sự kiện accepted ngay khi khởi tạo | `peek()` không tiêu thụ; `hasNext()` có thể làm provider chuẩn bị sự kiện |
-| Vòng đời | Đóng reader bằng `close()` và quản lý nguồn | Đóng event reader bằng `close()` và quản lý nguồn |
+| Predicate input | `XMLStreamReader` | `XMLEvent` |
+| Wrapped API | `XMLStreamReader` | `XMLEventReader` |
+| Result type | Filtered `XMLStreamReader` | Filtered `XMLEventReader` |
+| Typical reading style | `getEventType()`, `next()`, `getName()` | `nextEvent()`, `peek()`, `StartElement` |
+| Attribute access | `getAttributeValue(...)` at `START_ELEMENT` | `start.getAttributeByName(QName)` |
+| Data to retain | Current cursor state, easily overwritten on `next()` | Already-created event object |
+| Common advantage | Fewer intermediate object layers, suited for low-level loops | Event objects are easy to pass through multiple processing steps |
+| Watch out for | Filtered cursor may already stand on an accepted event upon creation | `peek()` does not consume; `hasNext()` may cause the provider to prepare events |
+| Lifecycle | Close reader with `close()` and manage the source | Close event reader with `close()` and manage the source |
 
-Hai chữ **Stream** và **Event** không có nghĩa một bên là “lọc nội dung” còn bên kia là “lọc XML tag”; cả hai đều lọc **events**, chỉ khác mô hình truy cập.
+The words **Stream** and **Event** do not mean one is "content filtering" and the other is "XML tag filtering"; both filter **events**, differing only in their access model.
 
-### 2.1. Đúng chữ ký method
+### 2.1. Exact Method Signatures
 
 ~~~java
 XMLStreamReader createFilteredReader(
@@ -68,9 +68,9 @@ XMLEventReader createFilteredReader(
         EventFilter filter) throws XMLStreamException;
 ~~~
 
-Đây là **chữ ký minh họa** từ `XMLInputFactory`, không phải source khai báo để bạn biên dịch riêng. Chú ý overload thứ nhất trả **`XMLStreamReader`**, không phải `XMLEventReader`, dù một số bản hiển thị JavaDoc có thể có câu mô tả return bị nhầm. Type signature là nguồn quyết định khi viết code.
+These are **illustrative signatures** from `XMLInputFactory`, not declarations to compile standalone. Note that the first overload returns **`XMLStreamReader`**, not `XMLEventReader`, even though some Javadoc renderings may have a mistaken return description sentence. The type signature is the authoritative source when writing code.
 
-Một đoạn thiết lập:
+A setup snippet:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -84,9 +84,9 @@ XMLStreamReader filteredCursor =
         factory.createFilteredReader(rawCursor, predicate);
 ~~~
 
-Đây là snippet với `sourceReader` được mở sẵn và import `javax.xml.stream.*`. Nó chọn START_ELEMENT trên cursor; **nó không có phần tử END_ELEMENT/CHARACTERS trong filtered output**.
+This is a snippet with `sourceReader` already open and `javax.xml.stream.*` imported. It selects `START_ELEMENT` on the cursor; **it has no `END_ELEMENT`/`CHARACTERS` in the filtered output**.
 
-Đối ứng với event reader:
+The event-reader counterpart:
 
 ~~~java
 XMLEventReader rawEvents =
@@ -97,9 +97,9 @@ XMLEventReader filteredEvents =
         factory.createFilteredReader(rawEvents, predicate);
 ~~~
 
-Hai snippet là **hai cách dùng độc lập**; không dùng cùng một `Reader` đã bị tiêu thụ hết cho cả hai mà không mở lại. Không đồng thời dùng `rawCursor`/`rawEvents` để tiến parser trong khi wrapper đã sở hữu luồng đọc.
+These two snippets are **two independent usages**; do not reuse the same exhausted `Reader` for both without reopening it. Do not simultaneously advance `rawCursor`/`rawEvents` while the wrapper owns the read stream.
 
-## 3. Interface `StreamFilter` chính xác làm gì?
+## 3. What Does the `StreamFilter` Interface Exactly Do?
 
 Interface:
 
@@ -110,23 +110,23 @@ public interface StreamFilter {
 }
 ~~~
 
-Predicate được gọi với **cursor đang ở một event**. Nó trả:
+The predicate is called with the **cursor positioned at an event**. It returns:
 
-- `true`: event hiện tại được filtered reader cho consumer nhìn thấy.
-- `false`: event bị bỏ qua khỏi output của wrapper; underlying parser vẫn có thể đã đọc nó.
+- `true`: the current event is exposed by the filtered reader to the consumer.
+- `false`: the event is omitted from the wrapper's output; the underlying parser may still have read it.
 
-Một predicate chỉ lấy start elements:
+A predicate taking only start elements:
 
 ~~~java
 StreamFilter starts = reader ->
         reader.getEventType() == XMLStreamConstants.START_ELEMENT;
 ~~~
 
-Trong `accept(...)`, **chỉ đọc thông tin của event hiện tại**. Không được gọi `reader.next()`, `nextTag()` hoặc `getElementText()` ngay trong predicate, vì làm như vậy **thay đổi trạng thái cursor dưới chân wrapper**; filter có thể bỏ sót events, gọi getter ở sai trạng thái hoặc không thể duy trì contract của `hasNext()`.
+Inside `accept(...)`, **read only information about the current event**. Never call `reader.next()`, `nextTag()`, or `getElementText()` inside the predicate, because doing so **mutates cursor state beneath the wrapper**; the filter may skip events, call getters in an invalid state, or fail to uphold the `hasNext()` contract.
 
-### 3.1. Chọn bằng QName thay vì prefix
+### 3.1. Selecting by QName Instead of Prefix
 
-Nếu cần phần tử `{urn:demo:orders}order`, viết:
+If you need `{urn:demo:orders}order` elements, write:
 
 ~~~java
 QName ORDER = new QName("urn:demo:orders", "order");
@@ -136,24 +136,24 @@ StreamFilter onlyOrders = reader ->
         && ORDER.equals(reader.getName());
 ~~~
 
-Đây là snippet. `QName.equals` so **namespace URI + local part**, không dựa vào lexical prefix. Hai phần tử:
+This is a snippet. `QName.equals` compares **namespace URI + local part**, without relying on the lexical prefix. These two elements:
 
 ~~~xml
 <o:order xmlns:o="urn:demo:orders"/>
 <order xmlns="urn:demo:orders"/>
 ~~~
 
-có cùng expanded name `{urn:demo:orders}order`. Ngược lại:
+have the same expanded name `{urn:demo:orders}order`. Conversely:
 
 ~~~xml
 <x:order xmlns:x="urn:demo:other"/>
 ~~~
 
-không được chọn. **Không** chỉ so `reader.getLocalName().equals("order")` nếu nhiều vocabularies có tên local `order` giống nhau.
+is not selected. **Do not** compare only `reader.getLocalName().equals("order")` if multiple vocabularies share the local name `order`.
 
-### 3.2. Lọc thêm attribute
+### 3.2. Filtering by Attribute as Well
 
-Giả sử XML:
+Suppose the XML is:
 
 ~~~xml
 <orders xmlns="urn:demo:orders">
@@ -162,7 +162,7 @@ Giả sử XML:
 </orders>
 ~~~
 
-Muốn chọn start element của `order` có `status="paid"`:
+To select start elements of `order` with `status="paid"`:
 
 ~~~java
 StreamFilter paidOrders = reader ->
@@ -172,11 +172,11 @@ StreamFilter paidOrders = reader ->
                 reader.getAttributeValue("", "status"));
 ~~~
 
-Đây là snippet với biến `QName ORDER` ở trên. `getAttributeValue("", "status")` yêu cầu **attribute không có namespace**, thích hợp với `status` không prefix. Trong `XMLStreamReader.getAttributeValue(String namespaceURI, String localName)`, truyền namespace `null` mang nghĩa **bỏ qua kiểm tra namespace**; nó **không** luôn đồng nghĩa “chỉ lấy attribute no-namespace”. Vì thế nên dùng `""` khi chủ ý tìm thuộc tính không namespace.
+This is a snippet using the `QName ORDER` variable above. `getAttributeValue("", "status")` requires an **unnamespaced attribute**, suitable for an unprefixed `status`. In `XMLStreamReader.getAttributeValue(String namespaceURI, String localName)`, passing `null` as the namespace means **ignore namespace checking**; it does **not** always mean "only match a no-namespace attribute". Therefore, use `""` when intentionally looking up an unnamespaced attribute.
 
-Truy cập attribute chỉ hợp lệ khi reader ở event phù hợp, ở đây đã bảo vệ bằng điều kiện `START_ELEMENT` và toán tử ngắn mạch `&&`.
+Attribute access is only valid when the reader is positioned at a suitable event, guarded here by the `START_ELEMENT` check and short-circuit `&&`.
 
-## 4. Interface `EventFilter` chính xác làm gì?
+## 4. What Does the `EventFilter` Interface Exactly Do?
 
 Interface:
 
@@ -187,7 +187,7 @@ public interface EventFilter {
 }
 ~~~
 
-Khác cursor filter, predicate nhận một `XMLEvent`. Khi là start element:
+Unlike a cursor filter, the predicate receives an `XMLEvent`. When it is a start element:
 
 ~~~java
 EventFilter onlyPaidOrders = event -> {
@@ -207,9 +207,9 @@ EventFilter onlyPaidOrders = event -> {
 };
 ~~~
 
-Đây là snippet. Cần import `javax.xml.stream.EventFilter`, `javax.xml.stream.events.StartElement`, `Attribute` và `QName`. `StartElement.getAttributeByName(QName)` cho phép chọn attribute bằng **expanded name** rõ ràng. Tên attribute không prefix không thừa hưởng default namespace của element.
+This is a snippet. It requires importing `javax.xml.stream.EventFilter`, `javax.xml.stream.events.StartElement`, `Attribute`, and `QName`. `StartElement.getAttributeByName(QName)` lets you select an attribute using an explicit **expanded name**. An unprefixed attribute name does not inherit the element's default namespace.
 
-Với `XMLEventReader`, bạn dùng `hasNext()`, `peek()` và `nextEvent()`:
+With `XMLEventReader`, you use `hasNext()`, `peek()`, and `nextEvent()`:
 
 ~~~java
 XMLEvent next = filteredEvents.peek();
@@ -219,26 +219,26 @@ if (next != null && next.isStartElement()) {
 
 while (filteredEvents.hasNext()) {
     XMLEvent accepted = filteredEvents.nextEvent();
-    // Xử lý event đã qua predicate.
+    // Process the event that passed the predicate.
 }
 ~~~
 
-Đây là snippet. `peek()` nhìn event tiếp theo **mà không tiêu thụ** nó; `nextEvent()` lấy event và tiến consumer. Dùng `nextEvent()` khi cần checked `XMLStreamException`; interface `XMLEventReader` còn có `Iterator.next()`, nhưng kiểu lỗi từ `next()` và khả năng wrap checked exception khiến `nextEvent()` rõ ràng hơn cho xử lý StAX.
+This is a snippet. `peek()` inspects the next event **without consuming** it; `nextEvent()` retrieves the event and advances the consumer. Use `nextEvent()` when you want the checked `XMLStreamException`; `XMLEventReader` also has `Iterator.next()`, but its error type and potential wrapping of checked exceptions make `nextEvent()` clearer for StAX processing.
 
-### 4.1. Event object không phải toàn bộ subtree
+### 4.1. An Event Object Is Not an Entire Subtree
 
-Một `StartElement` là **một sự kiện**, không sở hữu tự động toàn bộ các `CHARACTERS`, children, `EndElement` sau nó. Nếu filter chỉ nhận `StartElement` của order đã thanh toán, filtered iterator **chỉ phát ra start events đã chọn**, chứ không phát ra amount/title/comments dưới các order đó.
+A `StartElement` is **one event**; it does not automatically own all subsequent `CHARACTERS`, children, and `EndElement`s. If a filter accepts only `StartElement`s of paid orders, the filtered iterator **emits only the selected start events**, not the amount/title/comments beneath those orders.
 
-Muốn đọc số tiền `<amount>150</amount>` của đơn A, cần phương án khác:
+To read `<amount>150</amount>` for order A, you need another approach:
 
-- Lọc có bảo tồn cấu trúc và tiến hành parse có state, hoặc
-- Dùng **reader chưa bị lọc cấu trúc**, theo dõi depth/parent path và chỉ lưu dữ liệu thuộc nhánh đã chọn.
+- Filter in a structure-preserving way and perform stateful parsing, or
+- Use a **reader without structural filtering**, track depth/parent path, and store only data from the selected branch.
 
-Demo ở mục 9 cho thấy phương án thứ hai thông qua `paidAmounts()`.
+The demo in Section 9 demonstrates the second approach via `paidAmounts()`.
 
-## 5. Filter sự kiện khác với lọc cây con hoặc biến đổi tài liệu
+## 5. Event Filtering vs. Subtree Filtering or Document Transformation
 
-Đây là bẫy kiến thức lớn nhất. Với:
+This is the biggest conceptual trap. Given:
 
 ~~~xml
 <root>
@@ -247,30 +247,30 @@ Demo ở mục 9 cho thấy phương án thứ hai thông qua `paidAmounts()`.
 </root>
 ~~~
 
-Một filter chỉ accept `START_ELEMENT` của `order id="A"` sẽ cho bạn một **start event**, không cho output:
+A filter that accepts only `START_ELEMENT` of `order id="A"` gives you a **start event**, not the output:
 
 ~~~xml
 <order id="A"><amount>150</amount></order>
 ~~~
 
-Lý do: events khác như `START_ELEMENT amount`, `CHARACTERS 150`, `END_ELEMENT amount` và `END_ELEMENT order` đã bị predicate từ chối.
+Reason: the other events such as `START_ELEMENT amount`, `CHARACTERS 150`, `END_ELEMENT amount`, and `END_ELEMENT order` were rejected by the predicate.
 
-**Nếu lọc START_ELEMENT mà bỏ END_ELEMENT, “stream” nhận được không còn là chuỗi event cân bằng để dựng XML hoàn chỉnh.** Không đưa thẳng chuỗi đó vào `XMLEventWriter` hoặc parser giả định event tree hoàn chỉnh.
+**If you filter `START_ELEMENT` while dropping `END_ELEMENT`, the resulting "stream" is no longer a balanced event sequence capable of building complete XML.** Do not feed that sequence directly into `XMLEventWriter` or a parser expecting a complete event tree.
 
-### 5.1. Bốn bài toán khác nhau
+### 5.1. Four Distinct Problems
 
-| Nhu cầu | Chiến lược đúng |
+| Need | Right Strategy |
 | --- | --- |
-| Đếm/ghi log các start elements có thuộc tính phù hợp | `StreamFilter` hoặc `EventFilter` chỉ chọn start events |
-| Bỏ comment/whitespace thụt lề nhưng vẫn xử lý cây | Filter giữ tất cả START/END/CHARACTERS có nghĩa |
-| Trích nguyên subtree `order id="A"` | Parse có **depth tracking**, hoặc transform/copy toàn bộ events của nhánh |
-| Chuyển XML document sang document khác | Dùng transformer/writer phù hợp, giữ namespace bindings/END_ELEMENT đúng, không chỉ chọn lẻ các starts |
+| Count/log start elements with matching attributes | `StreamFilter` or `EventFilter` selecting only start events |
+| Strip comments/indentation whitespace while still processing the tree | Filter keeping all meaningful `START`/`END`/`CHARACTERS` |
+| Extract the entire `order id="A"` subtree | Parse with **depth tracking**, or transform/copy all events in that branch |
+| Transform an XML document into another document | Use an appropriate transformer/writer, preserving namespace bindings/proper `END_ELEMENT`s rather than picking isolated starts |
 
-Nếu chỉ muốn query một giá trị nhỏ và XML không quá lớn, có thể đọc toàn bộ event stream rồi xử lý state, thường đơn giản hơn một filter phức tạp dễ làm hỏng cây.
+If you only need to query a small value and the XML is not overly large, reading the entire event stream with state handling is often simpler than a complex filter that easily breaks tree structure.
 
-### 5.2. Không dùng EventFilter để tự động “skip subtree”
+### 5.2. Do Not Use EventFilter to Automatically "Skip Subtrees"
 
-Một `EventFilter` đơn giản:
+A simple `EventFilter`:
 
 ~~~java
 EventFilter keepPaidStarts = event ->
@@ -278,23 +278,23 @@ EventFilter keepPaidStarts = event ->
         && ORDER.equals(event.asStartElement().getName());
 ~~~
 
-**Không làm** các children và end tags của đơn không hợp lệ biến mất theo một subtree rule. Nó chỉ chọn sự kiện start phù hợp về QName.
+**Does not** make children and end tags of non-matching orders disappear according to a subtree rule. It only selects start events matching the `QName`.
 
-Nếu filter có state mutable `insideSelected`/`depth` trong `accept(...)`, cần rất thận trọng: các StAX providers có thể gọi predicate để xử lý lookahead, `hasNext()` hoặc `peek()` theo cách không tương đương “chính xác một lần cho mỗi event”. **Không đặt business side effects hoặc bộ đếm phụ thuộc số lần gọi `accept`**. Dùng parser loop sở hữu state, ghi nhận events theo thứ tự **đã tiêu thụ** ở consumer.
+If a filter holds mutable state like `insideSelected`/`depth` inside `accept(...)`, be very cautious: StAX providers may invoke the predicate for lookahead, `hasNext()`, or `peek()` in ways that do not correspond to "exactly once per event". **Do not place business side effects or counters dependent on how many times `accept` is called.** Use a parser loop that owns state, recording events in the order **consumed** by the consumer.
 
-## 6. Bảo toàn cấu trúc: bỏ comment và whitespace đúng ngữ cảnh
+## 6. Preserving Structure: Stripping Comments and Whitespace in Context
 
-Một filter bảo toàn cấu trúc có thể giữ:
+A structure-preserving filter can retain:
 
-- `START_DOCUMENT` và `END_DOCUMENT`.
-- `START_ELEMENT` và `END_ELEMENT`.
-- `CHARACTERS` có nội dung cần dùng.
-- `CDATA` và các event đặc thù mà dữ liệu/serializer yêu cầu.
-- Namespace declarations/attributes nằm trong start element; không bị hiểu nhầm như events lẻ.
+- `START_DOCUMENT` and `END_DOCUMENT`.
+- `START_ELEMENT` and `END_ELEMENT`.
+- `CHARACTERS` with needed content.
+- `CDATA` and specialized events required by the data or serializer.
+- Namespace declarations/attributes residing on start elements; do not mistake them for standalone events.
 
-Chỉ bỏ các loại mà nghiệp vụ xác nhận không cần. Ví dụ có thể bỏ `COMMENT` và whitespace **chỉ dùng để định dạng**.
+Drop only event types confirmed unnecessary by business rules. For instance, you can drop `COMMENT` and **formatting-only** whitespace.
 
-### 6.1. Cursor filter
+### 6.1. Cursor Filter
 
 ~~~java
 StreamFilter keepStructure = reader -> {
@@ -306,9 +306,9 @@ StreamFilter keepStructure = reader -> {
 };
 ~~~
 
-Đây là snippet. Nó giữ các start/end tags và character data không chỉ có whitespace. `reader.isWhiteSpace()` chỉ cần gọi ở event `CHARACTERS` thích hợp; `&&` đảm bảo không gọi khi sai type.
+This is a snippet. It preserves start/end tags and non-whitespace character data. `reader.isWhiteSpace()` should only be called on appropriate `CHARACTERS` events; `&&` ensures it is not called for the wrong type.
 
-### 6.2. Event filter
+### 6.2. Event Filter
 
 ~~~java
 EventFilter keepStructure = event ->
@@ -317,42 +317,42 @@ EventFilter keepStructure = event ->
              && event.asCharacters().isWhiteSpace());
 ~~~
 
-Predicate này có cùng mục đích trên `XMLEventReader`. Nó giữ event bắt đầu/kết thúc và không tự lọc theo tên element.
+This predicate serves the same purpose on `XMLEventReader`. It keeps start/end events and does not filter by element name.
 
-**Điều kiện để bỏ whitespace:** XML có nhiều định dạng sử dụng whitespace như dữ liệu có nghĩa: prose mixed content, `xml:space="preserve"`, code snippets, nội dung text. Trong các trường hợp ấy, **không bỏ trắng chỉ vì `isWhiteSpace()==true`**. Phải hiểu XML vocabulary/schema. Nếu không chắc, **giữ whitespace**. Demo chọn XML có khoảng trắng ngoài các scalar fields, nên bỏ whitespace thụt lề vẫn hợp lệ với mục đích đếm cấu trúc.
+**Condition for dropping whitespace:** Many XML formats use whitespace as meaningful data: mixed-content prose, `xml:space="preserve"`, code snippets, and text bodies. In such cases, **do not drop whitespace solely because `isWhiteSpace()==true`**. You must understand the XML vocabulary/schema. When unsure, **keep whitespace**. The demo uses XML with whitespace outside scalar fields, so stripping indentation whitespace remains valid for counting structure.
 
-### 6.3. XML text có thể chia thành nhiều sự kiện
+### 6.3. XML Text May Split Across Multiple Events
 
-Một chuỗi text có thể xuất hiện qua nhiều `CHARACTERS` events (CDATA boundaries, entity handling, parser buffers). Không giả định một `getText()` là toàn bộ nội dung của `<title>...`. Có thể dùng `getElementText()` khi event hiện tại là start của **text-only element** và dữ liệu không có nested child elements; phương thức này **tiêu thụ** những events cho tới end tag tương ứng.
+A single text string may arrive across multiple `CHARACTERS` events (CDATA boundaries, entity handling, parser buffers). Do not assume one `getText()` holds the entire content of `<title>...</title>`. You can use `getElementText()` when the current event is the start of a **text-only element** and the data has no nested child elements; this method **consumes** events up to the matching end tag.
 
-Đừng dùng `getElementText()` trên filtered reader **chỉ giữ START_ELEMENT**: character/end events đã bị ẩn, nên phương thức có thể thiếu nội dung, báo lỗi hoặc thay đổi vị trí cursor ngoài dự kiến. Trong ví dụ độc lập, `paidAmounts()` cố ý dùng **unfiltered cursor**, rồi gọi `getElementText()` chỉ tại `<amount>` đơn giản.
+Do not call `getElementText()` on a filtered reader that **keeps only `START_ELEMENT`**: character/end events have been hidden, so the method may lose content, fail, or advance the cursor unexpectedly. In the standalone example, `paidAmounts()` intentionally uses an **unfiltered cursor**, calling `getElementText()` only at the simple `<amount>` element.
 
-### 6.4. `nextTag()` cũng có precondition
+### 6.4. `nextTag()` Also Has Preconditions
 
-`nextTag()` bỏ qua các events như whitespace/comments theo API rồi chuyển tới START_ELEMENT hoặc END_ELEMENT; nhưng nó **không xử lý văn bản có ý nghĩa như một child element tùy tiện**. Nếu dùng trên luồng chỉ có start events đã lọc, cây logic không còn cân bằng. Đừng coi nextTag/getElementText là shortcut luôn an toàn sau mọi dạng filter.
+`nextTag()` skips events like whitespace/comments per the API and moves to `START_ELEMENT` or `END_ELEMENT`; however, it **does not treat meaningful text as an arbitrary child element**. If used on a stream containing only filtered start events, the logical tree is no longer balanced. Do not treat `nextTag`/`getElementText` as always-safe shortcuts after every kind of filter.
 
-## 7. Bẫy cursor: sự kiện accepted đầu tiên có thể là trạng thái hiện tại
+## 7. Cursor Pitfall: The First Accepted Event May Already Be the Current State
 
-StAX `XMLStreamReader` khác `XMLEventReader` ở chỗ cursor **có trạng thái hiện tại**, ngay sau khi được tạo. Khi bọc `createFilteredReader(raw, filter)`, một implementation có thể **định vị filtered cursor ở sự kiện hợp lệ đầu tiên trước khi ứng dụng gọi `next()`**.
+StAX `XMLStreamReader` differs from `XMLEventReader` in that the cursor **has a current state** immediately upon creation. When wrapping with `createFilteredReader(raw, filter)`, an implementation may **position the filtered cursor on the first matching event before the application calls `next()`**.
 
-Ví dụ với bộ lọc chỉ nhận start element `<order status="paid">`: trên JDK 24 đã kiểm thử, ngay sau khi tạo wrapper:
+For example, with a filter accepting only `<order status="paid">` start elements: on the tested JDK 24, right after creating the wrapper:
 
 ~~~text
 filtered.getEventType() == START_ELEMENT
 ~~~
 
-và nó đang ở order A. Nếu lập tức chạy:
+and it is already on order A. If you immediately run:
 
 ~~~java
 while (filtered.hasNext()) {
     filtered.next();
-    process(filtered); // Sai: có thể bỏ qua A!
+    process(filtered); // Wrong: may skip A!
 }
 ~~~
 
-thì A bị bỏ sót, output chỉ còn C. Đây là **một lỗi dễ xảy ra với filtered cursor**.
+then A is skipped and the output contains only C. This is **an easy bug to hit with a filtered cursor**.
 
-### 7.1. Pattern đúng: xử lý trạng thái hiện tại nếu phù hợp
+### 7.1. Correct Pattern: Process the Current State if Appropriate
 
 ~~~java
 if (filtered.getEventType()
@@ -368,28 +368,28 @@ while (filtered.hasNext()) {
 }
 ~~~
 
-Đây là snippet, `processCurrentStart(...)` là helper ứng dụng, không phải method có sẵn của JDK. Trong chương trình hoàn chỉnh ở mục 9, handler thực sự là `ids.add(filtered.getAttributeValue("", "id"))`.
+This is a snippet; `processCurrentStart(...)` is an application helper, not a built-in JDK method. In the complete program in Section 9, the actual handler is `ids.add(filtered.getAttributeValue("", "id"))`.
 
-Pattern này cho phép xử lý event hiện tại một lần nếu filtered reader được tạo đã đứng ở event đó, rồi mới xử lý những events sau khi `next()`. **Luôn kiểm tra getEventType**, không giả định event ban đầu luôn `START_DOCUMENT` khi dùng wrapper.
+This pattern processes the current event once if the newly created filtered reader is already positioned on it, and then processes subsequent events after `next()`. **Always check `getEventType`**, and never assume the initial event is always `START_DOCUMENT` when using a wrapper.
 
-Ngược lại với `XMLEventReader`, `peek()` nhìn **event kế tiếp chưa tiêu thụ**, còn `nextEvent()` tiêu thụ nó. Demo xác minh `peek()` nhìn thấy A và vòng lặp `nextEvent()` vẫn bắt đầu từ A.
+By contrast, with `XMLEventReader`, `peek()` inspects the **next unconsumed event**, and `nextEvent()` consumes it. The demo verifies that `peek()` sees A and the `nextEvent()` loop still starts from A.
 
-### 7.2. Filter callback có thể được gọi khi định vị/lookahead
+### 7.2. Filter Callbacks May Be Invoked During Positioning/Lookahead
 
-Vì wrapper có thể đi tìm event hợp lệ đầu tiên trong constructor và làm lookahead ở `hasNext()`/`peek()`, **đừng tăng business counter trong `accept(...)`**:
+Because the wrapper may advance to the first matching event in its constructor and perform lookahead in `hasNext()`/`peek()`, **do not increment business counters inside `accept(...)`**:
 
 ~~~java
 StreamFilter wrong = reader -> {
-    totalOrders++; // Sai chỗ: số lần accept() không phải số event tiêu thụ.
+    totalOrders++; // Wrong place: accept() call count is not consumed event count.
     return reader.isStartElement();
 };
 ~~~
 
-Đây là **anti-pattern** có biến `totalOrders` minh họa. Nếu cần đếm, tăng **khi consumer đọc được event đã lọc**; không dựa vào số lần filter được nhà cung cấp StAX gọi.
+This is an **anti-pattern** with an illustrative `totalOrders` variable. If you need to count, increment **when the consumer reads the filtered event**; do not rely on how many times the StAX provider invokes the filter.
 
-## 8. Namespace và thuộc tính khi lọc dữ liệu
+## 8. Namespaces and Attributes When Filtering Data
 
-Trong XML:
+In XML:
 
 ~~~xml
 <orders xmlns="urn:demo:orders"
@@ -399,7 +399,7 @@ Trong XML:
 </orders>
 ~~~
 
-cả hai có local name `order` và `status="paid"`. Nhưng chỉ phần tử đầu thuộc `urn:demo:orders`. Một filter bảo thủ nên so:
+both have local name `order` and `status="paid"`. Yet only the first element belongs to `urn:demo:orders`. A conservative filter should compare:
 
 ~~~java
 QName wanted = new QName("urn:demo:orders", "order");
@@ -411,15 +411,15 @@ boolean match = reader.getEventType()
                 reader.getAttributeValue("", "status"));
 ~~~
 
-Đây là snippet. **Prefix trong XML không phải danh tính**; `QName.equals` dựa trên namespace URI và local part. Một phần tử dùng prefix `o:order` hay default namespace vẫn có thể cùng expanded name. Trong khi đó `other:order` của URI khác phải bị loại.
+This is a snippet. **Prefixes in XML are not identities**; `QName.equals` relies on namespace URI and local part. An element using prefix `o:order` or the default namespace can still have the same expanded name. Meanwhile, `other:order` from a different URI must be excluded.
 
-Với EventFilter, so `StartElement.getName()` và lấy `Attribute` bằng `getAttributeByName(new QName("", "status"))`. Điều này cũng tránh lỗi default namespace: **default namespace áp cho unprefixed elements, không áp cho unprefixed attributes**.
+With `EventFilter`, compare `StartElement.getName()` and retrieve `Attribute` via `getAttributeByName(new QName("", "status"))`. This also avoids the default-namespace pitfall: **the default namespace applies to unprefixed elements, not to unprefixed attributes**.
 
-### 8.1. Lọc attribute phức tạp hơn string comparison
+### 8.1. Attribute Filtering Beyond Simple String Comparison
 
-Nếu `status` có thể là `paid`, `PAID`, `paid ` hoặc namespace-qualified, **đừng tự trim/ignore-case tuỳ tiện** khi schema quy định giá trị exact. Lọc chính xác theo contract nghiệp vụ, rồi validate values. Nếu số tiền là kiểu decimal, parse bằng `BigDecimal` khi cần; không dùng `double` cho money và không tin dữ liệu chưa validate.
+If `status` might be `paid`, `PAID`, `paid `, or namespace-qualified, **do not arbitrarily trim or ignore case** when the schema specifies exact values. Filter strictly per the business contract, then validate values. If amounts are decimal, parse with `BigDecimal` when needed; do not use `double` for money and do not trust unvalidated data.
 
-Nếu XML có attribute `id` lặp lexical từ nhiều namespaces:
+If XML has lexically repeated `id` attributes from multiple namespaces:
 
 ~~~xml
 <order xmlns="urn:demo:orders"
@@ -428,31 +428,31 @@ Nếu XML có attribute `id` lặp lexical từ nhiều namespaces:
        m:id="EXTERNAL-A"/>
 ~~~
 
-thì `getAttributeValue(null, "id")` mang tính wildcard namespace theo contract; không dùng như cách chắc chắn lấy unqualified `id`. Dùng `getAttributeValue("", "id")` ở cursor API, hoặc `getAttributeByName(new QName("", "id"))` ở event API.
+then `getAttributeValue(null, "id")` acts as a namespace wildcard per contract; do not use it as a guaranteed way to fetch unqualified `id`. Use `getAttributeValue("", "id")` in the cursor API, or `getAttributeByName(new QName("", "id"))` in the event API.
 
-## 9. Ví dụ Java 17+ độc lập: lọc đơn hàng theo namespace và status
+## 9. Standalone Java 17+ Example: Filtering Orders by Namespace and Status
 
-### 9.1. Tình huống
+### 9.1. Scenario
 
-Chương trình `StaxFilterDemo.java` dùng XML chứa bốn phần tử có local name `order`:
+`StaxFilterDemo.java` uses XML containing four elements with local name `order`:
 
 - A: order namespace, `status="paid"`, amount `150`.
 - B: order namespace, `status="pending"`, amount `200`.
 - X: **other namespace**, `status="paid"`, amount `900`.
 - C: order namespace, `status="paid"`, amount `300`.
 
-Hai filters chỉ được chọn **A và C**. Chương trình cố ý còn một `COMMENT` và các khoảng trắng thụt lề, để test structural filters. Một method khác không dùng filtered reader để trích amount cùng `getElementText()` và chỉ lấy số tiền của A và C.
+Both filters must select only **A and C**. The program intentionally includes a `COMMENT` and indentation whitespace to test structural filters. Another method avoids the filtered reader to extract amounts using `getElementText()`, retrieving only the amounts of A and C.
 
 Factory:
 
-- Bật namespace awareness.
-- Không hỗ trợ DTD cho trường hợp dữ liệu này.
-- Tắt external entities.
-- Resolver từ chối external resources.
+- Enables namespace awareness.
+- Disables DTD support for this data case.
+- Disables external entities.
+- Rejects external resources via resolver.
 
-Các flags bảo mật là baseline, không thay thế giới hạn bytes/depth/time và việc kiểm tra provider nếu input không tin cậy.
+Security flags are a baseline and do not replace byte/depth/time limits and provider testing when input is untrusted.
 
-### 9.2. Code hoàn chỉnh `StaxFilterDemo.java`
+### 9.2. Complete Code `StaxFilterDemo.java`
 
 ~~~java
 import java.io.StringReader;
@@ -673,18 +673,18 @@ public final class StaxFilterDemo {
 }
 ~~~
 
-### 9.3. Biên dịch và chạy
+### 9.3. Compiling and Running
 
-Lưu source vào file **`StaxFilterDemo.java`** (khớp public class), rồi chạy:
+Save the source as **`StaxFilterDemo.java`** (matching the public class), then run:
 
 ~~~sh
 javac --release 17 StaxFilterDemo.java
 java StaxFilterDemo
 ~~~
 
-Chỉ cần JDK 17+; `javax.xml.stream` là Java SE API thuộc module `java.xml`. Không cần Maven, Gradle, JDBC driver hoặc database.
+Only JDK 17+ is needed; `javax.xml.stream` is a Java SE API in the `java.xml` module. No Maven, Gradle, JDBC driver, or database is required.
 
-**Stdout chính xác**, đã biên dịch với `javac --release 17` và chạy trên JDK 24:
+**Exact stdout**, compiled with `javac --release 17` and run on JDK 24:
 
 ~~~text
 StreamFilter initial accepted event: true
@@ -699,29 +699,29 @@ Unfiltered paid amount data: [A=150, C=300]
 Foreign namespace ignored: true
 ~~~
 
-Dòng `StreamFilter initial accepted event: true` mô tả **implementation đã kiểm thử trên JDK 24**, không nên coi đây là invariant cho mọi provider. Source xử lý trường hợp current event START_ELEMENT và các events ở những lần `next()` sau; vì thế A không bị mất.
+The line `StreamFilter initial accepted event: true` describes **the tested implementation on JDK 24** and should not be treated as an invariant across every provider. The code handles both an initial `START_ELEMENT` current event and events from subsequent `next()` calls; thus A is not lost.
 
-### 9.4. Giải thích từng kết quả
+### 9.4. Explaining Each Output
 
-**`[A, C]` ở hai phương pháp:** A và C vừa thuộc `urn:demo:orders`, vừa có status `paid`. B bị loại vì `pending`. X bị loại vì thuộc `urn:demo:other`, dù cùng local name `order` và cũng `paid`.
+**`[A, C]` in both approaches:** A and C both belong to `urn:demo:orders` and have status `paid`. B is excluded because it is `pending`. X is excluded because it belongs to `urn:demo:other`, despite having the same local name `order` and also being `paid`.
 
-**`EventFilter peek first: A`:** trước khi consume, peek nhìn thấy start event A. Vòng lặp `nextEvent()` vẫn bắt đầu từ A, chứng minh peek không tiêu thụ.
+**`EventFilter peek first: A`:** before consuming, `peek` sees start event A. The `nextEvent()` loop still starts from A, proving `peek` is non-consuming.
 
-**`9/9/0`:** nguồn XML có chín start element và chín end element; structural filter giữ đủ pairs và bỏ `COMMENT`. Số lượng được kiểm bằng consumer trên filtered output, không bằng side effects bên trong `accept()`.
+**`9/9/0`:** the XML source has nine start elements and nine end elements; the structural filter keeps all pairs and drops `COMMENT`. The count is tracked by the consumer on the filtered output, not via side effects inside `accept()`.
 
-**`[A=150, C=300]`:** method `paidAmounts` không dùng start-only filtered reader. Nó theo dõi `currentId` khi gặp đúng `ORDER` và chỉ gọi `getElementText()` ở phần tử `AMOUNT` thuộc một order đã thanh toán.
+**`[A=150, C=300]`:** `paidAmounts` does not use a start-only filtered reader. It tracks `currentId` upon encountering a matching `ORDER` and calls `getElementText()` only on the `AMOUNT` element belonging to a paid order.
 
-**Không có claim về streaming memory tuyệt đối:** ví dụ dùng `StringReader` và lưu IDs vào `List` vì tài liệu ngắn. Trong hệ thống thật, XML bytes có thể đi qua `InputStream` và consumer có thể ghi kết quả ra downstream ngay thay vì giữ tất cả trong List.
+**No claim of absolute streaming memory:** the example uses `StringReader` and collects IDs into a `List` because the document is short. In real systems, XML bytes can come from an `InputStream` and the consumer can write results immediately downstream instead of keeping everything in a `List`.
 
-### 9.5. Tại sao không đọc `amount` từ filtered reader chỉ giữ order starts?
+### 9.5. Why Not Read `amount` from a Filtered Reader That Keeps Only Order Starts?
 
-Vì filtered cursor chỉ có các start events của A và C; events của `<amount>`, `CHARACTERS 150/300` và các end tags đã bị bỏ. `getElementText()` yêu cầu trình tự events hợp lệ cho nội dung của một element. Không nên gọi nó sau khi loại mất toàn bộ child text/end events.
+Because the filtered cursor contains only the start events for A and C; the events for `<amount>`, `CHARACTERS 150/300`, and end tags were dropped. `getElementText()` requires a valid sequence of events for an element's content. Do not call it after stripping all child text and end events.
 
-Nếu cần dữ liệu **của từng subtree**, phương án tốt là dùng **unfiltered cursor** với state/depth, hoặc filter chỉ bỏ những events thật sự không ảnh hưởng cấu trúc và nội dung cần giữ.
+If you need data **from each subtree**, the better approach is an **unfiltered cursor** with state/depth, or a filter that drops only events genuinely irrelevant to structure and required content.
 
-## 10. Trích xuất dữ liệu có cấu trúc thay vì chỉ lọc sự kiện
+## 10. Extracting Structured Data Instead of Only Filtering Events
 
-Trong `paidAmounts()` của ví dụ:
+In `paidAmounts()` of the example:
 
 ~~~java
 String currentId = null;
@@ -746,56 +746,56 @@ while (reader.hasNext()) {
 }
 ~~~
 
-Đây là **đoạn trích method**, dùng biến `records`, `reader`, `ORDER`, `AMOUNT` đã khai báo trong file hoàn chỉnh. Nó phù hợp với schema ví dụ: `order` không lồng bên trong `order`, và `amount` là child text-only. Đừng tái sử dụng nguyên trạng cho XML có orders lồng nhau hoặc `amount` ở vị trí bất kỳ; khi ấy cần depth tracking và stack biểu diễn parent/child.
+This is a **method excerpt** using `records`, `reader`, `ORDER`, and `AMOUNT` declared in the complete file. It suits the example schema: `order` is not nested inside `order`, and `amount` is a text-only child. Do not reuse it verbatim for XML with nested orders or `amount` at arbitrary positions; those cases require depth tracking and a stack representing parent/child relationships.
 
-### 10.1. Lọc subtree đúng cần theo dõi độ sâu
+### 10.1. Proper Subtree Filtering Requires Depth Tracking
 
-Khi bắt đầu một `<order>` phù hợp:
+When entering a matching `<order>`:
 
 ~~~text
 START order selected          depth = 1
   START customer              depth = 2
-    CHARACTERS...             giữ
+    CHARACTERS...             keep
   END customer                depth = 1
   START amount                depth = 2
-    CHARACTERS...             giữ
+    CHARACTERS...             keep
   END amount                  depth = 1
-END order                     depth = 0, hoàn tất subtree
+END order                     depth = 0, subtree complete
 ~~~
 
-Khi chưa ở trong selected subtree, bỏ qua việc **lưu dữ liệu** nhưng vẫn tiến parser và phân tích start/end để biết đang ở đâu. Nếu cần copy thành XML fragment:
+When not inside a selected subtree, skip **storing data** while still advancing the parser and tracking start/end tags to know where you are. If you need to copy an XML fragment:
 
-- Bắt đầu ghi với START_ELEMENT của root được chọn.
-- Copy đủ mọi START_ELEMENT/END_ELEMENT/CHARACTERS/CDATA có ý nghĩa bên trong.
-- Copy các attributes/namespace declarations cần thiết cho output well-formed.
-- Khi root selected có prefix được khai báo **trên ancestor không được copy**, phải khai báo binding ấy lại trên fragment root.
-- Không serialize các sự kiện bằng cách ghép chuỗi thủ công mà bỏ escaping.
-- Đóng output writer đúng scope và giới hạn kích thước fragment.
+- Begin writing with the `START_ELEMENT` of the selected root.
+- Copy all meaningful `START_ELEMENT`/`END_ELEMENT`/`CHARACTERS`/`CDATA` inside.
+- Copy attributes/namespace declarations required for well-formed output.
+- When the selected root uses a prefix declared **on an uncopied ancestor**, re-declare that binding on the fragment root.
+- Do not serialize events via manual string concatenation that skips escaping.
+- Close the output writer in the proper scope and bound fragment size.
 
-**Đặc biệt:** một start-event-only EventFilter không tự thu thập hoặc copy các descendants như vậy.
+**Specifically:** a start-event-only `EventFilter` does not automatically collect or copy descendants like this.
 
-### 10.2. Tránh giữ toàn bộ XML trong RAM
+### 10.2. Avoiding Holding the Entire XML in RAM
 
-Dù StAX là streaming-oriented, đoạn code như `List<String> ids` vẫn gom kết quả vào RAM. Nếu XML có hàng triệu records:
+Even though StAX is streaming-oriented, code like `List<String> ids` still accumulates results in RAM. If the XML has millions of records:
 
-- Xử lý mỗi accepted event khi đến, ghi vào batch/output với giới hạn.
-- Không tạo một `StringBuilder` toàn document trừ khi nghiệp vụ yêu cầu.
-- Đặt max records, max characters, max attributes, max depth, size/time limits.
-- Áp backpressure và cancellation khi downstream chậm.
-- Giữ nguồn `InputStream` mở tới khi cursor/event reader đã tiêu thụ xong.
-- Nếu cần trạng thái parent-child, dùng stack hoặc counter nhỏ, không dựng DOM toàn bộ.
+- Process each accepted event as it arrives and write it to a bounded batch/output.
+- Avoid building a whole-document `StringBuilder` unless business requirements demand it.
+- Enforce max records, max characters, max attributes, max depth, and size/time limits.
+- Apply backpressure and cancellation when downstream is slow.
+- Keep the `InputStream` source open until the cursor/event reader finishes consuming it.
+- If parent-child state is needed, use a small stack or counter rather than building a full DOM.
 
-Filtered reader có thể giảm lượng **sự kiện được ứng dụng xử lý**, nhưng không bảo đảm parser không allocate hay không đọc các phần bị bỏ. Với tài liệu lớn, benchmark trên runtime/provider thật.
+A filtered reader can reduce the number of **events processed by the application**, but does not guarantee the parser avoids allocations or skips reading omitted parts. For large documents, benchmark on the real runtime and provider.
 
-## 11. Vòng đời tài nguyên: wrapper, parser và source
+## 11. Resource Lifecycle: Wrapper, Parser, and Source
 
-Một XML pipeline có ít nhất:
+An XML pipeline has at least:
 
 ~~~text
 File/InputStream/Reader
        |
        v
-raw XMLStreamReader hoặc XMLEventReader
+raw XMLStreamReader or XMLEventReader
        |
        v
 filtered reader
@@ -804,7 +804,7 @@ filtered reader
 application consumer
 ~~~
 
-Filter không tự đóng input. Khi dùng nguồn file thật:
+A filter does not automatically close the input. When using a real file source:
 
 ~~~java
 try (Reader source = Files.newBufferedReader(
@@ -826,23 +826,23 @@ try (Reader source = Files.newBufferedReader(
 }
 ~~~
 
-Đây là snippet với `path`, `factory`, `filter` đã có; cần imports `java.io.Reader`, `java.nio.file.Files`, `java.nio.charset.StandardCharsets`. Nếu dùng filtered reader, tránh tiến `raw` độc lập sau khi đã wrap. **Đóng wrapper và đóng Reader source theo ownership**; việc `XMLStreamReader.close()` không nhất thiết đóng underlying Java `Reader`.
+This is a snippet assuming `path`, `factory`, and `filter` exist; it requires imports `java.io.Reader`, `java.nio.file.Files`, and `java.nio.charset.StandardCharsets`. When using a filtered reader, avoid advancing `raw` independently after wrapping it. **Close the wrapper and close the `Reader` source according to ownership**; `XMLStreamReader.close()` does not necessarily close the underlying Java `Reader`.
 
-`XMLStreamReader` và `XMLEventReader` trên Java 17 **có method `close()` nhưng không implement `AutoCloseable`**. Do đó đừng đặt trực tiếp chúng trong `try-with-resources` khi build `--release 17`. Dùng `try/finally` cho StAX reader và `try-with-resources` cho `Reader/InputStream` bên dưới.
+On Java 17, `XMLStreamReader` and `XMLEventReader` **have a `close()` method but do not implement `AutoCloseable`**. Therefore, do not place them directly in `try-with-resources` when targeting `--release 17`. Use `try/finally` for the StAX reader and `try-with-resources` for the underlying `Reader`/`InputStream`.
 
-Có thể một provider đóng cả underlying raw reader khi wrapper.close, hoặc yêu cầu lifecycle management riêng; không mượn lại raw reader sau khi wrapper đã hoàn tất. Nếu bạn xây custom wrapper, cần document rõ ai sở hữu raw reader để tránh đóng hai lần hoặc leak.
+A provider might close the underlying raw reader when `wrapper.close()` runs, or require separate lifecycle management; do not reuse the raw reader after the wrapper finishes. If you build a custom wrapper, document clearly who owns the raw reader to prevent double-closes or leaks.
 
-### 11.1. Vì sao input encoding quan trọng?
+### 11.1. Why Input Encoding Matters
 
-`StringReader` nhận ký tự Java đã được giải mã. Với `InputStream` bytes XML, parser phải xử lý XML declaration/encoding theo XML rules. Không lấy bytes UTF-8 rồi giải mã bằng platform-default charset trước khi đưa cho StringReader khi document đã khai encoding khác.
+`StringReader` receives already-decoded Java characters. For XML `InputStream` bytes, the parser must process the XML declaration/encoding per XML rules. Do not take UTF-8 bytes and decode them with the platform-default charset before passing them to `StringReader` when the document declares a different encoding.
 
-Đối với XML từ bên ngoài, tạo `InputStream` từ nguồn có timeout/size limit. Với file rất lớn, không nên đọc toàn bộ thành `String` chỉ để lọc vài events; đưa stream trực tiếp vào XMLInputFactory nếu phù hợp.
+For external XML, create the `InputStream` from a source with timeout/size limits. For very large files, do not read the entire file into a `String` just to filter a few events; pass the stream directly into `XMLInputFactory` when appropriate.
 
-## 12. Bảo mật: filter không ngăn XXE, DTD hay XML bomb
+## 12. Security: Filters Do Not Prevent XXE, DTD, or XML Bombs
 
-Một `StreamFilter` chỉ accept order elements **không có nghĩa** các parts khác được bỏ qua trước khi XML parser xử lý chúng. Nếu XML có DTD/external entities hoặc kích thước lớn, parser vẫn phải diễn giải tài liệu để phát events.
+A `StreamFilter` that only accepts `order` elements **does not mean** other parts are ignored before the XML parser processes them. If the XML contains DTDs/external entities or is oversized, the parser still has to interpret the document to emit events.
 
-Với XML không tin cậy:
+For untrusted XML:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -855,95 +855,95 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-Đây là snippet; cấu hình được dùng trong chương trình đầy đủ. Java 17+ còn có các JAXP external-access properties, ví dụ `XMLConstants.ACCESS_EXTERNAL_DTD` khi provider hỗ trợ. Không bỏ qua `IllegalArgumentException` khi một policy bắt buộc không thể được đặt.
+This is a snippet; this configuration is used in the full program. Java 17+ also provides JAXP external-access properties such as `XMLConstants.ACCESS_EXTERNAL_DTD` when supported by the provider. Do not ignore `IllegalArgumentException` when a required policy cannot be set.
 
-Ngoài cấu hình:
+In addition to configuration:
 
-- Chặn hoặc kiểm soát DTD và external entity resolution.
-- Giới hạn tổng bytes/characters input trước và trong parse.
-- Giới hạn XML depth, số lượng attributes, text lengths, document events.
-- Có timeout/cancellation cho việc đọc source và xử lý business data.
-- Tránh gửi dữ liệu nhạy cảm trong messages/log của `XMLStreamException` hoặc ghi nguyên văn XML không tin cậy.
-- Test payloads XXE/entity expansion theo **đúng provider và cấu hình** sẽ chạy production; fail closed nếu không thể đảm bảo policy.
+- Block or tightly control DTD and external entity resolution.
+- Limit total input bytes/characters before and during parsing.
+- Limit XML depth, attribute count, text lengths, and document events.
+- Enforce timeouts/cancellation for reading the source and processing business data.
+- Avoid leaking sensitive data in `XMLStreamException` messages/logs or logging raw untrusted XML verbatim.
+- Test XXE/entity-expansion payloads on **the exact provider and configuration** running in production; fail closed if the policy cannot be guaranteed.
 
-**Lưu ý chính xác:** `SUPPORT_DTD=false` là yêu cầu parser không hỗ trợ DTD trong quá trình xử lý, nhưng không nên diễn giải thành quy tắc mọi provider bắt buộc ném lỗi trên mọi `DOCTYPE`. Nếu ứng dụng cần **từ chối hoàn toàn mọi DOCTYPE**, phải bổ sung kiểm tra/layer theo contract nhà cung cấp và test fail-closed.
+**Exact note:** `SUPPORT_DTD=false` instructs the parser not to support DTDs during processing, but should not be interpreted as a rule that every provider must throw an error on every `DOCTYPE`. If the application needs to **completely reject every `DOCTYPE`**, add a check/layer per the provider contract and write fail-closed tests.
 
-## 13. Chọn StreamFilter hay EventFilter trong thiết kế ứng dụng?
+## 13. Choosing StreamFilter or EventFilter in Application Design
 
-### 13.1. Chọn StreamFilter khi
+### 13.1. Choose StreamFilter When
 
-- Đã có code xử lý `XMLStreamReader` theo cursor API.
-- Predicate đơn giản: event type, `QName`, một vài attributes.
-- Muốn giảm số event callbacks ở consumer.
-- Cần truy cập properties của reader hiện tại mà không tạo event object rõ trong code.
+- You already have code handling `XMLStreamReader` via the cursor API.
+- The predicate is simple: event type, `QName`, a few attributes.
+- You want fewer event callbacks in the consumer.
+- You want to access current reader properties without explicitly creating event objects in code.
 
-Cần kiểm soát **current cursor state** sau khi tạo wrapper và tránh gọi `next()` bên trong `accept(...)`. Khi cần parent/child, dùng application state bên ngoài filter hoặc plain reader.
+Track the **current cursor state** right after creating the wrapper and avoid calling `next()` inside `accept(...)`. When parent/child tracking is needed, maintain application state outside the filter or use a plain reader.
 
-### 13.2. Chọn EventFilter khi
+### 13.2. Choose EventFilter When
 
-- Pipeline dùng `XMLEventReader`/`XMLEventWriter` và event objects.
-- Cần `peek()` để xem event kế tiếp mà chưa tiêu thụ.
-- Dùng `StartElement.getName` và `Attribute` thuận tiện.
-- Muốn chuyển các sự kiện độc lập giữa nhiều lớp xử lý.
+- The pipeline uses `XMLEventReader`/`XMLEventWriter` and event objects.
+- You need `peek()` to inspect the next event without consuming it.
+- Using `StartElement.getName` and `Attribute` is convenient.
+- You want to pass independent events between multiple processing layers.
 
-Cần nhớ event objects vẫn là **đơn vị riêng lẻ**, không phải subtree. Nếu filter bỏ một số END_ELEMENT hoặc START_ELEMENT, output có thể không còn là document hợp lệ để writer khác serialize lại.
+Remember that event objects remain **individual units**, not subtrees. If the filter drops some `END_ELEMENT` or `START_ELEMENT` events, the output may no longer be a valid document for another writer to serialize.
 
-### 13.3. Khi nào không nên dùng filter wrapper?
+### 13.3. When Not to Use a Filter Wrapper
 
-Không nên dùng khi:
+Avoid using a filter wrapper when:
 
-- Cần trích **toàn subtree** và mọi text/attributes theo quan hệ cha–con.
-- XML có mixed content/whitespace mang ý nghĩa.
-- Logic lọc phụ thuộc **state phức tạp giữa nhiều events** (cần stack/depth/validation).
-- Muốn rewrite/copy XML thành một document hợp lệ.
-- Muốn schema validation, XSD, signature verification hoặc XML canonicalization.
-- Muốn loại DTD/XXE trước parse (filter chạy quá muộn).
+- You need to extract an **entire subtree** and all text/attributes with parent–child relationships.
+- The XML has mixed content or meaningful whitespace.
+- Filtering logic depends on **complex multi-event state** (needing a stack/depth/validation).
+- You want to rewrite/copy XML into a valid document.
+- You need schema validation, XSD, signature verification, or XML canonicalization.
+- You want to block DTD/XXE before parsing (filters run too late).
 
-Trong các trường hợp ấy, dùng unfiltered reader kết hợp state machine, SAX/StAX handler, validator hoặc XML transform/stream writer phù hợp. Filter wrapper là công cụ **chọn sự kiện**, không phải giải pháp cho mọi bước XML processing.
+In those cases, use an unfiltered reader combined with a state machine, SAX/StAX handler, validator, or appropriate XML transform/stream writer. A filter wrapper is an **event-selection tool**, not a solution for every XML processing step.
 
-## 14. Nhìn rõ sự khác nhau giữa `peek()`, `nextEvent()` và `next()`
+## 14. Clear Differences Between `peek()`, `nextEvent()`, and `next()`
 
-| API | Reader | Ý nghĩa |
+| API | Reader | Meaning |
 | --- | --- | --- |
-| `XMLStreamReader.getEventType()` | Cursor | Đọc trạng thái hiện tại, không tiến |
-| `XMLStreamReader.next()` | Cursor | Tiến tới event tiếp theo, trả mã int |
-| `XMLStreamReader.hasNext()` | Cursor | Có event tiếp theo không (có thể throws XMLStreamException) |
-| `XMLEventReader.peek()` | Event | Xem event tiếp theo mà không consume, trả `XMLEvent` hoặc null |
-| `XMLEventReader.nextEvent()` | Event | Consume và trả event kế tiếp, có checked `XMLStreamException` |
-| `XMLEventReader.hasNext()` | Event | Có event tiếp theo không |
-| `XMLEventReader.nextTag()` | Event | Skip một số loại events để tới start/end tag theo API preconditions |
+| `XMLStreamReader.getEventType()` | Cursor | Reads current state without advancing |
+| `XMLStreamReader.next()` | Cursor | Advances to the next event, returns `int` code |
+| `XMLStreamReader.hasNext()` | Cursor | Whether another event exists (may throw `XMLStreamException`) |
+| `XMLEventReader.peek()` | Event | Inspects next event without consuming, returns `XMLEvent` or `null` |
+| `XMLEventReader.nextEvent()` | Event | Consumes and returns next event, with checked `XMLStreamException` |
+| `XMLEventReader.hasNext()` | Event | Whether another event exists |
+| `XMLEventReader.nextTag()` | Event | Skips certain event types to reach a start/end tag per API preconditions |
 
-Sự khác nhau ảnh hưởng trực tiếp đến filtering. **Đừng bê vòng lặp cursor sang event reader mà không đổi cách xử lý first/current event.**
+These differences directly affect filtering. **Do not copy a cursor loop to an event reader without adapting how the first/current event is handled.**
 
-### 14.1. Khi filter bỏ hết events
+### 14.1. When a Filter Drops All Events
 
-Một filter như:
+With a filter like:
 
 ~~~java
 EventFilter none = event -> false;
 ~~~
 
-khi wrapped reader không có event được accept, consumer phải **xử lý trường hợp kết quả rỗng**. `peek()` có thể trả null; `hasNext()` có thể false. Không gọi vô điều kiện `peek().asStartElement()` hoặc `nextEvent()` nếu chưa có event phù hợp. Mọi code production nên dùng null check và boundary tests.
+when the wrapped reader has no accepted events, the consumer must **handle an empty result**. `peek()` can return `null`; `hasNext()` can be `false`. Never unconditionally call `peek().asStartElement()` or `nextEvent()` without confirming a matching event exists. Production code should always use null checks and boundary tests.
 
-Bản demo biết chắc A tồn tại nên mới gọi `first.asStartElement()` sau `peek()`; đừng copy giả định ấy vào code nhận XML tùy ý.
+The demo knows for certain that A exists, which is why it calls `first.asStartElement()` after `peek()`; do not copy that assumption into code handling arbitrary XML.
 
-### 14.2. Filter không thay cho XPath
+### 14.2. Filters Do Not Replace XPath
 
-Một predicate `ORDER.equals(start.getName())` chỉ nhìn event hiện tại và một số thuộc tính, không trực tiếp biểu đạt XPath như “`/orders/order[status='paid']/amount`” có điều kiện trên children. Nếu yêu cầu phụ thuộc sibling/ancestor/descendant, parser cần state hoặc dùng XPath với engine/giới hạn hiệu năng thích hợp.
+A predicate `ORDER.equals(start.getName())` inspects only the current event and some attributes; it cannot directly express XPath queries like "`/orders/order[status='paid']/amount`" with child conditions. If requirements depend on siblings/ancestors/descendants, the parser needs state or an XPath engine with appropriate performance limits.
 
-## 15. Những tình huống khó: CDATA, comments, whitespace, entities
+## 15. Tricky Cases: CDATA, Comments, Whitespace, Entities
 
-### 15.1. Whitespace có thể có nghĩa
+### 15.1. Whitespace Can Be Meaningful
 
-Với:
+With:
 
 ~~~xml
 <p>Hello <em>world</em> !</p>
 ~~~
 
-khoảng trắng trước/sau `<em>` có thể mang ý nghĩa hiển thị. Filter loại `CHARACTERS` chỉ chứa whitespace có thể biến đổi văn bản mà consumer đọc được, nhất là XML dạng narrative/document.
+the spaces before/after `<em>` can be display-significant. A filter dropping whitespace-only `CHARACTERS` can alter the text read by the consumer, especially in narrative/document-oriented XML.
 
-Ngược lại, với XML dữ liệu cấu trúc:
+Conversely, for structured data XML:
 
 ~~~xml
 <orders>
@@ -952,9 +952,9 @@ Ngược lại, với XML dữ liệu cấu trúc:
 </orders>
 ~~~
 
-các newline/thụt lề có thể chỉ là formatting. Nhưng hãy dựa vào vocabulary/schema và `xml:space` thay vì một giả định toàn cục.
+newlines/indentation may be pure formatting. Rely on the vocabulary/schema and `xml:space` rather than a global assumption.
 
-### 15.2. CDATA là data, không phải comment
+### 15.2. CDATA Is Data, Not a Comment
 
 CDATA:
 
@@ -962,21 +962,21 @@ CDATA:
 <message><![CDATA[<b>không phải tag thật</b>]]></message>
 ~~~
 
-là character content. Tùy `XMLInputFactory.IS_COALESCING` và provider, data có thể được báo bằng `CHARACTERS`/`CDATA` events hoặc được gộp. Nếu filter chỉ giữ duy nhất `CHARACTERS` mà không xét `CDATA` và coalescing, bạn có thể bỏ mất nội dung.
+is character content. Depending on `XMLInputFactory.IS_COALESCING` and the provider, the data may be reported via `CHARACTERS`/`CDATA` events or merged. If a filter keeps only `CHARACTERS` without considering `CDATA` and coalescing, you may lose content.
 
-Filter có mục tiêu “chỉ lấy text” nên căn cứ trên `reader.isCharacters()`/`XMLEvent.isCharacters()`, cùng hiểu biết về CDATA và parser features, thay vì hardcode duy nhất một integer constant rồi cho rằng toàn bộ text đều đã được lấy.
+A filter aiming to "keep only text" should rely on `reader.isCharacters()`/`XMLEvent.isCharacters()`, along with understanding CDATA and parser features, rather than hardcoding a single integer constant and assuming all text is captured.
 
-### 15.3. Comments và processing instructions
+### 15.3. Comments and Processing Instructions
 
-`COMMENT` không phải element data trong nhiều tài liệu nghiệp vụ, nhưng có XML tools sử dụng comment cho chú giải. `PROCESSING_INSTRUCTION` có thể mang thông tin điều khiển theo vocabulary. **Chỉ loại nếu schema và yêu cầu ứng dụng cho phép.**
+`COMMENT` is not element data in many business documents, though some XML tools use comments for annotations. `PROCESSING_INSTRUCTION` can carry control directives per the vocabulary. **Drop them only if the schema and application requirements allow it.**
 
-### 15.4. Entity references và DTD
+### 15.4. Entity References and DTDs
 
-Nếu parser xử lý entity references, các `ENTITY_REFERENCE` events hoặc character replacements phụ thuộc parser settings. Tuy nhiên **không bật external entity resolution chỉ để filter dễ hơn**. Bảo vệ XXE/DTD luôn được cấu hình **trước khi tạo raw reader**, không sau khi event đã được parse.
+If the parser processes entity references, `ENTITY_REFERENCE` events or character replacements depend on parser settings. However, **never enable external entity resolution just to simplify filtering**. XXE/DTD protection is always configured **before creating the raw reader**, not after events have been parsed.
 
-## 16. Tính đúng đắn: không nhầm event acceptance với business result
+## 16. Correctness: Do Not Confuse Event Acceptance with Business Outcome
 
-Một record XML có thể chứa:
+An XML record may contain:
 
 ~~~xml
 <order id="A" status="paid">
@@ -985,172 +985,172 @@ Một record XML có thể chứa:
 </order>
 ~~~
 
-Filter chỉ nhìn `status="paid"` sẽ chọn start event của order A. Nhưng **kết quả nghiệp vụ đúng** còn phụ thuộc amount, refund, currency, chữ ký, schema, ID uniqueness và các rules khác.
+A filter checking only `status="paid"` selects order A's start event. Yet the **correct business outcome** still depends on `amount`, `refund`, `currency`, signatures, schema, ID uniqueness, and other rules.
 
-Vì vậy:
+Therefore:
 
-1. Filter đơn giản để thu hẹp events mục tiêu.
-2. Consumer kiểm tra các thuộc tính/children cần thiết.
-3. Validate types, ranges, required fields, duplicate IDs và structural constraints.
-4. Chỉ khi record hợp lệ mới cập nhật trạng thái business.
-5. Nếu có writes tới database/queue, dùng transaction/idempotency phù hợp.
+1. Keep filters simple to narrow target events.
+2. Have the consumer inspect required attributes/children.
+3. Validate types, ranges, required fields, duplicate IDs, and structural constraints.
+4. Update business state only once the record is valid.
+5. When writing to databases/queues, use appropriate transactions/idempotency.
 
-Đừng để predicate `accept(...)` tự ghi database hoặc gọi API bên ngoài. Provider có thể gọi predicate nhiều lần/lookahead; một side effect như trừ tiền trong `accept()` có thể bị lặp.
+Do not let `accept(...)` write to a database or call external APIs. The provider may call the predicate multiple times or during lookahead; a side effect like charging money inside `accept()` could be executed repeatedly.
 
-## 17. Độ phức tạp và hiệu năng
+## 17. Complexity and Performance
 
-Một bộ lọc StAX không tự biến một document có N events thành công việc O(K) ở parser khi chỉ K events được accept. **Để biết event nào match, underlying parser vẫn phải đọc qua các sự kiện khác**. Phức tạp duyệt XML thường vẫn gắn với kích thước input, dù consumer xử lý ít events hơn.
+A StAX filter does not automatically turn an N-event document into O(K) work in the parser when only K events are accepted. **To know which events match, the underlying parser must still read through the other events.** XML traversal complexity generally remains tied to input size, even if the consumer handles fewer events.
 
-Các tối ưu thực tế:
+Practical optimizations:
 
-- Đặt predicate rẻ trước, ví dụ kiểm tra event type trước `QName`, rồi mới đọc attribute.
-- Dùng hằng `QName` được tạo một lần, không tạo mới cho mỗi element.
-- Tránh regex/string allocation trong `accept(...)`.
-- Tránh giữ toàn bộ event objects khi chỉ cần một số trường scalar.
-- Không dùng predicate có side effects hoặc state phụ thuộc số lần gọi.
-- Cân nhắc cursor API nếu không cần event objects; benchmark trên JDK/provider thực.
-- Nếu muốn parse sớm ngừng khi đã đủ K records, consumer có thể dừng, **đóng reader/source đúng cách**, và chỉ làm thế nếu nghiệp vụ không yêu cầu validate toàn bộ XML.
-- Đối với XML không tin cậy, cần đọc/validate toàn bộ hoặc fail closed theo security requirements; dừng parse sớm có thể bỏ qua dữ liệu sai nằm cuối document.
+- Put cheap predicates first, e.g., check event type before `QName`, then read attributes.
+- Reuse constant `QName` instances created once rather than allocating new ones per element.
+- Avoid regex/string allocations inside `accept(...)`.
+- Avoid retaining entire event objects when only a few scalar fields are needed.
+- Avoid predicates with side effects or call-count-dependent state.
+- Consider the cursor API if event objects are unnecessary; benchmark on the real JDK/provider.
+- To stop parsing early once K records are collected, the consumer can stop, **close the reader/source properly**, and only do so if business rules do not require validating the entire XML.
+- For untrusted XML, read/validate the entire input or fail closed per security requirements; stopping early can overlook invalid data near the end of the document.
 
-Không tuyên bố một filter luôn nhanh hơn việc dùng unfiltered cursor + `if`. Thêm wrapper có thể mang overhead; lựa chọn dựa trên readability và profiling.
+Do not claim a filter is always faster than an unfiltered cursor + `if`. Adding a wrapper can introduce overhead; choose based on readability and profiling.
 
-## 18. Kiểm thử cần có trước khi áp dụng production
+## 18. Tests Needed Before Production Deployment
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| StreamFilter chọn đúng start | `order status=paid` | Chỉ nhận record phù hợp |
-| EventFilter chọn đúng start | Cùng XML | Cùng IDs với cursor |
-| Initial cursor accepted | JDK provider đặt cursor ở first match | Không mất phần tử đầu |
-| EventReader peek | Gọi peek trước nextEvent | Peek không tiêu thụ |
-| Prefix rewrite | Đổi alias namespace | Kết quả không đổi |
-| Namespace collision | `other:order` cũng `paid` | Không bị chọn |
-| Attribute no-namespace | `status` không prefix | Lookup đúng QName/no-ns |
-| Missing status | `<order id="A"/>` | Không bị NullPointerException |
-| Comment và indentation | XML có COMMENT/SPACE | Structural filter loại nếu policy cho phép |
-| Whitespace meaningful | Mixed content | Không loại bừa |
-| CDATA | Nội dung CDATA | Không mất text có nghĩa |
-| Entity refs/DTD | External entities | Security policy chặn |
-| Missing matches | Chỉ pending orders | Filtered reader cho kết quả rỗng an toàn |
-| Malformed XML | Mất end tag | `XMLStreamException`, cleanup |
-| Subtree extraction | Nested children | Depth tracking giữ đúng parent/content |
-| START/END balance | Structural filter | Event pairs còn cân bằng |
-| Filter creates side effects | `accept` có logging/mutation | Bỏ pattern; chỉ làm trong consumer |
-| Large input | Nhiều MB | Có size/depth/time budget |
-| Canceled/partial parse | Ngừng giữa chừng | Đóng parser/source |
-| Provider compatibility | JDK built-in và provider khác | Recheck initial state/peek/whitespace/coalescing |
-| Java 17 | `javac --release 17` | Toàn bộ API dùng được; close trong finally |
+| `StreamFilter` selects matching starts | `order status=paid` | Only matching records received |
+| `EventFilter` selects matching starts | Same XML | Same IDs as cursor |
+| Initial cursor accepted | JDK provider positions cursor on first match | First element is not lost |
+| `EventReader` `peek` | Call `peek` before `nextEvent` | `peek` does not consume |
+| Prefix rewrite | Change namespace alias | Output unchanged |
+| Namespace collision | `other:order` also `paid` | Not selected |
+| Unnamespaced attribute | Unprefixed `status` | Correct `QName`/no-ns lookup |
+| Missing `status` | `<order id="A"/>` | No `NullPointerException` |
+| Comments and indentation | XML with `COMMENT`/`SPACE` | Structural filter strips if policy allows |
+| Meaningful whitespace | Mixed content | Not stripped blindly |
+| CDATA | CDATA content | Meaningful text not lost |
+| Entity refs/DTD | External entities | Blocked by security policy |
+| No matches | Only pending orders | Filtered reader yields empty result safely |
+| Malformed XML | Missing end tag | `XMLStreamException`, cleanup runs |
+| Subtree extraction | Nested children | Depth tracking preserves parent/content |
+| `START`/`END` balance | Structural filter | Event pairs remain balanced |
+| Filter with side effects | `accept` logs/mutates | Anti-pattern avoided; done only in consumer |
+| Large input | Multiple MB | Size/depth/time budgets enforced |
+| Canceled/partial parse | Stop mid-stream | Parser/source closed |
+| Provider compatibility | JDK built-in and another provider | Recheck initial state/peek/whitespace/coalescing |
+| Java 17 | `javac --release 17` | All APIs compile; closed in `finally` |
 
-Đừng dùng một XML sample có duy nhất một phần tử được chọn rồi tin rằng pipeline đúng. Test ít nhất **hai accepted records** để phát hiện lỗi bỏ sự kiện đầu, thêm foreign namespace và có both accepted/rejected statuses.
+Do not test with an XML sample containing only a single matching element and assume the pipeline is right. Test at least **two accepted records** to catch first-event-skipping bugs, add a foreign namespace, and include both accepted and rejected statuses.
 
-## 19. Lỗi phổ biến và cách sửa
+## 19. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ `while(hasNext){next();...}` với filtered cursor | Có thể bỏ event đầu đã accepted | Kiểm tra `getEventType()` ngay sau wrap |
-| Dùng `StreamFilter.accept` để gọi `next()` | Cursor bị phá trạng thái | Predicate chỉ đọc current event |
-| Tăng business counter trong `accept` | Đếm sai do lookahead/lời gọi lặp | Đếm ở consumer khi consume |
-| So prefix `o` thay QName | Đổi prefix sẽ bỏ match | So URI + local part |
-| Chỉ so local `order` | Lẫn foreign vocabulary | So expanded QName |
-| `getAttributeValue(null,"status")` hiểu là no-ns | Null là wildcard | Dùng `""` hoặc QName |
-| `EventFilter` START_ONLY rồi gọi `getElementText` | Mất CHARACTERS/END_ELEMENT | Dùng unfiltered/stateful parser |
-| Tưởng filter chọn root tự lấy toàn children | Mất subtree | Depth tracking/copy events cân bằng |
-| Bỏ mọi whitespace trong XML có mixed content | Nội dung thay đổi | Giữ whitespace theo schema |
-| Bỏ mọi CDATA vì type khác CHARACTERS | Mất text | Xét `isCharacters` và parser settings |
-| Mặc định `peek()` luôn non-null | NPE khi không có match | Kiểm tra null/hasNext |
-| Không đóng StAX reader | Rò parser resources | `close()` trong finally |
-| Nghĩ StAX reader Java17 AutoCloseable | Không compile try-with-resources | Dùng finally cho StAX reader |
-| Nghĩ close parser tự đóng Java Reader | Có thể leak input | Đóng source ở scope riêng |
-| Dùng XMLInputFactory mặc định cho untrusted XML | XXE/DTD/memory risks | Harden trước parse, resource limits |
-| Nghĩ filter từ chối event sẽ ngăn parser đọc dữ liệu đó | Security/CPU assumptions sai | Lọc là consumer-level, không phải byte firewall |
-| Ghi accepted starts vào XMLEventWriter để tạo XML | Output không cân bằng | Copy full selected subtrees + namespaces |
-| Hardcode XML attributes không validate | Business data sai | Schema/range/required-field validation |
-| So XML raw string để kiểm tra equivalence | Prefix/namespace/serialization khác | Validate XML structure/expanded names |
-| Dùng source Reader đã tiêu thụ cho hai parser | Parser thứ hai không còn dữ liệu | Tạo Reader mới/đọc lại input |
-| Bỏ qua `XMLStreamException` | Che malformed XML | Propagate/log với location đã redacted |
+| Plain `while(hasNext){next();...}` on a filtered cursor | May skip the first accepted event | Check `getEventType()` right after wrapping |
+| Calling `next()` inside `StreamFilter.accept` | Corrupts cursor state | Predicate must only read the current event |
+| Incrementing business counters inside `accept` | Wrong count due to lookahead/repeated calls | Count in the consumer when consuming |
+| Comparing prefix `o` instead of `QName` | Changing prefix breaks matching | Compare URI + local part |
+| Comparing only local name `order` | Mixes in foreign vocabularies | Compare expanded `QName` |
+| Assuming `getAttributeValue(null,"status")` means no-ns | `null` is a wildcard | Use `""` or `QName` |
+| Start-only `EventFilter` then calling `getElementText` | Missing `CHARACTERS`/`END_ELEMENT` | Use unfiltered/stateful parser |
+| Assuming root filter automatically fetches all children | Lost subtree | Use depth tracking/balanced event copying |
+| Dropping all whitespace in mixed-content XML | Content changes | Preserve whitespace per schema |
+| Dropping all `CDATA` because type differs from `CHARACTERS` | Text loss | Account for `isCharacters` and parser settings |
+| Assuming `peek()` is always non-null | NPE when no matches exist | Check `null`/`hasNext` |
+| Not closing StAX reader | Leaks parser resources | `close()` in `finally` |
+| Thinking Java 17 StAX readers are `AutoCloseable` | Fails to compile in try-with-resources | Use `finally` for StAX readers |
+| Thinking closing the parser closes the Java `Reader` | May leak input | Close the source in its own scope |
+| Using default `XMLInputFactory` for untrusted XML | XXE/DTD/memory risks | Harden before parsing, set resource limits |
+| Thinking a filter rejecting events stops the parser from reading them | Wrong security/CPU assumptions | Filtering is consumer-level, not a byte firewall |
+| Writing accepted starts to `XMLEventWriter` to build XML | Unbalanced output | Copy full selected subtrees + namespaces |
+| Hardcoding XML attributes without validation | Invalid business data | Schema/range/required-field validation |
+| Comparing raw XML strings for equivalence | Prefixes/namespaces/serialization differ | Validate XML structure/expanded names |
+| Reusing an already-consumed `Reader` for two parsers | Second parser sees no data | Create a new `Reader`/re-read input |
+| Swallowing `XMLStreamException` | Hides malformed XML | Propagate/log with redacted location |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** `StreamFilter` nhận gì và trả gì?
+**Q1.** What does `StreamFilter` receive and return?
 
-**Trả lời:** Một `XMLStreamReader` đang ở event hiện tại; `accept` trả boolean quyết định event đó có được đưa ra từ filtered cursor reader hay không.
+**Answer:** An `XMLStreamReader` positioned at the current event; `accept` returns a boolean deciding whether that event is exposed by the filtered cursor reader.
 
-**Câu 2.** `EventFilter` nhận gì?
+**Q2.** What does `EventFilter` receive?
 
-**Trả lời:** Một đối tượng `XMLEvent`; `accept` trả true/false. Wrapper là filtered `XMLEventReader`.
+**Answer:** An `XMLEvent` object; `accept` returns `true`/`false`. The wrapper is a filtered `XMLEventReader`.
 
-**Câu 3.** Hai overload của `XMLInputFactory.createFilteredReader` khác nhau ở đâu?
+**Q3.** How do the two overloads of `XMLInputFactory.createFilteredReader` differ?
 
-**Trả lời:** `XMLStreamReader + StreamFilter -> XMLStreamReader`; `XMLEventReader + EventFilter -> XMLEventReader`.
+**Answer:** `XMLStreamReader + StreamFilter -> XMLStreamReader`; `XMLEventReader + EventFilter -> XMLEventReader`.
 
-**Câu 4.** Vì sao không được gọi `reader.next()` trong `StreamFilter.accept`?
+**Q4.** Why must you not call `reader.next()` inside `StreamFilter.accept`?
 
-**Trả lời:** Predicate chỉ được kiểm tra event hiện tại. Tự tiến cursor thay đổi trạng thái của parser/wrapper, gây skip và sai semantics.
+**Answer:** The predicate may inspect only the current event. Advancing the cursor mutates the parser/wrapper's state, causing skipped events and broken semantics.
 
-**Câu 5.** Vì sao phải kiểm tra `filtered.getEventType()` ngay sau khi wrap cursor?
+**Q5.** Why must you check `filtered.getEventType()` immediately after wrapping a cursor?
 
-**Trả lời:** Một implementation có thể đã định vị cursor ở first accepted event. Nếu gọi `next()` ngay sẽ bỏ qua event đó. Chương trình đã kiểm thử trường hợp này trên JDK24.
+**Answer:** An implementation may already position the cursor on the first accepted event. Calling `next()` immediately would skip that event. The program verified this behavior on JDK 24.
 
-**Câu 6.** `peek()` của XMLEventReader có tiêu thụ event không?
+**Q6.** Does `XMLEventReader.peek()` consume the event?
 
-**Trả lời:** Không. `nextEvent()` sau đó vẫn nhận event đã peek, nếu không có consumer khác làm thay đổi reader.
+**Answer:** No. Subsequent `nextEvent()` still returns the peeked event, provided no other consumer mutates the reader.
 
-**Câu 7.** Một EventFilter chỉ nhận `StartElement` của order A có trích cả subtree A không?
+**Q7.** Does an `EventFilter` accepting only order A's `StartElement` extract all of subtree A?
 
-**Trả lời:** Không. Nó chỉ nhận start event đó, không tự nhận descendants, text hoặc end tags.
+**Answer:** No. It receives only that start event, not descendants, text, or end tags.
 
-**Câu 8.** Vì sao `other:order status="paid"` không được nhận bởi filter QName order?
+**Q8.** Why is `other:order status="paid"` not accepted by the order `QName` filter?
 
-**Trả lời:** Vì namespace URI khác dù cùng local name `order` và cùng status. `QName.equals` xét URI + local part.
+**Answer:** Because the namespace URI differs despite sharing local name `order` and `status`. `QName.equals` checks URI + local part.
 
-**Câu 9.** Có nên dùng `getElementText()` sau start-only filtered reader?
+**Q9.** Should you call `getElementText()` on a start-only filtered reader?
 
-**Trả lời:** Không. Các text/end events cần cho method có thể đã bị filter ẩn; dùng unfiltered parser hoặc filter giữ cấu trúc và text.
+**Answer:** No. The text/end events required by the method may have been hidden by the filter; use an unfiltered parser or a filter preserving structure and text.
 
-**Câu 10.** `StreamFilter` có thay XML Schema validation không?
+**Q10.** Does `StreamFilter` replace XML Schema validation?
 
-**Trả lời:** Không. Nó lọc sự kiện do parser tạo; không kiểm chứng toàn bộ schema/quan hệ cha–con hay business constraints.
+**Answer:** No. It filters events produced by the parser; it does not verify the full schema, parent–child relationships, or business constraints.
 
-**Câu 11.** Tại sao cần phân biệt comment với CDATA?
+**Q11.** Why distinguish comments from CDATA?
 
-**Trả lời:** Comment thường là metadata có thể bỏ theo yêu cầu; CDATA chứa dữ liệu ký tự có nghĩa. Không dùng một whitelist quá hẹp gây mất text.
+**Answer:** Comments are typically metadata that can be dropped as needed; CDATA contains meaningful character data. Do not use an overly narrow whitelist that loses text.
 
-**Câu 12.** Vì sao không đếm số lần `accept` được gọi?
+**Q12.** Why not count how many times `accept` is called?
 
-**Trả lời:** Provider có thể dùng predicate khi tìm first accepted event hoặc lookahead ở hasNext/peek, nên số lần accept không tương đương số event tiêu thụ.
+**Answer:** The provider may invoke the predicate while locating the first accepted event or during `hasNext`/`peek` lookahead, so `accept` call count does not equal consumed events.
 
-**Câu 13.** Khi nào được loại whitespace-only events?
+**Q13.** When is it safe to remove whitespace-only events?
 
-**Trả lời:** Khi vocabulary/schema xác nhận đó là formatting không mang ý nghĩa. Với mixed content hoặc `xml:space`, whitespace có thể là data và phải giữ.
+**Answer:** When the vocabulary/schema confirms they are insignificant formatting. In mixed content or `xml:space`, whitespace can be data and must be kept.
 
-**Câu 14.** `XMLStreamReader` có dùng try-with-resources trực tiếp trên Java17 không?
+**Q14.** Can `XMLStreamReader` be used directly in try-with-resources on Java 17?
 
-**Trả lời:** Không. Interface có `close()` nhưng chưa implement `AutoCloseable` ở Java17; dùng `finally` và quản lý Reader/InputStream nguồn riêng.
+**Answer:** No. The interface has `close()` but does not implement `AutoCloseable` in Java 17; use `finally` and manage the underlying `Reader`/`InputStream` source separately.
 
-**Câu 15.** Filter chỉ chọn vài events có ngăn XXE hoặc giúp parse đầu vào không cần đọc hết các bytes bị bỏ không?
+**Q15.** Does a filter selecting only a few events prevent XXE or skip reading bytes for rejected parts?
 
-**Trả lời:** Không. Parser xử lý input trước khi filter quyết định visibility; phải harden XMLInputFactory, deny external resolver và đặt resource limits.
+**Answer:** No. The parser processes input before the filter decides visibility; you must harden `XMLInputFactory`, deny external resolvers, and set resource limits.
 
-**Câu 16.** Khi nào dùng plain cursor có depth tracking?
+**Q16.** When should you use a plain cursor with depth tracking?
 
-**Trả lời:** Khi cần giữ toàn bộ subtree, quan hệ cha–con, nested elements, hoặc trích nhiều fields của một record. Một start-only EventFilter không đủ.
+**Answer:** When you need the full subtree, parent–child relationships, nested elements, or multiple fields of a record. A start-only `EventFilter` is insufficient.
 
-**Câu 17.** Tại sao Structural filter giữ đủ START_ELEMENT và END_ELEMENT?
+**Q17.** Why do structural filters keep matching `START_ELEMENT` and `END_ELEMENT`?
 
-**Trả lời:** Vì các consumers/writers cần cặp open/close để hiểu cây XML; bỏ một phía có thể tạo event stream không còn well-formed.
+**Answer:** Because consumers/writers need open/close pairs to understand the XML tree; dropping one side can produce an event stream that is no longer well-formed.
 
-**Câu 18.** Làm gì khi filtered EventReader không có events accepted?
+**Q18.** What should you do when a filtered `EventReader` has zero accepted events?
 
-**Trả lời:** Kiểm tra `peek()==null`/`hasNext()==false` trước khi dùng nextEvent/asStartElement; xem đây là kết quả rỗng hợp lệ nếu nghiệp vụ cho phép.
+**Answer:** Check `peek()==null`/`hasNext()==false` before calling `nextEvent`/`asStartElement`; treat it as a valid empty result if business logic permits.
 
-**Ghi nhớ:** `StreamFilter` và `EventFilter` đều là **bộ lọc sự kiện StAX**. Sử dụng `StreamFilter` khi đã có `XMLStreamReader`, và `EventFilter` khi dùng `XMLEventReader`. Filter không tự sao chép subtree hay thay parser validation. Với cursor filter, **kiểm tra current event ngay sau khi tạo wrapper** để không bỏ first accepted event. Với event filter, `peek` nhìn trước nhưng không tiêu thụ. Hãy so `QName(namespace URI, local part)`, giữ cấu trúc START/END và text cần thiết, tránh side effects trong `accept`, và bảo vệ XMLInputFactory trước khi đọc input không tin cậy.
+**Key takeaway:** `StreamFilter` and `EventFilter` are both **StAX event filters**. Use `StreamFilter` when working with `XMLStreamReader`, and `EventFilter` when using `XMLEventReader`. Filters do not automatically copy subtrees or replace parser validation. With a cursor filter, **check the current event right after creating the wrapper** so you do not skip the first accepted event. With an event filter, `peek` looks ahead without consuming. Compare `QName(namespace URI, local part)`, preserve `START`/`END` structure and required text, avoid side effects in `accept`, and harden `XMLInputFactory` before reading untrusted input.
 
-### Tài liệu chính thức hiện hành
+### Current Official Documentation
 
-- [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): cả hai overload `createFilteredReader`, cấu hình parser.
+- [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): both `createFilteredReader` overloads, parser configuration.
 - [Oracle Java SE 26 — StreamFilter](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/StreamFilter.html): `accept(XMLStreamReader)`.
 - [Oracle Java SE 26 — EventFilter](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/EventFilter.html): `accept(XMLEvent)`.
 - [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): cursor methods, event state, `getElementText`, `nextTag`.
 - [Oracle Java SE 26 — XMLEventReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): `peek`, `nextEvent`, `close`.
 - [Oracle Java SE 26 — StartElement](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/StartElement.html): `getName`, `getAttributeByName`.
-- [Oracle Java SE 26 — QName](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/namespace/QName.html): so expanded names.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): chặn XXE và cấu hình StAX an toàn.
+- [Oracle Java SE 26 — QName](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/namespace/QName.html): comparing expanded names.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): preventing XXE and configuring StAX safely.

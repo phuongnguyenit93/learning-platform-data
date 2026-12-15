@@ -1,51 +1,51 @@
-# Quản lý tài nguyên ZIP bằng try-with-resources
+# Managing ZIP Resources with try-with-resources
 
-## Mục tiêu
+## Objective
 
-Trong Java, đọc và ghi ZIP thường giữ các tài nguyên hệ điều hành như file handle và luồng I/O. Nếu lỗi xảy ra giữa quá trình xử lý mà luồng không được đóng, chương trình có thể rò rỉ tài nguyên hoặc tạo tệp ZIP chưa hoàn chỉnh. `try-with-resources`, có từ Java 7 và vẫn được khuyến nghị hiện nay, tự đóng các đối tượng `AutoCloseable` khi rời khỏi khối `try`.
+In Java, reading and writing ZIPs typically holds OS resources such as file handles and I/O streams. If an error occurs mid-processing and streams are not closed, a program can leak resources or produce an incomplete ZIP file. `try-with-resources`, introduced in Java 7 and still recommended today, automatically closes `AutoCloseable` objects when exiting the `try` block.
 
-Bài này tập trung vào việc sử dụng `ZipInputStream`, `ZipOutputStream` và `ZipFile` an toàn, phân biệt đóng một entry với đóng toàn bộ ZIP, hiểu ngoại lệ khi đóng tài nguyên, đồng thời ứng dụng các biện pháp cơ bản khi giải nén ZIP. Các chương trình minh họa chạy bằng **JDK 17+** và dùng API còn phù hợp hiện nay.
+This lesson focuses on safely using `ZipInputStream`, `ZipOutputStream`, and `ZipFile`, distinguishing closing a single entry from closing the entire ZIP, understanding exceptions during resource closing, and applying basic safeguards when extracting ZIPs. The sample programs run on **JDK 17+** and use APIs appropriate for modern Java.
 
-## 1. Phân biệt tài nguyên ZIP và ZipEntry
+## 1. Distinguishing ZIP Resources from ZipEntry
 
-| Đối tượng | Dùng khi nào? | Quản lý vòng đời |
+| Object | When to Use? | Lifecycle Management |
 | --- | --- | --- |
-| `ZipInputStream` | Đọc các entry của một ZIP **tuần tự** từ `InputStream`, kể cả ZIP đến từ mạng hoặc stream. | Là `Closeable`: đặt trong `try (...)`; `close()` đóng cả nguồn bên dưới do wrapper sở hữu. |
-| `ZipOutputStream` | Ghi từng entry để tạo ZIP. | Là `Closeable`: `close()` hoàn tất cấu trúc ZIP và đóng luồng đích bên dưới. |
-| `ZipFile` | Mở tệp ZIP trên đĩa, tìm entry theo tên hoặc duyệt danh sách entry. | Là `Closeable`: đặt `ZipFile` trong `try (...)`, đóng luồng đọc riêng của từng entry khi dùng xong. |
-| `ZipEntry` | Chứa tên, loại entry, kích thước, CRC, thời gian và metadata liên quan. | Không thực hiện `AutoCloseable`, do đó **không đặt** trong danh sách tài nguyên của `try`. |
-| `InputStream`/`OutputStream` của nội dung | Đọc dữ liệu entry hoặc ghi dữ liệu ra tệp. | Đóng bằng `try-with-resources` nếu phương thức tạo và sở hữu luồng. |
+| `ZipInputStream` | Reading entries of a ZIP **sequentially** from an `InputStream`, including ZIPs from a network or stream. | Implements `Closeable`: place in `try (...)`; `close()` also closes the underlying source owned by the wrapper. |
+| `ZipOutputStream` | Writing entries one by one to create a ZIP. | Implements `Closeable`: `close()` finalizes the ZIP structure and closes the underlying destination stream. |
+| `ZipFile` | Opening a ZIP file on disk, looking up entries by name, or iterating entries. | Implements `Closeable`: place `ZipFile` in `try (...)`; close each entry's individual input stream when finished. |
+| `ZipEntry` | Holds name, entry type, size, CRC, timestamps, and related metadata. | Does not implement `AutoCloseable`, so **do not place it** in the `try` resource list. |
+| Content `InputStream`/`OutputStream` | Reading entry data or writing data to a file. | Close with `try-with-resources` if the method creates and owns the stream. |
 
-Hai lệnh thường bị nhầm:
+Two commonly confused calls:
 
-- `closeEntry()`: chỉ kết thúc **entry đang xử lý**. Với `ZipInputStream`, phần dữ liệu entry chưa đọc được bỏ qua trước khi chuyển sang entry tiếp theo; với `ZipOutputStream`, entry hiện tại được kết thúc.
-- `close()`: đóng **đối tượng ZIP**. Với `ZipOutputStream`, đây còn là bước hoàn thiện thông tin cuối của archive. `flush()` hoặc `closeEntry()` không thay thế `close()` của toàn bộ ZIP.
+- `closeEntry()`: finishes only the **currently active entry**. For `ZipInputStream`, unread bytes of the current entry are skipped before advancing to the next entry; for `ZipOutputStream`, the current entry is finalized.
+- `close()`: closes the **ZIP object**. For `ZipOutputStream`, this also writes the final archive directory records. `flush()` or `closeEntry()` does not replace calling `close()` on the entire ZIP.
 
-`ZipInputStream`/`ZipOutputStream` là *wrapper stream*. Khi viết `new ZipInputStream(Files.newInputStream(path))`, thông thường hãy đưa **ZipInputStream** vào `try-with-resources`; đóng wrapper sẽ đóng luồng tệp được bọc, không cần khai báo cùng luồng đó thêm một lần chỉ để đóng lại. Nếu luồng đầu vào thuộc quyền sở hữu của caller, phải thống nhất rõ ai có trách nhiệm đóng trước khi dùng wrapper ZIP.
+`ZipInputStream`/`ZipOutputStream` are *wrapper streams*. When writing `new ZipInputStream(Files.newInputStream(path))`, normally place **ZipInputStream** in `try-with-resources`; closing the wrapper closes the wrapped file stream, so you do not need to declare that same stream again just to close it. If the input stream is owned by the caller, clearly agree on who is responsible for closing it before wrapping it in a ZIP stream.
 
-## 2. Try-with-resources hoạt động thế nào?
+## 2. How Does try-with-resources Work?
 
-Cú pháp:
+Syntax:
 
 ```java
 try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(zipPath))) {
-    // Đọc các entry.
-} // zip.close() tự chạy ngay cả khi khối try ném ngoại lệ.
+    // Read entries.
+} // zip.close() runs automatically even if the try block throws an exception.
 ```
 
-Đoạn trên là **mã minh họa nằm trong một phương thức** đã có biến `Path zipPath` và xử lý hoặc khai báo `throws IOException`.
+The snippet above is **illustrative code inside a method** that already has a `Path zipPath` variable and handles or declares `throws IOException`.
 
-- Đối tượng tài nguyên phải thực hiện `AutoCloseable`. Sau khi kết thúc khối `try`, Java tự gọi `close()` dù kết thúc bình thường, `return` hay ném ngoại lệ.
-- Nhiều tài nguyên khai báo trong cùng `try` được **đóng theo thứ tự ngược**: với `try (A a = ...; B b = ...)`, `b` được đóng trước, rồi `a`.
-- Khi phần thân `try` và `close()` cùng phát sinh lỗi, lỗi trong phần thân là ngoại lệ chính; lỗi lúc đóng trở thành *suppressed exception*, đọc qua `getSuppressed()`. Nếu phần thân thành công nhưng `close()` lỗi, lỗi đóng được ném ra bình thường.
-- `catch` và `finally` của một `try-with-resources` được thực hiện sau khi các tài nguyên đã được đóng.
-- Java 7 cần khai báo tài nguyên ngay trong dấu ngoặc `try`. Từ Java 9, có thể dùng biến đã khai báo nếu biến đó là `final` hoặc `effectively final`. Cả hai cách vẫn được hỗ trợ hiện nay.
+- Resource objects must implement `AutoCloseable`. Upon leaving the `try` block, Java automatically calls `close()` whether execution finishes normally, hits `return`, or throws an exception.
+- Multiple resources declared in the same `try` are **closed in reverse order**: with `try (A a = ...; B b = ...)`, `b` is closed first, then `a`.
+- When both the `try` body and `close()` throw errors, the body's error is the primary exception; the closing error becomes a *suppressed exception*, accessible via `getSuppressed()`. If the body succeeds but `close()` fails, the closing error is thrown normally.
+- `catch` and `finally` blocks on a `try-with-resources` statement execute after all resources have been closed.
+- Java 7 required declaring resources directly inside the `try` parentheses. Since Java 9, previously declared variables may be used if they are `final` or `effectively final`. Both forms remain supported today.
 
-`try-with-resources` chỉ đảm nhiệm việc **đóng tài nguyên**; nó không tự xử lý `IOException`. Phương thức cần bắt/lan truyền ngoại lệ đúng yêu cầu nghiệp vụ.
+`try-with-resources` only handles **closing resources**; it does not handle `IOException` itself. Methods must still catch or propagate exceptions as required.
 
-## 3. Ví dụ hoàn chỉnh: tạo ZIP và đọc lại
+## 3. Complete Example: Creating a ZIP and Reading It Back
 
-Tệp **ZipResourcesDemo.java** dưới đây tạo một ZIP tạm có `docs/` và `docs/hello.txt`, đọc tuần tự bằng `ZipInputStream`, đọc theo tên bằng `ZipFile` rồi xóa tệp tạm. Mã chạy trên JDK 17+.
+The file **`ZipResourcesDemo.java`** below creates a temporary ZIP containing `docs/` and `docs/hello.txt`, reads it sequentially with `ZipInputStream`, reads by name with `ZipFile`, and then deletes the temporary file. Code runs on JDK 17+.
 
 ```java
 import java.io.IOException;
@@ -81,10 +81,10 @@ public class ZipResourcesDemo {
             zip.closeEntry();
 
             zip.putNextEntry(new ZipEntry("docs/hello.txt"));
-            zip.write("Xin chào ZIP!".getBytes(StandardCharsets.UTF_8));
+            zip.write("Hello ZIP!".getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
         }
-        System.out.println("Đã tạo ZIP");
+        System.out.println("ZIP created");
     }
 
     private static void readSequentially(Path zipPath) throws IOException {
@@ -94,7 +94,7 @@ public class ZipResourcesDemo {
             while ((entry = zip.getNextEntry()) != null) {
                 if (!entry.isDirectory()) {
                     String text = new String(zip.readAllBytes(), StandardCharsets.UTF_8);
-                    System.out.println("Đọc tuần tự: " + entry.getName() + " = " + text);
+                    System.out.println("Sequential read: " + entry.getName() + " = " + text);
                 }
                 zip.closeEntry();
             }
@@ -105,79 +105,79 @@ public class ZipResourcesDemo {
         try (ZipFile archive = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
             ZipEntry entry = archive.getEntry("docs/hello.txt");
             if (entry == null) {
-                throw new IOException("Thiếu docs/hello.txt");
+                throw new IOException("Missing docs/hello.txt");
             }
             try (InputStream input = archive.getInputStream(entry)) {
                 String text = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-                System.out.println("Đọc trực tiếp: " + text);
+                System.out.println("Direct read: " + text);
             }
         }
     }
 }
 ```
 
-Biên dịch/chạy (lưu file mã nguồn UTF-8):
+Compile and run (save source file as UTF-8):
 
 ```bash
 javac -encoding UTF-8 ZipResourcesDemo.java
 java ZipResourcesDemo
 ```
 
-Kết quả khi terminal hiển thị UTF-8:
+Output when the terminal displays UTF-8:
 
 ```text
-Đã tạo ZIP
-Đọc tuần tự: docs/hello.txt = Xin chào ZIP!
-Đọc trực tiếp: Xin chào ZIP!
+ZIP created
+Sequential read: docs/hello.txt = Hello ZIP!
+Direct read: Hello ZIP!
 ```
 
-### Giải thích từng tài nguyên
+### Explaining Each Resource
 
-1. Trong `writeZip`, `ZipOutputStream` sở hữu `OutputStream` do `Files.newOutputStream` trả về. `closeEntry()` kết thúc lần lượt entry thư mục và entry file; ra khỏi `try`, `zip.close()` hoàn tất archive và đóng output bên dưới. Entry thư mục được đánh dấu `STORED`, kích thước và CRC bằng 0 để tránh nén nội dung rỗng.
-2. Trong `readSequentially`, `getNextEntry()` lấy từng entry theo thứ tự; khi hết trả về `null`. Sau khi đọc xong, `closeEntry()` xác nhận kết thúc entry hiện tại. Ra khỏi khối `try`, cả `ZipInputStream` và nguồn tệp được đóng.
-3. Trong `readByName`, `ZipFile` tra cứu trực tiếp `docs/hello.txt`; luồng lấy từ `getInputStream(entry)` được đóng trong `try` lồng nhau **trước khi** `ZipFile` đóng. `ZipFile.close()` cũng đóng các stream entry nó đã tạo, nhưng chủ động đóng từng stream làm vòng đời rõ ràng và giải phóng sớm hơn.
-4. `Files.createTempFile` tránh trùng tên tệp; `finally` ở `main` dùng để dọn **tệp tạm**, không thay thế `try-with-resources` trong việc đóng luồng.
+1. In `writeZip`, `ZipOutputStream` owns the `OutputStream` returned by `Files.newOutputStream`. `closeEntry()` finishes the directory entry and then the file entry; upon exiting `try`, `zip.close()` finalizes the archive and closes the underlying output stream. The directory entry is marked `STORED` with size and CRC 0 to avoid compressing empty content.
+2. In `readSequentially`, `getNextEntry()` advances through each entry in order, returning `null` at the end. After reading, `closeEntry()` marks the end of the current entry. Upon exiting `try`, both `ZipInputStream` and the file source are closed.
+3. In `readByName`, `ZipFile` looks up `docs/hello.txt` directly; the stream obtained from `getInputStream(entry)` is closed in a nested `try` **before** `ZipFile` closes. `ZipFile.close()` also closes entry streams it created, but explicitly closing each stream makes the lifecycle clear and releases it sooner.
+4. `Files.createTempFile` avoids filename collisions; `finally` in `main` cleans up the **temporary file**, not as a replacement for `try-with-resources` closing streams.
 
-Ở ví dụ này, `readAllBytes()` là hợp lý vì nội dung ngắn và do chính chương trình tạo. **Không dùng `readAllBytes()` không giới hạn** để giải nén dữ liệu lớn hay ZIP từ nguồn lạ: cần buffer và hạn mức như phần tiếp theo. Java 17+ có `InputStream.readAllBytes()` và `Path.of(...)`; các API này không thuộc Java 7 ban đầu nhưng vẫn được dùng phổ biến trong Java hiện nay.
+In this example, `readAllBytes()` is reasonable because the content is short and self-generated. **Do not use unbounded `readAllBytes()`** to extract large payloads or ZIPs from untrusted sources: use a buffer and limits as shown in the next section. Java 17+ has `InputStream.readAllBytes()` and `Path.of(...)`; those APIs were not in original Java 7, though they are widely used in modern Java.
 
-### Chọn API theo nhu cầu
+### Choosing an API by Need
 
-- **ZipInputStream:** cần đọc tuần tự hoặc nguồn ZIP là một luồng.
-- **ZipFile:** ZIP đã nằm trên đĩa, cần lấy một entry theo tên hoặc truy cập không tuần tự.
-- **ZipOutputStream:** tạo archive. Hoàn tất `try` thành công rồi mới sử dụng tệp ZIP đầu ra.
+- **ZipInputStream:** need sequential reading or the ZIP source is a stream.
+- **ZipFile:** ZIP is already on disk and you need to retrieve an entry by name or access non-sequentially.
+- **ZipOutputStream:** creating an archive. Only use the output ZIP file after the `try` block finishes successfully.
 
-## 4. Ngoại lệ, sở hữu luồng và tệp ghi dở
+## 4. Exceptions, Stream Ownership, and Partially Written Files
 
-### Không làm mất lỗi gốc
+### Avoiding Losing the Root Error
 
 ```java
 try (ZipFile archive = new ZipFile(zipPath.toFile())) {
-    // Xử lý ZIP.
+    // Process ZIP.
 } catch (IOException e) {
-    System.err.println("Không đọc được ZIP: " + e.getMessage());
+    System.err.println("Cannot read ZIP: " + e.getMessage());
     for (Throwable suppressed : e.getSuppressed()) {
-        System.err.println("Lỗi bổ sung khi đóng: " + suppressed);
+        System.err.println("Additional error while closing: " + suppressed);
     }
     throw e;
 }
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức** có biến `zipPath` và khai báo `throws IOException`. Khi lỗi xảy ra, đừng dùng `catch (Exception e) { }` để nuốt ngoại lệ rồi báo thành công. Hãy báo lỗi hoặc lan truyền để caller xử lý và, khi hữu ích, ghi nhận `getSuppressed()`.
+This is an **illustrative snippet inside a method** with `zipPath` and `throws IOException`. When an error occurs, never use `catch (Exception e) { }` to swallow the exception and report success. Report or propagate it so the caller can handle it, and log `getSuppressed()` when helpful.
 
-Khi đóng một `ZipInputStream` hoặc `ZipOutputStream`, wrapper thường đóng luôn luồng nguồn/đích bên dưới. Một API nhận `InputStream` từ bên ngoài cần nêu rõ *ownership*: nếu caller muốn tiếp tục dùng luồng sau khi phương thức trả về, không được tự ý đóng luồng đó; phải thiết kế lại phạm vi sở hữu hoặc sử dụng wrapper phù hợp.
+When closing a `ZipInputStream` or `ZipOutputStream`, the wrapper typically closes the underlying source/destination stream too. An API receiving an external `InputStream` must state *ownership* clearly: if the caller expects to keep using the stream after the method returns, do not close it unilaterally; redesign the ownership boundary or use an appropriate wrapper.
 
-**Lưu ý khi tạo ZIP:** `try-with-resources` bảo đảm nỗ lực đóng luồng, nhưng nếu ghi gặp lỗi đĩa hay dữ liệu nguồn thì tệp ZIP đầu ra vẫn có thể không hợp lệ. Với dữ liệu quan trọng, ghi vào tệp tạm ở cùng filesystem, chỉ công bố/đổi tên sau khi khối `try` hoàn tất thành công; xóa tệp tạm khi lỗi. Nếu cần thay thế nguyên tử, xử lý cả trường hợp hệ thống tệp không hỗ trợ `Files.move(..., ATOMIC_MOVE)`.
+**Note when creating ZIPs:** `try-with-resources` ensures streams are closed, but if a disk error or source-data error occurs mid-write, the output ZIP file may still be invalid. For important data, write to a temporary file on the same filesystem, publish/rename only after the `try` block succeeds, and delete the temporary file on error. If atomic replacement is needed, also handle filesystems that do not support `Files.move(..., ATOMIC_MOVE)`.
 
-## 5. Giải nén an toàn với try-with-resources
+## 5. Safe Extraction with try-with-resources
 
-Đóng đúng luồng chưa đủ nếu ZIP đến từ người dùng hoặc nguồn không tin cậy. Cần chú ý:
+Properly closing streams is not enough when a ZIP comes from users or untrusted sources. Watch out for:
 
-- **ZIP Slip:** entry như `../outside.txt` hay đường dẫn tuyệt đối có thể ghi ra ngoài thư mục đích. Luôn `resolve`, `normalize`, kiểm tra `startsWith(root)` và lưu ý symlink/race.
-- **ZIP bomb:** ZIP có thể giải nén thành lượng dữ liệu rất lớn. Đếm số entry và byte thực tế, giới hạn kích thước từng tệp và tổng dữ liệu. `ZipEntry.getSize()` có thể trả về `-1` hoặc không đáng tin; không dựa riêng vào metadata.
-- **Ghi đè:** tránh ghi vào tệp có sẵn nếu không có chính sách rõ ràng; giải nén vào thư mục mới đáng tin là lựa chọn an toàn hơn.
-- **Bộ nhớ:** copy theo buffer nhỏ thay vì giữ toàn bộ nội dung trong RAM.
+- **ZIP Slip:** entries like `../outside.txt` or absolute paths can write outside the destination directory. Always `resolve`, `normalize`, check `startsWith(root)`, and account for symlinks/races.
+- **ZIP bomb:** a ZIP can decompress into vast amounts of data. Count entries and actual bytes, limiting per-file and total size. `ZipEntry.getSize()` may return `-1` or be untrustworthy; do not rely solely on metadata.
+- **Overwrites:** avoid writing over existing files unless there is an explicit policy; extracting into a new trusted directory is safer.
+- **Memory:** copy using a small buffer rather than holding entire contents in RAM.
 
-Ví dụ **SafeZipExtract.java** (JDK 17+) giải nén vào **thư mục mới chưa tồn tại**, có thư mục cha đáng tin và không bị bên khác sửa đồng thời. Chương trình minh họa đóng riêng mỗi `OutputStream` và sau đó đóng `ZipInputStream`, giới hạn số lượng/kích thước đã giải nén, và từ chối đường dẫn nguy hiểm.
+Example **`SafeZipExtract.java`** (JDK 17+) extracts into a **new, non-existent directory** under a trusted parent directory that cannot be modified concurrently by others. It demonstrates closing each `OutputStream` individually and then closing `ZipInputStream`, capping extracted counts/sizes, and rejecting dangerous paths.
 
 ```java
 import java.io.IOException;
@@ -196,16 +196,16 @@ public class SafeZipExtract {
 
     public static void main(String[] args) throws IOException {
         if (args.length != 2) {
-            System.err.println("Cách dùng: java SafeZipExtract archive.zip thu-muc-moi");
+            System.err.println("Usage: java SafeZipExtract archive.zip new-directory");
             return;
         }
         extract(Path.of(args[0]), Path.of(args[1]));
-        System.out.println("Giải nén hoàn tất");
+        System.out.println("Extraction complete");
     }
 
     static void extract(Path zipPath, Path outputDir) throws IOException {
         Path root = outputDir.toAbsolutePath().normalize();
-        Files.createDirectory(root); // Thư mục mới dưới thư mục cha đáng tin.
+        Files.createDirectory(root); // New directory under a trusted parent.
 
         long totalBytes = 0;
         int entryCount = 0;
@@ -216,16 +216,16 @@ public class SafeZipExtract {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 if (++entryCount > MAX_ENTRIES) {
-                    throw new IOException("Quá nhiều entry trong ZIP");
+                    throw new IOException("Too many entries in ZIP");
                 }
                 String name = entry.getName();
                 if (name.isBlank() || name.indexOf('\\') >= 0) {
-                    throw new IOException("Tên entry không hợp lệ: " + name);
+                    throw new IOException("Invalid entry name: " + name);
                 }
                 Path target = root.resolve(name).normalize();
                 if (!target.startsWith(root) ||
                         (target.equals(root) && !entry.isDirectory())) {
-                    throw new IOException("Chặn ZIP Slip: " + name);
+                    throw new IOException("Blocked ZIP Slip: " + name);
                 }
 
                 if (entry.isDirectory()) {
@@ -240,7 +240,7 @@ public class SafeZipExtract {
                         while ((count = zip.read(buffer)) != -1) {
                             if (count > MAX_FILE_BYTES - fileBytes ||
                                     count > MAX_TOTAL_BYTES - totalBytes) {
-                                throw new IOException("Vượt giới hạn giải nén");
+                                throw new IOException("Extraction limit exceeded");
                             }
                             out.write(buffer, 0, count);
                             fileBytes += count;
@@ -255,46 +255,46 @@ public class SafeZipExtract {
 }
 ```
 
-Biên dịch và chạy (thư mục `extracted-new` **chưa tồn tại**, còn thư mục cha phải tồn tại):
+Compile and run (`extracted-new` must **not exist yet**, while its parent directory must exist):
 
 ```bash
 javac -encoding UTF-8 SafeZipExtract.java
 java SafeZipExtract archive.zip extracted-new
 ```
 
-**Vì sao các kiểm tra này quan trọng?** `Files.createDirectory(root)` từ chối đích đã tồn tại; `CREATE_NEW` từ chối ghi đè; `normalize()/startsWith()` chặn đường dẫn đi ra khỏi root; bộ đếm hạn mức được cập nhật theo từng lần `read(buffer)`, không theo số byte do file ZIP khai báo. Khi một entry lỗi, khối `try` bên trong vẫn đóng output file; cuối cùng khối `try` bên ngoài đóng ZIP.
+**Why do these checks matter?** `Files.createDirectory(root)` rejects an existing target; `CREATE_NEW` rejects overwrites; `normalize()/startsWith()` blocks paths escaping root; quota counters update on each `read(buffer)` call rather than relying on byte counts declared in the ZIP. When an entry fails, the inner `try` still closes the output file; finally, the outer `try` closes the ZIP.
 
-Đây là ví dụ cho **thư mục cha đáng tin, quyền truy cập được kiểm soát**. Nếu đối tượng khác có thể tạo/sửa symlink hoặc thư mục đồng thời, chỉ so sánh `normalize()/startsWith()` chưa đủ ngăn tấn công qua symlink hay race; cần cô lập thư mục giải nén, giới hạn quyền hệ điều hành và cân nhắc `SecureDirectoryStream` khi được hỗ trợ. Nếu giải nén lỗi, thư mục mới có thể chứa tệp **ghi một phần**: phải coi kết quả chưa thành công, dọn vùng tạm và chỉ công bố dữ liệu sau khi xử lý đầy đủ. Trong sản phẩm thật, hạn mức entry/byte phải điều chỉnh theo tài nguyên hệ thống; có thể cần cả quota đĩa và giới hạn thời gian.
+This example assumes a **trusted parent directory with controlled permissions**. If another party can create/modify symlinks or directories concurrently, comparing `normalize()/startsWith()` alone is not enough to prevent symlink or race attacks; isolate the extraction directory, restrict OS permissions, and consider `SecureDirectoryStream` where supported. If extraction fails, the new directory may hold **partially written** files: treat the run as failed, clean up the temp area, and publish data only after full processing. In production, tune entry/byte limits to system resources; disk quotas and timeouts may also be required.
 
-`java.util.zip` xử lý ZIP thông thường; không nên mặc định nó hỗ trợ mọi kiểu ZIP đặt mật khẩu/mã hóa. Nội dung ZIP không được xác thực chỉ nhờ kiểm tra CRC: với gói phân phối có yêu cầu tin cậy, kiểm tra nguồn/chữ ký/checksum đáng tin trước khi sử dụng.
+`java.util.zip` handles standard ZIPs; do not assume it supports every password/encryption scheme. ZIP contents are not authenticated by CRC checks alone: for distribution packages with trust requirements, verify origin/signatures/trusted checksums before use.
 
-## 6. Những sai lầm phổ biến
+## 6. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Chỉ `closeEntry()`, không đóng toàn bộ ZIP | Rò rỉ luồng; ZIP đầu ra có thể thiếu cấu trúc cuối. | Đặt `ZipInputStream`/`ZipOutputStream` trong `try-with-resources`. |
-| Đưa `ZipEntry` vào `try (...)` | `ZipEntry` không phải `AutoCloseable`. | Chỉ quản lý đối tượng ZIP và các luồng mở thật. |
-| Đọc ZIP lớn bằng `readAllBytes()` | Có thể dùng hết RAM. | Copy theo buffer và giới hạn byte giải nén. |
-| Lấy số byte còn lại bằng `ZipInputStream.available()` | `available()` không phải kích thước dữ liệu còn lại. | Đọc đến khi `read(...)` trả `-1`. |
-| Nối thẳng `entry.getName()` vào đường dẫn đích | Có thể tạo path traversal. | Chuẩn hóa và kiểm tra đường dẫn; kiểm soát symlink. |
-| Đóng `ZipFile` trước luồng entry | Entry stream không còn đọc được. | Dùng `try` của stream **bên trong** `try` của `ZipFile`. |
-| Bỏ qua `IOException` và lỗi đóng | Có thể che giấu ZIP hỏng. | Xử lý hoặc lan truyền lỗi; kiểm tra lỗi `suppressed` khi cần. |
-| Coi `flush()` đã hoàn tất ZIP | Thiếu bước kết thúc archive. | Đóng `ZipOutputStream` hoặc `finish()` theo yêu cầu ownership. |
-| Đóng tùy tiện stream do caller truyền vào | Caller có thể cần tiếp tục dùng stream. | Quy định rõ bên sở hữu và quyền đóng. |
+| Calling only `closeEntry()`, not closing the whole ZIP | Stream leaks; output ZIP may lack terminating central directory. | Place `ZipInputStream`/`ZipOutputStream` in `try-with-resources`. |
+| Putting `ZipEntry` inside `try (...)` | `ZipEntry` is not `AutoCloseable`. | Manage only the ZIP object and actually opened streams. |
+| Reading large ZIPs with `readAllBytes()` | Can exhaust RAM. | Copy with a buffer and cap decompressed bytes. |
+| Getting remaining bytes via `ZipInputStream.available()` | `available()` is not the remaining data size. | Read until `read(...)` returns `-1`. |
+| Concatenating `entry.getName()` directly onto the destination path | Can enable path traversal. | Normalize and validate paths; control symlinks. |
+| Closing `ZipFile` before entry streams | Entry streams can no longer be read. | Nest the entry stream's `try` **inside** `ZipFile`'s `try`. |
+| Ignoring `IOException` and close errors | Can mask a corrupt ZIP. | Handle or propagate errors; inspect `suppressed` errors when needed. |
+| Treating `flush()` as finalizing the ZIP | Missing archive finalization step. | Close `ZipOutputStream` or call `finish()` per ownership rules. |
+| Arbitrarily closing a caller-supplied stream | Caller may need to keep using the stream. | Define ownership and closing responsibility explicitly. |
 
-## 7. Tự luyện tập
+## 7. Practice Exercises
 
-1. Thêm `docs/readme.txt` trong `ZipResourcesDemo`, xem vòng lặp `getNextEntry()` in ra hai file. Giải thích vì sao mỗi file có `closeEntry()` riêng nhưng toàn bộ ZIP chỉ đóng một lần.
-2. Sau `putNextEntry(...)`, cố ý ném `IOException`. Xác nhận tài nguyên vẫn đóng khi có lỗi và giải thích vì sao không nên công bố ZIP chưa tạo thành công.
-3. Tìm entry thứ hai bằng `ZipFile`, dùng `try (InputStream input = archive.getInputStream(entry))` và phân tích thứ tự đóng `input`/`archive`.
-4. Tạo tệp ZIP kiểm thử có entry `../outside.txt`; xác nhận `SafeZipExtract` từ chối. Dùng **thư mục đích mới** trong mỗi lần chạy.
-5. Giảm `MAX_FILE_BYTES` xuống nhỏ hơn kích thước một entry. Quan sát lỗi và đề xuất cách dọn tệp giải nén chưa hoàn chỉnh.
+1. Add `docs/readme.txt` in `ZipResourcesDemo`, and observe the `getNextEntry()` loop print both files. Explain why each file has its own `closeEntry()` while the whole ZIP closes only once.
+2. After `putNextEntry(...)`, intentionally throw an `IOException`. Verify resources still close on error and explain why an incomplete ZIP must not be published.
+3. Look up a second entry with `ZipFile`, use `try (InputStream input = archive.getInputStream(entry))`, and analyze the close order of `input` and `archive`.
+4. Create a test ZIP containing an entry `../outside.txt`; confirm `SafeZipExtract` rejects it. Use a **new target directory** for each run.
+5. Lower `MAX_FILE_BYTES` below an entry's size. Observe the error and propose how to clean up partially extracted files.
 
-## 8. Tài liệu tham khảo hiện hành
+## 8. Current Reference Documentation
 
 - [Java SE 21 — ZipInputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipInputStream.html): `getNextEntry()`, `closeEntry()`, `read(...)`, `close()`.
 - [Java SE 21 — ZipOutputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipOutputStream.html): `putNextEntry()`, `closeEntry()`, `finish()`, `close()`.
-- [Java SE 21 — ZipFile](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipFile.html): `getEntry()`, `getInputStream()` và đóng ZIP.
-- [Java Language Specification `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): quy tắc đóng tài nguyên và suppressed exceptions.
+- [Java SE 21 — ZipFile](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipFile.html): `getEntry()`, `getInputStream()`, and closing a ZIP.
+- [Java Language Specification 14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3): resource-closing rules and suppressed exceptions.
 
-**Ghi nhớ:** `try-with-resources` quản lý vòng đời **toàn bộ đối tượng ZIP**; `closeEntry()` quản lý **từng entry**. Với ZIP không đáng tin, cần kết hợp đóng tài nguyên, kiểm tra đường dẫn và giới hạn dữ liệu giải nén.
+**Remember:** `try-with-resources` manages the lifecycle of the **entire ZIP object**; `closeEntry()` manages **each entry**. For untrusted ZIPs, combine resource closing, path validation, and decompressed data limits.

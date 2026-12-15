@@ -1,26 +1,26 @@
-# Chuyển Optional thành luồng bằng stream
+# Converting Optional to a Stream with `stream()`
 
-## Mục tiêu
+## Objective
 
-Java 9 bổ sung phương thức `Optional.stream()` để chuyển một giá trị có thể có hoặc không thành một Stream. Nếu Optional chứa giá trị, Stream tạo ra có đúng một phần tử; nếu Optional rỗng, Stream tạo ra không có phần tử nào.
+Java 9 added the `Optional.stream()` method to convert a value that may or may not be present into a `Stream`. If the `Optional` contains a value, the resulting `Stream` has exactly one element; if the `Optional` is empty, the resulting `Stream` has no elements.
 
-Cơ chế này đặc biệt hữu ích khi một pipeline Stream tạo ra nhiều Optional. Thay vì kiểm tra từng Optional rồi tự thêm giá trị vào một Collection, có thể dùng `flatMap(Optional::stream)` để loại bỏ các Optional rỗng và trải phẳng những giá trị hiện diện thành một Stream thông thường.
+This mechanism is especially useful when a `Stream` pipeline produces multiple `Optional` instances. Instead of checking each `Optional` and manually adding values to a `Collection`, you can use `flatMap(Optional::stream)` to discard empty `Optional` instances and flatten the present values into a regular `Stream`.
 
-## 1. Optional.stream() là gì?
+## 1. What Is `Optional.stream()`?
 
-Với `Optional<T>`, phương thức:
+For `Optional<T>`, the method:
 
 ~~~java
 Stream<T> stream()
 ~~~
 
-trả về một Stream tuần tự:
+returns a sequential `Stream`:
 
-- Optional có giá trị: Stream chứa đúng giá trị đó.
-- Optional rỗng: Stream rỗng, không chứa phần tử.
-- Giá trị bên trong không bị thay đổi hoặc sao chép thành một đối tượng khác.
+- `Optional` with a value: a `Stream` containing exactly that value.
+- Empty `Optional`: an empty `Stream` containing no elements.
+- The inner value is neither modified nor copied into a different object.
 
-Ví dụ:
+Example:
 
 ~~~java
 Optional<String> present = Optional.of("Java 9");
@@ -30,20 +30,20 @@ System.out.println(present.stream().toList());
 System.out.println(empty.stream().toList());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [Java 9]
 []
 ~~~
 
-Có thể xem Optional như một cấu trúc chứa tối đa một giá trị, còn Stream có thể biểu diễn không, một hoặc nhiều giá trị. `Optional.stream()` tạo cầu nối từ cấu trúc 0..1 sang Stream 0..1.
+You can think of `Optional` as a structure holding at most one value, while `Stream` can represent zero, one, or many values. `Optional.stream()` bridges a 0..1 structure to a 0..1 `Stream`.
 
-Phương thức này có từ Java 9. Ví dụ dùng `Stream.toList()` cần Java 16 trở lên; với Java 9 đến Java 15, có thể dùng `collect(Collectors.toList())`.
+This method has been available since Java 9. The example uses `Stream.toList()`, which requires Java 16 or later; for Java 9 through Java 15, you can use `collect(Collectors.toList())`.
 
-## 2. Vì sao cần chuyển Optional thành Stream?
+## 2. Why Convert `Optional` to `Stream`?
 
-Một tình huống thường gặp là xử lý một danh sách đầu vào, trong đó mỗi phần tử được chuyển thành Optional. Đoạn mã sau minh họa kiểu dữ liệu trung gian; `parseInteger` là hàm chuyển đổi trả về `Optional<Integer>`:
+A common situation is processing an input list in which each element is converted into an `Optional`. The following snippet illustrates the intermediate data type; `parseInteger` is a conversion function returning `Optional<Integer>`:
 
 ~~~java
 List<String> inputs = List.of("10", "20", "invalid", "30");
@@ -52,9 +52,9 @@ Stream<Optional<Integer>> parsed = inputs.stream()
         .map(value -> parseInteger(value));
 ~~~
 
-Sau thao tác map, kiểu dữ liệu là `Stream<Optional<Integer>>`, không phải `Stream<Integer>`. Mỗi phần tử vẫn là một Optional, kể cả khi Optional đó rỗng.
+After the `map` operation, the data type is `Stream<Optional<Integer>>`, not `Stream<Integer>`. Each element is still an `Optional`, even when that `Optional` is empty.
 
-Nếu muốn tiếp tục tính toán trên các số hợp lệ, cần chuyển mỗi Optional thành Stream rồi trải phẳng các Stream con:
+If you want to continue computing on the valid numbers, you need to convert each `Optional` into a `Stream` and flatten the substreams:
 
 ~~~java
 List<Integer> numbers = inputs.stream()
@@ -63,9 +63,9 @@ List<Integer> numbers = inputs.stream()
         .toList();
 ~~~
 
-Kết quả chỉ còn các số chuyển đổi thành công. Những Optional.empty() đóng góp một Stream rỗng nên không tạo phần tử trong kết quả.
+The result contains only the successfully parsed numbers. Empty `Optional.empty()` instances contribute an empty `Stream`, so they produce no elements in the output.
 
-### Luồng xử lý
+### Processing Flow
 
 ~~~text
 List<String>
@@ -86,41 +86,41 @@ Stream<Integer>
 collect / toList / sum / reduce
 ~~~
 
-`flatMap(Optional::stream)` là phần quan trọng: nó chuyển từng Optional thành Stream 0..1 phần tử và hợp nhất các Stream con thành một Stream phẳng.
+`flatMap(Optional::stream)` is the key part: it converts each `Optional` into a 0..1-element `Stream` and merges the substreams into a single flat `Stream`.
 
-## 3. Phân biệt map và flatMap khi làm việc với Optional
+## 3. Distinguishing `map` and `flatMap` When Working with `Optional`
 
-Đây là lỗi dễ gặp nhất khi chuyển Optional thành Stream.
+This is the most common mistake when converting `Optional` to `Stream`.
 
-### Dùng map(Optional::stream)
+### Using `map(Optional::stream)`
 
 ~~~java
 Stream<Stream<String>> nested = optionals.stream()
         .map(Optional::stream);
 ~~~
 
-map chỉ thay đổi từng phần tử. Vì hàm được truyền vào trả về Stream<String>, kết quả trở thành Stream<Stream<String>>. Các Stream con vẫn còn lồng bên trong.
+`map` only transforms each element. Because the passed function returns `Stream<String>`, the result becomes `Stream<Stream<String>>`. The substreams remain nested inside.
 
-### Dùng flatMap(Optional::stream)
+### Using `flatMap(Optional::stream)`
 
 ~~~java
 Stream<String> flattened = optionals.stream()
         .flatMap(Optional::stream);
 ~~~
 
-flatMap lấy các phần tử từ từng Stream con rồi hợp nhất chúng. Kết quả là một Stream<String> phẳng.
+`flatMap` extracts elements from each substream and merges them. The result is a flat `Stream<String>`.
 
-| Cách viết | Kiểu kết quả | Ý nghĩa |
+| Expression | Result type | Meaning |
 |---|---|---|
-| `map(Optional::stream)` | `Stream<Stream<T>>` | Tạo Stream lồng nhau |
-| `flatMap(Optional::stream)` | `Stream<T>` | Trải phẳng và bỏ Optional rỗng |
-| `map(Optional::get)` | `Stream<T>` | Lấy giá trị trực tiếp, có thể ném NoSuchElementException nếu gặp Optional rỗng |
+| `map(Optional::stream)` | `Stream<Stream<T>>` | Creates nested `Stream`s |
+| `flatMap(Optional::stream)` | `Stream<T>` | Flattens and discards empty `Optional`s |
+| `map(Optional::get)` | `Stream<T>` | Directly retrieves the value; may throw `NoSuchElementException` on an empty `Optional` |
 
-Không nên dùng `map(Optional::get)` để thay thế flatMap. Chỉ cần một Optional rỗng là pipeline có thể thất bại khi terminal operation tiêu thụ phần tử đó.
+Do not use `map(Optional::get)` as a replacement for `flatMap`. Even a single empty `Optional` can cause the pipeline to fail when a terminal operation consumes that element.
 
-## 4. Ví dụ: lọc và chuyển đổi nhiều giá trị
+## 4. Example: Filtering and Converting Multiple Values
 
-Giả sử dữ liệu đầu vào là các chuỗi số, nhưng một số chuỗi không hợp lệ hoặc chứa số không dương. Ta muốn chỉ giữ các số nguyên dương.
+Suppose the input data consists of numeric strings, but some strings are invalid or contain non-positive numbers. We want to keep only positive integers.
 
 ~~~java
 private static Optional<Integer> parsePositiveInt(String text) {
@@ -133,9 +133,9 @@ private static Optional<Integer> parsePositiveInt(String text) {
 }
 ~~~
 
-Hàm trên trả về Optional có giá trị khi chuyển đổi thành công và số dương; các trường hợp không hợp lệ trả về Optional.empty().
+The function above returns a present `Optional` when parsing succeeds and the number is positive; invalid cases return `Optional.empty()`.
 
-Pipeline sử dụng hàm này:
+Pipeline using this function:
 
 ~~~java
 List<Integer> values = rawValues.stream()
@@ -144,13 +144,13 @@ List<Integer> values = rawValues.stream()
         .toList();
 ~~~
 
-Sau flatMap, các thao tác tiếp theo làm việc trực tiếp với Integer. Có thể tiếp tục lọc, sắp xếp, tính tổng hoặc gom nhóm mà không phải mở Optional thủ công.
+After `flatMap`, subsequent operations work directly with `Integer`. You can continue filtering, sorting, summing, or grouping without manually unwrapping `Optional`s.
 
-## 5. Kết hợp với các thao tác Stream khác
+## 5. Combining with Other `Stream` Operations
 
-Sau khi chuyển Optional thành Stream, có thể dùng các thao tác Stream thông thường.
+After converting `Optional` to `Stream`, regular `Stream` operations can be used.
 
-### Lọc giá trị
+### Filtering Values
 
 ~~~java
 List<String> names = optionals.stream()
@@ -159,9 +159,9 @@ List<String> names = optionals.stream()
         .toList();
 ~~~
 
-Các Optional rỗng bị loại bỏ khi trải phẳng; filter tiếp tục chỉ giữ tên có độ dài ít nhất bốn ký tự.
+Empty `Optional`s are removed during flattening; `filter` further keeps only names with at least four characters.
 
-### Chuyển đổi giá trị
+### Transforming Values
 
 ~~~java
 List<String> labels = optionals.stream()
@@ -170,9 +170,9 @@ List<String> labels = optionals.stream()
         .toList();
 ~~~
 
-map hoạt động trên giá trị thực, không phải trên Optional.
+`map` operates on the actual value, not on the `Optional`.
 
-### Tính tổng
+### Computing a Sum
 
 ~~~java
 int total = optionalNumbers.stream()
@@ -181,9 +181,9 @@ int total = optionalNumbers.stream()
         .sum();
 ~~~
 
-Optional rỗng không đóng góp số nào. mapToInt chuyển Stream<Integer> thành IntStream để tính tổng mà không cần tự cộng từng giá trị.
+Empty `Optional`s contribute no numbers. `mapToInt` converts `Stream<Integer>` to `IntStream` to compute the sum without manually adding each value.
 
-### Kết hợp với findFirst và findAny
+### Combining with `findFirst` and `findAny`
 
 ~~~java
 Optional<String> firstName = optionals.stream()
@@ -191,19 +191,19 @@ Optional<String> firstName = optionals.stream()
         .findFirst();
 ~~~
 
-findFirst trả về Optional mới vì kết quả tìm kiếm vẫn có thể không tồn tại. Việc chuyển Optional thành Stream không loại bỏ khả năng kết quả cuối cùng rỗng.
+`findFirst` returns a new `Optional` because a search result may still not exist. Converting `Optional` to `Stream` does not eliminate the possibility that the final result is empty.
 
-## 6. Optional primitive cũng hỗ trợ stream()
+## 6. Primitive `Optional` Types Also Support `stream()`
 
-Java 9 đồng thời bổ sung phương thức stream() cho ba kiểu Optional chuyên biệt:
+Java 9 also added the `stream()` method to the three specialized `Optional` types:
 
-| Kiểu Optional | Kiểu Stream trả về |
+| Optional type | Returned Stream type |
 |---|---|
 | `OptionalInt` | `IntStream` |
 | `OptionalLong` | `LongStream` |
 | `OptionalDouble` | `DoubleStream` |
 
-Ví dụ:
+Example:
 
 ~~~java
 OptionalInt maybeInt = OptionalInt.of(42);
@@ -215,7 +215,7 @@ System.out.println(maybeLong.stream().count());
 System.out.println(maybeDouble.stream().average().orElse(0.0));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 42
@@ -223,25 +223,25 @@ Kết quả:
 3.5
 ~~~
 
-Các Stream primitive này có thể dùng các thao tác chuyên biệt như sum(), average(), min(), max() mà không cần chuyển qua Stream wrapper trước.
+These primitive `Stream`s can use specialized operations such as `sum()`, `average()`, `min()`, and `max()` without converting through a wrapper `Stream` first.
 
-Nếu đang xử lý `Stream<OptionalInt>`, có thể viết:
+If you are processing a `Stream<OptionalInt>`, you can write:
 
 ~~~java
 IntStream values = optionalInts.stream()
         .flatMapToInt(OptionalInt::stream);
 ~~~
 
-Tương tự, `OptionalLong::stream` dùng với `flatMapToLong`, còn `OptionalDouble::stream` dùng với `flatMapToDouble`.
+Similarly, `OptionalLong::stream` is used with `flatMapToLong`, and `OptionalDouble::stream` is used with `flatMapToDouble`.
 
-## 7. Optional.stream() và Stream.ofNullable()
+## 7. `Optional.stream()` and `Stream.ofNullable()`
 
-Java 9 cũng bổ sung `Stream.ofNullable(value)`. Hai API có liên quan nhưng nhận đầu vào khác nhau:
+Java 9 also added `Stream.ofNullable(value)`. The two APIs are related but take different inputs:
 
-- `optional.stream()` chuyển một Optional thành Stream.
-- `Stream.ofNullable(value)` chuyển một tham chiếu có thể null thành Stream rỗng hoặc Stream có một phần tử.
+- `optional.stream()` converts an `Optional` into a `Stream`.
+- `Stream.ofNullable(value)` converts a possibly null reference into an empty `Stream` or a single-element `Stream`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Optional<String> optional = Optional.of("Java");
@@ -251,13 +251,13 @@ Stream<String> fromOptional = optional.stream();
 Stream<String> fromNullable = Stream.ofNullable(nullable);
 ~~~
 
-Cả hai đều có thể tạo Stream rỗng, nhưng không nên nhầm Optional với null. Optional biểu đạt sự có mặt hoặc vắng mặt một cách tường minh; Stream.ofNullable phù hợp khi nguồn dữ liệu là một tham chiếu có thể null.
+Both can produce an empty `Stream`, but `Optional` should not be confused with `null`. `Optional` expresses presence or absence explicitly; `Stream.ofNullable` is suitable when the data source is a nullable reference.
 
-Nếu biến Optional bản thân nó là null, gọi `optional.stream()` vẫn gây NullPointerException. Hợp đồng sử dụng Optional thông thường là không dùng null để biểu diễn một Optional chưa có giá trị; hãy dùng Optional.empty().
+If the `Optional` variable itself is `null`, calling `optional.stream()` still causes a `NullPointerException`. The standard `Optional` usage contract is not to use `null` to represent an absent `Optional`; use `Optional.empty()` instead.
 
-## 8. Ví dụ hoàn chỉnh có thể chạy
+## 8. Complete Runnable Example
 
-Tệp `OptionalStreamDemo.java`:
+File `OptionalStreamDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -312,14 +312,14 @@ public class OptionalStreamDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 OptionalStreamDemo.java
 java OptionalStreamDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 parsed: [12, 30, 7]
@@ -329,48 +329,48 @@ average: 16.333333333333332
 empty stream count: 0
 ~~~
 
-Ví dụ thực hiện hai tình huống:
+The example demonstrates two scenarios:
 
-1. Chuyển các chuỗi số thành Optional<Integer>, sau đó trải phẳng để chỉ giữ các số nguyên dương hợp lệ.
-2. Chuẩn hóa chuỗi, biểu diễn chuỗi rỗng bằng Optional.empty(), rồi trải phẳng và chuyển các giá trị còn lại thành chữ hoa.
+1. Parsing numeric strings into `Optional<Integer>`, then flattening to keep only valid positive integers.
+2. Normalizing strings, representing empty strings with `Optional.empty()`, then flattening and converting the remaining values to uppercase.
 
-average() trả về OptionalDouble vì Stream có thể không có phần tử. orElse(0.0) cung cấp giá trị thay thế khi không có số để tính trung bình.
+`average()` returns an `OptionalDouble` because the `Stream` may have no elements. `orElse(0.0)` supplies a fallback value when there are no numbers to average.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Dùng map(Optional::stream) khi muốn Stream<T> | Kết quả là Stream<Stream<T>> | Dùng flatMap(Optional::stream) |
-| Dùng map(Optional::get) | Optional rỗng gây NoSuchElementException | Trải phẳng bằng flatMap(Optional::stream) |
-| Nghĩ Optional.stream() luôn tạo một phần tử | Optional.empty() tạo Stream rỗng | Kiểm tra kết quả và xử lý trường hợp không có phần tử |
-| Gọi stream() trên Optional null | Tham chiếu null gây NullPointerException | Không dùng null làm Optional; dùng Optional.empty() |
-| Dùng lại một Stream sau terminal operation | Stream đã được tiêu thụ | Tạo pipeline hoặc Stream mới |
-| Chuyển Optional primitive sang Stream wrapper không cần thiết | Có thể phát sinh boxing | Dùng OptionalInt/Long/Double và flatMapToInt/Long/Double khi phù hợp |
-| Dùng Stream cho một Optional đơn lẻ dù không cần pipeline | Tạo thêm cấu trúc xử lý không cần thiết | Dùng ifPresent, ifPresentOrElse, map, orElse hoặc orElseGet phù hợp |
+| Using `map(Optional::stream)` when wanting `Stream<T>` | The result is `Stream<Stream<T>>` | Use `flatMap(Optional::stream)` |
+| Using `map(Optional::get)` | An empty `Optional` causes `NoSuchElementException` | Flatten with `flatMap(Optional::stream)` |
+| Thinking `Optional.stream()` always produces one element | `Optional.empty()` produces an empty `Stream` | Check the result and handle the zero-element case |
+| Calling `stream()` on a `null` `Optional` | A `null` reference causes `NullPointerException` | Do not use `null` as an `Optional`; use `Optional.empty()` |
+| Reusing a `Stream` after a terminal operation | The `Stream` has already been consumed | Create a new pipeline or `Stream` |
+| Unnecessarily converting primitive `Optional`s to wrapper `Stream`s | May introduce boxing | Use `OptionalInt`/`Long`/`Double` and `flatMapToInt`/`Long`/`Double` when appropriate |
+| Using `Stream` for a single `Optional` without needing a pipeline | Creates unnecessary processing structure | Use `ifPresent`, `ifPresentOrElse`, `map`, `orElse`, or `orElseGet` as appropriate |
 
-## 10. Khi nào nên dùng Optional.stream()?
+## 10. When Should You Use `Optional.stream()`?
 
-Nên dùng khi:
+Use it when:
 
-- Có một `Stream<Optional<T>>` và cần lấy các giá trị hiện diện thành `Stream<T>`.
-- Mỗi phần tử đầu vào có thể tạo ra không hoặc một kết quả.
-- Muốn kết hợp Optional với filter, map, sorted, distinct, collect hoặc các thao tác Stream khác.
-- Muốn tránh tự quản lý Collection mutable và tránh gọi get() trên Optional rỗng.
-- Đang làm việc với OptionalInt, OptionalLong hoặc OptionalDouble và muốn dùng các phép toán trên primitive Stream.
+- You have a `Stream<Optional<T>>` and need to extract the present values into a `Stream<T>`.
+- Each input element may produce zero or one result.
+- You want to combine `Optional` with `filter`, `map`, `sorted`, `distinct`, `collect`, or other `Stream` operations.
+- You want to avoid manually managing a mutable `Collection` and avoid calling `get()` on empty `Optional`s.
+- You are working with `OptionalInt`, `OptionalLong`, or `OptionalDouble` and want to use primitive `Stream` operations.
 
-Không cần chuyển một Optional đơn lẻ thành Stream nếu chỉ muốn thực hiện một hành động hoặc lấy giá trị thay thế. Trong trường hợp đó, ifPresent, ifPresentOrElse, orElse, orElseGet hoặc map thường trực tiếp và dễ đọc hơn.
+There is no need to convert a single `Optional` into a `Stream` if you only want to perform an action or obtain a fallback value. In that case, `ifPresent`, `ifPresentOrElse`, `orElse`, `orElseGet`, or `map` is usually more direct and readable.
 
-## 11. Checklist ghi nhớ
+## 11. Summary Checklist
 
-- `Optional.stream()` có từ Java 9.
-- Optional có giá trị tạo Stream một phần tử; Optional rỗng tạo Stream rỗng.
-- Dùng `flatMap(Optional::stream)` để chuyển `Stream<Optional<T>>` thành `Stream<T>`.
-- `map(Optional::stream)` tạo Stream lồng nhau, không trải phẳng.
-- Tránh `Optional.get()` trong pipeline khi Optional có thể rỗng.
-- OptionalInt, OptionalLong và OptionalDouble cũng có stream() trả về Stream primitive tương ứng.
-- Phân biệt Optional.stream() với Stream.ofNullable().
-- Không dùng null để biểu diễn một Optional rỗng.
-- Mỗi Stream chỉ được tiêu thụ một lần.
-- Chọn Optional API trực tiếp nếu không cần các thao tác của Stream.
+- `Optional.stream()` has been available since Java 9.
+- A present `Optional` creates a single-element `Stream`; an empty `Optional` creates an empty `Stream`.
+- Use `flatMap(Optional::stream)` to turn `Stream<Optional<T>>` into `Stream<T>`.
+- `map(Optional::stream)` creates nested `Stream`s rather than flattening.
+- Avoid `Optional.get()` in pipelines when an `Optional` may be empty.
+- `OptionalInt`, `OptionalLong`, and `OptionalDouble` also have `stream()` returning the corresponding primitive `Stream`.
+- Distinguish `Optional.stream()` from `Stream.ofNullable()`.
+- Do not use `null` to represent an empty `Optional`.
+- Each `Stream` can only be consumed once.
+- Choose the `Optional` API directly if `Stream` operations are not needed.
 
-Optional.stream() giúp kết nối mô hình giá trị có thể vắng mặt với Stream một cách tự nhiên. Khi kết hợp đúng với flatMap, các pipeline có thể xử lý nhiều kết quả tùy chọn mà không phải lồng Optional, kiểm tra rỗng thủ công hoặc gọi get() không an toàn.
+`Optional.stream()` naturally connects the model of possibly absent values with `Stream`. When combined properly with `flatMap`, pipelines can process multiple optional results without nesting `Optional`s, writing manual emptiness checks, or making unsafe `get()` calls.

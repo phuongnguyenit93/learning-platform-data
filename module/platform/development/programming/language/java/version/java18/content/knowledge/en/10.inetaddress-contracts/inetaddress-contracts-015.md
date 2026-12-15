@@ -1,68 +1,68 @@
-# Quan sát thời gian phân giải và ngoại lệ mà không suy diễn mọi lần gọi đều tạo truy vấn DNS
+# Observing Resolution Time and Exceptions Without Assuming Every Call Triggers a DNS Query
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **JAVA_VERSION_JAVA18**, chúng ta tìm hiểu những điểm của Java 18 vẫn có giá trị trên JDK hiện đại và cách kiểm chứng hợp đồng của các API như `InetAddress`. Bài này thuộc chương **Hợp đồng InetAddress**: đo thời gian một lời gọi phân giải tên, ghi nhận kết quả hoặc ngoại lệ, rồi diễn giải số liệu đúng với điều thực sự quan sát được.
+In the **JAVA_VERSION_JAVA18** module, we explore aspects of Java 18 that remain valuable on modern JDKs and how to verify the contracts of APIs such as `InetAddress`. This lesson belongs to the **`InetAddress` Contracts** chapter: timing a name resolution call, recording its result or exception, and interpreting measurements accurately in light of what is actually observed.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đo thời gian thực thi `InetAddress.getAllByName(String)` bằng `System.nanoTime()` và tách thời gian đo khỏi thời gian in log.
-- Phân biệt **lời gọi API phân giải tên**, **hoạt động của bộ phân giải** và **gói truy vấn DNS thực sự đi trên mạng**.
-- Ghi nhận `UnknownHostException` mà không kết luận vội rằng DNS đã trả về NXDOMAIN, đã hết thời gian chờ hoặc đã phát sinh truy vấn mới.
-- Giải thích vai trò của địa chỉ IP dạng literal, tệp hosts, cache, bộ phân giải hệ điều hành và `InetAddressResolverProvider` trên JDK hỗ trợ SPI.
-- Thiết kế thí nghiệm có giới hạn kết luận rõ ràng, phù hợp với API còn được hỗ trợ trên JDK hiện nay.
+- Measure the execution time of `InetAddress.getAllByName(String)` using `System.nanoTime()` and separate measurement time from logging time.
+- Distinguish an **API name resolution call**, **resolver activity**, and **actual DNS query packets sent over the network**.
+- Record `UnknownHostException` without jumping to conclusions that DNS returned NXDOMAIN, timed out, or issued a new query.
+- Explain the role of literal IP addresses, the hosts file, caching, the OS resolver, and `InetAddressResolverProvider` on SPI-supporting JDKs.
+- Design experiments with clearly stated conclusion boundaries, suitable for APIs still supported on modern JDKs.
 
-## 1. Chính xác thì đang quan sát điều gì?
+## 1. What Exactly Is Being Observed?
 
-Đoạn lệnh:
+The statement:
 
 ```java
 InetAddress[] addresses = InetAddress.getAllByName("example.com");
 ```
 
-yêu cầu Java trả về các địa chỉ IP ứng với tên được truyền vào, hoặc ném `UnknownHostException` nếu không thể xác định địa chỉ theo cơ chế phân giải đang cấu hình. Tuy nhiên, **lời gọi API không đồng nhất với một truy vấn DNS trên mạng**.
+asks Java to return the IP addresses corresponding to the passed name, or throw `UnknownHostException` if an address cannot be determined under the configured resolution mechanism. However, **an API call is not equivalent to a DNS query over the network**.
 
-Một lời gọi có thể đi qua các tầng sau; thứ tự và sự hiện diện của từng tầng tùy JDK, hệ điều hành và cấu hình:
+A call may pass through the following layers; the order and presence of each layer depend on the JDK, OS, and configuration:
 
 ```text
-Ứng dụng Java
+Java application
     |
     v
 InetAddress.getAllByName(host)
     |
-    +--> Xử lý địa chỉ IP dạng literal (nếu đầu vào phù hợp)
+    +--> IP literal handling (if input qualifies)
     |
-    +--> Cache phân giải trong JVM (nếu có kết quả dùng được)
+    +--> JVM resolution cache (if a usable result exists)
     |
     v
-Bộ phân giải được JVM sử dụng
-    |    (mặc định hoặc nhà cung cấp InetAddressResolverProvider)
+Resolver used by the JVM
+    |    (built-in or InetAddressResolverProvider)
     |
-    +--> Cấu hình tên cục bộ, tệp hosts, cache hệ điều hành, ...
+    +--> Local name configuration, hosts file, OS cache, ...
     |
-    +--> Truy vấn DNS trên mạng (chỉ khi cần và được cấu hình)
+    +--> Network DNS query (only when needed and configured)
     v
-Địa chỉ / lỗi phân giải
+Addresses / resolution error
 ```
 
-Sơ đồ thể hiện **những khả năng**, không khẳng định mọi máy hay mọi lần gọi đều đi qua toàn bộ các nhánh. Đặc biệt:
+The diagram shows **possibilities**, without asserting that every machine or every call traverses every branch. In particular:
 
-| Thao tác | Điều có thể quan sát | Điều không thể tự suy ra |
+| Operation | What can be observed | What cannot be inferred automatically |
 | --- | --- | --- |
-| `getAllByName("127.0.0.1")` | Nhận địa chỉ IP từ biểu diễn số | Đã gửi truy vấn DNS |
-| `getAllByName("localhost")` | Nhận một hoặc nhiều địa chỉ theo cấu hình máy | Chắc chắn có truy vấn ra máy chủ DNS |
-| `getAllByName("example.com")` | Trả địa chỉ hoặc ném `UnknownHostException` | Mỗi lần gọi ứng với đúng một gói DNS |
-| Gọi lại cùng tên | Thời gian và kết quả có thể khác lần trước | Chắc chắn lần đầu không cache hoặc lần sau có cache |
-| `address.getHostAddress()` | Chuỗi IP dạng số | Đã thực hiện phân giải tên ngược |
-| `address.getHostName()` / `getCanonicalHostName()` | Tên hoặc biểu diễn thay thế tùy thông tin và khả năng phân giải | Mọi lần gọi đều thực hiện một truy vấn reverse DNS mới |
+| `getAllByName("127.0.0.1")` | Receives IP address from numeric representation | That a DNS query was sent |
+| `getAllByName("localhost")` | Receives one or more addresses per machine configuration | That a query definitely went to a DNS server |
+| `getAllByName("example.com")` | Returns addresses or throws `UnknownHostException` | That each call corresponds to exactly one DNS packet |
+| Calling the same name again | Duration and result may differ from previous call | That the first definitely missed cache or the next hit cache |
+| `address.getHostAddress()` | Numeric IP string | That a reverse name lookup was performed |
+| `address.getHostName()` / `getCanonicalHostName()` | Name or alternative representation depending on stored info and resolution capability | That every call performs a fresh reverse DNS query |
 
-**Chú ý:** `getHostName()` có thể tận dụng tên đã gắn với đối tượng; `getCanonicalHostName()` có thể cần thêm bước phân giải tên. Vì thế khi muốn đo riêng lời gọi `getAllByName`, hãy định thời **ngay quanh lời gọi đó**, trước khi tạo chuỗi hiển thị, ghi log hoặc gọi những phương thức có thể liên quan tới phân giải tên khác.
+**Note:** `getHostName()` may use a name already attached to the object; `getCanonicalHostName()` may require an additional name resolution step. Therefore, when you want to measure only the `getAllByName` call, place timing **immediately around that call**, before formatting display strings, logging, or calling methods that could involve other name lookups.
 
-## 2. Chương trình đo thời gian và ghi nhận ngoại lệ
+## 2. Program for Measuring Time and Recording Exceptions
 
-Chương trình sau chỉ sử dụng API Java chuẩn còn được hỗ trợ trên JDK hiện đại. Nó thử ba lần cho mỗi đầu vào để minh họa sự biến thiên, đồng thời in địa chỉ IP ở dạng số nhằm tránh đưa thao tác lấy tên ngược vào phép đo.
+The following program uses only standard Java APIs still supported on modern JDKs. It attempts three calls per input to illustrate variability, while printing IP addresses in numeric form to avoid pulling reverse name lookups into the measurement.
 
-Lưu thành `ObserveInetAddress.java`:
+Save as `ObserveInetAddress.java`:
 
 ```java
 import java.net.InetAddress;
@@ -77,7 +77,7 @@ public class ObserveInetAddress {
             InetAddress[] addresses = InetAddress.getAllByName(host);
             long elapsedNanos = System.nanoTime() - started;
 
-            // Tạo thông điệp sau khi đã chốt thời gian của lời gọi API.
+            // Build message after capturing the API call's elapsed time.
             StringJoiner numericAddresses = new StringJoiner(", ");
             for (InetAddress address : addresses) {
                 numericAddresses.add(address.getHostAddress());
@@ -110,104 +110,104 @@ public class ObserveInetAddress {
 }
 ```
 
-Biên dịch và chạy bằng JDK 18 hoặc JDK mới hơn:
+Compile and run with JDK 18 or a newer JDK:
 
 ```bash
 javac ObserveInetAddress.java
 java ObserveInetAddress
 
-# Có thể tự chỉ định các tên thuộc môi trường thử nghiệm.
+# You can specify names belonging to your own test environment.
 java ObserveInetAddress localhost 127.0.0.1
 ```
 
-`missing-host.invalid` sử dụng miền cấp cao nhất `.invalid` dành cho các ví dụ không hợp lệ. Nó giúp minh họa nhánh ngoại lệ, **nhưng không bảo đảm** một môi trường cụ thể sẽ thất bại hoặc phát sinh lưu lượng DNS: cấu hình hosts, resolver tùy biến hay hệ thống mạng có thể làm thay đổi kết quả. Không dùng chương trình để sinh hàng loạt tên ngẫu nhiên và tạo tải lên hạ tầng phân giải thực tế.
+`missing-host.invalid` uses the `.invalid` top-level domain reserved for invalid examples. It helps illustrate the exception branch, **but does not guarantee** a specific environment will fail or emit DNS traffic: hosts configuration, custom resolvers, or network setups can alter the outcome. Do not use the program to generate bursts of random names and place load on live resolution infrastructure.
 
-Điểm chính của cách đo:
+Key points of this measurement approach:
 
-1. `System.nanoTime()` cung cấp giá trị thích hợp để tính **khoảng thời gian đã trôi qua** bằng phép trừ; không dùng giá trị đơn lẻ như một mốc thời gian tuyệt đối.
-2. `elapsedNanos` được ghi lại ngay khi `getAllByName` trả về hoặc ném `UnknownHostException`; thao tác nối chuỗi và `printf` nằm ngoài khoảng đo.
-3. Mỗi dòng ghi rõ tên đầu vào, số lần thử, kết quả, thời gian tính bằng mili giây và địa chỉ dạng số (nếu có).
-4. Chương trình **không** tự xác nhận đã có truy vấn DNS, cache hit, TTL nào đang có hiệu lực, hay máy chủ DNS nào trả lời.
+1. `System.nanoTime()` provides a value suitable for computing **elapsed time** via subtraction; do not treat a single value as an absolute wall-clock timestamp.
+2. `elapsedNanos` is recorded immediately when `getAllByName` returns or throws `UnknownHostException`; string joining and `printf` sit outside the measured window.
+3. Each line records the input name, attempt number, outcome, time in milliseconds, and numeric addresses (if any).
+4. The program does **not** itself confirm whether a DNS query occurred, a cache hit happened, which TTL was in effect, or which DNS server answered.
 
-Các địa chỉ trả về, thứ tự IPv4/IPv6 và thời gian thực tế phụ thuộc môi trường. Ngay cả `localhost` cũng không nhất thiết luôn cho ra cùng một danh sách trên mọi máy.
+The returned addresses, IPv4/IPv6 order, and actual durations depend on the environment. Even `localhost` does not necessarily produce the exact same list on every machine.
 
-## 3. Diễn giải `UnknownHostException` cho đúng
+## 3. Interpreting `UnknownHostException` Properly
 
-`UnknownHostException` là tín hiệu từ API rằng địa chỉ cho đầu vào đó không được xác định thành công theo cơ chế phân giải đang dùng. **Tên ngoại lệ không phải bằng chứng cho một nguyên nhân mạng duy nhất.**
+`UnknownHostException` is an API signal that an address for that input could not be successfully determined under the active resolution mechanism. **The exception name is not evidence of a single network cause.**
 
-Ví dụ, ngoại lệ có thể liên quan đến:
+For example, the exception may relate to:
 
-- Tên không có bản ghi thích hợp theo bộ phân giải và cấu hình hiện hành.
-- Lỗi hoặc sự cố trong đường phân giải tên (cấu hình, máy chủ, mạng hoặc nhà cung cấp resolver).
-- Kết quả thất bại đã được cache, khiến lần gọi sau cũng thất bại mà không cần thực hiện lại truy vấn bên ngoài.
-- Đầu vào dạng địa chỉ số không hợp lệ; một số phương thức tạo địa chỉ từ byte cũng ném `UnknownHostException` khi độ dài mảng địa chỉ không hợp lệ, dù không cần DNS.
+- The name having no suitable record under the active resolver and configuration.
+- Errors or failures along the resolution path (configuration, server, network, or resolver provider).
+- A cached failed result, causing subsequent calls to fail without repeating the external query.
+- Invalid numeric address input; some methods creating addresses from bytes also throw `UnknownHostException` when the address array length is invalid, even though no DNS is involved.
 
-Từ một lần bắt được ngoại lệ, **không đủ căn cứ** để khẳng định:
+From catching the exception once, there is **insufficient basis** to assert:
 
-- Máy chủ DNS trả mã `NXDOMAIN`.
-- Truy vấn DNS bị timeout hoặc không có phản hồi.
-- JVM vừa gửi gói DNS mới.
-- Tên đó không thể phân giải được trong mọi mạng hoặc tại mọi thời điểm.
+- The DNS server returned `NXDOMAIN`.
+- A DNS query timed out or received no response.
+- The JVM just sent a new DNS packet.
+- That name is unresolvable on all networks or at all times.
 
-Cũng cần tách lỗi phân giải tên khỏi lỗi **kết nối**. `UnknownHostException` khi gọi `getAllByName` khác với `ConnectException` hoặc `SocketTimeoutException` có thể xuất hiện khi một chương trình tiếp tục mở socket tới một địa chỉ đã biết. Để học về thời gian phân giải, ví dụ chỉ đo `getAllByName`, không gộp thêm `Socket.connect` vào cùng kết quả.
+You should also separate name resolution errors from **connection** errors. `UnknownHostException` when calling `getAllByName` differs from `ConnectException` or `SocketTimeoutException` that may appear when a program proceeds to open a socket to a known address. To study resolution time, the example measures only `getAllByName` and does not fold `Socket.connect` into the same result.
 
-Nếu cần điều tra sâu hơn, hãy giữ lại loại ngoại lệ, thông điệp, đầu vào, thời điểm chạy, phiên bản JDK và môi trường mạng. Thông điệp ngoại lệ phục vụ chẩn đoán; không nên viết logic phụ thuộc vào văn bản thông điệp vì nó có thể khác giữa các bộ phân giải.
+If deeper investigation is needed, preserve the exception type, message, input, timestamp, JDK version, and network environment. The exception message is for diagnostics; do not write logic depending on message text because it can vary across resolvers.
 
-## 4. Vì sao các lần đo có thể nhanh, chậm hoặc giống nhau?
+## 4. Why Can Measurements Be Fast, Slow, or Identical?
 
-Khi lặp lại cùng một hostname trong một tiến trình JVM, có nhiều yếu tố tác động:
+When repeating the same hostname within a JVM process, multiple factors come into play:
 
-| Yếu tố | Tác động có thể thấy | Giới hạn kết luận |
+| Factor | Observable effect | Conclusion limit |
 | --- | --- | --- |
-| Địa chỉ dạng literal | Phân tích địa chỉ số thường không cần DNS | Một phép đo nhanh không chứng minh điều gì về tốc độ máy chủ DNS |
-| Tệp hosts và tên cục bộ | Tên có thể được trả kết quả mà không hỏi DNS bên ngoài | Không thể biết nguồn kết quả chỉ từ chuỗi địa chỉ được trả về |
-| Cache kết quả thành công trong JVM | Các lần gọi sau **có thể** nhanh hơn | Thời gian nhanh không chứng minh cache hit |
-| Cache kết quả thất bại | Các lần sau **có thể** ném `UnknownHostException` nhanh | Ngoại lệ nhanh không chứng minh có DNS NXDOMAIN ở lần trước |
-| Cache và resolver của hệ điều hành | JVM có thể nhận kết quả từ tầng phía dưới | Không thể quy mọi lần cache hit cho riêng JVM |
-| JIT, khởi tạo lớp, CPU, lịch chạy luồng và tải hệ thống | Các lần đo có thể dao động dù tên và cấu hình không đổi | Một hai số đo không phải số liệu benchmark ổn định |
-| Thay đổi cấu hình, TTL, thứ tự địa chỉ, mạng | Kết quả hoặc độ trễ có thể khác về sau | Không được giả định hai lần gọi luôn tương đương |
+| Literal IP address | Numeric address parsing usually needs no DNS | A fast measurement proves nothing about DNS server speed |
+| Hosts file and local names | Name may be answered without querying external DNS | You cannot tell the result's source solely from the returned address string |
+| Positive result cache in JVM | Subsequent calls **may** be faster | Fast timing does not prove a cache hit |
+| Failed result cache | Subsequent calls **may** throw `UnknownHostException` quickly | Fast exception does not prove an earlier DNS NXDOMAIN |
+| OS cache and resolver | JVM may receive results from underlying layers | Not every cache hit can be attributed to the JVM alone |
+| JIT, class loading, CPU, thread scheduling, and system load | Measurements can fluctuate even when name and config stay constant | One or two measurements do not make a stable benchmark |
+| Changes in config, TTL, address ordering, network | Results or latency may differ later | Never assume two calls are always equivalent |
 
-`InetAddress` có cơ chế cache cho kết quả tra cứu thành công và thất bại. Hai security property liên quan là `networkaddress.cache.ttl` và `networkaddress.cache.negative.ttl`. Giá trị thực tế phụ thuộc cấu hình/runtime; đây là **security properties**, không nên mặc định rằng đặt chúng bằng `System.setProperty(...)` trong đoạn mã thử nghiệm sẽ thay đổi hành vi cache theo ý muốn. Khi cần kiểm chứng TTL, phải ghi rõ cấu hình của tiến trình JVM và các tầng cache phía dưới, đồng thời tránh suy ra giá trị mặc định cố định cho mọi JDK.
+`InetAddress` has a caching mechanism for successful and failed lookups. The two relevant security properties are `networkaddress.cache.ttl` and `networkaddress.cache.negative.ttl`. Actual values depend on configuration/runtime; these are **security properties**, so do not assume setting them via `System.setProperty(...)` in test code will alter caching behavior as intended. When TTL verification is needed, explicitly record the JVM process configuration and underlying cache layers, and avoid assuming a single fixed default for all JDKs.
 
-Java 18 đã bổ sung SPI phân giải tên qua **`java.net.spi.InetAddressResolverProvider`**. Trên JDK hỗ trợ cơ chế này, ứng dụng có thể sử dụng bộ phân giải mặc định hoặc bộ phân giải do provider được cấu hình cung cấp. Điều này càng củng cố nguyên tắc: hợp đồng của `InetAddress` là lấy địa chỉ hoặc báo không phân giải được; cách tạo kết quả có thể thay đổi theo môi trường.
+Java 18 added the name resolution SPI via **`java.net.spi.InetAddressResolverProvider`**. On JDKs supporting this mechanism, an application can use either the default resolver or one supplied by a configured provider. This reinforces the principle: `InetAddress`'s contract is to obtain addresses or report failure to resolve; how results are produced can vary by environment.
 
-## 5. Cách xây dựng thí nghiệm có thể kiểm chứng
+## 5. How to Build a Verifiable Experiment
 
-**Bước 1 — Chỉ rõ câu hỏi.** Ví dụ: “Trong cùng tiến trình JVM và cùng môi trường mạng, thời gian của `getAllByName("service.example")` thay đổi thế nào sau lần gọi đầu?” Câu hỏi này chỉ yêu cầu đo thời gian API, không giả định có DNS trên mạng.
+**Step 1 — State the exact question.** For example: "Within the same JVM process and same network environment, how does the duration of `getAllByName("service.example")` change after the first call?" This question only asks to measure API duration without assuming network DNS traffic.
 
-**Bước 2 — Chọn các nhóm đầu vào có ý nghĩa.** Dùng địa chỉ literal (`127.0.0.1`), tên cục bộ (`localhost`), và một tên do bạn kiểm soát trong môi trường thử nghiệm. Nếu dùng tên dự kiến không tồn tại, đánh dấu đó chỉ là kỳ vọng, không xem thất bại là bảo đảm. Tránh phụ thuộc vào việc một trang web công khai phải trả về IP cố định.
+**Step 2 — Pick meaningful input groups.** Use a literal address (`127.0.0.1`), a local name (`localhost`), and a name you control in a test environment. If using a name expected not to exist, mark that as an expectation rather than treating failure as guaranteed. Avoid relying on a public website returning fixed IPs.
 
-**Bước 3 — Ghi bối cảnh.** Lưu phiên bản JDK đang chạy, máy/hệ điều hành, cấu hình hosts, resolver và những thay đổi liên quan đến cache/TTL đã chủ động thiết lập. Chạy nhiều lượt, ghi kết quả từng lượt; nếu phân tích hiệu năng thì dùng phân bố và các phân vị thay vì một phép đo đơn lẻ.
+**Step 3 — Record the context.** Save the running JDK version, machine/OS, hosts configuration, resolver, and any cache/TTL changes actively set. Run multiple iterations and log each iteration; for performance analysis, use distributions and percentiles rather than a single measurement.
 
-**Bước 4 — Phân biệt bằng chứng.**
+**Step 4 — Distinguish types of evidence.**
 
-| Cần chứng minh | Dữ liệu tối thiểu cần có |
+| What to prove | Minimum data required |
 | --- | --- |
-| Lời gọi API mất bao lâu | Khoảng `nanoTime()` và đầu vào, cùng kết quả hoặc ngoại lệ |
-| Kết quả lặp lại trong JVM | Log nhiều lượt trong cùng tiến trình và bối cảnh cấu hình |
-| Có truy vấn DNS phát sinh thực sự | Bản ghi truy vấn tại DNS server bạn kiểm soát hoặc thu thập lưu lượng mạng có thể đối chiếu; chỉ log Java là chưa đủ |
-| Truy vấn đi qua tầng cache nào | Thông tin quan sát/cấu hình của từng tầng resolver/cache, với giới hạn đo được nêu rõ |
+| How long the API call took | `nanoTime()` interval and input, plus result or exception |
+| Repeated behavior inside the JVM | Logs across multiple iterations in the same process and configuration context |
+| Whether actual DNS queries occurred | Query logs on a DNS server you control or network packet capture to correlate; Java logs alone are insufficient |
+| Which cache layer answered the query | Configuration/observation data from each resolver/cache layer, with stated measurement limits |
 
-**Bước 5 — Viết kết luận theo bằng chứng.** Một kết luận tốt sẽ là: “Lần 2 và 3 của `getAllByName` nhanh hơn lần 1 trong lần chạy này; cache là một giả thuyết cần xác minh thêm.” Một kết luận không có cơ sở là: “Lần 1 gửi DNS, lần 2 không gửi DNS” nếu chỉ có số mili giây từ chương trình Java.
+**Step 5 — Write conclusions bounded by evidence.** A sound conclusion is: "Attempts 2 and 3 of `getAllByName` were faster than attempt 1 in this run; caching is a hypothesis to verify further." An unsupported conclusion is: "Attempt 1 sent DNS, attempt 2 did not send DNS" given only millisecond timings from a Java program.
 
-## 6. Bài tập phân tích kết quả
+## 6. Result Analysis Exercise
 
-Xét ba tình huống giả định sau, mỗi tình huống chạy trong cùng một JVM:
+Consider three hypothetical scenarios, each run within the same JVM:
 
-| Quan sát | Cách diễn giải có căn cứ | Điều cần kiểm chứng thêm |
+| Observation | Evidence-based interpretation | What needs further verification |
 | --- | --- | --- |
-| `localhost` trả kết quả sau 0,08 ms | Có địa chỉ được trả về rất nhanh | Tên được xử lý qua hosts, cache hay resolver nào? |
-| `api.example` lần đầu 40 ms, lần sau 0,15 ms | Thời gian API giảm giữa hai lượt | Cache ở tầng nào, hay còn nguyên nhân khác? |
-| `missing-host.invalid` ném `UnknownHostException` sau 0,12 ms | Lời gọi không trả về địa chỉ và mất 0,12 ms | Lỗi đến từ cấu hình, cache thất bại, provider hay DNS? |
+| `localhost` returns a result in 0.08 ms | Addresses were returned very quickly | Was the name handled via hosts, cache, or which resolver? |
+| `api.example` takes 40 ms first time, 0.15 ms next time | API duration dropped between the two runs | Which layer cached it, or is there another cause? |
+| `missing-host.invalid` throws `UnknownHostException` after 0.12 ms | Call returned no addresses and took 0.12 ms | Did the failure come from config, negative cache, provider, or DNS? |
 
-Các số ở bảng **chỉ là dữ liệu minh họa**, không phải chuẩn hiệu năng hay kết quả cố định của Java 18. Hãy sửa chương trình để ghi thêm thời gian chạy theo đồng hồ thực (`Instant.now()`) **ngoài khoảng đo**, rồi so sánh các lần chạy ở thời điểm khác nhau. `Instant` giúp đối chiếu log với hệ thống bên ngoài; `nanoTime` tiếp tục dùng để tính thời gian đã trôi qua.
+Numbers in the table are **illustrative data only**, not performance benchmarks or fixed Java 18 outcomes. Modify the program to also log wall-clock timestamps (`Instant.now()`) **outside the measured interval**, then compare runs at different times. `Instant` helps correlate logs with external systems; `nanoTime` continues to be used for elapsed duration.
 
-## 7. Ghi nhớ khi ứng dụng thực tế
+## 7. Takeaways for Practical Application
 
-1. `InetAddress.getAllByName` diễn đạt yêu cầu lấy địa chỉ của tên, **không** cam kết một lần gọi tương ứng một truy vấn DNS.
-2. `UnknownHostException` nói rằng thao tác không xác định được địa chỉ theo cơ chế hiện hành; riêng ngoại lệ không tiết lộ chắc chắn mã phản hồi DNS hoặc sự tồn tại của gói tin.
-3. `System.nanoTime()` đo thời gian lời gọi phía Java, bao gồm các tầng mà nó phải chờ; nó không tự tách thời gian xử lý DNS trên mạng.
-4. Các yếu tố như literal IP, hosts, cache dương/âm, resolver hệ điều hành và `InetAddressResolverProvider` có thể thay đổi hành vi giữa các máy và các lần gọi.
-5. Khi cần phát biểu về lưu lượng DNS, phải bổ sung bằng chứng quan sát DNS hoặc mạng; khi cần phát biểu về hiệu năng, phải đo lặp lại trong môi trường được ghi nhận rõ ràng.
+1. `InetAddress.getAllByName` expresses a request to retrieve addresses for a name; it does **not** promise one call equals one DNS query.
+2. `UnknownHostException` states that the operation could not determine an address under the active mechanism; the exception alone does not reveal the exact DNS response code or whether packets were sent.
+3. `System.nanoTime()` measures Java-side call duration, including layers it had to wait on; it does not isolate network DNS processing time on its own.
+4. Factors such as IP literals, hosts, positive/negative caches, OS resolver, and `InetAddressResolverProvider` can alter behavior across machines and calls.
+5. To make claims about DNS traffic, add DNS or network observation evidence; to make claims about performance, measure repeatedly in a clearly documented environment.
 
-Những nguyên tắc này giúp kiểm chứng **hợp đồng API và hành vi quan sát được** trên JDK hiện đại mà không phụ thuộc vào các chi tiết nội bộ, cấu hình cũ hoặc một giả định không được API bảo đảm.
+These principles help verify **API contracts and observable behavior** on modern JDKs without relying on internal details, legacy configuration, or assumptions not guaranteed by the API.

@@ -1,143 +1,143 @@
-# Tách chi phí tìm metadata, kiểm tra quyền, tạo adapter và thực thi đích khi đánh giá hiệu năng
+# Separating Metadata Lookup, Access Checks, Adapter Creation, and Target Execution in Performance Evaluation
 
-## 1. Vì sao cần tách các loại chi phí?
+## 1. Why separate these cost categories?
 
-Trong chương **Reflection và hiệu năng** của module `JAVA_VERSION_JAVA18`, mục tiêu không chỉ là biết `Method.invoke()` nhanh hay chậm. Khi một thư viện dùng Reflection API hoặc `MethodHandle` để gọi phương thức, tổng thời gian quan sát được có thể bao gồm nhiều công việc khác nhau:
+In the **Reflection and Performance** chapter of module `JAVA_VERSION_JAVA18`, the goal is not merely knowing whether `Method.invoke()` is fast or slow. When a library uses the Reflection API or `MethodHandle` to invoke a method, total observed time can include several distinct operations:
 
-- **Tìm metadata**: xác định `Class`, `Method`, `Field` hoặc `Constructor` ứng với tên và chữ ký cần dùng.
-- **Xác nhận quyền truy cập**: kiểm tra caller có thể thực hiện thao tác hay không, hoặc thử bật truy cập sâu trong phạm vi JPMS cho phép.
-- **Chuẩn bị adapter**: tạo và điều chỉnh `MethodHandle`, bind receiver, chuyển đổi kiểu tham số/trả về, hay tạo đối tượng gọi trung gian phù hợp với framework.
-- **Thực thi đích**: thực hiện lời gọi thực tế, bao gồm dispatch, đóng/mở hộp giá trị, chuyển đổi đối số và chính logic của phương thức đích.
+- **Metadata lookup**: resolving the `Class`, `Method`, `Field`, or `Constructor` matching the required name and signature.
+- **Access verification**: checking whether the caller can perform the operation, or attempting to enable deep access within JPMS rules.
+- **Adapter preparation**: creating and adapting a `MethodHandle`, binding a receiver, converting parameter/return types, or creating intermediate invocation objects needed by the framework.
+- **Target execution**: performing the actual call, including dispatch, boxing/unboxing, argument conversions, and the target method's own logic.
 
-Nếu đưa tất cả vào một vòng lặp đo thời gian, kết quả không cho biết chi phí đến từ đâu. Đặc biệt, một phương thức được gọi hàng triệu lần qua adapter tái sử dụng có đặc điểm khác hẳn một phương thức chỉ gọi một lần nhưng phải tra cứu và chuẩn bị từ đầu.
+Putting everything into a single timing loop hides where the cost actually comes from. In particular, a method called millions of times via a reused adapter behaves completely differently from a method called once after full lookup and setup.
 
-Java 18 giới thiệu **JEP 416 — Reimplement Core Reflection with Method Handles**: phần triển khai nội bộ của các API reflection cốt lõi được xây dựng trên method handles. Thay đổi này không đồng nghĩa mọi phép gọi reflection và method handle có chi phí bằng nhau, cũng không bảo đảm một cách gọi luôn thắng trên mọi phiên bản JDK. Đối tượng `Method`, `MethodHandle`, điểm gọi, cách giữ tham chiếu, tối ưu JIT và công việc đích vẫn quyết định kết quả thực tế.
+Java 18 introduced **JEP 416 — Reimplement Core Reflection with Method Handles**: the internal implementation of core reflection APIs is built on method handles. This change does not mean every reflection call and every method handle call cost the same, nor does it guarantee one approach always wins across all JDK versions. The `Method` object, `MethodHandle`, call site, reference storage, JIT optimizations, and target work still determine real outcomes.
 
-> Phạm vi kiến thức: các API `java.lang.reflect`, `java.lang.invoke`, module access và quy trình benchmark dưới đây vẫn được áp dụng trên các JDK hiện đại. Không sử dụng API nội bộ, cơ chế reflection cũ đã bị thay thế, hoặc số liệu benchmark từ JDK đời trước làm kết luận cho phiên bản hiện tại.
+> Scope of knowledge: the `java.lang.reflect`, `java.lang.invoke`, module access APIs, and benchmarking workflow below remain applicable on modern JDKs. Do not use internal APIs, replaced legacy reflection mechanisms, or benchmark numbers from older JDKs as conclusions for current versions.
 
-## 2. Sơ đồ vòng đời của một lời gọi động
+## 2. Lifecycle diagram of a dynamic invocation
 
 ```text
-       Một lần khi khởi tạo                      Mỗi lần xử lý yêu cầu
-┌──────────────────────────────┐          ┌──────────────────────────────┐
-│ 1. Tìm metadata              │          │ 4. Thực thi đích             │
-│    getMethod / getField      │          │    Method.invoke()           │
-│    phân giải chữ ký          │          │    MethodHandle.invokeExact()│
-├──────────────────────────────┤          │    kiểm tra/chuyển đổi cần có │
-│ 2. Kiểm tra/cấu hình quyền   │          │    chạy logic ứng dụng       │
-│    canAccess                 │          └──────────────────────────────┘
-│    trySetAccessible (nếu cần)│                       ▲
-├──────────────────────────────┤                       │
-│ 3. Tạo/cấu hình adapter      │                       │ dùng lại
-│    unreflect / findVirtual   │                       │
-│    asType / bindTo           │───────────────────────┘
-└──────────────────────────────┘
+          Once during initialization                Per request execution
+┌──────────────────────────────────────┐    ┌──────────────────────────────────┐
+│ 1. Metadata lookup                   │    │ 4. Target execution              │
+│    getMethod / getField              │    │    Method.invoke()               │
+│    signature resolution              │    │    MethodHandle.invokeExact()    │
+├──────────────────────────────────────┤    │    required checks/conversions   │
+│ 2. Access check / setup              │    │    application logic runs        │
+│    canAccess                         │    └──────────────────────────────────┘
+│    trySetAccessible (if needed)      │                     ▲
+├──────────────────────────────────────┤                     │ reused
+│ 3. Adapter creation / setup          │                     │
+│    unreflect / findVirtual           │                     │
+│    asType / bindTo                   │─────────────────────┘
+└──────────────────────────────────────┘
 ```
 
-Một pipeline tối ưu thường chuẩn bị dữ liệu một lần khi cấu hình mapping, sau đó **tái sử dụng** đối tượng `Method` hoặc `MethodHandle` đã được kiểm tra. Nhưng không phải mọi hệ thống đều có vòng đời như vậy: framework quét lớp lúc khởi động cần đo **thời gian khởi tạo**, trong khi bộ chuyển đổi dữ liệu xử lý hàng triệu bản ghi cần đo **throughput và độ trễ thực thi lặp lại**.
+A well-optimized pipeline typically prepares metadata once while configuring mappings, then **reuses** the checked `Method` or `MethodHandle`. However, not every system follows that lifecycle: a framework scanning classes at startup needs to measure **initialization time**, whereas a data-mapping pipeline processing millions of records needs to measure **repeated-execution throughput and latency**.
 
-Bốn phần ở sơ đồ là **nhóm công việc để thiết kế phép đo**, không phải bốn thao tác nội bộ cố định mà mọi JDK luôn thực hiện theo thứ tự ấy. Chẳng hạn `Method.invoke()` có thể thực hiện kiểm tra truy cập trong chính đường gọi; không thể đo `canAccess()` bên ngoài rồi khẳng định đã tách chính xác thời gian kiểm tra nội bộ bằng phép trừ.
+The four blocks in the diagram represent **work categories for designing measurements**, not four rigid internal operations that every JDK always executes in that exact order. For instance, `Method.invoke()` can perform access checks inside the invocation path itself; you cannot measure `canAccess()` externally and claim you isolated internal check time by subtraction.
 
-## 3. Nhận diện từng giai đoạn
+## 3. Identifying each stage
 
-| Giai đoạn | Ví dụ API | Khi thường phát sinh | Cần phân biệt |
+| Stage | Example APIs | When it typically occurs | What to distinguish |
 |---|---|---|---|
-| Tìm metadata | `Class.getMethod()`, `getDeclaredMethod()`, `getDeclaredFields()` | Khởi tạo mapping hoặc mỗi lần gọi nếu thiết kế không cache | Tìm theo tên/chữ ký khác với liệt kê và lọc hàng loạt |
-| Kiểm tra/cấu hình quyền | `canAccess(receiver)`, `trySetAccessible()` | Khởi tạo hoặc tại điểm gọi, tùy cách sử dụng | Kiểm tra quyền và **thay đổi trạng thái access override** là hai việc khác nhau |
-| Tạo adapter | `Lookup.unreflect()`, `findVirtual()`, `MethodHandle.asType()`, `bindTo()` | Khởi tạo, hoặc lặp lại nếu không giữ adapter | Tạo mới, chuyển kiểu và bind receiver có thể khác chi phí |
-| Gọi đích | `Method.invoke()`, `MethodHandle.invokeExact()`, mã Java thông thường | Mỗi lần xử lý | Kết quả gồm overhead gọi **và** công việc của target |
-| Chuyển đổi dữ liệu | Boxing/unboxing, cast, spread/collect arguments | Có thể ở mỗi lần gọi | Thường dễ bị gộp nhầm vào “overhead reflection” |
+| Metadata lookup | `Class.getMethod()`, `getDeclaredMethod()`, `getDeclaredFields()` | Mapping initialization, or every call in an uncached design | Lookup by name/signature differs from bulk listing and filtering |
+| Access check/config | `canAccess(receiver)`, `trySetAccessible()` | Initialization or at call site, depending on usage | Checking permission and **mutating access-override state** are two different actions |
+| Adapter creation | `Lookup.unreflect()`, `findVirtual()`, `MethodHandle.asType()`, `bindTo()` | Initialization, or repeatedly if the adapter is not retained | Fresh creation, type adaptation, and receiver binding have distinct costs |
+| Target call | `Method.invoke()`, `MethodHandle.invokeExact()`, normal Java code | Each operation | Timing includes call overhead **and** target execution |
+| Data conversion | Boxing/unboxing, casts, spreading/collecting arguments | Potentially per call | Often mistakenly lumped into "reflection overhead" |
 
-Một `Method` đã được tìm và cache có thể vẫn phải áp dụng quy tắc kiểm tra quyền khi được gọi. `setAccessible(true)` và `trySetAccessible()` không phải mẹo tăng tốc dùng được cho mọi thành viên: chúng thay trạng thái truy cập với giới hạn do ngôn ngữ Java và hệ thống module áp đặt. Bật truy cập sâu không hợp lệ có thể bị từ chối; lựa chọn API công khai hoặc module `opens` thích hợp phải dựa trên nhu cầu thiết kế, không chỉ trên số benchmark.
+A cached `Method` may still enforce access rules when invoked. `setAccessible(true)` and `trySetAccessible()` are not universal speed tricks: they change accessibility state within limits imposed by the Java language and module system. Enabling deep access without permission can be rejected; choosing public APIs or appropriate module `opens` must be driven by design needs, not benchmark numbers alone.
 
-### 3.1. Tìm metadata
+### 3.1. Metadata lookup
 
-Một ví dụ về **tìm theo chữ ký cụ thể**:
+An example of **lookup by exact signature**:
 
 ```java
 Method method = Report.class.getMethod("score", long.class);
 ```
 
-Khác với công việc **quét và chọn**:
+This differs from **scanning and filtering**:
 
 ```java
 for (Method candidate : Report.class.getDeclaredMethods()) {
     if (candidate.getName().equals("score")) {
-        // Còn phải đối chiếu parameter types và điều kiện khác.
+        // Still need to match parameter types and other criteria.
     }
 }
 ```
 
-Hai hoạt động có cùng đích cuối nhưng khối lượng xử lý khác nhau. Khi benchmark, phải ghi rõ có tìm theo tên/chữ ký, duyệt toàn bộ tập metadata, đọc annotation, chuẩn hóa tên hay xây bảng ánh xạ hay không.
+Both achieve the same final selection with different processing work. When benchmarking, explicitly state whether you look up by name/signature, iterate over all metadata, read annotations, normalize names, or build mapping tables.
 
-Không suy ra rằng `Class.getMethod(...)` luôn truy xuất một cache “miễn phí”: hành vi và cách cache nội bộ không phải hợp đồng về chi phí không đổi giữa các bản JDK.
+Do not assume `Class.getMethod(...)` always hits a "free" cache: internal caching behavior is not a constant-cost contract across JDK releases.
 
-### 3.2. Kiểm tra quyền truy cập
+### 3.2. Access checks
 
 ```java
 Method method = Report.class.getMethod("score", long.class);
 boolean accessibleNow = method.canAccess(new Report());
 ```
 
-`canAccess(...)` chỉ trả lời **caller hiện tại có thể truy cập thành viên trong trạng thái hiện tại không**. Nó không gọi phương thức đích và không cung cấp con số đại diện đầy đủ cho mọi kiểm tra bên trong `invoke(...)`.
+`canAccess(...)` only answers **whether the current caller can access the member in its current state**. It does not invoke the target method and does not provide an exact proxy for every check inside `invoke(...)`.
 
 ```java
 Method privateMethod = Report.class.getDeclaredMethod("internalScore");
 boolean enabled = privateMethod.trySetAccessible();
 if (!enabled) {
-    // Chọn API công khai hoặc cấu hình module hợp lệ.
+    // Use public API or valid module configuration.
 }
 ```
 
-Với `trySetAccessible()`, kết quả lần đầu có thể khác phép gọi lặp lại sau khi đã bật cờ. Benchmark gọi liên tục trên cùng một `Method` có thể chủ yếu đo **trạng thái đã được bật**, không đo thao tác khởi tạo ban đầu. Hãy tách phép đo một lần theo lifecycle và phép đo lặp cho lookup/hot path.
+With `trySetAccessible()`, the first call can behave differently from repeated calls after the flag is already enabled. A benchmark calling it repeatedly on the same `Method` may mainly measure **reading an already-enabled state**, not initial setup. Separate one-time lifecycle setup from repeated lookup/hot-path measurements.
 
-### 3.3. Tạo adapter
+### 3.3. Adapter creation
 
-`MethodHandle` biểu diễn một lời gọi có kiểu phương thức rõ ràng. Có thể tìm handle bằng `MethodHandles.Lookup.findVirtual(...)`, hoặc chuyển một `Method` đã có bằng `Lookup.unreflect(...)` trong phạm vi quyền truy cập hợp lệ:
+`MethodHandle` represents an invocation with an explicit method type. You can look up a handle via `MethodHandles.Lookup.findVirtual(...)`, or adapt an existing `Method` via `Lookup.unreflect(...)` within valid access permissions:
 
 ```java
 Method method = Report.class.getMethod("score", long.class);
 
 MethodHandle exact = MethodHandles.lookup().unreflect(method);
-// Kiểu MethodHandle: (Report, long)long
+// MethodHandle type: (Report, long)long
 
 MethodType genericType = MethodType.methodType(
         Object.class, Object.class, Object.class);
 
 MethodHandle adapter = exact.asType(genericType);
-// Kiểu adapter: (Object, Object)Object
+// Adapter type: (Object, Object)Object
 ```
 
-Trong `adapter`, phép gọi có thể cần cast receiver từ `Object` về `Report`, unbox `Long` thành `long` và box kết quả `long` thành `Long`. Đây là các chi phí khác với tìm metadata. Bước `asType(...)` có thể tạo hoặc tái sử dụng adapter tùy thực thi; không được mặc định mỗi lần gọi luôn tạo một đối tượng mới.
+In `adapter`, each call may cast the receiver from `Object` to `Report`, unbox `Long` to `long`, and box the `long` return value into `Long`. These are distinct costs from metadata lookup. `asType(...)` may create or reuse adapters depending on the implementation; do not assume every call allocates a new object.
 
-Một adapter không cùng kiểu tham số với kiểu đích còn có thể thay đổi đường tối ưu hóa của JIT. Khi so sánh adapter `(Object,Object)Object` với lời gọi trực tiếp `(Report,long)long`, phải ghi rõ sự khác nhau về boxing và cast, thay vì quy toàn bộ chênh lệch cho “reflection”.
+An adapter whose parameter types differ from the target signature can also alter JIT optimization paths. When comparing an `(Object,Object)Object` adapter against a direct `(Report,long)long` call, explicitly note boxing and casting differences rather than attributing the entire gap to "reflection."
 
-### 3.4. Thực thi đích
+### 3.4. Target execution
 
 ```java
 long value = 42L;
 
-// Gọi Java thông thường.
+// Normal Java call.
 long a = report.score(value);
 
-// Reflection đã cache Method.
+// Cached Method reflection.
 long b = (Long) method.invoke(report, value);
 
-// MethodHandle có kiểu chính xác.
+// Exactly typed MethodHandle.
 long c = (long) exact.invokeExact(report, value);
 
-// Adapter Object -> Object.
+// Object -> Object adapter.
 Object d = adapter.invokeExact(
         (Object) report, (Object) Long.valueOf(value));
 ```
 
-Các biến `report`, `method`, `exact` và `adapter` được khởi tạo như ví dụ phía trên. `Method.invoke(...)` nhận đối số theo varargs `Object...`, có thể kéo theo boxing và mảng đối số trong những tình huống nhất định; các tối ưu JIT có thể thay đổi chi phí thực tế. `invokeExact(...)` yêu cầu kiểu tại điểm gọi khớp chính xác `MethodType`; kiểu trả về ở biểu thức và các phép cast tường minh cũng quan trọng.
+`report`, `method`, `exact`, and `adapter` are initialized as in the snippet above. `Method.invoke(...)` accepts varargs `Object...`, which can involve boxing and argument arrays in certain cases; JIT optimizations can change actual runtime cost. `invokeExact(...)` requires the call-site types to match `MethodType` exactly; the expression's return type and explicit casts matter.
 
-Lời gọi trong benchmark có thể nhanh hơn hoặc chậm hơn một hướng khác tùy target, mức tối ưu, kiểu dữ liệu và việc inlining có xảy ra hay không.
+One invocation form in a benchmark can run faster or slower than another depending on the target, optimization tier, data types, and whether inlining occurs.
 
-## 4. Ví dụ tự chứa về cách đặt ranh giới đo
+## 4. Self-contained example showing measurement boundaries
 
-Đoạn mã sau minh họa **phân chia trách nhiệm** giữa phần khởi tạo và phần gọi. Nó không phải một benchmark thống kê; mục tiêu là nhìn thấy rõ những thao tác nào cần chuyển ra khỏi hot path.
+The code below illustrates **separating responsibilities** between initialization and invocation. It is not a statistical benchmark; the goal is to make visible which operations should be moved off the hot path.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -157,21 +157,21 @@ public final class CachedInvocation {
     private final MethodHandle generic;
 
     public CachedInvocation() throws ReflectiveOperationException {
-        // Giai đoạn 1: tìm metadata.
+        // Stage 1: metadata lookup.
         reflected = Report.class.getMethod("score", long.class);
 
-        // Giai đoạn 2: điều kiện truy cập ở thời điểm chuẩn bị.
+        // Stage 2: access condition at preparation time.
         if (!reflected.canAccess(new Report())) {
             throw new IllegalAccessException("score is not accessible");
         }
 
-        // Giai đoạn 3: tạo và cache các dạng lời gọi.
+        // Stage 3: create and cache invocation forms.
         exact = MethodHandles.lookup().unreflect(reflected);
         generic = exact.asType(MethodType.methodType(
                 Object.class, Object.class, Object.class));
     }
 
-    // Giai đoạn 4: không lặp lại lookup hay tạo adapter.
+    // Stage 4: no repeated lookup or adapter creation.
     public long invokeByMethod(Report target, long input)
             throws ReflectiveOperationException {
         return (Long) reflected.invoke(target, input);
@@ -199,7 +199,7 @@ public final class CachedInvocation {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 162
@@ -207,15 +207,15 @@ Kết quả mong đợi:
 162
 ```
 
-Ở đây `canAccess(new Report())` hợp lệ vì `score` là phương thức instance công khai của lớp công khai, cùng môi trường truy cập phù hợp. Đối với member không công khai hoặc package trong named module, việc chuẩn bị có thể thất bại do quy tắc quyền truy cập; không được giả định `trySetAccessible()` luôn thành công.
+Here `canAccess(new Report())` succeeds because `score` is a public instance method on a public class in a compatible access environment. For non-public members or packages in named modules, preparation can fail due to access rules; do not assume `trySetAccessible()` always succeeds.
 
-Lớp ví dụ cũng cho thấy **tái sử dụng không đồng nghĩa cùng overhead gọi**. Dù cả `Method` và `MethodHandle` đều được cache, dạng đối số của `Method.invoke(...)` khác kiểu chính xác của `invokeExact(...)`. Hãy đo đường gọi đúng với cách sử dụng trong sản phẩm.
+The example also shows that **reuse does not imply identical invocation overhead**. Although both `Method` and `MethodHandle` are cached, the argument shape of `Method.invoke(...)` differs from the exact signature of `invokeExact(...)`. Measure the invocation path matching how your product actually uses it.
 
-## 5. Thiết kế benchmark JMH tách pha
+## 5. Designing a phase-separated JMH benchmark
 
-Một phép đo nghiêm túc thường dùng **JMH (Java Microbenchmark Harness)** để xử lý warmup, fork, trạng thái benchmark và tiêu thụ kết quả. JMH là công cụ benchmark riêng, **không phải API có sẵn trong JDK**; dự án cần khai báo `jmh-core` và annotation processor `jmh-generator-annprocess` với các phiên bản tương thích.
+Serious measurements typically use **JMH (Java Microbenchmark Harness)** to handle warmup, forks, benchmark state, and result consumption. JMH is a standalone benchmarking library, **not a built-in JDK API**; your project must declare compatible `jmh-core` and `jmh-generator-annprocess` annotation-processor dependencies.
 
-Ví dụ benchmark sau dùng các API Java hiện đại; giả định các dependency JMH đã được cài vào một dự án riêng. Đây là một *thiết kế đo để chạy thử và điều chỉnh theo môi trường thực tế*, không phải con số đo sẵn.
+The benchmark example below uses modern Java APIs and assumes JMH dependencies are configured in a separate project. It is a *measurement design to run and tune for your real environment*, not pre-measured numbers.
 
 ```java
 package demo;
@@ -270,26 +270,26 @@ public class ReflectionPhasesBenchmark {
                 Object.class, Object.class, Object.class));
     }
 
-    // 1. Tìm metadata: không thực thi target.
+    // 1. Metadata lookup: does not execute target.
     @Benchmark
     public Method lookupMetadata() throws NoSuchMethodException {
         return Report.class.getMethod("score", long.class);
     }
 
-    // 2. Kiểm tra quyền tường minh, không thực thi target.
+    // 2. Explicit access check, does not execute target.
     @Benchmark
     public boolean checkAccess() {
         return cachedMethod.canAccess(report);
     }
 
-    // 3a. Chuẩn bị handle từ Method đã được tìm.
+    // 3a. Prepare handle from an already-located Method.
     @Benchmark
     public MethodHandle unreflectCachedMethod()
             throws IllegalAccessException {
         return MethodHandles.lookup().unreflect(cachedMethod);
     }
 
-    // 3b. Thử tạo / tái sử dụng adapter cho kiểu tổng quát.
+    // 3b. Attempt to create / reuse an adapter for a generic type.
     @Benchmark
     public MethodHandle adaptCachedHandle() {
         MethodType type = MethodType.methodType(
@@ -297,34 +297,34 @@ public class ReflectionPhasesBenchmark {
         return cachedExact.asType(type);
     }
 
-    // 4a. Baseline với lời gọi Java thông thường.
+    // 4a. Baseline with a normal Java call.
     @Benchmark
     public long directCall() {
         return report.score(input);
     }
 
-    // 4b. Hot path dùng Method đã cache.
+    // 4b. Hot path using cached Method.
     @Benchmark
     public long cachedReflectionCall()
             throws ReflectiveOperationException {
         return (Long) cachedMethod.invoke(report, input);
     }
 
-    // 4c. Hot path dùng MethodHandle có kiểu chính xác.
+    // 4c. Hot path using exactly typed MethodHandle.
     @Benchmark
     public long cachedExactHandleCall() throws Throwable {
         return (long) cachedExact.invokeExact(report, input);
     }
 
-    // 4d. Hot path dùng adapter dạng Object.
+    // 4d. Hot path using Object-based adapter.
     @Benchmark
     public Object cachedGenericHandleCall() throws Throwable {
         return (Object) cachedGeneric.invokeExact(
                 (Object) report, (Object) Long.valueOf(input));
     }
 
-    // Cố ý gộp lookup + invocation để thấy hệ quả của
-    // thiết kế tìm metadata trên từng request.
+    // Intentionally combines lookup + invocation to show the effect of
+    // resolving metadata on every request.
     @Benchmark
     public long lookupAndCall() throws ReflectiveOperationException {
         Method method = Report.class.getMethod("score", long.class);
@@ -333,160 +333,160 @@ public class ReflectionPhasesBenchmark {
 }
 ```
 
-### Đọc các phương pháp trong benchmark
+### Interpreting the benchmark methods
 
-| Phương pháp | Nội dung chủ yếu được đo | Không nên kết luận |
+| Method | What is primarily measured | What not to conclude |
 |---|---|---|
-| `lookupMetadata` | Tra cứu metadata theo tên và chữ ký | Không phải toàn bộ chi phí khởi động framework quét annotation |
-| `checkAccess` | Lời gọi `canAccess` trên một member public đã cache | Không đo chính xác thời gian kiểm tra nội bộ trong mọi lần `invoke` |
-| `unreflectCachedMethod` | Chuyển `Method` có sẵn sang handle hợp lệ | Không bao gồm tìm metadata ban đầu |
-| `adaptCachedHandle` | Gọi `asType` cho một kiểu yêu cầu đã xác định | Không chắc đại diện cho lần tạo adapter đầu tiên; runtime có thể cache kết quả |
-| `directCall` | Baseline với đường gọi thông thường và target | JIT có thể inline target |
-| `cachedReflectionCall` | `Method.invoke` trên metadata đã cache, có boxing/kiểm tra cần thiết | Không phải overhead “thuần reflection” độc lập target |
-| `cachedExactHandleCall` | `invokeExact` trên handle đã cache | Không bảo đảm nhanh hơn reflection ở mọi JDK |
-| `cachedGenericHandleCall` | Adapter với chuyển đổi `Object` và boxing | Không so sánh đồng dạng kiểu với `directCall` |
-| `lookupAndCall` | Thiết kế lookup + gọi ở từng operation | Không phải chi phí hot path của ứng dụng đã cache `Method` |
+| `lookupMetadata` | Metadata lookup by name and signature | Not the full cost of framework annotation scanning at startup |
+| `checkAccess` | `canAccess` call on a cached public member | Does not measure exact internal check time inside every `invoke` |
+| `unreflectCachedMethod` | Converting an existing `Method` into a valid handle | Excludes initial metadata lookup |
+| `adaptCachedHandle` | Calling `asType` for a specific target type | May not represent first-time adapter creation; runtime may cache results |
+| `directCall` | Baseline normal invocation and target | JIT may inline the target |
+| `cachedReflectionCall` | `Method.invoke` on cached metadata, including necessary boxing/checks | Not a target-independent "pure reflection overhead" |
+| `cachedExactHandleCall` | `invokeExact` on a cached handle | Not guaranteed faster than reflection on every JDK |
+| `cachedGenericHandleCall` | Adapter with `Object` conversions and boxing | Not type-comparable to `directCall` |
+| `lookupAndCall` | Lookup + call design per operation | Not the hot-path cost of an application that caches `Method` |
 
-**Một phép đo không nhất thiết đại diện cho một “chi phí thuần”.** Chẳng hạn kết quả `cachedReflectionCall` gồm phương thức đích, truyền đối số, xử lý kiểu và chi phí của cơ chế gọi. Nếu lấy thời gian này trừ `directCall`, phần chênh lệch chỉ là **một quan sát trong điều kiện benchmark**; nó không phải hằng số “overhead reflection” có thể đem áp dụng mọi nơi. Hai đường gọi có thể được JIT tối ưu hóa khác nhau, bao gồm inlining, escape analysis và loại bỏ allocation.
+**A single measurement does not necessarily represent a "pure cost."** For example, `cachedReflectionCall` includes the target method, argument passing, type handling, and invocation mechanism cost. Subtracting `directCall` yields only **an observation under the benchmark conditions**; it is not a universal "reflection overhead" constant applicable everywhere. Two call paths can be optimized differently by the JIT, including inlining, escape analysis, and allocation elimination.
 
-`@State(Scope.Thread)` giúp mỗi luồng benchmark có trạng thái riêng, tránh benchmark đo nhầm tranh chấp đồng bộ giữa các luồng. Nếu thực tế dùng cache chung hoặc xử lý đồng thời, hãy thiết kế thêm trường hợp `Scope.Benchmark` và benchmark đa luồng tương ứng. Đừng tự suy luận khả năng mở rộng đa luồng chỉ từ benchmark đơn luồng.
+`@State(Scope.Thread)` gives each benchmark thread its own state, preventing the benchmark from accidentally measuring cross-thread contention. If production uses a shared cache or concurrent processing, add `Scope.Benchmark` cases and appropriate multi-threaded benchmarks. Do not extrapolate multi-threaded scalability from single-threaded benchmarks.
 
-### Kiểm tra quyền và adapter khi khởi tạo: đo riêng thời gian lạnh
+### Access checks and adapters at startup: measure cold time separately
 
-`checkAccess` trong JMH chỉ đo `canAccess` trên `Method` đã tồn tại; `adaptCachedHandle` có thể tận dụng adapter đã được tạo trong warmup hoặc bộ nhớ đệm nội bộ. Muốn đo **cold setup**, hãy làm một thí nghiệm khác:
+`checkAccess` in JMH only measures `canAccess` on an existing `Method`; `adaptCachedHandle` may hit adapters already created during warmup or internal caches. To measure **cold setup**, design a separate experiment:
 
-1. Khởi chạy JVM mới và ghi nhận thời gian chuẩn bị metadata, quyền truy cập và adapter ở **lần tạo đầu tiên**.
-2. Đo trên nhiều JVM fork độc lập, khống chế cùng JDK, module path, classpath và trạng thái cấu hình.
-3. Không trộn số liệu có class loading, initialization hoặc I/O vào nhãn “chỉ metadata lookup” nếu các phần đó chưa được đo riêng.
-4. Báo cáo riêng tổng thời gian cấu hình một bộ adapter thực tế, số thành viên xử lý, mức phân tán thời gian và cấu hình JVM.
-5. Với `trySetAccessible()`, phân biệt lần thử đầu tiên, trường hợp trả `false` và lần gọi lại sau khi thành công; không gom chúng thành một trường hợp “kiểm tra quyền” đồng nhất.
+1. Start a fresh JVM and record the time to prepare metadata, access checks, and adapters on **first creation**.
+2. Measure across multiple independent JVM forks, keeping JDK, module path, classpath, and configuration consistent.
+3. Do not mix class loading, initialization, or I/O under the label "metadata lookup only" unless measured separately.
+4. Report total time to configure a realistic set of adapters, number of members processed, dispersion across runs, and JVM configuration.
+5. For `trySetAccessible()`, distinguish the first attempt, cases returning `false`, and repeated calls after success; do not collapse them into one uniform "access check" number.
 
-Nếu dùng JMH cho one-shot setup, cần cấu hình phép đo hợp lý (ví dụ `Mode.SingleShotTime` và fork JVM mới) và ghi rõ thời điểm class loading/initialization. Trong nhiều dự án, đo **thời gian khởi tạo toàn bộ component** bằng dấu mốc ứng dụng/JFR, kết hợp profile các bước thành phần, hữu ích hơn cố đo một đối tượng adapter đơn lẻ ở mức nanosecond.
+If using JMH for one-shot setup, configure an appropriate mode (such as `Mode.SingleShotTime` and fresh JVM forks) and record class loading/initialization boundaries. In many projects, measuring **full component initialization time** via application milestones/JFR alongside profiling sub-steps is more useful than trying to isolate a single adapter object to the nanosecond.
 
-## 6. Cách diễn giải chi phí khởi tạo và chi phí lặp lại
+## 6. Interpreting setup cost versus repeated invocation cost
 
-Giả sử đường gọi A và B có các đại lượng:
+Suppose invocation paths A and B have:
 
-- `S_A`, `S_B`: tổng thời gian chuẩn bị metadata, quyền và adapter, **chỉ tính khi khởi tạo**.
-- `C_A`, `C_B`: chi phí trung bình của một lần gọi (bao gồm logic đích) khi hệ thống đã ở trạng thái ổn định.
-- `N`: số lần gọi sử dụng cùng một cấu hình.
+- `S_A`, `S_B`: total time to prepare metadata, access, and adapters, **incurred once at initialization**.
+- `C_A`, `C_B`: average cost per call (including target logic) once steady state is reached.
+- `N`: number of calls using the same configuration.
 
-Một mô hình dự toán đơn giản:
+A simple estimation model:
 
 ```text
 T_A(N) ≈ S_A + N × C_A
 T_B(N) ≈ S_B + N × C_B
 ```
 
-Nếu B tốn nhiều setup hơn (`S_B > S_A`) nhưng có chi phí gọi thấp hơn (`C_B < C_A`), số lần gọi để thu hồi chi phí chuẩn bị tăng thêm, theo mô hình tuyến tính, là:
+If B has higher setup cost (`S_B > S_A`) but lower per-call cost (`C_B < C_A`), the number of calls needed to recover the extra setup cost under this linear model is:
 
 ```text
 N > (S_B - S_A) / (C_A - C_B)
 ```
 
-Đây là **mô hình để ra quyết định**, không phải công thức tính chính xác CPU time của mọi ứng dụng. Warmup JIT, GC, phân bổ đối tượng, độ lệch giữa các request và contention khiến dữ liệu thực tế không luôn tuyến tính. Khi chọn giải pháp, cần báo cáo cả thời gian khởi động, throughput, latency (nhất là p95/p99) và allocation; một tối ưu giúp throughput tốt hơn có thể làm startup chậm hơn.
+This is a **decision model**, not an exact CPU-time formula for every application. JIT warmup, GC, object allocations, per-request variance, and contention make real behavior non-linear. When selecting a solution, report startup time, throughput, latency (especially p95/p99), and allocation; an optimization improving throughput can slow startup.
 
-### Ví dụ tính toán giả định
+### Hypothetical calculation example
 
-Giả sử **dữ liệu minh họa**, không phải số đo từ JDK:
+Assume **illustrative numbers**, not measurements from a JDK:
 
-| Phương án | Chuẩn bị một lần | Mỗi lần gọi ổn định |
+| Approach | One-time setup | Steady-state per call |
 |---|---:|---:|
-| A: reflection đã cache | 5 µs | 100 ns |
-| B: adapter kiểu cụ thể đã cache | 25 µs | 60 ns |
+| A: cached reflection | 5 µs | 100 ns |
+| B: cached typed adapter | 25 µs | 60 ns |
 
-Ở đây chi phí chuẩn bị thêm là 20 µs và tiết kiệm mỗi lần gọi là 40 ns. Theo mô hình đơn giản, điểm hòa vốn vào khoảng **500 lần gọi** (`20.000 / 40`). Nhưng nếu một adapter chỉ được dùng vài lần, đầu tư tạo adapter có thể không đáng; nếu dùng hàng triệu lần, hiệu năng hot path mới trở thành trọng tâm. Những con số giả định này không được dùng để khẳng định tốc độ thực tế của Reflection hay MethodHandle.
+Here the extra setup cost is 20 µs and per-call savings are 40 ns. Under the simple model, the break-even point is around **500 calls** (`20,000 / 40`). If an adapter is used only a few times, investing in adapter creation may not pay off; if called millions of times, hot-path performance becomes the priority. These hypothetical numbers must not be cited as real speeds for Reflection or MethodHandle.
 
-## 7. Các bẫy benchmark làm sai kết luận
+## 7. Benchmark traps that distort conclusions
 
-### 7.1. Đo lookup và call chung nhưng đặt tên “reflection invoke”
+### 7.1. Measuring lookup and call together under the label "reflection invoke"
 
 ```java
-// Trộn tìm metadata và thực thi:
+// Mixes metadata lookup and execution:
 Method m = Report.class.getMethod("score", long.class);
 return (Long) m.invoke(report, input);
 ```
 
-Nếu production chỉ tra cứu `Method` khi khởi tạo, benchmark trên đo quá nhiều công việc cho đường gọi thật. Ngược lại, nếu production đang tra cứu theo từng request, benchmark chỉ gọi `cachedMethod.invoke(...)` lại đánh giá thấp tổng chi phí.
+If production only resolves `Method` at startup, this benchmark measures too much work for the real call path. Conversely, if production resolves per request, a benchmark calling only `cachedMethod.invoke(...)` understates total cost.
 
-**Cách xử lý:** giữ ít nhất hai trường hợp riêng: **lookup + call** và **cached call**; sau đó đo lookup độc lập. Cùng logic đích, cùng đối số, cùng cấu hình quyền.
+**How to fix:** keep at least two separate cases: **lookup + call** and **cached call**; then measure lookup independently. Keep target logic, arguments, and access configuration identical.
 
-### 7.2. Dùng `System.nanoTime()` bao một lời gọi rồi kết luận
+### 7.2. Wrapping a single call with `System.nanoTime()` and drawing conclusions
 
-Độ phân giải đồng hồ, nhiễu lịch CPU, warmup JIT và các tối ưu hóa chạy cùng lúc có thể lớn hơn chênh lệch giữa hai cách gọi. Một kết quả đơn lẻ như “x ns” không đủ cơ sở để chọn kiến trúc.
+Clock resolution, CPU scheduling noise, JIT warmup, and concurrent optimizations can exceed the difference between two invocation paths. A single reading such as "x ns" is insufficient to choose an architecture.
 
-**Cách xử lý:** dùng harness có warmup/fork và báo phân tán số liệu. Với chức năng quan trọng, đo thêm tình huống end-to-end và phân tích profile thực tế.
+**How to fix:** use a harness with warmup/forks and report variance. For critical paths, also measure end-to-end scenarios and inspect real profiles.
 
-### 7.3. Target quá nhỏ hoặc bị tối ưu mất
+### 7.3. Target too small or optimized away
 
-Một target chỉ trả hằng số có thể bị JIT inline, constant-fold hoặc loại bỏ nếu kết quả không được quan sát. Tương tự, nếu chỉ benchmark `getMethod()` mà không dùng đối tượng trả về, compiler có thể tối ưu khác dự kiến.
+A target returning a constant can be inlined, constant-folded, or eliminated by the JIT if the result is unobserved. Similarly, benchmarking `getMethod()` without consuming its return value can trigger unexpected compiler optimizations.
 
-**Cách xử lý:** đưa giá trị thay đổi có kiểm soát vào target, trả kết quả từ `@Benchmark` hoặc đưa vào `Blackhole`, và giữ workload phản ánh công việc thật. Tuy vậy, một benchmark có target rất nhỏ vẫn hữu ích để đánh giá một số dạng overhead — miễn là ghi đúng phạm vi.
+**How to fix:** feed controlled varying inputs into the target, return results from `@Benchmark` or pass them to `Blackhole`, and keep workloads representative of real work. Small targets can still be useful for studying specific forms of overhead—provided their scope is stated accurately.
 
-### 7.4. So sánh các đường gọi với kiểu dữ liệu khác nhau
+### 7.4. Comparing invocation paths with different data types
 
-`Method.invoke(...)` nhận `Object...` và trả `Object`; `MethodHandle.invokeExact(...)` có thể có kiểu primitive chính xác; adapter `asType` kiểu tổng quát còn có thêm cast/boxing. Kết luận “A nhanh hơn B” có thể thực chất là “A ít boxing hơn B”.
+`Method.invoke(...)` accepts `Object...` and returns `Object`; `MethodHandle.invokeExact(...)` can use exact primitive types; a generic `asType` adapter adds casts and boxing. Concluding "A is faster than B" may really mean "A boxes less than B."
 
-**Cách xử lý:** đo tối thiểu hai nhóm:
+**How to fix:** measure at least two groups:
 
-- **Cùng kiểu và cùng khả năng cache** để tìm hiểu cơ chế gọi.
-- **Đúng kiểu adapter mà ứng dụng đang dùng** để đo overhead thực tế của kiến trúc.
+- **Same types and same caching** to study the invocation mechanism.
+- **Exact adapter types used by the application** to measure the architecture's real overhead.
 
-Luôn báo kiểu `MethodType`, cách truyền đối số và việc có `Object[]` hay không.
+Always report `MethodType`, argument passing style, and whether `Object[]` is involved.
 
-### 7.5. Dựa vào một JDK hoặc một cách giữ handle
+### 7.5. Relying on a single JDK or a single handle-storage pattern
 
-JEP 416 liên quan đến chi tiết triển khai của Core Reflection và cách JIT nhìn thấy các đối tượng reflection. Cùng một chương trình có thể biểu hiện khác khi tham chiếu `Method`/`MethodHandle` được giữ trong trường ổn định, trong collection có thay đổi, hoặc được tra cứu lại liên tục. Các tối ưu nội bộ cũng tiến triển qua phiên bản JDK.
+JEP 416 relates to Core Reflection's internal implementation and how the JIT observes reflection objects. The same program can behave differently when `Method`/`MethodHandle` references are held in a stable field, in a mutable collection, or looked up repeatedly. Internal optimizations also evolve across JDK versions.
 
-**Cách xử lý:** kiểm chứng trên **JDK thực sự triển khai**, chế độ chạy và cấu hình thực; không suy diễn thứ tự hiệu năng cố định từ benchmark của JDK 18 cho mọi JDK mới hơn.
+**How to fix:** verify on the **actual target JDK**, execution mode, and configuration; do not extrapolate a permanent performance ranking from a JDK 18 benchmark to every newer JDK.
 
-### 7.6. Bỏ qua quyền truy cập và module
+### 7.6. Ignoring access permissions and modules
 
-Benchmark trong classpath với member `public` không đại diện cho framework chạy trên module path, phải dùng `privateLookupIn(...)` hoặc `trySetAccessible()` trong package được mở. Việc tra metadata thành công không đồng nghĩa thao tác gọi hợp lệ.
+A classpath benchmark with `public` members does not represent a framework running on the module path that needs `privateLookupIn(...)` or `trySetAccessible()` in an opened package. Succeeding at metadata lookup does not mean invocation is permitted.
 
-**Cách xử lý:** mô phỏng đúng cấu hình `exports`/`opens`, quyền của caller và loại member. Không được giảm quyền kiểm soát truy cập trong sản phẩm chỉ vì benchmark nhanh hơn.
+**How to fix:** replicate the real `exports`/`opens` configuration, caller permissions, and member visibility. Never weaken access controls in production just to chase a benchmark number.
 
-### 7.7. Chỉ báo một giá trị trung bình
+### 7.7. Reporting only a single average
 
-Trung bình thời gian một thao tác không mô tả được phần đuôi độ trễ do class loading, lazy initialization, lần đầu tạo adapter, GC hoặc tranh chấp. Nếu pipeline tạo mapping lúc khởi động, chậm vài trăm milliseconds có thể ảnh hưởng trực tiếp đến thời gian sẵn sàng của dịch vụ ngay cả khi hot path rất nhanh.
+Average operation time hides latency tails caused by class loading, lazy initialization, first-time adapter creation, GC, or contention. If a pipeline builds mappings at startup, a few hundred milliseconds of delay can directly affect service readiness even when the hot path is fast.
 
-**Cách xử lý:** phân biệt benchmark micro với số liệu startup, allocation, tải đa luồng và p95/p99 latency đo ở cấp ứng dụng.
+**How to fix:** separate microbenchmarks from application-level startup, allocation, concurrent load, and p95/p99 latency metrics.
 
-## 8. Phương pháp đo nhất quán trên JDK hiện đại
+## 8. A consistent measurement workflow on modern JDKs
 
-Một quy trình thực dụng:
+A practical workflow:
 
-1. **Chọn workload đại diện.** Xác định loại member (method/constructor/field), public hay private, số lượng member, kiểu đối số và tần suất gọi.
-2. **Phác họa lifecycle.** Chỉ rõ chỗ gọi `getDeclaredMethod`, `canAccess`/`trySetAccessible`, `unreflect`/`asType` và `invoke`; ghi chú thành phần được cache.
-3. **Kiểm chứng tính đúng đắn.** Các phương án phải trả cùng giá trị và xử lý cùng ngoại lệ; đừng benchmark một adapter sai chữ ký hoặc khác semantics.
-4. **Đo setup riêng.** Báo thời gian tìm metadata, xác nhận quyền và tạo adapter theo một JVM/lượt khởi tạo; kiểm tra class loading.
-5. **Đo hot path riêng.** Dùng JMH với warmup, các fork JVM độc lập, input không hằng và kết quả được tiêu thụ.
-6. **So sánh dạng gọi tương xứng.** Giữ giống nhau target, dữ liệu, đối tượng receiver và điều kiện cache; ghi rõ boxing/conversion còn tồn tại.
-7. **Đo ở cấp ứng dụng.** Kiểm tra allocation, throughput, latency và startup bằng công cụ quan sát như JDK Flight Recorder nếu cần; tối ưu cục bộ không bảo đảm cải thiện trải nghiệm tổng thể.
-8. **Ghi lại điều kiện chạy.** JDK vendor/version, JVM flags, hệ điều hành, CPU, số luồng, heap, classpath/module path, JMH mode/forks, số lần đo, sai số/phân tán và nguồn của các số liệu.
-9. **Quyết định theo ngữ cảnh.** Nếu metadata chỉ tra một lần, việc cache thường là lựa chọn thiết kế rõ ràng; chỉ thay đường gọi bằng `MethodHandle` hoặc adapter khác khi đo chứng minh lợi ích phù hợp với nhu cầu.
-10. **Lặp lại sau khi nâng JDK.** Tối ưu JIT/Reflection có thể thay đổi; bảo vệ hợp đồng API bằng test và hiệu năng bằng phép đo tái lập, không bằng giả định cố định.
+1. **Choose a representative workload.** Specify member kind (method/constructor/field), public vs. private, member count, argument types, and call frequency.
+2. **Map out the lifecycle.** Identify where `getDeclaredMethod`, `canAccess`/`trySetAccessible`, `unreflect`/`asType`, and `invoke` happen; note what is cached.
+3. **Verify correctness.** All variants must return identical results and preserve exception contracts; never benchmark an adapter with wrong signatures or altered semantics.
+4. **Measure setup separately.** Report metadata lookup, access verification, and adapter creation per JVM/initialization pass; check class loading.
+5. **Measure the hot path separately.** Use JMH with warmup, independent JVM forks, non-constant inputs, and consumed outputs.
+6. **Compare equivalent shapes.** Keep target, data, receiver objects, and caching equivalent; document any remaining boxing/conversions.
+7. **Measure at the application level.** Check allocation, throughput, latency, and startup using tools such as JDK Flight Recorder when needed; local optimization does not guarantee overall improvement.
+8. **Record run conditions.** JDK vendor/version, JVM flags, OS, CPU, thread count, heap, classpath/module path, JMH mode/forks, iteration counts, error/dispersion, and data sources.
+9. **Decide in context.** If metadata is resolved once, caching is usually a clear design choice; switch the invocation path to `MethodHandle` or another adapter only when measurements prove worthwhile benefit.
+10. **Re-verify after JDK upgrades.** JIT/Reflection optimizations can shift; guard API contracts with tests and performance with reproducible benchmarks rather than static assumptions.
 
-### Mẫu bảng báo cáo kết quả
+### Result report template
 
-| Thí nghiệm | Đo được gì | Đơn vị phù hợp | Điều kiện cần ghi |
+| Experiment | What it measures | Appropriate unit | Conditions to record |
 |---|---|---|---|
-| Discovery riêng | Thời gian `getMethod`/quét metadata | µs mỗi mapping hoặc ns mỗi lookup | Số member, loại lookup, warm/cold |
-| Access setup riêng | Thời gian xác minh/cấu hình quyền | µs mỗi mapping | Public/private, module `opens`, cờ đã bật chưa |
-| Adapter setup riêng | Thời gian `unreflect`/`asType`/`bindTo` | µs mỗi adapter | Kiểu handle, có tái sử dụng/cache không |
-| Cached invocation | Thời gian lời gọi lặp | ns/op, ops/s | Target, input, kiểu args, JDK/JIT |
-| Full initialization | Thời gian chuẩn bị mọi mapping | ms cho component | Class loading, số mapping, dependency |
-| Tải dịch vụ | Latency/throughput/allocation | p95/p99, req/s, B/op | Số luồng, workload, GC, máy chạy |
+| Discovery only | `getMethod`/metadata scanning time | µs per mapping or ns per lookup | Member count, lookup kind, warm/cold |
+| Access setup only | Permission check/configuration time | µs per mapping | Public/private, module `opens`, flag already enabled or not |
+| Adapter setup only | `unreflect`/`asType`/`bindTo` time | µs per adapter | Handle type, reused/cached or not |
+| Cached invocation | Repeated call time | ns/op, ops/s | Target, inputs, argument types, JDK/JIT |
+| Full initialization | Time to prepare all mappings | ms per component | Class loading, mapping count, dependencies |
+| Service load | Latency/throughput/allocation | p95/p99, req/s, B/op | Thread count, workload, GC, host hardware |
 
-Không điền “giá trị điển hình” vào bảng nếu chưa có kết quả từ một môi trường đo xác định. Số đo thực tế mới cho phép kết luận đường gọi nào phù hợp.
+Do not fill "typical values" into the table without results from a defined measurement environment. Only actual measurements justify concluding which invocation path fits best.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-1. Vì sao `getMethod(...).invoke(...)` trong cùng một phép đo không phản ánh chính xác chi phí thực thi của một `Method` đã cache?
-2. `canAccess(...)` và `trySetAccessible()` có đo cùng một hoạt động không? Vì sao benchmark `trySetAccessible` lặp lại trên cùng `Method` dễ gây hiểu nhầm?
-3. Khi `MethodHandle` có kiểu `(Report,long)long` được `asType` thành `(Object,Object)Object`, những phép chuyển đổi nào có thể được thêm vào đường gọi?
-4. Tại sao không thể xem `cachedReflectionCall - directCall` là một hằng số overhead reflection cho mọi workload?
-5. Nếu chi phí tạo adapter tăng nhưng mỗi lần gọi nhanh hơn, tần suất sử dụng adapter ảnh hưởng thế nào đến thời gian tổng?
-6. Sau khi nâng JDK, vì sao phải chạy lại benchmark thay vì dùng nguyên thứ tự hiệu năng từng quan sát trên JDK 18?
+1. Why does combining `getMethod(...).invoke(...)` in one measurement fail to reflect the execution cost of a cached `Method`?
+2. Do `canAccess(...)` and `trySetAccessible()` measure the same operation? Why can benchmarking `trySetAccessible` repeatedly on the same `Method` be misleading?
+3. When a `MethodHandle` of type `(Report,long)long` is adapted via `asType` to `(Object,Object)Object`, what conversions can be added to the call path?
+4. Why cannot `cachedReflectionCall - directCall` be treated as a universal reflection overhead constant across all workloads?
+5. If adapter creation cost increases while per-call cost decreases, how does invocation frequency affect total time?
+6. After upgrading the JDK, why should benchmarks be re-run rather than assuming the same performance ranking observed on JDK 18?
 
-**Ghi nhớ:** Để đánh giá Reflection và MethodHandle đúng, trước hết phải xác định đang đo **tìm metadata**, **kiểm tra/cấu hình quyền**, **chuẩn bị adapter** hay **gọi đích**. Cache và đo riêng chi phí setup khi thích hợp, đo hot path trong môi trường được kiểm soát, rồi đối chiếu với startup và hành vi thực tế của ứng dụng trên JDK đang sử dụng.
+**Key takeaway:** To evaluate Reflection and MethodHandle accurately, first identify whether you are measuring **metadata lookup**, **access check/setup**, **adapter preparation**, or **target invocation**. Cache and measure setup separately where appropriate, measure the hot path under controlled conditions, and validate against real application startup and runtime behavior on your target JDK.

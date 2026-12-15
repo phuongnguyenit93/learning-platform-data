@@ -1,27 +1,27 @@
-# Tìm mô-đun bằng `ModuleFinder`
+# Finding Modules with `ModuleFinder`
 
-## Mục tiêu
+## Objectives
 
-Java Platform Module System (JPMS) cung cấp API `java.lang.module.ModuleFinder` để tìm và khám phá các mô-đun từ những vị trí đã biết. API này hữu ích khi ứng dụng cần kiểm tra thư viện modular, xây dựng danh sách plugin, xem metadata của mô-đun hoặc chuẩn bị một cấu hình mô-đun động.
+The Java Platform Module System (JPMS) provides the `java.lang.module.ModuleFinder` API to find and discover modules from known locations. This API is useful when an application needs to inspect modular libraries, build a plugin list, view module metadata, or prepare a dynamic module configuration.
 
-`ModuleFinder` giúp trả lời câu hỏi **mô-đun nào có thể được tìm thấy ở những vị trí này?** Nó cung cấp tham chiếu và descriptor của mô-đun. Việc tìm thấy một mô-đun chưa đồng nghĩa với việc JVM đã phân giải toàn bộ dependency, tạo class loader hoặc nạp lớp của mô-đun đó.
+`ModuleFinder` helps answer the question: **which modules can be found at these locations?** It provides module references and descriptors. Finding a module does not mean the JVM has already resolved all dependencies, created class loaders, or loaded classes of that module.
 
-## 1. `ModuleFinder` là gì?
+## 1. What Is `ModuleFinder`?
 
-`ModuleFinder` là interface trong package `java.lang.module`, được giới thiệu cùng JPMS từ Java 9 và vẫn là API công khai được hỗ trợ trong các JDK hiện đại. Nó cung cấp hai thao tác chính:
+`ModuleFinder` is an interface in the `java.lang.module` package, introduced with JPMS in Java 9 and still a supported public API in modern JDKs. It provides two main operations:
 
-- `find(String name)`: tìm mô-đun theo tên và trả về `Optional<ModuleReference>`. Nếu không tìm thấy mô-đun có tên đó, kết quả là `Optional.empty()`.
-- `findAll()`: trả về tập hợp `ModuleReference` của tất cả mô-đun mà finder tìm thấy. Tập hợp không đảm bảo thứ tự; nếu cần kết quả ổn định để hiển thị hoặc kiểm thử, hãy sắp xếp theo tên mô-đun.
+- `find(String name)`: searches for a module by name and returns an `Optional<ModuleReference>`. If no module with that name is found, the result is `Optional.empty()`.
+- `findAll()`: returns a set of `ModuleReference` objects for all modules found by the finder. The set does not guarantee ordering; if deterministic results are needed for display or testing, sort by module name.
 
-Các factory method thường dùng:
+Commonly used factory methods:
 
-| Method | Phạm vi tìm kiếm |
+| Method | Search Scope |
 |---|---|
-| `ModuleFinder.of(Path... entries)` | Các vị trí trên module path do ứng dụng chỉ định: thư mục chứa mô-đun, exploded module hoặc modular JAR |
-| `ModuleFinder.ofSystem()` | Các mô-đun hệ thống có trong runtime image của JDK hiện tại |
-| `ModuleFinder.compose(ModuleFinder... finders)` | Kết hợp nhiều finder thành một finder để tìm kiếm từ nhiều nguồn |
+| `ModuleFinder.of(Path... entries)` | Locations on the module path specified by the application: directories containing modules, exploded modules, or modular JARs |
+| `ModuleFinder.ofSystem()` | System modules present in the runtime image of the current JDK |
+| `ModuleFinder.compose(ModuleFinder... finders)` | Combines multiple finders into a single finder to search across multiple sources |
 
-Ví dụ:
+Example:
 
 ```java
 ModuleFinder pluginFinder = ModuleFinder.of(Path.of("plugins"));
@@ -31,25 +31,25 @@ boolean pluginExists = pluginFinder.find("com.example.plugin").isPresent();
 boolean sqlExists = systemFinder.find("java.sql").isPresent();
 ```
 
-Trong ví dụ, `plugins` là thư mục chứa các mô-đun có thể khám phá, còn `java.sql` được tìm trong các mô-đun của JDK đang chạy.
+In the example, `plugins` is a directory containing discoverable modules, while `java.sql` is looked up among the modules of the running JDK.
 
-## 2. Các kiểu mô-đun mà finder có thể tìm
+## 2. Types of Modules a Finder Can Discover
 
-`ModuleFinder.of(...)` tìm các mô-đun trên những đường dẫn được truyền vào. Các mục có thể là:
+`ModuleFinder.of(...)` locates modules in the paths passed to it. Entries can be:
 
-- **Exploded module:** thư mục đã biên dịch có `module-info.class` ở gốc và các package chứa `.class`.
-- **Modular JAR:** JAR có `module-info.class`, thường được tạo từ một dự án đã khai báo module descriptor.
-- **Automatic module:** JAR chưa có module descriptor nhưng được đặt trên module path. Tên mô-đun được lấy từ thuộc tính `Automatic-Module-Name` trong manifest nếu có; nếu không, tên được suy ra từ tên JAR theo quy tắc của JPMS.
+- **Exploded module:** a compiled directory containing `module-info.class` at its root and packages containing `.class` files.
+- **Modular JAR:** a JAR containing `module-info.class`, usually produced from a project that declares a module descriptor.
+- **Automatic module:** a JAR without a module descriptor that is placed on the module path. The module name is taken from the `Automatic-Module-Name` manifest attribute if present; otherwise, the name is derived from the JAR filename according to JPMS rules.
 
-Một JAR nằm trên class path thuộc unnamed module của class loader. `ModuleFinder.of(...)` không biến một JAR chỉ nằm trên class path thành named module. Muốn khám phá JAR như một mô-đun, hãy đưa chính đường dẫn JAR hoặc thư mục module path chứa nó vào finder.
+A JAR placed on the classpath belongs to the class loader's unnamed module. `ModuleFinder.of(...)` does not turn a JAR that is only on the classpath into a named module. To discover a JAR as a module, pass the path to the JAR itself or to a module path directory containing it into the finder.
 
-Ví dụ truyền một thư mục chứa nhiều modular JAR:
+Example passing a directory containing multiple modular JARs:
 
 ```java
 ModuleFinder finder = ModuleFinder.of(Path.of("plugins"));
 ```
 
-Ví dụ truyền nhiều vị trí:
+Example passing multiple locations:
 
 ```java
 ModuleFinder finder = ModuleFinder.of(
@@ -57,34 +57,34 @@ ModuleFinder finder = ModuleFinder.of(
         Path.of("vendor-modules"));
 ```
 
-## 3. `ModuleReference` và `ModuleDescriptor`
+## 3. `ModuleReference` and `ModuleDescriptor`
 
-Khi `find` tìm được mô-đun, kết quả là một `ModuleReference`. Đối tượng này đại diện cho mô-đun có thể được tìm thấy và cung cấp metadata cần thiết để tiếp tục xử lý.
+When `find` locates a module, the result is a `ModuleReference`. This object represents a discoverable module and provides the metadata needed for further processing.
 
-Những API quan trọng:
+Important APIs:
 
-- `ModuleReference.descriptor()`: lấy `ModuleDescriptor` mô tả mô-đun.
-- `ModuleReference.location()`: trả về `Optional<URI>` cho vị trí mô-đun nếu vị trí đó có thể được cung cấp. Không nên giả định mọi mô-đun đều có URI.
-- `ModuleReference.open()`: mở `ModuleReader` để đọc tài nguyên trong mô-đun; reader cần được đóng sau khi sử dụng.
+- `ModuleReference.descriptor()`: gets the `ModuleDescriptor` describing the module.
+- `ModuleReference.location()`: returns an `Optional<URI>` for the module's location if that location can be provided. Do not assume every module has a URI.
+- `ModuleReference.open()`: opens a `ModuleReader` to read resources inside the module; the reader must be closed after use.
 
-`ModuleDescriptor` cho phép kiểm tra:
+`ModuleDescriptor` lets you inspect:
 
-- `name()`: tên mô-đun.
-- `rawVersion()` hoặc `version()`: phiên bản nếu descriptor khai báo.
-- `requires()`: các mô-đun được yêu cầu.
-- `exports()`: các package được xuất.
-- `opens()`: các package được mở cho reflection.
-- `uses()` và `provides()`: các service mà mô-đun sử dụng hoặc cung cấp.
-- `packages()`: tập package trong descriptor.
-- `mainClass()`: lớp main nếu descriptor khai báo.
+- `name()`: the module name.
+- `rawVersion()` or `version()`: the version, if declared in the descriptor.
+- `requires()`: the required modules.
+- `exports()`: the exported packages.
+- `opens()`: the packages opened for reflection.
+- `uses()` and `provides()`: services that the module uses or provides.
+- `packages()`: the set of packages in the descriptor.
+- `mainClass()`: the main class, if declared in the descriptor.
 
-Đọc descriptor không cần nạp các lớp của mô-đun. Đây là cách nhẹ để kiểm tra cấu trúc dependency và API mà thư viện công bố trước khi quyết định có sử dụng mô-đun hay không.
+Reading a descriptor does not require loading the module's classes. This is a lightweight way to inspect dependency structure and exposed APIs before deciding whether to use the module.
 
-## 4. Ví dụ đầy đủ: tìm và đọc descriptor của một modular JAR
+## 4. Complete Example: Finding and Reading the Descriptor of a Modular JAR
 
-Ví dụ tạo một mô-đun plugin tên `com.example.plugin`, đóng gói thành JAR trong thư mục `mods`, rồi dùng một ứng dụng riêng gọi `ModuleFinder` để tìm mô-đun và đọc descriptor.
+This example creates a plugin module named `com.example.plugin`, packages it as a JAR in the `mods` directory, and uses a separate application calling `ModuleFinder` to find the module and read its descriptor.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 project/
@@ -102,7 +102,7 @@ project/
 └── finder-out/
 ```
 
-### Mô-đun cần tìm
+### Module to Discover
 
 **`plugin-src/com.example.plugin/module-info.java`**
 
@@ -132,7 +132,7 @@ public final class PluginApi {
 }
 ```
 
-### Ứng dụng dùng ModuleFinder
+### Application Using `ModuleFinder`
 
 **`finder-src/com.example.finder/module-info.java`**
 
@@ -193,9 +193,9 @@ public class Main {
 }
 ```
 
-### Biên dịch và đóng gói
+### Compiling and Packaging
 
-Chạy từ thư mục `project` trong Windows PowerShell:
+Run from the `project` directory in Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force plugin-out, mods, finder-out
@@ -204,9 +204,9 @@ jar --create --file mods/com.example.plugin.jar -C plugin-out/com.example.plugin
 javac --module-source-path finder-src -d finder-out -m com.example.finder
 ```
 
-Trên Linux hoặc macOS, tạo các thư mục bằng `mkdir -p plugin-out mods finder-out`; các lệnh `javac` và `jar` giữ nguyên.
+On Linux or macOS, create the directories using `mkdir -p plugin-out mods finder-out`; the `javac` and `jar` commands remain the same.
 
-### Tìm mô-đun và đọc descriptor
+### Finding the Module and Reading Its Descriptor
 
 ```powershell
 java --module-path finder-out -m com.example.finder/com.example.finder.Main mods com.example.plugin
@@ -223,9 +223,9 @@ exports=[com.example.plugin.api]
 locationPresent=true
 ```
 
-Kết quả cho thấy finder tìm thấy JAR trong `mods`, đọc được tên, dependency và package được export. `java.base` xuất hiện trong `requires` vì mọi mô-đun thông thường đều đọc mô-đun nền tảng này theo quy tắc của Java.
+The output shows that the finder locates the JAR in `mods` and reads its name, dependencies, and exported packages. `java.base` appears in `requires` because every normal module reads this foundational module according to Java rules.
 
-Thử tìm tên không tồn tại:
+Try searching for a nonexistent name:
 
 ```powershell
 java --module-path finder-out -m com.example.finder/com.example.finder.Main mods com.example.missing
@@ -239,11 +239,11 @@ system-java.sql=true
 not-found=com.example.missing
 ```
 
-`find` trả về `Optional.empty()` khi không tìm thấy tên mô-đun. Ứng dụng có thể xử lý tình huống này rõ ràng thay vì cố lấy một `ModuleReference` không tồn tại.
+`find` returns `Optional.empty()` when the module name is not found. Applications can handle this condition explicitly instead of attempting to retrieve a nonexistent `ModuleReference`.
 
-## 5. Tìm kiếm mô-đun hệ thống của JDK
+## 5. Finding JDK System Modules
 
-`ModuleFinder.ofSystem()` tạo finder cho các mô-đun có trong runtime image của JDK. Có thể dùng nó để kiểm tra một API chuẩn có thuộc mô-đun nào và mô-đun đó có sẵn trong JDK hiện tại hay không.
+`ModuleFinder.ofSystem()` creates a finder for modules present in the JDK runtime image. It can be used to check which module a standard API belongs to and whether that module is available in the current JDK.
 
 ```java
 ModuleFinder systemFinder = ModuleFinder.ofSystem();
@@ -253,19 +253,19 @@ systemFinder.find("java.sql").ifPresent(reference -> {
 });
 ```
 
-Stdout trên JDK có mô-đun `java.sql`:
+Stdout on a JDK containing the `java.sql` module:
 
 ```text
 java.sql
 ```
 
-Không nên hard-code giả định mọi JDK đều chứa mọi mô-đun ngoài nền tảng. Nếu ứng dụng phụ thuộc vào một mô-đun tùy chọn của runtime image, hãy kiểm tra bằng `ofSystem().find(name)` và xử lý trường hợp không có.
+You should not hard-code the assumption that every JDK contains every non-base module. If an application depends on an optional runtime-image module, check with `ofSystem().find(name)` and handle the case where it is absent.
 
-## 6. Từ tìm mô-đun đến phân giải cấu hình
+## 6. From Finding Modules to Resolving a Configuration
 
-`ModuleFinder` chỉ tìm và trả tham chiếu mô-đun. Nó không tự kiểm tra toàn bộ đồ thị dependency và không tự tạo module layer.
+`ModuleFinder` only discovers and returns module references. It does not validate the entire dependency graph and does not create a module layer on its own.
 
-Khi cần xác minh mô-đun gốc cùng các dependency bắt buộc có thể được phân giải, dùng `Configuration.resolve(...)`. Ví dụ:
+When you need to verify that a root module and its required dependencies can be resolved, use `Configuration.resolve(...)`. For example:
 
 ```java
 ModuleFinder finder = ModuleFinder.of(Path.of("mods"));
@@ -280,26 +280,26 @@ System.out.println(
         "resolved=" + configuration.findModule("com.example.plugin").isPresent());
 ```
 
-Ở đây:
+Here:
 
-- `ModuleLayer.boot().configuration()` là cấu hình của boot layer hiện tại, đóng vai trò cấu hình cha.
-- `finder` cung cấp các mô-đun mới cần phân giải.
-- `ModuleFinder.of()` là finder rỗng cho vị trí tìm kiếm bổ sung.
-- `Set.of("com.example.plugin")` chỉ định mô-đun gốc cần phân giải.
+- `ModuleLayer.boot().configuration()` is the configuration of the current boot layer, acting as the parent configuration.
+- `finder` supplies the new modules to resolve.
+- `ModuleFinder.of()` is an empty finder for the secondary lookup location.
+- `Set.of("com.example.plugin")` specifies the root module to resolve.
 
-Nếu một dependency bắt buộc không tìm thấy hoặc đồ thị module không hợp lệ, quá trình resolve có thể ném `FindException` hoặc `ResolutionException`. Khi đó cần bổ sung đúng mô-đun hoặc sửa descriptor trước khi tiếp tục.
+If a required dependency is not found or the module graph is invalid, resolution may throw `FindException` or `ResolutionException`. In that case, supply the missing modules or fix the descriptor before proceeding.
 
-Phân biệt ba bước:
+Distinguish three steps:
 
-1. **Find:** khám phá module reference bằng `ModuleFinder`.
-2. **Resolve:** kiểm tra và tạo `Configuration` hợp lệ cho module gốc cùng dependency.
-3. **Define/load:** tạo `ModuleLayer` và dùng class loader của layer để nạp lớp.
+1. **Find:** discover module references with `ModuleFinder`.
+2. **Resolve:** validate and build a valid `Configuration` for root modules and dependencies.
+3. **Define/load:** create a `ModuleLayer` and use the layer's class loader to load classes.
 
-## 7. Nạp plugin vào ModuleLayer động
+## 7. Loading a Plugin into a Dynamic `ModuleLayer`
 
-Với kiến trúc plugin, sau khi tìm và resolve mô-đun, ứng dụng có thể tạo layer riêng. Layer giúp nhóm các module và class loader của chúng trong một cấu hình runtime độc lập với boot layer.
+In a plugin architecture, after finding and resolving modules, an application can create a dedicated layer. A layer groups modules and their class loaders in a runtime configuration independent of the boot layer.
 
-Ví dụ dưới đây dùng lại plugin `com.example.plugin` đã đóng gói trong thư mục `mods`. Ứng dụng tạo cấu hình, định nghĩa layer bằng một class loader chung cho các module trong layer, sau đó nạp lớp API đã export:
+The example below reuses the `com.example.plugin` packaged in the `mods` directory. The application creates a configuration, defines a layer using a single shared class loader for modules in the layer, and then loads the exported API class:
 
 ```java
 import java.lang.module.ModuleFinder;
@@ -334,52 +334,52 @@ loaded=sample-plugin
 layerContains=true
 ```
 
-Ví dụ dùng reflection để minh họa việc nạp lớp. Package API được export trong `module-info.java`, vì vậy lớp công khai có thể được truy cập từ module gọi. Trong ứng dụng thực tế, nên thiết kế một interface plugin ổn định và cân nhắc `ServiceLoader` với các chỉ thị `uses`/`provides` thay vì phụ thuộc vào tên lớp được viết cứng.
+The example uses reflection to demonstrate class loading. The API package is exported in `module-info.java`, so the public class can be accessed from the calling module. In a real application, design a stable plugin interface and consider `ServiceLoader` with `uses`/`provides` directives instead of relying on hard-coded class names.
 
-`ModuleLayer.defineModulesWithOneLoader` dùng chung một class loader cho các module của layer. Với hệ thống plugin có yêu cầu cô lập class loader riêng cho từng module, có thể cân nhắc `defineModulesWithManyLoaders`. Cả hai lựa chọn đều tạo layer; chúng không phải sandbox bảo mật hay ranh giới tiến trình.
+`ModuleLayer.defineModulesWithOneLoader` shares a single class loader across the modules of the layer. For plugin systems that require a separate class loader per module, consider `defineModulesWithManyLoaders`. Both choices create layers; neither acts as a security sandbox or process boundary.
 
-## 8. Xử lý lỗi và các trường hợp cần chú ý
+## 8. Error Handling and Edge Cases
 
-- **Không tìm thấy tên:** `find(name)` trả `Optional.empty()`. Kiểm tra tên trong descriptor hoặc tên automatic module.
-- **Không có mô-đun trên đường dẫn:** kiểm tra đường dẫn có tồn tại, có đúng thư mục/JAR và có chứa mô-đun hợp lệ hay không.
-- **Descriptor không hợp lệ hoặc mô-đun trùng tên:** thao tác tìm có thể ném `FindException`. Không nên coi mọi lỗi đều là `Optional.empty()`.
-- **Tìm thấy nhưng resolve thất bại:** finder có thể đọc descriptor của mô-đun, nhưng dependency của mô-đun đó vẫn có thể thiếu. Hãy kiểm tra kết quả `Configuration.resolve` và thông báo lỗi.
-- **Location không có giá trị:** `ModuleReference.location()` là `Optional<URI>`; dùng `orElse` hoặc kiểm tra `isPresent`, không gọi `get()` một cách mù quáng.
-- **Không tìm thấy lớp sau khi tạo layer:** kiểm tra tên lớp, package, package export, module layer và class loader dùng để nạp.
-- **JAR chỉ nằm trên class path:** JAR đó thuộc unnamed module; đưa JAR vào module path nếu muốn finder khám phá nó như automatic module hoặc explicit module.
-- **Thứ tự kết quả không ổn định:** `findAll()` trả về `Set`; hãy sort theo `descriptor().name()` khi hiển thị hoặc so sánh.
+- **Name not found:** `find(name)` returns `Optional.empty()`. Verify the name in the descriptor or the automatic module name.
+- **No modules on the path:** verify that the path exists, points to the right directory/JAR, and contains valid modules.
+- **Invalid descriptor or duplicate module names:** lookup may throw `FindException`. Do not treat every error as `Optional.empty()`.
+- **Found, but resolution fails:** the finder can read a module's descriptor, yet dependencies of that module may still be missing. Check the outcome of `Configuration.resolve` and report errors.
+- **Missing location:** `ModuleReference.location()` is an `Optional<URI>`; use `orElse` or check `isPresent` instead of blindly calling `get()`.
+- **Class not found after creating a layer:** check the class name, package, package exports, module layer, and class loader used for loading.
+- **JAR only on the classpath:** that JAR belongs to the unnamed module; place the JAR on the module path if you want the finder to discover it as an automatic or explicit module.
+- **Unstable result ordering:** `findAll()` returns a `Set`; sort by `descriptor().name()` when displaying or comparing results.
 
-## 9. Những gì ModuleFinder không làm
+## 9. What `ModuleFinder` Does Not Do
 
-`ModuleFinder` không:
+`ModuleFinder` does not:
 
-- nạp hoặc khởi tạo lớp của mô-đun;
-- thực thi mã static initializer trong plugin;
-- tự động resolve toàn bộ dependency;
-- tự tạo `ModuleLayer` hoặc class loader;
-- kiểm tra plugin có an toàn để chạy hay không;
-- biến JAR trên class path thành named module.
+- load or initialize classes of a module;
+- execute static initializer code inside a plugin;
+- automatically resolve all dependencies;
+- automatically create a `ModuleLayer` or class loader;
+- verify whether a plugin is safe to run;
+- convert JARs on the classpath into named modules.
 
-Vì vậy, không nên xem việc `find` thành công là bằng chứng plugin có thể chạy. Cần resolve cấu hình, tạo layer nếu kiến trúc yêu cầu, kiểm tra API và xử lý lỗi khi nạp lớp. Nếu plugin đến từ nguồn không tin cậy, việc dùng module layer không thay thế sandbox ở cấp tiến trình/hệ điều hành.
+Therefore, a successful `find` should not be taken as proof that a plugin can run. You must resolve a configuration, create a layer if required by the architecture, verify APIs, and handle class-loading errors. If a plugin comes from an untrusted source, using a module layer does not replace process-level or OS-level sandboxing.
 
-## 10. Checklist khi xây dựng bộ khám phá plugin
+## 10. Checklist When Building a Plugin Discovery Component
 
-- [ ] Đường dẫn plugin được xác định rõ và chỉ trỏ đến thư mục/JAR dự kiến.
-- [ ] Dùng `ModuleFinder.of(...)` để tìm module từ đường dẫn đó.
-- [ ] Dùng `findAll()` để liệt kê và sort tên module khi hiển thị.
-- [ ] Dùng `find(name)` để kiểm tra một plugin cụ thể và xử lý `Optional.empty()`.
-- [ ] Đọc `ModuleDescriptor` để xác minh tên, requires, exports, uses/provides và metadata cần thiết.
-- [ ] Xử lý `FindException` cho JAR hỏng, descriptor không hợp lệ hoặc tên module xung đột.
-- [ ] Resolve cấu hình bằng `Configuration.resolve(...)` trước khi tạo layer.
-- [ ] Chọn `defineModulesWithOneLoader` hoặc `defineModulesWithManyLoaders` theo mô hình class loader.
-- [ ] Chỉ nạp lớp/API sau khi đã kiểm tra module và package cần thiết.
-- [ ] Không coi module layer là ranh giới bảo mật cho mã plugin không tin cậy.
+- [ ] The plugin path is clearly defined and points to the expected directory/JARs.
+- [ ] Use `ModuleFinder.of(...)` to find modules from that path.
+- [ ] Use `findAll()` to list modules and sort module names when displaying them.
+- [ ] Use `find(name)` to check for a specific plugin and handle `Optional.empty()`.
+- [ ] Read `ModuleDescriptor` to verify name, requires, exports, uses/provides, and required metadata.
+- [ ] Handle `FindException` for corrupted JARs, invalid descriptors, or conflicting module names.
+- [ ] Resolve the configuration with `Configuration.resolve(...)` before creating a layer.
+- [ ] Choose `defineModulesWithOneLoader` or `defineModulesWithManyLoaders` according to the class-loader model.
+- [ ] Load classes/APIs only after verifying the required module and package.
+- [ ] Do not treat a module layer as a security boundary for untrusted plugin code.
 
-## Tài liệu tham khảo
+## References
 
-1. [Java SE 25 API — ModuleFinder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html), các factory method `of`, `ofSystem`, `compose`, `find` và `findAll`.
-2. [Java SE 25 API — ModuleReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleReference.html), descriptor, location và ModuleReader.
-3. [Java SE 25 API — ModuleDescriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html), metadata của module.
-4. [Java SE 25 API — Configuration](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html), resolve đồ thị module.
-5. [Java SE 25 API — ModuleLayer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html), định nghĩa layer và nạp module động.
-6. [The jar Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html), tạo và kiểm tra modular JAR.
+1. [Java SE 25 API — ModuleFinder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleFinder.html), factory methods `of`, `ofSystem`, `compose`, `find`, and `findAll`.
+2. [Java SE 25 API — ModuleReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleReference.html), descriptor, location, and ModuleReader.
+3. [Java SE 25 API — ModuleDescriptor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/ModuleDescriptor.html), module metadata.
+4. [Java SE 25 API — Configuration](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/Configuration.html), resolving the module graph.
+5. [Java SE 25 API — ModuleLayer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html), defining layers and loading modules dynamically.
+6. [The jar Command — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html), creating and inspecting modular JARs.

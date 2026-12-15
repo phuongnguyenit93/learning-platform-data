@@ -1,59 +1,59 @@
-# Duyệt field, method, attribute và `CodeModel`
+# Traversing Fields, Methods, Attributes, and `CodeModel`
 
-Class-File API cung cấp mô hình Java để đọc cấu trúc nhị phân của file `.class`: metadata của class, field, method, attribute và các lệnh bytecode trong thân method. API này phù hợp khi xây dựng công cụ phân tích bytecode, kiểm tra dependency, rà soát metadata hoặc hỗ trợ framework cần đọc class file.
+The Class-File API provides a Java model for reading the binary structure of `.class` files: class metadata, fields, methods, attributes, and bytecode instructions in method bodies. This API is well suited for building bytecode analyzers, dependency checkers, metadata auditors, or frameworks that need to read class files.
 
-**Class-File API là API ổn định từ Java 24 theo JEP 484.** Java 22 (JEP 457) và Java 23 (JEP 466) chỉ là hai giai đoạn preview. Với dự án hiện tại, dùng package `java.lang.classfile` từ JDK 24 trở lên; các ví dụ trong bài không cần `--enable-preview`.
+**The Class-File API is a stable API starting in Java 24 under JEP 484.** Java 22 (JEP 457) and Java 23 (JEP 466) were only the two preview stages. For current projects, use the `java.lang.classfile` package on JDK 24 or later; the examples in this lesson do not require `--enable-preview`.
 
-## 1. Trạng thái theo phiên bản
+## 1. Status by Version
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
-| Java 22 | JEP 457 – Class-File API | Preview lần đầu. |
-| Java 23 | JEP 466 – Class-File API | Preview lần hai. |
-| Java 24 | JEP 484 – Class-File API | Chính thức, không còn preview. |
-| Java 25 trở lên | API `java.lang.classfile` | Tiếp tục là API chuẩn của JDK. |
+| Java 22 | JEP 457 – Class-File API | First preview. |
+| Java 23 | JEP 466 – Class-File API | Second preview. |
+| Java 24 | JEP 484 – Class-File API | Final, no longer in preview. |
+| Java 25 and later | `java.lang.classfile` API | Continues as a standard JDK API. |
 
-Không dùng lại ví dụ preview cũ mà chưa kiểm tra API signature. Cách tạo context, đọc class model và duyệt thành phần trong bài này dùng API đã final từ Java 24.
+Do not reuse older preview examples without checking the API signatures. Context creation, class-model reading, and element traversal in this lesson use the finalized API from Java 24 onward.
 
-## 2. Cách tổ chức dữ liệu: model và element
+## 2. How Data Is Organized: Models and Elements
 
-Class-File API biểu diễn file `.class` như một cây các model và element:
+The Class-File API represents a `.class` file as a tree of models and elements:
 
 ```text
 ClassModel
-├── metadata: tên class, superclass, interfaces, version, flags
+├── metadata: class name, superclass, interfaces, version, flags
 ├── FieldModel
 │   ├── field name, descriptor, flags
 │   └── field attributes
 ├── MethodModel
 │   ├── method name, descriptor, flags
 │   ├── method attributes
-│   └── CodeModel (nếu method có thân)
+│   └── CodeModel (if the method has a body)
 │       ├── Instruction
 │       ├── PseudoInstruction
 │       └── code attributes / exception handlers
 └── class attributes
 ```
 
-Các kiểu quan trọng:
+Key types:
 
-| Kiểu | Vai trò | Cách truy cập thường dùng |
+| Type | Role | Common Access Pattern |
 | --- | --- | --- |
-| `ClassFile` | Context để parse, build, transform và verify class file | `ClassFile.of()` |
-| `ClassModel` | Mô hình của toàn bộ class file | `ClassFile.parse(...)` |
-| `FieldModel` | Mô hình một field | `ClassModel.fields()` |
-| `MethodModel` | Mô hình một method hoặc constructor | `ClassModel.methods()` |
-| `AttributedElement` | Thành phần có thể chứa attribute | `attributes()`, `findAttribute(...)` |
-| `CodeModel` | Mô hình `Code` attribute, tức thân bytecode của method | `MethodModel.code()` |
-| `CodeElement` | Một thành phần trong `CodeModel` | Duyệt `CodeModel` |
-| `Instruction` | Lệnh bytecode thực thi | `opcode()`, `sizeInBytes()` |
-| `PseudoInstruction` | Metadata được biểu diễn trong quá trình duyệt code | Ví dụ label, line number, local variable |
+| `ClassFile` | Context to parse, build, transform, and verify class files | `ClassFile.of()` |
+| `ClassModel` | Model of an entire class file | `ClassFile.parse(...)` |
+| `FieldModel` | Model of a field | `ClassModel.fields()` |
+| `MethodModel` | Model of a method or constructor | `ClassModel.methods()` |
+| `AttributedElement` | Component that can hold attributes | `attributes()`, `findAttribute(...)` |
+| `CodeModel` | Model of the `Code` attribute, i.e., a method's bytecode body | `MethodModel.code()` |
+| `CodeElement` | An element inside `CodeModel` | Traversing `CodeModel` |
+| `Instruction` | Executable bytecode instruction | `opcode()`, `sizeInBytes()` |
+| `PseudoInstruction` | Metadata represented during code traversal | E.g., label, line number, local variable |
 
-Model và element là các mô tả immutable. Các model hỗ trợ cả truy cập trực tiếp qua accessor lẫn duyệt tuần tự như một chuỗi element.
+Models and elements are immutable descriptions. Models support both direct access through accessors and sequential traversal as a stream of elements.
 
-## 3. Đọc class file thành `ClassModel`
+## 3. Reading a Class File into `ClassModel`
 
-`ClassFile.of()` tạo context với các option mặc định. Có thể parse từ `Path` hoặc từ mảng byte:
+`ClassFile.of()` creates a context with default options. You can parse from a `Path` or from a byte array:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -70,13 +70,13 @@ System.out.println("Fields: " + model.fields().size());
 System.out.println("Methods: " + model.methods().size());
 ```
 
-Nếu đã có bytes, dùng `classFile.parse(bytes)`. `ClassModel.thisClass()` trả về entry trong constant pool mô tả tên class; tên nội bộ dùng dấu `/`, ví dụ `com/example/Order`.
+If you already have bytes, use `classFile.parse(bytes)`. `ClassModel.thisClass()` returns a constant pool entry describing the class name; internal names use `/`, such as `com/example/Order`.
 
-`majorVersion()` và `minorVersion()` là phiên bản định dạng class file, không phải chuỗi phiên bản JDK được ghi trực tiếp. Ví dụ, major version 68 tương ứng Java 24, 69 tương ứng Java 25, 70 tương ứng Java 26 và 71 tương ứng Java 27.
+`majorVersion()` and `minorVersion()` are class-file format versions, not directly written JDK release strings. For example, major version 68 corresponds to Java 24, 69 to Java 25, 70 to Java 26, and 71 to Java 27.
 
-## 4. Duyệt field bằng `FieldModel`
+## 4. Traversing Fields with `FieldModel`
 
-`ClassModel.fields()` trả về danh sách `FieldModel`. Mỗi field cung cấp tên, descriptor, kiểu biểu tượng và access flags:
+`ClassModel.fields()` returns a list of `FieldModel`s. Each field provides its name, descriptor, symbolic type, and access flags:
 
 ```java
 import java.lang.classfile.FieldModel;
@@ -96,9 +96,9 @@ for (FieldModel field : model.fields()) {
 }
 ```
 
-`fieldType()` trả về descriptor của JVM, ví dụ:
+`fieldType()` returns a JVM descriptor, for example:
 
-| Kiểu Java | Field descriptor |
+| Java Type | Field Descriptor |
 | --- | --- |
 | `int` | `I` |
 | `boolean` | `Z` |
@@ -106,13 +106,13 @@ for (FieldModel field : model.fields()) {
 | `byte[]` | `[B` |
 | `String[][]` | `[[Ljava/lang/String;` |
 
-Nếu muốn làm việc với kiểu biểu tượng thay vì tự giải mã descriptor, dùng `fieldTypeSymbol()`, trả về `ClassDesc`.
+If you prefer working with a symbolic type instead of decoding the descriptor manually, use `fieldTypeSymbol()`, which returns a `ClassDesc`.
 
-`flags()` trả về `AccessFlags`; có thể lấy tập `AccessFlag` bằng `flags().flags()`, kiểm tra một cờ bằng `has(...)`, hoặc đọc bit mask bằng `flagsMask()`. Access flags phụ thuộc vị trí class, field hay method, vì vậy không nên suy diễn modifier Java chỉ từ một bit mà không xét ngữ cảnh.
+`flags()` returns `AccessFlags`; you can obtain the set of `AccessFlag`s via `flags().flags()`, test a single flag via `has(...)`, or read the bit mask via `flagsMask()`. Access flags depend on location—class, field, or method—so do not infer Java modifiers from a bit without considering its context.
 
-## 5. Duyệt method bằng `MethodModel`
+## 5. Traversing Methods with `MethodModel`
 
-`ClassModel.methods()` trả về cả method và constructor. Tên constructor trong class file là `<init>`; static initializer có tên `<clinit>`.
+`ClassModel.methods()` returns both methods and constructors. A constructor's name in a class file is `<init>`; a static initializer's name is `<clinit>`.
 
 ```java
 import java.lang.classfile.MethodModel;
@@ -127,20 +127,20 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`methodType()` là method descriptor của JVM, bao gồm danh sách tham số và kiểu trả về. Ví dụ:
+`methodType()` is the JVM method descriptor, containing the parameter list and return type. For example:
 
 ```text
-()V                              không tham số, trả về void
-(I)Z                             nhận int, trả về boolean
-(Ljava/lang/String;)V            nhận String, trả về void
-([Ljava/lang/String;)V           nhận String[], trả về void
+()V                              no parameters, returns void
+(I)Z                             takes int, returns boolean
+(Ljava/lang/String;)V            takes String, returns void
+([Ljava/lang/String;)V           takes String[], returns void
 ```
 
-`methodTypeSymbol()` trả về `MethodTypeDesc` để thao tác theo kiểu biểu tượng. `MethodModel.code()` trả về `Optional<CodeModel>` vì abstract method, native method và một số method đặc biệt không có `Code` attribute.
+`methodTypeSymbol()` returns a `MethodTypeDesc` for working symbolically. `MethodModel.code()` returns `Optional<CodeModel>` because abstract methods, native methods, and certain special methods have no `Code` attribute.
 
-## 6. Duyệt attribute
+## 6. Traversing Attributes
 
-Class file lưu nhiều metadata trong attribute. Attribute có thể nằm ở cấp class, field, method, record component hoặc trong `Code` attribute. Các model có `AttributedElement` cung cấp hai cách đọc chính:
+Class files store a variety of metadata in attributes. Attributes can reside at the class, field, method, record component, or `Code` attribute level. Models implementing `AttributedElement` provide two primary ways to read them:
 
 ```java
 import java.lang.classfile.Attribute;
@@ -157,7 +157,7 @@ static void printAttributes(String owner, AttributedElement element) {
 }
 ```
 
-Gọi hàm cho class, field và method:
+Call the helper for the class, fields, and methods:
 
 ```java
 printAttributes("class", model);
@@ -171,7 +171,7 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-Khi biết loại attribute cần đọc, dùng mapper trong `Attributes` với `findAttribute(...)`:
+When you know the specific attribute type to read, use a mapper from `Attributes` with `findAttribute(...)`:
 
 ```java
 import java.lang.classfile.Attributes;
@@ -187,24 +187,24 @@ model.findAttribute(Attributes.signature())
     );
 ```
 
-`findAttribute(...)` trả về `Optional` vì attribute có thể không tồn tại. Với loại attribute được phép xuất hiện nhiều lần, dùng `findAttributes(...)` để nhận danh sách. Không nên giả định mọi class đều có `SourceFile`, `Signature`, annotation hay debug metadata.
+`findAttribute(...)` returns an `Optional` because the attribute may not exist. For attribute types allowed to appear multiple times, use `findAttributes(...)` to get a list. Do not assume every class has `SourceFile`, `Signature`, annotations, or debug metadata.
 
-Một số attribute thường gặp:
+Common attributes:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `SourceFile` | Tên file nguồn được compiler ghi vào class file. |
-| `Signature` | Generic signature của class, field, method hoặc record component. |
-| `ConstantValue` | Giá trị khởi tạo của một số field static final. |
-| `Exceptions` | Các exception được khai báo trong `throws`. |
-| `RuntimeVisibleAnnotations` | Annotation được lưu để runtime có thể đọc. |
-| `MethodParameters` | Metadata tên và flags của tham số nếu compiler ghi vào. |
-| `NestHost`, `NestMembers` | Quan hệ nest giữa các class. |
-| `PermittedSubclasses` | Danh sách lớp con được phép của sealed class/interface. |
+| `SourceFile` | Source file name recorded in the class file by the compiler. |
+| `Signature` | Generic signature of a class, field, method, or record component. |
+| `ConstantValue` | Initializer value of certain `static final` fields. |
+| `Exceptions` | Exceptions declared in a `throws` clause. |
+| `RuntimeVisibleAnnotations` | Annotations stored so the runtime can read them. |
+| `MethodParameters` | Parameter name and flag metadata if emitted by the compiler. |
+| `NestHost`, `NestMembers` | Nest relationship among classes. |
+| `PermittedSubclasses` | Permitted subclasses of a sealed class or interface. |
 
-## 7. Truy cập `CodeModel` của method
+## 7. Accessing a Method's `CodeModel`
 
-`CodeModel` biểu diễn phần thân của `Code` attribute: bytecode, exception table và các metadata liên quan. Lấy model qua `MethodModel.code()`:
+`CodeModel` represents the body of the `Code` attribute: bytecode, the exception table, and related metadata. Obtain the model via `MethodModel.code()`:
 
 ```java
 for (MethodModel method : model.methods()) {
@@ -223,7 +223,7 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-Nếu cần các giá trị ở phần header của `Code` attribute như `max_stack`, `max_locals` hoặc độ dài mảng bytecode, đọc `CodeAttribute` qua mapper:
+If you need values from the header of the `Code` attribute such as `max_stack`, `max_locals`, or the bytecode array length, read `CodeAttribute` via its mapper:
 
 ```java
 import java.lang.classfile.MethodModel;
@@ -238,7 +238,7 @@ for (MethodModel method : model.methods()) {
 }
 ```
 
-`CodeModel` có thể được duyệt trực tiếp. Thứ tự element trong `CodeModel` có ý nghĩa vì nó phản ánh thứ tự vị trí trong thân method:
+`CodeModel` can be traversed directly. Element order in `CodeModel` is significant because it reflects positional order in the method body:
 
 ```java
 import java.lang.classfile.CodeModel;
@@ -275,30 +275,30 @@ for (CodeElement element : code) {
 }
 ```
 
-`InvokeInstruction` mô tả lời gọi method như `invokevirtual`, `invokestatic`, `invokespecial` hoặc `invokeinterface`. `FieldInstruction` mô tả truy cập field như `getfield`, `putfield`, `getstatic` hoặc `putstatic`. Cả hai đều là `Instruction`, vì vậy cần kiểm tra loại cụ thể trước nhánh `Instruction` tổng quát.
+`InvokeInstruction` models method calls such as `invokevirtual`, `invokestatic`, `invokespecial`, or `invokeinterface`. `FieldInstruction` models field accesses such as `getfield`, `putfield`, `getstatic`, or `putstatic`. Both are `Instruction` subtypes, so check the specific types before the general `Instruction` branch.
 
-## 8. `CodeElement` không phải lúc nào cũng là bytecode instruction
+## 8. `CodeElement` Is Not Always a Bytecode Instruction
 
-Khi duyệt `CodeModel`, không phải mọi element đều là lệnh thực thi. Ngoài `Instruction`, API còn đưa ra `PseudoInstruction` để biểu diễn metadata hoặc vị trí trong code, chẳng hạn:
+When traversing `CodeModel`, not every element is an executable instruction. Besides `Instruction`, the API introduces `PseudoInstruction` to represent metadata or positions within code, such as:
 
-- `LabelTarget`: vị trí mà một nhánh có thể nhảy tới.
-- `LineNumber`: ánh xạ vị trí bytecode với số dòng nguồn.
-- `LocalVariable` và `LocalVariableType`: metadata biến cục bộ nếu class file có debug information.
-- `ExceptionCatch`: entry trong exception table.
+- `LabelTarget`: a target position to which a branch may jump.
+- `LineNumber`: mapping between a bytecode position and a source line number.
+- `LocalVariable` and `LocalVariableType`: local variable metadata if the class file includes debug information.
+- `ExceptionCatch`: an entry in the exception table.
 
-Vì vậy, nếu muốn đếm bytecode instruction, hãy lọc `Instruction.class::isInstance`; không đếm toàn bộ `CodeElement`. Nếu muốn dựng sơ đồ control flow hoặc phân tích vị trí nhánh, cần giữ lại label và các pseudo-instruction liên quan.
+Therefore, if you want to count bytecode instructions, filter with `Instruction.class::isInstance`; do not count every `CodeElement`. If you want to build a control-flow graph or analyze branch targets, retain labels and the relevant pseudo-instructions.
 
-Một số metadata của `Code` cũng có cách truy cập riêng:
+Some `Code` metadata also has dedicated access patterns:
 
-- Line number và local variable metadata được biểu diễn như element trong `CodeModel`.
-- `StackMapTable` được đọc tường minh bằng `code.findAttribute(Attributes.stackMapTable())` khi cần.
-- `CodeModel.exceptionHandlers()` trả về exception table của method.
+- Line number and local variable metadata are exposed as elements inside `CodeModel`.
+- `StackMapTable` is read explicitly via `code.findAttribute(Attributes.stackMapTable())` when needed.
+- `CodeModel.exceptionHandlers()` returns the method's exception table.
 
-Không phải mọi class file đều có tên biến cục bộ hoặc số dòng. Compiler có thể bỏ debug information; khi đó việc thiếu các pseudo-instruction tương ứng là bình thường.
+Not every class file contains local variable names or line numbers. Compilers can omit debug information; in that case, the absence of the corresponding pseudo-instructions is normal.
 
-## 9. Duyệt toàn bộ model như một chuỗi element
+## 9. Traversing an Entire Model as a Stream of Elements
 
-Khi cần xử lý class theo cấu trúc tổng quát, có thể duyệt `ClassModel` trực tiếp vì nó là `Iterable<ClassElement>`:
+When you need to process a class uniformly by structure, you can traverse `ClassModel` directly because it is an `Iterable<ClassElement>`:
 
 ```java
 import java.lang.classfile.Attribute;
@@ -317,17 +317,17 @@ for (ClassElement element : model) {
 }
 ```
 
-Tương tự, `FieldModel` và `MethodModel` cũng là compound element, có thể duyệt bằng `elementStream()`, `elementList()` hoặc vòng lặp `for`. Dùng accessor như `fields()`, `methods()` khi chỉ cần một loại thành phần; dùng element traversal khi muốn xử lý các loại thành phần theo cùng một luồng.
+Similarly, `FieldModel` and `MethodModel` are also compound elements and can be traversed with `elementStream()`, `elementList()`, or a `for` loop. Use accessors like `fields()` and `methods()` when you only need one kind of member; use element traversal when you want to handle multiple kinds of elements in a single pass.
 
-## 10. Attribute đặc biệt và attribute không nhận diện
+## 10. Special Attributes and Unrecognized Attributes
 
-Phần lớn attribute chuẩn được biểu diễn bằng các interface trong `java.lang.classfile.attribute` và có mapper tương ứng trong `Attributes`. Tuy nhiên, không phải tất cả attribute đều xuất hiện như một element thông thường:
+Most standard attributes are represented by interfaces in `java.lang.classfile.attribute` and have corresponding mappers in `Attributes`. However, not all attributes appear as ordinary elements:
 
-- `BootstrapMethods` được xử lý như một phần của constant pool.
-- `LineNumberTable`, `LocalVariableTable` và `LocalVariableTypeTable` được biểu diễn qua pseudo-instruction trong `CodeModel`.
-- `StackMapTable` được truy cập qua API đọc attribute tường minh.
+- `BootstrapMethods` is handled as part of the constant pool.
+- `LineNumberTable`, `LocalVariableTable`, and `LocalVariableTypeTable` are exposed via pseudo-instructions in `CodeModel`.
+- `StackMapTable` is accessed through the explicit attribute-reading API.
 
-Nếu cần nội dung `BootstrapMethods`, đọc attribute tường minh qua `model.findAttribute(Attributes.bootstrapMethods())`; không trông đợi nó xuất hiện như một `ClassElement` khi duyệt cây.
+If you need the contents of `BootstrapMethods`, read the attribute explicitly via `model.findAttribute(Attributes.bootstrapMethods())`; do not expect it to appear as a `ClassElement` during tree traversal.
 
 ```java
 import java.lang.classfile.attribute.Attributes;
@@ -336,11 +336,11 @@ model.findAttribute(Attributes.bootstrapMethods())
     .ifPresent(attribute -> System.out.println(attribute.bootstrapMethods()));
 ```
 
-Attribute không được mapper nhận diện sẽ được biểu diễn bằng `UnknownAttribute`; nội dung có thể đọc dưới dạng `byte[]`. Nếu cần diễn giải một attribute riêng của công cụ/framework, đăng ký mapper phù hợp qua `ClassFile.AttributeMapperOption` hoặc xây dựng kiểu dựa trên `CustomAttribute`. Đừng tự giả định một attribute không biết tên có thể bỏ đi mà không ảnh hưởng đến mục đích xử lý class file.
+Attributes unrecognized by mappers are represented as `UnknownAttribute`; their contents can be read as a `byte[]`. If you need to interpret a tool- or framework-specific custom attribute, register an appropriate mapper via `ClassFile.AttributeMapperOption` or build a type based on `CustomAttribute`. Do not assume an unrecognized attribute can be safely discarded without affecting your class-file processing goals.
 
-## 11. Chương trình hoàn chỉnh: in metadata và các lời gọi trong bytecode
+## 11. Complete Program: Printing Metadata and Bytecode Calls
 
-Ví dụ sau nhận đường dẫn tới file `.class`, in thông tin class, field, method, attribute và các lệnh gọi method/truy cập field trong `CodeModel`:
+The following example takes a path to a `.class` file and prints class, field, method, and attribute information along with method calls and field accesses in `CodeModel`:
 
 ```java
 import java.io.IOException;
@@ -435,42 +435,42 @@ public final class ClassFileInspector {
 }
 ```
 
-Biên dịch bằng JDK 24 trở lên:
+Compile with JDK 24 or later:
 
 ```bash
 javac --release 24 ClassFileInspector.java
 java ClassFileInspector build/classes/java/main/com/example/Order.class
 ```
 
-Nếu dùng JDK 25 hoặc mới hơn, `--release 24` giữ mức API tối thiểu của chương trình ở Java 24. Không cần `--enable-preview`.
+When using JDK 25 or newer, `--release 24` keeps the program's minimum API baseline at Java 24. `--enable-preview` is not needed.
 
-## 12. Lưu ý về lazy parsing, lỗi dữ liệu và tương thích
+## 12. Notes on Lazy Parsing, Malformed Data, and Compatibility
 
-Class-File API parse theo nhu cầu. `ClassFile.parse(...)` tạo model mà không nhất thiết giải mã toàn bộ nội dung ngay lập tức. Một số lỗi trong file class hỏng chỉ xuất hiện khi truy cập field, method, attribute hoặc instruction tương ứng.
+The Class-File API parses on demand. `ClassFile.parse(...)` constructs a model without necessarily decoding all contents immediately. Some errors in corrupted class files only surface when accessing the corresponding field, method, attribute, or instruction.
 
-- Với `parse(Path)`, xử lý `IOException` cho lỗi đọc file.
-- Với file không hợp lệ hoặc class-file version không được runtime hỗ trợ, `IllegalArgumentException` có thể xuất hiện ở `parse(...)` hoặc ở lần gọi accessor sau đó.
-- Vì model được inflate lazy, không mặc định chia sẻ cùng một `ClassModel` cho nhiều thread cùng lúc; hãy quản lý quyền truy cập hoặc parse riêng theo nhu cầu.
-- Khi phân tích class từ nguồn không tin cậy, coi cả quá trình truy cập model là thao tác có thể thất bại; không chỉ bọc riêng lệnh `parse`.
-- Runtime chỉ hỗ trợ các class-file version mà nó hiểu. Nếu cần xử lý class được biên dịch bởi JDK mới hơn, hãy chạy công cụ trên JDK có hỗ trợ version đó.
+- With `parse(Path)`, handle `IOException` for file-reading failures.
+- For invalid files or class-file versions unsupported by the runtime, `IllegalArgumentException` may be thrown during `parse(...)` or during a subsequent accessor call.
+- Because models are lazily inflated, do not assume a single `ClassModel` can be shared concurrently across multiple threads; manage access or parse separately as needed.
+- When analyzing classes from untrusted sources, treat the entire model access phase as fallible; do not wrap only the `parse` call.
+- A runtime supports only the class-file versions it understands. If you need to process classes compiled by a newer JDK, run the tool on a JDK that supports that version.
 
-Class file cũng không phải bản sao đầy đủ của mã nguồn. Tên biến cục bộ, số dòng, generic signature và một số annotation chỉ có khi compiler ghi metadata tương ứng. Các method synthetic, bridge hoặc constructor được compiler sinh cũng có thể xuất hiện trong model.
+A class file is also not a complete copy of source code. Local variable names, line numbers, generic signatures, and certain annotations are present only if the compiler emitted the corresponding metadata. Synthetic methods, bridge methods, or compiler-generated constructors may also appear in the model.
 
-## 13. Khi nào dùng Class-File API và khi nào dùng công cụ khác?
+## 13. When to Use the Class-File API vs. Other Tools?
 
-- Dùng **Class-File API** khi chương trình cần đọc có cấu trúc, phân tích dependency, kiểm tra attribute hoặc xử lý bytecode bằng Java code.
-- Dùng **`javap -v`** khi cần xem nhanh một class file trong terminal hoặc debug thủ công; đây vẫn là công cụ JDK hữu ích.
-- Dùng **Reflection** khi cần thông tin về class đã được load và hành vi runtime. Reflection không thay thế việc đọc bytecode hay attribute chưa được phản ánh trong mô hình reflection.
-- Chỉ dùng thư viện bytecode bên ngoài khi dự án cần hỗ trợ runtime cũ hơn Java 24 hoặc có nhu cầu cụ thể mà API chuẩn không đáp ứng. Không phụ thuộc vào các bản sao nội bộ của thư viện trong JDK như một API công khai.
+- Use the **Class-File API** when a program needs structured reading, dependency analysis, attribute inspection, or bytecode processing in Java code.
+- Use **`javap -v`** when you need a quick terminal inspection of a class file or manual debugging; it remains a valuable JDK tool.
+- Use **Reflection** when you need information about already-loaded classes and runtime behavior. Reflection does not replace reading bytecode or attributes not surfaced in the reflection model.
+- Use external bytecode libraries only when a project must support runtimes older than Java 24 or has specialized needs not covered by the standard API. Do not rely on internal copies of libraries bundled inside the JDK as a public API.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 484 – Class-File API](https://openjdk.org/jeps/484): API chính thức từ Java 24.
-- [JEP 457 – Class-File API (Preview)](https://openjdk.org/jeps/457): giai đoạn preview đầu tiên trong Java 22.
-- [JEP 466 – Class-File API (Second Preview)](https://openjdk.org/jeps/466): giai đoạn preview thứ hai trong Java 23.
-- [Java SE 27 API – `java.lang.classfile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): tổng quan model, element, attribute, constant pool và lazy parsing.
-- [Java SE 27 API – `ClassModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html): accessor cho fields, methods, flags, version và attributes.
-- [Java SE 27 API – `FieldModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) và [Java SE 27 API – `MethodModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html): metadata và traversal của field/method.
-- [Java SE 27 API – `CodeModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html): duyệt instruction, pseudo-instruction và exception handler.
-- [Java SE 27 API – `Attribute`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/Attribute.html) và [Java SE 27 API – `Attributes`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/Attributes.html): attribute mappers và cách đọc attribute chuẩn.
-- [Oracle JVM APIs – Class-File API](https://docs.oracle.com/en/java/javase/24/vm/jvm-apis.html): nguyên tắc model immutable, lazy parsing và kiến trúc API.
+- [JEP 484 – Class-File API](https://openjdk.org/jeps/484): official API starting in Java 24.
+- [JEP 457 – Class-File API (Preview)](https://openjdk.org/jeps/457): first preview stage in Java 22.
+- [JEP 466 – Class-File API (Second Preview)](https://openjdk.org/jeps/466): second preview stage in Java 23.
+- [Java SE 27 API – `java.lang.classfile`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html): overview of models, elements, attributes, the constant pool, and lazy parsing.
+- [Java SE 27 API – `ClassModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html): accessors for fields, methods, flags, versions, and attributes.
+- [Java SE 27 API – `FieldModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) and [Java SE 27 API – `MethodModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html): metadata and traversal of fields and methods.
+- [Java SE 27 API – `CodeModel`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html): traversing instructions, pseudo-instructions, and exception handlers.
+- [Java SE 27 API – `Attribute`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/Attribute.html) and [Java SE 27 API – `Attributes`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/Attributes.html): attribute mappers and reading standard attributes.
+- [Oracle JVM APIs – Class-File API](https://docs.oracle.com/en/java/javase/24/vm/jvm-apis.html): immutable model principles, lazy parsing, and API architecture.

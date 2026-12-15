@@ -1,18 +1,18 @@
-# Cấu trúc chương trình Java và các dạng phương thức `main` được JDK hỗ trợ
+# Java Program Structure and JDK-Supported `main` Method Forms
 
-Trong Java, mã nguồn thường được tổ chức thành các file `.java`, mỗi file chứa khai báo package, import và một hoặc nhiều kiểu dữ liệu cấp cao nhất như class, interface, enum hoặc record. Khi khởi chạy một ứng dụng bằng lệnh `java`, JDK tìm một phương thức `main` phù hợp trong lớp hoặc interface được chỉ định rồi gọi phương thức đó để bắt đầu thực thi.
+In Java, source code is typically organized into `.java` files, each containing package and import declarations along with one or more top-level types such as a class, interface, enum, or record. When launching an application with the `java` command, the JDK locates a suitable `main` method in the specified class or interface and invokes it to begin execution.
 
-Với JDK 27, `public static void main(String[] args)` vẫn là dạng quen thuộc và có tính tương thích rộng. Tuy nhiên, từ Java 25, quy tắc khởi chạy đã hỗ trợ thêm phương thức `main` không có tham số, phương thức `main` dạng instance và compact source file. Những khả năng này đã là tính năng ngôn ngữ chính thức trong JDK 27, không cần bật preview.
+With JDK 27, `public static void main(String[] args)` remains the familiar and broadly compatible form. However, since Java 25, the launch rules have also supported parameterless `main` methods, instance `main` methods, and compact source files. These capabilities are official language features in JDK 27 and do not require enabling preview.
 
-## 1. Cấu trúc cơ bản của một file Java
+## 1. Basic Structure of a Java File
 
-Một compilation unit thông thường có thể gồm ba phần theo thứ tự:
+A typical compilation unit can consist of three parts in order:
 
-1. Khai báo package, nếu file thuộc một package có tên.
-2. Các khai báo import để sử dụng kiểu hoặc thành viên từ package khác.
-3. Một hoặc nhiều khai báo kiểu cấp cao nhất, chẳng hạn class, interface, enum hoặc record.
+1. A package declaration, if the file belongs to a named package.
+2. Import declarations to use types or members from other packages.
+3. One or more top-level type declarations, such as a class, interface, enum, or record.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example;
@@ -38,61 +38,61 @@ public class HelloApp {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `package com.example;` đặt lớp vào package `com.example`. Nếu không khai báo package, lớp thuộc unnamed package.
-- `import java.util.Arrays;` cho phép dùng tên ngắn `Arrays` thay vì tên đầy đủ.
-- `public class HelloApp` khai báo một lớp cấp cao nhất.
-- `greeting` là field lưu trạng thái của đối tượng.
-- `HelloApp(String greeting)` là constructor khởi tạo đối tượng.
-- `run(String[] args)` là phương thức instance chứa phần xử lý của ứng dụng.
-- `main(String[] args)` là điểm vào mà Java launcher có thể gọi.
+- `package com.example;` places the class in the `com.example` package. If no package is declared, the class belongs to the unnamed package.
+- `import java.util.Arrays;` allows using the short name `Arrays` instead of the fully qualified name.
+- `public class HelloApp` declares a top-level class.
+- `greeting` is a field storing the object's state.
+- `HelloApp(String greeting)` is a constructor initializing the object.
+- `run(String[] args)` is an instance method containing the application's processing logic.
+- `main(String[] args)` is the entry point that the Java launcher can invoke.
 
-Với cách biên dịch thông thường bằng `javac`, file chứa lớp public cấp cao nhất thường được đặt cùng tên lớp, ví dụ `HelloApp.java`. Khai báo package phải đứng trước các khai báo import; import phải đứng trước khai báo kiểu.
+With standard compilation using `javac`, a file containing a top-level public class is typically given the same name as the class, for example `HelloApp.java`. The package declaration must precede import declarations; imports must precede type declarations.
 
-### Các thành phần bên trong một kiểu
+### Members Inside a Type
 
-Một class Java có thể chứa:
+A Java class can contain:
 
-| Thành phần | Vai trò |
+| Member | Role |
 |---|---|
-| Field | Lưu trạng thái của đối tượng hoặc của class |
-| Constructor | Tạo và khởi tạo đối tượng |
-| Method | Định nghĩa hành vi hoặc thao tác |
-| Initializer | Thực hiện logic khởi tạo static hoặc instance theo thời điểm khởi tạo tương ứng |
-| Nested class/interface/enum/record | Tổ chức các kiểu chỉ có ý nghĩa trong phạm vi kiểu bao ngoài |
+| Field | Stores the state of an object or of the class |
+| Constructor | Creates and initializes an object |
+| Method | Defines behavior or operations |
+| Initializer | Executes static or instance initialization logic at the corresponding initialization time |
+| Nested class/interface/enum/record | Organizes types that only make sense within the scope of the enclosing type |
 
-Không phải class nào cũng cần tất cả các thành phần này. Một class tiện ích có thể chỉ chứa các field hằng và phương thức static; một class mô hình thường có field, constructor và phương thức instance.
+Not every class needs all of these members. A utility class may contain only constant fields and static methods; a model class typically has fields, constructors, and instance methods.
 
-## 2. Vai trò của phương thức `main`
+## 2. Role of the `main` Method
 
-`main` là tên phương thức mà Java launcher nhận diện theo quy tắc khởi chạy của Java. Đây không phải từ khóa của ngôn ngữ. Một phương thức có tên `main` chỉ trở thành điểm vào hợp lệ khi chữ ký và quyền truy cập của nó đáp ứng quy tắc trong Java Language Specification (JLS), mục 12.1.4.
+`main` is the method name recognized by the Java launcher under Java's launch rules. It is not a language keyword. A method named `main` becomes a valid entry point only when its signature and access privileges satisfy the rules in the Java Language Specification (JLS), section 12.1.4.
 
-Trong JDK 27, một candidate `main` method phải đáp ứng các điều kiện sau:
+In JDK 27, a candidate `main` method must satisfy the following conditions:
 
-- Tên phương thức là `main`.
-- Kiểu trả về là `void`.
-- Phương thức có một tham số kiểu `String[]`, hoặc không có tham số.
-- Phương thức có quyền truy cập `public`, `protected` hoặc package-private (không ghi modifier truy cập).
-- Phương thức có thể là `static` hoặc instance method.
-- Có thể khai báo thêm mệnh đề `throws` nếu cần.
+- The method name is `main`.
+- The return type is `void`.
+- The method has a single parameter of type `String[]`, or no parameters.
+- The method has `public`, `protected`, or package-private (no access modifier written) access.
+- The method can be either `static` or an instance method.
+- It may optionally declare a `throws` clause if needed.
 
-Phương thức `private` không phải candidate `main` method. Kiểu tham số `String...` tương đương `String[]`; đây là hai cách viết của cùng một kiểu tham số, không phải hai dạng chữ ký khác nhau.
-JLS xét cả phương thức được khai báo trực tiếp trong kiểu khởi chạy lẫn phương thức được kế thừa, miễn là phương thức đáp ứng các điều kiện trên.
+A `private` method is not a candidate `main` method. The parameter type `String...` is equivalent to `String[]`; these are two ways of writing the same parameter type, not two different signatures.
+The JLS considers both methods declared directly in the launched type and inherited methods, provided the method satisfies the conditions above.
 
-Có thể nhìn các lựa chọn theo ba trục:
+The options can be viewed along three axes:
 
-| Trục | Các lựa chọn hợp lệ |
+| Axis | Valid Options |
 |---|---|
-| Quyền truy cập | `public`, `protected`, package-private |
-| Loại phương thức | `static`, instance |
-| Tham số | Một `String[]`, hoặc không có tham số |
+| Access level | `public`, `protected`, package-private |
+| Method kind | `static`, instance |
+| Parameters | One `String[]`, or no parameters |
 
-Ba lựa chọn quyền truy cập, hai lựa chọn loại phương thức và hai lựa chọn tham số tạo thành 12 dạng kết hợp. Dạng `String...` là cách viết varargs tương đương với `String[]`.
+Three access options, two method-kind options, and two parameter options form 12 combinations. The `String...` form is the varargs notation equivalent to `String[]`.
 
-### 2.1. Dạng static có mảng tham số
+### 2.1. Static Form with a Parameter Array
 
-Dạng truyền thống vẫn được hỗ trợ đầy đủ:
+The traditional form remains fully supported:
 
 ```java
 public class Main {
@@ -102,7 +102,7 @@ public class Main {
 }
 ```
 
-Có thể viết tham số bằng varargs:
+The parameter can be written using varargs:
 
 ```java
 public class VarargsMain {
@@ -112,11 +112,11 @@ public class VarargsMain {
 }
 ```
 
-Trong cả hai trường hợp, bên trong phương thức, `args` có kiểu `String[]`. Mỗi đối số truyền từ dòng lệnh trở thành một phần tử của mảng.
+In both cases, inside the method, `args` has type `String[]`. Each argument passed from the command line becomes an element of the array.
 
-### 2.2. Dạng static không có tham số
+### 2.2. Parameterless Static Form
 
-Nếu chương trình không cần nhận đối số dòng lệnh, phương thức có thể không khai báo tham số:
+If the program does not need to receive command-line arguments, the method can omit parameter declarations:
 
 ```java
 class Main {
@@ -126,11 +126,11 @@ class Main {
 }
 ```
 
-Phương thức vẫn phải trả về `void`. Vì không có tham số, chương trình không nhận mảng đối số dòng lệnh thông qua phương thức này.
+The method must still return `void`. Because there are no parameters, the program does not receive a command-line argument array through this method.
 
-### 2.3. Dạng instance có tham số
+### 2.3. Instance Form with Parameters
 
-Phương thức `main` không bắt buộc phải là static:
+The `main` method does not have to be static:
 
 ```java
 class Main {
@@ -141,11 +141,11 @@ class Main {
 }
 ```
 
-Khi launcher chọn một instance `main` method, nó tạo một đối tượng của lớp bằng constructor không tham số trước, sau đó gọi phương thức trên đối tượng đó. Vì vậy, lớp cần có constructor không tham số có thể truy cập được. Nếu đã tự khai báo constructor có tham số và không còn constructor mặc định, hãy bổ sung constructor không tham số phù hợp khi muốn khởi chạy bằng instance `main`.
+When the launcher selects an instance `main` method, it first creates an instance of the class using a no-argument constructor, and then invokes the method on that object. Therefore, the class needs an accessible no-argument constructor. If you have declared a parameterized constructor yourself and no longer have the default constructor, add an appropriate no-argument constructor when you want to launch via an instance `main`.
 
-### 2.4. Dạng instance không có tham số
+### 2.4. Parameterless Instance Form
 
-Đây là dạng ngắn gọn nhất khi dùng một class tường minh:
+This is the most concise form when using an explicit class:
 
 ```java
 class Main {
@@ -155,18 +155,18 @@ class Main {
 }
 ```
 
-Launcher tạo đối tượng rồi gọi `main()`. Điều này cho phép phương thức truy cập trực tiếp field và các phương thức instance khác của đối tượng.
+The launcher creates an object and then calls `main()`. This allows the method to directly access fields and other instance methods of the object.
 
-### 2.5. Launcher chọn phương thức nào?
+### 2.5. Which Method Does the Launcher Select?
 
-Nếu lớp có cả candidate `main(String[] args)` và candidate `main()`, launcher ưu tiên dạng có tham số `String[]`. Quy tắc này áp dụng trước khi xét phương thức được chọn là static hay instance:
+If a class has both a candidate `main(String[] args)` and a candidate `main()`, the launcher prefers the form with the `String[]` parameter. This rule applies before checking whether the selected method is static or an instance method:
 
-1. Tìm candidate `main` có một tham số `String[]`.
-2. Nếu tìm được, gọi phương thức đó và truyền mảng đối số dòng lệnh.
-3. Nếu không có, tìm candidate `main` không tham số và gọi nó.
-4. Nếu phương thức được chọn là instance method, launcher tạo đối tượng bằng constructor không tham số rồi mới gọi phương thức.
+1. Search for a candidate `main` with a single `String[]` parameter.
+2. If found, invoke that method and pass the array of command-line arguments.
+3. Otherwise, search for a parameterless candidate `main` and invoke it.
+4. If the selected method is an instance method, the launcher creates an object using a no-argument constructor before invoking the method.
 
-Ví dụ sau có hai overload:
+The following example has two overloads:
 
 ```java
 class Main {
@@ -180,13 +180,13 @@ class Main {
 }
 ```
 
-Khi chạy lớp này, launcher chọn `main(String[] args)`. Việc phương thức có tham số được ưu tiên không phụ thuộc vào việc nó là static hay instance.
+When running this class, the launcher selects `main(String[] args)`. Giving priority to the parameterized method does not depend on whether it is static or an instance method.
 
-## 3. Nhận đối số từ dòng lệnh
+## 3. Receiving Command-Line Arguments
 
-Khi dùng dạng `main(String[] args)`, launcher truyền các đối số đứng sau tên lớp hoặc tên file nguồn vào mảng `args`.
+When using the `main(String[] args)` form, the launcher passes the arguments following the class name or source file name into the `args` array.
 
-Ví dụ:
+Example:
 
 ```java
 public class ArgumentDemo {
@@ -198,27 +198,27 @@ public class ArgumentDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ArgumentDemo.java
 java ArgumentDemo dev 27
 ```
 
-Kết quả:
+Output:
 
 ```text
 0: dev
 1: 27
 ```
 
-Tên chương trình hoặc tên lớp không nằm trong `args`. Nếu không truyền đối số, `args` là mảng rỗng. Nếu dùng `main()` không tham số, phương thức đó không nhận các đối số dòng lệnh.
+The program name or class name is not included in `args`. If no arguments are passed, `args` is an empty array. If a parameterless `main()` is used, that method does not receive command-line arguments.
 
-## 4. Compact source file trong Java 27
+## 4. Compact Source Files in Java 27
 
-JEP 512 — Compact Source Files and Instance Main Methods — đã trở thành tính năng chính thức từ Java 25. Vì vậy, JDK 27 hỗ trợ cách viết chương trình đơn file mà không cần khai báo class tường minh.
+JEP 512 — Compact Source Files and Instance Main Methods — became an official feature in Java 25. Therefore, JDK 27 supports writing single-file programs without an explicit class declaration.
 
-Ví dụ, file `HelloWorld.java` có thể chỉ chứa:
+For example, the file `HelloWorld.java` can contain only:
 
 ```java
 void main() {
@@ -226,25 +226,25 @@ void main() {
 }
 ```
 
-Đây là một compact source file. Compiler hiểu các khai báo cấp cao nhất như field và method trong file là thành viên của một class được khai báo ngầm. Class này:
+This is a compact source file. The compiler treats top-level declarations such as fields and methods in the file as members of an implicitly declared class. This class:
 
-- Là class cấp cao nhất, `final`, thuộc unnamed package.
-- Kế thừa `java.lang.Object` và không triển khai interface nào.
-- Có constructor mặc định không tham số.
-- Chứa các field, method và kiểu thành viên được khai báo trong file.
-- Phải có ít nhất một candidate `main` method có thể khởi chạy.
+- Is a top-level `final` class in the unnamed package.
+- Extends `java.lang.Object` and implements no interfaces.
+- Has a default no-argument constructor.
+- Contains the fields, methods, and member types declared in the file.
+- Must have at least one launchable candidate `main` method.
 
-Do class được khai báo ngầm không thể được tham chiếu bằng tên trong mã nguồn, compact source file phù hợp với chương trình độc lập hoặc ví dụ học tập. Khi chương trình cần trở thành một API có kiểu được class khác tham chiếu, hãy chuyển sang class tường minh.
+Because an implicitly declared class cannot be referenced by name in source code, compact source files are suitable for standalone programs or learning examples. When a program needs to become an API whose types are referenced by other classes, move to an explicit class.
 
-Compact source file không khai báo package có tên. Các khai báo import vẫn có thể đặt ở đầu file. Ngoài các kiểu được import ngầm từ `java.lang`, compact source file còn tự động import theo nhu cầu các public top-level class và interface thuộc những package được module `java.base` export.
+Compact source files do not declare a named package. Import declarations can still be placed at the top of the file. In addition to types implicitly imported from `java.lang`, a compact source file also automatically imports on demand all public top-level classes and interfaces in packages exported by the `java.base` module.
 
-### 4.1. Console I/O trong compact source file
+### 4.1. Console I/O in Compact Source Files
 
-JDK cung cấp class `java.lang.IO` với các phương thức cơ bản như `IO.print(...)`, `IO.println(...)` và `IO.readln(...)`. Vì class `IO` nằm trong `java.lang`, có thể gọi bằng tên `IO` mà không cần import.
+The JDK provides the `java.lang.IO` class with basic methods such as `IO.print(...)`, `IO.println(...)`, and `IO.readln(...)`. Because the `IO` class is in `java.lang`, it can be called using the name `IO` without an import.
 
-Hãy gọi phương thức kèm tên class, ví dụ `IO.println(...)`. Các phương thức static của `IO` không được tự động static-import vào compact source file.
+Call the methods with the class name, for example `IO.println(...)`. Static methods of `IO` are not automatically static-imported into compact source files.
 
-Ví dụ đọc một dòng:
+Example reading a line:
 
 ```java
 void main() {
@@ -253,7 +253,7 @@ void main() {
 }
 ```
 
-Có thể khai báo field và method hỗ trợ ở cấp cao nhất của file:
+Helper fields and methods can be declared at the top level of the file:
 
 ```java
 String greeting = "Hello, Java 27!";
@@ -268,55 +268,55 @@ void main(String[] args) {
 }
 ```
 
-Các khai báo trên được hiểu là thành viên của class ngầm định. Vì `main` là instance method, nó có thể sử dụng field `greeting` và gọi trực tiếp `createMessage(...)`.
+The declarations above are treated as members of the implicit class. Because `main` is an instance method, it can use the `greeting` field and directly call `createMessage(...)`.
 
-### 4.2. Chạy compact source file
+### 4.2. Running a Compact Source File
 
-Có thể chạy trực tiếp file nguồn bằng Java launcher:
+You can run the source file directly using the Java launcher:
 
 ```bash
 java HelloWorld.java
 ```
 
-Cách này dùng source-file mode: launcher biên dịch file nguồn và thực thi chương trình mà không yêu cầu người dùng gọi `javac` trước.
+This uses source-file mode: the launcher compiles the source file and executes the program without requiring the user to run `javac` first.
 
-Cũng có thể biên dịch tường minh rồi chạy class đã biên dịch:
+You can also compile explicitly and then run the compiled class:
 
 ```bash
 javac HelloWorld.java
 java HelloWorld
 ```
 
-Tên class do compiler tạo cho compact source file là chi tiết triển khai dựa trên file nguồn. Không thể dùng tên class ngầm định đó để tham chiếu class từ mã nguồn khác.
+The class name generated by the compiler for a compact source file is an implementation detail based on the source file. You cannot use that implicit class name to reference the class from other source code.
 
-## 5. Chọn dạng chương trình phù hợp
+## 5. Choosing the Right Program Form
 
-| Nhu cầu | Cách viết phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Ứng dụng cần tương thích với nhiều phiên bản JDK | Class tường minh với `public static void main(String[] args)` |
-| Ứng dụng cần nhận tham số dòng lệnh | Candidate `main(String[] args)` hoặc `main(String... args)` |
-| Chương trình cần dùng trạng thái instance ngay tại điểm vào | Instance `main` trong class tường minh |
-| Ví dụ nhỏ hoặc chương trình độc lập một file trên JDK 25+ | Compact source file với `void main()` hoặc `void main(String[] args)` |
-| Chương trình cần được class khác tham chiếu như một API | Class, interface, record hoặc enum được khai báo tường minh trong package có tên |
+| Application needing compatibility across many JDK versions | Explicit class with `public static void main(String[] args)` |
+| Application needing command-line parameters | Candidate `main(String[] args)` or `main(String... args)` |
+| Program needing to use instance state directly at the entry point | Instance `main` in an explicit class |
+| Small example or single-file standalone program on JDK 25+ | Compact source file with `void main()` or `void main(String[] args)` |
+| Program needing to be referenced by other classes as an API | Explicitly declared class, interface, record, or enum in a named package |
 
-Dạng `public static void main(String[] args)` vẫn là lựa chọn thực tế khi cần chạy trên nhiều thế hệ JDK hoặc khi dự án, công cụ build và môi trường triển khai đã quy ước điểm vào theo cách này. Các dạng mới trong Java 25+ giúp viết chương trình nhỏ gọn hơn và cho phép điểm vào sử dụng trạng thái instance. Hãy chọn theo phiên bản JDK mục tiêu và cấu trúc ứng dụng.
+The `public static void main(String[] args)` form remains the practical choice when needing to run across multiple JDK generations or when the project, build tools, and deployment environment standardize on this entry point. The new forms in Java 25+ make small programs more concise and allow the entry point to use instance state. Choose based on your target JDK version and application structure.
 
-## 6. Những lỗi thường gặp
+## 6. Common Mistakes
 
-- **Sai kiểu trả về:** `int main(...)` hoặc `String main(...)` không phải candidate; kiểu trả về phải là `void`.
-- **Sai kiểu tham số:** `main(String arg)` không hợp lệ; tham số phải là một mảng `String[]` (hoặc cách viết varargs `String...`) hoặc không có tham số.
-- **Dùng private:** `private` không thuộc các mức truy cập được launcher chấp nhận cho candidate `main`.
-- **Quên constructor không tham số:** instance `main` cần launcher tạo được đối tượng bằng constructor không tham số.
-- **Hiểu nhầm `args`:** `args` chỉ chứa đối số truyền cho chương trình, không chứa tên lớp hay tên file.
-- **Dùng cú pháp từ bản preview cũ:** compact source file trong JDK 27 là tính năng chính thức. Với console output, hãy dùng `IO.println(...)` hoặc `System.out.println(...)`; không dựa vào việc các phương thức static của `IO` được tự động import.
+- **Wrong return type:** `int main(...)` or `String main(...)` is not a candidate; the return type must be `void`.
+- **Wrong parameter type:** `main(String arg)` is invalid; the parameter must be a single `String[]` array (or varargs `String...`) or no parameters.
+- **Using private:** `private` is not among the access levels accepted by the launcher for a candidate `main`.
+- **Forgetting a no-argument constructor:** an instance `main` requires the launcher to be able to instantiate the object via a no-argument constructor.
+- **Misunderstanding `args`:** `args` contains only the arguments passed to the program, not the class name or file name.
+- **Using syntax from older preview releases:** compact source files in JDK 27 are an official feature. For console output, use `IO.println(...)` or `System.out.println(...)`; do not rely on static methods of `IO` being automatically imported.
 
-## 7. Tóm tắt
+## 7. Summary
 
-Một chương trình Java có thể được tổ chức theo class tường minh hoặc compact source file. Với class tường minh, package, import và các khai báo kiểu tạo nên cấu trúc của compilation unit; field, constructor và method nằm trong thân kiểu. Java launcher bắt đầu chương trình bằng một candidate `main` method có kiểu trả về `void`, có thể nhận `String[]` hoặc không nhận tham số, có thể là static hoặc instance và có một trong ba mức truy cập được hỗ trợ.
+A Java program can be organized with an explicit class or a compact source file. With an explicit class, package, import, and type declarations form the structure of the compilation unit; fields, constructors, and methods reside in the type body. The Java launcher starts the program using a candidate `main` method that returns `void`, may take `String[]` or no parameters, may be static or an instance method, and has one of the three supported access levels.
 
-Trong JDK 27, compact source file và instance `main` method là các khả năng chính thức từ Java 25. Chúng hữu ích cho chương trình đơn file, trong khi class và package tường minh vẫn là nền tảng phù hợp cho ứng dụng có nhiều thành phần và API cần tái sử dụng.
+In JDK 27, compact source files and instance `main` methods are official capabilities available since Java 25. They are useful for single-file programs, while explicit classes and packages remain the appropriate foundation for multi-component applications and reusable APIs.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — §12.1.4 Invoke a main Method](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.1.4)
 - [Oracle Java Language Updates, Release 27 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html)

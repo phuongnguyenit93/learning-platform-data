@@ -1,93 +1,93 @@
-# Chọn thuật toán và provider qua API JCA được hỗ trợ
+# Choosing Algorithms and Providers via Supported JCA APIs
 
-## 1. Vì sao phải chọn cả thuật toán lẫn provider?
+## 1. Why Must You Choose Both an Algorithm and a Provider?
 
-**Java Cryptography Architecture (JCA)** là bộ API mật mã chuẩn của nền tảng Java, bao gồm các lớp thuộc `java.security` và `javax.crypto` (phần mã hóa đối xứng thường được gọi là JCE). Ứng dụng yêu cầu một **dịch vụ mật mã** và **thuật toán** bằng API chung; một **security provider** được cài đặt trong môi trường Java cung cấp phần triển khai.
+The **Java Cryptography Architecture (JCA)** is the standard cryptographic API suite of the Java platform, including classes in `java.security` and `javax.crypto` (the symmetric encryption portion is commonly referred to as JCE). An application requests a **cryptographic service** and an **algorithm** using a unified API; a **security provider** installed in the Java runtime supplies the implementation.
 
-Ví dụ, lời gọi:
+For example, the call:
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 ```
 
-đề nghị dịch vụ `MessageDigest` với thuật toán `SHA-256`. JCA tìm một provider thích hợp trong cấu hình runtime; ứng dụng không cần biết lớp triển khai nội bộ. Cơ chế này vẫn là cách làm chuẩn trên Java hiện đại; đây **không phải tính năng riêng mới xuất hiện từ Java 9**.
+requests the `MessageDigest` service with the `SHA-256` algorithm. JCA locates an appropriate provider in the runtime configuration; the application does not need to know the internal implementation class. This mechanism remains the standard approach in modern Java; it is **not a new feature introduced exclusively in Java 9**.
 
-Cần phân biệt ba khái niệm:
+Three concepts should be distinguished:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **Engine/API** | `MessageDigest`, `Cipher`, `Signature`, `KeyPairGenerator` | Loại thao tác mà ứng dụng yêu cầu |
-| **Tên thuật toán/transformation** | `SHA-256`, `AES/GCM/NoPadding`, `Ed25519` | Hành vi mật mã mà thao tác phải thực hiện |
-| **Provider** | Một đối tượng `java.security.Provider` đang khả dụng | Triển khai cụ thể của dịch vụ và thuật toán trên runtime |
+| **Engine/API** | `MessageDigest`, `Cipher`, `Signature`, `KeyPairGenerator` | The type of operation the application requests |
+| **Algorithm/transformation name** | `SHA-256`, `AES/GCM/NoPadding`, `Ed25519` | The cryptographic behavior the operation must perform |
+| **Provider** | An available `java.security.Provider` object | The concrete implementation of the service and algorithm at runtime |
 
-Một tên có trong đặc tả **Java Security Standard Algorithm Names** chưa bảo đảm mọi provider đều hỗ trợ nó, mọi khóa/độ dài khóa đều hoạt động hay thuật toán đó phù hợp cho hệ thống mới. Hãy xem **tên chuẩn + khả năng của runtime + yêu cầu bảo mật** là ba bước kiểm chứng riêng biệt.
+The presence of a name in the **Java Security Standard Algorithm Names** specification does not guarantee that every provider supports it, that every key or key length will work, or that the algorithm is suitable for new systems. Treat **standard name + runtime capability + security requirements** as three separate verification steps.
 
-### Các engine hay dùng
+### Commonly Used Engines
 
-| Nhu cầu | API chuẩn | Ví dụ tên được dùng hiện nay |
+| Need | Standard API | Example Names Used Today |
 | --- | --- | --- |
-| Tạo mã băm thông điệp | `MessageDigest.getInstance(algorithm)` | `SHA-256`, `SHA3-256` |
-| Kiểm tra toàn vẹn/xác thực với khóa bí mật | `Mac.getInstance(algorithm)` | `HmacSHA256` |
-| Mã hóa/giải mã | `Cipher.getInstance(transformation)` | `AES/GCM/NoPadding`, `ChaCha20-Poly1305` |
-| Tạo khóa đối xứng | `KeyGenerator.getInstance(algorithm)` | `AES` |
-| Tạo cặp khóa công khai/bí mật | `KeyPairGenerator.getInstance(algorithm)` | `Ed25519`, `EC`, `RSA` |
-| Ký/xác minh chữ ký số | `Signature.getInstance(algorithm)` | `Ed25519`, `RSASSA-PSS`, `SHA256withECDSA` |
-| Chuyển đổi khóa và đặc tả khóa | `KeyFactory.getInstance(algorithm)` | `RSA`, `EC`, `Ed25519` |
-| Sinh khóa từ mật khẩu | `SecretKeyFactory.getInstance(algorithm)` | `PBKDF2WithHmacSHA256` |
-| Thỏa thuận khóa | `KeyAgreement.getInstance(algorithm)` | `X25519`, `ECDH` |
-| Kho khóa/chứng chỉ | `KeyStore.getInstance(type)`, `CertificateFactory.getInstance(type)` | `PKCS12`, `X.509` |
+| Create a message hash | `MessageDigest.getInstance(algorithm)` | `SHA-256`, `SHA3-256` |
+| Verify integrity/authenticity with a secret key | `Mac.getInstance(algorithm)` | `HmacSHA256` |
+| Encrypt/decrypt | `Cipher.getInstance(transformation)` | `AES/GCM/NoPadding`, `ChaCha20-Poly1305` |
+| Generate symmetric keys | `KeyGenerator.getInstance(algorithm)` | `AES` |
+| Generate public/private key pairs | `KeyPairGenerator.getInstance(algorithm)` | `Ed25519`, `EC`, `RSA` |
+| Sign/verify digital signatures | `Signature.getInstance(algorithm)` | `Ed25519`, `RSASSA-PSS`, `SHA256withECDSA` |
+| Convert keys and key specifications | `KeyFactory.getInstance(algorithm)` | `RSA`, `EC`, `Ed25519` |
+| Derive keys from passwords | `SecretKeyFactory.getInstance(algorithm)` | `PBKDF2WithHmacSHA256` |
+| Key agreement | `KeyAgreement.getInstance(algorithm)` | `X25519`, `ECDH` |
+| Keystore/certificates | `KeyStore.getInstance(type)`, `CertificateFactory.getInstance(type)` | `PKCS12`, `X.509` |
 
-Lưu ý: `MessageDigest` chỉ tạo hàm băm, **không** thay thế MAC hoặc chữ ký số; `Cipher` mã hóa nhưng mức bảo đảm toàn vẹn phụ thuộc mode (AEAD như GCM có kiểm tra xác thực); `SecureRandom` cung cấp byte ngẫu nhiên có tính mật mã, không phải hàm băm hay bộ tạo khóa tương đương.
+Note: `MessageDigest` only computes a hash and does **not** replace a MAC or digital signature; `Cipher` encrypts data, but its integrity guarantee depends on the mode (AEAD modes such as GCM perform authentication checks); `SecureRandom` provides cryptographically strong random bytes, not a hash or an equivalent key generator.
 
-## 2. Ba cách chọn provider bằng `getInstance`
+## 2. Three Ways to Select a Provider with `getInstance`
 
-Đa số engine JCA có các overload tương tự:
+Most JCA engines provide similar overloads:
 
 ```java
-// 1. Để JCA chọn theo cấu hình runtime.
+// 1. Let JCA choose according to the runtime configuration.
 MessageDigest automatic = MessageDigest.getInstance("SHA-256");
 
-// 2. Gắn theo tên provider đã đăng ký.
+// 2. Bind by a registered provider name.
 MessageDigest byName =
-    MessageDigest.getInstance("SHA-256", "TenProviderDaDuocCaiDat");
+    MessageDigest.getInstance("SHA-256", "InstalledProviderName");
 
-// 3. Gắn một đối tượng Provider được cấp chủ động.
+// 3. Bind an explicitly supplied Provider object.
 Provider chosen = automatic.getProvider();
 MessageDigest byObject = MessageDigest.getInstance("SHA-256", chosen);
 ```
 
-Các dòng trên là **đoạn minh họa API**, không phải chương trình chạy độc lập; `"TenProviderDaDuocCaiDat"` là tên thay thế cần xác định tại runtime, không phải một provider có sẵn.
+The lines above are an **API illustration snippet**, not a standalone runnable program; `"InstalledProviderName"` is a placeholder name to be determined at runtime, not a built-in provider.
 
-**Không chỉ định provider — mặc định nên dùng:** `getInstance("SHA-256")` chọn triển khai từ các provider khả dụng. Cách này cho phép JVM dùng provider được cấu hình hay tối ưu cho hệ thống (phần cứng, hệ điều hành, chính sách triển khai). Đây là lựa chọn ưu tiên cho ứng dụng thông thường, phù hợp tính độc lập với nhà cung cấp.
+**Do not specify a provider — recommended default:** `getInstance("SHA-256")` selects an implementation from the available providers. This allows the JVM to use a provider configured or optimized for the system (hardware, operating system, deployment policy). This is the preferred choice for typical applications and preserves provider independence.
 
-**Chỉ định tên — khi thật sự cần ràng buộc:** `getInstance("...", "TênProvider")` yêu cầu đúng provider đã đăng ký. Nếu không có tên này, phát sinh `NoSuchProviderException` (với các engine hỗ trợ overload); nếu provider có mặt nhưng không hỗ trợ thuật toán, phát sinh `NoSuchAlgorithmException`. Không tự ý đổi sang một thuật toán yếu hơn khi xử lý ngoại lệ.
+**Specify by name — only when strictly required:** `getInstance("...", "ProviderName")` requires that exact registered provider. If that name is absent, `NoSuchProviderException` is thrown (for engines supporting that overload); if the provider is present but does not support the algorithm, `NoSuchAlgorithmException` is thrown. Do not silently fall back to a weaker algorithm when handling exceptions.
 
-**Chỉ định đối tượng — khi ứng dụng đã chọn/nhận `Provider`:** `getInstance("...", provider)` dùng chính đối tượng provider đó; tùy engine, đối tượng có thể không cần được đăng ký trong danh sách chung. Đây là cách thích hợp khi một thành phần ứng dụng quản lý provider cụ thể hoặc có quy tắc tuân thủ/thiết bị riêng. Tuy nhiên, không phải engine và provider nào cũng có thể dùng mọi khóa từ provider khác.
+**Specify by object — when the application already selected/received a `Provider`:** `getInstance("...", provider)` uses that specific provider object; depending on the engine, the object may not need to be registered in the global provider list. This is appropriate when an application component manages a specific provider or has dedicated compliance/device rules. However, not every engine and provider can use every key created by another provider.
 
-> **Quy tắc chọn:** Nếu yêu cầu chỉ là “tính SHA-256”, “mã hóa AES-GCM”, “ký Ed25519”, hãy chỉ định **thuật toán đúng** và để JCA chọn provider. Chỉ khóa provider khi có yêu cầu được kiểm chứng: HSM/PKCS#11, chứng nhận tuân thủ, khóa nằm trong thiết bị, cách lưu khóa hoặc hành vi chuyên biệt bắt buộc.
+> **Selection rule:** If the requirement is simply “compute SHA-256”, “encrypt with AES-GCM”, or “sign with Ed25519”, specify the **correct algorithm** and let JCA select the provider. Only pin a provider when there is a verified requirement: HSM/PKCS#11, compliance certification, keys resident on a device, specific key storage, or mandatory specialized behavior.
 
-### Thứ tự provider không hoàn toàn là hợp đồng của ứng dụng
+### Provider Order Is Not Strictly an Application Contract
 
-`Security.getProviders()` trả các provider đã đăng ký theo thứ tự ưu tiên chung. Java dùng cấu hình bảo mật runtime, thường tại `$JAVA_HOME/conf/security/java.security`, để quản lý danh sách provider. JDK cũng có cấu hình ưu tiên theo **thuật toán** như `jdk.security.provider.preferred`, nên không nên tự suy luận rằng provider đầu tiên của `Security.getProviders()` chắc chắn xử lý mọi thuật toán.
+`Security.getProviders()` returns registered providers in their global priority order. Java uses the runtime security configuration, typically at `$JAVA_HOME/conf/security/java.security`, to manage the provider list. The JDK also supports **algorithm-specific** preference settings such as `jdk.security.provider.preferred`, so you should not infer that the first provider in `Security.getProviders()` necessarily handles every algorithm.
 
-Đặc biệt, một số engine như `Cipher` có thể trì hoãn quyết định provider cho đến khi biết khóa/`init(...)`. Khi cần quan sát provider thực sự được dùng, hãy kiểm tra `engine.getProvider()` **sau khi khởi tạo thành công** cho thao tác cụ thể; đừng coi kết quả liệt kê provider là bằng chứng rằng cipher đã dùng đúng provider đó.
+In particular, some engines such as `Cipher` may defer selecting a provider until the key/`init(...)` call is known. When you need to observe which provider is actually used, inspect `engine.getProvider()` **after successful initialization** for that specific operation; do not treat listing providers as proof that the cipher used that provider.
 
-Thay đổi danh sách toàn JVM bằng `Security.addProvider`, `insertProviderAt` hoặc `removeProvider` làm thay đổi hành vi toàn ứng dụng. Chỉ làm việc đó khi quản lý cấu hình runtime/provider một cách có chủ đích, không lạm dụng ở từng request.
+Modifying the JVM-wide list via `Security.addProvider`, `insertProviderAt`, or `removeProvider` changes behavior across the entire application. Only do so when intentionally managing runtime/provider configuration, and never abuse it per request.
 
-## 3. Cách khám phá thuật toán và provider đang thực sự có
+## 3. How to Discover Actually Available Algorithms and Providers
 
-Không cần đoán provider từ tên hệ điều hành hay cấu hình của máy phát triển.
+There is no need to guess providers from the operating system name or your development machine's configuration.
 
 ```java
 import java.security.Provider;
 import java.security.Security;
 
-Provider[] installed = Security.getProviders(); // Thứ tự ưu tiên chung
+Provider[] installed = Security.getProviders(); // Global priority order
 
 Provider[] sha256Providers =
     Security.getProviders("MessageDigest.SHA-256");
 if (sha256Providers == null || sha256Providers.length == 0) {
-    throw new IllegalStateException("Runtime thiếu SHA-256");
+    throw new IllegalStateException("Runtime lacks SHA-256");
 }
 
 for (Provider provider : sha256Providers) {
@@ -95,63 +95,63 @@ for (Provider provider : sha256Providers) {
 }
 ```
 
-Đây là **đoạn thăm dò môi trường**, tên provider in ra khác nhau theo JDK, hệ điều hành và cấu hình; không có một stdout cố định để ghi nhớ. Chuỗi lọc `"MessageDigest.SHA-256"` có dạng **`<service>.<algorithm>`**, không phải phương pháp đánh giá độ an toàn của thuật toán.
+This is an **environment probing snippet**; the printed provider names vary by JDK, operating system, and configuration, so there is no fixed stdout to memorize. The filter string `"MessageDigest.SHA-256"` has the form **`<service>.<algorithm>`**, and is not a method for evaluating algorithm security.
 
-Các cách quan sát bổ sung:
+Additional observation methods:
 
-- `Security.getProvider(name)` trả một provider đã đăng ký hoặc `null`.
-- `Security.getAlgorithms("MessageDigest")` trả tập tên thuật toán được đăng ký cho engine tương ứng.
-- `provider.getServices()` và `provider.getService("MessageDigest", "SHA-256")` giúp xem dịch vụ mà provider công bố.
-- `MessageDigest.getInstance("SHA-256").getProvider()` cho biết triển khai được chọn cho engine vừa yêu cầu.
-- Với `Cipher`, hãy gọi `getInstance("AES/GCM/NoPadding")`, `init` bằng khóa/tham số hợp lệ rồi mới ghi nhận provider và kết quả thử nghiệm.
+- `Security.getProvider(name)` returns a registered provider or `null`.
+- `Security.getAlgorithms("MessageDigest")` returns the set of algorithm names registered for the corresponding engine.
+- `provider.getServices()` and `provider.getService("MessageDigest", "SHA-256")` inspect the services advertised by a provider.
+- `MessageDigest.getInstance("SHA-256").getProvider()` identifies the implementation chosen for the newly requested engine.
+- For `Cipher`, call `getInstance("AES/GCM/NoPadding")`, `init` it with a valid key/parameters, and only then record the provider and test results.
 
-**Không áp dụng máy móc bộ lọc `Security.getProviders("Cipher.AES/GCM/NoPadding")`:** provider có thể đăng ký cipher theo thuật toán cơ sở `AES` kết hợp khả năng mode/padding, chứ không đăng ký chuỗi transformation như một dịch vụ độc lập. Để kiểm chứng transformation dùng được, hãy yêu cầu `Cipher.getInstance(...)` và **khởi tạo bằng khóa, nonce, tham số thực tế**.
+**Do not mechanically apply the filter `Security.getProviders("Cipher.AES/GCM/NoPadding")`:** a provider may register a cipher under the base algorithm `AES` combined with mode/padding capabilities, rather than registering the full transformation string as an independent service. To verify a transformation works, request `Cipher.getInstance(...)` and **initialize it with an actual key, nonce, and parameters**.
 
-### Tên chuẩn và tên alias
+### Standard Names vs. Aliases
 
-Dùng cách viết được công bố trong [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html), chẳng hạn `SHA-256`, `HmacSHA256`, `AES/GCM/NoPadding`. Một provider có thể công bố alias thuận tiện, nhưng alias không bảo đảm hoạt động ở provider khác. Tên thuật toán chuẩn thường không phân biệt chữ hoa/thường, song việc dùng đúng cách viết chuẩn giúp dễ đọc và kiểm thử.
+Use the spellings published in [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html), such as `SHA-256`, `HmacSHA256`, and `AES/GCM/NoPadding`. A provider may advertise convenient aliases, but aliases are not guaranteed to work across other providers. Standard algorithm names are generally case-insensitive, yet using the canonical spelling improves readability and testability.
 
-Đặc biệt, tham số của `Cipher` là **transformation**:
+In particular, the parameter passed to `Cipher` is a **transformation**:
 
 ```text
 algorithm/mode/padding
 ```
 
-Ví dụ `AES/GCM/NoPadding` khác `AES`: nếu chỉ gọi `Cipher.getInstance("AES")`, mode và padding còn phụ thuộc mặc định của provider, có thể dẫn đến ECB không thích hợp khi mã hóa dữ liệu ứng dụng. Hãy ghi rõ transformation và các tham số cần thiết.
+For example, `AES/GCM/NoPadding` differs from `AES`: if you only call `Cipher.getInstance("AES")`, the mode and padding depend on the provider's default, which can result in ECB mode that is unsuitable for encrypting application data. Always specify the full transformation and required parameters.
 
-## 4. Quy trình quyết định trong ứng dụng thực tế
+## 4. Decision Workflow in Real Applications
 
-1. **Xác định mục đích bảo mật.** Cần tính dấu vân tay dữ liệu, xác thực thông điệp, mã hóa có kiểm tra toàn vẹn, chữ ký số, sinh khóa hay lưu khóa? Mỗi mục đích dùng engine khác nhau.
-2. **Chọn thuật toán và tham số đã được chấp thuận cho hệ thống mới.** Ví dụ AES-GCM với khóa 128/256 bit và tag 128 bit; HMAC-SHA-256; Ed25519 khi hệ thống và giao thức hỗ trợ. Cân nhắc tính tương thích với bên nhận và chính sách tổ chức.
-3. **Dùng tên chuẩn trong `getInstance`**, để JCA tự chọn provider trừ khi có yêu cầu đặc biệt. Không dùng tên provider nội bộ của một bản JDK làm điều kiện bắt buộc nếu không cần.
-4. **Khởi tạo với khóa/tham số thực tế** và thử thao tác cần dùng. Việc tìm thấy tên thuật toán không chứng minh provider hỗ trợ kích thước khóa, loại khóa, mode hay đặc tính cần thiết.
-5. **Ghi nhận chẩn đoán khi cần:** loại engine, tên thuật toán/transformation, `getProvider().getName()` sau khi khởi tạo, phiên bản runtime; không log khóa, mật khẩu, plaintext, nonce bí mật (nonce GCM không phải bí mật nhưng không cần log hàng loạt), seed hoặc dữ liệu nhạy cảm.
-6. **Thất bại rõ ràng khi không đáp ứng yêu cầu.** Không âm thầm fallback từ AES-GCM sang ECB, từ SHA-256 sang SHA-1, hay chuyển khóa HSM sang provider phần mềm nếu quy tắc yêu cầu khóa không rời thiết bị.
+1. **Identify the security goal.** Do you need a data fingerprint, message authentication, authenticated encryption, digital signature, key generation, or key storage? Each goal uses a different engine.
+2. **Select an algorithm and parameters approved for new systems.** For example, AES-GCM with 128/256-bit keys and a 128-bit tag; HMAC-SHA-256; or Ed25519 where supported by the system and protocol. Consider interoperability with recipients and organizational policies.
+3. **Use standard names in `getInstance`**, letting JCA choose the provider unless there is a special requirement. Do not require an internal provider name from a specific JDK build unless necessary.
+4. **Initialize with an actual key/parameters** and test the intended operation. Finding an algorithm name does not prove the provider supports the required key size, key type, mode, or properties.
+5. **Log diagnostics when needed:** engine type, algorithm/transformation name, `getProvider().getName()` after initialization, and runtime version; never log keys, passwords, plaintext, secret nonces (GCM nonces are not secret, though logging them in bulk is unnecessary), seeds, or sensitive data.
+6. **Fail explicitly when requirements are not met.** Never silently fall back from AES-GCM to ECB, from SHA-256 to SHA-1, or from an HSM key to a software provider if policy requires keys never to leave the device.
 
-Bảng lựa chọn minh họa:
+Illustrative selection table:
 
-| Mục tiêu | API và lựa chọn phù hợp | Điều cần kiểm tra |
+| Goal | Suitable API and Choice | What to Verify |
 | --- | --- | --- |
-| Băm tài liệu để so khớp byte | `MessageDigest` + `SHA-256` | Băm **không xác thực nguồn gửi** |
-| Xác thực thông điệp dùng khóa chung | `Mac` + `HmacSHA256` | Khóa bí mật phải được bảo vệ, hai bên đồng bộ định dạng dữ liệu |
-| Mã hóa dữ liệu ứng dụng | `Cipher` + `AES/GCM/NoPadding` | Nonce duy nhất theo khóa, tag xác thực, quản lý khóa và AAD |
-| Ký số hiện đại | `Signature` + `Ed25519` hoặc `RSASSA-PSS` | Khóa, định dạng chữ ký, giao thức tương thích, tham số PSS |
-| Sinh khóa AES | `KeyGenerator` + `AES` | Kích thước khóa và nguồn ngẫu nhiên mật mã |
-| Dẫn xuất từ mật khẩu | `SecretKeyFactory` + `PBKDF2WithHmacSHA256` | Salt riêng, số vòng lặp phù hợp chính sách, chống thử mật khẩu |
-| Dùng khóa nằm trong HSM | `KeyStore`/`Signature`/`Cipher` với provider tương ứng | Đăng ký provider, loại khóa không xuất được, chính sách thiết bị |
+| Hash a document for byte comparison | `MessageDigest` + `SHA-256` | Hashing **does not authenticate the sender** |
+| Authenticate messages with a shared key | `Mac` + `HmacSHA256` | Secret key must be protected; both sides agree on data framing |
+| Encrypt application data | `Cipher` + `AES/GCM/NoPadding` | Unique nonce per key, authentication tag, key management, and AAD |
+| Modern digital signing | `Signature` + `Ed25519` or `RSASSA-PSS` | Key, signature format, protocol compatibility, PSS parameters |
+| Generate AES keys | `KeyGenerator` + `AES` | Key size and cryptographic random source |
+| Derive from a password | `SecretKeyFactory` + `PBKDF2WithHmacSHA256` | Unique salt, policy-compliant iteration count, brute-force resistance |
+| Use keys stored in an HSM | `KeyStore`/`Signature`/`Cipher` with the corresponding provider | Provider registration, non-exportable keys, device policy |
 
-**Lưu ý:** PBKDF2 là lựa chọn được API chuẩn hỗ trợ nhưng không mặc nhiên là phương án tốt nhất cho mọi hệ thống lưu mật khẩu. Khi thiết kế cơ chế lưu mật khẩu mới, cần đánh giá một KDF chống tấn công phần cứng chuyên dụng theo yêu cầu hiện hành; các lựa chọn như Argon2id không thuộc bộ `getInstance` chuẩn được bảo đảm có sẵn trong mọi JDK. Không dùng `MessageDigest("SHA-256")` trực tiếp làm hàm băm mật khẩu.
+**Note:** PBKDF2 is supported by the standard API, but it is not automatically the best option for every password-storage system. When designing a new password-storage mechanism, evaluate a KDF resistant to specialized hardware attacks according to current standards; options like Argon2id are not part of the standard `getInstance` set guaranteed to be available in every JDK. Never use `MessageDigest("SHA-256")` directly as a password hash.
 
-## 5. Ví dụ độc lập Java 17+: chọn provider, AES-GCM và chữ ký số
+## 5. Standalone Java 17+ Example: Provider Selection, AES-GCM, and Digital Signatures
 
-Ví dụ này dùng hoàn toàn API chuẩn có trên JDK 17+:
+This example uses only standard APIs available on JDK 17+:
 
-- Lấy SHA-256 qua provider được JCA tự chọn; truy vấn các provider SHA-256 và chỉ định **đối tượng provider** để chứng minh hai đường chọn cùng cho kết quả.
-- Dùng `KeyGenerator` và `SecureRandom`, mã hóa/giải mã AES-GCM với nonce 12 byte và tag 128 bit, thử sửa ciphertext để kiểm tra lỗi xác thực.
-- Tạo và kiểm tra chữ ký Ed25519 (thuật toán này có sẵn từ các JDK hiện đại; **không được coi là tính năng chỉ có từ Java 9**).
-- Không in tên provider vì tên và số lượng provider phụ thuộc môi trường. Các dòng kết quả bên dưới được thiết kế ổn định với JDK 17+ chuẩn.
+- Obtain SHA-256 through the JCA-selected provider; query SHA-256 providers and specify a **provider object** explicitly to demonstrate that both selection paths yield the same result.
+- Use `KeyGenerator` and `SecureRandom`, perform AES-GCM encryption/decryption with a 12-byte nonce and 128-bit tag, and flip a ciphertext byte to verify authentication failure.
+- Generate and verify an Ed25519 signature (this algorithm is available in modern JDKs; **it must not be treated as a Java 9-only feature**).
+- Do not print provider names because provider names and counts depend on the environment. The output lines below are designed to be deterministic on standard JDK 17+.
 
-Tạo file **`JcaProviderDemo.java`**:
+Create **`JcaProviderDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -174,11 +174,11 @@ public class JcaProviderDemo {
     public static void main(String[] args) throws GeneralSecurityException {
         byte[] input = "Java JCA".getBytes(StandardCharsets.UTF_8);
 
-        // Cách 1: không ràng buộc provider.
+        // Approach 1: without binding a provider.
         MessageDigest automatic = MessageDigest.getInstance("SHA-256");
         byte[] hashAuto = automatic.digest(input);
 
-        // Cách 2: lấy provider có dịch vụ SHA-256 rồi chỉ định rõ nó.
+        // Approach 2: look up a provider offering SHA-256 and specify it explicitly.
         Provider[] candidates = Security.getProviders("MessageDigest.SHA-256");
         if (candidates == null || candidates.length == 0) {
             throw new IllegalStateException("No SHA-256 provider");
@@ -193,13 +193,13 @@ public class JcaProviderDemo {
         System.out.println("Same SHA-256 output: "
             + MessageDigest.isEqual(hashAuto, hashExplicit));
 
-        // KeyGenerator và SecureRandom được chọn qua API chuẩn.
+        // KeyGenerator and SecureRandom are selected via standard APIs.
         SecureRandom random = new SecureRandom();
         KeyGenerator keyGenerator = KeyGenerator.getInstance("AES");
         keyGenerator.init(128, random);
         SecretKey key = keyGenerator.generateKey();
 
-        // Với một khóa AES-GCM, tuyệt đối không tái sử dụng nonce để mã hóa.
+        // Under one AES-GCM key, never reuse a nonce for encryption.
         byte[] nonce = new byte[12];
         random.nextBytes(nonce);
         GCMParameterSpec gcm = new GCMParameterSpec(128, nonce);
@@ -209,7 +209,7 @@ public class JcaProviderDemo {
 
         Cipher encrypt = Cipher.getInstance("AES/GCM/NoPadding");
         encrypt.init(Cipher.ENCRYPT_MODE, key, gcm);
-        encrypt.updateAAD(aad); // AAD phải được cung cấp trước dữ liệu mã hóa.
+        encrypt.updateAAD(aad); // AAD must be supplied before encrypted data.
         byte[] ciphertext = encrypt.doFinal(plaintext);
 
         Cipher decrypt = Cipher.getInstance("AES/GCM/NoPadding");
@@ -220,7 +220,7 @@ public class JcaProviderDemo {
         System.out.println("AES-GCM round-trip: "
             + Arrays.equals(plaintext, recovered));
 
-        // Kiểm tra tag GCM phát hiện dữ liệu bị thay đổi.
+        // Verify that the GCM tag detects tampered data.
         ciphertext[ciphertext.length - 1] ^= 0x01;
         Cipher check = Cipher.getInstance("AES/GCM/NoPadding");
         check.init(Cipher.DECRYPT_MODE, key, gcm);
@@ -232,8 +232,8 @@ public class JcaProviderDemo {
             System.out.println("Tampering rejected: true");
         }
 
-        // Provider của KeyPairGenerator và Signature có thể khác nhau;
-        // chỉ cần khóa và thuật toán hỗ trợ tương thích.
+        // Providers for KeyPairGenerator and Signature may differ;
+        // the key and algorithm only need compatible support.
         KeyPairGenerator pairGenerator = KeyPairGenerator.getInstance("Ed25519");
         KeyPair pair = pairGenerator.generateKeyPair();
         Signature signer = Signature.getInstance("Ed25519");
@@ -249,14 +249,14 @@ public class JcaProviderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 JcaProviderDemo.java
 java JcaProviderDemo
 ```
 
-Đầu ra chuẩn trên JDK 17+ cung cấp các thuật toán chuẩn nêu trên:
+Standard output on JDK 17+ providing the standard algorithms above:
 
 ```text
 SHA-256 length: 32
@@ -267,96 +267,96 @@ Tampering rejected: true
 Ed25519 verified: true
 ```
 
-Trong ví dụ, gọi `MessageDigest.getInstance("SHA-256")` và `MessageDigest.getInstance("SHA-256", provider)` có thể dùng hai provider khác nhau nhưng tạo cùng 32 byte SHA-256 cho cùng input. AES-GCM cho bản mã **và tag xác thực**; khi thay đổi tag, `doFinal` ở chế độ giải mã ném `AEADBadTagException`. Chữ ký Ed25519 xác minh được bằng khóa công khai tương ứng.
+In the example, calling `MessageDigest.getInstance("SHA-256")` and `MessageDigest.getInstance("SHA-256", provider)` may use two different providers yet produce the same 32 SHA-256 bytes for the same input. AES-GCM outputs ciphertext **and an authentication tag**; when the tag is modified, `doFinal` in decrypt mode throws `AEADBadTagException`. The Ed25519 signature verifies with the corresponding public key.
 
-**Giới hạn của ví dụ:** dữ liệu và khóa chỉ tồn tại trong lần chạy; muốn lưu bản mã phải lưu nonce cùng bản mã/tag theo định dạng có phiên bản và bảo vệ vòng đời khóa. Nếu mã hóa nhiều thông điệp với cùng khóa, mỗi lần phải tạo nonce **duy nhất**; xác suất va chạm của nonce ngẫu nhiên tăng theo số lần mã hóa, vì vậy hệ thống lớn cần thiết kế chiến lược nonce và giới hạn lượng mã hóa theo khóa. Không tái sử dụng nonce vì sẽ phá vỡ bảo đảm bảo mật của GCM.
+**Limitations of the example:** the data and keys exist only for the current run; to persist ciphertext, you must store the nonce alongside the ciphertext/tag in a versioned format and protect the key lifecycle. When encrypting multiple messages under the same key, each encryption must use a **unique** nonce; the collision probability of random nonces increases with the number of encryptions, so large-scale systems must design a nonce strategy and limit encryptions per key. Never reuse a nonce, as doing so breaks GCM's security guarantees.
 
-### Khi muốn xem provider thực tế mà không làm thay đổi kết quả mẫu
+### Inspecting the Actual Provider Without Altering Sample Output
 
-Thêm các dòng chẩn đoán **sau `init(...)`** của engine đang cần quan sát:
+Add diagnostic lines **after `init(...)`** of the engine you want to inspect:
 
 ```java
 System.err.println("Cipher provider = " + encrypt.getProvider().getName());
 System.err.println("Signature provider = " + signer.getProvider().getName());
 ```
 
-Tên in ra thay đổi theo môi trường và không phải giá trị cần hardcode. Với `Signature`, hãy kiểm tra sau `initSign(...)` hoặc `initVerify(...)` khi thao tác có thể ảnh hưởng lựa chọn triển khai. Không được kết luận một provider cung cấp mọi engine chỉ vì nó hỗ trợ một dịch vụ như `MessageDigest.SHA-256`.
+The printed names vary by environment and should not be hardcoded. For `Signature`, check after `initSign(...)` or `initVerify(...)` when the operation can influence implementation selection. Never conclude that a provider supplies every engine merely because it supports one service such as `MessageDigest.SHA-256`.
 
-## 6. Khi nào thực sự cần khóa provider?
+## 6. When Is Pinning a Provider Truly Necessary?
 
-### Tình huống A: ứng dụng thông thường
+### Scenario A: Typical Applications
 
-Ứng dụng cần tính hash SHA-256 hoặc dùng AES-GCM với khóa phần mềm, trên nhiều JDK/hệ điều hành:
+An application needs to compute SHA-256 hashes or use AES-GCM with software keys across multiple JDKs/operating systems:
 
 ```java
 MessageDigest md = MessageDigest.getInstance("SHA-256");
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
-Ưu điểm là mã độc lập provider và tận dụng cấu hình runtime. Vẫn phải tự kiểm tra thuật toán/tham số và runtime triển khai đạt yêu cầu bảo mật.
+The advantage is provider-independent code that leverages runtime configuration. You must still verify that the algorithm/parameters and the deployed runtime meet security requirements.
 
-### Tình huống B: khóa lưu tại HSM hoặc dịch vụ bảo mật được kiểm duyệt
+### Scenario B: Keys Stored in an HSM or Audited Security Service
 
-Một tổ chức yêu cầu thao tác chữ ký diễn ra bên trong HSM qua provider PKCS#11 hay nhà cung cấp cụ thể:
+An organization requires signing operations to occur inside an HSM via a PKCS#11 provider or a specific vendor provider:
 
 ```java
-// Đoạn minh họa: provider và privateKey phải được cấp
-// từ cấu hình/keystore đã kiểm chứng của hệ thống.
+// Illustrative snippet: provider and privateKey must be supplied
+// from the system's verified configuration/keystore.
 Signature signature = Signature.getInstance("SHA256withRSA", approvedProvider);
 signature.initSign(privateKey);
 signature.update(message);
 byte[] result = signature.sign();
 ```
 
-Đoạn trên **không chạy độc lập** vì `approvedProvider`, `privateKey` và `message` là các đối tượng đầu vào do hệ thống cấp. Với hệ thống mới sử dụng RSA-PSS, chọn `Signature.getInstance("RSASSA-PSS", approvedProvider)` rồi đặt `PSSParameterSpec` phù hợp giao thức và kiểm tra hỗ trợ của provider. Ví dụ minh họa `SHA256withRSA` ở đây chỉ để giải thích cơ chế API, không có nghĩa nó phải được ưu tiên hơn RSA-PSS trong thiết kế mới.
+The snippet above **does not run standalone** because `approvedProvider`, `privateKey`, and `message` are input objects supplied by the system. For new systems using RSA-PSS, choose `Signature.getInstance("RSASSA-PSS", approvedProvider)` and set a protocol-appropriate `PSSParameterSpec` while checking provider support. The `SHA256withRSA` illustration here only explains the API mechanism and does not mean it should be preferred over RSA-PSS in new designs.
 
-Trong HSM, khóa riêng có thể **không xuất ra được**, do đó không thể giả định `privateKey` dùng được ở provider phần mềm bất kỳ. Việc chỉ định provider là một phần của quy tắc sử dụng khóa, và phải có kiểm tra tích hợp thực tế với thiết bị.
+In an HSM, a private key may be **non-exportable**, so you cannot assume `privateKey` works with an arbitrary software provider. Specifying the provider is part of the key-usage policy, and real integration testing against the device is required.
 
-### Tình huống C: khả năng tương tác cần ổn định
+### Scenario C: Stability Required for Interoperability
 
-Nếu hệ thống giao tiếp với một đối tác hoặc lưu bản mã/chữ ký lâu dài, hãy chốt rõ thuật toán, tham số, kích thước khóa, encoding, cách đóng gói nonce/AAD/tag, định dạng khóa và phiên bản giao thức. **Khóa provider không thay thế được đặc tả giao thức.** Hai provider cùng hỗ trợ `AES/GCM/NoPadding` vẫn cần được cấp cùng khóa, nonce và AAD để giải mã đúng; hai `Signature` cùng thuật toán vẫn phải thống nhất định dạng chữ ký hoặc quy tắc mã hóa.
+When a system communicates with a partner or persists ciphertext/signatures long term, lock down the exact algorithm, parameters, key size, encoding, nonce/AAD/tag framing, key format, and protocol version. **Pinning a provider cannot replace a protocol specification.** Two providers supporting `AES/GCM/NoPadding` still require the same key, nonce, and AAD to decrypt correctly; two `Signature` engines using the same algorithm still must agree on signature format and encoding rules.
 
-## 7. Khả năng được hỗ trợ khác với tính an toàn
+## 7. Being Supported Differs from Being Secure
 
-JCA có thể định danh và một số provider vẫn có thể triển khai thuật toán chỉ phù hợp với việc đọc dữ liệu cũ. **Đừng dùng sự tồn tại của tên để suy ra rằng thuật toán phù hợp cho mã hóa hoặc chữ ký mới.** Khi lựa chọn mới:
+JCA may define names and some providers may still implement algorithms suitable only for reading legacy data. **Do not use the existence of a name to infer that an algorithm is suitable for new encryption or signatures.** For new choices:
 
-- Ưu tiên chế độ mã hóa **có xác thực** như `AES/GCM/NoPadding`; chỉ định đầy đủ transformation, kích thước khóa, nonce và tag. Tránh mặc định `AES` và ECB cho dữ liệu ứng dụng.
-- Với integrity/authenticity dùng khóa chung, dùng `HmacSHA256` thay cho `SHA-256` không có khóa. Chữ ký số dùng `Signature`, không tự tạo bằng cách “mã hóa hash bằng private key”.
-- Với mật khẩu, dùng một KDF mật khẩu được chấp thuận cùng salt và cấu hình cost phù hợp. Phân biệt mã băm thông điệp, MAC, KDF và mã hóa.
-- Với chữ ký số mới, lựa chọn theo yêu cầu giao thức và kiểm thử thực tế: `Ed25519`, `RSASSA-PSS` có tham số chuẩn hoặc `SHA256withECDSA` với khóa/đường cong phù hợp. Không lựa chọn chỉ dựa trên provider có tên dễ nhớ.
-- Với random cryptographic, `new SecureRandom()` thường là điểm khởi đầu phù hợp để sinh khóa/nonce ngẫu nhiên; `SecureRandom.getInstanceStrong()` dành cho nhu cầu cần cấu hình “strong” cụ thể và có thể có đặc tính chờ/nguồn entropy khác nhau theo môi trường. Không dùng `java.util.Random` cho khóa.
-- Chỉ chọn thuật toán sau khi xét khả năng đáp ứng của bản JDK đang chạy, chính sách runtime, hỗ trợ phần cứng, yêu cầu compliance và độ an toàn hiện tại. Tránh dùng MD5, SHA-1 cho chữ ký mới, DES/3DES, RC4 hoặc các mode mã hóa không xác thực làm mặc định cho sản phẩm mới.
+- Prefer **authenticated** encryption modes such as `AES/GCM/NoPadding`; specify the full transformation, key size, nonce, and tag. Avoid defaulting to bare `AES` and ECB for application data.
+- For shared-key integrity/authenticity, use `HmacSHA256` instead of keyless `SHA-256`. Use `Signature` for digital signatures rather than rolling your own by “encrypting a hash with a private key”.
+- For passwords, use an approved password KDF with a salt and appropriate cost configuration. Distinguish message digests, MACs, KDFs, and encryption.
+- For new digital signatures, choose according to protocol requirements and real testing: `Ed25519`, `RSASSA-PSS` with standard parameters, or `SHA256withECDSA` with an appropriate key/curve. Do not choose merely because a provider has a memorable name.
+- For cryptographic randomness, `new SecureRandom()` is usually a suitable starting point for generating random keys/nonces; `SecureRandom.getInstanceStrong()` is intended for needs requiring a specific “strong” configuration and may exhibit different blocking/entropy-source behavior across environments. Never use `java.util.Random` for keys.
+- Choose algorithms only after checking the capabilities of the running JDK version, runtime policy, hardware support, compliance requirements, and current security strength. Avoid MD5, SHA-1 for new signatures, DES/3DES, RC4, or unauthenticated encryption modes as defaults for new products.
 
-Lưu ý về phiên bản: **Java 9** đã có kiến trúc provider và JCA engine API tiêu chuẩn, nhưng tập thuật toán JDK tiếp tục phát triển theo phiên bản. Ví dụ `Ed25519` được đưa vào các JDK về sau, nên bài thực hành chủ động yêu cầu **Java 17+**. Không suy từ một thuật toán hoạt động trên JDK 17+ rằng thuật toán đó đã có trong mọi JDK 9.
+Version note: **Java 9** already had the standard provider architecture and JCA engine APIs, but the JDK algorithm set continues to evolve across versions. For example, `Ed25519` was introduced in later JDK releases, which is why the hands-on lab intentionally requires **Java 17+**. Do not infer from an algorithm working on JDK 17+ that it existed in every JDK 9 runtime.
 
-## 8. Lỗi thường gặp khi chọn thuật toán/provider
+## 8. Common Errors When Choosing Algorithms/Providers
 
-| Triệu chứng | Khả năng xảy ra | Hướng xử lý |
+| Symptom | Likely Cause | How to Handle |
 | --- | --- | --- |
-| `NoSuchAlgorithmException` | Không provider nào hỗ trợ service+algorithm, tên không chuẩn, hoặc provider cụ thể thiếu triển khai | Kiểm tra tên chuẩn, tập provider khả dụng và runtime được hỗ trợ; đừng tự fallback sang thuật toán yếu |
-| `NoSuchProviderException` | Tên provider chỉ định không có trong danh sách đăng ký | Kiểm tra `Security.getProvider(name)` và cấu hình triển khai |
-| `NoSuchPaddingException` với `Cipher` | Transformation yêu cầu padding không được cung cấp | Dùng transformation chuẩn, kiểm chứng provider thực tế |
-| `InvalidKeyException` | Khóa sai loại/kích thước, thiếu quyền hoặc khóa thuộc token/provider khác | Xác minh nguồn khóa, `KeyGenerator`/`KeyPairGenerator` và khả năng tương thích của provider |
-| `InvalidAlgorithmParameterException` | Sai nonce/IV, tham số PSS/GCM hoặc provider không hỗ trợ | Khởi tạo tham số chuẩn, kiểm thử với kích thước và giao thức thật |
-| `AEADBadTagException` | Ciphertext, tag, AAD, nonce hay khóa không khớp | Coi là lỗi xác thực; không trả plaintext và không bỏ qua kiểm tra tag |
-| Provider có dịch vụ nhưng `init` thất bại | Tên được đăng ký nhưng khóa/tham số cụ thể không hợp lệ | Thử thao tác thật ngay khi khởi động/kiểm tra cấu hình |
-| Chạy được máy A nhưng hỏng máy B | Đã hardcode tên provider, dùng alias hoặc dựa vào default mode | Dùng tên chuẩn, cấu hình rõ và thử trên các JDK được hỗ trợ |
-| Provider thay đổi sau cập nhật JDK | Runtime ưu tiên lại nhà cung cấp hoặc phần cứng mới | Xác định yêu cầu thực sự phải cố định, lưu thông tin chẩn đoán và chạy kiểm thử tương thích |
-| “Mã hóa được” nhưng thiếu bảo vệ sửa dữ liệu | Dùng mode không có xác thực hoặc tự xử lý tag sai | Chuyển sang AEAD và kiểm tra xác thực trước khi sử dụng plaintext |
+| `NoSuchAlgorithmException` | No provider supports service+algorithm, non-standard name, or specific provider lacks implementation | Check standard name, available providers, and supported runtime; do not fall back to weak algorithms |
+| `NoSuchProviderException` | Specified provider name is not in the registered list | Check `Security.getProvider(name)` and deployment configuration |
+| `NoSuchPaddingException` with `Cipher` | Transformation requests an unsupported padding | Use a standard transformation and verify the actual provider |
+| `InvalidKeyException` | Wrong key type/size, missing permissions, or key belongs to a different token/provider | Verify key source, `KeyGenerator`/`KeyPairGenerator`, and provider compatibility |
+| `InvalidAlgorithmParameterException` | Wrong nonce/IV, PSS/GCM parameters, or provider lacks support | Initialize standard parameters and test with actual sizes and protocol |
+| `AEADBadTagException` | Ciphertext, tag, AAD, nonce, or key mismatch | Treat as an authentication failure; do not return plaintext and never bypass tag checks |
+| Provider lists service but `init` fails | Name is registered, but specific key/parameters are invalid | Test the real operation during startup or configuration checks |
+| Works on machine A but fails on machine B | Hardcoded provider name, used an alias, or relied on default mode | Use standard names, explicit configuration, and test across supported JDKs |
+| Provider changes after JDK upgrade | Runtime re-prioritized providers or new hardware support | Identify where pinning is truly needed, log diagnostics, and run compatibility tests |
+| “Encryption works” but lacks tamper protection | Used an unauthenticated mode or mishandled tags | Switch to AEAD and verify authentication before using plaintext |
 
-### Cách kiểm thử đủ tin cậy
+### Reliable Verification Practices
 
-Kiểm tra tối thiểu gồm: (1) `getInstance` tạo được engine đúng tên; (2) `init` chấp nhận **khóa và tham số thật**; (3) một vòng encrypt/decrypt hoặc sign/verify thành công; (4) dữ liệu bị sửa làm kiểm tra xác thực thất bại; (5) định dạng đã mã hóa/ký tương thích khi đổi provider hợp lệ; (6) chế độ bắt buộc provider cụ thể phải **fail closed** khi provider không sẵn có.
+Minimum checks include: (1) `getInstance` creates the engine with the right name; (2) `init` accepts **real keys and parameters**; (3) an encrypt/decrypt or sign/verify round-trip succeeds; (4) tampered data causes authentication verification to fail; (5) encrypted/signed formats remain compatible when switching among valid providers; and (6) modes requiring a specific provider **fail closed** when that provider is unavailable.
 
-Nếu có yêu cầu hiệu năng/FIPS/HSM, hãy kiểm chứng trực tiếp trên môi trường mục tiêu. Tên provider hoặc kết quả kiểm tra dịch vụ **không phải bằng chứng** về chứng nhận, đặc tính phần cứng hay đường thực thi đã đạt yêu cầu.
+If performance/FIPS/HSM requirements apply, verify directly on the target environment. A provider name or service-lookup result is **not proof** of certification, hardware properties, or compliant execution paths.
 
-## 9. Tài liệu chính thức để tra cứu
+## 9. Official Reference Documentation
 
-- [Oracle Java SE 25: JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — kiến trúc provider, engine, `getInstance`, cách đăng ký và ưu tiên.
-- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html) — tên thuật toán, transformation, kiểu keystore, tên chuẩn theo engine.
-- [`java.security.Security` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html) — `getProviders`, `getProvider` và truy vấn dịch vụ.
-- [`java.security.Provider` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Provider.html) — thông tin provider và `Provider.Service`.
-- [`javax.crypto.Cipher` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html) — transformation, `getInstance`, `init` và các lưu ý về nonce GCM.
-- [`java.security.Signature` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html) — chọn provider và quy trình ký/xác minh.
+- [Oracle Java SE 25: JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — provider architecture, engines, `getInstance`, registration, and priority.
+- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html) — algorithm names, transformations, keystore types, and standard names per engine.
+- [`java.security.Security` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html) — `getProviders`, `getProvider`, and service queries.
+- [`java.security.Provider` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Provider.html) — provider information and `Provider.Service`.
+- [`javax.crypto.Cipher` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html) — transformations, `getInstance`, `init`, and GCM nonce notes.
+- [`java.security.Signature` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Signature.html) — provider selection and signing/verification flow.
 
-Các API và thực hành trên vẫn áp dụng cho JDK hiện hành. Hãy đối chiếu phiên bản runtime triển khai để biết thuật toán nào có sẵn; không sao chép ngầm cấu hình cũ hoặc mặc định của một nhà cung cấp sang tất cả môi trường.
+These APIs and practices continue to apply to current JDK releases. Always check the deployed runtime version to confirm which algorithms are available; never blindly copy legacy configurations or one vendor's defaults across all environments.

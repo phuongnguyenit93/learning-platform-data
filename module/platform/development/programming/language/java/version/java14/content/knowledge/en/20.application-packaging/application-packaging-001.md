@@ -1,77 +1,77 @@
-# Mục tiêu phân phối ứng dụng Java kèm runtime cần thiết
+# Goals of Distributing a Java Application with Its Required Runtime
 
-## 1. Tại sao phải đóng gói cả runtime?
+## 1. Why Package the Runtime as Well?
 
-Khi phát triển ứng dụng Java, lệnh quen thuộc có thể là:
+When developing a Java application, a familiar command might be:
 
 ~~~bash
 java -jar my-app.jar
 ~~~
 
-Nhưng lệnh đó **phụ thuộc máy người dùng đã cài Java** hoặc có một runtime tương thích. Máy đích còn phải có đúng phiên bản, đúng kiến trúc, thư viện hệ thống và cấu hình môi trường. Đối với ứng dụng desktop hoặc công cụ cài đặt cho người dùng cuối, yêu cầu tự cài và cấu hình Java trước thường làm tăng chi phí hỗ trợ.
+However, that command **depends on the user's machine already having Java installed** or having a compatible runtime. The target machine must also have the right version, the right architecture, system libraries, and environment configuration. For desktop applications or tools installed for end users, requiring them to install and configure Java beforehand often increases support costs.
 
-Mục tiêu của **phân phối ứng dụng kèm runtime cần thiết** là tạo một bản phát hành mà trong đó **ứng dụng và Java runtime đủ để chạy ứng dụng** được đóng gói chung. Người dùng mở **launcher** hoặc cài một **native installer** như ứng dụng thông thường; họ không phải tự cấu hình `JAVA_HOME`, `PATH` hoặc cài JDK/JRE riêng để chạy đúng bản đó.
+The goal of **distributing an application with its required runtime** is to create a release in which **the application and a Java runtime sufficient to run it** are packaged together. Users open a **launcher** or run a **native installer** like any ordinary application; they do not have to manually configure `JAVA_HOME`, `PATH`, or install a separate JDK/JRE to run that specific release.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ~~~text
-Máy lập trình / CI                                  Máy người dùng
------------------                                 -------------------
-Mã nguồn Java                                      Bản phân phối ứng dụng
+Developer / CI Machine                            User Machine
+----------------------                            ------------
+Java Source Code                                  Application Distribution
      |                                                   |
 javac, jar / build tool                                  |
      |                                                   v
-Ứng dụng JAR hoặc module                   +---------------------------+
-     |                                     | Launcher theo nền tảng    |
-     +--> Phân tích modules bằng jdeps      | App JAR / resources       |
-     |                                     | Runtime Java được kèm    |
-     +--> jlink: tạo runtime image -------->| Native libraries cần thiết|
+Application JAR or module                  +---------------------------+
+     |                                     | Platform-specific launcher|
+     +--> Analyze modules with jdeps       | App JAR / resources       |
+     |                                     | Bundled Java runtime      |
+     +--> jlink: create runtime image ---->| Required native libraries |
      |                                     +---------------------------+
-     +--> jpackage: tạo app image                       |
-                / installer                             v
-                                                   Chạy ứng dụng
-                                              không cần Java hệ thống
+     +--> jpackage: create app image                     |
+                / installer                              v
+                                                   Run application
+                                               without system Java
 ~~~
 
-**Trọng tâm:** “Kèm runtime” không có nghĩa đóng gói toàn bộ JDK phát triển. Một bản phân phối tốt thường chứa **runtime image** gồm các module Java cần thiết, launchers và các file ứng dụng; không nhất thiết chứa `javac`, mã nguồn JDK, Javadoc hay công cụ phát triển.
+**Key focus:** "With its runtime" does not mean bundling the entire development JDK. A good distribution typically contains a **runtime image** consisting of the required Java modules, launchers, and application files; it does not necessarily include `javac`, JDK source code, Javadoc, or development tools.
 
-### Tình trạng tính năng hiện hành
+### Current Feature Status
 
-- `jlink` dùng để tạo **custom runtime image** từ các module của JDK (cùng những module tương thích).
-- `jpackage` tạo **application image** hoặc **installer** có chứa launcher, ứng dụng và runtime.
-- `jpackage` từng được giới thiệu ở Java 14 dưới dạng incubating tool (JEP 343), và trở thành **công cụ chính thức từ Java 16** (JEP 392). Bản chính thức dùng module `jdk.jpackage`, không phải module incubating lịch sử.
-- Các cách làm trong bài hoạt động với **JDK 17+** trên các nền tảng được hỗ trợ, không sử dụng cú pháp incubating đã lỗi thời.
+- `jlink` is used to create a **custom runtime image** from JDK modules (along with compatible modules).
+- `jpackage` creates an **application image** or **installer** containing a launcher, the application, and the runtime.
+- `jpackage` was introduced in Java 14 as an incubating tool (JEP 343), and became a **standard tool starting in Java 16** (JEP 392). The standard release uses the `jdk.jpackage` module, not the historical incubating module.
+- The workflows in this lesson work with **JDK 17+** on supported platforms, without using deprecated incubating syntax.
 
-## 2. Các mục tiêu phân phối phải được đáp ứng cùng lúc
+## 2. Distribution Goals That Must Be Met Together
 
-Không chỉ hỏi “có chạy trên máy tôi không”, hãy xác định **hợp đồng của bản phát hành**:
+Instead of merely asking "does it run on my machine?", define the **release contract**:
 
-| Mục tiêu | Ý nghĩa thực tế | Cách xác nhận |
+| Goal | Practical Meaning | How to Verify |
 | --- | --- | --- |
-| **Không cần cài Java riêng** | Launcher chạy bằng runtime trong bản phân phối | Kiểm thử trên máy sạch không có Java hệ thống |
-| **Kiểm soát phiên bản runtime** | Ứng dụng chạy với bản JDK/JRE tương ứng đã đóng gói | Kiểm tra runtime version và danh sách modules trong image |
-| **Đủ phụ thuộc** | Có JDK modules, JAR, resource và native libraries cần dùng | Chạy toàn bộ luồng nghiệp vụ, không chỉ màn hình khởi động |
-| **Phù hợp hệ điều hành / CPU** | Image và launcher đúng Windows, macOS hoặc Linux cùng kiến trúc | Build và test trên nền tảng đích |
-| **Dễ cài và mở ứng dụng** | Có launcher/icon/installer nếu cần | Kiểm thử thao tác mở, cài, gỡ |
-| **Có thể cập nhật bảo mật** | Có quy trình rebuild khi JDK hoặc thư viện có bản vá | Quản lý phiên bản, SBOM và vòng đời bản phát hành |
-| **Có thể chẩn đoán lỗi** | Biết app/runtime version và ghi log theo quy định | Smoke test + kiểm tra log/exception khi chạy |
-| **Không phình vô ích** | Bớt module và file không cần, không gây thiếu chức năng | So dung lượng với kiểm thử tích hợp thực tế |
+| **No separate Java installation required** | Launcher runs using the runtime inside the distribution | Test on a clean machine without system Java |
+| **Runtime version control** | Application runs with the corresponding bundled JDK/JRE | Check the runtime version and module list in the image |
+| **Complete dependencies** | Includes required JDK modules, JARs, resources, and native libraries | Exercise all business flows, not just the startup screen |
+| **OS / CPU match** | Image and launcher match Windows, macOS, or Linux and its architecture | Build and test on the target platform |
+| **Easy to install and launch** | Provides a launcher/icon/installer if needed | Test launching, installing, and uninstalling |
+| **Security updatability** | Has a rebuild process when the JDK or libraries receive patches | Manage versions, SBOM, and release lifecycle |
+| **Diagnosability** | Knows app/runtime versions and logs as required | Smoke test + inspect logs/exceptions at runtime |
+| **No unnecessary bloat** | Removes unneeded modules and files without breaking functionality | Compare size against real integration testing |
 
-**Cân bằng quan trọng:** Runtime ít module hơn có thể giảm kích thước và bề mặt tấn công, nhưng **thiếu một module sử dụng động** thì chương trình có thể chạy qua smoke test rồi thất bại ở một tính năng ít dùng. Đừng đánh đổi tính đúng đắn lấy vài megabyte mà chưa kiểm thử đầy đủ.
+**Important trade-off:** A runtime with fewer modules can reduce size and attack surface, but **missing a dynamically used module** can let a program pass a smoke test and later fail in a rarely used feature. Do not trade correctness for a few megabytes without thorough testing.
 
-## 3. Phân biệt bốn sản phẩm dễ nhầm
+## 3. Distinguishing Four Easily Confused Artifacts
 
-### 3.1. JAR chỉ chứa ứng dụng
+### 3.1. Application-Only JAR
 
 ~~~text
 my-app.jar
 ~~~
 
-JAR chứa bytecode, resource và metadata theo cách đóng gói. Một executable JAR có `Main-Class` trong manifest và có thể chạy qua `java -jar`, nhưng **không tự chứa Java runtime**.
+A JAR contains bytecode, resources, and metadata according to packaging conventions. An executable JAR has `Main-Class` in its manifest and can be run via `java -jar`, but it **does not contain a Java runtime by itself**.
 
-Nếu chương trình phụ thuộc thư viện bên thứ ba, cách tạo JAR còn ảnh hưởng khả năng nạp dependency: có thể dùng classpath gồm nhiều JAR, fat/uber JAR do build tool tạo, hoặc cơ chế launcher hỗ trợ. Đừng nghĩ mọi `jar --create` đều tự thu thập dependency.
+If the program depends on third-party libraries, how the JAR is built also affects dependency loading: you might use a classpath of multiple JARs, a fat/uber JAR produced by a build tool, or a launcher-supported mechanism. Do not assume every `jar --create` automatically collects dependencies.
 
-### 3.2. Runtime image do `jlink` tạo
+### 3.2. Runtime Image Created by `jlink`
 
 ~~~text
 custom-runtime/
@@ -83,13 +83,13 @@ custom-runtime/
   ...
 ~~~
 
-Đây là **Java runtime** đã được link từ một tập module. Nó có thể chạy các lớp/JAR nếu đủ module, nhưng **chưa tự là bản phân phối ứng dụng có native launcher riêng**. Thư mục thực tế có thể khác theo JDK và nền tảng.
+This is a **Java runtime** linked from a set of modules. It can run classes/JARs if the required modules are present, but it **is not yet an application distribution with its own native launcher**. The actual directory layout may vary by JDK and platform.
 
-### 3.3. Application image do `jpackage` tạo
+### 3.3. Application Image Created by `jpackage`
 
 ~~~text
 PackagedHello/
-  PackagedHello.exe           (ví dụ trên Windows)
+  PackagedHello.exe           (example on Windows)
   app/
     packaged-hello.jar
     ...
@@ -99,112 +99,112 @@ PackagedHello/
     ...
 ~~~
 
-Đây là **sơ đồ dạng thư mục mang tính minh họa** của application image Windows. `jpackage` cung cấp launcher và sắp xếp ứng dụng, runtime cùng một đơn vị phân phối. Tên thư mục và các file chi tiết có thể thay đổi theo JDK/nền tảng; không viết automation dựa vào mọi đường dẫn nội bộ mà chưa kiểm tra image cụ thể.
+This is an **illustrative directory layout** of a Windows application image. `jpackage` provides the launcher and arranges the application and runtime into a single distribution unit. Directory names and specific files may vary by JDK/platform; do not write automation that relies on every internal path without inspecting the specific image.
 
-**App image** có thể được kiểm thử trực tiếp. Đối với người dùng cuối, có thể phân phối theo chính sách phù hợp hoặc dùng nó làm đầu vào tạo installer.
+The **app image** can be tested directly. For end users, it can be distributed according to appropriate policy or used as input to create an installer.
 
-### 3.4. Installer theo nền tảng
+### 3.4. Platform-Specific Installer
 
-Installer sử dụng hình thức quen thuộc của hệ điều hành, ví dụ:
-- Windows: `exe` hoặc `msi`.
-- macOS: `pkg` hoặc `dmg`.
-- Linux: `deb` hoặc `rpm`.
+An installer uses the operating system's familiar format, for example:
+- Windows: `exe` or `msi`.
+- macOS: `pkg` or `dmg`.
+- Linux: `deb` or `rpm`.
 
-Installer thường có chức năng cài đặt, cấu hình shortcut và gỡ cài đặt tùy định dạng, tùy chọn và công cụ hỗ trợ. **Installer không phải một “runtime Java duy nhất chạy mọi nơi”**: mỗi nền tảng cần tạo đúng định dạng và runtime thích hợp.
+Installers typically provide installation, shortcut configuration, and uninstallation depending on the format, options, and supporting tools. **An installer is not a "single Java runtime that runs everywhere"**: each platform requires generating the appropriate format and runtime.
 
-### Bảng tóm tắt
+### Summary Table
 
-| Sản phẩm | Có app code? | Có Java runtime? | Dành cho người dùng cuối? |
+| Artifact | Contains app code? | Contains Java runtime? | Intended for end users? |
 | --- | --- | --- | --- |
-| JAR thông thường | Có | **Không** | Có thể, nhưng người dùng cần Java phù hợp |
-| `jlink` runtime image | Không nhất thiết | **Có** | Là một thành phần, chưa đủ nếu chưa có app |
-| `jpackage --type app-image` | Có | **Có** | Có thể chạy từ image trên đúng nền tảng |
-| `jpackage` native installer | Có | **Có** (theo cấu hình thường dùng) | Có: cài đặt ứng dụng theo cách của OS |
+| Regular JAR | Yes | **No** | Possible, but users need a compatible Java |
+| `jlink` runtime image | Not necessarily | **Yes** | A component, insufficient without the app |
+| `jpackage --type app-image` | Yes | **Yes** | Can be run from the image on the matching platform |
+| `jpackage` native installer | Yes | **Yes** (under typical configuration) | Yes: installs the application the OS way |
 
-## 4. `jpackage` tự tạo runtime hay dùng runtime do bạn cung cấp?
+## 4. Does `jpackage` Generate the Runtime Automatically or Use One You Provide?
 
-`jpackage` nhận **JAR hoặc module của ứng dụng** và tạo application image. Bạn có hai lựa chọn chính:
+`jpackage` takes **the application's JAR or modules** and creates an application image. You have two main choices:
 
-### Cách A — Để `jpackage` tạo runtime tự động
+### Option A — Let `jpackage` Generate the Runtime Automatically
 
 ~~~bash
 jpackage --type app-image --name DemoApp --input input --main-jar demo.jar --main-class Main --dest release
 ~~~
 
-Đây là **lệnh mẫu**: yêu cầu đã có `input/demo.jar`, lớp `Main` và thư mục output phù hợp. Nếu **không có `--runtime-image`**, `jpackage` dùng cơ chế link runtime bằng `jlink`. Với ứng dụng non-modular chạy qua classpath, tập module mặc định có thể **rộng hơn** nhu cầu thực tế. Nếu muốn thêm module hay điều chỉnh link, dùng `--add-modules`, `--module-path` hoặc `--jlink-options` khi thích hợp.
+This is a **sample command**: it assumes `input/demo.jar`, class `Main`, and a suitable output directory exist. Without **`--runtime-image`**, `jpackage` uses `jlink` internally to link a runtime. For non-modular applications running via the classpath, the default module set may be **broader** than actually needed. To add modules or customize linking, use `--add-modules`, `--module-path`, or `--jlink-options` as appropriate.
 
-**Ưu điểm:** ít bước, dễ có bản chạy đầu tiên.
+**Pros:** fewer steps, easy to get a first working build.
 
-**Hạn chế:** runtime tự động không nhất thiết nhỏ nhất hoặc chứa tất cả thành phần động của ứng dụng; vẫn cần kiểm thử.
+**Cons:** the auto-generated runtime is not necessarily the smallest or inclusive of all dynamic components of the app; testing is still required.
 
-### Cách B — Tạo runtime riêng bằng `jlink`, rồi truyền qua `--runtime-image`
+### Option B — Build a Custom Runtime with `jlink`, Then Pass It via `--runtime-image`
 
 ~~~bash
 jlink --add-modules java.base,java.logging --output custom-runtime
 jpackage --type app-image --name DemoApp --input input --main-jar demo.jar --main-class Main --runtime-image custom-runtime --dest release
 ~~~
 
-Đây là **lệnh mẫu** khi biết ứng dụng chỉ cần những module trên và `input/demo.jar` có sẵn. `jlink` tạo một runtime có tập module chủ động chọn; `jpackage` **đưa runtime đó vào image ứng dụng**.
+This is a **sample command** when you know the application only needs those modules and `input/demo.jar` is available. `jlink` produces a runtime with an explicitly chosen module set; `jpackage` **embeds that runtime into the application image**.
 
-**Ưu điểm:** kiểm soát danh sách module, chính sách runtime và kích thước.
+**Pros:** full control over the module list, runtime policy, and size.
 
-**Hạn chế:** bạn chịu trách nhiệm bảo đảm đủ module, service providers, thư viện native và compatibility.
+**Cons:** you are responsible for ensuring sufficient modules, service providers, native libraries, and compatibility.
 
-**Không nhầm:** `--runtime-image` là **đường dẫn tới một runtime image đã tạo**, không phải đường dẫn thẳng tới JDK installation bất kỳ hoặc một file `.jar`. Với runtime tạo từ `jlink`, dùng thư mục **output** của `jlink`.
+**Do not confuse:** `--runtime-image` is the **path to an already-created runtime image**, not a direct path to an arbitrary JDK installation or a `.jar` file. For a runtime created by `jlink`, pass the **`jlink` output** directory.
 
-## 5. Xác định “runtime cần thiết” bằng `jdeps` và hiểu giới hạn
+## 5. Identifying the "Required Runtime" with `jdeps` and Understanding Its Limits
 
-`jdeps` là công cụ phân tích phụ thuộc trong bytecode. Nó có thể giúp tìm **JDK modules được tham chiếu trực tiếp** từ ứng dụng/JAR.
+`jdeps` is a tool that analyzes bytecode dependencies. It can help find **JDK modules directly referenced** by an application/JAR.
 
-Ví dụ ứng dụng sử dụng `java.util.logging.Logger` sẽ có dependency tới module `java.logging`. Với một JAR đơn giản, lệnh:
+For example, an application using `java.util.logging.Logger` will have a dependency on the `java.logging` module. For a simple JAR, the command:
 
 ~~~bash
 jdeps --print-module-deps input/packaged-hello.jar
 ~~~
 
-trả về trong ví dụ đã kiểm chứng:
+returns in the verified example:
 
 ~~~text
 java.base,java.logging
 ~~~
 
-Nhờ đó có thể tạo runtime bằng:
+From this, you can build a runtime with:
 
 ~~~bash
 jlink --add-modules java.base,java.logging --strip-debug --no-man-pages --no-header-files --output runtime
 ~~~
 
-Các tùy chọn:
-- `--add-modules`: tập module gốc cần đưa vào image; `jlink` còn giải quyết module dependencies bắt buộc.
-- `--strip-debug`: giảm thông tin debug trong image theo khả năng công cụ.
-- `--no-man-pages`: bỏ man pages.
-- `--no-header-files`: bỏ các header files dành cho phát triển.
-- `--output runtime`: đường dẫn thư mục runtime image mới (không nên là thư mục đã chứa dữ liệu tùy ý).
+Options:
+- `--add-modules`: root modules to include in the image; `jlink` also resolves required module dependencies.
+- `--strip-debug`: strips debug information in the image as supported by the tool.
+- `--no-man-pages`: omits man pages.
+- `--no-header-files`: omits development header files.
+- `--output runtime`: path to the new runtime image directory (should not be a directory already holding arbitrary data).
 
-### 5.1. `jdeps` không thấy hết mọi đường sử dụng động
+### 5.1. `jdeps` Does Not See Every Dynamic Usage Path
 
-Phân tích tĩnh **có giới hạn** nếu ứng dụng sử dụng:
-- Reflection như `Class.forName("...")` với tên kiểu tạo lúc runtime.
-- `ServiceLoader` hoặc cơ chế plugin tìm implementation dựa trên service provider.
-- JNI/native code, thư viện ngoài JVM và một số phương thức nạp module động.
-- Framework tạo proxy hoặc load class theo cấu hình, manifest hay tên chuỗi.
-- Tính năng phụ thuộc charset, security provider, locale hoặc database driver ít được gọi.
+Static analysis **has limits** if the application uses:
+- Reflection such as `Class.forName("...")` with type names constructed at runtime.
+- `ServiceLoader` or plugin mechanisms that locate implementations via service providers.
+- JNI/native code, off-JVM libraries, and certain dynamic module-loading techniques.
+- Frameworks that generate proxies or load classes from configuration, manifests, or string names.
+- Features depending on charsets, security providers, locales, or database drivers that are rarely invoked.
 
-Do đó `jdeps` cung cấp **gợi ý bắt đầu**, không phải bằng chứng runtime đã đầy đủ. Với service providers trong module layer, cân nhắc `jlink --bind-services` khi phù hợp, và thêm các module phụ thuộc cần thiết. Chỉ chọn những provider thật sự có ý nghĩa với sản phẩm để không kéo quá nhiều module.
+Therefore, `jdeps` gives a **starting hint**, not proof that the runtime is complete. For service providers in the module layer, consider `jlink --bind-services` when appropriate, and add any required dependent modules. Only include providers that are actually meaningful to the product so you do not pull in too many modules.
 
-### 5.2. Phân biệt JDK modules và thư viện bên thứ ba
+### 5.2. Distinguishing JDK Modules from Third-Party Libraries
 
-`java.base` hay `java.logging` là module nền tảng Java. Nhưng một JAR ứng dụng có thể còn phụ thuộc `jackson`, JDBC driver, logging backend hoặc các thư viện riêng.
+`java.base` and `java.logging` are Java platform modules. However, an application JAR may also depend on `jackson`, a JDBC driver, a logging backend, or internal libraries.
 
-`jlink` **không tự đóng tất cả JAR bên thứ ba vào application payload**. Khi dùng `jpackage --input input` cho ứng dụng non-modular, phải đưa đúng các JAR/resources cần chạy vào `input` và bảo đảm cơ chế classpath/manifest/launcher phù hợp.
+`jlink` **does not automatically package all third-party JARs into the application payload**. When using `jpackage --input input` for a non-modular application, you must place all required JARs/resources into `input` and ensure an appropriate classpath/manifest/launcher setup.
 
-Nếu ứng dụng được cấu hình là **modular**, tập module và cách phân phối khác; xem mục 10. Với modular JAR đặt trên module path, các phụ thuộc module phải được phân giải nhất quán.
+If the application is configured as **modular**, the module set and distribution approach differ; see Section 10. For modular JARs placed on the module path, module dependencies must resolve consistently.
 
-## 6. Chương trình Java chạy được: tạo ứng dụng để đóng gói
+## 6. Runnable Java Program: Building an Application to Package
 
-Ta dùng một chương trình nhỏ có dependency thật tới `java.logging` để `jdeps` thấy hai module `java.base` và `java.logging`.
+We use a small program with a real dependency on `java.logging` so that `jdeps` detects both `java.base` and `java.logging`.
 
-Lưu nội dung sau vào tệp **`PackagedHello.java`**:
+Save the following content to **`PackagedHello.java`**:
 
 ~~~java
 import java.util.logging.Logger;
@@ -219,11 +219,11 @@ public class PackagedHello {
 }
 ~~~
 
-Mã này dùng API chính thức từ nhiều phiên bản Java và chạy được với **Java 17+**. Nó **không** in version của runtime để stdout bài học luôn như nhau trên các JDK tương thích.
+This code uses official APIs available across many Java versions and runs on **Java 17+**. It intentionally does **not** print the runtime version so that the lesson's stdout stays consistent across compatible JDKs.
 
-### 6.1. Biên dịch và tạo JAR
+### 6.1. Compile and Create the JAR
 
-Chạy các lệnh trong **PowerShell trên Windows**, từ thư mục chứa `PackagedHello.java`, với JDK 17+ đã cài trên **máy build**:
+Run the commands in **PowerShell on Windows**, from the directory containing `PackagedHello.java`, with JDK 17+ installed on the **build machine**:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path classes,input,release | Out-Null
@@ -235,7 +235,7 @@ jar --create --file input/packaged-hello.jar --main-class PackagedHello -C class
 java -jar input/packaged-hello.jar course
 ~~~
 
-**Stdout của lần chạy thử đã kiểm chứng:**
+**Verified test run stdout:**
 
 ~~~text
 App started
@@ -243,63 +243,63 @@ Logger: PackagedHello
 Arguments: course
 ~~~
 
-`jar --create` với `--main-class PackagedHello` ghi Main-Class vào manifest để JAR có thể chạy qua `java -jar`. Tùy chọn `-C classes .` đưa các file đã biên dịch vào JAR. Với ứng dụng lớn, dùng build tool như Maven/Gradle để dựng artifact và quản lý dependencies thay vì sao chép thủ công.
+`jar --create` with `--main-class PackagedHello` writes `Main-Class` to the manifest so the JAR can be run with `java -jar`. The `-C classes .` option adds the compiled files to the JAR. For larger applications, use a build tool such as Maven or Gradle to build artifacts and manage dependencies instead of copying manually.
 
-### 6.2. Kiểm tra dependency Java modules
+### 6.2. Inspect Java Module Dependencies
 
 ~~~powershell
 jdeps --print-module-deps input/packaged-hello.jar
 ~~~
 
-**Output đã kiểm chứng:**
+**Verified output:**
 
 ~~~text
 java.base,java.logging
 ~~~
 
-`java.base` cung cấp core API, `java.logging` cung cấp `Logger`. Không tự rút kết luận rằng mọi ứng dụng khác cũng chỉ cần hai module này. Đầu ra của `jdeps` phải được xác nhận bằng build thực tế và bài kiểm thử chức năng.
+`java.base` provides core APIs, and `java.logging` provides `Logger`. Do not automatically conclude that every other application needs only these two modules. `jdeps` output must be confirmed by an actual build and functional tests.
 
-### 6.3. Tạo runtime rút gọn
+### 6.3. Create a Trimmed Runtime
 
 ~~~powershell
 jlink --add-modules java.base,java.logging --strip-debug --no-man-pages --no-header-files --output runtime
 ~~~
 
-Sau lệnh này, thư mục `runtime` chứa một Java runtime image. Một phép kiểm tra đơn giản trên Windows:
+After this command, the `runtime` directory contains a Java runtime image. A simple check on Windows:
 
 ~~~powershell
 Test-Path .\runtime\lib\modules
 .\runtime\bin\java.exe --list-modules
 ~~~
 
-Trong lần chạy thực tế trên môi trường kiểm chứng, lệnh `--list-modules` có `java.base@24.0.2` và `java.logging@24.0.2`, vì **JDK đang sử dụng để tạo image là JDK 24**. Nếu build bằng JDK 17 hay 21 thì **version trong runtime tương ứng sẽ khác**. Hai module được chọn bằng `--add-modules`, không phải hai artifact riêng của ứng dụng.
+In the actual run on the verification environment, `--list-modules` showed `java.base@24.0.2` and `java.logging@24.0.2`, because the **JDK used to create the image was JDK 24**. If built with JDK 17 or 21, the **version in the runtime will differ accordingly**. The two modules were selected via `--add-modules`, not as two separate application artifacts.
 
-**Điểm quan trọng:** `javac --release 17` chỉ đặt mức tương thích **ngôn ngữ/API và bytecode Java 17** cho chương trình. Nó **không hạ phiên bản các module trong runtime** mà `jlink`/`jpackage` tạo ra từ JDK đang dùng. Muốn phân phối runtime của một phiên bản JDK cụ thể, hãy dùng toolchain và module tương ứng của bản JDK đó.
+**Important point:** `javac --release 17` only sets **Java 17 language/API and bytecode compatibility** for the program. It **does not downgrade the version of modules in the runtime** that `jlink`/`jpackage` builds from the active JDK. To distribute a runtime of a specific JDK version, use the toolchain and modules of that JDK version.
 
-### 6.4. Tạo application image với runtime vừa xây
+### 6.4. Create an Application Image with the Newly Built Runtime
 
 ~~~powershell
 jpackage --type app-image --name PackagedHello --input input --main-jar packaged-hello.jar --main-class PackagedHello --runtime-image runtime --win-console --dest release
 ~~~
 
-Giải thích từng phần:
+Explanation of each part:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--type app-image` | Tạo **application image** để kiểm thử, chưa tạo installer |
-| `--name PackagedHello` | Tên ứng dụng và launcher |
-| `--input input` | Thư mục chứa JAR và resource cần đưa vào app |
-| `--main-jar packaged-hello.jar` | JAR chính, là đường dẫn tương đối **bên trong `input`** |
-| `--main-class PackagedHello` | Lớp chứa `public static void main(String[] args)` |
-| `--runtime-image runtime` | Runtime tạo bởi `jlink` ở bước trước |
-| `--win-console` | Tạo launcher dạng console trên **Windows** để nhìn stdout |
-| `--dest release` | Thư mục đầu ra; dưới đó sẽ có application image |
+| `--type app-image` | Creates an **application image** for testing, without creating an installer |
+| `--name PackagedHello` | Application and launcher name |
+| `--input input` | Directory containing JARs and resources to include in the app |
+| `--main-jar packaged-hello.jar` | Main JAR, as a relative path **inside `input`** |
+| `--main-class PackagedHello` | Class containing `public static void main(String[] args)` |
+| `--runtime-image runtime` | Runtime created by `jlink` in the previous step |
+| `--win-console` | Creates a console launcher on **Windows** so stdout is visible |
+| `--dest release` | Output directory; the application image will be created underneath it |
 
-`--win-console` là tùy chọn **dành cho Windows**, không mang sang macOS/Linux. Đối với ứng dụng GUI, không nhất thiết bật console; với ví dụ CLI cần nhìn stdout, bật nó giúp kiểm thử.
+`--win-console` is a **Windows-specific** option and is not portable to macOS/Linux. For GUI applications, enabling a console is unnecessary; for CLI examples where stdout must be seen, enabling it aids testing.
 
-**Không dùng đồng thời `--module` và `--main-jar`**: một tùy chọn mô tả **modular main application**, tùy chọn kia mô tả **non-modular main JAR**.
+**Do not use `--module` and `--main-jar` together**: one specifies a **modular main application**, while the other specifies a **non-modular main JAR**.
 
-### 6.5. Chạy launcher đã đóng gói
+### 6.5. Run the Packaged Launcher
 
 ~~~powershell
 .\release\PackagedHello\PackagedHello.exe course
@@ -307,7 +307,7 @@ Giải thích từng phần:
 Test-Path .\release\PackagedHello\runtime\lib\modules
 ~~~
 
-**Stdout launcher đã kiểm chứng:**
+**Verified launcher stdout:**
 
 ~~~text
 App started
@@ -315,103 +315,103 @@ Logger: PackagedHello
 Arguments: course
 ~~~
 
-**Kết quả `Test-Path` trong lần chạy thử:**
+**`Test-Path` result in the test run:**
 
 ~~~text
 True
 ~~~
 
-Điều đó kiểm chứng:
-1. Launcher `PackagedHello.exe` được tạo.
-2. Ứng dụng chạy từ **application image** thay vì gọi `java -jar` trực tiếp.
-3. Image có thư mục **runtime đi kèm**, chứa `lib/modules` của Java runtime image.
+This verifies:
+1. The launcher `PackagedHello.exe` was created.
+2. The application runs from the **application image** rather than invoking `java -jar` directly.
+3. The image has a **bundled runtime** directory containing the Java runtime image's `lib/modules`.
 
-Trong môi trường kiểm chứng, launcher hoạt động sau khi `jpackage` tạo image với `--runtime-image`; runtime dùng là bản được link từ JDK đang chạy công cụ.
+In the verification environment, the launcher worked after `jpackage` created the image with `--runtime-image`; the runtime used was linked from the JDK running the tool.
 
-**Phân biệt kiểm tra cục bộ và kiểm tra triển khai:** Máy build có JDK sẵn. Một bản phát hành thật cần được kiểm tra thêm **trên máy Windows tương thích không cài Java riêng**, để xác nhận mọi đường dẫn/launcher hoạt động độc lập với Java trong hệ thống.
+**Distinguishing local checks from deployment checks:** The build machine has a JDK installed. A real release must also be tested **on a compatible Windows machine without a separate Java installation**, to confirm that all paths and launchers work independently of system Java.
 
-### 6.6. Kết quả kiểm chứng trong môi trường thực hành
+### 6.6. Verification Results in the Practice Environment
 
-Quy trình đầy đủ đã được chạy, không chỉ suy đoán từ tài liệu:
+The full workflow was executed, not merely inferred from documentation:
 
-| Bước | Kết quả |
+| Step | Result |
 | --- | --- |
-| `javac -encoding UTF-8 --release 17` | Thành công |
-| `jar --create --main-class` | Thành công |
-| `java -jar ... course` | In đúng 3 dòng |
+| `javac -encoding UTF-8 --release 17` | Succeeded |
+| `jar --create --main-class` | Succeeded |
+| `java -jar ... course` | Printed the exact 3 lines |
 | `jdeps --print-module-deps` | `java.base,java.logging` |
-| `jlink --add-modules java.base,java.logging` | Runtime image được tạo |
-| `jpackage --type app-image --runtime-image` | Application image Windows được tạo |
-| `PackagedHello.exe course` | In đúng 3 dòng như bản chạy trực tiếp |
-| `runtime/lib/modules` trong application image | Có thật |
+| `jlink --add-modules java.base,java.logging` | Runtime image created |
+| `jpackage --type app-image --runtime-image` | Windows application image created |
+| `PackagedHello.exe course` | Printed the exact 3 lines as the direct run |
+| `runtime/lib/modules` inside application image | Present |
 
-Lưu ý rằng lần chạy được thực hiện trên **JDK 24 (toolchain) nhưng biên dịch bytecode với `--release 17`**. Đây là một điểm cần nói rõ khi đánh giá tái lập: **runtime kèm theo là runtime JDK của toolchain link**, không phải “Java 17” chỉ vì flag `--release 17`.
+Note that the run was performed on **JDK 24 (toolchain) while compiling bytecode with `--release 17`**. This is an important point to state clearly when evaluating reproducibility: **the bundled runtime is the runtime of the linking JDK toolchain**, not "Java 17" simply because of the `--release 17` flag.
 
-## 7. Nếu bỏ `--runtime-image` thì sao?
+## 7. What If `--runtime-image` Is Omitted?
 
-Bạn có thể chọn để `jpackage` tự tạo Java runtime:
+You can choose to let `jpackage` generate the Java runtime automatically:
 
 ~~~powershell
 jpackage --type app-image --name PackagedHelloAuto --input input --main-jar packaged-hello.jar --main-class PackagedHello --win-console --dest release
 ~~~
 
-Lệnh trên là biến thể cùng cấu trúc chương trình: `jpackage` tạo runtime bằng `jlink` khi không có `--runtime-image`. Đây thường là cách tốt để tạo **bản chạy đầu tiên** trước khi tối ưu hóa module.
+The command above is a variant with the same program structure: `jpackage` creates the runtime using `jlink` when `--runtime-image` is omitted. This is often a good way to produce a **first working build** before optimizing modules.
 
-Một thử nghiệm riêng trên máy build đã xác nhận rằng khi bỏ `--runtime-image`, `jpackage` vẫn tạo app image có launcher và `runtime/lib/modules` và launcher khởi động được.
+A separate test on the build machine confirmed that when `--runtime-image` is omitted, `jpackage` still produces an app image with a launcher and `runtime/lib/modules`, and the launcher starts successfully.
 
-**So sánh hai chiến lược:**
+**Comparing the two strategies:**
 
-| Tiêu chí | Runtime tự động | Runtime tùy chỉnh `jlink` |
+| Criterion | Auto-generated Runtime | Custom `jlink` Runtime |
 | --- | --- | --- |
-| Số bước | Ít | Nhiều hơn |
-| Kiểm soát module | Theo mặc định/tùy chọn `jpackage` | Chọn rõ qua `jlink --add-modules` |
-| Dung lượng | Có thể lớn hơn | Có thể nhỏ hơn nếu chỉ có modules cần thiết |
-| Rủi ro thiếu module khi dùng động | Vẫn có, cần test | Cần kiểm tra kỹ hơn vì có thể rút gọn mạnh |
-| Dễ lặp lại build | Phải cố định JDK và options | Phải cố định JDK, module list và options |
-| Khả năng kiểm thử | Cần test end-to-end | Cần test end-to-end |
+| Number of steps | Fewer | More |
+| Module control | Based on `jpackage` defaults/options | Explicitly chosen via `jlink --add-modules` |
+| Size | May be larger | May be smaller if only needed modules are included |
+| Risk of missing dynamically used modules | Still present, requires testing | Needs closer testing due to aggressive trimming |
+| Build reproducibility | Must pin JDK and options | Must pin JDK, module list, and options |
+| Testability | Requires end-to-end testing | Requires end-to-end testing |
 
-**Không có quy tắc “tự động luôn lớn gấp N lần tùy chỉnh”**. Dung lượng phụ thuộc phiên bản JDK, các module, service providers, native libraries và tùy chọn build. Thực tế thử nghiệm trên máy local có khác biệt kích thước rõ rệt giữa hai cách, nhưng không nên lấy số megabyte của một máy làm tiêu chuẩn cho mọi ứng dụng.
+**There is no rule that "auto is always N times larger than custom"**. Size depends on the JDK version, modules, service providers, native libraries, and build options. Local tests showed a noticeable size difference between the two approaches, but one machine's megabyte count should not be treated as a universal benchmark for every application.
 
-## 8. Application image không đồng nghĩa một tệp nhị phân duy nhất
+## 8. An Application Image Does Not Mean a Single Binary File
 
-Đôi khi người dùng nghe “self-contained” và hiểu “chỉ cần gửi một file `.exe` là đủ”. Điều đó **không đúng** cho application image thông thường.
+Sometimes users hear "self-contained" and assume "sending a single `.exe` file is enough." That is **not true** for a standard application image.
 
-Trong Windows app image, `PackagedHello.exe` là **launcher**, cần các file ở thư mục `app` và `runtime` đi kèm. Nếu chỉ chép riêng `.exe` sang thư mục khác hoặc xóa `runtime`, có thể làm ứng dụng không chạy.
+In a Windows app image, `PackagedHello.exe` is the **launcher**, which requires the accompanying files in the `app` and `runtime` directories. Copying the `.exe` alone to another directory or deleting `runtime` can prevent the application from running.
 
-### Khi phân phối app image dạng thư mục
+### When Distributing an App Image as a Directory
 
-- Giữ nguyên cây thư mục do `jpackage` tạo.
-- Nén/phân phối cả thư mục nếu chính sách phát hành cho phép.
-- Giải nén và kiểm tra launcher từ vị trí cuối.
-- Đảm bảo quyền truy cập file, quyền thực thi và các file đi kèm không bị giải nén sai.
-- Không tự suy đoán cấu trúc file chi tiết là API ổn định giữa các phiên bản.
+- Keep the directory tree produced by `jpackage` intact.
+- Compress/distribute the entire directory if release policy allows.
+- Extract and test the launcher from its final location.
+- Ensure file permissions, execute permissions, and accompanying files are not broken during extraction.
+- Do not assume internal file details are a stable API across versions.
 
-### Khi cần trải nghiệm cài đặt thông thường
+### When a Standard Installation Experience Is Needed
 
-Tạo native installer theo nền tảng, có thể từ ứng dụng đã build hoặc từ một app image đã kiểm thử. Ví dụ hướng lệnh (phụ thuộc nền tảng, chưa phải ví dụ đã chạy):
+Create a platform-specific native installer, either from the built application or from a tested app image. Example command pattern (platform-dependent, not an executed example):
 
 ~~~powershell
-# Windows, khi có các công cụ tạo installer phù hợp:
+# Windows, when suitable installer creation tools are available:
 jpackage --type exe --name PackagedHello --input input --main-jar packaged-hello.jar --main-class PackagedHello --runtime-image runtime --win-console --dest release
 ~~~
 
-**Điều kiện:** Đóng gói `exe`/`msi` trên Windows có thể yêu cầu các công cụ hệ thống bổ sung (ví dụ WiX phiên bản tương thích với JDK), còn macOS và Linux có các yêu cầu riêng về ký mã hoặc đóng gói. Chạy `jpackage --help` và xem hướng dẫn **đúng phiên bản JDK hiện đang dùng** trước khi áp dụng. Không hứa rằng một máy chỉ có JDK là luôn tạo được mọi installer.
+**Prerequisites:** Packaging `exe`/`msi` on Windows may require additional system tools (such as a WiX version compatible with the JDK), while macOS and Linux have their own requirements for code signing or packaging. Run `jpackage --help` and check the documentation for the **exact JDK version in use** before applying. Never assume that a machine with only a JDK can always build every installer format.
 
-## 9. Build cho đúng OS và kiến trúc
+## 9. Building for the Right OS and Architecture
 
-`jpackage` tạo ứng dụng và installer **phụ thuộc nền tảng**, không phải công cụ cross-compiler tự động. App image được tạo trên Windows không trở thành ứng dụng macOS/Linux khi sao chép sang hệ khác.
+`jpackage` creates **platform-dependent** applications and installers; it is not an automatic cross-compiler. An app image built on Windows does not become a macOS/Linux application when copied to another system.
 
-| Nền tảng build | Launcher / app image điển hình | Installer có thể tạo |
+| Build Platform | Typical Launcher / App Image | Possible Installers |
 | --- | --- | --- |
-| Windows | Launcher `.exe` cùng app/runtime directories | `exe`, `msi` |
-| macOS | `.app` bundle với launcher, app và runtime | `dmg`, `pkg` |
-| Linux | Launcher và thư mục chứa app/runtime | `deb`, `rpm` tùy distro và tooling |
+| Windows | `.exe` launcher with `app`/`runtime` directories | `exe`, `msi` |
+| macOS | `.app` bundle with launcher, app, and runtime | `dmg`, `pkg` |
+| Linux | Launcher and directory containing app/runtime | `deb`, `rpm` depending on distro and tooling |
 
-**Quan trọng:** Phải kiểm soát cả **CPU architecture** như x64/arm64, không chỉ tên OS. Nếu ứng dụng dùng JNI hoặc native libraries, những file đó phải tương thích OS/architecture đích.
+**Important:** You must control both the **CPU architecture** (such as x64/arm64) and the OS name. If the application uses JNI or native libraries, those files must match the target OS/architecture.
 
-### 9.1. Cách tổ chức pipeline phát hành
+### 9.1. Organizing a Release Pipeline
 
-Một pipeline tương đối an toàn:
+A relatively safe pipeline:
 
 ~~~text
 Commit / release tag
@@ -425,294 +425,294 @@ Commit / release tag
     |
     +-- Security scan, manifest/SBOM, checksums, release notes
     |
-    +-- Chạy kiểm thử trên môi trường không có JDK/JRE hệ thống
+    +-- Run tests in an environment without system JDK/JRE
 ~~~
 
-Đây là **sơ đồ gợi ý quy trình**, không phải lệnh chạy trực tiếp. Build trên runners/machines tương ứng từng OS và kiến trúc. Bước ký mã, notarization, bản quyền và phân phối phụ thuộc kênh phát hành.
+This is a **suggested workflow diagram**, not directly executable commands. Build on runners/machines matching each OS and architecture. Code signing, notarization, licensing, and distribution steps depend on the release channel.
 
-### 9.2. “Không cần Java hệ thống” không có nghĩa không cần OS dependencies
+### 9.2. "No System Java Needed" Does Not Mean No OS Dependencies
 
-Ứng dụng vẫn có thể phụ thuộc:
-- Thư viện hệ điều hành cho đồ họa, âm thanh, TLS hoặc các chức năng native.
-- Native DLL/`.so`/`.dylib` do ứng dụng hoặc bên thứ ba cung cấp.
-- Truy cập file/configuration, chứng chỉ hoặc proxy của máy đích.
-- Kiến trúc CPU, phiên bản OS, quyền người dùng và giới hạn bảo mật.
-- Tài nguyên như font, codec, thư viện GUI hoặc driver đặc thù.
+The application may still depend on:
+- Operating system libraries for graphics, audio, TLS, or native functionality.
+- Native DLL/`.so`/`.dylib` files provided by the application or third parties.
+- File/configuration access, certificates, or proxy settings on the target machine.
+- CPU architecture, OS version, user permissions, and security restrictions.
+- Resources such as fonts, codecs, GUI libraries, or specific drivers.
 
-Runtime kèm theo giải quyết **phụ thuộc Java runtime**, không tự đảm bảo ứng dụng chạy trên **mọi bản hệ điều hành**.
+The bundled runtime resolves the **Java runtime dependency**; it does not automatically guarantee the application runs on **every OS version**.
 
-## 10. Non-modular JAR và modular application
+## 10. Non-Modular JAR vs. Modular Application
 
-### 10.1. Non-modular: `--main-jar`
+### 10.1. Non-Modular: `--main-jar`
 
-Nếu ứng dụng chạy qua classpath/JAR thông thường, dùng:
+If the application runs via a standard classpath/JAR, use:
 
 ~~~bash
 jpackage --type app-image --name DemoApp --input input --main-jar demo.jar --main-class com.example.Main --dest release
 ~~~
 
-`--main-jar` lấy JAR từ thư mục `--input`. Khi app có nhiều JAR, resource và config đi kèm, phải đặt đúng các file cần được phân phối vào input. Không quên file database driver hoặc dependency chỉ xuất hiện trên các đường chạy ít dùng.
+`--main-jar` looks up the JAR inside the `--input` directory. When an app has multiple JARs, resources, and config files, place all files needed for distribution into input. Do not forget database drivers or dependencies that only appear on rarely executed paths.
 
 ### 10.2. Modular: `--module`
 
-Nếu ứng dụng có `module-info.java` và đóng gói theo Java Platform Module System (JPMS), có thể dùng:
+If the application has `module-info.java` and is packaged according to the Java Platform Module System (JPMS), you can use:
 
 ~~~bash
 jpackage --type app-image --name DemoApp --module-path mods --module com.example.app/com.example.app.Main --dest release
 ~~~
 
-Đây là **lệnh khuôn mẫu**, cần một modular application thật có tên module, main class và module path tương ứng. `jpackage` có thể đưa main module và transitive module dependencies vào runtime. Khi cần module JDK hoặc provider bổ sung, chỉ định `--add-modules`, `--module-path` và `--jlink-options` thích hợp.
+This is a **template command**, requiring a real modular application with a matching module name, main class, and module path. `jpackage` can include the main module and transitive module dependencies in the runtime. When additional JDK modules or providers are needed, specify `--add-modules`, `--module-path`, and `--jlink-options` as appropriate.
 
-**Không trộn tùy tiện:** `--main-jar` và `--module` mô tả hai cách chọn main application **loại trừ nhau**.
+**Do not mix arbitrarily:** `--main-jar` and `--module` specify two **mutually exclusive** ways of selecting the main application.
 
-### 10.3. Cân nhắc việc chuyển sang module chỉ để đóng gói
+### 10.3. Considering Converting to Modules Just for Packaging
 
-Không nhất thiết phải chuyển toàn bộ ứng dụng legacy/classpath sang JPMS để tạo application image. `jpackage` hỗ trợ **cả non-modular và modular**. Lựa chọn module nên dựa trên kiến trúc, khả năng module hóa các dependency, nhu cầu strong encapsulation và khả năng bảo trì, không phải chỉ để cho phép người dùng không cài Java.
+It is not necessary to convert an entire legacy/classpath application to JPMS just to build an application image. `jpackage` supports **both non-modular and modular** applications. Choosing modules should be based on architecture, the ability to modularize dependencies, strong encapsulation needs, and maintainability—not solely to spare users from installing Java.
 
-## 11. Tính tương thích của phiên bản: bốn câu hỏi khác nhau
+## 11. Version Compatibility: Four Different Questions
 
-Một phiên bản phân phối có nhiều “version”:
+A distributed release involves multiple "versions":
 
-1. **Source/bytecode target:** `javac --release 17` tạo lớp và API được biên dịch theo mục tiêu Java 17.
-2. **JDK chạy công cụ:** JDK mà bạn dùng để gọi `jlink` và `jpackage`, ví dụ 17, 21 hoặc một bản được hỗ trợ khác.
-3. **Runtime thực sự được kèm:** Runtime modules/đường dẫn được build hoặc cung cấp qua `--runtime-image`.
-4. **Version ứng dụng:** `--app-version` hoặc version ghi trong manifest/release metadata.
+1. **Source/bytecode target:** `javac --release 17` compiles classes and APIs targeting Java 17.
+2. **JDK running the tools:** the JDK you use to invoke `jlink` and `jpackage`, e.g., 17, 21, or another supported release.
+3. **Actual bundled runtime:** the runtime modules/binaries built or supplied via `--runtime-image`.
+4. **Application version:** `--app-version` or the version recorded in manifest/release metadata.
 
-Ví dụ: Có thể biên dịch source bằng JDK 24 với `--release 17`, rồi chạy `jlink` cùng JDK 24. Bản app image vẫn kèm **runtime Java 24**, không phải Java 17. Nếu người dùng đặt kỳ vọng phiên bản runtime là một bản LTS cụ thể, build pipeline phải **cố định toolchain** và kiểm tra kết quả.
+Example: You can compile source with JDK 24 using `--release 17`, then run `jlink` with JDK 24. The resulting app image still bundles a **Java 24 runtime**, not Java 17. If users expect the runtime version to be a specific LTS release, the build pipeline must **pin the toolchain** and verify the output.
 
-### 11.1. Vì sao không nên ghép ngẫu nhiên runtime từ JDK khác?
+### 11.1. Why You Should Not Arbitrarily Mix Runtimes from Different JDKs
 
-`jlink` làm việc với modules và runtime files thuộc một hệ JDK. Các module `jmods` và native libraries phải tương thích, đồng bộ phiên bản/kiến trúc. Đừng ghép thủ công module JDK 17 với native runtime khác để tạo một cấu hình không được hỗ trợ.
+`jlink` operates on modules and runtime files belonging to a single JDK line. `jmods` modules and native libraries must be compatible and aligned in version and architecture. Do not manually mix JDK 17 modules with a different native runtime to form an unsupported configuration.
 
-Để kiểm soát runtime an toàn, dùng một JDK đã xác minh và xây image trong pipeline reproducible; khi cần một JDK build khác với target runtime, hãy hiểu rõ những giới hạn tương thích của từng công cụ và kiểm thử trên sản phẩm cuối cùng.
+To safely control the runtime, use a verified JDK and build the image in a reproducible pipeline; when a build JDK differs from the target runtime, understand each tool's compatibility limits and test the final artifact.
 
-### 11.2. Bản phân phối không tự được cập nhật khi Java hệ thống nâng cấp
+### 11.2. A Distribution Does Not Auto-Update When System Java Is Upgraded
 
-Một lợi ích của runtime kèm theo là độc lập với Java hệ thống. Mặt trái: **cập nhật JDK/JRE hệ thống không có nghĩa runtime đang nằm bên trong ứng dụng tự được vá**. Chủ ứng dụng phải:
+One benefit of a bundled runtime is independence from system Java. The flip side: **updating the system JDK/JRE does not automatically patch the runtime inside the application**. The application owner must:
 
-- Theo dõi các bản vá bảo mật của dòng JDK đang dùng.
-- Build lại app image/installer với runtime đã cập nhật.
-- Phát hành bản mới qua cơ chế update của ứng dụng.
-- Kiểm thử hồi quy trên OS mục tiêu sau khi thay đổi runtime.
+- Track security patches for the JDK line in use.
+- Rebuild the app image/installer with the updated runtime.
+- Ship the new release through the application's update mechanism.
+- Run regression tests on the target OS after changing the runtime.
 
-Đây là trách nhiệm vận hành quan trọng của việc phân phối “self-contained”.
+This is a key operational responsibility of "self-contained" distribution.
 
-## 12. Những thành phần cần kiểm tra trước khi phát hành
+## 12. Components to Verify Before Releasing
 
-### 12.1. Java modules
+### 12.1. Java Modules
 
-Chạy `jdeps`, dùng `jlink` hoặc để `jpackage` tự link, rồi xác minh bằng `--list-modules` và test tính năng.
+Run `jdeps`, use `jlink` or let `jpackage` link automatically, then verify with `--list-modules` and feature tests.
 
-### 12.2. Java libraries
+### 12.2. Java Libraries
 
-Xác nhận tất cả JAR/runtime resources được đóng gói. Nếu dùng Maven/Gradle, kiểm tra `runtimeClasspath` hoặc cấu hình tương đương, không chỉ `compileClasspath`.
+Confirm all JARs/runtime resources are packaged. If using Maven/Gradle, check `runtimeClasspath` or the equivalent configuration, not just `compileClasspath`.
 
-### 12.3. Service providers và reflection
+### 12.3. Service Providers and Reflection
 
-Kiểm thử:
-- JDBC driver được nạp qua `DriverManager`.
-- `ServiceLoader`, provider cho logging/crypto/locale khi có.
-- Tên class từ config hoặc reflection.
-- Serialization, dependency injection và framework proxy.
+Test:
+- JDBC drivers loaded via `DriverManager`.
+- `ServiceLoader`, and providers for logging/crypto/locale when present.
+- Class names from configuration or reflection.
+- Serialization, dependency injection, and framework proxies.
 
-Các cơ chế này có thể không được phản ánh đầy đủ chỉ bởi `jdeps` tĩnh; cân nhắc `--bind-services` hoặc module additions theo bằng chứng thực tế.
+These mechanisms may not be fully captured by static `jdeps` alone; consider `--bind-services` or explicit module additions based on empirical evidence.
 
-### 12.4. Native libraries và đường dẫn
+### 12.4. Native Libraries and Paths
 
-Kiểm tra cách nạp DLL/`.so`/`.dylib`, quyền thực thi và nơi ghi cấu hình/log. **Đừng mặc định thư mục cài đặt luôn ghi được**; nhiều OS quản lý thư mục ứng dụng theo chính sách quyền nghiêm ngặt. Dữ liệu người dùng nên lưu vào vị trí dữ liệu ứng dụng phù hợp với OS, không sửa trực tiếp file bên trong runtime image.
+Verify how DLL/`.so`/`.dylib` files are loaded, execute permissions, and where configurations/logs are written. **Do not assume the installation directory is always writable**; many OSes enforce strict permissions on application directories. User data should be stored in an OS-appropriate application data location, without modifying files directly inside the runtime image.
 
-### 12.5. Vận hành và phân phối
+### 12.5. Operations and Distribution
 
-- Bản quyền và license của Java runtime + các thư viện kèm theo.
-- Chữ ký mã và cơ chế chứng thực installer tùy OS.
-- SBOM và checksums để kiểm chứng artifact.
-- Metadata gồm app version, vendor, description.
-- Kịch bản cài đặt, mở, cập nhật, gỡ cài đặt.
-- Kiểm tra bảo vệ dữ liệu và không đóng gói secret/API key trong JAR hoặc image.
+- Copyrights and licenses of the Java runtime + bundled libraries.
+- Code signing and installer notarization/trust mechanisms depending on OS.
+- SBOM and checksums to verify artifacts.
+- Metadata including app version, vendor, and description.
+- Installation, launch, update, and uninstallation scenarios.
+- Data protection checks and ensuring no secrets/API keys are packaged inside JARs or images.
 
-## 13. Khi nào nên dùng cách nào?
+## 13. When to Use Which Approach?
 
-| Tình huống | Lựa chọn khởi đầu phù hợp |
+| Scenario | Suitable Starting Choice |
 | --- | --- |
-| App desktop cho người dùng không có Java | `jpackage --type app-image`, sau đó tạo native installer nếu cần |
-| CLI tool dùng nội bộ trên Windows | App image có `--win-console` để nhìn stdout/stderr |
-| App chỉ cần vài JDK modules, dung lượng quan trọng | `jdeps` + `jlink` + `jpackage --runtime-image` |
-| App non-modular có nhiều dependency | Chuẩn hóa JAR/input; để `jpackage` tạo runtime trước, rồi tối ưu khi có test |
-| App JPMS/module rõ ràng | `jpackage --module-path --module` |
-| Nhiều OS/CPU | Matrix build/test tương ứng; không tái sử dụng nguyên image của OS khác |
-| Chỉ triển khai backend trong container | Có thể dùng container image với runtime phù hợp hoặc cơ chế runtime khác; `jpackage` không phải bắt buộc |
-| Chỉ giao thư viện cho một ứng dụng Java khác | Thông thường phát hành JAR/library; không cần runtime riêng cho từng library |
+| Desktop app for users without Java | `jpackage --type app-image`, then create a native installer if needed |
+| Internal CLI tool on Windows | App image with `--win-console` to see stdout/stderr |
+| App needing only a few JDK modules, size matters | `jdeps` + `jlink` + `jpackage --runtime-image` |
+| Non-modular app with many dependencies | Standardize JAR/input; let `jpackage` create the runtime first, then optimize once tested |
+| Explicit JPMS/modular app | `jpackage --module-path --module` |
+| Multiple OSes/CPUs | Corresponding build/test matrix; never reuse an image across OSes |
+| Backend deployed only in containers | Can use a container image with a suitable runtime or other runtime mechanism; `jpackage` is not required |
+| Delivering only a library for another Java app | Typically publish a JAR/library; no separate runtime needed per library |
 
-**Lưu ý:** Một backend Java chạy trong container hoặc một ứng dụng web phục vụ qua trình duyệt có thể có mô hình phân phối hoàn toàn khác app desktop. “Kèm runtime” vẫn có ý nghĩa trong container image, nhưng không nhất thiết phải tạo native launcher/installer bằng `jpackage` cho mọi trường hợp.
+**Note:** A Java backend running in a container or a web application served through a browser can have a completely different distribution model from a desktop app. "Bundling a runtime" still makes sense inside a container image, but creating a native launcher/installer with `jpackage` is not necessary for every case.
 
-## 14. Lỗi phổ biến và cách khắc phục
+## 14. Common Mistakes and How to Fix Them
 
-### Lỗi A — Phát hành mỗi JAR và nói người dùng không cần Java
+### Mistake A — Shipping Only a JAR and Telling Users Java Is Not Needed
 
 ~~~text
 my-app.jar
 ~~~
 
-Đây chỉ là một JAR. Nếu người dùng chạy bằng `java -jar`, họ vẫn cần một Java runtime thích hợp ở máy đích.
+This is just a JAR. If users run it with `java -jar`, they still need a suitable Java runtime on the target machine.
 
-**Sửa:** phân phối app image hoặc installer kèm runtime, hoặc có quy trình cài Java rõ ràng nếu sản phẩm không yêu cầu self-contained.
+**Fix:** distribute an app image or installer with a bundled runtime, or provide a clear Java installation procedure if the product does not require being self-contained.
 
-### Lỗi B — Chỉ gửi file launcher `.exe`
+### Mistake B — Sending Only the `.exe` Launcher File
 
-Launcher có thể phụ thuộc các thư mục `app` và `runtime` cùng image. Chép riêng `.exe` thường làm ứng dụng hỏng.
+The launcher may depend on the `app` and `runtime` directories in the same image. Copying the `.exe` alone usually breaks the application.
 
-**Sửa:** giữ nguyên toàn bộ cấu trúc application image hoặc phát hành installer được tạo chính thức.
+**Fix:** keep the entire application image structure intact or ship a properly built installer.
 
-### Lỗi C — Tin `--release 17` làm runtime đi kèm thành Java 17
+### Mistake C — Believing `--release 17` Makes the Bundled Runtime Java 17
 
-`--release` điều khiển **target compilation**, không làm thay đổi bản JDK mà `jlink` sử dụng.
+`--release` controls **compilation target**, not the JDK version used by `jlink`.
 
-**Sửa:** cố định toolchain/runtime mong muốn và xác nhận `runtime/bin/java --list-modules` hoặc metadata runtime.
+**Fix:** pin the desired toolchain/runtime and verify `runtime/bin/java --list-modules` or runtime metadata.
 
-### Lỗi D — Chỉ lấy output của `jdeps` làm toàn bộ runtime
+### Mistake D — Using Only `jdeps` Output as the Entire Runtime
 
-Runtime có thể thiếu service provider, module được nạp động hoặc chức năng ít dùng.
+The runtime may miss service providers, dynamically loaded modules, or rarely used features.
 
-**Sửa:** kiểm thử tích hợp; thêm module/provider cần thiết vào image theo bằng chứng. Đừng thu nhỏ runtime cho đến khi hiểu đúng tác động.
+**Fix:** run integration tests; add required modules/providers to the image based on evidence. Do not shrink the runtime until you understand the full impact.
 
-### Lỗi E — Quên dependency JAR và resources
+### Mistake E — Forgetting Dependency JARs and Resources
 
-`jlink` xử lý module runtime, không tự đưa mọi dependency ứng dụng vào package.
+`jlink` handles runtime modules; it does not automatically bundle all application dependencies into the package.
 
-**Sửa:** chuẩn bị `--input` đầy đủ, kiểm tra classpath/manifest hoặc đường đóng gói JPMS, kiểm thử packaging artifact thay vì chỉ chạy trong IDE.
+**Fix:** prepare `--input` completely, verify classpath/manifest or JPMS packaging paths, and test the packaged artifact rather than only running in the IDE.
 
-### Lỗi F — Dùng image build Windows để phát hành macOS
+### Mistake F — Using a Windows-Built Image for a macOS Release
 
-`jpackage` không tự tạo đa nền tảng từ một bản build.
+`jpackage` does not automatically produce multi-platform outputs from a single build.
 
-**Sửa:** build bằng runners đúng OS và CPU architecture đích.
+**Fix:** build on runners matching the target OS and CPU architecture.
 
-### Lỗi G — Tạo installer nhưng chưa thử app image
+### Mistake G — Building an Installer Without Testing the App Image First
 
-Nếu launcher hoặc runtime image sai, installer cũng có thể cài một ứng dụng không khởi động được.
+If the launcher or runtime image is broken, the installer will install an application that fails to start.
 
-**Sửa:** dùng `--type app-image` làm bước kiểm thử trước, chạy launcher từ thư mục output và chạy automated smoke tests.
+**Fix:** use `--type app-image` as a preliminary test step, run the launcher from the output directory, and run automated smoke tests.
 
-### Lỗi H — Không có công cụ tạo native installer
+### Mistake H — Missing Native Installer Creation Tools
 
-Trên Windows, tùy JDK và định dạng, `jpackage` có thể cần WiX tương thích. macOS/Linux có công cụ, chứng chỉ hoặc môi trường build riêng.
+On Windows, depending on the JDK and format, `jpackage` may require a compatible WiX. macOS/Linux have their own tools, certificates, or build environments.
 
-**Sửa:** kiểm tra `jpackage --help` và điều kiện của hệ điều hành / JDK cụ thể. Không đánh đồng việc app image build được với mọi installer build được.
+**Fix:** check `jpackage --help` and the requirements of the specific OS / JDK. Do not equate building an app image with being able to build every installer.
 
-### Lỗi I — Tin self-contained có nghĩa chạy trên mọi OS
+### Mistake I — Believing Self-Contained Means Running on Every OS
 
-App image chứa native launcher và các file native/JVM theo OS/CPU.
+An app image contains a native launcher and OS/CPU-specific native/JVM files.
 
-**Sửa:** khai báo rõ ma trận hỗ trợ, build và test theo môi trường đích; kiểm tra những native dependencies khác Java.
+**Fix:** explicitly declare the support matrix, build and test per target environment, and verify non-Java native dependencies.
 
-### Lỗi J — Bỏ quên cập nhật runtime
+### Mistake J — Forgetting to Update the Runtime
 
-Java hệ thống được vá nhưng app image vẫn chứa bản cũ.
+System Java gets patched while the app image still contains an outdated runtime.
 
-**Sửa:** đưa runtime vào kế hoạch bản vá bảo mật, rebuild và phát hành lại theo quy trình versioned releases.
+**Fix:** include the runtime in security patch plans, rebuild, and re-release via versioned release processes.
 
-### Lỗi K — Tối ưu bằng cách xóa tùy tiện file trong runtime
+### Mistake K — Optimizing by Arbitrarily Deleting Files Inside the Runtime
 
-File runtime có những thành phần cần thiết để nạp module hoặc chạy native code.
+Runtime files contain components necessary for module loading or native code execution.
 
-**Sửa:** dùng các tùy chọn hỗ trợ chính thức của `jlink` và `jpackage`; đừng xóa thủ công file không hiểu ý nghĩa.
+**Fix:** use officially supported `jlink` and `jpackage` options; do not manually delete files whose purpose you do not understand.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Xác định sản phẩm
+### Exercise 1 — Identifying the Artifact
 
-Bạn có tệp `report.jar` và câu lệnh `java -jar report.jar`. Người dùng cần có Java không?
+You have `report.jar` and the command `java -jar report.jar`. Do users need Java?
 
-**Đáp án:** Có, theo mô hình này máy chạy phải có một Java runtime phù hợp. JAR tự nó **không kèm runtime**.
+**Answer:** Yes, under this model the target machine must have a compatible Java runtime. A JAR by itself **does not bundle a runtime**.
 
-### Bài 2 — Chọn cách tạo app image nhanh nhất
+### Exercise 2 — Choosing the Fastest Way to Create an App Image
 
-Ứng dụng non-modular có `input/demo.jar` và `com.example.Main`. Hãy tạo app image không chỉ định runtime tùy chỉnh.
+A non-modular application has `input/demo.jar` and `com.example.Main`. Create an app image without specifying a custom runtime.
 
-**Đáp án khuôn mẫu:**
+**Model Answer:**
 
 ~~~bash
 jpackage --type app-image --name Demo --input input --main-jar demo.jar --main-class com.example.Main --dest release
 ~~~
 
-`jpackage` sẽ tạo runtime cho image từ JDK công cụ theo các tùy chọn hiện hành. Lệnh này là ví dụ **mẫu**, cần JAR và class đúng thực tế.
+`jpackage` will create a runtime for the image from the tool's JDK according to current options. This is a **sample** command; real JAR and class names are required.
 
-### Bài 3 — Tối ưu module
+### Exercise 3 — Optimizing Modules
 
-`jdeps --print-module-deps input/packaged-hello.jar` trả `java.base,java.logging`. Lệnh `jlink` nào phù hợp cho ví dụ đã kiểm chứng?
+`jdeps --print-module-deps input/packaged-hello.jar` returns `java.base,java.logging`. Which `jlink` command fits the verified example?
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 jlink --add-modules java.base,java.logging --output runtime
 ~~~
 
-Có thể thêm `--strip-debug --no-man-pages --no-header-files` để giảm dữ liệu phụ khi tạo runtime. Vẫn phải kiểm thử đầy đủ, nhất là khi chương trình dùng reflection/providers.
+You can add `--strip-debug --no-man-pages --no-header-files` to reduce auxiliary data when building the runtime. Full testing is still required, especially if the program uses reflection/providers.
 
-### Bài 4 — So sánh hai version
+### Exercise 4 — Comparing Two Versions
 
-Ứng dụng được biên dịch bằng `javac --release 17` nhưng image được tạo bằng `jlink` của JDK 24. Runtime trong image là Java 17 hay 24?
+An application is compiled with `javac --release 17`, but the image is created using `jlink` from JDK 24. Is the runtime in the image Java 17 or 24?
 
-**Đáp án:** Runtime image được link từ các **module JDK 24** nên là runtime **24**, trong khi bytecode của ứng dụng được biên dịch nhắm **Java 17**. Một chương trình biên dịch nhắm Java 17 có thể chạy trên runtime Java 24 nếu tương thích, nhưng flag `--release` không quyết định version runtime.
+**Answer:** The runtime image is linked from **JDK 24 modules**, so it is a **24** runtime, while the application bytecode is compiled targeting **Java 17**. A program compiled for Java 17 can run on a Java 24 runtime if compatible, but the `--release` flag does not determine the runtime version.
 
-### Bài 5 — Vì sao app image lớn hơn JAR?
+### Exercise 5 — Why Is an App Image Larger Than a JAR?
 
-Một JAR vài KB tạo thành app image hàng chục MB. Có phải `jpackage` đã tạo lỗi?
+A few-KB JAR produces an app image of tens of MB. Did `jpackage` make a mistake?
 
-**Đáp án:** Không nhất thiết. App image chứa **Java runtime modules, native launcher và các file hỗ trợ**, không chỉ bytecode ứng dụng. Dung lượng phụ thuộc module/OS/JDK và có thể đáng kể ngay với app đơn giản. Muốn giảm, xác định module cần thiết và dùng `jlink` nhưng không bỏ qua chức năng.
+**Answer:** Not necessarily. An app image contains **Java runtime modules, a native launcher, and support files**, not just application bytecode. Size depends on modules/OS/JDK and can be substantial even for a simple app. To reduce it, identify needed modules and use `jlink` without dropping functionality.
 
-### Bài 6 — Test trên máy sạch
+### Exercise 6 — Testing on a Clean Machine
 
-Bản phát hành Windows chạy được trên máy developer có Java sẵn. Điều đó đủ để tuyên bố “người dùng không cần Java” chưa?
+A Windows release runs on a developer machine that already has Java installed. Is that enough to claim "users don't need Java"?
 
-**Đáp án:** **Chưa**. Cần kiểm tra trên máy thử nghiệm tương thích không có Java hệ thống, giữ nguyên app image đầy đủ, xem runtime được kèm và thử luồng nghiệp vụ chính. Developer machine có thể vô tình che giấu dependency thiếu.
+**Answer:** **Not yet**. You must test on a compatible test machine without system Java, keep the full app image intact, verify the bundled runtime, and test key business flows. A developer machine can inadvertently mask missing dependencies.
 
-### Bài 7 — ServiceLoader và runtime thiếu provider
+### Exercise 7 — `ServiceLoader` and a Runtime Missing Providers
 
-Sau khi link runtime tối giản, app mở màn hình đầu nhưng một tính năng dùng `ServiceLoader` thất bại. Vì sao?
+After linking a minimal runtime, the app opens its initial screen, but a feature using `ServiceLoader` fails. Why?
 
-**Đáp án:** Phân tích `jdeps` tĩnh có thể không cho thấy provider được chọn động. Kiểm tra service/provider, bổ sung module hoặc dùng `--bind-services` nếu phù hợp, rồi kiểm thử lại packaged app.
+**Answer:** Static `jdeps` analysis may not reveal dynamically selected providers. Inspect services/providers, add modules or use `--bind-services` if appropriate, and re-test the packaged app.
 
-### Bài 8 — App-image và installer
+### Exercise 8 — App-Image vs. Installer
 
-Bạn vừa tạo `release/PackagedHello` chứa launcher và runtime. Có thể xem đó là một `.msi` đã sẵn sàng để cài trên Windows không?
+You just created `release/PackagedHello` containing a launcher and runtime. Can it be treated as a ready-to-install `.msi` on Windows?
 
-**Đáp án:** Không. Đó là **application image**. Muốn installer `msi` hoặc `exe` cần chạy `jpackage` với loại package thích hợp, đáp ứng yêu cầu công cụ tạo installer của hệ thống và kiểm thử cài/gỡ.
+**Answer:** No. That is an **application image**. To get an `msi` or `exe` installer, run `jpackage` with the appropriate package type, meet the system's installer creation tool requirements, and test install/uninstall.
 
-## 16. Checklist phát hành ứng dụng kèm runtime
+## 16. Release Checklist for Applications with a Bundled Runtime
 
-- [ ] Định nghĩa rõ **OS, CPU architecture, version tối thiểu** được hỗ trợ.
-- [ ] Xác nhận artifact ứng dụng (JAR/modules/resources/dependencies) đầy đủ.
-- [ ] Cố định toolchain JDK, build options và runtime version theo chính sách.
-- [ ] Phân tích JDK modules bằng `jdeps` và kiểm tra dependency động.
-- [ ] Chọn `jpackage` runtime tự động hoặc `jlink` tùy chỉnh có kiểm chứng.
-- [ ] Tạo app image trước, chạy launcher trực tiếp với đối số thực tế.
-- [ ] Xác nhận image có **runtime bên trong**, không chỉ một file launcher.
-- [ ] Kiểm thử trên máy sạch **không cài Java hệ thống**.
-- [ ] Kiểm thử dependency ít dùng, service provider, native libraries và đường dẫn dữ liệu.
-- [ ] Đánh giá size, startup, resource usage và overhead của runtime được kèm.
-- [ ] Tạo installer, ký mã và kiểm thử cài/gỡ khi kênh phân phối yêu cầu.
-- [ ] Ghi version, checksums, SBOM và release notes để truy vết.
-- [ ] Có quy trình cập nhật **JDK runtime đóng gói** khi xuất hiện bản vá bảo mật.
-- [ ] Không nhúng secret vào JAR hoặc các file cấu hình không được bảo vệ.
+- [ ] Clearly define supported **OS, CPU architecture, and minimum versions**.
+- [ ] Verify application artifacts (JAR/modules/resources/dependencies) are complete.
+- [ ] Pin JDK toolchain, build options, and runtime version per policy.
+- [ ] Analyze JDK modules with `jdeps` and check dynamic dependencies.
+- [ ] Choose `jpackage` auto-runtime or verified custom `jlink`.
+- [ ] Build the app image first; run the launcher directly with real arguments.
+- [ ] Confirm the image contains an **internal runtime**, not just a launcher file.
+- [ ] Test on a clean machine **without system Java installed**.
+- [ ] Test rarely used dependencies, service providers, native libraries, and data paths.
+- [ ] Evaluate size, startup, resource usage, and overhead of the bundled runtime.
+- [ ] Create the installer, code sign, and test install/uninstall when required by the distribution channel.
+- [ ] Record version, checksums, SBOM, and release notes for traceability.
+- [ ] Maintain a process to update the **bundled JDK runtime** when security patches appear.
+- [ ] Do not embed secrets inside JARs or unprotected configuration files.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Mục tiêu của đóng gói ứng dụng Java kèm runtime là đơn giản hóa việc chạy và triển khai ứng dụng cho người dùng cuối**, đồng thời kiểm soát các phụ thuộc Java cần thiết. Muốn đạt mục tiêu đó:
+**The goal of packaging a Java application with its runtime is to simplify running and deploying the application for end users**, while keeping control over required Java dependencies. To achieve that goal:
 
-1. **JAR** chứa mã ứng dụng nhưng thường chưa có runtime.
-2. **`jlink`** tạo một Java runtime image theo các module được chọn.
-3. **`jpackage`** kết hợp ứng dụng, launcher và runtime thành **app image** hoặc **native installer**.
-4. Có thể **để `jpackage` link runtime tự động** hoặc **truyền runtime do `jlink` tạo** bằng `--runtime-image`.
-5. **`jdeps` là khởi điểm để tìm modules**, không thay thế kiểm thử với dynamic loading, providers và native dependencies.
-6. Một bản phân phối **không cần Java hệ thống** vẫn phải phù hợp **OS/CPU, quyền, native libraries và bản vá bảo mật**.
-7. Cần kiểm tra **chính sản phẩm cuối** trên máy sạch; app chỉ chạy được trong IDE chưa chứng minh bản phát hành đã đầy đủ.
+1. A **JAR** contains application code, but typically does not include a runtime.
+2. **`jlink`** creates a Java runtime image from selected modules.
+3. **`jpackage`** combines the application, launcher, and runtime into an **app image** or **native installer**.
+4. You can **let `jpackage` link the runtime automatically** or **supply a `jlink`-created runtime** via `--runtime-image`.
+5. **`jdeps` is a starting point for finding modules**, not a replacement for testing dynamic loading, providers, and native dependencies.
+6. A distribution **requiring no system Java** must still match the target **OS/CPU, permissions, native libraries, and security patches**.
+7. Always test **the final product itself** on a clean machine; an app that runs in the IDE does not prove the release is complete.
 
-**Nguồn chính thức và hiện hành:**
-- [Oracle JDK 21 — `jpackage` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html): các loại package, `--runtime-image`, `--main-jar`, `--module` và tùy chọn link.
-- [Oracle JDK 21 — Packaging Overview](https://docs.oracle.com/en/java/javase/21/jpackage/packaging-overview.html): application image, runtime đi kèm và phụ thuộc theo OS.
-- [Oracle JDK 21 — Java Runtime Modifications](https://docs.oracle.com/en/java/javase/21/jpackage/java-runtime-modifications.html): tạo và sử dụng runtime tùy chỉnh.
-- [Oracle JDK 21 — `jlink` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jlink.html): tạo custom runtime image.
-- [Oracle JDK 21 — `jdeps` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html): kiểm tra module dependencies.
-- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` trở thành công cụ chính thức từ Java 16.
-- [OpenJDK JEP 282 — jlink](https://openjdk.org/jeps/282): linker cho Java runtime image.
+**Official and current references:**
+- [Oracle JDK 21 — `jpackage` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html): package types, `--runtime-image`, `--main-jar`, `--module`, and link options.
+- [Oracle JDK 21 — Packaging Overview](https://docs.oracle.com/en/java/javase/21/jpackage/packaging-overview.html): application image, bundled runtime, and OS-specific dependencies.
+- [Oracle JDK 21 — Java Runtime Modifications](https://docs.oracle.com/en/java/javase/21/jpackage/java-runtime-modifications.html): creating and using custom runtimes.
+- [Oracle JDK 21 — `jlink` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jlink.html): creating a custom runtime image.
+- [Oracle JDK 21 — `jdeps` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html): inspecting module dependencies.
+- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` becoming an official tool in Java 16.
+- [OpenJDK JEP 282 — jlink](https://openjdk.org/jeps/282): the Java runtime image linker.

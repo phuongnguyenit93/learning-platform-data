@@ -1,87 +1,87 @@
-# Giới hạn không chứa null của ArrayDeque
+# ArrayDeque's Null-Prohibition Constraint
 
-## 1. Không có phần tử và phần tử null là hai ý khác nhau
+## 1. No element and a null element are two different ideas
 
-`ArrayDeque<E>` lưu các tham chiếu đến phần tử ở hai đầu. Một deque đang rỗng là một đối tượng hợp lệ có số phần tử bằng 0. Ngược lại, yêu cầu thêm `null` là yêu cầu lưu một phần tử không trỏ tới đối tượng nào; `ArrayDeque` **không cho phép yêu cầu này**.
+`ArrayDeque<E>` stores references to elements at both ends. An empty deque is a valid object with an element count of 0. By contrast, a request to add `null` is a request to store an element pointing to no object; `ArrayDeque` **does not allow this request**.
 
 ```java
 Deque<String> queue = new ArrayDeque<>();
-queue.addLast("task"); // Hợp lệ.
-queue.addLast(null);   // Ném NullPointerException.
+queue.addLast("task"); // Valid.
+queue.addLast(null);   // Throws NullPointerException.
 ```
 
-Đoạn minh họa cần import `java.util.Deque` và `java.util.ArrayDeque`, và được đặt trong một phương thức. Kiểu `String` trong `Deque<String>` không tự tạo ràng buộc khác `null` ở lúc biên dịch. Lời gọi thứ hai hợp lệ về mặt kiểu Java, nhưng vi phạm hợp đồng của lớp khi chạy.
+The illustration needs imports for `java.util.Deque` and `java.util.ArrayDeque`, and is placed inside a method. The type `String` in `Deque<String>` does not automatically create a non-null constraint at compile time. The second call is valid in terms of Java typing, yet violates the class's runtime contract.
 
-Giới hạn này vẫn áp dụng trong Java hiện đại. Đây không phải một quy tắc chỉ dùng cho thời điểm `ArrayDeque` xuất hiện trong Java 6. Các ví dụ đầy đủ dưới đây dùng Java 17+.
+This constraint still applies in modern Java. It is not a rule that applied only when `ArrayDeque` was introduced in Java 6. The complete examples below use Java 17+.
 
-Một lợi ích khi đọc chương trình là: nếu biết chắc đối tượng là `ArrayDeque`, `null` trả về từ thao tác lấy/xem dạng giá trị đặc biệt có thể biểu thị **không có phần tử**, không bị lẫn với một phần tử `null` đã được lưu. Hợp đồng lớp xác nhận không cho phép phần tử `null`; xem [ArrayDeque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html).
+One benefit when reading code is that if you know for certain an object is an `ArrayDeque`, a `null` returned from a special-value retrieval/peek operation unambiguously denotes **no element**, without being confused with a stored `null` element. The class contract confirms that `null` elements are prohibited; see [ArrayDeque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ArrayDeque.html).
 
-## 2. Tất cả đường thêm phần tử đều phải giữ quy tắc này
+## 2. All insertion paths must uphold this rule
 
-| Cách sử dụng | Các phương thức điển hình | Khi đối số phần tử là null |
+| Usage | Typical methods | When element argument is null |
 | --- | --- | --- |
-| Thêm vào đầu | `addFirst`, `offerFirst` | `NullPointerException` |
-| Thêm vào cuối | `addLast`, `offerLast` | `NullPointerException` |
-| Dùng như hàng đợi | `add`, `offer` | `NullPointerException` |
-| Dùng như ngăn xếp | `push` | `NullPointerException` |
-| Thêm nhiều phần tử | `addAll` | Không chấp nhận nguồn có phần tử `null` |
+| Add at head | `addFirst`, `offerFirst` | `NullPointerException` |
+| Add at tail | `addLast`, `offerLast` | `NullPointerException` |
+| Use as queue | `add`, `offer` | `NullPointerException` |
+| Use as stack | `push` | `NullPointerException` |
+| Add multiple elements | `addAll` | Rejects sources containing a `null` element |
 
-**Đổi từ add sang offer không làm null trở thành dữ liệu hợp lệ.** Họ phương thức `offer` dùng giá trị `false` cho trường hợp không thêm được theo điều kiện dung lượng của cấu trúc phù hợp; nó không có nghĩa “mọi đầu vào sai đều trả false”. Đối với `ArrayDeque.offer(null)`, kết quả là ngoại lệ, không phải `false`.
+**Switching from add to offer does not make null valid data.** The `offer` method family uses `false` for cases where an element cannot be added due to capacity restrictions in structures that have them; it does not mean "every invalid input returns false." For `ArrayDeque.offer(null)`, the result is an exception, not `false`.
 
-Việc dùng một interface để khai báo biến cũng không thay đổi quy tắc của đối tượng:
+Using an interface to declare the variable also does not change the object's rule:
 
 ```java
 Queue<String> jobs = new ArrayDeque<>();
-jobs.offer(null); // Vẫn ném NullPointerException.
+jobs.offer(null); // Still throws NullPointerException.
 ```
 
-Đoạn này cần thêm import `java.util.Queue`. `Queue` là kiểu tham chiếu; đối tượng được tạo vẫn là `ArrayDeque`. Không được suy rộng chính sách phần tử của một lớp thành quy tắc cho mọi lớp triển khai `Queue` hoặc `Deque`.
+This snippet requires importing `java.util.Queue`. `Queue` is the reference type; the instantiated object is still `ArrayDeque`. Do not generalize one class's element policy into a rule for all `Queue` or `Deque` implementations.
 
-### Khởi tạo từ một collection cũng cần dữ liệu hợp lệ
+### Constructing from a collection also requires valid data
 
-`new ArrayDeque<>(source)` không phải cách bỏ qua quy tắc. Nếu nguồn chứa `null`, ta không có một deque hợp lệ được tạo thành để sử dụng. Nếu chính tham chiếu `source` là `null`, lời gọi cũng không hợp lệ.
+`new ArrayDeque<>(source)` is not a way to bypass the rule. If the source contains `null`, no valid deque is constructed for use. If the `source` reference itself is `null`, the call is likewise invalid.
 
-Khi nạp một lô dữ liệu, cần phân biệt hai đối tượng được kiểm tra:
+When loading a batch of data, distinguish the two things being checked:
 
-- Nguồn phải là một đối tượng collection tồn tại.
-- Từng phần tử sẽ được đưa vào deque phải khác `null`.
+- The source must be an existing collection object.
+- Each element to be placed into the deque must be non-null.
 
-Không nên dùng `List.of("A", null)` để minh họa “ArrayDeque từ chối null”: `List.of` đã từ chối `null` trước khi lời gọi tới `ArrayDeque` xảy ra. Chương trình đầy đủ phía dưới dùng `Arrays.asList` để tạo dữ liệu đầu vào có phần tử `null`, rồi thể hiện rõ nơi kiểm tra.
+Do not use `List.of("A", null)` to demonstrate "ArrayDeque rejects null": `List.of` rejects `null` before the call ever reaches `ArrayDeque`. The complete program below uses `Arrays.asList` to build input data containing a `null` element, clearly showing where the check occurs.
 
-## 3. Giá trị null trả về không vi phạm quy tắc lưu trữ
+## 3. Returning null does not violate the storage rule
 
-Không chứa phần tử `null` không có nghĩa là mọi phương thức đều không bao giờ trả về `null`.
+Not storing `null` elements does not mean every method never returns `null`.
 
-| Mục đích | Phương thức trên deque | Khi deque rỗng |
+| Purpose | Method on deque | When deque is empty |
 | --- | --- | --- |
-| Lấy và xóa ở đầu | `pollFirst`, `poll` | Trả `null` |
-| Lấy và xóa ở cuối | `pollLast` | Trả `null` |
-| Chỉ xem ở đầu | `peekFirst`, `peek` | Trả `null` |
-| Chỉ xem ở cuối | `peekLast` | Trả `null` |
-| Lấy/xóa bằng họ báo lỗi | `removeFirst`, `removeLast`, `remove`, `pop` | Ném `NoSuchElementException` |
-| Chỉ xem bằng họ báo lỗi | `getFirst`, `getLast`, `element` | Ném `NoSuchElementException` |
+| Retrieve and remove at head | `pollFirst`, `poll` | Returns `null` |
+| Retrieve and remove at tail | `pollLast` | Returns `null` |
+| Peek only at head | `peekFirst`, `peek` | Returns `null` |
+| Peek only at tail | `peekLast` | Returns `null` |
+| Retrieve/remove via exception family | `removeFirst`, `removeLast`, `remove`, `pop` | Throws `NoSuchElementException` |
+| Peek only via exception family | `getFirst`, `getLast`, `element` | Throws `NoSuchElementException` |
 
-Hai loại lỗi cần tách bạch:
+Two kinds of errors must be kept distinct:
 
-- `NullPointerException` khi thêm `null`: đầu vào vi phạm điều kiện phần tử.
-- `NoSuchElementException` khi lấy/xem bằng họ báo lỗi trên deque rỗng: không có phần tử để đáp ứng thao tác.
+- `NullPointerException` when adding `null`: the input violates the element requirement.
+- `NoSuchElementException` when retrieving/peeking with the exception-throwing family on an empty deque: there is no element to satisfy the operation.
 
-Ví dụ suy luận trạng thái:
+State tracing example:
 
 ```text
-Ban đầu:               []
+Initially:             []
 addLast("A"):          [A]
-offerFirst(null):      ném NullPointerException, không thêm phần tử
-pollFirst():           trả "A", còn []
-pollFirst() lần nữa:   trả null, vẫn []
-removeFirst():         ném NoSuchElementException
+offerFirst(null):      throws NullPointerException, no element added
+pollFirst():           returns "A", leaving []
+pollFirst() again:     returns null, still []
+removeFirst():         throws NoSuchElementException
 ```
 
-Một lời gọi thêm đơn lẻ bị từ chối vì đối số `null` không tạo ra một phần tử mới trong deque. Đừng suy ra từ đó rằng một chuỗi nhiều lời gọi hoặc một thao tác thêm cả lô luôn có cơ chế hoàn tác tự động. Tóm tắt hai họ phương thức và trường hợp rỗng có trong [Deque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html).
+A single insertion call rejected for a `null` argument creates no new element in the deque. Do not infer from this that a sequence of multiple calls or a bulk insertion operation always has automatic rollback. A summary of both method families and the empty case is in the [Deque API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Deque.html).
 
-## 4. Dùng null làm tín hiệu kết thúc vòng lấy
+## 4. Using null as a termination signal for a drain loop
 
-Với một `ArrayDeque` cục bộ không có bên khác thêm dữ liệu đồng thời, có thể lấy đến khi hết:
+With a local `ArrayDeque` where no other party inserts data concurrently, you can drain until exhausted:
 
 ```java
 String item;
@@ -90,15 +90,15 @@ while ((item = queue.pollFirst()) != null) {
 }
 ```
 
-Đây là đoạn dùng bên trong phương thức với `queue` đã được khởi tạo. Mỗi vòng lấy và xóa một phần tử; kết quả `null` nghĩa là thao tác đó không tìm thấy phần tử.
+This snippet is used inside a method with an already initialized `queue`. Each iteration retrieves and removes one element; a `null` result means the operation found no element.
 
-Không cần gọi `isEmpty()` rồi mới gọi `pollFirst()` để giải quyết riêng trường hợp rỗng. Nhưng quy tắc không chứa `null` cũng không tạo cơ chế đồng bộ hóa. `ArrayDeque` không an toàn cho truy cập đồng thời nếu không có đồng bộ hóa thích hợp. Trong bài này, mọi deque thuộc về luồng đang chạy ví dụ.
+There is no need to call `isEmpty()` first and then `pollFirst()` just to handle the empty case separately. However, the no-null rule does not create synchronization either. `ArrayDeque` is not safe for concurrent access without proper synchronization. In this lesson, every deque belongs to the thread running the example.
 
-Nếu cần xử lý xong và giữ nguyên dữ liệu, vòng trên không phù hợp vì nó tiêu thụ deque. Dùng duyệt phần tử khi mục tiêu là quan sát; chính sách `null` không thay đổi ý nghĩa “poll là lấy và xóa”.
+If you need to process elements while keeping the data intact, the loop above is inappropriate because it consumes the deque. Use iteration when the goal is observation; the `null` policy does not alter the meaning that "poll retrieves and removes."
 
-## 5. Ví dụ đầy đủ: thêm sai, lấy khi rỗng và kiểm tra lô dữ liệu
+## 5. Complete example: invalid insertion, empty retrieval, and batch validation
 
-Lưu thành `NullBoundaryDemo.java`:
+Save as `NullBoundaryDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -160,14 +160,14 @@ public class NullBoundaryDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ```shell
 javac --release 17 NullBoundaryDemo.java
 java NullBoundaryDemo
 ```
 
-Stdout suy ra từ hợp đồng API và các thao tác cục bộ trong chương trình:
+Stdout derived from the API contract and local operations in the program:
 
 ```text
 addLast=NullPointerException
@@ -184,31 +184,31 @@ batch=NullPointerException
 destination=[kept]
 ```
 
-Hàm `rejectNull` dùng trong chương trình minh họa để xác nhận ba đường thêm đều từ chối `null`. Nó bắt ngoại lệ rồi in **tên loại ngoại lệ**, không in thông báo JVM, vì nội dung thông báo có thể khác giữa các môi trường.
+The `rejectNull` helper is used in the demo to confirm that three insertion paths reject `null`. It catches the exception and prints the **exception class name**, not the JVM message, because message text can vary across environments.
 
-Chương trình cố ý giữ các lần thêm `null` trong các khối kiểm tra có bắt ngoại lệ. Trong mã ứng dụng, nên thiết kế điều kiện đầu vào rõ ràng, thay vì tạo dữ liệu sai rồi dùng ngoại lệ như đường xử lý thông thường.
+The program intentionally keeps `null` insertions inside exception-catching test blocks. In application code, design clear input preconditions rather than producing invalid data and using exceptions as normal control flow.
 
-### Vì sao destination vẫn chỉ có kept?
+### Why does destination still contain only kept?
 
-Trong khối xử lý lô, `List.copyOf(incoming)` kiểm tra dữ liệu để tạo một danh sách không cho phép phần tử `null`. Nó thất bại trước khi `destination.addAll(checked)` được thực hiện, nên deque đích chưa nhận phần tử nào của lô.
+In the batch block, `List.copyOf(incoming)` validates the data to produce a list that disallows `null` elements. It fails before `destination.addAll(checked)` is executed, so the destination deque receives none of the batch's elements.
 
-Ta đang tạo một ranh giới kiểm tra **trước khi thay đổi đích**, không dựa vào giả định rằng `ArrayDeque.addAll` sẽ tự hoàn tác khi gặp dữ liệu sai. Nếu muốn thử trực tiếp `destination.addAll(incoming)`, chỉ nên xác nhận ngoại lệ; đừng đưa ra kỳ vọng độc lập với phiên bản rằng toàn bộ trạng thái đích chắc chắn được giữ nguyên sau lỗi.
+We are creating a validation boundary **before mutating the destination**, rather than relying on an assumption that `ArrayDeque.addAll` will roll back when encountering invalid data. If you want to test `destination.addAll(incoming)` directly, only assert the exception; do not place version-independent expectations that the entire destination state is guaranteed untouched after a failure.
 
-Cách kiểm tra bằng `List.copyOf` dùng thêm bộ nhớ cho danh sách được kiểm tra khi cần tạo bản sao; dữ liệu phần tử vẫn được chia sẻ theo kiểu sao chép nông. Không xem đây là một giao dịch tổng quát: nó ngăn riêng lô có `null` đi đến lệnh cập nhật trong ví dụ, không bảo đảm hoàn tác trước mọi lỗi như hết bộ nhớ. Nguồn của ví dụ cũng không bị sửa đồng thời. Xem [List.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
+The `List.copyOf` validation approach uses extra memory for the checked list when a copy is needed; element data is still shared via shallow copying. Do not view this as a general transaction: it specifically prevents a `null`-containing batch from reaching the update call in this example, and does not guarantee rollback against all failures such as out-of-memory errors. The example's source is also not concurrently modified. See [List.copyOf](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 
-## 6. Null ở phần tử khác null trong trường của phần tử
+## 6. Null as an element differs from null inside an element's field
 
-`ArrayDeque` kiểm tra tham chiếu phần tử trực tiếp, không tự duyệt và kiểm tra mọi trường bên trong đối tượng.
+`ArrayDeque` checks the element reference directly; it does not traverse and check every field inside an object.
 
-Trong chương trình:
+In the program:
 
 ```java
 messages.addLast(new Message(null));
 ```
 
-`new Message(null)` tạo ra một đối tượng `Message` khác `null`, dù trường `text` của đối tượng ấy mang giá trị `null`. Vì thế việc thêm là hợp lệ đối với `ArrayDeque`. Dòng `fieldMissing=true` minh họa chính sự khác nhau này.
+`new Message(null)` creates a non-null `Message` object, even though its `text` field holds `null`. Hence the insertion is valid for `ArrayDeque`. The line `fieldMissing=true` illustrates this exact distinction.
 
-Nếu nghiệp vụ yêu cầu nội dung thông điệp luôn tồn tại, hãy đặt ràng buộc ở kiểu dữ liệu hoặc ở nơi tiếp nhận:
+If business rules require message content to always be present, place the constraint on the data type or at the ingestion boundary:
 
 ```java
 record RequiredMessage(String text) {
@@ -218,17 +218,17 @@ record RequiredMessage(String text) {
 }
 ```
 
-Đây là khai báo record minh họa, có thể đặt trong một lớp để dùng với Java 17+. Nó thêm quy tắc của ứng dụng: không cho tạo `RequiredMessage` với trường `text` là `null`. Quy tắc đó độc lập với quy tắc không chứa phần tử `null` của deque.
+This is an illustrative record declaration that can be placed inside a class for use with Java 17+. It adds an application rule: disallow creating a `RequiredMessage` whose `text` field is `null`. That rule is independent of the deque's rule prohibiting `null` elements.
 
-Tương tự, `""` là chuỗi rỗng, `"null"` là một chuỗi bốn ký tự, và cả hai là đối tượng khác `null`. `ArrayDeque` có thể lưu chúng; việc chúng có phải dữ liệu hợp lệ cho nghiệp vụ hay không cần kiểm tra riêng. Không thay dữ liệu bị thiếu bằng chuỗi `"null"` chỉ để việc thêm không ném ngoại lệ.
+Similarly, `""` is an empty string, `"null"` is a four-character string, and both are non-null objects. `ArrayDeque` can store them; whether they are valid business data must be checked separately. Do not replace missing data with the string `"null"` just so insertion will not throw an exception.
 
-## 7. Null do lấy khi rỗng có thể gây lỗi mở hộp
+## 7. Null returned on empty retrieval can cause unboxing errors
 
-Với kiểu bao `Integer`, phương thức `pollFirst()` vẫn có thể trả `null`:
+With the boxed type `Integer`, `pollFirst()` can still return `null`:
 
 ```java
 Deque<Integer> numbers = new ArrayDeque<>();
-// int value = numbers.pollFirst(); // NullPointerException khi mở hộp.
+// int value = numbers.pollFirst(); // NullPointerException on unboxing.
 
 Integer value = numbers.pollFirst();
 if (value == null) {
@@ -239,13 +239,13 @@ if (value == null) {
 }
 ```
 
-Đây là đoạn minh họa trong một phương thức với các import cần thiết. Dòng bị chú thích là lỗi cần tránh. `ArrayDeque` không hề chứa số nguyên `null`; chính kết quả “không có phần tử” được trả về, rồi phép mở hộp (unboxing) cố chuyển nó thành `int` và gây lỗi.
+This is a snippet inside a method with the required imports. The commented-out line is a bug to avoid. `ArrayDeque` does not contain an integer `null`; rather, the "no element" result is returned, and unboxing attempts to convert it to `int` and throws an error.
 
-Do đó, “deque không chứa null” không chứng minh rằng mọi biểu thức dùng kết quả của nó đều an toàn với `null`. Phải xử lý trạng thái rỗng trước khi mở hộp hoặc gọi phương thức trên kết quả. Quy tắc mở hộp tham chiếu `null` được nêu trong [JLS §5.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8).
+Therefore, "the deque cannot contain null" does not prove that every expression using its result is null-safe. You must handle the empty state before unboxing or invoking methods on the result. Rules for unboxing a `null` reference are stated in [JLS §5.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8).
 
-## 8. Kiểm tra ngay tại ranh giới tiếp nhận
+## 8. Check right at the ingestion boundary
 
-Nếu một API của ứng dụng luôn yêu cầu công việc khác `null`, có thể kiểm tra ngay lúc nhận để lỗi gắn với đối số cụ thể:
+If an application API always requires a non-null job, you can validate right upon receipt so the error is tied to the specific argument:
 
 ```java
 static void enqueue(Deque<String> destination, String job) {
@@ -254,38 +254,38 @@ static void enqueue(Deque<String> destination, String job) {
 }
 ```
 
-Phương thức này cũng xác định rõ deque đích phải tồn tại. `Objects.requireNonNull` trả lại chính đối tượng đầu vào khi hợp lệ và ném `NullPointerException` khi đầu vào là `null`; nó không sửa, sao chép hay tự thay dữ liệu bằng mặc định. Xem [Objects.requireNonNull](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)).
+This method also explicitly ensures the destination deque exists. `Objects.requireNonNull` returns the valid input object itself and throws `NullPointerException` when the input is `null`; it does not modify, copy, or substitute a default. See [Objects.requireNonNull](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)).
 
-Có ba chính sách ứng dụng thường cần cân nhắc:
+There are three common application policies to consider:
 
-| Dữ liệu null có nghĩa gì? | Chính sách phù hợp |
+| What does null data mean? | Appropriate policy |
 | --- | --- |
-| Lỗi lập trình hoặc vi phạm hợp đồng | Từ chối sớm, nêu rõ đối số nào không hợp lệ |
-| Bản ghi đầu vào không có công việc để nộp | Quyết định bỏ qua hoặc báo dữ liệu thiếu trước bước đưa vào deque |
-| Một giá trị nghiệp vụ riêng, ví dụ “không có nội dung” | Biểu diễn bằng kiểu dữ liệu rõ ràng, với đối tượng phần tử khác `null` |
+| Programming bug or contract violation | Reject early, clearly naming which argument is invalid |
+| Input record has no job to submit | Decide to skip or report missing data prior to inserting into the deque |
+| A distinct business value, e.g., "no content" | Represent with an explicit data type, using a non-null element object |
 
-Đừng lọc bỏ `null` âm thầm nếu làm mất dữ liệu đầu vào là một lỗi nghiệp vụ. Cũng đừng dùng `null` làm dấu báo kết thúc việc trong `ArrayDeque`: nó sẽ bị từ chối. Nếu cần thông điệp điều khiển, mô hình hóa nó thành một giá trị/kiểu thông điệp riêng và thiết kế quy tắc nhận diện cụ thể.
+Do not silently filter out `null` if losing input data constitutes a business error. Nor should you use `null` as a sentinel marking the end of work in an `ArrayDeque`: it will be rejected. If a control message is needed, model it as a distinct message value/type and design an explicit recognition rule.
 
-## 9. Các lỗi cần nhận ra
+## 9. Mistakes to recognize
 
-| Hiểu nhầm | Điều thực sự xảy ra |
+| Misconception | What actually happens |
 | --- | --- |
-| `offer(null)` trả false nên có thể kiểm tra bằng if | Với `ArrayDeque`, lời gọi ném `NullPointerException` |
-| Không chứa null nên poll luôn có kết quả khác null | `poll` trả `null` khi không có phần tử |
-| Ngoại lệ khi remove khỏi deque rỗng cũng là lỗi null | Họ `remove/get/pop` phù hợp ném `NoSuchElementException` khi rỗng |
-| Đổi kiểu biến từ ArrayDeque sang Queue sẽ cho phép null | Hành vi đối tượng không đổi |
-| Một Message có text=null cũng là phần tử null | Đối tượng Message vẫn có thể khác `null`; cần ràng buộc trường riêng |
-| `List.of("A", null)` kiểm tra được lỗi constructor ArrayDeque | Ngoại lệ phát sinh khi tạo danh sách trước |
-| Bắt lỗi addAll chứng minh chưa có phần tử nào được thêm | Không nên giả định thao tác cả lô có tính hoàn tác |
-| Không có phần tử null thì có thể mở hộp trực tiếp kết quả poll | Kết quả rỗng vẫn là `null`, mở hộp sẽ lỗi |
-| Gán biến deque=null giống một deque rỗng | Biến đó không trỏ đến deque nào; gọi phương thức sẽ lỗi ở bước truy cập đối tượng |
+| `offer(null)` returns false so it can be checked with an if | For `ArrayDeque`, the call throws `NullPointerException` |
+| No nulls stored means poll always returns non-null | `poll` returns `null` when no element is present |
+| Exceptions when removing from an empty deque are also null errors | The corresponding `remove/get/pop` family throws `NoSuchElementException` when empty |
+| Changing variable type from ArrayDeque to Queue will allow null | Object behavior does not change |
+| A Message with text=null is also a null element | The Message object itself can still be non-null; field constraints must be separate |
+| `List.of("A", null)` tests an ArrayDeque constructor error | The exception arises earlier when creating the list |
+| Catching an addAll error proves no elements were added | Do not assume bulk operations are atomic/transactional |
+| Having no null elements means poll results can be unboxed directly | An empty result is still `null`; unboxing will fail |
+| Assigning variable deque=null is like an empty deque | The variable points to no deque; calling a method fails at object dereference |
 
-## 10. Thực hành theo tình huống
+## 10. Scenario-based practice
 
-1. Thay ba lời gọi thêm `null` trong chương trình mẫu bằng các phương thức thêm còn lại. Dự đoán loại ngoại lệ và xác nhận deque không nhận thêm phần tử sau từng lời gọi đơn.
-2. Dùng deque rỗng, đối chiếu `peekFirst` với `getFirst`, rồi `pollLast` với `removeLast`. Ghi rõ thao tác nào chỉ xem, thao tác nào xóa, thao tác nào trả `null`.
-3. Sửa dữ liệu `incoming` thành `Arrays.asList("B", "C")`. Khi đó việc kiểm tra hoàn tất và deque đích chứa `[kept, B, C]`.
-4. Tạo một `RequiredMessage` với nội dung `null`. Xác định lỗi xảy ra khi tạo thông điệp hay khi đưa thông điệp vào deque.
-5. Thiết kế quy tắc tiếp nhận bản ghi thiếu mã công việc: từ chối, bỏ qua có ghi nhận, hay biểu diễn một trạng thái riêng. Giải thích vì sao lựa chọn đó thuộc hợp đồng ứng dụng, không do `ArrayDeque` tự quyết định.
+1. Replace the three `null` insertion calls in the sample program with the remaining insertion methods. Predict the exception type and confirm the deque receives no extra element after each individual call.
+2. Using an empty deque, contrast `peekFirst` with `getFirst`, then `pollLast` with `removeLast`. Note which operations only inspect, which remove, and which return `null`.
+3. Change `incoming` to `Arrays.asList("B", "C")`. Then validation succeeds and the destination deque holds `[kept, B, C]`.
+4. Create a `RequiredMessage` with `null` content. Identify whether the error occurs when constructing the message or when placing it into the deque.
+5. Design an ingestion rule for a record missing a job ID: reject, skip with logging, or represent a distinct state. Explain why that choice belongs to the application contract rather than being decided automatically by `ArrayDeque`.
 
-Điều cần nhớ khi đọc mã là ranh giới giữa ba trạng thái: **deque rỗng**, **tham chiếu deque không tồn tại**, và **yêu cầu thêm một phần tử null**. Nhận ra đúng trạng thái giúp chọn cách xử lý rỗng, kiểm tra đầu vào và vị trí báo lỗi phù hợp.
+What to keep in mind when reading code is the boundary between three states: **an empty deque**, **a non-existent deque reference**, and **a request to insert a null element**. Recognizing the right state helps choose the proper empty handling, input validation, and error-reporting location.

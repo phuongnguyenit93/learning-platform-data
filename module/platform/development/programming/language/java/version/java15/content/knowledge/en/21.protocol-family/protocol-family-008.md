@@ -1,24 +1,24 @@
-# Protocol family: chọn blocking mode và quản lý vòng đời channel trong Java
+# Protocol Family: Choosing Blocking Mode and Managing Channel Lifecycle in Java
 
-> **Ngữ cảnh:** Trong Java 15+, các channel mạng thuộc `java.nio.channels` có thể chọn rõ protocol family khi mở, chẳng hạn `StandardProtocolFamily.INET` hoặc `INET6`. Sau khi tạo channel, ta lựa chọn **blocking** hay **non-blocking** cho từng chiến lược I/O, quản lý đăng ký với `Selector`, rồi đóng tài nguyên đúng cách. Protocol family và blocking mode là **hai quyết định độc lập**: chọn IPv4/IPv6 không tự khiến I/O trở nên bất đồng bộ. Bài này tập trung vào API còn được dùng trên JDK 17+; nội dung bổ sung về Unix-domain socket được ghi rõ thời điểm xuất hiện từ **JDK 16**.
+> **Context:** In Java 15+, network channels in `java.nio.channels` can explicitly choose a protocol family on open, such as `StandardProtocolFamily.INET` or `INET6`. After creating a channel, you choose **blocking** or **non-blocking** for each I/O strategy, manage registrations with `Selector`, and close resources properly. Protocol family and blocking mode are **two independent decisions**: choosing IPv4/IPv6 does not automatically make I/O asynchronous. This lesson focuses on APIs still used in JDK 17+; additional content on Unix-domain sockets explicitly notes their introduction in **JDK 16**.
 
-## 1. Ba câu hỏi thiết kế phải trả lời
+## 1. Three Design Questions That Must Be Answered
 
-Khi tạo một kênh kết nối mạng Java, cần giải quyết ba câu hỏi khác nhau:
+When creating a Java network channel, three distinct questions must be resolved:
 
-1. **Protocol family:** socket thuộc họ địa chỉ nào: IPv4 (`INET`), IPv6 (`INET6`) hay một họ khác được hỗ trợ?
-2. **I/O mode:** thao tác như `accept()`, `connect()`, `read()`, `receive()` có thể **chờ đến khi hoàn tất** (blocking) hay phải trả về ngay nếu chưa sẵn sàng (non-blocking)?
-3. **Lifecycle:** ai tạo, bind/connect, đăng ký selector, ngắt kết nối, hủy đăng ký, đóng channel và xử lý những I/O đang chờ?
+1. **Protocol family:** which address family does the socket belong to: IPv4 (`INET`), IPv6 (`INET6`), or another supported family?
+2. **I/O mode:** should operations like `accept()`, `connect()`, `read()`, and `receive()` **wait until completion** (blocking) or return immediately if not ready (non-blocking)?
+3. **Lifecycle:** who creates, binds/connects, registers with a selector, disconnects, deregisters, closes the channel, and handles pending I/O?
 
-Sơ đồ trách nhiệm:
+Responsibility diagram:
 
 ~~~text
-ProtocolFamily (INET / INET6 / UNIX nếu được hỗ trợ)
+ProtocolFamily (INET / INET6 / UNIX if supported)
          |
          v
-open channel -> open, chưa bind hoặc connect (tùy loại)
+open channel -> open, unbound or unconnected (depending on type)
          |
-         +---- blocking mode? ---- yes -> thao tác I/O tuần tự
+         +---- blocking mode? ---- yes -> sequential I/O operations
          |
          +---- non-blocking -> Selector.register(...)
          |                         |
@@ -32,26 +32,26 @@ shutdown / cancel key / close resources
 isOpen() == false
 ~~~
 
-**Không nhầm:**
+**Do not confuse:**
 
-- **Protocol family** xác định loại địa chỉ/socket; không phải TCP hay UDP mode switch. `SocketChannel`/`ServerSocketChannel` phục vụ stream socket (thường TCP cho INET/INET6), `DatagramChannel` phục vụ datagram (UDP cho INET/INET6).
-- **Blocking mode** xác định cách lời gọi I/O chờ hoặc trả về; không làm TCP chuyển thành UDP hay IPv4 thành IPv6.
-- **Selector** multiplex các selectable channels, không quyết định protocol family, không tự đóng application channels khi selector bị đóng.
+- **Protocol family** determines the address/socket type; it is not a TCP vs. UDP mode switch. `SocketChannel`/`ServerSocketChannel` serve stream sockets (typically TCP for INET/INET6), while `DatagramChannel` serves datagrams (UDP for INET/INET6).
+- **Blocking mode** determines how I/O calls wait or return; it does not turn TCP into UDP or IPv4 into IPv6.
+- **Selector** multiplexes selectable channels; it does not choose the protocol family and does not automatically close application channels when the selector is closed.
 
-## 2. Chọn protocol family trước khi mở channel
+## 2. Choose the Protocol Family Before Opening the Channel
 
-`java.net.ProtocolFamily` là interface, còn `java.net.StandardProtocolFamily` có các lựa chọn thông dụng:
+`java.net.ProtocolFamily` is an interface, and `java.net.StandardProtocolFamily` provides the common options:
 
-| Protocol family | Ý nghĩa | Address thường dùng | Tình huống |
+| Protocol family | Meaning | Typical address | Use case |
 | --- | --- | --- | --- |
-| `StandardProtocolFamily.INET` | IPv4 | `InetSocketAddress` chứa IPv4 | UDP IPv4, TCP IPv4, giao thức chỉ hỗ trợ IPv4 |
-| `StandardProtocolFamily.INET6` | IPv6 | `InetSocketAddress` chứa IPv6 | UDP IPv6, TCP IPv6, IPv6 multicast |
-| `StandardProtocolFamily.UNIX` | Unix-domain socket (local IPC) | `UnixDomainSocketAddress` | Truyền thông tiến trình trên cùng máy bằng stream socket; **JDK 16+** |
+| `StandardProtocolFamily.INET` | IPv4 | `InetSocketAddress` containing IPv4 | IPv4 UDP, IPv4 TCP, IPv4-only protocols |
+| `StandardProtocolFamily.INET6` | IPv6 | `InetSocketAddress` containing IPv6 | IPv6 UDP, IPv6 TCP, IPv6 multicast |
+| `StandardProtocolFamily.UNIX` | Unix-domain socket (local IPC) | `UnixDomainSocketAddress` | Same-machine inter-process communication using stream sockets; **JDK 16+** |
 
-### 2.1. API tạo channel theo family
+### 2.1. APIs for Creating Channels by Family
 
 ~~~java
-// Mảnh mã minh họa, đặt trong phương thức có xử lý IOException.
+// Illustrative snippet, placed in a method handling IOException.
 DatagramChannel udp4 =
         DatagramChannel.open(StandardProtocolFamily.INET);
 
@@ -65,104 +65,104 @@ ServerSocketChannel tcpServer6 =
         ServerSocketChannel.open(StandardProtocolFamily.INET6);
 ~~~
 
-Cần import các kiểu trong `java.nio.channels` và `java.net.StandardProtocolFamily`. Các channel trên **chưa tự bind hoặc kết nối tới peer** chỉ vì `open` thành công. Trong code thực tế, sử dụng `try-with-resources` hoặc chủ sở hữu tài nguyên rõ ràng; ví dụ mở bốn channel ở trên chỉ nhằm minh họa lựa chọn.
+Imports for types in `java.nio.channels` and `java.net.StandardProtocolFamily` are required. These channels **do not automatically bind or connect to a peer** merely because `open` succeeded. In real code, use `try-with-resources` or clear resource ownership; opening four channels above is solely to illustrate options.
 
-**Điểm phiên bản quan trọng:**
+**Important version notes:**
 
-- `SocketChannel.open(ProtocolFamily)` và `ServerSocketChannel.open(ProtocolFamily)` được bổ sung từ **Java 15**.
-- `DatagramChannel.open(ProtocolFamily)` đã tồn tại trước Java 15 và vẫn hữu ích để xác định IPv4/IPv6, đặc biệt với multicast.
-- `StandardProtocolFamily.UNIX` và `UnixDomainSocketAddress` dành cho Unix-domain socket channels xuất hiện qua **JEP 380 ở Java 16**, nên không biên dịch một ví dụ `UNIX` với `--release 15`.
-- Trong Java 17, `DatagramChannel.open(ProtocolFamily)` có ghi chú **Unix-domain datagram sockets không được hỗ trợ**. Không suy luận `UNIX` áp dụng cho mọi channel chỉ vì enum có giá trị này.
+- `SocketChannel.open(ProtocolFamily)` and `ServerSocketChannel.open(ProtocolFamily)` were added in **Java 15**.
+- `DatagramChannel.open(ProtocolFamily)` existed before Java 15 and remains useful to specify IPv4/IPv6, especially for multicast.
+- `StandardProtocolFamily.UNIX` and `UnixDomainSocketAddress` for Unix-domain socket channels arrived via **JEP 380 in Java 16**, so do not compile a `UNIX` example with `--release 15`.
+- In Java 17, `DatagramChannel.open(ProtocolFamily)` notes that **Unix-domain datagram sockets are not supported**. Do not infer `UNIX` applies to every channel kind merely because the enum has that constant.
 
-### 2.2. `open()` không tham số khác gì?
+### 2.2. How Does Parameterless `open()` Differ?
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 SocketChannel client = SocketChannel.open();
 DatagramChannel datagram = DatagramChannel.open();
 ~~~
 
-Các factory không tham số chọn Internet socket theo cách mặc định của platform/JDK, và đối với datagram channel, protocol family cụ thể có thể tùy cấu hình/platform. Nếu ứng dụng **phải** sử dụng IPv4 hoặc IPv6, nhất là multicast, nên chọn rõ `INET` hoặc `INET6` và dùng đúng loại địa chỉ.
+The parameterless factories select an Internet socket using the platform/JDK default, and for datagram channels the specific protocol family may depend on configuration/platform. If an application **must** use IPv4 or IPv6, especially for multicast, explicitly select `INET` or `INET6` and use the matching address type.
 
-Không tự coi `open()` luôn là IPv4. Cũng không mặc định socket IPv6 sẽ chấp nhận mọi IPv4-mapped address: dual-stack và OS socket policy khác nhau. Kiểm thử trên hệ điều hành/JDK mục tiêu.
+Do not assume `open()` is always IPv4. Also do not assume an IPv6 socket accepts all IPv4-mapped addresses: dual-stack and OS socket policies vary. Test on the target OS/JDK.
 
-### 2.3. Family không đổi sau `open`
+### 2.3. Family Does Not Change After `open`
 
-Tạo `DatagramChannel.open(INET)` nghĩa là lựa chọn family ngay tại lúc mở. `configureBlocking(...)` **không** đổi family. Nếu cần chuyển từ IPv4 sang IPv6, hãy tạo channel mới với family phù hợp và quản lý lại bind/connect/selector registration. Không có `setProtocolFamily` để đổi một channel đang hoạt động.
+Calling `DatagramChannel.open(INET)` locks in the family at open time. `configureBlocking(...)` **does not** change the family. If you need to switch from IPv4 to IPv6, create a new channel with the appropriate family and re-manage bind/connect/selector registration. There is no `setProtocolFamily` to mutate a live channel.
 
-### 2.4. Family hoặc address không được hệ thống hỗ trợ
+### 2.4. System-Unsupported Family or Address
 
-Có thể nhận `UnsupportedOperationException` nếu chọn family không được OS/JDK hỗ trợ, chẳng hạn IPv6 bị tắt. Địa chỉ không khớp family có thể dẫn đến lỗi bind/connect như `UnsupportedAddressTypeException` hoặc `IOException` tùy thao tác và platform.
+You may receive `UnsupportedOperationException` if selecting a family unsupported by the OS/JDK, such as when IPv6 is disabled. An address incompatible with the family can trigger bind/connect errors such as `UnsupportedAddressTypeException` or `IOException` depending on the operation and platform.
 
-**Không** bắt tất cả lỗi chọn family rồi âm thầm chuyển sang family khác nếu điều này làm thay đổi quy tắc bảo mật/route/binding của ứng dụng. Nếu có fallback IPv4/IPv6, phải là **chính sách được thiết kế và kiểm thử**.
+**Do not** catch all family-selection errors and silently switch to another family if doing so alters the application's security, routing, or binding rules. If an IPv4/IPv6 fallback exists, it must be a **deliberately designed and tested policy**.
 
-## 3. Blocking mode: mặc định và ý nghĩa
+## 3. Blocking Mode: Default and Meaning
 
-`SocketChannel`, `ServerSocketChannel` và `DatagramChannel` đều là **SelectableChannel**. Theo Java NIO API, channel mới tạo **mặc định ở blocking mode**:
+`SocketChannel`, `ServerSocketChannel`, and `DatagramChannel` are all **`SelectableChannel`**s. Per the Java NIO API, newly created channels **default to blocking mode**:
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 try (DatagramChannel channel =
              DatagramChannel.open(StandardProtocolFamily.INET)) {
     System.out.println(channel.isBlocking()); // true
 }
 ~~~
 
-`configureBlocking(false)` chuyển sang non-blocking:
+`configureBlocking(false)` switches to non-blocking:
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 channel.configureBlocking(false);
 System.out.println(channel.isBlocking()); // false
 ~~~
 
-### Blocking mode
+### Blocking Mode
 
-Các thao tác được định nghĩa là blocking có thể **chờ** cho đến khi sự kiện/operation hoàn tất hoặc bị lỗi/ngắt/đóng:
+Operations defined as blocking can **wait** until the event/operation completes or is failed/interrupted/closed:
 
-- `ServerSocketChannel.accept()` có thể đợi có client.
-- `DatagramChannel.receive(dst)` có thể đợi có UDP datagram.
-- `SocketChannel.read(dst)` có thể đợi dữ liệu, EOF hoặc điều kiện kết thúc liên quan.
-- `SocketChannel.connect(remote)` có thể chờ hoàn tất kết nối ở blocking mode.
+- `ServerSocketChannel.accept()` may wait for a client.
+- `DatagramChannel.receive(dst)` may wait for a UDP datagram.
+- `SocketChannel.read(dst)` may wait for data, EOF, or a relevant termination condition.
+- `SocketChannel.connect(remote)` may wait for connection completion in blocking mode.
 
-**Không** đồng nghĩa mọi lời gọi luôn mất thời gian. Nếu dữ liệu/connection đã sẵn sàng, lời gọi có thể trả ngay.
+This **does not** mean every call always takes time. If data/connection is already ready, the call can return immediately.
 
-### Non-blocking mode
+### Non-Blocking Mode
 
-I/O operation **không chờ vô hạn cho readiness**. Kết quả có thể biểu thị chưa sẵn sàng hoặc chỉ hoàn thành một phần:
+I/O operations **do not wait indefinitely for readiness**. Results can indicate not ready or only partial completion:
 
-- `ServerSocketChannel.accept()` có thể trả `null`.
-- `DatagramChannel.receive(ByteBuffer)` có thể trả `null` nếu không có datagram.
-- `SocketChannel.read(ByteBuffer)` có thể trả `0` nếu chưa có bytes, hoặc `-1` khi stream đã đến EOF.
-- `SocketChannel.write(ByteBuffer)` có thể ghi một phần hoặc `0`; phải giữ các bytes còn lại.
-- `SocketChannel.connect(remote)` có thể trả `false` khi kết nối đang tiến hành; sau readiness `OP_CONNECT`, gọi `finishConnect()`.
+- `ServerSocketChannel.accept()` may return `null`.
+- `DatagramChannel.receive(ByteBuffer)` may return `null` if no datagram is present.
+- `SocketChannel.read(ByteBuffer)` may return `0` if no bytes are available yet, or `-1` when the stream hits EOF.
+- `SocketChannel.write(ByteBuffer)` may write partially or `0`; remaining bytes must be retained.
+- `SocketChannel.connect(remote)` may return `false` while connection is in progress; upon `OP_CONNECT` readiness, call `finishConnect()`.
 
-**Điểm phân biệt TCP và UDP:** `SocketChannel` làm việc với **byte stream**, nên một `read` không tương ứng một message nghiệp vụ hoàn chỉnh. `DatagramChannel` giữ **ranh giới UDP datagram**, nhưng vẫn có thể mất gói, và nếu buffer nhận nhỏ, phần dư của một datagram có thể bị loại.
+**Distinguishing TCP and UDP:** `SocketChannel` works with a **byte stream**, so one `read` does not correspond to one complete business message. `DatagramChannel` preserves **UDP datagram boundaries**, though packets can still be lost, and if the receive buffer is too small, excess bytes of a datagram may be discarded.
 
-## 4. Chọn blocking hay non-blocking theo workload
+## 4. Choosing Blocking or Non-Blocking Based on Workload
 
-| Hoàn cảnh | Blocking phù hợp khi | Non-blocking + Selector phù hợp khi |
+| Situation | Blocking fits when | Non-blocking + Selector fits when |
 | --- | --- | --- |
-| CLI/test/tool quản trị | Ít kết nối, logic tuần tự dễ hiểu | Cần quan sát nhiều sockets cùng lúc |
-| Kết nối TCP đơn lẻ | Một request/response, thời gian chờ được kiểm soát | Cần nhiều operations không chặn event loop |
-| UDP collector | Ít peers, có luồng nhận chuyên trách | Nhiều sockets và workloads cùng event loop |
-| Server nhiều connections | Có mô hình threads/virtual threads phù hợp | Một số event loops multiplex nhiều channels |
-| Latency/throughput | Dễ lập trình, vận hành ổn khi tài nguyên cho phép | Tối ưu I/O concurrency và backpressure có quản lý |
-| Shutdown | Phải đánh thức/hủy I/O đang chặn | Phải gọi `selector.wakeup()`/đóng tài nguyên theo thiết kế |
+| CLI/test/admin tool | Few connections, easy-to-follow sequential logic | Need to observe many sockets concurrently |
+| Single TCP connection | One request/response with controlled timeouts | Many operations needed without stalling an event loop |
+| UDP collector | Few peers, dedicated receiver thread | Many sockets and workloads sharing an event loop |
+| High-connection server | Suitable threads/virtual threads model exists | A few event loops multiplexing many channels |
+| Latency/throughput | Simple to program, stable when resources allow | Optimizing I/O concurrency and managed backpressure |
+| Shutdown | Must wake/cancel blocked I/O | Must call `selector.wakeup()` / close resources per design |
 
-Không có quy tắc “NIO = non-blocking” hay “blocking luôn lỗi thời”:
+There is no rule saying “NIO = non-blocking” or “blocking is always obsolete”:
 
-- NIO `SocketChannel` có **cả hai chế độ**.
-- Non-blocking hữu ích khi kết hợp `Selector`, nhưng cần state machine, output queues, xử lý partial I/O.
-- **JDK 21+** có virtual threads, giúp nhiều mô hình **blocking-style I/O** dễ mở rộng hơn; đây là khả năng hiện đại, **không có ở Java 15**. Đừng đưa API JDK 21 vào ví dụ biên dịch với `--release 15`.
-- Chọn theo số kết nối, thời gian chờ, khả năng bảo trì, thư viện/framework và nhu cầu hiệu năng thực đo.
+- NIO `SocketChannel` supports **both modes**.
+- Non-blocking is useful when paired with `Selector`, yet requires state machines, output queues, and partial I/O handling.
+- **JDK 21+** provides virtual threads, making many **blocking-style I/O** models scale more easily; this is a modern capability **not present in Java 15**. Do not put JDK 21 APIs in examples compiled with `--release 15`.
+- Choose based on connection count, wait times, maintainability, libraries/frameworks, and measured performance requirements.
 
-## 5. Bắt buộc non-blocking trước khi đăng ký Selector
+## 5. Non-Blocking Is Mandatory Before Registering with a Selector
 
-`Selector` chỉ làm việc với **selectable channels** đang **non-blocking**. Quy trình đúng:
+`Selector` only works with **selectable channels** that are **non-blocking**. Proper sequence:
 
 ~~~java
-// Mảnh minh họa có IOException và tài nguyên được quản lý:
+// Illustrative snippet with IOException and managed resources:
 try (Selector selector = Selector.open();
      DatagramChannel channel =
              DatagramChannel.open(StandardProtocolFamily.INET)) {
@@ -176,50 +176,50 @@ try (Selector selector = Selector.open();
 }
 ~~~
 
-**Sai thứ tự:**
+**Wrong order:**
 
 ~~~java
-// SAI: channel mới mở còn blocking.
+// WRONG: newly opened channel is still blocking.
 DatagramChannel channel = DatagramChannel.open();
 channel.register(selector, SelectionKey.OP_READ);
 // -> IllegalBlockingModeException
 ~~~
 
-`register(...)` cần channel chưa đóng, selector chưa đóng, cùng provider tương thích, và `ops` phải nằm trong `channel.validOps()`.
+`register(...)` requires an open channel, an open selector, a compatible provider, and `ops` within `channel.validOps()`.
 
-### Những operations hợp lệ
+### Valid Operations
 
-| Channel | Operations thường hợp lệ |
+| Channel | Typically valid operations |
 | --- | --- |
 | `ServerSocketChannel` | `SelectionKey.OP_ACCEPT` |
 | `SocketChannel` | `OP_CONNECT`, `OP_READ`, `OP_WRITE` |
 | `DatagramChannel` | `OP_READ`, `OP_WRITE` |
 
-Không đăng ký `OP_ACCEPT` cho `DatagramChannel` hoặc `OP_READ` cho `ServerSocketChannel`; sẽ vi phạm tập operations hợp lệ và có thể bị `IllegalArgumentException`.
+Do not register `OP_ACCEPT` on `DatagramChannel` or `OP_READ` on `ServerSocketChannel`; doing so violates the valid operations set and can trigger `IllegalArgumentException`.
 
-Có thể kiểm tra chương trình:
+You can check programmatically:
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 int supported = channel.validOps();
 boolean canRead = (supported & SelectionKey.OP_READ) != 0;
 ~~~
 
-### Selector báo readiness, không hoàn thành nghiệp vụ thay ứng dụng
+### Selector Reports Readiness, Not Business Logic Completion
 
-`select()` và `select(timeout)` cho biết các keys sẵn sàng theo trạng thái I/O. Sau đó **ứng dụng vẫn phải gọi `accept`/`receive`/`read`/`write`**, xử lý giá trị trả về và cập nhật state.
+`select()` and `select(timeout)` report which keys are ready for I/O states. Afterward, **the application still must call `accept`/`receive`/`read`/`write`**, handle the return values, and update state.
 
-Không suy ra `key.isReadable()==true` nghĩa là đã có **một message nghiệp vụ hoàn chỉnh**, hoặc `key.isWritable()==true` nghĩa là toàn bộ pending bytes chắc chắn được ghi xong.
+Do not infer `key.isReadable()==true` means **a complete business message** has arrived, or `key.isWritable()==true` means all pending bytes are guaranteed to finish writing.
 
-## 6. Cấu trúc event loop cơ bản
+## 6. Basic Event Loop Structure
 
 ~~~java
-// Mảnh code minh họa nằm trong method có xử lý IOException.
-// selector đã mở, channels đã register non-blocking.
+// Illustrative code snippet inside a method handling IOException.
+// selector is open, channels are registered non-blocking.
 while (running) {
     int changed = selector.select(1000); // timeout millis
     if (changed == 0) {
-        // Không có key mới/được cập nhật, hoặc wakeup/timeout.
+        // No new/updated ready keys, or wakeup/timeout.
         continue;
     }
 
@@ -228,7 +228,7 @@ while (running) {
 
     while (it.hasNext()) {
         SelectionKey key = it.next();
-        it.remove(); // Rất quan trọng: bỏ key khỏi selected set.
+        it.remove(); // Very important: remove key from selected set.
 
         if (!key.isValid()) {
             continue;
@@ -240,82 +240,82 @@ while (running) {
             // ((SocketChannel) key.channel()).finishConnect();
         }
         if (key.isReadable()) {
-            // Đọc/receive những bytes đang sẵn sàng.
+            // Read/receive bytes currently ready.
         }
         if (key.isWritable()) {
-            // Đẩy pending output, có thể chỉ ghi một phần.
+            // Flush pending output; may write only partially.
         }
     }
 }
 ~~~
 
-Cần import `Iterator`/`SelectionKey` và các loại channel. Đoạn trên chỉ là **khung khái niệm**, không phải ứng dụng hoàn chỉnh. Trong chương trình thật, cần state machine, error handling, per-connection buffers, queue bounds, backpressure, timeouts và shutdown logic.
+Imports for `Iterator`/`SelectionKey` and channel types are needed. The snippet above is only a **conceptual skeleton**, not a complete application. Real programs require state machines, error handling, per-connection buffers, queue bounds, backpressure, timeouts, and shutdown logic.
 
-### Vì sao phải bỏ key khỏi selected set?
+### Why Must the Key Be Removed from the Selected Set?
 
-`Selector.selectedKeys()` là tập các key đã được phát hiện ready. Theo contract, việc gọi `selectedKeys()` **không tự xóa key đã xử lý**. Nếu giữ lại, vòng sau có thể xử lý lại readiness cũ hoặc gây lặp logic. Dùng iterator và `remove()` sau khi lấy key là pattern phổ biến.
+`Selector.selectedKeys()` is the set of keys detected as ready. Per contract, calling `selectedKeys()` **does not automatically remove handled keys**. Leaving them behind can cause the next iteration to reprocess stale readiness or trigger duplicate logic. Using an iterator and calling `remove()` after retrieving the key is the standard pattern.
 
-### `select(0)` không có nghĩa “poll ngay”
+### `select(0)` Does Not Mean “Poll Immediately”
 
-Với API `Selector.select(long timeout)`, **timeout=0** có ý nghĩa chờ không giới hạn giống `select()`, không phải không chờ. Muốn thử readiness ngay, dùng `selector.selectNow()`. Đừng vô tình biến event loop thành blocking vô hạn khi developer dự định “poll mỗi 0 mili giây”.
+In the `Selector.select(long timeout)` API, **timeout=0** means wait indefinitely just like `select()`, not non-blocking poll. To check readiness immediately without blocking, call `selector.selectNow()`. Do not accidentally turn an event loop into an indefinite block when the developer intended “poll every 0 milliseconds”.
 
-### Khi nào dùng `OP_WRITE`?
+### When to Use `OP_WRITE`?
 
-Một TCP socket thường có thể writable rất nhiều thời điểm. Nếu luôn đăng ký `OP_WRITE` ngay cả khi ứng dụng không có bytes cần gửi, event loop có thể bị đánh thức liên tục và tốn CPU. Chỉ bật `OP_WRITE` khi có **pending output**, và tắt khi queue đã rỗng. Với non-blocking `SocketChannel.write`, phải giữ buffer state sau lần ghi chưa hết.
+A TCP socket is usually writable most of the time. Keeping `OP_WRITE` registered even when the application has no bytes to send can cause the event loop to wake up continuously and burn CPU. Enable `OP_WRITE` only when there is **pending output**, and disable it once the queue is empty. With non-blocking `SocketChannel.write`, preserve buffer state after partial writes.
 
-## 7. Chuyển lại blocking mode: phải deregister trước
+## 7. Switching Back to Blocking Mode: Must Deregister First
 
-Đây là ràng buộc dễ gây lỗi nhất:
+This is the constraint most prone to bugs:
 
-- `configureBlocking(false)` chuyển channel sang non-blocking để đăng ký selector.
-- Nếu channel **đang registered với một hoặc nhiều selectors**, gọi `configureBlocking(true)` sẽ ném **`IllegalBlockingModeException`**.
-- `SelectionKey.cancel()` đánh dấu key cần hủy, **không đảm bảo deregister đã hoàn tất ngay trong dòng code kế tiếp**.
-- Distration được selector xử lý trong **selection operation tiếp theo** (hoặc khi đóng selector).
-- Chỉ chuyển về blocking khi channel **đã thực sự không còn registered**.
+- `configureBlocking(false)` switches a channel to non-blocking for selector registration.
+- If a channel **is currently registered with one or more selectors**, calling `configureBlocking(true)` throws **`IllegalBlockingModeException`**.
+- `SelectionKey.cancel()` marks the key for cancellation and **does not guarantee deregistration finishes immediately on the next line of code**.
+- Deregistration is processed by the selector during the **next selection operation** (or when the selector closes).
+- Only switch back to blocking once the channel **is truly no longer registered**.
 
-Quy trình an toàn khi một event loop không còn giữ channel:
+Safe sequence when an event loop relinquishes ownership of a channel:
 
 ~~~java
-// Mảnh minh họa, giả định key thuộc channel/selector.
-// Phải phối hợp với thread đang sở hữu selector.
+// Illustrative snippet assuming key belongs to channel/selector.
+// Must coordinate with the thread owning the selector.
 key.cancel();
-selector.selectNow();               // Xử lý cancelled-key set.
-channel.configureBlocking(true);    // Sau khi deregister.
+selector.selectNow();               // Processes cancelled-key set.
+channel.configureBlocking(true);    // Safe after deregistration.
 ~~~
 
-Nếu channel đã đăng ký **nhiều selectors**, phải hủy và hoàn tất deregistration ở **tất cả selectors liên quan** trước khi chuyển blocking.
+If the channel is registered with **multiple selectors**, cancel and complete deregistration on **all relevant selectors** before switching to blocking.
 
-Không lấy `key.isValid()==false` làm bằng chứng đủ rằng channel đã deregister. Key bị cancel có thể invalid ngay trong khi `channel.isRegistered()` còn trả `true` một khoảng ngắn.
+Do not take `key.isValid()==false` as sufficient proof that the channel has deregistered. A cancelled key becomes invalid immediately while `channel.isRegistered()` may still return `true` briefly.
 
-### Một số cách giải quyết thiết kế
+### Some Design Approaches
 
-**Ưu tiên giữ nguyên mode trong vòng đời:** ứng dụng đơn giản chọn blocking hoặc selector-based non-blocking từ lúc khởi tạo đến lúc đóng; như vậy tránh phải đổi qua lại.
+**Prefer keeping one mode for the entire lifecycle:** simple applications pick blocking or selector-based non-blocking from creation to close, avoiding mode transitions altogether.
 
-**Khi bắt buộc chuyển mode:** bảo đảm channel đã ngừng chịu trách nhiệm của event loop, cancel key, đánh thức selector nếu thread đang `select()`, chờ selector xử lý cancellation và không còn các registrations, rồi mới gọi `configureBlocking(true)`.
+**When switching modes is unavoidable:** ensure the channel is no longer driven by the event loop, cancel keys, wake up the selector if a thread is inside `select()`, wait for the selector to process cancellations with zero remaining registrations, and only then call `configureBlocking(true)`.
 
-**Không** dùng `Thread.sleep(...)` để “đợi đủ lâu cho key biến mất”. Dùng synchronization/handoff và lifecycle signals đúng.
+**Do not** use `Thread.sleep(...)` to “wait long enough for the key to disappear”. Use proper synchronization/handoff and lifecycle signals.
 
-## 8. `SelectionKey`, `Selector` và lifecycle có khác nhau không?
+## 8. Do `SelectionKey`, `Selector`, and Lifecycle Differ?
 
-Một hệ thống có ba đối tượng:
+A system involves three objects:
 
-| Đối tượng | Vai trò | Khi đóng/hủy thì sao? |
+| Object | Role | What happens on close/cancel? |
 | --- | --- | --- |
-| `DatagramChannel` / `SocketChannel` / `ServerSocketChannel` | Tài nguyên OS socket, I/O state | `close()` đóng channel, hủy các keys liên quan |
-| `SelectionKey` | Đại diện cho đăng ký channel ↔ selector | `cancel()` yêu cầu deregister, **không đóng channel** |
-| `Selector` | Multiplex readiness của nhiều channels | `close()` hủy các đăng ký và tài nguyên selector, **không tự đóng tất cả application channels** |
+| `DatagramChannel` / `SocketChannel` / `ServerSocketChannel` | OS socket resource, I/O state | `close()` closes the channel and cancels associated keys |
+| `SelectionKey` | Represents a channel ↔ selector registration | `cancel()` requests deregistration, **does not close the channel** |
+| `Selector` | Multiplexes readiness of multiple channels | `close()` cancels registrations and selector resources, **does not automatically close all application channels** |
 
-**Không đồng nhất ba hành động:**
+**Do not equate the three actions:**
 
 ~~~text
-key.cancel()       -> huỷ đăng ký key với selector
-selector.close()   -> đóng selector và deregister channels
-channel.close()    -> đóng channel/socket tương ứng
+key.cancel()       -> cancels key registration with the selector
+selector.close()   -> closes selector and deregisters channels
+channel.close()    -> closes the corresponding channel/socket
 ~~~
 
-Nếu chỉ `key.cancel()`, channel vẫn có thể mở, bind/connect và dùng I/O theo mode hiện tại. Nếu chỉ đóng selector, các channel chưa chắc đã đóng, và socket handles có thể bị giữ. Nếu đóng channel, keys của nó bị cancel; việc loại đăng ký khỏi selector có thể diễn ra ở selection operation kế tiếp.
+Calling only `key.cancel()` leaves the channel open, bound/connected, and usable for I/O in its current mode. Closing only the selector does not necessarily close the channels, and socket handles can remain open. Closing the channel cancels its keys; removing the registration from the selector may occur on the next selection operation.
 
-### Lifecycle state theo khái niệm
+### Conceptual Lifecycle State
 
 ~~~text
 NEW / OPEN
@@ -324,7 +324,7 @@ NEW / OPEN
   |
   +--> CONNECTING / CONNECTED (TCP client)
   |
-  +--> NONBLOCKING + REGISTERED (nếu chọn Selector)
+  +--> NONBLOCKING + REGISTERED (if Selector is chosen)
   |        |
   |        +--> key.cancel()
   |        +--> selector processes deregistration
@@ -332,44 +332,44 @@ NEW / OPEN
   +--> CLOSED (channel.close())
 ~~~
 
-**Đây không phải một enum state chuẩn** của `SelectableChannel`. Trạng thái bind, connect, registered, blocking và open là **các thuộc tính riêng** có thể tồn tại cùng nhau. Ví dụ một UDP channel có thể **bound**, **unconnected**, **non-blocking**, **registered** và **open** đồng thời.
+**This is not a standard enum state** of `SelectableChannel`. Bound, connected, registered, blocking, and open states are **independent attributes** that can coexist. For example, a UDP channel can be **bound**, **unconnected**, **non-blocking**, **registered**, and **open** simultaneously.
 
-## 9. Quản lý tài nguyên bằng try-with-resources
+## 9. Resource Management with try-with-resources
 
-Vì `Channel` và `Selector` hỗ trợ `AutoCloseable`/`Closeable`, Java có thể đóng tự động khi thoát khỏi khối:
+Because `Channel` and `Selector` implement `AutoCloseable`/`Closeable`, Java can close them automatically when exiting a block:
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 try (Selector selector = Selector.open();
      DatagramChannel channel =
              DatagramChannel.open(StandardProtocolFamily.INET)) {
 
     channel.configureBlocking(false);
     // ...register, process I/O...
-} // selector và channel được close khi thoát scope.
+} // selector and channel are closed when exiting scope.
 ~~~
 
-Điểm mạnh:
+Strengths:
 
-- Đóng kể cả khi có exception trong thân `try`.
-- Giảm socket/selector resource leak.
-- Đóng ngược thứ tự khởi tạo của các resources.
-- Giữ trách nhiệm sở hữu channel rõ ràng.
+- Closes resources even when an exception occurs inside the `try` body.
+- Reduces socket/selector resource leaks.
+- Closes resources in reverse order of initialization.
+- Keeps channel ownership responsibilities clear.
 
-### Ai chịu trách nhiệm close?
+### Who Is Responsible for Closing?
 
-Nếu một method **tự tạo** channel và không chuyển ownership đi, thường method đó nên đóng nó. Nếu trả channel cho caller hoặc đăng ký nó với long-lived event loop, cần nêu rõ **ai** sẽ close, khi nào và trong điều kiện lỗi nào. Tránh cả **không ai đóng** và **hai thành phần đóng ngoài dự kiến**.
+If a method **creates** a channel and does not transfer ownership out, that method should usually close it. If it returns the channel to a caller or registers it with a long-lived event loop, clearly state **who** will close it, when, and under which error conditions. Avoid both **nobody closes it** and **two components closing it unexpectedly**.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Mảnh minh họa: phương thức tạo và chuyển ownership cho caller.
+// Illustrative snippet: method creates channel and transfers ownership to caller.
 static DatagramChannel openReceiver() throws IOException {
     DatagramChannel ch =
             DatagramChannel.open(StandardProtocolFamily.INET);
     try {
         ch.bind(new InetSocketAddress("127.0.0.1", 0));
-        return ch; // Caller nhận trách nhiệm đóng channel.
+        return ch; // Caller assumes responsibility for closing the channel.
     } catch (IOException | RuntimeException ex) {
         ch.close();
         throw ex;
@@ -377,56 +377,56 @@ static DatagramChannel openReceiver() throws IOException {
 }
 ~~~
 
-Đây là code phương thức có thể biên dịch khi đặt trong class với imports phù hợp. Khi application hoàn tất, caller dùng `try (DatagramChannel receiver = openReceiver()) { ... }`.
+This method code compiles when placed inside a class with appropriate imports. Once finished, the caller uses `try (DatagramChannel receiver = openReceiver()) { ... }`.
 
-### Close có thể ảnh hưởng thread đang blocking
+### Closing Can Affect Blocking Threads
 
-Theo Java NIO channel contract, đóng channel từ thread khác có thể khiến một thao tác I/O đang chặn kết thúc với **`AsynchronousCloseException`** hoặc kết quả đặc thù của operation. Ngắt thread trong lúc I/O trên interruptible channel có thể đóng channel và báo **`ClosedByInterruptException`**. Vì vậy, shutdown không đơn thuần là “đặt boolean running=false”: thread blocking cần cơ chế đánh thức/hủy hợp lý.
+Per the Java NIO channel contract, closing a channel from another thread can cause a blocked I/O operation to terminate with **`AsynchronousCloseException`** or an operation-specific result. Interrupting a thread during I/O on an interruptible channel can close the channel and report **`ClosedByInterruptException`**. Therefore, shutdown is not merely “setting boolean running=false”: blocking threads need a proper wakeup/cancellation mechanism.
 
-**Không** mặc định một `SocketChannel` đã đóng có thể `open` lại: sau close, cần tạo một channel mới.
+**Do not** assume a closed `SocketChannel` can be reopened: after close, create a new channel.
 
-## 10. Blocking channel, non-blocking channel và socket adapters
+## 10. Blocking Channels, Non-Blocking Channels, and Socket Adapters
 
-Java vẫn có các API socket cổ điển như `java.net.Socket` hoặc `DatagramSocket`. Khi truy cập adapter qua `channel.socket()`:
+Java still has classic socket APIs like `java.net.Socket` or `DatagramSocket`. When accessing the adapter via `channel.socket()`:
 
-- Adapter và channel có thể **chia sẻ underlying socket**; closing một phía thường ảnh hưởng phía kia.
-- Một số operation của adapter yêu cầu blocking mode; nếu channel đang non-blocking, có thể nhận **`IllegalBlockingModeException`**.
-- Khi xây dựng một lớp abstraction, đừng để hai thành phần đồng thời sở hữu/channel lifecycle mà không có hợp đồng.
-- Với code NIO, ưu tiên thao tác trực tiếp qua `SocketChannel`/`DatagramChannel` và `ByteBuffer` nếu dùng selector.
+- The adapter and channel may **share the underlying socket**; closing one side usually affects the other.
+- Some adapter operations require blocking mode; if the channel is non-blocking, they can throw **`IllegalBlockingModeException`**.
+- When building an abstraction layer, avoid having two components concurrently own the channel lifecycle without a clear contract.
+- In NIO code, prefer operating directly via `SocketChannel`/`DatagramChannel` and `ByteBuffer` when using selectors.
 
-Không nên trộn:
+Do not mix them like this:
 
 ~~~java
-// Mảnh ý tưởng rủi ro: không phải code hoàn chỉnh.
+// Risky conceptual snippet: not complete code.
 channel.configureBlocking(false);
-// Sau đó dùng channel.socket().getInputStream() ở thread khác
-// mà giả định mọi blocking semantics vẫn như trước.
+// Then using channel.socket().getInputStream() on another thread
+// while assuming all blocking semantics still hold as before.
 ~~~
 
-Với TCP adapter và non-blocking mode, thao tác InputStream/OutputStream có thể không còn phù hợp. Nếu muốn kết hợp API, phải kiểm tra Javadoc và trạng thái mode.
+With TCP adapters and non-blocking mode, `InputStream`/`OutputStream` operations may no longer behave appropriately. If you want to mix APIs, check the Javadoc and mode state carefully.
 
-## 11. TCP khác UDP khi chọn blocking mode
+## 11. How TCP Differs from UDP When Choosing Blocking Mode
 
-### 11.1. TCP server (`ServerSocketChannel`)
+### 11.1. TCP Server (`ServerSocketChannel`)
 
 **Blocking:**
 
 ~~~java
-// Mảnh minh họa nằm trong try có server được bind.
-SocketChannel client = server.accept(); // Chờ kết nối đến.
+// Illustrative snippet inside a try block with a bound server.
+SocketChannel client = server.accept(); // Waits for an incoming connection.
 try (client) {
-    // Đọc/ghi theo protocol, xử lý EOF và timeout.
+    // Read/write per protocol, handling EOF and timeouts.
 }
 ~~~
 
 **Non-blocking:**
 
 ~~~java
-// Mảnh minh họa.
+// Illustrative snippet.
 server.configureBlocking(false);
 server.register(selector, SelectionKey.OP_ACCEPT);
 
-// Khi readiness OP_ACCEPT:
+// On OP_ACCEPT readiness:
 SocketChannel client = server.accept();
 if (client != null) {
     client.configureBlocking(false);
@@ -434,82 +434,82 @@ if (client != null) {
 }
 ~~~
 
-Cần hiểu **mỗi accepted client channel** có lifecycle riêng. Nếu muốn dùng `Selector`, phải bảo đảm **client cũng non-blocking** trước khi register. `accept()` có thể trả `null` ở non-blocking mode; không được ép nó thành một client object hợp lệ khi chưa có kết nối.
+Understand that **each accepted client channel** has its own lifecycle. If you want to use `Selector`, ensure the **client is also non-blocking** before registering. `accept()` can return `null` in non-blocking mode; do not assume it is a valid client object when no connection is ready.
 
-### 11.2. TCP client (`SocketChannel`)
+### 11.2. TCP Client (`SocketChannel`)
 
 Blocking:
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 try (SocketChannel client =
              SocketChannel.open(StandardProtocolFamily.INET)) {
     client.connect(new InetSocketAddress("127.0.0.1", 9000));
-    // Sau khi connect thành công, read/write.
+    // After connect succeeds, read/write.
 }
 ~~~
 
 Non-blocking:
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 client.configureBlocking(false);
 boolean connected = client.connect(remote);
 
 if (!connected) {
     client.register(selector, SelectionKey.OP_CONNECT);
-    // Khi isConnectable():
-    // if (client.finishConnect()) đổi interestOps cho OP_READ/WRITE.
+    // On isConnectable():
+    // if (client.finishConnect()) update interestOps to OP_READ/WRITE.
 }
 ~~~
 
-Không coi `connect(...)==false` là lỗi. Đó là dấu hiệu kết nối **đang tiến hành** trong non-blocking mode. `finishConnect()` có thể vẫn chưa xong hoặc ném IOException nếu thất bại. Không đọc/ghi như đã kết nối trước khi process kết nối hoàn tất.
+Do not treat `connect(...)==false` as an error. It signals the connection is **in progress** in non-blocking mode. `finishConnect()` may still be unfinished or throw `IOException` if it failed. Do not read/write as if connected before the connection process finishes.
 
-### 11.3. TCP read/write partial
+### 11.3. Partial TCP Read/Write
 
-Ở non-blocking:
+In non-blocking mode:
 
 ~~~java
-// Mảnh minh họa với SocketChannel đã kết nối.
+// Illustrative snippet with a connected SocketChannel.
 int bytesRead = client.read(dst);
 if (bytesRead == 0) {
-    // Hiện chưa có bytes mới.
+    // No new bytes available right now.
 } else if (bytesRead == -1) {
-    // EOF: peer đã đóng/half-close chiều gửi.
+    // EOF: peer closed or half-closed its output side.
 }
 ~~~
 
-Với `write(src)`, có thể chỉ ghi một phần `src.remaining()`. Phần còn lại được thể hiện bằng `ByteBuffer.position()` và phải được giữ để ghi tiếp khi writable. Không vô tình gọi `flip()` sai rồi phát lại bytes đã gửi.
+With `write(src)`, only part of `src.remaining()` might be written. The remainder is tracked by `ByteBuffer.position()` and must be preserved to continue writing when writable. Do not accidentally call `flip()` wrongly and retransmit already-sent bytes.
 
 ### 11.4. UDP (`DatagramChannel`)
 
-Ở blocking mode, `receive(dst)` đợi datagram. Ở non-blocking mode, nó có thể trả `null`; nếu có datagram, vị trí buffer tăng theo số bytes được ghi.
+In blocking mode, `receive(dst)` waits for a datagram. In non-blocking mode, it can return `null`; if a datagram arrives, the buffer position advances by the number of bytes written.
 
 ~~~java
-// Mảnh minh họa:
+// Illustrative snippet:
 ByteBuffer dst = ByteBuffer.allocate(1024);
 SocketAddress peer = datagram.receive(dst);
 
 if (peer != null) {
     dst.flip();
-    // Đọc bytes thuộc datagram vừa nhận.
+    // Read bytes belonging to the received datagram.
 }
 ~~~
 
-Đừng suy ra `peer==null` là “UDP peer đóng stream” — UDP không có TCP-style EOF. Với UDP, `connect(remote)` chỉ cố định peer cho send/receive và cho phép `read/write`; nó không thiết lập phiên TCP hay bảo đảm delivery.
+Do not infer `peer==null` means “the UDP peer closed the stream” — UDP has no TCP-style EOF. For UDP, `connect(remote)` only pins the peer for send/receive and enables `read/write`; it does not establish a TCP session or guarantee delivery.
 
-## 12. Chương trình Java 17+ hoàn chỉnh: INET, hai blocking modes và đóng channel
+## 12. Complete Java 17+ Program: INET, Both Blocking Modes, and Channel Closing
 
-Ví dụ dùng **IPv4 loopback (`127.0.0.1`)** để không phụ thuộc kết nối Internet, không dùng threads và không đòi quyền đặc biệt. Nó chứng minh:
+This example uses **IPv4 loopback (`127.0.0.1`)** so it does not depend on Internet connectivity, uses no extra threads, and requires no special privileges. It demonstrates:
 
-1. `DatagramChannel.open(StandardProtocolFamily.INET)` tạo channel đang blocking.
-2. `configureBlocking(false)` trước `register`.
-3. Không thể chuyển về blocking khi còn selector registration.
-4. `Selector.select(timeout)` chờ readiness có giới hạn.
-5. `SelectionKey.cancel()` + `selectNow()` xử lý deregistration trước khi chuyển về blocking.
-6. `try-with-resources` đóng channel kể cả khi có lỗi.
+1. `DatagramChannel.open(StandardProtocolFamily.INET)` creates a channel in blocking mode.
+2. `configureBlocking(false)` before `register`.
+3. Inability to switch back to blocking while a selector registration exists.
+4. `Selector.select(timeout)` waiting for readiness with a bounded timeout.
+5. `SelectionKey.cancel()` + `selectNow()` processing deregistration before switching back to blocking.
+6. `try-with-resources` closing channels even if an error occurs.
 
-Tạo file **`ProtocolFamilyLifecycleDemo.java`**:
+Create the file **`ProtocolFamilyLifecycleDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -601,16 +601,16 @@ public final class ProtocolFamilyLifecycleDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Dùng JDK 17+ có IPv4 loopback và quyền mở UDP local:
+Use JDK 17+ with IPv4 loopback and permission to open local UDP sockets:
 
 ~~~bash
 javac ProtocolFamilyLifecycleDemo.java
 java ProtocolFamilyLifecycleDemo
 ~~~
 
-**Stdout dự kiến nếu loopback UDP hoạt động bình thường:**
+**Expected stdout if loopback UDP works normally:**
 
 ~~~text
 new channel blocking: true
@@ -623,40 +623,40 @@ blocking restored: true
 receiver open after scope: false
 ~~~
 
-### Đọc từng kết quả
+### Reading Each Result
 
-- **`new channel blocking: true`**: `SelectableChannel` mới mặc định blocking.
-- **`non-blocking configured: true`**: `configureBlocking(false)` cập nhật mode.
-- **`registered for READ: true`**: selector được đăng ký bằng key hợp lệ.
-- **`blocking while registered rejected: true`**: thử chuyển blocking khi còn registered phát sinh `IllegalBlockingModeException` và được demo bắt **đúng loại lỗi**.
-- **`selected READ: true`**: một datagram loopback đã đến trong timeout, `Selector` phát hiện channel readable.
-- **`received: PING`**: `DatagramChannel.receive` lấy một UDP datagram, `ByteBuffer.flip()` chuẩn bị đọc.
-- **`blocking restored: true`**: key đã cancel và selector xử lý deregistration, nên mode có thể đổi lại.
-- **`receiver open after scope: false`**: `try-with-resources` đóng tài nguyên `receiver`.
+- **`new channel blocking: true`**: a new `SelectableChannel` defaults to blocking.
+- **`non-blocking configured: true`**: `configureBlocking(false)` updates the mode.
+- **`registered for READ: true`**: the selector was registered with a valid key.
+- **`blocking while registered rejected: true`**: attempting to switch to blocking while still registered triggers `IllegalBlockingModeException`, and the demo catches **the exact error type**.
+- **`selected READ: true`**: a loopback datagram arrived within the timeout, and `Selector` detected the channel as readable.
+- **`received: PING`**: `DatagramChannel.receive` fetched one UDP datagram, and `ByteBuffer.flip()` prepared it for reading.
+- **`blocking restored: true`**: the key was cancelled and the selector processed deregistration, so the mode could be switched back.
+- **`receiver open after scope: false`**: `try-with-resources` closed the `receiver` resource.
 
-**Điều kiện môi trường:** UDP không bảo đảm delivery. Nếu OS, sandbox hoặc firewall chặn loopback, chương trình có thể ném `IOException`/`SocketException` thay vì in đủ stdout. Code có `select(3000)` để tránh đợi vô hạn. Một kết quả loopback thành công cũng không chứng minh Internet path sẽ luôn nhận được datagram.
+**Environment conditions:** UDP does not guarantee delivery. If the OS, sandbox, or firewall blocks loopback, the program may throw `IOException`/`SocketException` instead of printing the full stdout. The code uses `select(3000)` to avoid waiting indefinitely. A successful loopback result also does not prove an Internet path will always deliver datagrams.
 
-### Có dùng được trên Java 15 không?
+### Can It Run on Java 15?
 
-Các APIs trong chương trình đã tồn tại trước hoặc tại Java 15; chương trình **không** dùng record, switch preview hay `StandardProtocolFamily.UNIX`. Trên compiler còn hỗ trợ Java 15, có thể kiểm tra:
+The APIs in the program existed before or in Java 15; the program **does not** use records, switch previews, or `StandardProtocolFamily.UNIX`. On a compiler still supporting Java 15, you can verify:
 
 ~~~bash
 javac --release 15 ProtocolFamilyLifecycleDemo.java
 ~~~
 
-Không cần `--enable-preview`.
+No `--enable-preview` is needed.
 
-## 13. Vì sao cancellation không thể xem là deregistration tức thì?
+## 13. Why Cannot Cancellation Be Treated as Instant Deregistration?
 
-Theo Javadoc `SelectableChannel` và `Selector`:
+Per the `SelectableChannel` and `Selector` Javadocs:
 
-- `SelectionKey.cancel()` đặt key vào **cancelled-key set**.
-- Selector loại các cancelled keys và thực hiện deregistration trong **một selection operation** kế tiếp.
-- `channel.isRegistered()` có thể vẫn đúng trong khoảng chờ dù key đã invalid.
-- `channel.configureBlocking(true)` chỉ hợp lệ sau khi không còn registrations với **bất kỳ selector nào**.
-- `selector.close()` xử lý việc vô hiệu keys/deregister với selector đó; còn channel cần đóng riêng nếu không muốn giữ socket.
+- `SelectionKey.cancel()` places the key into the **cancelled-key set**.
+- The selector removes cancelled keys and performs deregistration during **a subsequent selection operation**.
+- `channel.isRegistered()` can remain true during the interim even though the key is already invalid.
+- `channel.configureBlocking(true)` is valid only when there are no remaining registrations with **any selector**.
+- `selector.close()` invalidates keys/deregisters with that selector; channels must still be closed separately if you do not want to keep the sockets open.
 
-Để kiểm tra lifecycle trong ứng dụng lớn, có thể dùng các bước có xác nhận:
+To test lifecycle in larger applications, you can follow a confirmed sequence:
 
 ~~~text
 event-loop owner receives shutdown/transfer request
@@ -677,50 +677,50 @@ deregistration observed/acknowledged
 choose configureBlocking(true) OR close channel
 ~~~
 
-Đừng cố register lại cùng channel với selector khi key cũ chỉ mới bị cancel nhưng selector **chưa xử lý cancellation**; có thể nhận `CancelledKeyException`. Một lệnh `selectNow()` trên selector tương ứng là cách thực thi quy trình hủy đăng ký trong ví dụ đơn giản.
+Do not try to re-register the same channel with a selector when the old key was just cancelled and the selector **has not yet processed the cancellation**; you may get `CancelledKeyException`. A `selectNow()` call on the corresponding selector executes the deregistration step in simple examples.
 
-## 14. Shutdown sạch trong event loop nhiều threads
+## 14. Clean Shutdown in Multi-Threaded Event Loops
 
-Khi event loop chạy riêng trong một thread, đặt `running=false` ở thread khác **không nhất thiết đánh thức** `selector.select()` đang chờ. Một thiết kế shutdown thường gồm:
+When an event loop runs in its own thread, setting `running=false` from another thread **does not necessarily wake up** a blocked `selector.select()`. A typical shutdown design includes:
 
-1. Ngừng nhận các requests/connections mới.
-2. Đánh dấu trạng thái shutdown (ví dụ `AtomicBoolean` hoặc signaling được đồng bộ).
-3. Gọi `selector.wakeup()` để `select()` sớm trở về, sau đó event loop đọc trạng thái dừng.
-4. Dừng đăng ký mới và hoàn tất/huỷ pending operations theo timeout.
-5. Đóng từng client channel/UDP channel/server channel thuộc sở hữu event loop.
-6. Close selector và giải phóng attachments, buffers, tasks, queues.
-7. Join thread/đợi executor kết thúc theo deadline để tránh leak.
-8. Ghi log nguyên nhân đóng nhưng không coi exception do shutdown có chủ đích là lỗi nghiệp vụ bất ngờ.
+1. Stop accepting new requests/connections.
+2. Mark the shutdown state (e.g., `AtomicBoolean` or synchronized signaling).
+3. Call `selector.wakeup()` so `select()` returns early, letting the event loop read the stop flag.
+4. Stop new registrations and finish/cancel pending operations per timeout.
+5. Close each client channel / UDP channel / server channel owned by the event loop.
+6. Close the selector and release attachments, buffers, tasks, and queues.
+7. Join threads / await executor termination within a deadline to avoid leaks.
+8. Log the shutdown reason without treating intentional shutdown exceptions as unexpected business errors.
 
-Mảnh minh họa:
+Illustrative snippet:
 
 ~~~java
-// selector và running thuộc cùng component quản lý vòng đời.
-// running là AtomicBoolean, event loop kiểm tra running.get().
+// selector and running belong to the same lifecycle-managing component.
+// running is an AtomicBoolean; the event loop checks running.get().
 running.set(false);
 selector.wakeup();
 ~~~
 
-`wakeup()` **không tự đóng channel**, không tự giải phóng ByteBuffer hay dừng mọi processing tasks. Nó chỉ tác động việc chờ của selector; logic shutdown còn lại thuộc application.
+`wakeup()` **does not close channels automatically**, release ByteBuffers, or stop processing tasks. It only affects the selector wait; the rest of the shutdown logic belongs to the application.
 
-### Khi đóng channel từ thread khác
+### When Closing a Channel from Another Thread
 
-Nếu một thread đang blocking trên channel và thread khác đóng, I/O có thể kết thúc bằng exception như `AsynchronousCloseException`. Nếu thread bị interrupt khi làm interruptible I/O, channel có thể bị đóng và báo `ClosedByInterruptException`. Tùy operation, một số path có kết quả đặc thù (ví dụ TCP input shutdown có thể trả EOF).
+If one thread is blocked on a channel and another thread closes it, I/O can terminate with an exception such as `AsynchronousCloseException`. If a thread is interrupted while performing interruptible I/O, the channel may be closed and throw `ClosedByInterruptException`. Depending on the operation, some paths have specific outcomes (e.g., TCP input shutdown may return EOF).
 
-Vì vậy:
+Therefore:
 
-- Ghi nhận cancellation/shutdown là trường hợp vòng đời có chủ đích.
-- Không tiếp tục đọc/ghi sau khi channel đã đóng.
-- Không retry vô hạn `ClosedChannelException` trên channel cũ.
-- Nếu muốn tái kết nối, **tạo channel mới**, bind/connect/register lại theo policy.
-- Cẩn trọng tránh deadlocks giữa selector thread và thread yêu cầu shutdown.
+- Treat cancellation/shutdown as an intentional lifecycle case.
+- Do not continue reading/writing after the channel is closed.
+- Do not infinitely retry `ClosedChannelException` on the old channel.
+- To reconnect, **create a new channel**, and bind/connect/register again per policy.
+- Take care to avoid deadlocks between the selector thread and the thread requesting shutdown.
 
-## 15. Unix-domain sockets trên JDK hiện đại: family và lifecycle
+## 15. Unix-Domain Sockets in Modern JDKs: Family and Lifecycle
 
-**JEP 380** đưa Unix-domain socket channels vào Java **16**. Một ví dụ khởi tạo **trên JDK 17+**, nếu hệ điều hành hỗ trợ:
+**JEP 380** brought Unix-domain socket channels into Java **16**. An initialization example **on JDK 17+**, if supported by the OS:
 
 ~~~java
-// Mảnh minh họa, cần xử lý IOException và đóng channel.
+// Illustrative snippet; requires IOException handling and closing channels.
 try (ServerSocketChannel server =
              ServerSocketChannel.open(StandardProtocolFamily.UNIX);
      SocketChannel client =
@@ -730,145 +730,145 @@ try (ServerSocketChannel server =
 }
 ~~~
 
-Đây là **mảnh khung cú pháp**, chưa bind/connect thật và không phải chương trình chạy độc lập. Unix domain socket dùng **`UnixDomainSocketAddress`** thay cho IPv4/IPv6 `InetSocketAddress`, thường dùng cho IPC trên cùng host. Tùy OS, socket path nằm trong filesystem và cần quản lý quyền/trạng thái, có thể cần cleanup pathname sau khi channel đóng.
+This is a **syntax skeleton** with no real bind/connect and is not a standalone runnable program. Unix-domain sockets use **`UnixDomainSocketAddress`** instead of IPv4/IPv6 `InetSocketAddress`, typically for same-host IPC. Depending on the OS, the socket path lives in the filesystem and requires managing permissions/state, and may need pathname cleanup after closing the channel.
 
-**Điểm khác so với UDP/IP:**
+**Differences from UDP/IP:**
 
-- Unix-domain socket support của JDK17 được thiết kế chủ yếu cho **`SocketChannel`/`ServerSocketChannel` kiểu stream**.
-- `DatagramChannel.open(StandardProtocolFamily.UNIX)` không được hỗ trợ theo Javadoc Java 17. Không cố dùng cùng family cho cả TCP-like channel và datagram channel.
-- `configureBlocking`, `Selector` và `try-with-resources` vẫn là công cụ quản lý I/O mode/lifecycle đối với các selectable channels phù hợp, bất kể family.
-- Không cho rằng mọi hệ điều hành hoặc bản JDK đều có hỗ trợ UNIX family hoặc cùng một tập socket options.
+- JDK 17's Unix-domain socket support is designed primarily for **stream-style `SocketChannel`/`ServerSocketChannel`**.
+- `DatagramChannel.open(StandardProtocolFamily.UNIX)` is unsupported per the Java 17 Javadoc. Do not try to use the same family for both TCP-like channels and datagram channels.
+- `configureBlocking`, `Selector`, and `try-with-resources` remain the tools for managing I/O mode and lifecycle across applicable selectable channels, regardless of family.
+- Do not assume every OS or JDK build supports the UNIX family or the exact same set of socket options.
 
-### Version boundary: Java 15 so với Java 16+
+### Version Boundary: Java 15 vs. Java 16+
 
-| API / khái niệm | Java 15 | JDK 17+ hiện đại |
+| API / concept | Java 15 | Modern JDK 17+ |
 | --- | --- | --- |
-| `StandardProtocolFamily.INET`/`INET6` | Có | Có |
-| `DatagramChannel.open(ProtocolFamily)` | Có | Có |
-| `SocketChannel.open(ProtocolFamily)` | Có, từ Java 15 | Có |
-| `ServerSocketChannel.open(ProtocolFamily)` | Có, từ Java 15 | Có |
-| `configureBlocking`/`Selector` | Có | Có |
-| `StandardProtocolFamily.UNIX` + `UnixDomainSocketAddress` | **Chưa có** | Có từ Java 16 nếu platform hỗ trợ |
-| Virtual threads chính thức | **Chưa có** | Có từ Java 21, là lựa chọn khác cho blocking-style I/O |
+| `StandardProtocolFamily.INET`/`INET6` | Available | Available |
+| `DatagramChannel.open(ProtocolFamily)` | Available | Available |
+| `SocketChannel.open(ProtocolFamily)` | Available, since Java 15 | Available |
+| `ServerSocketChannel.open(ProtocolFamily)` | Available, since Java 15 | Available |
+| `configureBlocking`/`Selector` | Available | Available |
+| `StandardProtocolFamily.UNIX` + `UnixDomainSocketAddress` | **Not yet available** | Available since Java 16 if platform supports |
+| Official virtual threads | **Not yet available** | Available since Java 21, an alternative for blocking-style I/O |
 
-Chỉ sử dụng API đúng với **source/target Java version** mà ứng dụng đang biên dịch. Không trộn code JDK17/21 và tuyên bố toàn bộ đều chạy Java 15.
+Use only APIs matching the **source/target Java version** your application is compiling for. Do not mix JDK 17/21 code and claim the entire thing runs on Java 15.
 
-## 16. Các lỗi API thường gặp và cách chẩn đoán
+## 16. Common API Errors and Diagnostics
 
-| Lỗi/hiện tượng | Nguyên nhân hay gặp | Hướng xử lý |
+| Error/symptom | Common cause | How to handle |
 | --- | --- | --- |
-| `IllegalBlockingModeException` khi `register` | Channel còn blocking | `configureBlocking(false)` trước register |
-| `IllegalBlockingModeException` khi `configureBlocking(true)` | Channel vẫn registered | Cancel keys, selector process deregistration trước |
-| `CancelledKeyException` | Key đã bị cancel nhưng code còn dùng hoặc register lại trước khi deregister | Kiểm tra lifecycle, xử lý cancellation trong selector |
-| `ClosedChannelException` | I/O/register trên channel đã close | Không tái dùng; tạo channel mới nếu cần |
-| `ClosedSelectorException` | Dùng selector đã close | Quản lý ownership và shutdown đúng |
-| `IllegalSelectorException` | Channel và selector không tương thích provider | Dùng các channels/selectors tương thích |
-| `IllegalArgumentException` khi register ops | `OP_ACCEPT` cho UDP, `OP_READ` cho server listener, v.v. | Chỉ đăng ký bits trong `validOps()` |
-| `UnsupportedOperationException` mở `INET6` | Platform/JDK/OS không hỗ trợ IPv6 family | Kiểm tra môi trường hoặc fallback có chính sách |
-| `UnsupportedOperationException` mở datagram `UNIX` | Java 17 không hỗ trợ Unix datagram channel | Dùng stream Unix socket hoặc IP datagram theo nhu cầu |
-| `UnsupportedAddressTypeException` | Bind/connect bằng loại address không hợp family | Dùng đúng `InetSocketAddress` hoặc `UnixDomainSocketAddress` |
-| `NotYetBoundException` | `ServerSocketChannel.accept()` trước bind | Bind listener trước |
-| `NotYetConnectedException` | `SocketChannel.read/write` trước connect xong | Hoàn thành `connect/finishConnect` |
-| `accept()==null` ở non-blocking | Chưa có client sẵn sàng | Chờ OP_ACCEPT, không xem null là SocketChannel |
-| `DatagramChannel.receive()==null` | Không có UDP datagram tại thời điểm non-blocking read | Chờ readiness rồi thử lại theo state |
-| `SocketChannel.read()==0` | Hiện không có bytes sẵn sàng | Không busy-spin; chờ OP_READ |
-| `SocketChannel.read()==-1` | TCP peer EOF/input đã hết | Đóng/half-close theo protocol |
-| `SocketChannel.write` ghi thiếu | Output buffer/OS chưa nhận hết | Giữ `ByteBuffer` và đăng ký OP_WRITE khi có backlog |
-| CPU 100% khi dùng selector | Giữ `OP_WRITE` liên tục hoặc không remove selected keys | Quản lý interests và selected-key set |
-| `select(0)` đợi mãi | Timeout zero có nghĩa chờ vô hạn | Dùng `selectNow()` để nonblocking poll |
-| Sau `key.cancel()` vẫn isRegistered | Deregistration bị trì hoãn | Cho selector thực hiện selection operation |
-| Đóng selector nhưng socket vẫn mở | `Selector.close()` không tự đóng application channels | Close mọi channel có ownership |
-| Chặn shutdown vì `select()` | Chưa gọi `wakeup()`/chưa close đúng | Signal + wakeup + orderly shutdown |
-| Loopback test thành công nhưng production lỗi | Address family/firewall/route/provider khác | Test môi trường thật, xử lý failures |
+| `IllegalBlockingModeException` on `register` | Channel is still blocking | `configureBlocking(false)` before registering |
+| `IllegalBlockingModeException` on `configureBlocking(true)` | Channel is still registered | Cancel keys and let selector process deregistration first |
+| `CancelledKeyException` | Key was cancelled yet code still uses it or re-registers before deregistration | Check lifecycle; process cancellation in selector |
+| `ClosedChannelException` | I/O or register on a closed channel | Do not reuse; create a new channel if needed |
+| `ClosedSelectorException` | Using a closed selector | Manage ownership and shutdown properly |
+| `IllegalSelectorException` | Channel and selector have incompatible providers | Use compatible channels/selectors |
+| `IllegalArgumentException` registering ops | `OP_ACCEPT` on UDP, `OP_READ` on server listener, etc. | Register only bits in `validOps()` |
+| `UnsupportedOperationException` opening `INET6` | Platform/JDK/OS does not support IPv6 family | Check environment or apply policy-compliant fallback |
+| `UnsupportedOperationException` opening `UNIX` datagram | Java 17 does not support Unix datagram channels | Use stream Unix sockets or IP datagrams as needed |
+| `UnsupportedAddressTypeException` | Bind/connect with address type incompatible with family | Use matching `InetSocketAddress` or `UnixDomainSocketAddress` |
+| `NotYetBoundException` | `ServerSocketChannel.accept()` before bind | Bind the listener first |
+| `NotYetConnectedException` | `SocketChannel.read/write` before connect completes | Complete `connect/finishConnect` |
+| `accept()==null` in non-blocking | No client ready yet | Wait for OP_ACCEPT; do not treat null as a SocketChannel |
+| `DatagramChannel.receive()==null` | No UDP datagram at non-blocking read time | Wait for readiness and retry per state |
+| `SocketChannel.read()==0` | No bytes currently ready | Do not busy-spin; wait for OP_READ |
+| `SocketChannel.read()==-1` | TCP peer EOF / input exhausted | Close/half-close per protocol |
+| `SocketChannel.write` writes partially | Output buffer/OS did not accept everything | Retain `ByteBuffer` and register OP_WRITE while backlogged |
+| 100% CPU with selector | Leaving `OP_WRITE` enabled continuously or failing to remove selected keys | Manage interests and the selected-key set |
+| `select(0)` waits forever | Zero timeout means wait indefinitely | Use `selectNow()` for non-blocking polling |
+| Still `isRegistered` after `key.cancel()` | Deregistration is deferred | Let the selector perform a selection operation |
+| Closing selector leaves sockets open | `Selector.close()` does not automatically close application channels | Close every owned channel |
+| Shutdown blocked on `select()` | Forgot `wakeup()` / proper close | Signal + wakeup + orderly shutdown |
+| Loopback test passes yet production fails | Different address family/firewall/route/provider | Test in real environment; handle failures |
 
-## 17. Checklist triển khai production
+## 17. Production Deployment Checklist
 
-1. Xác định rõ `ProtocolFamily`: INET, INET6 hay UNIX (nếu target JDK/OS hỗ trợ).
-2. Bind/connect bằng địa chỉ phù hợp family; không dựa vào dual-stack behavior không được bảo đảm.
-3. Quyết định blocking hay non-blocking **trước khi bắt đầu event loop**.
-4. Nếu dùng Selector: gọi `configureBlocking(false)` **trước register**.
-5. Đăng ký đúng operation bits; kiểm tra `validOps()` khi cần.
-6. Xử lý tất cả return values của non-blocking I/O: `null`, `0`, `-1` và partial writes.
-7. Dùng `selector.selectedKeys().iterator().remove()` hoặc cơ chế đã định nghĩa để không xử lý lại key cũ.
-8. Không đăng ký `OP_WRITE` khi không có bytes đang chờ gửi; tránh busy spin.
-9. Nếu chuyển về blocking, cancel/deregister **toàn bộ keys** và đợi selector hoàn tất.
-10. Định nghĩa ownership: ai close listener, clients, datagram channels, selector, task queues?
-11. Dùng `try-with-resources` cho channels sống ngắn; long-lived channels cần lifecycle manager rõ.
-12. Khi shutdown, signal, `wakeup()`, ngừng nhận việc, drain/cancel operations, close và join.
-13. Có timeouts, buffer bounds, backpressure, max concurrent sessions và xử lý lỗi có kiểm soát.
-14. Với UDP, nhớ datagram có thể lost/truncated; với TCP, nhớ stream không giữ message boundary.
-15. Kiểm tra JDK version: UNIX family từ Java16, virtual threads từ Java21.
-16. Đo CPU, memory, file descriptors, số channels còn mở và selector wakeups thay vì chỉ benchmark “blocking vs nonblocking” bằng ví dụ nhỏ.
-17. Không gọi lại `configureBlocking` bừa bãi từ nhiều threads; đồng bộ với owner/event loop.
-18. Dọn resource trên mọi error path, không retry trên channel đã đóng.
+1. Explicitly determine `ProtocolFamily`: INET, INET6, or UNIX (if target JDK/OS supports it).
+2. Bind/connect using addresses matching the family; do not rely on unguaranteed dual-stack behavior.
+3. Decide blocking vs. non-blocking **before starting the event loop**.
+4. If using Selector: call `configureBlocking(false)` **before register**.
+5. Register valid operation bits; inspect `validOps()` when needed.
+6. Handle all non-blocking I/O return values: `null`, `0`, `-1`, and partial writes.
+7. Use `selector.selectedKeys().iterator().remove()` or a well-defined mechanism to avoid reprocessing old keys.
+8. Do not keep `OP_WRITE` registered when no bytes are waiting to send; avoid busy spinning.
+9. If switching back to blocking, cancel/deregister **all keys** and wait for the selector to complete.
+10. Define ownership: who closes listeners, clients, datagram channels, selectors, and task queues?
+11. Use `try-with-resources` for short-lived channels; long-lived channels need a clear lifecycle manager.
+12. On shutdown, signal, `wakeup()`, stop accepting work, drain/cancel operations, close, and join.
+13. Implement timeouts, buffer bounds, backpressure, max concurrent sessions, and controlled error handling.
+14. For UDP, remember datagrams can be lost/truncated; for TCP, remember streams do not preserve message boundaries.
+15. Verify JDK version: UNIX family from Java 16, virtual threads from Java 21.
+16. Measure CPU, memory, file descriptors, open channel count, and selector wakeups rather than benchmarking “blocking vs. nonblocking” with micro-examples alone.
+17. Do not call `configureBlocking` haphazardly from multiple threads; synchronize with the owner/event loop.
+18. Clean up resources on every error path, and do not retry on closed channels.
 
-## 18. Bài tập tự kiểm tra và đáp án
+## 18. Self-Check Exercises and Answers
 
-**Bài 1.** `DatagramChannel.open(StandardProtocolFamily.INET6)` có tự chuyển I/O sang non-blocking không?
+**Exercise 1.** Does `DatagramChannel.open(StandardProtocolFamily.INET6)` automatically switch I/O to non-blocking?
 
-**Đáp án:** **Không.** Family xác định loại socket IPv6; channel mới vẫn mặc định blocking. Phải gọi `configureBlocking(false)` riêng.
+**Answer:** **No.** Family specifies the IPv6 socket type; the new channel still defaults to blocking. You must call `configureBlocking(false)` separately.
 
-**Bài 2.** Vì sao `channel.register(selector, OP_READ)` có thể ném `IllegalBlockingModeException`?
+**Exercise 2.** Why can `channel.register(selector, OP_READ)` throw `IllegalBlockingModeException`?
 
-**Đáp án:** Vì `SelectableChannel` ở blocking mode. Phải chuyển non-blocking trước khi register.
+**Answer:** Because the `SelectableChannel` is in blocking mode. You must switch to non-blocking before registering.
 
-**Bài 3.** Đã gọi `key.cancel()`, có thể lập tức `channel.configureBlocking(true)` không?
+**Exercise 3.** After calling `key.cancel()`, can you immediately call `channel.configureBlocking(true)`?
 
-**Đáp án:** **Không chắc.** Key invalid không đồng nghĩa deregistration đã hoàn tất. Cho selector xử lý cancelled-key set bằng selection operation, và bảo đảm không còn registrations khác.
+**Answer:** **Not reliably.** An invalid key does not mean deregistration has completed. Let the selector process the cancelled-key set via a selection operation, and ensure no other registrations remain.
 
-**Bài 4.** `Selector.close()` có đóng tất cả `SocketChannel` từng được register không?
+**Exercise 4.** Does `Selector.close()` close all `SocketChannel`s ever registered with it?
 
-**Đáp án:** **Không.** Nó deregister/invalidate keys và giải phóng tài nguyên selector, còn application channels phải do owner đóng.
+**Answer:** **No.** It deregisters/invalidates keys and releases selector resources, while application channels must be closed by their owners.
 
-**Bài 5.** Một `ServerSocketChannel` non-blocking gọi `accept()` trả `null`. Có phải connection đã đóng không?
+**Exercise 5.** A non-blocking `ServerSocketChannel` calls `accept()` and returns `null`. Does that mean the connection closed?
 
-**Đáp án:** **Không.** Có thể đơn giản chưa có connection sẵn sàng; chờ readiness `OP_ACCEPT`.
+**Answer:** **No.** It simply means no connection is ready yet; wait for `OP_ACCEPT` readiness.
 
-**Bài 6.** `SocketChannel.read(dst)` trả `0` khác `-1` ra sao?
+**Exercise 6.** How does `SocketChannel.read(dst)` returning `0` differ from `-1`?
 
-**Đáp án:** `0` nghĩa là hiện chưa chuyển được byte nào; `-1` biểu thị EOF của TCP stream. Đừng hiểu 0 như peer đóng.
+**Answer:** `0` means no bytes were transferred right now; `-1` indicates EOF on the TCP stream. Do not interpret 0 as the peer closing.
 
-**Bài 7.** `SocketChannel.connect(remote)` trả `false` trong non-blocking mode. Có chắc connect thất bại không?
+**Exercise 7.** `SocketChannel.connect(remote)` returns `false` in non-blocking mode. Does that definitely mean connecting failed?
 
-**Đáp án:** **Không.** Kết nối có thể đang pending; đợi `OP_CONNECT` và gọi `finishConnect()`.
+**Answer:** **No.** The connection may be pending; wait for `OP_CONNECT` and call `finishConnect()`.
 
-**Bài 8.** `DatagramChannel.receive(dst)` trả `null` trong non-blocking mode. Có phải UDP peer gửi EOF không?
+**Exercise 8.** `DatagramChannel.receive(dst)` returns `null` in non-blocking mode. Did the UDP peer send EOF?
 
-**Đáp án:** **Không.** UDP không có EOF như stream. Null nghĩa là hiện chưa có datagram để nhận.
+**Answer:** **No.** UDP has no stream-like EOF. Null means no datagram is currently available to receive.
 
-**Bài 9.** Có thể sử dụng `StandardProtocolFamily.UNIX` với `DatagramChannel.open(...)` trên JDK17 không?
+**Exercise 9.** Can `StandardProtocolFamily.UNIX` be used with `DatagramChannel.open(...)` on JDK 17?
 
-**Đáp án:** **Không**, Unix-domain datagram channel không được hỗ trợ ở Java 17; Unix-domain socket channels chuẩn dùng `SocketChannel`/`ServerSocketChannel` và xuất hiện từ Java 16.
+**Answer:** **No**, Unix-domain datagram channels are not supported in Java 17; standard Unix-domain socket channels use `SocketChannel`/`ServerSocketChannel` and appeared in Java 16.
 
-**Bài 10.** Dùng `SocketChannel.open(ProtocolFamily)` trong source `--release 15` có hợp lệ không?
+**Exercise 10.** Is using `SocketChannel.open(ProtocolFamily)` valid in `--release 15` source?
 
-**Đáp án:** Có, API family overload cho SocketChannel được thêm từ Java 15. Nhưng `StandardProtocolFamily.UNIX` không có ở Java15.
+**Answer:** Yes, the family overload API for SocketChannel was added in Java 15. However, `StandardProtocolFamily.UNIX` did not exist in Java 15.
 
-**Bài 11.** Vì sao giữ `OP_WRITE` liên tục có thể làm CPU cao?
+**Exercise 11.** Why can leaving `OP_WRITE` enabled continuously cause high CPU usage?
 
-**Đáp án:** Socket TCP thường writable, selector có thể báo readiness liên tục ngay cả khi app không có pending bytes. Chỉ bật OP_WRITE khi cần flush output.
+**Answer:** TCP sockets are usually writable, so the selector can report readiness continuously even when the app has no pending bytes. Enable `OP_WRITE` only when flushing output.
 
-**Bài 12.** Vì sao gọi `selector.select(0)` không phải non-blocking poll?
+**Exercise 12.** Why is calling `selector.select(0)` not a non-blocking poll?
 
-**Đáp án:** Theo Javadoc, timeout 0 có nghĩa chờ vô hạn. Dùng `selectNow()` để không chờ.
+**Answer:** Per Javadoc, a zero timeout means wait indefinitely. Use `selectNow()` to avoid waiting.
 
-**Bài 13.** Nếu muốn restart TCP client sau `channel.close()`, có thể gọi `connect()` lại trên channel cũ không?
+**Exercise 13.** If you want to restart a TCP client after `channel.close()`, can you call `connect()` again on the old channel?
 
-**Đáp án:** Không. Tạo channel mới, dùng family/address đúng, rồi connect/register theo lifecycle mới.
+**Answer:** No. Create a new channel with the proper family/address, then connect/register under a new lifecycle.
 
-**Bài 14.** Một event loop đang `select()` vô hạn; thread khác đặt flag `running=false`. Vì sao shutdown có thể vẫn chậm?
+**Exercise 14.** An event loop is blocked in `select()` indefinitely; another thread sets `running=false`. Why might shutdown still stall?
 
-**Đáp án:** Vì selector chưa được đánh thức. Gọi `selector.wakeup()` (và thực hiện shutdown logic trên owner thread) hoặc close theo thiết kế.
+**Answer:** Because the selector has not been woken up. Call `selector.wakeup()` (and execute shutdown logic on the owner thread) or close per design.
 
-**Bài 15.** Khi dùng `DatagramChannel.open()` không tham số, có chắc sẽ là IPv4 không?
+**Exercise 15.** When calling parameterless `DatagramChannel.open()`, is it guaranteed to be IPv4?
 
-**Đáp án:** Không. Family mặc định phụ thuộc platform/configuration. Nếu yêu cầu IPv4, chọn `StandardProtocolFamily.INET`.
+**Answer:** No. The default family depends on platform/configuration. If IPv4 is required, choose `StandardProtocolFamily.INET`.
 
-**Bài 16.** Blocking mode có còn là cách lập trình hiện đại không?
+**Exercise 16.** Is blocking mode still a modern programming approach?
 
-**Đáp án:** Có. Nó vẫn là lựa chọn hợp lệ trong Java 15+, đặc biệt với workload đơn giản; JDK21+ còn có virtual threads giúp mở rộng blocking-style code. Non-blocking/Selector phù hợp khi cần multiplex nhiều channels và quản lý event loops, không phải thay thế bắt buộc.
+**Answer:** Yes. It remains a valid choice in Java 15+, especially for straightforward workloads; JDK 21+ also offers virtual threads to scale blocking-style code. Non-blocking/Selector fits multiplexing many channels and managing event loops, rather than being a mandatory replacement.
 
-## 19. Tài liệu kỹ thuật còn áp dụng
+## 19. Technical Documentation Still Applicable
 
 - **Oracle Java SE 17 — `SelectableChannel`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/SelectableChannel.html
 - **Oracle Java SE 17 — `Selector`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/Selector.html
@@ -880,4 +880,4 @@ Chỉ sử dụng API đúng với **source/target Java version** mà ứng dụ
 - **JEP 380 — Unix-Domain Socket Channels (Java 16):** https://openjdk.org/jeps/380
 - **JEP 444 — Virtual Threads (Java 21):** https://openjdk.org/jeps/444
 
-**Kết luận:** chọn **protocol family** quyết định họ socket/address, còn chọn **blocking mode** quyết định cách thao tác I/O chờ/readiness. Mọi selectable channel mới đều **blocking mặc định**; muốn sử dụng `Selector` phải đặt **non-blocking trước register**. Khi muốn chuyển về blocking, phải **cancel và thực sự deregister** toàn bộ keys, không chỉ gọi `cancel()`. Cuối vòng đời, quản lý sở hữu và đóng cả **channels lẫn selectors**, dùng `try-with-resources`, xử lý shutdown/wakeup, partial I/O và errors. Đừng nhầm family, mode, registration và đóng tài nguyên — chúng là các phần **độc lập nhưng tương tác** của thiết kế Java NIO.
+**Conclusion:** choosing a **protocol family** determines the socket/address family, while choosing a **blocking mode** determines how I/O operations wait or report readiness. Every new selectable channel is **blocking by default**; using `Selector` requires setting **non-blocking before register**. To switch back to blocking, you must **cancel and genuinely deregister** all keys, not merely call `cancel()`. At the end of the lifecycle, manage ownership and close both **channels and selectors**, use `try-with-resources`, and handle shutdown/wakeup, partial I/O, and errors. Do not conflate family, mode, registration, and resource closing — they are **independent yet interacting** facets of Java NIO design.

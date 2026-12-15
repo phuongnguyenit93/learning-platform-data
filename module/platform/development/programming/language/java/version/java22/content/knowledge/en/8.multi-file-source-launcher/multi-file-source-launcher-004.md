@@ -1,41 +1,41 @@
-# Package, thư mục gốc nguồn và cách tổ chức các tệp phụ thuộc
+# Packages, Source Root, and How to Organize Dependent Files
 
-Từ Java 22, lệnh **java** có thể chạy một chương trình gồm nhiều tệp nguồn trực tiếp. Khi khởi chạy một tệp **.java**, launcher tự xác định thư mục gốc của cây mã nguồn dựa trên package của lớp được chạy, rồi tìm và biên dịch những tệp nguồn phụ thuộc cần thiết trong cây đó.
+Starting in Java 22, the **java** command can run a program consisting of multiple source files directly. When launching a **.java** file, the launcher automatically determines the root directory of the source tree based on the package of the class being run, and then finds and compiles the required dependent source files within that tree.
 
-Tính năng này được giới thiệu qua **JEP 458 — Launch Multi-File Source-Code Programs** và đã final ngay trong JDK 22. Nó tiếp tục được hỗ trợ trong JDK hiện đại, bao gồm JDK 25 LTS và JDK 27. Đây là mở rộng của source-file mode từng hỗ trợ chạy một tệp nguồn; không cần preview hoặc incubator để dùng tính năng nhiều tệp.
+This feature was introduced via **JEP 458 — Launch Multi-File Source-Code Programs** and was finalized directly in JDK 22. It continues to be supported in modern JDKs, including JDK 25 LTS and JDK 27. It is an extension of the source-file mode that previously supported running a single source file; no preview or incubator flags are required to use the multi-file capability.
 
-## 1. Source-file mode hoạt động như thế nào?
+## 1. How Does Source-File Mode Work?
 
-Thông thường, source-file mode được chọn khi đối số đầu tiên không phải tùy chọn của lệnh **java** là một đường dẫn tới tệp có phần mở rộng **.java**:
+Typically, source-file mode is selected when the first non-option argument to the **java** command is a path to a file with the **.java** extension:
 
 ~~~shell
 java Main.java
 ~~~
 
-Launcher biên dịch mã nguồn trong bộ nhớ rồi chạy lớp chính được khai báo trong tệp. Với JDK 22 trở lên, quá trình biên dịch còn có thể tìm các tệp nguồn khác mà lớp chính phụ thuộc vào.
+The launcher compiles the source code in memory and then runs the main class declared in the file. With JDK 22 and later, the compilation process can also locate other source files that the main class depends on.
 
-Có thể hình dung lệnh trên tương đương về ý tưởng với việc biên dịch tệp chính cùng source path rồi chạy lớp đã biên dịch:
+You can think of the command above as conceptually equivalent to compiling the main file with a source path and then running the compiled class:
 
 ~~~shell
 javac -d <memory> --source-path <source-root> Main.java
 java --class-path <memory> Main
 ~~~
 
-Đây chỉ là mô hình giải thích. Launcher thực hiện việc biên dịch và nạp lớp trong bộ nhớ; bạn không cần tạo thư mục class output hoặc chạy hai lệnh riêng.
+This is only an explanatory model. The launcher performs compilation and class loading in memory; you do not need to create a class output directory or run two separate commands.
 
-Khi khởi chạy, launcher:
+At launch, the launcher:
 
-1. Đọc package của lớp trong tệp nguồn được chỉ định.
-2. Dựa vào package và vị trí tệp để xác định **source root**.
-3. Dùng source root làm nơi tìm kiếm các tệp nguồn Java phụ thuộc.
-4. Biên dịch những tệp nguồn cần thiết.
-5. Nạp các lớp được biên dịch trong bộ nhớ và gọi entry point của lớp đầu tiên trong tệp được khởi chạy.
+1. Reads the package of the class in the specified source file.
+2. Uses the package and file location to determine the **source root**.
+3. Uses the source root as the search location for dependent Java source files.
+4. Compiles the required source files.
+5. Loads the compiled classes in memory and invokes the entry point of the first class in the launched file.
 
-Launcher không nhất thiết biên dịch mọi tệp .java trong cây nguồn. Nó tìm những source file cần thiết để biên dịch chương trình bắt đầu từ tệp được chỉ định.
+The launcher does not necessarily compile every .java file in the source tree. It searches for the source files needed to compile the program starting from the specified file.
 
-## 2. Tổ chức package và thư mục nguồn
+## 2. Organizing Packages and Source Directories
 
-Trong Java, cấu trúc thư mục của source tree nên phản ánh package được khai báo trong từng tệp. Ví dụ một chương trình nhỏ có ba lớp:
+In Java, the directory structure of the source tree should reflect the package declared in each file. Consider a small program with three classes:
 
 ~~~text
 my-app/
@@ -50,7 +50,7 @@ my-app/
                 └── GreetingService.java
 ~~~
 
-Nội dung các tệp:
+File contents:
 
 **src/com/acme/app/Main.java**
 
@@ -95,33 +95,33 @@ public class GreetingService {
 }
 ~~~
 
-Từ thư mục **my-app**, chạy:
+From the **my-app** directory, run:
 
 ~~~shell
 java src/com/acme/app/Main.java An
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, An!
 ~~~
 
-Không cần liệt kê **Person.java** và **GreetingService.java** trong lệnh. Launcher suy ra source root là **src** từ package **com.acme.app** và vị trí **Main.java**. Khi biên dịch **Main**, compiler tìm các kiểu được import trong những package tương ứng dưới source root.
+There is no need to list **Person.java** and **GreetingService.java** in the command. The launcher infers the source root as **src** from package **com.acme.app** and the location of **Main.java**. When compiling **Main**, the compiler finds the imported types in their corresponding packages under the source root.
 
-Ví dụ này dùng các package thông thường và entry point **public static void main(String[] args)** để chạy được trên JDK 22 đến các JDK mới hơn.
+This example uses standard packages and the **public static void main(String[] args)** entry point so it can run on JDK 22 through newer JDKs.
 
-## 3. Source root được xác định từ package
+## 3. Source Root Is Determined from the Package
 
-**Source root** là thư mục gốc của cây source file mà launcher dùng để tìm các tệp .java phụ thuộc. Nó không nhất thiết là thư mục hiện tại của terminal, cũng không nhất thiết có tên **src**.
+The **source root** is the root directory of the source file tree that the launcher uses to locate dependent .java files. It does not have to be the terminal's current directory, nor does it have to be named **src**.
 
-Giả sử tệp khởi chạy khai báo:
+Suppose the launched file declares:
 
 ~~~java
 package com.acme.app;
 ~~~
 
-Và được lưu ở:
+And is saved at:
 
 ~~~text
 workspace/
@@ -132,39 +132,39 @@ workspace/
                 └── Main.java
 ~~~
 
-Đường dẫn package **com.acme.app** tương ứng với các thư mục **com/acme/app**. Vì vậy source root là **source-code**.
+The package path **com.acme.app** corresponds to the directories **com/acme/app**. Therefore, the source root is **source-code**.
 
-| Package trong tệp khởi chạy | Vị trí tệp | Source root |
+| Package in launched file | File location | Source root |
 |---|---|---|
 | **com.acme.app** | **src/com/acme/app/Main.java** | **src** |
 | **org.example.tool** | **source/org/example/tool/Launcher.java** | **source** |
 | **com.store.api.v1** | **app-src/com/store/api/v1/Main.java** | **app-src** |
-| Không khai báo package | **src/Main.java** | **src** |
+| No package declared | **src/Main.java** | **src** |
 
-Nếu lớp không khai báo package, đặt tệp khởi chạy trực tiếp trong source root. Không trộn lớp thuộc unnamed package với lớp thuộc named package trong cùng một thiết kế ứng dụng; hãy tổ chức package rõ ràng khi chương trình có nhiều lớp.
+If the class does not declare a package, place the launched file directly in the source root. Do not mix classes in the unnamed package with classes in named packages within the same application design; organize packages cleanly when a program has multiple classes.
 
-### Chạy từ thư mục source root
+### Running from the Source Root Directory
 
-Có thể đổi thư mục làm việc sang source root rồi truyền đường dẫn tương đối đến tệp khởi chạy:
+You can change the working directory to the source root and pass a relative path to the launched file:
 
 ~~~shell
 cd src
 java com/acme/app/Main.java An
 ~~~
 
-Source root vẫn là **src**. Đường dẫn tương đối chỉ thay đổi theo thư mục làm việc; quy tắc package không thay đổi.
+The source root is still **src**. Only the relative path changes according to the working directory; the package rules do not change.
 
-Nếu chạy từ thư mục khác, có thể truyền đường dẫn đầy đủ hoặc đường dẫn tương đối đúng tới tệp .java. Hãy bảo đảm đường dẫn của tệp khởi chạy phản ánh package mà nó khai báo.
+If running from another directory, you can pass the full path or the correct relative path to the .java file. Make sure the path to the launched file reflects the package it declares.
 
-## 4. Cách launcher tìm các tệp nguồn phụ thuộc
+## 4. How the Launcher Finds Dependent Source Files
 
-Giả sử **Main.java** import một lớp:
+Suppose **Main.java** imports a class:
 
 ~~~java
 import com.acme.model.Person;
 ~~~
 
-Launcher/compiler tìm source tương ứng dưới source root theo package:
+The launcher/compiler searches for the corresponding source under the source root by package:
 
 ~~~text
 <source-root>/
@@ -174,9 +174,9 @@ Launcher/compiler tìm source tương ứng dưới source root theo package:
             └── Person.java
 ~~~
 
-Nếu lớp đó lại phụ thuộc vào lớp khác trong một package khác, quá trình biên dịch tiếp tục tìm source cần thiết trong cùng cây nguồn.
+If that class in turn depends on another class in a different package, the compilation process continues searching for required sources within the same source tree.
 
-Ví dụ quan hệ phụ thuộc:
+Example dependency relationship:
 
 ~~~mermaid
 flowchart TD
@@ -185,23 +185,23 @@ flowchart TD
     C --> B
 ~~~
 
-Một số quy tắc tổ chức cần giữ:
+Several organizational rules to keep:
 
-- Mỗi tệp source dependency nên nằm trong thư mục tương ứng với package khai báo trong tệp.
-- Tên tệp nên khớp với tên top-level public class, interface, enum hoặc record theo quy tắc Java thông thường.
-- Các source dependency cần được đặt trong cùng source tree mà launcher suy ra từ tệp được khởi chạy.
-- Câu lệnh **import** phải dùng đúng tên package và kiểu dữ liệu.
-- Không cần ghi tất cả source dependency trên command line; launcher tìm chúng theo tham chiếu kiểu trong quá trình biên dịch.
+- Each dependent source file should reside in the directory corresponding to the package declared in the file.
+- The file name should match the name of the top-level public class, interface, enum, or record according to standard Java rules.
+- Dependent sources must be placed inside the same source tree that the launcher infers from the launched file.
+- **import** statements must use the exact package and type names.
+- You do not need to write all dependent sources on the command line; the launcher finds them by type references during compilation.
 
-Nếu một lớp nằm ngoài source root, launcher không tự quét mọi thư mục của dự án để tìm nó. Hãy đặt source vào đúng cây nguồn, hoặc biên dịch/đóng gói dependency đó riêng rồi đưa vào classpath hay module path.
+If a class is located outside the source root, the launcher will not scan every directory in the project to find it. Place the source in the right source tree, or compile/package that dependency separately and put it on the classpath or module path.
 
-## 5. Kết hợp source file với thư viện đã biên dịch
+## 5. Combining Source Files with Compiled Libraries
 
-Source-file mode tự tìm các tệp .java trong source tree. Với thư viện bên ngoài đã được biên dịch thành JAR hoặc module, truyền đường dẫn tương ứng vào launcher.
+Source-file mode automatically locates .java files in the source tree. For external libraries already compiled into JARs or modules, pass the corresponding path to the launcher.
 
-### Dependency trên classpath
+### Dependencies on the Classpath
 
-Giả sử chương trình dùng một thư viện đã biên dịch nằm trong thư mục **lib**:
+Suppose the program uses a compiled library located in the **lib** directory:
 
 ~~~text
 my-app/
@@ -214,39 +214,39 @@ my-app/
                 └── Main.java
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java --class-path "lib/commons-text.jar" src/com/acme/app/Main.java
 ~~~
 
-Có thể dùng wildcard classpath nếu thư mục chứa nhiều JAR:
+You can use a classpath wildcard if the directory contains multiple JARs:
 
 ~~~shell
 java --class-path "lib/*" src/com/acme/app/Main.java
 ~~~
 
-Tùy chọn classpath phải đặt trước tệp nguồn được khởi chạy. Launcher dùng classpath để tìm các lớp đã biên dịch trong lúc biên dịch source file và khi thực thi chương trình.
+The classpath option must be placed before the launched source file. The launcher uses the classpath to locate compiled classes during source compilation and program execution.
 
-Có một giới hạn về class loader cần nhớ: các lớp được biên dịch từ source file được nạp bởi class loader riêng, có ủy quyền cho application class loader. Vì vậy, source code có thể tham chiếu các lớp trên classpath, nhưng các lớp đã có trên application classpath không thể tham chiếu ngược đến các lớp chỉ được biên dịch trong source-file mode.
+There is a class loader limitation to keep in mind: classes compiled from source files are loaded by a separate class loader that delegates to the application class loader. Thus, source code can reference classes on the classpath, but classes already on the application classpath cannot reference back to classes compiled only in source-file mode.
 
-### Dependency trên module path
+### Dependencies on the Module Path
 
-Nếu thư viện bên ngoài là named module, đặt module đã biên dịch trên module path:
+If the external library is a named module, place the compiled module on the module path:
 
 ~~~shell
 java --module-path "mods" src/com/acme/app/Main.java
 ~~~
 
-Các tùy chọn như **--class-path**, **--module-path**, **--add-modules** và một số tùy chọn liên quan module được launcher xử lý khi biên dịch source file. Đặt các tùy chọn đó trước tên tệp .java.
+Options such as **--class-path**, **--module-path**, **--add-modules**, and several module-related options are handled by the launcher when compiling source files. Place those options before the .java file name.
 
-Không dùng classpath thay cho module path khi dependency được thiết kế và phân phối như named module cần được resolve theo module system.
+Do not use the classpath instead of the module path when a dependency is designed and distributed as a named module that needs to be resolved by the module system.
 
-## 6. Dùng module-info.java trong source tree
+## 6. Using `module-info.java` in the Source Tree
 
-Nếu source root có tệp **module-info.java**, launcher sử dụng khai báo module đó để đặt các lớp được biên dịch từ source tree vào một named module. Nếu không có **module-info.java**, các lớp được biên dịch thuộc unnamed module.
+If the source root contains a **module-info.java** file, the launcher uses that module declaration to place classes compiled from the source tree into a named module. If there is no **module-info.java**, compiled classes belong to an unnamed module.
 
-Ví dụ cấu trúc module:
+Example modular structure:
 
 ~~~text
 my-app/
@@ -282,94 +282,93 @@ public class Main {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java --module-path mods src/com/acme/app/Main.java
 ~~~
 
-Trong ví dụ, **src** là source root và **module-info.java** nằm ngay tại thư mục đó. Các source file được biên dịch thuộc module **com.acme.app**. Module **com.acme.logging** là dependency đã biên dịch được tìm trên module path.
+In this example, **src** is the source root and **module-info.java** sits directly in that directory. The compiled source files belong to the **com.acme.app** module. The **com.acme.logging** module is a compiled dependency located on the module path.
 
-Khi source tree có module descriptor:
+When the source tree has a module descriptor:
 
-- Tên module lấy từ khai báo trong **module-info.java**.
-- Các package và lớp nguồn trong source tree thuộc module đó.
-- Các dependency module phải được khai báo bằng **requires** và có mặt trên module path.
-- Quy tắc export/readability của Java Module System vẫn được áp dụng.
+- The module name is taken from the declaration in **module-info.java**.
+- Source packages and classes in the source tree belong to that module.
+- Module dependencies must be declared with **requires** and be present on the module path.
+- Export/readability rules of the Java Module System still apply.
 
-Nếu không cần named module, có thể không tạo **module-info.java**. Khi đó các lớp trong source tree được chạy trong unnamed module.
+If you do not need a named module, you can omit **module-info.java**. In that case, classes in the source tree run in an unnamed module.
 
-## 7. Tham số dòng lệnh và tùy chọn source version
+## 7. Command-Line Arguments and the Source Version Option
 
-Mọi đối số đặt sau tên tệp nguồn được chuyển đến phương thức **main**:
+Any arguments placed after the source file name are passed to the **main** method:
 
 ~~~shell
 java src/com/acme/app/Main.java "Nguyễn An"
 ~~~
 
-Trong ví dụ này, chuỗi **Nguyễn An** là phần tử đầu tiên của **args**.
+In this example, the string **Nguyễn An** is the first element of **args**.
 
-Có thể dùng tùy chọn **--source N** trước tên tệp để chỉ định phiên bản ngôn ngữ và API Java mà source file được phép sử dụng:
+You can use the **--source N** option before the file name to specify the Java language and API version that the source files are allowed to use:
 
 ~~~shell
 java --source 27 src/com/acme/app/Main.java An
 ~~~
 
-Nếu không chỉ định **--source**, launcher dùng phiên bản source mặc định tương ứng với JDK đang chạy. Khi chỉ định **--source N**, compiler áp dụng tương đương một **--release N** cho source file, tức vừa giới hạn cú pháp ngôn ngữ vừa giới hạn API Java SE được phép dùng.
+If **--source** is not specified, the launcher uses the default source version corresponding to the running JDK. When **--source N** is specified, the compiler effectively applies **--release N** to the source files, limiting both language syntax and the Java SE APIs allowed.
 
-Các giá trị **N** được hỗ trợ thay đổi theo từng JDK. Chỉ chọn phiên bản được launcher/compiler của JDK đang cài đặt hỗ trợ; không giả định mọi phiên bản Java cũ đều luôn được chấp nhận.
+Supported **N** values vary by JDK. Choose only a version supported by the launcher/compiler of the currently installed JDK; do not assume every older Java version is always accepted.
 
-Các tùy chọn JVM/compiler environment phải đặt trước source file:
+JVM/compiler environment options must be placed before the source file:
 
 ~~~shell
 java --class-path "lib/*" --source 27 src/com/acme/app/Main.java An
 ~~~
 
-Các đối số sau source file là tham số chương trình, không còn là tùy chọn launcher. Nếu cần danh sách đối số dài, launcher cũng hỗ trợ argument file theo cú pháp **@file**.
+Arguments after the source file are program arguments, no longer launcher options. If a long argument list is needed, the launcher also supports argument files using the **@file** syntax.
 
-## 8. Giới hạn của source-file mode
+## 8. Limitations of Source-File Mode
 
-Multi-file source launcher phù hợp để chạy nhanh chương trình nhỏ, ví dụ học Java, demo API, script nội bộ hoặc công cụ đơn giản. Nó không thay thế toàn bộ quy trình build của dự án phần mềm.
+The multi-file source launcher is suitable for quickly running small programs, Java learning examples, API demos, internal scripts, or simple tools. It does not replace the full build workflow of a software project.
 
-| Giới hạn | Ý nghĩa khi tổ chức dự án |
+| Limitation | Implication When Organizing a Project |
 |---|---|
-| Source root được suy ra từ package và vị trí file khởi chạy | Không thể kỳ vọng launcher tìm source ở bất kỳ thư mục nào ngoài source tree đã xác định |
-| Tệp nguồn phụ thuộc phải nằm trong source tree | Dependency ngoài cây nguồn cần được biên dịch/đóng gói riêng hoặc đặt trên classpath/module path |
-| Annotation processing bị tắt | Các annotation processor dùng để sinh source hoặc metadata không chạy trong source-file mode |
-| Không truyền được mọi compiler option | Các tùy chọn như **-processor** hoặc **-Werror** không có cơ chế truyền riêng cho compiler qua source-file mode |
-| Lớp được biên dịch trong bộ nhớ | Không có thư mục output .class để đóng gói hoặc triển khai trực tiếp |
-| Có custom class loader | Lớp trên application classpath không thể phụ thuộc ngược vào lớp chỉ có trong source tree đang chạy |
-| Tài nguyên và quy trình build không được quản lý đầy đủ | Copy resource, xử lý generated source, kiểm thử, đóng gói và reproducible build cần công cụ phù hợp |
+| Source root is inferred from the package and launched file location | Cannot expect the launcher to find sources in arbitrary directories outside the determined source tree |
+| Dependent source files must reside in the source tree | Dependencies outside the source tree need to be compiled/packaged separately or placed on the classpath/module path |
+| Annotation processing is disabled | Annotation processors used to generate sources or metadata do not run in source-file mode |
+| Not all compiler options can be passed | Options such as **-processor** or **-Werror** have no mechanism to be passed specifically to the compiler through source-file mode |
+| Classes are compiled in memory | No .class output directory for direct packaging or deployment |
+| Uses a custom class loader | Classes on the application classpath cannot depend back on classes only in the running source tree |
+| Resources and build workflows are not fully managed | Copying resources, handling generated sources, testing, packaging, and reproducible builds require proper tooling |
 
-Nếu dự án sử dụng annotation processor, code generation, nhiều module, resource filtering, unit/integration test, đóng gói JAR hoặc quy trình CI/CD, hãy dùng **javac** cùng Maven hoặc Gradle. Các công cụ build cung cấp cấu hình source set, dependency, compiler options và output rõ ràng hơn.
+If a project uses annotation processors, code generation, multiple modules, resource filtering, unit/integration tests, JAR packaging, or CI/CD workflows, use **javac** with Maven or Gradle. Build tools provide clearer configuration for source sets, dependencies, compiler options, and outputs.
 
-## 9. Các lỗi thường gặp khi tổ chức nhiều source file
+## 9. Common Errors When Organizing Multiple Source Files
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không tìm thấy lớp được import | Source file không nằm dưới source root hoặc package không khớp thư mục | Kiểm tra package declaration và vị trí tệp theo cây thư mục |
-| Chạy được Main nhưng thiếu dependency ngoài | JAR chưa được đặt trên classpath hoặc module path | Thêm **--class-path** hoặc **--module-path** trước source file |
-| Lớp trong JAR không truy cập được package của module khác | Module chưa export package hoặc module ứng dụng chưa requires dependency | Kiểm tra **module-info.java** của các module |
-| Chạy sai lớp chính trong file | Có nhiều top-level class và lớp đầu tiên không phải lớp mong muốn | Đặt lớp entry point đầu tiên trong file khởi chạy |
-| Compiler không chạy annotation processor | Source-file mode tự tắt annotation processing | Chuyển sang quy trình **javac** hoặc build tool |
-| Classpath dependency không thấy kiểu chỉ có trong source tree | Classpath class không thể tham chiếu ngược tới lớp do source launcher nạp | Đưa các lớp cần chia sẻ vào dependency đã biên dịch hoặc tổ chức lại ranh giới module |
-| Báo trùng tên lớp chính | Application classpath đã chứa class cùng tên với lớp đang được khởi chạy | Loại bỏ bản class trùng hoặc dùng classpath phù hợp |
+| Cannot find imported class | Source file is not under the source root or package does not match the directory | Check the package declaration and file location in the directory tree |
+| Main runs but misses external dependency | JAR has not been placed on the classpath or module path | Add **--class-path** or **--module-path** before the source file |
+| Class in JAR cannot access package of another module | Module has not exported the package or application module has not required the dependency | Check **module-info.java** of the modules |
+| Wrong main class runs in the file | There are multiple top-level classes and the first class is not the intended one | Place the entry-point class first in the launched file |
+| Compiler does not run annotation processor | Source-file mode automatically disables annotation processing | Switch to a **javac** or build-tool workflow |
+| Classpath dependency cannot see type only in the source tree | Classpath classes cannot reference back to classes loaded by the source launcher | Move shared classes into a compiled dependency or reorganize module boundaries |
+| Reports duplicate main class name | The application classpath already contains a class with the same name as the launched class | Remove the duplicate class or use an appropriate classpath |
 
-## 10. Quy trình kiểm tra source tree trước khi chạy
+## 10. Checklist for Verifying the Source Tree Before Running
 
-1. **Xác định package của lớp khởi chạy.** Đọc dòng package trong file .java.
-2. **Kiểm tra vị trí file.** Các thư mục cuối của đường dẫn phải khớp package; phần đường dẫn còn lại là source root.
-3. **Liệt kê source dependency.** Tìm các lớp được import hoặc tham chiếu trực tiếp và kiểm tra file tương ứng trong cùng source root.
-4. **Kiểm tra dependency đã biên dịch.** Xác định JAR nào cần classpath và module nào cần module path.
-5. **Kiểm tra module descriptor.** Nếu source root có module-info.java, xác minh requires và module path của dependency.
-6. **Chạy từ đúng đường dẫn.** Đặt các tùy chọn launcher trước source file; đặt đối số ứng dụng sau source file.
-7. **Chuyển sang build tool khi cần.** Nếu cần annotation processing, generated sources, kiểm thử hoặc đóng gói, cấu hình Maven/Gradle và chạy compiler/build pipeline phù hợp.
+1. **Identify the package of the launched class.** Read the package line in the .java file.
+2. **Verify file location.** The trailing directories of the path must match the package; the remaining path prefix is the source root.
+3. **List source dependencies.** Find imported or directly referenced classes and check the corresponding files under the same source root.
+4. **Verify compiled dependencies.** Identify which JARs belong on the classpath and which modules belong on the module path.
+5. **Check the module descriptor.** If the source root contains module-info.java, verify requires and the module path of dependencies.
+6. **Run from the right path.** Place launcher options before the source file; place application arguments after the source file.
+7. **Switch to a build tool when needed.** If annotation processing, generated sources, testing, or packaging are required, configure Maven/Gradle and run the appropriate compiler/build pipeline.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458): đặc tả tính năng được đưa vào JDK 22.
-- [The java Command — Java SE 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html): source-file mode, cách tính source root và quy tắc tìm source dependency tại phiên bản giới thiệu.
-- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): hành vi source-file mode hiện hành, module-info, classloader và tùy chọn launcher.
-- [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): source path, module source path và compiler options khi cần quy trình biên dịch đầy đủ.
-- [Launching a Multi-File Program — dev.java](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/): ví dụ tổ chức package và chạy chương trình nhiều source file.
-
+- [JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458): specification of the feature introduced in JDK 22.
+- [The java Command — Java SE 22](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html): source-file mode, how the source root is calculated, and source dependency lookup rules at the introducing release.
+- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): current source-file mode behavior, module-info, classloader, and launcher options.
+- [The javac Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): source path, module source path, and compiler options when a full compilation workflow is needed.
+- [Launching a Multi-File Program — dev.java](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/): examples of organizing packages and running multi-source-file programs.

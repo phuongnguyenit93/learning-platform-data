@@ -1,69 +1,69 @@
-# Phân biệt reserved, committed và used khi đọc số liệu
+# Distinguishing Reserved, Committed, and Used When Reading Metrics
 
-Metaspace lưu metadata của class trong bộ nhớ native của JVM. Khi theo dõi Metaspace, ba số liệu **reserved**, **committed** và **used** mô tả ba lớp khác nhau của vùng nhớ. Chúng không thể thay thế cho nhau và cũng không đồng nghĩa với RSS hoặc tổng RAM mà tiến trình đang chiếm.
+Metaspace stores class metadata in the JVM's native memory. When monitoring Metaspace, the three metrics **reserved**, **committed**, and **used** describe three different layers of the memory region. They are not interchangeable and are not synonymous with RSS or total RAM occupied by the process.
 
-- **Reserved:** không gian địa chỉ ảo mà JVM dành trước cho Metaspace để có thể mở rộng về sau.
-- **Committed:** phần vùng nhớ đã được JVM commit để allocator có thể sử dụng.
-- **Used:** phần dung lượng trong vùng committed hiện đang được dùng để chứa metadata.
+- **Reserved:** virtual address space the JVM sets aside for Metaspace so it can expand later.
+- **Committed:** portion of memory the JVM has committed so the allocator can use it.
+- **Used:** portion of committed capacity currently used to hold metadata.
 
-Vì vậy, reserved lớn không có nghĩa JVM đang dùng từng ấy RAM vật lý; committed lớn hơn used không tự động là rò rỉ; và used tăng liên tục mới là tín hiệu cần điều tra cùng vòng đời class loader, class unloading và workload.
+Therefore, large reserved memory does not mean the JVM is using that much physical RAM; committed being larger than used is not automatically a leak; and continuously growing used is the signal that warrants investigation alongside class loader lifecycles, class unloading, and workload.
 
-## 1. Metaspace nằm ở đâu?
+## 1. Where Does Metaspace Reside?
 
-Từ Java 8, HotSpot dùng Metaspace trong native memory để lưu class metadata thay cho PermGen. Metaspace tăng trưởng theo nhu cầu và có thể lấy thêm vùng địa chỉ ảo khi cần. Nó không nằm trong Java heap, vì vậy chỉ nhìn `-Xmx` hoặc biểu đồ heap không đủ để đánh giá bộ nhớ metadata.
+Since Java 8, HotSpot uses Metaspace in native memory to store class metadata instead of PermGen. Metaspace grows on demand and can acquire additional virtual address space when needed. It does not reside in the Java heap, so looking only at `-Xmx` or heap charts is insufficient to evaluate metadata memory.
 
-Các class được định nghĩa bởi class loader gắn với metadata và vùng lưu trữ do Metaspace quản lý. Khi class loader không còn được tham chiếu và đủ điều kiện unload, JVM có thể thu hồi metadata tương ứng trong một lần GC có xử lý class unloading.
+Classes defined by a class loader are tied to metadata and storage managed by Metaspace. When a class loader is no longer referenced and becomes eligible to unload, the JVM can reclaim the corresponding metadata during a GC that handles class unloading.
 
-Metaspace có allocator và quản lý chunk riêng. Một phần vùng nhớ đã commit có thể chưa chứa metadata hữu ích của ứng dụng tại thời điểm quan sát; nó có thể là phần trống trong chunk đã cấp phát hoặc không gian được giữ để tái sử dụng.
+Metaspace has its own allocator and chunk management. Part of committed memory may not hold useful application metadata at the moment of observation; it may be free space inside allocated chunks or space retained for reuse.
 
-## 2. Reserved: vùng địa chỉ ảo được dành trước
+## 2. Reserved: Virtual Address Space Set Aside
 
-Reserved biểu thị không gian địa chỉ ảo mà JVM đã đặt chỗ cho một vùng nhớ. Đây là cam kết về phạm vi địa chỉ có thể dùng, chưa phải bằng chứng rằng toàn bộ vùng đó đã được commit hoặc đã chiếm RAM vật lý.
+Reserved represents the virtual address space the JVM has set aside for a memory region. It is a reservation of an address range that can be used, not proof that the entire range has been committed or is occupying physical RAM.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Trạng thái | Dung lượng |
+| State | Capacity |
 | --- | ---: |
 | Reserved | 512 MiB |
 | Committed | 64 MiB |
 | Used | 42 MiB |
 
-Trong ví dụ, JVM dành 512 MiB không gian địa chỉ cho vùng Metaspace, nhưng mới commit 64 MiB và đang dùng 42 MiB metadata. Không thể kết luận tiến trình đã tiêu thụ 512 MiB RAM chỉ từ số reserved.
+In the example, the JVM reserves 512 MiB of address space for Metaspace, yet has only committed 64 MiB and is using 42 MiB of metadata. You cannot conclude the process has consumed 512 MiB of RAM from the reserved figure alone.
 
-Reserved có thể lớn do cách JVM chuẩn bị không gian để tăng trưởng, do cấu hình class space hoặc do cách triển khai của JVM và nền tảng. Hãy so sánh số liệu trên cùng JDK, cùng cấu hình và cùng môi trường thay vì đánh giá một con số riêng lẻ.
+Reserved can be large due to how the JVM prepares space for growth, class space configuration, or JVM and platform implementation details. Compare metrics on the same JDK, configuration, and environment rather than judging an isolated number.
 
-## 3. Committed: phần vùng nhớ JVM đã commit
+## 3. Committed: Memory Region Committed by the JVM
 
-Committed là dung lượng JVM đã commit để Metaspace allocator có thể dùng. Nó thường bao gồm cả metadata đang sử dụng và phần dung lượng trống còn lại bên trong các chunk đã commit.
+Committed is the amount of memory the JVM has committed for the Metaspace allocator to use. It typically includes both metadata currently in use and remaining free space inside committed chunks.
 
-Trong ví dụ trên:
+In the example above:
 
-- 64 MiB đã được commit.
-- 42 MiB đang được dùng.
-- Khoảng 22 MiB còn lại là khoảng cách giữa committed và used ở phạm vi số liệu minh họa.
+- 64 MiB has been committed.
+- 42 MiB is currently in use.
+- The remaining roughly 22 MiB is the gap between committed and used in the illustrative metrics.
 
-Khoảng cách này không mặc định là lãng phí hoặc rò rỉ. JVM có thể giữ các chunk đã commit để phục vụ những lần nạp class tiếp theo, tránh phải liên tục commit/uncommit vùng nhớ. Sau class unloading, used có thể giảm trong khi committed chưa giảm ngay.
+This gap is not by default waste or a leak. The JVM may keep committed chunks to serve subsequent class loads, avoiding repeated commit/uncommit operations. After class unloading, used may drop while committed does not drop immediately.
 
-Committed cũng không đồng nghĩa với resident set size (RSS). Trang nhớ đã commit có thể chưa được chạm đến và chưa hiện diện đầy đủ trong RAM vật lý. RSS là số đo ở cấp tiến trình/hệ điều hành, có phạm vi rộng hơn và bao gồm nhiều vùng nhớ khác ngoài Metaspace.
+Committed is also not synonymous with resident set size (RSS). Committed memory pages might not yet be touched and may not be fully present in physical RAM. RSS is a process/OS-level measurement with a broader scope that includes many other memory regions outside Metaspace.
 
-## 4. Used: metadata đang chiếm dụng
+## 4. Used: Metadata Currently Occupying Space
 
-Used biểu thị lượng Metaspace hiện được allocator xem là đã sử dụng cho metadata. Đây thường là số cần theo dõi khi muốn biết lượng metadata đang sống tăng hay giảm.
+Used represents the amount of Metaspace currently considered by the allocator to be in use for metadata. This is usually the number to watch when you want to know whether live metadata is growing or shrinking.
 
-Used có thể tăng khi:
+Used can grow when:
 
-- Ứng dụng nạp thêm class hoặc tạo thêm class loader.
-- Framework sinh class động, proxy hoặc bytecode trong runtime.
-- Ứng dụng triển khai plugin, hot reload hoặc nhiều deployment trong cùng JVM.
-- Class loader cũ vẫn còn được tham chiếu nên class do nó định nghĩa chưa thể unload.
+- The application loads more classes or creates more class loaders.
+- Frameworks generate dynamic classes, proxies, or bytecode at runtime.
+- The application deploys plugins, performs hot reloads, or runs multiple deployments in the same JVM.
+- Old class loaders remain referenced, so the classes they defined cannot unload yet.
 
-Used có thể giảm sau một GC có class unloading nếu class loader và các class tương ứng đã không còn được giữ sống. Việc giảm used phụ thuộc vào khả năng thu hồi metadata; chỉ gọi `System.gc()` không bảo đảm class loader sẽ unload.
+Used can drop after a GC with class unloading if the corresponding class loaders and classes are no longer kept alive. Decreasing used depends on metadata reclamation eligibility; simply calling `System.gc()` does not guarantee class loaders will unload.
 
-Nếu used tăng theo từng chu kỳ deploy hoặc reload và không giảm sau các lần GC phù hợp, hãy điều tra class loader retention, thread context class loader, static reference, ThreadLocal, listener, cache, MBean và các object giữ class loader.
+If used climbs across deploy or reload cycles and does not drop after appropriate GCs, investigate class loader retention, thread context class loaders, static references, ThreadLocals, listeners, caches, MBeans, and objects holding class loaders.
 
-## 5. Quan hệ giữa ba số liệu
+## 5. Relationship Between the Three Metrics
 
-Với cùng một phạm vi đo và cùng thời điểm, có thể hình dung:
+Within the same measurement scope and at the same timestamp, you can picture:
 
 ```text
 Reserved
@@ -72,35 +72,35 @@ Reserved
     └── Committed but currently unused
 ```
 
-Thông thường, trong cùng một phạm vi đo:
+Typically, within the same measurement scope:
 
 `Used <= Committed <= Reserved`
 
-Đây là mô hình giải thích ở cấp vùng Metaspace; khi đọc báo cáo thực tế, cần so sánh đúng cùng category và cùng cách tính. Một số công cụ hiển thị riêng Metaspace metadata và Compressed Class Space, hoặc tổng hợp theo category khác nhau. Không lấy số ở hai phạm vi khác nhau rồi áp dụng bất đẳng thức như thể chúng là cùng một pool.
+This is an explanatory model at the Metaspace region level; when reading actual reports, compare the exact same category and calculation method. Some tools display Metaspace metadata and Compressed Class Space separately, or aggregate under different categories. Do not take numbers from two different scopes and apply the inequality as if they were the same pool.
 
-Các phép trừ giúp đặt câu hỏi:
+The differences prompt useful questions:
 
-- `Reserved - Committed`: bao nhiêu không gian đã dành nhưng chưa commit?
-- `Committed - Used`: bao nhiêu dung lượng đã commit nhưng hiện chưa được dùng cho metadata?
+- `Reserved - Committed`: how much space is reserved but not yet committed?
+- `Committed - Used`: how much capacity is committed but not currently used for metadata?
 
-Hai khoảng chênh lệch này mô tả trạng thái allocator, không tự đưa ra kết luận về rò rỉ hoặc áp lực RAM.
+These two gaps describe allocator state; they do not by themselves establish a leak or RAM pressure.
 
-## 6. JMX `MemoryUsage`: đọc used, committed và max
+## 6. JMX `MemoryUsage`: Reading used, committed, and max
 
-Java Management API cung cấp `MemoryPoolMXBean` và `MemoryUsage`. Với HotSpot, pool thường có tên `Metaspace`; khi compressed class pointers được dùng, có thể thấy pool riêng `Compressed Class Space`.
+The Java Management API provides `MemoryPoolMXBean` and `MemoryUsage`. On HotSpot, the pool is typically named `Metaspace`; when compressed class pointers are used, a separate `Compressed Class Space` pool may appear.
 
-`MemoryUsage` cung cấp:
+`MemoryUsage` provides:
 
-| Getter | Ý nghĩa |
+| Getter | Meaning |
 | --- | --- |
-| `getUsed()` | Dung lượng hiện được dùng. |
-| `getCommitted()` | Dung lượng đã commit. |
-| `getMax()` | Giới hạn tối đa nếu xác định được; `-1` nghĩa là không xác định. |
-| `getInit()` | Giá trị khởi tạo nếu xác định được; `-1` nghĩa là không xác định. |
+| `getUsed()` | Amount of memory currently used. |
+| `getCommitted()` | Amount of memory committed. |
+| `getMax()` | Maximum limit if determinable; `-1` means undefined. |
+| `getInit()` | Initial value if determinable; `-1` means undefined. |
 
-Đối tượng `MemoryUsage` không có trường `reserved`. Vì thế, JMX `MemoryPoolMXBean` phù hợp để đọc used/committed/max, nhưng không đủ để lấy cả ba số reserved/committed/used từ một API duy nhất.
+The `MemoryUsage` object has no `reserved` field. Thus, JMX `MemoryPoolMXBean` is suitable for reading used/committed/max, but insufficient to retrieve all three reserved/committed/used values from a single API.
 
-Ví dụ liệt kê các pool non-heap và in số liệu:
+Example listing non-heap pools and printing metrics:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -145,172 +145,172 @@ class MetaspaceUsage {
 }
 ```
 
-Tên pool và cách JVM chia pool là chi tiết triển khai; code trên lọc theo tên thường gặp của HotSpot. Khi hỗ trợ nhiều JVM vendor, hãy in toàn bộ pool non-heap và xác định pool phù hợp theo tài liệu của JVM đó.
+Pool names and how a JVM splits pools are implementation details; the code above filters by names commonly used in HotSpot. When supporting multiple JVM vendors, print all non-heap pools and identify the right pools from that JVM's documentation.
 
-`MemoryMXBean.getNonHeapMemoryUsage()` trả số liệu tổng non-heap, có thể bao gồm Metaspace, Compressed Class Space, Code Cache và các vùng non-heap khác. Không dùng tổng non-heap làm số Metaspace riêng.
+`MemoryMXBean.getNonHeapMemoryUsage()` returns total non-heap metrics, which may include Metaspace, Compressed Class Space, Code Cache, and other non-heap regions. Do not use total non-heap as a standalone Metaspace figure.
 
-## 7. Reserved và committed qua Native Memory Tracking
+## 7. Reserved and Committed via Native Memory Tracking
 
-Native Memory Tracking (NMT) của HotSpot theo dõi bộ nhớ native do JVM quản lý. NMT có thể báo cáo reserved và committed theo category, hữu ích để nhìn Metaspace cùng các vùng native khác.
+HotSpot's Native Memory Tracking (NMT) tracks native memory managed by the JVM. NMT can report reserved and committed by category, which is helpful for viewing Metaspace alongside other native areas.
 
-Phải bật NMT khi khởi động JVM; không thể bật đầy đủ hồi tố cho một tiến trình đã chạy:
+NMT must be enabled at JVM startup; it cannot be fully enabled retroactively on an already-running process:
 
 ```text
 -XX:NativeMemoryTracking=summary
 ```
 
-Hoặc dùng mức chi tiết hơn khi cần chẩn đoán:
+Or use the more detailed level when diagnosing:
 
 ```text
 -XX:NativeMemoryTracking=detail
 ```
 
-NMT có overhead về bộ nhớ và CPU, đặc biệt ở mức `detail`. Chỉ bật mức cần thiết trong môi trường chẩn đoán hoặc kiểm thử đã đánh giá overhead.
+NMT has memory and CPU overhead, especially at the `detail` level. Enable only the necessary level in diagnostic or test environments where overhead has been evaluated.
 
-Sau khi JVM chạy, lấy PID và xem summary:
+Once the JVM is running, obtain the PID and view the summary:
 
 ```powershell
 jcmd <pid> VM.native_memory summary scale=MB
 ```
 
-Để so sánh thay đổi theo thời gian:
+To compare changes over time:
 
 ```powershell
 jcmd <pid> VM.native_memory baseline
 ```
 
-Chờ workload hoặc một chu kỳ deploy/reload, sau đó:
+Wait for a workload or a deploy/reload cycle, then run:
 
 ```powershell
 jcmd <pid> VM.native_memory summary.diff scale=MB
 ```
 
-NMT thường trình bày `reserved` và `committed` theo category như `Class`, `Metaspace` hoặc `Compressed Class Space`, tùy phiên bản và cách JVM báo cáo. Đối chiếu category và phần con tương ứng; không cộng cả parent lẫn child vì có thể đếm trùng.
+NMT typically presents `reserved` and `committed` by categories such as `Class`, `Metaspace`, or `Compressed Class Space`, depending on the version and how the JVM reports. Cross-check categories and their corresponding subcategories; do not sum both parent and child because that can double-count.
 
-NMT summary không nhất thiết cung cấp cùng định nghĩa `used` như JMX `MemoryUsage`. Có thể dùng lệnh chẩn đoán Metaspace của HotSpot để xem thống kê allocator chi tiết hơn:
+NMT summary does not necessarily provide the same `used` definition as JMX `MemoryUsage`. You can use HotSpot's Metaspace diagnostic command for more detailed allocator statistics:
 
 ```powershell
 jcmd <pid> VM.metaspace
 ```
 
-Danh sách lệnh và tham số chẩn đoán có thể thay đổi theo JDK vendor/build. Kiểm tra lệnh được hỗ trợ trên JVM đang chạy bằng:
+Available diagnostic commands and parameters may vary by JDK vendor/build. Check supported commands on the running JVM with:
 
 ```powershell
 jcmd <pid> help
 ```
 
-## 8. Đọc số liệu từ một tình huống thực tế
+## 8. Reading Metrics from a Realistic Scenario
 
-Giả sử dashboard hiển thị:
+Suppose a dashboard shows:
 
-| Thời điểm | Reserved | Committed | Used |
+| Timestamp | Reserved | Committed | Used |
 | --- | ---: | ---: | ---: |
-| Sau startup | 512 MiB | 48 MiB | 31 MiB |
-| Sau warm-up | 512 MiB | 64 MiB | 46 MiB |
-| Sau deploy plugin | 512 MiB | 96 MiB | 78 MiB |
-| Sau class unloading | 512 MiB | 96 MiB | 49 MiB |
+| After startup | 512 MiB | 48 MiB | 31 MiB |
+| After warm-up | 512 MiB | 64 MiB | 46 MiB |
+| After plugin deploy | 512 MiB | 96 MiB | 78 MiB |
+| After class unloading | 512 MiB | 96 MiB | 49 MiB |
 
-Có thể diễn giải:
+This can be interpreted as:
 
-1. Reserved không đổi: vùng địa chỉ ảo dành cho Metaspace vẫn giữ nguyên.
-2. Committed tăng: JVM đã commit thêm chunk để đáp ứng việc nạp metadata.
-3. Used tăng sau deploy: plugin có thể đã nạp thêm class.
-4. Used giảm sau class unloading: một phần metadata đã được thu hồi.
-5. Committed vẫn ở 96 MiB: JVM đang giữ vùng đã commit để có thể tái sử dụng; điều đó không tự chứng minh có leak.
+1. Reserved is unchanged: the virtual address space set aside for Metaspace remains the same.
+2. Committed increased: the JVM committed more chunks to satisfy metadata loading.
+3. Used increased after deploy: the plugin likely loaded additional classes.
+4. Used decreased after class unloading: part of the metadata was reclaimed.
+5. Committed remains at 96 MiB: the JVM is holding committed regions for potential reuse; that alone does not prove a leak.
 
-Nếu các lần deploy tiếp theo làm used tăng mãi và không giảm, cần kiểm tra class loader cũ có còn được giữ bởi thread, cache hoặc static reference không. Nếu used ổn định nhưng committed cao hơn, đó có thể chỉ là phần chunk được giữ để tái sử dụng.
+If subsequent deploys make used grow continuously without dropping, check whether old class loaders are still held by threads, caches, or static references. If used stabilizes while committed stays higher, that may simply be chunks retained for reuse.
 
-## 9. Đừng nhầm Metaspace với toàn bộ non-heap hoặc RAM tiến trình
+## 9. Do Not Confuse Metaspace with All Non-Heap or Process RAM
 
-JVM quản lý nhiều vùng native/non-heap:
+The JVM manages multiple native/non-heap regions:
 
-- Metaspace chứa class metadata.
-- Compressed Class Space là vùng dành cho compressed class pointers trong cấu hình HotSpot phù hợp.
-- Code Cache chứa mã máy do JIT compiler tạo.
-- Thread stacks, direct buffers, GC structures và các native allocation khác cũng tiêu thụ native memory.
+- Metaspace stores class metadata.
+- Compressed Class Space is a region dedicated to compressed class pointers in eligible HotSpot configurations.
+- Code Cache holds machine code generated by the JIT compiler.
+- Thread stacks, direct buffers, GC structures, and other native allocations also consume native memory.
 
-Do đó:
+Therefore:
 
-- Heap used thấp không có nghĩa tổng bộ nhớ JVM thấp.
-- Non-heap used cao không đồng nghĩa Metaspace used cao.
-- Metaspace committed không phải RSS.
-- RSS không thể được suy ra bằng cách cộng riêng Metaspace used và heap used.
+- Low heap used does not mean total JVM memory is low.
+- High non-heap used does not mean Metaspace used is high.
+- Metaspace committed is not RSS.
+- RSS cannot be derived by adding Metaspace used and heap used alone.
 
-Khi điều tra tổng RAM tiến trình, kết hợp NMT, OS process metrics và JMX heap/non-heap. Đảm bảo các nguồn đo cùng thời điểm và hiểu phạm vi từng metric.
+When investigating total process RAM, combine NMT, OS process metrics, and JMX heap/non-heap metrics. Ensure sources are measured at the same time and understand each metric's scope.
 
-## 10. `MaxMetaspaceSize` và `MetaspaceSize` tác động thế nào?
+## 10. How Do `MaxMetaspaceSize` and `MetaspaceSize` Take Effect?
 
-Hai flag có tên gần nhau nhưng vai trò khác nhau:
+The two flags have similar names but different roles:
 
-| Flag | Vai trò |
+| Flag | Role |
 | --- | --- |
-| `-XX:MaxMetaspaceSize` | Giới hạn trên cho dung lượng Metaspace mà JVM có thể sử dụng; nếu metadata không thể cấp phát trong giới hạn, ứng dụng có thể gặp `OutOfMemoryError: Metaspace`. |
-| `-XX:MetaspaceSize` | Ngưỡng ban đầu liên quan tới việc kích hoạt GC để thu hồi class metadata; JVM có thể điều chỉnh ngưỡng này theo hành vi runtime. Đây không phải giới hạn tối đa. |
+| `-XX:MaxMetaspaceSize` | Upper limit for the amount of Metaspace the JVM can use; if metadata cannot be allocated within the limit, the application may encounter `OutOfMemoryError: Metaspace`. |
+| `-XX:MetaspaceSize` | Initial threshold related to triggering GC to reclaim class metadata; the JVM can adjust this threshold based on runtime behavior. It is not the maximum limit. |
 
-Không diễn giải `MetaspaceSize` là lượng RAM khởi tạo được cấp phát hoặc là hard cap. Cũng không xem `MaxMetaspaceSize` là kích thước reserved virtual address space.
+Do not interpret `MetaspaceSize` as the initial allocated RAM or as a hard cap. Nor should you treat `MaxMetaspaceSize` as the reserved virtual address space size.
 
-Chỉ đặt `MaxMetaspaceSize` sau khi đo workload, tốc độ nạp class và mức tăng trưởng theo thời gian. Giới hạn quá thấp có thể làm GC metadata diễn ra thường xuyên hoặc gây lỗi cấp phát khi ứng dụng cần thêm class. Trước khi tăng cap, xác định used tăng do workload bình thường, class generation hay class loader bị giữ sống.
+Only set `MaxMetaspaceSize` after measuring workload, class loading rate, and growth over time. Too low a limit can trigger frequent metadata GCs or cause allocation failures when the application needs more classes. Before raising the cap, determine whether used grew due to normal workload, class generation, or retained class loaders.
 
-## 11. Class unloading và dấu hiệu class loader leak
+## 11. Class Unloading and Signs of a Class Loader Leak
 
-Metaspace thường tăng khi class được nạp. Việc class loader không còn được dùng là điều kiện quan trọng để metadata của các class do nó định nghĩa có thể được thu hồi.
+Metaspace normally increases when classes are loaded. A class loader no longer being used is an important condition for metadata of the classes it defined to be reclaimable.
 
-Các dấu hiệu cần điều tra:
+Signs to investigate:
 
-- Used tăng theo mỗi lần redeploy hoặc reload plugin.
-- Số class loader tăng dần qua các chu kỳ.
-- Sau GC có class unloading, used không giảm như dự kiến.
-- Heap dump cho thấy class loader cũ còn reachable từ static collection, thread, ThreadLocal, executor, MBean hoặc cache.
-- Framework tạo proxy/class động nhưng không giải phóng cache hoặc class loader tương ứng.
+- Used grows with each redeploy or plugin reload.
+- Class loader count climbs steadily across cycles.
+- After GC with class unloading, used does not drop as expected.
+- Heap dumps show old class loaders still reachable from static collections, threads, ThreadLocals, executors, MBeans, or caches.
+- Frameworks generate dynamic proxies/classes without releasing the corresponding caches or class loaders.
 
-Có thể dùng các công cụ chẩn đoán HotSpot như:
+You can use HotSpot diagnostic tools such as:
 
 ```powershell
 jcmd <pid> VM.classloader_stats
 jcmd <pid> VM.metaspace
 ```
 
-Kết hợp log class loading/unloading, JFR và heap dump khi cần tìm đường tham chiếu giữ class loader. Không kết luận class loader leak chỉ vì committed chưa giảm; theo dõi used và số class loader qua nhiều chu kỳ mới có ý nghĩa hơn.
+Combine class loading/unloading logs, JFR, and heap dumps when you need to find reference paths retaining class loaders. Do not conclude a class loader leak merely because committed has not dropped; tracking used and class loader count across multiple cycles is far more meaningful.
 
-## 12. Quy trình đọc số liệu có hệ thống
+## 12. Systematic Workflow for Reading Metrics
 
-1. **Xác định metric:** dashboard đang hiển thị Metaspace used, committed, reserved, non-heap hay RSS?
-2. **Xác định nguồn:** JMX, NMT, `jcmd VM.metaspace` hay OS monitor?
-3. **Xác định phạm vi:** Metaspace, Compressed Class Space, category `Class` hay tổng native memory?
-4. **So sánh theo thời gian:** lấy baseline sau startup/warm-up rồi đo sau workload, deploy và class unloading.
-5. **Đối chiếu used với committed:** used tăng cho thấy metadata sống tăng; committed tăng mà used ổn định có thể là allocator mở rộng hoặc giữ chunk để tái sử dụng.
-6. **Đối chiếu reserved:** reserved lớn một mình không chứng minh RAM bị chiếm hoặc leak.
-7. **Kiểm tra class loader:** nếu used tăng kéo dài, xem số loader, class generation và các tham chiếu giữ loader.
-8. **Đo cả process memory:** nếu RSS tăng nhưng Metaspace used ổn định, điều tra direct buffer, thread stack, code cache, GC và native library.
+1. **Identify the metric:** is the dashboard showing Metaspace used, committed, reserved, non-heap, or RSS?
+2. **Identify the source:** JMX, NMT, `jcmd VM.metaspace`, or an OS monitor?
+3. **Identify the scope:** Metaspace, Compressed Class Space, the `Class` category, or total native memory?
+4. **Compare over time:** take a baseline after startup/warm-up and measure after workloads, deploys, and class unloading.
+5. **Cross-check used against committed:** rising used indicates growing live metadata; rising committed while used is stable may mean the allocator is expanding or keeping chunks for reuse.
+6. **Cross-check reserved:** large reserved alone does not prove RAM consumption or a leak.
+7. **Inspect class loaders:** if used climbs persistently, examine loader count, class generation, and references holding loaders.
+8. **Measure whole process memory:** if RSS climbs while Metaspace used is stable, investigate direct buffers, thread stacks, code cache, GC, and native libraries.
 
-## 13. Những lỗi diễn giải thường gặp
+## 13. Common Interpretation Mistakes
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misinterpretation | Accurate Understanding |
 | --- | --- |
-| Reserved 1 GiB nghĩa là JVM đã chiếm 1 GiB RAM. | Reserved là không gian địa chỉ ảo đã dành; chưa đồng nghĩa committed hoặc resident. |
-| Committed luôn bằng RAM vật lý đang resident. | Committed là dung lượng JVM đã commit; RSS là số đo khác ở cấp hệ điều hành. |
-| Committed lớn hơn used là memory leak. | Phần chênh lệch có thể là chunk trống được giữ để tái sử dụng. |
-| Used giảm thì committed phải giảm ngay. | JVM có thể giữ committed chunks sau class unloading. |
-| JMX `MemoryUsage` có thể trả reserved. | `MemoryUsage` cung cấp init, used, committed và max; không có reserved. |
-| `MemoryMXBean.getNonHeapMemoryUsage()` chính là Metaspace. | Non-heap gồm nhiều pool, không chỉ Metaspace. |
-| `MetaspaceSize` là hard cap. | `MaxMetaspaceSize` mới là giới hạn tối đa; `MetaspaceSize` là ngưỡng GC ban đầu có thể điều chỉnh. |
-| RSS tăng chắc chắn do Metaspace. | RSS còn chịu ảnh hưởng của heap, direct memory, thread stacks, code cache và native allocations khác. |
+| Reserved 1 GiB means the JVM occupies 1 GiB of RAM. | Reserved is virtual address space set aside; it does not mean committed or resident. |
+| Committed always equals resident physical RAM. | Committed is the amount the JVM committed; RSS is a separate OS-level measurement. |
+| Committed greater than used is a memory leak. | The difference may be empty chunks retained for reuse. |
+| If used drops, committed must drop immediately. | The JVM may keep committed chunks after class unloading. |
+| JMX `MemoryUsage` can return reserved. | `MemoryUsage` provides init, used, committed, and max; it has no reserved. |
+| `MemoryMXBean.getNonHeapMemoryUsage()` is Metaspace itself. | Non-heap includes multiple pools, not just Metaspace. |
+| `MetaspaceSize` is a hard cap. | `MaxMetaspaceSize` is the maximum limit; `MetaspaceSize` is an adjustable initial GC threshold. |
+| Growing RSS is definitely caused by Metaspace. | RSS is also affected by heap, direct memory, thread stacks, code cache, and other native allocations. |
 
-## 14. Những điểm cần nhớ
+## 14. Key Points to Remember
 
-- Reserved là vùng địa chỉ ảo đã dành; không phải RAM đã sử dụng.
-- Committed là phần JVM đã commit để allocator dùng; không đồng nghĩa RSS.
-- Used là metadata đang được dùng và là chỉ số quan trọng để theo dõi tăng trưởng class metadata.
-- JMX `MemoryUsage` cho used/committed/max, không có reserved.
-- NMT và `jcmd VM.native_memory` giúp xem reserved/committed theo category; `jcmd VM.metaspace` cung cấp góc nhìn allocator của HotSpot.
-- Committed có thể giữ ở mức cao sau khi used giảm vì JVM tái sử dụng chunk.
-- Theo dõi class loader và class unloading khi used tăng liên tục qua các chu kỳ.
-- `MaxMetaspaceSize` là giới hạn; `MetaspaceSize` là ngưỡng GC ban đầu, không phải hard cap.
-- Đọc metric cùng phạm vi, cùng thời điểm và kết hợp JMX, NMT cùng số liệu hệ điều hành.
+- Reserved is virtual address space set aside; it is not RAM in use.
+- Committed is the portion the JVM has committed for allocator use; it is not synonymous with RSS.
+- Used is metadata currently in use and is the primary metric for tracking class metadata growth.
+- JMX `MemoryUsage` provides used/committed/max, not reserved.
+- NMT and `jcmd VM.native_memory` help inspect reserved/committed by category; `jcmd VM.metaspace` provides HotSpot's allocator perspective.
+- Committed can remain high after used drops because the JVM reuses chunks.
+- Monitor class loaders and class unloading when used grows continuously across cycles.
+- `MaxMetaspaceSize` is the cap; `MetaspaceSize` is the initial GC threshold, not a hard cap.
+- Read metrics within the same scope, at the same timestamp, and combine JMX, NMT, and OS metrics.
 
-Khi đọc Metaspace, hãy bắt đầu bằng câu hỏi số liệu đang mô tả không gian địa chỉ, dung lượng JVM đã commit hay metadata đang sống. Chỉ sau khi phân biệt ba lớp đó mới đánh giá được tăng trưởng bình thường, phần chunk được giữ để tái sử dụng hay dấu hiệu class loader retention cần điều tra.
+When reading Metaspace, start by asking whether a metric describes address space, capacity committed by the JVM, or live metadata. Only after separating those three layers can you distinguish normal growth, chunks retained for reuse, or signs of class loader retention that require investigation.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 122: Remove the Permanent Generation](https://openjdk.org/jeps/122)
 - [MemoryUsage – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.management/java/lang/management/MemoryUsage.html)

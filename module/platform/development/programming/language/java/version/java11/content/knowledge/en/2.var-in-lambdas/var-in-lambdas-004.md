@@ -1,28 +1,28 @@
-# Gắn annotation vào tham số được suy luận trong lambda (`var`, Java 11+)
+# Attaching Annotations to Inferred Parameters in Lambdas (`var`, Java 11+)
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Lambda Java thường để trình biên dịch suy luận kiểu tham số từ **functional interface** đích:
+Java lambdas often let the compiler infer parameter types from the target **functional interface**:
 
 ```java
 Function<String, Integer> length = text -> text.length();
 ```
 
-Ở đây `text` có kiểu `String`, dù không viết `String` bên cạnh tên biến. Nhưng cú pháp tham số rút gọn `text -> ...` hoặc `(text) -> ...` **không cho phép gắn annotation trực tiếp lên khai báo tham số**. Nếu cần annotation, trước Java 11 phải ghi kiểu tường minh, chẳng hạn `(@InputHint String text) -> ...`.
+Here `text` has type `String`, even though `String` is not written next to the variable name. However, the shorthand parameter syntax `text -> ...` or `(text) -> ...` **does not allow attaching annotations directly to the parameter declaration**. If an annotation was needed before Java 11, an explicit type had to be written, such as `(@InputHint String text) -> ...`.
 
-Từ **Java 11**, JEP 323 cho phép dùng `var` trong danh sách tham số lambda để **vẫn suy luận kiểu** mà có chỗ viết annotation hoặc modifier `final`:
+Starting from **Java 11**, JEP 323 allows using `var` in the lambda parameter list to **still infer the type** while having a place to write annotations or the `final` modifier:
 
 ```java
 Function<String, Integer> length = (@InputHint var text) -> text.length();
 ```
 
-`@InputHint` là annotation ví dụ được định nghĩa ở phần chương trình hoàn chỉnh bên dưới. Cú pháp `var` này tiếp tục được hỗ trợ trên các phiên bản Java hiện đại.
+`@InputHint` is an example annotation defined in the complete program section below. This `var` syntax continues to be supported in modern Java versions.
 
-## 2. `var` suy luận kiểu như thế nào?
+## 2. How Does `var` Infer Types?
 
-Trong `Function<String, Integer>`, phương thức trừu tượng có dạng `Integer apply(String value)`. Vì vậy, với `(@InputHint var text) -> text.length()`, trình biên dịch suy ra tham số `text` có kiểu **`String`** từ functional interface đích. Annotation không tham gia chọn kiểu, không biến tham số thành kiểu động và không làm mất kiểm tra kiểu khi biên dịch.
+In `Function<String, Integer>`, the abstract method has the form `Integer apply(String value)`. Therefore, for `(@InputHint var text) -> text.length()`, the compiler infers that the `text` parameter has type **`String`** from the target functional interface. The annotation does not participate in type selection, does not make the parameter dynamically typed, and does not disable compile-time type checking.
 
-Ba dạng sau có cùng kiểu tham số khi đích là `Function<String, Integer>`:
+The following three forms have the same parameter type when the target is `Function<String, Integer>`:
 
 ```java
 Function<String, Integer> a = text -> text.length();
@@ -30,15 +30,15 @@ Function<String, Integer> b = (String text) -> text.length();
 Function<String, Integer> c = (var text) -> text.length();
 ```
 
-- `a`: tham số rút gọn, kiểu được suy luận.
-- `b`: khai báo kiểu `String` tường minh.
-- `c`: kiểu vẫn được suy luận, nhưng dùng dạng khai báo đầy đủ để có thể gắn annotation hoặc `final`.
+- `a`: shorthand parameter, type inferred.
+- `b`: explicit `String` type declaration.
+- `c`: type still inferred, but using the full declaration form so annotations or `final` can be attached.
 
-**Điểm mấu chốt:** `var` ở tham số lambda **không** lấy kiểu từ biểu thức khởi tạo của biến như `var` trong khai báo biến cục bộ thông thường. Nó dựa vào kiểu đích của lambda: `Function`, `Predicate`, `BiFunction`, một functional interface tự định nghĩa, v.v. Vì lambda cần kiểu đích, `var fn = (var x) -> x;` không hợp lệ.
+**Key point:** `var` on a lambda parameter does **not** take its type from a variable's initializer expression like `var` in a normal local variable declaration. It relies on the lambda's target type: `Function`, `Predicate`, `BiFunction`, a custom functional interface, etc. Because a lambda needs a target type, `var fn = (var x) -> x;` is invalid.
 
-## 3. Ví dụ Java 11+ chạy độc lập
+## 3. Standalone Runnable Java 11+ Example
 
-Tạo tệp **`LambdaVarAnnotationDemo.java`**:
+Create the file **`LambdaVarAnnotationDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -71,14 +71,14 @@ public class LambdaVarAnnotationDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp bằng JDK 11 trở lên (ví dụ JDK 17/21):
+Compile and run from the directory containing the file using JDK 11 or later (e.g., JDK 17/21):
 
 ```bash
 javac LambdaVarAnnotationDemo.java
 java LambdaVarAnnotationDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 JAVA 11
@@ -86,130 +86,130 @@ JAVA 11
 6
 ```
 
-Giải thích:
+Explanation:
 
-1. `@Target(ElementType.PARAMETER)` khai báo `@InputHint` được phép gắn vào **khai báo tham số**; `@Retention(RetentionPolicy.SOURCE)` xác định annotation dùng ở mức mã nguồn.
-2. `clean` nhận `String` nên `text.strip()` hợp lệ; `strip()` có từ Java 11, bỏ khoảng trắng hai đầu chuỗi.
-3. `plus` dùng hai tham số `var`: `left` và `right` đều được suy luận là `Integer` từ `BiFunction<Integer, Integer, Integer>`. Biểu thức cộng áp dụng unboxing, cho kết quả `12`.
-4. `count` minh họa modifier `final` với kiểu suy luận: `text` vẫn là `String` và không được gán lại trong thân lambda.
+1. `@Target(ElementType.PARAMETER)` declares that `@InputHint` is allowed on **parameter declarations**; `@Retention(RetentionPolicy.SOURCE)` specifies that the annotation is used at source level.
+2. `clean` receives `String`, so `text.strip()` is valid; `strip()` was added in Java 11 and removes leading and trailing whitespace.
+3. `plus` uses two `var` parameters: `left` and `right` are both inferred as `Integer` from `BiFunction<Integer, Integer, Integer>`. The addition expression applies unboxing, yielding `12`.
+4. `count` demonstrates the `final` modifier with an inferred type: `text` is still `String` and cannot be reassigned inside the lambda body.
 
-Annotation `@InputHint` trong ví dụ **chỉ là nhãn minh họa**, không tự kiểm tra dữ liệu đầu vào, không tự loại `null` và không thay đổi kết quả chương trình.
+The `@InputHint` annotation in the example is **merely an illustrative label**; it does not automatically validate input data, reject `null`, or alter the program's output.
 
-## 4. Cách gắn annotation đúng
+## 4. How to Attach Annotations Properly
 
-Cấu trúc thường dùng:
+Common structure:
 
 ```java
 (@SomeAnnotation var parameter) -> expression
 ```
 
-Khi có nhiều tham số:
+When there are multiple parameters:
 
 ```java
 (@SomeAnnotation var first, var second) -> expression
 ```
 
-Có thể gắn các annotation khác nhau lên từng tham số nếu các annotation đó có `@Target` phù hợp. Một khi đã dùng `var` cho một tham số trong cùng lambda, **tất cả tham số còn lại cũng phải dùng `var`**; không bắt buộc phải gắn annotation cho tất cả.
+Different annotations can be attached to individual parameters if those annotations have an appropriate `@Target`. Once `var` is used for one parameter in a lambda, **all remaining parameters must also use `var`**; it is not mandatory to annotate all of them.
 
-Khi cần vừa annotation vừa ngăn gán lại tham số, có thể kết hợp với `final`:
+When you need both an annotation and to prevent parameter reassignment, you can combine with `final`:
 
 ```java
 Function<String, Integer> length =
         (@InputHint final var text) -> text.length();
 ```
 
-Ví dụ trên dùng `@InputHint` đã khai báo ở chương trình trước. `final` ngăn phép gán lại biến `text` trong thân lambda; nó không tự làm đối tượng mà `text` trỏ tới trở thành bất biến.
+The example above uses `@InputHint` declared in the previous program. `final` prevents reassigning the `text` variable inside the lambda body; it does not make the object referenced by `text` immutable.
 
-Với chỉ một tham số dùng `var`, **phải có cặp ngoặc**: `(var text) -> ...` hoặc `(@InputHint var text) -> ...`. Cú pháp không ngoặc chỉ dành cho dạng tham số rút gọn, chẳng hạn `text -> ...`.
+With only a single parameter using `var`, **parentheses are required**: `(var text) -> ...` or `(@InputHint var text) -> ...`. Parenthesis-free syntax is only for the shorthand parameter form, such as `text -> ...`.
 
-## 5. Hiểu đúng vai trò của annotation
+## 5. Understanding the Role of Annotations Correctly
 
-Annotation là metadata có phạm vi áp dụng do `@Target` quy định và cách lưu giữ do `@Retention` quy định; **bản thân annotation không thực thi kiểm tra hay xử lý nghiệp vụ**. Nếu thư viện có annotation kiểu `@NotNull`/`@NonNull`, ý nghĩa kiểm tra phụ thuộc vào công cụ hoặc framework thực sự hỗ trợ nó. Java không tự chèn lệnh kiểm tra `null` chỉ vì tham số lambda có annotation đó.
+An annotation is metadata whose applicability is governed by `@Target` and whose retention is governed by `@Retention`; **an annotation itself does not execute checks or business logic**. If a library provides an annotation such as `@NotNull`/`@NonNull`, the checking semantics depend on the tool or framework that actually supports it. Java does not automatically insert `null` checks just because a lambda parameter carries that annotation.
 
-Cần phân biệt hai trường hợp:
+Two cases must be distinguished:
 
-- **Annotation trên khai báo tham số** (`ElementType.PARAMETER`): công cụ phân tích mã nguồn có thể sử dụng. Theo Java Language Specification, annotation nằm trên *khai báo tham số lambda* **không được lưu vào tệp `.class`**, kể cả khi annotation khai báo retention `CLASS` hoặc `RUNTIME`. Vì vậy, không thiết kế chức năng dựa trên giả định có thể tìm lại annotation khai báo này bằng reflection ở runtime.
-- **Annotation trên vị trí sử dụng kiểu** (`ElementType.TYPE_USE`): là loại annotation khác, có quy tắc lưu giữ riêng theo retention; không đánh đồng nó với annotation khai báo tham số. Việc framework/kiểm tra tĩnh đọc và diễn giải annotation nào cần đối chiếu với tài liệu của chính công cụ đó.
+- **Declaration annotations on parameters** (`ElementType.PARAMETER`): source analysis tools can make use of them. According to the Java Language Specification, annotations placed on *lambda parameter declarations* **are not emitted into `.class` files**, even when the annotation specifies `CLASS` or `RUNTIME` retention. Therefore, do not design functionality assuming you can retrieve such parameter declaration annotations via reflection at runtime.
+- **Type-use annotations** (`ElementType.TYPE_USE`): these are a different kind of annotation with their own retention rules; do not equate them with parameter declaration annotations. Which annotations a framework or static checker reads and interprets should be verified against that specific tool's documentation.
 
-Nếu yêu cầu là validation chạy thật khi nhận dữ liệu, hãy viết logic kiểm tra rõ ràng (ví dụ `Objects.requireNonNull(text)`) hoặc dùng cơ chế validation được framework hỗ trợ và kiểm chứng trên đúng điểm tích hợp. Việc thêm `@InputHint` vào lambda không đủ để tạo validation.
+If actual runtime validation is required upon receiving data, write explicit check logic (such as `Objects.requireNonNull(text)`) or use a validation mechanism supported by your framework and verify it at the right integration point. Adding `@InputHint` to a lambda is not enough to create validation.
 
-## 6. Các quy tắc cú pháp dễ nhầm
+## 6. Easily Confused Syntax Rules
 
-### Quy tắc 1 — Không trộn các kiểu khai báo tham số trong cùng lambda
+### Rule 1 — Do Not Mix Parameter Declaration Styles in the Same Lambda
 
-Các đoạn sau **cố ý sai, không dùng trong chương trình chạy**:
+The following snippets are **intentionally invalid; do not use them in runnable programs**:
 
 ```java
-// Sai: trộn var với tham số rút gọn
+// Invalid: mixes var with shorthand parameter
 BiFunction<Integer, Integer, Integer> a = (var x, y) -> x + y;
 
-// Sai: trộn kiểu suy luận với kiểu khai báo tường minh
+// Invalid: mixes inferred type with explicit type
 BiFunction<Integer, Integer, Integer> b = (var x, Integer y) -> x + y;
 
-// Sai: trộn tham số khai báo tường minh và var
+// Invalid: mixes explicit parameter and var
 BiFunction<Integer, Integer, Integer> c = (Integer x, var y) -> x + y;
 ```
 
-Hai dạng hợp lệ tương ứng:
+The corresponding two valid forms:
 
 ```java
 BiFunction<Integer, Integer, Integer> a = (x, y) -> x + y;
 BiFunction<Integer, Integer, Integer> b = (var x, var y) -> x + y;
 ```
 
-### Quy tắc 2 — Không bỏ kiểu/`var` khi muốn viết annotation
+### Rule 2 — Do Not Omit the Type/`var` When Writing an Annotation
 
 ```java
-// Sai: @InputHint không biến "text" thành khai báo tham số hợp lệ
+// Invalid: @InputHint does not turn "text" into a valid parameter declaration
 Function<String, Integer> bad = (@InputHint text) -> text.length();
 
-// Đúng: có var để trình biên dịch suy luận kiểu
+// Valid: var lets the compiler infer the type
 Function<String, Integer> good = (@InputHint var text) -> text.length();
 
-// Cũng đúng: viết kiểu tường minh
+// Also valid: write the explicit type
 Function<String, Integer> explicit = (@InputHint String text) -> text.length();
 ```
 
-### Quy tắc 3 — Lambda phải có kiểu đích
+### Rule 3 — A Lambda Must Have a Target Type
 
 ```java
-// Sai: lambda không có kiểu đích đủ để suy luận tham số
+// Invalid: lambda lacks a sufficient target type to infer parameters
 var bad = (@InputHint var text) -> text.length();
 
-// Đúng
+// Valid
 Function<String, Integer> good = (@InputHint var text) -> text.length();
 ```
 
-### Quy tắc 4 — Kiểm tra `@Target` của annotation
+### Rule 4 — Check the Annotation's `@Target`
 
-Nếu annotation chỉ cho phép `ElementType.METHOD`, bạn không thể gắn nó vào tham số lambda. Nếu muốn minh họa annotation trên khai báo tham số, hãy khai báo `@Target(ElementType.PARAMETER)` như ví dụ hoàn chỉnh. Với annotation của thư viện, đọc `@Target`/tài liệu chính thức trước khi sử dụng; không thay annotation tùy tiện để làm code biên dịch.
+If an annotation only allows `ElementType.METHOD`, you cannot attach it to a lambda parameter. To demonstrate an annotation on a parameter declaration, declare `@Target(ElementType.PARAMETER)` as in the complete example. For library annotations, read their `@Target` and official documentation before using them; do not arbitrarily swap annotations just to make the code compile.
 
-### Quy tắc 5 — `var` không làm lỏng hệ thống kiểu
+### Rule 5 — `var` Does Not Relax the Type System
 
-Khi đích là `Function<String, Integer>`, tham số vẫn là `String`. Viết lời gọi phương thức không tồn tại trên `String` sẽ báo lỗi biên dịch dù tham số được ghi `var`. Đối với kiểu generic, kiểu suy luận phải thỏa hợp đồng của functional interface; `var` không bỏ qua quy tắc generic.
+When the target is `Function<String, Integer>`, the parameter is still `String`. Calling a method that does not exist on `String` causes a compile error even when the parameter is written with `var`. For generic types, the inferred type must satisfy the functional interface's contract; `var` does not bypass generic rules.
 
-## 7. Chọn kiểu viết nào trong thực tế?
+## 7. Which Style Should You Choose in Practice?
 
-- **Không cần annotation hoặc modifier:** ưu tiên dạng ngắn, dễ đọc, như `text -> text.strip()` hoặc `(x, y) -> x + y`.
-- **Cần gắn annotation khi vẫn muốn suy luận kiểu:** dùng `(@Annotation var x) -> ...`, bảo đảm `@Target` phù hợp và cả danh sách tham số tuân thủ quy tắc `var`.
-- **Cần chủ động thể hiện kiểu trong mã nguồn:** dùng kiểu tường minh `(@Annotation String x) -> ...` khi phù hợp ngữ cảnh; Java 11 không bắt buộc dùng `var`.
-- **Cần hành vi runtime thực sự:** kiểm tra logic hoặc framework hỗ trợ; không suy diễn việc thực thi từ annotation gắn trên tham số lambda.
+- **No annotation or modifier needed:** prefer the short, readable form, such as `text -> text.strip()` or `(x, y) -> x + y`.
+- **Need to attach an annotation while still inferring types:** use `(@Annotation var x) -> ...`, ensuring `@Target` matches and the entire parameter list obeys `var` rules.
+- **Need to actively show types in source code:** use explicit types `(@Annotation String x) -> ...` when appropriate for the context; Java 11 does not require using `var`.
+- **Need actual runtime behavior:** implement check logic or use a supporting framework; do not assume runtime execution from an annotation placed on a lambda parameter.
 
-Một bài tập tự kiểm tra: nếu `BiFunction<String, String, String> combine` cần gắn `@InputHint` cho tham số đầu, dạng hợp lệ là:
+A self-check exercise: if `BiFunction<String, String, String> combine` needs `@InputHint` on the first parameter, the valid form is:
 
 ```java
 BiFunction<String, String, String> combine =
         (@InputHint var left, var right) -> left + " / " + right;
 ```
 
-`left` và `right` đều suy luận là `String`. Không cần gắn `@InputHint` cho `right`, nhưng vẫn phải viết `var right`.
+Both `left` and `right` are inferred as `String`. You do not need to attach `@InputHint` to `right`, but you still must write `var right`.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-`var` trong tham số lambda là cú pháp được bổ sung từ Java 11 để giữ **suy luận kiểu tĩnh** đồng thời cho phép **annotation/`final`** trên tham số. Kiểu vẫn đến từ functional interface đích; mọi tham số trong cùng lambda phải dùng một phong cách nhất quán. Annotation phải hợp lệ theo `@Target` và không tự sinh validation; đặc biệt, annotation **trên khai báo** tham số lambda không được bảo toàn trong `.class`.
+`var` in lambda parameters is syntax added in Java 11 to preserve **static type inference** while allowing **annotations/`final`** on parameters. Types still come from the target functional interface; every parameter in the same lambda must follow a consistent style. Annotations must be valid per `@Target` and do not generate validation on their own; in particular, **declaration** annotations on lambda parameters are not preserved in `.class` files.
 
-### Tài liệu chính thức
+### Official References
 
 - [JEP 323 — Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323)
 - [Java Language Specification, `15.27.1 — Lambda Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27.1)
-- [Java Language Specification, `9.6.4.2 — Retention và `9.7.4 — Vị trí annotation](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.2)
+- [Java Language Specification, `9.6.4.2 — Retention and `9.7.4 — Where Annotations May Appear](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.2)

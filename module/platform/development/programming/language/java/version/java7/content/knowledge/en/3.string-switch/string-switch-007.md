@@ -1,21 +1,21 @@
-# Java 7 — Chọn String, enum hoặc cấu trúc tra cứu phù hợp
+# Java 7 — Choosing String, Enum, or an Appropriate Lookup Structure
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Java 7 bổ sung khả năng sử dụng **`String` làm selector của `switch`**. Tính năng này vẫn hữu ích khi chọn hành vi dựa trên một tập nhỏ các tên lệnh, trạng thái hoặc mã có nội dung xác định. Tuy nhiên, **không phải mọi chuỗi đều nên được xử lý bằng `switch(String)`**. Khi bài toán có một tập giá trị nghiệp vụ cố định, `enum` đem lại kiểu dữ liệu rõ ràng hơn; khi cần ánh xạ nhiều khóa đến dữ liệu hoặc handler, `Map`/cấu trúc tra cứu thường phù hợp hơn.
+Java 7 added the ability to use **`String` as a `switch` selector**. This feature remains useful when selecting behavior based on a small set of command names, states, or codes with fixed content. However, **not every string should be handled with `switch(String)`**. When a problem has a fixed set of business values, `enum` provides clearer typing; when mapping many keys to data or handlers, a `Map`/lookup structure is often more appropriate.
 
-Điểm lựa chọn cốt lõi:
+Core decision points:
 
-- **`switch(String)`:** phù hợp khi đang xử lý một số ít giá trị chuỗi cố định, các nhánh rõ ràng và không cần cấu trúc đăng ký có thể thay đổi khi chạy.
-- **`switch(enum)`:** phù hợp khi các giá trị thuộc **một tập khái niệm nghiệp vụ hữu hạn, đã được định nghĩa ở mức kiểu** và nhiều phần của chương trình dùng chung tập đó.
-- **`Map<K,V>` hoặc bảng handler:** phù hợp khi bản chất công việc là **tra cứu khóa → giá trị/hành động**, số khóa tăng, danh sách đến từ cấu hình hoặc cần đăng ký handler mà không viết chuỗi nhánh `case` dài.
-- **`EnumMap<E,V>`:** là lựa chọn kết hợp khi khóa đã là `enum` nhưng bài toán vẫn là tra cứu hoặc ánh xạ handler.
+- **`switch(String)`:** fits when handling a small number of fixed string values, branches are clear, and no runtime-modifiable registration structure is needed.
+- **`switch(enum)`:** fits when values belong to **a finite business concept set already defined at the type level** and multiple parts of the program share that set.
+- **`Map<K,V>` or a handler table:** fits when the task is inherently a **key → value/action lookup**, the key count grows, the list comes from configuration, or handlers must be registered without writing long `case` chains.
+- **`EnumMap<E,V>`:** a combined choice when keys are already an `enum`, yet the task remains a lookup or handler mapping.
 
-Bài này tập trung vào lựa chọn cấu trúc điều khiển và dữ liệu **còn áp dụng trên các JDK hiện đại**; ví dụ hoàn chỉnh sử dụng Java 17+. Cú pháp `switch(String)` kiểu truyền thống có từ Java 7, còn **`switch expression` với `->` trong ví dụ Java 17 là tính năng ngôn ngữ được chuẩn hóa ở Java 14**. Không nhầm hai thời điểm xuất hiện này.
+This lesson focuses on choosing control and data structures **that remain applicable on modern JDKs**; complete examples use Java 17+. Traditional `switch(String)` syntax dates from Java 7, while **`switch expression` with `->` in the Java 17 examples is a language feature standardized in Java 14**. Do not confuse when the two appeared.
 
-## 2. Hiểu đúng `switch(String)` trước khi chọn
+## 2. Understanding `switch(String)` properly before choosing
 
-### 2.1. Ví dụ cú pháp quen thuộc
+### 2.1. Familiar syntax example
 
 ```java
 String channel = "WEB";
@@ -32,9 +32,9 @@ switch (channel) {
 }
 ```
 
-Đây là **đoạn mã minh họa có thể đặt trong một phương thức**, không phải chương trình độc lập. Với `channel = "WEB"`, nó in ra `Browser`.
+This is an **illustrative code snippet that can be placed inside a method**, not a standalone program. With `channel = "WEB"`, it prints `Browser`.
 
-Trên Java 17+, khi cần **trả về một giá trị** thay vì thực hiện các lệnh bên trong mỗi nhánh, cú pháp `switch expression` thường gọn hơn:
+On Java 17+, when needing to **return a value** rather than execute statements inside each branch, `switch expression` syntax is usually cleaner:
 
 ```java
 static String labelFor(String channel) {
@@ -46,27 +46,27 @@ static String labelFor(String channel) {
 }
 ```
 
-Phương thức trên là ví dụ để đặt trong một lớp. Dạng `->` tránh lỗi quên `break`/rơi xuống nhánh kế tiếp (*fall-through*) của nhóm `case:` truyền thống. `switch expression` cần có nhánh bao phủ mọi trường hợp; với selector `String`, thông thường dùng `default`.
+The method above is an example to place inside a class. The `->` form avoids forgetting `break` / falling through into the next branch (*fall-through*) of traditional `case:` groups. A `switch expression` must have branches covering all cases; with a `String` selector, `default` is normally used.
 
-### 2.2. Bốn quy tắc dễ ảnh hưởng tới quyết định
+### 2.2. Four rules that affect the decision
 
-**So khớp theo giá trị chuỗi, phân biệt hoa/thường.** Trong `switch(String)`, `"web"` và `"WEB"` là hai giá trị khác nhau. Trình biên dịch triển khai so khớp có xét **nội dung chuỗi**, không dựa vào so sánh tham chiếu `==` giữa hai `String`. Không cần gọi `intern()` để switch hoạt động.
+**Matches by string value, case-sensitive.** In `switch(String)`, `"web"` and `"WEB"` are two distinct values. The compiler implements matching that checks **string content**, rather than relying on reference comparison `==` between two `String` objects. Calling `intern()` is unnecessary for switch to work.
 
-**Giá trị `case` là hằng tại thời điểm biên dịch.** Có thể viết `case "WEB"` hoặc một biến `static final String` được khởi tạo bằng biểu thức hằng; không thể dùng chuỗi tải từ database/cấu hình làm `case` động. Nếu danh sách khóa thay đổi theo cấu hình, nên xem xét tra cứu bằng `Map` hoặc một cơ chế đăng ký có kiểm soát.
+**`case` values are compile-time constants.** You can write `case "WEB"` or a `static final String` initialized with a constant expression; you cannot use strings loaded from a database or configuration as dynamic `case` labels. If the key list changes by configuration, consider looking up in a `Map` or a controlled registration mechanism.
 
-**Null cần chính sách rõ ràng.** Với `switch(String)` thông thường trên Java 17, selector `null` gây `NullPointerException`. Hãy kiểm tra đầu vào ngay tại biên dữ liệu và trả lỗi có ngữ nghĩa. Các khả năng `switch` mới trên những phiên bản Java khác có quy tắc riêng; ví dụ trong bài chủ động dùng tập cú pháp ổn định của Java 17.
+**Null needs an explicit policy.** With standard `switch(String)` on Java 17, a `null` selector throws `NullPointerException`. Validate input right at the data boundary and return a meaningful error. Newer `switch` capabilities in other Java versions have their own rules; examples in this lesson intentionally use the stable Java 17 syntax set.
 
-**Giá trị không có nhánh cần được xử lý chủ ý.** Với switch statement, nếu thiếu `default` và không nhánh nào khớp, chương trình có thể đi tiếp mà không làm gì. Với lệnh nghiệp vụ như hủy/hoàn tiền/thay đổi trạng thái, hành vi im lặng này thường khó kiểm tra. Chọn thông báo lỗi, kết quả “không hỗ trợ” hoặc giá trị dự phòng **theo hợp đồng nghiệp vụ**, không tự mặc định mọi giá trị lạ là một hành động hợp lệ.
+**Unmatched values need intentional handling.** In a switch statement, if `default` is omitted and no branch matches, execution can continue without doing anything. For business commands like cancel/refund/state transition, this silent behavior is often hard to test. Choose an error response, an "unsupported" result, or a fallback value **per the business contract**, rather than implicitly treating unknown values as a valid action.
 
-### 2.3. Khi nào nên tiếp tục dùng `String`?
+### 2.3. When should you keep using `String`?
 
-`switch(String)` đặc biệt dễ đọc khi bạn **chỉ xử lý các token cố định của một giao thức ở biên hệ thống**: chẳng hạn `"CREATE"`, `"CANCEL"`, `"STATUS"`. Mỗi nhánh thể hiện một quy tắc cụ thể; thay đổi token trong hợp đồng đầu vào cần được review cùng mã nguồn.
+`switch(String)` is especially readable when you **only handle fixed protocol tokens at the system boundary**: for example, `"CREATE"`, `"CANCEL"`, `"STATUS"`. Each branch expresses a concrete rule; changing a token in the input contract should be reviewed alongside the source code.
 
-Nếu nhiều tầng nghiệp vụ phải so sánh lại cùng các chuỗi này, mỗi nơi có thể viết lệch `"CANCEL"`/`"CANCELED"` hoặc bỏ quên một nhánh. Đó là tín hiệu để chuyển token thô sang **kiểu `enum` được kiểm soát** ngay khi parse.
+If multiple business layers have to compare the same strings repeatedly, each place might drift into `"CANCEL"`/`"CANCELED"` or miss a branch. That is the signal to convert raw tokens into a **controlled `enum` type** as soon as they are parsed.
 
-## 3. Dùng `enum` cho một tập khái niệm nghiệp vụ cố định
+## 3. Using `enum` for a fixed set of business concepts
 
-Một `enum` khai báo tập giá trị hợp lệ ở mức kiểu:
+An `enum` declares the set of valid values at the type level:
 
 ```java
 enum Command {
@@ -76,7 +76,7 @@ enum Command {
 }
 ```
 
-Thay vì truyền một `String` có thể chứa bất cứ nội dung nào, các phương thức nghiệp vụ nhận `Command`:
+Instead of passing a `String` that could contain anything, business methods accept `Command`:
 
 ```java
 static String describe(Command command) {
@@ -88,21 +88,21 @@ static String describe(Command command) {
 }
 ```
 
-Đoạn này là phương thức minh họa đặt **cùng lớp chứa `Command`**. `switch expression` trên `enum` bao phủ toàn bộ các hằng đã khai báo nên không cần `default`. Khi lập trình viên thêm hằng mới vào `Command` rồi biên dịch lại, compiler có thể phát hiện biểu thức switch chưa bao phủ hằng đó. Điều này giúp tránh quên cập nhật một nhánh nghiệp vụ.
+This is an illustrative method placed **in the same class declaring `Command`**. The `switch expression` on an `enum` covers all declared constants, so no `default` is needed. When a developer adds a new constant to `Command` and recompiles, the compiler can detect switch expressions that no longer cover that constant. This helps avoid forgetting to update a business branch.
 
-Ưu điểm của `enum`:
+Advantages of `enum`:
 
-1. **Tập giá trị có tên và kiểu rõ ràng:** chữ ký `process(Command command)` tự mô tả hơn so với `process(String command)`.
-2. **IDE/compiler hỗ trợ:** autocomplete, refactor, phát hiện nhiều nhầm lẫn kiểu và thiếu nhánh ở switch expression.
-3. **Có thể gắn dữ liệu/hành vi:** nếu mỗi giá trị có mã bên ngoài, mô tả hoặc chính sách riêng, `enum` có thể có field và phương thức, thay vì để nhiều chuỗi rải rác.
-4. **So sánh bằng `==` an toàn:** các hằng `enum` là các instance duy nhất của kiểu enum đó.
-5. **Dễ thống nhất quy tắc trong ứng dụng:** sau khi parse ở biên hệ thống, logic lõi sử dụng `Command` thay vì parse `String` nhiều lần.
+1. **Named and strongly typed value set:** a signature `process(Command command)` is more self-describing than `process(String command)`.
+2. **IDE/compiler support:** autocomplete, refactoring, catching type mix-ups and missing branches in switch expressions.
+3. **Can attach data/behavior:** if each value has an external code, description, or specific policy, the `enum` can carry fields and methods instead of scattering strings around.
+4. **Safe `==` comparison:** `enum` constants are unique instances of that enum type.
+5. **Easier rule consistency across the app:** after parsing at the system boundary, core logic uses `Command` instead of re-parsing `String` multiple times.
 
-Giới hạn: tập hằng `enum` được xác định khi biên dịch; **không thể thêm giá trị mới tùy ý từ cấu hình khi ứng dụng đang chạy**. Nếu sản phẩm hỗ trợ plugin hoặc danh mục khóa được thêm thường xuyên mà không phát hành lại ứng dụng, `enum` có thể không hợp cho **toàn bộ danh sách khóa**.
+Limitation: the `enum` constant set is fixed at compile time; **you cannot arbitrarily add new values from configuration while the application is running**. If a product supports plugins or a key catalog updated frequently without re-releasing the app, `enum` may not fit the **entire key list**.
 
-### 3.1. Đừng tự động gọi `Enum.valueOf` trên dữ liệu bất kỳ
+### 3.1. Do not blindly call `Enum.valueOf` on arbitrary data
 
-`Command.valueOf("CREATE")` trả `Command.CREATE`, nhưng `Command.valueOf("create")` ném `IllegalArgumentException` vì tên phải khớp chính xác; `null` cũng không được chấp nhận. Nếu API cần alias `"new"` hay chữ thường, hãy **xác thực và chuyển đổi rõ ràng ở biên hệ thống**:
+`Command.valueOf("CREATE")` returns `Command.CREATE`, whereas `Command.valueOf("create")` throws `IllegalArgumentException` because the name must match exactly; `null` is not accepted either. If the API needs an alias like `"new"` or lowercase input, **validate and convert explicitly at the system boundary**:
 
 ```java
 static Command parseCommand(String raw) {
@@ -119,19 +119,19 @@ static Command parseCommand(String raw) {
 }
 ```
 
-Đây là **phương thức minh họa**, cần đặt trong lớp có `enum Command`. `strip()` có từ Java 11; `Locale.ROOT` tránh phụ thuộc locale mặc định khi chuẩn hóa các token giao thức. Chỉ chuẩn hóa như vậy **nếu hợp đồng đầu vào cho phép bỏ khoảng trắng và không phân biệt hoa/thường**. Với khóa phân biệt chữ hoa/thường hoặc mang ý nghĩa Unicode riêng, giữ nguyên và so khớp đúng quy định.
+This is an **illustrative method**, to be placed in a class that has `enum Command`. `strip()` exists since Java 11; `Locale.ROOT` avoids dependence on the default locale when normalizing protocol tokens. Only normalize this way **if the input contract permits trimming whitespace and ignoring case**. For case-sensitive keys or those carrying specific Unicode meaning, keep them verbatim and match as specified.
 
-Nếu tên enum thay đổi theo refactor, `name()` cũng thay đổi. **Không nên phụ thuộc vào `name()` hoặc `ordinal()` làm mã lưu trữ/bền vững ở database hoặc giao thức công khai** nếu chưa có cam kết ổn định. Với mã bên ngoài, khai báo một `code` cố định và một parser tường minh để tránh đổi tên hằng làm hỏng dữ liệu cũ.
+If an enum constant is renamed during refactoring, `name()` changes as well. **Do not rely on `name()` or `ordinal()` as persistent storage codes in a database or public protocol** without a stability commitment. For external codes, declare a fixed `code` field and an explicit parser so renaming constants does not break legacy data.
 
-### 3.2. Chọn `switch(enum)` hay đưa hành vi vào enum?
+### 3.2. Choose `switch(enum)` or put behavior inside the enum?
 
-Với vài nhánh xử lý chung, `switch(enum)` thường minh bạch. Khi mỗi hằng có một chính sách/thuộc tính bền vững, có thể gắn thuộc tính vào enum. Nếu logic của từng nhánh cần nhiều dependency hoặc thay đổi độc lập, cân nhắc chiến lược (*strategy*)/dịch vụ riêng rồi chọn bằng enum hoặc map. Tránh ép enum thành “lớp chứa toàn bộ nghiệp vụ” với logic phức tạp và dependency khó kiểm thử.
+For a few shared branches, `switch(enum)` is usually transparent. When each constant has a persistent property or policy, you can attach attributes to the enum. If per-branch logic requires many dependencies or changes independently, consider a separate *strategy*/service selected by enum or map. Avoid forcing an enum into a "god class holding all business logic" with complex logic and hard-to-test dependencies.
 
-## 4. Dùng `Map` khi bài toán là tra cứu hoặc điều phối handler
+## 4. Using `Map` when the task is lookup or handler dispatch
 
-Khi câu hỏi thực tế là **“với key này, dữ liệu hoặc hành động tương ứng là gì?”**, `Map<K,V>` biểu diễn trực tiếp mối quan hệ đó.
+When the real question is **"for this key, what is the corresponding data or action?"**, `Map<K,V>` expresses that relationship directly.
 
-### 4.1. Ánh xạ khóa → giá trị
+### 4.1. Key → value mapping
 
 ```java
 java.util.Map<String, Integer> priorities = java.util.Map.of(
@@ -143,11 +143,11 @@ java.util.Map<String, Integer> priorities = java.util.Map.of(
 Integer priority = priorities.get("NORMAL"); // 2
 ```
 
-Dùng một bảng dữ liệu thường dễ duy trì hơn việc thêm hàng chục nhánh switch chỉ để trả về các hằng. `Map.of` (có trên JDK hiện đại) tạo map **không thể chỉnh sửa qua API map**; nó từ chối khóa/giá trị `null` và khóa trùng lúc tạo. `Map.ofEntries` phù hợp khi cần khai báo số mục lớn hơn giới hạn overload tiện lợi của `Map.of`.
+Using a data table is often easier to maintain than adding dozens of switch branches just to return constants. `Map.of` (available on modern JDKs) creates a map **unmodifiable via the map API**; it rejects `null` keys/values and duplicate keys at creation time. `Map.ofEntries` fits when declaring more entries than `Map.of`'s convenience overloads support.
 
-**Đừng dựa vào thứ tự duyệt `Map.of`:** thứ tự các entry không được bảo đảm. Nếu thứ tự có ý nghĩa (như ưu tiên hiển thị), hãy lưu nó thành dữ liệu riêng hoặc chọn cấu trúc có quy tắc thứ tự rõ ràng.
+**Do not rely on `Map.of` iteration order:** entry order is not guaranteed. If order matters (such as display priority), store it as explicit data or choose a structure with defined ordering rules.
 
-### 4.2. Ánh xạ khóa → hành động
+### 4.2. Key → action mapping
 
 ```java
 java.util.Map<String, java.util.function.Supplier<String>> actions =
@@ -166,18 +166,18 @@ if (action == null) {
 System.out.println(action.get()); // Created
 ```
 
-Trong ví dụ này, `Supplier<String>` là handler không nhận tham số và trả về một kết quả. Với handler cần request, có thể sử dụng `Function<Request,Response>` hoặc interface nghiệp vụ có tên rõ ràng. Map giúp tách **bảng điều phối** khỏi **implementation của từng hành động**. Tuy nhiên, chỉ nên đăng ký những handler đã được phép chạy; không tạo hoặc gọi class bằng reflection từ chuỗi tùy ý của người dùng.
+In this example, `Supplier<String>` is a handler taking no arguments and returning a result. For handlers requiring a request, you can use `Function<Request,Response>` or a clearly named business interface. A map separates the **dispatch table** from the **implementation of each action**. However, only register approved handlers; never instantiate or invoke classes via reflection from arbitrary user strings.
 
-Map hỗ trợ mở rộng, nhưng **không có đảm bảo exhaustiveness của compiler như switch expression trên enum**. Key thiếu trong map sẽ được phát hiện lúc chạy hoặc trong kiểm thử. Hãy kiểm tra tính đầy đủ khi khởi động hoặc bằng test đối với danh sách key bắt buộc.
+Maps support extensibility, yet **lack compiler exhaustiveness guarantees like a switch expression on an enum**. Missing keys in a map are discovered at runtime or in tests. Verify completeness at startup or via tests against the list of required keys.
 
-### 4.3. Map cố định, Map đăng ký động, và `EnumMap`
+### 4.3. Fixed maps, startup-registered maps, and `EnumMap`
 
-- **Bảng tra cứu cố định:** dùng `Map.of` hoặc `Map.ofEntries`; rõ ràng về phần dữ liệu đã khai báo, không có nhu cầu sửa registry trong lúc chạy.
-- **Bảng đăng ký trong lúc khởi tạo:** có thể dùng `HashMap` để đăng ký các handler, xác thực xung đột key rồi xuất bản bản không thể chỉnh sửa bằng `Map.copyOf`. Tránh cho nhiều phần code tùy tiện sửa registry.
-- **Bảng thực sự thay đổi đồng thời lúc chạy:** phải thiết kế cơ chế đồng bộ phù hợp; `ConcurrentHashMap` là một công cụ cho truy cập/đăng ký đồng thời, nhưng không tự giải quyết các vấn đề nhất quán nghiệp vụ hoặc thứ tự thực thi handler.
-- **Khóa là enum:** cân nhắc `EnumMap<Command,Handler>`. Nó dành cho key enum, biểu diễn bảng tra cứu theo tập hằng đã biết; vẫn cần xác thực đã đăng ký đủ handler và quản lý tính mutable.
+- **Fixed lookup tables:** use `Map.of` or `Map.ofEntries`; explicit about declared data, with no need to mutate the registry at runtime.
+- **Startup-time registries:** you can use `HashMap` to register handlers, validate key conflicts, and then publish an unmodifiable view with `Map.copyOf`. Avoid letting arbitrary code mutate the registry.
+- **Tables that truly change concurrently at runtime:** you must design proper synchronization; `ConcurrentHashMap` is a tool for concurrent access/registration, yet does not automatically solve business consistency or handler execution ordering issues.
+- **Enum keys:** consider `EnumMap<Command,Handler>`. It is dedicated to enum keys, representing a lookup table over a known constant set; you still must verify all handlers are registered and manage mutability.
 
-Ví dụ minh họa khi khóa đã là enum:
+Illustrative example when keys are already an enum:
 
 ```java
 java.util.EnumMap<Command, String> messages =
@@ -188,47 +188,47 @@ messages.put(Command.CANCEL, "Cancelled");
 messages.put(Command.STATUS, "Status requested");
 ```
 
-Bảng trên là **đoạn mã trong lớp đã khai báo `Command`**, dùng khi yêu cầu là ánh xạ từ enum đến thông điệp. `EnumMap` tự thân mutable; nếu chia sẻ giữa nhiều thành phần cần chính sách không cho sửa, phải quản lý vòng đời và quyền thay đổi tương ứng.
+The table above is a **snippet in the class that declared `Command`**, used when the requirement is mapping from an enum to a message. `EnumMap` itself is mutable; if shared across components requiring immutability, manage its lifecycle and mutation permissions accordingly.
 
-## 5. Bảng chọn nhanh theo đặc điểm bài toán
+## 5. Quick selection table by problem characteristics
 
-| Câu hỏi thiết kế | `switch(String)` | `enum` + `switch` | `Map`/bảng tra cứu |
+| Design Question | `switch(String)` | `enum` + `switch` | `Map` / Lookup Table |
 | --- | --- | --- | --- |
-| Tập giá trị | Nhỏ, cố định trong source | Hữu hạn, cố định theo mô hình nghiệp vụ | Nhiều khóa hoặc bảng có thể xây dựng từ dữ liệu/đăng ký |
-| Đầu vào | Token chuỗi như lệnh, mã giao thức | Giá trị đã được parse thành kiểu nghiệp vụ | Khóa để tra cứu dữ liệu hoặc handler |
-| Compiler phát hiện thiếu nhánh? | Với switch expression cần `default` cho String; không suy ra danh mục nghiệp vụ | Switch expression enum có thể kiểm tra đủ hằng enum | Không; cần kiểm tra riêng |
-| Bổ sung khóa mới | Sửa mã nguồn `case` | Sửa khai báo enum và chỗ dùng | Thêm entry/handler theo quy trình đăng ký |
-| Động khi chạy | Không; `case` là hằng | Không thể thêm enum constant mới khi chạy | Có thể, nếu map/registry được thiết kế cho thay đổi |
-| Dữ liệu ánh xạ thuần túy | Ít trực tiếp khi số key lớn | Có thể nhưng không nhất thiết gọn | Phù hợp nhất |
-| Hành vi khác nhau mỗi nhánh | Tốt với ít nhánh đơn giản | Tốt với các trạng thái/loại nghiệp vụ hữu hạn | Tốt khi tách các handler độc lập |
-| Rủi ro chính | Lặp literal, null, giá trị lạ, nhánh dài | Parse dữ liệu ngoài, đổi tên hằng, phụ thuộc nhằng nhịt | Thiếu key, trùng key, mutation và quyền gọi handler |
+| Value set | Small, fixed in source | Finite, fixed by business domain model | Many keys or table built from data/registration |
+| Input | String tokens such as commands, protocol codes | Value already parsed into business type | Key to look up data or handler |
+| Does compiler catch missing branches? | Switch expression needs `default` for String; cannot infer domain categories | Enum switch expression can verify all enum constants | No; requires separate validation |
+| Adding a new key | Edit source `case` | Edit enum declaration and usages | Add entry/handler per registration flow |
+| Dynamic at runtime | No; `case` must be constant | Cannot add new enum constants at runtime | Possible, if map/registry is designed for mutation |
+| Pure data mapping | Less direct as key count grows | Possible, though not necessarily concise | Best fit |
+| Distinct behavior per branch | Good for a few simple branches | Good for finite business states/types | Good when separating independent handlers |
+| Primary risks | Repeated literals, null, unknown values, long branches | Parsing external data, renaming constants, tangled dependencies | Missing keys, duplicate keys, mutation, handler authorization |
 
-**Không có ngưỡng số lượng `case` tuyệt đối** quyết định cấu trúc nào nhanh/tốt hơn. Ưu tiên **mô hình dữ liệu, mức thay đổi, kiểm tra kiểu và khả năng đọc code**. Nếu hiệu năng thật sự ảnh hưởng đến ứng dụng, đo bằng profiler/benchmark trên workload thực tế thay vì mặc định `switch` nhanh hơn `Map` hoặc ngược lại.
+**There is no absolute `case`-count threshold** deciding which structure is faster/better. Prioritize **data modeling, rate of change, type checking, and code readability**. If performance truly affects the application, measure with a profiler/benchmark on a realistic workload rather than assuming `switch` is faster than `Map` or vice versa.
 
-### Luồng quyết định tham khảo
+### Reference decision flow
 
 ```text
-Đầu vào là String từ ngoài hệ thống?
-  ├─ Có → Kiểm tra null, định dạng, alias và chuẩn hóa theo hợp đồng.
+Is input an external String?
+  ├─ Yes → Check null, format, aliases, and normalize per contract.
   │         │
-  │         ├─ Có tập giá trị nghiệp vụ đóng?
-  │         │      └─ Parse String → enum → switch(enum) hoặc EnumMap.
+  │         ├─ Closed business value set?
+  │         │      └─ Parse String → enum → switch(enum) or EnumMap.
   │         │
-  │         ├─ Chỉ vài token ổn định, logic ngắn?
-  │         │      └─ switch(String) trực tiếp ở biên hệ thống.
+  │         ├─ Just a few stable tokens, short logic?
+  │         │      └─ Direct switch(String) at system boundary.
   │         │
-  │         └─ Cần bảng khóa → dữ liệu/handler?
-  │                └─ Map/registry có kiểm soát.
+  │         └─ Need a key → data/handler table?
+  │                └─ Controlled Map/registry.
   │
-  └─ Không → Nếu đã là enum, giữ kiểu enum; chọn switch hoặc EnumMap
-              theo việc cần xử lý nhánh hay tra cứu dữ liệu.
+  └─ No → If already an enum, keep the enum type; choose switch or EnumMap
+              depending on branching logic vs. data lookup.
 ```
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: ba cách giải quyết cùng một bài toán
+## 6. Complete Java 17+ example: three ways to solve the same problem
 
-Một dịch vụ nhận tên lệnh dưới dạng `String`. Có ba lệnh nội bộ: `CREATE`, `CANCEL`, `STATUS`. API cũng chấp nhận bí danh `NEW` cho `CREATE`, và trong ví dụ này cho phép khoảng trắng dư cũng như khác biệt chữ hoa/thường.
+A service receives a command name as a `String`. There are three internal commands: `CREATE`, `CANCEL`, `STATUS`. The API also accepts alias `NEW` for `CREATE`, and in this example allows extra whitespace as well as case differences.
 
-Tạo tệp **`RoutingChoicesDemo.java`**:
+Create the file **`RoutingChoicesDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -256,7 +256,7 @@ public class RoutingChoicesDemo {
         return key;
     }
 
-    // Cách 1: switch trực tiếp trên String ở biên dữ liệu.
+    // Approach 1: direct switch on String at the data boundary.
     static String byString(String raw) {
         return switch (normalize(raw)) {
             case "CREATE", "NEW" -> "Created";
@@ -267,7 +267,7 @@ public class RoutingChoicesDemo {
         };
     }
 
-    // Cách 2: parse String thành kiểu nghiệp vụ trước.
+    // Approach 2: parse String into business type first.
     static Command parseCommand(String raw) {
         return switch (normalize(raw)) {
             case "CREATE", "NEW" -> Command.CREATE;
@@ -286,7 +286,7 @@ public class RoutingChoicesDemo {
         };
     }
 
-    // Cách 3: chuẩn hóa key rồi tìm handler trong Map.
+    // Approach 3: normalize key then find handler in Map.
     static String byMap(String raw) {
         String key = normalize(raw);
         if (key.equals("NEW")) {
@@ -313,7 +313,7 @@ public class RoutingChoicesDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17 hoặc mới hơn**:
+Compile and run with **JDK 17 or newer**:
 
 ```bash
 javac --release 17 RoutingChoicesDemo.java
@@ -329,129 +329,129 @@ Map: Cancelled
 Invalid: Unknown command: undo
 ```
 
-### Điều gì đang xảy ra?
+### What is happening?
 
-1. **`normalize`** kiểm tra `null`, xóa khoảng trắng đầu/cuối bằng `strip()` và đổi chữ hoa bằng `Locale.ROOT`. Vì hợp đồng ví dụ cho phép những chuyển đổi này, `" new "` trở thành `"NEW"`. Nếu hệ thống thật yêu cầu token exact, nên **không tự ý chuyển đổi**.
-2. **`byString`** giải quyết mọi nhánh ngay trên các giá trị String. Với vài lệnh ổn định, mã rõ ràng; với quá nhiều lệnh và side effect, hàm có thể phình to.
-3. **`parseCommand` rồi `byEnum`** tách hẳn việc hiểu dữ liệu bên ngoài khỏi xử lý trạng thái nghiệp vụ. Ở lớp nghiệp vụ, chỉ còn ba giá trị `Command` hợp lệ.
-4. **`byMap`** dùng tên lệnh chuẩn hóa để lấy một `Supplier<String>`; bí danh `NEW` cần được ánh xạ sang key chuẩn trước. Nếu không có handler, hàm trả lỗi tường minh.
-5. Trường hợp `"undo"` được nhận diện là lệnh **không hỗ trợ**; chương trình bắt lỗi để minh họa, nhưng ứng dụng thật nên chuyển lỗi thành phản hồi phù hợp tại biên HTTP/UI/CLI.
+1. **`normalize`** checks `null`, removes leading/trailing whitespace with `strip()`, and uppercases with `Locale.ROOT`. Because the example contract allows these transformations, `" new "` becomes `"NEW"`. If a real system requires exact tokens, **do not transform arbitrarily**.
+2. **`byString`** resolves all branches directly on `String` values. For a few stable commands, the code is clear; with too many commands and side effects, the method can bloat.
+3. **`parseCommand` then `byEnum`** cleanly separates understanding external data from processing business state. Inside the business layer, only the three valid `Command` values remain.
+4. **`byMap`** uses the normalized command name to look up a `Supplier<String>`; the alias `NEW` must be mapped to the canonical key first. If there is no handler, the method reports an explicit error.
+5. The `"undo"` case is recognized as an **unsupported** command; the program catches the error to demonstrate, though a real application should turn the error into an appropriate response at the HTTP/UI/CLI boundary.
 
-**Ba cách cho cùng kết quả không có nghĩa dự án phải dùng cả ba.** Chương trình trên cố ý đặt ba cách cạnh nhau để so sánh. Trong code nghiệp vụ thật, hãy chọn một cấu trúc chính và chỉ kết hợp khi có lợi ích rõ ràng: ví dụ parser String ở ngoài, enum trong lõi, rồi `EnumMap` chứa handler.
+**Three approaches giving the same result does not mean a project should use all three.** The program intentionally places three approaches side by side for comparison. In real business code, pick one primary structure and combine only when there is clear benefit: for example, a String parser outside, an enum in the core, and an `EnumMap` holding handlers.
 
-## 7. Tình huống thực tế và cách chọn
+## 7. Real-world scenarios and how to choose
 
-### 7.1. API nhận trường `action` từ HTTP/JSON
+### 7.1. API receiving an `action` field from HTTP/JSON
 
-Giả sử request có `{"action":"cancel"}`; quy trình phù hợp là kiểm tra JSON và kiểu trường, xác nhận action được phép, rồi **chuyển thành một lệnh nội bộ có kiểu** nếu đó là khái niệm nghiệp vụ đóng.
+Suppose a request contains `{"action":"cancel"}`; the right flow is validating JSON and field types, confirming the action is permitted, and then **converting to a typed internal command** if it is a closed business concept.
 
 ```text
 HTTP/JSON action: "cancel"
         |
         v
-Validate + normalize theo hợp đồng
+Validate + normalize per contract
         |
         v
 Command.CANCEL
         |
         v
-Service xử lý hủy với quyền truy cập và kiểm tra trạng thái thích hợp
+Service handles cancellation with proper permissions and state checks
 ```
 
-Đừng lấy `rawAction` làm căn cứ duy nhất để cấp quyền: lệnh có tên hợp lệ **không đồng nghĩa người gọi được phép thực hiện**. Kiểm tra authentication, authorization và trạng thái nghiệp vụ tại đúng lớp. Nếu action không hợp lệ, trả lỗi đầu vào rõ ràng; nếu hợp lệ nhưng người gọi không được phép, xử lý theo quy tắc bảo mật của hệ thống.
+Do not treat `rawAction` as the sole basis for granting authorization: a valid command name **does not mean the caller is allowed to execute it**. Perform authentication, authorization, and business state checks at the proper layer. If the action is invalid, return a clear input error; if valid but unauthorized, handle per the system's security rules.
 
-### 7.2. Giao diện hiển thị nhãn từ mã trạng thái
+### 7.2. UI displaying labels from status codes
 
-Nếu bài toán chỉ là `"OPEN" → "Đang mở"`, `"CLOSED" → "Đã đóng"` và có nhiều mục ngôn ngữ, **bảng tra cứu hoặc cơ chế localization** phù hợp hơn viết một switch lớn cho từng ngôn ngữ. Nếu mã trạng thái thuộc một domain đóng và xuất hiện khắp code, parse sang enum trước rồi tra cứu thông điệp bằng enum hoặc mã ổn định.
+If the task is purely `"OPEN" → "Open"`, `"CLOSED" → "Closed"` with multiple language entries, a **lookup table or localization mechanism** fits better than writing a large switch per language. If status codes belong to a closed domain and appear throughout the codebase, parse to an enum first and then look up messages by enum or stable code.
 
-### 7.3. Công cụ có nhiều thao tác độc lập
+### 7.3. Tool with many independent operations
 
-Khi mỗi command có handler riêng, phụ thuộc và test riêng, **registry** như `Map<String, CommandHandler>` (với interface `CommandHandler` do ứng dụng định nghĩa) giúp quản lý tập handler. Registry có thể được tạo tại startup từ các thành phần đã tin cậy. Nếu không cần thêm/bớt động, đăng ký cố định bằng DI hoặc `Map.of` có thể đủ đơn giản; chỉ dùng registry mutable khi có nhu cầu thật.
+When each command has its own handler, dependencies, and tests, a **registry** such as `Map<String, CommandHandler>` (with an application-defined `CommandHandler` interface) helps manage the handler set. The registry can be constructed at startup from trusted components. If dynamic addition/removal is unnecessary, fixed registration via DI or `Map.of` may be simple enough; use a mutable registry only when genuinely required.
 
-### 7.4. State machine có một tập trạng thái biết trước
+### 7.4. State machine with a known set of states
 
-Trạng thái `DRAFT`, `PUBLISHED`, `ARCHIVED` thường thích hợp với `enum`. Logic chuyển trạng thái có thể dùng `switch(enum)` cùng quy tắc xác thực trước/sau chuyển. Nếu bảng chuyển trạng thái lớn, có thể dùng `EnumMap<State, Set<State>>` hoặc mô hình state machine rõ ràng. **Không được coi việc switch tới một nhánh là đã đảm bảo mọi transition đều hợp lệ**; kiểm tra điều kiện nghiệp vụ vẫn cần thực hiện.
+States `DRAFT`, `PUBLISHED`, `ARCHIVED` usually suit an `enum`. Transition logic can use `switch(enum)` along with pre/post-transition validation rules. If the transition table is large, you can use `EnumMap<State, Set<State>>` or an explicit state-machine model. **Never assume switching to a branch guarantees every transition is valid**; business condition checks are still required.
 
-## 8. Chuẩn hóa đầu vào: quyết định có chủ đích
+## 8. Input normalization: an intentional decision
 
-Chuỗi do người dùng/API gửi đến khác với constant trong mã nguồn. Cần xác định rõ:
+Strings sent by users/APIs differ from constants in source code. Clarify explicitly:
 
-- **Có phân biệt hoa/thường?** `switch(String)` mặc định phân biệt. Nếu hợp đồng quy định không phân biệt, chuẩn hóa hoặc ánh xạ có kiểm soát. `toUpperCase(Locale.ROOT)` thích hợp cho các token không phụ thuộc ngôn ngữ tự nhiên, nhưng không thay thế việc xác thực bộ ký tự được phép.
-- **Có bỏ khoảng trắng hay không?** `strip()` loại bỏ các code point được `Character.isWhitespace` nhận diện ở đầu/cuối; không tự hiểu mọi dạng ký tự vô hình. Với giao thức exact, khoảng trắng thừa có thể phải bị từ chối.
-- **Alias nào được phép?** Ví dụ `NEW` và `CREATE` cùng ánh xạ tới `Command.CREATE`. Danh sách alias cần rõ, tránh kiểu “gần giống thì đoán” khi hành động có tác động lớn.
-- **Giá trị thiếu/không hợp lệ xử lý thế nào?** Phân biệt `null`, chuỗi trắng, lệnh không hỗ trợ, lệnh hỗ trợ nhưng người dùng không được phép.
-- **Mã bên ngoài có ổn định không?** Nếu API/DB đang lưu mã, tách mã giao thức khỏi tên enum để tránh refactor làm thay đổi wire format.
+- **Case-sensitive?** `switch(String)` is case-sensitive by default. If the contract specifies case-insensitivity, normalize or map in a controlled way. `toUpperCase(Locale.ROOT)` suits language-independent tokens, yet does not replace validating the allowed character set.
+- **Trim whitespace?** `strip()` removes leading/trailing code points recognized by `Character.isWhitespace`; it does not automatically treat every invisible character alike. For exact protocols, extra whitespace may have to be rejected.
+- **Which aliases are permitted?** For example, `NEW` and `CREATE` both map to `Command.CREATE`. The alias list must be explicit, avoiding "guess if close enough" when actions have high impact.
+- **How are missing/invalid values handled?** Distinguish `null`, blank strings, unsupported commands, and supported commands the user is unauthorized to invoke.
+- **Are external codes stable?** If APIs/DBs persist codes, decouple protocol codes from enum names so refactoring does not alter the wire format.
 
-Không nên coi chuẩn hóa là lớp bảo mật: `toUpperCase` hoặc `strip` chỉ xử lý cách biểu diễn. Sau khi parse, chương trình vẫn cần kiểm soát quyền truy cập và tình trạng tài nguyên của hành động tương ứng.
+Do not treat normalization as a security layer: `toUpperCase` or `strip` only handles representation. After parsing, the program must still check access rights and resource state for the corresponding action.
 
-### 8.1. `enum.valueOf` có thể dùng ở đâu?
+### 8.1. Where can `enum.valueOf` be used?
 
-Nếu một cấu hình do **chính ứng dụng kiểm soát** đảm bảo luôn đúng tên enum, `Command.valueOf(text)` có thể đủ gọn. Khi nhận chuỗi từ người dùng hoặc hợp đồng có alias/mã độc lập, parser tường minh dễ kiểm soát lỗi và giữ ổn định giao thức hơn.
+If configuration controlled by **the application itself** guarantees exact enum names, `Command.valueOf(text)` can be concise enough. When receiving strings from users or contracts with aliases/independent codes, an explicit parser gives better error control and protocol stability.
 
-### 8.2. Xử lý `null` trong switch/map
+### 8.2. Handling `null` in switch/map
 
-- `switch(String)` với selector `null` trên Java 17 thông thường ném `NullPointerException`. Ví dụ chính **không để null đi tới switch** vì `normalize` đã báo lỗi phù hợp.
-- Với map, `Map.get(key)` có thể trả `null` khi không có key; với các implementation cho phép null value, trả `null` cũng có thể là giá trị được lưu. Thiết kế map handler nên tránh giá trị null và xác định cách phát hiện key thiếu. `Map.of` từ chối null ngay khi tạo.
-- `switch(enum)` cũng cần input enum hợp lệ; nếu có khả năng null, xử lý trước hoặc dùng ràng buộc dữ liệu như `Objects.requireNonNull`.
+- `switch(String)` with a `null` selector on standard Java 17 throws `NullPointerException`. The main example **never lets null reach switch** because `normalize` already reports an appropriate error.
+- With maps, `Map.get(key)` can return `null` when a key is absent; with implementations permitting null values, returning `null` could also represent a stored value. Handler maps should avoid null values and define how missing keys are detected. `Map.of` rejects null at creation time.
+- `switch(enum)` also requires a valid enum input; if null is possible, handle it beforehand or enforce data constraints such as `Objects.requireNonNull`.
 
-## 9. Hiệu năng và khả năng bảo trì
+## 9. Performance and maintainability
 
-**Đừng chọn chỉ theo Big-O trên giấy.** Với `switch(String)`, compiler thường sinh mã so khớp dựa trên hash và kiểm tra `equals` để xử lý cả khả năng va chạm hash. Với `HashMap`, lookup thông thường có chi phí trung bình gần hằng số; `EnumMap` tối ưu cho enum keys. Hiệu năng cuối cùng còn phụ thuộc JIT, kích thước bảng, phân phối dữ liệu, tạo chuỗi, handler và bộ nhớ. Với vài lệnh trong service, **network, I/O và logic nghiệp vụ** thường có tác động nhiều hơn mức chênh lệch giữa các cách dispatch.
+**Do not choose purely by Big-O on paper.** For `switch(String)`, the compiler typically generates hash-based matching plus `equals` checks to handle potential hash collisions. With `HashMap`, typical lookup has near-constant average cost; `EnumMap` is optimized for enum keys. Actual performance also depends on JIT, table size, data distribution, string allocation, handlers, and memory. For a handful of commands in a service, **network, I/O, and business logic** usually outweigh differences between dispatch mechanisms.
 
-Các câu hỏi bảo trì quan trọng hơn:
+More important maintainability questions:
 
-1. **Khi thêm một lệnh mới, cần sửa bao nhiêu nơi?** Nếu phải tìm chuỗi ở nhiều lớp, chuyển sang enum/domain model hoặc registry.
-2. **Có bỏ sót handler nào được phát hiện sớm không?** `switch expression` trên enum giúp compiler báo thiếu nhánh; map cần test/check startup.
-3. **Ai sở hữu key và hợp đồng đầu vào?** Token bên ngoài nên có định nghĩa ổn định, tài liệu và test.
-4. **Có thể gây thực thi hành động ngoài ý muốn không?** Handler phải do ứng dụng đăng ký, được kiểm tra quyền trước khi thực hiện.
-5. **Ai được thay registry?** Nếu thực sự mutable và đồng thời, cần đồng bộ và quy tắc kiểm soát thay đổi; nếu cố định, map không thể sửa là lựa chọn ít rủi ro hơn.
-6. **Có cần nhiều lớp abstraction không?** Với ba nhánh ngắn, một switch rõ ràng thường đơn giản và dễ kiểm thử hơn một hệ thống plugin/phân giải handler cầu kỳ.
+1. **When adding a new command, how many places need editing?** If strings must be hunted across layers, move to an enum/domain model or registry.
+2. **Are missing handlers caught early?** A `switch expression` on an enum lets the compiler report missing branches; maps need tests/startup checks.
+3. **Who owns keys and the input contract?** External tokens should have stable definitions, documentation, and tests.
+4. **Could unintended actions execute?** Handlers must be application-registered and authorized before execution.
+5. **Who is allowed to mutate the registry?** If truly mutable and concurrent, synchronization and mutation rules are needed; if fixed, an unmodifiable map carries lower risk.
+6. **Are many abstraction layers needed?** For three short branches, a clear switch is usually simpler and easier to test than an elaborate plugin/handler-resolution framework.
 
-**Kiểm thử tối thiểu** nên bao phủ: mỗi key hợp lệ, alias, khác biệt hoa/thường nếu được phép, `null`, chuỗi rỗng, key không hỗ trợ, trường hợp chưa đăng ký handler, và hành động bị từ chối do không đủ quyền. Với enum switch, khi bổ sung hằng mới phải biên dịch lại và cập nhật hành vi. Với map handler, nên có test xác minh mọi key bắt buộc đều có handler.
+**Minimum test coverage** should include: each valid key, aliases, case differences if permitted, `null`, empty strings, unsupported keys, unregistered handlers, and actions denied due to insufficient permissions. For enum switches, adding a constant requires recompiling and updating behavior. For handler maps, add a test verifying every required key has a handler.
 
-## 10. Sai lầm thường gặp
+## 10. Common pitfalls
 
-**Nhầm 1 — Mọi dữ liệu dạng chuỗi đều dùng `switch(String)`.** Nếu các chuỗi chỉ là tên của một tập trạng thái nghiệp vụ đóng, chuyển sang enum giúp thể hiện điều đó trong hệ kiểu. Nếu câu hỏi chỉ là ánh xạ key-value, dùng map trực tiếp hơn.
+**Pitfall 1 — Every string uses `switch(String)`.** If strings are merely names of a closed set of business states, converting to an enum expresses that in the type system. If the problem is simply key-value mapping, a map is more direct.
 
-**Nhầm 2 — `enum` không thể nhận input từ JSON/HTTP.** Có thể, nhưng cần bước parse/mapping theo hợp đồng. Không nên rải `Enum.valueOf` khắp code và để exception khó hiểu trôi về client.
+**Pitfall 2 — `enum` cannot accept JSON/HTTP input.** It can, with a parse/mapping step per contract. Avoid scattering `Enum.valueOf` across code and letting cryptic exceptions leak back to clients.
 
-**Nhầm 3 — Chuyển sang `Map` sẽ tự động an toàn/đầy đủ.** Map không biết những key nào bắt buộc. Thiếu key, key trùng, giá trị null, đăng ký sai handler hoặc sửa registry giữa các request đều cần quy tắc kiểm soát.
+**Pitfall 3 — Switching to `Map` is automatically safe/complete.** A map does not know which keys are required. Missing keys, duplicate keys, null values, misregistered handlers, or mutating the registry across requests all require explicit controls.
 
-**Nhầm 4 — `Map.of` là cấu trúc có thể thêm handler bất cứ lúc nào.** Map tạo bằng `Map.of` không hỗ trợ thay đổi qua các phương thức mutate; nếu cần dynamic registration, dùng cấu trúc và vòng đời phù hợp.
+**Pitfall 4 — `Map.of` lets you add handlers anytime.** Maps created by `Map.of` do not support mutation methods; if dynamic registration is needed, use an appropriate structure and lifecycle.
 
-**Nhầm 5 — `default` cứ âm thầm bỏ qua mọi lệnh không biết.** Lệnh lạ trong API quan trọng nên nhận lỗi có chủ đích; default fallback chỉ hợp lý khi nghiệp vụ quy định hành vi đó.
+**Pitfall 5 — `default` silently ignores all unknown commands.** Unknown commands in critical APIs should produce intentional errors; default fallback is only reasonable when business rules specify that behavior.
 
-**Nhầm 6 — `switch` không cần xử lý `null`.** Trên Java 17, switch kiểu thông thường cần selector không null. Kiểm tra ngay tại biên dữ liệu mang lại lỗi dễ hiểu hơn.
+**Pitfall 6 — `switch` needs no `null` handling.** On Java 17, standard switches require a non-null selector. Checking right at the data boundary yields clearer errors.
 
-**Nhầm 7 — Truyền `raw.toUpperCase()` là chuẩn hóa hoàn toàn an toàn.** Chuyển chữ hoa mặc định tùy locale và có thể tạo bất ngờ. Với mã giao thức không phụ thuộc ngôn ngữ, chọn `Locale.ROOT` khi phù hợp và vẫn xác thực bộ ký tự/alias theo hợp đồng.
+**Pitfall 7 — Calling `raw.toUpperCase()` is completely safe normalization.** Default uppercasing depends on locale and can cause surprises. For language-independent protocol codes, pick `Locale.ROOT` when appropriate and still validate character sets/aliases per contract.
 
-**Nhầm 8 — Giá trị `enum.ordinal()` là mã lưu trữ bền vững.** Thứ tự enum có thể đổi khi chèn/sắp lại hằng; nếu cần mã bền vững, dùng field `code` được định nghĩa rõ.
+**Pitfall 8 — `enum.ordinal()` is a durable storage code.** Enum order can shift when inserting or reordering constants; if durable codes are needed, use an explicitly defined `code` field.
 
-**Nhầm 9 — Chọn kiến trúc dựa vào một microbenchmark không đại diện.** Hãy ưu tiên biểu đạt mô hình và độ tin cậy; chỉ tối ưu khi dữ liệu đo trên ứng dụng thật chỉ ra bottleneck.
+**Pitfall 9 — Choosing architecture based on an unrepresentative microbenchmark.** Prioritize model clarity and reliability; optimize only when profiling data on a real application points to a bottleneck.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-assessment exercises
 
-**Câu 1.** Một parser CLI nhận đúng ba từ khóa cố định `start`, `stop`, `status` và chỉ cần trả về một thông báo ngắn. Chọn gì? — `switch(String)` là lựa chọn hợp lý nếu logic nhỏ, phân biệt đầu vào và nhánh lỗi rõ ràng. Nếu ba lệnh trở thành khái niệm được dùng trong nhiều tầng, chuyển String sang enum ở biên.
+**Question 1.** A CLI parser accepts exactly three fixed keywords `start`, `stop`, `status` and only needs to return a short message. What to choose? — `switch(String)` is a sensible choice if logic is small, input is validated, and error branches are clear. If those three commands become concepts used across multiple layers, convert String to enum at the boundary.
 
-**Câu 2.** Hệ thống có ba trạng thái đơn hàng `NEW`, `PAID`, `CANCELLED`; nhiều service cần xử lý dựa trên trạng thái. Chọn gì? — `enum OrderState` và switch enum (hoặc state-machine phù hợp) giúp định nghĩa tập trạng thái nhất quán; vẫn phải kiểm tra transition và quyền truy cập.
+**Question 2.** A system has three order states `NEW`, `PAID`, `CANCELLED`; multiple services process based on state. What to choose? — `enum OrderState` and an enum switch (or an appropriate state machine) define a consistent state set; transitions and permissions must still be checked.
 
-**Câu 3.** Một ứng dụng cần ánh xạ 300 mã lỗi sang thông điệp mô tả có thể thay theo cấu hình. Chọn gì? — Bảng `Map`/cấu hình có xác thực và versioning phù hợp hơn switch 300 nhánh hoặc enum gắn cứng toàn bộ thông điệp.
+**Question 3.** An application must map 300 error codes to descriptive messages configurable via settings. What to choose? — A validated and versioned `Map`/configuration table fits far better than a 300-branch switch or an enum hardcoding every message.
 
-**Câu 4.** Code dùng `Command.valueOf("create")` trong khi hằng là `CREATE`. Kết quả? — `IllegalArgumentException`. Nếu hợp đồng cho phép không phân biệt chữ hoa, chuẩn hóa rồi parse có kiểm soát.
+**Question 4.** Code calls `Command.valueOf("create")` when the constant is `CREATE`. Result? — `IllegalArgumentException`. If the contract permits case insensitivity, normalize and parse in a controlled way.
 
-**Câu 5.** Một registry `Map<String,Handler>` không có khóa `"CANCEL"` nhưng API vẫn chấp nhận lệnh đó. Ai phát hiện? — Compiler không tự kiểm tra đủ key; cần kiểm tra cấu hình khi khởi động hoặc test kiểm tra tính đầy đủ.
+**Question 5.** A `Map<String,Handler>` registry lacks key `"CANCEL"`, yet the API still accepts that command. Who catches it? — The compiler does not automatically check key completeness; startup config validation or completeness tests are required.
 
-**Câu 6.** Có nên đưa mọi chuỗi HTTP action vào `Class.forName(action)` để tạo handler động? — Không. Input từ bên ngoài phải được đối chiếu với tập khóa và handler do ứng dụng cho phép, và kiểm tra quyền trước khi thực thi.
+**Question 6.** Should every HTTP action string be passed to `Class.forName(action)` to instantiate handlers dynamically? — No. External input must be checked against application-allowed keys and handlers, with authorization checked before execution.
 
-**Câu 7.** Có nên dùng `EnumMap` khi key đã là enum và cần tra nhãn hiển thị không? — Có, đó là lựa chọn phù hợp; cần quản lý các giá trị thiếu, quốc tế hóa nếu có và quy tắc mutable.
+**Question 7.** Should `EnumMap` be used when keys are already an enum and display labels must be looked up? — Yes, it is a suitable choice; manage missing values, localization if any, and mutability rules.
 
-## 12. Tài liệu chuẩn để kiểm chứng
+## 12. Authoritative references for verification
 
-- [Oracle Java 17 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/17/language/switch-expressions-and-statements.html): sự khác nhau giữa switch statement, switch expression và yêu cầu bao phủ nhánh.
-- [dev.java — Branching with Switch Expressions](https://dev.java/learn/branching-with-switch-expressions/): ví dụ switch expression với enum, nhánh default và fall-through.
-- [Java SE 17 API — Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html): `Map.of`, `Map.ofEntries`, `Map.copyOf` và hợp đồng null/duplicate.
-- [Java SE 17 API — EnumMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/EnumMap.html): bảng tra cứu có khóa enum.
-- [Java SE 17 API — Enum](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Enum.html): `name()`, `ordinal()` và `valueOf`.
-- [Java SE 17 API — String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `strip()`, `toUpperCase(Locale)` và thao tác trên chuỗi.
+- [Oracle Java 17 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/17/language/switch-expressions-and-statements.html): differences between switch statements, switch expressions, and coverage requirements.
+- [dev.java — Branching with Switch Expressions](https://dev.java/learn/branching-with-switch-expressions/): switch expression examples with enums, default branches, and fall-through.
+- [Java SE 17 API — Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html): `Map.of`, `Map.ofEntries`, `Map.copyOf`, and null/duplicate contracts.
+- [Java SE 17 API — EnumMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/EnumMap.html): lookup tables keyed by enum.
+- [Java SE 17 API — Enum](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Enum.html): `name()`, `ordinal()`, and `valueOf`.
+- [Java SE 17 API — String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `strip()`, `toUpperCase(Locale)`, and string operations.
 
-**Ghi nhớ:** `String` là **dữ liệu văn bản tại biên**, `enum` là **tập lựa chọn có kiểu trong mô hình nghiệp vụ**, còn `Map` là **quan hệ tra cứu từ key đến giá trị/hành động**. Chọn cấu trúc dựa trên bản chất bài toán, số nơi sử dụng, khả năng mở rộng và cách phát hiện lỗi; bảo đảm xử lý `null`, lệnh không hỗ trợ và quyền truy cập một cách tường minh.
+**Takeaway:** `String` is **text data at the boundary**, `enum` is a **typed set of choices in the business model**, and `Map` is a **lookup relation from keys to values/actions**. Choose the structure based on problem nature, usage scope, extensibility, and error detection; ensure `null`, unsupported commands, and authorization are handled explicitly.

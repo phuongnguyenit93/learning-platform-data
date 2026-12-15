@@ -1,75 +1,75 @@
-# Javadoc mô-đun: Trang tổng quan mô-đun và quan hệ phụ thuộc (Java 9+)
+# Modular Javadoc: Module Summary Pages and Dependency Relationships (Java 9+)
 
-## 1. Vì sao Javadoc cần một trang cho từng mô-đun?
+## 1. Why Does Javadoc Need a Page per Module?
 
-Từ Java 9, **Hệ thống mô-đun Java (Java Platform Module System, JPMS)** cho phép một ứng dụng hoặc thư viện chia mã thành các **named module**. Mỗi mô-đun khai báo tên, những mô-đun cần đọc, gói công khai cho bên ngoài và các quan hệ dịch vụ trong tệp `module-info.java`.
+Since Java 9, the **Java Platform Module System (JPMS)** has allowed an application or library to split its code into **named modules**. Each module declares its name, the modules it needs to read, the packages exposed externally, and its service relationships in `module-info.java`.
 
-Trước khi đọc một lớp cụ thể, người sử dụng thư viện thường cần trả lời những câu hỏi lớn hơn:
+Before reading a specific class, library consumers often need answers to higher-level questions:
 
-- Mô-đun này giải quyết vấn đề gì?
-- Nó công khai những package nào và vì sao?
-- Để sử dụng nó cần những mô-đun khác nào?
-- Nếu một thư viện công khai kiểu của thư viện thứ hai trong API, người dùng có thể đọc thư viện thứ hai nhờ quan hệ phụ thuộc bắc cầu không?
-- Mô-đun cung cấp hoặc sử dụng dịch vụ nào qua cơ chế `ServiceLoader`?
+- What problem does this module solve?
+- Which packages does it export and why?
+- Which other modules are needed to use it?
+- If one library exposes types from a second library in its API, can users read the second library through a transitive dependency?
+- Which services does the module provide or consume via `ServiceLoader`?
 
-**Trang tổng quan mô-đun (module summary page)** trong Javadoc giúp trả lời các câu hỏi đó. Với Standard Doclet hiện đại, tài liệu API gồm **trang Overview của toàn bộ bộ tài liệu** và **trang riêng cho từng mô-đun**; từ đó người đọc đi tiếp tới package, class/interface và các thành viên API.
+The **module summary page** in Javadoc helps answer those questions. With the modern Standard Doclet, API documentation consists of an **Overview page for the entire documentation set** and an **individual page for each module**; from there, readers navigate to packages, classes/interfaces, and API members.
 
-Mô hình điều hướng:
+Navigation model:
 
 ```text
-docs/index.html                ← trang tổng quan bộ tài liệu
+docs/index.html                ← documentation set overview page
   |
   +── tutorial.model/module-summary.html
-  |       +── packages được xuất
-  |       +── mô tả module-info.java
+  |       +── exported packages
+  |       +── module-info.java description
   |
   +── tutorial.service/module-summary.html
-  |       +── packages được xuất
+  |       +── exported packages
   |       +── requires transitive tutorial.model
-  |       +── đồ thị mô-đun (nếu Javadoc sinh/hiển thị)
+  |       +── module graph (if generated/shown by Javadoc)
   |
   +── tutorial.app/module-summary.html
           +── requires tutorial.service
-          +── các phần khác tùy phạm vi tài liệu
+          +── other sections depending on doc scope
 ```
 
-Javadoc **không tự sửa cấu trúc mô-đun**. Nó đọc mô tả và mã nguồn rồi tạo trang giải thích. Các cạnh phụ thuộc và quyền truy cập thực tế do JPMS, trình biên dịch và trình chạy Java quyết định.
+Javadoc **does not modify module structure on its own**. It reads descriptors and source code to generate explanatory pages. Actual dependency edges and access rights are determined by JPMS, the Java compiler, and the Java runtime.
 
-## 2. Một trang Overview và một trang Module có gì khác nhau?
+## 2. How Do an Overview Page and a Module Page Differ?
 
-### Overview: điểm vào cho cả bộ tài liệu
+### Overview: Entry Point for the Entire Documentation Set
 
-Trang gốc thường là `index.html`. Khi tài liệu chứa nhiều named module, nó liệt kê các mô-đun đã được đưa vào quá trình tạo tài liệu cùng phần mô tả tóm tắt. Đây là nơi người đọc tìm đúng thư viện trước khi xem chi tiết.
+The root page is normally `index.html`. When the documentation includes multiple named modules, it lists the modules included in the Javadoc run along with their summary descriptions. This is where readers find the right library before diving into details.
 
-Một bộ Javadoc cũng có ô **Search**, mục **Index**, liên kết tới **All Packages** và **All Classes and Interfaces**; giao diện cụ thể có thể thay đổi theo bản JDK và bộ doclet.
+A Javadoc bundle also includes a **Search** box, an **Index**, and links to **All Packages** and **All Classes and Interfaces**; exact UI details may vary across JDK versions and doclets.
 
-### Module summary: một trang cho từng mô-đun
+### Module Summary: One Page per Module
 
-Ví dụ: `tutorial.service/module-summary.html`. Trang này có thể chứa:
+For example: `tutorial.service/module-summary.html`. This page may contain:
 
-| Thành phần | Người đọc tìm được gì? |
+| Section | What Readers Find |
 |---|---|
-| Tên mô-đun | Định danh JPMS, ví dụ `tutorial.service` |
-| Phần mô tả | Giới thiệu và hướng dẫn lấy từ Javadoc comment đặt trước khai báo `module` |
-| Packages | Những package được công khai và các nhóm package khác theo tùy chọn sinh tài liệu |
-| Modules | Phụ thuộc khai báo bằng `requires`, bao gồm các modifier như `transitive` hoặc `static` nếu thuộc phạm vi hiển thị |
-| Services | Các dịch vụ được mô-đun sử dụng (`uses`) hoặc triển khai (`provides ... with`) |
-| Module Graph | Minh họa quan hệ mô-đun khi bộ tài liệu/Standard Doclet có mục biểu đồ này |
-| Liên kết API | Điều hướng sang tài liệu package, type và các mô-đun liên quan đã được liên kết |
+| Module name | The JPMS identifier, e.g. `tutorial.service` |
+| Description | Introduction and guidance taken from the Javadoc comment placed before the `module` declaration |
+| Packages | Exported packages and other package groups according to documentation generation options |
+| Modules | Dependencies declared with `requires`, including modifiers such as `transitive` or `static` when within display scope |
+| Services | Services used (`uses`) or implemented (`provides ... with`) by the module |
+| Module Graph | Visualizes module relationships when the doc set / Standard Doclet includes this graph section |
+| API links | Navigation to package, type, and related linked module documentation |
 
-**Lưu ý quan trọng:** Một bảng/mục không nhất thiết xuất hiện trên mọi trang. Điều này phụ thuộc nội dung `module-info.java`, số mô-đun được đưa vào bộ tài liệu, tùy chọn `javadoc` và bản doclet. Ví dụ, mô-đun không khai báo dịch vụ sẽ không có danh sách dịch vụ đáng kể; một package nội bộ cũng có thể bị ẩn trong tài liệu API công khai theo mặc định.
+**Important note:** A given table or section does not necessarily appear on every page. It depends on the contents of `module-info.java`, how many modules were included in the documentation build, `javadoc` options, and the doclet version. For example, a module that declares no services will not have a meaningful services list; an internal package may also be hidden in public API documentation by default.
 
-Trong Javadoc của chính JDK, bạn có thể xem những ví dụ thực tế như:
+In the JDK's own Javadoc, you can inspect real-world examples such as:
 
-- [Trang Overview của Java SE/JDK](https://docs.oracle.com/en/java/javase/26/docs/api/)
-- [Trang mô-đun `java.sql`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/module-summary.html)
-- [Trang mô-đun `jdk.javadoc`](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/module-summary.html)
+- [Java SE/JDK Overview Page](https://docs.oracle.com/en/java/javase/26/docs/api/)
+- [`java.sql` Module Page](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/module-summary.html)
+- [`jdk.javadoc` Module Page](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.javadoc/module-summary.html)
 
-Các ví dụ này thể hiện mô tả, package, quan hệ requires và bảng services tùy từng mô-đun.
+These examples showcase descriptions, packages, `requires` relationships, and service tables depending on the module.
 
-## 3. Nguồn của trang mô-đun là module-info.java và Javadoc comment
+## 3. Source of the Module Page: `module-info.java` and Javadoc Comments
 
-Một mô-đun thông thường có tệp `module-info.java` ở gốc cây mã nguồn của mô-đun. Ví dụ:
+A typical module has a `module-info.java` file at the root of the module's source tree. Example:
 
 ```java
 /**
@@ -87,55 +87,55 @@ module tutorial.service {
 }
 ```
 
-Đây là **nội dung hoàn chỉnh của một tệp `module-info.java`**, với điều kiện mô-đun `tutorial.model` tồn tại và package `tutorial.service.api` có mã nguồn. Javadoc comment `/** ... */` phải nằm **ngay trước khai báo mô-đun** để mô tả ấy xuất hiện ở trang tổng quan.
+This is the **complete content of a `module-info.java` file**, assuming module `tutorial.model` exists and package `tutorial.service.api` has source files. The `/** ... */` Javadoc comment must appear **immediately before the `module` declaration** for its description to show up on the module summary page.
 
-Trong đoạn trên:
+In the snippet above:
 
-- Dòng đầu của Javadoc comment là tóm tắt ngắn, hữu ích để hiển thị trong danh sách mô-đun.
-- Những đoạn tiếp theo giải thích mục đích, phạm vi sử dụng và quan hệ giữa các mô-đun; đó là thông tin mà riêng biểu đồ phụ thuộc khó truyền tải.
-- `requires transitive tutorial.model;` là khai báo phụ thuộc bắc cầu (giải thích ở mục 4).
-- `exports tutorial.service.api;` cho phép mô-đun khác truy cập các kiểu `public` thuộc package đó, nếu mô-đun sử dụng có quan hệ đọc phù hợp.
+- The first line of the Javadoc comment is the short summary, useful for display in the module list.
+- Subsequent paragraphs explain the purpose, usage scope, and relationships between modules—information that a dependency diagram alone cannot easily convey.
+- `requires transitive tutorial.model;` declares a transitive dependency (explained in Section 4).
+- `exports tutorial.service.api;` allows other modules to access `public` types in that package, provided the consuming module has the required readability relationship.
 
-**Mẹo biên soạn:** Mở đầu comment mô-đun bằng “mô-đun làm gì và người dùng nhận được API gì”, rồi mới giải thích cách dùng và giới hạn phụ thuộc. Chỉ lặp lại `requires`/`exports` dưới dạng danh sách thô sẽ không giúp người đọc hiểu thiết kế.
+**Authoring tip:** Open the module comment with "what the module does and what API users receive," and only then explain usage and dependency constraints. Merely repeating `requires`/`exports` as a raw list does not help readers understand the design.
 
-Đối với từng package, có thể viết comment riêng trong `package-info.java`; với class/interface, viết Javadoc trên các khai báo của chúng. Ba cấp tài liệu bổ sung cho nhau:
+For individual packages, write separate comments in `package-info.java`; for classes/interfaces, write Javadoc on their declarations. The three documentation levels complement one another:
 
 ```text
-module-info.java  → Tổng quan mô-đun, biên giới API và phụ thuộc
-package-info.java → Mục tiêu, quy ước và khái niệm của package
-Class.java        → Hợp đồng của class, method, constructor, field
+module-info.java  → Module overview, API boundaries, and dependencies
+package-info.java → Package purpose, conventions, and concepts
+Class.java        → Contracts for classes, methods, constructors, and fields
 ```
 
-## 4. Đọc quan hệ phụ thuộc cho đúng: requires, transitive, static và exports
+## 4. Reading Dependency Relationships Accurately: `requires`, `transitive`, `static`, and `exports`
 
-Quan hệ trên trang mô-đun phản ánh **khai báo và đồ thị đọc (readability graph)** của JPMS. Cần phân biệt mối phụ thuộc và khả năng truy cập package.
+Relationships on the module page reflect JPMS **declarations and the readability graph**. You must distinguish between a module dependency and package accessibility.
 
-| Khai báo | Ý nghĩa hiện hành | Cách đọc trên tài liệu |
+| Declaration | Current Meaning | How to Read It in Docs |
 |---|---|---|
-| `requires B;` | Mô-đun hiện tại đọc mô-đun `B` | Phụ thuộc trực tiếp |
-| `requires transitive B;` | Mô-đun hiện tại đọc `B`; các mô-đun đọc nó còn được đọc `B` theo quy tắc bắc cầu | Phụ thuộc bắc cầu, thường cần khi API công khai dùng kiểu từ `B` |
-| `requires static B;` | Cần `B` khi biên dịch, nhưng có thể vắng mặt ở runtime nếu không được resolve bởi đường khác | Phụ thuộc tùy chọn lúc chạy |
-| `exports p;` | Công khai các kiểu `public` trong package `p` cho các mô-đun đọc được mô-đun hiện tại | Biên giới API công khai |
-| `exports p to B;` | Chỉ xuất package `p` cho mô-đun được chỉ định | Xuất có giới hạn, không phải API công khai đại trà |
-| `opens p;` | Cho phép truy cập phản chiếu sâu vào package `p` theo quy tắc JPMS | Phục vụ reflection; **không thay `exports`** để dùng kiểu ở compile time |
-| `uses Service;` | Khai báo mô-đun sử dụng một dịch vụ | Quan hệ dịch vụ |
-| `provides Service with Impl;` | Khai báo triển khai dịch vụ | Quan hệ nhà cung cấp dịch vụ |
+| `requires B;` | Current module reads module `B` | Direct dependency |
+| `requires transitive B;` | Current module reads `B`; modules that read it also read `B` transitively | Transitive dependency, typically needed when public API uses types from `B` |
+| `requires static B;` | Requires `B` at compile time, though it may be absent at runtime unless resolved by another path | Compile-time / optional runtime dependency |
+| `exports p;` | Exposes `public` types in package `p` to modules that read the current module | Public API boundary |
+| `exports p to B;` | Exports package `p` only to the named module(s) | Qualified export, not a general public API |
+| `opens p;` | Allows deep reflective access to package `p` under JPMS rules | For reflection; **does not replace `exports`** for compile-time type usage |
+| `uses Service;` | Declares that the module consumes a service | Service dependency |
+| `provides Service with Impl;` | Declares a service implementation | Service provider relationship |
 
-Ở bảng trên, `B` và `p` là tên minh họa, không phải literal đặc biệt.
+In the table above, `B` and `p` are illustrative names, not special literals.
 
-### requires khác exports như thế nào?
+### How Does `requires` Differ from `exports`?
 
-Để mã ở mô-đun A tham chiếu tới kiểu `public tutorial.model.api.Person` của mô-đun B, thông thường cần **đồng thời**:
+For code in module A to reference `public` type `tutorial.model.api.Person` from module B, all of the following are normally required **simultaneously**:
 
-1. A **đọc được** B (trực tiếp hoặc nhờ `requires transitive`).
-2. B **xuất package chứa kiểu** cho A.
-3. Kiểu/những thành viên được dùng có mức truy cập Java phù hợp (ví dụ `public`).
+1. A **can read** B (directly or via `requires transitive`).
+2. B **exports the package containing the type** to A.
+3. The type and members used have suitable Java access levels (for example `public`).
 
-Chỉ có mũi tên `requires` không đồng nghĩa mọi package của thư viện phụ thuộc đều được truy cập. Các package không được xuất vẫn được đóng gói ở cấp mô-đun.
+Having a `requires` edge alone does not mean every package of the depended-upon library is accessible. Unexported packages remain encapsulated at the module level.
 
-### requires transitive và phụ thuộc gián tiếp
+### `requires transitive` and Indirect Dependencies
 
-Giả sử:
+Suppose:
 
 ```text
 tutorial.app
@@ -148,26 +148,26 @@ tutorial.model
      └── exports tutorial.model.api
 ```
 
-- `tutorial.service` đọc trực tiếp `tutorial.model`.
-- `tutorial.app` khai báo **chỉ** `requires tutorial.service;`.
-- Do `tutorial.service` dùng `requires transitive tutorial.model;`, mô-đun `tutorial.app` cũng **đọc được** `tutorial.model`.
-- Vì `tutorial.model` xuất `tutorial.model.api`, mã trong `tutorial.app` có thể sử dụng kiểu `Person` ở package này mà không cần thêm dòng `requires tutorial.model;`.
+- `tutorial.service` directly reads `tutorial.model`.
+- `tutorial.app` declares **only** `requires tutorial.service;`.
+- Because `tutorial.service` uses `requires transitive tutorial.model;`, module `tutorial.app` can also **read** `tutorial.model`.
+- Because `tutorial.model` exports `tutorial.model.api`, code in `tutorial.app` can use the `Person` type from that package without adding a `requires tutorial.model;` line.
 
-Đồ thị đọc sau khi áp dụng quy tắc bắc cầu có nhiều cạnh hơn các khai báo `requires` trực tiếp. Trang module có thể trình bày danh sách “Requires”, “Indirect Exports”, hoặc Module Graph theo cách khác nhau; **mỗi nhãn phải được hiểu trong ngữ cảnh JPMS**, không suy đoán từ hình vẽ rằng toàn bộ package của một dependency được công khai.
+The readability graph after applying transitivity has more edges than the direct `requires` declarations. The module page may display "Requires", "Indirect Exports", or a Module Graph differently; **each label must be interpreted in its JPMS context**, without inferring from a diagram that all packages of a dependency are exposed.
 
-Ngoài các quan hệ khai báo, mọi named module đều phụ thuộc cơ sở vào `java.base` (thông thường không cần viết `requires java.base;`). Những chi tiết nền tảng này có thể xuất hiện khác nhau trong công cụ phân tích hoặc biểu đồ.
+Aside from explicit declarations, every named module implicitly depends on `java.base` (normally `requires java.base;` need not be written). Such foundational details may appear differently across analysis tools or diagrams.
 
-## 5. Ví dụ ba mô-đun Java 17+ có thể biên dịch và chạy
+## 5. Compilable and Runnable Three-Module Java 17+ Example
 
-Ví dụ này tạo ba mô-đun độc lập để minh họa rõ cả **trang tổng quan Javadoc** lẫn **mối phụ thuộc bắc cầu khi biên dịch**:
+This example creates three standalone modules to clearly illustrate both **Javadoc module summary pages** and **transitive dependencies at compile time**:
 
-- `tutorial.model` định nghĩa một kiểu dữ liệu công khai.
-- `tutorial.service` cung cấp một hàm dùng kiểu đó trong API công khai.
-- `tutorial.app` sử dụng cả hai API nhưng chỉ khai báo `requires tutorial.service`.
+- `tutorial.model` defines a public data type.
+- `tutorial.service` provides a function using that type in its public API.
+- `tutorial.app` uses both APIs while declaring only `requires tutorial.service`.
 
-### Cấu trúc thư mục
+### Directory Structure
 
-Tạo cấu trúc sau; tên thư mục mô-đun ở tầng đầu phải khớp tên trong `module-info.java`:
+Create the following layout; top-level module directory names must match the names in `module-info.java`:
 
 ```text
 demo/
@@ -183,7 +183,7 @@ demo/
         └── tutorial/app/Main.java
 ```
 
-### Mô-đun 1: tutorial.model
+### Module 1: `tutorial.model`
 
 **`src/tutorial.model/module-info.java`**
 
@@ -211,9 +211,9 @@ package tutorial.model.api;
 public record Person(String name) {}
 ```
 
-Từ khóa `record` là tính năng Java hiện hành; để thống nhất với ví dụ, hãy dùng JDK 17 trở lên.
+The `record` keyword is a standard Java language feature; to align with the example, use JDK 17 or later.
 
-### Mô-đun 2: tutorial.service
+### Module 2: `tutorial.service`
 
 **`src/tutorial.service/module-info.java`**
 
@@ -255,9 +255,9 @@ public final class Greetings {
 }
 ```
 
-Ở đây `Person` xuất hiện trong **chữ ký public của `hello(Person)`**. Điều này làm cho `requires transitive tutorial.model` trở thành một quyết định API dễ hiểu: mã sử dụng `tutorial.service` thường cũng cần truy cập kiểu `Person`.
+Here `Person` appears in the **public signature of `hello(Person)`**. This makes `requires transitive tutorial.model` a natural API decision: code calling `tutorial.service` typically also needs access to the `Person` type.
 
-### Mô-đun 3: tutorial.app
+### Module 3: `tutorial.app`
 
 **`src/tutorial.app/module-info.java`**
 
@@ -289,11 +289,11 @@ public final class Main {
 }
 ```
 
-**Điểm cần quan sát:** `Main` import `Person` từ `tutorial.model.api`, nhưng `module-info.java` của `tutorial.app` **không khai báo requires trực tiếp tới `tutorial.model`**. Điều này hợp lệ do `requires transitive` ở `tutorial.service` và `exports` ở `tutorial.model`.
+**Key observation:** `Main` imports `Person` from `tutorial.model.api`, yet `tutorial.app`'s `module-info.java` **does not declare a direct `requires` on `tutorial.model`**. This is valid because of `requires transitive` in `tutorial.service` and `exports` in `tutorial.model`.
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Chạy từ thư mục `demo/`, nơi có thư mục `src/` như cấu trúc trên:
+Run from the `demo/` directory containing `src/` as laid out above:
 
 ```bash
 javac --release 17 -encoding UTF-8 \
@@ -305,24 +305,24 @@ java --module-path out \
   --module tutorial.app/tutorial.app.Main
 ```
 
-Các dấu `\` cuối dòng là **cách nối lệnh cho Bash trên Linux/macOS**. Trên Windows PowerShell, hãy chạy dạng **một dòng** tương đương:
+Trailing `\` characters are **line continuations for Bash on Linux/macOS**. On Windows PowerShell, run the equivalent **single-line** commands:
 
 ```powershell
 javac --release 17 -encoding UTF-8 --module-source-path src -d out --module tutorial.model,tutorial.service,tutorial.app
 java --module-path out --module tutorial.app/tutorial.app.Main
 ```
 
-**Stdout dự kiến, dựa trên mã ví dụ:**
+**Expected stdout, based on the example code:**
 
 ```text
 Hello, Lan
 ```
 
-Chương trình không dùng thư viện ngoài hoặc I/O mạng; kết quả chỉ dựa vào bản ghi `Person` và hàm `Greetings.hello`. Nếu thiếu `requires transitive` ở mô-đun dịch vụ, mô-đun ứng dụng không còn được đọc `tutorial.model` qua tuyến phụ thuộc này, và ví dụ sẽ không biên dịch khi `Main` trực tiếp tham chiếu `Person`.
+The program uses no external libraries or network I/O; its output relies solely on the `Person` record and `Greetings.hello`. If `requires transitive` is removed from the service module, the application module can no longer read `tutorial.model` via that dependency edge, and the example will fail to compile while `Main` directly references `Person`.
 
-## 6. Sinh Javadoc và xem trang tổng quan mô-đun
+## 6. Generating Javadoc and Inspecting Module Summary Pages
 
-Vẫn từ thư mục `demo/`, chạy:
+Still in `demo/`, run:
 
 ```bash
 javadoc -encoding UTF-8 -d docs \
@@ -332,22 +332,22 @@ javadoc -encoding UTF-8 -d docs \
   --show-packages all
 ```
 
-Windows PowerShell có thể dùng **một dòng**:
+Windows PowerShell can use a **single line**:
 
 ```powershell
 javadoc -encoding UTF-8 -d docs --module-source-path src --module tutorial.model,tutorial.service,tutorial.app --show-module-contents all --show-packages all
 ```
 
-Ý nghĩa của lệnh:
+Meaning of the command:
 
-- `--module-source-path src`: nơi tìm các cây mã nguồn của mô-đun; trong ví dụ, từng thư mục con `tutorial.*` chứa một `module-info.java`.
-- `--module ...`: tên **ba mô-đun được yêu cầu tạo tài liệu**. Đây là danh sách cách nhau bằng dấu phẩy, không phải đường dẫn file.
-- `-d docs`: thư mục đầu ra của HTML.
-- `-encoding UTF-8`: giải mã chú thích Javadoc tiếng Việt một cách nhất quán.
-- `--show-module-contents all`: yêu cầu mức mô tả chi tiết của module declaration.
-- `--show-packages all`: bao gồm các package không được xuất trong phạm vi tài liệu tạo ra, hữu ích để xem cả package `tutorial.app` trong bản demo. Với **tài liệu API công khai**, thường nên giới hạn package về mức được xuất để tránh công bố cấu trúc nội bộ.
+- `--module-source-path src`: where to find the module source trees; in the example, each `tutorial.*` subdirectory contains a `module-info.java`.
+- `--module ...`: names of the **three modules to document**. This is a comma-separated list, not file paths.
+- `-d docs`: output directory for HTML.
+- `-encoding UTF-8`: decodes Vietnamese Javadoc comments consistently.
+- `--show-module-contents all`: requests full detail for module declarations.
+- `--show-packages all`: includes unexported packages in the generated documentation scope, useful so you can also inspect package `tutorial.app` in the demo. For **public API documentation**, you should normally restrict packages to exported ones to avoid exposing internal structure.
 
-Sau khi hoàn thành, các trang đáng xem gồm:
+Once complete, the notable pages include:
 
 ```text
 docs/
@@ -360,21 +360,21 @@ docs/
     └── module-summary.html
 ```
 
-Đây là **các đường dẫn tiêu biểu** của Standard Doclet; thực tế có thêm file CSS, JavaScript, chỉ mục, tài liệu package, class và các tệp hỗ trợ khác.
+These are **representative paths** produced by the Standard Doclet; in practice, CSS, JavaScript, index, package, class, and supporting files are also generated.
 
-Mở `docs/index.html` trong trình duyệt rồi chọn mô-đun `tutorial.service`. Trên trang tổng quan của nó, đọc mô tả, danh sách package và quan hệ `requires transitive tutorial.model`. Chọn tiếp `tutorial.model` để thấy package `tutorial.model.api` và kiểu `Person`.
+Open `docs/index.html` in a browser and select `tutorial.service`. On its summary page, read the description, package list, and `requires transitive tutorial.model` relationship. Then select `tutorial.model` to see package `tutorial.model.api` and type `Person`.
 
-**Không cần đi từ index mới xem được:** khi bạn đã biết tên module, có thể mở trực tiếp `docs/tutorial.service/module-summary.html`. Việc liên kết qua lại sẽ đầy đủ nhất khi các mô-đun cần tham chiếu đều nằm trong tập đã sinh tài liệu hoặc được nối tới một bộ tài liệu ngoài.
+**You do not have to navigate from index:** once you know a module's name, you can open `docs/tutorial.service/module-summary.html` directly. Cross-linking is most complete when all referenced modules are included in the documented set or linked to an external documentation bundle.
 
-### Vì sao không thấy package Main ở API mặc định?
+### Why Doesn't `Main`'s Package Appear in the Default API?
 
-`tutorial.app` **không `exports tutorial.app;`**, vì ứng dụng không định cung cấp public API cho các mô-đun khác. Javadoc ở chế độ công khai thường tập trung vào package được xuất. Lựa chọn `--show-packages all` của ví dụ này là để bạn vẫn quan sát được các package nội bộ khi học, không phải gợi ý thêm `exports` chỉ để chúng hiện trên website tài liệu.
+`tutorial.app` **does not `exports tutorial.app;`**, because the application is not meant to expose a public API to other modules. Javadoc in public mode typically focuses on exported packages. Using `--show-packages all` in this example lets you observe internal packages while learning; it is not a suggestion to add `exports` just to make them show up on a documentation website.
 
-## 7. Cách đọc mô-đun nào phụ thuộc mô-đun nào
+## 7. Reading Which Module Depends on Which
 
-Với mô hình ba mô-đun, có hai cách biểu diễn cần phân biệt:
+With the three-module model, two views should be kept distinct:
 
-**Khai báo trực tiếp trong module-info.java**
+**Direct declarations in `module-info.java`**
 
 ```text
 tutorial.app     --requires----------> tutorial.service
@@ -382,57 +382,57 @@ tutorial.service --requires transitive--> tutorial.model
 tutorial.model   --exports-----------> tutorial.model.api
 ```
 
-Mũi tên `exports` **không phải phụ thuộc mô-đun**: nó mô tả một package thuộc mô-đun được công khai. Do đó nên vẽ riêng quan hệ xuất package khi mô tả kiến trúc.
+The `exports` arrow is **not a module dependency**: it describes a package exposed by a module. Therefore, package export relationships should be drawn separately when illustrating architecture.
 
-**Quan hệ đọc được suy ra bởi JPMS**
+**Readability relationships inferred by JPMS**
 
 ```text
 tutorial.app
-    ├── đọc tutorial.service (requires trực tiếp)
-    └── đọc tutorial.model   (bắc cầu qua tutorial.service)
+    ├── reads tutorial.service (direct requires)
+    └── reads tutorial.model   (transitively via tutorial.service)
 
 tutorial.service
-    └── đọc tutorial.model   (requires transitive trực tiếp)
+    └── reads tutorial.model   (direct requires transitive)
 ```
 
-Hai góc nhìn phục vụ hai câu hỏi khác nhau:
+The two perspectives answer two different questions:
 
-- *Mã nguồn của mô-đun khai báo những phụ thuộc nào?* → Xem các dòng `requires` trong `module-info.java` và bảng requires.
-- *Ứng dụng có thể tham chiếu API của mô-đun nào?* → Xem **đồ thị đọc sau quy tắc bắc cầu**, đồng thời kiểm tra `exports` của các package.
+- *Which dependencies does a module's source declare?* → Inspect the `requires` lines in `module-info.java` and the requires table.
+- *Which modules' APIs can the application reference?* → Inspect the **readability graph after transitivity**, and check package `exports`.
 
-Nếu trang Javadoc có mục **Module Graph**, dùng biểu đồ để điều hướng nhanh, sau đó kiểm tra bảng “Modules” và định nghĩa JPMS để xác nhận quan hệ. Biểu đồ không phải bảng cấu hình runtime và không chứng minh các module tùy chọn đều có mặt trong lần chạy thật.
+If the Javadoc page includes a **Module Graph**, use it for quick navigation, then check the "Modules" table and JPMS definitions to confirm the relationships. A diagram is not a runtime configuration table and does not prove that optional modules will be present in an actual run.
 
-### Phụ thuộc gián tiếp không đồng nghĩa với “tất cả module con”
+### Indirect Dependencies Do Not Mean "All Child Modules"
 
-Ví dụ `tutorial.service` có thêm `requires java.logging;` nhưng không `transitive`: mô-đun `tutorial.app` **không tự động được đọc `java.logging` chỉ vì nó đọc `tutorial.service`**. Khi API công khai không cần kiểu của `java.logging`, phụ thuộc bình thường thường thích hợp hơn.
+For example, suppose `tutorial.service` adds `requires java.logging;` without `transitive`: `tutorial.app` **does not automatically read `java.logging` just because it reads `tutorial.service`**. When a dependency's types do not appear in the public API, a plain `requires` is usually preferable.
 
-Với `requires static`, mô-đun có thể cần được cung cấp khi biên dịch nhưng không phải luôn hiện diện ở runtime. Không được nhìn bản Javadoc chứa tên dependency rồi suy ra nó đã được resolve trong mọi tiến trình.
+With `requires static`, a module may need to be provided at compile time but is not guaranteed to be present at runtime. Do not see a dependency name in Javadoc and assume it is resolved in every execution environment.
 
-## 8. Các tùy chọn javadoc liên quan đến đồ thị và nội dung module
+## 8. `javadoc` Options Related to Module Graphs and Module Contents
 
-| Tùy chọn hiện hành | Khi nào dùng | Điều cần tránh hiểu nhầm |
+| Current Option | When to Use | Misconception to Avoid |
 |---|---|---|
-| `--module m1,m2` | Chọn những named module cần sinh tài liệu | Không có nghĩa “đọc toàn bộ module path và tự xuất hết” |
-| `--module-source-path path` | Cung cấp cây nguồn của một hoặc nhiều module | Phải khớp cách tổ chức thư mục/source layout |
-| `--module-path path` | Giúp tìm các module đã biên dịch mà tài liệu nguồn phụ thuộc | Không tự chuyển mọi JAR ở path thành trang module |
-| `--expand-requires transitive` | Mở rộng **tập module được tạo tài liệu** theo các phụ thuộc bắc cầu | Không làm thay đổi quan hệ `requires` trong mã |
-| `--expand-requires all` | Mở rộng tập module tài liệu theo mọi phụ thuộc | Có thể kéo vào một tập module rất lớn, kể cả module JDK |
-| `--show-module-contents api` | Mô tả module ở mức API | Có thể ẩn thông tin khai báo chỉ phục vụ triển khai |
-| `--show-module-contents all` | Mô tả chi tiết hơn toàn bộ khai báo module | Chế độ dành cho tài liệu nội bộ/khảo sát kiến trúc |
-| `--show-packages exported` | Tập trung những package được xuất | Không liệt kê mọi package private/nội bộ |
-| `--show-packages all` | Xem cả package không được xuất | Không đồng nghĩa package ấy trở thành truy cập được bên ngoài |
-| `-d directory` | Chỉ định thư mục xuất tài liệu | Không ảnh hưởng đồ thị phụ thuộc |
-| `-encoding UTF-8` | Đọc nội dung Javadoc comment bằng UTF-8 | Khác với `-docencoding` điều khiển dữ liệu xuất |
-| `--release 17` | Phân tích theo API/ngữ pháp bản phát hành hỗ trợ | Không thay đổi yêu cầu hệ thống module thực tế |
-| `-link URL` | Liên kết tới tài liệu API ngoài có thể truy cập | Không thêm module vào bản build hay module graph runtime |
+| `--module m1,m2` | Select the named modules to document | Does not mean "scan the entire module path and document everything" |
+| `--module-source-path path` | Supply source trees for one or more modules | Must match the directory/source layout |
+| `--module-path path` | Locate compiled modules that documented sources depend on | Does not automatically turn every JAR on the path into module pages |
+| `--expand-requires transitive` | Expand the **set of documented modules** along transitive dependencies | Does not alter `requires` directives in code |
+| `--expand-requires all` | Expand the documented module set along all dependencies | Can pull in a very large set of modules, including JDK modules |
+| `--show-module-contents api` | Describe module contents at the API level | May hide declaration details intended only for implementation |
+| `--show-module-contents all` | Describe all module declarations in greater detail | Mode intended for internal docs / architectural inspection |
+| `--show-packages exported` | Focus on exported packages | Does not list private/internal packages |
+| `--show-packages all` | View unexported packages as well | Does not make those packages externally accessible |
+| `-d directory` | Specify HTML output directory | Does not affect the dependency graph |
+| `-encoding UTF-8` | Read Javadoc comments as UTF-8 | Different from `-docencoding`, which controls output encoding |
+| `--release 17` | Analyze against a supported release's API and grammar | Does not change actual module system requirements |
+| `-link URL` | Link to an accessible external API documentation set | Does not add the module to the build or runtime module graph |
 
-**Quan trọng với `--expand-requires`:** Đây là **bộ lọc phạm vi xuất tài liệu**, khác với logic độ đọc bắc cầu của `requires transitive`. Một trang module vẫn có thể ghi tên một module nó phụ thuộc dù bạn không sinh trang HTML đầy đủ cho module đó. Nếu cần trang của thư viện phụ thuộc trong cùng bộ, hãy đưa nó vào danh sách `--module` hoặc chủ động mở rộng khi phù hợp.
+**Important regarding `--expand-requires`:** this is a **documentation-scope filter**, distinct from the transitive readability logic of `requires transitive`. A module page can still list a module it depends on even if you do not generate full HTML pages for that dependency. If you want pages for a dependency inside the same bundle, add it to `--module` or expand deliberately where appropriate.
 
-Ở dự án Gradle/Maven nhiều module, hệ thống build thường cung cấp source path và module path; nên xem cấu hình plugin sinh Javadoc của dự án thay vì áp dụng máy móc lệnh demo vào một thư mục nguồn khác cấu trúc.
+In multi-module Gradle/Maven projects, the build system typically supplies the source path and module path; inspect your project's Javadoc plugin configuration rather than mechanically applying demo commands to a source tree with a different layout.
 
-## 9. Services và các quan hệ không phải requires
+## 9. Services and Non-`requires` Relationships
 
-Một trang tổng quan mô-đun có thể có bảng **Services** khi `module-info.java` khai báo:
+A module summary page may display a **Services** table when `module-info.java` declares:
 
 ```java
 module tutorial.consumer {
@@ -441,7 +441,7 @@ module tutorial.consumer {
 }
 ```
 
-Đây là **mảnh minh họa**, giả định module `tutorial.spi` xuất package chứa interface `Codec`; chưa đủ mã nguồn để biên dịch riêng. Một provider có thể viết:
+This is an **illustrative snippet**, assuming module `tutorial.spi` exports a package containing interface `Codec`; it is not enough source to compile on its own. A provider might declare:
 
 ```java
 module tutorial.codec.json {
@@ -451,92 +451,92 @@ module tutorial.codec.json {
 }
 ```
 
-Cũng là **mảnh minh họa**; class `JsonCodec` phải thật sự tồn tại và thỏa hợp đồng provider.
+This is also an **illustrative snippet**; class `JsonCodec` must actually exist and satisfy the provider contract.
 
-- `uses` tuyên bố mô-đun sử dụng một dịch vụ.
-- `provides ... with` tuyên bố mô-đun cung cấp một triển khai dịch vụ.
-- Đây là thông tin giúp đọc hệ sinh thái module, nhưng quan hệ cung cấp dịch vụ **không giống một cạnh `requires`** thông thường.
-- Việc module provider có được resolve và service được phát hiện lúc chạy còn phụ thuộc cấu hình, đường dẫn module và cách chương trình dùng `ServiceLoader`.
+- `uses` declares that the module consumes a service.
+- `provides ... with` declares that the module provides a service implementation.
+- These details help explain the module ecosystem, though a service-provider relationship is **not the same as a standard `requires` edge**.
+- Whether a provider module is resolved and its service is discovered at runtime depends on configuration, the module path, and how the program invokes `ServiceLoader`.
 
-Khi viết Javadoc cấp module, có thể dùng các thẻ `@uses` và `@provides` để bổ sung mô tả phục vụ bảng dịch vụ. Nếu muốn ghi rõ cách dùng trong trang tổng quan, hãy giải thích các dịch vụ đó giải quyết nhu cầu gì, thay vì chỉ lặp lại tên interface.
+When writing module-level Javadoc, you can use `@uses` and `@provides` tags to add descriptions for the services table. To make usage clear on the summary page, explain what problem those services solve instead of merely repeating interface names.
 
-## 10. Xác minh kiến trúc ngoài giao diện Javadoc
+## 10. Verifying Architecture Outside the Javadoc UI
 
-Javadoc trả lời câu hỏi **API được mô tả như thế nào**. Để kiểm tra module thực sự được khai báo và phân tích phụ thuộc biên dịch, có thể dùng các công cụ đi kèm JDK hiện đại:
+Javadoc answers **how the API is described**. To inspect what a module actually declares and analyze compiled dependencies, use the tools included with modern JDKs:
 
-### java --describe-module
+### `java --describe-module`
 
-Sau khi tạo thư mục `out/` từ lệnh `javac` ở mục 5:
+After creating `out/` with the `javac` command in Section 5:
 
 ```bash
 java --module-path out --describe-module tutorial.service
 ```
 
-Lệnh này mô tả module đã biên dịch, gồm tên và các directive liên quan. Nó giúp đối chiếu những gì nằm trong `module-info.class` với thông tin Javadoc lấy từ `module-info.java`. Kết quả có thể có thứ tự dòng khác nhau theo JDK, nên không nên viết một bản stdout cố định giả định mọi trình chạy giống hệt nhau.
+This command describes the compiled module, including its name and relevant directives. It helps compare what is recorded in `module-info.class` against the Javadoc drawn from `module-info.java`. Line ordering can vary by JDK version, so do not hardcode a fixed stdout expectation across all runtimes.
 
-### jdeps cho phân tích phụ thuộc
+### `jdeps` for Dependency Analysis
 
-`jdeps` xem phụ thuộc của class/JAR/module đã biên dịch. Ví dụ:
+`jdeps` inspects dependencies of compiled classes/JARs/modules. Example:
 
 ```bash
 jdeps --module-path out --module tutorial.app --list-deps
 ```
 
-Lệnh này giúp phân tích dependency từ bytecode và module descriptor. Nó phục vụ việc kiểm tra kiến trúc; không thay thế comment về ý nghĩa API trong trang Javadoc. Đối với các module phức tạp, có thể xem thêm `jdeps --check` hoặc các lựa chọn xuất đồ thị theo hướng dẫn hiện hành của chính JDK.
+This command analyzes dependencies from bytecode and module descriptors. It supports architectural verification and does not replace API-intent comments in Javadoc. For complex modules, also look into `jdeps --check` or graph export options in the current JDK documentation.
 
-**Đừng lẫn ba khái niệm:**
+**Do not confuse these three concepts:**
 
-1. Javadoc module summary: diễn giải giao diện công khai, khai báo module, quan hệ và tài liệu do tác giả viết.
-2. Module descriptor: các ràng buộc JPMS trong `module-info.class`.
-3. Runtime resolution: tập module thực sự được chọn/resolve khi chạy, có thể chịu ảnh hưởng của module path, root module, `requires static` và cơ chế service binding.
+1. Javadoc module summary: presentation of the public surface, module declarations, relationships, and author-written documentation.
+2. Module descriptor: JPMS constraints encoded in `module-info.class`.
+3. Runtime resolution: the set of modules actually selected/resolved at runtime, influenced by module path, root modules, `requires static`, and service binding.
 
-Trang tài liệu tốt giúp hiểu thiết kế, nhưng vẫn cần compile/run và kiểm tra module path của môi trường triển khai.
+Good documentation clarifies the design, but you still must compile, run, and verify the deployment environment's module path.
 
-## 11. Những lỗi thường gặp khi viết hoặc đọc tài liệu module
+## 11. Common Mistakes When Writing or Reading Module Documentation
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Chạy javadoc xong chỉ thấy trang class/package, không có trang cho module mong đợi | Chạy theo mô hình package truyền thống hoặc không chọn named module nguồn phù hợp | Bảo đảm có `module-info.java`, `--module-source-path` và `--module` phù hợp |
-| Trang mô-đun ít mô tả, chỉ thấy các bảng | Thiếu Javadoc comment trước `module` | Viết phần mô tả module bằng `/** ... */` ở `module-info.java` |
-| Module phụ thuộc được nêu nhưng không có trang chi tiết | Dependency không thuộc tập module được tạo tài liệu | Thêm vào `--module`, mở rộng phạm vi hoặc liên kết tài liệu ngoài |
-| Package tồn tại trong source nhưng không xuất hiện ở tài liệu API | Package không được `exports` và tùy chọn chỉ lấy package công khai | Khi tài liệu nội bộ cần xem thêm, dùng `--show-packages all`; không tự ý thêm `exports` |
-| Xem biểu đồ rồi tưởng mọi class của dependency đều truy cập được | Nhầm `requires` với `exports` | Kiểm tra cả quan hệ đọc và package đã được xuất |
-| Ghi `requires` thay `requires transitive` trong thư viện công khai kiểu của module khác | Client thiếu quan hệ đọc gián tiếp tới kiểu được đưa vào API | Cân nhắc `requires transitive` cho dependency thực sự thuộc hợp đồng public |
-| Tưởng `--expand-requires all` thay đổi runtime | Tùy chọn chỉ thay đổi tập module được Javadoc xuất | Kiểm tra runtime bằng `java`, compiler và cấu hình module path |
-| Ghi toàn bộ package nội bộ vào trang API công khai | Dùng `--show-packages all` không cân nhắc phạm vi phát hành | Tách tài liệu nội bộ và tài liệu API public theo nhu cầu |
-| Comment nhắc module đã đổi tên | Mô tả viết tay không được đồng bộ với `module-info.java` | Khi đổi cấu trúc phụ thuộc, cập nhật comment và sinh Javadoc lại |
-| Ví dụ `java --module-path ...` không chạy | Sai đường dẫn, thiếu module hoặc nhầm tên module/tên class | Kiểm tra `out/`, khai báo module và lệnh `java --module ...` |
-| Dấu tiếng Việt bị sai | Charset đọc source không khớp | Lưu nguồn UTF-8 và truyền `-encoding UTF-8` |
-| Dựa vào Javadoc để biết phiên bản dependency thật của Maven/Gradle | Javadoc chủ yếu mô tả module name và khai báo, không thay dependency lock/metadata build | Đối chiếu thêm cấu hình build, cây dependency và bản artifact được dùng |
+| Running `javadoc` produces only class/package pages, with no module pages | Run in traditional package mode or did not select valid named module sources | Ensure `module-info.java`, `--module-source-path`, and `--module` are configured properly |
+| Module page has little description, showing only tables | Missing Javadoc comment before `module` | Write a module description with `/** ... */` in `module-info.java` |
+| Dependency module is named but has no detail page | Dependency is not part of the documented module set | Add to `--module`, expand scope, or link external docs |
+| Package exists in source but is missing from API docs | Package is not exported and options include only exported packages | When internal docs need it, use `--show-packages all`; do not blindly add `exports` |
+| Looking at the graph and assuming all dependency classes are accessible | Confusing `requires` with `exports` | Check both readability and exported packages |
+| Writing `requires` instead of `requires transitive` in a library exposing another module's types | Clients lack indirect readability to types exposed in the API | Consider `requires transitive` for dependencies that truly belong to the public contract |
+| Assuming `--expand-requires all` alters runtime | The option only changes which modules Javadoc emits | Verify runtime with `java`, the compiler, and module-path configuration |
+| Including all internal packages in public API docs | Using `--show-packages all` without considering release scope | Separate internal docs from public API docs as appropriate |
+| Comments mention a renamed module | Handwritten descriptions fell out of sync with `module-info.java` | When changing dependency structure, update comments and regenerate Javadoc |
+| `java --module-path ...` example fails to run | Wrong path, missing module, or wrong module/main-class name | Check `out/`, module declarations, and the `java --module ...` command |
+| Garbled Vietnamese diacritics | Source reading charset mismatch | Save sources in UTF-8 and pass `-encoding UTF-8` |
+| Relying on Javadoc for exact Maven/Gradle dependency versions | Javadoc primarily describes module names and declarations, not build lockfiles/metadata | Cross-check build configuration, dependency trees, and used artifacts |
 
-### Checklist trước khi phát hành tài liệu Javadoc
+### Checklist Before Publishing Javadoc
 
-1. **Mục đích mô-đun rõ trong một câu đầu tiên:** người đọc nhìn bảng Overview biết chọn module nào.
-2. **Trang module giải thích phạm vi trách nhiệm:** có ngữ cảnh kiến trúc, cách dùng, các ranh giới.
-3. **Quan hệ `requires` đúng:** chỉ dùng `requires transitive` khi muốn bộc lộ dependency cho các module dùng API.
-4. **Package được xuất hợp lý:** API public tập trung ở những package có hợp đồng ổn định.
-5. **Comment và khai báo nhất quán:** tên class, module, package, thẻ link, cấu hình service đều còn tồn tại.
-6. **Lệnh javadoc phù hợp:** phân biệt tài liệu API công khai với tài liệu nội bộ.
-7. **Trang HTML đã mở kiểm tra:** ít nhất xem index, module summary, packages, liên kết tới các dependency, và kiểm tra cảnh báo Javadoc.
-8. **Ví dụ biên dịch:** nếu Javadoc minh họa lệnh chạy như bài này, compile và run trên JDK phù hợp để tránh lỗi tên module.
+1. **Module purpose clear in the first sentence:** readers scanning the Overview table know which module to pick.
+2. **Module page explains scope of responsibility:** includes architectural context, usage, and boundaries.
+3. **`requires` relationships are accurate:** use `requires transitive` only when intentionally exposing a dependency to API consumers.
+4. **Exported packages are deliberate:** public API lives in packages with stable contracts.
+5. **Comments and declarations stay consistent:** class, module, and package names, link tags, and service configurations still exist.
+6. **Appropriate `javadoc` invocation:** distinguish public API docs from internal docs.
+7. **Generated HTML inspected:** open at least index, module summary, packages, dependency links, and check Javadoc warnings.
+8. **Examples compiled:** if Javadoc illustrates commands like this lesson does, compile and run on the target JDK to avoid module-name errors.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Check
 
-1. **Trang `index.html` và `module-summary.html` khác gì?** `index.html` là điểm vào của bộ tài liệu; mỗi `module-summary.html` mô tả một mô-đun cụ thể cùng package, dependency, service và phần giới thiệu của mô-đun ấy.
-2. **Muốn phần giới thiệu xuất hiện trên trang module thì viết ở đâu?** Trong Javadoc comment đặt ngay trước khai báo `module` ở `module-info.java`.
-3. **Nếu `app requires service` và `service requires transitive model` thì app có đọc được model không?** Có, theo quy tắc phụ thuộc bắc cầu của JPMS.
-4. **App đọc được model thì tự động sử dụng được mọi class bên trong model không?** Không; package chứa class phải được `exports` phù hợp và class phải có mức truy cập đúng.
-5. **`--expand-requires all` thay đổi file `module-info.java` không?** Không. Nó mở rộng tập module đưa vào tài liệu.
-6. **Tại sao dùng `--show-packages all` không biến package nội bộ thành API public?** Vì quyền truy cập được JPMS quyết định từ `exports`, không từ tùy chọn tạo HTML.
-7. **Dùng công cụ nào để đối chiếu khai báo module đã biên dịch?** `java --describe-module`; khi cần phân tích phụ thuộc từ bytecode/JAR dùng `jdeps`.
-8. **Tại sao cần comment giải thích mục đích thay vì chỉ sinh đồ thị?** Đồ thị mô tả cạnh phụ thuộc, không truyền tải được lý do thiết kế, đối tượng dùng API và cách tích hợp.
+1. **How do `index.html` and `module-summary.html` differ?** `index.html` is the entry point of the documentation set; each `module-summary.html` describes a specific module along with its packages, dependencies, services, and module introduction.
+2. **Where do you write the introduction that appears on the module page?** In a Javadoc comment placed immediately before the `module` declaration in `module-info.java`.
+3. **If `app requires service` and `service requires transitive model`, can `app` read `model`?** Yes, under JPMS transitive readability rules.
+4. **If `app` can read `model`, can it automatically use every class inside `model`?** No; the package containing the class must be exported appropriately and the class must have suitable access visibility.
+5. **Does `--expand-requires all` modify `module-info.java`?** No. It expands the set of modules included in the documentation.
+6. **Why does `--show-packages all` not turn an internal package into public API?** Because access rights are governed by JPMS via `exports`, not by HTML generation options.
+7. **Which tool inspects compiled module declarations?** `java --describe-module`; when analyzing dependencies from bytecode/JARs, use `jdeps`.
+8. **Why write explanatory comments instead of just generating a module graph?** A graph shows dependency edges, not design rationale, target API audience, or integration guidance.
 
-## Tài liệu chính thức còn phù hợp
+## Applicable Official Documentation
 
 - [The javadoc Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html)
 - [Javadoc Tool Guide — Java SE 25](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-tool.html)
 - [JavaDoc Help: Overview / Module pages — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/help-doc.html)
 - [Java SE 26 API Overview](https://docs.oracle.com/en/java/javase/26/docs/api/)
-- [Module java.sql — ví dụ trang tổng quan mô-đun](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/module-summary.html)
+- [Module java.sql — module summary page example](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/module-summary.html)
 - [java.lang.module: Module Resolution — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/module/package-summary.html)
 - [The jdeps Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)

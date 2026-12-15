@@ -1,150 +1,150 @@
-# Java 7 — FileSystem và ZIP: Đóng FileSystem và vòng đời các Path liên quan
+# Java 7 — FileSystem and ZIP: Closing a FileSystem and the Lifecycle of Related Paths
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong NIO.2, `java.nio.file.FileSystem` không chỉ là một “đường dẫn” mà là **một hệ thống tệp đang được mở** do `FileSystemProvider` quản lý. FileSystem tạo ra các đối tượng `Path`, cung cấp API cho việc truy cập entry và có **vòng đời** rõ ràng: mở, sử dụng, rồi đóng nếu đó là FileSystem có thể đóng.
+In NIO.2, `java.nio.file.FileSystem` is not merely a "path"—it is **an open file system** managed by a `FileSystemProvider`. A `FileSystem` creates `Path` objects, provides APIs for accessing entries, and has a clear **lifecycle**: open, use, and then close if it is a closeable `FileSystem`.
 
-Đặc biệt, Java có thể **mount một tệp ZIP hoặc JAR dưới dạng FileSystem**, nhờ provider `jdk.zipfs`. Khi đó bạn có thể thao tác với các entry bên trong archive bằng `Files.createDirectories`, `Files.writeString`, `Files.copy`, `Files.readString`, `Files.walk` và nhiều API NIO.2 thông thường, miễn là FileSystem sở hữu các Path đó còn mở.
+Specifically, Java can **mount a ZIP or JAR file as a `FileSystem`** via the `jdk.zipfs` provider. You can then manipulate entries inside the archive using `Files.createDirectories`, `Files.writeString`, `Files.copy`, `Files.readString`, `Files.walk`, and many regular NIO.2 APIs, provided the `FileSystem` owning those `Path`s remains open.
 
-Một lỗi phổ biến là:
+A common mistake is:
 
-1. Tạo một ZIP FileSystem trong `try-with-resources`.
-2. Lấy ra một `Path` tới entry ở bên trong ZIP.
-3. Thoát khối try, làm FileSystem bị đóng.
-4. Mang `Path` cũ ra sử dụng tiếp với `Files.readString` hoặc `Files.newInputStream`.
-5. Gặp **`ClosedFileSystemException`** dù object `Path` vẫn tồn tại trong Java.
+1. Create a ZIP `FileSystem` inside `try-with-resources`.
+2. Obtain a `Path` to an entry inside the ZIP.
+3. Exit the `try` block, closing the `FileSystem`.
+4. Continue using the old `Path` with `Files.readString` or `Files.newInputStream`.
+5. Encounter **`ClosedFileSystemException`** even though the `Path` object still exists in Java.
 
-Bài học tập trung vào cách **đóng FileSystem và hiểu vòng đời các Path liên quan**, không phải chỉ cách nén/giải nén ZIP. Các kiến thức cốt lõi đã có từ **Java 7**, vẫn áp dụng với **Java 17+**; ví dụ dùng các API hiện đại như `Path.of`, `Files.writeString` và `Map.of`.
+This lesson focuses on how to **close a `FileSystem` and understand the lifecycle of related `Path`s**, not just how to zip/unzip files. The core concepts date from **Java 7** and remain applicable in **Java 17+**; examples use modern APIs such as `Path.of`, `Files.writeString`, and `Map.of`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **default FileSystem** và **FileSystem do ứng dụng mount**.
-- Xác định ai **sở hữu trách nhiệm đóng** và ai chỉ **mượn** FileSystem.
-- Sử dụng `try-with-resources` để tránh rò rỉ ZIP FileSystem, channel, stream.
-- Nhận diện `ClosedFileSystemException` và tác động của việc đóng lên Path cũ.
-- Mở lại ZIP và tạo **Path mới** thay vì tái sử dụng Path của instance đã đóng.
-- Hiểu `FileSystems.newFileSystem(...)`, `FileSystems.getFileSystem(URI)` và xung đột mount.
-- Thiết kế API trả dữ liệu bền vững hơn việc trả Path với vòng đời không rõ.
-- Xử lý lỗi lúc đóng, concurrency, copy giữa providers và test portability.
+- Distinguish the **default `FileSystem`** from an **application-mounted `FileSystem`**.
+- Identify who **owns the responsibility to close** versus who only **borrows** a `FileSystem`.
+- Use `try-with-resources` to avoid leaking ZIP `FileSystem`s, channels, and streams.
+- Recognize `ClosedFileSystemException` and the effect of closing on old `Path`s.
+- Reopen a ZIP and create **fresh `Path`s** instead of reusing `Path`s from a closed instance.
+- Understand `FileSystems.newFileSystem(...)`, `FileSystems.getFileSystem(URI)`, and mount conflicts.
+- Design APIs that return durable data rather than returning `Path`s with unclear lifetimes.
+- Handle close errors, concurrency, cross-provider copying, and test portability.
 
-## 2. Mô hình: FileSystem, FileSystemProvider và Path
+## 2. Model: `FileSystem`, `FileSystemProvider`, and `Path`
 
-Cấu trúc quan hệ:
+Relationship structure:
 
 ```text
 FileSystems.getDefault()
-    └── FileSystem mặc định (file:///, provider của hệ điều hành)
-          ├── Path.of("C:/data/report.txt") hoặc Path.of("/data/report.txt")
+    └── Default FileSystem (file:///, OS provider)
+          ├── Path.of("C:/data/report.txt") or Path.of("/data/report.txt")
           ├── Files.newInputStream(path)
-          └── Luôn mở; không được đóng bằng close()
+          └── Always open; must never be closed with close()
 
 FileSystems.newFileSystem(jarUri, env)
-    └── ZIP FileSystem (jar:..., provider jdk.zipfs)
+    └── ZIP FileSystem (jar:..., jdk.zipfs provider)
           ├── zip.getPath("/docs/readme.txt") ──► ZIP Path
           ├── zip.getPath("/images/logo.png")  ──► ZIP Path
-          ├── DirectoryStream/Stream/Channel từ ZIP Path
-          └── zip.close() ──► FileSystem đóng
-                                   └── I/O từ ZIP Path cũ không còn dùng được
+          ├── DirectoryStream/Stream/Channel from ZIP Path
+          └── zip.close() ──► FileSystem closed
+                                   └── I/O from old ZIP Paths is no longer usable
 ```
 
-`FileSystem` là factory cho `Path`, `PathMatcher`, các views/stores và các đối tượng khác, còn `Files` thực hiện những thao tác dựa trên provider của Path.
+`FileSystem` is a factory for `Path`, `PathMatcher`, views/stores, and other objects, while `Files` executes operations via the `Path`'s provider.
 
-### 2.1. Một Path luôn gắn với một FileSystem
+### 2.1. A `Path` Is Always Bound to One `FileSystem`
 
 ```java
 Path local = Path.of("notes.txt");
 FileSystem localFs = local.getFileSystem();
 ```
 
-Đây là **snippet trong phương thức** với import `java.nio.file.Path` và `java.nio.file.FileSystem`. `local` thuộc default FileSystem trong môi trường thông thường.
+This is a **snippet inside a method** importing `java.nio.file.Path` and `java.nio.file.FileSystem`. `local` belongs to the default `FileSystem` in normal environments.
 
-Với ZIP:
+For a ZIP:
 
 ```java
 Path entry = zipFs.getPath("/notes.txt");
 FileSystem entryFs = entry.getFileSystem();
 ```
 
-Đây là snippet với biến `FileSystem zipFs` đang mở. `entryFs == zipFs` cho biết entry thuộc ZIP FileSystem đó. Cùng chuỗi `"/notes.txt"` không có nghĩa hai Path thuộc hai providers khác nhau trỏ cùng đối tượng.
+This is a snippet with an open `FileSystem zipFs` variable. `entryFs == zipFs` indicates the entry belongs to that ZIP `FileSystem`. Identical strings `"/notes.txt"` do not mean two `Path`s from two different providers point to the same object.
 
-### 2.2. Path là object, không phải file descriptor đã mở
+### 2.2. A `Path` Is an Object, Not an Open File Descriptor
 
-Một `Path` **biểu diễn địa chỉ** theo quy tắc của FileSystem mà nó thuộc về. Nó không tự mở file hoặc chụp nội dung file tại thời điểm tạo.
+A `Path` **represents an address** under the rules of the `FileSystem` it belongs to. It does not automatically open the file or snapshot file contents at creation time.
 
-Ví dụ:
+For example:
 
 ```java
 Path entry = zipFs.getPath("/docs/readme.txt");
 System.out.println(entry.getFileSystem() == zipFs);
 ```
 
-Đây là snippet, yêu cầu `zipFs` đã được mở. Khi ZIP FileSystem đóng, biến `entry` **không tự biến thành null hoặc bị Java garbage collector xóa ngay**. Nhưng object Path cũ vẫn gắn với **FileSystem đã đóng**, và việc truy cập filesystem thông qua object đó phải tuân theo trạng thái đóng.
+This is a snippet requiring an open `zipFs`. When the ZIP `FileSystem` closes, the `entry` variable **does not automatically turn `null` or get immediately collected by the Java garbage collector**. Yet the old `Path` object remains bound to the **closed `FileSystem`**, and accessing the filesystem through it must respect the closed state.
 
-Điều đó khác với Path của default FileSystem: đóng **một ZIP** không làm các `Path.of(...)` thuộc default FileSystem mất hiệu lực.
+This differs from `Path`s of the default `FileSystem`: closing **a ZIP** does not invalidate `Path.of(...)` objects belonging to the default `FileSystem`.
 
-## 3. Điều Java SE 17 bảo đảm khi đóng FileSystem
+## 3. What Java SE 17 Guarantees When Closing a `FileSystem`
 
-Javadoc `FileSystem.close()` quy định:
+The `FileSystem.close()` Javadoc specifies:
 
-1. **FileSystem mới được tạo có trạng thái mở.**
-2. Sau khi FileSystem đóng, những lần truy cập filesystem đó qua các phương thức của FileSystem hoặc các object gắn với nó ném **`ClosedFileSystemException`**.
-3. Nếu FileSystem **đã đóng**, gọi `close()` lần nữa **không có tác dụng**.
-4. Đóng FileSystem sẽ đóng các **channels, directory streams, watch services và các resource đóng được khác** gắn với FileSystem đó.
-5. `close()` có thể ném **`IOException`**.
-6. **Default FileSystem không thể đóng**; cố gọi `close()` có thể ném `UnsupportedOperationException`.
-7. FileSystem có thể được dùng bởi nhiều thread, nhưng việc đóng đồng thời khi một thread đang truy cập được xử lý ra sao là **tùy provider** — không hứa dừng ngay lập tức hay không có blocking.
+1. **A newly created `FileSystem` starts in the open state.**
+2. After a `FileSystem` closes, further attempts to access that filesystem via its methods or objects bound to it throw **`ClosedFileSystemException`**.
+3. If the `FileSystem` is **already closed**, calling `close()` again **has no effect**.
+4. Closing a `FileSystem` closes any **channels, directory streams, watch services, and other closeable resources** associated with that `FileSystem`.
+5. `close()` may throw **`IOException`**.
+6. **The default `FileSystem` cannot be closed**; attempting to call `close()` may throw `UnsupportedOperationException`.
+7. A `FileSystem` may be used by multiple threads, though how concurrent closing while another thread accesses it is handled is **provider-specific** — there is no guarantee of immediate termination or non-blocking behavior.
 
-### 3.1. Kiểm tra trạng thái với isOpen()
+### 3.1. Checking State with `isOpen()`
 
 ```java
 boolean currentlyOpen = zipFs.isOpen();
 ```
 
-Đây là snippet với `FileSystem zipFs`. `isOpen()` giúp đọc trạng thái hiện tại. Tuy nhiên, **kiểm tra trước không đảm bảo thao tác kế tiếp thành công** nếu thread khác có thể đóng FileSystem ngay sau khi kiểm tra.
+This is a snippet with `FileSystem zipFs`. `isOpen()` reads the current state. However, **checking beforehand does not guarantee the next operation will succeed** if another thread can close the `FileSystem` right after the check.
 
-Nếu code yêu cầu “còn mở suốt thời gian làm việc”, cần **quản lý ownership/lifetime** giữa các thread, không chỉ kiểm tra boolean.
+If code requires "open for the entire working duration," **manage ownership/lifetime** across threads rather than relying solely on a boolean check.
 
-### 3.2. close không chỉ tác động lên object FileSystem
+### 3.2. `close` Affects More Than Just the `FileSystem` Object
 
-Một số resource có thể liên quan:
+Several resources can be linked:
 
 ```text
-ZIP FileSystem đang mở
+Open ZIP FileSystem
 ├── ZIP Path A
 ├── ZIP Path B
-├── SeekableByteChannel tạo từ Path A
-├── DirectoryStream duyệt một thư mục bên trong ZIP
-└── Stream<Path> tạo từ Files.walk(...)
+├── SeekableByteChannel created from Path A
+├── DirectoryStream iterating a folder inside the ZIP
+└── Stream<Path> created from Files.walk(...)
 ```
 
-Khi FileSystem đóng, các resource liên quan có thể bị đóng theo hợp đồng. Dùng lại chúng sau khi FileSystem đóng sẽ thất bại hoặc không còn giá trị sử dụng. Đừng hứa code vẫn đọc được phần dữ liệu còn trong buffer sau close: hành vi cấp thấp/phương thức cụ thể tùy triển khai và không phải hợp đồng I/O nên dựa vào.
+When the `FileSystem` closes, linked resources may be closed per contract. Reusing them after the `FileSystem` closes will fail or become invalid. Do not promise code can still read remaining buffered data after `close`: low-level/method-specific behavior is implementation-dependent and not an I/O contract to rely on.
 
-### 3.3. close có thể là thao tác I/O thật
+### 3.3. `close` Can Perform Real I/O
 
-Với ZIP FileSystem của JDK, việc đóng có thể liên quan đến **hoàn tất các thay đổi trong archive**. Lỗi ghi vào ổ đĩa, hết dung lượng, mất quyền hoặc provider lỗi có thể khiến `close()` ném IOException. Vì vậy không coi “đã thoát thân try” đồng nghĩa archive cuối cùng chắc chắn hợp lệ cho mọi trường hợp.
+With the JDK's ZIP `FileSystem`, closing can involve **finalizing changes in the archive**. Disk write errors, running out of space, permission loss, or provider failures can cause `close()` to throw `IOException`. Thus, do not treat "exited the `try` body" as meaning the final archive is guaranteed valid in all cases.
 
-Không tự mở một ZIP bằng FileSystem rồi quên close, vì có thể giữ tài nguyên và làm chậm/quản lý việc hoàn tất file ZIP. Ngược lại, cũng **không đóng quá sớm** khi còn các thao tác dùng ZIP Path.
+Never open a ZIP as a `FileSystem` and forget to close it, as that can leak resources and delay/prevent archive finalization. Conversely, **do not close too early** while operations using ZIP `Path`s are still pending.
 
-## 4. Default FileSystem khác với FileSystem mount từ ZIP
+## 4. The Default `FileSystem` Differs from a ZIP-Mounted `FileSystem`
 
-### 4.1. Default FileSystem luôn mở
+### 4.1. The Default `FileSystem` Is Always Open
 
 ```java
 FileSystem defaultFs = FileSystems.getDefault();
 System.out.println(defaultFs.isOpen()); // true
 ```
 
-Đây là snippet Java 17+ trong một phương thức, với imports FileSystem/FileSystems. Theo hợp đồng Java SE 17, FileSystem do default provider tạo **luôn mở**. Bạn không được dùng:
+This is a Java 17+ snippet inside a method importing `FileSystem`/`FileSystems`. Per the Java SE 17 contract, the `FileSystem` created by the default provider is **always open**. Never write:
 
 ```java
 try (FileSystem fs = FileSystems.getDefault()) {
-    // Không nên xem default FS là resource mình sở hữu.
+    // Do not treat the default FS as a resource you own.
 }
 ```
 
-Đây là **anti-pattern** để nhận diện. Try-with-resources sẽ cố gọi `close()` lúc thoát, nhưng default FileSystem **không hỗ trợ close** và `UnsupportedOperationException` có thể được ném. Không thêm xử lý “catch rồi bỏ qua” để hợp thức hóa ownership sai.
+This is an **anti-pattern** to recognize. Try-with-resources will attempt to call `close()` upon exit, yet the default `FileSystem` **does not support closing** and `UnsupportedOperationException` may be thrown. Never add a "catch and ignore" workaround to legitimize improper ownership.
 
-### 4.2. ZIP/custom FileSystem thường cần close
+### 4.2. ZIP/Custom `FileSystem`s Usually Need to Be Closed
 
 ```java
 URI archiveUri = URI.create("jar:" + archivePath.toUri());
@@ -157,36 +157,36 @@ try (FileSystem zipFs = FileSystems.newFileSystem(
 }
 ```
 
-Đây là snippet **trong phương thức**, yêu cầu `Path archivePath` trỏ đến ZIP/JAR **đã tồn tại**, provider `jdk.zipfs` sẵn có, imports `URI`, `FileSystem`, `FileSystems`, `Files`, `Path`, `Map`, `StandardCharsets` và xử lý `IOException`. ZIP FileSystem được **tạo trong scope** nên nên **đóng trong chính scope đó**.
+This is a snippet **inside a method**, requiring `Path archivePath` pointing to an **existing** ZIP/JAR, the `jdk.zipfs` provider available, imports for `URI`, `FileSystem`, `FileSystems`, `Files`, `Path`, `Map`, `StandardCharsets`, and `IOException` handling. The ZIP `FileSystem` was **created in this scope**, so it should be **closed in this same scope**.
 
-### 4.3. Tại sao hai trường hợp có lifecycle khác?
+### 4.3. Why Do the Two Cases Have Different Lifecycles?
 
-Default FileSystem là môi trường I/O chung của JVM. Các `Path.of(...)` thông thường do default provider quản lý; nếu ai cũng đóng tùy ý, JVM sẽ không thể dùng các đường dẫn tệp thông thường. Vì vậy hợp đồng cấm đóng default FS.
+The default `FileSystem` is the JVM's shared I/O environment. Regular `Path.of(...)` calls are managed by the default provider; if anyone could close it at will, the JVM could no longer use regular file paths. Therefore, the contract forbids closing the default FS.
 
-Trái lại, một ZIP/custom FileSystem được mount có **tài nguyên và phạm vi riêng**. Bạn có thể có một instance ZIP FileSystem cho archive A và một instance khác cho archive B. Khi công việc với archive A kết thúc, đóng instance A để giải phóng tài nguyên; archive B và default FileSystem không bị đóng theo.
+By contrast, a mounted ZIP/custom `FileSystem` has **dedicated resources and scope**. You can have one ZIP `FileSystem` instance for archive A and another instance for archive B. When work on archive A completes, closing instance A releases its resources; archive B and the default `FileSystem` are unaffected.
 
-**Cần phân biệt:** “provider của FileSystem” và “đối tượng FileSystem instance” không giống nhau. Đóng một ZIP FileSystem không hủy lớp provider toàn cục; bạn có thể tạo instance mới theo chính sách provider.
+**Distinguish clearly:** "the `FileSystem`'s provider" and "a `FileSystem` instance object" are not the same. Closing one ZIP `FileSystem` does not destroy the global provider class; you can create new instances per provider policy.
 
-## 5. ZIP FileSystem: mount tệp ZIP như một cây Path
+## 5. ZIP `FileSystem`: Mounting a ZIP File as a `Path` Tree
 
-Trong JDK 17, module **`jdk.zipfs`** cung cấp ZIP/JAR FileSystem provider. Nó biểu diễn các entry bên trong archive như một hệ thống tệp; scheme URI nhận diện provider là **`jar`**.
+In JDK 17, the **`jdk.zipfs`** module supplies the ZIP/JAR `FileSystem` provider. It presents entries inside an archive as a file system; the URI scheme identifying the provider is **`jar`**.
 
-### 5.1. URI cho ZIP FileSystem
+### 5.1. URI for a ZIP `FileSystem`
 
 ```java
 Path archive = Path.of("data", "lessons.zip").toAbsolutePath();
 URI uri = URI.create("jar:" + archive.toUri());
 ```
 
-Đây là snippet trong một phương thức, với imports `Path` và `URI`. Ví dụ `archive.toUri()` có thể trả `file:///.../lessons.zip`, sau đó URI của ZIP FileSystem là `jar:file:///.../lessons.zip`.
+This is a snippet inside a method importing `Path` and `URI`. For example, `archive.toUri()` may return `file:///.../lessons.zip`, yielding the ZIP `FileSystem` URI `jar:file:///.../lessons.zip`.
 
-**Đừng nhầm URI của whole FileSystem với URI một entry** trong ZIP. Entry có thể được biểu diễn trong một URI kiểu `jar:file:///.../lessons.zip!/docs/readme.txt`, tùy provider. Khi tạo FileSystem từ URI, dùng **archive URI** đúng định dạng mà provider yêu cầu.
+**Do not confuse the URI of the whole `FileSystem` with the URI of a single entry** inside the ZIP. An entry can be represented by a URI like `jar:file:///.../lessons.zip!/docs/readme.txt`, depending on the provider. When creating a `FileSystem` from a URI, pass the **archive URI** in the exact format required by the provider.
 
-### 5.2. Tạo ZIP mới với create=true
+### 5.2. Creating a New ZIP with `create=true`
 
 ```java
 Path workDir = Files.createTempDirectory("zip-demo-");
-Path archive = workDir.resolve("lesson.zip"); // Chưa tồn tại.
+Path archive = workDir.resolve("lesson.zip"); // Does not exist yet.
 URI uri = URI.create("jar:" + archive.toUri());
 
 try (FileSystem zipFs = FileSystems.newFileSystem(
@@ -197,11 +197,11 @@ try (FileSystem zipFs = FileSystems.newFileSystem(
 }
 ```
 
-Đây là **snippet trong phương thức** với imports FileSystem, FileSystems, Files, Path, URI, Map, StandardCharsets và xử lý IOException. Dùng một `Path` ZIP **chưa tồn tại**; property `"create"="true"` yêu cầu ZIP provider tạo archive nếu chưa có. Sau đó cần dọn `archive` và `workDir` ở một scope/finally phù hợp.
+This is a **snippet inside a method** importing `FileSystem`, `FileSystems`, `Files`, `Path`, `URI`, `Map`, `StandardCharsets`, and handling `IOException`. Use a **non-existent** ZIP `Path`; the `"create"="true"` property asks the ZIP provider to create the archive if absent. Afterward, clean up `archive` and `workDir` in an appropriate scope/`finally`.
 
-**Sai lầm thường gặp:** tạo tệp bằng `Files.createTempFile("...", ".zip")` (kết quả là file rỗng **đã tồn tại**) rồi nghĩ `"create"="true"` luôn chuyển file rỗng đó thành ZIP hợp lệ. Với ZIP provider, file đã tồn tại nhưng không phải archive hợp lệ có thể bị từ chối; nên tạo thư mục tạm trước, rồi chọn **tên archive chưa tồn tại**.
+**Common mistake:** creating a file via `Files.createTempFile("...", ".zip")` (which produces an **already-existing** empty file) and thinking `"create"="true"` always turns that empty file into a valid ZIP. With the ZIP provider, an existing file that is not a valid archive can be rejected; create a temporary directory first, then pick a **non-existent archive name**.
 
-### 5.3. Mở một ZIP đã có
+### 5.3. Opening an Existing ZIP
 
 ```java
 try (FileSystem zipFs = FileSystems.newFileSystem(
@@ -211,19 +211,19 @@ try (FileSystem zipFs = FileSystems.newFileSystem(
 }
 ```
 
-Đây là snippet, `archiveUri` là một URI `jar:...` hợp lệ, ZIP đã tồn tại. `Map.of()` là môi trường không yêu cầu tạo archive mới. Nếu archive bị hỏng, không đọc được, hoặc provider không có, việc mount có thể thất bại.
+This is a snippet where `archiveUri` is a valid `jar:...` URI and the ZIP already exists. `Map.of()` is an environment that does not request creating a new archive. If the archive is corrupt, unreadable, or the provider is missing, mounting can fail.
 
-### 5.4. Những property nào là provider-specific?
+### 5.4. Which Properties Are Provider-Specific?
 
-`"create"`, `"encoding"` và các ZIP properties khác được mô tả trong tài liệu module `jdk.zipfs`. Chúng **không phải property chung cho mọi FileSystemProvider**. Một provider tùy biến có thể dùng cấu hình khác, hoặc không chấp nhận key đó.
+`"create"`, `"encoding"`, and other ZIP properties are documented in the `jdk.zipfs` module documentation. They are **not universal properties across every `FileSystemProvider`**. A custom provider may use different configuration keys or reject those keys.
 
-Một runtime JDK được đóng gói tùy chỉnh bằng `jlink` có thể **không chứa module `jdk.zipfs`**. Khi không có provider hỗ trợ scheme `jar`, `FileSystems.newFileSystem(archiveUri, env)` có thể ném `ProviderNotFoundException`. Không hard-code giả định mọi runtime Java đều chắc chắn có ZIP provider.
+A custom JDK runtime packaged with `jlink` might **exclude the `jdk.zipfs` module**. Without a provider supporting the `jar` scheme, `FileSystems.newFileSystem(archiveUri, env)` can throw `ProviderNotFoundException`. Never hardcode an assumption that every Java runtime definitely includes the ZIP provider.
 
-## 6. Chương trình Java 17+ hoàn chỉnh — đóng, Path cũ, mở lại
+## 6. Complete Java 17+ Program — Close, Old `Path`, Reopen
 
-Ví dụ sau tạo archive trong thư mục tạm; trong lúc ZIP FileSystem mở, ghi và đọc một entry. Nó cố mount **trùng URI** để minh họa xung đột, sau đó đóng FileSystem và chứng minh `Path` cũ không đọc được. Cuối cùng, mở lại archive để lấy **Path mới** và đọc nội dung vẫn còn.
+The following example creates an archive in a temporary directory; while the ZIP `FileSystem` is open, it writes and reads an entry. It attempts to mount a **duplicate URI** to demonstrate conflict, then closes the `FileSystem` and shows that the old `Path` cannot be read. Finally, it reopens the archive to obtain a **fresh `Path`** and reads the persisted content.
 
-**Tệp: `ZipLifecycleDemo.java`**
+**File: `ZipLifecycleDemo.java`**
 
 ```java
 import java.io.IOException;
@@ -298,14 +298,14 @@ public class ZipLifecycleDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ (có module `jdk.zipfs`):
+Compile and run with JDK 17+ (with the `jdk.zipfs` module):
 
 ```bash
 javac --release 17 ZipLifecycleDemo.java
 java ZipLifecycleDemo
 ```
 
-**Stdout đã kiểm thử trên Windows/JDK 24, với ZIP provider có sẵn:**
+**Stdout tested on Windows/JDK 24 with the ZIP provider available:**
 
 ```text
 zip open = true
@@ -322,38 +322,38 @@ old path still closed = true
 default filesystem open = true
 ```
 
-**Giải thích kết quả theo thứ tự:**
+**Step-by-step explanation of the results:**
 
-1. `zip open = true` — instance ZIP FileSystem đang mở trong try-with-resources.
-2. `entry content = hello zip` — Path thuộc ZIP FileSystem có thể đọc/ghi entry khi filesystem vẫn mở.
-3. `entry belongs to zip = true` — `oldEntry.getFileSystem()` chính là object `zip`.
-4. `lookup returns same mount = true` — trong ZIP provider JDK với URI vừa mount, `FileSystems.getFileSystem(archiveUri)` trả **instance đang mở**, không tạo một FileSystem mới.
-5. `second mount = FileSystemAlreadyExistsException` — thử `newFileSystem` **cùng URI khi mount cũ vẫn hoạt động** bị từ chối. Không nên dùng exceptions như một cơ chế chia sẻ ownership không có điều phối.
-6. Sau khi rời khối try, `original zip closed = true`.
-7. Object `oldEntry` vẫn còn nhưng `Files.readString(oldEntry)` ném `ClosedFileSystemException`, được bắt và in ra.
-8. `archive exists on default = true` — ZIP **vẫn là tệp archive thật** trên default filesystem; đóng ZIP view không xóa archive.
-9. `reopened reads = hello zip` — mở lại archive tạo ZIP FileSystem mới và đọc đúng dữ liệu đã ghi.
-10. `fresh entry belongs to reopened = true` — Path mới thuộc **FileSystem mới**.
-11. `old path still closed = true` — việc mở lại archive **không hồi sinh Path cũ**; nó vẫn gắn với object đã đóng.
-12. `default filesystem open = true` — đóng ZIP không ảnh hưởng default filesystem.
+1. `zip open = true` — the ZIP `FileSystem` instance is open inside try-with-resources.
+2. `entry content = hello zip` — a `Path` belonging to the ZIP `FileSystem` can read/write the entry while the filesystem remains open.
+3. `entry belongs to zip = true` — `oldEntry.getFileSystem()` is the `zip` object itself.
+4. `lookup returns same mount = true` — in the JDK ZIP provider for the mounted URI, `FileSystems.getFileSystem(archiveUri)` returns the **already-open instance**, without creating a new `FileSystem`.
+5. `second mount = FileSystemAlreadyExistsException` — trying `newFileSystem` with **the same URI while the old mount is still active** is rejected. Do not use exceptions as an uncoordinated ownership-sharing mechanism.
+6. After leaving the `try` block, `original zip closed = true`.
+7. The `oldEntry` object still exists, yet `Files.readString(oldEntry)` throws `ClosedFileSystemException`, which is caught and printed.
+8. `archive exists on default = true` — the ZIP **remains a real archive file** on the default filesystem; closing the ZIP view does not delete the archive.
+9. `reopened reads = hello zip` — reopening the archive creates a new ZIP `FileSystem` and reads back the written data accurately.
+10. `fresh entry belongs to reopened = true` — the new `Path` belongs to the **new `FileSystem`**.
+11. `old path still closed = true` — reopening the archive **does not revive the old `Path`**; it remains bound to the closed object.
+12. `default filesystem open = true` — closing the ZIP has no effect on the default filesystem.
 
-**Lưu ý về phạm vi kiểm thử:** Chương trình sử dụng **ZIP provider JDK 24** trên Windows. Hợp đồng chung của FileSystem nói rằng đóng làm I/O trên Path cũ thất bại; kết quả về duplicate URI và lookup được kiểm chứng với ZIP provider ở môi trường thử nghiệm, và các chi tiết sau close của lookup URI **phụ thuộc provider**. Nếu thiếu ZIP provider, quyền ghi thư mục tạm hoặc archive có lỗi, chương trình có thể thất bại khi mount/đọc/ghi/close.
+**Note on test scope:** The program used the **JDK 24 ZIP provider** on Windows. The general `FileSystem` contract states that closing causes I/O on old `Path`s to fail; duplicate URI and URI lookup details were verified with the ZIP provider in the test environment, and post-close URI lookup behavior is **provider-dependent**. If the ZIP provider is missing, temp-dir write permission is lacking, or the archive is corrupt, the program may fail during mount/read/write/close.
 
-### 6.1. Vì sao mã có `original` và `oldEntry` ngoài khối try?
+### 6.1. Why Does the Code Keep `original` and `oldEntry` Outside the `try` Block?
 
-Đó là cách **cố ý giữ tham chiếu** đến FileSystem và Path sau khi scope đóng, nhằm minh họa lỗi lifecycle. Đây **không** phải mẫu thiết kế được khuyên dùng trong ứng dụng production; phần 10 sẽ đưa mẫu đúng hơn.
+It **intentionally retains references** to the `FileSystem` and `Path` past the closing scope in order to demonstrate the lifecycle error. This is **not** a recommended design pattern for production apps; section 10 presents better patterns.
 
-### 6.2. Vì sao dùng Path archive khác Path oldEntry?
+### 6.2. Why Does `archive` Differ from `oldEntry`?
 
-`archive` là Path thuộc **default filesystem**, trỏ tới tệp ZIP trên ổ đĩa. `oldEntry` là Path thuộc **ZIP FileSystem**, trỏ tới entry bên trong archive. Đóng ZIP FileSystem làm mất khả năng truy cập entry qua oldEntry, nhưng **không** làm archive Path của default filesystem ngừng hoạt động.
+`archive` is a `Path` belonging to the **default filesystem**, pointing to the ZIP file on disk. `oldEntry` is a `Path` belonging to the **ZIP `FileSystem`**, pointing to an entry inside the archive. Closing the ZIP `FileSystem` terminates entry access via `oldEntry`, yet **does not** stop the default filesystem's `archive` `Path` from working.
 
-### 6.3. Vì sao finally xóa sau khi đóng các mount?
+### 6.3. Why Does `finally` Delete After Closing the Mounts?
 
-Nếu xóa ZIP archive khi vẫn có ZIP FileSystem mở, một số OS có thể từ chối vì handle còn hoạt động; một số môi trường cho phép nhưng semantics khác. Ví dụ xóa archive **sau** khi các TWR đã đóng. Khối finally chỉ xóa thư mục/file tạm do chính chương trình tạo, không xóa dữ liệu người dùng.
+If you delete a ZIP archive while a ZIP `FileSystem` is still open, some OSes reject the deletion due to an active handle; others permit it with different semantics. The example deletes the archive **after** the TWR blocks have closed. The `finally` block deletes only the temporary directory/file created by the program itself, never user data.
 
-## 7. Sau khi đóng: Path còn là object nhưng không còn quyền truy cập provider
+## 7. After Closing: `Path` Remains an Object Without Provider Access
 
-**Điểm cốt lõi:** Java object `Path` không có phương thức `close()`, và GC không tự biến mọi Path của FileSystem đóng thành null. Nhưng Path **gắn với provider object cũ**, nên I/O thông qua nó không còn hợp lệ.
+**Core point:** The Java `Path` object has no `close()` method, and GC does not automatically turn every `Path` of a closed `FileSystem` into `null`. However, the `Path` is **bound to the old provider object**, so I/O through it is no longer valid.
 
 ```java
 Path stale;
@@ -363,34 +363,34 @@ try {
 } finally {
     opened.close();
 }
-Files.readString(stale); // Có thể ném ClosedFileSystemException.
+Files.readString(stale); // May throw ClosedFileSystemException.
 ```
 
-Đây là snippet **chủ ý minh họa hành vi thất bại**, với ZIP đã tồn tại và xử lý IOException. Đừng đặt vào ứng dụng nếu còn muốn đọc file sau khi đóng.
+This is a snippet **intentionally demonstrating failure behavior**, assuming an existing ZIP and `IOException` handling. Do not use this structure in an app if you still need to read the file after closing.
 
-### 7.1. Những thao tác nào không nên gọi sau close?
+### 7.1. Which Operations Must Not Be Called After `close`?
 
-Không sử dụng Path của closed FileSystem để:
+Do not use a `Path` from a closed `FileSystem` for:
 
 - `Files.readString`, `Files.writeString`, `Files.newInputStream`, `Files.newOutputStream`.
 - `Files.newByteChannel`, `Files.copy`, `Files.move`, `Files.delete`.
 - `Files.list`, `Files.walk`, `Files.newDirectoryStream`.
-- `Files.readAttributes` hoặc lấy các attribute views/stores của file đã đóng.
-- Mở `WatchService` gắn với FileSystem đã đóng.
+- `Files.readAttributes` or obtaining attribute views/stores of the closed file system.
+- Opening a `WatchService` bound to the closed `FileSystem`.
 
-Theo hợp đồng, các thao tác **truy cập filesystem** trên những đối tượng gắn với instance đã đóng sẽ báo `ClosedFileSystemException`. Các thao tác thuần cấu trúc/chuỗi của Path, như `getFileName` hoặc `toString`, có thể vẫn tạo kết quả trong một số implementations, nhưng **không khôi phục khả năng I/O**, và không nên dùng làm bằng chứng FileSystem vẫn mở.
+Per the contract, operations that **access the filesystem** on objects bound to a closed instance throw `ClosedFileSystemException`. Purely syntactic/string operations on `Path`, such as `getFileName` or `toString`, may still succeed in some implementations, yet **do not restore I/O capability** and must not be used as proof the `FileSystem` is still open.
 
-### 7.2. Không dùng Files.exists để phân biệt closed với missing
+### 7.2. Do Not Use `Files.exists` to Distinguish Closed from Missing
 
 ```java
 boolean exists = Files.exists(stalePath);
 ```
 
-Đây là snippet minh họa với `Path stalePath`. `Files.exists` có thể trả false **khi không xác định được sự tồn tại**, không chỉ khi thực sự không có file. Do đó, không dùng `Files.exists(stalePath) == false` để kết luận entry đã bị xóa; với closed ZIP FileSystem, trạng thái lifecycle phải được kiểm tra qua `stalePath.getFileSystem().isOpen()` và xử lý đúng ngoại lệ I/O.
+This is an illustrative snippet with `Path stalePath`. `Files.exists` can return `false` **when existence cannot be determined**, not only when the file genuinely does not exist. Hence, never use `Files.exists(stalePath) == false` to conclude an entry was deleted; with a closed ZIP `FileSystem`, lifecycle state must be checked via `stalePath.getFileSystem().isOpen()` along with proper I/O exception handling.
 
-**Đừng âm thầm đổi ClosedFileSystemException thành “file not found”.** Lỗi này thường cho biết API đã trả Path ra ngoài lifetime của FileSystem hoặc một component khác đã đóng mount dùng chung.
+**Do not silently turn `ClosedFileSystemException` into "file not found."** This exception usually indicates an API returned a `Path` beyond the `FileSystem`'s lifetime or another component closed a shared mount.
 
-### 7.3. Đóng xong rồi mở lại không hồi sinh stale Path
+### 7.3. Closing and Reopening Does Not Revive a Stale `Path`
 
 ```java
 Path oldPath = firstZip.getPath("/data/items.txt");
@@ -398,26 +398,26 @@ firstZip.close();
 
 try (FileSystem secondZip = FileSystems.newFileSystem(zipUri, Map.of())) {
     Path newPath = secondZip.getPath("/data/items.txt");
-    // Chỉ dùng newPath trong scope secondZip còn mở.
+    // Only use newPath within the scope where secondZip is open.
 }
 ```
 
-Đây là snippet trong phương thức với `FileSystem firstZip` đang mở trước khi gọi, `URI zipUri` hợp lệ và ZIP có sẵn. Nếu provider cho phép mở lại cùng URI, `newPath` thuộc instance mới; `oldPath` vẫn thuộc instance đã đóng.
+This is a snippet inside a method where `FileSystem firstZip` is initially open, `URI zipUri` is valid, and the ZIP exists. If the provider allows reopening the same URI, `newPath` belongs to the new instance; `oldPath` remains bound to the closed instance.
 
-Các Path có cùng tên hiển thị không có nghĩa cùng filesystem identity. `Path.equals` và `Path.compareTo` không phải cách đáng tin để chứng minh hai entry ở hai FileSystem instances khác nhau là cùng một đối tượng dữ liệu.
+`Path`s with identical display strings do not mean identical filesystem identity. `Path.equals` and `Path.compareTo` are not reliable ways to prove two entries in two different `FileSystem` instances represent the same data object.
 
-## 8. Quy tắc ownership: ai được phép đóng FileSystem?
+## 8. Ownership Rules: Who Is Allowed to Close a `FileSystem`?
 
-### 8.1. Người tạo resource thường sở hữu resource
+### 8.1. Whoever Creates the Resource Usually Owns It
 
-Một quy tắc đơn giản:
+A simple rule:
 
-- Hàm trực tiếp **gọi `newFileSystem`** thường là **owner** và chịu trách nhiệm close.
-- Hàm nhận `FileSystem` hoặc `Path` như tham số thường **borrow** để sử dụng trong khi caller bảo đảm resource còn sống.
-- Hàm gọi `FileSystems.getFileSystem(uri)` thường lấy **tham chiếu tới instance sẵn có**, không tự nhiên được quyền đóng nó.
-- Default FileSystem là **shared singleton** của JVM, không ai nên đóng.
+- A function that directly **calls `newFileSystem`** is normally the **owner** and is responsible for closing it.
+- A function that receives a `FileSystem` or `Path` as a parameter normally **borrows** it for use while the caller keeps the resource alive.
+- A function calling `FileSystems.getFileSystem(uri)` normally obtains a **reference to an existing instance**, and does not automatically gain the right to close it.
+- The default `FileSystem` is the JVM's **shared singleton**, which nobody should close.
 
-Ví dụ giao diện:
+Interface example:
 
 ```java
 static String readEntry(FileSystem archive, String name) throws IOException {
@@ -426,29 +426,29 @@ static String readEntry(FileSystem archive, String name) throws IOException {
 }
 ```
 
-Đây là **phương thức hoàn chỉnh trong một class** với imports FileSystem/Path/Files/IOException. Phương thức **không gọi archive.close()** vì nó chỉ mượn FileSystem. Caller phải bảo đảm archive còn mở trong suốt lúc `readEntry` chạy.
+This is a **complete method inside a class** importing `FileSystem`/`Path`/`Files`/`IOException`. The method **does not call `archive.close()`** because it only borrows the `FileSystem`. The caller must keep `archive` open for the entire time `readEntry` runs.
 
-### 8.2. Đóng một shared FileSystem gây lỗi cho nhiều người
+### 8.2. Closing a Shared `FileSystem` Breaks Other Consumers
 
-Giả sử service A mount một archive và chia sẻ `FileSystem zip` cho service B/C. Nếu B tự đóng zip khi xong một request, C có thể đang đọc ZIP Path và gặp lỗi ngoài dự kiến. Javadoc FileSystem cho phép nhiều thread cùng sử dụng; nhưng việc đóng đồng thời với thao tác đang chạy là **provider-specific**, có thể chặn/đợi hoặc gây ảnh hưởng khác.
+Suppose service A mounts an archive and shares `FileSystem zip` with services B and C. If B closes `zip` after finishing one request, C may be mid-read on a ZIP `Path` and encounter unexpected failures. The `FileSystem` Javadoc allows concurrent use across threads, yet closing concurrently with active operations is **provider-specific** and can block/wait or cause other failures.
 
-Để tránh:
+To prevent this:
 
-1. Định nghĩa owner của mount ở tầng cao, ví dụ `ArchiveManager`.
-2. Tất cả worker được cấp **lease/lifetime scope** rõ ràng, không được tự đóng shared FileSystem.
-3. Owner chỉ close sau khi không còn worker sử dụng; cần synchronization hoặc ref-count/lease tùy thiết kế.
-4. Không truyền Path borrowed sang hàng đợi asynchronous khi không giữ FileSystem sống đủ lâu.
-5. Không “sửa” concurrency bằng kiểm tra `zip.isOpen()` ngay trước mỗi lời gọi; vẫn có race giữa check và use.
+1. Define mount ownership at a high layer, e.g., `ArchiveManager`.
+2. Give all workers an explicit **lease/lifetime scope**, forbidding them from closing the shared `FileSystem`.
+3. The owner closes only after no workers remain active; use synchronization or ref-counting/leases per your design.
+4. Do not pass a borrowed `Path` onto an asynchronous queue without keeping the `FileSystem` alive long enough.
+5. Do not try to "fix" concurrency by calling `zip.isOpen()` right before each operation; a race still exists between check and use.
 
-### 8.3. Khi nào không nên chia sẻ FileSystem?
+### 8.3. When Should You Avoid Sharing a `FileSystem`?
 
-Nếu chỉ đọc một file từ archive rồi trả String, đơn giản nhất là **mount ngắn, thao tác ngay, trả dữ liệu**, đóng trong cùng phương thức. Với ứng dụng đọc rất nhiều entry liên tiếp, có thể dùng mount dùng chung nhưng cần quản lý lifecycle tập trung.
+If you only read one file from an archive and return a `String`, the simplest approach is **short mount, immediate read, return data**, closing within the same method. For applications reading many entries sequentially, a shared mount can work if lifecycle is centrally managed.
 
-Đừng chọn shared mount vì “tiết kiệm một dòng try” mà không có owner và shutdown contract.
+Never pick a shared mount just to "save one `try` line" without a clear owner and shutdown contract.
 
-## 9. Anti-pattern: return Path rồi close trước khi caller sử dụng
+## 9. Anti-Pattern: Returning a `Path` and Closing Before the Caller Uses It
 
-**Sai:**
+**Wrong:**
 
 ```java
 static Path findEntry(URI archiveUri) throws IOException {
@@ -459,11 +459,11 @@ static Path findEntry(URI archiveUri) throws IOException {
 }
 ```
 
-Hàm trả `Path` rồi đóng `fs` **trước khi caller nhận kết quả**. Caller nhìn thấy một Path hợp lệ về mặt kiểu Java nhưng `Files.readString(result)` không thể truy cập archive do FileSystem đã đóng.
+The method returns a `Path` and closes `fs` **before the caller receives the result**. The caller gets a Java-type-valid `Path`, yet `Files.readString(result)` cannot access the archive because the `FileSystem` is already closed.
 
-Đây là ví dụ **anti-pattern**, không phải hàm có thể dùng để đọc file sau return.
+This is an **anti-pattern** example, not a usable helper for reading files after return.
 
-### 9.1. Mẫu đúng: trả dữ liệu đã đọc
+### 9.1. Correct Pattern: Return Already-Read Data
 
 ```java
 static String readArchiveText(URI archiveUri, String entryName)
@@ -476,9 +476,9 @@ static String readArchiveText(URI archiveUri, String entryName)
 }
 ```
 
-Đây là **phương thức Java 17+ độc lập trong một class**, với imports URI, FileSystem, FileSystems, Files, Path, StandardCharsets, Map, IOException. Caller nhận **String đã được đọc trước close**, không phải Path còn phụ thuộc một mount đã đóng.
+This is a **standalone Java 17+ method inside a class** importing `URI`, `FileSystem`, `FileSystems`, `Files`, `Path`, `StandardCharsets`, `Map`, and `IOException`. The caller receives a **`String` read before closing**, not a `Path` dependent on an already-closed mount.
 
-### 9.2. Mẫu đúng: nhận callback/consumer trong scope mở
+### 9.2. Correct Pattern: Accept a Callback/Consumer Within the Open Scope
 
 ```java
 static <T> T withZip(URI uri, Function<FileSystem, T> action)
@@ -489,104 +489,104 @@ static <T> T withZip(URI uri, Function<FileSystem, T> action)
 }
 ```
 
-Đây là **phương thức minh họa** có import `java.util.function.Function` và các loại NIO. Callback thực hiện **synchronously** trong scope; nó không được trả Path/Stream/channel borrowed ra ngoài nếu resource vẫn cần dùng. Nếu callback cần ném checked IOException, `Function` có hạn chế checked exception, nên trong API thực tế có thể định nghĩa một functional interface riêng với `throws IOException`.
+This is an **illustrative method** importing `java.util.function.Function` and NIO types. The callback runs **synchronously** inside the scope; it must not leak borrowed `Path`/`Stream`/channel objects outside if the resource is still needed. Because `Function` cannot throw checked `IOException`, real APIs often define a custom functional interface declaring `throws IOException`.
 
-### 9.3. Mẫu đúng: trả dữ liệu tự sở hữu
+### 9.3. Correct Pattern: Return Self-Owned Data
 
-Nếu caller cần đọc muộn, cân nhắc các lựa chọn:
+If the caller needs deferred reading, consider these options:
 
-- Trả `byte[]` hoặc `String` sau khi đọc hoàn tất (cho dữ liệu vừa phải).
-- Copy entry thành **tệp tạm của default filesystem** trước khi đóng ZIP; caller quản lý tệp tạm theo hợp đồng cleanup.
-- Trả một đối tượng chứa **URI archive + tên entry**, kèm hàm `open/read` thực hiện mount trong scope mới khi cần.
-- Trả một **handle object có AutoCloseable** do tầng quản lý tạo, gói FileSystem cùng một lease và kiểm soát close rõ. Cần cẩn trọng khi nhiều caller dùng chung.
-- Nếu là Stream hoặc channel, bảo đảm FileSystem sống ít nhất cho tới khi Stream/channel đóng; không đóng fs trong hàm tạo stream rồi trả stream “đang hoạt động”.
+- Return `byte[]` or `String` after completing the read (for moderately sized data).
+- Copy the entry to a **temporary file in the default filesystem** before closing the ZIP; the caller manages cleanup of the temp file per contract.
+- Return an object holding **archive URI + entry name**, paired with an `open/read` method that mounts within a fresh scope when needed.
+- Return an **`AutoCloseable` handle object** created by a management layer, wrapping the `FileSystem` alongside a lease and explicit close control. Exercise caution when multiple callers share it.
+- If returning a `Stream` or channel, keep the `FileSystem` alive at least until the `Stream`/channel closes; never close `fs` inside a stream-creating method and return a "live" stream.
 
-Lựa chọn tùy kích thước dữ liệu, tần suất đọc, memory budget, độ an toàn và mức độ chia sẻ tài nguyên.
+The choice depends on data size, read frequency, memory budget, safety requirements, and resource-sharing needs.
 
-## 10. Một Path cũ có thể được lưu cho lần sử dụng sau không?
+## 10. Can an Old `Path` Be Cached for Later Use?
 
-### 10.1. Không nên cache ZIP Path qua vòng đời mount
+### 10.1. Do Not Cache ZIP `Path`s Across Mount Lifetimes
 
-Sai:
+Wrong:
 
 ```java
 Map<String, Path> cachedEntries = new HashMap<>();
 try (FileSystem zip = FileSystems.newFileSystem(uri, Map.of())) {
     cachedEntries.put("readme", zip.getPath("/docs/readme.txt"));
 }
-// cachedEntries giữ Path thuộc zip đã đóng!
+// cachedEntries holds a Path belonging to a closed zip!
 ```
 
-Đây là snippet minh họa với `URI uri`, imports Map/HashMap/FileSystem/FileSystems/Path. Cache này gây lỗi lifecycle khi truy cập sau scope.
+This is an illustrative snippet with `URI uri` and imports for `Map`/`HashMap`/`FileSystem`/`FileSystems`/`Path`. This cache causes lifecycle errors when accessed outside the scope.
 
-### 10.2. Cache mô tả địa chỉ thay vì object Path
+### 10.2. Cache the Address Descriptor Instead of the `Path` Object
 
-Đối với một entry bên trong archive, có thể cache dữ liệu như:
+For an entry inside an archive, you can cache metadata such as:
 
 ```text
 archiveUri: "jar:file:///.../lessons.zip"
 entryName:  "/docs/readme.txt"
 ```
 
-Khi cần đọc, mở ZIP FileSystem theo chính sách owner rồi tạo `zipFs.getPath(entryName)` **trong scope mới**. Nếu dùng `FileSystems.getFileSystem(uri)` để lấy mount có sẵn, phải bảo đảm instance đó được quản lý bởi owner, không được close ở code chỉ mượn.
+When reading is needed, open the ZIP `FileSystem` per owner policy and create `zipFs.getPath(entryName)` **inside the new scope**. If using `FileSystems.getFileSystem(uri)` to retrieve an existing mount, guarantee that the instance is managed by an owner and never closed by borrowing code.
 
-**Cẩn thận:** Cache đường dẫn không bảo đảm archive không thay đổi trên đĩa. Nếu nội dung phải đúng một version, cần checksum, signature, version ID hoặc mô hình snapshot riêng.
+**Be careful:** Caching the path does not guarantee the archive has not changed on disk. If content must match a specific version, track a checksum, signature, version ID, or immutable snapshot.
 
-### 10.3. Đừng tự tái tạo Path ZIP bằng Path.of(String)
+### 10.3. Do Not Reconstruct a ZIP `Path` via `Path.of(String)`
 
 ```java
 Path wrong = Path.of("/docs/readme.txt");
 ```
 
-Đây là snippet minh họa. `Path.of` dùng **default filesystem** trong bối cảnh thường gặp; nó **không** tạo một Path bên trong ZIP chỉ vì chuỗi trông giống đường dẫn ZIP. Cách đúng là:
+This is an illustrative snippet. `Path.of` uses the **default filesystem** in ordinary contexts; it does **not** create a `Path` inside a ZIP merely because the string looks like a ZIP path. The right way is:
 
 ```java
 Path insideZip = zipFs.getPath("/docs/readme.txt");
 ```
 
-với `zipFs` đang mở. Path mang **provider identity**, không chỉ một chuỗi text. Chuyển ZIP Path thành String rồi dùng `Path.of` có thể làm mất provider và dẫn tới đọc nhầm file local hoặc thao tác sai nơi.
+with `zipFs` open. A `Path` carries **provider identity**, not just a text string. Converting a ZIP `Path` to a `String` and passing it to `Path.of` loses the provider and can read the wrong local file or act in the wrong place.
 
-## 11. FileSystems.newFileSystem(URI, env) và getFileSystem(URI)
+## 11. `FileSystems.newFileSystem(URI, env)` and `getFileSystem(URI)`
 
-### 11.1. newFileSystem: tạo mount mới
+### 11.1. `newFileSystem`: Creating a New Mount
 
 ```java
 FileSystem zipFs = FileSystems.newFileSystem(
         archiveUri, Map.of());
 ```
 
-Đây là snippet với ZIP archive có sẵn và URI hợp lệ. Nó yêu cầu provider tạo một FileSystem mới, theo hợp đồng API. Trong ZIP provider của JDK, nếu cùng ZIP URI **đang được mount bởi một instance**, lời gọi duplicate thường ném `FileSystemAlreadyExistsException`.
+This is a snippet with an existing ZIP archive and a valid URI. It asks the provider to create a new `FileSystem` per the API contract. In the JDK's ZIP provider, if the same ZIP URI **is already mounted by an instance**, a duplicate call normally throws `FileSystemAlreadyExistsException`.
 
-### 11.2. getFileSystem: lấy reference đã tồn tại
+### 11.2. `getFileSystem`: Obtaining an Existing Reference
 
 ```java
 FileSystem existing = FileSystems.getFileSystem(archiveUri);
 ```
 
-Đây là snippet trong phương thức. Nó **không tạo FileSystem mới**, mà yêu cầu provider tìm instance đã có. Nếu không có phù hợp, có thể ném `FileSystemNotFoundException`. Nếu provider không được cài đặt, có thể ném `ProviderNotFoundException`.
+This is a snippet inside a method. It **does not create a new `FileSystem`**, instead asking the provider to look up an existing instance. If none matches, it may throw `FileSystemNotFoundException`. If the provider is not installed, it may throw `ProviderNotFoundException`.
 
-**Ai close?** Nếu caller chỉ dùng `getFileSystem`, đừng xem reference đó là ownership tự động. Đóng nó có thể làm hỏng các Path/streams của những thành phần khác cũng đang mượn cùng mount.
+**Who closes?** If a caller only obtains a reference via `getFileSystem`, do not treat that reference as automatic ownership. Closing it can break `Path`s/streams held by other components borrowing the same mount.
 
-### 11.3. Điều gì xảy ra với lookup sau close?
+### 11.3. What Happens to Lookups After `close`?
 
-Javadoc `FileSystems.getFileSystem(URI)` nêu rằng sau khi FileSystem đã đóng, việc provider trả instance đã đóng hay ném `FileSystemNotFoundException` **phụ thuộc provider**. Nếu provider hỗ trợ mở lại cùng URI, việc gọi getFileSystem sau close (trước khi có mount mới) sẽ ném exception tương ứng.
+The `FileSystems.getFileSystem(URI)` Javadoc states that after a `FileSystem` closes, whether the provider returns the closed instance or throws `FileSystemNotFoundException` is **provider-dependent**. If the provider supports reopening the same URI, calling `getFileSystem` after `close` (before a new mount exists) throws the corresponding exception.
 
-**Không áp một quy tắc cứng cho mọi provider.** Với `jdk.zipfs` hiện hành, người dùng thường thấy mount được bỏ khỏi registry sau khi close, và có thể `newFileSystem` lại URI đó; nhưng code portable phải dựa trên hợp đồng của provider và xử lý exception hợp lý.
+**Do not enforce a rigid rule across all providers.** With current `jdk.zipfs`, users typically observe the mount removed from the registry upon `close`, allowing a subsequent `newFileSystem` on that URI; portable code, however, must rely on the provider's contract and handle exceptions gracefully.
 
-### 11.4. Nếu nhiều request cùng muốn mount archive?
+### 11.4. What If Multiple Requests Try to Mount the Archive Simultaneously?
 
-Hai request có thể cùng gọi `newFileSystem(archiveUri, env)`:
+Two requests may invoke `newFileSystem(archiveUri, env)` at the same time:
 
-- Một request tạo mount thành công.
-- Request khác có thể gặp `FileSystemAlreadyExistsException`.
-- Nếu request thứ hai gọi `getFileSystem` để mượn, nó không được tự đóng instance do request đầu quản lý.
-- Nếu request đầu đóng trước khi request thứ hai xử lý, request thứ hai có thể gặp `ClosedFileSystemException`.
+- One request creates the mount successfully.
+- The other request may hit `FileSystemAlreadyExistsException`.
+- If the second request calls `getFileSystem` to borrow it, it must not close the instance owned by the first request.
+- If the first request closes before the second finishes, the second request may hit `ClosedFileSystemException`.
 
-Do vậy một server có nhiều request thường cần **mount manager hoặc lock/lease**, không chỉ chuỗi “try new, catch already exists, get, finally close” không có ownership.
+Consequently, multi-request servers usually need a **mount manager or lock/lease**, not an unowned "try new, catch already exists, get, finally close" chain.
 
-## 12. Overload Path so với URI: cùng nhiệm vụ nhưng không giống registry
+## 12. `Path` Overload vs `URI` Overload: Same Goal, Different Registry Semantics
 
-Java SE 17 cung cấp nhiều factory methods:
+Java SE 17 offers multiple factory methods:
 
 ```java
 FileSystems.newFileSystem(URI uri, Map<String, ?> env);
@@ -594,49 +594,49 @@ FileSystems.newFileSystem(Path path, Map<String, ?> env);
 FileSystems.newFileSystem(Path path);
 ```
 
-Đây là **chữ ký mô tả API**, không phải những phương thức cần khai báo trong code. Chúng có cách chọn provider/cơ chế quản lý instance khác nhau.
+These are **API description signatures**, not methods to declare in your code. They differ in how they select providers and manage instances.
 
-### 12.1. URI-based FileSystem
+### 12.1. `URI`-Based `FileSystem`
 
-`newFileSystem(URI, env)` tìm provider theo URI scheme, như `jar` cho ZIP provider. Với ZIP/JAR, đây là cách rõ ràng để ánh xạ URI sang mount mà `getFileSystem(URI)` có thể tra cứu trong provider registry.
+`newFileSystem(URI, env)` selects a provider by URI scheme, such as `jar` for the ZIP provider. With ZIP/JAR, this explicitly maps a URI to a mount that `getFileSystem(URI)` can look up in the provider's registry.
 
-### 12.2. Path-based FileSystem
+### 12.2. `Path`-Based `FileSystem`
 
-`newFileSystem(Path, env)` yêu cầu tìm một provider có thể diễn giải **một file hiện có** (ví dụ ZIP) như một FileSystem. Factory này phù hợp với thao tác mở archive theo đường dẫn, nhưng **không nên giả định `getFileSystem(URI)` trả lại instance tạo qua Path-overload**.
+`newFileSystem(Path, env)` looks for a provider that can interpret an **existing file** (e.g. a ZIP) as a `FileSystem`. This factory is convenient for opening archives by path, yet **do not assume `getFileSystem(URI)` returns an instance created via the `Path` overload**.
 
-Javadoc `FileSystemProvider.getFileSystem(URI)` quy định tra cứu những FileSystem được tạo bằng URI factory theo scheme/URI; FileSystem tạo bằng Path factory **không phải loại được provider trả về từ lookup đó**.
+The `FileSystemProvider.getFileSystem(URI)` Javadoc specifies looking up `FileSystem`s created by the URI factory by scheme/URI; a `FileSystem` created via the `Path` factory is **not guaranteed to be returned by that lookup**.
 
-### 12.3. Không trộn hai factory để “lách” duplicate mount
+### 12.3. Do Not Mix Both Factories to "Work Around" Duplicate Mounts
 
-Nếu ứng dụng dùng Path factory ở một component và URI factory ở component khác, chúng có thể hoạt động theo cơ chế ownership/registry khác. Không dùng việc có thể mở qua một overload như bằng chứng hai instance cùng sửa archive an toàn đồng thời. Nhiều writer trên cùng ZIP file có thể tạo tình huống ghi đè, race hoặc dữ liệu bị mất.
+If an application uses the `Path` factory in one component and the `URI` factory in another, they may follow different ownership/registry rules. Do not treat being able to open via one overload as proof that two instances can safely modify the same archive concurrently. Multiple writers on the same ZIP file risk overwrites, races, or lost data.
 
-**Nguyên tắc:** chọn **một cơ chế mở + một owner** cho mỗi archive theo phạm vi ứng dụng, rồi tài liệu hóa lifecycle.
+**Principle:** pick **one opening mechanism + one owner** per archive for your application scope, and document the lifecycle.
 
-## 13. Đóng FileSystem và các resource con: thứ tự đóng đúng
+## 13. Closing a `FileSystem` and Child Resources: Proper Closing Order
 
-Một ZIP FileSystem có thể cung cấp:
+A ZIP `FileSystem` can supply:
 
-- `InputStream`/`OutputStream` qua `Files.newInputStream/newOutputStream`.
-- `SeekableByteChannel` qua `Files.newByteChannel`.
-- `DirectoryStream<Path>` qua `Files.newDirectoryStream`.
-- `Stream<Path>` qua `Files.list/walk/find`.
-- Các resource provider-specific khác.
+- `InputStream`/`OutputStream` via `Files.newInputStream/newOutputStream`.
+- `SeekableByteChannel` via `Files.newByteChannel`.
+- `DirectoryStream<Path>` via `Files.newDirectoryStream`.
+- `Stream<Path>` via `Files.list/walk/find`.
+- Other provider-specific resources.
 
-**Mẫu đúng là đóng resource bên trong trước**, rồi mới đóng FileSystem ở bên ngoài.
+**The proper pattern is to close inner resources first**, and then close the outer `FileSystem`.
 
 ```java
 try (FileSystem zip = FileSystems.newFileSystem(uri, Map.of())) {
     Path entry = zip.getPath("/docs/readme.txt");
     try (InputStream input = Files.newInputStream(entry)) {
         byte[] firstBytes = input.readNBytes(128);
-        // Xử lý firstBytes tại đây.
+        // Process firstBytes here.
     }
 }
 ```
 
-Đây là snippet **trong phương thức** với imports `java.io.InputStream`, `FileSystem`, `FileSystems`, `Files`, `Path`, `Map`; cần xử lý IOException. Try-with-resources đóng `input` trước khi close `zip`.
+This is a snippet **inside a method** importing `java.io.InputStream`, `FileSystem`, `FileSystems`, `Files`, `Path`, `Map`; handle `IOException`. Try-with-resources closes `input` before closing `zip`.
 
-### 13.1. Với Files.walk, phải đóng Stream<Path>
+### 13.1. With `Files.walk`, You Must Close `Stream<Path>`
 
 ```java
 try (FileSystem zip = FileSystems.newFileSystem(uri, Map.of())) {
@@ -648,9 +648,9 @@ try (FileSystem zip = FileSystems.newFileSystem(uri, Map.of())) {
 }
 ```
 
-Đây là snippet với import `java.util.stream.Stream` và xử lý IOException/UncheckedIOException khi cần. `Files.walk` có thể giữ directory resource mở, vì vậy cần đóng Stream bằng TWR **trước** khi ZIP FileSystem đóng.
+This is a snippet importing `java.util.stream.Stream` and handling `IOException`/`UncheckedIOException` as needed. `Files.walk` can hold directory resources open, so close the `Stream` with TWR **before** the ZIP `FileSystem` closes.
 
-### 13.2. Sai: return Stream<Path> trong khi đóng FS
+### 13.2. Wrong: Returning `Stream<Path>` While Closing the FS
 
 ```java
 static Stream<Path> broken(URI uri) throws IOException {
@@ -660,135 +660,135 @@ static Stream<Path> broken(URI uri) throws IOException {
 }
 ```
 
-Đây là **anti-pattern**. Method trả Stream gắn ZIP Path, nhưng filesystem đã đóng trước khi caller gọi terminal operation. Kết quả có thể gây `ClosedFileSystemException` hoặc lỗi stream đã đóng; không thiết kế API kiểu này nếu không trả cùng resource owner và lifetime.
+This is an **anti-pattern**. The method returns a `Stream` bound to ZIP `Path`s, yet the filesystem closes before the caller executes a terminal operation. This can trigger `ClosedFileSystemException` or closed-stream failures; never design APIs like this without also transferring resource ownership and lifetime.
 
-### 13.3. Đóng FS có tự đóng resource con thì có cần đóng riêng không?
+### 13.3. If Closing the FS Closes Child Resources, Should You Still Close Them Separately?
 
-**Có.** Dù FileSystem.close theo đặc tả đóng các resource liên quan, bạn vẫn nên:
+**Yes.** Even though `FileSystem.close` closes associated resources per specification, you should still:
 
-- Close channels/streams ngay khi xong thao tác.
-- Dùng try-with-resources cho từng loại có AutoCloseable.
-- Không giữ open stream giữa các request ngoài scope.
-- Có chính sách xử lý exception khi close.
-- Chỉ close FileSystem sau khi resource con và worker hoàn tất.
+- Close channels/streams immediately when finished with them.
+- Use try-with-resources for each `AutoCloseable` resource.
+- Never keep streams open across requests outside their scope.
+- Have a policy for handling close exceptions.
+- Close the `FileSystem` only after child resources and workers finish.
 
-Điều này làm ownership và thứ tự hoạt động rõ ràng, giảm rủi ro flush/cleanup muộn hoặc phụ thuộc cách provider xử lý đóng đồng thời.
+This makes ownership and execution order explicit, reducing risks of late flushing/cleanup or depending on how providers handle concurrent closing.
 
-## 14. FileSystem.close() và tính hoàn tất của ZIP archive
+## 14. `FileSystem.close()` and Finalization of a ZIP Archive
 
-ZIP provider của JDK cho phép chỉnh sửa entry như một filesystem. Khi FileSystem đóng, provider cần hoàn thành công việc đóng và các thay đổi ở archive theo triển khai. Đó là lý do thực hành tốt là **đóng xong rồi mới xem archive như một ZIP đã được xuất bản**.
+The JDK's ZIP provider lets you edit entries like a filesystem. When the `FileSystem` closes, the provider must finalize close work and archive changes per its implementation. That is why best practice is to **close first before treating the archive as a published ZIP**.
 
-### 14.1. Không coi close là commit transaction chung
+### 14.1. Do Not Treat `close` as a Universal Transactional Commit
 
-Dù ZIP provider thường ghi ra archive ở giai đoạn đóng, `FileSystem.close` **không phải API commit transaction được chuẩn hóa** cho mọi FileSystem. Đừng suy:
+Even though the ZIP provider typically writes to the archive during the close phase, `FileSystem.close` **is not a standardized transactional commit API** across all `FileSystem`s. Do not assume:
 
-- Một ZIP write + close có tính nguyên tử giữa mọi entry.
-- Mất điện ngay sau close luôn cho archive hợp lệ/durable ở mọi tầng lưu trữ.
-- Close của ZIP luôn có thể rollback mọi thay đổi nếu một entry ghi lỗi.
-- Người đọc khác sẽ thấy “nửa ZIP trước/nửa ZIP sau” theo một mô hình nhất quán duy nhất.
-- `FileSystem.close` cung cấp fsync cho file ZIP và parent directory trên mọi OS.
+- A ZIP write + close is atomic across all entries.
+- A power loss right after `close` always leaves a valid/durable archive at every storage layer.
+- Closing a ZIP always rolls back all changes if writing one entry fails.
+- Other readers see an "all-before or all-after" consistent snapshot.
+- `FileSystem.close` performs `fsync` on the ZIP file and parent directory on every OS.
 
-Khi cần phát hành archive nhạy cảm về toàn vẹn, hãy tạo ở một **file tạm trong thư mục/volume phù hợp**, đóng và kiểm tra/archive checksum, sau đó publish bằng `Files.move(..., ATOMIC_MOVE)` **nếu provider hỗ trợ**, với fallback được thiết kế rõ và chính sách durability riêng.
+When publishing integrity-sensitive archives, write to a **temporary file in an appropriate directory/volume**, close and verify the archive/checksum, and then publish via `Files.move(..., ATOMIC_MOVE)` **if supported by the provider**, with an explicit fallback and durability policy.
 
-### 14.2. Tránh xóa/ghi đè archive khi mount còn mở
+### 14.2. Avoid Deleting/Overwriting an Archive While Mounted
 
-Nếu một process đang mount archive và process khác thay thế ZIP file trên disk, kết quả có thể khác tùy OS/provider (lỗi handle, file bị thay, dữ liệu cũ/mới). Không xây hệ thống “vừa mount read-write vừa thay thế archive từ ngoài” mà không có lock/ownership.
+If one process mounts an archive while another process replaces the ZIP file on disk, outcomes vary by OS/provider (handle errors, swapped file, stale/new data). Never build a system that "mounts read-write while replacing the archive externally" without locks/ownership.
 
-**Thực hành hợp lý:** finish mọi entry I/O, close ZIP FS, kiểm tra thành phẩm, rồi cho bước publish/backup/đọc từ đối tượng archive mới.
+**Sensible practice:** finish all entry I/O, close the ZIP FS, verify the artifact, and then proceed to publishing/backing up/reading the new archive.
 
-### 14.3. close có thể thất bại
+### 14.3. `close` Can Fail
 
 ```java
 try (FileSystem zip = FileSystems.newFileSystem(uri, env)) {
-    // Ghi các entry bên trong ZIP.
+    // Write entries inside the ZIP.
 }
 ```
 
-Try-with-resources có thể ném IOException **khi close** dù thân khối không báo lỗi. Caller cần bắt/truyền lỗi này. Nếu nghiệp vụ cần ghi nhận thành công, chỉ đánh dấu thành công khi **toàn bộ scope (bao gồm close) đã hoàn tất** và các bước kiểm tra tính toàn vẹn cần thiết đều pass.
+Try-with-resources can throw `IOException` **on `close`** even if the block body threw no error. Callers must catch/propagate this error. If business logic records completion, mark success only after **the entire scope (including `close`) has finished** and required integrity checks pass.
 
-## 15. Exceptions cần nhận diện đúng
+## 15. Exceptions to Recognize Accurately
 
-| Tình huống | Exception thường gặp | Cách xử lý đúng |
+| Situation | Common Exception | Proper Handling |
 | --- | --- | --- |
-| I/O vào Path thuộc FileSystem đã đóng | `ClosedFileSystemException` | Kiểm tra lifetime/owner, mở lại và tạo Path mới |
-| Đóng default FileSystem | `UnsupportedOperationException` | Không gọi close; default là shared resource |
-| Mount cùng URI khi instance đã có | `FileSystemAlreadyExistsException` | Dùng owner/lease; không đóng instance của bên khác |
-| Tra cứu URI chưa có mount | `FileSystemNotFoundException` | Tạo/mount theo chính sách hoặc thông báo không có |
-| Scheme/provider không cài đặt (ví dụ thiếu jdk.zipfs) | `ProviderNotFoundException` | Kiểm tra runtime modules/providers, có fallback rõ |
-| ZIP archive không tồn tại và `create` không bật | `NoSuchFileException`/`IOException` | Xác minh Path và chủ đích create/open |
-| ZIP archive tồn tại nhưng không hợp lệ | `IOException`, ví dụ lỗi định dạng ZIP | Không đổi thành “file không tồn tại” |
-| Mở ZIP chỉ đọc rồi cố ghi | `ReadOnlyFileSystemException` hoặc I/O tương ứng | Tôn trọng read-only provider/file store |
-| Close khi chưa flush/xong hoặc storage lỗi | `IOException` | Không đánh dấu công việc thành công |
-| Thao tác provider khác/không hỗ trợ | `UnsupportedOperationException` / `IOException` | Kiểm tra capability đúng provider |
-| Dùng `Files.walk` rồi không close Stream | Có thể giữ tài nguyên tới khi FS close | Dùng TWR cho Stream riêng |
-| Thread khác đóng FS lúc đang đọc | `ClosedFileSystemException`, I/O hoặc blocking tùy provider | Quản lý ownership và synchronization |
-| Delete archive đang mount | `AccessDeniedException` hoặc I/O khác trên một số OS | Close resource trước khi cleanup |
+| I/O on a `Path` from a closed `FileSystem` | `ClosedFileSystemException` | Check lifetime/owner; reopen and create a fresh `Path` |
+| Closing the default `FileSystem` | `UnsupportedOperationException` | Do not call `close`; default is a shared resource |
+| Mounting a URI when an instance already exists | `FileSystemAlreadyExistsException` | Use owner/lease; do not close someone else's instance |
+| Looking up a URI with no active mount | `FileSystemNotFoundException` | Create/mount per policy or report absence |
+| Scheme/provider not installed (e.g., missing `jdk.zipfs`) | `ProviderNotFoundException` | Verify runtime modules/providers; provide explicit fallback |
+| ZIP archive missing and `create` disabled | `NoSuchFileException`/`IOException` | Verify `Path` and create/open intent |
+| ZIP archive exists but is invalid | `IOException`, e.g., ZIP format error | Do not turn into "file does not exist" |
+| Opening a read-only ZIP and trying to write | `ReadOnlyFileSystemException` or matching I/O error | Respect read-only provider/file store |
+| `close` fails before flush completes or storage errors | `IOException` | Do not mark job successful |
+| Cross-provider or unsupported operation | `UnsupportedOperationException` / `IOException` | Check capabilities of the actual provider |
+| Using `Files.walk` without closing `Stream` | Can hold resources until FS closes | Use separate TWR for the `Stream` |
+| Another thread closes FS mid-read | `ClosedFileSystemException`, I/O error, or blocking per provider | Manage ownership and synchronization |
+| Deleting an archive while mounted | `AccessDeniedException` or other I/O error on some OSes | Close resources before cleanup |
 
-Một số ngoại lệ kể trên là **unchecked**, số khác là `IOException`. Không bắt mọi `Exception` rồi trả `null` hoặc `false`: sẽ làm biến mất thông tin rằng lỗi thật nằm ở ownership/lifetime.
+Some of the exceptions above are **unchecked**, while others are `IOException`. Never catch all `Exception`s and return `null` or `false`: doing so hides the fact that the true bug is ownership/lifetime.
 
-### 15.1. IOException trong close và suppressed exceptions
+### 15.1. `IOException` During `close` and Suppressed Exceptions
 
-Try-with-resources xử lý đúng trường hợp cả thân khối và close đều phát sinh exception. Nếu thân khối đã ném lỗi chính, lỗi khi đóng thường nằm trong `Throwable.getSuppressed()`. Khi chẩn đoán lỗi ZIP corruption hoặc storage failure, đừng chỉ log exception chính và bỏ suppressed errors.
+Try-with-resources handles the case where both the block body and `close` throw exceptions. If the body already threw the primary error, the `close` error is attached under `Throwable.getSuppressed()`. When diagnosing ZIP corruption or storage failures, do not log only the primary exception and ignore suppressed errors.
 
-### 15.2. close() lần hai có phải “safe” để retry thao tác không?
+### 15.2. Is a Second `close()` "Safe" for Retrying Operations?
 
-Hợp đồng nói gọi close lần nữa trên FileSystem **đã đóng** không có hiệu ứng. Nhưng điều này **không** cho phép:
+The contract states calling `close` again on an **already-closed** `FileSystem` has no effect. However, this **does not** permit:
 
-- Tái sử dụng Path cũ sau close lần hai.
-- Coi việc close lỗi giữa chừng là đã commit thành công.
-- Gọi close nhiều lần thay cho kiểm soát ownership.
-- Giữ FileSystem dùng chung mà yêu cầu mỗi component tự close khi rảnh.
+- Reusing old `Path`s after a second `close`.
+- Treating a failed mid-way `close` as a successful commit.
+- Calling `close` repeatedly instead of managing ownership.
+- Sharing a `FileSystem` and letting every component close it whenever convenient.
 
-TWR là mặc định tốt để close đúng một lần tại scope owner.
+TWR is a good default to ensure closing happens exactly once at the owner's scope.
 
-## 16. Concurrency: close và open streams ở nhiều thread
+## 16. Concurrency: Closing and Open Streams Across Multiple Threads
 
-FileSystem được thiết kế **thread-safe cho các thao tác chung**, nhưng Javadoc không chuẩn hóa chi tiết đóng bất đồng bộ. Khi một thread gọi `close()` trong khi thread khác đang dùng Path của FileSystem đó, provider có thể block chờ hoặc gây những lỗi I/O/lifecycle phù hợp.
+`FileSystem` is designed to be **thread-safe for general operations**, yet the Javadoc does not standardize asynchronous closing details. When one thread calls `close()` while another uses a `Path` of that `FileSystem`, the provider may block/wait or throw appropriate I/O/lifecycle errors.
 
 ```text
 Thread A (owner)                     Thread B (consumer)
     open ZIP FS
     share Path ----------------------> Files.newInputStream(entry)
-    ...                                đọc dữ liệu
-    close ZIP FS  -------------------> resource có thể bị đóng/đọc thất bại
+    ...                                reading data
+    close ZIP FS  -------------------> resource may close / read fails
 ```
 
-Không giải quyết bằng:
+Do not try to solve this with:
 
 ```java
 if (zipFs.isOpen()) {
-    Files.readString(entry); // Có thể bị close ngay sau isOpen().
+    Files.readString(entry); // Could be closed right after isOpen().
 }
 ```
 
-Đây là snippet minh họa **race**. Cần bảo đảm **lifetime** qua synchronization, ref-count/leases hoặc kiến trúc chỉ một owner. Nếu xử lý bất đồng bộ, định nghĩa deadline shutdown và cách hủy tác vụ đang chạy.
+This snippet illustrates a **race**. You must guarantee **lifetime** through synchronization, ref-counting/leases, or a single-owner architecture. For asynchronous workflows, define a shutdown deadline and how active tasks are cancelled.
 
-### 16.1. Một cách chia ownership hợp lý
+### 16.1. A Reasonable Way to Structure Ownership
 
-Trong server có nhiều request, thay vì tạo và đóng ZIP mount ở mọi handler ngẫu nhiên:
+In a multi-request server, instead of opening and closing ZIP mounts in random handlers:
 
-- Một `ArchiveSession` hoặc `ArchiveManager` chịu trách nhiệm mount và close.
-- Consumer nhận session lease hoặc callback được thực thi trong phạm vi lease.
-- Session chỉ close khi không còn consumer active, theo một cơ chế đồng bộ.
-- Lỗi mount/close được report, không bị ẩn bởi API `getFileSystem`.
-- Nếu mỗi request độc lập và archive nhỏ, có thể **mount/close riêng** với lock/coordination phù hợp, tránh shared mutable ZIP và duplicate URI collisions.
+- An `ArchiveSession` or `ArchiveManager` owns mounting and closing.
+- Consumers acquire a session lease or execute a callback within the lease scope.
+- The session closes only when no active consumers remain, under synchronization.
+- Mount/close errors are reported, never hidden behind `getFileSystem`.
+- If each request is independent and the archive is small, you can **mount/close per request** with proper locking/coordination, avoiding shared mutable ZIPs and duplicate-URI collisions.
 
-Đây là thiết kế gợi ý ở tầng ứng dụng; Java NIO.2 **không tự cung cấp ref-count manager chung cho mọi provider**.
+This is an application-layer design suggestion; Java NIO.2 **does not supply a generic ref-count manager for all providers**.
 
-### 16.2. Không giữ Path trong task chạy sau khi scope đóng
+### 16.2. Do Not Keep a `Path` in a Task Running After the Scope Closes
 
 ```java
 try (FileSystem zip = FileSystems.newFileSystem(uri, Map.of())) {
     Path entry = zip.getPath("/docs/readme.txt");
     executor.submit(() -> Files.readString(entry));
-} // ZIP có thể đóng trước khi task được scheduler chạy.
+} // The ZIP may close before the scheduler runs the task.
 ```
 
-Đây là **anti-pattern minh họa**, với `ExecutorService executor`, `URI uri` và các imports/exception handling phù hợp. Nó chứa race: task có thể thực thi sau TWR và gặp ClosedFileSystemException. Cách xử lý là **chờ Future hoàn tất trước close**, hoặc giữ session lease còn hiệu lực trong suốt task.
+This is an **illustrative anti-pattern**, assuming `ExecutorService executor`, `URI uri`, and proper imports/exception handling. It contains a race: the task can execute after TWR exits and hit `ClosedFileSystemException`. Fix it by **awaiting the `Future` before closing**, or keeping a session lease valid for the task's entire run.
 
-## 17. Cross-provider Paths và copy giữa default FS và ZIP FS
+## 17. Cross-Provider `Path`s and Copying Between Default FS and ZIP FS
 
-Một Path từ ZIP và một Path từ default FileSystem có thể được dùng với `Files.copy`:
+A `Path` from a ZIP and a `Path` from the default `FileSystem` can be used with `Files.copy`:
 
 ```java
 Path localFile = Path.of("data", "source.txt");
@@ -799,231 +799,231 @@ try (FileSystem zip = FileSystems.newFileSystem(uri, Map.of())) {
 }
 ```
 
-Đây là snippet trong phương thức, `localFile` và ZIP archive tồn tại, `uri` hợp lệ; cần imports FileSystem/FileSystems/Files/Path/Map và xử lý IOException. Việc copy giữa providers được hỗ trợ theo các hợp đồng của Files, nhưng khả năng preserve attributes/atomicity tùy provider.
+This is a snippet inside a method where `localFile` and the ZIP archive exist and `uri` is valid; import `FileSystem`/`FileSystems`/`Files`/`Path`/`Map` and handle `IOException`. Cross-provider copying is supported per `Files` contracts, though attribute preservation and atomicity depend on the providers.
 
-**Quan trọng:** Nếu muốn sử dụng `zipEntry` sau khi đã đóng zip, code phải **mở lại ZIP và lấy Path mới**. Ngược lại, `localFile` vẫn thuộc default FS, không bị ảnh hưởng bởi việc ZIP FileSystem đóng.
+**Important:** To use `zipEntry` after `zip` closes, code must **reopen the ZIP and obtain a fresh `Path`**. By contrast, `localFile` belongs to the default FS and is unaffected by closing the ZIP `FileSystem`.
 
-### 17.1. Đừng so sánh Path chỉ bằng chuỗi
+### 17.1. Do Not Compare `Path`s by String Alone
 
-`zipEntry.toString()` có thể trả `"/assets/source.txt"`, còn `Path.of("/assets/source.txt")` là file local trên Linux/Unix hoặc cú pháp tương ứng trên Windows. Hai Path trông giống nhau nhưng thuộc **hai providers khác nhau**.
+`zipEntry.toString()` may return `"/assets/source.txt"`, while `Path.of("/assets/source.txt")` is a local file on Linux/Unix or follows Windows syntax. Two `Path`s look identical yet belong to **two different providers**.
 
-Không dùng một map key chỉ là `path.toString()` để định danh resource đa FileSystem nếu có thể có tên trùng. Dùng key gồm **archive URI + entry path**, phiên bản/checksum nếu cần.
+Do not use a map key consisting only of `path.toString()` to identify resources across multiple `FileSystem`s if names can collide. Use a composite key containing **archive URI + entry path**, plus version/checksum if needed.
 
-### 17.2. Khi extraction cần security review
+### 17.2. When Extraction Requires Security Review
 
-Nếu chương trình đọc tên entry từ ZIP không tin cậy rồi copy ra default filesystem, phải kiểm tra:
+If a program reads entry names from an untrusted ZIP and copies them out to the default filesystem, check:
 
-- Entry có đường dẫn tuyệt đối hay chứa các đoạn `..` không?
-- Đích sau resolve/normalize có nằm trong root cho phép không?
-- Các directory cha của đích có thể là symbolic link không?
-- Có race từ tiến trình khác thay entry sau kiểm tra không?
-- Có giới hạn tổng bytes, số file, độ sâu và tỷ lệ nén để tránh zip bomb không?
-- Có kiểm tra quyền/overwrite policy và không ghi vào đường dẫn nhạy cảm?
+- Could the entry have an absolute path or `..` segments?
+- Does the resolved/normalized target stay inside the permitted root?
+- Could parent directories of the target be symbolic links?
+- Could another process race to swap entries after the check?
+- Are total bytes, file count, depth, and compression ratio capped to prevent zip bombs?
+- Are permissions/overwrite policies enforced and sensitive paths protected?
 
-Đừng tin rằng `Path.normalize()` hoặc một lần `startsWith(root)` giải quyết mọi rủi ro symlink/traversal. Lưu ý provider `jdk.zipfs` hiện hành **không hỗ trợ mở ZIP sẵn có có những entry chứa thành phần tên `.` hoặc `..`**, nhưng điều đó không thay thế việc validate các bước export/copy của ứng dụng và các provider khác.
+Do not assume `Path.normalize()` or a single `startsWith(root)` solves all symlink/traversal risks. Note that the current `jdk.zipfs` provider **does not support opening existing ZIPs whose entry names contain `.` or `..` components**, yet that does not replace validating your application's own export/copy logic or other providers.
 
-## 18. ZIP FileSystem không phải ZipFile/ZipInputStream
+## 18. ZIP `FileSystem` Is Not `ZipFile`/`ZipInputStream`
 
-NIO có nhiều API để làm việc với ZIP:
+NIO/Java offers multiple APIs for working with ZIPs:
 
-| API | Mô hình sử dụng | Vòng đời |
+| API | Usage Model | Lifecycle |
 | --- | --- | --- |
-| `FileSystems.newFileSystem(jarUri, env)` | Mount ZIP/JAR thành cây `Path` và dùng `Files` | **Đóng FileSystem** |
-| `ZipFile` | Mở ZIP và truy cập entries theo API `java.util.zip` | **Đóng ZipFile** |
-| `ZipInputStream` | Đọc tuần tự các entry trên một InputStream | **Đóng Stream** |
-| `ZipOutputStream` | Ghi ZIP entries tuần tự ra OutputStream | **Finish/close Stream** |
+| `FileSystems.newFileSystem(jarUri, env)` | Mount ZIP/JAR as a `Path` tree and use `Files` | **Close `FileSystem`** |
+| `ZipFile` | Open ZIP and access entries via `java.util.zip` APIs | **Close `ZipFile`** |
+| `ZipInputStream` | Read entries sequentially from an `InputStream` | **Close `Stream`** |
+| `ZipOutputStream` | Write ZIP entries sequentially to an `OutputStream` | **Finish/close `Stream`** |
 
-Bài này tập trung vào **FileSystem và Path**, vì đó là nguồn `ClosedFileSystemException` nếu ownership sai. Không áp nguyên xi mô hình `ZipFile.getEntry`/`ZipInputStream.getNextEntry` cho ZIP Path từ `jdk.zipfs`.
+This lesson focuses on **`FileSystem` and `Path`**, as that is where `ClosedFileSystemException` arises when ownership is mishandled. Do not apply `ZipFile.getEntry`/`ZipInputStream.getNextEntry` mental models verbatim to ZIP `Path`s from `jdk.zipfs`.
 
-### 18.1. Khi nào dùng ZIP FileSystem?
+### 18.1. When to Use ZIP `FileSystem`?
 
-Phù hợp khi:
+Appropriate when:
 
-- Cần thao tác entry bằng các API `Files` và `Path` đồng nhất.
-- Cần tạo/sửa nhiều entry trong một archive theo scope được kiểm soát.
-- Code hiện tại đã dùng các utilities NIO cho việc tạo directory, copy file, đọc metadata.
+- You want to manipulate entries uniformly via `Files` and `Path` APIs.
+- You need to create/modify multiple entries in an archive within a controlled scope.
+- Existing code already uses NIO utilities for directory creation, file copying, and metadata reading.
 
-Khi chỉ cần stream đọc/ghi ZIP tuần tự, `ZipInputStream`/`ZipOutputStream` có thể đơn giản hơn. **Dù chọn API nào, resource owner vẫn phải close đúng cách** và kiểm tra lỗi đóng/flush theo nhu cầu dữ liệu.
+When you only need sequential streaming ZIP reads/writes, `ZipInputStream`/`ZipOutputStream` can be simpler. **Whichever API you choose, the resource owner must still close properly** and inspect close/flush errors according to data needs.
 
-## 19. Mất tính hợp lệ khác với mất dữ liệu
+## 19. Invalidity Is Different from Data Loss
 
-Một số tình huống cần phân biệt:
+Distinguish several situations:
 
-### 19.1. Path cũ không sử dụng được nhưng archive vẫn còn
+### 19.1. The Old `Path` Is Unusable, Yet the Archive Still Exists
 
-Sau `zip.close()`:
+After `zip.close()`:
 
 ```java
 boolean closed = !zip.isOpen();
 boolean archiveStillExists = Files.isRegularFile(archivePath);
 ```
 
-Đây là snippet với `zip` đã đóng và `Path archivePath` thuộc default filesystem. Nếu close và ghi archive thành công, `archiveStillExists` có thể true. Điều đó không có nghĩa `oldEntry` còn dùng được: file ZIP trên disk và FileSystem mount là **hai lớp khác nhau**.
+This is a snippet with a closed `zip` and `Path archivePath` on the default filesystem. If closing and archive writing succeeded, `archiveStillExists` can be `true`. That does not mean `oldEntry` is still usable: the ZIP file on disk and the mounted `FileSystem` are **two separate layers**.
 
-### 19.2. Path vẫn là object nhưng không có dữ liệu cached
+### 19.2. `Path` Remains an Object, Yet Holds No Cached Data
 
-Object Path không giữ bản sao nội dung file. Đừng hy vọng `oldEntry.toString()` hay `oldEntry.getFileName()` có thể phục hồi nội dung. Cần mở lại filesystem, xác minh archive và đọc lại bằng một **Path thuộc instance mới**.
+A `Path` object does not store a copy of the file's contents. Do not expect `oldEntry.toString()` or `oldEntry.getFileName()` to recover contents. You must reopen the filesystem, verify the archive, and read again using a **`Path` from the new instance**.
 
-### 19.3. Archive có thể thay đổi sau khi đóng
+### 19.3. The Archive Can Change After Closing
 
-Nếu một process khác thay thế file ZIP giữa hai lượt mount, một entry có cùng tên có thể chứa dữ liệu khác. Nếu bạn cần đọc đúng version, nên gắn checksum/hash, version identifier, hoặc dùng snapshot immutable. **Mở lại cùng URI không mặc định mang nghĩa mở lại cùng phiên bản dữ liệu**.
+If another process replaces the ZIP file between two mounts, an entry with the same name may contain different data. If you must read a specific version, attach a checksum/hash, version identifier, or use immutable snapshots. **Reopening the same URI does not imply reopening the same data version.**
 
-### 19.4. Không phải tất cả providers đều cho reopen
+### 19.4. Not All Providers Allow Reopening
 
-Đặc tả `FileSystems.newFileSystem(URI,...)` nói khả năng tạo lại FileSystem cùng URI sau khi instance cũ đóng là **provider-dependent**. `jdk.zipfs` hiện hành cho phép theo ví dụ, nhưng không áp dụng như cam kết phổ quát cho custom/remote/virtual provider.
+The `FileSystems.newFileSystem(URI,...)` specification states that whether a `FileSystem` can be recreated for the same URI after the old instance closes is **provider-dependent**. Current `jdk.zipfs` allows it as shown in the demo, yet do not treat this as a universal guarantee for custom/remote/virtual providers.
 
-## 20. Các lỗi thường gặp và cách sửa
+## 20. Common Mistakes and Fixes
 
-**Lỗi 1 — Return ZIP Path từ try-with-resources.** Path cũ bị gắn với closed filesystem. Trả dữ liệu hoặc đối tượng session có ownership.
+**Mistake 1 — Returning a ZIP `Path` from `try-with-resources`.** The old `Path` is bound to a closed filesystem. Return data or an ownership-bearing session object instead.
 
-**Lỗi 2 — Cache `Path` qua nhiều lượt mount.** Không. Cache archive URI + entry name, rồi lấy Path mới khi mount lại.
+**Mistake 2 — Caching `Path`s across multiple mount cycles.** Do not. Cache the archive URI + entry name, then obtain a fresh `Path` upon remounting.
 
-**Lỗi 3 — Gọi `FileSystems.getDefault().close()`.** Default filesystem không thể đóng; không làm vậy.
+**Mistake 3 — Calling `FileSystems.getDefault().close()`.** The default filesystem cannot be closed; never do this.
 
-**Lỗi 4 — Đóng FileSystem được mượn từ `getFileSystem(uri)`.** Có thể làm hỏng những consumer khác. Xác lập owner.
+**Mistake 4 — Closing a `FileSystem` borrowed via `getFileSystem(uri)`.** This can break other consumers. Establish ownership.
 
-**Lỗi 5 — Coi `isOpen()` đủ chống concurrent close.** Có TOCTOU race; cần giữ lease/lifecycle đồng bộ.
+**Mistake 5 — Treating `isOpen()` as sufficient against concurrent close.** That suffers from a TOCTOU race; synchronize lease/lifetime instead.
 
-**Lỗi 6 — Coi `Files.exists(stale) == false` là file trong ZIP bị xóa.** Có thể không xác định được trạng thái. Phân biệt closed filesystem với missing entry.
+**Mistake 6 — Treating `Files.exists(stale) == false` as proof the ZIP entry was deleted.** Existence may simply be indeterminable. Distinguish closed filesystems from missing entries.
 
-**Lỗi 7 — Tạo Path ZIP bằng `Path.of("/docs/readme.txt")`.** Đây là Path default provider, không phải ZIP. Dùng `zipFs.getPath(...)`.
+**Mistake 7 — Creating a ZIP `Path` with `Path.of("/docs/readme.txt")`.** That creates a default-provider `Path`, not a ZIP `Path`. Use `zipFs.getPath(...)`.
 
-**Lỗi 8 — Dùng `newFileSystem(uri)` trùng khi mount đã mở rồi xử lý bằng cách close người khác.** Có thể gây duplicate mount error hoặc đóng nhầm ownership.
+**Mistake 8 — Calling `newFileSystem(uri)` redundantly when mounted and "fixing" it by closing someone else's instance.** Causes duplicate-mount errors or breaks someone else's ownership.
 
-**Lỗi 9 — Mở lại ZIP và tiếp tục dùng old Path.** Mở lại tạo FileSystem mới; phải lấy fresh Path.
+**Mistake 9 — Reopening the ZIP and continuing to use the old `Path`.** Reopening creates a new `FileSystem`; obtain a fresh `Path`.
 
-**Lỗi 10 — Quên close ZIP FileSystem.** Có thể giữ handles và làm quá trình hoàn tất archive không đúng lúc.
+**Mistake 10 — Forgetting to close the ZIP `FileSystem`.** Can leak handles and prevent timely archive finalization.
 
-**Lỗi 11 — Nghĩ rời thân try là chắc archive đã commit thành công.** Close có thể ném IOException. Thành công phải bao gồm kết quả close.
+**Mistake 11 — Thinking leaving the `try` body guarantees the archive committed cleanly.** `close` can throw `IOException`. Success must include the `close` outcome.
 
-**Lỗi 12 — Dùng `Files.walk` nhưng không đóng Stream.** Cần try-with-resources cho resource con.
+**Mistake 12 — Using `Files.walk` without closing the `Stream`.** Use try-with-resources for child resources too.
 
-**Lỗi 13 — Đóng ZIP trong khi worker khác còn đọc.** Rủi ro I/O exception/blocking tùy provider; đồng bộ lifetime.
+**Mistake 13 — Closing the ZIP while another worker is still reading.** Risks I/O exceptions or blocking depending on the provider; synchronize lifetimes.
 
-**Lỗi 14 — Trả Stream<Path> từ hàm đã đóng ZIP FS.** Stream có thể được tiêu thụ sau đó; phải giữ mount sống hoặc collect data.
+**Mistake 14 — Returning `Stream<Path>` from a function that closes the ZIP FS.** The stream may be consumed later; keep the mount alive or collect data.
 
-**Lỗi 15 — Tạo file ZIP rỗng có sẵn rồi dùng `create=true` và nghĩ đó là ZIP hợp lệ.** Để ZIP provider tạo một archive **chưa tồn tại**.
+**Mistake 15 — Pre-creating an empty ZIP file, passing `create=true`, and expecting a valid ZIP.** Let the ZIP provider create a **non-existent** archive.
 
-**Lỗi 16 — Suy `newFileSystem(Path)` có thể lấy lại qua `getFileSystem(URI)` như URI-based mount.** Hai factory không có cùng hợp đồng registry.
+**Mistake 16 — Assuming `newFileSystem(Path)` can be retrieved via `getFileSystem(URI)` like a URI-based mount.** The two factories do not share the same registry contract.
 
-**Lỗi 17 — Chỉ test default filesystem mà bỏ kiểm tra module `jdk.zipfs`.** Runtime tùy biến có thể thiếu module này.
+**Mistake 17 — Testing only the default filesystem and skipping checks for the `jdk.zipfs` module.** Custom runtimes can omit this module.
 
-**Lỗi 18 — Coi `FileSystem.close` là durability transaction cho mọi provider.** Không có hợp đồng chung như vậy.
+**Mistake 18 — Treating `FileSystem.close` as a durability transaction for every provider.** No such universal contract exists.
 
-**Lỗi 19 — Dùng chỉ path text làm khóa cache giữa ZIP/local providers.** Có thể đụng tên và đọc sai filesystem.
+**Mistake 19 — Using only path text as a cache key across ZIP/local providers.** Names can collide and target the wrong filesystem.
 
-**Lỗi 20 — Bắt mọi IOException/RuntimeException rồi trả “không có file”.** Che lỗi close/lifetime, xung đột mount và permission.
+**Mistake 20 — Catching every `IOException`/`RuntimeException` and returning "file not found."** Masks close/lifetime bugs, mount conflicts, and permission errors.
 
-**Lỗi 21 — Dùng relative entry path mà không xác định root ZIP.** `zip.getPath("docs/readme.txt")` có cú pháp tương đối; `zip.getPath("/docs/readme.txt")` rõ ràng hơn khi bạn cần vị trí tuyệt đối trong archive.
+**Mistake 21 — Using relative entry paths without clarity on the ZIP root.** `zip.getPath("docs/readme.txt")` is relative syntax; `zip.getPath("/docs/readme.txt")` is clearer when targeting an absolute location in the archive.
 
-**Lỗi 22 — Xóa file archive khi mount còn mở.** Có thể gặp permission/locking issues; đóng trước khi cleanup.
+**Mistake 22 — Deleting the archive file while a mount is still open.** Can cause permission/locking errors; close before cleanup.
 
-**Lỗi 23 — Không tính đến việc archive thay đổi giữa hai lượt mở.** URI giống nhau không chứng minh content/version giống nhau.
+**Mistake 23 — Ignoring archive changes between mounts.** The same URI does not prove identical content/version.
 
-**Lỗi 24 — Lấy Filesystem do provider khác cấp rồi áp assumption của ZIP.** ZIP-specific properties/URI semantics không nhất thiết đúng cho custom provider.
+**Mistake 24 — Taking a `FileSystem` from another provider and applying ZIP assumptions.** ZIP-specific properties/URI semantics do not necessarily hold for custom providers.
 
-## 21. Checklist code review cho FileSystem và ZIP lifecycle
+## 21. Code Review Checklist for `FileSystem` and ZIP Lifecycle
 
-- [ ] Đã xác định FileSystem nào thuộc **default** và FileSystem nào do ứng dụng **tạo/mount**?
-- [ ] Có phân biệt **người tạo resource (owner)** với **người dùng mượn (borrower)**?
-- [ ] Mọi `FileSystems.newFileSystem(...)` có scope đóng rõ ràng, ưu tiên `try-with-resources`?
-- [ ] Có tránh gọi `close()` trên `FileSystems.getDefault()`?
-- [ ] Có tránh close một FileSystem lấy từ `FileSystems.getFileSystem(uri)` nếu không sở hữu?
-- [ ] Mọi `Path` ZIP được tạo bằng `zipFs.getPath(...)` thuộc đúng instance?
-- [ ] Không trả ZIP Path/Stream/channel từ hàm đã đóng ZIP FileSystem?
-- [ ] Không giữ ZIP Path cũ trong cache/queue sau khi mount đóng?
-- [ ] Nếu mở lại ZIP, code lấy **fresh Path** từ instance mới?
-- [ ] Có phân biệt `ClosedFileSystemException` với `NoSuchFileException`?
-- [ ] Có xử lý `FileSystemAlreadyExistsException` khi URI đang mount?
-- [ ] Có xử lý `FileSystemNotFoundException` khi lookup không có mount?
-- [ ] Có kiểm tra runtime có module/provider `jdk.zipfs` khi cần?
-- [ ] Khi dùng `create=true`, archive Path có chưa tồn tại đúng mục đích?
-- [ ] Khi ZIP đã tồn tại, không vô tình overwrite bằng policy tạo archive mới?
-- [ ] Có close `InputStream/OutputStream/Channel/DirectoryStream/Files.walk Stream` trước khi close ZIP?
-- [ ] Có xử lý IOException khi `close()`, kể cả suppressed exceptions?
-- [ ] Có chỉ ghi nhận thành công sau khi close đã hoàn tất không lỗi?
-- [ ] Có thể có **thread khác close** trong lúc đang dùng Path không, và đã đồng bộ lifecycle?
-- [ ] Nếu nhiều request dùng cùng archive, có owner/lease hoặc mount manager?
-- [ ] Nếu access giữa ZIP và local filesystem, code giữ đúng provider identity?
-- [ ] Khi copy/xuất ZIP, có chính sách metadata/atomicity/durability và kiểm tra kết quả?
-- [ ] Nếu archive nhận từ người dùng, có giới hạn size, path traversal và zip bomb không?
-- [ ] Khi FileSystem đóng, có đảm bảo resources ngoài scope (workers/tasks) không còn sử dụng?
-- [ ] Test có kiểm tra `isOpen()`, stale Path I/O, reopen và fresh Path?
-- [ ] Có test ZIP provider/runtime thực tế trên Windows/Linux/môi trường deploy?
-- [ ] Có dọn các file tạm **sau khi** đóng các mount và stream liên quan?
-- [ ] Nếu dữ liệu phải đúng version, có checksum/version thay vì giả định URI không thay đổi?
+- [ ] Have you identified which `FileSystem` is the **default** and which are **created/mounted** by the application?
+- [ ] Have you separated the **resource creator (owner)** from **borrowers**?
+- [ ] Does every `FileSystems.newFileSystem(...)` have an explicit closing scope, preferring `try-with-resources`?
+- [ ] Do you avoid calling `close()` on `FileSystems.getDefault()`?
+- [ ] Do you avoid closing a `FileSystem` fetched from `FileSystems.getFileSystem(uri)` if you do not own it?
+- [ ] Are all ZIP `Path`s created via `zipFs.getPath(...)` from the proper instance?
+- [ ] Do you avoid returning a ZIP `Path`/`Stream`/channel from a method that already closed the ZIP `FileSystem`?
+- [ ] Do you avoid holding old ZIP `Path`s in caches/queues after the mount closes?
+- [ ] When reopening a ZIP, does code obtain a **fresh `Path`** from the new instance?
+- [ ] Do you distinguish `ClosedFileSystemException` from `NoSuchFileException`?
+- [ ] Do you handle `FileSystemAlreadyExistsException` when a URI is already mounted?
+- [ ] Do you handle `FileSystemNotFoundException` when a lookup finds no mount?
+- [ ] Have you verified the runtime includes the `jdk.zipfs` module/provider when needed?
+- [ ] When using `create=true`, is the archive `Path` intentionally absent beforehand?
+- [ ] When a ZIP already exists, do you avoid accidentally overwriting it via a "create new archive" policy?
+- [ ] Do you close `InputStream/OutputStream/Channel/DirectoryStream/Files.walk Stream` before closing the ZIP?
+- [ ] Do you handle `IOException` on `close()`, including suppressed exceptions?
+- [ ] Do you record success only after `close` finishes with no error?
+- [ ] Could **another thread close** the FS during `Path` usage, and is lifecycle synchronized?
+- [ ] If multiple requests share an archive, is there an owner/lease or mount manager?
+- [ ] When crossing between ZIP and local filesystems, does code preserve provider identity?
+- [ ] When copying/exporting ZIPs, are metadata/atomicity/durability policies and result verification in place?
+- [ ] For user-supplied archives, are size limits, path traversal checks, and zip bomb defenses enforced?
+- [ ] When the `FileSystem` closes, are out-of-scope resources (workers/tasks) guaranteed finished?
+- [ ] Do tests verify `isOpen()`, stale `Path` I/O, reopening, and fresh `Path`s?
+- [ ] Do you test the actual ZIP provider/runtime on Windows/Linux/deployment targets?
+- [ ] Do you clean up temporary files **after** closing associated mounts and streams?
+- [ ] If exact versions matter, do you use checksums/versions instead of assuming a URI never changes?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1.** `FileSystem` là gì? — Là đối tượng do provider quản lý, tạo `Path` và cung cấp quyền truy cập một filesystem, có vòng đời mở/đóng.
+**1.** What is a `FileSystem`? — An object managed by a provider that creates `Path`s, exposes access to a file system, and has an open/close lifecycle.
 
-**2.** `Path` thuộc một `FileSystem` xác định không? — **Có**, truy cập qua `path.getFileSystem()`.
+**2.** Does a `Path` belong to a specific `FileSystem`? — **Yes**, accessed via `path.getFileSystem()`.
 
-**3.** ZIP FileSystem có phải API mới thay thế NIO.2 không? — **Không**, `jdk.zipfs` là provider hiện hành triển khai FileSystem để truy cập ZIP/JAR bằng NIO.2.
+**3.** Is ZIP `FileSystem` a new API replacing NIO.2? — **No**, `jdk.zipfs` is a current provider implementing `FileSystem` to access ZIP/JAR archives using NIO.2.
 
-**4.** `FileSystems.newFileSystem(jarUri, env)` trả gì? — Một FileSystem mới cho provider tương ứng, nếu URI, cấu hình và capability hợp lệ.
+**4.** What does `FileSystems.newFileSystem(jarUri, env)` return? — A new `FileSystem` for the corresponding provider, if URI, configuration, and capabilities are valid.
 
-**5.** `"create"="true"` trong ZIP provider nghĩa là gì? — Tạo ZIP/JAR nếu file archive chưa tồn tại, theo property của `jdk.zipfs`.
+**5.** What does `"create"="true"` mean in the ZIP provider? — Create the ZIP/JAR if the archive file does not yet exist, per the `jdk.zipfs` property.
 
-**6.** Vì sao không tạo một file ZIP rỗng trước rồi trông `create=true` sửa lại? — File đã tồn tại nhưng không phải ZIP hợp lệ có thể không được mount.
+**6.** Why shouldn't you create an empty ZIP file first and expect `create=true` to fix it? — An existing file that is not a valid ZIP may fail to mount.
 
-**7.** `FileSystem.close()` có thể ném checked exception không? — **Có**, `IOException`.
+**7.** Can `FileSystem.close()` throw a checked exception? — **Yes**, `IOException`.
 
-**8.** `FileSystem.close()` đóng các channels/streams liên quan không? — **Có** theo hợp đồng; vẫn nên đóng resource con đúng scope.
+**8.** Does `FileSystem.close()` close associated channels/streams? — **Yes** per contract; you should still close child resources in their own scope.
 
-**9.** Đóng ZIP có xóa file `lessons.zip` trên default filesystem không? — **Không** theo thao tác đóng mount.
+**9.** Does closing a ZIP delete `lessons.zip` on the default filesystem? — **No**, closing the mount does not delete it.
 
-**10.** Sau ZIP close, biến `Path oldEntry` có tự trở thành null? — **Không**, nhưng I/O qua nó không còn hợp lệ.
+**10.** After closing a ZIP, does `Path oldEntry` automatically become `null`? — **No**, yet I/O through it is no longer valid.
 
-**11.** Đọc stale ZIP Path thường gặp lỗi gì? — `ClosedFileSystemException`.
+**11.** Which error typically occurs when reading a stale ZIP `Path`? — `ClosedFileSystemException`.
 
-**12.** Mở lại ZIP có làm old Path hoạt động lại không? — **Không**, phải tạo Path mới trong FileSystem mới.
+**12.** Does reopening a ZIP reactivate an old `Path`? — **No**, you must create a fresh `Path` from the new `FileSystem`.
 
-**13.** `FileSystems.getDefault()` có được close không? — **Không**, default FileSystem luôn mở và close không được hỗ trợ.
+**13.** Can `FileSystems.getDefault()` be closed? — **No**, the default `FileSystem` is always open and closing is unsupported.
 
-**14.** `getFileSystem(uri)` tạo mount mới hay lấy mount đã có? — **Lấy tham chiếu hiện có**, không tự tạo mới.
+**14.** Does `getFileSystem(uri)` create a new mount or fetch an existing one? — **Fetches an existing reference**; it does not create a new one.
 
-**15.** Tại sao không tự close instance lấy từ getFileSystem? — Có thể đó là resource dùng chung của component khác.
+**15.** Why shouldn't you unilaterally close an instance fetched from `getFileSystem`? — It may be a shared resource used by another component.
 
-**16.** Tạo FileSystem trùng URI khi đã mount có thể gây lỗi gì? — `FileSystemAlreadyExistsException`.
+**16.** What error can occur when creating a `FileSystem` for a URI that is already mounted? — `FileSystemAlreadyExistsException`.
 
-**17.** Gọi getFileSystem khi chưa có mount có thể gặp gì? — `FileSystemNotFoundException`.
+**17.** What error can occur when calling `getFileSystem` before any mount exists? — `FileSystemNotFoundException`.
 
-**18.** Cơ chế `getFileSystem(uri)` sau close có thống nhất mọi provider không? — **Không**, phụ thuộc provider.
+**18.** Is `getFileSystem(uri)` behavior after `close` identical across all providers? — **No**, it is provider-dependent.
 
-**19.** `Path.of("/docs/readme.txt")` có phải Path bên trong ZIP không? — **Không**, thường là Path default filesystem.
+**19.** Is `Path.of("/docs/readme.txt")` a `Path` inside a ZIP? — **No**, it is normally a default-filesystem `Path`.
 
-**20.** Sau khi `Files.walk(zipPath)`, cần đóng gì trước? — Đóng `Stream<Path>` rồi ZIP FileSystem theo nested TWR.
+**20.** After `Files.walk(zipPath)`, what must be closed first? — Close `Stream<Path>` first, then the ZIP `FileSystem` via nested TWR.
 
-**21.** Đóng ZIP ở Thread A khi Thread B đang đọc có bảo đảm luôn không chặn và không lỗi? — **Không**, hành vi async close là provider-dependent.
+**21.** If Thread A closes a ZIP while Thread B is reading, is it guaranteed to never block and never fail? — **No**, async close behavior is provider-dependent.
 
-**22.** Check `zip.isOpen()` rồi đọc có tránh race nếu thread khác close không? — **Không**, cần đồng bộ lifetime.
+**22.** Does checking `zip.isOpen()` before reading avoid a race if another thread closes? — **No**, lifecycle synchronization is needed.
 
-**23.** Vì sao return Path từ TWR ZIP là anti-pattern? — Caller nhận object Path thuộc FileSystem đã bị đóng.
+**23.** Why is returning a `Path` from a ZIP TWR block an anti-pattern? — The caller receives a `Path` object bound to an already-closed `FileSystem`.
 
-**24.** Một cách API tốt hơn return ZIP Path là gì? — Trả String/byte[], copy ra file độc lập, hoặc trả session handle có owner/lifetime rõ.
+**24.** What is a better API design than returning a ZIP `Path`? — Return a `String`/`byte[]`, copy to an independent file, or return a session handle with clear ownership/lifetime.
 
-**25.** `FileSystems.newFileSystem(Path, Map)` có đương nhiên được tìm qua getFileSystem(URI)? — **Không**, registry của Path factory khác URI factory.
+**25.** Is an instance from `FileSystems.newFileSystem(Path, Map)` guaranteed to be findable via `getFileSystem(URI)`? — **No**, the `Path` factory's registry differs from the URI factory's.
 
-**26.** Vì sao chỉ `Files.exists(zipPath) == false` không chứng minh entry mất? — Không xác định được trạng thái có thể trả false, kể cả lifecycle/provider lỗi.
+**26.** Why doesn't `Files.exists(zipPath) == false` prove the entry is missing? — Indeterminable state can return `false`, including lifecycle/provider errors.
 
-**27.** ZIP file vẫn còn nhưng ZIP Path cũ không dùng được có mâu thuẫn không? — **Không**: archive file và mount FileSystem là hai lớp khác nhau.
+**27.** Is there a contradiction if the ZIP file remains while the old ZIP `Path` stops working? — **No**: the archive file and the mounted `FileSystem` are two separate layers.
 
-**28.** Close của ZIP có đủ là crash-safe transaction cho mọi trường hợp không? — **Không**, cần thiết kế integrity/durability riêng.
+**28.** Is closing a ZIP sufficient as a crash-safe transaction in every situation? — **No**, dedicated integrity/durability design is required.
 
-**29.** Khi nhiều request cùng truy cập archive, ai đóng? — **Owner/manager đã được chỉ định**, sau khi tất cả borrowers không còn sử dụng.
+**29.** When multiple requests access an archive concurrently, who closes it? — **The designated owner/manager**, after all borrowers finish using it.
 
-**30.** Vì sao không được bỏ IOException của close? — Archive có thể không được hoàn tất đúng; ghi thành công cần bao gồm cả kết quả close.
+**30.** Why must `IOException` from `close` never be ignored? — The archive may not have finalized cleanly; write success must include `close`'s outcome.
 
-## Tài liệu chính thức hiện hành
+## Current Official Documentation
 
-- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): vòng đời, `close()`, `isOpen()`, default FileSystem không đóng được, close của resources và concurrency.
-- [Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): `getDefault()`, `newFileSystem(URI/Path)`, `getFileSystem(URI)`, duplicate/lookup/reopen.
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getFileSystem()`, `toUri()`, `getPath()`, provider identity và các thao tác đường dẫn.
-- [Java SE 17 — ClosedFileSystemException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/ClosedFileSystemException.html): lỗi khi truy cập filesystem đã đóng.
+- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): lifecycle, `close()`, `isOpen()`, uncloseable default `FileSystem`, resource closing, and concurrency.
+- [Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): `getDefault()`, `newFileSystem(URI/Path)`, `getFileSystem(URI)`, duplicates/lookup/reopen.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getFileSystem()`, `toUri()`, `getPath()`, provider identity, and path operations.
+- [Java SE 17 — ClosedFileSystemException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/ClosedFileSystemException.html): error when accessing a closed filesystem.
 - [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `readString/writeString`, `copy`, `walk`, `newDirectoryStream`, `isRegularFile`.
-- [Java SE 17 — ZIP FileSystem provider (jdk.zipfs)](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): URI scheme `jar`, property `create`, mở/tạo ZIP và giới hạn của provider.
-- [Java SE 17 — FileSystemProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): factory, URI-based registry/Path-based construction và provider-specific semantics.
-- [Java SE 17 — Stream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html): `AutoCloseable` và stream cần đóng khi backed by IO resources.
+- [Java SE 17 — ZIP FileSystem provider (jdk.zipfs)](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): `jar` URI scheme, `create` property, opening/creating ZIPs, and provider limits.
+- [Java SE 17 — FileSystemProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): factories, URI-based registry/`Path`-based construction, and provider-specific semantics.
+- [Java SE 17 — Stream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html): `AutoCloseable` and closing streams backed by I/O resources.
 
-**Ghi nhớ:** `FileSystem` có **vòng đời riêng**, còn `Path` luôn gắn với **FileSystem đã tạo ra nó**. Đối với một ZIP/custom FileSystem do ứng dụng mount, hãy dùng `try-with-resources`, đóng các stream/channel con trước, và **không sử dụng Path cũ sau close**. Mở lại ZIP tạo một FileSystem mới và cần lấy **Path mới**. Default FileSystem thì **không thể đóng**, còn FileSystem dùng chung phải có **owner/lease** rõ ràng. Nếu thao tác dữ liệu cần độ tin cậy cao, phải xử lý lỗi `close()` và tự thiết kế integrity/durability thay vì coi close là transaction tuyệt đối.
+**Key Takeaway:** A `FileSystem` has **its own lifecycle**, and a `Path` is always bound to the **`FileSystem` that created it**. For an application-mounted ZIP/custom `FileSystem`, use `try-with-resources`, close child streams/channels first, and **never use old `Path`s after closing**. Reopening a ZIP creates a new `FileSystem` and requires obtaining **fresh `Path`s**. The default `FileSystem` **cannot be closed**, and shared `FileSystem`s require explicit **ownership/leases**. When operations need high reliability, handle `close()` errors and design integrity/durability explicitly instead of treating `close` as an absolute transaction.

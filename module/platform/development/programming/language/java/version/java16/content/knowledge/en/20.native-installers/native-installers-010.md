@@ -1,30 +1,30 @@
-# File association bằng --file-associations và tệp properties
+# File Associations with --file-associations and Properties Files
 
-Ứng dụng Java có thể xử lý một số loại tài liệu riêng, chẳng hạn file dự án, bản ghi dữ liệu hoặc tài liệu cấu hình. Khi người dùng mở file từ File Explorer, Finder hoặc trình quản lý file Linux, hệ điều hành có thể khởi chạy ứng dụng đã đăng ký để xử lý file đó. **jpackage** hỗ trợ khai báo liên kết này bằng tùy chọn **--file-associations** và một tệp properties cho mỗi loại file.
+Java applications can handle custom document types, such as project files, data records, or configuration documents. When users open a file from File Explorer, Finder, or a Linux file manager, the operating system can launch the registered application to process that file. **jpackage** supports declaring this association using the **--file-associations** option and one properties file per file type.
 
-Một association mô tả phần mở rộng, MIME type, mô tả ngắn và icon của loại file. jpackage đưa thông tin đó vào package để hệ điều hành đăng ký handler khi cài đặt. Ứng dụng vẫn phải tự đọc đường dẫn file được chuyển đến launcher và kiểm tra nội dung trước khi xử lý.
+An association describes the file extension, MIME type, short description, and icon of a file type. jpackage puts that information into the package so the operating system registers the handler during installation. The application must still read the file path passed to the launcher and validate its contents before processing.
 
-Trong module Java 16, jpackage là công cụ đóng gói ổn định và **--file-associations** vẫn hữu ích trong quy trình phát hành Java hiện đại. Bài này tập trung vào cú pháp properties, nhiều loại file, cách truyền tùy chọn cho jpackage, xử lý tham số trong Java và kiểm thử trên Windows, macOS, Linux. Việc đăng ký handler không đồng nghĩa ứng dụng được tự động chọn làm ứng dụng mặc định trong mọi hệ điều hành.
+In the Java 16 module, jpackage is a stable packaging tool and **--file-associations** remains useful in modern Java release workflows. This lesson covers properties syntax, multiple file types, passing options to jpackage, handling arguments in Java, and testing on Windows, macOS, and Linux. Registering a handler does not mean the application is automatically set as the default app on every operating system.
 
-## 1. File association là gì?
+## 1. What Is a File Association?
 
-File association là quan hệ giữa một loại file và ứng dụng có thể mở hoặc xử lý loại file đó. Hệ điều hành sử dụng thông tin như phần mở rộng và MIME type để tìm ứng dụng phù hợp khi người dùng mở file.
+A file association is the relationship between a file type and an application capable of opening or processing that file type. Operating systems use information such as file extension and MIME type to locate a suitable application when a user opens a file.
 
-Ví dụ một ứng dụng quản lý kho có thể xử lý:
+For example, an inventory management application might handle:
 
-| Loại file | Extension | MIME type ví dụ | Mục đích |
+| File Type | Extension | Example MIME Type | Purpose |
 |---|---|---|---|
-| Inventory document | inv | application/vnd.example.inventory | Dữ liệu kho chính. |
-| Inventory exchange | invx | application/vnd.example.inventory-exchange | File trao đổi dữ liệu. |
-| Inventory template | invtpl | application/vnd.example.inventory-template | Mẫu dữ liệu. |
+| Inventory document | inv | application/vnd.example.inventory | Primary inventory data. |
+| Inventory exchange | invx | application/vnd.example.inventory-exchange | Data exchange file. |
+| Inventory template | invtpl | application/vnd.example.inventory-template | Data template. |
 
-Khi cài ứng dụng, jpackage có thể đăng ký các loại file này để hệ điều hành biết ứng dụng có thể mở chúng. Khi người dùng mở file, hệ điều hành gọi launcher của ứng dụng và truyền file cần mở theo cơ chế của nền tảng.
+When installing the application, jpackage can register these file types so the operating system knows the application can open them. When the user opens a file, the OS invokes the application's launcher and passes the file to open according to the platform's mechanism.
 
-File association có thể được người dùng thay đổi sau đó. Nếu nhiều ứng dụng cùng hỗ trợ một loại file, hệ điều hành hoặc desktop environment quyết định ứng dụng nào là handler mặc định dựa trên thiết lập của người dùng.
+File associations can later be changed by the user. If multiple applications support the same file type, the operating system or desktop environment decides the default handler based on user settings.
 
-## 2. Vai trò của --file-associations
+## 2. Role of --file-associations
 
-Tùy chọn **--file-associations** nhận đường dẫn tới một tệp properties mô tả một association:
+The **--file-associations** option accepts a path to a properties file describing a single association:
 
 ~~~bash
 jpackage \
@@ -36,30 +36,30 @@ jpackage \
   --dest dist
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Mỗi tệp properties mô tả một association.
-- Mỗi association cần một lần truyền **--file-associations** riêng.
-- Tùy chọn có thể được dùng nhiều lần trong cùng lệnh.
-- Association được tạo khi đóng gói installer và đăng ký trong quá trình cài đặt.
-- Tệp properties có thể dùng đường dẫn tuyệt đối hoặc tương đối với thư mục hiện tại của lệnh build.
+- Each properties file describes one association.
+- Each association requires a separate **--file-associations** argument.
+- The option can be specified multiple times in the same command.
+- Associations are generated when packaging the installer and registered during installation.
+- Properties file paths can be absolute or relative to the build command's current directory.
 
-**--file-associations** là tùy chọn tạo application package. Nó không phải tùy chọn tạo application image độc lập. Nếu quy trình có hai giai đoạn, hãy truyền các file association khi tạo installer từ application image.
+**--file-associations** is an application package option. It is not an option for creating a standalone application image. In a two-stage workflow, pass the file association files when building the installer from the application image.
 
-## 3. Cấu trúc tệp properties
+## 3. Structure of the Properties File
 
-Oracle định nghĩa bốn khóa cho file association:
+Oracle defines four keys for a file association:
 
-| Khóa | Bắt buộc? | Ý nghĩa |
+| Key | Required? | Meaning |
 |---|---|---|
-| mime-type | Không bắt buộc nếu đã có extension | MIME type của loại file mà ứng dụng xử lý. |
-| extension | Không bắt buộc nếu đã có mime-type | Phần mở rộng file, không cần dấu chấm ở đầu. |
-| icon | Không | Icon dùng cho loại file. |
-| description | Không | Mô tả ngắn của association. |
+| mime-type | Optional if extension is provided | MIME type of the file type handled by the application. |
+| extension | Optional if mime-type is provided | File extension, without a leading dot. |
+| icon | No | Icon used for the file type. |
+| description | No | Short description of the association. |
 
-Mỗi association phải có ít nhất một trong hai khóa **mime-type** hoặc **extension**. Trong ứng dụng thực tế, nên khai báo cả hai khi biết chính xác MIME type và extension để hệ điều hành có đủ thông tin nhận diện.
+Each association must have at least one of **mime-type** or **extension**. In real applications, declare both when you know the exact MIME type and extension so the operating system has complete identification information.
 
-Ví dụ file inventory.properties:
+Example `inventory.properties` file:
 
 ~~~properties
 mime-type=application/vnd.example.inventory
@@ -67,19 +67,19 @@ extension=inv
 description=Inventory Document
 ~~~
 
-Một số quy tắc:
+Rules to follow:
 
-- Giá trị extension là inv, không phải .inv.
-- MIME type nên dùng dạng type/subtype theo quy ước MIME.
-- Description nên ngắn, dễ hiểu và nhất quán với tên loại tài liệu.
-- Icon phải có trong thư mục input của ứng dụng tại thời điểm đóng gói.
-- Nếu bỏ icon, jpackage dùng icon mặc định theo hành vi của nền tảng.
+- The extension value is `inv`, not `.inv`.
+- The MIME type should use `type/subtype` format per MIME conventions.
+- The description should be short, clear, and consistent with the document type name.
+- The icon must reside in the application's input directory at packaging time.
+- If the icon is omitted, jpackage uses a default icon per platform behavior.
 
-Không đưa dấu chấm vào extension nếu không có yêu cầu đặc biệt từ toolchain. Dùng tên MIME type thuộc namespace của tổ chức nếu đó là định dạng file riêng.
+Do not include a leading dot in `extension` unless specifically required by a toolchain. Use a MIME type within your organization's namespace if it is a custom file format.
 
-## 4. Tạo một association cho file riêng của ứng dụng
+## 4. Creating an Association for a Custom Application File
 
-Giả sử ứng dụng InventoryDesk mở file có phần mở rộng inv. Tạo file packaging/inventory.properties:
+Suppose the InventoryDesk application opens files with extension `inv`. Create `packaging/inventory.properties`:
 
 ~~~properties
 mime-type=application/vnd.example.inventory
@@ -88,7 +88,7 @@ description=Inventory Document
 icon=inventory-document.ico
 ~~~
 
-Thư mục đầu vào của ứng dụng cần chứa JAR, dependency và icon:
+The application's input directory must contain the JAR, dependencies, and icon:
 
 ~~~text
 build/
@@ -102,7 +102,7 @@ packaging/
   inventory.properties
 ~~~
 
-Sau đó đóng gói trực tiếp từ input directory:
+Then package directly from the input directory:
 
 ~~~bash
 jpackage \
@@ -116,13 +116,13 @@ jpackage \
   --dest dist
 ~~~
 
-Trong ví dụ này, jpackage tìm icon association trong build/input theo yêu cầu tài liệu. Lệnh MSI chỉ chạy trên Windows. Trên macOS hoặc Linux, chọn loại package tương ứng và build trên chính nền tảng đích.
+In this example, jpackage looks for the association icon inside `build/input` per the documentation. The MSI command runs only on Windows. On macOS or Linux, select the corresponding package type and build on the target platform itself.
 
-## 5. Khai báo nhiều loại file
+## 5. Declaring Multiple File Types
 
-Nếu ứng dụng hỗ trợ nhiều loại file, tạo một properties file cho từng association. Ví dụ:
+If the application supports multiple file types, create one properties file per association. Example:
 
-inventory.properties:
+`inventory.properties`:
 
 ~~~properties
 mime-type=application/vnd.example.inventory
@@ -131,7 +131,7 @@ description=Inventory Document
 icon=inventory-document.ico
 ~~~
 
-inventory-exchange.properties:
+`inventory-exchange.properties`:
 
 ~~~properties
 mime-type=application/vnd.example.inventory-exchange
@@ -140,7 +140,7 @@ description=Inventory Exchange File
 icon=inventory-exchange.ico
 ~~~
 
-inventory-template.properties:
+`inventory-template.properties`:
 
 ~~~properties
 mime-type=application/vnd.example.inventory-template
@@ -149,7 +149,7 @@ description=Inventory Template
 icon=inventory-template.ico
 ~~~
 
-Truyền từng association bằng một lần gọi tùy chọn:
+Pass each association with a separate option invocation:
 
 ~~~bash
 jpackage \
@@ -165,27 +165,27 @@ jpackage \
   --dest dist
 ~~~
 
-Không gộp nhiều extension vào một giá trị extension bằng dấu phẩy. Theo hướng dẫn jpackage, mỗi association có một properties file và một lần dùng **--file-associations**. Cách tách riêng giúp mô tả, MIME type và icon của từng loại file rõ ràng.
+Do not combine multiple extensions into one `extension` value using commas. Per jpackage guidance, each association has one properties file and one **--file-associations** occurrence. Separating them keeps each file type's description, MIME type, and icon clear.
 
-## 6. Khi nào chỉ khai báo extension, khi nào khai báo MIME type?
+## 6. When to Declare Only Extension vs. Both MIME Type
 
-Extension là cách nhận diện quen thuộc với người dùng và file manager. MIME type mô tả loại nội dung theo hệ thống định danh nội dung.
+Extensions are the familiar identifier for users and file managers. MIME types describe content types under content identification systems.
 
-| Tình huống | Cấu hình phù hợp |
+| Situation | Appropriate Configuration |
 |---|---|
-| Định dạng nội bộ chỉ có extension riêng | Có thể chỉ khai báo extension. |
-| Định dạng có MIME type được xác định rõ | Nên khai báo MIME type. |
-| Định dạng riêng có cả extension và MIME type | Khai báo cả hai. |
-| File không có extension nhưng hệ thống nhận diện bằng MIME type | Có thể chỉ khai báo MIME type. |
-| Nhiều extension là các loại tài liệu khác nhau | Tạo properties file riêng cho từng association. |
+| Internal format with only a custom extension | Declaring only extension is possible. |
+| Format with a well-defined MIME type | Should declare MIME type. |
+| Custom format with both extension and MIME type | Declare both. |
+| File without extension recognized by MIME type | Declaring only MIME type is possible. |
+| Multiple extensions representing distinct document types | Create a separate properties file per association. |
 
-Không tự tạo MIME type trùng với định dạng phổ biến khác. Nếu định dạng do tổ chức phát triển, dùng vendor tree hoặc namespace riêng theo quy ước MIME và quản lý tài liệu định dạng đó.
+Do not invent a MIME type that collides with another common format. If the format is developed by your organization, use a vendor tree or dedicated namespace per MIME conventions and document the format.
 
-## 7. Icon và description của loại file
+## 7. File Type Icon and Description
 
-Khóa **icon** chỉ định icon đại diện cho loại file, còn **description** là mô tả ngắn mà hệ điều hành hoặc file manager có thể hiển thị.
+The **icon** key specifies the icon representing the file type, while **description** is a short description the operating system or file manager can display.
 
-Ví dụ:
+Example:
 
 ~~~properties
 mime-type=application/vnd.example.inventory
@@ -194,17 +194,17 @@ description=Inventory Document
 icon=inventory-document.png
 ~~~
 
-Ví dụ trên dùng PNG cho build Linux. Với build Windows, dùng icon phù hợp như ICO; với macOS, dùng ICNS. Icon phải nằm trong thư mục input của ứng dụng khi đóng gói. Không dùng đường dẫn tuyệt đối trỏ đến máy phát triển, vì máy build khác hoặc máy người dùng không có đường dẫn đó.
+The example above uses PNG for Linux builds. For Windows builds, use an appropriate icon such as ICO; for macOS, use ICNS. The icon must reside inside the application's input directory when packaging. Do not use absolute paths pointing to a developer's machine, as other build machines or user machines will not have those paths.
 
-Nên dùng icon riêng cho loại file khi ứng dụng xử lý nhiều định dạng và người dùng cần phân biệt nhanh. Nếu tất cả loại file dùng cùng icon ứng dụng, có thể bỏ khóa icon và để hệ điều hành sử dụng icon mặc định.
+Use dedicated icons for file types when the application handles multiple formats and users need to distinguish them quickly. If all file types share the application icon, you can omit the `icon` key and let the OS use the default icon.
 
-Định dạng icon và cách hiển thị có thể khác giữa Windows, macOS và Linux. Kiểm tra icon trong installer trên nền tảng thực tế, bao gồm kích thước, nền trong suốt và đường dẫn sau cài đặt.
+Icon formats and display behavior vary across Windows, macOS, and Linux. Inspect icons in the installer on real platforms, including size, transparency, and post-install path.
 
-## 8. Ứng dụng Java nhận đường dẫn file như thế nào?
+## 8. How a Java Application Receives the File Path
 
-Khi hệ điều hành mở file thông qua association, launcher khởi chạy ứng dụng và chuyển file cần mở tới tiến trình. Với cách khởi chạy truyền command-line arguments, ứng dụng nhận các đường dẫn trong mảng **args** của phương thức main.
+When the operating system opens a file via an association, the launcher starts the application and passes the target file to the process. When launching passes command-line arguments, the application receives the paths in the `main` method's **args** array.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.io.IOException;
@@ -248,90 +248,90 @@ public final class InventoryApplication {
 }
 ~~~
 
-Đây là ví dụ minh họa luồng nhận file. Ứng dụng thực tế cần parse định dạng, kiểm tra kích thước, xác thực nội dung, xử lý encoding và báo lỗi thân thiện. Không tin tưởng file chỉ vì extension hoặc MIME type khớp với association.
+This example illustrates the file-receiving flow. Production applications must parse the format, enforce size limits, validate contents, handle encoding, and report friendly errors. Never trust a file solely because its extension or MIME type matches the association.
 
-Đường dẫn có thể chứa dấu cách hoặc ký tự Unicode. Hệ điều hành/launcher truyền đối số theo cơ chế riêng của nền tảng; không tự tách chuỗi đường dẫn bằng dấu cách. Dùng từng phần tử của args như một argument hoàn chỉnh.
+Paths may contain spaces or Unicode characters. The OS/launcher passes arguments according to platform mechanisms; do not split path strings manually on spaces. Treat each element of `args` as a complete argument.
 
-## 9. Xử lý khi ứng dụng đã chạy
+## 9. Handling When the Application Is Already Running
 
-Nếu người dùng mở một file khi ứng dụng chưa chạy, hệ điều hành thường khởi chạy ứng dụng mới với thông tin file. Nếu ứng dụng đã chạy, hành vi phụ thuộc nền tảng, launcher và kiến trúc single-instance của ứng dụng.
+If a user opens a file when the application is not running, the OS typically launches a new application instance with the file information. If the application is already running, behavior depends on the platform, launcher, and the application's single-instance architecture.
 
-Một số ứng dụng sẽ mở tiến trình thứ hai; ứng dụng khác chuyển yêu cầu mở file tới cửa sổ đang chạy thông qua cơ chế riêng. Không giả định mọi hệ điều hành đều gửi file mới vào mảng args của tiến trình cũ.
+Some applications launch a second process; others forward the open-file request to the running window through a dedicated mechanism. Do not assume every operating system sends new files into the existing process's `args` array.
 
-Nếu sản phẩm cần một cửa sổ duy nhất, hãy thiết kế cơ chế chuyển yêu cầu file giữa các tiến trình, ví dụ local socket hoặc named pipe, rồi kiểm thử riêng trên từng OS. Với macOS, cần kiểm tra hành vi Launch Services và sự kiện mở tài liệu theo cách ứng dụng được đóng gói; không chỉ thử trường hợp app chưa chạy.
+If the product requires a single window, design an inter-process forwarding mechanism—such as a local socket or named pipe—and test it separately on each OS. On macOS, check Launch Services behavior and open-document events for the way the application is packaged; do not test only the cold-start case.
 
-## 10. Hành vi theo từng hệ điều hành
+## 10. Behavior by Operating System
 
-| Hệ điều hành | Nơi đăng ký handler | Điều người dùng cần kiểm tra |
+| Operating System | Where Handlers Are Registered | What to Verify |
 |---|---|---|
-| Windows | Thông tin file association/ProgID do installer đăng ký trong hệ thống | Open with, Default apps, icon và lệnh mở file. Windows có thể yêu cầu người dùng chọn ứng dụng mặc định. |
-| macOS | Metadata document type trong app bundle và Launch Services | Finder nhận diện loại file, Open With, Change All và mở file khi app đang chạy. |
-| Linux | Desktop entry và MIME database của desktop environment | Menu, MIME type, xdg-mime, default application và mở file từ file manager. |
+| Windows | File association/ProgID information registered in the system by the installer | Open with, Default apps, icons, and open command. Windows may prompt users to choose a default app. |
+| macOS | Document type metadata in app bundle and Launch Services | Finder recognizing file type, Open With, Change All, and opening files while app is running. |
+| Linux | Desktop entry and desktop environment MIME database | Menus, MIME type, `xdg-mime`, default application, and opening files from file managers. |
 
-jpackage tạo metadata association cho package; hệ điều hành quản lý lựa chọn ứng dụng mặc định. Installer không nên âm thầm ghi đè lựa chọn mặc định của người dùng. Nếu người dùng đã chọn một ứng dụng khác, hệ điều hành có thể tiếp tục ưu tiên lựa chọn đó.
+jpackage generates association metadata for the package; the operating system manages default application selection. Installers should not silently override a user's default choice. If the user has already chosen another application, the OS may continue prioritizing that choice.
 
-## 11. Windows: đăng ký extension và chọn ứng dụng mặc định
+## 11. Windows: Registering Extensions and Choosing Default Apps
 
-Trên Windows, installer có thể đăng ký khả năng xử lý extension và thông tin ứng dụng tương ứng. Tuy nhiên, Windows hiện đại kiểm soát việc thay đổi ứng dụng mặc định theo lựa chọn của người dùng.
+On Windows, the installer can register extension handling capability and corresponding application metadata. However, modern Windows controls changing default applications according to user choice.
 
-Sau khi cài:
+After installation:
 
-1. Mở Settings > Apps > Default apps.
-2. Tìm extension cần kiểm tra, ví dụ .inv.
-3. Xem ứng dụng nào đang là mặc định.
-4. Nếu cần, người dùng chọn InventoryDesk làm ứng dụng mặc định.
-5. Thử mở file bằng double-click và bằng Open with.
+1. Open Settings > Apps > Default apps.
+2. Search for the extension to inspect, such as `.inv`.
+3. Check which application is currently default.
+4. If needed, the user selects InventoryDesk as the default application.
+5. Try opening a file via double-click and via Open with.
 
-Không thiết kế installer dựa trên giả định có thể tự động chiếm quyền mặc định cho mọi extension. Tôn trọng lựa chọn người dùng và kiểm tra luồng Open with.
+Do not design installers assuming they can automatically claim default ownership for every extension. Respect user choices and verify the Open with workflow.
 
-## 12. macOS: document type và Launch Services
+## 12. macOS: Document Types and Launch Services
 
-Trên macOS, association được biểu diễn qua metadata của app bundle và được Launch Services sử dụng để tìm ứng dụng có thể mở tài liệu. Sau khi cài app, Finder có thể hiển thị ứng dụng trong Open With cho loại file đã khai báo.
+On macOS, associations are represented via app bundle metadata and used by Launch Services to find applications capable of opening a document. After installing the app, Finder can display the application in Open With for declared file types.
 
-Kiểm tra trên macOS:
+Verify on macOS:
 
-1. Cài ứng dụng vào vị trí phân phối dự kiến.
-2. Mở Finder và chọn một file có extension đã đăng ký.
-3. Mở Get Info để xem loại file và ứng dụng mặc định.
-4. Dùng Open With để chọn InventoryDesk nếu muốn.
-5. Dùng Change All nếu muốn đặt làm mặc định cho loại file đó.
-6. Mở file khi ứng dụng chưa chạy và khi ứng dụng đã chạy.
+1. Install the application into the intended distribution location.
+2. Open Finder and select a file with a registered extension.
+3. Open Get Info to inspect file type and default application.
+4. Use Open With to pick InventoryDesk if desired.
+5. Use Change All if setting it as default for that file type.
+6. Open a file both when the application is not running and when it is already running.
 
-Không sửa Info.plist sau khi đã ký app bundle. Nếu cần thay đổi association, cập nhật properties file và tạo lại package trước khi ký/notarize.
+Do not edit `Info.plist` after signing the app bundle. If associations need updating, update the properties file and rebuild the package before signing/notarizing.
 
-## 13. Linux: MIME type và desktop entry
+## 13. Linux: MIME Types and Desktop Entries
 
-Trên Linux, desktop entry có thể khai báo MIME type mà launcher xử lý. jpackage kết hợp file association với metadata desktop của ứng dụng để môi trường desktop tìm được launcher.
+On Linux, desktop entries can declare the MIME types a launcher handles. jpackage combines file associations with the application's desktop metadata so desktop environments can locate the launcher.
 
-Sau khi cài, có thể kiểm tra bằng các lệnh:
+After installation, check using commands:
 
 ~~~bash
 xdg-mime query filetype sample.inv
 xdg-mime query default application/vnd.example.inventory
 ~~~
 
-Lệnh đầu kiểm tra MIME type được nhận diện cho file mẫu. Lệnh thứ hai xem desktop entry mặc định cho MIME type nếu desktop environment hỗ trợ xdg-mime.
+The first command inspects the detected MIME type for the sample file. The second checks the default desktop entry for the MIME type if the desktop environment supports `xdg-mime`.
 
-Nếu muốn đặt mặc định trong môi trường thử nghiệm của một người dùng, có thể dùng:
+To set the default in a single user's test environment, you can use:
 
 ~~~bash
 xdg-mime default inventorydesk.desktop application/vnd.example.inventory
 ~~~
 
-Tên desktop entry ở ví dụ phải là file .desktop thực tế được cài bởi package. Lệnh này thay đổi lựa chọn mặc định trong môi trường người dùng; không đưa thao tác đó thành bước bắt buộc chạy dưới quyền root trong installer.
+The desktop entry name in the example must be the actual `.desktop` file installed by the package. This command alters the default choice in that user's environment; do not turn this into a mandatory root-level step inside the installer.
 
-Kiểm tra trên GNOME, KDE Plasma hoặc desktop environment được công bố hỗ trợ. Cách hiển thị Open With, menu và default handler có thể khác nhau.
+Test on GNOME, KDE Plasma, or supported desktop environments. How Open With, menus, and default handlers appear may differ.
 
-## 14. File association với quy trình app-image hai giai đoạn
+## 14. File Associations with the Two-Stage app-image Workflow
 
-Nếu quy trình build tách thành hai giai đoạn:
+If the build workflow separates into two stages:
 
-1. Tạo application image từ JAR và runtime.
-2. Tạo installer từ application image.
+1. Create the application image from JARs and runtime.
+2. Create the installer from the application image.
 
-Hãy truyền **--file-associations** ở giai đoạn tạo installer:
+Pass **--file-associations** at the installer creation stage:
 
-Ví dụ file packaging/inventory-no-icon.properties:
+Example `packaging/inventory-no-icon.properties` file:
 
 ~~~properties
 mime-type=application/vnd.example.inventory
@@ -357,88 +357,88 @@ jpackage \
   --dest dist
 ~~~
 
-Trong ví dụ hai giai đoạn, file properties không khai báo icon để tránh phụ thuộc vào đường dẫn icon trong input directory khi chỉ truyền application image. Application image tự nó không đăng ký association vào hệ điều hành. Việc đăng ký xảy ra khi installer được cài. Nếu cần icon riêng cho association trong quy trình này, hãy kiểm tra cách JDK đang dùng tìm icon, bảo đảm icon có trong input directory mà jpackage yêu cầu và xác minh nội dung package trước khi phát hành.
+In this two-stage example, the properties file omits `icon` to avoid depending on icon paths inside the input directory when passing only an application image. An application image by itself does not register associations with the operating system; registration occurs when the installer is installed. If custom association icons are needed in this workflow, verify how your active JDK resolves icons, ensure the icon exists in the input directory required by jpackage, and inspect the package contents before release.
 
-## 15. Nâng cấp, gỡ cài đặt và xung đột association
+## 15. Upgrades, Uninstallation, and Association Conflicts
 
-File association là metadata của package. Khi phát hành phiên bản mới, giữ các MIME type và extension ổn định nếu định dạng file không thay đổi. Nếu định dạng thay đổi không tương thích, cân nhắc dùng extension hoặc MIME type phiên bản mới để tránh mở nhầm file.
+File associations are package metadata. When releasing a new version, keep MIME types and extensions stable if the file format has not changed. If the format changes incompatibly, consider using a new versioned extension or MIME type to avoid opening files incorrectly.
 
-Một số nguyên tắc:
+Principles to follow:
 
-- Không đăng ký extension mà ứng dụng không thực sự hỗ trợ.
-- Không dùng MIME type phổ biến của ứng dụng khác chỉ để ứng dụng xuất hiện trong Open With.
-- Giữ tên và mô tả association ổn định qua các bản phát hành.
-- Kiểm tra installer nâng cấp có giữ handler hay không.
-- Kiểm tra gỡ cài đặt có loại bỏ metadata do package đăng ký hay không.
-- Không xóa hoặc thay đổi lựa chọn mặc định của ứng dụng khác.
-- Sau khi đổi icon hoặc description, cài nâng cấp và kiểm tra cache icon/MIME của hệ điều hành.
+- Do not register extensions the application does not genuinely support.
+- Do not hijack popular MIME types of other applications just to appear in Open With.
+- Keep association names and descriptions stable across releases.
+- Verify whether upgrading the installer preserves handlers.
+- Verify whether uninstalling removes metadata registered by the package.
+- Do not delete or alter default choices for other applications.
+- After changing an icon or description, install an upgrade and check the operating system's icon/MIME caches.
 
-Nếu hai ứng dụng cùng đăng ký một extension, hệ điều hành có thể liệt kê cả hai trong Open With. Ứng dụng mặc định vẫn phụ thuộc vào chính sách và lựa chọn của người dùng.
+If two applications register the same extension, the OS may list both in Open With. The default application still depends on system policy and user preference.
 
-## 16. Bảo vệ ứng dụng khi mở file ngoài
+## 16. Protecting the Application When Opening External Files
 
-Extension và MIME type chỉ là gợi ý nhận diện, không phải bằng chứng nội dung an toàn. Một file có đuôi .inv vẫn có thể chứa dữ liệu hỏng, dữ liệu giả mạo hoặc nội dung độc hại.
+Extensions and MIME types are only identification hints, not proof of safe contents. A file ending in `.inv` can still contain corrupted, forged, or malicious content.
 
-Khi mở file:
+When opening files:
 
-1. Chuẩn hóa và kiểm tra đường dẫn.
-2. Kiểm tra file tồn tại và là file thường nếu nghiệp vụ yêu cầu.
-3. Giới hạn kích thước đầu vào trước khi đọc toàn bộ.
-4. Parse theo grammar của định dạng; từ chối cấu trúc không hợp lệ.
-5. Không thực thi nội dung hoặc script nhúng chỉ vì file được association.
-6. Không ghi đè file gốc khi chưa có hành động rõ ràng của người dùng.
-7. Báo lỗi bằng thông tin hữu ích nhưng tránh đưa dữ liệu nhạy cảm vào log.
+1. Normalize and validate paths.
+2. Verify the file exists and is a regular file if required by business logic.
+3. Enforce input size limits before reading the entire file.
+4. Parse according to the format grammar; reject invalid structures.
+5. Never execute embedded content or scripts solely because the file came via an association.
+6. Do not overwrite the original file without explicit user action.
+7. Report errors with helpful details while avoiding logging sensitive data.
 
-Với file lớn, dùng streaming API thay vì Files.readAllBytes. Với file nén hoặc định dạng có cấu trúc phức tạp, đặt giới hạn tài nguyên để tránh decompression bomb hoặc tiêu thụ bộ nhớ quá mức.
+For large files, use streaming APIs instead of `Files.readAllBytes`. For compressed or complex structured formats, enforce resource limits to prevent decompression bombs or excessive memory consumption.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| jpackage không tạo association | Properties thiếu cả mime-type và extension | Bổ sung ít nhất một trong hai khóa. |
-| Không thấy icon loại file | Icon không nằm trong input directory hoặc tên file sai | Đưa icon vào đúng thư mục input và kiểm tra package. |
-| Chỉ extension hoạt động trên một OS | MIME type chưa được khai báo hoặc database desktop chưa cập nhật | Khai báo MIME type phù hợp và kiểm tra trên OS đích. |
-| Nhiều loại file cùng mở bằng một cấu hình sai | Gộp nhiều extension vào một properties file không đúng cách | Tạo một file properties cho từng association và lặp --file-associations. |
-| Ứng dụng mở nhưng không thấy tài liệu | Main class bỏ qua args | Parse từng argument như đường dẫn file và xử lý. |
-| Đường dẫn file có dấu cách bị tách | Ứng dụng tự split chuỗi command line | Dùng từng phần tử trong args; không tách theo dấu cách. |
-| Double-click vẫn mở ứng dụng khác | Người dùng đã chọn default handler khác | Kiểm tra Default apps/Open With và cho người dùng chọn ứng dụng. |
-| Mở file lần hai không hiện ở cửa sổ đang chạy | Ứng dụng chưa có cơ chế single-instance/open-file forwarding | Thiết kế IPC hoặc xử lý sự kiện nền tảng và kiểm thử riêng. |
-| Association mất sau nâng cấp/gỡ cài đặt | Metadata package hoặc installer lifecycle chưa đúng | Kiểm tra association trong package mới và trạng thái sau cài/gỡ. |
+| jpackage fails to create association | Properties file lacks both mime-type and extension | Add at least one of the two keys. |
+| File type icon missing | Icon not in input directory or wrong filename | Place icon in the input directory and inspect package. |
+| Only extension works on one OS | MIME type undeclared or desktop database not updated | Declare an appropriate MIME type and test on target OS. |
+| Multiple file types open with wrong config | Improperly combined extensions into one properties file | Create one properties file per association and repeat `--file-associations`. |
+| App launches without opening document | Main class ignores `args` | Parse each argument as a file path and handle it. |
+| File path with spaces gets split | Application splits command-line string manually | Use each element of `args`; do not split on spaces. |
+| Double-click still opens another app | User already picked another default handler | Check Default apps/Open With and let user select the app. |
+| Opening a second file does not show in running window | App lacks single-instance/open-file forwarding mechanism | Design IPC or platform event handling and test separately. |
+| Association disappears after upgrade/uninstall | Broken package metadata or installer lifecycle | Inspect association in new package and state after install/uninstall. |
 
-## 18. Quy trình kiểm thử file association
+## 18. File Association Testing Workflow
 
-Trước khi phát hành, thực hiện các bước sau trên từng hệ điều hành:
+Before release, perform these steps on each operating system:
 
-1. Tạo một properties file cho mỗi loại file được hỗ trợ.
-2. Xác nhận mỗi association có extension hoặc MIME type.
-3. Xác nhận icon có trong input directory.
-4. Tạo installer bằng đúng JDK và nền tảng đích.
-5. Cài ứng dụng trên máy sạch.
-6. Xác nhận hệ điều hành nhận diện extension/MIME type và liệt kê ứng dụng.
-7. Mở file bằng double-click, Open With và từ launcher.
-8. Kiểm tra đường dẫn nhận được trong args và nội dung mở đúng.
-9. Thử đường dẫn có dấu cách, Unicode, file không tồn tại và file sai định dạng.
-10. Mở thêm file khi ứng dụng đã chạy để kiểm tra hành vi single-instance.
-11. Nâng cấp từ bản trước và xác nhận association vẫn hoạt động.
-12. Gỡ cài đặt và kiểm tra handler/metadata được xử lý đúng.
+1. Create one properties file for each supported file type.
+2. Confirm each association has an extension or MIME type.
+3. Confirm icons are present in the input directory.
+4. Build the installer using the exact JDK and target platform.
+5. Install the application on a clean machine.
+6. Confirm the operating system recognizes the extension/MIME type and lists the application.
+7. Open files via double-click, Open With, and the launcher.
+8. Verify paths received in `args` and confirm contents open properly.
+9. Test paths containing spaces, Unicode characters, missing files, and malformed files.
+10. Open another file while the application is already running to verify single-instance behavior.
+11. Upgrade from a previous version and confirm the association still works.
+12. Uninstall and verify handlers/metadata are cleaned up properly.
 
-Không chỉ kiểm thử trên máy build. Default app và MIME database có thể đã bị thay đổi bởi ứng dụng khác hoặc cấu hình người dùng; nên dùng máy ảo sạch hoặc tài khoản thử nghiệm mới.
+Do not test only on the build machine. Default apps and MIME databases may have been modified by other applications or user configuration; use a clean VM or a fresh test account.
 
-## 19. Cách áp dụng trong quy trình Java hiện đại
+## 19. Applying This in Modern Java Workflows
 
-- Dùng **--file-associations** để khai báo loại file mà ứng dụng thật sự hỗ trợ.
-- Tạo một properties file riêng cho mỗi association và truyền tùy chọn nhiều lần.
-- Khai báo ít nhất mime-type hoặc extension; nên khai báo cả hai nếu có thông tin chính xác.
-- Đưa icon vào input directory và dùng đường dẫn resource không phụ thuộc máy build.
-- Parse file path từ args và hỗ trợ dấu cách, Unicode, nhiều file.
-- Kiểm tra file theo nội dung thực tế; không tin extension hoặc MIME type như cơ chế bảo mật.
-- Phân biệt đăng ký handler với việc chọn ứng dụng mặc định.
-- Kiểm thử hành vi trên Windows, macOS và Linux, cả khi app chưa chạy và đã chạy.
-- Kiểm tra association sau nâng cấp và gỡ cài đặt.
+- Use **--file-associations** to declare file types the application genuinely supports.
+- Create one separate properties file per association and pass the option multiple times.
+- Declare at least `mime-type` or `extension`; declare both when accurate details are available.
+- Place icons in the input directory and use resource paths independent of the build machine.
+- Parse file paths from `args` and support spaces, Unicode, and multiple files.
+- Validate files by actual contents; never trust extensions or MIME types as a security boundary.
+- Distinguish registering a handler from setting the default application.
+- Test behavior on Windows, macOS, and Linux, both when the app is closed and when already running.
+- Verify associations after upgrades and uninstallation.
 
-**--file-associations** giúp package khai báo các loại tài liệu mà ứng dụng có thể xử lý. Tệp properties giữ thông tin extension, MIME type, description và icon; hệ điều hành dùng metadata đó để tìm launcher phù hợp. Ứng dụng cần nhận và xác thực đường dẫn file, còn lựa chọn handler mặc định vẫn do hệ điều hành và người dùng kiểm soát.
+**--file-associations** allows a package to declare the document types an application can process. Properties files hold extension, MIME type, description, and icon metadata; operating systems use that metadata to locate the appropriate launcher. The application must receive and validate file paths, while default handler selection remains under operating system and user control.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — Support Application Requirements: Set File Associations](https://docs.oracle.com/en/java/javase/16/jpackage/support-application-features.html)
 - [Oracle JDK 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)

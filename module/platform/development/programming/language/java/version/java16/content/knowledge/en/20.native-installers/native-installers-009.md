@@ -1,14 +1,14 @@
-# Bundle identifier và ký ứng dụng macOS theo môi trường phân phối
+# Bundle Identifier and macOS App Signing by Distribution Environment
 
-Khi đóng gói ứng dụng Java cho macOS bằng **jpackage**, cần xác định bundle identifier ổn định và chọn quy trình ký phù hợp với nơi phân phối. Bundle identifier nhận diện ứng dụng trong hệ thống macOS; chữ ký mã xác nhận nhà phát hành và bảo vệ tính toàn vẹn của bundle. Hai phần này liên quan chặt chẽ nhưng có vai trò khác nhau.
+When packaging a Java application for macOS with **jpackage**, you must specify a stable bundle identifier and select a signing workflow matching the distribution channel. The bundle identifier identifies the application within macOS; code signing verifies the publisher and protects bundle integrity. These two parts are closely related, yet play distinct roles.
 
-Ứng dụng phát hành trực tiếp qua website, CDN hoặc hệ thống quản lý thiết bị thường dùng **Developer ID** và notarization để Gatekeeper có thể xác minh ứng dụng. Ứng dụng đưa lên **Mac App Store** phải tuân theo quy trình App Store Connect, App Sandbox, provisioning profile và chữ ký phân phối App Store. Không dùng cùng một bộ cấu hình ký cho cả hai kênh.
+Applications distributed directly via a website, CDN, or device management system typically use **Developer ID** and notarization so Gatekeeper can verify the application. Applications submitted to the **Mac App Store** must follow App Store Connect, App Sandbox, provisioning profile, and App Store distribution signing workflows. Never use the same signing configuration set for both channels.
 
-Trong module Java 16, jpackage là công cụ đóng gói đã được hoàn thiện. Bài này tập trung vào bundle identifier, chữ ký code, Developer ID, Hardened Runtime, entitlements, notarization và quy trình App Store. Những nguyên tắc này vẫn áp dụng trong macOS hiện đại; các tùy chọn jpackage thay đổi theo JDK nên cần xác nhận bằng lệnh trợ giúp của đúng bản JDK đang chạy.
+In the Java 16 module, jpackage is already a finalized packaging tool. This lesson focuses on bundle identifiers, code signing, Developer ID, Hardened Runtime, entitlements, notarization, and the App Store workflow. These principles continue to apply in modern macOS; jpackage options vary by JDK, so verify with the help command of the exact active JDK.
 
-## 1. Bundle identifier là gì?
+## 1. What Is a Bundle Identifier?
 
-Bundle identifier là chuỗi định danh duy nhất của ứng dụng trong hệ sinh thái Apple. Với macOS app bundle, giá trị này được lưu trong khóa **CFBundleIdentifier** của file Info.plist bên trong bundle:
+A bundle identifier is a unique identifying string for an application in the Apple ecosystem. For a macOS app bundle, this value is stored in the **CFBundleIdentifier** key of the `Info.plist` file inside the bundle:
 
 ~~~text
 InventoryDesk.app/
@@ -20,41 +20,41 @@ InventoryDesk.app/
     runtime/
 ~~~
 
-macOS dùng bundle identifier để nhận diện ứng dụng, áp dụng một số thiết lập, định tuyến tài liệu qua Launch Services và xác minh thông tin liên quan đến chữ ký. Bundle identifier thường dùng dạng reverse-DNS, ví dụ:
+macOS uses the bundle identifier to identify the application, apply certain settings, route documents through Launch Services, and verify signature-related metadata. Bundle identifiers typically use reverse-DNS notation, for example:
 
 ~~~text
 com.example.inventory
 ~~~
 
-Apple quy định chuỗi này chỉ gồm chữ cái Latin, chữ số, dấu gạch nối và dấu chấm. Bundle identifier không phân biệt chữ hoa/chữ thường. Nên dùng tên miền do tổ chức kiểm soát và tên sản phẩm ổn định để giảm nguy cơ trùng với ứng dụng của nhà phát triển khác.
+Apple specifies that this string contains only Latin letters, digits, hyphens, and periods. Bundle identifiers are case-insensitive. Use a domain name controlled by your organization and a stable product name to reduce the risk of collisions with other developers' applications.
 
-## 2. Phân biệt tên ứng dụng và bundle identifier
+## 2. Distinguishing Application Name from Bundle Identifier
 
-jpackage có một số tùy chọn có tên gần nhau nhưng điều khiển thông tin khác nhau:
+jpackage provides several options with similar names that control different information:
 
-| Tùy chọn | Vai trò |
+| Option | Role |
 |---|---|
-| --name | Tên ứng dụng dùng khi đóng gói và tên mặc định của bundle. |
-| --mac-package-identifier | Bundle identifier được ghi vào metadata của ứng dụng macOS. |
-| --mac-package-name | Tên ngắn hiển thị trong menu bar và cửa sổ thông tin ứng dụng. |
-| --mac-package-signing-prefix hoặc tùy chọn prefix tương ứng trong JDK đang dùng | Tiền tố cho bundle identifier của thành phần cần ký nhưng chưa có identifier riêng. |
+| --name | Application name used during packaging and default bundle name. |
+| --mac-package-identifier | Bundle identifier written into macOS application metadata. |
+| --mac-package-name | Short name displayed in the menu bar and application info window. |
+| --mac-package-signing-prefix or corresponding prefix option in active JDK | Prefix for the bundle identifier of components needing signing that lack their own identifier. |
 
-Ví dụ, tên hiển thị có thể là Inventory Desk, trong khi bundle identifier là com.example.inventory.desktop. Đổi tên hiển thị không nhất thiết phải đổi bundle identifier.
+For example, the display name might be Inventory Desk, while the bundle identifier is `com.example.inventory.desktop`. Changing the display name does not necessarily require changing the bundle identifier.
 
-Không dùng tên main class làm bundle identifier mặc định cho sản phẩm phát hành lâu dài. jpackage có thể lấy main class làm giá trị mặc định, nhưng tên lớp có thể đổi khi refactor. Hãy chỉ định bundle identifier tường minh để giữ định danh ổn định qua các phiên bản.
+Do not rely on the main class name as the default bundle identifier for long-term released products. jpackage may fall back to the main class as a default, but class names can change during refactoring. Explicitly specify the bundle identifier to keep identity stable across versions.
 
-## 3. Chọn bundle identifier ổn định
+## 3. Choosing a Stable Bundle Identifier
 
-Trước khi phát hành, quyết định bundle identifier theo các nguyên tắc:
+Before releasing, decide the bundle identifier using these principles:
 
-1. Dùng reverse-DNS dựa trên tên miền hoặc namespace do tổ chức kiểm soát.
-2. Chọn một chuỗi riêng cho từng ứng dụng độc lập.
-3. Giữ nguyên identifier khi nâng cấp cùng một ứng dụng.
-4. Dùng identifier riêng cho sản phẩm khác, kể cả khi cùng nhà phát hành.
-5. Đồng bộ identifier với App ID trong Apple Developer account nếu phân phối qua Mac App Store hoặc dùng capability gắn với App ID.
-6. Kiểm tra cả app bundle, extension, helper và provisioning profile nếu ứng dụng có nhiều thành phần.
+1. Use reverse-DNS based on a domain or namespace controlled by your organization.
+2. Pick a distinct string for each independent application.
+3. Keep the identifier unchanged when upgrading the same application.
+4. Use a distinct identifier for another product, even from the same vendor.
+5. Align the identifier with the App ID in your Apple Developer account if distributing via the Mac App Store or using App ID-bound capabilities.
+6. Check the app bundle, extensions, helpers, and provisioning profiles if the application has multiple components.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 com.example.inventory
@@ -62,11 +62,11 @@ com.example.inventory.helper
 com.example.inventory.updater
 ~~~
 
-Identifier của helper hoặc thành phần nhúng có thể có namespace riêng. Signing prefix có thể được dùng để gán identifier cho thành phần chưa có identifier, nhưng không thay thế việc thiết kế identifier cho từng bundle có vai trò độc lập.
+Identifiers for helpers or embedded components can have their own namespace. A signing prefix can be used to assign identifiers to components lacking one, but it does not replace designing identifiers for each independent bundle.
 
-## 4. Cấu hình bundle identifier bằng jpackage
+## 4. Configuring the Bundle Identifier with jpackage
 
-Ví dụ tạo application image trên macOS:
+Example of creating an application image on macOS:
 
 ~~~bash
 jpackage \
@@ -80,115 +80,115 @@ jpackage \
   --dest build/mac
 ~~~
 
-Trong lệnh:
+In the command:
 
-- --type app-image tạo app bundle để kiểm tra trước khi tạo bộ phân phối.
-- --name đặt tên ứng dụng hiển thị.
-- --mac-package-identifier đặt CFBundleIdentifier.
-- --dest xác định thư mục đầu ra.
+- `--type app-image` creates the app bundle for inspection prior to building a distribution package.
+- `--name` sets the displayed application name.
+- `--mac-package-identifier` sets `CFBundleIdentifier`.
+- `--dest` specifies the output directory.
 
-Sau khi tạo image, kiểm tra identifier thực tế:
+After creating the image, verify the actual identifier:
 
 ~~~bash
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
   build/mac/InventoryDesk.app/Contents/Info.plist
 ~~~
 
-Hoặc dùng:
+Or use:
 
 ~~~bash
 plutil -p build/mac/InventoryDesk.app/Contents/Info.plist
 ~~~
 
-Kết quả phải đúng với identifier đã chọn. Nếu bundle identifier sai, hãy sửa cấu hình và tạo lại image trước khi ký. Thay đổi Info.plist sau khi ký sẽ làm chữ ký không còn hợp lệ.
+The output must match the chosen identifier. If the bundle identifier is wrong, fix the configuration and rebuild the image before signing. Modifying `Info.plist` after signing invalidates the signature.
 
-## 5. Bundle identifier trong Mac App Store
+## 5. Bundle Identifier in the Mac App Store
 
-Nếu phân phối qua Mac App Store, bundle identifier phải khớp với App ID đã đăng ký trong Apple Developer account và bundle ID của app record trong App Store Connect.
+If distributing via the Mac App Store, the bundle identifier must match the App ID registered in your Apple Developer account and the bundle ID of the app record in App Store Connect.
 
-Apple xác định một build bằng bundle ID, version và build string. Sau khi upload build đầu tiên lên App Store Connect, không thể đổi bundle ID của app record đó. Nếu cần một identifier khác, phải tạo app record mới và xử lý như một ứng dụng riêng.
+Apple identifies a build by its bundle ID, version, and build string. Once the first build is uploaded to App Store Connect, that app record's bundle ID cannot be changed. If a different identifier is needed, you must create a new app record and treat it as a separate application.
 
-Vì vậy:
+Therefore:
 
-- Chọn identifier trước khi tạo App ID và app record.
-- Dùng đúng identifier trong --mac-package-identifier.
-- Kiểm tra provisioning profile được tạo cho explicit App ID tương ứng.
-- Không đổi identifier giữa các bản cập nhật của cùng ứng dụng.
-- Nếu có app extension hoặc helper cần capability riêng, kiểm tra identifier và entitlement của từng target.
+- Choose the identifier before creating the App ID and app record.
+- Pass the exact identifier in `--mac-package-identifier`.
+- Verify that the provisioning profile was created for the matching explicit App ID.
+- Never change the identifier between updates of the same application.
+- If app extensions or helpers require separate capabilities, check the identifier and entitlements of each target.
 
-Đối với phân phối trực tiếp ngoài App Store, bundle identifier vẫn nên ổn định dù không cần tạo app record trong App Store Connect. Điều này giúp macOS nhận diện ứng dụng nhất quán và tránh tạo ra các ứng dụng có danh tính khác nhau sau mỗi lần đổi tên hoặc refactor.
+For direct distribution outside the App Store, the bundle identifier should still stay stable even though no App Store Connect app record is needed. This ensures macOS identifies the application consistently and avoids creating applications with different identities after renames or refactors.
 
-## 6. Chữ ký mã trên macOS bảo vệ điều gì?
+## 6. What Does Code Signing on macOS Protect?
 
-Code signing gắn một danh tính phát hành với executable, framework, helper và app bundle. Chữ ký cho phép macOS kiểm tra:
+Code signing binds a publisher identity to executables, frameworks, helpers, and the app bundle. The signature enables macOS to verify:
 
-- Mã được ký bởi danh tính nào.
-- Nội dung có bị thay đổi sau khi ký hay không.
-- Các thành phần code nhúng có chữ ký hợp lệ hay không.
-- Quyền truy cập đặc biệt nào được khai báo qua entitlements.
+- Which identity signed the code.
+- Whether contents were modified after signing.
+- Whether embedded code components have valid signatures.
+- Which special permissions are declared via entitlements.
 
-Chữ ký không thay thế kiểm thử bảo mật và không chứng minh ứng dụng không có lỗi. Nó xác nhận nguồn gốc theo danh tính ký và phát hiện việc sửa đổi nội dung đã ký.
+Signing does not replace security testing and does not prove the application is bug-free. It proves origin according to the signing identity and detects tampering with signed contents.
 
-Một app bundle có thể chứa launcher native của jpackage, runtime Java, thư viện native, framework và helper. Tất cả executable hoặc code bundle cần được ký đúng cách. Các file dữ liệu thông thường được đặt trong Resources theo cấu trúc bundle phù hợp.
+An app bundle may contain the native jpackage launcher, the Java runtime, native libraries, frameworks, and helpers. All executables or code bundles must be properly signed. Regular data files are placed in Resources according to appropriate bundle layout.
 
-## 7. Hai môi trường phân phối có quy trình ký khác nhau
+## 7. Two Distribution Environments Have Different Signing Workflows
 
-| Nội dung | Phân phối trực tiếp ngoài Mac App Store | Mac App Store |
+| Aspect | Direct Distribution Outside Mac App Store | Mac App Store |
 |---|---|---|
-| Mục tiêu | Người dùng tải từ website, CDN hoặc kênh của tổ chức | Người dùng tải qua App Store |
-| Danh tính ký ứng dụng | Developer ID Application | Apple Distribution theo quy trình phân phối App Store hiện hành |
-| Ký installer PKG | Developer ID Installer | Danh tính installer phân phối App Store theo cấu hình Apple hiện hành |
-| App Sandbox | Không bắt buộc cho mọi ứng dụng trực tiếp; chọn theo thiết kế | Bắt buộc |
-| Hardened Runtime | Bắt buộc cho ứng dụng gửi notarization | Tuân theo yêu cầu ký và sandbox của App Store; không dùng cấu hình notarization thay thế |
-| Notarization | Dùng notary service của Apple | Không cần gửi notarization riêng cho bản phân phối App Store |
-| Provisioning profile | Chỉ cần trong các trường hợp sử dụng capability yêu cầu profile | Dùng profile phân phối App Store gắn với App ID |
-| Phân phối và cập nhật | Nhà phát triển quản lý | App Store Connect và App Store quản lý |
+| Goal | Users download from website, CDN, or org channel | Users download via App Store |
+| App signing identity | Developer ID Application | Apple Distribution per current App Store distribution workflow |
+| PKG installer signing | Developer ID Installer | App Store distribution installer identity per current Apple config |
+| App Sandbox | Not mandatory for all direct apps; choose by design | Mandatory |
+| Hardened Runtime | Mandatory for apps submitted to notarization | Follows App Store signing and sandbox requirements; do not substitute notarization config |
+| Notarization | Uses Apple's notary service | Separate notarization submission not needed for App Store distribution |
+| Provisioning profile | Only needed when using capabilities that require a profile | Uses App Store distribution profile tied to App ID |
+| Distribution & updates | Managed by developer | Managed by App Store Connect and App Store |
 
-Không lấy chứng thư Developer ID để thay thế chứng thư phân phối App Store. Cũng không dùng provisioning profile App Store cho gói Developer ID phát hành trực tiếp nếu profile đó không thuộc kênh phân phối đang dùng.
+Do not substitute a Developer ID certificate for an App Store distribution certificate. Likewise, do not use an App Store provisioning profile for a directly distributed Developer ID package if that profile does not belong to the active distribution channel.
 
-## 8. Phân phối trực tiếp: Developer ID Application và Developer ID Installer
+## 8. Direct Distribution: Developer ID Application and Developer ID Installer
 
-Với ứng dụng tải trực tiếp từ website hoặc hệ thống của tổ chức, Apple cung cấp hai loại danh tính chính:
+For applications downloaded directly from a website or organizational system, Apple provides two primary identity types:
 
-- **Developer ID Application:** ký app bundle, executable, framework và code nhúng.
-- **Developer ID Installer:** ký installer package dạng .pkg có chứa ứng dụng đã ký.
+- **Developer ID Application:** signs app bundles, executables, frameworks, and embedded code.
+- **Developer ID Installer:** signs `.pkg` installer packages containing signed applications.
 
-Nếu phân phối một file .dmg chứa app bundle, cần ký app bundle bằng Developer ID Application. Có thể ký thêm disk image để bảo vệ container sau khi tạo.
+If distributing a `.dmg` containing an app bundle, sign the app bundle with Developer ID Application. You can also sign the disk image itself to protect the container after creation.
 
-Nếu phân phối file .pkg, app bên trong cần được ký bằng Developer ID Application; package cài đặt bên ngoài được ký bằng Developer ID Installer. Sau khi ký, gửi container phân phối tới notary service theo quy trình Apple.
+If distributing a `.pkg`, the inner app must be signed with Developer ID Application; the outer installer package is signed with Developer ID Installer. After signing, submit the distribution container to the notary service per Apple's workflow.
 
-Apple yêu cầu dùng Developer ID certificate phù hợp cho notarization. Chứng thư tự ký hoặc chứng thư dành cho mục đích khác không thay thế Developer ID.
+Apple requires an appropriate Developer ID certificate for notarization. Self-signed certificates or certificates for other purposes do not substitute for Developer ID.
 
-## 9. Kiểm tra signing identity trong Keychain
+## 9. Checking Signing Identities in Keychain
 
-Trước khi gọi jpackage, xác nhận chứng thư và private key tương ứng có trong keychain của tài khoản build:
+Before invoking jpackage, confirm the certificate and matching private key exist in the build account's keychain:
 
 ~~~bash
 security find-identity -v -p codesigning
 ~~~
 
-Lệnh này liệt kê danh tính code signing hợp lệ, chẳng hạn Developer ID Application hoặc Apple Distribution.
+This command lists valid code-signing identities, such as Developer ID Application or Apple Distribution.
 
-Installer signing identity là loại danh tính riêng. Khi kiểm tra chứng thư dành cho .pkg, không lọc bằng tùy chọn -p codesigning vì bộ lọc đó có thể loại các installer identity:
+An installer signing identity is a distinct identity type. When checking certificates for `.pkg`, do not filter with `-p codesigning` because that filter may exclude installer identities:
 
 ~~~bash
 security find-identity -v
 ~~~
 
-Nếu dùng keychain riêng, xác nhận đường dẫn keychain và quyền truy cập private key. jpackage có tùy chọn --mac-signing-keychain để chỉ định keychain; nếu không chỉ định, công cụ tìm trong các keychain mặc định.
+If using a custom keychain, confirm the keychain path and private key access permissions. jpackage provides `--mac-signing-keychain` to specify a keychain; if omitted, the tool searches default keychains.
 
-Không đưa file private key, mật khẩu keychain hoặc thông tin xác thực notarization vào repository hay log CI. Dùng secret store của hệ thống build và cấp quyền truy cập tối thiểu cho job ký.
+Do not place private key files, keychain passwords, or notarization credentials into repositories or CI logs. Use the build system's secret store and grant minimal access to signing jobs.
 
-## 10. Ký bằng jpackage cho phân phối trực tiếp
+## 10. Signing with jpackage for Direct Distribution
 
-jpackage cung cấp các tùy chọn chính:
+jpackage provides the following primary options:
 
-- --mac-sign yêu cầu ký application bundle hoặc package.
-- --mac-signing-key-user-name chọn phần tên team/user trong Apple signing identity.
-- --mac-signing-keychain chỉ định keychain chứa identity nếu không dùng keychain mặc định.
-- Tùy chọn signing prefix gán tiền tố cho thành phần cần ký nhưng chưa có bundle identifier.
+- `--mac-sign` requests signing the application bundle or package.
+- `--mac-signing-key-user-name` selects the team/user portion of the Apple signing identity.
+- `--mac-signing-keychain` specifies the keychain containing the identity if not using the default keychain.
+- A signing prefix option assigns a prefix to components needing signing that lack a bundle identifier.
 
-Ví dụ tạo DMG đã ký bằng Developer ID Application:
+Example of creating a signed DMG using Developer ID Application:
 
 ~~~bash
 jpackage \
@@ -204,7 +204,7 @@ jpackage \
   --dest dist
 ~~~
 
-Ví dụ tạo PKG có installer signature:
+Example of creating a PKG with an installer signature:
 
 ~~~bash
 jpackage \
@@ -220,11 +220,11 @@ jpackage \
   --dest dist
 ~~~
 
-Tên team trong ví dụ phải khớp phần tên của identity có trong keychain. Khi tạo DMG, jpackage cần identity ký ứng dụng. Khi tạo PKG, installer cần identity ký package phù hợp. Xác nhận identity thực tế trước khi chạy; không giả định chỉ cần một certificate cho cả app và installer.
+The team name in the example must match the name portion of an identity in the keychain. When building a DMG, jpackage requires an application signing identity. When building a PKG, the installer requires an appropriate package signing identity. Verify actual identities before running; do not assume one certificate handles both app and installer.
 
-Với JDK 16, man page Oracle ghi tùy chọn signing prefix là **--mac-bundle-signing-prefix**. Một trang hướng dẫn đóng gói JDK 16 khác dùng tên **--mac-package-signing-prefix**, trong khi man page của JDK mới dùng tên này. Do tài liệu JDK 16 có khác biệt, hãy chạy **jpackage --help** từ chính JDK dùng để build và dùng đúng tên tùy chọn mà executable công bố.
+With JDK 16, Oracle's man page documents the signing prefix option as **--mac-bundle-signing-prefix**. Another JDK 16 packaging guide page uses **--mac-package-signing-prefix**, while newer JDK man pages use that name. Because JDK 16 documentation varies, run **jpackage --help** from the exact JDK used to build and use the exact option name advertised by the executable.
 
-Ví dụ cú pháp prefix theo man page JDK 16:
+Example prefix syntax per the JDK 16 man page:
 
 ~~~bash
 jpackage \
@@ -240,62 +240,62 @@ jpackage \
   --dest dist
 ~~~
 
-Trên JDK mới có tên tùy chọn đã đổi, thay **--mac-bundle-signing-prefix** bằng **--mac-package-signing-prefix** theo man page của JDK đó.
+On newer JDKs where the option name changed, replace **--mac-bundle-signing-prefix** with **--mac-package-signing-prefix** per that JDK's man page.
 
-## 11. Signing prefix cho thành phần nhúng
+## 11. Signing Prefix for Embedded Components
 
-Một bundle có thể chứa executable hoặc thư viện cần ký nhưng chưa có bundle identifier riêng. Signing prefix được dùng để tạo identifier cho các thành phần đó.
+A bundle may contain executables or libraries requiring signing that do not have their own bundle identifier. A signing prefix is used to construct identifiers for those components.
 
-Ví dụ prefix:
+Example prefix:
 
 ~~~text
 com.example.inventory.
 ~~~
 
-Prefix kết thúc bằng dấu chấm để ghép với tên thành phần. Nó khác với bundle identifier chính:
+The prefix ends with a period so it can be concatenated with the component name. It differs from the main bundle identifier:
 
-| Giá trị | Ví dụ | Vai trò |
+| Value | Example | Role |
 |---|---|---|
-| Bundle identifier của ứng dụng | com.example.inventory | Định danh app chính. |
-| Signing prefix | com.example.inventory. | Tạo identifier cho thành phần chưa có identifier. |
-| Tên hiển thị | Inventory Desk | Tên người dùng nhìn thấy. |
+| Application bundle identifier | com.example.inventory | Identifies the main app. |
+| Signing prefix | com.example.inventory. | Constructs identifiers for components lacking an identifier. |
+| Display name | Inventory Desk | Name visible to the user. |
 
-Không dùng signing prefix để thay thế --mac-package-identifier. Nếu một helper hoặc framework đã có identifier riêng, hãy giữ identifier đó theo thiết kế của thành phần.
+Do not use a signing prefix to replace `--mac-package-identifier`. If a helper or framework already has its own identifier, keep that identifier according to the component's design.
 
-## 12. Hardened Runtime và entitlements khi notarize
+## 12. Hardened Runtime and Entitlements for Notarization
 
-Hardened Runtime bổ sung các biện pháp bảo vệ khi ứng dụng chạy. Apple yêu cầu bật Hardened Runtime cho app và command-line target trước khi gửi notarization.
+Hardened Runtime adds runtime protections when the application executes. Apple requires enabling Hardened Runtime for apps and command-line targets prior to submitting for notarization.
 
-Entitlements khai báo quyền hoặc ngoại lệ bảo mật mà executable cần. Chỉ thêm entitlement thực sự cần cho chức năng của ứng dụng:
+Entitlements declare permissions or security exceptions an executable needs. Only add entitlements genuinely required for application functionality:
 
-- Ứng dụng Java có thể cần các entitlement mặc định do jpackage cung cấp để runtime Java hoạt động.
-- Ứng dụng dùng JIT hoặc native component đặc thù có thể cần kiểm tra entitlement tương ứng.
-- Ứng dụng truy cập tài nguyên được bảo vệ cần quyền phù hợp với mô hình sandbox và cách xin quyền của macOS.
-- Không thêm entitlement rộng chỉ để làm cho notarization qua được.
+- Java applications may require default entitlements provided by jpackage for the Java runtime to operate.
+- Applications using JIT or specialized native components may need to check corresponding entitlements.
+- Applications accessing protected resources require permissions aligned with the sandbox model and macOS authorization prompts.
+- Do not add broad entitlements merely to pass notarization.
 
-Các JDK mới có tùy chọn --mac-entitlements để truyền file entitlement khi ký executable và library trong bundle. Tài liệu jpackage hiện hành mô tả resource mặc định dành cho runtime JDK. Nếu cần file tùy chỉnh, hãy dựa trên chức năng thực tế và tài liệu Apple.
+Newer JDKs have `--mac-entitlements` to pass an entitlements file when signing executables and libraries in the bundle. Current jpackage documentation describes default resources for the JDK runtime. If a custom file is needed, base it on actual functionality and Apple documentation.
 
-JDK 16 man page không liệt kê --mac-entitlements. Không đưa tùy chọn của JDK mới vào lệnh JDK 16 nếu binary đang dùng không hỗ trợ. Khi cần cấu hình entitlement riêng với JDK 16, dùng quy trình ký ngoài được Apple hỗ trợ hoặc nâng lên JDK có tùy chọn tương ứng; sau mọi bước ký phải xác minh lại chữ ký.
+The JDK 16 man page does not list `--mac-entitlements`. Do not include newer JDK options in JDK 16 commands if the active binary does not support them. When custom entitlements are needed with JDK 16, use an Apple-supported external signing workflow or upgrade to a JDK providing that option; verify signatures again after every signing step.
 
-## 13. Notarization cho ứng dụng phát hành trực tiếp
+## 13. Notarization for Directly Distributed Applications
 
-Notarization là quy trình gửi phần mềm đã ký Developer ID tới Apple để hệ thống tự động kiểm tra mã độc và các vấn đề ký. Đây không phải App Review và không chứng minh ứng dụng hoàn toàn an toàn.
+Notarization is the process of submitting Developer ID-signed software to Apple so automated systems check for malware and signing issues. It is not App Review and does not prove the application is completely safe.
 
-Các yêu cầu chính:
+Key requirements:
 
-1. Ký toàn bộ executable và code bundle cần phân phối.
-2. Dùng Developer ID certificate đúng loại.
-3. Bật Hardened Runtime cho app và command-line target.
-4. Ký kèm secure timestamp.
-5. Tạo container phân phối phù hợp và gửi tới notary service.
-6. Xem log kết quả, xử lý lỗi hoặc cảnh báo.
-7. Staple ticket notarization vào app, DMG hoặc PKG nếu định dạng hỗ trợ.
+1. Sign all executables and code bundles to be distributed.
+2. Use the right Developer ID certificate type.
+3. Enable Hardened Runtime for app and command-line targets.
+4. Sign with a secure timestamp.
+5. Create an appropriate distribution container and submit to the notary service.
+6. Inspect result logs and resolve errors or warnings.
+7. Staple the notarization ticket onto the app, DMG, or PKG if supported by the format.
 
-Apple hiện yêu cầu dùng **notarytool**; dịch vụ notarization không còn nhận upload qua altool từ ngày 1/11/2023. Không xây pipeline mới dựa trên altool hoặc Xcode 13 trở xuống.
+Apple now requires **notarytool**; the notarization service stopped accepting uploads via `altool` on November 1, 2023. Do not build new pipelines based on `altool` or Xcode 13 and earlier.
 
-## 14. Gửi và staple bằng notarytool
+## 14. Submitting and Stapling with notarytool
 
-Trước tiên, tạo keychain profile cho notarytool bằng thông tin xác thực App Store Connect theo hướng dẫn Apple. Sau đó gửi container:
+First, create a keychain profile for `notarytool` using App Store Connect credentials per Apple instructions. Then submit the container:
 
 ~~~bash
 xcrun notarytool submit dist/InventoryDesk.dmg \
@@ -303,165 +303,165 @@ xcrun notarytool submit dist/InventoryDesk.dmg \
   --wait
 ~~~
 
-Nếu gửi PKG, thay đường dẫn bằng file PKG. Dùng --wait để chờ kết quả; khi job hoàn tất, kiểm tra trạng thái và log notarization. Không phát hành nếu kết quả là Invalid.
+If submitting a PKG, replace the path with the PKG file. Use `--wait` to wait for the result; once the job finishes, inspect the status and notarization log. Do not release if the result is Invalid.
 
-Khi notarization thành công, staple ticket vào container:
+Once notarization succeeds, staple the ticket onto the container:
 
 ~~~bash
 xcrun stapler staple dist/InventoryDesk.dmg
 xcrun stapler validate dist/InventoryDesk.dmg
 ~~~
 
-Với PKG:
+For PKG:
 
 ~~~bash
 xcrun stapler staple dist/InventoryDesk.pkg
 xcrun stapler validate dist/InventoryDesk.pkg
 ~~~
 
-Staple giúp Gatekeeper xác minh ticket ngay cả khi máy người dùng không kết nối Internet. Nếu phân phối ZIP, không thể staple trực tiếp vào ZIP; hãy staple app bundle trước khi tạo ZIP.
+Stapling allows Gatekeeper to verify the ticket even when the user's machine is offline. If distributing a ZIP, you cannot staple directly to a ZIP; staple the app bundle before creating the ZIP.
 
-## 15. Thứ tự ký và đóng gói container
+## 15. Signing Order and Container Packaging
 
-Nếu phân phối một app bên trong PKG rồi đặt PKG trong DMG, thứ tự cần được kiểm soát:
+If distributing an app inside a PKG and placing the PKG inside a DMG, the order must be controlled:
 
-1. Ký code bên trong app bundle, từ thành phần nhúng đến bundle ngoài cùng.
-2. Ký app bundle.
-3. Tạo PKG và ký PKG bằng installer identity.
-4. Tạo DMG chứa PKG và ký DMG nếu kênh phân phối yêu cầu.
-5. Notarize container ngoài cùng mà người dùng tải xuống.
-6. Staple ticket vào container ngoài cùng.
+1. Sign code inside the app bundle, from embedded components outward to the outermost bundle.
+2. Sign the app bundle.
+3. Build the PKG and sign the PKG with the installer identity.
+4. Create the DMG containing the PKG and sign the DMG if required by the distribution channel.
+5. Notarize the outermost container that users download.
+6. Staple the ticket to the outermost container.
 
-Nếu chỉ phân phối DMG chứa app bundle, ký app trước, tạo DMG, ký DMG rồi notarize DMG. Nếu chỉ phân phối PKG, ký app, tạo và ký PKG rồi notarize PKG.
+If distributing only a DMG containing an app bundle, sign the app first, create the DMG, sign the DMG, and then notarize the DMG. If distributing only a PKG, sign the app, create and sign the PKG, and then notarize the PKG.
 
-Apple khuyến cáo không dùng codesign --deep để ký một sản phẩm phức tạp. Cách này có thể áp cùng entitlement cho mọi thành phần, dù helper hoặc executable nhúng cần quyền khác nhau. Hãy ký code theo thứ tự từ trong ra ngoài. Tùy chọn --deep có thể hữu ích khi xác minh đệ quy chữ ký, nhưng không nên dùng như cách ký tất cả thành phần trong một lệnh.
+Apple recommends against using `codesign --deep` to sign a complex product. That approach can apply the same entitlements to every component, even when helpers or embedded executables require different permissions. Sign code from the inside out. The `--deep` option can be useful when recursively verifying signatures, but should not be used as a way to sign all components in one command.
 
-## 16. Phân phối qua Mac App Store
+## 16. Distributing via the Mac App Store
 
-Mac App Store có quy trình khác với Developer ID distribution:
+The Mac App Store follows a different workflow from Developer ID distribution:
 
-- Bundle identifier phải khớp explicit App ID và app record trong App Store Connect.
-- Ứng dụng phải bật App Sandbox.
-- Các capability cần thiết phải được cấu hình trong App ID, entitlement và provisioning profile.
-- App phải được ký bằng danh tính phân phối App Store theo quy trình Apple hiện hành.
-- App được đóng gói và upload qua App Store Connect để Apple review.
+- Bundle identifier must match the explicit App ID and app record in App Store Connect.
+- The application must enable App Sandbox.
+- Required capabilities must be configured in the App ID, entitlements, and provisioning profile.
+- The app must be signed with the App Store distribution identity per current Apple procedures.
+- The app is packaged and uploaded via App Store Connect for Apple review.
 
-Apple hiện mô tả **Apple Distribution** là danh tính ký code cho ứng dụng Mac App Store. Tên certificate cũ như **3rd Party Mac Developer Application** hoặc **3rd Party Mac Developer Installer** có thể xuất hiện trong tài liệu jpackage hoặc quy trình cũ; không sao chép các tên này vào cấu hình mới nếu chúng không tồn tại trong keychain và không còn được Apple cấp cho workflow hiện hành. Xác nhận danh tính bằng Xcode/Apple Developer account và đối chiếu với tài liệu Apple mới nhất. Nếu jpackage của JDK đang dùng không nhận diện đúng danh tính hiện hành, hoàn tất bước ký và export bằng quy trình Xcode/Apple được hỗ trợ.
+Apple currently describes **Apple Distribution** as the code-signing identity for Mac App Store apps. Legacy certificate names such as **3rd Party Mac Developer Application** or **3rd Party Mac Developer Installer** may appear in jpackage docs or older workflows; do not copy those names into new configurations if they do not exist in your keychain and are no longer issued by Apple for current workflows. Verify identities via Xcode/Apple Developer account and check against current Apple documentation. If your active JDK's jpackage does not recognize current identities properly, complete signing and export using supported Xcode/Apple workflows.
 
-Với jpackage ở các JDK mới, có tùy chọn --mac-app-store để đánh dấu đầu ra dành cho Mac App Store và --mac-entitlements để chỉ định entitlement. Nếu không chỉ định entitlement tùy chỉnh, jpackage mới có thể dùng sandbox entitlement mặc định khi bật chế độ App Store.
+With jpackage in newer JDKs, `--mac-app-store` marks output for the Mac App Store and `--mac-entitlements` specifies entitlements. If custom entitlements are omitted, newer jpackage can use default sandbox entitlements when App Store mode is enabled.
 
-JDK 16 man page không liệt kê --mac-app-store hoặc --mac-entitlements. Vì vậy, không sao chép các tùy chọn này vào lệnh chạy bằng JDK 16 nếu lệnh trợ giúp không hỗ trợ. Với ứng dụng Java cần đưa lên Mac App Store, hãy dùng toolchain Apple hiện hành để hoàn thiện profile, entitlement, ký, đóng gói và upload; hoặc chọn JDK mới có các tùy chọn cần thiết rồi kiểm tra toàn bộ artifact theo quy trình App Store.
+The JDK 16 man page does not list `--mac-app-store` or `--mac-entitlements`. Therefore, do not copy those options into JDK 16 commands if the help command does not support them. For Java apps targeting the Mac App Store, use current Apple toolchains to finalize profiles, entitlements, signing, packaging, and upload; or choose a newer JDK that supports the needed options and verify the entire artifact against the App Store workflow.
 
-Notarization dành cho kênh phân phối trực tiếp Developer ID. App được gửi qua Mac App Store đi qua quy trình xác minh và review của App Store; không cần gửi notarization riêng như bản tải trực tiếp.
+Notarization applies to the direct Developer ID distribution channel. Apps submitted via the Mac App Store go through App Store verification and review; a separate notarization submission like direct downloads is not required.
 
-## 17. Kiểm tra chứng thư và chữ ký
+## 17. Inspecting Certificates and Signatures
 
-Sau khi tạo app image hoặc installer, kiểm tra danh tính ký và cấu trúc:
+After creating an app image or installer, inspect the signing identity and structure:
 
 ~~~bash
 codesign -dv --verbose=4 build/mac/InventoryDesk.app
 codesign --verify --deep --strict --verbose=2 build/mac/InventoryDesk.app
 ~~~
 
-Lệnh đầu hiển thị thông tin chữ ký, bao gồm authority và identifier. Lệnh thứ hai xác minh đệ quy code nhúng. Dùng --deep ở đây cho mục đích verify, không dùng làm cách ký toàn bundle.
+The first command displays signature details, including authority and identifier. The second recursively verifies embedded code. Use `--deep` here for verification, not as a method to sign the entire bundle.
 
-Kiểm tra bundle identifier:
+Check the bundle identifier:
 
 ~~~bash
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
   build/mac/InventoryDesk.app/Contents/Info.plist
 ~~~
 
-Với ứng dụng phân phối trực tiếp, có thể đánh giá Gatekeeper:
+For directly distributed apps, evaluate Gatekeeper:
 
 ~~~bash
 spctl --assess --type execute --verbose=4 \
   build/mac/InventoryDesk.app
 ~~~
 
-Đối với DMG, kiểm tra integrity của image:
+For DMG, verify image integrity:
 
 ~~~bash
 hdiutil verify dist/InventoryDesk.dmg
 ~~~
 
-Kiểm tra chữ ký thành công không thay thế bước notarization. Tương tự, notarization thành công không thay thế kiểm thử chức năng và kiểm tra khả năng cài đặt trên các phiên bản macOS được hỗ trợ.
+Successful signature verification does not replace notarization. Likewise, successful notarization does not replace functional testing and installation verification on supported macOS versions.
 
-## 18. Kiểm tra bundle và chữ ký sau khi tạo
+## 18. Verifying the Bundle and Signature After Creation
 
-Trước khi phát hành, xác minh:
+Before release, verify:
 
-1. CFBundleIdentifier đúng và ổn định.
-2. Tên hiển thị, version và icon đúng.
-3. App bundle chứa runtime và resource cần thiết.
-4. Mọi executable, framework, helper và native library có chữ ký hợp lệ.
-5. Team ID và signing identity đúng kênh phân phối.
-6. Entitlements chỉ cấp các quyền cần thiết.
-7. Hardened Runtime được bật nếu gửi notarization.
-8. Installer package được ký bằng installer identity đúng loại.
-9. Notarization status là Accepted và ticket đã được staple khi cần.
-10. Gatekeeper chấp nhận app trên máy macOS sạch.
+1. `CFBundleIdentifier` is accurate and stable.
+2. Display name, version, and icon are correct.
+3. The app bundle contains the required runtime and resources.
+4. Every executable, framework, helper, and native library has a valid signature.
+5. Team ID and signing identity match the distribution channel.
+6. Entitlements grant only necessary permissions.
+7. Hardened Runtime is enabled if submitting for notarization.
+8. The installer package is signed with the right installer identity type.
+9. Notarization status is Accepted and the ticket is stapled when applicable.
+10. Gatekeeper accepts the app on a clean macOS machine.
 
-Không chỉnh sửa file trong app bundle sau khi ký. Nếu thay Info.plist, runtime, native library, icon hoặc resource nằm trong vùng được chữ ký bảo vệ, hãy tạo lại chữ ký và kiểm tra lại quy trình notarization.
+Do not modify files inside the app bundle after signing. If changing `Info.plist`, runtime, native libraries, icons, or resources covered by the signature, re-sign and re-verify notarization.
 
-## 19. Lỗi thường gặp
+## 19. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| App xuất hiện như ứng dụng mới sau nâng cấp | Bundle identifier bị đổi | Giữ --mac-package-identifier ổn định qua các phiên bản. |
-| App Store Connect từ chối bundle ID | Identifier không khớp App ID/app record | Đồng bộ CFBundleIdentifier với explicit App ID và App Store Connect. |
-| jpackage không tìm thấy signing identity | Certificate hoặc private key chưa có trong keychain của tài khoản build | Kiểm tra security find-identity và keychain đang dùng. |
-| DMG ký được nhưng PKG không ký được | Dùng Developer ID Application thay cho Developer ID Installer | Dùng đúng installer signing identity cho PKG. |
-| Notarization từ chối ứng dụng | Thiếu Developer ID, Hardened Runtime, timestamp hoặc chữ ký thành phần nhúng không hợp lệ | Đọc notarization log, sửa lỗi ký và gửi lại. |
-| Chữ ký sai sau khi thay file trong app bundle | Nội dung đã thay đổi sau khi ký | Hoàn tất mọi thay đổi trước khi ký; sau chỉnh sửa phải ký lại. |
-| Bundle identifier của helper bị trùng | Signing prefix hoặc identifier riêng không được thiết kế rõ | Cấp namespace riêng và kiểm tra từng nested bundle. |
-| Lệnh jpackage báo không nhận --mac-entitlements | Đang dùng JDK không hỗ trợ tùy chọn này | Kiểm tra jpackage --help; dùng quy trình ký ngoài hoặc JDK có hỗ trợ. |
-| App Store build bị từ chối do sandbox | Thiếu App Sandbox hoặc entitlement/profile không khớp | Kiểm tra App ID, provisioning profile và entitlement theo yêu cầu App Store. |
-| Dùng altool không thể gửi notarization | Apple đã ngừng nhận upload qua altool | Chuyển sang notarytool và stapler. |
+| App appears as a new app after upgrade | Bundle identifier changed | Keep `--mac-package-identifier` stable across releases. |
+| App Store Connect rejects bundle ID | Identifier mismatches App ID/app record | Sync `CFBundleIdentifier` with explicit App ID and App Store Connect. |
+| jpackage cannot find signing identity | Certificate or private key missing from build account's keychain | Check `security find-identity` and active keychain. |
+| DMG signs fine but PKG fails to sign | Used Developer ID Application instead of Developer ID Installer | Use the right installer signing identity for PKG. |
+| Notarization rejects application | Incomplete signing, missing Hardened Runtime/timestamp, or invalid embedded component signature | Read notarization log, fix signing, and resubmit. |
+| Invalid signature after modifying files in app bundle | Contents changed after signing | Complete all edits before signing; re-sign after modifications. |
+| Helper bundle identifier collides | Signing prefix or individual identifier poorly designed | Assign distinct namespaces and inspect each nested bundle. |
+| jpackage reports unrecognized `--mac-entitlements` | Using a JDK that does not support this option | Check `jpackage --help`; use external signing workflow or a supporting JDK. |
+| App Store build rejected due to sandbox | Missing App Sandbox or mismatched entitlement/profile | Verify App ID, provisioning profile, and entitlements per App Store requirements. |
+| Cannot submit notarization using `altool` | Apple discontinued uploads via `altool` | Switch to `notarytool` and `stapler`. |
 
-## 20. Quy trình phát hành trực tiếp đề xuất
+## 20. Recommended Direct Distribution Workflow
 
-1. Chọn bundle identifier reverse-DNS và giữ nguyên qua các phiên bản.
-2. Tạo application image bằng jpackage trên macOS runner.
-3. Kiểm tra Info.plist và CFBundleIdentifier.
-4. Cài Developer ID Application identity; nếu tạo PKG, chuẩn bị thêm Developer ID Installer identity.
-5. Ký app bundle và code nhúng bằng jpackage hoặc quy trình codesign được kiểm soát.
-6. Bật Hardened Runtime và dùng entitlements tối thiểu.
-7. Tạo DMG/PKG và ký container nếu cần.
-8. Gửi container ngoài cùng bằng notarytool.
-9. Xem log, staple và validate ticket.
-10. Kiểm tra Gatekeeper và cài thử trên máy sạch.
-11. Lưu artifact, checksum, bundle ID, Team ID, JDK, Xcode và kết quả notarization.
+1. Choose a reverse-DNS bundle identifier and keep it constant across versions.
+2. Build the application image with jpackage on a macOS runner.
+3. Verify `Info.plist` and `CFBundleIdentifier`.
+4. Install the Developer ID Application identity; if building PKG, also prepare Developer ID Installer identity.
+5. Sign the app bundle and embedded code using jpackage or a controlled `codesign` workflow.
+6. Enable Hardened Runtime and use minimal entitlements.
+7. Build the DMG/PKG and sign the container if needed.
+8. Submit the outermost container via `notarytool`.
+9. Inspect logs, staple, and validate the ticket.
+10. Test Gatekeeper and perform a test install on a clean machine.
+11. Store the artifact, checksums, bundle ID, Team ID, JDK, Xcode, and notarization results.
 
-## 21. Quy trình phát hành Mac App Store đề xuất
+## 21. Recommended Mac App Store Release Workflow
 
-1. Chọn bundle identifier và đăng ký explicit App ID.
-2. Tạo app record trong App Store Connect với cùng bundle ID.
-3. Cấu hình App Sandbox, capabilities và entitlements.
-4. Tạo App Store provisioning profile tương ứng với App ID.
-5. Dùng danh tính ký phân phối App Store theo hướng dẫn Apple hiện hành.
-6. Tạo app bundle và installer package đáp ứng yêu cầu App Store.
-7. Xác minh bundle ID, chữ ký, profile và entitlement.
-8. Upload qua App Store Connect/Transporter và xử lý kết quả validation.
-9. Gửi App Review và phát hành qua App Store.
+1. Choose a bundle identifier and register an explicit App ID.
+2. Create an app record in App Store Connect with the same bundle ID.
+3. Configure App Sandbox, capabilities, and entitlements.
+4. Create an App Store provisioning profile matching the App ID.
+5. Use the App Store distribution signing identity per current Apple guidelines.
+6. Build the app bundle and installer package meeting App Store requirements.
+7. Verify bundle ID, signatures, profile, and entitlements.
+8. Upload via App Store Connect/Transporter and resolve validation findings.
+9. Submit for App Review and release via the App Store.
 
-Nếu dùng jpackage mới với --mac-app-store, xác nhận option và entitlement mặc định trong tài liệu đúng JDK. Không mặc định rằng cờ này tự tạo app record, profile, upload hay hoàn tất App Review.
+If using newer jpackage with `--mac-app-store`, confirm the option and default entitlements in the exact JDK's documentation. Do not assume this flag automatically creates app records, profiles, uploads, or completes App Review.
 
-## 22. Cách áp dụng trong quy trình Java hiện đại
+## 22. Applying This in Modern Java Workflows
 
-- Chỉ định --mac-package-identifier tường minh và giữ ổn định qua các bản phát hành.
-- Phân biệt bundle identifier với tên hiển thị và signing prefix.
-- Dùng Developer ID Application cho app bundle phân phối trực tiếp; dùng Developer ID Installer cho PKG trực tiếp.
-- Bật Hardened Runtime, secure timestamp và entitlement tối thiểu khi notarize.
-- Dùng notarytool và stapler; không dùng altool đã ngừng được Apple hỗ trợ.
-- Với Mac App Store, đồng bộ bundle ID, App ID, App Store Connect, sandbox, profile và danh tính phân phối.
-- Kiểm tra phiên bản JDK trước khi dùng --mac-entitlements, --mac-app-store hoặc signing-prefix option.
-- Ký code nhúng từ trong ra ngoài; không dùng codesign --deep để ký toàn bộ ứng dụng.
-- Kiểm tra chữ ký, notarization, Gatekeeper và cài đặt thực tế trước khi phát hành.
+- Specify `--mac-package-identifier` explicitly and keep it stable across releases.
+- Distinguish the bundle identifier from the display name and signing prefix.
+- Use Developer ID Application for directly distributed app bundles; use Developer ID Installer for directly distributed PKGs.
+- Enable Hardened Runtime, secure timestamps, and minimal entitlements when notarizing.
+- Use `notarytool` and `stapler`; do not use `altool`, which Apple no longer supports.
+- For the Mac App Store, synchronize bundle ID, App ID, App Store Connect, sandbox, profile, and distribution identity.
+- Check your JDK version before using `--mac-entitlements`, `--mac-app-store`, or signing-prefix options.
+- Sign embedded code from the inside out; do not use `codesign --deep` to sign the whole application.
+- Verify signatures, notarization, Gatekeeper, and actual installation prior to release.
 
-Bundle identifier ổn định giúp macOS nhận diện ứng dụng nhất quán; code signing xác nhận nguồn gốc và tính toàn vẹn của ứng dụng. Chọn đúng Developer ID hoặc App Store distribution, cấu hình entitlement theo kênh phát hành và hoàn tất notarization khi phân phối trực tiếp sẽ giúp ứng dụng Java đáp ứng cơ chế bảo mật macOS hiện hành.
+A stable bundle identifier enables macOS to recognize the application consistently; code signing verifies origin and application integrity. Choosing the right Developer ID or App Store distribution channel, configuring entitlements for the channel, and completing notarization for direct distribution help Java applications satisfy modern macOS security mechanisms.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Oracle JDK 16 — Sign the Application Package (macOS)](https://docs.oracle.com/en/java/javase/16/jpackage/support-application-features.html)

@@ -1,113 +1,113 @@
-# Xác định charset từ hợp đồng hoặc metadata thay vì suy đoán chỉ từ hình thức hiển thị
+# Determining the Charset from a Contract or Metadata Instead of Guessing from Visual Appearance
 
-## 1. Charset là một phần của hợp đồng dữ liệu
+## 1. Charset Is Part of the Data Contract
 
-Byte không tự mang theo tên charset. Một dãy byte chỉ có thể được diễn giải thành văn bản khi chương trình biết quy tắc ánh xạ byte sang ký tự. Cùng một dãy byte có thể tạo ra những chuỗi khác nhau dưới UTF-8, ISO-8859-1, Windows-1252 hoặc một charset khác.
+Bytes do not carry a charset name inside themselves. A byte sequence can be interpreted as text only when the program knows the byte-to-character mapping rule. The exact same byte sequence can produce different strings under UTF-8, ISO-8859-1, Windows-1252, or another charset.
 
-Vì vậy, khi nhận một file, response HTTP, message từ queue hoặc dữ liệu từ thiết bị, câu hỏi đầu tiên không phải là “chữ đang hiển thị trông giống charset nào?”. Câu hỏi đúng là **bên tạo dữ liệu đã cam kết encoding nào, và cam kết đó được ghi ở đâu?**
+Therefore, when receiving a file, HTTP response, queue message, or device payload, the first question is not "what charset does the displayed text look like?" The proper question is **which encoding did the data producer commit to, and where is that commitment recorded?**
 
-Nguồn xác định charset có thể là:
+Sources that determine the charset include:
 
-- Đặc tả giao thức hoặc định dạng file.
-- Metadata đi kèm payload, chẳng hạn `Content-Type` của HTTP hoặc khai báo encoding trong XML.
-- Cấu hình rõ ràng giữa bên gửi và bên nhận.
-- Byte Order Mark (BOM), nếu định dạng cho phép và không có metadata ưu tiên cao hơn.
-- Tài liệu của hệ thống tạo file hoặc API cung cấp dữ liệu.
+- Protocol or file format specifications.
+- Metadata accompanying the payload, such as HTTP `Content-Type` or an XML encoding declaration.
+- Explicit configuration agreed upon between sender and receiver.
+- Byte Order Mark (BOM), when permitted by the format and no higher-priority metadata overrides it.
+- Documentation of the file-producing system or data-providing API.
 
-Hình thức hiển thị chỉ là một triệu chứng để điều tra. Nó không chứng minh byte đã được giải mã đúng.
+Visual appearance is merely a symptom to investigate. It does not prove that bytes were decoded accurately.
 
 ```text
-Nguồn dữ liệu
+Data source
     |
     v
-Tìm hợp đồng / metadata / định dạng
+Locate contract / metadata / format
     |
-    +--> Charset đã xác định? ---- Không ----> Dừng, yêu cầu metadata hoặc xác minh nguồn
+    +--> Charset identified? ---- No ----> Stop, request metadata or verify source
     |          |
-    |         Có
+    |         Yes
     |          v
-    |     Chọn Charset tường minh
-    |          |
-    |          v
-    |     Decode có kiểm soát
+    |     Select explicit Charset
     |          |
     |          v
-    |     Kiểm tra nội dung / cấu trúc
+    |     Controlled decoding
     |          |
     |          v
-    |     Xử lý nghiệp vụ
+    |     Verify content / structure
+    |          |
+    |          v
+    |     Business processing
     |
-    +--> BOM hoặc detector chỉ là bằng chứng bổ trợ, không thay hợp đồng
+    +--> BOM or detector is only supporting evidence, not a contract substitute
 ```
 
-Trong Java 18, JEP 400 đưa UTF-8 thành default charset thông thường của JVM. Thay đổi đó giúp môi trường Java nhất quán hơn, nhưng không thay thế hợp đồng encoding của từng giao thức, file hoặc API.
+In Java 18, JEP 400 makes UTF-8 the JVM's typical default charset. That change makes the Java environment more consistent, yet does not replace the encoding contract of individual protocols, files, or APIs.
 
-## 2. Thứ tự ưu tiên khi xác định charset
+## 2. Precedence Order When Determining a Charset
 
-Khi có nhiều dấu hiệu, cần dùng một quy tắc ưu tiên rõ ràng. Thứ tự dưới đây là hướng dẫn thực tế; đặc tả của định dạng cụ thể luôn có quyền quyết định cuối cùng.
+When multiple signals exist, apply a clear precedence rule. The order below is a practical guideline; the specific format's specification always holds final authority.
 
-| Mức ưu tiên | Nguồn thông tin | Cách sử dụng |
+| Priority | Information source | How to use |
 | --- | --- | --- |
-| 1 | Đặc tả giao thức/định dạng có thẩm quyền | Tuân theo charset bắt buộc hoặc quy tắc tự xác định của định dạng |
-| 2 | Metadata được bên gửi công bố theo hợp đồng | Dùng charset ghi trong metadata sau khi kiểm tra cú pháp và phạm vi |
-| 3 | Cấu hình tích hợp đã thống nhất | Dùng charset đã được cấu hình cho endpoint, đối tác hoặc nguồn cụ thể |
-| 4 | BOM hoặc chữ ký định dạng | Dùng khi định dạng cho phép và không mâu thuẫn với metadata có thẩm quyền |
-| 5 | Công cụ nhận diện encoding | Chỉ xem là gợi ý có xác suất, cần xác minh thêm |
-| 6 | Hình thức hiển thị | Chỉ dùng để phát hiện triệu chứng, không dùng làm căn cứ quyết định |
+| 1 | Authoritative protocol/format specification | Follow the mandatory charset or self-identification rule of the format |
+| 2 | Metadata published by the sender per contract | Use the charset in metadata after validating syntax and scope |
+| 3 | Agreed integration configuration | Use the charset configured for the specific endpoint, partner, or source |
+| 4 | BOM or format signature | Use when allowed by the format and consistent with authoritative metadata |
+| 5 | Encoding detection tools | Treat purely as a probabilistic hint requiring further verification |
+| 6 | Visual appearance | Use only to spot symptoms, never as a basis for decisions |
 
-Ví dụ, JSON trao đổi giữa các hệ thống có quy tắc UTF-8 trong RFC 8259; XML có thể khai báo encoding trong XML declaration và còn chịu quy tắc ưu tiên của giao thức vận chuyển. Một file CSV thông thường không có một charset phổ quát chỉ dựa vào phần mở rộng `.csv`; cần hợp đồng từ hệ thống xuất file hoặc metadata đi kèm.
+For instance, JSON exchanged between systems follows UTF-8 rules in RFC 8259; XML can declare encoding in an XML declaration and is also subject to transport-layer precedence rules. A plain CSV file has no universal charset implied merely by its `.csv` extension; you need a contract from the exporting system or accompanying metadata.
 
-Nếu metadata mâu thuẫn với BOM, không tự động chọn dấu hiệu “trông hợp lý hơn”. Kiểm tra đặc tả định dạng và quy tắc ưu tiên của nó. Nếu không thể giải quyết mâu thuẫn, từ chối xử lý hoặc yêu cầu nguồn gửi xác nhận.
+If metadata conflicts with a BOM, do not automatically pick whichever signal "looks more reasonable." Check the format specification and its precedence rules. If the conflict cannot be resolved, reject processing or ask the sender to confirm.
 
-## 3. Vì sao không thể luôn suy ra charset từ byte?
+## 3. Why You Cannot Always Infer the Charset from Bytes
 
-Một số charset có vùng byte trùng nhau. ASCII là ví dụ rõ ràng: byte `41 42 43` biểu diễn `ABC` trong UTF-8, ISO-8859-1 và nhiều charset khác. Chỉ nhìn byte không thể biết nguồn đã định dùng charset nào.
+Several charsets share overlapping byte ranges. ASCII is an obvious example: bytes `41 42 43` represent `ABC` in UTF-8, ISO-8859-1, and many other charsets. Inspecting bytes alone cannot tell which charset the source intended.
 
-Ngay cả khi byte tạo thành UTF-8 hợp lệ, điều đó cũng chưa chứng minh UTF-8 là encoding ban đầu. Ví dụ:
+Even when bytes form valid UTF-8, that still does not prove UTF-8 was the original encoding. For example:
 
-| Byte | Giải mã UTF-8 | Giải mã ISO-8859-1 |
+| Bytes | UTF-8 decode | ISO-8859-1 decode |
 | --- | --- | --- |
 | `43 61 66 C3 A9` | `Café` | `CafÃ©` |
 | `41 42 43` | `ABC` | `ABC` |
 
-Dãy `C3 A9` là UTF-8 hợp lệ cho `é`, nhưng cũng là hai byte hợp lệ của ISO-8859-1. Nếu bên tạo file chủ ý ghi hai ký tự `Ã` và `©` bằng Latin-1, decoder UTF-8 vẫn có thể đọc thành `é` mà không phát sinh lỗi.
+The sequence `C3 A9` is valid UTF-8 for `é`, yet also two valid ISO-8859-1 bytes. If the file producer intentionally wrote the two characters `Ã` and `©` in Latin-1, a UTF-8 decoder can still read them as `é` without throwing any error.
 
-Do đó:
+Consequently:
 
-- “Decode UTF-8 không lỗi” là bằng chứng byte hợp lệ theo UTF-8.
-- Nó không phải bằng chứng tuyệt đối rằng bên tạo đã cam kết UTF-8.
-- “Decode ra chữ dễ đọc” càng không phải bằng chứng về encoding đúng.
-- Thử lần lượt nhiều charset rồi chọn kết quả có vẻ hợp lý là một heuristic, không phải xác minh hợp đồng.
+- "Decoding as UTF-8 without errors" proves only that bytes are valid UTF-8.
+- It is not absolute proof that the producer committed to UTF-8.
+- "Decoding into readable text" is even less proof of the true encoding.
+- Trying multiple charsets in turn and picking whichever looks plausible is a heuristic, not contract verification.
 
-Nếu không có đặc tả, metadata, cấu hình hoặc nguồn đáng tin cậy để xác định charset, hãy ghi nhận trạng thái chưa xác định thay vì tự chọn một charset.
+Without a specification, metadata, configuration, or reliable source to establish the charset, record the status as undetermined instead of picking a charset arbitrarily.
 
-## 4. BOM là dấu hiệu hữu ích nhưng không phải metadata vạn năng
+## 4. BOM Is a Useful Signal, Not Universal Metadata
 
-Byte Order Mark là chuỗi byte ở đầu một số văn bản Unicode. BOM có thể giúp nhận diện encoding hoặc thứ tự byte, nhưng cách sử dụng phụ thuộc định dạng.
+A Byte Order Mark is a byte sequence at the start of some Unicode texts. A BOM can help identify encoding or byte order, yet its usage depends on the format.
 
-| BOM | Byte hex | Ý nghĩa thường gặp |
+| BOM | Hex bytes | Common meaning |
 | --- | --- | --- |
-| UTF-8 | `EF BB BF` | Dấu hiệu UTF-8 có BOM |
+| UTF-8 | `EF BB BF` | UTF-8 with BOM marker |
 | UTF-16 big-endian | `FE FF` | UTF-16 BE |
 | UTF-16 little-endian | `FF FE` | UTF-16 LE |
 | UTF-32 big-endian | `00 00 FE FF` | UTF-32 BE |
 | UTF-32 little-endian | `FF FE 00 00` | UTF-32 LE |
 
-Khi tự kiểm tra BOM, thử mẫu UTF-32 trước mẫu UTF-16. BOM UTF-32 LE bắt đầu bằng `FF FE`, trùng hai byte đầu của BOM UTF-16 LE; nếu kiểm tra UTF-16 trước, chương trình có thể phân loại nhầm.
+When inspecting BOMs manually, check UTF-32 patterns before UTF-16 patterns. The UTF-32 LE BOM begins with `FF FE`, matching the first two bytes of the UTF-16 LE BOM; checking UTF-16 first can misclassify the file.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- UTF-8 không bắt buộc phải có BOM. Không có BOM không có nghĩa file không phải UTF-8.
-- Một số giao thức cấm BOM; một số cho phép hoặc quy định cách xử lý riêng.
-- BOM không thay thế metadata khi định dạng đã quy định nguồn charset khác.
-- Không phải mọi API Java đều tự loại bỏ BOM trước nội dung.
-- Chuỗi byte `FF FE` có thể là BOM UTF-16 LE, nhưng trong một định dạng khác nó có thể mang ý nghĩa khác; phải xét đúng ngữ cảnh.
+- UTF-8 does not require a BOM. Lacking a BOM does not mean a file is not UTF-8.
+- Some protocols forbid BOMs; others allow them or define specific handling rules.
+- A BOM does not override metadata when the format designates another charset source.
+- Not every Java API strips BOMs automatically before content.
+- The byte sequence `FF FE` may be a UTF-16 LE BOM, yet in another format it can mean something else; consider the context.
 
-Với UTF-8, decoder `StandardCharsets.UTF_8` giải mã BOM thành ký tự `U+FEFF` ở đầu chuỗi; nó không phải API tổng quát để tự động xóa BOM khỏi mọi định dạng. Nếu định dạng yêu cầu bỏ BOM, hãy nhận diện và bỏ đúng ba byte đầu trước khi decode, sau khi đã xác minh đó là BOM UTF-8 theo hợp đồng.
+For UTF-8, the `StandardCharsets.UTF_8` decoder decodes a BOM into the leading character `U+FEFF`; it is not a general-purpose API for automatically stripping BOMs from all formats. If the format requires stripping a BOM, detect and remove only the first three bytes prior to decoding after confirming it is a contract-allowed UTF-8 BOM.
 
-### 4.1. Kiểm tra BOM trên byte đầu vào
+### 4.1. Checking BOM on Input Bytes
 
-Ví dụ đọc một file nhỏ vào byte array và kiểm tra BOM UTF-8:
+Example reading a small file into a byte array and checking for a UTF-8 BOM:
 
 ```java
 import java.nio.file.Files;
@@ -127,37 +127,37 @@ byte[] payload = hasUtf8Bom
         : bytes;
 ```
 
-Đây là ví dụ cho file có kích thước phù hợp với bộ nhớ. Với file lớn, hãy kiểm tra một prefix nhỏ qua `InputStream` hoặc `PushbackInputStream`, rồi tiếp tục streaming. Không dùng `readAllBytes()` cho file không giới hạn kích thước.
+This example fits files small enough for memory. For large files, inspect a small prefix via `InputStream` or `PushbackInputStream`, then continue streaming. Never call `readAllBytes()` on unbounded files.
 
-Không xóa ba byte đầu chỉ vì chúng “trông giống” BOM trong một payload nhị phân. Chỉ thực hiện bước này nếu định dạng văn bản cho phép BOM và encoding đã được xác định.
+Do not delete the first three bytes just because they "look like" a BOM inside a binary payload. Perform this step only when the text format allows BOMs and the encoding has already been established.
 
-## 5. Metadata thường gặp trong các định dạng
+## 5. Common Metadata Across Formats
 
-Metadata có thể nằm ngoài payload hoặc bên trong nội dung. Hãy đọc metadata theo đúng đặc tả của định dạng.
+Metadata can reside outside the payload or inside the content itself. Read metadata strictly per the format's specification.
 
-| Nguồn | Metadata hoặc quy tắc cần kiểm tra |
+| Source | Metadata or rule to check |
 | --- | --- |
-| HTTP response | `Content-Type` và tham số `charset` nếu media type định nghĩa/sử dụng tham số đó; đặc tả riêng của media type |
-| XML | XML declaration, BOM và quy tắc encoding của XML; đồng thời xét metadata tầng vận chuyển |
-| JSON | Quy tắc encoding của JSON theo RFC 8259; JSON trao đổi giữa các hệ thống phải dùng UTF-8 |
-| Database | Charset/collation của database, column type, driver và cấu hình kết nối |
-| Message queue | Schema registry, message attributes, content type hoặc hợp đồng topic |
-| File xuất từ ứng dụng | Cấu hình export, tài liệu sản phẩm hoặc metadata được gửi kèm |
-| Properties | Hợp đồng riêng của API được dùng để đọc; không suy từ đuôi `.properties` |
+| HTTP response | `Content-Type` and the `charset` parameter if defined/used by the media type; media-type specification |
+| XML | XML declaration, BOM, and XML encoding rules; also consider transport-layer metadata |
+| JSON | JSON encoding rules per RFC 8259; JSON exchanged between systems must use UTF-8 |
+| Database | Database charset/collation, column types, driver, and connection configuration |
+| Message queue | Schema registry, message attributes, content type, or topic contract |
+| Application-exported file | Export settings, product documentation, or accompanying metadata |
+| Properties | Specific contract of the API used to read; do not infer from `.properties` extension |
 
-Không phải mọi định dạng đều có trường `charset`. Nếu metadata không có, đặc tả có thể quy định encoding cố định. Ví dụ JSON hiện đại có quy tắc UTF-8 riêng; không cần đoán encoding từ terminal.
+Not every format carries a `charset` field. Where metadata is absent, the specification may mandate a fixed encoding. For example, modern JSON has its own UTF-8 rule; there is no need to guess encoding from a terminal.
 
 ### 5.1. HTTP Content-Type
 
-Một response có thể cung cấp metadata như:
+A response may provide metadata such as:
 
 ```http
 Content-Type: text/plain; charset=UTF-8
 ```
 
-Nếu API server và client đã thống nhất charset, hãy đọc header bằng HTTP client và chuyển label charset sang `Charset` sau khi xác thực. Đừng tự parse header bằng cách tìm chuỗi con `charset=` trong một chuỗi bất kỳ; media type có quy tắc cú pháp, dấu nháy, khoảng trắng và tham số riêng.
+Once the server and client APIs agree on the charset, read the header via the HTTP client and resolve the charset label into a `Charset` after validation. Do not parse the header naively by searching for a `charset=` substring anywhere; media types have their own syntax, quoted strings, whitespace, and parameter rules.
 
-Ví dụ sau giả định tầng HTTP đã cung cấp một charset label đã được tách và xác thực từ header:
+The snippet below assumes the HTTP layer has already extracted and validated a charset label from the header:
 
 ```java
 import java.nio.charset.Charset;
@@ -169,19 +169,19 @@ String canonicalName = charset.name();
 System.out.println(canonicalName);
 ```
 
-`Charset.forName` có thể ném `IllegalCharsetNameException` hoặc `UnsupportedCharsetException`. Không âm thầm thay charset không hỗ trợ bằng default charset. Hãy trả lỗi cấu hình hoặc xử lý theo hợp đồng của endpoint.
+`Charset.forName` can throw `IllegalCharsetNameException` or `UnsupportedCharsetException`. Do not silently substitute an unsupported charset with the default charset. Report a configuration error or handle it according to the endpoint's contract.
 
-### 5.2. XML và JSON
+### 5.2. XML and JSON
 
-Với XML, không chỉ nhìn tên file `.xml`. Encoding có thể được khai báo trong XML declaration; BOM và metadata tầng vận chuyển cũng có thể tham gia theo quy tắc XML. Dùng XML parser tuân thủ đặc tả để xử lý encoding, thay vì tự cắt header rồi decode nội dung bằng một charset đoán được.
+For XML, do not look solely at the `.xml` filename. Encoding can be declared in the XML declaration; BOMs and transport-layer metadata may also apply per XML rules. Use a specification-compliant XML parser to handle encoding instead of manually slicing headers and decoding the body with a guessed charset.
 
-Với JSON theo RFC 8259, văn bản JSON được trao đổi giữa các hệ thống phải được mã hóa UTF-8. Nếu nhận JSON qua HTTP, vẫn cần tuân theo media type và hợp đồng API, nhưng không tự chọn Windows-1252 chỉ vì một terminal đang hiển thị ký tự sai.
+For JSON under RFC 8259, JSON text exchanged between systems must be encoded in UTF-8. When receiving JSON over HTTP, still respect the media type and API contract, rather than picking Windows-1252 merely because a terminal misrenders characters.
 
-## 6. JEP 400: UTF-8 mặc định không thay hợp đồng của payload
+## 6. JEP 400: UTF-8 by Default Does Not Replace the Payload Contract
 
-JEP 400 có hiệu lực từ Java 18 và đặt UTF-8 làm default charset thông thường cho Java SE. Những API thật sự dựa trên `Charset.defaultCharset()` chịu ảnh hưởng của thay đổi này.
+JEP 400 took effect in Java 18 and makes UTF-8 the typical default charset for Java SE. APIs that genuinely rely on `Charset.defaultCharset()` are affected by this change.
 
-Ví dụ các API dựa vào default charset:
+Examples of APIs relying on the default charset:
 
 ```java
 import java.nio.charset.Charset;
@@ -194,7 +194,7 @@ byte[] toBytes = text.getBytes();
 System.out.println(Charset.defaultCharset());
 ```
 
-Để tránh phụ thuộc default charset, dùng overload có charset:
+To avoid depending on the default charset, use overloads accepting a charset:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -205,38 +205,38 @@ String fromUtf8 = new String(bytes, StandardCharsets.UTF_8);
 byte[] utf8Bytes = text.getBytes(StandardCharsets.UTF_8);
 ```
 
-Tuy nhiên, phải dùng UTF-8 vì hợp đồng payload quy định UTF-8, không phải chỉ vì Java 18 chọn UTF-8 làm default.
+However, use UTF-8 because the payload contract specifies UTF-8, not merely because Java 18 chose UTF-8 as the default.
 
-Một số cấu hình tương thích của JDK có thể làm default charset khác UTF-8, chẳng hạn chế độ `COMPAT` được hỗ trợ qua `file.encoding`. Không nên đặt `file.encoding` trong ứng dụng để “sửa” một payload cụ thể. Hãy chọn charset tại API đọc/ghi dữ liệu đó.
+Certain JDK compatibility settings can make the default charset differ from UTF-8, such as `COMPAT` mode supported via `file.encoding`. Do not set `file.encoding` in an application to "patch" a specific payload. Choose the charset directly at the API reading or writing that data.
 
-### 6.1. API có hợp đồng charset riêng
+### 6.1. APIs with Dedicated Charset Contracts
 
-Không thể suy luận charset của mọi API chỉ từ phiên bản Java:
+You cannot deduce every API's charset purely from the Java version:
 
-| API | Charset khi không truyền charset |
+| API | Charset when omitted |
 | --- | --- |
-| `Files.readString(path)` | UTF-8 theo hợp đồng Files API |
-| `Files.newBufferedReader(path)` | UTF-8 theo hợp đồng Files API |
-| `new String(bytes)` | Default charset của JVM |
-| `text.getBytes()` | Default charset của JVM |
-| `Properties.load(InputStream)` | ISO-8859-1 theo hợp đồng Properties |
-| `PropertyResourceBundle(InputStream)` | UTF-8 trước; mặc định fallback ISO-8859-1 khi UTF-8 malformed/unmappable; `java.util.PropertyResourceBundle.encoding` có thể khóa một encoding |
-| `new InputStreamReader(input)` | Default charset của JVM |
+| `Files.readString(path)` | UTF-8 per Files API contract |
+| `Files.newBufferedReader(path)` | UTF-8 per Files API contract |
+| `new String(bytes)` | JVM default charset |
+| `text.getBytes()` | JVM default charset |
+| `Properties.load(InputStream)` | ISO-8859-1 per Properties contract |
+| `PropertyResourceBundle(InputStream)` | UTF-8 first; falls back to ISO-8859-1 by default on malformed/unmappable input; `java.util.PropertyResourceBundle.encoding` can lock one encoding |
+| `new InputStreamReader(input)` | JVM default charset |
 
-Ví dụ Properties cho thấy cùng một đuôi `.properties` nhưng API khác nhau có thể có hợp đồng byte khác nhau. Hãy xác định chính xác API đang được gọi, không dùng một quy tắc chung cho mọi file văn bản.
+The Properties example shows that even with the same `.properties` extension, different APIs enforce different byte contracts. Identify the exact API being called rather than applying one blanket rule to all text files.
 
-Với `PropertyResourceBundle(InputStream)`, system property `java.util.PropertyResourceBundle.encoding` được đọc khi lớp khởi tạo. Nếu cần cấu hình UTF-8 hoặc ISO-8859-1 cố định cho tiến trình, đặt property trước khi lớp được sử dụng; nếu mỗi file có encoding riêng, tạo `Reader` với charset tương ứng.
+With `PropertyResourceBundle(InputStream)`, the system property `java.util.PropertyResourceBundle.encoding` is read when the class initializes. If you need a fixed UTF-8 or ISO-8859-1 setting for the process, set the property before the class is loaded; if individual files have distinct encodings, construct a `Reader` with the appropriate charset.
 
-## 7. Xác thực charset label và chọn Charset trong Java
+## 7. Validating Charset Labels and Selecting `Charset` in Java
 
-Sau khi lấy được label từ metadata hoặc cấu hình, chuyển nó thành đối tượng `Charset` một lần tại biên tiếp nhận:
+After extracting a label from metadata or configuration, resolve it to a `Charset` object once at the ingestion boundary:
 
 ```java
 import java.nio.charset.Charset;
 
 static Charset resolveCharset(String label) {
     if (label == null || label.isBlank()) {
-        throw new IllegalArgumentException("Thiếu charset trong metadata");
+        throw new IllegalArgumentException("Missing charset in metadata");
     }
 
     return Charset.forName(label);
@@ -245,19 +245,19 @@ static Charset resolveCharset(String label) {
 Charset payloadCharset = resolveCharset("UTF-8");
 ```
 
-Một số điểm cần biết:
+Key facts:
 
-- `Charset.forName(label)` chấp nhận tên chuẩn và alias được provider hỗ trợ.
-- `charset.name()` trả tên chuẩn tắc của đối tượng charset.
-- `Charset.isSupported(label)` kiểm tra charset có được hỗ trợ hay không.
-- `StandardCharsets.UTF_8`, `ISO_8859_1`, `US_ASCII` và các hằng số chuẩn khác luôn có sẵn trong Java.
-- Tên không hợp lệ gây `IllegalCharsetNameException`; tên hợp lệ về cú pháp nhưng không được hỗ trợ gây `UnsupportedCharsetException`.
+- `Charset.forName(label)` accepts canonical names and aliases supported by providers.
+- `charset.name()` returns the canonical name of the charset object.
+- `Charset.isSupported(label)` checks whether a charset is supported.
+- `StandardCharsets.UTF_8`, `ISO_8859_1`, `US_ASCII`, and other standard constants are always available in Java.
+- Invalid names throw `IllegalCharsetNameException`; syntactically valid yet unsupported names throw `UnsupportedCharsetException`.
 
-Không nên chuyển label lạ thành UTF-8 theo fallback ngầm. Nếu hợp đồng yêu cầu charset không có trong runtime, báo lỗi rõ ràng để cấu hình hoặc dependency được sửa.
+Do not silently fall back from an unknown label to UTF-8. If the contract demands a charset unavailable in the runtime, fail loudly so configuration or dependencies can be fixed.
 
-### 7.1. Metadata thiếu hoặc mâu thuẫn
+### 7.1. Missing or Conflicting Metadata
 
-Có thể xây dựng một kết quả phân giải có trạng thái thay vì trả về một charset mặc định:
+You can model a resolution result with explicit provenance instead of returning a bare default charset:
 
 ```java
 import java.nio.charset.Charset;
@@ -266,13 +266,13 @@ record EncodingDecision(Charset charset, String source) {}
 
 static EncodingDecision fromContract(Charset charset, String source) {
     if (charset == null || source == null || source.isBlank()) {
-        throw new IllegalArgumentException("Thiếu charset hoặc nguồn xác nhận");
+        throw new IllegalArgumentException("Missing charset or confirmation source");
     }
     return new EncodingDecision(charset, source);
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -284,11 +284,11 @@ System.out.println(decision.charset().name());
 System.out.println(decision.source());
 ```
 
-Giữ lại nguồn xác nhận giúp truy vết vì sao payload được decode theo charset đó. Trong hệ thống thực tế, có thể ghi thêm endpoint, tên schema, phiên bản hợp đồng hoặc mã cấu hình; tránh log nội dung nhạy cảm của payload.
+Retaining the confirmation source lets you trace why a payload was decoded with that charset. In production systems, you may also record the endpoint, schema name, contract version, or configuration key; avoid logging sensitive payload contents.
 
-## 8. Decode nghiêm ngặt sau khi đã xác định charset
+## 8. Strict Decoding Once the Charset Is Determined
 
-Sau khi biết charset, bước tiếp theo là quyết định chính sách cho byte không hợp lệ. Với dữ liệu cần chính xác, dùng `CharsetDecoder` và đặt cả malformed input lẫn unmappable character thành `REPORT`.
+Once the charset is known, the next step is deciding how to handle invalid bytes. For data requiring accuracy, use `CharsetDecoder` and set both malformed input and unmappable characters to `REPORT`.
 
 ```java
 import java.nio.ByteBuffer;
@@ -306,7 +306,7 @@ static String decodeStrict(byte[] bytes, Charset charset)
 }
 ```
 
-Ví dụ dùng UTF-8 theo hợp đồng:
+Example using contract-mandated UTF-8:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -314,13 +314,13 @@ import java.nio.charset.StandardCharsets;
 String text = decodeStrict(payloadBytes, StandardCharsets.UTF_8);
 ```
 
-Nếu byte không hợp lệ theo UTF-8, decoder ném `MalformedInputException` hoặc ngoại lệ chuyển mã tương ứng. Đây là tín hiệu dữ liệu không tuân thủ encoding đã chọn. Không bắt lỗi rồi thử lần lượt các charset khác trừ khi giao thức có quy định fallback cụ thể.
+If bytes are invalid under UTF-8, the decoder throws `MalformedInputException` or an appropriate coding exception. This signals that the data violates the chosen encoding. Do not catch the error and try other charsets one by one unless the protocol explicitly specifies a fallback.
 
-`new String(bytes, charset)` tiện lợi nhưng dùng hành vi thay thế cho byte malformed/unmappable; nó không cho cấu hình `CodingErrorAction.REPORT`. Khi cần từ chối dữ liệu lỗi, dùng decoder.
+`new String(bytes, charset)` is convenient yet uses replacement behavior for malformed/unmappable bytes; it does not let you configure `CodingErrorAction.REPORT`. When invalid data must be rejected, use a decoder.
 
-### 8.1. Streaming decode cho file lớn
+### 8.1. Streaming Decode for Large Files
 
-Với file lớn, không cần đọc toàn bộ vào `byte[]`. Tạo `CharsetDecoder` nghiêm ngặt và bọc `InputStreamReader`:
+For large files, avoid reading the whole file into `byte[]`. Create a strict `CharsetDecoder` and pass it to `InputStreamReader`:
 
 ```java
 import java.io.BufferedReader;
@@ -343,31 +343,31 @@ try (var reader = new BufferedReader(new InputStreamReader(
 }
 ```
 
-Decoder xử lý dữ liệu dần khi Reader đọc. Lỗi byte có thể chỉ xuất hiện ở một lần `read()` sau đó, nên ứng dụng phải xử lý `IOException` trong suốt vòng đời đọc chứ không chỉ lúc mở file.
+The decoder processes data incrementally as the Reader reads. Byte errors may surface on a later `read()` call, so the application must handle `IOException` throughout the entire read loop rather than only when opening the file.
 
-Nếu nguồn là file UTF-8 và không cần tùy chỉnh `CodingErrorAction`, `Files.newBufferedReader(path, StandardCharsets.UTF_8)` là lựa chọn gọn hơn; hợp đồng của Files API cũng quy định lỗi khi gặp byte malformed hoặc unmappable.
+If the source is a UTF-8 file and custom `CodingErrorAction` configuration is unnecessary, `Files.newBufferedReader(path, StandardCharsets.UTF_8)` is a concise alternative; the Files API contract likewise specifies failing on malformed or unmappable bytes.
 
-## 9. Phân biệt lỗi decode với lỗi hiển thị
+## 9. Distinguishing Decode Errors from Display Errors
 
-Một chuỗi hiển thị sai có thể đến từ nhiều tầng khác nhau:
+A misrendered string can originate from several distinct layers:
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `Tiáº¿ng Viá»‡t` hoặc `cafÃ©` | Byte UTF-8 bị decode bằng charset khác | Kiểm tra byte gốc và charset ở điểm decode |
-| `�` (U+FFFD) | Decoder đã thay byte malformed/unmappable | Decode lại byte gốc bằng decoder `REPORT` |
-| Ô vuông hoặc ký hiệu thiếu glyph | Font/terminal không có glyph | In code point hoặc hiển thị trong font hỗ trợ |
-| Ký tự đúng trong log file nhưng sai trên terminal | Charset của terminal/stdout khác với encoding file | Kiểm tra charset của output stream và terminal |
-| Nội dung bị mất dấu sau khi lưu | Encoder đã thay hoặc bỏ ký tự không biểu diễn được | Kiểm tra charset đích và byte thực tế |
+| `Tiáº¿ng Viá»‡t` or `cafÃ©` | UTF-8 bytes decoded using another charset | Inspect raw bytes and charset at the decode boundary |
+| `�` (U+FFFD) | Decoder replaced malformed/unmappable bytes | Re-decode original bytes with a `REPORT` decoder |
+| Boxes or missing-glyph symbols | Font/terminal lacks the glyph | Print code points or view in a supporting font |
+| Characters right in log file yet wrong on terminal | Terminal/stdout charset differs from file encoding | Check output stream charset and terminal charset |
+| Diacritics lost after saving | Encoder replaced or dropped unrepresentable characters | Check target charset and actual written bytes |
 
-Phân biệt ba bước:
+Distinguish three stages:
 
-1. **Decode:** byte được ánh xạ thành chuỗi Java.
-2. **Encode:** chuỗi Java được chuyển thành byte cho file/socket/terminal.
-3. **Render:** terminal, font hoặc UI vẽ ký tự lên màn hình.
+1. **Decode:** bytes are mapped into a Java string.
+2. **Encode:** the Java string is converted into bytes for a file/socket/terminal.
+3. **Render:** the terminal, font, or UI draws glyphs on screen.
 
-Nếu chuỗi Java đúng nhưng terminal thiếu glyph, đổi charset decode của file không giải quyết vấn đề. Nếu byte bị decode sai ngay từ đầu, đổi font cũng không sửa được chuỗi đã sai.
+If the Java string is right while the terminal lacks glyphs, changing the file's decode charset will not fix it. If bytes were misdecoded from the start, switching fonts will not repair an already corrupted string.
 
-Từ Java 18, có thể truy vấn charset của từng `PrintStream` bằng `charset()`. Charset của `System.out`/`System.err` có thể khác `Charset.defaultCharset()`, vì luồng chuẩn có cấu hình encoding riêng:
+Starting in Java 18, you can query each `PrintStream`'s charset via `charset()`. The charset of `System.out`/`System.err` may differ from `Charset.defaultCharset()`, because standard streams have their own encoding configuration:
 
 ```java
 import java.nio.charset.Charset;
@@ -377,11 +377,11 @@ System.out.println("stdout: " + System.out.charset());
 System.out.println("stderr: " + System.err.charset());
 ```
 
-Đây là thông tin về cách PrintStream mã hóa ký tự thành byte. Terminal hoặc UI bên ngoài vẫn cần giải mã và render byte đó đúng cách.
+This reveals how `PrintStream` encodes characters into bytes. An external terminal or UI still must decode and render those bytes properly.
 
-### 9.1. Kiểm tra code point thay vì chỉ nhìn chữ
+### 9.1. Inspecting Code Points Instead of Looking Only at Glyphs
 
-Có thể in code point của chuỗi để biết Java đang giữ ký tự nào:
+Print a string's code points to see which characters Java actually holds:
 
 ```java
 String value = "Tiếng Việt";
@@ -390,37 +390,37 @@ value.codePoints().forEach(cp ->
         System.out.printf("U+%04X%n", cp));
 ```
 
-Nếu kết quả là các code point mong đợi nhưng terminal vẫn hiển thị ô vuông, kiểm tra font/rendering. Nếu code point đã thành `U+FFFD` hoặc dãy ký tự mojibake, lỗi xảy ra trước bước render.
+If the output matches the expected code points while the terminal displays boxes, check font/rendering. If code points already turned into `U+FFFD` or mojibake sequences, the bug occurred before rendering.
 
-Không dùng ảnh chụp terminal làm bằng chứng duy nhất cho charset. Hãy kiểm tra byte gốc, code point và hợp đồng encoding.
+Do not treat a terminal screenshot as sole proof of a charset. Verify raw bytes, code points, and the encoding contract.
 
-## 10. Công cụ nhận diện charset: chỉ là heuristic
+## 10. Charset Detection Tools: Strictly Heuristic
 
-Khi file không có metadata, một công cụ nhận diện encoding có thể đề xuất charset dựa trên thống kê byte, mẫu ngôn ngữ hoặc mô hình xác suất. Kết quả thường có mức confidence, không phải chứng minh toán học.
+When a file lacks metadata, an encoding detector may suggest a charset based on byte statistics, language patterns, or probabilistic models. Results carry a confidence score, not a mathematical proof.
 
-Giới hạn của nhận diện tự động:
+Limitations of automatic detection:
 
-- ASCII giống nhau trong nhiều charset.
-- Một dãy byte có thể hợp lệ trong nhiều charset.
-- File ngắn không đủ dữ liệu thống kê.
-- Nội dung ngôn ngữ hiếm hoặc hỗn hợp làm giảm độ tin cậy.
-- File có thể chứa nhiều đoạn được tạo từ các nguồn khác nhau.
-- Một số charset đơn byte có thể giải mã hầu như mọi byte nên không phát sinh lỗi.
+- ASCII is identical across many charsets.
+- A byte sequence can be valid under multiple charsets.
+- Short files lack sufficient statistical data.
+- Rare or mixed-language content lowers confidence.
+- A file may contain sections generated by different sources.
+- Some single-byte charsets can decode virtually every byte without raising errors.
 
-Nếu buộc phải dùng detector:
+If you are forced to use a detector:
 
-1. Lấy mẫu đủ lớn và đại diện, không chỉ vài byte đầu.
-2. Kiểm tra BOM và metadata trước.
-3. Dùng detector để lập danh sách ứng viên, không tự động coi ứng viên đầu tiên là đúng.
-4. Xác minh bằng cấu trúc định dạng, schema, checksum hoặc đối chiếu với bên tạo.
-5. Ghi lại charset đã chọn và lý do lựa chọn.
-6. Nếu độ tin cậy thấp hoặc ứng viên mâu thuẫn, yêu cầu xác nhận thay vì âm thầm decode.
+1. Sample a sufficiently large, representative portion, not just the first few bytes.
+2. Check BOMs and metadata first.
+3. Use the detector to produce candidate charsets, rather than blindly trusting the top hit.
+4. Verify against format structure, schema, checksums, or by checking with the producer.
+5. Record the chosen charset and rationale.
+6. If confidence is low or candidates conflict, ask for confirmation instead of silently decoding.
 
-Không có một API chuẩn trong Java SE có thể xác định chính xác charset của mọi mảng byte tùy ý. `Charset.availableCharsets()` liệt kê charset được hỗ trợ; nó không nhận diện charset của một payload.
+No standard API in Java SE can accurately identify the charset of arbitrary byte arrays. `Charset.availableCharsets()` lists supported charsets; it does not detect the charset of a payload.
 
-## 11. Ví dụ thực tế: xử lý file được đối tác gửi
+## 11. Practical Example: Processing a Partner-Delivered File
 
-Giả sử đối tác gửi `daily-export.csv` cùng metadata trong cấu hình tích hợp. Hợp đồng quy định UTF-8. Không suy charset từ đuôi `.csv` hoặc từ việc Excel hiển thị đúng/sai.
+Suppose a partner sends `daily-export.csv` alongside metadata in integration settings. The contract specifies UTF-8. Do not infer the charset from the `.csv` extension or from whether Excel renders it cleanly.
 
 ```java
 import java.io.BufferedReader;
@@ -445,13 +445,13 @@ try (BufferedReader reader = new BufferedReader(new InputStreamReader(
 }
 ```
 
-Nếu cần decoder strict tùy chỉnh, dùng `InputStreamReader` như phần 8.1. Nếu file chứa BOM UTF-8 và quy ước của đối tác yêu cầu loại bỏ BOM, xử lý BOM ở tầng byte trước khi đưa phần payload cho decoder.
+When a custom strict decoder is needed, wrap `InputStreamReader` as in Section 8.1. If the file contains a UTF-8 BOM and partner conventions require stripping it, handle the BOM at the byte layer before feeding the payload to the decoder.
 
-Khi decoder báo lỗi, ghi nhận file, nguồn gửi, charset theo hợp đồng và vị trí xử lý. Yêu cầu đối tác gửi lại hoặc sửa quy trình export. Không thử Windows-1252, ISO-8859-1, UTF-16 cho đến khi một cách hiển thị “đẹp” xuất hiện.
+When the decoder reports an error, record the file, sender, contract charset, and processing step. Request that the partner resend or fix their export pipeline. Do not try Windows-1252, ISO-8859-1, and UTF-16 until a "nice-looking" rendering appears.
 
-## 12. Ví dụ thực tế: kiểm tra metadata HTTP trước khi decode
+## 12. Practical Example: Inspecting HTTP Metadata Before Decoding
 
-Giả sử tầng HTTP client đã đọc response header và xác định charset label theo hợp đồng API. Phần dưới đây chỉ minh họa bước chọn charset và decode; việc parse header phải do HTTP client hoặc media type parser phù hợp đảm nhiệm.
+Suppose the HTTP client layer has read response headers and extracted a charset label per the API contract. The snippet below illustrates only charset selection and decoding; header parsing should be handled by the HTTP client or an appropriate media-type parser.
 
 ```java
 import java.nio.charset.Charset;
@@ -459,29 +459,29 @@ import java.nio.charset.StandardCharsets;
 
 static Charset charsetForResponse(String declaredCharset) {
     if (declaredCharset == null || declaredCharset.isBlank()) {
-        // Chính sách này chỉ đúng nếu hợp đồng endpoint quy định UTF-8
-        // khi thiếu charset; không dùng như fallback chung cho mọi HTTP.
+        // This policy is valid only if the endpoint contract specifies UTF-8
+        // when charset is absent; do not use as a general HTTP fallback.
         return StandardCharsets.UTF_8;
     }
     return Charset.forName(declaredCharset);
 }
 ```
 
-Nếu endpoint quy định UTF-8 khi header không có charset, có thể dùng chính sách đó. Nếu endpoint không quy định, việc thiếu metadata phải được xử lý theo media type và hợp đồng cụ thể; không tự động lấy `Charset.defaultCharset()`.
+If the endpoint contract mandates UTF-8 when the header omits a charset, you may apply that policy. If the endpoint does not specify one, missing metadata must be handled per the media type and specific contract; do not automatically fall back to `Charset.defaultCharset()`.
 
-Khi charset label không hợp lệ hoặc không được hỗ trợ, trả lỗi tích hợp rõ ràng. Không decode bằng charset mặc định rồi tiếp tục xử lý dữ liệu sai.
+When the charset label is invalid or unsupported, return a clear integration error. Do not decode using the default charset and continue processing corrupted data.
 
-## 13. Kiểm thử tính nhất quán của encoding
+## 13. Testing Encoding Consistency
 
-Một kiểm thử tốt nên xác minh nhiều lớp độc lập:
+A thorough test should verify multiple independent layers:
 
-- Charset được chọn đúng theo hợp đồng.
-- Byte đầu vào hợp lệ theo charset đã chọn.
-- Nội dung Unicode sau decode khớp dữ liệu mong đợi.
-- Byte đầu ra sau encode khớp encoding được công bố.
-- Metadata, BOM và định dạng không mâu thuẫn.
+- The chosen charset matches the contract.
+- Input bytes are valid under the chosen charset.
+- Decoded Unicode content matches expected data.
+- Re-encoded output bytes match the declared encoding.
+- Metadata, BOM, and format rules do not conflict.
 
-Ví dụ kiểm tra UTF-8 bằng byte và strict decoder. Đoạn code giả sử hàm `decodeStrict` ở mục 8 đã được khai báo:
+Example testing UTF-8 using bytes and a strict decoder. The snippet assumes `decodeStrict` from Section 8 is declared:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -502,36 +502,36 @@ if (!Arrays.equals(bytes, encodedAgain)) {
 }
 ```
 
-Round-trip là kiểm tra hữu ích, nhưng không thay thế metadata. Nếu cả encode và decode đều dùng cùng charset sai, round-trip vẫn có thể thành công. Vì vậy, phải đối chiếu byte với hợp đồng hoặc fixture độc lập đã biết.
+Round-tripping is a useful check, yet does not replace metadata. If both encoding and decoding use the same wrong charset, a round-trip can still succeed. Therefore, verify bytes against the contract or an independent known fixture.
 
-### 13.1. Ma trận kiểm thử nên có
+### 13.1. Recommended Test Matrix
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 | --- | --- |
-| ASCII thuần | Không kết luận charset chỉ từ kết quả giống nhau |
-| UTF-8 có tiếng Việt/emoji | Decode strict đúng UTF-8 |
-| UTF-8 malformed | Decoder `REPORT` từ chối |
-| UTF-8 có BOM | Xử lý BOM theo định dạng, không để U+FEFF thành dữ liệu ngoài ý muốn |
-| UTF-16 có BOM | Tôn trọng BOM và quy tắc của định dạng |
-| Metadata và BOM mâu thuẫn | Dừng và áp dụng quy tắc ưu tiên đã công bố |
-| Charset label không hỗ trợ | Báo lỗi cấu hình, không fallback âm thầm |
-| Byte Latin-1 vô tình hợp lệ UTF-8 | Xác minh bằng hợp đồng, không chỉ dựa trên decode thành công |
-| Terminal thiếu glyph | Phân biệt lỗi render với lỗi decode |
+| Pure ASCII | Do not conclude a charset solely from matching results |
+| UTF-8 with Vietnamese/emoji | Strict decode handles UTF-8 cleanly |
+| Malformed UTF-8 | `REPORT` decoder rejects input |
+| UTF-8 with BOM | Handle BOM per format rules without letting U+FEFF leak as unintended data |
+| UTF-16 with BOM | Respect BOM and format rules |
+| Metadata vs. BOM conflict | Halt and apply published precedence rules |
+| Unsupported charset label | Report configuration error without silent fallback |
+| Latin-1 bytes accidentally valid as UTF-8 | Verify via contract rather than relying solely on successful decode |
+| Terminal missing glyphs | Separate render errors from decode errors |
 
-## 14. Lưu lại quyết định encoding để truy vết
+## 14. Recording Encoding Decisions for Traceability
 
-Trong hệ thống tích hợp, việc chỉ lưu nội dung `String` sau decode có thể làm mất thông tin về nguồn gốc encoding. Khi cần điều tra sự cố, nên lưu metadata an toàn về quyết định giải mã:
+In integrated systems, retaining only the decoded `String` can lose provenance about the encoding decision. For incident investigation, log safe metadata about the decoding decision:
 
-- Nguồn hoặc loại payload.
-- Charset đã chọn và tên chuẩn tắc (`charset.name()`).
-- Nguồn quyết định: protocol, header, file format, config hoặc BOM.
-- Phiên bản hợp đồng/schema.
-- Kết quả validation (strict decode thành công hay lỗi).
-- Có BOM hay không, nếu định dạng cần theo dõi.
+- Source or payload type.
+- Chosen charset and canonical name (`charset.name()`).
+- Decision source: protocol, header, file format, config, or BOM.
+- Contract/schema version.
+- Validation outcome (strict decode succeeded or failed).
+- Whether a BOM was present, if the format tracks it.
 
-Không nhất thiết lưu payload thô nếu dữ liệu nhạy cảm. Có thể lưu hash, kích thước byte, mã lỗi và thông tin nguồn để đối chiếu. Nếu cần lưu raw payload cho điều tra, áp dụng chính sách bảo mật và retention của hệ thống.
+Storing raw payloads is unnecessary when data is sensitive. You can store hashes, byte lengths, error codes, and source identifiers for correlation. If raw payloads must be retained for investigation, follow system security and retention policies.
 
-Một kiểu dữ liệu nhỏ có thể giúp code không đánh mất nguồn quyết định:
+A small data type can prevent the codebase from losing decision provenance:
 
 ```java
 import java.nio.charset.Charset;
@@ -544,28 +544,27 @@ record DecodingContext(
 }
 ```
 
-Truyền context cùng luồng xử lý giúp log và telemetry ghi nhận cùng một quyết định, thay vì mỗi tầng tự chọn charset riêng.
+Passing the context along the processing pipeline ensures logs and telemetry record a single consistent decision, rather than each layer choosing its own charset.
 
-## 15. Những nhận định dễ nhầm
+## 15. Common Misconceptions
 
-- **“Java 18 mặc định UTF-8 nên mọi payload đều là UTF-8.”** Sai. Default charset JVM không thay hợp đồng của file, protocol hoặc API.
-- **“Decode UTF-8 không lỗi chứng minh nguồn đã gửi UTF-8.”** Sai. Một số byte hợp lệ trong nhiều charset; cần metadata hoặc hợp đồng.
-- **“Không có BOM nghĩa là không phải UTF-8.”** Sai. UTF-8 không bắt buộc BOM.
-- **“Có BOM thì luôn bỏ ba byte đầu.”** Sai. BOM có thể thuộc quy tắc định dạng; phải xác định encoding và quy tắc xử lý trước.
-- **“Chuỗi hiển thị đẹp nhất là charset đúng.”** Sai. Một charset sai có thể tạo chuỗi trông hợp lý; hiển thị chỉ là dấu hiệu điều tra.
-- **“Ký tự ô vuông luôn do decode sai.”** Sai. Có thể font hoặc terminal thiếu glyph.
-- **“Charset detector trả confidence cao là kết luận chắc chắn.”** Sai. Đây vẫn là nhận diện xác suất, đặc biệt với dữ liệu ngắn hoặc ASCII.
-- **“Round-trip thành công chứng minh encoding ban đầu đúng.”** Sai. Encode và decode cùng một charset sai vẫn có thể tạo round-trip nhất quán.
-- **“Thiếu charset metadata thì dùng default charset của máy.”** Không an toàn. Hãy theo đặc tả media type hoặc yêu cầu nguồn xác nhận.
-- **“Có thể dùng một charset fallback cho mọi file.”** Sai. Fallback phải được quy định bởi định dạng/API cụ thể; không áp dụng tùy tiện.
+- **"Java 18 defaults to UTF-8 so every payload is UTF-8."** False. The JVM default charset does not replace file, protocol, or API contracts.
+- **"Error-free UTF-8 decoding proves the source sent UTF-8."** False. Some byte sequences are valid in multiple charsets; you need metadata or a contract.
+- **"No BOM means not UTF-8."** False. UTF-8 does not require a BOM.
+- **"Always strip the first three bytes when a BOM appears."** False. A BOM may belong to format rules; determine encoding and handling rules first.
+- **"The charset that renders nicest is the right charset."** False. A wrong charset can yield plausible-looking text; visual output is merely an investigative clue.
+- **"Square boxes always mean bad decoding."** False. The font or terminal may simply lack glyphs.
+- **"High detector confidence is conclusive proof."** False. Detection remains probabilistic, especially on short or ASCII-heavy inputs.
+- **"A passing round-trip proves the original encoding was right."** False. Encoding and decoding with the same wrong charset can still round-trip consistently.
+- **"When charset metadata is missing, use the host's default charset."** Unsafe. Follow the media type specification or ask the producer to confirm.
+- **"One fallback charset works for all files."** False. Fallbacks must be defined by the specific format/API, never applied arbitrarily.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): phạm vi default charset từ Java 18 và chế độ tương thích.
-- [Charset — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/Charset.html): tên charset, alias, `defaultCharset()`, `forName()` và charset được hỗ trợ.
-- [CharsetDecoder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): giải mã byte và chính sách malformed/unmappable.
-- [StandardCharsets — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): charset chuẩn của Java.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): quy tắc UTF-8 và xử lý BOM cho JSON được trao đổi giữa các hệ thống.
-- [XML 1.0 — Encoding Declaration](https://www.w3.org/TR/xml/#charencoding): quy tắc xác định encoding của XML.
-- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): các API đọc file có charset tường minh.
-
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): scope of the default charset since Java 18 and compatibility mode.
+- [Charset — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/Charset.html): charset names, aliases, `defaultCharset()`, `forName()`, and supported charsets.
+- [CharsetDecoder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decoding bytes and malformed/unmappable policies.
+- [StandardCharsets — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard Java charsets.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): UTF-8 rules and BOM handling for JSON exchanged between systems.
+- [XML 1.0 — Encoding Declaration](https://www.w3.org/TR/xml/#charencoding): XML encoding determination rules.
+- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): file-reading APIs with explicit charsets.

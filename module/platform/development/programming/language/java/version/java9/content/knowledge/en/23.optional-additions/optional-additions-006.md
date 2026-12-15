@@ -1,25 +1,25 @@
-# stream() và ifPresentOrElse() trên OptionalInt, OptionalLong, OptionalDouble
+# `stream()` and `ifPresentOrElse()` on `OptionalInt`, `OptionalLong`, and `OptionalDouble`
 
-Từ Java 9, ba kiểu Optional dành cho giá trị primitive là **OptionalInt**, **OptionalLong** và **OptionalDouble** có thêm hai phương thức hữu ích: **stream()** và **ifPresentOrElse()**. Một phương thức đưa giá trị tùy chọn vào primitive Stream để kết hợp với pipeline; phương thức còn lại xử lý riêng hai trường hợp có giá trị và rỗng.
+Since Java 9, the three `Optional` types for primitive values—**OptionalInt**, **OptionalLong**, and **OptionalDouble**—include two useful methods: **stream()** and **ifPresentOrElse()**. One brings an optional value into a primitive `Stream` for use in pipelines; the other handles the present and empty cases separately.
 
-Hai API này giúp viết mã rõ ràng khi làm việc với số nguyên, số nguyên dài và số thực, đồng thời giữ được các kiểu primitive chuyên biệt để tránh boxing không cần thiết.
+These two APIs help keep code clear when working with integers, long integers, and floating-point numbers while preserving specialized primitive types to avoid unnecessary boxing.
 
-## 1. Ba kiểu Optional primitive
+## 1. The Three Primitive `Optional` Types
 
-Java cung cấp ba kiểu Optional chuyên biệt:
+Java provides three specialized `Optional` types:
 
-| Kiểu | Giá trị được chứa | Kiểu stream tương ứng | Consumer tương ứng |
+| Type | Held value | Corresponding stream type | Corresponding consumer |
 |---|---|---|---|
-| OptionalInt | int | IntStream | IntConsumer |
-| OptionalLong | long | LongStream | LongConsumer |
-| OptionalDouble | double | DoubleStream | DoubleConsumer |
+| `OptionalInt` | `int` | `IntStream` | `IntConsumer` |
+| `OptionalLong` | `long` | `LongStream` | `LongConsumer` |
+| `OptionalDouble` | `double` | `DoubleStream` | `DoubleConsumer` |
 
-Mỗi kiểu có thể ở một trong hai trạng thái:
+Each type can be in one of two states:
 
-- **Present:** đang chứa một giá trị primitive.
-- **Empty:** không chứa giá trị.
+- **Present:** currently holds a primitive value.
+- **Empty:** holds no value.
 
-Có thể tạo hai trạng thái bằng các factory method:
+The two states can be created using factory methods:
 
 ~~~java
 OptionalInt present = OptionalInt.of(10);
@@ -29,11 +29,11 @@ OptionalLong longValue = OptionalLong.of(9_000_000_000L);
 OptionalDouble decimalValue = OptionalDouble.of(3.14);
 ~~~
 
-Các kiểu này được thiết kế để biểu diễn kết quả có thể không tồn tại mà không phải dùng null cho giá trị primitive. OptionalInt không phải Optional<Integer>; tương tự, OptionalLong và OptionalDouble không phải Optional<Long> và Optional<Double>.
+These types are designed to represent a result that may not exist without resorting to `null` for primitive values. `OptionalInt` is not `Optional<Integer>`; similarly, `OptionalLong` and `OptionalDouble` are not `Optional<Long>` and `Optional<Double>`.
 
-## 2. stream(): chuyển Optional thành primitive Stream
+## 2. `stream()`: Converting `Optional` to a Primitive `Stream`
 
-Phương thức stream() được bổ sung vào OptionalInt, OptionalLong và OptionalDouble từ Java 9. Mỗi phương thức trả về primitive Stream tương ứng:
+The `stream()` method was added to `OptionalInt`, `OptionalLong`, and `OptionalDouble` in Java 9. Each method returns the corresponding primitive `Stream`:
 
 ~~~java
 IntStream intStream = OptionalInt.of(7).stream();
@@ -41,39 +41,39 @@ LongStream longStream = OptionalLong.of(12L).stream();
 DoubleStream doubleStream = OptionalDouble.of(2.5).stream();
 ~~~
 
-Quy tắc chuyển đổi:
+Conversion rules:
 
-- Nếu Optional có giá trị, stream() trả về Stream chứa đúng một phần tử.
-- Nếu Optional rỗng, stream() trả về Stream rỗng, không có phần tử.
+- If the `Optional` holds a value, `stream()` returns a `Stream` containing exactly one element.
+- If the `Optional` is empty, `stream()` returns an empty `Stream` with no elements.
 
-Ví dụ:
+Example:
 
 ~~~java
 OptionalInt.of(7).stream().forEach(System.out::println);
 OptionalInt.empty().stream().forEach(System.out::println);
 ~~~
 
-Chỉ dòng đầu in ra:
+Only the first line prints output:
 
 ~~~text
 7
 ~~~
 
-Dòng thứ hai không in gì vì IntStream được tạo ra không có phần tử.
+The second line prints nothing because the created `IntStream` has no elements.
 
-Ba kiểu trả về có thể dùng trực tiếp các thao tác của primitive Stream:
+The three return types can directly use primitive `Stream` operations:
 
-- IntStream hỗ trợ các thao tác như sum(), average(), min(), max(), summaryStatistics(), map() và filter().
-- LongStream cung cấp các thao tác tương ứng cho long.
-- DoubleStream cung cấp các thao tác tương ứng cho double.
+- `IntStream` supports operations such as `sum()`, `average()`, `min()`, `max()`, `summaryStatistics()`, `map()`, and `filter()`.
+- `LongStream` provides the corresponding operations for `long`.
+- `DoubleStream` provides the corresponding operations for `double`.
 
-Nhờ đó, giá trị vẫn được xử lý dưới dạng primitive thay vì phải chuyển thành Integer, Long hoặc Double để dùng Stream thông thường.
+As a result, values stay in primitive form rather than having to be boxed into `Integer`, `Long`, or `Double` to use a regular `Stream`.
 
-## 3. Kết hợp stream() với pipeline
+## 3. Combining `stream()` with Pipelines
 
-Một lợi ích quan trọng của stream() là có thể đưa Optional primitive vào một pipeline đang xử lý dữ liệu.
+An important benefit of `stream()` is bringing a primitive `Optional` into a data-processing pipeline.
 
-Ví dụ, chuyển một OptionalInt thành IntStream rồi tính giá trị sau khi nhân đôi:
+For example, convert an `OptionalInt` into an `IntStream` and compute the doubled value:
 
 ~~~java
 int doubled = OptionalInt.of(21)
@@ -84,17 +84,17 @@ int doubled = OptionalInt.of(21)
 System.out.println(doubled);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 42
 ~~~
 
-Nếu OptionalInt rỗng, IntStream không có phần tử nên sum() trả về giá trị identity của phép cộng là 0.
+If `OptionalInt` is empty, the `IntStream` has no elements, so `sum()` returns the additive identity `0`.
 
-### Làm phẳng nhiều Optional primitive
+### Flattening Multiple Primitive `Optional`s
 
-Khi một collection chứa nhiều OptionalInt, OptionalLong hoặc OptionalDouble, có thể dùng flatMapToInt, flatMapToLong hoặc flatMapToDouble cùng method reference stream() để bỏ qua các phần tử rỗng và thu được một primitive Stream duy nhất.
+When a collection contains multiple `OptionalInt`, `OptionalLong`, or `OptionalDouble` instances, you can use `flatMapToInt`, `flatMapToLong`, or `flatMapToDouble` with the `stream()` method reference to skip empty elements and obtain a single primitive `Stream`.
 
 ~~~java
 List<OptionalInt> optionalNumbers = List.of(
@@ -110,15 +110,15 @@ int total = optionalNumbers.stream()
 System.out.println(total);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 7
 ~~~
 
-Phần tử rỗng không tạo ra phần tử nào trong IntStream kết quả. Hai giá trị 2 và 5 được giữ lại, vì vậy tổng là 7.
+The empty element produces no elements in the resulting `IntStream`. The two values `2` and `5` are kept, so the total is `7`.
 
-Cách làm tương tự cho long và double:
+The same approach works for `long` and `double`:
 
 ~~~java
 List<OptionalLong> optionalIds = List.of(
@@ -142,16 +142,16 @@ double scoreTotal = optionalScores.stream()
         .sum();
 ~~~
 
-Các thao tác flatMapTo* phù hợp khi muốn loại bỏ trạng thái empty và tiếp tục xử lý các giá trị đang hiện diện trong một pipeline.
+The `flatMapTo*` operations are suitable when you want to discard empty states and continue processing present values inside a pipeline.
 
-## 4. ifPresentOrElse(): xử lý riêng hai trạng thái
+## 4. `ifPresentOrElse()`: Handling Both States Separately
 
-Phương thức ifPresentOrElse() cũng được bổ sung từ Java 9. Nó nhận hai hành động:
+The `ifPresentOrElse()` method was also added in Java 9. It accepts two actions:
 
-1. Hành động thứ nhất được chạy nếu Optional đang chứa giá trị.
-2. Hành động thứ hai được chạy nếu Optional rỗng.
+1. The first action runs if the `Optional` currently holds a value.
+2. The second action runs if the `Optional` is empty.
 
-Chữ ký của ba kiểu:
+Signatures for the three types:
 
 ~~~java
 void ifPresentOrElse(IntConsumer action, Runnable emptyAction)
@@ -159,7 +159,7 @@ void ifPresentOrElse(LongConsumer action, Runnable emptyAction)
 void ifPresentOrElse(DoubleConsumer action, Runnable emptyAction)
 ~~~
 
-Ví dụ với OptionalInt:
+Example with `OptionalInt`:
 
 ~~~java
 OptionalInt score = OptionalInt.of(85);
@@ -176,14 +176,14 @@ missingScore.ifPresentOrElse(
 );
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Score: 85
 No score
 ~~~
 
-Với OptionalLong và OptionalDouble, cách sử dụng giống nhau nhưng lambda ở nhánh có giá trị nhận lần lượt long và double:
+For `OptionalLong` and `OptionalDouble`, the usage is identical except the lambda in the present branch receives a `long` or `double`, respectively:
 
 ~~~java
 OptionalLong accountId = OptionalLong.of(9_000_000_000L);
@@ -201,38 +201,38 @@ temperature.ifPresentOrElse(
 );
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Account: 9000000000
 No temperature
 ~~~
 
-Nhánh có giá trị nhận primitive thông qua IntConsumer, LongConsumer hoặc DoubleConsumer. Nhánh empty dùng Runnable vì không cần nhận đối số.
+The present branch receives the primitive through `IntConsumer`, `LongConsumer`, or `DoubleConsumer`. The empty branch uses `Runnable` because it takes no arguments.
 
-ifPresentOrElse() trả về void và thực thi hành động được chọn ngay trong lần gọi phương thức. Mỗi lần gọi chỉ chạy một trong hai nhánh. Đây là cách xử lý rõ ràng khi cần thực hiện hành động cho cả trường hợp có và không có dữ liệu.
+`ifPresentOrElse()` returns `void` and executes the chosen action immediately during the method call. Each call runs only one of the two branches. This is a clean way to handle situations where an action is needed for both the presence and absence of data.
 
-## 5. So sánh stream() và ifPresentOrElse()
+## 5. Comparing `stream()` and `ifPresentOrElse()`
 
-Hai phương thức cùng xử lý trạng thái present/empty nhưng phục vụ mục đích khác nhau:
+Both methods handle the present/empty state, but they serve different purposes:
 
-| Tiêu chí | stream() | ifPresentOrElse() |
+| Criterion | `stream()` | `ifPresentOrElse()` |
 |---|---|---|
-| Mục đích | Chuyển Optional thành primitive Stream | Thực thi một trong hai hành động |
-| Khi có giá trị | Stream có một phần tử | Chạy action với giá trị primitive |
-| Khi rỗng | Trả về Stream rỗng | Chạy emptyAction |
-| Kiểu trả về | IntStream, LongStream hoặc DoubleStream | void |
-| Cách sử dụng | Kết hợp map, filter, sum, flatMapTo* và các thao tác Stream | Xử lý trực tiếp trường hợp có hoặc không có giá trị |
-| Thời điểm thực thi | Tạo Stream; các thao tác trung gian lazy cho đến terminal operation | Chạy nhánh tương ứng ngay khi gọi |
+| Purpose | Converts `Optional` into a primitive `Stream` | Executes one of two actions |
+| When present | `Stream` with one element | Runs `action` with the primitive value |
+| When empty | Returns an empty `Stream` | Runs `emptyAction` |
+| Return type | `IntStream`, `LongStream`, or `DoubleStream` | `void` |
+| Usage | Combines with `map`, `filter`, `sum`, `flatMapTo*`, and other `Stream` operations | Directly handles the present or absent data case |
+| Execution timing | Creates a `Stream`; intermediate operations are lazy until a terminal operation | Runs the matching branch immediately when called |
 
-Ví dụ về khác biệt thời điểm:
+Example of the timing difference:
 
 ~~~java
 IntStream pipeline = OptionalInt.of(5)
         .stream()
         .map(value -> value * 2);
 
-// Chưa có terminal operation nên pipeline chưa duyệt phần tử.
+// No terminal operation yet, so the pipeline has not traversed elements.
 int result = pipeline.sum();
 
 OptionalInt.of(5).ifPresentOrElse(
@@ -241,16 +241,16 @@ OptionalInt.of(5).ifPresentOrElse(
 );
 ~~~
 
-Trong ví dụ này, pipeline của stream() chỉ thực hiện phép map khi sum() yêu cầu duyệt. Ngược lại, ifPresentOrElse() chạy action ngay khi được gọi.
+In this example, the `stream()` pipeline performs the `map` operation only when `sum()` requests traversal. In contrast, `ifPresentOrElse()` runs its action immediately when called.
 
-Có thể chọn theo nhu cầu:
+You can choose based on your need:
 
-- Dùng stream() khi muốn kết hợp giá trị tùy chọn với các phép biến đổi, lọc, tổng hợp hoặc pipeline đang có.
-- Dùng ifPresentOrElse() khi cần hai nhánh xử lý rõ ràng và không cần tạo Stream.
+- Use `stream()` when you want to combine an optional value with transformations, filtering, aggregation, or an existing pipeline.
+- Use `ifPresentOrElse()` when you need two clear handling branches and do not need to create a `Stream`.
 
-## 6. Ví dụ hoàn chỉnh cho cả ba kiểu
+## 6. Complete Example for All Three Types
 
-Lưu chương trình dưới tên **PrimitiveOptionalStreamDemo.java**. Ví dụ dùng các API có từ Java 9 và biên dịch được với Java 9 trở lên.
+Save the program as **PrimitiveOptionalStreamDemo.java**. The example uses APIs available since Java 9 and compiles on Java 9 or later.
 
 ~~~java
 import java.util.List;
@@ -322,14 +322,14 @@ public class PrimitiveOptionalStreamDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 9 PrimitiveOptionalStreamDemo.java
 java PrimitiveOptionalStreamDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 int present: 42
@@ -344,38 +344,38 @@ double sum: 4.0
 empty double stream count: 0
 ~~~
 
-Ví dụ minh họa:
+The example illustrates:
 
-- Cả ba kiểu Optional đều xử lý được nhánh present và empty bằng ifPresentOrElse().
-- Các method reference OptionalInt::stream, OptionalLong::stream và OptionalDouble::stream chuyển từng phần tử thành primitive Stream.
-- flatMapToInt, flatMapToLong và flatMapToDouble làm phẳng các Stream con; Optional rỗng đóng góp 0 phần tử.
-- count() trên Stream rỗng trả về 0.
+- All three `Optional` types handle both present and empty branches with `ifPresentOrElse()`.
+- The method references `OptionalInt::stream`, `OptionalLong::stream`, and `OptionalDouble::stream` convert each element into a primitive `Stream`.
+- `flatMapToInt`, `flatMapToLong`, and `flatMapToDouble` flatten the substreams; empty `Optional`s contribute 0 elements.
+- `count()` on an empty `Stream` returns `0`.
 
-## 7. Lưu ý khi sử dụng
+## 7. Usage Notes
 
-- **Chọn đúng primitive type:** dùng OptionalInt cho int, OptionalLong cho long và OptionalDouble cho double để giữ đúng kiểu dữ liệu.
-- **Tránh gọi getAsInt(), getAsLong() hoặc getAsDouble() khi chưa xác nhận có giá trị:** các phương thức này ném NoSuchElementException nếu Optional rỗng. Có thể dùng ifPresentOrElse() hoặc stream() tùy mục đích.
-- **Không nhầm primitive Stream với Stream wrapper:** stream() của OptionalInt trả về IntStream, không phải Stream<Integer>. Tương tự với LongStream và DoubleStream.
-- **Chú ý lazy evaluation:** stream() tạo nguồn Stream, nhưng các thao tác trung gian chỉ chạy khi có terminal operation.
-- **Không tái sử dụng Stream đã tiêu thụ:** nếu cần xử lý lại, hãy tạo Stream mới từ Optional.
-- **Giữ hành động đơn giản và rõ ràng:** action và emptyAction nên thể hiện đúng hai trường hợp dữ liệu để tránh logic khó theo dõi.
+- **Choose the right primitive type:** use `OptionalInt` for `int`, `OptionalLong` for `long`, and `OptionalDouble` for `double` to preserve the exact data type.
+- **Avoid calling `getAsInt()`, `getAsLong()`, or `getAsDouble()` without confirming presence:** these methods throw `NoSuchElementException` if the `Optional` is empty. Use `ifPresentOrElse()` or `stream()` depending on your goal.
+- **Do not confuse primitive `Stream`s with wrapper `Stream`s:** `OptionalInt.stream()` returns `IntStream`, not `Stream<Integer>`. The same applies to `LongStream` and `DoubleStream`.
+- **Keep lazy evaluation in mind:** `stream()` creates a `Stream` source, but intermediate operations run only when a terminal operation is invoked.
+- **Do not reuse an already consumed `Stream`:** if you need to process it again, create a new `Stream` from the `Optional`.
+- **Keep actions simple and clear:** `action` and `emptyAction` should directly represent the two data cases to avoid hard-to-follow logic.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to fix |
 |---|---|---|
-| Dùng Stream<Integer> để nhận kết quả stream() của OptionalInt | Không đúng kiểu trả về | Dùng IntStream |
-| Nghĩ stream() trả về một phần tử ngay cả khi Optional rỗng | Nhầm empty với giá trị mặc định | Stream rỗng có 0 phần tử; không tự sinh ra 0 |
-| Chỉ xử lý action mà không xử lý empty | Bỏ qua trường hợp không có dữ liệu | Dùng ifPresentOrElse() khi cần hành động riêng cho trạng thái empty |
-| Gọi getAsInt/getAsLong/getAsDouble mà không kiểm tra | Có thể ném NoSuchElementException | Xử lý trạng thái trước hoặc chuyển sang stream()/ifPresentOrElse() |
-| Mong ifPresentOrElse() trả về giá trị | Nhầm phương thức hành động với phép biến đổi | Phương thức trả về void; dùng stream() nếu cần biến đổi và tổng hợp dữ liệu |
-| Quên terminal operation sau khi tạo Stream | Pipeline chưa được thực thi | Gọi sum(), count(), forEach() hoặc terminal operation phù hợp |
+| Using `Stream<Integer>` to receive the result of `OptionalInt.stream()` | Wrong return type | Use `IntStream` |
+| Thinking `stream()` returns one element even when `Optional` is empty | Confusing empty with a default value | An empty `Stream` has 0 elements; it does not auto-generate `0` |
+| Handling only `action` and neglecting `empty` | Ignoring the absent-data case | Use `ifPresentOrElse()` when a dedicated action is needed for the empty state |
+| Calling `getAsInt`/`getAsLong`/`getAsDouble` without checking | May throw `NoSuchElementException` | Handle the state first or switch to `stream()`/`ifPresentOrElse()` |
+| Expecting `ifPresentOrElse()` to return a value | Confusing an action method with a transformation | The method returns `void`; use `stream()` if you need to transform and aggregate data |
+| Forgetting a terminal operation after creating a `Stream` | Pipeline has not executed | Call `sum()`, `count()`, `forEach()`, or another appropriate terminal operation |
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- stream() và ifPresentOrElse() được bổ sung cho OptionalInt, OptionalLong và OptionalDouble từ Java 9.
-- stream() trả về IntStream, LongStream hoặc DoubleStream có 0 hoặc 1 phần tử.
-- ifPresentOrElse() chạy action khi có giá trị và emptyAction khi Optional rỗng.
-- Dùng flatMapToInt, flatMapToLong hoặc flatMapToDouble để kết hợp nhiều Optional primitive trong một pipeline.
-- Stream hỗ trợ lazy evaluation; ifPresentOrElse() thực thi nhánh được chọn ngay khi gọi.
-- Hai API này vẫn hữu ích trong Java hiện hành để xử lý dữ liệu primitive có thể vắng mặt mà không phải dùng raw type hoặc boxing không cần thiết.
+- `stream()` and `ifPresentOrElse()` were added to `OptionalInt`, `OptionalLong`, and `OptionalDouble` in Java 9.
+- `stream()` returns an `IntStream`, `LongStream`, or `DoubleStream` with 0 or 1 element.
+- `ifPresentOrElse()` runs `action` when present and `emptyAction` when the `Optional` is empty.
+- Use `flatMapToInt`, `flatMapToLong`, or `flatMapToDouble` to combine multiple primitive `Optional`s in a single pipeline.
+- `Stream` supports lazy evaluation; `ifPresentOrElse()` executes the selected branch immediately when called.
+- These two APIs remain useful in current Java for handling potentially absent primitive data without raw types or unnecessary boxing.

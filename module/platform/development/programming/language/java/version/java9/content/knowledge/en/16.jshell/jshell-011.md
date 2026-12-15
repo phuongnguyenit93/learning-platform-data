@@ -1,19 +1,19 @@
-# Nhúng JShell API, đọc SnippetEvent và diagnostics
+# Embedding the JShell API, Reading SnippetEvent, and Diagnostics
 
-JShell không chỉ là chương trình REPL chạy trong terminal. Từ Java 9, JDK cung cấp API trong module `jdk.jshell` để một ứng dụng Java có thể tạo phiên JShell, gửi mã nguồn vào đánh giá và nhận lại kết quả, trạng thái snippet, ngoại lệ cùng chẩn đoán biên dịch. Cách nhúng này hữu ích khi xây dựng công cụ học Java, console tương tác, trình thử API hoặc tính năng chạy thử mã trong IDE.
+JShell is not only a REPL program running in the terminal. Since Java 9, the JDK provides an API in the `jdk.jshell` module so a Java application can create a JShell session, submit source code for evaluation, and receive results, snippet statuses, exceptions, and compiler diagnostics. This embedding approach is useful when building Java learning tools, interactive consoles, API sandboxes, or code-evaluation features in an IDE.
 
-API này thuộc JDK module `jdk.jshell`, không phải module nền tảng `java.base`. Môi trường chạy phải có module đó; một runtime tùy biến được tạo bằng `jlink` cần đưa `jdk.jshell` vào nếu ứng dụng sử dụng API.
+This API belongs to the JDK module `jdk.jshell`, not the foundational `java.base` module. The runtime environment must include that module; a custom runtime built with `jlink` needs to include `jdk.jshell` if the application uses the API.
 
-## 1. Chuẩn bị module và chương trình
+## 1. Preparing the Module and Program
 
-Với dự án dùng classpath, biên dịch và chạy bằng JDK có JShell:
+For a classpath project, compile and run using a JDK that includes JShell:
 
 ```bash
 javac --add-modules jdk.jshell JshellApiDemo.java
 java --add-modules jdk.jshell JshellApiDemo
 ```
 
-Với dự án modular, khai báo phụ thuộc trong `module-info.java`:
+For a modular project, declare the dependency in `module-info.java`:
 
 ```java
 module demo {
@@ -21,18 +21,18 @@ module demo {
 }
 ```
 
-Nếu compiler báo không tìm thấy `jdk.jshell`, hãy kiểm tra đang dùng JDK thay vì một runtime rút gọn và module có được resolve hay chưa.
+If the compiler reports that `jdk.jshell` cannot be found, verify that you are using a JDK rather than a stripped-down runtime and whether the module is being resolved.
 
-Các kiểu chính cần biết:
+Key types to know:
 
-- `JShell`: quản lý một phiên đánh giá mã và trạng thái của các snippet.
-- `Snippet`: đại diện cho một đơn vị mã đã gửi vào phiên, chẳng hạn khai báo biến, phương thức, lớp hoặc biểu thức.
-- `SnippetEvent`: thông báo về kết quả hoặc thay đổi trạng thái của một snippet.
-- `Diag`: mô tả một cảnh báo hoặc lỗi do quá trình phân tích/biên dịch phát hiện.
+- `JShell`: manages a code evaluation session and the state of snippets.
+- `Snippet`: represents a unit of code submitted to the session, such as a variable, method, or class declaration, or an expression.
+- `SnippetEvent`: notifies about the result or status change of a snippet.
+- `Diag`: describes a warning or error detected during parsing or compilation.
 
-## 2. Tạo và quản lý một phiên JShell
+## 2. Creating and Managing a JShell Session
 
-Cách ngắn nhất để tạo phiên là `JShell.create()`. Mỗi đối tượng JShell giữ trạng thái riêng: biến, import, phương thức và kiểu đã khai báo trong phiên đó.
+The shortest way to create a session is `JShell.create()`. Each JShell instance holds its own state: variables, imports, methods, and types declared in that session.
 
 ```java
 import jdk.jshell.JShell;
@@ -48,15 +48,15 @@ public class SimpleSession {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 240
 ```
 
-`JShell` triển khai `AutoCloseable`, vì vậy nên dùng try-with-resources để đóng phiên và giải phóng tài nguyên thực thi khi hoàn tất.
+`JShell` implements `AutoCloseable`, so use try-with-resources to close the session and release execution resources when finished.
 
-Khi cần điều khiển các luồng vào/ra của snippet, có thể tạo phiên bằng builder:
+When you need to control the snippet input/output streams, you can create a session with the builder:
 
 ```java
 JShell shell = JShell.builder()
@@ -66,21 +66,21 @@ JShell shell = JShell.builder()
         .build();
 ```
 
-Các luồng này hữu ích khi tích hợp JShell vào giao diện ứng dụng thay vì để mã được đánh giá ghi trực tiếp vào các luồng mặc định. Builder cũng cung cấp các tùy chọn cấu hình compiler và execution engine; chỉ cấu hình chúng khi ứng dụng có yêu cầu cụ thể.
+These streams are useful when integrating JShell into an application UI instead of letting evaluated code write directly to the default streams. The builder also provides options to configure the compiler and execution engine; only configure them when the application has specific requirements.
 
-Nếu snippet cần dùng thư viện bên ngoài, thêm JAR vào classpath của phiên bằng `shell.addToClasspath(path)` trước khi đánh giá mã sử dụng thư viện đó. Đường dẫn phải trỏ tới thư viện có thể đọc được trong môi trường thực thi JShell.
+If snippets need external libraries, add JARs to the session classpath with `shell.addToClasspath(path)` before evaluating code that uses those libraries. The path must point to a readable library in the JShell execution environment.
 
-## 3. Đánh giá mã và nhận SnippetEvent
+## 3. Evaluating Code and Receiving SnippetEvent
 
-Phương thức trung tâm là:
+The central method is:
 
 ```java
 List<SnippetEvent> events = shell.eval("int total = 10;");
 ```
 
-`eval(String)` nhận mã nguồn của snippet và trả về một danh sách `SnippetEvent`. Danh sách có thể chứa nhiều sự kiện: ngoài snippet vừa gửi, JShell còn có thể thông báo những snippet liên quan bị thay đổi trạng thái do định nghĩa mới.
+`eval(String)` accepts the snippet source code and returns a list of `SnippetEvent` objects. The list may contain multiple events: in addition to the newly submitted snippet, JShell may also report related snippets whose statuses changed due to the new definition.
 
-Vì vậy, hãy duyệt toàn bộ danh sách thay vì giả định lần gọi nào cũng chỉ có một event:
+Therefore, iterate over the entire list instead of assuming every call returns only one event:
 
 ```java
 for (SnippetEvent event : shell.eval("total * 2")) {
@@ -88,48 +88,48 @@ for (SnippetEvent event : shell.eval("total * 2")) {
 }
 ```
 
-Các thuộc tính quan trọng của `SnippetEvent`:
+Important properties of `SnippetEvent`:
 
-| Thành phần | Ý nghĩa |
+| Member | Meaning |
 |---|---|
-| `snippet()` | Snippet được tạo hoặc bị ảnh hưởng; có thể đọc `id()`, `source()`, `kind()`, `subKind()`. |
-| `previousStatus()` | Trạng thái của snippet trước sự kiện. |
-| `status()` | Trạng thái mới sau khi xử lý. |
-| `value()` | Giá trị kết quả nếu lần đánh giá tạo ra giá trị; có thể là `null`. |
-| `exception()` | Ngoại lệ phát sinh trong quá trình thực thi, nếu có. |
-| `causeSnippet()` | Snippet gây ra thay đổi trạng thái của snippet này; thường là `null` với event trực tiếp. |
-| `isSignatureChange()` | Cho biết chữ ký của snippet có thay đổi hay không. |
+| `snippet()` | The created or affected snippet; you can read `id()`, `source()`, `kind()`, `subKind()`. |
+| `previousStatus()` | The status of the snippet before the event. |
+| `status()` | The new status after processing. |
+| `value()` | The resulting value if evaluation produced a value; may be `null`. |
+| `exception()` | The exception thrown during execution, if any. |
+| `causeSnippet()` | The snippet that caused this snippet's status change; typically `null` for direct events. |
+| `isSignatureChange()` | Indicates whether the snippet's signature changed. |
 
-### Các trạng thái cần nhận biết
+### Statuses to Recognize
 
-Trạng thái được biểu diễn bởi `Snippet.Status`, không phải một cờ boolean duy nhất:
+Status is represented by `Snippet.Status`, not a single boolean flag:
 
-- `VALID`: snippet hợp lệ.
-- `RECOVERABLE_DEFINED` và `RECOVERABLE_NOT_DEFINED`: các trạng thái có thể phục hồi khi những phụ thuộc chưa được giải quyết được bổ sung.
-- `REJECTED`: snippet bị từ chối, thường do lỗi biên dịch.
-- `OVERWRITTEN`: định nghĩa cũ bị thay thế bởi một định nghĩa mới.
-- `DROPPED`: snippet đã bị loại khỏi phiên.
-- `NONEXISTENT`: snippet chưa tồn tại trong phiên.
+- `VALID`: the snippet is valid.
+- `RECOVERABLE_DEFINED` and `RECOVERABLE_NOT_DEFINED`: recoverable states when unresolved dependencies are added later.
+- `REJECTED`: the snippet was rejected, typically due to a compilation error.
+- `OVERWRITTEN`: an old definition was replaced by a new definition.
+- `DROPPED`: the snippet was removed from the session.
+- `NONEXISTENT`: the snippet does not yet exist in the session.
 
-Khi cần phân loại tổng quát, `Snippet.Status` còn có `isActive()` và `isDefined()`. Hai phương thức này hữu ích hơn việc tự suy luận trạng thái từ chuỗi hiển thị.
+For general classification, `Snippet.Status` also provides `isActive()` and `isDefined()`. These two methods are more reliable than inferring status from display strings.
 
-## 4. Đọc diagnostics từ một snippet
+## 4. Reading Diagnostics from a Snippet
 
-`SnippetEvent.status()` cho biết trạng thái tổng thể. Để biết vì sao compiler từ chối một snippet, dùng:
+`SnippetEvent.status()` indicates the overall status. To find out why the compiler rejected a snippet, use:
 
 ```java
 shell.diagnostics(event.snippet())
 ```
 
-Phương thức trả về `Stream<Diag>`. Mỗi `Diag` cung cấp thông tin về một lỗi hoặc cảnh báo:
+The method returns `Stream<Diag>`. Each `Diag` provides details about an error or warning:
 
-- `isError()`: phân biệt lỗi với cảnh báo.
-- `getCode()`: mã định danh của chẩn đoán từ compiler.
-- `getMessage(Locale.ROOT)`: nội dung thông báo theo locale được chọn.
-- `getStartPosition()`, `getEndPosition()` và `getPosition()`: vị trí chẩn đoán trong nguồn snippet.
-- `Diag.NOPOS`: giá trị cho biết vị trí không có sẵn.
+- `isError()`: distinguishes errors from warnings.
+- `getCode()`: the diagnostic identifier code from the compiler.
+- `getMessage(Locale.ROOT)`: the message text in the chosen locale.
+- `getStartPosition()`, `getEndPosition()`, and `getPosition()`: diagnostic positions within the snippet source.
+- `Diag.NOPOS`: value indicating that position information is unavailable.
 
-Ví dụ:
+Example:
 
 ```java
 shell.diagnostics(event.snippet()).forEach(diag -> {
@@ -143,21 +143,21 @@ shell.diagnostics(event.snippet()).forEach(diag -> {
 });
 ```
 
-Không nên dùng nội dung thông báo hoặc mã compiler làm khóa nghiệp vụ cố định. Câu chữ có thể thay đổi theo phiên bản JDK và locale; hãy dựa vào trạng thái, `isError()` và vị trí để xây dựng phản hồi cho người dùng.
+Do not use message text or compiler codes as fixed business keys. Wording can change across JDK versions and locales; rely on status, `isError()`, and positions to build user feedback.
 
-## 5. Phân biệt lỗi biên dịch và ngoại lệ lúc chạy
+## 5. Distinguishing Compilation Errors from Runtime Exceptions
 
-Hai trường hợp này đi qua hai nhánh thông tin khác nhau:
+These two cases travel through different information paths:
 
-**Lỗi biên dịch:** ví dụ dùng một biến chưa được khai báo. Snippet thường có trạng thái `REJECTED`; `shell.diagnostics(snippet)` cung cấp lỗi và vị trí tương ứng.
+**Compilation errors:** for example, using an undeclared variable. The snippet typically has status `REJECTED`; `shell.diagnostics(snippet)` provides the error and corresponding position.
 
-**Ngoại lệ lúc chạy:** ví dụ phép chia cho 0. Mã vẫn biên dịch được, vì vậy snippet có thể ở trạng thái `VALID`, nhưng `event.exception()` chứa ngoại lệ phát sinh khi thực thi. Với `EvalException`, có thể lấy tên lớp ngoại lệ gốc bằng `getExceptionClassName()`.
+**Runtime exceptions:** for example, division by zero. The code still compiles, so the snippet can have status `VALID`, while `event.exception()` holds the exception thrown during execution. With `EvalException`, you can retrieve the original exception class name via `getExceptionClassName()`.
 
-Ngoài ra, `UnresolvedReferenceException` biểu diễn trường hợp một khai báo phụ thuộc vào tham chiếu chưa được giải quyết; `getSnippet()` cho biết khai báo liên quan. Đừng kết luận rằng diagnostics rỗng có nghĩa là snippet chắc chắn chạy thành công: hãy kiểm tra cả `exception()`.
+In addition, `UnresolvedReferenceException` represents the case where a declaration depends on an unresolved reference; `getSnippet()` identifies the related declaration. Do not conclude that empty diagnostics mean the snippet necessarily ran successfully: check `exception()` as well.
 
-## 6. Ví dụ hoàn chỉnh: đánh giá snippet, đọc event và diagnostics
+## 6. Complete Example: Evaluating Snippets, Reading Events and Diagnostics
 
-Tạo tệp `JshellApiDemo.java`:
+Create the file `JshellApiDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -231,14 +231,14 @@ public class JshellApiDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --add-modules jdk.jshell JshellApiDemo.java
 java --add-modules jdk.jshell JshellApiDemo
 ```
 
-Một phần kết quả trên JDK 24.0.2:
+Excerpt of output on JDK 24.0.2:
 
 ```text
 >>> int count = 3;
@@ -256,11 +256,11 @@ exception=EvalException
 exceptionType=java.lang.ArithmeticException
 ```
 
-Thông báo compiler đầy đủ có thể khác giữa các phiên bản JDK. Điểm cần chú ý là lỗi tên biến chưa tồn tại tạo diagnostics và trạng thái `REJECTED`, trong khi phép chia cho 0 vẫn qua bước biên dịch nhưng tạo `EvalException` khi chạy.
+Full compiler messages may vary across JDK versions. The key point is that an undefined variable error produces diagnostics and status `REJECTED`, whereas division by 0 passes compilation but produces an `EvalException` at runtime.
 
-## 7. Sự kiện của snippet phụ thuộc
+## 7. Events of Dependent Snippets
 
-Một lần đánh giá có thể làm thay đổi trạng thái của snippet đã tồn tại. Ví dụ, định nghĩa lại biến mà một phương thức đang tham chiếu:
+A single evaluation can change the status of existing snippets. For example, redefining a variable that a method references:
 
 ```java
 try (JShell shell = JShell.create()) {
@@ -282,28 +282,28 @@ try (JShell shell = JShell.create()) {
 }
 ```
 
-Danh sách event có thể chứa snippet mới vừa nhập và snippet cũ bị thay thế. Với event phát sinh do tác động phụ thuộc, `causeSnippet()` giúp xác định snippet nào gây ra thay đổi. Đây là lý do ứng dụng tích hợp nên xử lý mọi event và không chỉ đọc phần tử đầu tiên.
+The event list may contain the newly entered snippet and the old replaced snippet. For events caused by dependency effects, `causeSnippet()` helps identify which snippet triggered the change. This is why an integrating application should process every event and not just read the first element.
 
-## 8. Quy trình xử lý trong ứng dụng
+## 8. Processing Workflow in an Application
 
-Một luồng tích hợp thường có các bước:
+An integration flow typically has these steps:
 
-1. Tạo một `JShell` cho phiên tương tác và cấu hình các luồng vào/ra nếu giao diện cần thu kết quả riêng.
-2. Gửi một snippet qua `eval(source)`.
-3. Duyệt tất cả `SnippetEvent` trả về; ghi nhận snippet, trạng thái trước/sau, giá trị và snippet gây thay đổi nếu có.
-4. Đọc `diagnostics(snippet)` để hiển thị lỗi hoặc cảnh báo biên dịch.
-5. Kiểm tra `exception()` để xử lý ngoại lệ lúc chạy.
-6. Đóng phiên bằng `close()` khi người dùng kết thúc.
+1. Create a `JShell` for the interactive session and configure I/O streams if the UI needs to capture output separately.
+2. Submit a snippet via `eval(source)`.
+3. Iterate over all returned `SnippetEvent` instances; record the snippet, previous/new status, value, and causing snippet if present.
+4. Read `diagnostics(snippet)` to display compilation errors or warnings.
+5. Check `exception()` to handle runtime exceptions.
+6. Close the session with `close()` when the user finishes.
 
-Nếu cần hiển thị trạng thái phiên, JShell còn cung cấp các stream như `snippets()`, `variables()`, `methods()`, `types()` và `imports()`. Chúng cho phép ứng dụng lấy danh sách snippet theo loại mà không cần tự phân tích lại toàn bộ lịch sử nguồn.
+If you need to display session state, JShell also provides streams such as `snippets()`, `variables()`, `methods()`, `types()`, and `imports()`. They allow an application to retrieve lists of snippets by kind without having to re-parse the entire source history itself.
 
-## 9. Lưu ý khi triển khai
+## 9. Deployment Considerations
 
-- **Không coi JShell là sandbox bảo mật.** Mã được đánh giá có thể thực hiện thao tác với quyền của môi trường chạy. Không đưa mã không đáng tin cậy vào cùng tiến trình có quyền truy cập bí mật hoặc tài nguyên quan trọng; nếu cần chạy mã người dùng, phải cô lập bằng cơ chế hệ điều hành hoặc container và giới hạn tài nguyên.
-- **Không bỏ qua các event phụ thuộc.** Việc định nghĩa lại một biến, phương thức hoặc kiểu có thể ảnh hưởng đến snippet khác trong cùng phiên.
-- **Không nhầm diagnostics với exception.** Diagnostics mô tả vấn đề phân tích/biên dịch; exception phản ánh lỗi trong lúc thực thi.
-- **Không giữ JShell mãi sau khi phiên kết thúc.** Đóng phiên để giải phóng tài nguyên và tránh vô tình dùng lại trạng thái cũ.
-- **Kiểm tra module ở môi trường triển khai.** Một runtime tùy biến có thể không chứa `jdk.jshell`, dù ứng dụng biên dịch thành công trên JDK đầy đủ.
-- **Không phụ thuộc vào câu chữ lỗi.** Dùng trạng thái, loại lỗi, mã chẩn đoán và vị trí để xây dựng logic; nội dung thông báo nên được hiển thị như thông tin hỗ trợ người dùng.
+- **Do not treat JShell as a security sandbox.** Evaluated code can perform operations with the permissions of the runtime environment. Do not pass untrusted code into the same process that has access to secrets or critical resources; if running user code is necessary, isolate it via OS or container mechanisms and enforce resource limits.
+- **Do not ignore dependent events.** Redefining a variable, method, or type can affect other snippets in the same session.
+- **Do not confuse diagnostics with exceptions.** Diagnostics describe parsing/compilation issues; exceptions reflect errors during execution.
+- **Do not keep JShell open indefinitely after a session ends.** Close the session to free resources and avoid accidentally reusing stale state.
+- **Verify modules in the deployment environment.** A custom runtime may not include `jdk.jshell`, even if the application compiled successfully on a full JDK.
+- **Do not rely on error message wording.** Use status, error kind, diagnostic codes, and positions to build logic; message text should be displayed as helpful information for the user.
 
-JShell API biến bộ đánh giá snippet thành một thành phần có thể tích hợp vào ứng dụng Java. Khi đọc đồng thời `SnippetEvent`, `Diag` và `exception()`, chương trình có thể phân biệt mã hợp lệ, lỗi compiler, lỗi lúc chạy và những thay đổi lan truyền tới snippet phụ thuộc.
+The JShell API turns the snippet evaluator into a component that can be integrated into Java applications. By reading `SnippetEvent`, `Diag`, and `exception()` together, a program can distinguish valid code, compiler errors, runtime errors, and changes propagated to dependent snippets.

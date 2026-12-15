@@ -1,39 +1,39 @@
-# Biên dịch mã nguồn tiếng Việt với javac -encoding UTF-8 và phân biệt mã hóa nguồn với mã hóa dữ liệu
+# Compiling Vietnamese Source Code with javac -encoding UTF-8 and Distinguishing Source Encoding from Data Encoding
 
-> **Chương:** API văn bản  
+> **Chapter:** Text APIs  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Cấu hình compiler đọc mã nguồn Java tiếng Việt bằng UTF-8; hiểu phạm vi của `javac -encoding`; phân biệt encoding của source file với encoding của file dữ liệu, stdin, stdout và giao thức; áp dụng cấu hình tường minh trên JDK hiện đại.
+> **Goal:** Configure the compiler to read Vietnamese Java source code in UTF-8; understand the scope of `javac -encoding`; distinguish source file encoding from data file, stdin, stdout, and protocol encoding; apply explicit configuration on modern JDKs.
 
-## 1. Vì sao cần phân biệt mã hóa mã nguồn và mã hóa dữ liệu?
+## 1. Why Distinguish Source Encoding from Data Encoding?
 
-Một dự án Java có thể chứa tiếng Việt ở nhiều nơi:
+A Java project can contain Vietnamese text in many places:
 
-- Comment và Javadoc trong file `.java`.
-- String literal trong mã nguồn, ví dụ `"Xin chào"`.
-- File cấu hình, CSV, JSON, XML hoặc văn bản đọc lúc chạy.
-- Dữ liệu nhận từ HTTP, database, message broker hoặc stdin.
-- Nội dung ghi ra file, socket, stdout hoặc stderr.
+- Comments and Javadoc in `.java` files.
+- String literals in source code, such as `"Xin chào"`.
+- Configuration files, CSV, JSON, XML, or text read at runtime.
+- Data received from HTTP, databases, message brokers, or stdin.
+- Content written to files, sockets, stdout, or stderr.
 
-Những dữ liệu này không đi qua cùng một bước xử lý. Compiler cần decode byte của file nguồn thành ký tự để phân tích cú pháp. Khi chương trình chạy, API I/O lại decode hoặc encode các byte dữ liệu theo charset riêng.
+These pieces of data do not pass through the same processing step. The compiler must decode source file bytes into characters to parse syntax. When the program runs, I/O APIs decode or encode data bytes according to their own charsets.
 
-| Vị trí | Bước chuyển đổi | Cách chỉ định |
+| Location | Conversion Step | How to Specify |
 |---|---|---|
-| File mã nguồn `.java` | Byte trên đĩa → ký tự compiler đọc | `javac -encoding UTF-8` |
-| String literal trong source | Ký tự source → giá trị String trong class | Compiler xử lý theo quy tắc ngôn ngữ |
-| File văn bản lúc chạy | Byte file ↔ String | `Files.readString(path, UTF_8)`, `Files.writeString(path, text, UTF_8)` |
-| Input stream | Byte → ký tự | `InputStreamReader(stream, UTF_8)` |
-| Output stream | Ký tự → byte | `OutputStreamWriter(stream, UTF_8)` |
-| HTTP hoặc giao thức khác | Byte ↔ text theo protocol metadata | Tuân thủ charset mà protocol quy định |
+| `.java` source file | Bytes on disk → characters read by compiler | `javac -encoding UTF-8` |
+| String literal in source | Source characters → String value in class | Compiler processes per language rules |
+| Text file at runtime | File bytes ↔ String | `Files.readString(path, UTF_8)`, `Files.writeString(path, text, UTF_8)` |
+| Input stream | Bytes → characters | `InputStreamReader(stream, UTF_8)` |
+| Output stream | Characters → bytes | `OutputStreamWriter(stream, UTF_8)` |
+| HTTP or other protocols | Bytes ↔ text per protocol metadata | Adhere to the charset specified by the protocol |
 
-`javac -encoding UTF-8` chỉ giải quyết việc compiler đọc source file. Nó không tự cấu hình cách ứng dụng đọc CSV, ghi log, xử lý HTTP body hoặc hiển thị tiếng Việt trên terminal.
+`javac -encoding UTF-8` only addresses how the compiler reads source files. It does not configure how the application reads CSV, writes logs, processes HTTP bodies, or displays Vietnamese in a terminal.
 
-Từ JDK 18, JEP 400 đặt UTF-8 làm default charset của Java trên cấu hình mặc định. Thay đổi này giúp giảm khác biệt giữa hệ điều hành, nhưng không làm cho mọi boundary dữ liệu tự động có cùng encoding. Với source file và dữ liệu có định dạng xác định, cấu hình tường minh vẫn là cách dễ kiểm soát và tái hiện.
+Since JDK 18, JEP 400 sets UTF-8 as Java's default charset in default configurations. This change reduces differences across operating systems, but it does not automatically give every data boundary the same encoding. For source files and data with defined formats, explicit configuration remains the easiest approach to control and reproduce.
 
-## 2. Compiler đọc file Java như thế nào?
+## 2. How Does the Compiler Read a Java File?
 
-Một file Java trên đĩa là chuỗi byte. Trước khi phân tích cú pháp, compiler phải chuyển byte đó thành ký tự.
+A Java file on disk is a sequence of bytes. Before parsing syntax, the compiler must convert those bytes into characters.
 
-Ví dụ file `src/VietnameseGreeting.java` được lưu bằng UTF-8:
+For example, `src/VietnameseGreeting.java` saved in UTF-8:
 
 ~~~java
 public class VietnameseGreeting {
@@ -45,152 +45,152 @@ public class VietnameseGreeting {
 }
 ~~~
 
-Các ký tự ASCII như chữ cái tiếng Anh có byte giống nhau trong nhiều charset tương thích ASCII. Ký tự tiếng Việt có dấu thường cần nhiều byte trong UTF-8. Nếu compiler dùng charset khác với charset thực tế của file, phần tiếng Việt có thể bị đọc sai hoặc gây lỗi biên dịch.
+ASCII characters such as English letters have the same bytes across many ASCII-compatible charsets. Accented Vietnamese characters often require multiple bytes in UTF-8. If the compiler uses a different charset than the file's actual charset, Vietnamese parts may be misread or cause compilation errors.
 
-Tùy charset được chọn, lỗi có thể biểu hiện theo hai cách:
+Depending on the chosen charset, errors can manifest in two ways:
 
-- Byte không hợp lệ theo charset: compiler báo lỗi đọc/giải mã hoặc ký tự không thể biểu diễn.
-- Byte hợp lệ nhưng được diễn giải theo charset khác: compiler có thể vẫn biên dịch, nhưng String literal/comment trở thành mojibake.
+- Bytes invalid for the charset: the compiler reports read/decode errors or unmappable characters.
+- Bytes valid but interpreted under another charset: the compiler may still compile, but String literals/comments turn into mojibake.
 
-Do đó, việc compile thành công chưa chứng minh source đã được đọc bằng đúng encoding.
+Therefore, compiling successfully does not prove the source was read with the right encoding.
 
-## 3. Dùng javac -encoding UTF-8
+## 3. Using javac -encoding UTF-8
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
-Tùy chọn `-encoding` chỉ định charset dùng để đọc source file:
+The `-encoding` option specifies the charset used to read source files:
 
 ~~~shell
 javac -encoding UTF-8 -d out src/VietnameseGreeting.java
 ~~~
 
-Trong đó:
+Where:
 
-- `-encoding UTF-8` yêu cầu compiler decode source file bằng UTF-8.
-- `-d out` chỉ định thư mục chứa class file.
-- Đường dẫn sau cùng là source file cần compile.
+- `-encoding UTF-8` instructs the compiler to decode source files as UTF-8.
+- `-d out` specifies the directory for generated class files.
+- The trailing path is the source file to compile.
 
-Chạy chương trình:
+Run the program:
 
 ~~~shell
 java -cp out VietnameseGreeting
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, Java!
 ~~~
 
-Ví dụ trên giả định file được lưu thực sự bằng UTF-8 và terminal hiển thị được tiếng Việt. Nếu source được lưu bằng charset khác, cần chuyển file về UTF-8 hoặc chọn đúng encoding tương ứng; không chỉ đổi cờ compiler để che sự không nhất quán trong repository.
+This example assumes the file is actually saved as UTF-8 and the terminal can display Vietnamese. If the source was saved in another charset, convert the file to UTF-8 or select the matching encoding; do not merely tweak compiler flags to hide inconsistencies in the repository.
 
-### 3.2. Compile nhiều source file
+### 3.2. Compiling Multiple Source Files
 
-Có thể truyền nhiều source file trong cùng một lệnh:
+Multiple source files can be passed in a single command:
 
 ~~~shell
 javac -encoding UTF-8 -d out src/Customer.java src/CustomerService.java src/Main.java
 ~~~
 
-Một tùy chọn encoding được áp dụng cho các source file mà compiler đọc trong lần biên dịch đó. Vì vậy, dự án nên thống nhất source file cùng encoding. Nếu repository chứa file nguồn trộn UTF-8 và encoding khác, hãy chuẩn hóa file trước khi build thay vì kỳ vọng một lần gọi `javac` tự nhận diện từng file.
+One encoding option applies to all source files the compiler reads in that compilation invocation. Therefore, a project should standardize source files on a single encoding. If a repository contains source files mixing UTF-8 and another encoding, normalize the files before building rather than expecting a single `javac` invocation to auto-detect each file.
 
-### 3.3. Kết hợp với --release
+### 3.3. Combining with --release
 
-`-encoding` và `--release` giải quyết hai vấn đề độc lập:
+`-encoding` and `--release` solve two independent concerns:
 
 ~~~shell
 javac -encoding UTF-8 --release 25 -d out src/VietnameseGreeting.java
 ~~~
 
-- `-encoding UTF-8` xác định cách đọc byte source file.
-- `--release 25` xác định source language, class file target và API platform mà compiler cho phép sử dụng theo Java 25.
+- `-encoding UTF-8` determines how source file bytes are read.
+- `--release 25` determines the source language version, class file target, and platform APIs permitted by the compiler under Java 25.
 
-`--release` không thay thế `-encoding`. Ngược lại, `-encoding` không quyết định phiên bản Java hoặc API mà source được phép gọi.
+`--release` does not replace `-encoding`. Conversely, `-encoding` does not decide the Java version or APIs the source is allowed to call.
 
-Ví dụ dùng release 25 chỉ phù hợp khi compiler JDK hỗ trợ release đó. Hãy chọn release baseline theo chính sách hỗ trợ của dự án và JDK toolchain đang cài; không giữ một target cũ chỉ vì bài học ban đầu được viết cho Java 18.
+The example using release 25 is only appropriate when the JDK compiler supports that release. Choose the release baseline per your project's support policy and installed JDK toolchain; do not keep an older target merely because the lesson was originally written for Java 18.
 
-### 3.4. Nếu bỏ -encoding thì sao?
+### 3.4. What If -encoding Is Omitted?
 
-Nếu không truyền `-encoding`, `javac` dùng charset mặc định của môi trường/toolchain theo tài liệu của compiler. JEP 400 làm UTF-8 trở thành default charset trên JDK 18+ theo cấu hình mặc định, nên các JDK hiện đại thường có hành vi thống nhất hơn.
+If `-encoding` is not passed, `javac` uses the default charset of the environment/toolchain per compiler documentation. JEP 400 made UTF-8 the default charset on JDK 18+ under default configurations, so modern JDKs usually behave more consistently.
 
-Tuy nhiên, dự án vẫn nên ghi `-encoding UTF-8` rõ ràng vì:
+However, projects should still specify `-encoding UTF-8` explicitly because:
 
-- Người đọc biết source file được kỳ vọng lưu bằng encoding nào.
-- Build không phụ thuộc giả định ngầm về môi trường.
-- IDE, local build và CI dễ đồng bộ cấu hình.
-- Khi gặp compiler option hoặc compatibility setting, source encoding vẫn được xác định tại lệnh build.
+- Readers know which encoding source files are expected to be saved in.
+- Builds do not depend on implicit assumptions about the environment.
+- IDEs, local builds, and CI synchronize configuration more easily.
+- Even when compiler options or compatibility settings vary, source encoding remains pinned in the build command.
 
-Không dùng `-Dfile.encoding=UTF-8` như cách thay thế cho `javac -encoding UTF-8`. Một property runtime không diễn đạt rõ hợp đồng encoding của source file; tùy chọn compiler mới là nơi chỉ định trực tiếp việc đọc source.
+Do not use `-Dfile.encoding=UTF-8` as a substitute for `javac -encoding UTF-8`. A runtime property does not clearly express the source file encoding contract; the compiler option is where source reading is directly specified.
 
-## 4. Ví dụ khi source UTF-8 nhưng compiler đọc sai charset
+## 4. Example When Source Is UTF-8 but Compiler Reads with Wrong Charset
 
-Giả sử source file chứa literal `"café"` và được lưu bằng UTF-8. Nếu compiler đọc byte bằng một charset khác, các byte của ký tự có dấu có thể biến thành ký tự sai.
+Suppose a source file contains the literal `"café"` and is saved in UTF-8. If the compiler reads bytes using another charset, the bytes of accented characters can turn into wrong characters.
 
-Với một charset single-byte như Windows-1252, byte UTF-8 của `é` là `C3 A9` có thể bị diễn giải thành hai ký tự `Ã©`. Compiler vẫn có thể chấp nhận các ký tự đó trong String literal. Khi chạy, chương trình in ra chuỗi sai dù source code không có lỗi cú pháp.
+With a single-byte charset like Windows-1252, the UTF-8 bytes of `é`, `C3 A9`, can be interpreted as two characters `Ã©`. The compiler may still accept those characters inside a String literal. At runtime, the program prints the wrong string even though the source code has no syntax errors.
 
-Một tình huống khác là dùng US-ASCII để đọc source UTF-8 chứa ký tự ngoài ASCII. Compiler có thể báo lỗi vì byte nguồn không thể được decode theo charset đã chỉ định.
+Another situation is using US-ASCII to read UTF-8 source containing non-ASCII characters. The compiler may report errors because source bytes cannot be decoded under the specified charset.
 
-Cách sửa đúng:
+The right fix:
 
-1. Xác định encoding thực tế của file source.
-2. Chuyển source file về UTF-8 nếu đó là chuẩn của repository.
-3. Compile bằng `javac -encoding UTF-8`.
-4. Kiểm tra output String literal sau khi chạy.
-5. Kiểm tra terminal riêng nếu output vẫn hiển thị sai.
+1. Identify the actual encoding of the source file.
+2. Convert the source file to UTF-8 if that is the repository standard.
+3. Compile with `javac -encoding UTF-8`.
+4. Inspect the String literal output after running.
+5. Check the terminal separately if output still displays incorrectly.
 
-Đừng thay chữ tiếng Việt bằng chuỗi escape chỉ để build qua lỗi encoding. Cần xử lý đúng encoding của file nguồn.
+Do not replace Vietnamese text with escape sequences just to get a build past encoding errors. Fix the source file's actual encoding properly.
 
-## 5. Source encoding không được lưu như metadata để JVM đọc lại
+## 5. Source Encoding Is Not Stored as Metadata for the JVM to Re-Read
 
-Compiler đọc source bytes thành ký tự, sau đó phân tích và tạo class file. Runtime nạp class file; nó không mở lại file `.java` để decode String literal.
+The compiler reads source bytes into characters, then parses and generates class files. The runtime loads class files; it does not reopen `.java` files to decode String literals.
 
-String literal được lưu trong class file dưới dạng dữ liệu constant pool theo định dạng class file, trong đó mục `CONSTANT_Utf8` sử dụng Modified UTF-8. Đây là định dạng nội bộ của class file, không phải chỉ thị để runtime đoán lại encoding của source file.
+String literals are stored in the class file as constant pool entries per the class file format, where `CONSTANT_Utf8` entries use Modified UTF-8. This is an internal class file format, not a directive for the runtime to guess the source file's encoding.
 
-Điều này có nghĩa:
+This means:
 
-- Source file có thể được lưu bằng UTF-8.
-- Compiler đọc nó đúng và tạo class file.
-- JVM chạy class file mà không cần biết source ban đầu được lưu bằng UTF-8 hay encoding nào khác.
-- Nếu compiler đọc source sai, class file đã chứa giá trị String sai; đổi charset khi chạy không sửa được literal đã biên dịch.
+- Source files can be saved in UTF-8.
+- The compiler reads them properly and emits class files.
+- The JVM runs class files without needing to know whether the original source was saved in UTF-8 or another encoding.
+- If the compiler misread the source, the class file already holds the corrupted String value; changing the charset at runtime cannot fix already-compiled literals.
 
-`-encoding` là tùy chọn ở thời điểm compile. Nó không được nhúng vào class file như một thiết lập để các API I/O lúc chạy tự dùng cùng charset.
+`-encoding` is a compile-time option. It is not embedded into the class file as a setting for runtime I/O APIs to automatically use the same charset.
 
-## 6. Unicode trong Java source và Unicode escape
+## 6. Unicode in Java Source and Unicode Escapes
 
-Java source được xử lý theo mô hình ký tự Unicode. Một cách viết trực tiếp ký tự tiếng Việt trong file UTF-8 thường dễ đọc và dễ bảo trì:
+Java source is processed under a Unicode character model. Writing Vietnamese characters directly in a UTF-8 file is usually readable and easy to maintain:
 
 ~~~java
 String greeting = "Xin chào";
 ~~~
 
-Java cũng có Unicode escape:
+Java also has Unicode escapes:
 
 ~~~java
 String greeting = "Xin ch\u00E0o";
 ~~~
 
-Trong ví dụ trên, `\u00E0` biểu diễn code point U+00E0 (chữ `à`). Unicode escape được xử lý ở giai đoạn sớm của quá trình dịch source, trước khi compiler phân tích token thông thường.
+In the example above, `\u00E0` represents code point U+00E0 (the letter `à`). Unicode escapes are processed early during source translation, before the compiler parses normal tokens.
 
-Unicode escape hữu ích khi cần biểu diễn ký tự cụ thể trong source, nhưng không nên dùng để né cấu hình encoding sai:
+Unicode escapes are useful when representing specific characters in source, but should not be used to work around misconfigured encoding:
 
-- Nó làm source khó đọc hơn nếu dùng quá nhiều.
-- Nó không giải quyết encoding của file dữ liệu lúc chạy.
-- Nó không làm cho source file chứa tiếng Việt trực tiếp trở nên an toàn nếu các phần khác vẫn bị đọc sai.
-- Một số escape có thể tạo ký tự ảnh hưởng đến cấu trúc source vì quá trình chuyển đổi diễn ra sớm.
+- They make source harder to read if overused.
+- They do not solve runtime data file encoding.
+- They do not make a source file containing literal Vietnamese safe if other parts are still misread.
+- Certain escapes can produce characters that affect source structure because translation happens early.
 
-Với repository viết tiếng Việt, lựa chọn rõ ràng là lưu source UTF-8 và compile bằng `-encoding UTF-8`.
+For repositories written with Vietnamese, the clear choice is saving source in UTF-8 and compiling with `-encoding UTF-8`.
 
-## 7. Phân biệt source encoding với encoding của file dữ liệu lúc chạy
+## 7. Distinguishing Source Encoding from Runtime Data File Encoding
 
-### 7.1. Source code dùng UTF-8 không có nghĩa mọi file I/O dùng UTF-8 explicit
+### 7.1. Source Code Using UTF-8 Does Not Mean All File I/O Uses Explicit UTF-8
 
-Ví dụ source file được compiler đọc bằng UTF-8:
+For instance, a source file is read by the compiler in UTF-8:
 
 ~~~shell
 javac -encoding UTF-8 -d out src/ReadMessage.java
 ~~~
 
-Nhưng code sau lại dùng default charset khi đọc byte thành String:
+Yet the following code uses an API without an explicit parameter when reading bytes into a String:
 
 ~~~java
 import java.nio.file.Files;
@@ -199,9 +199,9 @@ import java.nio.file.Path;
 String text = Files.readString(Path.of("message.txt"));
 ~~~
 
-`Files.readString(Path)` dùng UTF-8 theo hợp đồng API. Tuy nhiên, không phải mọi API I/O đều có cùng quy tắc; một số API dùng default charset hoặc yêu cầu caller truyền charset.
+`Files.readString(Path)` uses UTF-8 per API contract. However, not all I/O APIs share the same rule; some APIs use the default charset or require the caller to pass a charset.
 
-Nên ghi encoding rõ ràng khi định dạng file quy định một charset:
+Write the encoding explicitly when a file format specifies a charset:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -213,9 +213,9 @@ String text = Files.readString(
         StandardCharsets.UTF_8);
 ~~~
 
-Cách viết này thể hiện hợp đồng dữ liệu ngay tại nơi đọc file.
+This style expresses the data contract right at the file-reading site.
 
-### 7.2. Đọc và ghi text với charset explicit
+### 7.2. Reading and Writing Text with Explicit Charset
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -234,11 +234,11 @@ public class Utf8FileIO {
 }
 ~~~
 
-Byte file được tạo bằng UTF-8 và được đọc lại bằng UTF-8. Đây là round-trip có encoding được xác định, độc lập với encoding của source file.
+File bytes are written in UTF-8 and read back in UTF-8. This is a round-trip with a defined encoding, independent of the source file's encoding.
 
-### 7.3. InputStreamReader và OutputStreamWriter
+### 7.3. InputStreamReader and OutputStreamWriter
 
-Với API stream, hãy chỉ định charset khi chuyển byte stream thành character stream hoặc ngược lại:
+With stream APIs, specify the charset when converting a byte stream to a character stream or vice versa:
 
 ~~~java
 import java.io.BufferedReader;
@@ -254,19 +254,19 @@ BufferedWriter writer = new BufferedWriter(
         new OutputStreamWriter(outputStream, StandardCharsets.UTF_8));
 ~~~
 
-`InputStreamReader` là cầu nối từ byte sang ký tự; `OutputStreamWriter` là cầu nối từ ký tự sang byte. Charset ở hai hướng phải tuân theo giao thức hoặc định dạng dữ liệu, không phụ thuộc charset dùng để compile source.
+`InputStreamReader` bridges bytes to characters; `OutputStreamWriter` bridges characters to bytes. The charset in both directions must follow the protocol or data format, independent of the charset used to compile source.
 
-## 8. JEP 400 thay đổi default charset, không xóa nhu cầu chỉ định encoding
+## 8. JEP 400 Changed the Default Charset, Not the Need to Specify Encoding
 
-JEP 400 đặt UTF-8 làm default charset trên JDK 18+ theo cấu hình mặc định. Điều này làm các API phụ thuộc default charset có hành vi dễ dự đoán hơn trên nhiều hệ điều hành.
+JEP 400 sets UTF-8 as the default charset on JDK 18+ under default configurations. This makes APIs relying on the default charset behave more predictably across operating systems.
 
-Tuy nhiên, cần phân biệt ba điều:
+However, distinguish three things:
 
-1. **Default charset của JVM:** hỏi bằng `Charset.defaultCharset()`.
-2. **Source encoding:** charset compiler dùng để đọc file `.java`, có thể chỉ định bằng `javac -encoding`.
-3. **Encoding của dữ liệu:** charset mà file format, protocol hoặc API yêu cầu ở từng lần đọc/ghi.
+1. **JVM default charset:** queried with `Charset.defaultCharset()`.
+2. **Source encoding:** the charset the compiler uses to read `.java` files, specifiable with `javac -encoding`.
+3. **Data encoding:** the charset required by a file format, protocol, or API on each read/write.
 
-Ví dụ kiểm tra default charset lúc chạy:
+Example checking the default charset at runtime:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -278,27 +278,27 @@ public class DefaultCharsetCheck {
 }
 ~~~
 
-Trên JDK 18+ với cấu hình mặc định, kết quả là:
+On JDK 18+ with default configuration, the output is:
 
 ~~~text
 UTF-8
 ~~~
 
-Kết quả này không chứng minh source file đã được lưu bằng UTF-8. Nó cũng không chứng minh terminal hoặc mọi hệ thống nhận dữ liệu đều dùng UTF-8. Muốn biết compiler đã dùng source encoding nào, hãy xem build command/configuration và bảo đảm nó có `-encoding UTF-8`.
+This result does not prove the source file was saved in UTF-8. Nor does it prove the terminal or every receiving system uses UTF-8. To know which source encoding the compiler used, inspect the build command/configuration and ensure it includes `-encoding UTF-8`.
 
-## 9. Đồng bộ encoding giữa IDE, build tool và CI
+## 9. Synchronizing Encoding Across IDE, Build Tool, and CI
 
-Một dự án có thể compile đúng trong IDE nhưng lỗi ở CI nếu hai môi trường dùng source encoding khác nhau. Hãy cấu hình cùng một chuẩn ở các nơi:
+A project may compile fine in an IDE yet fail in CI if the two environments use different source encodings. Configure the same standard everywhere:
 
-- File source thực sự được lưu bằng UTF-8.
-- IDE mở và lưu source bằng UTF-8.
-- Maven/Gradle truyền encoding UTF-8 cho compiler.
-- Script build local và CI dùng cùng cấu hình.
-- Code generator tạo source theo encoding thống nhất.
+- Source files are genuinely saved in UTF-8.
+- The IDE opens and saves source in UTF-8.
+- Maven/Gradle passes UTF-8 encoding to the compiler.
+- Local build scripts and CI use the same configuration.
+- Code generators emit source in a consistent encoding.
 
 ### 9.1. Maven
 
-Có thể khai báo encoding ở project properties:
+You can declare the encoding in project properties:
 
 ~~~xml
 <properties>
@@ -306,7 +306,7 @@ Có thể khai báo encoding ở project properties:
 </properties>
 ~~~
 
-Hoặc cấu hình trực tiếp compiler plugin:
+Or configure the compiler plugin directly:
 
 ~~~xml
 <plugin>
@@ -318,11 +318,11 @@ Hoặc cấu hình trực tiếp compiler plugin:
 </plugin>
 ~~~
 
-Hãy dùng phiên bản plugin đã được dự án quản lý và kiểm tra effective POM nếu cấu hình parent/plugin có thể ghi đè giá trị.
+Use the plugin version managed by your project and check the effective POM in case parent/plugin configuration overrides values.
 
 ### 9.2. Gradle
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -330,7 +330,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Với Kotlin DSL:
+With Kotlin DSL:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -338,47 +338,47 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Cấu hình ở build script giúp compiler task dùng cùng encoding thay vì dựa vào máy chạy Gradle.
+Configuring this in the build script ensures compiler tasks use the same encoding rather than relying on the machine running Gradle.
 
-### 9.3. IDE và editor
+### 9.3. IDEs and Editors
 
-Trong IDE, kiểm tra:
+In your IDE, verify:
 
 - Project encoding.
-- Encoding riêng của từng source file.
-- Encoding mặc định khi tạo file mới.
-- Encoding của file được generate.
-- Có cảnh báo khi mở file bằng charset khác hay không.
+- Per-file encoding for individual source files.
+- Default encoding when creating new files.
+- Encoding of generated files.
+- Whether warnings appear when opening files with a different charset.
 
-Nếu editor đã lưu file thành mojibake, đổi project encoding sang UTF-8 không tự phục hồi nội dung. Cần lấy bản gốc hoặc xác định chính xác chuỗi chuyển đổi sai rồi sửa file trước khi build.
+If an editor has already saved a file as mojibake, switching the project encoding to UTF-8 will not automatically recover the content. Retrieve the original or trace the exact wrong conversion chain and fix the file before building.
 
-## 10. Kiểm tra source file và build command
+## 10. Inspecting Source Files and Build Commands
 
-### 10.1. Xem byte của source file
+### 10.1. Viewing Source File Bytes
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Format-Hex -Path .\src\VietnameseGreeting.java
 ~~~
 
-Trên Linux:
+On Linux:
 
 ~~~shell
 xxd -g 1 -l 96 src/VietnameseGreeting.java
 ~~~
 
-Với source chứa `Xin chào`, các byte UTF-8 của phần `chào` gồm:
+For source containing `Xin chào`, the UTF-8 bytes of `chào` include:
 
 ~~~text
 63 68 C3 A0 6F
 ~~~
 
-Nếu byte không khớp với encoding mà build khai báo, hãy kiểm tra cách editor lưu file. Không dùng kết quả hiển thị của terminal làm bằng chứng duy nhất về byte thực tế.
+If the bytes do not match the encoding declared by the build, check how the editor saves the file. Do not rely on terminal display alone as proof of actual bytes.
 
-### 10.2. Build sạch và chạy lại
+### 10.2. Clean Build and Re-Run
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ~~~shell
 rm -rf out
@@ -387,7 +387,7 @@ javac -encoding UTF-8 -d out src/VietnameseGreeting.java
 java -cp out VietnameseGreeting
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Remove-Item -Recurse -Force .\out -ErrorAction SilentlyContinue
@@ -396,22 +396,22 @@ javac -encoding UTF-8 -d out .\src\VietnameseGreeting.java
 java -cp out VietnameseGreeting
 ~~~
 
-Build sạch giúp tránh chạy nhầm class file được tạo từ source cũ. Nếu output vẫn sai, kiểm tra source bytes, class output và terminal như các bước riêng biệt.
+A clean build avoids accidentally running class files generated from old source. If output is still wrong, inspect source bytes, class output, and terminal separately.
 
-### 10.3. Nhận diện lỗi compiler đọc sai encoding
+### 10.3. Recognizing Compiler Encoding Errors
 
-Các dấu hiệu có thể gặp:
+Signs you may encounter:
 
-- Compiler báo unmappable character hoặc lỗi ký tự trong source.
-- Comment/Javadoc bị lỗi dấu nhưng code vẫn compile.
-- String literal được in ra dưới dạng mojibake.
-- Build local thành công nhưng CI báo lỗi do cấu hình compiler khác.
+- Compiler reports unmappable character or character errors in source.
+- Comments/Javadoc have garbled diacritics while code still compiles.
+- String literals print as mojibake.
+- Local build succeeds while CI fails due to differing compiler configuration.
 
-Không sửa bằng cách xóa dấu tiếng Việt khỏi comment hoặc thay toàn bộ literal bằng escape. Hãy xác minh byte source, encoding thực tế và cờ compiler.
+Do not fix by removing Vietnamese diacritics from comments or replacing all literals with escapes. Verify source bytes, actual encoding, and compiler flags.
 
-## 11. Một ví dụ tổng hợp: source UTF-8 và data UTF-8 là hai cấu hình riêng
+## 11. Comprehensive Example: UTF-8 Source and UTF-8 Data Are Two Separate Configurations
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 encoding-example/
@@ -422,7 +422,7 @@ encoding-example/
 └── out/
 ~~~
 
-File `src/VietnameseFileExample.java` được lưu bằng UTF-8:
+`src/VietnameseFileExample.java` saved in UTF-8:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -442,106 +442,106 @@ public class VietnameseFileExample {
                 file,
                 StandardCharsets.UTF_8);
 
-        System.out.println("Đọc từ file: " + message);
+        System.out.println("Read from file: " + message);
     }
 }
 ~~~
 
-Compile source bằng UTF-8:
+Compile source as UTF-8:
 
 ~~~shell
 javac -encoding UTF-8 -d out src/VietnameseFileExample.java
 ~~~
 
-Chạy từ thư mục `encoding-example/`:
+Run from the `encoding-example/` directory:
 
 ~~~shell
 java -cp out VietnameseFileExample
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Đọc từ file: Xin chào từ file dữ liệu!
+Read from file: Xin chào từ file dữ liệu!
 ~~~
 
-Trong ví dụ này có hai quyết định độc lập:
+In this example there are two independent decisions:
 
-- Compiler đọc `VietnameseFileExample.java` bằng UTF-8 nhờ `-encoding UTF-8`.
-- Ứng dụng ghi và đọc `greeting.txt` bằng UTF-8 nhờ `StandardCharsets.UTF_8`.
+- The compiler reads `VietnameseFileExample.java` in UTF-8 thanks to `-encoding UTF-8`.
+- The application writes and reads `greeting.txt` in UTF-8 thanks to `StandardCharsets.UTF_8`.
 
-Nếu bỏ một trong hai cấu hình, cấu hình còn lại không tự bù cho nó.
+If either configuration is omitted, the other does not automatically compensate for it.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| `javac -encoding UTF-8` làm mọi file I/O lúc chạy dùng UTF-8 | Cờ chỉ điều khiển việc compiler đọc source file |
-| JEP 400 khiến không cần cấu hình source encoding | JEP 400 thay đổi default charset; `-encoding` vẫn mô tả rõ source bytes |
-| `--release 25` quyết định encoding source | `--release` đặt source/API/class target; `-encoding` đặt source charset |
-| Source compile được nghĩa là đã đọc đúng UTF-8 | Charset sai vẫn có thể tạo ký tự hợp lệ nhưng sai nội dung |
-| String literal cần được decode lại lúc chạy theo source encoding | Literal đã trở thành dữ liệu trong class file; JVM không đọc lại source |
-| UTF-8 trong source bảo đảm file dữ liệu UTF-8 | File dữ liệu cần charset explicit theo format/protocol |
-| Terminal hiển thị sai chứng minh compiler sai | Terminal/font/console encoding là một lớp riêng |
-| Đổi encoding trong IDE sẽ phục hồi mojibake | Chỉ thay cách diễn giải byte; nội dung đã bị ghi sai cần phục hồi từ bản gốc |
-| Unicode escape thay thế được cấu hình encoding | Escape chỉ biểu diễn code point trong source, không giải quyết mọi boundary I/O |
+| `javac -encoding UTF-8` makes all runtime file I/O use UTF-8 | The flag only controls how the compiler reads source files |
+| JEP 400 eliminates the need to configure source encoding | JEP 400 changed the default charset; `-encoding` still explicitly describes source bytes |
+| `--release 25` determines source encoding | `--release` sets source/API/class targets; `-encoding` sets the source charset |
+| Compiling cleanly means source was read correctly as UTF-8 | A wrong charset can still produce valid characters with wrong content |
+| String literals must be decoded again at runtime using source encoding | Literals are already data inside the class file; the JVM does not re-read source |
+| UTF-8 in source guarantees UTF-8 data files | Data files require an explicit charset per format/protocol |
+| Garbled terminal display proves the compiler was wrong | Terminal/font/console encoding is a separate layer |
+| Changing encoding in the IDE recovers mojibake | It only changes how bytes are interpreted; wrongly saved content must be restored from the original |
+| Unicode escapes replace encoding configuration | Escapes only represent code points in source; they do not solve runtime I/O boundaries |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Compile source tiếng Việt
+### Exercise 1 — Compile Vietnamese Source
 
-Tạo `VietnameseGreeting.java` chứa comment và String literal tiếng Việt. Lưu file bằng UTF-8, compile với `javac -encoding UTF-8` và chạy.
+Create `VietnameseGreeting.java` containing Vietnamese comments and String literals. Save the file in UTF-8, compile with `javac -encoding UTF-8`, and run it.
 
-**Tiêu chí đạt:** Comment/source hiển thị đúng trong editor và String literal giữ đúng nội dung sau khi chạy.
+**Pass criteria:** Comments/source display properly in the editor and String literals preserve exact content after execution.
 
-### Bài 2 — Quan sát khi compiler dùng sai encoding
+### Exercise 2 — Observe When the Compiler Uses the Wrong Encoding
 
-Tạo một bản sao source UTF-8. Thử compile bản sao bằng một charset không tương ứng nếu môi trường có hỗ trợ.
+Create a copy of the UTF-8 source. Try compiling the copy with a mismatched charset if your environment supports one.
 
-**Tiêu chí đạt:** Phân biệt trường hợp compiler báo lỗi với trường hợp compile thành công nhưng literal bị mojibake. Không ghi đè source gốc.
+**Pass criteria:** Distinguish the case where the compiler reports an error from the case where compilation succeeds with mojibake literals. Do not overwrite the original source.
 
-### Bài 3 — Tách source encoding và data encoding
+### Exercise 3 — Separate Source Encoding and Data Encoding
 
-Dùng source UTF-8 để ghi/đọc một file bằng `StandardCharsets.UTF_8`. Sau đó thay charset của API file trong một bản thử nghiệm.
+Use UTF-8 source to write/read a file with `StandardCharsets.UTF_8`. Then change the file API's charset in an experimental copy.
 
-**Tiêu chí đạt:** Giải thích vì sao cờ `javac -encoding` không thay đổi encoding của file được đọc lúc chạy.
+**Pass criteria:** Explain why the `javac -encoding` flag does not change the encoding of files read at runtime.
 
-### Bài 4 — Đồng bộ Maven hoặc Gradle
+### Exercise 4 — Synchronize Maven or Gradle
 
-Cấu hình compiler encoding UTF-8 trong build tool. Chạy build local và CI với cùng cấu hình.
+Configure UTF-8 compiler encoding in your build tool. Run local and CI builds with the same configuration.
 
-**Tiêu chí đạt:** Không phụ thuộc default charset của máy build.
+**Pass criteria:** No reliance on the build machine's default charset.
 
-### Bài 5 — Kiểm tra byte source và data
+### Exercise 5 — Inspect Source and Data Bytes
 
-Dùng `Format-Hex` hoặc `xxd` để kiểm tra byte source và file dữ liệu. Đối chiếu với charset đã khai báo.
+Use `Format-Hex` or `xxd` to inspect source bytes and data file bytes. Cross-check against the declared charsets.
 
-**Tiêu chí đạt:** Xác định được byte thuộc source file hay file dữ liệu, không suy luận từ cách terminal hiển thị.
+**Pass criteria:** Identify whether bytes belong to the source file or the data file, without inferring from terminal display.
 
-## 14. Checklist trước khi commit source tiếng Việt
+## 14. Checklist Before Committing Vietnamese Source
 
-- [ ] Source file được lưu thực sự bằng UTF-8.
-- [ ] Build command có `javac -encoding UTF-8` hoặc build tool tương đương.
-- [ ] IDE/editor dùng cùng encoding với repository.
-- [ ] Maven/Gradle và CI có cấu hình thống nhất.
-- [ ] `--release` được chọn độc lập theo API baseline của dự án.
-- [ ] File dữ liệu được đọc/ghi bằng charset theo định dạng.
-- [ ] Không dựa vào default charset cho giao thức yêu cầu encoding cố định.
-- [ ] Đã kiểm tra byte source nếu xuất hiện lỗi dấu.
-- [ ] Đã kiểm tra output String riêng với encoding của terminal.
-- [ ] Không dùng Unicode escape để che giấu source file bị lưu sai encoding.
-- [ ] Không commit file source đã bị mojibake.
+- [ ] Source files are genuinely saved in UTF-8.
+- [ ] Build commands include `javac -encoding UTF-8` or build-tool equivalent.
+- [ ] IDEs/editors use the same encoding as the repository.
+- [ ] Maven/Gradle and CI share consistent configuration.
+- [ ] `--release` is chosen independently according to the project's API baseline.
+- [ ] Data files are read/written using the format's charset.
+- [ ] No reliance on the default charset for protocols requiring a fixed encoding.
+- [ ] Source bytes were inspected if diacritic errors appeared.
+- [ ] Output Strings were verified separately from terminal encoding.
+- [ ] Unicode escapes are not used to hide source files saved in the wrong encoding.
+- [ ] Mojibake source files are not committed.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-1. [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): tùy chọn `-encoding` và cách compiler nhận source file.
-2. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset từ JDK 18 và phạm vi tương thích.
-3. [Java Language Specification — Java SE 27](https://docs.oracle.com/javase/specs/jls/se27/html/index.html): quy tắc source text, Unicode escape và lexical translation.
-4. [The Java Virtual Machine Specification — Java SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/index.html): cấu trúc class file và constant pool.
-5. [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): charset và default charset.
-6. [StandardCharsets — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn được Java bảo đảm.
-7. [Files — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): đọc/ghi chuỗi với charset tường minh.
-8. [InputStreamReader — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/InputStreamReader.html): chuyển byte stream thành character stream với charset được chọn.
-9. [OutputStreamWriter — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/OutputStreamWriter.html): chuyển character stream thành byte stream.
+1. [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): the `-encoding` option and how the compiler reads source files.
+2. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change from JDK 18 and compatibility scope.
+3. [Java Language Specification — Java SE 27](https://docs.oracle.com/en/java/javase/specs/jls/se27/html/index.html): source text rules, Unicode escapes, and lexical translation.
+4. [The Java Virtual Machine Specification — Java SE 27](https://docs.oracle.com/en/java/javase/specs/jvms/se27/html/index.html): class file structure and constant pool.
+5. [Charset — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): charsets and default charset.
+6. [StandardCharsets — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets guaranteed by Java.
+7. [Files — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): reading/writing strings with explicit charsets.
+8. [InputStreamReader — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/InputStreamReader.html): converting byte streams to character streams with a chosen charset.
+9. [OutputStreamWriter — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/OutputStreamWriter.html): converting character streams to byte streams.
 
-**Kết quả cần đạt:** Có thể lưu source tiếng Việt bằng UTF-8, cấu hình compiler đọc đúng source với `javac -encoding UTF-8`, đồng bộ IDE/build/CI và chỉ định encoding riêng cho dữ liệu lúc chạy. Hiểu được JEP 400 làm default charset thống nhất hơn trên JDK hiện đại nhưng không thay thế việc khai báo encoding tại từng boundary dữ liệu.
+**Target outcome:** You can save Vietnamese source in UTF-8, configure the compiler to read source properly with `javac -encoding UTF-8`, synchronize IDE/build/CI, and specify separate encodings for runtime data. You understand that JEP 400 makes the default charset more consistent on modern JDKs without replacing explicit encoding declarations at each data boundary.

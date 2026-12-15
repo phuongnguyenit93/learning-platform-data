@@ -1,95 +1,95 @@
-# Phân biệt default, pattern bao phủ toàn bộ kiểu và xử lý null
+# Distinguishing default, unconditional patterns, and null handling
 
-Trong Java 21, `switch` có thể kiểm tra kiểu thực tế của một đối tượng bằng pattern. Khi viết switch expression hoặc enhanced switch statement, cần bảo đảm các nhãn `case` bao phủ miền giá trị mà compiler yêu cầu. Ba khái niệm dễ nhầm là `default`, pattern bao phủ toàn bộ kiểu (*unconditional pattern*) và nhãn `case null`.
+In Java 21, `switch` can inspect an object's runtime type using patterns. When writing a switch expression or an enhanced switch statement, you must ensure the `case` labels cover the value domain required by the compiler. Three concepts that are easy to confuse are `default`, a pattern that covers an entire type (*unconditional pattern*), and the `case null` label.
 
-`default` là nhánh dự phòng cho các giá trị chưa được nhãn trước xử lý. Một pattern unconditional có thể bao phủ mọi giá trị thuộc kiểu selector và còn cho phép đặt tên biến để sử dụng. Cả hai đều có thể giúp switch exhaustive theo kiểu, nhưng không tự xử lý selector `null`.
+`default` is the fallback branch for values not handled by earlier labels. An unconditional pattern can cover every value belonging to the selector type and also lets you declare a pattern variable to use. Both can make a `switch` type-exhaustive, yet neither automatically handles a `null` selector.
 
-## 1. Khi nào switch phải exhaustive?
+## 1. When must a switch be exhaustive?
 
-Một switch được xem là *exhaustive* khi các nhãn của nó bao phủ mọi giá trị mà kiểu selector có thể cung cấp theo quy tắc của Java. Đây là yêu cầu ở thời điểm biên dịch, giúp phát hiện nhánh còn thiếu trước khi chương trình chạy.
+A `switch` is considered *exhaustive* when its labels cover every value the selector type can provide under Java's rules. This is a compile-time requirement that catches missing branches before the program runs.
 
-Trong Java 21:
+In Java 21:
 
-- **Switch expression** luôn phải exhaustive vì nó phải tạo ra một giá trị hoặc kết thúc bằng exception ở mọi đường thực thi.
-- **Enhanced switch statement** phải exhaustive. Một switch statement thuộc nhóm này nếu sử dụng pattern label hoặc `null` label, hoặc selector không thuộc nhóm kiểu switch truyền thống: `char`, `byte`, `short`, `int`, `Character`, `Byte`, `Short`, `Integer`, `String` và enum.
-- **Traditional switch statement** chỉ dùng các nhãn hằng trên nhóm kiểu truyền thống vẫn có thể không có `default` và không cần liệt kê mọi giá trị. Quy tắc này được giữ để tương thích với mã Java cũ.
+- A **switch expression** must always be exhaustive because it must produce a value or terminate with an exception along every execution path.
+- An **enhanced switch statement** must be exhaustive. A switch statement belongs to this group if it uses a pattern label or a `null` label, or if its selector type is outside the traditional switch types: `char`, `byte`, `short`, `int`, `Character`, `Byte`, `Short`, `Integer`, `String`, and enums.
+- A **traditional switch statement** using only constant labels on the traditional types may omit `default` and need not enumerate every value. This rule is preserved for compatibility with older Java code.
 
-Ví dụ, switch expression với selector `Object` thiếu nhánh cho nhiều kiểu đối tượng nên không exhaustive:
+For example, a switch expression with selector `Object` lacks branches for many object types and is therefore not exhaustive:
 
 ```java
 static int sizeOf(Object value) {
-    return switch (value) { // Lỗi biên dịch: chưa exhaustive
+    return switch (value) { // Compile error: not exhaustive
         case String text -> text.length();
         case Integer number -> number;
     };
 }
 ```
 
-Switch statement có pattern label cũng phải exhaustive, dù phần thân chỉ thực hiện thao tác và không trả về giá trị:
+A switch statement with pattern labels must also be exhaustive, even though its body only performs actions and returns no value:
 
 ```java
 static void printValue(Object value) {
-    switch (value) { // Lỗi biên dịch: enhanced switch statement chưa exhaustive
+    switch (value) { // Compile error: enhanced switch statement is not exhaustive
         case String text -> System.out.println(text);
         case Integer number -> System.out.println(number);
     }
 }
 ```
 
-Thêm nhánh `default` để bao phủ các kiểu còn lại:
+Add a `default` branch to cover the remaining types:
 
 ```java
 static void printValue(Object value) {
     switch (value) {
         case String text -> System.out.println(text);
         case Integer number -> System.out.println(number);
-        default -> System.out.println("Kiểu khác");
+        default -> System.out.println("Other type");
     }
 }
 ```
 
-## 2. `default` và pattern bao phủ toàn bộ kiểu
+## 2. `default` and unconditional patterns
 
-Compiler kiểm tra *type coverage* (độ bao phủ kiểu) của các nhãn `case`. Với một selector kiểu tham chiếu, hai cách viết sau thường được dùng để bao phủ mọi giá trị khác `null`:
+The compiler checks the *type coverage* of `case` labels. For a reference-typed selector, the following two forms are commonly used to cover every non-`null` value:
 
 ```java
 static String withDefault(Object value) {
     return switch (value) {
-        case String text -> "Chuỗi: " + text;
-        default -> "Giá trị thuộc kiểu khác";
+        case String text -> "String: " + text;
+        default -> "Value of another type";
     };
 }
 
 static String withTotalPattern(Object value) {
     return switch (value) {
-        case Object object -> "Giá trị: " + object;
+        case Object object -> "Value: " + object;
     };
 }
 ```
 
-`default` có độ bao phủ kiểu là tất cả các kiểu. Nó nhận những giá trị chưa được các nhãn trước xử lý và không khai báo biến pattern. Pattern `Object object` là *unconditional* đối với selector có kiểu tĩnh `Object`: mọi giá trị không null thuộc kiểu đó đều phù hợp với pattern, và biến `object` được gán giá trị đã khớp.
+`default` has type coverage for all types. It catches values not handled by preceding labels and declares no pattern variable. The pattern `Object object` is *unconditional* for a selector whose static type is `Object`: every non-null value of that type matches the pattern, and the variable `object` is bound to the matched value.
 
-Hai cách viết khác nhau ở mục đích sử dụng:
+The two forms differ in intent:
 
-| Nhãn | Ý nghĩa | Có biến pattern? | Có xử lý selector null? |
+| Label | Meaning | Has pattern variable? | Handles null selector? |
 |---|---|---|---|
-| `default -> ...` | Nhánh dự phòng cho mọi giá trị chưa khớp trước đó | Không | Không |
-| `case Object object -> ...` với selector `Object` | Pattern unconditional cho kiểu `Object` | Có | Không |
-| `case String text -> ...` với selector `Object` | Chỉ khớp các giá trị là `String` | Có | Không |
-| `case null -> ...` | Khớp riêng giá trị null | Không | Có |
-| `case null, default -> ...` | Gộp null và các giá trị còn lại | Không | Có |
+| `default -> ...` | Fallback branch for any value not matched earlier | No | No |
+| `case Object object -> ...` with selector `Object` | Unconditional pattern for type `Object` | Yes | No |
+| `case String text -> ...` with selector `Object` | Matches only `String` values | Yes | No |
+| `case null -> ...` | Matches `null` specifically | No | Yes |
+| `case null, default -> ...` | Combines `null` and remaining values | No | Yes |
 
-Pattern unconditional phụ thuộc vào kiểu selector. Chẳng hạn, `case CharSequence chars` là unconditional nếu selector có kiểu `CharSequence`, nhưng chỉ bao phủ một phần nếu selector có kiểu `Object`. Tương tự, `case String text` không bao phủ toàn bộ `Object`.
+Whether a pattern is unconditional depends on the selector type. For instance, `case CharSequence chars` is unconditional when the selector has type `CharSequence`, but provides only partial coverage when the selector has type `Object`. Similarly, `case String text` does not cover all of `Object`.
 
-Một pattern có guard không tự động bao phủ toàn bộ kiểu. Ví dụ `case String text when text.isBlank()` chỉ nhận chuỗi thỏa điều kiện. Khi cần xử lý tất cả chuỗi, thêm pattern `case String text` không guard hoặc một nhánh dự phòng thích hợp.
+A guarded pattern does not automatically cover an entire type. For example, `case String text when text.isBlank()` matches only strings satisfying the condition. When all strings must be handled, add an unguarded `case String text` pattern or an appropriate fallback branch.
 
-## 3. Type coverage từ enum và sealed hierarchy
+## 3. Type coverage from enums and sealed hierarchies
 
-Không phải switch nào cũng cần `default`. Compiler có thể chứng minh tính exhaustive từ danh sách enum constants hoặc các kiểu con được phép của một sealed type.
+Not every `switch` needs `default`. The compiler can prove exhaustiveness from the list of enum constants or the permitted subtypes of a sealed type.
 
-### Enum: liệt kê đủ các constant
+### Enum: listing all constants
 
-Với switch expression, có thể bỏ `default` nếu đã liệt kê mọi enum constant:
+With a switch expression, `default` can be omitted if all enum constants are listed:
 
 ```java
 enum OrderStatus {
@@ -98,22 +98,22 @@ enum OrderStatus {
 
 static String label(OrderStatus status) {
     return switch (status) {
-        case NEW -> "Mới tạo";
-        case PROCESSING -> "Đang xử lý";
-        case COMPLETED -> "Hoàn tất";
+        case NEW -> "Newly created";
+        case PROCESSING -> "Processing";
+        case COMPLETED -> "Completed";
     };
 }
 ```
 
-Compiler biết ba constant trên là toàn bộ giá trị enum được khai báo tại thời điểm biên dịch, nên switch expression exhaustive. Nếu thêm constant mới rồi biên dịch lại mã này, compiler sẽ yêu cầu xử lý constant mới hoặc thêm `default`.
+The compiler knows those three constants are all enum values declared at compile time, so the switch expression is exhaustive. If a new constant is added and this code is recompiled, the compiler will require handling the new constant or adding `default`.
 
-Việc liệt kê đủ enum constants không xử lý giá trị selector null. Nếu `status` có thể null, cần thêm `case null`; nếu không, switch vẫn ném `NullPointerException` khi nhận null.
+Listing all enum constants does not handle a `null` selector value. If `status` can be `null`, `case null` must be added; otherwise the `switch` still throws `NullPointerException` when given `null`.
 
-Với enum selector, switch statement truyền thống chỉ dùng các constant label vẫn có thể không liệt kê hết constant và không có `default`. Nếu switch statement dùng `case null` hoặc pattern label, nó trở thành enhanced switch statement và phải exhaustive.
+With an enum selector, a traditional switch statement using only constant labels may still omit constants and omit `default`. If the switch statement uses `case null` or pattern labels, it becomes an enhanced switch statement and must be exhaustive.
 
-### Sealed type: bao phủ các permitted subtype
+### Sealed type: covering permitted subtypes
 
-Với sealed class hoặc sealed interface, compiler biết tập kiểu con được phép. Nếu các nhánh bao phủ toàn bộ tập đó, switch expression không cần `default`:
+With a sealed class or sealed interface, the compiler knows the set of permitted subtypes. If the branches cover that entire set, the switch expression does not need `default`:
 
 ```java
 sealed interface PaymentResult permits Paid, Rejected {}
@@ -123,59 +123,59 @@ record Rejected(String reason) implements PaymentResult {}
 
 static String describe(PaymentResult result) {
     return switch (result) {
-        case Paid paid -> "Đã thanh toán: " + paid.transactionId();
-        case Rejected rejected -> "Bị từ chối: " + rejected.reason();
+        case Paid paid -> "Paid: " + paid.transactionId();
+        case Rejected rejected -> "Rejected: " + rejected.reason();
     };
 }
 ```
 
-`Paid` và `Rejected` là toàn bộ các kiểu con được khai báo trong `permits`, vì vậy hai pattern bao phủ miền kiểu `PaymentResult`. Nếu một permitted subtype khác là sealed, compiler có thể xét tiếp các kiểu con được phép của nó. Nếu một subtype là `non-sealed`, pattern cho subtype đó có thể bao phủ cả các lớp con tương lai của nó.
+`Paid` and `Rejected` are all the subtypes declared in `permits`, so the two patterns cover the type domain `PaymentResult`. If another permitted subtype is itself sealed, the compiler can inspect its permitted subtypes as well. If a subtype is `non-sealed`, a pattern for that subtype can cover its future subclasses too.
 
-Ví dụ trên exhaustive theo miền kiểu `PaymentResult`; nếu `result` là null, switch vẫn ném `NullPointerException` vì chưa có `case null`.
+The example above is exhaustive over the type domain `PaymentResult`; if `result` is `null`, the `switch` still throws `NullPointerException` because there is no `case null`.
 
-Compiler cũng xét tham số kiểu của generic sealed hierarchy. Một permitted subtype có thể không tương thích với cách tham số hóa cụ thể của selector, nên không phải lúc nào cũng cần một nhánh cho mọi subtype được liệt kê trong `permits`.
+The compiler also considers type arguments of generic sealed hierarchies. A permitted subtype may be incompatible with the specific parameterization of the selector, so a branch is not always needed for every subtype listed in `permits`.
 
-## 4. Nhãn `default` không thay thế `case null`
+## 4. `default` does not replace `case null`
 
-Với selector kiểu tham chiếu, `null` được xử lý riêng. Nếu selector là `null` và switch không có nhãn `case null`, Java ném `NullPointerException`. Điều này vẫn đúng khi switch có `default` hoặc một pattern unconditional như `case Object object`.
+For a reference-typed selector, `null` is handled separately. If the selector is `null` and the `switch` has no `case null` label, Java throws `NullPointerException`. This holds even when the `switch` has `default` or an unconditional pattern such as `case Object object`.
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case String text -> "Chuỗi: " + text;
-        default -> "Giá trị khác";
+        case String text -> "String: " + text;
+        default -> "Other value";
     };
 }
 ```
 
-Đoạn code trên exhaustive theo kiểu vì có `default`, nhưng gọi `describe(null)` vẫn ném `NullPointerException`. Để xử lý null, thêm nhãn riêng:
+The code above is type-exhaustive because it has `default`, yet calling `describe(null)` still throws `NullPointerException`. To handle `null`, add a dedicated label:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có giá trị";
-        case String text -> "Chuỗi: " + text;
-        default -> "Giá trị khác";
+        case null -> "No value";
+        case String text -> "String: " + text;
+        default -> "Other value";
     };
 }
 ```
 
-Nếu muốn gộp null với mọi giá trị chưa khớp, Java 21 cho phép `case null, default`:
+If you want to combine `null` with all unmatched values, Java 21 allows `case null, default`:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case String text -> "Chuỗi: " + text;
-        case null, default -> "Null hoặc kiểu khác";
+        case String text -> "String: " + text;
+        case null, default -> "Null or other type";
     };
 }
 ```
 
-Trong Java 21, nhãn `null` chỉ có thể kết hợp với `default`, không kết hợp trực tiếp với một pattern khác. Nhãn `case null, default` là nhánh dự phòng cuối cùng. Nếu cần xử lý null riêng, đặt `case null` thành nhánh riêng và dùng `default` cho các giá trị còn lại.
+In Java 21, the `null` label can be combined only with `default`, not directly with another pattern. The `case null, default` label is the final fallback branch. If `null` needs separate handling, place `case null` in its own branch and use `default` for the remaining values.
 
-## 5. Record pattern và null ở component lồng nhau
+## 5. Record patterns and null in nested components
 
-Tính exhaustive theo kiểu không có nghĩa mọi cấu trúc dữ liệu runtime đều khớp với nested record pattern. Một record pattern có thể được xem là unconditional cho kiểu record bên ngoài, dù nested record pattern bên trong không khớp khi component tương ứng là `null`.
+Type-level exhaustiveness does not mean every runtime data structure matches a nested record pattern. A record pattern may be considered unconditional for the outer record type even though an inner nested record pattern fails to match when the corresponding component is `null`.
 
 ```java
 record Detail(String text) {}
@@ -183,93 +183,93 @@ record Envelope(Detail detail) {}
 
 static String extract(Envelope envelope) {
     return switch (envelope) {
-        case null -> "Không có Envelope";
+        case null -> "No Envelope";
         case Envelope(Detail(var text)) -> String.valueOf(text);
     };
 }
 ```
 
-Switch trên được xem là exhaustive theo kiểu `Envelope`. Tuy nhiên:
+The `switch` above is considered exhaustive for type `Envelope`. However:
 
-- `extract(null)` khớp `case null`.
-- `extract(new Envelope(new Detail(null)))` khớp nested pattern; `var text` nhận `null`.
-- `extract(new Envelope(null))` không khớp nested pattern `Detail(...)` và có thể ném `MatchException` vì compiler đã xem switch là exhaustive.
+- `extract(null)` matches `case null`.
+- `extract(new Envelope(new Detail(null)))` matches the nested pattern; `var text` receives `null`.
+- `extract(new Envelope(null))` does not match the nested `Detail(...)` pattern and can throw `MatchException` because the compiler already treated the `switch` as exhaustive.
 
-Nếu component `detail` có thể null theo nghiệp vụ, hãy bắt component ở tầng ngoài và xử lý null rõ ràng trước khi phân rã tiếp:
+If the `detail` component can be `null` by business rules, capture the component at the outer level and handle `null` explicitly before deconstructing further:
 
 ```java
 static String extractSafely(Envelope envelope) {
     return switch (envelope) {
-        case null -> "Không có Envelope";
-        case Envelope(var detail) when detail == null -> "Chưa có Detail";
+        case null -> "No Envelope";
+        case Envelope(var detail) when detail == null -> "No Detail yet";
         case Envelope(Detail(var text)) ->
                 String.valueOf(text);
     };
 }
 ```
 
-Guard `when detail == null` xử lý trường hợp component null. Nhánh nested record pattern còn lại xử lý `Detail` đã tồn tại. Cách viết này giúp tránh việc giả định rằng pattern bao phủ toàn bộ kiểu đồng nghĩa với mọi component lồng nhau đều khác null.
+The `when detail == null` guard handles the null-component case. The remaining nested record pattern branch handles an existing `Detail`. This avoids assuming that a pattern covering the outer type implies all nested components are non-null.
 
-## 6. Khi nào MatchException có thể xuất hiện?
+## 6. When can MatchException occur?
 
-`MatchException` là runtime exception được bổ sung trong Java 21 để báo hiệu quá trình pattern matching thất bại ngoài dự kiến. Một số trường hợp quan trọng:
+`MatchException` is a runtime exception introduced in Java 21 to signal that pattern matching failed unexpectedly. Several important scenarios include:
 
-1. **Sealed hierarchy thay đổi sau khi biên dịch:** switch được biên dịch khi sealed type chỉ có các subtype A và B; sau đó thư viện được biên dịch lại với subtype C nhưng class chứa switch không được biên dịch lại. Giá trị C có thể không khớp nhánh nào và dẫn đến `MatchException`.
-2. **Enum thay đổi sau separate compilation:** enum runtime có thêm constant mà mã switch đã biên dịch chưa biết đến. Nếu không có nhánh fallback phù hợp, switch exhaustive lúc biên dịch có thể ném `MatchException`.
-3. **Nested pattern gặp component null:** các nested record pattern có thể được xem là bao phủ toàn bộ kiểu bên ngoài, nhưng không khớp nếu một component record cần phân rã lại là null.
-4. **Record accessor ném exception:** record pattern gọi accessor để lấy component. Nếu accessor tùy biến ném exception, quá trình khớp pattern kết thúc bất thường và được bọc trong `MatchException`.
+1. **A sealed hierarchy changes after compilation:** a `switch` was compiled when the sealed type had only subtypes A and B; later the library is recompiled with subtype C while the class containing the `switch` is not recompiled. A value of C may match no branch and lead to `MatchException`.
+2. **An enum changes after separate compilation:** the runtime enum has a new constant unknown to the compiled switch code. Without a suitable fallback branch, a compile-time exhaustive `switch` can throw `MatchException`.
+3. **A nested pattern encounters a null component:** nested record patterns can be deemed to cover the outer type, yet fail to match if a record component to be deconstructed is `null`.
+4. **A record accessor throws an exception:** a record pattern invokes an accessor to extract a component. If a custom accessor throws an exception, pattern matching ends abnormally and is wrapped in `MatchException`.
 
-Phân biệt hai trường hợp null: selector bên ngoài là null mà không có `case null` sẽ ném `NullPointerException`; component lồng nhau là null khiến nested record pattern không khớp trong một switch đã được xem là exhaustive có thể dẫn đến `MatchException`.
+Distinguish the two null scenarios: an outer selector being `null` without `case null` throws `NullPointerException`; a nested component being `null` causing a nested record pattern not to match in a `switch` already deemed exhaustive can lead to `MatchException`.
 
-Khi thay đổi sealed hierarchy hoặc enum trong các module được biên dịch riêng, hãy biên dịch lại những module chứa switch phụ thuộc vào hierarchy đó.
+When changing a sealed hierarchy or enum across separately compiled modules, recompile the modules containing switches that depend on that hierarchy.
 
-## 7. Guard, dominance và thứ tự nhãn
+## 7. Guards, dominance, and label ordering
 
-Các nhãn `case` được xét theo thứ tự. Compiler báo lỗi nếu một nhãn không thể được chọn vì nhãn trước đã bao phủ mọi giá trị của nó (*dominance*).
+`case` labels are checked in order. The compiler reports an error if a label cannot be selected because a preceding label already covers all of its values (*dominance*).
 
 ```java
 static String describe(Object value) {
     return switch (value) {
         case String text -> "String";
-        case CharSequence chars -> "CharSequence khác String";
-        default -> "Kiểu khác";
+        case CharSequence chars -> "CharSequence other than String";
+        default -> "Other type";
     };
 }
 ```
 
-Thứ tự trên hợp lệ vì `String` hẹp hơn `CharSequence`. Nếu đặt `CharSequence` trước `String`, nhánh `String` bị dominate vì mọi `String` đều là `CharSequence`.
+This order is valid because `String` is narrower than `CharSequence`. Placing `CharSequence` before `String` would dominate the `String` branch because every `String` is a `CharSequence`.
 
-Guard giúp chia một kiểu thành các trường hợp nhỏ hơn:
+Guards split a type into smaller cases:
 
 ```java
 static String classify(Object value) {
     return switch (value) {
-        case String text when text.isBlank() -> "Chuỗi trống";
-        case String text -> "Chuỗi có nội dung";
-        default -> "Không phải chuỗi";
+        case String text when text.isBlank() -> "Empty string";
+        case String text -> "Non-empty string";
+        default -> "Not a string";
     };
 }
 ```
 
-Pattern có guard tùy ý không được xem là bao phủ toàn bộ kiểu khi kiểm tra exhaustive. Vì vậy, nhánh có guard thường đi trước nhánh không guard cùng kiểu; nhánh không guard đảm nhận phần giá trị còn lại.
+A pattern with an arbitrary guard is not treated as covering an entire type during exhaustiveness checks. Therefore, a guarded branch typically precedes an unguarded branch of the same type; the unguarded branch takes the remaining values.
 
-## 8. Checklist chọn nhãn phù hợp
+## 8. Checklist for choosing the right labels
 
-- [ ] Switch expression đã exhaustive.
-- [ ] Enhanced switch statement (có pattern/null label hoặc selector ngoài nhóm legacy) đã exhaustive.
-- [ ] Đã xác định `default` có phù hợp hay có thể liệt kê đầy đủ enum constants hoặc permitted subtype.
-- [ ] Nếu dùng pattern unconditional, pattern thực sự bao phủ kiểu tĩnh của selector.
-- [ ] Không nhầm `case Object object` với `case null`; pattern này không khớp null.
-- [ ] Đã thêm `case null` nếu selector reference có thể null và cần xử lý rõ ràng.
-- [ ] Đã kiểm tra các component nullable trước khi dùng nested record pattern.
-- [ ] Không dùng guard tùy ý như bằng chứng bao phủ toàn bộ kiểu.
-- [ ] Pattern cụ thể đứng trước pattern tổng quát để tránh dominance.
-- [ ] Đã biên dịch lại module phụ thuộc khi sealed hierarchy hoặc enum thay đổi.
+- [ ] Switch expression is exhaustive.
+- [ ] Enhanced switch statement (with pattern/null labels or non-legacy selector) is exhaustive.
+- [ ] Confirmed whether `default` is appropriate or whether all enum constants / permitted subtypes can be listed.
+- [ ] If using an unconditional pattern, the pattern genuinely covers the selector's static type.
+- [ ] Do not confuse `case Object object` with `case null`; that pattern does not match `null`.
+- [ ] Added `case null` if a reference selector can be `null` and explicit handling is needed.
+- [ ] Checked nullable components before using nested record patterns.
+- [ ] Do not use an arbitrary guard as proof of covering an entire type.
+- [ ] Specific patterns precede general patterns to avoid dominance.
+- [ ] Recompiled dependent modules when a sealed hierarchy or enum changed.
 
-## Tài liệu tham khảo
+## References
 
-- [Pattern Matching for switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): type coverage, sealed hierarchy, guard, dominance, null label và `MatchException` khi switch exhaustive không khớp lúc runtime.
-- [Switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/switch-expressions-and-statements.html): yêu cầu exhaustive của switch expression và enhanced switch statement; ngoại lệ cho traditional switch statement.
-- [Java Language Specification, Java SE 21 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): exhaustive switch block, type coverage và quy tắc thực thi switch.
-- [MatchException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/MatchException.html): các trường hợp runtime có thể phát sinh `MatchException`, bao gồm hierarchy thay đổi, nested pattern gặp null và accessor ném exception.
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441): thiết kế và phạm vi tính năng Pattern Matching for `switch` được hoàn thiện trong Java 21.
+- [Pattern Matching for switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): type coverage, sealed hierarchies, guards, dominance, null labels, and `MatchException` when an exhaustive switch fails to match at runtime.
+- [Switch Expressions and Statements — Java SE 21](https://docs.oracle.com/en/java/javase/21/language/switch-expressions-and-statements.html): exhaustiveness requirements for switch expressions and enhanced switch statements; exceptions for traditional switch statements.
+- [Java Language Specification, Java SE 21 — §14.11 Switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): exhaustive switch blocks, type coverage, and switch execution rules.
+- [MatchException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/MatchException.html): runtime scenarios that can produce `MatchException`, including changed hierarchies, nested patterns encountering null, and accessors throwing exceptions.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441): design and scope of Pattern Matching for `switch` finalized in Java 21.

@@ -1,40 +1,40 @@
-# Quan hệ giữa họ giao thức với địa chỉ bind, connect (UDP, Java 15+)
+# Relationship Between Protocol Family and Bind/Connect Addresses (UDP, Java 15+)
 
-## 1. Ba câu hỏi khác nhau: socket thuộc họ nào, nghe ở đâu, trao đổi với ai?
+## 1. Three Distinct Questions: Which Family, Where to Listen, and Whom to Talk To?
 
-Khi tạo UDP channel trong Java, ta cần tách **ba quyết định**:
+When creating a UDP channel in Java, we must separate **three decisions**:
 
-1. **Protocol family** (*họ giao thức*): channel làm việc với kiểu địa chỉ IP nào, ví dụ IPv4 hay IPv6?
-2. **bind(local)**: socket chiếm **địa chỉ IP cục bộ và cổng cục bộ** nào để nhận/gửi datagram?
-3. **connect(remote)**: socket UDP chỉ trao đổi datagram với **địa chỉ IP và cổng của peer** nào?
+1. **Protocol family**: Which IP address family does the channel work with, e.g., IPv4 or IPv6?
+2. **bind(local)**: Which **local IP address and local port** does the socket claim to receive/send datagrams?
+3. **connect(remote)**: Which **peer IP address and port** does the UDP socket exchange datagrams with exclusively?
 
-Ba khái niệm này liên quan nhưng **không thay thế nhau**.
+These three concepts are related, yet **they do not replace one another**.
 
 ~~~text
 DatagramChannel.open(StandardProtocolFamily.INET)
            |                 |
-           |                 +-- socket thuoc ho IPv4
+           |                 +-- socket belongs to IPv4 family
            v
-bind(127.0.0.1:portA)            <-- endpoint CUC BO
+bind(127.0.0.1:portA)            <-- LOCAL endpoint
            |
-connect(127.0.0.1:portB)         <-- endpoint REMOTE
+connect(127.0.0.1:portB)         <-- REMOTE endpoint
            |
-write(...) / read(...)           <-- peer da duoc chon
+write(...) / read(...)           <-- peer has been chosen
            |
 disconnect()
            |
-send(buffer, remote) / receive(buffer)  <-- khong con peer co dinh
+send(buffer, remote) / receive(buffer)  <-- no fixed peer anymore
 ~~~
 
-Nếu một chương trình chọn `INET` nhưng tìm cách bind vào một địa chỉ IPv6 không phù hợp, thao tác sẽ không trở thành IPv6 chỉ vì đã gọi `bind`. Tương tự, `connect` tới một peer không làm thay đổi họ giao thức đã dùng để tạo channel.
+If a program selects `INET` but attempts to bind to an incompatible IPv6 address, the operation does not become IPv6 simply because `bind` was called. Likewise, calling `connect` to a peer does not change the protocol family used to create the channel.
 
-**Ý chính:** họ giao thức quyết định **khả năng biểu diễn/giao tiếp của socket**, `bind` quyết định **đầu cục bộ**, còn `connect` quyết định **đầu xa**. Ứng dụng cần chọn chúng tương thích với nhau và với cấu hình mạng thật.
+**Main idea:** the protocol family determines **the socket's representation/communication capabilities**, `bind` determines the **local endpoint**, and `connect` determines the **remote endpoint**. The application must choose them to be mutually compatible and consistent with the actual network configuration.
 
-API trong bài đã được Java hỗ trợ từ trước Java 15 và **vẫn hiện hành** trong các JDK mới. Java 15 không phải phiên bản đầu tiên có `DatagramChannel`.
+The APIs in this lesson have been supported by Java since before Java 15 and **remain current** in newer JDKs. Java 15 is not the first version to include `DatagramChannel`.
 
-## 2. ProtocolFamily và StandardProtocolFamily
+## 2. ProtocolFamily and StandardProtocolFamily
 
-Trong Java:
+In Java:
 
 ~~~java
 import java.net.ProtocolFamily;
@@ -42,31 +42,31 @@ import java.net.StandardProtocolFamily;
 import java.nio.channels.DatagramChannel;
 ~~~
 
-`ProtocolFamily` là interface mô tả họ giao thức; `StandardProtocolFamily` là enum chứa các họ tiêu chuẩn.
+`ProtocolFamily` is the interface describing a protocol family; `StandardProtocolFamily` is the enum containing standard families.
 
-Với UDP trên Internet, hai giá trị quan trọng là:
+For UDP over the Internet, two values are important:
 
-| Hằng | Ý nghĩa | Ví dụ địa chỉ |
+| Constant | Meaning | Address examples |
 | --- | --- | --- |
-| `StandardProtocolFamily.INET` | Họ **IPv4**. | `127.0.0.1`, `192.0.2.10`, `0.0.0.0`. |
-| `StandardProtocolFamily.INET6` | Họ **IPv6**. | `::1`, `2001:db8::10`, `::`. |
+| `StandardProtocolFamily.INET` | **IPv4** family. | `127.0.0.1`, `192.0.2.10`, `0.0.0.0`. |
+| `StandardProtocolFamily.INET6` | **IPv6** family. | `::1`, `2001:db8::10`, `::`. |
 
-Tạo UDP channel một cách tường minh:
+Explicitly creating UDP channels:
 
 ~~~java
 try (DatagramChannel ipv4 =
              DatagramChannel.open(StandardProtocolFamily.INET);
      DatagramChannel ipv6 =
              DatagramChannel.open(StandardProtocolFamily.INET6)) {
-    // Thiet lap bind/connect phu hop.
+    // Configure bind/connect appropriately.
 }
 ~~~
 
-Đoạn này là **minh họa API**, không phải ví dụ portability: `INET6` có thể **không được hỗ trợ** trên một số nền tảng/cấu hình, khiến `open(INET6)` ném `UnsupportedOperationException`. Trong dự án thật, hãy kiểm tra và có nhánh xử lý thích hợp.
+This snippet is an **API illustration**, not a portability example: `INET6` may **not be supported** on some platforms/configurations, causing `open(INET6)` to throw `UnsupportedOperationException`. In real projects, check support and provide an appropriate handling branch.
 
-### 2.1. `DatagramChannel.open()` khác `open(family)` thế nào?
+### 2.1. How Does `DatagramChannel.open()` Differ from `open(family)`?
 
-Hai lựa chọn:
+Two options:
 
 ~~~java
 DatagramChannel defaultChannel = DatagramChannel.open();
@@ -74,17 +74,17 @@ DatagramChannel ipv4Channel =
         DatagramChannel.open(StandardProtocolFamily.INET);
 ~~~
 
-- `open()` **không cam kết rõ** họ giao thức; họ thực tế do nền tảng và cấu hình JVM quyết định. Đừng tự kết luận `open()` luôn là IPv4 hoặc luôn dual-stack.
-- `open(INET)` **yêu cầu họ IPv4**.
-- `open(INET6)` **yêu cầu họ IPv6** nếu nền tảng hỗ trợ.
+- `open()` **does not explicitly commit** to a protocol family; the actual family is decided by the platform and JVM configuration. Do not conclude that `open()` is always IPv4 or always dual-stack.
+- `open(INET)` **requests the IPv4 family**.
+- `open(INET6)` **requests the IPv6 family** if supported by the platform.
 
-Chọn explicit family khi chương trình có **yêu cầu giao thức rõ ràng**, chẳng hạn cần chắc chắn chạy với IPv4 hoặc cần join nhóm multicast có loại địa chỉ xác định.
+Choose an explicit family when the program has a **clear protocol requirement**, such as needing to guarantee IPv4 or needing to join a multicast group with a specific address type.
 
-Đặc biệt với **IP multicast**, tài liệu `DatagramChannel.open(ProtocolFamily)` khuyến nghị họ giao thức tương ứng với **địa chỉ nhóm multicast** dự định join. Không chọn `INET` rồi kỳ vọng join một nhóm IPv6 chỉ vì đã chọn network interface phù hợp.
+Especially with **IP multicast**, the `DatagramChannel.open(ProtocolFamily)` documentation recommends choosing a protocol family matching the **multicast group address** you intend to join. Do not pick `INET` and expect to join an IPv6 group merely because you selected an appropriate network interface.
 
-### 2.2. Họ giao thức khác kiểu thao tác truyền
+### 2.2. Protocol Family Differs from Transfer Operation Mode
 
-`INET` và `INET6` không có nghĩa blocking hoặc non-blocking:
+`INET` and `INET6` do not imply blocking or non-blocking:
 
 ~~~java
 DatagramChannel channel =
@@ -95,18 +95,18 @@ channel.configureBlocking(false);
 System.out.println(channel.isBlocking()); // false
 ~~~
 
-Một UDP channel mới mặc định ở **blocking mode**, bất kể họ địa chỉ. `configureBlocking(false)` là quyết định I/O **độc lập** với `bind`, `connect` và IP family.
+A newly created UDP channel defaults to **blocking mode**, regardless of address family. `configureBlocking(false)` is an I/O decision **independent** of `bind`, `connect`, and IP family.
 
-Hai thao tác `receive/send` có thể dùng cả khi channel **chưa connected**. Hai thao tác `read/write` của `DatagramChannel` cần channel **connected**, vì chúng không nhận tham số địa chỉ đích và không trả địa chỉ nguồn.
+The `receive/send` operations can be used even when the channel is **unconnected**. `DatagramChannel`'s `read/write` operations require a **connected** channel because they neither take a destination address parameter nor return a source address.
 
-## 3. Địa chỉ thực sự truyền cho bind và connect là gì?
+## 3. What Addresses Are Actually Passed to bind and connect?
 
-`DatagramChannel.bind` và `DatagramChannel.connect` nhận `java.net.SocketAddress`. Với UDP/IP, kiểu quen thuộc là `java.net.InetSocketAddress` gồm:
+`DatagramChannel.bind` and `DatagramChannel.connect` accept `java.net.SocketAddress`. For UDP/IP, the familiar type is `java.net.InetSocketAddress`, consisting of:
 
-- `InetAddress`: địa chỉ IP.
-- `int port`: cổng TCP/UDP, với UDP là cổng của socket UDP.
+- `InetAddress`: IP address.
+- `int port`: TCP/UDP port; for UDP, the UDP socket's port.
 
-Ví dụ hai kiểu địa chỉ:
+Example of the two address types:
 
 ~~~java
 import java.net.InetAddress;
@@ -119,9 +119,9 @@ InetSocketAddress local4 = new InetSocketAddress(ipv4, 0);
 InetSocketAddress peer6 = new InetSocketAddress(ipv6, 9000);
 ~~~
 
-**`127.0.0.1` là loopback IPv4**, còn **`::1` là loopback IPv6**. Chúng đều mang ý nghĩa “máy của chính mình” nhưng là **địa chỉ của hai họ khác nhau**. Không được coi chúng là hai cách viết có thể hoán đổi trong mọi socket.
+**`127.0.0.1` is the IPv4 loopback**, while **`::1` is the IPv6 loopback**. Both mean “this machine itself”, yet they are **addresses of two different families**. They must not be treated as interchangeable spellings for every socket.
 
-Với `InetSocketAddress`:
+With `InetSocketAddress`:
 
 ~~~java
 InetSocketAddress endpoint = ...;
@@ -129,37 +129,37 @@ InetAddress address = endpoint.getAddress();
 int port = endpoint.getPort();
 ~~~
 
-Đoạn trên là minh họa với biến `endpoint` đã tồn tại, không phải chương trình độc lập. Đối tượng có thể **unresolved** nếu tạo từ hostname chưa phân giải; khi đó `getAddress()` có thể là `null` và NIO `connect` có thể ném `UnresolvedAddressException`. Khi muốn kiểm soát họ IP, hãy phân giải và chọn một địa chỉ cụ thể theo policy, không dựa vào tên hostname chung chung.
+The snippet above is illustrative assuming an existing `endpoint` variable, not a standalone program. The object can be **unresolved** if created from an unresolved hostname; in that case `getAddress()` may be `null` and NIO `connect` can throw `UnresolvedAddressException`. When you want to control the IP family, resolve and pick a specific address per policy rather than relying on a generic hostname.
 
-### 3.1. Vì sao `localhost` dễ gây nhầm?
+### 3.1. Why Does `localhost` Easily Cause Confusion?
 
-`InetAddress.getByName("localhost")` có thể trả IPv4 hoặc IPv6 tùy máy, DNS/hosts file và cấu hình JVM. Nếu mở channel `INET` rồi bind/connect với một địa chỉ được phân giải thành `::1`, sự kết hợp có thể không được hỗ trợ.
+`InetAddress.getByName("localhost")` may return IPv4 or IPv6 depending on the machine, DNS/hosts file, and JVM configuration. If you open an `INET` channel and then bind/connect with an address resolved to `::1`, the combination may be unsupported.
 
-Đối với ví dụ học tập, nên dùng literal để tránh suy đoán:
+For learning examples, use literals to avoid guesswork:
 
 ~~~java
 InetAddress loopback4 = InetAddress.getByName("127.0.0.1");
 InetAddress loopback6 = InetAddress.getByName("::1");
 ~~~
 
-Trong dịch vụ production, thường cần chiến lược lựa chọn endpoint từ DNS A/AAAA, có xử lý kết nối thất bại và giám sát. Không ép mọi hostname về địa chỉ đầu tiên khi ứng dụng cần IPv4 hoặc IPv6 cụ thể.
+In production services, you usually need an endpoint selection strategy from DNS A/AAAA records, with connection failure handling and monitoring. Do not force every hostname to its first address when the application requires specific IPv4 or IPv6.
 
-### 3.2. `Inet4Address` và `Inet6Address`
+### 3.2. `Inet4Address` and `Inet6Address`
 
-Sau khi phân giải, có thể kiểm tra kiểu:
+After resolution, you can check the type:
 
 ~~~java
 boolean v4 = loopback4 instanceof java.net.Inet4Address;
 boolean v6 = loopback6 instanceof java.net.Inet6Address;
 ~~~
 
-Cách này giúp kiểm tra địa chỉ dự kiến, nhưng không thay cho việc thử `bind/connect` trong môi trường thật. Một địa chỉ thuộc họ đúng vẫn có thể **không được cấu hình trên máy** hoặc **không thể định tuyến** tới peer.
+This helps verify the expected address, but does not replace testing `bind/connect` in the real environment. An address of the right family may still **not be configured on the machine** or may be **unroutable** to the peer.
 
-Đối với IPv6 link-local (`fe80::/10`), **scope ID hoặc network interface** thường cần thiết để xác định một địa chỉ trong môi trường nhiều interface. Ví dụ ký hiệu địa chỉ có zone `fe80::...%eth0` là khái niệm scope-dependent; tên interface thực tế tùy máy. Không hard-code tên interface trên production hoặc bỏ qua scope khi kết nối IPv6 link-local.
+For IPv6 link-local addresses (`fe80::/10`), a **scope ID or network interface** is often necessary to identify an address in multi-interface environments. For example, zone notation like `fe80::...%eth0` is a scope-dependent concept; actual interface names vary per machine. Do not hard-code interface names in production or omit the scope when connecting to IPv6 link-local addresses.
 
-## 4. `bind(local)` xác định endpoint cục bộ
+## 4. `bind(local)` Determines the Local Endpoint
 
-`DatagramChannel.bind(SocketAddress local)` gắn channel với **địa chỉ/cổng ở máy đang chạy**.
+`DatagramChannel.bind(SocketAddress local)` binds the channel to an **address/port on the local running machine**.
 
 ~~~java
 import java.net.InetAddress;
@@ -176,17 +176,17 @@ try (DatagramChannel server =
 }
 ~~~
 
-Nếu socket bind được `127.0.0.1:9000`, nó nghe datagram đến địa chỉ loopback IPv4 ở cổng 9000. Máy khác **không thể dùng loopback của chính máy đó** để truy cập server này. Bind một địa chỉ loopback phù hợp cho test, còn dịch vụ muốn nhận từ mạng bên ngoài thường bind tới địa chỉ interface cụ thể hoặc wildcard theo policy firewall và topology.
+If the socket binds `127.0.0.1:9000`, it listens for datagrams arriving at the IPv4 loopback address on port 9000. Another machine **cannot use its own loopback** to reach this server. Binding a loopback address is suitable for tests, while services needing to receive from external networks typically bind to a specific interface address or wildcard according to firewall and topology policy.
 
-**Quan trọng:** `bind(local)` không chọn peer. Server UDP có thể nhận datagram từ nhiều nguồn nếu chưa `connect`.
+**Important:** `bind(local)` does not pick a peer. A UDP server can receive datagrams from multiple sources if it has not called `connect`.
 
-### 4.1. Cổng `0` nghĩa là gì?
+### 4.1. What Does Port `0` Mean?
 
 ~~~java
 server.bind(new InetSocketAddress(loopback4, 0));
 ~~~
 
-`port=0` yêu cầu OS chọn **ephemeral local port** đang khả dụng. Sau khi bind, đọc cổng thực tế qua:
+`port=0` asks the OS to pick an available **ephemeral local port**. After binding, read the actual port via:
 
 ~~~java
 InetSocketAddress actual =
@@ -194,13 +194,13 @@ InetSocketAddress actual =
 int actualPort = actual.getPort();
 ~~~
 
-Đây là lựa chọn hợp lý cho test tự chạy trên một máy, vì không phụ thuộc cổng cố định có thể đang bận.
+This is a sensible choice for self-contained single-machine tests because it does not depend on a fixed port that might be busy.
 
-**Đừng gửi datagram tới port 0 của peer.** Port 0 có ý nghĩa lựa chọn **cổng local trước bind**, không phải cổng dịch vụ thật mà client phải liên lạc. Sau bind, dùng port thực tế được hệ điều hành cấp.
+**Do not send datagrams to port 0 of a peer.** Port 0 means choosing a **local port before binding**, not the real service port a client should contact. After binding, use the actual port assigned by the operating system.
 
-### 4.2. Wildcard address: “mọi local interface phù hợp”
+### 4.2. Wildcard Address: “All Eligible Local Interfaces”
 
-Đối với IPv4:
+For IPv4:
 
 ~~~java
 try (DatagramChannel channel =
@@ -212,21 +212,21 @@ try (DatagramChannel channel =
 }
 ~~~
 
-`new InetSocketAddress(0)` biểu diễn wildcard local với port 0; trên IPv4 thường tương ứng `0.0.0.0`, còn IPv6 wildcard là `::` khi dùng họ IPv6 phù hợp.
+`new InetSocketAddress(0)` represents the local wildcard with port 0; on IPv4 this typically corresponds to `0.0.0.0`, while the IPv6 wildcard is `::` when using the appropriate IPv6 family.
 
-**Wildcard không có nghĩa IP peer là 0.0.0.0.** Nó chỉ có nghĩa local socket lắng nghe trên những local addresses mà nền tảng/cấu hình cho phép, trong phạm vi protocol family tương ứng.
+**Wildcard does not mean the peer's IP is 0.0.0.0.** It only means the local socket listens on the local addresses permitted by the platform/configuration within the corresponding protocol family.
 
-Về bảo mật: bind wildcard có thể làm dịch vụ **hiển thị trên nhiều interface hơn** so với bind loopback. Không suy ra firewall sẽ bảo vệ đúng; cần kiểm tra rules, interface và network namespace/container.
+On security: binding a wildcard can make the service **visible on more interfaces** than binding loopback. Do not assume a firewall will protect it properly; check rules, interfaces, and network namespaces/containers.
 
-### 4.3. `bind(null)` và automatic binding
+### 4.3. `bind(null)` and Automatic Binding
 
 ~~~java
 channel.bind(null);
 ~~~
 
-Theo hợp đồng `DatagramChannel.bind`, `null` có nghĩa **địa chỉ local được hệ thống tự gán**. Ngoài ra, nếu channel chưa bind mà gọi `connect` hoặc `send/receive` thích hợp, hệ thống có thể **tự bind** nó như gọi `bind(null)`.
+Per the `DatagramChannel.bind` contract, `null` means **a system-assigned local address**. In addition, if an unbound channel calls `connect` or an appropriate `send/receive`, the system may **auto-bind** it as if calling `bind(null)`.
 
-Điều đó hữu ích cho UDP client không cần chỉ định cổng local:
+This is useful for UDP clients that do not need to specify a local port:
 
 ~~~java
 try (DatagramChannel client =
@@ -236,79 +236,79 @@ try (DatagramChannel client =
 }
 ~~~
 
-Đây là ví dụ minh họa không cần server đang lắng nghe để hoàn tất UDP `connect`, tuy nhiên vẫn cần OS/network cho phép socket liên quan. `connect` không đợi peer trả lời bằng handshake kiểu TCP.
+This is an illustrative example where no listening server is needed to complete UDP `connect`, though the OS/network must still permit the socket operations. `connect` does not wait for a peer reply via a TCP-style handshake.
 
-### 4.4. Bind sai họ địa chỉ hoặc local IP không tồn tại
+### 4.4. Binding the Wrong Address Family or Non-Existent Local IP
 
-Một channel IPv4 mở bằng `INET` phải được sử dụng với **endpoint IPv4 phù hợp**. Bind địa chỉ IPv6 như `::1` vào channel chỉ có IPv4 không phải cách hợp lệ để “nâng cấp” channel. Provider có thể báo lỗi địa chỉ không hỗ trợ hoặc `IOException`.
+An IPv4 channel opened with `INET` must be used with an **appropriate IPv4 endpoint**. Binding an IPv6 address such as `::1` to an IPv4-only channel is not a valid way to “upgrade” the channel. The provider may report an unsupported address error or `IOException`.
 
-Một địa chỉ thuộc họ đúng **vẫn chưa đủ**: bind một IP không được gán cho máy/interface thường dẫn tới lỗi hệ điều hành như `BindException`; bind port đã bị chiếm cũng có thể thất bại tùy tùy chọn socket và hệ điều hành.
+An address of the right family **is still not enough**: binding an IP not assigned to the machine/interface usually causes an OS error such as `BindException`; binding a port already in use can also fail depending on socket options and OS.
 
-**Sau khi bind thành công, channel vẫn bound đến khi đóng.** Gọi `bind` lần nữa trên cùng channel đã bound có thể ném `AlreadyBoundException`. `disconnect` **không phải** cách unbind socket để bind lại ở địa chỉ/cổng mới.
+**Once bound successfully, the channel remains bound until closed.** Calling `bind` again on an already bound channel can throw `AlreadyBoundException`. `disconnect` is **not** a way to unbind a socket in order to rebind to a new address/port.
 
-## 5. `connect(remote)` trên UDP: gắn peer, không làm TCP handshake
+## 5. `connect(remote)` on UDP: Associating a Peer, Not a TCP Handshake
 
-`DatagramChannel.connect(SocketAddress remote)` thiết lập **peer mặc định** cho UDP channel:
+`DatagramChannel.connect(SocketAddress remote)` sets a **default peer** for the UDP channel:
 
 ~~~java
 channel.connect(new InetSocketAddress("127.0.0.1", 9000));
 ~~~
 
-Khác TCP:
+Unlike TCP:
 
-- Không có ba bước bắt tay TCP.
-- Không bảo đảm remote host/port thật sự có service hoặc sẵn sàng nhận.
-- Không tạo giao thức bảo đảm delivery, ordering hoặc retransmission.
-- Không tự mã hóa hay xác thực remote.
-- Việc gửi/nhận vẫn là **datagram UDP**.
+- There is no TCP three-way handshake.
+- There is no guarantee the remote host/port actually has a service or is ready to receive.
+- It does not create a protocol guaranteeing delivery, ordering, or retransmission.
+- It does not automatically encrypt or authenticate the remote peer.
+- Sending and receiving remain **UDP datagrams**.
 
-Sau `connect` thành công, channel chỉ nhận datagram từ **remote peer đã chọn** và gửi tới peer đó. Datagram đã tồn trong receive buffer trước `connect` có thể bị bỏ. `getRemoteAddress()` trả peer và `isConnected()` trả `true`.
+After `connect` succeeds, the channel only receives datagrams from the **selected remote peer** and sends to that peer. Datagrams already in the receive buffer before `connect` may be discarded. `getRemoteAddress()` returns the peer and `isConnected()` returns `true`.
 
-### 5.1. `connect` không tự đổi protocol family
+### 5.1. `connect` Does Not Change the Protocol Family Automatically
 
-Ví dụ:
+Example:
 
 ~~~java
 DatagramChannel channel =
         DatagramChannel.open(StandardProtocolFamily.INET);
 ~~~
 
-Channel được tạo cho IPv4. Nếu gọi `connect` với địa chỉ IPv6 không phù hợp, thao tác đó không đổi channel thành IPv6; phải chọn family phù hợp từ lúc mở, hoặc dùng cơ chế dual-stack mà nền tảng hỗ trợ đúng cách.
+The channel was created for IPv4. Calling `connect` with an incompatible IPv6 address does not turn the channel into IPv6; you must choose the appropriate family at open time, or use a dual-stack mechanism properly supported by the platform.
 
-Khi dùng `INET6`, **một số hệ thống có cơ chế dual-stack/IPv4-mapped addresses**, nhưng **không có lời hứa di động rằng mọi IPv6 socket đều giao tiếp được với mọi IPv4 peer**. Phụ thuộc OS, JVM config, provider và network environment. Nếu ứng dụng cần hoạt động trên cả hai họ, nên kiểm thử thực tế hoặc mở **hai channel riêng** cho IPv4/IPv6.
+When using `INET6`, **some systems provide dual-stack/IPv4-mapped addresses**, but **there is no portable promise that every IPv6 socket can talk to every IPv4 peer**. It depends on OS, JVM config, provider, and network environment. If the application must work across both families, test empirically or open **two separate channels** for IPv4 and IPv6.
 
-**Không dựa vào `DatagramChannel.open()` không tham số để mặc định luôn dual-stack**: chính JavaDoc nói family trong trường hợp này có thể khác theo nền tảng/cấu hình.
+**Do not rely on parameterless `DatagramChannel.open()` assuming it is always dual-stack**: the JavaDoc itself states that the family in that case may vary by platform/configuration.
 
-### 5.2. `read/write` chỉ dùng khi connected
+### 5.2. `read/write` Are Only Used When Connected
 
-Khi chưa `connect`:
-
-~~~java
-channel.send(buffer, target); // Chi ro dia chi dich.
-channel.receive(buffer);      // Tra dia chi nguon khi nhan.
-~~~
-
-Khi đã `connect`:
+When not yet `connect`ed:
 
 ~~~java
-channel.write(buffer); // Gui den peer da ket noi.
-channel.read(buffer);  // Nhan tu peer da ket noi.
+channel.send(buffer, target); // Explicitly specifies destination address.
+channel.receive(buffer);      // Returns source address on receipt.
 ~~~
 
-Với `DatagramChannel`:
+When `connect`ed:
 
-- `send(src, target)` chỉ định đích mỗi lần gửi.
-- `receive(dst)` trả `SocketAddress` nguồn của datagram (hoặc `null` ở non-blocking khi chưa có datagram).
-- `write(src)` dùng remote mặc định của channel và trả số byte gửi.
-- `read(dst)` đọc datagram từ peer mặc định và trả số byte nhận.
+~~~java
+channel.write(buffer); // Sends to the connected peer.
+channel.read(buffer);  // Receives from the connected peer.
+~~~
 
-Nếu gọi `read/write` trên channel **chưa connected**, có thể gặp `NotYetConnectedException`. Nếu channel đã connected tới peer A mà cố `send` tới peer B, có thể ném `AlreadyConnectedException`. Đừng chuyển đổi giữa các API này mà không kiểm tra trạng thái.
+With `DatagramChannel`:
 
-**Kết nối UDP không mở ra một “dòng byte TCP”**: `read/write` vẫn hoạt động trên datagram; buffer nhỏ có thể làm phần dư datagram bị cắt. Số byte từ `write` không phải ACK của peer.
+- `send(src, target)` specifies the destination on each send.
+- `receive(dst)` returns the source `SocketAddress` of the datagram (or `null` in non-blocking mode when none is ready).
+- `write(src)` uses the channel's default remote peer and returns the number of bytes sent.
+- `read(dst)` reads a datagram from the default peer and returns the number of bytes received.
 
-### 5.3. `connect` tự bind nếu channel chưa bound
+Calling `read/write` on an **unconnected** channel can trigger `NotYetConnectedException`. If the channel is connected to peer A and you try to `send` to peer B, it can throw `AlreadyConnectedException`. Do not switch between these APIs without checking state.
 
-Trên một UDP client mới tạo:
+**Connecting UDP does not open a “TCP byte stream”**: `read/write` still operate on datagrams; a small buffer can cause excess datagram bytes to be discarded. The byte count returned by `write` is not an ACK from the peer.
+
+### 5.3. `connect` Auto-Binds If the Channel Is Unbound
+
+On a newly created UDP client:
 
 ~~~java
 try (DatagramChannel c =
@@ -322,13 +322,13 @@ try (DatagramChannel c =
 }
 ~~~
 
-Nói cách khác, **local endpoint** và **remote endpoint** là hai thông tin khác nhau. `connect` khi cần có thể giúp hệ thống tự chọn local port/địa chỉ cho client. Nó không “bind vào địa chỉ remote”: local và remote luôn là hai đầu khác nhau.
+In other words, **local endpoint** and **remote endpoint** are two separate pieces of information. `connect` can help the system automatically pick a local port/address for the client when needed. It does not “bind to the remote address”: local and remote are always two distinct sides.
 
-`getLocalAddress()` có thể phản ánh địa chỉ nguồn được OS chọn sau `connect` nếu ban đầu bind wildcard. Không nên cố định assumptions rằng nó **luôn** tiếp tục in `0.0.0.0` hoặc `::` sau connect trên mọi hệ thống.
+`getLocalAddress()` may reflect the source address selected by the OS after `connect` if initially bound to a wildcard. Do not hardcode assumptions that it will **always** keep printing `0.0.0.0` or `::` after connect across all systems.
 
-### 5.4. `disconnect` bỏ peer nhưng không bỏ bind
+### 5.4. `disconnect` Clears the Peer but Keeps the Bind
 
-`DatagramChannel.disconnect()` xóa trạng thái connected:
+`DatagramChannel.disconnect()` clears the connected state:
 
 ~~~java
 channel.disconnect();
@@ -336,71 +336,71 @@ System.out.println(channel.isConnected()); // false
 System.out.println(channel.getRemoteAddress()); // null
 ~~~
 
-Sau `disconnect` thành công:
+After `disconnect` succeeds:
 
-- Channel vẫn mở, vẫn bound ở local endpoint (không tự unbind).
-- Có thể dùng `send(dst, target)` và `receive(dst)` cho datagram từ các peer thích hợp.
-- `read/write` không còn phù hợp nếu chưa `connect` lại.
-- Muốn đổi local binding phải tạo channel/socket mới theo thiết kế, không gọi `bind` lần hai trên channel vẫn bound.
+- The channel remains open and remains bound at its local endpoint (it does not unbind).
+- `send(dst, target)` and `receive(dst)` can be used for datagrams from appropriate peers.
+- `read/write` are no longer usable until `connect` is called again.
+- To change local bindings, create a new channel/socket by design rather than calling `bind` a second time on a still-bound channel.
 
-Nếu `disconnect` ném `IOException`, JavaDoc lưu ý trạng thái socket có thể **không xác định**, nên **đóng channel** thay vì cố tiếp tục sử dụng và giả định đã an toàn.
+If `disconnect` throws `IOException`, the JavaDoc notes the socket state may be **unspecified**, so **close the channel** rather than attempting to keep using it under the assumption it is safe.
 
-## 6. Quan hệ family ↔ bind ↔ connect: bảng quyết định
+## 6. Relationship Between Family ↔ Bind ↔ Connect: Decision Table
 
-| Cấu hình channel | Địa chỉ `bind` | Địa chỉ `connect` | Nhận định |
+| Channel config | `bind` address | `connect` address | Assessment |
 | --- | --- | --- | --- |
-| `open(INET)` | `127.0.0.1:port` | `127.0.0.1:peerPort` | **Hợp lý** để thử UDP IPv4 loopback trên cùng máy. |
-| `open(INET)` | IPv4 wildcard `0.0.0.0:port` | IPv4 peer | **Hợp lý** nếu cần một local IPv4 socket phục vụ nhiều interface phù hợp. |
-| `open(INET6)` | `[::1]:port` | `[::1]:peerPort` | **Hợp lý khi IPv6 khả dụng**. |
-| `open(INET)` | `[::1]:port` | IPv6 peer | **Không tương thích với socket chỉ IPv4**; không thể đổi family bằng bind/connect. |
-| `open(INET6)` | `[::]:port` | IPv4 peer | **Phụ thuộc dual-stack/OS/JVM**; không mặc định khả dụng. |
-| `open()` | Không chỉ định | Peer bất kỳ | Family của socket **không được Java bảo đảm cố định**; cần kiểm thử/chọn family rõ nếu quan trọng. |
-| `open(INET)` | Không bind trước | IPv4 peer | `connect` có thể **tự bind** local port/địa chỉ. |
-| `open(INET6)` | IPv6 link-local | IPv6 link-local cùng mạng | Cần **scope/interface/route** phù hợp; chỉ đúng kiểu địa chỉ chưa đủ. |
+| `open(INET)` | `127.0.0.1:port` | `127.0.0.1:peerPort` | **Valid** for testing UDP IPv4 loopback on the same machine. |
+| `open(INET)` | IPv4 wildcard `0.0.0.0:port` | IPv4 peer | **Valid** if one local IPv4 socket needs to serve multiple eligible interfaces. |
+| `open(INET6)` | `[::1]:port` | `[::1]:peerPort` | **Valid when IPv6 is available**. |
+| `open(INET)` | `[::1]:port` | IPv6 peer | **Incompatible with an IPv4-only socket**; cannot switch family via bind/connect. |
+| `open(INET6)` | `[::]:port` | IPv4 peer | **Depends on dual-stack/OS/JVM**; not available by default everywhere. |
+| `open()` | Unspecified | Any peer | Socket family is **not guaranteed fixed by Java**; test/choose explicit family if important. |
+| `open(INET)` | Not bound beforehand | IPv4 peer | `connect` can **auto-bind** local port/address. |
+| `open(INET6)` | IPv6 link-local | IPv6 link-local on same link | Needs proper **scope/interface/route**; right address class alone is not enough. |
 
-Bảng minh họa quan hệ **về mặt thiết kế**, không bảo đảm packet đến hoặc các lệnh thành công trong mọi môi trường. Firewall, IP routing, port usage, interface và provider vẫn ảnh hưởng.
+This table illustrates relationships **from a design standpoint**, and does not guarantee packets will arrive or calls will succeed in every environment. Firewalls, IP routing, port usage, interfaces, and providers still apply.
 
-### 6.1. Địa chỉ wildcard không phải địa chỉ remote
+### 6.1. Wildcard Addresses Are Not Remote Destinations
 
-`0.0.0.0` và `::` biểu diễn **địa chỉ local unspecified/wildcard** khi bind. Chúng không phải đích ứng dụng nên dùng để connect tới dịch vụ thực.
+`0.0.0.0` and `::` represent **local unspecified/wildcard addresses** when binding. They are not destinations an application should use to connect to a real service.
 
-Cần phân biệt:
+Distinguish clearly:
 
 ~~~text
 Server bind: 0.0.0.0:9000
-Client connect: 192.0.2.10:9000    (IP cu the cua may server)
+Client connect: 192.0.2.10:9000    (specific IP of the server host)
 ~~~
 
-Server có thể bind wildcard để nghe trên nhiều local interface; **client vẫn phải chọn một remote IP có thể định tuyến tới server**.
+A server can bind a wildcard to listen on multiple local interfaces; **the client must still select a routable remote IP to reach the server**.
 
-### 6.2. IPv6 link-local và zone ID
+### 6.2. IPv6 Link-Local and Zone IDs
 
-Một địa chỉ IPv6 link-local như `fe80::...` chỉ có ý nghĩa trong phạm vi link. Trên máy có nhiều network interface, thiếu scope có thể khiến OS không biết đi qua interface nào. Java cung cấp `Inet6Address` với scope ID hoặc interface theo API phù hợp.
+An IPv6 link-local address like `fe80::...` is only meaningful within link scope. On a multi-interface host, lacking a scope can prevent the OS from knowing which interface to traverse. Java provides `Inet6Address` with scope ID or interface via the appropriate APIs.
 
-Khi debug, ghi lại **địa chỉ, port và scope** mà ứng dụng thực sự sử dụng, nhưng tránh phụ thuộc tên interface ví dụ trong tài liệu hoặc môi trường người khác.
+When debugging, log the **address, port, and scope** actually used by the application, while avoiding dependencies on example interface names in docs or other people's environments.
 
-### 6.3. Tên miền với nhiều A/AAAA records
+### 6.3. Domain Names with Multiple A/AAAA Records
 
-Tên miền có thể phân giải cả địa chỉ IPv4 và IPv6. Hệ thống phải có chính sách:
+A domain name can resolve to both IPv4 and IPv6 addresses. The system must have a policy:
 
-1. Chọn thứ tự thử IP addresses phù hợp.
-2. Mở channel có family tương ứng khi cần.
-3. Bind local IP thích hợp với family đó.
-4. Thử remote cụ thể và xử lý lỗi.
-5. Không chuyển đổi từ `Inet4Address` sang `Inet6Address` chỉ bằng cách cast.
+1. Choose the order in which IP addresses are tried.
+2. Open a channel with the matching family when needed.
+3. Bind a local IP suitable for that family.
+4. Attempt the specific remote endpoint and handle failures.
+5. Do not convert `Inet4Address` to `Inet6Address` simply by casting.
 
-Đừng dùng kiểu `InetAddress.getByName(host)` rồi mặc định host luôn trả cùng họ giữa các máy/JDK.
+Do not use `InetAddress.getByName(host)` and assume the host always returns the same family across machines and JDKs.
 
-## 7. Chương trình Java đầy đủ: INET, bind, connect, disconnect, INET6
+## 7. Complete Java Program: INET, bind, connect, disconnect, INET6
 
-Ví dụ sử dụng **loopback** để kiểm tra mà không cần server bên ngoài. Nó:
+This example uses **loopback** for testing without an external server. It:
 
-1. Mở **hai UDP channels IPv4 bằng `INET`**.
-2. Bind cả hai vào `127.0.0.1` với cổng **0** để OS cấp ephemeral port.
-3. Kết nối peer hai chiều, dùng `write/read` cho datagram.
-4. `disconnect` receiver rồi nhận datagram bằng `receive`, kiểm tra địa chỉ nguồn.
-5. Tạo channel IPv4 **wildcard**, kiểm tra cổng tự chọn.
-6. Thử tạo channel **INET6** và bind vào `::1`, nhưng báo `unavailable` nếu môi trường không hỗ trợ.
+1. Opens **two IPv4 UDP channels using `INET`**.
+2. Binds both to `127.0.0.1` on port **0** so the OS assigns ephemeral ports.
+3. Connects them mutually as peers and uses `write/read` for a datagram.
+4. Calls `disconnect` on the receiver, then receives a datagram using `receive` and verifies the source address.
+5. Creates an IPv4 **wildcard** channel and checks the auto-assigned port.
+6. Attempts to create an **INET6** channel and bind `::1`, reporting `unavailable` if the environment lacks support.
 
 ### 7.1. File `UdpProtocolFamilyDemo.java`
 
@@ -502,18 +502,18 @@ public class UdpProtocolFamilyDemo {
 }
 ~~~
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and Run
 
-Lưu đúng tên file, chạy từ thư mục chứa file bằng JDK hỗ trợ các API Java 15:
+Save with the exact filename and run from the containing directory with a JDK supporting Java 15 APIs:
 
 ~~~bash
 javac --release 15 -encoding UTF-8 UdpProtocolFamilyDemo.java
 java UdpProtocolFamilyDemo
 ~~~
 
-`--release 15` yêu cầu compiler kiểm tra API/ngôn ngữ trong phạm vi Java 15, kể cả khi người học đang sử dụng JDK mới hơn.
+`--release 15` tells the compiler to check APIs/language within Java 15 scope, even if the learner is running a newer JDK.
 
-**Đầu ra đã kiểm tra thực tế trên JDK 24:**
+**Actual output verified on JDK 24:**
 
 ~~~text
 ipv4Bound=true
@@ -530,172 +530,172 @@ ephemeralPort=true
 ipv6Bound=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `ipv4Bound=true`: channel mở bằng `INET` và bind thành công vào IPv4 loopback.
-- `beforeConnect=false`: channel UDP mới **không connected** mặc định, dù đã bind.
-- `afterConnect=true`: `connect(peer)` thiết lập remote peer cho channel.
-- `remoteMatchesPeer=true`: `getRemoteAddress()` trùng endpoint của sender.
-- `connectedBytes=5`, `connectedPayload=hello`: `write/read` hoạt động khi cả hai channel đã connected tới nhau.
-- `afterDisconnect=false`: receiver bỏ remote peer, **không bị đóng hay unbind**.
-- `sourceMatchesPeer=true` và `unconnectedPayload=again`: sau disconnect, receiver dùng `receive(buffer)` và biết nguồn của datagram.
-- `wildcardBound=true`: channel IPv4 bind với địa chỉ local wildcard.
-- `ephemeralPort=true`: OS đã cấp cổng local > 0 khi bind port 0.
-- `ipv6Bound=true`: máy kiểm thử có thể tạo `INET6` channel và bind vào IPv6 loopback.
+- `ipv4Bound=true`: channel opened with `INET` and bound successfully to the IPv4 loopback.
+- `beforeConnect=false`: a new UDP channel is **unconnected** by default, even when bound.
+- `afterConnect=true`: `connect(peer)` configures a remote peer for the channel.
+- `remoteMatchesPeer=true`: `getRemoteAddress()` matches the sender's endpoint.
+- `connectedBytes=5`, `connectedPayload=hello`: `write/read` work when both channels are connected to each other.
+- `afterDisconnect=false`: the receiver clears its remote peer, **without being closed or unbound**.
+- `sourceMatchesPeer=true` and `unconnectedPayload=again`: after disconnect, the receiver uses `receive(buffer)` and discovers the datagram's source.
+- `wildcardBound=true`: the IPv4 channel bound to a local wildcard address.
+- `ephemeralPort=true`: the OS assigned a local port > 0 when binding port 0.
+- `ipv6Bound=true`: the test machine could create an `INET6` channel and bind to the IPv6 loopback.
 
-Dòng cuối **có thể là `ipv6Bound=unavailable`** nếu máy không bật/sử dụng được IPv6. Khả năng hoạt động của IPv6 không được suy ra chỉ từ việc Java có enum `INET6`.
+The last line **may be `ipv6Bound=unavailable`** if the machine does not have IPv6 enabled/usable. IPv6 runtime capability cannot be inferred solely from Java having the `INET6` enum constant.
 
-**Caveat quan trọng:** UDP không bảo đảm datagram đến, nên trong một môi trường loopback bất thường, `read/receive` ở blocking mode có thể chờ khi datagram mất hoặc bị chặn. Mẫu trên cho kết quả đã ghi trong môi trường kiểm thử; hệ thống thật cần deadline/timeout (ví dụ channel không chặn kết hợp `Selector`), xử lý lỗi và cơ chế ứng dụng phù hợp.
+**Important caveat:** UDP does not guarantee datagram delivery, so in an unusual loopback environment, blocking `read/receive` could wait if a datagram is lost or blocked. The sample produced the recorded output in the test environment; real systems need deadlines/timeouts (e.g., non-blocking channels combined with `Selector`), error handling, and appropriate application mechanisms.
 
-## 8. `bind` và `connect` không tự làm UDP trở thành TCP
+## 8. `bind` and `connect` Do Not Turn UDP into TCP
 
-Sử dụng `connect` trên UDP giúp giảm việc truyền địa chỉ đích khi gửi nhiều datagram tới một peer và có thể giảm một số kiểm tra mỗi lần gửi/nhận. Tuy nhiên:
+Using `connect` on UDP avoids passing the destination address when sending multiple datagrams to one peer and can reduce per-send/receive checks. However:
 
-- Không có **TCP handshake**, stream, retransmission hay bảo đảm thứ tự.
-- `write` chỉ báo **số byte đã gửi xuống tầng hệ thống**, không bảo đảm peer nhận.
-- `read` nhận datagram từ peer đã chọn; không ghép nhiều datagram thành TCP stream.
-- Packet từ peer khác thường bị lọc khi channel connected; không coi đây là chứng thực mật mã.
-- Một endpoint có thể có cùng IP nhưng port khác: `connect` ràng buộc theo **IP và port** phù hợp.
-- Nếu remote không phản hồi, `connect` có thể vẫn thành công. Các lỗi đích không truy cập được có thể xuất hiện **sau này** khi gửi/nhận, và không có bảo đảm OS luôn phát hiện.
+- There is no **TCP handshake**, stream, retransmission, or ordering guarantee.
+- `write` only reports the **number of bytes handed off to the system layer**, not that the peer received them.
+- `read` receives a datagram from the chosen peer; it does not coalesce multiple datagrams into a TCP stream.
+- Packets from other peers are normally filtered out while the channel is connected; do not treat this as cryptographic authentication.
+- An endpoint can share the same IP with a different port: `connect` constrains by matching **IP and port**.
+- If the remote peer does not respond, `connect` can still succeed. Unreachable destination errors may appear **later** during send/receive, and there is no guarantee the OS will always detect them.
 
-Không dùng `isConnected()==true` như tín hiệu “dịch vụ bên kia đang hoạt động”. Trạng thái đó chỉ nói **channel đã chọn một peer**, không xác minh remote có tồn tại, còn sống hay đáng tin.
+Do not use `isConnected()==true` as a signal that “the remote service is alive”. That state only indicates **the channel has selected a peer**, without verifying that the remote exists, is running, or is trustworthy.
 
-### 8.1. Bảo mật: địa chỉ không phải danh tính
+### 8.1. Security: Address Is Not Identity
 
-UDP source IP/port có thể bị giả mạo trong những topology nhất định. `DatagramChannel.connect` lọc nhận theo peer, nhưng **không xác minh danh tính bằng mật mã** và không ngăn mọi kiểu giả mạo nguồn.
+UDP source IP/port can be spoofed in certain topologies. `DatagramChannel.connect` filters incoming packets by peer, yet **does not cryptographically verify identity** and does not prevent all forms of source spoofing.
 
-Nếu datagram mang lệnh nhạy cảm, hãy dùng cơ chế bảo mật phù hợp: xác thực thông điệp, encryption/integrity khi cần, nonce/replay protection và phân quyền. Không dựa riêng vào `connect` hay bind local loopback để tuyên bố ứng dụng đã an toàn trong mọi bối cảnh triển khai.
+If datagrams carry sensitive commands, use appropriate security mechanisms: message authentication, encryption/integrity where needed, nonce/replay protection, and authorization. Do not rely solely on `connect` or local loopback binding to declare an application secure across all deployment contexts.
 
-## 9. Những lỗi và ngoại lệ thường gặp
+## 9. Common Errors and Exceptions
 
-| Trường hợp | Hành vi / exception có thể gặp | Hướng xử lý |
+| Scenario | Possible behavior / exception | How to handle |
 | --- | --- | --- |
-| `open(INET6)` trên platform tắt IPv6 | `UnsupportedOperationException` hoặc lỗi môi trường khác | Phát hiện hỗ trợ, fallback có chủ đích sang IPv4 hoặc báo cấu hình không tương thích. |
-| Bind IP không được gán cho local interface | `BindException` / `IOException` | Kiểm tra local IP, interface, container namespace và quyền hệ điều hành. |
-| Bind port đã được chiếm hoặc bind lần hai | `BindException` / `AlreadyBoundException` | Chọn port khác hoặc tạo channel mới; hiểu socket options. |
-| Đưa loại `SocketAddress` provider không hỗ trợ | `UnsupportedAddressTypeException` | Dùng `InetSocketAddress` hợp lệ cho UDP/IP. |
-| Remote hostname chưa phân giải | `UnresolvedAddressException` | Phân giải/chọn địa chỉ trước khi connect. |
-| Gọi `connect` lần nữa khi đang connected | `AlreadyConnectedException` | `disconnect` nếu muốn chuyển peer, rồi `connect` theo policy; xử lý mọi lỗi. |
-| Gọi `read/write` trước khi connect | `NotYetConnectedException` | `connect` trước hoặc dùng `receive/send`. |
-| `send` tới peer khác khi đang connected | `AlreadyConnectedException` | Chỉ gửi tới remote đã connect; hoặc disconnect rồi cấu hình lại. |
-| Connect tới IP/port không có service | `connect` UDP vẫn có thể thành công | Đừng dùng thành công của `connect` làm health check; kiểm tra response/protocol. |
-| Binding IPv4 với IPv6 địa chỉ không phù hợp | Lỗi loại địa chỉ/`IOException` tùy provider | Chọn family và endpoint tương thích, không giả định dual-stack. |
-| Gửi tới địa chỉ IPv6 link-local thiếu scope | Lỗi route/interface | Chọn `Inet6Address` có scope hoặc interface thích hợp. |
-| Mở `open()` và đoán là IPv6 dual-stack | Hành vi thay đổi giữa môi trường | Mở `INET`/`INET6` rõ ràng, test trên deployment. |
+| `open(INET6)` on a platform with IPv6 disabled | `UnsupportedOperationException` or other environment error | Detect support, intentionally fall back to IPv4 or report incompatible config. |
+| Binding an IP not assigned to a local interface | `BindException` / `IOException` | Check local IP, interface, container namespace, and OS permissions. |
+| Binding an already-used port or binding twice | `BindException` / `AlreadyBoundException` | Pick another port or create a new channel; understand socket options. |
+| Passing a `SocketAddress` type unsupported by provider | `UnsupportedAddressTypeException` | Use a valid `InetSocketAddress` for UDP/IP. |
+| Unresolved remote hostname | `UnresolvedAddressException` | Resolve/select an address before connecting. |
+| Calling `connect` again while connected | `AlreadyConnectedException` | `disconnect` if switching peers, then `connect` per policy; handle errors. |
+| Calling `read/write` before connecting | `NotYetConnectedException` | `connect` first or use `receive/send`. |
+| `send` to a different peer while connected | `AlreadyConnectedException` | Send only to the connected remote; or disconnect and reconfigure. |
+| Connecting to an IP/port with no service | UDP `connect` can still succeed | Do not use `connect` success as a health check; verify protocol/response. |
+| Binding IPv4 with an incompatible IPv6 address | Address type error/`IOException` depending on provider | Match family and endpoint; do not assume dual-stack. |
+| Sending to IPv6 link-local missing scope | Route/interface error | Choose an `Inet6Address` with appropriate scope or interface. |
+| Calling `open()` and guessing it is IPv6 dual-stack | Behavior varies across environments | Open `INET`/`INET6` explicitly and test on deployment target. |
 
-**Không phải mọi lỗi mạng đều xuất hiện đúng khi `connect`.** Có trường hợp send/receive sau đó mới thất bại, hoặc datagram bị mất mà không có exception. Phải có timeout và kiểm tra response tầng ứng dụng.
+**Not all network errors surface right at `connect`.** Sometimes subsequent send/receive calls fail, or datagrams are silently dropped without an exception. You must have timeouts and application-layer response checks.
 
-### 9.1. Không tự giải quyết bằng cách đổi hostname thành “localhost”
+### 9.1. Do Not Fix by Changing Hostname to “localhost”
 
-Nếu bind IPv4 không thành công vì đã tạo địa chỉ `::1`, đổi host thành `localhost` không bảo đảm fix: hostname có thể lại phân giải IPv6. Thử explicit `127.0.0.1` cho IPv4 loopback hoặc `::1` cho IPv6 loopback rồi mở family tương ứng.
+If IPv4 binding fails because you created a `::1` address, changing the host to `localhost` is not guaranteed to fix it: the hostname might still resolve to IPv6. Use explicit `127.0.0.1` for IPv4 loopback or `::1` for IPv6 loopback and open the matching family.
 
-Nếu IP đúng family nhưng không thuộc máy, dù đổi port vẫn có thể không bind được. Nguyên nhân cần kiểm tra là **local interface/namespace**, không phải chỉ cú pháp Java.
+If the IP matches the family yet does not belong to the machine, changing ports will still not let it bind. What you need to inspect is the **local interface/namespace**, not merely Java syntax.
 
-## 10. Liên quan đến multicast và dual-stack
+## 10. Relationship to Multicast and Dual-Stack
 
-### 10.1. Multicast cần đúng họ giao thức
+### 10.1. Multicast Requires the Right Protocol Family
 
-Với multicast, nhóm IPv4 và nhóm IPv6 là hai loại khác nhau. JavaDoc `DatagramChannel.open(ProtocolFamily)` khuyến nghị chọn family trùng với kiểu địa chỉ nhóm muốn join.
+With multicast, IPv4 groups and IPv6 groups are two different types. The `DatagramChannel.open(ProtocolFamily)` JavaDoc recommends choosing a family matching the address type of the group you want to join.
 
-Ví dụ chỉ minh họa cấu hình family, không phải chương trình multicast hoàn chỉnh:
+Example illustrating family configuration only, not a complete multicast program:
 
 ~~~java
 try (DatagramChannel v4 =
              DatagramChannel.open(StandardProtocolFamily.INET);
      DatagramChannel v6 =
              DatagramChannel.open(StandardProtocolFamily.INET6)) {
-    // v4 se duoc cau hinh join IPv4 multicast group.
-    // v6 se duoc cau hinh join IPv6 multicast group.
+    // v4 will be configured to join an IPv4 multicast group.
+    // v6 will be configured to join an IPv6 multicast group.
 }
 ~~~
 
-Để thật sự join multicast, cần địa chỉ group hợp lệ, `NetworkInterface` được hỗ trợ, `channel.join(group, networkInterface)`, bind/port, socket options và kiểm tra IGMP/MLD/firewall/routing. Đừng coi chỉ mở family đúng là tự tham gia nhóm.
+To actually join multicast, you need a valid group address, a supported `NetworkInterface`, `channel.join(group, networkInterface)`, bind/port, socket options, and IGMP/MLD/firewall/routing checks. Do not treat simply opening the right family as joining the group.
 
-### 10.2. IPv6 dual-stack phụ thuộc nền tảng
+### 10.2. IPv6 Dual-Stack Is Platform-Dependent
 
-Có những môi trường cho phép socket IPv6 giao tiếp với IPv4 thông qua dual-stack và các biểu diễn liên quan đến IPv4-mapped addresses. Nhưng không nên mặc định:
+Some environments allow an IPv6 socket to communicate with IPv4 via dual-stack and IPv4-mapped address representations. However, do not assume:
 
-- Mọi OS bật dual-stack.
-- `INET6` luôn chấp nhận IPv4 `InetSocketAddress`.
-- Wildcard `::` trên IPv6 luôn bao phủ IPv4.
-- Mọi JVM/provider cấu hình IPv6 như nhau.
-- `java.net.preferIPv4Stack` và chính sách OS không ảnh hưởng hành vi.
+- Every OS enables dual-stack.
+- `INET6` always accepts an IPv4 `InetSocketAddress`.
+- Wildcard `::` on IPv6 always covers IPv4.
+- Every JVM/provider configures IPv6 identically.
+- `java.net.preferIPv4Stack` and OS policies do not affect behavior.
 
-Khi triển khai dịch vụ hỗ trợ cả hai họ, cách dễ dự đoán là **hai sockets/channels** được bind rõ ràng, đồng thời kiểm tra port reuse, OS dual-stack behavior và routing trên đúng hạ tầng. Nếu muốn dùng một dual-stack socket, phải có integration tests xác thực trong môi trường production.
+When deploying a service supporting both families, the most predictable approach is **two explicitly bound sockets/channels**, while checking port reuse, OS dual-stack behavior, and routing on the target infrastructure. If you want to use a single dual-stack socket, you must validate it with integration tests in the production environment.
 
-### 10.3. Không nhầm với Unix domain sockets
+### 10.3. Do Not Confuse with Unix-Domain Sockets
 
-Các JDK mới có hỗ trợ **Unix domain socket** cho một số API stream sockets, nhưng **`DatagramChannel.open(ProtocolFamily)` không hỗ trợ Unix-domain sockets** theo JavaDoc hiện đại. Đừng suy ra `StandardProtocolFamily.UNIX` ở phiên bản sau có thể thay `INET/INET6` cho UDP datagram channel; bài toán đang xét là **UDP trên IP**.
+Newer JDKs support **Unix-domain sockets** for some stream socket APIs, but **`DatagramChannel.open(ProtocolFamily)` does not support Unix-domain sockets** according to the modern JavaDoc. Do not assume `StandardProtocolFamily.UNIX` in later versions can replace `INET/INET6` for UDP datagram channels; the problem at hand is **UDP over IP**.
 
-## 11. Checklist thiết kế trước khi bind/connect
+## 11. Design Checklist Before Bind/Connect
 
-Khi xây một UDP service/client Java:
+When building a Java UDP service/client:
 
-1. **Bạn cần IPv4, IPv6 hay cả hai?** Chọn `StandardProtocolFamily` rõ ràng khi cần.
-2. **Local endpoint nào thực sự tồn tại?** Xác định IP interface hoặc wildcard phù hợp, port cố định hay ephemeral.
-3. **Server có phải nhận từ nhiều interface không?** Bind loopback và wildcard khác nhau về khả năng tiếp cận.
-4. **Remote peer được chọn từ đâu?** DNS A/AAAA, địa chỉ literal, service discovery; có kiểm tra unresolved và family không?
-5. **Có cần `connect` không?** Nếu gửi/nhận với nhiều peer, dùng `send/receive`; nếu một peer cố định, `connect` có thể đơn giản hơn.
-6. **Cần blocking hay non-blocking?** Đây là lựa chọn riêng: `configureBlocking(false)` và `Selector` khi cần multiplex.
-7. **Thời hạn chờ nhận là gì?** `connect` UDP không chứng minh peer sống; cần deadline/application ACK nếu nghiệp vụ yêu cầu.
-8. **IPv6 link-local có scope đúng?** Kiểm tra interface, route và địa chỉ thực.
-9. **Đa nền tảng có test dual-stack chưa?** Không dựa vào assumption mặc định của `open()` hay IPv6 wildcard.
-10. **Có bảo vệ dữ liệu và xác thực peer không?** UDP `connect` không thay thế authentication, confidentiality hay chống replay.
-11. **Tài nguyên có được đóng?** Dùng try-with-resources và xử lý socket/channel errors phù hợp.
-12. **Có cần multicast?** Chọn family tương ứng nhóm multicast và network interface thực tế.
+1. **Do you need IPv4, IPv6, or both?** Choose `StandardProtocolFamily` explicitly when needed.
+2. **Which local endpoint actually exists?** Identify the appropriate interface IP or wildcard, fixed or ephemeral port.
+3. **Must the server receive from multiple interfaces?** Loopback and wildcard binds differ in reachability.
+4. **Where does the remote peer come from?** DNS A/AAAA, literal addresses, service discovery; are unresolved addresses and families checked?
+5. **Do you need `connect`?** If exchanging with multiple peers, use `send/receive`; if a single fixed peer, `connect` can be simpler.
+6. **Need blocking or non-blocking?** This is a separate choice: `configureBlocking(false)` and `Selector` when multiplexing is needed.
+7. **What is the receive deadline?** UDP `connect` does not prove the peer is alive; use deadlines/application ACKs if business logic requires them.
+8. **Does IPv6 link-local have the right scope?** Check interface, route, and actual address.
+9. **Have cross-platform dual-stack tests been run?** Do not rely on default assumptions of `open()` or the IPv6 wildcard.
+10. **Are data protection and peer authentication covered?** UDP `connect` does not replace authentication, confidentiality, or replay protection.
+11. **Are resources closed?** Use try-with-resources and handle socket/channel errors appropriately.
+12. **Need multicast?** Choose the family matching the multicast group and actual network interface.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** `DatagramChannel.open()` có chắc tạo IPv4 channel không?
+**Question 1.** Does `DatagramChannel.open()` definitely create an IPv4 channel?
 
-**Đáp án:** Không. Family phụ thuộc nền tảng/cấu hình. Dùng `open(StandardProtocolFamily.INET)` nếu cần IPv4 rõ ràng.
+**Answer:** No. The family depends on the platform/configuration. Use `open(StandardProtocolFamily.INET)` if you explicitly need IPv4.
 
-**Câu 2.** `bind(new InetSocketAddress("127.0.0.1", 0))` có ý nghĩa gì?
+**Question 2.** What does `bind(new InetSocketAddress("127.0.0.1", 0))` mean?
 
-**Đáp án:** Gắn local socket vào địa chỉ IPv4 loopback và để OS chọn ephemeral port. Đọc port thực tế qua `getLocalAddress()`.
+**Answer:** It binds the local socket to the IPv4 loopback address and lets the OS choose an ephemeral port. Read the actual port via `getLocalAddress()`.
 
-**Câu 3.** Một channel `INET` có thể trở thành IPv6 channel chỉ bằng `connect` với `::1` không?
+**Question 3.** Can an `INET` channel become an IPv6 channel simply by calling `connect` with `::1`?
 
-**Đáp án:** Không. Family được chọn lúc mở, `connect` chỉ chọn peer và không đổi họ giao thức. Phải tạo channel phù hợp.
+**Answer:** No. The family is chosen at open time; `connect` only selects a peer and does not change the protocol family. You must create the appropriate channel.
 
-**Câu 4.** UDP `connect` thành công có chứng minh server đang lắng nghe không?
+**Question 4.** Does a successful UDP `connect` prove the server is listening?
 
-**Đáp án:** Không. Không có TCP handshake; phải dùng quy tắc response/timeout của protocol để kiểm tra.
+**Answer:** No. There is no TCP handshake; you must use protocol response/timeout rules to verify.
 
-**Câu 5.** Tại sao `read/write` yêu cầu connected channel, còn `send/receive` có thể dùng khi unconnected?
+**Question 5.** Why do `read/write` require a connected channel, whereas `send/receive` work when unconnected?
 
-**Đáp án:** `read/write` không có tham số địa chỉ, nên cần peer đã chọn. `send` chỉ rõ đích; `receive` trả nguồn từng datagram.
+**Answer:** `read/write` take no address parameters, so they need a selected peer. `send` specifies the target explicitly; `receive` returns the source of each datagram.
 
-**Câu 6.** `disconnect` có giải phóng local port đã bind không?
+**Question 6.** Does `disconnect` release the bound local port?
 
-**Đáp án:** Không. Nó chỉ bỏ remote peer, còn binding giữ tới khi đóng channel. Không gọi lại `bind` trên channel đã bound.
+**Answer:** No. It only clears the remote peer; the binding stays until the channel is closed. Do not call `bind` again on an already bound channel.
 
-**Câu 7.** Vì sao `0.0.0.0` hợp lệ trong cấu hình local bind nhưng không phải remote destination lý tưởng?
+**Question 7.** Why is `0.0.0.0` valid in a local bind configuration yet not an ideal remote destination?
 
-**Đáp án:** `0.0.0.0` biểu diễn wildcard/unspecified local; client cần remote IP thực tế có thể định tuyến tới server.
+**Answer:** `0.0.0.0` represents a local wildcard/unspecified address; a client needs an actual remote IP routable to the server.
 
-**Câu 8.** Nếu domain phân giải được A và AAAA records, nên làm gì?
+**Question 8.** If a domain resolves to both A and AAAA records, what should you do?
 
-**Đáp án:** Chọn family phù hợp từng endpoint, kiểm tra địa chỉ được chọn và fallback theo policy. Không giả định `localhost` hay một hostname luôn trả địa chỉ cùng họ trên mọi máy.
+**Answer:** Pick the matching family for each endpoint, check the selected address, and fall back according to policy. Do not assume `localhost` or any hostname always returns the same family on every machine.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`ProtocolFamily` chọn họ IPv4/IPv6; `bind` chọn endpoint local; `connect` chọn peer remote.**
-- **`open()` không cam kết family cố định**; dùng `open(INET)` hoặc `open(INET6)` khi cần kiểm soát.
-- **`bind(127.0.0.1, port)` và `bind(::1, port)` khác họ địa chỉ**; IPv4/IPv6 không hoán đổi máy móc.
-- **Port 0 chọn cổng local tự động**, còn wildcard chọn phạm vi local interface phù hợp.
-- **`connect` UDP không có TCP handshake**, nhưng cho phép `read/write` và lọc remote peer; `send/receive` dùng được không cần connected.
-- **`connect` có thể tự bind** nếu channel chưa bound; `disconnect` chỉ bỏ peer, không unbind.
-- **IPv6, dual-stack, multicast và link-local scope phụ thuộc OS/JVM/network**, phải test deployment thực tế.
-- **Chọn blocking/non-blocking độc lập** với IPv4/IPv6; xác thực peer và bảo mật dữ liệu là vấn đề riêng.
+- **`ProtocolFamily` selects the IPv4/IPv6 family; `bind` selects the local endpoint; `connect` selects the remote peer.**
+- **`open()` does not guarantee a fixed family**; use `open(INET)` or `open(INET6)` when control is needed.
+- **`bind(127.0.0.1, port)` and `bind(::1, port)` belong to different address families**; IPv4 and IPv6 are not mechanically interchangeable.
+- **Port 0 chooses a local port automatically**, while a wildcard selects eligible local interfaces.
+- **UDP `connect` has no TCP handshake**, yet enables `read/write` and filters by remote peer; `send/receive` work without being connected.
+- **`connect` can auto-bind** if the channel is unbound; `disconnect` only clears the peer, without unbinding.
+- **IPv6, dual-stack, multicast, and link-local scope depend on OS/JVM/network** and must be tested in actual deployments.
+- **Choosing blocking/non-blocking is independent** of IPv4/IPv6; peer authentication and data security are separate concerns.
 
-### Tài liệu tham khảo còn áp dụng
+### Reference Documentation Still Applicable
 
-- [Oracle Java 25 – DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open`, `bind`, `connect`, `disconnect`, `send/receive`, `read/write`, giới hạn Unix domain socket.
-- [Oracle Java 25 – StandardProtocolFamily](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET` và `INET6`.
-- [Oracle Java 25 – InetSocketAddress](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetSocketAddress.html): địa chỉ IP, port, wildcard, unresolved endpoints.
+- [Oracle Java 25 – DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open`, `bind`, `connect`, `disconnect`, `send/receive`, `read/write`, Unix-domain socket limitations.
+- [Oracle Java 25 – StandardProtocolFamily](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET` and `INET6`.
+- [Oracle Java 25 – InetSocketAddress](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetSocketAddress.html): IP addresses, ports, wildcards, unresolved endpoints.
 - [Oracle Java 25 – Inet4Address](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/Inet4Address.html): IPv4 addresses.
-- [Oracle Java 25 – Inet6Address](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/Inet6Address.html): IPv6 addresses, scope IDs và interface.
-- [Oracle Java 25 – NetworkChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/NetworkChannel.html): `bind` và `getLocalAddress`.
-- [OpenJDK Networking IPv6 User Guide](https://docs.oracle.com/javase/8/docs/technotes/guides/net/ipv6_guide/index.html): tương thích IPv4/IPv6 và cấu hình liên quan.
-- [RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): nền tảng datagram UDP.
+- [Oracle Java 25 – Inet6Address](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/Inet6Address.html): IPv6 addresses, scope IDs, and interfaces.
+- [Oracle Java 25 – NetworkChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/NetworkChannel.html): `bind` and `getLocalAddress`.
+- [OpenJDK Networking IPv6 User Guide](https://docs.oracle.com/javase/8/docs/technotes/guides/net/ipv6_guide/index.html): IPv4/IPv6 compatibility and related configuration.
+- [RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP datagram foundation.

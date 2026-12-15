@@ -1,180 +1,180 @@
-# Đối chiếu quan sát JFR với số liệu ứng dụng
+# Correlating JFR Observations with Application Metrics
 
-## 1. Mục tiêu: từ hai nguồn dữ liệu đến một giả thuyết kiểm chứng được
+## 1. Goal: Moving from Two Data Sources to a Testable Hypothesis
 
-**Java Flight Recorder (JFR)** ghi lại các sự kiện của JVM và có thể ghi cả sự kiện nghiệp vụ mà lập trình viên tự định nghĩa. Trong khi đó, hệ thống ứng dụng thường đã có **metrics** (số yêu cầu, số lỗi, độ trễ), log và đôi khi tracing. Khi ứng dụng bị chậm, chỉ nhìn JFR hoặc chỉ nhìn dashboard ứng dụng đều dễ dẫn đến kết luận thiếu căn cứ.
+**Java Flight Recorder (JFR)** records JVM events and can also record developer-defined business events. Meanwhile, applications typically already have **metrics** (request counts, error counts, latency), logs, and sometimes distributed tracing. When an application slows down, looking only at JFR or only at an application dashboard easily leads to unfounded conclusions.
 
-Ví dụ: Dashboard báo **p95 độ trễ tăng** cùng lúc JFR hiển thị nhiều sự kiện GC. Đây là **tương quan thời gian**, chưa đủ kết luận GC là nguyên nhân. Cần xác minh cùng instance, cùng khoảng thời gian, cùng tập yêu cầu và mức ảnh hưởng của GC trước khi kết luận.
+Example: A dashboard reports **p95 latency increasing** at the same time JFR shows many GC events. That is a **temporal correlation**, not sufficient proof that GC is the cause. You must verify the same instance, same time window, same set of requests, and actual GC impact before concluding.
 
-Bài này hướng dẫn cách:
-- Xác định **JFR quan sát gì**, ứng dụng đo gì và vì sao hai nguồn không nhất thiết có cùng số bản ghi.
-- Căn chỉnh **thời gian, instance, operation, phiên bản triển khai** và, khi cần, khóa tương quan của một thao tác.
-- Đối chiếu **throughput, tỷ lệ lỗi, latency p50/p95/p99** với JFR **CPU, GC, allocation, blocking, thread, I/O**.
-- Dùng **custom JFR event** để nối thông tin ứng dụng với sự kiện JVM khi telemetry mặc định không đủ ngữ cảnh.
-- Tránh nhầm lẫn giữa **số đo chính xác, sự kiện bị lọc bởi threshold, mẫu lấy theo sampling và giả thuyết nguyên nhân**.
-- Tạo một ví dụ Java 17+ sinh cả số liệu ứng dụng và tệp `.jfr`, sau đó kiểm tra sự khớp bằng API chuẩn.
+This lesson explains how to:
+- Identify **what JFR observes**, what the application measures, and why the two sources do not necessarily have matching record counts.
+- Align **time, instance, operation, deployment version**, and—when needed—an operation's correlation key.
+- Correlate **throughput, error rate, and p50/p95/p99 latency** with JFR **CPU, GC, allocation, blocking, thread, and I/O** signals.
+- Use a **custom JFR event** to link application context with JVM events when default telemetry lacks sufficient context.
+- Avoid confusing **exact measurements, threshold-filtered events, sampled data, and causal hypotheses**.
+- Build a Java 17+ example producing both application metrics and a `.jfr` file, then verify alignment using standard APIs.
 
-**Tính hiện hành:** JFR (module `jdk.jfr`) là công cụ chính thức đã tồn tại từ trước Java 14 và tiếp tục được hỗ trợ trên JDK hiện đại. Bài chỉ dùng API và CLI còn áp dụng trong **Java 17+**, không dựa vào cách bật JFR hay cách cấp phép đã lỗi thời. Cách triển khai thực tế tùy JVM, cấu hình event và môi trường production.
+**Currency:** JFR (module `jdk.jfr`) is an official tool that existed prior to Java 14 and remains supported on modern JDKs. This lesson uses only APIs and CLI tools applicable in **Java 17+**, without outdated JFR activation flags or legacy licensing mechanisms. Actual deployment details depend on the JVM, event configuration, and production environment.
 
-## 2. Hai nguồn quan sát trả lời hai nhóm câu hỏi khác nhau
+## 2. Two Observation Sources Answer Two Different Sets of Questions
 
-### 2.1. Số liệu do ứng dụng thu thập
+### 2.1. Metrics collected by the application
 
-Những số liệu thường có trong metrics ứng dụng:
+Metrics commonly found in application telemetry:
 
-| Chỉ số | Câu hỏi có thể trả lời | Phạm vi |
+| Metric | Question it can answer | Scope |
 | --- | --- | --- |
-| **Request count** | Có bao nhiêu yêu cầu được xử lý? | Service, endpoint/operation, instance, cửa sổ thời gian |
-| **Throughput / RPS** | Tốc độ phục vụ là bao nhiêu yêu cầu/giây? | Tổng số yêu cầu chia thời lượng đo |
-| **Error count / error rate** | Bao nhiêu yêu cầu thất bại? | Phải định nghĩa lỗi: 5xx, exception, timeout, kết quả nghiệp vụ? |
-| **Latency p50/p95/p99** | 50%, 95%, 99% yêu cầu hoàn thành trong bao lâu? | Phải biết điểm đo đầu/cuối, cửa sổ và cách tạo histogram |
-| **In-flight requests** | Bao nhiêu yêu cầu đang được xử lý? | Thời điểm hoặc cửa sổ đo |
-| **Queue length, DB pool, retries** | Ứng dụng đang chờ ở đâu? | Thành phần nghiệp vụ hoặc phụ thuộc bên ngoài |
+| **Request count** | How many requests were processed? | Service, endpoint/operation, instance, time window |
+| **Throughput / RPS** | What is the serving rate in requests/second? | Total requests divided by measurement duration |
+| **Error count / error rate** | How many requests failed? | Must define failure: 5xx, exceptions, timeouts, business outcomes? |
+| **Latency p50/p95/p99** | Within what duration did 50%, 95%, 99% of requests complete? | Must know start/end boundaries, window, and histogram method |
+| **In-flight requests** | How many requests are currently being processed? | Point in time or measurement window |
+| **Queue length, DB pool, retries** | Where is the application waiting? | Business components or external dependencies |
 
-Các số liệu này mô tả **hành vi mà người dùng hoặc nghiệp vụ quan sát được**. Một request có thể chậm vì GC, CPU, lock, mạng, cơ sở dữ liệu, queue hoặc hệ thống khác. Metrics thường báo rằng vấn đề **đang xảy ra**, nhưng không luôn chỉ ra mã hoặc tài nguyên JVM nào gây ra nó.
+These metrics describe **user-visible or business-visible behavior**. A request can be slow due to GC, CPU, locks, network, database, queues, or external systems. Metrics usually tell you a problem **is happening**, without always pinpointing which code or JVM resource caused it.
 
-### 2.2. Dữ liệu từ JFR
+### 2.2. Data from JFR
 
-JFR ghi lại các **events** có kiểu, thời điểm và thông tin đi kèm. Tùy cấu hình recording, ví dụ có thể gồm:
+JFR records typed **events** with timestamps and accompanying fields. Depending on recording settings, examples may include:
 
-| JFR event / nhóm quan sát | Giúp tìm hiểu | Lưu ý |
+| JFR event / observation group | Helps investigate | Notes |
 | --- | --- | --- |
-| `jdk.CPULoad` | Tải CPU được JVM quan sát tại các thời điểm | Là số đo CPU theo chu kỳ, không phải % CPU cho một endpoint |
-| `jdk.ExecutionSample` | Mẫu stack đang thực thi | Là **sampling**, không phải thống kê đầy đủ mọi lời gọi |
-| `jdk.GarbageCollection`, `jdk.GCPhasePause` | GC xảy ra khi nào, các pha dừng đáng kể | GC event không tự chứng minh request nào bị chậm |
-| `jdk.ObjectAllocationSample` | Các mẫu cấp phát đối tượng và stack liên quan | **Sample**, không phải danh sách toàn bộ allocation |
-| `jdk.JavaMonitorEnter` | Thread bị chặn khi vào monitor | Có thể được lọc theo ngưỡng thời lượng |
-| `jdk.ThreadPark`, `jdk.JavaMonitorWait` | Thread đợi/park hoặc chờ monitor | Chờ đợi có thể là hành vi bình thường, không mặc nhiên là bug |
-| `jdk.SocketRead`, `jdk.SocketWrite` | Hoạt động I/O socket và thời gian chờ/hoàn thành | Cần xét ngưỡng, stack và dependency liên quan |
-| **Custom Event** do ứng dụng tạo | Thời lượng một operation, kết quả, khóa tương quan | Chỉ có nếu ứng dụng đã instrument và event được bật/ghi |
+| `jdk.CPULoad` | CPU load observed by the JVM at points in time | Periodic CPU measurement, not % CPU for a single endpoint |
+| `jdk.ExecutionSample` | Samples of executing stacks | **Sampling**, not an exhaustive count of all calls |
+| `jdk.GarbageCollection`, `jdk.GCPhasePause` | When GC occurred and significant pause phases | GC events do not prove which requests were slowed |
+| `jdk.ObjectAllocationSample` | Object allocation samples and associated stacks | **Sample**, not a full list of every allocation |
+| `jdk.JavaMonitorEnter` | Thread blocked trying to enter a monitor | May be filtered by a duration threshold |
+| `jdk.ThreadPark`, `jdk.JavaMonitorWait` | Thread parked/waiting or waiting on a monitor | Waiting can be normal behavior, not automatically a bug |
+| `jdk.SocketRead`, `jdk.SocketWrite` | Socket I/O activity and wait/completion duration | Consider thresholds, stacks, and relevant dependencies |
+| **Custom Event** defined by the app | Operation duration, outcome, correlation key | Present only if instrumented and enabled/recorded |
 
-Tên, field và khả năng có mặt của từng event phụ thuộc **bản JDK, cấu hình recording, threshold, sampling và tình huống chạy**. Không giả định mọi `.jfr` đều có đầy đủ những event trong bảng. Kiểm tra `jfr summary`, `jfr metadata` và cấu hình nguồn trước khi phân tích.
+Event names, fields, and availability depend on **JDK version, recording configuration, thresholds, sampling, and runtime execution**. Do not assume every `.jfr` file contains every event in this table. Check `jfr summary`, `jfr metadata`, and the source configuration before analyzing.
 
-### 2.3. Phân biệt “quan sát được” và “suy ra”
+### 2.3. Distinguishing "observed" from "inferred"
 
-- JFR thấy **GC pause** cùng thời điểm p95 tăng: *có trùng thời gian*.
-- JFR thấy **thread bị block** trong cùng thời điểm queue tăng: *có dấu hiệu nghẽn do đồng bộ*.
-- JFR thấy **socket read lâu** cùng thời điểm latency tăng: *có thể đang chờ I/O*.
-- Tracing thấy request cụ thể đi qua một bước DB chậm, JFR custom event của bước ấy cũng dài: *bằng chứng trực tiếp hơn ở phạm vi cùng thao tác*.
+- JFR shows a **GC pause** at the same time p95 rises: *temporal overlap*.
+- JFR shows **blocked threads** during the same window queues grow: *sign of synchronization bottleneck*.
+- JFR shows **long socket reads** during the same window latency rises: *possible I/O wait*.
+- Tracing shows a specific request traversing a slow DB step, and a JFR custom event for that step is also long: *more direct evidence within the same operation scope*.
 
-Không suy luận rằng **mọi khoảng thời gian không có JFR event đều là CPU đang làm việc**. Có thể event bị tắt, bị lọc, lấy mẫu hoặc thiếu khả năng quan sát tương ứng.
+Never infer that **any interval without JFR events means the CPU was busy working**. Events may have been disabled, filtered, sampled out, or lacked corresponding instrumentation.
 
-## 3. Chọn đúng khóa để đối chiếu
+## 3. Choosing the Right Keys for Correlation
 
-Để hai nguồn trở nên so sánh được, trước hết phải xác định **một đơn vị phân tích**.
+To make two sources comparable, first establish **a common unit of analysis**.
 
-| Thuộc tính / khóa | Metrics ứng dụng | JFR | Cách dùng |
+| Attribute / key | Application metrics | JFR | How to use |
 | --- | --- | --- | --- |
-| **Thời gian** | Timestamp, time window, biểu đồ time series | `getStartTime()`, `getEndTime()`, `getDuration()` | Đặt hai nguồn trên cùng trục thời gian |
-| **Process / instance** | `service`, `instance`, host/container/pod | Tệp recording thu từ **một JVM cụ thể** | Không trộn JVM A với metric JVM B |
-| **Operation** | Tên tuyến/handler/job có cardinality thấp | Custom event có field operation nếu instrument | Phân nhóm cùng loại việc |
-| **Outcome** | `OK`, `ERROR`, timeout... | Custom event có outcome nếu instrument | So sánh đường thành công và thất bại |
-| **Correlation key** | Log/trace có request ID hoặc span ID | Custom event có field ID do ứng dụng đưa vào | Ghép một sự kiện với đúng một request khi có nhu cầu |
-| **Deployment** | Phiên bản app, config, feature flag | Thông tin thu cùng thời điểm; thường cần bổ sung từ môi trường | Tránh trộn hành vi trước/sau thay đổi |
+| **Time** | Timestamp, time window, time-series charts | `getStartTime()`, `getEndTime()`, `getDuration()` | Place both sources on the same timeline |
+| **Process / instance** | `service`, `instance`, host/container/pod | Recording captured from a **specific JVM** | Never mix JVM A with metrics from JVM B |
+| **Operation** | Low-cardinality route/handler/job name | Custom event with operation field if instrumented | Group identical work types |
+| **Outcome** | `OK`, `ERROR`, timeout... | Custom event with outcome if instrumented | Compare success and failure paths |
+| **Correlation key** | Log/trace with request ID or span ID | Custom event with app-supplied ID field | Link an event to a single request when needed |
+| **Deployment** | App version, config, feature flags | Collected concurrently; usually added from environment metadata | Avoid mixing pre- and post-change behavior |
 
-**Không nên gắn requestId vào nhãn metric time series.** RequestId gần như luôn có cardinality rất cao, có thể làm hệ thống metrics tốn nhiều tài nguyên. Metrics nên dùng các nhóm **ổn định, cardinality thấp** như `operation`, `outcome`, `instance` khi hợp lý. Khi cần liên kết từng request, dùng **log, trace/span ID hoặc custom JFR event** đã kiểm soát kích thước, tần suất và quyền truy cập.
+**Do not put `requestId` into time-series metric labels.** `requestId` almost always has very high cardinality and can overload the metrics backend. Metrics should stick to **stable, low-cardinality** dimensions such as `operation`, `outcome`, and `instance` where appropriate. When per-request linkage is needed, use **logs, trace/span IDs, or custom JFR events** with controlled size, rate, and access permissions.
 
-Trong ví dụ lớp học, khóa `lab-01`/`lab-02`/`lab-03` chỉ là dữ liệu giả để minh họa ghép bản ghi, **không phải lời khuyên ghi thông tin định danh người dùng hay bí mật vào JFR**.
+In the classroom example below, keys `lab-01`/`lab-02`/`lab-03` are purely synthetic data to illustrate joining records, **not a recommendation to write user identifiers or secrets into JFR**.
 
-## 4. Đồng bộ thời gian trước khi so sánh
+## 4. Synchronizing Time Before Comparing
 
-### 4.1. Giờ tuyệt đối để ghép cửa sổ, thời gian đơn điệu để đo duration
+### 4.1. Wall-clock time for window alignment, monotonic time for measuring duration
 
-Ứng dụng có thể ghi:
+An application can record:
 
 ~~~java
 java.time.Instant startedAt = java.time.Instant.now();
 long beginNanos = System.nanoTime();
-// Thực hiện công việc...
+// Perform work...
 long elapsedNanos = System.nanoTime() - beginNanos;
 ~~~
 
-Đây là **đoạn minh họa**, dùng trong một method. Hai giá trị giải quyết hai việc:
+This is an **illustrative snippet** for use inside a method. The two values solve two distinct problems:
 
-- `Instant.now()`: timestamp dựa trên **wall clock** để đặt sự kiện vào lịch thời gian và so với JFR/log/tracing.
-- `System.nanoTime()`: đồng hồ **đơn điệu tương đối** thích hợp đo elapsed time trong cùng JVM. Không diễn giải một `nanoTime` trần thành ngày giờ UTC.
+- `Instant.now()`: a **wall-clock** timestamp to place events on a calendar timeline and align with JFR/logs/tracing.
+- `System.nanoTime()`: a **monotonic relative clock** suited for measuring elapsed time within the same JVM. Never interpret a raw `nanoTime` value as a UTC date/time.
 
-JFR `RecordedEvent` cung cấp các phương thức `getStartTime()`, `getEndTime()` và `getDuration()`. Để đối chiếu các event, dùng các kiểu `Instant` / `Duration` này thay vì ghép chuỗi giờ địa phương từ output console.
+JFR `RecordedEvent` provides `getStartTime()`, `getEndTime()`, and `getDuration()`. To correlate events, use these `Instant` / `Duration` types rather than parsing local time strings from console output.
 
-Nếu hai nguồn ở **hai máy khác nhau**, đồng bộ đồng hồ hệ thống (ví dụ NTP) và chú ý sai lệch clock. Trường hợp clock chưa tin cậy thì chỉ có thể so sánh **khoảng thời gian rộng hơn**, không nên tuyên bố hai sự kiện trùng chính xác tới millisecond.
+If the two sources originate on **different machines**, synchronize system clocks (e.g., via NTP) and account for clock skew. If clock synchronization is unreliable, compare only **wider time windows** rather than claiming millisecond-exact alignment between two events.
 
-### 4.2. Time zone và cửa sổ
+### 4.2. Time zones and windows
 
-Ví dụ, metrics được lưu dưới UTC, còn công cụ hiển thị JFR ở múi giờ máy phân tích. So sánh trực tiếp chuỗi `"10:00"` từ hai nguồn có thể sai nhiều giờ. Hãy chuyển timestamp về **cùng một mốc UTC / Instant**, sau đó mới chọn cửa sổ.
+For example, metrics might be stored in UTC while the JFR viewer displays the analyst's local time zone. Comparing `"10:00"` strings directly across both tools can be off by hours. Convert timestamps to a **common UTC / `Instant` reference** before selecting windows.
 
-Quy trình khuyến nghị:
+Recommended steps:
 
-1. Xác định từ lúc nào đến lúc nào metrics báo bất thường.
-2. Chuẩn hóa mốc bắt đầu/kết thúc, đơn vị `ms` hoặc `ns`, múi giờ và độ lệch clock.
-3. Chỉ lấy JFR events từ **đúng JVM** và **đúng cửa sổ**.
-4. So sánh với metrics cùng instance hoặc cùng tập instance tương ứng.
-5. Ghi cả cửa sổ **trước**, **trong** và **sau** bất thường để có baseline.
+1. Identify from when to when metrics report an anomaly.
+2. Normalize start/end timestamps, `ms` or `ns` units, time zones, and clock skew.
+3. Extract JFR events only from the **exact JVM** and **exact window**.
+4. Compare against metrics for that same instance or matching instance group.
+5. Include windows **before**, **during**, and **after** the anomaly to establish a baseline.
 
-Một ứng dụng xử lý request lâu có thể bắt đầu ở cuối cửa sổ A và kết thúc trong cửa sổ B. Cần quy định metrics tính latency theo **start time hay completion time**, đồng thời xét cả `startTime/endTime` của event JFR. Nếu bỏ qua cách phân cửa sổ, số liệu có thể lệch dù cả hai nguồn đều đúng.
+A long-running request can start near the end of window A and finish in window B. Clarify whether metrics bucket latency by **start time or completion time**, and inspect both `startTime` and `endTime` on JFR events. Ignoring window bucketing can create discrepancies even when both sources are accurate.
 
-## 5. Không thể so sánh trực tiếp mọi số đếm và latency
+## 5. Not All Counts and Latencies Are Directly Comparable
 
-### 5.1. Request count khác JFR event count
+### 5.1. Request count differs from JFR event count
 
-Một request có thể sinh:
-- Không có custom event vì event bị tắt.
-- Một custom event bao toàn bộ xử lý.
-- Nhiều events (DB, cache, external call, phase xử lý) trong cùng request.
-- Các JVM events độc lập như GC, allocation sample, socket read.
+A single request may produce:
+- Zero custom events if the event is disabled.
+- One custom event spanning the entire request.
+- Multiple events (DB, cache, external calls, processing phases) within the same request.
+- Independent JVM events such as GC, allocation samples, or socket reads.
 
-Vì vậy **`requests = 10_000` không suy ra `JFR events = 10_000`**. Chỉ trong tình huống kiểm soát chặt như ví dụ phần 9 (một custom event trên mỗi lời gọi, không lọc, recording bắt trọn thời gian) mới có kỳ vọng số bản ghi tương đương.
+Thus **`requests = 10_000` does not imply `JFR events = 10_000`**. Only in tightly controlled cases like Section 9's example (one custom event per call, no filtering, recording covering the full duration) should counts match.
 
-### 5.2. Percentile và duration không giống nhau
+### 5.2. Percentiles and event durations are not the same
 
-**p95 latency** là giá trị ngưỡng mà khoảng 95% quan sát có thời gian không vượt quá nó, tùy thuật toán histogram/quantile của hệ thống metrics. Nó **không phải tổng** của các JFR duration.
+**p95 latency** is the threshold value below which roughly 95% of observations fall, depending on the metrics system's histogram/quantile algorithm. It is **not the sum** of JFR durations.
 
-Một tập số liệu giả, đơn vị `ms`:
+Take a synthetic dataset in `ms`:
 
 ~~~text
 10, 20, 30, 40, 100
 ~~~
 
-Nếu dùng phương pháp **nearest-rank** với 5 phần tử, vị trí p95 là `ceil(0.95 * 5) = 5`, nên p95 là **100 ms**, còn trung bình là **40 ms**. Các công cụ có thể chọn thuật toán quantile khác; vì thế phải thống nhất định nghĩa trước khi so sánh dashboard.
+Using the **nearest-rank** method with 5 items, the p95 rank is `ceil(0.95 * 5) = 5`, so p95 is **100 ms**, whereas the mean is **40 ms**. Tools can choose different quantile algorithms, so agree on definitions before comparing dashboards.
 
-JFR event có thể ghi `duration` của **một GC pause, monitor block, socket read hoặc custom request phase**. Những durations đó đo các đoạn cụ thể, có thể **chồng lấn** hoặc không bao trùm toàn bộ request. Không cộng tùy tiện chúng để “ra p95”.
+A JFR event may record the `duration` of **a GC pause, monitor block, socket read, or custom request phase**. Those durations measure specific segments, may **overlap**, or may not span the entire request. Do not sum them arbitrarily to "compute p95."
 
-### 5.3. Threshold và sampling
+### 5.3. Thresholds and sampling
 
-Nhiều JFR events được ghi có điều kiện:
-- **Threshold**: sự kiện thời lượng ngắn hơn ngưỡng có thể không được lưu.
-- **Sampling**: chỉ một số mẫu stack/allocation được ghi theo cấu hình, không phải tất cả hoạt động.
-- **Enabled settings**: một event có thể hoàn toàn không được bật.
-- **Giới hạn recording**: cửa sổ giữ dữ liệu, max age/size và điều kiện hệ thống có thể khiến dữ liệu cần tìm không còn trong tệp.
+Many JFR events are recorded conditionally:
+- **Threshold**: events shorter than the threshold may not be stored.
+- **Sampling**: only sampled stacks/allocations are recorded per configuration, not all occurrences.
+- **Enabled settings**: an event type may be completely disabled.
+- **Recording limits**: retention window, max age/size, and system conditions can evict needed data from the file.
 
-Vậy nên **không thấy event không có nghĩa hoạt động không hề xảy ra**. Trước khi rút kết luận, kiểm tra số mẫu, ngưỡng, việc ghi có bao trùm sự cố và loại JFR event đang xét.
+Therefore, **not seeing an event does not mean the activity never happened**. Before drawing conclusions, check sample counts, thresholds, whether the recording covered the incident, and the JFR event type involved.
 
-## 6. Một quy trình đối chiếu JFR với metrics ứng dụng
+## 6. A Workflow for Correlating JFR with Application Metrics
 
-### Bước 1 — Đặt câu hỏi cụ thể
+### Step 1 — Ask a specific question
 
-Thay vì “JFR có gì lạ?”, hãy bắt đầu:
+Instead of "Is anything weird in JFR?", start with:
 
-> “Trong 10 phút p95 của operation LOOKUP tăng, JVM nào bị ảnh hưởng, và thời gian xử lý tăng chủ yếu đi cùng GC, CPU, blocking hay I/O?”
+> "During the 10-minute window when p95 for operation LOOKUP rose, which JVM was affected, and did the increased processing time coincide mainly with GC, CPU, blocking, or I/O?"
 
-Việc này xác định **chỉ số mục tiêu**, cách chọn cửa sổ và những event đáng kiểm tra.
+This defines the **target metric**, window selection, and candidate events to inspect.
 
-### Bước 2 — Chốt bối cảnh
+### Step 2 — Lock down the context
 
-Ghi lại `service`, `instance`, PID/JVM, `deployment version`, giờ bắt đầu/kết thúc, môi trường và workload. Với hệ thống nhiều replica, dashboard tổng có thể che giấu một replica bất thường. Nếu chưa biết instance nào bị ảnh hưởng, phân tích metrics theo instance trước.
+Record `service`, `instance`, PID/JVM, `deployment version`, start/end timestamps, environment, and workload. In multi-replica deployments, an aggregated dashboard can mask a single unhealthy replica. If you do not yet know which instance is affected, break down metrics per instance first.
 
-### Bước 3 — Đối chiếu baseline với khoảng bất thường
+### Step 3 — Compare baseline vs. anomaly window
 
-Chọn một khoảng **baseline** có tải gần tương đương và một khoảng **incident**. So sánh:
-- RPS, tỷ lệ lỗi, p50/p95/p99.
-- Tỷ lệ operation, thay đổi payload, pool và queue.
-- JVM process CPU, heap usage, GC, allocation, thread.
-- Có deploy, cấu hình mới hoặc thay đổi traffic mix không?
+Choose a **baseline** window with roughly similar load and an **incident** window. Compare:
+- RPS, error rate, p50/p95/p99.
+- Operation mix, payload sizes, pool and queue metrics.
+- JVM process CPU, heap usage, GC, allocation, threads.
+- Any deployments, configuration changes, or traffic-mix shifts?
 
-Tránh so sánh 5 request ở baseline với 50.000 request lúc incident rồi kết luận p99 tăng chỉ vì JVM.
+Avoid comparing 5 baseline requests against 50,000 incident requests and blaming p99 solely on the JVM.
 
-### Bước 4 — Thu hoặc mở recording đúng instance
+### Step 4 — Capture or open a recording from the right instance
 
-Với JVM chạy sẵn, công cụ `jcmd` có các lệnh `JFR.start`, `JFR.check`, `JFR.dump` và `JFR.stop`. Ví dụ sau là **mẫu lệnh chẩn đoán**, trong đó PID `12345` chỉ để minh họa: hãy thay bằng PID JVM thực tế sau khi xem `jcmd -l`.
+For a running JVM, `jcmd` provides `JFR.start`, `JFR.check`, `JFR.dump`, and `JFR.stop`. The following is an **illustrative diagnostic command sequence**, where PID `12345` is merely an example: replace it with the actual JVM PID from `jcmd -l`.
 
 ~~~bash
 jcmd -l
@@ -184,34 +184,34 @@ jfr summary incident.jfr
 jfr print --events jdk.GarbageCollection,jdk.CPULoad incident.jfr
 ~~~
 
-Chờ recording có tệp hoàn tất trước khi chạy `jfr summary`. Nếu cần ghi tệp khi recording đang chạy, dùng `JFR.dump` với tên và đường dẫn phù hợp. `settings=profile` thường thu thêm thông tin để điều tra hơn mặc định; hãy đánh giá overhead, quyền, retention và chính sách vận hành trước khi bật trên production. Không nên bật mọi event/stacktrace ở tần suất tối đa vô hạn.
+Wait for the recording file to complete before running `jfr summary`. To export a file while a recording is still running, use `JFR.dump` with the appropriate name and path. `settings=profile` collects more diagnostic detail than default; assess overhead, permissions, retention, and operational policy before enabling it in production. Never enable all events/stack traces at maximum frequency indefinitely.
 
-**Lưu ý lệnh:** `jcmd` cần quyền attach thích hợp trên máy/JVM đích; `jfr` là công cụ làm việc với tệp `.jfr`. Lệnh `jfr print --events ...` chỉ hiện events tồn tại trong recording; nếu không có dòng kết quả, kiểm tra `jfr summary`, tên event và cấu hình trước khi kết luận.
+**Command notes:** `jcmd` requires appropriate attach permissions on the target host/JVM; `jfr` operates on `.jfr` files. `jfr print --events ...` prints only events present in the recording; if no rows appear, check `jfr summary`, event names, and settings before concluding.
 
-### Bước 5 — Chồng trục thời gian và kiểm tra giả thuyết
+### Step 5 — Overlay timelines and test hypotheses
 
-Đặt biểu đồ **latency p95, error rate, RPS** bên cạnh các event JFR đã lọc đúng instance/time window. Tìm:
-- Các **GC pauses** có xảy ra đúng lúc một số request dài bất thường?
-- Khi latency tăng, **process CPU** cao cùng với mẫu execution ở một nhóm method?
-- Có nhiều **monitor enter/blocking** hoặc `ThreadPark` ở các thread quan trọng?
-- Event **socket read/write** dài có cùng khoảng thời gian với lỗi timeout ngoài ứng dụng?
-- Custom event của operation cụ thể có bắt đầu trước, kết thúc sau các hiện tượng đó không?
+Place **p95 latency, error rate, and RPS** charts alongside JFR events filtered to the exact instance and time window. Check:
+- Did **GC pauses** occur right when certain requests became abnormally slow?
+- When latency spiked, was **process CPU** high alongside execution samples in a specific method group?
+- Were there many **monitor enter/blocking** or `ThreadPark` events on critical threads?
+- Did long **socket read/write** events coincide with external timeout errors?
+- Did custom events for the specific operation start before and end after those phenomena?
 
-Nếu phát hiện tương quan, tiếp tục xác minh bằng stack trace, span, log, profile, thí nghiệm tải hoặc thay đổi có kiểm soát; **không khẳng định nguyên nhân chỉ từ sự trùng thời điểm**.
+If a correlation appears, confirm it using stack traces, spans, logs, profiles, load tests, or controlled experiments; **never assert causality solely from temporal coincidence**.
 
-### Bước 6 — Kết luận kèm mức tin cậy
+### Step 6 — State conclusions with confidence levels
 
-Một kết luận kỹ thuật nên ghi:
-- **Dữ kiện quan sát được:** ví dụ “p95 tăng từ 120 ms lên 420 ms trên instance X”.
-- **Tín hiệu JVM phù hợp:** ví dụ “JFR có khoảng dừng GC trong cùng phút”.
-- **Khả năng giải thích khác:** thay đổi mix yêu cầu, DB, downstream, CPU contention.
-- **Kiểm chứng tiếp theo:** lọc request ở đúng thời điểm, xem timeline và kiểm tra khi GC được cải thiện.
+A solid technical conclusion should document:
+- **Observed facts:** e.g., "p95 increased from 120 ms to 420 ms on instance X."
+- **Aligned JVM signals:** e.g., "JFR shows GC pauses within the same minute."
+- **Alternative explanations:** request-mix shift, DB, downstream services, CPU contention.
+- **Next verification:** filter requests at the exact timestamp, inspect the timeline, and verify once GC is tuned.
 
-Không kết luận “GC gây mọi request chậm thêm 300 ms” khi mới có một event GC 150 ms hoặc một biểu đồ ghi theo phút.
+Do not conclude "GC added 300 ms to every request" from a single 150 ms GC event or a per-minute chart.
 
-## 7. Custom JFR event để nối dữ liệu ứng dụng với JVM
+## 7. Custom JFR Events to Bridge Application Data and the JVM
 
-Khi cần biết một thời điểm GC hoặc blocking có nằm trong **một operation cụ thể** hay không, ta có thể tự định nghĩa event:
+When you need to know whether a GC pause or blocking event fell inside a **specific operation**, you can define a custom event:
 
 ~~~java
 import jdk.jfr.Event;
@@ -225,70 +225,70 @@ class RequestWork extends Event {
 }
 ~~~
 
-Đây là **ví dụ định nghĩa type độc lập**, cần tổ chức thành class phù hợp khi tích hợp. JFR event có thể mang các field primitive và các kiểu reference được hỗ trợ như `String`. Không dùng tùy ý các object phức tạp, mảng hoặc collection làm field event và kỳ vọng chúng tự được serialize vào JFR.
+This is a **standalone type definition example** that should be placed in an appropriate class when integrated. JFR events can carry primitive fields and supported reference types such as `String`. Do not arbitrarily declare complex objects, arrays, or collections as event fields expecting JFR to serialize them automatically.
 
-Một đường instrument thông thường:
+A typical instrumentation path:
 
 ~~~java
 RequestWork event = new RequestWork();
 event.operation = "LOOKUP";
-event.correlationKey = "lab-01"; // ID giả trong bài thực hành.
+event.correlationKey = "lab-01"; // Synthetic ID in the lab exercise.
 event.begin();
 try {
-    // Xử lý operation.
+    // Handle operation.
 } finally {
     event.outcome = "OK";
     event.commit();
 }
 ~~~
 
-Đây là **đoạn minh họa**, và cần định nghĩa đúng outcome thực tế trong `catch`/`finally` của ứng dụng. `begin()` đánh dấu lúc bắt đầu, `commit()` kết thúc duration (nếu chưa gọi `end()`) và yêu cầu ghi event theo settings. Có thể sử dụng `end()` tường minh nếu muốn đóng khoảng đo trước khi làm một việc khác.
+This is an **illustrative snippet**, and real outcomes must be set appropriately in your application's `catch`/`finally` blocks. `begin()` marks the start time, and `commit()` ends the duration (if `end()` was not called yet) and submits the event per settings. You can call `end()` explicitly if you want to close the measurement interval before doing other work.
 
-Trong code production có nhiều request, hãy:
-- Đặt tên event và field ổn định, không gắn PII, token hoặc payload nhạy cảm.
-- Chỉ thêm field thật sự giúp phân tích: operation, outcome, loại nghiệp vụ, khóa tương quan có kiểm soát.
-- Cân nhắc `Event.isEnabled()` và `Event.shouldCommit()` trước khi tính các field đắt đỏ.
-- Thiết lập **threshold, stacktrace và sampling strategy** phù hợp mục tiêu; có thể bỏ sự kiện ngắn một cách có chủ đích.
-- Không biến JFR thành hệ thống metrics/tracing chính: nó là nguồn chẩn đoán bổ trợ, có chi phí và vòng đời recording riêng.
+In high-throughput production code:
+- Use stable event and field names without embedding PII, tokens, or sensitive payloads.
+- Add only fields that genuinely aid analysis: operation, outcome, business category, controlled correlation key.
+- Consider `Event.isEnabled()` and `Event.shouldCommit()` before computing expensive fields.
+- Set **thresholds, stack traces, and sampling strategies** aligned with your goal; intentionally skip short events if appropriate.
+- Do not turn JFR into your primary metrics/tracing system: it is a complementary diagnostic source with its own cost and recording lifecycle.
 
-## 8. Sơ đồ quy trình đối chiếu một request
+## 8. Diagram of Correlating a Single Request
 
 ~~~text
 APPLICATION                               JVM / JFR
 -----------                               ---------
-Nhận request ID: lab-02
-  | Ghi timestamp + operation
-  | Khởi tạo JFR custom event  -------->  event.begin()
-  | Xử lý; chờ CPU / GC / I/O  -------->  JFR ghi các events JVM nếu được bật
-  | Ghi outcome=ERROR, timer  -------->  event.commit()
-  | Tăng metrics requests/errors
+Receive request ID: lab-02
+  | Record timestamp + operation
+  | Start JFR custom event     -------->  event.begin()
+  | Process; wait CPU/GC/I/O   -------->  JFR records JVM events if enabled
+  | Record outcome=ERROR, timer --------> event.commit()
+  | Increment requests/errors metrics
   v
-Metrics aggregate theo operation/time
+Metrics aggregated by operation/time
   |
   +-- log/trace (ID, operation, outcome, duration)
   |
   +-- custom JFR event (ID, operation, outcome, startTime, duration)
                    |
                    v
-        Ghép đúng JVM + khoảng thời gian + ID
+        Match exact JVM + time window + ID
                    |
                    v
-         So sánh; kiểm tra giả thuyết
+         Compare; test hypotheses
 ~~~
 
-**Một chú ý quan trọng:** Dù custom JFR event có cùng ID với log/trace, nó không tự khẳng định request đã trải qua một GC pause cụ thể. Để phân tích quan hệ thời gian, cần xem **khoảng bắt đầu/kết thúc của request** và **khoảng event JVM** có giao nhau không, từ đúng JVM và đúng thread khi thông tin có sẵn. Trùng khoảng thời gian toàn JVM chỉ là một dấu hiệu, không phải quan hệ nhân quả.
+**Important caveat:** Even when a custom JFR event shares the same ID as a log/trace, it does not automatically prove the request experienced a particular GC pause. To analyze temporal relationships, verify whether the **request's start/end interval** and the **JVM event interval** actually overlap, on the exact JVM and exact thread when available. Overlapping within a JVM-wide window is only a signal, not proof of causation.
 
-## 9. Chương trình Java 17+ hoàn chỉnh: ghép custom JFR event với metrics giả lập
+## 9. Complete Java 17+ Program: Joining Custom JFR Events with Simulated Metrics
 
-Ví dụ này dùng một `List<AppMetric>` trong bộ nhớ để mô phỏng số liệu ứng dụng. Nó **không phải backend metrics production** (không xuất Prometheus, OpenTelemetry hay logs thực), nhưng cho phép kiểm chứng việc ghép hai phía bằng dữ liệu đơn giản. Chương trình:
+This example uses an in-memory `List<AppMetric>` to simulate application metrics. It is **not a production metrics backend** (no Prometheus, OpenTelemetry, or real log files), yet it verifies joining both sides using simple data. The program:
 
-1. Khởi động một `Recording` chỉ bật custom event `edu.demo.RequestWork`, threshold bằng `Duration.ZERO`.
-2. Chạy ba thao tác giả lập với `Thread.sleep` để có duration; hai thao tác `LOOKUP` và một `UPDATE`.
-3. Ghi mỗi thao tác thành một **AppMetric** có correlation key, operation, outcome, timestamp và duration đo bằng `System.nanoTime()`.
-4. Ghi **một JFR custom event** cho mỗi thao tác, tạo tệp `correlation-demo.jfr`.
-5. Đọc lại tệp bằng `RecordingFile.readAllEvents` để đối chiếu cùng key, operation/outcome, khoảng thời gian và số event.
+1. Starts a `Recording` enabling only custom event `edu.demo.RequestWork` with `Duration.ZERO` threshold.
+2. Runs three simulated operations using `Thread.sleep` for duration: two `LOOKUP` operations and one `UPDATE`.
+3. Records each operation as an **AppMetric** with correlation key, operation, outcome, timestamp, and duration measured via `System.nanoTime()`.
+4. Records **one custom JFR event** per operation, writing `correlation-demo.jfr`.
+5. Reads the file back using `RecordingFile.readAllEvents` to verify matching keys, operation/outcome, timestamps, and event counts.
 
-**Tên tệp: `JfrMetricsCorrelationDemo.java`**
+**Filename: `JfrMetricsCorrelationDemo.java`**
 
 ~~~java
 import jdk.jfr.Category;
@@ -403,9 +403,9 @@ public class JfrMetricsCorrelationDemo {
 }
 ~~~
 
-### 9.1. Chạy thử
+### 9.1. Running the test
 
-Cần **JDK 17 trở lên** có module `jdk.jfr` và các công cụ đi cùng JDK. Thực hiện trong thư mục chứa tệp mã nguồn:
+Requires **JDK 17 or later** with the `jdk.jfr` module and bundled JDK tools. Run inside the directory containing the source file:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 JfrMetricsCorrelationDemo.java
@@ -414,7 +414,7 @@ jfr summary correlation-demo.jfr
 jfr print --events edu.demo.RequestWork correlation-demo.jfr
 ~~~
 
-**10 dòng stdout của chương trình đã được kiểm chứng khi chạy trên JDK hỗ trợ JFR:**
+**Verified 10-line stdout of the program on a JDK supporting JFR:**
 
 ~~~text
 App requests: 3
@@ -429,46 +429,46 @@ JFR durations nonnegative: true
 Recording created: true
 ~~~
 
-Sau đó `jfr summary` sẽ liệt kê thống kê event trong recording, trong lần kiểm chứng có một dòng `edu.demo.RequestWork` với **Count = 3**. Lệnh `jfr print --events edu.demo.RequestWork` lọc các event có tên này và cho thấy các field `operation`, `correlationKey`, `outcome` tương ứng ba lần xử lý.
+Next, `jfr summary` lists event statistics in the recording; in the verified run, there is a line for `edu.demo.RequestWork` with **Count = 3**. `jfr print --events edu.demo.RequestWork` filters events of that name and displays the `operation`, `correlationKey`, and `outcome` fields corresponding to the three runs.
 
-**Cần phân biệt:** Số lượng những **JFR event types khác** trong recording và các giá trị `startTime`, `duration` có thể thay đổi theo JVM và lần chạy; chỉ có stdout kiểm tra invariant ở trên được thiết kế ổn định. Không dùng ví dụ này để suy ra số lượng event JVM tổng quát hoặc thời lượng chính xác trên máy khác.
+**Distinguish clearly:** Counts of **other JFR event types** in the recording and exact `startTime`/`duration` values vary by JVM and run; only the invariant-checking stdout above is designed to be deterministic. Do not use this example to extrapolate general JVM event counts or exact timings on another machine.
 
-### 9.2. Vì sao ba event ghép được ba metrics?
+### 9.2. Why did three events join with three metrics?
 
-Trong ví dụ, mỗi lần `runRequest(...)`:
-- Nhận một key giả duy nhất trong tập `lab-01`, `lab-02`, `lab-03`.
-- Gán key và operation vào `RequestWork`.
-- `event.begin()` trước thao tác; `event.commit()` trong `finally`.
-- Trả về một bản ghi `AppMetric` cho cùng key và outcome.
-- Cấu hình recording bật event class và threshold bằng zero, đảm bảo các sự kiện này **đủ điều kiện được ghi**, không bị loại chỉ vì thời lượng thấp hơn một ngưỡng dương.
+In the example, each `runRequest(...)` call:
+- Receives a unique synthetic key from `lab-01`, `lab-02`, `lab-03`.
+- Assigns the key and operation to `RequestWork`.
+- Calls `event.begin()` before the operation and `event.commit()` in `finally`.
+- Returns an `AppMetric` record with the same key and outcome.
+- Runs under a recording enabling that event class with threshold zero, ensuring those events **qualify to be recorded** rather than being dropped by a positive threshold.
 
-Sau recording, `byKey.get(event.getString("correlationKey"))` tìm metric tương ứng. Hai field `operation` và `outcome` được đối chiếu để tránh “cùng ID nhưng khác nghiệp vụ”. Cửa sổ ±5 giây trong ví dụ chỉ là **ngưỡng kiểm tra rộng cho bài thực hành**, không phải cam kết độ chính xác đo thời gian hoặc ngưỡng được khuyến nghị cho hệ thống production.
+After recording, `byKey.get(event.getString("correlationKey"))` looks up the matching metric. Both `operation` and `outcome` are cross-checked to guard against "same ID, different business work." The ±5-second tolerance in the example is a **wide check window for the lab exercise**, not a timing precision promise or a recommended production tolerance.
 
-### 9.3. Không so sánh cứng duration của hai phía
+### 9.3. Do not strictly equate durations across both sides
 
-Ứng dụng đo `elapsedNanos` từ thời điểm ngay **trước khi tạo event**, trong khi `RequestWork` bắt đầu lúc gọi `event.begin()` và kết thúc ở `event.commit()`. Hai cặp mốc đo không hoàn toàn trùng nhau, và việc ghi event cũng có overhead. Vì vậy ví dụ chỉ kiểm tra duration **dương / không âm**, không khẳng định chúng phải bằng nhau tới nanosecond.
+The application measures `elapsedNanos` starting right **before creating the event**, whereas `RequestWork` begins at `event.begin()` and ends at `event.commit()`. The two pairs of measurement boundaries do not coincide identically, and emitting an event also incurs overhead. Therefore the example only checks that durations are **positive / non-negative**, without asserting nanosecond equality.
 
-Khi muốn phân tích latency production:
-- Xác định chính xác các điểm bắt đầu/kết thúc của **request SLA** và **JFR custom event**.
-- Nếu đo toàn bộ request ở cả hai nơi, dùng cùng ranh giới logic nhất quán.
-- So sánh phân bố/độ lệch trong cửa sổ có đủ mẫu, không đối chiếu một số `nanoseconds` lẻ.
-- Khi đo mỗi **phase**, đừng kỳ vọng tổng phase durations bằng 100% wall-clock latency nếu có thời gian chồng lấn, queue hoặc overhead chưa instrument.
+When analyzing production latency:
+- Precisely define the start/end points of **request SLAs** and **custom JFR events**.
+- If measuring the entire request in both places, use consistent logical boundaries.
+- Compare distributions/deltas over windows with enough samples rather than comparing isolated `nanoseconds`.
+- When measuring individual **phases**, do not expect the sum of phase durations to equal 100% of wall-clock latency if there is overlap, queuing, or uninstrumented overhead.
 
-### 9.4. Vì sao không đưa toàn bộ danh sách request vào metric labels?
+### 9.4. Why not put the entire request list into metric labels?
 
-Ứng dụng dùng `List<AppMetric>` để tiện thử nghiệm trên **ba phần tử**, nhưng hệ thống thực thường lưu **số đếm và histogram** cho từng operation/status/window. Correlation key dạng requestId nên đi vào **log/trace hoặc custom event đã giới hạn dữ liệu**, không phải nhãn metrics có cardinality rất cao.
+The app uses `List<AppMetric>` for convenience over **three items**, whereas real systems store **counts and histograms** per operation/status/window. High-cardinality correlation keys like `requestId` belong in **logs/traces or bounded custom events**, not metric labels.
 
-Với production, không giữ một danh sách request vô hạn trong heap chỉ để tính count/p95. Dùng hệ thống metrics/tracing thích hợp và chính sách thời gian lưu, sampling và bảo vệ dữ liệu.
+In production, never retain an unbounded list of requests in heap just to calculate counts or p95. Use proper metrics/tracing systems with retention, sampling, and data protection policies.
 
-### 9.5. Ghi chú về ví dụ `fail`
+### 9.5. Note on the `fail` example
 
-Trong demo, `fail == true` được dùng để **gán outcome = ERROR** và mô phỏng một yêu cầu được coi là lỗi; nó **không ném exception thực**. Vì thế `App errors: 1` là kết quả theo **nhãn outcome trong dữ liệu thử nghiệm**, không phải số exception JVM.
+In the demo, `fail == true` is used to **set `outcome = ERROR`** and simulate a request treated as failed; it **does not throw an actual exception**. Hence `App errors: 1` reflects the **outcome label in test data**, not a JVM exception count.
 
-Trong ứng dụng thật, outcome cần phản ánh hợp đồng nghiệp vụ của service (HTTP status, timeout, validation error, exception...) và nên được ghi nhất quán trên cả metrics, log/trace và custom JFR event.
+In real applications, outcomes should reflect the service's business contract (HTTP status, timeout, validation error, exception, etc.) and be recorded consistently across metrics, logs/traces, and custom JFR events.
 
-## 10. Nếu tệp JFR lớn: đọc theo luồng
+## 10. For Large JFR Files: Read Sequentially
 
-`RecordingFile.readAllEvents(path)` rất tiện cho ví dụ nhỏ vì nó nạp danh sách các event vào bộ nhớ. Với recording lớn, Oracle ghi rõ API đó **không dành cho các tệp lớn**. Dùng `RecordingFile` theo hướng duyệt từng event:
+`RecordingFile.readAllEvents(path)` is convenient for small examples because it loads a list of events into memory. For large recordings, Oracle explicitly notes that this API **is not intended for large files**. Use `RecordingFile` sequentially event by event:
 
 ~~~java
 import jdk.jfr.consumer.RecordedEvent;
@@ -491,109 +491,109 @@ public final class JfrStreamExample {
 }
 ~~~
 
-Đây là một **chương trình độc lập thứ hai**, lưu vào `JfrStreamExample.java` và chạy sau khi ví dụ chính tạo `correlation-demo.jfr`. Nó in ba dòng operation theo thứ tự event được đọc trong lần demo tương ứng, nhưng với các recording tổng quát khác thứ tự/số lượng tùy thời gian thu. Không cần nạp mọi event vào RAM để kiểm tra một loại event hoặc duy trì bộ đếm theo time window.
+This is a **second standalone program**; save it as `JfrStreamExample.java` and run it after the main demo generates `correlation-demo.jfr`. It prints three operation lines in the order events were read for that demo, though in general recordings, order and counts depend on capture timing. You do not need to load every event into RAM just to filter one event type or maintain counters per time window.
 
-Đọc JFR từ **nguồn tin cậy** và tuân thủ quyền truy cập: tệp có thể chứa tên method, stack trace, path, host, thread và metadata nhạy cảm, tùy cấu hình.
+Read JFR files only from **trusted sources** and respect access permissions: files can contain method names, stack traces, paths, hosts, threads, and sensitive metadata depending on configuration.
 
-## 11. Ví dụ phân tích tình huống thực tế: p95 tăng
+## 11. Practical Case Study: p95 Latency Increases
 
-Giả sử hệ thống có dữ liệu **minh họa**, không phải số đo của một hệ thống thực:
+Suppose a system shows **illustrative** data (not measurements from a real system):
 
-| Metric trên cùng một instance | Baseline 10 phút | Khoảng bất thường 10 phút |
+| Metric on the same instance | 10-minute baseline | 10-minute anomaly window |
 | --- | ---: | ---: |
 | RPS | 70 | 72 |
-| Error rate | 0,2% | 2,0% |
+| Error rate | 0.2% | 2.0% |
 | p50 latency | 35 ms | 40 ms |
 | p95 latency | 120 ms | 420 ms |
 | p99 latency | 200 ms | 800 ms |
 
-Quan sát JFR cùng JVM trong khoảng bất thường cho thấy một số GC pauses và nhiều thread chờ I/O lâu hơn baseline.
+JFR observations on the same JVM during the anomaly window show several GC pauses and more threads waiting longer on I/O than during baseline.
 
-**Cách suy luận đúng:**
+**Correct reasoning:**
 
-1. **p50 gần ổn định, p95/p99 tăng mạnh**: vấn đề tập trung ở đuôi phân bố, không nhất thiết mọi request đều chậm.
-2. **RPS gần tương đương**: giảm khả năng nguyên nhân chỉ do số lượng request tăng, nhưng workload mix hoặc kích thước payload vẫn có thể đổi.
-3. **Error rate tăng**: có thể liên quan timeout hoặc downstream; cần xem mã lỗi và operation.
-4. **GC pauses trùng thời gian**: một giả thuyết đáng kiểm tra, nhưng phải so độ dài các pauses, thread liên quan và số request bị ảnh hưởng.
-5. **Socket events kéo dài**: giả thuyết khác là dependency I/O chậm; cần xem trace, log và metric downstream.
+1. **p50 mostly flat, p95/p99 sharply up:** the issue is concentrated in the distribution tail, not necessarily slowing every request.
+2. **RPS nearly unchanged:** reduces the likelihood that raw request volume alone caused it, though workload mix or payload sizes could still have changed.
+3. **Error rate up:** could relate to timeouts or downstream issues; check error codes and operations.
+4. **Coinciding GC pauses:** a valid hypothesis to test, but compare pause durations, involved threads, and number of affected requests.
+5. **Prolonged socket events:** an alternative hypothesis is slow I/O dependencies; check downstream traces, logs, and metrics.
 
-**Không kết luận:** “p95 tăng thêm 300 ms do GC” chỉ vì có một GC pause 150 ms trong cùng phút. Thời lượng GC, tần suất, mức chồng lấn với request và độ trễ ngoài JVM phải được đối chiếu định lượng.
+**Do not conclude:** "p95 increased by 300 ms because of GC" merely because a 150 ms GC pause occurred in the same minute. GC duration, frequency, overlap with requests, and latency outside the JVM must be quantified and compared.
 
-**Bằng chứng tốt hơn:** Chọn một số request chậm được xác định từ trace/log, xem custom JFR event/operation cùng thời điểm, so sánh với các sự kiện GC/blocked/socket xảy ra trong đúng khoảng duration của request, rồi lặp lại trên nhiều request, nhiều cửa sổ. Với hệ thống nhiều instance, chỉ phân tích JFR của instance thực sự xử lý request đó.
+**Stronger evidence:** Pick several slow requests identified via traces/logs, inspect concurrent custom JFR events/operations, compare against GC/blocked/socket events occurring inside those exact request intervals, and repeat across multiple requests and windows. In multi-instance systems, analyze only the JFR recording from the instance that actually handled those requests.
 
-## 12. Bẫy thường gặp khi đối chiếu
+## 12. Common Correlation Pitfalls
 
-| Bẫy | Vì sao sai? | Cách làm tốt hơn |
+| Pitfall | Why is it wrong? | Better practice |
 | --- | --- | --- |
-| So `request count` trực tiếp với `jdk.ExecutionSample` count | ExecutionSample là mẫu stack, không phải một event/request | Dùng request metrics cho throughput; sampling cho hotspot CPU |
-| Không thấy `SocketRead` nên kết luận không có I/O | Event có thể bị tắt/lọc/ngưỡng, hoặc I/O xảy ra theo con đường khác | Kiểm tra JFR settings, threshold và trace/log |
-| So p95 toàn service với JFR của một JVM | Hai nguồn không cùng tập instance | Phân nhóm metrics theo instance hoặc thu JFR tương ứng |
-| Ghép theo giờ local từ hai máy khác múi giờ | Dễ lệch thời gian | Chuẩn hóa timestamp sang UTC/Instant |
-| Trộn RPS theo phút với duration từng request mà không hiểu denominator | Một bên là aggregate, bên kia là observation | Chọn cửa sổ, population và đơn vị thống nhất |
-| Lấy `ThreadPark` nhiều làm bằng chứng lỗi | Thread park có thể là hoạt động điều phối bình thường | Xem stack, thread role, thời lượng và ảnh hưởng SLA |
-| Cộng mọi GC/socket/monitor duration thành request latency | Các khoảng có thể chồng lấn và không cùng request | Dựng timeline request/phase, xác định phần giao nhau |
-| Đưa requestId vào labels metric | Cardinality bùng nổ | Đưa key vào trace/log hoặc custom event được kiểm soát |
-| So sánh `nanoTime()` giữa hai JVM | Giá trị nanoTime không phải epoch timestamp chung | Dùng wall-clock đã đồng bộ để căn timeline |
-| Tưởng custom event tự được ghi bất kể threshold | JFR có enabled/threshold/sampling/retention settings | Đọc cấu hình và kiểm tra có event trong `jfr summary` |
-| Dùng `readAllEvents` cho file rất lớn | Nạp toàn bộ event vào RAM | Dùng `RecordingFile` duyệt từng event |
-| Chứa email, token, payload trong event JFR | Có nguy cơ lộ dữ liệu qua recording | Chỉ ghi trường tối thiểu, không chứa dữ liệu nhạy cảm |
-| Một biểu đồ cùng tăng là đủ xác nhận nguyên nhân | Tương quan không chứng minh nhân quả | Tìm stack/trace, can thiệp kiểm chứng, so baseline |
-| Mở recording dày đặc vô hạn trên production | Có thể tạo overhead và dữ liệu lớn | Giới hạn duration, size, threshold, quyền và retention |
+| Comparing `request count` directly to `jdk.ExecutionSample` count | ExecutionSample is a stack sample, not one event per request | Use request metrics for throughput; sampling for CPU hotspots |
+| Seeing no `SocketRead` and concluding no I/O occurred | Event may be disabled/filtered/thresholded, or I/O took another path | Check JFR settings, thresholds, and traces/logs |
+| Comparing service-wide p95 to one JVM's JFR recording | Both sources do not cover the same instance set | Slice metrics per instance or collect corresponding JFR recordings |
+| Matching local time strings from two machines in different time zones | Easy to misalign by hours | Normalize timestamps to UTC/`Instant` |
+| Mixing per-minute RPS with single-request durations without understanding denominators | One is an aggregate, the other an individual observation | Align window, population, and units |
+| Taking many `ThreadPark` events as proof of a bug | Thread parking can be normal scheduler coordination | Check stacks, thread roles, durations, and SLA impact |
+| Summing all GC/socket/monitor durations into request latency | Intervals can overlap or belong to other requests | Build per-request/phase timelines and find intersections |
+| Putting `requestId` in metric labels | Cardinality explosion | Put keys in traces/logs or bounded custom events |
+| Comparing `nanoTime()` across two JVMs | `nanoTime` values are not a shared epoch timestamp | Use synchronized wall-clock time to align timelines |
+| Assuming custom events are always recorded regardless of threshold | JFR applies enabled/threshold/sampling/retention settings | Inspect config and verify presence in `jfr summary` |
+| Using `readAllEvents` on huge files | Loads all events into RAM | Iterate sequentially with `RecordingFile` |
+| Putting emails, tokens, or payloads into JFR events | Risks leaking sensitive data via recordings | Record minimal fields without sensitive content |
+| Assuming two rising charts confirm causation | Correlation does not prove causality | Inspect stacks/traces, run controlled tests, compare baseline |
+| Running dense recordings indefinitely in production | Can create heavy overhead and large files | Bound duration, size, thresholds, permissions, and retention |
 
-## 13. Thiết kế dashboard đối chiếu tối thiểu
+## 13. Designing a Minimal Correlation Dashboard
 
-Một dashboard chẩn đoán hiệu quả có thể chia thành ba tầng:
+An effective diagnostic dashboard can be organized into three layers:
 
-**Tầng ứng dụng (SLO):**
-- RPS, error count/rate, p50/p95/p99 latency theo service/operation.
-- Queue depth, active requests, retries hoặc dependency latency khi có.
-- Chỉ số gắn đúng instance hoặc có khả năng lọc theo instance/deployment.
+**Application layer (SLO):**
+- RPS, error count/rate, p50/p95/p99 latency by service/operation.
+- Queue depth, active requests, retries, or dependency latency where available.
+- Metrics tagged by exact instance or filterable by instance/deployment.
 
-**Tầng JVM/JFR:**
+**JVM/JFR layer:**
 - Process CPU, heap/GC activity, allocation signals.
-- Thread blocking, park/wait, socket operations, execution sample nếu có.
-- Một timeline JFR có thể truy ngược tới stack trace và event detail.
+- Thread blocking, park/wait, socket operations, execution samples if available.
+- A JFR timeline traceable back to stack traces and event details.
 
-**Tầng tương quan:**
-- Cùng cửa sổ UTC, cùng instance và deployment.
-- Đánh dấu mốc deploy, tăng traffic, sự cố dependency.
-- Custom event hoặc trace/log để nối request chậm đến operation JVM khi cần.
+**Correlation layer:**
+- Identical UTC window, instance, and deployment.
+- Markers for deployments, traffic surges, and dependency incidents.
+- Custom events or traces/logs to connect slow requests to JVM operations when needed.
 
-Lưu ý rằng JFR không tự cung cấp một **time-series dashboard metrics** giống hệ thống giám sát. Có thể mở recording trong **JDK Mission Control (JMC)** hoặc xử lý bằng `jfr`/API, rồi so sánh với hệ thống metrics. Quy trình xuất/nhập, quyền truy cập và phiên bản công cụ phải được dự án quản lý riêng.
+Note that JFR does not itself provide a **time-series metrics dashboard** like a monitoring system. You can open recordings in **JDK Mission Control (JMC)** or process them with `jfr`/APIs, then compare against your metrics system. Export/import workflows, permissions, and tool versions must be managed separately by your project.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Chọn đúng phép đối chiếu
+### Exercise 1 — Choosing the right comparison
 
-Metrics báo `LOOKUP p95 = 350 ms` trong một phút, còn `jfr summary` báo `jdk.ExecutionSample` có 200 events. Có thể kết luận `200` trong số request LOOKUP chậm không?
+Metrics report `LOOKUP p95 = 350 ms` over one minute, while `jfr summary` reports `jdk.ExecutionSample` has 200 events. Can we conclude `200` of the LOOKUP requests were slow?
 
-**Đáp án:** Không. `jdk.ExecutionSample` là **mẫu thực thi**, không phải event đếm request. Cần biết số yêu cầu, phân bố latency và các trace/custom event thực sự tương ứng với LOOKUP.
+**Answer:** No. `jdk.ExecutionSample` is an **execution sample**, not a request-counting event. You need request counts, latency distributions, and traces/custom events actually tied to LOOKUP.
 
-### Bài 2 — Tìm nguyên nhân mismatch số event
+### Exercise 2 — Finding reasons for event count mismatch
 
-Ứng dụng log 10.000 request trong 10 phút, recording chỉ có 200 custom events. Liệt kê ít nhất bốn cách giải thích.
+The app logs 10,000 requests in 10 minutes, while the recording only has 200 custom events. List at least four explanations.
 
-**Đáp án gợi ý:**
-1. JFR chỉ ghi trong **một phần** của 10 phút.
-2. Recording lấy từ **một replica**, metrics cộng nhiều replica.
-3. Custom event bị **threshold** lọc hoặc không được bật ở một phần khoảng thời gian.
-4. Chỉ instrument một nhóm operation hoặc một số request được **sample**.
-5. Bản ghi bị giới hạn bởi retention/max age/size hoặc có sai lệch thời gian giữa hai nguồn.
+**Suggested answer:**
+1. JFR recorded for only **part** of the 10 minutes.
+2. The recording came from **one replica**, whereas metrics aggregated multiple replicas.
+3. Custom events were filtered by a **threshold** or disabled during part of the window.
+4. Only a subset of operations were instrumented, or requests were **sampled**.
+5. The recording was trimmed by retention/`maxAge`/`maxSize`, or clock skew existed between the two sources.
 
-Không tự gọi đó là “mất 9.800 request” khi chưa kiểm tra cách thu thập.
+Do not call it "9,800 lost requests" without checking how collection was configured.
 
-### Bài 3 — Nối ID và so sánh operation
+### Exercise 3 — Joining IDs and comparing operations
 
-Giả sử:
+Suppose:
 - App metric/log: `lab-02, LOOKUP, ERROR, 25 ms`.
 - Custom JFR event: `lab-02, LOOKUP, ERROR, duration≈24 ms`.
-- Một GC event xảy ra trong cùng cửa sổ 1 phút.
+- A GC event occurred in the same 1-minute window.
 
-**Hỏi:** Khẳng định chắc chắn nào hợp lý?
+**Question:** What firm conclusion is justified?
 
-**Đáp án:** Hai bản ghi custom và app có cùng key, operation, outcome và duration gần nhau nên **có thể tương ứng cùng thao tác**, nếu key là duy nhất trong phạm vi thu. Chưa thể khẳng định GC là nguyên nhân; phải kiểm tra **start/end time**, chính JVM, phần giao thời gian và các bằng chứng khác.
+**Answer:** Both the custom JFR record and app record share the same key, operation, outcome, and closely matching duration, so **they likely correspond to the same operation**, provided the key is unique within the collection scope. You cannot yet conclude GC was the cause; inspect **start/end times**, the exact JVM, temporal overlap, and additional evidence.
 
-### Bài 4 — Phân biệt timestamp và duration
+### Exercise 4 — Distinguishing timestamp and duration
 
 ~~~java
 Instant now = Instant.now();
@@ -602,49 +602,49 @@ long before = System.nanoTime();
 long elapsed = System.nanoTime() - before;
 ~~~
 
-**Hỏi:** Dùng `now` hay `before` để đặt sự kiện lên trục UTC của dashboard?
+**Question:** Should you use `now` or `before` to place the event on a dashboard's UTC timeline?
 
-**Đáp án:** `now` là mốc wall clock có thể chuyển sang UTC. `before` chỉ là số đếm đơn điệu tương đối của JVM, thích hợp tính duration trong cùng tiến trình chứ không phải mốc ngày giờ chung giữa máy.
+**Answer:** `now` is a wall-clock timestamp convertible to UTC. `before` is only a relative monotonic counter within the JVM, suitable for computing duration inside the same process rather than a shared cross-machine clock.
 
-### Bài 5 — Thay đổi demo để thử mismatch
+### Exercise 5 — Modifying the demo to test a mismatch
 
-Trong chương trình `JfrMetricsCorrelationDemo`, hãy đổi field `event.outcome` thành `"UNKNOWN"` cho riêng `lab-02`, nhưng giữ AppMetric là `ERROR`. Dự đoán output nào đổi.
+In `JfrMetricsCorrelationDemo`, change `event.outcome` to `"UNKNOWN"` for `lab-02` only, while keeping `AppMetric` as `ERROR`. Predict which output changes.
 
-**Đáp án:** `Operation/outcome agree: false`. `Joined by correlation key` vẫn là `3` nếu khóa không đổi, cho thấy **ghép được cùng key không đồng nghĩa dữ liệu hai phía hoàn toàn nhất quán**.
+**Answer:** `Operation/outcome agree: false`. `Joined by correlation key` remains `3` because the key did not change, demonstrating that **joining on the same key does not guarantee data across both sides is fully consistent**.
 
-### Bài 6 — Tại sao p95 không bằng “GC pause dài nhất”?
+### Exercise 6 — Why doesn't p95 equal "longest GC pause"?
 
-Giả sử p95 request latency là 420 ms, GC pause dài nhất được ghi là 150 ms. Có được suy ra GC chiếm 150/420 của p95 không?
+Suppose p95 request latency is 420 ms and the longest recorded GC pause is 150 ms. Can you conclude GC accounts for 150/420 of p95?
 
-**Đáp án:** Không. p95 là **thống kê phân bố nhiều request**, còn GC pause dài nhất là **một sự kiện JVM**. Chúng không cùng đối tượng đo hoặc mẫu số. Phải đối chiếu các khoảng request cụ thể với các GC pauses và phân bố bị ảnh hưởng trước khi ước lượng đóng góp.
+**Answer:** No. p95 is a **distribution statistic across many requests**, whereas the longest GC pause is a **single JVM event**. They do not share the same measurement unit or population. You must align individual request intervals with GC pauses and affected distributions before estimating contribution.
 
-## 15. Checklist trước khi kết luận một sự cố
+## 15. Checklist Before Concluding an Incident
 
-- [ ] Xác định **số đo đích** (p95, errors, throughput...) và định nghĩa chính xác.
-- [ ] Cùng **service, instance/JVM, deployment, operation** khi so sánh.
-- [ ] Timestamp đã thống nhất múi giờ, có đánh giá clock skew, cửa sổ baseline/incident rõ ràng.
-- [ ] Phân biệt **wall-clock timestamp** với elapsed time đo bằng `System.nanoTime()`.
-- [ ] Đã xem **JFR event type, cấu hình, threshold, sampling và retention**.
-- [ ] Không dùng `ExecutionSample` / `ObjectAllocationSample` count thay request count.
-- [ ] Không dùng percentile tổng hợp để thay duration của một event riêng lẻ.
-- [ ] Có trace/log/custom event nếu muốn gắn dấu hiệu JVM tới một request.
-- [ ] Đã kiểm tra dữ kiện chống lại giả thuyết, không chỉ những dữ kiện ủng hộ.
-- [ ] Recording được thu theo chính sách quyền truy cập, dữ liệu nhạy cảm, dung lượng và overhead.
+- [ ] Identify the **target metric** (p95, errors, throughput, etc.) and its exact definition.
+- [ ] Compare the same **service, instance/JVM, deployment, and operation**.
+- [ ] Align timestamps in the same time zone, assess clock skew, and define clear baseline/incident windows.
+- [ ] Distinguish **wall-clock timestamps** from elapsed times measured with `System.nanoTime()`.
+- [ ] Inspect **JFR event types, configuration, thresholds, sampling, and retention**.
+- [ ] Never substitute `ExecutionSample` / `ObjectAllocationSample` counts for request counts.
+- [ ] Never substitute aggregate percentiles for individual event durations.
+- [ ] Ensure traces/logs/custom events exist when tying JVM signals to a specific request.
+- [ ] Check evidence against the hypothesis, not only evidence supporting it.
+- [ ] Collect recordings in compliance with access controls, sensitive-data rules, storage limits, and overhead policies.
 
-## 16. Ghi nhớ trọng tâm
+## 16. Key Takeaways
 
-1. **Metrics ứng dụng** cho biết ảnh hưởng đến người dùng/nghiệp vụ; **JFR** cho biết hiện tượng JVM và các custom events đã instrument.
-2. Muốn đối chiếu đúng, phải thống nhất **time window, process/instance, operation và population**. Đối với một request cụ thể, có thể thêm **correlation key có kiểm soát**.
-3. **Count ≠ sampled event count; p95 ≠ tổng duration**. Phải hiểu threshold/sampling trước khi đọc ý nghĩa số liệu.
-4. `Instant` đặt sự kiện trên timeline; `System.nanoTime()` đo elapsed time trong cùng JVM.
-5. `jdk.jfr.Event` và `RecordingFile` cho phép thực hiện tương quan ở mức application event; `jfr summary`/`print` và `jcmd` là các công cụ CLI hiện hành.
-6. Kết luận chính xác là **giả thuyết có bằng chứng**, không phải “hai biểu đồ cùng tăng nên A gây ra B”.
+1. **Application metrics** show user/business impact; **JFR** shows JVM phenomena and instrumented custom events.
+2. Accurate correlation requires aligning **time windows, process/instance, operation, and population**. For individual requests, a **controlled correlation key** can be added.
+3. **Count ≠ sampled event count; p95 ≠ sum of durations.** Understand thresholds and sampling before interpreting numbers.
+4. `Instant` places events on a timeline; `System.nanoTime()` measures elapsed time within the same JVM.
+5. `jdk.jfr.Event` and `RecordingFile` support application-event correlation; `jfr summary`/`print` and `jcmd` are the current CLI tools.
+6. A valid conclusion is an **evidence-backed hypothesis**, not "two charts went up together so A caused B."
 
-**Tài liệu chính thức (còn áp dụng):**
-- [Oracle Java SE 17 — Flight Recorder API, tạo và ghi custom events](https://docs.oracle.com/en/java/javase/17/jfapi/creating-and-recording-your-first-event.html).
+**Official Documentation (Still Applicable):**
+- [Oracle Java SE 17 — Flight Recorder API, creating and recording custom events](https://docs.oracle.com/en/java/javase/17/jfapi/creating-and-recording-your-first-event.html).
 - [Oracle Java SE 17 — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html).
 - [Oracle Java SE 17 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html).
 - [Oracle Java SE 17 — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).
-- [Oracle Java SE 17 — lệnh `jfr`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html), gồm `summary`, `print` và lọc event.
-- [Oracle Java SE 17 — lệnh `jcmd`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html), gồm `JFR.start`, `JFR.dump`, `JFR.stop`.
+- [Oracle Java SE 17 — `jfr` command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html), including `summary`, `print`, and event filtering.
+- [Oracle Java SE 17 — `jcmd` command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html), including `JFR.start`, `JFR.dump`, `JFR.stop`.
 - [Oracle Java SE 17 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/17/troubleshoot/troubleshoot-performance-issues-using-jfr.html).

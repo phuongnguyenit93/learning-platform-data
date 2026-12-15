@@ -1,40 +1,40 @@
-# Lập kế hoạch nâng thư viện và thu hẹp quyền tích hợp bắt buộc
+# Planning Library Upgrades and Narrowing Required Integration Permissions
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Lập danh sách thư viện và thành phần ứng dụng có thể mutate final instance field bằng deep reflection.
-- Dùng warning, chế độ debug và JFR để xác định đúng module gọi, field và đường thực thi.
-- Đánh giá phiên bản thư viện, thay thế hoặc nâng cấp dependency còn dựa vào final field mutation.
-- Xây dựng lộ trình kiểm thử với `--illegal-final-field-mutation=deny`.
-- Thu hẹp `--enable-final-field-mutation` vào đúng named module cần ngoại lệ.
-- Phân biệt quyền mutate final field với quyền mở package bằng `--add-opens`.
-- Quản lý ngoại lệ chuyển tiếp, kiểm tra hồi quy và loại bỏ quyền khi thư viện đã được sửa.
+- Inventory libraries and application components that may mutate `final` instance fields via deep reflection.
+- Use warnings, `debug` mode, and JFR to identify the exact calling module, field, and execution path.
+- Evaluate library versions, replace or upgrade dependencies still relying on `final`-field mutation.
+- Build a testing roadmap using `--illegal-final-field-mutation=deny`.
+- Narrow `--enable-final-field-mutation` to the exact named module requiring an exception.
+- Distinguish `final`-field mutation permission from package-opening permission via `--add-opens`.
+- Manage transitional exceptions, test for regressions, and remove permissions once libraries are fixed.
 
-## 1. Vì sao cần một kế hoạch migration?
+## 1. Why is a migration plan needed?
 
-JEP 500, **Prepare to Make Final Mean Final**, bắt đầu thay đổi hành vi của Java từ JDK 26. Deep reflection có thể từng được dùng để sửa final instance field sau khi object đã khởi tạo. JDK 26 phát warning khi module gọi thực hiện mutation mà chưa được cấp quyền rõ ràng. Mặc định hiện tại là `warn`; một release tương lai dự kiến từ chối mutation không được cấp quyền.
+JEP 500, **Prepare to Make Final Mean Final**, begins changing Java behavior starting in JDK 26. Deep reflection could previously be used to mutate `final` instance fields after an object was initialized. JDK 26 emits a warning when a calling module performs a mutation without explicit permission. The current default is `warn`; a future release is expected to deny unpermitted mutations.
 
-Tác động không chỉ nằm trong mã do nhóm ứng dụng viết. Nhiều framework và thư viện có thể tạo object bằng cách cấp phát trước rồi điền field sau, hoặc dùng reflection để khôi phục trạng thái. Các nhóm thường cần rà soát gồm:
+The impact is not limited to code written by the application team. Many frameworks and libraries may construct objects by allocating first and populating fields afterward, or use reflection to restore state. Categories commonly needing review include:
 
-- JSON/XML serializer và deserializer.
-- ORM, data mapper và object mapper.
-- Dependency injection, proxy và framework tạo object.
-- Thư viện kiểm thử, mock, fixture và công cụ instrument.
-- Framework phục hồi session, cache hoặc object graph.
-- Mã nội bộ dùng `Field.set()` hoặc `MethodHandles.Lookup.unreflectSetter()`.
+- JSON/XML serializers and deserializers.
+- ORMs, data mappers, and object mappers.
+- Dependency injection, proxy, and object-creation frameworks.
+- Testing libraries, mocks, fixtures, and instrumentation tools.
+- Session, cache, or object-graph restoration frameworks.
+- Internal code calling `Field.set()` or `MethodHandles.Lookup.unreflectSetter()`.
 
-Mục tiêu migration là loại bỏ các dependency không cần thiết vào final field mutation, sau đó chỉ giữ ngoại lệ có phạm vi nhỏ nhất nếu chưa thể thay thế một thành phần cũ.
+The migration goal is to eliminate unnecessary dependencies on `final`-field mutation, and then keep only the narrowest-scoped exceptions if a legacy component cannot yet be replaced.
 
-## 2. Hiểu đúng hai quyền cần tách riêng
+## 2. Properly understanding the two permissions to separate
 
-Khi deep reflection muốn mutate một final instance field, cần kiểm tra hai điều kiện độc lập:
+When deep reflection intends to mutate a `final` instance field, two independent conditions must be checked:
 
-1. **Package có được mở cho module gọi hay không?** Deep reflection vào package của module khác cần package đó được mở bằng `opens` hoặc `--add-opens`, theo quy tắc module system.
-2. **Module gọi có được phép mutate final field hay không?** JDK 26 dùng `--enable-final-field-mutation` để cấp quyền này.
+1. **Is the package open to the calling module?** Deep reflection into another module's package requires that package to be opened with `opens` or `--add-opens`, per module system rules.
+2. **Is the calling module permitted to mutate `final` fields?** JDK 26 uses `--enable-final-field-mutation` to grant this permission.
 
-Ví dụ, một thư viện trong module `legacy.mapper` muốn ghi vào private final field thuộc package `com.example.model` trong module `domain.model`:
+For example, a library in module `legacy.mapper` needs to write a `private final` field in package `com.example.model` inside module `domain.model`:
 
 ~~~bash
 java \
@@ -43,27 +43,27 @@ java \
   -m app.main/com.example.Main
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `--add-opens` mở đúng package đích cho module gọi.
-- `--enable-final-field-mutation` cấp quyền mutate cho module gọi `legacy.mapper`.
-- Module khai báo field và module thực hiện mutation có vai trò khác nhau; quyền được cấp cho **caller module**, không phải module sở hữu field.
+- `--add-opens` opens the exact target package to the calling module.
+- `--enable-final-field-mutation` grants mutation permission to the calling module `legacy.mapper`.
+- The module declaring the field and the module performing the mutation play different roles; permission is granted to the **caller module**, not the module owning the field.
 
-Nếu package chưa mở, reflection có thể thất bại với lỗi truy cập như `InaccessibleObjectException` trước khi đến bước mutate. Nếu package đã mở nhưng module gọi chưa được cấp quyền, JDK 26 phát warning ở chế độ mặc định; chế độ `deny` từ chối mutation.
+If the package is not open, reflection may fail with an access error such as `InaccessibleObjectException` before reaching the mutation step. If the package is open but the calling module lacks permission, JDK 26 emits a warning in default mode; `deny` mode rejects the mutation.
 
-Không dùng `--add-opens` như một cách xử lý warning JEP 500. Mở package không cấp quyền mutate final field. Ngược lại, cấp quyền mutate cũng không tự mở package và không vượt qua strong encapsulation.
+Do not use `--add-opens` as a way to resolve JEP 500 warnings. Opening a package does not grant permission to mutate `final` fields. Conversely, granting mutation permission does not automatically open packages and does not bypass strong encapsulation.
 
-## 3. Giai đoạn 1: lập inventory và tìm nơi mutation xảy ra
+## 3. Phase 1: inventory and locate where mutations occur
 
-Bắt đầu bằng việc ghi nhận toàn bộ môi trường thực tế:
+Start by recording the entire actual environment:
 
-- JDK vendor, phiên bản và build đang dùng trong production, staging và CI.
-- Danh sách dependency trực tiếp và bắc cầu, phiên bản chính xác, module name và JAR thực tế được nạp.
-- Framework/plugin thực hiện serialization, mapping, injection, proxy hoặc instrumentation.
-- JVM options, module path/class path, `opens` hiện có và các quyền final field mutation đã cấu hình.
-- Các đường chạy tạo object quan trọng: khởi động, request, batch, import/export, cache restore, test và shutdown.
+- JDK vendor, version, and build used in production, staging, and CI.
+- List of direct and transitive dependencies, exact versions, module names, and actual loaded JARs.
+- Frameworks/plugins performing serialization, mapping, injection, proxying, or instrumentation.
+- JVM options, module path/classpath, existing `opens`, and configured `final`-field mutation permissions.
+- Key object-creation execution paths: startup, requests, batch jobs, import/export, cache restore, tests, and shutdown.
 
-Có thể tìm kiếm sơ bộ trong mã nguồn và mã nội bộ các lời gọi đáng chú ý:
+You can preliminarily search source code and internal code for notable calls:
 
 ~~~java
 setAccessible(true)
@@ -73,96 +73,96 @@ Field.setInt(...)
 Lookup.unreflectSetter(...)
 ~~~
 
-Tìm kiếm tĩnh chỉ là bước định hướng. Framework có thể ẩn thao tác trong dependency đã biên dịch, nên không thể kết luận ứng dụng an toàn chỉ vì không tìm thấy các chuỗi trên trong source code.
+Static searching is only an orientation step. Frameworks may hide operations inside compiled dependencies, so finding none of those strings in source code does not prove an application is safe.
 
-Sau inventory tĩnh, chạy ứng dụng bằng JDK 26 với mặc định hoặc đặt rõ:
+After static inventory, run the application on JDK 26 with the default or specify explicitly:
 
 ~~~bash
 java --illegal-final-field-mutation=warn -jar app.jar
 ~~~
 
-Thu thập warning trong các luồng nghiệp vụ đại diện. JDK 26 chỉ phát tối đa một warning cho mỗi module gọi ở chế độ `warn`, vì vậy một warning không có nghĩa chỉ có một field hoặc một call site bị ảnh hưởng.
+Collect warnings across representative business flows. JDK 26 emits at most one warning per calling module in `warn` mode, so one warning does not mean only one field or one call site is affected.
 
-### Dùng debug để lấy stack trace
+### Using `debug` to obtain stack traces
 
-Khi cần xác định call site cụ thể, chạy:
+When you need to identify specific call sites, run:
 
 ~~~bash
 java --illegal-final-field-mutation=debug -jar app.jar
 ~~~
 
-Chế độ `debug` cho phép mutation tiếp tục nhưng phát warning kèm stack trace cho từng lần mutation. Từ stack trace, xác định:
+`debug` mode allows mutations to proceed while emitting a warning and stack trace for every mutation. From the stack trace, determine:
 
-- Module và class thực hiện mutation.
-- Class khai báo field và tên field.
-- JAR hoặc dependency chứa caller.
-- Phiên bản thư viện.
-- Đường chạy và dữ liệu khiến thư viện thực hiện thao tác.
+- The module and class performing the mutation.
+- The class declaring the field and the field name.
+- The JAR or dependency containing the caller.
+- The library version.
+- The execution path and data causing the library to perform the operation.
 
-Không chỉ lưu nội dung warning. Hãy lưu thêm dependency tree, class loader/module context và cấu hình runtime để có thể tái hiện.
+Do not save only the warning text. Also save the dependency tree, classloader/module context, and runtime configuration so it can be reproduced.
 
-### Dùng JFR để kiểm tra các luồng dài hạn
+### Using JFR to inspect long-running flows
 
-Java Flight Recorder có event `jdk.FinalFieldMutation` để quan sát final field mutation qua deep reflection và setter MethodHandle được tạo bằng `unreflectSetter(Field)`. Có thể bật recording khi khởi động:
+Java Flight Recorder has the `jdk.FinalFieldMutation` event to observe `final`-field mutations via deep reflection and setter `MethodHandle`s created with `unreflectSetter(Field)`. You can enable recording at startup:
 
 ~~~bash
 java -XX:StartFlightRecording:filename=final-field-audit.jfr \
      -jar app.jar
 ~~~
 
-Sau khi chạy các luồng cần kiểm tra, lọc event:
+After exercising the flows to inspect, filter the events:
 
 ~~~bash
 jfr print --events jdk.FinalFieldMutation final-field-audit.jfr
 ~~~
 
-Dùng JFR để bổ sung bằng chứng khi warning mặc định bị giới hạn một lần cho mỗi module hoặc khi thao tác chỉ xuất hiện ở một luồng ít gặp. Chạy đủ kịch bản nghiệp vụ, vì một recording ngắn không thể chứng minh mọi code path đã được kiểm tra.
+Use JFR to supplement evidence when default warnings are capped at once per module or when the operation only occurs in an infrequent path. Run sufficient business scenarios, because a short recording cannot prove all code paths were checked.
 
-## 4. Giai đoạn 2: phân loại mức độ và quyền sở hữu
+## 4. Phase 2: classify severity and ownership
 
-Sau khi xác định call site, phân loại theo hướng xử lý:
+After identifying call sites, categorize by resolution approach:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Resolution approach |
 |---|---|---|
-| Code do nhóm sở hữu | Helper reflection nội bộ, mapper tự viết | Sửa thiết kế và loại bỏ mutation |
-| Dependency có bản mới | Serializer/framework đã hỗ trợ constructor hoặc factory | Nâng cấp và kiểm thử |
-| Dependency không còn duy trì | Thư viện cũ không có bản sửa | Thay thế hoặc cô lập |
-| Dependency chưa thể thay ngay | Hệ thống cũ phụ thuộc mutation trong một đường chạy quan trọng | Tạo ngoại lệ có phạm vi hẹp, owner và hạn xử lý |
-| Mutation không còn được sử dụng | Warning từ test/tool cũ hoặc code path không còn chạy | Xóa dependency/call site và xác nhận bằng test |
+| Team-owned code | Internal reflection helpers, custom mappers | Fix the design and eliminate mutation |
+| Dependency with newer version | Serializer/framework already supporting constructors or factories | Upgrade and test |
+| Unmaintained dependency | Legacy library with no fix | Replace or isolate |
+| Dependency not immediately replaceable | Legacy system relying on mutation in a critical path | Create a narrowly scoped exception with an owner and resolution deadline |
+| Unused mutation | Warning from old test/tool or dead code path | Remove dependency/call site and verify with tests |
 
-Ghi nhận mỗi phát hiện tối thiểu các trường:
+Record at least the following fields for each finding:
 
-- Module gọi và module chứa class khai báo field.
-- Class, field và call stack.
-- Dependency/JAR và phiên bản.
-- Kịch bản tái hiện.
-- Mức độ quan trọng của đường chạy.
-- Phiên bản thư viện thay thế hoặc issue upstream.
-- Người chịu trách nhiệm, trạng thái xử lý và thời điểm cần xóa ngoại lệ.
+- Calling module and module containing the declaring class.
+- Class, field, and call stack.
+- Dependency/JAR and version.
+- Reproduction scenario.
+- Criticality of the execution path.
+- Replacement library version or upstream issue.
+- Responsible owner, remediation status, and target date to remove the exception.
 
-Đừng cấp quyền cho cả ứng dụng chỉ vì một thư viện gây warning. Cần xác định chính xác module thực hiện mutation và xem có thể nâng cấp, thay thế hoặc cô lập thư viện đó không.
+Do not grant permission to the whole application just because one library causes a warning. Pinpoint the exact module performing the mutation and evaluate whether that library can be upgraded, replaced, or isolated.
 
-## 5. Giai đoạn 3: nâng cấp hoặc thay thế thư viện
+## 5. Phase 3: upgrade or replace libraries
 
-Ưu tiên xử lý theo thứ tự sau:
+Prioritize resolution in this order:
 
-1. **Nâng cấp lên phiên bản hỗ trợ JDK 26 và không mutate final field.** Đọc release notes, migration guide và issue của thư viện; không suy luận chỉ từ số phiên bản mới hơn.
-2. **Chuyển sang API constructor/factory.** Serializer hoặc mapper nên tạo object với đầy đủ trạng thái qua constructor, canonical constructor của record hoặc factory được hỗ trợ.
-3. **Thay dependency không còn duy trì.** Chọn thư viện còn hỗ trợ JDK mục tiêu, có chính sách cập nhật bảo mật và không yêu cầu final field mutation.
-4. **Cô lập thành phần legacy.** Nếu chưa thể thay ngay, đặt nó sau adapter/module riêng để phạm vi quyền và đường dữ liệu được kiểm soát.
-5. **Bỏ cấu hình quyền cũ sau khi cập nhật.** Không để `--enable-final-field-mutation` tồn tại chỉ vì nó đã được thêm trong một đợt sửa lỗi trước.
+1. **Upgrade to a version supporting JDK 26 without mutating `final` fields.** Read library release notes, migration guides, and issues; do not infer solely from a higher version number.
+2. **Switch to constructor/factory APIs.** Serializers or mappers should construct objects with complete state via constructors, record canonical constructors, or supported factories.
+3. **Replace unmaintained dependencies.** Choose libraries that still support the target JDK, maintain security update policies, and do not require `final`-field mutation.
+4. **Isolate legacy components.** If immediate replacement is not possible, place it behind a separate adapter/module so permission scope and data paths are controlled.
+5. **Remove old permission configurations after updating.** Do not leave `--enable-final-field-mutation` in place merely because it was added during an earlier fix.
 
-Khi nâng cấp dependency, kiểm tra cả dependency bắc cầu. Nâng cấp thư viện cấp cao nhưng vẫn kéo theo một phiên bản cũ thực hiện mutation có thể không giải quyết được warning.
+When upgrading dependencies, also check transitive dependencies. Upgrading a top-level library while still pulling in an older version performing mutation may fail to resolve the warning.
 
-Không dùng một cơ chế thấp hơn như `sun.misc.Unsafe` để lách chính sách. Điều đó giữ nguyên vấn đề toàn vẹn và có thể tạo thêm phụ thuộc nội bộ khó bảo trì. `VarHandle` cũng không phải API thay thế để ghi vào final field; final field handle chỉ hỗ trợ các thao tác đọc phù hợp.
+Do not use a lower-level mechanism such as `sun.misc.Unsafe` to bypass the policy. That preserves the integrity problem and can create hard-to-maintain internal dependencies. `VarHandle` is not an alternative API for writing to `final` fields either; `final` field handles only support appropriate read operations.
 
-## 6. Giai đoạn 4: thu hẹp quyền final field mutation
+## 6. Phase 4: narrow `final`-field mutation permissions
 
-Nếu sau khi nâng cấp vẫn còn một dependency bắt buộc phải mutate final instance field trong giai đoạn chuyển đổi, hãy cấp quyền cho module gọi cụ thể.
+If after upgrading there remains a dependency that must mutate `final` instance fields during a transition period, grant permission to the specific calling module.
 
-### Trường hợp module path
+### Module path case
 
-Ví dụ chỉ module `legacy.mapper` cần quyền:
+Example where only module `legacy.mapper` requires permission:
 
 ~~~bash
 java \
@@ -171,42 +171,42 @@ java \
   -m app.main/com.example.Main
 ~~~
 
-Nếu package đích chưa mở, phải cấu hình `opens` riêng. Không thêm toàn bộ module ứng dụng vào danh sách chỉ để tránh một warning.
+If the target package is not open, `opens` must be configured separately. Do not add all application modules to the list just to avoid a warning.
 
-### Trường hợp class path
+### Classpath case
 
-Các class trên class path thuộc unnamed module. Tùy chọn:
+Classes on the classpath belong to the unnamed module. The option:
 
 ~~~bash
 java --enable-final-field-mutation=ALL-UNNAMED -jar app.jar
 ~~~
 
-cấp quyền cho tất cả code thuộc unnamed modules, thường bao gồm toàn bộ code trên class path. Đây là ngoại lệ có phạm vi rộng; nó không phân biệt được một JAR legacy với code ứng dụng hoặc các dependency khác.
+grants permission to all code in unnamed modules, typically covering all code on the classpath. This is a broad exception; it cannot distinguish one legacy JAR from application code or other dependencies.
 
-Nếu chỉ một thư viện trên class path cần quyền, không có cách dùng `ALL-UNNAMED` để giới hạn riêng cho JAR đó. Hãy cân nhắc:
+If only one library on the classpath needs permission, there is no way to use `ALL-UNNAMED` to restrict it to that JAR alone. Consider:
 
-- Chuyển thành phần sang named module nếu hệ sinh thái thư viện hỗ trợ và việc đóng gói cho phép.
-- Tách thành phần legacy sang tiến trình/service riêng với giao thức trao đổi dữ liệu rõ ràng.
-- Thay thư viện bằng implementation không cần mutate final field.
-- Chỉ dùng `ALL-UNNAMED` tạm thời khi đã chấp nhận phạm vi ảnh hưởng và có kế hoạch xóa.
+- Moving the component to a named module if the library ecosystem supports it and packaging allows.
+- Isolating the legacy component into a separate process/service with an explicit data-exchange protocol.
+- Replacing the library with an implementation that does not need to mutate `final` fields.
+- Using `ALL-UNNAMED` only temporarily after accepting the blast radius and establishing a removal plan.
 
-### Chỉ cấp quyền cho module trong boot layer
+### Granting permission only to modules in the boot layer
 
-Danh sách module của `--enable-final-field-mutation` áp dụng cho các module được nạp trong boot layer. Khi lập kế hoạch, xác minh module name thực tế và vị trí nạp của nó. Không giả định module được tạo động ở layer khác sẽ được cấp quyền bằng cùng danh sách.
+The module list of `--enable-final-field-mutation` applies to modules loaded in the boot layer. When planning, verify the actual module name and where it is loaded. Do not assume modules created dynamically in another layer will be granted permission by the same list.
 
-Quyền mutate là cấu hình do bên vận hành ứng dụng kiểm soát. Thư viện không nên tự yêu cầu hoặc tự bật quyền này cho chính mình. Giữ quyết định cấp quyền ở launcher, service definition hoặc cấu hình triển khai do chủ ứng dụng quản lý.
+Mutation permission is a configuration controlled by the application operator. Libraries should not request or enable this permission for themselves. Keep permission decisions in launchers, service definitions, or deployment configurations managed by the application owner.
 
-## 7. Kết hợp deny với allowlist trong giai đoạn chuyển tiếp
+## 7. Combining `deny` with an allowlist during transition
 
-Chế độ `deny` rất hữu ích để kiểm tra rằng mọi mutation không có quyền đã được loại bỏ:
+`deny` mode is very useful for verifying that all unpermitted mutations have been eliminated:
 
 ~~~bash
 java --illegal-final-field-mutation=deny -jar app.jar
 ~~~
 
-Trong lần kiểm tra đầu tiên, chạy không có `--enable-final-field-mutation`. Điều này giúp phát hiện mọi đường chạy còn phụ thuộc mutation không được cấp quyền.
+On the first test run, run without `--enable-final-field-mutation`. This exposes every execution path still relying on unpermitted mutation.
 
-Nếu một ngoại lệ đã được phê duyệt và cần giữ tạm thời, chạy lại với quyền đúng module:
+If an exception has been approved and must be kept temporarily, re-run with permission for the exact module:
 
 ~~~bash
 java \
@@ -215,34 +215,34 @@ java \
   -m app.main/com.example.Main
 ~~~
 
-Khi đó, module được cấp quyền có thể tiếp tục mutation nếu package đích đã mở; các module còn lại bị từ chối. Cần có hai kết quả test riêng:
+Then the enabled module can continue mutating if the target package is open; remaining modules are denied. Maintain two separate test results:
 
-- **Không allowlist:** xác nhận ứng dụng và dependency có thể chạy mà không cần final field mutation.
-- **Có allowlist tạm thời:** xác nhận ngoại lệ chỉ nằm trong module đã phê duyệt và các module khác vẫn bị deny.
+- **Without allowlist:** confirms the application and dependencies can run without needing `final`-field mutation.
+- **With temporary allowlist:** confirms the exception is confined to the approved module and other modules remain denied.
 
-Không xem test `deny` có allowlist là bằng chứng rằng ứng dụng không còn mutation. Allowlist chính là ngoại lệ được phép còn lại.
+Do not treat a `deny` test with an allowlist as proof that the application has no mutations left. The allowlist represents the remaining permitted exception.
 
-## 8. Quản lý ngoại lệ như một khoản nợ migration
+## 8. Managing exceptions as migration debt
 
-Mỗi quyền còn giữ lại phải có thông tin quản trị rõ ràng:
+Every retained permission must have clear governance metadata:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Module được cấp quyền | Tên module chính xác hoặc `ALL-UNNAMED` |
-| Lý do | Dependency và hành vi cụ thể chưa thể loại bỏ |
-| Owner | Nhóm hoặc người chịu trách nhiệm xử lý |
-| Phạm vi package mở | Package đích và module được mở |
-| Phiên bản dependency | Phiên bản đang dùng và phiên bản dự kiến thay thế |
-| Hạn xử lý | Mốc nâng cấp hoặc gỡ ngoại lệ |
-| Điều kiện xóa | Test nào phải pass trước khi bỏ quyền |
+| Enabled module | Exact module name or `ALL-UNNAMED` |
+| Reason | Specific dependency and behavior not yet removable |
+| Owner | Team or person responsible for remediation |
+| Package-opening scope | Target package and opened module |
+| Dependency version | Currently used version and planned replacement version |
+| Deadline | Milestone to upgrade or remove the exception |
+| Removal criteria | Which tests must pass before removing permission |
 
-Không dùng một ngoại lệ không thời hạn. Mỗi lần nâng thư viện hoặc nâng JDK cần rà soát lại danh sách quyền. Khi dependency đã không còn mutation, xóa cả quyền mutate lẫn package opening không còn cần thiết.
+Do not use an open-ended exception with no deadline. Review the permission list on every library upgrade or JDK upgrade. Once a dependency no longer mutates, remove both the mutation permission and any unneeded package openings.
 
-Cũng không nên mặc định giữ `--illegal-final-field-mutation=allow` để tránh warning. Chế độ này che khuất phát hiện và làm mất tín hiệu migration.
+Nor should `--illegal-final-field-mutation=allow` be kept by default to avoid warnings. That mode hides findings and removes the migration signal.
 
-## 9. Đưa kiểm tra vào CI/CD
+## 9. Integrating checks into CI/CD
 
-Một pipeline phù hợp có thể chia thành các bước:
+A suitable pipeline can be broken down into steps:
 
 ~~~text
 Build dependency graph
@@ -276,66 +276,66 @@ Verify unrelated modules remain denied
 Record remaining exceptions and owners
 ~~~
 
-Gợi ý các job CI:
+Suggested CI jobs:
 
-- **Discovery job:** chạy integration test trên JDK 26 với `warn` hoặc `debug`; lưu log và JFR artifact.
-- **Compatibility job:** chạy với `deny` và không allowlist; thất bại nếu còn đường chạy phụ thuộc mutation.
-- **Exception job:** nếu có ngoại lệ được phê duyệt, chạy với allowlist tối thiểu và xác nhận module khác không được cấp quyền.
-- **Upgrade job:** kiểm tra dependency tree, lockfile và phiên bản framework để tránh kéo lại dependency cũ.
-- **Release gate:** yêu cầu owner xác nhận danh sách ngoại lệ, lý do và thời hạn trước khi phát hành.
+- **Discovery job:** runs integration tests on JDK 26 with `warn` or `debug`; archives logs and JFR artifacts.
+- **Compatibility job:** runs with `deny` and no allowlist; fails if any execution path still depends on mutation.
+- **Exception job:** if approved exceptions exist, runs with the minimal allowlist and verifies other modules are not granted permission.
+- **Upgrade job:** inspects dependency trees, lockfiles, and framework versions to prevent older dependencies from being pulled back in.
+- **Release gate:** requires owners to confirm the list of exceptions, justifications, and deadlines before releasing.
 
-Không chỉ chạy unit test. Mutation có thể xảy ra khi deserialize dữ liệu thực, khôi phục session, xử lý request hoặc chạy test integration. Cần bao phủ các đường code đó.
+Do not run only unit tests. Mutations can happen when deserializing real data, restoring sessions, handling requests, or running integration tests. Those code paths must be covered.
 
-## 10. Xử lý rollback và sự cố triển khai
+## 10. Handling rollbacks and deployment incidents
 
-Nếu sau khi bật `deny` một luồng production thất bại:
+If after enabling `deny` a production flow fails:
 
-1. Lấy exception và stack trace để xác định module/call site.
-2. So sánh dependency tree và JVM flags giữa bản phát hành mới và bản trước.
-3. Xác định package có được mở đúng hay lỗi là do thiếu quyền mutate.
-4. Kiểm tra thư viện có bản vá tương thích hay không.
-5. Nếu cần khôi phục dịch vụ, rollback phiên bản ứng dụng hoặc dùng ngoại lệ tạm thời đã được đánh giá, giới hạn ở đúng module.
-6. Tạo issue có owner và hạn gỡ quyền; giữ lại log để không mất nguyên nhân gốc.
+1. Capture the exception and stack trace to identify the module/call site.
+2. Compare the dependency tree and JVM flags between the new release and the previous one.
+3. Determine whether the package was opened properly or the failure is due to missing mutation permission.
+4. Check whether the library has a compatible patch.
+5. If service restoration is urgent, roll back the application version or apply an evaluated temporary exception scoped to the exact module.
+6. Create an issue with an owner and a deadline to remove the permission; retain logs so the root cause is not lost.
 
-Không thêm `ALL-UNNAMED` vào production như phản xạ đầu tiên khi gặp `IllegalAccessException`. Nó có thể làm ứng dụng chạy lại nhưng đồng thời trao quyền rộng cho mọi code class path. Nếu cần biện pháp tạm thời, ưu tiên module hóa hoặc cô lập dependency để giới hạn phạm vi.
+Do not add `ALL-UNNAMED` to production as an immediate reflex upon seeing `IllegalAccessException`. It may restore application execution while simultaneously granting broad permission to all classpath code. If a temporary measure is required, prefer modularizing or isolating the dependency to limit scope.
 
-## 11. Những thay đổi cần kiểm tra khi nâng JDK
+## 11. Changes to verify when upgrading the JDK
 
-JDK 26 triển khai JEP 500 với chế độ mặc định `warn`. Các chế độ chuyển tiếp của `--illegal-final-field-mutation` gồm:
+JDK 26 implements JEP 500 with `warn` as the default mode. Transitional modes of `--illegal-final-field-mutation` include:
 
-| Chế độ | Hành vi |
+| Mode | Behavior |
 |---|---|
-| `allow` | Cho phép mutation không cảnh báo |
-| `warn` | Cho phép và cảnh báo tối đa một lần cho mỗi module gọi |
-| `debug` | Cho phép, cảnh báo và in stack trace cho từng mutation |
-| `deny` | Từ chối mutation không được cấp quyền |
+| `allow` | Allows mutation without warning |
+| `warn` | Allows and warns at most once per calling module |
+| `debug` | Allows, warns, and prints stack trace for every mutation |
+| `deny` | Rejects unpermitted mutations |
 
-Trong release tương lai, mặc định sẽ nghiêm ngặt hơn và mutation không có quyền tường minh sẽ bị từ chối. Không gắn kế hoạch vào một số phiên bản cụ thể nếu JEP hoặc release note chưa xác nhận mốc đó; thay vào đó, dùng test `deny` ngay trong pipeline để chủ động phát hiện.
+In a future release, the default will become stricter and mutations without explicit permission will be denied. Do not tie plans to a specific version number unless a JEP or release note confirms that milestone; instead, run `deny` tests directly in your pipeline for proactive detection.
 
-JEP 500 là thay đổi hành vi runtime, không phải preview feature. Không cần `--enable-preview` để dùng các chế độ trên. Các cờ chuyển tiếp không nên được coi là API cấu hình lâu dài; mục tiêu là xóa nhu cầu mutation, không phải giữ cờ mãi mãi.
+JEP 500 is a runtime behavior change, not a preview feature. `--enable-preview` is not needed to use the modes above. Transitional flags should not be treated as long-term configuration APIs; the goal is eliminating the need for mutation, not keeping flags forever.
 
-## 12. Checklist hoàn tất migration
+## 12. Migration completion checklist
 
-- [ ] Đã ghi lại JDK vendor/build và toàn bộ dependency thực tế.
-- [ ] Đã chạy các luồng đại diện trên JDK 26 với `warn`.
-- [ ] Đã dùng `debug` hoặc JFR để xác định call site còn mutation.
-- [ ] Đã phân loại code nội bộ và dependency bên ngoài.
-- [ ] Đã nâng cấp hoặc thay thế thư viện có bản sửa.
-- [ ] Đã loại bỏ các call site do ứng dụng sở hữu.
-- [ ] Đã thử `deny` không allowlist trong CI.
-- [ ] Mọi ngoại lệ còn lại có module owner, lý do và thời hạn.
-- [ ] Không dùng `ALL-UNNAMED` nếu có thể giới hạn vào named module.
-- [ ] `--add-opens` chỉ mở package cần thiết cho đúng caller module.
-- [ ] Đã xác nhận module được cấp quyền nằm trong boot layer.
-- [ ] Đã kiểm tra các đường serialization, ORM, injection, test và khôi phục dữ liệu.
-- [ ] Đã xóa quyền và package opening sau khi dependency được sửa.
-- [ ] Có kế hoạch kiểm tra lại khi nâng lên JDK tiếp theo.
+- [ ] Recorded JDK vendor/build and all actual dependencies.
+- [ ] Executed representative flows on JDK 26 with `warn`.
+- [ ] Used `debug` or JFR to identify call sites still mutating.
+- [ ] Classified internal code versus external dependencies.
+- [ ] Upgraded or replaced libraries that have fixed releases.
+- [ ] Eliminated application-owned call sites.
+- [ ] Tested `deny` without an allowlist in CI.
+- [ ] Every remaining exception has a module owner, reason, and deadline.
+- [ ] Avoided `ALL-UNNAMED` if scoping to a named module is possible.
+- [ ] `--add-opens` opens only required packages to exact caller modules.
+- [ ] Verified that enabled modules reside in the boot layer.
+- [ ] Tested serialization, ORM, injection, testing, and data-restoration paths.
+- [ ] Removed mutation permissions and package openings after dependencies were fixed.
+- [ ] Scheduled re-testing when upgrading to the next JDK.
 
-## Kết luận
+## Conclusion
 
-Migration theo JEP 500 nên bắt đầu bằng việc quan sát mutation trên JDK 26, xác định module và dependency chịu trách nhiệm, sau đó nâng cấp hoặc thay thế thư viện. Chế độ `deny` không allowlist là phép kiểm tra quan trọng để chứng minh các đường chạy không còn phụ thuộc vào mutation trái phép. Nếu còn ngoại lệ, chỉ cấp quyền cho named module thực sự cần, mở đúng package cho caller và quản lý ngoại lệ với owner cùng hạn xử lý. Tránh `ALL-UNNAMED` nếu có thể cô lập dependency, và xóa toàn bộ quyền chuyển tiếp khi thư viện đã tương thích.
+Migration under JEP 500 should start by observing mutations on JDK 26, identifying the responsible modules and dependencies, and then upgrading or replacing libraries. `deny` mode without an allowlist is the key test proving execution paths no longer rely on illegal mutations. If exceptions remain, grant permission only to the named module that genuinely requires it, open only the exact package to the caller, and track exceptions with an owner and remediation deadline. Avoid `ALL-UNNAMED` whenever dependencies can be isolated, and remove all transitional permissions once libraries are compatible.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 500: Prepare to Make Final Mean Final](https://openjdk.org/jeps/500)
 - [Oracle JDK 26 Migration Guide – Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html)

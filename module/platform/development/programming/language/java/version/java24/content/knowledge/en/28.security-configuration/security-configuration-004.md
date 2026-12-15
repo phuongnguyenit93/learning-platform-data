@@ -1,68 +1,68 @@
-# Cấu hình biến thể AES-CTS cho SunPKCS11 khi native provider hỗ trợ
+# Configuring the AES-CTS Variant for SunPKCS11 When Supported by Native Providers
 
-## 1. Bối cảnh: vì sao cần chỉ rõ CS1, CS2 hay CS3?
+## 1. Context: why specify CS1, CS2, or CS3?
 
-Trong Java, ứng dụng mã hóa thường gọi `javax.crypto.Cipher` bằng một **transformation** như `AES/GCM/NoPadding` hoặc `AES/CTS/NoPadding`. Các thao tác thực sự được thực hiện bởi một **JCA/JCE provider**. Với `SunJCE`, phép toán chủ yếu chạy trong phần mềm Java; với `SunPKCS11`, Java đóng vai trò **cầu nối** tới **thư viện PKCS #11 native** của thiết bị/token hoặc một triển khai PKCS #11 bằng phần mềm.
+In Java, cryptographic applications typically invoke `javax.crypto.Cipher` with a **transformation** such as `AES/GCM/NoPadding` or `AES/CTS/NoPadding`. The actual operations are executed by a **JCA/JCE provider**. With `SunJCE`, operations mainly run in Java software; with `SunPKCS11`, Java acts as a **bridge** to a **native PKCS #11 library** for a hardware device/token or a software PKCS #11 implementation.
 
-**AES-CTS** là AES trong chế độ CBC sử dụng *Ciphertext Stealing* để có thể mã hóa thông điệp không chia hết cho block size mà **không làm ciphertext dài hơn plaintext**. NIST chuẩn hóa ba biến thể **CBC-CS1**, **CBC-CS2** và **CBC-CS3**. Chúng **không nhất thiết tạo ra cùng ciphertext** đối với cùng key, IV và plaintext: khác biệt nằm ở cách sắp xếp các phần của các block ciphertext cuối.
+**AES-CTS** is AES in CBC mode with *Ciphertext Stealing* so that messages not divisible by the block size can be encrypted **without making the ciphertext longer than the plaintext**. NIST standardizes three variants: **CBC-CS1**, **CBC-CS2**, and **CBC-CS3**. They **do not necessarily produce identical ciphertext** for the same key, IV, and plaintext: the difference lies in how parts of the final ciphertext blocks are ordered.
 
-Từ **JDK 24**, thay đổi **JDK-8330842** bổ sung hỗ trợ `CKM_AES_CTS` cho `SunPKCS11` **khi thư viện PKCS #11 native thực sự hỗ trợ cơ chế đó**. Vì PKCS #11 không tự chỉ rõ bộ nào trong **CS1/CS2/CS3** mà mọi nhà sản xuất triển khai, Java bổ sung thuộc tính cấu hình:
+Starting in **JDK 24**, **JDK-8330842** adds `CKM_AES_CTS` support to `SunPKCS11` **when the native PKCS #11 library actually supports that mechanism**. Because PKCS #11 does not self-declare which of **CS1/CS2/CS3** every vendor implements, Java adds the configuration property:
 
 ```properties
 cipherTextStealingVariant = CS1
 ```
 
-Giá trị cần là **biến thể mà thư viện native sử dụng**, **không** phải một tùy chọn để yêu cầu Java đổi định dạng ciphertext trả về. **SunPKCS11 trả về và nhận dữ liệu theo quy ước CS3** để tương thích với **SunJCE và Kerberos**, đồng thời tự chuyển đổi dữ liệu nếu backend dùng CS1 hoặc CS2.
+The value must be **the variant used by the native library**, **not** an option asking Java to change the ciphertext format it returns. **SunPKCS11 returns and accepts data using the CS3 convention** for compatibility with **SunJCE and Kerberos**, automatically converting the data if the backend uses CS1 or CS2.
 
-Đây là bài **“Cấu hình biến thể AES-CTS cho SunPKCS11 khi native provider hỗ trợ”** thuộc chương **Cấu hình bảo mật JDK 24** của module **JAVA_VERSION_JAVA24**. Mục tiêu là hiểu **điều kiện kích hoạt**, cấu hình và kiểm tra chính xác provider, phát hiện lỗi không tương thích và lựa chọn cách mã hóa phù hợp với các hệ thống đang sử dụng JDK mới.
+This is the lesson **“Configuring the AES-CTS Variant for SunPKCS11 When Supported by Native Providers”** in the **JDK 24 Security Configuration** chapter of module **JAVA_VERSION_JAVA24**. Its goal is to understand **activation conditions**, configure and verify the exact provider, detect incompatibilities, and choose appropriate encryption approaches for systems running newer JDKs.
 
-> **Tính cập nhật đến 29/11/2026:** Đây là khả năng **ổn định của SunPKCS11 từ Java 24**, không phải preview và **vẫn có trong Oracle JDK 27 PKCS#11 Reference Guide**. Với một thư viện native **không phải NSS**, nếu không khai báo `cipherTextStealingVariant` thì SunPKCS11 **vô hiệu hóa cơ chế `CKM_AES_CTS`**, dù thư viện có thể báo hỗ trợ nó. **NSS** là ngoại lệ: SunPKCS11 biết NSS dùng **CS1** nên không cần khai báo thuộc tính để suy ra biến thể. **Không** nên bật CS1/CS2/CS3 theo phỏng đoán hoặc dùng AES-CTS cho một giao thức mới nếu **AEAD** như AES-GCM đáp ứng yêu cầu, bởi **CTS chỉ bảo vệ tính bí mật, không xác thực toàn vẹn**.
+> **Currency as of 2026-11-29:** This is a **stable SunPKCS11 capability since Java 24**, not a preview feature, and **remains documented in the Oracle JDK 27 PKCS#11 Reference Guide**. For a **non-NSS** native library, if `cipherTextStealingVariant` is omitted, SunPKCS11 **disables the `CKM_AES_CTS` mechanism**, even if the library reports supporting it. **NSS** is the exception: SunPKCS11 knows NSS uses **CS1**, so the property is not required to infer its variant. **Do not** enable CS1/CS2/CS3 by guessing, and do not use AES-CTS for a new protocol if an **AEAD** mode like AES-GCM meets requirements, because **CTS protects confidentiality only and does not authenticate integrity**.
 
-Nguồn chính: [JDK 24 Release Notes — JDK-8330842](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Oracle JDK 24 PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/24/security/pkcs11-reference-guide1.html), [Oracle JDK 27 PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/27/security/pkcs11-reference-guide1.html), [NIST SP 800-38A Addendum](https://csrc.nist.gov/pubs/sp/800/38/a/sup/final).
+Primary sources: [JDK 24 Release Notes — JDK-8330842](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Oracle JDK 24 PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/24/security/pkcs11-reference-guide1.html), [Oracle JDK 27 PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/27/security/pkcs11-reference-guide1.html), [NIST SP 800-38A Addendum](https://csrc.nist.gov/pubs/sp/800/38/a/sup/final).
 
-## 2. Nắm đúng bốn lớp: Java transformation, SunPKCS11, native PKCS #11 và token
+## 2. Understanding the four layers: Java transformation, SunPKCS11, native PKCS #11, and token
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng: Cipher AES/CTS/NoPadding] --> B[SunPKCS11 provider đã cấu hình]
-    B --> C{Native token có CKM_AES_CTS?}
-    C -->|Không| D[Không cung cấp CTS qua token]
-    C -->|Có| E{Biết biến thể native?}
-    E -->|CS1 / CS2 / CS3 trong config| F[Chuyển đổi sang quy ước Java CS3]
-    E -->|NSS được nhận diện dùng CS1| F
-    E -->|Không rõ, không phải NSS| G[CKM_AES_CTS bị vô hiệu hóa]
+    A[Application: Cipher AES/CTS/NoPadding] --> B[Configured SunPKCS11 provider]
+    B --> C{Native token has CKM_AES_CTS?}
+    C -->|No| D[CTS not provided via token]
+    C -->|Yes| E{Native variant known?}
+    E -->|CS1 / CS2 / CS3 in config| F[Convert to Java CS3 convention]
+    E -->|NSS recognized as CS1| F
+    E -->|Unknown, not NSS| G[CKM_AES_CTS is disabled]
     F --> H[Native PKCS#11 Encrypt / Decrypt]
-    H --> I[Ciphertext theo CS3 tại Java boundary]
+    H --> I[CS3-format ciphertext at Java boundary]
 ```
 
-Có **bốn điều kiện riêng** để ứng dụng thật sự dùng AES-CTS qua token:
+There are **four separate conditions** for an application to actually use AES-CTS through a token:
 
-1. JDK chứa **`jdk.crypto.cryptoki`/SunPKCS11** và provider này đã được cấu hình, truy cập được native library.
-2. Thư viện native và slot/token được chọn **có cơ chế `CKM_AES_CTS`** với khả năng cần thiết.
-3. Java biết **đúng variant CS1/CS2/CS3** của backend (hoặc xác định đó là NSS).
-4. Khóa AES và chính sách token cho phép **`CKA_ENCRYPT`/`CKA_DECRYPT`** cùng thuật toán, độ dài key và cơ chế mong muốn.
+1. The JDK includes **`jdk.crypto.cryptoki`/SunPKCS11**, and the provider is configured and able to load the native library.
+2. The native library and selected slot/token **support the `CKM_AES_CTS` mechanism** with the required capabilities.
+3. Java knows the **exact backend variant CS1/CS2/CS3** (or identifies it as NSS).
+4. The AES key and token policy permit **`CKA_ENCRYPT`/`CKA_DECRYPT`** with the desired algorithm, key length, and mechanism.
 
-Điều kiện 1–3 giúp provider **đăng ký dịch vụ `Cipher`**, nhưng **chưa bảo đảm điều kiện 4**. Việc `Cipher.getInstance(...)` thành công **không chứng minh** HSM thực sự đã mã hóa được một bản tin. Phải chạy test với **khóa thực được token chấp nhận**.
+Conditions 1–3 allow the provider to **register the `Cipher` service**, yet **do not guarantee condition 4**. `Cipher.getInstance(...)` succeeding **does not prove** the HSM can actually encrypt a message. You must test with an **actual key accepted by the token**.
 
-**Không nhầm SunPKCS11 với SunJCE:** JDK chứa SunPKCS11 **không đồng nghĩa đi kèm thư viện PKCS #11 native** hoặc một HSM. Thư viện `.so`/`.dll`/`.dylib`, token và cơ chế được hỗ trợ do **vendor/environment** cung cấp.
+**Do not confuse SunPKCS11 with SunJCE:** the JDK shipping SunPKCS11 **does not mean it bundles a native PKCS #11 library** or an HSM. The `.so`/`.dll`/`.dylib` library, token, and supported mechanisms are supplied by the **vendor/environment**.
 
-## 3. Ba biến thể CBC-CS theo NIST
+## 3. Three CBC-CS variants per NIST
 
-### 3.1. So sánh CS1, CS2, CS3
+### 3.1. Comparing CS1, CS2, and CS3
 
-| Đặc điểm | CBC-CS1 | CBC-CS2 | CBC-CS3 |
+| Characteristic | CBC-CS1 | CBC-CS2 | CBC-CS3 |
 | --- | --- | --- | --- |
-| Tác động chính | Giữ phần block bị “steal” trước block ciphertext đầy đủ cuối | Đổi thứ tự hai phần cuối **khi plaintext có block cuối không trọn vẹn** | **Luôn** đổi thứ tự hai phần cuối khi có thể, kể cả khi plaintext chia hết block |
-| Khi plaintext có phần cuối thiếu block | Khác CS2/CS3 ở thứ tự hai phần cuối | Cùng quy tắc sắp xếp với CS3 | Cùng quy tắc sắp xếp với CS2 |
-| Khi plaintext chia hết block (ít nhất hai block) | Tương thích CBC thông thường | Tương thích CBC thông thường | **Có thể khác** CBC vì vẫn hoán đổi hai block cuối |
-| SunPKCS11 Java boundary | Chuyển từ backend CS1 thành **CS3** | Chuyển từ backend CS2 thành **CS3** | Không cần chuyển biến thể |
-| Tên cấu hình | `CS1` | `CS2` | `CS3` |
+| Main effect | Keeps the stolen block portion before the final full ciphertext block | Swaps the last two parts **when plaintext has an incomplete final block** | **Always** swaps the last two parts when possible, even when plaintext is block-aligned |
+| When plaintext has a partial final block | Differs from CS2/CS3 in ordering of the last two parts | Same ordering rule as CS3 | Same ordering rule as CS2 |
+| When plaintext is block-aligned (at least two blocks) | Compatible with ordinary CBC | Compatible with ordinary CBC | **May differ from** CBC because it still swaps the last two blocks |
+| SunPKCS11 Java boundary | Converts backend CS1 to **CS3** | Converts backend CS2 to **CS3** | No variant conversion needed |
+| Config value | `CS1` | `CS2` | `CS3` |
 
-NIST SP 800-38A Addendum quy định cả ba thuật toán sao cho **đầu vào dài ít nhất một block**, và **`len(ciphertext) == len(plaintext)`**. Với AES, **block size là 16 byte**, bất kể key dài 16, 24 hay 32 byte. Một số backend/token có thể có các hạn chế riêng về độ dài khi dùng `CKM_AES_CTS`, vì vậy ứng dụng phải kiểm thử các biên `16/17/31/32/33` byte trên backend đích.
+NIST SP 800-38A Addendum defines all three algorithms such that **the input is at least one block long**, and **`len(ciphertext) == len(plaintext)`**. For AES, the **block size is 16 bytes**, regardless of whether the key is 16, 24, or 32 bytes. Some backends/tokens may impose their own length restrictions with `CKM_AES_CTS`, so the application must test boundary lengths `16/17/31/32/33` bytes on the target backend.
 
-**Chi tiết quan trọng của CS3:** Đừng cho rằng hai backend cùng “AES-CBC-CTS” sẽ tạo cùng ciphertext chỉ vì dữ liệu có độ dài chia hết 16. Với **CS3 và dữ liệu có ít nhất hai block**, việc hoán đổi phần cuối vẫn xảy ra; điều này ảnh hưởng interop, nhất là khi chuyển từ CBC hoặc một thư viện CTS không nói rõ biến thể.
+**Crucial detail about CS3:** Do not assume two backends both labeled “AES-CBC-CTS” produce identical ciphertext simply because the data length is a multiple of 16. With **CS3 and at least two blocks of data**, the swap at the end still happens; this affects interoperability, especially when migrating from CBC or a CTS library that did not specify its variant.
 
-### 3.2. CTS là giữ độ dài, không phải xác thực
+### 3.2. CTS preserves length, not authenticity
 
 ```text
 Plaintext length L >= 16 bytes
@@ -70,20 +70,20 @@ Plaintext length L >= 16 bytes
        ▼
 Ciphertext length L bytes
 
-KHÔNG tự cung cấp authentication tag hay phát hiện sửa đổi ciphertext.
+DOES NOT inherently provide an authentication tag or detect ciphertext tampering.
 ```
 
-- `AES/CTS/NoPadding` **không phải ECB** hay CTR và **không phải** `AES/GCM/NoPadding`.
-- CTS xử lý phần dữ liệu cuối không trọn block bằng cách “mượn” byte từ các ciphertext blocks; **không** thêm PKCS#5/PKCS#7 padding như CBC/PKCS5Padding.
-- Muốn tránh lộ mẫu dữ liệu, cần **IV 16 byte** phù hợp; **không tái sử dụng IV tùy tiện với cùng key**. Quản lý IV/nonce theo đúng protocol.
-- CTS **không chống sửa đổi có chủ ý**. Nếu hệ thống dùng CTS vì tiêu chuẩn tương thích, cần **integrity/authentication** riêng theo thiết kế đã được đánh giá (ví dụ MAC độc lập với khóa riêng và xác thực metadata). Với thiết kế mới, ưu tiên **AES-GCM/ChaCha20-Poly1305** khi token/provider hỗ trợ và protocol cho phép.
-- `AES-128`/`AES-192`/`AES-256` là **kích thước key** (16/24/32 byte), **không phải độ dài block**. Tất cả vẫn có **block 16 byte**.
+- `AES/CTS/NoPadding` **is not ECB** or CTR and **is not** `AES/GCM/NoPadding`.
+- CTS handles a partial final block by “borrowing” bytes from ciphertext blocks; it does **not** add PKCS#5/PKCS#7 padding like CBC/PKCS5Padding.
+- To prevent leaking data patterns, an appropriate **16-byte IV** is required; **never reuse IVs arbitrarily with the same key**. Manage IVs/nonces strictly per protocol.
+- CTS **does not resist deliberate tampering**. If a system uses CTS for compatibility standards, separate **integrity/authentication** per a reviewed design is needed (for example, an independent MAC with a separate key covering metadata). For new designs, prefer **AES-GCM/ChaCha20-Poly1305** when supported by the token/provider and permitted by protocol.
+- `AES-128`/`AES-192`/`AES-256` denote **key sizes** (16/24/32 bytes), **not block sizes**. All still have a **16-byte block**.
 
-## 4. Cấu hình `cipherTextStealingVariant`: đúng ý nghĩa và đúng chỗ
+## 4. Configuring `cipherTextStealingVariant`: right meaning and right place
 
-### 4.1. Mẫu file cấu hình SunPKCS11
+### 4.1. Sample SunPKCS11 configuration file
 
-Giả sử bạn có một thư viện vendor PKCS #11 trên Linux và nhà sản xuất **xác nhận `CKM_AES_CTS` dùng CBC-CS1**. Một file cấu hình **độc lập** ví dụ `/etc/myapp/pkcs11-cts.cfg` có thể chứa:
+Suppose you have a vendor PKCS #11 library on Linux and the manufacturer **confirms `CKM_AES_CTS` uses CBC-CS1**. A **standalone** configuration file such as `/etc/myapp/pkcs11-cts.cfg` can contain:
 
 ```properties
 name = VendorCTS
@@ -92,75 +92,75 @@ slotListIndex = 0
 cipherTextStealingVariant = CS1
 ```
 
-**Tất cả đường dẫn, tên và slot trên chỉ là placeholders, không phải vị trí thư viện có thật.** Trên Windows, chọn đúng đường dẫn native DLL; trên macOS có thể là dylib. `library` phải trỏ tới **native PKCS #11 implementation**, không phải `libj2pkcs11.so` của JDK hay một JAR.
+**All paths, names, and slots above are placeholders only, not real library locations.** On Windows, choose the appropriate native DLL path; on macOS, it may be a dylib. `library` must point to the **native PKCS #11 implementation**, not the JDK's `libj2pkcs11.so` or a JAR.
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Property | Meaning | Notes |
 | --- | --- | --- |
-| `name` | Tên của instance; provider Java thường hiện `SunPKCS11-VendorCTS` | Tên nên ổn định để cấu hình/observability dễ theo dõi |
-| `library` | Đường dẫn absolute tới thư viện PKCS #11 native | Đúng OS/CPU, đúng vendor và có quyền truy cập |
-| `slotListIndex` | Chỉ số trong danh sách slot PKCS #11, `0` là slot đầu | Khác `slot` là **slot ID**; không gán đồng thời cả hai |
-| `cipherTextStealingVariant` | Biến thể **do thư viện native thực hiện** | Chỉ `CS1`, `CS2` hoặc `CS3`; không suy từ mong muốn bên Java |
+| `name` | Instance name; the Java provider typically displays `SunPKCS11-VendorCTS` | Keep the name stable for easier configuration/observability tracking |
+| `library` | Absolute path to the native PKCS #11 library | Matches OS/CPU, vendor, and access permissions |
+| `slotListIndex` | Index in the PKCS #11 slot list, `0` for the first slot | Distinct from `slot` (**slot ID**); do not specify both simultaneously |
+| `cipherTextStealingVariant` | Variant **implemented by the native library** | Only `CS1`, `CS2`, or `CS3`; do not infer from Java-side preference |
 
-Nếu vendor xác nhận backend **CS2** hoặc **CS3**, chỉ thay dòng cuối thành:
+If the vendor confirms the backend uses **CS2** or **CS3**, only change the last line to:
 
 ```properties
 cipherTextStealingVariant = CS2
-# hoặc: cipherTextStealingVariant = CS3
+# or: cipherTextStealingVariant = CS3
 ```
 
-Không đặt cả hai giá trị trong một file. **Một provider instance được cấu hình cho một native library/slot**, và giá trị biến thể phải khớp thực tế đó. Nếu cần nhiều token với implementations khác nhau, tạo **nhiều provider instances** theo từng cấu hình phù hợp.
+Do not put both values in the same file. **One provider instance is configured for one native library/slot**, and the variant value must match that reality. If multiple tokens with different implementations are needed, create **multiple provider instances** with matching configurations.
 
-### 4.2. Trường hợp ngoại lệ NSS
+### 4.2. The NSS exception
 
-Tài liệu Oracle JDK 24/27 ghi **NSS (Network Security Services)** được SunPKCS11 nhận diện là triển khai **`CKM_AES_CTS` theo CS1**, nên Java có thể áp dụng chuyển đổi **CS1 → CS3** ngay cả khi bạn **không khai báo `cipherTextStealingVariant`**.
+Oracle JDK 24/27 documentation notes that **NSS (Network Security Services)** is recognized by SunPKCS11 as implementing **`CKM_AES_CTS` with CS1**, so Java can apply the **CS1 → CS3** conversion even if you **do not declare `cipherTextStealingVariant`**.
 
-**Đừng áp dụng ngoại lệ NSS cho mọi implementation có tên giống NSS hoặc do hãng khác đóng gói.** Hãy xác nhận native library và cấu hình NSS thực sự được nhận diện đúng, rồi kiểm tra encryption/decryption. Việc dùng NSS không tự bảo đảm `CKM_AES_CTS` đang hiện diện trong token hay thuật toán được phép theo policy.
+**Do not apply the NSS exception to every implementation with an NSS-like name or repackaged by another vendor.** Verify that the native library and NSS configuration are actually recognized properly, then test encryption/decryption. Using NSS does not automatically guarantee `CKM_AES_CTS` is present on the token or allowed by policy.
 
-### 4.3. Khi không biết biến thể native thì phải làm gì?
+### 4.3. What to do when the native variant is unknown?
 
-**Không thử lần lượt `CS1`, `CS2`, `CS3` trên dữ liệu production rồi chọn cái “trông hợp lý”.** Một bản tin mã hóa không có MAC/tag có thể giải mã ra bytes mà không thể xác định chắc đó là plaintext đúng.
+**Do not test `CS1`, `CS2`, and `CS3` in turn on production data and pick whichever “looks plausible”.** Encrypted data without a MAC/tag can decrypt to arbitrary bytes with no reliable way to verify it is the true plaintext.
 
-Thay vào đó:
+Instead:
 
-1. Đọc tài liệu nhà sản xuất về **`CKM_AES_CTS`** và biến thể NIST; yêu cầu văn bản xác nhận hoặc test vector có khóa, IV và bản rõ.
-2. Kiểm tra native library, firmware/HSM version, slot, mechanism information và policy trên **token thử nghiệm**.
-3. Nếu chưa xác định chắc, **giữ `CKM_AES_CTS` bị vô hiệu hóa** như mặc định an toàn của SunPKCS11 (trừ NSS đã được nhận diện).
-4. Nếu có thể, thay thế luồng ứng dụng bằng một mode **AEAD** theo giao thức được chuẩn hóa, thay vì cố bật CTS không rõ biến thể.
+1. Read vendor documentation on **`CKM_AES_CTS`** and NIST variants; request written confirmation or a test vector with key, IV, and plaintext.
+2. Inspect the native library, firmware/HSM version, slot, mechanism information, and policies on a **test token**.
+3. If uncertain, **keep `CKM_AES_CTS` disabled** per SunPKCS11's safe default (except for recognized NSS).
+4. Where possible, replace the application flow with an **AEAD** mode under a standardized protocol instead of enabling CTS with an unverified variant.
 
-## 5. Những transformation được hỗ trợ từ JDK 24
+## 5. Transformations supported since JDK 24
 
-Oracle liệt kê bốn tên `Cipher` có thể ánh xạ tới **`CKM_AES_CTS`**:
+Oracle lists four `Cipher` names that can map to **`CKM_AES_CTS`**:
 
-| Java transformation | Điều kiện key | Mechanism |
+| Java transformation | Key condition | Mechanism |
 | --- | --- | --- |
-| `AES/CTS/NoPadding` | AES 128/192/256 bit theo policy/provider | `CKM_AES_CTS` |
-| `AES_128/CTS/NoPadding` | AES key 128 bit | `CKM_AES_CTS` |
-| `AES_192/CTS/NoPadding` | AES key 192 bit | `CKM_AES_CTS` |
-| `AES_256/CTS/NoPadding` | AES key 256 bit | `CKM_AES_CTS` |
+| `AES/CTS/NoPadding` | 128/192/256-bit AES per policy/provider | `CKM_AES_CTS` |
+| `AES_128/CTS/NoPadding` | 128-bit AES key | `CKM_AES_CTS` |
+| `AES_192/CTS/NoPadding` | 192-bit AES key | `CKM_AES_CTS` |
+| `AES_256/CTS/NoPadding` | 256-bit AES key | `CKM_AES_CTS` |
 
-**Tại Java boundary, cả bốn đều sử dụng quy ước CTS/CS3.** Các tên có suffix `128/192/256` giúp làm rõ độ dài khóa theo thuật toán; chúng **không** chọn `CS1`, `CS2`, `CS3`. `Cipher.getInstance("AES/CS1/NoPadding")` **không** phải cách lựa chọn biến thể được Oracle mô tả.
+**At the Java boundary, all four use the CTS/CS3 convention.** Names with `128/192/256` suffixes clarify key length by algorithm; they do **not** select `CS1`, `CS2`, or `CS3`. `Cipher.getInstance("AES/CS1/NoPadding")` **is not** a variant-selection mechanism described by Oracle.
 
-**Dùng đúng dạng đầy đủ `AES/CTS/NoPadding`.** `Cipher.getInstance("AES")` có thể chọn mode/padding mặc định khác nhau giữa providers (ví dụ ECB/PKCS5Padding), không phù hợp cho một hệ thống cần CTS. Mã hóa và giải mã phải dùng **cùng transformation, key, IV và format**.
+**Use the full form `AES/CTS/NoPadding`.** `Cipher.getInstance("AES")` may pick different default modes/paddings across providers (for example ECB/PKCS5Padding), unsuitable for a system requiring CTS. Encryption and decryption must use the **exact same transformation, key, IV, and format**.
 
-### 5.1. Điều kiện provider thực tế
+### 5.1. Practical provider conditions
 
-`CKM_AES_CTS` được đăng ký trong SunPKCS11 **chỉ khi** native implementation và cấu hình cho phép. Ngay cả khi tài liệu JDK có tên thuật toán, runtime vẫn có thể trả:
+`CKM_AES_CTS` is registered in SunPKCS11 **only when** the native implementation and configuration allow it. Even though the JDK documentation lists the algorithm names, runtime may still throw:
 
-- `NoSuchAlgorithmException`/`NoSuchPaddingException` nếu service không được cung cấp.
-- `InvalidKeyException` nếu AES key không hợp lệ hoặc HSM không cho sử dụng.
-- `InvalidAlgorithmParameterException` nếu IV/parameters không phù hợp.
-- `IllegalBlockSizeException` hoặc lỗi provider khác nếu dữ liệu đầu vào không đáp ứng giới hạn.
-- `ProviderException`/native PKCS#11 errors nếu token gặp lỗi session, slot, firmware hoặc library.
+- `NoSuchAlgorithmException`/`NoSuchPaddingException` if the service is not provided.
+- `InvalidKeyException` if the AES key is invalid or disallowed by the HSM.
+- `InvalidAlgorithmParameterException` if the IV/parameters are inappropriate.
+- `IllegalBlockSizeException` or other provider errors if the input fails length constraints.
+- `ProviderException`/native PKCS#11 errors if the token encounters session, slot, firmware, or library errors.
 
-**Điều kiện được liệt kê trong manual ≠ chứng minh có token thật hỗ trợ.** Kết quả phải kiểm chứng trên đúng HSM/vendor build và khóa thực tế.
+**Listed in the manual ≠ proven supported on a real token.** Results must be verified on the actual HSM/vendor build and real keys.
 
-## 6. Đăng ký SunPKCS11 đúng cách bằng `Provider.configure`
+## 6. Properly registering SunPKCS11 with `Provider.configure`
 
-SunPKCS11 nằm trong module **`jdk.crypto.cryptoki`**. Có thể cấu hình ở `conf/security/java.security` cho JDK installation hoặc **cấu hình theo ứng dụng**. Với production, tránh sửa global JDK nếu chỉ một dịch vụ cần provider riêng; ứng dụng có thể load cấu hình tại startup theo đường dẫn đã triển khai.
+SunPKCS11 resides in module **`jdk.crypto.cryptoki`**. It can be configured in `conf/security/java.security` for a JDK installation or **configured per application**. In production, avoid editing the global JDK if only one service needs a specific provider; the application can load configuration at startup from a deployed path.
 
-### 6.1. Ví dụ Java 24 kiểm tra provider và CTS mechanism
+### 6.1. Java 24 example to probe provider and CTS mechanism
 
-Tạo file `Pkcs11CtsProbe24.java`. Nó **không tạo khóa bí mật, không mã hóa và không gọi HSM để xử lý dữ liệu**; mục tiêu là xác nhận file cấu hình được parse, provider tạo được và `Cipher` service có mặt:
+Create `Pkcs11CtsProbe24.java`. It **creates no secret keys, performs no encryption, and makes no HSM data calls**; its purpose is to confirm the config file parses, the provider instantiates, and the `Cipher` service is present:
 
 ```java
 import java.security.Provider;
@@ -180,8 +180,8 @@ public class Pkcs11CtsProbe24 {
                     "SunPKCS11 unavailable: check JDK distribution / jdk.crypto.cryptoki");
         }
 
-        // Quan trọng: configure có thể TRẢ VỀ MỘT Provider KHÁC.
-        // Dùng đối tượng được trả về, không dùng lại base chưa cấu hình.
+        // Important: configure may RETURN A DIFFERENT Provider.
+        // Use the returned instance, not the unconfigured base.
         Provider configured = base.configure(args[0]);
         String transformation = "AES/CTS/NoPadding";
 
@@ -202,7 +202,7 @@ public class Pkcs11CtsProbe24 {
 }
 ```
 
-Lệnh minh họa trên **JDK 24+** khi **đã có file cfg và native library thật**:
+Illustrative command on **JDK 24+** when you **already have a real cfg file and native library**:
 
 ```bash
 javac --release 24 Pkcs11CtsProbe24.java
@@ -211,49 +211,49 @@ java --add-modules jdk.crypto.cryptoki \
      Pkcs11CtsProbe24 /etc/myapp/pkcs11-cts.cfg
 ```
 
-**Chạy trên Windows PowerShell**: đặt lệnh `java` trên một dòng, thay path cfg bằng file được cung cấp. `--add-modules jdk.crypto.cryptoki` giúp chắc chắn module bridge có mặt trong module graph đối với môi trường modular/custom runtime; nó **không thể** cài thêm module đã bị loại khỏi một custom image.
+**Running on Windows PowerShell**: keep the `java` command on one line and replace the cfg path with the supplied file. `--add-modules jdk.crypto.cryptoki` ensures the bridge module is in the module graph for modular/custom runtimes; it **cannot** add back a module stripped from a custom image.
 
-**Không có HSM/native library trong máy?** Ví dụ sẽ không thể kiểm tra provider tương ứng; hãy dùng bài lab SunJCE ở mục 7 để hiểu CTS, nhưng **đừng báo “SunPKCS11 đã PASS” từ kết quả SunJCE**.
+**No HSM/native library on your machine?** The example cannot test that provider; use the SunJCE lab in Section 7 to understand CTS, but **do not report “SunPKCS11 PASSED” based on SunJCE results**.
 
-### 6.2. Tại sao phải giữ provider từ `configure`?
+### 6.2. Why must you keep the provider returned by `configure`?
 
-Oracle yêu cầu:
+Oracle requires:
 
 ```java
 Provider base = Security.getProvider("SunPKCS11");
 Provider configured = base.configure(configFilePath);
-Security.addProvider(configured);  // Chỉ nếu muốn cài vào provider list toàn cục.
+Security.addProvider(configured);  // Only if you want to install into the global provider list.
 ```
 
-**Không** viết:
+**Do not** write:
 
 ```java
 Provider base = Security.getProvider("SunPKCS11");
-base.configure(configFilePath); // Return value bị bỏ qua.
-Security.addProvider(base);    // Sai: có thể vẫn là provider chưa cấu hình.
+base.configure(configFilePath); // Return value discarded.
+Security.addProvider(base);    // Wrong: may still be the unconfigured provider.
 ```
 
-`Provider.configure` **có thể trả một object mới**, do đó caller phải lưu và dùng nó. Ví dụ trong mục 6.1 **truyền provider instance trực tiếp** vào `Cipher.getInstance(transformation, configured)` nên **không cần `Security.addProvider`** và tránh thay đổi provider ordering của cả process.
+`Provider.configure` **can return a new object**, so the caller must capture and use it. The example in Section 6.1 **passes the provider instance directly** to `Cipher.getInstance(transformation, configured)`, avoiding `Security.addProvider` and avoiding altering process-wide provider ordering.
 
-Đối với ứng dụng phổ thông, không nên cố định provider nếu **không** có nhu cầu dùng token; để JCA chọn implementation thích hợp. Nhưng khi **xác nhận CTS của HSM**, phải chỉ định đúng `Provider` để phép thử không vô tình chạy qua SunJCE.
+For general applications, do not pin a provider if there is **no** need to use a token; let JCA pick an appropriate implementation. However, when **verifying HSM CTS**, explicitly specify the `Provider` so the test does not accidentally run through SunJCE.
 
-### 6.3. Cấu hình qua `java.security`
+### 6.3. Configuring via `java.security`
 
-Khi tổ chức **chủ động quản lý JDK image**, có thể cấu hình:
+When an organization **actively manages its JDK image**, you can configure:
 
 ```properties
-# Ví dụ một vị trí trong conf/security/java.security
-# Chỉ minh họa; index phải khớp provider list của bản JDK thật.
+# Example entry in conf/security/java.security
+# Illustrative only; index must match the real JDK's provider list.
 security.provider.N=SunPKCS11 /etc/myapp/pkcs11-cts.cfg
 ```
 
-`N` ở đây là **placeholder**, không phải cấu hình copy-paste trực tiếp. Không ghi đè global `java.security` trên môi trường chia sẻ hoặc vô ý thay đổi thứ tự provider; các chương trình khác có thể sử dụng crypto providers theo chính sách khác. Việc nạp file security properties thông thường xảy ra lúc JVM khởi động, nên sau khi chỉnh cấu hình cần **restart đúng tiến trình**.
+`N` here is a **placeholder**, not copy-paste config. Do not edit global `java.security` in shared environments or inadvertently change provider ordering; other programs may use crypto providers under different policies. Security properties files are typically loaded at JVM startup, so after editing, **restart the relevant process**.
 
-## 7. Lab không cần HSM: xác minh CTS/CS3 với SunJCE
+## 7. HSM-free lab: verifying CTS/CS3 semantics with SunJCE
 
-Vì HSM là phần cứng hoặc native library tùy môi trường, bài lab sau chỉ kiểm tra **ngữ nghĩa độ dài và round-trip** của `AES/CTS/NoPadding` với **SunJCE**. Nó chạy được trên **JDK 24** có SunJCE và **không chứng minh SunPKCS11 hỗ trợ CKM_AES_CTS**.
+Because an HSM is environment-dependent hardware or native software, the lab below only checks **length semantics and round-trip** of `AES/CTS/NoPadding` with **SunJCE**. It runs on **JDK 24** with SunJCE and **does not prove SunPKCS11 supports CKM_AES_CTS**.
 
-Tạo file `AesCtsSunJce24.java`:
+Create `AesCtsSunJce24.java`:
 
 ```java
 import java.security.SecureRandom;
@@ -274,7 +274,7 @@ public class AesCtsSunJce24 {
             byte[] plaintext = new byte[length];
             byte[] iv = new byte[16];
             random.nextBytes(plaintext);
-            random.nextBytes(iv); // IV mới cho MỖI lượt mã hóa với cùng key.
+            random.nextBytes(iv); // Fresh IV for EACH encryption under the same key.
 
             Cipher encrypt = Cipher.getInstance("AES/CTS/NoPadding", "SunJCE");
             encrypt.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
@@ -295,45 +295,45 @@ public class AesCtsSunJce24 {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 24 AesCtsSunJce24.java
 java AesCtsSunJce24
 ```
 
-Kỳ vọng mỗi dòng có `length == ciphertext` và `roundTrip=true`. Output này **không** chứa khóa, IV hay plaintext thật; dữ liệu test được sinh ngẫu nhiên, nên ciphertext thay đổi qua từng lần chạy.
+Every line is expected to show `length == ciphertext` and `roundTrip=true`. This output contains **no** real keys, IVs, or plaintext; test data is randomly generated, so ciphertext varies across runs.
 
-**Giới hạn của lab:**
+**Limitations of this lab:**
 
-1. Nó dùng **SunJCE**, không cấu hình SunPKCS11, không gọi native token và không xác nhận variant CS1/CS2/CS3 của vendor.
-2. Hai bên **đều dùng cùng provider**, nên một round-trip không chứng minh tương thích với một provider khác. Interop phải được kiểm tra bằng **known-answer vectors** hoặc mã hóa bên A/giải mã bên B với cùng key/IV và chính sách quản lý khóa hợp lệ.
-3. Lab sinh key/IV trong bộ nhớ, không đại diện cho **HSM keys không xuất được** hoặc một protocol sản phẩm.
-4. Đây là **thử nghiệm của mode không có integrity**. Với luồng dữ liệu phải chống sửa đổi, không đưa `AES/CTS/NoPadding` trực tiếp vào production mà thiếu cơ chế authentication được thiết kế đúng.
+1. It uses **SunJCE**, does not configure SunPKCS11, makes no native token calls, and does not verify a vendor's CS1/CS2/CS3 variant.
+2. Both sides **use the same provider**, so a round-trip does not prove compatibility with another provider. Interop must be tested using **known-answer vectors** or encrypting on side A / decrypting on side B with the same key/IV and valid key management policy.
+3. The lab generates keys/IVs in memory, which does not represent **non-exportable HSM keys** or a production protocol.
+4. This is a **test of an unauthenticated mode**. For data flows requiring tamper resistance, never deploy `AES/CTS/NoPadding` directly to production without a properly designed authentication mechanism.
 
-## 8. Kiểm tra thực tế trên token: khả năng, khóa và liên thông
+## 8. Real token verification: capabilities, keys, and interoperability
 
-Sau khi probe `Cipher` của SunPKCS11 thành công, cần một vòng kiểm thử **với token dùng cho staging**:
+Once the SunPKCS11 `Cipher` probe succeeds, run a test cycle **against a staging token**:
 
-### 8.1. Điều kiện trước khi bắt đầu
+### 8.1. Prerequisites before starting
 
-- Native library/firmware là **bản vendor đang hỗ trợ**, đúng kiến trúc OS/CPU.
-- Slot/token đúng, đã có phiên đăng nhập/ủy quyền hợp lệ nếu token yêu cầu.
-- Token báo **`CKM_AES_CTS`** với các flags encrypt/decrypt cần thiết; không bị loại qua `disabledMechanisms` hoặc `enabledMechanisms`.
-- Có **AES key dành riêng cho thử nghiệm** và token cho phép dùng cho encryption/decryption; **không** lấy production root key để benchmark.
-- Biến thể thực tế **CS1/CS2/CS3 đã được xác minh** qua vendor docs hoặc test vector độc lập.
+- Native library/firmware is a **vendor-supported version**, matching OS/CPU architecture.
+- Correct slot/token, with valid login/authorization session if required by the token.
+- Token advertises **`CKM_AES_CTS`** with required encrypt/decrypt flags; not excluded via `disabledMechanisms` or `enabledMechanisms`.
+- A **dedicated test AES key** allowed by token policy for encryption/decryption; **never** use a production root key for benchmarking.
+- Actual **CS1/CS2/CS3 variant verified** via vendor docs or independent test vectors.
 
-**Đừng lấy `Cipher.getInstance("AES/CTS/NoPadding")` không có provider cụ thể làm bằng chứng token đã dùng:** JCA có thể chọn **SunJCE** nếu SunPKCS11 không có service. Trong test native, dùng `Cipher.getInstance(..., configured)` và ghi tên provider thật sau `init`.
+**Do not treat `Cipher.getInstance("AES/CTS/NoPadding")` without an explicit provider as proof the token was used:** JCA can pick **SunJCE** if SunPKCS11 lacks the service. In native tests, call `Cipher.getInstance(..., configured)` and log the actual provider name after `init`.
 
-### 8.2. Kiểm tra encrypt/decrypt với token key
+### 8.2. Testing encrypt/decrypt with a token key
 
-Một khi đã có một `SecretKey tokenKey` hợp lệ từ PKCS#11 keystore, key generator hoặc cơ chế quản lý khóa của vendor, thử:
+Once you have a valid `SecretKey tokenKey` from a PKCS#11 keystore, key generator, or vendor key-management mechanism, test:
 
 ```java
-// ĐOẠN MÃ TÍCH HỢP: cần configured (Provider), tokenKey (SecretKey),
-// random (SecureRandom), plaintext (byte[]) từ môi trường thử nghiệm.
+// INTEGRATION SNIPPET: requires configured (Provider), tokenKey (SecretKey),
+// random (SecureRandom), and plaintext (byte[]) from the test environment.
 byte[] iv = new byte[16];
-random.nextBytes(iv); // IV mới, không lặp cùng khóa.
+random.nextBytes(iv); // Fresh IV, never repeated with the same key.
 
 Cipher encrypt = Cipher.getInstance("AES/CTS/NoPadding", configured);
 encrypt.init(Cipher.ENCRYPT_MODE, tokenKey, new IvParameterSpec(iv));
@@ -350,31 +350,31 @@ if (ciphertext.length != plaintext.length ||
 System.out.println("Native provider: " + encrypt.getProvider().getName());
 ```
 
-Đây là **snippet để tích hợp vào test harness có token**, không phải file độc lập; nó cần các imports `Cipher`, `IvParameterSpec` và các biến đã nêu. Một số HSM **không cho đưa `SecretKeySpec` từ RAM vào token**, hoặc từ chối encryption với khóa có policy chỉ dùng cho wrapping. Không vượt qua chính sách bằng cách export/import private/secret key tùy ý; hãy tạo hoặc nạp **khóa test được phép** qua cơ chế vendor.
+This is a **snippet for integration into a token-enabled test harness**, not a standalone file; it requires `Cipher`, `IvParameterSpec` imports and the listed variables. Some HSMs **forbid importing `SecretKeySpec` from RAM into the token**, or reject encryption with keys restricted to wrapping. Do not bypass policy by exporting/importing arbitrary private/secret keys; create or load **authorized test keys** through vendor mechanisms.
 
-Kiểm tra với nhiều độ dài: **16, 17, 31, 32, 33 byte** và các trường hợp dữ liệu lớn/thành nhiều chunks nếu hệ thống hỗ trợ streaming. Từng provider có thể xử lý buffering `update()`/`doFinal()` khác nhau, nên trước khi deploy phải chạy **test theo đúng API pattern** của ứng dụng thật, không chỉ một lần `doFinal`.
+Test multiple lengths: **16, 17, 31, 32, 33 bytes** and large/multi-chunk data if the system supports streaming. Individual providers may buffer `update()`/`doFinal()` differently, so before deploying you must run **tests matching the exact API pattern** of the real application, not only a single `doFinal`.
 
-### 8.3. Test interoperability, không chỉ round-trip nội bộ
+### 8.3. Interoperability testing, not just internal round-trips
 
-Với **khóa test có thể dùng được ở cả hai providers**, cùng key và IV, tạo test vectors cho:
+Using a **test key usable across both providers**, with the same key and IV, build test vectors for:
 
-| Test | Bên encrypt | Bên decrypt/đối chiếu | Điều cần chứng minh |
+| Test | Encryptor | Decryptor/comparator | What must be proven |
 | --- | --- | --- | --- |
-| A | SunJCE CS3 | SunJCE CS3 | Mẫu Java/reference tự round-trip |
-| B | SunPKCS11 được config theo native variant | SunPKCS11 đó | Token thực thi được CTS và kết quả có độ dài đúng |
-| C | SunPKCS11 | SunJCE CS3 | Ciphertext **Java boundary** đã được chuyển về CS3 |
-| D | SunJCE CS3 | SunPKCS11 | Native provider giải mã CS3 được Java gửi xuống |
-| E | Reference vector NIST/vendor | Cả hai providers | Xác minh bytes, không chỉ tính đúng sau vòng tự mã hóa/giải mã |
+| A | SunJCE CS3 | SunJCE CS3 | Java/reference self round-trip |
+| B | SunPKCS11 configured for native variant | Same SunPKCS11 | Token executes CTS and output length matches |
+| C | SunPKCS11 | SunJCE CS3 | Ciphertext at **Java boundary** converted cleanly to CS3 |
+| D | SunJCE CS3 | SunPKCS11 | Native provider decrypts CS3 passed down from Java |
+| E | NIST/vendor reference vector | Both providers | Byte-level verification, not just encrypt/decrypt symmetry |
 
-**Không chạy C/D bằng cách xuất khóa non-exportable từ HSM.** Trong trường hợp khóa không được phép xuất, dùng **test key được phép import vào token** hoặc một bộ **known-answer vectors công khai/được vendor cung cấp** theo quy trình staging. Nếu không có phương thức chia sẻ test key hợp lệ, có thể kiểm chứng một phần rồi báo rõ giới hạn, không giả vờ đã chứng minh cross-provider compatibility.
+**Do not run C/D by exporting non-exportable keys from an HSM.** Where keys are non-exportable, use a **test key permitted for import into the token** or **public/vendor-supplied known-answer vectors** following staging procedures. If there is no authorized way to share a test key, perform partial verification and explicitly document the limitation instead of claiming proven cross-provider compatibility.
 
-**Vì sao cần test cả 32 byte?** Với plaintext chia hết block size, một số biến thể khác nhau dù không có partial block; CS3 hoán đổi hai block cuối (khi có ít nhất hai block). Test chỉ với 17 hoặc 31 byte chưa đủ để phát hiện mọi lỗi cấu hình biến thể.
+**Why test 32 bytes as well?** With block-aligned plaintext, some variants still differ even with no partial block; CS3 swaps the final two blocks (when there are at least two blocks). Testing only 17 or 31 bytes is insufficient to catch every variant misconfiguration.
 
-## 9. Quan sát và chẩn đoán SunPKCS11
+## 9. Observing and diagnosing SunPKCS11
 
-### 9.1. `showInfo=true` khi debug
+### 9.1. `showInfo=true` during debugging
 
-Bạn có thể tạm bổ sung vào cfg của **môi trường thử nghiệm**:
+You can temporarily add this to a **test environment** cfg:
 
 ```properties
 name = VendorCTS
@@ -384,9 +384,9 @@ cipherTextStealingVariant = CS1
 showInfo = true
 ```
 
-Khi khởi tạo provider, SunPKCS11 có thể in thông tin **native library, slot, token và mechanisms** mà library báo cáo. Tìm `CKM_AES_CTS`, kiểm tra các thuật toán mà instance `SunPKCS11-VendorCTS` thực sự đăng ký.
+When the provider initializes, SunPKCS11 can print **native library, slot, token, and mechanism** info reported by the library. Look for `CKM_AES_CTS` and verify which algorithms the `SunPKCS11-VendorCTS` instance actually registers.
 
-**Không dùng `showInfo=true` đại trà trong production logs**: log có thể để lộ metadata token/slot, đường dẫn thư viện hoặc cấu hình hạ tầng. Thu thập theo chính sách log hiện hành và tắt khi kết thúc sự cố.
+**Do not leave `showInfo=true` enabled broadly in production logs**: output can expose token/slot metadata, library paths, or infrastructure configuration. Collect per active logging policy and turn it off once troubleshooting ends.
 
 ### 9.2. JDK debug flag
 
@@ -396,143 +396,143 @@ java --add-modules jdk.crypto.cryptoki \
      Pkcs11CtsProbe24 /etc/myapp/pkcs11-cts.cfg
 ```
 
-`-Djava.security.debug=sunpkcs11` có thể cung cấp thêm thông tin provider lúc load library/slot/token. **Đừng bao giờ in PIN, key material hay ciphertext nhạy cảm** vào log. Debug logging có chi phí và đôi khi làm thay đổi timing; không chạy liên tục như một benchmark throughput.
+`-Djava.security.debug=sunpkcs11` can provide extra provider details while loading the library/slot/token. **Never print PINs, key material, or sensitive ciphertext** into logs. Debug logging carries overhead and can alter timing; do not leave it on continuously during throughput benchmarks.
 
-### 9.3. Những lỗi thường gặp
+### 9.3. Common errors
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Kiểm tra/khắc phục |
+| Symptom | Likely cause | Check/remediation |
 | --- | --- | --- |
-| `Security.getProvider("SunPKCS11")==null` | JDK/custom image thiếu `jdk.crypto.cryptoki` hoặc provider không được đăng ký | Kiểm tra JDK distribution/module list/provider config; đưa đúng module vào runtime |
-| `Provider.configure` thất bại | Sai cú pháp cfg, đường dẫn library sai, slot không tồn tại hoặc load native library lỗi | Xác minh `library`, `slot`/`slotListIndex`, quyền OS và log `sunpkcs11` |
-| `AES/CTS/NoPadding` không xuất hiện trong provider | `CKM_AES_CTS` không có; variant chưa cấu hình, không phải NSS; mechanism bị disable | Kiểm tra mechanism list + `cipherTextStealingVariant` + `enabledMechanisms`/`disabledMechanisms` |
-| Token báo `CKM_AES_CTS` nhưng Java vẫn không dùng | Cấu hình không chỉ ra **biến thể native**, ngoại lệ NSS không áp dụng | Khai báo đúng `CS1`/`CS2`/`CS3` theo vendor, không đoán |
-| `Cipher.getInstance(...)` chạy thành công nhưng provider là `SunJCE` | JCA chọn implementation phần mềm vì không yêu cầu token | Test với `Cipher.getInstance(transformation, configured)` và xác minh provider |
-| `InvalidKeyException` hoặc lỗi PKCS#11 `CKR_KEY_FUNCTION_NOT_PERMITTED` | Key chưa có quyền `CKA_ENCRYPT`/`CKA_DECRYPT` hoặc key format không được token chấp nhận | Tạo/lấy test key được policy cho phép, không bypass HSM |
-| `InvalidAlgorithmParameterException` | IV sai độ dài/không được provider chấp nhận | Dùng `IvParameterSpec` với AES IV **16 byte**, đối chiếu vendor docs |
-| `IllegalBlockSizeException` / token length error | Input ngắn hơn block hoặc token giới hạn độ dài | Test `16/17/31/32/33` và tuân theo token constraints |
-| `Ciphertext` khác giữa Java và native app | Cấu hình sai CS1/CS2/CS3 hoặc key, IV, bytes không giống | So sánh test vectors có điều kiện với **cùng key/IV** và độ dài 17, 32, 33 |
-| `javax.crypto.BadPaddingException` không xuất hiện dù dữ liệu bị sửa | CTS/NoPadding **không xác thực** | Không xem việc giải mã không lỗi là chứng minh tính toàn vẹn; cần MAC/AEAD |
-| `ProviderException` sau khi token bị rút/disconnect | PKCS#11 session/token không còn khả dụng | Xử lý session lifecycle, token failover, retry có kiểm soát |
-| Bản Java 24 chạy tốt nhưng Java 27 không | Native library, module graph, provider selection hoặc security policy thay đổi | Pin vendor build, so sánh mechanisms/known-answer vectors trên mỗi JDK đích |
+| `Security.getProvider("SunPKCS11")==null` | JDK/custom image lacks `jdk.crypto.cryptoki` or provider not registered | Check JDK distribution/module list/provider config; include module in runtime |
+| `Provider.configure` fails | Invalid cfg syntax, wrong library path, missing slot, or native load error | Verify `library`, `slot`/`slotListIndex`, OS permissions, and `sunpkcs11` logs |
+| `AES/CTS/NoPadding` missing from provider | `CKM_AES_CTS` absent; variant unconfigured and not NSS; mechanism disabled | Check mechanism list + `cipherTextStealingVariant` + `enabledMechanisms`/`disabledMechanisms` |
+| Token reports `CKM_AES_CTS` yet Java still won't use it | Config does not specify **native variant** and NSS exception does not apply | Declare exact `CS1`/`CS2`/`CS3` per vendor; do not guess |
+| `Cipher.getInstance(...)` succeeds yet provider is `SunJCE` | JCA picked software implementation because token wasn't requested | Test with `Cipher.getInstance(transformation, configured)` and verify provider |
+| `InvalidKeyException` or PKCS#11 `CKR_KEY_FUNCTION_NOT_PERMITTED` | Key lacks `CKA_ENCRYPT`/`CKA_DECRYPT` or key format rejected by token | Create/load policy-permitted test key; do not bypass HSM |
+| `InvalidAlgorithmParameterException` | Wrong IV length or unsupported parameter | Use `IvParameterSpec` with a **16-byte** AES IV; consult vendor docs |
+| `IllegalBlockSizeException` / token length error | Input shorter than one block or token length restriction | Test `16/17/31/32/33` and obey token constraints |
+| `Ciphertext` differs between Java and native app | Wrong CS1/CS2/CS3 config or mismatched key, IV, or bytes | Compare controlled test vectors with **same key/IV** at lengths 17, 32, 33 |
+| `javax.crypto.BadPaddingException` not thrown on tampered data | CTS/NoPadding **does not authenticate** | Do not treat error-free decryption as proof of integrity; use MAC/AEAD |
+| `ProviderException` after token removal/disconnect | PKCS#11 session/token no longer valid | Handle session lifecycle, token failover, and controlled retries |
+| Works on Java 24 yet fails on Java 27 | Native library, module graph, provider selection, or security policy changed | Pin vendor builds; compare mechanisms/known-answer vectors on each target JDK |
 
-## 10. Bảo mật: khi nào nên và không nên triển khai AES-CTS
+## 10. Security: when to deploy and when not to deploy AES-CTS
 
-### 10.1. Trường hợp có lý do duy trì CTS
+### 10.1. Cases with valid reasons to keep CTS
 
-- **Interoperability với hệ thống kế thừa còn được hỗ trợ**, ví dụ giao thức đã cố định CBC-CS3 hoặc Kerberos cần tương thích.
-- **Định dạng dữ liệu buộc ciphertext giữ nguyên độ dài**, được thiết kế từ trước, có **cơ chế xác thực toàn vẹn riêng**.
-- **Khóa nằm trong HSM** và tổ chức yêu cầu thực hiện phép AES-CTS theo policy đã thẩm định, không xuất raw key khỏi token.
+- **Interoperability with a still-supported legacy system**, such as a fixed CBC-CS3 protocol or Kerberos compatibility.
+- **Pre-existing data format requiring length-preserving ciphertext**, coupled with a **separate integrity authentication mechanism**.
+- **Keys stored in an HSM** where policy requires performing AES-CTS under an audited standard without exporting raw keys from the token.
 
-Ngay cả khi có một lý do chính đáng, cần rõ **variant ở native boundary** và kiểm thử cả CS1/CS2/CS3 trong các trường hợp biên. Không được sửa nhãn variant sau khi đã mã hóa dữ liệu rồi giả định lịch sử ciphertext vẫn đọc được nếu chưa kiểm chứng.
+Even with a valid reason, clarify the **variant at the native boundary** and test CS1/CS2/CS3 across boundary cases. Never change the variant label after data has already been encrypted and assume historical ciphertext remains readable without verification.
 
-### 10.2. Trường hợp không nên chọn CTS cho thiết kế mới
+### 10.2. Cases where CTS should not be chosen for new designs
 
-Với **dịch vụ mới muốn mã hóa dữ liệu cần bảo mật và phát hiện sửa đổi**, ưu tiên **AES-GCM** hoặc AEAD thích hợp (như ChaCha20-Poly1305 nếu được provider hỗ trợ), và có **quy trình quản lý nonce/IV nghiêm ngặt**. AES-CTS:
+For **new services encrypting data needing confidentiality and tamper detection**, prefer **AES-GCM** or an appropriate AEAD mode (such as ChaCha20-Poly1305 if supported by the provider), with a **strict nonce/IV management process**. AES-CTS:
 
-1. Không tạo authentication tag.
-2. Có tính malleability của CBC và không ngăn việc sửa ciphertext.
-3. Buộc các bên thống nhất và ghi đúng **CS1/CS2/CS3**, tăng rủi ro tương thích.
-4. Không cho phép xác nhận một plaintext đã được giải mã đúng chỉ vì `doFinal` không ném exception.
+1. Produces no authentication tag.
+2. Retains CBC malleability and does not prevent ciphertext modification.
+3. Forces parties to agree on and document **CS1/CS2/CS3**, raising compatibility risk.
+4. Cannot confirm plaintext was decrypted validly merely because `doFinal` threw no exception.
 
-**Không tự gắn thêm “HMAC của ciphertext” vào một thiết kế chưa đánh giá.** Nếu phải dùng CTS vì yêu cầu tương thích, chọn cấu trúc encrypt-then-MAC, key separation, coverage IV/metadata và xử lý lỗi theo một **giao thức đã được đánh giá**. Đừng coi CTS + một chuỗi `MessageDigest` thông thường là authenticated encryption.
+**Do not tack an “HMAC of ciphertext” onto an unreviewed design.** If CTS is required for compatibility, adopt encrypt-then-MAC, key separation, IV/metadata coverage, and error handling per a **reviewed protocol**. Do not treat CTS + an ad-hoc `MessageDigest` string as authenticated encryption.
 
-### 10.3. Quản lý key/IV và lifecycle HSM
+### 10.3. Key/IV management and HSM lifecycle
 
-- **Không log** key, PIN, token passphrase hoặc raw secret bytes. Không đưa PIN vào command line hoặc checked-in config.
-- **Tạo IV mới theo protocol** cho các lần mã hóa với cùng key, lưu/truyền IV cùng ciphertext theo format được định nghĩa, và xác thực chúng nếu protocol có MAC.
-- **Bảo toàn thuộc tính HSM** (`CKA_SENSITIVE`, `CKA_EXTRACTABLE`, `CKA_ENCRYPT`, `CKA_DECRYPT`). Không cố export key `non-extractable` chỉ để so SunJCE với SunPKCS11.
-- **Đặt version** cho provider config/vendor/firmware, token slot/key ID và crypto protocol. Khi rollback, phải hiểu ciphertext đã được ghi bằng variant nào ở phía native và theo định dạng CS3 ở Java boundary.
-- **Kiểm thử error path:** token offline, key hết hạn, quyền key bị rút, phiên đăng nhập không có, update firmware và restart JVM.
+- **Never log** keys, PINs, token passphrases, or raw secret bytes. Never pass PINs on the command line or in checked-in configs.
+- **Generate fresh IVs per protocol** for encryptions under the same key, store/transmit IVs with ciphertext in a defined format, and authenticate them if the protocol uses a MAC.
+- **Preserve HSM attributes** (`CKA_SENSITIVE`, `CKA_EXTRACTABLE`, `CKA_ENCRYPT`, `CKA_DECRYPT`). Do not try to export `non-extractable` keys merely to compare SunJCE against SunPKCS11.
+- **Version** provider configs, vendor/firmware versions, token slots/key IDs, and crypto protocols. During rollback, understand which variant wrote existing ciphertext on the native side and CS3 formatting at the Java boundary.
+- **Test error paths:** offline token, expired key, revoked key permissions, missing login session, firmware updates, and JVM restarts.
 
-## 11. Chọn mode/thuật toán: bảng quyết định
+## 11. Selecting a mode/algorithm: decision table
 
-| Mục tiêu | Lựa chọn đề xuất | Điều cần kiểm tra |
+| Goal | Recommended choice | What to verify |
 | --- | --- | --- |
-| Cần giải mã ciphertext CS3 của hệ thống hỗ trợ AES-CTS | `AES/CTS/NoPadding` qua provider phù hợp | Đúng key/IV và native `cipherTextStealingVariant`; khả năng đọc dữ liệu cũ |
-| Native `CKM_AES_CTS` là CS1 | `cipherTextStealingVariant = CS1` | Java boundary đã chuyển CS1 ↔ CS3 đúng cả plaintext partial/full-block |
-| Native `CKM_AES_CTS` là CS2 | `cipherTextStealingVariant = CS2` | Nhất là test plaintext có độ dài **chia hết 16** |
-| Native `CKM_AES_CTS` là CS3 | `cipherTextStealingVariant = CS3` | Chọn đúng theo vendor docs, không dựa vào output đoán |
-| Sử dụng NSS được SunPKCS11 nhận diện | Có thể không cần set variant; Java biết NSS là CS1 | `CKM_AES_CTS` thực có và token cho phép |
-| Không xác định được variant hoặc native không hỗ trợ CTS | **Không ép bật CTS** | Giữ `CKM_AES_CTS` disabled; lựa chọn khác theo giao thức |
-| Dữ liệu mới cần confidentiality + integrity | **AEAD** như AES-GCM thay vì CTS | Nonce uniqueness, authentication tag, key policy và HSM support |
-| App chỉ cần chạy trên phần mềm, không có yêu cầu HSM | JCA `Cipher` chọn provider phù hợp; có thể SunJCE | Đừng hardcode SunPKCS11 hoặc coi nó là bắt buộc |
-| Workload HSM nhiều requests | Benchmark thực tế trên token với CTS nếu bắt buộc | Session limits, CPU, native call overhead, concurrency, p95/p99 |
+| Need to decrypt CS3 ciphertext from an AES-CTS system | `AES/CTS/NoPadding` via appropriate provider | Matching key/IV and native `cipherTextStealingVariant`; readability of legacy data |
+| Native `CKM_AES_CTS` is CS1 | `cipherTextStealingVariant = CS1` | Java boundary converts CS1 ↔ CS3 properly for partial and full blocks |
+| Native `CKM_AES_CTS` is CS2 | `cipherTextStealingVariant = CS2` | Especially test plaintexts whose length is **divisible by 16** |
+| Native `CKM_AES_CTS` is CS3 | `cipherTextStealingVariant = CS3` | Select strictly from vendor docs, not by guessing outputs |
+| Using NSS recognized by SunPKCS11 | Variant setting may be omitted; Java knows NSS is CS1 | `CKM_AES_CTS` actually present and permitted by token |
+| Unknown variant or native lacks CTS support | **Do not force-enable CTS** | Keep `CKM_AES_CTS` disabled; pick another option per protocol |
+| New data requiring confidentiality + integrity | **AEAD** such as AES-GCM instead of CTS | Nonce uniqueness, authentication tag, key policy, and HSM support |
+| App only runs in software with no HSM requirement | JCA `Cipher` picks suitable provider; e.g., SunJCE | Do not hardcode SunPKCS11 or treat it as mandatory |
+| High-request HSM workload | Benchmark directly on token with CTS if required | Session limits, CPU, native call overhead, concurrency, p95/p99 |
 
-## 12. Triển khai theo lộ trình an toàn
+## 12. Safe rollout roadmap
 
-### Bước 1 — Kiểm tra phiên bản và nền tảng
+### Step 1 — Verify version and platform
 
 ```bash
 java --version
 java --list-modules
 ```
 
-Tìm `jdk.crypto.cryptoki` trong danh sách. Nếu custom runtime image đã bị `jlink` loại module này, startup flags **không thể bổ sung module bị thiếu**; phải xây dựng lại runtime đúng module graph.
+Look for `jdk.crypto.cryptoki` in the list. If a custom runtime image created with `jlink` stripped this module, startup flags **cannot add back a missing module**; rebuild the runtime with the proper module graph.
 
-**JDK 24 đã đủ** để cấu hình CTS; API và thuộc tính vẫn có trên JDK 27. Tuy vậy, hãy dùng JDK/vendor build được hỗ trợ bảo mật cho production, thay vì ghim JDK 24 đã qua chu kỳ phát hành thường xuyên chỉ để giữ một option không còn mới.
+**JDK 24 is sufficient** to configure CTS; the API and property remain on JDK 27. Nevertheless, use a JDK/vendor build receiving security support for production instead of pinning JDK 24 past its regular release cycle just to keep an option that is no longer new.
 
-### Bước 2 — Đối chiếu native backend
+### Step 2 — Cross-check the native backend
 
-Xác minh native `CKM_AES_CTS`, vendor variant CS1/CS2/CS3, slot ID/index, AES key sizes và các policy/firmware ràng buộc. Không viết config chỉ dựa trên một dòng quảng cáo “AES-CTS supported”.
+Verify native `CKM_AES_CTS`, vendor variant CS1/CS2/CS3, slot ID/index, AES key sizes, and policy/firmware constraints. Do not write config based solely on a marketing bullet saying “AES-CTS supported”.
 
-### Bước 3 — Cấu hình provider có kiểm soát
+### Step 3 — Configure the provider under control
 
-Tạo cfg riêng trong secret/config deployment store với `name`, `library`, `slot/slotListIndex`, `cipherTextStealingVariant`. Quyền đọc file cấu hình và native library phải phù hợp OS process; không lưu PIN trong file hoặc repo.
+Create a dedicated cfg in a secret/config deployment store with `name`, `library`, `slot/slotListIndex`, `cipherTextStealingVariant`. Permissions on the config file and native library must suit the OS process; never store PINs in the file or repo.
 
-### Bước 4 — Probe dịch vụ, rồi chạy test với token
+### Step 4 — Probe the service, then run token tests
 
-Dùng `Pkcs11CtsProbe24` để kiểm tra provider đăng ký đúng transformation. Sau đó tạo/lấy **test key**, mã hóa/giải mã các độ dài biên, test được integrity policy của ứng dụng, và cross-provider vectors nếu có quyền sử dụng cùng key test.
+Use `Pkcs11CtsProbe24` to confirm the provider registers the transformation. Next, create/obtain a **test key**, encrypt/decrypt boundary lengths, test application integrity policies, and run cross-provider vectors if authorized to share the test key.
 
-### Bước 5 — Đo hiệu năng thực
+### Step 5 — Measure real performance
 
-Đo throughput và latency của **encryption, decryption và token sessions**, không chỉ thời gian `Cipher.getInstance()`. So sánh cùng data sizes và concurrency trên JDK đang nâng; chú ý PCIe/network HSM, số phiên, session pooling, lỗi tạm thời và những lần firmware restart.
+Measure throughput and latency of **encryption, decryption, and token sessions**, not just `Cipher.getInstance()` time. Compare at equal data sizes and concurrency on the target JDK; watch PCIe/network HSMs, session counts, session pooling, transient errors, and firmware restarts.
 
-### Bước 6 — Canary/rollout
+### Step 6 — Canary/rollout
 
-Giữ **crypto config, provider name, variant, vendor version, key identifiers** dưới quản lý thay đổi; canary với dữ liệu không nhạy cảm, kiểm tra backward compatibility. Có kế hoạch rollback **không mất khả năng giải mã dữ liệu đã ghi** và theo dõi `NoSuchAlgorithmException`, `InvalidKeyException`, `ProviderException` cùng số liệu chức năng.
+Keep **crypto config, provider name, variant, vendor version, key identifiers** under change control; canary with non-sensitive data and verify backward compatibility. Have a rollback plan **that does not lose the ability to decrypt already-written data**, and monitor `NoSuchAlgorithmException`, `InvalidKeyException`, `ProviderException`, and functional metrics.
 
-## 13. Những ngộ nhận cần tránh
+## 13. Misconceptions to avoid
 
-| Ngộ nhận | Thực tế theo JDK 24–27 |
+| Misconception | Reality in JDK 24–27 |
 | --- | --- |
-| “JDK có SunPKCS11 nên không cần thư viện native” | SunPKCS11 chỉ là bridge, cần thư viện PKCS #11 và token/slot phù hợp |
-| “Bật CS3 thì HSM native chạy CS3” | Config mô tả **variant đang có của backend**; SunPKCS11 đưa output ở **Java boundary** về CS3 |
-| “Không khai báo variant thì JVM tự đoán đúng” | Mặc định `CKM_AES_CTS` bị disable **trừ NSS được biết dùng CS1** |
-| “`AES/CTS/NoPadding` bắt buộc phần cứng” | SunJCE cũng hỗ trợ transformation, phải chọn provider khi test token |
-| “CTS giống CBC/PKCS5Padding” | CTS giữ độ dài ciphertext; PKCS5Padding thường làm tăng độ dài |
-| “CTS đảm bảo thông điệp không bị sửa” | CTS **không xác thực**, cần MAC/giao thức phù hợp hoặc AEAD |
-| “Plaintext ngắn 1 byte vẫn được mã hóa bằng CTS” | NIST yêu cầu **ít nhất 16 byte** với AES; token có thể giới hạn thêm |
-| “Một round-trip với token là đủ chứng minh interop” | Cần known-answer/cross-provider vectors, đặc biệt **32 byte** |
-| “Độ dài AES key 256 bit thì IV cũng 256 bit” | AES **block size 128 bit**, IV CBC/CTS là **16 byte** |
-| “Phải sửa `java.security` của mọi JDK” | Có thể dùng `Provider.configure(cfg)` và truyền object provider trực tiếp cho `Cipher` |
-| “`Security.addProvider(base)` sau `base.configure` là đúng” | Phải dùng **provider được trả về** từ `configure` |
-| “Mọi HSM đều import `SecretKeySpec` và cho xuất key” | Chính sách token/HSM có thể cấm, cần dùng test key hợp lệ |
-| “AES-CTS Java 24 là API preview” | Đây là **bổ sung SunPKCS11 ổn định** JDK-8330842, không cần `--enable-preview` |
+| “JDK includes SunPKCS11 so no native library is needed” | SunPKCS11 is only a bridge; a PKCS #11 library and matching token/slot are required |
+| “Setting CS3 makes the native HSM run CS3” | Config describes the **backend's existing variant**; SunPKCS11 normalizes output at the **Java boundary** to CS3 |
+| “Omitting the variant lets the JVM guess right” | `CKM_AES_CTS` is disabled by default **unless NSS is known to use CS1** |
+| “`AES/CTS/NoPadding` requires hardware” | SunJCE also supports the transformation; specify the provider when testing a token |
+| “CTS is just like CBC/PKCS5Padding” | CTS preserves ciphertext length; PKCS5Padding typically increases length |
+| “CTS guarantees messages weren't tampered with” | CTS **does not authenticate**; a proper MAC/protocol or AEAD is required |
+| “A 1-byte plaintext can be encrypted with CTS” | NIST requires **at least 16 bytes** for AES; tokens may impose additional limits |
+| “One round-trip with the token proves interop” | Known-answer/cross-provider vectors are needed, especially **32 bytes** |
+| “256-bit AES key means a 256-bit IV too” | AES **block size is 128 bits**; CBC/CTS IV is **16 bytes** |
+| “Must edit `java.security` on every JDK” | You can use `Provider.configure(cfg)` and pass the provider object directly to `Cipher` |
+| “`Security.addProvider(base)` after `base.configure` is right” | Must use the **provider returned** by `configure` |
+| “Every HSM imports `SecretKeySpec` and exports keys” | Token/HSM policy may forbid it; use authorized test keys |
+| “AES-CTS in Java 24 is a preview API” | It is a **stable SunPKCS11 enhancement** JDK-8330842, requiring no `--enable-preview` |
 
-## 14. Checklist triển khai và nguồn tham khảo
+## 14. Implementation checklist and references
 
-1. **Khả năng JDK:** JDK 24+ có `SunPKCS11` trong `jdk.crypto.cryptoki`; trên JDK 27 thuộc tính còn được tài liệu hóa.
-2. **Native mechanism:** kiểm tra `CKM_AES_CTS` thực sự có trong token và có quyền encrypt/decrypt.
-3. **Vendor variant:** xác nhận CS1/CS2/CS3, **không đoán**; NSS là ngoại lệ được tài liệu Oracle nêu.
-4. **Config đúng:** `cipherTextStealingVariant = CS1|CS2|CS3` mô tả native variant, provider trả về quy ước CS3.
-5. **Không fallback nhầm:** dùng `Cipher.getInstance(..., configured)` khi test HSM; log provider name sau init trong môi trường test.
-6. **Kiểm soát khóa:** 16/24/32-byte AES key, 16-byte IV, không lộ PIN/secret, không bypass HSM policy.
-7. **Test ranh giới:** 16/17/31/32/33 byte và streaming `update/doFinal`; CTS chỉ hỗ trợ input ít nhất một block theo NIST.
-8. **Test interop:** round-trip trên token **và** known-answer/cross-provider nếu được phép; kiểm tra case full block của CS3.
-9. **Đúng security model:** CTS không xác thực; greenfield ưu tiên AEAD nếu phù hợp.
-10. **Quản lý rollout:** vendor firmware/native lib/JDK build/config/key IDs versioned, canary, rollback và giám sát.
-11. **Chẩn đoán:** `showInfo=true` và `-Djava.security.debug=sunpkcs11` trong staging, tránh log nhạy cảm.
-12. **Không lỗi thời:** không xóa support CTS vì JDK24 cũ, nhưng cũng không đề xuất CTS như mặc định cho encryption mới.
+1. **JDK capability:** JDK 24+ includes `SunPKCS11` in `jdk.crypto.cryptoki`; in JDK 27 the property remains documented.
+2. **Native mechanism:** verify `CKM_AES_CTS` actually exists on the token with encrypt/decrypt permissions.
+3. **Vendor variant:** confirm CS1/CS2/CS3, **never guess**; NSS is the documented Oracle exception.
+4. **Correct config:** `cipherTextStealingVariant = CS1|CS2|CS3` describes the native variant; the provider returns CS3 convention.
+5. **No accidental fallback:** use `Cipher.getInstance(..., configured)` when testing HSMs; log the provider name after `init` in test environments.
+6. **Key controls:** 16/24/32-byte AES key, 16-byte IV, no leaked PIN/secret, no HSM policy bypasses.
+7. **Boundary tests:** 16/17/31/32/33 bytes and streaming `update/doFinal`; CTS only supports inputs of at least one block per NIST.
+8. **Interop tests:** round-trip on token **and** known-answer/cross-provider where permitted; check CS3 full-block cases.
+9. **Sound security model:** CTS does not authenticate; greenfield designs prefer AEAD where appropriate.
+10. **Rollout management:** versioned vendor firmware/native lib/JDK build/config/key IDs, canary, rollback, and monitoring.
+11. **Diagnostics:** `showInfo=true` and `-Djava.security.debug=sunpkcs11` in staging, avoiding sensitive logs.
+12. **Stay current:** do not remove CTS support just because JDK 24 is older, nor recommend CTS as the default for new encryption.
 
-### Nguồn chính thức
+### Official sources
 
-1. [Oracle JDK 24 Release Notes — JDK-8330842: SunPKCS11 CKM_AES_CTS](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): bốn transformations, config `cipherTextStealingVariant`, mặc định disabled trừ NSS.
-2. [Oracle Java 24 — PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/24/security/pkcs11-reference-guide1.html): `name`/`library`/`slot`, cơ chế `CKM_AES_CTS`, `Provider.configure`, `showInfo` và debugging.
-3. [Oracle Java 27 — PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/27/security/pkcs11-reference-guide1.html): xác nhận thuộc tính và nhóm thuật toán CTS vẫn được hỗ trợ trong JDK mới.
-4. [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/): tổng quan chính thức về AES-CTS của SunPKCS11 và điều kiện native hỗ trợ.
-5. [NIST SP 800-38A Addendum (2010) — Three Variants of Ciphertext Stealing](https://csrc.nist.gov/pubs/sp/800/38/a/sup/final): định nghĩa CBC-CS1/CS2/CS3, giới hạn độ dài và nguyên tắc không mở rộng ciphertext.
-6. [NIST SP 800-38A Addendum PDF](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-38a-add.pdf): quy tắc hoán đổi phần ciphertext cuối, kể cả trường hợp nhiều block đầy đủ của CS3.
-7. [Oracle JDK 24 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): biến thể `AES/CTS/NoPadding` trong SunJCE, vai trò providers và lưu ý chọn provider khi ứng dụng có token.
-8. [Oracle Java 24 — `Provider.configure` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Provider.html): sử dụng **provider được trả về** từ phương thức `configure`.
-9. [Oracle Java 24 — `Cipher` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/Cipher.html): thuật toán/mode/padding, `getInstance`, `init`, `update`, `doFinal` và `getProvider`.
-10. [Oracle Java 27 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/27/security/): bối cảnh cấu hình JCA/JCE, token, provider và các chính sách mật mã vẫn còn hiệu lực.
+1. [Oracle JDK 24 Release Notes — JDK-8330842: SunPKCS11 CKM_AES_CTS](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): four transformations, `cipherTextStealingVariant` config, disabled by default except NSS.
+2. [Oracle Java 24 — PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/24/security/pkcs11-reference-guide1.html): `name`/`library`/`slot`, `CKM_AES_CTS` mechanism, `Provider.configure`, `showInfo`, and debugging.
+3. [Oracle Java 27 — PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/27/security/pkcs11-reference-guide1.html): confirms the property and CTS algorithm family remain supported in newer JDKs.
+4. [Inside Java — JDK 24 Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/): official overview of SunPKCS11 AES-CTS and native support conditions.
+5. [NIST SP 800-38A Addendum (2010) — Three Variants of Ciphertext Stealing](https://csrc.nist.gov/pubs/sp/800/38/a/sup/final): definitions of CBC-CS1/CS2/CS3, length limits, and non-expansion principle.
+6. [NIST SP 800-38A Addendum PDF](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-38a-add.pdf): rules for swapping final ciphertext portions, including multi-block full-block CS3 cases.
+7. [Oracle JDK 24 — JDK Providers Documentation](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html): `AES/CTS/NoPadding` in SunJCE, provider roles, and notes on selecting providers when tokens exist.
+8. [Oracle Java 24 — `Provider.configure` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/Provider.html): use the **provider returned** by `configure`.
+9. [Oracle Java 24 — `Cipher` Javadoc](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/Cipher.html): algorithm/mode/padding, `getInstance`, `init`, `update`, `doFinal`, and `getProvider`.
+10. [Oracle Java 27 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/27/security/): JCA/JCE configuration context, tokens, providers, and still-active cryptographic policies.

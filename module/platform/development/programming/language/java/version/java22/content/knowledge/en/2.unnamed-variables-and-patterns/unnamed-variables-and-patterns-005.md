@@ -1,12 +1,12 @@
-# Bỏ qua tham số lambda không sử dụng mà vẫn giữ rõ hợp đồng hàm
+# Ignoring Unused Lambda Parameters While Keeping the Function Contract Clear
 
-## Biến và mẫu không tên
+## Unnamed Variables and Patterns
 
-Trong module `JAVA_VERSION_JAVA22` — học các tính năng được giới thiệu trong Java 22 còn hữu ích ở Java hiện đại — dấu gạch dưới `_` có thể được dùng làm biến không tên. Tính năng này được hoàn thiện trong Java 22 qua JEP 456, vì vậy có thể sử dụng như cú pháp Java tiêu chuẩn trên JDK 22 trở lên mà không cần bật chế độ preview.
+In module `JAVA_VERSION_JAVA22` — learning features introduced in Java 22 that remain useful in modern Java — the underscore `_` can be used as an unnamed variable. This feature was finalized in Java 22 via JEP 456, so it can be used as standard Java syntax on JDK 22 and later without enabling preview mode.
 
-Một trường hợp hữu ích là tham số lambda mà hợp đồng của functional interface yêu cầu, nhưng phần thân lambda không cần dùng đến. Thay vì đặt một tên như `ignored` hoặc `unused`, ta có thể viết `_` để thể hiện trực tiếp ý định bỏ qua tham số đó.
+A useful case is a lambda parameter required by the functional interface's contract, which the lambda body does not need to use. Instead of choosing a name such as `ignored` or `unused`, we can write `_` to directly express the intent to ignore that parameter.
 
-Ví dụ, `Map.forEach` nhận một `BiConsumer` nên lambda phải có hai tham số: khóa và giá trị. Nếu chỉ cần khóa, có thể viết:
+For example, `Map.forEach` accepts a `BiConsumer`, so the lambda must take two parameters: key and value. If only the key is needed, you can write:
 
 ```java
 Map<String, Integer> scores = Map.of(
@@ -15,37 +15,37 @@ Map<String, Integer> scores = Map.of(
 );
 
 scores.forEach((student, _) ->
-    System.out.println("Đã có điểm cho " + student)
+    System.out.println("Score recorded for " + student)
 );
 ```
 
-`student` là khóa kiểu `String`; `_` là tham số giá trị kiểu `Integer` được cố ý bỏ qua. Lambda vẫn nhận đủ hai tham số mà `BiConsumer` quy định.
+`student` is the key of type `String`; `_` is the value parameter of type `Integer` that is intentionally ignored. The lambda still accepts both parameters specified by `BiConsumer`.
 
-## 1. Vì sao lambda vẫn cần tham số không sử dụng?
+## 1. Why Does a Lambda Still Need Unused Parameters?
 
-Chữ ký của functional interface quyết định số lượng và kiểu tham số mà lambda phải nhận. Phần thân lambda có thể chỉ cần một phần trong số đó, nhưng không thể tự ý bỏ tham số khỏi danh sách.
+The signature of the functional interface determines the number and types of parameters that the lambda must accept. The lambda body may only need a subset of them, yet cannot arbitrarily omit parameters from the list.
 
-Ví dụ, `java.util.function.BiConsumer<T, U>` có phương thức trừu tượng `accept(T, U)` nhận hai đối số. Khi truyền lambda cho API yêu cầu `BiConsumer`, lambda phải tương thích với cả hai vị trí tham số, kể cả khi chỉ sử dụng một vị trí.
+For example, `java.util.function.BiConsumer<T, U>` has the abstract method `accept(T, U)` taking two arguments. When passing a lambda to an API requiring a `BiConsumer`, the lambda must conform to both parameter positions, even if only one position is used.
 
-Trước khi có biến không tên, lập trình viên thường đặt tên như `ignored`, `unusedValue` hoặc `notUsed`:
+Before unnamed variables existed, developers typically chose names such as `ignored`, `unusedValue`, or `notUsed`:
 
 ```java
 scores.forEach((student, ignoredScore) ->
-    System.out.println("Đã có điểm cho " + student)
+    System.out.println("Score recorded for " + student)
 );
 ```
 
-Tên đó vẫn là một biến có thể được tham chiếu trong phần thân. Với `_`, mã nguồn thể hiện rõ rằng tham số thuộc hợp đồng của hàm, nhưng logic hiện tại không cần đến giá trị của nó.
+That name is still a variable that could be referenced in the body. With `_`, the source code clearly indicates that the parameter belongs to the function's contract, while the current logic does not need its value.
 
-## 2. Cú pháp `_` trong danh sách tham số lambda
+## 2. Syntax of `_` in Lambda Parameter Lists
 
-Trong lambda, `_` chiếm đúng một vị trí tham số. Có thể dùng nó ở vị trí đầu, giữa hoặc cuối danh sách, tùy theo tham số nào không cần thiết:
+In a lambda, `_` occupies exactly one parameter position. It can be used in the first, middle, or last position, depending on which parameter is unneeded:
 
 ```java
-// Bỏ qua tham số thứ hai
+// Ignore the second parameter
 scores.forEach((student, _) -> printStudent(student));
 
-// Bỏ qua tham số thứ nhất
+// Ignore the first parameter
 Map<String, Integer> attempts = new HashMap<>();
 attempts.put("login", 2);
 
@@ -54,50 +54,50 @@ attempts.computeIfPresent("login",
 );
 ```
 
-`Map.computeIfPresent` nhận một hàm có hai tham số: khóa và giá trị hiện tại. Ví dụ chỉ cần giá trị hiện tại để tính số lần thử mới, nên khóa được biểu diễn bằng `_`.
+`Map.computeIfPresent` takes a function with two parameters: the key and the current value. The example only needs the current value to compute the new attempt count, so the key is represented by `_`.
 
-Nếu không cần dùng bất kỳ tham số nào, có thể đặt `_` ở tất cả vị trí:
+If none of the parameters are needed, `_` can be placed in all positions:
 
 ```java
 BiFunction<Integer, Integer, Integer> alwaysZero = (_, _) -> 0;
 ```
 
-Hai dấu `_` biểu diễn hai tham số độc lập. Chúng không xung đột tên như hai biến có cùng tên thông thường, vì mỗi dấu là một biến không tên và không thể được tham chiếu trong phần thân lambda.
+The two `_` tokens represent two independent parameters. They do not cause a name conflict like two ordinary variables with the same name, because each is an unnamed variable and cannot be referenced in the lambda body.
 
-Với functional interface chỉ có một tham số, cú pháp vẫn giữ một vị trí tham số:
+For a functional interface with only one parameter, the syntax still keeps one parameter position:
 
 ```java
-Function<String, String> fallbackLabel = _ -> "Chưa phân loại";
+Function<String, String> fallbackLabel = _ -> "Uncategorized";
 ```
 
-Với functional interface không có tham số, lambda tiếp tục dùng danh sách rỗng `() -> ...`; không thêm `_` vì hợp đồng hàm không có tham số nào cần bỏ qua.
+For a functional interface with no parameters, the lambda continues to use an empty list `() -> ...`; do not add `_` because the function contract has no parameter to ignore.
 
-## 3. Kiểu tham số và hợp đồng functional interface vẫn được giữ nguyên
+## 3. Parameter Types and the Functional Interface Contract Remain Intact
 
-Kiểu của tham số `_` vẫn được xác định từ kiểu đích của lambda, giống như các tham số lambda suy luận kiểu khác. Dấu `_` chỉ bỏ tên biến khỏi mã nguồn; nó không xóa vị trí tham số và không thay đổi chữ ký của phương thức trừu tượng.
+The type of the `_` parameter is still determined from the lambda's target type, just like other type-inferred lambda parameters. The `_` merely removes the variable name from the source code; it does not remove the parameter position and does not alter the abstract method's signature.
 
-Trong ví dụ:
+In the example:
 
 ```java
 BiConsumer<String, Integer> report = (student, _) ->
-    System.out.println("Đang ghi nhận " + student);
+    System.out.println("Recording " + student);
 ```
 
-Trình biên dịch vẫn kiểm tra lambda tương thích với `BiConsumer<String, Integer>`:
+The compiler still verifies that the lambda is compatible with `BiConsumer<String, Integer>`:
 
-- Tham số thứ nhất có kiểu `String` và được đặt tên `student`.
-- Tham số thứ hai có kiểu `Integer` nhưng không có tên để sử dụng trong thân lambda.
-- Thân lambda vẫn phải đáp ứng kiểu kết quả `void` của `BiConsumer.accept`.
+- The first parameter has type `String` and is named `student`.
+- The second parameter has type `Integer` but has no name for use inside the lambda body.
+- The lambda body must still satisfy the `void` return type of `BiConsumer.accept`.
 
-Điều này giữ nguyên hợp đồng của API đang nhận lambda. Ví dụ, không thể đổi `(student, _)` thành `(student)` khi truyền cho `Map.forEach`, vì API đó yêu cầu callback nhận cả khóa lẫn giá trị.
+This preserves the contract of the API receiving the lambda. For instance, you cannot change `(student, _)` to `(student)` when passing it to `Map.forEach`, because that API expects a callback accepting both key and value.
 
-Việc dùng `_` cũng không làm cho đối số biến mất khỏi lời gọi callback. Bên gọi vẫn gọi hàm theo hợp đồng với đầy đủ đối số; `_` chỉ diễn tả rằng phần thân lambda không đọc tham số ở vị trí đó. Nó không phải cơ chế trì hoãn hoặc bỏ qua việc tính toán biểu thức đối số.
+Using `_` also does not eliminate the argument from the callback invocation. The caller still invokes the function per contract with all arguments; `_` only conveys that the lambda body does not read the parameter at that position. It is not a mechanism for deferring or skipping evaluation of the argument expression.
 
-## 4. Kết hợp tham số có tên và không tên
+## 4. Combining Named and Unnamed Parameters
 
-Trong cùng một lambda, nên giữ tên cho những tham số có ý nghĩa với logic và dùng `_` cho các tham số không được sử dụng. Cách viết này giúp người đọc nhận ra ngay dữ liệu nào tham gia vào phép xử lý.
+Within the same lambda, keep names for parameters that are meaningful to the logic and use `_` for unused parameters. This style lets readers immediately spot which data participates in the processing.
 
-Ví dụ cập nhật số lần thử trong một map:
+Example of updating an attempt count in a map:
 
 ```java
 Map<String, Integer> attempts = new HashMap<>();
@@ -105,39 +105,39 @@ attempts.put("login", 2);
 
 attempts.computeIfPresent("login", (_, currentCount) -> {
     int nextCount = currentCount + 1;
-    System.out.println("Số lần thử mới: " + nextCount);
+    System.out.println("New attempt count: " + nextCount);
     return nextCount;
 });
 ```
 
-Khóa không ảnh hưởng đến phép tính nên được đặt là `_`. Giá trị hiện tại cần dùng để tạo giá trị mới nên vẫn có tên `currentCount`.
+The key does not affect the computation, so it is written as `_`. The current value is needed to produce the new value, so it retains the name `currentCount`.
 
-Nếu sau này logic cần sử dụng một tham số từng bị bỏ qua, hãy thay `_` bằng một tên có ý nghĩa. Khi đó trình biên dịch sẽ giúp kiểm tra các chỗ tham chiếu đến biến theo quy tắc thông thường.
+If the logic later needs to use a previously ignored parameter, replace `_` with a meaningful name. The compiler will then check references to the variable according to standard rules.
 
-## 5. Những giới hạn cần nhớ
+## 5. Limitations to Remember
 
-- `_` không thể được tham chiếu trong thân lambda. Chẳng hạn, `(value, _) -> use(_)` không hợp lệ vì không có biến mang tên `_` để truyền vào `use`.
-- Mỗi `_` chiếm một vị trí trong danh sách tham số. Số lượng tham số vẫn phải khớp với phương thức trừu tượng của functional interface.
-- Chỉ dùng `_` khi tham số thực sự không cần thiết. Nếu giá trị có vai trò trong nghiệp vụ hoặc có thể cần dùng trong logic hiện tại, hãy đặt tên mô tả.
-- Dấu `_` không thay thế cho việc chọn đúng functional interface. Nếu API yêu cầu `BiFunction`, lambda vẫn phải trả về kiểu kết quả phù hợp; việc bỏ qua một tham số không thay đổi yêu cầu đó.
-- Cú pháp biến không tên là tính năng ngôn ngữ được chuẩn hóa từ Java 22. Dự án cần biên dịch với source level tương ứng hoặc mới hơn để sử dụng cú pháp này.
+- `_` cannot be referenced in the lambda body. For example, `(value, _) -> use(_)` is invalid because there is no variable named `_` to pass to `use`.
+- Each `_` occupies one position in the parameter list. The parameter count must still match the abstract method of the functional interface.
+- Only use `_` when the parameter is truly unnecessary. If the value plays a role in business logic or might be needed in current logic, give it a descriptive name.
+- `_` is no substitute for choosing the right functional interface. If the API requires a `BiFunction`, the lambda must still return the appropriate result type; ignoring a parameter does not change that requirement.
+- Unnamed variable syntax is a language feature standardized since Java 22. The project must be compiled at the corresponding source level or newer to use this syntax.
 
-## 6. Khi nào nên dùng?
+## 6. When Should It Be Used?
 
-Nên dùng tham số lambda không tên khi API cung cấp nhiều dữ liệu hơn mức logic hiện tại cần, và vị trí tham số bị bỏ qua vẫn cần thiết để khớp chữ ký callback. Các trường hợp thường gặp gồm:
+Use unnamed lambda parameters when an API supplies more data than the current logic needs, and the ignored parameter position is still required to match the callback signature. Common cases include:
 
-- Duyệt map khi chỉ cần khóa hoặc chỉ cần giá trị.
-- Cập nhật map khi hàm tính toán chỉ cần giá trị hiện tại mà không cần khóa.
-- Cài đặt callback có nhiều tham số nhưng xử lý chỉ phụ thuộc vào một số tham số.
-- Tạo lambda hằng, trong đó kết quả không phụ thuộc vào bất kỳ tham số đầu vào nào.
+- Iterating over a map when only the key or only the value is needed.
+- Updating a map when the computation function only needs the current value without the key.
+- Implementing a callback with multiple parameters where the logic depends on only a subset of them.
+- Writing constant lambdas whose result does not depend on any input parameter.
 
-Không cần dùng `_` chỉ để rút ngắn mã. Mục đích của nó là làm rõ ý định bỏ qua dữ liệu mà vẫn giữ đúng chữ ký hàm. Nếu tên tham số giúp giải thích nghiệp vụ hoặc giúp người đọc hiểu callback, hãy tiếp tục dùng tên đó.
+There is no need to use `_` just to shorten code. Its purpose is to clarify the intent to ignore data while preserving the exact function signature. If a parameter name helps explain business logic or helps readers understand the callback, keep using that name.
 
-## Kết luận
+## Conclusion
 
-Tham số lambda không tên `_` giúp thể hiện rõ một tham số được giữ lại vì hợp đồng của functional interface, dù phần thân lambda không cần sử dụng giá trị đó. Số lượng tham số, kiểu tham số và kiểu kết quả của lambda vẫn được kiểm tra như trước. Hãy đặt tên cho dữ liệu thực sự tham gia vào xử lý và dùng `_` cho những vị trí được cố ý bỏ qua.
+The unnamed lambda parameter `_` helps make clear that a parameter is retained due to the functional interface's contract, even though the lambda body does not need to use its value. The parameter count, parameter types, and lambda return type are still checked as before. Name the data that actually participates in processing and use `_` for positions that are intentionally ignored.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Java Language Specification, Java SE 22 — Lambda Expressions](https://docs.oracle.com/javase/specs/jls/se22/html/jls-15.html#jls-15.27)

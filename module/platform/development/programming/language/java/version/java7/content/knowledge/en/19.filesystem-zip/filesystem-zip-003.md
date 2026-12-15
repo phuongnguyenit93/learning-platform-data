@@ -1,10 +1,10 @@
-# Tạo hệ thống tệp bằng `FileSystems.newFileSystem` trong Java
+# Creating a File System with `FileSystems.newFileSystem` in Java
 
-## 1. Bài toán: xem tệp ZIP như một hệ thống tệp
+## 1. Problem Statement: Viewing a ZIP File as a File System
 
-Một tệp `.zip` hoặc `.jar` thực chất là một *container*: bên trong có nhiều entry, có thể là thư mục hoặc tệp. Khi muốn đọc/ghi một entry, ta có thể sử dụng `ZipInputStream` hoặc `ZipFile`. Tuy nhiên, Java NIO.2 còn cho phép **gắn nội dung ZIP thành một `FileSystem`**, rồi thao tác với entry trong ZIP bằng các API quen thuộc như `Path` và `Files`.
+A `.zip` or `.jar` file is essentially a *container*: inside it are many entries, which can be directories or files. To read/write entries, you can use `ZipInputStream` or `ZipFile`. However, Java NIO.2 also lets you **mount a ZIP's contents as a `FileSystem`**, and then work with entries inside the ZIP using familiar APIs like `Path` and `Files`.
 
-Cách chính thức là:
+The official approach is:
 
 ~~~java
 try (FileSystem zipfs = FileSystems.newFileSystem(
@@ -15,62 +15,62 @@ try (FileSystem zipfs = FileSystems.newFileSystem(
 }
 ~~~
 
-Đây là **đoạn minh họa**: cần `Path archive` trỏ đến tên ZIP hợp lệ, import các lớp liên quan và xử lý `IOException`. Khi `archive` chưa tồn tại, tùy chọn ZIP provider `"create"="true"` yêu cầu tạo archive. Khi block kết thúc, `FileSystem` được **đóng**, cho phép nhà cung cấp ZIP hoàn tất công việc ghi. Đây **không** phải cách khởi tạo `FileSystems.getDefault()` hay tạo ổ đĩa vật lý mới.
+This is an **illustrative snippet**: it requires a `Path archive` pointing to a valid ZIP name, importing the relevant classes, and handling `IOException`. When `archive` does not yet exist, the ZIP provider option `"create"="true"` instructs it to create the archive. When the block ends, the `FileSystem` is **closed**, allowing the ZIP provider to finalize writing. This is **not** how you initialize `FileSystems.getDefault()` or create a new physical disk drive.
 
-**Đề bài:** “Tạo hệ thống tệp bằng `FileSystems.newFileSystem`”, thuộc nhóm “FileSystem và ZIP”.
+**Topic:** "Creating a file system with `FileSystems.newFileSystem`", under the "FileSystem and ZIP" group.
 
-Bài này giúp:
+This lesson helps you:
 
-1. Phân biệt một `FileSystem` có sẵn với một `FileSystem` mới được mở từ ZIP/JAR.
-2. Biết các overload `FileSystems.newFileSystem(...)` hiện được hỗ trợ, chọn `Path` hay `URI` phù hợp.
-3. Sử dụng `jdk.zipfs`, sơ đồ `jar:`, thuộc tính môi trường `create` và các tùy chọn ZIP provider.
-4. Tạo ZIP mới, ghi file vào ZIP, đóng, mở lại, đọc và copy entry sang filesystem mặc định.
-5. Hiểu `Path` nào thuộc provider nào, vấn đề khác provider và vòng đời `FileSystem.close()`.
-6. Xử lý các lỗi provider, đường dẫn, file ZIP không hợp lệ, tài nguyên đã đóng, ghi đè, encoding và tương tranh.
-7. Không dùng ZIP FS như sandbox; nhận biết ZIP Slip, ZIP bomb, dữ liệu không đáng tin và giới hạn cập nhật archive.
-8. Kiểm thử trên Java 21 bằng chương trình thực sự có thể biên dịch và chạy.
+1. Distinguish an existing `FileSystem` from a new `FileSystem` opened from a ZIP/JAR.
+2. Know the currently supported `FileSystems.newFileSystem(...)` overloads and choose `Path` or `URI` appropriately.
+3. Use `jdk.zipfs`, the `jar:` scheme, the `create` environment property, and ZIP provider options.
+4. Create a new ZIP, write a file into the ZIP, close, reopen, read, and copy an entry to the default filesystem.
+5. Understand which `Path` belongs to which provider, cross-provider issues, and the `FileSystem.close()` lifecycle.
+6. Handle provider errors, path errors, invalid ZIP files, closed resources, overwrites, encoding, and concurrency.
+7. Avoid treating ZIP FS as a sandbox; recognize ZIP Slip, ZIP bombs, untrusted data, and archive update limitations.
+8. Test on Java 21 with real compilable and runnable programs.
 
-**Lưu ý phiên bản theo Special Note:** nền tảng NIO.2 và overload `FileSystems.newFileSystem(URI, Map)` có từ **Java 7**. Overload rất tiện `FileSystems.newFileSystem(Path, Map)` được bổ sung sau, có trong **Java 13 trở lên** và được dùng trong ví dụ **Java 21**. `jdk.zipfs` là module provider chính thức trong các JDK hiện đại; runtime image tùy chỉnh cần chứa module/provider này. Bài tập trung kiến thức **hiện vẫn áp dụng**, không khuyến nghị cách làm legacy.
+**Version note per Special Note:** the NIO.2 foundation and the `FileSystems.newFileSystem(URI, Map)` overload date back to **Java 7**. The convenient `FileSystems.newFileSystem(Path, Map)` overload was added later, available in **Java 13 and above**, and is used in the **Java 21** example. `jdk.zipfs` is the official provider module in modern JDKs; custom runtime images must include this module/provider. This lesson focuses on knowledge **that still applies today**, avoiding legacy recommendations.
 
-## 2. `FileSystem`, `Path` và `FileSystemProvider` là những đối tượng khác nhau
+## 2. `FileSystem`, `Path`, and `FileSystemProvider` Are Different Objects
 
-Java NIO.2 phân tách ba khái niệm:
+Java NIO.2 separates these concepts:
 
-| Thành phần | Kiểu Java | Vai trò |
+| Component | Java Type | Role |
 | --- | --- | --- |
-| `FileSystem` | `java.nio.file.FileSystem` | Không gian tên đường dẫn, các file stores và tài nguyên để truy cập hệ thống tệp |
-| `Path` | `java.nio.file.Path` | Đường dẫn **bên trong một FileSystem cụ thể** |
-| `FileSystemProvider` | `java.nio.file.spi.FileSystemProvider` | Cài đặt các thao tác truy cập file system theo scheme/provider |
-| `FileSystems` | `java.nio.file.FileSystems` | Các factory/getter để lấy default FS hoặc tạo thêm FS |
-| `Files` | `java.nio.file.Files` | Các thao tác đọc, ghi, copy, move, list, tạo thư mục… trên `Path` |
+| `FileSystem` | `java.nio.file.FileSystem` | Path namespace, file stores, and resources for accessing a file system |
+| `Path` | `java.nio.file.Path` | Path **inside a specific `FileSystem`** |
+| `FileSystemProvider` | `java.nio.file.spi.FileSystemProvider` | Implements file system access operations for a scheme/provider |
+| `FileSystems` | `java.nio.file.FileSystems` | Factories/getters to obtain the default FS or create additional FSs |
+| `Files` | `java.nio.file.Files` | Read, write, copy, move, list, directory creation operations on `Path` |
 
-Với ZIP:
+For a ZIP:
 
 ~~~text
-Hệ thống tệp mặc định (scheme "file")
-└── /home/user/data/example.zip        Path trỏ tới FILE archive trên ổ đĩa
+Default file system (scheme "file")
+└── /home/user/data/example.zip        Path pointing to the archive FILE on disk
         |
         | FileSystems.newFileSystem(archive, env)
         v
-Hệ thống tệp ZIP (provider scheme "jar")
-└── /                            Path gốc ở BÊN TRONG ZIP
+ZIP file system (provider scheme "jar")
+└── /                            Root path INSIDE the ZIP
     └── docs/
-        └── hello.txt            Một ZIP entry, không phải file độc lập trên ổ đĩa
+        └── hello.txt            A ZIP entry, not a standalone file on disk
 ~~~
 
-Đây là **sơ đồ khái niệm**; đường dẫn thật trên Windows/Linux khác nhau. `example.zip` là file thuộc filesystem mặc định, còn `/docs/hello.txt` được lấy từ `zipfs.getPath(...)` và thuộc filesystem ZIP.
+This is a **conceptual diagram**; real paths on Windows/Linux differ. `example.zip` is a file belonging to the default filesystem, whereas `/docs/hello.txt` is obtained from `zipfs.getPath(...)` and belongs to the ZIP filesystem.
 
-**Điểm quan trọng:** hai đối tượng `Path` có thể hiển thị chuỗi giống nhau nhưng thuộc **hai provider khác nhau**. `Path.of("/docs/hello.txt")` tạo path ở filesystem mặc định; **không** tự hiểu rằng phải đọc `docs/hello.txt` trong archive đang mở. Muốn truy cập entry ZIP, gọi `zipfs.getPath("/docs/hello.txt")`.
+**Key point:** two `Path` objects may display the same string yet belong to **two different providers**. `Path.of("/docs/hello.txt")` creates a path in the default filesystem; it does **not** automatically know to read `docs/hello.txt` inside the open archive. To access a ZIP entry, call `zipfs.getPath("/docs/hello.txt")`.
 
-### 2.1. Tạo một FS không giống tạo một thư mục
+### 2.1. Creating an FS Is Not Like Creating a Directory
 
-`Files.createDirectory(path)` tạo một directory trong một filesystem **đang có**. Ngược lại, `FileSystems.newFileSystem(...)` yêu cầu một provider tạo **một đối tượng FileSystem mới** để truy cập một nguồn lưu trữ, ở đây là ZIP/JAR. Sau khi mở ZIP FS, các thao tác `Files.createDirectory`/`Files.writeString` bên trong hoạt động trên các entry ZIP.
+`Files.createDirectory(path)` creates a directory inside an **existing** filesystem. By contrast, `FileSystems.newFileSystem(...)` asks a provider to create **a new `FileSystem` object** to access a storage source—here, a ZIP/JAR. Once the ZIP FS is open, `Files.createDirectory`/`Files.writeString` operations inside it act on ZIP entries.
 
-Không phải mỗi lần gọi `newFileSystem` là tạo một file ZIP mới: nếu mở **archive đã tồn tại** mà không yêu cầu tạo, hàm tạo một **FileSystem instance để truy cập archive đó**, không tạo archive thứ hai. Từ “new” chỉ nói về instance FileSystem được tạo.
+Not every call to `newFileSystem` creates a new ZIP file: if opening an **already existing archive** without requesting creation, the call creates a **`FileSystem` instance to access that archive**, not a second archive. The word "new" only refers to the `FileSystem` instance being created.
 
-## 3. Các overload `FileSystems.newFileSystem` liên quan
+## 3. Relevant `FileSystems.newFileSystem` Overloads
 
-Trên Java SE 21 có các dạng:
+On Java SE 21, the available forms are:
 
 ~~~java
 FileSystems.newFileSystem(uri, env);
@@ -82,99 +82,99 @@ FileSystems.newFileSystem(archive, env);
 FileSystems.newFileSystem(archive, env, loader);
 ~~~
 
-Đây là **danh sách chữ ký rút gọn**, các biến `uri`, `env`, `archive`, `loader` chưa được khai báo. `uri` là `URI`; `env` là `Map<String, ?>`; `archive` là `Path`; `loader` là `ClassLoader` (có thể null theo các overload phù hợp). Mỗi phương thức trả `FileSystem` hoặc ném exception theo hợp đồng.
+This is a **condensed signature list**; variables `uri`, `env`, `archive`, and `loader` are undeclared. `uri` is `URI`; `env` is `Map<String, ?>`; `archive` is `Path`; `loader` is `ClassLoader` (which can be `null` on appropriate overloads). Each method returns a `FileSystem` or throws an exception per contract.
 
-| Dạng | Khi phù hợp | Điểm cần phân biệt |
+| Form | When Appropriate | Key Distinction |
 | --- | --- | --- |
-| `newFileSystem(URI, Map)` | Biết scheme của provider, ví dụ `jar:` | Provider được chọn theo URI scheme; có từ Java 7 |
-| `newFileSystem(URI, Map, ClassLoader)` | Cần thêm cơ chế tìm provider bằng class loader | Thường không cần khi ZIP provider đã cài |
-| `newFileSystem(Path)` | Mở một archive **đã có**, tự nhận diện loại file | Không truyền `create`; có trên JDK hiện đại |
-| `newFileSystem(Path, ClassLoader)` | Mở từ file với class loader để tìm provider | Khác overload nhận Map, không nên dùng `null` mơ hồ |
-| `newFileSystem(Path, Map)` | Mở/tạo archive bằng đường dẫn và tùy chọn provider | Có từ Java 13; ví dụ chính dùng Java 21 |
-| `newFileSystem(Path, Map, ClassLoader)` | File-based provider với environment và loader | Khi tích hợp provider đặc thù |
+| `newFileSystem(URI, Map)` | When the provider scheme is known, e.g. `jar:` | Provider is selected by URI scheme; available since Java 7 |
+| `newFileSystem(URI, Map, ClassLoader)` | When provider lookup also needs a class loader | Usually unnecessary when the ZIP provider is installed |
+| `newFileSystem(Path)` | Opening an **existing** archive, auto-detecting file type | Does not pass `create`; available on modern JDKs |
+| `newFileSystem(Path, ClassLoader)` | Opening from a file with a class loader to locate the provider | Distinct from the `Map` overload; avoid ambiguous `null` |
+| `newFileSystem(Path, Map)` | Opening/creating an archive with a path and provider options | Available since Java 13; main examples use Java 21 |
+| `newFileSystem(Path, Map, ClassLoader)` | File-based provider with environment and loader | When integrating specialized providers |
 
-**`env` không phải danh sách thuộc tính chung của mọi file system.** Các key như `"create"` là **quy ước của ZIP provider**; provider khác có thể dùng key khác hoặc không hỗ trợ.
+**`env` is not a universal property list across all file systems.** Keys such as `"create"` are **conventions of the ZIP provider**; other providers may use different keys or none at all.
 
-### 3.1. `FileSystems.getDefault()` không phải `newFileSystem(...)`
+### 3.1. `FileSystems.getDefault()` Is Not `newFileSystem(...)`
 
 ~~~java
 FileSystem defaultFs = FileSystems.getDefault();
 ~~~
 
-Lời gọi này trả filesystem mặc định của JVM. Nó **không mở ZIP** và không cần đóng bởi code của bạn. Đường dẫn `Path.of("example.zip")` thuộc default FS, nhưng ZIP entry cần được tạo từ `zipfs.getPath(...)`.
+This call returns the JVM's default filesystem. It **does not open a ZIP** and does not need to be closed by your code. `Path.of("example.zip")` belongs to the default FS, while a ZIP entry must be created from `zipfs.getPath(...)`.
 
-### 3.2. `FileSystems.getFileSystem(uri)` khác `newFileSystem(uri, env)`
+### 3.2. `FileSystems.getFileSystem(uri)` Differs from `newFileSystem(uri, env)`
 
-`getFileSystem(URI)` yêu cầu provider trả lại một **instance đã tồn tại** theo URI. Nó **không mở/tạo mới** thay cho `newFileSystem`; nếu chưa có instance tương ứng, có thể ném `FileSystemNotFoundException`.
+`getFileSystem(URI)` asks the provider to return an **already existing instance** for the URI. It **does not open/create a new one** in place of `newFileSystem`; if no matching instance exists, it may throw `FileSystemNotFoundException`.
 
-`newFileSystem(URI, env)` yêu cầu **tạo một instance mới**; với URI provider, có thể ném `FileSystemAlreadyExistsException` nếu cùng định danh đã được mở và provider không cho phép một instance thứ hai. Việc tái mở sau `close()` và cách quản lý caching là **provider-dependent**, không nên tự suy ra một quy tắc chung cho mọi FS.
+`newFileSystem(URI, env)` requests **creating a new instance**; with a URI provider, it may throw `FileSystemAlreadyExistsException` if the same identifier is already open and the provider disallows a second instance. Reopening after `close()` and caching behavior are **provider-dependent**; do not infer a single universal rule for every FS.
 
-Đặc biệt không trộn lẫn `newFileSystem(Path, Map)` và `getFileSystem(URI)` để mặc định chúng chia sẻ cùng quy tắc cache. Code nên giữ **biến `FileSystem` trả về từ factory**, sử dụng trong block sở hữu tài nguyên, đóng đúng lúc và chỉ mở lại khi cần.
+In particular, do not mix `newFileSystem(Path, Map)` and `getFileSystem(URI)` assuming they share the same caching rules. Code should hold the **`FileSystem` variable returned by the factory**, use it within the resource-owning block, close it at the right time, and reopen only when needed.
 
-## 4. ZIP provider chính thức: module `jdk.zipfs`
+## 4. Official ZIP Provider: The `jdk.zipfs` Module
 
-JDK cung cấp module `jdk.zipfs`, một `FileSystemProvider` để xem nội dung ZIP/JAR như hệ thống tệp. Nó sử dụng scheme:
+The JDK provides the `jdk.zipfs` module, a `FileSystemProvider` that presents ZIP/JAR contents as a file system. It uses the scheme:
 
 ~~~text
 jar
 ~~~
 
-Một URI ZIP FS có thể có dạng:
+A ZIP FS URI can look like:
 
 ~~~text
 jar:file:/home/user/data/example.zip
 ~~~
 
-Đây là ví dụ URI, **không phải đường dẫn tuyệt đối dùng chung cho mọi OS**.
+This is an example URI, **not a universal absolute path across all OSes**.
 
-Đặc điểm:
+Characteristics:
 
-- Provider hiểu các ZIP/JAR archive và trình bày entry bằng `Path`.
-- Có thể duyệt, đọc và ghi entry bằng nhiều phương thức trong `Files`.
-- Có thể tạo archive khi truyền môi trường `"create"="true"`.
-- Việc có module/provider trong một runtime image **không phải mặc nhiên** nếu ứng dụng chạy trên một image đã được tinh giản bằng công cụ đóng gói tùy chỉnh.
-- Mô hình provider có **giới hạn**: một số thuộc tính file, operation, security hoặc ZIP đặc biệt có thể không được hỗ trợ như filesystem OS.
+- The provider understands ZIP/JAR archives and presents entries as `Path`s.
+- You can traverse, read, and write entries using many `Files` methods.
+- You can create an archive by passing `"create"="true"` in the environment.
+- Whether the module/provider is present in a runtime image is **not guaranteed** if the app runs on an image stripped down with a custom packaging tool.
+- The provider model has **limitations**: certain file attributes, operations, security features, or special ZIP structures may not be supported the same way as an OS filesystem.
 
-Trong Java SE 21, tài liệu module `jdk.zipfs` liệt kê các tính năng hiện hành; vì vậy không nên copy hướng dẫn ZIP FS cũ từ bản Java 8 rồi giả định tất cả property hoặc behavior còn giống hệt.
+In Java SE 21, the `jdk.zipfs` module documentation lists current features; therefore, do not copy old ZIP FS guides from Java 8 and assume every property or behavior remains identical.
 
-### 4.1. Provider nhận biết định dạng, không đơn thuần dựa vào đuôi tên
+### 4.1. The Provider Detects Format, Not Simply File Extension
 
-Với overload nhận `Path`, các installed providers được thử theo khả năng xử lý file. Việc một tên kết thúc `.zip` **không tự biến dữ liệu rác thành ZIP hợp lệ**. Nếu file là dữ liệu không phải ZIP, việc mở có thể thất bại vì nội dung sai định dạng, dù đuôi tên đúng.
+With overloads taking a `Path`, installed providers are probed for their ability to handle the file. A name ending in `.zip` **does not turn garbage data into a valid ZIP**. If the file contains non-ZIP data, opening may fail due to invalid format even when the extension is correct.
 
-`FileSystems.newFileSystem(archive, Map.of())` dùng cho **archive đã tồn tại và hợp lệ**. Nếu file chưa có, có thể gặp `NoSuchFileException`/`IOException` theo provider; nếu ZIP hỏng, có thể gặp `ZipException` hoặc lỗi I/O khác. Muốn tạo ZIP mới, dùng `"create"="true"` khi dùng ZIP provider.
+`FileSystems.newFileSystem(archive, Map.of())` is for an **existing, valid archive**. If the file is missing, `NoSuchFileException`/`IOException` may occur depending on the provider; if the ZIP is corrupt, `ZipException` or another I/O error may occur. To create a new ZIP, pass `"create"="true"` when using the ZIP provider.
 
-## 5. Biến môi trường `env` và những lựa chọn ZIP phổ biến
+## 5. The `env` Map and Common ZIP Options
 
-Tạo archive mới bằng `Path`:
+Creating a new archive using `Path`:
 
 ~~~java
 Map<String, String> env = Map.of("create", "true");
 
 try (FileSystem fs = FileSystems.newFileSystem(archive, env)) {
     Path root = fs.getPath("/");
-    // Tạo directory/file entry trong ZIP ở đây.
+    // Create directory/file entries in the ZIP here.
 }
 ~~~
 
-Đây là code minh họa với `Path archive` trỏ đến file ZIP **chưa tồn tại**, trên filesystem bình thường và JVM có ZIP provider.
+This is illustrative code with `Path archive` pointing to a **non-existent** ZIP file on a normal filesystem in a JVM with the ZIP provider.
 
-**Quan trọng:** property `"create"` **không có nghĩa “bắt buộc archive mới hoàn toàn”**. Theo ZIP provider, khi `"create"=true` và archive **chưa tồn tại** thì provider tạo archive; khi archive đã tồn tại hợp lệ, provider có thể mở nó. Nếu cần nghiệp vụ “tên file ZIP chưa tồn tại, không ai được dùng trước”, phải có cơ chế kiểm soát xung đột/ownership riêng; không coi `create=true` là bằng chứng về tính độc quyền.
+**Important:** the `"create"` property **does not mean "require a brand-new archive exclusively."** Per the ZIP provider, when `"create"=true` and the archive **does not exist**, the provider creates it; when a valid archive already exists, the provider can open it. If business logic requires "the ZIP file name must not exist yet and no one used it beforehand," you must implement separate conflict/ownership control; do not treat `create=true` as proof of exclusivity.
 
-Các property ZIP FS hiện được tài liệu Java SE 21 mô tả:
+ZIP FS properties currently documented in Java SE 21:
 
-| Thuộc tính | Kiểu được hỗ trợ | Ý nghĩa / lưu ý |
+| Property | Supported Types | Meaning / Notes |
 | --- | --- | --- |
-| `"create"` | `String` hoặc `Boolean` | Tạo archive nếu chưa có; mặc định false |
-| `"encoding"` | `String` | Charset cho **tên các entry** trong ZIP, mặc định UTF-8; không phải charset của nội dung file |
-| `"compressionMethod"` | `String` | `"DEFLATED"` mặc định, hoặc `"STORED"` để không nén entry mới |
-| `"enablePosixFileAttributes"` | `String` hoặc `Boolean` | Cho phép POSIX view do provider hỗ trợ; không đồng nghĩa OS áp quyền đó |
-| `"defaultOwner"` / `"defaultGroup"` | `UserPrincipal`/`GroupPrincipal` hoặc `String` | Các giá trị owner/group mặc định khi dùng POSIX view; metadata này không được lưu như owner OS thật trong ZIP |
-| `"defaultPermissions"` | `Set<PosixFilePermission>` hoặc chuỗi định dạng quyền | Định nghĩa permissions mặc định nếu dùng POSIX view |
-| `"releaseVersion"` | `String` hoặc `Integer` | Chọn cách nhìn multi-release JAR nếu cần; **không bắt buộc với ZIP thường** |
+| `"create"` | `String` or `Boolean` | Create archive if missing; defaults to `false` |
+| `"encoding"` | `String` | Charset for **entry names** inside the ZIP, defaults to UTF-8; not the file content charset |
+| `"compressionMethod"` | `String` | `"DEFLATED"` by default, or `"STORED"` to leave new entries uncompressed |
+| `"enablePosixFileAttributes"` | `String` or `Boolean` | Enables provider-supported POSIX view; does not mean the OS enforces those permissions |
+| `"defaultOwner"` / `"defaultGroup"` | `UserPrincipal`/`GroupPrincipal` or `String` | Default owner/group values when using POSIX view; this metadata is not stored as real OS owners in ZIP |
+| `"defaultPermissions"` | `Set<PosixFilePermission>` or permission string | Defines default permissions if using POSIX view |
+| `"releaseVersion"` | `String` or `Integer` | Selects multi-release JAR view if needed; **not required for regular ZIPs** |
 
-**Đừng lẫn hai loại encoding.** `"encoding"` của ZIP provider điều khiển **cách giải mã/ghi tên entry** trong archive. `StandardCharsets.UTF_8` truyền cho `Files.writeString`/`readString` điều khiển **bytes nội dung**. Tên entry đọc được không chứng minh nội dung file là UTF-8.
+**Do not confuse the two kinds of encoding.** The ZIP provider's `"encoding"` controls **how entry names are decoded/written** in the archive. `StandardCharsets.UTF_8` passed to `Files.writeString`/`readString` controls **content bytes**. Readable entry names do not prove that file contents are UTF-8.
 
-### 5.1. Tạo archive và ghi file mới
+### 5.1. Creating an Archive and Writing a New File
 
 ~~~java
 try (FileSystem fs = FileSystems.newFileSystem(
@@ -186,40 +186,40 @@ try (FileSystem fs = FileSystems.newFileSystem(
 }
 ~~~
 
-Đây là đoạn minh họa; cần import `StandardOpenOption`. `CREATE_NEW` trong `Files.writeString` yêu cầu **entry chưa tồn tại**, để tránh vô tình ghi đè một entry đã có. Tuy nhiên `CREATE_NEW` cho entry **không có nghĩa** việc tạo archive và mọi cập nhật của archive là một transaction nguyên tử.
+This is an illustrative snippet; import `StandardOpenOption`. `CREATE_NEW` in `Files.writeString` requires **the entry not to exist yet**, preventing accidental overwrites of an existing entry. However, `CREATE_NEW` on an entry **does not make** archive creation and all archive updates an atomic transaction.
 
-### 5.2. Không tạo tệp ZIP rỗng rồi mong ZipFS coi nó là archive hợp lệ
+### 5.2. Do Not Create an Empty ZIP File and Expect ZipFS to Treat It as Valid
 
-Một cách dễ sai:
+An easy mistake:
 
 ~~~java
 Path archive = Files.createTempFile("example-", ".zip");
 try (FileSystem fs = FileSystems.newFileSystem(
         archive, Map.of("create", "true"))) {
-    // Không bảo đảm mở được vì file ZIP đã tồn tại nhưng có thể chỉ rỗng.
+    // Not guaranteed to open because the ZIP file already exists yet may just be empty.
 }
 ~~~
 
-Đây là **phản ví dụ**. File do `Files.createTempFile` tạo có thể là **file dài 0 byte**, chưa có cấu trúc ZIP. `"create"` chỉ giúp tạo ZIP khi archive **chưa tồn tại**, không biến mọi file rỗng/hỏng thành archive hợp lệ.
+This is a **counterexample**. A file created by `Files.createTempFile` can be a **0-byte file** lacking ZIP structure. `"create"` only creates a ZIP when the archive **does not yet exist**; it does not turn every empty/corrupt file into a valid archive.
 
-**Mẫu tốt trong bài chạy:** tạo một **thư mục tạm riêng**, sau đó `workspace.resolve("example.zip")` để chọn **đường dẫn ZIP chưa tồn tại**. Nhờ vậy bài thử không đụng tới file của người khác và ZIP provider có thể tạo archive theo contract.
+**Good pattern in runnable lessons:** create a **dedicated temporary directory**, then use `workspace.resolve("example.zip")` to pick a **non-existent ZIP path**. That avoids touching other people's files and lets the ZIP provider create the archive per contract.
 
-## 6. Chương trình Java 21 hoàn chỉnh: hai overload, ghi/đọc/copy ZIP
+## 6. Complete Java 21 Program: Both Overloads, Writing/Reading/Copying ZIPs
 
-Bài tập dưới đây có thể chạy với JDK 21 đầy đủ có `jdk.zipfs`:
+The following exercise can be run on a full JDK 21 with `jdk.zipfs`:
 
-1. Tạo một **thư mục tạm riêng**.
-2. Dùng `FileSystems.newFileSystem(archive, Map.of("create","true"))`.
-3. Tạo `/docs/hello.txt` **bên trong ZIP** và ghi chuỗi UTF-8.
-4. Đóng ZIP FS bằng `try-with-resources`.
-5. Dùng `FileSystems.newFileSystem(archive, Map.of())` để **mở lại archive** và đọc entry.
-6. Sao chép file bên trong ZIP sang `extracted.txt` thuộc filesystem mặc định.
-7. Tạo ZIP thứ hai bằng `FileSystems.newFileSystem(URI.create("jar:" + uriArchive.toUri()), env)` để phân biệt overload URI.
-8. Đóng cả hai ZIP FS, dọn tài nguyên tạm.
+1. Create a **dedicated temporary directory**.
+2. Call `FileSystems.newFileSystem(archive, Map.of("create","true"))`.
+3. Create `/docs/hello.txt` **inside the ZIP** and write a UTF-8 string.
+4. Close the ZIP FS using `try-with-resources`.
+5. Use `FileSystems.newFileSystem(archive, Map.of())` to **reopen the archive** and read the entry.
+6. Copy the file inside the ZIP to `extracted.txt` in the default filesystem.
+7. Create a second ZIP using `FileSystems.newFileSystem(URI.create("jar:" + uriArchive.toUri()), env)` to contrast the URI overload.
+8. Close both ZIP FSs and clean up temporary resources.
 
-Đầu ra không in đường dẫn tạm tuyệt đối nên có thể đối chiếu trên Windows/Linux thuận tiện hơn. Chương trình tạo nội dung ASCII đơn giản để output không phụ thuộc locale, nhưng thực tế `Files.writeString` hỗ trợ UTF-8 như ví dụ.
+The output avoids printing absolute temporary paths so it can be compared easily across Windows/Linux. The program writes simple ASCII content so output does not depend on locale, though `Files.writeString` supports UTF-8 as shown.
 
-Tạo file `src/main/java/demo/ZipFileSystemsExample.java`:
+Create `src/main/java/demo/ZipFileSystemsExample.java`:
 
 ~~~java
 package demo;
@@ -296,14 +296,14 @@ public final class ZipFileSystemsExample {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa `src/`:
+Compile and run from the directory containing `src/`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/ZipFileSystemsExample.java
 java -cp out demo.ZipFileSystemsExample
 ~~~
 
-**Stdout chính xác đã kiểm thử với JDK 21 và ZIP provider `jdk.zipfs`:**
+**Exact stdout tested with JDK 21 and the `jdk.zipfs` ZIP provider:**
 
 ~~~text
 zip-scheme=jar
@@ -318,41 +318,41 @@ uri-entry=URI entry
 uri-archive-exists-after-close=true
 ~~~
 
-### 6.1. Phân tích kết quả chi tiết
+### 6.1. Detailed Result Analysis
 
-**`zip-scheme=jar`:** trong môi trường thử, `FileSystem.provider().getScheme()` của ZIP FS là `"jar"`. Điều này phản ánh ZIP provider được sử dụng, không biến `example.zip` thành Java module hay tự chạy như ứng dụng.
+**`zip-scheme=jar`:** in the test environment, `FileSystem.provider().getScheme()` of the ZIP FS is `"jar"`. This reflects the ZIP provider being used; it does not turn `example.zip` into a Java module or make it self-executable like an application.
 
-**`entry-is-zip-path=true`:** `Path inside` được lấy từ `zipfs.getPath(...)` và thuộc đúng instance `zipfs`. Nó không phải đường dẫn mặc định của OS.
+**`entry-is-zip-path=true`:** `Path inside` was obtained from `zipfs.getPath(...)` and belongs to that exact `zipfs` instance. It is not an OS default path.
 
-**`entry-exists=true`:** `Files.exists(inside)` xác nhận entry đã được tạo ở thời điểm kiểm tra. Không biến boolean này thành lời cam kết về các thao tác sau khi FS bị đóng.
+**`entry-exists=true`:** `Files.exists(inside)` confirms the entry existed at the time of the check. Do not treat this boolean as a guarantee about operations after the FS closes.
 
-**`entry-content=Hello ZIP`:** `Files.readString` đọc nội dung entry thông qua ZIP filesystem khi đang mở.
+**`entry-content=Hello ZIP`:** `Files.readString` reads the entry contents through the ZIP filesystem while open.
 
-**`archive-exists-after-close=true`:** sau khi block đầu kết thúc và ZIP FS đóng thành công, file archive đã có trên filesystem mặc định.
+**`archive-exists-after-close=true`:** after the first block finishes and the ZIP FS closes successfully, the archive file exists on the default filesystem.
 
-**`reopened-entry=Hello ZIP`:** overload nhận `Path` và env rỗng mở lại ZIP đã tồn tại, cho phép đọc cùng entry từ archive.
+**`reopened-entry=Hello ZIP`:** the overload taking `Path` and an empty env reopens the existing ZIP, allowing the same entry to be read from the archive.
 
-**`copied-to-default=Hello ZIP`:** `Files.copy(inside, extracted)` sao chép file từ ZIP FS sang một `Path` thuộc default FS. Source và target có provider khác nhau nhưng `Files.copy` có contract hỗ trợ thao tác copy giữa các provider khi điều kiện phù hợp.
+**`copied-to-default=Hello ZIP`:** `Files.copy(inside, extracted)` copies the file from the ZIP FS to a `Path` belonging to the default FS. Source and target have different providers, yet `Files.copy` has a contract supporting cross-provider copies under suitable conditions.
 
-**`different-providers=true`:** provider của ZIP entry khác provider của `extracted.txt`. Vì thế phải lấy đúng path cho từng phía.
+**`different-providers=true`:** the ZIP entry's provider differs from `extracted.txt`'s provider. That is why the proper path must be obtained for each side.
 
-**`uri-entry=URI entry`:** `FileSystems.newFileSystem(uri, Map.of("create","true"))` mở ZIP FS khác bằng scheme `jar` và ghi một entry.
+**`uri-entry=URI entry`:** `FileSystems.newFileSystem(uri, Map.of("create","true"))` opens another ZIP FS using the `jar` scheme and writes an entry.
 
-**`uri-archive-exists-after-close=true`:** ZIP thứ hai được ghi/đóng và tồn tại thành archive trên disk trong môi trường kiểm thử.
+**`uri-archive-exists-after-close=true`:** the second ZIP is written/closed and exists as an archive on disk in the test environment.
 
-### 6.2. Chương trình có ghi đè file người dùng không?
+### 6.2. Does the Program Overwrite User Files?
 
-Không. Nó tạo một directory tạm mới với tiền tố `zipfs-lesson-`, đặt các file ZIP và `extracted.txt` **bên trong directory riêng**. Bài sử dụng `CREATE_NEW` cho entry đầu tiên, và `Files.copy` vào một target chưa có.
+No. It creates a new temporary directory prefixed `zipfs-lesson-`, placing the ZIP files and `extracted.txt` **inside that private directory**. It uses `CREATE_NEW` for the first entry, and `Files.copy` to a non-existent target.
 
-Khi hoàn thành, chương trình đóng ZIP FS **trước** khi xóa file ZIP vật lý và cuối cùng xóa workspace. Nó không ghi trực tiếp các file của repository hay thư mục ZIP hiện hữu ngoài phạm vi.
+Upon completion, the program closes the ZIP FS **before** deleting the physical ZIP files and finally deleting the workspace. It never writes directly to repository files or existing out-of-scope ZIP directories.
 
-### 6.3. Còn trường hợp thất bại thì sao?
+### 6.3. What About Failure Cases?
 
-`try/finally` bảo đảm nỗ lực cleanup với các thao tác thuộc workspace. Nhưng I/O luôn có thể thất bại, kể cả khi close hoặc delete; nếu cleanup ném `IOException`, exception cần được xử lý/log theo chính sách của ứng dụng thực tế. Ví dụ này không tuyên bố cleanup không bao giờ lỗi trên mọi OS.
+`try/finally` ensures a cleanup attempt for operations inside the workspace. However, I/O can always fail, including during `close` or `delete`; if cleanup throws `IOException`, the exception should be handled/logged per real application policy. This example does not claim cleanup can never fail on any OS.
 
-## 7. Mở ZIP bằng `URI` có scheme `jar:`
+## 7. Opening a ZIP Using a `URI` with the `jar:` Scheme
 
-Trong trường hợp muốn chỉ định URI cho ZIP provider, dùng:
+When you want to specify a URI for the ZIP provider, use:
 
 ~~~java
 URI uri = URI.create("jar:" + archive.toUri());
@@ -364,36 +364,36 @@ try (FileSystem zipfs = FileSystems.newFileSystem(
 }
 ~~~
 
-Đây là **đoạn minh họa** với `Path archive` trỏ đến đường dẫn muốn tạo, cần import `URI`, `Map`, `FileSystems`, `FileSystem`, `Files`, `Path` và `StandardCharsets`. Lời gọi `archive.toUri()` tạo một URI chuẩn cho file path trên nền tảng hiện tại, bao gồm việc escape ký tự đặc biệt. Nối tiền tố `"jar:"` tạo scheme mà ZIP provider hiểu.
+This is an **illustrative snippet** with `Path archive` pointing to the target path to create, requiring imports for `URI`, `Map`, `FileSystems`, `FileSystem`, `Files`, `Path`, and `StandardCharsets`. Calling `archive.toUri()` produces a standard URI for the file path on the current platform, including escaping special characters. Prepending `"jar:"` produces the scheme understood by the ZIP provider.
 
-**Không tự viết** các chuỗi như `"jar:file:/C:/Program Files/..."` rồi bỏ qua encoding khoảng trắng. Dùng `Path.toUri()` khi tạo URI từ path có thật hoặc dự định có.
+**Do not hand-write** strings like `"jar:file:/C:/Program Files/..."` while ignoring space encoding. Use `Path.toUri()` when building a URI from an actual or intended path.
 
-### 7.1. ZIP URI không phải HTTP URL của một dịch vụ bên ngoài
+### 7.1. A ZIP URI Is Not an HTTP URL to an External Service
 
-Ví dụ `jar:file:/...` tham chiếu một archive file theo provider có trên JVM. `FileSystems.newFileSystem` không tự tải ZIP từ Internet. Muốn làm việc với file tải về, hãy xử lý/download vào storage theo chính sách rồi đưa vào provider thích hợp. Không trông chờ `newFileSystem(URI.create("https://..."), env)` được ZIP provider chấp nhận.
+An example `jar:file:/...` references an archive file handled by a provider in the JVM. `FileSystems.newFileSystem` does not download ZIPs from the Internet. To work with a downloaded file, download/store it per policy first, then pass it to the appropriate provider. Do not expect `newFileSystem(URI.create("https://..."), env)` to be accepted by the ZIP provider.
 
-### 7.2. Khi nào dùng `Path`, khi nào dùng `URI`?
+### 7.2. When to Use `Path`, When to Use `URI`?
 
-**Chọn `Path + Map`** cho ứng dụng Java 13+ khi đã có local file path và muốn code gọn:
+**Choose `Path + Map`** for Java 13+ applications when you already have a local file path and want concise code:
 
 ~~~java
 FileSystems.newFileSystem(archive, Map.of("create", "true"));
 ~~~
 
-**Chọn `URI + Map`** khi làm việc rõ ràng theo provider URI scheme, hoặc cần mã tương thích với các API NIO.2 đã có từ Java 7:
+**Choose `URI + Map`** when working explicitly by provider URI scheme, or when you need code compatible with NIO.2 APIs available since Java 7:
 
 ~~~java
 FileSystems.newFileSystem(
         URI.create("jar:" + archive.toUri()), Map.of("create", "true"));
 ~~~
 
-Đây chỉ là **mẫu lời gọi**, không phải lời khuyên bỏ qua thời gian sống của FS. Luôn quản lý `FileSystem.close()` và xử lý ngoại lệ.
+These are merely **call patterns**, not advice to ignore FS lifetimes. Always manage `FileSystem.close()` and handle exceptions.
 
-## 8. Vòng đời `FileSystem`: close, isOpen và dữ liệu ZIP
+## 8. `FileSystem` Lifecycle: `close`, `isOpen`, and ZIP Data
 
-Các instance `FileSystem` mới được tạo bởi `newFileSystem` thường **sở hữu tài nguyên** như archive handle, internal caches và trạng thái cập nhật. Với ZIP FS, nhà cung cấp có thể thực hiện bước xử lý lại archive khi đóng.
+New `FileSystem` instances created by `newFileSystem` typically **own resources** such as archive handles, internal caches, and update state. With ZIP FS, the provider may perform archive finalization work on `close`.
 
-Mẫu quản lý đúng:
+Proper management pattern:
 
 ~~~java
 try (FileSystem zipfs = FileSystems.newFileSystem(zip, Map.of())) {
@@ -403,45 +403,45 @@ try (FileSystem zipfs = FileSystems.newFileSystem(zip, Map.of())) {
 }
 ~~~
 
-Đây là đoạn minh họa cần archive `zip` đã tồn tại hợp lệ, và entry có thật.
+This is an illustrative snippet requiring `zip` to be an existing valid archive and the entry to exist.
 
-**Không giữ `Path` ZIP rồi dùng vô điều kiện sau close:**
+**Do not keep a ZIP `Path` and use it unconditionally after `close`:**
 
 ~~~java
 Path inside;
 try (FileSystem fs = FileSystems.newFileSystem(zip, Map.of())) {
     inside = fs.getPath("/hello.txt");
 }
-// FS của inside đã đóng:
-Files.readString(inside); // Có thể ném ClosedFileSystemException.
+// inside's FS is closed:
+Files.readString(inside); // May throw ClosedFileSystemException.
 ~~~
 
-Đây là **phản ví dụ**. `Path` có thể tồn tại trong RAM nhưng provider phía sau đã đóng, nên I/O với path đó không còn hợp lệ. Nếu cần tiếp tục, mở một `FileSystem` mới và tạo lại `Path` **từ instance mới**.
+This is a **counterexample**. `Path` may still exist in RAM, yet the backing provider is closed, so I/O on that path is no longer valid. To continue, open a new `FileSystem` and recreate the `Path` **from the new instance**.
 
-`FileSystem.isOpen()` có thể phản ánh FS còn mở hay không, nhưng đừng dùng một lần kiểm tra boolean để thay cho xử lý lỗi I/O khi dùng trong môi trường đa luồng hoặc có người đóng FS đồng thời.
+`FileSystem.isOpen()` can reflect whether the FS is still open, but do not use a single boolean check in place of I/O error handling in multithreaded code or when another party can close the FS concurrently.
 
-### 8.1. Không đóng `FileSystems.getDefault()`
+### 8.1. Do Not Close `FileSystems.getDefault()`
 
-`FileSystems.getDefault()` là file system mặc định dùng chung của JVM. Ứng dụng không sở hữu vòng đời của nó theo cách sở hữu một ZIP FS mới tạo. **Không gọi `close()` trên default FS** với mục đích dọn tài nguyên; dùng try-with-resources cho những FS chuyên dụng do ứng dụng mở.
+`FileSystems.getDefault()` is the JVM's shared default file system. The application does not own its lifecycle the way it owns a newly created ZIP FS. **Do not call `close()` on the default FS** for resource cleanup; use try-with-resources for specialized FSs opened by the application.
 
-### 8.2. Đóng thất bại và tính bền dữ liệu
+### 8.2. Close Failure and Data Durability
 
-Việc viết nhiều entry vào ZIP, đóng FS và xuất hiện file ZIP sau close là một **workflow**, không có nghĩa toàn bộ quá trình sửa archive là một transaction crash-safe.
+Writing multiple entries into a ZIP, closing the FS, and seeing the ZIP file appear afterward is a **workflow**, not a guarantee that the entire archive modification is a crash-safe transaction.
 
-- Khi close/ghi thất bại, archive có thể không ở trạng thái mong muốn; xử lý `IOException` và có kế hoạch recovery.
-- Không giả định metadata/bytes đã bền trước mất điện chỉ vì lệnh ghi trả thành công.
-- Nếu cập nhật một ZIP quan trọng đang được người khác sử dụng, nên tạo archive mới trong vùng riêng, xác minh, rồi triển khai replace/move theo yêu cầu nghiệp vụ.
-- `StandardCopyOption.ATOMIC_MOVE` là khả năng của filesystem đích khi được hỗ trợ; không làm cho toàn bộ quá trình tạo/ghi ZIP thành transaction tuyệt đối.
+- When `close`/writing fails, the archive may be in an undesired state; handle `IOException` and have a recovery plan.
+- Do not assume metadata/bytes are durable against power loss merely because a write call returned successfully.
+- When updating a critical ZIP that others are using, build a new archive in a separate area, verify it, and then deploy a replace/move according to business requirements.
+- `StandardCopyOption.ATOMIC_MOVE` is a capability of the destination filesystem when supported; it does not make the entire ZIP creation/writing process an absolute transaction.
 
-### 8.3. Nhiều người cùng cập nhật ZIP
+### 8.3. Concurrent Updates to a ZIP
 
-Hai tiến trình hoặc luồng cùng chỉnh cùng archive có thể tạo race và mất cập nhật, dù mỗi người sử dụng instance `FileSystem` riêng. Đừng tự giả định ZIP provider cung cấp lock xuyên process hoặc merge thay đổi tự động.
+Two processes or threads modifying the same archive concurrently can cause races and lost updates, even if each uses its own `FileSystem` instance. Do not assume the ZIP provider offers cross-process locking or automatic change merging.
 
-Một dịch vụ cập nhật ZIP nên có quy trình **serialize writes**, ownership riêng, kiểm tra version/source và chính sách khi xung đột. Trong trường hợp chỉ cần đọc, có thể cân nhắc quyền read-only của storage, nhưng vẫn phải xét lifecycle và I/O.
+A service updating ZIPs should have a process to **serialize writes**, dedicated ownership, version/source checks, and a conflict policy. When only reading is needed, consider storage read-only permissions, while still accounting for lifecycle and I/O.
 
-## 9. `Path` bên trong ZIP: các thao tác quen thuộc, provider khác
+## 9. `Path` Inside a ZIP: Familiar Operations, Different Provider
 
-Khi ZIP FS đã mở:
+Once the ZIP FS is open:
 
 ~~~java
 Path root = zipfs.getPath("/");
@@ -453,24 +453,24 @@ Files.writeString(entry, "Hello ZIP", StandardCharsets.UTF_8);
 boolean exists = Files.exists(entry);
 ~~~
 
-Đây là code minh họa với `FileSystem zipfs` đang mở; code cần xử lý `IOException` và chú ý default `writeString` có thể **tạo hoặc truncate entry**, vì vậy chỉ dùng khi nghiệp vụ cho phép.
+This is illustrative code with an open `FileSystem zipfs`; code must handle `IOException` and note that default `writeString` can **create or truncate the entry**, so use it only when business logic permits.
 
-Có thể dùng các API chung của `Files`:
+Standard `Files` APIs can be used:
 
-| Nhu cầu | Ví dụ | Ghi chú |
+| Need | Example | Notes |
 | --- | --- | --- |
-| Tạo directory | `Files.createDirectories(zipfs.getPath("/docs"))` | Các directory/entry thuộc ZIP FS |
-| Tạo file | `Files.writeString(entry, contents, UTF_8)` | Có thể tạo/truncate; chọn options rõ |
-| Đọc file | `Files.readString(entry, UTF_8)` | Nội dung phải dùng charset tương ứng |
-| Liệt kê | `Files.list(directory)` | Trả stream cần đóng |
-| Duyệt cây | `Files.walk(root)` | Trả stream có I/O resources |
-| Kiểm tra tồn tại | `Files.exists(entry)` | Chỉ là quan sát tại thời điểm gọi |
-| Sao chép ZIP → disk | `Files.copy(zipEntry, diskPath)` | Source/target khác provider |
-| Sao chép disk → ZIP | `Files.copy(diskPath, zipEntry)` | Tùy quyền và target |
-| Xóa một entry | `Files.delete(entry)` | Không phải “xóa ZIP archive vật lý” |
-| Xóa chính archive | `Files.delete(archivePath)` | Chỉ sau khi đã đóng ZIP FS phù hợp |
+| Create directory | `Files.createDirectories(zipfs.getPath("/docs"))` | Directories/entries belong to ZIP FS |
+| Create file | `Files.writeString(entry, contents, UTF_8)` | May create/truncate; pick explicit options |
+| Read file | `Files.readString(entry, UTF_8)` | Content must use matching charset |
+| List | `Files.list(directory)` | Returns a stream that must be closed |
+| Walk tree | `Files.walk(root)` | Returns a stream holding I/O resources |
+| Check existence | `Files.exists(entry)` | Only an observation at the time of call |
+| Copy ZIP → disk | `Files.copy(zipEntry, diskPath)` | Source/target have different providers |
+| Copy disk → ZIP | `Files.copy(diskPath, zipEntry)` | Subject to permissions and target |
+| Delete one entry | `Files.delete(entry)` | Not "deleting the physical ZIP archive" |
+| Delete archive itself | `Files.delete(archivePath)` | Only after closing the ZIP FS properly |
 
-### 9.1. Liệt kê có try-with-resources
+### 9.1. Listing with try-with-resources
 
 ~~~java
 try (Stream<Path> entries = Files.walk(zipfs.getPath("/"))) {
@@ -481,223 +481,223 @@ try (Stream<Path> entries = Files.walk(zipfs.getPath("/"))) {
 }
 ~~~
 
-Đây là đoạn minh họa với `zipfs` còn mở, và import `Stream`/`List`. `Files.walk` có thể giữ directory resources; **đóng stream** ngay cả khi chỉ dùng một lần hoặc terminal operation thất bại.
+This is an illustrative snippet with `zipfs` still open, importing `Stream`/`List`. `Files.walk` can hold directory resources; **close the stream** even when used once or if the terminal operation fails.
 
-### 9.2. Không dùng `Path.of` cho ZIP entries
+### 9.2. Do Not Use `Path.of` for ZIP Entries
 
-`Path.of("/docs/hello.txt")` lấy từ default filesystem. Không nên so sánh path từ ZIP FS và path OS bằng `equals` hoặc dùng `resolve(Path)` giữa hai provider rồi mong kết quả hợp lệ. Nhiều thao tác kết hợp path có thể ném `ProviderMismatchException`; ngay cả khi không ném, chuỗi path không phải ánh xạ trực tiếp qua các filesystem.
+`Path.of("/docs/hello.txt")` comes from the default filesystem. Do not compare a ZIP FS path with an OS path via `equals` or call `resolve(Path)` between two providers expecting a valid result. Many path-combining operations throw `ProviderMismatchException`; even when they do not throw, path strings do not map directly across filesystems.
 
-Muốn copy qua providers, dùng **`Files.copy(source, target)`** với mỗi path thuộc FS của nó, như chương trình hoàn chỉnh đã thử.
+To copy across providers, use **`Files.copy(source, target)`** with each path belonging to its own FS, as the complete program tested.
 
-### 9.3. ZIP root và tính tương đối
+### 9.3. ZIP Root and Relativity
 
-`zipfs.getPath("/")` là ZIP root. `zipfs.getPath("/docs/hello.txt")` là path tuyệt đối trong ZIP FS. `zipfs.getPath("docs/hello.txt")` là path tương đối **trong ZIP FS**, không phải một file của default FS.
+`zipfs.getPath("/")` is the ZIP root. `zipfs.getPath("/docs/hello.txt")` is an absolute path inside the ZIP FS. `zipfs.getPath("docs/hello.txt")` is a relative path **inside the ZIP FS**, not a file in the default FS.
 
-Nếu áp dụng `normalize()` cho path, hãy nhớ nó chỉ xử lý **cú pháp đường dẫn**, không tự xác minh entry được phép truy cập, không khóa archive và không loại bỏ path traversal khi dữ liệu không đáng tin.
+If applying `normalize()` to a path, remember it only handles **path syntax**—it does not verify whether an entry is permitted, lock the archive, or eliminate path traversal on untrusted data.
 
-## 10. Các exception và trường hợp cần kiểm soát
+## 10. Exceptions and Cases to Control
 
-| Tình huống | Exception / hành vi có thể gặp | Xử lý |
+| Situation | Possible Exception / Behavior | Handling |
 | --- | --- | --- |
-| Không có ZIP provider trong runtime | `ProviderNotFoundException` | Kiểm tra runtime/modules, provider installation |
-| URI định danh FS đã mở | `FileSystemAlreadyExistsException` | Giữ instance đã mở theo lifecycle hoặc thiết kế mở/đóng hợp lý |
-| Truy vấn FS không tồn tại | `FileSystemNotFoundException` từ `getFileSystem(URI)` | Không nhầm getter với factory |
-| Archive không tồn tại và không bật create | `IOException` / `NoSuchFileException` | Dùng create khi thực sự muốn tạo mới |
-| File hiện có không phải ZIP hợp lệ | `ZipException` hoặc `IOException` | Không tin chỉ vào đuôi `.zip` |
-| Không có quyền ghi archive | `AccessDeniedException` hoặc `IOException` | Thông báo quyền thực tế, không tự nâng đặc quyền |
-| Dùng ZIP Path sau close | `ClosedFileSystemException` | Chỉ sử dụng trong lifecycle của FS đang mở |
-| Provider khác nhau khi kết hợp Path | `ProviderMismatchException` | Lấy path từ đúng FS; dùng `Files.copy` để chuyển file |
-| Tùy chọn env không hợp lệ | `IllegalArgumentException` | Dùng thuộc tính tài liệu ZIP provider hỗ trợ |
-| Đường dẫn entry không tồn tại | `NoSuchFileException` | Kiểm tra cấu trúc và xử lý ngoại lệ |
-| Entry đã tồn tại với `CREATE_NEW` | `FileAlreadyExistsException` | Không overwrite, đổi tên hoặc báo xung đột |
-| Close/ghi archive thất bại | `IOException` | Không coi dữ liệu đã bền; có recovery/cleanup |
-| ZIP input không đáng tin | Có thể lỗi giải nén, thiếu bộ nhớ, quá tải I/O | Đặt giới hạn entry count/size và validation |
+| No ZIP provider in runtime | `ProviderNotFoundException` | Check runtime/modules and provider installation |
+| FS-identifying URI already open | `FileSystemAlreadyExistsException` | Retain open instance per lifecycle or design open/close cleanly |
+| Querying non-existent FS | `FileSystemNotFoundException` from `getFileSystem(URI)` | Do not confuse getter with factory |
+| Archive missing and create disabled | `IOException` / `NoSuchFileException` | Enable `create` when genuinely intending to create new |
+| Existing file is not a valid ZIP | `ZipException` or `IOException` | Do not trust `.zip` extension alone |
+| No permission to write archive | `AccessDeniedException` or `IOException` | Report actual permissions; do not elevate privileges |
+| Using ZIP `Path` after `close` | `ClosedFileSystemException` | Use only within open FS lifecycle |
+| Different providers when combining `Path`s | `ProviderMismatchException` | Obtain paths from the right FS; use `Files.copy` to transfer files |
+| Invalid `env` option | `IllegalArgumentException` | Use properties documented as supported by the ZIP provider |
+| Entry path does not exist | `NoSuchFileException` | Check structure and handle exception |
+| Entry already exists with `CREATE_NEW` | `FileAlreadyExistsException` | Do not overwrite; rename or report conflict |
+| Archive close/write fails | `IOException` | Do not assume data is durable; have recovery/cleanup |
+| Untrusted ZIP input | May fail decompression, exhaust memory, overload I/O | Enforce entry count/size limits and validation |
 
-**Bắt lỗi theo nghiệp vụ.** Một chương trình nhận `ZipException` không nên giả vờ archive “trống”; archive có thể đã hỏng hoặc dùng định dạng/metadata không được provider chấp nhận. Không được tự tạo ZIP mới đè file hiện có khi đầu vào không đọc được.
+**Catch errors according to business logic.** A program receiving `ZipException` should not pretend the archive is "empty"; the archive may be corrupt or use a format/metadata rejected by the provider. Never create a new ZIP overwriting an existing file when the input cannot be read.
 
-### 10.1. Có cần xử lý checked exception không?
+### 10.1. Should Checked Exceptions Be Handled?
 
-`FileSystems.newFileSystem(...)` và các `Files` operations thường khai báo `IOException`. Dùng `throws IOException` trong ví dụ học giúp đơn giản; trong ứng dụng, nên bắt lỗi tại biên thao tác file để báo chính xác file nào, operation nào và liệu có retry/recovery được không.
+`FileSystems.newFileSystem(...)` and `Files` operations typically declare `IOException`. Using `throws IOException` in learning examples keeps them simple; in real applications, catch errors at file-operation boundaries to report accurately which file, which operation, and whether retry/recovery is possible.
 
-Không nên bắt `Exception` rồi im lặng tiếp tục, vì sau một lần mở thất bại có thể **không có FileSystem hợp lệ** để lấy entry.
+Do not catch `Exception` and continue silently, because after a failed open there may be **no valid `FileSystem`** to retrieve entries from.
 
-### 10.2. Runtime tối giản / modular application
+### 10.2. Minimal Runtime / Modular Application
 
-Khi đóng gói image dùng `jlink` hoặc triển khai runtime tối giản, module `jdk.zipfs` có thể không nằm trong image. Khi đó overload ZIP có thể không tìm được provider dù chương trình đã compile đúng với Java 21.
+When packaging an image with `jlink` or deploying a minimal runtime, the `jdk.zipfs` module may be omitted from the image. Then the ZIP overload may fail to find a provider even if the program compiled cleanly with Java 21.
 
-Đối với ứng dụng muốn hỗ trợ ZIP FS, cần **xác minh runtime có module `jdk.zipfs` và dịch vụ provider được nhận diện**, thay vì cho rằng tất cả bản đóng gói Java đều giống full JDK. Không dùng `--add-opens` hay reflection để tự ép truy cập implementation nội bộ khi API công khai đã đủ.
+For applications intending to support ZIP FS, **verify the runtime includes the `jdk.zipfs` module and that the provider service is recognized**, rather than assuming every Java distribution matches a full JDK. Do not use `--add-opens` or reflection to force access to internal implementations when public APIs suffice.
 
-## 11. An toàn khi xử lý ZIP không đáng tin
+## 11. Security When Processing Untrusted ZIPs
 
-Một ZIP tải từ người dùng có thể chứa rất nhiều entry, tên bất thường, dữ liệu nén cực mạnh, hoặc metadata mà chương trình chưa biết cách xử lý.
+A user-uploaded ZIP can contain huge numbers of entries, abnormal names, extremely high compression ratios, or metadata the program is unprepared to handle.
 
-### 11.1. ZIP Slip / path traversal
+### 11.1. ZIP Slip / Path Traversal
 
-Nếu một công cụ trích xuất tự viết:
+If a custom extractor writes:
 
 ~~~java
 Path output = outputRoot.resolve(entryName).normalize();
 ~~~
 
-Đây là **một bước cú pháp** trong xử lý tên entry, **chưa đủ** để xây extractor an toàn khi attacker có thể tác động symlink/directory hoặc dữ liệu có path bất thường. Cần kiểm tra path ở trong root cho phép bằng `Path.startsWith(Path)`, kiểm soát các thành phần đường dẫn và chính sách symbolic link, tạo directory/ghi file qua cơ chế tránh race phù hợp và không đè tệp nhạy cảm.
+That is only **one syntactic step** in handling an entry name, **insufficient** for building a safe extractor when an attacker can manipulate symlinks/directories or supply abnormal paths. You must check that the path lies within the allowed root via `Path.startsWith(Path)`, validate path segments and symbolic link policies, create directories/write files using race-resistant mechanisms, and avoid overwriting sensitive files.
 
-Đặc biệt, tài liệu `jdk.zipfs` Java SE 21 nói rằng provider **không hỗ trợ mở ZIP hiện có chứa những entry có các thành phần tên `"."` hoặc `".."`**. Tuy vậy, đừng coi việc provider từ chối một lớp ZIP như vậy là **giải pháp bảo mật tổng quát** cho mọi rủi ro extract/copy. Code trích xuất phải vẫn có ranh giới và quyền truy cập rõ ràng.
+Notably, Java SE 21 `jdk.zipfs` documentation states the provider **does not support opening an existing ZIP containing entries with `"."` or `".."` name components**. Still, do not treat the provider rejecting one class of ZIPs as a **comprehensive security solution** for all extract/copy risks. Extraction code must still enforce clear boundaries and access controls.
 
-### 11.2. ZIP bomb và giới hạn tài nguyên
+### 11.2. ZIP Bombs and Resource Limits
 
-Một archive nhỏ có thể giải nén ra lượng dữ liệu rất lớn, hoặc chứa hàng triệu entry. Nếu tự động quét/đọc/copy mọi entry:
+A small archive can decompress to massive amounts of data, or contain millions of entries. If scanning/reading/copying every entry automatically:
 
-- Giới hạn số entry và tổng bytes giải nén.
-- Giới hạn kích thước từng entry, độ sâu đường dẫn, tổng CPU/thời gian xử lý và bộ nhớ.
-- Không tự load toàn bộ entry vào `String` nếu có thể rất lớn; dùng streaming I/O có hạn mức.
-- Xác minh nguồn tin, checksum/signature khi workflow đòi hỏi.
-- Từ chối/giới hạn archive có metadata không hợp lệ hoặc quá tải trước khi đưa vào pipeline production.
+- Limit the number of entries and total decompressed bytes.
+- Limit individual entry size, path depth, total CPU/processing time, and memory.
+- Do not load an entire entry into a `String` if it could be huge; use bounded streaming I/O.
+- Verify source, checksums/signatures when workflows require it.
+- Reject/limit archives with invalid or excessive metadata before feeding them into production pipelines.
 
-`FileSystems.newFileSystem(...)` **không tự cấp chính sách anti-ZIP-bomb** cho nghiệp vụ.
+`FileSystems.newFileSystem(...)` **does not automatically provide an anti-ZIP-bomb policy** for your business logic.
 
-### 11.3. ZIP không phải sandbox quyền truy cập
+### 11.3. A ZIP Is Not an Access-Control Sandbox
 
-Một entry `/docs/hello.txt` thuộc ZIP FS có path riêng, nhưng bản thân ZIP file vẫn nằm trên filesystem vật lý. Không xem root `"/"` bên trong ZIP là một boundary security cho process; việc mount ZIP qua API không tự cách ly quyền đọc/ghi của ứng dụng với các file khác trên OS.
+An entry `/docs/hello.txt` in ZIP FS has its own path, yet the ZIP file itself still resides on the physical filesystem. Do not treat the `"/"` root inside a ZIP as a process security boundary; mounting a ZIP via the API does not isolate the application's read/write permissions from other files on the OS.
 
-NIO.2 tạo **cấu trúc truy cập thuận tiện**, không phải “container bảo mật” hoặc virtual machine. Quyền filesystem, validation và policy của ứng dụng vẫn là nền tảng.
+NIO.2 provides a **convenient access structure**, not a "security container" or virtual machine. Filesystem permissions, validation, and application policies remain foundational.
 
-## 12. Chọn giữa `FileSystems.newFileSystem` và `ZipFile`
+## 12. Choosing Between `FileSystems.newFileSystem` and `ZipFile`
 
-Các API Java khác nhau giải quyết những mục tiêu khác nhau:
+Different Java APIs solve different goals:
 
-| Nhu cầu | Cách phù hợp | Vì sao |
+| Need | Suitable Approach | Why |
 | --- | --- | --- |
-| Chỉ đọc danh sách entry trong ZIP | `ZipFile` hoặc ZIP FS | `ZipFile` trực tiếp, ZIP FS thống nhất với `Files/Path` |
-| Đọc ZIP một chiều từ stream | `ZipInputStream` | Phù hợp khi xử lý dòng tuần tự, không cần mounted FS |
-| Tạo/sửa nhiều file/thư mục trong ZIP | `FileSystems.newFileSystem` với ZIP provider | Các thao tác quen thuộc `Files` trên ZIP entries |
-| Muốn dùng `Files.walk`, `Files.copy` trong ZIP | ZIP FS | Ít phải viết lớp ánh xạ tên entry thủ công |
-| Muốn cấu hình riêng provider | `newFileSystem(URI/Path, env)` | Môi trường theo provider |
-| Cần đóng gói artifact chính xác ở mức byte/metadata | Cân nhắc `ZipOutputStream` hoặc công cụ build chuyên dụng | ZIP FS không đảm bảo thứ tự entry, metadata, nén và reproducibility theo mọi yêu cầu |
-| Cần truy cập URL của JAR resource | `ClassLoader.getResource` hoặc API tài nguyên | Không tự yêu cầu mount ZIP nếu chỉ tìm classpath resource |
+| Only reading entry listings in a ZIP | `ZipFile` or ZIP FS | `ZipFile` is direct; ZIP FS unifies with `Files/Path` |
+| One-pass reading of a ZIP from a stream | `ZipInputStream` | Fits sequential stream processing without mounting an FS |
+| Creating/editing multiple files/dirs in a ZIP | `FileSystems.newFileSystem` with ZIP provider | Familiar `Files` operations on ZIP entries |
+| Wanting `Files.walk`, `Files.copy` inside a ZIP | ZIP FS | Avoids writing manual entry-name mapping layers |
+| Needing provider-specific configuration | `newFileSystem(URI/Path, env)` | Provider-driven environment |
+| Needing byte/metadata-exact artifact packaging | Consider `ZipOutputStream` or dedicated build tools | ZIP FS does not guarantee entry order, metadata, compression, or reproducibility for all needs |
+| Accessing JAR resource URLs | `ClassLoader.getResource` or resource APIs | No need to mount a ZIP manually when loading classpath resources |
 
-`ZipFile` và `ZipInputStream` **không phải API lỗi thời**; chúng vẫn rất hữu ích. Không cần áp dụng ZIP FS cho mọi trường hợp, nhưng ZIP FS là lựa chọn tốt khi vấn đề chính là **các thao tác `Path`/`Files` bên trong một archive**.
+`ZipFile` and `ZipInputStream` **are not obsolete APIs**; they remain very useful. You do not have to use ZIP FS for every case, but ZIP FS is a great choice when the primary task is **`Path`/`Files` operations inside an archive**.
 
-## 13. Kiểm thử đúng cho chức năng tạo ZIP filesystem
+## 13. Testing ZIP Filesystem Creation Properly
 
-Để tránh những bài test dựa vào môi trường hoặc thư mục người dùng:
+To avoid tests that depend on the environment or user directories:
 
-1. Tạo một directory tạm mới bằng `Files.createTempDirectory(...)`.
-2. Chọn tên `example.zip` trong directory này **chưa tồn tại**.
-3. Mở bằng `FileSystems.newFileSystem(zip, Map.of("create","true"))`.
-4. Tạo các entry trong ZIP, đọc lại ngay khi FS mở.
-5. Đóng FS qua try-with-resources; xác nhận ZIP file tồn tại trên default FS.
-6. Mở lại bằng `FileSystems.newFileSystem(zip, Map.of())` và đọc entry.
-7. Copy một entry ra path mới trên default FS và đối chiếu bytes hoặc chuỗi.
-8. Thử overload `URI` bằng một tên ZIP **khác**.
-9. Dọn tất cả tệp tạm sau khi đóng resources.
-10. Test các ngoại lệ riêng trong test case phù hợp, ví dụ archive corrupt, entry đã tồn tại, provider thiếu, path sau close.
+1. Create a fresh temporary directory using `Files.createTempDirectory(...)`.
+2. Choose a **non-existent** `example.zip` name inside this directory.
+3. Open with `FileSystems.newFileSystem(zip, Map.of("create","true"))`.
+4. Create entries inside the ZIP and read them back while the FS is open.
+5. Close the FS via try-with-resources; confirm the ZIP file exists on the default FS.
+6. Reopen with `FileSystems.newFileSystem(zip, Map.of())` and read the entry.
+7. Copy an entry out to a new path on the default FS and compare bytes or strings.
+8. Exercise the `URI` overload using a **different** ZIP name.
+9. Clean up all temporary files after closing resources.
+10. Test exception cases in dedicated test cases—e.g., corrupt archive, existing entry, missing provider, path after close.
 
-**Không kiểm thử bằng một archive production rồi ghi đè.** ZIP FS có thể sửa archive lúc đóng, nên test trên file người dùng là nguy hiểm.
+**Never test against a production archive and overwrite it.** ZIP FS can rewrite the archive on close, so testing on user files is dangerous.
 
-### 13.1. Thử lỗi tạo lại entry đã có
+### 13.1. Testing Duplicate-Entry Creation Failure
 
-Nếu muốn kiểm tra `CREATE_NEW`, có thể tạo một entry, rồi thử ghi cùng tên với `CREATE_NEW` trong một test riêng và mong `FileAlreadyExistsException`. Đừng thay đổi code runnable chính để phụ thuộc ngoại lệ như một phần normal flow.
+To test `CREATE_NEW`, create an entry and then attempt to write the same name with `CREATE_NEW` in a separate test expecting `FileAlreadyExistsException`. Do not alter the main runnable demo to rely on exceptions as part of normal flow.
 
-### 13.2. Thử ZIP không hợp lệ
+### 13.2. Testing Invalid ZIPs
 
-Có thể tạo một file text có đuôi `.zip` trong thư mục tạm và thử mở; phải **mong chờ mở thất bại**, không được dùng `"create"=true` để im lặng ghi đè nó. Việc lỗi cụ thể là `ZipException` hoặc một subtype `IOException` khác phụ thuộc provider.
+You can create a text file with a `.zip` extension in a temp directory and attempt to open it; you should **expect opening to fail**, and never use `"create"=true` to silently overwrite it. Whether the exact error is `ZipException` or another `IOException` subtype depends on the provider.
 
-### 13.3. Cross-platform output
+### 13.3. Cross-Platform Output
 
-Trong ví dụ chính, ta in scheme và các giá trị logic thay vì in đường dẫn absolute của workspace; điều này giúp stdout ổn định. Kết quả đã được kiểm thử với JDK 21 đầy đủ, nhưng trên runtime thiếu `jdk.zipfs`, bước tạo FS có thể thất bại hợp lệ. Một tutorial tốt phải phân biệt **đầu ra đã kiểm chứng ở môi trường thử** với **bảo đảm của API đối với mọi provider**.
+In the main example, we print the scheme and logical booleans rather than printing absolute workspace paths; this keeps stdout stable. Results were tested on a full JDK 21, but on a runtime missing `jdk.zipfs`, FS creation can legitimately fail. A good tutorial distinguishes **verified outputs in a test environment** from **API guarantees across all providers**.
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Bài 1.** `Path.of("example.zip")` và `zipfs.getPath("/docs/a.txt")` cùng chỉ đến kiểu đối tượng nào?
+**Exercise 1.** What type of object do `Path.of("example.zip")` and `zipfs.getPath("/docs/a.txt")` both refer to?
 
-**Đáp án:** Đều là `Path` nhưng thuộc **hai filesystem khác nhau**. Path đầu là ZIP file trên default FS; path sau là entry bên trong ZIP FS.
+**Answer:** Both are `Path`s, but they belong to **two different filesystems**. The first path is the ZIP file on the default FS; the second path is an entry inside the ZIP FS.
 
-**Bài 2.** `FileSystems.newFileSystem(zip, Map.of("create","true"))` tạo archive trong điều kiện nào?
+**Exercise 2.** Under what condition does `FileSystems.newFileSystem(zip, Map.of("create","true"))` create an archive?
 
-**Đáp án:** Với ZIP provider, khi archive **chưa tồn tại**. Nếu đã có một ZIP hợp lệ, create=true không mang nghĩa độc quyền tạo mới; phải xét xung đột riêng.
+**Answer:** With the ZIP provider, when the archive **does not yet exist**. If a valid ZIP already exists, `create=true` does not imply exclusive creation; conflicts must be handled separately.
 
-**Bài 3.** Vì sao không nên dùng `Files.createTempFile("x", ".zip")` rồi mặc nhiên mở ZIP FS với create=true?
+**Exercise 3.** Why shouldn't you call `Files.createTempFile("x", ".zip")` and automatically open a ZIP FS with `create=true`?
 
-**Đáp án:** File rỗng vừa tạo đã **tồn tại** nhưng chưa phải ZIP archive hợp lệ. `create=true` không hứa tự sửa file rỗng/corrupt.
+**Answer:** The newly created empty file **already exists** yet is not a valid ZIP archive. `create=true` does not promise to fix empty/corrupt files.
 
-**Bài 4.** `FileSystems.newFileSystem(URI, Map)` có từ Java 7, còn `FileSystems.newFileSystem(Path, Map)` thì sao?
+**Exercise 4.** `FileSystems.newFileSystem(URI, Map)` has existed since Java 7; what about `FileSystems.newFileSystem(Path, Map)`?
 
-**Đáp án:** Overload nhận `Path + Map` được bổ sung sau (Java 13), có trong Java 21. Đây là khác biệt phiên bản quan trọng trong module Java 7 học trên JDK hiện đại.
+**Answer:** The `Path + Map` overload was added later (Java 13) and is present in Java 21. This is an important version distinction when studying a Java 7 topic on a modern JDK.
 
-**Bài 5.** `"encoding"` trong ZIP env có quyết định charset của `Files.readString` không?
+**Exercise 5.** Does `"encoding"` in the ZIP env determine the charset of `Files.readString`?
 
-**Đáp án:** Không. Nó liên quan **tên entry**; nội dung văn bản cần chỉ định charset khi đọc/ghi nếu muốn rõ ràng.
+**Answer:** No. It governs **entry names**; text content must specify a charset when reading/writing if explicitness is desired.
 
-**Bài 6.** `FileSystems.getDefault()` có nên được đóng khi kết thúc một helper đọc ZIP không?
+**Exercise 6.** Should `FileSystems.getDefault()` be closed at the end of a ZIP-reading helper?
 
-**Đáp án:** Không. Chỉ ZIP `FileSystem` được mở riêng cần quản lý/đóng theo vòng đời của ứng dụng.
+**Answer:** No. Only a separately opened ZIP `FileSystem` should be managed/closed according to the application's lifecycle.
 
-**Bài 7.** Có thể tiếp tục `Files.readString(inside)` sau khi đóng ZIP FS mà `inside` tạo ra không?
+**Exercise 7.** Can you continue calling `Files.readString(inside)` after closing the ZIP FS that created `inside`?
 
-**Đáp án:** Không nên. Filesystem của path đã đóng; I/O có thể ném `ClosedFileSystemException`. Mở lại và tạo path mới.
+**Answer:** You should not. The path's filesystem is closed; I/O may throw `ClosedFileSystemException`. Reopen and create a new path.
 
-**Bài 8.** Làm sao copy `/a.txt` bên trong ZIP ra file `a.txt` trên default filesystem?
+**Exercise 8.** How do you copy `/a.txt` inside a ZIP to `a.txt` on the default filesystem?
 
-**Đáp án:** Tạo `Path source = zipfs.getPath("/a.txt")`, `Path destination = outputDir.resolve("a.txt")`, rồi dùng `Files.copy(source, destination)` khi FS còn mở, xử lý quyền/trùng tên.
+**Answer:** Create `Path source = zipfs.getPath("/a.txt")`, `Path destination = outputDir.resolve("a.txt")`, and then call `Files.copy(source, destination)` while the FS is open, handling permissions/name collisions.
 
-**Bài 9.** `FileSystems.getFileSystem(uri)` có tạo ZIP mới khi archive chưa mở không?
+**Exercise 9.** Does `FileSystems.getFileSystem(uri)` create a new ZIP when the archive is not yet open?
 
-**Đáp án:** Không. Nó tìm một FileSystem đã tồn tại theo URI; `newFileSystem` là factory tạo instance mới.
+**Answer:** No. It looks up an existing `FileSystem` by URI; `newFileSystem` is the factory that creates a new instance.
 
-**Bài 10.** `FileSystemAlreadyExistsException` và `FileSystemNotFoundException` thể hiện khác nhau gì?
+**Exercise 10.** What is the difference between `FileSystemAlreadyExistsException` and `FileSystemNotFoundException`?
 
-**Đáp án:** Exception đầu có thể xảy ra khi **tạo instance đã có** theo URI/provider; exception sau khi **lấy instance chưa có** bằng getter.
+**Answer:** The first can occur when **creating an instance that already exists** for the URI/provider; the second occurs when **fetching a non-existent instance** via the getter.
 
-**Bài 11.** Gắn một ZIP thành FileSystem có biến nó thành sandbox không?
+**Exercise 11.** Does mounting a ZIP as a `FileSystem` turn it into a sandbox?
 
-**Đáp án:** Không. ZIP filesystem là một provider biểu diễn nội dung archive như đường dẫn, không thay thế phân quyền OS hoặc kiểm soát tên entry không đáng tin.
+**Answer:** No. A ZIP filesystem is a provider representing archive contents as paths; it does not replace OS permissions or untrusted entry-name validation.
 
-**Bài 12.** Khi trích xuất hàng triệu entry từ ZIP nén cực mạnh, `FileSystems.newFileSystem` có tự giới hạn tổng bytes giải nén không?
+**Exercise 12.** When extracting millions of entries from a heavily compressed ZIP, does `FileSystems.newFileSystem` automatically cap total decompressed bytes?
 
-**Đáp án:** Không có bảo đảm nghiệp vụ như vậy. Ứng dụng cần giới hạn tài nguyên, đường dẫn và xử lý lỗi để phòng ZIP bomb.
+**Answer:** There is no such business-level guarantee. The application must enforce resource limits, path checks, and error handling to prevent ZIP bombs.
 
-**Bài 13.** Vì sao phải đóng ZIP FS trước khi xóa archive vật lý trong cleanup?
+**Exercise 13.** Why must you close the ZIP FS before deleting the physical archive during cleanup?
 
-**Đáp án:** FileSystem có thể giữ handle và cần hoàn tất ghi khi đóng. Xóa archive trong lúc đang mở có thể thất bại hoặc làm khó bảo đảm dữ liệu, đặc biệt trên Windows.
+**Answer:** The `FileSystem` may hold handles and need to finalize writes on close. Deleting the archive while open can fail or jeopardize data integrity, especially on Windows.
 
-**Bài 14.** Có thể dùng `Path.of("/docs/hello.txt")` thay `zipfs.getPath("/docs/hello.txt")` không?
+**Exercise 14.** Can `Path.of("/docs/hello.txt")` be used instead of `zipfs.getPath("/docs/hello.txt")`?
 
-**Đáp án:** Không nếu muốn entry ZIP. `Path.of` lấy filesystem mặc định, có thể tìm một file khác hoàn toàn hoặc không tìm thấy.
+**Answer:** Not if you want the ZIP entry. `Path.of` targets the default filesystem, which may find a completely different file or nothing at all.
 
-**Bài 15.** Một tệp `report.zip` bị hỏng, chương trình có nên bắt `IOException` rồi tạo lại archive rỗng cùng tên không?
+**Exercise 15.** If `report.zip` is corrupt, should a program catch `IOException` and recreate an empty archive with the same name?
 
-**Đáp án:** Không tự động. Có thể làm mất dữ liệu. Báo lỗi và chọn policy backup/recovery rõ ràng.
+**Answer:** Not automatically. Doing so could destroy data. Report the error and follow an explicit backup/recovery policy.
 
-## 15. Checklist code review
+## 15. Code Review Checklist
 
-- [ ] Xác định rõ ZIP archive **file path** ở default FS và **entry path** ở ZIP FS.
-- [ ] Chọn đúng overload `FileSystems.newFileSystem` cho JDK/nhu cầu.
-- [ ] Dùng env `"create"="true"` chỉ khi muốn ZIP provider tạo archive chưa có.
-- [ ] Không coi create=true là thao tác “độc quyền tên archive” hoặc transaction.
-- [ ] Lấy `Path` entry bằng `zipfs.getPath(...)`, không bằng `Path.of(...)`.
-- [ ] Dùng try-with-resources cho `FileSystem` do ứng dụng mở.
-- [ ] Không I/O qua path thuộc ZIP FS sau khi đã đóng nó.
-- [ ] Khi list/walk entries, đóng `Stream<Path>` đúng cách.
-- [ ] Với file text, tách charset tên entry `"encoding"` khỏi charset của nội dung.
-- [ ] Dùng `CREATE_NEW` nếu không muốn ghi đè entry hiện có.
-- [ ] Kiểm tra provider/module `jdk.zipfs` khi chạy trên runtime tùy chỉnh.
-- [ ] Xử lý `ProviderNotFoundException`, `IOException`, `FileSystemAlreadyExistsException` và các lỗi khác theo ngữ nghĩa.
-- [ ] Với archive quan trọng, lên kế hoạch ghi/stage/recovery và quản lý concurrent writers.
-- [ ] Giới hạn số lượng entry/bytes giải nén và kiểm tra path khi đọc ZIP không đáng tin.
-- [ ] Không coi ZIP FS là sandbox; giữ nguyên chính sách quyền và bảo mật của hệ điều hành.
-- [ ] Kiểm thử trên archive tạm riêng, xác nhận mở lại và nội dung sau close.
-- [ ] Chỉ áp dụng kiến thức ZIP/NIO.2 còn được hỗ trợ trên Java hiện đại, không dựa vào API legacy.
+- [ ] Clearly distinguish the ZIP archive **file path** in the default FS from the **entry path** in the ZIP FS.
+- [ ] Select the appropriate `FileSystems.newFileSystem` overload for your JDK/needs.
+- [ ] Use env `"create"="true"` only when intending for the ZIP provider to create a missing archive.
+- [ ] Do not treat `create=true` as an "exclusive archive-name creation" or a transaction.
+- [ ] Obtain entry `Path`s via `zipfs.getPath(...)`, not `Path.of(...)`.
+- [ ] Use try-with-resources for `FileSystem`s opened by the application.
+- [ ] Do not perform I/O through a ZIP FS path after closing it.
+- [ ] When listing/walking entries, close `Stream<Path>` properly.
+- [ ] For text files, separate the entry-name charset `"encoding"` from the content charset.
+- [ ] Use `CREATE_NEW` if overwriting existing entries is disallowed.
+- [ ] Verify the `jdk.zipfs` provider/module when running on custom runtimes.
+- [ ] Handle `ProviderNotFoundException`, `IOException`, `FileSystemAlreadyExistsException`, and other errors semantically.
+- [ ] For critical archives, plan write/staging/recovery and manage concurrent writers.
+- [ ] Limit entry count/decompressed bytes and validate paths when reading untrusted ZIPs.
+- [ ] Do not treat ZIP FS as a sandbox; enforce OS permissions and security policies.
+- [ ] Test against dedicated temporary archives, verifying reopening and contents after close.
+- [ ] Apply only ZIP/NIO.2 knowledge still supported on modern Java, avoiding legacy APIs.
 
-## 16. Tài liệu chính thức (Java SE 21)
+## 16. Official Documentation (Java SE 21)
 
-- [FileSystems](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystems.html): factory `newFileSystem`, `getDefault`, `getFileSystem`, overload `URI` và `Path`.
+- [FileSystems](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystems.html): `newFileSystem` factories, `getDefault`, `getFileSystem`, `URI` and `Path` overloads.
 - [FileSystem](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html): provider, `getPath`, `close`, `isOpen`, `isReadOnly`.
-- [Path](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): sự gắn kết path với filesystem và đường dẫn tương đối/tuyệt đối.
-- [Files](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): đọc/ghi/copy/list/walk và resource rules.
-- [Module `jdk.zipfs`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.zipfs/module-summary.html): ZIP provider, `jar` scheme, `create`, `encoding`, `compressionMethod`, POSIX attribute options và giới hạn ZIP entries.
-- [FileSystemProvider](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): mô hình provider và cách tạo FS.
-- [ProviderNotFoundException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ProviderNotFoundException.html): provider không có.
-- [FileSystemAlreadyExistsException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystemAlreadyExistsException.html): xung đột instance.
-- [ClosedFileSystemException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ClosedFileSystemException.html): sử dụng hệ thống tệp đã đóng.
+- [Path](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): path binding to filesystem and relative/absolute paths.
+- [Files](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): read/write/copy/list/walk and resource rules.
+- [Module `jdk.zipfs`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.zipfs/module-summary.html): ZIP provider, `jar` scheme, `create`, `encoding`, `compressionMethod`, POSIX attribute options, and ZIP entry limits.
+- [FileSystemProvider](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): provider model and FS creation.
+- [ProviderNotFoundException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ProviderNotFoundException.html): provider missing.
+- [FileSystemAlreadyExistsException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystemAlreadyExistsException.html): instance conflict.
+- [ClosedFileSystemException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ClosedFileSystemException.html): using a closed file system.
 
-**Kết luận:** `FileSystems.newFileSystem` không chỉ dùng để “tạo file ZIP” mà mở một **không gian `FileSystem` mới qua provider**. Với `jdk.zipfs`, chương trình có thể dùng `Path` và `Files` để đọc/ghi nội dung archive, đóng để hoàn tất công việc rồi mở lại. Đúng API mới chỉ là bước đầu: phải chọn overload theo phiên bản, hiểu thuộc tính provider, phân biệt ZIP path với OS path, quản lý close và xử lý an toàn khi ZIP không đáng tin.
+**Conclusion:** `FileSystems.newFileSystem` is not just for "creating a ZIP file"—it opens a **new `FileSystem` space through a provider**. With `jdk.zipfs`, a program can use `Path` and `Files` to read/write archive contents, close to finalize work, and then reopen. Using the right API is only the first step: you must choose the overload for your version, understand provider properties, distinguish ZIP paths from OS paths, manage `close`, and handle untrusted ZIPs safely.

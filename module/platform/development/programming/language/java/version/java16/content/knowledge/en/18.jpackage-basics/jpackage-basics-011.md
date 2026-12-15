@@ -1,113 +1,113 @@
-# Chọn thư mục xuất bằng --dest và xử lý đường dẫn chứa khoảng trắng
+# Choosing the Output Directory with --dest and Handling Paths with Spaces
 
-**jpackage** là công cụ đóng gói ứng dụng Java thành application image hoặc gói cài đặt native. Khi build, tùy chọn **--dest** (viết tắt **-d**) chỉ định thư mục nhận kết quả. Nếu không truyền tùy chọn này, jpackage ghi kết quả vào working directory hiện tại của tiến trình.
+**jpackage** is a tool for packaging Java applications into an application image or native installation package. During a build, the **--dest** option (abbreviated **-d**) specifies the directory that receives the output. If this option is omitted, jpackage writes the output into the process's current working directory.
 
-Đường dẫn đầu ra có thể là tuyệt đối hoặc tương đối. Nếu đường dẫn chứa khoảng trắng, cần đặt toàn bộ giá trị thành một đối số của shell. Quy tắc này áp dụng cho cả **--dest** và các tùy chọn nhận đường dẫn khác như **--input**, **--icon**, **--runtime-image**, **--resource-dir** và **--temp**.
+The output path can be absolute or relative. If the path contains spaces, the entire value must be passed as a single shell argument. This rule applies to both **--dest** and other options that accept paths, such as **--input**, **--icon**, **--runtime-image**, **--resource-dir**, and **--temp**.
 
-Bài học này trình bày cách chọn thư mục xuất rõ ràng, xử lý đường dẫn có khoảng trắng trên PowerShell, Command Prompt và Bash, phân biệt các thư mục mà jpackage sử dụng, và kiểm tra artifact sau khi đóng gói.
+This lesson covers choosing an explicit output directory, handling paths with spaces in PowerShell, Command Prompt, and Bash, distinguishing the directories used by jpackage, and inspecting artifacts after packaging.
 
-## 1. Vai trò của --dest
+## 1. Role of --dest
 
-Cú pháp:
-
-~~~text
-jpackage --dest <output-path> [các tùy chọn khác]
-~~~
-
-Hoặc dùng dạng viết tắt:
+Syntax:
 
 ~~~text
-jpackage -d <output-path> [các tùy chọn khác]
+jpackage --dest <output-path> [other options]
 ~~~
 
-**--dest** xác định nơi jpackage đặt kết quả được tạo ra. Giá trị này là đường dẫn thư mục, không phải tên file cài đặt.
+Or using the short form:
 
-Ví dụ:
+~~~text
+jpackage -d <output-path> [other options]
+~~~
+
+**--dest** specifies where jpackage places the generated output. This value is a directory path, not an installer filename.
+
+Example:
 
 ~~~bash
 jpackage --type app-image --name OrderDesk --dest build-output
 ~~~
 
-Trong ví dụ, **build-output** là thư mục nhận application image. jpackage tạo image của ứng dụng bên trong thư mục đích.
+In this example, **build-output** is the directory receiving the application image. jpackage creates the application image inside the destination directory.
 
-Nếu tạo gói cài đặt native, file package được đặt trong thư mục đích. Loại file phụ thuộc vào **--type** và nền tảng build, ví dụ EXE hoặc MSI trên Windows, DEB hoặc RPM trên Linux, PKG hoặc DMG trên macOS.
+If creating a native installation package, the package file is placed inside the destination directory. The file type depends on **--type** and the build platform, such as EXE or MSI on Windows, DEB or RPM on Linux, and PKG or DMG on macOS.
 
-### Khi không chỉ định --dest
+### When --dest Is Omitted
 
-Nếu bỏ qua **--dest**, jpackage sử dụng working directory hiện tại:
+If **--dest** is omitted, jpackage uses the current working directory:
 
 ~~~bash
 jpackage --type app-image --name OrderDesk --input input --main-jar OrderDesk.jar
 ~~~
 
-Kết quả được đặt trong thư mục mà tiến trình đang chạy tại thời điểm gọi lệnh. Thư mục này có thể khác với thư mục chứa file JAR, file script hoặc project.
+The output is placed in the directory where the process is running at the time the command is invoked. This directory may differ from the folder containing the JAR, script file, or project.
 
-Điều này thường gây nhầm lẫn trong IDE, CI pipeline hoặc script build được gọi từ thư mục khác. Vì vậy, với build lặp lại, nên chỉ định **--dest** rõ ràng.
+This often causes confusion in IDEs, CI pipelines, or build scripts invoked from another directory. Therefore, for repeatable builds, always specify **--dest** explicitly.
 
-## 2. Đường dẫn tuyệt đối và tương đối
+## 2. Absolute and Relative Paths
 
-Tài liệu jpackage quy định đường dẫn của **--dest** có thể là:
+jpackage documentation states that the path for **--dest** can be:
 
-- Đường dẫn tuyệt đối.
-- Đường dẫn tương đối với working directory hiện tại.
+- An absolute path.
+- A path relative to the current working directory.
 
-Ví dụ đường dẫn tương đối:
+Example relative path:
 
 ~~~bash
 jpackage --type app-image --name OrderDesk --dest "release output"
 ~~~
 
-Nếu lệnh được chạy từ thư mục project:
+If the command is run from the project directory:
 
 ~~~text
 D:\projects\order-service
 ~~~
 
-thì thư mục đầu ra được hiểu là:
+then the output directory resolves to:
 
 ~~~text
 D:\projects\order-service\release output
 ~~~
 
-Ví dụ đường dẫn tuyệt đối trên Windows:
+Example absolute path on Windows:
 
 ~~~text
 D:\build artifacts\order-service
 ~~~
 
-Ví dụ đường dẫn tuyệt đối trên Linux:
+Example absolute path on Linux:
 
 ~~~text
 /opt/build artifacts/order-service
 ~~~
 
-Đường dẫn tuyệt đối giúp lệnh không phụ thuộc vào vị trí gọi script. Nếu dùng đường dẫn tương đối, cần bảo đảm working directory được thiết lập đúng trước khi gọi jpackage.
+Absolute paths keep the command independent of where a script is invoked from. If using relative paths, ensure the working directory is set properly before calling jpackage.
 
-### Kiểm soát working directory trong script
+### Controlling the Working Directory in Scripts
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Set-Location "D:\projects\order-service"
 ~~~
 
-Trên Bash:
+In Bash:
 
 ~~~bash
 cd "/opt/projects/order-service"
 ~~~
 
-Nếu script có thể được gọi từ nhiều vị trí, cách ổn định hơn là tính đường dẫn tuyệt đối từ thư mục gốc project rồi truyền vào **--dest**.
+If a script can be called from multiple locations, a more reliable approach is to compute an absolute path from the project root directory and pass it to **--dest**.
 
-## 3. Khoảng trắng trong đường dẫn có ý nghĩa gì?
+## 3. What Do Spaces in Paths Mean?
 
-Shell thường dùng khoảng trắng để phân tách các đối số trên command line. Nếu không đặt path trong dấu nháy, một giá trị như:
+Shells typically use whitespace to split command-line arguments. Without quotes, a path value like:
 
 ~~~text
 D:\Build Output\Order App
 ~~~
 
-có thể bị tách thành nhiều phần:
+may be split into multiple parts:
 
 ~~~text
 D:\Build
@@ -115,53 +115,53 @@ Output\Order
 App
 ~~~
 
-jpackage sẽ nhận sai số lượng đối số hoặc hiểu nhầm các từ phía sau là tùy chọn khác.
+jpackage will receive the wrong number of arguments or misinterpret the trailing words as other options.
 
-Cách đúng là đặt toàn bộ giá trị path trong dấu nháy phù hợp với shell:
+The correct approach is to wrap the entire path value in quotes suitable for the shell:
 
 ~~~powershell
 --dest "D:\Build Output\Order App"
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 --dest "/opt/Build Output/Order App"
 ~~~
 
-Shell loại bỏ dấu nháy cú pháp và truyền giá trị đường dẫn thành một argument duy nhất cho chương trình Java.
+The shell strips the syntactic quotes and passes the path value as a single argument to the Java program.
 
-Cần phân biệt:
+Note the distinction:
 
-- Dấu nháy bao quanh giá trị là cú pháp của shell.
-- Khoảng trắng bên trong dấu nháy là một phần của đường dẫn.
-- Không thêm dấu nháy vào tên thư mục thực tế.
-- Mỗi tùy chọn và giá trị của nó vẫn là các đối số riêng biệt.
+- Surrounding quotes are shell syntax.
+- Spaces inside the quotes are part of the path.
+- Do not add literal quotes to the actual directory name.
+- Each option and its value remain separate arguments.
 
-Ví dụ:
+Example:
 
 ~~~bash
 jpackage --dest "release output"
 ~~~
 
-Ở đây jpackage nhận hai đối số liên quan: tùy chọn **--dest** và một giá trị duy nhất là **release output**.
+Here jpackage receives two related arguments: the **--dest** option and a single value **release output**.
 
-## 4. Dùng dấu nháy trên PowerShell
+## 4. Quoting in PowerShell
 
-PowerShell hỗ trợ dấu nháy đơn và dấu nháy kép. Với đường dẫn cố định, dấu nháy đơn thường dễ đọc vì không nội suy biến:
+PowerShell supports both single quotes and double quotes. For fixed paths, single quotes are often easier to read because they do not interpolate variables:
 
 ~~~powershell
 jpackage --dest 'D:\Build Output\Order App'
 ~~~
 
-Dấu nháy kép hữu ích khi cần nội suy biến:
+Double quotes are useful when variable interpolation is needed:
 
 ~~~powershell
 $destination = "D:\Build Output\Order App"
 jpackage --dest $destination
 ~~~
 
-Có thể tạo đường dẫn bằng **Join-Path** để tránh tự nối dấu phân cách:
+You can construct paths with **Join-Path** to avoid concatenating separators manually:
 
 ~~~powershell
 $projectRoot = "D:\projects\order-service"
@@ -170,17 +170,17 @@ $destination = Join-Path $projectRoot "release output"
 jpackage --dest $destination
 ~~~
 
-Khi gọi trực tiếp file thực thi jpackage trong JDK có đường dẫn chứa khoảng trắng, dùng call operator **&** và đặt đường dẫn executable trong dấu nháy:
+When invoking the jpackage executable directly inside a JDK path containing spaces, use the **&** call operator and wrap the executable path in quotes:
 
 ~~~powershell
 & "C:\Program Files\Java\jdk-16\bin\jpackage.exe" --dest "D:\Build Output\Order App"
 ~~~
 
-Call operator yêu cầu PowerShell chạy file thực thi được chỉ định. Nếu bỏ dấu nháy quanh đường dẫn executable có khoảng trắng, PowerShell có thể không tìm thấy chương trình.
+The call operator tells PowerShell to execute the specified executable file. If you omit quotes around an executable path containing spaces, PowerShell may fail to find the program.
 
-### Ví dụ đầy đủ trên PowerShell
+### Full PowerShell Example
 
-Giả sử cấu trúc đầu vào:
+Suppose the input structure is:
 
 ~~~text
 order-service/
@@ -189,7 +189,7 @@ order-service/
       Order Desk.jar
 ~~~
 
-Tạo application image vào thư mục có khoảng trắng:
+Create an application image into a directory with spaces:
 
 ~~~powershell
 $javaHome = $env:JAVA_HOME
@@ -206,19 +206,19 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Các biến **$inputDir** và **$destination** được truyền thành từng argument riêng. Không cần tự chèn dấu nháy vào nội dung biến.
+The **$inputDir** and **$destination** variables are each passed as single arguments. There is no need to embed extra quotes inside the variable contents.
 
-**--main-jar** ở ví dụ là tên JAR tương đối với thư mục **--input**. Vì tên JAR có khoảng trắng, nó cũng phải được giữ thành một argument duy nhất.
+**--main-jar** in this example is the JAR filename relative to the **--input** directory. Because the JAR filename contains a space, it must also be kept as a single argument.
 
-## 5. Dùng dấu nháy trong Command Prompt (cmd.exe)
+## 5. Quoting in Command Prompt (cmd.exe)
 
-Trong Command Prompt, dùng dấu nháy kép để giữ đường dẫn thành một argument:
+In Command Prompt, use double quotes to keep a path as a single argument:
 
 ~~~bat
 "%JAVA_HOME%\bin\jpackage.exe" --dest "D:\Build Output\Order App"
 ~~~
 
-Khi viết lệnh nhiều dòng, dùng dấu mũ **^** ở cuối dòng:
+When writing multi-line commands, use the caret **^** at the end of each line:
 
 ~~~bat
 if not exist "D:\Build Output\Order App" mkdir "D:\Build Output\Order App"
@@ -234,24 +234,24 @@ if not exist "D:\Build Output\Order App" mkdir "D:\Build Output\Order App"
 if errorlevel 1 exit /b %ERRORLEVEL%
 ~~~
 
-Trong Command Prompt:
+In Command Prompt:
 
-- Dấu nháy kép bao quanh đường dẫn có khoảng trắng.
-- Biến môi trường được mở rộng bằng cú pháp **%JAVA_HOME%**.
-- Dấu mũ **^** nối các dòng lệnh.
-- Không dùng cú pháp nội suy biến của PowerShell như **$env:JAVA_HOME**.
+- Double quotes wrap paths containing spaces.
+- Environment variables expand using **%JAVA_HOME%** syntax.
+- Caret **^** continues commands across lines.
+- Do not use PowerShell variable interpolation syntax like **$env:JAVA_HOME**.
 
-Nếu đường dẫn tới jpackage nằm trong **JAVA_HOME** có khoảng trắng, vẫn phải đặt toàn bộ executable path trong dấu nháy kép.
+If the path to jpackage inside **JAVA_HOME** contains spaces, you must still wrap the entire executable path in double quotes.
 
-## 6. Dùng dấu nháy trong Bash
+## 6. Quoting in Bash
 
-Trên Linux và macOS, dùng dấu nháy kép hoặc đơn quanh đường dẫn có khoảng trắng:
+On Linux and macOS, wrap paths containing spaces in double or single quotes:
 
 ~~~bash
 "$JAVA_HOME/bin/jpackage" --dest "/opt/Build Output/Order App"
 ~~~
 
-Ví dụ đầy đủ:
+Full example:
 
 ~~~bash
 project_root="/opt/projects/order-service"
@@ -269,54 +269,54 @@ mkdir -p "$destination"
   --verbose
 ~~~
 
-Trong Bash:
+In Bash:
 
-- Dấu nháy kép cho phép mở rộng biến như **$JAVA_HOME** và **$destination**.
-- Dấu nháy đơn giữ nguyên nội dung, không mở rộng biến.
-- Dấu gạch chéo ngược ở cuối dòng nối lệnh sang dòng tiếp theo.
-- Luôn đặt biến chứa path trong dấu nháy khi truyền vào chương trình.
+- Double quotes allow variable expansion such as **$JAVA_HOME** and **$destination**.
+- Single quotes preserve contents literally without variable expansion.
+- A backslash at the end of a line continues the command onto the next line.
+- Always quote variables containing paths when passing them to programs.
 
-Không viết:
+Do not write:
 
 ~~~bash
 jpackage --dest $destination
 ~~~
 
-nếu biến có thể chứa khoảng trắng. Shell có thể tách giá trị biến thành nhiều đối số. Hãy viết:
+if the variable might contain spaces. The shell may split the variable value into multiple arguments. Write:
 
 ~~~bash
 jpackage --dest "$destination"
 ~~~
 
-## 7. Không nhầm --dest với --input, --temp và --install-dir
+## 7. Do Not Confuse --dest with --input, --temp, and --install-dir
 
-jpackage có nhiều tùy chọn nhận đường dẫn. Mỗi tùy chọn có mục đích khác nhau.
+jpackage has several options that accept paths. Each option serves a different purpose.
 
-| Tùy chọn | Vai trò | Ví dụ |
+| Option | Role | Example |
 | --- | --- | --- |
-| **--input** | Thư mục chứa file ứng dụng đầu vào để đóng gói | **build/input files** |
-| **--dest** | Thư mục nhận application image hoặc package đầu ra | **release packages** |
-| **--temp** | Thư mục mới hoặc rỗng dùng cho file tạm trong quá trình đóng gói | **build/temp work** |
-| **--runtime-image** | Runtime image đã tạo trước và được đưa vào application image/package | **runtime image** |
-| **--resource-dir** | Thư mục chứa resource tùy chỉnh thay thế resource mặc định | **package resources** |
-| **--icon** | Đường dẫn tới file icon | **assets/Order Desk.ico** |
-| **--install-dir** | Vị trí cài ứng dụng trên máy đích, theo quy tắc từng nền tảng | **Program Files/Order Desk** |
+| **--input** | Directory containing input application files to package | **build/input files** |
+| **--dest** | Directory receiving the output application image or package | **release packages** |
+| **--temp** | New or empty directory used for temporary files during packaging | **build/temp work** |
+| **--runtime-image** | Pre-built runtime image included in the application image/package | **runtime image** |
+| **--resource-dir** | Directory containing custom resources overriding defaults | **package resources** |
+| **--icon** | Path to an icon file | **assets/Order Desk.ico** |
+| **--install-dir** | Installation location on the target machine, per platform rules | **Program Files/Order Desk** |
 
-**--dest** là vị trí lưu kết quả build. **--install-dir** là vị trí mà trình cài đặt sẽ sử dụng trên máy người dùng. Thay đổi một tùy chọn không tự thay đổi ý nghĩa của tùy chọn còn lại.
+**--dest** is where build outputs are saved. **--install-dir** is the location the installer will use on the user's machine. Changing one option does not alter the meaning of the other.
 
-**--temp** cũng không phải thư mục xuất. Nếu chỉ định, thư mục này phải mới hoặc rỗng; jpackage không tự xóa nó sau khi hoàn tất, vì vậy người build cần tự quản lý. Nếu bỏ qua, jpackage tạo và xóa thư mục tạm của nó theo vòng đời tác vụ.
+**--temp** is not an output directory either. If specified, this directory must be new or empty; jpackage does not delete it automatically upon completion, so the builder must manage it. If omitted, jpackage creates and removes its own temporary directory as part of the task lifecycle.
 
-## 8. Khoảng trắng trong các tùy chọn đường dẫn khác
+## 8. Spaces in Other Path Options
 
-Cùng nguyên tắc quote áp dụng cho mọi giá trị path có khoảng trắng.
+The same quoting rules apply to every path value containing spaces.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 jpackage --input "D:\Build Input\Order Service" --dest "D:\Release Packages" --icon "D:\Brand Assets\Order Desk.ico" --runtime-image "D:\Runtime Images\order runtime"
 ~~~
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 jpackage \
@@ -326,34 +326,34 @@ jpackage \
   --runtime-image "/opt/runtime images/order runtime"
 ~~~
 
-Mỗi giá trị được quote độc lập. Không đặt cả chuỗi tùy chọn thành một argument:
+Each value is quoted independently. Do not wrap the entire option chain into a single argument:
 
 ~~~bash
-# Sai: shell truyền cả chuỗi thành một argument
+# Wrong: shell passes the whole string as one argument
 jpackage "--dest release packages --type app-image"
 ~~~
 
-Cũng không nên quote từng từ riêng lẻ:
+Do not quote each word separately either:
 
 ~~~bash
-# Sai: giá trị --dest bị tách thành nhiều argument
+# Wrong: --dest value is split into multiple arguments
 jpackage --dest "release" "packages"
 ~~~
 
-Dùng đúng:
+Correct usage:
 
 ~~~bash
 jpackage --type app-image --dest "release packages"
 ~~~
 
-### Module path có nhiều thành phần
+### Multi-Component Module Paths
 
-Nếu **--module-path** chứa nhiều thư mục, dấu phân cách phụ thuộc hệ điều hành:
+If **--module-path** contains multiple directories, the separator depends on the operating system:
 
-- Windows dùng dấu chấm phẩy (**;**).
-- Linux và macOS dùng dấu hai chấm (**:**).
+- Windows uses a semicolon (**;**).
+- Linux and macOS use a colon (**:**).
 
-Khi toàn bộ module path có khoảng trắng, quote toàn bộ giá trị:
+When the module path contains spaces, quote the entire value:
 
 ~~~powershell
 jpackage --module-path "D:\Java Modules;D:\Third Party Modules"
@@ -363,23 +363,23 @@ jpackage --module-path "D:\Java Modules;D:\Third Party Modules"
 jpackage --module-path "/opt/java modules:/opt/third party modules"
 ~~~
 
-Không thay dấu phân cách của module path bằng dấu phân cách của hệ điều hành khác.
+Do not replace one OS's module path separator with another OS's separator.
 
-## 9. Dùng đường dẫn tuyệt đối trong CI và build script
+## 9. Using Absolute Paths in CI and Build Scripts
 
-CI agent, IDE và service build có thể đặt working directory khác nhau. Một lệnh dùng **--dest "release output"** có thể ghi kết quả vào vị trí khác nếu được gọi từ thư mục khác.
+CI agents, IDEs, and build services may start with different working directories. A command using **--dest "release output"** could write outputs to an unexpected location if invoked from another directory.
 
-Để build ổn định:
+For reliable builds:
 
-1. Xác định project root.
-2. Tạo đường dẫn tuyệt đối tới input và destination.
-3. Tạo destination directory trước khi đóng gói.
-4. Truyền mỗi path thành một argument.
-5. Ghi lại working directory và lệnh build trong log.
-6. Kiểm tra exit code của jpackage.
-7. Xác minh artifact nằm trong destination dự kiến.
+1. Determine the project root.
+2. Construct absolute paths to input and destination.
+3. Create the destination directory before packaging.
+4. Pass each path as a single argument.
+5. Log the working directory and build command.
+6. Check jpackage's exit code.
+7. Verify the artifact exists in the expected destination.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 project_root="$(pwd)"
@@ -404,7 +404,7 @@ fi
 find "$destination" -maxdepth 2 -print
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $projectRoot = (Get-Location).Path
@@ -422,11 +422,11 @@ if ($LASTEXITCODE -ne 0) {
 Get-ChildItem -LiteralPath $destination -Force
 ~~~
 
-Các ví dụ kiểm tra artifact sau lệnh đóng gói để xác nhận kết quả đã xuất hiện ở đúng thư mục.
+These examples inspect artifacts after the packaging command to confirm outputs appeared in the right directory.
 
-## 10. Chọn thư mục xuất dễ quản lý
+## 10. Choosing an Easy-to-Manage Output Directory
 
-Nên dùng một thư mục build output riêng, có tên thể hiện mục đích:
+Use a dedicated build output directory named to reflect its purpose:
 
 ~~~text
 order-service/
@@ -436,15 +436,15 @@ order-service/
   release packages/
 ~~~
 
-Ví dụ:
+For example:
 
-- **build/input** chứa JAR và các file runtime resource cần đóng gói.
-- **build/temp** là nơi chứa file tạm nếu chủ động cấu hình **--temp**.
-- **release packages** chứa application image hoặc installer do jpackage tạo.
+- **build/input** contains JARs and runtime resource files to package.
+- **build/temp** holds temporary files if **--temp** is explicitly configured.
+- **release packages** contains the application image or installer generated by jpackage.
 
-Không nên dùng chung thư mục input và destination. Tách riêng giúp dễ xác định file nào là đầu vào, file nào là sản phẩm build.
+Do not reuse the same directory for both input and destination. Keeping them separate makes it clear which files are inputs and which are build products.
 
-Với build tự động, có thể dùng thư mục theo phiên bản hoặc build number:
+For automated builds, you can organize directories by version or build number:
 
 ~~~text
 release/
@@ -452,43 +452,43 @@ release/
   1.4.1/
 ~~~
 
-Việc tách thư mục giúp tránh nhầm artifact giữa các lần build và thuận tiện lưu trữ, kiểm tra hoặc phát hành.
+Separating directories prevents mixing artifacts across builds and simplifies archiving, testing, or releasing.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| jpackage báo thừa đối số hoặc không nhận ra tùy chọn | Path chứa khoảng trắng bị shell tách thành nhiều argument | Quote toàn bộ giá trị path |
-| Không tìm thấy jpackage | Đường dẫn tới executable có khoảng trắng nhưng chưa được quote | Quote executable path; dùng call operator trong PowerShell |
-| Kết quả xuất hiện ở thư mục không mong muốn | Bỏ --dest hoặc dùng path tương đối với working directory khác dự kiến | Dùng --dest tuyệt đối và ghi rõ project root |
-| Không tìm thấy file JAR | --main-jar không trỏ đúng file bên trong --input | Kiểm tra input directory và đường dẫn tương đối của main JAR |
-| Không tìm thấy icon hoặc runtime image | Path của --icon hoặc --runtime-image bị tách hoặc sai | Quote path và kiểm tra file tồn tại |
-| Build lỗi do thư mục tạm | --temp trỏ tới thư mục không mới hoặc không rỗng | Chọn thư mục tạm riêng, mới hoặc rỗng |
-| Không thể tạo artifact | Destination hoặc thư mục cha không có quyền ghi, hoặc artifact đầu ra đã tồn tại theo trạng thái không được phép | Kiểm tra quyền, nội dung thư mục và log verbose; chọn destination phù hợp |
-| Lệnh chạy được trong terminal nhưng lỗi trong CI | Working directory, biến môi trường hoặc quyền của CI khác môi trường local | Dùng path tuyệt đối và kiểm tra environment của job |
+| jpackage reports extra arguments or unrecognized option | Path with spaces was split into multiple arguments by the shell | Quote the entire path value |
+| jpackage not found | Path to executable contains spaces and is unquoted | Quote executable path; use call operator in PowerShell |
+| Output appears in unexpected directory | Omitted --dest or used relative path against unexpected working directory | Use an absolute --dest and record project root |
+| JAR file not found | --main-jar does not point to the right file inside --input | Check input directory and relative path of main JAR |
+| Icon or runtime image not found | Path for --icon or --runtime-image was split or wrong | Quote the path and verify file exists |
+| Build fails due to temp directory | --temp points to a directory that is not new or empty | Choose a dedicated, new or empty temp directory |
+| Cannot create artifact | Destination or parent directory is not writable, or output artifact already exists in a disallowed state | Check permissions, directory contents, and verbose logs; pick an appropriate destination |
+| Works in terminal but fails in CI | Working directory, environment variables, or permissions in CI differ from local | Use absolute paths and inspect job environment |
 
-Khi cần thêm chi tiết, bật **--verbose** để xem tiến trình đóng gói. Kiểm tra cả exit code và nội dung thư mục đích; chỉ nhìn thấy thông báo khởi chạy lệnh chưa đủ để xác nhận package đã được tạo.
+When more detail is needed, enable **--verbose** to observe the packaging progress. Check both the exit code and destination directory contents; merely seeing command startup messages is not enough to confirm the package succeeded.
 
-## 12. --dest không quyết định nền tảng package
+## 12. --dest Does Not Determine Package Platform
 
-**--dest** chỉ chọn nơi lưu kết quả. Nó không quyết định định dạng package và không biến jpackage thành công cụ cross-platform.
+**--dest** only selects where to save output. It does not determine the package format and does not turn jpackage into a cross-platform tool.
 
-Dùng **--type** để chọn định dạng đầu ra phù hợp:
+Use **--type** to select the appropriate output format:
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| **app-image** | Application image có launcher và runtime cần thiết |
-| **exe**, **msi** | Gói cài đặt Windows |
-| **deb**, **rpm** | Gói cài đặt Linux |
-| **pkg**, **dmg** | Gói cài đặt hoặc phân phối macOS |
+| **app-image** | Application image with required launcher and runtime |
+| **exe**, **msi** | Windows installation packages |
+| **deb**, **rpm** | Linux installation packages |
+| **pkg**, **dmg** | macOS installation or distribution packages |
 
-Các định dạng native phải được tạo trên nền tảng tương ứng. Ví dụ, muốn tạo MSI cho Windows thì chạy jpackage trên Windows với các công cụ đóng gói cần thiết; đặt **--dest** thành một đường dẫn Windows khi đang chạy Linux không tạo được MSI.
+Native formats must be created on the corresponding platform. For instance, to create a Windows MSI, run jpackage on Windows with the required packaging tools; setting **--dest** to a Windows-style path while running on Linux cannot produce an MSI.
 
-Để tránh phụ thuộc mặc định theo nền tảng, nên chỉ định **--type** rõ ràng trong script build.
+To avoid relying on platform defaults, always specify **--type** explicitly in build scripts.
 
-## 13. Quy trình thực hành hoàn chỉnh
+## 13. Complete Practical Workflow
 
-Giả sử ứng dụng không modular có cấu trúc:
+Suppose a non-modular application has the layout:
 
 ~~~text
 order-service/
@@ -498,7 +498,7 @@ order-service/
   release packages/
 ~~~
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 $projectRoot = (Get-Location).Path
@@ -516,7 +516,7 @@ if ($LASTEXITCODE -ne 0) {
 Get-ChildItem -LiteralPath $destination -Force
 ~~~
 
-Trên Linux Bash:
+In Linux Bash:
 
 ~~~bash
 project_root="$(pwd)"
@@ -536,36 +536,35 @@ mkdir -p "$destination"
 find "$destination" -maxdepth 2 -print
 ~~~
 
-Kết quả là application image nằm dưới destination đã chọn. Nếu thay **--type app-image** bằng định dạng native phù hợp với hệ điều hành build, jpackage sẽ đặt package tương ứng trong cùng destination.
+The result is an application image inside the chosen destination. If **--type app-image** is replaced with a native format suited to the build OS, jpackage places the corresponding package in the same destination.
 
-## 14. Checklist trước khi chạy jpackage
+## 14. Pre-Run Checklist for jpackage
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| Đã xác định working directory chưa? | Hiểu đúng cách phân giải path tương đối |
-| Đã chọn --dest rõ ràng chưa? | Kiểm soát nơi lưu artifact |
-| Đường dẫn có khoảng trắng đã được quote chưa? | Đảm bảo mỗi path là một argument |
-| Executable jpackage có path chứa khoảng trắng không? | Quote đúng đường dẫn chương trình |
-| --input và --main-jar có khớp nhau không? | Đảm bảo tìm được JAR đầu vào |
-| --temp có bị nhầm với --dest không? | Tách thư mục tạm khỏi artifact |
-| --install-dir có bị nhầm với --dest không? | Tách nơi build khỏi nơi cài đặt |
-| Đã chọn --type chưa? | Tránh phụ thuộc định dạng mặc định của nền tảng |
-| Destination có quyền ghi và phù hợp cho lần build này không? | Tránh lỗi tạo artifact |
-| Đã kiểm tra exit code và output chưa? | Xác nhận đóng gói thành công |
+| Is the working directory known? | Understand how relative paths resolve |
+| Is --dest specified explicitly? | Control where artifacts are written |
+| Are paths with spaces quoted? | Ensure each path is a single argument |
+| Does the jpackage executable path have spaces? | Quote the program path properly |
+| Do --input and --main-jar match? | Ensure the input JAR can be found |
+| Is --temp confused with --dest? | Keep temporary directory separate from artifacts |
+| Is --install-dir confused with --dest? | Keep build location separate from install location |
+| Is --type specified? | Avoid relying on platform default formats |
+| Is destination writable and suitable for this build? | Avoid artifact creation errors |
+| Were exit code and output checked? | Confirm packaging succeeded |
 
-## 15. Kết luận
+## 15. Conclusion
 
-**--dest** hoặc **-d** chỉ định thư mục nơi jpackage đặt application image hoặc gói cài đặt. Nếu không chỉ định, kết quả được đặt trong working directory hiện tại. Đường dẫn có thể tuyệt đối hoặc tương đối, vì vậy build script nên dùng đường dẫn tuyệt đối khi cần kết quả ổn định giữa IDE, terminal và CI.
+**--dest** or **-d** specifies the directory where jpackage places the application image or installation package. If omitted, output goes into the current working directory. Paths can be absolute or relative, so build scripts should use absolute paths when consistent results across IDEs, terminals, and CI are required.
 
-Khi đường dẫn chứa khoảng trắng, hãy quote toàn bộ giá trị theo cú pháp của shell đang sử dụng: dấu nháy đơn hoặc kép trong PowerShell, dấu nháy kép trong Command Prompt và dấu nháy trong Bash. Quy tắc tương tự áp dụng cho **--input**, **--icon**, **--runtime-image**, **--resource-dir** và các tùy chọn đường dẫn khác.
+When paths contain spaces, quote the entire value using your shell's syntax: single or double quotes in PowerShell, double quotes in Command Prompt, and quotes in Bash. The same rule applies to **--input**, **--icon**, **--runtime-image**, **--resource-dir**, and other path options.
 
-Cần phân biệt **--dest** với **--temp** và **--install-dir**: một tùy chọn lưu sản phẩm build, một tùy chọn chọn thư mục tạm, còn tùy chọn kia quy định nơi cài ứng dụng trên máy đích. Chỉ định rõ **--type**, kiểm tra exit code và xác minh artifact trong destination sẽ giúp quy trình đóng gói dễ lặp lại và ít lỗi do đường dẫn.
+Distinguish **--dest** from **--temp** and **--install-dir**: one stores build output, one chooses a temporary directory, and the other specifies where the app is installed on the target machine. Specifying **--type** explicitly, checking exit codes, and verifying artifacts in the destination will make your packaging workflow repeatable and resilient to path errors.
 
-## Tài liệu tham khảo
+## References
 
 - [The jpackage Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Packaging Tool User's Guide — Java SE 16](https://docs.oracle.com/javase/jp/16/jpackage/packaging-tool-user-guide.pdf)
 - [Support Application Features — Java SE 16](https://docs.oracle.com/en/java/javase/16/jpackage/support-application-features.html)
 - [The jpackage Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html)
 - [Packaging Tool User's Guide — Java SE 26](https://docs.oracle.com/en/java/javase/26/jpackage/packaging-tool-user-guide.pdf)
-

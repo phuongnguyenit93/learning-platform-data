@@ -1,85 +1,85 @@
-# Lookup.defineHiddenClass và mảng byte class file trong Java 15+
+# Lookup.defineHiddenClass and Class File Byte Arrays in Java 15+
 
-## 1. Mục tiêu
+## 1. Objective
 
-Từ **Java 15**, Java SE cung cấp API `MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` để tạo **hidden class** trực tiếp từ một mảng byte mang cấu trúc **JVM class file** hợp lệ. Đây là tính năng **chính thức** của Java (JEP 371), vẫn tồn tại trong Java hiện đại. Nó hữu ích cho framework, runtime ngôn ngữ, bộ sinh bytecode hoặc cơ chế triển khai động cần định nghĩa các lớp thực thi mà không công bố một **binary name** để các lớp khác có thể tra cứu như lớp thông thường.
+Since **Java 15**, Java SE provides the API `MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options)` to create a **hidden class** directly from a byte array containing a valid **JVM class file** structure. This is an **official** Java feature (JEP 371) that remains present in modern Java. It is useful for frameworks, language runtimes, bytecode generators, or dynamic deployment mechanisms that need to define executable classes without publishing a **binary name** that other classes can look up like ordinary classes.
 
-Bài học giải thích:
+This lesson explains:
 
-1. `byte[]` mà API nhận vào phải chứa gì; có thể lấy nó từ đâu; cách phân biệt bytecode và mã nguồn.
-2. `MethodHandles.Lookup` cung cấp ngữ cảnh quyền gì, và vì sao hidden class phải thuộc **cùng package** với lookup class.
-3. Ý nghĩa tham số `initialize`, giá trị trả về, `Class.isHidden()`, cách dùng method handle để gọi phương thức của lớp mới.
-4. Hai tùy chọn `NESTMATE` và `STRONG` cùng tác động lên quyền truy cập và vòng đời lớp.
-5. Cách biên dịch và chạy ví dụ Java 15+ dùng hoàn toàn **thư viện chuẩn**, với stdout xác định.
-6. Lỗi thường gặp: class bytes sai định dạng, phiên bản class file không hỗ trợ, package khác, lookup thiếu quyền, mất reference hoặc class initializer thất bại.
+1. What the `byte[]` accepted by the API must contain; where it can come from; how to distinguish bytecode from source code.
+2. What privilege context `MethodHandles.Lookup` provides, and why the hidden class must belong to the **same package** as the lookup class.
+3. The meaning of the `initialize` parameter, the return value, `Class.isHidden()`, and how to use method handles to invoke methods on the new class.
+4. The two options `NESTMATE` and `STRONG` along with their effects on access permissions and class lifecycle.
+5. How to compile and run a Java 15+ example using solely the **standard library**, with deterministic stdout.
+6. Common errors: malformed class bytes, unsupported class file versions, mismatched packages, insufficient lookup privileges, lost references, or failing class initializers.
 
-**Phạm vi hiện đại:** `defineHiddenClass` vẫn được hỗ trợ; không sử dụng các cơ chế nội bộ cũ như `Unsafe.defineAnonymousClass`. Java 15 là bản không LTS và không còn là runtime phù hợp cho triển khai mới; bạn có thể biên dịch ví dụ ở mức `--release 15` và chạy trên một JDK/JVM hiện đại còn được hỗ trợ, ví dụ Java 21.
+**Modern scope:** `defineHiddenClass` remains supported; do not use legacy internal mechanisms such as `Unsafe.defineAnonymousClass`. Java 15 is a non-LTS release and is no longer an appropriate runtime for new deployments; you can compile the example with `--release 15` and run it on a modern supported JDK/JVM, such as Java 21.
 
-## 2. Hidden class là gì?
+## 2. What Is a Hidden Class?
 
-Một **lớp thông thường** được định nghĩa với binary name có thể được các lớp khác tham chiếu trong constant pool và thường tra cứu bằng `Class.forName("package.Name")` hoặc `ClassLoader.loadClass(...)`.
+An **ordinary class** defined with a binary name can be referenced by other classes in their constant pools and is typically looked up using `Class.forName("package.Name")` or `ClassLoader.loadClass(...)`.
 
-Một **hidden class** được JVM tạo ra bằng `defineHiddenClass` thì khác:
+A **hidden class** created by the JVM via `defineHiddenClass` is different:
 
-- Nó vẫn là một **class/interface thật** trên JVM: có thể có phương thức, constructor, field, static initializer và `Class<?>` tương ứng; bytecode được xác minh, liên kết và có thể thực thi.
-- `Class.isHidden()` trả `true`.
-- Nó **không có binary name hợp lệ để các lớp khác tham chiếu theo tên** trong constant pool. `Class.getName()` có dạng tương tự `demo.HiddenTask/0x...`, có dấu `/` và suffix do JVM gán. Suffix là chi tiết triển khai, không được hard-code.
-- Không thể lấy lại chính hidden class đó bằng `Class.forName`, `ClassLoader.loadClass` hoặc `Lookup.findClass` theo tên trả về từ `getName()`.
-- Vẫn có thể giữ tham chiếu `Class<?>`, giữ `Lookup` do API trả về, tạo method handle, gọi phương thức hoặc tạo instance khi đúng quyền và loại constructor.
-- Mặc định, hidden class **có thể được dỡ tải độc lập** với class loader đánh dấu là defining loader nếu không còn các tham chiếu cần thiết. Hành vi dỡ tải phụ thuộc khả năng reachability và GC, không có thời điểm bảo đảm.
+- It is still a real **class/interface** on the JVM: it can have methods, constructors, fields, a static initializer, and a corresponding `Class<?>`; its bytecode is verified, linked, and executable.
+- `Class.isHidden()` returns `true`.
+- It **has no valid binary name for other classes to reference by name** in the constant pool. `Class.getName()` has a form similar to `demo.HiddenTask/0x...`, containing a `/` and a JVM-assigned suffix. The suffix is an implementation detail and must not be hard-coded.
+- You cannot retrieve that same hidden class using `Class.forName`, `ClassLoader.loadClass`, or `Lookup.findClass` with the name returned by `getName()`.
+- You can still retain the `Class<?>` reference, retain the `Lookup` returned by the API, create method handles, invoke methods, or instantiate objects given the right privileges and constructor type.
+- By default, a hidden class **can be unloaded independently** of the class loader marked as its defining loader when no necessary references remain. Unloading behavior depends on reachability and GC, with no guaranteed timing.
 
-**Hidden không có nghĩa là một ranh giới bảo mật.** Đừng dùng hidden class để chạy bytecode không tin cậy với kỳ vọng nó bị cách ly, hoặc coi nó là phương tiện giữ bí mật mã lệnh. Quyền trong `Lookup`, quyền module, class loader, protection domain và chính bytecode vẫn rất quan trọng.
+**Hidden does not mean a security boundary.** Do not use hidden classes to run untrusted bytecode expecting it to be isolated, or treat them as a way to keep code secret. `Lookup` privileges, module permissions, class loaders, protection domains, and the bytecode itself still matter greatly.
 
-### Khi nào dùng?
+### When to Use It?
 
-Các framework tạo code tại runtime, bộ thông dịch/JIT của ngôn ngữ hoặc công cụ triển khai động có thể cần định nghĩa nhiều lớp hỗ trợ vòng đời ngắn, không mong những lớp này trở thành API có tên để ứng dụng bên ngoài gọi. Đó là một tình huống phù hợp để cân nhắc hidden classes.
+Frameworks that generate code at runtime, language interpreters/JITs, or dynamic deployment tools may need to define many short-lived helper classes without wanting those classes to become named APIs callable by external applications. That is an appropriate scenario to consider hidden classes.
 
-Nếu chỉ cần một lớp Java bình thường được các phần khác import, dùng `class`/`interface` thông thường. Nếu cần nạp plugin có tên được công bố và tra cứu bằng class loader, hidden class thường không phải mô hình phù hợp.
+If you just need an ordinary Java class imported by other parts of the codebase, use a normal `class`/`interface`. If you need to load plugins with published names looked up via a class loader, hidden classes are usually not the right model.
 
-## 3. Chữ ký API: từng tham số có ý nghĩa gì?
+## 3. API Signature: What Does Each Parameter Mean?
 
 ```java
 MethodHandles.Lookup hiddenLookup =
         callerLookup.defineHiddenClass(bytes, initialize, options);
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Trong đó:
+This is an **illustrative snippet**, not a standalone program. In it:
 
-| Thành phần | Kiểu dữ liệu | Vai trò |
+| Component | Data type | Role |
 | --- | --- | --- |
-| `callerLookup` | `MethodHandles.Lookup` | Ngữ cảnh class/module/package và quyền của lời gọi định nghĩa |
-| `bytes` | `byte[]` | **Toàn bộ cấu trúc class file** hợp lệ theo JVM Specification |
-| `initialize` | `boolean` | Nếu `true`, JVM **khởi tạo lớp** (bao gồm static initialization) trong lời gọi; nếu `false`, không bắt buộc khởi tạo ngay |
-| `options` | `ClassOption...` | Có thể bỏ trống; các tùy chọn chính là `NESTMATE` và `STRONG` |
-| Giá trị trả về | `MethodHandles.Lookup` | Lookup mới có **lookup class chính là hidden class vừa định nghĩa** |
+| `callerLookup` | `MethodHandles.Lookup` | The class/module/package context and privileges of the defining call |
+| `bytes` | `byte[]` | **Complete valid class file structure** according to the JVM Specification |
+| `initialize` | `boolean` | If `true`, the JVM **initializes the class** (including static initialization) during the call; if `false`, immediate initialization is not forced |
+| `options` | `ClassOption...` | Can be omitted; the primary options are `NESTMATE` and `STRONG` |
+| Return value | `MethodHandles.Lookup` | A new lookup whose **lookup class is the newly defined hidden class** |
 
-Khác với `Lookup.defineClass(byte[])` trả về một `Class<?>` thông thường, `defineHiddenClass` **trả về `Lookup` trên hidden class**. Để lấy đối tượng lớp, gọi `hiddenLookup.lookupClass()`; sau đó dùng `hiddenLookup.findStatic(...)`, `findConstructor(...)` hoặc các API truy cập khác nếu cần.
+Unlike `Lookup.defineClass(byte[])` which returns a regular `Class<?>`, `defineHiddenClass` **returns a `Lookup` on the hidden class**. To obtain the class object, call `hiddenLookup.lookupClass()`; then use `hiddenLookup.findStatic(...)`, `findConstructor(...)`, or other access APIs as needed.
 
-### 3.1. Yêu cầu về quyền và package
+### 3.1. Privilege and Package Requirements
 
-`defineHiddenClass` yêu cầu `Lookup` gọi phương thức phải có **full privilege access**; nếu không, có thể ném `IllegalAccessException`. Trong một class thông thường do bạn kiểm soát, `MethodHandles.lookup()` gọi trực tiếp từ class ấy thường là cách lấy Lookup phù hợp. `MethodHandles.publicLookup()` không có mức quyền cần thiết để định nghĩa hidden class.
+`defineHiddenClass` requires the calling `Lookup` to have **full privilege access**; otherwise, it may throw `IllegalAccessException`. In a normal class under your control, `MethodHandles.lookup()` called directly from that class is typically the proper way to obtain a Lookup. `MethodHandles.publicLookup()` lacks the privilege level needed to define a hidden class.
 
-Tên internal của lớp thể hiện trong `bytes` phải thuộc **cùng package** với **lookup class**. Với lookup bên trong `demo.HiddenClassDemo`, class file của `demo.HiddenTask` là ví dụ hợp lệ; bytes của `other.HiddenTask` bị từ chối (`IllegalArgumentException`). Đây là ràng buộc bảo vệ quyền truy cập: bạn không thể tùy tiện “bơm” lớp vào package bất kỳ bằng một Lookup không có quyền tại đó.
+The internal name of the class represented in `bytes` must belong to the **same package** as the **lookup class**. With a lookup inside `demo.HiddenClassDemo`, the class file of `demo.HiddenTask` is a valid example; bytes of `other.HiddenTask` are rejected (`IllegalArgumentException`). This constraint protects access rights: you cannot arbitrarily "inject" classes into any package using a Lookup that has no authority there.
 
-JVM định nghĩa hidden class có cùng **runtime package**, **module** và **protection domain** với lookup class; class loader của lookup class được đánh dấu là defining loader. Việc tạo hidden class **không** tương đương với gọi `ClassLoader.defineClass(...)` để thêm một lớp có tên vào bảng tra cứu thông thường của loader.
+The JVM defines the hidden class with the same **runtime package**, **module**, and **protection domain** as the lookup class; the lookup class's class loader is recorded as the defining loader. Creating a hidden class is **not** equivalent to calling `ClassLoader.defineClass(...)` to add a named class to the loader's ordinary lookup table.
 
-### 3.2. Mảng byte phải là class file thật
+### 3.2. The Byte Array Must Be a Real Class File
 
-`bytes` phải chứa đúng **binary class file**, không phải văn bản Java UTF-8:
+`bytes` must contain an exact **binary class file**, not UTF-8 Java source text:
 
-- Đúng: đọc file `.class` do `javac` tạo, lấy bytes của resource `.class` nằm trong JAR, hoặc tạo một class file hợp lệ bằng công cụ bytecode.
-- Sai: `"class X {}".getBytes(UTF_8)`; đây là bytes của **mã nguồn**, không có cấu trúc JVM `ClassFile`.
-- Một file `.class` hợp lệ bắt đầu bằng magic bytes **`CA FE BA BE`**, tiếp theo là phiên bản, constant pool, access flags, thông tin class, phương thức và attributes. Chỉ có magic bytes đúng **không bảo đảm** toàn bộ class file hợp lệ.
-- Class file cần phiên bản major/minor mà JVM hiện tại hỗ trợ. Ví dụ biên dịch với `--release 15` cho **major version 59**.
-- Bytecode và các tham chiếu mà nó sử dụng còn phải **verify/link** thành công. Dữ liệu tùy ý dù mang đuôi `.class` vẫn có thể ném lỗi.
+- Correct: reading a `.class` file produced by `javac`, extracting bytes of a `.class` resource inside a JAR, or generating a valid class file using a bytecode tool.
+- Wrong: `"class X {}".getBytes(UTF_8)`; these are bytes of **source code**, lacking the JVM `ClassFile` structure.
+- A valid `.class` file starts with the magic bytes **`CA FE BA BE`**, followed by version, constant pool, access flags, class information, methods, and attributes. Having only the right magic bytes **does not guarantee** the entire class file is valid.
+- The class file needs a major/minor version supported by the current JVM. For example, compiling with `--release 15` yields **major version 59**.
+- The bytecode and the references it uses must also **verify/link** successfully. Arbitrary data even with a `.class` extension can still throw errors.
 
-Đừng convert binary class file qua `new String(bytes)` rồi `getBytes()`: chuỗi Unicode và encoding có thể làm thay đổi bytes. Dùng `Files.readAllBytes`, `InputStream.readAllBytes` hoặc một bytecode generator trả đúng `byte[]`.
+Do not convert a binary class file through `new String(bytes)` and then `getBytes()`: Unicode strings and encodings can alter bytes. Use `Files.readAllBytes`, `InputStream.readAllBytes`, or a bytecode generator that returns a proper `byte[]`.
 
-## 4. Ví dụ hoàn chỉnh: lấy bytes của file `.class` và định nghĩa hidden class
+## 4. Complete Example: Reading `.class` File Bytes and Defining a Hidden Class
 
-Ví dụ sử dụng **hai file Java trong cùng package `demo`**. Ta biên dịch cả hai, nhưng chương trình chính **không sử dụng tên `HiddenTask` để tạo instance hoặc gọi phương thức**. Nó chỉ đọc file class dưới dạng **resource bytes**, truyền bytes vào `defineHiddenClass`, và dùng Lookup trả về để gọi một phương thức static.
+The example uses **two Java files in the same package `demo`**. We compile both, yet the main program **does not use the name `HiddenTask` to instantiate objects or call methods**. It only reads the class file as **resource bytes**, passes the bytes to `defineHiddenClass`, and uses the returned Lookup to call a static method.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ```text
 project/
@@ -89,7 +89,7 @@ project/
         └── HiddenClassDemo.java
 ```
 
-Sau khi biên dịch với `-d out`, sẽ có `out/demo/HiddenTask.class` và `out/demo/HiddenClassDemo.class`.
+After compiling with `-d out`, `out/demo/HiddenTask.class` and `out/demo/HiddenClassDemo.class` will exist.
 
 ### 4.2. File `src/demo/HiddenTask.java`
 
@@ -107,9 +107,9 @@ class HiddenTask {
 }
 ```
 
-Class này **chỉ là mẫu để compiler sinh bytes**. Khi gọi `defineHiddenClass` với bytes của nó, JVM định nghĩa một lớp **mới** có identity riêng và tên hidden. Class không phải `public`, và việc khai báo trong package `demo` đáp ứng quy tắc cùng package của lookup.
+This class is **only a template for the compiler to emit bytes**. When calling `defineHiddenClass` with its bytes, the JVM defines a **new** class with its own identity and hidden name. The class is not `public`, and declaring it in package `demo` satisfies the lookup's same-package rule.
 
-Static initializer in một dòng để quan sát tác dụng của `initialize = true`.
+The static initializer prints one line so the effect of `initialize = true` can be observed.
 
 ### 4.3. File `src/demo/HiddenClassDemo.java`
 
@@ -126,7 +126,7 @@ public class HiddenClassDemo {
     public static void main(String[] args) throws Throwable {
         byte[] classBytes;
 
-        // Resource name tuong doi voi package demo.
+        // Resource name relative to package demo.
         try (InputStream in = HiddenClassDemo.class
                 .getResourceAsStream("HiddenTask.class")) {
             if (in == null) {
@@ -137,7 +137,7 @@ public class HiddenClassDemo {
 
         MethodHandles.Lookup callerLookup = MethodHandles.lookup();
 
-        // Define + initialize; khong can ClassOption cho vi du nay.
+        // Define + initialize; no ClassOption needed for this example.
         MethodHandles.Lookup hiddenLookup =
                 callerLookup.defineHiddenClass(classBytes, true);
 
@@ -161,25 +161,25 @@ public class HiddenClassDemo {
 }
 ```
 
-**Chú ý các dòng quan trọng:**
+**Notice the key lines:**
 
-1. `getResourceAsStream("HiddenTask.class")` lấy bytes từ **classpath**, trong package `demo`; cách này cũng thuận tiện khi file được đóng gói trong JAR. Lệnh lấy resource **không phải lệnh nạp lớp theo tên**. `InputStream.readAllBytes()` có từ Java 9.
-2. `MethodHandles.lookup()` được gọi bên trong `HiddenClassDemo`, tạo lookup hợp lệ trong package `demo` với quyền của class này.
-3. `defineHiddenClass(classBytes, true)` định nghĩa **và khởi tạo** hidden class. Lệnh in trong static initializer vì thế chạy ngay, **trước** các dòng `isHidden`.
-4. `hiddenLookup.lookupClass()` trả về `Class<?>` của hidden class. Kiểm tra `isHidden()` là cách chuẩn; `getName()` có dấu `/`, nhưng **không so sánh toàn bộ tên** vì suffix không ổn định.
-5. `hiddenLookup.findStatic(...)` truy cập `greet(String)` của hidden class. `MethodType.methodType(String.class, String.class)` biểu diễn chữ ký **trả về `String`, nhận một `String`**.
-6. `invokeExact` yêu cầu chữ ký tại vị trí gọi khớp chính xác kiểu của method handle; việc ép kiểu `(String)` ở kết quả là có chủ đích. `main` khai báo `throws Throwable` cho ví dụ vì `MethodHandle.invokeExact` có thể ném `Throwable`.
+1. `getResourceAsStream("HiddenTask.class")` retrieves bytes from the **classpath**, in package `demo`; this approach is also convenient when the file is packaged in a JAR. Fetching a resource **is not loading a class by name**. `InputStream.readAllBytes()` has been available since Java 9.
+2. `MethodHandles.lookup()` is called inside `HiddenClassDemo`, creating a valid lookup in package `demo` with this class's privileges.
+3. `defineHiddenClass(classBytes, true)` defines **and initializes** the hidden class. The print statement in the static initializer therefore executes immediately, **before** the `isHidden` lines.
+4. `hiddenLookup.lookupClass()` returns the `Class<?>` of the hidden class. Checking `isHidden()` is the standard way; `getName()` has a `/`, but **do not compare the entire name** because the suffix is unstable.
+5. `hiddenLookup.findStatic(...)` accesses `greet(String)` on the hidden class. `MethodType.methodType(String.class, String.class)` represents the signature **returning `String`, taking one `String`**.
+6. `invokeExact` requires the call-site signature to match the method handle's type exactly; the `(String)` cast on the result is intentional. `main` declares `throws Throwable` for the example because `MethodHandle.invokeExact` can throw `Throwable`.
 
-### 4.4. Biên dịch và chạy
+### 4.4. Compiling and Running
 
-Tại thư mục `project` (thư mục chứa `src`), dùng một JDK hiện đại có compiler hỗ trợ `--release 15`, ví dụ JDK 21:
+In the `project` directory (the directory containing `src`), use a modern JDK whose compiler supports `--release 15`, such as JDK 21:
 
 ```bash
 javac --release 15 -encoding UTF-8 -d out src/demo/HiddenTask.java src/demo/HiddenClassDemo.java
 java -cp out demo.HiddenClassDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 HiddenTask initialized
@@ -189,47 +189,47 @@ nameHasSlash=true
 result=Hello, Java
 ```
 
-Dòng đầu do `initialize = true`. Sau đó `Class.isHidden()` xác nhận lớp tạo động, hai dòng tiếp theo xác nhận package và quy tắc tên hidden, cuối cùng method handle gọi `greet` và trả chuỗi `Hello, Java`.
+The first line is caused by `initialize = true`. Next, `Class.isHidden()` confirms the dynamically created class, the following two lines confirm the package and hidden naming rule, and finally the method handle invokes `greet` and returns the string `Hello, Java`.
 
-**Tại sao không in trực tiếp `hiddenType.getName()` trong expected output?** Suffix của tên hidden class có thể thay đổi theo JVM/lần chạy. Nếu in toàn bộ tên, bạn sẽ thấy dạng tương tự `demo.HiddenTask/0x...`, nhưng không có một chuỗi suffix cố định để đưa vào test.
+**Why not print `hiddenType.getName()` directly in expected output?** The suffix of a hidden class's name can vary across JVMs/runs. If you print the entire name, you will see a form similar to `demo.HiddenTask/0x...`, but there is no fixed suffix string to put in a test.
 
-**Kiểm tra version:** từ cùng thư mục, chạy:
+**Checking the version:** from the same directory, run:
 
 ```bash
 javap -verbose -classpath out demo.HiddenTask
 ```
 
-Trong output tìm `major version: 59`. Đó là version của class file do `--release 15` tạo, **không phải** Java version của JVM đang chạy. Các API sử dụng trong ví dụ đều có ở Java 15 hoặc sớm hơn. Nếu JDK compiler của bạn không hỗ trợ target 15, kiểm tra `javac --help` và chọn phiên bản hỗ trợ thay vì bỏ tùy chọn tương thích một cách vô thức.
+In the output, find `major version: 59`. That is the class file version produced by `--release 15`, **not** the Java version of the running JVM. All APIs used in the example exist in Java 15 or earlier. If your JDK compiler does not support target 15, check `javac --help` and choose a supported version rather than blindly dropping compatibility options.
 
-## 5. Vì sao cần giữ `Lookup` trả về?
+## 5. Why Do You Need to Keep the Returned `Lookup`?
 
-Hidden class **không có binary name có thể tra cứu thông thường**, nên không thể dựa vào `Class.forName(hiddenType.getName())` để tìm lại nó. Bạn cần giữ một reference thích hợp:
+A hidden class **does not have a normally lookupable binary name**, so you cannot rely on `Class.forName(hiddenType.getName())` to locate it again. You must keep an appropriate reference:
 
-- `MethodHandles.Lookup` trả về để tiếp tục tra cứu constructor, method, field trong hidden class.
-- `Class<?>` của hidden class để đọc metadata và các API cần class object.
-- `MethodHandle` hoặc instance của hidden class nếu bạn muốn gọi behavior sau khi hàm tạo kết thúc.
+- The returned `MethodHandles.Lookup` to continue looking up constructors, methods, and fields in the hidden class.
+- The `Class<?>` of the hidden class to read metadata and call APIs requiring a class object.
+- A `MethodHandle` or an instance of the hidden class if you want to invoke behavior after the factory method finishes.
 
-Một class file tên `demo.HiddenTask` có thể đồng thời được class loader nạp như **lớp thông thường**, nhưng điều đó sẽ tạo `Class<?>` **khác** với hidden class lấy từ cùng class bytes. Đừng dùng tên nguồn `HiddenTask` để giả định bạn có thể truy cập trực tiếp hidden class đã định nghĩa.
+A class file named `demo.HiddenTask` can simultaneously be loaded by the class loader as an **ordinary class**, but doing so produces a `Class<?>` **different** from the hidden class obtained from the same class bytes. Do not use the source name `HiddenTask` to assume you can directly access the defined hidden class.
 
-Nếu framework tạo hàng nghìn hidden classes, cần quản lý reference để tránh giữ các class/method handle lâu hơn cần thiết. Khi không còn strongly reachable, hidden class không dùng `STRONG` có thể đủ điều kiện để GC dỡ tải; **không** có cam kết rằng JVM phải dỡ ngay hoặc theo thứ tự cụ thể.
+If a framework creates thousands of hidden classes, references must be managed to avoid holding onto classes/method handles longer than necessary. When no longer strongly reachable, a hidden class not using `STRONG` can become eligible for GC unloading; there is **no** guarantee that the JVM must unload it immediately or in a specific order.
 
-## 6. `initialize` là true hay false?
+## 6. Should `initialize` Be `true` or `false`?
 
 ### `initialize = true`
 
-Lớp được định nghĩa, liên kết và **khởi tạo** ngay trong lời gọi `defineHiddenClass`. Nếu class có static initializer, nó thực thi trước khi lời gọi trả về. Nếu static initializer ném lỗi, lời gọi có thể thất bại do lỗi khởi tạo lớp. Ví dụ mục 4 dùng `true` để dễ quan sát dòng `HiddenTask initialized`.
+The class is defined, linked, and **initialized** right inside the `defineHiddenClass` call. If the class has a static initializer, it executes before the call returns. If the static initializer throws an error, the call can fail due to a class initialization error. The example in section 4 uses `true` to make the `HiddenTask initialized` line easy to observe.
 
 ### `initialize = false`
 
-Lớp được định nghĩa và liên kết nhưng **không được khởi tạo ngay chỉ vì lời gọi `defineHiddenClass`**. Khi sau đó có hoạt động thuộc các tác nhân kích hoạt class initialization theo Java Language Specification, ví dụ lần gọi đầu tới một phương thức static thích hợp, JVM có thể khởi tạo lớp. Tạo một `MethodHandle` thường không có nghĩa static initializer đã chạy; gọi handle mới có thể kích hoạt.
+The class is defined and linked, but **not initialized immediately merely because of the `defineHiddenClass` call**. Later, when an action triggers class initialization according to the Java Language Specification—for example, the first invocation of an appropriate static method—the JVM can initialize the class. Creating a `MethodHandle` generally does not mean the static initializer has run; invoking the handle may trigger it.
 
-Chọn `false` khi runtime cần điều khiển thời điểm initialization; chọn `true` khi muốn lớp sẵn sàng với các static state đã khởi tạo. Không dùng `false` như một phương thức bỏ qua hoàn toàn initialization: nếu cần chạy code của lớp, initialization vẫn tuân theo quy tắc JVM.
+Choose `false` when the runtime needs to control the timing of initialization; choose `true` when you want the class ready with initialized static state. Do not use `false` as a way to skip initialization altogether: if the class's code needs to execute, initialization still follows JVM rules.
 
-**Lưu ý:** tạo hidden class **khác** việc chỉ tạo một đối tượng Java hoặc gọi constructor. Việc khởi tạo lớp (*class initialization*) và việc khởi tạo instance (*instance construction*) là hai công đoạn khác nhau.
+**Note:** creating a hidden class is **different** from creating a Java object or invoking a constructor. Class initialization (*class initialization*) and instance construction (*instance construction*) are two separate stages.
 
-## 7. `ClassOption.NESTMATE` và `ClassOption.STRONG`
+## 7. `ClassOption.NESTMATE` and `ClassOption.STRONG`
 
-`ClassOption` là enum nằm trong `MethodHandles.Lookup`. Có thể truyền không tùy chọn nào, hoặc một/nhiều tùy chọn:
+`ClassOption` is an enum nested in `MethodHandles.Lookup`. You can pass zero options, or one/multiple options:
 
 ```java
 MethodHandles.Lookup hidden = lookup.defineHiddenClass(
@@ -239,98 +239,98 @@ MethodHandles.Lookup hidden = lookup.defineHiddenClass(
 );
 ```
 
-Đây là **mảnh mã minh họa** cần có `lookup` và `classFileBytes` đã được khởi tạo trong một phương thức.
+This is an **illustrative code snippet** requiring `lookup` and `classFileBytes` already initialized inside a method.
 
-| Tùy chọn | Mặc định nếu không truyền | Khi truyền tùy chọn |
+| Option | Default if omitted | When passed |
 | --- | --- | --- |
-| `NESTMATE` | Hidden class có nest riêng gồm chính nó | Hidden class được thêm vào **cùng nest** với lookup class, có thể tiếp cận các private members theo quyền nestmate |
-| `STRONG` | Hidden class có thể dỡ tải độc lập dù loader còn reachable | Hidden class có liên kết **mạnh** với defining class loader, như lớp thông thường; vòng đời dài hơn khi loader còn reachable |
+| `NESTMATE` | The hidden class has its own nest consisting of itself | The hidden class is added to the **same nest** as the lookup class, allowing access to private members under nestmate privileges |
+| `STRONG` | The hidden class can be unloaded independently even while the loader remains reachable | The hidden class has a **strong** link with the defining class loader, like an ordinary class; longer lifetime while the loader remains reachable |
 
-### 7.1. Nestmate không có nghĩa bỏ qua mọi kiểm tra truy cập
+### 7.1. Nestmate Does Not Mean Bypassing All Access Checks
 
-Java hỗ trợ **nest-based access control**: các lớp trong cùng nest có thể truy cập private members của nhau. `NESTMATE` đặt hidden class vào nest của **lookup class**, hữu ích cho generated bytecode cần làm việc với implementation private của một host.
+Java supports **nest-based access control**: classes in the same nest can access each other's private members. `NESTMATE` places the hidden class into the nest of the **lookup class**, which is useful for generated bytecode that needs to work with a host's private implementation.
 
-Điều kiện để gọi được thành công vẫn bao gồm **bytecode hợp lệ**, reference đúng, lookup có quyền và các bước verify/link. Đừng nghĩ truyền `NESTMATE` tự sửa được một class file sai package hay cho phép truy cập private ở **mọi** class tùy ý.
+Conditions for successful invocation still include **valid bytecode**, proper references, lookup privileges, and verification/linking steps. Do not assume passing `NESTMATE` automatically fixes a class file in the wrong package or allows private access on **any** arbitrary class.
 
-### 7.2. `STRONG` và vòng đời bộ nhớ
+### 7.2. `STRONG` and Memory Lifecycle
 
-Không dùng `STRONG` theo thói quen. Hidden classes thường có ích vì có thể được dỡ tải khi framework không còn cần đến chúng. `STRONG` khiến chúng gắn chặt với lifecycle của loader, có thể kéo dài việc giữ metadata/classes và góp phần gây áp lực bộ nhớ nếu tạo nhiều lớp.
+Do not use `STRONG` out of habit. Hidden classes are often beneficial because they can be unloaded when the framework no longer needs them. `STRONG` ties them closely to the loader's lifecycle, which can prolong retention of metadata/classes and contribute to memory pressure if many classes are created.
 
-Ngược lại, nếu một hidden class phải tồn tại cùng một runtime component trong suốt thời gian loader tồn tại, `STRONG` có thể phù hợp. Hãy xác định nhu cầu vòng đời rõ ràng, đo việc sử dụng bộ nhớ trong môi trường thật và không giả định GC sẽ chạy vào một thời điểm cụ thể.
+Conversely, if a hidden class must live alongside a runtime component for the entire lifetime of the loader, `STRONG` may be appropriate. Define lifecycle requirements clearly, measure memory usage in a real environment, and do not assume GC will run at a specific time.
 
-## 8. So sánh `defineHiddenClass` với cách định nghĩa lớp thông thường
+## 8. Comparing `defineHiddenClass` with Ordinary Class Definition
 
-| Thuộc tính | `Lookup.defineClass(bytes)` | `Lookup.defineHiddenClass(bytes, initialize, ...)` |
+| Property | `Lookup.defineClass(bytes)` | `Lookup.defineHiddenClass(bytes, initialize, ...)` |
 | --- | --- | --- |
-| Kết quả | `Class<?>` | `Lookup` trên hidden class |
-| Tên để tìm bằng class loader | Lớp thông thường có binary name | Hidden class **không thể tra cứu bằng tên** theo cách thông thường |
-| Dữ liệu đầu vào | Mảng byte của class file | Mảng byte của class file |
-| Package | Cùng package với lookup class | Cùng package với lookup class |
-| Yêu cầu quyền | Lookup có quyền `PACKAGE` phù hợp | Lookup có **full privilege access** |
-| Khởi tạo trong lời gọi | `defineClass` không tự chạy initializer | Điều khiển bằng `initialize` |
-| Nestmate động | Dùng metadata của class file và quy tắc lớp thông thường | Có tùy chọn `NESTMATE` |
-| Unloading | Theo ràng buộc loader của lớp thông thường | Mặc định có thể dỡ độc lập; `STRONG` thay đổi ràng buộc |
-| Phù hợp | Lớp cần tên/được các phần khác liên kết | Lớp triển khai runtime cần identity riêng và không cần tên public |
+| Result | `Class<?>` | `Lookup` on the hidden class |
+| Name for class loader lookup | Ordinary class with binary name | Hidden class **cannot be looked up by name** in the usual way |
+| Input data | Class file byte array | Class file byte array |
+| Package | Same package as lookup class | Same package as lookup class |
+| Privilege requirement | Lookup with appropriate `PACKAGE` access | Lookup with **full privilege access** |
+| Initialization during call | `defineClass` does not automatically run the initializer | Controlled via `initialize` |
+| Dynamic nestmate | Uses class file metadata and ordinary class rules | Has `NESTMATE` option |
+| Unloading | Subject to ordinary class loader constraints | Independently unloadable by default; `STRONG` changes the constraint |
+| Suited for | Classes needing a name / linked by other components | Runtime implementation classes needing distinct identity without a public name |
 
-`ClassLoader.defineClass` là cơ chế khác với `Lookup.defineClass` nhưng cùng hướng tới định nghĩa lớp bình thường bằng binary name. Với hidden classes, quyền tạo được kiểm soát thông qua `Lookup` và lớp được đánh dấu hidden ngay khi JVM định nghĩa.
+`ClassLoader.defineClass` is a different mechanism from `Lookup.defineClass`, though both target defining ordinary named classes by binary name. With hidden classes, creation privileges are controlled via `Lookup`, and the class is marked hidden as soon as the JVM defines it.
 
-## 9. Xử lý lỗi thực tế
+## 9. Practical Error Handling
 
-| Lỗi / triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Error / symptom | Common cause | What to check |
 | --- | --- | --- |
-| `ClassFormatError` | `byte[]` không tạo thành cấu trúc `ClassFile` hợp lệ | Đọc đúng file `.class` ở chế độ binary, không truyền text source, không dùng decode/re-encode |
-| `UnsupportedClassVersionError` | Major/minor version của class file vượt mức JVM hỗ trợ | Dùng `javap -verbose` để xem major version, kiểm tra `java -version`, biên dịch đúng target/runtime |
-| `IllegalArgumentException` | Class file khai báo internal name thuộc package khác lookup class, hoặc bytes không mô tả class/interface hợp lệ | Đối chiếu `package` trong source/class file với package của lookup class; kiểm tra đúng file |
-| `IllegalAccessException` | Lookup không có **full privilege access** | Lấy lookup trong lớp hợp lệ, kiểm tra `hasFullPrivilegeAccess()`; tránh `publicLookup()` |
-| `VerifyError` | Bytecode vi phạm quy tắc verifier | Kiểm tra bytecode generator, stack maps và chữ ký method |
-| `LinkageError` và các lớp con | Không liên kết được lớp, supertype không hợp lệ, thiếu dependency hoặc xung đột liên kết | Kiểm tra classpath/module path, supertype và dependencies của class bytes |
-| `ExceptionInInitializerError` | Class initializer ném lỗi khi khởi tạo | Kiểm tra static initializer, tham số `initialize` và exception cause |
-| `NoSuchMethodException` trong `findStatic` | Tên, kiểu tham số hoặc kiểu trả về truyền vào `MethodType` không khớp | Dùng `javap`, kiểm tra chữ ký `findStatic` |
-| `WrongMethodTypeException` tại `invokeExact` | Chữ ký Java tại vị trí gọi không khớp **chính xác** với method handle | Khai báo cast/argument types cho đúng; dùng `invoke` nếu muốn chuyển đổi có kiểm soát |
-| `NullPointerException` hoặc lỗi resource | Không tìm thấy class file resource; code xử lý `in == null` chưa đúng | Kiểm tra resource có thật trong classpath/JAR và đường dẫn tương đối |
-| `ClassNotFoundException` khi tra hidden name | Hidden class không thể được ClassLoader/`Class.forName` tìm lại theo tên | Giữ `Lookup`, `Class<?>` hoặc `MethodHandle` từ khi định nghĩa |
+| `ClassFormatError` | `byte[]` does not form a valid `ClassFile` structure | Read the `.class` file in binary mode, do not pass text source, do not decode/re-encode |
+| `UnsupportedClassVersionError` | Class file major/minor version exceeds what the JVM supports | Use `javap -verbose` to inspect major version, check `java -version`, compile for the right target/runtime |
+| `IllegalArgumentException` | Class file declares an internal name in a different package from the lookup class, or bytes do not describe a valid class/interface | Compare `package` in source/class file with the lookup class's package; verify the right file |
+| `IllegalAccessException` | Lookup lacks **full privilege access** | Obtain lookup from a valid class, check `hasFullPrivilegeAccess()`; avoid `publicLookup()` |
+| `VerifyError` | Bytecode violates verifier rules | Check the bytecode generator, stack maps, and method signatures |
+| `LinkageError` and subclasses | Unable to link class, invalid supertype, missing dependency, or linking conflict | Check classpath/module path, supertypes, and dependencies of the class bytes |
+| `ExceptionInInitializerError` | Class initializer threw an error during initialization | Check the static initializer, `initialize` parameter, and exception cause |
+| `NoSuchMethodException` in `findStatic` | Name, parameter types, or return type passed to `MethodType` do not match | Use `javap`, inspect the signature in `findStatic` |
+| `WrongMethodTypeException` at `invokeExact` | Java signature at the call site does not match the method handle **exactly** | Declare exact casts/argument types; use `invoke` if controlled conversion is desired |
+| `NullPointerException` or resource error | Class file resource not found; `in == null` handling missing | Verify the resource actually exists on the classpath/JAR and check the relative path |
+| `ClassNotFoundException` when looking up hidden name | Hidden class cannot be found again by ClassLoader/`Class.forName` by name | Retain `Lookup`, `Class<?>`, or `MethodHandle` from definition time |
 
-Đừng bắt `Exception` rồi trả `null` để “bỏ qua” lỗi bytecode. Lỗi verify/link cho biết class bytes hoặc dependency không phù hợp, cần sửa gốc. Những lỗi ở nhóm `Error` không phải tất cả đều nằm dưới `Exception`; cần hiểu loại lỗi và giới hạn phục hồi của runtime.
+Do not catch `Exception` and return `null` to "ignore" bytecode errors. Verify/link errors indicate mismatched class bytes or dependencies that must be fixed at the root. Not all `Error` types inherit from `Exception`; understand error categories and runtime recovery limits.
 
-### Lưu ý đối với dữ liệu không tin cậy
+### Notes on Untrusted Data
 
-Định nghĩa một class từ bytes nghĩa là bạn cho phép **mã lệnh** có thể được JVM thực thi trong ngữ cảnh quyền của lớp đó. **Không nhận class-file bytes tùy ý từ khách hàng hoặc plugin chưa được tin cậy rồi gọi `defineHiddenClass` trực tiếp** như thể đây là parser dữ liệu vô hại. Hidden class không cung cấp sandbox, không tự giới hạn I/O, mạng hay quyền thực thi.
+Defining a class from bytes means allowing **executable code** to be run by the JVM in the privilege context of that class. **Do not accept arbitrary class-file bytes from untrusted clients or plugins and call `defineHiddenClass` directly** as if it were a harmless data parser. Hidden classes do not provide a sandbox and do not restrict I/O, networking, or execution permissions on their own.
 
-Nếu ứng dụng cần plugin không tin cậy, phải có mô hình tin cậy và cách ly phù hợp ở cấp tiến trình/hệ thống; hidden class không thay thế kiểm soát đó.
+If an application needs untrusted plugins, it must have an appropriate trust and isolation model at the process/system level; hidden classes do not replace those controls.
 
-## 10. Dùng byte[] ngoài thư mục build
+## 10. Using `byte[]` Outside the Build Directory
 
-Trong ví dụ, resource `HiddenTask.class` nằm trong `out/demo`. Nhưng chính `defineHiddenClass` **không quan tâm** bạn lấy bytes ở đâu, miễn toàn bộ mảng byte là class file hợp lệ cùng package:
+In the example, the `HiddenTask.class` resource lies in `out/demo`. However, `defineHiddenClass` itself **does not care** where you obtain the bytes, as long as the entire byte array is a valid class file in the same package:
 
-- **Trên đĩa:** `Files.readAllBytes(Path.of("out", "demo", "HiddenTask.class"))` lấy bytes trực tiếp; cách này phụ thuộc thư mục chạy và đường dẫn build.
-- **Trong JAR:** `HiddenClassDemo.class.getResourceAsStream("HiddenTask.class")` lấy bytes từ classpath, như ví dụ; thích hợp hơn khi đóng gói.
-- **Từ bytecode generator:** thư viện/công cụ sinh ra byte array cấu trúc `ClassFile`; bạn phải bảo đảm tên nội bộ, version, constant pool, stack map và dependencies hợp lệ.
-- **Từ compiler tại runtime:** có thể dùng Java Compiler API nếu môi trường có compiler (JDK); nhưng nó tạo class file bytes, không biến trực tiếp chuỗi source thành hidden class qua `defineHiddenClass`. Cần thiết kế trình lưu output vào bộ nhớ đúng chuẩn khi không muốn tạo file tạm.
+- **On disk:** `Files.readAllBytes(Path.of("out", "demo", "HiddenTask.class"))` reads bytes directly; this depends on the working directory and build path.
+- **In a JAR:** `HiddenClassDemo.class.getResourceAsStream("HiddenTask.class")` reads bytes from the classpath, as in the example; preferable when packaging.
+- **From a bytecode generator:** a library/tool generates a byte array with `ClassFile` structure; you must ensure internal name, version, constant pool, stack maps, and dependencies are valid.
+- **From a compiler at runtime:** you can use the Java Compiler API if the environment includes a compiler (JDK); however, it produces class file bytes rather than directly turning source strings into hidden classes via `defineHiddenClass`. Design an in-memory output manager properly if you do not want temporary files.
 
-Trong JDK hiện đại, **Class-File API** là một lựa chọn được chuẩn hóa để thao tác class files trên phiên bản Java có hỗ trợ nó. Tuy nhiên API đó **không thuộc Java 15**, nên nếu mục tiêu là biên dịch `--release 15`, dùng bytes do `javac` tạo như ví dụ hoặc thư viện bytecode tương thích và được bảo trì. Tránh công cụ nội bộ `sun.*` hoặc các phương thức đã bị loại bỏ.
+In modern JDKs, the **Class-File API** is a standardized option for manipulating class files on Java versions that support it. However, that API **is not part of Java 15**, so if your target is compiling with `--release 15`, use bytes generated by `javac` as in the example or a compatible, maintained bytecode library. Avoid `sun.*` internal tools or removed methods.
 
-**Không dùng `Class.forName` hay `ClassLoader.loadClass` như cách lấy lại hidden class mới tạo.** Nếu thực sự cần nạp cùng một lớp theo binary name thông thường, đó là nhu cầu khác và có thể phải dùng cơ chế định nghĩa class bình thường.
+**Do not use `Class.forName` or `ClassLoader.loadClass` as a way to retrieve the newly created hidden class.** If you genuinely need to load the same class by an ordinary binary name, that is a different requirement and may call for ordinary class-definition mechanisms.
 
-## 11. Checklist trước khi ứng dụng vào dự án
+## 11. Pre-Project Adoption Checklist
 
-1. **Dữ liệu đầu vào:** `bytes` là toàn bộ JVM `ClassFile` hợp lệ, được đọc/sinh ở dạng binary; đã kiểm tra phiên bản class file chưa?
-2. **Package:** internal name của class bytes cùng package với lookup class chưa?
-3. **Quyền:** Lookup có **full privilege access** và đúng module/trust context chưa?
-4. **Khởi tạo:** `initialize` đúng nhu cầu? Static initializer có side effects hoặc lỗi có thể xảy ra không?
-5. **Truy cập:** đã giữ `hiddenLookup` hoặc reference thích hợp và dùng `findStatic`/`findConstructor` đúng chữ ký chưa?
-6. **Vòng đời:** có thực sự cần `STRONG`, hay muốn hidden class có thể được GC dỡ tải độc lập?
-7. **Nestmate:** chỉ bật `NESTMATE` nếu generated bytecode cần quyền của nest và thiết kế thực sự cho phép?
-8. **An toàn:** class-file bytes có đến từ nguồn đáng tin cậy? Có giám sát số lớp sinh ra, lỗi verify và bộ nhớ JVM không?
-9. **Kiểm chứng:** đã biên dịch bằng JDK/compiler phù hợp, chạy trên JVM được hỗ trợ và đối chiếu `Class.isHidden()`, output, method signature, trạng thái initialization chưa?
-10. **Tương thích:** tránh phụ thuộc hidden name suffix, `Class.forName`, loader discovery hoặc giả định JVM sẽ unload lớp ngay lập tức.
+1. **Input data:** Is `bytes` a complete valid JVM `ClassFile`, read/generated in binary form; has the class file version been checked?
+2. **Package:** Is the internal name of the class bytes in the same package as the lookup class?
+3. **Privileges:** Does the Lookup have **full privilege access** and the right module/trust context?
+4. **Initialization:** Does `initialize` match your needs? Could the static initializer have side effects or throw errors?
+5. **Access:** Have you retained `hiddenLookup` or an appropriate reference and called `findStatic`/`findConstructor` with exact signatures?
+6. **Lifecycle:** Do you genuinely need `STRONG`, or do you want the hidden class to be independently unloadable by GC?
+7. **Nestmate:** Enable `NESTMATE` only if generated bytecode needs nest privileges and the design genuinely permits it?
+8. **Safety:** Do the class-file bytes come from a trusted source? Are generated class counts, verify errors, and JVM memory monitored?
+9. **Verification:** Have you compiled with the appropriate JDK/compiler, run on a supported JVM, and verified `Class.isHidden()`, output, method signatures, and initialization state?
+10. **Compatibility:** Avoid relying on the hidden name suffix, `Class.forName`, loader discovery, or assuming the JVM will unload the class immediately.
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
 - **Java SE 15 — `MethodHandles.Lookup.defineHiddenClass`**: https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Java SE 25 — `MethodHandles.Lookup`**, để đối chiếu sự tồn tại của API trong JDK hiện đại: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Java SE 15 — `MethodHandles.Lookup.ClassOption`** (`NESTMATE` và `STRONG`): https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html
-- **Java SE 25 — `Class.isHidden()`**, `Class.getName()` và metadata: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html
+- **Java SE 25 — `MethodHandles.Lookup`**, to verify the API's presence in modern JDKs: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- **Java SE 15 — `MethodHandles.Lookup.ClassOption`** (`NESTMATE` and `STRONG`): https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html
+- **Java SE 25 — `Class.isHidden()`**, `Class.getName()`, and metadata: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html
 - **OpenJDK JEP 371 — Hidden Classes**: https://openjdk.org/jeps/371
-- **JVM Specification — `ClassFile` format, magic, version và attributes**: https://docs.oracle.com/javase/specs/jvms/se15/html/jvms-4.html
+- **JVM Specification — `ClassFile` format, magic, version, and attributes**: https://docs.oracle.com/javase/specs/jvms/se15/html/jvms-4.html
 
-Những kiến thức ở đây vẫn áp dụng trong Java hiện đại. Với ứng dụng mới, chọn JDK/JVM còn được nhà cung cấp hỗ trợ, giữ class bytes và Lookup trong phạm vi tin cậy, đồng thời kiểm thử đúng môi trường runtime dự kiến.
+This knowledge still applies in modern Java. For new applications, choose a vendor-supported JDK/JVM, keep class bytes and Lookups within a trusted boundary, and test against the intended runtime environment.

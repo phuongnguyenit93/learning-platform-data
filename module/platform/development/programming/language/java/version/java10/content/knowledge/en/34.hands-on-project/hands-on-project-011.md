@@ -1,59 +1,59 @@
-# Kiểm thử tiền tệ, ngày đầu tuần và múi giờ theo Locale (Java 10+)
+# Testing Currency, First Day of Week, and Time Zones by Locale (Java 10+)
 
-## 1. Bài toán thực hành tổng hợp: cùng một giao dịch, nhiều quy ước địa phương
+## 1. Comprehensive Hands-on Problem: One Transaction, Multiple Local Conventions
 
-Một ứng dụng có người dùng ở Việt Nam, Hoa Kỳ, Pháp và Nhật Bản. Cùng một thời điểm giao dịch, UI có thể phải hiển thị:
+An application serves users in Vietnam, the United States, France, and Japan. For the exact same transaction instant, the UI may need to display:
 
-- **Tiền tệ** theo một ngôn ngữ/vùng và **đồng tiền nghiệp vụ** thực sự của giao dịch.
-- **Ngày bắt đầu tuần** theo thị trường, ví dụ tuần ở Hoa Kỳ thường bắt đầu Chủ nhật, Pháp bắt đầu Thứ hai.
-- **Ngày/giờ** theo vùng địa lý mà người dùng hoặc sự kiện lựa chọn, ví dụ `America/New_York`, `Europe/Paris` hoặc `Asia/Ho_Chi_Minh`.
+- **Currency** according to a language/region and the **actual business currency** of the transaction.
+- **First day of the week** according to the market—for instance, weeks in the US typically start on Sunday, while France starts on Monday.
+- **Date/time** according to the geographical region chosen by the user or event, such as `America/New_York`, `Europe/Paris`, or `Asia/Ho_Chi_Minh`.
 
-Ba nhu cầu này có vẻ đều “theo Locale”, nhưng **không phải một thứ**. Nếu dùng `Locale` để suy đoán múi giờ hoặc so chuỗi tiền tệ với literal cố định trên mọi JDK, bộ kiểm thử rất dễ sai.
+These three requirements all appear "locale-based," yet **they are not the same thing**. Using `Locale` to guess time zones or asserting currency strings against hardcoded literals across all JDKs makes test suites brittle.
 
-Đây là bài thực hành tổng hợp trong module **Java 10**. API được dùng trong bài — `Locale.forLanguageTag`, `Currency`, `NumberFormat`, `WeekFields`, `Instant`, `ZoneId`, `DateTimeFormatter` — vẫn được hỗ trợ trên Java hiện hành. Chương trình chính biên dịch được bằng **Java 17+**. Riêng `DateTimeFormatter.localizedBy(Locale)` là tính năng đã xuất hiện từ **Java 10**, được dùng để giải thích trường hợp Locale chứa Unicode extension cho múi giờ.
+This is a hands-on project in the **Java 10** module. The APIs used—`Locale.forLanguageTag`, `Currency`, `NumberFormat`, `WeekFields`, `Instant`, `ZoneId`, `DateTimeFormatter`—remain supported in current Java releases. The main program compiles with **Java 17+**. Specifically, `DateTimeFormatter.localizedBy(Locale)` was introduced in **Java 10** and is used to explain how a `Locale` carrying a Unicode extension can affect time zones.
 
-### Mục tiêu
+### Objectives
 
-Học xong, bạn có thể:
+After completing this lesson, you can:
 
-1. Chọn `Locale` theo BCP 47, không phụ thuộc default locale của máy chạy test.
-2. Dùng `Currency.getInstance(Locale)` lấy mã ISO 4217 và `NumberFormat.getCurrencyInstance(Locale)` để hiển thị tiền; không nhầm **đồng tiền** với **ký hiệu hiển thị**.
-3. Dùng `WeekFields.of(Locale)` kiểm tra ngày đầu tuần và số ngày tối thiểu trong tuần thứ nhất; phân biệt với `WeekFields.ISO`.
-4. Dùng `ZoneId`/`Instant`/`ZonedDateTime` để tính đúng thời điểm và offset; tách múi giờ khỏi quy ước ngôn ngữ.
-5. Biết trường hợp đặc biệt `localizedBy(Locale)` có thể đọc Unicode extension `u-tz-...` và `WeekFields` có thể đọc `u-fw-...`.
-6. Viết tests **ổn định ở tầng ý nghĩa** thay vì bắt cứng những chuỗi có thể đổi bởi CLDR, locale provider hoặc phiên bản TZDB.
-7. Kiểm tra ranh giới năm/tuần, DST gap/overlap, fraction digits và timezone offset.
-8. Nhận biết những khẳng định phụ thuộc dữ liệu JDK cần được **pin environment hoặc review khi cập nhật runtime**.
-9. Tạo một chương trình kiểm chứng **có assertions thật**, trả nonzero khi expectation không đúng.
+1. Construct `Locale` using BCP 47 without relying on the test machine's default locale.
+2. Use `Currency.getInstance(Locale)` to obtain the ISO 4217 code and `NumberFormat.getCurrencyInstance(Locale)` to format money, without confusing **currency** with **display symbol**.
+3. Use `WeekFields.of(Locale)` to check the first day of the week and minimal days in the first week, distinguishing it from `WeekFields.ISO`.
+4. Use `ZoneId`/`Instant`/`ZonedDateTime` to compute exact instants and offsets, decoupling time zones from language conventions.
+5. Understand the special case where `localizedBy(Locale)` reads Unicode extension `u-tz-...` and `WeekFields` reads `u-fw-...`.
+6. Write tests that are **stable at the semantic level** rather than hardcoding strings that may shift across CLDR, locale providers, or TZDB versions.
+7. Test year/week boundaries, DST gaps/overlaps, fraction digits, and time-zone offsets.
+8. Identify assertions dependent on JDK data that should be **environment-pinned or reviewed on runtime upgrades**.
+9. Build a verification program with **real assertions** that exits non-zero when expectations fail.
 
-**Quy ước:** số tiền là giá trị nghiệp vụ kiểu `BigDecimal`; Locale là quy ước biểu diễn; Currency là đơn vị thanh toán; ZoneId là quy tắc thời gian của một vùng; Instant là thời điểm tuyệt đối. Đừng gộp bốn đại lượng đó vào một biến “country”.
+**Convention:** monetary amounts are business values of type `BigDecimal`; `Locale` is a presentation convention; `Currency` is the settlement unit; `ZoneId` holds a region's time rules; `Instant` is an absolute point in time. Never collapse those four distinct concepts into one "country" variable.
 
-## 2. Phân biệt rõ ba câu hỏi
+## 2. Clearly Separating Three Questions
 
-| Câu hỏi nghiệp vụ | API chính | Giá trị đầu vào đúng | Giá trị KHÔNG tự suy ra |
+| Business question | Primary API | Right input | What CANNOT be inferred automatically |
 | --- | --- | --- | --- |
-| “Đơn vị tiền và cách hiển thị?” | `Currency`, `NumberFormat` | Currency code và Locale | Locale không cho biết chắc đồng tiền của giao dịch |
-| “Tuần bắt đầu ngày nào?” | `WeekFields.of(locale)` | Locale hoặc quy tắc lịch nghiệp vụ | Không thể đồng nhất với ISO Monday cho mọi quốc gia |
-| “Sự kiện diễn ra lúc mấy giờ ở đâu?” | `Instant`, `ZoneId`, `ZonedDateTime` | Instant + ZoneId/IANA region | Locale thường không xác định múi giờ duy nhất |
+| "Currency unit and display format?" | `Currency`, `NumberFormat` | Currency code and `Locale` | `Locale` does not reliably tell you the transaction's currency |
+| "Which day starts the week?" | `WeekFields.of(locale)` | `Locale` or business calendar rule | Cannot assume ISO Monday for every country |
+| "At what local time did the event occur where?" | `Instant`, `ZoneId`, `ZonedDateTime` | `Instant` + `ZoneId`/IANA region | `Locale` usually does not identify a unique time zone |
 
-Ví dụ một người dùng có `Locale.forLanguageTag("fr-FR")` nhưng đang xem sự kiện tổ chức ở New York. Họ có thể muốn:
+For instance, a user has `Locale.forLanguageTag("fr-FR")` while viewing an event hosted in New York. They may expect:
 
-- tiền thanh toán: `USD` (vì giao dịch được chốt bằng đô-la);
-- cách định dạng số và ngày: `fr-FR` (ngôn ngữ Pháp);
-- tuần lịch: có thể theo Pháp, ngày đầu `MONDAY`;
-- múi giờ sự kiện: `America/New_York` (mặc dù ngôn ngữ của người dùng là Pháp).
+- settlement currency: `USD` (because the transaction was priced in US dollars);
+- number and date formatting: `fr-FR` (French language conventions);
+- calendar week: possibly French, starting `MONDAY`;
+- event time zone: `America/New_York` (even though the user's language is French).
 
-Chọn `Europe/Paris` chỉ vì Locale có region `FR` sẽ **đổi sai thời điểm hiển thị của sự kiện**. Một quốc gia cũng có thể có nhiều múi giờ, nên không có phép ánh xạ tổng quát `Locale → ZoneId` chính xác cho mọi người dùng.
+Picking `Europe/Paris` simply because the `Locale` has region `FR` would **display the wrong event time**. A single country can also span multiple time zones, so no universal `Locale → ZoneId` mapping works accurately for all users.
 
-### Trục thứ tư: bản ghi nghiệp vụ có thể có quy tắc cố định
+### Fourth Dimension: Business Records May Enforce Fixed Rules
 
-Một doanh nghiệp có thể định nghĩa “tuần doanh thu bắt đầu Thứ hai” cho tất cả thị trường, bất kể Locale. Khi đó dùng `WeekFields.ISO` hoặc `WeekFields.of(DayOfWeek.MONDAY, 4)` theo contract nghiệp vụ, **không** vô thức dùng `WeekFields.of(userLocale)`. Chọn đúng chính sách quan trọng hơn máy tính có dữ liệu locale gì.
+A company might define "revenue weeks start on Monday" across all markets regardless of `Locale`. In that case, use `WeekFields.ISO` or `WeekFields.of(DayOfWeek.MONDAY, 4)` per business contract, **not** blindly `WeekFields.of(userLocale)`. Selecting the right policy matters more than whatever locale data happens to ship on the machine.
 
-## 3. Tạo Locale đúng cách trên JDK hiện hành
+## 3. Creating `Locale` Properly on Modern JDKs
 
-### 3.1. BCP 47 language tags
+### 3.1. BCP 47 Language Tags
 
-Dùng:
+Use:
 
 ```java
 Locale us = Locale.forLanguageTag("en-US");
@@ -62,59 +62,59 @@ Locale jp = Locale.forLanguageTag("ja-JP");
 Locale vn = Locale.forLanguageTag("vi-VN");
 ```
 
-Đây là **đoạn minh họa trong phương thức**, thêm `import java.util.Locale;` khi dùng. `Locale.forLanguageTag` hỗ trợ cú pháp IETF BCP 47 và được hỗ trợ trên Java 17+.
+This is an **illustrative snippet inside a method**; add `import java.util.Locale;` when using it. `Locale.forLanguageTag` supports IETF BCP 47 syntax and is supported on Java 17+.
 
-Các thành phần chính:
+Main components:
 
 - `en`, `fr`, `ja`, `vi`: **language**.
 - `US`, `FR`, `JP`, `VN`: **region**.
-- BCP 47 còn có script/variant và Unicode locale extensions (`u-...`).
+- BCP 47 also supports script/variant subtags and Unicode locale extensions (`u-...`).
 
-Đừng dùng `Locale.toString()` làm định danh bền vững trong dữ liệu liên hệ đa hệ thống; để trao đổi nên dùng `toLanguageTag()` và các trường riêng đã xác minh.
+Do not use `Locale.toString()` as a durable cross-system interchange identifier; prefer `toLanguageTag()` and individually validated fields.
 
-### 3.2. Không dùng các constructors đã deprecated cho code mới
+### 3.2. Do Not Use Deprecated Constructors in New Code
 
-Trên JDK hiện đại, constructors như `new Locale("en", "US")` đã được **deprecated từ Java 19**. Mặc dù từng được dùng phổ biến, không nên tiếp tục đề xuất như cách viết mới.
+On modern JDKs, constructors such as `new Locale("en", "US")` have been **deprecated since Java 19**. Although historically common, they should no longer be recommended for new code.
 
-Ưu tiên `Locale.forLanguageTag("en-US")` hoặc `Locale.Builder`. `Locale.of(...)` cũng có trên JDK mới nhưng **được bổ sung sau Java 17**; để ví dụ chạy từ Java 17, bài chọn `forLanguageTag`.
+Prefer `Locale.forLanguageTag("en-US")` or `Locale.Builder`. `Locale.of(...)` also exists on newer JDKs, yet **was added after Java 17**; to keep examples runnable from Java 17 onward, this lesson uses `forLanguageTag`.
 
-### 3.3. Locale không nhất thiết có region
+### 3.3. A `Locale` Need Not Have a Region
 
-`Locale.forLanguageTag("en")` chỉ có language, không có country code. `Currency.getInstance(locale)` cần thông tin quốc gia/vùng được xác định hợp lệ và có thể ném `IllegalArgumentException` nếu không có country.
+`Locale.forLanguageTag("en")` specifies only a language, with no country/region code. `Currency.getInstance(locale)` requires a valid region and can throw `IllegalArgumentException` if no country is present.
 
-**Không** luôn giả định `Locale.getDefault()` có region hợp lệ để suy đồng tiền. Nếu người dùng chỉ chọn ngôn ngữ `en`, ứng dụng phải lấy country/currency từ hồ sơ, hợp đồng, địa điểm thanh toán hoặc lựa chọn explicit của người dùng.
+**Never** assume `Locale.getDefault()` always has a valid region to infer a currency. If a user only picks language `en`, the application must retrieve the country/currency from the profile, contract, billing location, or explicit user choice.
 
-### 3.4. Default DISPLAY và FORMAT locales
+### 3.4. Default `DISPLAY` and `FORMAT` Locales
 
-Java phân biệt:
+Java distinguishes:
 
-- `Locale.getDefault(Locale.Category.DISPLAY)`: mặc định cho tên/nhãn hiển thị.
-- `Locale.getDefault(Locale.Category.FORMAT)`: mặc định cho định dạng ngày/số/tiền.
-- `Locale.getDefault()`: default chung của VM.
+- `Locale.getDefault(Locale.Category.DISPLAY)`: default for UI labels/names.
+- `Locale.getDefault(Locale.Category.FORMAT)`: default for formatting dates, numbers, and money.
+- `Locale.getDefault()`: general VM default.
 
-Các factory methods không truyền Locale có thể dùng `FORMAT` default. Vì vậy một test:
+Factory methods that omit a `Locale` parameter may use the `FORMAT` default. Thus a test like:
 
 ```java
 NumberFormat.getCurrencyInstance().format(1234.50)
 ```
 
-có thể cho output khác trên developer laptop và CI runner.
+can produce different output on a developer laptop vs. a CI runner.
 
-**Trong kiểm thử, truyền Locale tường minh.** Tránh dùng `Locale.setDefault(...)` trong các unit tests chạy song song: đó là thay đổi **trạng thái toàn cục** có thể ảnh hưởng tests khác. Nếu bắt buộc test default locale, tách process hoặc bảo đảm isolation và restore state đúng.
+**In tests, pass `Locale` explicitly.** Avoid calling `Locale.setDefault(...)` in parallel unit tests: it mutates **global VM state** and can affect unrelated tests. If you must test default-locale behavior, isolate the process or guarantee strict isolation and state restoration.
 
-## 4. Kiểm thử tiền tệ: mã ISO 4217 khác chuỗi hiển thị
+## 4. Testing Currencies: ISO 4217 Code vs. Display String
 
-### 4.1. Lấy Currency theo region
+### 4.1. Obtaining `Currency` by Region
 
 ```java
 Locale locale = Locale.forLanguageTag("vi-VN");
 Currency currency = Currency.getInstance(locale);
-String isoCode = currency.getCurrencyCode(); // VND trong JDK test
+String isoCode = currency.getCurrencyCode(); // VND in the test JDK
 ```
 
-API `Currency.getInstance(Locale)` gắn đồng tiền với **quốc gia/vùng của Locale**, không lấy language làm khóa chính. JDK có thể cập nhật dữ liệu khi quốc gia đổi đơn vị tiền theo thời gian. Nó cũng có thể trả `null` với vùng không có tiền tệ.
+`Currency.getInstance(Locale)` associates a currency with the **Locale's country/region**, not primarily its language. JDK data can update when countries change currencies over time. It can also return `null` for regions without a currency.
 
-Bảng snapshot đã kiểm thử trên OpenJDK 24.0.2:
+Snapshot verified on OpenJDK 24.0.2:
 
 | Locale | ISO code | Default fraction digits |
 | --- | --- | ---: |
@@ -123,35 +123,35 @@ Bảng snapshot đã kiểm thử trên OpenJDK 24.0.2:
 | `ja-JP` | `JPY` | 0 |
 | `vi-VN` | `VND` | 0 |
 
-`getDefaultFractionDigits()` là số chữ số thập phân mặc định theo dữ liệu đồng tiền; nó **không** là quy định toàn bộ nghiệp vụ rounding của từng hệ thống thanh toán. Khi xử lý lượng tiền, định nghĩa đơn vị, scale, rounding, tax, cash rounding và phương thức thanh toán theo contract.
+`getDefaultFractionDigits()` is the default decimal precision from currency metadata; it is **not** a complete rounding specification for payment systems. When handling money, define units, scale, rounding, tax, cash rounding, and payment-method rules explicitly in the contract.
 
-### 4.2. Dùng `BigDecimal` để biểu diễn tiền
+### 4.2. Use `BigDecimal` to Represent Money
 
 ```java
 BigDecimal amount = new BigDecimal("1234.50");
 ```
 
-Tạo `BigDecimal` từ chuỗi literal thập phân giúp tránh biểu diễn nhị phân không chính xác của `double` đối với các phép tính tiền tệ. Không truyền `new BigDecimal(0.1)` rồi mong lưu giá trị decimal chính xác bằng `0.1`.
+Constructing `BigDecimal` from a decimal string literal avoids binary floating-point inaccuracies of `double` for monetary calculations. Never pass `new BigDecimal(0.1)` expecting exact decimal `0.1`.
 
-**Cần phân biệt số tiền với currency code.** Một `BigDecimal("100")` không nói đó là 100 VND, 100 EUR hay 100 JPY. Ứng dụng nên lưu **currency code** bên cạnh số tiền (ví dụ mô hình Money domain), tránh dựa vào Locale của user.
+**Distinguish the numeric amount from the currency code.** A bare `BigDecimal("100")` does not say whether it is 100 VND, 100 EUR, or 100 JPY. Applications should store the **currency code** alongside the amount (e.g., a Money domain type) rather than guessing from the user's `Locale`.
 
-### 4.3. Định dạng theo Locale
+### 4.3. Formatting by Locale
 
 ```java
 NumberFormat fmt = NumberFormat.getCurrencyInstance(locale);
 String display = fmt.format(amount);
 ```
 
-Với cùng amount, output có thể khác theo:
+For the same amount, output can vary in:
 
-- dấu phân cách nghìn/thập phân;
-- vị trí ký hiệu tiền;
-- ký hiệu `$`/`€`/`¥`/`₫` hoặc mã ISO;
-- khoảng trắng thường, NBSP, narrow NBSP;
-- số chữ số phần thập phân;
-- dữ liệu CLDR và locale provider của runtime.
+- grouping and decimal separators;
+- currency symbol placement;
+- `$`/`€`/`¥`/`₫` symbols vs. ISO codes;
+- ordinary space, NBSP, or narrow NBSP;
+- fraction-digit count;
+- runtime CLDR data and locale providers.
 
-Các mẫu người đọc có thể gặp (minh họa, **không** dùng làm literal assertion cho mọi JDK):
+Sample formats a reader might see (illustrative, **not** to be used as literal assertions across all JDKs):
 
 ```text
 en-US: $1,234.50
@@ -160,30 +160,30 @@ ja-JP: ￥1,234
 vi-VN: 1.234 ₫
 ```
 
-Các ký tự khoảng trắng trong các hệ hiển thị có thể là Unicode NBSP/narrow NBSP; đừng dùng `trim()` hay một phép thay thế tùy tiện rồi giả định kết quả vẫn nguyên ngữ nghĩa.
+Whitespace characters in localized outputs may be Unicode NBSP or narrow NBSP; never call `trim()` or ad-hoc replacements assuming semantics remain intact.
 
-### 4.4. Viết test chống giòn do Unicode/CLDR
+### 4.4. Writing Tests Resilient to Unicode/CLDR Changes
 
-**Nên kiểm tra:**
+**Do check:**
 
-- `Currency.getInstance(locale).getCurrencyCode()` khớp code business hoặc expected snapshot;
-- `fmt.getCurrency()` là Currency mà formatter đang sử dụng;
-- chuỗi hiển thị không rỗng;
-- dấu/chiều phần thập phân chỉ được kiểm tra theo chính sách nếu cần;
-- khi parse lại, phải biết chính xác formatter, locale và rounding policy.
+- `Currency.getInstance(locale).getCurrencyCode()` matches the business code or expected snapshot;
+- `fmt.getCurrency()` equals the `Currency` configured on the formatter;
+- formatted text is non-blank;
+- sign and decimal places if required by policy;
+- when parsing back, match exact formatter, locale, and rounding policy.
 
-**Tránh:**
+**Avoid:**
 
 ```java
-// Ví dụ fragile, không phải assertion khuyến nghị.
+// Fragile example, not a recommended assertion.
 assert formatted.equals("1 234,50 €");
 ```
 
-Nó có thể fail vì ``Space` thường khác NBSP/narrow NBSP mà không phải lỗi định dạng của JDK.
+It can fail because an ordinary space differs from NBSP/narrow NBSP even when the JDK formatted everything properly.
 
-### 4.5. `setCurrency` không tự đổi fraction digits
+### 4.5. `setCurrency` Does Not Automatically Update Fraction Digits
 
-Trường hợp giao dịch bằng CHF nhưng người dùng chọn `en-US`:
+Suppose a transaction is in CHF while the user selects `en-US`:
 
 ```java
 NumberFormat fmt = NumberFormat.getCurrencyInstance(
@@ -191,32 +191,32 @@ NumberFormat fmt = NumberFormat.getCurrencyInstance(
 fmt.setCurrency(Currency.getInstance("CHF"));
 ```
 
-**Điểm dễ bỏ sót:** theo API `NumberFormat.setCurrency`, việc đổi currency **không tự cập nhật** min/max fraction digits của formatter. Nếu nghiệp vụ cần format theo fraction digits mới, phải cấu hình rõ scale/fraction digits theo chính sách, không mặc định chỉ `setCurrency` là đủ.
+**Easy-to-miss detail:** per `NumberFormat.setCurrency`'s API docs, changing the currency **does not automatically update** the formatter's minimum/maximum fraction digits. When formatting must match the new currency's fraction digits, configure scale/fraction digits explicitly per policy rather than assuming `setCurrency` alone suffices.
 
-Nếu payment amount bằng VND nhưng Locale là Pháp, không được lấy EUR chỉ vì `fr-FR`. Đặt Currency theo **đồng tiền của giao dịch**, giữ Locale theo **quy ước hiển thị**. Đây là hai chiều độc lập.
+If a payment amount is in VND while the user's `Locale` is France, never pick EUR just because of `fr-FR`. Set `Currency` from the **transaction's currency**, and `Locale` from **display conventions**. Those are two independent axes.
 
-### 4.6. `NumberFormat` là đối tượng mutable
+### 4.6. `NumberFormat` Is Mutable
 
-`NumberFormat`/`DecimalFormat` có các setters và có thể không thread-safe cho concurrent access. Không lưu một instance dùng chung rồi gọi `setCurrency` thay đổi liên tục giữa các requests. Tạo formatter theo request, dùng clone/pool có thread confinement hoặc thiết kế cache không sửa đồng thời.
+`NumberFormat`/`DecimalFormat` expose setters and are not thread-safe for concurrent access. Never share a single instance across requests while calling `setCurrency` on it. Create formatters per request, clone/confine per thread, or use a cache without concurrent mutation.
 
-`Currency`/`Locale` là những đối tượng dữ liệu phù hợp để dùng lại; formatter mutable cần cách quản lý riêng.
+`Currency` and `Locale` are immutable value-like data objects suitable for reuse; mutable formatters require separate lifecycle management.
 
-### 4.7. Dữ liệu tiền tệ là snapshot theo runtime
+### 4.7. Currency Data Is a Runtime Snapshot
 
-`Currency.getInstance(locale)` dùng database của Java runtime; quốc gia có thể thay đổi currency theo thời gian. Nếu bạn bắt cứng “Country X luôn dùng currency Y” trong dữ liệu kế toán đã lưu từ nhiều năm, có thể diễn giải sai lịch sử.
+`Currency.getInstance(locale)` reads the Java runtime's database; countries can change currencies over time. Hardcoding "Country X always uses currency Y" when interpreting years-old accounting records can misread historical data.
 
-Với giao dịch, **lưu currency ISO code tại thời điểm transaction**. Dùng locale lookup chỉ để lựa chọn/defaults UI, có khả năng override khi contract yêu cầu.
+For transactions, **persist the ISO currency code as of transaction time**. Use locale lookup only for UI defaults or selection, overridable whenever the contract requires.
 
-## 5. Kiểm thử ngày đầu tuần bằng `WeekFields.of(Locale)`
+## 5. Testing First Day of Week with `WeekFields.of(Locale)`
 
-### 5.1. Tuần có hai tham số chứ không chỉ một
+### 5.1. A Week Has Two Parameters, Not Just One
 
-`WeekFields` mô tả:
+`WeekFields` specifies:
 
-1. `getFirstDayOfWeek()` — ngày nào bắt đầu tuần.
-2. `getMinimalDaysInFirstWeek()` — tối thiểu có bao nhiêu ngày thuộc năm mới để tính là **tuần số 1**.
+1. `getFirstDayOfWeek()` — which day begins the week.
+2. `getMinimalDaysInFirstWeek()` — minimum number of days in the new year required for **week 1**.
 
-Ví dụ snapshot đã kiểm thử:
+Verified snapshot examples:
 
 | Locale | First day | Minimal days in first week |
 | --- | --- | ---: |
@@ -225,32 +225,32 @@ Ví dụ snapshot đã kiểm thử:
 | `ja-JP` | `SUNDAY` | 1 |
 | `vi-VN` | `MONDAY` | 1 |
 
-**Chú ý:** `vi-VN` bắt đầu tuần vào Thứ hai trong dữ liệu JDK thử nghiệm nhưng có `minimalDays=1`, **khác** `WeekFields.ISO` có Monday và `minimalDays=4`. Vì thế chỉ check ngày bắt đầu chưa đủ nếu phần mềm tính `week-of-year`.
+**Note:** `vi-VN` starts on Monday in the tested JDK data yet has `minimalDays=1`, **differing** from `WeekFields.ISO` which has Monday and `minimalDays=4`. Checking only the first day is therefore insufficient if software calculates `week-of-year`.
 
-Dữ liệu tuần đến từ locale service provider/CLDR của runtime và có thể cập nhật. Các kỳ vọng chi tiết theo vùng cần được **review** khi nâng JDK/CLDR.
+Week data comes from the runtime's locale service provider/CLDR and can be updated. Region-specific expectations should be **reviewed** when upgrading JDK/CLDR.
 
-### 5.2. `WeekFields.ISO` là quy tắc riêng
+### 5.2. `WeekFields.ISO` Is Its Own Fixed Rule
 
-`WeekFields.ISO` định nghĩa:
+`WeekFields.ISO` defines:
 
-- ngày đầu tuần: `MONDAY`;
-- tối thiểu 4 ngày trong tuần đầu của năm.
+- first day of week: `MONDAY`;
+- minimal 4 days in the first week of the year.
 
-`WeekFields.of(Locale.US)` thông thường **khác** ISO. `WeekFields.of(Locale.FRANCE)` trong snapshot bài học **trùng** quy tắc ISO, nhưng không nên lấy đó làm định nghĩa của ISO. ISO là chuẩn, Locale là nguồn dữ liệu văn hóa/vùng.
+`WeekFields.of(Locale.US)` typically **differs** from ISO. `WeekFields.of(Locale.FRANCE)` in this lesson's snapshot **happens to match** ISO rules, yet should not be treated as the definition of ISO. ISO is a fixed standard; `Locale` provides cultural/regional data.
 
-### 5.3. Ngày 1/1 có thể thuộc week-based-year trước
+### 5.3. January 1 Can Belong to the Previous Week-Based Year
 
-Ví dụ `LocalDate.of(2021, 1, 1)`:
+Example `LocalDate.of(2021, 1, 1)`:
 
-| Chính sách tuần | Week-based-year | Week number |
+| Week policy | Week-based year | Week number |
 | --- | ---: | ---: |
 | `WeekFields.of(Locale.US)` | 2021 | 1 |
 | `WeekFields.of(Locale.FRANCE)` | 2020 | 53 |
 | `WeekFields.ISO` | 2020 | 53 |
 
-Đây là ví dụ quan trọng về **ranh giới năm**: ngày dương lịch 1/1/2021 có thể thuộc **tuần 53 của week-based-year 2020**. Không lấy `date.getYear()` rồi ghép với `weekOfWeekBasedYear()` một cách mù quáng.
+This is a crucial **year-boundary** case: calendar date 2021-01-01 can fall in **week 53 of week-based-year 2020**. Never take `date.getYear()` and blindly pair it with `weekOfWeekBasedYear()`.
 
-### 5.4. Truy vấn đầy đủ các thành phần tuần
+### 5.4. Querying All Week Components
 
 ```java
 WeekFields wf = WeekFields.of(locale);
@@ -262,20 +262,20 @@ DayOfWeek first = wf.getFirstDayOfWeek();
 int minimal = wf.getMinimalDaysInFirstWeek();
 ```
 
-Đoạn trên minh họa trong một method, chưa khai báo/import đủ khi đứng riêng. Kiểm thử cần so **cặp `weekYear + week`**, không chỉ so tuần.
+This snippet illustrates usage inside a method without standalone declarations/imports. Tests should verify the **pair `(weekYear, week)`**, not just the week number alone.
 
-### 5.5. Khi muốn tìm đầu tuần của một LocalDate
+### 5.5. Finding the Start of the Week for a `LocalDate`
 
 ```java
 LocalDate startOfWeek = date.with(
         TemporalAdjusters.previousOrSame(wf.getFirstDayOfWeek()));
 ```
 
-Với một `LocalDate`, đây là cách đặt ngày về đầu tuần theo quy tắc Locale. **Không** cần đổi múi giờ trong phép tính ngày thuần, vì `LocalDate` chưa đại diện cho một thời điểm cụ thể trên timeline.
+Given a `LocalDate`, this aligns the date to the start of its week under the `Locale`'s rules. There is **no** need to apply time zones in pure calendar-date arithmetic, because `LocalDate` does not represent an instant on the timeline.
 
-**Nhưng** khi dữ liệu ban đầu là `Instant`, hãy chuyển `Instant` sang `ZoneId` cần thiết **trước khi** lấy `toLocalDate()`, nếu không ngày có thể khác khi sự kiện gần nửa đêm ở múi giờ khác.
+**However**, when starting from an `Instant`, convert the `Instant` to the required `ZoneId` **before** calling `toLocalDate()`, otherwise the date can shift near midnight across time zones.
 
-### 5.6. Unicode `fw` extension có thể override ngày đầu tuần
+### 5.6. Unicode `fw` Extension Can Override First Day of Week
 
 BCP 47 locale:
 
@@ -284,54 +284,54 @@ Locale mondayUS = Locale.forLanguageTag("en-US-u-fw-mon");
 DayOfWeek first = WeekFields.of(mondayUS).getFirstDayOfWeek();
 ```
 
-Trong JDK thử nghiệm, kết quả là `MONDAY` thay vì `SUNDAY` của `en-US` thông thường. Unicode extension này có thể thể hiện preference hoặc policy đã được biểu diễn trong locale identifier.
+In the tested JDK, the result is `MONDAY` instead of standard `en-US`'s `SUNDAY`. This Unicode extension can express a user preference or policy encoded inside the locale identifier.
 
-**Không** mặc định tước bỏ locale extensions khi yêu cầu là “dựa theo preference user” mà không đánh giá ảnh hưởng. Ngược lại, nếu ứng dụng bắt buộc ISO, đừng để một Unicode `fw` extension vô tình thay đổi quy tắc nghiệp vụ; dùng `WeekFields.ISO` explicit.
+**Do not** blindly strip locale extensions when requirements say "follow user preference" without evaluating the impact. Conversely, if the application mandates ISO, do not let a Unicode `fw` extension alter business rules; use explicit `WeekFields.ISO`.
 
-### 5.7. Pattern `Y` khác `y`
+### 5.7. Pattern `Y` Differs from `y`
 
-Trong `DateTimeFormatter` pattern:
+In `DateTimeFormatter` patterns:
 
-- `y` là **year-of-era** cho ngày dương lịch theo chronology tương ứng;
-- `Y` là **localized week-based-year**;
-- `w` là tuần trong week-based-year;
-- `W` là tuần trong tháng;
-- `E` là tên thứ; `e`/`c` có kiểu localized day-of-week.
+- `y` is **year-of-era** for the calendar date under the chronology;
+- `Y` is **localized week-based-year**;
+- `w` is week of week-based-year;
+- `W` is week of month;
+- `E` is day-of-week name; `e`/`c` are localized day-of-week forms.
 
-Vào ranh giới tháng 12/1, pattern `YYYY-MM-dd` có thể hiển thị **năm theo tuần** khác **năm dương lịch**, gây dữ liệu nhìn sai dù `LocalDate` không đổi. Nếu cần ngày lịch, ưu tiên `uuuu-MM-dd` theo ISO local date; nếu cần tuần, dùng `WeekFields.weekBasedYear()/weekOfWeekBasedYear()` hoặc pattern đã được kiểm thử theo Locale.
+Around the December/January boundary, pattern `YYYY-MM-dd` can display a **week-based year** differing from the **calendar year**, making a valid `LocalDate` appear wrong. For calendar dates, prefer `uuuu-MM-dd` (ISO local date); for weeks, use `WeekFields.weekBasedYear()`/`weekOfWeekBasedYear()` or patterns verified for the target `Locale`.
 
-## 6. Múi giờ: Locale là cách biểu diễn, `ZoneId` là quy tắc thời gian
+## 6. Time Zones: `Locale` Is Presentation, `ZoneId` Holds Time Rules
 
-### 6.1. Hai người có thể dùng cùng Locale nhưng ở hai múi giờ
+### 6.1. Two Users Can Share a `Locale` in Different Time Zones
 
-Ví dụ những người dùng cùng `Locale.US` có thể sống ở New York, Los Angeles, Honolulu. Ngược lại, một người dùng `Locale.FRANCE` có thể đang đi công tác ở Nhật.
+People using `Locale.US` may live in New York, Los Angeles, or Honolulu. Conversely, a user with `Locale.FRANCE` may be traveling in Japan.
 
-Vì vậy:
+Therefore:
 
 ```java
 Locale locale = Locale.forLanguageTag("fr-FR");
 ZoneId zone = ZoneId.of("America/New_York");
 ```
 
-là tổ hợp hợp lệ. `Locale` kiểm soát cách hiển thị, còn `ZoneId` kiểm soát **cách chuyển một thời điểm thành ngày/giờ địa phương**.
+is a completely valid combination. `Locale` governs display formatting, while `ZoneId` governs **how an instant converts into local date and time**.
 
-Không dựa vào `Locale.getCountry()` để đoán IANA zone. Những ánh xạ country-to-default-zone là **business preferences** cần hỏi hoặc xác nhận, không là phép suy toàn cục đáng tin.
+Never rely on `Locale.getCountry()` to guess an IANA zone. Country-to-default-zone tables are **business preferences** to ask about or confirm, not reliable universal deductions.
 
-### 6.2. `Instant`, `ZonedDateTime`, `LocalDateTime` khác nhau
+### 6.2. `Instant`, `ZonedDateTime`, and `LocalDateTime` Differ
 
-| Kiểu | Có biết thời điểm tuyệt đối? | Có biết zone/rules? | Dùng khi |
+| Type | Knows absolute instant? | Knows zone/rules? | Use when |
 | --- | --- | --- | --- |
-| `Instant` | **Có** | Là timeline UTC, không gắn region zone | Thời điểm sự kiện, log, giao dịch |
-| `ZonedDateTime` | **Có**, với ngày/giờ + zone/offset | **Có** | Lịch/sự kiện theo region và DST |
-| `OffsetDateTime` | **Có** | Chỉ biết fixed offset, không biết đầy đủ region rules | API payload có offset |
-| `LocalDateTime` | **Chưa** | **Không** | Giờ địa phương chưa gắn zone, cấu hình giờ làm việc |
-| `LocalDate` | **Chưa** | **Không** | Ngày lịch không phụ thuộc giờ |
+| `Instant` | **Yes** | UTC timeline, no region zone attached | Event timestamps, logs, transactions |
+| `ZonedDateTime` | **Yes**, date/time + zone/offset | **Yes** | Region-aware schedules/events with DST |
+| `OffsetDateTime` | **Yes** | Knows fixed offset only, not full region rules | API payloads carrying an offset |
+| `LocalDateTime` | **No** | **No** | Wall-clock time without a zone, business-hour configs |
+| `LocalDate` | **No** | **No** | Calendar date independent of time of day |
 
-Đừng lưu một `LocalDateTime` như một thời điểm giao dịch mà không lưu **zone/offset** hoặc quy tắc chuyển đổi, vì nó có thể rơi vào một DST gap/overlap.
+Never store a `LocalDateTime` as a transaction timestamp without its **zone/offset** or conversion contract, because it can land inside a DST gap or overlap.
 
-### 6.3. Dùng region-based IANA ZoneId
+### 6.3. Use Region-Based IANA `ZoneId`s
 
-Ví dụ:
+Examples:
 
 ```java
 ZoneId.of("America/New_York");
@@ -340,42 +340,42 @@ ZoneId.of("Asia/Tokyo");
 ZoneId.of("Asia/Ho_Chi_Minh");
 ```
 
-Đây là những zone IDs rõ ràng và được hỗ trợ trên JDK test. Chúng có **ZoneRules** lịch sử và các quy tắc chuyển giờ. Đừng dùng abbreviations mơ hồ như `CST` cho dữ liệu nghiệp vụ: có nhiều cách hiểu giữa các vùng, và một số short IDs đã bị deprecated/đổi mapping theo bản TZDB.
+These are unambiguous zone IDs supported in the test JDK. They carry historical **`ZoneRules`** and transition rules. Never use ambiguous abbreviations like `CST` in business data: they have multiple regional meanings, and several short IDs have been deprecated or remapped across TZDB versions.
 
-### 6.4. Không nhầm offset với time zone region
+### 6.4. Do Not Confuse a Fixed Offset with a Time-Zone Region
 
-`ZoneOffset.ofHours(1)` là fixed offset `+01:00`, không biết Paris dùng `+02:00` trong mùa hè.
+`ZoneOffset.ofHours(1)` is a fixed `+01:00` offset, unaware that Paris uses `+02:00` during summer.
 
-`ZoneId.of("Europe/Paris")` dùng region rules; đầu tháng 1 năm 2024 là `+01:00`, giữa tháng 7 năm 2024 là `+02:00` trong dữ liệu JDK đã thử. Nếu bạn chọn fixed `+01:00` cho tất cả thời điểm Paris, lịch mùa hè sẽ sai.
+`ZoneId.of("Europe/Paris")` uses region rules; early January 2024 is `+01:00` and mid-July 2024 is `+02:00` in the tested JDK data. Using fixed `+01:00` for all Paris timestamps would miscalculate summer schedules.
 
-### 6.5. Cùng một Instant, bốn cách hiển thị thời gian
+### 6.5. Same `Instant`, Four Time Displays
 
-Bài dùng hai thời điểm cố định:
+The lesson uses two fixed instants:
 
 ```text
 WINTER = 2024-01-15T12:00:00Z
 SUMMER = 2024-07-15T12:00:00Z
 ```
 
-Kết quả offset đã kiểm thử trên OpenJDK 24.0.2:
+Verified offsets on OpenJDK 24.0.2:
 
-| ZoneId | January offset | July offset |
+| `ZoneId` | January offset | July offset |
 | --- | --- | --- |
 | `America/New_York` | `-05:00` | `-04:00` |
 | `Europe/Paris` | `+01:00` | `+02:00` |
 | `Asia/Tokyo` | `+09:00` | `+09:00` |
 | `Asia/Ho_Chi_Minh` | `+07:00` | `+07:00` |
 
-**Đây là dữ liệu vùng và thời điểm, không được suy ra từ Locale.** Các offset lịch sử và tương lai phụ thuộc TZDB; chính phủ có thể sửa quy tắc, và runtime được cập nhật. Với CI muốn tái lập tuyệt đối, **pin JDK/tzdb build** và đánh giá snapshot khi nâng.
+**These come from region and instant data, never inferred from `Locale`.** Historical and future offsets depend on TZDB; governments can change rules, and runtimes receive updates. For strict CI reproducibility, **pin the JDK/tzdb build** and review snapshot diffs on upgrades.
 
-### 6.6. DST gap và overlap
+### 6.6. DST Gaps and Overlaps
 
-Trong `America/New_York`:
+In `America/New_York`:
 
-- **2024-03-10 02:30** là local time thuộc **gap** khi đồng hồ nhảy qua (không có offset hợp lệ).
-- **2024-11-03 01:30** là local time **overlap** khi đồng hồ lùi (có hai offset hợp lệ).
+- **2024-03-10 02:30** is a local time inside a **gap** when clocks spring forward (zero valid offsets).
+- **2024-11-03 01:30** is a local time inside an **overlap** when clocks fall back (two valid offsets).
 
-Dùng:
+Using:
 
 ```java
 ZoneId ny = ZoneId.of("America/New_York");
@@ -387,13 +387,13 @@ int overlapOffsets = ny.getRules()
         .getValidOffsets(LocalDateTime.of(2024, 11, 3, 1, 30)).size();
 ```
 
-Snapshot trong JDK test là `gapOffsets=0` và `overlapOffsets=2`. **Đừng** mặc định mọi LocalDateTime luôn tương ứng đúng một Instant.
+The tested JDK snapshot yields `gapOffsets=0` and `overlapOffsets=2`. **Never** assume every `LocalDateTime` maps to a unique `Instant`.
 
-Khi ứng dụng nhận giờ địa phương từ người dùng, cần thiết kế policy cho gap/overlap: báo lỗi, hỏi chọn offset hoặc xử lý theo quy tắc đã thống nhất. Không tự quy đổi bằng phép cộng giờ thủ công.
+When accepting wall-clock times from users, define policies for gaps and overlaps: reject, prompt for offset selection, or apply agreed resolution rules. Never adjust manually by adding/subtracting hours.
 
-## 7. DateTimeFormatter: hiển thị theo Locale và ZoneId explicit
+## 7. `DateTimeFormatter`: Formatting with `Locale` and Explicit `ZoneId`
 
-### 7.1. Cách an toàn, rõ nghĩa
+### 7.1. Safe, Unambiguous Approach
 
 ```java
 DateTimeFormatter formatter =
@@ -404,31 +404,31 @@ DateTimeFormatter formatter =
 String label = formatter.format(instant);
 ```
 
-- `ofLocalizedDateTime(FormatStyle.FULL)` chọn style bản địa hóa.
-- `withLocale(locale)` chọn ngôn ngữ và mẫu trình bày.
-- `withZone(zone)` chọn zone dùng để chuyển từ `Instant` sang local date/time.
-- `format(instant)` sử dụng cả hai dữ liệu.
+- `ofLocalizedDateTime(FormatStyle.FULL)` picks a localized style.
+- `withLocale(locale)` picks language and presentation pattern.
+- `withZone(zone)` picks the zone used to convert `Instant` into local date/time.
+- `format(instant)` uses both settings.
 
-**Không hard-code `label`** trong test cross-JDK: CLDR có thể đổi tên ngày, vị trí dấu phẩy, ký tự Unicode, tên múi giờ hay cụm từ “Giờ mùa hè”.
+**Do not hardcode `label`** in cross-JDK tests: CLDR updates can change weekday names, comma placement, Unicode spaces, time-zone names, or phrases like "Summer Time."
 
-Thay vào đó, kiểm tra `formatter.getLocale()`/`formatter.getZone()`, label không rỗng và logic Instant-to-zone đúng.
+Instead, verify `formatter.getLocale()` / `formatter.getZone()`, ensure `label` is non-blank, and verify the `Instant`-to-zone logic.
 
-### 7.2. `withLocale` không tự chuyển sang zone của quốc gia
+### 7.2. `withLocale` Does Not Switch to the Country's Time Zone
 
-`withLocale(Locale.FRANCE)` chủ yếu thay cách bản địa hóa text/pattern. Một formatter đã có `withZone(ZoneId.of("Europe/Paris"))` vẫn giữ zone Paris nếu thay Locale thành `en-US`.
+`withLocale(Locale.FRANCE)` changes text/pattern localization only. A formatter already configured with `withZone(ZoneId.of("Europe/Paris"))` keeps the Paris zone even if its locale changes to `en-US`.
 
-Trong demo ta kiểm tra cùng **zone Paris** được giữ khi tạo formatter English và French. Đây là minh chứng hai lựa chọn **độc lập**.
+In the demo, we verify the exact same **Paris zone** is preserved when creating English and French formatters. This proves the two choices are **independent**.
 
-### 7.3. Ngoại lệ quan trọng từ Java 10: `localizedBy(Locale)`
+### 7.3. Important Java 10 Addition: `localizedBy(Locale)`
 
-`DateTimeFormatter.localizedBy(Locale)` được bổ sung **từ Java 10**. Không giống `withLocale` chỉ đặt locale override, `localizedBy` còn có thể lấy **calendar**, **numbering system**, **region override** và **timezone** từ Unicode extensions:
+`DateTimeFormatter.localizedBy(Locale)` was added **in Java 10**. Unlike `withLocale`, which sets only the locale override, `localizedBy` can also extract **calendar**, **numbering system**, **region override**, and **time zone** from Unicode extensions:
 
-- `u-ca-...` cho chronology/calendar;
-- `u-nu-...` cho numbering system;
-- `u-rg-...` cho region override;
-- `u-tz-...` cho múi giờ.
+- `u-ca-...` for chronology/calendar;
+- `u-nu-...` for numbering system;
+- `u-rg-...` for region override;
+- `u-tz-...` for time zone.
 
-Ví dụ đã kiểm chứng trên JDK 24:
+Verified example on JDK 24:
 
 ```java
 Locale special = Locale.forLanguageTag("en-US-u-tz-usnyc");
@@ -442,62 +442,62 @@ DateTimeFormatter b = DateTimeFormatter
         .localizedBy(special);
 ```
 
-- `a.getZone()` vẫn `null` nếu formatter gốc chưa có zone override.
-- `b.getZone()` là `America/New_York` trong dữ liệu locale/tz mappings JDK test.
+- `a.getZone()` remains `null` if the base formatter had no zone override.
+- `b.getZone()` becomes `America/New_York` per the tested JDK's locale/tz mapping data.
 
-**Cần biết chi tiết này để không tuyên bố quá mức rằng “Locale không bao giờ ảnh hưởng múi giờ”.** Đúng hơn: **Locale thường chỉ chọn quy ước hiển thị; để nghiệp vụ chắc chắn, hãy truyền ZoneId explicit**. API `localizedBy` có cơ chế riêng để áp Unicode tz extension theo hợp đồng JDK 10+.
+**Know this detail so you do not overstate "`Locale` can never affect time zones."** More accurately: **Locale normally controls only presentation conventions; for reliable business behavior, pass `ZoneId` explicitly**. The `localizedBy` API has a dedicated mechanism to apply Unicode `tz` extensions per the JDK 10+ contract.
 
-### 7.4. Thứ tự gọi `localizedBy` và `withZone` có ý nghĩa
+### 7.4. Order of `localizedBy` and `withZone` Matters
 
-Theo tài liệu API, `localizedBy` có thể override zone đã đặt nếu Locale chứa Unicode `tz`. Do đó thứ tự:
+Per the API docs, `localizedBy` can override a previously configured zone if the `Locale` carries a Unicode `tz` extension. Thus:
 
 ```java
 base.withZone(zone).localizedBy(localeWithTzExtension)
 ```
 
-có thể không tương đương:
+may not behave the same as:
 
 ```java
 base.localizedBy(localeWithTzExtension).withZone(zone)
 ```
 
-Nếu hệ thống nghiệp vụ yêu cầu một zone explicit ưu tiên mọi user locale extensions, đặt `withZone(zone)` ở cuối hoặc chọn `withLocale(locale)` khi chỉ cần localized text, và thêm test cho thứ tự để tránh regression.
+If business logic requires an explicit zone to override any user locale extensions, place `withZone(zone)` last (or use `withLocale(locale)` when only localized text is wanted), and write a test locking in that order against regressions.
 
-### 7.5. FormatStyle.FULL cần zone khi định dạng thời điểm
+### 7.5. `FormatStyle.FULL` Requires a Zone When Formatting Instants
 
-Theo API, formatters localized **LONG/FULL** thường cần thông tin múi giờ khi biểu diễn thời gian. Khi input là `Instant`, truyền zone bằng `withZone`; hoặc dùng `ZonedDateTime` chứa zone.
+Per the API, `LONG`/`FULL` localized formatters typically require time-zone information when formatting instants. With an `Instant` input, supply a zone via `withZone`, or format a `ZonedDateTime` that already carries a zone.
 
-**Không** tưởng rằng `Locale.forLanguageTag("fr-FR")` là đủ để định dạng `Instant` thành ngày giờ Paris. Thiếu zone có thể gây `DateTimeException` hoặc thiếu ngữ cảnh time-zone.
+**Do not** assume `Locale.forLanguageTag("fr-FR")` alone suffices to format an `Instant` in Paris time. Missing a zone causes `DateTimeException` or lacks time-zone context.
 
-## 8. Bộ dữ liệu kiểm thử: bốn vùng, hai thời điểm, một ranh giới năm
+## 8. Test Dataset: Four Regions, Two Instants, One Year Boundary
 
-Bộ lab sử dụng:
+The lab uses:
 
-| Case | Locale tag | Currency kỳ vọng | Week first/min | ZoneId explicit |
+| Case | Locale tag | Expected currency | Week first/min | Explicit `ZoneId` |
 | --- | --- | --- | --- | --- |
 | US | `en-US` | `USD` | `SUNDAY` / 1 | `America/New_York` |
 | France | `fr-FR` | `EUR` | `MONDAY` / 4 | `Europe/Paris` |
 | Japan | `ja-JP` | `JPY` | `SUNDAY` / 1 | `Asia/Tokyo` |
 | Vietnam | `vi-VN` | `VND` | `MONDAY` / 1 | `Asia/Ho_Chi_Minh` |
 
-**Dữ liệu kỳ vọng là snapshot thực nghiệm trên OpenJDK 24.0.2.** Vì locale/currency/tzdb data có thể thay đổi, đây là **regression matrix**: nếu một JDK cập nhật làm khác kỳ vọng, cần xác định đó là thay đổi dữ liệu hợp lệ hay bug của ứng dụng trước khi sửa test.
+**Expected values are an empirical snapshot on OpenJDK 24.0.2.** Because locale, currency, and tzdb data can change, treat this as a **regression matrix**: if a JDK upgrade causes a mismatch, determine whether it is a legitimate data update or an application bug before changing tests.
 
-Một quy tắc tốt: tách **bất biến API** (ví dụ SHA? Không liên quan; ở đây là `Instant` không phụ thuộc zone, một tuần có 7 ngày, Currency có ISO code) khỏi **snapshot địa phương hóa** (USD/EUR/JPY/VND, first-day, translated labels, tz offsets của thời điểm test).
+A good practice: separate **API invariants** (`Instant` is zone-independent, a week has 7 days, `Currency` has an ISO code) from **localization snapshots** (USD/EUR/JPY/VND, first day, translated labels, tz offsets at the test instants).
 
-## 9. Chương trình Java 17+ độc lập, có assertions thật
+## 9. Standalone Java 17+ Program with Real Assertions
 
-Chương trình sau là một **test harness chạy được** với JDK chuẩn, không cần JUnit hoặc thư viện ngoài:
+The following program is a **runnable test harness** using only the standard JDK—no JUnit or external dependencies needed:
 
-- dùng Locale, Currency và NumberFormat;
-- kiểm tra first day/minimal days qua WeekFields;
-- đo offsets của hai Instants cố định;
-- xác nhận tuần 1/1/2021 ở US/France/ISO;
-- kiểm tra DST gap/overlap của New York;
-- kiểm tra Unicode `fw` và `tz` extensions;
-- phân biệt `withLocale`/`localizedBy`;
-- tự fail bằng `AssertionError` nếu expectations khác, thay vì chỉ in `false` rồi exit code 0.
+- exercises `Locale`, `Currency`, and `NumberFormat`;
+- verifies first day / minimal days via `WeekFields`;
+- checks offsets of two fixed `Instant`s;
+- verifies week 1 / 2021-01-01 across US, France, and ISO;
+- checks New York DST gap and overlap;
+- checks Unicode `fw` and `tz` extensions;
+- distinguishes `withLocale` vs. `localizedBy`;
+- fails with `AssertionError` if expectations break, instead of printing `false` and exiting 0.
 
-**Lưu file `LocaleCurrencyWeekZone428.java`:**
+**Save as `LocaleCurrencyWeekZone428.java`:**
 
 ```java
 import java.math.BigDecimal;
@@ -679,21 +679,21 @@ public final class LocaleCurrencyWeekZone428 {
 }
 ```
 
-### 9.1. Biên dịch
+### 9.1. Compile
 
 ```bash
 javac --release 17 -encoding UTF-8 LocaleCurrencyWeekZone428.java
 ```
 
-`--release 17` yêu cầu API/source/bytecode tương thích Java 17. Program dùng `record` (đã được chuẩn hóa từ JDK 16), các `java.time` APIs và `NumberFormat`; không dùng API Java 19+ để giữ tương thích với Java 17.
+`--release 17` targets Java 17 APIs, source, and bytecode. The program uses `record` (standardized in JDK 16), `java.time` APIs, and `NumberFormat`, avoiding Java 19+ APIs to retain Java 17 compatibility.
 
-### 9.2. Chạy
+### 9.2. Run
 
 ```bash
 java LocaleCurrencyWeekZone428
 ```
 
-**Stdout chính xác đã kiểm chứng trên OpenJDK 24.0.2 (CLDR/TZDB của bản JDK thử nghiệm):**
+**Exact verified stdout on OpenJDK 24.0.2 (CLDR/TZDB of the tested JDK build):**
 
 ```text
 locale=en-US currency=USD digits=2 first=SUNDAY min=1 zone=America/New_York winter=-05:00 summer=-04:00 moneyTextPresent=true
@@ -713,11 +713,11 @@ sameInstantAcrossZones=true
 allChecksPassed=true
 ```
 
-**Quan trọng:** đây là stdout đã được kiểm chứng cho **JDK build test**, không phải lời hứa các bảng CLDR/TZDB luôn giữ nguyên sau mọi lần update JDK. Các dòng snapshot về first day/currency/offset sẽ ném `AssertionError` khi môi trường thay đổi — cần xem đó là thay đổi dữ liệu hợp lệ hay regression của ứng dụng.
+**Important:** this is verified stdout for **the tested JDK build**, not a guarantee that CLDR/TZDB tables remain frozen across every future JDK update. Snapshot assertions on first day, currency, or offsets will throw `AssertionError` if environment data changes—evaluate whether that reflects a valid data update or an application regression.
 
-### 9.3. Chương trình thật sự fail nếu kỳ vọng sai
+### 9.3. The Program Genuinely Fails When Expectations Break
 
-Hàm `check`:
+The `check` helper:
 
 ```java
 private static void check(boolean condition, String message) {
@@ -727,58 +727,58 @@ private static void check(boolean condition, String message) {
 }
 ```
 
-đảm bảo rằng một bất đồng sẽ làm Java process thoát **nonzero** thay vì chỉ in `false`. Dùng kiểu assertion này làm smoke/CI gate khi không có JUnit. Khi áp dụng JUnit 5 hay framework khác, chuyển các checks thành test cases có tên và report rõ.
+ensures any mismatch terminates the Java process with a **non-zero exit code** rather than just printing `false`. Use this style of assertion as a smoke/CI gate when JUnit is absent. When using JUnit 5 or another framework, convert checks into named test cases with clear failure reports.
 
-### 9.4. Vì sao không in chuỗi tiền/giờ đã localized?
+### 9.4. Why Not Print Localized Money/Time Strings?
 
-Trong chương trình, `money.format(...)` và `dateTime.format(WINTER)` **đã thực sự được gọi** và được kiểm tra không rỗng. Bài không in các chuỗi Unicode locale-sensitive vào stdout expected vì:
+In the program, `money.format(...)` and `dateTime.format(WINTER)` **are genuinely invoked** and checked to be non-blank. We omit locale-sensitive Unicode strings from expected stdout because:
 
-- `fr-FR` có thể dùng narrow no-break space thay regular space;
-- dấu tiền, pattern và tên time zone có thể được cập nhật;
-- CLDR provider/Unicode version khác nhau;
-- locale-specific punctuation và translated names có thể thay;
-- một test bằng so chuỗi literal có thể fail dù localization vẫn hợp lệ.
+- `fr-FR` may use narrow no-break space instead of regular space;
+- currency symbols, patterns, and time-zone names can be updated;
+- CLDR providers and Unicode versions differ;
+- locale-specific punctuation and translated names can shift;
+- literal string comparisons can fail even when localization is completely valid.
 
-Trong môi trường UI test, dùng screenshot/accessibility review hoặc một test định dạng được xác lập theo **chính phiên bản provider đã pin**, và vẫn có thể cần cập nhật golden snapshot khi nâng JDK.
+In UI tests, use screenshot/accessibility reviews or format tests established against a **pinned provider version**, updating golden snapshots deliberately on JDK upgrades.
 
-## 10. Phân biệt test theo API contract và test theo dữ liệu vùng
+## 10. Distinguishing API Contract Tests from Regional Data Tests
 
-### 10.1. API contract ổn định hơn translated strings
+### 10.1. API Contracts Are More Stable Than Translated Strings
 
-Bảng thiết kế assertion:
+Assertion design table:
 
-| Điều cần đảm bảo | Test nên viết | Có thể đổi khi dữ liệu cập nhật? |
+| Requirement to verify | Test to write | Can change on data updates? |
 | --- | --- | --- |
-| Locale có region | `!locale.getCountry().isEmpty()` | Không nếu input tag cố định |
-| Currency code của giao dịch | So ISO code đã lưu | Data country-to-currency có thể thay |
-| NumberFormat sử dụng đúng Currency | `fmt.getCurrency().equals(currency)` | Có nếu provider/config bị thay |
-| Ngày đầu tuần theo vùng | `WeekFields.of(locale).getFirstDayOfWeek()` | Có theo CLDR/config |
-| Minimal days | `getMinimalDaysInFirstWeek()` | Có theo locale data |
-| Một Instant không đổi theo zone | So `zdt.toInstant()` | Bất biến ngữ nghĩa |
-| Offset cho 2024 ở vùng cụ thể | So `ZoneRules` tại Instant cố định | Có khi cập nhật TZDB |
-| Week-based-year tại ranh giới | `weekBasedYear` + `weekOfWeekBasedYear` | Có nếu quy tắc tuần đổi |
-| Chuỗi localized money/time | Tránh literal snapshot trên đa phiên bản | Rất dễ thay |
-| `withLocale` giữ override zone | So `getZone()` | API contract |
-| `localizedBy` áp Unicode tz extension | So `getZone()` với mapping đã pin | Contract + locale data |
+| `Locale` has a region | `!locale.getCountry().isEmpty()` | No if input tag is fixed |
+| Transaction currency code | Compare stored ISO code | Country-to-currency mappings can change |
+| `NumberFormat` uses right `Currency` | `fmt.getCurrency().equals(currency)` | Yes if provider/config changes |
+| Regional first day of week | `WeekFields.of(locale).getFirstDayOfWeek()` | Yes per CLDR/config |
+| Minimal days | `getMinimalDaysInFirstWeek()` | Yes per locale data |
+| An `Instant` is zone-independent | Compare `zdt.toInstant()` | Semantic invariant |
+| 2024 offset in a region | Check `ZoneRules` at fixed `Instant` | Yes on TZDB updates |
+| Week-based-year at boundary | `weekBasedYear` + `weekOfWeekBasedYear` | Yes if week rules change |
+| Localized money/time strings | Avoid literal snapshots across versions | Very likely to change |
+| `withLocale` preserves zone override | Check `getZone()` | API contract |
+| `localizedBy` applies Unicode `tz` extension | Check `getZone()` with pinned mapping | Contract + locale data |
 
-Đừng yêu cầu một test cùng lúc “không phụ thuộc JDK” và “so chính xác mọi biểu tượng Unicode/offset cập nhật theo JDK”: hai mục tiêu xung đột. Tách **unit tests về logic cố định** và **compatibility tests về dữ liệu bản địa hóa**.
+Do not demand that a single test be both "JDK-independent" and "match every JDK-updated Unicode symbol/offset verbatim": those two goals conflict. Separate **unit tests for fixed logic** from **compatibility tests for localized data**.
 
-### 10.2. Pin runtime và đo thay đổi có chủ đích
+### 10.2. Pin Runtime and Track Deliberate Changes
 
-Để CI tái lập, ghi:
+For reproducible CI, record:
 
-- `java --version` và vendor/build;
-- phiên bản CLDR/locale data nếu cung cấp;
-- TZDB version và thời điểm cập nhật rules;
-- OS/container locale, JVM startup properties;
-- default zone nếu tests còn sử dụng;
-- business expectations cho currency/week policy.
+- `java --version` and vendor/build;
+- CLDR/locale data version if provided;
+- TZDB version and rule update date;
+- OS/container locale and JVM startup properties;
+- default zone if any tests still depend on it;
+- business expectations for currency and week policies.
 
-Tuy nhiên, **không khuyến nghị giữ mãi JDK/TZDB cũ** để làm tests xanh, vì dữ liệu múi giờ và tiền tệ cần được cập nhật. Khi upgrade, review sự thay đổi so với chính sách nghiệp vụ.
+However, **staying permanently on an outdated JDK/TZDB** just to keep tests green is not recommended, since time-zone and currency data need updates. On upgrades, review diffs against business policy.
 
-### 10.3. Kiểm tra TZDB hiện hành
+### 10.3. Inspecting Current TZDB Versions
 
-`java.time.zone.ZoneRulesProvider.getVersions(zoneId)` có thể cho biết những phiên bản rules mà provider expose cho một region. Có thể dùng trong diagnostics:
+`java.time.zone.ZoneRulesProvider.getVersions(zoneId)` reports the rule versions exposed by the provider for a region. Useful in diagnostics:
 
 ```java
 var versions = java.time.zone.ZoneRulesProvider
@@ -786,17 +786,17 @@ var versions = java.time.zone.ZoneRulesProvider
         .keySet();
 ```
 
-**Đây là đoạn minh họa**, không phải một assertion JDK luôn có đúng một version hoặc một TZDB label cụ thể. Một provider khác có thể không giống OpenJDK stock; hãy ghi metadata của **runtime đang chạy** và so behavior thực.
+**This is an illustrative snippet**, not an assertion that a JDK always exposes a single specific version or TZDB label. Different providers may differ from stock OpenJDK; log the metadata of the **running runtime** and compare actual behavior.
 
-### 10.4. Không lưu displayed money strings làm nguồn sự thật
+### 10.4. Never Store Formatted Money Strings as Source of Truth
 
-Một số hệ thống đã lưu `"1.234 €"` hoặc `"$1,234.50"` vào database. Điều đó làm parsing và migration khó khăn khi Locale, tỷ giá hoặc đơn vị thay đổi.
+Some systems have stored `"1.234 €"` or `"$1,234.50"` in databases. That makes parsing and migrations painful whenever `Locale`, exchange rates, or units change.
 
-**Nên lưu:** amount ở dạng decimal với scale/contract rõ, currency ISO code, time as Instant (hoặc representation thích hợp), và event-zone khi cần giữ quan hệ với địa phương. **Chỉ định dạng tại presentation layer** theo Locale được chọn.
+**Store instead:** numeric amount in decimal with explicit scale/contract, ISO currency code, timestamp as `Instant` (or equivalent), and event zone when local context must be preserved. **Format only at the presentation layer** using the chosen `Locale`.
 
-## 11. Các tình huống nghiệp vụ và cách test
+## 11. Business Scenarios and How to Test Them
 
-### Trường hợp A — 100 USD cho một người dùng tiếng Pháp
+### Case A — 100 USD for a French-Speaking User
 
 Input:
 
@@ -807,229 +807,229 @@ userLocale = fr-FR
 eventZone = America/New_York
 ```
 
-Đúng là định dạng số/tiền theo tiếng Pháp **nhưng vẫn giữ currency = USD**. Đừng gọi `Currency.getInstance(fr_FR)` rồi đổi giao dịch sang EUR; điều đó là **thay đổi đơn vị tiền**, không phải formatting.
+The right behavior is formatting numbers/currency according to French conventions **while keeping currency = USD**. Do not call `Currency.getInstance(fr_FR)` and switch the transaction to EUR—that **changes the monetary unit**, not just formatting.
 
-Test nên có: `Currency.getInstance("USD")` và formatter với `fr-FR` được đặt currency đúng; fraction digits/rounding được cấu hình theo quy tắc nghiệp vụ.
+Tests should verify: `Currency.getInstance("USD")`, formatter with `fr-FR` configured with the right currency, and fraction digits/rounding configured per business rules.
 
-### Trường hợp B — Lịch làm việc luôn bắt đầu Thứ hai
+### Case B — Work Schedules Always Start on Monday
 
-Một phần mềm quản lý lịch công ty có policy `Monday + minimalDays=4` trên toàn thế giới. Khi người dùng ở US, `WeekFields.of(Locale.US)` bắt đầu Chủ nhật; nhưng nghiệp vụ vẫn phải theo policy.
+A company scheduling app enforces `Monday + minimalDays=4` globally. When a user is in the US, `WeekFields.of(Locale.US)` starts on Sunday, yet business rules still require Monday/4.
 
-Dùng:
+Use:
 
 ```java
 WeekFields businessWeek = WeekFields.ISO;
 ```
 
-Không dùng `WeekFields.of(userLocale)` chỉ vì UI có Locale US. Ngược lại, nếu xây lịch cá nhân theo chuẩn vùng của người dùng, chọn `WeekFields.of(locale)` có thể đúng.
+Do not call `WeekFields.of(userLocale)` merely because the UI has a US locale. Conversely, when building a personal calendar matching regional standards, `WeekFields.of(locale)` may be right.
 
-### Trường hợp C — Báo cáo “tuần 1 năm 2021”
+### Case C — "Week 1 of 2021" Report
 
-Không đủ khi chỉ có `year=2021` và `week=1`; cần biết:
+Having only `year=2021` and `week=1` is insufficient; you must specify:
 
-- sử dụng ISO week hay localized week;
-- first day/minimal days;
-- event date được tính theo zone nào;
-- thời gian cắt báo cáo theo local date hay UTC date.
+- ISO week or localized week?
+- first day / minimal days?
+- in which zone is the event date computed?
+- is the report cutoff by local date or UTC date?
 
-Trong code, lấy **cặp week-based-year + week** từ cùng `WeekFields` để tránh data mismatch.
+In code, obtain the **pair `(weekBasedYear, week)`** from the exact same `WeekFields` to prevent mismatches.
 
-### Trường hợp D — Một sự kiện gần nửa đêm
+### Case D — An Event Near Midnight
 
-Một `Instant` có thể tương ứng **ngày hôm trước** ở New York và **ngày hôm sau** ở Tokyo. Nếu bạn lấy `LocalDate` theo UTC trước rồi định dạng ở Locale khác, kết quả “ngày giao dịch” có thể sai.
+One `Instant` can be **yesterday** in New York and **tomorrow** in Tokyo. If you extract `LocalDate` in UTC first and then format under a different locale, the "transaction date" can be off by a day.
 
-Đúng là chuyển `Instant.atZone(eventZone)` rồi lấy `toLocalDate()`, sau đó mới dùng WeekFields/business calendar.
+Convert via `Instant.atZone(eventZone).toLocalDate()` first, and only then apply `WeekFields` or business calendars.
 
-### Trường hợp E — Đặt lịch ở DST gap
+### Case E — Scheduling in a DST Gap
 
-Người dùng chọn `2024-03-10 02:30` tại New York. Thời gian đó không tồn tại ở địa phương. Một test nên phát hiện `getValidOffsets(localDateTime).isEmpty()` và áp dụng chính sách yêu cầu (báo lỗi, hỏi chọn giờ khác...).
+A user selects `2024-03-10 02:30` in New York. That wall-clock time does not exist locally. Tests should detect `getValidOffsets(localDateTime).isEmpty()` and apply the required policy (reject, prompt for another time, etc.).
 
-**Không** chỉ gọi `LocalDateTime.atZone(...)` rồi giả định người dùng biết nó có thể được điều chỉnh do gap. Cần quy định rõ UX.
+**Never** call `LocalDateTime.atZone(...)` blindly assuming the user realizes it shifted across the gap. Define UX explicitly.
 
-### Trường hợp F — Đặt lịch tại DST overlap
+### Case F — Scheduling in a DST Overlap
 
-Người dùng chọn `2024-11-03 01:30` New York; có thể tương ứng hai Instants khác nhau. Hãy cho phép họ xác nhận lần xảy ra trước/sau hoặc chọn `ZoneOffset` theo policy; test không được giả định chỉ có một.
+A user selects `2024-11-03 01:30` in New York; it maps to two distinct `Instant`s. Allow confirming earlier vs. later occurrence or picking `ZoneOffset` per policy; tests must not assume only one instant exists.
 
-### Trường hợp G — Test pass trên máy dev, fail trên CI
+### Case G — Tests Pass on Dev Machine, Fail on CI
 
-Nếu code dùng `Locale.getDefault()` và `ZoneId.systemDefault()`, developer ở Việt Nam và runner UTC có thể tính ngày/tuần/tiền khác.
+If code relies on `Locale.getDefault()` and `ZoneId.systemDefault()`, a developer in Vietnam and a UTC CI runner can compute different dates, weeks, or currencies.
 
-**Khắc phục:** truyền explicit `Locale`, `ZoneId`, `Instant`, pin test fixtures. Không thay VM default globale cho các tests chạy parallel.
+**Fix:** pass explicit `Locale`, `ZoneId`, and `Instant`, pinning test fixtures. Never mutate global VM defaults in parallel test runs.
 
-### Trường hợp H — Nâng JDK làm đổi khoảng trắng tiền tệ
+### Case H — JDK Upgrade Changes Currency Whitespace
 
-Một bản JDK/CLDR mới có thể thay space thành NBSP hoặc narrow NBSP trong `fr-FR`. Nếu phép format vẫn phù hợp với chuẩn dữ liệu hiện hành, lỗi so literal có thể là **test quá cứng**.
+A newer JDK/CLDR release may change a space to NBSP or narrow NBSP in `fr-FR`. If formatting still follows current standards, a literal-string test failure may be an **overly rigid test**.
 
-Cách xử lý: xem Unicode code points, so business invariant, kiểm tra presentation thực và cập nhật golden snapshot có review; không tự strip toàn bộ Unicode trong code production.
+Handle it by inspecting Unicode code points, asserting business invariants, checking actual presentation, and updating golden snapshots with review—do not strip all Unicode spaces in production code.
 
-## 12. Những lỗi phổ biến
+## 12. Common Pitfalls
 
-**Lỗi 1 — “Locale cho biết múi giờ người dùng.”**  
-Sai trong trường hợp chung. Chọn `ZoneId` explicit; một nước có nhiều vùng và user có thể đang du lịch.
+**Pitfall 1 — "Locale tells you the user's time zone."**  
+False in general. Supply `ZoneId` explicitly; a country can span multiple zones and users travel.
 
-**Lỗi 2 — “Locale xác định đồng tiền của mọi giao dịch.”**  
-Sai. Nó có thể gợi ý currency theo region, nhưng giao dịch phải mang currency code thật.
+**Pitfall 2 — "Locale determines the currency of every transaction."**  
+False. It can suggest a regional currency, yet transactions must carry their actual currency code.
 
-**Lỗi 3 — “Ngôn ngữ `en` là đủ để `Currency.getInstance` suy USD.”**  
-Sai. Thiếu region, API không có cơ sở xác định country currency.
+**Pitfall 3 — "Language `en` suffices for `Currency.getInstance` to infer USD."**  
+False. Without a region, the API cannot determine a country currency.
 
-**Lỗi 4 — “Số tiền nên lưu dưới dạng chuỗi đã formatted.”**  
-Sai. Lưu decimal amount + currency code; định dạng ở UI.
+**Pitfall 4 — "Monetary amounts should be stored as formatted strings."**  
+False. Store decimal amount + currency code; format in the UI.
 
-**Lỗi 5 — “`new BigDecimal(0.1)` chính xác bằng 0,1.”**  
-Không. Dùng string input hoặc `BigDecimal.valueOf` phù hợp.
+**Pitfall 5 — "`new BigDecimal(0.1)` equals exact `0.1`."**  
+False. Use string literals or `BigDecimal.valueOf` appropriately.
 
-**Lỗi 6 — “`setCurrency` tự sửa mọi fraction digits.”**  
-Không. `NumberFormat.setCurrency` không cập nhật min/max fraction digits theo hợp đồng.
+**Pitfall 6 — "`setCurrency` updates all fraction digits automatically."**  
+False. `NumberFormat.setCurrency` does not update min/max fraction digits per contract.
 
-**Lỗi 7 — “Tất cả quốc gia đều bắt đầu tuần vào Thứ hai.”**  
-Sai. `en-US`/`ja-JP` trong snapshot bắt đầu Chủ nhật.
+**Pitfall 7 — "Every country starts the week on Monday."**  
+False. `en-US` and `ja-JP` in the snapshot start on Sunday.
 
-**Lỗi 8 — “First day giống nhau nghĩa week-number giống nhau.”**  
-Sai. Minimal days in first week cũng quan trọng: `vi-VN` và ISO có thể đều Monday nhưng khác số ngày tối thiểu.
+**Pitfall 8 — "Same first day means same week numbers."**  
+False. Minimal days in the first week matter too: `vi-VN` and ISO both use Monday yet differ in minimal days.
 
-**Lỗi 9 — “1/1/2021 luôn nằm trong tuần 1 năm 2021.”**  
-Sai theo FR/ISO, nó là tuần 53 của week-based-year 2020.
+**Pitfall 9 — "2021-01-01 is always in week 1 of 2021."**  
+False under FR/ISO, where it is week 53 of week-based-year 2020.
 
-**Lỗi 10 — “`YYYY-MM-dd` luôn là calendar date.”**  
-Sai. `Y` là week-based-year, dễ lệch calendar year vào ranh giới năm.
+**Pitfall 10 — "`YYYY-MM-dd` is always a calendar date."**  
+False. `Y` is week-based-year and diverges from calendar year at year boundaries.
 
-**Lỗi 11 — “`ZoneOffset.ofHours(1)` tương đương Europe/Paris quanh năm.”**  
-Sai. Paris có DST, summer offset có thể `+02:00`.
+**Pitfall 11 — "`ZoneOffset.ofHours(1)` equals `Europe/Paris` year-round."**  
+False. Paris observes DST, reaching `+02:00` in summer.
 
-**Lỗi 12 — “`LocalDateTime` tự xác định một Instant.”**  
-Sai. Có trường hợp 0/2 offsets hợp lệ trong DST gap/overlap.
+**Pitfall 12 — "`LocalDateTime` uniquely identifies an `Instant`."**  
+False. DST gaps have 0 valid offsets and overlaps have 2.
 
-**Lỗi 13 — “Đổi Locale bằng `withLocale` tự chuyển thời gian sang zone của Locale.”**  
-Sai. `withLocale` chỉ chọn locale override; dùng `withZone` cho time zone explicit.
+**Pitfall 13 — "Changing `Locale` with `withLocale` shifts time to that Locale's zone."**  
+False. `withLocale` sets only the locale override; use `withZone` for explicit time zones.
 
-**Lỗi 14 — “Locale không bao giờ tác động đến time zone.”**  
-Khẳng định quá rộng. `localizedBy(Locale)` từ Java 10 có thể dùng Unicode `tz` extension; cần biết API cụ thể.
+**Pitfall 14 — "Locale can never affect time zones."**  
+Overstatement. `localizedBy(Locale)` since Java 10 can apply Unicode `tz` extensions; know the exact API.
 
-**Lỗi 15 — “Dùng `localizedBy` và `withZone` thứ tự nào cũng như nhau.”**  
-Không chắc. Unicode `tz` extension có thể override zone theo thứ tự gọi.
+**Pitfall 15 — "Order of `localizedBy` and `withZone` does not matter."**  
+False. A Unicode `tz` extension can override the zone depending on call order.
 
-**Lỗi 16 — “Mỗi lần format tiền đều phải ra cùng bytes Unicode trên mọi JDK.”**  
-Sai. CLDR/locale providers cập nhật, có thể đổi text/space/symbol.
+**Pitfall 16 — "Formatting money always yields the exact same Unicode bytes on every JDK."**  
+False. CLDR/locale providers update and can change text, spaces, and symbols.
 
-**Lỗi 17 — “Một JDK luôn có các currency và DST rules hiện tại mãi mãi.”**  
-Sai. Dữ liệu currency/tzdb theo thời gian và bản cập nhật.
+**Pitfall 17 — "One JDK keeps current currency and DST rules forever."**  
+False. Currency and TZDB data evolve with updates over time.
 
-**Lỗi 18 — “Dùng `Locale.setDefault` trong test song song không sao.”**  
-Không. Default Locale là trạng thái có phạm vi VM, dễ gây race giữa tests.
+**Pitfall 18 — "Calling `Locale.setDefault` in parallel tests is harmless."**  
+False. Default `Locale` is VM-wide mutable state causing test races.
 
-**Lỗi 19 — “`NumberFormat` bất biến nên chia sẻ và setCurrency cùng lúc an toàn.”**  
-Không. Formatter là mutable; quản lý instance/thread-safety rõ ràng.
+**Pitfall 19 — "`NumberFormat` is immutable so sharing it while calling `setCurrency` is safe."**  
+False. Formatters are mutable; manage instances and thread safety explicitly.
 
-**Lỗi 20 — “Nếu test chỉ print `false` thì CI tự fail.”**  
-Không. Assertion phải ném lỗi/đưa exit code nonzero.
+**Pitfall 20 — "If a test just prints `false`, CI will fail automatically."**  
+False. Assertions must throw or exit with a non-zero status.
 
-**Lỗi 21 — “Tính đầu tuần bằng LocalDate mà không cần nghĩ tới zone.”**  
-Chỉ đúng nếu input **đã là LocalDate theo nghiệp vụ**. Nếu input là Instant, phải chuyển sang event zone trước.
+**Pitfall 21 — "Computing start-of-week with `LocalDate` never needs a zone."**  
+True only if the input **is already a business `LocalDate`**. If starting from an `Instant`, convert to the event zone first.
 
-**Lỗi 22 — “Test DST ở future date sẽ bền vững mãi.”**  
-Không. Chính phủ có thể thay đổi time-zone rules; tests snapshot cần kiểm soát TZDB.
+**Pitfall 22 — "Future-dated DST tests remain valid forever."**  
+False. Governments can alter time-zone rules; snapshot tests must account for TZDB version.
 
-**Lỗi 23 — “`Locale.of` phải dùng vì đây là bài Java 10.”**  
-Không. `Locale.of` xuất hiện sau Java 17; `Locale.forLanguageTag` phù hợp chương trình Java 17+ và code hiện hành.
+**Pitfall 23 — "`Locale.of` must be used because this is a Java 10 lesson."**  
+False. `Locale.of` appeared after Java 17; `Locale.forLanguageTag` fits Java 17+ and modern code.
 
-**Lỗi 24 — “Tiền tệ có 0 fraction digits nên có thể round tự do.”**  
-Không. Làm tròn tiền phụ thuộc payment contract; JDK default fraction digits chỉ là metadata đơn vị tiền.
+**Pitfall 24 — "Currencies with 0 fraction digits can be rounded arbitrarily."**  
+False. Monetary rounding depends on payment contracts; JDK default fraction digits are only unit metadata.
 
-## 13. Bài tập mở rộng có đáp án định hướng
+## 13. Extended Exercises with Guided Solutions
 
-**Bài 1 — Đổi Locale của cùng một Instant:** giữ `ZoneId.of("Europe/Paris")`, thử `en-US`, `fr-FR`, `vi-VN`.  
-**Đáp án định hướng:** `getZone()` phải vẫn Paris, còn text bản địa hóa có thể khác.
+**Exercise 1 — Switch Locale for the Same Instant:** keep `ZoneId.of("Europe/Paris")` and test `en-US`, `fr-FR`, `vi-VN`.  
+**Guided solution:** `getZone()` must remain Paris while localized text differs.
 
-**Bài 2 — So tháng 1 và tháng 7:** đo offset New York, Paris, Tokyo và Việt Nam tại hai Instants cố định.  
-**Đáp án:** US `-05/-04`, France `+01/+02`, Japan `+09/+09`, Vietnam `+07/+07` trên JDK test.
+**Exercise 2 — Compare January and July:** measure offsets for New York, Paris, Tokyo, and Vietnam at both fixed instants.  
+**Solution:** US `-05/-04`, France `+01/+02`, Japan `+09/+09`, Vietnam `+07/+07` on the test JDK.
 
-**Bài 3 — Một giao dịch USD với user vi-VN:** format theo `vi-VN` nhưng không đổi currency.  
-**Đáp án:** cấu hình `Currency.getInstance("USD")` và fraction digits/rounding theo policy.
+**Exercise 3 — USD Transaction with a `vi-VN` User:** format under `vi-VN` without changing currency.  
+**Solution:** configure `Currency.getInstance("USD")` and fraction digits/rounding per policy.
 
-**Bài 4 — Tính đầu tuần 1/1/2021:** dùng US, France, ISO.  
-**Đáp án:** phải xem cả week-based-year, US `2021-W1`, France/ISO `2020-W53`.
+**Exercise 4 — Start of Week for 2021-01-01:** test US, France, and ISO.  
+**Solution:** inspect week-based-year too: US `2021-W1`, France/ISO `2020-W53`.
 
-**Bài 5 — Locale Unicode `fw`:** so `en-US` và `en-US-u-fw-mon`.  
-**Đáp án:** ngày đầu tuần khác nhau trên JDK test, `SUNDAY` so `MONDAY`.
+**Exercise 5 — Locale Unicode `fw`:** compare `en-US` and `en-US-u-fw-mon`.  
+**Solution:** first day of week differs in the test JDK: `SUNDAY` vs. `MONDAY`.
 
-**Bài 6 — Locale Unicode `tz`:** so `withLocale` và `localizedBy`.  
-**Đáp án:** với `en-US-u-tz-usnyc`, JDK test có `localizedBy` tự đưa zone New York, `withLocale` không tự đặt zone khi formatter gốc không có.
+**Exercise 6 — Locale Unicode `tz`:** compare `withLocale` and `localizedBy`.  
+**Solution:** with `en-US-u-tz-usnyc`, the test JDK's `localizedBy` sets the zone to New York, whereas `withLocale` leaves the zone unset when the base formatter had none.
 
-**Bài 7 — DST gap:** `2024-03-10T02:30` New York.  
-**Đáp án:** `getValidOffsets` trả 0; không tự chấp nhận giờ địa phương này như một Instant duy nhất.
+**Exercise 7 — DST Gap:** `2024-03-10T02:30` New York.  
+**Solution:** `getValidOffsets` returns 0; do not accept this wall-clock time as a single `Instant`.
 
-**Bài 8 — DST overlap:** `2024-11-03T01:30` New York.  
-**Đáp án:** `getValidOffsets` trả 2; cần chọn offset theo chính sách.
+**Exercise 8 — DST Overlap:** `2024-11-03T01:30` New York.  
+**Solution:** `getValidOffsets` returns 2; select an offset according to policy.
 
-**Bài 9 — CI với locale mặc định khác:** chạy chương trình với JVM properties/default khác.  
-**Đáp án:** ví dụ truyền explicit Locale/ZoneId nên assertions không dựa vào defaults; các tests khác gọi default không explicit có thể khác.
+**Exercise 9 — CI with Different Default Locale:** run the program with different JVM properties/defaults.  
+**Solution:** the example passes explicit `Locale`/`ZoneId`, so assertions do not depend on defaults; tests calling unparameterized defaults may differ.
 
-**Bài 10 — Phát hiện test so chuỗi giòn:** kiểm tra dấu cách Unicode trong formatted French EUR.  
-**Đáp án:** xem codepoints/locale data, tránh literal snapshot không pin JDK/CLDR.
+**Exercise 10 — Catching Brittle String Assertions:** inspect Unicode spaces in formatted French EUR.  
+**Solution:** inspect code points / locale data and avoid unpinned literal snapshots.
 
-**Bài 11 — Thêm Locale `de-DE`:** lấy Currency, WeekFields, zone `Europe/Berlin`; bổ sung expectation được kiểm thử trên JDK.  
-**Đáp án:** Currency thường EUR, first-day Monday, zone phải truyền explicit; không suy Berlin chỉ từ country DE.
+**Exercise 11 — Add Locale `de-DE`:** fetch Currency, WeekFields, and zone `Europe/Berlin`; add JDK-verified expectations.  
+**Solution:** Currency is typically EUR, first day Monday, and zone must be passed explicitly rather than inferred solely from country `DE`.
 
-**Bài 12 — Chuyển date của Instant sang đầu tuần:** lấy `instant.atZone(zone).toLocalDate()` rồi `previousOrSame(weekFields.getFirstDayOfWeek())`.  
-**Đáp án:** đổi zone có thể đổi LocalDate và start-of-week tại ranh giới ngày.
+**Exercise 12 — Convert an Instant's Date to Start of Week:** compute `instant.atZone(zone).toLocalDate()` then `previousOrSame(weekFields.getFirstDayOfWeek())`.  
+**Solution:** changing the zone can shift the `LocalDate` and start of week across midnight boundaries.
 
-**Bài 13 — Lưu transaction:** thiết kế record `Money(BigDecimal amount, Currency currency)` và event `Instant`/`ZoneId` riêng.  
-**Đáp án:** không lưu formatted text thay numeric amount; Locale thuộc presentation/context.
+**Exercise 13 — Persisting Transactions:** design `record Money(BigDecimal amount, Currency currency)` plus separate event `Instant`/`ZoneId`.  
+**Solution:** never store formatted text instead of numeric amounts; `Locale` belongs to presentation/context.
 
-**Bài 14 — Đổi từ Locale hiển thị sang business week policy:** dùng `WeekFields.ISO` thay cho locale-derived rules.  
-**Đáp án:** tuần phải được tính theo chính sách yêu cầu, không luôn theo địa phương.
+**Exercise 14 — Switching from Display Locale to Business Week Policy:** use `WeekFields.ISO` instead of locale-derived rules.  
+**Solution:** weeks must follow the required business policy rather than always following regional defaults.
 
-**Bài 15 — Theo dõi thay đổi dữ liệu:** khi nâng Java runtime, so outputs của bốn test cases và đánh dấu thay đổi hợp lệ của CLDR/TZDB trước khi cập nhật baselines.  
-**Đáp án:** không downgrade JDK chỉ để test snapshot cũ vẫn xanh.
+**Exercise 15 — Tracking Data Changes:** when upgrading Java runtimes, compare outputs of the four test cases and note legitimate CLDR/TZDB updates before updating baselines.  
+**Solution:** never downgrade the JDK solely to keep stale snapshot tests green.
 
-## 14. Checklist kiểm thử i18n/l10n cho production
+## 14. Production i18n/l10n Testing Checklist
 
-- [ ] Locale nhận vào ở dạng BCP 47 hợp lệ; biết language, region và extensions.
-- [ ] Không dùng constructors `Locale` deprecated cho code mới.
-- [ ] Currency code đến từ **transaction/business domain**, không mặc định từ user UI language.
-- [ ] `Currency.getInstance(locale)` chỉ dùng khi region đủ và trường hợp null/invalid được xử lý.
-- [ ] Dùng `BigDecimal` với scale/rounding policy explicit cho monetary calculation.
-- [ ] Dùng `NumberFormat.getCurrencyInstance(locale)` để hiển thị; biết formatter mutable.
-- [ ] Nếu `setCurrency`, kiểm tra fraction-digit settings và UI rounding.
-- [ ] Test localized text không phụ thuộc byte-for-byte ngoài golden snapshot đã pin.
-- [ ] `WeekFields.of(locale)` dùng khi yêu cầu là tuần theo địa phương; `WeekFields.ISO` khi business policy yêu cầu ISO.
-- [ ] Kiểm tra `minimalDaysInFirstWeek` và ranh giới tuần/năm, không chỉ first day.
-- [ ] Không dùng `YYYY` để format calendar year nếu cần `uuuu`.
-- [ ] Lưu thời điểm dưới dạng `Instant` (hoặc contract tương đương), không biến `LocalDateTime` không có zone thành timestamp duy nhất.
-- [ ] Dùng IANA region `ZoneId` explicit; không suy zone duy nhất từ Locale/country.
-- [ ] Kiểm tra DST gap/overlap khi nhận local date-time từ user.
-- [ ] Hiểu khác biệt `withLocale`/`withZone` và `localizedBy` với Unicode extensions.
-- [ ] Dùng fixed Instants/Test Clock để kiểm thử, không dùng `now()` trong assertions deterministic.
-- [ ] Ghi JDK/CLDR/TZDB version cho snapshot compatibility tests.
-- [ ] CI fail bằng assertions/nonzero exit, không chỉ in kết quả false.
-- [ ] Review data changes khi nâng JDK, nhưng tiếp tục dùng runtime được bảo trì.
-- [ ] Kiểm tra UI trên thực tế với labels, screen readers, Unicode spaces và timezone names.
+- [ ] Incoming `Locale`s are valid BCP 47 tags with understood language, region, and extensions.
+- [ ] No deprecated `Locale` constructors used in new code.
+- [ ] Currency codes come from the **transaction/business domain**, not defaulted from UI language.
+- [ ] `Currency.getInstance(locale)` is used only when a region is present, with null/invalid cases handled.
+- [ ] `BigDecimal` with explicit scale/rounding policy is used for monetary math.
+- [ ] `NumberFormat.getCurrencyInstance(locale)` is used for display, respecting formatter mutability.
+- [ ] When calling `setCurrency`, fraction-digit settings and UI rounding are verified.
+- [ ] Localized text tests do not rely on byte-for-byte matches outside pinned golden snapshots.
+- [ ] `WeekFields.of(locale)` is used for regional weeks; `WeekFields.ISO` when business policy requires ISO.
+- [ ] `minimalDaysInFirstWeek` and year/week boundaries are checked, not only the first day.
+- [ ] `YYYY` is not used to format calendar years where `uuuu` is needed.
+- [ ] Timestamps are stored as `Instant` (or equivalent contract), never zone-less `LocalDateTime` as a unique instant.
+- [ ] Explicit IANA region `ZoneId` is used rather than guessing a unique zone from `Locale`/country.
+- [ ] DST gaps and overlaps are handled when accepting local date-times from users.
+- [ ] Differences among `withLocale`/`withZone` and `localizedBy` with Unicode extensions are understood.
+- [ ] Fixed `Instant`s / test `Clock`s are used in deterministic assertions instead of `now()`.
+- [ ] JDK/CLDR/TZDB versions are recorded for snapshot compatibility tests.
+- [ ] CI fails via assertions/non-zero exit codes rather than merely printing `false`.
+- [ ] Data changes are reviewed upon JDK upgrades while staying on maintained runtimes.
+- [ ] Actual UI is checked with labels, screen readers, Unicode spaces, and time-zone names.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-1. **Locale = quy ước bản địa hóa**; **Currency = đơn vị tiền**; **WeekFields = chính sách tuần**; **ZoneId = quy tắc múi giờ**; **Instant = thời điểm tuyệt đối**.
-2. `Currency.getInstance(Locale)` chủ yếu suy currency từ region, **không phải currency của mọi giao dịch thực tế**.
-3. Định dạng tiền qua `NumberFormat` thay đổi theo CLDR và Unicode; kiểm thử **ngữ nghĩa** thay vì exact strings chưa pin runtime.
-4. Dùng `BigDecimal` cho monetary values; `setCurrency` không tự cập nhật min/max fraction digits.
-5. `WeekFields.of(Locale)` đưa ra **first day và minimal days**, cả hai có thể ảnh hưởng `week-based-year`.
-6. US: `SUNDAY/1`, France: `MONDAY/4`, Japan: `SUNDAY/1`, Vietnam: `MONDAY/1` là **snapshot đã kiểm thử trên OpenJDK 24**.
-7. `WeekFields.ISO` có `MONDAY/4`; dùng explicit khi business contract đòi ISO.
-8. **Múi giờ không được suy một cách đáng tin từ Locale**; truyền IANA `ZoneId` explicit khi đổi `Instant` thành local date/time.
-9. `DateTimeFormatter.withLocale` không tự đổi zone; **`localizedBy` từ Java 10 có thể áp dụng Unicode `tz` extension**.
-10. Kiểm thử DST **gap=0 offsets**, **overlap=2 offsets** để tránh làm mất nghĩa thời điểm.
-11. JDK/CLDR/TZDB thay đổi theo bản cập nhật; **pin runtime cho snapshots, review khi nâng**.
-12. Một test chất lượng phải **thất bại thật** khi kỳ vọng sai, bằng assertion/exit code nonzero.
+1. **`Locale` = localization conventions**; **`Currency` = monetary unit**; **`WeekFields` = week policy**; **`ZoneId` = time-zone rules**; **`Instant` = absolute point in time**.
+2. `Currency.getInstance(Locale)` primarily derives currency from the region, **not the actual currency of every transaction**.
+3. Money formatting via `NumberFormat` shifts with CLDR and Unicode updates; test **semantics** rather than unpinned exact strings.
+4. Use `BigDecimal` for monetary values; `setCurrency` does not automatically update min/max fraction digits.
+5. `WeekFields.of(Locale)` provides both **first day and minimal days**, both of which affect `week-based-year`.
+6. US: `SUNDAY/1`, France: `MONDAY/4`, Japan: `SUNDAY/1`, Vietnam: `MONDAY/1` are **snapshots verified on OpenJDK 24**.
+7. `WeekFields.ISO` is `MONDAY/4`; specify it explicitly when business contracts require ISO.
+8. **Time zones cannot be inferred reliably from `Locale`**; pass an explicit IANA `ZoneId` when converting `Instant` to local date/time.
+9. `DateTimeFormatter.withLocale` does not change zones; **`localizedBy` since Java 10 can apply Unicode `tz` extensions**.
+10. Test DST **gap = 0 offsets** and **overlap = 2 offsets** to prevent ambiguous timestamps.
+11. JDK/CLDR/TZDB update over time; **pin runtimes for snapshots and review diffs on upgrades**.
+12. Good tests **genuinely fail** when expectations break, throwing assertions and exiting non-zero.
 
-## Tài liệu tham khảo chính thức, đang áp dụng
+## Official Current References
 
-- **Oracle Java SE 26 — Locale API**: BCP 47 tags, Unicode extensions, default DISPLAY/FORMAT, constructors deprecated từ Java 19: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html
+- **Oracle Java SE 26 — Locale API**: BCP 47 tags, Unicode extensions, default DISPLAY/FORMAT, constructors deprecated since Java 19: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html
 - **Oracle Java SE 25 — Currency API**: `getInstance(Locale)`, `getCurrencyCode()`, `getDefaultFractionDigits()`, region-to-currency mapping: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html
-- **Oracle Java SE 26 — NumberFormat API**: `getCurrencyInstance(Locale)`, `setCurrency` không cập nhật fraction digits, formatter behaviors: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html
-- **Oracle Java SE 26 — WeekFields API**: `of(Locale)`, `ISO`, `weekBasedYear`, `getFirstDayOfWeek` và `getMinimalDaysInFirstWeek`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html
-- **Oracle Java SE 26 — DateTimeFormatter API**: `ofLocalizedDateTime`, `withLocale`, `withZone` và `localizedBy(Locale)` (Since Java 10): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html
-- **Oracle Java SE 26 — ZoneId API**: IANA region IDs, ZoneRules, default time zone và historical/future updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html
-- **Oracle Java SE 26 — ZoneRules API**: `getValidOffsets`, DST gap/overlap: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html
-- **Oracle Java SE 26 — Instant API**: thời điểm UTC độc lập với presentation zone: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html
+- **Oracle Java SE 26 — NumberFormat API**: `getCurrencyInstance(Locale)`, `setCurrency` not updating fraction digits, formatter behavior: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html
+- **Oracle Java SE 26 — WeekFields API**: `of(Locale)`, `ISO`, `weekBasedYear`, `getFirstDayOfWeek`, and `getMinimalDaysInFirstWeek`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/WeekFields.html
+- **Oracle Java SE 26 — DateTimeFormatter API**: `ofLocalizedDateTime`, `withLocale`, `withZone`, and `localizedBy(Locale)` (Since Java 10): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html
+- **Oracle Java SE 26 — ZoneId API**: IANA region IDs, `ZoneRules`, default time zone, and historical/future updates: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html
+- **Oracle Java SE 26 — ZoneRules API**: `getValidOffsets`, DST gaps/overlaps: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html
+- **Oracle Java SE 26 — Instant API**: UTC timeline independent of presentation zone: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html
 - **Oracle Java SE 26 — BigDecimal API**: decimal arithmetic, scale/rounding: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html
-- **Oracle Java SE 26 — TemporalAdjusters API**: `previousOrSame` khi tính tuần bắt đầu: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjusters.html
+- **Oracle Java SE 26 — TemporalAdjusters API**: `previousOrSame` when computing start of week: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/temporal/TemporalAdjusters.html

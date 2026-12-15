@@ -1,234 +1,234 @@
-# Windows cài theo người dùng và quản lý --win-upgrade-uuid
+# Windows Per-User Installation and Managing --win-upgrade-uuid
 
-Khi phát hành ứng dụng Java trên Windows bằng **jpackage**, cần quyết định ứng dụng được cài cho một tài khoản hay cho toàn bộ máy, đồng thời thiết lập mã nhận diện nâng cấp ổn định giữa các phiên bản. Hai tùy chọn quan trọng là **--win-per-user-install** và **--win-upgrade-uuid**.
+When releasing a Java application on Windows with **jpackage**, you must decide whether the application is installed for a single account or for the entire machine, while establishing a stable upgrade identifier across releases. Two important options are **--win-per-user-install** and **--win-upgrade-uuid**.
 
-**--win-per-user-install** chọn installation context của Windows Installer. **--win-upgrade-uuid** cung cấp GUID để Windows Installer nhận diện các phiên bản thuộc cùng một sản phẩm khi thực hiện major upgrade. Hai tùy chọn giải quyết hai vấn đề khác nhau: một tùy chọn quyết định phạm vi cài đặt, tùy chọn còn lại xác định quan hệ giữa các phiên bản.
+**--win-per-user-install** chooses the Windows Installer installation context. **--win-upgrade-uuid** supplies the GUID used by Windows Installer to recognize versions belonging to the same product when performing a major upgrade. These two options solve different problems: one determines the installation scope, while the other defines the relationship between versions.
 
-Trong module Java 16, jpackage đã là công cụ đóng gói ổn định. Bài này tập trung vào MSI/EXE trên Windows, cài đặt per-user/per-machine, cách giữ UpgradeCode qua các bản phát hành và kiểm thử nâng cấp. Các hướng dẫn chỉ sử dụng Windows Installer và tùy chọn jpackage còn áp dụng; không dùng công cụ đóng gói Java cũ đã legacy.
+In the Java 16 module, jpackage is already a stable packaging tool. This lesson focuses on MSI/EXE on Windows, per-user/per-machine installations, keeping UpgradeCode consistent across releases, and testing upgrades. The guidance uses only Windows Installer and jpackage options that remain applicable; no legacy Java packaging tools are used.
 
-## 1. Phân biệt cài đặt per-user và per-machine
+## 1. Distinguishing Per-User and Per-Machine Installations
 
-Windows Installer hỗ trợ hai installation context:
+Windows Installer supports two installation contexts:
 
-- **Per-user:** ứng dụng được cài cho tài khoản Windows đang thực hiện cài đặt. Shortcut và thông tin đăng ký ứng dụng thuộc profile của tài khoản đó.
-- **Per-machine:** ứng dụng được cài dùng chung trên máy. Shortcut và thông tin đăng ký được tạo trong phạm vi toàn hệ thống; thao tác cài đặt thường cần quyền quản trị.
+- **Per-user:** the application is installed for the Windows account performing the installation. Shortcuts and application registration information belong to that account's profile.
+- **Per-machine:** the application is installed shared across the machine. Shortcuts and registration information are created system-wide; installation typically requires administrative privileges.
 
-Với jpackage, **--win-per-user-install** yêu cầu cài đặt theo người dùng. Nếu không chỉ định tùy chọn này, MSI do jpackage tạo mặc định cài theo phạm vi toàn máy.
+With jpackage, **--win-per-user-install** requests a per-user installation. If this option is omitted, an MSI created by jpackage installs machine-wide by default.
 
-| Tiêu chí | Per-user | Per-machine |
+| Criterion | Per-User | Per-Machine |
 |---|---|---|
-| Người dùng sử dụng | Tài khoản cài đặt | Các tài khoản trên máy |
-| Phạm vi shortcut | Profile người dùng cài | Profile chung của máy |
-| Registry | Chủ yếu theo nhánh người dùng | Chủ yếu theo nhánh hệ thống |
-| Quyền cài đặt | Thường không cần quyền quản trị | Thường cần quyền quản trị |
-| Vị trí chương trình | Vùng cài đặt user-level | Vùng cài đặt toàn máy |
-| Phù hợp với | Ứng dụng desktop cá nhân, người dùng tự cài | Máy doanh nghiệp, triển khai tập trung, ứng dụng dùng chung |
+| Users | Installing account | Accounts on the machine |
+| Shortcut scope | Installing user's profile | Shared machine profile |
+| Registry | Primarily under the user hive | Primarily under the system hive |
+| Install permissions | Usually does not require administrative rights | Usually requires administrative rights |
+| Program location | User-level installation area | Machine-wide installation area |
+| Suitable for | Personal desktop apps, user self-installation | Enterprise machines, centralized deployment, shared apps |
 
-Chọn context ngay từ thiết kế phát hành. Nếu ứng dụng cần dùng chung cho nhiều tài khoản hoặc được triển khai qua công cụ quản trị thiết bị, per-machine thường phù hợp. Nếu người dùng tự cài mà không có quyền quản trị, per-user thường thuận tiện hơn.
+Choose the context right from release design. If the application needs to be shared by multiple accounts or deployed via device management tools, per-machine is usually appropriate. If users install it themselves without administrative rights, per-user is usually more convenient.
 
-## 2. Dùng --win-per-user-install
+## 2. Using --win-per-user-install
 
-Ví dụ tạo MSI cài theo tài khoản hiện tại:
+Example of building an MSI installed for the current account:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-per-user-install --win-menu --win-shortcut --dest dist
 ~~~
 
-Trong lệnh này:
+In this command:
 
-- **--type msi** tạo gói Windows Installer.
-- **--win-per-user-install** yêu cầu cài ứng dụng cho người dùng hiện tại.
-- **--win-menu** yêu cầu tạo shortcut Start Menu trong phạm vi người dùng.
-- **--win-shortcut** yêu cầu tạo Desktop shortcut trong phạm vi người dùng.
-- **--app-version** đặt phiên bản ứng dụng/package.
+- **--type msi** builds a Windows Installer package.
+- **--win-per-user-install** requests installing the application for the current user.
+- **--win-menu** requests creating a Start Menu shortcut within the user scope.
+- **--win-shortcut** requests creating a Desktop shortcut within the user scope.
+- **--app-version** sets the application/package version.
 
-Nếu muốn cài cho toàn máy, bỏ **--win-per-user-install**:
+To install machine-wide, omit **--win-per-user-install**:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-menu --win-shortcut --dest dist
 ~~~
 
-Với cài đặt per-machine, cần kiểm thử bằng tài khoản có quyền cài đặt phù hợp. Với per-user, kiểm tra ứng dụng chỉ xuất hiện trong danh sách ứng dụng và shortcut của tài khoản đã cài.
+For per-machine installation, test using an account with appropriate installation privileges. For per-user, verify that the application appears only in the installed account's application list and shortcuts.
 
-## 3. UpgradeCode và ProductCode trong Windows Installer
+## 3. UpgradeCode and ProductCode in Windows Installer
 
-MSI sử dụng hai GUID quan trọng để quản lý sản phẩm và nâng cấp:
+MSI uses two important GUIDs to manage products and upgrades:
 
-| Mã | Ý nghĩa | Quy tắc qua các phiên bản |
+| Identifier | Meaning | Rule Across Versions |
 |---|---|---|
-| **UpgradeCode** | Nhận diện một họ sản phẩm gồm các phiên bản liên quan | Giữ nguyên cho các phiên bản của cùng một sản phẩm. |
-| **ProductCode** | Nhận diện một sản phẩm/release cụ thể trong Windows Installer | Thay đổi khi tạo major upgrade. |
+| **UpgradeCode** | Identifies a product family consisting of related versions | Keep unchanged across versions of the same product. |
+| **ProductCode** | Identifies a specific product/release in Windows Installer | Changes when creating a major upgrade. |
 
-Ví dụ, InventoryDesk 1.4.0 và InventoryDesk 1.5.0 là hai phiên bản của cùng sản phẩm. Hai MSI cần cùng UpgradeCode để Windows Installer nhận diện quan hệ giữa chúng; ProductCode của bản phát hành mới phải khác ProductCode của bản cũ.
+For example, InventoryDesk 1.4.0 and InventoryDesk 1.5.0 are two versions of the same product. Both MSIs need the same UpgradeCode so Windows Installer recognizes the relationship between them; the new release's ProductCode must differ from the old release's ProductCode.
 
-Không dùng một UpgradeCode chung cho những ứng dụng độc lập chỉ vì chúng cùng nhà phát hành. Nếu Windows Installer coi hai ứng dụng không liên quan là cùng một họ sản phẩm, quá trình tìm và gỡ phiên bản cũ có thể tác động nhầm sản phẩm.
+Do not share one UpgradeCode across independent applications just because they share a vendor. If Windows Installer treats two unrelated applications as the same product family, finding and removing an older version may inadvertently affect the wrong product.
 
-## 4. --win-upgrade-uuid làm gì?
+## 4. What Does --win-upgrade-uuid Do?
 
-Tùy chọn **--win-upgrade-uuid** truyền GUID dùng làm UpgradeCode cho package Windows:
+The **--win-upgrade-uuid** option passes the GUID used as the UpgradeCode for the Windows package:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-upgrade-uuid 7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74 --dest dist
 ~~~
 
-Giá trị ví dụ có dạng GUID chuẩn: 8 ký tự, 4 ký tự, 4 ký tự, 4 ký tự và 12 ký tự, ngăn cách bằng dấu gạch nối. Hãy tạo GUID riêng cho sản phẩm của bạn và lưu nó trong cấu hình build.
+The example value uses standard GUID format: 8 characters, 4 characters, 4 characters, 4 characters, and 12 characters separated by hyphens. Generate a dedicated GUID for your product and store it in your build configuration.
 
-Khi phát hành phiên bản tiếp theo của InventoryDesk, dùng lại đúng GUID đó:
+When releasing the next version of InventoryDesk, reuse that exact same GUID:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.5.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-upgrade-uuid 7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74 --dest dist
 ~~~
 
-Điều quan trọng là GUID không đổi giữa các lần build của cùng sản phẩm. Không tạo GUID mới trong mỗi pipeline hoặc mỗi bản phát hành, vì khi đó MSI mới có thể không nhận ra MSI cũ là phiên bản liên quan.
+The key point is that the GUID does not change across builds of the same product. Do not generate a new GUID in every pipeline run or release, because then the new MSI may fail to recognize the old MSI as a related version.
 
-Nếu không chỉ định **--win-upgrade-uuid**, jpackage tự chọn giá trị mặc định khi tạo package. Không dựa vào giá trị mặc định đó như định danh nâng cấp được quản lý lâu dài; hãy cung cấp GUID tường minh nếu muốn kiểm soát quan hệ giữa các phiên bản.
+If **--win-upgrade-uuid** is omitted, jpackage automatically picks a default value when building the package. Do not rely on that default value as a long-term managed upgrade identifier; provide an explicit GUID if you want to control relationships between versions.
 
-## 5. Giữ UpgradeCode ổn định qua các bản phát hành
+## 5. Keeping UpgradeCode Stable Across Releases
 
-Nên lưu GUID trong cấu hình phát hành có kiểm soát, chẳng hạn biến cấu hình của pipeline hoặc file cấu hình build được quản lý trong repository. GUID không phải secret, vì vậy không cần lưu như mật khẩu; điều cần bảo vệ là tính nhất quán của giá trị.
+Store the GUID in controlled release configuration, such as a pipeline configuration variable or a build configuration file managed in the repository. A GUID is not a secret, so it does not need to be stored like a password; what needs protecting is the consistency of the value.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Tạo một GUID cho sản phẩm khi chuẩn bị MSI đầu tiên.
-2. Dùng GUID đó trong mọi bản phát hành tiếp theo của cùng sản phẩm.
-3. Không sinh GUID mới khi nâng version, đổi JDK, đổi máy build hoặc chạy lại CI.
-4. Dùng GUID khác cho sản phẩm độc lập.
-5. Chỉ thay UpgradeCode khi thực sự tạo một dòng sản phẩm mới hoặc thay đổi chiến lược nhận diện sản phẩm; khi đó cần có kế hoạch chuyển đổi từ bản cũ.
-6. Lưu GUID cùng cấu hình build để mọi nhánh release và runner đều sử dụng cùng giá trị.
+1. Generate one GUID for the product when preparing the first MSI.
+2. Use that GUID in every subsequent release of the same product.
+3. Do not generate a new GUID when bumping versions, changing JDKs, switching build machines, or re-running CI.
+4. Use a different GUID for an independent product.
+5. Only change UpgradeCode when genuinely creating a new product line or changing product identification strategy; in that case, plan a migration from the old version.
+6. Store the GUID alongside the build configuration so all release branches and runners use the same value.
 
-Ví dụ PowerShell lấy GUID từ biến môi trường để tránh chép tay ở nhiều lệnh:
+PowerShell example reading the GUID from a variable to avoid manual copying across commands:
 
 ~~~powershell
 $upgradeCode = "7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74"
 jpackage --type msi --name InventoryDesk --app-version 1.5.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-upgrade-uuid $upgradeCode --dest dist
 ~~~
 
-Trong CI thực tế, có thể đưa giá trị này vào biến cấu hình dùng chung cho mọi job phát hành. Không tạo GUID bằng lệnh ngẫu nhiên trong từng lần build.
+In real CI, you can place this value in a shared configuration variable across all release jobs. Never generate a random GUID during each build.
 
-## 6. ProductCode khác UpgradeCode như thế nào?
+## 6. How ProductCode Differs from UpgradeCode
 
-**ProductCode** nhận diện một sản phẩm cụ thể trong Windows Installer. Với jpackage, ProductCode được tạo trong quá trình đóng gói MSI; người dùng không truyền ProductCode qua **--win-upgrade-uuid**.
+**ProductCode** identifies a specific product in Windows Installer. With jpackage, ProductCode is generated during MSI packaging; users do not pass ProductCode via **--win-upgrade-uuid**.
 
-Khi phát hành major upgrade:
+When releasing a major upgrade:
 
-- Phiên bản ứng dụng thay đổi, ví dụ từ 1.4.0 lên 1.5.0.
-- ProductCode của MSI mới phải khác ProductCode của MSI cũ.
-- UpgradeCode vẫn giữ nguyên để Windows Installer tìm phiên bản liên quan.
-- Windows Installer dùng thông tin phiên bản và Upgrade Table để xác định sản phẩm cũ cần nâng cấp.
+- The application version changes, for example from 1.4.0 to 1.5.0.
+- The new MSI's ProductCode must differ from the old MSI's ProductCode.
+- UpgradeCode remains unchanged so Windows Installer finds related versions.
+- Windows Installer uses version info and the Upgrade Table to determine which old product needs upgrading.
 
-Không cố dùng cùng một GUID cho cả ProductCode và UpgradeCode. Chúng có vai trò khác nhau trong mô hình Windows Installer.
+Do not attempt to use the same GUID for both ProductCode and UpgradeCode. They have different roles in the Windows Installer model.
 
-## 7. Kết hợp per-user với UpgradeCode
+## 7. Combining Per-User Scope with UpgradeCode
 
-Ví dụ phát hành ứng dụng cài theo người dùng và hỗ trợ nhận diện nâng cấp:
+Example of releasing a per-user application with upgrade recognition support:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.4.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-per-user-install --win-upgrade-uuid 7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74 --win-menu --win-shortcut --dest dist
 ~~~
 
-Ở bản 1.5.0, giữ nguyên cả hai tùy chọn:
+In version 1.5.0, keep both options unchanged:
 
 ~~~powershell
 jpackage --type msi --name InventoryDesk --app-version 1.5.0 --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-per-user-install --win-upgrade-uuid 7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74 --win-menu --win-shortcut --dest dist
 ~~~
 
-Hai phần cần giữ ổn định:
+Two parts must stay consistent:
 
-- **Installation context:** tiếp tục dùng **--win-per-user-install** nếu bản cũ đã cài per-user.
-- **Upgrade identity:** tiếp tục dùng cùng **--win-upgrade-uuid** để nhận diện cùng dòng sản phẩm.
+- **Installation context:** continue passing **--win-per-user-install** if the old version was installed per-user.
+- **Upgrade identity:** continue passing the same **--win-upgrade-uuid** to identify the same product line.
 
-Nếu sản phẩm cài per-machine, bỏ **--win-per-user-install** trong mọi phiên bản theo cùng chiến lược đó. Không đổi context tùy tiện giữa các lần nâng cấp.
+If the product installs per-machine, omit **--win-per-user-install** across all versions following that same strategy. Do not arbitrarily switch contexts between upgrades.
 
-## 8. Không thể major upgrade xuyên qua installation context
+## 8. Major Upgrades Cannot Cross Installation Contexts
 
-Windows Installer không thực hiện major upgrade giữa hai installation context khác nhau:
+Windows Installer does not perform a major upgrade across two different installation contexts:
 
-- Bản cũ cài per-user thì bản nâng cấp cũng phải chạy per-user.
-- Bản cũ cài per-machine thì bản nâng cấp cũng phải chạy per-machine.
+- If the old version was installed per-user, the upgrade must also run per-user.
+- If the old version was installed per-machine, the upgrade must also run per-machine.
 
-Ví dụ, nếu MSI 1.4.0 được tạo với **--win-per-user-install**, còn MSI 1.5.0 bỏ tùy chọn này và cài per-machine, việc giữ nguyên **--win-upgrade-uuid** không làm Windows Installer chuyển bản cài cũ sang context mới.
+For example, if MSI 1.4.0 was built with **--win-per-user-install**, while MSI 1.5.0 omits it and installs per-machine, keeping **--win-upgrade-uuid** unchanged will not make Windows Installer transition the old installation into the new context.
 
-Nếu sản phẩm bắt buộc chuyển từ per-user sang per-machine, hãy thiết kế một quy trình migration riêng:
+If a product must switch from per-user to per-machine, design a dedicated migration process:
 
-1. Xác định dữ liệu người dùng cần giữ và vị trí lưu dữ liệu.
-2. Sao lưu hoặc di chuyển dữ liệu theo chính sách đã công bố.
-3. Gỡ bản cài trong context cũ theo đúng tài khoản/context.
-4. Cài MSI mới trong context đích.
-5. Khôi phục hoặc chuyển dữ liệu và kiểm tra quyền truy cập.
-6. Xác minh shortcut, registry, file association và entry trong danh sách ứng dụng.
+1. Identify user data to preserve and its storage location.
+2. Back up or move data according to published policy.
+3. Uninstall the version in the old context under the appropriate account/context.
+4. Install the new MSI in the target context.
+5. Restore or migrate data and check access permissions.
+6. Verify shortcuts, registry entries, file associations, and entries in the installed apps list.
 
-Không coi việc đổi hoặc giữ UpgradeCode là công cụ chuyển context. Đây là hai phần cấu hình độc lập.
+Do not treat changing or keeping UpgradeCode as a context-migration tool. These are two independent parts of the configuration.
 
-## 9. Phiên bản MSI và điều kiện nhận diện nâng cấp
+## 9. MSI Version and Upgrade Recognition Conditions
 
-**--app-version** đặt phiên bản ứng dụng/package mà jpackage đưa vào metadata installer. Windows Installer sử dụng ProductVersion khi tìm các phiên bản liên quan trong quá trình major upgrade.
+**--app-version** sets the application/package version that jpackage writes into installer metadata. Windows Installer uses ProductVersion when finding related versions during a major upgrade.
 
-Đối với MSI, Windows Installer chỉ xét ba trường đầu của ProductVersion. Nếu đặt phiên bản bốn trường như 1.5.0.12, trường thứ tư không được dùng để phân biệt thứ tự phiên bản trong tìm kiếm major upgrade.
+For MSI, Windows Installer only evaluates the first three fields of ProductVersion. If you set a four-field version like 1.5.0.12, the fourth field is ignored when distinguishing version ordering in major upgrade detection.
 
-Nên dùng phiên bản số có tối đa ba thành phần cho MSI, ví dụ:
+Use numeric versions with at most three components for MSI, for example:
 
-| Phiên bản phát hành | ProductVersion dùng cho MSI | Ghi chú |
+| Release Version | ProductVersion Used for MSI | Notes |
 |---|---|---|
-| 1.4.0 | 1.4.0 | Bản đầu tiên trong ví dụ. |
-| 1.5.0 | 1.5.0 | Bản mới hơn, có thể nâng cấp 1.4.0. |
-| 1.5.1 | 1.5.1 | Bản sửa lỗi tiếp theo. |
-| 2.0.0 | 2.0.0 | Major release tiếp theo. |
+| 1.4.0 | 1.4.0 | First release in the example. |
+| 1.5.0 | 1.5.0 | Newer version, can upgrade 1.4.0. |
+| 1.5.1 | 1.5.1 | Subsequent bugfix release. |
+| 2.0.0 | 2.0.0 | Next major release. |
 
-Tăng một trong ba trường theo chính sách phát hành. Không chỉ thay số build ở trường thứ tư rồi kỳ vọng Windows Installer nhận ra đó là phiên bản mới hơn.
+Increment one of the first three fields according to release policy. Do not just change a build number in the fourth field and expect Windows Installer to recognize it as newer.
 
-UpgradeCode là điều kiện để nhận diện họ sản phẩm, nhưng quá trình major upgrade còn phụ thuộc ProductVersion, ngôn ngữ và cấu hình Upgrade Table của MSI. Hãy kiểm thử installer thực tế thay vì chỉ xác nhận lệnh jpackage tạo file thành công.
+UpgradeCode is the condition for identifying the product family, but a major upgrade also depends on ProductVersion, language, and the MSI Upgrade Table configuration. Test the actual installer rather than only confirming that jpackage generated a file.
 
-## 10. --win-upgrade-uuid không phải cơ chế tự cập nhật
+## 10. --win-upgrade-uuid Is Not an Auto-Update Mechanism
 
-**--win-upgrade-uuid** không tải phiên bản mới từ Internet, không kiểm tra máy chủ cập nhật và không tự chạy installer mới. Nó thiết lập mã nhận diện liên quan giữa các MSI để Windows Installer có thể phát hiện phiên bản cũ khi người dùng chạy gói nâng cấp.
+**--win-upgrade-uuid** does not download new versions from the Internet, check an update server, or automatically launch a new installer. It establishes the relationship identifier between MSIs so Windows Installer can detect an older version when the user runs an upgrade package.
 
-Ứng dụng vẫn cần kênh phân phối phiên bản mới, chẳng hạn website, hệ thống quản trị phần mềm hoặc cơ chế cập nhật riêng. Khi MSI mới được chạy, Windows Installer dùng metadata trong package để xác định cách xử lý sản phẩm cũ.
+The application still needs a distribution channel for new versions, such as a website, software management system, or separate update mechanism. When the new MSI runs, Windows Installer uses metadata inside the package to determine how to handle the old product.
 
-Nếu cần tự động kiểm tra bản mới và tải installer, hãy thiết kế updater hoặc tích hợp hệ thống phân phối riêng. Không nhầm UpgradeCode với URL cập nhật hay logic tự cập nhật trong ứng dụng.
+If automatic checking for new versions and downloading installers is needed, design a separate updater or distribution integration. Do not confuse UpgradeCode with an update URL or in-app auto-update logic.
 
-## 11. Kiểm thử nâng cấp trên Windows
+## 11. Testing Upgrades on Windows
 
-Nên kiểm thử trong máy ảo hoặc máy Windows sạch để tránh trạng thái cài đặt cũ từ các thử nghiệm trước:
+Test in a virtual machine or clean Windows machine to avoid leftover installation state from previous tests:
 
-1. Cài MSI 1.4.0 với installation context dự kiến.
-2. Xác nhận ứng dụng xuất hiện trong đúng phạm vi người dùng hoặc toàn máy.
-3. Tạo dữ liệu người dùng và cấu hình để kiểm tra việc bảo toàn.
-4. Chạy MSI 1.5.0 với cùng UpgradeCode và cùng installation context.
-5. Xác nhận phiên bản cũ được xử lý theo major upgrade và bản mới được cài.
-6. Kiểm tra shortcut, Start Menu, file association và vị trí cài đặt.
-7. Xác nhận dữ liệu người dùng còn nguyên hoặc đã được migration đúng.
-8. Kiểm tra gỡ cài đặt bản mới và chính sách giữ/xóa dữ liệu.
-9. Thử chạy installer trong context khác để xác nhận quy trình phát hành không vô tình thay đổi per-user/per-machine.
-10. Kiểm tra log Windows Installer nếu upgrade không phát hiện bản cũ.
+1. Install MSI 1.4.0 with the intended installation context.
+2. Confirm the application appears in the right user or machine scope.
+3. Create user data and configuration to test preservation.
+4. Run MSI 1.5.0 with the same UpgradeCode and the same installation context.
+5. Confirm the old version is handled as a major upgrade and the new version is installed.
+6. Verify shortcuts, Start Menu entries, file associations, and installation location.
+7. Confirm user data remains intact or was properly migrated.
+8. Test uninstalling the new version and check the data retention/removal policy.
+9. Try running an installer in the other context to verify the release workflow did not accidentally change per-user/per-machine.
+10. Inspect Windows Installer logs if the upgrade fails to detect the old version.
 
-Không kiểm thử nâng cấp bằng cách chỉ chạy MSI mới trên máy chưa từng cài bản cũ. Cần có trạng thái phiên bản cũ đúng với context phát hành thực tế.
+Do not test upgrades solely by running the new MSI on a machine that never had the old version installed. You need the old version state matching the real release context.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| MSI mới cài song song với bản cũ | UpgradeCode thay đổi giữa hai lần build hoặc Upgrade Table không nhận diện version cũ | Dùng lại GUID ổn định, kiểm tra ProductVersion và test major upgrade. |
-| UpgradeCode giống nhau nhưng bản cũ không được nâng cấp | Context per-user/per-machine khác nhau hoặc version không được nhận diện là mới hơn | Giữ cùng context và tăng một trong ba trường ProductVersion. |
-| Mỗi lần CI build tạo ra một dòng sản phẩm mới | GUID được tạo ngẫu nhiên trong pipeline hoặc không truyền tùy chọn ổn định | Lưu GUID cố định trong cấu hình release và truyền bằng --win-upgrade-uuid. |
-| Hai ứng dụng độc lập ảnh hưởng lẫn nhau khi nâng cấp | Dùng chung UpgradeCode cho sản phẩm không liên quan | Tạo UpgradeCode riêng cho mỗi sản phẩm độc lập. |
-| Bản mới không được nhận diện là mới hơn | Chỉ thay trường version thứ tư | Dùng tối đa ba trường ProductVersion và tăng đúng trường. |
-| Chuyển per-user sang per-machine không nâng cấp được | Windows Installer không major upgrade xuyên context | Thiết kế migration/uninstall/install riêng và bảo toàn dữ liệu. |
-| Gỡ bản cũ làm mất dữ liệu cá nhân | Dữ liệu nằm trong thư mục cài đặt hoặc uninstall xóa vùng dữ liệu | Lưu dữ liệu ngoài install directory và kiểm thử chính sách retention. |
+| New MSI installs side by side with old version | UpgradeCode changed between builds or Upgrade Table failed to recognize old version | Reuse a stable GUID, check ProductVersion, and test major upgrade. |
+| UpgradeCode is identical but old version is not upgraded | Per-user/per-machine context differs or version is not recognized as newer | Keep the same context and increment one of the first three ProductVersion fields. |
+| Every CI build creates a new product line | GUID is randomly generated in pipeline or stable option is not passed | Store a fixed GUID in release config and pass via --win-upgrade-uuid. |
+| Two independent apps interfere during upgrades | Same UpgradeCode shared across unrelated products | Generate a distinct UpgradeCode for each independent product. |
+| New release is not recognized as newer | Only the fourth version field changed | Use at most three ProductVersion fields and increment the right field. |
+| Switching per-user to per-machine fails to upgrade | Windows Installer does not major upgrade across contexts | Design a dedicated migration/uninstall/install process and preserve data. |
+| Removing old version loses personal data | Data resides in install directory or uninstall deletes data area | Store data outside install directory and test retention policy. |
 
-## 13. Quy trình phát hành đề xuất
+## 13. Recommended Release Workflow
 
-Với một sản phẩm Windows dùng MSI:
+For a Windows product using MSI:
 
-1. Chọn per-user hoặc per-machine và ghi rõ trong chính sách phát hành.
-2. Tạo một GUID cố định cho UpgradeCode của sản phẩm.
-3. Lưu GUID trong cấu hình release để mọi job CI sử dụng cùng giá trị.
-4. Tăng ProductVersion theo quy tắc ba trường của Windows Installer.
-5. Tạo MSI bằng jpackage với **--win-upgrade-uuid** và context tương ứng.
-6. Ký số MSI theo quy trình phát hành của tổ chức.
-7. Cài thử bản cũ, nâng cấp lên bản mới và xác minh dữ liệu/shortcut.
-8. Lưu artifact, checksum, phiên bản JDK và cấu hình installer để có thể tái tạo.
+1. Choose per-user or per-machine and document it in release policy.
+2. Generate one fixed GUID for the product's UpgradeCode.
+3. Store the GUID in release configuration so every CI job uses the same value.
+4. Increment ProductVersion following Windows Installer's three-field rule.
+5. Build the MSI via jpackage with **--win-upgrade-uuid** and the corresponding context.
+6. Sign the MSI according to organizational release procedures.
+7. Test installing the old version, upgrading to the new version, and verifying data/shortcuts.
+8. Store the artifact, checksum, JDK version, and installer configuration for reproducibility.
 
-Ví dụ cấu hình phát hành per-machine:
+Example per-machine release configuration:
 
 ~~~powershell
 $upgradeCode = "7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74"
@@ -236,7 +236,7 @@ $appVersion = "1.5.0"
 jpackage --type msi --name InventoryDesk --app-version $appVersion --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-upgrade-uuid $upgradeCode --dest dist
 ~~~
 
-Ví dụ cấu hình phát hành per-user:
+Example per-user release configuration:
 
 ~~~powershell
 $upgradeCode = "7F3A9E20-6D41-4B8C-9A2E-5F6C1D0B8A74"
@@ -244,22 +244,22 @@ $appVersion = "1.5.0"
 jpackage --type msi --name InventoryDesk --app-version $appVersion --input build\libs --main-jar inventory-desk.jar --main-class com.example.inventory.Main --win-per-user-install --win-upgrade-uuid $upgradeCode --dest dist
 ~~~
 
-Giữ GUID giống nhau cho mọi phiên bản của InventoryDesk. Nếu đổi sang một sản phẩm khác, tạo GUID khác. Nếu đổi installation context, xử lý như một dự án migration riêng.
+Keep the same GUID for all versions of InventoryDesk. If switching to another product, generate a different GUID. If changing installation context, treat it as a separate migration project.
 
-## 14. Cách áp dụng trong quy trình Java hiện đại
+## 14. Applying This in Modern Java Workflows
 
-- Chọn per-user khi ứng dụng dành cho tài khoản cài đặt; chọn per-machine khi cần dùng chung và quản trị toàn máy.
-- Dùng **--win-per-user-install** nhất quán qua các phiên bản nếu sản phẩm được cài theo người dùng.
-- Dùng **--win-upgrade-uuid** với GUID cố định cho từng sản phẩm.
-- Giữ UpgradeCode qua các bản phát hành cùng sản phẩm; không tạo GUID mới ở mỗi lần build.
-- Để jpackage tạo ProductCode cho từng MSI; không nhầm ProductCode với UpgradeCode.
-- Tăng ProductVersion trong ba trường đầu để Windows Installer nhận diện phiên bản mới.
-- Giữ installation context giống bản đang cài khi thực hiện major upgrade.
-- Kiểm thử nâng cấp từ MSI cũ, bảo toàn dữ liệu và gỡ cài đặt trên máy Windows sạch.
+- Choose per-user when the app targets the installing account; choose per-machine when shared use and machine-wide management are required.
+- Use **--win-per-user-install** consistently across versions if the product is installed per-user.
+- Use **--win-upgrade-uuid** with a fixed GUID per product.
+- Preserve UpgradeCode across releases of the same product; never generate a new GUID per build.
+- Let jpackage generate ProductCode for each MSI; do not confuse ProductCode with UpgradeCode.
+- Increment ProductVersion within the first three fields so Windows Installer recognizes the new version.
+- Keep the same installation context as the installed version when performing a major upgrade.
+- Test upgrading from an older MSI, data preservation, and uninstallation on a clean Windows machine.
 
-**--win-per-user-install** quyết định ứng dụng thuộc tài khoản hay toàn máy. **--win-upgrade-uuid** xác định các MSI thuộc cùng dòng sản phẩm để Windows Installer tìm phiên bản liên quan. Giữ đúng hai cấu hình này, tăng ProductVersion hợp lệ và kiểm thử nâng cấp thực tế giúp ứng dụng Java được cập nhật ổn định trên Windows.
+**--win-per-user-install** determines whether the application belongs to an account or the entire machine. **--win-upgrade-uuid** identifies MSIs belonging to the same product line so Windows Installer finds related versions. Maintaining these two settings properly, incrementing a valid ProductVersion, and testing real upgrades ensure reliable Java application updates on Windows.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Microsoft Learn — UpgradeCode property](https://learn.microsoft.com/en-us/windows/win32/msi/upgradecode)

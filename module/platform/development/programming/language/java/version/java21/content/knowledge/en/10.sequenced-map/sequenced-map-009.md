@@ -1,19 +1,19 @@
-# SortedMap, NavigableMap và giới hạn định vị entry tường minh
+# SortedMap, NavigableMap, and Explicit Entry Positioning Limits
 
-Trong Java 21, `SortedMap` và `NavigableMap` đều có encounter order được quyết định bởi thứ tự so sánh key. `SortedMap` biểu diễn map có thứ tự tăng dần theo natural ordering hoặc `Comparator`; `NavigableMap` bổ sung các thao tác tìm key gần nhất và các view theo khoảng. Cả hai interface đều tham gia hệ thống `SequencedMap` của Java 21, nhưng không hỗ trợ tùy ý đưa một mapping lên đầu hoặc cuối bằng `putFirst()` và `putLast()`.
+In Java 21, `SortedMap` and `NavigableMap` both have an encounter order determined by key comparison order. `SortedMap` represents a map ordered ascending by natural ordering or a `Comparator`; `NavigableMap` adds closest-match search operations and range views. Both interfaces participate in Java 21's `SequencedMap` hierarchy, but do not support arbitrarily placing a mapping at the beginning or end with `putFirst()` and `putLast()`.
 
-Giới hạn này là hệ quả trực tiếp của thứ tự sắp xếp: vị trí của mapping được quyết định bởi key và comparator. Nếu cho phép đặt key bất kỳ vào đầu hoặc cuối, map sẽ không còn tuân theo thứ tự đã cam kết. Khi cần sắp xếp theo tiêu chí nghiệp vụ, hãy định nghĩa `Comparator`; khi cần điều khiển thứ tự chèn hoặc truy cập, hãy chọn một cấu trúc có encounter order có thể định vị tường minh như `LinkedHashMap`.
+This limitation is a direct consequence of sorted order: a mapping's position is decided by its key and comparator. If placing an arbitrary key at the beginning or end were allowed, the map would no longer uphold its committed ordering. When you need to sort by business criteria, define a `Comparator`; when you need to control insertion or access order, choose a structure with an explicitly positionable encounter order such as `LinkedHashMap`.
 
-## 1. SortedMap: thứ tự đến từ key
+## 1. SortedMap: Order Comes from Keys
 
-`SortedMap<K,V>` mở rộng `Map<K,V>` và `SequencedMap<K,V>`. Map duy trì một thứ tự toàn phần trên các key theo một trong hai cách:
+`SortedMap<K,V>` extends `Map<K,V>` and `SequencedMap<K,V>`. The map maintains a total ordering on its keys in one of two ways:
 
-- Natural ordering: dùng thứ tự tự nhiên của key, tức key phải triển khai `Comparable`.
-- Comparator ordering: dùng `Comparator` được cung cấp khi tạo map.
+- Natural ordering: uses the keys' natural order, meaning keys must implement `Comparable`.
+- Comparator ordering: uses the `Comparator` provided when creating the map.
 
-Mọi key trong map phải so sánh được với các key còn lại. Nếu phép so sánh không tương thích, thao tác thêm hoặc truy vấn có thể ném `ClassCastException`. Thứ tự so sánh nên nhất quán với `equals`; nếu comparator xem hai key là bằng nhau nhưng `equals()` trả false, map vẫn xem chúng là cùng một key theo tiêu chí so sánh.
+Every key in the map must be mutually comparable with the other keys. If comparisons are incompatible, insertion or lookup operations may throw `ClassCastException`. Comparison order should be consistent with `equals`; if a comparator treats two keys as equal while `equals()` returns false, the map still treats them as the same key under comparison rules.
 
-Ví dụ với natural ordering:
+Example with natural ordering:
 
 ```java
 SortedMap<String, Integer> scores = new TreeMap<>();
@@ -25,9 +25,9 @@ System.out.println(scores.keySet());
 // [An, Lan, Minh]
 ```
 
-Thứ tự không phụ thuộc thứ tự gọi `put`. Khi dùng `TreeMap`, các thao tác `get`, `put`, `remove` và `containsKey` có độ phức tạp bảo đảm (O(\log n)) theo tài liệu API. Đây là đặc điểm của `TreeMap`, không phải cam kết hiệu năng chung cho mọi implementation của `SortedMap`.
+The order does not depend on the order of `put` calls. When using `TreeMap`, the `get`, `put`, `remove`, and `containsKey` operations have guaranteed (O(\log n)) time complexity according to the API documentation. This is a property of `TreeMap`, not a general performance guarantee for every `SortedMap` implementation.
 
-Có thể truyền comparator để thay đổi tiêu chí sắp xếp:
+You can pass a comparator to customize sorting criteria:
 
 ```java
 SortedMap<String, Integer> scores =
@@ -42,32 +42,32 @@ System.out.println(scores.keySet());
 // [An, Minh, Bình]
 ```
 
-Trong ví dụ, key được sắp theo độ dài chuỗi, sau đó theo thứ tự tự nhiên để phân biệt các chuỗi có cùng độ dài. Comparator là nguồn quyết định encounter order; không có khái niệm key được chèn gần đây nhất nằm ở cuối.
+In the example, keys are sorted by string length, then by natural ordering to distinguish strings of equal length. The comparator is the source that determines encounter order; there is no concept of the most recently inserted key sitting at the end.
 
-## 2. SortedMap là SequencedMap từ Java 21
+## 2. SortedMap Is a SequencedMap Since Java 21
 
-Java 21 hoàn thiện Sequenced Collections theo JEP 431. `SortedMap` được cập nhật để mở rộng `SequencedMap`, còn `NavigableMap` mở rộng `SortedMap`. Vì vậy, sorted map có encounter order xác định và có các API chung để đọc hoặc loại bỏ mapping ở hai đầu:
+Java 21 completes Sequenced Collections under JEP 431. `SortedMap` was updated to extend `SequencedMap`, and `NavigableMap` extends `SortedMap`. Thus, a sorted map has a well-defined encounter order and provides common APIs to read or remove mappings at both ends:
 
-| API | Ý nghĩa trong sorted map |
+| API | Meaning in sorted map |
 |---|---|
-| `firstEntry()` | Mapping có key nhỏ nhất theo comparator; `null` nếu rỗng |
-| `lastEntry()` | Mapping có key lớn nhất theo comparator; `null` nếu rỗng |
-| `pollFirstEntry()` | Xóa và trả mapping có key nhỏ nhất; `null` nếu rỗng |
-| `pollLastEntry()` | Xóa và trả mapping có key lớn nhất; `null` nếu rỗng |
-| `reversed()` | View có encounter order ngược lại |
-| `sequencedKeySet()` | View key có kiểu `SequencedSet` |
-| `sequencedValues()` | View value có kiểu `SequencedCollection` |
-| `sequencedEntrySet()` | View entry có kiểu `SequencedSet` |
+| `firstEntry()` | Mapping with the smallest key according to the comparator; `null` if empty |
+| `lastEntry()` | Mapping with the largest key according to the comparator; `null` if empty |
+| `pollFirstEntry()` | Removes and returns the mapping with the smallest key; `null` if empty |
+| `pollLastEntry()` | Removes and returns the mapping with the largest key; `null` if empty |
+| `reversed()` | View with the reversed encounter order |
+| `sequencedKeySet()` | Key view of type `SequencedSet` |
+| `sequencedValues()` | Value view of type `SequencedCollection` |
+| `sequencedEntrySet()` | Entry view of type `SequencedSet` |
 
-`SortedMap` vẫn có các phương thức lâu đời `firstKey()` và `lastKey()`. Khác biệt quan trọng là:
+`SortedMap` still retains the long-standing `firstKey()` and `lastKey()` methods. The key differences are:
 
-- `firstKey()` và `lastKey()` trả key và ném `NoSuchElementException` nếu map rỗng.
-- `firstEntry()` và `lastEntry()` trả snapshot của mapping và trả `null` nếu map rỗng.
-- `pollFirstEntry()` và `pollLastEntry()` vừa trả snapshot vừa xóa mapping khỏi map.
+- `firstKey()` and `lastKey()` return keys and throw `NoSuchElementException` if the map is empty.
+- `firstEntry()` and `lastEntry()` return a mapping snapshot and return `null` if the map is empty.
+- `pollFirstEntry()` and `pollLastEntry()` both return a snapshot and remove the mapping from the map.
 
-Các entry snapshot do `firstEntry`, `lastEntry`, `pollFirstEntry` và `pollLastEntry` trả về không hỗ trợ sửa map nền thông qua `Map.Entry.setValue()`.
+Entry snapshots returned by `firstEntry`, `lastEntry`, `pollFirstEntry`, and `pollLastEntry` do not support modifying the backing map via `Map.Entry.setValue()`.
 
-Ví dụ:
+Example:
 
 ```java
 NavigableMap<Integer, String> names = new TreeMap<>();
@@ -83,27 +83,27 @@ System.out.println(first);              // 10=An
 System.out.println(names);              // {20=Bình, 30=Chi}
 ```
 
-Các thao tác ở hai đầu luôn dựa trên comparator hiện hành. Nếu comparator được đảo chiều, mapping ở đầu cũng thay đổi theo thứ tự mới.
+Two-ended operations are always based on the active comparator. If the comparator is reversed, the mapping at the beginning also changes according to the new order.
 
-## 3. Vì sao putFirst() và putLast() không được hỗ trợ?
+## 3. Why Are putFirst() and putLast() Unsupported?
 
-`SequencedMap` định nghĩa `putFirst(key, value)` và `putLast(key, value)` để đặt mapping vào đầu hoặc cuối encounter order. Các map có thứ tự chèn như `LinkedHashMap` có thể thực hiện điều này vì encounter order độc lập với giá trị key.
+`SequencedMap` defines `putFirst(key, value)` and `putLast(key, value)` to place a mapping at the beginning or end of the encounter order. Insertion-ordered maps such as `LinkedHashMap` can do this because encounter order is independent of key values.
 
-Với `SortedMap`, thứ tự encounter được xác định bởi comparator. Do đó, Java 21 định nghĩa hai phương thức mặc định này trong `SortedMap` để luôn ném `UnsupportedOperationException`:
+For `SortedMap`, encounter order is determined by the comparator. Therefore, Java 21 defines these two default methods in `SortedMap` to always throw `UnsupportedOperationException`:
 
 ```java
 NavigableMap<Integer, String> map = new TreeMap<>();
 map.put(10, "An");
 map.put(20, "Bình");
 
-// Cả hai lời gọi đều ném UnsupportedOperationException.
+// Both calls throw UnsupportedOperationException.
 map.putFirst(30, "Chi");
 map.putLast(5, "Dung");
 ```
 
-Điều này đúng cả khi key chưa tồn tại lẫn khi key đã có trong map. `putFirst` và `putLast` không phải cách yêu cầu map sắp xếp lại một mapping đang có; implementation của `SortedMap` không hỗ trợ thao tác định vị tường minh.
+This holds both when the key does not yet exist and when the key is already in the map. `putFirst` and `putLast` are not a way to ask the map to re-sort an existing mapping; `SortedMap` implementations do not support explicit positioning operations.
 
-Hãy dùng `put(key, value)` để thêm hoặc cập nhật mapping. Map sẽ tự xác định vị trí theo natural ordering hoặc comparator:
+Use `put(key, value)` to insert or update mappings. The map automatically determines the position according to natural ordering or the comparator:
 
 ```java
 NavigableMap<Integer, String> map = new TreeMap<>();
@@ -114,29 +114,29 @@ map.put(5, "Dung");
 System.out.println(map); // {5=Dung, 10=An, 20=Bình}
 ```
 
-Nếu yêu cầu là "ưu tiên mapping mới nhất lên đầu" hoặc "đưa key vừa truy cập xuống cuối", sorted map không phải lựa chọn phù hợp. Hãy chọn cấu trúc theo đúng quy tắc thứ tự:
+If the requirement is "prioritize the newest mapping at the front" or "move the most-recently accessed key to the back", a sorted map is not the right choice. Select the structure matching the ordering rules:
 
-| Yêu cầu | Cấu trúc phù hợp |
+| Requirement | Appropriate structure |
 |---|---|
-| Sắp xếp theo key tự nhiên hoặc comparator | `TreeMap` / `SortedMap` |
-| Tìm key gần nhất và truy vấn theo khoảng | `TreeMap` / `NavigableMap` |
-| Giữ thứ tự chèn và định vị đầu/cuối | `LinkedHashMap` theo insertion order |
-| Đưa mapping vừa truy cập về cuối, dùng đầu làm ứng viên LRU | `LinkedHashMap` theo access order |
+| Sort by natural key order or comparator | `TreeMap` / `SortedMap` |
+| Find closest keys and perform range queries | `TreeMap` / `NavigableMap` |
+| Preserve insertion order and position at front/back | Insertion-order `LinkedHashMap` |
+| Move most-recently accessed mapping to the back, using front as LRU candidate | Access-order `LinkedHashMap` |
 
-Không nên cố thay đổi comparator sau khi đã đưa dữ liệu vào map. Comparator phải xác định thứ tự nhất quán trong suốt thời gian các key nằm trong cấu trúc; thay đổi trạng thái bên ngoài mà comparator dựa vào có thể làm thứ tự cây không còn phản ánh đúng comparator.
+You should not attempt to mutate a comparator after data has been placed into the map. The comparator must define a consistent ordering for as long as keys remain in the structure; changing external state that the comparator depends on can cause the tree's ordering to no longer reflect the comparator accurately.
 
-## 4. NavigableMap bổ sung các phép tìm kiếm gần nhất
+## 4. NavigableMap Adds Closest-Match Lookups
 
-`NavigableMap<K,V>` mở rộng `SortedMap<K,V>` với các thao tác tìm mapping gần một key mục tiêu. Những phương thức này phục vụ việc định vị, không phải cách duyệt tuần tự tất cả entry.
+`NavigableMap<K,V>` extends `SortedMap<K,V>` with operations to find mappings near a target key. These methods serve positioning/lookup, not sequential iteration over all entries.
 
-| Phương thức | Mapping/key được tìm |
+| Method | Mapping/key found |
 |---|---|
-| `lowerEntry(key)` / `lowerKey(key)` | Key lớn nhất nhưng nhỏ hơn `key` |
-| `floorEntry(key)` / `floorKey(key)` | Key lớn nhất nhỏ hơn hoặc bằng `key` |
-| `ceilingEntry(key)` / `ceilingKey(key)` | Key nhỏ nhất lớn hơn hoặc bằng `key` |
-| `higherEntry(key)` / `higherKey(key)` | Key nhỏ nhất nhưng lớn hơn `key` |
+| `lowerEntry(key)` / `lowerKey(key)` | Greatest key strictly less than `key` |
+| `floorEntry(key)` / `floorKey(key)` | Greatest key less than or equal to `key` |
+| `ceilingEntry(key)` / `ceilingKey(key)` | Least key greater than or equal to `key` |
+| `higherEntry(key)` / `higherKey(key)` | Least key strictly greater than `key` |
 
-Ví dụ:
+Example:
 
 ```java
 NavigableMap<Integer, String> seats = new TreeMap<>();
@@ -150,19 +150,19 @@ System.out.println(seats.ceilingEntry(30)); // 40=C
 System.out.println(seats.higherEntry(20));  // 40=C
 ```
 
-Các phương thức trả `null` nếu không có mapping thỏa mãn. Bản `...Entry` trả snapshot entry; bản `...Key` chỉ trả key. Ví dụ, với một lịch có các mốc thời gian, `floorEntry(now)` có thể tìm mốc gần nhất đã bắt đầu, còn `ceilingEntry(now)` tìm mốc gần nhất chưa đến.
+These methods return `null` if no matching mapping exists. The `...Entry` variants return an entry snapshot; the `...Key` variants return only the key. For instance, in a schedule with timestamps, `floorEntry(now)` can find the most recent milestone that has started, while `ceilingEntry(now)` finds the next upcoming milestone.
 
-## 5. Range view: SortedMap và NavigableMap
+## 5. Range Views: SortedMap and NavigableMap
 
-### Range của SortedMap
+### SortedMap Ranges
 
-`SortedMap` cung cấp ba view theo khoảng:
+`SortedMap` provides three range views:
 
-- `subMap(fromKey, toKey)`: từ `fromKey` (inclusive) đến `toKey` (exclusive).
-- `headMap(toKey)`: mọi key nhỏ hơn `toKey`.
-- `tailMap(fromKey)`: mọi key lớn hơn hoặc bằng `fromKey`.
+- `subMap(fromKey, toKey)`: from `fromKey` (inclusive) to `toKey` (exclusive).
+- `headMap(toKey)`: all keys strictly less than `toKey`.
+- `tailMap(fromKey)`: all keys greater than or equal to `fromKey`.
 
-Các range là half-open: đầu dưới được bao gồm, đầu trên bị loại trừ. Ví dụ:
+The ranges are half-open: the lower endpoint is included, and the upper endpoint is excluded. Example:
 
 ```java
 SortedMap<Integer, String> map = new TreeMap<>();
@@ -176,9 +176,9 @@ System.out.println(map.headMap(30));    // {10=A, 20=B}
 System.out.println(map.tailMap(30));    // {30=C, 40=D}
 ```
 
-### Range của NavigableMap với cận inclusive/exclusive
+### NavigableMap Ranges with Inclusive/Exclusive Bounds
 
-`NavigableMap` bổ sung overload nhận cờ boolean để chọn rõ việc bao gồm từng cận:
+`NavigableMap` adds overloads accepting boolean flags to explicitly choose whether each bound is included:
 
 ```java
 NavigableMap<Integer, String> map = new TreeMap<>();
@@ -200,20 +200,20 @@ System.out.println(map.tailMap(30, false));
 // {40=D}
 ```
 
-Range map là view backed bởi map gốc. Xóa hoặc cập nhật mapping qua view sẽ tác động lên map nền và ngược lại. Không thể thêm key nằm ngoài range; thao tác như vậy ném `IllegalArgumentException`.
+A range map is a view backed by the original map. Deleting or updating a mapping through the view affects the underlying map and vice versa. You cannot insert a key outside the range; such an operation throws `IllegalArgumentException`.
 
 ```java
 NavigableMap<Integer, String> middle = map.subMap(20, true, 40, false);
-middle.put(25, "B2");  // Hợp lệ, map gốc cũng có key 25.
+middle.put(25, "B2");  // Valid, original map also receives key 25.
 
-// middle.put(50, "E"); // IllegalArgumentException: key ngoài range.
+// middle.put(50, "E"); // IllegalArgumentException: key out of range.
 ```
 
-Các phép so sánh cận cũng tuân theo comparator của map. Khi comparator đảo chiều, khái niệm thấp hơn/cao hơn và thứ tự của các cận được xác định theo comparator đó, không mặc định theo số học tăng dần.
+Bound comparisons also follow the map's comparator. When a comparator reverses order, the notions of lower/higher and the ordering of bounds are determined by that comparator, not by ascending numerical arithmetic by default.
 
-## 6. Reversed view và descendingMap()
+## 6. Reversed View and descendingMap()
 
-`SortedMap.reversed()` là API được bổ sung trong Java 21 qua `SequencedMap`. Nó trả về view có encounter order ngược với map gốc. Với `NavigableMap`, `reversed()` tương đương `descendingMap()` và trả về một `NavigableMap`:
+`SortedMap.reversed()` is an API added in Java 21 via `SequencedMap`. It returns a view whose encounter order is the reverse of the original map. For `NavigableMap`, `reversed()` is equivalent to `descendingMap()` and returns a `NavigableMap`:
 
 ```java
 NavigableMap<Integer, String> map = new TreeMap<>();
@@ -230,22 +230,22 @@ System.out.println(reverse.firstEntry()); // 30=C
 System.out.println(reverse.lastEntry());  // 10=A
 ```
 
-Đây là view đảo chiều, không phải bản sao sắp xếp lại dữ liệu. Với `NavigableMap` như `TreeMap`, view được backing bởi map gốc: cập nhật qua view sẽ được phản ánh ở map gốc và ngược lại. Gọi `reverse.reversed()` trả về view có thứ tự tương đương map ban đầu.
+This is a reverse-ordered view, not a re-sorted copy of the data. With a `NavigableMap` such as `TreeMap`, the view is backed by the original map: updates through the view are reflected in the original map and vice versa. Calling `reverse.reversed()` returns a view with an order equivalent to the original map.
 
-Trong reversed view, mọi thao tác có xét thứ tự đều đảo hướng. Ví dụ, `reverse.lowerKey(20)` tương ứng với key lớn hơn 20 trong map gốc; `reverse.firstEntry()` tương ứng với `map.lastEntry()`. Vì vậy, hãy đọc các phép lower/floor/ceiling/higher theo comparator hiện hành của chính view.
+In a reversed view, all order-sensitive operations invert direction. For example, `reverse.lowerKey(20)` corresponds to a key greater than 20 in the original map; `reverse.firstEntry()` corresponds to `map.lastEntry()`. Therefore, read lower/floor/ceiling/higher operations according to the active comparator of the view itself.
 
-Đối với biến chỉ có kiểu `SortedMap`, kiểu trả về của `reversed()` là `SortedMap`. Nếu cần gọi các phép tìm kiếm `lowerEntry`, `floorEntry`, `ceilingEntry`, `higherEntry` trên view, hãy giữ kiểu `NavigableMap` hoặc dùng `NavigableMap.reversed()`:
+For a variable typed only as `SortedMap`, the return type of `reversed()` is `SortedMap`. If you need to call lookup methods `lowerEntry`, `floorEntry`, `ceilingEntry`, `higherEntry` on the view, keep the `NavigableMap` type or use `NavigableMap.reversed()`:
 
 ```java
 NavigableMap<Integer, String> descending = map.reversed();
 System.out.println(descending.lowerEntry(20));
 ```
 
-## 7. Những lưu ý khi dùng TreeMap và sorted map
+## 7. Notes When Using TreeMap and Sorted Maps
 
-### Key phải so sánh được
+### Keys Must Be Comparable
 
-Với natural ordering, key phải triển khai `Comparable` và các key phải tương thích với nhau. Với comparator, comparator phải có khả năng so sánh mọi cặp key mà map có thể chứa. Ví dụ:
+With natural ordering, keys must implement `Comparable` and keys must be mutually compatible. With a comparator, the comparator must be able to compare every pair of keys the map may contain. Example:
 
 ```java
 record UserId(String value) { }
@@ -259,35 +259,35 @@ System.out.println(users.firstEntry());
 // UserId[value=u-01]=An
 ```
 
-Natural ordering của `UserId` không có sẵn vì record này không triển khai `Comparable`; comparator cung cấp quy tắc so sánh tường minh.
+Natural ordering for `UserId` is unavailable because this record does not implement `Comparable`; the comparator provides an explicit comparison rule.
 
-### Null key phụ thuộc ordering
+### Null Keys Depend on Ordering
 
-`TreeMap` dùng natural ordering không chấp nhận null key. Nếu dùng comparator cho phép so sánh null, map có thể chấp nhận null key theo hợp đồng comparator. Không nên dựa vào việc một implementation cụ thể cho phép null nếu comparator không định nghĩa rõ hành vi đó.
+`TreeMap` using natural ordering does not accept null keys. If using a comparator that permits comparing null, the map may accept null keys according to the comparator's contract. You should not rely on a specific implementation permitting nulls if the comparator does not explicitly define that behavior.
 
-### Entry snapshot và view có khác nhau
+### Entry Snapshots and Views Differ
 
-`firstEntry`, `lastEntry`, `lowerEntry`, `floorEntry`, `ceilingEntry`, `higherEntry`, `pollFirstEntry` và `pollLastEntry` trả snapshot entry không cho phép thay đổi map bằng `setValue`. Trong khi đó, `entrySet`, `sequencedEntrySet`, `navigableKeySet`, `subMap` và `reversed` là các view được liên kết với map theo hợp đồng tương ứng. Phân biệt hai loại này để tránh kỳ vọng sửa snapshot sẽ cập nhật dữ liệu gốc.
+`firstEntry`, `lastEntry`, `lowerEntry`, `floorEntry`, `ceilingEntry`, `higherEntry`, `pollFirstEntry`, and `pollLastEntry` return entry snapshots that do not allow modifying the map with `setValue`. Meanwhile, `entrySet`, `sequencedEntrySet`, `navigableKeySet`, `subMap`, and `reversed` are views connected to the map according to their respective contracts. Distinguish these two kinds to avoid expecting snapshot edits to update the underlying data.
 
-### Không mặc định mọi SortedMap đều có cùng hiệu năng
+### Do Not Assume All SortedMaps Have the Same Performance
 
-`SortedMap` và `NavigableMap` là interface, không áp đặt một cấu trúc dữ liệu duy nhất. `TreeMap` dùng cây đỏ-đen và đảm bảo thời gian logarit cho các thao tác cơ bản. Implementation khác có thể có đặc tính khác. Khi hiệu năng là yêu cầu, hãy kiểm tra hợp đồng và tài liệu của implementation cụ thể.
+`SortedMap` and `NavigableMap` are interfaces and do not mandate a single data structure. `TreeMap` uses a red-black tree and guarantees logarithmic time for basic operations. Other implementations may have different characteristics. When performance is a requirement, check the contract and documentation of the specific implementation.
 
-## 8. Chọn đúng map theo yêu cầu
+## 8. Choosing the Right Map for Requirements
 
-| Yêu cầu chính | Nên dùng | Lý do |
+| Primary requirement | Recommended choice | Reason |
 |---|---|---|
-| Duyệt key theo natural order | `TreeMap` / `SortedMap` | Encounter order theo thứ tự key |
-| Duyệt key theo quy tắc riêng | `TreeMap` với `Comparator` | Comparator quyết định vị trí mapping |
-| Tìm key gần nhất với một mốc | `NavigableMap` | Có lower/floor/ceiling/higher |
-| Lấy một khoảng key với cận rõ ràng | `NavigableMap.subMap/headMap/tailMap` | Chọn inclusive/exclusive cho từng cận |
-| Duyệt ngược thứ tự key | `NavigableMap.reversed()` hoặc `descendingMap()` | View đảo có các phép điều hướng tương ứng |
-| Đưa mapping tùy ý lên đầu/cuối | `LinkedHashMap` | Hỗ trợ `putFirst` và `putLast` |
-| Giữ thứ tự truy cập để làm LRU | Access-order `LinkedHashMap` | Truy cập mapping sẽ cập nhật vị trí |
+| Iterate keys in natural order | `TreeMap` / `SortedMap` | Encounter order follows key order |
+| Iterate keys by custom rule | `TreeMap` with `Comparator` | Comparator determines mapping positions |
+| Find closest key to a threshold | `NavigableMap` | Provides lower/floor/ceiling/higher |
+| Retrieve a key range with explicit bounds | `NavigableMap.subMap/headMap/tailMap` | Choose inclusive/exclusive per bound |
+| Iterate keys in reverse order | `NavigableMap.reversed()` or `descendingMap()` | Reversed view provides corresponding navigation methods |
+| Place an arbitrary mapping at front/back | `LinkedHashMap` | Supports `putFirst` and `putLast` |
+| Maintain access order for LRU | Access-order `LinkedHashMap` | Accessing a mapping updates its position |
 
-Điểm cần nhớ của Java 21: `SortedMap` đã là một `SequencedMap`, nhưng việc có encounter order không có nghĩa là implementation phải hỗ trợ mọi thao tác định vị. Với sorted map, comparator sở hữu thứ tự; `putFirst()` và `putLast()` luôn ném `UnsupportedOperationException`. Hãy dùng các thao tác tìm kiếm, range view và reversed view để làm việc với thứ tự đã sắp xếp.
+Key takeaway for Java 21: `SortedMap` is now a `SequencedMap`, but having an encounter order does not mean an implementation must support every positioning operation. With a sorted map, the comparator owns the order; `putFirst()` and `putLast()` always throw `UnsupportedOperationException`. Use lookup operations, range views, and reversed views to work with sorted order.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Oracle Java SE 21 API — SortedMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html)
 - [Oracle Java SE 21 API — NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html)

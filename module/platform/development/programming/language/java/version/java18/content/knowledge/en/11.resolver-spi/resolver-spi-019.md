@@ -1,55 +1,55 @@
-# Phạm vi SPI đồng bộ: trách nhiệm timeout của provider và giới hạn đối với thư viện có resolver riêng
+# Synchronous SPI Scope: Provider Timeout Responsibility and Limits for Libraries with Custom Resolvers
 
-> **Chương:** Resolver SPI  
+> **Chapter:** Resolver SPI  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Hiểu giới hạn đồng bộ của `InetAddressResolver` từ JEP 418; xác định bên nào chịu trách nhiệm giới hạn thời gian DNS lookup, retry và hủy yêu cầu; phân biệt ứng dụng dùng `InetAddress` với thư viện tự thực hiện phân giải tên. Thiết kế kiểm thử và vận hành resolver có kiểm soát trên JDK hiện đại.
+> **Objectives:** Understand the synchronous boundaries of `InetAddressResolver` from JEP 418; identify who is responsible for DNS lookup timeouts, retries, and cancellation; distinguish applications using `InetAddress` from libraries performing their own name resolution. Design controlled resolver testing and operations on modern JDKs.
 
-## 1. Vấn đề thực tế: ứng dụng gọi DNS nhưng bị chờ quá lâu
+## 1. Real-World Problem: Application Calls DNS and Blocks Too Long
 
-Một ứng dụng thường chuyển hostname như `api.example.test` thành địa chỉ IP trước khi mở kết nối TCP hoặc gửi request. DNS có thể phản hồi chậm, không phản hồi hoặc bị ảnh hưởng bởi cấu hình mạng, nameserver, bộ nhớ đệm và cơ chế retry.
+An application typically translates a hostname like `api.example.test` into an IP address before opening a TCP connection or sending a request. DNS can respond slowly, fail to respond, or be affected by network configuration, nameservers, caching, and retry logic.
 
-Từ Java 18, JEP 418 bổ sung SPI công khai trong `java.net.spi`, giúp ứng dụng có thể cung cấp một resolver thay cho resolver có sẵn mà `java.net.InetAddress` sử dụng. Đây vẫn là API có ích trên JDK hiện đại.
+Since Java 18, JEP 418 added a public SPI in `java.net.spi`, enabling applications to supply a resolver in place of the built-in one used by `java.net.InetAddress`. This remains a useful API on modern JDKs.
 
-Tuy nhiên, cần phân biệt ba nhu cầu:
+However, three distinct needs must be separated:
 
-- **Định tuyến phân giải tên:** `InetAddress` nên hỏi nguồn dữ liệu/resolver nào?
-- **Giới hạn thời gian:** mỗi lần tìm địa chỉ được phép chiếm bao nhiêu thời gian?
-- **Độ bao phủ:** mọi thư viện trong cùng JVM có thực sự đi qua `InetAddress` hay không?
+- **Name resolution routing:** which data source/resolver should `InetAddress` query?
+- **Time limits:** how long is each address lookup allowed to take?
+- **Coverage:** do all libraries in the same JVM actually go through `InetAddress`?
 
-SPI giải quyết nhu cầu lựa chọn resolver cho đường đi qua `InetAddress`. Nó không tự tạo một hệ thống DNS bất đồng bộ có deadline chung cho mọi thư viện.
+The SPI solves resolver selection for paths going through `InetAddress`. It does not automatically create an asynchronous DNS system with a shared deadline across all libraries.
 
-Bài tập trung vào hợp đồng còn áp dụng; không dùng các hook DNS nội bộ `sun.*`, package `jdk.internal.*` hoặc workaround legacy như một phương án thiết kế.
+This lesson focuses on the still-applicable contract; avoid internal `sun.*` DNS hooks, `jdk.internal.*` packages, or legacy workarounds as design choices.
 
-## 2. Các thành phần Java SE của JEP 418
+## 2. Java SE Components of JEP 418
 
-Những API sau thuộc module `java.base` và có từ Java 18:
+The following APIs belong to the `java.base` module and have existed since Java 18:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `java.net.spi.InetAddressResolverProvider` | Service provider tạo resolver tùy biến |
-| `java.net.spi.InetAddressResolver` | Giao diện tra cứu hostname ↔ IP |
-| `InetAddressResolver.LookupPolicy` | Yêu cầu họ địa chỉ IPv4/IPv6 và thứ tự |
-| `InetAddressResolverProvider.Configuration` | Cung cấp resolver tích hợp và tên máy cục bộ |
-| `java.net.InetAddress` | API ứng dụng thường gọi để phân giải tên |
+| `java.net.spi.InetAddressResolverProvider` | Service provider creating custom resolvers |
+| `java.net.spi.InetAddressResolver` | Hostname ↔ IP lookup interface |
+| `InetAddressResolver.LookupPolicy` | Requests IPv4/IPv6 address families and ordering |
+| `InetAddressResolverProvider.Configuration` | Provides the built-in resolver and local hostname |
+| `java.net.InetAddress` | API applications typically call to resolve names |
 
-Provider là một factory; resolver là đối tượng thực thi lookup. JVM duy trì một resolver toàn hệ thống cho các thao tác `InetAddress` sau khi môi trường được khởi tạo đầy đủ.
+The provider is a factory; the resolver is the object executing lookups. The JVM maintains one system-wide resolver for `InetAddress` operations once the environment is fully initialized.
 
-Cơ chế discovery là `ServiceLoader` dùng system class loader. Nếu có nhiều provider, thứ tự provider được tìm thấy là chi tiết phụ thuộc implementation; provider đầu tiên được chọn. Nếu không tìm thấy provider, resolver tích hợp được dùng. Nếu khởi tạo provider đã được chọn ném lỗi, lỗi được truyền ra từ lookup kích hoạt quá trình khởi tạo; không mặc nhiên chuyển sang provider khác.
+Discovery uses `ServiceLoader` with the system class loader. If multiple providers exist, provider discovery order is an implementation detail; the first provider is selected. If no provider is found, the built-in resolver is used. If initializing the chosen provider throws an error, the error propagates from the lookup that triggered initialization; it does not implicitly fall back to another provider.
 
-**Hệ quả:** đây không phải cơ chế để mỗi lời gọi `InetAddress.getByName()` tự chọn provider khác nhau theo request. Nếu cần quyết định riêng cho từng client/request, thiết kế thêm lớp abstraction ở ứng dụng hoặc sử dụng API của client tương ứng.
+**Consequence:** this is not a mechanism for every `InetAddress.getByName()` call to pick a different provider per request. If per-client/per-request decisions are needed, add an application-level abstraction or use the respective client's own API.
 
-### 2.1. Provider chỉ được chọn khi có lookup thực sự
+### 2.1. Providers Are Selected Only When an Actual Lookup Occurs
 
-Tài liệu API mô tả resolver hệ thống được cài đặt khi JVM đã khởi tạo đầy đủ và một lời gọi `InetAddress` kích hoạt lần tra cứu tên đầu tiên. Việc provider được load muộn có nghĩa:
+The API documentation states the system resolver is installed once the JVM has fully initialized and an `InetAddress` call triggers the first name lookup. Late provider loading means:
 
-- Một lời gọi quá sớm trong quá trình bootstrap có thể dùng resolver tích hợp.
-- Provider được chọn cho JVM không tự thay đổi khi cấu hình mạng/JAR đổi giữa lúc tiến trình đang chạy.
-- Để kiểm tra hai cấu hình provider độc lập, nên khởi chạy **hai JVM riêng**.
-- Quá trình khởi tạo provider nên đơn giản; tránh lookup vòng tròn và thao tác gây deadlock.
+- A call too early during bootstrap may use the built-in resolver.
+- The selected JVM resolver does not automatically change when network/JAR configuration changes mid-process.
+- To test two independent provider configurations, launch **two separate JVMs**.
+- Provider initialization should be simple; avoid circular lookups and deadlock-prone operations.
 
-## 3. Hợp đồng InetAddressResolver là giao diện đồng bộ
+## 3. The InetAddressResolver Contract Is a Synchronous Interface
 
-Hai phương thức trung tâm:
+Two central methods:
 
 ~~~java
 import java.net.InetAddress;
@@ -70,57 +70,57 @@ interface ResolverShape extends InetAddressResolver {
 }
 ~~~
 
-`ResolverShape` chỉ minh họa chữ ký để tiện đọc; trong dự án thật bạn triển khai trực tiếp `InetAddressResolver`.
+`ResolverShape` merely illustrates the signatures for readability; in real projects, implement `InetAddressResolver` directly.
 
-Cần quan sát:
+Observations:
 
-1. Cả hai phương thức trả kết quả trực tiếp hoặc ném lỗi; không trả `CompletableFuture` hay `CompletionStage`.
-2. Chữ ký **không có** tham số `Duration`, `timeoutMillis` hoặc `deadline`.
-3. `lookupByName` nhận hostname và chính sách IPv4/IPv6, trả `Stream<InetAddress>`.
-4. `lookupByAddress` nhận mảng byte IP, trả tên hostname cho reverse lookup.
-5. `UnknownHostException` là lỗi checked được khai báo khi không tìm được ánh xạ.
+1. Both methods return results directly or throw an error; neither returns `CompletableFuture` nor `CompletionStage`.
+2. Signatures have **no** `Duration`, `timeoutMillis`, or `deadline` parameter.
+3. `lookupByName` takes a hostname and IPv4/IPv6 policy, returning `Stream<InetAddress>`.
+4. `lookupByAddress` takes an IP byte array, returning the hostname for reverse lookup.
+5. `UnknownHostException` is the declared checked exception when no mapping is found.
 
-`Stream<InetAddress>` không làm API này trở thành giao diện DNS async. Stream là cách biểu diễn tập kết quả; nó có thể được tạo/tiêu thụ theo cách lazy. Provider không nên giấu network I/O chưa kiểm soát bên trong các thao tác stream khiến nơi tiêu thụ kết quả bị block khó dự đoán.
+`Stream<InetAddress>` does not turn this API into an async DNS interface. A stream represents a result set; it can be constructed/consumed lazily. Providers should not hide uncontrolled network I/O inside stream operations that cause unpredictable blocking at the consumption site.
 
-Trong lối dùng thông thường `InetAddress.getAllByName(host)`, caller gọi một API đồng bộ và có thể phải chờ lookup kết thúc. Nếu resolver bị block, thread gọi có thể bị giữ trong suốt thời gian đó.
+In typical `InetAddress.getAllByName(host)` usage, the caller invokes a synchronous API and may have to wait for the lookup to finish. If the resolver blocks, the calling thread may stay blocked for that entire duration.
 
-## 4. Đường đi của một yêu cầu tra cứu tên
+## 4. Path of a Name Lookup Request
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~text
-Code ứng dụng
+Application code
     |
     +-- InetAddress.getByName(host)
     |       InetAddress.getAllByName(host)
     |               |
-    |          Kiểm tra cache/đường tắt hợp lệ
+    |          Check cache / valid fast-paths
     |               |
-    |          Resolver hệ thống của InetAddress
+    |          InetAddress system resolver
     |               |
     |       +-------+--------+
     |       |                |
     |  Custom provider   Built-in resolver
     |       |                |
-    |   Network/hosts/   OS/network naming
-    |   backend riêng    configuration
+    |   Custom network/  OS/network naming
+    |   hosts/backend    configuration
     |       |                |
     |       +-------+--------+
     |               |
-    |       IP hoặc UnknownHostException
+    |       IP or UnknownHostException
     |
-    +-- Thư viện tự gửi DNS packet/DoH
+    +-- Library sending its own DNS packets / DoH
             |
-          Resolver riêng của thư viện
+          Library's own resolver
             |
-          Không nhất thiết đi qua InetAddress SPI
+          Does not necessarily pass through InetAddress SPI
 ~~~
 
-Sơ đồ mang tính kiến trúc. Các chi tiết cache, chuẩn hóa tên, xử lý literal IP hoặc bootstrap có thể khiến một lời gọi ứng dụng **không** tạo một lời gọi `lookupByName` mới. Không viết assertion yêu cầu provider được gọi đúng một lần mỗi khi ứng dụng gọi `InetAddress.getByName`.
+The diagram is architectural. Caching, name canonicalization, IP literal handling, or bootstrap details can cause an application call **not** to produce a new `lookupByName` invocation. Never write assertions requiring the provider to be called once per `InetAddress.getByName` call.
 
-### 4.1. Phạm vi các lời gọi InetAddress
+### 4.1. Scope of InetAddress Calls
 
-Những API đáng kiểm tra:
+APIs worth testing:
 
 ~~~java
 InetAddress.getByName("fixture.test");
@@ -128,68 +128,68 @@ InetAddress.getAllByName("fixture.test");
 address.getCanonicalHostName();
 ~~~
 
-Hai lệnh đầu có thể kích hoạt forward lookup. `getCanonicalHostName()` có thể kích hoạt reverse lookup, kèm kiểm tra lại ánh xạ tùy tình huống. Không giả định chỉ có đúng một lời gọi reverse hoặc forward phía dưới.
+The first two calls can trigger a forward lookup. `getCanonicalHostName()` can trigger a reverse lookup, possibly accompanied by mapping re-verification depending on circumstances. Do not assume strictly one underlying reverse or forward call.
 
-Một object `InetAddress` được tạo trực tiếp từ IP literal/binary address có thể không cần DNS. Chẳng hạn:
+An `InetAddress` object created directly from an IP literal/binary address may require no DNS. For example:
 
 ~~~java
 InetAddress address = InetAddress.getByAddress(
         new byte[] {(byte) 127, 0, 0, 1});
 ~~~
 
-Lệnh này tạo đối tượng từ byte địa chỉ và không phân giải hostname bằng resolver. Dùng nó khi cần fixture IP cố định mà không muốn bài kiểm thử phụ thuộc DNS thật.
+This constructs an object from address bytes without resolving a hostname through the resolver. Use it when fixed IP fixtures are needed without making tests depend on live DNS.
 
-## 5. Không có timeout API-level trong SPI
+## 5. No API-Level Timeout in the SPI
 
-Chữ ký `lookupByName(host, lookupPolicy)` và `lookupByAddress(addr)` không mang một timeout do caller truyền vào. `LookupPolicy` nói về **loại địa chỉ và thứ tự**, không phải độ dài tối đa của network request.
+The signatures `lookupByName(host, lookupPolicy)` and `lookupByAddress(addr)` carry no caller-supplied timeout. `LookupPolicy` specifies **address types and ordering**, not the maximum duration of a network request.
 
-Do đó, một provider sử dụng network backend cần tự có chính sách riêng, ví dụ:
+Consequently, a provider using a network backend must define its own policies, such as:
 
-- Timeout cho mỗi network attempt.
-- Tổng ngân sách thời gian (overall deadline) cho cả lần lookup.
-- Số lần retry tối đa.
-- Backoff có giới hạn.
-- Nhiều DNS server và chiến lược chuyển server.
-- Cách xử lý khi bị interrupt/cancel.
-- Quy tắc map kết quả không thành công thành `UnknownHostException`.
-- Theo dõi latency và trạng thái lỗi để điều tra.
+- Timeout per network attempt.
+- Overall time budget (overall deadline) for the entire lookup.
+- Maximum number of retries.
+- Bounded backoff.
+- Multiple DNS servers and failover strategy.
+- Handling interrupts/cancellations.
+- Rules for mapping failed outcomes to `UnknownHostException`.
+- Tracking latency and error states for investigation.
 
-Điều này là **trách nhiệm thiết kế và vận hành của provider**, không phải một đảm bảo tự động mà `InetAddressResolverProvider` áp đặt.
+This is the **provider's design and operational responsibility**, not an automatic guarantee enforced by `InetAddressResolverProvider`.
 
-Nếu provider dùng `configuration.builtinResolver()` để delegate, thời gian hoàn thành phụ thuộc resolver tích hợp và cấu hình tên của OS/JDK. Chỉ bọc một resolver không có deadline trong một lớp Java không biến lookup bên dưới thành thao tác có timeout cưỡng bức.
+If a provider delegates via `configuration.builtinResolver()`, completion time depends on the built-in resolver and OS/JDK naming setup. Simply wrapping a deadline-less resolver in a Java class does not turn the underlying lookup into a strictly timed operation.
 
-### 5.1. Các loại timeout dễ nhầm
+### 5.1. Easily Confused Timeout Types
 
-| Loại timeout | Bảo vệ việc gì? | Có phải chính sách tự động của SPI? |
+| Timeout Type | What It Protects | Automatic SPI Policy? |
 |---|---|---|
-| DNS query/response timeout | Chờ phản hồi resolver backend | Không |
-| DNS total deadline | Tổng thời gian cho retry và fallback | Không |
-| TCP connect timeout | Chờ thiết lập kết nối tới IP | Không |
-| Socket read timeout | Chờ dữ liệu sau khi kết nối | Không |
-| HTTP request timeout | Toàn bộ hoặc một phần request theo client API | Không |
-| Future `get(timeout)` | Thời gian thread caller chờ một task | Không; không bảo đảm dừng lookup bên trong |
-| Cache TTL | Thời gian một kết quả được dùng lại | Không phải timeout của lần lookup |
+| DNS query/response timeout | Waiting for resolver backend response | No |
+| DNS total deadline | Total time for retries and fallback | No |
+| TCP connect timeout | Waiting to establish connection to IP | No |
+| Socket read timeout | Waiting for data after connecting | No |
+| HTTP request timeout | Whole or partial request per client API | No |
+| Future `get(timeout)` | How long caller thread waits for a task | No; does not guarantee stopping inner lookup |
+| Cache TTL | How long a result is reused | Not a lookup timeout |
 
-Các tầng này độc lập. Ví dụ đặt connect timeout 500 ms không bảo đảm phân giải hostname xong trong 500 ms nếu quá trình resolve diễn ra trước khi bắt đầu TCP connect. Kiểm tra hợp đồng cụ thể của HTTP/TCP client trước khi tuyên bố một option giới hạn end-to-end latency.
+These layers are independent. For instance, setting a 500 ms connect timeout does not guarantee hostname resolution finishes within 500 ms if resolution happens before TCP connect starts. Check the specific HTTP/TCP client contract before claiming an option bounds end-to-end latency.
 
-## 6. Phân bổ ngân sách thời gian cho provider
+## 6. Allocating a Time Budget for the Provider
 
-Khi provider cần truy vấn DNS trực tiếp, nên tính một deadline cho toàn lookup thay vì chỉ đặt read timeout lặp lại ở mỗi attempt.
+When a provider must query DNS directly, compute an overall lookup deadline instead of merely setting a repeated read timeout per attempt.
 
-Ví dụ chính sách thiết kế:
+Example design policy:
 
 ~~~text
 Overall lookup budget:       800 ms
 Max attempts:                2
 Max one-attempt budget:      350 ms
-Maximum retry/backoff:       phần thời gian còn lại
-On timeout:                  dừng retry, trả lỗi lookup
-On cancellation:             cố gắng hủy I/O theo client backend
+Maximum retry/backoff:       remaining time
+On timeout:                  stop retrying, return lookup failure
+On cancellation:             attempt to cancel I/O via backend client
 ~~~
 
-Đây là **số minh họa**, không phải giá trị mặc định của `InetAddress` hay JDK. Ứng dụng thật cần chọn ngân sách theo latency objective, tính chất mạng và nguồn DNS.
+These are **illustrative numbers**, not `InetAddress` or JDK defaults. Production applications must select budgets based on latency objectives, network characteristics, and DNS sources.
 
-### 6.1. Thuật toán deadline gợi ý
+### 6.1. Suggested Deadline Algorithm
 
 ~~~text
 start = monotonicClock()
@@ -210,13 +210,13 @@ for each attempt while attempt < maxAttempts:
 fail lookup with meaningful diagnostic
 ~~~
 
-Đây là thuật toán ở mức thiết kế, **không phải API Java SE có sẵn**. Thành phần `query DNS` phải dùng network client hỗ trợ connect/read/deadline/cancellation phù hợp. Việc kiểm tra đồng hồ *trước* một network call không giới hạn thời gian network call nếu network layer không áp dụng timeout.
+This is a design-level algorithm, **not a built-in Java SE API**. The `query DNS` step must use a network client supporting appropriate connect/read/deadline/cancellation controls. Checking the clock *before* a network call does not bound network call duration unless the network layer enforces the timeout.
 
-Nên dùng nguồn thời gian monotonic như `System.nanoTime()` để đo elapsed duration. `System.currentTimeMillis()` là wall-clock có thể thay đổi khi đồng hồ máy được điều chỉnh; không phù hợp để tính deadline ngắn của request.
+Use a monotonic clock such as `System.nanoTime()` to measure elapsed duration. `System.currentTimeMillis()` is wall-clock time that can jump when the system clock is adjusted; it is unsuitable for short request deadlines.
 
-### 6.2. Tại sao timeout chỉ ở tầng chờ là chưa đủ?
+### 6.2. Why Waiting-Layer Timeouts Alone Are Not Enough?
 
-Giả sử ứng dụng làm:
+Suppose an application does:
 
 ~~~java
 Future<InetAddress[]> task =
@@ -230,25 +230,25 @@ try {
 }
 ~~~
 
-Đây là **đoạn trích phương án thường gặp**, giả định `executor`, `host` và context trả về được định nghĩa trong ứng dụng; không phải phương thức SPI hoàn chỉnh.
+This is a **common pattern snippet**, assuming `executor`, `host`, and return context are defined in the application; it is not a complete SPI method.
 
-`Future.get(300, ...)` giới hạn **thời gian caller chờ kết quả**. `task.cancel(true)` chỉ yêu cầu interrupt; nếu resolver hoặc I/O bên dưới không hỗ trợ hủy kịp thời, worker vẫn có thể bị block. Khi nhiều lookup timeout cùng lúc, pool thread có thể cạn dù caller đã nhận TimeoutException.
+`Future.get(300, ...)` limits **how long the caller waits for the result**. `task.cancel(true)` merely requests an interrupt; if the underlying resolver or I/O does not support timely cancellation, the worker thread can remain blocked. When many lookups time out concurrently, the thread pool can become exhausted even though callers received `TimeoutException`.
 
-Vì vậy, dùng future timeout như **lớp bảo vệ bên ngoài** là hợp lý khi đã hiểu giới hạn, nhưng không dùng nó thay cho network timeout thực sự ở resolver backend. Với provider phát sinh I/O, cần thiết kế hủy, retry và deadline tại tầng có quyền điều khiển network operation.
+Therefore, using a future timeout as an **outer guardrail** makes sense when its limits are understood, yet never use it to replace real network timeouts in the resolver backend. For providers performing I/O, design cancellation, retries, and deadlines at the layer controlling network operations.
 
-## 7. Timeout và ý nghĩa UnknownHostException
+## 7. Timeouts and the Meaning of UnknownHostException
 
-`InetAddressResolver` khai báo `UnknownHostException` khi lookup không tìm được hostname hoặc địa chỉ tương ứng. Một thất bại có thể bắt nguồn từ:
+`InetAddressResolver` declares `UnknownHostException` when a lookup fails to find a corresponding hostname or address. A failure can stem from:
 
-- Host không tồn tại hoặc không có record phù hợp.
-- Mạng hoặc nameserver không truy cập được.
-- Backend hết hạn chờ sau số lần retry đã cấu hình.
-- Cấu hình name service không hợp lệ hoặc lỗi môi trường.
-- Truy vấn reverse không có tên tương ứng.
+- Host does not exist or has no matching record.
+- Network or nameserver is unreachable.
+- Backend timed out after configured retries.
+- Invalid name service configuration or environment error.
+- Reverse lookup has no corresponding name.
 
-Tùy provider và layer bên dưới, các nguyên nhân có thể được biểu diễn bằng `UnknownHostException` cùng thông điệp hoặc cause khác nhau. **Không có hợp đồng chung rằng mọi timeout DNS sẽ thành một subtype exception riêng** từ `InetAddress.getAllByName`.
+Depending on the provider and underlying layers, causes may be represented by `UnknownHostException` with different messages or causes. **There is no universal contract that every DNS timeout becomes a distinct exception subtype** from `InetAddress.getAllByName`.
 
-Một provider có thể gói nguyên nhân để hỗ trợ chẩn đoán:
+A provider can wrap the cause to aid diagnostics:
 
 ~~~java
 UnknownHostException problem =
@@ -257,15 +257,15 @@ problem.initCause(originalFailure);
 throw problem;
 ~~~
 
-Trong ví dụ, `originalFailure` là exception do backend DNS cung cấp. Không giả định mọi provider bảo toàn cause hoặc thông điệp theo cùng cấu trúc. Khi kiểm thử public contract, chỉ assert những exception/type/condition thực sự được tài liệu hóa; phần cause và message có thể là diagnostic phụ thuộc implementation.
+In the example, `originalFailure` is the exception supplied by the DNS backend. Do not assume every provider preserves causes or messages in the same structure. When testing public contracts, assert only documented exceptions/types/conditions; causes and messages may be implementation-dependent diagnostics.
 
-Tránh log credential, token, toàn bộ URL hoặc dữ liệu người dùng vào thông điệp lỗi hostname. Giới hạn độ dài, phân loại và sanitize input từ nguồn không tin cậy.
+Avoid logging credentials, tokens, full URLs, or user data inside hostname error messages. Enforce length limits, classify, and sanitize untrusted input.
 
-## 8. Ví dụ provider fixture đồng bộ, không phát DNS thật
+## 8. Synchronous Fixture Provider Example Without Real DNS
 
-Để minh họa việc `InetAddress` có thể đi qua provider mà không cần DNS ngoài mạng, ta dùng một hostname fixture ổn định và delegate các tên khác cho resolver tích hợp.
+To illustrate how `InetAddress` can route through a provider without external network DNS, we use a stable fixture hostname and delegate other names to the built-in resolver.
 
-Đây là ví dụ **định tuyến lookup**, không phải implementation DNS có timeout. Nó cố ý không mở socket để tránh nhầm phần test SPI với phần xử lý latency production.
+This is a **lookup routing** example, not a timeout-enforcing DNS implementation. It intentionally opens no sockets to avoid mixing SPI testing with production latency handling.
 
 ### 8.1. TestResolverProvider.java
 
@@ -289,8 +289,8 @@ public final class TestResolverProvider extends InetAddressResolverProvider {
 
     @Override
     public InetAddressResolver get(Configuration configuration) {
-        // Resolver tích hợp được lấy trước, không gọi InetAddress để
-        // tự phân giải tên trong lúc tạo provider.
+        // Retrieve built-in resolver upfront without calling InetAddress
+        // to resolve names during provider creation.
         InetAddressResolver builtin = configuration.builtinResolver();
 
         return new InetAddressResolver() {
@@ -310,14 +310,14 @@ public final class TestResolverProvider extends InetAddressResolverProvider {
                         throw new UnknownHostException(
                                 "No requested IP family for " + host);
                     }
-                    // Tạo InetAddress từ byte, không gọi resolver lần nữa.
+                    // Construct InetAddress from bytes without calling resolver again.
                     InetAddress fixed =
                             InetAddress.getByAddress("fixture.test", fixtureIp);
                     return Stream.of(fixed);
                 }
 
-                // Các hostname không thuộc fixture đi qua resolver tích hợp.
-                // Demo này KHÔNG áp đặt deadline cho built-in lookup.
+                // Non-fixture hostnames go through the built-in resolver.
+                // This demo does NOT impose a deadline on built-in lookups.
                 return builtin.lookupByName(host, policy);
             }
 
@@ -336,25 +336,25 @@ public final class TestResolverProvider extends InetAddressResolverProvider {
 }
 ~~~
 
-Ví dụ dùng `LookupPolicy.IPV4` để không trả IPv4 khi caller chỉ yêu cầu IPv6. Dự án thật cần tôn trọng cả lựa chọn IPv4/IPv6 và thứ tự kết quả của `LookupPolicy`, đặc biệt nếu provider có cả record A và AAAA.
+The example checks `LookupPolicy.IPV4` so it does not return IPv4 when the caller requests only IPv6. Real projects must honor both IPv4/IPv6 selection and `LookupPolicy` result ordering, especially when a provider has both A and AAAA records.
 
-`InetAddress.getByAddress("fixture.test", fixtureIp)` **không gọi DNS để xác minh hostname**; nó tạo object chứa địa chỉ được truyền vào. Đây là cách tránh đệ quy vô hạn khi triển khai provider.
+`InetAddress.getByAddress("fixture.test", fixtureIp)` **does not query DNS to verify the hostname**; it creates an object holding the passed address. This is how you avoid infinite recursion when implementing a provider.
 
-### 8.2. Đăng ký bằng ServiceLoader
+### 8.2. Registering with ServiceLoader
 
-Với JAR classpath, đặt entry sau trong JAR provider:
+For a classpath JAR, place the following entry in the provider JAR:
 
 ~~~text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-Nội dung file chỉ gồm tên lớp provider:
+The file contains only the provider class name:
 
 ~~~text
 demo.resolver.TestResolverProvider
 ~~~
 
-Với ứng dụng JPMS, có thể đăng ký bằng module descriptor:
+For JPMS applications, register via the module descriptor:
 
 ~~~java
 module demo.resolver {
@@ -363,7 +363,7 @@ module demo.resolver {
 }
 ~~~
 
-Provider cần nằm trong runtime và được ServiceLoader khám phá theo cấu hình module/classpath. Để thử trên module path, cần đảm bảo module chứa provider được resolve; dùng `--add-modules demo.resolver` khi cần với phương thức chạy phù hợp.
+The provider must be on the runtime and discovered by `ServiceLoader` per module/classpath setup. To test on the module path, ensure the module containing the provider is resolved; pass `--add-modules demo.resolver` when needed with the appropriate launch command.
 
 ### 8.3. Probe.java
 
@@ -380,321 +380,321 @@ public class Probe {
 }
 ~~~
 
-Trong **JVM mới** có đăng ký provider đúng và đã resolve, ví dụ này dự kiến in:
+In a **fresh JVM** with the provider properly registered and resolved, this example is expected to print:
 
 ~~~text
 127.0.0.42
 ~~~
 
-Nếu không thấy kết quả, kiểm tra service registration, module graph, classpath và provider đã được chọn. Do cache và lựa chọn resolver ở cấp JVM, không dùng cùng một JVM đang chạy để bật/tắt provider rồi mong định tuyến thay đổi tức thì.
+If you do not see the output, check service registration, module graph, classpath, and which provider was selected. Because caching and resolver selection are JVM-wide, do not toggle providers in the same running JVM expecting routing to change immediately.
 
-Không dùng test này để suy ra timeout của provider đã được bảo đảm: nó không gửi network request thật và nhánh delegate cho built-in chưa có deadline do provider kiểm soát.
+Do not use this test to claim provider timeouts are guaranteed: it sends no real network requests, and the built-in delegation branch has no provider-controlled deadline.
 
-## 9. Tránh vòng lặp khi provider tự gọi lại InetAddress
+## 9. Avoiding Loops When a Provider Calls Back into InetAddress
 
-Một lỗi thiết kế thường gặp:
+A common design mistake:
 
 ~~~java
-// Sai trong custom lookupByName:
+// Wrong inside custom lookupByName:
 return Arrays.stream(InetAddress.getAllByName(host));
 ~~~
 
-Khi `InetAddress.getAllByName(host)` đã ủy quyền cho chính provider, lệnh trên có thể dẫn đến recursion hoặc chờ lẫn nhau; hành vi còn chịu ảnh hưởng cache/khóa nội bộ.
+Because `InetAddress.getAllByName(host)` already delegates to this provider, that call can cause recursion or mutual waiting; behavior is also affected by internal caches/locks.
 
-Các phương án đúng:
+Proper alternatives:
 
-- Dùng `configuration.builtinResolver()` để delegate rõ ràng cho resolver tích hợp.
-- Nếu có DNS client riêng, gọi trực tiếp client đó, không đi vòng qua `InetAddress` của chính JVM.
-- Với fixture IP cố định, dùng `InetAddress.getByAddress(...)` từ byte IP.
-- Trong hàm `get(Configuration)`, hạn chế tối đa thao tác có thể gây lookup hoặc class-loading cycle.
+- Use `configuration.builtinResolver()` to explicitly delegate to the built-in resolver.
+- If you have a custom DNS client, call that client directly without looping through the JVM's `InetAddress`.
+- For fixed IP fixtures, use `InetAddress.getByAddress(...)` from IP bytes.
+- Inside `get(Configuration)`, minimize operations that can trigger lookups or class-loading cycles.
 
-Không nên dùng lại một phương thức `InetAddress` phụ thuộc resolver đang được khởi tạo để khởi tạo provider đó. Javadoc khuyến nghị provider initialization càng đơn giản càng tốt.
+Never use an `InetAddress` method that depends on the resolver currently initializing in order to initialize that provider. The Javadoc recommends keeping provider initialization as simple as possible.
 
-## 10. Ranh giới với thư viện có resolver riêng
+## 10. Boundary with Libraries Having Their Own Resolvers
 
-**SPI này điều chỉnh đường đi qua `InetAddress`, không tự động chặn toàn bộ DNS traffic của JVM.**
+**This SPI governs paths through `InetAddress`; it does not automatically intercept all JVM DNS traffic.**
 
-Một thư viện có thể:
+A library might:
 
-1. Gọi `InetAddress.getByName` hoặc `getAllByName` và nhận kết quả từ resolver hệ thống của Java.
-2. Có một DNS abstraction nhưng implementation mặc định vẫn delegate sang `InetAddress`.
-3. Gửi DNS packets bằng UDP/TCP riêng hoặc dùng DNS-over-HTTPS qua HTTP client khác.
-4. Dùng native library hoặc API tên riêng không đi qua `InetAddress`.
-5. Nhận sẵn IP từ cấu hình hoặc cache nên không thực hiện DNS lookup.
-6. Dùng hostname resolution của proxy hoặc lớp mạng ngoài tiến trình ứng dụng.
+1. Call `InetAddress.getByName` or `getAllByName` and receive results from Java's system resolver.
+2. Expose a DNS abstraction whose default implementation still delegates to `InetAddress`.
+3. Send raw UDP/TCP DNS packets itself or use DNS-over-HTTPS via another HTTP client.
+4. Use a native library or custom naming API that bypasses `InetAddress`.
+5. Receive pre-configured or cached IPs and perform no DNS lookup at all.
+6. Rely on proxy or out-of-process network-layer hostname resolution.
 
-Chỉ trường hợp thực sự gọi `InetAddress` cho lookup tương ứng mới nằm trong phạm vi của resolver SPI.
+Only cases that actually invoke `InetAddress` for the corresponding lookup fall within the Resolver SPI's scope.
 
-### 10.1. Ma trận mức độ bao phủ
+### 10.1. Coverage Matrix
 
-| Đường đi của ứng dụng/thư viện | Provider InetAddress có thể ảnh hưởng? | Lưu ý |
+| Application / Library Path | Can `InetAddress` Provider Affect It? | Notes |
 |---|---|---|
-| `InetAddress.getAllByName(host)` | Có, khi cần system-wide lookup | Cache/literal có thể tránh gọi provider |
-| `InetAddress.getByName(host)` | Có, khi cần system-wide lookup | Cùng giới hạn cache/khởi tạo |
-| `getCanonicalHostName()` | Có, với reverse lookup | Có thể kèm forward check/fallback |
-| Thư viện `DNS resolver` delegate sang `InetAddress` | Có, tại nhánh delegate | Cần kiểm tra implementation cụ thể |
-| Client DNS tự gửi UDP/TCP query | Không tự động | Cần cấu hình client đó |
-| Client dùng DoH riêng | Không tự động | Cần cấu hình endpoint/timeout của DoH client |
-| Gọi API từ IP đã có, không tra tên | Không cần resolver | Đừng assert provider được gọi |
-| Proxy giải DNS từ phía server | Không theo đường đi JVM local | Policy nằm ở proxy/server |
-| Thư viện có cache của riêng mình | Có thể không lookup lại | Cần phân biệt cache của thư viện và JVM |
+| `InetAddress.getAllByName(host)` | Yes, when system-wide lookup is needed | Cache/literals may avoid calling provider |
+| `InetAddress.getByName(host)` | Yes, when system-wide lookup is needed | Same cache/initialization limits |
+| `getCanonicalHostName()` | Yes, for reverse lookups | May include forward check/fallback |
+| `DNS resolver` library delegating to `InetAddress` | Yes, on the delegation branch | Must check specific implementation |
+| DNS client sending its own UDP/TCP queries | Not automatically | Must configure that client |
+| Client using its own DoH | Not automatically | Must configure DoH client endpoint/timeout |
+| Calling API with an existing IP, no name lookup | No resolver needed | Do not assert provider is called |
+| Proxy resolving DNS server-side | Does not take local JVM path | Policy lives on proxy/server |
+| Library with its own cache | May skip re-lookup | Distinguish library cache from JVM cache |
 
-Ví dụ thực tế có thể có thư viện networking với DNS resolver tùy biến hoặc lựa chọn DoH. Không được khẳng định một thư viện cụ thể chắc chắn dùng/bỏ qua SPI chỉ từ tên sản phẩm; phiên bản, adapter và configuration quyết định đường đi.
+Real-world projects often include networking libraries with customizable DNS resolvers or DoH options. Never declare a specific library definitely uses/ignores the SPI based solely on product name; version, adapter, and configuration decide the path.
 
-### 10.2. Vì sao điều này quan trọng cho timeout?
+### 10.2. Why Does This Matter for Timeouts?
 
-Nếu hệ thống gắn provider custom với budget 500 ms, còn thư viện HTTP sử dụng một DNS client riêng có retry 5 giây, request từ thư viện đó vẫn có thể chờ quá 500 ms.
+If your system installs a custom provider with a 500 ms budget, yet an HTTP library uses its own DNS client with a 5-second retry, requests from that library can still wait beyond 500 ms.
 
-Ngược lại, một HTTP client có request timeout 2 giây không tự chứng minh custom provider của `InetAddress` sẽ dừng network request sau 2 giây nếu provider không hỗ trợ hủy.
+Conversely, an HTTP client with a 2-second request timeout does not prove a custom `InetAddress` provider will abort its network request after 2 seconds if the provider lacks cancellation support.
 
-**Kết luận kiến trúc:** DNS timeout và observability phải được cấu hình, kiểm thử tại **mọi đường phân giải tên thật sự được sử dụng**; không chỉ tại provider được đăng ký.
+**Architectural conclusion:** DNS timeouts and observability must be configured and tested on **every name-resolution path actually in use**, not only on the registered provider.
 
-## 11. Kiểm tra thực nghiệm thư viện có đi qua SPI hay không
+## 11. Empirically Checking Whether a Library Goes Through the SPI
 
-Đừng suy ra từ một class name hoặc từ việc ứng dụng chạy thành công. Đề xuất quy trình:
+Do not infer from a class name or because the application succeeds. Recommended procedure:
 
-1. Liệt kê HTTP/database/message clients và SDK networking của ứng dụng.
-2. Tìm cấu hình như `DnsResolver`, `NameResolver`, `ResolverGroup` hoặc adapter tương tự trong tài liệu của **đúng phiên bản** thư viện.
-3. Xác định implementation đang sử dụng có gọi `InetAddress` hay gửi network query riêng.
-4. Đăng ký một provider fixture như phần 8 trong JVM thử nghiệm mới.
-5. Dùng một hostname fixture được kiểm soát, tránh public DNS.
-6. Quan sát kết quả/marker phía provider nếu có. Không yêu cầu đúng một call vì cache và điều kiện runtime.
-7. Chạy cùng request qua từng client/transport của ứng dụng.
-8. So sánh client nào nhận IP fixture, client nào dùng resolver khác.
-9. Ghi kết quả theo client version, JDK vendor/version, OS và configuration.
+1. Inventory the application's HTTP/database/message clients and networking SDKs.
+2. Look up settings such as `DnsResolver`, `NameResolver`, `ResolverGroup`, or similar adapters in the documentation for the **exact library version**.
+3. Determine whether the active implementation calls `InetAddress` or sends its own network queries.
+4. Register a fixture provider as in Section 8 in a fresh test JVM.
+5. Use a controlled fixture hostname, avoiding public DNS.
+6. Observe provider-side results/markers if present. Do not demand exactly one call due to caching and runtime conditions.
+7. Issue the same request through each client/transport in the application.
+8. Compare which clients receive the fixture IP and which use a different resolver.
+9. Record findings by client version, JDK vendor/version, OS, and configuration.
 
-Tách test `InetAddress` trực tiếp với test integration của thư viện. Một test `InetAddress.getByName("fixture.test")` thành công chỉ xác nhận provider được gọi trong đường đi đó; nó **không** chứng minh tất cả client trong JVM đều sử dụng provider.
+Separate direct `InetAddress` tests from library integration tests. A passing `InetAddress.getByName("fixture.test")` test only confirms the provider was called on that path; it does **not** prove all clients in the JVM use the provider.
 
-Khi muốn chắc chắn một client đi qua provider, nên có instrumentation/metric ở nhánh provider, không chỉ suy luận từ địa chỉ IP cuối cùng vì có thể tồn tại cache hoặc cấu hình trùng kết quả.
+To be certain a client goes through the provider, add instrumentation/metrics on the provider branch rather than inferring solely from the final IP address, since caches or overlapping configs may produce identical IPs.
 
-## 12. Cache không phải timeout
+## 12. Cache Is Not a Timeout
 
-`InetAddress` có cache cho lookup thành công và thất bại. Các security properties liên quan gồm:
+`InetAddress` caches both successful and failed lookups. Related security properties include:
 
-- `networkaddress.cache.ttl`: tuổi thọ positive cache.
-- `networkaddress.cache.negative.ttl`: tuổi thọ negative cache.
-- `networkaddress.cache.stale.ttl`: chính sách giữ kết quả stale trong các JDK hỗ trợ.
+- `networkaddress.cache.ttl`: positive cache lifetime.
+- `networkaddress.cache.negative.ttl`: negative cache lifetime.
+- `networkaddress.cache.stale.ttl`: stale-entry retention policy on JDKs that support it.
 
-Đây là **cache TTL**, khác với network timeout. Cấu hình positive cache TTL 30 giây không có nghĩa một DNS lookup mới sẽ timeout sau 30 giây.
+These are **cache TTLs**, distinct from network timeouts. Setting positive cache TTL to 30 seconds does not mean a new DNS lookup times out after 30 seconds.
 
-Hệ quả khi kiểm thử:
+Testing consequences:
 
-- Lookup đầu có thể gọi provider, lookup kế tiếp nhận kết quả từ cache.
-- Một thất bại có thể được negative-cache tạm thời và không lặp lại network ngay.
-- Cache của thư viện bên ngoài là một lớp nữa, có TTL độc lập.
-- Không mặc định cache sẽ có TTL giống nhau trên mọi JDK/vendor/configuration.
+- The first lookup may hit the provider, while subsequent lookups return cached results.
+- A failure may be temporarily negative-cached and not immediately retry the network.
+- An external library's cache is an extra layer with an independent TTL.
+- Do not assume identical default cache TTLs across all JDKs/vendors/configurations.
 
-Khi đo latency của provider, cần phân biệt cache hit, cache miss, lookup network mới và retry. Không dựa vào việc gọi cùng hostname hai lần rồi đo thời gian để suy ra timeout thật.
+When measuring provider latency, separate cache hits, cache misses, fresh network lookups, and retries. Never call the same hostname twice and time it to infer true timeouts.
 
-### 12.1. Kiểm chứng với JVM mới
+### 12.1. Verifying with a Fresh JVM
 
-Vì resolver toàn hệ thống và cache nằm trong phạm vi JVM, bài kiểm thử khởi chạy JVM riêng cho mỗi cấu hình sẽ dễ tái hiện hơn việc cố sửa property hoặc provider trong cùng một process.
+Because the system-wide resolver and cache live at JVM scope, tests spawning a separate JVM per configuration are far more reproducible than trying to alter properties or providers within one process.
 
-Không khuyến nghị ứng dụng production thay đổi security property cache trong lúc chạy để buộc DNS call mới; hãy dùng cấu hình startup rõ ràng, fixture và instrumentation phù hợp.
+Production applications are not advised to mutate cache security properties at runtime to force fresh DNS calls; use explicit startup configuration, fixtures, and proper instrumentation.
 
-## 13. LookupPolicy không phải thời gian chờ
+## 13. LookupPolicy Is Not a Wait Timeout
 
-`InetAddressResolver.LookupPolicy` chứa các đặc tính về IP family và ordering:
+`InetAddressResolver.LookupPolicy` holds IP family and ordering characteristics:
 
 - `LookupPolicy.IPV4`
 - `LookupPolicy.IPV6`
 - `LookupPolicy.IPV4_FIRST`
 - `LookupPolicy.IPV6_FIRST`
 
-Dùng `lookupPolicy.characteristics()` để đọc bitmask. Một provider cần trả kết quả phù hợp family được yêu cầu, đồng thời bảo toàn ordering khi có cả IPv4 và IPv6.
+Use `lookupPolicy.characteristics()` to read the bitmask. A provider must return results matching the requested family while preserving ordering when both IPv4 and IPv6 exist.
 
-Không nhầm:
+Do not confuse:
 
-- IPv4/IPv6 preference: chính sách **nên trả loại địa chỉ nào và thứ tự nào**.
-- Timeout/retry: chính sách **được phép chờ bao lâu và thử mấy lần**.
+- IPv4/IPv6 preference: policy for **which address types and order to return**.
+- Timeout/retry: policy for **how long to wait and how many times to retry**.
 
-Một provider có thể thực hiện tra cứu A/AAAA tuần tự hoặc song song tùy thiết kế. Vì API public không truyền deadline, nếu muốn overall budget, provider phải tính ngân sách cho cả hai loại truy vấn và các lần retry.
+A provider may perform A/AAAA lookups sequentially or in parallel depending on its design. Because the public API passes no deadline, to enforce an overall budget the provider must budget across both query types and retries.
 
-### 13.1. Forward và reverse là hai hoạt động khác nhau
+### 13.1. Forward and Reverse Are Two Separate Operations
 
-`lookupByName` chuyển hostname thành địa chỉ IP. `lookupByAddress` nhận byte IP dài 4 (IPv4) hoặc 16 (IPv6) và tìm hostname tương ứng.
+`lookupByName` translates a hostname into IP addresses. `lookupByAddress` takes 4-byte (IPv4) or 16-byte (IPv6) IP bytes and finds the corresponding hostname.
 
-Một reverse lookup cũng có thể chậm hoặc thất bại. Nếu provider chỉ áp đặt timeout cho forward lookup, ứng dụng gọi `getCanonicalHostName()` vẫn có nguy cơ block lâu. Chính sách timeout cần bao phủ **cả hai hướng** nếu kiến trúc sử dụng chúng.
+A reverse lookup can also be slow or fail. If a provider enforces timeouts only on forward lookups, calls to `getCanonicalHostName()` still risk blocking indefinitely. Timeout policies should cover **both directions** if the architecture uses both.
 
-## 14. Cách xử lý cancellation và thread resource
+## 14. Handling Cancellation and Thread Resources
 
-Một resolver đồng bộ có thể chiếm thread trong khi chờ backend trả kết quả. Đây là vấn đề latency và capacity, đặc biệt khi ứng dụng có nhiều request đồng thời.
+A synchronous resolver can occupy a thread while waiting for a backend response. This affects both latency and capacity, especially under high concurrency.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Hạn chế số lookup network đồng thời nếu backend không chịu tải lớn.
-2. Dùng timeout ở tầng I/O thực sự có thể kết thúc thao tác.
-3. Có overall deadline để tránh retry vô hạn.
-4. Giải phóng socket/resource trong `finally` hoặc try-with-resources.
-5. Không giả định `Thread.interrupt()` có thể dừng mọi native DNS call ngay lập tức.
-6. Không tạo vô hạn worker thread chỉ vì caller đã timeout.
-7. Ghi metric latency của **lookup thật**, không chỉ thời gian chờ kết quả ở request thread.
-8. Theo dõi active lookups, queue depth, timeout count, failure count và fallback count.
+1. Limit concurrent network lookups if the backend cannot absorb heavy bursts.
+2. Apply timeouts at an I/O layer that can genuinely terminate the operation.
+3. Enforce an overall deadline to avoid unbounded retries.
+4. Release sockets/resources in `finally` or try-with-resources.
+5. Do not assume `Thread.interrupt()` can immediately halt all native DNS calls.
+6. Do not spawn unbounded worker threads merely because callers timed out.
+7. Record latency metrics for the **actual lookup**, not just request-thread wait time.
+8. Monitor active lookups, queue depth, timeout counts, failure counts, and fallback counts.
 
-Virtual threads có thể giúp đơn giản hóa cấu trúc đồng thời trong các tình huống phù hợp, nhưng chúng không thay thế việc quản lý deadline của DNS backend hoặc làm một SPI đồng bộ tự động có tham số timeout. Cần kiểm tra implementation thực tế và khả năng hủy của I/O đang dùng.
+Virtual threads can simplify concurrency structure in suitable scenarios, yet they do not replace DNS backend deadline management or turn a synchronous SPI into one with a timeout parameter. Verify the actual implementation and cancellation support of the underlying I/O used.
 
-Không dùng `Thread.stop()` hay các thủ thuật dừng thread cưỡng bức đã lỗi thời để xử lý lookup chậm.
+Never use `Thread.stop()` or deprecated forced thread-stopping tricks to handle slow lookups.
 
-## 15. Chẩn đoán timeout end-to-end
+## 15. Diagnosing End-to-End Timeouts
 
-Giả sử một API HTTP thỉnh thoảng chậm 8 giây dù được cấu hình connect timeout 1 giây. Không vội kết luận timeout của HTTP client bị bỏ qua.
+Suppose an HTTP API occasionally takes 8 seconds despite a configured 1-second connect timeout. Do not jump to the conclusion that the HTTP client's timeout is broken.
 
-Cần ghi các mốc:
+Record timestamps for each stage:
 
 ~~~text
-T0: request bắt đầu
-T1: bắt đầu resolve hostname
-T2: hoàn tất resolve / lấy từ cache
-T3: bắt đầu TCP connect
-T4: kết nối thành công hoặc thất bại
-T5: gửi request
-T6: đọc response
-T7: request hoàn thành
+T0: request starts
+T1: hostname resolution starts
+T2: resolution completes / retrieved from cache
+T3: TCP connect starts
+T4: connection succeeds or fails
+T5: request sent
+T6: response read
+T7: request completes
 ~~~
 
-Đo từng pha khi thư viện cho phép instrumentation:
+Measure each phase where the library exposes instrumentation:
 
-| Khoảng thời gian | Ý nghĩa | Thành phần cần kiểm tra |
+| Interval | Meaning | Component to Inspect |
 |---|---|---|
-| T1 → T2 | DNS resolution | InetAddress provider hoặc resolver riêng của client |
-| T3 → T4 | TCP connect | Connect timeout, mạng, proxy |
+| T1 → T2 | DNS resolution | InetAddress provider or client's own resolver |
+| T3 → T4 | TCP connect | Connect timeout, network, proxy |
 | T5 → T6 | Response latency | Server, HTTP request/read timeout |
-| T0 → T7 | End-to-end latency | Deadline toàn request và các bước chờ |
+| T0 → T7 | End-to-end latency | Overall request deadline and wait stages |
 
-Không phải thư viện nào cũng có callback cho từng mốc. Nếu không đo được chính xác, hãy dùng fixture/instrumentation ở lớp kiểm soát được và ghi rõ giới hạn kết luận.
+Not every library provides callbacks for every milestone. When exact measurements are unavailable, use fixtures/instrumentation at controllable layers and clearly document measurement limits.
 
-Với sự cố thực tế, ghi JDK version, client/library version, hostname đã sanitize, provider được chọn nếu đo được, trạng thái cache, timeout/retry config và môi trường OS. Tránh log dữ liệu nhạy cảm hoặc hostname không đáng tin cậy một cách thiếu giới hạn.
+For real incidents, record JDK version, client/library version, sanitized hostname, selected provider if observable, cache state, timeout/retry config, and OS environment. Avoid unbounded logging of sensitive data or untrusted hostnames.
 
-## 16. Kiểm thử hành vi timeout có kiểm soát
+## 16. Testing Timeout Behavior Under Control
 
-### 16.1. Unit test cho thuật toán budget
+### 16.1. Unit Tests for Budget Algorithms
 
-Không cần DNS internet. Dùng fake clock/fake DNS transport để trả các trường hợp:
+Internet DNS is unnecessary. Use a fake clock/fake DNS transport to simulate:
 
-- Kết quả trước deadline.
-- Một attempt timeout nhưng lần sau thành công.
-- Hết overall deadline trước attempt tiếp theo.
-- Backend trả lỗi không retry được.
-- Cancellation trong lúc chờ.
-- IPv4 và IPv6 dùng chung ngân sách.
+- Result arriving before deadline.
+- One attempt timing out, next attempt succeeding.
+- Overall deadline expiring before the next attempt.
+- Backend returning a non-retryable error.
+- Cancellation while waiting.
+- IPv4 and IPv6 sharing the same budget.
 
-Assert các invariants:
+Assert these invariants:
 
-- Không khởi chạy attempt mới khi ngân sách đã hết.
-- Không retry vượt số lần cho phép.
-- Không bỏ qua cancellation nếu transport hỗ trợ.
-- Không coi `UnknownHostException` là bằng chứng duy nhất của NXDOMAIN.
-- Không gọi hệ thống mạng thật trong unit test.
+- No new attempt starts after budget exhaustion.
+- Never retry beyond the allowed count.
+- Do not ignore cancellation if the transport supports it.
+- Do not treat `UnknownHostException` as sole proof of NXDOMAIN.
+- Never hit real networks in unit tests.
 
-### 16.2. Integration test cho provider SPI
+### 16.2. Integration Tests for the Provider SPI
 
-Dùng provider fixture ở phần 8, JVM mới và `InetAddress.getAllByName("fixture.test")`.
+Use the fixture provider from Section 8, a fresh JVM, and `InetAddress.getAllByName("fixture.test")`.
 
-Kiểm tra:
+Verify:
 
-- Provider được phát hiện qua ServiceLoader.
-- Tên fixture nhận IP cố định từ provider.
-- Hostname không thuộc fixture delegate đúng nhánh đã thiết kế, nhưng không bắt buộc gọi DNS ngoài mạng trong CI.
-- Reverse lookup và LookupPolicy được kiểm tra bằng fixture thích hợp.
-- Cache/khởi tạo khiến số lượt gọi provider có thể khác số lượt gọi API.
+- Provider is discovered via ServiceLoader.
+- Fixture name receives the fixed IP from the provider.
+- Non-fixture hostnames delegate to the designed branch without requiring external internet DNS in CI.
+- Reverse lookup and LookupPolicy are verified with suitable fixtures.
+- Caching/initialization may cause provider invocation counts to differ from API call counts.
 
-### 16.3. Integration test cho thư viện có resolver riêng
+### 16.3. Integration Tests for Libraries with Custom Resolvers
 
-Mỗi client có thể có đường resolution khác nhau. Kiểm tra trên đúng phiên bản/configuration mà sản phẩm sử dụng:
+Each client may have a distinct resolution path. Test the exact version/configuration used in production:
 
-- Nhánh dùng `InetAddress` có nhận fixture provider không?
-- Nhánh dùng resolver riêng có bỏ qua fixture không?
-- Timeout của client áp dụng vào DNS, connect hay request?
-- Sau timeout, còn I/O/worker nào tiếp tục chạy không?
-- Retry có làm tổng request vượt budget không?
-- Hai kiểu client có khác nhau khi cache hit/miss không?
+- Does the `InetAddress`-based branch pick up the fixture provider?
+- Does a custom-resolver branch bypass the fixture?
+- Does the client's timeout apply to DNS, connect, or request?
+- After a timeout, do any I/O operations or workers continue running?
+- Do retries push total request duration past budget?
+- Do the two client paths differ on cache hit vs. miss?
 
-Không cần làm chậm public DNS hoặc đánh vào nameserver production để kiểm thử. Dùng fake transport, local stub DNS server hoặc môi trường kiểm soát có timeout ngắn.
+Do not slow down public DNS or hit production nameservers for testing. Use a fake transport, local stub DNS server, or controlled environment with short timeouts.
 
-## 17. Những hiểu lầm cần tránh
+## 17. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| JEP 418 làm DNS lookup thành API bất đồng bộ | SPI có hai phương thức lookup đồng bộ |
-| `Stream<InetAddress>` nghĩa là async | Stream là tập kết quả, không phải CompletionStage |
-| SPI truyền timeout vào `LookupPolicy` | LookupPolicy chỉ mang family/order, không mang deadline |
-| Đã đặt TCP connect timeout nên DNS chắc chắn hết hạn cùng lúc | DNS có thể chạy trước TCP connect và dùng timeout riêng |
-| `Future.get(timeout)` chấm dứt chắc chắn DNS đang block | Caller hết thời gian chờ; underlying task có thể vẫn chạy |
-| Provider có timeout nên mọi thư viện trong JVM đều được bảo vệ | Chỉ đường đi qua InetAddress SPI mới chịu ảnh hưởng |
-| Mọi lần gọi `InetAddress.getByName` đều gọi provider | Cache, literal và đường xử lý khác có thể tránh lookup |
-| `networkaddress.cache.ttl` là DNS timeout | TTL là vòng đời cache, không phải latency budget |
-| Resolver custom có thể gọi lại `InetAddress.getByName` để delegate | Có thể gây recursion; dùng `builtinResolver()` hoặc DNS client riêng |
-| `UnknownHostException` luôn có nghĩa domain không tồn tại | Có nhiều nguyên nhân, bao gồm lỗi mạng/timeout tùy provider |
-| Virtual threads tự giải quyết DNS timeout | Cần timeout và cancellation thật ở network backend |
-| Có hai provider thì có thể dựa vào thứ tự ưu tiên ổn định | Discovery order implementation-specific; tránh cấu hình mơ hồ |
+| JEP 418 makes DNS lookup an asynchronous API | The SPI has two synchronous lookup methods |
+| `Stream<InetAddress>` implies async | Stream represents a result set, not a CompletionStage |
+| SPI passes timeouts inside `LookupPolicy` | LookupPolicy carries only family/order, not deadlines |
+| Setting TCP connect timeout ensures DNS expires within it | DNS may run before TCP connect with its own timeout |
+| `Future.get(timeout)` reliably terminates blocking DNS | Caller stops waiting; underlying task may continue running |
+| A provider with timeouts protects all libraries in the JVM | Only paths going through the InetAddress SPI are affected |
+| Every `InetAddress.getByName` call invokes the provider | Cache, literals, and other paths can bypass lookups |
+| `networkaddress.cache.ttl` is a DNS timeout | TTL is cache lifetime, not a latency budget |
+| Custom resolvers can call `InetAddress.getByName` back to delegate | Can cause recursion; use `builtinResolver()` or a private DNS client |
+| `UnknownHostException` always means the domain does not exist | Has multiple causes, including network/timeout errors depending on provider |
+| Virtual threads solve DNS timeouts automatically | Real network backend timeouts and cancellation are still required |
+| With two providers, you can rely on stable priority ordering | Discovery order is implementation-specific; avoid ambiguous configs |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Đọc hợp đồng SPI
+### Exercise 1 — Reading the SPI Contract
 
-Đọc Javadoc của `InetAddressResolver` và `LookupPolicy` trên JDK mục tiêu.
+Read the Javadoc of `InetAddressResolver` and `LookupPolicy` on your target JDK.
 
-**Tiêu chí đạt:** Chỉ ra được hai phương thức lookup, kiểu trả về, exception được khai báo và việc không có tham số timeout.
+**Pass criterion:** Identify the two lookup methods, return types, declared exceptions, and the absence of timeout parameters.
 
-### Bài 2 — Đăng ký fixture provider
+### Exercise 2 — Registering a Fixture Provider
 
-Sử dụng ví dụ `TestResolverProvider`, đóng gói service registration và chạy `Probe` trong JVM mới.
+Use the `TestResolverProvider` example, package service registration, and run `Probe` in a fresh JVM.
 
-**Tiêu chí đạt:** `fixture.test` được resolve thành địa chỉ fixture, không cần public DNS; biết vì sao có thể phải kiểm tra module graph.
+**Pass criterion:** `fixture.test` resolves to the fixture address without public DNS; understand why checking the module graph may be necessary.
 
-### Bài 3 — Thiết kế ngân sách DNS
+### Exercise 3 — Designing a DNS Budget
 
-Đề xuất chính sách overall 800 ms, tối đa hai attempt và per-attempt cap 350 ms.
+Propose a policy with an 800 ms overall budget, at most two attempts, and a 350 ms per-attempt cap.
 
-**Tiêu chí đạt:** Có xét thời gian còn lại trước mỗi attempt; biết rằng transport phải enforce timeout, không chỉ kiểm tra đồng hồ ở caller.
+**Pass criterion:** Account for remaining time before each attempt; understand that the transport must enforce timeouts, not just caller clock checks.
 
-### Bài 4 — Phân biệt timeout ở các tầng
+### Exercise 4 — Distinguishing Timeouts Across Layers
 
-Cho một tình huống DNS 3 giây, TCP connect 100 ms, HTTP response 200 ms. Client chỉ có connect timeout 500 ms.
+Given a 3-second DNS lookup, 100 ms TCP connect, and 200 ms HTTP response, where the client only has a 500 ms connect timeout.
 
-**Tiêu chí đạt:** Giải thích được vì sao không thể kết luận end-to-end request luôn dưới 500 ms.
+**Pass criterion:** Explain why you cannot conclude end-to-end requests will always stay under 500 ms.
 
-### Bài 5 — Kiểm tra thư viện có resolver riêng
+### Exercise 5 — Auditing Libraries with Custom Resolvers
 
-Chọn hai client networking mà dự án thực sự dùng, xác định đường đi DNS của từng client qua cấu hình/tài liệu hoặc fixture provider.
+Pick two networking clients your project actually uses and trace each client's DNS path via config/docs or a fixture provider.
 
-**Tiêu chí đạt:** Không suy luận rằng mọi client tự động dùng `InetAddressResolverProvider`; ghi bằng chứng cho từng implementation.
+**Pass criterion:** Do not assume every client automatically uses `InetAddressResolverProvider`; record evidence for each implementation.
 
-### Bài 6 — Reverse lookup và cache
+### Exercise 6 — Reverse Lookup and Caching
 
-Dùng fixture IP và `getCanonicalHostName()` để khảo sát reverse; chạy test trong JVM mới và quan sát cache có thể ảnh hưởng số lượt gọi.
+Use a fixture IP and `getCanonicalHostName()` to explore reverse lookups; run tests in a fresh JVM and observe how caching affects call counts.
 
-**Tiêu chí đạt:** Phân biệt forward, reverse, cache hit và invocation của provider; không assert chính xác số request mạng khi contract không bảo đảm.
+**Pass criterion:** Distinguish forward, reverse, cache hits, and provider invocations; do not assert exact network call counts when the contract does not guarantee them.
 
-## 19. Checklist áp dụng vào dự án
+## 19. Project Adoption Checklist
 
-- [ ] Xác định phiên bản JDK có `InetAddressResolverProvider` (Java 18+).
-- [ ] Xác định hostname resolution thực sự đi qua `InetAddress` hay resolver riêng.
-- [ ] Không coi SPI là API async hoặc có built-in request deadline.
-- [ ] Có overall budget và per-attempt timeout cho DNS backend do mình kiểm soát.
-- [ ] Có chính sách retry/backoff hữu hạn.
-- [ ] Có cách giải phóng resource và xử lý cancellation hợp lý.
-- [ ] Không nhầm connect/read/request timeout với DNS lookup timeout.
-- [ ] Không nhầm cache TTL với latency deadline.
-- [ ] Có test timeout với fake transport, không phụ thuộc DNS internet.
-- [ ] Có integration test provider registration ở JVM riêng.
-- [ ] Đã kiểm tra LookupPolicy và reverse lookup khi cần.
-- [ ] Không gọi lại `InetAddress.getByName` từ chính provider custom.
-- [ ] Đã kiểm tra đường DNS và timeout của từng thư viện networking.
-- [ ] Không phụ thuộc thứ tự ServiceLoader khi có nhiều provider.
-- [ ] Không sử dụng API nội bộ/legacy để thay thế SPI công khai.
-- [ ] Có metric latency, timeout, retry, cache hit/miss để chẩn đoán production.
+- [ ] Confirm JDK version includes `InetAddressResolverProvider` (Java 18+).
+- [ ] Determine whether hostname resolution actually passes through `InetAddress` or a separate resolver.
+- [ ] Do not treat the SPI as async or having a built-in request deadline.
+- [ ] Enforce an overall budget and per-attempt timeout for DNS backends under your control.
+- [ ] Implement bounded retry/backoff policies.
+- [ ] Provide resource cleanup and sensible cancellation handling.
+- [ ] Do not confuse connect/read/request timeouts with DNS lookup timeouts.
+- [ ] Do not confuse cache TTL with latency deadlines.
+- [ ] Write timeout tests using a fake transport, independent of internet DNS.
+- [ ] Include provider registration integration tests in a separate JVM.
+- [ ] Verify `LookupPolicy` and reverse lookups where required.
+- [ ] Never call `InetAddress.getByName` back from inside a custom provider.
+- [ ] Audit DNS paths and timeouts for every networking library.
+- [ ] Never depend on ServiceLoader order when multiple providers exist.
+- [ ] Never use internal/legacy APIs instead of the public SPI.
+- [ ] Emit latency, timeout, retry, and cache hit/miss metrics for production diagnostics.
 
-## 20. Tài liệu chính thức
+## 20. Official References
 
-1. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): mục tiêu và phạm vi thay đổi từ Java 18.
-2. [InetAddressResolver — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): chữ ký lookup đồng bộ, LookupPolicy, UnknownHostException.
-3. [InetAddressResolverProvider — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): cơ chế chọn một resolver toàn JVM và ServiceLoader.
-4. [InetAddressResolverProvider.Configuration — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `builtinResolver()` và `lookupLocalHostName()`.
-5. [InetAddressResolver.LookupPolicy — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): lựa chọn IPv4/IPv6 và ordering.
-6. [InetAddress — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): system-wide resolver, lookup APIs, caching và reverse lookup.
-7. [Future — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): ý nghĩa `get(timeout)` và `cancel(boolean)`.
-8. [System — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html): `nanoTime()` để đo elapsed time.
-9. [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): bối cảnh concurrency hiện đại, không thay thế deadline của DNS backend.
+1. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): goals and scope of changes since Java 18.
+2. [InetAddressResolver — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): synchronous lookup signatures, LookupPolicy, UnknownHostException.
+3. [InetAddressResolverProvider — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): JVM-wide resolver selection and ServiceLoader.
+4. [InetAddressResolverProvider.Configuration — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `builtinResolver()` and `lookupLocalHostName()`.
+5. [InetAddressResolver.LookupPolicy — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.LookupPolicy.html): IPv4/IPv6 selection and ordering.
+6. [InetAddress — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): system-wide resolver, lookup APIs, caching, and reverse lookup.
+7. [Future — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): semantics of `get(timeout)` and `cancel(boolean)`.
+8. [System — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html): `nanoTime()` for measuring elapsed time.
+9. [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): modern concurrency context, does not replace DNS backend deadlines.
 
-**Kết quả cần đạt:** Bạn phân biệt được phạm vi `InetAddressResolverProvider` với các thư viện DNS riêng, hiểu vì sao SPI đồng bộ không tự mang timeout và biết đặt giới hạn thời gian tại backend/provider hoặc client thích hợp. Khi kiểm tra hệ thống, hãy phân tách DNS latency, TCP connect, response time và cache, đồng thời dùng fixture/JVM riêng để xác nhận đường đi resolver trên JDK hiện đại.
+**Outcome:** You can distinguish the scope of `InetAddressResolverProvider` from custom DNS libraries, understand why the synchronous SPI does not carry built-in timeouts, and know where to place time limits in the backend/provider or appropriate client. When auditing systems, separate DNS latency, TCP connect, response time, and caching, while using fixtures and separate JVMs to verify resolver paths on modern JDKs.

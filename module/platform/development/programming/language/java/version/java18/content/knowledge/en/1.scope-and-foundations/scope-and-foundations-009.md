@@ -1,178 +1,178 @@
-# Phân loại kết quả quan sát theo bảo đảm API, đặc tính hệ điều hành và hành vi riêng của bản JDK
+# Classifying Observed Results by API Guarantees, OS Characteristics, and JDK-Specific Behavior
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Biết phân biệt kết quả nào được Java SE/JDK API bảo đảm, kết quả nào phụ thuộc hệ điều hành hoặc môi trường, kết quả nào thuộc implementation của vendor/bản JDK, và kết quả nào specification để ngỏ. Áp dụng cách phân loại này khi kiểm chứng UTF-8 mặc định, Simple Web Server, Javadoc snippet, resolver SPI, reflection và MethodHandle trên JDK hiện đại.
+> **Goal:** Know how to distinguish results guaranteed by Java SE/JDK APIs, results dependent on the OS or environment, results belonging to a vendor/JDK implementation, and results intentionally left unspecified by the specification. Apply this classification when verifying default UTF-8, Simple Web Server, Javadoc snippets, the resolver SPI, reflection, and `MethodHandle` on modern JDKs.
 
-## 1. Kết quả quan sát không tự động là hợp đồng
+## 1. An Observed Result Is Not Automatically a Contract
 
-Khi chạy một chương trình Java, ta nhìn thấy output, exception, thứ tự phần tử, thời gian thực thi hoặc một hành vi cụ thể. Nhưng việc một kết quả xuất hiện trên máy của mình **không có nghĩa mọi JDK và mọi hệ điều hành đều phải tạo ra kết quả đó**.
+When running a Java program, we observe outputs, exceptions, element order, execution times, or specific behaviors. Yet seeing a result on your own machine **does not mean every JDK and every OS must produce that same result**.
 
-Ví dụ:
+For example:
 
-- `Charset.defaultCharset()` trả về `UTF-8` trên JDK hiện đại theo mặc định là hành vi được JEP 400 và API mô tả.
-- `InetAddress.getAllByName("example.com")` trả về một danh sách IP cụ thể phụ thuộc DNS, mạng, resolver và thời điểm.
-- `Method.invoke()` bọc exception của method đích trong `InvocationTargetException` là hợp đồng API.
-- JDK 18 thay đổi triển khai core reflection bằng method handles là chi tiết triển khai của JDK; ứng dụng không được phụ thuộc vào lớp nội bộ hay đường đi tối ưu cụ thể.
-- `jwebserver` là công cụ JDK được tài liệu hóa; sự hiện diện của nó phụ thuộc bộ JDK/runtime image đang dùng.
+- `Charset.defaultCharset()` returning `UTF-8` by default on modern JDKs is behavior described by JEP 400 and the API.
+- `InetAddress.getAllByName("example.com")` returning a specific IP list depends on DNS, network, resolver, and timing.
+- `Method.invoke()` wrapping a target method's exception in `InvocationTargetException` is an API contract.
+- JDK 18 changing core reflection's implementation to use method handles is a JDK implementation detail; applications must not depend on internal classes or specific optimization paths.
+- `jwebserver` is a documented JDK tool; its availability depends on the JDK/runtime image in use.
 
-Nếu không phân loại, một bài học có thể vô tình biến output tình cờ thành expected output bắt buộc. Khi chạy trên vendor khác, JDK patch khác hoặc OS khác, test sẽ báo lỗi dù chương trình vẫn tuân thủ hợp đồng.
+Without classification, a lesson can accidentally turn an incidental output into a mandatory expected result. When run on another vendor, JDK patch, or OS, tests will fail even though the program still conforms to the contract.
 
-Mục tiêu của bài này là trả lời bốn câu hỏi trước khi viết assertion:
+This lesson aims to answer four questions before writing an assertion:
 
-1. **Specification/API cam kết điều gì?**
-2. **Điều gì phụ thuộc OS, locale, filesystem, DNS, mạng hoặc cấu hình?**
-3. **Điều gì được tài liệu hóa riêng cho JDK/tool/vendor?**
-4. **Điều gì không được đặc tả đủ để có thể so khớp chính xác?**
+1. **What does the specification/API commit to?**
+2. **What depends on OS, locale, filesystem, DNS, network, or configuration?**
+3. **What is documented specifically for a JDK/tool/vendor?**
+4. **What is not specified tightly enough to exact-match?**
 
-## 2. Các nhóm kết quả cần phân biệt
+## 2. Result Categories to Distinguish
 
-Các nhóm dưới đây là cách phân loại thực dụng để thiết kế ví dụ và test. Một quan sát có thể thuộc nhiều nhóm cùng lúc: API có thể bảo đảm cách trả kết quả, trong khi dữ liệu cụ thể do môi trường quyết định.
+The categories below offer a practical taxonomy for designing examples and tests. One observation can belong to multiple categories at once: the API may guarantee how a result is returned while the environment supplies the concrete data.
 
-### 2.1. Hành vi được Java SE/API contract bảo đảm
+### 2.1. Behavior Guaranteed by Java SE / API Contracts
 
-Đây là hành vi được mô tả trong Java Language Specification, Java Virtual Machine Specification hoặc Java SE API Specification. Một implementation Java SE phù hợp phải đáp ứng hợp đồng đó.
+This is behavior specified in the Java Language Specification, Java Virtual Machine Specification, or Java SE API Specification. Any conforming Java SE implementation must honor that contract.
 
-Ví dụ:
+Examples:
 
-- `String.strip()` loại bỏ khoảng trắng ở hai đầu theo định nghĩa của API.
-- `Method.invoke()` ném `InvocationTargetException` khi method đích ném exception.
-- `MethodHandle.invokeExact()` yêu cầu kiểu tại call site khớp chính xác method type của handle; mismatch có thể gây `WrongMethodTypeException`.
-- `Files.readString(path, UTF_8)` giải mã dữ liệu bằng charset được chỉ định.
-- `Charset.defaultCharset()` cung cấp default charset của JVM đang chạy.
+- `String.strip()` removes leading and trailing whitespace as defined by the API.
+- `Method.invoke()` throws `InvocationTargetException` when the target method throws an exception.
+- `MethodHandle.invokeExact()` requires call-site types to match the handle's method type exactly; a mismatch can cause `WrongMethodTypeException`.
+- `Files.readString(path, UTF_8)` decodes data using the specified charset.
+- `Charset.defaultCharset()` supplies the default charset of the running JVM.
 
-Khi test một hợp đồng, hãy kiểm tra đúng điều được API cam kết: kiểu kết quả, exception, cause, trạng thái hoặc quy tắc chuyển đổi. Không mở rộng kết luận sang những thuộc tính API không cam kết, chẳng hạn thứ tự, hiệu năng hoặc chuỗi message đầy đủ.
+When testing a contract, assert exactly what the API commits to: return type, exception, cause, state, or conversion rule. Do not extrapolate to uncommitted attributes such as ordering, performance, or exact message strings.
 
-### 2.2. Hành vi được tài liệu hóa riêng cho JDK hoặc công cụ JDK
+### 2.2. Behavior Documented Specifically for a JDK or JDK Tool
 
-Một số API và công cụ được JDK công bố nhưng không thuộc Java SE API portable. Chúng có tài liệu riêng và hữu ích khi dự án chủ động chọn JDK có thành phần đó.
+Some APIs and tools are published by the JDK yet do not belong to portable Java SE APIs. They have their own documentation and are useful when a project deliberately targets a JDK providing them.
 
-Ví dụ:
+Examples:
 
-- `jdk.httpserver` và các API `com.sun.net.httpserver`.
-- Công cụ `jwebserver` được bổ sung Simple Web Server trong Java 18 qua JEP 408.
-- `javadoc` và standard doclet hỗ trợ `{@snippet}` từ Java 18 qua JEP 413.
-- Các tùy chọn command line của `jwebserver`, `javadoc`, `jlink` và `jdeps`.
+- `jdk.httpserver` and `com.sun.net.httpserver` APIs.
+- The `jwebserver` tool enhanced with Simple Web Server in Java 18 via JEP 408.
+- `javadoc` and the standard doclet supporting `{@snippet}` starting in Java 18 via JEP 413.
+- Command-line options of `jwebserver`, `javadoc`, `jlink`, and `jdeps`.
 
-Với nhóm này, hãy ghi rõ JDK/tool version và đọc tool specification hoặc JDK API docs. Không tuyên bố tính năng là một phần của mọi implementation Java SE nếu nó chỉ được JDK cụ thể cung cấp.
+For this group, record the JDK/tool version and read the tool specification or JDK API docs. Do not claim a feature is part of every Java SE implementation if it is provided only by specific JDKs.
 
-### 2.3. Hành vi phụ thuộc hệ điều hành và môi trường
+### 2.3. Behavior Dependent on the Operating System and Environment
 
-Đây là kết quả chịu ảnh hưởng bởi cấu hình máy, OS, user permissions, locale, timezone, filesystem, DNS, network, terminal hoặc tài nguyên đang có.
+These are results influenced by machine config, OS, user permissions, locale, timezone, filesystem, DNS, network, terminal, or available resources.
 
-Ví dụ:
+Examples:
 
-- Địa chỉ IP của một hostname.
-- Tên đường dẫn, separator, case sensitivity và quyền truy cập file.
-- `System.lineSeparator()` và line ending trong file.
-- Locale/timezone mặc định.
-- Cổng TCP có đang bị tiến trình khác chiếm hay không.
-- File có thể được tạo, đổi tên hoặc xóa hay không theo quyền của user.
-- Encoding của terminal khi hiển thị output.
+- IP address of a hostname.
+- Path names, separators, case sensitivity, and file permissions.
+- `System.lineSeparator()` and file line endings.
+- Default locale/timezone.
+- Whether a TCP port is currently occupied by another process.
+- Whether a file can be created, renamed, or deleted under user permissions.
+- Terminal encoding when rendering output.
 
-Một API có thể định nghĩa rõ cách yêu cầu hệ điều hành thực hiện thao tác, nhưng kết quả thực tế vẫn phụ thuộc trạng thái của OS. Ví dụ `Files.delete(path)` có hợp đồng exception, song việc xóa thành công còn phụ thuộc file tồn tại, quyền và lock của hệ thống.
+An API may clearly define how it asks the OS to perform an operation, while the actual outcome still depends on OS state. For instance, `Files.delete(path)` has an exception contract, yet whether deletion succeeds depends on file existence, permissions, and system locks.
 
-### 2.4. Hành vi phụ thuộc implementation, vendor hoặc bản build JDK
+### 2.4. Behavior Dependent on Implementation, Vendor, or JDK Build
 
-Một số kết quả có thể thay đổi theo cách nhà cung cấp triển khai JVM, compiler, garbage collector, JIT, provider hoặc tool.
+Some outcomes vary with how a vendor implements the JVM, compiler, garbage collector, JIT, providers, or tools.
 
-Ví dụ:
+Examples:
 
-- Thời gian khởi động và thời gian chạy benchmark.
-- Chiến lược tối ưu JIT, inline hoặc layout đối tượng.
-- Chi tiết nội bộ của core reflection sau JEP 416.
-- Cách trình bày stack trace, đường dẫn source hoặc thông điệp lỗi ngoài phần API bảo đảm.
-- Build string, vendor name, patch number và một số lựa chọn cấu hình riêng của distribution.
+- Startup time and benchmark runtime.
+- JIT optimization strategies, inlining, or object layout.
+- Internal details of core reflection after JEP 416.
+- Stack trace formatting, source paths, or error messages beyond what the API guarantees.
+- Build strings, vendor names, patch numbers, and distribution-specific config choices.
 
-Chỉ dựa vào một kết quả quan sát trên Temurin, Oracle JDK, Corretto hoặc một vendor khác không đủ để khẳng định mọi JDK phải có cùng chi tiết đó. Nếu vendor có tài liệu cam kết cụ thể, ghi rõ đó là cam kết của vendor/build tương ứng.
+Observing a result once on Temurin, Oracle JDK, Corretto, or another vendor is not enough to assert every JDK must share that detail. If a vendor makes a specific commitment in its docs, note that it is a commitment of that vendor/build.
 
-### 2.5. Hành vi không được đặc tả đủ hoặc có chủ ý để ngỏ
+### 2.5. Behavior Unspecified or Intentionally Left Open
 
-Specification đôi khi không quy định một thứ tự hoặc một giá trị duy nhất. Trong trường hợp này, nhiều kết quả có thể đều hợp lệ.
+Specifications sometimes omit prescribing a unique order or a single value. In those cases, multiple results can all be valid.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Thứ tự duyệt entry trong một số API filesystem không được bảo đảm.
-- Thứ tự hoặc nội dung địa chỉ do resolver trả về có thể thay đổi theo DNS và môi trường.
-- Giá trị thời gian, header HTTP như `Date` và thời gian thực thi thay đổi theo thời điểm.
-- Thứ tự phát hiện provider không nên được giả định nếu hợp đồng không cam kết.
+- Iteration order of entries in certain filesystem APIs is not guaranteed.
+- Order or set of addresses returned by a resolver can vary by DNS and environment.
+- Timestamps, HTTP headers such as `Date`, and execution times vary over time.
+- Provider discovery order should not be assumed if the contract makes no commitment.
 
-Không nên gọi chung mọi khác biệt là “undefined behavior”. Java specification thường có cách mô tả riêng như unspecified behavior, implementation-dependent behavior hoặc các giới hạn được nêu trong API. Khi tài liệu không cam kết thứ tự, hãy nói “thứ tự không được bảo đảm” thay vì tự gán một thuật ngữ mạnh hơn.
+Do not loosely label every difference as "undefined behavior." Java specifications use distinct terms such as unspecified behavior, implementation-dependent behavior, or explicit API limits. When documentation makes no ordering commitment, say "order is not guaranteed" instead of applying a stronger term.
 
-## 3. Phân loại theo hai trục thay vì chỉ gắn một nhãn
+## 3. Classifying Along Two Axes Instead of a Single Label
 
-Một kết quả có thể vừa dựa trên hợp đồng API, vừa chịu tác động môi trường. Ví dụ `InetAddress.getAllByName()` có hợp đồng về việc trả về các địa chỉ phân giải được hoặc ném `UnknownHostException`, nhưng địa chỉ thực tế do resolver và DNS cung cấp.
+An outcome can rest on an API contract while also being shaped by the environment. For example, `InetAddress.getAllByName()` has a contract to return resolved addresses or throw `UnknownHostException`, while the actual addresses come from the resolver and DNS.
 
-Vì vậy, hãy ghi hai trục:
+Therefore, record two axes:
 
-- **Nguồn bảo đảm:** Java SE contract, JDK documented contract, vendor documentation, hoặc không có cam kết chính xác.
-- **Yếu tố quyết định giá trị:** đầu vào cố định, runtime option, OS, locale, DNS/network, filesystem, vendor/build hoặc thời gian.
+- **Source of guarantee:** Java SE contract, JDK documented contract, vendor documentation, or no exact commitment.
+- **Factor determining the concrete value:** fixed input, runtime option, OS, locale, DNS/network, filesystem, vendor/build, or time.
 
-Bảng ví dụ:
+Example table:
 
-| Quan sát | Nguồn bảo đảm | Yếu tố quyết định giá trị cụ thể |
+| Observation | Source of guarantee | Factor determining concrete value |
 |---|---|---|
-| `Method.invoke()` bọc exception target | Java SE API | Loại exception do method đích ném |
-| `Charset.defaultCharset()` trên JDK 18+ mặc định là UTF-8 | JEP 400 và Java SE API | Runtime option/cấu hình tương thích |
-| IP của `example.com` | Hợp đồng `InetAddress` | DNS, resolver, cache, mạng, thời điểm |
-| `jwebserver` phục vụ GET/HEAD | JDK tool specification | JDK/tool có mặt, file fixture, port, OS |
-| HTML do Javadoc tạo có snippet | JDK standard doclet | Phiên bản `javadoc`, doclet, nội dung source |
-| Thứ tự file từ directory stream | Không có thứ tự tổng quát được bảo đảm | Filesystem, OS, trạng thái thư mục |
-| Thời gian một method chạy | Không có hợp đồng thời gian cố định | CPU, JIT, GC, tải máy, runtime build |
+| `Method.invoke()` wraps target exception | Java SE API | Exception type thrown by target method |
+| `Charset.defaultCharset()` defaults to UTF-8 on JDK 18+ | JEP 400 and Java SE API | Runtime options / compatibility config |
+| IP of `example.com` | `InetAddress` contract | DNS, resolver, cache, network, time |
+| `jwebserver` serves GET/HEAD | JDK tool specification | JDK/tool present, fixture files, port, OS |
+| Javadoc HTML contains snippet | JDK standard doclet | `javadoc` version, doclet, source content |
+| File order from directory stream | No general order guaranteed | Filesystem, OS, directory state |
+| Execution time of a method | No fixed timing contract | CPU, JIT, GC, machine load, runtime build |
 
-Không dùng nhãn “OS-specific” để bỏ qua hợp đồng exception. Ví dụ `Files.readString()` có thể ném `IOException` theo API; lý do cụ thể như file permission hoặc filesystem state thuộc môi trường. Cả hai thông tin đều cần được ghi.
+Do not use the label "OS-specific" to ignore the exception contract. For example, `Files.readString()` can throw `IOException` per the API; the specific reason such as file permissions or filesystem state comes from the environment. Both facts should be recorded.
 
-## 4. Tìm nguồn có thẩm quyền trước khi kết luận
+## 4. Finding Authoritative Sources Before Concluding
 
-Không phải nguồn nào cũng có cùng giá trị khi xác định một hành vi có được bảo đảm hay không.
+Not all sources carry equal authority when determining whether a behavior is guaranteed.
 
-### 4.1. Thứ tự nguồn nên tra cứu
+### 4.1. Lookup Order for Sources
 
-| Nguồn | Dùng để xác định |
+| Source | Used to determine |
 |---|---|
-| Java Language Specification (JLS) | Cú pháp, ngữ nghĩa ngôn ngữ và quy tắc compile |
-| Java Virtual Machine Specification (JVMS) | Class file, linking, loading và hành vi JVM được đặc tả |
-| Java SE API Specification | Hợp đồng public của class, method, exception, thread safety và side effect |
-| JDK API Specification | API/tool thuộc JDK như `jdk.httpserver` |
-| JDK tool specification | Tùy chọn, input, output và giới hạn của `java`, `javadoc`, `jwebserver`, `jlink` |
-| JEP | Bối cảnh, mục tiêu và thiết kế của thay đổi trong một release |
-| Vendor documentation | Cam kết riêng của distribution hoặc tính năng vendor-specific |
-| Source code/benchmark/blog | Hữu ích để hiểu implementation, nhưng không tự trở thành hợp đồng portable |
+| Java Language Specification (JLS) | Language syntax, semantics, and compile-time rules |
+| Java Virtual Machine Specification (JVMS) | Class files, linking, loading, and specified JVM behavior |
+| Java SE API Specification | Public contracts of classes, methods, exceptions, thread safety, and side effects |
+| JDK API Specification | JDK-specific APIs/tools such as `jdk.httpserver` |
+| JDK tool specification | Options, inputs, outputs, and limits of `java`, `javadoc`, `jwebserver`, `jlink` |
+| JEP | Context, goals, and design of changes in a release |
+| Vendor documentation | Distribution-specific commitments or vendor-specific features |
+| Source code/benchmarks/blogs | Useful for understanding implementation, yet do not become portable contracts |
 
-### 4.2. Đọc đúng phần trong tài liệu API
+### 4.2. Reading the Right Sections of API Docs
 
-Khi kiểm tra một method, không chỉ nhìn phần mô tả ngắn. Tìm:
+When inspecting a method, do not read only the short summary. Check:
 
-- **Parameters:** input nào hợp lệ, giá trị null có được phép không.
-- **Returns:** kết quả và điều kiện trả về.
-- **Throws:** loại exception và điều kiện ném.
-- **Specified by / Overrides:** hợp đồng kế thừa từ interface hoặc superclass.
-- **Since:** API xuất hiện từ release nào.
-- **API Note:** thông tin giải thích hoặc khuyến nghị.
-- **Implementation Requirements / Implementation Note:** yêu cầu hoặc ghi chú liên quan implementation.
-- **Thread safety / synchronization:** nếu tài liệu có nêu.
-- **Ordering:** có bảo đảm thứ tự hay không.
+- **Parameters:** which inputs are valid, whether `null` is allowed.
+- **Returns:** return value and return conditions.
+- **Throws:** exception types and throw conditions.
+- **Specified by / Overrides:** contracts inherited from interfaces or superclasses.
+- **Since:** which release introduced the API.
+- **API Note:** explanatory notes or usage recommendations.
+- **Implementation Requirements / Implementation Note:** requirements or notes regarding implementation.
+- **Thread safety / synchronization:** when documented.
+- **Ordering:** whether any order is guaranteed.
 
-Đừng suy ra rằng một method luôn trả về cùng dữ liệu chỉ vì kiểu trả về không đổi. Contract có thể bảo đảm cấu trúc nhưng để giá trị cụ thể phụ thuộc môi trường.
+Do not assume a method always returns identical data just because its return type is fixed. A contract may guarantee structure while letting concrete values depend on the environment.
 
-### 4.3. JEP giải thích nguồn gốc, không thay toàn bộ API contract
+### 4.3. JEPs Explain Origin, Not the Entire Current API Contract
 
-JEP rất hữu ích để hiểu vì sao tính năng được thêm và vấn đề ban đầu. Tuy nhiên, khi viết test cho method hiện tại, hãy đối chiếu Javadoc của JDK đang sử dụng.
+JEPs are great for understanding why a feature was added and the original problem. However, when writing tests for a current method, cross-check the Javadoc of the JDK you are actually using.
 
-Ví dụ:
+For example:
 
-- JEP 400 giải thích UTF-8 trở thành default charset.
-- API `Charset.defaultCharset()` là nơi kiểm tra hợp đồng API đang gọi.
-- JEP 408 giải thích Simple Web Server được thêm vào Java 18.
-- Tool specification `jwebserver` xác định tùy chọn và hành vi công cụ ở JDK cụ thể.
-- JEP 416 giải thích core reflection được tái triển khai bằng method handles.
-- API `Method.invoke()` vẫn là nơi xác định exception wrapper mà ứng dụng được phép dựa vào.
+- JEP 400 explains UTF-8 becoming the default charset.
+- The `Charset.defaultCharset()` API is where you verify the API contract you call.
+- JEP 408 explains Simple Web Server being added to Java 18.
+- The `jwebserver` tool specification defines tool options and behavior for a specific JDK.
+- JEP 416 explains core reflection being reimplemented with method handles.
+- The `Method.invoke()` API remains where you verify the exception wrapper applications may rely on.
 
-## 5. Ví dụ JEP 400: UTF-8 mặc định và giới hạn của kết luận
+## 5. JEP 400 Example: Default UTF-8 and Limits of Conclusions
 
-JEP 400 đặt UTF-8 làm default charset trên JDK 18 trở lên theo cấu hình mặc định. Đây là thay đổi quan trọng vì trước đó default charset thường chịu ảnh hưởng mạnh hơn từ môi trường.
+JEP 400 sets UTF-8 as the default charset on JDK 18 and later under default configuration. This is a major change because previously the default charset depended much more heavily on the environment.
 
-Chương trình kiểm tra:
+Verification program:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -184,33 +184,33 @@ public final class CharsetObservation {
 }
 ~~~
 
-Compile và chạy bằng JDK hiện đại:
+Compile and run on a modern JDK:
 
 ~~~shell
 javac --release 18 -d out CharsetObservation.java
 java -cp out CharsetObservation
 ~~~
 
-Kết quả mong đợi trên JDK 18+ với cấu hình mặc định:
+Expected result on JDK 18+ under default config:
 
 ~~~text
 UTF-8
 ~~~
 
-### 5.1. Phân loại kết quả
+### 5.1. Classifying the Results
 
-| Thành phần | Phân loại | Cách ghi trong bài |
+| Component | Classification | How to record in the lesson |
 |---|---|---|
-| API `Charset.defaultCharset()` trả charset mặc định của JVM | Java SE API contract | Có thể assert tên charset trả về |
-| UTF-8 là default trên JDK 18+ theo mặc định | JEP 400 / hành vi platform | Ghi rõ runtime release và options |
-| Compatibility mode hoặc cấu hình startup | Runtime configuration | Ghi JVM options khi chạy |
-| Terminal hiển thị ký tự có dấu | OS/terminal/font | Không dùng làm bằng chứng duy nhất về charset JVM |
+| `Charset.defaultCharset()` returns JVM default charset | Java SE API contract | Can assert returned charset name |
+| UTF-8 is default on JDK 18+ by default | JEP 400 / platform behavior | Record runtime release and options |
+| Compatibility mode or startup config | Runtime configuration | Record JVM options at launch |
+| Terminal displaying accented characters | OS/terminal/font | Do not use as sole proof of JVM charset |
 
-JEP 400 có chế độ tương thích cho phép chạy với default charset cũ thông qua cấu hình `file.encoding=COMPAT` ở các JDK hỗ trợ cơ chế đó. Nếu dùng cấu hình tương thích để tái hiện hệ thống cũ, ghi rõ option này trong hồ sơ. Không thay đổi `file.encoding` bằng `System.setProperty()` giữa lúc chương trình chạy rồi kỳ vọng default charset được khởi tạo lại.
+JEP 400 includes a compatibility mode allowing the legacy default charset via `file.encoding=COMPAT` on JDKs supporting that mechanism. If using compatibility mode to reproduce a legacy system, record this option explicitly. Do not change `file.encoding` via `System.setProperty()` mid-run and expect the default charset to reinitialize.
 
-### 5.2. Tách default charset khỏi encoding được chỉ định
+### 5.2. Separating Default Charset From Explicit Encoding
 
-Đối với file, hãy chỉ định encoding trong API nếu định dạng dữ liệu yêu cầu một encoding cố định:
+For files, specify the encoding in the API when the data format requires a fixed encoding:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -228,22 +228,22 @@ public final class ExplicitUtf8File {
 }
 ~~~
 
-Kết quả `Xin chào` là output của fixture đã xác định. Việc round-trip thành công chứng minh code dùng UTF-8 explicit; nó không chứng minh terminal, console hoặc một API khác cũng dùng UTF-8 mặc định.
+Output `Xin chào` comes from a deterministic fixture. Passing the round-trip proves the code used explicit UTF-8; it does not prove the terminal, console, or another API also defaults to UTF-8.
 
-### 5.3. Những assertion nên tránh
+### 5.3. Assertions to Avoid
 
-Không nên:
+Do not:
 
-- Assert terminal phải hiển thị Unicode giống hệt trên mọi môi trường.
-- Dùng default charset để định dạng một file có hợp đồng yêu cầu UTF-8 rõ ràng.
-- Suy ra compiler encoding từ `Charset.defaultCharset()`.
-- Ghi “mọi API I/O đều dùng default charset”. Nhiều API nhận charset hoặc có quy tắc encoding riêng.
+- Assert the terminal must render Unicode identically across all environments.
+- Use the default charset to format a file whose contract explicitly requires UTF-8.
+- Infer compiler encoding from `Charset.defaultCharset()`.
+- Claim "all I/O APIs use the default charset." Many APIs accept a charset or follow their own encoding rules.
 
-## 6. Ví dụ JEP 408: Simple Web Server là hành vi được tài liệu hóa của JDK
+## 6. JEP 408 Example: Simple Web Server Is Documented JDK Behavior
 
-JEP 408 đưa Simple Web Server vào JDK 18. Công cụ `jwebserver` thuộc module `jdk.httpserver`; đây là công cụ JDK có tool specification riêng.
+JEP 408 introduced Simple Web Server in JDK 18. The `jwebserver` tool belongs to `jdk.httpserver`; it is a JDK tool with its own tool specification.
 
-Tạo fixture:
+Create fixture:
 
 ~~~text
 web-example/
@@ -251,7 +251,7 @@ web-example/
     └── index.html
 ~~~
 
-Nội dung `public/index.html`:
+Contents of `public/index.html`:
 
 ~~~html
 <!doctype html>
@@ -261,44 +261,44 @@ Nội dung `public/index.html`:
 </html>
 ~~~
 
-Từ thư mục `web-example/`, chạy:
+From `web-example/`, run:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8000 -d public
 ~~~
 
-Từ terminal khác:
+From another terminal:
 
 ~~~shell
 curl -i http://127.0.0.1:8000/index.html
 ~~~
 
-### 6.1. Phân loại kết quả
+### 6.1. Classifying the Results
 
-| Quan sát | Phân loại | Assertion phù hợp |
+| Observation | Classification | Appropriate assertion |
 |---|---|---|
-| `jwebserver` là công cụ của module `jdk.httpserver` | JDK documented tool/module | Xác minh module/tool có mặt |
-| Công cụ phục vụ tệp tĩnh qua HTTP/1.1 và hỗ trợ GET/HEAD | JDK tool specification | Kiểm tra request method và response |
-| File fixture tồn tại, request GET thành công | Hành vi công cụ + trạng thái filesystem | Assert status và nội dung file |
-| Port 8000 đang bị chiếm | OS/process state | Ghi lỗi bind; không coi là lỗi API |
-| Response có header `Date` | Giá trị thời gian | Không so khớp chính xác |
-| Nội dung lỗi cho path không tồn tại | Công cụ/runtime version | Assert status nếu tool docs cam kết; tránh so khớp nguyên văn error page |
+| `jwebserver` is a tool of module `jdk.httpserver` | JDK documented tool/module | Verify module/tool presence |
+| Tool serves static files over HTTP/1.1 and supports GET/HEAD | JDK tool specification | Verify request method and response |
+| Fixture file exists, GET request succeeds | Tool behavior + filesystem state | Assert status and file content |
+| Port 8000 already in use | OS/process state | Record bind error; do not treat as API bug |
+| Response includes `Date` header | Time-dependent value | Do not exact-match |
+| Error body for missing path | Tool/runtime version | Assert status if tool docs commit; avoid verbatim error-page matching |
 
-Dùng địa chỉ loopback `127.0.0.1` để kiểm thử cục bộ. Nếu bind address hoặc firewall khác, khả năng truy cập có thể thay đổi. Không dùng một test loopback để khẳng định máy khác trong mạng có thể truy cập server.
+Use loopback `127.0.0.1` for local testing. With a different bind address or firewall, reachability can change. Do not use a loopback test to claim other machines on the network can reach the server.
 
-### 6.2. Không suy rộng thành web server production
+### 6.2. Do Not Extrapolate to a Production Web Server
 
-Simple Web Server là công cụ phục vụ file tĩnh cho phát triển, thử nghiệm và gỡ lỗi. Tool specification mô tả phạm vi HTTP/1.1, GET và HEAD; nó không phải server production đầy đủ có HTTPS/HTTP/2, authentication, reverse proxy, application routing hoặc vận hành bảo mật tương đương nền tảng web chuyên dụng.
+Simple Web Server is a tool for serving static files during development, testing, and debugging. The tool specification describes its scope of HTTP/1.1, GET, and HEAD; it is not a full production server offering HTTPS/HTTP/2, authentication, reverse proxying, application routing, or security hardening equivalent to dedicated web platforms.
 
-Khi bài học chỉ kiểm tra JEP 408, ghi rõ mục đích và giới hạn này. Đừng đánh giá công cụ theo các tính năng mà nó không hứa cung cấp.
+When a lesson only tests JEP 408, clearly state this purpose and scope. Do not evaluate the tool against capabilities it never promised to deliver.
 
-## 7. Ví dụ JEP 413: Javadoc snippet được render, không tự động được chạy
+## 7. JEP 413 Example: Javadoc Snippets Are Rendered, Not Automatically Executed
 
-JEP 413 bổ sung cú pháp snippet cho standard doclet của Javadoc. Ví dụ:
+JEP 413 added snippet syntax to Javadoc's standard doclet. Example:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi trước khi hiển thị.
+ * Normalizes a string before display.
  *
  * {@snippet lang="java" :
  *     String value = "  Java 18  ".strip();
@@ -312,28 +312,28 @@ public final class SnippetDoc {
 }
 ~~~
 
-Tạo tài liệu:
+Generate documentation:
 
 ~~~shell
 javadoc -encoding UTF-8 -d docs SnippetDoc.java
 ~~~
 
-Kiểm tra HTML được sinh ra và xác nhận đoạn snippet hiển thị đúng.
+Inspect the generated HTML and confirm the snippet renders properly.
 
-### 7.1. Phân loại
+### 7.1. Classification
 
-- **Được tài liệu hóa:** standard doclet hiểu và render snippet theo Javadoc specification của JDK.
-- **Phụ thuộc tool:** `javadoc` version và doclet thực sự được gọi.
-- **Không được bảo đảm bởi snippet:** code snippet không tự động trở thành unit test hoặc được thực thi khi tạo tài liệu.
-- **Có thể thay đổi:** cấu trúc HTML/CSS nội bộ, class name, markup và cách trình bày có thể khác giữa các phiên bản doclet.
+- **Documented:** the standard doclet parses and renders snippets per the JDK's Javadoc specification.
+- **Tool-dependent:** depends on the `javadoc` version and doclet actually invoked.
+- **Not guaranteed by snippets:** code snippets do not automatically become unit tests or get executed during doc generation.
+- **Subject to change:** internal HTML/CSS structure, class names, markup, and styling can vary across doclet versions.
 
-Test phù hợp là kiểm tra snippet xuất hiện với nội dung mong muốn hoặc kiểm tra HTML semantic theo nhu cầu. Không nên snapshot toàn bộ HTML rồi coi mọi thay đổi markup là lỗi API. Nếu code cần compile và chạy, tạo source/test riêng và gọi compiler/test runner.
+An appropriate test checks that the snippet appears with expected content or checks semantic HTML as needed. Do not snapshot entire HTML files and treat every markup change as an API bug. If the code must compile and run, create separate source/test files and invoke the compiler/test runner.
 
-## 8. Ví dụ JEP 418: resolver API có hợp đồng, địa chỉ DNS phụ thuộc môi trường
+## 8. JEP 418 Example: Resolver API Has a Contract, DNS Addresses Depend on Environment
 
-JEP 418 giới thiệu SPI cho phép thay thế cơ chế phân giải địa chỉ của `InetAddress`. API `InetAddressResolverProvider` và `InetAddressResolver` nằm trong `java.base`.
+JEP 418 introduces an SPI allowing replacement of `InetAddress`'s address-resolution mechanism. Both `InetAddressResolverProvider` and `InetAddressResolver` live in `java.base`.
 
-Ví dụ kiểm tra phân giải tên thông thường:
+Standard lookup example:
 
 ~~~java
 import java.net.InetAddress;
@@ -354,41 +354,41 @@ public final class ResolveHost {
 }
 ~~~
 
-Compile và chạy:
+Compile and run:
 
 ~~~shell
 javac --release 18 -d out ResolveHost.java
 java -cp out ResolveHost example.com
 ~~~
 
-### 8.1. Điều gì được bảo đảm và điều gì biến thiên?
+### 8.1. What Is Guaranteed and What Varies?
 
-- API thực hiện phân giải tên và trả về một mảng địa chỉ khi thành công.
-- API có thể ném `UnknownHostException` khi không phân giải được tên.
-- Địa chỉ IP cụ thể có thể thay đổi theo DNS, resolver, cache, mạng, IPv4/IPv6 và thời điểm.
-- Số lượng và thứ tự địa chỉ không nên được đóng đinh trong test nếu API hoặc môi trường không cam kết.
-- Kết quả khác nhau giữa máy offline và máy có mạng không tự chứng minh lỗi JDK.
+- The API performs name resolution and returns an array of addresses on success.
+- The API can throw `UnknownHostException` when a name cannot be resolved.
+- Specific IP addresses can vary by DNS, resolver, cache, network, IPv4/IPv6, and time.
+- Address count and ordering should not be hard-coded in tests unless guaranteed by API or environment.
+- Differing results between an offline machine and an online machine do not automatically prove a JDK bug.
 
-Hồ sơ kiểm thử nên ghi hostname, JDK/runtime, OS, resolver/network context và exception nếu có. Nếu cần kiểm tra logic ứng dụng, dùng resolver/provider test double được kiểm soát thay vì phụ thuộc DNS Internet.
+Test records should log the hostname, JDK/runtime, OS, resolver/network context, and any exceptions. To test application logic, use a controlled resolver/provider test double rather than depending on public Internet DNS.
 
-### 8.2. Kiểm tra custom provider riêng với DNS thông thường
+### 8.2. Testing Custom Providers Separately From Normal DNS
 
-Một lần gọi `InetAddress.getAllByName()` không chứng minh provider tùy biến đã được chọn. Để kiểm tra SPI:
+One call to `InetAddress.getAllByName()` does not prove a custom provider was selected. To test the SPI:
 
-1. Tạo provider triển khai đúng API `InetAddressResolverProvider`.
-2. Đăng ký provider qua module `provides` hoặc service configuration phù hợp.
-3. Đóng gói provider và dependency theo module path/classpath của thiết kế.
-4. Khởi chạy JVM mới với cấu hình test được kiểm soát.
-5. Dùng hostname thuộc fixture của provider.
-6. Kiểm tra log hoặc dấu hiệu do provider tạo ra để xác nhận request đi qua implementation mong muốn.
+1. Build a provider implementing the `InetAddressResolverProvider` API properly.
+2. Register the provider via module `provides` or matching service configuration.
+3. Package the provider and dependencies on the module path/classpath per your design.
+4. Launch a fresh JVM with a controlled test configuration.
+5. Query a hostname belonging to the provider's fixture.
+6. Check logs or markers emitted by the provider to confirm requests flowed through the intended implementation.
 
-Không assert thứ tự provider nếu tài liệu không bảo đảm thứ tự đó. Test nên kiểm soát các provider được đóng gói, thay vì phụ thuộc vào provider tình cờ có trên máy phát triển.
+Do not assert provider ordering if the docs do not guarantee that order. Tests should control packaged providers rather than relying on providers that happen to exist on a developer's machine.
 
-## 9. Ví dụ JEP 416: hợp đồng reflection khác với implementation nội bộ
+## 9. JEP 416 Example: Reflection Contract Differs From Internal Implementation
 
-JEP 416 thay đổi implementation core reflection trong JDK 18 bằng method handles. Điều này không thay đổi toàn bộ hợp đồng public của reflection.
+JEP 416 changed the JDK 18 core reflection implementation to use method handles. This did not alter reflection's public contracts.
 
-Ví dụ method đích ném exception:
+Example of a target method throwing an exception:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -412,20 +412,20 @@ public final class ReflectionContract {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 IllegalStateException
 target failed
 ~~~
 
-Đây là phần contract có thể kiểm tra:
+This is the testable part of the contract:
 
-- `Method.invoke()` bọc exception từ method đích trong `InvocationTargetException`.
-- Cause của wrapper là exception do method đích ném.
-- Các lỗi khác như quyền truy cập hoặc argument không hợp lệ có thể được báo trực tiếp theo hợp đồng API.
+- `Method.invoke()` wraps exceptions from the target method in `InvocationTargetException`.
+- The wrapper's cause is the exception thrown by the target method.
+- Other errors such as invalid access rights or arguments may be reported directly per the API contract.
 
-Với MethodHandle:
+With `MethodHandle`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -453,35 +453,35 @@ public final class MethodHandleContract {
 }
 ~~~
 
-MethodHandle gọi method đích và exception từ target được truyền trực tiếp. Với `invokeExact()`, kiểu tại call site phải khớp chính xác method type; mismatch có thể gây `WrongMethodTypeException`.
+`MethodHandle` invokes the target method and exceptions from the target propagate directly. With `invokeExact()`, call-site types must match the method type exactly; mismatches can cause `WrongMethodTypeException`.
 
-### 9.1. Phân loại đúng khi quan sát reflection
+### 9.1. Classifying Reflection Observations Properly
 
-| Quan sát | Phân loại | Có nên dựa vào không? |
+| Observation | Classification | Should you rely on it? |
 |---|---|---|
-| `Method.invoke()` bọc target exception | Java SE API contract | Có |
-| Cause của `InvocationTargetException` là target exception | Java SE API contract | Có |
-| `invokeExact()` kiểm tra method type chính xác | Java SE API contract | Có |
-| JDK 18 dùng MethodHandle bên trong core reflection | JEP/implementation design | Dùng để hiểu lịch sử, không phụ thuộc nội bộ |
-| Tên lớp reflection nội bộ, object layout, call path | Implementation detail | Không |
-| Benchmark reflection nhanh/chậm hơn MethodHandle | Phụ thuộc JDK, CPU, warmup, workload | Chỉ dùng kết quả đo có điều kiện |
+| `Method.invoke()` wraps target exceptions | Java SE API contract | Yes |
+| Cause of `InvocationTargetException` is target exception | Java SE API contract | Yes |
+| `invokeExact()` checks exact method type | Java SE API contract | Yes |
+| JDK 18 uses `MethodHandle` inside core reflection | JEP/implementation design | Use to understand history; do not rely on internals |
+| Internal reflection class names, object layout, call paths | Implementation detail | No |
+| Benchmark showing reflection faster/slower than `MethodHandle` | Depends on JDK, CPU, warmup, workload | Use only conditional measurements |
 
-Không dùng reflection performance trên một JDK để tuyên bố tất cả JDK khác có cùng hiệu năng. Không dựa vào tên class nội bộ hoặc cờ triển khai cũ để tạo hành vi ứng dụng.
+Do not use reflection performance on one JDK to claim all other JDKs perform identically. Do not rely on internal class names or obsolete implementation flags to drive application behavior.
 
-## 10. Những đặc tính OS thường bị nhầm thành bảo đảm Java
+## 10. OS Characteristics Commonly Mistaken for Java Guarantees
 
-### 10.1. Đường dẫn và filesystem
+### 10.1. Paths and Filesystems
 
-Java cung cấp `Path`, `Files` và các API filesystem, nhưng các thuộc tính cụ thể vẫn có thể phụ thuộc filesystem/OS:
+Java provides `Path`, `Files`, and filesystem APIs, yet concrete properties can still depend on the filesystem/OS:
 
-- Phân biệt chữ hoa/chữ thường trong tên file.
-- Quyền đọc/ghi/thực thi.
-- Symlink và cách resolve đường dẫn.
-- File lock và hành vi khi file đang được tiến trình khác sử dụng.
-- Metadata như owner, permissions và timestamps.
-- Thứ tự duyệt thư mục.
+- Case sensitivity in filenames.
+- Read/write/execute permissions.
+- Symlinks and path resolution.
+- File locking and behavior when another process holds a file open.
+- Metadata such as owner, permissions, and timestamps.
+- Directory traversal order.
 
-Ví dụ `Files.list(directory)` cung cấp stream các entry trong thư mục, nhưng không nên mặc định thứ tự luôn alphabetically hoặc giống nhau giữa các lần chạy. Nếu ứng dụng cần thứ tự xác định, hãy sort rõ ràng:
+For example, `Files.list(directory)` returns a stream of directory entries, yet you should not assume alphabetical order or identical order across runs. If the application needs deterministic order, sort explicitly:
 
 ~~~java
 try (var entries = Files.list(Path.of("input"))) {
@@ -491,23 +491,23 @@ try (var entries = Files.list(Path.of("input"))) {
 }
 ~~~
 
-Ở đây thứ tự output sau `sorted()` là quyết định bởi logic ứng dụng. Không cần suy ra filesystem có thứ tự ổn định.
+Here the output order after `sorted()` is governed by application logic. You do not have to assume the filesystem maintains a stable order.
 
-### 10.2. Path separator và line separator
+### 10.2. Path Separators and Line Separators
 
-Phân biệt:
+Distinguish:
 
-- `File.separator`: separator trong một đường dẫn, ví dụ `/` hoặc `\`.
-- `File.pathSeparator`: separator giữa nhiều phần tử trong classpath/module path, thường là `:` hoặc `;`.
-- `System.lineSeparator()`: line separator của môi trường.
+- `File.separator`: separator within a path, e.g., `/` or `\`.
+- `File.pathSeparator`: separator between elements in a classpath/module path, typically `:` or `;`.
+- `System.lineSeparator()`: the environment's line separator.
 
-Không hard-code dấu `\` hoặc `:` nếu code cần chạy trên nhiều OS. Khi test output nhiều dòng, cân nhắc so sánh nội dung theo dòng hoặc dùng newline được xác định trong fixture thay vì giả định line ending giống nhau.
+Do not hard-code `\` or `:` if code must run across multiple OSes. When testing multi-line outputs, consider comparing lines or normalizing newlines in fixtures instead of assuming identical line endings.
 
-### 10.3. Locale và timezone
+### 10.3. Locale and Timezone
 
-Locale mặc định và timezone mặc định là thuộc tính môi trường/runtime. Cùng một ngày có thể được định dạng khác nhau theo locale; cùng một instant có thể hiển thị giờ địa phương khác nhau theo timezone.
+Default locale and default timezone are environment/runtime properties. The same date can format differently by locale; the same instant can render different local wall-clock times by timezone.
 
-Nếu output cần ổn định:
+If output must be deterministic:
 
 ~~~java
 import java.time.Instant;
@@ -527,48 +527,48 @@ public final class StableFormatting {
 }
 ~~~
 
-Việc chỉ định locale và timezone làm rõ điều kiện format. Nếu muốn kiểm tra timezone mặc định của máy, hãy ghi nhận nó như dữ liệu môi trường thay vì biến thành expected value chung cho mọi hệ thống.
+Specifying locale and timezone clarifies formatting conditions. If you want to check the machine's default timezone, record it as environment data instead of turning it into a universal expected value.
 
-### 10.4. DNS, socket và port
+### 10.4. DNS, Sockets, and Ports
 
-Các API mạng có contract về loại thao tác và exception, nhưng thành công còn phụ thuộc:
+Networking APIs have contracts for operation kinds and exceptions, yet success still depends on:
 
-- DNS resolver và cache.
-- Route, firewall, proxy và VPN.
+- DNS resolver and cache.
+- Routing, firewalls, proxies, and VPNs.
 - IPv4/IPv6 availability.
-- Port có đang được sử dụng.
-- Bind address và interface có tồn tại.
-- Quyền hoặc policy của môi trường.
+- Whether a port is already in use.
+- Whether a bind address and interface exist.
+- Environment permissions or policies.
 
-Khi test server, dùng loopback và port được kiểm soát. Khi test DNS, tránh assert một IP Internet cố định. Khi test lỗi bind, cố tình chiếm port trong fixture và kiểm tra loại lỗi theo API/tool contract, không phụ thuộc message đầy đủ.
+When testing servers, use loopback and controlled ports. When testing DNS, avoid asserting a fixed Internet IP. When testing bind failures, intentionally occupy the port in a fixture and check the error type per API/tool contract without depending on exact message strings.
 
-## 11. Không biến chi tiết của một bản JDK thành hợp đồng ứng dụng
+## 11. Do Not Turn Details of One JDK Release Into an Application Contract
 
-Một ứng dụng có thể quan sát được nhiều chi tiết từ runtime, nhưng không phải chi tiết nào cũng là API được bảo đảm.
+An application can observe many runtime details, yet not every observable detail is a guaranteed API.
 
-### 11.1. Các chi tiết không nên dùng làm assertion portable
+### 11.1. Details Not to Use as Portable Assertions
 
-- Tên class implementation nội bộ.
-- Cấu trúc stack trace đầy đủ.
-- Thời gian chạy chính xác hoặc số lần JIT compile.
-- Thứ tự GC, thời điểm GC hoặc số byte heap tại một thời điểm tùy ý.
-- Layout bộ nhớ của object.
-- Tên thread nội bộ hoặc thứ tự scheduling không được cam kết.
-- Nội dung error message không được API đặc tả.
-- Thứ tự provider hoặc địa chỉ DNS khi không có cam kết.
-- Markup/CSS chi tiết của HTML do Javadoc tạo.
+- Internal implementation class names.
+- Full stack trace layouts.
+- Exact run times or JIT compilation counts.
+- GC ordering, GC timing, or heap byte counts at an arbitrary instant.
+- Object memory layout.
+- Internal thread names or uncommitted scheduling order.
+- Error message wording not specified by the API.
+- Provider order or DNS addresses when uncommitted.
+- Detailed HTML/CSS markup generated by Javadoc.
 
-Nếu cần theo dõi các giá trị này để chẩn đoán, ghi chúng trong phần **Observed diagnostics** và ghi rõ vendor/version. Không dùng chúng làm điều kiện pass/fail chung trừ khi sản phẩm có một cam kết cụ thể với môi trường được kiểm soát.
+If you need to track these values for diagnostics, record them under **Observed diagnostics** along with vendor/version. Do not use them as general pass/fail conditions unless a product has an explicit commitment for a controlled environment.
 
-### 11.2. Đừng nhầm implementation-specific với JDK API documented
+### 11.2. Do Not Confuse Implementation-Specific With Documented JDK APIs
 
-Một API thuộc `jdk.httpserver` là JDK-specific nhưng có tài liệu công khai. Ứng dụng chủ động phụ thuộc nó có thể dựa trên tài liệu tương ứng của JDK mục tiêu.
+An API in `jdk.httpserver` is JDK-specific yet publicly documented. Applications deliberately depending on it can rely on the corresponding documentation of their target JDK.
 
-Ngược lại, một class nội bộ trong package implementation không trở thành public API chỉ vì có thể import bằng reflection hoặc tìm thấy trong source. Không sử dụng internal API hoặc cờ legacy đã bị loại bỏ làm nền tảng cho ví dụ mới.
+Conversely, an internal class in an implementation package does not become a public API merely because reflection can access it or it is visible in source code. Do not build new examples atop internal APIs or removed legacy flags.
 
-### 11.3. Vendor và patch level là dữ liệu cần ghi
+### 11.3. Vendor and Patch Level Are Data Worth Recording
 
-Hai runtime cùng major version có thể khác vendor hoặc patch. Khi điều tra khác biệt, thu thập:
+Two runtimes sharing a major version can still differ in vendor or patch. When investigating differences, collect:
 
 ~~~shell
 java --version
@@ -576,7 +576,7 @@ javac --version
 java -XshowSettings:properties -version
 ~~~
 
-Trong chương trình, có thể ghi:
+Inside a program, you can log:
 
 ~~~java
 System.out.println(System.getProperty("java.vendor"));
@@ -584,59 +584,59 @@ System.out.println(System.getProperty("java.runtime.version"));
 System.out.println(System.getProperty("java.home"));
 ~~~
 
-Đối với công cụ, ghi riêng `javadoc --version` và `jwebserver --version`. Không suy ra version của tool từ `java --version` nếu PATH có thể trỏ đến các JDK khác nhau.
+For tools, record `javadoc --version` and `jwebserver --version` separately. Do not infer tool versions from `java --version` if `PATH` might point to different JDKs.
 
-## 12. Quy tắc thiết kế assertion theo loại kết quả
+## 12. Rules for Designing Assertions by Result Type
 
-### 12.1. Assertion chính xác
+### 12.1. Exact Assertions
 
-Dùng khi đầu vào và hợp đồng xác định duy nhất kết quả:
+Use when inputs and contracts uniquely determine the result:
 
-- Chuỗi đã normalize từ input cố định.
-- Byte output khi dùng charset explicit.
-- Exception wrapper/cause theo API.
-- Class file major version khi compile với release cụ thể.
-- HTTP status và body của fixture local theo tool contract.
+- Normalized string from a fixed input.
+- Byte output when using an explicit charset.
+- Exception wrapper/cause per API.
+- Class file major version when compiled with a specific `--release`.
+- HTTP status and body of a local fixture per tool contract.
 
-### 12.2. Assertion theo điều kiện hoặc thuộc tính
+### 12.2. Conditional or Property-Based Assertions
 
-Dùng khi giá trị cụ thể biến thiên nhưng có một điều kiện hợp đồng cần thỏa:
+Use when concrete values vary yet a contract invariant must hold:
 
-- DNS thành công: mảng địa chỉ không rỗng, nếu môi trường test cam kết hostname phân giải được.
-- `Charset.defaultCharset()` là UTF-8 trên JDK 18+ trong cấu hình mặc định; nếu bật compatibility option, kiểm tra theo cấu hình đó.
-- File có thể đọc được: kiểm tra nội dung và encoding đã chỉ định, không assert metadata OS không liên quan.
-- Javadoc snippet: kiểm tra code text/semantic element xuất hiện, không snapshot toàn bộ HTML.
-- Module cần thiết: kiểm tra `jdk.httpserver` có trong runtime image và lệnh khởi chạy hoạt động.
+- DNS success: address array is non-empty, provided the test environment guarantees the hostname resolves.
+- `Charset.defaultCharset()` is UTF-8 on JDK 18+ under default config; if compatibility options are active, assert per that config.
+- Readable file: assert contents and specified encoding, not unrelated OS metadata.
+- Javadoc snippet: verify code text/semantic element appears, without snapshotting the entire HTML file.
+- Required module: verify `jdk.httpserver` is in the runtime image and the launch command works.
 
-### 12.3. Chỉ ghi nhận, không dùng làm pass/fail
+### 12.3. Record Only, Do Not Use for Pass/Fail
 
-Dùng cho thông tin chẩn đoán hoặc kết quả không được cam kết ổn định:
+Use for diagnostics or unstable values:
 
-- IP cụ thể từ DNS Internet.
-- Header thời gian.
-- Thời gian chạy benchmark.
-- Stack trace đầy đủ.
-- Đường dẫn cài JDK của một máy cá nhân.
-- Tên implementation nội bộ.
-- Thứ tự duyệt file nếu API không quy định.
+- Specific IPs from Internet DNS.
+- Timestamp headers.
+- Benchmark durations.
+- Full stack traces.
+- JDK install paths on a personal machine.
+- Internal implementation names.
+- File iteration order when the API specifies none.
 
-### 12.4. Negative test cần xác định trigger và exception
+### 12.4. Negative Tests Must Specify Trigger and Exception
 
-Khi kiểm tra lỗi, hãy ghi:
+When testing failures, record:
 
-1. Input gây lỗi.
-2. Điều kiện môi trường cần có.
-3. Thời điểm lỗi phát sinh: compile, class loading, lookup, invocation, I/O hoặc network.
+1. Input that triggers the failure.
+2. Required environmental conditions.
+3. Phase where the error occurs: compile, class loading, lookup, invocation, I/O, or network.
 4. Exception type.
-5. Cause/wrapper nếu có.
-6. Exit code nếu tiến trình kết thúc.
-7. Phần nào trong message được bảo đảm và phần nào chỉ để chẩn đoán.
+5. Cause/wrapper if applicable.
+6. Exit code if the process exits.
+7. Which parts of the message are guaranteed vs. diagnostic only.
 
-Ví dụ `Method.invoke()` và `MethodHandle.invokeExact()` cùng gọi một method ném `IllegalStateException`, nhưng cách exception được quan sát khác nhau theo hợp đồng. Đó là khác biệt đáng assert. Stack trace line number không phải.
+For instance, `Method.invoke()` and `MethodHandle.invokeExact()` both invoke a target method throwing `IllegalStateException`, yet how the exception is observed differs by contract. That difference is worth asserting. Stack trace line numbers are not.
 
-## 13. Mẫu bảng phân loại một quan sát
+## 13. Observation Classification Table Template
 
-Dùng bảng sau khi viết bài học hoặc báo cáo bug:
+Use the template below when writing lessons or bug reports:
 
 ~~~text
 Observation ID:
@@ -686,104 +686,104 @@ What may vary:
 What is not asserted:
 ~~~
 
-Một dòng có thể được đánh dấu ở nhiều nhóm. Ví dụ DNS có thể là Java SE API contract về loại kết quả/exception, đồng thời là network-dependent về IP cụ thể.
+Multiple items may be checked for a single observation. For example, DNS can carry a Java SE API guarantee regarding return type/exceptions while being network-dependent for concrete IPs.
 
-## 14. Ví dụ phân loại nhanh cho các chủ đề Java 18
+## 14. Quick Classification Examples for Java 18 Topics
 
-| Chủ đề | Phần được bảo đảm hoặc tài liệu hóa | Phần phụ thuộc môi trường/implementation | Cách kiểm tra đúng |
+| Topic | Guaranteed or documented part | Environment/implementation-dependent part | Proper way to test |
 |---|---|---|---|
-| JEP 400 — UTF-8 default | Default charset UTF-8 trên JDK 18+ theo mặc định; API trả default charset | Compatibility option, terminal, encoding file ngoài | In `Charset.defaultCharset()`, ghi runtime options, test explicit UTF-8 riêng |
-| JEP 408 — Simple Web Server | JDK tool spec mô tả HTTP/1.1, GET/HEAD, bind và directory options | Port, file permissions, network, headers thời gian | Dùng fixture loopback, assert status/body và ghi tool version |
-| JEP 413 — Javadoc snippet | Standard doclet xử lý `{@snippet}` | HTML markup/CSS, custom doclet, tool version | Kiểm tra snippet semantic; compile/run code riêng |
-| JEP 418 — Resolver SPI | API provider/resolver và contract của `InetAddress` | DNS, resolver, IP, cache, provider deployment | Test provider riêng với JVM mới; không assert IP Internet cố định |
-| JEP 416 — Reflection | `Method.invoke` wrapper/cause; MethodHandle invocation contract | Core reflection implementation và hiệu năng | Assert exception type/cause, không assert internal class hoặc benchmark cố định |
+| JEP 400 — UTF-8 default | Default charset UTF-8 on JDK 18+ by default; API returns default charset | Compatibility option, terminal, external file encoding | Print `Charset.defaultCharset()`, log runtime options, test explicit UTF-8 separately |
+| JEP 408 — Simple Web Server | JDK tool spec documents HTTP/1.1, GET/HEAD, bind, and directory options | Port, file permissions, network, timestamp headers | Use loopback fixture, assert status/body, and record tool version |
+| JEP 413 — Javadoc snippets | Standard doclet processes `{@snippet}` | HTML markup/CSS, custom doclets, tool version | Check snippet semantics; compile/run code separately |
+| JEP 418 — Resolver SPI | Provider/resolver APIs and `InetAddress` contract | DNS, resolver, IP, cache, provider deployment | Test custom provider in a fresh JVM; do not assert fixed Internet IPs |
+| JEP 416 — Reflection | `Method.invoke` wrapper/cause; `MethodHandle` invocation contract | Core reflection implementation and performance | Assert exception type/cause; do not assert internal classes or fixed benchmarks |
 
-Bảng này không nói rằng mọi kết quả của một chủ đề chỉ thuộc một nhóm. Nó chỉ ra nơi nên tìm hợp đồng và những yếu tố thường làm giá trị quan sát thay đổi.
+This table does not say every observation of a topic belongs to only one category. It shows where to look up contracts and which factors commonly make observed values vary.
 
-## 15. Quy trình phân loại khi gặp kết quả khác nhau giữa hai máy
+## 15. Classification Workflow When Results Differ Between Two Machines
 
-Khi một ví dụ chạy khác giữa máy phát triển và CI/production, tiến hành theo thứ tự:
+When an example behaves differently on a dev machine vs. CI/production, proceed in order:
 
-1. **Chụp đầu vào:** xác nhận source, fixture, arguments, request và working directory giống nhau.
-2. **Ghi môi trường:** OS, architecture, locale, timezone, charset, DNS/network và permissions.
-3. **Ghi toolchain:** `java`, `javac`, `javadoc`, `jwebserver`, vendor, runtime version và `java.home`.
-4. **Tìm contract:** tra JLS/JVMS/API docs/tool spec cho đúng method hoặc command.
-5. **Tách phần bảo đảm:** ghi điều kiện, return type, exception, status hoặc output mà tài liệu cam kết.
-6. **Tách phần biến thiên:** IP, ordering không bảo đảm, header thời gian, filesystem metadata, performance.
-7. **Tạo test tối thiểu:** loại bỏ network/filesystem nếu chúng không phải đối tượng cần kiểm tra.
-8. **Chạy trên ma trận:** OS/JDK/vendor mà dự án thực sự hỗ trợ.
-9. **Kết luận có phạm vi:** nêu khác biệt vi phạm contract hay chỉ là một kết quả hợp lệ khác.
+1. **Capture inputs:** confirm source, fixtures, arguments, requests, and working directory match.
+2. **Record environment:** OS, architecture, locale, timezone, charset, DNS/network, and permissions.
+3. **Record toolchain:** `java`, `javac`, `javadoc`, `jwebserver`, vendor, runtime version, and `java.home`.
+4. **Check contracts:** look up JLS/JVMS/API docs/tool spec for the exact method or command.
+5. **Separate guaranteed behavior:** note preconditions, return types, exceptions, status codes, or outputs promised by documentation.
+6. **Separate variable behavior:** IPs, unguaranteed ordering, timestamp headers, filesystem metadata, performance.
+7. **Build a minimal test:** remove network/filesystem pieces unless they are the object under test.
+8. **Run across the matrix:** OS/JDK/vendors actually supported by the project.
+9. **Draw a scoped conclusion:** state whether the difference violates a contract or is another valid outcome.
 
-Không đổi expected output để khớp một máy duy nhất trước khi xác định nguồn bảo đảm. Một test portable phải phản ánh contract và điều kiện đầu vào đã công bố.
+Do not change expected outputs to match a single machine before checking the source of guarantees. A portable test must reflect published contracts and stated input conditions.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Phân loại default charset
+### Exercise 1 — Classify Default Charset
 
-Chạy `Charset.defaultCharset()` trên JDK hiện đại. Ghi runtime version, vendor và JVM options. Thử một cấu hình compatibility nếu JDK hỗ trợ.
+Run `Charset.defaultCharset()` on a modern JDK. Record runtime version, vendor, and JVM options. Try a compatibility configuration if the JDK supports it.
 
-**Tiêu chí đạt:** Phân biệt default charset theo JEP 400 với encoding của source file, file dữ liệu và terminal.
+**Passing criteria:** Distinguish default charset under JEP 400 from source file, data file, and terminal encodings.
 
-### Bài 2 — Phân loại kết quả DNS
+### Exercise 2 — Classify DNS Results
 
-Chạy `InetAddress.getAllByName()` với một hostname được phép. Chạy lại trên môi trường mạng khác hoặc resolver test được kiểm soát.
+Run `InetAddress.getAllByName()` with an allowed hostname. Re-run in another network environment or against a controlled test resolver.
 
-**Tiêu chí đạt:** Chỉ ra API contract về loại kết quả/exception và yếu tố môi trường quyết định IP; không đóng đinh địa chỉ hoặc thứ tự.
+**Passing criteria:** Identify the API contract for result/exception types and the environmental factors determining IPs; do not hard-code addresses or ordering.
 
-### Bài 3 — Phân loại reflection và MethodHandle
+### Exercise 3 — Classify Reflection and MethodHandle
 
-Gọi cùng method target ném exception qua `Method.invoke()` và `MethodHandle.invokeExact()`.
+Invoke the same exception-throwing target method via `Method.invoke()` and `MethodHandle.invokeExact()`.
 
-**Tiêu chí đạt:** Assert wrapper/cause và exception trực tiếp theo contract; không dựa vào implementation nội bộ của JEP 416.
+**Passing criteria:** Assert wrapper/cause and direct exception per contract; do not depend on JEP 416 internals.
 
-### Bài 4 — Phân loại Javadoc snippet
+### Exercise 4 — Classify Javadoc Snippets
 
-Tạo Javadoc với `{@snippet}` trên JDK được hỗ trợ. So sánh HTML giữa hai patch/tool version.
+Generate Javadoc with `{@snippet}` on a supported JDK. Compare HTML between two patch/tool versions.
 
-**Tiêu chí đạt:** Xác nhận snippet được render nhưng không khẳng định code đã chạy; tránh snapshot markup không ổn định.
+**Passing criteria:** Confirm the snippet renders without claiming the code executed; avoid brittle markup snapshots.
 
-### Bài 5 — Phân loại Simple Web Server
+### Exercise 5 — Classify Simple Web Server
 
-Chạy `jwebserver` trên loopback với file fixture. Thử port bị chiếm và file không tồn tại.
+Run `jwebserver` on loopback with a fixture file. Test an occupied port and a missing file.
 
-**Tiêu chí đạt:** Tách hành vi được tool spec tài liệu hóa khỏi port/process/filesystem state; chỉ assert những thuộc tính ổn định.
+**Passing criteria:** Separate tool-spec behavior from port/process/filesystem state; assert only stable properties.
 
-### Bài 6 — Viết kết luận cho một bug report
+### Exercise 6 — Write a Bug Report Conclusion
 
-Chọn một kết quả khác giữa Windows và Linux. Viết kết luận gồm: contract liên quan, đặc tính OS, môi trường, output ổn định cần test và output không nên assert.
+Choose a result that differs between Windows and Linux. Write a conclusion covering: relevant contract, OS trait, environment, stable output to test, and output not to assert.
 
-**Tiêu chí đạt:** Kết luận có bằng chứng và phạm vi rõ; không gọi một khác biệt hợp lệ là lỗi JDK.
+**Passing criteria:** Evidence-backed, clearly scoped conclusion; do not label a valid platform difference a JDK bug.
 
-## 17. Checklist trước khi công bố kết quả quan sát
+## 17. Checklist Before Publishing Observed Results
 
-- [ ] Đã tìm đúng Java SE/JDK API hoặc tool specification.
-- [ ] Đã phân biệt API contract với JEP/history và implementation detail.
-- [ ] Đã ghi JDK vendor, runtime version, patch và tool version liên quan.
-- [ ] Đã ghi OS, architecture, locale, timezone và charset nếu ảnh hưởng.
-- [ ] Đã ghi DNS/network/filesystem/permissions nếu ví dụ dùng chúng.
-- [ ] Đã cố định input, fixture, command và working directory.
-- [ ] Expected output chỉ assert phần specification bảo đảm.
-- [ ] Không assert IP, thời gian, stack trace hoặc thứ tự không được bảo đảm.
-- [ ] Exception được mô tả bằng type, cause/wrapper và trigger.
-- [ ] Đã tách JDK-specific API/tool khỏi Java SE portable API.
-- [ ] Không phụ thuộc internal API, cờ triển khai cũ hoặc chi tiết legacy.
-- [ ] Đã kiểm thử trên JDK hiện đại còn được nhà cung cấp hỗ trợ.
+- [ ] Located the exact Java SE/JDK API or tool specification.
+- [ ] Distinguished API contract from JEP/history and implementation details.
+- [ ] Recorded JDK vendor, runtime version, patch, and relevant tool versions.
+- [ ] Recorded OS, architecture, locale, timezone, and charset if relevant.
+- [ ] Recorded DNS/network/filesystem/permissions if the example uses them.
+- [ ] Fixed inputs, fixtures, commands, and working directory.
+- [ ] Expected outputs assert only what the specification guarantees.
+- [ ] No assertions on IPs, timing, stack traces, or unguaranteed ordering.
+- [ ] Exceptions described by type, cause/wrapper, and trigger.
+- [ ] Separated JDK-specific APIs/tools from Java SE portable APIs.
+- [ ] No reliance on internal APIs, old implementation flags, or legacy details.
+- [ ] Tested on a modern JDK still supported by its vendor.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-1. [Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): hợp đồng API Java SE và package/module.
-2. [Java Language Specification — Java SE 27](https://docs.oracle.com/javase/specs/jls/se27/html/index.html): quy tắc ngôn ngữ và các hành vi được đặc tả.
-3. [Java Virtual Machine Specification — Java SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/index.html): class file, loading, linking và JVM behavior.
-4. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset và chế độ tương thích.
-5. [The Charset API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): hợp đồng `defaultCharset()`.
-6. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục tiêu và phạm vi Simple Web Server.
-7. [The jwebserver Tool — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): các tùy chọn và hành vi được tài liệu hóa của công cụ.
-8. [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet trong standard doclet.
-9. [Javadoc Documentation Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): cú pháp và xử lý documentation comment.
+1. [Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): Java SE API contracts and packages/modules.
+2. [Java Language Specification — Java SE 27](https://docs.oracle.com/javase/specs/jls/se27/html/index.html): language rules and specified behaviors.
+3. [Java Virtual Machine Specification — Java SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/index.html): class files, loading, linking, and JVM behavior.
+4. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change and compatibility mode.
+5. [The Charset API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html): contract of `defaultCharset()`.
+6. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): goals and scope of Simple Web Server.
+7. [The jwebserver Tool — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): documented options and behavior of the tool.
+8. [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippets in the standard doclet.
+9. [Javadoc Documentation Comment Specification — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): syntax and processing of documentation comments.
 10. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver provider SPI.
-11. [The InetAddressResolverProvider API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): hợp đồng provider.
-12. [The Method API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `invoke()` và `InvocationTargetException`.
-13. [The MethodHandle API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact()` và method type.
-14. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi implementation core reflection trong JDK 18.
+11. [The InetAddressResolverProvider API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider contract.
+12. [The Method API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `invoke()` and `InvocationTargetException`.
+13. [The MethodHandle API — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact()` and method type.
+14. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): core reflection implementation change in JDK 18.
 
-**Kết quả cần đạt:** Khi một ví dụ cho ra kết quả khác giữa hai máy hoặc hai bản JDK, bạn có thể chỉ ra phần nào là hợp đồng API, phần nào phụ thuộc OS/môi trường, phần nào là hành vi được tài liệu hóa riêng của JDK và phần nào không có bảo đảm chính xác. Từ đó viết expected output và assertion đúng phạm vi, giúp bài học Java 18 tiếp tục có giá trị trên JDK hiện đại.
+**Required outcome:** When an example produces different results across two machines or two JDK releases, you can point out which part is an API contract, which depends on OS/environment, which is JDK-documented behavior, and which has no exact guarantee. From there you can write properly scoped expected outputs and assertions, keeping Java 18 lessons valuable on modern JDKs.

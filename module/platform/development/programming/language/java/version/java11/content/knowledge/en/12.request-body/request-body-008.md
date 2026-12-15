@@ -1,67 +1,67 @@
-# Java 11+ — HTTP Request Body: Độ dài nội dung biết trước hoặc chưa biết
+# Java 11+ — HTTP Request Body: Known vs. Unknown Content Length
 
-## 1. Vấn đề: vì sao HTTP client cần biết độ dài request body?
+## 1. The Problem: Why Does the HTTP Client Need to Know Request Body Length?
 
-Khi gửi một HTTP request có **body** (ví dụ POST/PUT), Java HttpClient trong module `java.net.http` lấy byte nội dung từ một đối tượng **`HttpRequest.BodyPublisher`**. Một publisher không nhất thiết đã giữ sẵn toàn bộ nội dung: nó có thể biến một `String` thành byte, phát byte từ mảng, đọc tệp, đọc `InputStream` hoặc nhận một luồng dữ liệu `Flow.Publisher<ByteBuffer>`.
+When sending an HTTP request with a **body** (such as POST/PUT), Java's `HttpClient` in module `java.net.http` obtains content bytes from an **`HttpRequest.BodyPublisher`**. A publisher does not necessarily hold the entire content upfront: it can encode a `String` into bytes, emit bytes from an array, read a file, read an `InputStream`, or wrap a `Flow.Publisher<ByteBuffer>` stream.
 
-Độ dài request body được hiểu là **tổng số byte** cần gửi đi, không phải số ký tự Java, số dòng, số phần tử trong tập hợp hoặc dung lượng bộ nhớ của đối tượng. Có hai tình huống:
+Request body length is defined as the **total number of bytes** to send—not Java character count, line count, collection element count, or object memory footprint. There are two cases:
 
-- **Known length (biết trước):** có thể xác định chính xác số byte trước khi bắt đầu phát body, ví dụ một mảng byte có kích thước cố định.
-- **Unknown length (chưa biết):** dữ liệu có thể được tạo/đọc dần và chưa thể biết chính xác tổng byte trước khi stream hoàn tất.
+- **Known length:** the exact byte count can be determined before starting to emit the body, such as a fixed-size byte array.
+- **Unknown length:** data may be generated or read incrementally, and the exact total bytes cannot be known until the stream finishes.
 
-Đây là một phần của Java 11 HttpClient vẫn còn áp dụng trên các bản Java hiện đại. Không nên thay bằng API cũ hay tự đặt header tùy tiện để “đoán” độ dài.
+This part of the Java 11 `HttpClient` still applies on modern Java versions. Do not replace it with legacy APIs or manually inject headers to "guess" the length.
 
-## 2. Hợp đồng cốt lõi của `BodyPublisher.contentLength()`
+## 2. Core Contract of `BodyPublisher.contentLength()`
 
-`HttpRequest.BodyPublisher` mở rộng `Flow.Publisher<ByteBuffer>` và cung cấp:
+`HttpRequest.BodyPublisher` extends `Flow.Publisher<ByteBuffer>` and provides:
 
 ```java
 long contentLength();
 ```
 
-Theo Java API:
+Per the Java API:
 
-| Giá trị `contentLength()` | Ý nghĩa |
+| `contentLength()` value | Meaning |
 | --- | --- |
-| `> 0` | Độ dài chính xác, bằng **số byte body mà publisher dự kiến sẽ phát**. |
-| `== 0` | Không có byte body để gửi. HTTP client thậm chí có thể không subscribe publisher có độ dài 0. |
-| `< 0` | Độ dài **không được biết trước**. Các publisher JDK thông dụng thường trả `-1` cho trường hợp này. |
+| `> 0` | Exact length, equal to the **number of body bytes the publisher expects to emit**. |
+| `== 0` | No body bytes to send. The HTTP client may not even subscribe to a 0-length publisher. |
+| `< 0` | Length is **unknown beforehand**. Standard JDK publishers typically return `-1` for this case. |
 
-**`-1` không có nghĩa “gửi âm một byte”, “body lỗi”, “EOF” hay “body rỗng”**. Nó chỉ là metadata nói rằng chưa xác định số byte. Body có độ dài chưa biết hoàn toàn có thể phát **0 byte**, 14 byte hoặc nhiều byte rồi kết thúc thành công.
+**`-1` does not mean "send minus one byte", "error body", "EOF", or "empty body"**. It is solely metadata stating that the byte count has not been determined. A body with unknown length can perfectly well emit **0 bytes**, 14 bytes, or many bytes and finish successfully.
 
-Ngoài ra:
+Additionally:
 
-- `contentLength()` có thể được HttpClient gọi **trước** khi subscribe và **nhiều lần**; cùng publisher phải trả **một giá trị không đổi** qua các lần gọi.
-- Các `ByteBuffer` được phát ra mới là dữ liệu thật. Giá trị content length **không** thay thế việc phát byte và hoàn thành `Flow.Publisher`.
-- Khi một request cần được gửi lại, HttpClient có thể tạo **subscription mới**; publisher phải có khả năng cung cấp cùng body theo yêu cầu của hợp đồng.
-- Metadata này mô tả **request body**. Nó **không** phải `HttpResponse`, `BodyHandler`, kích thước response, hay tổng kích thước HTTP request bao gồm header và framing.
+- `contentLength()` may be called by `HttpClient` **before** subscribing and **multiple times**; the same publisher must return **an invariant value** across calls.
+- The emitted `ByteBuffer`s are what constitute the actual data. The content length value **does not** replace emitting bytes and completing the `Flow.Publisher`.
+- When a request must be re-sent, `HttpClient` can create a **new subscription**; the publisher must be able to supply the same body per contract.
+- This metadata describes the **request body**. It is **not** `HttpResponse`, `BodyHandler`, response size, or total HTTP request size including headers and framing.
 
-`HttpRequest.Builder.POST(...)` nhận `BodyPublisher` và `HttpRequest.bodyPublisher()` trả `Optional<BodyPublisher>` để lấy metadata của một request đã xây dựng.
+`HttpRequest.Builder.POST(...)` accepts a `BodyPublisher`, and `HttpRequest.bodyPublisher()` returns `Optional<BodyPublisher>` to inspect metadata of a built request.
 
-## 3. Những factory có độ dài biết trước
+## 3. Factories with Known Length
 
-Các factory trong `HttpRequest.BodyPublishers` thường dùng khi số byte đã xác định:
+Factories in `HttpRequest.BodyPublishers` commonly used when the byte count is predetermined:
 
-### 3.1. Chuỗi: `ofString`
+### 3.1. Strings: `ofString`
 
 ```java
 HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.ofString("HELLO");
-System.out.println(body.contentLength()); // 5 byte UTF-8
+System.out.println(body.contentLength()); // 5 UTF-8 bytes
 ```
 
-`ofString(String)` mã hóa chuỗi bằng **UTF-8**. Nếu muốn charset khác, dùng `ofString(String, Charset)` để chỉ định tường minh. Giá trị `contentLength()` là kích thước **sau khi mã hóa**, không phải `String.length()`.
+`ofString(String)` encodes the string using **UTF-8**. To use another charset, call `ofString(String, Charset)` explicitly. `contentLength()` is the size **after encoding**, not `String.length()`.
 
-Ví dụ tiếng Việt/emoji:
+Vietnamese/emoji example:
 
 ```java
 String text = "Xin ch\u00E0o \uD83C\uDF0D"; // "Xin chào 🌍"
-int utf16Units = text.length();  // 11 đơn vị UTF-16
-int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length; // 14 byte
+int utf16Units = text.length();  // 11 UTF-16 units
+int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length; // 14 bytes
 ```
 
-Java `String.length()` đếm đơn vị UTF-16; chữ có dấu và emoji có thể cần nhiều byte trong UTF-8. Vì vậy nếu định dạng request là JSON, text/plain hoặc bất cứ văn bản nào, hãy tính kích thước **đúng theo encoding và bytes thực tế**.
+Java `String.length()` counts UTF-16 units; accented letters and emojis can require multiple bytes in UTF-8. Therefore, whether formatting JSON, `text/plain`, or any text request, compute sizes **accurately from the encoding and actual bytes**.
 
-### 3.2. Mảng byte: `ofByteArray`
+### 3.2. Byte Arrays: `ofByteArray`
 
 ```java
 byte[] payload = {10, 20, 30};
@@ -70,61 +70,61 @@ HttpRequest.BodyPublisher body =
 System.out.println(body.contentLength()); // 3
 ```
 
-Bởi byte đã có sẵn, độ dài được biết trước. Với `ofByteArray(byte[], offset, length)`, nội dung là đoạn mảng được chỉ định, nên độ dài chính là `length` của đoạn — **không phải `buf.length`**. Offset/length không hợp lệ sẽ gây `IndexOutOfBoundsException`.
+Because the bytes already exist, the length is known upfront. With `ofByteArray(byte[], offset, length)`, the content is the specified array slice, so the length is the slice's `length`—**not `buf.length`**. Invalid offset/length throws `IndexOutOfBoundsException`.
 
-Với dữ liệu có thể bị bên khác sửa, nên thiết kế ownership rõ ràng; tránh thay đổi mảng gốc khi việc gửi body đang diễn ra. Khi body lớn, giữ toàn bộ byte trong RAM có thể không phù hợp.
+For data that might be modified elsewhere, design clear ownership; avoid mutating the backing array while sending is in progress. For large bodies, keeping all bytes in RAM may be inappropriate.
 
-### 3.3. Tệp: `ofFile(Path)`
+### 3.3. Files: `ofFile(Path)`
 
 ```java
-// Đoạn minh họa trong phương thức có xử lý FileNotFoundException/IOException.
+// Illustrative snippet in a method handling FileNotFoundException/IOException.
 Path file = Path.of("payload.bin");
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofFile(file);
 long expectedBytes = body.contentLength();
 ```
 
-Publisher tệp có thể xác định kích thước bằng byte của tệp, và trong chương trình Java 11 kiểm chứng ở mục 7, tệp 14 byte cho `contentLength() == 14`. **Không cần đọc toàn bộ tệp vào byte[]** chỉ để tạo một request body.
+The file publisher can determine the file's size in bytes, and in the verified Java 11 program in Section 7, a 14-byte file yields `contentLength() == 14`. **You do not need to read the entire file into a `byte[]`** just to build a request body.
 
-Tuy nhiên, đừng sửa/ghi đè/xóa tệp trong lúc dùng nó làm body: metadata độ dài và byte thực tế có thể không còn nhất quán. Khi upload tệp thật, cần đảm bảo tệp tồn tại, quyền đọc hợp lệ và nội dung ổn định qua các lần gửi lại. Tệp lớn vẫn cần giới hạn dung lượng theo chính sách hệ thống.
+However, do not modify, overwrite, or delete the file while using it as a body: length metadata and actual bytes could become inconsistent. When uploading real files, ensure the file exists, has valid read permissions, and remains stable across resends. Large files still need size limits per system policy.
 
-### 3.4. Không có body: `noBody()`
+### 3.4. No Body: `noBody()`
 
 ```java
 HttpRequest.BodyPublisher empty = HttpRequest.BodyPublishers.noBody();
 System.out.println(empty.contentLength()); // 0
 ```
 
-`noBody()` là **0 byte có chủ đích**, khác hẳn `-1` (chưa biết độ dài). `ofString("")` hay `ofByteArray(new byte[0])` cũng mô tả nội dung 0 byte. Việc HTTP request có body logic bằng 0 byte không tự động quyết định mọi header trong mọi phương thức HTTP; header sẽ được HttpClient và giao thức xử lý.
+`noBody()` is an **intentional 0 bytes**, completely different from `-1` (unknown length). `ofString("")` or `ofByteArray(new byte[0])` also represent 0-byte content. Having a logical 0-byte HTTP request body does not automatically dictate every header across all HTTP methods; headers are handled by `HttpClient` and the protocol.
 
-## 4. Những factory thường có độ dài chưa biết
+## 4. Factories Typically Having Unknown Length
 
-### 4.1. Đọc stream khi gửi: `ofInputStream(Supplier<? extends InputStream>)`
+### 4.1. Reading a Stream on Send: `ofInputStream(Supplier<? extends InputStream>)`
 
 ```java
 byte[] data = "HELLO".getBytes(StandardCharsets.UTF_8);
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofInputStream(
                 () -> new ByteArrayInputStream(data));
-System.out.println(body.contentLength()); // -1 trong JDK
+System.out.println(body.contentLength()); // -1 in JDK
 ```
 
-Dù `data.length` trong ví dụ là 5, **`ofInputStream` vẫn báo unknown length** vì hợp đồng factory là stream được đọc dần. Trường hợp biết kích thước thực sự nhưng dùng factory unknown length **không có nghĩa dữ liệu sẽ bị mất**.
+Even though `data.length` in the example is 5, **`ofInputStream` still reports unknown length** because the factory contract assumes an incrementally read stream. Knowing the actual size while using an unknown-length factory **does not mean data will be lost**.
 
-**Supplier phải cung cấp một `InputStream` mới đang mở** mỗi khi cần phát lại body. Tránh các mẫu sai:
+**The supplier must provide a fresh, open `InputStream`** whenever the body must be replayed. Avoid flawed patterns:
 
 ```java
-// Sai về replay: tái sử dụng một stream đã bị đọc hết/đã đóng.
+// Broken for replay: reuses an already-exhausted/closed stream.
 InputStream oneShot = new ByteArrayInputStream(data);
 HttpRequest.BodyPublisher unsafe =
         HttpRequest.BodyPublishers.ofInputStream(() -> oneShot);
 ```
 
-Với tệp, có thể tạo stream mới bằng supplier:
+For files, you can open a fresh stream in the supplier:
 
 ```java
-// Minh họa ý tưởng, cần xử lý IOException khi mở tệp.
-// java.util.function.Supplier không khai báo checked IOException:
+// Illustrates the idea; requires handling IOException when opening the file.
+// java.util.function.Supplier does not declare checked IOException:
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofInputStream(() -> {
             try {
@@ -135,22 +135,22 @@ HttpRequest.BodyPublisher body =
         });
 ```
 
-Đoạn này dùng `java.nio.file.Files`, `java.nio.file.Path` và `java.io.UncheckedIOException`; `file` là `Path` được khai báo ở môi trường bao. Nhưng nếu đã có file thông thường, `ofFile(file)` thường đơn giản hơn và có thể báo độ dài biết trước. Nếu supplier bất ngờ trả `null` trong lần gửi lại, request có thể thất bại; phải có chính sách replay phù hợp khi upload dữ liệu không thể mở lại.
+This snippet uses `java.nio.file.Files`, `java.nio.file.Path`, and `java.io.UncheckedIOException`; `file` is a `Path` declared in the enclosing scope. Still, if you already have a normal file, `ofFile(file)` is usually simpler and can report a known length. If the supplier unexpectedly returns `null` on a resend, the request may fail; you need an appropriate replay policy when uploading non-reopenable data.
 
-### 4.2. Iterable các mảng byte: `ofByteArrays`
+### 4.2. Iterable of Byte Arrays: `ofByteArrays`
 
 ```java
 List<byte[]> chunks = Arrays.asList(new byte[]{1}, new byte[]{2, 3});
 HttpRequest.BodyPublisher parts =
         HttpRequest.BodyPublishers.ofByteArrays(chunks);
-System.out.println(parts.contentLength()); // -1 trong JDK được kiểm thử
+System.out.println(parts.contentLength()); // -1 in tested JDK
 ```
 
-Ví dụ cần import `java.util.List` và `java.util.Arrays`. Dù lập trình viên có thể nhìn thấy 3 byte trong `chunks`, factory `ofByteArrays(Iterable<byte[]>)` không nhất thiết tính trước tổng độ dài. `Iterable` có thể tạo các phần dữ liệu tại thời điểm lặp; mỗi lần gửi lại request có thể yêu cầu một iterator mới. Hãy đảm bảo dữ liệu có thể lặp lại nhất quán, không phụ thuộc vào một iterator one-shot đã tiêu thụ.
+This example requires imports for `java.util.List` and `java.util.Arrays`. Even though a developer can see 3 bytes in `chunks`, `ofByteArrays(Iterable<byte[]>)` does not necessarily compute total length upfront. The `Iterable` may produce data segments during iteration; each resend may request a fresh iterator. Ensure data can be iterated consistently, without relying on an exhausted one-shot iterator.
 
-### 4.3. Adapter từ `Flow.Publisher<ByteBuffer>`
+### 4.3. Adapter from `Flow.Publisher<ByteBuffer>`
 
-Java 11 có hai overload:
+Java 11 has two overloads:
 
 ```java
 HttpRequest.BodyPublisher unknown =
@@ -160,46 +160,46 @@ HttpRequest.BodyPublisher known =
         HttpRequest.BodyPublishers.fromPublisher(flowPublisher, exactByteCount);
 ```
 
-Trong đó `flowPublisher` là `Flow.Publisher<? extends ByteBuffer>` đã được tạo, `exactByteCount` là `long` dương đã xác định **chính xác**. Hai dòng là minh họa trong phương thức có khai báo biến tương ứng.
+Here `flowPublisher` is a previously created `Flow.Publisher<? extends ByteBuffer>`, and `exactByteCount` is a positive `long` determined **precisely**. Both lines are illustrative snippets inside a method with corresponding variable declarations.
 
-- `fromPublisher(flowPublisher)`: `contentLength() == -1`, không xác định tổng byte.
-- `fromPublisher(flowPublisher, exactByteCount)`: `contentLength() == exactByteCount`, **phải đúng bằng số byte publisher thực sự phát**.
-- `exactByteCount <= 0`: overload thứ hai ném `IllegalArgumentException`. Muốn gửi 0 byte, dùng `noBody()` hoặc `ofByteArray(new byte[0])` thay vì truyền 0 vào overload positive-only.
+- `fromPublisher(flowPublisher)`: `contentLength() == -1`, total bytes unknown.
+- `fromPublisher(flowPublisher, exactByteCount)`: `contentLength() == exactByteCount`, **must equal the exact number of bytes the publisher actually emits**.
+- `exactByteCount <= 0`: the second overload throws `IllegalArgumentException`. To send 0 bytes, use `noBody()` or `ofByteArray(new byte[0])` instead of passing 0 to the positive-only overload.
 
-**Cẩn thận:** overload có content length **không tự đo byte thực tế** và không tự biến nguồn không xác định thành nguồn có độ dài đúng. Bạn đang **cam kết** với HTTP client rằng tổng byte phát ra bằng giá trị khai báo. Nếu stream phát thiếu hoặc thừa, có thể gây lỗi truyền, lỗi giao thức, hủy request hoặc khiến bên nhận chờ/sai framing. Đừng “ước lượng” rồi đưa vào overload này.
+**Careful:** the content-length overload **does not measure actual bytes itself** and does not turn an unknown source into a fixed-length one. You are **promising** the HTTP client that total emitted bytes equal the declared value. If the stream emits fewer or more, it can cause transmission failures, protocol errors, request cancellation, or leave the receiver waiting/misframing. Do not "estimate" and pass it to this overload.
 
-Nếu custom `BodyPublisher` được tự triển khai, `contentLength()` phải trả một số cố định không đổi qua nhiều lời gọi. Khi chưa xác định chính xác, trả giá trị âm theo hợp đồng (thường `-1`) thay vì dự đoán; đồng thời tuân thủ `Flow.Publisher`, backpressure, subscription mới và vòng đời `ByteBuffer`.
+If writing a custom `BodyPublisher`, `contentLength()` must return a constant value across calls. When not precisely determined, return a negative value per contract (typically `-1`) instead of guessing; also conform to `Flow.Publisher`, backpressure, fresh subscriptions, and `ByteBuffer` lifecycles.
 
-## 5. Known và unknown length ảnh hưởng HTTP wire-format thế nào?
+## 5. How Do Known and Unknown Lengths Affect HTTP Wire Format?
 
-`BodyPublisher.contentLength()` là **metadata đầu vào cho HttpClient**. Nó không phải cú pháp byte trực tiếp của HTTP. Tùy phiên bản HTTP được sử dụng và trạng thái request, HttpClient sẽ quyết định cách đóng khung nội dung:
+`BodyPublisher.contentLength()` is **input metadata for `HttpClient`**. It is not literal HTTP wire syntax. Depending on the HTTP version used and request state, `HttpClient` decides how to frame the content:
 
-| Trường hợp | Cơ chế thường gặp |
+| Case | Typical mechanism |
 | --- | --- |
-| **HTTP/1.1, body có độ dài biết trước** | Client thường dùng `Content-Length` bằng đúng số byte. |
-| **HTTP/1.1, body có độ dài chưa biết** | Client thường dùng `Transfer-Encoding: chunked` để truyền theo từng chunk mà không phải biết tổng số byte trước. |
-| **HTTP/2** | Body được gửi trong các **DATA frame** và kết thúc luồng bằng cờ kết thúc tương ứng; không dùng `Transfer-Encoding: chunked` của HTTP/1.1. |
-| Body rỗng | Cách thể hiện `Content-Length`/không có body phụ thuộc phương thức và chi tiết HTTP client/protocol; về mặt `BodyPublisher`, lượng byte là 0. |
+| **HTTP/1.1, known-length body** | Client typically uses `Content-Length` equal to exact byte count. |
+| **HTTP/1.1, unknown-length body** | Client typically uses `Transfer-Encoding: chunked` to transmit in chunks without needing total bytes upfront. |
+| **HTTP/2** | Body is sent in **DATA frames** and stream ends via the corresponding end flag; does not use HTTP/1.1's `Transfer-Encoding: chunked`. |
+| Empty body | Representation of `Content-Length`/absent body depends on method and HTTP client/protocol details; at `BodyPublisher` level, byte count is 0. |
 
-**Đây là hành vi framing, không phải thao tác để bạn tự gắn header trong builder.** Trong JDK HttpClient, `Content-Length` là một header hạn chế (restricted) đối với code ứng dụng theo cấu hình mặc định, vì HttpClient có trách nhiệm xác định theo publisher. Làm điều sau thường sai:
+**This is framing behavior, not something for you to set manually as a header on the builder.** In the JDK `HttpClient`, `Content-Length` is a restricted header for application code under default configuration, because `HttpClient` is responsible for determining it from the publisher. Doing the following is usually wrong:
 
 ```java
-// KHÔNG làm như vậy để ép độ dài body:
+// DO NOT do this to force body length:
 HttpRequest.newBuilder(uri)
         .header("Content-Length", "14")
         .POST(publisher)
         .build();
 ```
 
-Đoạn trên chỉ minh họa **anti-pattern**, không phải code cần chạy; `uri` và `publisher` phải được khai báo nếu sử dụng. Việc cố tự đặt header có thể ném `IllegalArgumentException` và nếu vượt rào bảo vệ bằng cấu hình riêng còn có thể gây vấn đề giao thức. Hãy chọn đúng `BodyPublisher` và khai báo độ dài bằng API publisher khi thật sự có số byte chính xác.
+The snippet above only illustrates an **anti-pattern**, not code to run; `uri` and `publisher` would need to be declared if used. Attempting to set the header manually may throw `IllegalArgumentException`, and bypassing protections via custom configuration can still cause protocol problems. Pick the right `BodyPublisher` and declare length via the publisher API when you truly have the exact byte count.
 
-Một số server/proxy HTTP/1.1 yêu cầu `Content-Length` và có thể trả **411 Length Required** khi client gửi body dạng chunked. Đây là ràng buộc của đầu nhận, **không phải lý do để bịa độ dài**. Khi yêu cầu biết độ dài trước, có thể tính đúng byte, dùng mảng byte/tệp ổn định hoặc buffer giới hạn để biết tổng kích thước trước khi gửi.
+Some HTTP/1.1 servers/proxies require `Content-Length` and may return **411 Length Required** when a client sends a chunked body. That is a receiver constraint, **not a reason to fabricate a length**. When known length is required upfront, compute exact bytes using byte arrays, stable files, or bounded buffers to know total size before sending.
 
-**Không suy ra header thực tế chỉ từ `HttpRequest.bodyPublisher().get().contentLength()`**: một request chưa được gửi có thể được thực thi bằng phiên bản HTTP khác với phiên bản bạn mong đợi, và cách dựng header/framing do client quyết định.
+**Do not infer actual wire headers solely from `HttpRequest.bodyPublisher().get().contentLength()`**: an unsent request may execute over a different HTTP version than you assumed, and header/framing construction is decided by the client.
 
-## 6. Độ dài byte, Unicode, dữ liệu rỗng và nội dung sinh động
+## 6. Byte Length, Unicode, Empty Data, and Dynamic Content
 
-Giả sử bạn chuẩn bị gửi JSON:
+Suppose you are preparing to send JSON:
 
 ```java
 String json = "{\"message\":\"Xin ch\u00E0o\"}";
@@ -207,22 +207,22 @@ byte[] encoded = json.getBytes(StandardCharsets.UTF_8);
 long length = encoded.length;
 ```
 
-Các độ dài sau **không luôn bằng nhau**:
+The following lengths **are not always equal**:
 
-- `json.length()`: số đơn vị mã UTF-16 của Java `String`.
-- `json.codePointCount(0, json.length())`: số Unicode code point, chưa chắc bằng số ký tự hiển thị.
-- `encoded.length`: số **byte** sau khi mã hóa UTF-8; đây mới là kích thước liên quan đến request body.
-- `publisher.contentLength()`: metadata byte do publisher báo; có thể là số chính xác hoặc âm (unknown).
+- `json.length()`: number of UTF-16 code units in the Java `String`.
+- `json.codePointCount(0, json.length())`: number of Unicode code points, not necessarily equal to visual characters.
+- `encoded.length`: number of **bytes** after UTF-8 encoding; this is the size relevant to the request body.
+- `publisher.contentLength()`: byte metadata reported by the publisher; may be an exact count or negative (unknown).
 
-Không cộng độ dài theo `String.length()` rồi gán làm body length khi gửi UTF-8. Tương tự, **nén, mã hóa, chuyển đổi base64, multipart boundary, hay thêm ký tự xuống dòng** sẽ làm số byte cuối cùng khác nội dung ban đầu. Chỉ khai báo known length khi bạn tính trên **byte thực sự sẽ được phát đi**, bao gồm phần metadata của multipart nếu có.
+Do not add lengths via `String.length()` and assign that as body length when sending UTF-8. Similarly, **compression, encryption, base64 encoding, multipart boundaries, or added newlines** change the final byte count compared to the original content. Only declare a known length when computed over **the actual bytes that will be emitted**, including multipart framing if present.
 
-Với payload sinh động không biết tổng size, streaming là lựa chọn hợp lý. `-1` không đồng nghĩa kém an toàn; nhưng bạn vẫn cần đặt **giới hạn tổng dữ liệu**, giới hạn thời gian, backpressure và xử lý lỗi. Nếu ứng dụng cần một tệp/stream có thể gửi lại, thiết kế replayability rõ ràng.
+For dynamically generated payloads of unknown total size, streaming is a sensible choice. `-1` does not imply unsafe; however, you still need **total data limits**, time limits, backpressure, and error handling. If the application needs a file/stream that can be resent, design replayability explicitly.
 
-## 7. Ví dụ Java 11+ chạy độc lập: đo và so sánh các publisher
+## 7. Standalone Runnable Java 11+ Example: Measuring and Comparing Publishers
 
-Ví dụ này **không gửi request ra Internet**, chỉ tạo publisher và xem metadata để tập trung đúng vào chủ đề known/unknown length. Một `HttpRequest` được tạo với URI minh họa, nhưng không gọi `HttpClient.send(...)`.
+This example **sends no Internet requests**; it only creates publishers and inspects metadata to focus strictly on known/unknown length. An `HttpRequest` is built with an illustrative URI, without calling `HttpClient.send(...)`.
 
-Lưu thành tệp **`HttpBodyLengthDemo.java`**:
+Save to **`HttpBodyLengthDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -291,14 +291,14 @@ public final class HttpBodyLengthDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 11 trở lên**. Tham số `--release 11` kiểm tra cú pháp và API tương thích Java 11:
+Compile and run with **JDK 11 or later**. The `--release 11` flag checks syntax and Java 11 API compatibility:
 
 ```bash
 javac -encoding UTF-8 --release 11 HttpBodyLengthDemo.java
 java HttpBodyLengthDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 utf16-units=11
@@ -315,25 +315,25 @@ request-body-length=-1
 fixed-zero=IllegalArgumentException
 ```
 
-Giải thích các dòng đầu ra:
+Explanation of output lines:
 
-1. `utf16-units=11` nhưng `utf8-bytes=14` chứng minh byte count khác độ dài `String` với tiếng Việt và emoji.
-2. `string-length`, `bytes-length`, `file-length` đều là 14 trong dữ liệu kiểm chứng. Đó là số byte UTF-8 được dùng trong mỗi trường hợp.
-3. `stream-length=-1` và `parts-length=-1` cho biết hai factory này không báo tổng byte trước; không có byte nào được gửi đi trong chương trình.
-4. `adapter-unknown=-1` dù đầu vào `source` vốn là một `BodyPublisher` biết độ dài; overload một tham số **chủ ý** tạo adapter unknown.
-5. `adapter-fixed=14` chứng minh overload hai tham số nhận **độ dài byte đã xác định chính xác**.
-6. `no-body=0` khác hoàn toàn `-1`.
-7. `request-body-length=-1` lấy publisher từ `HttpRequest` đã build và đọc metadata; không có request thực sự được gửi đến hostname `example.invalid`.
-8. `fixed-zero=IllegalArgumentException` vì overload có contentLength chỉ chấp nhận giá trị **dương**.
-9. `finally` xóa tệp tạm, tránh để lại dữ liệu trong thư mục dự án.
+1. `utf16-units=11` yet `utf8-bytes=14` proves byte count differs from `String` length for Vietnamese text and emoji.
+2. `string-length`, `bytes-length`, and `file-length` are all 14 on the test data. That is the number of UTF-8 bytes used in each case.
+3. `stream-length=-1` and `parts-length=-1` indicate these two factories do not announce total bytes upfront; no bytes are transmitted by the program.
+4. `adapter-unknown=-1` even though input `source` is itself a known-length `BodyPublisher`; the single-parameter overload **intentionally** creates an unknown-length adapter.
+5. `adapter-fixed=14` proves the two-parameter overload accepts an **exact known byte length**.
+6. `no-body=0` is completely distinct from `-1`.
+7. `request-body-length=-1` retrieves the publisher from the built `HttpRequest` and reads metadata; no actual request is sent to hostname `example.invalid`.
+8. `fixed-zero=IllegalArgumentException` because the `contentLength` overload accepts only **positive** values.
+9. `finally` deletes the temp file, avoiding leaving leftover data in the project directory.
 
-## 8. Ví dụ gửi HTTP request với known hoặc unknown body
+## 8. Example Sending an HTTP Request with Known or Unknown Body
 
-Khi thực sự gửi request, bạn tạo publisher **trước** và chuyển nó cho builder:
+When actually sending a request, create the publisher **first** and pass it to the builder:
 
 ```java
-// Đoạn minh họa trong phương thức có đủ import và xử lý IOException/InterruptedException.
-// endpoint là URI được cấu hình, bytes là byte[]; client là HttpClient.
+// Illustrative snippet in a method with full imports and IOException/InterruptedException handling.
+// endpoint is a configured URI, bytes is a byte[], client is an HttpClient.
 
 HttpRequest knownLength = HttpRequest.newBuilder(endpoint)
         .header("Content-Type", "application/octet-stream")
@@ -346,95 +346,95 @@ HttpRequest unknownLength = HttpRequest.newBuilder(endpoint)
                 () -> new ByteArrayInputStream(bytes)))
         .build();
 
-// Ví dụ cách gửi đồng bộ:
+// Synchronous send example:
 // HttpResponse<Void> reply = client.send(knownLength,
 //         HttpResponse.BodyHandlers.discarding());
 ```
 
-Đoạn này **chỉ là ví dụ tích hợp**, không độc lập như chương trình ở mục 7; cần import `java.net.http.HttpClient`, `HttpRequest`, `HttpResponse`, `java.net.URI`, `java.io.ByteArrayInputStream` và định nghĩa `endpoint`/`bytes`/`client`.
+This snippet is **an integration example only**, not standalone like the program in Section 7; it requires imports for `java.net.http.HttpClient`, `HttpRequest`, `HttpResponse`, `java.net.URI`, `java.io.ByteArrayInputStream`, and definitions for `endpoint`/`bytes`/`client`.
 
-Với dữ liệu nhỏ đã nằm trong `byte[]`, `ofByteArray` thường rõ ràng và có độ dài biết trước. Với nguồn lớn hoặc sinh theo thời gian, `ofInputStream`/`fromPublisher` không khai báo độ dài có thể tránh buffer toàn bộ payload, nhưng cần thiết kế luồng và replayability.
+For small data already in a `byte[]`, `ofByteArray` is typically clear and has a known length. For large or time-generated sources, `ofInputStream`/`fromPublisher` without a declared length can avoid buffering the entire payload, though streaming and replayability must be designed.
 
-**Request body không đồng nghĩa response body.** `HttpResponse.BodyHandlers.discarding()` trong dòng minh họa chỉ bỏ **nội dung phản hồi**; nó không thay đổi độ dài byte của request đã gửi.
+**Request body does not dictate response body.** `HttpResponse.BodyHandlers.discarding()` in the example only drops the **response contents**; it does not change the byte length of the request sent.
 
-## 9. Độ dài sai và cách phòng lỗi
+## 9. Wrong Lengths and Error Prevention
 
-### 9.1. Khi khai báo known length sai
+### 9.1. When Declaring an Incorrect Known Length
 
-Giả sử publisher thực sự phát 14 byte nhưng developer viết:
+Suppose the publisher actually emits 14 bytes yet a developer writes:
 
 ```java
-// Ví dụ lỗi logic: tuyên bố 10 byte cho nguồn thực tế phát 14 byte.
+// Logic error example: claiming 10 bytes for a source that actually emits 14 bytes.
 HttpRequest.BodyPublisher wrong =
         HttpRequest.BodyPublishers.fromPublisher(source, 10L);
 ```
 
-Factory có thể xây dựng đối tượng vì `10L > 0`; **nó không tự kiểm tra dữ liệu khi tạo publisher**. Sai lệch có thể chỉ bị phát hiện khi phát request và gây lỗi truyền hoặc framing. Đừng coi việc gọi factory thành công là bằng chứng số byte đúng.
+The factory succeeds in constructing the object because `10L > 0`; **it does not inspect the data at publisher creation time**. The mismatch may only be caught when emitting the request, causing transmission or framing failures. Do not treat a successful factory call as proof of an accurate byte count.
 
-### 9.2. Khi không biết chắc tổng byte
+### 9.2. When Total Bytes Are Uncertain
 
-Dùng:
+Use:
 
 ```java
 HttpRequest.BodyPublisher unknown =
         HttpRequest.BodyPublishers.fromPublisher(source);
 ```
 
-Hoặc `ofInputStream` với supplier phát stream mới. **Không** dùng `0` để đại diện “chưa biết” vì 0 là body rỗng theo `contentLength()`, còn overload fixed length của `fromPublisher` từ chối 0.
+Or `ofInputStream` with a supplier yielding fresh streams. **Do not** use `0` to mean "unknown" because 0 signifies an empty body per `contentLength()`, and the fixed-length `fromPublisher` overload rejects 0.
 
-### 9.3. Khi cần fixed length mà dữ liệu sinh động
+### 9.3. When Fixed Length Is Required for Dynamic Data
 
-Một hướng giải quyết là ghi dữ liệu vào tệp tạm hoặc một bộ đệm **có giới hạn kích thước**, xác định byte count, cố định nội dung rồi dùng `ofFile`/`ofByteArray`. Cách làm này tốn I/O hoặc RAM bổ sung, đổi lại dễ đáp ứng server/proxy bắt buộc biết độ dài.
+One solution is to write data into a temporary file or a **size-bounded** buffer, determine the byte count, freeze the content, and use `ofFile`/`ofByteArray`. This trades extra I/O or RAM to satisfy servers/proxies that require knowing the length upfront.
 
-Nếu chọn file upload, giữ file không đổi trong suốt vòng đời request và xử lý retry. Không cần “đọc hết stream trước để đếm, rồi tiếp tục đọc chính stream đã hết”; nguồn một lần đọc có thể không reset được.
+If choosing file upload, keep the file unchanged throughout the request lifecycle and handle retries. Do not "read the stream once to count, then continue reading the exhausted stream"; a single-read source cannot necessarily be reset.
 
-## 10. Replay, retry và backpressure là vấn đề độc lập với độ dài
+## 10. Replay, Retry, and Backpressure Are Orthogonal to Length
 
-`BodyPublisher` là `Flow.Publisher<ByteBuffer>`. Khi HttpClient gửi request, client subscribe để lấy byte. Khi xảy ra việc **gửi lại** do một số tình huống redirect/xác thực/connection handling, publisher có thể phải tạo lại dòng byte:
+`BodyPublisher` is a `Flow.Publisher<ByteBuffer>`. When `HttpClient` sends a request, it subscribes to pull bytes. When **resending** occurs due to redirects, authentication, or connection handling, the publisher may need to reproduce the byte stream:
 
-- `ofString`, `ofByteArray`: thường dễ tái phát cùng dữ liệu đã có.
-- `ofFile`: nội dung tệp phải ổn định và vẫn đọc được trong lần gửi mới.
-- `ofInputStream(supplier)`: **mỗi lần mở phải cung cấp stream mới** cho cùng nội dung nếu request cần được replay. Đưa cùng một `InputStream` đã tiêu thụ vào mọi lần gọi là lỗi thiết kế.
-- `fromPublisher(flowPublisher)`: publisher nguồn phải tuân thủ quy tắc `Flow`, hỗ trợ subscription theo điều kiện ứng dụng và có thể phát đúng dữ liệu khi cần gửi lại.
+- `ofString`, `ofByteArray`: generally easy to replay existing data.
+- `ofFile`: file content must stay stable and readable on the new send.
+- `ofInputStream(supplier)`: **each open must supply a fresh stream** for the same content if the request needs to be replayed. Passing the same consumed `InputStream` on every call is a design flaw.
+- `fromPublisher(flowPublisher)`: the source publisher must follow `Flow` rules, support subscriptions per application conditions, and emit identical data on resend.
 
-Độ dài được báo đúng **không tự bảo đảm** replayability, backpressure, memory safety, idempotency hay thành công mạng. POST có thể không an toàn khi tự gửi lại ở cấp ứng dụng; chỉ retry khi yêu cầu và server có cơ chế chống tạo tác dụng phụ trùng lặp (ví dụ idempotency key, nếu API hỗ trợ).
+Reporting an accurate length **does not automatically guarantee** replayability, backpressure, memory safety, idempotency, or network success. POST may not be safe to resend at the application level; retry only when the operation and server have duplicate-prevention mechanisms (e.g., an idempotency key, if supported by the API).
 
-Trong custom publisher, không tái sử dụng hoặc sửa một `ByteBuffer` sau khi đã giao nó cho HttpClient khi hợp đồng yêu cầu publisher không truy cập lại buffer đó; xử lý `Subscription.request(n)` và `cancel()` đúng. Với dữ liệu đầu vào không đáng tin cậy, thiết lập quota cho số byte thực tế, timeout và hủy request dù `contentLength() == -1`.
+In custom publishers, do not reuse or mutate a `ByteBuffer` after handing it to `HttpClient` when the contract prohibits accessing the buffer again; implement `Subscription.request(n)` and `cancel()` properly. For untrusted inputs, enforce quotas on actual emitted bytes, timeouts, and request cancellation even when `contentLength() == -1`.
 
-## 11. Nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`contentLength() == -1` tức là body rỗng.” | Không: **-1 = chưa biết**, còn 0 là rỗng. |
-| “`contentLength()` là số ký tự `String.length()`.” | Không: tính theo **byte** sau encoding. |
-| “Có một mảng byte nguồn nên `ofInputStream` tự biết length.” | Không: factory này báo unknown length trong JDK, kể cả khi supplier đọc mảng byte. |
-| “Dùng `ofByteArrays` thì JVM cộng sẵn mọi phần tử.” | Factory này có thể báo unknown length; không giả định tổng byte được tính trước. |
-| “`fromPublisher(source, 0)` biểu diễn body rỗng.” | Overload có length yêu cầu **số dương**; dùng `noBody()` hoặc mảng byte rỗng. |
-| “Có thể đoán 10 byte rồi khai báo, nếu sai client sẽ tự sửa.” | Known length phải **chính xác**. Sai lệch có thể làm request thất bại. |
-| “`contentLength()` âm nghĩa HTTP/1.1 luôn phải có `Content-Length: -1`.” | Không bao giờ coi số âm là header truyền tải; HTTP/1.1 có thể dùng chunked. |
-| “HTTP/2 dùng chunked Transfer-Encoding giống HTTP/1.1.” | Không: HTTP/2 dùng DATA frames và cơ chế kết thúc luồng của HTTP/2. |
-| “Gắn `header("Content-Length", "...")` là cách chuẩn.” | Không: HttpClient quyết định header/framing và hạn chế set `Content-Length` theo mặc định. |
-| “Tệp không đổi kích thước nhưng có thể đổi nội dung trong lúc gửi.” | Rủi ro body bị thay đổi hoặc replay sai; giữ đầu vào ổn định. |
-| “`ofInputStream(() -> sameStream)` có thể retry thoải mái.” | Phải cung cấp stream mới và dữ liệu có thể phát lại. |
-| “Publisher biết length sẽ không tốn RAM, không cần giới hạn.” | Length chỉ là metadata; chọn nguồn/buffer và áp dụng quota phù hợp. |
+| "`contentLength() == -1` means empty body." | No: **-1 = unknown**, whereas 0 means empty. |
+| "`contentLength()` is `String.length()` character count." | No: measured in **bytes** after encoding. |
+| "Given a backing byte array, `ofInputStream` auto-detects length." | No: this factory reports unknown length in the JDK, even when the supplier reads a byte array. |
+| "With `ofByteArrays`, the JVM sums all elements upfront." | This factory can report unknown length; do not assume total bytes are precomputed. |
+| "`fromPublisher(source, 0)` represents an empty body." | The length overload requires a **positive** number; use `noBody()` or an empty byte array. |
+| "I can guess 10 bytes and the client will fix it if wrong." | Known length must be **exact**. Mismatches can fail the request. |
+| "Negative `contentLength()` means HTTP/1.1 always sends `Content-Length: -1`." | Never treat negative values as wire headers; HTTP/1.1 may use chunked encoding. |
+| "HTTP/2 uses chunked Transfer-Encoding like HTTP/1.1." | No: HTTP/2 uses DATA frames and HTTP/2 stream termination. |
+| "Adding `header("Content-Length", "...")` is standard." | No: `HttpClient` controls headers/framing and restricts setting `Content-Length` by default. |
+| "The file stays the same size so its contents can change mid-send." | Risks corrupting the body or breaking replay; keep input stable. |
+| "`ofInputStream(() -> sameStream)` can retry freely." | Must supply a fresh stream with replayable data. |
+| "A publisher with known length uses no RAM and needs no limits." | Length is only metadata; pick sources/buffers carefully and apply quotas. |
 
-## 12. Checklist chọn publisher cho request body
+## 12. Checklist for Choosing a Request Body Publisher
 
-1. **Xác định byte đã cố định chưa.** Nếu đã có `String`/`byte[]` nhỏ hoặc tệp ổn định, chọn `ofString`, `ofByteArray` hoặc `ofFile`.
-2. **Tính độ dài theo byte.** Với văn bản dùng đúng charset: `text.getBytes(charset).length`; không dùng `String.length()` làm `Content-Length`.
-3. **Nếu chưa biết độ dài,** dùng `ofInputStream(supplier)` hoặc `fromPublisher(publisher)`; chấp nhận metadata `-1`.
-4. **Nếu biết chính xác độ dài stream,** `fromPublisher(publisher, positiveExactBytes)` có thể dùng, nhưng phải bảo đảm tổng byte phát thực tế bằng số khai báo.
-5. **Body rỗng:** dùng `noBody()` hoặc một publisher 0 byte; không nhầm với unknown length.
-6. **Không tự ép `Content-Length` header** trong `HttpRequest.Builder`. Hãy để HttpClient quyết định framing theo body publisher và HTTP version.
-7. **Xử lý retry/replay:** nguồn file, mảng hoặc stream supplier phải cung cấp cùng dữ liệu khi client subscribe lại; kiểm soát tính nhất quán nghiệp vụ.
-8. **Giới hạn tài nguyên:** kích thước tối đa, bộ nhớ, tệp tạm, timeout, cancellation và backpressure, nhất là với unknown length.
-9. **Xét yêu cầu server:** nếu hệ thống đích yêu cầu fixed length, chuẩn bị byte count chính xác bằng một quy trình có thể bảo toàn nội dung; đừng khai báo ước lượng.
-10. **Kiểm thử ở hai lớp:** kiểm tra `contentLength()` (đặc biệt 0 và -1), sau đó dùng server test để xác minh **byte thực tế nhận được** và framing theo HTTP/1.1 hoặc HTTP/2 khi cần. Chỉ kiểm tra metadata chưa chứng minh truyền mạng thành công.
+1. **Determine if bytes are already fixed.** If you have a small `String`/`byte[]` or stable file, pick `ofString`, `ofByteArray`, or `ofFile`.
+2. **Compute length in bytes.** For text with the right charset: `text.getBytes(charset).length`; do not use `String.length()` as `Content-Length`.
+3. **If length is unknown,** use `ofInputStream(supplier)` or `fromPublisher(publisher)`; accept `-1` metadata.
+4. **If stream length is known precisely,** `fromPublisher(publisher, positiveExactBytes)` can be used, provided total emitted bytes actually equal the declared count.
+5. **Empty body:** use `noBody()` or a 0-byte publisher; do not confuse with unknown length.
+6. **Do not force a `Content-Length` header** in `HttpRequest.Builder`. Let `HttpClient` decide framing based on the body publisher and HTTP version.
+7. **Handle retries/replays:** file, array, or stream supplier sources must provide identical data on re-subscription; verify business consistency.
+8. **Bound resources:** max size, memory, temp files, timeouts, cancellation, and backpressure—especially with unknown length.
+9. **Check server requirements:** if the target requires fixed length, compute exact bytes via a content-preserving process; never supply estimates.
+10. **Test at two layers:** verify `contentLength()` (especially 0 and -1), then use a test server to verify **actual received bytes** and HTTP/1.1 or HTTP/2 framing when needed. Checking metadata alone does not prove successful network transmission.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Oracle Java SE 11 — `HttpRequest.BodyPublisher`, định nghĩa `contentLength()`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
-- [Oracle Java SE 11 — `HttpRequest.BodyPublishers` và tất cả factory Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
-- [Oracle Java SE 25 — `BodyPublishers` hiện hành](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
-- [Oracle Java SE 11 — `HttpClient`, gửi yêu cầu và các phiên bản HTTP](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
-- [RFC 9112 — HTTP/1.1: body framing và tình huống `411 Length Required`](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [Oracle Java SE 11 — `HttpRequest.BodyPublisher`, definition of `contentLength()`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
+- [Oracle Java SE 11 — `HttpRequest.BodyPublishers` and all Java 11 factories](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
+- [Oracle Java SE 25 — Current `BodyPublishers`](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
+- [Oracle Java SE 11 — `HttpClient`, sending requests and HTTP versions](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [RFC 9112 — HTTP/1.1: body framing and `411 Length Required`](https://www.rfc-editor.org/rfc/rfc9112.html)

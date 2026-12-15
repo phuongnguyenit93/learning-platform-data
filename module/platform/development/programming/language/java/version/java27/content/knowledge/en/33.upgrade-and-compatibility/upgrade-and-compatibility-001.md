@@ -1,41 +1,41 @@
-# Lập danh mục JDK, thư viện, framework và công cụ cần tương thích khi nâng cấp lên Java 27
+# Cataloging JDKs, Libraries, Frameworks, and Tools Requiring Compatibility When Upgrading to Java 27
 
-Nâng cấp một ứng dụng lên **Java 27** không chỉ là thay `JAVA_HOME` rồi biên dịch lại. Một hệ thống còn phụ thuộc vào JDK dùng để build, JDK thực thi, thư viện trực tiếp và bắc cầu, framework, plugin build, công cụ sinh mã, test runner, Java agent, native library, container image và hạ tầng CI/CD. Chỉ một thành phần chưa hỗ trợ Java 27 cũng có thể làm ứng dụng không khởi động, biên dịch thất bại, báo lỗi khi chạy hoặc thay đổi hành vi nghiệp vụ.
+Upgrading an application to **Java 27** is not just changing `JAVA_HOME` and recompiling. A system also depends on the JDK used to build, the runtime JDK, direct and transitive libraries, frameworks, build plugins, code generation tools, test runners, Java agents, native libraries, container images, and CI/CD infrastructure. Just one component that does not yet support Java 27 can prevent the application from starting, cause compilation failures, throw runtime errors, or alter business behavior.
 
-Bài thuộc chương **Nâng cấp và tương thích Java 27**, trong lộ trình **Java 27 và các kiến thức liên quan**. Chủ đề trực tiếp là **lập danh mục những thành phần phải kiểm tra khả năng tương thích**, chứ không phải tự động nâng mọi dependency lên bản mới nhất.
+This lesson belongs to the **Java 27 Upgrade and Compatibility** chapter, in the **Java 27 and Related Knowledge** track. The direct topic is **cataloging the components whose compatibility must be verified**, rather than automatically upgrading every dependency to the latest version.
 
-**Nguyên tắc phạm vi:** chỉ hướng dẫn và sử dụng API, công cụ, kỹ thuật còn phù hợp hiện nay; không giới thiệu cơ chế cũ đã bị loại bỏ như giải pháp nên áp dụng. Những cấu hình chưa được kiểm chứng phải được đánh dấu **chưa xác minh**, không được suy đoán là tương thích.
+**Scope principle:** only instruct and use APIs, tools, and techniques that remain current today; do not introduce deprecated or removed legacy mechanisms as recommended solutions. Configurations that have not been verified must be marked **unverified**, and must not be assumed to be compatible.
 
-**Mốc tham chiếu:** Java 27 được phát hành ngày **15/09/2026**. Tài liệu chính thức dùng để xác minh thay đổi là **JDK 27 Release Notes** và **Oracle JDK Migration Guide, Release 27**. Tình trạng hỗ trợ của thư viện/framework thay đổi theo thời gian nên luôn kiểm tra release notes và compatibility matrix đúng phiên bản được sử dụng.
+**Reference milestone:** Java 27 was released on **15/09/2026**. The official documentation used to verify changes is the **JDK 27 Release Notes** and the **Oracle JDK Migration Guide, Release 27**. Support status for libraries and frameworks changes over time, so always check the release notes and compatibility matrix for the exact version in use.
 
-## 1. Vì sao cần danh mục trước khi sửa mã?
+## 1. Why Do We Need a Catalog Before Modifying Code?
 
-Giả sử một dịch vụ Java hiện chạy trên JDK 21. Đội phát triển đổi container base image sang JDK 27 và thấy:
+Suppose a Java service currently runs on JDK 21. The development team switches the container base image to JDK 27 and observes:
 
-- Mã ứng dụng biên dịch thành công nhưng plugin tạo mã nguồn không nhận dạng cú pháp/class-file mới.
-- Test thất bại vì công cụ mock/bytecode instrumentation chưa nhận dạng **class-file major version 71**.
-- IDE chạy được ứng dụng nhưng CI vẫn dùng JDK cũ để build.
-- Một framework hỗ trợ Java 27 trong phiên bản mới, song dự án đang khóa phiên bản cũ.
-- Một Java agent gắn vào JVM không hỗ trợ phiên bản runtime mới.
-- Một thư viện native chỉ được đóng gói cho Linux x64 trong khi deployment cần Linux ARM64.
-- Ứng dụng chạy được nhưng định dạng ngày giờ, TLS, mã hóa hoặc reflection khác trước.
+- Application code compiles successfully, but a code generation plugin does not recognize the new syntax or class-file format.
+- Tests fail because the mocking or bytecode instrumentation tool does not recognize **class-file major version 71**.
+- The IDE can run the application, but CI still uses an older JDK to build.
+- A framework supports Java 27 in a newer release, but the project is locked to an older version.
+- A Java agent attached to the JVM does not support the new runtime version.
+- A native library is packaged only for Linux x64 while deployment requires Linux ARM64.
+- The application runs, but date/time formatting, TLS, cryptography, or reflection behaves differently than before.
 
-Nếu không có danh mục, mỗi lỗi mới xuất hiện lại trở thành một bất ngờ. Một danh mục tốt giúp trả lời:
+Without a catalog, every newly discovered error becomes a surprise. A good catalog helps answer:
 
-1. **Chúng ta đang dùng thành phần nào, phiên bản nào và ở đâu?**
-2. **Nó tương thích với Java 27 theo bằng chứng nào?**
-3. **Thành phần đó trực tiếp hay bắc cầu, do nhóm nào sở hữu?**
-4. **Nếu không tương thích, phải nâng phiên bản, thay thế hay cấu hình lại?**
-5. **Làm sao chứng minh đã kiểm tra và có thể rollback?**
+1. **Which components are we using, at what versions, and where?**
+2. **Based on what evidence is it compatible with Java 27?**
+3. **Is that component direct or transitive, and which team owns it?**
+4. **If incompatible, must it be upgraded, replaced, or reconfigured?**
+5. **How do we prove it has been tested and can be rolled back?**
 
-### 1.1. Sơ đồ phạm vi kiểm kê
+### 1.1. Inventory Scope Diagram
 
 ~~~text
-                      Dịch vụ Java
+                      Java Service
                            |
          +-----------------+------------------+
          |                 |                  |
-     Nguồn/mã          Build và CI         Runtime/deploy
+    Source/code       Build and CI      Runtime/deploy
          |                 |                  |
   Source/bytecode      Maven/Gradle         JDK/JRE/JVM flags
   Libraries            Wrapper/plugin       Container image
@@ -50,108 +50,108 @@ Nếu không có danh mục, mỗi lỗi mới xuất hiện lại trở thành 
                 Test matrix / Decision / Gate
 ~~~
 
-Một danh mục phải chứa **thông tin hành động được**, không chỉ là một danh sách tên thư viện không có phiên bản, môi trường hoặc bằng chứng hỗ trợ.
+A catalog must contain **actionable information**, not just a list of library names without versions, environments, or support evidence.
 
-## 2. Kết quả đầu ra mong muốn của một cuộc kiểm kê
+## 2. Expected Output of an Inventory
 
-Cuối bước kiểm kê, nhóm cần có tối thiểu:
+At the end of the inventory step, the team needs at minimum:
 
-- Danh sách **ứng dụng/module** và đường đi build/deploy của từng ứng dụng.
-- Danh sách **JDK** đang dùng: build, unit test, integration test, runtime, developer/IDE, CI, container.
-- Danh sách **framework và dependency**: trực tiếp, bắc cầu, có điều kiện, runtime-only, test-only.
-- Danh sách **plugin/công cụ**: Maven/Gradle, compiler, annotation processor, code generator, linter, quality gate, coverage, bytecode transformer, packaging, deployment.
-- Danh sách **native integration**: JNI, Foreign Function and Memory API, JNA hoặc thư viện hệ điều hành nếu có.
-- Bằng chứng về **mức hỗ trợ**: release note, compatibility matrix, hướng dẫn vendor hoặc kết quả kiểm thử được gắn phiên bản.
-- Trạng thái từng hạng mục: **đã xác nhận**, **đang thử nghiệm**, **cần cập nhật**, **bị chặn** hoặc **chưa biết**.
-- Owner, mức ưu tiên, hành động tiếp theo, hạn xử lý và đường dẫn chứng cứ.
-- Danh sách **những kiểm thử phải chạy** cùng kế hoạch rollback.
+- A list of **applications/modules** and the build/deploy path of each application.
+- A list of **JDKs** in use: build, unit test, integration test, runtime, developer/IDE, CI, and container.
+- A list of **frameworks and dependencies**: direct, transitive, conditional, runtime-only, and test-only.
+- A list of **plugins/tools**: Maven/Gradle, compiler, annotation processor, code generator, linter, quality gate, coverage, bytecode transformer, packaging, and deployment.
+- A list of **native integrations**: JNI, Foreign Function and Memory API, JNA, or operating system libraries if present.
+- Evidence of **support level**: release notes, compatibility matrix, vendor guidance, or version-tagged test results.
+- Status of each item: **confirmed**, **under test**, **needs update**, **blocked**, or **unknown**.
+- Owner, priority level, next action, due date, and evidence links.
+- A list of **tests to run** along with a rollback plan.
 
-### 2.1. Không nhầm “đã liệt kê” với “đã tương thích”
+### 2.1. Do Not Confuse "Listed" with "Compatible"
 
-| Trạng thái | Có nghĩa |
+| Status | Meaning |
 |---|---|
-| Đã phát hiện | Biết thành phần đang tồn tại trong hệ thống |
-| Đã xác định phiên bản | Biết đúng artifact, version và scope |
-| Có tuyên bố hỗ trợ | Tìm thấy tài liệu vendor phù hợp |
-| Đã kiểm thử | Chạy thành công workload phù hợp trên Java 27 |
-| Đủ điều kiện triển khai | Đạt toàn bộ gate về build, test, vận hành, bảo mật, rollback |
+| Discovered | Knows the component exists in the system |
+| Version identified | Knows the exact artifact, version, and scope |
+| Support claimed | Found matching vendor documentation |
+| Tested | Successfully ran a representative workload on Java 27 |
+| Ready for deployment | Passed all build, test, operational, security, and rollback gates |
 
-Một dependency có thể xuất hiện trong danh mục nhưng **chưa hề được kiểm chứng**. Không đánh đồng số mục đã điền với tỷ lệ sẵn sàng nâng cấp.
+A dependency may appear in the catalog without **having been verified at all**. Do not equate the number of filled entries with the upgrade readiness percentage.
 
-## 3. Các chiều tương thích cần phân biệt
+## 3. Compatibility Dimensions to Distinguish
 
-Khả năng tương thích không phải một thuộc tính duy nhất.
+Compatibility is not a single attribute.
 
-| Loại | Câu hỏi trọng tâm | Ví dụ |
+| Type | Core Question | Example |
 |---|---|---|
-| **Source compatibility** | Mã nguồn có biên dịch bằng compiler mục tiêu không? | Thay đổi API, từ khóa, lint |
-| **Binary compatibility** | Bytecode có được runtime/linker đọc và liên kết không? | `UnsupportedClassVersionError`, `NoSuchMethodError` |
-| **Behavioral compatibility** | Cùng mã có cùng hành vi nghiệp vụ quan trọng không? | Ngày giờ, locale, TLS, serialization |
-| **Toolchain compatibility** | Build/test/plugin có chạy với JDK 27 không? | Maven/Gradle daemon, compiler, processor |
-| **Framework/library compatibility** | Phiên bản đang khóa có được bảo đảm/test trên JDK 27 không? | Framework bootstrapping, reflection |
-| **Operational compatibility** | Image, agent, container, monitoring có vận hành đúng không? | Startup flags, JFR agent, CDS |
-| **Platform/ABI compatibility** | Native library có hỗ trợ OS/CPU/JDK và ABI không? | Linux x64 và Linux ARM64 |
-| **Supportability** | Vendor có hỗ trợ chính thức khi phát sinh lỗi không? | Support matrix, maintenance policy |
+| **Source compatibility** | Does the source code compile with the target compiler? | API changes, keywords, lint |
+| **Binary compatibility** | Can the bytecode be read and linked by the runtime/linker? | `UnsupportedClassVersionError`, `NoSuchMethodError` |
+| **Behavioral compatibility** | Does the same code preserve critical business behavior? | Date/time, locale, TLS, serialization |
+| **Toolchain compatibility** | Do build/test/plugins run on JDK 27? | Maven/Gradle daemon, compiler, processor |
+| **Framework/library compatibility** | Is the locked version guaranteed/tested on JDK 27? | Framework bootstrapping, reflection |
+| **Operational compatibility** | Do images, agents, containers, and monitoring operate properly? | Startup flags, JFR agent, CDS |
+| **Platform/ABI compatibility** | Does the native library support the OS/CPU/JDK and ABI? | Linux x64 and Linux ARM64 |
+| **Supportability** | Does the vendor officially support it when issues arise? | Support matrix, maintenance policy |
 
-Một ứng dụng có thể **build được nhưng runtime không chạy**, hoặc runtime chạy được nhưng không được vendor hỗ trợ. Cả hai tình huống phải được ghi riêng.
+An application may **build cleanly yet fail at runtime**, or run at runtime yet lack vendor support. Both situations must be recorded separately.
 
-### 3.1. Chạy bytecode cũ trên Java 27 khác biên dịch lại cho Java 27
+### 3.1. Running Old Bytecode on Java 27 vs. Recompiling for Java 27
 
-Có ít nhất ba chiến lược:
+There are at least three strategies:
 
-1. **Chỉ đổi runtime:** thử chạy artifact đã biên dịch cho JDK cũ trên JDK 27.
-2. **Đổi compiler/toolchain nhưng giữ target cũ:** biên dịch bằng JDK 27 với `--release 21` nếu yêu cầu tiếp tục hỗ trợ Java 21.
-3. **Đổi cả runtime và target lên 27:** biên dịch với `--release 27`, sinh bytecode Java 27 và chỉ chạy trên runtime hỗ trợ class-file version tương ứng.
+1. **Change runtime only:** try running the artifact compiled for an older JDK on JDK 27.
+2. **Change compiler/toolchain while keeping the old target:** compile with JDK 27 using `--release 21` if Java 21 support is still required.
+3. **Change both runtime and target to 27:** compile with `--release 27`, emitting Java 27 bytecode and running only on runtimes that support the corresponding class-file version.
 
-Oracle Migration Guide khuyến nghị **thử chạy ứng dụng trên JDK mới trước khi nhất thiết phải biên dịch lại**, rồi cập nhật thư viện, compile và chạy `jdeps` theo vòng lặp. Điều này cho phép phân biệt lỗi runtime với lỗi compiler/build tool.
+The Oracle Migration Guide recommends **trying to run the application on the new JDK before necessarily recompiling it**, then updating libraries, compiling, and running `jdeps` iteratively. This separates runtime errors from compiler/build-tool errors.
 
-## 4. Đặt baseline và đích nâng cấp
+## 4. Setting the Baseline and Upgrade Target
 
-Trước khi liệt kê dependency, hãy trả lời:
+Before listing dependencies, answer the following:
 
-| Trường thông tin | Ví dụ minh họa |
+| Field | Illustrative Example |
 |---|---|
-| Ứng dụng | `billing-service` |
-| Mã nguồn đang dùng | Commit/tag cụ thể |
-| Runtime hiện tại | Java 21 (ví dụ, phải xác minh ở dự án thật) |
-| Đích thử nghiệm | Java 27 |
-| Target bytecode hiện tại | Java 17/21/25 hoặc giá trị thực tế |
-| Target bytecode dự kiến | Giữ cũ hoặc chuyển sang 27 |
-| JDK vendor/build hiện tại | Vendor + full version/build |
-| JDK vendor/build đích | Vendor + full version/build |
-| Các OS/architecture phải hỗ trợ | Linux x64, ARM64, Windows,… thực tế |
-| Phạm vi rollout | Dev → CI → staging → canary → production |
-| Người chịu trách nhiệm | Owner kỹ thuật xác định |
-| Tiêu chí rollback | Mốc và điều kiện phục hồi đã thống nhất |
+| Application | `billing-service` |
+| Source code in use | Specific commit/tag |
+| Current runtime | Java 21 (example; must be verified on the real project) |
+| Test target | Java 27 |
+| Current bytecode target | Java 17/21/25 or actual value |
+| Planned bytecode target | Keep old target or switch to 27 |
+| Current JDK vendor/build | Vendor + full version/build |
+| Target JDK vendor/build | Vendor + full version/build |
+| OS/architectures to support | Actual Linux x64, ARM64, Windows, etc. |
+| Rollout scope | Dev → CI → staging → canary → production |
+| Responsible owner | Designated technical owner |
+| Rollback criteria | Agreed recovery thresholds and conditions |
 
-**Không giả định Java 21 là baseline của mọi hệ thống.** Đó chỉ là ví dụ. Một ứng dụng có thể đến từ Java 8/11/17/25/26, và số bước migration phụ thuộc điểm xuất phát.
+**Do not assume Java 21 is the baseline for every system.** That is only an example. An application may come from Java 8/11/17/25/26, and the migration steps depend on the starting point.
 
-### 4.1. Tách runtime JDK khỏi target bytecode
+### 4.1. Separating Runtime JDK from Bytecode Target
 
-- **JDK chạy build tool**: phiên bản Java thực thi Maven/Gradle.
-- **JDK compiler/toolchain**: phiên bản `javac` thực sự biên dịch.
-- **`--release`/target bytecode**: phiên bản Java tối thiểu dự kiến cho output.
-- **JDK chạy test**: runtime dùng cho unit/integration tests.
-- **JDK production**: runtime của dịch vụ trong môi trường triển khai.
+- **JDK running the build tool**: the Java version executing Maven/Gradle.
+- **Compiler/toolchain JDK**: the `javac` version actually performing compilation.
+- **`--release`/bytecode target**: the minimum Java version expected for the output.
+- **Test-execution JDK**: the runtime used for unit/integration tests.
+- **Production JDK**: the runtime of the service in the deployment environment.
 
-Năm giá trị này **có thể khác nhau**. Nếu không tách, một báo cáo “đã build bằng Java 27” chưa nói ứng dụng thực sự đang chạy hay test trên Java 27.
+These five values **can differ**. Without separating them, a report stating "built with Java 27" does not indicate whether the application is actually running or tested on Java 27.
 
-## 5. Kiểm kê JDK trên mọi môi trường
+## 5. Inventorying JDKs Across All Environments
 
-Mỗi môi trường cần ghi rõ JDK được chọn bằng cách nào.
+Each environment must record clearly how the JDK is selected.
 
-| Nơi sử dụng | Cần thu thập | Rủi ro thường gặp |
+| Usage Location | What to Collect | Common Risks |
 |---|---|---|
-| Developer workstation | JDK của shell, IDE, project SDK | `JAVA_HOME` khác IDE SDK |
-| Build agent | JDK chạy Maven/Gradle, toolchain được resolve | CI vẫn dùng JDK cũ |
-| Unit test runner | Runtime do test plugin chạy | Test fork dùng Java khác |
-| Integration test | JDK của app under test và service phụ trợ | Test chỉ kiểm một phía |
-| Staging | Base image, runtime build, JVM flags | Image/tag bị trôi |
-| Production | Image digest, vendor, full JDK patch/build, CPU/OS | Không giống staging |
-| Batch/scheduler | Java command, cron/job image, launcher | Lịch chạy chưa được cập nhật |
-| Native-image pipeline nếu dùng | Công cụ tạo native image và runtime platform | Không đồng nhất với HotSpot JVM |
+| Developer workstation | Shell, IDE, and project SDK JDKs | `JAVA_HOME` differs from IDE SDK |
+| Build agent | JDK running Maven/Gradle, resolved toolchain | CI still uses an old JDK |
+| Unit test runner | Runtime executed by the test plugin | Test fork uses a different Java version |
+| Integration test | JDK of app under test and auxiliary services | Tests verify only one side |
+| Staging | Base image, runtime build, JVM flags | Image/tag drift |
+| Production | Image digest, vendor, full JDK patch/build, CPU/OS | Differs from staging |
+| Batch/scheduler | Java command, cron/job image, launcher | Scheduled jobs not yet updated |
+| Native-image pipeline if used | Native image builder tool and runtime platform | Inconsistent with HotSpot JVM |
 
-### 5.1. Các lệnh quan sát cơ bản
+### 5.1. Basic Inspection Commands
 
 ~~~shell
 java -version
@@ -160,9 +160,9 @@ javac -version
 java -XshowSettings:properties -version
 ~~~
 
-Trong `java -XshowSettings:properties -version`, xem các trường `java.home`, `java.version`, `java.vendor`, `os.name` và `os.arch`. Đọc log đầu ra của command thay vì chỉ dựa vào biến môi trường.
+In `java -XshowSettings:properties -version`, inspect `java.home`, `java.version`, `java.vendor`, `os.name`, and `os.arch`. Read the command output logs rather than relying solely on environment variables.
 
-Trong môi trường Windows, kiểm tra nơi shell tìm `java`:
+In a Windows environment, check where the shell finds `java`:
 
 ~~~powershell
 Get-Command java
@@ -170,7 +170,7 @@ Get-Command javac
 $env:JAVA_HOME
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 command -v java
@@ -178,21 +178,21 @@ command -v javac
 printf '%s\n' "$JAVA_HOME"
 ~~~
 
-Các lệnh này chỉ để **quan sát**. Không sửa `PATH` hoặc `JAVA_HOME` trước khi đã ghi lại baseline.
+These commands are only for **observation**. Do not modify `PATH` or `JAVA_HOME` before recording the baseline.
 
-### 5.2. Ghi full build, không chỉ “27”
+### 5.2. Record the Full Build, Not Just "27"
 
-Hai JDK đều hiển thị phiên bản feature `27` nhưng có thể khác vendor, bản cập nhật vá lỗi, build hoặc cấu hình crypto/provider. Ghi full output phiên bản, vendor và nguồn phân phối. Khi kiểm kê JDK sản xuất, version **không tự đủ** để biết chính sách hỗ trợ hay giấy phép sử dụng.
+Two JDKs may both display feature version `27` yet differ in vendor, patch update, build, or crypto/provider configuration. Record the full version output, vendor, and distribution source. When inventorying production JDKs, the version alone **is not sufficient** to determine support policy or licensing terms.
 
-### 5.3. Quản lý nhiều JDK song song
+### 5.3. Managing Multiple JDKs in Parallel
 
-Trong giai đoạn nâng cấp, có thể phải giữ cả baseline và target để chạy test chéo. Dùng cơ chế JDK/toolchain pinning của hệ thống build, container image digest hoặc môi trường runner cụ thể.
+During the upgrade phase, it may be necessary to keep both baseline and target JDKs for cross-testing. Use build-system JDK/toolchain pinning mechanisms, container image digests, or specific runner environments.
 
-Đừng thay JDK toàn máy và quên ghi lại cách rollback. **Mục tiêu là tái lập được**, không phải ép mọi developer dùng một cài đặt thủ công khó kiểm chứng.
+Do not replace the system-wide JDK and forget to document how to roll back. **The goal is reproducibility**, not forcing every developer to maintain a fragile manual setup.
 
-## 6. Kiểm kê compiler target và tương thích class-file
+## 6. Inventorying Compiler Targets and Class-File Compatibility
 
-Java 27 sử dụng **class-file major version 71** cho bytecode thông thường được tạo ra ở mức tương ứng Java 27. Những runtime cũ hơn không đọc được class-file mới này.
+Java 27 uses **class-file major version 71** for regular bytecode generated at the Java 27 level. Older runtimes cannot read this new class-file version.
 
 | Java release | Class-file major version |
 |---|---:|
@@ -202,128 +202,128 @@ Java 27 sử dụng **class-file major version 71** cho bytecode thông thườn
 | Java 26 | 70 |
 | **Java 27** | **71** |
 
-Khi runtime cũ gặp class có major version không hỗ trợ, thường xuất hiện lỗi:
+When an older runtime encounters a class with an unsupported major version, an error typically appears:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
 ... has been compiled by a more recent version of the Java Runtime
 ~~~
 
-Không được kết luận “Java 27 không tương thích” khi lỗi thật ra đến từ **cách build target**: có thể build dùng `--release 27` nhưng deploy vẫn chạy JDK 21.
+Do not conclude "Java 27 is incompatible" when the error actually stems from **the build target configuration**: the build may have used `--release 27` while deployment still runs JDK 21.
 
-### 6.1. Dùng --release thay vì chỉ source/target
+### 6.1. Use `--release` Instead of Only source/target
 
 ~~~shell
 javac --release 27 -encoding UTF-8 -d out src/Main.java
 ~~~
 
-`--release` điều chỉnh ngôn ngữ, class-file version và **API nền tảng Java SE có thể tham chiếu** cho release mục tiêu. Nếu dự án phải hỗ trợ Java 21 khi compile bằng JDK 27:
+`--release` aligns the language level, class-file version, and **referencable Java SE platform APIs** for the target release. If a project must support Java 21 while compiling with JDK 27:
 
 ~~~shell
 javac --release 21 -encoding UTF-8 -d out src/Main.java
 ~~~
 
-`--release 21` không đảm bảo tất cả third-party JAR cũng tương thích Java 21; phải kiểm tra bytecode và API của dependency riêng.
+`--release 21` does not guarantee that all third-party JARs are also compatible with Java 21; dependency bytecode and APIs must be checked separately.
 
-Tránh thiết lập riêng lẻ `-source`/`-target` như một giải pháp kiểm tra API đầy đủ của bản Java cũ. Theo tài liệu Maven Compiler, `--release` là cơ chế nên dùng khi muốn build đúng API của release đích.
+Avoid setting `-source`/`-target` individually as a complete API-checking solution for an older Java release. Per Maven Compiler documentation, `--release` is the preferred mechanism when building against a target release's API.
 
-### 6.2. Kiểm tra output thực tế
+### 6.2. Inspecting Actual Output
 
 ~~~shell
 javap -verbose -classpath out Main
 ~~~
 
-Trong output, tìm dòng:
+In the output, look for the line:
 
 ~~~text
 major version: 71
 ~~~
 
-Đây là giá trị minh họa cho class được build với Java 27. Một class trong thư viện có thể có major thấp hơn; **không phải toàn bộ classpath phải được recompile lên major 71** để chạy trên JDK 27.
+This is the illustrative value for a class built targeting Java 27. A class inside a library may have a lower major version; **not every JAR on the classpath must be recompiled to major 71** to run on JDK 27.
 
-### 6.3. Multi-release JAR
+### 6.3. Multi-release JARs
 
-Một JAR có thể chứa các class dưới `META-INF/versions/…` để JVM chọn phần phù hợp theo runtime. Khi kiểm kê, cần nhận biết loại artifact này; kiểm tra **đường code thực sự được chọn trên JDK 27**, không chỉ class ở root JAR.
+A JAR can contain classes under `META-INF/versions/…` so the JVM picks the appropriate part based on the runtime. During inventorying, identify this artifact type; inspect **the code path actually selected on JDK 27**, not just the classes at the JAR root.
 
-`jdeps` có tùy chọn `--multi-release` để phân tích đúng phiên bản mục tiêu. Với thư viện đã có multi-release JAR, hãy đọc metadata/manifest và hướng dẫn vendor trước khi thay đổi cách đóng gói.
+`jdeps` provides the `--multi-release` option to analyze the exact target version. For libraries already packaged as multi-release JARs, read the metadata/manifest and vendor guidance before changing packaging.
 
-## 7. Phân loại dependency theo vai trò
+## 7. Classifying Dependencies by Role
 
-Một ứng dụng có thể dùng hàng trăm hoặc hàng nghìn dependency nếu tính cả transitive dependencies. Không chỉ liệt kê những thư viện developer nhớ tên.
+An application can use hundreds or thousands of dependencies once transitive dependencies are included. Do not list only the libraries developers remember by name.
 
-| Nhóm | Ví dụ khái niệm | Vì sao cần kiểm tra |
+| Group | Conceptual Examples | Why Check |
 |---|---|---|
 | Runtime library | JSON, logging, HTTP, database client | API, reflection, TLS, class loading |
-| Framework | Web, DI, persistence, messaging | Bootstrapping, module/reflection và support matrix |
-| Direct dependency | Khai báo trực tiếp trong build | Được nhóm chủ động chọn phiên bản |
-| Transitive dependency | Được kéo theo từ dependency khác | Có thể chứa bytecode, CVE hoặc API không tương thích |
-| Build-time dependency | Code generator, compiler plugin | Phải chạy trên build JDK |
-| Annotation processor | Lombok, MapStruct processor, Dagger,… nếu thực sự dùng | Tương tác compiler/JDK internals |
-| Test-only dependency | JUnit, Mockito, Testcontainers,… nếu thực sự dùng | Test runner, bytecode agent, container |
-| Runtime agent | APM, instrumentation, coverage agent | Hook vào JVM và class-file version |
-| Native dependency | JNI/JNA/FFM, thư viện C/C++ | OS/architecture, ABI, native access |
-| Packaging/deployment | jlink, jpackage, Docker plugin, native-image | Tạo artifact và runtime image |
+| Framework | Web, DI, persistence, messaging | Bootstrapping, module/reflection, and support matrix |
+| Direct dependency | Explicitly declared in build | Version actively chosen by the team |
+| Transitive dependency | Pulled in by another dependency | May contain incompatible bytecode, CVEs, or APIs |
+| Build-time dependency | Code generator, compiler plugin | Must run on the build JDK |
+| Annotation processor | Lombok, MapStruct processor, Dagger, etc., if actually used | Interacts with compiler/JDK internals |
+| Test-only dependency | JUnit, Mockito, Testcontainers, etc., if actually used | Test runner, bytecode agent, container |
+| Runtime agent | APM, instrumentation, coverage agent | Hooks into JVM and class-file version |
+| Native dependency | JNI/JNA/FFM, C/C++ libraries | OS/architecture, ABI, native access |
+| Packaging/deployment | jlink, jpackage, Docker plugin, native-image | Produces artifacts and runtime images |
 | Operability/security | TLS provider, metrics, logging appender | Startup, security, timezone, behavior |
 
-**Ví dụ tên công cụ trong bài không đồng nghĩa tất cả dự án đều sử dụng chúng.** Chỉ đưa vào danh mục của hệ thống những thành phần được phát hiện từ build/deploy/runtime hoặc được owner xác nhận.
+**Example tool names in this lesson do not imply every project uses them.** Include in your system's catalog only components discovered from build/deploy/runtime or confirmed by an owner.
 
-### 7.1. Direct và transitive có owner khác nhau
+### 7.1. Direct and Transitive Dependencies Have Different Owners
 
-Một nhóm chỉ thay trực tiếp `framework-starter` nhưng starter đó kéo theo parser bytecode cũ có thể vẫn lỗi trên Java 27. Cần ghi:
+A team may only directly swap `framework-starter`, yet that starter pulls in an older bytecode parser that still fails on Java 27. Record:
 
-- Đường dependency nào mang nó vào.
-- Phiên bản **được resolve thực tế** sau dependency management, BOM, constraints và conflict resolution.
-- Scope/classifier/variant đang được dùng.
-- Version mới phù hợp được framework/vendor quản lý.
-- Owner của hành động nâng hoặc exclude dependency.
+- Which dependency path brings it in.
+- The **actually resolved** version after dependency management, BOMs, constraints, and conflict resolution.
+- The scope/classifier/variant in use.
+- The matching newer version managed by the framework/vendor.
+- The owner of the action to upgrade or exclude the dependency.
 
-Không nâng riêng một transitive dependency **ngược với BOM** nếu chưa kiểm tra tương thích của toàn bộ bộ thư viện.
+Do not upgrade a single transitive dependency **against the BOM** without checking compatibility across the entire library suite.
 
-## 8. Thu thập dependency từ Maven
+## 8. Collecting Dependencies from Maven
 
-Trong dự án Maven, có thể bắt đầu:
+In a Maven project, you can start with:
 
 ~~~shell
 mvn --version
 mvn dependency:tree
 ~~~
 
-Đây là lệnh để **người học chạy trong dự án Maven của họ**; không phải bằng chứng rằng mọi dự án dùng Maven. Khi cần tập trung vào runtime scope, cần xem cấu hình và classpath do Maven resolve; cây mặc định có thể chứa nhiều loại dependency.
+These commands are for **learners to run in their own Maven projects**; they are not evidence that every project uses Maven. When focusing on runtime scope, examine the configuration and classpath resolved by Maven; the default tree can contain multiple dependency scopes.
 
-Để hiển thị dependency theo scope/định dạng:
+To display dependencies by scope/format:
 
 ~~~shell
 mvn dependency:tree -Dscope=runtime
 mvn dependency:tree -Dverbose
 ~~~
 
-Việc hỗ trợ/ý nghĩa một số option phụ thuộc phiên bản **Maven Dependency Plugin**. Nếu option không khả dụng, xem `mvn help:describe` hoặc tài liệu plugin đúng phiên bản.
+Support for and meaning of certain options depend on the **Maven Dependency Plugin** version. If an option is unavailable, check `mvn help:describe` or the plugin documentation for your exact version.
 
-### 8.1. Phân biệt POM khai báo và phiên bản thực sự dùng
+### 8.1. Distinguishing Declared POM Entries from Actual Versions Used
 
 ~~~xml
 <dependencyManagement>
-    <!-- BOM có thể kiểm soát version của nhiều artifacts. -->
+    <!-- A BOM can control the versions of many artifacts. -->
 </dependencyManagement>
 
 <dependencies>
-    <!-- Có dependency không tự khai báo version. -->
+    <!-- Some dependencies do not declare a version themselves. -->
 </dependencies>
 ~~~
 
-Đoạn XML này chỉ là sơ đồ khái niệm, **không phải một POM hoàn chỉnh**.
+This XML snippet is only a conceptual diagram, **not a complete POM**.
 
-Một dependency không khai báo version trong `pom.xml` có thể nhận version từ parent POM hoặc BOM. Kiểm kê phải ghi **resolved version**, không ghi `unknown` chỉ vì source file không chứa số phiên bản.
+A dependency that does not declare a version in `pom.xml` may inherit its version from a parent POM or BOM. The inventory must record the **resolved version**, not `unknown` simply because the source file omits a version number.
 
-Nếu dự án dùng nhiều profile Maven, cần quét theo **profile thực sự được kích hoạt** trong CI và production build.
+If the project uses multiple Maven profiles, scan using the **profiles actually activated** in CI and production builds.
 
-### 8.2. Maven build JDK và compiler target
+### 8.2. Maven Build JDK and Compiler Target
 
 ~~~shell
 mvn --version
 ~~~
 
-Kiểm tra JDK đang chạy Maven. Sau đó kiểm tra compiler plugin/property:
+Check the JDK running Maven. Then inspect the compiler plugin/property:
 
 ~~~xml
 <properties>
@@ -331,23 +331,23 @@ Kiểm tra JDK đang chạy Maven. Sau đó kiểm tra compiler plugin/property:
 </properties>
 ~~~
 
-Đoạn này cần nằm trong `pom.xml` thực và plugin tương thích, không phải một file riêng. Cùng một build có thể **chạy Maven trên JDK 27 nhưng dùng Maven Toolchains để biên dịch bằng một JDK khác**. Hãy ghi cả hai.
+This snippet belongs in a real `pom.xml` with a compatible plugin, not as a standalone file. A single build can **run Maven on JDK 27 while using Maven Toolchains to compile with a different JDK**. Record both.
 
-### 8.3. Không cập nhật mọi dependency bừa bãi
+### 8.3. Do Not Blindly Upgrade Every Dependency
 
-Một lệnh tự động đề xuất phiên bản mới chỉ là **nguồn gợi ý**, không phải bằng chứng tương thích. Với framework quản lý BOM, việc cập nhật đại trà có thể phá ràng buộc phiên bản.
+A command that automatically suggests newer versions is only a **source of hints**, not proof of compatibility. For frameworks managed by a BOM, blanket upgrades can break version constraints.
 
-Quy trình đúng:
+Proper workflow:
 
-1. Xác định artifact và resolved version.
-2. Tra compatibility/release note của chủ dự án.
-3. Chọn phiên bản cùng nhánh được vendor hỗ trợ.
-4. Kiểm tra dependency graph sau thay đổi.
-5. Chạy test trên JDK 27 và runtime mục tiêu.
+1. Identify the artifact and resolved version.
+2. Check the maintainer's compatibility notes and release notes.
+3. Pick a version on a vendor-supported branch.
+4. Inspect the dependency graph after the change.
+5. Run tests on JDK 27 and the target runtime.
 
-## 9. Thu thập dependency và toolchain từ Gradle
+## 9. Collecting Dependencies and Toolchains from Gradle
 
-Trong dự án Gradle:
+In a Gradle project:
 
 ~~~shell
 ./gradlew --version
@@ -355,15 +355,15 @@ Trong dự án Gradle:
 ./gradlew dependencyInsight --dependency some-library --configuration runtimeClasspath
 ~~~
 
-Tên configuration `runtimeClasspath` phổ biến cho Java/JVM plugin; một dự án Android hoặc Kotlin Multiplatform có thể có configuration khác. `dependencyInsight` cần tên module thực tế thay cho `some-library`.
+The configuration name `runtimeClasspath` is common for the Java/JVM plugin; an Android or Kotlin Multiplatform project may have different configurations. `dependencyInsight` requires the actual module name instead of `some-library`.
 
-Trên Windows, wrapper có thể là `gradlew.bat`. Ưu tiên wrapper được commit vào dự án để dùng đúng phiên bản Gradle đã được kiểm soát.
+On Windows, the wrapper may be `gradlew.bat`. Prefer the wrapper committed to the repository to use the controlled Gradle version.
 
-### 9.1. Java 27 và Gradle: kiểm tra daemon lẫn toolchain
+### 9.1. Java 27 and Gradle: Check Both Daemon and Toolchain
 
-Theo **Gradle Compatibility Matrix**, Java 27 được hỗ trợ để chạy Gradle và dùng toolchains từ **Gradle 9.8.0** trở đi; Gradle 9.8.0 được phát hành ngày **24/09/2026**. Đây là dữ kiện được xác nhận từ tài liệu chính thức, không phải suy đoán.
+According to the **Gradle Compatibility Matrix**, Java 27 is supported for running Gradle and using toolchains starting from **Gradle 9.8.0**; Gradle 9.8.0 was released on **24/09/2026**. This is a confirmed fact from official documentation, not speculation.
 
-Ví dụ Gradle Kotlin DSL dùng toolchain:
+Example Gradle Kotlin DSL using a toolchain:
 
 ~~~kotlin
 plugins {
@@ -377,327 +377,327 @@ java {
 }
 ~~~
 
-Toolchain trên quyết định JDK được chọn cho các task Java hỗ trợ toolchains, **không tự chứng minh mọi plugin Gradle trong dự án đã hỗ trợ Java 27**. Ngay cả release notes Gradle 9.8.0 cũng lưu ý một số third-party tools có thể chưa tương thích Java 27.
+The toolchain above determines the JDK selected for toolchain-aware Java tasks; it **does not automatically prove that every Gradle plugin in the project supports Java 27**. Even the Gradle 9.8.0 release notes caution that some third-party tools may not yet be compatible with Java 27.
 
-Cần ghi riêng:
+Record separately:
 
 - Gradle wrapper version.
-- JDK chạy Gradle daemon.
-- JDK/toolchain biên dịch source.
-- JDK chạy test/worker nếu cấu hình riêng.
-- Phiên bản và support của mỗi Gradle plugin.
-- Phiên bản Kotlin/Groovy/Android plugin nếu dự án dùng.
+- JDK running the Gradle daemon.
+- JDK/toolchain compiling source code.
+- JDK running tests/workers if configured separately.
+- Version and support status of each Gradle plugin.
+- Version of Kotlin/Groovy/Android plugins if used by the project.
 
-### 9.2. Không kết luận mọi phiên bản Gradle cũ hỗ trợ JDK 27
+### 9.2. Do Not Conclude Older Gradle Versions Support JDK 27
 
-Một bản Gradle cũ có thể dùng toolchain của JDK mới hơn ở một mức độ nào đó, nhưng **không nên gắn nhãn SUPPORTED khi compatibility matrix không xác nhận**. Với Java 27, yêu cầu tối thiểu có bằng chứng chính thức là Gradle 9.8.0 cho việc chạy daemon và toolchains. Đối với phiên bản plugin cụ thể, cần đối chiếu release notes của plugin.
+An older Gradle version may partially use a newer JDK toolchain, but **it should not be labeled SUPPORTED when the compatibility matrix does not confirm it**. For Java 27, the minimum officially evidenced requirement is Gradle 9.8.0 for running the daemon and toolchains. For specific plugin versions, cross-check the plugin's release notes.
 
-## 10. Kiểm kê framework và BOM
+## 10. Inventorying Frameworks and BOMs
 
-Framework thường có **phiên bản nền tảng được hỗ trợ**, không chỉ một dependency độc lập. Danh mục phải phản ánh tổ hợp framework, runtime và các module liên quan.
+Frameworks typically have a **supported platform version**, not just an isolated dependency. The catalog must reflect the combination of framework, runtime, and related modules.
 
-Những họ framework có thể có trong dự án (chỉ ghi khi thực sự dùng):
+Framework families that may exist in a project (record only if actually used):
 
-- Spring Framework và Spring Boot.
+- Spring Framework and Spring Boot.
 - Quarkus.
 - Micronaut.
 - Jakarta EE runtime/application server.
-- Helidon, Vert.x và các framework JVM tương đương.
-- Hibernate ORM, JPA provider, migration framework.
-- gRPC, Netty và thư viện HTTP/network.
-- Apache Camel, Kafka client hoặc các thư viện messaging.
+- Helidon, Vert.x, and equivalent JVM frameworks.
+- Hibernate ORM, JPA providers, and migration frameworks.
+- gRPC, Netty, and HTTP/networking libraries.
+- Apache Camel, Kafka clients, or messaging libraries.
 
-Đừng ghi chung “Spring hỗ trợ Java 27” mà không có **dòng sản phẩm và phiên bản cụ thể**. Chẳng hạn Spring Framework X và Spring Boot Y có thể có ma trận hỗ trợ và BOM khác nhau.
+Do not write generically "Spring supports Java 27" without the **specific product line and version**. For example, Spring Framework X and Spring Boot Y may have different support matrices and BOMs.
 
-### 10.1. Những câu hỏi phải trả lời cho mỗi framework
+### 10.1. Questions to Answer for Each Framework
 
-1. **Phiên bản đang chạy** là gì, được quản lý bởi BOM nào?
-2. **Minimum Java** và **maximum tested Java** được vendor công bố là bao nhiêu?
-3. Nó hỗ trợ **chạy trên Java 27**, hay còn hỗ trợ **biên dịch target 27**?
-4. Cần phiên bản application server, servlet API hoặc persistence provider nào?
-5. Có thay đổi API, namespace, bytecode generation, reflection hoặc proxy generation không?
-6. Những starter/module phụ có đi cùng nhánh phiên bản được hỗ trợ không?
-7. Có yêu cầu native-image/JNI hay công cụ không nằm trong core framework không?
-8. Support policy còn hiệu lực cho phiên bản hiện tại không?
+1. **What version is currently running**, and which BOM manages it?
+2. What are the vendor-published **minimum Java** and **maximum tested Java** versions?
+3. Does it support **running on Java 27**, or also **compiling targeting 27**?
+4. Which application server, servlet API, or persistence provider version is required?
+5. Are there changes to APIs, namespaces, bytecode generation, reflection, or proxy generation?
+6. Are auxiliary starters/modules aligned with the supported version branch?
+7. Does it require native-image/JNI or tools outside the core framework?
+8. Is the support policy still active for the current version?
 
-### 10.2. Framework “chạy được” chưa chắc được support
+### 10.2. A Framework That "Starts" Is Not Necessarily Supported
 
-Một test khởi động thành công là bằng chứng **smoke test**, nhưng không thay thế tuyên bố hỗ trợ của vendor hoặc test end-to-end cho workload thực. Ngược lại, vendor có thể tuyên bố support nhưng dự án vẫn lỗi do cấu hình hoặc plugin khác.
+A successful startup test is **smoke-test** evidence, but it does not replace a vendor support statement or end-to-end tests for real workloads. Conversely, a vendor may claim support while the project still fails due to configuration or another plugin.
 
-Ghi cả **vendor support evidence** và **local test result** ở những trường riêng, không chọn một trong hai.
+Record both **vendor support evidence** and **local test result** in separate fields; do not choose one over the other.
 
-## 11. Kiểm kê công cụ compile, sinh mã và xử lý bytecode
+## 11. Inventorying Compilation, Code-Generation, and Bytecode-Processing Tools
 
-Một nhóm rất dễ bị bỏ sót là công cụ can thiệp trực tiếp vào compiler hoặc class-file.
+A group very easily overlooked is tools that directly interact with the compiler or class files.
 
-| Nhóm công cụ | Ví dụ nếu dự án dùng | Điều cần kiểm tra |
+| Tool Category | Examples if Used by Project | What to Verify |
 |---|---|---|
-| Compiler | `javac`, compiler plugin, Kotlin/Scala/Groovy compiler | Có nhận Java 27 source/target và runtime build không? |
-| Annotation processor | Lombok, MapStruct processor, Dagger processor | Có hỗ trợ JDK compiler/version hiện tại không? |
-| Code generator | OpenAPI Generator, protobuf/Avro generator, jOOQ codegen | Tool dùng JDK nào, generated source có hợp lệ không? |
-| Bytecode reader/writer | ASM, Byte Buddy, Javassist | Có hiểu class-file major 71 và attributes liên quan không? |
-| Coverage | JaCoCo và agent tương đương | Có instrument class Java 27 không? |
-| Mocking | Mockito và bytecode mock maker | Có tạo class/proxy hợp lệ không? |
-| Static analysis | Checkstyle, PMD, SpotBugs, Error Prone | Parser/compiler integration có nhận language/class-file mới không? |
-| Packaging | Maven Shade, Gradle Shadow, Spring Boot repackage | Có đọc/ghi JAR metadata và bytecode đúng không? |
-| Framework enhancer | Hibernate enhancer, dependency injection proxy tools | Có làm việc với Java 27 runtime/bytecode không? |
+| Compiler | `javac`, compiler plugin, Kotlin/Scala/Groovy compiler | Does it accept Java 27 source/target and build runtime? |
+| Annotation processor | Lombok, MapStruct processor, Dagger processor | Does it support the current compiler/JDK version? |
+| Code generator | OpenAPI Generator, protobuf/Avro generator, jOOQ codegen | Which JDK does the tool use; is generated source valid? |
+| Bytecode reader/writer | ASM, Byte Buddy, Javassist | Does it understand class-file major 71 and related attributes? |
+| Coverage | JaCoCo and equivalent agents | Does it instrument Java 27 classes? |
+| Mocking | Mockito and bytecode mock makers | Does it generate valid classes/proxies? |
+| Static analysis | Checkstyle, PMD, SpotBugs, Error Prone | Does its parser/compiler integration support the new language/class-file? |
+| Packaging | Maven Shade, Gradle Shadow, Spring Boot repackage | Does it read/write JAR metadata and bytecode properly? |
+| Framework enhancer | Hibernate enhancer, dependency injection proxy tools | Does it work with Java 27 runtime/bytecode? |
 
-**Tên công cụ và phiên bản sản phẩm không được tự động coi là đã hỗ trợ Java 27.** Các dự án thường cập nhật hỗ trợ class-file riêng từng release.
+**Tool and product names must not be automatically assumed to support Java 27.** Projects typically update class-file support per release.
 
-### 11.1. Nhiều nguồn bytecode khác nhau
+### 11.1. Multiple Sources of Bytecode
 
-Một ứng dụng có thể vừa biên dịch mã Java ở target 27, vừa:
+An application may compile Java code targeting 27 while simultaneously:
 
-- Compile Kotlin sang JVM bytecode target thấp hơn.
-- Sinh class bằng proxy runtime.
-- Instrument bytecode khi chạy test.
-- Rewrite class bằng agent hoặc plugin.
-- Đóng gói multi-release JAR.
-- Tải class động từ plugin khác.
+- Compiling Kotlin to a lower JVM bytecode target.
+- Generating classes via runtime proxies.
+- Instrumenting bytecode during test execution.
+- Rewriting classes via an agent or plugin.
+- Packaging multi-release JARs.
+- Dynamically loading classes from external plugins.
 
-Một build thành công **không đủ** để xác nhận từng đường đi tạo/đọc bytecode đã hỗ trợ major version 71.
+A successful build **is not enough** to confirm that every bytecode generation or reading path supports major version 71.
 
-### 11.2. Kiểm tra annotation processing
+### 11.2. Checking Annotation Processing
 
-Processor chạy trong ngữ cảnh build/compiler, đôi khi truy cập API bên trong compiler. Một processor cũ có thể hỏng **trước khi ứng dụng được biên dịch**.
+Processors execute in the build/compiler context and sometimes access compiler internals. An outdated processor can break **before the application is compiled**.
 
-Trong danh mục ghi:
+In the catalog, record:
 
 - Processor artifact/version.
 - Compiler JDK.
-- Version plugin khởi chạy processor.
+- Version of the plugin invoking the processor.
 - Support matrix/release notes.
-- Có đang dùng JDK internal API hoặc reflective access không.
-- Hướng cập nhật và test biên dịch mã sinh ra.
+- Whether it uses JDK internal APIs or reflective access.
+- Upgrade path and compilation tests for generated code.
 
-Không giải quyết bằng cách thêm hàng loạt `--add-opens` vĩnh viễn nếu có một bản processor hiện hành hỗ trợ Java 27.
-## 12. Kiểm kê công cụ test và kiểm thử tích hợp
+Do not resolve issues by permanently adding sweeping `--add-opens` flags if a current processor release already supports Java 27.
+## 12. Inventorying Test Tools and Integration Testing
 
-Test infrastructure có thể thất bại trên JDK 27 dù production code chạy đúng. Cần tách **công cụ chạy test** khỏi **thư viện được test**.
+Test infrastructure can fail on JDK 27 even when production code runs correctly. Separate **test execution tools** from **libraries under test**.
 
-| Loại | Ví dụ nếu có | Điểm tương thích |
+| Category | Examples if Present | Compatibility Point |
 |---|---|---|
-| Unit test engine | JUnit Jupiter, TestNG | Runner/engine chạy với JDK nào? |
-| Test launcher | Maven Surefire/Failsafe, Gradle Test task | Fork JVM có dùng Java 27 không? |
-| Mock/spy | Mockito, Byte Buddy | Tạo/instrument class với major 71? |
-| Coverage | JaCoCo, agent coverage | Nhận class-file và JVM runtime? |
+| Unit test engine | JUnit Jupiter, TestNG | Which JDK does the runner/engine run on? |
+| Test launcher | Maven Surefire/Failsafe, Gradle Test task | Does the forked JVM use Java 27? |
+| Mock/spy | Mockito, Byte Buddy | Creates/instruments classes with major 71? |
+| Coverage | JaCoCo, coverage agents | Recognizes class-file and JVM runtime? |
 | Integration test | Testcontainers, embedded broker/database | Docker/OS/container, client/protocol compatibility |
-| Contract test | Pact, Spring Cloud Contract, công cụ tương đương | Plugin, generator, runtime và schema |
-| HTTP/UI test | REST client, Selenium/Playwright nếu dùng | JDK client, browser/driver hoặc API |
-| Load test | Gatling, JMeter, k6 nếu dùng | JVM của runner (nếu có), plugin, TLS và driver |
-| Mutation test | PIT hoặc tương đương | Instrumentation/bytecode compatibility |
+| Contract test | Pact, Spring Cloud Contract, equivalent tools | Plugin, generator, runtime, and schema |
+| HTTP/UI test | REST client, Selenium/Playwright if used | JDK client, browser/driver, or API |
+| Load test | Gatling, JMeter, k6 if used | Runner JVM (if any), plugins, TLS, and drivers |
+| Mutation test | PIT or equivalent | Instrumentation/bytecode compatibility |
 
-Không gán một nhãn `PASS` chung cho tất cả chỉ vì `mvn test` thành công trong môi trường developer. Hãy xem riêng những test profile chạy trong CI, integration test có dịch vụ ngoài và các runner thật.
+Do not assign a blanket `PASS` label to everything just because `mvn test` succeeded on a developer's machine. Review CI test profiles, integration tests with external services, and real runners separately.
 
-### 12.1. Kiểm tra JVM của test process
+### 12.1. Checking the Test Process JVM
 
-Một build có thể có:
+A build may have:
 
-- JDK 27 chạy Maven/Gradle.
-- JDK 21 được toolchain chỉ định để compile.
-- Một Java executable được test plugin dùng riêng để fork test.
-- Container JVM 27 cho application under test.
-- JVM 17 chạy một tool kiểm thử hoặc mock server khác.
+- JDK 27 running Maven/Gradle.
+- JDK 21 selected by a toolchain for compilation.
+- A separate Java executable used by the test plugin to fork tests.
+- A JVM 27 container for the application under test.
+- JVM 17 running another test tool or mock server.
 
-Cần ghi **từng runtime có ảnh hưởng đến kết luận**. Nếu test fork vẫn chạy Java 21 thì kết quả `PASS` chưa kiểm chứng hành vi Java 27.
+Record **every runtime that affects the conclusion**. If the forked test process still runs Java 21, a `PASS` result has not verified Java 27 behavior.
 
-### 12.2. Phân biệt kết quả ba tầng
+### 12.2. Distinguishing Three Verification Tiers
 
-1. **Compile-time test:** test source biên dịch được.
-2. **Runtime test:** unit test thực sự chạy trên Java 27.
-3. **Integration/e2e test:** ứng dụng cùng dependency thực tế tương tác đúng với database, queue, TLS, external services trong môi trường gần production.
+1. **Compile-time test:** test sources compile.
+2. **Runtime test:** unit tests actually execute on Java 27.
+3. **Integration/e2e test:** the application with real dependencies interacts properly with databases, queues, TLS, and external services in a production-like environment.
 
-Mỗi tầng phải có command/log/build ID riêng; không gộp các kết quả khác nhau vào một ô chung.
+Each tier must have its own command/log/build ID; do not merge different results into a single cell.
 
-## 13. Kiểm kê IDE, developer tooling và script hỗ trợ
+## 13. Inventorying IDEs, Developer Tooling, and Helper Scripts
 
-Toolchain không chỉ sống trong CI. Khi nâng Java 27, đội phát triển còn dùng:
+The toolchain does not live only in CI. When upgrading to Java 27, the development team also uses:
 
-- IntelliJ IDEA, Eclipse, Apache NetBeans hoặc IDE thực tế.
-- Java Language Server, debugger, profiler và editor integration.
-- Maven/Gradle integration trong IDE.
-- Code formatters, import organizers, static analysis và source generation.
-- SDK manager/JDK discovery và IDE project SDK.
-- Shell script, PowerShell, launcher, file `.env`, Docker Compose.
-- Git hooks và công cụ pre-commit.
-- Các tool chạy Java độc lập, đôi khi được gọi từ script mà không xuất hiện trong dependency graph.
+- IntelliJ IDEA, Eclipse, Apache NetBeans, or the actual IDE in use.
+- Java Language Server, debugger, profiler, and editor integrations.
+- Maven/Gradle integration inside the IDE.
+- Code formatters, import organizers, static analysis, and source generation.
+- SDK manager/JDK discovery and IDE project SDK.
+- Shell scripts, PowerShell, launchers, `.env` files, and Docker Compose.
+- Git hooks and pre-commit tools.
+- Standalone Java tools sometimes invoked by scripts without appearing in the dependency graph.
 
-### 13.1. IDE có thể chạy bằng một JDK nhưng build bằng JDK khác
+### 13.1. An IDE May Run on One JDK While Building with Another
 
-Ví dụ cần ghi đồng thời:
+For example, record simultaneously:
 
-| Thành phần | JDK đang dùng |
+| Component | JDK in Use |
 |---|---|
-| IDE runtime | JDK do IDE đóng gói hoặc cấu hình |
-| Project SDK | JDK theo project |
-| Maven/Gradle importer | JDK theo cấu hình IDE |
-| Gradle daemon | JVM chạy Gradle |
-| Compiler toolchain | Java 27 hoặc version khác |
-| Test runner | JVM thực tế khi chạy test |
+| IDE runtime | JDK bundled or configured for the IDE |
+| Project SDK | Project-level JDK |
+| Maven/Gradle importer | JDK per IDE settings |
+| Gradle daemon | JVM running Gradle |
+| Compiler toolchain | Java 27 or another version |
+| Test runner | Actual JVM when running tests |
 
-IDE có thể nhận syntax Java 27 nhưng Gradle plugin kèm theo chưa hỗ trợ. Ngược lại, build CLI có thể thành công còn IDE báo lỗi parser chưa nhận syntax mới. Cả hai là hạng mục kiểm kê khác nhau.
+An IDE may recognize Java 27 syntax while its bundled Gradle plugin does not yet support it. Conversely, CLI builds may succeed while the IDE reports parser errors on new syntax. Both are distinct inventory items.
 
-### 13.2. Ghi bằng chứng đúng phiên bản IDE/plugin
+### 13.2. Recording Evidence with Exact IDE/Plugin Versions
 
-Không ghi “IDE đã cập nhật” mà không có tên sản phẩm, phiên bản, plugin và thời điểm kiểm chứng. Một extension hoặc code style tool có thể cập nhật độc lập với IDE.
+Do not record "IDE updated" without the product name, version, plugin, and verification date. An extension or code-style tool can update independently of the IDE.
 
-**Không suy diễn từ hỗ trợ Java source sang hỗ trợ tất cả công cụ phân tích source**. Linter và formatter thường có vòng đời parser riêng.
+**Do not infer from Java source support that all source analysis tools are supported.** Linters and formatters often have their own parser lifecycles.
 
-## 14. Quét API nội bộ, deprecated API và module dependencies của JDK
+## 14. Scanning JDK Internal APIs, Deprecated APIs, and Module Dependencies
 
-Ngoài dependency của bên thứ ba, ứng dụng có thể phụ thuộc vào API JDK nội bộ hoặc API bị deprecate/removed.
+Beyond third-party dependencies, an application may depend on internal JDK APIs or deprecated/removed APIs.
 
-Các công cụ hiện hành trong JDK hữu ích cho kiểm tra gồm:
+Current JDK tools useful for inspection include:
 
-- **`jdeps`**: phân tích phụ thuộc class/module; có chế độ phát hiện JDK internal API.
-- **`jdeprscan`**: phát hiện việc tham chiếu tới API Java SE bị deprecated, theo phạm vi công cụ hỗ trợ.
-- **`javap`**: xem class-file version và cấu trúc class.
-- **`jar`**: xem metadata JAR, module descriptor, manifest.
-- **`java --version`**: xác nhận runtime đích.
+- **`jdeps`**: analyzes class/module dependencies; has a mode to detect JDK internal APIs.
+- **`jdeprscan`**: detects references to deprecated Java SE APIs within the tool's supported scope.
+- **`javap`**: inspects class-file versions and class structures.
+- **`jar`**: inspects JAR metadata, module descriptors, and manifests.
+- **`java --version`**: confirms the target runtime.
 
-### 14.1. Phát hiện JDK internal API
+### 14.1. Detecting JDK Internal APIs
 
-Ví dụ với JAR ứng dụng bình thường và dependency JAR nằm trong thư mục `lib`:
+Example with a standard application JAR and dependency JARs in a `lib` directory:
 
 ~~~shell
 jdeps --jdk-internals --recursive --class-path "lib/*" app.jar
 ~~~
 
-Đây là **mẫu lệnh cần điều chỉnh cho bố cục artifact thật**. Nếu ứng dụng dùng module path, có nhiều JAR/module hoặc dependency nằm trong fat JAR lồng nhau, phải xác định lại cách cung cấp classpath/modulepath cho công cụ.
+This is a **command template to adjust for the actual artifact layout**. If the application uses the module path, has multiple JARs/modules, or nests dependencies inside a fat JAR, adjust how classpath/modulepath are supplied to the tool.
 
-`jdeps` là static analysis. Nó **không thể phát hiện đầy đủ** mọi class/hàm được tạo hoặc tải thông qua reflection, service loader, native, bytecode generation hoặc plugin runtime.
+`jdeps` is static analysis. It **cannot fully detect** classes or methods created or loaded via reflection, service loaders, native code, bytecode generation, or runtime plugins.
 
-### 14.2. Kiểm tra deprecated Java SE APIs
+### 14.2. Checking Deprecated Java SE APIs
 
 ~~~shell
 jdeprscan --release 27 --class-path "lib/*" app.jar
 ~~~
 
-Thao tác này giúp tạo danh sách API có thể cần thay thế theo chính sách tương lai. **Deprecated không đồng nghĩa removed**: không tự báo tất cả warning là blocker. Ghi mức độ deprecation, có `forRemoval` hay không, phạm vi code và kế hoạch xử lý.
+This generates a list of APIs that may need replacement under future policies. **Deprecated does not mean removed**: do not automatically flag every warning as a blocker. Record the deprecation level, whether `forRemoval` is set, the code scope, and the remediation plan.
 
-Đối với những API đã **bị xóa** trước Java 27, ứng dụng có thể lỗi khi compile hoặc link; cần tra JDK 27 Migration Guide và release notes theo từng bước từ baseline lên target.
+For APIs that were already **removed** before Java 27, the application may fail at compile or link time; consult the JDK 27 Migration Guide and release notes step-by-step from baseline to target.
 
-### 14.3. Phân tích multi-release JAR
+### 14.3. Analyzing Multi-Release JARs
 
 ~~~shell
 jdeps --multi-release 27 --jdk-internals --class-path "lib/*" app.jar
 ~~~
 
-Lựa chọn `--multi-release 27` hữu ích khi một JAR chứa class ở `META-INF/versions/...`. Nhớ kiểm tra **phiên bản class được chọn khi thực thi trên JDK 27**, không chỉ class gốc.
+The `--multi-release 27` option is useful when a JAR contains classes under `META-INF/versions/...`. Remember to inspect **the class version selected when executing on JDK 27**, not just the root classes.
 
-### 14.4. Không dừng ở kết quả quét tĩnh
+### 14.4. Do Not Stop at Static Scan Results
 
-Một thư viện có thể dùng reflection vào package đóng của JDK hoặc instrument bytecode runtime. `jdeps` có thể không nhận diện đường đi đó. Bổ sung:
+A library may use reflection into closed JDK packages or instrument bytecode at runtime. `jdeps` may not detect those paths. Supplement with:
 
-- Log runtime khi startup/test trên JDK 27.
-- Test các code path ít chạy.
-- Review agent, mocker, proxy framework và annotation processor.
-- Soát những flag `--add-opens`, `--add-exports` hiện có.
-- Xem hướng dẫn nâng cấp của vendor có nhắc đến strong encapsulation hay không.
+- Runtime logs during startup/tests on JDK 27.
+- Tests covering rarely executed code paths.
+- Reviews of agents, mockers, proxy frameworks, and annotation processors.
+- Audits of existing `--add-opens` and `--add-exports` flags.
+- Checking vendor upgrade guides for mentions of strong encapsulation.
 
-## 15. Kiểm kê JVM options và thay đổi hành vi
+## 15. Inventorying JVM Options and Behavioral Changes
 
-Nhiều vấn đề migration đến từ **cấu hình runtime**, không phải thư viện.
+Many migration issues come from **runtime configuration**, not libraries.
 
-### 15.1. Nhóm flags nên kiểm kê
+### 15.1. Flag Groups to Inventory
 
-| Nhóm | Những gì cần lưu |
+| Group | What to Record |
 |---|---|
 | Memory | `-Xms`, `-Xmx`, heap/non-heap/native memory settings |
 | GC | Collector, tuning flags, GC logging |
 | Module encapsulation | `--add-opens`, `--add-exports`, `--add-reads` |
 | Native access | `--enable-native-access`, `--illegal-native-access` |
 | Agents | `-javaagent`, `-agentlib`, `-agentpath` |
-| Preview | `--enable-preview` nếu thực sự dùng preview features |
+| Preview | `--enable-preview` if preview features are actually used |
 | TLS/security | Keystore/truststore, security properties, providers |
-| Locale/timezone | `user.timezone`, locale/charset và chính sách dữ liệu |
+| Locale/timezone | `user.timezone`, locale/charset, and data policies |
 | Observability | JFR, unified logging, diagnostics |
 | Startup | Class path/module path, main module/class, argument files |
 
-Không sao chép toàn bộ JVM flags cũ vào Java 27 rồi coi đó là thiết lập chuẩn. Một số flag có thể bị bỏ, đổi mặc định hoặc không còn phù hợp. Kiểm tra **JDK 27 Release Notes** và **Migration Guide** để xác minh từng flag quan trọng.
+Do not copy all old JVM flags into Java 27 and treat them as a standard configuration. Some flags may be removed, have changed defaults, or no longer be appropriate. Check the **JDK 27 Release Notes** and **Migration Guide** to verify each important flag.
 
-### 15.2. Phát hiện “chạy được nhưng vẫn rủi ro”
+### 15.2. Detecting "Runs, But Still Risky"
 
-Ví dụ startup log có warning về native access hoặc truy cập module, nhưng ứng dụng vẫn khởi động. Warning là **bằng chứng cần đánh giá**, không phải `PASS` để bỏ qua vô thời hạn.
+For example, startup logs contain warnings about native access or module access, yet the application still starts. A warning is **evidence requiring evaluation**, not a `PASS` to ignore indefinitely.
 
-Tương tự, việc thêm `--add-opens=java.base/...=ALL-UNNAMED` có thể tạm giải quyết lỗi reflection, nhưng không xác nhận framework/library đã hỗ trợ chính thức JDK 27. Cần tìm bản tương thích để giảm dần quyền mở rộng không cần thiết.
+Similarly, adding `--add-opens=java.base/...=ALL-UNNAMED` may temporarily work around a reflection error, but it does not confirm that the framework/library officially supports JDK 27. Look for compatible releases to gradually reduce unnecessary broadened access.
 
-### 15.3. Native access trong Java hiện đại
+### 15.3. Native Access in Modern Java
 
-Khi ứng dụng gọi restricted methods của FFM/JNI hoặc load native library, có thể cần quyền `--enable-native-access=<module>` hay `ALL-UNNAMED`. Để kiểm tra phụ thuộc quyền chưa khai báo, có thể nghiên cứu chạy test với chế độ:
+When an application calls restricted FFM/JNI methods or loads native libraries, `--enable-native-access=<module>` or `ALL-UNNAMED` may be required. To check for undeclared access dependencies, consider running tests in this mode:
 
 ~~~shell
 java --illegal-native-access=deny -jar app.jar
 ~~~
 
-**Đây là lệnh kiểm tra có thể làm ứng dụng thất bại nếu còn illegal native access**, không nên áp dụng thẳng vào production chưa được thử nghiệm. Khi cần native access hợp lệ, phải cấp cho module được phép.
+**This diagnostic command can cause the application to fail if illegal native access remains**, so do not apply it directly to untested production environments. When legitimate native access is needed, grant it to the authorized module.
 
-### 15.4. Final-field mutation và reflective access
+### 15.4. Final-Field Mutation and Reflective Access
 
-JDK 27 Migration Guide có nội dung về **những hạn chế đối với việc sửa final field**, bên cạnh các thay đổi quyền truy cập và native code. Khi ứng dụng dùng serializer, ORM, dependency injection hoặc reflection phức tạp, cần đọc **hướng dẫn và warning thực tế của JDK 27**. Không tự suy đoán một cách khắc phục chung chỉ bằng việc mở module.
+The JDK 27 Migration Guide covers **restrictions on mutating final fields**, alongside access permission and native code changes. When an application uses serializers, ORMs, dependency injection, or complex reflection, read **the actual JDK 27 guidance and warnings**. Do not assume a generic workaround merely by opening modules.
 
-Kiểm kê thành phần nào cần reflective access và mục đích cụ thể; tìm đường cập nhật library trước khi thêm flag cấp quyền rộng.
+Inventory which components require reflective access and for what specific purpose; seek library updates before adding broad permission flags.
 
-## 16. Kiểm kê hành vi security, locale và dữ liệu
+## 16. Inventorying Security, Locale, and Data Behavior
 
-Ngay cả khi build/test smoke thành công, các thay đổi behavior vẫn có thể ảnh hưởng dữ liệu hoặc giao tiếp với hệ thống khác.
+Even when build and smoke tests pass, behavioral changes can still affect data or communication with other systems.
 
-| Miền | Rủi ro cần kiểm tra |
+| Domain | Risks to Check |
 |---|---|
-| TLS/PKI | Protocol/cipher/provider/truststore thay đổi |
-| Certificate | Chuỗi chứng chỉ, thuật toán chữ ký, expiry |
-| Locale/CLDR | Format số, ngày tháng, tên vùng |
-| Timezone | Cơ sở dữ liệu múi giờ thay đổi |
-| Charset | Encoding file/console, giả định về default charset |
-| Date/time | Serialization, parse và format có theo locale/timezone? |
-| JDBC/data types | Driver và mapping timestamp/decimal |
-| Serialization | JSON/XML/Protobuf/Java serialization nếu hệ thống dùng |
-| Reflection | Private member access, proxy, module boundaries |
+| TLS/PKI | Changes in protocols, ciphers, providers, or truststores |
+| Certificate | Certificate chains, signature algorithms, expiry |
+| Locale/CLDR | Formatting of numbers, dates, region names |
+| Timezone | Timezone database updates |
+| Charset | File/console encoding, assumptions about default charset |
+| Date/time | Are serialization, parsing, and formatting locale/timezone-dependent? |
+| JDBC/data types | Drivers and timestamp/decimal mappings |
+| Serialization | JSON/XML/Protobuf/Java serialization if used by the system |
+| Reflection | Private member access, proxies, module boundaries |
 | ServiceLoader | Module service provider resolution |
-| Logging | Timestamp, encoder, async appender |
+| Logging | Timestamps, encoders, async appenders |
 | Permissions | Native access, security providers, file/network permissions |
 
-Ví dụ: hai hệ thống dùng cùng mã nhưng cài các bản timezone data khác nhau có thể cho kết quả chuyển đổi lịch sử/thời gian địa phương khác nhau. Không coi đó chỉ là “lỗi formatter” nếu nghiệp vụ thực sự lưu dữ liệu mốc thời gian.
+For example: two systems running the same code with different timezone data versions installed can produce different historical or local-time conversions. Do not treat that as merely a "formatter bug" if business logic persists timestamp values.
 
-### 16.1. Phương pháp kiểm chứng behavior
+### 16.1. Behavioral Verification Method
 
-- Lưu **golden test cases** từ baseline cho những định dạng có yêu cầu ổn định.
-- Chạy lại dưới JDK 27 với cùng input và cấu hình timezone/locale tường minh.
-- Phân biệt khác biệt **hợp lệ theo chuẩn mới** với **regression nghiệp vụ**.
-- Xem upstream release notes trước khi sửa test cho qua.
+- Save **golden test cases** from the baseline for formats requiring stability.
+- Re-run under JDK 27 with identical inputs and explicit timezone/locale settings.
+- Distinguish **valid changes under updated standards** from **business regressions**.
+- Review upstream release notes before adjusting tests to pass.
 
-Không sửa kỳ vọng của test chỉ để nó PASS khi chưa đánh giá tác động của thay đổi.
+Do not alter test expectations just to make them PASS without evaluating the impact of the change.
 
-## 17. Kiểm kê native libraries, JNI, FFM và kiến trúc máy
+## 17. Inventorying Native Libraries, JNI, FFM, and Machine Architecture
 
-Một phụ thuộc native có nhiều chiều mà một tọa độ Maven không mô tả hết:
+A native dependency has multiple dimensions that a Maven coordinate alone does not fully describe:
 
-| Trường cần ghi | Ví dụ nội dung |
+| Field to Record | Example Content |
 |---|---|
-| Java wrapper artifact | Tên/version thư viện Java nếu có |
-| Native binary | File `.so`, `.dylib`, `.dll` |
-| Nguồn tải | Package, container, vendor release |
-| OS/architecture | Linux x64/ARM64, Windows x64, macOS ARM64,… |
-| ABI / libc | glibc/musl hoặc yêu cầu runtime thực tế |
-| Cách load | JNI, JNA, FFM, `System.loadLibrary` |
-| Native permission | Module nào cần native access |
-| Runtime test | Tải được thư viện, gọi được API, shutdown an toàn |
-| Ownership | Ai phát hành và cập nhật native binary |
+| Java wrapper artifact | Name/version of the Java library if any |
+| Native binary | `.so`, `.dylib`, `.dll` files |
+| Download source | Package, container, vendor release |
+| OS/architecture | Linux x64/ARM64, Windows x64, macOS ARM64, etc. |
+| ABI / libc | glibc/musl or actual runtime requirements |
+| Loading mechanism | JNI, JNA, FFM, `System.loadLibrary` |
+| Native permission | Which module requires native access |
+| Runtime test | Library loads, API calls succeed, safe shutdown |
+| Ownership | Who releases and updates the native binary |
 
-Một bản Java wrapper “hỗ trợ Java 27” **không đồng nghĩa** mọi native binary đi kèm đều hỗ trợ OS/CPU của production.
+A Java wrapper claiming "Java 27 support" **does not mean** every bundled native binary supports your production OS/CPU.
 
-### 17.1. Bối cảnh FFM và JNI
+### 17.1. Context on FFM and JNI
 
-- **FFM API** là API hiện hành, ổn định từ Java 22; dùng các thành phần thuộc `java.lang.foreign`.
-- **JNI** vẫn được hỗ trợ nhưng những thao tác native cần tuân theo cơ chế quyền của JDK hiện đại.
-- Native code có thể gây crash JVM hoặc memory corruption nếu sai con trỏ/ABI.
-- Khi nâng JDK, kiểm tra native access warning, callback, direct buffer, library loading và cleanup.
+- **FFM API** is the current standard API, finalized in Java 22; uses components in `java.lang.foreign`.
+- **JNI** remains supported, though native operations must adhere to modern JDK permission mechanisms.
+- Native code can crash the JVM or corrupt memory if pointers/ABIs are mismatched.
+- When upgrading the JDK, check native access warnings, callbacks, direct buffers, library loading, and cleanup.
 
-Đừng đề xuất thay toàn bộ JNI bằng FFM chỉ để nâng Java 27 khi code JNI hiện tại vẫn được hỗ trợ và đã kiểm chứng. Việc đổi binding là **một dự án riêng** cần đánh giá chi phí/rủi ro.
+Do not propose rewriting all JNI to FFM just to upgrade to Java 27 when existing JNI code is still supported and verified. Changing binding technologies is **a separate project** requiring its own cost/risk assessment.
 
-## 18. Kiểm kê CI/CD, container, runtime image và môi trường deploy
+## 18. Inventorying CI/CD, Containers, Runtime Images, and Deployment Environments
 
-Một hệ thống nâng thành công phải đi từ source đến artifact production.
+A successful system upgrade must flow from source to production artifact.
 
 ~~~text
 Source → Build image/runner → Compile & Test → Artifact
@@ -705,98 +705,98 @@ Source → Build image/runner → Compile & Test → Artifact
                                     v
                               Docker/OCI image
                                     |
-                           Staging → Canary → Prod
+                          Staging → Canary → Prod
                                     |
-                              JDK runtime thực
+                              Actual JDK runtime
 ~~~
 
-### 18.1. Những điểm phải ghi vào danh mục
+### 18.1. Items to Record in the Catalog
 
-- GitHub Actions, GitLab CI, Jenkins, Azure Pipelines hoặc hệ thống CI thực tế.
+- GitHub Actions, GitLab CI, Jenkins, Azure Pipelines, or the actual CI system.
 - Runner OS/architecture/JDK provisioning.
-- Maven/Gradle wrapper version và build cache.
-- Dockerfile multi-stage: JDK ở **build stage** và JRE/JDK ở **runtime stage**.
-- Artifact repository, container registry và image digest.
+- Maven/Gradle wrapper version and build cache.
+- Multi-stage Dockerfile: JDK in the **build stage** and JRE/JDK in the **runtime stage**.
+- Artifact repository, container registry, and image digest.
 - Docker/Kubernetes manifests, Helm values, entrypoint/startup flags.
-- `jlink` runtime image, `jpackage` app image hoặc native executable nếu có.
-- JVM agent APM, monitoring sidecar hoặc script startup.
-- Scanner SBOM/CVE/signature của dependency và image.
-- Tác vụ batch và scheduled job nằm ngoài đường deploy HTTP chính.
+- `jlink` runtime image, `jpackage` app image, or native executable if present.
+- APM JVM agents, monitoring sidecars, or startup scripts.
+- SBOM/CVE/signature scanners for dependencies and images.
+- Batch tasks and scheduled jobs outside the main HTTP deployment path.
 
-### 18.2. Docker multi-stage có thể dùng hai Java khác nhau
+### 18.2. Multi-Stage Dockerfiles May Use Two Different Java Versions
 
 ~~~dockerfile
-# Minh họa cấu trúc, KHÔNG phải Dockerfile để build ngay:
+# Structural illustration, NOT a ready-to-build Dockerfile:
 FROM <trusted-jdk-27-build-image> AS build
-# ... build artifact tại đây ...
+# ... build artifact here ...
 
 FROM <trusted-jdk-27-runtime-image>
-# ... copy đúng artifact và cấu hình runtime ...
+# ... copy the exact artifact and runtime configuration ...
 ~~~
 
-Các chuỗi trong dấu ngoặc là placeholder, không phải tên image thật. Khi triển khai, dùng image vendor đáng tin cậy có Java 27, phiên bản/kiến trúc phù hợp và **pin digest** nếu cần build tái lập. Không chỉ dựa vào tag dễ thay đổi.
+Bracketed strings are placeholders, not real image names. When deploying, use a trusted vendor image with Java 27, matching version/architecture, and **pin the digest** if reproducible builds are needed. Do not rely solely on mutable tags.
 
-### 18.3. Application runtime khác tool runtime
+### 18.3. Application Runtime Differs from Tool Runtime
 
-Một pipeline CI có thể dùng JDK 27 để build nhưng dùng một tool tạo SBOM chạy bằng JDK khác; điều này không nhất thiết sai. Quan trọng là phải biết **tool nào chạy trên JDK nào** và tool có hỗ trợ runtime/bytecode của đầu vào hay không.
+A CI pipeline may use JDK 27 to build while running an SBOM generation tool on another JDK; this is not necessarily wrong. What matters is knowing **which tool runs on which JDK** and whether the tool supports the input's runtime/bytecode.
 
-Nếu container image không cài đủ `javac`, `jdeps` hoặc `jcmd`, không nên ép quét từ production runtime. Thực hiện static analysis và diagnostics ở build/test environment phù hợp, còn production runtime có thể giữ tối giản.
+If the container image omits `javac`, `jdeps`, or `jcmd`, do not force scanning inside the production runtime. Perform static analysis and diagnostics in an appropriate build/test environment, keeping the production runtime minimal.
 
-## 19. SBOM, lockfile và tính đầy đủ của danh mục
+## 19. SBOMs, Lockfiles, and Catalog Completeness
 
-**Software Bill of Materials (SBOM)** giúp liệt kê thành phần phần mềm, phiên bản và quan hệ phụ thuộc của artifact. SBOM là nguồn đầu vào mạnh cho danh mục nhưng **không đủ một mình** để chứng minh Java 27 compatibility.
+A **Software Bill of Materials (SBOM)** lists software components, versions, and dependency relationships of an artifact. An SBOM is a strong input for the catalog, but **it alone is not enough** to prove Java 27 compatibility.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Declared dependencies:** dependency khai báo trong source/build file.
-- **Resolved dependencies:** artifact thực được lấy sau BOM/constraints/conflict resolution.
-- **Packaged dependencies:** thư viện thực nằm trong JAR/image.
-- **Loaded dependencies:** code được runtime thực sự load, có thể còn có plugin/agent/native binary.
-- **Transitive dependencies:** những dependency đến từ dependency khác.
+- **Declared dependencies:** dependencies declared in source/build files.
+- **Resolved dependencies:** actual artifacts selected after BOM/constraints/conflict resolution.
+- **Packaged dependencies:** libraries actually embedded inside the JAR/image.
+- **Loaded dependencies:** code actually loaded at runtime, which may also include plugins/agents/native binaries.
+- **Transitive dependencies:** dependencies pulled in from other dependencies.
 
-Một SBOM do build tạo có thể thiếu tài nguyên tải động hoặc system libraries. Ngược lại, một SBOM image có thể chứa package OS không liên quan đến Java bytecode nhưng lại quan trọng với native bindings.
+A build-generated SBOM may omit dynamically loaded resources or system libraries. Conversely, an image SBOM may contain OS packages unrelated to Java bytecode that are nonetheless critical for native bindings.
 
-### 19.1. Khóa và truy nguyên artifact
+### 19.1. Locking and Tracing Artifacts
 
-Danh mục tốt cần gắn với:
+A good catalog ties entries to:
 
-- GAV coordinates (Maven) hoặc module/variant tương ứng (Gradle).
-- Exact version hoặc hash/digest.
-- Repository/registry và nguồn download.
-- License/maintenance status khi cần.
-- Checksum hoặc signature policy.
-- Mối quan hệ direct/transitive và component nào kéo dependency vào.
+- GAV coordinates (Maven) or corresponding module/variant (Gradle).
+- Exact version or hash/digest.
+- Repository/registry and download source.
+- License/maintenance status when needed.
+- Checksum or signature policy.
+- Direct/transitive relationships and which component pulled the dependency in.
 
-Đừng chỉ ghi “thư viện X phiên bản latest”: từ `latest` không thể tái lập một build.
+Do not write simply "library X version latest": `latest` cannot produce a reproducible build.
 
-## 20. Mẫu schema cho danh mục tương thích
+## 20. Sample Schema for a Compatibility Catalog
 
-Có thể lưu danh mục dưới dạng spreadsheet, CSV, YAML, issue tracker hoặc bảng trong kho tài liệu. Không bắt buộc một định dạng, nhưng phải có khóa nhận dạng và bằng chứng kiểm tra.
+The catalog can be stored as a spreadsheet, CSV, YAML, issue tracker, or table in a documentation repository. No single format is mandatory, but it must have identifying keys and verification evidence.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `component_id` | ID ổn định, duy nhất cho mục kiểm kê |
-| `service` | Dịch vụ/module sử dụng |
-| `category` | JDK, dependency, framework, plugin, test, agent, native,… |
-| `coordinates` | Maven GAV, image digest, tên tool hoặc native binary |
+| `component_id` | Stable, unique ID for the inventory item |
+| `service` | Service/module using it |
+| `category` | JDK, dependency, framework, plugin, test, agent, native, etc. |
+| `coordinates` | Maven GAV, image digest, tool name, or native binary |
 | `scope` | compile/runtime/test/build/CI/production |
-| `current_version` | Phiên bản được resolve/đang chạy |
-| `target_version` | Bản dự kiến sau nâng cấp |
-| `jdk_context` | Build JDK, test JDK, runtime JDK hoặc kết hợp |
-| `platform` | OS/architecture nếu có |
-| `dependency_path` | Vì sao thành phần xuất hiện |
-| `compatibility_claim` | Vendor hỗ trợ/có giới hạn/không rõ |
-| `evidence_uri` | Release note/compatibility matrix/ticket test |
-| `evidence_checked_at` | Ngày kiểm tra bằng chứng |
-| `local_test_result` | Chưa chạy/PASS/FAIL kèm run ID |
-| `risk` | Mức nghiêm trọng/tác động |
-| `status` | Trạng thái xử lý |
-| `owner` | Người/nhóm chịu trách nhiệm |
-| `next_action` | Hành động và điều kiện hoàn tất |
-| `deadline` | Mốc dự kiến |
-| `notes` | Giới hạn, giả định, blocker |
+| `current_version` | Resolved/currently running version |
+| `target_version` | Planned version after upgrade |
+| `jdk_context` | Build JDK, test JDK, runtime JDK, or combination |
+| `platform` | OS/architecture if applicable |
+| `dependency_path` | Why the component is present |
+| `compatibility_claim` | Vendor supported / limited / unknown |
+| `evidence_uri` | Release note / compatibility matrix / test ticket |
+| `evidence_checked_at` | Date the evidence was checked |
+| `local_test_result` | Not run / PASS / FAIL with run ID |
+| `risk` | Severity/impact level |
+| `status` | Processing status |
+| `owner` | Responsible person/team |
+| `next_action` | Next action and completion criteria |
+| `deadline` | Target date |
+| `notes` | Limitations, assumptions, blockers |
 
-### 20.1. Ví dụ CSV của schema
+### 20.1. CSV Example of the Schema
 
 ~~~csv
 component_id,service,category,coordinates,scope,current_version,target_version,jdk_context,platform,status,owner,evidence_uri
@@ -806,41 +806,41 @@ web-framework,billing-service,framework,<artifact-coordinate>,runtime,<verify>,<
 bytecode-agent,billing-service,agent,<agent-coordinate>,runtime,<verify>,<approved-version>,runtime,linux-amd64,UNKNOWN,observability-team,<agent-release-note>
 ~~~
 
-**Đây là dữ liệu minh họa, không phải kết quả quét một dự án có thật.** Những giá trị trong dấu ngoặc là placeholder phải thay sau khi quan sát thật. Đặc biệt, Gradle 9.8.0 là mốc có xác nhận hỗ trợ Java 27, nhưng dự án mẫu vẫn ở trạng thái `NEEDS_TEST` cho đến khi thực chạy thử nghiệm.
+**This is illustrative data, not the scan result of a real project.** Bracketed values are placeholders to be replaced after real observation. Specifically, Gradle 9.8.0 is a confirmed milestone supporting Java 27, yet the sample project remains `NEEDS_TEST` until testing actually runs.
 
-### 20.2. Một component có thể có nhiều bản ghi
+### 20.2. A Single Component May Have Multiple Records
 
-Nếu một thư viện cùng tọa độ nhưng được dùng ở hai service có runtime, scope hoặc owner khác nhau, có thể cần hai bản ghi liên kết cùng `component_id` gốc. Mỗi bản ghi phải rõ **môi trường nào đang được đánh giá**.
+If a library with the same coordinates is used by two services with different runtimes, scopes, or owners, two records linked to the same base `component_id` may be needed. Each record must clearly state **which environment is being evaluated**.
 
-Không gộp `javaagent` runtime và dependency test ở cùng một dòng nếu chúng có yêu cầu tương thích khác nhau.
+Do not merge a runtime `javaagent` and a test dependency onto the same row if they have different compatibility requirements.
 
-## 21. Bằng chứng hỗ trợ và chất lượng nguồn
+## 21. Support Evidence and Source Quality
 
-Không phải thông tin nào cũng có giá trị chứng minh như nhau.
+Not all information carries the same evidentiary value.
 
-| Bằng chứng | Giá trị | Giới hạn |
+| Evidence | Value | Limitations |
 |---|---|---|
-| Compatibility matrix chính thức của vendor | Mạnh về phạm vi hỗ trợ vendor cam kết | Có thể giới hạn theo version/OS |
-| Release notes của đúng phiên bản | Xác nhận thay đổi và yêu cầu nâng cấp | Không đảm bảo mọi tình huống |
-| Hướng dẫn migration chính thức | Cho biết đường nâng cấp và rủi ro | Cần đối chiếu cấu hình thực tế |
-| Kết quả CI của dự án upstream trên JDK 27 | Bổ sung dữ liệu test | Có thể không bao phủ workload của bạn |
-| Test nội bộ trên Java 27 | Mạnh cho cấu hình được thử | Không tự là tuyên bố vendor support |
-| Issue/forum của cộng đồng | Gợi ý nguyên nhân và workaround | Không phải xác nhận chính thức |
-| Dependency mới nhất trên registry | Biết phiên bản tồn tại | **Không chứng minh hỗ trợ JDK 27** |
+| Official vendor compatibility matrix | Strong for vendor-committed support scope | May be limited by version/OS |
+| Release notes for the exact version | Confirms changes and upgrade requirements | Does not guarantee every scenario |
+| Official migration guide | Shows upgrade path and risks | Must be checked against actual configuration |
+| Upstream project's CI results on JDK 27 | Supplemental test data | May not cover your workload |
+| Internal tests on Java 27 | Strong for the tested configuration | Not itself a vendor support statement |
+| Community issues/forums | Hints at root causes and workarounds | Not official confirmation |
+| Latest dependency on a registry | Shows a version exists | **Does not prove JDK 27 support** |
 
-### 21.1. Quy tắc trích dẫn trong danh mục
+### 21.1. Citation Rules in the Catalog
 
-Mỗi dòng cần ghi **URL + thời điểm kiểm tra + phiên bản được tài liệu nói đến**. Ví dụ “Gradle hỗ trợ Java 27” phải gắn với mốc **Gradle 9.8.0 trở lên**, không trỏ tới một trang chủ chung rồi bỏ đi giới hạn version.
+Each row should record **URL + check date + the version referenced by the documentation**. For example, "Gradle supports Java 27" must specify the **Gradle 9.8.0 and above** milestone, rather than pointing to a generic homepage while omitting version limits.
 
-Nếu tài liệu vendor chỉ nói “Java 21+” nhưng không xác nhận Java 27 trong compatibility matrix, tùy chính sách dự án có thể ghi `UNDER_TEST` thay vì `SUPPORTED_CONFIRMED`. Không suy diễn rằng dấu cộng luôn có nghĩa mọi major version tương lai đều đã được test.
+If vendor docs only state "Java 21+" without confirming Java 27 in a compatibility matrix, depending on project policy you may mark `UNDER_TEST` rather than `SUPPORTED_CONFIRMED`. Do not infer that a plus sign always means every future major version has been tested.
 
-### 21.2. Thông tin công khai và thông tin triển khai của bạn
+### 21.2. Public Information vs. Your Deployment Information
 
-Release note là bằng chứng công khai; log test là bằng chứng nội bộ. Một danh mục tốt liên kết cả hai nhưng không đưa token, đường dẫn chứa bí mật, nội dung biến môi trường nhạy cảm hoặc thông tin riêng vào tài liệu chia sẻ rộng rãi.
+Release notes are public evidence; test logs are internal evidence. A good catalog links both without placing tokens, paths containing secrets, sensitive environment variable contents, or proprietary data into broadly shared documents.
 
-## 22. Trạng thái công việc: tách support claim và test result
+## 22. Workflow Statuses: Separating Support Claims from Test Results
 
-Có thể dùng quy trình trạng thái đơn giản:
+A simple status workflow can be used:
 
 ~~~text
 DISCOVERED
@@ -868,95 +868,95 @@ VERSION_IDENTIFIED
             NEEDS_TEST
 ~~~
 
-Những trạng thái trên **không phải enum do JDK cung cấp** mà là gợi ý quản lý dự án.
+The statuses above **are not enums provided by the JDK**; they are project management suggestions.
 
-Nên lưu **hai trường riêng**:
+Maintain **two separate fields**:
 
-- `vendor_support_status`: xác nhận/không xác nhận/chưa rõ.
-- `local_test_status`: chưa chạy/PASS/FAIL/BLOCKED.
+- `vendor_support_status`: confirmed / unconfirmed / unknown.
+- `local_test_status`: not run / PASS / FAIL / BLOCKED.
 
-Nhờ vậy tránh việc một test nội bộ PASS bị hiểu thành vendor đã chính thức hỗ trợ, hoặc một vendor claim dẫn đến bỏ qua test.
+This prevents a passing internal test from being misinterpreted as official vendor support, or a vendor claim from causing tests to be skipped.
 
-### 22.1. Mức độ rủi ro
+### 22.1. Risk Levels
 
-| Mức | Tiêu chí ví dụ | Hành động |
+| Level | Example Criteria | Action |
 |---|---|---|
-| P0 — Blocker | App không build/start; data corruption/security; không có giải pháp | Chặn rollout |
-| P1 — High | Core framework/DB driver/agent/native chưa rõ hoặc lỗi test quan trọng | Có owner và kế hoạch sửa trước production |
-| P2 — Medium | Build/test tool phụ trợ, rủi ro giới hạn có workaround | Kiểm tra và theo dõi trước gate |
-| P3 — Low | Lint/warning không ảnh hưởng release theo đánh giá có chứng cứ | Ghi nhận và lên kế hoạch hợp lý |
+| P0 — Blocker | App fails to build/start; data corruption/security; no workaround | Block rollout |
+| P1 — High | Core framework/DB driver/agent/native unknown or critical test failure | Assign owner and fix plan before production |
+| P2 — Medium | Auxiliary build/test tool, bounded risk with workaround | Verify and track before gate |
+| P3 — Low | Lint/warning with no release impact based on evidenced assessment | Log and schedule appropriately |
 
-Ưu tiên không chỉ dựa vào số lượng dependency. **Một runtime agent duy nhất có thể rủi ro cao hơn hàng trăm thư viện utility đã xác minh**.
+Prioritization is not based solely on dependency count. **A single runtime agent can carry higher risk than hundreds of already verified utility libraries.**
 
-## 23. Quy trình thu thập danh mục theo nhiều lớp
+## 23. Multi-Layered Inventory Collection Process
 
-Thực hiện theo thứ tự để giảm việc bỏ sót:
+Follow this order to reduce omissions:
 
-1. **Chốt baseline:** application version, JDK hiện tại, vendor, build ID, deployment topology.
-2. **Khoanh vùng service/module:** Java process nào nằm trong phạm vi nâng cấp?
-3. **Xác định build system:** wrapper Maven/Gradle, toolchains, plugin và profile.
-4. **Xuất dependency graph:** direct, transitive, runtime/test/build.
-5. **Ghi framework/BOM:** resolved versions và đúng nhánh support.
-6. **Ghi code generation/bytecode:** processors, language compilers, mock/coverage/agent.
-7. **Ghi native integration:** JNI/FFM/JNA, binaries, OS/CPU/ABI.
-8. **Ghi CI/CD/container:** build/runtime image, manifest, JDK flags, sidecars.
-9. **Quét JDK internals/deprecation:** `jdeps`, `jdeprscan` và release notes.
-10. **Đối chiếu vendor evidence:** support matrix của từng component.
-11. **Tạo test matrix:** compile, unit, integration, startup, performance/security.
-12. **Gán owner/action:** không để mục `UNKNOWN` vĩnh viễn.
-13. **Chạy thử, đính kèm run ID/log:** cập nhật trạng thái dựa trên bằng chứng.
-14. **Khóa danh mục theo build artifact:** có revision/digest để truy nguyên.
+1. **Lock the baseline:** application version, current JDK, vendor, build ID, deployment topology.
+2. **Scope services/modules:** which Java processes fall within the upgrade scope?
+3. **Identify the build system:** Maven/Gradle wrappers, toolchains, plugins, and profiles.
+4. **Export the dependency graph:** direct, transitive, runtime/test/build.
+5. **Record frameworks/BOMs:** resolved versions and exact support branches.
+6. **Record code generation/bytecode:** processors, language compilers, mocking/coverage/agents.
+7. **Record native integration:** JNI/FFM/JNA, binaries, OS/CPU/ABI.
+8. **Record CI/CD/containers:** build/runtime images, manifests, JDK flags, sidecars.
+9. **Scan JDK internals/deprecations:** `jdeps`, `jdeprscan`, and release notes.
+10. **Cross-check vendor evidence:** support matrix of each component.
+11. **Create a test matrix:** compile, unit, integration, startup, performance/security.
+12. **Assign owners/actions:** never leave items `UNKNOWN` permanently.
+13. **Execute trials, attach run IDs/logs:** update status based on evidence.
+14. **Lock the catalog to the build artifact:** include revision/digest for traceability.
 
-### 23.1. Không dựa hoàn toàn vào một tool scan
+### 23.1. Do Not Rely Solely on a Single Scan Tool
 
-Một công cụ dependency report thường không thấy:
+A dependency report tool typically cannot see:
 
 - Image OS packages.
-- Java agents thêm qua `JAVA_TOOL_OPTIONS`.
-- Native libraries tải khi chạy.
-- Plugin được tải qua đường dẫn hoặc URL.
-- JVM startup flags từ Kubernetes manifest.
-- Một tool riêng do CI job cài ở ngoài build files.
-- Những JDK khác được dùng để chạy test riêng.
+- Java agents added via `JAVA_TOOL_OPTIONS`.
+- Native libraries loaded at runtime.
+- Plugins loaded from a path or URL.
+- JVM startup flags from Kubernetes manifests.
+- Standalone tools installed by CI jobs outside build files.
+- Other JDKs used to run separate test suites.
 
-Vì vậy, danh mục cần kết hợp **static graph, runtime observation, deployment manifest và xác nhận của owner**.
-## 24. Ví dụ thực hành: lập danh mục cho một hệ thống giả định
+Therefore, the catalog must combine **static graphs, runtime observation, deployment manifests, and owner confirmation**.
+## 24. Practical Example: Cataloging a Hypothetical System
 
-Giả sử một ứng dụng **`orders-api`** đang chạy Java 21 và chuẩn bị thử Java 27. Hệ thống có:
+Suppose an application **`orders-api`** currently runs Java 21 and is preparing to test Java 27. The system has:
 
-- Dịch vụ web JVM đóng gói thành OCI container.
-- Maven build, một framework web/ORM và JDBC driver.
-- Thư viện JSON, logging, HTTP client.
-- Annotation processor và coverage agent.
-- Integration tests dùng container database.
-- APM Java agent trên production.
-- Một tác vụ batch dùng cùng thư viện ứng dụng.
+- A JVM web service packaged as an OCI container.
+- A Maven build, a web/ORM framework, and a JDBC driver.
+- JSON, logging, and HTTP client libraries.
+- An annotation processor and a coverage agent.
+- Integration tests using a database container.
+- An APM Java agent in production.
+- A batch job using the same application libraries.
 
-Đây là **tình huống giả định**; các tọa độ và phiên bản chưa xác định phải được lấy từ dự án thật, không tự điền.
+This is a **hypothetical scenario**; unconfirmed coordinates and versions must be gathered from a real project, not fabricated.
 
-### 24.1. Danh sách hạng mục ban đầu
+### 24.1. Initial Item List
 
-| ID | Nhóm | Version hiện tại | Target/điều kiện | Bằng chứng cần có | Trạng thái |
+| ID | Category | Current Version | Target/Condition | Required Evidence | Status |
 |---|---|---|---|---|---|
-| JDK-CI | JDK build | Cần kiểm tra runner | JDK 27 | Log `mvn --version`, JDK vendor/build | DISCOVERED |
-| JDK-APP | JDK runtime | Ví dụ Java 21 | Java 27 | Image digest, startup log | DISCOVERED |
-| MVN-CORE | Build tool | Cần kiểm tra wrapper | Bản chạy được trên JDK 27 | Release notes + build test | UNKNOWN |
-| MVN-COMPILER | Build plugin | Cần lấy từ effective POM | `--release` theo target | Plugin support + compile log | UNKNOWN |
-| WEB-FW | Framework | Cần lấy resolved version | Bản vendor xác nhận | Compatibility matrix | UNKNOWN |
-| ORM | Persistence | Cần lấy resolved version | Tương thích Java 27 | Release notes + DB test | UNKNOWN |
-| JDBC | Database driver | Cần lấy resolved version | Driver được hỗ trợ | Vendor matrix + connection test | UNKNOWN |
-| JSON | Library | Cần lấy resolved version | Cùng schema | Tests + release notes | UNKNOWN |
-| APT | Annotation processor | Cần lấy processor version | Compile JDK 27 | Compile/generated-code test | UNKNOWN |
-| COV | Coverage agent | Cần lấy agent version | Class-file major 71 | Agent release + coverage test | UNKNOWN |
-| APM | Runtime agent | Cần lấy agent version | JDK 27 runtime | Vendor support + startup/telemetry | UNKNOWN |
-| DB-TEST | Integration test | Cần kiểm tra runner/container | Java 27 test path | CI log + DB integration | UNKNOWN |
-| BATCH | Batch runtime | Cần kiểm tra image/job | Java 27 | Job execution + schedule | UNKNOWN |
+| JDK-CI | JDK build | Check runner | JDK 27 | `mvn --version` log, JDK vendor/build | DISCOVERED |
+| JDK-APP | JDK runtime | Example Java 21 | Java 27 | Image digest, startup log | DISCOVERED |
+| MVN-CORE | Build tool | Check wrapper | Version running on JDK 27 | Release notes + build test | UNKNOWN |
+| MVN-COMPILER | Build plugin | Pull from effective POM | `--release` per target | Plugin support + compile log | UNKNOWN |
+| WEB-FW | Framework | Pull resolved version | Vendor-confirmed version | Compatibility matrix | UNKNOWN |
+| ORM | Persistence | Pull resolved version | Java 27 compatible | Release notes + DB test | UNKNOWN |
+| JDBC | Database driver | Pull resolved version | Supported driver | Vendor matrix + connection test | UNKNOWN |
+| JSON | Library | Pull resolved version | Same schema | Tests + release notes | UNKNOWN |
+| APT | Annotation processor | Pull processor version | Compile JDK 27 | Compile/generated-code test | UNKNOWN |
+| COV | Coverage agent | Pull agent version | Class-file major 71 | Agent release + coverage test | UNKNOWN |
+| APM | Runtime agent | Pull agent version | JDK 27 runtime | Vendor support + startup/telemetry | UNKNOWN |
+| DB-TEST | Integration test | Check runner/container | Java 27 test path | CI log + DB integration | UNKNOWN |
+| BATCH | Batch runtime | Check image/job | Java 27 | Job execution + schedule | UNKNOWN |
 
-Đừng tự ghi một framework hay driver “tương thích Java 27” nếu chưa xác minh version. **Một trạng thái UNKNOWN chính xác hữu ích hơn một trạng thái PASS giả tạo.**
+Do not mark a framework or driver as "Java 27 compatible" without verifying its version. **An accurate `UNKNOWN` status is more useful than a fabricated `PASS`.**
 
-### 24.2. Gắn nguồn gốc dependency
+### 24.2. Attaching Dependency Provenance
 
-Giả sử một bytecode library không được khai báo trực tiếp mà được kéo theo bởi framework. Danh mục cần chứa đường đi:
+Suppose a bytecode library is not declared directly but pulled in by the framework. The catalog must include the path:
 
 ~~~text
 orders-api
@@ -965,11 +965,11 @@ orders-api
               └── bytecode-library (transitive)
 ~~~
 
-Cây trên chỉ minh họa quan hệ; không đại diện một bộ framework thực. Khi mở ticket sửa, xác định rằng version cuối có thể do BOM quản lý và **owner của starter/framework** cần kiểm tra trước khi override bytecode library.
+The tree above only illustrates relationships; it does not represent a real framework stack. When opening a remediation ticket, note that the final version may be managed by a BOM and the **starter/framework owner** must inspect it before overriding the bytecode library.
 
-### 24.3. Phân chia owner
+### 24.3. Dividing Ownership
 
-| Owner | Trách nhiệm |
+| Owner | Responsibilities |
 |---|---|
 | Platform/runtime team | JDK distributions, container runtime, JVM flags |
 | Build/Developer Experience | Maven/Gradle wrapper, compiler, CI runners |
@@ -978,280 +978,280 @@ Cây trên chỉ minh họa quan hệ; không đại diện một bộ framework
 | Observability team | APM/monitoring/profiler agents |
 | Security team | JDK security changes, dependency vulnerabilities, TLS |
 | Operations/SRE | Deploy pipeline, rollout, canary, rollback, dashboards |
-| Vendor/license owner nếu có | Support policy của runtime/commercial dependencies |
+| Vendor/license owner if any | Support policy of runtime/commercial dependencies |
 
-Đây là cách chia nhiệm vụ tham khảo. Trong dự án nhỏ, một người có thể kiêm nhiều vai trò; **mỗi mục vẫn cần một owner chịu trách nhiệm cuối cùng**.
+This is a reference division of duties. In small projects, one person may hold multiple roles; **each item still needs one ultimately accountable owner**.
 
-## 25. Đối chiếu bằng chứng trên đúng phiên bản, không chỉ tên sản phẩm
+## 25. Verifying Evidence on Exact Versions, Not Just Product Names
 
-### 25.1. Ví dụ mốc có thể ghi nhận ngay
+### 25.1. Examples of Milestones That Can Be Recorded Immediately
 
-Theo tài liệu chính thức đã xuất bản tháng 9/2026:
+According to official documentation published in September 2026:
 
-- **JDK 27:** có release notes và migration guide tương ứng bản phát hành 15/09/2026.
-- **Gradle:** từ **9.8.0** hỗ trợ Java 27 cho **Gradle daemon và Java toolchains** theo compatibility matrix/release notes.
-- **Maven Compiler Plugin:** hỗ trợ cấu hình `--release` để giới hạn language/API/bytecode theo Java release được compiler hỗ trợ.
+- **JDK 27:** has release notes and a migration guide corresponding to the 15/09/2026 release.
+- **Gradle:** starting from **9.8.0**, supports Java 27 for the **Gradle daemon and Java toolchains** per the compatibility matrix and release notes.
+- **Maven Compiler Plugin:** supports configuring `--release` to restrict language, bytecode, and APIs to a compiler-supported Java release.
 
-Đây là **bằng chứng về sản phẩm hoặc chức năng được nêu**, chưa nói dự án cụ thể đang dùng đúng phiên bản hoặc chạy test thành công.
+These are **evidence about the stated products or capabilities**, not proof that a specific project uses the exact version or passes tests.
 
-### 25.2. Ví dụ chưa đủ bằng chứng
+### 25.2. Examples of Insufficient Evidence
 
-Những khẳng định sau **không đủ** nếu thiếu kiểm chứng cụ thể:
+The following claims **are insufficient** without specific verification:
 
-- “Spring Boot nào cũng chạy trên Java 27.”
-- “Phiên bản Lombok hiện tại của dự án chắc chắn dùng được vì ứng dụng từng build trên Java 21.”
-- “Tất cả phiên bản Mockito/JaCoCo/ASM sẽ hiểu bytecode version 71.”
-- “Mọi Gradle plugin sẽ hoạt động vì Gradle daemon đã hỗ trợ Java 27.”
-- “Native binary cho Linux x64 chắc chắn chạy trên Linux ARM64.”
-- “Build PASS nên Java agent production cũng tương thích.”
+- "Every Spring Boot version runs on Java 27."
+- "The project's current Lombok version definitely works because the app built on Java 21."
+- "All versions of Mockito/JaCoCo/ASM understand bytecode version 71."
+- "Every Gradle plugin will work because the Gradle daemon supports Java 27."
+- "A native binary for Linux x64 will definitely run on Linux ARM64."
+- "The build passed, so the production Java agent is also compatible."
 
-Ghi `UNKNOWN`, bổ sung vendor matrix và thử nghiệm đúng tổ hợp thay vì chọn một con số version theo suy đoán.
+Mark `UNKNOWN`, attach the vendor matrix, and test the exact combination instead of guessing a version number.
 
-## 26. Ma trận kiểm thử tương thích tối thiểu
+## 26. Minimum Compatibility Test Matrix
 
-Nên phân biệt hai trục:
+Distinguish two axes:
 
-1. **JDK chạy ứng dụng:** baseline và Java 27.
-2. **Artifact/build target:** bản hiện tại và bản dự kiến sau nâng cấp.
+1. **JDK running the application:** baseline and Java 27.
+2. **Artifact/build target:** current version and planned post-upgrade version.
 
-Một ma trận thí nghiệm tham khảo:
+A reference experiment matrix:
 
-| Thí nghiệm | Build JDK / target | Runtime | Mục tiêu |
+| Experiment | Build JDK / target | Runtime | Goal |
 |---|---|---|---|
-| Baseline | Cấu hình hiện tại | JDK hiện tại | Có số liệu đối chứng |
-| Runtime-only | Artifact cũ, không rebuild | **JDK 27** | Phát hiện lỗi startup/behavior runtime |
-| Rebuild, target cũ | **JDK 27 / --release cũ** | JDK cũ và/hoặc JDK 27 | Kiểm tra compiler/toolchain nhưng giữ binary target |
-| Rebuild, target 27 | **JDK 27 / --release 27** | **JDK 27** | Kiểm tra mã và bytecode target mới |
-| CI integration | Build được quản lý | **JDK 27** | Kiểm tra DB, queue, HTTP, TLS, agent |
-| Staging/canary | Image/digest mục tiêu | **JDK 27** | Xác nhận rollout/metrics/rollback |
+| Baseline | Current configuration | Current JDK | Establish control metrics |
+| Runtime-only | Old artifact, no rebuild | **JDK 27** | Detect runtime startup/behavior issues |
+| Rebuild, old target | **JDK 27 / old `--release`** | Old JDK and/or JDK 27 | Verify compiler/toolchain while keeping binary target |
+| Rebuild, target 27 | **JDK 27 / `--release 27`** | **JDK 27** | Verify new code and bytecode target |
+| CI integration | Managed build | **JDK 27** | Verify DB, queue, HTTP, TLS, agents |
+| Staging/canary | Target image/digest | **JDK 27** | Confirm rollout/metrics/rollback |
 
-**Không chạy artifact major 71 trên JDK 21** rồi ghi kết quả FAIL như một lỗi ngẫu nhiên cần sửa: đó là giới hạn tương thích bytecode có thể dự đoán trước.
+**Do not run a major-71 artifact on JDK 21** and log `FAIL` as an unexpected bug to fix: that is a predictable bytecode compatibility boundary.
 
-### 26.1. Không nhất thiết phải đổi target lên 27 ngay
+### 26.1. You Do Not Need to Switch the Target to 27 Immediately
 
-Nếu mục tiêu là xác minh production chạy trên runtime Java 27 nhưng vẫn cần giữ khả năng hỗ trợ Java 21 cho một số client hoặc môi trường khác, có thể tạm **giữ `--release 21`**. Tuy nhiên:
+If the goal is to verify production running on a Java 27 runtime while retaining Java 21 support for certain clients or other environments, you can temporarily **keep `--release 21`**. However:
 
-- Compiler JDK 27 có thể phát hiện lỗi mới.
-- Dependency JAR có thể có class target cao hơn.
-- Runtime behavior vẫn có thể khác.
-- Không được sử dụng API chỉ có ở Java 27 nếu target cần chạy trên Java 21.
+- The JDK 27 compiler may surface new errors.
+- Dependency JARs may have higher class targets.
+- Runtime behavior can still differ.
+- Do not use APIs introduced only in Java 27 if the target must run on Java 21.
 
-Phải ghi **chính sách target** trong danh mục; không tự hiểu nâng runtime là nâng language level.
+Record the **target policy** in the catalog; do not conflate upgrading the runtime with raising the language level.
 
-## 27. Bộ kiểm thử trước khi xác nhận “READY”
+## 27. Verification Suite Before Declaring "READY"
 
-| Gate | Bằng chứng | Nếu không đạt |
+| Gate | Evidence | If Not Met |
 |---|---|---|
-| G1 — Inventory đầy đủ | Danh sách JDK, direct/transitive libraries, framework, build/test/agent/native | Không bắt đầu rollout |
-| G2 — Vendor support | Version và đường link support matrix của thành phần trọng yếu | Điều tra, đổi version hoặc chấp nhận rủi ro có phê duyệt |
-| G3 — Build | Build reproducible trên toolchain đã chọn | Sửa compiler/plugin/processor |
-| G4 — Unit tests | Test suite chạy thật trên JDK 27 | Sửa behavior hoặc dependency |
-| G5 — Integration tests | Database, HTTP, queue, external services tương đương | Phân tích protocol/driver/framework |
-| G6 — Runtime startup | App, agent, native lib khởi động và shutdown | Chặn rollout |
-| G7 — Security | TLS, cert, auth, data/permission behavior | Chặn rollout nếu rủi ro nghiêm trọng |
-| G8 — Operational | Logs, metrics, traces, health probes, container rollout | Chặn rollout nếu thiếu observability |
-| G9 — Performance | Độ trễ/throughput/GC/CPU trong ngưỡng hợp lý | Điều tra regression |
-| G10 — Recovery | Đã thử rollback/restore trong môi trường phù hợp | Chưa cho triển khai đại trà |
+| G1 — Complete inventory | List of JDKs, direct/transitive libraries, frameworks, build/test/agent/native | Do not start rollout |
+| G2 — Vendor support | Versions and support matrix links for critical components | Investigate, change version, or accept risk with approval |
+| G3 — Build | Reproducible build on the selected toolchain | Fix compiler/plugin/processor |
+| G4 — Unit tests | Test suite actually runs on JDK 27 | Fix behavior or dependency |
+| G5 — Integration tests | Equivalent database, HTTP, queue, external services | Analyze protocol/driver/framework |
+| G6 — Runtime startup | App, agents, and native libs start up and shut down cleanly | Block rollout |
+| G7 — Security | TLS, certs, auth, data/permission behavior | Block rollout if critical risk |
+| G8 — Operational | Logs, metrics, traces, health probes, container rollout | Block rollout if observability is missing |
+| G9 — Performance | Latency/throughput/GC/CPU within acceptable thresholds | Investigate regression |
+| G10 — Recovery | Rollback/restore tested in an appropriate environment | Hold broad rollout |
 
-Các gate cần có **owner, run ID, ngày thử, commit, JDK build và artifact digest**. Đừng chỉ dùng một checkbox `PASS` không có log hoặc bối cảnh.
+Gates require **owner, run ID, test date, commit, JDK build, and artifact digest**. Do not rely solely on a `PASS` checkbox with no logs or context.
 
-### 27.1. Một startup thành công chưa đủ
+### 27.1. A Successful Startup Is Not Enough
 
-Một ứng dụng có thể khởi động nhưng thất bại khi:
+An application may start up yet fail when:
 
-- Request chạm đúng code path serialization hiếm.
-- Driver làm việc với timestamp hoặc timezone.
-- Proxy/mocking sinh bytecode động.
-- Java agent instrument class khi endpoint đầu tiên được gọi.
-- Native library được lazy-load trong batch job.
-- TLS handshake với một đối tác sử dụng thuật toán/protocol cụ thể.
+- A request hits a rare serialization code path.
+- A driver handles timestamps or timezones.
+- Proxies/mocking generate bytecode dynamically.
+- A Java agent instruments a class when the first endpoint is called.
+- A native library is lazy-loaded in a batch job.
+- A TLS handshake occurs with a partner using a specific algorithm/protocol.
 
-Vì vậy, test cần phản ánh **những đường đi thật sự quan trọng của sản phẩm**, không chỉ health endpoint.
+Therefore, tests must reflect **actually critical product paths**, not only the health endpoint.
 
-## 28. Chiến lược nâng cấp theo các vòng có thể đảo ngược
+## 28. Reversible Phased Upgrade Strategy
 
-Một kế hoạch hợp lý có thể chia:
+A sound plan can be divided into:
 
-1. **Khảo sát:** đọc runtime/build metadata và dependency graph, tạo danh mục.
-2. **Làm sạch rủi ro rõ ràng:** nâng những component đã được xác định thiếu hỗ trợ trên JDK 27.
-3. **Runtime trial:** thử chạy artifact hiện tại trên Java 27 trong test environment.
-4. **Build/toolchain trial:** cấu hình compiler/test JDK, giữ hoặc nâng target theo quyết định.
-5. **Test đầy đủ:** unit, integration, security, performance, operational.
-6. **Staging:** image đích có digest cụ thể, so sánh metrics với baseline.
-7. **Canary:** triển khai giới hạn, có criteria và cảnh báo.
-8. **Mở rộng:** rollout dần khi đạt gate.
-9. **Theo dõi sau triển khai:** incident, memory, GC, latency, errors, agent/telemetry.
-10. **Kết thúc:** cập nhật danh mục, lưu bằng chứng và quy trình vận hành mới.
+1. **Survey:** inspect runtime/build metadata and the dependency graph; build the catalog.
+2. **Clear obvious risks:** upgrade components already identified as lacking JDK 27 support.
+3. **Runtime trial:** test running the current artifact on Java 27 in a test environment.
+4. **Build/toolchain trial:** configure compiler/test JDKs, keeping or raising the target as decided.
+5. **Full testing:** unit, integration, security, performance, and operational tests.
+6. **Staging:** target image with a specific digest, comparing metrics against baseline.
+7. **Canary:** limited rollout with defined criteria and alerts.
+8. **Expand:** gradual rollout as gates pass.
+9. **Post-deployment monitoring:** incidents, memory, GC, latency, errors, agents/telemetry.
+10. **Closure:** update the catalog, archive evidence, and finalize new operational runbooks.
 
-**Bản chất của bài này là lập danh mục để hỗ trợ những bước trên**, không phải tự động thực hiện deploy.
+**The essence of this lesson is building the catalog to support those steps**, not performing automated deployment.
 
-### 28.1. Kế hoạch rollback phải được ghi từ đầu
+### 28.1. The Rollback Plan Must Be Documented from the Start
 
-Khi nâng JDK, rollback có thể là quay về image cũ; nhưng nếu đồng thời thay đổi database schema, protocol hoặc serialization, rollback image đơn thuần **có thể không đủ**.
+When upgrading the JDK, rollback may mean reverting to the old image; however, if database schemas, protocols, or serialization formats change at the same time, simply rolling back the image **may not suffice**.
 
-Cần kiểm kê các dependency có **migration một chiều** và quyết định có tách khỏi đợt nâng JDK hay không.
+Inventory dependencies with **one-way migrations** and decide whether to decouple them from the JDK upgrade.
 
-## 29. Tự động hóa việc giữ danh mục cập nhật
+## 29. Automating Catalog Maintenance
 
-Danh mục viết thủ công một lần sẽ nhanh chóng lỗi thời nếu dependency graph, container image hoặc CI workflow thay đổi.
+A catalog written manually once will quickly become stale as the dependency graph, container images, or CI workflows evolve.
 
-Các khả năng tự động hóa phù hợp:
+Appropriate automation capabilities:
 
-- Xuất dependency tree hoặc SBOM theo mỗi build quan trọng.
-- Gắn **commit SHA/build ID** với snapshot của danh mục.
-- So sánh các phiên bản **được resolve** giữa hai build.
-- Cảnh báo khi xuất hiện library/agent mới chưa có owner.
-- Đối chiếu image digest và JDK version từ artifact/deploy pipeline.
-- Gắn link CI test run với component/status.
-- Theo dõi upstream release note cho những blocker quan trọng.
-- Định kỳ tái xác minh evidence từng vendor nếu support matrix thay đổi.
+- Export the dependency tree or SBOM on every significant build.
+- Tie a **commit SHA/build ID** to each catalog snapshot.
+- Diff **resolved** versions between two builds.
+- Alert when a new library/agent appears without an owner.
+- Cross-check image digests and JDK versions from the artifact/deploy pipeline.
+- Link CI test runs to components/statuses.
+- Monitor upstream release notes for critical blockers.
+- Periodically re-verify vendor evidence when support matrices change.
 
-### 29.1. Không tự động chuyển UNKNOWN thành PASS
+### 29.1. Do Not Automatically Flip UNKNOWN to PASS
 
-Một script có thể phát hiện rằng thư viện mới có version cao hơn, nhưng **không thể suy ra hỗ trợ Java 27 từ số version** nếu không có quy tắc và nguồn bằng chứng tương ứng.
+A script can detect that a newer library version exists, but **it cannot infer Java 27 support from a version number** without corresponding rules and evidence sources.
 
-Tự động hóa nên:
+Automation should:
 
-- Gắn trạng thái `NEEDS_REVIEW` khi dependency thay đổi.
-- Cập nhật hash/coordinate/version một cách xác định.
-- Để owner đánh giá compatibility claim.
-- Chỉ đánh dấu local test PASS khi có kết quả test hợp lệ.
-- Không ghi đè các quyết định rủi ro thủ công mà không có audit trail.
+- Flag `NEEDS_REVIEW` when a dependency changes.
+- Deterministically update hashes/coordinates/versions.
+- Let owners evaluate compatibility claims.
+- Mark local tests `PASS` only with valid test results.
+- Never overwrite manual risk decisions without an audit trail.
 
-### 29.2. Quy tắc khi pipeline gặp thành phần mới
+### 29.2. Pipeline Rule When Encountering a New Component
 
 ~~~text
-Dependency graph thay đổi
+Dependency graph changes
            |
            v
-Có artifact chưa nằm trong inventory?
+Artifact not yet in inventory?
       |                  |
-     Có                Không
+     Yes                 No
       |                  |
       v                  v
-DISCOVERED         Cập nhật version/evidence
+DISCOVERED         Update version/evidence
       |                  |
       +--------+---------+
                |
-        Chờ owner review
+        Await owner review
                |
-      Test trên JDK 27
+         Test on JDK 27
                |
      PASS / FAIL / BLOCKED
 ~~~
 
-Quy tắc trên giúp việc phát hiện dependency mới không bị biến thành một thay đổi âm thầm trước production.
+This rule prevents newly introduced dependencies from becoming silent changes right before production.
 
-## 30. Các lỗi kiểm kê thường gặp
+## 30. Common Inventory Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Chỉ ghi tên JDK “27” | Không biết vendor/patch/build | Ghi full runtime fingerprint |
-| Chỉ xem `pom.xml` | Bỏ sót BOM và transitive versions | Lấy resolved dependency tree |
-| Chỉ xem build.gradle | Bỏ sót constraints và variants | Dùng `dependencies`/`dependencyInsight` |
-| Không kiểm tra test JDK | Unit test có thể vẫn chạy JVM cũ | Ghi JVM của test process |
-| Chỉ kiểm framework core | Starter/processor/agent vẫn cũ | Kiểm toàn bộ ecosystem |
-| Tưởng Gradle 9.8 giải quyết mọi plugin | Third-party plugin có thể chưa hỗ trợ | Đọc vendor matrix từng plugin |
-| Quên annotation processor | Compiler thất bại trước khi build app | Ghi processor/version |
-| Quên coverage/agent | Test hoặc prod lỗi class instrumentation | Test agent trên JDK 27 |
-| Không quét native binaries | Crash hoặc UnsatisfiedLinkError trên OS/CPU khác | Ghi từng binary/ABI |
-| Lạm dụng `--add-opens` | Che dependency chưa tương thích | Cập nhật thư viện và ghi exception tạm |
-| Nhầm bytecode target với runtime | `UnsupportedClassVersionError` | Kiểm `--release` và JVM test |
-| Bỏ qua multi-release JAR | Phân tích sai class thực thi | Kiểm metadata và `jdeps --multi-release` |
-| Chỉ chạy smoke test | Không chạm code path quan trọng | Unit/integration/e2e/operational gates |
-| Đánh dấu PASS vì vendor nói supported | Bỏ qua lỗi cấu hình dự án | Ghi vendor claim và local test riêng |
-| Đánh dấu PASS vì test nội bộ chạy | Không biết chính sách hỗ trợ vendor | Gắn support matrix |
-| Không lưu evidence timestamp | Danh mục cũ không còn đúng | Ngày kiểm tra/đường dẫn/release |
-| Cập nhật mọi library lên latest | Version conflict, BOM mismatch | Kế hoạch nâng có chứng cứ |
-| Quên container digest | Build/deploy không tái lập | Pin và log image digest |
-| Chưa thiết kế rollback | Có thể không quay lại được khi lỗi | Test rollback trước rollout |
-| Dùng cảnh báo native access như PASS | Rủi ro bị từ chối ở chính sách nghiêm ngặt hơn | Đánh giá và cấp quyền rõ |
-| Không có owner | Mục UNKNOWN tồn tại mãi | Gắn người chịu trách nhiệm |
+| Recording only JDK name "27" | Unknown vendor/patch/build | Record full runtime fingerprint |
+| Reading only `pom.xml` | Misses BOMs and transitive versions | Export resolved dependency tree |
+| Reading only `build.gradle` | Misses constraints and variants | Use `dependencies`/`dependencyInsight` |
+| Not checking the test JDK | Unit tests may still run on an old JVM | Record JVM of the test process |
+| Checking only core framework | Starters/processors/agents remain outdated | Audit the entire ecosystem |
+| Assuming Gradle 9.8 solves all plugins | Third-party plugins may lack support | Check vendor matrix per plugin |
+| Forgetting annotation processors | Compiler fails before building the app | Record processors/versions |
+| Forgetting coverage/agents | Test or prod fails class instrumentation | Test agents on JDK 27 |
+| Not scanning native binaries | Crashes or `UnsatisfiedLinkError` on other OS/CPU | Record every binary/ABI |
+| Overusing `--add-opens` | Masks incompatible dependencies | Update libraries and log temporary exceptions |
+| Confusing bytecode target with runtime | `UnsupportedClassVersionError` | Check `--release` and test JVM |
+| Ignoring multi-release JARs | Analyzes the wrong executed classes | Check metadata and `jdeps --multi-release` |
+| Running only smoke tests | Misses critical code paths | Unit/integration/e2e/operational gates |
+| Marking PASS because vendor claims support | Misses project configuration errors | Record vendor claim and local test separately |
+| Marking PASS because internal tests run | Unknown vendor support policy | Attach support matrix |
+| Omitting evidence timestamps | Catalog becomes outdated without notice | Record check date/link/release |
+| Upgrading every library to latest | Version conflicts, BOM mismatches | Plan upgrades with evidence |
+| Forgetting container digests | Builds/deploys not reproducible | Pin and log image digests |
+| No rollback designed | Unable to revert when failures occur | Test rollback before rollout |
+| Treating native access warnings as PASS | Risk of rejection under stricter policies | Evaluate and grant explicit permissions |
+| No owner assigned | `UNKNOWN` items persist indefinitely | Assign accountable owner |
 
-## 31. Checklist thu thập trước khi thử Java 27
+## 31. Collection Checklist Before Testing Java 27
 
-- [ ] Đã liệt kê mọi service, worker, batch job và Java process trong phạm vi chưa?
-- [ ] Đã ghi baseline JDK và mục tiêu Java 27 cho từng môi trường chưa?
-- [ ] Đã ghi JDK vendor/build và OS/architecture thực tế chưa?
-- [ ] Đã phân biệt build JDK, compiler toolchain, test JDK và runtime JDK chưa?
-- [ ] Đã xác định `--release`/class-file version thực tế chưa?
-- [ ] Có dependency graph của **resolved versions**, không chỉ source declarations?
-- [ ] Đã ghi direct/transitive và scope/variant/BOM/constraints chưa?
-- [ ] Đã kiểm framework/application server/ORM/database driver đúng phiên bản chưa?
-- [ ] Đã kiểm compiler plugin, annotation processor và code generator chưa?
-- [ ] Đã kiểm ASM/Byte Buddy/JaCoCo/Mockito hoặc tool tạo bytecode thực sự dùng chưa?
-- [ ] Đã kiểm Java agents, profiler, monitoring và test runner chưa?
-- [ ] Đã xác định JNI/FFM/JNA/native binaries, OS/CPU/ABI chưa?
-- [ ] Đã kiểm image build/runtime, runner JDK, Kubernetes startup flags chưa?
-- [ ] Đã quét JDK internal/deprecated API và xem migration guide chưa?
-- [ ] Có kiểm tra reflection, native access, TLS, locale/timezone và serialization?
-- [ ] Mỗi component có owner và trạng thái xác định chưa?
-- [ ] Có URL bằng chứng hỗ trợ đúng version cùng ngày kiểm tra chưa?
-- [ ] Có tách vendor support khỏi kết quả test nội bộ chưa?
-- [ ] Có danh sách blocker, next action và deadline chưa?
-- [ ] Có test matrix baseline/Java27, cùng run ID/log/digest?
-- [ ] Có kế hoạch rollout và rollback có thể thử nghiệm?
-- [ ] Có snapshot danh mục gắn với source revision và artifact?
-- [ ] Không có phiên bản/framework nào được tự gắn “compatible” thiếu chứng cứ?
+- [ ] Have all services, workers, batch jobs, and Java processes in scope been listed?
+- [ ] Have the baseline JDK and Java 27 target been recorded for every environment?
+- [ ] Have the actual JDK vendor/build and OS/architecture been recorded?
+- [ ] Have build JDK, compiler toolchain, test JDK, and runtime JDK been distinguished?
+- [ ] Have the actual `--release` and class-file version been identified?
+- [ ] Is there a dependency graph of **resolved versions**, not just source declarations?
+- [ ] Have direct/transitive status and scope/variant/BOM/constraints been recorded?
+- [ ] Have framework, application server, ORM, and database driver exact versions been checked?
+- [ ] Have compiler plugins, annotation processors, and code generators been checked?
+- [ ] Have ASM/Byte Buddy/JaCoCo/Mockito or actual bytecode-generating tools been checked?
+- [ ] Have Java agents, profilers, monitoring, and test runners been checked?
+- [ ] Have JNI/FFM/JNA/native binaries and OS/CPU/ABI been identified?
+- [ ] Have build/runtime images, runner JDKs, and Kubernetes startup flags been checked?
+- [ ] Have JDK internal/deprecated APIs been scanned and the migration guide reviewed?
+- [ ] Have reflection, native access, TLS, locale/timezone, and serialization been checked?
+- [ ] Does every component have an assigned owner and clear status?
+- [ ] Are there exact-version support evidence URLs with check dates?
+- [ ] Are vendor support claims separated from internal test results?
+- [ ] Is there a list of blockers, next actions, and deadlines?
+- [ ] Is there a baseline/Java 27 test matrix with run IDs/logs/digests?
+- [ ] Are there testable rollout and rollback plans?
+- [ ] Is the catalog snapshot linked to a source revision and artifact?
+- [ ] Are no versions or frameworks marked "compatible" without evidence?
 
-## 32. Bài tập thực hành
+## 32. Practical Exercises
 
-### Bài tập 1: Lập runtime fingerprint
+### Exercise 1: Build a Runtime Fingerprint
 
-Trên một ứng dụng Java bạn kiểm soát, ghi:
+On a Java application you control, record:
 
 ~~~shell
 java --version
 javac -version
 ~~~
 
-Nếu dùng Maven, ghi thêm:
+If using Maven, also record:
 
 ~~~shell
 mvn --version
 mvn dependency:tree
 ~~~
 
-Nếu dùng Gradle, ghi:
+If using Gradle, record:
 
 ~~~shell
 ./gradlew --version
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-**Yêu cầu:** nêu sự khác nhau giữa JDK của shell, build daemon, compiler toolchain, test JVM và runtime image. Không sửa build files nếu mục đích mới là thu thập baseline.
+**Requirement:** explain the differences among the shell JDK, build daemon, compiler toolchain, test JVM, and runtime image. Do not modify build files if the current goal is solely baseline collection.
 
-### Bài tập 2: Truy nguồn một transitive dependency
+### Exercise 2: Trace a Transitive Dependency
 
-Chọn một thư viện bytecode/JSON thật sự nằm trong dependency graph. Ghi version, scope, đường dependency và version được BOM/constraint chọn.
+Pick a real bytecode or JSON library present in the dependency graph. Record its version, scope, dependency path, and the version chosen by the BOM/constraints.
 
-**Câu hỏi:** Vì sao chỉ cập nhật phiên bản trực tiếp trong POM/Gradle chưa chắc thay đổi resolved version của dependency transitive?
+**Question:** Why does updating only a direct version in POM/Gradle not necessarily change the resolved version of a transitive dependency?
 
-### Bài tập 3: Đối chiếu support matrix
+### Exercise 3: Cross-Check Support Matrices
 
-Chọn ba thành phần trong dự án: một framework, một compiler/codegen tool và một runtime agent. Tìm release note/compatibility matrix chính thức cho từng component.
+Select three components in the project: a framework, a compiler/codegen tool, and a runtime agent. Find the official release notes or compatibility matrix for each component.
 
-**Yêu cầu:** phân biệt trạng thái `SUPPORTED_BY_VENDOR`, `UNKNOWN` và `UNSUPPORTED` dựa trên bằng chứng chính xác; không dùng việc phiên bản mới tồn tại làm bằng chứng.
+**Requirement:** distinguish `SUPPORTED_BY_VENDOR`, `UNKNOWN`, and `UNSUPPORTED` using exact evidence; do not use the mere existence of a newer version as proof.
 
-### Bài tập 4: Thử ba chế độ JDK/bytecode
+### Exercise 4: Test Three JDK/Bytecode Modes
 
-Lần lượt thử:
+Test in sequence:
 
-1. Artifact baseline trên runtime hiện tại.
-2. Artifact baseline trên Java 27.
-3. Recompile trên Java 27 với target được dự án chấp thuận và chạy test.
+1. Baseline artifact on the current runtime.
+2. Baseline artifact on Java 27.
+3. Recompile on Java 27 with the project-approved target and run tests.
 
-**Câu hỏi:** Thí nghiệm nào giúp phân biệt lỗi runtime khỏi lỗi source/compile? Tại sao major version 71 không chạy được trên runtime Java 21?
+**Question:** Which experiment separates runtime errors from source/compile errors? Why can major version 71 not run on a Java 21 runtime?
 
-### Bài tập 5: Phân loại rủi ro
+### Exercise 5: Categorize Risks
 
-Tạo một bảng 10 hạng mục. Đưa vào ít nhất: JDK runtime, framework, JDBC driver, annotation processor, coverage agent, APM agent, container image và native binary nếu có.
+Create a 10-item table. Include at least: JDK runtime, framework, JDBC driver, annotation processor, coverage agent, APM agent, container image, and native binary if any.
 
-Gán owner, risk, evidence, next action cho từng mục. Đừng đánh dấu `READY` khi chưa có test run phù hợp.
+Assign owner, risk, evidence, and next action to each item. Do not mark `READY` without a matching test run.
 
-### Bài tập 6: Thực hiện readiness review
+### Exercise 6: Conduct a Readiness Review
 
-Viết báo cáo giả định cho một dịch vụ:
+Write a hypothetical report for a service:
 
 ~~~text
 Service: <service>
@@ -1270,26 +1270,26 @@ Rollback: <validated procedure>
 Decision: READY / NOT_READY / CONDITIONAL
 ~~~
 
-Chỉ dùng `READY` khi chứng cứ đầy đủ theo tiêu chuẩn dự án. Nếu chưa có log hoặc compatibility claim, ghi `UNKNOWN`/`NOT_READY` thay vì suy đoán.
+Use `READY` only when evidence is complete per project standards. If logs or compatibility claims are missing, mark `UNKNOWN`/`NOT_READY` rather than guessing.
 
-## 33. Tóm tắt
+## 33. Summary
 
-- Nâng Java 27 là **bài toán của toàn bộ toolchain và runtime**, không chỉ code Java.
-- Danh mục phải bao phủ **build JDK, compiler target, test JVM, runtime JDK, direct/transitive dependencies, framework, build plugins, codegen, test/agent/native và deployment**.
-- **Class-file major version 71** là định dạng bytecode Java 27; build target và runtime phải tương thích.
-- Khi muốn biên dịch theo một release cụ thể, ưu tiên **`--release`** để kiểm soát language, bytecode và API Java SE mục tiêu.
-- **Gradle 9.8.0** có xác nhận chính thức hỗ trợ Java 27 cho daemon và toolchains; support của third-party Gradle plugins cần kiểm tra riêng.
-- Không mặc định framework, compiler plugin, bytecode tool hay native library phiên bản bất kỳ đều hỗ trợ Java 27.
-- Dùng **`jdeps`, `jdeprscan`, dependency tree/SBOM** làm đầu vào, nhưng không quên reflection, agent, native, flags và container.
-- Một mục có thể **được vendor hỗ trợ nhưng test nội bộ chưa PASS**, hoặc ngược lại; giữ hai trạng thái riêng.
-- Danh mục tốt có **owner, risk, evidence URI/date, next action và test run** trên từng thành phần.
-- Kiểm chứng **source, binary, behavioral, toolchain, operational và security compatibility** trước rollout.
-- Lưu snapshot theo build ID/artifact digest và **thiết kế rollback** ngay từ đầu.
-- Mọi kết luận tương thích phải dựa trên **phiên bản thực tế và chứng cứ có thể kiểm tra**, không dựa vào suy đoán.
+- Upgrading to Java 27 is **a full toolchain and runtime problem**, not just Java source code.
+- The catalog must cover **build JDK, compiler target, test JVM, runtime JDK, direct/transitive dependencies, frameworks, build plugins, codegen, test/agent/native components, and deployment**.
+- **Class-file major version 71** is the Java 27 bytecode format; build targets and runtimes must be compatible.
+- When compiling for a specific release, prefer **`--release`** to control the target language, bytecode, and Java SE APIs.
+- **Gradle 9.8.0** has official confirmation of Java 27 support for the daemon and toolchains; support for third-party Gradle plugins must be verified separately.
+- Never assume arbitrary versions of frameworks, compiler plugins, bytecode tools, or native libraries support Java 27.
+- Use **`jdeps`, `jdeprscan`, and dependency trees/SBOMs** as inputs, without forgetting reflection, agents, native libraries, flags, and containers.
+- An item may be **vendor-supported while internal tests still fail**, or vice versa; keep the two statuses separate.
+- A good catalog tracks **owner, risk, evidence URI/date, next action, and test runs** per component.
+- Verify **source, binary, behavioral, toolchain, operational, and security compatibility** before rollout.
+- Store snapshots by build ID/artifact digest and **design rollback** from the very beginning.
+- Every compatibility conclusion must rest on **actual versions and verifiable evidence**, not assumptions.
 
-## 34. Tài liệu tham khảo chính thức
+## 34. Official References
 
-### Java 27 và công cụ kiểm tra
+### Java 27 and Inspection Tools
 
 - [Oracle JDK Migration Guide — Release 27](https://docs.oracle.com/en/java/javase/27/migrate/index.html)
 - [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html)
@@ -1299,9 +1299,9 @@ Chỉ dùng `READY` khi chứng cứ đầy đủ theo tiêu chuẩn dự án. N
 - [Oracle JDK 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html)
 - [Oracle JDK 27 — jdeprscan](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html)
 - [Oracle JDK 27 — javap](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html)
-- [Java SE 27 — ClassFile API và major version 71](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html)
+- [Java SE 27 — ClassFile API and major version 71](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html)
 
-### Build tools và dependency management
+### Build Tools and Dependency Management
 
 - [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html)
 - [Gradle 9.8.0 Release Notes — Support for Java 27](https://docs.gradle.org/9.8.0/release-notes.html)
@@ -1311,6 +1311,6 @@ Chỉ dùng `READY` khi chứng cứ đầy đủ theo tiêu chuẩn dự án. N
 - [Apache Maven — Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/)
 - [CycloneDX — SBOM Specification](https://cyclonedx.org/specification/)
 
-### Cách áp dụng nguồn tham khảo
+### How to Apply These References
 
-Những liên kết này là **điểm khởi đầu kiểm chứng**. Với Spring Boot, Quarkus, Micronaut, Hibernate, Kotlin, Scala, Lombok, Mockito, JaCoCo, APM và các sản phẩm khác, hãy tìm thêm release notes/compatibility matrix **của đúng phiên bản dự án đang dùng**. Không có một bảng chung cố định có thể thay thế bằng chứng theo phiên bản cho mọi hệ sinh thái Java.
+These links are **starting points for verification**. For Spring Boot, Quarkus, Micronaut, Hibernate, Kotlin, Scala, Lombok, Mockito, JaCoCo, APM, and other products, locate the release notes and compatibility matrix **for the exact version used by your project**. No static general table can replace version-specific evidence across the entire Java ecosystem.

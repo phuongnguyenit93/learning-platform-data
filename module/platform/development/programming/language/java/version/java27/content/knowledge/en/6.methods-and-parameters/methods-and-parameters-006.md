@@ -1,71 +1,71 @@
-# Thiết kế hợp đồng phương thức và kiểm tra dữ liệu đầu vào
+# Method Contract Design and Input Validation
 
-Một phương thức Java có thể biên dịch thành công nhưng vẫn khó sử dụng hoặc dễ gây lỗi nếu người gọi không biết dữ liệu nào được phép truyền vào, phương thức sẽ thay đổi trạng thái nào, kết quả có ý nghĩa gì và lỗi nào có thể xảy ra. Hợp đồng phương thức (method contract) giải quyết vấn đề đó bằng cách mô tả rõ trách nhiệm của bên gọi và bên thực thi.
+A Java method can compile cleanly yet still be hard to use or error-prone if callers do not know what data is allowed, what state the method will mutate, what the result means, or what errors can occur. A method contract solves that problem by clearly describing the responsibilities of both the caller and the implementation.
 
-Thiết kế hợp đồng tốt giúp API dễ hiểu, dễ kiểm thử và an toàn hơn khi nhận dữ liệu từ người dùng, tệp, dịch vụ mạng hoặc thư viện khác. Với Java 27, có thể kết hợp kiểu dữ liệu, record, các tiện ích trong **java.util.Objects**, exception và Javadoc để biểu đạt cũng như kiểm tra các điều kiện này.
+Good contract design makes APIs easier to understand, easier to test, and safer when receiving data from users, files, network services, or external libraries. With Java 27, you can combine data types, records, utilities in **java.util.Objects**, exceptions, and Javadoc to express and enforce these conditions.
 
-Bài viết sử dụng các quy tắc ngôn ngữ và API đang được hỗ trợ trong Java SE 27. Tham khảo [Java Language Specification 27 – Method Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4), [Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12), [Java SE 27 API – Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html) và [Oracle Secure Coding Guidelines for Java SE](https://www.oracle.com/java/technologies/javase/seccodeguide.html), phiên bản 11.1 cập nhật tháng 11/2026.
+This article uses language rules and APIs supported in Java SE 27. Refer to [Java Language Specification 27 – Method Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4), [Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12), [Java SE 27 API – Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html), and [Oracle Secure Coding Guidelines for Java SE](https://www.oracle.com/java/technologies/javase/seccodeguide.html), version 11.1 updated November 2026.
 
-## 1. Hợp đồng phương thức gồm những gì?
+## 1. What Does a Method Contract Consist Of?
 
-Hợp đồng mô tả cách một phương thức được phép gọi và những gì người gọi có thể kỳ vọng sau khi phương thức kết thúc. Một hợp đồng rõ ràng thường có các thành phần sau:
+A contract describes how a method may be called and what callers can expect after the method finishes. A clear contract typically includes the following components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| Tiền điều kiện (precondition) | Người gọi phải cung cấp dữ liệu hoặc trạng thái nào? | Mã khách hàng không null và không rỗng |
-| Hậu điều kiện (postcondition) | Nếu phương thức thành công, kết quả có đặc điểm gì? | Trả về mã đặt chỗ duy nhất |
-| Bất biến (invariant) | Điều kiện nào phải luôn đúng với đối tượng hoặc dữ liệu? | Ngày kết thúc phải sau ngày bắt đầu |
-| Tác dụng phụ (side effect) | Phương thức có thay đổi trạng thái, ghi dữ liệu hoặc gọi dịch vụ bên ngoài không? | Lưu một giao dịch và phát sinh mã giao dịch |
-| Điều kiện lỗi | Trường hợp nào dẫn đến exception hoặc kết quả thất bại? | Ném IllegalArgumentException nếu số khách vượt giới hạn |
-| Giới hạn vận hành | Phương thức xử lý tối đa bao nhiêu dữ liệu hoặc có yêu cầu hiệu năng nào? | Không nhận danh sách có hơn 100.000 phần tử |
+| Precondition | What data or state must the caller supply? | Customer ID is non-null and non-empty |
+| Postcondition | If the method succeeds, what properties does the result have? | Returns a unique booking reference |
+| Invariant | What condition must always hold for the object or data? | End date must be after start date |
+| Side effect | Does the method mutate state, write data, or call external services? | Persists a transaction and generates a transaction ID |
+| Error conditions | Which cases lead to exceptions or failure results? | Throws IllegalArgumentException if guest count exceeds limit |
+| Operational limits | How much data can the method handle at most, or what performance expectations apply? | Rejects lists with more than 100,000 elements |
 
-Ví dụ, một phương thức đặt chỗ có thể được mô tả như sau:
+For example, a booking method could be described as follows:
 
-- Tiền điều kiện: yêu cầu đặt chỗ không null; mã khách hàng hợp lệ; ngày kết thúc sau ngày bắt đầu; số khách nằm trong giới hạn cho phép.
-- Hậu điều kiện: nếu thành công, trả về một mã đặt chỗ và thông tin thời gian đã được xác nhận.
-- Tác dụng phụ: tạo bản ghi đặt chỗ trong hệ thống.
-- Điều kiện lỗi: tham số sai sẽ bị từ chối; phòng hết chỗ hoặc dịch vụ lưu trữ gặp lỗi sẽ được báo theo loại lỗi tương ứng.
+- Precondition: booking request is non-null; customer ID is valid; end date is after start date; guest count is within the permitted limit.
+- Postcondition: on success, returns a booking reference and confirmed time details.
+- Side effect: creates a booking record in the system.
+- Error conditions: invalid parameters are rejected; sold-out rooms or storage service failures are reported with the corresponding error types.
 
-Hợp đồng không chỉ là một danh sách kiểm tra. Nó còn là thỏa thuận giữa các thành phần trong chương trình. Bên gọi chịu trách nhiệm thỏa mãn tiền điều kiện đã công bố; phương thức chịu trách nhiệm bảo đảm hậu điều kiện nếu thực thi thành công và báo lỗi theo hợp đồng khi không thể hoàn thành.
+A contract is not just a checklist. It is also an agreement between components in a program. The caller is responsible for satisfying the published preconditions; the method is responsible for guaranteeing the postconditions on successful execution and reporting errors according to the contract when it cannot complete.
 
-Java không tự động kiểm tra mọi tiền điều kiện hay hậu điều kiện. Trình biên dịch kiểm tra các quy tắc kiểu và cú pháp; phần kiểm tra giá trị, trạng thái, tác dụng phụ và quy tắc nghiệp vụ phải được thể hiện trong mã, tài liệu và kiểm thử.
+Java does not automatically enforce every precondition or postcondition. The compiler checks type and syntax rules; checking values, state, side effects, and domain rules must be expressed in code, documentation, and tests.
 
-## 2. Thiết kế chữ ký phương thức dễ hiểu
+## 2. Designing Understandable Method Signatures
 
-### 2.1. Tên phương thức và tên tham số phải thể hiện ý định
+### 2.1. Method Names and Parameter Names Must Express Intent
 
-Tên phương thức nên mô tả hành động hoặc kết quả cụ thể. Tên tham số nên cho biết dữ liệu đại diện cho điều gì và đơn vị của nó nếu có.
+A method name should describe a concrete action or result. Parameter names should indicate what the data represents and its unit if applicable.
 
 ~~~~java
-// Tên chung chung, không thể hiện đơn vị hay ý nghĩa
+// Generic names that do not convey units or meaning
 double calculate(double value, double rate);
 
-// Tên cụ thể hơn
+// More specific names
 Money calculateInterest(Money principal, BigDecimal annualRate);
 ~~~~
 
-Trong ví dụ thứ hai, người đọc nhận ra phương thức tính tiền lãi, số tiền gốc và lãi suất năm. Với tham số dạng số, nên thể hiện đơn vị trong tên hoặc kiểu dữ liệu, ví dụ **timeoutMillis**, **distanceMeters**, **amountInCents**. Điều này hạn chế việc truyền nhầm giây với mili giây hoặc mét với kilomet.
+In the second example, the reader immediately recognizes a method calculating interest from a principal amount and an annual interest rate. For numeric parameters, express units in the name or data type, such as **timeoutMillis**, **distanceMeters**, **amountInCents**. This reduces the chance of confusing seconds with milliseconds or meters with kilometers.
 
-Tránh các tên quá ngắn như **x**, **data**, **value** khi ngữ cảnh không đủ rõ. Tên tốt giúp người gọi hiểu chữ ký mà không cần mở phần triển khai.
+Avoid overly short names like **x**, **data**, **value** when context is not obvious. Good names help callers understand the signature without opening the implementation.
 
-### 2.2. Chọn kiểu tham số thể hiện đúng giới hạn
+### 2.2. Choosing Parameter Types That Express Constraints
 
-Kiểu tham số là một phần của hợp đồng. Hãy chọn kiểu gần với khái niệm nghiệp vụ và mức trừu tượng mà phương thức cần:
+Parameter types are part of the contract. Choose types close to the domain concept and level of abstraction the method requires:
 
-| Nhu cầu | Kiểu nên cân nhắc | Lý do |
+| Need | Type to Consider | Reason |
 | --- | --- | --- |
-| Một số lượng đếm được | int hoặc long | Thể hiện giá trị nguyên |
-| Một tỷ lệ cần độ chính xác thập phân | BigDecimal | Kiểm soát phép toán thập phân |
-| Một ngày không có giờ | LocalDate | Không phải tự phân tích chuỗi ngày |
-| Một thời điểm tuyệt đối | Instant | Đại diện một thời điểm trên trục thời gian |
-| Một nhóm giá trị có thứ tự | List<T> | Người gọi truyền được nhiều kiểu triển khai List |
-| Một tập giá trị không trùng | Set<T> | Kiểu dữ liệu thể hiện quy tắc không trùng |
-| Một cặp khóa và giá trị | Map<K, V> | Biểu đạt ánh xạ |
-| Một trạng thái trong tập hữu hạn | enum | Hạn chế các giá trị không hợp lệ |
+| A countable integer quantity | int or long | Represents integral values |
+| A ratio requiring decimal precision | BigDecimal | Controls decimal arithmetic |
+| A calendar date without time | LocalDate | Avoids manual date string parsing |
+| An exact point on the timeline | Instant | Represents a moment in time |
+| An ordered group of values | List<T> | Callers can pass various List implementations |
+| A set of unique values | Set<T> | The type expresses the uniqueness rule |
+| Key-value pairs | Map<K, V> | Expresses a mapping |
+| A state from a finite set | enum | Restricts invalid values |
 
-Ưu tiên nhận interface phù hợp như **List**, **Set**, **Collection**, **Map** thay vì yêu cầu một lớp triển khai cụ thể khi phương thức không phụ thuộc vào đặc điểm riêng của lớp đó. Ví dụ, một phương thức chỉ duyệt dữ liệu thường chỉ cần **Collection<T>** hoặc **Iterable<T>**.
+Prefer accepting appropriate interfaces such as **List**, **Set**, **Collection**, **Map** instead of requiring a concrete implementation class when the method does not depend on features specific to that class. For example, a method that only iterates over data often only needs **Collection<T>** or **Iterable<T>**.
 
-Đối với dữ liệu có nhiều quy tắc gắn kết, hãy tạo kiểu miền riêng hoặc record để gom dữ liệu liên quan. Một record có thể kiểm tra bất biến ngay lúc tạo:
+For data with cohesive validation rules, create a dedicated domain type or record to group related fields. A record can enforce invariants right at creation time:
 
 ~~~~java
 import java.math.BigDecimal;
@@ -86,34 +86,34 @@ record PaymentRequest(String orderId, BigDecimal amount) {
 }
 ~~~~
 
-Record phù hợp với dữ liệu mang theo giá trị và có thể bảo vệ các điều kiện cơ bản ngay tại điểm khởi tạo. Tuy nhiên, record chỉ tự động tạo các thành phần dữ liệu và hành vi chuẩn; nó không tự biết quy tắc nghiệp vụ của ứng dụng. Các bất biến vẫn phải được kiểm tra trong constructor hoặc phương thức thích hợp.
+Records fit value-carrying data and can guard basic constraints at instantiation time. However, a record only generates data components and standard behavior automatically; it does not automatically know application business rules. Invariants must still be checked in constructors or appropriate methods.
 
-### 2.3. Giữ số tham số ở mức cần thiết
+### 2.3. Keeping Parameter Counts Only as Large as Necessary
 
-Một phương thức có quá nhiều tham số độc lập thường khó gọi đúng và khó đọc:
+A method with too many independent parameters is often hard to call correctly and hard to read:
 
 ~~~~java
 createBooking(customerId, roomId, startDate, endDate,
               guestCount, breakfast, airportPickup, note);
 ~~~~
 
-Nếu các giá trị thường xuyên đi cùng nhau và tạo thành một khái niệm có ý nghĩa, hãy nhóm chúng vào một kiểu yêu cầu:
+If values frequently travel together and form a meaningful concept, group them into a request type:
 
 ~~~~java
 createBooking(bookingRequest);
 ~~~~
 
-Không nên tạo một record chỉ để gom những tham số không liên quan. Một kiểu tham số riêng nên biểu đạt một khái niệm có tên, có quy tắc và có vòng đời rõ ràng.
+Do not create a record just to bundle unrelated parameters. A dedicated parameter type should represent a named concept with clear rules and lifecycle.
 
-### 2.4. Tránh tham số boolean làm chữ ký khó hiểu
+### 2.4. Avoiding Boolean Parameters That Obscure Signatures
 
-Một tham số boolean ở vị trí gọi thường không nói rõ ý nghĩa:
+A boolean parameter at a call site often fails to clarify its meaning:
 
 ~~~~java
 generateReport(report, true);
 ~~~~
 
-Người đọc phải mở phần khai báo để biết **true** có nghĩa là xuất PDF, gửi email hay ghi đè tệp. Có thể thay bằng enum:
+Readers must open the declaration to know whether **true** means export PDF, send email, or overwrite a file. An enum can replace it:
 
 ~~~~java
 enum ReportFormat {
@@ -124,20 +124,20 @@ enum ReportFormat {
 generateReport(report, ReportFormat.PDF);
 ~~~~
 
-Hoặc tạo các phương thức có tên thể hiện hành động riêng nếu hai luồng thực sự khác nhau. Không phải mọi boolean đều cần thay thế; boolean vẫn phù hợp khi ý nghĩa tại nơi gọi đã rõ, ví dụ **isActive()** hoặc **contains(value)**.
+Or create methods with names expressing separate actions if the two flows are genuinely distinct. Not every boolean needs replacement; booleans remain suitable when the meaning at the call site is already obvious, such as **isActive()** or **contains(value)**.
 
-### 2.5. Dùng overload và varargs có chủ đích
+### 2.5. Using Overloading and Varargs Intentionally
 
-Overload hữu ích khi cùng một hành động có một số cách gọi hợp lý:
+Overloading is useful when the same action has several reasonable calling forms:
 
 ~~~~java
 void sendMessage(String recipient, String message);
 void sendMessage(String recipient, String message, Duration timeout);
 ~~~~
 
-Các overload cần có ngữ nghĩa nhất quán và không gây nhập nhằng khi truyền **null**, literal số hoặc lambda. Không tạo quá nhiều overload chỉ để mô phỏng tham số tùy chọn.
+Overloads should have consistent semantics and avoid ambiguity when passing **null**, numeric literals, or lambdas. Do not create excessive overloads merely to simulate optional parameters.
 
-Varargs phù hợp khi số đối số có thể thay đổi và tất cả cùng một loại:
+Varargs is suitable when the number of arguments varies and all share the same type:
 
 ~~~~java
 void logEvents(String category, String... events);
@@ -145,23 +145,23 @@ void logEvents(String category, String... events);
 logEvents("payment", "created", "authorized", "completed");
 ~~~~
 
-Tham số varargs phải đứng cuối danh sách tham số. Bên trong phương thức, nó được xử lý như một mảng. Nếu phương thức giữ tham chiếu đến mảng đó sau khi trả về hoặc chia sẻ nó với thành phần khác, hãy cân nhắc sao chép để tránh người gọi thay đổi dữ liệu ngoài ý muốn.
+The varargs parameter must be last in the parameter list. Inside the method, it is handled as an array. If the method retains a reference to that array after returning or shares it with another component, consider copying it to prevent callers from modifying data unexpectedly.
 
-## 3. Xác định rõ chính sách null và dữ liệu rỗng
+## 3. Clearly Defining Null and Empty-Data Policies
 
-### 3.1. Phân biệt null, chuỗi rỗng và chuỗi chỉ có khoảng trắng
+### 3.1. Distinguishing Null, Empty Strings, and Whitespace-Only Strings
 
-Với một tham số String, có ít nhất ba trường hợp cần xem xét:
+For a String parameter, there are at least three cases to consider:
 
-| Giá trị | Ý nghĩa có thể có |
+| Value | Possible Meaning |
 | --- | --- |
-| null | Không có tham chiếu hoặc không được cung cấp |
-| Chuỗi rỗng: "" | Có giá trị chuỗi nhưng không có ký tự |
-| Chuỗi chỉ có khoảng trắng | Có ký tự nhưng không có nội dung hữu ích theo quy tắc nghiệp vụ |
+| null | No reference or not supplied |
+| Empty string: "" | A string value exists but contains zero characters |
+| Whitespace-only string | Contains characters but no meaningful content per business rules |
 
-Không nên tự động coi ba trường hợp này là giống nhau. Ví dụ, trường ghi chú có thể cho phép chuỗi rỗng nhưng mã khách hàng bắt buộc phải có nội dung.
+Do not automatically treat these three cases as identical. For example, a notes field may allow an empty string, whereas a customer ID requires non-blank content.
 
-Java cung cấp **String.isEmpty()** và **String.isBlank()**. isBlank kiểm tra chuỗi rỗng hoặc chỉ chứa ký tự khoảng trắng theo định nghĩa của API:
+Java provides **String.isEmpty()** and **String.isBlank()**. isBlank checks whether a string is empty or contains only whitespace characters as defined by the API:
 
 ~~~~java
 String customerName = Objects.requireNonNull(rawName, "rawName").strip();
@@ -171,51 +171,51 @@ if (customerName.isBlank()) {
 }
 ~~~~
 
-**strip()** loại bỏ khoảng trắng ở hai đầu chuỗi theo quy tắc Unicode của API. Chỉ chuẩn hóa bằng strip khi hợp đồng cho phép; với mật khẩu, mã định danh hoặc dữ liệu mà khoảng trắng có ý nghĩa, việc tự ý loại bỏ ký tự có thể làm thay đổi dữ liệu người gọi.
+**strip()** removes leading and trailing whitespace according to the API's Unicode rules. Only normalize with strip when the contract permits it; for passwords, identifiers, or data where whitespace is significant, arbitrarily stripping characters can alter the caller's data.
 
-### 3.2. Dùng Objects.requireNonNull cho tham số bắt buộc
+### 3.2. Using Objects.requireNonNull for Required Parameters
 
-Khi một tham số tham chiếu bắt buộc phải có giá trị, **Objects.requireNonNull** biểu đạt ý định trực tiếp:
+When a reference parameter must have a value, **Objects.requireNonNull** expresses the intent directly:
 
 ~~~~java
 import java.util.Objects;
 
 public void publish(Event event) {
     Objects.requireNonNull(event, "event");
-    // Xử lý event sau khi đã xác nhận khác null.
+    // Process event after confirming it is non-null.
 }
 ~~~~
 
-Phương thức trả lại chính tham chiếu không null, vì vậy có thể gán ngay khi cần:
+The method returns the non-null reference itself, so it can be assigned immediately when needed:
 
 ~~~~java
 this.repository = Objects.requireNonNull(repository, "repository");
 ~~~~
 
-Nếu null là giá trị được chấp nhận và có ý nghĩa riêng, hãy ghi rõ trong hợp đồng và xử lý có chủ đích. Không dùng requireNonNull cho tham số được phép vắng mặt.
+If null is an accepted value with its own meaning, document it in the contract and handle it intentionally. Do not use requireNonNull for parameters permitted to be absent.
 
-### 3.3. Optional chủ yếu dùng để biểu đạt kết quả có thể vắng mặt
+### 3.3. Optional Is Primarily for Expressing Potentially Absent Return Results
 
-**Optional<T>** thường phù hợp với giá trị trả về có thể không tồn tại:
+**Optional<T>** usually fits return values that may not exist:
 
 ~~~~java
 Optional<Customer> findCustomer(CustomerId id);
 ~~~~
 
-Người gọi phải xử lý trường hợp không có kết quả:
+The caller must handle the absent case:
 
 ~~~~java
 Customer customer = findCustomer(id)
         .orElseThrow(() -> new CustomerNotFoundException(id));
 ~~~~
 
-Đối với tham số phương thức, hãy cân nhắc nhận trực tiếp kiểu miền và định nghĩa rõ null có được chấp nhận hay không. Dùng Optional làm tham số không tự động làm hợp đồng rõ hơn; nó có thể tạo thêm lớp bọc và cách gọi phức tạp. Không dùng **Optional.get()** mà không xác nhận có giá trị; các phương thức như **orElseThrow**, **orElse**, **orElseGet**, **ifPresent** thường diễn đạt ý định rõ hơn.
+For method parameters, consider accepting the domain type directly and explicitly defining whether null is accepted. Using Optional as a parameter does not automatically clarify the contract; it can introduce extra wrapping and awkward call sites. Do not call **Optional.get()** without verifying presence; methods such as **orElseThrow**, **orElse**, **orElseGet**, and **ifPresent** usually express intent more clearly.
 
-## 4. Kiểm tra giá trị theo từng loại dữ liệu
+## 4. Validating Values by Data Type
 
-### 4.1. Kiểm tra miền giá trị số
+### 4.1. Numeric Range Validation
 
-Kiểu int hoặc long bảo đảm giá trị là số nguyên trong miền biểu diễn của kiểu, nhưng không bảo đảm giá trị có ý nghĩa nghiệp vụ. Ví dụ, số lượng khách phải lớn hơn 0 và không vượt giới hạn:
+Types int or long guarantee an integer within the type's representational range, but do not guarantee the value makes business sense. For example, guest count must be greater than 0 and not exceed a limit:
 
 ~~~~java
 public void reserve(int guestCount) {
@@ -226,9 +226,9 @@ public void reserve(int guestCount) {
 }
 ~~~~
 
-Kiểm tra cả giá trị biên, giá trị âm, số 0 và giá trị vượt giới hạn. Với số tiền hoặc tỷ lệ thập phân cần độ chính xác, hãy cân nhắc **BigDecimal** thay vì dùng double rồi so sánh bằng phép bằng tuyệt đối.
+Check boundary values, negative values, zero, and values exceeding limits. For monetary amounts or decimal rates requiring precision, consider **BigDecimal** instead of using double and comparing with exact equality.
 
-Phép toán số nguyên có thể tràn mà không tự ném exception. Khi hợp đồng yêu cầu phát hiện tràn, dùng các phương thức chính xác của Math:
+Integer arithmetic can overflow without throwing an exception automatically. When the contract requires overflow detection, use Math's exact methods:
 
 ~~~~java
 int total;
@@ -239,17 +239,17 @@ try {
 }
 ~~~~
 
-Các phương thức như **Math.addExact**, **subtractExact**, **multiplyExact** và **toIntExact** báo ArithmeticException nếu kết quả không biểu diễn được bằng kiểu đích. Chọn cách xử lý phù hợp với hợp đồng; không bỏ qua lỗi tràn nếu kết quả có thể ảnh hưởng đến tiền, giới hạn dung lượng hoặc quyền truy cập.
+Methods such as **Math.addExact**, **subtractExact**, **multiplyExact**, and **toIntExact** report ArithmeticException if the result cannot be represented by the target type. Choose handling appropriate to the contract; do not ignore overflow errors if the result can affect money, capacity limits, or access control.
 
-### 4.2. Kiểm tra chỉ số và đoạn dữ liệu
+### 4.2. Index and Range Validation
 
-Một chỉ số hợp lệ phải nằm trong khoảng từ 0 đến length - 1. Java SE cung cấp các tiện ích kiểm tra trong **Objects**:
+A valid index must fall between 0 and length - 1. Java SE provides checking utilities in **Objects**:
 
 ~~~~java
 int checkedIndex = Objects.checkIndex(index, values.length);
 ~~~~
 
-Với đoạn dữ liệu, có thể dùng **checkFromToIndex** hoặc **checkFromIndexSize**:
+For subranges, you can use **checkFromToIndex** or **checkFromIndexSize**:
 
 ~~~~java
 import java.util.Arrays;
@@ -262,22 +262,22 @@ static byte[] copySegment(byte[] source, int offset, int size) {
 }
 ~~~~
 
-**checkFromIndexSize** kiểm tra đoạn bắt đầu tại offset, có size phần tử và nằm trong phạm vi mảng. Dùng API này giúp tránh tự viết phép kiểm tra dễ sai do tràn số khi tính offset + size. Các phương thức kiểm tra chỉ số ném IndexOutOfBoundsException nếu phạm vi không hợp lệ.
+**checkFromIndexSize** verifies that the segment starting at offset with size elements fits within the array bounds. Using this API avoids hand-written checks that are vulnerable to integer overflow when computing offset + size. The index-checking methods throw IndexOutOfBoundsException if the range is invalid.
 
-Không cần kiểm tra lặp lại một điều kiện mà API được gọi đã bảo đảm theo hợp đồng của nó, trừ khi phương thức của bạn cần đưa ra loại lỗi hoặc thông điệp cụ thể hơn.
+There is no need to redundantly re-check a condition already guaranteed by the contract of a called API, unless your method needs to surface a more specific error type or message.
 
-### 4.3. Kiểm tra collection
+### 4.3. Collection Validation
 
-Với List, Set hoặc Map, hợp đồng nên xác định:
+For List, Set, or Map, the contract should specify:
 
-- Collection có được phép null hay không.
-- Collection rỗng có hợp lệ không.
-- Phần tử null có được phép không.
-- Có giới hạn số lượng phần tử hay kích thước dữ liệu không.
-- Thứ tự và phần tử trùng lặp có ý nghĩa không.
-- Phương thức có giữ tham chiếu hoặc thay đổi collection của người gọi không.
+- Whether the collection is allowed to be null.
+- Whether an empty collection is valid.
+- Whether null elements are allowed.
+- Whether there is a limit on element count or data size.
+- Whether ordering and duplicate elements are significant.
+- Whether the method retains a reference to or modifies the caller's collection.
 
-Ví dụ, API yêu cầu danh sách mã quyền không null, không chứa null và không được vượt quá 20 phần tử:
+For example, an API requiring a non-null list of permission codes without null elements and with at most 20 elements:
 
 ~~~~java
 import java.util.List;
@@ -303,13 +303,13 @@ static List<String> validatePermissions(List<String> permissions) {
 }
 ~~~~
 
-**List.copyOf** tạo một danh sách không sửa đổi được từ dữ liệu đầu vào và từ chối phần tử null. Việc giữ snapshot giúp phương thức làm việc với một tập phần tử riêng thay vì tiếp tục phụ thuộc vào collection mà người gọi có thể thay đổi.
+**List.copyOf** creates an unmodifiable list from the input data and rejects null elements. Keeping a snapshot lets the method work on its own set of elements rather than continuing to depend on a collection the caller might mutate.
 
-Nếu collection có thể bị sửa đồng thời trong lúc sao chép, cần có quy ước đồng bộ hoặc kiểu dữ liệu đầu vào phù hợp. Việc sao chép không tự tạo ra snapshot nguyên tử cho mọi kiểu collection có thể thay đổi đồng thời.
+If the collection can be modified concurrently while being copied, an appropriate synchronization convention or input type is needed. Copying does not automatically produce an atomic snapshot for every concurrently mutable collection type.
 
-### 4.4. Kiểm tra ngày và khoảng thời gian
+### 4.4. Date and Time-Interval Validation
 
-Với kiểu ngày giờ trong java.time, hãy kiểm tra quan hệ giữa các giá trị thay vì nhận chuỗi ngày chưa được phân tích:
+With date and time types in java.time, validate relationships between values instead of accepting unparsed date strings:
 
 ~~~~java
 static void validatePeriod(LocalDate startDate, LocalDate endDate) {
@@ -323,32 +323,32 @@ static void validatePeriod(LocalDate startDate, LocalDate endDate) {
 }
 ~~~~
 
-Hợp đồng cần nói rõ khoảng thời gian có bao gồm ngày kết thúc hay không. Ví dụ, đặt chỗ thường dùng khoảng [startDate, endDate), trong đó ngày bắt đầu được tính còn ngày kết thúc là mốc trả phòng và không tính là một đêm lưu trú.
+The contract should state clearly whether the interval includes the end date. For instance, bookings typically use [startDate, endDate), where startDate is included and endDate is the checkout date, not counted as a stay night.
 
-Không nên dùng chuỗi định dạng tự do ở sâu trong lớp nghiệp vụ. Hãy phân tích dữ liệu tại biên nhận dữ liệu, chuyển thành kiểu miền như LocalDate, Instant hoặc Duration, rồi truyền kiểu đã có ý nghĩa rõ ràng vào các phương thức nội bộ.
+Avoid passing free-form formatted strings deep into business layers. Parse data at the ingress boundary, convert it into domain types such as LocalDate, Instant, or Duration, and pass well-typed values into internal methods.
 
-## 5. Thứ tự kiểm tra và bảo vệ dữ liệu đầu vào
+## 5. Validation Order and Protecting Input Data
 
-### 5.1. Kiểm tra tại ranh giới tin cậy
+### 5.1. Validating at Trust Boundaries
 
-Dữ liệu có thể đi vào phương thức từ nhiều nguồn: giao diện người dùng, HTTP request, tệp, biến môi trường, message queue, plugin hoặc thư viện bên ngoài. Không nên mặc định dữ liệu hợp lệ chỉ vì một lớp trước đó đã kiểm tra.
+Data can enter a method from many sources: user interfaces, HTTP requests, files, environment variables, message queues, plugins, or external libraries. Do not assume data is valid simply because an earlier layer checked it.
 
-Một quy trình thường dùng:
+A typical sequence:
 
-1. Nhận dữ liệu tại ranh giới của hệ thống.
-2. Phân tích cú pháp và chuẩn hóa theo quy tắc được công bố.
-3. Tạo bản sao phòng vệ nếu đầu vào có thể bị thay đổi.
-4. Kiểm tra kiểu, null, miền giá trị, kích thước và các quan hệ giữa trường.
-5. Kiểm tra lại điều kiện sát thời điểm thực hiện thao tác nhạy cảm nếu dữ liệu hoặc trạng thái có thể thay đổi.
-6. Thực hiện nghiệp vụ và trả kết quả theo hợp đồng.
+1. Receive data at the system boundary.
+2. Parse and normalize according to published rules.
+3. Make defensive copies if the input can be mutated.
+4. Validate types, nulls, value ranges, sizes, and cross-field relationships.
+5. Re-validate conditions right before sensitive operations if data or state may have changed.
+6. Execute business logic and return the result per contract.
 
-Oracle Secure Coding Guidelines nhấn mạnh việc kiểm tra dữ liệu không tin cậy trước khi sử dụng, kiểm tra lại theo ngữ cảnh trước thao tác nhạy cảm và thực hiện validation sau defensive copy khi đầu vào có thể thay đổi. Xem [Guideline 5-1: Validate inputs](https://www.oracle.com/java/technologies/javase/seccodeguide.html#input-validation) và [Guideline 6-3: Create safe copies of mutable and subclassable input values](https://www.oracle.com/java/technologies/javase/seccodeguide.html).
+The Oracle Secure Coding Guidelines emphasize validating untrusted data before use, re-validating in context before sensitive operations, and performing validation after defensive copying when input is mutable. See [Guideline 5-1: Validate inputs](https://www.oracle.com/java/technologies/javase/seccodeguide.html#input-validation) and [Guideline 6-3: Create safe copies of mutable and subclassable input values](https://www.oracle.com/java/technologies/javase/seccodeguide.html).
 
-### 5.2. Sao chép dữ liệu mutable trước khi dựa vào kết quả kiểm tra
+### 5.2. Copy Mutable Data Before Relying on Validation Results
 
-Mảng và collection có thể thay đổi sau khi được truyền vào phương thức. Nếu kiểm tra một đối tượng rồi sử dụng chính tham chiếu đó trong thời gian dài, một thành phần khác có thể thay đổi dữ liệu giữa hai thời điểm.
+Arrays and collections can change after being passed into a method. If you validate an object and then keep using that same reference over time, another component could modify the data in between.
 
-Ví dụ với mảng:
+Example with an array:
 
 ~~~~java
 static int[] normalizeScores(int[] input) {
@@ -365,62 +365,62 @@ static int[] normalizeScores(int[] input) {
 }
 ~~~~
 
-Phương thức kiểm tra và trả về bản sao riêng. Người gọi có thể thay đổi mảng gốc sau đó mà không làm thay đổi snapshot đã được xác nhận. Với collection, có thể dùng **List.copyOf**, **Set.copyOf** hoặc **Map.copyOf** khi ngữ nghĩa của collection phù hợp với yêu cầu.
+The method validates and returns its own copy. The caller can mutate the original array afterward without altering the validated snapshot. For collections, you can use **List.copyOf**, **Set.copyOf**, or **Map.copyOf** when the collection semantics fit the requirements.
 
-Sao chép nông chỉ tách cấu trúc ngoài. Nếu phần tử là đối tượng mutable, tham chiếu đến từng đối tượng vẫn được chia sẻ. Khi hợp đồng yêu cầu dữ liệu độc lập hoàn toàn, phải thiết kế cách sao chép đối tượng hoặc chuyển dữ liệu thành kiểu bất biến phù hợp.
+Shallow copying only isolates the outer structure. If elements are mutable objects, references to individual objects remain shared. When the contract demands full data independence, design object copying or convert data into appropriate immutable types.
 
-### 5.3. Phân biệt validation, normalization và sanitization
+### 5.3. Distinguishing Validation, Normalization, and Sanitization
 
-Ba thao tác này có mục tiêu khác nhau:
+These three operations serve different goals:
 
-| Thao tác | Mục đích | Ví dụ |
+| Operation | Purpose | Example |
 | --- | --- | --- |
-| Validation | Xác định dữ liệu có đáp ứng quy tắc không | Từ chối số khách bằng 0 |
-| Normalization | Đưa dữ liệu tương đương về dạng chuẩn theo hợp đồng | Loại bỏ khoảng trắng đầu/cuối của mã khách hàng nếu nghiệp vụ cho phép |
-| Sanitization hoặc encoding theo ngữ cảnh | Xử lý dữ liệu trước khi đưa vào một ngữ cảnh có quy tắc đặc biệt | Encode dữ liệu khi hiển thị HTML hoặc dùng parameter binding khi truy vấn SQL |
+| Validation | Determines whether data satisfies rules | Rejecting guest count of 0 |
+| Normalization | Converts equivalent data into a canonical form per contract | Trimming leading/trailing whitespace on customer ID if permitted by business rules |
+| Context-specific sanitization or encoding | Prepares data before placing it into a context with special rules | Encoding data for HTML display or using parameter binding for SQL queries |
 
-Không dùng việc loại bỏ ký tự tùy tiện để biến dữ liệu sai thành dữ liệu có vẻ hợp lệ. Với định dạng như URL, đường dẫn hoặc tên tài nguyên, hãy dùng API phân tích phù hợp rồi áp dụng quy tắc nghiệp vụ trên kết quả đã phân tích. Regex đơn giản không thay thế được việc hiểu cú pháp và ngữ nghĩa của định dạng.
+Do not use arbitrary character stripping to turn invalid data into apparently valid data. For formats such as URLs, file paths, or resource names, use appropriate parsing APIs and apply business rules to the parsed result. Simple regexes are no substitute for understanding the syntax and semantics of a format.
 
-Validation cũng không thay thế encoding đầu ra. Một chuỗi hợp lệ làm tên hiển thị vẫn có thể chứa ký tự cần encode khi đưa vào HTML; một chuỗi hợp lệ theo cú pháp cũng chưa chắc được phép dùng làm tên bảng hoặc biểu thức SQL.
+Validation also does not replace output encoding. A string valid as a display name may still contain characters that require encoding when rendered in HTML; a syntactically valid string is not automatically safe as a SQL table name or expression.
 
-### 5.4. Kiểm tra giới hạn tài nguyên
+### 5.4. Validating Resource Limits
 
-Dữ liệu đầu vào có thể hợp lệ về cú pháp nhưng quá lớn so với khả năng xử lý. Hợp đồng cần xác định giới hạn phù hợp với nghiệp vụ:
+Input data can be syntactically valid yet too large to process safely. The contract should establish limits appropriate to the domain:
 
-- Số lượng phần tử tối đa của collection.
-- Độ dài chuỗi tối đa.
-- Kích thước tệp hoặc payload tối đa.
-- Số trang, số bản ghi hoặc độ sâu lồng nhau tối đa.
-- Thời gian chờ và số lần thử lại tối đa.
+- Maximum collection element count.
+- Maximum string length.
+- Maximum file or payload size.
+- Maximum page count, record count, or nesting depth.
+- Maximum timeouts and retry counts.
 
-Kiểm tra giới hạn trước khi cấp phát mảng lớn, giải nén, parse hoặc thực hiện phép tính tốn tài nguyên. Khi tính kích thước từ nhiều tham số, kiểm tra tràn số và giới hạn kết quả. Việc chỉ kiểm tra một giá trị đầu vào riêng lẻ có thể không đủ nếu tổ hợp các giá trị tạo ra mức tiêu thụ lớn.
+Check limits before allocating large arrays, decompressing, parsing, or performing expensive computations. When calculating sizes from multiple parameters, check for integer overflow and bound the result. Validating an individual input value in isolation may not suffice if combinations of values lead to excessive consumption.
 
-## 6. Chọn exception phù hợp với hợp đồng
+## 6. Choosing Exceptions Appropriate to the Contract
 
-Exception là một phần của cách phương thức thông báo rằng không thể hoàn thành thao tác theo hợp đồng. Hãy chọn loại exception dựa trên nguyên nhân và trách nhiệm của bên gọi.
+Exceptions are part of how a method communicates that it cannot complete an operation according to its contract. Choose the exception type based on the cause and the caller's responsibility.
 
-| Trường hợp | Loại exception thường phù hợp | Ví dụ |
+| Scenario | Typically Appropriate Exception | Example |
 | --- | --- | --- |
-| Tham số bắt buộc là null | NullPointerException | Objects.requireNonNull(request, "request") |
-| Giá trị có kiểu đúng nhưng nằm ngoài miền hợp lệ | IllegalArgumentException | Số lượng âm hoặc ngày kết thúc trước ngày bắt đầu |
-| Chỉ số hoặc đoạn dữ liệu vượt phạm vi | IndexOutOfBoundsException | Objects.checkIndex(index, length) |
-| Trạng thái hiện tại không cho phép thao tác | IllegalStateException | Gọi complete() khi giao dịch đã đóng |
-| Lỗi môi trường mà caller có thể xử lý | Checked exception hoặc exception miền được công bố | Lỗi đọc tệp, lỗi giao tiếp hoặc lỗi lưu trữ |
-| Lỗi không thể tiếp tục một cách an toàn | Exception phù hợp được truyền lên tầng xử lý | Lỗi cấu hình hoặc lỗi hệ thống cần xử lý ở tầng điều phối |
+| Required parameter is null | NullPointerException | Objects.requireNonNull(request, "request") |
+| Value has the right type but is outside the valid domain | IllegalArgumentException | Negative quantity or end date before start date |
+| Index or range is out of bounds | IndexOutOfBoundsException | Objects.checkIndex(index, length) |
+| Current state does not permit the operation | IllegalStateException | Calling complete() after transaction is closed |
+| Environmental error the caller can handle | Checked exception or published domain exception | File read error, communication error, or storage failure |
+| Error preventing safe continuation | Appropriate exception propagated to handling layer | Configuration or system error handled at orchestration layer |
 
-Không dùng IllegalArgumentException cho mọi lỗi. Ví dụ, một yêu cầu có cấu trúc hợp lệ nhưng tài khoản không tồn tại là một kết quả nghiệp vụ khác với tham số sai định dạng. Có thể dùng exception miền hoặc kiểu kết quả chuyên biệt nếu người gọi cần phân biệt các tình huống.
+Do not use IllegalArgumentException for every error. For example, a structurally valid request for a non-existent account is a different business outcome from malformed parameters. Use domain exceptions or dedicated result types if callers need to distinguish those situations.
 
-### 6.1. Checked và unchecked exception
+### 6.1. Checked and Unchecked Exceptions
 
-Checked exception được khai báo trong mệnh đề **throws** và buộc caller phải xử lý hoặc tiếp tục khai báo. Chúng phù hợp khi caller có khả năng quyết định cách phục hồi từ điều kiện thất bại đã được dự kiến.
+Checked exceptions are declared in the **throws** clause and require callers to handle or redeclare them. They fit when the caller can decide how to recover from an expected failure condition.
 
-Unchecked exception gồm RuntimeException và các lớp con. Chúng thường biểu đạt tham số không hợp lệ, trạng thái không phù hợp hoặc lỗi lập trình mà caller không thể khắc phục bằng một nhánh xử lý thông thường.
+Unchecked exceptions comprise RuntimeException and its subclasses. They typically indicate invalid arguments, improper state, or programming errors that callers cannot recover from via an ordinary handling branch.
 
-Không biến mọi lỗi thành unchecked chỉ để giảm khai báo. Ngược lại, cũng không khai báo checked exception cho mọi trường hợp vi phạm tiền điều kiện. Hãy xem caller cần biết điều gì và có thể làm gì khi lỗi xảy ra.
+Do not turn every error into an unchecked exception just to reduce declarations. Conversely, do not declare checked exceptions for every precondition violation. Consider what the caller needs to know and what it can do when the error occurs.
 
-### 6.2. Không nuốt exception hoặc trả giá trị giả
+### 6.2. Do Not Swallow Exceptions or Return Fake Values
 
-Đoạn mã sau che giấu lỗi:
+The following code hides errors:
 
 ~~~~java
 int parseQuantity(String text) {
@@ -432,7 +432,7 @@ int parseQuantity(String text) {
 }
 ~~~~
 
-Nếu 0 là một giá trị hợp lệ, caller không thể phân biệt dữ liệu nhập là 0 với dữ liệu sai định dạng. Hãy truyền lỗi lên hoặc chuyển đổi sang kiểu kết quả có biểu đạt thất bại rõ ràng:
+If 0 is a valid value, callers cannot distinguish an input of 0 from malformed input. Propagate the error or convert to a result type that explicitly expresses failure:
 
 ~~~~java
 int parseQuantity(String text) {
@@ -446,34 +446,34 @@ int parseQuantity(String text) {
 }
 ~~~~
 
-Nếu cần bổ sung ngữ cảnh, hãy giữ nguyên nguyên nhân bằng cách truyền exception gốc vào constructor của exception mới. Không catch rồi bỏ qua, không chỉ log rồi tiếp tục như thể thao tác đã thành công.
+If additional context is needed, preserve the cause by passing the original exception to the new exception's constructor. Never catch and ignore, and never merely log and continue as if the operation succeeded.
 
-### 6.3. Không dùng assert để xác thực dữ liệu bên ngoài
+### 6.3. Do Not Use `assert` to Validate External Data
 
-**assert** phù hợp để diễn đạt giả định nội bộ trong quá trình phát triển và gỡ lỗi. Assertion có thể bị tắt khi JVM chạy mà không bật assertion, vì vậy không dùng assert làm cơ chế bắt buộc để bảo vệ API công khai hoặc dữ liệu không tin cậy.
+**assert** is suited for expressing internal assumptions during development and debugging. Assertions can be disabled when the JVM runs without assertions enabled, so do not use assert as a mandatory mechanism for protecting public APIs or untrusted data.
 
 ~~~~java
-// Không dùng cho hợp đồng đầu vào công khai:
+// Do not use for public input contracts:
 assert amount.signum() > 0;
 
-// Kiểm tra thực sự luôn được thực thi:
+// Real check that is always executed:
 if (amount.signum() <= 0) {
     throw new IllegalArgumentException("amount must be positive");
 }
 ~~~~
 
-## 7. Công bố hợp đồng bằng Javadoc
+## 7. Publishing Contracts with Javadoc
 
-Javadoc giúp người gọi hiểu tiền điều kiện, hậu điều kiện và lỗi mà không phải đọc phần triển khai. Với phương thức public hoặc API dùng chung, nên mô tả:
+Javadoc helps callers understand preconditions, postconditions, and errors without reading the implementation. For public methods or shared APIs, document:
 
-- Ý nghĩa và đơn vị của từng tham số.
-- Tham số nào có thể null, collection có được rỗng không.
-- Phạm vi giá trị, quy tắc giữa nhiều tham số và giới hạn dữ liệu.
-- Giá trị trả về, trường hợp không có kết quả và quyền sở hữu dữ liệu trả về.
-- Tác dụng phụ và trạng thái mà phương thức có thể thay đổi.
-- Các exception có thể được caller xử lý.
+- The meaning and unit of each parameter.
+- Which parameters can be null, and whether collections may be empty.
+- Value ranges, cross-parameter rules, and data limits.
+- The return value, absent-result cases, and ownership of returned data.
+- Side effects and state that the method may mutate.
+- Exceptions that callers may handle.
 
-Ví dụ:
+Example:
 
 ~~~~java
 /**
@@ -500,11 +500,11 @@ public BigDecimal calculateTotal(BigDecimal unitPrice, int quantity) {
 }
 ~~~~
 
-Mô tả hậu điều kiện cần chính xác. Nếu phương thức có làm tròn, hãy nêu rõ scale và rounding mode; ví dụ trên không làm tròn mà trả về kết quả nhân BigDecimal. Javadoc phải theo kịp mã nguồn, nếu không hợp đồng trên tài liệu sẽ trở nên sai lệch.
+Postcondition descriptions must be precise. If a method performs rounding, specify the scale and rounding mode; the example above performs no rounding and returns the BigDecimal product. Javadoc must stay in sync with source code, otherwise the documented contract becomes misleading.
 
-## 8. Ví dụ tổng hợp: kiểm tra yêu cầu đặt chỗ
+## 8. Comprehensive Example: Validating a Booking Request
 
-Ví dụ dưới đây sử dụng record để biểu diễn yêu cầu, kiểm tra bất biến khi tạo record và công bố hợp đồng cho phương thức dịch vụ. Phần xử lý tạo mã đặt chỗ chỉ minh họa việc trả kết quả; ứng dụng thực tế sẽ bổ sung kiểm tra tình trạng còn chỗ và lưu dữ liệu trong một giao dịch phù hợp.
+The example below uses a record to represent the request, validates invariants when creating the record, and publishes the contract for the service method. The booking-reference generation simply illustrates returning a result; a real application would add availability checks and persistence inside an appropriate transaction.
 
 ~~~~java
 import java.time.LocalDate;
@@ -590,67 +590,67 @@ public class BookingDemo {
 }
 ~~~~
 
-Trong ví dụ:
+In this example:
 
-1. Record nhận dữ liệu và xác nhận các tham số bắt buộc không null.
-2. customerId được chuẩn hóa theo hợp đồng bằng strip; chuỗi rỗng sau chuẩn hóa bị từ chối.
-3. Khoảng ngày được kiểm tra theo quan hệ giữa startDate và endDate.
-4. guestCount và số lượng options được giới hạn theo chính sách.
-5. List.copyOf tạo snapshot không sửa đổi được và từ chối phần tử null.
-6. Phương thức dịch vụ xác nhận request khác null trước khi sử dụng.
-7. Javadoc nêu điều kiện và lỗi mà caller cần biết.
+1. The record accepts data and verifies that required parameters are non-null.
+2. customerId is normalized per contract using strip; an empty string after normalization is rejected.
+3. The date range is checked by the relationship between startDate and endDate.
+4. guestCount and options count are bounded by policy.
+5. List.copyOf creates an unmodifiable snapshot and rejects null elements.
+6. The service method verifies request is non-null before using it.
+7. Javadoc states the conditions and errors callers need to know.
 
-Ví dụ cho thấy kiểm tra đầu vào có thể nằm ở nhiều lớp. Record bảo vệ tính hợp lệ cơ bản của dữ liệu yêu cầu; dịch vụ kiểm tra tham số tại ranh giới phương thức và chịu trách nhiệm các quy tắc phụ thuộc trạng thái hệ thống như tình trạng còn chỗ.
+This example shows that input validation can live at multiple layers. The record protects basic validity of request data; the service validates parameters at its method boundary and handles rules that depend on system state such as room availability.
 
-## 9. Kiểm thử hợp đồng phương thức
+## 9. Testing Method Contracts
 
-Kiểm thử nên dựa trên hợp đồng đã công bố. Với mỗi phương thức, xác định dữ liệu hợp lệ, dữ liệu không hợp lệ và hậu điều kiện cần quan sát.
+Tests should be driven by the published contract. For each method, identify valid inputs, invalid inputs, and observable postconditions.
 
-| Nhóm kiểm thử | Trường hợp ví dụ | Kết quả cần xác nhận |
+| Test Category | Example Case | Expected Outcome to Verify |
 | --- | --- | --- |
-| Giá trị hợp lệ | Số khách bằng 1 hoặc 8 | Chấp nhận nếu đúng giới hạn |
-| Biên dưới | Số khách bằng 0 | Ném exception đã công bố |
-| Biên trên | Số khách bằng 9 | Ném exception đã công bố |
-| Null | Tham số bắt buộc bằng null | Ném NullPointerException tại ranh giới đã xác định |
-| Chuỗi rỗng | customerId là chuỗi rỗng | Bị từ chối |
-| Chuỗi khoảng trắng | customerId chỉ có khoảng trắng | Bị từ chối sau chuẩn hóa |
-| Quan hệ tham số | endDate bằng startDate | Bị từ chối |
-| Collection | Danh sách có phần tử null hoặc quá nhiều phần tử | Bị từ chối theo hợp đồng |
-| Dữ liệu mutable | Người gọi thay đổi collection gốc sau khi tạo request | Snapshot đã lưu không thay đổi |
-| Tràn số | Tổng vượt miền biểu diễn của kiểu | Phương thức phát hiện tràn hoặc áp dụng chính sách đã công bố |
-| Tác dụng phụ | Thao tác thất bại giữa chừng | Trạng thái không bị cập nhật một phần trái với hợp đồng |
+| Valid values | Guest count is 1 or 8 | Accepted when within bounds |
+| Lower boundary | Guest count is 0 | Throws the published exception |
+| Upper boundary | Guest count is 9 | Throws the published exception |
+| Null | Required parameter is null | Throws NullPointerException at the defined boundary |
+| Empty string | customerId is empty string | Rejected |
+| Whitespace string | customerId has only whitespace | Rejected after normalization |
+| Parameter relationship | endDate equals startDate | Rejected |
+| Collection | List contains null or too many elements | Rejected per contract |
+| Mutable data | Caller modifies original collection after creating request | Stored snapshot does not change |
+| Overflow | Sum exceeds type representation | Method detects overflow or applies published policy |
+| Side effects | Operation fails midway | State is not left partially updated contrary to contract |
 
-Ngoài kiểm thử từng trường hợp, cần kiểm tra các tổ hợp tham số có quan hệ với nhau. Ví dụ, startDate hợp lệ riêng và endDate hợp lệ riêng nhưng tổ hợp có thể không hợp lệ nếu endDate không sau startDate.
+In addition to testing individual cases, test combinations of related parameters. For example, startDate may be valid alone and endDate valid alone, yet the combination is invalid if endDate is not after startDate.
 
-Với phương thức có tác dụng phụ, kiểm tra cả trạng thái trước và sau khi gọi. Một phương thức trả exception không có nghĩa là mọi thay đổi trước đó tự động được hoàn tác; tính nguyên tử cần được bảo đảm bằng thiết kế giao dịch hoặc cơ chế thích hợp.
+For methods with side effects, inspect state both before and after the call. Throwing an exception does not mean prior mutations are automatically rolled back; atomicity must be ensured through transaction design or appropriate mechanisms.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Không công bố null có được phép hay không | Caller đoán cách xử lý và dễ gặp NullPointerException ở vị trí khó truy vết | Ghi rõ null policy và kiểm tra ngay tại ranh giới |
-| Dùng một kiểu String cho mọi loại định danh | Truyền nhầm mã khách hàng, mã đơn hàng hoặc trạng thái | Tạo kiểu miền hoặc enum khi có ý nghĩa riêng |
-| Chỉ kiểm tra kiểu dữ liệu mà không kiểm tra miền giá trị | Số âm hoặc giá trị quá lớn vẫn đi vào nghiệp vụ | Kiểm tra range, giới hạn và quan hệ giữa các tham số |
-| Tin rằng lớp trước đã kiểm tra dữ liệu | Dữ liệu có thể thay đổi hoặc được gọi từ đường khác | Kiểm tra theo ngữ cảnh tại điểm sử dụng |
-| Kiểm tra collection rồi giữ nguyên tham chiếu mutable | Dữ liệu có thể thay đổi sau khi kiểm tra | Sao chép phòng vệ rồi kiểm tra snapshot |
-| Tính offset + size mà không xét tràn số | Phạm vi sai có thể vượt qua kiểm tra | Dùng Objects.checkFromIndexSize |
-| Dùng assert để kiểm tra tham số public | Kiểm tra có thể không chạy khi assertion bị tắt | Dùng kiểm tra thực thi và exception phù hợp |
-| Catch exception rồi trả giá trị mặc định | Che giấu dữ liệu sai và lỗi thực thi | Truyền lỗi hoặc dùng kiểu kết quả biểu đạt thất bại |
-| Không ghi rõ tác dụng phụ | Caller không biết phương thức có sửa trạng thái hoặc dữ liệu đầu vào không | Mô tả side effect và quyền sở hữu dữ liệu |
-| Trả về tham chiếu mutable nội bộ | Caller có thể sửa trạng thái của đối tượng | Trả bản sao hoặc cấu trúc không sửa đổi được |
-| Gộp nhiều quy tắc vào một boolean | Lệnh gọi khó đọc và khó mở rộng | Dùng enum, kiểu yêu cầu hoặc phương thức có tên cụ thể |
+| Not stating whether null is allowed | Callers guess handling and hit NullPointerException in hard-to-trace places | Document null policy explicitly and validate right at the boundary |
+| Using String for every kind of identifier | Mixing up customer ID, order ID, or status | Create domain types or enums when meanings are distinct |
+| Validating only data types without value ranges | Negative numbers or huge values slip into business logic | Validate ranges, limits, and cross-parameter relationships |
+| Assuming an earlier layer already validated data | Data can change or arrive via another path | Validate in context at the point of use |
+| Validating a collection and keeping the mutable reference | Data can be mutated after validation | Make a defensive copy and then validate the snapshot |
+| Computing offset + size without checking overflow | Invalid ranges can bypass checks | Use Objects.checkFromIndexSize |
+| Using assert to validate public parameters | Checks may not run when assertions are disabled | Use runtime checks and appropriate exceptions |
+| Catching exceptions and returning default values | Masks invalid data and execution failures | Propagate errors or use a result type expressing failure |
+| Not documenting side effects | Callers do not know whether state or input data is mutated | Describe side effects and data ownership |
+| Returning internal mutable references | Callers can corrupt object state | Return copies or unmodifiable structures |
+| Packing multiple rules into one boolean | Call sites become hard to read and extend | Use enums, request types, or specifically named methods |
 
-## 11. Checklist thiết kế một phương thức
+## 11. Method Design Checklist
 
-- [ ] Tên phương thức thể hiện hành động hoặc kết quả.
-- [ ] Tên và kiểu tham số cho biết đúng ý nghĩa, đơn vị và mức trừu tượng.
-- [ ] Hợp đồng xác định tham số bắt buộc, null policy và dữ liệu rỗng.
-- [ ] Các miền giá trị, giới hạn kích thước và quan hệ giữa các tham số được nêu rõ.
-- [ ] Kiểu dữ liệu được chọn để loại bỏ những trạng thái không hợp lệ có thể biểu đạt bằng kiểu.
-- [ ] Dữ liệu mutable được sao chép nếu phương thức cần một snapshot ổn định.
-- [ ] Validation được thực hiện tại ranh giới tin cậy và sát thao tác nhạy cảm khi cần.
-- [ ] Exception phản ánh đúng nguyên nhân và được công bố cho caller.
-- [ ] Tác dụng phụ, hậu điều kiện và quyền sở hữu dữ liệu trả về được mô tả.
-- [ ] Có kiểm thử cho giá trị hợp lệ, null, biên, sai miền, tràn số và dữ liệu thay đổi.
+- [ ] Method name clearly expresses the action or result.
+- [ ] Parameter names and types convey meaning, units, and abstraction level.
+- [ ] Contract specifies required parameters, null policy, and empty-data handling.
+- [ ] Value ranges, size limits, and cross-parameter relationships are explicitly stated.
+- [ ] Data types are chosen to rule out invalid states representable via the type system.
+- [ ] Mutable data is copied if the method requires a stable snapshot.
+- [ ] Validation occurs at trust boundaries and close to sensitive operations when needed.
+- [ ] Exceptions accurately reflect the cause and are published to callers.
+- [ ] Side effects, postconditions, and ownership of returned data are documented.
+- [ ] Tests cover valid values, nulls, boundaries, out-of-range values, overflow, and mutating data.
 
-Thiết kế hợp đồng phương thức tốt bắt đầu từ việc làm rõ người gọi phải cung cấp gì và có thể kỳ vọng gì. Khi chữ ký, kiểu dữ liệu, kiểm tra đầu vào, exception và tài liệu cùng diễn đạt một quy tắc, phương thức sẽ dễ sử dụng và dễ bảo vệ hơn. Java 27 cung cấp các kiểu và tiện ích cần thiết để biến nhiều điều kiện thành kiểm tra rõ ràng, có thể thực thi và kiểm thử.
+Good method contract design starts by clarifying what callers must supply and what they can expect. When signatures, data types, input validation, exceptions, and documentation all express the same rules, methods become easier to use and easier to safeguard. Java 27 provides the types and utilities needed to turn many conditions into clear, enforceable, and testable checks.

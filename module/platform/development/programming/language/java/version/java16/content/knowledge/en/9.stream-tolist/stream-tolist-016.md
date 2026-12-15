@@ -1,12 +1,12 @@
-# Phân biệt kết thúc Stream với đóng tài nguyên của nguồn I/O
+# Distinguishing Stream Termination from Closing I/O Source Resources
 
-`Stream.toList()` là terminal operation: nó tiêu thụ pipeline và trả về một danh sách chứa các phần tử đã phát ra. Nhưng **kết thúc pipeline không đồng nghĩa với đóng tài nguyên nguồn**. Với stream đọc file hoặc duyệt thư mục như `Files.lines()`, `Files.list()` và `Files.walk()`, ứng dụng vẫn phải đóng stream, thường bằng `try-with-resources`.
+`Stream.toList()` is a terminal operation: it consumes the pipeline and returns a list containing the emitted elements. However, **terminating a pipeline is not the same as closing the underlying resource**. For streams that read files or traverse directories—such as `Files.lines()`, `Files.list()`, and `Files.walk()`—the application must still close the stream, typically with `try-with-resources`.
 
-Hãy phân biệt hai trạng thái: stream đã được tiêu thụ bởi terminal operation và stream đã được đóng bằng `close()`. Một stream có thể đã tiêu thụ hết dữ liệu nhưng tài nguyên I/O vẫn mở. Ngược lại, gọi `close()` sẽ đóng tài nguyên và chạy close handler mà không tự xử lý các phần tử còn lại.
+Distinguish between two states: a stream having been consumed by a terminal operation, and a stream having been closed with `close()`. A stream may have consumed all its data while the I/O resource remains open. Conversely, calling `close()` closes the resource and runs close handlers without processing any remaining elements.
 
-## 1. Terminal operation tiêu thụ stream, không tự đóng stream
+## 1. Terminal operations consume the stream; they do not close it automatically
 
-Các thao tác như `toList()`, `collect()`, `forEach()`, `count()` và `findFirst()` là terminal operation. Chúng kích hoạt pipeline và khiến stream không thể được sử dụng lại.
+Operations such as `toList()`, `collect()`, `forEach()`, `count()`, and `findFirst()` are terminal operations. They trigger the pipeline and render the stream unusable afterward.
 
 ```java
 import java.util.List;
@@ -17,17 +17,17 @@ List<String> names = stream.toList();
 
 System.out.println(names); // [An, Bình, Chi]
 
-// stream đã được tiêu thụ; không được sử dụng lại.
-// Nếu cố dùng lại, implementation có thể ném IllegalStateException.
+// stream has been consumed; it must not be reused.
+// Attempting to reuse it may cause the implementation to throw IllegalStateException.
 ```
 
-Việc stream đã được tiêu thụ không có nghĩa `close()` đã được gọi. `Stream` kế thừa `AutoCloseable` thông qua `BaseStream`, nên có thể được đóng tường minh. Tuy nhiên, terminal operation không tự động gọi `close()` sau khi hoàn tất.
+The fact that a stream has been consumed does not mean `close()` was called. `Stream` extends `AutoCloseable` through `BaseStream`, so it can be closed explicitly. However, terminal operations do not automatically invoke `close()` upon completion.
 
-Với stream từ collection như `list.stream()`, thường không có tài nguyên bên ngoài cần giải phóng. Với stream được tạo từ file hoặc thư mục, việc đóng rất quan trọng vì stream giữ tài nguyên I/O mở trong lúc đọc.
+For streams backed by collections like `list.stream()`, there is usually no external resource to release. For streams created from files or directories, closing is critical because the stream holds I/O resources open while reading.
 
-## 2. Stream từ `Files.lines()` phải được đóng
+## 2. Streams from `Files.lines()` must be closed
 
-`Files.lines()` tạo stream đọc các dòng của file. Việc đọc diễn ra lazy khi terminal operation tiêu thụ stream; stream giữ file mở và phải được đóng sau khi sử dụng.
+`Files.lines()` creates a stream that reads lines of a file. Reading happens lazily as a terminal operation consumes the stream; the stream holds the file open and must be closed after use.
 
 ```java
 import java.io.IOException;
@@ -46,13 +46,13 @@ class LineReader {
 }
 ```
 
-Khi `toList()` hoàn tất, các dòng đã được đưa vào danh sách. Sau đó khối `try` kết thúc và `try-with-resources` gọi `close()` trên stream, giải phóng tài nguyên file. Danh sách `List<String>` đã tạo vẫn có thể được sử dụng sau khi file đóng vì nó chứa dữ liệu đã materialize.
+When `toList()` completes, the lines have been placed into the list. Then the `try` block exits and `try-with-resources` calls `close()` on the stream, releasing the file resource. The created `List<String>` remains usable after the file is closed because it holds already materialized data.
 
-`Files.lines()` ném `IOException` nếu không thể mở file. Nếu xảy ra lỗi I/O trong lúc stream đang đọc, lỗi được chuyển thành `UncheckedIOException`. Khai báo `throws IOException` trong ví dụ để caller xử lý lỗi mở file theo hợp đồng của ứng dụng.
+`Files.lines()` throws `IOException` if the file cannot be opened. If an I/O error occurs while the stream is reading, the error is wrapped in `UncheckedIOException`. Declare `throws IOException` in the example so callers handle file-opening errors according to the application contract.
 
-## 3. Không viết `Files.lines(...).toList()` mà bỏ qua việc đóng
+## 3. Do not write `Files.lines(...).toList()` and omit closing
 
-Đoạn mã ngắn sau có thể đọc được dữ liệu nhưng không thể hiện việc đóng stream:
+The following short snippet can read the data, yet fails to close the stream:
 
 ```java
 import java.io.IOException;
@@ -63,15 +63,15 @@ import java.util.List;
 
 class UnsafeLineReader {
     static List<String> readAll(Path path) throws IOException {
-        // Không quản lý close() cho stream được tạo từ file.
+        // Does not manage close() for the file-backed stream.
         return Files.lines(path, StandardCharsets.UTF_8).toList();
     }
 }
 ```
 
-Terminal operation đã tiêu thụ stream, nhưng không tự gọi `close()`. Tài nguyên file vì thế có thể vẫn mở cho đến khi được đóng rõ ràng hoặc quá trình thực thi kết thúc. Trong ứng dụng chạy lâu, việc bỏ quên nhiều stream như vậy có thể giữ file descriptor và tài nguyên hệ điều hành lâu hơn cần thiết.
+The terminal operation has consumed the stream, but did not call `close()`. The file resource can therefore stay open until explicitly closed or process termination. In long-running applications, neglecting many such streams can hold file descriptors and OS resources longer than necessary.
 
-Hãy đặt stream trong `try-with-resources`:
+Wrap the stream in `try-with-resources`:
 
 ```java
 import java.io.IOException;
@@ -85,18 +85,18 @@ class SafeLineReader {
     static List<String> readAll(Path path) throws IOException {
         try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
             List<String> result = lines.toList();
-            System.out.println("Số dòng: " + result.size());
+            System.out.println("Line count: " + result.size());
             return result;
         }
     }
 }
 ```
 
-`try-with-resources` gọi `close()` khi rời khỏi khối, dù khối kết thúc bình thường hay do exception. Điều này giúp tài nguyên được giải phóng trên cả đường chạy thành công lẫn đường chạy lỗi.
+`try-with-resources` calls `close()` when leaving the block, whether the block exits normally or via an exception. This ensures the resource is released on both success and failure paths.
 
-## 4. `findFirst()` hoặc `limit()` dừng sớm cũng không thay thế `close()`
+## 4. Early stopping with `findFirst()` or `limit()` also does not replace `close()`
 
-Một terminal operation có short-circuit như `findFirst()` có thể dừng đọc trước khi nguồn được tiêu thụ hết. Nhưng dừng xử lý không đồng nghĩa với đóng tài nguyên.
+A short-circuiting terminal operation like `findFirst()` can stop reading before the source is fully consumed. However, stopping processing is not the same as closing the resource.
 
 ```java
 import java.io.IOException;
@@ -115,13 +115,13 @@ class FirstLineReader {
 }
 ```
 
-Kể cả khi `findFirst()` chỉ đọc một dòng, khối `try` vẫn đóng stream và file. Quy tắc tương tự áp dụng cho `limit(1).toList()`, `anyMatch()` và các terminal operation có thể kết thúc sớm khác.
+Even when `findFirst()` reads only one line, the `try` block still closes the stream and file. The same rule applies to `limit(1).toList()`, `anyMatch()`, and other terminal operations that can finish early.
 
-Không dựa vào việc stream đã đọc hết hay chưa để quyết định có cần đóng. Nếu stream sở hữu tài nguyên, hãy đóng nó sau khi hoàn tất công việc.
+Do not decide whether closing is needed based on whether the stream read everything. If a stream owns a resource, close it after completing the work.
 
-## 5. `Files.list()` và `Files.walk()` cũng trả về stream cần đóng
+## 5. `Files.list()` and `Files.walk()` also return streams that must be closed
 
-Các API duyệt thư mục cũng tạo stream gắn với tài nguyên hệ thống. Hãy quản lý chúng bằng `try-with-resources`:
+Directory-traversal APIs also create streams tied to system resources. Manage them with `try-with-resources`:
 
 ```java
 import java.io.IOException;
@@ -141,7 +141,7 @@ class DirectoryReader {
 }
 ```
 
-`Files.list()` chỉ liệt kê các entry trực tiếp trong thư mục. `Files.walk()` duyệt cây thư mục theo độ sâu, nên có thể đọc nhiều entry hơn và giữ tài nguyên mở trong suốt quá trình duyệt:
+`Files.list()` lists only direct entries in the directory. `Files.walk()` traverses the directory tree depth-first, so it may read more entries and keep resources open throughout traversal:
 
 ```java
 import java.io.IOException;
@@ -162,11 +162,11 @@ class TreeReader {
 }
 ```
 
-Danh sách `Path` được trả về vẫn dùng được sau khi stream đóng. Tuy nhiên, việc thu thập toàn bộ đường dẫn vẫn cần bộ nhớ tỷ lệ với số entry; nếu cây thư mục rất lớn và chỉ cần xử lý từng file, hãy xử lý trong khối `try` thay vì materialize tất cả.
+The returned `Path` list remains usable after the stream closes. However, collecting all paths still requires memory proportional to the number of entries; if the directory tree is very large and you only need to handle one file at a time, process inside the `try` block instead of materializing everything.
 
-## 6. Đóng stream ngay cả khi xử lý phát sinh exception
+## 6. Closing the stream even when processing throws an exception
 
-Ưu điểm quan trọng của `try-with-resources` là tài nguyên được đóng ngay cả khi terminal operation hoặc logic xử lý ném exception:
+A major advantage of `try-with-resources` is that the resource is closed even if the terminal operation or processing logic throws an exception:
 
 ```java
 import java.io.IOException;
@@ -180,7 +180,7 @@ class FileProcessor {
         try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
             lines.forEach(line -> {
                 if (line.isBlank()) {
-                    throw new IllegalArgumentException("Dòng không được để trống");
+                    throw new IllegalArgumentException("Line must not be blank");
                 }
                 System.out.println(line);
             });
@@ -189,67 +189,67 @@ class FileProcessor {
 }
 ```
 
-Nếu gặp dòng trống, lambda ném `IllegalArgumentException` và quá trình duyệt dừng. Khi rời khỏi khối `try`, stream vẫn được đóng. Nếu quá trình đóng cũng phát sinh exception trong lúc một exception chính đang được ném, Java quản lý exception đóng như suppressed exception theo quy tắc try-with-resources.
+If a blank line is encountered, the lambda throws `IllegalArgumentException` and traversal stops. When exiting the `try` block, the stream is still closed. If closing also throws an exception while a primary exception is active, Java records the close exception as a suppressed exception per `try-with-resources` rules.
 
-Không nên tự viết `close()` trong một nhánh riêng sau terminal operation; nhánh exception có thể bỏ qua lời gọi đó. `try-with-resources` làm cho vòng đời tài nguyên rõ ràng và an toàn hơn.
+Do not manually place `close()` on a separate line after the terminal operation; an exception path can skip that call. `try-with-resources` makes resource lifecycles clearer and safer.
 
-## 7. `onClose()` đăng ký hành động khi đóng, không phải khi terminal operation kết thúc
+## 7. `onClose()` registers an action for closing, not for terminal operation completion
 
-`onClose()` đăng ký một close handler. Handler chỉ chạy khi stream được đóng bằng `close()`; gọi `toList()` hoặc `count()` không tự kích hoạt handler.
+`onClose()` registers a close handler. The handler runs only when the stream is closed via `close()`; calling `toList()` or `count()` does not trigger the handler.
 
 ```java
 import java.util.List;
 import java.util.stream.Stream;
 
 try (Stream<String> names = Stream.of("An", "Bình")
-        .onClose(() -> System.out.println("Stream đã đóng"))) {
+        .onClose(() -> System.out.println("Stream closed"))) {
     List<String> result = names.toList();
     System.out.println(result); // [An, Bình]
-    // Close handler chưa chạy tại đây.
+    // Close handler has not run here yet.
 }
-// Khi rời khỏi try, close() được gọi và handler chạy.
+// Upon exiting try, close() is called and the handler runs.
 ```
 
-`onClose()` hữu ích khi xây dựng abstraction có tài nguyên cần giải phóng hoặc khi cần quan sát thời điểm đóng. Nó không thay thế `try-with-resources`: nơi sở hữu stream vẫn phải bảo đảm gọi `close()`.
+`onClose()` is useful when building abstractions with resources to release or when observing close timing. It does not replace `try-with-resources`: whoever owns the stream must still ensure `close()` is called.
 
-## 8. Phân biệt `toList()`, `close()` và `try-with-resources`
+## 8. Distinguishing `toList()`, `close()`, and `try-with-resources`
 
-| Cơ chế | Vai trò | Có giải phóng tài nguyên I/O không? |
+| Mechanism | Role | Releases I/O resources? |
 | --- | --- | --- |
-| `toList()` | Tiêu thụ pipeline và thu phần tử thành danh sách unmodifiable | Không tự đóng stream. |
-| `findFirst()`, `anyMatch()` | Tiêu thụ pipeline; có thể dừng sớm | Không tự đóng stream. |
-| `close()` | Đóng stream và chạy close handlers đã đăng ký | Có, nếu stream có close handler quản lý tài nguyên. |
-| `onClose(handler)` | Đăng ký hành động chạy khi stream được đóng | Không tự đóng; chỉ đăng ký handler. |
-| `try-with-resources` | Tự gọi `close()` khi rời khỏi phạm vi | Có, thông qua `close()` của resource. |
+| `toList()` | Consumes the pipeline and collects elements into an unmodifiable list | Does not close the stream automatically. |
+| `findFirst()`, `anyMatch()` | Consumes the pipeline; may stop early | Does not close the stream automatically. |
+| `close()` | Closes the stream and runs registered close handlers | Yes, if the stream has close handlers managing resources. |
+| `onClose(handler)` | Registers an action to run when the stream is closed | Does not close by itself; only registers a handler. |
+| `try-with-resources` | Automatically calls `close()` upon exiting scope | Yes, through the resource's `close()`. |
 
-Vòng đời điển hình của stream đọc file:
+Typical lifecycle of a file-reading stream:
 
 ```text
-Mở nguồn I/O
+Open I/O source
     |
     v
-Tạo Stream<String>
+Create Stream<String>
     |
     v
-Thực hiện pipeline (lazy)
+Execute pipeline (lazy)
     |
     v
 Terminal operation: toList() / findFirst() / forEach()
     |
     v
-Rời khỏi try-with-resources
+Exit try-with-resources
     |
     v
-close() và giải phóng tài nguyên
+close() and release resources
 ```
 
-Terminal operation đánh dấu việc tiêu thụ stream. `close()` đánh dấu việc đóng stream. Hai việc này có liên quan trong vòng đời sử dụng nhưng là hai hành động riêng biệt.
+A terminal operation marks stream consumption. `close()` marks closing the stream. These two steps are related in usage lifecycle, yet are two separate actions.
 
-## 9. Xác định ai chịu trách nhiệm đóng stream
+## 9. Determining who is responsible for closing the stream
 
-Khi tạo và sử dụng stream trong cùng một phương thức, phương thức đó có thể quản lý tài nguyên bằng try-with-resources. Khi trả stream ra ngoài, cần xác định rõ quyền sở hữu: bên tạo stream thường phải ghi rõ caller có trách nhiệm đóng stream hay không.
+When creating and consuming a stream within the same method, that method can manage the resource with `try-with-resources`. When returning a stream outward, clearly establish ownership: the stream creator should typically document whether the caller is responsible for closing it.
 
-Ví dụ một factory mở file và trả stream cho caller:
+Example of a factory opening a file and returning a stream to the caller:
 
 ```java
 import java.io.IOException;
@@ -266,7 +266,7 @@ class FileStreams {
 }
 ```
 
-Caller phải đóng stream:
+The caller must close the stream:
 
 ```java
 import java.io.IOException;
@@ -278,14 +278,14 @@ class FileStreamsClient {
     static List<String> readAll(Path path) throws IOException {
         try (Stream<String> lines = FileStreams.openLines(path)) {
             List<String> allLines = lines.toList();
-            System.out.println("Số dòng: " + allLines.size());
+            System.out.println("Line count: " + allLines.size());
             return allLines;
         }
     }
 }
 ```
 
-Nếu một phương thức nhận stream từ caller, không nên tự ý đóng stream đó trừ khi hợp đồng phương thức quy định rõ việc chuyển quyền sở hữu. Ví dụ phương thức chỉ tiêu thụ dữ liệu:
+If a method receives a stream from a caller, it should not close that stream on its own unless the method contract explicitly transfers ownership. Example of a method that only consumes data:
 
 ```java
 import java.util.List;
@@ -300,7 +300,7 @@ class StreamNormalizer {
 }
 ```
 
-Phương thức `normalize()` tiêu thụ stream nhưng không đóng nó. Caller đã tạo stream vẫn chịu trách nhiệm đóng nếu stream gắn với tài nguyên:
+The `normalize()` method consumes the stream without closing it. The caller that created the stream remains responsible for closing it if the stream is backed by a resource:
 
 ```java
 import java.io.IOException;
@@ -314,31 +314,31 @@ class NormalizeClient {
     static List<String> readAndNormalize(Path path) throws IOException {
         try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
             List<String> normalized = StreamNormalizer.normalize(lines);
-            System.out.println("Số dòng: " + normalized.size());
+            System.out.println("Line count: " + normalized.size());
             return normalized;
         }
     }
 }
 ```
 
-Quy tắc này giúp tránh hai lỗi: rò rỉ tài nguyên khi không ai đóng stream và đóng stream quá sớm khi một thành phần không sở hữu tài nguyên lại tự ý gọi `close()`.
+This rule prevents two bugs: resource leaks when nobody closes the stream, and premature stream closing when a non-owning component calls `close()` on its own.
 
-## 10. Những điểm cần nhớ
+## 10. Key takeaways
 
-- `toList()` là terminal operation; nó tiêu thụ stream nhưng không tự gọi `close()`.
-- Stream từ `Files.lines()`, `Files.list()` và `Files.walk()` phải được đóng.
-- Dùng `try-with-resources` để đóng stream cả khi xử lý thành công lẫn khi có exception.
-- `findFirst()`, `anyMatch()` hoặc `limit()` dừng sớm cũng không thay thế việc đóng tài nguyên.
-- Danh sách đã tạo bằng `toList()` vẫn dùng được sau khi stream và file nguồn được đóng.
-- `onClose()` chỉ đăng ký handler; handler chạy khi có lời gọi `close()`.
-- Khi trả stream cho caller, ghi rõ ai chịu trách nhiệm đóng; khi nhận stream, tôn trọng quyền sở hữu theo hợp đồng.
+- `toList()` is a terminal operation; it consumes the stream but does not automatically call `close()`.
+- Streams from `Files.lines()`, `Files.list()`, and `Files.walk()` must be closed.
+- Use `try-with-resources` to close the stream on both normal completion and exception paths.
+- Early stopping via `findFirst()`, `anyMatch()`, or `limit()` does not replace closing resources.
+- Lists created with `toList()` remain usable after the stream and source file are closed.
+- `onClose()` only registers a handler; the handler executes when `close()` is called.
+- When returning a stream to a caller, document who is responsible for closing it; when receiving a stream, respect ownership according to the contract.
 
-Hãy xem việc tiêu thụ dữ liệu và giải phóng tài nguyên là hai trách nhiệm riêng. Gọi `toList()` khi cần danh sách kết quả; dùng `try-with-resources` để quản lý vòng đời stream có tài nguyên I/O. Cách này ngăn rò rỉ file descriptor và giúp ứng dụng hoạt động ổn định khi xử lý file hoặc thư mục trong thời gian dài.
+Treat consuming data and releasing resources as two separate responsibilities. Call `toList()` when a list result is needed; use `try-with-resources` to manage the lifecycle of streams backed by I/O resources. This prevents file descriptor leaks and keeps applications stable when processing files or directories over long periods.
 
-## Tài liệu tham khảo
+## References
 
-- [Stream.toList() và BaseStream.close() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html)
+- [Stream.toList() and BaseStream.close() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html)
 - [BaseStream – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/BaseStream.html)
 - [Files.lines() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#lines(java.nio.file.Path,java.nio.charset.Charset))
-- [Files.list() và Files.walk() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)
+- [Files.list() and Files.walk() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html)
 - [The try-with-resources Statement – Java Tutorials](https://docs.oracle.com/javase/tutorial/essential/exceptions/tryResourceClose.html)

@@ -1,23 +1,23 @@
-# Đọc thông báo khởi động để xác nhận địa chỉ, cổng và đường dẫn tuyệt đối được phục vụ
+# Reading the Startup Message to Confirm the Served Address, Port, and Absolute Path
 
-## 1. Vì sao cần đọc thông báo khởi động?
+## 1. Why Read the Startup Message?
 
-Từ **Java 18**, JDK cung cấp công cụ **Simple Web Server** qua lệnh `jwebserver` để phục vụ tài nguyên tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Công cụ này vẫn được hỗ trợ trên JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides the **Simple Web Server** tool via the `jwebserver` command to serve static resources during development, testing, and debugging. This tool remains supported on modern JDKs, including JDK 27.
 
-Khi khởi động thành công, `jwebserver` in thông báo ra **`System.out`**. Thông báo cho biết:
+Upon successful startup, `jwebserver` prints a message to **`System.out`**. The message tells you:
 
-- Địa chỉ local mà server lắng nghe.
-- Đường dẫn tuyệt đối của thư mục đang được phục vụ.
-- Cổng server sử dụng.
-- URL để truy cập server.
+- The local address the server is listening on.
+- The absolute path of the directory being served.
+- The port the server uses.
+- The URL to access the server.
 
-Ví dụ khi chạy mặc định:
+Example when running with defaults:
 
 ```sh
 jwebserver
 ```
 
-Thông báo minh họa theo tài liệu Oracle Java SE 27:
+Illustrative message per the Oracle Java SE 27 documentation:
 
 ```text
 Binding to loopback by default. For all interfaces use "-b 0.0.0.0" or "-b ::".
@@ -25,82 +25,82 @@ Serving /cwd and subdirectories on 127.0.0.1 port 8000
 URL http://127.0.0.1:8000/
 ```
 
-Đừng xem các dòng này chỉ là thông báo trang trí. Đây là bằng chứng nhanh để kiểm tra server đã khởi động và **đang phục vụ đúng địa chỉ, cổng, thư mục mà bạn dự định**.
+Do not treat these lines as decorative messages. They are immediate proof to verify that the server has started and **is serving the exact address, port, and directory you intended**.
 
-> **Phạm vi:** Simple Web Server chỉ phục vụ tệp tĩnh qua HTTP/1.1, thích hợp cho phát triển, thử nghiệm và gỡ lỗi. Công cụ không cung cấp HTTPS, HTTP/2, xác thực hay xử lý nghiệp vụ web động; không dùng làm máy chủ production.
+> **Scope:** Simple Web Server only serves static files over HTTP/1.1, suitable for development, testing, and debugging. The tool does not provide HTTPS, HTTP/2, authentication, or dynamic web business logic processing; do not use it as a production server.
 
-## 2. Đọc từng dòng trong startup banner
+## 2. Reading Each Line in the Startup Banner
 
-Thông báo khởi động thường có ba dòng quan trọng. Mỗi dòng mang ý nghĩa riêng.
+The startup message typically has three key lines. Each line carries its own meaning.
 
-### 2.1. Dòng Binding: thông tin về loopback mặc định
+### 2.1. The Binding line: info about default loopback
 
 ```text
 Binding to loopback by default. For all interfaces use "-b 0.0.0.0" or "-b ::".
 ```
 
-Dòng này xuất hiện trong ví dụ khởi động mặc định và giải thích rằng server đang dùng **loopback** nếu bạn không chỉ định địa chỉ bind:
+This line appears in the default startup example and explains that the server uses **loopback** if you do not specify a bind address:
 
 - IPv4 loopback: `127.0.0.1`.
 - IPv6 loopback: `::1`.
-- `0.0.0.0` và `::` là địa chỉ wildcard, dùng khi muốn lắng nghe trên các giao diện tương ứng.
+- `0.0.0.0` and `::` are wildcard addresses, used when you want to listen on the corresponding interfaces.
 
-Đây là lời giải thích về cấu hình mặc định và cách mở rộng bind. Hãy đọc dòng **Serving** tiếp theo để biết địa chỉ thực tế mà tiến trình đã bind. Nếu bạn truyền `-b` rõ ràng, nội dung thông báo có thể khác hoặc không cần in lời nhắc loopback mặc định.
+This is an explanation of the default configuration and how to broaden the bind. Read the next **Serving** line to find out the actual address the process bound to. If you pass `-b` explicitly, the message content may differ or omit the default loopback reminder.
 
-### 2.2. Dòng Serving: thư mục, địa chỉ và cổng thực tế
+### 2.2. The Serving line: actual directory, address, and port
 
 ```text
 Serving /cwd and subdirectories on 127.0.0.1 port 8000
 ```
 
-Dòng này là phần quan trọng nhất để xác minh cấu hình. Có thể tách thành ba thành phần:
+This line is the most important part for verifying configuration. It can be broken into three components:
 
-| Thành phần | Ví dụ | Cách hiểu |
+| Component | Example | Interpretation |
 | --- | --- | --- |
-| Đường dẫn tuyệt đối | `/cwd` | Thư mục gốc mà server đang phục vụ. |
-| Địa chỉ local | `127.0.0.1` | Địa chỉ bind mà server đang lắng nghe. |
-| Cổng | `8000` | Cổng TCP mà server dùng để nhận kết nối. |
+| Absolute path | `/cwd` | Root directory the server is serving. |
+| Local address | `127.0.0.1` | Bind address the server is listening on. |
+| Port | `8000` | TCP port the server uses to accept connections. |
 
-Cụm **`and subdirectories`** cho biết server phục vụ cây thư mục đó cùng các thư mục con. Ví dụ, nếu gốc là `/workspace/site`, tệp `/workspace/site/assets/app.css` có thể được yêu cầu bằng URL path `/assets/app.css`.
+The phrase **`and subdirectories`** indicates that the server serves that directory tree along with its subdirectories. For example, if the root is `/workspace/site`, the file `/workspace/site/assets/app.css` can be requested via the URL path `/assets/app.css`.
 
-Đường dẫn trong dòng `Serving` là **đường dẫn tuyệt đối**, không còn phụ thuộc vào cách bạn viết đường dẫn tương đối trên command line. Đây là cách trực tiếp để phát hiện việc server đang đứng nhầm CWD hoặc chọn sai giá trị `-d`.
+The path in the `Serving` line is an **absolute path**, no longer dependent on how you wrote a relative path on the command line. This is a direct way to catch when the server is running from the wrong CWD or was passed the wrong `-d` value.
 
-Trên Windows, đường dẫn có thể có dạng:
+On Windows, the path may look like:
 
 ```text
 Serving C:\Projects\demo\public and subdirectories on 127.0.0.1 port 8080
 ```
 
-Trên Linux/macOS, đường dẫn thường có dạng:
+On Linux/macOS, the path usually looks like:
 
 ```text
 Serving /home/dev/demo/public and subdirectories on 127.0.0.1 port 8080
 ```
 
-Đường dẫn ví dụ chỉ minh họa hình thức. Máy của bạn sẽ hiển thị vị trí thực tế.
+The example paths only illustrate the format. Your machine will show the actual location.
 
-### 2.3. Dòng URL: địa chỉ gợi ý để mở bằng client
+### 2.3. The URL line: suggested address to open with a client
 
 ```text
 URL http://127.0.0.1:8000/
 ```
 
-Dòng này cung cấp URL để bạn mở bằng trình duyệt hoặc gửi request HTTP. Cấu trúc gồm:
+This line provides the URL for you to open in a browser or send HTTP requests to. Its structure includes:
 
-- `http://`: giao thức HTTP.
-- `127.0.0.1`: host/địa chỉ client dùng để kết nối.
-- `:8000`: cổng server.
-- `/`: đường dẫn gốc của document root.
+- `http://`: HTTP protocol.
+- `127.0.0.1`: host/address the client uses to connect.
+- `:8000`: server port.
+- `/`: root path of the document root.
 
-Nếu bạn đổi cổng bằng `-p 8080`, URL sẽ phản ánh cổng mới. Nếu bind IPv6 loopback, URL có thể dùng dạng `http://[::1]:8000/`; địa chỉ IPv6 trong URL phải được đặt trong ngoặc vuông.
+If you change the port with `-p 8080`, the URL reflects the new port. If bound to IPv6 loopback, the URL may take the form `http://[::1]:8000/`; IPv6 addresses in URLs must be enclosed in square brackets.
 
-**Dùng URL được in ra làm điểm bắt đầu**, sau đó bổ sung path của tài nguyên nếu cần, ví dụ `/assets/app.css` hoặc `/data/sample.json`.
+**Use the printed URL as your starting point**, then append resource paths as needed, such as `/assets/app.css` or `/data/sample.json`.
 
-## 3. Đọc thông báo khi truyền tham số tùy chỉnh
+## 3. Reading the Message When Passing Custom Options
 
-Thông báo không chỉ hữu ích với cấu hình mặc định. Bạn có thể dùng nó để xác minh các tham số đã truyền.
+The message is not only useful for the default configuration. You can use it to verify the arguments you passed.
 
-Giả sử cấu trúc dự án:
+Suppose the project structure is:
 
 ```text
 demo/
@@ -112,59 +112,59 @@ demo/
         └── sample.json
 ```
 
-Chạy từ thư mục `demo`:
+Run from the `demo` directory:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Nếu khởi động thành công, thông báo sẽ có dạng tương tự:
+If startup succeeds, the message will look similar to:
 
 ```text
 Serving /absolute/path/to/demo/public and subdirectories on 127.0.0.1 port 8080
 URL http://127.0.0.1:8080/
 ```
 
-Đối chiếu từng giá trị:
+Match each value:
 
-| Tham số | Điều cần xác nhận trong output |
+| Parameter | What to verify in the output |
 | --- | --- |
-| `-d ./public` | Đường dẫn sau `Serving` phải trỏ tới thư mục `public` mong muốn. |
-| `-b 127.0.0.1` | Địa chỉ sau từ `on` phải là `127.0.0.1`. |
-| `-p 8080` | Phần `port` phải là `8080`. |
-| `-o info` | Điều khiển log request sau khi server chạy; không thay đổi document root, bind address hoặc port. |
+| `-d ./public` | The path after `Serving` must point to the desired `public` directory. |
+| `-b 127.0.0.1` | The address after `on` must be `127.0.0.1`. |
+| `-p 8080` | The `port` part must be `8080`. |
+| `-o info` | Controls request logs after the server runs; does not change document root, bind address, or port. |
 
-Nếu một trong ba giá trị đường dẫn, địa chỉ hoặc cổng khác dự kiến, dừng server bằng Ctrl+C và kiểm tra lại lệnh trước khi tiếp tục thử nghiệm.
+If any of the three values—path, address, or port—differs from what you expected, stop the server with Ctrl+C and check the command before continuing tests.
 
-## 4. Phân biệt đường dẫn đã nhập với đường dẫn tuyệt đối được in
+## 4. Distinguishing the Entered Path from the Printed Absolute Path
 
-### 4.1. Đường dẫn tương đối được giải quyết từ CWD
+### 4.1. Relative paths are resolved from the CWD
 
-Ví dụ:
+Example:
 
 ```sh
 jwebserver -d ./public
 ```
 
-Nếu terminal đang ở `/workspace/demo`, đường dẫn được giải quyết thành `/workspace/demo/public`. Dòng `Serving` sẽ cho biết đường dẫn tuyệt đối sau khi được giải quyết.
+If the terminal is at `/workspace/demo`, the path resolves to `/workspace/demo/public`. The `Serving` line shows the absolute path after resolution.
 
-Trên Windows PowerShell, kiểm tra CWD bằng:
+On Windows PowerShell, check CWD with:
 
 ```powershell
 Get-Location
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```sh
 pwd
 ```
 
-Đừng giả định `./public` được tính từ thư mục cài JDK, vị trí executable `jwebserver` hoặc thư mục chứa mã nguồn. Nó được tính từ working directory của tiến trình tại thời điểm khởi chạy.
+Do not assume `./public` is resolved from the JDK installation directory, the `jwebserver` executable location, or the source code directory. It is resolved from the process's working directory at launch time.
 
-### 4.2. Đường dẫn tuyệt đối giúp loại bỏ sự mơ hồ
+### 4.2. Absolute paths eliminate ambiguity
 
-Bạn có thể chỉ định trực tiếp:
+You can specify directly:
 
 **Windows PowerShell:**
 
@@ -178,91 +178,91 @@ jwebserver -d 'C:\Projects\demo\public' -p 8080
 jwebserver -d '/workspace/demo/public' -p 8080
 ```
 
-Sau khi khởi động, so sánh đường dẫn tuyệt đối được in sau `Serving` với thư mục mà bạn dự định chia sẻ. Nếu hai đường dẫn khác nhau, hãy dừng server và sửa lại lệnh.
+After startup, compare the absolute path printed after `Serving` with the directory you intend to share. If the two paths differ, stop the server and fix the command.
 
-### 4.3. Đường dẫn chứa khoảng trắng
+### 4.3. Paths containing spaces
 
-Ví dụ:
+Example:
 
 ```sh
 jwebserver -d "./My Web Project/site files" -p 8080
 ```
 
-Hoặc trên PowerShell:
+Or in PowerShell:
 
 ```powershell
 jwebserver -d 'C:\Dev Workspace\My Web Project\site files' -p 8080
 ```
 
-Shell cần truyền toàn bộ đường dẫn thành **một đối số**. Khi server khởi động, dòng `Serving` giúp xác nhận tên thư mục có khoảng trắng đã được hiểu đúng và đường dẫn tuyệt đối trỏ đúng vị trí.
+The shell needs to pass the entire path as **one argument**. When the server starts, the `Serving` line confirms that the directory name with spaces was parsed properly and the absolute path points to the right location.
 
-## 5. Đọc thông báo khi bind vào mọi giao diện
+## 5. Reading the Message When Binding All Interfaces
 
-Nếu chạy:
+If you run:
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d ./public
 ```
 
-Thông báo trong tài liệu có dạng:
+The message in the documentation takes the form:
 
 ```text
 Serving /cwd and subdirectories on 0.0.0.0 (all interfaces) port 8080
 URL http://123.456.7.891:8080/
 ```
 
-Cách đọc:
+How to read it:
 
-- `/cwd`: đường dẫn tuyệt đối của document root trong ví dụ.
-- `0.0.0.0 (all interfaces)`: server bind vào wildcard IPv4, lắng nghe trên các giao diện IPv4 phù hợp.
-- `8080`: cổng server.
-- Dòng `URL`: URL gợi ý được in trong ví dụ tài liệu.
+- `/cwd`: absolute path of the document root in the example.
+- `0.0.0.0 (all interfaces)`: server bound to IPv4 wildcard, listening on eligible IPv4 interfaces.
+- `8080`: server port.
+- `URL` line: suggested URL printed in the documentation example.
 
-Địa chỉ `123.456.7.891` trong tài liệu Oracle là **giá trị minh họa**, không phải IP thật để sao chép. Khi bind wildcard, client từ xa phải dùng **địa chỉ IP thực của máy chạy server** có thể định tuyến tới được. Không dùng `0.0.0.0` làm host đích trong trình duyệt.
+The address `123.456.7.891` in the Oracle documentation is an **illustrative placeholder**, not a real IP to copy. When binding a wildcard, remote clients must use a **real, routable IP address of the server machine**. Do not use `0.0.0.0` as the destination host in a browser.
 
-Nếu bạn cần IPv6, `-b ::` là wildcard IPv6; khả năng nhận cả IPv4 còn tùy chế độ dual-stack của hệ điều hành/socket. Dòng `Serving` cho biết địa chỉ bind, còn khả năng truy cập từ thiết bị khác vẫn phụ thuộc firewall, routing và cấu hình mạng.
+If you need IPv6, `-b ::` is the IPv6 wildcard; whether IPv4 is also accepted depends on the OS/socket dual-stack mode. The `Serving` line tells you the bind address, whereas reachability from another device still depends on firewalls, routing, and network configuration.
 
-**Lưu ý:** bind mọi giao diện có thể làm server tiếp cận được từ nhiều mạng hơn. Chỉ sử dụng khi đã kiểm tra document root và chắc chắn không làm lộ dữ liệu nhạy cảm.
+**Note:** binding all interfaces can make the server reachable from more networks. Only use it after inspecting the document root and ensuring no sensitive data is exposed.
 
-## 6. Kiểm chứng ba thành phần bằng request HTTP
+## 6. Verifying All Three Components with HTTP Requests
 
-Thông báo khởi động cho biết cấu hình dự kiến của server. Bạn có thể kiểm chứng tiếp bằng cách gửi request tới URL đó.
+The startup message shows the server's intended configuration. You can verify further by sending requests to that URL.
 
-Giả sử output là:
+Suppose the output is:
 
 ```text
 Serving /workspace/demo/public and subdirectories on 127.0.0.1 port 8080
 URL http://127.0.0.1:8080/
 ```
 
-Mở terminal thứ hai:
+Open a second terminal:
 
 ```sh
-# Kiểm tra trang chủ:
+# Check home page:
 curl -i http://127.0.0.1:8080/
 
-# Kiểm tra tài nguyên trong thư mục con:
+# Check resource in a subdirectory:
 curl -I http://127.0.0.1:8080/assets/app.css
 
-# Kiểm tra đường dẫn không tồn tại:
+# Check a non-existent path:
 curl -i http://127.0.0.1:8080/missing.html
 ```
 
-Kết quả thường thấy:
+Typical results:
 
-| Request | Kết quả | Kiểm chứng |
+| Request | Result | Verification |
 | --- | --- | --- |
-| `GET /` | `200 OK` nếu có trang index | Server trả tài nguyên từ document root. |
-| `HEAD /assets/app.css` | `200 OK` nếu tệp tồn tại, không có body | URL path được ánh xạ vào thư mục con. |
-| `GET /missing.html` | `404 Not Found` nếu tệp không tồn tại | Request đã tới server nhưng không tìm thấy tài nguyên. |
+| `GET /` | `200 OK` if an index page exists | Server returns the resource from the document root. |
+| `HEAD /assets/app.css` | `200 OK` if file exists, no body | URL path maps into the subdirectory. |
+| `GET /missing.html` | `404 Not Found` if file does not exist | Request reached the server, but the resource was not found. |
 
-Nếu output ghi cổng `8080` mà bạn truy cập `8000`, đó là URL sai cổng. Nếu output ghi `127.0.0.1` nhưng bạn dùng địa chỉ LAN từ thiết bị khác, listener loopback không nhận kết nối từ thiết bị đó.
+If the output states port `8080` and you access `8000`, that URL uses the wrong port. If the output states `127.0.0.1` and you use a LAN address from another device, the loopback listener will not accept connections from that device.
 
-Trên Windows PowerShell 5.1, gọi `curl.exe` thay cho `curl` nếu `curl` đang là alias của `Invoke-WebRequest`.
+On Windows PowerShell 5.1, invoke `curl.exe` instead of `curl` if `curl` is aliased to `Invoke-WebRequest`.
 
-## 7. Đối chiếu thông báo với listener của hệ điều hành
+## 7. Matching the Message Against the OS Listener
 
-Đôi khi cần xác nhận tiến trình thực sự đang lắng nghe ở địa chỉ/cổng nào. Có thể kiểm tra socket LISTEN bằng công cụ của hệ điều hành.
+Sometimes you need to confirm which address/port the process is actually listening on. You can inspect LISTEN sockets using OS tools.
 
 ### Windows PowerShell
 
@@ -283,88 +283,88 @@ ss -ltnp 'sport = :8080'
 lsof -nP -iTCP:8080 -sTCP:LISTEN
 ```
 
-Đối chiếu kết quả:
+Compare results:
 
-| Startup banner | Listener hệ điều hành | Cách hiểu |
+| Startup banner | OS listener | Interpretation |
 | --- | --- | --- |
-| `on 127.0.0.1 port 8080` | `127.0.0.1:8080` | IPv4 loopback trên cổng 8080. |
-| `on ::1 port 8080` | `[::1]:8080` | IPv6 loopback trên cổng 8080. |
-| `on 192.168.1.25 port 8080` | `192.168.1.25:8080` | Địa chỉ IPv4 local cụ thể. |
-| `on 0.0.0.0 (all interfaces) port 8080` | `0.0.0.0:8080` | Wildcard IPv4. |
-| `on :: (all interfaces) port 8080` | `[::]:8080` | Wildcard IPv6; dual-stack tùy cấu hình. |
+| `on 127.0.0.1 port 8080` | `127.0.0.1:8080` | IPv4 loopback on port 8080. |
+| `on ::1 port 8080` | `[::1]:8080` | IPv6 loopback on port 8080. |
+| `on 192.168.1.25 port 8080` | `192.168.1.25:8080` | Specific local IPv4 address. |
+| `on 0.0.0.0 (all interfaces) port 8080` | `0.0.0.0:8080` | IPv4 wildcard. |
+| `on :: (all interfaces) port 8080` | `[::]:8080` | IPv6 wildcard; dual-stack depends on configuration. |
 
-Công cụ của hệ điều hành có thể trình bày IPv6 bằng dấu ngoặc vuông hoặc dạng rút gọn khác. Hãy đối chiếu địa chỉ, cổng và PID; nếu có nhiều listener, xác định đúng tiến trình đang chạy `jwebserver`.
+OS tools may format IPv6 using square brackets or different shortened notations. Compare the address, port, and PID; if multiple listeners exist, identify the exact process running `jwebserver`.
 
-## 8. Khi không thấy thông báo khởi động như mong đợi
+## 8. When the Expected Startup Message Does Not Appear
 
-Nếu server khởi động thành công, tài liệu Oracle mô tả rằng thông tin địa chỉ local và đường dẫn tuyệt đối được in ra `System.out`. Khi không thấy dòng `Serving` hoặc `URL`, hãy kiểm tra các khả năng sau:
+If the server starts successfully, Oracle's documentation states that the local address and absolute path are printed to `System.out`. When you do not see the `Serving` or `URL` line, check the following possibilities:
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Lệnh báo `Address already in use` | Địa chỉ/cổng đã có tiến trình khác lắng nghe. | Kiểm tra listener/PID hoặc chọn cổng khác bằng `-p`. |
-| Lệnh báo `Cannot assign requested address` | Địa chỉ được truyền bằng `-b` không thuộc máy hoặc giao diện hiện không khả dụng. | Kiểm tra IP local và dùng địa chỉ hợp lệ. |
-| Lệnh báo thư mục không hợp lệ | Giá trị `-d` sai, không tồn tại hoặc không phải thư mục có thể truy cập. | Kiểm tra CWD, đường dẫn và quyền đọc. |
-| Chỉ thấy log lỗi, không thấy dòng Serving | Server chưa khởi động thành công. | Đọc exception đầu tiên và xử lý nguyên nhân trước khi thử HTTP. |
-| Output được chuyển hướng sang tệp | `System.out` không còn hiển thị trực tiếp ở terminal. | Kiểm tra tệp đích của shell redirection. |
-| Có banner nhưng request không kết nối | Client dùng sai host/cổng hoặc firewall/mạng chặn. | Dùng URL từ banner, kiểm tra listener và kết nối TCP. |
-| Request kết nối nhưng trả `404` | Tệp không nằm dưới document root hoặc URL path sai. | Đọc lại đường dẫn sau Serving và kiểm tra cây tài nguyên. |
+| Command reports `Address already in use` | Address/port already has another process listening. | Check listeners/PIDs or pick another port with `-p`. |
+| Command reports `Cannot assign requested address` | Address passed via `-b` does not belong to the machine or the interface is currently unavailable. | Check local IPs and use a valid address. |
+| Command reports invalid directory | `-d` value is wrong, does not exist, or is not an accessible directory. | Check CWD, path, and read permissions. |
+| Only error logs appear, no Serving line | Server has not started successfully. | Read the first exception and resolve the cause before trying HTTP. |
+| Output was redirected to a file | `System.out` no longer displays directly in the terminal. | Check the target file of your shell redirection. |
+| Banner appears, but requests fail to connect | Client uses wrong host/port or firewall/network blocks it. | Use the URL from the banner, check the listener and TCP connectivity. |
+| Request connects but returns `404` | File is not under document root or URL path is wrong. | Re-read the path after Serving and check the resource tree. |
 
-### 8.1. Mức log none không tắt startup banner
+### 8.1. Log level `none` does not suppress the startup banner
 
-Tùy chọn `-o none` điều khiển log từng request HTTP. Nó không có nghĩa mọi thông báo khởi động đều bị tắt. Khi khởi động thành công, banner về địa chỉ local, thư mục phục vụ và URL vẫn được in theo mô tả của công cụ.
+The `-o none` option controls logging for individual HTTP requests. It does not mean all startup messages are disabled. Upon successful startup, the banner showing the local address, served directory, and URL is still printed according to the tool specification.
 
-Ví dụ:
+Example:
 
 ```sh
 jwebserver -o none -p 8080 -d ./public
 ```
 
-Bạn vẫn cần đọc banner để xác nhận cấu hình; sau đó các request sẽ không được ghi log như ở mức `info`/`verbose`.
+You still need to read the banner to confirm configuration; afterward, requests will not be logged as they are at `info`/`verbose` levels.
 
-### 8.2. Output redirection có thể làm banner không hiện ở màn hình
+### 8.2. Output redirection can keep the banner off the screen
 
-Trên Linux/macOS hoặc Command Prompt:
+On Linux/macOS or Command Prompt:
 
 ```sh
 jwebserver -p 8080 -d ./public > jwebserver.log 2>&1
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 jwebserver -p 8080 -d .\public *> jwebserver.log
 ```
 
-Các lệnh trên chuyển output của tiến trình sang tệp. Nếu terminal không hiện banner, hãy đọc đúng tệp log ở CWD của shell. Đây là hành vi chuyển hướng của shell, không phải thay đổi cách `jwebserver` khởi động.
+These commands redirect process output to a file. If the terminal does not show the banner, read the exact log file in the shell's CWD. This is shell redirection behavior, not a change in how `jwebserver` starts.
 
-## 9. Checklist đọc banner trước khi tiếp tục
+## 9. Checklist for Reading the Banner Before Proceeding
 
-Sau mỗi lần khởi động server, hãy xác nhận:
+After each server startup, verify:
 
-- [ ] Có thông báo khởi động thành công và dòng `Serving`.
-- [ ] Đường dẫn tuyệt đối sau `Serving` đúng thư mục dự định chia sẻ.
-- [ ] Địa chỉ sau từ `on` đúng với cấu hình bind mong muốn.
-- [ ] Cổng hiển thị trùng với tùy chọn `-p` hoặc mặc định `8000`.
-- [ ] URL có đúng host, cổng và định dạng IPv6 nếu cần.
-- [ ] Nếu bind wildcard, client dùng IP thật của máy chủ thay vì `0.0.0.0` hoặc `::`.
-- [ ] Đã gửi một request HTTP để xác minh trang/tài nguyên thực tế.
-- [ ] Đã kiểm tra phạm vi document root và không chia sẻ tệp nhạy cảm ngoài ý muốn.
+- [ ] There is a successful startup message and a `Serving` line.
+- [ ] The absolute path after `Serving` matches the directory you intend to share.
+- [ ] The address after `on` matches the desired bind configuration.
+- [ ] The displayed port matches the `-p` option or default `8000`.
+- [ ] The URL has the right host, port, and IPv6 format if needed.
+- [ ] If binding wildcard, clients use the server machine's real IP instead of `0.0.0.0` or `::`.
+- [ ] Sent an HTTP request to verify the actual page/resource.
+- [ ] Checked document root scope so no sensitive files are accidentally shared.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. Chạy `jwebserver` không tham số. Chép lại ba dòng thông báo và giải thích vai trò của `Binding`, `Serving` và `URL`.
-2. Chạy `jwebserver -d ./public -p 8080 -b 127.0.0.1`. So sánh đường dẫn, địa chỉ và cổng trong banner với các tham số đã truyền.
-3. Đổi CWD sang thư mục cha rồi chạy lại với đường dẫn tương đối. Giải thích vì sao đường dẫn tuyệt đối sau `Serving` thay đổi.
-4. Dùng đường dẫn có khoảng trắng. Xác minh shell đã truyền đúng đối số bằng cách đọc dòng `Serving`.
-5. Bind `0.0.0.0`. Giải thích vì sao địa chỉ trong dòng Serving không phải host nên nhập vào trình duyệt và cần dùng IP thật của máy.
-6. Dùng `curl -i` gửi request tới URL in ra. Phân biệt lỗi kết nối với HTTP `404`.
-7. Chạy với `-o none` và xác nhận banner khởi động vẫn có thể xuất hiện dù log request bị tắt.
-8. Chuyển hướng output vào tệp, sau đó tìm và đọc banner trong tệp đó.
+1. Run `jwebserver` without arguments. Copy the three message lines and explain the roles of `Binding`, `Serving`, and `URL`.
+2. Run `jwebserver -d ./public -p 8080 -b 127.0.0.1`. Compare the path, address, and port in the banner against the parameters passed.
+3. Change CWD to the parent directory and rerun with a relative path. Explain why the absolute path after `Serving` changes.
+4. Use a path with spaces. Verify the shell passed the argument properly by reading the `Serving` line.
+5. Bind `0.0.0.0`. Explain why the address in the Serving line is not the host to enter in a browser and why the machine's real IP must be used.
+6. Use `curl -i` to send a request to the printed URL. Distinguish a connection error from HTTP `404`.
+7. Run with `-o none` and confirm the startup banner can still appear even though request logs are disabled.
+8. Redirect output to a file, then locate and read the banner inside that file.
 
-**Tiêu chí hoàn thành:** bạn có thể đọc banner để xác định chính xác thư mục tuyệt đối đang phục vụ, địa chỉ bind, cổng và URL; phân biệt địa chỉ bind wildcard với host client; đồng thời xác minh cấu hình bằng HTTP request và listener của hệ điều hành.
+**Completion criteria:** you can read the banner to accurately identify the served absolute directory, bind address, port, and URL; distinguish wildcard bind addresses from client hosts; and verify configuration using HTTP requests and OS listeners.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): xác nhận thông báo khởi động, địa chỉ local, đường dẫn tuyệt đối, cổng, URL và ví dụ bind wildcard.
-- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module cung cấp công cụ `jwebserver` và mục đích phát triển/thử nghiệm.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): nguồn gốc tính năng được giới thiệu từ Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): confirms startup messages, local address, absolute path, port, URL, and wildcard bind examples.
+- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module providing the `jwebserver` tool and its development/testing purpose.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): origin of the feature introduced in Java 18.

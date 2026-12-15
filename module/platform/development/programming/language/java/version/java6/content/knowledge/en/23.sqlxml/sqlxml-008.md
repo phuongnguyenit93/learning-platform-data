@@ -1,41 +1,41 @@
-# SQLXML: free(), ranh giới giao dịch và tránh dùng sau khi giải phóng
+# SQLXML: free(), Transaction Boundaries, and Avoiding Use-After-Free
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Đối tượng `java.sql.SQLXML` không phải một `String` lưu XML có thể giữ mãi trong bộ nhớ ứng dụng. JDBC có thể triển khai SQLXML như **một locator/handle gắn với connection và transaction**, giữ tài nguyên tại driver hoặc cơ sở dữ liệu. Một lỗi thường gặp là lấy SQLXML từ `ResultSet`, đóng connection hoặc gọi `free()`, rồi tiếp tục đọc hay bind nó trong một bước khác.
+A `java.sql.SQLXML` object is not an XML-holding `String` you can keep indefinitely in application memory. JDBC may implement SQLXML as **a locator/handle tied to a connection and transaction**, holding resources in the driver or database. A common bug is retrieving SQLXML from a `ResultSet`, closing the connection or calling `free()`, and then attempting to read or bind it in another step.
 
-Bài này tập trung vào **quyền sở hữu, thời điểm kết thúc sử dụng, ranh giới giao dịch và việc phòng ngừa use-after-free**. Sau khi học, bạn sẽ:
+This lesson focuses on **ownership, end-of-use timing, transaction boundaries, and preventing use-after-free**. After studying it, you will be able to:
 
-- Giải thích hợp đồng của `SQLXML.free()`: giải phóng tài nguyên, không thể dùng tiếp, gọi lại là **no-op**, và lỗi `SQLException` có thể phát sinh khi giải phóng.
-- Biết điều gì vẫn được phép **sau free** và điều gì phải bị từ chối; không coi `free` giống `commit` hay `Connection.close`.
-- Phân biệt **giới hạn do application chủ động kết thúc** (`free`) với **vòng đời theo transaction/connection** do driver quản lý.
-- Hiểu Javadoc Java SE 26 bảo đảm SQLXML **hợp lệ trong giao dịch được tạo ra**, nhưng không hứa mọi driver hủy chính xác ngay khi `commit/rollback` hay cho phép dùng sau ranh giới đó.
-- Sắp xếp đúng `createSQLXML → write → close writer/stream → setSQLXML → execute → free → commit/rollback` trong một luồng nghiệp vụ an toàn; nêu rõ những chi tiết driver-dependent.
-- Đọc SQLXML từ `ResultSet.getSQLXML` trong phạm vi ResultSet, statement, connection, transaction; phân biệt SQL `NULL` với object đã free.
-- Tránh giải phóng **quá sớm** trước khi driver tiêu thụ dữ liệu tại `PreparedStatement.executeUpdate`, và tránh giữ SQLXML qua request/connection-pool checkout.
-- Dùng `try/finally` cho Java 17–25, hoặc một `AutoCloseable` adapter để có **suppressed exceptions** với try-with-resources.
-- Biết thay đổi mới của **Java 26/JDBC 4.5**: `SQLXML extends AutoCloseable`; default `close()` gọi `free()`, trong khi `javac --release 17` vẫn cần `free` hoặc adapter.
-- Chạy một chương trình **Java 17+ không cần database** với 24 kiểm thử assertions về free, transaction boundaries, premature release, stream lifecycle, closed connection và adapter.
+- Explain the contract of `SQLXML.free()`: releases resources, disables further use, repeated calls are **no-ops**, and `SQLException` may arise during release.
+- Know what remains permitted **after free** and what must be rejected; never treat `free` as `commit` or `Connection.close`.
+- Distinguish **application-initiated termination** (`free`) from **transaction/connection-scoped lifetime** managed by the driver.
+- Understand that Java SE 26 Javadoc guarantees SQLXML is **valid within the transaction in which it was created**, without promising every driver invalidates it immediately upon `commit/rollback` or permits use past that boundary.
+- Sequence `createSQLXML → write → close writer/stream → setSQLXML → execute → free → commit/rollback` properly in a safe business flow, noting driver-dependent details.
+- Read SQLXML from `ResultSet.getSQLXML` within ResultSet, statement, connection, and transaction scope; distinguish SQL `NULL` from a freed object.
+- Avoid freeing **too early** before the driver consumes data at `PreparedStatement.executeUpdate`, and avoid retaining SQLXML across requests/connection-pool checkouts.
+- Use `try/finally` for Java 17–25, or an `AutoCloseable` adapter to get **suppressed exceptions** with try-with-resources.
+- Know the **Java 26/JDBC 4.5** change: `SQLXML extends AutoCloseable`; default `close()` calls `free()`, while `javac --release 17` still requires `free` or an adapter.
+- Run a **database-free Java 17+ program** with 24 assertion checks covering free, transaction boundaries, premature release, stream lifecycle, closed connections, and an adapter.
 
-**Phạm vi hiện hành:** `SQLXML` thuộc `java.sql` và vẫn được hỗ trợ trong Java SE 26. Chỉ dùng kiến thức còn áp dụng ngày nay; không dựa vào behavior lỗi thời, không giả định mọi driver đều giống nhau. Phần mô phỏng giao dịch được đánh dấu rõ là **test double**, không phải kết quả của một DBMS thật.
+**Current scope:** `SQLXML` belongs to `java.sql` and remains supported in Java SE 26. Use only currently applicable knowledge; do not rely on obsolete behavior or assume all drivers behave identically. Transaction simulation is clearly labeled a **test double**, not output from a real DBMS.
 
-## 1. Ba khái niệm phải tách biệt: release, transaction, connection
+## 1. Three Concepts to Separate: Release, Transaction, Connection
 
-Một workflow dùng SQLXML chịu ba loại vòng đời **khác nhau**:
+A workflow using SQLXML is governed by three **distinct** lifecycles:
 
-| Vòng đời | Đối tượng quản lý | Sự kiện chính | Ý nghĩa |
+| Lifecycle | Managing object | Key event | Meaning |
 | --- | --- | --- | --- |
-| **SQLXML resource** | `SQLXML` | `free()` (hoặc `close()` ở JDK 26+) | Giải phóng tài nguyên của **chính object SQLXML**, làm object không đọc/ghi được nữa |
-| **Database transaction** | `Connection` và DBMS | `commit()` / `rollback()`, autocommit | Chốt hoặc hoàn tác thay đổi SQL và kết thúc transaction theo semantics database |
-| **Logical JDBC connection** | `Connection`, thường do pool cấp | `close()` | Đóng handle mà application sở hữu; với pool có thể là **trả connection về pool**, không phải đóng vật lý |
+| **SQLXML resource** | `SQLXML` | `free()` (or `close()` on JDK 26+) | Releases resources of the **SQLXML object itself**, rendering it unreadable/unwritable |
+| **Database transaction** | `Connection` and DBMS | `commit()` / `rollback()`, autocommit | Commits or reverts SQL changes and ends the transaction per database semantics |
+| **Logical JDBC connection** | `Connection`, often pooled | `close()` | Closes the application-owned handle; with a pool, may **return the connection to the pool** rather than physically closing it |
 
-**Không đồng nhất:** `xml.free()` **không** commit, không rollback, không xóa giá trị XML đã lưu thành công trong bảng, không đóng `PreparedStatement` và không trả `Connection` về pool.
+**Not identical:** `xml.free()` **does not** commit, does not roll back, does not delete an XML value already saved in a table, does not close `PreparedStatement`, and does not return `Connection` to the pool.
 
-**Không đồng nhất:** `connection.commit()` **không tự bảo đảm** mọi SQLXML bị free đúng lúc, hoặc sau commit luôn đọc/ghi được với locator cũ. JDBC SQLXML lifetime gắn với transaction; ứng dụng nên giới hạn sử dụng trong phạm vi đó và free tài nguyên theo code.
+**Not identical:** `connection.commit()` **does not guarantee** every SQLXML is freed on time, or that reading/writing with the old locator always works after commit. JDBC SQLXML lifetime is tied to the transaction; applications should bound usage within that scope and explicitly free resources in code.
 
-**Không đồng nhất:** `connection.close()` cũng không phải cái cớ để bỏ `SQLXML.free()` trong code Java 17+. Đóng các resource đúng quyền sở hữu giúp tránh leak, kể cả khi driver có cơ chế dọn bổ sung.
+**Not identical:** `connection.close()` is not an excuse to omit `SQLXML.free()` in Java 17+ code. Closing resources per ownership helps prevent leaks even when drivers have supplemental cleanup mechanisms.
 
-### Ví dụ kiến trúc
+### Architectural example
 
 ```text
 Request / Repository
@@ -47,50 +47,50 @@ Request / Repository
     |      +-- SQLXML object X (driver locator)       |
     |      |      |                                  |
     |      |      +-- initialize / bind / execute     |
-    |      |      +-- X.free()  <-- kết thúc dùng X    |
+    |      |      +-- X.free()  <-- done using X     |
     |      |                                         |
-    |      +-- commit / rollback  <-- kết thúc T1     |
+    |      +-- commit / rollback  <-- ends T1        |
     |                                                |
-    +-- Connection.close() <-- kết thúc dùng handle -+
+    +-- Connection.close() <-- done using handle ----+
 ```
 
-Khi thiết kế API repository, hãy đặt **phạm vi SQLXML hẹp**. Đừng truyền trực tiếp `SQLXML` lên controller hoặc trả handle của nó cho một job chạy sau khi transaction đã kết thúc.
+When designing repository APIs, keep **SQLXML scope narrow**. Do not pass `SQLXML` directly up to controllers or hand its reference to a job running after the transaction has ended.
 
-## 2. `SQLXML.free()`: hợp đồng chính xác
+## 2. `SQLXML.free()`: Exact Contract
 
-Chữ ký Java SE hiện hành:
+Current Java SE signature:
 
 ```java
 void free() throws SQLException;
 ```
 
-Tài liệu chính thức Java SE 26 nêu:
+Official Java SE 26 documentation states:
 
-1. `free()` đóng và giải phóng tài nguyên do object SQLXML giữ.
-2. Sau khi giải phóng, SQLXML **không thể đọc hoặc ghi**.
-3. Mọi lời gọi khác ngoài `free()` — và `close()` ở JDK 26+ — sẽ dẫn đến `SQLException` nếu object đã được free/closed.
-4. Nếu gọi `free()` nhiều lần, các lần tiếp theo **không có thêm tác dụng (no-op)**.
-5. `free()` khai báo `throws SQLException` nếu việc release lỗi; `SQLFeatureNotSupportedException` cũng được liệt kê trong Javadoc cho driver không hỗ trợ method.
+1. `free()` closes and releases the resources held by the SQLXML object.
+2. Once freed, SQLXML **can neither be read nor written**.
+3. Any method invocation other than `free()` — and `close()` in JDK 26+ — results in `SQLException` if the object has been freed/closed.
+4. Calling `free()` multiple times has **no additional effect (no-op)** on subsequent calls.
+5. `free()` declares `throws SQLException` if releasing fails; `SQLFeatureNotSupportedException` is also listed in Javadoc for drivers lacking method support.
 
-Nghĩa là:
+Meaning:
 
 ```java
 SQLXML xml = connection.createSQLXML();
 try {
     xml.setString("<message>Xin chào</message>");
-    // Bind và execute khi XML còn hợp lệ.
+    // Bind and execute while XML is still valid.
 } finally {
     xml.free();
 }
 ```
 
-Đây là **snippet tích hợp trong một method**, cần `connection` còn mở. Không nên gọi `xml.getString()` sau `finally` để kiểm tra nội dung; object đã free. Cũng không được giả định có thể gọi `setString` lần nữa để “tái sử dụng bộ nhớ”.
+This is an **integration snippet inside a method**, requiring an open `connection`. Do not call `xml.getString()` after `finally` to inspect content; the object is already freed. Nor may you assume you can call `setString` again to "reuse memory".
 
-### 2.1. free() có idempotent không?
+### 2.1. Is free() idempotent?
 
-**Có**. Theo contract, `xml.free(); xml.free();` không khiến một giá trị đã freed trở nên hợp lệ trở lại và lần sau là no-op. Tuy nhiên, **không nên cố tình gọi lặp ở nhiều tầng code** chỉ vì hợp đồng cho phép: đó là dấu hiệu ownership không rõ.
+**Yes**. Per the contract, `xml.free(); xml.free();` does not make a freed value valid again and subsequent calls are no-ops. However, **do not intentionally call it repeatedly across layers** just because the contract allows it: that signals unclear ownership.
 
-Ví dụ thiết kế:
+Design example:
 
 ```java
 void releaseXml(SQLXML xml) throws SQLException {
@@ -100,31 +100,31 @@ void releaseXml(SQLXML xml) throws SQLException {
 }
 ```
 
-Snippet này chỉ phù hợp khi caller **thực sự sở hữu object** và chịu trách nhiệm giải phóng. Không cho cả tầng service, repository và framework cùng free một object mà không xác định owner.
+This snippet is only appropriate when the caller **truly owns the object** and is responsible for releasing it. Do not have service, repository, and framework layers all calling free on the same object without a clear owner.
 
-### 2.2. free() không có “giá trị trả về”
+### 2.2. free() has no "return value"
 
-`free` trả `void`. Đừng viết logic suy ra từ return value rằng dữ liệu đã commit hay rằng server đã xóa XML khỏi cột. Method nói về tài nguyên **JDBC object**, không phải về thao tác DML.
+`free` returns `void`. Do not write logic inferring from any return status that data was committed or that the server deleted XML from a column. The method concerns **JDBC object resources**, not DML operations.
 
-### 2.3. free() có thể lỗi
+### 2.3. free() can fail
 
-Ví dụ:
+Example:
 
 ```java
 try {
     xml.free();
 } catch (SQLException releaseFailure) {
-    // Ghi nhận lỗi giải phóng và bảo toàn nguyên nhân gốc khi thích hợp.
+    // Record release failure and preserve root cause when appropriate.
 }
 ```
 
-Đây là snippet, không có main. **Không nên catch và bỏ qua** mọi SQLException một cách vô thức. Nếu SQL operation đã thất bại trước đó, cần tránh lỗi cleanup che mất lỗi chính; mục 7 giải thích cách dùng adapter và suppressed exceptions.
+This is a snippet with no main. **Never blindly catch and ignore** every SQLException. If an SQL operation has already failed earlier, avoid letting cleanup errors mask the primary failure; section 7 explains using an adapter and suppressed exceptions.
 
-## 3. Điều gì xảy ra sau khi free?
+## 3. What Happens After free?
 
-Theo Java SE 26, các lời gọi sau đều **không còn hợp lệ** trên một `SQLXML` đã free:
+Per Java SE 26, the following calls are **no longer valid** on a freed `SQLXML`:
 
-| Thao tác | Kết quả mong đợi theo contract sau free |
+| Operation | Expected contract result after free |
 | --- | --- |
 | `getString()` | `SQLException` |
 | `getCharacterStream()` | `SQLException` |
@@ -134,14 +134,14 @@ Theo Java SE 26, các lời gọi sau đều **không còn hợp lệ** trên m�
 | `setCharacterStream()` | `SQLException` |
 | `setBinaryStream()` | `SQLException` |
 | `setResult(DOMResult.class)` | `SQLException` |
-| `free()` lần hai | No-op |
-| `close()` trên **JDK 26+** | No-op nếu đã đóng, theo `close` contract |
+| Second `free()` | No-op |
+| `close()` on **JDK 26+** | No-op if already closed, per `close` contract |
 
-**Đừng dùng `free` như `clear()` của một collection**. Nó **vô hiệu hóa** chính object, không chỉ xóa text rồi cho phép ghi một lần mới. Muốn tạo nội dung XML khác, dùng `Connection.createSQLXML()` để có đối tượng mới.
+**Do not treat `free` like a collection's `clear()`.** It **invalidates** the object itself rather than clearing text for a new write. To produce different XML content, call `Connection.createSQLXML()` to get a fresh object.
 
-### Sai và đúng
+### Wrong and right
 
-**Sai:**
+**Wrong:**
 
 ```java
 SQLXML xml = connection.createSQLXML();
@@ -150,7 +150,7 @@ xml.free();
 xml.setString("<second/>"); // SQLException: use-after-free
 ```
 
-**Đúng:**
+**Right:**
 
 ```java
 SQLXML first = connection.createSQLXML();
@@ -170,104 +170,104 @@ try {
 }
 ```
 
-Cả hai là **snippets tích hợp**, cần Connection và statement thật. Chúng cho thấy **object ownership**, không tự chạy một câu SQL.
+Both are **integration snippets**, requiring a real Connection and statements. They demonstrate **object ownership**, rather than running SQL statements standalone.
 
-### Không kiểm tra “đã free chưa” bằng cách gọi getter
+### Do not probe "is it freed yet" by calling a getter
 
-`SQLXML` không có method chuẩn `isFreed()` hay `isClosed()` trên Java 17. Đừng làm:
+`SQLXML` has no standard `isFreed()` or `isClosed()` method in Java 17. Do not do:
 
 ```java
 try {
-    xml.getString(); // Dùng để đoán object còn sống?
+    xml.getString(); // Used to guess if object is still alive?
 } catch (SQLException ignored) {
-    // Coi object đã free?
+    // Assume object was freed?
 }
 ```
 
-Cách này sai vì `getString()` là **read API chỉ nên gọi một lần**, có thể tiêu thụ trạng thái readable; `SQLException` còn có nhiều nguyên nhân như SQL error, XML malformed, hoặc state không readable **ngay cả khi chưa free**.
+This is wrong because `getString()` is a **single-use read API** that can consume the readable state; moreover, `SQLException` has many causes such as SQL errors, malformed XML, or non-readable state **even before free**.
 
-Tầng ứng dụng nên dùng **scope/ownership** để tránh use-after-free, không dùng phương thức đọc làm health-check.
+Application code should use **scope/ownership** to avoid use-after-free, not read methods as health checks.
 
-## 4. Đọc một lần, ghi một lần không phải điều kiện tương đương free
+## 4. Single-Read, Single-Write Is Not Equivalent to free
 
-`SQLXML` có hai nhóm trạng thái riêng:
+`SQLXML` has two separate state pairs:
 
 - **readable / not readable**
 - **writable / not writable**
 
-Các methods **đọc** gồm `getString`, `getCharacterStream`, `getBinaryStream`, `getSource`. Các methods **ghi** gồm `setString`, `setCharacterStream`, `setBinaryStream`, `setResult`.
+**Read** methods include `getString`, `getCharacterStream`, `getBinaryStream`, `getSource`. **Write** methods include `setString`, `setCharacterStream`, `setBinaryStream`, `setResult`.
 
-Theo Javadoc:
+Per Javadoc:
 
-- Gọi **một read method** sẽ chuyển sang **not readable**. Implementation có thể đồng thời chuyển sang not writable.
-- Gọi **một write method** sẽ chuyển sang **not writable**. Implementation có thể đồng thời chuyển sang not readable.
-- Gọi **free/close** sẽ chuyển cả hai sang trạng thái **không thể dùng**.
+- Calling **one read method** transitions to **not readable**. Implementations may simultaneously transition to not writable.
+- Calling **one write method** transitions to **not writable**. Implementations may simultaneously transition to not readable.
+- Calling **free/close** transitions both to an **unusable** state.
 
-Bảng giúp phân biệt:
+Distinction table:
 
-| Tình trạng | Đã free? | Có thể đọc/ghi? |
+| State | Freed yet? | Can read/write? |
 | --- | --- | --- |
-| Object mới từ `createSQLXML()` | Chưa | Chưa có XML content; cho phép **một** phương thức khởi tạo |
-| Đã `setString`/`setCharacterStream` | Chưa | Không ghi lại; **đọc lại cùng object có thể bị driver từ chối** |
-| Object từ `ResultSet.getSQLXML` chưa được đọc | Chưa | Có thể đọc qua **một** read API |
-| Đã gọi một read API | Chưa | Không đọc lại; driver có thể hạn chế ghi |
-| Đã gọi `free()` | **Rồi** | Không đọc, không ghi, không bind/execute với object đó |
-| Connection/transaction đã kết thúc | Không xác định | **Không dựa** vào object cũ, dù chưa free; quy tắc sau ranh giới phụ thuộc driver |
+| Fresh object from `createSQLXML()` | No | No XML content yet; allows **one** initialization method |
+| After `setString`/`setCharacterStream` | No | Cannot write again; **reading the same object may be rejected by driver** |
+| Unread object from `ResultSet.getSQLXML` | No | Can read via **one** read API |
+| After calling one read API | No | Cannot read again; driver may restrict writing |
+| After calling `free()` | **Yes** | Cannot read, write, or bind/execute with that object |
+| Connection/transaction ended | Indeterminate | **Do not rely** on old object even if not freed; post-boundary behavior depends on driver |
 
-**Hai loại lỗi khác nhau:** `SQLException` sau lần đọc thứ hai không nhất thiết chứng minh `free` đã xảy ra; nó có thể chỉ là trạng thái **not readable**. Đừng phân loại mọi lỗi SQLXML là “giải phóng quá sớm”.
+**Two distinct error types:** `SQLException` on a second read does not necessarily prove `free` happened; it may simply be **not readable** state. Do not classify every SQLXML error as "freed too early".
 
-### Không đọc lại object vừa dùng để ghi
+### Do not read back an object just used for writing
 
 ```java
 SQLXML xml = connection.createSQLXML();
 xml.setString("<ok/>");
-// Không bảo đảm: String copied = xml.getString();
+// Not guaranteed: String copied = xml.getString();
 ```
 
-Implementation được phép đánh dấu object **not readable** khi bắt đầu ghi. Nếu ứng dụng cần xác nhận XML trước khi gửi, kiểm tra chính `String` đầu vào bằng XML parser an toàn hoặc kiểm thử đối tượng nguồn, không đòi SQLXML tự cho read-back.
+Implementations are permitted to mark the object **not readable** as soon as writing begins. If the application needs to validate XML before sending, validate the input `String` with a secure XML parser or test the source object—do not require SQLXML to support read-back.
 
-## 5. Ranh giới transaction: điều Javadoc bảo đảm và không bảo đảm
+## 5. Transaction Boundaries: What Javadoc Guarantees and What It Does Not
 
-Javadoc Java SE 26 mô tả SQLXML thường được driver triển khai như **logical pointer** đến dữ liệu XML, và object **hợp lệ trong giao dịch mà nó được tạo**. Đây là cơ sở để lựa chọn scope sử dụng.
+Java SE 26 Javadoc states SQLXML is often implemented by drivers as a **logical pointer** to XML data, and the object **remains valid for the duration of the transaction in which it was created**. This is the basis for choosing usage scopes.
 
-### 5.1. Mức bảo đảm tối thiểu
+### 5.1. Minimum guarantee
 
-Một `SQLXML` được tạo/tải từ transaction T1 **được kỳ vọng sử dụng trong transaction đó**, trừ khi ứng dụng đã gọi `free/close`. Điều này không đồng nghĩa “DB lưu một object XML Java mãi mãi”. Có thể có dữ liệu/locator phía server, hoặc representation tối ưu của driver.
+An `SQLXML` created/fetched in transaction T1 **is expected to be used within that transaction**, unless the application has already called `free/close`. This does not mean "the DB keeps a Java XML object forever". There may be server-side data/locators or driver-optimized representations.
 
-**Hợp đồng không hứa object vẫn usable qua transaction T2**. Vì vậy ứng dụng portable không nên giữ SQLXML cũ sau `commit`/`rollback` để đọc hoặc cập nhật ở transaction kế tiếp.
+**The contract does not promise the object stays usable across transaction T2.** Therefore portable applications must not hold onto an old SQLXML past `commit`/`rollback` for reading or updating in a subsequent transaction.
 
-### 5.2. Không khẳng định tất cả driver đều invalid ngay sau commit
+### 5.2. Do not claim all drivers immediately invalidate right after commit
 
-Có driver materialize XML thành dữ liệu client-side, có driver giữ locator gắn transaction. **Không có quy tắc chung rằng `commit()` luôn tự gọi `free()`, hoặc mọi `getString()` sau `commit` luôn phải ném `SQLException`**. Muốn biết behavior cụ thể, cần tài liệu và integration tests của driver/DBMS.
+Some drivers materialize XML into client-side data, while others hold transaction-bound locators. **There is no universal rule that `commit()` always calls `free()` automatically, or that every `getString()` after `commit` must throw `SQLException`.** To know exact behavior, consult the driver/DBMS documentation and integration tests.
 
-Đây là sự khác biệt quan trọng:
+This is a key distinction:
 
-- **Sau `free()`**: API contract xác định object đã invalid.
-- **Sau transaction boundary nhưng chưa free**: object không còn được portable code dựa vào; kết quả có thể **khác giữa implementations**.
-- **Sau `Connection.close()`**: không được dùng locator gắn với Connection đã kết thúc; một số objects materialized có thể hành xử khác, nhưng code portable không dựa vào đó.
+- **After `free()`**: the API contract defines the object as invalid.
+- **After a transaction boundary without free**: portable code can no longer rely on the object; outcomes may **vary across implementations**.
+- **After `Connection.close()`**: do not use a locator tied to a closed Connection; some materialized objects might behave differently, yet portable code never relies on that.
 
-### 5.3. Ranh giới commit/rollback không thay thế release
+### 5.3. Commit/rollback boundaries do not replace release
 
-Khi ứng dụng kết thúc transaction, JDBC/DB có thể cleanup những locators hoặc resources. Nhưng **không xem đó là thay thế** `SQLXML.free()`, vì tài nguyên có thể tồn tại đến khi object được GC hoặc driver thực hiện dọn, đặc biệt trong transaction dài.
+When an application ends a transaction, JDBC/DB may clean up locators or resources. However, **do not treat that as a substitute** for `SQLXML.free()`, because resources may linger until GC or driver cleanup, especially in long transactions.
 
-Đặt `free()` trong scope mà application sở hữu để chủ động trả tài nguyên và giảm nguy cơ tích lũy.
+Place `free()` in an application-owned scope to proactively release resources and reduce accumulation risk.
 
-### 5.4. Auto-commit làm scope ngắn hơn
+### 5.4. Auto-commit shortens scope
 
-JDBC `Connection` thường bắt đầu ở chế độ **auto-commit=true**; một statement hoàn tất có thể tự commit theo contract. Đừng cố giữ `SQLXML` sau các câu statement rồi trông đợi một transaction dài vô hạn.
+A JDBC `Connection` commonly starts in **auto-commit=true** mode; a completed statement may commit automatically per contract. Do not keep an `SQLXML` across statements expecting an indefinitely long transaction.
 
-Nếu nghiệp vụ cần ghi SQLXML và các thao tác DML khác thành một đơn vị, dùng `setAutoCommit(false)`, `commit`/`rollback` rõ ràng. **Không bật manual transaction chỉ để làm cho SQLXML “sống mãi”**; vẫn cần giới hạn scope, timeout và cleanup.
+If business logic needs to write SQLXML and other DML operations as one unit, use `setAutoCommit(false)` and explicit `commit`/`rollback`. **Do not enable manual transactions solely to keep SQLXML "alive forever"**; scope, timeouts, and cleanup are still necessary.
 
 ### 5.5. Rollback
 
-`rollback` hoàn tác thay đổi giao dịch theo DB semantics. Nó **không gọi ngược lại `SQLXML.free()` theo hợp đồng Java**. Sau rollback, không tái sử dụng object SQLXML cũ để tạo lại lệnh ghi. Nếu thử lại nghiệp vụ, nên **lấy một Connection/transaction hợp lệ và tạo SQLXML mới**, sau đó bind statement mới khi cần.
+`rollback` undoes transaction changes per DB semantics. It **does not retroactively invoke `SQLXML.free()` per the Java contract**. After a rollback, do not reuse an old SQLXML object to reissue a write. When retrying business logic, **obtain a valid Connection/transaction and create a new SQLXML**, then bind a new statement as needed.
 
-## 6. Thứ tự ghi an toàn: đừng free trước execute
+## 6. Safe Write Order: Do Not Free Before Execute
 
-Một luồng ghi XML theo JDBC:
+An XML write flow in JDBC:
 
 ```text
-Connection còn mở, transaction đang hoạt động
+Connection open, transaction active
     |
     v
 SQLXML xml = connection.createSQLXML()
@@ -276,7 +276,7 @@ SQLXML xml = connection.createSQLXML()
 xml.setString(...) / setCharacterStream() / setResult(...)
     |
     v
-Đóng Writer / OutputStream / hoàn tất Result
+Close Writer / OutputStream / complete Result
     |
     v
 PreparedStatement ps = connection.prepareStatement(sql)
@@ -285,35 +285,35 @@ PreparedStatement ps = connection.prepareStatement(sql)
 ps.setSQLXML(1, xml)
     |
     v
-ps.executeUpdate() / ps.execute()        <-- driver tiêu thụ XML
+ps.executeUpdate() / ps.execute()        <-- driver consumes XML
     |
     v
-Không còn cần xml: xml.free()            <-- giải phóng SQLXML
+No longer need xml: xml.free()           <-- release SQLXML
     |
     v
-connection.commit() hoặc rollback theo kết quả
+connection.commit() or rollback depending on outcome
     |
     v
-Connection.close()                       <-- trả logical connection
+Connection.close()                       <-- return logical connection
 ```
 
-Đây là trình tự **khuyến nghị khi object không cần sau execute**. Trong các workflow phức tạp có ResultSet streaming hoặc driver-specific locators, vị trí giải phóng phải căn cứ thời điểm đã hoàn tất việc tiêu thụ.
+This is the **recommended sequence when the object is not needed after execute**. In complex workflows with ResultSet streaming or driver-specific locators, place release based on when consumption has actually completed.
 
-### 6.1. Vì sao không free ngay sau setSQLXML?
+### 6.1. Why not free right after setSQLXML?
 
-`PreparedStatement.setSQLXML` **gán tham số**, nhưng driver có thể thực sự đọc data khi `executeUpdate/execute`. Vì vậy:
+`PreparedStatement.setSQLXML` **assigns the parameter**, yet the driver may actually read the data during `executeUpdate/execute`. Thus:
 
 ```java
 SQLXML xml = connection.createSQLXML();
 xml.setString("<order/>");
 ps.setSQLXML(1, xml);
-xml.free();       // QUÁ SỚM nếu statement chưa tiêu thụ XML
+xml.free();       // TOO EARLY if statement has not consumed XML yet
 ps.executeUpdate();
 ```
 
-Đây là **anti-pattern**, không nên copy. Nó có thể dẫn đến SQLException hoặc lỗi data do object đã invalid trước execute.
+This is an **anti-pattern** and must not be copied. It can cause SQLException or data errors because the object is already invalid before execute.
 
-Đúng hơn:
+Better:
 
 ```java
 SQLXML xml = connection.createSQLXML();
@@ -322,22 +322,22 @@ try {
     ps.setSQLXML(1, xml);
     ps.executeUpdate();
 } finally {
-    xml.free();   // Chỉ sau execute hoặc sau khi thao tác thất bại
+    xml.free();   // Only after execute or after the operation fails
 }
 ```
 
-Đây là snippet trong method, cần `connection`/`ps`; phải đặt cả transaction và statement trong scope riêng phù hợp.
+This is a snippet inside a method requiring `connection`/`ps`; both transaction and statement must live in appropriate scopes.
 
-### 6.2. Đóng Writer/OutputStream trước bind/execute
+### 6.2. Close Writer/OutputStream before bind/execute
 
-Nếu chọn `setCharacterStream` hoặc `setBinaryStream`:
+When using `setCharacterStream` or `setBinaryStream`:
 
 ```java
 SQLXML xml = connection.createSQLXML();
 try {
     try (Writer writer = xml.setCharacterStream()) {
         writer.write("<note>Tiếng Việt</note>");
-    } // Writer đóng trước bind.
+    } // Writer closed before bind.
 
     try (PreparedStatement ps = connection.prepareStatement(
             "INSERT INTO documents(payload) VALUES (?)")) {
@@ -349,17 +349,17 @@ try {
 }
 ```
 
-Javadoc của `PreparedStatement.setSQLXML` nêu `SQLException` khi `Result`/`Writer`/`OutputStream` liên quan chưa đóng. Javadoc `SQLXML` cũng yêu cầu mọi streams phải được đóng trước `execute`.
+The `PreparedStatement.setSQLXML` Javadoc mentions `SQLException` when the associated `Result`/`Writer`/`OutputStream` has not been closed. The `SQLXML` Javadoc also requires all streams to be closed before `execute`.
 
-**Đừng dựa vào `flush()` như tương đương `close()`**: nhiều providers chỉ hoàn thiện XML data khi đóng writer/result, không phải khi có một phần bytes/characters trong buffer.
+**Do not rely on `flush()` as equivalent to `close()`**: many providers finalize XML data only when closing the writer/result, not when partial bytes/characters are flushed from a buffer.
 
-### 6.3. Batch statements và thời điểm consume
+### 6.3. Batch statements and consumption timing
 
-Khi dùng `addBatch()`/`executeBatch()`, **không nên free SQLXML sau mỗi `addBatch` nếu batch chưa được execute**. Driver có thể cần object/stream ở thời điểm thực thi batch. Hãy căn cứ contract driver cho batch parameter handling và giải phóng sau khi batch đã thực sự tiêu thụ dữ liệu. Với nhiều records, thường tạo **SQLXML riêng mỗi record**; không tái khởi tạo một SQLXML qua nhiều batch entries.
+When using `addBatch()`/`executeBatch()`, **do not free SQLXML after each `addBatch` if the batch has not yet executed**. The driver may need the object/stream at batch execution time. Consult the driver contract for batch parameter handling and free only after the batch has actually consumed the data. For multiple records, typically create a **separate SQLXML per record**; do not re-initialize one SQLXML across batch entries.
 
-## 7. Java 17–25: quản lý bằng `free()`, finally và suppressed exceptions
+## 7. Java 17–25: Managing with `free()`, finally, and Suppressed Exceptions
 
-### 7.1. Cách tối giản, tương thích Java 17
+### 7.1. Minimal, Java 17-compatible style
 
 ```java
 SQLXML xml = connection.createSQLXML();
@@ -374,15 +374,15 @@ try {
 }
 ```
 
-Snippet trên yêu cầu `connection`, `document` và `sql` phù hợp. `Connection`/`PreparedStatement` là `AutoCloseable`, nhưng trên **Java 17–25** `SQLXML` **chưa** extends `AutoCloseable`; do đó `try (SQLXML xml = ...)` **không compile** khi target `--release 17`.
+The snippet above requires appropriate `connection`, `document`, and `sql`. `Connection`/`PreparedStatement` are `AutoCloseable`, whereas on **Java 17–25** `SQLXML` **does not yet** extend `AutoCloseable`; hence `try (SQLXML xml = ...)` **does not compile** under `--release 17`.
 
-### 7.2. Lỗi cleanup có thể che lỗi chính
+### 7.2. Cleanup errors can mask the primary error
 
-`SQLXML.free()` có thể ném `SQLException`. Nếu `executeUpdate` đã ném một exception và `free` trong `finally` cũng ném, exception của `free` có thể thay thế nguyên nhân chính trong luồng exception thông thường. Điều này làm khó phân tích lỗi dữ liệu/transaction.
+`SQLXML.free()` can throw `SQLException`. If `executeUpdate` already threw an exception and `free` inside `finally` throws as well, the `free` exception can replace the primary cause in standard exception propagation. This makes diagnosing data/transaction failures harder.
 
-Vì vậy với code production quan trọng, cần chính sách giữ **primary failure** và **release failure**. Một giải pháp Java 17 là dùng một **AutoCloseable adapter** có `close` chỉ gọi `free`, rồi giao cơ chế suppressed exceptions cho try-with-resources. Adapter này không làm thay đổi interface `SQLXML` trong JDK 17.
+Thus critical production code needs a policy preserving both the **primary failure** and **release failure**. One Java 17 solution is an **AutoCloseable adapter** whose `close` simply calls `free`, delegating suppressed-exception handling to try-with-resources. This adapter leaves JDK 17's `SQLXML` interface untouched.
 
-### 7.3. Adapter Java 17+ cho SQLXML
+### 7.3. Java 17+ adapter for SQLXML
 
 ```java
 import java.sql.SQLException;
@@ -411,9 +411,9 @@ public final class SqlXmlLease implements AutoCloseable {
 }
 ```
 
-Đây là **lớp độc lập**, có thể biên dịch bằng `javac --release 17 SqlXmlLease.java`. Nó là helper của ứng dụng, **không phải API JDK**. Việc đặt `closed=true` trước `free` tránh cố giải phóng lần hai từ cùng lease nếu lần đầu ném SQLException, nhưng trạng thái resource thật khi free lỗi vẫn phụ thuộc driver.
+This is a **standalone class** compilable with `javac --release 17 SqlXmlLease.java`. It is an application helper, **not a JDK API**. Setting `closed=true` before `free` avoids attempting a second release from the same lease if the first throws SQLException, though actual underlying resource state on free failure depends on the driver.
 
-Ví dụ:
+Example:
 
 ```java
 try (SqlXmlLease lease =
@@ -426,54 +426,54 @@ try (SqlXmlLease lease =
 }
 ```
 
-**Thứ tự đóng quan trọng:** trong resource list, `lease` được khai báo **trước** `ps`, nên try-with-resources đóng **`ps` trước, rồi mới `lease` (gọi free)**. Như vậy statement đã dùng xong trước khi XML được giải phóng.
+**Closing order matters:** in the resource list, `lease` is declared **before** `ps`, so try-with-resources closes **`ps` first, and then `lease` (calling free)**. Thus the statement finishes using it before the XML is freed.
 
-Nếu body ném SQLException và `lease.close()` cũng lỗi, try-with-resources giữ body exception là primary và thêm cleanup exception vào `getSuppressed()`. Dùng adapter giúp tránh code `finally` lồng nhau khó bảo trì.
+If the body throws SQLException and `lease.close()` also fails, try-with-resources keeps the body exception as primary and adds the cleanup exception to `getSuppressed()`. Using an adapter avoids hard-to-maintain nested `finally` blocks.
 
-### 7.4. Adapter không thay thế transaction
+### 7.4. Adapter does not replace transactions
 
-Adapter chỉ dọn SQLXML. Bạn vẫn phải quyết định `commit/rollback`, đóng Connection và xử lý failure đúng tầng ứng dụng. Đừng nghĩ có try-with-resources là tự động commit khi body thành công.
+The adapter only cleans up SQLXML. You still must decide `commit/rollback`, close Connection, and handle failures at the right application layer. Do not assume try-with-resources automatically commits when the body succeeds.
 
-## 8. Java 26+: SQLXML là AutoCloseable
+## 8. Java 26+: SQLXML Is AutoCloseable
 
-**Thay đổi hiện hành** trong Java SE 26/JDBC 4.5: `SQLXML` **extends `AutoCloseable`** và có:
+**Current change** in Java SE 26/JDBC 4.5: `SQLXML` **extends `AutoCloseable`** and provides:
 
 ```java
 default void close() throws SQLException;
 ```
 
-Implementation mặc định của `close()` **gọi `free()`**. Đối tượng đã đóng thì `close` lần sau là no-op. Điều này được mô tả trong [SQLXML Java SE 26 Javadoc](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html).
+The default implementation of `close()` **calls `free()`**. On an already closed object, a subsequent `close` is a no-op. This is documented in [SQLXML Java SE 26 Javadoc](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html).
 
-| Target Java | Có thể khai báo SQLXML trực tiếp trong try-with-resources? | Cách cleanup |
+| Java target | Can SQLXML be declared directly in try-with-resources? | Cleanup approach |
 | --- | --- | --- |
-| **17–25** | Không | `free()` trong finally hoặc `AutoCloseable` adapter |
-| **26+** | Có | `try (SQLXML xml = ...)` tự gọi `close()` → `free()`; `free()` vẫn hợp lệ |
+| **17–25** | No | `free()` in finally or `AutoCloseable` adapter |
+| **26+** | Yes | `try (SQLXML xml = ...)` auto-calls `close()` → `free()`; `free()` remains valid |
 
-### Snippet JDK 26+ (không chạy trên Java 17)
+### JDK 26+ snippet (does not run on Java 17)
 
 ```java
-// Chỉ compile khi target Java 26 trở lên.
+// Compiles only when targeting Java 26 or higher.
 try (SQLXML xml = connection.createSQLXML();
      PreparedStatement ps = connection.prepareStatement(sql)) {
     xml.setString(document);
     ps.setSQLXML(1, xml);
     ps.executeUpdate();
-} // ps.close() trước; xml.close() -> free() sau.
+} // ps.close() first; xml.close() -> free() afterward.
 ```
 
-**Đừng copy snippet này vào project biên dịch `--release 17`**. Khi target Java 17, `SQLXML` chưa implement `AutoCloseable` nên compiler từ chối resource declaration, dù máy bạn cài một JDK mới hơn. Sử dụng bản có `free` hoặc adapter.
+**Do not copy this snippet into a project compiling with `--release 17`**. When targeting Java 17, `SQLXML` does not yet implement `AutoCloseable`, so the compiler rejects the resource declaration even if a newer JDK is installed. Use the `free` or adapter version instead.
 
-### Tại sao close không tự lưu dữ liệu?
+### Why doesn't close automatically save data?
 
-`close` và `free` chỉ giải phóng tài nguyên **SQLXML**, không thay `executeUpdate` hay `Connection.commit`. Nếu bạn thoát try-with-resources **trước execute**, dữ liệu có thể không được lưu; thời điểm dùng và đóng SQLXML vẫn phải đặt đúng thứ tự.
+`close` and `free` only release **SQLXML** resources, not replace `executeUpdate` or `Connection.commit`. If you exit try-with-resources **before execute**, data may not be saved; usage and closing of SQLXML must still be ordered properly.
 
-### Không lạm dụng close() lặp lại
+### Do not abuse repeated close()
 
-Javadoc mới định nghĩa repeated close là no-op; về mặt code ownership, vẫn nên **chỉ một tầng** quyết định scope. Khi cùng một SQLXML được nhiều components giữ reference, họ không nên tranh nhau đóng object.
+The new Javadoc defines repeated close as a no-op; in terms of code ownership, **only one layer** should still decide scope. When multiple components hold references to the same SQLXML, they should not race to close the object.
 
-## 9. Một ví dụ giao dịch thực tế (cần JDBC driver và database)
+## 9. A Realistic Transaction Example (Requires JDBC Driver and Database)
 
-Ví dụ method sau tổ chức **transaction + release + statement lifetime**. Đây là **mã tích hợp**, không chạy độc lập vì `DataSource` và bảng `xml_documents` phải có thật:
+The following method organizes **transaction + release + statement lifetime**. This is **integration code** and cannot run standalone because `DataSource` and table `xml_documents` must actually exist:
 
 ```java
 static int insertDocument(DataSource dataSource, String xmlText)
@@ -490,7 +490,7 @@ static int insertDocument(DataSource dataSource, String xmlText)
                 xml.setString(xmlText);
                 ps.setSQLXML(1, xml);
                 rows = ps.executeUpdate();
-            } // ps đóng; SQLXML free trước khi commit.
+            } // ps closes; SQLXML freed before commit.
             connection.commit();
             return rows;
         } catch (SQLException | RuntimeException failure) {
@@ -505,31 +505,31 @@ static int insertDocument(DataSource dataSource, String xmlText)
 }
 ```
 
-Cần imports `javax.sql.DataSource`, `java.sql.Connection`, `PreparedStatement`, `SQLXML`, `SQLException` và helper `SqlXmlLease` từ mục 7. `xml_documents(payload)` là bảng/column ví dụ, SQL type phải hỗ trợ XML trong DBMS được chọn.
+Requires imports `javax.sql.DataSource`, `java.sql.Connection`, `PreparedStatement`, `SQLXML`, `SQLException`, and the `SqlXmlLease` helper from section 7. `xml_documents(payload)` is an example table/column; the SQL type must support XML in the chosen DBMS.
 
-### 9.1. Ưu điểm của cấu trúc này
+### 9.1. Advantages of this structure
 
-- `Connection` chỉ sống trong một request/giao dịch.
-- Chuyển sang manual transaction bằng `setAutoCommit(false)`.
-- SQLXML chỉ tồn tại trong scope mà code sở hữu.
-- `setSQLXML` chỉ bind khi XML chưa free.
-- `executeUpdate` diễn ra trước khi statement và XML bị dọn.
-- `PreparedStatement` đóng trước SQLXML theo thứ tự resource list.
-- SQLXML được `free` trước `commit`, khi transaction vẫn đang hoạt động và không còn cần giá trị tại statement.
-- Exception từ rollback được thêm vào `failure.getSuppressed()` để giữ nguyên nhân gốc.
-- `Connection` được đóng đúng scope, kể cả khi thất bại.
+- `Connection` lives only for a single request/transaction.
+- Switches to manual transaction via `setAutoCommit(false)`.
+- SQLXML exists only within the code-owned scope.
+- `setSQLXML` binds only while XML is unfreed.
+- `executeUpdate` occurs before the statement and XML are cleaned up.
+- `PreparedStatement` closes before SQLXML per the resource list order.
+- SQLXML is `free`d before `commit`, while the transaction is still active and the statement no longer needs the value.
+- Any rollback exception is added to `failure.getSuppressed()` to preserve the root cause.
+- `Connection` closes in the right scope, even on failure.
 
-### 9.2. Phạm vi hỗ trợ và caveat
+### 9.2. Support scope and caveats
 
-- Bản thân `SqlXmlLease` hỗ trợ Java 17+; JDK26 có thể dùng SQLXML trực tiếp trong try-with-resources.
-- Cột SQL XML có cú pháp khác nhau giữa DBMS, và `createSQLXML/setSQLXML` có thể ném `SQLFeatureNotSupportedException` với driver không hỗ trợ.
-- Transaction nesting hoặc transaction do framework quản lý (ví dụ container-managed, Spring) **không nhất thiết cho phép repository tự commit/rollback**. Nếu framework sở hữu transaction, chỉ viết SQLXML trong transaction đó và giao commit/rollback cho framework.
-- Đoạn ví dụ không có retry, isolation-level policy hoặc XML validation; bổ sung theo yêu cầu sản phẩm.
-- Nếu SQL driver cần giữ một locator lâu hơn thời điểm `executeUpdate`, kiểm thử integration và điều chỉnh release boundary theo contract; không tự free trước khi statement tiêu thụ xong.
+- `SqlXmlLease` itself supports Java 17+; JDK 26 can use SQLXML directly in try-with-resources.
+- SQL XML column syntax differs across DBMSs, and `createSQLXML/setSQLXML` may throw `SQLFeatureNotSupportedException` on unsupported drivers.
+- Nested transactions or framework-managed transactions (e.g., container-managed, Spring) **do not necessarily permit the repository to call commit/rollback directly**. If the framework owns the transaction, only write SQLXML within that transaction and leave commit/rollback to the framework.
+- The snippet omits retries, isolation-level policies, or XML validation; add them per product requirements.
+- If an SQL driver needs to keep a locator past `executeUpdate`, run integration tests and adjust the release boundary per contract; never free before the statement finishes consuming it.
 
-### 9.3. Khi SQLXML lấy từ ResultSet
+### 9.3. When SQLXML comes from ResultSet
 
-`ResultSet.getSQLXML` cung cấp XML **đã tồn tại trong DB**, khác object mới từ `createSQLXML`. Hãy xử lý nó trước khi `ResultSet`/`Connection` bị đóng.
+`ResultSet.getSQLXML` supplies XML **already stored in the DB**, unlike a fresh object from `createSQLXML`. Process it before `ResultSet`/`Connection` closes.
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -540,8 +540,8 @@ try (PreparedStatement ps = connection.prepareStatement(
             SQLXML value = rs.getSQLXML(1);
             if (value != null) {
                 try {
-                    String xmlText = value.getString(); // Đọc một lần.
-                    // Xử lý xmlText ở đây.
+                    String xmlText = value.getString(); // Read once.
+                    // Process xmlText here.
                 } finally {
                     value.free();
                 }
@@ -551,49 +551,49 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là snippet tích hợp, cần `id`, Connection, JDBC driver, bảng và `throws SQLException`. Nếu SQL column là NULL thì `getSQLXML` có thể trả Java `null`; **không gọi `free()` trên null**.
+This is an integration snippet requiring `id`, Connection, JDBC driver, table, and `throws SQLException`. If the SQL column is NULL, `getSQLXML` may return Java `null`; **never call `free()` on null**.
 
-### 9.4. Đừng trả object SQLXML ra khỏi repository
+### 9.4. Do not return an SQLXML object out of a repository
 
 **Anti-pattern:**
 
 ```java
 SQLXML getDocument(DataSource source, long id) throws SQLException {
     try (Connection conn = source.getConnection()) {
-        // Trả SQLXML lấy từ ResultSet rồi đóng Connection ở đây.
-        // Caller có thể gặp locator hết hiệu lực.
-        throw new UnsupportedOperationException("Anti-pattern minh họa");
+        // Returning SQLXML from ResultSet then closing Connection here.
+        // Caller may encounter an expired locator.
+        throw new UnsupportedOperationException("Illustrative anti-pattern");
     }
 }
 ```
 
-Đoạn này là **phác thảo anti-pattern có chủ đích**, không phải method dùng trong ứng dụng. Đúng hướng là: **materialize** text/data có giới hạn ngay trong scope, hoặc trả một API streaming sở hữu cả Connection/ResultSet với lifecycle rất rõ ràng. Không phát tán một SQLXML locator trần ra ngoài transaction.
+This snippet is an **intentional anti-pattern sketch**, not a method for applications. The right direction is: **materialize** bounded text/data right inside the scope, or return a streaming API that owns both Connection/ResultSet with a very clear lifecycle. Never leak a raw SQLXML locator outside the transaction.
 
-## 10. Ví dụ chạy được Java 17+: free, transaction và use-after-free
+## 10. Runnable Java 17+ Example: free, Transactions, and Use-After-Free
 
-Để học cách **đặt điều kiện kiểm thử** mà không cần cài database, ví dụ dưới đây dùng `java.lang.reflect.Proxy` giả lập một `Connection` và `PreparedStatement`, đồng thời triển khai một `MemoryXml` theo interface `SQLXML`.
+To practice **writing test assertions** without installing a database, the example below uses `java.lang.reflect.Proxy` to simulate a `Connection` and `PreparedStatement`, while implementing `MemoryXml` against the `SQLXML` interface.
 
-Fixture **cố tình mô phỏng** database driver có **transaction-bound locators**: sau `commit` hoặc `rollback`, SQLXML được tạo ở transaction trước sẽ bị từ chối. Đây là **chính sách của mock**, không phải luật bắt buộc với mọi driver. Phần **free() và use-after-free** bám theo Javadoc; phần mock còn kiểm tra premature release và writer chưa đóng.
+The fixture **intentionally simulates** a database driver with **transaction-bound locators**: after `commit` or `rollback`, an SQLXML created in the prior transaction is rejected. This is a **mock policy**, not a mandatory rule for every driver. The **free() and use-after-free** logic follows Javadoc; the mock also tests premature release and unclosed writers.
 
-### 10.1. Phạm vi mock
+### 10.1. Mock scope
 
-- Có `Connection.createSQLXML()`, `setAutoCommit(false)`, `commit`, `rollback`, `close`, `prepareStatement`.
-- `PreparedStatement.setSQLXML(1, xml)` và `executeUpdate()` mô phỏng việc driver tiêu thụ XML.
-- `MemoryXml` hỗ trợ `setString/getString`, `setCharacterStream/getCharacterStream`, `setBinaryStream/getBinaryStream`, `free`, cùng trạng thái readable/writable.
-- `getSource/setResult` của test double cố tình ném `SQLFeatureNotSupportedException` khi object còn hoạt động; fixture **không phải JDBC driver hoàn chỉnh**. Với driver thật hỗ trợ SQLXML, Javadoc yêu cầu các API được implement đầy đủ.
-- `XmlLease` là adapter Java 17 dùng try-with-resources để gọi `free`.
-- Các methods JDBC ngoài phạm vi mock ném `SQLFeatureNotSupportedException` và **không thực sự gửi dữ liệu lên DB**.
+- Supports `Connection.createSQLXML()`, `setAutoCommit(false)`, `commit`, `rollback`, `close`, `prepareStatement`.
+- `PreparedStatement.setSQLXML(1, xml)` and `executeUpdate()` simulate driver consumption of XML.
+- `MemoryXml` supports `setString/getString`, `setCharacterStream/getCharacterStream`, `setBinaryStream/getBinaryStream`, `free`, along with readable/writable states.
+- `getSource/setResult` on the test double intentionally throw `SQLFeatureNotSupportedException` while active; the fixture is **not a complete JDBC driver**. For a real SQLXML-supporting driver, Javadoc requires full implementation of those APIs.
+- `XmlLease` is a Java 17 adapter using try-with-resources to call `free`.
+- JDBC methods outside the mock scope throw `SQLFeatureNotSupportedException` and **do not actually send data to a DB**.
 
-### 10.2. Cấu trúc
+### 10.2. Structure
 
 ```text
 sqlxml-free-demo/
 └── SqlXmlFreeDemo.java
 ```
 
-Không cần external JAR, credentials hay database. Mã được biên dịch bằng `javac --release 17` và thực thi trên OpenJDK 24.
+No external JARs, credentials, or database needed. The code is compiled with `javac --release 17` and executed on OpenJDK 24.
 
-### 10.3. Toàn bộ file `SqlXmlFreeDemo.java`
+### 10.3. Complete `SqlXmlFreeDemo.java` File
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -904,18 +904,18 @@ public final class SqlXmlFreeDemo {
 }
 ```
 
-### 10.4. Lệnh biên dịch và chạy
+### 10.4. Compile and Run Commands
 
-Trong thư mục `sqlxml-free-demo` chứa file `SqlXmlFreeDemo.java`:
+In the `sqlxml-free-demo` directory containing `SqlXmlFreeDemo.java`:
 
 ```bash
 javac --release 17 SqlXmlFreeDemo.java
 java SqlXmlFreeDemo
 ```
 
-Lệnh như trên hoạt động trong PowerShell, cmd, Bash hoặc terminal khác nếu JDK 17+ có trong `PATH`. Code sử dụng các modules chuẩn `java.base`, `java.sql` và `java.xml`, không cần cài JDBC driver. Java 17 hỗ trợ switch expression và pattern matching cho `instanceof` được dùng trong code.
+Commands like the above work in PowerShell, cmd, Bash, or other terminals if JDK 17+ is on `PATH`. The code uses standard modules `java.base`, `java.sql`, and `java.xml`, needing no JDBC driver installed. Java 17 supports the switch expressions and pattern matching for `instanceof` used in the code.
 
-### 10.5. Stdout chính xác đã chạy trên OpenJDK 24
+### 10.5. Exact Stdout Run on OpenJDK 24
 
 ```text
 manualTransaction=true
@@ -944,261 +944,261 @@ connectionCloseInvalidatesMock=true
 createAfterCloseRejected=true
 ```
 
-**24/24 assertions PASS**. Method `check` ném `AssertionError` nếu điều kiện sai; các dòng `=true` **không** được in vô điều kiện. Bộ mã đã biên dịch với `javac --release 17` và chạy trên Windows OpenJDK 24. Các file test tạm đã được dọn sạch.
+**24/24 assertions PASS**. Method `check` throws `AssertionError` if the condition is false; `=true` lines are **not** printed unconditionally. The code compiled with `javac --release 17` and ran on Windows OpenJDK 24. Temporary test files were cleaned up.
 
-### 10.6. Đọc từng nhóm kiểm thử
+### 10.6. Reading Each Test Group
 
-| Nhóm | Các assertions | Điều chứng minh |
+| Group | Assertions | What it proves |
 | --- | --- | --- |
-| Manual transaction | `manualTransaction` | Connection mock đổi sang manual transaction |
-| Chưa khởi tạo | `emptyNotExecutable` | Không execute một XML chưa có nội dung |
-| Ghi một lần | `secondWriteRejected` | Không tái khởi tạo XML bằng write API |
-| Execute rồi free | `executeBeforeFree` | Object còn hợp lệ lúc mock statement tiêu thụ; dữ liệu mock được ghi nhận |
-| Free idempotent | `freeIdempotent` | Gọi free hai lần chỉ release một lần |
-| Không dùng sau free | `readAfterFreeRejected`, `writeAfterFreeRejected`, `sourceAfterFreeRejected`, `streamAfterFreeRejected` | Mọi read/write methods sau free bị từ chối |
-| Không bind object invalid | `bindAfterFreeRejected`, `freeBeforeExecuteRejected` | Bị từ chối khi bind sau free hoặc execute sau premature free |
-| Hoàn tất Writer | `bindWhileWriterOpenRejected`, `closedWriterExecutes` | Đóng Writer trước khi driver tiêu thụ XML |
-| Read-once | `firstReadWorks`, `secondReadRejected` | Object đọc từ query chỉ cho một read API |
-| Transaction-bound mock locator | `commitExpiryInMock`, `rollbackExpiryInMock` | **Mock-specific** invalidation; không khẳng định mọi driver như vậy |
-| Dọn dẹp sau boundary | `freeAfterCommit` | Mock cho phép release sau commit; không biến thành lời hứa của mọi driver |
-| Giao dịch mới | `freshTransactionCanCreate` | Tạo object mới trong scope mới |
-| Adapter Java 17 | `java17LeaseCallsFree`, `leaseObjectNowInvalid` | `XmlLease.close()` gọi free và object không được tái sử dụng |
-| Đóng Connection | `connectionClosed`, `connectionCloseInvalidatesMock`, `createAfterCloseRejected` | Connection mock từ chối thao tác sau khi đóng |
+| Manual transaction | `manualTransaction` | Mock connection switched to manual transaction |
+| Uninitialized | `emptyNotExecutable` | Cannot execute an XML without content yet |
+| Single write | `secondWriteRejected` | Cannot re-initialize XML via write API |
+| Execute then free | `executeBeforeFree` | Object remains valid when mock statement consumes it; mock data recorded |
+| Idempotent free | `freeIdempotent` | Calling free twice only releases once |
+| No use-after-free | `readAfterFreeRejected`, `writeAfterFreeRejected`, `sourceAfterFreeRejected`, `streamAfterFreeRejected` | All read/write methods after free are rejected |
+| No binding invalid object | `bindAfterFreeRejected`, `freeBeforeExecuteRejected` | Rejected when binding after free or executing after premature free |
+| Writer completion | `bindWhileWriterOpenRejected`, `closedWriterExecutes` | Close Writer before driver consumes XML |
+| Read-once | `firstReadWorks`, `secondReadRejected` | Object read from query allows only one read API |
+| Transaction-bound mock locator | `commitExpiryInMock`, `rollbackExpiryInMock` | **Mock-specific** invalidation; does not claim every driver behaves like this |
+| Cleanup after boundary | `freeAfterCommit` | Mock permits release after commit; do not turn into a promise for every driver |
+| Fresh transaction | `freshTransactionCanCreate` | Create new object in new scope |
+| Java 17 adapter | `java17LeaseCallsFree`, `leaseObjectNowInvalid` | `XmlLease.close()` calls free and object cannot be reused |
+| Closing Connection | `connectionClosed`, `connectionCloseInvalidatesMock`, `createAfterCloseRejected` | Mock connection rejects operations after close |
 
-**Quan trọng:** `commitExpiryInMock=true` **không** có nghĩa Java spec yêu cầu mọi SQLXML ném SQLException sau commit. Fixture cố ý chọn strict transaction-bound policy để học cách **không dựa vào locator vượt scope**. Tương tự, `MemoryXml.fromQuery` là data giả lập cho read-once, **không phải `ResultSet` thật**. Không dùng mock thay integration test với database.
+**Important:** `commitExpiryInMock=true` **does not** mean the Java spec requires every SQLXML to throw SQLException after commit. The fixture intentionally chooses a strict transaction-bound policy to teach **not relying on locators past scope**. Similarly, `MemoryXml.fromQuery` is simulated data for read-once, **not a real `ResultSet`**. Do not use the mock instead of database integration tests.
 
-## 11. Connection pool, request scope và async processing
+## 11. Connection Pools, Request Scope, and Async Processing
 
-### 11.1. Pool trả logical handle
+### 11.1. Pool returns a logical handle
 
-Khi dùng HikariCP, application server hoặc pool khác, `dataSource.getConnection()` thường cấp một **logical Connection**. Gọi `close` trên handle trả về pool theo hợp đồng pool, không nhất thiết đóng physical socket.
+When using HikariCP, an application server, or another pool, `dataSource.getConnection()` usually issues a **logical Connection**. Calling `close` on the handle returns it to the pool per pool contract rather than necessarily closing the physical socket.
 
-Một `SQLXML` tạo từ handle đó có thể đại diện cho XML do driver/session phía dưới quản lý. Nếu bạn lưu SQLXML ở singleton hoặc trả ra ngoài service, request khác có thể **mượn lại physical connection** trong khi code cũ vẫn giữ một locator.
+An `SQLXML` created from that handle may represent XML managed by the underlying driver/session. If you store SQLXML in a singleton or return it out of a service, another request might **re-borrow the physical connection** while old code still holds a locator.
 
-Điều này gây ra:
+This causes:
 
-- Use-after-free khi component khác đã gọi `free`.
-- Dùng locator sau khi transaction/request kết thúc.
-- Lỗi driver state hoặc `SQLException` không ổn định giữa môi trường.
-- Memory/resource leak do không free đúng lúc.
-- Khó xác định ai sở hữu `SQLXML` hoặc ai cần close.
+- Use-after-free when another component has called `free`.
+- Using a locator after the transaction/request has ended.
+- Driver state errors or inconsistent `SQLException`s across environments.
+- Memory/resource leaks from not freeing on time.
+- Ambiguity over who owns `SQLXML` or who needs to close it.
 
-### 11.2. Không trả SQLXML trực tiếp từ API async
+### 11.2. Do not return SQLXML directly from async APIs
 
-Không đưa `SQLXML` vào queue, `CompletableFuture`, callback hoặc Reactor publisher để xử lý sau khi connection scope kết thúc, trừ khi bạn thiết kế API streaming **giữ toàn bộ resource ownership** một cách an toàn. Thay vào đó:
+Do not pass `SQLXML` into queues, `CompletableFuture`, callbacks, or Reactor publishers for processing after the connection scope ends, unless you design a streaming API that **safely retains full resource ownership**. Instead:
 
-- Với XML nhỏ, đọc một lần trong transaction rồi trả `String`/DTO hoặc node tree đã materialize.
-- Với XML lớn, stream trong phạm vi giữ Connection/ResultSet và có backpressure, timeout, cancellation và cleanup.
-- Nếu muốn xử lý offline, lưu XML/document vào storage có lifetime độc lập với JDBC locator, rồi chỉ chuyển tham chiếu hợp lệ.
+- For small XML, read once inside the transaction and return a materialized `String`/DTO or node tree.
+- For large XML, stream while holding Connection/ResultSet with backpressure, timeouts, cancellation, and cleanup.
+- If offline processing is desired, persist the XML/document into storage with a lifetime independent of the JDBC locator, and pass only a valid reference.
 
-**Không giả định** một XML object có thể dùng đồng thời bởi nhiều threads. `SQLXML` không hứa thread-safety phổ quát; chủ thể sở hữu nên dùng trong một workflow tuần tự hoặc theo contract driver.
+**Do not assume** an XML object can be used concurrently by multiple threads. `SQLXML` does not promise universal thread safety; the owner should use it within one sequential workflow or per driver contract.
 
-## 12. SQLXML.free so với đóng Writer/Stream/ResultSet/Statement
+## 12. SQLXML.free vs. Closing Writer/Stream/ResultSet/Statement
 
-Các thao tác resource thường bị nhầm:
+Resource operations often confused:
 
-| Resource | Dọn thế nào? | Vai trò |
+| Resource | How to clean up? | Role |
 | --- | --- | --- |
-| `Writer` từ `SQLXML.setCharacterStream()` | `writer.close()` (try-with-resources) | Hoàn tất **dữ liệu XML đang được ghi** |
-| `OutputStream` từ `setBinaryStream()` | `out.close()` | Hoàn tất bytes/XML encoding trước bind/execute |
-| `Reader` từ `getCharacterStream()` | `reader.close()` | Kết thúc đọc và trả resources cho stream |
-| `InputStream` từ `getBinaryStream()` | `in.close()` | Kết thúc đọc binary stream |
-| `SQLXML` | `free()` (hoặc `close()` trên JDK26+) | Giải phóng **SQLXML object/locator** |
-| `PreparedStatement` | `ps.close()` | Giải phóng JDBC statement |
-| `ResultSet` | `rs.close()` | Giải phóng JDBC cursor/result |
-| `Connection` | `connection.close()` | Kết thúc logical JDBC connection handle |
-| Transaction | `commit` / `rollback` | Chốt/hoàn tác thay đổi SQL |
+| `Writer` from `SQLXML.setCharacterStream()` | `writer.close()` (try-with-resources) | Completes **XML data being written** |
+| `OutputStream` from `setBinaryStream()` | `out.close()` | Completes bytes/XML encoding before bind/execute |
+| `Reader` from `getCharacterStream()` | `reader.close()` | Ends reading and returns stream resources |
+| `InputStream` from `getBinaryStream()` | `in.close()` | Ends reading binary stream |
+| `SQLXML` | `free()` (or `close()` on JDK26+) | Releases **SQLXML object/locator** |
+| `PreparedStatement` | `ps.close()` | Releases JDBC statement |
+| `ResultSet` | `rs.close()` | Releases JDBC cursor/result |
+| `Connection` | `connection.close()` | Ends logical JDBC connection handle |
+| Transaction | `commit` / `rollback` | Commits/reverts SQL changes |
 
-**Đóng Writer không đồng nghĩa free SQLXML**, và **free SQLXML không đồng nghĩa Writer được đóng trước execute**. Mỗi thứ có điểm kết thúc sử dụng riêng.
+**Closing Writer is not the same as freeing SQLXML**, and **freeing SQLXML is not the same as closing Writer before execute**. Each has its own end-of-use point.
 
-### Câu hỏi thường gặp: chỉ dùng setString, có stream nào cần close?
+### FAQ: when using only setString, is there any stream to close?
 
-Không. `setString` không trả một Writer/OutputStream cho caller; khi dùng `setString`, bạn chỉ cần đảm bảo SQLXML không free quá sớm và release object sau khi hoàn tất. Dù vậy XML có thể bị DB/driver từ chối do định dạng hoặc schema không hợp lệ ở lúc set/execute.
+No. `setString` does not return a Writer/OutputStream to the caller; when using `setString`, you simply ensure SQLXML is not freed too early and release the object once done. Still, XML may be rejected by the DB/driver for invalid format or schema at set/execute time.
 
-## 13. SQLException, SQLFeatureNotSupportedException và cleanup policy
+## 13. SQLException, SQLFeatureNotSupportedException, and Cleanup Policy
 
-### 13.1. `SQLException` sau free là lỗi hợp đồng
+### 13.1. `SQLException` after free is a contract violation
 
-Một `getString` hoặc `setString` sau free có thể ném `SQLException` vì object không còn hợp lệ. Hãy xem lại **thứ tự resource lifecycle**, không retry cùng một instance với cùng một method.
+A `getString` or `setString` after free can throw `SQLException` because the object is no longer valid. Review the **resource lifecycle order** rather than retrying the same instance with the same method.
 
-Nếu muốn retry operation, hãy tạo **SQLXML mới** ở transaction hợp lệ, rồi lặp workflow. Đừng dùng object đã free.
+If you want to retry the operation, create a **new SQLXML** in a valid transaction and repeat the workflow. Never use a freed object.
 
-### 13.2. `SQLException` tại commit không tương đương free lỗi
+### 13.2. `SQLException` at commit is not equivalent to free failure
 
-`Connection.commit()` có thể thất bại do network/DB; `free()` có thể thất bại do resource release. Chúng là hai loại lỗi khác nhau, yêu cầu logging/rollback policy khác nhau. Đặc biệt, nếu commit thất bại, trạng thái DB có thể không rõ; đừng tự retry INSERT vô điều kiện và tạo dữ liệu trùng.
+`Connection.commit()` can fail due to network/DB; `free()` can fail during resource release. These are two different error classes requiring different logging/rollback policies. In particular, if commit fails, DB state may be uncertain; do not blindly retry INSERT and create duplicate data.
 
 ### 13.3. `SQLFeatureNotSupportedException`
 
-Javadoc cho phép method không được driver hỗ trợ ném `SQLFeatureNotSupportedException`. Không có nghĩa `SQLXML` bị loại khỏi Java. Nó có thể là **giới hạn của driver/DB/schema**, cần kiểm tra capability và chọn giải pháp được nghiệp vụ cho phép (chẳng hạn lưu XML text vào CLOB nếu DB không có XML type).
+Javadoc allows methods unsupported by a driver to throw `SQLFeatureNotSupportedException`. That does not mean `SQLXML` was removed from Java. It may be a **driver/DB/schema limitation**, requiring capability checks and selecting a business-approved solution (such as storing XML text in CLOB if the DB lacks an XML type).
 
-### 13.4. Không xóa dấu vết lỗi nguyên nhân chính
+### 13.4. Do not erase traces of the primary error
 
-Nếu lỗi ở `executeUpdate` nhưng release cũng lỗi, bạn nên ghi nhận **primary exception** và **suppressed exception**. Try-with-resources dùng adapter làm việc này tự động cho `XmlLease.close`. Với transaction code, khi rollback lỗi trong `catch`, thêm rollback error vào suppressed và vẫn ném nguyên nhân chính.
+If `executeUpdate` fails and release fails too, record both the **primary exception** and **suppressed exception**. Try-with-resources with an adapter handles this automatically for `XmlLease.close`. In transaction code, when rollback fails inside `catch`, add the rollback error as suppressed and still rethrow the primary cause.
 
-## 14. Tính đúng đắn XML và bảo mật: phạm vi liên quan
+## 14. XML Correctness and Security: Related Scope
 
-`SQLXML.free()` **không** chứng minh XML đầu vào đã đúng cấu trúc, không parse XML, và không loại nguy cơ XXE/DTD. Nếu dữ liệu XML đến từ nguồn không đáng tin:
+`SQLXML.free()` **does not** prove input XML is well-structured, does not parse XML, and does not eliminate XXE/DTD risks. If XML data comes from untrusted sources:
 
-- Giới hạn độ dài, nesting và payload size trước khi xử lý.
-- Dùng `PreparedStatement.setSQLXML` để bind, không nối XML trực tiếp vào SQL literals.
-- Khi parse XML, cấu hình JAXP/StAX/SAX/DOM để giới hạn external DTD, external entities và resource access phù hợp trust model.
-- Escape text/attributes bằng XML serializer, không tự nối `String` chưa escape vào markup.
-- Khi biến đổi XML sang dữ liệu nội bộ, thực hiện trong scope mà resource còn hợp lệ.
-- Tránh log nguyên văn XML nhạy cảm chỉ để debug use-after-free hoặc transaction error.
+- Limit length, nesting, and payload size before processing.
+- Use `PreparedStatement.setSQLXML` to bind rather than concatenating XML directly into SQL literals.
+- When parsing XML, configure JAXP/StAX/SAX/DOM to restrict external DTDs, external entities, and resource access per your trust model.
+- Escape text/attributes using an XML serializer; do not concatenate unescaped `String`s into markup.
+- When transforming XML into internal data, do so within the scope where resources remain valid.
+- Avoid logging verbatim sensitive XML just to debug use-after-free or transaction errors.
 
-Dữ liệu XML malformed có thể chỉ bị từ chối khi driver thực thi SQL, không nhất thiết ngay lúc `setString`. Vì vậy cleanup và rollback paths cần xử lý **cả lỗi muộn**.
+Malformed XML data may only be rejected when the driver executes SQL, not necessarily immediately at `setString`. Therefore cleanup and rollback paths must handle **late errors as well**.
 
-## 15. Troubleshooting theo triệu chứng
+## 15. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| `SQLException` ngay sau `xml.free()` khi đọc | Use-after-free rõ ràng | Không đọc lại; materialize trước free nếu cần |
-| `SQLException` khi gọi `setString` lần hai | SQLXML đã not writable, không nhất thiết đã free | Tạo SQLXML mới |
-| `SQLException` khi gọi `getString` lần hai | SQLXML đã not readable | Đọc một lần; giữ `String`/DTO của ứng dụng |
-| Lỗi tại `ps.setSQLXML` khi Writer mở | Stream/Result chưa đóng | Đóng Writer/OutputStream, hoàn tất Result trước bind |
-| Lỗi tại `executeUpdate` sau khi free XML | Object bị giải phóng quá sớm | Đặt free sau execute |
-| Lỗi chỉ xuất hiện sau commit | Locator có thể hết transaction scope | Không tái sử dụng object; tạo mới trong transaction mới |
-| Lỗi chỉ xuất hiện sau rollback | Locator cũ không portable qua rollback | Xây lại XML ở transaction mới |
-| Lỗi sau `Connection.close()` | Logical JDBC handle đã hết scope | Không đưa SQLXML ra khỏi repository scope |
-| Memory/resource tăng trong transaction dài | SQLXML/streams chưa free/close | Giới hạn scope, try-with-resources, finally |
-| `free` bản thân ném SQLException | Driver error khi release | Giữ primary exception và ghi release failure |
-| Java 17 không compile `try(SQLXML x=...)` | SQLXML chưa AutoCloseable | Dùng free hoặc adapter; JDK26 mới trực tiếp hỗ trợ |
-| XML stored nhưng byte-for-byte khác input | DB/driver có thể canonicalize/serialize XML | Đánh giá theo XML semantics, không mặc định bytes phải giống |
-| Driver không hỗ trợ `createSQLXML` | Feature/schema limitation | Kiểm tra driver/DB; dùng phương án lưu hợp lệ khác |
-| API trả SQLXML là null | SQL column là NULL | Kiểm tra null trước getter/free |
+| `SQLException` right after `xml.free()` on read | Clear use-after-free | Do not read again; materialize before free if needed |
+| `SQLException` on second `setString` call | SQLXML is already not writable, not necessarily freed | Create a new SQLXML |
+| `SQLException` on second `getString` call | SQLXML is already not readable | Read once; keep app `String`/DTO |
+| Error at `ps.setSQLXML` while Writer is open | Stream/Result not closed | Close Writer/OutputStream, complete Result before bind |
+| Error at `executeUpdate` after freeing XML | Object released too early | Place free after execute |
+| Error appears only after commit | Locator may have exceeded transaction scope | Do not reuse object; create fresh in new transaction |
+| Error appears only after rollback | Old locator not portable across rollback | Rebuild XML in new transaction |
+| Error after `Connection.close()` | Logical JDBC handle left scope | Do not take SQLXML outside repository scope |
+| Memory/resource growth in long transaction | Unfreed/unclosed SQLXML/streams | Narrow scope, try-with-resources, finally |
+| `free` itself throws SQLException | Driver error on release | Preserve primary exception and record release failure |
+| Java 17 fails to compile `try(SQLXML x=...)` | SQLXML not AutoCloseable yet | Use free or adapter; JDK 26 directly supports it |
+| XML stored but byte-for-byte differs from input | DB/driver may canonicalize/re-serialize XML | Evaluate by XML semantics; do not assume identical bytes |
+| Driver does not support `createSQLXML` | Feature/schema limitation | Check driver/DB; use another valid storage approach |
+| API returns null SQLXML | SQL column is NULL | Check null before getter/free |
 
-## 16. Ma trận kiểm thử tích hợp nên có với database thật
+## 16. Integration Testing Matrix to Have for a Real Database
 
-| Test | Điều kỳ vọng cần xác minh |
+| Test | Expectations to verify |
 | --- | --- |
-| Tạo SQLXML, ghi, bind, execute, free | Data thực sự lưu/đọc đúng trong cùng transaction |
-| Free hai lần | Lần sau không có thêm tác dụng; không dùng lại object |
-| Getter/setter sau free | SQLException đúng contract |
-| Stream ghi chưa đóng | setSQLXML hoặc execute từ chối theo Javadoc |
-| Free trước execute | Không dựa vào object freed; thiết kế tránh lỗi này |
-| SQLXML từ ResultSet | Đọc một lần, free trong scope ResultSet/Connection |
-| ResultSet SQL NULL | getSQLXML trả null theo driver/JDBC contract |
-| Commit xong dùng locator cũ | **Chỉ quan sát driver behavior**; app không dựa vào nó |
-| Rollback xong dùng locator cũ | **Chỉ quan sát driver behavior**; app không dựa vào nó |
-| Connection pool release/reborrow | Không có use-after-close, leak, cross-request locator |
-| Lỗi SQL trong execute rồi free | Primary error được giữ, release error được ghi/suppressed |
-| Lỗi commit/rollback | Không retry mù quáng, transaction state được điều tra |
-| Xử lý XML Unicode | Dữ liệu ký tự có dấu, emoji, XML entities đúng |
-| XML không hợp lệ | Lỗi được báo và transaction rollback, resources được free |
-| XML lớn | Memory/latency/streaming được đo; không giữ toàn bộ XML nếu không cần |
-| Driver upgrade | Contract SQLXML, transaction và resource close vẫn đúng |
+| Create SQLXML, write, bind, execute, free | Data actually saved/read properly within the same transaction |
+| Free twice | Subsequent call has no extra effect; object not reused |
+| Getter/setter after free | SQLException per contract |
+| Unclosed write stream | setSQLXML or execute rejects per Javadoc |
+| Free before execute | Do not rely on freed object; design prevents this bug |
+| SQLXML from ResultSet | Read once, free within ResultSet/Connection scope |
+| ResultSet SQL NULL | getSQLXML returns null per driver/JDBC contract |
+| Use old locator after commit | **Observe driver behavior only**; app does not rely on it |
+| Use old locator after rollback | **Observe driver behavior only**; app does not rely on it |
+| Connection pool release/reborrow | No use-after-close, leaks, or cross-request locators |
+| SQL error on execute then free | Primary error preserved, release error logged/suppressed |
+| Commit/rollback failure | No blind retry; transaction state investigated |
+| Unicode XML handling | Diacritics, emoji, XML entities preserved accurately |
+| Invalid XML | Error reported, transaction rolled back, resources freed |
+| Large XML | Memory/latency/streaming measured; avoid holding full XML if unnecessary |
+| Driver upgrade | SQLXML, transaction, and resource-close contracts still hold |
 
-Bộ test ở mục 10 chỉ kiểm tra **mô hình mock**, không thay thế ma trận trên. Integration tests cần driver version và loại cột SQL XML thật mà sản phẩm sử dụng.
+The test suite in section 10 checks the **mock model** and does not replace the matrix above. Integration tests need the real driver version and SQL XML column type used by the product.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-1. **Owner:** Xác định tầng nào sở hữu `SQLXML` và chịu trách nhiệm `free`.
-2. **Scope:** Chỉ giữ `SQLXML` trong vòng đời transaction/connection cần thiết.
-3. **Read/write once:** Không coi SQLXML là đối tượng có thể đọc/ghi lặp.
-4. **Không free trước khi dùng:** Chỉ giải phóng khi statement/stream/transformer đã hoàn tất.
-5. **Stream completion:** Đóng tất cả Writer/OutputStream/Result liên quan trước bind/execute.
-6. **PreparedStatement:** Dùng `setSQLXML` với placeholder, không nối raw XML vào SQL.
-7. **Transaction:** Có policy commit/rollback rõ ràng; `free` không thay transaction.
-8. **Driver caveat:** Không giả định commit/rollback luôn gọi free hoặc luôn giữ locator hoạt động.
-9. **ResultSet SQL NULL:** Kiểm tra `xml != null` trước getter/free.
-10. **Java version:** Java 17–25 dùng free/adapter; JDK26+ có SQLXML AutoCloseable.
-11. **Primary failure:** Bảo toàn exceptions khi cleanup/rollback lỗi.
-12. **Pool:** Không truyền SQLXML qua các request/checkout khác.
-13. **Async:** Không chuyển XML locator sang background task sau khi JDBC scope kết thúc.
-14. **Large XML:** Dùng streams khi cần và xử lý trong resource scope.
-15. **Security:** Không nhầm cleanup với XML validation/XXE defense.
-16. **No re-use:** Nếu muốn XML thứ hai, tạo một SQLXML mới.
-17. **Instrumentation:** Theo dõi connection/statement/SQLXML resource leaks trong tests.
-18. **Compatibility:** Test driver và DBMS thực tế, không chỉ mock.
-19. **No internal classes:** Không dùng reflection để lấy raw locator rồi bỏ qua lifecycle.
-20. **No unnecessary release loops:** Một owner, một scope, một lần release chủ động.
+1. **Owner:** Identify which layer owns `SQLXML` and is responsible for calling `free`.
+2. **Scope:** Keep `SQLXML` only within the required transaction/connection lifetime.
+3. **Read/write once:** Never treat SQLXML as an object for repeated reads/writes.
+4. **Do not free before use:** Release only after statements/streams/transformers have finished.
+5. **Stream completion:** Close all associated Writers/OutputStreams/Results before bind/execute.
+6. **PreparedStatement:** Use `setSQLXML` with placeholders; never concatenate raw XML into SQL.
+7. **Transaction:** Maintain an explicit commit/rollback policy; `free` does not replace transactions.
+8. **Driver caveat:** Do not assume commit/rollback always calls free or always keeps locators active.
+9. **ResultSet SQL NULL:** Check `xml != null` before getters/free.
+10. **Java version:** Java 17–25 use free/adapter; JDK 26+ has SQLXML AutoCloseable.
+11. **Primary failure:** Preserve exceptions when cleanup/rollback fails.
+12. **Pool:** Do not carry SQLXML across different requests/checkouts.
+13. **Async:** Do not pass XML locators to background tasks after the JDBC scope closes.
+14. **Large XML:** Use streams when needed and process within resource scope.
+15. **Security:** Do not confuse cleanup with XML validation/XXE defense.
+16. **No reuse:** To send a second XML, create a new SQLXML.
+17. **Instrumentation:** Monitor connection/statement/SQLXML resource leaks in tests.
+18. **Compatibility:** Test the actual driver and DBMS, not only mocks.
+19. **No internal classes:** Never use reflection to extract raw locators and bypass lifecycle.
+20. **No unnecessary release loops:** One owner, one scope, one deliberate release.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. `SQLXML.free()` có xoá giá trị XML khỏi bảng SQL không?**
+**1. Does `SQLXML.free()` delete the XML value from the SQL table?**
 
-Không. Nó release resource mà object JDBC giữ. Giá trị đã được lưu thành công trong DB được quản lý theo DML/transaction của DBMS.
+No. It releases resources held by the JDBC object. Values already saved in the DB are governed by DBMS DML/transactions.
 
-**2. Có thể gọi `free()` hai lần không?**
+**2. Can `free()` be called twice?**
 
-Có. Lần sau no-op theo contract. Nhưng ownership nên rõ ràng, không cố tình free ở nhiều tầng.
+Yes. Subsequent calls are no-ops per contract. However, ownership should be clear rather than intentionally freeing across multiple layers.
 
-**3. Sau free, `getString()` có được phép trả chuỗi cũ đã cache không?**
+**3. After free, is `getString()` allowed to return an old cached string?**
 
-Không. Theo `SQLXML` contract, các methods khác `free/close` sau khi object đã đóng phải ném `SQLException`.
+No. Per the `SQLXML` contract, methods other than `free/close` after the object is closed must throw `SQLException`.
 
-**4. Có thể gọi `getString()` hai lần nếu chưa free không?**
+**4. Can `getString()` be called twice if not freed yet?**
 
-Không nên giả định; read APIs có ngữ nghĩa đọc tối đa một lần và chuyển trạng thái sang **not readable**.
+Do not assume so; read APIs have at-most-once semantics and transition state to **not readable**.
 
-**5. Sau `setString`, SQLXML luôn có thể `getString` trước execute?**
+**5. After `setString`, can SQLXML always call `getString` before execute?**
 
-Không. Driver được phép đánh dấu object not readable khi ghi.
+No. The driver is allowed to mark the object not readable upon writing.
 
-**6. `commit` có nghĩa Java tự gọi `SQLXML.free` không?**
+**6. Does `commit` mean Java automatically calls `SQLXML.free`?**
 
-Không được suy ra như vậy. Transaction boundary và SQLXML release là hai trách nhiệm khác nhau.
+Never infer that. Transaction boundaries and SQLXML release are two separate responsibilities.
 
-**7. SQLXML có luôn ném SQLException ngay sau commit không?**
+**7. Does SQLXML always throw SQLException right after commit?**
 
-Không có bảo đảm mọi driver giống nhau. Code portable **không sử dụng SQLXML vượt transaction scope**; mock có thể mô phỏng strict expiration để dạy giới hạn.
+There is no guarantee every driver behaves identically. Portable code **never uses SQLXML past transaction scope**; the mock simulates strict expiration to teach scope boundaries.
 
-**8. Tại sao không giải phóng ngay sau `PreparedStatement.setSQLXML`?**
+**8. Why not free immediately after `PreparedStatement.setSQLXML`?**
 
-Vì driver có thể cần object khi `executeUpdate`/`execute` diễn ra, nên free sớm gây use-after-free.
+Because the driver may need the object when `executeUpdate`/`execute` runs, so freeing early causes use-after-free.
 
-**9. Trong Java 17, `try(SQLXML xml=...)` có compile không?**
+**9. In Java 17, does `try(SQLXML xml=...)` compile?**
 
-Không. `SQLXML` chỉ mới extends AutoCloseable trong JDK 26. Dùng `free` hoặc `AutoCloseable` adapter cho Java 17.
+No. `SQLXML` only started extending AutoCloseable in JDK 26. Use `free` or an `AutoCloseable` adapter for Java 17.
 
-**10. Trong Java 26, `SQLXML.close()` làm gì?**
+**10. In Java 26, what does `SQLXML.close()` do?**
 
-Default implementation gọi `free()`. Nó giúp try-with-resources; không tự thực thi SQL hay commit.
+Its default implementation calls `free()`. It enables try-with-resources; it does not execute SQL or commit.
 
-**11. Gọi `close` trên Writer có giống gọi SQLXML.free không?**
+**11. Is calling `close` on Writer the same as calling SQLXML.free?**
 
-Không. Writer.close hoàn tất dữ liệu ghi. SQLXML.free release toàn bộ đối tượng sau khi không cần sử dụng nữa.
+No. Writer.close finalizes written data. SQLXML.free releases the entire object when no longer needed.
 
-**12. Một repository nên trả `SQLXML` ra cho controller xử lý sau khi Connection đã đóng không?**
+**12. Should a repository return `SQLXML` for a controller to process after Connection closes?**
 
-Không nên. Đọc/materialize hoặc stream trong scope đang sở hữu resource, đừng đưa locator sang request khác.
+No. Read/materialize or stream within the scope owning the resource; do not pass locators to other requests.
 
-**13. Khi statement lỗi, free cũng lỗi thì nên ưu tiên exception nào?**
+**13. When a statement fails and free also fails, which exception should take priority?**
 
-Giữ nguyên nhân chính của SQL operation và ghi cleanup failure bằng suppressed exception khi có thể. Try-with-resources với adapter giúp xử lý tự động.
+Keep the primary SQL operation cause and record the cleanup failure as a suppressed exception when possible. Try-with-resources with an adapter handles this automatically.
 
-**14. `ResultSet.getSQLXML` trên cột SQL NULL trả gì?**
+**14. What does `ResultSet.getSQLXML` return on an SQL NULL column?**
 
-Có thể trả Java `null`; cần null-check trước `getString`/`free`.
+It may return Java `null`; null-check before `getString`/`free`.
 
-**15. `free()` và `rollback()` khác nhau thế nào?**
+**15. How do `free()` and `rollback()` differ?**
 
-`free` giải phóng tài nguyên SQLXML; `rollback` hoàn tác thay đổi transaction theo database contract.
+`free` releases SQLXML resources; `rollback` undoes transaction changes per the database contract.
 
-**16. Tại sao bài kiểm thử mock mô phỏng hết hiệu lực sau commit nhưng không gọi đó là quy tắc chung?**
+**16. Why does the mock test simulate expiration after commit without claiming it as a universal rule?**
 
-Vì Javadoc chỉ bảo đảm lifetime trong transaction; cách driver biểu diễn locator hoặc dữ liệu materialized có thể khác nhau. Test mock chọn trường hợp strict để dạy code không dựa vào tài nguyên vượt scope.
+Because Javadoc only guarantees lifetime within the transaction; how drivers represent locators or materialized data varies. The mock chooses the strict case to teach not relying on out-of-scope resources.
 
-**17. Nếu cần đọc XML nhiều lần, nên làm gì?**
+**17. If you need to read XML multiple times, what should you do?**
 
-Đọc SQLXML **một lần** rồi materialize một `String`/DOM hoặc dữ liệu riêng của ứng dụng nếu bộ nhớ cho phép; hoặc thiết kế streaming/queries có lifecycle rõ ràng.
+Read SQLXML **once** and materialize a `String`/DOM or application-owned data if memory allows; or design streaming/queries with explicit lifecycles.
 
-**18. Nếu SQLXML.create không hỗ trợ trên một driver, free sẽ sửa được không?**
+**18. If SQLXML.create is unsupported on a driver, will free fix it?**
 
-Không. `SQLFeatureNotSupportedException` từ `createSQLXML` phản ánh capability của driver; cần chọn cách lưu XML theo DB/schema thay vì retry resource release.
+No. `SQLFeatureNotSupportedException` from `createSQLXML` reflects a driver capability; choose a DB/schema-appropriate XML storage approach instead of retrying resource release.
 
-## Nguồn chính thức còn hiệu lực
+## Current Official Sources
 
-- [Oracle Java SE 26 — `SQLXML`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): `free` idempotent, vòng đời trong transaction, read/write-once, use-after-free `SQLException` và `close()` từ JDK 26.
-- [Oracle Java SE 26 — `Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createSQLXML`, `commit`, `rollback`, `close` và transaction semantics.
-- [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML` và điều kiện đóng Result/Writer/OutputStream.
-- [Oracle Java SE 26 — `ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML`, SQL NULL và result resource.
-- [Oracle Java SE 26 — `SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): lỗi JDBC và suppressed exceptions.
+- [Oracle Java SE 26 — `SQLXML`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): idempotent `free`, transaction lifetime, read/write-once, use-after-free `SQLException`, and `close()` from JDK 26.
+- [Oracle Java SE 26 — `Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createSQLXML`, `commit`, `rollback`, `close`, and transaction semantics.
+- [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML` and closing requirements for Result/Writer/OutputStream.
+- [Oracle Java SE 26 — `ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML`, SQL NULL, and result resources.
+- [Oracle Java SE 26 — `SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): JDBC errors and suppressed exceptions.
 - [Oracle Java SE 26 — `SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): optional driver capability.
-- [Oracle Java SE 26 — `AutoCloseable`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): try-with-resources và suppressed exceptions.
-- [Oracle Java SE 26 — `java.sql package`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.5 bổ sung AutoCloseable cho `SQLXML` và một số SQL types khác.
-- [Oracle Java SE 17 — `SQLXML`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): `free` là cleanup hợp lệ nhưng Java 17 `SQLXML` chưa AutoCloseable.
-- [Oracle JDBC Tutorial — SQLXML Objects](https://docs.oracle.com/javase/tutorial/jdbc/basics/sqlxml.html): transaction lifetime và release; dùng để đối chiếu contract, không dựa vào ví dụ driver cũ làm mã tích hợp hiện đại.
-- [Microsoft Learn — SQLXML and JDBC Driver for SQL Server](https://learn.microsoft.com/en-us/sql/connect/jdbc/sqlxml-interface): ví dụ một vendor ghi rõ trạng thái và giải phóng SQLXML; không suy rộng đặc điểm vendor thành Java spec.
+- [Oracle Java SE 26 — `AutoCloseable`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): try-with-resources and suppressed exceptions.
+- [Oracle Java SE 26 — `java.sql package`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.5 adding AutoCloseable to `SQLXML` and several other SQL types.
+- [Oracle Java SE 17 — `SQLXML`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): `free` is the valid cleanup, though Java 17 `SQLXML` is not yet AutoCloseable.
+- [Oracle JDBC Tutorial — SQLXML Objects](https://docs.oracle.com/javase/tutorial/jdbc/basics/sqlxml.html): transaction lifetime and release; use to cross-check the contract, not old driver examples as modern integration code.
+- [Microsoft Learn — SQLXML and JDBC Driver for SQL Server](https://learn.microsoft.com/en-us/sql/connect/jdbc/sqlxml-interface): example of one vendor documenting SQLXML states and release; do not generalize vendor traits into the Java spec.
 
-**Ghi nhớ:** **`free()` vô hiệu hóa SQLXML**; đừng đọc/ghi/bind lại. SQLXML có phạm vi sử dụng **gắn với transaction và Connection**, nhưng cách driver ứng xử **sau commit/rollback** khác với lỗi chắc chắn **sau free**. Hoàn tất stream, bind và execute trước khi release; giữ một owner rõ ràng; không chuyển locator qua request hoặc pool checkout. Trên **Java 17–25** dùng `free` hoặc adapter, trên **Java 26+** có thêm `AutoCloseable.close()` (mặc định gọi `free`). Việc release **không thay transaction commit/rollback**.
+**Takeaway:** **`free()` invalidates SQLXML**; never read/write/bind again afterward. SQLXML has a usage scope **tied to the transaction and Connection**, though how a driver behaves **after commit/rollback** differs from the guaranteed error **after free**. Complete streams, bind, and execute before releasing; keep one clear owner; never pass locators across requests or pool checkouts. On **Java 17–25** use `free` or an adapter; on **Java 26+** `AutoCloseable.close()` (calling `free` by default) is also available. Releasing **does not replace transaction commit/rollback**.

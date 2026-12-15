@@ -1,31 +1,31 @@
-# So sánh theo Comparator bằng `Objects.compare` trong Java
+# Comparator-Based Comparison Using `Objects.compare` in Java
 
-## 1. Tình huống sử dụng và mục tiêu
+## 1. Use case and objectives
 
-Khi so sánh hai đối tượng Java theo một **quy tắc thứ tự tùy chỉnh**, ví dụ sản phẩm theo giá rồi theo mã, ta thường định nghĩa một `Comparator<T>`. Lớp tiện ích `java.util.Objects` có phương thức `compare` cho phép so sánh hai tham chiếu theo comparator đó, **với một ngoại lệ tối ưu hóa quan trọng**: nếu hai tham chiếu **giống hệt nhau** (`a == b`), kết quả luôn là `0` mà **không gọi comparator**.
+When comparing two Java objects according to a **custom ordering rule**, such as products by price and then by code, we commonly define a `Comparator<T>`. The `java.util.Objects` utility class provides the `compare` method to compare two references using that comparator, **with one important optimization exception**: if the two references are **identical** (`a == b`), the result is always `0` **without calling the comparator**.
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~java
 int result = Objects.compare(left, right, comparator);
 ~~~
 
-Đoạn trên minh họa cách gọi, giả sử `left`, `right`, `comparator` đã được khai báo với kiểu tương thích.
+The snippet above illustrates the call, assuming `left`, `right`, and `comparator` are already declared with compatible types.
 
-Phương thức `Objects.compare` có từ **Java 7** và **vẫn được hỗ trợ trong Java hiện đại**. Bài sử dụng JDK 21, `record` và các API `Comparator` hiện đại để minh họa cách viết đang được dùng hiện nay; không cần JDK cũ hay API legacy.
+The `Objects.compare` method has been available since **Java 7** and **is still supported in modern Java**. This lesson uses JDK 21, `record`, and modern `Comparator` APIs to illustrate idiomatic current usage; no older JDK or legacy APIs are needed.
 
-**Sau bài học, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-- Giải thích chính xác nhánh `a == b` và khi nào `Comparator.compare` thực sự được gọi.
-- Đọc dấu của kết quả so sánh; không giả định comparator phải trả đúng `-1`, `0` hoặc `1`.
-- Tạo comparator từ thuộc tính bằng `Comparator.comparingInt`, `comparing` và `thenComparing`.
-- Phân biệt xử lý `null` của `Objects.compare` với chính sách `null` do `Comparator.nullsFirst` / `nullsLast` cung cấp.
-- Tránh nhầm `compare(...) == 0` với `Objects.equals(...)` hoặc `a == b`.
-- Tránh comparator có side effect, vi phạm quy tắc thứ tự hoặc làm tràn số khi lấy hiệu hai giá trị.
+- Accurately explain the `a == b` branch and when `Comparator.compare` is actually invoked.
+- Interpret the sign of the comparison result; do not assume a comparator must return strictly `-1`, `0`, or `1`.
+- Create comparators from properties using `Comparator.comparingInt`, `comparing`, and `thenComparing`.
+- Distinguish `Objects.compare`'s `null` handling from the `null` policies provided by `Comparator.nullsFirst` / `nullsLast`.
+- Avoid confusing `compare(...) == 0` with `Objects.equals(...)` or `a == b`.
+- Avoid comparators with side effects, ordering contract violations, or integer overflow from subtracting two values.
 
-## 2. Chữ ký và ý nghĩa từng tham số
+## 2. Signature and meaning of each parameter
 
-Khai báo API trong `java.util.Objects`:
+API declaration in `java.util.Objects`:
 
 ~~~java
 public static <T> int compare(
@@ -34,76 +34,76 @@ public static <T> int compare(
         Comparator<? super T> c)
 ~~~
 
-Đây là **chữ ký API minh họa**, không phải code độc lập; `Comparator` thuộc `java.util`.
+This is an **illustrative API signature**, not standalone code; `Comparator` belongs to `java.util`.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `T` | Kiểu của hai đối tượng muốn so sánh |
-| `a` | Đối tượng thứ nhất |
-| `b` | Đối tượng thứ hai |
-| `Comparator<? super T> c` | Quy tắc thứ tự cho `T` hoặc một kiểu cha của `T` |
-| `int` trả về | Âm, bằng 0 hoặc dương để biểu diễn thứ tự |
+| `T` | Type of the two objects to compare |
+| `a` | First object |
+| `b` | Second object |
+| `Comparator<? super T> c` | Ordering rule for `T` or a supertype of `T` |
+| Returned `int` | Negative, zero, or positive to represent order |
 
-`Comparator<? super T>` dùng wildcard **contravariant** ở vị trí tiêu thụ dữ liệu: comparator nhận một kiểu cha cũng có thể so sánh các đối tượng thuộc `T`. Ví dụ, `Comparator<CharSequence>` có thể dùng cho hai `String` vì `String implements CharSequence`.
+`Comparator<? super T>` uses a **contravariant** wildcard in a consumer position: a comparator accepting a supertype can also compare objects of type `T`. For example, a `Comparator<CharSequence>` can be used for two `String` objects because `String implements CharSequence`.
 
-Kết quả được diễn giải theo dấu:
+The result is interpreted by its sign:
 
-| Kết quả | Diễn giải theo comparator `c` |
+| Result | Interpretation according to comparator `c` |
 | --- | --- |
-| `result < 0` | `a` đứng **trước** `b` |
-| `result == 0` | `a` và `b` **tương đương theo thứ tự so sánh** |
-| `result > 0` | `a` đứng **sau** `b` |
+| `result < 0` | `a` comes **before** `b` |
+| `result == 0` | `a` and `b` are **equivalent in comparison order** |
+| `result > 0` | `a` comes **after** `b` |
 
-Không phải tất cả comparator đều trả chính xác `-1` hay `1`. Ví dụ `String.compareTo` có thể trả số âm/dương lớn hơn về trị tuyệt đối; `Objects.compare` **không tự chuẩn hóa dấu**. Khi cần dấu chuẩn hóa để log hay test, dùng `Integer.signum(result)`; không viết logic chỉ kiểm tra `result == -1`.
+Not every comparator returns strictly `-1` or `1`. For instance, `String.compareTo` can return negative/positive numbers with larger magnitudes; `Objects.compare` **does not normalize the sign**. When a normalized sign is needed for logging or testing, use `Integer.signum(result)`; do not write logic that only checks `result == -1`.
 
-## 3. Quy tắc cốt lõi: kiểm tra **cùng tham chiếu** trước khi gọi comparator
+## 3. Core rule: check **same reference** before calling the comparator
 
-Ngữ nghĩa của `Objects.compare(a, b, c)` tương đương:
+The semantics of `Objects.compare(a, b, c)` are equivalent to:
 
 ~~~java
-// Mã giả mô tả hành vi, không phải khai báo lại Objects.compare:
+// Pseudocode describing behavior, not redeclaring Objects.compare:
 return (a == b) ? 0 : c.compare(a, b);
 ~~~
 
-Điểm cần hiểu:
+Points to understand:
 
-1. `a == b` với object reference kiểm tra **cùng tham chiếu**, không gọi `equals`.
-2. Nếu cùng tham chiếu, trả `0` **ngay lập tức**; `c.compare(...)` không được gọi.
-3. Nếu khác tham chiếu, ủy quyền cho `c.compare(a, b)` và trả **đúng giá trị `int`** mà comparator trả về.
-4. Không tự tạo natural order, không chọn comparator dự phòng và không tự áp dụng quy tắc `nullsFirst` hay `nullsLast`.
-5. Nếu khác tham chiếu mà `c` là `null`, lời gọi sẽ thất bại bằng `NullPointerException`; nếu cùng tham chiếu, nhánh comparator không chạy.
+1. `a == b` on object references checks **same reference**, without calling `equals`.
+2. If the same reference, returns `0` **immediately**; `c.compare(...)` is not invoked.
+3. If different references, delegates to `c.compare(a, b)` and returns **the exact `int` value** returned by the comparator.
+4. It does not invent a natural order, pick a fallback comparator, or automatically apply `nullsFirst` or `nullsLast`.
+5. If references differ and `c` is `null`, the call fails with `NullPointerException`; if the same reference, the comparator branch does not execute.
 
-### 3.1. Tại sao `Objects.equals` khác `Objects.compare`?
+### 3.1. Why is `Objects.equals` different from `Objects.compare`?
 
 ~~~java
 boolean sameValue = Objects.equals(a, b);
 int order = Objects.compare(a, b, comparator);
 ~~~
 
-Đây là hai đoạn minh họa với biến có sẵn:
+These are two illustrative snippets with existing variables:
 
-- `Objects.equals(a, b)` trả **boolean**, so sánh theo `equals` (có xử lý `null`).
-- `Objects.compare(a, b, comparator)` trả **int thể hiện thứ tự**, phụ thuộc comparator khi `a != b`.
-- `Objects.compare(...) == 0` nghĩa là **tương đương theo comparator** (hoặc cùng tham chiếu), **không chắc** `a.equals(b)` là true.
-- Hai object bằng nhau theo `equals` nhưng là **hai instance khác nhau** thì `Objects.compare` **vẫn gọi comparator**.
+- `Objects.equals(a, b)` returns a **boolean**, comparing via `equals` (handling `null`).
+- `Objects.compare(a, b, comparator)` returns an **int expressing order**, depending on the comparator when `a != b`.
+- `Objects.compare(...) == 0` means **equivalent under the comparator** (or same reference); it does **not necessarily** mean `a.equals(b)` is true.
+- If two objects are equal under `equals` yet are **two distinct instances**, `Objects.compare` **still calls the comparator**.
 
-Ví dụ hai sản phẩm khác mã nhưng cùng giá có thể có `compareByPrice(x, y) == 0` mà `x.equals(y) == false`. Ngược lại, comparator nhất quán thông thường trả 0 cho cùng instance; `Objects.compare` tối ưu trường hợp này nhưng không dùng `equals` để quyết định nhánh.
+For example, two products with different codes but the same price can have `compareByPrice(x, y) == 0` while `x.equals(y) == false`. Conversely, a standard consistent comparator returns 0 for the same instance; `Objects.compare` optimizes that case without using `equals` to decide the branch.
 
-### 3.2. Comparator có tác dụng phụ là thiết kế không nên dựa vào
+### 3.2. A comparator with side effects is a design not to rely on
 
-Vì `Objects.compare(x, x, comparator)` **bỏ qua** comparator, không được đặt nghiệp vụ quan trọng vào side effect của `compare` như tăng bộ đếm giao dịch, ghi audit log bắt buộc hoặc thay đổi dữ liệu. Trong một comparator đúng chuẩn, việc so sánh phải biểu diễn quy tắc thứ tự ổn định, không phụ thuộc vào số lần bị gọi.
+Because `Objects.compare(x, x, comparator)` **skips** the comparator, do not place critical business logic in `compare` side effects such as incrementing a transaction counter, writing mandatory audit logs, or mutating data. In a well-behaved comparator, comparison must express a stable ordering rule independent of how many times it is invoked.
 
-Điều này còn quan trọng khi dùng `List.sort` hoặc `TreeSet`: thuật toán có thể gọi comparator nhiều lần theo chiến lược riêng; số lần gọi không phải một phần hợp đồng nghiệp vụ.
+This is also important when using `List.sort` or `TreeSet`: algorithms may call the comparator multiple times according to their internal strategy; call count is not part of a business contract.
 
-## 4. Tạo comparator có ý nghĩa bằng các API hiện đại
+## 4. Building meaningful comparators with modern APIs
 
-Giả sử có kiểu dữ liệu sản phẩm:
+Suppose we have a product data type:
 
 ~~~java
 record Item(String code, String label, int price) {}
 ~~~
 
-Đây là **khai báo record minh họa**, có trong Java hiện đại (record trở thành tính năng ổn định ở Java 16). Với sản phẩm có `price` là `int`, cách diễn đạt thứ tự theo giá tăng dần, rồi mã tăng dần là:
+This is an **illustrative record declaration**, available in modern Java (records became a stable feature in Java 16). For products with `int price`, ordering by ascending price and then ascending code is expressed as:
 
 ~~~java
 Comparator<Item> byPriceThenCode = Comparator
@@ -111,45 +111,45 @@ Comparator<Item> byPriceThenCode = Comparator
         .thenComparing(Item::code);
 ~~~
 
-Đoạn này cần `import java.util.Comparator` và đặt trong ngữ cảnh có khai báo `Item`. Quy tắc:
+This snippet requires `import java.util.Comparator` and sits in a scope where `Item` is declared. Rules:
 
-- `Comparator.comparingInt(Item::price)` so sánh thuộc tính `int price` mà không tạo comparator dựa trên phép trừ dễ tràn số.
-- `thenComparing(Item::code)` chỉ dùng mã khi bước so sánh giá trả 0.
-- Nếu code có thể `null`, bản mặc định trên có thể thất bại; xem phần xử lý `null`.
-- Cách sắp xếp đúng phụ thuộc nghiệp vụ: giá tăng, giá giảm, mã không phân biệt hoa/thường, hoặc quy tắc khác đều phải nêu rõ.
+- `Comparator.comparingInt(Item::price)` compares the `int price` property without creating an overflow-prone subtraction-based comparator.
+- `thenComparing(Item::code)` only uses the code when the price comparison returns 0.
+- If `code` can be `null`, the default form above can fail; see the `null` handling section.
+- The right ordering depends on business rules: ascending price, descending price, case-insensitive code, or other rules must all be stated explicitly.
 
-Dùng trực tiếp:
+Direct usage:
 
 ~~~java
 int compared = Objects.compare(first, second, byPriceThenCode);
 ~~~
 
-Nếu cần **sắp xếp cả một collection**, nên truyền comparator trực tiếp cho API sắp xếp:
+If you need to **sort an entire collection**, pass the comparator directly to the sorting API:
 
 ~~~java
 items.sort(byPriceThenCode);
 ~~~
 
-`Objects.compare` thích hợp khi cần kết quả của **một cặp đối tượng**. Nó không thay thế `Comparator`, cũng không phải một cơ chế sort mới; `List.sort` đã nhận `Comparator` trực tiếp.
+`Objects.compare` is appropriate when you need the comparison result for **a single pair of objects**. It does not replace `Comparator`, nor is it a new sorting mechanism; `List.sort` already accepts a `Comparator` directly.
 
-### 4.1. Một số comparator thường gặp
+### 4.1. Common comparators
 
-| Nhu cầu | Ví dụ | Ý nghĩa |
+| Requirement | Example | Meaning |
 | --- | --- | --- |
-| Số nguyên tăng dần | `Comparator.comparingInt(Item::price)` | Không dùng phép trừ trực tiếp |
-| Tiêu chí chính và phụ | `comparingInt(...).thenComparing(...)` | Phá hòa khi tiêu chí trước bằng nhau |
-| Chuỗi không phân biệt hoa/thường | `Comparator.comparing(Item::label, String.CASE_INSENSITIVE_ORDER)` | Dùng comparator riêng cho key |
-| Thứ tự giảm dần | `byPriceThenCode.reversed()` | Đảo **toàn bộ** thứ tự ghép |
-| Giá trị object `null` ở cuối | `Comparator.nullsLast(byPriceThenCode)` | Xử lý null object trước khi so key |
-| Key `label` có thể `null` | `Comparator.comparing(Item::label, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))` | Xử lý null **key**, không phải null Item |
+| Ascending integers | `Comparator.comparingInt(Item::price)` | Avoids direct subtraction |
+| Primary and secondary criteria | `comparingInt(...).thenComparing(...)` | Tie-breaker when prior criterion compares equal |
+| Case-insensitive strings | `Comparator.comparing(Item::label, String.CASE_INSENSITIVE_ORDER)` | Uses a dedicated comparator for the key |
+| Descending order | `byPriceThenCode.reversed()` | Reverses **the entire** chained order |
+| `null` object values last | `Comparator.nullsLast(byPriceThenCode)` | Handles null objects before comparing keys |
+| Nullable `label` key | `Comparator.comparing(Item::label, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))` | Handles null **key**, not null Item |
 
-Các đoạn trong bảng là **biểu thức minh họa**. `Comparator.comparing(...)`, `thenComparing(...)`, `nullsLast(...)` và `reversed()` có từ Java 8 và vẫn là những API hợp lệ trên JDK hiện đại.
+The snippets in the table are **illustrative expressions**. `Comparator.comparing(...)`, `thenComparing(...)`, `nullsLast(...)`, and `reversed()` have existed since Java 8 and remain valid APIs on modern JDKs.
 
-**Phân biệt đảo thứ tự:** Nếu gọi `byPriceThenCode.reversed()` thì cả giá và mã trong chuỗi thứ tự đều bị đảo. Nếu chỉ muốn giá giảm dần nhưng mã tăng dần, hãy ghép một comparator theo giá giảm với comparator mã tăng, thay vì đảo toàn bộ comparator ghép.
+**Reversal distinction:** Calling `byPriceThenCode.reversed()` reverses both price and code in the comparison chain. If you only want descending price with ascending code, compose a descending-price comparator with an ascending-code comparator instead of reversing the entire combined comparator.
 
-## 5. Chương trình Java 21 hoàn chỉnh với các tình huống thực tế
+## 5. Complete Java 21 program with practical scenarios
 
-Tạo file `src/main/java/demo/ObjectsCompareExample.java`:
+Create the file `src/main/java/demo/ObjectsCompareExample.java`:
 
 ~~~java
 package demo;
@@ -231,14 +231,14 @@ public final class ObjectsCompareExample {
 }
 ~~~
 
-Từ thư mục chứa `src/`, dùng JDK 21 hoặc JDK hỗ trợ tùy chọn `--release 21`:
+From the directory containing `src/`, use JDK 21 or a JDK supporting `--release 21`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/ObjectsCompareExample.java
 java -cp out demo.ObjectsCompareExample
 ~~~
 
-**Stdout chính xác** (đã kiểm thử):
+**Exact stdout** (tested):
 
 ~~~text
 pen-book=-1
@@ -260,48 +260,48 @@ subtraction-sign=1
 compare-sign=-1
 ~~~
 
-### Giải thích chi tiết
+### Detailed explanation
 
-**(1) `pen-book=-1`:** giá 20 nhỏ hơn 50, nên `pen` đứng trước `book`. Trong output, `sign(...)` chuẩn hóa kết quả về `-1`; không nói rằng mọi comparator thực sự trả đúng `-1`.
+**(1) `pen-book=-1`:** price 20 is less than 50, so `pen` comes before `book`. In the output, `sign(...)` normalizes the result to `-1`; it does not claim every comparator literally returns `-1`.
 
-**(2) `ruler-pen=1`:** hai giá đều 20, nên `thenComparing(Item::code)` xét `"C"` so với `"A"`; `ruler` đứng sau `pen`.
+**(2) `ruler-pen=1`:** both prices are 20, so `thenComparing(Item::code)` compares `"C"` against `"A"`; `ruler` comes after `pen`.
 
-**(3) `pen-pen=0`:** cùng một tham chiếu, `Objects.compare` trả 0 ngay và không cần gọi comparator.
+**(3) `pen-pen=0`:** same reference, so `Objects.compare` returns 0 immediately without calling the comparator.
 
-**(4) `sorted=[A, C, B]`:** `List.sort(byPriceThenCode)` sắp các phần tử theo giá và mã. Khi sắp một danh sách, không cần lặp `Objects.compare` bằng tay.
+**(4) `sorted=[A, C, B]`:** `List.sort(byPriceThenCode)` sorts the elements by price and code. When sorting a list, there is no need to manually loop over `Objects.compare`.
 
-**(5) `null-pen=1`, `pen-null=-1`:** chính `Comparator.nullsLast(byPriceThenCode)` đặt đối tượng `null` ở cuối. `Objects.compare` chỉ ủy quyền cho comparator khi hai tham chiếu khác nhau.
+**(5) `null-pen=1`, `pen-null=-1`:** `Comparator.nullsLast(byPriceThenCode)` itself places `null` objects at the end. `Objects.compare` simply delegates to the comparator when the two references differ.
 
-**(6) `null-null=0`:** hai biến đều `null` nên `a == b` true. `Objects.compare(null, null, byPriceThenCode)` trả 0 mà không gọi comparator `byPriceThenCode`, dù comparator đó không có quy tắc tự xử lý null.
+**(6) `null-null=0`:** both variables are `null`, so `a == b` is true. `Objects.compare(null, null, byPriceThenCode)` returns 0 without calling `byPriceThenCode`, even though that comparator has no built-in null handling.
 
-**(7) `same-calls=0`, `distinct-calls=1`:** comparator minh họa có bộ đếm chỉ để xác minh **lần gọi**. Khi hai tham số trỏ tới cùng `pen`, comparator không chạy. Khi so `pen` với `book`, nó chạy một lần. **Không nên** dùng comparator có side effect tương tự làm điều kiện nghiệp vụ trong production.
+**(7) `same-calls=0`, `distinct-calls=1`:** the illustrative comparator has a counter solely to verify **invocations**. When both arguments point to the same `pen`, the comparator does not run. When comparing `pen` with `book`, it runs once. **Do not** use a comparator with similar side effects as a business condition in production.
 
-**(8) `equals-not-same=true`, `equal-copy-calls=2`:** `penCopy` và `pen` là hai record có nội dung như nhau nên `equals` trả true, nhưng `pen != penCopy`. Vì khác tham chiếu, `Objects.compare` vẫn gọi comparator; tổng số lần gọi tăng lên 2. Đây là khác biệt quan trọng giữa **tham chiếu giống nhau** và **giá trị bằng nhau**.
+**(8) `equals-not-same=true`, `equal-copy-calls=2`:** `penCopy` and `pen` are two records with identical contents so `equals` returns true, yet `pen != penCopy`. Because the references differ, `Objects.compare` still invokes the comparator; the total call count rises to 2. This is an important distinction between **same reference** and **equal value**.
 
-**(9) `null-key=-1`:** đối tượng `withoutLabel` **không null**, nhưng `label` của nó null. Comparator thứ hai dùng `Comparator.nullsLast(...)` cho **thuộc tính label**, khiến `"Pen"` đứng trước `null`. Đây là chính sách **null key**, khác với xử lý **null object**.
+**(9) `null-key=-1`:** the `withoutLabel` object is **non-null**, but its `label` is null. The second comparator uses `Comparator.nullsLast(...)` for **the label property**, making `"Pen"` come before `null`. This is a **null key** policy, distinct from handling a **null object**.
 
-**(10) `no-null-policy=NullPointerException`:** `Objects.compare(pen, null, byPriceThenCode)` gọi comparator không hỗ trợ null và ném lỗi. `Objects.compare` tự nó **không bảo đảm null-safe** cho hai đối tượng khác tham chiếu.
+**(10) `no-null-policy=NullPointerException`:** `Objects.compare(pen, null, byPriceThenCode)` invokes a comparator that does not support null and throws an error. `Objects.compare` itself **does not guarantee null-safety** for two objects with different references.
 
-**(11) `missing-comparator=NullPointerException`:** `pen != book` nên Java phải gọi `c.compare(...)`, nhưng `c` null.
+**(11) `missing-comparator=NullPointerException`:** `pen != book` so Java must invoke `c.compare(...)`, yet `c` is null.
 
-**(12) `same-null-comparator=0`:** dù `c` null, nhánh `pen == pen` trả 0 trước khi dùng comparator. Đây là **chi tiết về hành vi**, không phải lý do để truyền comparator null trong code thực tế.
+**(12) `same-null-comparator=0`:** even though `c` is null, the `pen == pen` branch returns 0 before using the comparator. This is a **behavioral detail**, not a reason to pass a null comparator in real code.
 
-**(13) `subtraction-sign=1` vs `compare-sign=-1`:** biểu thức `Integer.MIN_VALUE - Integer.MAX_VALUE` tràn kiểu `int` và cho dấu **sai** nếu được dùng làm comparator. `Integer.compare` tránh lỗi này.
+**(13) `subtraction-sign=1` vs `compare-sign=-1`:** the expression `Integer.MIN_VALUE - Integer.MAX_VALUE` overflows `int` and produces the **wrong** sign if used in a comparator. `Integer.compare` avoids this bug.
 
-## 6. Xử lý `null`: đối tượng null và thuộc tính null là hai tầng khác nhau
+## 6. Handling `null`: null objects and null properties are two different layers
 
-Một sai lầm phổ biến là cho rằng chỉ cần gọi `Objects.compare` là mọi so sánh null sẽ tự an toàn. Thực tế:
+A common mistake is assuming that merely calling `Objects.compare` makes every null comparison safe. In practice:
 
-| Lời gọi | Hành vi |
+| Call | Behavior |
 | --- | --- |
-| `Objects.compare(x, x, c)` | Trả 0 vì cùng tham chiếu |
-| `Objects.compare(null, null, c)` | Trả 0, không gọi `c` |
-| `Objects.compare(null, x, c)` | Gọi `c.compare(null, x)`; tùy `c` có hỗ trợ null |
-| `Objects.compare(x, null, c)` | Gọi `c.compare(x, null)`; tùy `c` có hỗ trợ null |
-| `Objects.compare(x, y, null)` với `x != y` | Ném `NullPointerException` |
-| `Objects.compare(x, x, null)` | Trả 0 vì nhánh giống tham chiếu; **không khuyến khích** |
+| `Objects.compare(x, x, c)` | Returns 0 due to same reference |
+| `Objects.compare(null, null, c)` | Returns 0, does not call `c` |
+| `Objects.compare(null, x, c)` | Calls `c.compare(null, x)`; depends on whether `c` supports null |
+| `Objects.compare(x, null, c)` | Calls `c.compare(x, null)`; depends on whether `c` supports null |
+| `Objects.compare(x, y, null)` with `x != y` | Throws `NullPointerException` |
+| `Objects.compare(x, x, null)` | Returns 0 due to same-reference branch; **discouraged** |
 
-### 6.1. Muốn null object đứng đầu hoặc cuối
+### 6.1. Placing null objects first or last
 
 ~~~java
 Comparator<Item> nullFirst =
@@ -311,13 +311,13 @@ Comparator<Item> nullLast =
         Comparator.nullsLast(byPriceThenCode);
 ~~~
 
-Hai dòng là **mã minh họa** cần có kiểu `Item` và biến `byPriceThenCode`. Những comparator này áp dụng quy tắc cho **toàn bộ tham số `Item`** trước khi đi vào comparator thông thường.
+These two lines are **illustrative code** requiring the `Item` type and `byPriceThenCode` variable. These comparators apply the rule to **the entire `Item` parameter** before delegating to the underlying comparator.
 
-`nullsFirst` đặt null thấp hơn non-null; `nullsLast` đặt null cao hơn non-null. Cả hai trả 0 nếu **hai đối tượng đều null**. Khi không có null, comparator gốc quyết định thứ tự.
+`nullsFirst` orders null lower than non-null; `nullsLast` orders null higher than non-null. Both return 0 if **both objects are null**. When neither is null, the original comparator determines the order.
 
-### 6.2. Muốn null **trong thuộc tính** đứng cuối
+### 6.2. Placing null **within a property** last
 
-Nếu `Item` có `label` có thể null:
+If `Item` has a nullable `label`:
 
 ~~~java
 Comparator<Item> labelOrder = Comparator.comparing(
@@ -325,27 +325,27 @@ Comparator<Item> labelOrder = Comparator.comparing(
         Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
 ~~~
 
-Đây là **mã minh họa**. Khi `Item` khác null nhưng `Item.label()` là null, comparator vẫn xử lý được key. Tuy nhiên, nếu **chính `Item` là null**, lời gọi `Item::label` có thể ném `NullPointerException`. Muốn hỗ trợ cả hai tầng, ghép:
+This is **illustrative code**. When `Item` is non-null but `Item.label()` is null, the comparator still handles the key. However, if **`Item` itself is null**, calling `Item::label` will throw `NullPointerException`. To support both levels, wrap it:
 
 ~~~java
 Comparator<Item> safeForBothLevels =
         Comparator.nullsLast(labelOrder);
 ~~~
 
-Vì vậy, hỏi rõ: *“Có thể null ở đối tượng đang so sánh, ở thuộc tính được lấy ra, hay cả hai?”* rồi bọc comparator đúng tầng. `Objects.compare` chỉ có tối ưu trường hợp hai tham chiếu giống nhau.
+Therefore, explicitly ask: *"Can null occur on the object being compared, on the extracted property, or both?"* and wrap the comparator at the right layer. `Objects.compare` only optimizes the case where both references are identical.
 
-## 7. Phân biệt `Objects.compare`, `Comparator.compare`, `Comparable.compareTo` và `Objects.equals`
+## 7. Distinguishing `Objects.compare`, `Comparator.compare`, `Comparable.compareTo`, and `Objects.equals`
 
-| API | Trả về | Quy tắc | Điểm khác |
+| API | Returns | Rule | Key difference |
 | --- | --- | --- | --- |
-| `Objects.compare(a,b,c)` | `int` | Nếu `a == b` trả 0; nếu không dùng `c.compare` | Bỏ qua comparator với cùng tham chiếu |
-| `c.compare(a,b)` | `int` | Theo logic của `c` | **Luôn vào** lời gọi comparator nếu gọi trực tiếp |
-| `a.compareTo(b)` | `int` | Natural order do kiểu `a` triển khai `Comparable` | Chỉ cho kiểu có thứ tự tự nhiên; phụ thuộc null policy của implementation |
-| `Objects.equals(a,b)` | `boolean` | So sánh bằng nhau theo `equals`, null-safe | **Không** cho thông tin nhỏ hơn/lớn hơn |
+| `Objects.compare(a,b,c)` | `int` | If `a == b` returns 0; otherwise uses `c.compare` | Skips comparator for same reference |
+| `c.compare(a,b)` | `int` | Follows logic of `c` | **Always enters** comparator call if invoked directly |
+| `a.compareTo(b)` | `int` | Natural order implemented by type `a` via `Comparable` | Only for types with natural ordering; depends on implementation's null policy |
+| `Objects.equals(a,b)` | `boolean` | Equality comparison via `equals`, null-safe | **Does not** tell less-than/greater-than |
 
-`Objects.compare` phù hợp khi quy tắc thứ tự được cung cấp bên ngoài, không muốn ép domain model phải triển khai `Comparable`. Nếu có nhiều tiêu chí sort (giá, tên, mã), dùng `Comparator` để tách chính sách khỏi dữ liệu.
+`Objects.compare` fits when the ordering rule is supplied externally, without forcing the domain model to implement `Comparable`. If there are multiple sort criteria (price, name, code), use `Comparator` to decouple policy from data.
 
-### 7.1. So sánh bằng 0 không đồng nghĩa bằng nhau theo `equals`
+### 7.1. Comparing equal to 0 is not synonymous with equal under `equals`
 
 ~~~java
 Comparator<Item> byPrice = Comparator.comparingInt(Item::price);
@@ -353,50 +353,50 @@ Comparator<Item> byPrice = Comparator.comparingInt(Item::price);
 Item one = new Item("A", "Pen", 20);
 Item two = new Item("C", "Ruler", 20);
 
-// byPrice.compare(one, two) == 0, nhưng one.equals(two) == false.
+// byPrice.compare(one, two) == 0, yet one.equals(two) == false.
 ~~~
 
-Đây là đoạn minh họa trong ngữ cảnh có `Item` và `Comparator`. Comparator theo giá coi hai sản phẩm giá 20 là tương đương về **thứ tự giá**, còn record `equals` xét các thành phần giá trị record và có thể coi chúng khác nhau.
+This is an illustrative snippet in a context with `Item` and `Comparator`. The price comparator considers two products priced at 20 equivalent in **price order**, whereas record `equals` inspects all record value components and considers them different.
 
-Trong cấu trúc `TreeSet` / `TreeMap`, comparator quyết định **các khóa được coi là trùng theo thứ tự** thông qua kết quả 0. Nếu comparator theo giá chỉ nhìn `price`, hai sản phẩm khác mã nhưng cùng giá có thể bị coi là cùng vị trí thứ tự trong `TreeSet`. Thiết kế comparator phải phù hợp ý nghĩa uniqueness của collection.
+In `TreeSet` / `TreeMap` structures, the comparator determines **which keys are treated as order-duplicates** via a 0 result. If a price comparator only looks at `price`, two products with different codes but the same price will be treated as occupying the same ordering slot in a `TreeSet`. Comparator design must match the collection's uniqueness semantics.
 
-### 7.2. Hợp đồng comparator đúng chuẩn
+### 7.2. Proper comparator contract
 
-Một comparator dùng trong sắp xếp phải duy trì:
+A comparator used in sorting must maintain:
 
-- **Đối xứng dấu:** dấu `compare(a,b)` là dấu ngược của `compare(b,a)`.
-- **Bắc cầu:** nếu `a > b` và `b > c` thì `a > c`.
-- **Nhất quán tương đương:** nếu `compare(a,b) == 0` thì khi so với cùng phần tử thứ ba `z`, dấu thứ tự của `a` và `b` phải phù hợp.
+- **Antisymmetry (sign symmetry):** the sign of `compare(a,b)` is the opposite sign of `compare(b,a)`.
+- **Transitivity:** if `a > b` and `b > c`, then `a > c`.
+- **Equivalence consistency:** if `compare(a,b) == 0`, then when compared against any third element `z`, the ordering signs of `a` and `b` must agree.
 
-Không viết comparator trả giá trị ngẫu nhiên, phụ thuộc thời gian hoặc mutate dữ liệu trong quá trình compare. `Objects.compare` không cứu được một comparator vi phạm hợp đồng, ngoại trừ nhánh cùng tham chiếu trả 0. Với `List.sort`, comparator không nhất quán còn có thể gây kết quả sai hoặc khiến thuật toán sort báo lỗi về comparator contract.
+Do not write a comparator that returns random values, depends on time, or mutates data during comparison. `Objects.compare` cannot rescue a contract-violating comparator, except on the same-reference branch returning 0. With `List.sort`, an inconsistent comparator can also produce wrong results or cause the sorting algorithm to report a comparator contract error.
 
-## 8. Cảnh báo tràn số khi tự viết comparator cho số nguyên
+## 8. Overflow warning when writing integer comparators manually
 
-Code ngắn sau **không an toàn**:
+The following short code is **unsafe**:
 
 ~~~java
 Comparator<Item> brokenByPrice =
         (left, right) -> left.price() - right.price();
 ~~~
 
-Lý do: phép trừ `int` có thể **overflow**. Ví dụ `Integer.MIN_VALUE - Integer.MAX_VALUE` cho số dương sau khi tràn, dù số thứ nhất nhỏ hơn số thứ hai. Điều này có thể phá vỡ đối xứng và bắc cầu, làm thuật toán sort không còn đáng tin.
+Reason: `int` subtraction can **overflow**. For example, `Integer.MIN_VALUE - Integer.MAX_VALUE` yields a positive number after overflow, even though the first number is smaller than the second. This can break antisymmetry and transitivity, making sorting unreliable.
 
-Cách đúng:
+The right way:
 
 ~~~java
 Comparator<Item> safeByPrice =
         Comparator.comparingInt(Item::price);
 
-// Hoặc dạng tường minh:
+// Or explicit form:
 Comparator<Item> safeByPrice2 =
         (left, right) -> Integer.compare(left.price(), right.price());
 ~~~
 
-Đây là các biểu thức minh họa, không phải file chạy độc lập. `Comparator.comparingLong(...)` và `Long.compare(...)` là lựa chọn tương ứng cho `long`; `Comparator.comparingDouble(...)` xử lý `double` theo quy tắc chuẩn. Đừng tự viết phép lấy hiệu rồi cast để so sánh số lớn, nhất là khi domain có giá trị cực đại/cực tiểu.
+These are illustrative expressions, not a standalone runnable file. `Comparator.comparingLong(...)` and `Long.compare(...)` are the corresponding options for `long`; `Comparator.comparingDouble(...)` handles `double` per standard rules. Do not hand-write subtraction and cast to compare large numbers, especially when the domain includes extreme min/max values.
 
-## 9. Generics và comparator của kiểu cha
+## 9. Generics and supertype comparators
 
-`Comparator<? super T>` không yêu cầu comparator phải khai báo đúng chính xác `T`. Ví dụ `Comparator<CharSequence>` có thể so sánh `String` qua độ dài:
+`Comparator<? super T>` does not require the comparator to be declared strictly with `T`. For example, a `Comparator<CharSequence>` can compare `String` values by length:
 
 ~~~java
 Comparator<CharSequence> byLength =
@@ -406,107 +406,107 @@ int result = Objects.compare("aa", "bbbb", byLength);
 System.out.println(Integer.signum(result)); // -1
 ~~~
 
-Đây là **đoạn minh họa** cần import `Comparator` và `Objects` và đặt trong ngữ cảnh thực thi phù hợp. `String` là subtype của `CharSequence` nên comparator tiêu thụ `CharSequence` có thể nhận hai chuỗi.
+This is an **illustrative snippet** requiring `Comparator` and `Objects` imports and placed in a suitable execution context. `String` is a subtype of `CharSequence`, so a comparator consuming `CharSequence` can accept two strings.
 
-Không dùng raw `Comparator` hoặc unchecked cast chỉ để lách generic constraints; nếu compiler báo hai loại không so sánh được, hãy định nghĩa một comparator có type parameter phản ánh đúng tập đối tượng mà nó xử lý.
+Do not use raw `Comparator` or unchecked casts merely to bypass generic constraints; if the compiler reports two types cannot be compared, define a comparator with a type parameter accurately reflecting the set of objects it handles.
 
-## 10. Chọn API phù hợp theo mục đích
+## 10. Choosing the right API by purpose
 
-| Tình huống | Nên dùng | Vì sao |
+| Situation | What to use | Why |
 | --- | --- | --- |
-| So một cặp object với quy tắc ngoài | `Objects.compare(a, b, c)` | Một lệnh, có nhánh reference identity |
-| Muốn comparator được gọi cả khi hai tham chiếu giống nhau | `c.compare(a, b)` | Không có nhánh bỏ qua (nhưng đừng dựa vào side effects) |
-| Sort một danh sách | `list.sort(c)` | API nhận comparator trực tiếp |
-| So key theo nhiều mức | `comparingInt(...).thenComparing(...)` | Diễn đạt rõ thứ tự chính/phụ |
-| Toàn bộ object có thể null | `Comparator.nullsFirst(c)` hoặc `nullsLast(c)` | Chính sách null ở tầng object |
-| Thuộc tính được so sánh có thể null | `Comparator.comparing(key, Comparator.nullsLast(keyC))` | Chính sách null ở tầng key |
-| Chỉ muốn biết hai giá trị có bằng nhau không | `Objects.equals(a, b)` | `boolean` thay vì thứ tự |
-| So `int` hoặc `long` | `Integer.compare` / `Long.compare` / `comparingInt` / `comparingLong` | Tránh overflow |
-| Cần natural order của một kiểu | `Comparable.compareTo` hoặc `Comparator.naturalOrder()` | Phù hợp thứ tự tự nhiên, nếu type cho phép |
-| Dữ liệu có thể cần uniqueness theo khóa | Comparator phản ánh **định danh hoặc unique key** | Tránh `TreeSet` coi hai bản ghi khác nhau là trùng |
+| Compare one pair of objects with an external rule | `Objects.compare(a, b, c)` | Single call, includes reference-identity shortcut |
+| Want comparator invoked even when references are identical | `c.compare(a, b)` | No skip branch (but do not rely on side effects) |
+| Sort a list | `list.sort(c)` | API takes comparator directly |
+| Compare keys across multiple levels | `comparingInt(...).thenComparing(...)` | Clearly expresses primary/secondary order |
+| Entire object can be null | `Comparator.nullsFirst(c)` or `nullsLast(c)` | Null policy at object level |
+| Extracted property can be null | `Comparator.comparing(key, Comparator.nullsLast(keyC))` | Null policy at key level |
+| Only want to know if two values are equal | `Objects.equals(a, b)` | Returns `boolean` instead of order |
+| Compare `int` or `long` | `Integer.compare` / `Long.compare` / `comparingInt` / `comparingLong` | Prevents overflow |
+| Need natural order of a type | `Comparable.compareTo` or `Comparator.naturalOrder()` | Fits natural ordering if type supports it |
+| Data may require uniqueness by key | Comparator reflecting **identity or unique key** | Prevents `TreeSet` from treating distinct records as duplicates |
 
-**Lưu ý về hiệu năng:** nhánh `a == b` có thể tránh một lần comparator chạy, nhưng không nên mặc định `Objects.compare` nhanh hơn hay là lựa chọn bắt buộc ở mọi vị trí. Ưu tiên ý nghĩa rõ ràng, comparator đúng hợp đồng và benchmark khi có vấn đề hiệu năng thực tế.
+**Performance note:** the `a == b` branch can avoid one comparator invocation, but do not assume `Objects.compare` is always faster or mandatory everywhere. Prioritize clear intent, contract-compliant comparators, and benchmark when real performance issues arise.
 
-## 11. Những sai lầm dễ gặp
+## 11. Common mistakes
 
-**Sai lầm 1: “`Objects.compare` tự null-safe giống `Objects.equals`.”**
+**Mistake 1: "`Objects.compare` is automatically null-safe like `Objects.equals`."**
 
-Sai. Chỉ trường hợp **hai đối số là cùng tham chiếu** (bao gồm cả hai đều null) trả 0 trước khi gọi comparator. Một bên null, bên kia không null thì cần comparator hỗ trợ null.
+False. Only the case where **both arguments are the same reference** (including both null) returns 0 before calling the comparator. When one side is null and the other is non-null, a null-supporting comparator is required.
 
-**Sai lầm 2: “`compare(a,b) == 0` nghĩa là `a.equals(b)`.”**
+**Mistake 2: "`compare(a,b) == 0` means `a.equals(b)`."**
 
-Không nhất thiết. Comparator có thể cố ý chỉ xét giá tiền, độ dài, tên không phân biệt hoa thường hoặc một khóa con. `TreeSet` và `TreeMap` dùng kết quả của comparator để quyết định quan hệ thứ tự và tính duy nhất theo thứ tự.
+Not necessarily. A comparator may intentionally inspect only price, length, case-insensitive name, or a sub-key. `TreeSet` and `TreeMap` use the comparator's result to determine ordering relations and order-based uniqueness.
 
-**Sai lầm 3: “Comparator luôn trả `-1`/`0`/`1`.”**
+**Mistake 3: "Comparators always return `-1`/`0`/`1`."**
 
-Sai. Hợp đồng yêu cầu **dấu** âm/không/dương, không quy định độ lớn. Khi cần một trong ba dấu cho log, dùng `Integer.signum`.
+False. The contract requires a negative/zero/positive **sign**, not specific magnitudes. When one of those three values is needed for logging, use `Integer.signum`.
 
-**Sai lầm 4: “Truyền comparator null vẫn dùng được vì đôi khi trả 0.”**
+**Mistake 4: "Passing a null comparator still works because it sometimes returns 0."**
 
-Không. Cùng tham chiếu có thể che lỗi do shortcut. Với hai tham chiếu khác nhau, sẽ ném `NullPointerException`. Hãy truyền comparator hợp lệ.
+No. Same references can mask the bug due to the shortcut. For two different references, it throws `NullPointerException`. Pass a valid comparator.
 
-**Sai lầm 5: “Comparator của thuộc tính null-safe sẽ tự xử lý cả object null.”**
+**Mistake 5: "A null-safe property comparator automatically handles a null outer object."**
 
-Không. `Comparator.comparing(Item::label, nullsLast(...))` chỉ giải quyết trường hợp `label` null nếu `Item` không null. Nếu cả `Item` cũng có thể null, bọc thêm một lớp `Comparator.nullsLast(...)` bên ngoài.
+No. `Comparator.comparing(Item::label, nullsLast(...))` only handles a null `label` when `Item` is non-null. If `Item` itself can also be null, wrap an outer `Comparator.nullsLast(...)` around it.
 
-**Sai lầm 6: “Lấy hiệu hai số là comparator chuẩn.”**
+**Mistake 6: "Subtracting two numbers is a standard comparator."**
 
-Không an toàn nếu overflow. `Integer.compare`, `Long.compare` và `comparingInt` là cách ngắn gọn và chính xác.
+Unsafe due to overflow. `Integer.compare`, `Long.compare`, and `comparingInt` are concise and accurate.
 
-**Sai lầm 7: “Dùng `Objects.compare` để sort sẽ tốt hơn truyền `Comparator` trực tiếp.”**
+**Mistake 7: "Using `Objects.compare` to sort is better than passing `Comparator` directly."**
 
-Không cần. `List.sort` đã hiểu comparator; `Objects.compare` phù hợp khi muốn **so một cặp** theo quy tắc cụ thể.
+Unnecessary. `List.sort` already understands comparators; `Objects.compare` is suited for **comparing a single pair** under a specific rule.
 
-## 12. Tự luyện và đáp án
+## 12. Self-practice and answers
 
-**Câu 1.** `Objects.compare(x, x, null)` trả gì? Có nên truyền comparator null không?
+**Question 1.** What does `Objects.compare(x, x, null)` return? Should a null comparator be passed?
 
-**Đáp án:** Trả `0` do cùng tham chiếu, nhưng **không nên** truyền null comparator; với hai tham chiếu khác nhau, method sẽ cố gọi `compare` trên null và gặp `NullPointerException`.
+**Answer:** Returns `0` due to the same reference, yet a null comparator **should not** be passed; with two different references, the method will try to invoke `compare` on null and hit `NullPointerException`.
 
-**Câu 2.** `Objects.compare(null, null, Comparator.naturalOrder())` trả gì? Vì sao?
+**Question 2.** What does `Objects.compare(null, null, Comparator.naturalOrder())` return? Why?
 
-**Đáp án:** Trả `0` trước khi gọi comparator. `Comparator.naturalOrder()` tự nó không hỗ trợ null, nhưng trong trường hợp này nó không hề chạy.
+**Answer:** Returns `0` before invoking the comparator. `Comparator.naturalOrder()` itself does not support null, but in this case it never runs.
 
-**Câu 3.** Với `Comparator.comparingInt(Item::price)`, hai `Item` khác mã nhưng cùng giá trả 0. Có nên coi chúng là cùng sản phẩm không?
+**Question 3.** With `Comparator.comparingInt(Item::price)`, two `Item`s with different codes but the same price return 0. Should they be treated as the same product?
 
-**Đáp án:** Không nhất thiết. Comparator này chỉ xét giá, nên kết quả 0 chỉ nói tương đương về thứ tự giá. Nếu dùng trong `TreeSet` và cần giữ các sản phẩm khác mã, thêm tie-breaker như `thenComparing(Item::code)`.
+**Answer:** Not necessarily. This comparator only examines price, so a 0 result only indicates equivalence in price order. If used in a `TreeSet` and distinct-code products must be preserved, add a tie-breaker such as `thenComparing(Item::code)`.
 
-**Câu 4.** Muốn đưa cả object `null` lẫn `Item.label() == null` xuống cuối danh sách, phải bọc comparator ở những tầng nào?
+**Question 4.** To push both `null` objects and `Item.label() == null` to the end of a list, at which layers must the comparator be wrapped?
 
-**Đáp án:** Dùng `Comparator.nullsLast(...)` để xử lý **label key** trong `Comparator.comparing(...)`, rồi bọc comparator của toàn bộ `Item` bằng `Comparator.nullsLast(...)` để xử lý **object null**.
+**Answer:** Use `Comparator.nullsLast(...)` to handle **the label key** inside `Comparator.comparing(...)`, then wrap the entire `Item` comparator in `Comparator.nullsLast(...)` to handle **null objects**.
 
-**Câu 5.** Nếu `x` và `y` là hai instance riêng nhưng `x.equals(y) == true`, `Objects.compare(x, y, c)` có bỏ qua `c` không?
+**Question 5.** If `x` and `y` are two separate instances yet `x.equals(y) == true`, does `Objects.compare(x, y, c)` skip `c`?
 
-**Đáp án:** Không. Shortcut chỉ kiểm tra `x == y`. Vì khác tham chiếu, comparator vẫn chạy và quyết định giá trị trả về.
+**Answer:** No. The shortcut only checks `x == y`. Since the references differ, the comparator still runs and determines the return value.
 
-**Câu 6.** Vì sao comparator `(a,b) -> a.price() - b.price()` không an toàn?
+**Question 6.** Why is the comparator `(a,b) -> a.price() - b.price()` unsafe?
 
-**Đáp án:** Phép trừ số nguyên có thể overflow, cho dấu sai. Dùng `Integer.compare` hoặc `Comparator.comparingInt` thay thế.
+**Answer:** Integer subtraction can overflow, yielding the wrong sign. Use `Integer.compare` or `Comparator.comparingInt` instead.
 
-**Câu 7.** Muốn sắp xếp toàn bộ `List<Item>`, nên dùng `Objects.compare` cho từng cặp do mình tự lặp hay `items.sort(comparator)`?
+**Question 7.** To sort an entire `List<Item>`, should you call `Objects.compare` on pairs in a manual loop or use `items.sort(comparator)`?
 
-**Đáp án:** Dùng `items.sort(comparator)`. Nó là API sort chính thức; `Objects.compare` chỉ trả kết quả so sánh của một cặp.
+**Answer:** Use `items.sort(comparator)`. It is the official sorting API; `Objects.compare` only returns the comparison result of a single pair.
 
-## 13. Checklist và tài liệu chính thức
+## 13. Checklist and official documentation
 
-- [ ] Nhớ chính xác công thức: `a == b ? 0 : c.compare(a, b)`.
-- [ ] Hiểu `==` là **tham chiếu**; `equals` có ngữ nghĩa khác.
-- [ ] Chỉ suy diễn theo **dấu** của kết quả comparator, không đòi đúng `-1` hoặc `1`.
-- [ ] Truyền comparator không null; không phụ thuộc nhánh shortcut để che bug.
-- [ ] Thiết kế null policy cho **object** và **key** theo hai tầng khác nhau khi cần.
-- [ ] Dùng `comparingInt` / `Integer.compare` để tránh tràn số.
-- [ ] Nếu có tie-breaker, ghép `thenComparing` theo đúng mục tiêu sắp xếp.
-- [ ] Đảm bảo comparator có thứ tự ổn định, bắc cầu, đối xứng dấu; tránh side effect.
-- [ ] Với `TreeSet` / `TreeMap`, cân nhắc hệ quả của `compare == 0` đối với uniqueness.
-- [ ] Với sorting collection, ưu tiên truyền comparator trực tiếp cho `sort`.
-- [ ] Biên dịch ví dụ Java 21 bằng `javac --release 21 -Xlint:all` và đối chiếu stdout đầy đủ.
+- [ ] Remember the exact formula: `a == b ? 0 : c.compare(a, b)`.
+- [ ] Understand `==` is **reference identity**; `equals` has different semantics.
+- [ ] Only interpret the **sign** of a comparator result; do not require strictly `-1` or `1`.
+- [ ] Pass a non-null comparator; do not rely on the shortcut branch to hide bugs.
+- [ ] Design null policies for **object** and **key** at two separate layers when needed.
+- [ ] Use `comparingInt` / `Integer.compare` to avoid overflow.
+- [ ] If tie-breakers are needed, chain `thenComparing` according to the sorting goal.
+- [ ] Ensure the comparator provides a stable, transitive, sign-symmetric order; avoid side effects.
+- [ ] With `TreeSet` / `TreeMap`, consider the impact of `compare == 0` on uniqueness.
+- [ ] When sorting collections, prefer passing the comparator directly to `sort`.
+- [ ] Compile Java 21 examples with `javac --release 21 -Xlint:all` and verify full stdout.
 
-**Tài liệu chính thức và hiện vẫn áp dụng:**
+**Official documentation that still applies:**
 
-- [Javadoc Java SE 21 — `Objects.compare`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html#compare(T,T,java.util.Comparator)): quy tắc trả 0 cho tham chiếu giống nhau và ủy quyền cho `Comparator.compare`.
-- [Javadoc Java SE 21 — `Comparator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html): quy tắc thứ tự, `comparing`, `comparingInt`, `thenComparing`, `nullsFirst` và `nullsLast`.
-- [Javadoc Java SE 21 — `Objects.equals`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html#equals(java.lang.Object,java.lang.Object)): so sánh bằng nhau, xử lý null.
-- [Javadoc Java SE 21 — `List.sort`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)): cách sắp xếp List với comparator.
-- [Javadoc Java SE 21 — `Integer.compare`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html#compare(int,int)): cách so sánh số nguyên mà không dùng phép trừ dễ overflow.
+- [Javadoc Java SE 21 — `Objects.compare`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html#compare(T,T,java.util.Comparator)): rule returning 0 for identical references and delegating to `Comparator.compare`.
+- [Javadoc Java SE 21 — `Comparator`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html): ordering rules, `comparing`, `comparingInt`, `thenComparing`, `nullsFirst`, and `nullsLast`.
+- [Javadoc Java SE 21 — `Objects.equals`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html#equals(java.lang.Object,java.lang.Object)): equality comparison, handling null.
+- [Javadoc Java SE 21 — `List.sort`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)): sorting a List with a comparator.
+- [Javadoc Java SE 21 — `Integer.compare`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html#compare(int,int)): comparing integers without overflow-prone subtraction.
 
-**Kết luận:** `Objects.compare` là cầu nối nhỏ gọn giữa hai đối tượng và một `Comparator` có sẵn, với quy tắc đặc biệt **cùng tham chiếu trả 0, không gọi comparator**. Hãy định nghĩa comparator ổn định, tường minh null policy, tránh nhầm kết quả thứ tự với `equals` và dùng API sắp xếp trực tiếp khi làm việc với cả collection. Những hướng dẫn này vẫn phù hợp với JDK hiện đại, không phụ thuộc API legacy.
+**Conclusion:** `Objects.compare` is a compact bridge between two objects and an existing `Comparator`, with the special rule **identical references return 0 without calling the comparator**. Define stable comparators, make null policies explicit, avoid confusing ordering results with `equals`, and use sorting APIs directly when working with entire collections. These guidelines remain suitable for modern JDKs and do not depend on legacy APIs.

@@ -1,8 +1,8 @@
-# Tránh phụ thuộc trạng thái thay đổi bên ngoài khi dùng Java Stream
+# Avoiding Dependence on External Mutable State When Using Java Streams
 
-**Mục tiêu quan trọng của mô hình Stream** là mô tả phép tính trên dữ liệu bằng một pipeline gồm source, intermediate operations và terminal operation, thay vì duyệt phần tử rồi sửa các biến ở ngoài. Những hàm được truyền vào `filter`, `map`, `flatMap`, `sorted` hoặc các thao tác tương tự nên **không can thiệp vào nguồn** (*non-interfering*) và trong phần lớn trường hợp phải **không phụ thuộc trạng thái đang thay đổi** (*stateless*).
+**A primary goal of the Stream model** is to express computation over data as a pipeline of source, intermediate operations, and terminal operation, rather than iterating over elements to mutate external variables. Functions passed to `filter`, `map`, `flatMap`, `sorted`, or similar operations should be **non-interfering** with the source and in most cases **stateless** (independent of changing state).
 
-Ví dụ dễ đọc và an toàn:
+Readable and safe example:
 
 ~~~java
 List<String> eligibleIds = sales.stream()
@@ -11,9 +11,9 @@ List<String> eligibleIds = sales.stream()
     .collect(Collectors.toList());
 ~~~
 
-Ở đây, callback xác định kết quả từ **phần tử đầu vào** và ngưỡng được cố định trong thời gian thực thi. Danh sách kết quả được xây dựng bởi cơ chế `collect`, không phải do callback tùy ý chèn vào một danh sách bên ngoài pipeline.
+Here, callbacks compute results solely from **the input element** and a threshold fixed during execution. The resulting list is built by the `collect` mechanism rather than callbacks arbitrarily inserting into a list outside the pipeline.
 
-Đối lập:
+Contrast:
 
 ~~~java
 List<String> result = new ArrayList<>();
@@ -22,51 +22,51 @@ sales.stream()
     .forEach(sale -> result.add(sale.id()));
 ~~~
 
-Đây là một cách **tích lũy thông qua side effect bên ngoài**. Nó có thể cho kết quả như mong muốn khi chạy tuần tự ở ví dụ đơn giản, nhưng tạo thêm mutable state, khiến ý định “thu thập thành một danh sách” bị che khuất. Đặc biệt nếu đổi sang `parallelStream()`, `ArrayList` bị nhiều thread sửa đồng thời, có thể dẫn đến kết quả không đúng hoặc lỗi. Cách viết đầu tiên dùng `collect` là hướng phù hợp hơn.
+This is **accumulation via an external side effect**. It may yield the expected result sequentially in a simple example, yet introduces mutable state and obscures the intent of "collecting into a list." Especially if switched to `parallelStream()`, `ArrayList` gets mutated concurrently by multiple threads, risking incorrect results or errors. The first `collect` version is the more appropriate approach.
 
-Bài này giải thích chính xác ranh giới giữa **non-interference**, **stateless behavioral parameters**, **side effects**, **parallel execution**, việc Java cho phép **capture biến effectively final** và cách thay code phụ thuộc trạng thái ngoài bằng `map`, `filter`, `reduce`, `collect`, `groupingBy` hay thao tác chuyên dụng. Chỉ xét các quy tắc còn áp dụng trong Java hiện đại; ví dụ đầy đủ biên dịch bằng **JDK 17** và chủ yếu sử dụng API đã có từ Java 8.
+This lesson explains the exact boundaries among **non-interference**, **stateless behavioral parameters**, **side effects**, **parallel execution**, Java's capture of **effectively final variables**, and how to replace external-state-dependent code with `map`, `filter`, `reduce`, `collect`, `groupingBy`, or dedicated operations. It covers only rules still applicable in modern Java; the complete example compiles with **JDK 17** and primarily uses APIs available since Java 8.
 
-## 1. Vì sao Stream có yêu cầu này?
+## 1. Why Does Stream Have This Requirement?
 
-Java Stream không đơn thuần là một vòng lặp `for` được viết gọn. Một stream pipeline thường:
+Java Stream is not merely a concise `for` loop. A stream pipeline typically:
 
-1. Xác định **source**: `List`, `Set`, array, generator, file data hoặc stream khác.
-2. Xây dựng chuỗi **intermediate operations**: `map`, `filter`, `flatMap`, `sorted`, `distinct`, `limit`...
-3. Chỉ thực hiện công việc khi gọi **terminal operation**: `collect`, `reduce`, `count`, `findFirst`, `forEach`, `sum`...
+1. Identifies a **source**: `List`, `Set`, array, generator, file data, or another stream.
+2. Constructs a chain of **intermediate operations**: `map`, `filter`, `flatMap`, `sorted`, `distinct`, `limit`, etc.
+3. Performs work only when a **terminal operation** is called: `collect`, `reduce`, `count`, `findFirst`, `forEach`, `sum`, etc.
 
-Các intermediate operations nói chung được thực thi **lazily**; pipeline có thể short-circuit, xử lý từng phần tử theo cách khác nhau, chia công việc chạy song song hoặc **loại bỏ những bước không ảnh hưởng đến kết quả được phép quan sát**. Vì vậy, ta không nên dùng callback của intermediate operation như một chỗ “bảo đảm” những side effect phải chạy đúng một lần, đúng thứ tự và đúng thread.
+Intermediate operations generally execute **lazily**; a pipeline may short-circuit, process elements differently, parallelize work, or **eliminate steps that do not affect observable results**. Therefore, you should not treat an intermediate callback as a place "guaranteed" to execute side effects once, in order, and on a specific thread.
 
-Oracle Javadoc mô tả hai yêu cầu thiết kế:
+Oracle Javadoc specifies two design requirements:
 
-- **Non-interfering**: behavioral parameters **không được sửa nguồn stream không hỗ trợ concurrent modification** trong lúc pipeline đang thực thi.
-- **Stateless**: kết quả callback **không phụ thuộc một trạng thái có thể thay đổi trong thời gian xử lý pipeline**.
+- **Non-interfering**: behavioral parameters **must not modify a stream source that does not support concurrent modification** while the pipeline is running.
+- **Stateless**: a callback's outcome **must not depend on any state that may change during pipeline execution**.
 
-Ví dụ, cùng một giá trị `Sale("A1", 120)` nên được `filter` quyết định như nhau trong cùng một phép tính, thay vì khi thì đúng khi thì sai do một counter bên ngoài đã thay đổi.
+For instance, the same `Sale("A1", 120)` value should receive the same `filter` decision within one computation, rather than passing at one moment and failing at another because an external counter changed.
 
-### Hai tính chất khác nhau
+### Distinct Properties
 
-| Tính chất | Điều cần tránh | Ví dụ vi phạm |
+| Property | What to Avoid | Violation Example |
 | --- | --- | --- |
-| Non-interference | Thay đổi chính nguồn đang được duyệt | `source.stream().forEach(source::remove)` |
-| Stateless behavioral parameter | Kết quả phụ thuộc state đang biến đổi | `filter(x -> counter.incrementAndGet() % 2 == 0)` |
-| Tránh side effect không cần thiết | Thay đổi biến/danh sách ngoài thay cho dùng kết quả terminal operation | `map(x -> { results.add(x); return x; })` |
-| Thread safety | Nhiều thread đọc/ghi state chung mà không có đồng bộ đúng | `parallelStream().forEach(sharedArrayList::add)` |
-| Có chủ đích về ordering | Phụ thuộc callback chạy theo encounter order | `parallelStream().forEach(System.out::println)` rồi giả định thứ tự |
-| Tính đúng đắn khi tối ưu hóa | Coi `peek`/`map` như hook được gọi chắc chắn | `stream.peek(audit::write).count()` |
+| Non-interference | Mutating the source itself being traversed | `source.stream().forEach(source::remove)` |
+| Stateless behavioral parameter | Result depending on mutating state | `filter(x -> counter.incrementAndGet() % 2 == 0)` |
+| Avoiding unnecessary side effects | Mutating external variables/lists instead of using terminal results | `map(x -> { results.add(x); return x; })` |
+| Thread safety | Multiple threads reading/writing shared state without proper synchronization | `parallelStream().forEach(sharedArrayList::add)` |
+| Intentional ordering | Depending on callbacks running in encounter order | `parallelStream().forEach(System.out::println)` then assuming order |
+| Correctness under optimization | Treating `peek`/`map` as guaranteed hooks | `stream.peek(audit::write).count()` |
 
-Các điểm này có liên quan nhưng không đồng nhất: một function có thể **không sửa nguồn** nhưng vẫn là **stateful** vì đọc counter ngoài; hoặc thread-safe ở mức thao tác đơn lẻ mà vẫn sai về logic nghiệp vụ.
+These points are related yet distinct: a function can **leave the source untouched** yet still be **stateful** by reading an external counter; or be thread-safe at the single-operation level yet still wrong in business logic.
 
-## 2. Hiểu “trạng thái thay đổi bên ngoài”
+## 2. Understanding "External Mutable State"
 
-“Trạng thái bên ngoài” là dữ liệu không được cung cấp như tham số hiện tại của callback nhưng ảnh hưởng đến kết quả hoặc bị callback sửa. Ví dụ:
+"External state" is data not supplied as the callback's current parameter that either influences the outcome or is mutated by the callback. Examples:
 
-- Biến local dạng object có thể thay đổi: `List`, `Map`, `StringBuilder`, mảng, `AtomicInteger`.
-- Instance fields hoặc `static` fields có thể được thread khác cập nhật.
-- Thời gian hiện tại, random generator có trạng thái, cấu hình được reload hoặc service trả dữ liệu khác nhau theo lời gọi.
-- Cursor/iterator ngoài pipeline; đối tượng cache; thread-local context không được thiết kế theo đúng vòng đời thực thi.
-- Chính collection cung cấp source, nếu callback sửa collection đó.
+- Mutable local variables: `List`, `Map`, `StringBuilder`, arrays, `AtomicInteger`.
+- Instance fields or `static` fields that other threads may update.
+- Current time, stateful random generators, reloaded configuration, or services returning different values across calls.
+- External cursors/iterators; cache objects; thread-local contexts not scoped to execution lifecycles.
+- The source collection itself, if mutated by the callback.
 
-Không phải mọi đọc dữ liệu ngoài đều sai. Ví dụ:
+Not all reads of external data are wrong. For example:
 
 ~~~java
 final int threshold = 50;
@@ -75,32 +75,32 @@ List<Sale> chosen = sales.stream()
     .collect(Collectors.toList());
 ~~~
 
-`threshold` là cấu hình số nguyên cố định trong lượt tính toán, nên callback không phụ thuộc vào state đang đổi. `sale.amount()` cũng nên trả dữ liệu ổn định trong lượt tính toán; nếu `Sale` mutable và thread khác sửa `amount`, tình huống cần được thiết kế thêm.
+`threshold` is an integer configuration fixed for the computation pass, so the callback does not depend on changing state. `sale.amount()` should also return stable data during the pass; if `Sale` is mutable and another thread modifies `amount`, the scenario requires further design.
 
-**Phân biệt capture với mutable state:** Lambda được phép capture **biến local là final hoặc effectively final**; điều này chỉ giới hạn việc **gán lại biến local**, không làm object được capture trở nên immutable:
+**Distinguishing variable capture from mutable state:** Lambdas may capture **final or effectively final local variables**; this only restricts **reassigning the local variable**, not making the captured object immutable:
 
 ~~~java
 List<String> collected = new ArrayList<>();
-// collected = new ArrayList<>(); // Nếu biến được capture, gán lại sẽ không hợp lệ.
-sales.forEach(sale -> collected.add(sale.id())); // Vẫn có thể sửa nội dung list!
+// collected = new ArrayList<>(); // If captured, reassignment is illegal.
+sales.forEach(sale -> collected.add(sale.id())); // Still able to mutate list contents!
 ~~~
 
-Java cho phép đoạn mã trên vì **tham chiếu local `collected` không bị gán lại**, nhưng bản thân `ArrayList` vẫn mutable. `effectively final` **không đồng nghĩa** stateless hay thread-safe.
+Java permits the code above because **the local reference `collected` is not reassigned**, yet the `ArrayList` itself remains mutable. `effectively final` **does not mean** stateless or thread-safe.
 
-## 3. Hai cách sai khác nhau: sửa nguồn và sửa accumulator ngoài
+## 3. Two Different Mistakes: Mutating the Source vs. Mutating an External Accumulator
 
-### 3.1. Sửa chính collection đang tạo stream
+### 3.1. Mutating the Collection Creating the Stream
 
 ~~~java
 List<String> source = new ArrayList<>(Arrays.asList("a", "b", "c"));
 
-// Không làm trong Stream pipeline:
+// Do not do this inside a Stream pipeline:
 source.stream().forEach(source::remove);
 ~~~
 
-Đây là **anti-pattern minh họa**, không phải mã cần chạy. Với nguồn collection thông thường không hỗ trợ traversal đồng thời với sửa đổi cấu trúc, hành vi có thể không xác định như người viết mong đợi: ném `ConcurrentModificationException`, xử lý sai phần tử hoặc tạo kết quả không hợp lệ. **Không được dựa vào việc “luôn ném lỗi”**: cơ chế phát hiện concurrent modification của một số collection là best-effort.
+This is an **illustrative anti-pattern**, not runnable target code. On ordinary collections that do not support concurrent structural modification during traversal, behavior is unpredictable: it may throw `ConcurrentModificationException`, misprocess elements, or yield invalid results. **Do not rely on "always throwing an error"**: concurrent modification detection in some collections is best-effort.
 
-Nếu mục đích là xóa phần tử khỏi danh sách có thể sửa, dùng API phù hợp:
+If the goal is removing elements from a modifiable list, use the right API:
 
 ~~~java
 List<String> source = new ArrayList<>(Arrays.asList("a", "", "b"));
@@ -108,7 +108,7 @@ source.removeIf(String::isEmpty);
 // source = ["a", "b"]
 ~~~
 
-`Collection.removeIf` (từ Java 8) là **thao tác trên chính collection**, không phải callback được dùng để phá nguồn của một stream pipeline đang duyệt. Nếu cần một danh sách mới, giữ source và lọc:
+`Collection.removeIf` (since Java 8) is an **operation on the collection itself**, not a callback destroying the source of an actively traversing stream pipeline. If you want a new list, keep the source and filter:
 
 ~~~java
 List<String> cleaned = source.stream()
@@ -116,20 +116,20 @@ List<String> cleaned = source.stream()
     .collect(Collectors.toList());
 ~~~
 
-**Lựa chọn giữa mutate và transform phải rõ:** `removeIf` thay đổi collection hiện có; `filter(...).collect(...)` tạo kết quả khác. API nào phù hợp phụ thuộc hợp đồng của đoạn code.
+**The choice between mutate and transform must be explicit:** `removeIf` modifies the existing collection; `filter(...).collect(...)` creates a different result. Which API fits depends on the method's contract.
 
-### 3.2. Sửa danh sách ngoài khi duyệt
+### 3.2. Mutating an External List During Traversal
 
 ~~~java
 List<String> result = new ArrayList<>();
 sales.parallelStream()
     .filter(s -> s.amount() >= 50)
-    .forEach(s -> result.add(s.id())); // Không an toàn cho ArrayList chia sẻ
+    .forEach(s -> result.add(s.id())); // Unsafe for a shared ArrayList
 ~~~
 
-Đây cũng là **anti-pattern minh họa, không chạy như một test hợp lệ**. `ArrayList.add` không có cơ chế đồng bộ để hỗ trợ nhiều thread cùng ghi. Kết quả có thể thiếu phần tử, hỏng cấu trúc hoặc xuất hiện các hành vi không mong đợi; đôi khi chạy qua được không có nghĩa là an toàn.
+This is also an **illustrative anti-pattern; do not run as a valid test**. `ArrayList.add` lacks synchronization for concurrent writes by multiple threads. Results may drop elements, corrupt structure, or behave unexpectedly; passing occasionally does not mean it is safe.
 
-Sửa thành:
+Fix it to:
 
 ~~~java
 List<String> result = sales.parallelStream()
@@ -138,13 +138,13 @@ List<String> result = sales.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Hệ thống stream quản lý các **partial result containers** và kết hợp kết quả theo Collector contract. Callback `filter` và `map` chỉ tính từ tham số hiện tại, không truy cập một danh sách kết quả do chúng tự sửa bên ngoài.
+The stream framework manages **partial result containers** and combines them under the Collector contract. `filter` and `map` callbacks compute solely from the current argument, without accessing an externally mutated result list.
 
-Đừng cố “sửa” chỉ bằng `Collections.synchronizedList(new ArrayList<>())`. Cách đó có thể làm từng thao tác add an toàn hơn, nhưng vẫn tăng tranh chấp khóa, không bảo đảm thứ tự khi `forEach` song song, không loại bỏ coupling và không làm callback trở nên stateless.
+Do not try to "fix" it merely with `Collections.synchronizedList(new ArrayList<>())`. That makes individual `add` calls safer, yet still increases lock contention, fails to guarantee order in parallel `forEach`, leaves coupling intact, and does not make callbacks stateless.
 
-## 4. “Thread-safe” chưa chắc “stateless”
+## 4. "Thread-Safe" Does Not Guarantee "Stateless"
 
-Lỗi tư duy phổ biến:
+Common conceptual mistake:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -154,9 +154,9 @@ List<String> selected = words.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Đây là **anti-pattern**. `AtomicInteger.incrementAndGet()` giúp phép tăng là atomic, nhưng câu hỏi “từ nào được chọn?” phụ thuộc **thứ tự thread nào gọi predicate trước**. Trong parallel stream, thứ tự đánh giá predicate không nhất thiết là encounter order. Kết quả có thể khác giữa các lượt chạy ngay cả khi counter không mất cập nhật.
+This is an **anti-pattern**. `AtomicInteger.incrementAndGet()` makes increments atomic, yet "which words get selected?" depends on **which thread invokes the predicate first**. In a parallel stream, predicate evaluation order is not necessarily encounter order. Results can differ between runs even though the counter loses no updates.
 
-**Atomicity chỉ giải quyết một phần thread safety**, không biến hàm phụ thuộc thứ tự đánh giá thành hàm stateless. Nếu muốn “lấy phần tử tại chỉ số chẵn”, hãy diễn đạt bằng **chỉ số** có ý nghĩa, ví dụ:
+**Atomicity only solves one part of thread safety**; it does not turn an evaluation-order-dependent function into a stateless function. If you want "elements at even indices," express it via **meaningful indices**, such as:
 
 ~~~java
 List<String> source = Arrays.asList("a", "b", "c", "d");
@@ -167,9 +167,9 @@ List<String> everyOther = IntStream.range(0, source.size())
 // ["a", "c"]
 ~~~
 
-Ở đây quyết định dựa trên **index của nguồn**, không phải số lần callback vô tình được gọi. `IntStream.range`, `mapToObj` và `collect` có từ Java 8. Nếu source có thể thay đổi đồng thời, cần snapshot hoặc bảo vệ source trước, vì việc dùng index không tự bảo đảm source ổn định.
+Here the decision rests on **the source's index**, not how many times a callback happened to be invoked. `IntStream.range`, `mapToObj`, and `collect` have existed since Java 8. If the source can change concurrently, snapshot or protect it beforehand, since indexing alone does not ensure source stability.
 
-### Không dùng mutable boolean flag để điều khiển pipeline
+### Do Not Use a Mutable Boolean Flag to Control a Pipeline
 
 ~~~java
 AtomicBoolean enabled = new AtomicBoolean(true);
@@ -179,7 +179,7 @@ List<String> result = words.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Nếu thread khác đổi `enabled` giữa lúc chạy, cùng một phép xử lý có thể chọn những phần tử khác nhau mà không có quy tắc nghiệp vụ rõ. Để tạo một **quyết định nhất quán cho cả batch**, đọc flag **trước** rồi truyền một snapshot bất biến:
+If another thread toggles `enabled` mid-run, the same processing pass may pick different elements without any clear business rule. To establish a **consistent decision for the entire batch**, read the flag **first** and pass an immutable snapshot:
 
 ~~~java
 final boolean enabledForThisBatch = enabled.get();
@@ -188,11 +188,11 @@ List<String> result = words.stream()
     .collect(Collectors.toList());
 ~~~
 
-Nếu nghiệp vụ thực sự yêu cầu thay đổi chính sách theo thời gian, pipeline Stream với predicate stateless có thể không phải mô hình thích hợp; hãy thiết kế xử lý sự kiện hoặc chia batch rõ ràng thay vì giấu giao thức state vào lambda.
+If business rules truly require policy changes over time, a Stream pipeline with stateless predicates may not be the right model; design explicit event handling or batching instead of hiding state protocols in lambdas.
 
-## 5. Side effect và stateless là hai trục khác nhau
+## 5. Side Effects and Statefulness Are Two Different Axes
 
-Một hàm `map` có thể có **side effect** mà giá trị trả ra vẫn không phụ thuộc state ngoài:
+A `map` function can have a **side effect** while its return value remains independent of external state:
 
 ~~~java
 List<Integer> lengths = words.stream()
@@ -203,16 +203,16 @@ List<Integer> lengths = words.stream()
     .collect(Collectors.toList());
 ~~~
 
-Kết quả độ dài có thể được tính theo input, nhưng thao tác in ra là **side effect**. Không nên dựa vào thứ tự, số lần hay thread chạy đoạn in trong intermediate operations, trừ khi đặc tả của thao tác cụ thể bảo đảm điều đó.
+Length results depend only on input, yet printing is a **side effect**. Do not rely on the order, count, or thread executing print statements in intermediate operations unless the specific operation's specification guarantees it.
 
-Tương tự, một hàm có thể **đọc state mutable** mà không trực tiếp ghi ra đâu:
+Conversely, a function can **read mutable state** without directly writing anywhere:
 
 ~~~java
 Predicate<String> matchesCurrentPrefix =
     word -> word.startsWith(config.getPrefix());
 ~~~
 
-Đây là ví dụ phụ thuộc `config` của ứng dụng. Nếu `config.getPrefix()` có thể trả giá trị khác nhau **trong lúc pipeline chạy**, predicate trở thành stateful theo nghĩa của Stream contract. Nếu cấu hình là bất biến trong batch, ta có thể snapshot rõ ràng:
+This example depends on the application's `config`. If `config.getPrefix()` can return different values **while the pipeline runs**, the predicate becomes stateful under the Stream contract. If config is immutable for a batch, snapshot it explicitly:
 
 ~~~java
 final String prefixForBatch = config.getPrefix();
@@ -220,31 +220,31 @@ Predicate<String> matchesPrefix =
     word -> word.startsWith(prefixForBatch);
 ~~~
 
-Đối với `String` bất biến, giá trị `prefixForBatch` là snapshot trực tiếp. Với một object mutable phức tạp, **chỉ copy reference chưa đủ**: cần tạo bản sao dữ liệu theo nhu cầu hoặc bảo đảm bất biến phù hợp.
+For an immutable `String`, `prefixForBatch` is a direct snapshot. For a complex mutable object, **copying the reference is not enough**: create a data copy as needed or enforce appropriate immutability.
 
-### Tính thuần (*pure*) và deterministic là mục tiêu hữu ích
+### Purity and Determinism Are Useful Goals
 
-Một behavioral parameter dễ suy luận thường là hàm mà:
-- Kết quả chỉ phụ thuộc các đối số và cấu hình bất biến.
-- Không sửa source, external accumulator hoặc shared fields.
-- Không phụ thuộc thứ tự đánh giá hay thread thực thi.
-- Không che giấu I/O hoặc cập nhật tài nguyên nếu không cần thiết.
+An easy-to-reason-about behavioral parameter is usually a function that:
+- Produces output depending solely on arguments and immutable configuration.
+- Does not mutate the source, external accumulators, or shared fields.
+- Does not depend on evaluation order or execution thread.
+- Does not hide I/O or resource updates unnecessarily.
 
-Ví dụ:
+Example:
 
 ~~~java
 Function<String, String> normalize = s -> s.trim().toLowerCase(Locale.ROOT);
 ~~~
 
-Hàm xử lý `String` đầu vào và trả `String` mới. Với đầu vào không null và một `Locale.ROOT` cụ thể, ý nghĩa rõ ràng. Đối với các ứng dụng cần xử lý Unicode và whitespace nâng cao, `String.strip()` từ Java 11 có thể phù hợp hơn `trim()` tùy quy tắc; cả hai vẫn là API hợp lệ nhưng không hoàn toàn tương đương.
+The function processes an input `String` and returns a new `String`. With non-null input and explicit `Locale.ROOT`, its meaning is clear. For applications needing Unicode and advanced whitespace handling, Java 11's `String.strip()` may suit better than `trim()` depending on rules; both are valid APIs though not identical.
 
-Không phải ứng dụng nào cũng cần “functional programming thuần” tuyệt đối. Điểm quan trọng là **tách phần biến đổi dữ liệu ra khỏi phần side effects có chủ ý**.
+Not every application needs strict "pure functional programming." What matters is **separating data transformation from intentional side effects**.
 
-## 6. Thay biến đếm/sum bên ngoài bằng terminal reduction
+## 6. Replacing External Counters/Sums with Terminal Reductions
 
-### 6.1. Tính tổng bằng `mapToInt().sum()`
+### 6.1. Summing via `mapToInt().sum()`
 
-Cách không nên dùng:
+Approach to avoid:
 
 ~~~java
 AtomicInteger total = new AtomicInteger();
@@ -252,7 +252,7 @@ sales.parallelStream().forEach(sale -> total.addAndGet(sale.amount()));
 int result = total.get();
 ~~~
 
-Vì `AtomicInteger` atomic, ví dụ chỉ tính tổng này có thể đúng nếu dữ liệu ổn định và không có tương tác ngoài. Tuy nhiên nó vẫn duy trì **shared accumulator bên ngoài**, tạo tranh chấp trên cùng một ô nhớ và làm phức tạp lifecycle. API Stream đã có phép tổng chuyên dụng:
+Because `AtomicInteger` is atomic, this simple summing example can work if data is stable and there are no external interactions. Still, it maintains an **external shared accumulator**, causes contention on a single memory location, and complicates lifecycle management. The Stream API provides a dedicated sum operation:
 
 ~~~java
 int total = sales.parallelStream()
@@ -260,9 +260,9 @@ int total = sales.parallelStream()
     .sum();
 ~~~
 
-Mã thứ hai không cần external state. `IntStream.sum()` diễn đạt ý định chính xác hơn và tránh boxing không cần thiết. **Lưu ý về overflow:** tổng `int` có thể tràn; nếu dữ liệu nghiệp vụ cần phạm vi lớn hơn, cân nhắc `mapToLong(...).sum()` hoặc `BigDecimal` và chính sách kiểm tra tràn số thích hợp. Việc bỏ mutable state không tự động giải quyết overflow.
+The second snippet requires no external state. `IntStream.sum()` expresses intent directly and avoids unnecessary boxing. **Overflow note:** an `int` sum can overflow; if business data needs a wider range, consider `mapToLong(...).sum()` or `BigDecimal` with an appropriate overflow-check policy. Removing mutable state does not automatically prevent overflow.
 
-### 6.2. Tổng bằng `reduce`
+### 6.2. Summing via `reduce`
 
 ~~~java
 int total = sales.parallelStream()
@@ -270,16 +270,16 @@ int total = sales.parallelStream()
     .reduce(0, Integer::sum);
 ~~~
 
-Ở đây:
-- `0` là **identity** cho phép cộng.
-- `Integer::sum` là phép gộp **associative** trên các giá trị `int` theo ngữ nghĩa Java.
-- Các phần có thể được chia ra xử lý và kết hợp mà không cần một biến `total` chung.
+Here:
+- `0` is the **identity** for addition.
+- `Integer::sum` is an **associative** combining operation on `int` values under Java semantics.
+- Sub-parts can be processed independently and combined without a shared `total` variable.
 
-Với số thực floating point, cần nhớ phép cộng `double` không hoàn toàn associative do rounding; kết quả khi thay đổi thứ tự gom có thể khác chút ít. Khi cần kết quả tài chính có quy tắc làm tròn chặt, chọn kiểu số/thiết kế reduction phù hợp.
+For floating-point numbers, note that `double` addition is not strictly associative due to rounding; results when regrouping can differ slightly. When financial calculations require strict rounding rules, choose appropriate numeric types and reduction designs.
 
-### 6.3. Không dùng `reduce` để sửa cùng một container mutable
+### 6.3. Do Not Use `reduce` to Mutate a Shared Mutable Container
 
-Sai lầm điển hình:
+Typical mistake:
 
 ~~~java
 List<String> shared = new ArrayList<>();
@@ -289,20 +289,20 @@ List<String> result = words.parallelStream()
         (left, right) -> { left.addAll(right); return left; });
 ~~~
 
-Đây là **anti-pattern**, không phải một `reduce` an toàn. `shared` là **cùng một identity object mutable**, không phải một identity value bất biến có thể gộp tùy ý. Các accumulator/combiner sửa object bên ngoài khiến contract `reduce` bị phá, đặc biệt trong parallel execution.
+This is an **anti-pattern**, not a safe `reduce`. `shared` is **the same mutable identity object**, not an immutable identity value that can be combined freely. Accumulators/combiners mutating an external object break the `reduce` contract, especially in parallel execution.
 
-Dùng `collect` cho mutable reduction:
+Use `collect` for mutable reduction:
 
 ~~~java
 List<String> result = words.parallelStream()
     .collect(ArrayList::new, List::add, List::addAll);
 ~~~
 
-`collect(supplier, accumulator, combiner)` có thể tạo các container riêng cho từng phần việc, rồi kết hợp theo contract; không cần một `shared` list duy nhất do callback ngoài nắm giữ. Với trường hợp đơn giản, dùng `collect(Collectors.toList())` còn rõ hơn.
+`collect(supplier, accumulator, combiner)` creates separate containers per task and merges them per contract, without a single `shared` list held by external callbacks. For ordinary cases, `collect(Collectors.toList())` is even clearer.
 
-## 7. Mutable reduction đúng: `collect` sở hữu trạng thái trung gian
+## 7. Proper Mutable Reduction: `collect` Owns Intermediate State
 
-`collect` vẫn sử dụng **mutable state**, nhưng điểm khác biệt rất quan trọng là **state được quản lý bên trong terminal operation**, không phải một collection ngoài bị nhiều callback tự ý sửa.
+`collect` still uses **mutable state**, yet the crucial difference is that **the state is managed internally by the terminal operation**, not an external collection mutated arbitrarily by multiple callbacks.
 
 ~~~java
 List<String> ids = sales.parallelStream()
@@ -310,24 +310,24 @@ List<String> ids = sales.parallelStream()
     .collect(ArrayList::new, List::add, List::addAll);
 ~~~
 
-Ba hàm cung cấp:
-1. **Supplier** tạo `ArrayList` mới cho phần tích lũy.
-2. **Accumulator** thêm một phần tử vào container được giao.
-3. **Combiner** nối các container trung gian.
+Three supplied functions:
+1. **Supplier** creates a fresh `ArrayList` for accumulation.
+2. **Accumulator** adds one element to its assigned container.
+3. **Combiner** merges intermediate containers.
 
-Đây là một *mutable reduction* hợp lệ vì các tác vụ không phải cùng cập nhật một danh sách kết quả toàn cục. **Không tái sử dụng một instance có sẵn trong supplier**:
+This is a valid *mutable reduction* because tasks do not concurrently update one global result list. **Never reuse an existing instance in the supplier**:
 
 ~~~java
 List<String> shared = new ArrayList<>();
 
-// SAI: supplier liên tục trả cùng một instance.
+// WRONG: supplier repeatedly returns the same instance.
 List<String> result = words.parallelStream()
     .collect(() -> shared, List::add, List::addAll);
 ~~~
 
-Supplier phải tạo **fresh result container** khi cần. Nếu supplier luôn trả cùng một object, các partial accumulations có thể cùng sửa object, phá tính độc lập và gây kết quả bất thường.
+The supplier must return a **fresh result container** when invoked. If it always returns the same object, partial accumulations mutate that object concurrently, breaking isolation and causing erratic results.
 
-### Collector chuẩn thường rõ hơn
+### Standard Collectors Are Usually Clearer
 
 ~~~java
 List<String> ids = sales.stream()
@@ -335,7 +335,7 @@ List<String> ids = sales.stream()
     .collect(Collectors.toList());
 ~~~
 
-`Collectors.toList()` không cam kết loại list, độ sửa được, thread safety hay khả năng serialization của kết quả; nếu **cần một ArrayList sửa được cụ thể**, viết:
+`Collectors.toList()` makes no promise on concrete list type, mutability, thread safety, or serializability; if you **specifically need a modifiable `ArrayList`**, write:
 
 ~~~java
 List<String> mutableIds = sales.stream()
@@ -343,17 +343,17 @@ List<String> mutableIds = sales.stream()
     .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-Với JDK 16+, `Stream.toList()` là lựa chọn gọn:
+On JDK 16+, `Stream.toList()` is a concise option:
 
 ~~~java
 List<String> ids = sales.stream().map(Sale::id).toList();
 ~~~
 
-Nhưng `Stream.toList()` trả danh sách **không sửa được**, khác với việc yêu cầu một `ArrayList` cụ thể. **Đây là lưu ý phiên bản**, không phải lý do bỏ Stream API hiện đại. Khi code phải chạy trên Java 8, dùng `collect` với collector tương thích.
+However, `Stream.toList()` returns an **unmodifiable** list, unlike specifically requesting an `ArrayList`. **This is a version note**, not a reason to avoid modern Stream APIs. When code must run on Java 8, use `collect` with a compatible collector.
 
-## 8. Thống kê và phân nhóm mà không dùng `Map` chia sẻ
+## 8. Aggregating and Grouping Without a Shared `Map`
 
-Cách phụ thuộc state ngoài:
+Approach relying on external state:
 
 ~~~java
 Map<String, Integer> totals = new HashMap<>();
@@ -361,9 +361,9 @@ sales.stream().forEach(sale ->
     totals.merge(sale.category(), sale.amount(), Integer::sum));
 ~~~
 
-Ví dụ tuần tự có thể cho tổng đúng, nhưng ý định “gom tổng theo nhóm” bị đưa vào side effect. Nếu chạy song song, `HashMap` chia sẻ không an toàn để cập nhật đồng thời.
+Sequential execution may compute the right sums, yet the intent of "summing by group" is buried in a side effect. If run in parallel, a shared `HashMap` is unsafe for concurrent updates.
 
-Thay bằng:
+Replace with:
 
 ~~~java
 Map<String, Integer> totals = sales.parallelStream()
@@ -373,9 +373,9 @@ Map<String, Integer> totals = sales.parallelStream()
         Collectors.summingInt(Sale::amount)));
 ~~~
 
-`groupingBy` và `summingInt` tạo phép **reduction có cấu trúc**, còn `TreeMap::new` xác định loại Map cho kết quả để in theo key có thứ tự ổn định. Trong chương trình runnable, dữ liệu `food` và `book` được tổng hợp thành `{book=110, food=170}`.
+`groupingBy` and `summingInt` express a **structured reduction**, while `TreeMap::new` determines the result Map type so keys print in stable order. In the runnable program, `food` and `book` data aggregate to `{book=110, food=170}`.
 
-Đếm phần tử theo nhóm:
+Counting elements per group:
 
 ~~~java
 Map<String, Long> counts = sales.stream()
@@ -385,26 +385,26 @@ Map<String, Long> counts = sales.stream()
         Collectors.counting()));
 ~~~
 
-Kết quả sample là `{book=2, food=2}`.
+The sample result is `{book=2, food=2}`.
 
-**Không kết luận** rằng `groupingBy` luôn cho Map có thứ tự key: overload không chỉ định map factory không cam kết loại Map cụ thể. Dùng `TreeMap::new` trong demo để output ổn định khi quan sát.
+**Do not conclude** that `groupingBy` always returns a key-ordered Map: the overload without a map factory makes no concrete Map-type guarantee. The demo uses `TreeMap::new` for deterministic observable output.
 
-### `groupingByConcurrent` là một lựa chọn riêng, không phải “mặc định tốt hơn”
+### `groupingByConcurrent` Is a Specific Choice, Not "Better by Default"
 
-Khi không cần encounter order của những giá trị bên trong nhóm và cần concurrency phù hợp, có thể xem xét `Collectors.groupingByConcurrent(...)`. Nó có **concurrent collector semantics** và các ràng buộc tương ứng, nhưng:
+When encounter order of values within groups is unnecessary and appropriate concurrency is desired, `Collectors.groupingByConcurrent(...)` can be considered. It has **concurrent collector semantics** and corresponding constraints, yet:
 
-- Không tự biến key classifier phụ thuộc state ngoài thành stateless.
-- Không tự bảo đảm thứ tự phần tử trong collection theo từng key.
-- Không mặc nhiên nhanh hơn: phụ thuộc dữ liệu, tranh chấp, số nhóm và chi phí hợp nhất.
-- Không nhất thiết cho cùng kiểu map/order với `groupingBy(..., TreeMap::new, ...)`.
+- Does not turn a key classifier reading external state into a stateless function.
+- Does not guarantee element order within per-key collections.
+- Is not automatically faster: depends on data, contention, group count, and merge costs.
+- Does not necessarily yield the same map type or order as `groupingBy(..., TreeMap::new, ...)`.
 
-Nếu thứ tự theo encounter order quan trọng, cần chọn collector/source/order semantics phù hợp và **kiểm thử kết quả**, không chỉ tin rằng “parallel luôn nhanh hơn”.
+If encounter order matters, pick matching collector/source/ordering semantics and **test the results**, rather than assuming "parallel is always faster."
 
-## 9. Khi nào callback thật sự được chạy?
+## 9. When Are Callbacks Actually Executed?
 
-Một nhầm lẫn quan trọng là coi mọi callback của stream luôn được gọi **mỗi phần tử đúng một lần**.
+A critical misconception is assuming every stream callback is always invoked **once per element**.
 
-Ví dụ:
+For example:
 
 ~~~java
 long count = Stream.of("a", "b", "c")
@@ -412,22 +412,22 @@ long count = Stream.of("a", "b", "c")
     .count();
 ~~~
 
-**Không dùng đoạn này để ghi audit bắt buộc.** `peek` là intermediate operation; theo Javadoc, một stream implementation có thể loại bỏ một số stage/callback nếu chứng minh chúng không cần thiết cho kết quả terminal operation. Với nguồn `SIZED` thích hợp, `count()` có thể xác định kích thước mà không gọi `peek`. Câu lệnh trên có thể trả 3 nhưng **không hề thực hiện audit**.
+**Do not use this to record mandatory audits.** `peek` is an intermediate operation; per the Javadoc, a stream implementation may elide stages/callbacks if it proves they are unnecessary for the terminal result. With an appropriate `SIZED` source, `count()` can determine the size without invoking `peek`. The statement above can return 3 **without performing any audit at all**.
 
-Cùng rủi ro xuất hiện nếu dùng:
+The same risk appears with:
 
 ~~~java
 List<String> result = words.stream()
     .map(word -> {
-        saveAuditRecord(word);  // Không nên đặt side effect bắt buộc ở đây.
+        saveAuditRecord(word);  // Do not put mandatory side effects here.
         return word.toUpperCase(Locale.ROOT);
     })
     .collect(Collectors.toList());
 ~~~
 
-Đây là mã minh họa phụ thuộc `saveAuditRecord` của ứng dụng. Dù pipeline cụ thể thường thực hiện mapper, không nên suy ra callback side effects có **lịch trình, thread, thứ tự hoặc số lần chạy được bảo đảm** ngoài những cam kết của operation.
+This is illustrative code depending on an application's `saveAuditRecord`. Even if a particular pipeline normally executes the mapper, do not assume callback side effects have a **guaranteed schedule, thread, order, or invocation count** beyond the operation's contract.
 
-### `peek` phù hợp với quan sát/debug có kiểm soát
+### `peek` Fits Controlled Observation/Debugging
 
 ~~~java
 List<String> values = words.stream()
@@ -436,13 +436,13 @@ List<String> values = words.stream()
     .collect(Collectors.toList());
 ~~~
 
-Có thể hữu ích tạm thời khi debug, nhưng không phải cơ chế logging/audit cốt lõi. `peek` với parallel stream có thể được gọi từ thread nào và thứ tự nào tùy execution; với short-circuit/optimization, số lần gọi cũng có thể khác điều người viết suy nghĩ.
+It can be temporarily useful while debugging, yet is not a core logging/auditing mechanism. `peek` in a parallel stream can run from any thread in any order depending on execution; with short-circuiting/optimization, invocation counts can also differ from assumptions.
 
-Nếu audit là một **hành vi nghiệp vụ bắt buộc**, đặt nó ở terminal operation có contract side effect thích hợp hoặc tách thành bước tường minh, có chính sách lỗi, retry, idempotency và ordering rõ. Không “ẩn” nghiệp vụ đó trong `map`/`filter`/`peek`.
+If auditing is a **mandatory business behavior**, place it in a terminal operation with an appropriate side-effect contract or extract an explicit step with clear error, retry, idempotency, and ordering policies. Do not "hide" that logic inside `map`/`filter`/`peek`.
 
-## 10. `forEach` và `forEachOrdered`: side effects có chủ đích
+## 10. `forEach` and `forEachOrdered`: Intentional Side Effects
 
-Không phải mọi side effect trong Stream đều bị cấm. `forEach` là **terminal operation dùng `Consumer`**, hợp lý khi mục tiêu thực sự là **thực hiện một hành động cho mỗi phần tử**, chẳng hạn xuất dữ liệu tới sink đã được thiết kế cho điều kiện thực thi tương ứng.
+Not every side effect in Streams is forbidden. `forEach` is a **terminal operation taking a `Consumer`**, reasonable when the true goal is **performing an action for each element**, such as sending data to a sink designed for those execution conditions.
 
 ~~~java
 sales.stream()
@@ -450,7 +450,7 @@ sales.stream()
     .forEach(System.out::println);
 ~~~
 
-Khi chạy tuần tự với encounter-ordered List, output thường theo thứ tự nguồn. Với parallel stream:
+When running sequentially on an encounter-ordered List, output generally follows source order. With a parallel stream:
 
 ~~~java
 sales.parallelStream()
@@ -458,9 +458,9 @@ sales.parallelStream()
     .forEach(System.out::println);
 ~~~
 
-**Không có bảo đảm encounter order** của `forEach` trên parallel pipeline; các side effects cũng có thể diễn ra trên nhiều thread.
+**There is no encounter-order guarantee** for `forEach` on a parallel pipeline; side effects can also run across multiple threads.
 
-Khi một nguồn có encounter order và cần tuân theo thứ tự ấy:
+When a source has encounter order and that order must be followed:
 
 ~~~java
 IntStream.rangeClosed(1, 4)
@@ -469,24 +469,24 @@ IntStream.rangeClosed(1, 4)
 System.out.println();
 ~~~
 
-Trong chương trình runnable, output `orderedTerminal=1234` là ổn định về encounter order. Theo hợp đồng `forEachOrdered`, hành động cho một phần tử **happens-before** hành động cho phần tử kế tiếp trong encounter order. Dẫu vậy:
+In the runnable program, the output `orderedTerminal=1234` is stable with respect to encounter order. Under the `forEachOrdered` contract, the action for one element **happens-before** the action for the next element in encounter order. Even so:
 
-- `forEachOrdered` vẫn là **side effect terminal operation**, không phải collector để tạo dữ liệu.
-- Hạn chế order có thể giảm cơ hội song song hóa.
-- Không biến I/O bên ngoài thành một transaction duy nhất hay bảo đảm exactly-once khi toàn bộ ứng dụng có lỗi/retry.
-- Nếu nguồn **không có encounter order**, không được tự kỳ vọng thứ tự có ý nghĩa của dữ liệu.
+- `forEachOrdered` is still a **side-effect terminal operation**, not a collector for building data.
+- Ordering restrictions can reduce parallelization opportunities.
+- It does not turn external I/O into a single transaction or guarantee exactly-once execution when failures/retries occur across the application.
+- If the source **has no encounter order**, do not expect meaningful data ordering.
 
-Nếu mục tiêu chỉ là tạo một danh sách có thứ tự, thường nên dùng `collect(Collectors.toList())` trên nguồn có encounter order hoặc `toList()` trên JDK hỗ trợ, thay vì `forEachOrdered(sharedList::add)`.
+If the goal is merely building an ordered list, normally use `collect(Collectors.toList())` on an ordered source or `toList()` on supported JDKs, rather than `forEachOrdered(sharedList::add)`.
 
-## 11. Thứ tự kết quả khác thứ tự thực thi callback
+## 11. Result Order Differs from Callback Execution Order
 
-Java Stream phân biệt:
+Java Streams distinguish:
 
-- **Encounter order** của source/pipeline (ví dụ `List` có encounter order; `HashSet` không cam kết một encounter order cụ thể).
-- **Thứ tự tạo ra kết quả** của những terminal/intermediate operations có hợp đồng giữ order.
-- **Thứ tự và thread chạy behavioral parameters** trong parallel execution.
+- **Encounter order** of the source/pipeline (e.g., `List` has encounter order; `HashSet` does not promise a specific encounter order).
+- **Result construction order** of terminal/intermediate operations contracted to preserve order.
+- **Execution order and threads of behavioral parameters** during parallel execution.
 
-Ví dụ:
+For example:
 
 ~~~java
 List<String> ids = sales.parallelStream()
@@ -495,9 +495,9 @@ List<String> ids = sales.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Nếu `sales` là `List` có encounter order và pipeline vẫn ordered, kết quả List tuân theo thứ tự encounter như `[A1, B2, C3]`. Tuy nhiên **không suy ra** rằng mapper cho A1 luôn chạy trước mapper cho B2. Pipeline có thể chia dữ liệu thành phần và kết hợp kết quả sau.
+If `sales` is a `List` with encounter order and the pipeline remains ordered, the resulting List preserves encounter order such as `[A1, B2, C3]`. Yet **do not infer** that the mapper for A1 always ran before the mapper for B2. The pipeline can partition data and combine results later.
 
-Điều này giải thích vì sao code dạng:
+This explains why code like:
 
 ~~~java
 AtomicInteger sequence = new AtomicInteger();
@@ -506,9 +506,9 @@ List<String> numbered = sales.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-là một thiết kế có vấn đề nếu muốn “số thứ tự theo source”: index được cấp theo **thứ tự callback chạy**, không phải encounter order. Dù collector trả List theo encounter order, những số đầu dòng có thể không khớp index.
+is flawed if you want "source-order numbering": indices are assigned by **callback execution order**, not encounter order. Even though the collector returns a List in encounter order, the line prefixes need not match element positions.
 
-Nếu cần index gắn với source List không đổi:
+If you need indices tied to an unmodified source List:
 
 ~~~java
 List<String> numbered = IntStream.range(0, sales.size())
@@ -516,11 +516,11 @@ List<String> numbered = IntStream.range(0, sales.size())
     .collect(Collectors.toList());
 ~~~
 
-Số thứ tự được tính từ **index ổn định**, không từ side effect counter. Hãy bảo đảm List không bị sửa trong lúc đọc; việc dùng index không sửa được lỗi dữ liệu bị thay đổi đồng thời.
+Numbers are computed from **stable indices**, not a side-effect counter. Ensure the List is not modified while reading; using indices does not fix concurrent data mutation bugs.
 
-## 12. Khi cần snapshot dữ liệu trước pipeline
+## 12. When You Need a Data Snapshot Before the Pipeline
 
-Một cách tránh phụ thuộc state ngoài là **chốt đầu vào cho một lượt xử lý**. Ví dụ:
+One way to avoid depending on external state is **freezing input for a processing pass**. For example:
 
 ~~~java
 List<String> mutable = new ArrayList<>(Arrays.asList("x", "y"));
@@ -533,31 +533,31 @@ List<String> stable = snapshot.stream()
 // stable = ["X", "Y"]
 ~~~
 
-Kết quả của pipeline trên snapshot không phụ thuộc vào `mutable.set(0, "changed")` **đã xảy ra sau khi tạo snapshot**.
+The pipeline result on `snapshot` is unaffected by `mutable.set(0, "changed")` **occurring after the snapshot was created**.
 
-**Đây là shallow copy:** các phần tử `String` bất biến nên phù hợp. Nếu List chứa các object mutable như `Sale` với field được phép sửa, `new ArrayList<>(original)` chỉ sao chép **tham chiếu**, không sao chép trạng thái trong từng object. Muốn một batch snapshot thực sự ổn định, có thể cần:
+**This is a shallow copy:** immutable `String` elements work well here. If the List holds mutable objects like `Sale` with modifiable fields, `new ArrayList<>(original)` copies only **references**, not state inside each object. For a truly stable batch snapshot, you may need:
 
-- Immutable value objects/records với dữ liệu không đổi.
-- Chuyển sang DTO/value snapshot ngay tại boundary.
-- Copy sâu các phần cần thiết.
-- Đọc dưới lock hoặc từ transactional snapshot khi dữ liệu bị cập nhật đồng thời.
-- Dùng versioning/snapshot semantics do data source hỗ trợ.
+- Immutable value objects/records with unchangeable data.
+- Converting to a DTO/value snapshot at the boundary.
+- Deep copying necessary parts.
+- Reading under a lock or from a transactional snapshot when data updates concurrently.
+- Using versioning/snapshot semantics supported by the data source.
 
-### Nguồn có thể đổi trước terminal operation
+### The Source Can Change Before the Terminal Operation
 
-Stream intermediate operations thường lazy:
+Stream intermediate operations are usually lazy:
 
 ~~~java
 List<String> items = new ArrayList<>(Arrays.asList("a", "b"));
 Stream<String> stream = items.stream().map(String::toUpperCase);
 
-items.add("c"); // Thay đổi TRƯỚC terminal operation.
+items.add("c"); // Changed BEFORE the terminal operation.
 List<String> result = stream.collect(Collectors.toList());
 ~~~
 
-Đây là ví dụ minh họa. Với nguồn collection thường và stream chưa bắt đầu traversal, các thay đổi **trước terminal operation** thường được phản ánh trong dữ liệu mà stream duyệt; `result` có thể chứa `[A, B, C]` theo semantics source đó. Không nên dựa vào giả định “tạo `stream` là đã snapshot dữ liệu”. Khi source thay đổi **trong lúc** traversal, đó là một tình huống khác, có thể vi phạm non-interference và gây lỗi.
+This is an illustrative example. With standard collection sources where traversal has not started yet, changes **prior to the terminal operation** are normally reflected in the elements traversed by the stream; `result` can contain `[A, B, C]` per that source's semantics. Do not assume "creating a `stream` snapshots the data." When the source changes **during** traversal, that is a different case, potentially violating non-interference and causing errors.
 
-Tốt hơn nếu tính toán đòi dữ liệu bất biến:
+Better if computation requires immutable input:
 
 ~~~java
 List<String> snapshot = new ArrayList<>(items);
@@ -566,19 +566,19 @@ List<String> result = snapshot.stream()
     .collect(Collectors.toList());
 ~~~
 
-Nếu có writer khác đồng thời sửa `items` ngay trong khi copy, việc `new ArrayList<>(items)` cũng không phải cơ chế snapshot thread-safe; cần coordination phù hợp.
+If another writer mutates `items` concurrently during copying, `new ArrayList<>(items)` is also not a thread-safe snapshot mechanism; proper coordination is required.
 
-## 13. Stateful intermediate operations không giống stateful lambda
+## 13. Stateful Intermediate Operations Are Not the Same as Stateful Lambdas
 
-Java Stream có những **stateful intermediate operations hợp pháp**:
+Java Streams have **legitimate stateful intermediate operations**:
 
-- `distinct()` theo dõi phần tử đã thấy để loại trùng.
-- `sorted()` cần sắp xếp dữ liệu.
-- `limit(n)` và `skip(n)` có thể tạo ràng buộc về vị trí/encounter order, nhất là ở parallel stream.
+- `distinct()` tracks seen elements to eliminate duplicates.
+- `sorted()` must sort elements.
+- `limit(n)` and `skip(n)` impose position/encounter-order constraints, especially in parallel streams.
 
-Chúng có thể duy trì state **bên trong implementation của stream**, theo contract được thư viện quản lý. Điều này **không cho phép** lập trình viên mặc định đưa mutable state ngoài vào callback của chúng.
+They maintain state **internally within the stream implementation**, managed by the library under contract. This **does not authorize** developers to introduce external mutable state into their callbacks.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> sortedUnique = numbers.parallelStream()
@@ -587,7 +587,7 @@ List<Integer> sortedUnique = numbers.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-Đây là dạng dùng các operations có state bên trong nhưng vẫn có contract rõ. Ngược lại:
+This uses operations with internal state while maintaining a clear contract. Conversely:
 
 ~~~java
 Set<Integer> seen = new HashSet<>();
@@ -596,35 +596,35 @@ List<Integer> unique = numbers.parallelStream()
     .collect(Collectors.toList());
 ~~~
 
-là **anti-pattern**: `HashSet` ngoài không thread-safe, và predicate trả true/false tùy state đang biến đổi. Thay bằng `distinct()`, vốn được thiết kế đúng cho nhiệm vụ loại trùng.
+is an **anti-pattern**: the external `HashSet` is not thread-safe, and the predicate returns true/false based on mutating state. Replace it with `distinct()`, which is specifically designed for deduplication.
 
-**Quy tắc:** “Stream operation có state nội bộ” không đồng nghĩa “callback của người dùng được phép stateful”.
+**Rule:** "Stream operation with internal state" does not mean "user callbacks may be stateful."
 
-## 14. Khi nào một Collector là concurrent?
+## 14. When Is a Collector Concurrent?
 
-Một Collector có thể báo các characteristics như:
+A `Collector` can declare characteristics such as:
 
-- `CONCURRENT`: accumulator có thể được gọi đồng thời trên một result container nếu điều kiện của stream/collector cho phép.
-- `UNORDERED`: collector không cam kết bảo toàn encounter order.
-- `IDENTITY_FINISH`: finisher là identity theo quy định của contract.
+- `CONCURRENT`: the accumulator may be called concurrently on a single result container if stream/collector conditions allow.
+- `UNORDERED`: the collector does not commit to preserving encounter order.
+- `IDENTITY_FINISH`: the finisher is the identity function per the contract.
 
-Không nên tự gắn `CONCURRENT` cho một custom collector dùng `ArrayList` hoặc `HashMap` không đồng bộ. Việc đánh dấu sai có thể làm stream framework đưa nhiều thread ghi cùng một container và tạo race.
+Never attach `CONCURRENT` to a custom collector backed by an unsynchronized `ArrayList` or `HashMap`. Mislabeling it allows the stream framework to have multiple threads write to the same container and cause races.
 
-Nếu viết custom collector, cần đảm bảo:
-1. Supplier tạo container mới hợp lệ.
-2. Accumulator và combiner có tương thích; combiner phải associative theo contract.
-3. Các bước không phụ thuộc mutable external state.
-4. Characteristics được khai báo **đúng với implementation**.
-5. Kết quả song song tương đương kết quả tuần tự theo quan hệ equivalence được thiết kế.
-6. Nếu accumulator được phép chạy đồng thời trên một container, container và operation đó phải thực sự hỗ trợ.
+If writing a custom collector, ensure:
+1. The supplier creates a valid fresh container.
+2. Accumulator and combiner are compatible; the combiner must be associative per contract.
+3. Steps do not depend on external mutable state.
+4. Declared characteristics **match the implementation**.
+5. Parallel results are equivalent to sequential results under the designed equivalence relation.
+6. If the accumulator can run concurrently on one container, that container and operation actually support it.
 
-Trường hợp thông thường, **ưu tiên `Collectors` dựng sẵn** như `toList`, `toSet`, `groupingBy`, `partitioningBy`, `summingInt`, `counting` hoặc `joining` thay vì tự cài Collector. Các collector dựng sẵn giúp biểu đạt loại reduction cần làm và tránh viết nhầm cấu trúc đồng bộ/combiner.
+In ordinary cases, **prefer built-in `Collectors`** such as `toList`, `toSet`, `groupingBy`, `partitioningBy`, `summingInt`, `counting`, or `joining` instead of rolling a custom Collector. Built-in collectors clearly express the intended reduction and avoid synchronization/combiner bugs.
 
-## 15. Tách tính toán và side effects
+## 15. Separating Computation and Side Effects
 
-Trong ứng dụng thực tế, có thể vẫn cần ghi database, gửi email, xuất file, log event hoặc gọi API ngoài. Cách tiếp cận đơn giản:
+In real applications, you may still need to write to a database, send emails, export files, log events, or call external APIs. A clean approach:
 
-**Bước 1 — biến đổi và quyết định bằng pipeline:**
+**Step 1 — transform and decide using a pipeline:**
 
 ~~~java
 List<Notification> planned = users.stream()
@@ -633,9 +633,9 @@ List<Notification> planned = users.stream()
     .collect(Collectors.toList());
 ~~~
 
-Đoạn này **chỉ minh họa kiến trúc**; `Notification`, `users`, `isEligible` và `toNotification` thuộc ứng dụng, không được định nghĩa trong chương trình runnable ở phần 17. Những helper ấy cần được thiết kế không phụ thuộc external mutable state khi chạy Stream.
+This snippet **illustrates architecture only**; `Notification`, `users`, `isEligible`, and `toNotification` belong to the application and are not defined in the runnable program in Section 17. Those helpers must be designed without depending on external mutable state during Stream execution.
 
-**Bước 2 — đưa kết quả sang nơi thực hiện side effects:**
+**Step 2 — hand the results over to execute side effects:**
 
 ~~~java
 for (Notification notification : planned) {
@@ -643,46 +643,46 @@ for (Notification notification : planned) {
 }
 ~~~
 
-Đây cũng là pseudocode Java theo ngữ cảnh ứng dụng, không phải file biên dịch độc lập. Ý đồ tách bạch:
+This is also application-context Java pseudocode, not a standalone compiling file. The intent of the separation:
 
-- Pipeline tạo **kế hoạch hành động** là dữ liệu rõ ràng.
-- Vòng lặp/đơn vị xử lý chuyên trách thực thi các hành động I/O, có thể bổ sung retry, error handling, transaction, idempotency key, rate limiting và audit phù hợp.
-- Nếu một phần I/O thất bại, ta biết kết quả tính toán đã được chốt chứ không phải việc tính toán và gửi xen kẽ khó kiểm soát.
+- The pipeline builds an explicit **action plan** as plain data.
+- A dedicated loop/handler executes I/O actions, adding retries, error handling, transactions, idempotency keys, rate limiting, and auditing as needed.
+- If part of I/O fails, you know the computed results are already finalized rather than having computation and sending tangled unpredictably.
 
-**Không phải Stream bảo đảm exactly-once delivery.** Nếu yêu cầu transactional messaging, dùng giải pháp ứng dụng như outbox pattern, idempotent consumer hoặc workflow phù hợp. Mục đích của việc tránh mutable state bên ngoài là **giảm coupling và bảo toàn semantics của pipeline**, không tự động cung cấp giao thức phân tán.
+**Streams do not guarantee exactly-once delivery.** If transactional messaging is needed, use application patterns like the outbox pattern, idempotent consumers, or an appropriate workflow. Avoiding external mutable state aims to **reduce coupling and preserve pipeline semantics**, not automatically provide a distributed protocol.
 
-### Vẫn có nơi `forEach` hợp lý
+### Places Where `forEach` Still Makes Sense
 
-Nếu nguồn nhỏ, chạy tuần tự và mỗi phần tử cần được in ra, `items.forEach(System.out::println)` là hoàn toàn hợp lý. Nhưng nếu mục tiêu là **xây dựng một cấu trúc dữ liệu**, dùng `collect`; nếu mục tiêu là **tính một giá trị**, dùng `reduce`/`sum`/`count`; nếu mục tiêu là **side effect nghiệp vụ**, tách thiết kế đó ra và xác định rõ ordering/threading/error semantics.
+If the source is small, runs sequentially, and each element just needs to be printed, `items.forEach(System.out::println)` is completely reasonable. However, if the goal is **building a data structure**, use `collect`; if **computing a value**, use `reduce`/`sum`/`count`; if **business side effects**, separate the design and explicitly define ordering/threading/error semantics.
 
-## 16. Những câu hỏi chọn API khi refactor
+## 16. API Selection Questions When Refactoring
 
-| Mục đích | Dạng dễ rủi ro | Cách diễn đạt thường tốt hơn |
+| Goal | Risky Form | Usually Better Expression |
 | --- | --- | --- |
-| Lấy danh sách IDs | `forEach(result::add)` với result ngoài | `map(Sale::id).collect(toList())` |
-| Tổng tiền | `forEach(x -> total.addAndGet(x.amount()))` | `mapToInt(Sale::amount).sum()` |
-| Đếm phần tử | `forEach(x -> counter.incrementAndGet())` | `count()` |
-| Nhóm theo category | `forEach(x -> map.computeIfAbsent(...).add(x))` trên map ngoài | `collect(groupingBy(...))` |
-| Tổng theo category | `forEach(x -> totals.merge(...))` trên map ngoài | `collect(groupingBy(..., summingInt(...)))` |
-| Nối text | `forEach(builder::append)` trên StringBuilder ngoài | `map(...).collect(joining(","))` |
-| Loại trùng | `filter(seen::add)` với Set ngoài | `distinct()` |
-| Lọc theo thứ tự index | `filter(x -> counter.incrementAndGet()%2==0)` | `IntStream.range(0,size).filter(i -> i%2==0)` |
-| Kiểm tra điều kiện | `forEach(x -> flag.set(...))` | `anyMatch`, `allMatch`, `noneMatch` |
-| Lấy phần tử đầu hợp lệ | `forEach(x -> { if (...) first.set(x); })` | `filter(...).findFirst()` |
-| Lấy một phần tử hợp lệ bất kỳ | Biến kết quả cập nhật tranh chấp | `filter(...).findAny()` khi không cần thứ tự |
-| Audit bắt buộc | `peek(audit::write)` | Tách thành bước xử lý side effect rõ ràng |
-| Loại bỏ phần tử khỏi nguồn | `source.stream().forEach(source::remove)` | `source.removeIf(predicate)` hoặc tạo list mới |
-| Lọc theo cấu hình | Predicate đọc config live liên tục | Snapshot config bất biến cho một batch |
-| In theo encounter order khi parallel | `parallel().forEach(print)` | `parallel().forEachOrdered(print)` nếu cần và hiểu chi phí |
-| Thu gom từ parallel stream | `sharedArrayList::add` | `collect` hoặc collector phù hợp |
+| Collect list of IDs | `forEach(result::add)` with external `result` | `map(Sale::id).collect(toList())` |
+| Sum amounts | `forEach(x -> total.addAndGet(x.amount()))` | `mapToInt(Sale::amount).sum()` |
+| Count elements | `forEach(x -> counter.incrementAndGet())` | `count()` |
+| Group by category | `forEach(x -> map.computeIfAbsent(...).add(x))` on external map | `collect(groupingBy(...))` |
+| Sum by category | `forEach(x -> totals.merge(...))` on external map | `collect(groupingBy(..., summingInt(...)))` |
+| Join text | `forEach(builder::append)` on external `StringBuilder` | `map(...).collect(joining(","))` |
+| Deduplicate | `filter(seen::add)` with external `Set` | `distinct()` |
+| Filter by index | `filter(x -> counter.incrementAndGet()%2==0)` | `IntStream.range(0,size).filter(i -> i%2==0)` |
+| Check condition | `forEach(x -> flag.set(...))` | `anyMatch`, `allMatch`, `noneMatch` |
+| Get first valid element | `forEach(x -> { if (...) first.set(x); })` | `filter(...).findFirst()` |
+| Get any valid element | Contended updates to a result variable | `filter(...).findAny()` when order is unneeded |
+| Mandatory audit | `peek(audit::write)` | Extract an explicit side-effect processing step |
+| Remove elements from source | `source.stream().forEach(source::remove)` | `source.removeIf(predicate)` or create a new list |
+| Filter by configuration | Predicate continuously reading live config | Snapshot immutable config for a batch |
+| Print in encounter order when parallel | `parallel().forEach(print)` | `parallel().forEachOrdered(print)` if needed and cost understood |
+| Gather from parallel stream | `sharedArrayList::add` | `collect` or appropriate collector |
 
-**Lưu ý:** `findAny()` chủ đích có thể trả một phần tử bất kỳ phù hợp; không thay `findFirst()` khi ứng dụng cần “đầu tiên theo encounter order”. Tương tự, `anyMatch`/`allMatch` có thể short-circuit, nên callback không phù hợp để thực hiện side effects “cho mọi phần tử”.
+**Note:** `findAny()` may intentionally return any matching element; do not replace `findFirst()` when the application needs "first in encounter order." Similarly, `anyMatch`/`allMatch` can short-circuit, so their callbacks are unsuitable for executing side effects "for every element."
 
-## 17. Chương trình Java 17 hoàn chỉnh, đã kiểm chứng
+## 17. Complete, Verified Java 17 Program
 
-Chương trình minh họa cách dùng **cấu hình bất biến trong callback**, **`sum`/`groupingBy`/`counting`**, **collector sở hữu container**, **nguồn snapshot** và **`forEachOrdered`** khi thứ tự terminal side effect là yêu cầu thật. Không đưa các anti-pattern có data race vào chương trình chạy.
+The program demonstrates using **immutable configuration in callbacks**, **`sum`/`groupingBy`/`counting`**, **collector-owned containers**, **snapshot sources**, and **`forEachOrdered`** when ordered terminal side effects are a genuine requirement. Data-race anti-patterns are excluded from runnable code.
 
-Lưu tên file **StreamStateDemo.java**:
+Save as **`StreamStateDemo.java`**:
 
 ~~~java
 import java.util.*;
@@ -772,14 +772,14 @@ public class StreamStateDemo {
 }
 ~~~
 
-Dùng JDK 17+:
+Using JDK 17+:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 StreamStateDemo.java
 java StreamStateDemo
 ~~~
 
-Stdout **đã biên dịch và chạy thực tế**:
+Stdout **verified by actual compilation and execution**:
 
 ~~~text
 eligible=[A1, B2, C3]
@@ -796,94 +796,94 @@ orderedTerminal=1234
 checks=PASS
 ~~~
 
-### Giải thích các kết quả
+### Explanation of Results
 
-1. **`eligible`:** `threshold` cố định là 50; `filter` không cần counter hoặc configuration live, `map` lấy ID và `collect` trả dữ liệu mới.
-2. **`total=280`:** `parallelStream` tính tổng bằng phép reduction `mapToInt(...).sum()`, không có `AtomicInteger` bên ngoài. `120+80+50+30=280`.
-3. **`byCategory`:** `groupingBy` + `summingInt` tổng hợp `book=80+30=110`, `food=120+50=170`, còn `TreeMap::new` giữ thứ tự in key ổn định cho demo.
-4. **`counts`:** `Collectors.counting()` đếm hai phần tử mỗi nhóm. Dùng Map rõ ràng hơn tăng counter ngoài.
-5. **`parallelOrdered`:** các callback có thể chạy khác thứ tự, nhưng collector trên nguồn List có encounter order vẫn cho `[A1, B2, C3]`.
-6. **`ownedAccumulator`:** `collect(ArrayList::new, List::add, List::addAll)` dùng những container được supplier tạo ra; không sửa một `ArrayList` toàn cục.
-7. **`sourceNow` và `snapshotResult`:** sau khi copy List String, thay source gốc không ảnh hưởng snapshot; vì phần tử `String` bất biến nên shallow copy là đủ cho ví dụ.
-8. **`firstOver100=A1`:** `findFirst` chốt phần tử đầu thỏa điều kiện dựa theo encounter order.
-9. **`joined`:** `Collectors.joining(",")` tạo chuỗi từ IDs, không cần StringBuilder capture bên ngoài.
-10. **`orderedTerminal=1234`:** `forEachOrdered` thể hiện một side effect có chủ đích theo thứ tự nguồn ngay cả khi stream được đánh dấu parallel. Nó không phải lời khuyên dùng `forEachOrdered` thay collector để thu thập dữ liệu.
-11. **`checks=PASS`:** chương trình đã kết thúc bình thường; ví dụ này là minh họa kết quả thực tế đã chạy, còn các code anti-pattern ở phần lý thuyết **không được chạy như khuyến nghị**.
+1. **`eligible`:** `threshold` is fixed at 50; `filter` needs no counter or live config, `map` extracts IDs, and `collect` returns new data.
+2. **`total=280`:** `parallelStream` computes the sum via `mapToInt(...).sum()` reduction without an external `AtomicInteger`. `120+80+50+30=280`.
+3. **`byCategory`:** `groupingBy` + `summingInt` aggregates `book=80+30=110`, `food=120+50=170`, while `TreeMap::new` keeps key print order deterministic for the demo.
+4. **`counts`:** `Collectors.counting()` counts two elements per group. Using a Map is clearer than incrementing external counters.
+5. **`parallelOrdered`:** callbacks may run out of order, yet the collector on an ordered `List` source still returns `[A1, B2, C3]`.
+6. **`ownedAccumulator`:** `collect(ArrayList::new, List::add, List::addAll)` uses containers created by the supplier; it does not mutate a global `ArrayList`.
+7. **`sourceNow` and `snapshotResult`:** after copying the `String` List, mutating the original source does not affect the snapshot; because `String` elements are immutable, shallow copying suffices here.
+8. **`firstOver100=A1`:** `findFirst` selects the first matching element according to encounter order.
+9. **`joined`:** `Collectors.joining(",")` builds a string from IDs without capturing an external `StringBuilder`.
+10. **`orderedTerminal=1234`:** `forEachOrdered` illustrates an intentional side effect in source order even when marked parallel. It is not a recommendation to use `forEachOrdered` instead of a collector to gather data.
+11. **`checks=PASS`:** the program completed normally; this example illustrates actual verified runtime output, whereas the anti-pattern snippets in theory sections **are not run as recommendations**.
 
-Bản runnable dùng `Arrays.asList`, `Collectors`, `IntStream`, `Optional` và các Stream APIs có từ Java 8; cờ biên dịch chọn JDK 17 để kiểm tra trong toolchain hiện đại. Không cần `Stream.toList()` hay records trong chương trình này.
+The runnable version uses `Arrays.asList`, `Collectors`, `IntStream`, `Optional`, and Stream APIs available since Java 8; the compile flag specifies JDK 17 to verify in a modern toolchain. Neither `Stream.toList()` nor records are needed in this program.
 
-## 18. Những lỗi khó phát hiện trong dự án thực tế
+## 18. Subtle Bugs in Real-World Projects
 
-| Lỗi | Triệu chứng | Nguyên nhân và hướng xử lý |
+| Bug | Symptom | Cause and Resolution |
 | --- | --- | --- |
-| Dùng `parallelStream().forEach(results::add)` | Thiếu phần tử, lỗi ngẫu nhiên | `ArrayList` bên ngoài không thread-safe; dùng `collect` |
-| Dùng `AtomicInteger` để chọn phần tử thứ N | Kết quả thay đổi qua các lượt chạy | Atomic không cố định thứ tự callback; dùng index/source semantics |
-| Sửa `source` trong callback | `ConcurrentModificationException` hoặc dữ liệu sai | Vi phạm non-interference; dùng `removeIf` riêng hoặc list mới |
-| Ghi audit trong `peek` | Có lượt mất log | Intermediate stage có thể bị bỏ qua; tách side effect bắt buộc |
-| Dùng `count()` rồi giả định `map` luôn được gọi | Callback không chạy như mong muốn | Tối ưu hóa không ảnh hưởng kết quả count; không dùng side effect để tính đúng |
-| Đọc mutable field trong `filter` | Kết quả phụ thuộc timing | Snapshot cấu hình/đầu vào |
-| Capture `final List` rồi sửa nó | Sai lầm “final là immutable” | final chỉ khóa reference; dùng immutable/snapshot |
-| Dùng `reduce` với mutable identity object | Sai kết quả song song | Dùng `collect` với fresh supplier |
-| `collect(() -> shared, ...)` | Nhiều worker cùng sửa một container | Supplier phải tạo container mới |
-| Dùng `forEach` rồi mong encounter order khi parallel | Log/side effects đảo thứ tự | `forEachOrdered` nếu cần order, hoặc tách xử lý |
-| Dùng `groupingByConcurrent` rồi mong mọi List theo thứ tự | Kết quả thứ tự khác dự kiến | Hiểu collector characteristics |
-| Nghĩ `Collectors.toList()` luôn là ArrayList sửa được | Phụ thuộc implementation | Dùng `toCollection(ArrayList::new)` khi cần |
-| Nghĩ `Stream.toList()` luôn sửa được | `UnsupportedOperationException` khi cố mutate | `Stream.toList()` trả unmodifiable list (Java 16+) |
-| Snapshot `List<MutableObject>` bằng copy shallow | Các object con vẫn đổi | Snapshot fields hoặc dùng immutable objects |
-| Đưa I/O retry vào `map` | Thao tác không rõ số lần/thứ tự | Tách tính toán và side effect workflow |
-| Dùng `findAny()` thay `findFirst()` | Phần tử trả về thay đổi | Chọn theo yêu cầu ordering |
-| Dùng cùng một stream hai lần | `IllegalStateException` hoặc hành vi không hợp lệ | Mỗi stream pipeline chỉ được tiêu thụ một lần; tạo stream mới từ source khi cần |
-| Cho rằng stream song song luôn nhanh hơn | Hiệu năng giảm vì scheduling/combining | Benchmark dữ liệu và workload thực |
-| Cho rằng collection thread-safe là đủ cho mọi lambda | Có thể sai logic theo thứ tự/visibility | Kiểm tra tính stateless và hợp đồng kết quả |
-| Cho rằng không có exception nghĩa là code đúng | Race có thể hiếm khi xuất hiện | Kiểm thử quy tắc, thiết kế tránh mutable state ngoài |
+| Using `parallelStream().forEach(results::add)` | Missing elements, random errors | External `ArrayList` is not thread-safe; use `collect` |
+| Using `AtomicInteger` to pick the Nth element | Result varies across runs | Atomic does not fix callback order; use index/source semantics |
+| Mutating `source` inside a callback | `ConcurrentModificationException` or wrong data | Violates non-interference; use separate `removeIf` or a new list |
+| Writing audits inside `peek` | Some runs miss logs | Intermediate stages can be skipped; extract mandatory side effects |
+| Using `count()` and assuming `map` always runs | Callback does not execute as expected | Optimization does not alter count result; do not rely on side effects for correctness |
+| Reading a mutable field inside `filter` | Result depends on timing | Snapshot configuration/inputs |
+| Capturing a `final List` and mutating it | Misconception "final is immutable" | `final` only locks the reference; use immutables/snapshots |
+| Using `reduce` with a mutable identity object | Wrong parallel results | Use `collect` with a fresh supplier |
+| `collect(() -> shared, ...)` | Multiple workers mutate one container | Supplier must create a fresh container |
+| Using `forEach` and expecting encounter order when parallel | Logs/side effects out of order | `forEachOrdered` if order is needed, or separate processing |
+| Using `groupingByConcurrent` and expecting ordered Lists | Unexpected order in results | Understand collector characteristics |
+| Assuming `Collectors.toList()` is always a mutable `ArrayList` | Depends on implementation | Use `toCollection(ArrayList::new)` when needed |
+| Assuming `Stream.toList()` is mutable | `UnsupportedOperationException` on mutation | `Stream.toList()` returns an unmodifiable list (Java 16+) |
+| Snapshotting `List<MutableObject>` with shallow copy | Child objects still mutate | Snapshot fields or use immutable objects |
+| Putting I/O retries inside `map` | Unclear invocation count/order | Separate computation from side-effect workflow |
+| Using `findAny()` instead of `findFirst()` | Returned element varies | Choose based on ordering requirements |
+| Using the same stream twice | `IllegalStateException` or invalid behavior | Each stream pipeline is consumed once; create a fresh stream from source when needed |
+| Assuming parallel streams are always faster | Performance drops due to scheduling/combining | Benchmark with real data and workloads |
+| Assuming a thread-safe collection suffices for any lambda | Can still have logical errors in order/visibility | Verify statelessness and result contract |
+| Assuming no exception means code is correct | Races may occur rarely | Test rules, design away external mutable state |
 
-## 19. Checklist để review một Stream pipeline
+## 19. Checklist for Reviewing a Stream Pipeline
 
-1. **Source là gì?** Có thể bị sửa trong lúc pipeline chạy không? Nếu không phải concurrent source được thiết kế cho điều đó, tránh interference.
-2. **Mỗi callback trả kết quả từ input và cấu hình bất biến?** Có đọc counter, time, random state hay mutable singleton không?
-3. **Có ghi vào list/map/builder nằm ngoài pipeline?** Nếu có, xem liệu `collect`/`reduce`/`groupingBy`/`joining` giải quyết đúng hơn không.
-4. **Có cần thứ tự của callback, hay chỉ thứ tự của kết quả?** Hai yêu cầu khác nhau.
-5. **Có dùng parallel stream?** Nếu có, callback có an toàn khi chạy nhiều thread và không phụ thuộc lịch chạy không?
-6. **Có thể bị short-circuit hoặc optimization bỏ callback?** Không để side effect bắt buộc trong `peek`/`map`/`filter`.
-7. **Identity và combiner của reduction đúng contract?** Đặc biệt tránh mutable identity dùng chung.
-8. **Collector có bao giờ trả cùng container cho nhiều supplier invocations?** Nếu có, cần sửa.
-9. **Có cần loại collection cụ thể hoặc tính sửa được?** Phân biệt `Collectors.toList`, `toCollection` và `Stream.toList`.
-10. **Input snapshot có đủ sâu không?** Shallow copy không đóng băng các phần tử mutable.
-11. **Có I/O side effects?** Nên tách workflow, quy định lỗi, retry, idempotency, ordering.
-12. **Có đổi từ tuần tự sang song song chỉ vì một cờ?** Kiểm tra lại contract, benchmark và test.
-13. **Có thể diễn đạt bằng một operation chuẩn?** `distinct`, `count`, `sum`, `anyMatch`, `findFirst` thường tốt hơn trạng thái ngoài.
-14. **Test có xác minh kết quả, chứ không phụ thuộc số lần callback chạy?** Test tập trung vào contract, không vào implementation detail.
+1. **What is the source?** Can it change while the pipeline runs? Unless it is a concurrent source designed for that, avoid interference.
+2. **Does each callback compute results purely from input and immutable config?** Does it read counters, clock time, random state, or mutable singletons?
+3. **Does it write to a list/map/builder outside the pipeline?** If yes, check whether `collect`/`reduce`/`groupingBy`/`joining` solves it better.
+4. **Do you need callback order, or only result order?** Those are two different requirements.
+5. **Are you using a parallel stream?** If yes, are callbacks safe across multiple threads and independent of execution scheduling?
+6. **Could short-circuiting or optimization skip callbacks?** Never put mandatory side effects in `peek`/`map`/`filter`.
+7. **Do reduction identity and combiner satisfy the contract?** Especially avoid a shared mutable identity.
+8. **Can the collector ever return the same container across multiple supplier invocations?** If yes, fix it.
+9. **Do you need a specific collection type or mutability?** Distinguish `Collectors.toList`, `toCollection`, and `Stream.toList`.
+10. **Is the input snapshot deep enough?** Shallow copying does not freeze mutable elements.
+11. **Are there I/O side effects?** Separate the workflow and define error handling, retries, idempotency, and ordering.
+12. **Did you switch from sequential to parallel just by flipping a flag?** Re-check contracts, benchmarks, and tests.
+13. **Can it be expressed with a standard operation?** `distinct`, `count`, `sum`, `anyMatch`, and `findFirst` are usually better than external state.
+14. **Do tests verify results rather than callback invocation counts?** Tests should focus on contracts, not implementation details.
 
-## 20. Bài tập tự luyện
+## 20. Practice Exercises
 
-1. Cho `List<Integer> numbers`, viết code tính tổng bằng `AtomicInteger` ngoài `forEach` rồi refactor sang `mapToInt(...).sum()`. Giải thích cách mới tốt hơn cả khi xử lý tuần tự.
-2. Thử `parallelStream().forEach(sharedList::add)` với dữ liệu lớn trong một bài test cô lập để quan sát rủi ro. **Không dựa vào việc lỗi luôn tái hiện**; hãy sửa bằng `collect(Collectors.toList())`.
-3. Với `List<String>` có trùng, giải thích tại sao `filter(seen::add)` là stateful predicate và thay bằng `distinct()`.
-4. Dùng `IntStream.range(0, names.size())` để tạo `index:name` theo source order mà không dùng `AtomicInteger`.
-5. Viết `groupingBy` + `counting` đếm số sản phẩm theo category. Vì sao dùng `HashMap` ngoài `forEach` có thể tạo rủi ro khi song song?
-6. So sánh `reduce(0,Integer::sum)` với `collect(ArrayList::new, List::add, List::addAll)`. Trường hợp nào là immutable reduction, trường hợp nào là mutable reduction?
-7. Giải thích vì sao `collect(() -> sharedList, ...)` không phải một supplier tốt cho parallel collector.
-8. Hãy viết một ví dụ `Stream.of(...).peek(...).count()`, rồi giải thích vì sao side effect của `peek` không được dùng làm audit bắt buộc.
-9. Dùng `findFirst` và `findAny` trên parallel stream; trường hợp nào cần encounter order?
-10. Chụp snapshot một `List<String>` rồi thay đổi source gốc trước terminal operation. Kết quả snapshot thay đổi không? Nếu phần tử là object mutable thì khác thế nào?
-11. Cho `AtomicBoolean flag` thay đổi theo thời gian, viết code chốt `final boolean forBatch = flag.get()` trước khi tạo predicate. Vì sao phù hợp hơn với xử lý batch?
-12. Viết chương trình `parallel().forEach(System.out::println)` và `parallel().forEachOrdered(System.out::println)` với source ordered, mô tả khác biệt được API bảo đảm.
-13. Nếu cần phát email cho mỗi người dùng có cùng rule, tách pipeline tạo danh sách `Notification` và bước gửi. Bạn sẽ xử lý lỗi gửi, retry và idempotency thế nào?
-14. Tại sao `Stream.toList()` và `Collectors.toList()` không có cùng hợp đồng modifiability? Cho một ví dụ cần `toCollection(ArrayList::new)`.
-15. Giải thích vì sao “dùng synchronizedList” chỉ sửa một phần của bài toán chia sẻ mutable state, không giải quyết vấn đề thứ tự, coupling hay collector semantics.
-16. Viết test so sánh kết quả tổng nhóm giữa `stream()` và `parallelStream()` với các classifier và accumulator stateless. Không kiểm tra thứ tự thread chạy callbacks.
-17. Phân tích trường hợp `config.getCurrentThreshold()` đổi liên tục trong một pipeline dài. Có nên đọc config mỗi callback hay snapshot threshold trước khi xử lý batch?
-18. Khi cần debug pipeline bằng `peek`, bạn có thể dựa vào thứ tự log hoặc số lần log để kết luận tính đúng đắn không? Vì sao?
+1. Given `List<Integer> numbers`, write code summing via an external `AtomicInteger` in `forEach`, then refactor to `mapToInt(...).sum()`. Explain why the new version is better even sequentially.
+2. Run `parallelStream().forEach(sharedList::add)` on large data in an isolated test to observe the risk. **Do not rely on the error always reproducing**; fix it using `collect(Collectors.toList())`.
+3. Given a `List<String>` with duplicates, explain why `filter(seen::add)` is a stateful predicate and replace it with `distinct()`.
+4. Use `IntStream.range(0, names.size())` to build `index:name` in source order without `AtomicInteger`.
+5. Write `groupingBy` + `counting` to count products by category. Why is using an external `HashMap` inside `forEach` risky in parallel?
+6. Compare `reduce(0,Integer::sum)` with `collect(ArrayList::new, List::add, List::addAll)`. Which is an immutable reduction and which is a mutable reduction?
+7. Explain why `collect(() -> sharedList, ...)` is not a valid supplier for a parallel collector.
+8. Write a `Stream.of(...).peek(...).count()` example and explain why `peek`'s side effect must not be used for mandatory auditing.
+9. Use `findFirst` and `findAny` on a parallel stream; when is encounter order needed?
+10. Snapshot a `List<String>` then modify the original source before the terminal operation. Does the snapshot result change? How is it different if elements are mutable objects?
+11. Given an `AtomicBoolean flag` changing over time, write code capturing `final boolean forBatch = flag.get()` before building the predicate. Why is this better for batch processing?
+12. Write a program comparing `parallel().forEach(System.out::println)` and `parallel().forEachOrdered(System.out::println)` on an ordered source, describing the differences guaranteed by the API.
+13. If you must send an email to every user matching a rule, separate the pipeline creating the `Notification` list from the sending step. How would you handle send errors, retries, and idempotency?
+14. Why don't `Stream.toList()` and `Collectors.toList()` share the same modifiability contract? Give an example needing `toCollection(ArrayList::new)`.
+15. Explain why "using a `synchronizedList`" only fixes part of the shared mutable state problem, without solving ordering, coupling, or collector semantics.
+16. Write a test comparing grouped totals between `stream()` and `parallelStream()` with stateless classifiers and accumulators. Do not assert callback thread order.
+17. Analyze the case where `config.getCurrentThreshold()` changes continuously during a long pipeline. Should each callback read config or snapshot the threshold before batch processing?
+18. When debugging a pipeline with `peek`, can you rely on log order or log count to conclude correctness? Why or why not?
 
-## 21. Tài liệu chuẩn và vẫn còn áp dụng
+## 21. Authoritative and Still-Applicable References
 
-- [Java SE 17 — java.util.stream package: Non-interference, Statelessness, Side-effects, Reduction](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/package-summary.html)
-- [Java SE 26 — java.util.stream package summary (đặc tả API hiện hành)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
-- [Java SE 17 — Stream: map, filter, peek, count, collect, forEach/forEachOrdered](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html)
-- [Java SE 17 — Collectors](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html)
-- [Java SE 17 — Collector và Characteristics](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collector.html)
-- [Java SE 17 — IntStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html)
-- [Java SE 17 — Spliterator.CONCURRENT](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Spliterator.html)
-- [Java SE 17 — Collection.removeIf](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate))
+- [Java SE 17 — `java.util.stream` package: Non-interference, Statelessness, Side-effects, Reduction](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/package-summary.html)
+- [Java SE 26 — `java.util.stream` package summary (current API specification)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
+- [Java SE 17 — `Stream`: `map`, `filter`, `peek`, `count`, `collect`, `forEach`/`forEachOrdered`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html)
+- [Java SE 17 — `Collectors`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collectors.html)
+- [Java SE 17 — `Collector` and Characteristics](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Collector.html)
+- [Java SE 17 — `IntStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html)
+- [Java SE 17 — `Spliterator.CONCURRENT`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Spliterator.html)
+- [Java SE 17 — `Collection.removeIf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html#removeIf(java.util.function.Predicate))
 
-**Kết luận:** Cách thiết kế đáng tin cậy với Java Stream là **giữ nguồn ổn định**, **dùng callback không phụ thuộc state đang thay đổi**, và **để reduction/collector sở hữu trạng thái tích lũy**. Dùng `map`/`filter` để mô tả biến đổi, `sum`/`reduce`/`count` để tổng hợp, `collect`/`groupingBy`/`joining` để tạo kết quả, và dùng terminal side effect khi đó thực sự là mục đích. `AtomicInteger` hay collection synchronized **không thay thế** yêu cầu stateless; pipeline đúng phải giữ semantics dưới những thứ tự thực thi được Stream API cho phép, kể cả khi chạy song song hoặc được tối ưu hóa.
+**Conclusion:** The reliable way to design with Java Streams is to **keep the source stable**, **use callbacks independent of changing state**, and **let reductions/collectors own accumulation state**. Use `map`/`filter` to describe transformations, `sum`/`reduce`/`count` to aggregate, `collect`/`groupingBy`/`joining` to construct results, and terminal side effects when that is genuinely the goal. `AtomicInteger` or synchronized collections **do not replace** the statelessness requirement; a correct pipeline must preserve its semantics under any execution order allowed by the Stream API, including parallel execution and optimization.

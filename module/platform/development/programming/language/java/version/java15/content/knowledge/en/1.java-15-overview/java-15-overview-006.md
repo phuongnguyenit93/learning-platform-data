@@ -1,108 +1,108 @@
-# Lựa chọn JDK được hỗ trợ để thực hành Java còn giá trị hiện nay
+# Choosing a Supported JDK to Practice Java Knowledge That Remains Valuable Today
 
-> Bối cảnh: Bài học thuộc chủ đề Java 15, nhưng mục tiêu là học và chạy **những kiến thức Java vẫn được sử dụng, duy trì và hỗ trợ ở hiện tại**. Không cần cài JDK 15 chỉ vì tên module là “Java 15”. Thông tin về phiên bản dưới đây được đối chiếu tại thời điểm **08/11/2026**; trước khi cài đặt hoặc triển khai, luôn kiểm tra lại vòng đời hỗ trợ và bản cập nhật của nhà phân phối.
+> Context: This lesson belongs to the Java 15 topic, yet the goal is to learn and run **Java knowledge that is still used, maintained, and supported today**. You do not need to install JDK 15 simply because the module is named "Java 15". The version details below were verified as of **08/11/2026**; before installing or deploying, always re-check vendor support lifecycles and updates.
 
-## 1. Hiểu đúng “JDK được hỗ trợ”
+## 1. Understanding "Supported JDK" Correctly
 
-- **JDK (Java Development Kit)** gồm trình biên dịch `javac`, công cụ chạy `java`, thư viện và các công cụ phát triển. Để **học lập trình Java**, hãy cài **JDK**, không chỉ cài JRE (Java Runtime Environment).
-- **Phiên bản Java/JDK** (ví dụ 21, 25) xác định ngôn ngữ, API tiêu chuẩn và định dạng bytecode tương ứng.
-- **Nhà phân phối (distribution/vendor)** là đơn vị cung cấp bản build và các bản vá, chẳng hạn **Eclipse Temurin (Adoptium)**, Oracle JDK, Amazon Corretto, Azul Zulu hoặc Microsoft Build of OpenJDK. Cùng một major version không có nghĩa mọi nhà phân phối có lịch hỗ trợ hay điều kiện giấy phép giống nhau.
-- **LTS (Long-Term Support)** là dòng được một hoặc nhiều nhà phân phối cam kết duy trì lâu hơn các bản phát hành sáu tháng. LTS không đồng nghĩa với “được hỗ trợ mãi mãi”. Cần xem cả **thời hạn hỗ trợ của vendor**, **bản vá bảo mật mới**, **hệ điều hành/CPU được hỗ trợ** và **điều khoản sử dụng**.
-- **GA/stable** là bản phát hành chính thức. Bản Early Access, nightly hoặc tính năng preview chỉ dùng khi chủ đích thử nghiệm; không phải lựa chọn mặc định để học kiến thức ổn định.
+- **JDK (Java Development Kit)** includes the `javac` compiler, the `java` launcher, standard libraries, and development tools. To **learn Java programming**, install a **JDK**, not just a JRE (Java Runtime Environment).
+- **Java/JDK version** (e.g., 21, 25) determines the language level, standard APIs, and corresponding bytecode format.
+- **Distribution/vendor** is the organization supplying builds and patches, such as **Eclipse Temurin (Adoptium)**, Oracle JDK, Amazon Corretto, Azul Zulu, or Microsoft Build of OpenJDK. Sharing the same major version does not mean every vendor has the same support timeline or licensing terms.
+- **LTS (Long-Term Support)** is a release line that one or more vendors commit to maintaining longer than six-month feature releases. LTS does not mean "supported forever". Check **vendor end-of-support dates**, **latest security patches**, **supported OS/CPU architectures**, and **license terms**.
+- **GA/stable** is an official general-availability release. Early Access builds, nightlies, or preview features are only for intentional experimentation; they are not the default choice for learning stable knowledge.
 
-Điểm mấu chốt: chọn **một bản JDK LTS đang nhận cập nhật bảo mật từ nhà phân phối đáng tin cậy**, rồi dùng thống nhất phiên bản ấy trong terminal, IDE và dự án.
+Key takeaway: choose **an LTS JDK actively receiving security updates from a trusted vendor**, and use that same version consistently across your terminal, IDE, and projects.
 
-## 2. Nên chọn phiên bản nào?
+## 2. Which Version Should You Choose?
 
-| Dòng JDK | Tình trạng tại 08/11/2026 | Cách sử dụng phù hợp |
+| JDK Line | Status as of 08/11/2026 | Recommended Use |
 | --- | --- | --- |
-| **JDK 25 (LTS)** | Dòng LTS mới nhất | **Lựa chọn mặc định** cho người bắt đầu học Java và bài thực hành độc lập, khi khóa học/dự án không yêu cầu phiên bản thấp hơn. |
-| **JDK 21 (LTS)** | Dòng LTS trước JDK 25, vẫn có nhà phân phối duy trì | Chọn khi giáo trình, framework, thư viện hoặc dự án đã xác nhận tương thích với Java 21. |
-| **JDK 17 (LTS)** | Một số nhà phân phối vẫn cung cấp bản cập nhật | Chỉ ưu tiên khi dự án đang duy trì thực sự yêu cầu Java 17; với bài học mới không có ràng buộc, ưu tiên 25 hoặc 21. |
-| **JDK 27 (feature release)** | Bản Java mới nhất, nhưng **không phải LTS** | Phù hợp thử tính năng mới trong thời gian ngắn; không cần thiết cho mục tiêu học nền tảng ổn định. |
-| **JDK 15** | Bản phát hành ngắn hạn, đã qua vòng đời cập nhật thông thường | **Không cài làm môi trường học mặc định**. Vẫn có thể học các khái niệm từ giai đoạn Java 15 đã trở thành chuẩn và còn áp dụng trên JDK LTS hiện hành. |
+| **JDK 25 (LTS)** | Latest LTS release | **Default choice** for learners starting Java and standalone exercises when a course or project does not require an older version. |
+| **JDK 21 (LTS)** | Previous LTS release before JDK 25, still maintained by vendors | Choose when a curriculum, framework, library, or project has confirmed Java 21 compatibility. |
+| **JDK 17 (LTS)** | Still receiving updates from some vendors | Prefer only when an existing maintained project explicitly requires Java 17; for new unconstrained lessons, prefer 25 or 21. |
+| **JDK 27 (feature release)** | Latest Java release, but **not LTS** | Suitable for short-term testing of new features; unnecessary for learning stable fundamentals. |
+| **JDK 15** | Short-term feature release, past its normal update lifecycle | **Do not install as your default learning environment.** You can still learn concepts from the Java 15 era that became standard and apply on current LTS JDKs. |
 
-**Quy tắc quyết định:**
+**Decision rules:**
 
-1. **Học Java độc lập, không bị ràng buộc:** chọn bản **Eclipse Temurin JDK 25 LTS** mới nhất phù hợp với máy.
-2. **Làm theo dự án, bài tập có cấu hình hoặc giáo trình đã xác định:** ưu tiên major version được dự án công bố và đang được vendor hỗ trợ (thường là **21**, đôi khi **17**), kể cả khi máy có cài 25.
-3. **Muốn kiểm tra tính tương thích với nhiều phiên bản:** có thể cài song song 25 và 21, nhưng luôn chỉ rõ JDK nào dùng để chạy, biên dịch và build.
-4. **Muốn thử JDK 27 hoặc preview:** dùng môi trường riêng; kiểm tra kỹ trạng thái cuối cùng của tính năng trước khi đưa kiến thức vào bài học chính.
+1. **Learning Java independently without constraints:** pick the latest **Eclipse Temurin JDK 25 LTS** build suitable for your machine.
+2. **Following a project, configured exercises, or a specified curriculum:** prefer the major version declared by the project and still vendor-supported (typically **21**, occasionally **17**), even if 25 is installed.
+3. **Need to verify compatibility across multiple versions:** you can install 25 and 21 side by side, but always explicitly specify which JDK is used to run, compile, and build.
+4. **Want to try JDK 27 or preview features:** use a separate environment; carefully verify a feature's final status before bringing it into core lessons.
 
-**Vì sao khuyến nghị Temurin?** Eclipse Adoptium công khai danh sách bản LTS, gói cài cho nhiều hệ điều hành, lịch cập nhật và chính sách hỗ trợ. Đây là một lựa chọn thuận tiện để học Java. Các nhà phân phối JDK đang được hỗ trợ khác vẫn có thể dùng nếu phù hợp yêu cầu dự án và giấy phép.
+**Why recommend Temurin?** Eclipse Adoptium publishes its LTS release list, installers for multiple operating systems, update schedules, and support policies openly. It is a convenient option for learning Java. Other supported JDK distributions are also fine if they fit your project requirements and licensing.
 
-**Lưu ý giấy phép:** chính sách của **Oracle JDK** không nhất thiết trùng với Temurin hoặc các bản OpenJDK khác; các bản cập nhật Oracle JDK 21 từ tháng 10/2026 chịu điều kiện cấp phép khác với giai đoạn cập nhật NFTC trước đó. Khi sử dụng trong tổ chức hoặc phân phối sản phẩm, đọc điều khoản **của đúng vendor và đúng bản phát hành** trước khi chọn.
+**Licensing note:** **Oracle JDK** policies do not necessarily match Temurin or other OpenJDK builds; Oracle JDK 21 updates from October 2026 onward carry different licensing terms than the earlier NFTC update period. When deploying in an organization or distributing products, read the terms **for your exact vendor and exact release** before choosing.
 
-## 3. Tiêu chí kiểm tra trước khi tải
+## 3. Pre-Download Checklist
 
-- **Version:** chọn major version đang nhận cập nhật, ưu tiên LTS; tải **bản vá mới nhất của dòng đó**, không cố định vào một số patch cũ trong hướng dẫn.
-- **Package:** chọn **JDK** (có `javac`), không chọn nhầm gói chỉ có JRE.
-- **Hệ điều hành:** Windows, macOS hoặc bản phân phối Linux của bạn phải nằm trong danh sách hỗ trợ của gói cài.
-- **Kiến trúc CPU:** chọn đúng `x64` cho phần lớn máy Intel/AMD 64-bit, hoặc `aarch64/arm64` cho thiết bị ARM tương ứng (ví dụ nhiều máy Mac Apple Silicon).
-- **Nguồn tải:** lấy từ trang chính thức của vendor hoặc kho gói mà vendor hướng dẫn; ưu tiên gói có checksum/chữ ký và kiểm tra khi quy trình yêu cầu.
-- **Tương thích dự án:** xem cấu hình Java của dự án, thư viện, framework, công cụ build, IDE và môi trường chạy thực tế. “Chạy được trên máy mình” chưa đủ để kết luận tương thích khi triển khai.
-- **Bảo trì:** biết ai cung cấp các bản vá, lịch cập nhật, ngày hết hỗ trợ và cách nâng cấp patch.
+- **Version:** pick a major version actively receiving updates, preferring LTS; download **the latest patch of that line**, rather than pinning an old patch number from a guide.
+- **Package:** choose **JDK** (includes `javac`), not a JRE-only package.
+- **Operating system:** Windows, macOS, or your Linux distribution must be on the installer's supported list.
+- **CPU architecture:** pick `x64` for most 64-bit Intel/AMD machines, or `aarch64/arm64` for corresponding ARM devices (such as many Apple Silicon Macs).
+- **Download source:** obtain packages from the vendor's official site or vendor-documented repository; prefer downloads with checksums/signatures and verify them when required.
+- **Project compatibility:** check the Java configuration of your project, libraries, frameworks, build tools, IDE, and actual runtime environment. "Works on my machine" is not enough to prove deployment compatibility.
+- **Maintenance:** know who provides patches, the update schedule, end-of-support date, and how patches are upgraded.
 
-Các trang nên kiểm tra: [Temurin Releases](https://adoptium.net/temurin/releases/), [Temurin Support](https://adoptium.net/support/) và [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
+Recommended pages to check: [Temurin Releases](https://adoptium.net/temurin/releases/), [Temurin Support](https://adoptium.net/support/), and [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html).
 
-## 4. Cài đặt một JDK LTS
+## 4. Installing an LTS JDK
 
 ### Windows
 
-1. Mở [trang cài đặt chính thức của Adoptium](https://adoptium.net/installation) hoặc [Temurin Releases](https://adoptium.net/temurin/releases/); chọn **JDK 25 LTS**, Windows và đúng kiến trúc máy.
-2. Dùng gói **MSI** theo hướng dẫn của Adoptium. Khi thiết lập, bật lựa chọn đưa Java vào `PATH` và có thể bật `JAVA_HOME`.
-3. Hoặc nếu máy có Windows Package Manager, chạy trong PowerShell:
+1. Open the [official Adoptium installation page](https://adoptium.net/installation) or [Temurin Releases](https://adoptium.net/temurin/releases/); select **JDK 25 LTS**, Windows, and your machine's architecture.
+2. Use the **MSI** installer following Adoptium's instructions. During setup, enable adding Java to `PATH` and optionally enable `JAVA_HOME`.
+3. Alternatively, if Windows Package Manager is available, run in PowerShell:
 
 ```powershell
 winget install EclipseAdoptium.Temurin.25.JDK
 ```
 
-4. Đóng và mở lại terminal/IDE sau khi cài để nhận biến môi trường mới.
+4. Close and reopen your terminal/IDE after installation to pick up the new environment variables.
 
 ### macOS
 
-Tải đúng gói **PKG** của Temurin JDK 25 (chọn **aarch64/arm64** cho Apple Silicon, **x64** cho Intel), cài theo hướng dẫn tại [Adoptium Installation](https://adoptium.net/installation), rồi mở terminal mới. Nếu có nhiều JDK, kiểm tra đường dẫn được chọn trước khi chạy bài.
+Download the appropriate Temurin JDK 25 **PKG** installer (choose **aarch64/arm64** for Apple Silicon, **x64** for Intel), install per [Adoptium Installation](https://adoptium.net/installation), then open a new terminal. If multiple JDKs are installed, check which path is active before running exercises.
 
 ### Linux
 
-Dùng hướng dẫn [Adoptium Linux Installation](https://adoptium.net/installation/linux) tương ứng Ubuntu/Debian, Fedora/RHEL hoặc bản phân phối được hỗ trợ. Với hệ Debian/Ubuntu **sau khi đã thêm kho gói Adoptium theo hướng dẫn**, tên gói JDK 25 là `temurin-25-jdk`. Với Fedora/RHEL và kho đã cấu hình, dùng `sudo dnf install temurin-25-jdk`. Không sao chép lệnh cài từ hướng dẫn dành cho hệ điều hành khác.
+Follow [Adoptium Linux Installation](https://adoptium.net/installation/linux) for Ubuntu/Debian, Fedora/RHEL, or your supported distribution. On Debian/Ubuntu **after adding the Adoptium package repository per the guide**, the JDK 25 package name is `temurin-25-jdk`. On Fedora/RHEL with the repository configured, run `sudo dnf install temurin-25-jdk`. Do not copy installation commands written for a different OS.
 
-### JAVA_HOME và PATH
+### JAVA_HOME and PATH
 
-- `JAVA_HOME` trỏ tới **thư mục gốc của JDK**, không phải thư mục `bin` và không phải tệp `java`.
-- `PATH` cần ưu tiên thư mục `bin` của JDK muốn sử dụng. Nếu nhiều bản Java cùng tồn tại, thứ tự `PATH` có thể khiến terminal dùng bản khác với mong đợi.
-- IDE có thể chọn JDK riêng cho **project SDK**, **Gradle JVM** hoặc **Maven runner**; cài đúng JDK trong hệ điều hành chưa đảm bảo IDE dùng đúng bản đó.
+- `JAVA_HOME` points to the **JDK root directory**, not the `bin` folder and not the `java` executable.
+- `PATH` should prioritize the `bin` directory of the JDK you intend to use. When multiple Java installations exist, `PATH` ordering can cause the terminal to invoke a different version than expected.
+- IDEs can configure separate JDKs for **project SDK**, **Gradle JVM**, or **Maven runner**; installing the right JDK at the OS level does not guarantee your IDE uses it.
 
-## 5. Kiểm tra JDK thật sự đang hoạt động
+## 5. Verifying That the JDK Actually Works
 
-Mở một terminal mới và chạy:
+Open a new terminal and run:
 
 ```text
 java --version
 javac --version
 ```
 
-Dòng đầu xác nhận runtime, dòng sau xác nhận trình biên dịch. Nếu chọn JDK 25, cả hai cần hiển thị **major version 25**; số patch và tên vendor phụ thuộc bản cài thực tế. Nếu `javac` báo “not found”/“not recognized”, khả năng thường gặp là chỉ cài runtime hoặc `PATH` đang trỏ sai.
+The first line confirms the runtime, and the second confirms the compiler. If you chose JDK 25, both should display **major version 25**; patch numbers and vendor names depend on the actual installation. If `javac` reports "not found" or "not recognized", the usual cause is installing only a runtime or having `PATH` point to the wrong location.
 
-Để kiểm tra lệnh đang lấy Java từ vị trí nào:
+To check where Java commands are resolved from:
 
 ```powershell
-# PowerShell trên Windows
+# PowerShell on Windows
 Get-Command java -All
 Get-Command javac -All
 ```
 
 ```bash
-# Terminal trên macOS/Linux
+# Terminal on macOS/Linux
 type -a java
 type -a javac
 ```
 
-Sau đó kiểm tra `JAVA_HOME` (nếu đã cấu hình) và đường dẫn JDK trong IDE. Khi dùng Maven hoặc Gradle, kiểm tra riêng `mvn -version` hoặc `gradle --version` để biết JVM nào chạy công cụ build; không suy ra phiên bản build chỉ từ `java --version`.
+Next, check `JAVA_HOME` (if configured) and the JDK path in your IDE. When using Maven or Gradle, separately check `mvn -version` or `gradle --version` to see which JVM runs the build tool; do not infer the build JVM solely from `java --version`.
 
-## 6. Bài thực hành xác nhận biên dịch và chạy
+## 6. Hands-On Verification of Compiling and Running
 
-Tạo tệp **`HelloJdk.java`** ở một thư mục học tập, nội dung đầy đủ như sau:
+Create a file **`HelloJdk.java`** in a study folder with the following complete content:
 
 ```java
 public class HelloJdk {
@@ -112,51 +112,51 @@ public class HelloJdk {
 }
 ```
 
-Mở terminal tại thư mục chứa tệp và chạy:
+Open a terminal in the folder containing the file and run:
 
 ```bash
 javac -encoding UTF-8 HelloJdk.java
 java HelloJdk
 ```
 
-Kết quả chuẩn trên stdout:
+Expected stdout:
 
 ```text
 Java OK
 ```
 
-Giải thích: `javac` tạo tệp `HelloJdk.class` từ nguồn `.java`; `java HelloJdk` chạy lớp `HelloJdk` trên JVM. Tên tệp phải khớp với tên `public class`, và khi chạy không thêm đuôi `.class`. Ví dụ không cần thư viện ngoài, preview feature hay API cũ.
+Explanation: `javac` compiles `HelloJdk.class` from the `.java` source; `java HelloJdk` executes the `HelloJdk` class on the JVM. The filename must match the `public class` name, and you do not include `.class` when running. This example needs no external libraries, preview features, or legacy APIs.
 
-### Nếu dự án cần chạy trên Java 21
+### If a Project Needs to Run on Java 21
 
-Ngay cả khi đang cài JDK 25, bạn có thể biên dịch ví dụ đơn giản trên theo API, cú pháp và bytecode Java 21 bằng:
+Even with JDK 25 installed, you can compile the simple example above for Java 21 APIs, syntax, and bytecode using:
 
 ```bash
 javac --release 21 -encoding UTF-8 HelloJdk.java
 java HelloJdk
 ```
 
-Tùy chọn `--release 21` giúp trình biên dịch kiểm tra tập API và mức ngôn ngữ mục tiêu thay vì chỉ giảm phiên bản bytecode. **Nhưng** vẫn cần kiểm thử ứng dụng thực tế trên JDK/JRE 21 và kiểm tra các thư viện bên thứ ba; `--release` không thay thế kiểm thử runtime.
+The `--release 21` option lets the compiler enforce the target API set and language level rather than merely lowering the bytecode version. **However**, you must still test the real application on JDK/JRE 21 and check third-party libraries; `--release` does not replace runtime testing.
 
-Lỗi `UnsupportedClassVersionError` thường có nghĩa bytecode được tạo bằng một phiên bản Java mới hơn runtime đang cố chạy. Khi gặp lỗi, so sánh JDK biên dịch, target release, runtime thật và các dependency trước khi đổi cấu hình.
+`UnsupportedClassVersionError` usually means the bytecode was compiled for a newer Java version than the runtime attempting to execute it. When this happens, compare the compiler JDK, target release, actual runtime, and dependencies before changing settings.
 
-## 7. Học kiến thức từ thời Java 15 trên JDK mới như thế nào?
+## 7. How to Learn Java 15-Era Concepts on a Modern JDK
 
-Tên bài hoặc thời điểm một khái niệm ra đời **không buộc phải dùng lại JDK cũ**. Ví dụ, **text blocks** trở thành tính năng chuẩn từ Java 15 và vẫn có thể dùng trên JDK LTS hiện đại:
+A lesson's title or the release when a concept appeared **does not require reusing an old JDK**. For example, **text blocks** became a standard feature in Java 15 and work seamlessly on modern LTS JDKs:
 
 ```java
 public class TextBlockExample {
     public static void main(String[] args) {
         String message = """
-                Học Java
-                với JDK LTS
+                Learning Java
+                with an LTS JDK
                 """;
         System.out.print(message);
     }
 }
 ```
 
-Với tệp **`TextBlockExample.java`**, chạy:
+With the file **`TextBlockExample.java`**, run:
 
 ```bash
 javac -encoding UTF-8 TextBlockExample.java
@@ -166,39 +166,39 @@ java TextBlockExample
 Stdout:
 
 ```text
-Học Java
-với JDK LTS
+Learning Java
+with an LTS JDK
 ```
 
-Text block là cú pháp ổn định, làm mã chuỗi nhiều dòng dễ đọc hơn. Khi đọc tài liệu Java 15 cũ, phải phân biệt rõ **tính năng đã trở thành chuẩn** với **preview/incubator của thời điểm đó**. Chẳng hạn `record` được chuẩn hóa ở Java 16 và sealed classes ở Java 17: nếu muốn học chúng ngày nay, đọc cú pháp và tài liệu chuẩn của JDK hiện hành, thay vì bật cờ preview từ bài hướng dẫn cũ. Cũng tránh học theo quy trình applet, browser Java plugin hoặc Java Web Start như một hướng phát triển ứng dụng Java mới.
+Text blocks are stable syntax that make multi-line string literals easier to read. When reading older Java 15 articles, clearly distinguish **features that became standard** from **preview/incubator features of that time**. For instance, `record` was standardized in Java 16 and sealed classes in Java 17: to learn them today, read the standard syntax and documentation of a current JDK instead of enabling preview flags from old tutorials. Also avoid learning applets, browser Java plugins, or Java Web Start as paths for new Java applications.
 
-## 8. Những lỗi lựa chọn/cấu hình dễ gặp
+## 8. Common Selection and Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cài JDK 15 chỉ vì bài thuộc module “Java 15” | Môi trường học dựa vào dòng đã hết vòng đời cập nhật thông thường | Dùng JDK 25/21 LTS đang được duy trì; thực hành kiến thức đã ổn định. |
-| Chọn Java 27 chỉ vì số phiên bản lớn nhất | Dòng feature release có thời gian hỗ trợ ngắn | Với học tập và dự án dài hạn, ưu tiên LTS. |
-| Cài JRE thay JDK | Không có trình biên dịch `javac` | Tải gói JDK, sau đó kiểm tra `javac --version`. |
-| `java` và `javac` trỏ tới các bản khác nhau | Biên dịch hoặc chạy sai phiên bản, khó tìm lỗi | Kiểm tra đường dẫn, `JAVA_HOME`, `PATH` và cấu hình IDE. |
-| Dùng API chỉ có ở JDK mới rồi chạy bằng JDK cũ | Lỗi tương thích lúc biên dịch hoặc chạy | Xác định target, dùng `--release` khi phù hợp và chạy test trên runtime mục tiêu. |
-| Giữ nguyên patch JDK quá lâu | Bỏ lỡ bản vá bảo mật/corrections | Cập nhật bản vá còn được vendor hỗ trợ; chạy lại test sau nâng cấp. |
-| Copy ví dụ preview hoặc hướng dẫn legacy | Mã có thể thay đổi, bị bỏ hoặc không còn là thông lệ tốt | Đọc tài liệu API/specification phiên bản hiện hành; chọn tính năng chuẩn. |
+| Installing JDK 15 solely because the lesson belongs to the "Java 15" module | Learning environment relies on a line past its regular update lifecycle | Use a maintained JDK 25/21 LTS; practice stabilized knowledge. |
+| Picking Java 27 just because it has the highest version number | Feature releases have short support windows | For learning and long-term projects, prefer LTS. |
+| Installing a JRE instead of a JDK | Missing the `javac` compiler | Download a JDK package, then verify `javac --version`. |
+| `java` and `javac` pointing to different versions | Compiling or running on unintended versions, causing hard-to-trace errors | Inspect paths, `JAVA_HOME`, `PATH`, and IDE settings. |
+| Using APIs only available in a new JDK and running on an old JDK | Compatibility errors at compile time or runtime | Clarify the target, use `--release` when appropriate, and test on the target runtime. |
+| Leaving a JDK patch un-updated for too long | Missing security patches and bug fixes | Update to vendor-supported patches; re-run tests after upgrading. |
+| Copying preview examples or legacy guides | Code may have changed, been removed, or no longer be good practice | Read current API/specification docs; use standardized features. |
 
-## 9. Checklist trước khi bắt đầu bài học
+## 9. Pre-Lesson Checklist
 
-- [ ] Tôi chọn **Temurin JDK 25 LTS** hoặc một **JDK LTS đang được hỗ trợ** mà dự án yêu cầu.
-- [ ] Tôi đã kiểm tra nguồn tải, đúng hệ điều hành/CPU và đang dùng bản vá còn được cung cấp.
-- [ ] `java --version` và `javac --version` cùng cho biết major version mong muốn.
-- [ ] IDE, terminal và công cụ build dùng đúng JDK; nếu dự án có target khác, tôi xác định rõ target đó.
-- [ ] Chương trình `HelloJdk.java` biên dịch và in chính xác `Java OK`.
-- [ ] Tôi chỉ áp dụng kiến thức Java hiện còn hợp lệ; tài liệu cũ về preview hoặc công nghệ đã ngừng được đối chiếu với tài liệu JDK hiện hành.
+- [ ] I chose **Temurin JDK 25 LTS** or a **supported LTS JDK** required by my project.
+- [ ] I verified the download source, OS/CPU architecture, and that I am using a maintained patch.
+- [ ] `java --version` and `javac --version` both report the expected major version.
+- [ ] My IDE, terminal, and build tools use the right JDK; if a project has another target, I explicitly identified it.
+- [ ] `HelloJdk.java` compiles and prints `Java OK` exactly.
+- [ ] I apply only currently valid Java knowledge; older material on previews or retired technologies is cross-checked against current JDK docs.
 
-## Tài liệu chính thức để kiểm chứng và cập nhật
+## Official References for Verification and Updates
 
-1. [Eclipse Adoptium — Temurin Releases](https://adoptium.net/temurin/releases/): tải gói JDK theo LTS, OS, kiến trúc và bản vá.
-2. [Eclipse Adoptium — Installation](https://adoptium.net/installation): cách cài trên Windows, macOS, Linux.
-3. [Eclipse Adoptium — Temurin Support](https://adoptium.net/support/): lịch phát hành, chính sách hỗ trợ và các dòng còn được cập nhật.
-4. [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): vòng đời các dòng Java và lưu ý điều kiện Oracle JDK.
-5. [Oracle JDK 25 — Tài liệu `javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): cú pháp biên dịch và tùy chọn `--release`.
+1. [Eclipse Adoptium — Temurin Releases](https://adoptium.net/temurin/releases/): download JDK packages by LTS, OS, architecture, and patch.
+2. [Eclipse Adoptium — Installation](https://adoptium.net/installation): installation instructions for Windows, macOS, and Linux.
+3. [Eclipse Adoptium — Temurin Support](https://adoptium.net/support/): release schedule, support policy, and lines still receiving updates.
+4. [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): Java release lifecycles and Oracle JDK licensing notes.
+5. [Oracle JDK 25 — `javac` documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): compilation syntax and `--release` option.
 
-**Kết luận thực hành:** không có yêu cầu riêng thì bắt đầu với **Temurin JDK 25 LTS và bản vá mới nhất**; nếu dự án yêu cầu **JDK 21 LTS** thì theo dự án. Kiểm chứng cả `java`, `javac` và chương trình mẫu, đồng thời học theo API/tính năng chuẩn còn được duy trì thay vì sao chép cấu hình thời JDK 15.
+**Practical conclusion:** without specific constraints, start with **Temurin JDK 25 LTS and its latest patch**; if your project requires **JDK 21 LTS**, follow the project. Verify `java`, `javac`, and the sample program, and study maintained standard APIs/features rather than copying JDK 15-era configurations.

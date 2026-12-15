@@ -1,66 +1,66 @@
-# Spliterator: ORDERED, DISTINCT, SORTED và NONNULL
+# Spliterator: ORDERED, DISTINCT, SORTED, and NONNULL
 
-**Chủ đề:** Java 8 → Spliterator → ORDERED, DISTINCT, SORTED và NONNULL.
+**Topic:** Java 8 → Spliterator → ORDERED, DISTINCT, SORTED, and NONNULL.
 
-**Spliterator<T>** (splitable iterator) là giao diện dùng để **duyệt** và **phân chia** các phần tử từ một nguồn, thường phục vụ Stream API và xử lý song song. Bên cạnh các thao tác **tryAdvance()**, **forEachRemaining()** và **trySplit()**, nó còn công bố tập **characteristics**: những cam kết về cấu trúc, thứ tự và giá trị mà Spliterator sẽ trả ra.
+**Spliterator<T>** (splittable iterator) is an interface for **traversing** and **splitting** elements from a source, typically supporting the Stream API and parallel processing. Alongside **tryAdvance()**, **forEachRemaining()**, and **trySplit()**, it declares a set of **characteristics**: commitments about structure, ordering, and values that the Spliterator will emit.
 
-Bốn characteristic trọng tâm của bài:
+The four core characteristics in this lesson:
 
-- **ORDERED:** có thứ tự gặp phần tử (encounter order) được định nghĩa.
-- **DISTINCT:** không có hai phần tử được gặp là trùng nhau theo ngữ nghĩa **equals**.
-- **SORTED:** phần tử được gặp theo một **thứ tự sắp xếp** xác định; kéo theo **ORDERED**.
-- **NONNULL:** mỗi phần tử được cung cấp khi duyệt đều **khác null**.
+- **ORDERED:** has a defined encounter order for elements.
+- **DISTINCT:** no two encountered elements are duplicates under **equals** semantics.
+- **SORTED:** elements are encountered in a defined **sort order**; implies **ORDERED**.
+- **NONNULL:** every element supplied during traversal is **non-null**.
 
-Các constant **Spliterator.ORDERED**, **Spliterator.DISTINCT**, **Spliterator.SORTED** và **Spliterator.NONNULL** là các cờ bit **int**, không phải bốn phương thức của Stream. Chúng tồn tại từ Java 8 và tiếp tục được hỗ trợ trong Java hiện đại. Ví dụ độc lập bên dưới biên dịch/chạy trên **Java 17+**.
+The constants **Spliterator.ORDERED**, **Spliterator.DISTINCT**, **Spliterator.SORTED**, and **Spliterator.NONNULL** are **int** bit flags, not four Stream methods. They have existed since Java 8 and continue to be supported in modern Java. The standalone examples below compile/run on **Java 17+**.
 
-## 1. Spliterator tham gia pipeline như thế nào?
+## 1. How does Spliterator participate in a pipeline?
 
-Một **Collection** có thể cung cấp Spliterator qua **collection.spliterator()**. Từ đó, Stream framework có thể duyệt tuần tự hoặc phân chia thành các phần để thực thi song song.
+A **Collection** can supply a Spliterator via **collection.spliterator()**. From there, the Stream framework can traverse sequentially or split into parts for parallel execution.
 
 ~~~text
-Collection / mảng / nguồn dữ liệu
+Collection / array / data source
           │
           ▼
      Spliterator<T>
-       ├─ characteristics(): biết những cam kết của nguồn
-       ├─ tryAdvance(action): lấy một phần tử kế tiếp
-       ├─ forEachRemaining(action): duyệt các phần còn lại
-       └─ trySplit(): tách một phần việc ra Spliterator khác
+       ├─ characteristics(): learn source commitments
+       ├─ tryAdvance(action): fetch one next element
+       ├─ forEachRemaining(action): traverse remaining elements
+       └─ trySplit(): split off a chunk of work into another Spliterator
           │
           ▼
        Stream pipeline → terminal operation
 ~~~
 
-**Spliterator không phải bản sao của toàn bộ dữ liệu**. Nó là cơ chế truy cập tới một phần hoặc tất cả phần tử của nguồn. Duyệt hoặc chia Spliterator làm thay đổi vùng phần tử còn lại. Không dùng lại cùng một Spliterator để kỳ vọng bắt đầu từ đầu; mỗi Spliterator dùng cho một lượt duyệt/tính toán.
+**A Spliterator is not a copy of the entire dataset**. It is an access mechanism over part or all of a source's elements. Traversing or splitting a Spliterator changes its remaining element region. Do not reuse the same Spliterator expecting it to start from the beginning; each Spliterator is used for a single traversal/computation.
 
-Các cờ characteristic là **hợp đồng mà Spliterator công bố cho bên sử dụng**, không phải phép kiểm tra dữ liệu tự động từng phần tử. Nếu bạn tự hiện thực Spliterator và công bố một cờ sai, Stream có thể dựa vào cờ đó để tối ưu hóa và cho kết quả sai.
+Characteristic flags are a **contract the Spliterator declares to consumers**, not an automatic per-element data check. If you implement a custom Spliterator and declare an inaccurate flag, Stream may optimize based on that flag and produce wrong results.
 
-## 2. Bảng ý nghĩa bốn characteristic
+## 2. Meaning table for the four characteristics
 
-| Cờ | Cam kết | Ví dụ minh họa | Không có nghĩa là |
+| Flag | Commitment | Illustrative example | What it does NOT mean |
 |---|---|---|---|
-| **ORDERED** | Có **encounter order** xác định và các phương thức duyệt/split tuân theo thứ tự đó | List theo thứ tự chỉ số | Phần tử đã sắp xếp tăng dần hoặc thao tác parallel **forEach** sẽ in đúng thứ tự |
-| **DISTINCT** | Các phần tử được gặp là duy nhất theo **equals** | Set | Có thứ tự, đã sort hoặc không có null |
-| **SORTED** | Encounter order tuân theo **Comparator** xác định hoặc thứ tự tự nhiên | SortedSet/TreeSet | Không có giá trị trùng nhau |
-| **NONNULL** | Mỗi phần tử được đưa tới action đều khác **null** | Nguồn kiểm soát không phát null | Không có giá trị trùng nhau, có thứ tự hoặc không thể thay đổi nguồn |
+| **ORDERED** | Has a defined **encounter order** and traversal/split methods follow that order | List in index order | Elements are sorted ascending, or parallel **forEach** will print in order |
+| **DISTINCT** | Encountered elements are unique according to **equals** | Set | Ordered, sorted, or free of nulls |
+| **SORTED** | Encounter order follows a defined **Comparator** or natural order | SortedSet/TreeSet | No duplicate values |
+| **NONNULL** | Every element passed to action is not **null** | Source guaranteed not to emit null | No duplicates, ordered, or immutable source |
 
-**Quan hệ logic chắc chắn:**
+**Guaranteed logical relationships:**
 
 ~~~text
 SORTED ─────► ORDERED
 
-DISTINCT   : độc lập với ORDERED/SORTED/NONNULL
-NONNULL    : độc lập với ORDERED/DISTINCT/SORTED
-ORDERED    : không kéo theo SORTED
+DISTINCT   : independent of ORDERED/SORTED/NONNULL
+NONNULL    : independent of ORDERED/DISTINCT/SORTED
+ORDERED    : does not imply SORTED
 ~~~
 
-Vì **SORTED** là thứ tự sắp xếp đã được xác lập, một Spliterator công bố **SORTED** **bắt buộc** cũng phải công bố **ORDERED**. Chiều ngược lại không đúng: một danh sách có thứ tự **[3, 1, 2]** vẫn là ORDERED dù không sorted.
+Because **SORTED** is an established sort order, a Spliterator declaring **SORTED** **must** also declare **ORDERED**. The converse is false: an ordered list **[3, 1, 2]** is ORDERED even though it is not sorted.
 
-**SORTED không kéo theo DISTINCT:** dãy **[1, 1, 2, 3]** được sắp tăng dần nhưng vẫn có hai phần tử bằng nhau. **DISTINCT không kéo theo SORTED:** một Set có thể không có trùng lặp nhưng không cam kết thứ tự tăng dần. **DISTINCT không kéo theo NONNULL:** một Set có thể chứa **một null** mà vẫn không có phần tử trùng nhau.
+**SORTED does not imply DISTINCT:** the sequence **[1, 1, 2, 3]** is sorted ascending yet contains two equal elements. **DISTINCT does not imply SORTED:** a Set may have no duplicates without committing to ascending order. **DISTINCT does not imply NONNULL:** a Set may contain **one null** and still have no duplicate elements.
 
-## 3. Kiểm tra các cờ bằng API
+## 3. Checking flags via the API
 
-Hai phương thức phổ biến:
+Two common methods:
 
 ~~~java
 int flags = spliterator.characteristics();
@@ -73,68 +73,68 @@ boolean both =
                 Spliterator.ORDERED | Spliterator.DISTINCT);
 ~~~
 
-Đây là **đoạn minh họa**: giả sử biến **spliterator** có kiểu **Spliterator<?>**, đã import **java.util.Spliterator**.
+This is an **illustrative snippet**: assume variable **spliterator** has type **Spliterator<?>** and **java.util.Spliterator** is imported.
 
-- **characteristics()** trả các characteristic dưới dạng tập bit kết hợp trong một giá trị **int**.
-- **hasCharacteristics(mask)** trả **true** nếu **mọi bit được yêu cầu trong mask** đều hiện diện, không phải chỉ cần một cờ.
-- Dùng toán tử **|** để kết hợp các cờ. Ví dụ **ORDERED | DISTINCT** yêu cầu **đồng thời** cả ORDERED lẫn DISTINCT.
-- Có thể kiểm tra trực tiếp bằng **(flags & Spliterator.ORDERED) != 0**, nhưng **hasCharacteristics(...)** dễ đọc hơn.
-- Nếu một cờ **không được công bố**, chỉ biết rằng **không có cam kết tương ứng**. Điều đó **không chứng minh dữ liệu thực tế vi phạm** cờ đó.
+- **characteristics()** returns the characteristics as a combined bit set in an **int**.
+- **hasCharacteristics(mask)** returns **true** if **every bit requested in mask** is present, not just one flag.
+- Use the **|** operator to combine flags. For instance, **ORDERED | DISTINCT** requires **both** ORDERED and DISTINCT simultaneously.
+- You can check directly with **(flags & Spliterator.ORDERED) != 0**, though **hasCharacteristics(...)** is easier to read.
+- If a flag is **not declared**, you only know **there is no corresponding commitment**. That **does not prove the actual data violates** that flag.
 
-Ví dụ: danh sách chỉ chứa hai chuỗi không null chưa chắc công bố **NONNULL**. Spliterator có thể không cam kết cờ này dù các phần tử hiện tại đều hợp lệ.
+For example, a list containing only two non-null strings might not declare **NONNULL**. A Spliterator may omit that commitment even when all current elements happen to be valid.
 
-**Không tự suy ra mask dựa trên việc nhìn vài mẫu dữ liệu**. Đặc biệt, dữ liệu ngẫu nhiên hoặc nguồn có thể thay đổi không thể được chứng minh **DISTINCT** hoặc **NONNULL** chỉ bằng một vài phần tử.
+**Do not infer a bitmask by inspecting a few sample elements**. In particular, random data or mutable sources cannot be proved **DISTINCT** or **NONNULL** from just a handful of elements.
 
-## 4. ORDERED — encounter order và quy tắc tách tiền tố
+## 4. ORDERED — encounter order and the prefix-splitting rule
 
-**ORDERED** khẳng định nguồn có thứ tự gặp phần tử xác định.
+**ORDERED** asserts that the source has a defined element encounter order.
 
-Nếu Spliterator báo ORDERED, hợp đồng API yêu cầu:
+If a Spliterator reports ORDERED, the API contract requires:
 
-1. **tryAdvance(action)** duyệt phần tử kế tiếp theo thứ tự.
-2. **forEachRemaining(action)** xử lý các phần còn lại theo encounter order trong lượt duyệt tuần tự đó.
-3. **trySplit()**, nếu trả về Spliterator khác, phải tách ra một **tiền tố (strict prefix)** của các phần tử còn lại; phần tử ở tiền tố xuất hiện trước phần còn lại theo encounter order.
+1. **tryAdvance(action)** traverses the next element in order.
+2. **forEachRemaining(action)** processes remaining elements in encounter order during that sequential pass.
+3. **trySplit()**, if it returns another Spliterator, must split off a **strict prefix** of the remaining elements; elements in the prefix precede the remaining ones in encounter order.
 
-Ví dụ List:
+List example:
 
 ~~~text
-Nguồn:       [10, 20, 30, 40, 50, 60]
-ORDERED:      10 → 20 → 30 → 40 → 50 → 60
+Source:       [10, 20, 30, 40, 50, 60]
+ORDERED:       10 → 20 → 30 → 40 → 50 → 60
 
-Một cách split hợp lệ:
-tiền tố:     [10, 20, 30]
-phần còn lại:            [40, 50, 60]
+One valid split:
+prefix:       [10, 20, 30]
+remainder:                [40, 50, 60]
 ~~~
 
-**trySplit() không hứa luôn chia chính xác một nửa**, cũng không hứa luôn trả non-null. Nó có thể từ chối chia vì nguồn, kích thước, thời điểm duyệt hoặc chiến lược triển khai. **ORDERED** chỉ áp đặt quy tắc thứ tự khi thao tác chia xảy ra.
+**trySplit() does not promise to always split in half**, nor does it promise to always return non-null. It may decline to split due to source, size, traversal timing, or implementation strategy. **ORDERED** only imposes ordering rules when splitting occurs.
 
-### 4.1. ORDERED không có nghĩa là đã sắp xếp
+### 4.1. ORDERED does not mean sorted
 
 ~~~java
 List<Integer> values = List.of(3, 1, 2);
 Spliterator<Integer> s = values.spliterator();
 
-// s có ORDERED vì List có thứ tự theo chỉ số.
-// Không có căn cứ để suy ra s có SORTED.
+// s has ORDERED because List has index order.
+// There is no basis to infer s has SORTED.
 ~~~
 
-Dãy **[3, 1, 2]** có thứ tự vị trí rõ ràng nhưng không tăng dần.
+The sequence **[3, 1, 2]** has a clear positional order, yet is not ascending.
 
-**ORDERED cũng không có nghĩa tất cả action trong parallel Stream.forEach() được gọi tuần tự theo thứ tự**. Một pipeline song song có thể xử lý phần tử ở các thread và thời điểm khác nhau. Khi cần action theo encounter order, dùng **forEachOrdered(...)**; khi cần danh sách theo encounter order, dùng terminal operation có hợp đồng giữ thứ tự như **toList()** với nguồn ordered.
+**ORDERED also does not mean every action in a parallel Stream.forEach() is invoked sequentially in order**. A parallel pipeline can process elements across different threads and times. When actions must run in encounter order, use **forEachOrdered(...)**; when you need a list in encounter order, use a terminal operation contracted to preserve order such as **toList()** on an ordered source.
 
 ~~~java
-// Đoạn minh họa có nguồn List ordered.
+// Illustrative snippet with an ordered List source.
 List<Integer> result = values.parallelStream()
         .map(x -> x * 10)
         .toList();
 // result == [30, 10, 20]
 ~~~
 
-**map()** không tự sort. Kết quả giữ thứ tự logic của nguồn List, không phản ánh thread nào xử lý xong trước.
+**map()** does not sort. The result preserves the logical order of the List source, not which thread finished first.
 
-### 4.2. Ví dụ hoàn chỉnh: trySplit với ORDERED
+### 4.2. Complete example: trySplit with ORDERED
 
-Lưu thành **OrderedSplitDemo.java**:
+Save as **OrderedSplitDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -174,37 +174,37 @@ ordered=true
 reconstructed=true
 ~~~
 
-**Giải thích:** Nếu **trySplit()** thành công, Spliterator được trả về quản lý tiền tố, còn **remaining** quản lý phần còn lại. Duyệt **prefix trước remaining** khôi phục thứ tự gốc. Nếu không thể split, chỉ duyệt remaining vẫn cho cùng danh sách. Ví dụ **không phụ thuộc kích thước hai phần**.
+**Explanation:** If **trySplit()** succeeds, the returned Spliterator manages the prefix, and **remaining** manages the rest. Traversing **prefix before remaining** restores the original order. If splitting cannot happen, traversing remaining alone still yields the same list. The example **does not depend on the size of either half**.
 
-Ở chế độ parallel thực tế, các phần có thể được xử lý cùng lúc, sau đó Stream framework phải giữ những ràng buộc về thứ tự mà terminal operation yêu cầu.
+In actual parallel execution, the parts may be processed concurrently, after which the Stream framework must honor whatever ordering constraints the terminal operation requires.
 
-## 5. DISTINCT — sự duy nhất theo equals
+## 5. DISTINCT — uniqueness by equals
 
-**DISTINCT** khẳng định các phần tử được Spliterator trả ra **khác nhau theo tiêu chí bình đẳng của Object.equals(...)**. Đối với một tập hợp biểu diễn các giá trị duy nhất, đặc tính này có thể giúp Stream tránh một số thao tác khử trùng lặp không cần thiết.
+**DISTINCT** asserts that the elements emitted by the Spliterator **are distinct according to Object.equals(...)**. For a set representing unique values, this characteristic can let Stream skip unnecessary deduplication work.
 
 ~~~text
-[3, 1, 2]  có thể DISTINCT, dù không SORTED.
-[1, 1, 2]  không DISTINCT, dù được sắp tăng dần.
+[3, 1, 2]  can be DISTINCT, even though not SORTED.
+[1, 1, 2]  is not DISTINCT, even though sorted ascending.
 ~~~
 
-**Đừng nhầm DISTINCT với số lần xuất hiện được quan sát trong một lượt chạy.** Cờ này là một **cam kết cho toàn bộ phạm vi phần tử**. Nếu Spliterator được khai báo DISTINCT nhưng trả hai phần tử bằng nhau, nó vi phạm hợp đồng.
+**Do not confuse DISTINCT with the occurrence counts observed in one run.** This flag is a **commitment across the entire range of elements**. If a Spliterator declares DISTINCT yet emits two equal elements, it violates the contract.
 
-### 5.1. Set và DISTINCT
+### 5.1. Set and DISTINCT
 
-**Set** được thiết kế để chứa các phần tử không trùng nhau. Các Spliterator của Set có thể công bố **DISTINCT**, nhưng **Set không nhất thiết công bố ORDERED hoặc SORTED**:
+**Set** is designed to hold non-duplicate elements. Set Spliterators can declare **DISTINCT**, yet a **Set does not necessarily declare ORDERED or SORTED**:
 
-- **HashSet:** không cam kết encounter order cụ thể; không nên viết code đòi "phần tử đầu tiên" cố định.
-- **LinkedHashSet:** duy trì thứ tự duyệt được định nghĩa (thường là thứ tự chèn với constructor thông dụng); có thể có **ORDERED + DISTINCT**.
-- **TreeSet:** có thứ tự sắp xếp theo comparator hoặc thứ tự tự nhiên; một Spliterator của SortedSet công bố **ORDERED + SORTED + DISTINCT** theo hợp đồng SortedSet.
+- **HashSet:** makes no specific encounter order promise; do not write code relying on a fixed “first element”.
+- **LinkedHashSet:** maintains a defined traversal order (typically insertion order for standard constructors); can have **ORDERED + DISTINCT**.
+- **TreeSet:** has a sort order defined by comparator or natural order; a SortedSet Spliterator declares **ORDERED + SORTED + DISTINCT** per the SortedSet contract.
 
-Lưu ý về **TreeSet và Comparator**: SortedSet quyết định tính trùng nhau theo phép so sánh; để tuân thủ hợp đồng của Set dựa trên **equals**, comparator nên **consistent with equals**. Nếu comparator coi hai phần tử khác nhau theo equals là bằng nhau (hoặc ngược lại), ứng dụng có thể thấy hành vi khó hiểu. Không dùng comparator không nhất quán rồi cho rằng mọi giả định về bình đẳng của bài toán vẫn đúng.
+Note on **TreeSet and Comparator**: SortedSet determines uniqueness via comparison; to adhere to Set's **equals**-based contract, the comparator should be **consistent with equals**. If the comparator treats two elements that differ by equals as equal (or vice versa), an application may see surprising behavior. Do not use an inconsistent comparator and assume all business equality assumptions still hold.
 
-### 5.2. DISTINCT không đòi NONNULL
+### 5.2. DISTINCT does not require NONNULL
 
-Một **HashSet<String>** có thể chứa đúng một phần tử **null** cùng các chuỗi khác nhau mà vẫn là một tập không trùng lặp. Vì thế không suy ra **NONNULL** từ **DISTINCT**.
+A **HashSet<String>** can contain exactly one **null** element alongside distinct strings and remain a duplicate-free set. Therefore, never infer **NONNULL** from **DISTINCT**.
 
 ~~~java
-// Đoạn minh họa có import java.util.*:
+// Illustrative snippet with import java.util.*:
 Set<String> values = new HashSet<>();
 values.add("A");
 values.add(null);
@@ -215,12 +215,12 @@ boolean distinct =
                 Spliterator.DISTINCT); // true
 ~~~
 
-**Giá trị null không tự động làm một tập mất tính duy nhất.** Nhưng nếu một bước sau của pipeline gọi phương thức trên từng phần tử như **String::length**, cần có chính sách xử lý null rõ ràng.
+**A null value does not automatically make a set lose uniqueness.** However, if a downstream pipeline step calls an instance method on each element such as **String::length**, a clear null-handling policy is needed.
 
-### 5.3. DISTINCT và Stream.distinct() là hai khái niệm liên quan
+### 5.3. DISTINCT and Stream.distinct() are two related concepts
 
-- **Spliterator.DISTINCT**: cờ mô tả đặc điểm của nguồn/Spliterator.
-- **Stream.distinct()**: intermediate operation tạo stream chứa các phần tử duy nhất theo **equals**.
+- **Spliterator.DISTINCT**: characteristic flag describing the source/Spliterator.
+- **Stream.distinct()**: intermediate operation producing a stream of unique elements according to **equals**.
 
 ~~~java
 List<Integer> input = List.of(3, 1, 3, 2, 1);
@@ -229,40 +229,40 @@ List<Integer> unique = input.stream()
         .distinct()
         .toList();
 
-// unique == [3, 1, 2] với nguồn List ordered
+// unique == [3, 1, 2] with an ordered List source
 ~~~
 
-Đoạn trên cần import **java.util.List**, sử dụng Java 17+. **distinct()** ở stream ordered giữ phần tử xuất hiện đầu tiên cho mỗi nhóm trùng lặp, nhưng **không tự sắp xếp**. Ở stream unordered, thao tác không cam kết chọn phần tử đại diện đầu tiên theo thứ tự nguồn.
+The snippet above requires importing **java.util.List** and uses Java 17+. On an ordered stream, **distinct()** retains the first occurrence of each duplicate group, without **automatically sorting**. On an unordered stream, the operation does not guarantee picking the first representative in source order.
 
-Nếu Spliterator **công bố DISTINCT sai** trong khi vẫn trả phần tử trùng nhau, một pipeline như **distinct()** có thể tận dụng cờ nguồn và bỏ việc khử trùng lặp, dẫn đến kết quả sai. **Độ trung thực của characteristic là yếu tố ảnh hưởng tính đúng đắn**, không chỉ hiệu năng.
+If a Spliterator **falsely declares DISTINCT** while still emitting duplicate elements, a pipeline using **distinct()** may leverage the source flag and skip deduplication, leading to wrong results. **Honesty of characteristics affects correctness**, not just performance.
 
-## 6. SORTED — thứ tự sắp xếp và Comparator
+## 6. SORTED — sort order and Comparator
 
-**SORTED** mạnh hơn ORDERED: ngoài việc có encounter order, Spliterator còn cam kết phần tử đã được sắp theo một **sort order** xác định.
+**SORTED** is stronger than ORDERED: in addition to having an encounter order, the Spliterator promises that elements are already arranged according to a defined **sort order**.
 
-Theo Java API:
+Per the Java API:
 
-- **SORTED bắt buộc kéo theo ORDERED.**
-- Nếu sort order là **thứ tự tự nhiên**, **getComparator() trả null**.
-- Nếu sort order đến từ một **Comparator**, **getComparator() trả comparator đó**.
-- Nếu Spliterator **không công bố SORTED**, lời gọi **getComparator()** phải ném **IllegalStateException**.
+- **SORTED strictly implies ORDERED.**
+- If the sort order is **natural ordering**, **getComparator() returns null**.
+- If the sort order comes from a **Comparator**, **getComparator() returns that comparator**.
+- If a Spliterator **does not declare SORTED**, calling **getComparator()** must throw **IllegalStateException**.
 
-### 6.1. SORTED không đồng nghĩa với DISTINCT
+### 6.1. SORTED is not synonymous with DISTINCT
 
 ~~~text
-[1, 1, 2, 2, 3]    : SORTED có thể đúng, DISTINCT sai.
-[2, 1, 3]          : DISTINCT có thể đúng, SORTED sai.
-[1, 2, 3]          : có thể cả SORTED và DISTINCT.
+[1, 1, 2, 2, 3]    : SORTED can be true, DISTINCT false.
+[2, 1, 3]          : DISTINCT can be true, SORTED false.
+[1, 2, 3]          : can be both SORTED and DISTINCT.
 ~~~
 
-Sắp xếp là về **thứ tự**, khử trùng lặp là về **bình đẳng**. Nếu cần cả hai, hãy xác lập cả hai quy tắc.
+Sorting is about **ordering**, whereas deduplication is about **equality**. If you need both, establish both rules.
 
-### 6.2. getComparator() và giá trị null
+### 6.2. getComparator() and null values
 
-Một sai lầm phổ biến: thấy **getComparator() == null** rồi kết luận "nguồn không có comparator, vậy không sorted". Điều đó sai với Spliterator đã công bố **SORTED**: **null** trong trường hợp này có nghĩa là **sorted theo natural ordering**, không phải thiếu thông tin.
+A common mistake: seeing **getComparator() == null** and concluding “the source has no comparator, so it is not sorted”. That is wrong for a Spliterator that declares **SORTED**: **null** in this context means **sorted by natural ordering**, not missing information.
 
 ~~~java
-// Đoạn minh họa có import java.util.*:
+// Illustrative snippet with import java.util.*:
 TreeSet<Integer> natural = new TreeSet<>(List.of(3, 1, 2));
 Spliterator<Integer> s = natural.spliterator();
 
@@ -270,9 +270,9 @@ boolean sorted = s.hasCharacteristics(Spliterator.SORTED); // true
 boolean naturalOrder = s.getComparator() == null;           // true
 ~~~
 
-Với kiểu **Integer**, natural ordering là thứ tự tăng dần.
+For **Integer**, natural ordering is ascending order.
 
-Nếu muốn sort giảm dần, cần comparator phù hợp:
+If you want descending order, an appropriate comparator is needed:
 
 ~~~java
 TreeSet<Integer> reverse =
@@ -282,59 +282,59 @@ reverse.addAll(List.of(3, 1, 2));
 Spliterator<Integer> s = reverse.spliterator();
 Comparator<? super Integer> cmp = s.getComparator();
 
-// cmp khác null; cmp.compare(3, 2) < 0 là true
+// cmp is non-null; cmp.compare(3, 2) < 0 is true
 ~~~
 
-Đoạn này minh họa cách đọc comparator. **Không được dùng s.getComparator() nếu s không công bố SORTED**. Trạng thái của tập hợp sorted không thay đổi vì gọi getComparator.
+This snippet illustrates reading the comparator. **Never call s.getComparator() if s does not declare SORTED**. Calling getComparator does not mutate the sorted set's state.
 
-### 6.3. SORTED của Spliterator khác tên hàm Stream.sorted()
+### 6.3. Spliterator.SORTED differs from the method Stream.sorted()
 
-**Stream.sorted()** là thao tác trung gian sắp xếp phần tử trong pipeline. **Spliterator.SORTED** là một characteristic của Spliterator đang xét. Chúng liên quan nhưng không đồng nghĩa với lời cam kết rằng *mọi* implementation Stream sẽ công bố đúng cùng một bit sau mọi cách gọi **sorted(...)**.
+**Stream.sorted()** is an intermediate operation that sorts elements in a pipeline. **Spliterator.SORTED** is a characteristic of the Spliterator under inspection. They are related, yet not synonymous with a guarantee that *every* Stream implementation will declare the exact same bit after every **sorted(...)** call.
 
-Điều cần dựa vào:
+What you can rely on:
 
-- **stream.sorted()** cho kết quả sorted theo natural order của phần tử, nếu các phần tử có thể so sánh.
-- **stream.sorted(comparator)** cho kết quả theo comparator được chỉ định.
-- Chỉ gọi **spliterator.getComparator()** khi **spliterator.hasCharacteristics(SORTED)** trả true; không giả định cờ chỉ từ tên phép biến đổi trước đó.
-- **sorted() không xóa bản sao bằng nhau**, và **distinct() không tự sort**.
+- **stream.sorted()** yields elements sorted in their natural order, if elements are comparable.
+- **stream.sorted(comparator)** yields elements ordered by the specified comparator.
+- Only call **spliterator.getComparator()** when **spliterator.hasCharacteristics(SORTED)** returns true; never assume the flag solely from a prior transformation's name.
+- **sorted() does not remove equal duplicates**, and **distinct() does not automatically sort**.
 
-Nếu xây dựng Spliterator tùy biến, trách nhiệm đảm bảo **SORTED/ORDERED/getComparator** thuộc về implementation của bạn, không phải do một phương thức **Stream.sorted()** ở chỗ khác tự sửa nó.
+If building a custom Spliterator, the responsibility for ensuring **SORTED/ORDERED/getComparator** belongs to your implementation, not to some **Stream.sorted()** call elsewhere fixing it automatically.
 
-## 7. NONNULL — bảo đảm phần tử không null
+## 7. NONNULL — guarantee of non-null elements
 
-**NONNULL** xác nhận **không phần tử nào được giao cho action khi duyệt là null**.
+**NONNULL** confirms **no element delivered to an action during traversal is null**.
 
 ~~~java
-// Ví dụ giả định Spliterator công bố NONNULL:
+// Example assuming the Spliterator declares NONNULL:
 boolean nonNull = spliterator.hasCharacteristics(
         Spliterator.NONNULL);
 ~~~
 
-Nếu **nonNull == true**, bên tiêu thụ được quyền dựa vào cam kết đó. Nếu **false**, điều đó **chỉ là thiếu cam kết**: dữ liệu thực tế có thể vẫn toàn các phần tử khác null.
+If **nonNull == true**, consumers are entitled to rely on that commitment. If **false**, that **is merely the absence of a commitment**: the actual data may still consist entirely of non-null elements.
 
-Ví dụ **List.of("An", "Binh")** không chấp nhận null ngay khi tạo danh sách. Tuy vậy, **không được tự suy rằng mọi Spliterator trả từ mọi danh sách không có null đều công bố bit NONNULL**. Hãy đọc cờ thực tế nếu thuật toán phụ thuộc nó.
+For example, **List.of("An", "Binh")** rejects nulls at list creation time. Even so, **never assume every Spliterator returned by every null-free list declares the NONNULL bit**. Check the actual flag if an algorithm depends on it.
 
-### 7.1. NONNULL và DISTINCT độc lập
+### 7.1. NONNULL and DISTINCT are independent
 
-- **NONNULL** không cấm hai chuỗi **"A"** giống hệt nhau.
-- **DISTINCT** không cấm **một phần tử null** trong một nguồn có tính duy nhất.
-- **ORDERED** không chứng minh dữ liệu không null.
-- **SORTED** không thay thế chính sách null của comparator hoặc nguồn dữ liệu.
+- **NONNULL** does not forbid two identical **"A"** strings.
+- **DISTINCT** does not forbid **one null element** in a unique source.
+- **ORDERED** does not prove data contains no nulls.
+- **SORTED** does not replace the null policy of a comparator or data source.
 
-Nếu cần loại null khỏi stream:
+If you need to exclude nulls from a stream:
 
 ~~~java
-// Đoạn minh họa có import java.util.* và List<String> words:
+// Illustrative snippet with import java.util.* and List<String> words:
 List<String> cleaned = words.stream()
         .filter(Objects::nonNull)
         .toList();
 ~~~
 
-Về mặt **kết quả**, cleaned sẽ không chứa null. Tuy nhiên, **việc dùng filter(Objects::nonNull)** không có nghĩa bạn được tùy ý khẳng định một Spliterator bất kỳ sau đó luôn công bố **NONNULL**; hãy phân biệt tính chất **ngữ nghĩa dữ liệu** với **bit characteristic do implementation báo cáo**.
+In terms of **output**, cleaned will contain no nulls. However, **using filter(Objects::nonNull)** does not mean you can arbitrarily assert that any downstream Spliterator always declares **NONNULL**; distinguish **data semantics** from **characteristic bits reported by an implementation**.
 
-### 7.2. NONNULL không được kiểm tra tự động khi công bố
+### 7.2. NONNULL is not automatically verified when declared
 
-Có thể dùng factory **Spliterators.spliterator(array, additionalCharacteristics)** để tạo Spliterator cho một mảng và công bố thêm những cờ mà **bạn thật sự bảo đảm**:
+You can use the factory **Spliterators.spliterator(array, additionalCharacteristics)** to create a Spliterator for an array and declare extra flags that **you truly guarantee**:
 
 ~~~java
 String[] names = {"An", "Binh", "Chi"};
@@ -344,15 +344,15 @@ Spliterator<String> s = Spliterators.spliterator(
 );
 ~~~
 
-Đây là đoạn minh họa; cần import **java.util.Spliterator** và **java.util.Spliterators**. Do dữ liệu cố định không có null và được duyệt theo thứ tự chỉ số, hai cờ được chỉ định là trung thực. Factory còn công bố một số characteristic về kích thước theo đặc tả.
+This is an illustrative snippet; it requires importing **java.util.Spliterator** and **java.util.Spliterators**. Because the fixed data has no nulls and is traversed in index order, the two specified flags are honest. The factory also declares certain sizing characteristics per specification.
 
-Nếu thay một phần tử mảng thành **null** nhưng vẫn công bố **NONNULL**, bạn đã **nói sai với bên tiêu thụ**. Factory không tự quét toàn bộ mảng để xác minh lời hứa. Tránh thay đổi mảng sau khi Spliterator đã được dùng; nếu cần snapshot bất biến, sao chép dữ liệu hoặc chọn nguồn phù hợp trước khi công bố characteristic.
+If you replace an array element with **null** while still declaring **NONNULL**, you have **misrepresented the contract to the consumer**. The factory does not scan the entire array to verify the promise. Avoid mutating the array after the Spliterator is used; if an immutable snapshot is needed, copy the data or choose an appropriate source before declaring characteristics.
 
-**Không tự thêm SORTED hoặc DISTINCT** vào mask khi mảng không thỏa các điều kiện, hoặc khi không đáp ứng yêu cầu bổ sung như **getComparator()** đối với SORTED.
+**Do not add SORTED or DISTINCT** to the mask when the array fails those conditions, or when additional requirements like **getComparator()** for SORTED are unmet.
 
-## 8. Ví dụ hoàn chỉnh: kiểm tra các cờ trên nguồn thường gặp
+## 8. Complete example: checking flags on common sources
 
-Lưu thành **SpliteratorFlagsDemo.java**:
+Save as **SpliteratorFlagsDemo.java**:
 
 ~~~java
 import java.util.Comparator;
@@ -438,17 +438,17 @@ explicit ORDERED+NONNULL=true
 unsorted getComparator=IllegalStateException
 ~~~
 
-Các dòng đầu kiểm tra **những bảo đảm phù hợp với từng nguồn**, không in ra toàn bộ bitmask và không dựa vào cờ không được hứa trong hợp đồng. **List** duyệt theo thứ tự chỉ số; **LinkedHashSet** giữ thứ tự và tính duy nhất; **TreeSet** công bố sắp xếp theo thứ tự tự nhiên hoặc comparator riêng.
+The first lines check **guarantees appropriate to each source**, without printing the entire bitmask or relying on flags not promised by the contract. **List** traverses in index order; **LinkedHashSet** preserves order and uniqueness; **TreeSet** declares sorting by natural order or a custom comparator.
 
-Lời gọi **hasCharacteristics(ORDERED | DISTINCT)** là phép kiểm tra **cả hai bit cùng hiện diện**. **TreeSet.getComparator() == null** có nghĩa là **thứ tự tự nhiên**, trong khi một Spliterator không công bố SORTED sẽ ném **IllegalStateException** khi gọi getComparator.
+The call **hasCharacteristics(ORDERED | DISTINCT)** checks that **both bits are simultaneously present**. **TreeSet.getComparator() == null** means **natural ordering**, whereas a Spliterator not declaring SORTED throws **IllegalStateException** when getComparator is called.
 
-Ví dụ được kiểm thử trên một JDK hiện đại; cú pháp dùng được trên Java 17+.
+The example was tested on a modern JDK; syntax works on Java 17+.
 
-## 9. Tương tác với Stream: flags là thông tin nguồn, operations là phép biến đổi
+## 9. Interacting with Stream: flags are source info, operations are transformations
 
-Một nguồn có đặc tính nhất định có thể giúp Stream tối ưu pipeline, nhưng **đừng đồng nhất cờ của Spliterator nguồn với mọi thuộc tính của từng stage trong Stream**.
+A source having certain characteristics can help Stream optimize a pipeline, but **do not equate the source Spliterator's flags with every property of each Stream stage**.
 
-### 9.1. ORDERED và các terminal operation
+### 9.1. ORDERED and terminal operations
 
 ~~~java
 List<Integer> values = List.of(4, 2, 3, 1);
@@ -460,18 +460,18 @@ List<Integer> result = values.parallelStream()
 // result == [8, 4, 6, 2]
 ~~~
 
-Đây là đoạn minh họa. **toList()** giữ encounter order của stream khi nguồn ordered, cho dù quá trình tính map có thể chia thành nhiều nhánh.
+This is an illustrative snippet. **toList()** preserves the stream's encounter order when the source is ordered, even though the map computation may be split across multiple branches.
 
-Trái lại:
+By contrast:
 
 ~~~java
-// Thứ tự gọi println không được bảo đảm trên parallel stream:
+// println call order is not guaranteed on a parallel stream:
 values.parallelStream().forEach(System.out::println);
 ~~~
 
-**forEach(...)** không nhất thiết tuân theo encounter order. Nếu cần tác dụng phụ theo thứ tự, dùng **forEachOrdered(...)**. Với nguồn không có encounter order, **forEachOrdered** cũng không tự tạo một thứ tự nghiệp vụ có ý nghĩa.
+**forEach(...)** does not necessarily follow encounter order. If ordered side effects are needed, use **forEachOrdered(...)**. For sources with no encounter order, **forEachOrdered** cannot invent a meaningful business order either.
 
-### 9.2. DISTINCT và distinct()
+### 9.2. DISTINCT and distinct()
 
 ~~~java
 List<Integer> values = List.of(3, 1, 3, 2);
@@ -481,9 +481,9 @@ List<Integer> unique = values.stream()
 // unique == [3, 1, 2]
 ~~~
 
-Khi nguồn là Set đã công bố DISTINCT, **distinct()** có thể có ít công việc hơn; khi nguồn là List chứa trùng, Stream cần khử trùng lặp thực sự. Nhưng **không thể dùng DISTINCT để kết luận kết quả đã sorted**.
+When the source is a Set declaring DISTINCT, **distinct()** may have less work to do; when the source is a List containing duplicates, Stream must perform actual deduplication. Still, **DISTINCT cannot be used to conclude the result is sorted**.
 
-### 9.3. SORTED và sorted()
+### 9.3. SORTED and sorted()
 
 ~~~java
 List<Integer> values = List.of(3, 1, 2, 2);
@@ -500,13 +500,13 @@ List<Integer> uniqueSorted = values.stream()
 // uniqueSorted == [1, 2, 3]
 ~~~
 
-**sorted()** không làm mất số 2 trùng; **distinct()** không tự sắp tăng dần. Hai kết quả thể hiện hai yêu cầu khác nhau.
+**sorted()** does not drop duplicate 2s; **distinct()** does not automatically sort ascending. The two results reflect two different requirements.
 
-Nếu dùng comparator riêng, kết quả **sorted(comparator)** tuân theo comparator, nhưng **không dựa vào việc một Spliterator trung gian phải công bố bit SORTED trong mọi trường hợp và mọi implementation**. Bảo đảm quan trọng là **ngữ nghĩa của terminal result**, không phải phỏng đoán các cờ nội bộ.
+If a custom comparator is used, the result of **sorted(comparator)** follows that comparator, yet **do not rely on an intermediate Spliterator declaring the SORTED bit in every case and implementation**. The important guarantee is the **semantics of the terminal result**, not guessing internal flags.
 
-### 9.4. NONNULL và null pipeline
+### 9.4. NONNULL and null pipelines
 
-Nếu nguồn **NONNULL**, một thao tác **map(...)** có thể tạo null từ phần tử ban đầu, ví dụ:
+If the source is **NONNULL**, a **map(...)** operation can still produce nulls from initial elements, e.g.:
 
 ~~~java
 List<String> names = List.of("An", "Binh");
@@ -518,15 +518,15 @@ List<String> results = names.stream()
 // results == [null, "Binh"]
 ~~~
 
-**Đoạn này minh họa Java 17+**; **Stream.toList()** cho phép phần tử null, trong khi **List.of(...)** và **List.copyOf(...)** không chấp nhận null. **NONNULL của nguồn không tự lan truyền qua phép map bất kỳ**, vì mapper có thể tạo null.
+**This snippet illustrates Java 17+**; **Stream.toList()** allows null elements, whereas **List.of(...)** and **List.copyOf(...)** reject null. **A source's NONNULL does not automatically propagate across an arbitrary map**, since the mapper may return null.
 
-Nếu cần dữ liệu không null để gọi **String::length**, hãy thiết kế mapper trả non-null hoặc có bước lọc/validate theo nghiệp vụ.
+If non-null data is required to call **String::length**, design the mapper to return non-null or add a business filtering/validation step.
 
-## 10. Tạo Spliterator trung thực từ mảng và StreamSupport
+## 10. Creating an honest Spliterator from an array and StreamSupport
 
-Đôi khi bạn có một nguồn dữ liệu tùy chỉnh, muốn đưa vào Stream bằng **StreamSupport.stream(spliterator, parallel)**. Ví dụ dùng factory cho mảng có thứ tự và không null:
+Sometimes you have a custom data source and want to feed it into a Stream via **StreamSupport.stream(spliterator, parallel)**. Example using the factory for an ordered, non-null array:
 
-Lưu thành **SpliteratorSourceDemo.java**:
+Save as **SpliteratorSourceDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -563,162 +563,162 @@ java SpliteratorSourceDemo
 upper=[AN, BINH, CHI]
 ~~~
 
-**Giải thích:** **StreamSupport.stream(s, false)** tạo stream tuần tự từ Spliterator này. Đối số thứ hai là **boolean parallel**: **false** yêu cầu stream tuần tự, **true** yêu cầu stream song song. Nó **không thêm ORDERED hoặc NONNULL**, mà dùng những cam kết đã có của Spliterator đầu vào.
+**Explanation:** **StreamSupport.stream(s, false)** creates a sequential stream from this Spliterator. The second argument is **boolean parallel**: **false** requests a sequential stream, **true** requests a parallel stream. It **does not add ORDERED or NONNULL**, instead using the commitments already present on the input Spliterator.
 
-Nguồn mảng được thiết kế không thay đổi trong khi duyệt, nên các characteristic khai báo có ý nghĩa. Nếu mảng có thể bị thread khác sửa cùng lúc, **ORDERED/NONNULL** tự chúng không đảm bảo an toàn đồng thời hay nhất quán snapshot.
+The array source is designed not to change during traversal, so the declared characteristics are meaningful. If the array could be mutated concurrently by another thread, **ORDERED/NONNULL** on their own do not ensure thread safety or snapshot consistency.
 
-**Một Spliterator đã được tiêu thụ qua Stream là dùng xong**. Muốn xử lý lại, hãy tạo Spliterator/Stream mới từ nguồn thay vì đưa cùng đối tượng s vào terminal operation thứ hai.
+**A Spliterator consumed via a Stream is finished**. To process again, create a new Spliterator/Stream from the source rather than passing the same object s into a second terminal operation.
 
-## 11. Những lỗi cần tránh khi tự triển khai Spliterator
+## 11. Mistakes to avoid when implementing a custom Spliterator
 
-### Lỗi 1 — khai SORTED nhưng không khai ORDERED
+### Mistake 1 — declaring SORTED without declaring ORDERED
 
 ~~~java
-// SAI về hợp đồng: SORTED bắt buộc phải đi với ORDERED.
+// CONTRACT VIOLATION: SORTED must be accompanied by ORDERED.
 int wrongFlags = Spliterator.SORTED;
 ~~~
 
-Đây là **đoạn minh họa mask không hợp lệ** đối với Spliterator tự triển khai, không phải một chương trình đầy đủ. Nếu tự viết **characteristics()**, cần tuân theo quan hệ SORTED ⇒ ORDERED.
+This is an **illustrative invalid mask snippet** for a custom Spliterator, not a complete program. If implementing **characteristics()** yourself, adhere to SORTED ⇒ ORDERED.
 
-### Lỗi 2 — SORTED nhưng getComparator() không tuân hợp đồng
+### Mistake 2 — declaring SORTED while getComparator() breaks the contract
 
-Khi tự tạo Spliterator báo **SORTED**, bạn phải bảo đảm **getComparator()** cung cấp comparator thích hợp hoặc **null nếu thứ tự tự nhiên**. Không được cứ công bố SORTED rồi để getComparator hoạt động như một Spliterator không sorted.
+When creating a custom Spliterator reporting **SORTED**, you must ensure **getComparator()** returns the appropriate comparator or **null if natural ordering**. Never declare SORTED and leave getComparator behaving like an unsorted Spliterator.
 
-### Lỗi 3 — khai DISTINCT chỉ vì thấy vài phần tử không trùng
+### Mistake 3 — declaring DISTINCT just because a few elements have no duplicates
 
 ~~~text
-Dữ liệu xem thử: A, B, C
-Dữ liệu toàn bộ: A, B, C, A
+Sampled data: A, B, C
+Full dataset: A, B, C, A
 ~~~
 
-Quan sát tiền tố không đủ để chứng minh DISTINCT cho toàn nguồn. Một characteristic sai có thể khiến **Stream.distinct()** tối ưu sai.
+Inspecting a prefix is insufficient to prove DISTINCT for the entire source. An inaccurate characteristic can cause **Stream.distinct()** to optimize wrongly.
 
-### Lỗi 4 — khai NONNULL rồi thực tế phát null
+### Mistake 4 — declaring NONNULL and actually emitting null
 
 ~~~java
-// SAI nếu dữ liệu đầu vào còn null:
+// WRONG if input data still contains null:
 String[] values = {"A", null};
 Spliterator<String> wrong = Spliterators.spliterator(
         values, Spliterator.NONNULL);
 ~~~
 
-Factory nhận bitmask theo tuyên bố của người gọi; nó không chứng minh mọi giá trị đầu vào hợp lệ. Cách đúng là **validate dữ liệu** trước, thay nguồn/transform theo chính sách rõ ràng, rồi mới công bố cam kết.
+The factory accepts the bitmask based on the caller's declaration; it does not verify every input value. The right approach is to **validate data** upfront, replace/transform per a clear policy, and only then declare the commitment.
 
-### Lỗi 5 — nhầm ORDERED với sorted
+### Mistake 5 — confusing ORDERED with sorted
 
-**List.of(3, 1, 2)** là ordered theo vị trí, không sorted. Nếu cần tăng dần, thực hiện **sorted()**, hoặc chọn cấu trúc dữ liệu sorted và hợp đồng tương ứng.
+**List.of(3, 1, 2)** is ordered by position, not sorted. If ascending order is needed, call **sorted()**, or choose a sorted data structure with the corresponding contract.
 
-### Lỗi 6 — nhầm DISTINCT với không có null
+### Mistake 6 — confusing DISTINCT with null-free
 
-Một Set có thể có một null mà vẫn duy nhất. Nếu code đòi mọi phần tử khác null, phải kiểm tra **NONNULL** hoặc validate dữ liệu thực sự.
+A Set can hold one null and remain unique. If code requires all elements to be non-null, check **NONNULL** or actually validate the data.
 
-### Lỗi 7 — dùng getComparator() không kiểm tra SORTED
+### Mistake 7 — calling getComparator() without checking SORTED
 
 ~~~java
-// Chỉ minh họa; s phải có kiểu Spliterator<T>.
+// Illustrative only; s must have type Spliterator<T>.
 if (s.hasCharacteristics(Spliterator.SORTED)) {
-    var comparator = s.getComparator(); // có thể null = natural
+    var comparator = s.getComparator(); // may be null = natural
 }
 ~~~
 
-Cần hiểu rằng **null là tín hiệu thứ tự tự nhiên** khi SORTED, không phải một Comparator object để gọi **compare(...)**. Nếu không SORTED, **getComparator()** ném **IllegalStateException**.
+Understand that **null signals natural ordering** when SORTED, not a Comparator object on which to call **compare(...)**. If not SORTED, **getComparator()** throws **IllegalStateException**.
 
-### Lỗi 8 — split sai tiền tố
+### Mistake 8 — splitting the wrong prefix
 
-Với ORDERED, **trySplit()** phải trả một **strict prefix** của các phần tử còn lại, không phải một tập con tùy ý hoặc các phần tử lấy xen kẽ nếu như thế phá thứ tự tiền tố. Các Spliterator sau split cũng phải báo cáo characteristic đúng cho phần dữ liệu chúng thực sự quản lý.
+With ORDERED, **trySplit()** must return a **strict prefix** of the remaining elements, not an arbitrary subset or interleaved elements if doing so breaks prefix order. Post-split Spliterators must also report accurate characteristics for the data slice they actually manage.
 
-### Lỗi 9 — dùng cùng Spliterator đồng thời ở hai thread
+### Mistake 9 — using the same Spliterator concurrently across two threads
 
-**Bốn cờ ORDERED/DISTINCT/SORTED/NONNULL không làm Spliterator thread-safe**. Theo đặc tả, Spliterator nói chung không được thiết kế cho nhiều thread thao tác đồng thời trên **cùng instance**. Cách dùng song song đúng là **chia rồi bàn giao các Spliterator riêng cho các nhánh**. Các cờ khác như **CONCURRENT/IMMUTABLE** có ý nghĩa riêng về khả năng thay đổi nguồn, không thay thế việc tổ chức quyền truy cập đúng.
+**The four flags ORDERED/DISTINCT/SORTED/NONNULL do not make a Spliterator thread-safe**. Per specification, Spliterators in general are not designed for multiple threads operating concurrently on **the same instance**. Proper parallel usage is **splitting and handing separate Spliterators to branches**. Other flags like **CONCURRENT/IMMUTABLE** carry specific meanings about source mutability, without replacing proper access ownership.
 
-### Lỗi 10 — kiểm tra mask trước khi thiết kế ngữ nghĩa
+### Mistake 10 — setting bitmasks before designing semantics
 
-Không tự thêm cờ vào source chỉ vì mong muốn tối ưu. **Characteristic là hợp đồng về nguồn**, không phải chỉ thị yêu cầu Stream "hãy làm dữ liệu trở nên DISTINCT/SORTED/NONNULL". Nếu cần thay đổi dữ liệu, dùng **distinct/sorted/filter**, hoặc chọn dữ liệu nguồn bảo đảm yêu cầu từ đầu.
+Never add flags to a source merely hoping for optimizations. **Characteristics are a contract about the source**, not directives telling Stream to “make the data DISTINCT/SORTED/NONNULL”. If data needs transformation, use **distinct/sorted/filter**, or pick a source data structure that guarantees the requirement from the start.
 
-## 12. Kiểm thử những cam kết được công bố
+## 12. Testing declared commitments
 
-Khi viết Spliterator tùy biến, nên kiểm tra cả API flag lẫn dữ liệu đầu ra. Một chiến lược:
+When writing a custom Spliterator, test both API flags and output data. One strategy:
 
-| Nếu công bố | Kiểm thử cần làm |
+| If declared | Tests to run |
 |---|---|
-| **ORDERED** | Duyệt bằng tryAdvance/forEachRemaining đúng encounter order; sau trySplit, phần được trả là tiền tố |
-| **DISTINCT** | Không tồn tại hai phần tử bằng nhau theo equals trong tập được duyệt; xem cả dữ liệu biên |
-| **SORTED** | Có ORDERED; duyệt không vi phạm comparator/natural ordering; getComparator đúng hành vi |
-| **NONNULL** | Không phần tử nào được chuyển cho action là null, cả sau khi chia và duyệt |
-| **Nhiều cờ** | Tất cả các điều kiện đều đúng đồng thời, không chỉ một số cờ |
-| **Parallel source** | Các nhánh split không mất/lặp phần tử; không dùng cùng instance đồng thời; không thay nguồn không an toàn |
+| **ORDERED** | Traversing via tryAdvance/forEachRemaining matches encounter order; after trySplit, returned portion is a prefix |
+| **DISTINCT** | No two elements in the traversed set are equal under equals; include edge data |
+| **SORTED** | Has ORDERED; traversal never violates comparator/natural ordering; getComparator behaves properly |
+| **NONNULL** | No element passed to action is null, both after splitting and traversing |
+| **Multiple flags** | All conditions hold simultaneously, not just a subset of flags |
+| **Parallel source** | Split branches neither drop nor duplicate elements; no concurrent use of same instance; no unsafe source mutation |
 
-### 12.1. Phép kiểm tra theo đặc tính không thay thế kiểm tra nội dung
+### 12.1. Characteristic checks do not replace content checks
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean expected = spliterator.hasCharacteristics(
         Spliterator.ORDERED | Spliterator.NONNULL);
 ~~~
 
-Đây là đoạn minh họa. **expected == true** chỉ xác nhận Spliterator đã **công bố** hai bit. Nó không thực hiện quét dữ liệu để chứng minh không có null. Nếu Spliterator là implementation do bạn viết, cần có unit test và bảo đảm logic tạo nguồn tương ứng.
+This is an illustrative snippet. **expected == true** only confirms the Spliterator **declared** those two bits. It does not scan the data to prove there are no nulls. If the Spliterator is your own implementation, unit tests and sound source-construction logic are required.
 
-### 12.2. Không cố định những flag không được bảo đảm bởi API
+### 12.2. Do not hard-code flags not guaranteed by the API
 
-Trong các JVM khác nhau, một số implementation có thể công bố thêm hoặc ít hơn các characteristic không bắt buộc. Ví dụ một nguồn không chứa null trên thực tế không nhất thiết báo **NONNULL**. Khi viết test thư viện hay dạy API, ưu tiên **những cờ được tài liệu lớp nguồn cam kết** thay vì hard-code toàn bộ số nguyên từ **characteristics()** cho một phiên bản JDK.
+Across different JVMs, some implementations may declare more or fewer optional characteristics. For instance, a source that happens to hold no nulls need not report **NONNULL**. When writing library tests or teaching the API, focus on **flags promised by the source class's documentation** rather than hard-coding the entire integer from **characteristics()** for a specific JDK version.
 
-### 12.3. Kiểm tra với nguồn thay đổi và với phần sau trySplit
+### 12.3. Testing with modified sources and post-trySplit parts
 
-Nếu dùng một Collection mutable, thay đổi cấu trúc nguồn giữa lúc Spliterator gắn với nguồn và hoàn tất duyệt có thể vi phạm điều kiện của implementation, gây **ConcurrentModificationException** hoặc hành vi không xác định theo hợp đồng. **ORDERED/DISTINCT/SORTED/NONNULL không cho phép bỏ qua các quy tắc can thiệp vào nguồn**.
+When using a mutable Collection, structurally modifying the source between Spliterator binding and traversal completion can violate the implementation's conditions, triggering **ConcurrentModificationException** or contract-undefined behavior. **ORDERED/DISTINCT/SORTED/NONNULL do not allow bypassing source-interference rules**.
 
-Đối với Spliterator tùy biến, hãy kiểm thử các trường hợp nguồn rỗng, một phần tử, nhiều phần tử, chia ở những vị trí khác nhau, comparator riêng, giá trị trùng, giá trị null (nếu được hỗ trợ) và khi xuất hiện thay đổi nguồn.
+For a custom Spliterator, test empty sources, single-element, multi-element, splits at various positions, custom comparators, duplicate values, null values (if supported), and cases where source modification occurs.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** Dãy **[3, 1, 2]** được duyệt đúng theo thứ tự chỉ số của List. Nó có ORDERED hay SORTED?
+**Question 1.** The sequence **[3, 1, 2]** is traversed in exact List index order. Is it ORDERED or SORTED?
 
-**Câu 2.** Một nguồn cung cấp **[1, 1, 2]** theo thứ tự tăng dần. Có thể công bố **SORTED** và **DISTINCT** cùng lúc không?
+**Question 2.** A source yields **[1, 1, 2]** in ascending order. Can it declare **SORTED** and **DISTINCT** at the same time?
 
-**Câu 3.** **SORTED** bắt buộc kéo theo characteristic nào?
+**Question 3.** Which characteristic does **SORTED** strictly imply?
 
-**Câu 4.** Khi **s.hasCharacteristics(SORTED)** là true, **s.getComparator() == null** có nghĩa gì?
+**Question 4.** When **s.hasCharacteristics(SORTED)** is true, what does **s.getComparator() == null** mean?
 
-**Câu 5.** Vì sao không được gọi **getComparator()** trên Spliterator không công bố SORTED?
+**Question 5.** Why must you not call **getComparator()** on a Spliterator that does not declare SORTED?
 
-**Câu 6.** Một **HashSet** có đúng một phần tử null cùng vài phần tử khác. Việc đó tự làm mất **DISTINCT** hay không? Có được suy ra **NONNULL** không?
+**Question 6.** A **HashSet** contains one null element along with several other elements. Does that automatically break **DISTINCT**? Can you infer **NONNULL**?
 
-**Câu 7.** Với **hasCharacteristics(ORDERED | DISTINCT)**, giá trị true có nghĩa gì?
+**Question 7.** With **hasCharacteristics(ORDERED | DISTINCT)**, what does a return value of true mean?
 
-**Câu 8.** Nếu Spliterator công bố **ORDERED**, trySplit() có được trả các phần tử ở vị trí 0, 2, 4 trong khi phần còn lại giữ 1, 3, 5 không?
+**Question 8.** If a Spliterator declares **ORDERED**, can trySplit() return elements at indices 0, 2, 4 while the remainder keeps 1, 3, 5?
 
-**Câu 9.** Sau **Stream.sorted()**, có được khẳng định các giá trị trùng nhau bị xóa không?
+**Question 9.** After **Stream.sorted()**, can you assert that duplicate values were removed?
 
-**Câu 10.** Khi tự dùng factory tạo Spliterator với **NONNULL**, ai chịu trách nhiệm đảm bảo nguồn thực tế không chứa null?
+**Question 10.** When using a factory to create a Spliterator with **NONNULL**, who is responsible for ensuring the actual source contains no nulls?
 
-**Đáp án:**
+**Answers:**
 
-1. **ORDERED**; không thể suy ra **SORTED** vì thứ tự List không phải thứ tự tăng dần.
-2. Có thể **SORTED**, nhưng **không DISTINCT** vì số 1 xuất hiện hai lần.
+1. **ORDERED**; **SORTED** cannot be inferred because List order is not ascending order.
+2. It can be **SORTED**, but **not DISTINCT** because 1 appears twice.
 3. **ORDERED**.
-4. Các phần tử sorted theo **thứ tự tự nhiên**.
-5. Theo hợp đồng, **getComparator()** trên Spliterator không SORTED ném **IllegalStateException**.
-6. **DISTINCT có thể vẫn đúng**; không được suy ra NONNULL khi nguồn có null.
-7. **Cả hai cờ đều có mặt**, không phải chỉ một.
-8. **Không**; nếu split thành công thì Spliterator được trả phải quản lý một **strict prefix** của các phần tử còn lại.
-9. **Không**; **sorted()** tạo thứ tự, còn **distinct()** mới loại trùng.
-10. **Người viết/đưa dữ liệu vào Spliterator**; factory nhận các đặc tính đã khai báo chứ không tự xác thực mọi giá trị.
+4. Elements are sorted by **natural ordering**.
+5. By contract, **getComparator()** on a non-SORTED Spliterator throws **IllegalStateException**.
+6. **DISTINCT can still hold**; NONNULL cannot be inferred when the source contains null.
+7. **Both flags are present**, not just one.
+8. **No**; if a split succeeds, the returned Spliterator must manage a **strict prefix** of the remaining elements.
+9. **No**; **sorted()** establishes ordering, whereas **distinct()** removes duplicates.
+10. **The author/caller supplying data to the Spliterator**; the factory accepts the declared characteristics without validating every value.
 
-## 14. Tổng kết
+## 14. Summary
 
-Bốn characteristic giải quyết **bốn câu hỏi khác nhau** về dữ liệu đi qua Spliterator:
+The four characteristics address **four distinct questions** about data passing through a Spliterator:
 
-- **ORDERED:** có thứ tự gặp phần tử mà việc duyệt và chia phải tôn trọng không?
-- **DISTINCT:** có bảo đảm các phần tử duy nhất theo equals không?
-- **SORTED:** thứ tự gặp phần tử có tuân theo sort order xác định không?
-- **NONNULL:** có bảo đảm mọi phần tử đều khác null không?
+- **ORDERED:** is there an encounter order that traversal and splitting must respect?
+- **DISTINCT:** are elements guaranteed unique by equals?
+- **SORTED:** does encounter order follow a defined sort order?
+- **NONNULL:** is every element guaranteed to be non-null?
 
-Chỉ có quan hệ bắt buộc đáng ghi nhớ trong nhóm này là **SORTED ⇒ ORDERED**. Những liên hệ khác phải được chứng minh từ nguồn/implementation cụ thể; không suy luận từ tên collection hoặc dữ liệu mẫu một cách tùy tiện. Khi tự xây Spliterator, hãy **công bố trung thực các characteristic và tuân thủ getComparator/trySplit**, bởi Stream có thể dựa vào chúng để tối ưu.
+The only mandatory relationship to remember in this group is **SORTED ⇒ ORDERED**. Other relationships must be proven from the specific source/implementation; do not infer them arbitrarily from collection names or sample data. When building a custom Spliterator, **declare characteristics honestly and adhere to getComparator/trySplit**, because Stream may rely on them for optimizations.
 
-### Tài liệu chính thức, còn áp dụng
+### Official documentation, still applicable
 
-- [Spliterator — đặc tả ORDERED, DISTINCT, SORTED, NONNULL, getComparator, trySplit (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html)
-- [SortedSet — Spliterator và comparator (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SortedSet.html)
-- [Spliterators — các factory phương thức tạo Spliterator (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterators.html)
+- [Spliterator — specification of ORDERED, DISTINCT, SORTED, NONNULL, getComparator, trySplit (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html)
+- [SortedSet — Spliterator and comparator (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/SortedSet.html)
+- [Spliterators — factory methods for creating Spliterators (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterators.html)
 - [Stream — sorted(), distinct(), forEach(), toList() (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
-- [java.util.stream — Ordering và Parallelism (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
+- [java.util.stream — Ordering and Parallelism (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)

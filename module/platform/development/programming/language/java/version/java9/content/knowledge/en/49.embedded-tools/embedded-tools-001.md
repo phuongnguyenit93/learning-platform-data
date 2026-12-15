@@ -1,59 +1,59 @@
-# Tìm và gọi công cụ bằng java.util.spi.ToolProvider (Java 9+)
+# Finding and Invoking Tools with `java.util.spi.ToolProvider` (Java 9+)
 
-## 1. Công cụ nhúng là gì?
+## 1. What Are Embedded Tools?
 
-Một ứng dụng Java có thể cần chạy các thao tác vốn quen thuộc ở dòng lệnh: biên dịch một tệp `.java` thành `.class` bằng `javac`, đóng gói tập tin thành JAR bằng `jar`, tạo runtime tùy biến bằng `jlink` hoặc gọi công cụ do thư viện cung cấp. Cách truyền thống là tạo một tiến trình hệ điều hành, nhưng với các công cụ **có triển khai SPI phù hợp**, Java cung cấp cách gọi trực tiếp qua **`java.util.spi.ToolProvider`**.
+A Java application may need to run operations that are normally performed from the command line: compiling a `.java` file into `.class` with `javac`, packaging files into a JAR with `jar`, creating a custom runtime with `jlink`, or invoking a tool provided by a library. The traditional approach is to spawn an operating system process, but for tools **with an appropriate SPI implementation**, Java provides a way to invoke them directly through **`java.util.spi.ToolProvider`**.
 
-`ToolProvider` là một **giao diện chuẩn trong module `java.base`, xuất hiện từ Java 9**. Nó biểu diễn một công cụ kiểu command-line có tên, nhận danh sách đối số, hai đầu ra bình thường/lỗi và trả về mã trạng thái. Nền tảng thường tìm công cụ thông qua cơ chế **`java.util.ServiceLoader`**.
+`ToolProvider` is a **standard interface in the `java.base` module, introduced in Java 9**. It represents a named command-line-style tool that accepts a list of arguments, two output streams (normal and error), and returns a status code. The platform typically discovers tools through the **`java.util.ServiceLoader`** mechanism.
 
-Luồng sử dụng:
+Usage flow:
 
 ```text
-Ứng dụng Java
+Java Application
    |
    | ToolProvider.findFirst("javac")
    v
-ServiceLoader: tìm provider có name() = "javac"
+ServiceLoader: find provider with name() = "javac"
    |
-   +-- Không có: Optional.empty() → báo thiếu công cụ
+   +-- Not found: Optional.empty() → report missing tool
    |
-   +-- Tìm thấy: ToolProvider
+   +-- Found: ToolProvider
                       |
                       | run(out, err, "-d", "...", "Source.java")
                       v
-              Thực thi logic của công cụ
+              Execute tool logic
                       |
-                      +-- Ghi thông báo vào out / err
-                      +-- Trả số nguyên 0 hoặc khác 0
+                      +-- Write messages to out / err
+                      +-- Return integer 0 or non-zero
 ```
 
-Điểm mạnh là **không bắt buộc phải khởi động một JVM mới** chỉ để gọi công cụ. Nhưng hợp đồng API không hứa mọi provider luôn chạy hoàn toàn trong cùng tiến trình: cách triển khai do provider quyết định. Vì thế không coi `ToolProvider` là sandbox, cơ chế timeout hay ranh giới bảo mật.
+The strength is that **you do not have to launch a new JVM** just to invoke the tool. However, the API contract does not promise that every provider always runs completely in the same process: the implementation strategy is up to the provider. Therefore, do not treat `ToolProvider` as a sandbox, timeout mechanism, or security boundary.
 
-Trong bài này, trọng tâm là **tìm và gọi công cụ bằng API hiện hành**, xử lý thiếu công cụ, đối số, mã lỗi và điều kiện đóng gói runtime. Ví dụ chạy với **Java 17+** để thuận tiện kiểm thử; API nền tảng đã có từ Java 9.
+In this lesson, the focus is on **finding and invoking tools with the current API**, handling missing tools, arguments, error codes, and runtime packaging conditions. Examples run with **Java 17+** for convenient testing; the underlying API has been available since Java 9.
 
-## 2. Các phương thức cần biết
+## 2. Methods to Know
 
 ```java
 import java.util.spi.ToolProvider;
 ```
 
-| Phương thức | Vai trò | Giá trị cần kiểm tra |
+| Method | Role | Value to Check |
 | --- | --- | --- |
-| `ToolProvider.findFirst(String name)` | Tìm provider có tên tương ứng bằng `ServiceLoader` và system class loader | Trả `Optional<ToolProvider>`; có thể rỗng |
-| `tool.name()` | Lấy tên công cụ của provider | Thường giống tên dòng lệnh: `javac`, `jar`, `jlink` |
-| `tool.run(PrintWriter out, PrintWriter err, String... args)` | Gọi công cụ với hai nơi nhận output và dãy đối số | `0` là chạy thành công; mã khác `0` biểu thị lỗi riêng của công cụ |
-| `tool.run(PrintStream out, PrintStream err, String... args)` | Overload thuận tiện cho stream byte (mặc định bọc thành `PrintWriter`) | Cùng ý nghĩa mã trả về |
-| `tool.description()` | Mô tả ngắn, có thể vắng mặt | `Optional<String>`; phương thức mặc định được bổ sung từ **Java 19** |
+| `ToolProvider.findFirst(String name)` | Finds a provider with the matching name using `ServiceLoader` and the system class loader | Returns `Optional<ToolProvider>`; may be empty |
+| `tool.name()` | Gets the tool name of the provider | Usually matches the command-line name: `javac`, `jar`, `jlink` |
+| `tool.run(PrintWriter out, PrintWriter err, String... args)` | Invokes the tool with two output writers and an argument array | `0` means success; non-zero indicates a tool-specific error |
+| `tool.run(PrintStream out, PrintStream err, String... args)` | Convenience overload for byte streams (wraps them in `PrintWriter` by default) | Same return code semantics |
+| `tool.description()` | Short description, which may be absent | `Optional<String>`; default method added in **Java 19** |
 
-**Phân biệt quan trọng:**
+**Important distinctions:**
 
-- `findFirst(...)` **chỉ tìm provider**. Nó không chạy `javac` hay tạo file.
-- `run(...)` **mới thực hiện công việc**; các tham số sau `out` và `err` là **từng đối số riêng** của công cụ, không phải một chuỗi lệnh shell.
-- `out` nhận output bình thường/dự kiến; `err` nhận thông báo lỗi hoặc chẩn đoán. Việc một tool có ghi vào `err` không đồng nghĩa mọi lần chạy đều thất bại: **mã trả về là tín hiệu đầu tiên**.
-- `run` trả về `int`, **không phải** `boolean` hay `Process`. Không mặc định mọi mã lỗi có cùng ý nghĩa giữa các công cụ.
-- Các tham số `name`, `out`, `err`, từng `args` không được `null` theo hợp đồng; kiểm tra đầu vào thay vì vô tình truyền `null`.
+- `findFirst(...)` **only finds the provider**. It does not run `javac` or create files.
+- `run(...)` **actually performs the work**; the parameters after `out` and `err` are **individual tool arguments**, not a single shell command string.
+- `out` receives normal/expected output; `err` receives error or diagnostic messages. The fact that a tool writes to `err` does not mean every run failed: **the return code is the primary signal**.
+- `run` returns `int`, **not** `boolean` or `Process`. Do not assume every error code has the same meaning across different tools.
+- The parameters `name`, `out`, `err`, and each element of `args` must not be `null` per contract; validate inputs instead of accidentally passing `null`.
 
-### Ví dụ tìm tool mà chưa thực thi
+### Example of Finding a Tool Without Executing It
 
 ```java
 import java.util.Optional;
@@ -62,103 +62,103 @@ import java.util.spi.ToolProvider;
 Optional<ToolProvider> compiler = ToolProvider.findFirst("javac");
 
 if (compiler.isPresent()) {
-    System.out.println("Tìm thấy: " + compiler.get().name());
+    System.out.println("Found: " + compiler.get().name());
 } else {
-    System.out.println("Runtime không có provider javac");
+    System.out.println("Runtime does not have the javac provider");
 }
 ```
 
-Đây là **đoạn mã minh họa** đặt trong một phương thức/lớp; chưa có `main` để chạy độc lập. Trên JDK có module `jdk.compiler` và provider tương ứng, trường hợp thông thường là `Tìm thấy: javac`. Trên runtime image đã loại module này, `Optional.empty()` là kết quả hợp lệ; không tự tìm chương trình `javac.exe` trên `PATH` để thay thế.
+This is an **illustrative code snippet** placed inside a method/class; it does not have a `main` method to run standalone. On a JDK that includes the `jdk.compiler` module and its corresponding provider, the typical result is `Found: javac`. On a runtime image from which this module has been stripped, `Optional.empty()` is a valid result; do not automatically search for a `javac.exe` executable on `PATH` as a fallback.
 
-Tìm bằng tên nên dùng **định danh chính xác mà provider công bố**; tên/alias do người dùng tự đoán có thể không khớp. `findFirst` lấy **provider đầu tiên** phù hợp; nếu ứng dụng cho phép nhiều provider cùng tên, không dựa vào thứ tự tìm kiếm để thực thi công cụ nhạy cảm.
+When searching by name, use the **exact identifier published by the provider**; names or aliases guessed by the user may not match. `findFirst` retrieves the **first matching provider**; if an application allows multiple providers with the same name, do not rely on discovery order to execute sensitive tools.
 
-## 3. Provider đến từ đâu?
+## 3. Where Do Providers Come From?
 
-`ToolProvider` là **service interface**, còn từng công cụ là một **service provider**. Java có thể khám phá provider được khai báo trong module hoặc tệp cấu hình dịch vụ của thư viện phù hợp, thông qua cơ chế `ServiceLoader`.
+`ToolProvider` is a **service interface**, and each tool is a **service provider**. Java can discover providers declared in modules or in service configuration files of suitable libraries through the `ServiceLoader` mechanism.
 
-Trên JDK đầy đủ, các ví dụ quen thuộc gồm:
+On a full JDK, familiar examples include:
 
-| Tên yêu cầu | Module thường cung cấp | Nhu cầu |
+| Requested Name | Module Typically Providing It | Purpose |
 | --- | --- | --- |
-| `javac` | `jdk.compiler` | Biên dịch mã nguồn Java |
-| `jar` | `jdk.jartool` | Tạo, cập nhật, liệt kê và trích xuất JAR |
-| `jlink` | `jdk.jlink` | Tạo ảnh runtime Java gồm các module được chọn |
-| `jmod` | `jdk.jlink` | Tạo, mô tả, kiểm tra các file JMOD |
-| `javadoc` | `jdk.javadoc` | Tạo tài liệu API từ mã nguồn Java |
+| `javac` | `jdk.compiler` | Compiles Java source code |
+| `jar` | `jdk.jartool` | Creates, updates, lists, and extracts JARs |
+| `jlink` | `jdk.jlink` | Creates a Java runtime image containing selected modules |
+| `jmod` | `jdk.jlink` | Creates, describes, and inspects JMOD files |
+| `javadoc` | `jdk.javadoc` | Generates API documentation from Java source code |
 
-**Không suy luận ngược:** có một tệp thực thi như `java`, `jimage` hay một lệnh bất kỳ trên hệ điều hành **không có nghĩa** `ToolProvider.findFirst("tên-lệnh")` sẽ trả kết quả. Chỉ những công cụ **thực sự cung cấp SPI** mới được tìm theo cách này.
+**Do not infer backward:** having an executable such as `java`, `jimage`, or an arbitrary OS command **does not mean** `ToolProvider.findFirst("command-name")` will return a result. Only tools that **actually provide the SPI** can be found this way.
 
-### Vì sao dùng JDK vẫn có thể không tìm thấy `javac`?
+### Why Might `javac` Still Not Be Found When Using a JDK?
 
-- Ứng dụng đang chạy trong **custom runtime image** tạo bởi `jlink` và không có `jdk.compiler`.
-- Runtime dùng module/class loader hoặc cơ chế đóng gói không đưa provider vào tập service được tìm kiếm.
-- Provider của thư viện tùy chỉnh chưa được đăng ký/resolve chính xác.
-- Cấu hình có lỗi trong khai báo service, dẫn đến `ServiceConfigurationError` khi tìm kiếm.
+- The application is running inside a **custom runtime image** built with `jlink` that omits `jdk.compiler`.
+- The runtime uses a module/class loader or packaging mechanism that does not expose the provider in the searched service set.
+- A custom library provider was not registered/resolved properly.
+- There is a configuration error in the service declaration, resulting in a `ServiceConfigurationError` during lookup.
 
-`java.util.spi.ToolProvider` thuộc `java.base` nên **lớp API vẫn có thể tồn tại** trong runtime tối giản, nhưng **công cụ cụ thể** thì không. Xử lý `Optional.empty()` là bắt buộc với ứng dụng cần chạy trên nhiều kiểu runtime.
+`java.util.spi.ToolProvider` belongs to `java.base`, so **the API class may still exist** in a minimal runtime, while **the specific tool** does not. Handling `Optional.empty()` is mandatory for applications that must run across multiple runtime configurations.
 
-### Các module khi xây ứng dụng
+### Modules When Building an Application
 
-Nếu chương trình **sử dụng API `ToolProvider`** từ một module do bạn tạo, nó có thể gọi `ToolProvider.findFirst(...)` vì giao diện thuộc `java.base`. Nếu chương trình **tự gọi `ServiceLoader.load(ToolProvider.class)` từ một named module**, module của caller cần khai báo `uses java.util.spi.ToolProvider;`.
+If your program **uses the `ToolProvider` API** from a module you created, it can call `ToolProvider.findFirst(...)` because the interface resides in `java.base`. If your program **calls `ServiceLoader.load(ToolProvider.class)` directly from a named module**, the caller module must declare `uses java.util.spi.ToolProvider;`.
 
-Nếu xây runtime bằng `jlink`, hãy chắc chắn các module cung cấp công cụ được đưa vào ảnh runtime. Ví dụ, `jdk.compiler` phải có khi cần provider `javac`. Việc kiểm tra `findFirst` ở **runtime đích** đáng tin hơn suy luận rằng “máy lập trình có JDK thì ứng dụng triển khai cũng có javac”.
+When building a runtime with `jlink`, make sure the modules providing the tools are included in the runtime image. For example, `jdk.compiler` must be present when the `javac` provider is needed. Checking `findFirst` on the **target runtime** is more reliable than assuming “the developer machine has a JDK, so the deployed application also has javac”.
 
-## 4. Quy trình an toàn để tìm và gọi công cụ
+## 4. Safe Workflow for Finding and Invoking a Tool
 
-Một ứng dụng nên theo thứ tự:
+An application should follow this sequence:
 
-1. **Xác định tool và tác vụ** bằng tên SPI chuẩn mà môi trường đã kiểm chứng. Ví dụ `javac` dùng để biên dịch, `jar` để đóng gói.
-2. **Tìm provider:** `ToolProvider.findFirst("javac")`, xử lý `Optional.empty()` rõ ràng.
-3. **Xây đối số dạng danh sách:** mỗi option/path là một phần tử `String`. Không ghép chuỗi command đầy đủ theo cú pháp shell.
-4. **Tạo nơi nhận output và error:** `PrintWriter`, `StringWriter` khi muốn giữ chẩn đoán trong bộ nhớ; có thể dùng `PrintStream` nếu cần in trực tiếp.
-5. **Gọi `run(...)` và đọc mã trả về:** chỉ coi `0` là thành công; với mã khác, hiển thị/log chẩn đoán có kiểm soát.
-6. **Xác minh artifact đầu ra** (file `.class`, `.jar`...) thay vì suy luận mọi file đều đúng chỉ vì tool trả `0`. Dọn thư mục tạm nếu lỗi.
-7. Nếu tác vụ dài hoặc chạy từ GUI/server, chuyển sang thread/background job thích hợp, điều khiển giới hạn tài nguyên và quyền theo mô hình ứng dụng.
+1. **Identify the tool and task** using the standard SPI name verified in the environment. For example, `javac` for compilation, `jar` for packaging.
+2. **Find the provider:** `ToolProvider.findFirst("javac")`, handling `Optional.empty()` explicitly.
+3. **Build arguments as a list:** each option or path is a separate `String` element. Do not concatenate a full command string using shell syntax.
+4. **Create output and error sinks:** `PrintWriter` and `StringWriter` when you want to keep diagnostics in memory; `PrintStream` can be used if printing directly.
+5. **Call `run(...)` and inspect the return code:** treat only `0` as success; for non-zero codes, display or log diagnostics in a controlled manner.
+6. **Verify output artifacts** (`.class`, `.jar` files, etc.) instead of assuming every file is valid just because the tool returned `0`. Clean up temporary directories on failure.
+7. If the operation is long-running or triggered from a GUI/server, offload it to an appropriate thread/background job and enforce resource and permission limits per the application model.
 
-Ví dụ ngắn với `PrintStream`, **không chạy độc lập**:
+Short example with `PrintStream`, **not runnable standalone**:
 
 ```java
 ToolProvider tool = ToolProvider.findFirst("javac")
-    .orElseThrow(() -> new IllegalStateException("Thiếu javac"));
+    .orElseThrow(() -> new IllegalStateException("Missing javac"));
 
 int status = tool.run(System.out, System.err, "-version");
 if (status != 0) {
-    throw new IllegalStateException("javac -version thất bại: " + status);
+    throw new IllegalStateException("javac -version failed: " + status);
 }
 ```
 
-Kết quả version tùy runtime, ví dụ `javac 17.x` hay `javac 25.x`, vì vậy **không kiểm thử bằng cách so sánh chuỗi version cố định**.
+The version output depends on the runtime, such as `javac 17.x` or `javac 25.x`, so **do not write tests that compare against a hardcoded version string**.
 
-### Tránh lỗi truyền một chuỗi command duy nhất
+### Avoiding the Single Command String Mistake
 
-**Sai:**
+**Wrong:**
 
 ```java
 tool.run(System.out, System.err, "-d classes Hello.java");
 ```
 
-Phần sau được xem là **một đối số**. Nó không được tách thành ba token như shell.
+The argument string is treated as **a single argument**. It is not split into three tokens like a shell does.
 
-**Đúng:**
+**Right:**
 
 ```java
 tool.run(System.out, System.err,
     "-d", "classes", "Hello.java");
 ```
 
-Nếu đường dẫn chứa dấu cách, cứ truyền đường dẫn đó thành một phần tử của mảng `args`. Không thêm dấu nháy `"..."` theo cú pháp shell vào trong giá trị đối số; dấu nháy sẽ trở thành ký tự thật nếu API tool không tự xử lý chúng.
+If a path contains spaces, simply pass that path as one element of the `args` array. Do not add shell-style `"..."` quotes inside the argument value; those quotes will become literal characters unless the tool API parses them itself.
 
-## 5. Ví dụ Java 17+ hoàn chỉnh: gọi `javac` rồi `jar` trong chương trình
+## 5. Complete Java 17+ Example: Invoking `javac` Then `jar` Programmatically
 
-Ví dụ sau:
+The following example:
 
-- Tìm `javac` qua `ToolProvider.findFirst`, không gọi `ProcessBuilder` hay `Runtime.exec`.
-- Tạo một file Java thử nghiệm ở **thư mục tạm**, biên dịch với `--release 17` và `-d` rõ ràng.
-- Khi provider `jar` có sẵn, tạo JAR từ file `.class` mới biên dịch.
-- Thu cả output/error bằng `PrintWriter`, kiểm tra mã trả về và artifact thực tế.
-- Xóa thư mục tạm ngay cả khi thao tác thất bại.
+- Finds `javac` via `ToolProvider.findFirst`, without calling `ProcessBuilder` or `Runtime.exec`.
+- Creates a test Java file in a **temporary directory** and compiles it with explicit `--release 17` and `-d`.
+- When the `jar` provider is available, creates a JAR from the newly compiled `.class` file.
+- Captures both output and errors with `PrintWriter`, checking the return code and actual artifacts.
+- Deletes the temporary directory even if the operation fails.
 
-**Tệp duy nhất `EmbeddedToolsDemo.java`:**
+**Single file `EmbeddedToolsDemo.java`:**
 
 ```java
 import java.io.PrintWriter;
@@ -178,7 +178,7 @@ public class EmbeddedToolsDemo {
     public static void main(String[] args) throws Exception {
         ToolProvider javac = ToolProvider.findFirst("javac")
             .orElseThrow(() ->
-                new IllegalStateException("Runtime thiếu provider javac"));
+                new IllegalStateException("Runtime is missing the javac provider"));
 
         Path work = Files.createTempDirectory("embedded-tools-");
         try {
@@ -203,20 +203,20 @@ public class EmbeddedToolsDemo {
 
             if (compile.exitCode() != 0) {
                 throw new IllegalStateException(
-                    "javac thất bại: " + compile.errors()
+                    "javac failed: " + compile.errors()
                 );
             }
 
             Path classFile = classes.resolve("HelloTool.class");
             if (!Files.isRegularFile(classFile)) {
-                throw new IllegalStateException("Thiếu HelloTool.class");
+                throw new IllegalStateException("Missing HelloTool.class");
             }
 
             System.out.println("Compiler name: " + javac.name());
             System.out.println("Compiler exit: " + compile.exitCode());
             System.out.println("Class created: " + Files.isRegularFile(classFile));
 
-            // jar là công cụ tùy theo module của runtime.
+            // jar is optional depending on the runtime's modules.
             Optional<ToolProvider> jarTool = ToolProvider.findFirst("jar");
             if (jarTool.isPresent()) {
                 Path archive = work.resolve("example.jar");
@@ -229,11 +229,11 @@ public class EmbeddedToolsDemo {
 
                 if (pack.exitCode() != 0) {
                     throw new IllegalStateException(
-                        "jar thất bại: " + pack.errors()
+                        "jar failed: " + pack.errors()
                     );
                 }
                 if (!Files.isRegularFile(archive)) {
-                    throw new IllegalStateException("Thiếu example.jar");
+                    throw new IllegalStateException("Missing example.jar");
                 }
                 System.out.println("Jar exit: " + pack.exitCode());
                 System.out.println("Jar created: " + Files.isRegularFile(archive));
@@ -241,7 +241,7 @@ public class EmbeddedToolsDemo {
                 System.out.println("Jar tool unavailable");
             }
         } finally {
-            // Thu xong danh sách trước khi xóa để tránh giữ handle trên Windows.
+            // Collect the full list before deleting to avoid holding handles on Windows.
             List<Path> paths;
             try (Stream<Path> stream = Files.walk(work)) {
                 paths = stream.sorted(Comparator.reverseOrder()).toList();
@@ -268,14 +268,14 @@ public class EmbeddedToolsDemo {
 }
 ```
 
-Chạy trên JDK 17+ **có module `jdk.compiler` và `jdk.jartool`**:
+Run on JDK 17+ **with the `jdk.compiler` and `jdk.jartool` modules**:
 
 ```bash
 javac -encoding UTF-8 EmbeddedToolsDemo.java
 java EmbeddedToolsDemo
 ```
 
-**Stdout chuẩn khi cả hai provider có sẵn và hoạt động thành công:**
+**Expected stdout when both providers are available and succeed:**
 
 ```text
 Compiler name: javac
@@ -285,25 +285,25 @@ Jar exit: 0
 Jar created: true
 ```
 
-Nếu runtime có `javac` nhưng không có `jar`, ba dòng đầu giữ nguyên, dòng cuối là `Jar tool unavailable`. Nếu thiếu `javac`, chương trình phát sinh `IllegalStateException` với nguyên nhân cụ thể và **không biên dịch**. Không hardcode tên phiên bản JDK hoặc đường dẫn thư mục tạm vào stdout.
+If the runtime has `javac` but not `jar`, the first three lines remain the same and the last line is `Jar tool unavailable`. If `javac` is missing, the program throws `IllegalStateException` with the specific cause and **does not compile**. Do not hardcode the JDK version name or temporary directory path into stdout.
 
-### Giải thích từng phần
+### Part-by-Part Explanation
 
-- `ToolProvider.findFirst("javac")` tìm đúng provider SPI, không tìm tệp thực thi trên `PATH`.
-- `Files.writeString` tạo một source đơn giản; `--release 17` chọn mức API/bytecode của Java 17 khi dùng JDK hỗ trợ. Tùy mục đích ứng dụng, nên cho phép người dùng chọn `--release` theo các phiên bản **được compiler hiện tại hỗ trợ**, không tự giả định bản JDK nào cũng hỗ trợ mọi phiên bản.
-- `-d classes` chỉ định thư mục đầu ra; việc biên dịch là thao tác có tác động file hệ thống, nên demo dùng thư mục tạm thay cho repo người dùng.
-- `ToolResult` tách mã trả về, stdout và stderr. Demo chỉ in các kiểm chứng ổn định; với mã lỗi khác `0` mới ghép thông báo lỗi vào ngoại lệ.
-- `jar --create --file example.jar -C classes HelloTool.class` tương đương cách dùng dòng lệnh hiện hành và tạo một archive có class đã biên dịch.
-- `Files.walk` duyệt các file đã tạo và xóa từ sâu lên nông. Trong ứng dụng thật, thư mục workspace có thể cần được giữ để người dùng lấy artifact: khi đó **không xóa** ngay mà chuyển thành thư mục output quản lý rõ ràng.
+- `ToolProvider.findFirst("javac")` looks up the SPI provider, not an executable on `PATH`.
+- `Files.writeString` creates a simple source file; `--release 17` selects the Java 17 API/bytecode level when running on a supporting JDK. Depending on the application's purpose, allow users to select `--release` from versions **supported by the current compiler**, rather than assuming every JDK supports every version.
+- `-d classes` specifies the output directory; compilation has filesystem side effects, so the demo uses a temporary directory instead of the user's repository.
+- `ToolResult` separates the exit code, stdout, and stderr. The demo prints only stable checks; only when the exit code is non-zero does it include error messages in the exception.
+- `jar --create --file example.jar -C classes HelloTool.class` matches current CLI usage and creates an archive containing the compiled class.
+- `Files.walk` traverses the created files and deletes them from deepest to shallowest. In a real application, the workspace directory may need to be retained so users can retrieve artifacts: in that case, **do not delete** it immediately, and instead manage it as an explicit output directory.
 
-**Điểm cần chú ý:** demo xây source từ chuỗi **cố định, tin cậy**. Nếu ứng dụng biên dịch source do người dùng cung cấp, **đừng hiểu đây là sandbox an toàn**. Trong toolchain, annotation processor, plugin và quá trình build có thể thực thi logic ngoài ý muốn; đối với mã/đầu vào không tin cậy cần môi trường cách ly, quyền tối thiểu và hạn chế tài nguyên phù hợp.
+**Point to watch:** the demo builds source code from a **fixed, trusted** string. If an application compiles user-supplied source code, **do not assume this is a safe sandbox**. Within the toolchain, annotation processors, plugins, and the build process can execute unintended logic; untrusted code or inputs require an isolated environment, least privilege, and appropriate resource limits.
 
-## 6. Cách viết API nhỏ để tái sử dụng `ToolProvider`
+## 6. Writing a Small Helper API to Reuse `ToolProvider`
 
-Với nhiều công cụ, nên đóng gói hành vi “tìm, chạy, kiểm tra, trả chẩn đoán”:
+For multiple tools, encapsulate the “find, run, check, return diagnostics” behavior:
 
 ```java
-// ĐOẠN MINH HỌA: đặt trong lớp tiện ích có import tương ứng.
+// ILLUSTRATIVE SNIPPET: place inside a utility class with appropriate imports.
 static int runNamedTool(
         String name,
         PrintWriter out,
@@ -312,7 +312,7 @@ static int runNamedTool(
 
     ToolProvider tool = ToolProvider.findFirst(name)
         .orElseThrow(() -> new IllegalStateException(
-            "Tool không được cài trong runtime: " + name
+            "Tool is not installed in the runtime: " + name
         ));
 
     int code = tool.run(out, err, arguments);
@@ -322,7 +322,7 @@ static int runNamedTool(
 }
 ```
 
-Đây là **đoạn hàm**, không phải lớp Java tự chạy. Khi gọi, truyền hai `PrintWriter` hợp lệ và một mảng đối số đã kiểm tra:
+This is a **method snippet**, not a self-contained runnable Java class. When calling it, pass two valid `PrintWriter` instances and a validated argument array:
 
 ```java
 int status = runNamedTool(
@@ -333,11 +333,11 @@ int status = runNamedTool(
 );
 ```
 
-Ưu điểm: một chỗ xử lý thông báo “thiếu provider”, lệnh gọi được tạo từ dữ liệu có kiểm soát, chỗ gọi nhận mã hoàn tất. Hạn chế: không tái sử dụng cùng một tool và nhiều thread đồng thời trừ khi provider xác nhận nó an toàn; khi thư viện cần concurrency, queue tác vụ hoặc tạo môi trường thực thi riêng.
+Advantages: one place handles the “missing provider” message, invocations are constructed from controlled data, and the caller receives the completion code. Limitation: do not reuse the same tool concurrently across multiple threads unless the provider explicitly confirms thread safety; when a library requires concurrency, queue tasks or create separate execution environments.
 
-### Nếu cần liệt kê tool thay vì tìm một tên
+### When You Need to List Tools Instead of Finding One Name
 
-`ToolProvider.findFirst(name)` là lựa chọn tốt khi **đã biết tên**. Với màn hình “Các công cụ đang có”, có thể dùng `ServiceLoader` trực tiếp:
+`ToolProvider.findFirst(name)` is a good choice when **the name is already known**. For an “Available tools” screen, you can use `ServiceLoader` directly:
 
 ```java
 import java.util.ServiceLoader;
@@ -348,7 +348,7 @@ for (ToolProvider tool : ServiceLoader.load(ToolProvider.class)) {
 }
 ```
 
-Đây là **đoạn minh họa**; danh sách và thứ tự provider phụ thuộc runtime. Trong **named module** tự gọi `ServiceLoader.load`, cần khai báo:
+This is an **illustrative snippet**; the list and order of providers depend on the runtime. In a **named module** that calls `ServiceLoader.load` directly, you must declare:
 
 ```java
 module my.application {
@@ -356,11 +356,11 @@ module my.application {
 }
 ```
 
-Khi `findFirst(name)` được dùng, việc tìm kiếm nằm trong implementation chuẩn của `ToolProvider`; không phải là yêu cầu gọi `ServiceLoader.load` thủ công từ mã ứng dụng. Trường hợp cùng tên nhiều provider, hãy đánh giá danh tính module/lớp triển khai hoặc cấu hình chuyên biệt, vì việc chọn “đầu tiên” không phải chính sách tin cậy đủ mạnh.
+When `findFirst(name)` is used, discovery happens inside the standard `ToolProvider` implementation; manually calling `ServiceLoader.load` from application code is not required. If multiple providers share the same name, inspect the module/implementation class identity or use explicit configuration, because picking the “first” is not a sufficiently reliable policy.
 
-## 7. Đăng ký một công cụ tự viết (SPI)
+## 7. Registering a Custom Tool (SPI)
 
-Một thư viện có thể cung cấp provider riêng bằng cách triển khai `ToolProvider`. Ví dụ **minh họa** công cụ `echo-demo`:
+A library can supply its own provider by implementing `ToolProvider`. **Illustrative** example of an `echo-demo` tool:
 
 **`EchoTool.java`:**
 
@@ -388,9 +388,9 @@ public final class EchoTool implements ToolProvider {
 }
 ```
 
-Nếu provider được đóng gói thành **named module**, module của thư viện khai báo:
+If the provider is packaged as a **named module**, the library module declares:
 
-**`module-info.java` (module của provider):**
+**`module-info.java` (provider's module):**
 
 ```java
 module example.tools {
@@ -398,117 +398,117 @@ module example.tools {
 }
 ```
 
-Một ứng dụng khác có thể gọi:
+Another application can invoke it:
 
 ```java
 var echo = ToolProvider.findFirst("echo-demo")
-    .orElseThrow(() -> new IllegalStateException("Thiếu echo-demo"));
+    .orElseThrow(() -> new IllegalStateException("Missing echo-demo"));
 
 int result = echo.run(
     new PrintWriter(System.out, true),
     new PrintWriter(System.err, true),
-    "Xin chào"
+    "Hello"
 );
 ```
 
-Các đoạn trên mô tả **ba phần ở các module/lớp khác nhau**, không phải một chương trình Java đơn lẻ có thể dán tất cả vào một file. Provider phải hiện diện trên module path và được **resolve** khi khởi động (hoặc đăng ký qua cơ chế classpath service file). Nếu phát hành provider dưới dạng JAR chạy trên classpath, thông lệ `ServiceLoader` là file `META-INF/services/java.util.spi.ToolProvider` chứa **tên lớp đầy đủ** `example.tools.EchoTool`.
+The snippets above describe **three parts across different modules/classes**, not a single Java program that can all be pasted into one file. The provider must be present on the module path and **resolved** at startup (or registered via the classpath service file mechanism). If the provider is distributed as a JAR running on the classpath, the `ServiceLoader` convention is a `META-INF/services/java.util.spi.ToolProvider` file containing the **fully qualified class name** `example.tools.EchoTool`.
 
-Chỉ triển khai `ToolProvider` chưa làm provider có thể tìm được: cần **đăng ký service chính xác** và bảo đảm nó được nạp trong runtime mà caller sử dụng. Không dùng reflection tới những lớp nội bộ của JDK để thay thế service registration.
+Merely implementing `ToolProvider` does not make a provider discoverable: **proper service registration** is required, and it must be loaded in the runtime used by the caller. Do not use reflection into internal JDK classes as a substitute for service registration.
 
-## 8. Phân biệt với các API hay bị nhầm
+## 8. Distinguishing from Commonly Confused APIs
 
-### 8.1. `java.util.spi.ToolProvider` và `javax.tools.ToolProvider`
+### 8.1. `java.util.spi.ToolProvider` vs. `javax.tools.ToolProvider`
 
-Dù trùng tên, hai API có mục đích khác nhau:
+Despite sharing the same name, the two APIs serve different purposes:
 
-| API | Dùng khi | Điểm khác biệt |
+| API | Use When | Key Differences |
 | --- | --- | --- |
-| `java.util.spi.ToolProvider.findFirst("javac")` | Cần **lời gọi như công cụ CLI** với các tham số String và mã kết quả | SPI chung cho nhiều tool, ở `java.base` |
-| `javax.tools.ToolProvider.getSystemJavaCompiler()` | Cần **API biên dịch có cấu trúc**, diagnostics, file manager, in-memory `JavaFileObject` | Trả `JavaCompiler` hoặc `null` nếu không có, ở module `java.compiler` |
-| `ProcessBuilder` | Cần tiến trình **riêng** có I/O, exit status, timeout/process lifecycle | Dựa vào executable của hệ điều hành, không phải SPI |
-| `ServiceLoader<ToolProvider>` | Cần duyệt, lọc hoặc tự quản lý nhiều provider | Cơ chế dịch vụ chung; cần `uses` với direct call từ named module |
+| `java.util.spi.ToolProvider.findFirst("javac")` | You need a **CLI-like tool invocation** with String arguments and an exit code | General SPI for many tools, in `java.base` |
+| `javax.tools.ToolProvider.getSystemJavaCompiler()` | You need a **structured compilation API**, diagnostics, file manager, in-memory `JavaFileObject` | Returns `JavaCompiler` or `null` if absent, in the `java.compiler` module |
+| `ProcessBuilder` | You need a **separate process** with I/O, exit status, timeout/process lifecycle | Relies on an OS executable, not an SPI |
+| `ServiceLoader<ToolProvider>` | You need to iterate, filter, or manually manage multiple providers | General service mechanism; requires `uses` when called directly from a named module |
 
-Chọn **`javax.tools.JavaCompiler`** khi ứng dụng cần kiểm soát nguồn Java trong bộ nhớ, nhận `DiagnosticListener` có cấu trúc hoặc quản lý `JavaFileManager`. Chọn **`java.util.spi.ToolProvider`** khi cần gọi `javac`/`jar` theo dạng gần CLI và muốn đơn giản hóa tích hợp. Chọn **`ProcessBuilder`** khi cần cách ly tiến trình, kiểm soát thời hạn chạy, JVM options hoặc thực thi công cụ không cung cấp SPI.
+Choose **`javax.tools.JavaCompiler`** when the application needs to control Java sources in memory, receive a structured `DiagnosticListener`, or manage a `JavaFileManager`. Choose **`java.util.spi.ToolProvider`** when you want to invoke `javac`/`jar` in a CLI-like manner and simplify integration. Choose **`ProcessBuilder`** when you need process isolation, execution timeouts, JVM options, or to run a tool that does not provide an SPI.
 
-**Ví dụ minh họa JavaCompiler, không phải chương trình độc lập:**
+**Illustrative JavaCompiler example, not a standalone program:**
 
 ```java
 javax.tools.JavaCompiler compiler =
     javax.tools.ToolProvider.getSystemJavaCompiler();
 
 if (compiler == null) {
-    throw new IllegalStateException("Runtime không có compiler");
+    throw new IllegalStateException("Runtime does not have a compiler");
 }
 ```
 
-Không cần sử dụng cả hai `ToolProvider` trong một tác vụ nếu không có mục đích rõ. Chúng cùng tồn tại và được hỗ trợ; **không** import nhầm gói rồi gọi `findFirst` trên lớp `javax.tools.ToolProvider`.
+There is no need to use both `ToolProvider` classes in a single task without a clear reason. Both coexist and are supported; **do not** import the wrong package and then call `findFirst` on `javax.tools.ToolProvider`.
 
-### 8.2. ToolProvider khác với khả năng chạy mọi lệnh terminal
+### 8.2. ToolProvider Is Not the Ability to Run Arbitrary Terminal Commands
 
-Nếu ứng dụng gọi:
+If an application calls:
 
 ```java
 ToolProvider.findFirst("git");
 ```
 
-kết quả **không bảo đảm có mặt** ngay cả khi lệnh `git --version` chạy được từ terminal. Cần một provider thực sự cung cấp tên `git`; Java không tự chuyển mọi chương trình trong `PATH` thành `ToolProvider`.
+the result is **not guaranteed to be present** even if `git --version` works from the terminal. An actual provider publishing the name `git` is required; Java does not automatically turn every program on `PATH` into a `ToolProvider`.
 
-`ToolProvider.run(...)` nhận mảng đối số Java; nó **không** thực hiện phân tích cú pháp shell, expansion `*`, pipe `|`, biến môi trường hay chuyển hướng `>`. Đối với các thao tác đó, phải triển khai bằng API file/stream hoặc dùng cơ chế process thích hợp một cách chủ động.
+`ToolProvider.run(...)` accepts a Java array of arguments; it **does not** perform shell parsing, `*` wildcard expansion, `|` pipes, environment variable substitution, or `>` redirection. For those operations, implement them with file/stream APIs or use an appropriate process mechanism intentionally.
 
-## 9. Xử lý lỗi và thiết kế đáng tin cậy
+## 9. Error Handling and Reliable Design
 
-| Tình huống | Triệu chứng | Hướng xử lý |
+| Scenario | Symptom | Resolution |
 | --- | --- | --- |
-| Provider không được cài | `findFirst(...)` trả `Optional.empty()` | Hiển thị yêu cầu module/tool, cấu hình runtime hoặc dùng tính năng dự phòng đã được thiết kế |
-| Khai báo service lỗi | `ServiceConfigurationError` trong quá trình tìm/nạp | Kiểm tra `provides`, `uses`, module path, service file và class loader |
-| Tham số công cụ sai | `run(...)` trả khác `0`, có thông báo ở `err` | Ghi mã lỗi và thông báo cần thiết, sửa các đối số cụ thể |
-| Tool không ghi stderr nhưng trả lỗi | `code != 0` với `err` trống | Vẫn coi là lỗi, đừng dựa trên stderr để quyết định |
-| Tool ném ngoại lệ runtime | Có thể không có mã trả về | Bắt và báo lỗi ở ranh giới gọi thích hợp, dọn tài nguyên |
-| Có `javac` trong IDE nhưng không có trong runtime image | `findFirst("javac")` rỗng khi triển khai | Bảo đảm module `jdk.compiler` trong runtime, kiểm tra trên build deploy thật |
-| Path chứa dấu cách không biên dịch | Ghép tất cả option thành chuỗi | Mỗi option, value, đường dẫn là một phần tử `args` |
-| Tool báo thành công nhưng thiếu file đầu ra | Thư mục đích/đối số sai, logic tool đặc thù | Kiểm tra file đầu ra và cấu trúc mong đợi sau khi code trả `0` |
-| Hai tác vụ công cụ chạy đồng thời gây lỗi khó tái hiện | Provider giữ trạng thái dùng chung, file output trùng tên | Tách thư mục output; xác minh tính reentrant, serialize khi cần |
-| Không thể dừng thao tác đang chạy trong JVM | Tool chạy đồng bộ/không hỗ trợ hủy | Thực thi qua tiến trình riêng nếu yêu cầu timeout/cancel bắt buộc |
+| Provider not installed | `findFirst(...)` returns `Optional.empty()` | Display the required module/tool, configure the runtime, or use a designed fallback |
+| Faulty service declaration | `ServiceConfigurationError` during lookup/loading | Inspect `provides`, `uses`, module path, service file, and class loader |
+| Invalid tool arguments | `run(...)` returns non-zero, with messages on `err` | Log the exit code and relevant messages, fix the specific arguments |
+| Tool prints nothing to stderr but returns an error | `code != 0` with empty `err` | Still treat as an error; do not rely on stderr to decide |
+| Tool throws a runtime exception | May not produce a return code | Catch and report at the appropriate call boundary, clean up resources |
+| `javac` present in IDE but missing in runtime image | `findFirst("javac")` is empty when deployed | Ensure `jdk.compiler` is in the runtime and test on the actual deployed build |
+| Path with spaces fails to compile | All options concatenated into one string | Pass each option, value, and path as a separate `args` element |
+| Tool reports success but output file is missing | Wrong target directory/arguments or tool-specific logic | Verify output files and expected structure even after exit code `0` |
+| Two concurrent tool runs cause intermittent failures | Provider holds shared state or output file names collide | Separate output directories; verify reentrancy and serialize when necessary |
+| Cannot stop an operation running inside the JVM | Tool runs synchronously or does not support cancellation | Execute in a separate process if strict timeouts/cancellation are mandatory |
 
-### Những ràng buộc bảo mật cần giữ
+### Security Constraints to Maintain
 
-- **Chỉ gọi tool được tin cậy.** Provider chạy logic trong môi trường ứng dụng hoặc tự tổ chức thực thi; không có cơ chế quyền tối thiểu tự động do `ToolProvider` cấp.
-- **Không chạy công cụ build trên source không tin cậy trong cùng JVM của server quan trọng.** Compiler/plugin/annotation processor và toolchain có thể làm nhiều việc hơn biên dịch cú pháp. Nếu người dùng upload mã tùy ý, dùng worker/VM/container bị hạn chế quyền theo kiến trúc bảo mật thực tế.
-- **Xác thực đối số và path**. Việc không thông qua shell giảm lỗi quoting/shell injection, nhưng không loại bỏ rủi ro **option injection, ghi đè file, path traversal** hoặc dùng các cờ nguy hiểm của chính tool.
-- **Giới hạn resource và thời gian.** Khi cần giới hạn CPU, RAM, I/O hoặc kill chắc chắn, cân nhắc một process riêng và sandbox phù hợp; không xem `Future.cancel(true)` là bảo đảm dừng mọi provider.
-- **Không bắt lỗi rồi báo thành công.** Một lần `run(...)` trả mã khác `0` phải được ghi nhận; có thể còn artifact chưa hoàn chỉnh, cần cleanup hoặc cách commit output có kiểm chứng.
-- **Không log nguyên bản dữ liệu bí mật** trong đối số, output, error hay temporary files. Giới hạn kích thước output để tránh chiếm nhiều bộ nhớ khi thu bằng `StringWriter`.
+- **Only invoke trusted tools.** Providers run logic within the application environment or manage their own execution; `ToolProvider` does not automatically grant least-privilege isolation.
+- **Do not run build tools on untrusted source code inside the same JVM as a critical server.** Compilers, plugins, annotation processors, and toolchains can do far more than syntax compilation. If users upload arbitrary code, use an isolated worker/VM/container with restricted permissions matching your security architecture.
+- **Validate arguments and paths.** Bypassing the shell reduces quoting/shell injection issues, but does not eliminate **option injection, file overwriting, path traversal**, or misuse of dangerous tool flags.
+- **Limit resources and execution time.** When strict CPU, RAM, I/O limits, or guaranteed termination are needed, consider a separate process and appropriate sandbox; do not treat `Future.cancel(true)` as a guarantee that every provider will stop.
+- **Do not swallow errors and report success.** Any `run(...)` returning a non-zero code must be recorded; partial artifacts may remain and require cleanup or verified atomic output commits.
+- **Do not log raw secrets** from arguments, output, errors, or temporary files. Cap output size to avoid excessive memory usage when capturing via `StringWriter`.
 
-### Kiểm thử nên có
+### Recommended Tests
 
-1. **Provider có mặt**: tìm đúng tên, nhận được `name()` mong đợi.
-2. **Provider vắng mặt**: ứng dụng báo rõ khả năng bị thiếu, không gây `NoSuchElementException` vô nghĩa.
-3. **Lệnh hợp lệ**: `run` trả `0` và artifact thực tế đúng.
-4. **Lệnh sai**: mã khác `0` được xử lý, log có thông tin chẩn đoán và không đưa artifact lỗi vào sử dụng.
-5. **Đường dẫn chứa dấu cách/Unicode**: vẫn hoạt động vì đối số được truyền rời.
-6. **Custom runtime image**: với/không có module công cụ, hành vi `findFirst` phù hợp.
-7. **Nhiều lần hoặc đồng thời**: không ghi đè thư mục và không dùng provider vượt quá mức concurrency được hỗ trợ.
-8. **Dữ liệu đầu vào không tin cậy**: xử lý trong môi trường có quyền và giới hạn tài nguyên phù hợp.
+1. **Provider present**: look up by exact name and verify the expected `name()`.
+2. **Provider absent**: application clearly reports the missing capability without throwing a meaningless `NoSuchElementException`.
+3. **Valid command**: `run` returns `0` and actual artifacts are correct.
+4. **Invalid command**: non-zero code is handled, diagnostics are logged, and faulty artifacts are not used.
+5. **Paths with spaces/Unicode**: still work because arguments are passed individually.
+6. **Custom runtime image**: with/without tool modules, `findFirst` behaves appropriately.
+7. **Repeated or concurrent runs**: do not overwrite directories and do not exceed the provider's supported concurrency.
+8. **Untrusted inputs**: processed in an environment with appropriate permissions and resource limits.
 
-## 10. Lựa chọn sử dụng trong thực tế
+## 10. Practical Selection Guidelines
 
-Đối với một **ứng dụng build/IDE/tooling trên JDK**, hãy dùng `java.util.spi.ToolProvider` khi cần gọi chức năng như `javac`, `jar`, `jlink` với đối số CLI và đọc mã kết quả ngay trong chương trình. API nhỏ, phù hợp tích hợp, nhưng phải quản lý sự tồn tại của provider và vòng đời artifact.
+For a **JDK build/IDE/tooling application**, use `java.util.spi.ToolProvider` when you need to invoke capabilities like `javac`, `jar`, or `jlink` with CLI arguments and read the exit code directly in code. The API is small and easy to integrate, though you must manage provider availability and artifact lifecycles.
 
-Đối với một **dịch vụ server**, trước tiên hỏi có cần cho người dùng nạp/tạo code hay không. Nếu chạy công cụ trên nội dung do bên ngoài cung cấp, **tách môi trường thực thi** để kiểm soát an ninh và tài nguyên, ngay cả khi `ToolProvider` có thể gọi tool thuận tiện trong JVM. Với biên dịch có diagnostics và file manager chuyên sâu, nên dùng `JavaCompiler` ở `javax.tools`.
+For a **server service**, first ask whether users need to upload or generate code. If running tools on externally supplied content, **isolate the execution environment** for security and resource control, even though `ToolProvider` makes in-JVM invocation convenient. For compilation requiring structured diagnostics and advanced file management, use `JavaCompiler` in `javax.tools`.
 
-Đối với một **ứng dụng dùng runtime image tối giản**, hãy kiểm tra tên module cung cấp tool trong quá trình đóng gói, rồi xác nhận bằng `findFirst` lúc chạy. Không coi khả năng tìm `ToolProvider` là tương đương với việc có mọi công cụ JDK.
+For an **application using a minimal runtime image**, verify the tool-providing module names during packaging, then confirm with `findFirst` at runtime. Do not equate the presence of `ToolProvider` with the availability of all JDK tools.
 
-**Tổng quy tắc API:** `findFirst(name)` → kiểm tra `Optional` → chuẩn bị các đối số riêng biệt → `run(out, err, args...)` → kiểm tra mã trả về, output và artifact. Đó là quy trình ổn định từ Java 9 đến các JDK hiện hành.
+**Core API rule:** `findFirst(name)` → check `Optional` → prepare separate arguments → `run(out, err, args...)` → verify return code, output, and artifacts. That workflow has remained stable from Java 9 through current JDKs.
 
-## 11. Tài liệu chính thức
+## 11. Official Documentation
 
-- [Java SE 25 — java.util.spi.ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ToolProvider.html): định nghĩa `findFirst`, `name`, `run`, `description` và hợp đồng mã trả về.
-- [Java SE 17 — java.util.spi.ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/spi/ToolProvider.html): xác nhận API có thể dùng trong ví dụ Java 17+.
-- [Java SE 25 — java.util.ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): đăng ký provider, nạp module/classpath và yêu cầu `uses`.
-- [Java SE 25 — jdk.compiler module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/module-summary.html): `javac` như `ToolProvider` và JavaCompiler SPI.
-- [Java SE 25 — jdk.jartool module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jartool/module-summary.html): `jar` cung cấp ToolProvider.
-- [Java SE 25 — jdk.jlink module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jlink/module-summary.html): `jlink`/`jmod` cung cấp ToolProvider, mô tả runtime image.
-- [Java SE 25 — javax.tools.ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html): API tìm Java compiler khác với `java.util.spi.ToolProvider`.
-- [Java SE 25 — javax.tools.JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): biên dịch có chẩn đoán cấu trúc và file manager.
+- [Java SE 25 — java.util.spi.ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/ToolProvider.html): defines `findFirst`, `name`, `run`, `description`, and the return code contract.
+- [Java SE 17 — java.util.spi.ToolProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/spi/ToolProvider.html): confirms API availability for the Java 17+ examples.
+- [Java SE 25 — java.util.ServiceLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): provider registration, module/classpath loading, and `uses` requirements.
+- [Java SE 25 — jdk.compiler module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/module-summary.html): `javac` as a `ToolProvider` and the JavaCompiler SPI.
+- [Java SE 25 — jdk.jartool module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jartool/module-summary.html): `jar` providing `ToolProvider`.
+- [Java SE 25 — jdk.jlink module](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jlink/module-summary.html): `jlink`/`jmod` providing `ToolProvider` and describing runtime images.
+- [Java SE 25 — javax.tools.ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html): API for obtaining the Java compiler, distinct from `java.util.spi.ToolProvider`.
+- [Java SE 25 — javax.tools.JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): compilation with structured diagnostics and file managers.
 
-Bài viết dùng **những API chuẩn còn được hỗ trợ**, tránh phụ thuộc vào lớp triển khai nội bộ của JDK. Khi đưa vào hệ thống thực, hãy kiểm chứng provider bằng chính **runtime được triển khai**, vì tập công cụ phụ thuộc module đi kèm.
+This article uses **standard, currently supported APIs** and avoids relying on internal JDK implementation classes. When deploying to production, verify providers on the actual **deployed runtime**, because the available tool set depends on included modules.

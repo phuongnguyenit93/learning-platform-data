@@ -1,53 +1,53 @@
-# Dấu gạch chéo ngược và đường dẫn trong Java text block
+# Backslashes and File Paths in Java Text Blocks
 
-## 1. Vấn đề cốt lõi: text block không phải chuỗi “raw”
+## 1. Core Issue: A Text Block Is Not a "Raw" String
 
-Từ **Java 15**, text block (`""" ... """`) là cú pháp chuẩn để viết `String` nhiều dòng. Nó giúp đọc văn bản dễ hơn, nhưng **không làm mất ý nghĩa đặc biệt của dấu gạch chéo ngược** (`\`). Bên trong text block, Java vẫn xử lý escape sequence như trong string literal `"..."` thông thường. Vì thế, muốn tạo **một dấu `\` thật trong giá trị chuỗi**, phải viết **`\\` trong mã nguồn Java**.
+Since **Java 15**, text blocks (`""" ... """`) have been the standard syntax for writing multiline `String` literals. They make text easier to read, but **they do not remove the special meaning of the backslash** (`\`). Inside a text block, Java still processes escape sequences just as it does in an ordinary `"..."` string literal. Therefore, to produce **a literal `\` character in the string value**, you must write **`\\` in Java source code**.
 
-Đây là điểm dễ gây lỗi khi nhúng đường dẫn Windows, đường dẫn mạng UNC, mẫu regex hoặc JSON vào text block. Ví dụ, ký tự `\` trước chữ `n` có thể tạo **xuống dòng**, còn trước chữ `t` có thể tạo **tab**, thay vì giữ nguyên hai ký tự thuộc tên đường dẫn.
+This is a common pitfall when embedding Windows paths, UNC network paths, regex patterns, or JSON into text blocks. For example, a `\` before `n` can produce a **newline**, and before `t` can produce a **tab**, rather than preserving those two characters as part of a path name.
 
-Trong bài này, cần phân biệt ba tầng:
+In this lesson, distinguish three layers:
 
-1. **Mã nguồn Java:** những ký tự lập trình viên gõ, ví dụ `"C:\\data\\file.txt"`.
-2. **Giá trị `String` khi chương trình chạy:** ký tự thực sự có trong bộ nhớ, ví dụ `C:\data\file.txt` (mỗi dấu `\` ở đây là một ký tự).
-3. **Cách một hệ thống khác diễn giải chuỗi đó:** `Path`, regex engine hay JSON parser có quy tắc riêng; Java text block không tự xử lý thay chúng.
+1. **Java source code:** the characters the developer types, such as `"C:\\data\\file.txt"`.
+2. **Runtime `String` value:** the actual characters in memory, such as `C:\data\file.txt` (each `\` here is a single character).
+3. **How another system interprets that string:** `Path`, a regex engine, or a JSON parser each have their own rules; a Java text block does not handle those rules on their behalf.
 
-**Nguyên tắc:** Việc một chuỗi trông giống đường dẫn không khiến Java tự tắt escape. Không dùng text block với kỳ vọng rằng mọi dấu `\` sẽ được giữ nguyên.
+**Rule:** Looking like a file path does not cause Java to disable escape processing. Do not use a text block expecting every `\` to be kept verbatim.
 
-## 2. `\\` vẫn là cách ghi một dấu backslash
+## 2. `\\` Remains the Way to Write a Backslash
 
-Các escape dưới đây đều có ý nghĩa trong **text block** lẫn **string literal** Java.
+The following escapes have their standard meaning in both **text blocks** and Java **string literals**.
 
-| Ký tự trong **mã nguồn Java** | Ký tự thực sự trong `String` | Hệ quả với đường dẫn |
+| Characters in **Java source** | Actual character in `String` | Effect on file paths |
 | --- | --- | --- |
-| `\\` | Một dấu `\` | Cách viết đúng khi cần dấu phân cách Windows trong literal. |
-| `\n` | Một ký tự xuống dòng LF | Tên/đường dẫn bị chèn xuống dòng ngoài ý muốn. |
-| `\t` | Một ký tự tab | Đường dẫn bị chèn tab ngoài ý muốn. |
-| `\r` | Một ký tự carriage return | Có thêm ký tự điều khiển, khó nhận ra khi in. |
-| `\b` | Một ký tự backspace | Không phải ký tự `\` và `b` trong tên đường dẫn. |
-| `\f` | Một ký tự form feed | Không phải dấu `\` theo sau chữ `f`. |
-| `\s` | Một dấu cách U+0020 | Không tạo ra `\`; đôi khi dùng để giữ khoảng trắng cuối dòng. |
-| `\` ngay trước dấu xuống dòng *thực* | Không thêm ký tự xuống dòng tại vị trí đó | Đây là **line continuation** trong text block. |
+| `\\` | A single `\` | Correct way to write a Windows path separator in a literal. |
+| `\n` | An LF newline character | An unintended newline is inserted into the name/path. |
+| `\t` | A tab character | An unintended tab is inserted into the path. |
+| `\r` | A carriage return character | Adds a control character that is hard to spot when printed. |
+| `\b` | A backspace character | Not the characters `\` and `b` in a path name. |
+| `\f` | A form feed character | Not a `\` followed by the letter `f`. |
+| `\s` | A space character U+0020 | Does not produce `\`; sometimes used to preserve trailing spaces. |
+| `\` immediately before an *actual* line terminator | Adds no newline character at that position | This is **line continuation** in a text block. |
 
-Một backslash đứng trước các chữ không tạo escape hợp lệ, ví dụ `\p` hoặc `\D`, có thể dẫn đến lỗi biên dịch `illegal escape character`. Đặc biệt, `\u` còn liên quan đến xử lý Unicode escape ở bước đọc mã nguồn, vì vậy đường dẫn như `C:\users` càng không thể gõ nguyên một dấu `\` rồi mong được giữ lại.
+A backslash followed by letters that do not form a valid escape, such as `\p` or `\D`, can cause an `illegal escape character` compile-time error. In particular, `\u` also triggers Unicode escape processing when reading source code, so a path like `C:\users` certainly cannot be typed with a single `\` and expected to survive intact.
 
-Lưu ý: Trong text block, dấu nháy kép đơn lẻ `"` thường không cần escape, nhưng **dấu backslash vẫn cần**. Java xử lý nội dung text block theo thứ tự: chuẩn hóa xuống dòng nguồn về LF → loại lề chung và khoảng trắng cuối dòng → diễn giải escape. Điều này giải thích vì sao escape `\\` được chuyển thành một backslash trong giá trị cuối cùng.
+Note: In a text block, a standalone double quote `"` usually does not need to be escaped, whereas **backslashes still do**. Java processes text block content in order: normalize source line terminators to LF → strip common indentation and trailing whitespace → interpret escapes. This explains why `\\` becomes a single backslash in the final value.
 
-## 3. Đường dẫn Windows: viết giống nhau trong hai loại literal
+## 3. Windows Paths: Written the Same Way in Both Literals
 
-Giả sử giá trị mong muốn khi chương trình chạy là:
+Suppose the desired runtime value is:
 
 ```text
 C:\Users\Lan\Documents\report.txt
 ```
 
-Với string literal một dòng:
+With a single-line string literal:
 
 ```java
 String literal = "C:\\Users\\Lan\\Documents\\report.txt";
 ```
 
-Với text block, **vẫn phải viết hai dấu backslash** cho mỗi dấu cần giữ, và có thể đặt dấu đóng `"""` trên cùng dòng nội dung cuối để không thêm LF:
+With a text block, you **still must write two backslashes** for each one to keep, and you can place the closing `"""` on the same line as the final content to avoid adding an LF:
 
 ```java
 String block = """
@@ -56,22 +56,22 @@ String block = """
 System.out.println(literal.equals(block)); // true
 ```
 
-Các khoảng trắng thụt đầu dòng trong mã nguồn được Java bỏ phần lề chung. Giá trị thực tế của cả hai biến có **bốn dấu backslash**, không có khoảng trắng thụt đầu và không có dấu xuống dòng cuối.
+The leading indentation spaces in the source are stripped by Java as common indentation. The actual value of both variables has **four backslashes**, no leading indentation spaces, and no trailing newline.
 
-Khi chuỗi chỉ có **một dòng ngắn**, string literal thường rõ ràng hơn text block. Text block có ích chủ yếu khi cần một đoạn nhiều dòng, ví dụ nhiều đường dẫn hoặc một mẫu cấu hình lớn.
+When a string is only **a short single line**, a regular string literal is usually clearer than a text block. Text blocks are mainly useful when you need a multiline block, such as multiple paths or a large configuration template.
 
-### 3.1. Lỗi âm thầm với `\n` và `\t`
+### 3.1. Silent Bugs with `\n` and `\t`
 
-Đoạn sau **vẫn có thể biên dịch**, nhưng **không mang giá trị đường dẫn tác giả muốn**:
+The following snippet **can still compile**, yet **does not hold the path the author intended**:
 
 ```java
 String wrong = """
         D:\new\test""";
 ```
 
-Java diễn giải `\n` thành LF và `\t` thành tab. Giá trị vì thế không chứa đường dẫn nguyên văn `D:\new\test`. Đây là loại lỗi nguy hiểm hơn lỗi biên dịch vì mã có thể chạy nhưng tạo đường dẫn sai.
+Java interprets `\n` as LF and `\t` as tab. The value therefore does not contain the literal path `D:\new\test`. This kind of bug is more dangerous than a compile error because the code runs but produces the wrong path.
 
-Viết đúng:
+Correct form:
 
 ```java
 String correct = """
@@ -80,17 +80,17 @@ String correct = """
 System.out.println(correct.equals("D:\\new\\test")); // true
 ```
 
-Ngược lại, một đoạn như `C:\Program Files` có thể bị Java báo lỗi biên dịch vì `\P` không phải escape hợp lệ. Cả hai trường hợp đều có cùng cách phòng tránh: **dùng `\\` cho backslash xuất hiện trong mã nguồn Java**.
+Conversely, something like `C:\Program Files` will trigger a compile error in Java because `\P` is not a valid escape. Both cases share the same prevention: **use `\\` for every backslash that appears in Java source code**.
 
-### 3.2. Đường dẫn mạng UNC cần hai backslash thật ở đầu
+### 3.2. UNC Network Paths Need Two Literal Backslashes at the Start
 
-Trên Windows, một đường dẫn mạng có thể bắt đầu bằng **hai dấu `\`**:
+On Windows, a network path can begin with **two `\` characters**:
 
 ```text
 \\server\share\file.txt
 ```
 
-Trong mã nguồn Java, hai dấu backslash đầu giá trị phải được biểu diễn bằng **bốn dấu**:
+In Java source code, those two leading backslashes must be represented with **four backslashes**:
 
 ```java
 String unc = """
@@ -99,11 +99,11 @@ String unc = """
 System.out.println(unc.equals("\\\\server\\share\\file.txt")); // true
 ```
 
-Đếm theo cặp: `\\\\` trong mã nguồn trở thành `\\` trong giá trị; mỗi `\\` ở phần còn lại trở thành một `\`. Nếu vô tình chỉ viết `\\server` ở đầu mã nguồn, giá trị chỉ còn **một** `\` ban đầu và không giữ đúng dạng UNC.
+Count in pairs: `\\\\` in source becomes `\\` in the value; each `\\` in the remainder becomes one `\`. If you accidentally write only `\\server` at the start of the source, the value has only **one** leading `\` and does not preserve the UNC format.
 
-## 4. Ví dụ Java đầy đủ, chạy được từ Java 15+
+## 4. Complete Runnable Java 15+ Example
 
-Lưu thành **`TextBlockBackslashPaths.java`**. Chương trình không truy cập hệ thống tệp nên có thể kiểm tra **nội dung chuỗi** trên cả Windows, Linux và macOS.
+Save as **`TextBlockBackslashPaths.java`**. The program does not access the filesystem, so it can verify **string contents** on Windows, Linux, and macOS alike.
 
 ```java
 public class TextBlockBackslashPaths {
@@ -150,14 +150,14 @@ public class TextBlockBackslashPaths {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên (text block đã là tính năng chính thức từ Java 15; **không cần cờ preview**):
+Compile and run with JDK 17 or later (text blocks have been a standard feature since Java 15; **no preview flag needed**):
 
 ```bash
 javac -encoding UTF-8 TextBlockBackslashPaths.java
 java TextBlockBackslashPaths
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 same=true
@@ -169,22 +169,22 @@ unc=true
 paths=2
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-- `same=true`: string literal và text block tạo cùng một dãy ký tự, kiểm tra bằng `String.equals`.
-- `slashes=4`: mỗi `\\` trong mã nguồn tạo một `\` ở giá trị, đúng bốn dấu phân cách của đường dẫn ví dụ.
-- `hasTrailingLF=true`: khi dấu đóng ở dòng riêng, dấu xuống dòng sau nội dung cũng thuộc `String`.
-- `wrongContainsLF=true` và `wrongContainsTab=true`: nguồn viết sai đã bị diễn giải thành ký tự điều khiển.
-- `unc=true`: text block tạo chính xác hai backslash mở đầu của đường dẫn mạng UNC.
-- `paths=2`: `String.lines()` đọc hai dòng đường dẫn từ text block và không tạo thêm một dòng rỗng chỉ vì có LF kết thúc.
+- `same=true`: the string literal and text block produce the exact same character sequence, verified with `String.equals`.
+- `slashes=4`: each `\\` in source produces one `\` in the value, matching the four separators in the example path.
+- `hasTrailingLF=true`: when the closing delimiter is on its own line, the newline after the content is also part of the `String`.
+- `wrongContainsLF=true` and `wrongContainsTab=true`: the mistyped source was interpreted as control characters.
+- `unc=true`: the text block produces the exact two leading backslashes of the UNC network path.
+- `paths=2`: `String.lines()` reads the two path lines from the text block and does not create an extra empty line just because of the trailing LF.
 
-Hãy phân biệt việc **chuỗi đã được tạo đúng** với việc **đường dẫn có tồn tại**. Chương trình này chỉ kiểm tra nội dung `String`; nó không khẳng định các đường dẫn Windows có tồn tại trên máy đang chạy.
+Distinguish between **a string being constructed properly** and **the path existing on disk**. This program only checks `String` contents; it does not assert that those Windows paths exist on the machine running it.
 
-## 5. Dấu backslash ở cuối dòng: hai ý nghĩa hoàn toàn khác
+## 5. Backslashes at the End of a Line: Two Completely Different Meanings
 
-Trong text block, dấu `\` ngay trước **xuống dòng vật lý của mã nguồn** là cú pháp **line continuation**: Java loại bỏ xuống dòng đó khỏi giá trị. Đây **không phải** cách ghi một dấu backslash cuối đường dẫn.
+In a text block, a `\` immediately before a **physical source line break** is **line-continuation** syntax: Java removes that line break from the value. It is **not** how you write a trailing backslash at the end of a path.
 
-Ví dụ, xét biểu thức minh họa đặt trong một phương thức:
+For example, consider this illustrative expression inside a method:
 
 ```java
 String joined = """
@@ -196,15 +196,15 @@ System.out.println(
 ); // true
 ```
 
-Phân tích phần cuối của dòng đầu: có **ba** dấu backslash liên tiếp trong mã nguồn. Hai dấu đầu (`\\`) trở thành **một** dấu backslash thật; dấu thứ ba cùng xuống dòng thực phía sau là **line continuation**, nên `log.txt` nối liền ngay sau dấu `\`. Kết quả là một đường dẫn một dòng: `C:\temp\log.txt`.
+Analyzing the end of the first line: there are **three** consecutive backslashes in the source. The first two (`\\`) become **one** literal backslash; the third together with the physical line break after it is a **line continuation**, so `log.txt` joins immediately after `\`. The result is a single-line path: `C:\temp\log.txt`.
 
-Tuy hợp lệ, cách viết này khó đếm dấu backslash, vì vậy khi chỉ có một đường dẫn hãy ưu tiên string literal một dòng `"C:\\temp\\log.txt"` hoặc text block với dấu đóng ở ngay cuối dòng nội dung.
+Although valid, this form makes backslashes hard to count, so for a single path prefer a single-line string literal `"C:\\temp\\log.txt"` or a text block with the closing delimiter at the end of the content line.
 
-Nếu cuối dòng nguồn có **hai** backslash (`\\`) rồi xuống dòng thực, hai dấu đó là escape cho **một backslash thật**; chúng **không** tự xóa xuống dòng. Cần đọc riêng từng cặp escape và dấu xuống dòng sau chúng.
+If a source line ends with **two** backslashes (`\\`) followed by a physical line break, those two characters escape **one literal backslash**; they do **not** strip the line break. Read each escape pair and the line break after it separately.
 
-### 5.1. Đừng vô tình thêm `\n` cuối đường dẫn
+### 5.1. Do Not Accidentally Add `\n` at the End of a Path
 
-Hai giá trị này không giống nhau:
+These two values are not the same:
 
 ```java
 String oneLine = """
@@ -218,11 +218,11 @@ System.out.println(oneLine.endsWith("\n"));   // false
 System.out.println(endsWithLf.endsWith("\n")); // true
 ```
 
-Dấu LF cuối có thể làm thao tác xử lý đường dẫn thất bại. Đặt dấu đóng `"""` ngay sau ký tự nội dung cuối khi muốn chuỗi không có `\n` cuối; nếu chủ đích giữ LF, đặt dấu đóng ở dòng riêng. Không nên tùy tiện gọi `trim()` hoặc `strip()` để sửa mọi chuỗi, vì chúng còn có thể xóa khoảng trắng thật trong dữ liệu.
+A trailing LF can cause path operations to fail. Place the closing `"""` immediately after the last content character when you want no trailing `\n`; if you intentionally want the LF, place the closing delimiter on its own line. Do not casually call `trim()` or `strip()` to fix every string, as they can also remove meaningful whitespace in data.
 
-### 5.2. Nhiều đường dẫn: ứng dụng phù hợp của text block
+### 5.2. Multiple Paths: A Good Use Case for Text Blocks
 
-Khi cần danh sách gồm nhiều dòng, text block giúp thể hiện bố cục rõ ràng:
+When you need a multiline list, a text block lays it out clearly:
 
 ```java
 String pathList = """
@@ -235,18 +235,18 @@ for (String pathText : pathList.lines().toList()) {
 }
 ```
 
-Đầu ra hiển thị:
+Displayed output:
 
 ```text
 C:\data\input.csv
 C:\data\output.csv
 ```
 
-`String.lines()` trả về các dòng đã bỏ dấu kết thúc dòng, nên mỗi phần tử ở đây là một chuỗi đường dẫn riêng, **không** mang LF cuối. Ví dụ này chỉ xử lý văn bản; nếu cần mở tệp, hãy biến các giá trị hợp lệ thành `Path` theo quy tắc của hệ điều hành hiện tại.
+`String.lines()` returns lines with line terminators stripped, so each element here is an individual path string **without** a trailing LF. This example only processes text; if you need to open files, convert valid values into `Path` according to the current operating system's rules.
 
-## 6. Khi nên dùng `Path` thay vì tự ghép chuỗi đường dẫn
+## 6. When to Use `Path` Instead of Building Path Strings Manually
 
-Backslash trong mã nguồn và dấu phân cách của hệ điều hành là hai vấn đề khác nhau. Trong Java hiện đại, khi thao tác với hệ thống tệp, thường nên dùng **`java.nio.file.Path`** và `Files`:
+Backslashes in source code and operating-system path separators are two separate concerns. In modern Java, when working with the filesystem, usually prefer **`java.nio.file.Path`** and `Files`:
 
 ```java
 import java.nio.file.Path;
@@ -255,33 +255,33 @@ Path relative = Path.of("data", "reports", "2026.txt");
 System.out.println(relative.getNameCount()); // 3
 ```
 
-`Path.of` ghép các **thành phần** theo file system của máy đang chạy. Ta không phải tự viết `"data\\reports\\2026.txt"` hoặc `"data/reports/2026.txt"` khi xây một đường dẫn tương đối gồm ba thành phần.
+`Path.of` joins **components** according to the running machine's filesystem. You do not need to hardcode `"data\\reports\\2026.txt"` or `"data/reports/2026.txt"` when constructing a three-part relative path.
 
-Nếu dữ liệu thực sự là đường dẫn Windows tuyệt đối do chương trình dùng trên Windows, có thể viết:
+If the data genuinely is an absolute Windows path used by a program running on Windows, you can write:
 
 ```java
 Path windowsPath = Path.of("C:\\Users\\Lan\\Documents\\report.txt");
 ```
 
-Nhưng **`Path.of` không có chức năng “gỡ escape Java”**. Khi chương trình chạy, nó nhận giá trị `String` đã được trình biên dịch xử lý; nếu chuỗi chứa LF/tab do gõ sai `\n`/`\t` thì `Path.of` không thể đoán rằng bạn vốn muốn backslash.
+However, **`Path.of` does not "unescape Java"**. At runtime it receives a `String` already processed by the compiler; if the string contains LF/tab due to mistyping `\n`/`\t`, `Path.of` cannot guess that you meant backslashes.
 
-Cũng không nên nhầm việc chương trình Java chạy trên Unix với việc đang dùng đường dẫn Windows: `Path.of("C:\\data\\file.txt")` được phân tích theo file system hiện hành, nên trên Unix không mang cùng ngữ nghĩa đường dẫn Windows. Dùng `Path` để thao tác với **file system hiện tại**; khi chỉ cần lưu, trao đổi, hiển thị một chuỗi đường dẫn của nền tảng khác, hãy giữ nó như dữ liệu chuỗi hoặc dùng cơ chế phân tích riêng phù hợp.
+Also do not confuse running a Java program on Unix with using Windows paths: `Path.of("C:\\data\\file.txt")` is parsed according to the active filesystem, so on Unix it does not carry the same Windows path semantics. Use `Path` when interacting with the **current filesystem**; when merely storing, exchanging, or displaying a path string for another platform, keep it as string data or use a dedicated parser suited to that format.
 
-**Một lưu ý quan trọng về dữ liệu nhận lúc chạy:** nếu người dùng nhập `C:\data\file.txt` hay ứng dụng đọc giá trị đó từ tệp cấu hình ở dạng **văn bản thực tế**, Java **không xử lý lại Java source escape** cho giá trị `String` đã có. Cần hai backslash `\\` chỉ khi *viết literal bên trong mã nguồn Java*. Không tự nhân đôi backslash trong đường dẫn đã đọc vào bộ nhớ nếu không có yêu cầu định dạng khác.
+**Important note on runtime input:** if a user enters `C:\data\file.txt` or the application reads that value from a config file as **actual text**, Java **does not re-process Java source escapes** on an existing `String`. Doubling backslashes (`\\`) is only needed when *writing a literal inside Java source code*. Do not double backslashes in a path already read into memory unless another target format requires it.
 
-## 7. Khi có nhiều lớp escape: JSON và regex
+## 7. Multiple Layers of Escaping: JSON and Regex
 
-Ngoài đường dẫn, một số trường hợp khiến người học tưởng rằng text block tự bỏ escape. Thực tế có thể cần **nhiều lần escape cho nhiều bộ phân tích khác nhau**.
+Beyond file paths, certain cases lead learners to think text blocks skip escaping. In fact, you may need **multiple layers of escaping for different parsers**.
 
-### 7.1. Đường dẫn nằm trong văn bản JSON
+### 7.1. A Path Inside JSON Text
 
-JSON sử dụng dấu `\` làm ký tự escape của **riêng JSON**. Để chuỗi JSON biểu diễn đường dẫn `C:\data\report.txt`, văn bản JSON phải có **hai backslash** ở mỗi vị trí:
+JSON uses `\` as **JSON's own** escape character. For a JSON string to represent the path `C:\data\report.txt`, the JSON text itself must have **two backslashes** at each separator:
 
 ```json
 {"path":"C:\\data\\report.txt"}
 ```
 
-Nếu bạn **nhúng chính văn bản JSON đó vào mã nguồn text block Java**, lại phải escape thêm một lần cho Java:
+If you **embed that exact JSON text into a Java text block in source code**, you must escape once more for Java:
 
 ```java
 String jsonBlock = """
@@ -291,16 +291,16 @@ String sameJson = "{\"path\":\"C:\\\\data\\\\report.txt\"}";
 System.out.println(jsonBlock.equals(sameJson)); // true
 ```
 
-Đọc từ ngoài vào trong:
+Reading from outside in:
 
-1. `\\\\` trong **Java source** thành `\\` trong **giá trị `String`**.
-2. JSON parser, khi thực sự phân tích văn bản JSON đó, chuyển `\\` thành **một backslash** trong trường `path`.
+1. `\\\\` in **Java source** becomes `\\` in the **`String` value**.
+2. A JSON parser, when actually parsing that JSON text, converts `\\` into **one backslash** in the `path` field.
 
-Text block không tự parse JSON. Việc hai đoạn Java bằng nhau chỉ chứng minh rằng chúng sinh **cùng văn bản JSON**, chưa kiểm tra giá trị sau khi JSON parser xử lý. Với chương trình thực tế, nên để thư viện JSON serialize dữ liệu thay vì tự viết JSON bằng nối chuỗi khi nội dung động có dấu nháy, backslash hoặc ký tự điều khiển.
+Text blocks do not parse JSON. Showing that the two Java expressions are equal only proves they produce **the same JSON text**, not that a JSON parser has processed the value. In production code, let a JSON library serialize data instead of writing JSON by string concatenation when dynamic content may contain quotes, backslashes, or control characters.
 
-### 7.2. Backslash trong biểu thức chính quy
+### 7.2. Backslashes in Regular Expressions
 
-Java regex engine cũng dùng `\` làm ký tự escape. Mẫu regex để khớp **một backslash thật** cần giá trị runtime gồm **hai backslash** (`\\`). Vì mã nguồn Java vẫn phải escape từng backslash, mã nguồn có **bốn**:
+The Java regex engine also uses `\` as an escape character. A regex pattern to match **one literal backslash** requires a runtime value of **two backslashes** (`\\`). Since Java source still has to escape each backslash, the source contains **four**:
 
 ```java
 String regexFromLiteral = "\\\\";
@@ -316,18 +316,18 @@ System.out.println(
 ); // C:/logs/app.txt
 ```
 
-Ở đây, text block **không phải regex raw string**. Cần phân biệt lớp escape của Java và lớp escape của regex. Nếu chỉ cần thay **ký tự cố định**, cách dễ hiểu hơn là dùng `String.replace`:
+Here, a text block **is not a raw regex string**. You must separate Java's escape layer from the regex escape layer. If you only need to replace a **fixed character**, a clearer approach is `String.replace`:
 
 ```java
 String normalizedForDisplay = "C:\\logs\\app.txt".replace('\\', '/');
 System.out.println(normalizedForDisplay); // C:/logs/app.txt
 ```
 
-Phép thay thế này là **biến đổi văn bản**, không có nghĩa mọi đường dẫn trên mọi hệ điều hành đều trở nên hợp lệ hay tương đương. Khi làm việc với tệp thực, ưu tiên API `Path`.
+This replacement is a **text transformation**; it does not mean every path on every operating system becomes valid or equivalent. When working with real files, prefer the `Path` API.
 
-## 8. Cách phát hiện lỗi backslash khó nhìn
+## 8. Spotting Subtle Backslash Bugs
 
-Khi một đường dẫn in ra trông bất thường, hãy kiểm tra nội dung từng ký tự thay vì chỉ nhìn chuỗi trên màn hình. Một hàm hỗ trợ hiển thị các ký tự đặc biệt:
+When a printed path looks strange, inspect its characters one by one rather than relying only on how the string looks on screen. A helper function to reveal special characters:
 
 ```java
 static String visible(String text) {
@@ -339,7 +339,7 @@ static String visible(String text) {
 }
 ```
 
-Đặt hàm này vào một class Java và gọi khi debug:
+Put this method in a Java class and call it while debugging:
 
 ```java
 String mistaken = """
@@ -348,9 +348,9 @@ String mistaken = """
 System.out.println(visible(mistaken)); // D:\new\test
 ```
 
-**Phân biệt khi đọc đầu ra:** kết quả hiển thị có hai ký tự `\` và `n` tại vị trí LF, hai ký tự `\` và `t` tại vị trí tab; đó là **ký hiệu minh họa ký tự điều khiển**, không phải bằng chứng rằng chuỗi gốc có backslash. Hãy đọc mã của `visible` để biết vì sao ký tự điều khiển được thay bằng ký hiệu dễ nhận. Nếu cần kiểm tra từng đơn vị ký tự, dùng `charAt(i)` hoặc `codePoints()`.
+**Be careful when reading the output:** the displayed result has the two characters `\` and `n` where LF is, and `\` and `t` where tab is; those are **display markers for control characters**, not proof that the original string held backslashes. Read the code of `visible` to see why control characters are replaced with readable markers. To inspect every character unit directly, use `charAt(i)` or `codePoints()`.
 
-Có thể so sánh trực tiếp giá trị sau khi tạo text block:
+You can also compare the value directly after creating the text block:
 
 ```java
 String expected = "C:\\data\\file.txt";
@@ -358,60 +358,60 @@ String actual = """
         C:\\data\\file.txt""";
 
 if (!expected.equals(actual)) {
-    throw new AssertionError("Text block không giữ đúng đường dẫn");
+    throw new AssertionError("Text block did not preserve the expected path");
 }
 ```
 
-Đoạn kiểm tra này đặt bên trong một phương thức, ví dụ `main`; nó dùng `equals` để xác nhận nội dung, thay vì `==` (so sánh tham chiếu).
+This check belongs inside a method such as `main`; it uses `equals` to verify content rather than `==` (reference comparison).
 
-## 9. Lỗi thường gặp và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai? | Cách xử lý |
+| Mistake | Why is it wrong? | How to fix |
 | --- | --- | --- |
-| Gõ `C:\new\test` trực tiếp bên trong text block | `\n` và `\t` trở thành LF/tab. | Viết `C:\\new\\test` trong mã nguồn. |
-| Gõ đường dẫn chứa `\P` hoặc `\D` | Không phải escape hợp lệ của Java. | Dùng `\\` cho mỗi backslash thật. |
-| Gõ sai `\u` trong tên đường dẫn | Unicode escape được xử lý rất sớm trong mã nguồn Java; có thể gây lỗi biên dịch. | Dùng cặp `\\`, đừng gõ một backslash trước chữ `u`. |
-| Dùng `\\server` ở đầu source cho UNC | `\\` ở mã nguồn chỉ còn một backslash trong giá trị. | Viết `\\\\server` ở đầu source. |
-| Đặt dấu đóng text block trên dòng riêng khi chỉ muốn một path | Vô tình có LF cuối. | Đặt dấu đóng ngay sau ký tự cuối của đường dẫn hoặc thiết kế nội dung rõ LF. |
-| Viết `\` ở cuối dòng nguồn để giữ backslash | Dấu đó có thể là line continuation, làm mất xuống dòng. | Dùng `\\` cho backslash; hiểu riêng việc có/không có LF. |
-| Nhân đôi backslash sau khi đã đọc `String` từ input | Java không xử lý source escape lần thứ hai ở runtime. | Chỉ escape khi cần serialize sang một định dạng đích có quy tắc escape. |
-| Tưởng text block tự escape JSON/regex | Java và JSON/regex là các lớp phân tích riêng. | Đếm escape theo từng lớp hoặc dùng thư viện phù hợp. |
+| Typing `C:\new\test` directly inside a text block | `\n` and `\t` become LF and tab. | Write `C:\\new\\test` in source code. |
+| Typing a path containing `\P` or `\D` | Not valid Java escape sequences. | Use `\\` for every literal backslash. |
+| Mistyping `\u` in a path name | Unicode escapes are processed very early in Java source; may cause a compile error. | Use `\\`; never put a single backslash before `u`. |
+| Using `\\server` at the start of source for a UNC path | `\\` in source leaves only one backslash in the value. | Write `\\\\server` at the start of source. |
+| Putting the closing delimiter on its own line for a single path | Unintentionally includes a trailing LF. | Place the closing delimiter immediately after the last character of the path, or design the content around LF intentionally. |
+| Writing `\` at the end of a source line to keep a backslash | That backslash acts as line continuation, stripping the newline. | Use `\\` for a backslash; handle the presence/absence of LF separately. |
+| Doubling backslashes on a `String` already read from input | Java does not re-process source escapes at runtime. | Escape only when serializing to a target format that has its own escape rules. |
+| Assuming text blocks auto-escape JSON/regex | Java and JSON/regex are separate parsing layers. | Count escapes per layer or use an appropriate library. |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** Text block sau có giữ nguyên đường dẫn mong muốn `D:\new\test` không?
+**Question 1.** Does the following text block preserve the intended path `D:\new\test`?
 
 ```java
 String p = """
         D:\new\test""";
 ```
 
-**Trả lời:** Không. `\n` là LF và `\t` là tab. Phải ghi `D:\\new\\test` trong source.
+**Answer:** No. `\n` is LF and `\t` is tab. You must write `D:\\new\\test` in source.
 
-**Câu 2.** Nếu cần đường dẫn UNC có **hai** backslash thật ở đầu, mã nguồn Java cần bao nhiêu dấu backslash ở đầu?
+**Question 2.** If you need a UNC path with **two** literal leading backslashes, how many backslashes are needed at the start in Java source code?
 
-**Trả lời:** Bốn dấu, viết `\\\\server` trong source để tạo `\\server` trong chuỗi.
+**Answer:** Four—write `\\\\server` in source to produce `\\server` in the string.
 
-**Câu 3.** Dấu `\` ngay trước xuống dòng thực của text block có tác dụng gì?
+**Question 3.** What does a `\` immediately before a physical line break in a text block do?
 
-**Trả lời:** Nó là line continuation, loại bỏ dấu xuống dòng đó. Muốn **một** backslash thật trong chuỗi cần cặp `\\`; nếu ghép dòng có cả backslash thật, phải xét cả hai cơ chế.
+**Answer:** It is a line continuation, removing that line break. To get **one** literal backslash in the string, you need `\\`; if joining lines that also end in a literal backslash, account for both mechanisms.
 
-**Câu 4.** Giá trị đọc từ một file cấu hình có đường dẫn `C:\data\file.txt` có tự động bị Java đổi `\f` thành form feed không?
+**Question 4.** If a value read from a configuration file has the path `C:\data\file.txt`, does Java automatically turn `\f` into a form feed?
 
-**Trả lời:** Không theo cú pháp Java literal: bộ biên dịch chỉ xử lý escape của **mã nguồn**. Giá trị runtime được đọc là gì còn tùy parser của file cấu hình; nếu parser ấy có quy tắc escape riêng thì phải áp dụng quy tắc của nó.
+**Answer:** Not by Java literal syntax: the compiler only processes escapes in **source code**. What runtime value is read depends on the config file's parser; if that parser has its own escape rules, its rules apply.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Text block là `String`, không phải raw string.** Một backslash thật trong giá trị cần `\\` trong mã nguồn.
-- Đường dẫn Windows có `\n`, `\t`, `\u` và các tổ hợp khác đặc biệt dễ gây lỗi hoặc biến dạng dữ liệu.
-- Dấu `\` cuối dòng nguồn có thể nối dòng; dấu đóng `"""` trên dòng riêng thường giữ lại LF cuối.
-- Đường dẫn mạng UNC có **hai backslash thật ở đầu**, nên cần **bốn backslash trong Java source**.
-- Khi làm việc với file thực, ưu tiên `Path.of` và `Files`; khi làm việc với JSON/regex, phân biệt rõ các lớp escape.
-- Chỉ thêm escape vào **literal trong mã nguồn** hoặc định dạng yêu cầu escape; không tự thay đổi chuỗi đã đọc từ hệ thống.
+- **A text block is a `String`, not a raw string.** One literal backslash in the value requires `\\` in source code.
+- Windows paths containing `\n`, `\t`, `\u`, and similar combinations are especially prone to errors or silent data corruption.
+- A trailing `\` on a source line can join lines; a closing `"""` on its own line usually retains a trailing LF.
+- A UNC network path starts with **two literal backslashes**, requiring **four backslashes in Java source**.
+- When working with real files, prefer `Path.of` and `Files`; when working with JSON/regex, clearly separate escape layers.
+- Add escapes only to **literals in source code** or formats requiring escaping; do not alter strings already read from the system.
 
-### Tài liệu Java hiện còn áp dụng
+### Current Applicable Java Documentation
 
-- [Oracle — Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): cú pháp text block, dòng cuối, escape, xử lý lề và line continuation.
-- [Java Language Specification `3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): định nghĩa cú pháp và giá trị text block.
-- [Java Language Specification `3.3 — Unicode Escapes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.3): xử lý Unicode escape trong mã nguồn Java.
-- [Java SE API — `Path`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): cách biểu diễn và thao tác với đường dẫn theo file system.
+- [Oracle — Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html): text block syntax, final line, escapes, indentation handling, and line continuation.
+- [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6): syntax and value definition of text blocks.
+- [Java Language Specification §3.3 — Unicode Escapes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.3): Unicode escape processing in Java source code.
+- [Java SE API — `Path`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): representing and manipulating filesystem paths.

@@ -1,23 +1,23 @@
-# Java 7 — AutoCloseable: Quản lý tài nguyên được tạo, được mượn hoặc được chia sẻ
+# Java 7 — AutoCloseable: Managing Created, Borrowed, or Shared Resources
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Một đối tượng triển khai `AutoCloseable` cung cấp phương thức `close()` để kết thúc việc sử dụng tài nguyên. Từ Java 7, câu lệnh **try-with-resources** (`try (...) { ... }`) giúp đóng tài nguyên đã được quản lý trong phạm vi `try` khi rời phạm vi đó, kể cả khi công việc ném ngoại lệ. Đây vẫn là cơ chế quan trọng trong Java 17+ và các JDK hiện đại.
+An object implementing `AutoCloseable` provides a `close()` method to end resource usage. Since Java 7, the **try-with-resources** statement (`try (...) { ... }`) ensures resources managed within the `try` scope are closed upon leaving that scope, even when work throws an exception. This remains an important mechanism in Java 17+ and modern JDKs.
 
-Nhưng có một câu hỏi **quan trọng hơn cú pháp**: **Ai sở hữu quyền và trách nhiệm đóng đối tượng này?** Cùng một đối tượng `AutoCloseable` có thể được:
+However, there is a question **more important than syntax**: **Who owns the right and responsibility to close this object?** The same `AutoCloseable` object can be:
 
-1. **Tạo và sở hữu tại đây (owned):** hàm/khối mở nó và chịu trách nhiệm đóng khi hoàn thành.
-2. **Mượn từ caller (borrowed):** hàm chỉ được sử dụng tạm; chủ sở hữu ở bên ngoài quyết định thời điểm đóng.
-3. **Chia sẻ giữa nhiều consumer (shared):** nhiều thành phần dùng cùng resource; một owner ở cấp vòng đời phù hợp quản lý mở/đóng để không cắt ngang các consumer.
-4. **Chuyển giao ownership:** factory tạo tài nguyên nhưng giao trách nhiệm đóng cho caller khi trả về.
+1. **Created and owned here (owned):** the function/block opens it and is responsible for closing it upon completion.
+2. **Borrowed from the caller (borrowed):** the function only uses it temporarily; the external owner decides when to close.
+3. **Shared among multiple consumers (shared):** multiple components use the same resource; an owner at an appropriate lifecycle level manages opening/closing so consumers are not cut off.
+4. **Ownership transferred:** a factory creates the resource but hands off closing responsibility to the caller when returning.
 
-**Tính chất cốt lõi:** `AutoCloseable` cho biết một đối tượng *có thể được đóng*, nhưng **không tự xác định ai phải đóng**. Java không có bộ kiểm tra ownership tuyến tính ở cấp kiểu để chặn mọi trường hợp đóng sớm; người thiết kế API cần quy ước rõ, kiểm thử và quản lý vòng đời.
+**Core property:** `AutoCloseable` indicates an object *can be closed*, but **does not itself determine who must close it**. Java has no type-level linear ownership checker to block all cases of premature closing; API designers must establish clear conventions, test, and manage lifecycles.
 
-Bài này giúp bạn nhận diện ranh giới ownership, chọn vị trí `try-with-resources`, xử lý lỗi khi `close()` thất bại, tránh double-close hoặc premature-close, nhận biết ảnh hưởng của wrapper stream và thiết kế hợp đồng cấp method/factory. Các ví dụ độc lập bên dưới dùng **JDK 17+** (`javac --release 17`), kiến thức chỉ gồm các cơ chế hiện vẫn được hỗ trợ.
+This lesson helps you identify ownership boundaries, choose where to place `try-with-resources`, handle errors when `close()` fails, avoid double-close or premature-close, recognize the impact of wrapper streams, and design method/factory-level contracts. The standalone examples below use **JDK 17+** (`javac --release 17`), covering only mechanisms currently supported.
 
-## 1. AutoCloseable và phạm vi của try-with-resources
+## 1. AutoCloseable and the scope of try-with-resources
 
-Giao diện `java.lang.AutoCloseable` khai báo một phương thức `close()`; lớp triển khai quyết định cách giải phóng tài nguyên. Cú pháp thông dụng:
+The `java.lang.AutoCloseable` interface declares a `close()` method; the implementing class decides how to release resources. Common syntax:
 
 ```java
 try (SomeResource resource = openResource()) {
@@ -25,15 +25,15 @@ try (SomeResource resource = openResource()) {
 }
 ```
 
-Đoạn này là **minh họa**, cần định nghĩa `SomeResource` và các hàm `openResource`/`use`. Về ý nghĩa:
+This snippet is **illustrative**; `SomeResource` and the `openResource`/`use` methods must be defined. Semantically:
 
-- Resource được khởi tạo trước khi chạy thân `try`.
-- Nếu khởi tạo thành công, Java gọi `close()` khi kết thúc phạm vi, dù thân `try` kết thúc bình thường, `return` hay ném ngoại lệ.
-- Nếu nhiều resource được khai báo, Java đóng theo **thứ tự ngược** thứ tự khai báo/khởi tạo thành công.
-- `close()` có thể ném ngoại lệ. Nếu cả thân `try` và `close()` cùng lỗi, lỗi thân thường là **primary**, lỗi đóng được giữ trong `getSuppressed()` của primary.
-- Nếu phần xử lý thành công nhưng `close()` lỗi, lỗi đóng có thể trở thành exception chính mà caller nhận, thay cho một lần hoàn tất bình thường.
+- The resource is initialized before running the `try` body.
+- If initialization succeeds, Java calls `close()` when exiting scope, whether the `try` body finishes normally, executes `return`, or throws an exception.
+- If multiple resources are declared, Java closes them in **reverse order** of successful declaration/initialization.
+- `close()` can throw an exception. If both the `try` body and `close()` fail, the body error is usually **primary**, and the close error is stored in `getSuppressed()` on the primary.
+- If processing succeeds but `close()` fails, the close error may become the primary exception received by the caller instead of normal completion.
 
-Khi dùng Java hiện đại, cũng có thể đưa một biến resource đã được khai báo trước vào header nếu nó là `final` hoặc **effectively final**:
+In modern Java, you can also pass a previously declared resource variable into the header if it is `final` or **effectively final**:
 
 ```java
 SomeResource resource = openResource();
@@ -42,51 +42,51 @@ try (resource) {
 }
 ```
 
-Đây là **mã minh họa**. Cú pháp reuse biến trong header `try (resource)` được hỗ trợ từ **Java 9**, không phải cú pháp ban đầu của Java 7. Nó vẫn **đóng đối tượng** khi rời khối `try`. Biến được khai báo trước hay khai báo ngay trong dấu ngoặc không làm đổi quy tắc ownership: **đưa resource vào header tức là nhận trách nhiệm đóng nó tại ranh giới đó**, dù đối tượng được mở ở chỗ khác.
+This is **illustrative code**. The variable-reuse syntax in the header `try (resource)` has been supported since **Java 9**, not in the original Java 7 syntax. It still **closes the object** when exiting the `try` block. Whether the variable is declared beforehand or directly inside the parentheses does not change ownership rules: **putting a resource in the header means taking responsibility for closing it at that boundary**, even if the object was opened elsewhere.
 
-### 1.1. AutoCloseable, Closeable và ngoại lệ của close
+### 1.1. AutoCloseable, Closeable, and close exceptions
 
-- `AutoCloseable.close()` trong giao diện gốc có thể khai báo `throws Exception`.
-- `java.io.Closeable` mở rộng `AutoCloseable`, với `close()` khai báo `throws IOException`; hợp đồng của `Closeable` còn có quy định riêng về việc đóng lặp.
-- Lớp cụ thể thường thu hẹp exception trong phương thức override hoặc không ném checked exception.
-- **Kiểu tĩnh của biến resource quan trọng đối với checked-exception analysis.** Nếu khai báo biến là `AutoCloseable`, compiler có thể yêu cầu xử lý `Exception` theo chữ ký giao diện, trong khi khai báo với kiểu lớp cụ thể có `close()` không `throws` có thể không yêu cầu.
-- Không suy ra rằng mọi `close()` đều vô hại nếu gọi hai lần: hợp đồng `AutoCloseable` tổng quát **không yêu cầu idempotent**. Điều đó khác với các lớp/giao diện cụ thể có hợp đồng mạnh hơn.
+- `AutoCloseable.close()` on the root interface can declare `throws Exception`.
+- `java.io.Closeable` extends `AutoCloseable`, with `close()` declaring `throws IOException`; `Closeable`'s contract also specifies rules for repeated closing.
+- Concrete classes often narrow exceptions in the overridden method or throw no checked exceptions.
+- **The static type of the resource variable matters for checked-exception analysis.** If declared as `AutoCloseable`, the compiler may require handling `Exception` per the interface signature, whereas declaring a concrete class type whose `close()` has no `throws` may not require it.
+- Do not infer that every `close()` is harmless if called twice: the general `AutoCloseable` contract **does not require idempotence**. That differs from specific classes/interfaces with stronger contracts.
 
 ```java
-// Hai ví dụ định hướng; cần lớp và method tương ứng.
+// Two guiding examples; require corresponding classes and methods.
 try (MyConnection connection = openConnection()) {
     connection.send();
 }
 
-// Nếu chỉ biết kiểu tĩnh AutoCloseable, close() có thể khai báo Exception.
+// If only static type AutoCloseable is known, close() may declare Exception.
 try (AutoCloseable resource = acquireGeneric()) {
     doWork();
 }
 ```
 
-Đoạn trên không phải lớp chạy độc lập. Khi viết mã thật, cần xét loại `close()`, ngoại lệ có thể phát sinh từ tạo/sử dụng/đóng tài nguyên và quy ước xử lý của caller.
+The snippet above is not a standalone runnable class. In real code, consider the type of `close()`, exceptions that may arise from creating/using/closing the resource, and caller handling conventions.
 
-## 2. Bảng quyết định ownership
+## 2. Ownership decision table
 
-| Trường hợp | Ai tạo đối tượng? | Ai được đóng? | Khi nào đóng? | Cách diễn đạt |
+| Case | Who creates the object? | Who may close? | When to close? | How to express |
 | --- | --- | --- | --- | --- |
-| **Owned tại một method** | Method hiện tại | Method hiện tại | Sau công việc hoàn tất hoặc thất bại | `try (R r = create()) { ... }` |
-| **Borrowed** | Caller hoặc scope cao hơn | Owner bên ngoài | Theo vòng đời của owner | Callee dùng resource, **không** thêm nó vào try-with-resources |
-| **Shared** | Application manager/pool/container | Một thành phần được chỉ định quản lý lifecycle | Sau khi mọi consumer ngừng sử dụng | Consumer chỉ mượn; owner đóng tại shutdown/scope end |
-| **Transferred** | Factory | Caller sau khi factory trả về thành công | Khi caller không còn cần | Factory trả `R`, caller `try (R r = factory())` |
-| **Wrapper sở hữu underlying** | Có thể khác nơi tạo underlying | Theo hợp đồng wrapper và source | Khi wrapper đóng | Xác minh `wrapper.close()` có đóng underlying không |
-| **Resource do framework quản lý** | Framework/container | Framework/container, theo contract | Theo request/session/app scope đã định nghĩa | Không tự đóng khi framework chưa trao quyền |
-| **Resource từ pool** | Pool | Thường người mượn gọi close để trả lease **nếu contract quy định** | Kết thúc lease | Đọc contract vì “close” có thể là trả về pool, không phải hủy kết nối vật lý |
+| **Owned within a method** | Current method | Current method | After work completes or fails | `try (R r = create()) { ... }` |
+| **Borrowed** | Caller or higher scope | External owner | According to owner's lifecycle | Callee uses resource, **does not** add it to try-with-resources |
+| **Shared** | Application manager/pool/container | A designated lifecycle-management component | After all consumers stop using it | Consumers only borrow; owner closes at shutdown/scope end |
+| **Transferred** | Factory | Caller after factory returns successfully | When caller no longer needs it | Factory returns `R`, caller `try (R r = factory())` |
+| **Wrapper owning underlying** | May differ from where underlying was created | Per wrapper and source contract | When wrapper closes | Verify whether `wrapper.close()` closes underlying |
+| **Framework-managed resource** | Framework/container | Framework/container, per contract | Per defined request/session/app scope | Do not close arbitrarily when framework has not granted authority |
+| **Pooled resource** | Pool | Often borrower calls close to return lease **if contract specifies** | End of lease | Read contract because "close" may mean returning to pool, not destroying physical connection |
 
-Điểm cuối rất quan trọng: không suy diễn theo tên `close` rằng nó luôn hủy resource vật lý. Ví dụ proxy/lease của connection pool có thể biến `close()` thành hành động **trả kết nối về pool**. Điều này phụ thuộc thư viện, phải xem tài liệu cụ thể.
+The last point is crucial: do not infer from the name `close` that it always destroys the physical resource. For example, a connection pool's proxy/lease can make `close()` an action that **returns the connection to the pool**. This depends on the library; read the specific documentation.
 
-**Một nguyên tắc hữu ích:** Chỉ có **một authority chịu trách nhiệm quyết định thời điểm kết thúc vòng đời**, dù có thể có nhiều người dùng. Nếu chuyển quyền, xác định rõ thời điểm chuyển và ai đóng khi xảy ra ngoại lệ giữa chừng.
+**A useful principle:** Only **one authority is responsible for deciding when the lifecycle ends**, even if there may be multiple users. When transferring authority, clearly identify the transfer point and who closes if an exception occurs mid-way.
 
-## 3. Phần A — Resource do method tạo và sở hữu
+## 3. Part A — Resource created and owned by a method
 
-Nếu method mở một phiên làm việc chỉ dùng trong chính method ấy, try-with-resources đặt gần điểm mở là cách rõ ràng nhất để bảo đảm đóng trên cả đường thành công và lỗi.
+If a method opens a session used only within that method itself, try-with-resources placed near the open site is the clearest way to guarantee closing on both success and failure paths.
 
-### Chương trình hoàn chỉnh: `OwnedResourceDemo.java`
+### Complete program: `OwnedResourceDemo.java`
 
 ```java
 import java.io.IOException;
@@ -140,14 +140,14 @@ public final class OwnedResourceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 OwnedResourceDemo.java
 java OwnedResourceDemo
 ```
 
-Output đã kiểm chứng:
+Verified output:
 
 ```text
 success:open
@@ -160,35 +160,35 @@ failure:close
 caller:work failed
 ```
 
-### Phân tích ownership và đường đi lỗi
+### Analysis of ownership and failure paths
 
-- `run` là **owner**: nó trực tiếp tạo `new Session(name)` và giữ session trong phạm vi khối `try`.
-- Đường thành công: session mở, sử dụng, in `done`, rồi `close` trước khi caller tiếp tục.
-- Đường lỗi: sau khi `use`, thân `try` ném `IOException`; Java vẫn gọi `close`, rồi ngoại lệ lan lên caller.
-- Caller không được trao session để dùng sau khi `run` kết thúc, nên vòng đời đã được đóng gọn trong method.
-- `Session.close()` trong ví dụ có một guard `closed` để tránh in lần thứ hai; đây là **hành vi do chúng ta tự thiết kế**, không phải tính chất mà `AutoCloseable` bắt buộc mọi implementation phải có.
-- Resource ở đây không chứa kết nối thật. `IOException` được ném có chủ ý để kiểm thử nhánh lỗi, không phải vì `Session` nhất thiết là I/O resource.
+- `run` is the **owner**: it directly creates `new Session(name)` and keeps the session within the `try` block scope.
+- Success path: session opens, is used, prints `done`, then `close` runs before the caller continues.
+- Failure path: after `use`, the `try` body throws `IOException`; Java still calls `close`, then the exception propagates to the caller.
+- The caller is not handed the session to use after `run` finishes, so the lifecycle is neatly contained within the method.
+- `Session.close()` in the example has a `closed` guard to avoid printing a second time; this is **behavior we designed ourselves**, not a property `AutoCloseable` forces every implementation to have.
+- The resource here holds no real connection. `IOException` is intentionally thrown to test the error branch, not because `Session` is necessarily an I/O resource.
 
-### Quy tắc áp dụng
+### Practical rule
 
-Khi bạn tạo resource tại đây và không trả/giao nó cho người khác, **ưu tiên scope nhỏ, rõ**:
+When you create a resource here and do not return/hand it off to anyone else, **prefer a small, clear scope**:
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(path)) {
     String firstLine = reader.readLine();
-    // Xử lý dữ liệu khi reader còn mở.
+    // Process data while reader is still open.
 }
 ```
 
-Đây là **mảnh minh họa** cần import `BufferedReader`, `Files`, biến `Path path` và xử lý `IOException`. Sau khi ra khỏi `try`, `reader` đã được đóng. Không giữ tham chiếu reader trong một callback hoặc trả về reader để caller dùng nếu nó đã bị đóng ngay tại method.
+This is an **illustrative snippet** requiring imports for `BufferedReader`, `Files`, a `Path path` variable, and handling `IOException`. After exiting `try`, `reader` is closed. Do not keep a reference to `reader` in a callback or return the reader for the caller to use if it was closed right inside the method.
 
-## 4. Phần B — Resource được mượn: callee không sở hữu quyền đóng
+## 4. Part B — Borrowed resource: the callee does not own closing rights
 
-Giả sử caller sở hữu một handle và truyền vào hai hàm xử lý. Mỗi hàm chỉ mượn nó để làm việc. Nếu một hàm tự đặt handle vào try-with-resources, nó đã **đóng resource của caller**; lần dùng kế tiếp có thể thất bại.
+Suppose the caller owns a handle and passes it to two processing functions. Each function only borrows it to do work. If one function puts the handle into try-with-resources, it has **closed the caller's resource**; the next usage may fail.
 
-Đây là lỗi ownership **hợp lệ về cú pháp Java**: compiler không biết phương thức `wrongBorrow` có được phép đóng hay không. Vì vậy test vòng đời rất cần thiết.
+This is an ownership bug that is **syntactically valid Java**: the compiler does not know whether `wrongBorrow` is permitted to close. That is why lifecycle tests are essential.
 
-### Chương trình hoàn chỉnh: `BorrowedResourceDemo.java`
+### Complete program: `BorrowedResourceDemo.java`
 
 ```java
 public final class BorrowedResourceDemo {
@@ -245,7 +245,7 @@ public final class BorrowedResourceDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BorrowedResourceDemo.java
@@ -265,23 +265,23 @@ handle:close
 caught=handle already closed
 ```
 
-### Đọc đúng kết quả
+### Reading the output correctly
 
-**Nhánh đúng:**
+**Correct branch:**
 
-1. `main` là owner, tạo `Handle good`.
-2. `borrow` chỉ gọi `use`, **không** đóng handle.
-3. Hai lần mượn đều thành công; trước khi kết thúc scope của owner, `insideCloseCount=0`.
-4. Owner kết thúc `try`, Java đóng handle đúng tại ranh giới đã định; `afterCloseCount=1`.
+1. `main` is the owner, creating `Handle good`.
+2. `borrow` only calls `use`, **never** closing the handle.
+3. Both borrows succeed; before ending the owner's scope, `insideCloseCount=0`.
+4. The owner exits `try`, and Java closes the handle at the intended boundary; `afterCloseCount=1`.
 
-**Nhánh sai có chủ ý:**
+**Intentionally wrong branch:**
 
-1. `wrongBorrow` chỉ được truyền `bad` do caller tạo nhưng lại khai báo `try (Handle mistakenlyOwned = handle)`.
-2. Cú pháp này tạo một **biến local mới trỏ tới cùng object**; nó không nhân bản handle. Khi thoát scope, `close()` được gọi lên **chính handle của caller**.
-3. Caller thử mượn lại và nhận `IllegalStateException("handle already closed")`.
-4. Đây là **lỗi về hợp đồng ownership**, không phải lỗi compile-time và không nên sao chép `wrongBorrow` vào code sản phẩm.
+1. `wrongBorrow` was only passed `bad` created by the caller, yet declares `try (Handle mistakenlyOwned = handle)`.
+2. This syntax creates a **new local variable pointing to the same object**; it does not clone the handle. Upon exiting scope, `close()` is called on **the caller's own handle**.
+3. The caller attempts to borrow again and gets `IllegalStateException("handle already closed")`.
+4. This is an **ownership contract error**, not a compile-time error, and `wrongBorrow` must not be copied into production code.
 
-### 4.1. Hợp đồng của API mượn nên rõ
+### 4.1. Borrowed API contracts should be explicit
 
 ```java
 /**
@@ -289,27 +289,27 @@ caught=handle already closed
  * This method never closes the handle.
  */
 static Result readFrom(BorrowedHandle handle) {
-    // Dùng handle trong phạm vi gọi; không lưu giữ dài hạn hay close.
+    // Use handle during the call; do not retain long-term or close.
 }
 ```
 
-Đây là **chữ ký minh họa**, `Result`/`BorrowedHandle` chưa được định nghĩa. Đối với method mượn resource, tài liệu cần làm rõ:
+This is an **illustrative signature**; `Result`/`BorrowedHandle` are undefined. For a method borrowing a resource, documentation should clarify:
 
-- Caller vẫn sở hữu quyền đóng.
-- Có được giữ lại tham chiếu sau khi method return không? Mặc định **không**, nếu chỉ mượn để dùng đồng bộ trong một lời gọi.
-- Callee có được gọi các phương thức mutate state/seek/flush không? Quyền sử dụng khác với quyền đóng.
-- Resource có được chia sẻ với thread khác không? `AutoCloseable` không tự cung cấp bảo đảm thread-safe.
-- Nếu callee ném ngoại lệ, owner vẫn đóng tại scope thích hợp; callee không tự giành quyền đóng vì “đã có lỗi”.
+- The caller retains closing rights.
+- May a reference be retained after the method returns? By default **no**, if borrowed only for synchronous use within a single call.
+- May the callee call state-mutating/seek/flush methods? Usage rights differ from closing rights.
+- Is the resource shared with other threads? `AutoCloseable` does not provide thread-safety guarantees on its own.
+- If the callee throws an exception, the owner still closes at the appropriate scope; the callee does not seize closing rights just because "an error occurred".
 
-Một hàm được gọi nhiều lần với cùng resource nên được test rằng nó **không đóng sau lần gọi đầu** và rằng owner đóng đúng một lần tại boundary phù hợp.
+A function called multiple times with the same resource should be tested to ensure it **does not close after the first call** and that the owner closes exactly once at the appropriate boundary.
 
-## 5. Phần C — Resource được chia sẻ giữa các consumer
+## 5. Part C — Resource shared among consumers
 
-Resource shared thường sống dài hơn một lời gọi. Ví dụ nhiều service component cần dùng một engine/cache/connection manager trong cùng application scope. Nếu mỗi consumer đều có `try (engine)`, consumer đầu tiên hoàn thành có thể đóng tài nguyên mà consumer khác vẫn đang cần.
+Shared resources typically outlive a single call. For example, multiple service components need to use one engine/cache/connection manager within the same application scope. If every consumer had `try (engine)`, the first consumer to finish could close the resource while other consumers still need it.
 
-**Phương án rõ ràng:** ứng dụng có một **lifecycle owner**; các client chỉ nhận tham chiếu dùng tạm thời. Owner đóng khi ứng dụng hoặc scope kết thúc, sau khi bảo đảm không còn consumer đang sử dụng.
+**The clear solution:** the application has one **lifecycle owner**; clients only receive temporary usage references. The owner closes when the application or scope ends, after ensuring no consumers are still using it.
 
-### Chương trình hoàn chỉnh: `SharedLifecycleDemo.java`
+### Complete program: `SharedLifecycleDemo.java`
 
 ```java
 public final class SharedLifecycleDemo {
@@ -359,7 +359,7 @@ public final class SharedLifecycleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SharedLifecycleDemo.java
@@ -376,39 +376,39 @@ engine:close
 afterScopeClosed=true
 ```
 
-### Phân tích
+### Analysis
 
-- `main` đóng vai trò scope owner; nó quyết định thời gian sống của `SharedEngine`.
-- `customerOne` và `customerTwo` là consumer: được mượn cùng engine, không gọi `close`.
-- Sau hai tác vụ, engine vẫn mở (`duringScopeClosed=false`). Khi scope của owner kết thúc, `close` được gọi.
-- Đối tượng trong demo **không thread-safe**: `closed` và `operations` là các field không đồng bộ hóa. Demo chạy tuần tự để minh họa ownership, không phải ví dụ truy cập đồng thời an toàn.
-- Trong ứng dụng có tác vụ async/thread, lifecycle owner cần **phối hợp việc dừng nhận tác vụ, đợi các thao tác đang chạy hoàn tất và sau đó đóng resource**. Một `try` đơn thuần không thực hiện toàn bộ chính sách phối hợp đó.
+- `main` acts as the scope owner; it decides the lifetime of `SharedEngine`.
+- `customerOne` and `customerTwo` are consumers: they borrow the same engine and do not call `close`.
+- After two tasks, the engine remains open (`duringScopeClosed=false`). When the owner's scope ends, `close` is called.
+- The object in the demo is **not thread-safe**: `closed` and `operations` are unsynchronized fields. The demo runs sequentially to illustrate ownership, not safe concurrent access.
+- In applications with async tasks/threads, the lifecycle owner must **coordinate stopping new task intake, waiting for in-flight operations to finish, and then closing the resource**. A plain `try` alone does not implement that entire coordination policy.
 
-### 5.1. Shared ownership không đồng nghĩa “ai cũng được close”
+### 5.1. Shared ownership does not mean "anyone can close"
 
-Có ba pattern thường gặp (phải dựa trên API contract thực tế):
+There are three common patterns (which must rely on the actual API contract):
 
-| Mô hình | Consumer làm gì? | Ai đóng tài nguyên nền? |
+| Model | What does the consumer do? | Who closes the underlying resource? |
 | --- | --- | --- |
-| Một owner, nhiều borrower | Sử dụng, không close | Lifecycle owner |
-| Pool + lease | Lấy lease; trả lease qua `close()` nếu contract quy định | Pool đóng resource vật lý khi lifecycle pool kết thúc |
-| Reference-counted/shared handle | Phát hành handle có quyền release riêng, đếm số người sử dụng | Manager đóng underlying khi điều kiện ownership đạt, thường cần đồng bộ |
+| One owner, multiple borrowers | Use, do not close | Lifecycle owner |
+| Pool + lease | Acquire lease; return lease via `close()` if contract specifies | Pool closes physical resource when pool lifecycle ends |
+| Reference-counted/shared handle | Issue handles with independent release rights, count active users | Manager closes underlying when ownership condition is met, usually requiring synchronization |
 
-Không tự triển khai reference-counting bằng một biến `int` thông thường trong code đa luồng rồi coi là an toàn. Cần bảo vệ race giữa acquire/release/close, lỗi khi người dùng quên release và hành vi sau shutdown; thư viện/framework quản lý lifecycle thường có contract rõ hơn.
+Do not implement reference counting with a plain `int` variable in multithreaded code and consider it safe. You must guard races between acquire/release/close, cases where users forget to release, and post-shutdown behavior; lifecycle-managing libraries/frameworks usually have clearer contracts.
 
-### 5.2. Quy ước cho framework-managed resources
+### 5.2. Conventions for framework-managed resources
 
-Nếu framework tạo `DataSource`, client, connection manager, server hay service container, resource có thể do framework sở hữu. Method nghiệp vụ không nên đóng đối tượng cấp ứng dụng nếu framework vẫn dùng. Ngược lại, một **connection lease** được lấy từ pool thường phải được trả theo quy tắc riêng của pool; nó không đồng nhất với lifetime của `DataSource`.
+If a framework creates a `DataSource`, client, connection manager, server, or service container, the resource may be framework-owned. Business methods should not close application-level objects if the framework still uses them. Conversely, a **connection lease** acquired from a pool must usually be returned per the pool's rules; it is not identical to the lifetime of the `DataSource`.
 
-**Không suy luận ownership từ kiểu interface đơn thuần.** Cùng một `AutoCloseable` được trả bởi các factory khác nhau có thể mang hợp đồng khác nhau. Đọc tài liệu API, scope của dependency injection hoặc hợp đồng provider.
+**Do not infer ownership from the interface type alone.** The same `AutoCloseable` returned by different factories can carry different contracts. Read the API docs, dependency injection scope, or provider contract.
 
-## 6. Phần D — Factory tạo và chuyển quyền đóng cho caller
+## 6. Part D — Factory creates and transfers closing rights to the caller
 
-Đôi khi chính **factory** tạo resource, nhưng resource cần tiếp tục sống **sau khi factory return** để caller sử dụng. Nếu factory dùng try-with-resources bao quanh resource rồi `return` nó, `close()` chạy trước khi caller nhận resource — có nguy cơ trả một đối tượng **đã đóng**.
+Sometimes the **factory** creates the resource, but the resource needs to stay alive **after the factory returns** for the caller to use. If the factory wraps the resource in try-with-resources and then executes `return`, `close()` runs before the caller receives the resource — risking returning an **already closed** object.
 
-Muốn chuyển quyền sở hữu, factory nên trả resource còn mở và ghi rõ **caller phải đóng**.
+To transfer ownership, the factory should return an open resource and clearly document that **the caller must close it**.
 
-### Chương trình hoàn chỉnh: `TransferOwnershipDemo.java`
+### Complete program: `TransferOwnershipDemo.java`
 
 ```java
 public final class TransferOwnershipDemo {
@@ -445,7 +445,7 @@ public final class TransferOwnershipDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 TransferOwnershipDemo.java
@@ -461,34 +461,34 @@ caller:complete
 export:close
 ```
 
-### Ranh giới ownership trong ví dụ
+### Ownership boundaries in the example
 
-1. Factory gọi constructor và trả lại `ExportSession` **vẫn mở**.
-2. Tại thời điểm nhận đối tượng, caller nhận trách nhiệm đóng khi không còn dùng.
-3. Caller đặt nó trong `try-with-resources`, thực hiện `export` rồi kết thúc scope.
-4. `close` chỉ diễn ra ở caller. Factory không bọc resource bằng try-with-resources rồi trả về ngay trong scope đó.
+1. The factory calls the constructor and returns `ExportSession` **still open**.
+2. Upon receiving the object, the caller takes responsibility for closing it when no longer needed.
+3. The caller places it in `try-with-resources`, executes `export`, and exits scope.
+4. `close` only occurs on the caller side. The factory does not wrap the resource in try-with-resources and return from within that scope.
 
-**Hợp đồng cần ghi:** “Caller owns the returned session and must close it.” Nếu factory khởi tạo nhiều thành phần và lỗi trước khi trả về resource hoàn chỉnh, **factory vẫn có trách nhiệm cleanup những phần đã cấp phát**; không có caller để nhận quyền khi method ném trước khi return.
+**Contract to document:** "Caller owns the returned session and must close it." If the factory initializes multiple components and fails before returning the complete resource, **the factory remains responsible for cleaning up already allocated parts**; there is no caller to receive ownership when a method throws before returning.
 
-### Anti-pattern: trả tài nguyên từ phạm vi sẽ đóng nó
+### Anti-pattern: returning a resource from a scope that will close it
 
 ```java
 static Session badFactory() {
     try (Session session = new Session()) {
-        return session; // session sẽ bị close trước khi caller nhận!
+        return session; // session will be closed before caller receives it!
     }
 }
 ```
 
-Đây là **mảnh minh họa sai**, yêu cầu lớp `Session` tương ứng. Nó có thể **biên dịch và chạy**, nên lỗi không nhất thiết hiện ở bước compile. Với các resource có kiểm tra trạng thái, lần dùng đầu của caller sẽ thất bại; với implementation khác, tác hại có thể khó quan sát ngay.
+This is an **erroneous illustrative snippet**, requiring a corresponding `Session` class. It can **compile and run**, so the bug does not necessarily show up at compile time. With resources that check state, the caller's first use will fail; with other implementations, the damage may be harder to notice immediately.
 
-## 7. Wrapper có thể đóng cả underlying resource
+## 7. Wrappers may also close the underlying resource
 
-Một ranh giới ownership dễ bỏ qua: **đóng wrapper có thể đóng resource mà wrapper đang bọc**. Ví dụ `BufferedReader` sở hữu một `Reader` bên dưới, `InputStreamReader` lại bọc một `InputStream`. Khi đóng `BufferedReader`, cơ chế đóng được truyền xuống các tầng wrapper.
+An easily overlooked ownership boundary: **closing a wrapper may close the resource that the wrapper wraps**. For example, `BufferedReader` owns an underlying `Reader`, and `InputStreamReader` wraps an `InputStream`. When `BufferedReader` is closed, closing propagates down through the wrapper layers.
 
-Đối với stream **do caller cho mượn**, việc callee tự tạo wrapper rồi đặt wrapper vào try-with-resources có thể vẫn **đóng underlying stream của caller**. Bạn đã đóng “đối tượng vừa tạo”, nhưng lại vô tình đóng cả nguồn được mượn. Cần xét **chuỗi ownership** xuyên qua wrapper.
+For a stream **borrowed from the caller**, a callee creating a wrapper and putting that wrapper into try-with-resources can still **close the caller's underlying stream**. You closed "the object you just created", yet inadvertently closed the borrowed source too. You must consider the **ownership chain** through wrappers.
 
-### Chương trình hoàn chỉnh: `WrapperOwnershipDemo.java`
+### Complete program: `WrapperOwnershipDemo.java`
 
 ```java
 import java.io.BufferedReader;
@@ -528,7 +528,7 @@ public final class WrapperOwnershipDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 WrapperOwnershipDemo.java
@@ -543,86 +543,86 @@ input:close
 underlyingClosed=true
 ```
 
-**Cần rút ra:** `BufferedReader` được đóng cuối scope, kéo theo việc đóng `InputStreamReader` và gọi `close()` của `TrackingInput`. `TrackingInput` trong demo ghi nhận `closed=true`; việc subclass `ByteArrayInputStream` này chỉ để **quan sát lời gọi close**. Trong Java, `ByteArrayInputStream.close()` mặc định không làm các thao tác đọc tiếp theo bị lỗi; vì vậy demo dùng flag riêng thay vì giả định sau đóng mọi loại stream đều thất bại như nhau.
+**Takeaway:** `BufferedReader` is closed at the end of scope, triggering the closing of `InputStreamReader` and calling `TrackingInput`'s `close()`. `TrackingInput` in the demo records `closed=true`; this `ByteArrayInputStream` subclass is only for **observing the close call**. In Java, `ByteArrayInputStream.close()` by default does not cause subsequent reads to fail; therefore the demo uses a dedicated flag instead of assuming every stream type fails identically after close.
 
-Nếu input thực sự thuộc caller và phải còn sống sau lời gọi, cần chọn một thiết kế khác: caller tạo và sở hữu toàn bộ chuỗi wrapper, callee chỉ nhận một `Reader` và không close; hoặc dùng adapter không đóng underlying **được tài liệu hóa/kiểm chứng cẩn thận** khi đó là yêu cầu. Không tự nghĩ rằng tạo wrapper bằng `new` sẽ làm underlying trở thành tài nguyên của bạn.
+If `input` truly belongs to the caller and must remain alive after the call, pick another design: the caller creates and owns the whole wrapper chain while the callee only receives a `Reader` and does not close; or use a **well-documented/verified** non-closing adapter when required. Do not assume that creating a wrapper with `new` makes the underlying resource yours.
 
-### Bảng kiểm tra chuỗi ownership của wrapper
+### Wrapper ownership chain checklist
 
-| Tình huống | Câu hỏi bắt buộc |
+| Scenario | Mandatory question |
 | --- | --- |
-| `new BufferedReader(new InputStreamReader(input))` | Đóng reader có đóng `input` không? |
-| Reader chỉ dùng trong method | Method sở hữu cả chuỗi reader/input hay chỉ mượn input? |
-| Trả `Stream`/`Reader` cho caller | Scope nào giữ underlying còn mở đến lúc caller dùng xong? |
-| Client/response body từ HTTP library | Closing response/stream có ảnh hưởng connection pool hoặc request không? |
-| Wrapper tùy biến triển khai `AutoCloseable` | `close()` có chuyển tiếp lời gọi xuống delegate? Có idempotent không? |
+| `new BufferedReader(new InputStreamReader(input))` | Does closing the reader close `input`? |
+| Reader used only inside the method | Does the method own the entire reader/input chain or merely borrow `input`? |
+| Returning `Stream`/`Reader` to caller | Which scope keeps the underlying resource open until the caller finishes using it? |
+| HTTP library client/response body | Does closing response/stream affect the connection pool or request? |
+| Custom wrapper implementing `AutoCloseable` | Does `close()` forward the call to the delegate? Is it idempotent? |
 
-Đừng áp dụng một quy tắc “đóng wrapper luôn luôn đóng delegate” cho **mọi** thư viện mà chưa xem API contract. Với `BufferedReader`/`InputStreamReader` ở ví dụ trên, hành vi này đã được minh họa và kiểm chứng.
+Do not apply a "closing a wrapper always closes the delegate" rule to **every** library without reading the API contract. For `BufferedReader`/`InputStreamReader` in the example above, this behavior has been demonstrated and verified.
 
-## 8. Thực tế: API ownership nên công khai ở chữ ký, tài liệu và kiểm thử
+## 8. In practice: API ownership should be explicit in signatures, docs, and tests
 
-Kiểu `AutoCloseable` cho thấy khả năng đóng, nhưng không phân biệt owned với borrowed. Có thể tăng độ rõ của API bằng **tên, tài liệu, scope và factory**.
+The `AutoCloseable` type shows closability, but does not distinguish owned from borrowed. You can increase API clarity through **naming, documentation, scope, and factories**.
 
-### 8.1. Ba contract rõ ràng
+### 8.1. Three clear contracts
 
 ```java
-// Owned: hàm tự tạo, tự dùng, tự đóng.
+// Owned: function creates, uses, and closes it itself.
 static Result loadFromFile(Path file) throws IOException {
     try (BufferedReader reader = Files.newBufferedReader(file)) {
         return parse(reader);
     }
 }
 
-// Borrowed: caller sở hữu Reader; hàm không đóng.
+// Borrowed: caller owns Reader; function does not close.
 static Result parse(Reader reader) throws IOException {
     return parseWithoutClosing(reader);
 }
 
-// Transferred: caller nhận và phải đóng Reader trả về.
+// Transferred: caller receives and must close the returned Reader.
 static BufferedReader openForCaller(Path file) throws IOException {
     return Files.newBufferedReader(file);
 }
 ```
 
-Các đoạn này là **phương thức minh họa**, cần import `Path`, `Files`, `BufferedReader`, `Reader`, `IOException` và định nghĩa `Result`, `parseWithoutClosing`; không phải lớp độc lập. Hợp đồng nên ghi rõ:
+These snippets are **illustrative methods**, requiring imports for `Path`, `Files`, `BufferedReader`, `Reader`, `IOException` and definitions of `Result`, `parseWithoutClosing`; not a standalone class. The contract should explicitly state:
 
-- `loadFromFile` đóng reader do chính nó mở, kể cả khi `parse` thất bại.
-- `parse` nhận reader caller-owned: có thể đọc, nhưng không giữ tham chiếu lâu dài và không close.
-- `openForCaller` chuyển ownership, yêu cầu caller dùng `try-with-resources` hoặc đóng theo lifecycle đã thỏa thuận.
-- Nếu trả một `Stream` lazy đọc file, phải giữ nguồn còn mở trong suốt quá trình tiêu thụ và định rõ caller phải close stream; **không** đóng nguồn ngay trước khi trả stream.
+- `loadFromFile` closes the reader it opened itself, even if `parse` fails.
+- `parse` receives a caller-owned reader: it can read, but does not keep a long-lived reference and does not close.
+- `openForCaller` transfers ownership, requiring the caller to use `try-with-resources` or close per the agreed lifecycle.
+- If returning a lazy file-reading `Stream`, keep the source open throughout consumption and specify that the caller must close the stream; **do not** close the source right before returning the stream.
 
-### 8.2. Đọc hợp đồng sở hữu ở nơi nào?
+### 8.2. Where to read ownership contracts?
 
-Xem tài liệu API và JavaDoc (đặc biệt câu “caller must close”, “do not close”, “takes ownership”), điểm tạo object, nguồn DI/framework, trách nhiệm stop/shutdown, đường trả về, và các callback/asynchronous job có tiếp tục dùng object sau method hay không.
+Check API docs and JavaDoc (especially phrases like "caller must close", "do not close", "takes ownership"), object creation sites, DI/framework sources, stop/shutdown responsibilities, return paths, and whether callbacks/asynchronous jobs continue using the object after the method returns.
 
-Với nguồn do framework tạo: không chỉ xem đối tượng triển khai `AutoCloseable`; kiểm tra framework giao quyền close cho component nào. Các tài nguyên do hệ thống chia sẻ có thể tồn tại lâu hơn vòng đời một request/method.
+With framework-created sources: do not look only at whether the object implements `AutoCloseable`; check which component the framework grants close rights to. System-shared resources can outlive a single request/method.
 
-### 8.3. Không giữ resource sống sai phạm vi
+### 8.3. Do not keep resources alive in the wrong scope
 
-Trường hợp trả `Iterator`, `Stream` hoặc callback truy cập một `Reader` đã đóng là lỗi lifetime, dù method mở/đóng resource rất “đúng cú pháp”. Tài nguyên và phép tính lazy phải có vòng đời tương thích. Có thể chọn trả về dữ liệu đã materialize đầy đủ hoặc chuyển ownership của stream/resource cho caller, tùy yêu cầu.
+Returning an `Iterator`, `Stream`, or callback that accesses an already closed `Reader` is a lifetime bug, even if the method opened/closed the resource "syntactically right". Resources and lazy computations must have compatible lifetimes. You can choose to return fully materialized data or transfer stream/resource ownership to the caller, depending on requirements.
 
-## 9. Đường đi lỗi khi tạo, dùng, chuyển giao và đóng
+## 9. Failure paths during creation, use, transfer, and close
 
-Khi thiết kế ownership, đừng chỉ test happy path. Có ít nhất bốn thời điểm có thể phát sinh lỗi:
+When designing ownership, do not test only the happy path. There are at least four moments where errors can occur:
 
-1. **Khởi tạo:** constructor/factory tạo resource thất bại. Không có object hoàn chỉnh để chuyển cho caller; factory phải tự dọn những phần đã mở thành công.
-2. **Sử dụng:** owner hoặc borrower gọi `read`/`write`/`run` và gặp exception. Nếu borrower ném lỗi, ownership thông thường **không chuyển sang borrower**; owner vẫn đóng đúng scope.
-3. **Đóng:** `close()` thất bại, có thể trở thành exception chính hoặc suppressed tùy body đã lỗi hay chưa.
-4. **Chuyển giao:** method trả resource cho caller nhưng caller không dùng try-with-resources, tạo **resource leak**; hoặc factory đóng trước khi return, tạo **premature close**.
+1. **Initialization:** constructor/factory fails to create the resource. No complete object exists to transfer to the caller; the factory itself must clean up parts already opened successfully.
+2. **Usage:** owner or borrower calls `read`/`write`/`run` and hits an exception. If a borrower throws an error, ownership normally **does not transfer to the borrower**; the owner still closes at the proper scope.
+3. **Closing:** `close()` fails, which may become the primary or suppressed exception depending on whether the body already threw.
+4. **Transfer:** a method returns a resource to the caller but the caller omits try-with-resources, creating a **resource leak**; or the factory closes before returning, creating a **premature close**.
 
-### 9.1. Primary và suppressed khi body và close đều lỗi
+### 9.1. Primary and suppressed when both body and close fail
 
 ```java
 try (Resource resource = open()) {
-    doWork(resource); // Giả sử ném một exception A.
-} // Giả sử close() cũng ném exception B.
+    doWork(resource); // Suppose this throws an exception A.
+} // Suppose close() also throws exception B.
 ```
 
-Đoạn minh họa cần định nghĩa `Resource` và các hàm. Với cơ chế try-with-resources chuẩn, nếu body ném `A` rồi close ném `B`, `A` được giữ làm **primary**, `B` được gắn qua `A.getSuppressed()`. Nếu body thành công nhưng close ném `B`, chính `B` có thể là primary.
+Illustrative snippet needing `Resource` and helper definitions. With standard try-with-resources mechanics, if the body throws `A` and close throws `B`, `A` is kept as **primary**, and `B` is attached via `A.getSuppressed()`. If the body succeeds but close throws `B`, `B` itself can become primary.
 
-Điều này có nghĩa là caller phải xem xét cả **chính exception lẫn suppressed/cause chain** khi chẩn đoán lỗi tài nguyên. Không xử lý close failure như một lỗi “không đáng kể” mặc định; một số resource có thể thực hiện flush khi close.
+This means callers must examine both the **main exception and the suppressed/cause chain** when diagnosing resource failures. Do not treat a close failure as a "negligible" error by default; some resources perform a flush upon closing.
 
-### 9.2. Không làm mất ngoại lệ bằng finally thủ công
+### 9.2. Do not lose exceptions with a manual finally
 
 ```java
 try {
@@ -632,95 +632,95 @@ try {
 }
 ```
 
-Đây là ví dụ **minh họa**; nếu thân ném một exception và `close()` cũng ném, một `finally` ném lỗi có thể thay thế lý do lỗi trước đó. Try-with-resources được thiết kế để biểu diễn rõ lifecycle và giữ những lỗi close phụ qua suppressed. Dùng try-with-resources thay cho cleanup thủ công khi bạn **sở hữu** resource và muốn đóng trong scope đó.
+This is an **illustrative** example; if the body throws an exception and `close()` also throws, an error-throwing `finally` can replace the earlier failure reason. Try-with-resources is designed to express lifecycle clearly and preserve secondary close errors via suppressed exceptions. Use try-with-resources instead of manual cleanup when you **own** the resource and want to close it in that scope.
 
-Nếu resource là **borrowed**, chuyển nó vào try-with-resources không phải cách sửa lỗi cleanup; nó **đổi ownership** ngoài hợp đồng. Giải quyết trách nhiệm đóng ở đúng owner.
+If the resource is **borrowed**, moving it into try-with-resources is not the fix for cleanup errors; it **changes ownership** outside the contract. Resolve closing responsibility at the rightful owner.
 
-### 9.3. Chuyển giao thất bại giữa chừng
+### 9.3. Transfer failing mid-way
 
-Ví dụ một factory mở resource A rồi cần cấu hình thêm B trước khi trả handle A. Nếu tạo B ném exception, factory chưa chuyển quyền cho caller, nên factory phải đóng A trong đường lỗi. Có thể bố trí cleanup cẩn thận bằng try-with-resources cho những resource vẫn thuộc factory trong giai đoạn khởi tạo, nhưng không được đóng handle **sau khi** chuyển giao thành công.
+For example, a factory opens resource A and then needs to configure B before returning handle A. If creating B throws an exception, the factory has not transferred ownership to the caller yet, so the factory must close A on the error path. You can carefully arrange cleanup using try-with-resources for resources still belonging to the factory during initialization, but you must not close the handle **after** transfer succeeds.
 
-Khi có nhiều resource độc lập, đặt chúng trong scope đúng theo chủ sở hữu. Không dùng một `try-with-resources` dài trên resource đã chuyển quyền cho thành phần khác chỉ để “chắc chắn không leak”.
+When there are multiple independent resources, place them in scopes matching their respective owners. Do not wrap a resource already transferred to another component in a long `try-with-resources` just to "make sure it doesn't leak".
 
-## 10. Lỗi thường gặp trong code review
+## 10. Common mistakes in code review
 
-### 10.1. “Có AutoCloseable là cứ try-with-resources”
+### 10.1. "If it's AutoCloseable, always put it in try-with-resources"
 
-Sai: một borrowed resource vẫn có thể triển khai `AutoCloseable` nhưng callee **không được** đóng. Kiểm tra ownership trước khi thêm `try(...)`.
+False: a borrowed resource can still implement `AutoCloseable`, yet the callee **must not** close it. Check ownership before adding `try(...)`.
 
-### 10.2. “Tôi tạo wrapper nên underlying cũng thuộc tôi”
+### 10.2. "I created the wrapper so the underlying resource belongs to me too"
 
-Không nhất thiết. `BufferedReader` có thể đóng `InputStreamReader` và underlying `InputStream` khi bị đóng. Nếu underlying do caller sở hữu, đóng wrapper có thể vi phạm hợp đồng. Test lan truyền `close()` của chuỗi wrapper.
+Not necessarily. `BufferedReader` can close `InputStreamReader` and the underlying `InputStream` when closed. If the underlying stream is caller-owned, closing the wrapper can violate the contract. Test `close()` propagation through wrapper chains.
 
-### 10.3. “`close()` luôn idempotent”
+### 10.3. "`close()` is always idempotent"
 
-`AutoCloseable` tổng quát không bắt buộc mọi implementation gọi `close()` nhiều lần là vô hại. Một số lớp/interface cụ thể có hợp đồng mạnh hơn, nhưng không áp dụng suy rộng. Đóng đúng một lần bởi đúng owner vẫn là mục tiêu đơn giản, dễ kiểm chứng.
+General `AutoCloseable` does not require repeated calls to `close()` to be harmless. Some concrete classes/interfaces have stronger contracts, but do not generalize. Closing exactly once by the right owner remains the simplest, easiest-to-verify goal.
 
-### 10.4. “Đóng shared resource trong mỗi request”
+### 10.4. "Close the shared resource in every request"
 
-Một resource cấp application do nhiều request mượn không thể bị đóng ngay sau request đầu tiên nếu request khác còn dùng. Owner ở cấp lifecycle phù hợp phải điều phối lúc shutdown; consumer chỉ release **lease** nếu contract yêu cầu, không tự đóng shared manager.
+An application-level resource borrowed by multiple requests cannot be closed right after the first request if other requests still use it. An owner at the appropriate lifecycle level must coordinate shutdown; consumers only release a **lease** if the contract requires it, rather than closing the shared manager themselves.
 
-### 10.5. “Factory tạo thì factory phải đóng”
+### 10.5. "If the factory creates it, the factory must close it"
 
-Factory có thể **chuyển giao ownership**. Khi trả về một resource còn mở theo contract, caller phải đóng. Factory không nên return resource nằm trong scope sắp tự close, trừ khi API cố ý trả một đối tượng đã hoàn tất và không cần dùng tài nguyên nữa.
+A factory can **transfer ownership**. When returning an open resource by contract, the caller must close it. A factory should not return a resource inside a scope about to auto-close, unless the API intentionally returns a completed object that no longer needs the resource.
 
-### 10.6. “Sau khi method return thì callback/lazy stream không còn cần resource”
+### 10.6. "After the method returns, callbacks/lazy streams no longer need the resource"
 
-Có thể ngược lại: stream lazy hoặc callback tiếp tục cần resource. Bảo đảm lifetime kéo dài đủ, hoặc materialize dữ liệu trong scope resource trước khi return.
+The opposite can be true: a lazy stream or callback continues to need the resource. Ensure the lifetime lasts long enough, or materialize the data within the resource scope before returning.
 
-### 10.7. “Tất cả close failure giống nhau”
+### 10.7. "All close failures are the same"
 
-`close()` của một resource có thể là no-op, release, flush, commit-like step hoặc trả lease về pool tùy contract. Không gộp mọi close failure thành lỗi có thể bỏ qua/auto retry. Quan sát exception của body, của close và suppressed.
+A resource's `close()` may be a no-op, release, flush, commit-like step, or return-lease-to-pool depending on its contract. Do not lump every close failure into an ignorable/auto-retryable error. Inspect the body exception, close exception, and suppressed exceptions.
 
-### 10.8. “`AutoCloseable` tự bảo đảm thread-safety”
+### 10.8. "`AutoCloseable` guarantees thread-safety on its own"
 
-Không. Interface chỉ quy định khả năng đóng, không đồng bộ hóa thao tác dùng/đóng. Với resource shared đa luồng, bảo đảm không đóng giữa các thao tác đang chạy, hoặc dùng API được tài liệu hóa hỗ trợ concurrency.
+No. The interface only specifies closability, not synchronization between use and close. For multithreaded shared resources, ensure close does not occur mid-operation, or use APIs documented to support concurrency.
 
-### 10.9. “Borrowed resource có thể lưu trong field bất kỳ”
+### 10.9. "A borrowed resource can be stored in any field"
 
-Lưu borrowed resource để dùng sau khi caller đã đóng dẫn tới lỗi lifetime. Nếu cần giữ lâu dài, phải nâng hợp đồng thành ownership transfer, shared managed lifecycle hoặc cơ chế lease rõ ràng.
+Storing a borrowed resource to use after the caller has closed it leads to lifetime bugs. If long-term retention is needed, upgrade the contract to ownership transfer, a shared managed lifecycle, or an explicit lease mechanism.
 
-### 10.10. “Cứ bắt Exception để tránh lỗi close”
+### 10.10. "Just catch Exception to avoid close errors"
 
-`catch (Exception e) { }` rỗng có thể nuốt lỗi sử dụng/đóng. Chọn boundary xử lý, log đúng nơi và làm rõ khi nào close failure làm toàn bộ operation thất bại. Với checked exceptions, đừng bỏ `throws` chỉ bằng cách biến lỗi thành success giả.
+An empty `catch (Exception e) { }` can swallow use/close errors. Choose a handling boundary, log in the right place, and clarify when a close failure fails the whole operation. For checked exceptions, do not drop `throws` by turning errors into fake success.
 
-## 11. Test ownership bằng ma trận vòng đời
+## 11. Testing ownership with a lifecycle matrix
 
-| Ca kiểm tra | Ai sở hữu? | Các hành động | Kỳ vọng |
+| Test case | Who owns? | Actions | Expectation |
 | --- | --- | --- | --- |
-| `OwnedResourceDemo` thành công | `run` | Tạo → use → done → scope end | `close()` gọi sau `done` |
-| `OwnedResourceDemo` thất bại | `run` | Tạo → use → throw IOException | `close()` vẫn gọi trước caller catch |
-| `BorrowedResourceDemo` đúng | `main` | Gọi `borrow` 2 lần trong scope | Không đóng sau lần borrow đầu; owner đóng khi kết thúc |
-| `BorrowedResourceDemo` sai có chủ ý | Caller nhưng callee đóng nhầm | `wrongBorrow` đóng handle | Caller mượn lại gặp “already closed” |
-| `SharedLifecycleDemo` | `main` | Hai client dùng chung | Chưa đóng trong scope; đóng khi owner kết thúc |
-| `TransferOwnershipDemo` | Caller nhận từ factory | Factory tạo → caller dùng → caller scope end | Factory không đóng sớm; caller đóng |
-| `WrapperOwnershipDemo` | Theo hợp đồng wrapper/underlying | Đóng BufferedReader | Lời gọi close truyền tới TrackingInput |
-| Không phải `AutoCloseable` | Không áp dụng | `try (String s=...)` | Compiler từ chối |
-| Checked `close()` chưa xử lý | Owner method | `close() throws IOException`, không catch/throws | Compiler từ chối |
+| `OwnedResourceDemo` success | `run` | Create → use → done → scope end | `close()` called after `done` |
+| `OwnedResourceDemo` failure | `run` | Create → use → throw IOException | `close()` still called before caller catches |
+| `BorrowedResourceDemo` valid | `main` | Call `borrow` twice in scope | Not closed after first borrow; owner closes at end |
+| `BorrowedResourceDemo` intentionally wrong | Caller, yet callee closes mistakenly | `wrongBorrow` closes handle | Caller borrowing again encounters "already closed" |
+| `SharedLifecycleDemo` | `main` | Two clients share | Still open inside scope; closed when owner finishes |
+| `TransferOwnershipDemo` | Caller receives from factory | Factory creates → caller uses → caller scope ends | Factory does not close early; caller closes |
+| `WrapperOwnershipDemo` | Per wrapper/underlying contract | Close BufferedReader | Close call propagates to TrackingInput |
+| Not `AutoCloseable` | N/A | `try (String s=...)` | Compiler rejects |
+| Unhandled checked `close()` | Owner method | `close() throws IOException`, no catch/throws | Compiler rejects |
 
-Các ca chạy trong năm chương trình Java được cung cấp; hai ca compile âm cần thử trong những file riêng.
+Runnable cases appear in the five Java programs provided; the two negative compile cases must be tested in separate files.
 
-### 11.1. Negative compile test A: đối tượng không AutoCloseable
+### 11.1. Negative compile test A: non-AutoCloseable object
 
 ```java
 public final class BadResource {
     static void run() {
-        try (String value = "text") { // CỐ Ý SAI
+        try (String value = "text") { // INTENTIONALLY WRONG
             System.out.println(value);
         }
     }
 }
 ```
 
-Lưu thành `BadResource.java`, chạy:
+Save as `BadResource.java`, run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BadResource.java
 ```
 
-**Kỳ vọng:** FAIL — `String` không triển khai `AutoCloseable`, không phải một resource hợp lệ trong header `try-with-resources`.
+**Expectation:** FAIL — `String` does not implement `AutoCloseable` and is not a valid resource in a `try-with-resources` header.
 
-### 11.2. Negative compile test B: thiếu hợp đồng checked close
+### 11.2. Negative compile test B: missing checked close contract
 
 ```java
 import java.io.IOException;
@@ -741,79 +741,79 @@ public final class BadCheckedClose {
 }
 ```
 
-Lưu thành `BadCheckedClose.java`, chạy:
+Save as `BadCheckedClose.java`, run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BadCheckedClose.java
 ```
 
-**Kỳ vọng:** FAIL — phương thức `run()` không bắt hoặc khai báo `IOException` có thể phát sinh từ `R.close()`. Giải pháp phụ thuộc hợp đồng: `run() throws IOException` nếu caller cần xử lý, hoặc catch/translate lỗi tại boundary phù hợp.
+**Expectation:** FAIL — method `run()` neither catches nor declares `IOException` that may be thrown by `R.close()`. The solution depends on the contract: `run() throws IOException` if callers need to handle it, or catch/translate the error at an appropriate boundary.
 
-**Lưu ý:** Hai ví dụ trên **cố ý không biên dịch**; không đưa chúng vào cùng lệnh biên dịch năm chương trình đầy đủ rồi đánh giá các chương trình đúng là thất bại.
+**Note:** The two examples above **intentionally fail to compile**; do not include them in the same compile command as the five complete programs and judge the valid programs as failing.
 
-## 12. Quy trình thiết kế và review ownership
+## 12. Ownership design and review workflow
 
-Trước khi thêm một resource vào `try-with-resources`, hãy đi theo các bước:
+Before adding a resource to `try-with-resources`, follow these steps:
 
-1. **Xác định điểm tạo:** `new`/factory/framework/pool hoặc caller truyền vào?
-2. **Xác định chủ sở hữu:** ai cam kết chịu trách nhiệm đóng và khi nào? Chưa rõ thì đọc API contract/JavaDoc.
-3. **Xác định thời gian sống:** chỉ trong method, trong request, trong một async task hay suốt ứng dụng?
-4. **Xác định consumer:** có bao nhiêu thành phần? Có truy cập đồng thời hay chỉ nối tiếp?
-5. **Chọn ranh giới đóng:** owned local → try-with-resources gần điểm tạo; borrowed → owner đóng; shared → lifecycle manager; transferred → caller đóng.
-6. **Kiểm tra chuỗi wrapper:** đóng object ở scope có đóng resource bên dưới không? Ai sở hữu underlying?
-7. **Kiểm tra failure paths:** tạo lỗi, dùng lỗi, close lỗi, trả về trước close, async giữ tham chiếu sau khi scope kết thúc.
-8. **Kiểm tra checked exceptions:** constructor, use và `close()` khai báo gì? `throws` hoặc catch đủ chưa?
-9. **Kiểm tra tránh đóng lặp:** không có hai owner cùng gọi `close`. Nếu dùng lease/pool, tuân theo contract release.
-10. **Viết test theo event trace:** thứ tự open/use/close, số lần close, trạng thái sau mỗi mượn, hành vi sau shutdown, exception/cause/suppressed.
+1. **Identify creation site:** `new`/factory/framework/pool, or passed in by caller?
+2. **Identify owner:** who commits to taking responsibility for closing and when? If unclear, read the API contract/JavaDoc.
+3. **Identify lifetime:** only inside the method, within a request, in an async task, or across the whole application?
+4. **Identify consumers:** how many components? Concurrent access or strictly sequential?
+5. **Choose close boundary:** owned local → try-with-resources near creation; borrowed → owner closes; shared → lifecycle manager; transferred → caller closes.
+6. **Inspect wrapper chain:** does closing the object in scope close underlying resources? Who owns the underlying resource?
+7. **Inspect failure paths:** creation error, use error, close error, returning before close, async retaining references after scope ends.
+8. **Inspect checked exceptions:** what do constructor, use, and `close()` declare? Are `throws` or catches sufficient?
+9. **Check against duplicate close:** no two owners both calling `close`. If using lease/pool, follow the release contract.
+10. **Write event-trace tests:** open/use/close order, close count, state after each borrow, post-shutdown behavior, exceptions/cause/suppressed.
 
-### Checklist trước khi merge
+### Pre-merge checklist
 
-- [ ] Mọi resource có owner và phạm vi đóng được ghi rõ bằng code hoặc JavaDoc.
-- [ ] Resource do method tạo và giữ có scope đóng phù hợp, kể cả khi lỗi.
-- [ ] Callee không close resource borrowed nếu không được chuyển quyền rõ ràng.
-- [ ] Không đóng resource shared khi vẫn có consumer/async task dùng.
-- [ ] Nếu factory trả resource, caller biết mình phải close; factory xử lý cleanup khi không thể return.
-- [ ] Không trả reader/stream đã đóng cho caller cần tiếp tục đọc.
-- [ ] Wrapper close đã được kiểm tra có ảnh hưởng underlying hay không.
-- [ ] Không giả định mọi `AutoCloseable.close()` idempotent, thread-safe hay luôn không ném.
-- [ ] Có test cả đường thành công, lỗi sử dụng, lỗi close và trường hợp đóng sớm.
-- [ ] Với managed pool/framework, code tuân đúng hợp đồng lifecycle và lease.
-- [ ] Chữ ký checked exception được compiler chấp nhận; không bắt rộng rồi nuốt lỗi.
-- [ ] Không thêm cleanup trùng hoặc làm thay đổi ownership khi refactor.
+- [ ] Every resource has an owner and closing scope clearly documented in code or JavaDoc.
+- [ ] Resources created and held by a method have a proper closing scope, even on error.
+- [ ] Callees do not close borrowed resources unless ownership is explicitly transferred.
+- [ ] Shared resources are not closed while consumers/async tasks still use them.
+- [ ] If a factory returns a resource, the caller knows they must close it; the factory handles cleanup when unable to return.
+- [ ] Closed readers/streams are not returned to callers needing to continue reading.
+- [ ] Wrapper close has been checked for whether it affects the underlying resource.
+- [ ] Does not assume every `AutoCloseable.close()` is idempotent, thread-safe, or non-throwing.
+- [ ] Tests cover success paths, use failures, close failures, and premature-close cases.
+- [ ] For managed pools/frameworks, code adheres to lifecycle and lease contracts.
+- [ ] Checked exception signatures are accepted by the compiler; no broad catches swallowing errors.
+- [ ] No duplicate cleanup added or accidental ownership changes during refactoring.
 
-## 13. Bài tập thực hành
+## 13. Practical exercises
 
-**Bài 1 — Owned:** Viết một lớp `AutoCloseable` ghi sự kiện `open`/`use`/`close`. Dùng try-with-resources và cố ý ném lỗi từ `use`; kiểm tra `close` vẫn được gọi đúng một lần.
+**Exercise 1 — Owned:** Write an `AutoCloseable` class logging `open`/`use`/`close` events. Use try-with-resources and intentionally throw an error from `use`; verify `close` is still called exactly once.
 
-**Bài 2 — Borrowed:** Viết `process(Reader reader)` chỉ đọc một dòng, không đóng `reader`. Cho caller gọi hai lần trong cùng scope. Vì sao đưa reader vào `try(reader)` trong `process` sẽ vi phạm hợp đồng mượn, dù cú pháp hợp lệ trên Java 17?
+**Exercise 2 — Borrowed:** Write `process(Reader reader)` that reads only one line without closing `reader`. Have the caller invoke it twice in the same scope. Why would putting `reader` into `try(reader)` inside `process` violate the borrow contract, even though it is valid syntax on Java 17?
 
-**Bài 3 — Shared:** Hai service dùng một resource ứng dụng. Viết sơ đồ lifecycle: start → acquire/use → stop accepting work → wait for in-flight operations → close. Phân tích điều gì xảy ra nếu service đầu tự close resource.
+**Exercise 3 — Shared:** Two services use one application resource. Draw the lifecycle diagram: start → acquire/use → stop accepting work → wait for in-flight operations → close. Analyze what happens if the first service closes the resource itself.
 
-**Bài 4 — Transferred:** Tạo factory trả `AutoCloseable` còn mở. Cho caller sử dụng trong try-with-resources. Đảo thử bằng một `badFactory` đóng resource trước khi return rồi dự đoán lỗi đầu tiên của caller.
+**Exercise 4 — Transferred:** Create a factory returning an open `AutoCloseable`. Have the caller use it in try-with-resources. Invert it with a `badFactory` that closes the resource before returning and predict the caller's first error.
 
-**Bài 5 — Wrapper:** Dùng `WrapperOwnershipDemo`; giải thích tại sao đóng `BufferedReader` làm `TrackingInput.wasClosed() == true`. Nếu `input` là caller-owned, callee phải thay đổi contract/architecture ra sao?
+**Exercise 5 — Wrapper:** Using `WrapperOwnershipDemo`, explain why closing `BufferedReader` makes `TrackingInput.wasClosed() == true`. If `input` is caller-owned, how must the callee change its contract/architecture?
 
-**Bài 6 — Close failure:** Tạo một `AutoCloseable` có `close() throws IOException`. Cho body thành công rồi đóng lỗi; cho body ném exception rồi đóng lỗi. Trong mỗi tình huống, exception nào là primary, cái nào nằm trong `getSuppressed()`?
+**Exercise 6 — Close failure:** Create an `AutoCloseable` with `close() throws IOException`. Have the body succeed and close fail; then have the body throw an exception and close fail. In each case, which exception is primary, and which is in `getSuppressed()`?
 
-**Bài 7 — Code review:** Với một method nhận `DataSource` từ dependency injection, mở `Connection` để truy vấn và trả về kết quả đã materialize, chỉ ra ba vòng đời khác nhau: `DataSource` (shared), connection lease (owned by method theo pool contract), kết quả (dữ liệu của caller). Vì sao không đóng toàn bộ `DataSource` khi method kết thúc?
+**Exercise 7 — Code review:** For a method receiving a `DataSource` via dependency injection, opening a `Connection` to query, and returning materialized results, point out three different lifecycles: `DataSource` (shared), connection lease (owned by method per pool contract), and result (caller's data). Why not close the entire `DataSource` when the method finishes?
 
-### Đáp án định hướng
+### Guided answers
 
-- Bài 1: Resource tạo trong try-with-resources thì `close` được gọi khi rời scope, kể cả đường ném exception.
-- Bài 2: Callee không được đóng borrowed reader; owner cần đọc nhiều lần hoặc quyết định khi nào kết thúc.
-- Bài 3: Lifetime của shared resource phải dài hơn tất cả use đang chạy; cơ chế ngăn race/đóng sớm phụ thuộc manager.
-- Bài 4: Quyền đóng chuyển sang caller khi factory trả resource mở. Tài nguyên bị đóng trong factory không còn bảo đảm dùng được.
-- Bài 5: Wrapper close lan xuống underlying theo hợp đồng lớp trong demo. Đừng đóng wrapper nếu việc đó đóng resource caller-owned ngoài ý muốn.
-- Bài 6: Body thành công + close lỗi → close exception là primary. Body lỗi + close lỗi → body exception là primary, close exception bị suppressed.
-- Bài 7: `DataSource` cấp ứng dụng và `Connection` lease có ownership khác nhau; không gộp lifecycle.
+- Exercise 1: For a resource created inside try-with-resources, `close` is called when exiting scope, including on exception paths.
+- Exercise 2: The callee must not close a borrowed reader; the owner needs to read multiple times or decide when to finish.
+- Exercise 3: The lifetime of a shared resource must outlast all active uses; mechanisms preventing races/premature closes depend on the manager.
+- Exercise 4: Closing rights transfer to the caller when the factory returns an open resource. A resource closed inside the factory is no longer guaranteed usable.
+- Exercise 5: Wrapper close propagates down to the underlying resource per the demo class contract. Do not close a wrapper if doing so closes a caller-owned resource unintentionally.
+- Exercise 6: Body succeeds + close fails → close exception is primary. Body fails + close fails → body exception is primary, close exception is suppressed.
+- Exercise 7: Application-level `DataSource` and `Connection` lease have different ownerships; do not merge their lifecycles.
 
-## Tài liệu chính thức (đang được áp dụng)
+## Official documentation (still applicable)
 
-- [Java SE 17 — AutoCloseable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close()` và ghi chú về repeated close.
-- [Java SE 17 — Closeable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Closeable.html): subtype của `AutoCloseable`, `IOException` và hợp đồng đóng.
-- [Java Language Specification 17 — `14.20.3: try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): resource initialization, close order, suppressed exceptions.
-- [Java Language Specification 17 — `14.20.3.1 Basic try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3.1): phạm vi và hành vi đóng.
-- [Java SE 17 — BufferedReader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/BufferedReader.html) và [InputStreamReader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStreamReader.html): vòng đời reader và tài nguyên bên dưới.
-- [Java SE 17 — Throwable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getSuppressed()` và `getCause()` khi chẩn đoán lỗi.
+- [Java SE 17 — AutoCloseable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract and notes on repeated close.
+- [Java SE 17 — Closeable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Closeable.html): subtype of `AutoCloseable`, `IOException`, and close contract.
+- [Java Language Specification 17 — §14.20.3: try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): resource initialization, close order, suppressed exceptions.
+- [Java Language Specification 17 — §14.20.3.1 Basic try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3.1): scope and closing behavior.
+- [Java SE 17 — BufferedReader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/BufferedReader.html) and [InputStreamReader API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStreamReader.html): reader lifecycle and underlying resources.
+- [Java SE 17 — Throwable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `getSuppressed()` and `getCause()` when diagnosing errors.
 
-**Ghi nhớ:** Quy tắc đóng đúng phụ thuộc vào **ownership, không chỉ vào việc đối tượng triển khai `AutoCloseable`**. Tạo và sở hữu tại đây → đóng trong scope; chỉ mượn → không đóng; chia sẻ → owner của lifecycle đóng sau khi hết consumer; chuyển quyền → caller đóng. Kiểm tra thêm wrapper, checked exception, close failure và đường đi bất thường để tránh resource leak lẫn premature close.
+**Remember:** The right closing rule depends on **ownership, not merely on the object implementing `AutoCloseable`**. Created and owned here → close in scope; only borrowed → do not close; shared → lifecycle owner closes after all consumers finish; transferred → caller closes. Also check wrappers, checked exceptions, close failures, and abnormal paths to prevent both resource leaks and premature closes.

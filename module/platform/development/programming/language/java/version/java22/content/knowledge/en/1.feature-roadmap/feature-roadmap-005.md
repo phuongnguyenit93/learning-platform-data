@@ -1,92 +1,92 @@
-# Stream Gatherers và Class-File API: từ preview trong Java 22 đến chính thức từ JDK 24
+# Stream Gatherers and the Class-File API: From Preview in Java 22 to Final in JDK 24
 
-Java 22 giới thiệu hai API preview hướng tới những công việc khác nhau nhưng đều quan trọng với hệ sinh thái Java:
+Java 22 introduced two preview APIs aimed at different tasks, both important for the Java ecosystem:
 
-- **Stream Gatherers** mở rộng Stream API bằng cách cho phép định nghĩa các intermediate operation tùy chỉnh, có thể giữ trạng thái, gom nhóm, phát ra nhiều kết quả hoặc dừng xử lý sớm.
-- **Class-File API** cung cấp API chuẩn để đọc, tạo và biến đổi file `.class`, tức cấu trúc bytecode mà JVM sử dụng.
+- **Stream Gatherers** extend the Stream API by allowing custom intermediate operations that can maintain state, group elements, emit multiple results, or terminate processing early.
+- **Class-File API** provides a standard API for reading, generating, and transforming `.class` files—the bytecode structure used by the JVM.
 
-Cả hai trải qua hai vòng preview ở JDK 22 và JDK 23, sau đó trở thành API chính thức từ JDK 24. Bài học tập trung vào cách dùng ổn định từ JDK 24 trở lên; mã preview chỉ xuất hiện trong phần lịch sử để giải thích quá trình phát triển.
+Both went through two preview rounds in JDK 22 and JDK 23, then became final APIs starting in JDK 24. This lesson focuses on stable usage from JDK 24 onward; preview code appears only in the historical section to explain their evolution.
 
-## Lộ trình từ preview đến API chính thức
+## Roadmap from Preview to Final API
 
-| Tính năng | JDK 22 | JDK 23 | JDK 24 trở đi |
+| Feature | JDK 22 | JDK 23 | JDK 24 and Later |
 |---|---|---|---|
 | Stream Gatherers | [JEP 461](https://openjdk.org/jeps/461) — Preview | [JEP 473](https://openjdk.org/jeps/473) — Second Preview | [JEP 485](https://openjdk.org/jeps/485) — Final |
 | Class-File API | [JEP 457](https://openjdk.org/jeps/457) — Preview | [JEP 466](https://openjdk.org/jeps/466) — Second Preview | [JEP 484](https://openjdk.org/jeps/484) — Final |
 
-Trong các bản preview, tên, chữ ký phương thức và một số chi tiết API có thể thay đổi. Vì vậy, khi đọc tài liệu cũ hoặc nâng cấp mã thử nghiệm từ JDK 22/23, hãy đối chiếu với API final thay vì mặc định mã preview vẫn tương thích. Với JDK 24 trở lên, hai tính năng này không cần bật `--enable-preview`.
+Across preview releases, names, method signatures, and certain API details may change. Therefore, when reading older articles or upgrading experimental code from JDK 22/23, check against the final API instead of assuming preview code remains compatible. On JDK 24 and later, neither feature requires enabling `--enable-preview`.
 
 ---
 
-## Phần I — Stream Gatherers
+## Part I — Stream Gatherers
 
-### Vì sao Stream API cần Gatherer?
+### Why Does the Stream API Need Gatherers?
 
-Stream API có sẵn nhiều intermediate operation quen thuộc như `map`, `filter`, `flatMap`, `distinct`, `sorted` và `limit`. Các thao tác này đáp ứng phần lớn nhu cầu biến đổi dữ liệu, nhưng đôi khi một bài toán cần xử lý nhiều phần tử cùng lúc hoặc phải lưu trạng thái giữa các phần tử.
+The Stream API includes many familiar intermediate operations such as `map`, `filter`, `flatMap`, `distinct`, `sorted`, and `limit`. These operations cover most data transformation needs, but sometimes a problem requires processing multiple elements together or maintaining state across elements.
 
-Ví dụ:
+Examples:
 
-- Chia danh sách sự kiện thành từng nhóm ba sự kiện.
-- Tạo các cửa sổ trượt để tính trung bình động.
-- Phát ra tổng tích lũy sau mỗi phần tử.
-- Loại bỏ các phần tử trùng nhau đứng cạnh nhau.
-- Xử lý một số tác vụ I/O đồng thời với giới hạn số tác vụ đang chạy.
+- Splitting an event list into groups of three events.
+- Creating sliding windows to compute moving averages.
+- Emitting a running total after each element.
+- Removing consecutive duplicate elements.
+- Processing several I/O tasks concurrently with a concurrency limit.
 
-Trước Gatherers, những bài toán này thường cần vòng lặp riêng, một `Spliterator`, hoặc một cấu trúc trung gian khác. **Gatherer** bổ sung một điểm mở rộng cho Stream API: người lập trình có thể mô tả một intermediate operation mới và tiếp tục kết hợp nó với các operation khác trong pipeline.
+Before Gatherers, these problems often required custom loops, a `Spliterator`, or another intermediate structure. **Gatherer** adds an extension point to the Stream API: developers can describe a new intermediate operation and continue composing it with other operations in the pipeline.
 
-### Gatherer hoạt động như thế nào?
+### How Does a Gatherer Work?
 
-Một Gatherer nhận các phần tử kiểu `T` từ stream đầu vào và có thể phát ra không, một hoặc nhiều phần tử kiểu `R` xuống operation tiếp theo. Nó có thể không giữ trạng thái hoặc sử dụng một trạng thái trung gian để ghi nhớ dữ liệu đã nhận.
+A Gatherer receives elements of type `T` from the input stream and can emit zero, one, or many elements of type `R` to the next operation. It can be stateless or use an intermediate state to remember data it has received.
 
 ```text
 Stream<T>
    |
    v
 Gatherer<T, A, R>
-   |  nhận từng T
-   |  cập nhật trạng thái A
-   |  phát ra 0..n phần tử R
+   |  receives each T
+   |  updates state A
+   |  emits 0..n elements R
    v
 Stream<R>
    |
    v
-Các intermediate operation tiếp theo / terminal operation
+Subsequent intermediate operations / terminal operation
 ```
 
-Trong đó:
+Where:
 
-- `T`: kiểu phần tử đầu vào.
-- `A`: kiểu trạng thái trung gian, có thể là một cấu trúc mutable.
-- `R`: kiểu phần tử đầu ra.
+- `T`: input element type.
+- `A`: intermediate state type, which can be a mutable structure.
+- `R`: output element type.
 
-`Stream.gather(Gatherer)` là một **stateful intermediate operation**. Pipeline vẫn được đánh giá theo cơ chế lazy thông thường: Gatherer chỉ thực sự xử lý dữ liệu khi terminal operation được thực thi.
+`Stream.gather(Gatherer)` is a **stateful intermediate operation**. The pipeline is still evaluated lazily as usual: the Gatherer only actually processes data when a terminal operation is executed.
 
-Một Gatherer có thể được mô tả bằng bốn thành phần:
+A Gatherer can be described by four components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `initializer` | Tạo trạng thái ban đầu cho một lần thực thi hoặc một phân vùng xử lý. |
-| `integrator` | Nhận trạng thái, phần tử kế tiếp và `Downstream`; cập nhật trạng thái hoặc phát kết quả. |
-| `combiner` | Kết hợp hai trạng thái khi Gatherer hỗ trợ xử lý song song. |
-| `finisher` | Thực hiện thao tác cuối khi upstream đã hết dữ liệu, có thể phát thêm kết quả. |
+| `initializer` | Creates the initial state for an execution or processing partition. |
+| `integrator` | Receives the state, next element, and `Downstream`; updates state or emits results. |
+| `combiner` | Combines two states when the Gatherer supports parallel processing. |
+| `finisher` | Performs a final action when upstream has no more data, optionally emitting additional results. |
 
-Không phải Gatherer nào cũng cần đủ bốn thành phần. API cung cấp các factory method cho Gatherer không trạng thái, Gatherer chạy tuần tự và Gatherer có khả năng kết hợp trạng thái để xử lý song song.
+Not every Gatherer needs all four components. The API provides factory methods for stateless Gatherers, sequential Gatherers, and Gatherers capable of combining state for parallel execution.
 
-### Các Gatherer có sẵn trong JDK
+### Built-in Gatherers in the JDK
 
-Lớp `java.util.stream.Gatherers` cung cấp một số Gatherer phổ biến. Các phương thức sau thuộc API ổn định từ JDK 24 và vẫn có trong Java SE 27:
+The `java.util.stream.Gatherers` class provides several common Gatherers. The following methods belong to the stable API from JDK 24 onward and remain in Java SE 27:
 
-| Phương thức | Cách hoạt động | Tình huống phù hợp |
+| Method | How It Works | Suitable Scenarios |
 |---|---|---|
-| `windowFixed(size)` | Chia phần tử thành các nhóm liên tiếp, không chồng lấp. Nhóm cuối có thể ít phần tử hơn `size`. | Gom sự kiện theo lô, chia dữ liệu thành batch. |
-| `windowSliding(size)` | Tạo cửa sổ trượt; cửa sổ kế tiếp bỏ phần tử cũ nhất và nhận thêm phần tử mới. | Trung bình động, phân tích chuỗi thời gian. |
-| `scan(initial, accumulator)` | Phát ra kết quả tích lũy sau mỗi phần tử. | Tổng tích lũy, trạng thái tiến trình. |
-| `fold(initial, accumulator)` | Tích lũy toàn bộ đầu vào theo thứ tự và phát ra một kết quả cuối. | Tạo một giá trị tổng hợp khi không có phép kết hợp song song phù hợp. |
-| `mapConcurrent(maxConcurrency, mapper)` | Ánh xạ phần tử bằng các tác vụ chạy đồng thời, giới hạn số tác vụ và sử dụng virtual thread. | Gọi dịch vụ hoặc thực hiện tác vụ I/O độc lập có giới hạn đồng thời. |
+| `windowFixed(size)` | Splits elements into consecutive, non-overlapping groups. The last group may have fewer than `size` elements. | Grouping events into batches, chunking data. |
+| `windowSliding(size)` | Creates sliding windows; each subsequent window drops the oldest element and adds the newest element. | Moving averages, time-series analysis. |
+| `scan(initial, accumulator)` | Emits the accumulated result after each element. | Running totals, progress states. |
+| `fold(initial, accumulator)` | Accumulates the entire input sequentially and emits a single final result. | Producing a single aggregate value when no suitable parallel combiner exists. |
+| `mapConcurrent(maxConcurrency, mapper)` | Maps elements using concurrent tasks, capped at a concurrency limit and running on virtual threads. | Calling services or executing independent I/O tasks with bounded concurrency. |
 
-Các cửa sổ được tạo bởi `windowFixed` và `windowSliding` là `List` không thể sửa đổi. Với `windowFixed`, cửa sổ cuối có thể là cửa sổ thiếu. Với `windowSliding`, nếu stream có ít phần tử hơn kích thước cửa sổ thì Gatherer tạo một cửa sổ chứa toàn bộ phần tử hiện có.
+Windows created by `windowFixed` and `windowSliding` are unmodifiable `List`s. With `windowFixed`, the final window may be incomplete. With `windowSliding`, if the stream has fewer elements than the window size, the Gatherer produces one window containing all available elements.
 
-#### Chia dữ liệu thành các batch cố định
+#### Splitting Data into Fixed Batches
 
 ```java
 import java.util.List;
@@ -104,7 +104,7 @@ public class FixedWindowsExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [1, 2, 3]
@@ -112,9 +112,9 @@ Kết quả:
 [7, 8]
 ```
 
-Phần tử `7` và `8` vẫn được giữ lại trong cửa sổ cuối. Nếu cần mỗi batch có đủ ba phần tử, chương trình phải tự quyết định cách xử lý batch cuối, chẳng hạn bỏ nó hoặc bổ sung dữ liệu.
+Elements `7` and `8` are retained in the final window. If every batch must have all three elements, the program must decide how to handle the last batch, such as discarding it or padding it.
 
-#### Tạo cửa sổ trượt
+#### Creating Sliding Windows
 
 ```java
 import java.util.List;
@@ -132,7 +132,7 @@ public class SlidingWindowExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [10, 20, 30]
@@ -140,11 +140,11 @@ Kết quả:
 [30, 40, 50]
 ```
 
-Đây là cách thuận tiện để tạo các nhóm phần tử liên tiếp có phần giao nhau. Nếu dùng để tính toán trên dữ liệu lớn, cần cân nhắc kích thước cửa sổ vì mỗi cửa sổ chứa một danh sách phần tử.
+This is a convenient way to produce consecutive overlapping groups of elements. When using it to compute over large datasets, consider the window size because each window holds a list of elements.
 
-#### Tính giá trị tích lũy bằng `scan` và `fold`
+#### Computing Accumulated Values with `scan` and `fold`
 
-`scan` phát ra trạng thái sau từng phần tử:
+`scan` emits the state after each element:
 
 ```java
 import java.util.List;
@@ -162,9 +162,9 @@ public class ScanExample {
 }
 ```
 
-Kết quả là `[2, 5, 10, 17]`. Giá trị khởi tạo `0` được dùng làm trạng thái ban đầu; kết quả đầu tiên được phát ra sau khi xử lý phần tử đầu vào đầu tiên.
+The output is `[2, 5, 10, 17]`. The initial value `0` serves as the starting state; the first result is emitted after processing the first input element.
 
-`fold` chỉ phát ra kết quả tổng hợp cuối cùng:
+`fold` emits only the final aggregated result:
 
 ```java
 import java.util.Optional;
@@ -182,11 +182,11 @@ public class FoldExample {
 }
 ```
 
-Kết quả là `17`. Với stream rỗng, `fold` vẫn có thể phát ra giá trị ban đầu do `Supplier` cung cấp. `fold` phù hợp với phép tích lũy có thứ tự hoặc không có combiner hợp lệ; nếu phép toán có thể biểu diễn bằng `reduce` hoặc `collect` một cách tự nhiên, hãy cân nhắc dùng operation đó trước.
+The output is `17`. For an empty stream, `fold` can still emit the initial value provided by the `Supplier`. `fold` suits ordered accumulation or cases without a valid combiner; if the operation can be expressed naturally with `reduce` or `collect`, consider using those operations first.
 
-#### Ánh xạ tác vụ đồng thời bằng `mapConcurrent`
+#### Mapping Concurrent Tasks with `mapConcurrent`
 
-`mapConcurrent` chạy mapper trên các virtual thread với giới hạn đồng thời do chương trình cung cấp. Kết quả vẫn giữ encounter order của stream:
+`mapConcurrent` runs the mapper on virtual threads up to the concurrency limit specified by the program. Results preserve the stream's encounter order:
 
 ```java
 import java.util.List;
@@ -197,7 +197,7 @@ public class ConcurrentMappingExample {
     record Price(String productId, int amount) {}
 
     static Price fetchPrice(Product product) {
-        // Thay bằng lời gọi dịch vụ thực tế.
+        // Replace with an actual service call.
         return new Price(product.id(), 100);
     }
 
@@ -217,13 +217,13 @@ public class ConcurrentMappingExample {
 }
 ```
 
-Trong ví dụ, tối đa tám mapper được thực thi đồng thời. Giá trị này là giới hạn, không phải cam kết rằng luôn có tám tác vụ chạy cùng lúc.
+In this example, at most eight mappers execute concurrently. This value is an upper limit, not a guarantee that eight tasks are always running simultaneously.
 
-`mapConcurrent` hữu ích với tác vụ chờ I/O có thời gian chờ đáng kể. Nó không tự làm cho phép tính CPU-bound chạy nhanh hơn; với tác vụ tính toán nặng, cần đo hiệu năng và chọn mô hình song song phù hợp. Khi downstream không cần thêm dữ liệu, việc hủy các tác vụ đang chạy chỉ được cố gắng theo cơ chế best-effort.
+`mapConcurrent` is useful for I/O-bound tasks with noticeable wait times. It does not automatically make CPU-bound computations faster; for heavy computation, measure performance and pick an appropriate parallel model. When downstream no longer needs more data, cancellation of running tasks is only attempted on a best-effort basis.
 
-### Tự tạo Gatherer
+### Creating a Custom Gatherer
 
-Khi các operation có sẵn chưa đáp ứng yêu cầu, có thể triển khai `Gatherer` riêng. Ví dụ sau chỉ phát ra mỗi phần tử thứ ba:
+When built-in operations do not meet your requirements, you can implement a custom `Gatherer`. The following example emits only every third element:
 
 ```java
 import java.util.List;
@@ -254,89 +254,89 @@ public class EveryThirdElementExample {
 }
 ```
 
-Kết quả là `[30, 60, 90]`.
+The output is `[30, 60, 90]`.
 
-Trong ví dụ:
+In the example:
 
-- `int[]` là trạng thái `A`; `initializer` tạo một trạng thái mới cho lần thực thi.
-- `integrator` nhận phần tử hiện tại, cập nhật bộ đếm và quyết định có phát phần tử xuống `downstream` hay không.
-- `downstream.push(element)` trả về `false` khi downstream không muốn nhận thêm dữ liệu. Trả về giá trị này giúp Gatherer dừng nhận đầu vào khi pipeline phía sau đã kết thúc sớm.
-- `ofSequential` khai báo rõ Gatherer này xử lý tuần tự. Nó không cung cấp `combiner` để ghép trạng thái của các phân vùng song song.
+- `int[]` is the state `A`; the `initializer` creates a fresh state for an execution.
+- The `integrator` receives the current element, updates the counter, and decides whether to emit the element to `downstream`.
+- `downstream.push(element)` returns `false` when downstream does not want any more data. Returning this value helps the Gatherer stop accepting input when the downstream pipeline terminates early.
+- `ofSequential` explicitly declares that this Gatherer runs sequentially. It does not supply a `combiner` to merge states across parallel partitions.
 
-Với Gatherer cần chạy song song, phải thiết kế `combiner` sao cho hai trạng thái độc lập có thể ghép lại mà vẫn cho kết quả đúng theo ngữ nghĩa của operation. Không nên thêm combiner chỉ để bật parallel nếu chưa chứng minh được tính đúng đắn của phép ghép.
+For a Gatherer that needs to run in parallel, the `combiner` must be designed so that two independent states can be merged while still producing the semantically correct result for the operation. Never add a combiner just to enable parallel execution without proving the merge operation is correct.
 
-### Khi nào Gatherer có thể chạy song song?
+### When Can a Gatherer Run in Parallel?
 
-Gatherer chỉ có thể được xử lý song song khi có combiner phù hợp. Khi stream được chia thành các phân vùng, mỗi phân vùng có trạng thái riêng; sau khi tích hợp các phần tử, combiner ghép các trạng thái để tạo trạng thái cuối. Cách tổ chức này giúp Gatherer tránh phải chia sẻ một trạng thái mutable duy nhất giữa nhiều thread.
+A Gatherer can only be processed in parallel when it has an appropriate combiner. When a stream is split into partitions, each partition has its own state; after integrating elements, the combiner merges states to produce the final state. This design lets a Gatherer avoid sharing a single mutable state across multiple threads.
 
-Một số điểm cần chú ý:
+Key points to note:
 
-- `Gatherer.ofSequential(...)` chỉ mô tả operation tuần tự.
-- `Gatherer.of(...)` với `initializer`, `integrator`, `combiner` và `finisher` tạo Gatherer có khả năng xử lý song song.
-- `Gatherer.of(integrator)` dùng cho operation không trạng thái.
-- Integrator trả về `false` để báo rằng nó không muốn nhận thêm phần tử.
-- `finisher` được gọi khi upstream kết thúc và có thể phát ra kết quả còn nằm trong trạng thái.
-- `andThen` cho phép nối đầu ra của Gatherer này với đầu vào của Gatherer khác.
+- `Gatherer.ofSequential(...)` describes a sequential-only operation.
+- `Gatherer.of(...)` with `initializer`, `integrator`, `combiner`, and `finisher` creates a Gatherer capable of parallel execution.
+- `Gatherer.of(integrator)` is used for stateless operations.
+- Returning `false` from an integrator signals that it does not want to receive more elements.
+- `finisher` is called when upstream ends and can emit results remaining in the state.
+- `andThen` allows chaining the output of one Gatherer into the input of another Gatherer.
 
-Không nên nhầm khả năng chạy song song của Gatherer với việc mapper tự chạy đồng thời. `mapConcurrent` là một operation dựng sẵn có cơ chế chạy tác vụ đồng thời riêng; Gatherer tùy chỉnh cần combiner đúng mới có thể tận dụng parallel stream.
+Do not confuse a Gatherer's parallel execution capability with a mapper running concurrently on its own. `mapConcurrent` is a built-in operation with its own concurrent task execution mechanism; custom Gatherers need a correct combiner to take advantage of parallel streams.
 
-### Gatherer khác Collector ở đâu?
+### How Does Gatherer Differ from Collector?
 
-| Tiêu chí | Gatherer | Collector |
+| Criterion | Gatherer | Collector |
 |---|---|---|
-| Vị trí trong pipeline | Intermediate operation qua `Stream.gather(...)`. | Terminal reduction qua `collect(...)`. |
-| Đầu ra | Có thể phát ra nhiều phần tử và tiếp tục pipeline. | Tạo một kết quả cuối từ toàn bộ phần tử. |
-| Trạng thái | Có thể lưu trạng thái giữa các lần tích hợp. | Dùng container tích lũy trong quá trình collect. |
-| Trường hợp dùng | Biến đổi cấu trúc luồng, cửa sổ, phát kết quả tăng dần, dừng sớm. | Gom dữ liệu thành `List`, `Map`, nhóm hoặc kết quả tổng hợp. |
+| Position in pipeline | Intermediate operation via `Stream.gather(...)`. | Terminal reduction via `collect(...)`. |
+| Output | Can emit multiple elements and continue the pipeline. | Produces a single final result from all elements. |
+| State | Can retain state between integrations. | Uses an accumulator container during collection. |
+| Use cases | Restructuring streams, windowing, incremental emission, short-circuiting. | Collecting data into a `List`, `Map`, groups, or summary result. |
 
-Ví dụ, nếu chỉ cần gom các phần tử thành `List`, `Collectors.toList()` hoặc `Stream.toList()` phù hợp hơn. Nếu cần chia dữ liệu thành từng cửa sổ rồi tiếp tục `map` hoặc `filter` trên từng cửa sổ, Gatherer thể hiện đúng vị trí của thao tác đó trong pipeline.
+For example, if you only need to collect elements into a `List`, `Collectors.toList()` or `Stream.toList()` is more suitable. If you need to split data into windows and continue with `map` or `filter` on each window, Gatherer captures that exact position in the pipeline.
 
 ---
 
-## Phần II — Class-File API
+## Part II — Class-File API
 
-### Class file là gì?
+### What Is a Class File?
 
-Sau khi mã Java được biên dịch, trình biên dịch tạo ra file `.class`. File này lưu biểu diễn mà JVM hiểu, bao gồm:
+After Java code is compiled, the compiler produces a `.class` file. This file stores the representation understood by the JVM, including:
 
-- Thông tin class, superclass và interface.
-- Field, method và access flag.
-- Constant pool với tên kiểu, tên method, chuỗi và các hằng số được tham chiếu.
-- Bytecode của method.
-- Attribute như annotation, generic signature, debug information và thông tin bootstrap.
+- Class, superclass, and interface information.
+- Fields, methods, and access flags.
+- The constant pool with type names, method names, strings, and referenced constants.
+- Method bytecode.
+- Attributes such as annotations, generic signatures, debug information, and bootstrap information.
 
-Các framework, agent, công cụ phân tích bytecode, bộ instrument và công cụ tạo mã có thể cần đọc hoặc thay đổi cấu trúc này. Trước Class-File API, nhà phát triển thường dựa vào thư viện bên ngoài hoặc API nội bộ của JDK. JDK 24 đưa vào một API chuẩn để xử lý class file trực tiếp.
+Frameworks, agents, bytecode analysis tools, instrumenters, and code generators may need to read or modify this structure. Before the Class-File API, developers often relied on external libraries or internal JDK APIs. JDK 24 introduced a standard API for working with class files directly.
 
-Class-File API thao tác với **bytecode đã biên dịch**, không phải API để phân tích cú pháp mã nguồn Java. Nếu mục tiêu là phân tích source code, cần dùng Java Compiler API hoặc công cụ phân tích cú pháp phù hợp.
+The Class-File API operates on **compiled bytecode**, not an API for parsing Java source code syntax. If the goal is analyzing source code, use the Java Compiler API or an appropriate parser.
 
-### Từ JEP 457 đến JEP 484
+### From JEP 457 to JEP 484
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| JDK 22 | [JEP 457](https://openjdk.org/jeps/457) | Class-File API lần đầu xuất hiện dưới dạng preview. |
-| JDK 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview lần thứ hai, tiếp tục điều chỉnh mô hình và API. |
-| JDK 24 | [JEP 484](https://openjdk.org/jeps/484) | API được hoàn thiện và trở thành một phần chính thức của Java SE. |
+| JDK 22 | [JEP 457](https://openjdk.org/jeps/457) | Class-File API first appeared in preview. |
+| JDK 23 | [JEP 466](https://openjdk.org/jeps/466) | Second preview, continuing to refine the model and API. |
+| JDK 24 | [JEP 484](https://openjdk.org/jeps/484) | The API was finalized and became a standard part of Java SE. |
 
-Package chính là `java.lang.classfile`. Các package liên quan gồm `java.lang.classfile.attribute`, `java.lang.classfile.constantpool` và `java.lang.classfile.instruction`. Từ JDK 24 trở lên, có thể sử dụng API này mà không bật preview.
+The main package is `java.lang.classfile`. Related packages include `java.lang.classfile.attribute`, `java.lang.classfile.constantpool`, and `java.lang.classfile.instruction`. From JDK 24 onward, this API can be used without enabling preview.
 
-### Mô hình chính: Model, Element, Builder và Transform
+### Core Model: Model, Element, Builder, and Transform
 
-Class-File API tổ chức cấu trúc class file theo các mô hình bất biến:
+The Class-File API organizes class file structures around immutable models:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ClassFile` | Context cung cấp các thao tác parse, build, transform và verify cùng các tùy chọn xử lý. |
-| `ClassModel`, `MethodModel`, `FieldModel`, `CodeModel` | Mô hình đọc class, method, field và phần bytecode. |
-| `ClassElement`, `MethodElement`, `CodeElement` | Các element xuất hiện khi duyệt cấu trúc tương ứng. Một model cũng có thể là element của model cha. |
-| `ClassBuilder`, `MethodBuilder`, `CodeBuilder` | Xây dựng class file, method và bytecode. |
-| `ClassTransform`, `MethodTransform`, `CodeTransform` | Mô tả cách giữ lại, bỏ hoặc thay thế element khi biến đổi. |
-| `ClassDesc`, `MethodTypeDesc` | Biểu diễn tên class và method descriptor theo dạng symbolic, giảm việc thao tác với chuỗi descriptor thô. |
+| `ClassFile` | Context providing parse, build, transform, and verify operations along with processing options. |
+| `ClassModel`, `MethodModel`, `FieldModel`, `CodeModel` | Models for reading classes, methods, fields, and bytecode bodies. |
+| `ClassElement`, `MethodElement`, `CodeElement` | Elements encountered when traversing the corresponding structure. A model can also be an element of a parent model. |
+| `ClassBuilder`, `MethodBuilder`, `CodeBuilder` | Builds class files, methods, and bytecode. |
+| `ClassTransform`, `MethodTransform`, `CodeTransform` | Describes how to keep, drop, or replace elements during transformation. |
+| `ClassDesc`, `MethodTypeDesc` | Represents class names and method descriptors symbolically, reducing work with raw descriptor strings. |
 
-Model và element là immutable, có thể được duyệt theo cấu trúc cây hoặc qua chuỗi element. Việc parse được thực hiện lazy: dữ liệu chi tiết chỉ được đọc khi accessor hoặc thao tác duyệt cần đến nó. Vì vậy, một lỗi cấu trúc có thể được phát hiện ở thời điểm truy cập một phần model, không nhất thiết ngay tại lời gọi `parse`. Tài liệu API cũng lưu ý model lazy có thể không thread-safe; tránh chia sẻ một model cho nhiều thread nếu chưa có bảo đảm phù hợp.
+Models and elements are immutable and can be traversed as a tree or as a stream of elements. Parsing is lazy: detailed data is read only when an accessor or traversal needs it. Therefore, a structural error may be surfaced when accessing part of a model, not necessarily during the `parse` call itself. The API documentation also notes that lazy models may not be thread-safe; avoid sharing one model across multiple threads without proper synchronization.
 
-### Đọc và phân tích file `.class`
+### Reading and Inspecting a `.class` File
 
-`ClassFile.of()` tạo context với tùy chọn mặc định. Có thể parse từ `byte[]` hoặc từ `Path`:
+`ClassFile.of()` creates a context with default options. You can parse from a `byte[]` or from a `Path`:
 
 ```java
 import java.io.IOException;
@@ -364,15 +364,15 @@ public class InspectClassFile {
 }
 ```
 
-Chạy chương trình với đường dẫn tới file `.class` cần kiểm tra. `ClassModel` cung cấp các accessor như `fields()`, `methods()`, `flags()` và `thisClass()`. Từ `MethodModel`, có thể đi sâu vào `CodeModel` rồi duyệt từng `CodeElement` để phân tích instruction.
+Run the program with the path to the `.class` file to inspect. `ClassModel` provides accessors such as `fields()`, `methods()`, `flags()`, and `thisClass()`. From `MethodModel`, you can drill down into `CodeModel` and iterate over each `CodeElement` to inspect instructions.
 
-Ví dụ, một công cụ phân tích dependency có thể duyệt các `InvokeInstruction` và `FieldInstruction` để tìm class mà bytecode tham chiếu. Cách duyệt này không cần tải class đó vào JVM bằng class loader.
+For instance, a dependency analysis tool can traverse `InvokeInstruction` and `FieldInstruction` elements to find classes referenced by bytecode. This traversal does not require loading those classes into the JVM via a class loader.
 
-### Tạo class file bằng Builder
+### Generating a Class File with Builders
 
-Class-File API dùng builder để tạo cấu trúc class file. Mỗi cấp có builder tương ứng: `ClassBuilder` cho class, `MethodBuilder` cho method và `CodeBuilder` cho bytecode.
+The Class-File API uses builders to construct class file structures. Each level has a corresponding builder: `ClassBuilder` for classes, `MethodBuilder` for methods, and `CodeBuilder` for bytecode.
 
-Ví dụ sau tạo class `HelloGenerated` có constructor và method `main` in một dòng chữ:
+The following example generates a `HelloGenerated` class with a constructor and a `main` method that prints a line of text:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -419,25 +419,25 @@ public class GenerateClassFile {
 }
 ```
 
-Sau khi chạy `GenerateClassFile`, file `HelloGenerated.class` được tạo. Có thể chạy class vừa tạo bằng:
+After running `GenerateClassFile`, the `HelloGenerated.class` file is created. You can run the generated class with:
 
 ```shell
 java HelloGenerated
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello from Class-File API
 ```
 
-Ví dụ đặt class file version là `ClassFile.JAVA_24_VERSION` để tạo bytecode tương thích với JDK 24 trở lên. Nếu bỏ `withVersion`, builder sử dụng phiên bản class file mặc định của runtime đang chạy chương trình tạo mã. Khi cần hỗ trợ runtime cũ hơn, phải kiểm tra cả class file version lẫn các bytecode, attribute và API mà class được sinh ra sử dụng.
+The example sets the class file version to `ClassFile.JAVA_24_VERSION` to produce bytecode compatible with JDK 24 and later. If `withVersion` is omitted, the builder uses the default class file version of the runtime executing the generator program. When older runtimes must be supported, verify the class file version as well as all bytecode, attributes, and APIs used by the generated class.
 
-### Biến đổi class file
+### Transforming a Class File
 
-Một công việc thường gặp là đọc class hiện có, giữ phần lớn cấu trúc và chỉ thay đổi một số element. `ClassTransform` mô tả thao tác này; `ClassFile.transformClass` tạo byte array mới từ model và transform.
+A common task is reading an existing class, keeping most of its structure, and changing only certain elements. `ClassTransform` describes this operation; `ClassFile.transformClass` creates a new byte array from a model and a transform.
 
-Ví dụ sau loại các method có tên bắt đầu bằng `debug_`:
+The following example removes methods whose names start with `debug_`:
 
 ```java
 import java.io.IOException;
@@ -452,7 +452,7 @@ import java.util.List;
 public class TransformClassFile {
     public static void main(String[] args) throws IOException {
         ClassFile classFile = ClassFile.of();
-        Path input = Path.of(args[0]); // Ví dụ: Example.class trong default package
+        Path input = Path.of(args[0]); // For example: Example.class in the default package
         ClassModel original = classFile.parse(input);
 
         ClassTransform removeDebugMethods = ClassTransform.dropping(
@@ -474,59 +474,59 @@ public class TransformClassFile {
 }
 ```
 
-Transform có thể giữ nguyên element bằng cách đưa element vào builder, bỏ element bằng cách không thêm nó, hoặc thay element bằng một hay nhiều element mới. Các transform cùng cấp có thể được nối bằng `andThen`; transform ở cấp code có thể được nâng lên cấp method hoặc class bằng các factory method như `MethodTransform.transformingCode(...)` và `ClassTransform.transformingMethods(...)`.
+A transform can keep an element by passing it to the builder, drop an element by omitting it, or replace an element with one or more new elements. Transforms at the same level can be composed with `andThen`; code-level transforms can be lifted to method or class level using factory methods such as `MethodTransform.transformingCode(...)` and `ClassTransform.transformingMethods(...)`.
 
-Trong ví dụ, class được giữ nguyên tên và nằm trong default package nên file kết quả là `out/Example.class`. Với class thuộc package có tên, cần giữ đúng cấu trúc thư mục package bên dưới thư mục output để đường dẫn khớp với binary name của class.
+In the example, the class keeps its name and belongs to the default package, so the resulting file is `out/Example.class`. For a class in a named package, preserve the exact package directory layout beneath the output directory so the path matches the binary name of the class.
 
-Ví dụ loại method chỉ minh họa cách lọc element. Trong ứng dụng thực tế, xóa method có thể phá vỡ lời gọi từ class khác, reflection, framework, serialization hoặc hợp đồng API. Cần phân tích dependency và kiểm thử các class liên quan trước khi sử dụng transform làm bước xử lý bytecode trong production.
+The method-removal example only illustrates filtering elements. In real applications, deleting methods can break calls from other classes, reflection, frameworks, serialization, or API contracts. Perform dependency analysis and test related classes before using transforms as a production bytecode processing step.
 
-### Kiểm tra và những giới hạn cần biết
+### Verification and Important Limitations
 
-`ClassFile.verify(...)` trả về danh sách `VerifyError` phát hiện trong quá trình kiểm tra class file. Đây là bước kiểm tra hữu ích sau khi tạo hoặc biến đổi bytecode, nhưng không chứng minh chương trình có hành vi đúng về mặt nghiệp vụ. Vẫn cần kiểm thử việc liên kết và chạy class trong môi trường đích.
+`ClassFile.verify(...)` returns a list of `VerifyError` instances detected while verifying a class file. This is a useful check after generating or transforming bytecode, though it does not prove that the program behaves correctly from a business logic standpoint. Testing linking and execution in the target environment is still necessary.
 
-Một số giới hạn quan trọng:
+Several important limitations:
 
-- Runtime chỉ parse được class file version mà phiên bản JDK đó hỗ trợ. `parse` có thể ném `IllegalArgumentException` nếu file sai cấu trúc hoặc có version chưa được runtime hỗ trợ.
-- Parse lazy nên lỗi dữ liệu hỏng có thể xuất hiện khi truy cập model hoặc element.
-- API cung cấp mapper cho các attribute chuẩn. Nếu cần đọc attribute riêng của công cụ khác, phải cấu hình `AttributeMapper` phù hợp; attribute không nhận diện có thể được biểu diễn dưới dạng `UnknownAttribute` với nội dung byte thô.
-- Builder không tự thực hiện mọi kiểm tra nhất quán ở thời điểm thêm element. Một cấu trúc không hợp lệ có thể dẫn tới lỗi khi build hoặc verify.
-- Transform cần quyết định rõ cách xử lý element chưa biết. Nếu chỉ thay đổi một phần cấu trúc, thường nên chuyển nguyên trạng các element không liên quan bằng `builder.with(element)`.
-- Khi xử lý class file không tin cậy, cần coi dữ liệu đầu vào là dữ liệu nhị phân có thể lỗi hoặc được tạo có chủ đích để gây tốn tài nguyên. Parse và verify không phải cơ chế sandbox cho bytecode.
+- The runtime can only parse class file versions supported by that JDK version. `parse` may throw `IllegalArgumentException` if the file is malformed or has a version not yet supported by the runtime.
+- Parsing is lazy, so malformed data errors may surface when accessing a model or element.
+- The API provides mappers for standard attributes. If custom attributes from other tools need to be read, configure an appropriate `AttributeMapper`; unrecognized attributes may be represented as `UnknownAttribute` with raw byte contents.
+- Builders do not automatically perform every consistency check when elements are added. An invalid structure can fail during build or verification.
+- Transforms must decide explicitly how to handle unknown elements. When modifying only part of a structure, it is usually best to pass unrelated elements through unchanged via `builder.with(element)`.
+- When processing untrusted class files, treat the input as binary data that may be malformed or intentionally crafted to consume excessive resources. Parsing and verification are not a sandbox for bytecode.
 
-### Khi nào nên dùng Class-File API?
+### When Should the Class-File API Be Used?
 
-Class-File API phù hợp với công cụ hoặc thư viện cần thao tác ở cấp bytecode:
+The Class-File API suits tools or libraries that need to operate at the bytecode level:
 
-- Đọc metadata, field, method và instruction để phân tích dependency hoặc kiểm tra cấu trúc class.
-- Tạo class file hoặc method bytecode trong công cụ sinh mã.
-- Biến đổi method body, thay lời gọi, thêm instrumentation hoặc loại bỏ element theo quy tắc cụ thể.
-- Xây dựng agent, bộ phân tích hoặc công cụ phát triển cần một API class file được JDK chuẩn hóa.
+- Reading metadata, fields, methods, and instructions for dependency analysis or class structure checks.
+- Generating class files or method bytecode in code generation tools.
+- Transforming method bodies, replacing calls, adding instrumentation, or removing elements according to specific rules.
+- Building agents, analyzers, or developer tools that need a JDK-standardized class-file API.
 
-Nếu chỉ cần gọi method hoặc đọc annotation của một class đã được nạp, Reflection thường phù hợp hơn. Nếu cần biên dịch hoặc phân tích mã nguồn Java, hãy chọn Compiler API. Nếu cần xử lý bytecode, Class-File API là lựa chọn chuẩn có sẵn trong JDK 24 trở lên.
+If you only need to invoke methods or read annotations on an already loaded class, Reflection is usually more appropriate. If you need to compile or parse Java source code, choose the Compiler API. If you need to process bytecode, the Class-File API is the standard option built into JDK 24 and later.
 
-## Kết hợp hai tính năng trong công việc Java hiện đại
+## Combining Both Features in Modern Java Work
 
-Stream Gatherers và Class-File API không phụ thuộc vào nhau, nhưng có thể xuất hiện trong cùng một công cụ phát triển. Chẳng hạn, một chương trình phân tích thư mục build có thể:
+Stream Gatherers and the Class-File API do not depend on each other, but they can appear together in a developer tool. For example, a program analyzing a build directory could:
 
-1. Duyệt các file `.class` và tạo stream đường dẫn.
-2. Dùng `mapConcurrent` với giới hạn đồng thời để parse nhiều class file độc lập.
-3. Dùng Class-File API đọc method, field và instruction của từng class.
-4. Dùng Gatherer tùy chỉnh để gom các cảnh báo hoặc dependency thành nhóm theo quy tắc của công cụ.
-5. Tổng hợp kết quả bằng terminal operation như `toList()` hoặc `collect(...)`.
+1. Walk `.class` files and create a stream of paths.
+2. Use `mapConcurrent` with a concurrency limit to parse multiple independent class files.
+3. Use the Class-File API to inspect methods, fields, and instructions of each class.
+4. Use a custom Gatherer to group warnings or dependencies according to the tool's rules.
+5. Aggregate results with a terminal operation like `toList()` or `collect(...)`.
 
-Ví dụ này cho thấy mỗi API giải quyết một lớp vấn đề: Gatherer tổ chức luồng dữ liệu trong chương trình Java; Class-File API hiểu và thay đổi cấu trúc bytecode.
+This example shows how each API solves a distinct layer of problems: Gatherers organize data flow inside a Java program; the Class-File API understands and modifies bytecode structures.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Stream Gatherers được preview trong JDK 22 và 23, chính thức từ JDK 24 qua JEP 485. Dùng `Stream.gather`, `Gatherer` và `Gatherers` cho intermediate operation tùy chỉnh, có trạng thái hoặc phát ra nhiều phần tử.
-- Class-File API được preview trong JDK 22 và 23, chính thức từ JDK 24 qua JEP 484. Dùng package `java.lang.classfile` để parse, build, transform và verify file `.class`.
-- Khi viết mã mới, hãy dùng API final từ JDK 24 trở lên. Chỉ cần bật preview khi chủ động nghiên cứu hoặc tái hiện lịch sử API ở các JDK 22/23.
-- Hãy chọn operation đơn giản có sẵn trước khi tự viết Gatherer; chỉ bật xử lý song song khi combiner đúng với logic.
-- Với bytecode, luôn quan tâm đến class file version, attribute, dependency và việc kiểm thử class sau biến đổi.
+- Stream Gatherers were previewed in JDK 22 and 23, and finalized in JDK 24 via JEP 485. Use `Stream.gather`, `Gatherer`, and `Gatherers` for custom, stateful, or multi-emission intermediate operations.
+- The Class-File API was previewed in JDK 22 and 23, and finalized in JDK 24 via JEP 484. Use the `java.lang.classfile` package to parse, build, transform, and verify `.class` files.
+- When writing new code, use the final APIs from JDK 24 onward. Only enable preview when actively studying or reproducing API history on JDK 22/23.
+- Prefer simple built-in operations before writing a custom Gatherer; enable parallel execution only when the combiner matches the logic correctly.
+- For bytecode, always pay attention to class file versions, attributes, dependencies, and testing classes after transformation.
 
-## Tài liệu tham khảo
+## References
 
-### JEP
+### JEPs
 
 - [JEP 461 — Stream Gatherers (Preview, JDK 22)](https://openjdk.org/jeps/461)
 - [JEP 473 — Stream Gatherers (Second Preview, JDK 23)](https://openjdk.org/jeps/473)
@@ -535,7 +535,7 @@ Ví dụ này cho thấy mỗi API giải quyết một lớp vấn đề: Gathe
 - [JEP 466 — Class-File API (Second Preview, JDK 23)](https://openjdk.org/jeps/466)
 - [JEP 484 — Class-File API (JDK 24)](https://openjdk.org/jeps/484)
 
-### Java SE API và hướng dẫn
+### Java SE APIs and Guides
 
 - [Java SE 27 API — `Gatherer`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html)
 - [Java SE 27 API — `Gatherers`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html)

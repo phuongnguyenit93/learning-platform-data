@@ -1,17 +1,17 @@
-# Optional: isPresent, ifPresent và truy cập giá trị an toàn trong Java
+# Optional: isPresent, ifPresent, and Safe Value Access in Java
 
-`Optional<T>` trong `java.util` đại diện cho một kết quả **có thể chứa một giá trị khác `null` hoặc không có giá trị**. Nó giúp phương thức trả về nói rõ rằng việc tìm kiếm/đọc dữ liệu có thể không thành công, thay vì buộc nơi gọi tự đoán từ một giá trị `null`. Hai phương thức trọng tâm của bài là `isPresent()` (kiểm tra có giá trị) và `ifPresent(...)` (thực hiện hành động khi có giá trị). Tuy nhiên, “truy cập giá trị” cần lựa chọn đúng giữa `get()`, `orElse(...)`, `orElseGet(...)`, `orElseThrow(...)` và các phép biến đổi `map`/`flatMap`.
+`Optional<T>` in `java.util` represents a result that **may contain a non-`null` value or contain no value**. It helps a returning method state explicitly that a lookup or read might not succeed, rather than forcing the caller to guess from a `null` value. The two central methods of this lesson are `isPresent()` (checking whether a value exists) and `ifPresent(...)` (performing an action when a value exists). However, "accessing a value" requires choosing appropriately among `get()`, `orElse(...)`, `orElseGet(...)`, `orElseThrow(...)`, and `map`/`flatMap` transformations.
 
-Tất cả thao tác cơ bản của `Optional` được giới thiệu từ **Java 8** và **vẫn được hỗ trợ trong các JDK hiện đại**. Bài cũng ghi rõ các phương thức bổ sung sau Java 8 như `ifPresentOrElse`, `isEmpty` và `orElseThrow()` không tham số; không nhầm API xuất hiện sau với API đã có ở Java 8.
+All basic `Optional` operations were introduced in **Java 8** and **remain supported in modern JDKs**. This lesson also clearly notes methods added after Java 8 such as `ifPresentOrElse`, `isEmpty`, and zero-argument `orElseThrow()`; do not confuse APIs introduced later with those already present in Java 8.
 
-## 1. Hiểu ba trạng thái dễ bị nhầm
+## 1. Understanding Three Easily Confused States
 
-`Optional<T>` chỉ có hai khả năng hợp lệ:
+`Optional<T>` has only two valid possibilities:
 
-- **Có giá trị**: `Optional.of("Java")`, `Optional.ofNullable("Java")`. Khi ấy `isPresent() == true`.
-- **Không có giá trị**: `Optional.empty()`, `Optional.ofNullable(null)`. Khi ấy `isPresent() == false`.
+- **Present**: `Optional.of("Java")`, `Optional.ofNullable("Java")`. In this case `isPresent() == true`.
+- **Empty**: `Optional.empty()`, `Optional.ofNullable(null)`. In this case `isPresent() == false`.
 
-**Không có trạng thái “Optional chứa null”.** `Optional.of(null)` ném `NullPointerException` ngay khi tạo; `ofNullable(null)` trả đối tượng Optional rỗng. Và **chính biến kiểu `Optional<T>` không nên bằng null**: nếu có khả năng thiếu kết quả, trả `Optional.empty()`.
+**There is no "Optional containing null" state.** `Optional.of(null)` throws `NullPointerException` upon creation; `ofNullable(null)` returns an empty Optional object. And **a variable of type `Optional<T>` itself should never be null**: if a result may be missing, return `Optional.empty()`.
 
 ~~~java
 Optional<String> present = Optional.of("Java");
@@ -23,29 +23,29 @@ System.out.println(absent.isPresent());        // false
 System.out.println(fromNullable.isPresent());  // false
 ~~~
 
-Đây là đoạn **minh họa**; thêm `import java.util.Optional;` nếu đưa vào lớp chạy riêng. Tránh kiểm tra `optional == Optional.empty()`: API không cam kết `Optional.empty()` là đối tượng singleton. Muốn xem có giá trị, dùng `isPresent()`; muốn so sánh hai Optional về ngữ nghĩa, dùng `equals(...)` khi cần.
+This is an **illustrative** snippet; add `import java.util.Optional;` if placing it in a standalone runnable class. Avoid checking `optional == Optional.empty()`: the API does not guarantee `Optional.empty()` is a singleton object. To check whether a value exists, use `isPresent()`; to compare two Optionals semantically, use `equals(...)` when needed.
 
-### Vì sao phương thức nên trả Optional?
+### Why Should Methods Return Optional?
 
-Giả sử một hàm `findUserById(7)` trả về user nếu tìm thấy và rỗng nếu không. Ký hiệu `Optional<User>` giúp nơi gọi nhìn thấy khả năng thiếu dữ liệu ngay từ kiểu trả về:
+Suppose a method `findUserById(7)` returns a user if found and empty if not. The `Optional<User>` return type lets the caller see the possibility of missing data directly from the signature:
 
 ~~~java
 Optional<User> user = findUserById(id);
 ~~~
 
-Đây là **mã minh họa**, giả sử lớp `User`, biến `id` và phương thức `findUserById` được định nghĩa. Khi đọc, người gọi có thể kiểm tra, thực hiện hành động khi có, chọn fallback hoặc ném lỗi theo chính sách nghiệp vụ. Ngược lại, khai báo `User findUserById(...)` nhưng đôi khi trả null dễ dẫn tới `NullPointerException` ở chỗ sử dụng.
+This is **illustrative code**, assuming the `User` class, variable `id`, and method `findUserById` are defined. When reading it, the caller can inspect it, perform an action when present, choose a fallback, or throw an error per business policy. Conversely, declaring `User findUserById(...)` while occasionally returning null easily leads to `NullPointerException` at usage sites.
 
-`Optional` chủ yếu được thiết kế làm **kiểu trả về khi sự vắng mặt có ý nghĩa**. Không nên đưa Optional vào mọi field, tham số, entity hay DTO một cách máy móc; cân nhắc hợp đồng API, framework serialization và mô hình dữ liệu cụ thể.
+`Optional` is primarily designed as a **return type when absence has meaning**. Do not mechanically put Optional into every field, parameter, entity, or DTO; consider the API contract, serialization framework, and concrete data model.
 
-## 2. `isPresent()`: kiểm tra trước khi truy cập
+## 2. `isPresent()`: Checking Before Accessing
 
-Chữ ký:
+Signature:
 
 ~~~java
 boolean isPresent()
 ~~~
 
-Trả `true` nếu Optional chứa giá trị khác null; trả `false` nếu rỗng. Cách viết có điều kiện hợp lệ:
+Returns `true` if the Optional contains a non-null value; returns `false` if empty. A valid conditional form:
 
 ~~~java
 Optional<String> name = Optional.ofNullable(inputName);
@@ -53,189 +53,189 @@ if (name.isPresent()) {
     String actual = name.get();
     System.out.println(actual);
 } else {
-    System.out.println("Không có tên");
+    System.out.println("No name");
 }
 ~~~
 
-Đây là **đoạn minh họa**: `inputName` là biến của chương trình bên ngoài. Trong nhánh `if`, `get()` an toàn **với chính đối tượng Optional đã kiểm tra**. Nhưng lặp mẫu `if (x.isPresent()) x.get()` ở nhiều nơi dễ tạo mã dài và một lỗi bỏ quên nhánh rỗng có thể gây ngoại lệ.
+This is an **illustrative snippet**: `inputName` is a variable from the surrounding program. Inside the `if` branch, `get()` is safe **for that exact checked Optional object**. However, repeating the `if (x.isPresent()) x.get()` pattern in many places tends to produce verbose code, and forgetting the empty branch can cause an exception.
 
-**Quy tắc:** dùng `isPresent()` khi việc kiểm tra nhánh là rõ nhất, ví dụ kiểm tra điều kiện tồn tại hoặc xử lý hai luồng nghiệp vụ khác nhau; **không bắt buộc kiểm tra rồi `get()`** nếu `ifPresent`, `map` hoặc `orElseThrow` biểu đạt ý định tốt hơn.
+**Rule:** use `isPresent()` when conditional branching is clearest, such as checking an existence condition or handling two distinct business flows; **it is not mandatory to check then call `get()`** if `ifPresent`, `map`, or `orElseThrow` expresses the intent better.
 
-### Khác nhau giữa `isPresent()` và `isEmpty()`
+### Difference Between `isPresent()` and `isEmpty()`
 
-- `isPresent()`: từ **Java 8**, true khi có giá trị.
-- `isEmpty()`: từ **Java 11**, true khi **không** có giá trị.
+- `isPresent()`: since **Java 8**, true when a value is present.
+- `isEmpty()`: since **Java 11**, true when **no** value is present.
 
-Hai cách này tương đương logic:
+These two expressions are logically equivalent:
 
 ~~~java
 boolean missing1 = !optional.isPresent(); // Java 8+
 boolean missing2 = optional.isEmpty();     // Java 11+
 ~~~
 
-Đây là đoạn minh họa, `optional` là đối tượng `Optional<?>` đã được định nghĩa. Với dự án đặt `--release 8`, không dùng `isEmpty()` vì API này chưa tồn tại ở Java 8. Không có nghĩa `isPresent()` đã lỗi thời; cả hai vẫn được hỗ trợ.
+This is an illustrative snippet where `optional` is an already-defined `Optional<?>` object. For projects configured with `--release 8`, do not use `isEmpty()` because that API did not exist in Java 8. That does not mean `isPresent()` is deprecated; both remain supported.
 
-## 3. `ifPresent(Consumer<? super T>)`: làm việc khi có giá trị
+## 3. `ifPresent(Consumer<? super T>)`: Acting When a Value Exists
 
-Chữ ký:
+Signature:
 
 ~~~java
 void ifPresent(Consumer<? super T> action)
 ~~~
 
-`ifPresent` **chỉ gọi `action.accept(value)` khi có giá trị**, và không gọi gì khi rỗng. Nó trả về `void`, **không trả boolean và không trả lại Optional**.
+`ifPresent` **invokes `action.accept(value)` only when a value is present**, and does nothing when empty. It returns `void` — **it does not return a boolean and does not return the Optional again**.
 
 ~~~java
 Optional.of("Linh").ifPresent(
-    name -> System.out.println("Xin chào " + name)
+    name -> System.out.println("Hello " + name)
 );
 
 Optional.<String>empty().ifPresent(
-    name -> System.out.println("Không xuất hiện")
+    name -> System.out.println("Not printed")
 );
 ~~~
 
-Chỉ dòng `Xin chào Linh` được in. Action dành cho trường hợp có giá trị; nếu không có giá trị, `ifPresent` không tự chạy nhánh `else`.
+Only the line `Hello Linh` is printed. The action is for the present case; when there is no value, `ifPresent` does not run an `else` branch on its own.
 
-**Khi nên dùng:** hành động đơn giản cần thực hiện khi tìm thấy kết quả, ví dụ ghi log, cập nhật một giao diện, gửi thông báo trong một luồng nghiệp vụ phù hợp. Nếu mục tiêu là **lấy một giá trị mới**, `ifPresent` với biến ngoài thường kém rõ ràng hơn `map` hoặc `orElse`.
+**When to use:** simple actions to run when a result is found, such as logging, updating a UI element, or sending a notification in an appropriate business flow. If the goal is to **obtain a new value**, `ifPresent` mutating an outer variable is usually less clear than `map` or `orElse`.
 
 ~~~java
-// Cách diễn đạt tốt hơn khi cần kết quả String:
+// Better way to express obtaining a String result:
 String upper = Optional.of("Java")
     .map(String::toUpperCase)
     .orElse("UNKNOWN");
 ~~~
 
-Thay vì:
+Instead of:
 
 ~~~java
-// Phản ví dụ về thiết kế: biến mutable ngoài chỉ để lấy một String.
+// Design anti-example: outer mutable variable just to obtain a String.
 StringBuilder result = new StringBuilder();
 optional.ifPresent(value -> result.append(value.toUpperCase()));
 ~~~
 
-Đoạn phản ví dụ giả sử `optional` đã tồn tại; không tự chạy độc lập. Nó không nhất thiết sai ở luồng tuần tự, nhưng tạo trạng thái ngoài không cần thiết và khó mở rộng/kiểm thử. `map` phù hợp hơn với **biến đổi giá trị**; `ifPresent` phù hợp hơn với **thực hiện hành động**.
+The anti-example snippet assumes `optional` already exists; it does not run standalone. It is not necessarily wrong in sequential execution, but it creates unnecessary external state and is harder to extend and test. `map` is better suited for **transforming values**; `ifPresent` is better suited for **performing actions**.
 
-**Nếu action ném ngoại lệ**, `ifPresent` không tự nuốt ngoại lệ: ngoại lệ truyền ra nơi gọi. Đừng giả định `ifPresent` tự xử lý lỗi của side effect.
+**If the action throws an exception**, `ifPresent` does not swallow it: the exception propagates to the caller. Do not assume `ifPresent` automatically handles errors from side effects.
 
-### Cần cả hai nhánh: `ifPresentOrElse` (Java 9+)
+### Need Both Branches: `ifPresentOrElse` (Java 9+)
 
-Từ Java 9 có:
+Available since Java 9:
 
 ~~~java
 optional.ifPresentOrElse(
-    value -> System.out.println("Có: " + value),
-    () -> System.out.println("Không có dữ liệu")
+    value -> System.out.println("Present: " + value),
+    () -> System.out.println("No data")
 );
 ~~~
 
-Đoạn minh họa này cần `optional` đã định nghĩa. `ifPresentOrElse` nhận **Consumer** cho nhánh có giá trị và **Runnable** cho nhánh rỗng, vẫn trả `void`.
+This illustrative snippet requires `optional` to be defined. `ifPresentOrElse` takes a **Consumer** for the present branch and a **Runnable** for the empty branch, and still returns `void`.
 
-**Nếu ứng dụng phải tương thích Java 8**, dùng `if (optional.isPresent()) { ... } else { ... }` hoặc cơ chế phù hợp khác, vì `ifPresentOrElse` chưa tồn tại ở Java 8. Đừng nhầm nó với `orElse(...)`: `ifPresentOrElse` thực hiện hành động; `orElse` **trả về một giá trị**.
+**If the application must remain Java 8 compatible**, use `if (optional.isPresent()) { ... } else { ... }` or another suitable mechanism, because `ifPresentOrElse` did not exist in Java 8. Do not confuse it with `orElse(...)`: `ifPresentOrElse` performs actions; `orElse` **returns a value**.
 
-## 4. `get()` và truy cập trực tiếp: hợp lệ nhưng dễ lỗi
+## 4. `get()` and Direct Access: Valid but Error-Prone
 
-Chữ ký Java 8:
+Java 8 signature:
 
 ~~~java
 T get()
 ~~~
 
-Nếu có giá trị, `get()` trả ra `T`. Nếu rỗng, nó ném **`NoSuchElementException`**.
+If a value is present, `get()` returns `T`. If empty, it throws **`NoSuchElementException`**.
 
 ~~~java
 Optional<String> empty = Optional.empty();
-empty.get(); // ném NoSuchElementException
+empty.get(); // throws NoSuchElementException
 ~~~
 
-Điều này **không phải `NullPointerException`**, vì biến `empty` bản thân nó là một Optional hợp lệ. Lỗi xuất phát từ việc yêu cầu lấy một phần tử không tồn tại.
+This is **not a `NullPointerException`**, because the `empty` variable itself is a valid Optional. The error comes from requesting a non-existent element.
 
-**Khuyến nghị cho mã mới:** không dùng `get()` vô điều kiện. Khi bắt buộc phải có giá trị, dùng `orElseThrow(...)` để nói rõ ngoại lệ nghiệp vụ, hoặc `orElseThrow()` (Java 10+) để ném `NoSuchElementException`. Tài liệu API hiện hành cũng ghi `orElseThrow()` là lựa chọn được ưu tiên hơn `get()`. `get()` chưa bị xóa và vẫn hoạt động; điều nên tránh là **gọi mà không xử lý khả năng rỗng**.
+**Recommendation for new code:** do not call `get()` unconditionally. When a value is strictly required, use `orElseThrow(...)` to state the business exception clearly, or `orElseThrow()` (Java 10+) to throw `NoSuchElementException`. Current API documentation also notes `orElseThrow()` as the preferred alternative to `get()`. `get()` has not been removed and still works; what to avoid is **calling it without handling the possibility of empty**.
 
-### `orElseThrow(Supplier)` — có từ Java 8
+### `orElseThrow(Supplier)` — Available Since Java 8
 
 ~~~java
 User required = findUserById(id).orElseThrow(
-    () -> new IllegalArgumentException("Không tìm thấy user id=" + id)
+    () -> new IllegalArgumentException("User not found id=" + id)
 );
 ~~~
 
-Đây là đoạn minh họa; giả sử `User`, `findUserById` và `id` tồn tại. Khi có user, trả user. Khi rỗng, supplier tạo ngoại lệ. Chọn ngoại lệ phù hợp tầng ứng dụng (ví dụ `IllegalArgumentException`/exception nghiệp vụ theo hợp đồng), không luôn ném một loại chung cho mọi trường hợp.
+This is an illustrative snippet assuming `User`, `findUserById`, and `id` exist. When the user is present, the user is returned. When empty, the supplier creates the exception. Choose an exception appropriate to the application layer (such as `IllegalArgumentException`/a business exception per contract), rather than always throwing one generic type for every case.
 
-### `orElseThrow()` — bổ sung từ Java 10
+### `orElseThrow()` — Added in Java 10
 
 ~~~java
 User required = findUserById(id).orElseThrow();
 ~~~
 
-Không có giá trị sẽ ném `NoSuchElementException`, tương tự `get()` nhưng cách đặt tên thể hiện rõ nhánh lỗi. **Chỉ dùng trong dự án Java 10+**; dự án Java 8 dùng overload nhận supplier hoặc kiểm tra một cách có chủ ý.
+If no value is present, this throws `NoSuchElementException`, similar to `get()`, but the naming clearly communicates the error branch. **Use only in Java 10+ projects**; Java 8 projects should use the supplier overload or check intentionally.
 
-### So sánh lựa chọn truy cập
+### Comparing Access Options
 
-| Nhu cầu | API thích hợp | Khi Optional rỗng |
+| Need | Appropriate API | When Optional is empty |
 | --- | --- | --- |
-| Chỉ muốn kiểm tra có giá trị | `isPresent()` | Trả `false` |
-| Chạy một hành động nếu có | `ifPresent(action)` | Không làm gì |
-| Chạy một trong hai hành động | `ifPresentOrElse(action, emptyAction)` (9+) | Gọi `emptyAction` |
-| Trả giá trị mặc định đã có sẵn | `orElse(defaultValue)` | Trả `defaultValue` |
-| Tạo giá trị mặc định khi cần | `orElseGet(supplier)` | Gọi supplier và trả kết quả |
-| Bắt buộc có giá trị hoặc ném lỗi nghiệp vụ | `orElseThrow(exceptionSupplier)` | Tạo và ném ngoại lệ |
-| Bắt buộc có giá trị hoặc `NoSuchElementException` | `orElseThrow()` (10+) | Ném `NoSuchElementException` |
-| Lấy trực tiếp, người gọi tự đảm bảo tồn tại | `get()` | Ném `NoSuchElementException` |
-| Biến đổi giá trị khi có | `map(mapper)` | Trả Optional rỗng |
+| Only want to check if a value exists | `isPresent()` | Returns `false` |
+| Run an action if present | `ifPresent(action)` | Does nothing |
+| Run one of two actions | `ifPresentOrElse(action, emptyAction)` (9+) | Calls `emptyAction` |
+| Return an already available default value | `orElse(defaultValue)` | Returns `defaultValue` |
+| Produce a default value when needed | `orElseGet(supplier)` | Calls supplier and returns result |
+| Require a value or throw a business error | `orElseThrow(exceptionSupplier)` | Creates and throws exception |
+| Require a value or `NoSuchElementException` | `orElseThrow()` (10+) | Throws `NoSuchElementException` |
+| Retrieve directly, caller guarantees presence | `get()` | Throws `NoSuchElementException` |
+| Transform value when present | `map(mapper)` | Returns empty Optional |
 
-## 5. `orElse` và `orElseGet`: khác biệt rất quan trọng về thời điểm đánh giá
+## 5. `orElse` and `orElseGet`: A Crucial Difference in Evaluation Timing
 
-Cả hai phương thức cùng mục đích nhận một giá trị `T` cuối cùng, nhưng **khác ở lúc tính fallback**.
+Both methods share the goal of obtaining a final value of type `T`, but **differ in when the fallback is evaluated**.
 
 ~~~java
-T value1 = optional.orElse(defaultValue);          // đối số đã được đánh giá
-T value2 = optional.orElseGet(() -> createValue()); // supplier chỉ chạy khi rỗng
+T value1 = optional.orElse(defaultValue);          // argument is already evaluated
+T value2 = optional.orElseGet(() -> createValue()); // supplier runs only when empty
 ~~~
 
-Đây là mã minh họa; `optional`, `defaultValue`, `createValue` là ký hiệu từ ứng dụng.
+This is illustrative code; `optional`, `defaultValue`, and `createValue` are application symbols.
 
-### `orElse(...)` đánh giá đối số ngay trước lời gọi
+### `orElse(...)` Evaluates Its Argument Immediately Before the Call
 
 ~~~java
 String name = Optional.of("Linh")
     .orElse(expensiveFallback());
 ~~~
 
-Vì Java đánh giá đối số trước khi gọi phương thức, `expensiveFallback()` vẫn **được thực thi dù Optional đã có `"Linh"`**; kết quả trả về vẫn là `"Linh"`. Nếu fallback gọi mạng, truy vấn DB, ghi log hoặc tính toán nặng, nó có thể gây chi phí không cần thiết và side effect không mong muốn.
+Because Java evaluates arguments before calling a method, `expensiveFallback()` is **still executed even though the Optional already holds `"Linh"`**; the returned result is still `"Linh"`. If the fallback makes a network call, queries a DB, writes logs, or performs heavy computation, it can cause unnecessary cost and unwanted side effects.
 
-### `orElseGet(...)` chỉ gọi supplier khi rỗng
+### `orElseGet(...)` Invokes the Supplier Only When Empty
 
 ~~~java
 String name = Optional.of("Linh")
     .orElseGet(() -> expensiveFallback());
 ~~~
 
-Trong ví dụ này supplier **không được gọi**. Khi Optional rỗng, nó mới gọi `expensiveFallback()` và dùng giá trị trả về.
+In this example the supplier **is not called**. Only when the Optional is empty does it invoke `expensiveFallback()` and use the returned value.
 
-**Chọn thế nào?** Nếu fallback là hằng hay đối tượng có sẵn, `orElse("UNKNOWN")` gọn và rõ. Nếu fallback cần tính toán, cấp phát lớn hoặc I/O, `orElseGet(() -> ...)` tránh làm việc khi không cần. Không có căn cứ để tuyên bố `orElseGet` luôn nhanh hơn; chọn theo chi phí và ngữ nghĩa, không dựa vào tên phương thức.
+**How to choose?** If the fallback is a constant or an existing object, `orElse("UNKNOWN")` is concise and clear. If the fallback requires computation, large allocation, or I/O, `orElseGet(() -> ...)` avoids unnecessary work. There is no basis to claim `orElseGet` is always faster; choose based on cost and semantics, not by method name.
 
-**Cẩn thận với null:** `orElse(null)` được API cho phép, nhưng có thể đẩy rủi ro `NullPointerException` sang nơi gọi và làm mất ý nghĩa Optional. Chỉ dùng khi đang tương tác với API legacy thật sự yêu cầu null; nếu có thể, giữ biểu diễn rõ ràng thay vì chuyển ngược về null.
+**Be careful with null:** `orElse(null)` is permitted by the API, but it can push `NullPointerException` risk onto callers and undermine the purpose of Optional. Use it only when interacting with a legacy API that genuinely expects null; when possible, preserve an explicit representation instead of converting back to null.
 
-## 6. `map`, `flatMap`, `filter`: tránh phải “mở hộp” quá sớm
+## 6. `map`, `flatMap`, `filter`: Avoiding Premature "Unboxing"
 
-Khi mục tiêu là đọc một **thuộc tính** của giá trị Optional, thường không cần `get()`:
+When the goal is to read a **property** of an Optional's value, `get()` is usually unnecessary:
 
 ~~~java
 Optional<User> found = findUserById(7);
 
 String displayName = found
     .map(User::getName)
-    .orElse("Ẩn danh");
+    .orElse("Anonymous");
 ~~~
 
-Đây là đoạn minh họa; `User` và `findUserById` được định nghĩa trong ví dụ hoàn chỉnh ở phần 8. Nếu không tìm thấy user, `map` không gọi `getName()`, Optional rỗng được chuyển tiếp đến `orElse`.
+This is an illustrative snippet; `User` and `findUserById` are defined in the complete example in Section 7. If the user is not found, `map` does not call `getName()`, and the empty Optional flows directly to `orElse`.
 
 ### `map(mapper)`
 
-- Có giá trị: áp dụng mapper rồi bọc kết quả vào Optional.
-- Rỗng: bỏ qua mapper và trả Optional rỗng.
-- Nếu mapper trả **null**, `Optional.map` chuyển kết quả thành **`Optional.empty()`**, thay vì tạo Optional chứa null.
+- Present: applies the mapper and wraps the result in an Optional.
+- Empty: skips the mapper and returns an empty Optional.
+- If the mapper returns **null**, `Optional.map` turns the result into **`Optional.empty()`** rather than creating an Optional containing null.
 
 ~~~java
 Optional<String> result = Optional.of("x")
@@ -243,18 +243,18 @@ Optional<String> result = Optional.of("x")
 // result.isPresent() == false
 ~~~
 
-Có thể dùng map để biến chuỗi tên thành chữ hoa, lấy thuộc tính, hoặc tính toán một giá trị mới.
+You can use map to uppercase a name string, extract a property, or compute a new value.
 
 ### `flatMap(mapper)`
 
-Nếu mapper **đã trả một Optional**, dùng `flatMap` để tránh `Optional<Optional<T>>`:
+If the mapper **already returns an Optional**, use `flatMap` to avoid `Optional<Optional<T>>`:
 
 ~~~java
 Optional<String> email = findUserById(7)
     .flatMap(User::email);
 ~~~
 
-Đoạn minh họa này dùng `User::email` trả `Optional<String>`. Nếu viết `map(User::email)` sẽ được `Optional<Optional<String>>`, thường bất tiện. Khác với `map`, **mapper của `flatMap` trả null sẽ ném `NullPointerException`**; phải trả Optional hợp lệ kể cả khi rỗng.
+This illustrative snippet uses `User::email`, which returns `Optional<String>`. Writing `map(User::email)` would yield `Optional<Optional<String>>`, which is usually awkward. Unlike `map`, **a `flatMap` mapper returning null throws `NullPointerException`**; it must return a valid Optional even when empty.
 
 ### `filter(predicate)`
 
@@ -263,13 +263,13 @@ Optional<User> matched = findUserById(7)
     .filter(user -> user.getId() > 0);
 ~~~
 
-Chỉ giữ user nếu predicate true. Với Optional rỗng, predicate không chạy. Với giá trị không đạt điều kiện, kết quả chuyển thành Optional rỗng. Đây là cách diễn đạt gọn khi yêu cầu lọc một kết quả có thể vắng mặt, không cần if lồng nhiều tầng.
+Keeps the user only if the predicate is true. For an empty Optional, the predicate does not run. For a value failing the condition, the result becomes an empty Optional. This is a clean expression when filtering a potentially absent result without deeply nested if statements.
 
-**Mô hình dễ đọc:** nhận `Optional<T>` → `filter/map/flatMap` nếu cần → cuối cùng chọn `ifPresent`, `orElse`, `orElseGet` hoặc `orElseThrow` đúng hành vi nghiệp vụ.
+**Readable pattern:** receive `Optional<T>` → `filter/map/flatMap` as needed → finally choose `ifPresent`, `orElse`, `orElseGet`, or `orElseThrow` matching business behavior.
 
-## 7. Ví dụ Java hoàn chỉnh: có/rỗng, callback và truy cập an toàn
+## 7. Complete Java Example: Present/Empty, Callbacks, and Safe Access
 
-Lưu mã sau vào tệp **`OptionalAccessDemo.java`**. Mọi Optional API trong chương trình chính đều đã có từ Java 8; có thể biên dịch và chạy bằng JDK 17+.
+Save the following code in **`OptionalAccessDemo.java`**. All Optional APIs in the main program have been available since Java 8; it can be compiled and run with JDK 17+.
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -334,7 +334,7 @@ public class OptionalAccessDemo {
         missing.ifPresent(user ->
                 System.out.println("not printed"));
 
-        // get() chỉ dùng sau khi kiểm tra đúng Optional.
+        // get() is used only after checking the exact Optional.
         if (found.isPresent()) {
             System.out.println("checkedGet="
                     + found.get().getName());
@@ -393,14 +393,14 @@ public class OptionalAccessDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 OptionalAccessDemo.java
 java OptionalAccessDemo
 ~~~
 
-Đầu ra đầy đủ:
+Full output:
 
 ~~~text
 found.isPresent=true
@@ -421,50 +421,50 @@ primitiveMin=4
 emptyPrimitiveMin=-1
 ~~~
 
-**Giải thích từng điểm quan trọng:**
+**Explanation of each key point:**
 
-1. `found` chứa user; `missing` rỗng. `isPresent()` phản ánh đúng hai trường hợp.
-2. `missing.ifPresent(...)` không in dòng `not printed`; đó là hành vi được thiết kế, không phải bug.
-3. `get()` chỉ được gọi an toàn trong nhánh `found.isPresent()`. `missing.get()` được thử riêng trong `try/catch` để thấy kiểu ngoại lệ chính xác.
-4. `map(User::getName).orElse("Anonymous")` trả tên thật hoặc fallback, không cần lộ user object ra nơi gọi.
-5. `buildFallback` được gọi một lần bởi `orElse(buildFallback(...))` **dù đã tìm thấy Linh**; `orElseGet` với found không gọi supplier, với missing thì gọi một lần. Tổng `fallbackCalls=2`.
-6. `flatMap(User::email)` phù hợp vì phương thức `email()` đã trả `Optional<String>`. User `Minh` tồn tại nhưng email không có, nên kết quả email rỗng và fallback hiển thị.
-7. `Optional.ofNullable(null)` trả rỗng. `filter` chỉ giữ user khi điều kiện đúng.
-8. `orElseThrow(() -> new IllegalStateException(...))` cho lỗi nghiệp vụ rõ hơn; không phải mọi trường hợp thiếu user đều có chính sách ném lỗi giống nhau.
-9. `OptionalInt` là dạng cho giá trị `int` nguyên thủy, thường đến từ `IntStream.min()`; `orElse(-1)` chỉ có ý nghĩa nếu `-1` là giá trị mặc định được nghiệp vụ chấp nhận. Không giả định sentinel `-1` luôn an toàn.
+1. `found` holds a user; `missing` is empty. `isPresent()` accurately reflects both cases.
+2. `missing.ifPresent(...)` does not print `not printed`; that is the designed behavior, not a bug.
+3. `get()` is called safely only inside the `found.isPresent()` branch. `missing.get()` is tested separately in `try/catch` to observe the exact exception type.
+4. `map(User::getName).orElse("Anonymous")` returns the real name or fallback without exposing the user object to the call site.
+5. `buildFallback` is called once by `orElse(buildFallback(...))` **even though Linh was found**; `orElseGet` does not invoke the supplier for `found`, and invokes it once for `missing`. Total `fallbackCalls=2`.
+6. `flatMap(User::email)` fits because `email()` already returns `Optional<String>`. User `Minh` exists but has no email, so the email result is empty and the fallback is displayed.
+7. `Optional.ofNullable(null)` returns empty. `filter` retains the user only when the condition holds.
+8. `orElseThrow(() -> new IllegalStateException(...))` gives a clearer business error; not every missing-user case shares the same exception policy.
+9. `OptionalInt` is the form for primitive `int` values, often returned by `IntStream.min()`; `orElse(-1)` makes sense only if `-1` is an acceptable business default. Never assume a sentinel `-1` is always safe.
 
-## 8. API bổ sung ở các phiên bản sau Java 8
+## 8. Additional APIs in Releases After Java 8
 
-Những phương thức sau **vẫn áp dụng hiện nay** nhưng cần phân biệt mức JDK tối thiểu:
+The following methods **remain applicable today**, though you must distinguish the minimum JDK level:
 
-| Phương thức | Xuất hiện từ | Mục đích |
+| Method | Introduced in | Purpose |
 | --- | --- | --- |
-| `isPresent()`, `ifPresent(...)`, `get()` | Java 8 | Kiểm tra, chạy callback và lấy trực tiếp |
-| `orElse(...)`, `orElseGet(...)`, `orElseThrow(Supplier)` | Java 8 | Fallback hoặc ném ngoại lệ có chủ ý |
-| `map`, `flatMap`, `filter` | Java 8 | Biến đổi hoặc lọc giá trị có thể vắng mặt |
-| `ifPresentOrElse(action, emptyAction)` | Java 9 | Xử lý cả hai nhánh bằng callbacks |
-| `or(supplier)` | Java 9 | Chọn một Optional khác khi rỗng |
-| `stream()` | Java 9 | Đưa 0 hoặc 1 giá trị của Optional thành Stream |
-| `orElseThrow()` không tham số | Java 10 | Lấy giá trị hoặc ném `NoSuchElementException` |
-| `isEmpty()` | Java 11 | Kiểm tra nhánh rỗng trực tiếp |
+| `isPresent()`, `ifPresent(...)`, `get()` | Java 8 | Check, run callback, and retrieve directly |
+| `orElse(...)`, `orElseGet(...)`, `orElseThrow(Supplier)` | Java 8 | Fallback or intentional exception throwing |
+| `map`, `flatMap`, `filter` | Java 8 | Transform or filter a potentially absent value |
+| `ifPresentOrElse(action, emptyAction)` | Java 9 | Handle both branches with callbacks |
+| `or(supplier)` | Java 9 | Choose another Optional when empty |
+| `stream()` | Java 9 | Turn Optional's 0 or 1 value into a Stream |
+| `orElseThrow()` with no args | Java 10 | Retrieve value or throw `NoSuchElementException` |
+| `isEmpty()` | Java 11 | Check the empty branch directly |
 
-Ví dụ dưới đây yêu cầu **Java 11+** (trong đó `ifPresentOrElse` có từ 9, `orElseThrow()` từ 10, `isEmpty` từ 11):
+The example below requires **Java 11+** (where `ifPresentOrElse` is from 9, `orElseThrow()` from 10, `isEmpty` from 11):
 
 ~~~java
 Optional<String> value = Optional.of("Java");
 
 value.ifPresentOrElse(
-        s -> System.out.println("Có: " + s),
-        () -> System.out.println("Rỗng")
+        s -> System.out.println("Present: " + s),
+        () -> System.out.println("Empty")
 );
 
 boolean empty = value.isEmpty();  // false
 String required = value.orElseThrow(); // "Java"
 ~~~
 
-Đây là **mã minh họa**, cần import `java.util.Optional` và đặt trong một phương thức. Nếu phải chạy với `--release 8`, giữ các API Java 8 ở ví dụ hoàn chỉnh; không nâng phiên bản chỉ vì muốn viết ngắn hơn.
+This is **illustrative code**, requiring `import java.util.Optional;` and placement inside a method. If you must run with `--release 8`, stick to Java 8 APIs in complete examples; do not bump the target version solely for shorter syntax.
 
-Nếu có `Stream<Optional<T>>` ở Java 9+, có thể dùng `flatMap(Optional::stream)` để bỏ các Optional rỗng một cách gọn gàng:
+When working with `Stream<Optional<T>>` in Java 9+, you can use `flatMap(Optional::stream)` to cleanly drop empty Optionals:
 
 ~~~java
 List<String> actual = Stream.of(
@@ -476,11 +476,11 @@ List<String> actual = Stream.of(
 // actual = [A, B]
 ~~~
 
-Đây là **đoạn minh họa**, cần import `List`, `Stream`, `Optional` và `Collectors`. Với Java 8, có thể thay bằng `filter(Optional::isPresent).map(Optional::get)` nếu hợp đồng cần làm thế, nhưng phần lớn trường hợp nên thiết kế pipeline để tránh tạo Stream chứa Optional không cần thiết.
+This is an **illustrative snippet**, requiring imports for `List`, `Stream`, `Optional`, and `Collectors`. In Java 8, you can replace it with `filter(Optional::isPresent).map(Optional::get)` if the contract requires it, though in most cases it is better to design the pipeline to avoid creating Streams of Optionals unnecessarily.
 
-## 9. Optional cho primitive: `OptionalInt`, `OptionalLong`, `OptionalDouble`
+## 9. Primitive Optionals: `OptionalInt`, `OptionalLong`, `OptionalDouble`
 
-`IntStream.min()`, `LongStream.max()` hoặc `DoubleStream.average()` có thể trả một phiên bản Optional cho primitive:
+`IntStream.min()`, `LongStream.max()`, or `DoubleStream.average()` may return a primitive Optional variant:
 
 ~~~java
 OptionalInt min = IntStream.of(8, 3, 5).min();
@@ -490,122 +490,122 @@ OptionalInt missing = IntStream.empty().min();
 // missing.isPresent() == false
 ~~~
 
-Bên cạnh `isPresent()` và `ifPresent(...)`, các lớp primitive có `getAsInt()`, `getAsLong()` hoặc `getAsDouble()` thay cho `get()`. Các phương thức lấy trực tiếp này cũng ném `NoSuchElementException` khi rỗng; hiện nay các API primitive cũng có `orElseThrow()` như một cách diễn đạt rõ yêu cầu bắt buộc có giá trị.
+Besides `isPresent()` and `ifPresent(...)`, primitive classes have `getAsInt()`, `getAsLong()`, or `getAsDouble()` in place of `get()`. These direct-retrieval methods also throw `NoSuchElementException` when empty; modern primitive APIs also provide `orElseThrow()` as a clearer expression of requiring a value.
 
-Hãy xử lý **stream rỗng** trước khi chọn default. Ví dụ, nếu đang tìm nhiệt độ tối thiểu, `0` có thể chính là giá trị hợp lệ; dùng `orElse(0)` sẽ khiến việc “không có dữ liệu” bị hiểu sai nếu chương trình không biểu diễn sự khác biệt ở nơi khác.
+Handle **empty streams** before choosing a default. For example, if finding a minimum temperature, `0` may be a valid value itself; using `orElse(0)` would misrepresent "no data" unless the program distinguishes it elsewhere.
 
-`OptionalInt` giúp tránh một số boxing/unboxing không cần thiết so với `Optional<Integer>` trong các pipeline nguyên thủy. Tuy nhiên, không cần chuyển tất cả kiểu trả về thành primitive Optional nếu mô hình nghiệp vụ thực chất cần object.
+`OptionalInt` helps avoid some unnecessary boxing/unboxing compared to `Optional<Integer>` in primitive pipelines. However, there is no need to turn every return type into a primitive Optional if the domain model genuinely needs an object.
 
-## 10. Những lỗi phổ biến và cách sửa
+## 10. Common Mistakes and How to Fix Them
 
-### Lỗi 1 — `get()` không kiểm tra
+### Mistake 1 — Unchecked `get()`
 
 ~~~java
-// Sai khi dữ liệu có thể rỗng:
+// Wrong when data may be empty:
 String name = maybeName.get();
 ~~~
 
-Nếu `maybeName` rỗng, `NoSuchElementException` xảy ra. Nếu thiếu tên là trạng thái bình thường, dùng `orElse("Ẩn danh")`; nếu là vi phạm nghiệp vụ, dùng `orElseThrow(() -> new ... )`; nếu chỉ cần callback, dùng `ifPresent(...)`.
+If `maybeName` is empty, `NoSuchElementException` occurs. If a missing name is normal, use `orElse("Anonymous")`; if it is a business violation, use `orElseThrow(() -> new ... )`; if only a callback is needed, use `ifPresent(...)`.
 
-### Lỗi 2 — Viết Optional nhưng bản thân Optional lại null
+### Mistake 2 — Returning Optional, Yet the Optional Itself Is Null
 
 ~~~java
-// Sai về thiết kế API:
+// Wrong API design:
 Optional<String> name = null;
 name.isPresent(); // NullPointerException
 ~~~
 
-Hãy tạo `Optional.empty()` cho trường hợp không có dữ liệu. `Optional<T>` đã biểu diễn khả năng vắng mặt, không cần thêm “Optional chính nó null”.
+Create `Optional.empty()` for the no-data case. `Optional<T>` already represents potential absence; there is no need for "the Optional itself is null".
 
-### Lỗi 3 — Dùng `Optional.of(nullableValue)`
+### Mistake 3 — Using `Optional.of(nullableValue)`
 
 ~~~java
-// value có thể null: Optional.of(value) ném NullPointerException.
+// value may be null: Optional.of(value) throws NullPointerException.
 Optional<String> result = Optional.ofNullable(value);
 ~~~
 
-Đây là mã minh họa, `value` là biến ngoài. `ofNullable` đúng khi null thật sự có nghĩa “không có dữ liệu”. Nếu null biểu thị bug không được phép, `Optional.of(value)` ném lỗi sớm có thể hợp lý hơn; không tự động đổi mọi `of` sang `ofNullable` để che lỗi đầu vào.
+This is illustrative code where `value` is an external variable. `ofNullable` is right when null genuinely means "no data". If null represents an impermissible bug, letting `Optional.of(value)` fail early may be better; do not blindly switch every `of` to `ofNullable` to mask input bugs.
 
-### Lỗi 4 — Dùng `ifPresent` để lấy giá trị, tạo biến ngoài
+### Mistake 4 — Using `ifPresent` to Extract a Value via an External Variable
 
 ~~~java
-// Khó đọc và không cần thiết:
+// Hard to read and unnecessary:
 String[] holder = new String[1];
 maybeName.ifPresent(x -> holder[0] = x.toUpperCase());
 ~~~
 
-Nếu cần kết quả, viết `maybeName.map(String::toUpperCase).orElse("UNKNOWN")`. `ifPresent` là terminal action trên Optional, **không có kết quả trả về**.
+If a result is needed, write `maybeName.map(String::toUpperCase).orElse("UNKNOWN")`. `ifPresent` is a terminal action on Optional with **no return value**.
 
-### Lỗi 5 — Nhầm `orElse` là lazy
+### Mistake 5 — Mistaking `orElse` for Lazy
 
 ~~~java
 String result = maybeName.orElse(fetchFromDatabase());
 ~~~
 
-`fetchFromDatabase()` chạy **ngay khi đánh giá đối số**, bất kể có giá trị hay không. Chỉ khi chính việc tính fallback phải làm lúc thiếu mới nên viết `maybeName.orElseGet(() -> fetchFromDatabase())`. Cũng cần cân nhắc lỗi, timeout và side effect của việc gọi DB; Optional không tự quản lý chúng.
+`fetchFromDatabase()` runs **immediately when evaluating the argument**, regardless of whether a value is present. Only when the fallback computation must happen solely on absence should you write `maybeName.orElseGet(() -> fetchFromDatabase())`. Also consider errors, timeouts, and side effects of the DB call; Optional does not manage those on its own.
 
-### Lỗi 6 — Nhầm `map` với `flatMap`
+### Mistake 6 — Confusing `map` with `flatMap`
 
-`map(User::email)` cho `Optional<Optional<String>>` nếu `email()` đã trả Optional. `flatMap(User::email)` cho `Optional<String>`; lưu ý mapper của `flatMap` không được trả null.
+`map(User::email)` produces `Optional<Optional<String>>` if `email()` already returns Optional. `flatMap(User::email)` produces `Optional<String>`; note that a `flatMap` mapper must not return null.
 
-### Lỗi 7 — Tưởng Optional xử lý tất cả ngoại lệ
+### Mistake 7 — Assuming Optional Handles All Exceptions
 
-`Optional.empty()` biểu thị vắng dữ liệu theo hợp đồng, **không phải hộp chứa lỗi**. Nếu hệ thống cần phân biệt “không tìm thấy”, “kết nối database thất bại” và “đầu vào không hợp lệ”, hãy để lỗi thật được ném/biểu diễn đúng thay vì biến mọi ngoại lệ thành `Optional.empty()`.
+`Optional.empty()` represents absent data by contract, **not an error box**. If the system must distinguish "not found", "database connection failed", and "invalid input", let real errors be thrown or represented accurately rather than turning every exception into `Optional.empty()`.
 
-### Lỗi 8 — So sánh bằng `==` hoặc dùng Optional làm khóa đồng bộ
+### Mistake 8 — Comparing with `==` or Using Optional as a Synchronization Lock
 
-`Optional` là **value-based class**. Không phụ thuộc identity của đối tượng để kiểm tra rỗng, không dùng `synchronized(optional)`. Khi cần so hai Optional theo giá trị, dùng `equals`; khi cần kiểm tra hiện diện, dùng `isPresent`/`isEmpty`.
+`Optional` is a **value-based class**. Do not rely on object identity to check emptiness, and do not use `synchronized(optional)`. When comparing two Optionals by value, use `equals`; when checking presence, use `isPresent`/`isEmpty`.
 
-### Lỗi 9 — Đưa Optional vào mọi tham số/field bất kể ngữ cảnh
+### Mistake 9 — Putting Optional in Every Parameter/Field Regardless of Context
 
-Khi một method có `Optional<User>` làm tham số hoặc entity có field Optional, có thể khiến caller/framework xử lý phức tạp hơn. API chính thức định hướng Optional chủ yếu cho **return type** biểu diễn việc thiếu kết quả. Hãy chọn thiết kế phù hợp các lớp persistence, JSON và giao diện bên ngoài thay vì bao mọi giá trị trong Optional.
+Having `Optional<User>` as a method parameter or an entity with Optional fields can complicate callers and frameworks. The official API guides Optional primarily toward **return types** representing missing results. Choose a design fitting persistence, JSON, and external boundaries instead of wrapping every value in Optional.
 
-### Lỗi 10 — Không xác định nghĩa nghiệp vụ của fallback
+### Mistake 10 — Not Defining the Business Meaning of the Fallback
 
-`orElse(0)`, `orElse("")` hay `orElse(null)` có thể hợp lệ về cú pháp nhưng không phải luôn đúng nghĩa: 0 có thể là số thực, chuỗi rỗng có thể là giá trị thật. Hãy quyết định liệu thiếu dữ liệu nên dùng default, bỏ qua hành động, hay báo lỗi. Optional chỉ cung cấp phương tiện diễn đạt, không thay nghiệp vụ lựa chọn.
+`orElse(0)`, `orElse("")`, or `orElse(null)` may be syntactically valid but not always semantically sound: 0 might be a real number, an empty string might be a real value. Decide whether missing data should use a default, skip an action, or report an error. Optional provides the means of expression, not the business decision itself.
 
-## 11. Tình huống áp dụng thực tế
+## 11. Real-World Usage Scenarios
 
-### Tra cứu user không bắt buộc tồn tại
+### Looking Up a User That Need Not Exist
 
 ~~~java
 String label = findUserById(id)
     .map(User::getName)
-    .orElse("Khách");
+    .orElse("Guest");
 ~~~
 
-Thích hợp khi UI cho phép tên hiển thị dự phòng. Đoạn này là minh họa và giả định những định nghĩa trong ví dụ đầy đủ.
+Suitable when the UI allows a fallback display name. This snippet is illustrative and assumes the definitions from the complete example.
 
-### Tra cứu user bắt buộc tồn tại
+### Looking Up a User That Must Exist
 
 ~~~java
 User user = findUserById(id).orElseThrow(
-    () -> new IllegalArgumentException("User không tồn tại: " + id)
+    () -> new IllegalArgumentException("User does not exist: " + id)
 );
 ~~~
 
-Thích hợp khi thiếu user được xem là lỗi và phải chấm dứt thao tác. Chọn exception/HTTP status theo hợp đồng ứng dụng chứ không cứng nhắc một loại.
+Suitable when a missing user is an error and the operation must abort. Choose the exception/HTTP status per application contract rather than hardcoding one type everywhere.
 
-### Chỉ chạy tác vụ khi tìm thấy
+### Running a Task Only When Found
 
 ~~~java
 findUserById(id).ifPresent(
-    user -> System.out.println("Đã tìm thấy " + user.getName())
+    user -> System.out.println("Found " + user.getName())
 );
 ~~~
 
-Không cần viết nhánh `else` nếu không có gì phải làm khi vắng user.
+No `else` branch is needed if nothing should happen when the user is absent.
 
-### Có hai nhánh hành động ở Java 9+
+### Two Action Branches in Java 9+
 
 ~~~java
 findUserById(id).ifPresentOrElse(
     user -> System.out.println("OK: " + user.getName()),
-    () -> System.out.println("Không tìm thấy")
+    () -> System.out.println("Not found")
 );
 ~~~
 
-### Giữ tính lazy của fallback
+### Keeping the Fallback Lazy
 
 ~~~java
 String label = findUserById(id)
@@ -613,26 +613,26 @@ String label = findUserById(id)
     .orElseGet(() -> loadGuestNameFromConfiguration());
 ~~~
 
-Đây là mã minh họa; `loadGuestNameFromConfiguration()` là phương thức của ứng dụng. Nó chỉ chạy khi Optional đã rỗng, giúp tránh tải cấu hình không cần thiết.
+This is illustrative code; `loadGuestNameFromConfiguration()` is an application method. It runs only when the Optional is empty, avoiding unnecessary configuration loading.
 
-## 12. Checklist khi đọc hoặc viết Optional
+## 12. Checklist When Reading or Writing Optional
 
-1. **Biết Optional có thể rỗng:** `get()`/`getAsInt()` không kiểm tra sẽ ném `NoSuchElementException`.
-2. **Muốn kiểm tra:** `isPresent()`; trên Java 11+ có thêm `isEmpty()`.
-3. **Muốn thực hiện hành động:** `ifPresent(action)`; có cả hai nhánh và Java 9+ thì `ifPresentOrElse(action, emptyAction)`.
-4. **Muốn lấy giá trị với default:** `orElse(value)` cho giá trị sẵn có; `orElseGet(supplier)` cho fallback cần tính khi rỗng.
-5. **Muốn bắt buộc có kết quả:** `orElseThrow(supplier)` từ Java 8, hoặc `orElseThrow()` từ Java 10; chọn exception theo nghiệp vụ.
-6. **Muốn biến đổi thuộc tính:** `map`; mapper đã trả Optional thì `flatMap`; lọc có điều kiện thì `filter`.
-7. **Nguồn có thể null:** `ofNullable(value)`; `of(value)` dùng khi giá trị chắc chắn khác null.
-8. **Tránh Optional tự nó null:** luôn trả `Optional.empty()` nếu thiếu.
-9. **Đừng lẫn phiên bản API:** các method `isEmpty`, `ifPresentOrElse`, `orElseThrow()` và `stream()` không thuộc Java 8 gốc.
-10. **Chọn theo ý nghĩa:** không phải mọi giá trị vắng mặt đều là lỗi, và default tùy tiện có thể làm mất thông tin nghiệp vụ.
+1. **Know Optional may be empty:** unchecked `get()`/`getAsInt()` throws `NoSuchElementException`.
+2. **Want to check:** `isPresent()`; on Java 11+ also `isEmpty()`.
+3. **Want to run an action:** `ifPresent(action)`; with both branches on Java 9+, `ifPresentOrElse(action, emptyAction)`.
+4. **Want a value with a default:** `orElse(value)` for an already available value; `orElseGet(supplier)` for a fallback computed when empty.
+5. **Want to require a result:** `orElseThrow(supplier)` since Java 8, or `orElseThrow()` since Java 10; pick the exception by business logic.
+6. **Want to transform a property:** `map`; if the mapper already returns Optional, `flatMap`; for conditional filtering, `filter`.
+7. **Potentially null source:** `ofNullable(value)`; use `of(value)` when the value is guaranteed non-null.
+8. **Avoid Optional being null itself:** always return `Optional.empty()` if missing.
+9. **Do not mix up API versions:** `isEmpty`, `ifPresentOrElse`, zero-arg `orElseThrow()`, and `stream()` were not in original Java 8.
+10. **Choose by meaning:** not every absent value is an error, and an arbitrary default can lose business information.
 
-**Ghi nhớ:** `isPresent()` là phép **kiểm tra**, `ifPresent(...)` là phép **thực thi hành động**, còn `get()` là phép **lấy trực tiếp có thể ném lỗi khi rỗng**. Khi cần một giá trị cuối cùng, ưu tiên `map`/`flatMap` rồi `orElse`, `orElseGet` hoặc `orElseThrow` cho ý định rõ ràng. Những nguyên tắc này vẫn đúng với Java hiện đại và không yêu cầu sử dụng API lỗi thời.
+**Key takeaway:** `isPresent()` is a **check**, `ifPresent(...)` is **action execution**, and `get()` is **direct retrieval that throws when empty**. When you need a final value, prefer `map`/`flatMap` followed by `orElse`, `orElseGet`, or `orElseThrow` for clear intent. These principles remain valid in modern Java and do not require any deprecated APIs.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 25 — Optional<T>: isPresent, ifPresent, get, orElse, orElseGet và orElseThrow](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html)
+- [Oracle Java SE 25 — Optional<T>: isPresent, ifPresent, get, orElse, orElseGet, and orElseThrow](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html)
 - [Oracle Java SE 25 — OptionalInt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalInt.html)
 - [Oracle Java SE 25 — OptionalLong](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalLong.html)
 - [Oracle Java SE 25 — OptionalDouble](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalDouble.html)

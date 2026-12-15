@@ -1,45 +1,45 @@
-# Mô hình hóa miền dữ liệu bằng record và sealed interface
+# Modeling Domain Data with Records and Sealed Interfaces
 
-Trong Java 21, `record` và `sealed interface` kết hợp tốt để mô hình hóa dữ liệu miền nghiệp vụ có cấu trúc rõ ràng và tập biến thể được kiểm soát. Record phù hợp với các giá trị dữ liệu như mã đơn hàng, tiền, dòng hàng và kết quả thanh toán; sealed interface mô tả một tập trạng thái hoặc kết quả hữu hạn như thanh toán thành công, bị từ chối hoặc cần kiểm tra thủ công.
+In Java 21, `record` and `sealed interface` work well together to model business domain data with a clear structure and a controlled set of variants. Records fit data values such as order IDs, money, order lines, and payment outcomes; sealed interfaces describe a finite set of states or outcomes such as payment approved, declined, or requiring manual review.
 
-Bài thực hành này xây dựng mô hình đơn hàng nhỏ. Dữ liệu được bảo vệ bằng constructor validation và defensive copy; các trạng thái được biểu diễn thành record riêng; `switch` pattern matching xử lý đầy đủ từng biến thể. Các tính năng sử dụng đều đã ổn định trong Java 21, không cần bật preview.
+This lab builds a small order model. Data is protected through constructor validation and defensive copies; states are represented as separate records; and `switch` pattern matching handles every variant exhaustively. All features used are finalized in Java 21 and do not require enabling preview features.
 
-## 1. Mục tiêu và bài toán
+## 1. Goals and Problem Statement
 
-Giả sử một cửa hàng cần mô hình hóa quy trình thanh toán đơn hàng. Mỗi đơn hàng có mã, các dòng hàng, tổng tiền và trạng thái. Kết quả từ cổng thanh toán có thể là:
+Suppose a store needs to model an order payment workflow. Each order has an ID, order lines, a total amount, and a status. The outcome from the payment gateway can be:
 
-- Thanh toán được chấp thuận.
-- Thanh toán bị từ chối.
-- Giao dịch cần kiểm tra thủ công.
+- Payment approved.
+- Payment declined.
+- Transaction requiring manual review.
 
-Mô hình cần bảo đảm:
+The model must ensure:
 
-1. Dữ liệu không hợp lệ bị từ chối ngay khi tạo đối tượng.
-2. Danh sách dòng hàng không bị thay đổi gián tiếp sau khi tạo đơn.
-3. Các loại tiền khác nhau không bị cộng lẫn.
-4. Trạng thái thanh toán chỉ chuyển từ trạng thái đang chờ sang một kết quả cuối/nhánh xử lý phù hợp.
-5. Khi thêm một loại kết quả mới, compiler có thể giúp phát hiện các `switch` chưa xử lý biến thể đó.
+1. Invalid data is rejected immediately when creating objects.
+2. The list of order lines cannot be modified indirectly after creating an order.
+3. Different currencies cannot be added together.
+4. Payment status only transitions from awaiting payment to an appropriate final outcome or processing branch.
+5. When a new outcome type is added, the compiler can help detect `switch` expressions that do not yet handle that variant.
 
-## 2. Phân chia trách nhiệm giữa record và sealed interface
+## 2. Dividing Responsibilities Between Record and Sealed Interface
 
-`record` là kiểu dữ liệu mang các component được khai báo trong header. Compiler sinh constructor canonical, accessor, `equals`, `hashCode` và `toString`. Các component được lưu trong field `private final`; bản thân record là `final`, không thể kế thừa.
+A `record` is a data type carrying the components declared in its header. The compiler generates the canonical constructor, accessors, `equals`, `hashCode`, and `toString`. Components are stored in `private final` fields; the record itself is `final` and cannot be subclassed.
 
-`sealed interface` giới hạn những kiểu trực tiếp được phép triển khai bằng danh sách `permits`. Các kiểu được cho phép phải tiếp tục khai báo là `final`, `sealed` hoặc `non-sealed`. Record là `final` một cách ngầm định nên có thể triển khai sealed interface mà không cần ghi thêm từ khóa `final`.
+A `sealed interface` restricts which types may directly implement it via a `permits` clause. Permitted subtypes must in turn be declared `final`, `sealed`, or `non-sealed`. Records are implicitly `final`, so they can implement a sealed interface without writing the `final` keyword.
 
-| Thành phần miền | Kiểu phù hợp | Lý do |
+| Domain Component | Appropriate Type | Reason |
 |---|---|---|
-| Mã đơn hàng, mã thanh toán | `record` | Giá trị nhỏ, có equality theo dữ liệu |
-| Tiền và dòng hàng | `record` | Dữ liệu có cấu trúc, cần invariant tại constructor |
-| Bản nháp đơn hàng | `record` | Gom mã đơn và danh sách dòng hàng bất biến |
-| Kết quả thanh toán | `sealed interface` + các record | Tập kết quả hữu hạn, mỗi biến thể có dữ liệu riêng |
-| Trạng thái đơn hàng | `sealed interface` + các record | Mô hình hóa trạng thái rõ ràng và kiểm tra exhaustive |
-| Đơn hàng | `record` | Gom dữ liệu hiện tại và cung cấp phép chuyển trạng thái tạo đối tượng mới |
+| Order ID, payment ID | `record` | Small values with data-based equality |
+| Money and order lines | `record` | Structured data requiring constructor invariants |
+| Order draft | `record` | Groups order ID and an immutable list of order lines |
+| Payment outcome | `sealed interface` + records | Finite set of outcomes, each variant carrying its own data |
+| Order status | `sealed interface` + records | Explicit state modeling with exhaustiveness checking |
+| Order | `record` | Groups current data and provides state transitions returning new objects |
 
-Không nên dùng sealed interface cho một extension point vốn được thiết kế để plugin bên ngoài tự do triển khai. Sealed phù hợp khi miền nghiệp vụ chủ động kiểm soát các biến thể hợp lệ.
+Do not use a sealed interface for an extension point designed to be freely implemented by external plugins. Sealed hierarchies fit when the business domain actively controls the valid variants.
 
-## 3. Thiết kế value object cho mã và tiền
+## 3. Designing Value Objects for IDs and Money
 
-Trước tiên, tạo các value object. Ví dụ dưới đây đặt toàn bộ kiểu lồng nhau trong một class để có thể biên dịch thành một file thực hành. Trong ứng dụng nhiều module, có thể tách từng kiểu thành file riêng theo cấu trúc package.
+First, create the value objects. The example below places all nested types inside a single class so it can be compiled as one lab file. In a multi-module application, you can split each type into its own file according to your package structure.
 
 ```java
 import java.math.BigDecimal;
@@ -116,15 +116,15 @@ public class OrderDomainLab {
     }
 ```
 
-Đây là phần mở đầu của file `OrderDomainLab.java`. Giữ class `OrderDomainLab` mở khi ghép các khai báo tiếp theo: các record và sealed interface ở phần 4–7 là nested types đặt bên trong class này. Đóng class bằng dấu `}` sau phương thức `main` ở phần 8.
+This is the opening part of `OrderDomainLab.java`. Keep the `OrderDomainLab` class open when combining the subsequent declarations: the records and sealed interfaces in sections 4–7 are nested types inside this class. Close the class with `}` after the `main` method in section 8.
 
-`Money` chuẩn hóa scale theo số chữ số thập phân mặc định của `Currency`. Ví dụ USD thường có hai chữ số thập phân, còn JPY thường không có chữ số thập phân. `RoundingMode.UNNECESSARY` khiến constructor từ chối giá trị cần làm tròn thay vì âm thầm thay đổi số tiền.
+`Money` normalizes scale according to the default fraction digits of `Currency`. For example, USD typically has two fractional digits, while JPY typically has zero fractional digits. `RoundingMode.UNNECESSARY` makes the constructor reject values that would require rounding rather than silently altering the amount.
 
-Đây là quy tắc đơn giản cho bài thực hành; hệ thống tài chính thực tế cần xác định chính sách làm tròn, loại tiền được hỗ trợ, thuế, tỷ giá và độ chính xác theo nghiệp vụ. Không dùng `double` để lưu số tiền cần tính toán chính xác.
+This is a simple rule for the lab; real financial systems must define rounding policies, supported currencies, taxes, exchange rates, and precision according to business requirements. Do not use `double` to store monetary amounts that require exact arithmetic.
 
-## 4. Mô hình hóa dòng hàng và bản nháp đơn hàng
+## 4. Modeling Order Lines and Order Drafts
 
-Một dòng hàng có SKU, số lượng và đơn giá. Bản nháp đơn hàng giữ danh sách dòng hàng và tính tổng tiền:
+An order line has a SKU, a quantity, and a unit price. An order draft holds the list of order lines and computes the total amount:
 
 ```java
 public record OrderLine(String sku, int quantity, Money unitPrice) {
@@ -169,15 +169,15 @@ public record OrderDraft(OrderId orderId, List<OrderLine> lines) {
 }
 ```
 
-Trong compact constructor của record, có thể gán lại tên component như `lines = List.copyOf(...)`. Giá trị sau khi gán sẽ được lưu vào field tương ứng khi constructor kết thúc.
+Inside a compact constructor of a record, you can reassign component names such as `lines = List.copyOf(...)`. The reassigned value is stored in the corresponding field when the constructor finishes.
 
-`List.copyOf` tạo snapshot không thể sửa đổi của danh sách đầu vào và từ chối phần tử `null`. Đây là defensive copy cần thiết vì record chỉ bảo đảm field là `final`; nếu field trỏ đến một collection mutable bên ngoài, dữ liệu bên trong vẫn có thể thay đổi.
+`List.copyOf` creates an unmodifiable snapshot of the input list and rejects `null` elements. This is a necessary defensive copy because a record only guarantees that the field reference is `final`; if the field points to an external mutable collection, the data inside could still change.
 
-Các phần tử `OrderLine` và `Money` trong ví dụ cũng là record chứa dữ liệu bất biến. Nếu component của record là một object mutable khác như `Date`, array hoặc collection lồng nhau, cần sao chép/bao bọc phù hợp cả ở constructor lẫn accessor khi cần bảo đảm immutability sâu.
+The `OrderLine` and `Money` elements in this example are also records containing immutable data. If a record component is another mutable object such as a `Date`, an array, or a nested collection, appropriate copying or wrapping is needed in both the constructor and accessors when deep immutability must be guaranteed.
 
-## 5. Dùng sealed interface cho kết quả thanh toán
+## 5. Using a Sealed Interface for Payment Outcomes
 
-Kết quả thanh toán có ba biến thể. Mỗi biến thể mang đúng dữ liệu cần cho trường hợp đó:
+Payment outcome has three variants. Each variant carries exactly the data needed for that case:
 
 ```java
 public sealed interface PaymentOutcome
@@ -216,11 +216,11 @@ public record PaymentNeedsReview(
 }
 ```
 
-Không cần một record duy nhất chứa nhiều field nullable như `paymentId`, `declineReason`, `reviewCaseId`. Cách đó cho phép tạo ra nhiều tổ hợp không hợp lệ, ví dụ vừa có payment ID vừa có decline reason. Sealed hierarchy thể hiện mỗi kết quả là một kiểu riêng và constructor của từng record kiểm tra invariant của biến thể đó.
+There is no need for a single record containing many nullable fields such as `paymentId`, `declineReason`, and `reviewCaseId`. That approach permits invalid combinations, such as having both a payment ID and a decline reason at the same time. A sealed hierarchy expresses each outcome as its own type, and each record's constructor checks the invariants of that variant.
 
-## 6. Dùng sealed interface để mô hình hóa trạng thái đơn hàng
+## 6. Using a Sealed Interface to Model Order Status
 
-Trạng thái đơn hàng cũng có thể biểu diễn bằng các record riêng:
+Order status can also be represented as separate records:
 
 ```java
 public sealed interface OrderStatus
@@ -257,11 +257,11 @@ public record ManualReview(String caseId, Instant requestedAt) implements OrderS
 }
 ```
 
-Một `enum` cũng phù hợp nếu trạng thái chỉ là các nhãn cố định và không cần dữ liệu riêng. Ở đây `Paid` cần payment ID/thời điểm, `PaymentRejected` cần mã và lý do từ chối, còn `ManualReview` cần mã hồ sơ. Sealed interface cho phép mỗi trạng thái giữ đúng dữ liệu của nó.
+An `enum` is also appropriate if statuses are just fixed labels without per-state data. Here, `Paid` needs a payment ID and timestamp, `PaymentRejected` needs a rejection code and reason, and `ManualReview` needs a case ID. A sealed interface lets each status hold exactly its own data.
 
-## 7. Xây dựng Order và chuyển trạng thái bằng pattern switch
+## 7. Building Order and Transitioning State with Pattern Switch
 
-`Order` là record gom định danh, tổng tiền và trạng thái. Phương thức `apply` nhận kết quả thanh toán rồi trả về một `Order` mới:
+`Order` is a record combining the identifier, total amount, and status. The `apply` method takes a payment outcome and returns a new `Order`:
 
 ```java
 public record Order(OrderId id, Money total, OrderStatus status) {
@@ -305,19 +305,19 @@ public record Order(OrderId id, Money total, OrderStatus status) {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `switch` pattern matching nhận biết kiểu cụ thể và đặt biến pattern tương ứng.
-- Vì `PaymentOutcome` và `OrderStatus` là sealed hierarchy, compiler biết tập biến thể hợp lệ và có thể kiểm tra switch expression đã exhaustive.
-- `yield` trả giá trị từ block của một nhánh switch expression.
-- `apply` tạo record mới thay vì sửa trạng thái trên object hiện tại.
-- Kiểm tra `AwaitingPayment` ngăn kết quả thanh toán thứ hai ghi đè trạng thái đã xử lý.
+- `switch` pattern matching recognizes the concrete type and binds the corresponding pattern variable.
+- Because `PaymentOutcome` and `OrderStatus` are sealed hierarchies, the compiler knows the set of valid variants and can check that the switch expression is exhaustive.
+- `yield` returns a value from a block inside a switch expression branch.
+- `apply` creates a new record instead of mutating the status on the current object.
+- Checking `AwaitingPayment` prevents a second payment outcome from overwriting an already processed status.
 
-Pattern matching for switch đã là tính năng chính thức trong Java 21, không cần `--enable-preview`. Nếu thêm một subtype mới vào danh sách `permits`, các switch exhaustive có thể báo lỗi biên dịch cho đến khi xử lý subtype mới.
+Pattern matching for switch is a finalized feature in Java 21 and does not require `--enable-preview`. If a new subtype is added to the `permits` list, exhaustive switches can fail compilation until the new subtype is handled.
 
-## 8. Chương trình chạy thử hoàn chỉnh
+## 8. Complete Runnable Program
 
-Thêm `main` vào cuối class `OrderDomainLab` đã khai báo ở phần 3. Các record và interface trong các phần trước là nested type của class đó, nên có thể dùng trực tiếp:
+Add `main` to the end of the `OrderDomainLab` class declared in section 3. The records and interfaces from the previous sections are nested types of that class, so they can be used directly:
 
 ```java
 public static void main(String[] args) {
@@ -347,7 +347,7 @@ public static void main(String[] args) {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Order total: USD 30.00
@@ -356,22 +356,22 @@ Updated status: Paid: pay-001
 Original status: Awaiting payment
 ```
 
-`order` ban đầu vẫn có trạng thái `AwaitingPayment`; `paidOrder` là một giá trị mới. Đây là cách mô hình hóa chuyển trạng thái bằng immutable data, giúp giảm thay đổi ngoài ý muốn và thuận lợi khi kiểm thử.
+The original `order` still has status `AwaitingPayment`; `paidOrder` is a new value. This approach models state transitions using immutable data, reducing unintended mutations and making testing easier.
 
-## 9. Biên dịch và chạy trên JDK 21
+## 9. Compiling and Running on JDK 21
 
-Lưu toàn bộ ví dụ vào file `OrderDomainLab.java`, đặt tất cả nested record/interface và phương thức `main` bên trong class `OrderDomainLab`, sau đó chạy:
+Save the entire example in `OrderDomainLab.java`, placing all nested records/interfaces and the `main` method inside the `OrderDomainLab` class, then run:
 
 ```shell
 javac --release 21 OrderDomainLab.java
 java OrderDomainLab
 ```
 
-Không cần cờ preview. `--release 21` giúp xác nhận source dùng cú pháp/API trong phạm vi Java 21. Nếu IDE hoặc build tool sử dụng JDK khác, kiểm tra toolchain và runtime thực tế trước khi kết luận về tính tương thích.
+No preview flags are needed. `--release 21` verifies that the source uses syntax and APIs within the scope of Java 21. If your IDE or build tool uses a different JDK, check the actual toolchain and runtime before drawing conclusions about compatibility.
 
-## 10. Viết test cho invariant và chuyển trạng thái
+## 10. Writing Tests for Invariants and State Transitions
 
-Ngoài kiểm tra kết quả happy path, nên test các invariant ở constructor và các trường hợp chuyển trạng thái sai. Ví dụ dưới đây dùng JUnit Jupiter; thêm dependency JUnit 5 vào test scope theo build tool của dự án.
+In addition to testing happy-path outcomes, you should test constructor invariants and invalid state transitions. The example below uses JUnit Jupiter; add the JUnit 5 dependency to test scope according to your project's build tool.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -455,59 +455,59 @@ class OrderDomainLabTest {
 }
 ```
 
-Các test này kiểm tra defensive copy, quy tắc tiền tệ, chuyển trạng thái tạo object mới và ngăn áp dụng kết quả thanh toán lần hai. Có thể mở rộng thêm test cho số tiền sai, quantity không hợp lệ, chuỗi rỗng và từng biến thể bị từ chối/cần review.
+These tests verify defensive copying, currency rules, state transitions returning new objects, and preventing a second payment result from being applied. You can expand tests for invalid amounts, invalid quantities, blank strings, and each declined or review variant.
 
-## 11. Mở rộng mô hình và giữ invariant
+## 11. Extending the Model and Preserving Invariants
 
-Khi phát triển tiếp, hãy xác định invariant ở đúng ranh giới:
+As you continue developing, define invariants at the right boundaries:
 
-- `Money` kiểm tra amount và currency; không để phép cộng khác currency lọt vào.
-- `OrderLine` kiểm tra SKU và quantity.
-- `OrderDraft` kiểm tra danh sách không rỗng, sao chép danh sách và bảo đảm một currency thống nhất.
-- `PaymentOutcome` kiểm tra dữ liệu bắt buộc theo từng biến thể.
-- `Order.apply` kiểm tra trạng thái hiện tại và số tiền được duyệt.
-- Các hàm chuyển trạng thái trả object mới để người gọi có thể lưu phiên bản mới một cách tường minh.
+- `Money` validates amount and currency; never allow cross-currency addition to slip through.
+- `OrderLine` validates SKU and quantity.
+- `OrderDraft` validates a non-empty list, copies the list, and ensures a single consistent currency.
+- `PaymentOutcome` validates required data for each variant.
+- `Order.apply` validates the current status and the approved amount.
+- State transition methods return new objects so callers can persist the new version explicitly.
 
-Nếu nghiệp vụ có thêm trạng thái như `Cancelled`, `Refunded` hoặc `PartiallyPaid`, hãy quyết định nó thuộc `OrderStatus` hay là một domain event riêng. Không thêm subtype chỉ để biểu diễn một giá trị nullable hoặc một cờ boolean; mỗi subtype nên đại diện cho một trạng thái có ý nghĩa nghiệp vụ và invariant rõ ràng.
+If the domain adds statuses such as `Cancelled`, `Refunded`, or `PartiallyPaid`, decide whether each belongs in `OrderStatus` or should be a separate domain event. Do not add a subtype merely to represent a nullable value or a boolean flag; each subtype should represent a business-meaningful state with clear invariants.
 
-Với dữ liệu lưu trong database hoặc truyền qua API, record không tự động trở thành schema persistence hay wire format. Hãy dùng mapper/serializer và versioning rõ ràng. Sealed hierarchy cũng cần được xử lý khi deserialize dữ liệu: chỉ cho phép các subtype hợp lệ và không tin tên class do input bên ngoài cung cấp.
+For data stored in a database or sent over an API, records do not automatically become a persistence schema or wire format. Use explicit mappers/serializers and versioning. Sealed hierarchies also need care when deserializing data: allow only valid subtypes and do not trust class names supplied by external input.
 
-## 12. Những giới hạn cần nhớ
+## 12. Limitations to Remember
 
-| Đặc điểm | Hệ quả thiết kế |
+| Characteristic | Design Consequence |
 |---|---|
-| Record là final | Không dùng record làm base class để kế thừa |
-| Record chỉ bất biến nông | Component mutable cần defensive copy hoặc kiểu dữ liệu bất biến |
-| Equality của record dựa trên component | Với `BigDecimal`, scale khác nhau có thể ảnh hưởng `equals`; chuẩn hóa trước nếu nghiệp vụ yêu cầu |
-| Sealed hierarchy giới hạn subtype | Phù hợp với miền đóng; không phù hợp extension point mở cho plugin tùy ý |
-| Pattern switch exhaustive phụ thuộc tập subtype | Thêm subtype có thể yêu cầu cập nhật các switch |
-| Constructor validation chỉ bảo vệ lúc tạo object | Không thay thế kiểm tra authorization, transaction hoặc validation ở ranh giới API |
-| Record không tự tạo validation/serialization policy | Cần định nghĩa rõ invariant và format truyền/lưu dữ liệu |
+| Records are final | Do not use a record as a base class for inheritance |
+| Records are only shallowly immutable | Mutable components require defensive copies or immutable types |
+| Record equality is component-based | With `BigDecimal`, different scales can affect `equals`; normalize beforehand if required by business rules |
+| Sealed hierarchies restrict subtypes | Suitable for closed domains; unsuitable as open extension points for arbitrary plugins |
+| Exhaustive pattern switch depends on the subtype set | Adding a subtype may require updating switches |
+| Constructor validation only protects at object creation | Does not replace authorization, transaction, or API-boundary validation |
+| Records do not define validation/serialization policies automatically | Must explicitly define invariants and storage/wire formats |
 
-Trong ví dụ, `Money` chuẩn hóa scale theo currency để equality của record phù hợp hơn với dữ liệu đã chấp nhận. Với domain phức tạp, có thể cần một abstraction tiền tệ chuyên biệt hoặc thư viện domain đã được kiểm chứng.
+In the example, `Money` normalizes scale by currency so record equality aligns better with accepted data. For complex domains, you may need a dedicated monetary abstraction or a proven domain library.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-1. Thêm `PaymentRefunded` vào `OrderStatus`, chứa `PaymentId`, số tiền hoàn và thời điểm hoàn. Cập nhật `statusLabel()` và kiểm tra compiler yêu cầu xử lý subtype mới.
-2. Thêm trạng thái `Cancelled` và định nghĩa rõ trạng thái nào được phép hủy.
-3. Bổ sung `OrderLine` có discount nhưng bảo đảm tổng tiền không âm.
-4. Viết test cho `PaymentDeclined` và `PaymentNeedsReview`.
-5. Thêm mapper chuyển `Order` sang DTO response mà không để lộ các chi tiết nội bộ của domain.
-6. Thử truyền danh sách mutable vào `OrderDraft`, thay đổi danh sách gốc và xác nhận object draft không đổi.
-7. Tạo một record chứa array, quan sát rằng `final` reference không làm array bất biến; bổ sung defensive copy cả constructor và accessor.
+1. Add `PaymentRefunded` to `OrderStatus`, containing `PaymentId`, refund amount, and refund timestamp. Update `statusLabel()` and observe how the compiler requires handling the new subtype.
+2. Add a `Cancelled` status and clearly define which states are allowed to transition to cancelled.
+3. Enhance `OrderLine` with a discount while ensuring the total amount is never negative.
+4. Write tests for `PaymentDeclined` and `PaymentNeedsReview`.
+5. Add a mapper converting `Order` to a response DTO without exposing internal domain details.
+6. Try passing a mutable list to `OrderDraft`, mutate the original list, and verify the draft object remains unchanged.
+7. Create a record containing an array, observe that a `final` reference does not make the array immutable, and add defensive copies in both the constructor and accessor.
 
-## 14. Checklist hoàn thành lab
+## 14. Lab Completion Checklist
 
-- Dùng record cho value object và cấu trúc dữ liệu có invariant rõ ràng.
-- Dùng compact constructor để validate và chuẩn hóa component.
-- Sao chép collection mutable bằng `List.copyOf` hoặc cơ chế phù hợp.
-- Không dùng `double` cho số tiền cần độ chính xác thập phân.
-- Dùng sealed interface cho tập biến thể nghiệp vụ được kiểm soát.
-- Mỗi subtype mang dữ liệu cần thiết, không gom nhiều field nullable vào một record chung.
-- Dùng pattern switch để xử lý tất cả biến thể và tận dụng exhaustive checking.
-- Chuyển trạng thái bằng object mới thay vì thay đổi dữ liệu cũ ngoài ý muốn.
-- Test invariant, defensive copy, happy path và transition không hợp lệ.
-- Biên dịch bằng `--release 21`; không cần preview flags cho các tính năng trong lab.
-- Xác định riêng quy tắc persistence, serialization, authorization và transaction khi đưa mô hình vào ứng dụng.
+- Use records for value objects and data structures with clear invariants.
+- Use compact constructors to validate and normalize components.
+- Copy mutable collections using `List.copyOf` or an appropriate mechanism.
+- Do not use `double` for monetary values requiring decimal precision.
+- Use sealed interfaces for controlled sets of business variants.
+- Each subtype carries the required data instead of bundling many nullable fields into one shared record.
+- Use pattern switch to handle all variants and take advantage of exhaustiveness checking.
+- Perform state transitions by returning new objects rather than mutating old data unintentionally.
+- Test invariants, defensive copies, happy paths, and invalid transitions.
+- Compile with `--release 21`; no preview flags are required for the features in this lab.
+- Define persistence, serialization, authorization, and transaction rules separately when integrating the model into an application.
 
-Lab đã kết hợp record để biểu diễn dữ liệu bất biến có kiểm tra và sealed interface để mô hình hóa tập kết quả/trạng thái hữu hạn. Pattern matching for switch giúp xử lý từng biến thể rõ ràng và cho compiler kiểm tra tính đầy đủ. Đây là nền tảng hữu ích để xây dựng domain model Java 21 dễ kiểm thử, ít trạng thái không hợp lệ và dễ mở rộng có kiểm soát.
+This lab combined records to represent validated immutable data with sealed interfaces to model a finite set of outcomes and states. Pattern matching for switch enables handling each variant clearly while letting the compiler verify exhaustiveness. This provides a solid foundation for building Java 21 domain models that are easy to test, reduce invalid states, and evolve in a controlled way.

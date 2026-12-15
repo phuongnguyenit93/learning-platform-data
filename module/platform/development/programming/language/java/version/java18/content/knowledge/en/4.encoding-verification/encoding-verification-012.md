@@ -1,89 +1,89 @@
-# Chuyển đổi tệp đầu vào có charset được xác định rõ sang UTF-8 và xác minh byte đầu ra
+# Converting an Input File with an Explicitly Known Charset to UTF-8 and Verifying Output Bytes
 
-## 1. Mục tiêu: chuyển mã theo hợp đồng của tệp nguồn
+## 1. Objective: Transcoding According to the Source File's Contract
 
-Trong module **JAVA_VERSION_JAVA18**, Java 18 đưa UTF-8 thành charset mặc định của nhiều API Java theo [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400). Tuy nhiên, khi chuyển một tệp cũ sang UTF-8, charset mặc định của JVM không cho biết byte trong tệp nguồn đang được mã hóa như thế nào.
+In the **JAVA_VERSION_JAVA18** module, Java 18 makes UTF-8 the default charset for many Java APIs under [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400). However, when converting a legacy file to UTF-8, the JVM's default charset tells you nothing about how the bytes in the source file are currently encoded.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Quy trình chuyển đổi cần xác định rõ:
+This lesson belongs to the **Encoding Verification** chapter. The conversion workflow must specify explicitly:
 
-1. Charset của tệp nguồn, dựa trên đặc tả định dạng, metadata hoặc hợp đồng của hệ thống tạo tệp.
-2. Cách giải mã byte nguồn thành Unicode, có từ chối byte không hợp lệ hay không.
-3. Cách mã hóa String thành UTF-8, có cho phép thay thế ký tự lỗi hay không.
-4. Byte thực tế sau khi ghi, có đúng với nội dung và hợp đồng UTF-8 mong đợi hay không.
+1. The source file's charset, based on format specification, metadata, or the contract of the producing system.
+2. How source bytes are decoded into Unicode, and whether invalid bytes must be rejected.
+3. How the String is encoded into UTF-8, and whether invalid character replacement is permitted.
+4. The actual bytes after writing, and whether they match the expected content and UTF-8 contract.
 
-Ví dụ xuyên suốt bài dùng tệp legacy Windows-1252 chứa nội dung `café €`. Byte nguồn là `63 61 66 E9 20 80`; sau khi giải mã đúng và mã hóa UTF-8, byte đích phải là `63 61 66 C3 A9 20 E2 82 AC`.
+Throughout this lesson, we use a legacy Windows-1252 file containing `café €`. The source bytes are `63 61 66 E9 20 80`; after proper decoding and UTF-8 encoding, the target bytes must be `63 61 66 C3 A9 20 E2 82 AC`.
 
-Mục tiêu không chỉ là tạo ra một tệp mà decoder UTF-8 chấp nhận. Ta còn phải chứng minh văn bản sau chuyển đổi giữ đúng nội dung ban đầu, byte đầu ra đúng chuẩn và không có ký tự bị thay thế âm thầm.
+The goal is not merely producing a file that a UTF-8 decoder accepts. You must also prove that the converted text preserves the original meaning, the output bytes are well-formed, and no characters were silently replaced.
 
-## 2. Xác định charset nguồn trước khi đọc
+## 2. Determining the Source Charset Before Reading
 
-Một tệp văn bản thông thường lưu byte. Tên file, phần mở rộng và hệ điều hành tạo file không đủ để kết luận charset. Hãy tìm bằng chứng từ:
+A plain text file stores bytes. The filename, extension, and creating operating system are insufficient to determine the charset. Look for evidence from:
 
-- Đặc tả định dạng hoặc tài liệu của hệ thống xuất dữ liệu.
-- Header, metadata hoặc khai báo charset đi kèm payload.
-- Cấu hình tích hợp giữa hệ thống phát và hệ thống nhận.
-- BOM nếu định dạng quy định có sử dụng và cách diễn giải BOM đã được xác định.
+- Format specification or documentation of the exporting system.
+- Headers, metadata, or charset declarations accompanying the payload.
+- Integration configuration agreed upon between sender and receiver.
+- Byte Order Mark (BOM), if the format specifies one and BOM interpretation rules are defined.
 
-Không suy charset chỉ từ vài byte hoặc từ việc một editor đang hiển thị đúng. Nhiều charset có thể giải mã cùng một dãy byte nhưng tạo ra văn bản khác nhau. Ví dụ byte `E9` biểu diễn `é` trong Windows-1252, nhưng không phải một chuỗi UTF-8 hợp lệ đứng độc lập.
+Do not infer a charset solely from a few bytes or from an editor happening to display text nicely. Multiple charsets can decode the same byte sequence into different text. For example, byte `E9` represents `é` in Windows-1252, yet is not a valid standalone UTF-8 sequence.
 
-### 2.1. Charset nguồn phải được truyền tường minh
+### 2.1. The Source Charset Must Be Passed Explicitly
 
-Với Java, có thể lấy charset từ `StandardCharsets` nếu đó là charset chuẩn:
+In Java, obtain standard charsets from `StandardCharsets`:
 
 ```java
 Charset sourceCharset = StandardCharsets.ISO_8859_1;
 ```
 
-Với charset được hỗ trợ qua tên chuẩn/alias của runtime, dùng `Charset.forName`:
+For charsets supported by canonical name or runtime alias, use `Charset.forName`:
 
 ```java
 Charset sourceCharset = Charset.forName("windows-1252");
 ```
 
-`Charset.forName` có thể ném `IllegalCharsetNameException` nếu tên không hợp lệ hoặc `UnsupportedCharsetException` nếu charset không được runtime hỗ trợ. Hãy xác thực tên charset ở cấu hình ứng dụng lúc khởi động thay vì để một tên tùy ý đi sâu vào quy trình chuyển đổi.
+`Charset.forName` can throw `IllegalCharsetNameException` if the name is syntactically invalid or `UnsupportedCharsetException` if the runtime lacks support. Validate charset names at application startup configuration rather than letting arbitrary names reach the transcoding pipeline.
 
-Không dùng `Charset.defaultCharset()` để đoán charset của file legacy. JEP 400 làm UTF-8 trở thành default của nhiều API Java trên JDK 18+, nhưng không sửa byte cũ, không thêm metadata vào file và không chuyển định dạng của hệ thống bên ngoài.
+Do not use `Charset.defaultCharset()` to guess a legacy file's charset. JEP 400 makes UTF-8 the default for many Java APIs on JDK 18+, yet does not rewrite legacy bytes, attach metadata to files, or convert external system formats.
 
-### 2.2. Phân biệt charset với BOM và newline
+### 2.2. Distinguishing Charset from BOM and Newlines
 
-BOM là dấu hiệu ở đầu một số định dạng, không phải metadata phổ quát cho mọi file. Nếu nguồn có BOM, hãy quyết định theo hợp đồng: giữ U+FEFF như nội dung, bỏ đúng BOM ở đầu file, hay từ chối vì định dạng không cho phép. Không xóa mọi U+FEFF ở giữa văn bản.
+A BOM is a leading marker in certain formats, not universal metadata for all files. If the source contains a BOM, handle it per contract: retain U+FEFF as content, strip only the leading BOM, or reject it if forbidden by the format. Do not strip every U+FEFF inside the text.
 
-Newline cũng là nội dung: `LF` là U+000A, `CRLF` là U+000D U+000A. Quy trình chuyển charset thuần túy nên giữ nguyên các ký tự này. Nếu cần chuẩn hóa newline, đó là một phép biến đổi nội dung riêng và phải được yêu cầu rõ ràng.
+Newlines are also content: `LF` is U+000A, `CRLF` is U+000D U+000A. A pure charset conversion workflow should preserve them as-is. If newline normalization is needed, that is a separate content transformation and must be requested explicitly.
 
-## 3. Mô hình chuyển đổi: byte nguồn → Unicode → byte UTF-8
+## 3. Conversion Model: Source Bytes → Unicode → UTF-8 Bytes
 
-Quá trình chuyển mã có hai bước độc lập:
+Transcoding has two independent steps:
 
 ```text
-byte nguồn
+source bytes
     |
-    | decode bằng charset nguồn đã xác định
+    | decode using identified source charset
     v
 String / Unicode
     |
-    | encode bằng StandardCharsets.UTF_8
+    | encode using StandardCharsets.UTF_8
     v
-byte UTF-8
+UTF-8 bytes
     |
-    | ghi file và đọc lại
+    | write file and read back
     v
-xác minh byte, nội dung và hợp đồng đích
+verify bytes, content, and target contract
 ```
 
-Không nên coi chuyển đổi charset là thao tác thay byte theo bảng tra cứu tùy tiện. Decoder phải diễn giải byte nguồn theo đúng charset; encoder sau đó mới tạo byte UTF-8 từ các ký tự Unicode đã giải mã.
+Do not treat charset conversion as ad-hoc byte-table substitution. The decoder must first interpret source bytes under the true charset; the encoder then generates UTF-8 bytes from the decoded Unicode characters.
 
-Hai lỗi có thể xuất hiện ở hai ranh giới:
+Two bugs can arise at the two boundaries:
 
-- **Sai khi đọc:** dùng charset nguồn không đúng, nên String đã sai ngay sau decode. Mã hóa String đó thành UTF-8 chỉ tạo ra byte UTF-8 hợp lệ cho nội dung sai.
-- **Sai khi ghi:** String đúng nhưng encoder/Writer dùng charset khác UTF-8 hoặc thay ký tự không biểu diễn được.
+- **Error on read:** using the wrong source charset corrupts the String immediately upon decode. Encoding that String to UTF-8 merely yields valid UTF-8 bytes for the wrong text.
+- **Error on write:** the String is right, yet the encoder/Writer uses a non-UTF-8 charset or replaces unrepresentable characters.
 
-Để tránh mất dữ liệu, hãy cấu hình decoder và encoder với `CodingErrorAction.REPORT` khi hợp đồng yêu cầu chuyển đổi chính xác. `REPLACE` có thể thay byte/ký tự lỗi bằng giá trị thay thế; `IGNORE` có thể bỏ phần lỗi. Cả hai đều có thể làm mất thông tin.
+To prevent data loss, configure both decoder and encoder with `CodingErrorAction.REPORT` when the contract demands exact conversion. `REPLACE` substitutes invalid bytes/characters with replacement values; `IGNORE` drops invalid portions. Both can lose information.
 
-## 4. Giải mã nghiêm ngặt và mã hóa UTF-8 nghiêm ngặt
+## 4. Strict Decoding and Strict UTF-8 Encoding
 
-### 4.1. Decoder với REPORT
+### 4.1. Decoder with REPORT
 
-Dùng `CharsetDecoder` khi cần từ chối byte không hợp lệ theo charset nguồn:
+Use `CharsetDecoder` when invalid bytes under the source charset must be rejected:
 
 ```java
 import java.nio.ByteBuffer;
@@ -101,13 +101,13 @@ static String decodeStrict(byte[] bytes, Charset sourceCharset)
 }
 ```
 
-`decode(ByteBuffer)` xử lý toàn bộ buffer như input đã kết thúc. Nếu byte cuối là một chuỗi chưa hoàn chỉnh, hoặc có malformed sequence, decoder ở chế độ `REPORT` ném `CharacterCodingException` (thường là `MalformedInputException` hoặc `UnmappableCharacterException` tùy charset và tình huống).
+`decode(ByteBuffer)` processes the entire buffer as complete input. If trailing bytes form an incomplete sequence or a malformed sequence exists, a `REPORT` decoder throws `CharacterCodingException` (typically `MalformedInputException` or `UnmappableCharacterException` depending on charset and situation).
 
-Đây là phép decode cho tệp đã đọc đầy đủ. Với stream chia chunk, cần dùng API streaming và chỉ xác nhận EOF khi nguồn thực sự kết thúc; không kết luận byte cuối chunk là lỗi nếu dữ liệu còn tiếp.
+This decode pattern is for files already read in full. For chunked streams, use the streaming API and signal EOF only when the source truly ends; do not treat incomplete bytes at the end of a chunk as an error if more data follows.
 
-### 4.2. Encoder với REPORT
+### 4.2. Encoder with REPORT
 
-Sau khi có String đúng, mã hóa bằng UTF-8 tường minh:
+Once you have a valid String, encode explicitly as UTF-8:
 
 ```java
 import java.nio.ByteBuffer;
@@ -129,29 +129,29 @@ static byte[] encodeUtf8Strict(String text)
 }
 ```
 
-UTF-8 biểu diễn được mọi Unicode scalar value. Encoder vẫn cần `REPORT` để phát hiện `String` Java có surrogate không ghép cặp, thay vì âm thầm thay bằng ký tự hoặc byte thay thế.
+UTF-8 can represent every Unicode scalar value. The encoder still needs `REPORT` to catch Java `String`s containing unpaired surrogates rather than silently substituting a replacement character or byte.
 
-### 4.3. Vì sao không dùng constructor String hoặc getBytes() mặc định?
+### 4.3. Why Avoid String Constructors or Default `getBytes()`?
 
-`new String(bytes, charset)` và `text.getBytes(charset)` là API tiện dụng; khi gặp dữ liệu lỗi, chúng có thể thay thế phần không hợp lệ theo quy tắc của API/charset. Nếu cần xác thực dữ liệu nguồn và bảo đảm không mất ký tự, hãy dùng decoder/encoder có chính sách `REPORT`.
+`new String(bytes, charset)` and `text.getBytes(charset)` are convenience APIs; when encountering invalid data, they may replace invalid portions per API/charset rules. When you must validate source data and guarantee zero character loss, use a decoder/encoder configured with `REPORT`.
 
-Tuyệt đối không dùng `new String(sourceBytes)` hay `text.getBytes()` để thực hiện một hợp đồng chuyển mã xác định. Các overload đó dựa vào default charset của JVM; default UTF-8 từ Java 18 không có nghĩa file nguồn chắc chắn là UTF-8.
+Never use `new String(sourceBytes)` or `text.getBytes()` to execute a specific transcoding contract. Those overloads rely on the JVM default charset; default UTF-8 since Java 18 does not mean a source file is guaranteed to be UTF-8.
 
-## 5. Ví dụ hoàn chỉnh: chuyển Windows-1252 sang UTF-8
+## 5. Complete Example: Converting Windows-1252 to UTF-8
 
-Tệp nguồn ví dụ chứa chuỗi `café €`. Theo hợp đồng Windows-1252, byte là:
+The sample source file contains `café €`. Under the Windows-1252 contract, its bytes are:
 
 ```text
 63 61 66 E9 20 80
 ```
 
-UTF-8 đầu ra mong đợi:
+Expected UTF-8 output:
 
 ```text
 63 61 66 C3 A9 20 E2 82 AC
 ```
 
-Lớp dưới đây nhận ba tham số: đường dẫn tệp nguồn, đường dẫn tệp đích và tên charset nguồn. Tệp đích phải khác tệp nguồn. Chương trình đọc byte, giải mã strict, mã hóa UTF-8 strict, ghi file, đọc lại byte và xác minh.
+The class below accepts three arguments: input path, output path, and source charset name. The output file must differ from the input file. The program reads bytes, decodes strictly, encodes strictly as UTF-8, writes the file, reads bytes back, and verifies.
 
 ```java
 import java.nio.charset.Charset;
@@ -178,7 +178,7 @@ public final class ConvertFileToUtf8 {
 
         if (input.equals(output)) {
             throw new IllegalArgumentException(
-                    "Input và output phải là hai file riêng biệt");
+                    "Input and output must be separate files");
         }
 
         Charset sourceCharset = Charset.forName(args[2]);
@@ -187,21 +187,21 @@ public final class ConvertFileToUtf8 {
         String text = decodeStrict(sourceBytes, sourceCharset);
         byte[] utf8Bytes = encodeUtf8Strict(text);
 
-        // Files.write tạo hoặc ghi đè file đích; không sửa file nguồn.
+        // Files.write creates or overwrites the target file without touching source.
         Files.write(output, utf8Bytes);
 
-        // Đọc lại byte trên đĩa để xác minh nội dung đã ghi.
+        // Re-read bytes from disk to verify written contents.
         byte[] actualBytes = Files.readAllBytes(output);
         if (!Arrays.equals(utf8Bytes, actualBytes)) {
             throw new IllegalStateException(
-                    "Byte đầu ra khác byte đã mã hóa");
+                    "Output bytes differ from encoded bytes");
         }
 
         String verifiedText = decodeStrict(
                 actualBytes, StandardCharsets.UTF_8);
         if (!text.equals(verifiedText)) {
             throw new IllegalStateException(
-                    "Nội dung sau khi đọc lại không khớp");
+                    "Re-read content does not match");
         }
 
         writeAscii("SOURCE_CHARSET=" + sourceCharset.name());
@@ -255,21 +255,21 @@ public final class ConvertFileToUtf8 {
 }
 ```
 
-Biên dịch trên JDK 18 hoặc mới hơn:
+Compile on JDK 18 or newer:
 
 ```bash
 javac -encoding UTF-8 ConvertFileToUtf8.java
 ```
 
-Chạy với một tệp đã được xác định chắc chắn là Windows-1252:
+Run against a file known with certainty to be Windows-1252:
 
 ```bash
 java ConvertFileToUtf8 legacy.txt converted.txt windows-1252
 ```
 
-Nếu `legacy.txt` chứa đúng byte mẫu `63 61 66 E9 20 80`, kết quả quan trọng phải là:
+If `legacy.txt` contains the exact sample bytes `63 61 66 E9 20 80`, key outputs must be:
 
-| Trường | Kết quả |
+| Field | Result |
 | --- | --- |
 | `SOURCE_CHARSET` | `windows-1252` |
 | `OUTPUT_CHARSET` | `UTF-8` |
@@ -279,24 +279,24 @@ Nếu `legacy.txt` chứa đúng byte mẫu `63 61 66 E9 20 80`, kết quả qua
 | `TEXT_ROUND_TRIP_MATCH` | `true` |
 | `CODE_POINTS` | `U+0063 U+0061 U+0066 U+00E9 U+0020 U+20AC` |
 
-Báo cáo chỉ chứa ASCII để không nhầm lỗi hiển thị terminal với lỗi byte trong file.
+The report uses purely ASCII characters so terminal rendering issues are not mistaken for file byte errors.
 
-## 6. Xác minh độc lập byte UTF-8 đầu ra
+## 6. Independently Verifying Output UTF-8 Bytes
 
-Một phép kiểm tra tốt cần nhiều bằng chứng. Không nên chỉ gọi decoder UTF-8 rồi kết luận file đúng, vì một dãy byte có thể hợp lệ theo UTF-8 nhưng vẫn mang nội dung sai do charset nguồn đã chọn nhầm.
+A sound check requires multiple pieces of evidence. Do not merely run a UTF-8 decoder and conclude the file is right, because a byte sequence can be valid UTF-8 while holding wrong content from an incorrect source charset.
 
-### 6.1. So sánh với vector byte chuẩn khi có dữ liệu mẫu
+### 6.1. Comparing Against Known Reference Byte Vectors
 
-Với fixture Windows-1252 `café €`, ta biết độc lập cả byte nguồn, nội dung mong đợi và byte UTF-8 đích:
+For the Windows-1252 fixture `café €`, we independently know the source bytes, expected text, and target UTF-8 bytes:
 
-| Lớp kiểm tra | Giá trị chuẩn |
+| Verification layer | Canonical value |
 | --- | --- |
-| Byte nguồn | `63 61 66 E9 20 80` |
-| Charset nguồn | `windows-1252` |
-| Nội dung Unicode | `U+0063 U+0061 U+0066 U+00E9 U+0020 U+20AC` |
-| Byte UTF-8 đích | `63 61 66 C3 A9 20 E2 82 AC` |
+| Source bytes | `63 61 66 E9 20 80` |
+| Source charset | `windows-1252` |
+| Unicode content | `U+0063 U+0061 U+0066 U+00E9 U+0020 U+20AC` |
+| Target UTF-8 bytes | `63 61 66 C3 A9 20 E2 82 AC` |
 
-Có thể thêm kiểm tra fixture độc lập vào chương trình:
+You can add an independent fixture check to the program:
 
 ```java
 private static void verifyKnownFixture(
@@ -314,41 +314,41 @@ private static void verifyKnownFixture(
         if (!expectedText.equals(decodedText)
                 || !Arrays.equals(expectedUtf8, utf8Bytes)) {
             throw new AssertionError(
-                    "Fixture Windows-1252 không chuyển thành UTF-8 đúng");
+                    "Windows-1252 fixture did not convert cleanly to UTF-8");
         }
     }
 }
 ```
 
-Gọi helper sau khi decode và encode trong bài test. Đây là kiểm tra độc lập với phép round-trip do chương trình tự tạo; nó phát hiện trường hợp chọn nhầm charset nhưng decoder vẫn giải mã thành công.
+Call this helper after decoding and encoding in tests. It serves as a check independent of the program's self-generated round-trip; it catches cases where the wrong charset was chosen yet the decoder still succeeded.
 
-### 6.2. Round-trip có ích nhưng không đủ
+### 6.2. Round-Trip Is Helpful Yet Insufficient
 
-Sau khi ghi file, chương trình đọc lại bằng UTF-8 strict và so sánh với String trước khi ghi. Điều này xác nhận:
+After writing the file, the program reads it back using strict UTF-8 and compares against the pre-write String. This confirms:
 
-- Byte trên đĩa đúng với byte mà encoder đã tạo.
-- Byte đầu ra là UTF-8 hợp lệ.
-- Nội dung Unicode sau khi đọc lại giống String trước khi ghi.
+- Bytes on disk match the bytes produced by the encoder.
+- Output bytes are valid UTF-8.
+- Re-read Unicode content matches the String before writing.
 
-Tuy nhiên, nếu ngay từ đầu byte nguồn đã được giải mã bằng charset sai nhưng vẫn hợp lệ, phép round-trip vẫn có thể thành công. Ví dụ byte `80` được diễn giải thành U+20AC trong Windows-1252, nhưng thành U+0080 trong ISO-8859-1. Cả hai phép giải mã đều có thể thành công; chỉ hợp đồng nguồn hoặc nội dung chuẩn mới xác định cách hiểu đúng.
+However, if source bytes were initially decoded with the wrong charset yet happened to be valid, round-tripping can still succeed. For example, byte `80` decodes to U+20AC in Windows-1252, yet to U+0080 in ISO-8859-1. Both decodes can succeed; only the source contract or reference content tells which interpretation is right.
 
-Vì vậy, khi có golden file, checksum, record count hoặc dữ liệu mẫu đã biết, hãy kiểm tra chúng độc lập. Đừng coi `TEXT_ROUND_TRIP_MATCH=true` là bằng chứng charset nguồn đã được chọn đúng.
+Thus, whenever golden files, checksums, record counts, or known samples exist, check them independently. Do not treat `TEXT_ROUND_TRIP_MATCH=true` as proof that the source charset was chosen properly.
 
-### 6.3. Kiểm tra code point thay vì chỉ nhìn terminal
+### 6.3. Inspecting Code Points Instead of Relying on the Terminal
 
-In byte hex và code point giúp tách nội dung trong JVM khỏi cách terminal dựng glyph. Với chuỗi `café €`, code point đúng phải là:
+Printing hex bytes and code points separates in-JVM content from how the terminal draws glyphs. For `café €`, the true code points must be:
 
 ```text
 U+0063 U+0061 U+0066 U+00E9 U+0020 U+20AC
 ```
 
-Nếu terminal hiển thị sai nhưng code point và byte file đều đúng, kiểm tra charset của terminal và font. Nếu code point sai, quay lại kiểm tra charset nguồn trước khi sửa cách hiển thị.
+If the terminal misrenders while code points and file bytes are right, inspect the terminal charset and font. If code points are wrong, re-examine the source charset before touching display settings.
 
-## 7. BOM, newline và Unicode normalization trong chuyển đổi
+## 7. BOM, Newlines, and Unicode Normalization During Conversion
 
-### 7.1. Chính sách BOM đầu vào
+### 7.1. Input BOM Policy
 
-UTF-8 BOM có byte `EF BB BF`. Decoder UTF-8 của Java giải mã dãy này thành U+FEFF; không nên giả định API tự bỏ BOM. Nếu định dạng nguồn dùng BOM như dấu nhận diện và hợp đồng yêu cầu bỏ dấu, chỉ bỏ đúng BOM ở đầu tệp:
+A UTF-8 BOM consists of bytes `EF BB BF`. Java's UTF-8 decoder decodes this sequence into U+FEFF; do not assume APIs strip BOMs automatically. If the source format uses a BOM as a marker and the contract calls for stripping it, strip only the leading BOM:
 
 ```java
 static byte[] stripLeadingUtf8Bom(byte[] bytes) {
@@ -362,25 +362,25 @@ static byte[] stripLeadingUtf8Bom(byte[] bytes) {
 }
 ```
 
-Chỉ gọi helper này khi charset nguồn là UTF-8 và định dạng quy định BOM là marker. Nếu U+FEFF là nội dung thật hoặc định dạng yêu cầu bảo toàn byte, không tự ý bỏ nó. Không áp dụng helper này lên file Windows-1252 hay charset khác.
+Call this helper only when the source charset is UTF-8 and the format defines a BOM as a marker. If U+FEFF is genuine content or the format requires byte preservation, do not strip it automatically. Never apply this helper to Windows-1252 or other charsets.
 
-### 7.2. Chính sách BOM đầu ra
+### 7.2. Output BOM Policy
 
-`StandardCharsets.UTF_8` encoder tạo UTF-8 không BOM. Đây là lựa chọn phổ biến cho dữ liệu UTF-8, nhưng một định dạng có thể yêu cầu BOM vì tương thích với consumer cụ thể. Nếu hợp đồng đích yêu cầu BOM, thêm đúng ba byte `EF BB BF` ở đầu output một cách tường minh; nếu không yêu cầu, không tự thêm.
+The `StandardCharsets.UTF_8` encoder produces BOM-less UTF-8. That is the common choice for UTF-8 data, though a format may require a BOM for compatibility with a specific consumer. If the target contract requires a BOM, prepend the three bytes `EF BB BF` explicitly at the start of the output; if not required, do not add it.
 
-BOM là quy tắc định dạng, không phải điều kiện để byte UTF-8 hợp lệ. Khi kiểm tra output, xác nhận cả nội dung và chính sách BOM đã chọn.
+A BOM is a format rule, not a validity requirement for UTF-8 bytes. When verifying output, check both content and the chosen BOM policy.
 
-### 7.3. Giữ nguyên newline và nội dung
+### 7.3. Preserving Newlines and Content
 
-Nếu mục tiêu chỉ là đổi charset, không dùng `BufferedReader.readLine()` rồi ghép lại bằng `System.lineSeparator()`. Cách đó có thể biến CRLF thành LF hoặc ngược lại. Chuyển byte thành String rồi mã hóa String giữ nguyên các ký tự CR và LF nếu chương trình không chủ động chỉnh sửa chúng.
+When the goal is purely charset conversion, do not use `BufferedReader.readLine()` and rejoin with `System.lineSeparator()`. That can turn CRLF into LF or vice versa. Decoding bytes to String and encoding String back preserves CR and LF characters as long as the program does not actively modify them.
 
-Tương tự, không gọi `trim()`, thay tab, xóa khoảng trắng hay chuẩn hóa Unicode trong bước transcoding. Hai chuỗi có thể hiển thị giống nhau nhưng khác code point, ví dụ ký tự dựng sẵn U+00E9 và chuỗi U+0065 U+0301. Unicode normalization như NFC/NFD là một phép biến đổi riêng; chỉ áp dụng nếu hợp đồng dữ liệu yêu cầu.
+Likewise, do not call `trim()`, expand tabs, strip spaces, or apply Unicode normalization during transcoding. Two strings can look alike yet differ in code points, such as precomposed U+00E9 vs. U+0065 U+0301. Unicode normalization such as NFC/NFD is a separate transformation; apply it only when mandated by the data contract.
 
-## 8. Chuyển tệp lớn theo luồng và giữ tệp đích an toàn
+## 8. Streaming Large Files and Keeping Target Files Safe
 
-Ví dụ `Files.readAllBytes` phù hợp với file nhỏ hoặc vừa. Với file lớn, đọc toàn bộ byte và giữ toàn bộ String trong heap có thể tốn bộ nhớ. Dùng Reader/Writer streaming với decoder và encoder được cấu hình `REPORT`.
+The `Files.readAllBytes` example suits small or medium files. For large files, reading all bytes and holding the full String on the heap can consume excessive memory. Use streaming Reader/Writer with decoder and encoder configured to `REPORT`.
 
-Một cách triển khai là ghi vào file tạm cùng thư mục, chỉ thay file đích sau khi toàn bộ quá trình đọc, decode và encode thành công:
+One safe pattern writes to a temporary file in the same directory and replaces the target file only after reading, decoding, and encoding all succeed:
 
 ```java
 import java.io.InputStreamReader;
@@ -400,7 +400,7 @@ static void convertLargeFile(Path input, Path output, Charset sourceCharset)
     Path target = output.toAbsolutePath().normalize();
 
     if (source.equals(target)) {
-        throw new IllegalArgumentException("Input và output phải khác nhau");
+        throw new IllegalArgumentException("Input and output must differ");
     }
 
     Path parent = target.getParent();
@@ -428,7 +428,7 @@ static void convertLargeFile(Path input, Path output, Charset sourceCharset)
             }
         }
 
-        // Chỉ công bố file mới sau khi stream đóng thành công.
+        // Publish the new file only after streams close cleanly.
         Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
         completed = true;
     } finally {
@@ -439,102 +439,101 @@ static void convertLargeFile(Path input, Path output, Charset sourceCharset)
 }
 ```
 
-Decoder và encoder được giữ xuyên suốt stream. `InputStreamReader` xử lý byte đầu vào theo decoder đã cấu hình; `OutputStreamWriter` ghi theo encoder UTF-8. Khi byte nguồn malformed, lỗi xuất hiện trong lúc đọc và file tạm bị xóa; file đích cũ vẫn còn nguyên.
+The decoder and encoder persist across the entire stream. `InputStreamReader` decodes incoming bytes using the configured decoder; `OutputStreamWriter` writes through the UTF-8 encoder. When source bytes are malformed, an error is thrown during reading and the temporary file is deleted; the existing target file remains intact.
 
-File tạm được tạo trong cùng thư mục với file đích để thao tác move không phải chuyển giữa hai filesystem. `Files.move(..., REPLACE_EXISTING)` thay thế file đích sau khi conversion thành công; nếu ứng dụng cần bảo đảm atomicity theo hợp đồng lưu trữ, hãy yêu cầu `ATOMIC_MOVE`, xử lý `AtomicMoveNotSupportedException` và kiểm tra ngữ nghĩa thay thế file trên filesystem triển khai.
+The temporary file is created in the same directory as the target so the move stays on the same filesystem. `Files.move(..., REPLACE_EXISTING)` replaces the target file after conversion succeeds; if the application requires strict atomicity under its storage contract, request `ATOMIC_MOVE`, handle `AtomicMoveNotSupportedException`, and verify replacement semantics on the deployment filesystem. Even without atomic move, encoding errors or temp-write failures happen before the move, so the target file is never truncated.
 
-Đoạn streaming giữ nguyên ký tự newline và không đọc từng dòng. Nếu cần BOM, hãy xử lý theo chính sách đã xác định ở đầu stream; không xóa ký tự đầu một cách vô điều kiện.
+The streaming snippet preserves newline characters and does not read line-by-line. If BOM handling is needed, apply the defined policy at the beginning of the stream; never strip the first character unconditionally.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Decoder strict báo malformed input | Byte nguồn bị cắt, sai charset hoặc dữ liệu đã hỏng | Lưu byte gốc, kiểm tra hợp đồng nguồn và vị trí lỗi |
-| Decoder thành công nhưng văn bản sai | Charset được chọn không đúng nhưng byte vẫn hợp lệ theo charset đó | So với metadata, golden text hoặc vector byte đã biết |
-| UTF-8 đầu ra hợp lệ nhưng nội dung sai | String đã sai trước khi encode | Kiểm tra code point ngay sau bước decode |
-| Byte đầu ra có ký tự `?` | Đã dùng replacement khi mã hóa sang charset không biểu diễn được | Kiểm tra encoder, charset đích và byte replacement |
-| Byte đầu ra bắt đầu bằng `EF BB BF` | Có BOM ở đầu file | Xác nhận định dạng đích có yêu cầu BOM hay không |
-| Newline khác file nguồn | Có bước đọc/ghi theo dòng hoặc chuẩn hóa newline | So sánh U+000A/U+000D trước và sau chuyển đổi |
-| File đích bị thiếu hoặc chỉ có một phần | Lỗi xảy ra trong khi ghi trực tiếp vào file đích | Ghi vào file tạm rồi thay thế sau khi conversion thành công |
+| Strict decoder reports malformed input | Truncated source bytes, wrong charset, or corrupted data | Preserve original bytes, check source contract and error offset |
+| Decoder succeeds yet text is wrong | Wrong charset chosen, yet bytes are still valid under that charset | Compare against metadata, golden text, or known byte vectors |
+| Output UTF-8 is valid yet content is wrong | String was already wrong before encoding | Inspect code points right after decoding |
+| Output bytes contain `?` | Replacement occurred while encoding to a limited charset | Inspect encoder, target charset, and replacement bytes |
+| Output bytes start with `EF BB BF` | BOM at start of file | Confirm whether target format requires a BOM |
+| Newlines differ from source file | Line-by-line reading/writing or newline normalization occurred | Compare U+000A/U+000D before and after conversion |
+| Target file missing or partial | Failure occurred while writing directly to target file | Write to a temporary file and replace after conversion succeeds |
 
-### 9.1. Không tự động thử nhiều charset đến khi có kết quả
+### 9.1. Do Not Try Charsets Until One Succeeds
 
-Một cách làm không an toàn là thử UTF-8, Windows-1252, ISO-8859-1 và chọn charset đầu tiên không ném exception. Nhiều charset có thể giải mã cùng byte thành văn bản khác nhau mà không báo lỗi. “Decode thành công” chỉ có nghĩa byte có thể được diễn giải theo charset đó, không chứng minh charset đó là charset nguồn.
+An unsafe practice is trying UTF-8, Windows-1252, and ISO-8859-1 and picking the first charset that throws no exception. Multiple charsets can decode the exact same bytes into different text without error. "Decoding succeeded" means only that the bytes can be interpreted in that charset, not that it is the true source charset.
 
-Nếu metadata không còn, hãy yêu cầu bên phát xác nhận hoặc dùng một quy tắc khôi phục đã được nghiệp vụ chấp thuận. Không ghi đè file nguồn bằng kết quả đoán.
+If metadata is missing, request confirmation from the producer or apply a business-approved recovery rule. Do not overwrite the source file with a guessed conversion.
 
-### 9.2. Không thay thế lỗi rồi tiếp tục như thể dữ liệu được bảo toàn
+### 9.2. Do Not Replace Errors and Continue as If Data Were Preserved
 
-`new String(bytes, charset)` hoặc encoder dùng replacement có thể tạo kết quả nhìn hợp lệ, nhưng phần lỗi đã bị thay. Nếu nghiệp vụ cho phép thay thế, hãy ghi nhận số lần thay và thông báo rõ đây là conversion có mất mát. Với chuyển đổi cần bảo toàn, dùng `REPORT` và dừng khi có lỗi.
+`new String(bytes, charset)` or a replacing encoder can yield valid-looking output while invalid portions were substituted. If business logic permits replacement, record the replacement count and report explicitly that the conversion was lossy. For lossless conversion, use `REPORT` and stop on error.
 
-### 9.3. Phân biệt tính hợp lệ với tính đúng nội dung
+### 9.3. Distinguish Validity from Content Correctness
 
-UTF-8 strict decoder xác nhận byte tuân thủ cấu trúc UTF-8. Nó không biết văn bản đó có phải nội dung mà người dùng mong đợi hay không. Kiểm tra nội dung cần thêm bằng chứng độc lập: text chuẩn, code point kỳ vọng, checksum, số bản ghi hoặc quy tắc nghiệp vụ.
+A strict UTF-8 decoder confirms that bytes conform to UTF-8 structure. It does not know whether the text matches what users expect. Content verification requires independent evidence: reference text, expected code points, checksums, record counts, or business rules.
 
-## 10. Quy trình chuyển đổi an toàn
+## 10. Safe Conversion Procedure
 
-1. **Xác định nguồn:** ghi nhận charset nguồn từ hợp đồng hoặc metadata; xác nhận BOM và newline nếu định dạng có quy tắc riêng.
-2. **Giữ bản gốc:** không ghi đè nguồn; tạo đường dẫn đích riêng và lưu lại byte nguồn nếu cần audit.
-3. **Đọc byte:** với file nhỏ/vừa có thể dùng `Files.readAllBytes`; với file lớn dùng stream.
-4. **Decode strict:** dùng decoder của charset nguồn với `REPORT`; không dùng default charset hoặc thay thế âm thầm.
-5. **Kiểm tra nội dung:** đối chiếu String/code point với golden data khi có; xác nhận không có mojibake hoặc ký tự thay thế ngoài dự kiến.
-6. **Encode strict:** dùng UTF-8 encoder với `REPORT`; chọn rõ chính sách BOM đích.
-7. **Ghi an toàn:** ghi ra file tạm cùng thư mục rồi move sau khi hoàn thành; chỉ ghi đè đích khi hợp đồng cho phép.
-8. **Đọc lại và xác minh:** đọc byte đích, so sánh với byte đã encode, decode UTF-8 strict và kiểm tra nội dung.
-9. **Lưu bằng chứng:** ghi charset nguồn, charset đích, kích thước byte, checksum hoặc vector hex phù hợp; tránh log nội dung nhạy cảm.
+1. **Identify source:** record source charset from contract or metadata; check BOM and newline rules if format-specific.
+2. **Preserve original:** do not overwrite source; use a separate target path and retain source bytes if auditing is needed.
+3. **Read bytes:** use `Files.readAllBytes` for small/medium files; use streaming for large files.
+4. **Decode strictly:** use a source-charset decoder with `REPORT`; never use the default charset or silent replacement.
+5. **Check content:** compare String/code points against golden data when available; confirm no mojibake or unexpected replacement characters.
+6. **Encode strictly:** use a UTF-8 encoder with `REPORT`; pick the target BOM policy explicitly.
+7. **Write safely:** write to a temporary file in the same directory and move upon completion; overwrite target only when permitted by contract.
+8. **Re-read and verify:** read target bytes, compare with encoded bytes, decode strictly as UTF-8, and verify content.
+9. **Record evidence:** log source charset, target charset, byte sizes, checksums, or appropriate hex vectors; avoid logging sensitive payload contents.
 
-Sơ đồ quyết định:
+Decision flowchart:
 
 ```text
-Đã biết charset nguồn?
-   |-- Không --> Dừng, xác minh hợp đồng/metadata.
+Is source charset known?
+   |-- No --> Stop, verify contract/metadata.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Decode với REPORT thành công?
-   |-- Không --> Giữ byte gốc, báo lỗi nguồn.
+Does decode with REPORT succeed?
+   |-- No --> Preserve source bytes, report source error.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Nội dung/code point đúng theo fixture?
-   |-- Không --> Xem lại charset nguồn hoặc dữ liệu gốc.
+Do content/code points match fixture?
+   |-- No --> Re-check source charset or source data.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Encode UTF-8 với REPORT thành công?
-   |-- Không --> Kiểm tra String có surrogate lỗi.
+Does UTF-8 encode with REPORT succeed?
+   |-- No --> Check String for invalid surrogates.
    |
-   +-- Có
+   +-- Yes
         |
         v
-Ghi, đọc lại và so byte?
-   |-- Không --> Không công bố file đích.
+Do write, re-read, and byte compare pass?
+   |-- No --> Do not publish target file.
    |
-   +-- Có --> Xác nhận UTF-8 output.
+   +-- Yes --> Confirm UTF-8 output.
 ```
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Exercises and Completion Criteria
 
-1. Tạo file Windows-1252 chứa byte `63 61 66 E9 20 80`. Dùng `Charset.forName("windows-1252")` để giải mã và xác nhận nội dung là `café €`.
-2. Mã hóa String sang UTF-8 bằng encoder `REPORT`. Xác nhận byte đầu ra là `63 61 66 C3 A9 20 E2 82 AC`.
-3. Đọc lại output bằng decoder UTF-8 strict. So sánh String và byte với fixture chuẩn.
-4. Thử đọc cùng byte nguồn bằng ISO-8859-1. Giải thích vì sao decoder có thể thành công nhưng code point U+0080 khác U+20AC.
-5. Thử một file UTF-8 có BOM. Chạy với chính sách giữ BOM và chính sách bỏ đúng BOM đầu file; so sánh code point và byte đầu ra.
-6. Tạo file có CRLF và file có LF. Chuyển charset mà không đọc theo dòng; xác nhận newline được giữ nguyên.
-7. Thử byte nguồn malformed với charset nguồn có thể phát hiện lỗi. Xác nhận `REPORT` dừng conversion và file đích hiện có không bị thay thế khi dùng chiến lược file tạm.
-8. Chạy conversion trên file lớn bằng phương án streaming; so sánh checksum hoặc byte mẫu của đầu vào/đầu ra sau khi giải mã theo đúng charset.
+1. Create a Windows-1252 file containing bytes `63 61 66 E9 20 80`. Use `Charset.forName("windows-1252")` to decode and confirm the content is `café €`.
+2. Encode the String to UTF-8 using a `REPORT` encoder. Confirm the output bytes are `63 61 66 C3 A9 20 E2 82 AC`.
+3. Re-read the output with a strict UTF-8 decoder. Compare String and bytes against the canonical fixture.
+4. Try reading the same source bytes as ISO-8859-1. Explain why the decoder can succeed while code point U+0080 differs from U+20AC.
+5. Test a UTF-8 file containing a BOM. Run with a keep-BOM policy and a strip-leading-BOM policy; compare code points and output bytes.
+6. Create a file with CRLF and a file with LF. Convert charsets without reading line-by-line; confirm newlines are preserved.
+7. Test malformed source bytes with a source charset capable of detecting errors. Confirm `REPORT` halts conversion and any existing target file remains intact under the temp-file strategy.
+8. Run conversion on a large file using the streaming approach; compare checksums or sample bytes of input/output after decoding with the true charset.
 
-**Tiêu chí hoàn thành:** bạn chọn được charset nguồn từ hợp đồng dữ liệu; chuyển byte thành Unicode và mã hóa UTF-8 bằng chính sách nghiêm ngặt; xác minh byte đầu ra độc lập với phép round-trip; xử lý BOM, newline và file lớn theo yêu cầu; và dừng conversion khi phát hiện dữ liệu không thể giải mã. Kỹ năng này vẫn áp dụng trên JDK hiện đại dù UTF-8 đã là charset mặc định của nhiều API từ Java 18.
+**Completion criteria:** you can choose the source charset from the data contract; convert bytes to Unicode and encode to UTF-8 using strict policies; verify output bytes independently of round-tripping; handle BOMs, newlines, and large files as required; and halt conversion upon encountering undecodable data. This skill remains relevant on modern JDKs even though UTF-8 has been the default charset for many APIs since Java 18.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): phạm vi thay đổi default charset từ Java 18.
-- [Java SE Charset](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): charset chuẩn, lookup và default charset.
-- [Java SE CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decode, malformed input và error action.
-- [Java SE CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): encode, unmappable character và replacement.
-- [Java SE Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): đọc, ghi và move file.
-- [Unicode Standard — UTF-8](https://www.unicode.org/versions/latest/core-spec/chapter-3/): cấu trúc byte và tính hợp lệ của UTF-8.
-
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): scope of default charset change since Java 18.
+- [Java SE Charset](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): standard charsets, lookup, and default charset.
+- [Java SE CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decoding, malformed input, and error actions.
+- [Java SE CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): encoding, unmappable characters, and replacement.
+- [Java SE Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): reading, writing, and moving files.
+- [Unicode Standard — UTF-8](https://www.unicode.org/versions/latest/core-spec/chapter-3/): byte structure and UTF-8 validity.

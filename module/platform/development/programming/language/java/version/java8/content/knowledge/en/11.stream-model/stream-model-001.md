@@ -1,10 +1,10 @@
-# Stream là luồng xử lý thay vì nơi lưu dữ liệu (Java 8)
+# Stream Is a Processing Pipeline Rather Than Data Storage (Java 8)
 
-## 1. Hiểu đúng bản chất của `Stream`
+## 1. Understanding the True Nature of `Stream`
 
-Trong Java, **`java.util.stream.Stream<T>` biểu diễn một chuỗi phần tử được xử lý theo một pipeline các thao tác**, chứ **không phải một cấu trúc dữ liệu để lưu trữ phần tử** như `List`, `Set` hoặc mảng. Stream mô tả **nguồn dữ liệu** và **các phép tính sẽ thực hiện trên các phần tử từ nguồn**; những phép tính đó có thể được thực thi khi một **terminal operation** yêu cầu kết quả.
+In Java, **`java.util.stream.Stream<T>` represents a sequence of elements processed through a pipeline of operations**, **not a data structure for storing elements** like `List`, `Set`, or an array. A Stream describes a **data source** and **the computations to be performed on elements from that source**; those computations can be executed when a **terminal operation** requests a result.
 
-Ví dụ:
+For example:
 
 ```java
 List<String> names = Arrays.asList("An", "Binh", "Chi");
@@ -15,44 +15,44 @@ List<String> result = names.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là **đoạn code minh họa bên trong một method**, với import từ `java.util` và `java.util.stream.Collectors`. `names` là **collection lưu dữ liệu**; `names.stream()` là **luồng xử lý** đi qua các bước lọc và chuyển đổi. `result` là **collection mới** được tạo ở bước `collect`. Stream ở giữa **không tự giữ một danh sách phần tử đã lọc** để bạn truy cập bằng index.
+This is an **illustrative code snippet inside a method**, with imports from `java.util` and `java.util.stream.Collectors`. `names` is the **collection storing the data**; `names.stream()` is the **processing stream** passing through filtering and transformation steps. `result` is the **new collection** created at the `collect` step. The Stream in between **does not itself hold a list of filtered elements** for you to access by index.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-- Phân biệt **data source**, **stream pipeline** và **terminal result**.
-- Nắm các đặc điểm cốt lõi: **no storage**, **lazy intermediate operations**, **single-use/consumable**, có thể **short-circuit**, và xử lý tổng hợp.
-- Giải thích vì sao `filter`, `map` không tự sửa `List` nguồn, còn `collect` tạo một đích kết quả cụ thể.
-- Hiểu cách stream bắt đầu đánh giá và những trường hợp không thể tái sử dụng stream sau terminal operation.
-- Áp dụng các nguyên tắc **non-interference** và **stateless behavioral parameters** để tránh lỗi khi source biến đổi hoặc khi chạy parallel.
-- Biết khi nào nên dùng `Stream`, khi nào nên giữ `Collection`, và cách chuyển đổi giữa hai mô hình.
-- Nhận biết các nhầm lẫn về lazy, side effect, `count`, `forEach`, `Stream.toList()` và vô hạn phần tử.
+- Distinguish between **data source**, **stream pipeline**, and **terminal result**.
+- Grasp the core characteristics: **no storage**, **lazy intermediate operations**, **single-use/consumable**, potential **short-circuiting**, and aggregate processing.
+- Explain why `filter` and `map` do not automatically modify the source `List`, while `collect` creates a concrete result destination.
+- Understand how a stream begins evaluation and the cases where a stream cannot be reused after a terminal operation.
+- Apply the **non-interference** and **stateless behavioral parameters** principles to avoid bugs when the source changes or when running in parallel.
+- Know when to use `Stream`, when to keep `Collection`, and how to convert between the two models.
+- Recognize misconceptions about laziness, side effects, `count`, `forEach`, `Stream.toList()`, and infinite elements.
 
-**Phạm vi:** các nguyên tắc dưới đây được Java 8 đưa vào và **vẫn còn áp dụng trong Java hiện đại**. Bài dùng API hiện hành, không dạy những cơ chế lỗi thời hoặc đã legacy. Ví dụ chính chạy được với JDK 17+ và chỉ sử dụng những tính năng đã có từ Java 8.
+**Scope:** the principles below were introduced in Java 8 and **still apply in modern Java**. This lesson uses current APIs and does not teach obsolete or legacy mechanisms. The main examples run on JDK 17+ and only use features available since Java 8.
 
-## 2. Collection lưu dữ liệu; Stream mô tả phép tính
+## 2. Collection Stores Data; Stream Describes Computations
 
-| Khía cạnh | `Collection` như `List`, `Set` | `Stream` |
+| Aspect | `Collection` such as `List`, `Set` | `Stream` |
 | --- | --- | --- |
-| Mục tiêu chính | **Quản lý và truy cập phần tử** | **Mô tả và thực thi các phép xử lý tổng hợp** |
-| Lưu trữ phần tử | Có; collection nắm giữ/cấu trúc các phần tử | **Không tự là kho chứa phần tử** |
-| Truy cập bằng index | `List.get(index)` có thể hỗ trợ | Không có `stream.get(index)` |
-| Duyệt lại nhiều lần | Thường tạo iterator mới để duyệt lại collection | Một stream pipeline chỉ được **tiêu thụ một lần** |
-| Biến đổi phần tử | Có API như `add`, `remove`, `set` tùy loại | `map`, `filter` mô tả một view xử lý, không tự ghi ngược vào source |
-| Kết quả | Collection vẫn quản lý dữ liệu của nó | Terminal operation có thể trả collection, số, boolean, `Optional`, array hoặc thực hiện side effect |
-| Tính lazy | Việc gọi `add`/`get` có nghĩa ngay theo contract | Các intermediate operations **lazy**; terminal operation mới kích hoạt xử lý |
-| Kích thước | Collection thường hữu hạn và có `size()` | Stream có thể hữu hạn hoặc **không bị giới hạn về số phần tử** |
+| Primary goal | **Manage and access elements** | **Describe and execute aggregate processing operations** |
+| Element storage | Yes; the collection holds/structures the elements | **Not itself a storage repository for elements** |
+| Index access | `List.get(index)` may be supported | No `stream.get(index)` |
+| Multiple traversals | Usually creates a new iterator to traverse the collection again | A stream pipeline can only be **consumed once** |
+| Element mutation | Has APIs like `add`, `remove`, `set` depending on type | `map` and `filter` describe a processing view, not writing back into the source |
+| Result | Collection continues managing its own data | Terminal operation can return a collection, number, boolean, `Optional`, array, or perform a side effect |
+| Laziness | Calling `add`/`get` takes effect immediately per contract | Intermediate operations are **lazy**; a terminal operation triggers processing |
+| Size | Collections are usually finite and have `size()` | Streams can be finite or **unbounded in the number of elements** |
 
-**Trọng tâm:** Collection trả lời *"Dữ liệu nằm ở đâu, được lưu và truy cập thế nào?"*; Stream trả lời *"Ta muốn thực hiện phép tính nào trên dãy phần tử?"*.
+**Key takeaway:** Collection answers *"Where does the data live, how is it stored and accessed?"*; Stream answers *"What computation do we want to perform on a sequence of elements?"*.
 
-Một `Stream` có thể bắt nguồn từ `List`, `Set`, mảng, `IntStream.range`, một generator, một file/nguồn I/O, hoặc một nguồn có cách cấp phần tử khác. **Stream và nguồn dữ liệu không phải cùng một thực thể.** Tạo stream từ collection không khiến collection trở thành stream hoặc chuyển quyền sở hữu toàn bộ phần tử cho stream.
+A `Stream` can originate from a `List`, `Set`, array, `IntStream.range`, a generator, a file/I/O source, or another source that supplies elements. **A Stream and its data source are not the same entity.** Creating a stream from a collection does not turn the collection into a stream or transfer ownership of all elements to the stream.
 
-### Không nhầm với `InputStream`
+### Do Not Confuse with `InputStream`
 
-`java.io.InputStream` là API đọc **bytes từ nguồn vào**; `java.util.stream.Stream<T>` là abstraction xử lý **các phần tử kiểu T** bằng pipeline. Hai lớp có chữ "Stream" nhưng contract khác nhau. Ví dụ `Files.lines(path)` có thể trả `Stream<String>` lấy dữ liệu từ file và cần quản lý tài nguyên phù hợp, nhưng điều đó không biến `Stream<String>` thành một `InputStream`.
+`java.io.InputStream` is an API for reading **bytes from an input source**; `java.util.stream.Stream<T>` is an abstraction for processing **elements of type T** via a pipeline. Both classes have "Stream" in their name, but their contracts are different. For example, `Files.lines(path)` can return a `Stream<String>` reading data from a file and requires proper resource management, but that does not turn `Stream<String>` into an `InputStream`.
 
-## 3. Cấu trúc pipeline: nguồn → intermediate → terminal
+## 3. Pipeline Structure: Source → Intermediate → Terminal
 
-Một stream pipeline gồm:
+A stream pipeline consists of:
 
 ```text
 Data source
@@ -62,26 +62,26 @@ Stream source
   │
   ├── filter(...)      intermediate, lazy
   ├── map(...)         intermediate, lazy
-  ├── distinct(...)    intermediate, lazy (có thể giữ state nội bộ)
-  └── sorted(...)      intermediate, lazy (có thể cần đệm phần tử)
+  ├── distinct(...)    intermediate, lazy (may hold internal state)
+  └── sorted(...)      intermediate, lazy (may need to buffer elements)
   │
   ▼
 Terminal operation
-  ├── collect(...)     -> Collection/Map hoặc kết quả tổng hợp
+  ├── collect(...)     -> Collection/Map or aggregate result
   ├── count()          -> long
-  ├── reduce(...)      -> kết quả gộp
+  ├── reduce(...)      -> combined result
   ├── findFirst()      -> Optional<T>
   ├── anyMatch(...)    -> boolean
   └── forEach(...)     -> side effect (void)
 ```
 
-**Source:** nơi phát sinh phần tử. Ví dụ `users.stream()` dùng `users` làm nguồn; `IntStream.range(0, 10)` sinh phần tử số nguyên từ 0 đến 9 mà không cần một `List<Integer>` ban đầu.
+**Source:** where elements originate. For example, `users.stream()` uses `users` as its source; `IntStream.range(0, 10)` generates integer elements from 0 to 9 without needing an initial `List<Integer>`.
 
-**Intermediate operation:** nhận một stream và trả **stream mới** để tiếp tục mô tả phép tính, ví dụ `filter`, `map`, `flatMap`, `distinct`, `sorted`, `limit`, `skip`. **Việc gọi intermediate operation không tự bắt đầu duyệt nguồn.**
+**Intermediate operation:** takes a stream and returns a **new stream** to continue describing the computation, such as `filter`, `map`, `flatMap`, `distinct`, `sorted`, `limit`, `skip`. **Calling an intermediate operation does not itself start traversing the source.**
 
-**Terminal operation:** yêu cầu kết quả hoặc side effect, ví dụ `collect`, `reduce`, `count`, `sum`, `forEach`, `findFirst`. Với các terminal operation thông thường này, chúng kích hoạt xử lý pipeline và tiêu thụ stream. Các thao tác `iterator()` và `spliterator()` là ngoại lệ chuyên biệt cho phép traversal do caller điều khiển; đừng vì ngoại lệ đó mà bỏ qua tính single-use của stream.
+**Terminal operation:** requests a result or side effect, such as `collect`, `reduce`, `count`, `sum`, `forEach`, `findFirst`. With these standard terminal operations, they trigger pipeline processing and consume the stream. The `iterator()` and `spliterator()` operations are specialized exceptions allowing caller-controlled traversal; do not ignore the single-use nature of streams because of that exception.
 
-Ví dụ:
+For example:
 
 ```java
 long count = java.util.stream.Stream.of("a", "bb", "ccc")
@@ -89,11 +89,11 @@ long count = java.util.stream.Stream.of("a", "bb", "ccc")
         .count(); // 2
 ```
 
-`Stream.of(...)` cung cấp nguồn, `filter` mô tả điều kiện, `count` yêu cầu tính số phần tử phù hợp.
+`Stream.of(...)` provides the source, `filter` describes the condition, and `count` requests the number of matching elements.
 
-## 4. Lazy không có nghĩa là dữ liệu đã được xử lý trước
+## 4. Lazy Does Not Mean Data Has Already Been Preprocessed
 
-**Intermediate operations là lazy.** Khi viết:
+**Intermediate operations are lazy.** When you write:
 
 ```java
 Stream<String> pipeline = names.stream()
@@ -101,19 +101,19 @@ Stream<String> pipeline = names.stream()
         .map(String::toUpperCase);
 ```
 
-compiler tạo một **mô tả pipeline**. Lúc này không có danh sách chuỗi in hoa sẵn được materialize chỉ vì bạn gọi `map`, và cũng không có vòng lặp duyệt hết `names` để thực hiện filter ngay tại chỗ.
+the compiler creates a **pipeline description**. At this point, no pre-computed list of uppercase strings is materialized just because you called `map`, nor is there a loop iterating over all of `names` to filter immediately in place.
 
-Khi viết:
+When you write:
 
 ```java
 List<String> output = pipeline.collect(Collectors.toList());
 ```
 
-`collect` kích hoạt việc duyệt các phần tử cần thiết, đưa chúng qua các thao tác phù hợp và tạo kết quả collection. Hai đoạn minh họa trên cần import `Stream`, `List`, `Collectors` và biến `names`; chương trình độc lập ở mục 9 sẽ cho thấy điều này qua stdout.
+`collect` triggers traversal of the needed elements, passes them through the appropriate operations, and produces the resulting collection. The two snippets above require imports for `Stream`, `List`, `Collectors`, and a `names` variable; the standalone program in Section 9 will demonstrate this via stdout.
 
-### Trình tự xử lý thường "fused" theo phần tử
+### Processing Order Is Often "Fused" Per Element
 
-Với pipeline tuần tự:
+With a sequential pipeline:
 
 ```java
 numbers.stream()
@@ -122,7 +122,7 @@ numbers.stream()
         .forEach(System.out::println);
 ```
 
-Java thường có thể xử lý **từng phần tử** qua nhiều stage của pipeline mà không phải tạo một collection trung gian ở mỗi `filter`/`map`. Điều đó khác với cách thủ công:
+Java can often process **element by element** across multiple stages of the pipeline without creating an intermediate collection at each `filter`/`map`. That differs from the manual approach:
 
 ```java
 List<Integer> evens = new ArrayList<>();
@@ -135,13 +135,13 @@ for (Integer n : evens) {
 }
 ```
 
-Đây là các **mảnh code minh họa trong method**, có `numbers` và import tương ứng. Hai lần tạo `ArrayList` là lựa chọn thủ công của programmer; API stream có thể tổ chức pipeline để tránh materialize các danh sách trung gian như vậy.
+These are **illustrative code fragments inside a method**, with `numbers` and corresponding imports. Creating `ArrayList` twice is a manual choice by the programmer; the Stream API can organize the pipeline to avoid materializing such intermediate lists.
 
-**Nhưng không hiểu "no storage" thành "stream không bao giờ cần bộ nhớ trung gian".** Những thao tác **stateful** như `sorted`, `distinct`, một số `limit` trên parallel/ordered pipeline hoặc collector vẫn có thể cần bộ đệm hoặc cấu trúc dữ liệu nội bộ. Stream không phải kho lưu trữ, nhưng **cách thực thi phép tính** vẫn có thể sử dụng memory.
+**However, do not interpret "no storage" as "a stream never needs intermediate memory".** **Stateful** operations such as `sorted`, `distinct`, some `limit` operations on parallel/ordered pipelines, or collectors can still require buffers or internal data structures. A Stream is not a storage repository, but **how the computation is executed** can still use memory.
 
-## 5. Terminal operation biến mô tả xử lý thành kết quả
+## 5. Terminal Operation Turns a Processing Description into a Result
 
-Ví dụ trên danh sách:
+Example on a list:
 
 ```java
 List<String> source = Arrays.asList("An", "Binh", "Chi");
@@ -151,39 +151,39 @@ List<String> longNames = source.stream()
         .collect(Collectors.toList());
 ```
 
-Đây là đoạn code minh họa bên trong method, với import `java.util.List`, `java.util.Arrays` và `java.util.stream.Collectors`.
+This is an illustrative code snippet inside a method, with imports `java.util.List`, `java.util.Arrays`, and `java.util.stream.Collectors`.
 
-Sau khi chạy:
+After running:
 
-- `source` vẫn có các phần tử `["An", "Binh", "Chi"]`: thao tác `filter` **không xóa phần tử khỏi collection nguồn**.
-- `longNames` chứa `["Binh", "Chi"]`: kết quả đã được **materialize** vào một collection.
-- `source` và `longNames` là **hai collection khác nhau**. Tuy nhiên, nếu phần tử là object mutable và bạn chỉ lọc, cả hai collection **có thể tham chiếu cùng những object phần tử**, không có deep copy tự động.
+- `source` still contains the elements `["An", "Binh", "Chi"]`: the `filter` operation **does not remove elements from the source collection**.
+- `longNames` contains `["Binh", "Chi"]`: the result has been **materialized** into a collection.
+- `source` and `longNames` are **two different collections**. However, if the elements are mutable objects and you only filter, both collections **can reference the same element objects**, with no automatic deep copy.
 
-Một Stream không "nhớ" kết quả để lần sau trả lại khi gọi `collect`. Nếu bạn cần một tập kết quả có thể truy cập nhiều lần hoặc truyền qua nhiều nơi, **lưu kết quả** vào một collection hoặc một value object thích hợp.
+A Stream does not "remember" its result to return again on a subsequent `collect` call. If you need a result set that can be accessed multiple times or passed to multiple places, **store the result** in a collection or an appropriate value object.
 
-### Collectors và kết quả materialize
+### Collectors and Materialized Results
 
-- `collect(Collectors.toList())`: tạo kết quả `List<T>`. Contract **không bảo đảm** loại implementation, mutability, serializability hoặc thread safety cụ thể. Đừng dựa vào `ArrayList` nếu API không cam kết.
-- `collect(Collectors.toCollection(ArrayList::new))`: khi thực sự cần một `ArrayList` mới theo contract.
-- `collect(Collectors.toSet())`: tạo kết quả Set, nhưng không tự bảo đảm encounter order của Set.
-- `collect(Collectors.groupingBy(...))`: materialize dữ liệu thành các nhóm.
-- `Stream.toList()`: API được thêm ở **Java 16**, hiện vẫn dùng trong Java hiện đại; kết quả **unmodifiable**. Không dùng nó khi cần source code chạy trực tiếp với Java 8, và không coi nó tương đương hoàn toàn với `Collectors.toList()`.
+- `collect(Collectors.toList())`: creates a `List<T>` result. The contract **does not guarantee** a specific implementation type, mutability, serializability, or thread safety. Do not rely on `ArrayList` if the API does not promise it.
+- `collect(Collectors.toCollection(ArrayList::new))`: when you genuinely need a new `ArrayList` by contract.
+- `collect(Collectors.toSet())`: creates a Set result, but does not automatically guarantee the encounter order of the Set.
+- `collect(Collectors.groupingBy(...))`: materializes data into groups.
+- `Stream.toList()`: API added in **Java 16**, still used in modern Java; the result is **unmodifiable**. Do not use it when source code must run directly on Java 8, and do not treat it as completely equivalent to `Collectors.toList()`.
 
-Một terminal operation cũng có thể trả **scalar** như `long` từ `count()`, `int` từ `sum()`, **boolean** từ `anyMatch`, hoặc **`Optional<T>`** từ `findFirst`. Không phải mọi stream bắt buộc kết thúc bằng một List.
+A terminal operation can also return a **scalar** such as `long` from `count()`, `int` from `sum()`, **boolean** from `anyMatch`, or **`Optional<T>`** from `findFirst`. Not every stream has to end with a List.
 
-## 6. Stream là single-use: pipeline chỉ được tiêu thụ một lần
+## 6. Stream Is Single-Use: A Pipeline Can Only Be Consumed Once
 
-Khi một terminal operation đã chạy, stream pipeline được coi là **consumed**. Bạn không thể biến nó thành một collection được duyệt lại vô hạn lần.
+Once a terminal operation has run, the stream pipeline is considered **consumed**. You cannot turn it into a collection that is traversed infinitely many times.
 
 ```java
 Stream<Integer> stream = Stream.of(1, 2, 3);
 long count = stream.count();
-// stream.collect(Collectors.toList()); // Không được tái sử dụng stream.
+// stream.collect(Collectors.toList()); // Cannot reuse the stream.
 ```
 
-Đây là snippet trong method có import `Stream`, `Collectors`. Tái sử dụng stream đã consumed vi phạm contract và thường dẫn đến `IllegalStateException`. Java có thể phát hiện một số dạng reuse sớm hơn ngay cả trước terminal operation; **không dựa vào việc exception luôn xuất hiện ở đúng một chỗ** để xử lý logic.
+This is a snippet inside a method with `Stream` and `Collectors` imported. Reusing a consumed stream violates the contract and usually leads to `IllegalStateException`. Java may detect some forms of reuse earlier, even before the terminal operation; **do not rely on the exception always appearing in one exact spot** to drive logic.
 
-Nếu cần duyệt **nguồn** lần nữa, tạo stream mới:
+If you need to traverse the **source** again, create a new stream:
 
 ```java
 List<Integer> source = Arrays.asList(1, 2, 3);
@@ -191,13 +191,13 @@ long count = source.stream().count();
 int sum = source.stream().mapToInt(Integer::intValue).sum();
 ```
 
-Bạn có thể tạo **nhiều stream khác nhau từ collection nguồn**. Điều đó hoàn toàn khác với việc gọi nhiều terminal operation trên **cùng một instance Stream**.
+You can create **multiple distinct streams from the source collection**. That is completely different from calling multiple terminal operations on **the same Stream instance**.
 
-Nếu API nhận `Supplier<Stream<T>>`, caller có thể gọi `supplier.get()` để tạo **stream mới** mỗi lần, nhưng supplier phải được thiết kế để thực sự tạo pipeline mới và quản lý đúng nguồn/tài nguyên.
+If an API accepts `Supplier<Stream<T>>`, the caller can invoke `supplier.get()` to create a **new stream** each time, but the supplier must be designed to actually create a new pipeline and properly manage sources/resources.
 
-## 7. Nguồn không bị sửa bởi `map` và `filter`, nhưng dữ liệu có thể thay đổi bên ngoài
+## 7. The Source Is Not Modified by `map` and `filter`, but Data Can Change Externally
 
-Một stream pipeline dùng `filter`, `map` trên collection **không tự thay đổi cấu trúc collection nguồn**. Ví dụ:
+A stream pipeline using `filter` and `map` on a collection **does not itself alter the structure of the source collection**. For example:
 
 ```java
 List<String> raw = new ArrayList<>(Arrays.asList(" a ", "b "));
@@ -206,44 +206,44 @@ List<String> clean = raw.stream()
         .collect(Collectors.toList());
 ```
 
-Sau terminal operation, `raw` vẫn là `[" a ", "b "]`, `clean` là `["a", "b"]`. `map` tạo kết quả mới theo hàm chuyển đổi, **không gọi `raw.set` để ghi ngược**.
+After the terminal operation, `raw` is still `[" a ", "b "]`, and `clean` is `["a", "b"]`. `map` produces new results according to the transformation function and **does not call `raw.set` to write back**.
 
-Tuy vậy, cần phân biệt ba chuyện:
+However, three things must be distinguished:
 
-1. **Stream API không tự sửa source**: đúng với các thao tác thuần như filter/map; không có lời hứa rằng lambda user viết không thể gây side effect.
-2. **Lambda vẫn là Java code**: nếu bạn tự gọi `source.add(...)`, sửa shared object hoặc gọi I/O trong lambda, bạn đã đưa side effect vào pipeline. Java Stream không chặn mọi side effect bằng type system.
-3. **Collection kết quả không tự deep copy các phần tử**: nếu `filter` trả về cùng các tham chiếu object, thay đổi trạng thái object có thể được nhìn thấy qua source và result. Chỉ có **cấu trúc container kết quả** là riêng biệt theo collector đã tạo nó.
+1. **The Stream API does not itself mutate the source**: true for pure operations like filter/map; there is no promise that a user-written lambda cannot cause side effects.
+2. **A lambda is still Java code**: if you manually call `source.add(...)`, mutate a shared object, or perform I/O inside a lambda, you have introduced side effects into the pipeline. Java Stream does not block all side effects through the type system.
+3. **The resulting collection does not automatically deep-copy elements**: if `filter` returns the same object references, changes to an object's state can be observed through both source and result. Only **the resulting container structure** is separate according to the collector that created it.
 
-### Non-interference: không sửa nguồn trong lúc duyệt
+### Non-Interference: Do Not Modify the Source During Traversal
 
-Tài liệu Stream yêu cầu các behavioral parameters thông thường **không được can thiệp vào nguồn** (*non-interfering*). Nếu stream lấy từ `ArrayList` hay nguồn không hỗ trợ concurrent modification, sửa source **trong lúc terminal operation đang duyệt** có thể gây `ConcurrentModificationException`, kết quả sai hoặc hành vi không xác định theo contract.
+Stream documentation requires ordinary behavioral parameters to be **non-interfering** (*do not interfere with the source*). If a stream is backed by an `ArrayList` or a source that does not support concurrent modification, modifying the source **while the terminal operation is traversing** can cause `ConcurrentModificationException`, incorrect results, or undefined behavior under the contract.
 
-Ví dụ **cố ý sai, không đưa vào chương trình runnable**:
+An **intentionally wrong example, do not put into a runnable program**:
 
 ```java
 List<String> source = new ArrayList<>(Arrays.asList("a", "b"));
-source.stream().forEach(s -> source.add(s)); // Không nên làm.
+source.stream().forEach(s -> source.add(s)); // Should not be done.
 ```
 
-Đừng giải thích rằng "stream không lưu dữ liệu nên sửa list thoải mái". Stream lấy dữ liệu từ source và chịu ảnh hưởng cấu trúc/consistency của source. Đối với những concurrent data structures có contract riêng, behavior có thể khác, nhưng không tự suy ra rằng mọi stream là concurrent-safe.
+Do not explain this away by saying "a stream does not store data so modifying the list is fine." A stream reads elements from the source and is affected by the source's structure and consistency. For concurrent data structures with specific contracts, behavior may differ, but do not assume every stream is concurrent-safe.
 
-### Source được thay sau terminal operation
+### Source Modified After the Terminal Operation
 
-Khi `collect` đã hoàn tất, việc sửa `List` nguồn **sau đó** không làm một `List<String>` kết quả đã materialize tự cập nhật lại theo pipeline cũ. Nếu muốn tính kết quả với nguồn mới, tạo **stream mới** và chạy lại phép tính.
+Once `collect` has completed, modifying the source `List` **afterward** does not cause an already-materialized `List<String>` result to automatically update according to the old pipeline. If you want to compute results with the updated source, create a **new stream** and run the computation again.
 
-Đối với nguồn có đặc điểm **late-binding**, những thay đổi diễn ra **trước khi terminal traversal bắt đầu** có thể được quan sát bởi stream; không nên coi việc gọi `source.stream()` là snapshot cố định trong mọi trường hợp. Nếu cần snapshot, tạo bản sao dữ liệu có chủ đích trước rồi xử lý.
+For sources with **late-binding** characteristics, changes made **before terminal traversal begins** may be observed by the stream; do not treat calling `source.stream()` as a fixed snapshot in all cases. If a snapshot is needed, intentionally create a copy of the data first and then process it.
 
-## 8. Short-circuit: không nhất thiết xử lý hết nguồn
+## 8. Short-Circuit: Not Necessarily Processing the Entire Source
 
-Stream có thể **tiêu thụ phần tử chỉ khi cần thiết**. Một số terminal operations kết thúc sớm:
+A Stream can **consume elements only as needed**. Several terminal operations finish early:
 
-- `findFirst()`: có thể dừng khi tìm được phần tử đầu tiên theo encounter order.
-- `anyMatch(predicate)`: có thể dừng khi tìm thấy ít nhất một phần tử phù hợp.
-- `allMatch(predicate)`: có thể dừng ở phần tử đầu tiên không phù hợp.
-- `noneMatch(predicate)`: có thể dừng khi tìm thấy phần tử phù hợp.
-- `limit(n)`: intermediate operation có tính short-circuiting; downstream terminal có thể chỉ cần tối đa n phần tử tùy pipeline.
+- `findFirst()`: can stop once the first element in encounter order is found.
+- `anyMatch(predicate)`: can stop once at least one matching element is found.
+- `allMatch(predicate)`: can stop at the first non-matching element.
+- `noneMatch(predicate)`: can stop once a matching element is found.
+- `limit(n)`: a short-circuiting intermediate operation; downstream terminals may only need at most `n` elements depending on the pipeline.
 
-Ví dụ:
+For example:
 
 ```java
 Optional<Integer> first = Stream.of(1, 3, 5, 8, 10)
@@ -251,11 +251,11 @@ Optional<Integer> first = Stream.of(1, 3, 5, 8, 10)
         .findFirst(); // Optional[8]
 ```
 
-Đây là snippet trong method với import `Optional` và `Stream`. Không cần đánh giá `10` để biết phần tử chẵn đầu tiên của ordered sequential stream này là `8`.
+This is a snippet inside a method with `Optional` and `Stream` imported. There is no need to evaluate `10` to know that the first even element of this ordered sequential stream is `8`.
 
-### Nguồn vô hạn hoặc không giới hạn
+### Infinite or Unbounded Sources
 
-Một collection thường có số phần tử hữu hạn, nhưng stream có thể được tạo từ generator không có điểm kết thúc tự nhiên:
+A collection normally has a finite number of elements, but a stream can be created from a generator with no natural endpoint:
 
 ```java
 List<Integer> firstFive = Stream.iterate(1, n -> n + 1)
@@ -263,13 +263,13 @@ List<Integer> firstFive = Stream.iterate(1, n -> n + 1)
         .collect(Collectors.toList());
 ```
 
-Kết quả `[1,2,3,4,5]` trong ví dụ minh họa (cần `List`, `Stream`, `Collectors`). `limit(5)` làm phép xử lý có thể kết thúc. Không gọi `collect(toList())` trên một generator vô hạn **không có bước giới hạn/kết thúc phù hợp** rồi mong nó trả về.
+The result is `[1,2,3,4,5]` in this illustrative example (requires `List`, `Stream`, `Collectors`). `limit(5)` makes it possible for processing to terminate. Never call `collect(toList())` on an infinite generator **without an appropriate bounding/termination step** and expect it to return.
 
-**Lưu ý hiệu năng:** các stateful operations như `sorted` trên một stream vô hạn không bị giới hạn thích hợp có thể không kết thúc, hoặc cần giữ lượng bộ nhớ không kiểm soát được. Lazy giúp tối ưu nhưng không xóa các ràng buộc toán học của phép tính.
+**Performance note:** stateful operations like `sorted` on an unbounded stream without proper bounds may never terminate, or may need to hold an uncontrollable amount of memory. Laziness helps optimize, but it does not eliminate the mathematical constraints of the computation.
 
-## 9. Chương trình Java độc lập: cùng nguồn, pipeline và kết quả khác nhau
+## 9. Standalone Java Program: Same Source, Different Pipelines and Results
 
-Tạo tệp **`StreamPipelineDemo.java`**. Chương trình có một bộ đếm phụ trong `map` **chỉ để minh họa thời điểm xử lý**, không phải cách thiết kế pipeline production. Nó dùng một pipeline tuần tự với `map` ảnh hưởng đến các giá trị được thu thập qua `collect`, sau đó kiểm tra result và source.
+Create the file **`StreamPipelineDemo.java`**. The program includes an auxiliary counter inside `map` **solely to illustrate evaluation timing**, not as a production pipeline design. It uses a sequential pipeline where `map` contributes to the values collected via `collect`, then inspects both result and source.
 
 ```java
 import java.util.ArrayList;
@@ -332,14 +332,14 @@ public class StreamPipelineDemo {
 }
 ```
 
-**Biên dịch và chạy bằng JDK 17+**, chương trình chỉ dùng API tương thích Java 8:
+**Compile and run with JDK 17+**, using only Java 8-compatible APIs:
 
 ```bash
 javac StreamPipelineDemo.java
 java StreamPipelineDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 beforeTerminal=0
@@ -354,42 +354,42 @@ first=cat
 sumEvenSquares=20
 ```
 
-### Giải thích từng dòng
+### Line-by-Line Explanation
 
-**`beforeTerminal=0`**: trước `collect`, chưa có phần tử nào được đưa qua `map`; pipeline chỉ được dựng bằng các intermediate operations.
+**`beforeTerminal=0`**: before `collect`, no elements have been passed through `map`; the pipeline has only been constructed with intermediate operations.
 
-**`afterTerminal=4`**: với pipeline tuần tự cụ thể này, `collect` cần các giá trị do `map` tạo cho bốn phần tử source; stage đầu xử lý bốn phần tử, còn dòng chỉ gồm khoảng trắng bị `filter` loại.
+**`afterTerminal=4`**: for this specific sequential pipeline, `collect` needs the values produced by `map` for the four source elements; the first stage processes four elements, while the whitespace-only string is dropped by `filter`.
 
-**`result=[APPLE, BANANA, PEAR]`**: các thao tác `trim`, loại chuỗi rỗng và `toUpperCase` tạo đầu ra có ba chuỗi.
+**`result=[APPLE, BANANA, PEAR]`**: `trim`, removing empty strings, and `toUpperCase` produce an output containing three strings.
 
-**`source=[  apple  ,  ,  banana,  pear ]`**: collection nguồn vẫn giữ bốn chuỗi ban đầu cùng whitespace; `map`/`filter` không ghi ngược vào List.
+**`source=[  apple  ,  ,  banana,  pear ]`**: the source collection still retains the four original strings with whitespace; `map`/`filter` do not write back to the List.
 
-**`sourceNow=changed`**: chương trình sửa phần tử đầu tiên **sau khi `collect` hoàn tất**, không sửa source trong lúc stream đang duyệt.
+**`sourceNow=changed`**: the program modifies the first element **after `collect` has finished**, rather than mutating the source while the stream is traversing.
 
-**`resultFirst=APPLE`**: List kết quả đã materialize giữ giá trị chuỗi in hoa đầu tiên. Thay `source[0]` sau đó không tự làm pipeline chạy lại. Ví dụ dùng `String` immutable nên dễ quan sát sự độc lập của hai container.
+**`resultFirst=APPLE`**: the materialized result List keeps the first uppercase string value. Modifying `source[0]` afterward does not automatically re-run the pipeline. The example uses immutable `String`s so the independence of the two containers is easy to observe.
 
-**`reused=illegal`**: gọi terminal operation lần thứ hai trên cùng pipeline là không hợp lệ; trong chương trình này Java ném `IllegalStateException`.
+**`reused=illegal`**: calling a second terminal operation on the same pipeline is invalid; in this program Java throws `IllegalStateException`.
 
-**`fresh=[CHANGED, BANANA, PEAR]`**: tạo `source.stream()` mới và chạy lại pipeline sẽ thấy nguồn **ở trạng thái mới**.
+**`fresh=[CHANGED, BANANA, PEAR]`**: creating a new `source.stream()` and running the pipeline again sees the source **in its new state**.
 
-**`first=cat`**: `findFirst` trên ordered stream tìm phần tử đầu tiên bắt đầu bằng `c`.
+**`first=cat`**: `findFirst` on the ordered stream finds the first element starting with `c`.
 
-**`sumEvenSquares=20`**: `IntStream` sinh 1..5; lọc số chẵn 2,4; bình phương thành 4,16; terminal `sum()` trả 20, **không cần một List<Integer>** ở mỗi bước.
+**`sumEvenSquares=20`**: `IntStream` generates 1..5; filters even numbers 2, 4; squares them to 4, 16; terminal `sum()` returns 20, **without needing a `List<Integer>`** at each step.
 
-### Vì sao bộ đếm `visited` chỉ nên dùng để minh họa?
+### Why Should the `visited` Counter Only Be Used for Illustration?
 
-Tài liệu Stream cảnh báo các side effects trong callback nói chung **không được bảo đảm luôn chạy**: implementation có thể tối ưu loại bỏ những stage không ảnh hưởng kết quả. Ví dụ `source.stream().peek(log).count()` có thể **không gọi `peek` cho từng phần tử** nếu size được biết và không cần duyệt. Với parallel stream, thời điểm và thread chạy callback còn khó dự đoán.
+Stream documentation warns that side effects in callbacks are generally **not guaranteed to always execute**: an implementation can optimize away stages that do not affect the result. For instance, `source.stream().peek(log).count()` may **not invoke `peek` for every element** if the size is known and traversal is unnecessary. With parallel streams, the timing and threads executing callbacks are even harder to predict.
 
-Ở chương trình trên, `map` thực sự cần để tạo chuỗi được `collect` và chạy tuần tự, nên output được kiểm chứng. **Không sao chép pattern đếm/tích lũy mutable state trong `map` làm giải pháp production**. Khi cần đếm, dùng `count`; khi cần tổng, dùng `sum`/`reduce`; khi cần collection, dùng `collect`.
+In the program above, `map` is genuinely needed to produce the strings collected by `collect` and runs sequentially, so the output is verified. **Do not copy the pattern of counting/accumulating mutable state inside `map` as a production solution.** When you need to count, use `count`; when you need a sum, use `sum`/`reduce`; when you need a collection, use `collect`.
 
-## 10. Non-interference và statelessness: điều kiện để pipeline đúng
+## 10. Non-Interference and Statelessness: Conditions for a Correct Pipeline
 
-Java Stream cho phép khai báo functional-style operations. Các lambda/method references truyền vào `map`, `filter`, `reduce` nên là:
+Java Streams enable declarative functional-style operations. Lambdas/method references passed to `map`, `filter`, and `reduce` should be:
 
-- **Non-interfering:** không sửa nguồn stream trong quá trình duyệt, trừ trường hợp nguồn concurrent được thiết kế đặc biệt và contract cho phép.
-- **Stateless:** kết quả xử lý phần tử không phụ thuộc vào shared mutable state thay đổi bởi những phần tử khác.
+- **Non-interfering:** do not modify the stream source during traversal, except for concurrent sources specifically designed and permitted by contract.
+- **Stateless:** the processing result of an element does not depend on shared mutable state modified by other elements.
 
-Ví dụ nên dùng:
+Recommended example:
 
 ```java
 List<Integer> squares = numbers.stream()
@@ -398,18 +398,18 @@ List<Integer> squares = numbers.stream()
         .collect(Collectors.toList());
 ```
 
-Đoạn minh họa này dùng danh sách `numbers` đã được khai báo. `n -> n > 0`, `n -> n * n` là các phép biến đổi thuần đối với giá trị `Integer` trong ví dụ.
+This illustrative snippet uses an already-declared `numbers` list. `n -> n > 0` and `n -> n * n` are pure transformations on `Integer` values in the example.
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```java
 List<Integer> output = new ArrayList<>();
 numbers.parallelStream()
         .filter(n -> n > 0)
-        .forEach(output::add); // Shared ArrayList không an toàn.
+        .forEach(output::add); // Shared ArrayList is unsafe.
 ```
 
-Đây là **mẫu sai cố ý**, không dùng trong ví dụ runnable. `ArrayList` không thread-safe khi nhiều worker thêm phần tử đồng thời. Thay bằng:
+This is an **intentionally wrong pattern**, not for use in runnable examples. `ArrayList` is not thread-safe when multiple workers add elements concurrently. Replace it with:
 
 ```java
 List<Integer> output = numbers.parallelStream()
@@ -417,71 +417,71 @@ List<Integer> output = numbers.parallelStream()
         .collect(Collectors.toList());
 ```
 
-Đó là snippet khác trong method, không ghép với đoạn khai báo `output` phía trên. Collector được Stream API phối hợp để tạo result theo contract; tránh shared mutable accumulation thủ công.
+That is a different snippet inside a method, not to be combined with the `output` declaration above. The Collector is coordinated by the Stream API to build the result per contract; avoid manual shared mutable accumulation.
 
-**Lưu ý:** parallel stream không mặc nhiên nhanh hơn. Kích thước dữ liệu, chi phí per-element, splitting/merging, tính thứ tự và contention đều ảnh hưởng hiệu năng. Cần benchmark bằng workload thực và kiểm chứng thread safety; đừng bật `parallelStream()` chỉ để thay vòng for.
+**Note:** a parallel stream is not automatically faster. Data size, per-element cost, splitting/merging, ordering, and contention all affect performance. Benchmark with realistic workloads and verify thread safety; do not turn on `parallelStream()` just to replace a `for` loop.
 
-## 11. Thứ tự phần tử và thứ tự side effects không phải một
+## 11. Element Order and Side-Effect Order Are Not the Same
 
-Một `List` có **encounter order** rõ. Nhiều pipeline giữ thứ tự đó, ví dụ `list.stream().map(...).collect(Collectors.toList())` thông thường trả kết quả theo thứ tự encounter order tương ứng.
+A `List` has a clear **encounter order**. Many pipelines preserve that order—for example, `list.stream().map(...).collect(Collectors.toList())` normally returns results in the corresponding encounter order.
 
-Nhưng:
+However:
 
-- `HashSet` không hứa thứ tự duyệt cố định; một stream từ đó không nên được xem như stream có thứ tự danh sách.
-- `forEach` trong parallel stream **không cam kết** callback chạy theo encounter order.
-- `forEachOrdered` tuân theo encounter order nếu source có encounter order, nhưng có thể thêm chi phí.
-- `findAny` có thể chọn một phần tử bất kỳ; `findFirst` cần trả phần tử đầu tiên theo encounter order nếu một order tồn tại.
-- `unordered()` có thể bỏ ràng buộc thứ tự khi phép tính không cần thứ tự, nhưng đừng dùng nếu business logic phải ổn định.
+- `HashSet` does not promise a fixed traversal order; a stream from it should not be treated like a list-ordered stream.
+- `forEach` in a parallel stream **does not guarantee** callbacks execute in encounter order.
+- `forEachOrdered` respects encounter order if the source has an encounter order, though it may add overhead.
+- `findAny` may select any element; `findFirst` must return the first element in encounter order if an order exists.
+- `unordered()` can relax ordering constraints when the computation does not require order, but do not use it if business logic requires stability.
 
-Không dựa vào **thứ tự callback có side effect** để xác định business result của parallel stream. Sử dụng kết quả của reduction/collector và contract encounter order thay vì log/biến shared làm nguồn chân lý.
+Do not rely on **the order of side-effect callbacks** to determine the business result of a parallel stream. Rely on reduction/collector results and encounter-order contracts rather than logs or shared variables as the source of truth.
 
-## 12. Những trường hợp Stream phù hợp và không phù hợp
+## 12. When Stream Is Appropriate and When It Is Not
 
-**Stream phù hợp khi:**
+**Stream is appropriate when:**
 
-- Cần **lọc–chuyển đổi–gộp** nhiều bước theo một pipeline dễ đọc.
-- Cần tìm phần tử đầu tiên phù hợp, bất kỳ phần tử phù hợp hoặc kiểm tra `anyMatch`, `allMatch`.
-- Cần sum, count, min/max, grouping, partitioning, mapping.
-- Dữ liệu tới từ nguồn có thể truy cập bằng stream và không muốn tự viết nhiều vòng lặp/collection trung gian.
-- Muốn tái sử dụng các functional transformations như `Function` và `Predicate` trong API.
+- You need multi-step **filter–transform–aggregate** logic in a readable pipeline.
+- You need to find the first matching element, any matching element, or check `anyMatch`, `allMatch`.
+- You need sum, count, min/max, grouping, partitioning, or mapping.
+- Data comes from a stream-accessible source and you want to avoid writing multiple loops and intermediate collections.
+- You want to reuse functional transformations such as `Function` and `Predicate` across APIs.
 
-**Collection phù hợp khi:**
+**Collection is appropriate when:**
 
-- Cần **lưu kết quả lâu dài**, truy cập phần tử theo index, quản lý membership, thêm/xóa/sắp xếp in-place.
-- Cần duyệt nhiều lần trên cùng dữ liệu đã ổn định.
-- Cần kiểm soát state và mutability của một cấu trúc dữ liệu.
-- Cần semantics cụ thể của `List`, `Set`, `Map` mà Stream tự nó không cung cấp.
+- You need **long-term storage of results**, index access, membership management, or in-place add/remove/sort.
+- You need to traverse the same stable data multiple times.
+- You need to control the state and mutability of a data structure.
+- You need the specific semantics of `List`, `Set`, or `Map` that Stream itself does not provide.
 
-**Vòng lặp thông thường phù hợp khi:**
+**A regular loop is appropriate when:**
 
-- Logic có nhiều nhánh điều khiển phức tạp hoặc cập nhật trạng thái cần trình bày rõ.
-- Phép xử lý có side effect bắt buộc và yêu cầu thứ tự/transaction.
-- Dùng stream khiến code kém dễ hiểu hơn một vòng for đơn giản.
+- Logic involves complex branching control flow or state updates that must be expressed explicitly.
+- Processing has mandatory side effects requiring strict ordering or transactions.
+- Using a stream makes the code harder to understand than a simple `for` loop.
 
-Không coi Stream là "bắt buộc tốt hơn" mọi vòng lặp. Mục tiêu là code **đúng contract, rõ và dễ kiểm thử**, không phải nhiều method chain nhất.
+Do not treat Stream as "mandatory better" than every loop. The goal is code that is **contract-correct, clear, and easy to test**, not the longest method chain.
 
-## 13. Những lỗi phổ biến về Stream không lưu trữ dữ liệu
+## 13. Common Mistakes About Streams Not Storing Data
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| "Stream là một List kiểu khác." | Stream không phải kho lưu trữ và không có `get(index)`. |
-| "Gọi `filter` sẽ xóa phần tử khỏi List nguồn." | `filter` mô tả phần tử được truyền xuống pipeline, không tự xóa nguồn. |
-| "Gọi `map` sẽ sửa object trong List." | `map` không ghi ngược cấu trúc nguồn; callback do bạn viết **có thể** gây mutation nếu lập trình sai. |
-| "Có `map` là mọi phần tử đã được tính xong." | Intermediate operations lazy; traversal diễn ra khi terminal yêu cầu. |
-| "Cùng một Stream có thể `count` rồi `collect`." | Stream single-use; tạo stream mới từ source cho lần xử lý khác. |
-| "Stream không có bộ nhớ trung gian nào." | Một số stage stateful và terminal collector có thể cần buffer/storage. |
-| "Stream là snapshot cố định của source." | Không mặc nhiên; nhiều nguồn có late-binding behavior. |
-| "Dùng `peek` để log bảo đảm log từng phần tử." | Side effect trong pipeline có thể bị lược bỏ khi tối ưu, nhất là `count()`. |
-| "Parallel `forEach` luôn theo thứ tự List." | Không; dùng contract phù hợp và tránh side effects không cần thiết. |
-| "Kết quả `collect` là deep copy của mọi object." | Không; với object mutable, tham chiếu phần tử có thể được chia sẻ. |
-| "Stream.toList() có từ Java 8." | Nó xuất hiện từ Java 16; dùng `Collectors.toList()` nếu cần source chạy trên Java 8. |
-| "Mọi kết quả `collect(toList())` đều mutable `ArrayList`." | Collector không hứa implementation hoặc mutability cụ thể. |
-| "Stream vô hạn `collect(toList())` luôn hoàn tất vì lazy." | Không; cần giới hạn/short-circuit hợp lý. |
-| "Tạo Stream từ file thì không cần đóng tài nguyên." | Stream backed by I/O có thể cần `close`/try-with-resources. |
+| "Stream is just another kind of List." | A Stream is not a storage repository and has no `get(index)`. |
+| "Calling `filter` deletes elements from the source List." | `filter` describes which elements flow downstream; it does not mutate the source. |
+| "Calling `map` modifies objects in the List." | `map` does not write back into the source structure; a callback you write **can** cause mutation if coded improperly. |
+| "Once `map` is written, every element is already computed." | Intermediate operations are lazy; traversal occurs when a terminal operation demands it. |
+| "The same Stream can call `count` and then `collect`." | Streams are single-use; create a new stream from the source for another pass. |
+| "Streams use zero intermediate memory." | Some stateful stages and terminal collectors may require buffers/storage. |
+| "A Stream is a fixed snapshot of the source." | Not by default; many sources have late-binding behavior. |
+| "Using `peek` for logging guarantees logging every element." | Side effects in a pipeline may be elided by optimizations, especially `count()`. |
+| "Parallel `forEach` always follows List order." | No; use the proper contract and avoid unnecessary side effects. |
+| "A `collect` result deep-copies all objects." | No; for mutable objects, element references can be shared. |
+| "`Stream.toList()` has existed since Java 8." | It was introduced in Java 16; use `Collectors.toList()` if source must run on Java 8. |
+| "Every `collect(toList())` result is a mutable `ArrayList`." | The collector does not promise a specific implementation or mutability. |
+| "An infinite Stream with `collect(toList())` always finishes because it is lazy." | No; an appropriate bound/short-circuit is required. |
+| "Creating a Stream from a file requires no resource closing." | An I/O-backed Stream may require `close`/try-with-resources. |
 
-## 14. Stream từ I/O cần quản lý tài nguyên
+## 14. I/O-Backed Streams Require Resource Management
 
-Đa số stream lấy từ collection/array không yêu cầu đóng. Nhưng một số stream có nguồn I/O như `Files.lines(path)` sở hữu **tài nguyên bên ngoài** và nên dùng **try-with-resources**:
+Most streams from collections or arrays do not require closing. However, some I/O-backed streams such as `Files.lines(path)` hold **external resources** and should use **try-with-resources**:
 
 ```java
 try (Stream<String> lines = java.nio.file.Files.lines(path)) {
@@ -490,57 +490,57 @@ try (Stream<String> lines = java.nio.file.Files.lines(path)) {
 }
 ```
 
-Đây là snippet trong method có biến `path` kiểu `Path`, có xử lý/khai báo `IOException` và import `Stream` phù hợp; **không phải chương trình độc lập**. `try-with-resources` đảm bảo `close` được gọi ngay cả khi xử lý phát sinh exception.
+This is a snippet inside a method that has a `path` variable of type `Path`, handles/declares `IOException`, and includes the appropriate `Stream` import; **it is not a standalone program**. `try-with-resources` guarantees `close` is called even if processing throws an exception.
 
-Không hiểu rằng mọi terminal operation tự gọi `close()` cho stream của bạn. **Single-use** và **resource management** là hai khái niệm khác nhau. Một stream được consumed không nhất thiết đồng nghĩa tài nguyên I/O đã được đóng.
+Do not assume every terminal operation automatically calls `close()` on your stream. **Single-use** and **resource management** are two distinct concepts. A consumed stream does not necessarily mean the underlying I/O resource has been closed.
 
-## 15. Câu hỏi và đáp án
+## 15. Questions and Answers
 
-**1.** `names.stream().filter(...)` đã tạo một List mới chưa?  
-**Chưa.** Đó là intermediate Stream; muốn List dùng một terminal collector như `collect(toList())` hoặc API tương đương phù hợp với version.
+**1.** Has `names.stream().filter(...)` created a new List yet?  
+**Not yet.** That is an intermediate Stream; to obtain a List, use a terminal collector such as `collect(toList())` or an equivalent API appropriate for your version.
 
-**2.** `source.stream().map(String::trim).collect(toList())` có sửa chuỗi gốc trong source không?  
-**Không.** `trim` trả giá trị theo contract và `collect` xây result; `String` immutable. Đừng dùng kết luận này cho một callback tự mutate object.
+**2.** Does `source.stream().map(String::trim).collect(toList())` modify the original strings in `source`?  
+**No.** `trim` returns a value per its contract and `collect` builds the result; `String` is immutable. Do not extend this conclusion to a callback that mutates objects directly.
 
-**3.** Tại sao cùng `Stream<T>` không nên chạy hai terminal operations?  
-Vì Stream là **single-use**; sau terminal, pipeline đã consumed.
+**3.** Why shouldn't two terminal operations be run on the same `Stream<T>`?  
+Because a Stream is **single-use**; after a terminal operation, the pipeline is consumed.
 
-**4.** Cần xử lý lại cùng List thì làm gì?  
-Tạo một stream **mới** qua `source.stream()` hoặc lưu sẵn kết quả thành collection nếu muốn tái sử dụng.
+**4.** What should you do when you need to process the same List again?  
+Create a **new** stream via `source.stream()` or store the result in a collection beforehand if you want to reuse it.
 
-**5.** Vì sao `findFirst` có thể không đọc hết source?  
-Nó là **short-circuiting terminal operation**, có thể dừng khi tìm được phần tử đầu tiên phù hợp với encounter order.
+**5.** Why might `findFirst` not read the entire source?  
+It is a **short-circuiting terminal operation**, which can stop once it finds the first element matching encounter order.
 
-**6.** `collect(toList())` có deep copy phần tử object không?  
-**Không.** Nó tạo collection kết quả, nhưng các tham chiếu object có thể được chia sẻ.
+**6.** Does `collect(toList())` deep-copy object elements?  
+**No.** It creates a result collection, but object references can be shared.
 
-**7.** Dùng `peek(System.out::println).count()` có đảm bảo in hết source?  
-**Không.** Stream implementation có thể tối ưu `count` mà không chạy stage không cần thiết, nên không dựa vào side effect.
+**7.** Does `peek(System.out::println).count()` guarantee printing the entire source?  
+**No.** A Stream implementation may optimize `count` without running unnecessary stages, so do not rely on side effects.
 
-**8.** Một `Stream<Integer>` từ generator vô hạn có thể `collect(toList())` an toàn không?  
-Không nếu không có cơ chế giới hạn/kết thúc phù hợp. Thường cần `limit(n)` hoặc terminal short-circuiting.
+**8.** Can a `Stream<Integer>` from an infinite generator safely call `collect(toList())`?  
+Not without an appropriate bounding/termination mechanism. You typically need `limit(n)` or a short-circuiting terminal operation.
 
-**9.** `Stream.toList()` và `Collectors.toList()` có hoàn toàn giống nhau không?  
-**Không.** `Stream.toList()` xuất hiện từ Java 16 và trả List unmodifiable; `Collectors.toList()` không bảo đảm kiểu/mutability cụ thể.
+**9.** Are `Stream.toList()` and `Collectors.toList()` completely identical?  
+**No.** `Stream.toList()` was added in Java 16 and returns an unmodifiable List; `Collectors.toList()` makes no guarantees about concrete type or mutability.
 
-**10.** Có nên dùng `parallelStream().forEach(output::add)` nếu `output` là `ArrayList` chung?  
-**Không.** Việc thêm phần tử đồng thời vào ArrayList không thread-safe; dùng collector phù hợp.
+**10.** Should you use `parallelStream().forEach(output::add)` if `output` is a shared `ArrayList`?  
+**No.** Adding elements concurrently to an ArrayList is not thread-safe; use an appropriate collector.
 
-**11.** Stream from `Files.lines(path)` cần xử lý gì khác collection stream?  
-Quản lý tài nguyên I/O bằng `try-with-resources` hoặc `close`.
+**11.** What extra handling does a Stream from `Files.lines(path)` need compared to a collection stream?  
+I/O resource management using `try-with-resources` or `close`.
 
-**12.** Vì sao nguồn là List nhưng Stream có thể không cần danh sách trung gian ở mỗi stage?  
-Bởi Stream tổ chức pipeline để thực hiện các stage khi terminal xử lý; với các stateless operations có thể được **fused**.
+**12.** Why can a Stream backed by a List avoid needing an intermediate list at every stage?  
+Because Stream organizes a pipeline to execute stages when the terminal operation runs; stateless operations can be **fused**.
 
-## 16. Kết luận và tài liệu chính thức
+## 16. Conclusion and Official References
 
-**Stream là mô hình xử lý dữ liệu, không phải nơi lưu dữ liệu.** Nó nhận phần tử từ một source, xây pipeline lazy gồm các phép biến đổi/lọc và khi terminal operation chạy sẽ thực thi tính toán cần thiết. Stream có thể trả `List`, `Map`, số, boolean, `Optional` hoặc thực hiện action; bản thân stream không thay thế cấu trúc dữ liệu lưu kết quả.
+**A Stream is a data-processing model, not a place to store data.** It pulls elements from a source, constructs a lazy pipeline of transformations and filters, and executes the necessary computations when a terminal operation runs. A Stream can produce a `List`, `Map`, number, boolean, `Optional`, or perform an action; the stream itself does not replace a data structure for storing results.
 
-Nhớ năm quy tắc: **no storage; intermediate lazy; single-use; non-interference/statelessness; terminal produces result/side effect**. Dùng `collect` khi cần materialize, tạo stream mới nếu muốn xử lý nguồn lần nữa, tránh mutating source trong quá trình duyệt, và đừng dựa vào side effect của `map`/`peek` như điều kiện nghiệp vụ. Những nguyên tắc này tiếp tục đúng trong Java hiện đại.
+Remember five rules: **no storage; lazy intermediates; single-use; non-interference/statelessness; terminal produces result/side effect**. Use `collect` when you need to materialize results, create a new stream if you want to process the source again, avoid mutating the source during traversal, and do not rely on `map`/`peek` side effects as business logic requirements. These principles continue to hold true in modern Java.
 
-**Nguồn chính thức:**
+**Official sources:**
 
-- [Java SE — `java.util.stream` package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): so sánh stream/collection, laziness, single-use, non-interference, ordering và side effects.
+- [Java SE — `java.util.stream` package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): stream vs. collection comparison, laziness, single-use, non-interference, ordering, and side effects.
 - [Java SE — `Stream` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): source/intermediate/terminal, `count`, `findFirst`, `collect`, `toList`, `peek`.
-- [Java SE — `Collectors` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): kết quả materialize bằng các collector.
-- [Java SE — `BaseStream` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html): single-use, close, iterator/spliterator và sequential/parallel execution.
+- [Java SE — `Collectors` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): materializing results via collectors.
+- [Java SE — `BaseStream` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html): single-use, close, iterator/spliterator, and sequential/parallel execution.

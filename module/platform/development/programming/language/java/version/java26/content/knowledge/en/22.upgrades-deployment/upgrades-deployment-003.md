@@ -1,109 +1,109 @@
-# Phát hiện API đã bị bỏ và thay bằng API công khai còn hỗ trợ
+# Detecting Removed APIs and Replacing Them with Supported Public APIs
 
-Khi nâng cấp JDK, một ứng dụng có thể gặp ba loại vấn đề: mã nguồn không biên dịch vì API đã bị xóa, bytecode cũ không liên kết được khi chạy vì class hoặc method không còn tồn tại, và hành vi thay đổi dù chương trình vẫn biên dịch và khởi động thành công. Cần phát hiện cả ba trước khi đưa runtime mới vào production.
+When upgrading the JDK, an application can encounter three types of issues: source code fails to compile because an API was deleted, existing bytecode fails to link at runtime because a class or method no longer exists, and behavior changes even though the program still compiles and starts successfully. All three must be detected before rolling a new runtime into production.
 
-Java SE 26 đã xóa một số API như Applet API, `Thread.stop()`, các method TTL cũ của multicast socket, XML interchange của `DescriptorSupport` và finalizer trong Image I/O. JDK 27 cũng đã phát hành vào tháng 9 năm 2026; ngoài các thay đổi của JDK 26, JDK 27 loại bỏ JVMCI và một số tùy chọn launcher cũ. Bài này tập trung vào API và cơ chế công khai còn được hỗ trợ, đồng thời phân biệt trường hợp có API thay thế với trường hợp cần thiết kế lại chức năng.
+Java SE 26 removed several APIs such as the Applet API, `Thread.stop()`, legacy multicast socket TTL methods, XML interchange in `DescriptorSupport`, and finalizers in Image I/O. JDK 27 was also released in September 2026; in addition to JDK 26 changes, JDK 27 removes JVMCI and several legacy launcher options. This lesson focuses on supported public APIs and mechanisms, while distinguishing cases with direct API replacements from cases requiring feature redesign.
 
-## 1. Phân biệt API deprecated, deprecated for removal và removed
+## 1. Distinguish deprecated, deprecated for removal, and removed APIs
 
-Không phải mọi cảnh báo deprecated đều có cùng mức độ khẩn cấp:
+Not all deprecation warnings carry the same urgency:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Remediation |
 |---|---|---|
-| Deprecated | API vẫn tồn tại nhưng không còn được khuyến nghị; có thể có API thay thế | Lập kế hoạch chuyển sang API được khuyến nghị, kiểm tra lý do deprecated |
-| Deprecated for removal | API được đánh dấu có thể bị xóa trong một bản JDK tương lai | Ưu tiên loại bỏ khỏi code và dependency trước lần nâng cấp kế tiếp |
-| Removed | API không còn trong runtime | Mã nguồn phải được sửa; bytecode cũ có thể lỗi liên kết lúc chạy |
-| Internal/unsupported API | API nội bộ của JDK, không phải hợp đồng tương thích công khai | Chuyển sang API chuẩn hoặc API công khai được tài liệu hóa |
-| Removed tool/VM option | Công cụ hoặc cờ khởi chạy không còn được hỗ trợ | Xóa hoặc thay bằng tùy chọn được release notes chỉ rõ |
+| Deprecated | The API still exists but is no longer recommended; a replacement may exist | Plan migration to the recommended API and review the deprecation rationale |
+| Deprecated for removal | The API is marked for potential deletion in a future JDK release | Prioritize removing it from code and dependencies before the next upgrade |
+| Removed | The API is no longer present in the runtime | Source code must be fixed; existing bytecode may throw linkage errors at runtime |
+| Internal/unsupported API | JDK internal API, not a public compatibility contract | Migrate to a standard API or documented public API |
+| Removed tool/VM option | Tool or launch flag is no longer supported | Remove or replace with the option specified in release notes |
 
-Annotation `@Deprecated` có thể cung cấp `since` và `forRemoval`. Ví dụ:
+The `@Deprecated` annotation can supply `since` and `forRemoval`. For example:
 
 ```java
 @Deprecated(since = "18", forRemoval = true)
 public void oldOperation() {
-    // API cũ đang chờ bị loại bỏ.
+    // Legacy API awaiting removal.
 }
 ```
 
-Không suy luận rằng một API vẫn an toàn chỉ vì nó còn xuất hiện trong JavaDoc của JDK hiện tại. Cần đọc mô tả deprecated, release notes và migration guide của đúng bản JDK mục tiêu.
+Do not assume an API is safe simply because it still appears in the current JDK's JavaDoc. Read the deprecation description, release notes, and migration guide for the exact target JDK.
 
-Khi một method đã bị xóa:
+When a method has been removed:
 
-- Biên dịch source code mới thường báo không tìm thấy symbol.
-- Bytecode được biên dịch bằng JDK cũ có thể khởi động được nhưng ném `NoSuchMethodError` hoặc `NoClassDefFoundError` khi đường chạy chạm tới API đã mất.
-- Reflection, tên class lưu trong cấu hình, plugin hoặc code sinh động có thể chỉ lỗi khi chạy một chức năng hiếm được gọi.
+- Compiling new source code typically reports a missing symbol.
+- Bytecode compiled on an older JDK may start up, then throw `NoSuchMethodError` or `NoClassDefFoundError` when an execution path reaches the missing API.
+- Reflection, class names stored in config, plugins, or dynamically generated code may fail only when a rarely invoked feature runs.
 
-## 2. Quy trình tìm dependency vào API đã bị xóa
+## 2. Workflow to locate dependencies on removed APIs
 
-Thực hiện việc rà soát trên đúng artifact sẽ được triển khai, bao gồm ứng dụng, thư viện nội bộ và các dependency:
+Run this audit on the exact artifacts being deployed, including the application, internal libraries, and dependencies:
 
-1. Xác định JDK nguồn và JDK đích. Với module này, kiểm tra JDK 26; nếu runtime mục tiêu hiện tại là JDK 27 thì kiểm tra cả thay đổi của JDK 27.
-2. Đọc release notes và migration guide của từng bản JDK đi qua. Không chỉ đọc thay đổi của bản đích cuối cùng nếu ứng dụng nhảy qua nhiều major release.
-3. Quét API deprecated for removal bằng `jdeprscan`.
-4. Quét dependency vào package nội bộ bằng `jdeps --jdk-internals`.
-5. Tìm trong source, cấu hình, launcher script, Dockerfile, build file, plugin descriptor, service provider file, reflection string và native integration.
-6. Chạy ứng dụng trên JDK đích trước khi hoặc song song với việc biên dịch lại; kiểm tra cả log cảnh báo lẫn hành vi.
-7. Cập nhật dependency bên thứ ba, biên dịch lại, chạy unit test, integration test và smoke test trên đúng JDK/provider/OS production.
+1. Identify the source JDK and target JDK. For this module, check JDK 26; if the current target runtime is JDK 27, also check JDK 27 changes.
+2. Read the release notes and migration guides for each JDK version crossed. Do not read only the final target release's changes when jumping multiple major releases.
+3. Scan for APIs deprecated for removal with `jdeprscan`.
+4. Scan for dependencies on internal packages with `jdeps --jdk-internals`.
+5. Search source code, configurations, launcher scripts, Dockerfiles, build files, plugin descriptors, service provider files, reflection strings, and native integrations.
+6. Run the application on the target JDK before or alongside recompiling; inspect both warning logs and runtime behavior.
+7. Update third-party dependencies, recompile, and run unit, integration, and smoke tests on the exact production JDK/provider/OS.
 
-### Quét API deprecated bằng jdeprscan
+### Scanning deprecated APIs with jdeprscan
 
-`jdeprscan` là công cụ static analysis đi kèm JDK. Nó quét class, thư mục class hoặc JAR để tìm tham chiếu tới các API Java SE đã deprecated. Để liệt kê API deprecated for removal của JDK đang dùng:
+`jdeprscan` is a static analysis tool bundled with the JDK. It scans classes, class directories, or JARs for references to deprecated Java SE APIs. To list APIs deprecated for removal in the active JDK:
 
 ```powershell
 jdeprscan --list --for-removal
 ```
 
-Để quét artifact ứng dụng trên Windows:
+To scan an application artifact on Windows:
 
 ```powershell
 jdeprscan --for-removal --class-path "build\classes;lib\dependency-a.jar;lib\dependency-b.jar" build\app.jar
 ```
 
-Nếu cần quét toàn bộ API deprecated thay vì chỉ API được đánh dấu for removal, bỏ `--for-removal`:
+To scan all deprecated APIs instead of only those marked for removal, omit `--for-removal`:
 
 ```powershell
 jdeprscan --class-path "build\classes;lib\*" build\app.jar
 ```
 
-Chạy `jdeprscan` từ JDK đích để danh sách API phản ánh release đang chuẩn bị triển khai. `--list` chỉ in danh sách, không nhận JAR để quét. `--class-path` phải có các dependency mà bytecode được quét tham chiếu; nếu thiếu class, công cụ sẽ báo `cannot find class`, khi đó kết quả chưa đầy đủ.
+Run `jdeprscan` from the target JDK so the API list reflects the release being prepared for deployment. `--list` prints the list only and does not accept a JAR to scan. `--class-path` must include dependencies referenced by the scanned bytecode; if classes are missing, the tool reports `cannot find class`, making the results incomplete.
 
-Giới hạn cần nhớ: `jdeprscan` chỉ báo deprecated API thuộc Java SE. Nó không báo deprecated API riêng của thư viện bên thứ ba, không thay thế `jdeps`, và không thể phát hiện mọi lời gọi được tạo qua reflection hoặc native code.
+Remember its scope: `jdeprscan` only reports deprecated Java SE APIs. It does not report deprecated APIs specific to third-party libraries, does not replace `jdeps`, and cannot detect all calls made via reflection or native code.
 
-### Quét JDK internal API bằng jdeps
+### Scanning JDK internal APIs with jdeps
 
-`jdeps --jdk-internals` tìm tham chiếu bytecode đến package/class nội bộ của JDK:
+`jdeps --jdk-internals` finds bytecode references to JDK internal packages/classes:
 
 ```powershell
 jdeps --jdk-internals --class-path "lib\*" build\app.jar
 ```
 
-Với multi-release JAR, chỉ định phiên bản bytecode cần phân tích:
+For multi-release JARs, specify the bytecode version to analyze:
 
 ```powershell
 jdeps --jdk-internals --multi-release 26 --class-path "lib\*" build\app.jar
 ```
 
-Internal API như `sun.*`, `com.sun.*` hoặc `jdk.internal.*` không phải cam kết tương thích giữa các JDK vendor/release. Một số API có thể vẫn còn trong một JDK nhưng bị đóng gói, đổi implementation hoặc biến mất ở release khác. Đừng coi `--add-exports` hay `--add-opens` là API thay thế.
+Internal APIs such as `sun.*`, `com.sun.*`, or `jdk.internal.*` carry no compatibility guarantee across JDK vendors or releases. Some APIs may remain in one JDK yet be encapsulated, change implementation, or vanish in another release. Do not treat `--add-exports` or `--add-opens` as replacement APIs.
 
-`jdeps` là static analysis. Nó có thể bỏ sót truy cập qua reflection, `Class.forName()` với tên class lấy từ cấu hình, JNI, native library, bytecode được sinh lúc chạy hoặc plugin được nạp sau khi khởi động. Vì vậy, kết quả quét sạch không chứng minh ứng dụng không có dependency động.
+`jdeps` performs static analysis. It may miss accesses through reflection, `Class.forName()` with class names from config, JNI, native libraries, runtime-generated bytecode, or plugins loaded after startup. Thus, a clean scan does not prove the application has no dynamic dependencies.
 
-### Biên dịch theo API mục tiêu và kiểm tra lúc chạy
+### Compiling against the target API and testing at runtime
 
-Nếu build bằng JDK 27 nhưng ứng dụng cần tương thích Java 26, dùng `--release 26` để compiler chỉ cho phép API của release 26:
+If building with JDK 27 while the application must remain Java 26 compatible, use `--release 26` so the compiler only allows APIs from release 26:
 
 ```powershell
 javac --release 26 -Xlint:deprecation -d build\classes @sources.txt
 ```
 
-`sources.txt` chứa danh sách file source theo định dạng argument file của `javac`. `--release` kiểm soát API Java SE có thể dùng khi biên dịch. Nó không quét API nội bộ trong dependency đã biên dịch và không phát hiện cờ VM cũ trong script khởi chạy. Nếu mục tiêu là JDK 27 thì đổi release tương ứng.
+`sources.txt` lists source files in `javac` argument-file format. `--release` governs which Java SE APIs can be used at compile time. It does not scan internal APIs inside precompiled dependencies and does not catch obsolete VM flags in launch scripts. If targeting JDK 27, adjust the release accordingly.
 
-Chạy artifact thật trên runtime đích. Kiểm thử đường chạy ít được dùng, plugin, serialization, network, GUI, scheduled task, shutdown hook và các thao tác chỉ chạy khi tắt ứng dụng. Một lần khởi động thành công chưa đủ chứng minh tương thích.
+Run the real artifact on the target runtime. Test rarely exercised paths, plugins, serialization, networking, GUI, scheduled tasks, shutdown hooks, and operations that run only on shutdown. A single successful startup does not prove compatibility.
 
-## 3. Thay Thread.stop bằng cancellation có kiểm soát
+## 3. Replace Thread.stop with controlled cancellation
 
-`Thread.stop()` đã bị xóa trong JDK 26. Đây là API nguy hiểm vì nó có thể dừng thread giữa lúc đang cập nhật object hoặc giữ invariant, khiến dữ liệu và trạng thái dùng chung không nhất quán. Không có API công khai nào thay thế bằng một lệnh “kill thread ngay lập tức” an toàn.
+`Thread.stop()` was removed in JDK 26. It is dangerous because it can terminate a thread mid-update or while holding invariants, leaving shared data and state inconsistent. There is no public API replacing it with a safe "kill thread immediately" command.
 
-Thiết kế task để tự kết thúc khi nhận tín hiệu interruption hoặc cancellation:
+Design tasks to terminate cleanly upon receiving an interruption or cancellation signal:
 
 ```java
 final class ImportTask implements Runnable {
@@ -114,48 +114,48 @@ final class ImportTask implements Runnable {
                 importNextBatch();
             }
         } catch (InterruptedException interrupted) {
-            // Khôi phục trạng thái để tầng gọi biết task đã bị interrupt.
+            // Restore flag so callers know the task was interrupted.
             Thread.currentThread().interrupt();
         }
     }
 
     private void importNextBatch() throws InterruptedException {
-        // Xử lý một đơn vị công việc có giới hạn.
-        // Các thao tác chờ nên hỗ trợ interruption hoặc timeout.
+        // Process a bounded unit of work.
+        // Blocking operations should support interruption or timeouts.
     }
 }
 ```
 
-Nếu task được submit vào executor, giữ `Future` để yêu cầu hủy:
+If the task is submitted to an executor, keep the `Future` to request cancellation:
 
 ```java
 ExecutorService executor = Executors.newSingleThreadExecutor();
 Future<?> future = executor.submit(new ImportTask());
 
-// Khi cần yêu cầu task dừng:
+// When requesting the task to stop:
 future.cancel(true);
 
 executor.shutdown();
 if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
-    executor.shutdownNow(); // Nỗ lực interrupt các task còn chạy.
+    executor.shutdownNow(); // Attempts to interrupt running tasks.
 }
 ```
 
-`Future.cancel(true)` yêu cầu interrupt thread đang thực thi nếu implementation biết thread đó. Nó không đảm bảo task dừng nếu task bỏ qua interruption hoặc mắc trong native call không thể ngắt. `shutdownNow()` cũng chỉ là best effort. Task phải kiểm tra interruption ở vòng lặp, dùng các API blocking có hỗ trợ interruption, đặt timeout cho I/O và giải phóng tài nguyên trong `finally`/try-with-resources.
+`Future.cancel(true)` requests an interrupt on the executing thread if the implementation knows that thread. It does not guarantee termination if the task ignores interruption or is stuck in an uninterruptible native call. `shutdownNow()` is also best-effort. Tasks must check interruption in loops, use interruptible blocking APIs, set I/O timeouts, and release resources in `finally`/try-with-resources.
 
-Nếu task bị chặn trong một API I/O không phản hồi interruption, chủ sở hữu task có thể cần đóng channel/socket/resource liên quan để làm thao tác thoát ra. Thiết kế resource ownership rõ ràng để việc đóng không ảnh hưởng nhầm tới task khác.
+If a task is blocked in an I/O API that does not respond to interruption, the task owner may need to close the underlying channel/socket/resource to unblock the operation. Design resource ownership clearly so closing does not inadvertently affect other tasks.
 
-Nếu bắt `InterruptedException` mà không thể ném tiếp, thường phải gọi `Thread.currentThread().interrupt()` trước khi kết thúc hoặc chuyển lỗi. Không dùng `Thread.interrupted()` để kiểm tra tùy tiện vì method này đọc và xóa interrupted status.
+If catching `InterruptedException` without rethrowing it, typically call `Thread.currentThread().interrupt()` before returning or translating the error. Do not casually call `Thread.interrupted()` to inspect status because it reads and clears the interrupted flag.
 
-## 4. Thay các method TTL cũ của MulticastSocket
+## 4. Replace legacy MulticastSocket TTL methods
 
-JDK 26 xóa các method đã terminally deprecated:
+JDK 26 removes the terminally deprecated methods:
 
-- `MulticastSocket.setTTL(byte)` và `getTTL()`.
+- `MulticastSocket.setTTL(byte)` and `getTTL()`.
 - `MulticastSocket.send(DatagramPacket, byte)`.
-- `DatagramSocketImpl.setTTL(byte)` và `getTTL()`.
+- `DatagramSocketImpl.setTTL(byte)` and `getTTL()`.
 
-Với multicast socket công khai, dùng `setTimeToLive(int)`, `getTimeToLive()` và `send(DatagramPacket)`:
+For public multicast sockets, use `setTimeToLive(int)`, `getTimeToLive()`, and `send(DatagramPacket)`:
 
 ```java
 try (MulticastSocket socket = new MulticastSocket()) {
@@ -168,24 +168,24 @@ try (MulticastSocket socket = new MulticastSocket()) {
 }
 ```
 
-`setTimeToLive(int)` dùng kiểu `int` và chấp nhận giá trị từ 0 đến 255. Đây là TTL mặc định của socket cho các multicast packet tiếp theo. API mới không cung cấp tham số TTL riêng trong từng lần gọi `send()` như overload cũ.
+`setTimeToLive(int)` takes an `int` and accepts values from 0 to 255. This sets the socket's default TTL for subsequent multicast packets. The new API does not accept a per-call TTL argument on `send()` like the removed overload did.
 
-Có thể cấu hình socket option chuẩn:
+You can also configure the standard socket option:
 
 ```java
 socket.setOption(StandardSocketOptions.IP_MULTICAST_TTL, 16);
 int ttl = socket.getOption(StandardSocketOptions.IP_MULTICAST_TTL);
 ```
 
-Nếu các packet đồng thời cần TTL khác nhau, không thay đổi TTL trên cùng socket mà không đồng bộ: một thread có thể đổi option trước khi thread khác gửi packet. Dùng socket riêng cho từng chính sách TTL hoặc tuần tự hóa thao tác đổi TTL và gửi. Với code multicast dùng NIO, xem `DatagramChannel`/`MulticastChannel` và `StandardSocketOptions.IP_MULTICAST_TTL`.
+If concurrent packets require different TTLs, do not mutate TTL on a shared socket without synchronization: one thread could change the option before another thread sends its packet. Use separate sockets per TTL policy or serialize TTL updates and sends. For NIO multicast code, look at `DatagramChannel`/`MulticastChannel` and `StandardSocketOptions.IP_MULTICAST_TTL`.
 
-Nếu đang tự viết implementation dựa trên `DatagramSocketImpl`, hãy kiểm tra lại SPI và thiết kế provider theo API được tài liệu hóa hiện hành. Không giữ override cho method đã bị xóa hoặc dùng reflection để gọi implementation cũ.
+If writing custom implementations based on `DatagramSocketImpl`, review the SPI and design providers against currently documented APIs. Do not keep overrides for removed methods or use reflection to invoke old implementations.
 
-## 5. Thay finalization bằng đóng tài nguyên tường minh
+## 5. Replace finalization with explicit resource closing
 
-JDK 26 loại bỏ các method `finalize()` khỏi `ImageInputStreamImpl` và các lớp con trong Image I/O. JDK 27 cũng loại bỏ `ThreadPoolExecutor.finalize()`. Đây là một phần của quá trình loại bỏ finalization khỏi Java.
+JDK 26 removes `finalize()` methods from `ImageInputStreamImpl` and its subclasses in Image I/O. JDK 27 also removes `ThreadPoolExecutor.finalize()`. This is part of the ongoing removal of finalization from Java.
 
-Với `ImageInputStream`, API `close()` đã tồn tại và interface triển khai `AutoCloseable`; dùng try-with-resources:
+For `ImageInputStream`, `close()` already exists and the interface implements `AutoCloseable`; use try-with-resources:
 
 ```java
 try (ImageInputStream input =
@@ -194,11 +194,11 @@ try (ImageInputStream input =
         throw new IOException("No ImageInputStream provider is available");
     }
 
-    // Đọc dữ liệu ảnh trong phạm vi resource còn mở.
+    // Read image data while the resource remains open.
 }
 ```
 
-Đối với lớp tự quản lý tài nguyên, cung cấp `close()` và triển khai `AutoCloseable`:
+For classes managing resources directly, provide `close()` and implement `AutoCloseable`:
 
 ```java
 final class NativeBuffer implements AutoCloseable {
@@ -213,24 +213,24 @@ final class NativeBuffer implements AutoCloseable {
     }
 
     private static void releaseNativeBuffer(long address) {
-        // Gọi hàm giải phóng native memory do ứng dụng quản lý.
+        // Call application-managed native memory release routine.
     }
 }
 
 try (NativeBuffer buffer = new NativeBuffer()) {
-    // Sử dụng buffer.
+    // Use buffer.
 }
 ```
 
-`Cleaner` hoặc `PhantomReference` có thể là lớp bảo vệ cuối cùng cho resource khi object bị bỏ quên, nhưng không thay thế việc đóng tài nguyên đúng lúc. Cleanup action không nên giữ tham chiếu mạnh tới object cần được thu hồi. Với resource có vòng đời xác định, ưu tiên `close()`/try-with-resources.
+`Cleaner` or `PhantomReference` can serve as a last-resort safeguard when an object is forgotten, but they do not replace timely resource closing. Cleanup actions must not retain a strong reference to the object being reclaimed. For resources with deterministic lifetimes, prefer `close()`/try-with-resources.
 
-Với `ThreadPoolExecutor`, đừng dựa vào finalizer để shutdown executor. Quản lý vòng đời bằng `ExecutorService.close()` (có thể dùng try-with-resources trên JDK hiện hành), hoặc gọi `shutdown()`/`awaitTermination()` rõ ràng. Nếu executor sống suốt vòng đời ứng dụng, đóng nó trong lifecycle hook của ứng dụng.
+For `ThreadPoolExecutor`, do not rely on a finalizer to shut down the executor. Manage its lifecycle via `ExecutorService.close()` (usable with try-with-resources on modern JDKs), or call `shutdown()`/`awaitTermination()` explicitly. If the executor lives for the application's entire lifetime, close it in an application lifecycle hook.
 
-## 6. Thay XML interchange đã bị xóa khỏi DescriptorSupport
+## 6. Replace removed XML interchange in DescriptorSupport
 
-JDK 26 loại bỏ XML interchange của `javax.management.modelmbean.DescriptorSupport`: constructor `DescriptorSupport(String inStr)`, method `toXMLString()` và exception `XMLParseException` bị xóa. Các API quản lý descriptor vẫn còn hỗ trợ, gồm constructor nhận field names/values, `getFieldNames()`, `getFieldValues()`, `getFields()`, `setField()` và `setFields()`.
+JDK 26 removes XML interchange from `javax.management.modelmbean.DescriptorSupport`: the `DescriptorSupport(String inStr)` constructor, the `toXMLString()` method, and `XMLParseException` are deleted. Core descriptor management APIs remain supported, including constructors taking field names/values, `getFieldNames()`, `getFieldValues()`, `getFields()`, `setField()`, and `setFields()`.
 
-Tạo descriptor trực tiếp từ các field:
+Construct descriptors directly from fields:
 
 ```java
 String[] names = {"name", "descriptorType"};
@@ -245,40 +245,40 @@ Object[] fieldValues = descriptor.getFieldValues(fieldNames);
 DescriptorSupport copy = new DescriptorSupport(fieldNames, fieldValues);
 ```
 
-Nếu hệ thống đang truyền `DescriptorSupport.toXMLString()` giữa các process, cần định nghĩa định dạng trao đổi thuộc quyền quản lý của ứng dụng (ví dụ JSON có schema/version rõ ràng), ánh xạ các field sang định dạng đó và kiểm tra kiểu dữ liệu khi đọc. `Descriptor.toString()` chỉ là chuỗi dễ đọc cho con người, không phải định dạng serialization để khôi phục descriptor.
+If a system previously passed `DescriptorSupport.toXMLString()` between processes, define an application-managed exchange format (such as versioned/schema-backed JSON), map fields to that format, and validate data types when reading. `Descriptor.toString()` is solely a human-readable string, not a serialization format for reconstructing descriptors.
 
-Không dùng `XMLParseException` như exception ứng dụng riêng. Dùng lỗi của định dạng serialization do ứng dụng chọn, hoặc `IOException`/exception miền nghiệp vụ với nguyên nhân cụ thể.
+Do not repurpose `XMLParseException` as a general application exception. Use errors from the chosen serialization format, or `IOException`/domain exceptions with specific causes.
 
-## 7. Các API JDK 26 khác đã bị xóa
+## 7. Other APIs removed in JDK 26
 
-| API đã xóa | Cách xử lý hiện hành |
+| Removed API | Current remediation |
 |---|---|
-| `java.applet.*`, `javax.swing.JApplet`, `java.beans.AppletInitializer` và overload `Beans.instantiate(..., AppletInitializer)` | Applet không còn được browser hoặc JDK hiện đại hỗ trợ; không có API thay thế một-một. Chuyển chức năng thành web application/service hoặc desktop application độc lập. Với JavaBeans, dùng cơ chế tạo object/factory hoặc dependency injection của ứng dụng thay cho applet lifecycle. |
-| `javax.imageio.spi.ServiceRegistry.finalize()` và các `finalize()` của Image I/O streams | Bỏ phụ thuộc finalization; đóng stream bằng `close()`/try-with-resources và quản lý tài nguyên do plugin tạo bằng lifecycle rõ ràng. |
-| `javax.management.modelmbean.XMLParseException` | Không còn exception dành cho XML interchange của `DescriptorSupport`; dùng lỗi của định dạng trao đổi do ứng dụng quản lý. |
-| `javax.swing.RepaintManager.addDirtyRegion(...)` | Yêu cầu component vẽ lại qua API công khai như `JComponent.repaint()` hoặc overload vùng vẽ của component. Không thao tác trực tiếp với dirty-region queue nội bộ. |
-| `Beans.instantiate(..., AppletInitializer)` | Bỏ tham số applet initializer; dùng constructor/factory/container của ứng dụng cho việc tạo bean. |
+| `java.applet.*`, `javax.swing.JApplet`, `java.beans.AppletInitializer`, and `Beans.instantiate(..., AppletInitializer)` overload | Applets are no longer supported by modern browsers or JDKs; there is no one-to-one replacement. Migrate functionality to a web app/service or standalone desktop app. For JavaBeans, use application object creation/factories or dependency injection instead of applet lifecycles. |
+| `javax.imageio.spi.ServiceRegistry.finalize()` and Image I/O stream `finalize()` methods | Drop reliance on finalization; close streams via `close()`/try-with-resources and manage plugin-allocated resources with explicit lifecycles. |
+| `javax.management.modelmbean.XMLParseException` | No longer an exception for `DescriptorSupport` XML interchange; use exceptions from an application-managed exchange format. |
+| `javax.swing.RepaintManager.addDirtyRegion(...)` | Request component redraws via public APIs such as `JComponent.repaint()` or its region overloads. Do not manipulate internal dirty-region queues directly. |
+| `Beans.instantiate(..., AppletInitializer)` | Drop the applet initializer parameter; use application constructors/factories/containers for bean instantiation. |
 
-Không phải API bị xóa nào cũng có replacement trực tiếp. Nếu chức năng gốc đã lỗi thời hoặc không còn được nền tảng hỗ trợ, cần loại bỏ chức năng hoặc thiết kế lại giao thức thay vì tìm một class có tên gần giống.
+Not every removed API has a direct replacement. When the original capability is obsolete or unsupported by the platform, remove the feature or redesign the protocol rather than searching for a similarly named class.
 
-## 8. Những thay đổi cần biết khi runtime hiện tại là JDK 27
+## 8. Changes to know when the current runtime is JDK 27
 
-JDK 27 phát hành tháng 9 năm 2026. Khi nâng từ JDK 26 lên JDK 27, cần kiểm tra thêm các thay đổi sau:
+JDK 27 was released in September 2026. When upgrading from JDK 26 to JDK 27, also check the following removals:
 
-| Thành phần bị loại bỏ | Hướng xử lý |
+| Removed component | Remediation |
 |---|---|
-| `ThreadPoolExecutor.finalize()` | Bỏ override/call `finalize()`; đóng executor tường minh bằng `ExecutorService.close()` hoặc `shutdown()`/`awaitTermination()`. |
-| JVMCI và các module `jdk.internal.vm.ci`, `jdk.graal.compiler`, `jdk.graal.compiler.management`; cờ `-XX:+UseGraalJIT` và các cờ JVMCI | JVMCI là giao diện compiler thử nghiệm, không phải Java SE API công khai. JDK 27 không còn hỗ trợ đường tích hợp này. Dùng compiler mặc định của HotSpot, hoặc một runtime/phân phối riêng được nhà cung cấp compiler hỗ trợ nếu ứng dụng phụ thuộc Graal. |
-| `-noverify`, `-Xverify:none` | Không có replacement. Giữ bytecode verification bật; không vô hiệu hóa kiểm tra class file. |
-| `-verifyremote` | Dùng `-Xverify:remote` nếu thật sự cần cùng chế độ xác minh tương ứng. |
-| `-noclassgc` | Dùng `-Xnoclassgc` nếu có lý do vận hành đã được đo và kiểm chứng để tắt class unloading. |
-| `-Djdk.lang.Process.launchMechanism=VFORK` trên Linux | Bỏ cờ và dùng cơ chế mặc định `POSIX_SPAWN`, hoặc chọn `FORK` nếu cần và đã kiểm thử. |
-| `java.locale.useOldISOCodes` | Bỏ property; dùng mã ngôn ngữ ISO hiện hành: `he`, `yi`, `id` thay cho các mã cũ tương ứng. |
+| `ThreadPoolExecutor.finalize()` | Remove `finalize()` overrides/calls; close executors explicitly via `ExecutorService.close()` or `shutdown()`/`awaitTermination()`. |
+| JVMCI and modules `jdk.internal.vm.ci`, `jdk.graal.compiler`, `jdk.graal.compiler.management`; `-XX:+UseGraalJIT` and JVMCI flags | JVMCI was an experimental compiler interface, not a public Java SE API. JDK 27 no longer supports this integration path. Use the default HotSpot compiler, or a dedicated vendor-supported runtime/distribution if the app depends on Graal. |
+| `-noverify`, `-Xverify:none` | No replacement. Keep bytecode verification enabled; do not disable class file verification. |
+| `-verifyremote` | Use `-Xverify:remote` if that specific verification mode is genuinely needed. |
+| `-noclassgc` | Use `-Xnoclassgc` if there is a measured and verified operational reason to disable class unloading. |
+| `-Djdk.lang.Process.launchMechanism=VFORK` on Linux | Remove the flag and use the default `POSIX_SPAWN` mechanism, or select `FORK` if needed and tested. |
+| `java.locale.useOldISOCodes` | Remove the property; use current ISO language codes `he`, `yi`, `id` instead of legacy codes. |
 
-JDK 27 cũng deprecated for removal một số overload `DocSourcePositions`/`SourcePositions` nhận `CompilationUnitTree`:
+JDK 27 also deprecates for removal several `DocSourcePositions`/`SourcePositions` overloads taking `CompilationUnitTree`:
 
 ```java
-// API mới trong JDK 27:
+// New API in JDK 27:
 long start = sourcePositions.getStartPosition(tree);
 long end = sourcePositions.getEndPosition(tree);
 
@@ -286,93 +286,93 @@ long docStart = docSourcePositions.getStartPosition(docComment, docTree);
 long docEnd = docSourcePositions.getEndPosition(docComment, docTree);
 ```
 
-Khi dùng Compiler Tree API, chuyển sang overload không cần truyền `CompilationUnitTree`. Đây là thay đổi JDK 27; nếu build target Java 26 thì cần giữ tương thích API theo `--release 26` hoặc cô lập phần tích hợp compiler theo runtime.
+When using the Compiler Tree API, migrate to the overloads that do not require `CompilationUnitTree`. This is a JDK 27 change; if targeting Java 26 builds, maintain `--release 26` API compatibility or isolate compiler integrations per runtime.
 
-## 9. Xử lý dependency vào JDK internal API
+## 9. Handling dependencies on JDK internal APIs
 
-Các package nội bộ như `sun.*`, `com.sun.*` hoặc `jdk.internal.*` không phải public API chỉ vì có thể import được trong một số cấu hình. JDK 9 trở đi áp dụng module system và strong encapsulation; việc thêm `--add-exports` hoặc `--add-opens` có thể giúp ứng dụng cũ tạm chạy, nhưng không tạo ra cam kết tương thích.
+Internal packages such as `sun.*`, `com.sun.*`, or `jdk.internal.*` are not public APIs just because they can be imported in certain setups. JDK 9 and later enforce the module system and strong encapsulation; adding `--add-exports` or `--add-opens` may let legacy apps run temporarily, but provides no compatibility guarantee.
 
-Ví dụ, nếu code gọi một internal class để thao tác memory, hãy tìm API được chuẩn hóa theo mục đích:
+For example, if code calls an internal class to manipulate memory, locate the standardized API suited to the intent:
 
-- Truy cập biến/field có ngữ nghĩa cần kiểm soát: xem `VarHandle`.
-- Truy cập native memory hoặc native function: xem Foreign Function & Memory API.
-- Duyệt stack/caller: xem Stack-Walking API.
-- Mã hóa Base64: dùng `java.util.Base64` nếu gặp dependency nội bộ cũ.
+- Accessing variables/fields with controlled memory semantics: see `VarHandle`.
+- Accessing native memory or native functions: see the Foreign Function & Memory API.
+- Inspecting stack/callers: see the Stack-Walking API.
+- Base64 encoding: use `java.util.Base64` when replacing legacy internal dependencies.
 
-Không thay một internal API bằng một API công khai chỉ vì tên tương tự. Phải xác định chính xác semantics đang được dùng: atomicity, memory ordering, lifetime, alignment, exception behavior và hiệu năng.
+Do not substitute an internal API with a public API merely because their names sound alike. Verify exact semantics in use: atomicity, memory ordering, lifetime, alignment, exception behavior, and performance.
 
-Nếu buộc phải dùng `--add-exports`/`--add-opens` để triển khai chuyển tiếp:
+If forced to use `--add-exports`/`--add-opens` for a transitional deployment:
 
-1. Giới hạn package và module cụ thể; tránh mở toàn bộ module.
-2. Ghi issue và phiên bản kết thúc workaround.
-3. Thêm kiểm thử chạy trên JDK đích và JDK kế tiếp.
-4. Theo dõi warning/diagnostic trong runtime.
-5. Xóa cờ ngay khi đã chuyển sang API công khai.
+1. Restrict to specific packages and modules; avoid opening entire modules.
+2. Record an issue and a target version for removing the workaround.
+3. Add tests running on both the target JDK and the next JDK.
+4. Monitor runtime warnings/diagnostics.
+5. Remove the flags immediately once migrated to public APIs.
 
-Không dùng các cờ này như một biện pháp thay thế lâu dài cho migration.
+Do not treat these flags as a permanent substitute for migration.
 
-## 10. Tìm API thay thế từ tài liệu chính thức
+## 10. Finding replacement APIs from official documentation
 
-Với mỗi API bị deprecated hoặc removed:
+For each deprecated or removed API:
 
-1. Mở trang JavaDoc của element cũ trong JDK nguồn, đọc phần Deprecated và See Also.
-2. Mở JavaDoc của API được gợi ý; xác minh Since, module, exception, semantics và khả năng chạy trên release mục tiêu.
-3. Kiểm tra API mới có phải public Java SE API hay chỉ là JDK-specific extension.
-4. Đọc release notes để biết API bị xóa ở release nào và có thay đổi hành vi liên quan hay không.
-5. Nếu không có replacement, xác định chức năng cần loại bỏ hoặc thay đổi ở cấp kiến trúc.
-6. Cập nhật cả code, test, dependency, config, launcher flags và tài liệu vận hành.
+1. Open the JavaDoc of the old element in the source JDK and read the Deprecated and See Also sections.
+2. Open the JavaDoc of the suggested API; verify `Since`, module, exceptions, semantics, and availability on the target release.
+3. Verify whether the new API is a standard public Java SE API or a JDK-specific extension.
+4. Read release notes to confirm which release deleted the API and whether related behavioral changes exist.
+5. If no replacement exists, determine which capability must be dropped or redesigned at the architectural level.
+6. Update code, tests, dependencies, configurations, launcher flags, and operational docs together.
 
-Phân biệt ba dạng replacement:
+Distinguish three forms of replacement:
 
-- **Thay thế tương đương:** ví dụ `MulticastSocket.getTTL()` sang `getTimeToLive()`.
-- **Thay đổi cách sử dụng:** ví dụ `Thread.stop()` sang cooperative cancellation; `finalize()` sang explicit resource lifecycle.
-- **Không có replacement một-một:** ví dụ Applet API, SecurityManager hoặc tùy chọn vô hiệu hóa bytecode verification. Cần thiết kế lại hoặc bỏ chức năng.
+- **Equivalent replacement:** e.g., `MulticastSocket.getTTL()` to `getTimeToLive()`.
+- **Usage pattern change:** e.g., `Thread.stop()` to cooperative cancellation; `finalize()` to explicit resource lifecycle.
+- **No one-to-one replacement:** e.g., Applet API, `SecurityManager`, or options disabling bytecode verification. Redesign or remove the feature.
 
-## 11. Ma trận kiểm thử sau khi thay API
+## 11. Test matrix after replacing APIs
 
-Một migration chưa hoàn tất khi chỉ sửa compile error. Kiểm thử cả source, binary và behavioral compatibility:
+A migration is incomplete when only compile errors are fixed. Test source, binary, and behavioral compatibility:
 
-| Lớp kiểm thử | Nội dung cần xác nhận |
+| Test layer | What to verify |
 |---|---|
-| Compile | Không còn reference tới API đã xóa; `-Xlint:deprecation` không tạo warning ngoài danh sách đã chấp nhận |
-| Bytecode/dependency | `jdeprscan` và `jdeps --jdk-internals` không còn dependency cần loại bỏ |
-| Runtime linkage | Không có `NoSuchMethodError`, `NoSuchFieldError`, `NoClassDefFoundError` khi nạp class/plugin |
-| Cancellation | Task phản hồi interruption, không để transaction/tài nguyên ở trạng thái dở dang |
-| Network | Multicast TTL đúng, interface đúng, packet scope đúng và không có race khi nhiều sender |
-| Resource lifecycle | Stream, executor, native resource được đóng khi thành công, lỗi và cancellation |
-| JMX/serialization | Descriptor giữ nguyên field/value qua định dạng trao đổi mới; xử lý được field type không phải String |
-| GUI/Image I/O | Component repaint đúng; ImageInputStream được đóng và dữ liệu cache được flush |
-| Deployment | Script, container image, startup option và service configuration không còn cờ hoặc module đã bị xóa |
+| Compile | No remaining references to removed APIs; `-Xlint:deprecation` produces no unapproved warnings |
+| Bytecode/dependency | `jdeprscan` and `jdeps --jdk-internals` report no dependencies requiring removal |
+| Runtime linkage | No `NoSuchMethodError`, `NoSuchFieldError`, or `NoClassDefFoundError` when loading classes/plugins |
+| Cancellation | Tasks respond to interruption without leaving transactions/resources in inconsistent states |
+| Network | Multicast TTL, interface, packet scope are accurate and race-free across concurrent senders |
+| Resource lifecycle | Streams, executors, and native resources close on success, failure, and cancellation |
+| JMX/serialization | Descriptors preserve fields/values across the new exchange format; non-String field types handled |
+| GUI/Image I/O | Components repaint properly; `ImageInputStream` closes and cached data flushes |
+| Deployment | Scripts, container images, startup options, and service configs have no removed flags or modules |
 
-Chạy test với đúng OS, architecture, JDK vendor, JDK update, GC, container limit, provider và dependency version như production. Với thay đổi networking hoặc cryptography, test với endpoint/provider thực tế; unit test mock không chứng minh tương thích giao thức.
+Run tests on the exact OS, architecture, JDK vendor, JDK update, GC, container limits, providers, and dependency versions used in production. For networking or cryptography changes, test against real endpoints/providers; mocked unit tests do not prove protocol compatibility.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-release checklist
 
-- [ ] Đã xác định JDK nguồn, JDK đích và mọi release trung gian.
-- [ ] Đã đọc migration guide, removed APIs, removed tools/components và deprecated API list của JDK đích.
-- [ ] Đã chạy `jdeprscan --for-removal` trên ứng dụng và các JAR nội bộ.
-- [ ] Đã chạy `jdeps --jdk-internals` trên artifact, bao gồm multi-release JAR khi có.
-- [ ] Đã kiểm tra reflection, JNI, plugin, service provider và cấu hình động.
-- [ ] Đã thay API bằng public API có semantics phù hợp hoặc thiết kế lại chức năng không còn replacement.
-- [ ] Đã loại bỏ workaround `--add-opens`/`--add-exports` không còn cần thiết.
-- [ ] Đã rà soát launcher flags, system properties, tool scripts và module path.
-- [ ] Đã biên dịch theo `--release` của runtime mục tiêu.
-- [ ] Đã chạy integration test và smoke test trên JDK đích.
+- [ ] Identified source JDK, target JDK, and all intermediate releases.
+- [ ] Read the migration guide, removed APIs, removed tools/components, and deprecated API lists of the target JDK.
+- [ ] Ran `jdeprscan --for-removal` on the application and internal JARs.
+- [ ] Ran `jdeps --jdk-internals` on artifacts, including multi-release JARs where applicable.
+- [ ] Checked reflection, JNI, plugins, service providers, and dynamic configs.
+- [ ] Replaced APIs with public APIs matching required semantics, or redesigned features without replacements.
+- [ ] Removed unnecessary `--add-opens`/`--add-exports` workarounds.
+- [ ] Audited launcher flags, system properties, tool scripts, and module paths.
+- [ ] Compiled with `--release` matching the target runtime.
+- [ ] Executed integration tests and smoke tests on the target JDK.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- Deprecated, deprecated for removal và removed là ba trạng thái khác nhau; kiểm tra đúng release.
-- `jdeprscan` tìm deprecated Java SE API; `jdeps --jdk-internals` tìm dependency bytecode tới internal JDK API. Hai công cụ bổ sung cho nhau.
-- Static analysis không phát hiện đầy đủ reflection, JNI, tên class trong cấu hình, cờ launcher hoặc mọi dependency runtime.
-- JDK 26 đã xóa Applet API, `Thread.stop()`, method TTL cũ, finalizer của Image I/O và XML interchange của `DescriptorSupport`.
-- `Thread.stop()` được thay bằng cancellation hợp tác; không có lệnh kill thread an toàn tương đương.
-- Multicast TTL hiện dùng `setTimeToLive(int)`/`getTimeToLive()` hoặc `IP_MULTICAST_TTL`; TTL là cấu hình socket, cần chú ý concurrency.
-- Finalization được thay bằng `close()`/`AutoCloseable` và try-with-resources; `Cleaner` chỉ là cơ chế dự phòng.
-- JDK 27 loại bỏ `ThreadPoolExecutor.finalize()`, JVMCI và các cờ `-noverify`/`-Xverify:none`; không có replacement cho việc tắt verification.
-- `--add-exports` và `--add-opens` là workaround chuyển tiếp, không phải public API thay thế.
-- Nếu không có replacement một-một, cần loại bỏ chức năng lỗi thời hoặc thiết kế lại ở cấp ứng dụng/giao thức.
+- Deprecated, deprecated for removal, and removed are three distinct statuses; verify against the exact release.
+- `jdeprscan` detects deprecated Java SE APIs; `jdeps --jdk-internals` detects bytecode dependencies on internal JDK APIs. The two tools complement each other.
+- Static analysis does not fully uncover reflection, JNI, class names in config, launcher flags, or all runtime dependencies.
+- JDK 26 removed the Applet API, `Thread.stop()`, legacy TTL methods, Image I/O finalizers, and `DescriptorSupport` XML interchange.
+- `Thread.stop()` is replaced by cooperative cancellation; there is no safe thread-killing equivalent.
+- Multicast TTL now uses `setTimeToLive(int)`/`getTimeToLive()` or `IP_MULTICAST_TTL`; TTL is a socket setting, requiring care with concurrency.
+- Finalization is replaced by `close()`/`AutoCloseable` and try-with-resources; `Cleaner` is only a fallback safeguard.
+- JDK 27 removes `ThreadPoolExecutor.finalize()`, JVMCI, and `-noverify`/`-Xverify:none`; there is no replacement for disabling verification.
+- `--add-exports` and `--add-opens` are transitional workarounds, not replacement public APIs.
+- Where no one-to-one replacement exists, remove the obsolete feature or redesign at the application/protocol level.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 26 Migration Guide](https://docs.oracle.com/en/java/javase/26/migrate/index.html)
 - [Java SE 26: Removed APIs](https://docs.oracle.com/en/java/javase/26/migrate/removed-apis.html)

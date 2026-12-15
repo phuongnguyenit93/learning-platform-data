@@ -1,111 +1,111 @@
-# Files.newBufferedReader(), Files.newBufferedWriter() và overload charset tường minh
+# Files.newBufferedReader(), Files.newBufferedWriter(), and Explicit Charset Overloads
 
-## 1. Đọc và ghi file văn bản theo cách có buffer
+## 1. Reading and Writing Text Files in a Buffered Manner
 
-Trong Java, `Files.newBufferedReader()` và `Files.newBufferedWriter()` là các phương thức tiện ích của `java.nio.file.Files`. Chúng mở file và trả về `BufferedReader` hoặc `BufferedWriter` để ứng dụng đọc/ghi văn bản theo luồng.
+In Java, `Files.newBufferedReader()` and `Files.newBufferedWriter()` are utility methods on `java.nio.file.Files`. They open a file and return a `BufferedReader` or `BufferedWriter` so an application can read or write text in a streaming manner.
 
-Hai phương thức phù hợp khi cần xử lý file lớn theo dòng hoặc theo khối, vì chương trình không phải tải toàn bộ nội dung vào một `String`. Chúng cũng gom sẵn các bước tạo byte stream, chuyển mã và đệm ký tự.
+These two methods are suitable when processing large files line by line or in chunks, because the program does not have to load the entire content into a single `String`. They also bundle the steps of creating the byte stream, transcoding, and character buffering.
 
-Điểm cần nắm vững trong module Java 18 là **charset phải phù hợp với định dạng file**. Các overload không truyền charset của hai phương thức này dùng UTF-8 theo hợp đồng API. Overload nhận `Charset` cho phép chỉ rõ encoding khác khi file được tạo theo một quy ước riêng.
+The key point to master in the Java 18 module is that **the charset must match the file format**. The no-charset overloads of these two methods use UTF-8 by API contract. Overloads taking a `Charset` allow specifying another encoding when the file is created under a different convention.
 
-```text
-Đọc:
+````text
+Read:
 Path -> Files.newBufferedReader(path, charset)
      -> BufferedReader
      -> String / char / readLine()
 
-Ghi:
+Write:
 String / char -> BufferedWriter
               -> Files.newBufferedWriter(path, charset, options)
               -> Path
-```
+````
 
-Sau bài này, bạn có thể chọn overload phù hợp, hiểu cách `OpenOption` ảnh hưởng đến file, xử lý dữ liệu không hợp lệ, quản lý vòng đời reader/writer và kiểm thử byte đầu ra trên JDK hiện đại.
+After this lesson, you will be able to pick the right overload, understand how `OpenOption` affects the file, handle invalid data, manage reader/writer lifecycles, and test output bytes on modern JDKs.
 
-## 2. Hai phương thức và các overload
+## 2. The Two Methods and Their Overloads
 
 ### 2.1. `Files.newBufferedReader`
 
-Hai overload chính:
+Two main overloads:
 
-```java
+````java
 BufferedReader newBufferedReader(Path path)
 BufferedReader newBufferedReader(Path path, Charset cs)
-```
+````
 
-| Lời gọi | Charset giải mã | Kết quả |
+| Call | Decoding Charset | Result |
 | --- | --- | --- |
-| `Files.newBufferedReader(path)` | UTF-8 theo hợp đồng API | `BufferedReader` |
-| `Files.newBufferedReader(path, StandardCharsets.UTF_8)` | UTF-8 tường minh | `BufferedReader` |
+| `Files.newBufferedReader(path)` | UTF-8 per API contract | `BufferedReader` |
+| `Files.newBufferedReader(path, StandardCharsets.UTF_8)` | Explicit UTF-8 | `BufferedReader` |
 | `Files.newBufferedReader(path, StandardCharsets.ISO_8859_1)` | ISO-8859-1 | `BufferedReader` |
-| `Files.newBufferedReader(path, charset)` | Charset truyền vào | `BufferedReader` |
+| `Files.newBufferedReader(path, charset)` | Passed-in charset | `BufferedReader` |
 
-Không truyền charset tương đương với truyền `StandardCharsets.UTF_8`. Các overload này đã có từ Java 8, vì vậy hành vi UTF-8 của overload không tham số **có trước Java 18**.
+Omitting the charset is equivalent to passing `StandardCharsets.UTF_8`. These overloads have existed since Java 8, so the UTF-8 behavior of the parameterless overload **predates Java 18**.
 
-Reader bắt đầu đọc từ đầu file. Phương thức mở file và trả về reader đã có buffer mặc định; ứng dụng không cần tự bọc thêm một `BufferedReader` chỉ để có buffering.
+The reader starts reading from the beginning of the file. The method opens the file and returns a reader with a default buffer; the application does not need to wrap it in another `BufferedReader` just to get buffering.
 
 ### 2.2. `Files.newBufferedWriter`
 
-Hai overload chính:
+Two main overloads:
 
-```java
+````java
 BufferedWriter newBufferedWriter(Path path, OpenOption... options)
 BufferedWriter newBufferedWriter(
         Path path, Charset cs, OpenOption... options)
-```
+````
 
-| Lời gọi | Charset mã hóa | Chế độ mở mặc định |
+| Call | Encoding Charset | Default Open Mode |
 | --- | --- | --- |
-| `Files.newBufferedWriter(path)` | UTF-8 theo hợp đồng API | Tạo mới hoặc truncate file cũ |
-| `Files.newBufferedWriter(path, UTF_8)` | UTF-8 tường minh | Tạo mới hoặc truncate file cũ |
-| `Files.newBufferedWriter(path, UTF_8, CREATE, APPEND)` | UTF-8 tường minh | Nối thêm vào cuối |
-| `Files.newBufferedWriter(path, ISO_8859_1)` | ISO-8859-1 | Tạo mới hoặc truncate file cũ |
+| `Files.newBufferedWriter(path)` | UTF-8 per API contract | Create new or truncate existing file |
+| `Files.newBufferedWriter(path, UTF_8)` | Explicit UTF-8 | Create new or truncate existing file |
+| `Files.newBufferedWriter(path, UTF_8, CREATE, APPEND)` | Explicit UTF-8 | Append to the end |
+| `Files.newBufferedWriter(path, ISO_8859_1)` | ISO-8859-1 | Create new or truncate existing file |
 
-`UTF_8` trong bảng là cách viết rút gọn cho `StandardCharsets.UTF_8`; `CREATE`, `APPEND` là các hằng số của `StandardOpenOption`.
+In the table, `UTF_8` is shorthand for `StandardCharsets.UTF_8`; `CREATE` and `APPEND` are constants from `StandardOpenOption`.
 
-Không truyền `OpenOption` tương đương với `CREATE`, `TRUNCATE_EXISTING` và `WRITE`. Nghĩa là file được tạo nếu chưa tồn tại; nếu file thường đã tồn tại thì nội dung cũ bị cắt về 0 byte trước khi ghi.
+Omitting `OpenOption` is equivalent to `CREATE`, `TRUNCATE_EXISTING`, and `WRITE`. That means the file is created if it does not exist; if a regular file already exists, its previous content is truncated to 0 bytes before writing.
 
-Cả hai phương thức đều trả về writer/reader đã được đệm với kích thước mặc định của API. Chúng không cung cấp tham số kích thước buffer trong chữ ký phương thức.
+Both methods return a writer/reader buffered with the API's default size. They do not provide a buffer size parameter in their method signatures.
 
-## 3. UTF-8 của Files API và JEP 400 là hai hợp đồng khác nhau
+## 3. Files API's UTF-8 and JEP 400 Are Two Separate Contracts
 
-JEP 400 đưa UTF-8 thành default charset thông thường của Java SE từ Java 18. Thay đổi này tác động đến API dựa trên `Charset.defaultCharset()`.
+JEP 400 made UTF-8 the standard default charset of Java SE starting in Java 18. This change affects APIs that rely on `Charset.defaultCharset()`.
 
-Trong khi đó, `Files.newBufferedReader(path)` và `Files.newBufferedWriter(path, options...)` đã quy định UTF-8 riêng trong Javadoc từ Java 8. Vì thế:
+Meanwhile, `Files.newBufferedReader(path)` and `Files.newBufferedWriter(path, options...)` have specified UTF-8 independently in their Javadoc since Java 8. Therefore:
 
-- Không truyền charset vào hai phương thức này vẫn dùng UTF-8, kể cả khi default charset của JVM khác.
-- Truyền `Charset` vào overload tương ứng sẽ dùng đúng charset đã chỉ định.
-- Không thể suy luận rằng mọi API Java không có tham số charset đều dùng UTF-8. Hợp đồng phải được xem theo từng API.
+- Omitting the charset in these two methods still uses UTF-8, even if the JVM's default charset differs.
+- Passing a `Charset` to the corresponding overload uses that exact specified charset.
+- You cannot infer that every Java API without a charset parameter uses UTF-8. Contracts must be checked per API.
 
-Ví dụ kiểm tra hai khái niệm:
+Example checking the two concepts:
 
-```java
+````java
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 System.out.println(Charset.defaultCharset());
 System.out.println(StandardCharsets.UTF_8);
-```
+````
 
-Trên cấu hình thông thường của JDK 18+, dòng đầu cũng thường in `UTF-8`. Nhưng đây là hai ý nghĩa khác nhau: một giá trị là default charset JVM; giá trị còn lại là charset được API/file format quy định rõ.
+In a standard JDK 18+ configuration, the first line usually prints `UTF-8`. Yet these are two different meanings: one value is the JVM default charset; the other is the charset explicitly defined by the API/file format.
 
-| API | Charset không truyền tham số |
+| API | Charset When No Parameter Passed |
 | --- | --- |
-| `Files.newBufferedReader(path)` | UTF-8 theo hợp đồng Files API |
-| `Files.newBufferedWriter(path, options)` | UTF-8 theo hợp đồng Files API |
-| `Files.readString(path)` | UTF-8 theo hợp đồng Files API |
+| `Files.newBufferedReader(path)` | UTF-8 per Files API contract |
+| `Files.newBufferedWriter(path, options)` | UTF-8 per Files API contract |
+| `Files.readString(path)` | UTF-8 per Files API contract |
 | `new InputStreamReader(input)` | `Charset.defaultCharset()` |
-| `new OutputStreamWriter(output)` | Thông thường là default charset; có ngoại lệ với `PrintStream` |
+| `new OutputStreamWriter(output)` | Usually default charset; exception for `PrintStream` |
 | `new String(bytes)` | `Charset.defaultCharset()` |
 | `text.getBytes()` | `Charset.defaultCharset()` |
 
-Đây là lý do nên chọn API theo hợp đồng dữ liệu, không theo phỏng đoán về hệ điều hành hay phiên bản JDK.
+This is why you should select APIs based on the data contract, not on guesses about the OS or JDK version.
 
-## 4. Đọc file UTF-8 theo dòng
+## 4. Reading a UTF-8 File Line by Line
 
-Ví dụ đọc file văn bản UTF-8:
+Example of reading a UTF-8 text file:
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -121,15 +121,15 @@ try (BufferedReader reader =
         process(line);
     }
 }
-```
+````
 
-`process` đại diện cho xử lý nghiệp vụ của ứng dụng. Vòng lặp kết thúc khi `readLine()` trả về `null`, nghĩa là đã hết dữ liệu.
+`process` represents the application's business processing. The loop ends when `readLine()` returns `null`, meaning end of data has been reached.
 
-`readLine()` nhận diện dấu kết thúc dòng `\n`, `\r` và `\r\n`, nhưng chuỗi trả về **không chứa** dấu kết thúc dòng. Một dòng trống trả về `""`, khác với `null` ở cuối file.
+`readLine()` recognizes `\n`, `\r`, and `\r\n` line endings, but the returned string **does not contain** the line-ending characters. A blank line returns `""`, distinct from `null` at end-of-file.
 
-Nếu file được quy định bằng ISO-8859-1, thay charset tại chính điểm mở file:
+If the file is specified in ISO-8859-1, switch the charset right at the file-opening site:
 
-```java
+````java
 try (BufferedReader reader = Files.newBufferedReader(
         Path.of("partner-export.txt"),
         StandardCharsets.ISO_8859_1)) {
@@ -138,15 +138,15 @@ try (BufferedReader reader = Files.newBufferedReader(
         process(line);
     }
 }
-```
+````
 
-Không giải mã dữ liệu theo charset khác chỉ vì kết quả hiển thị trông có vẻ dễ đọc hơn. Hãy xác định encoding từ hợp đồng của bên tạo file, metadata hoặc định dạng chuẩn.
+Do not decode data with another charset just because the displayed output looks easier to read. Determine the encoding from the producer's contract, metadata, or standard format.
 
-### Giữ nguyên ký tự xuống dòng
+### Preserving Line-Ending Characters
 
-Vì `readLine()` bỏ separator, đọc từng dòng rồi ghi lại bằng `newLine()` có thể thay đổi newline ban đầu. Nếu cần giữ nguyên chuỗi ký tự bao gồm `\r`, `\n`, hãy đọc theo khối:
+Because `readLine()` strips separators, reading line by line and writing back with `newLine()` can alter the original newlines. If you need to preserve the character sequence including `\r` and `\n`, read in chunks:
 
-```java
+````java
 try (var reader = Files.newBufferedReader(
         Path.of("input.txt"), StandardCharsets.UTF_8)) {
     StringBuilder content = new StringBuilder();
@@ -157,15 +157,15 @@ try (var reader = Files.newBufferedReader(
         content.append(buffer, 0, count);
     }
 }
-```
+````
 
-Cách này giữ nguyên ký tự newline sau khi decode, nhưng vẫn không bảo toàn byte gốc nếu nội dung byte đã được chuyển mã. Nếu cần copy byte-for-byte, dùng `Files.copy` hoặc byte stream thay vì reader/writer.
+This approach preserves newline characters after decoding, though it still does not preserve raw original bytes if the byte content underwent transcoding. If you need a byte-for-byte copy, use `Files.copy` or byte streams instead of readers/writers.
 
-## 5. Ghi file UTF-8 với `Files.newBufferedWriter`
+## 5. Writing a UTF-8 File with `Files.newBufferedWriter`
 
-Ví dụ ghi nội dung mới:
+Example of writing new content:
 
-```java
+````java
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -181,29 +181,29 @@ try (BufferedWriter writer =
     writer.write("Tiếng Việt có dấu 🌍");
     writer.newLine();
 }
-```
+````
 
-`BufferedWriter` đệm ký tự trước khi chuyển xuống tầng ghi byte. Charset UTF-8 được áp dụng bởi writer do `Files.newBufferedWriter` tạo ra. Ứng dụng không phải tự tạo `OutputStreamWriter` trong trường hợp thông thường.
+`BufferedWriter` buffers characters before sending them to the byte-writing layer. The UTF-8 charset is applied by the writer created by `Files.newBufferedWriter`. The application does not need to instantiate `OutputStreamWriter` manually in normal cases.
 
-`newLine()` ghi line separator của nền tảng hiện tại. Nếu file format yêu cầu LF cố định, ghi `writer.write('\n')`; nếu yêu cầu CRLF, ghi `writer.write("\r\n")`. Không giả định mọi định dạng văn bản đều cho phép thay newline theo hệ điều hành.
+`newLine()` writes the current platform's line separator. If the file format mandates fixed LF, write `writer.write('\n')`; if it mandates CRLF, write `writer.write("\r\n")`. Do not assume every text format allows varying newlines by operating system.
 
-Nếu không truyền options, file cũ bị truncate. Hãy chọn rõ chế độ mở trước khi dùng writer trong nghiệp vụ có dữ liệu cần giữ.
+If no options are passed, an existing file is truncated. Explicitly choose the open mode before using the writer in business logic where existing data must be kept.
 
-## 6. Chọn `OpenOption`: tạo mới, ghi đè, append
+## 6. Choosing `OpenOption`: Create New, Overwrite, Append
 
-`OpenOption` mô tả cách file được mở. Các tùy chọn phổ biến thuộc `StandardOpenOption`.
+`OpenOption` describes how a file is opened. Common options belong to `StandardOpenOption`.
 
-| Mục tiêu | Options | Hành vi |
+| Goal | Options | Behavior |
 | --- | --- | --- |
-| Ghi mới hoặc thay nội dung file cũ | Không truyền options | Tương đương `CREATE`, `TRUNCATE_EXISTING`, `WRITE` |
-| Tạo nếu chưa có rồi nối cuối file | `CREATE`, `APPEND` | Giữ byte cũ, ghi nội dung mới ở cuối |
-| Chỉ tạo file mới, không ghi đè file tồn tại | `CREATE_NEW`, `WRITE` | Ném `FileAlreadyExistsException` nếu file đã có |
-| Ghi vào file đã tồn tại, cắt nội dung cũ | `WRITE`, `TRUNCATE_EXISTING` | Không tự tạo file mới |
-| Mở file đã tồn tại để ghi mà không truncate | `WRITE` | Bắt đầu ghi từ đầu file; không tự tạo hoặc cắt ngắn file, phần byte cũ phía sau vùng ghi có thể vẫn còn |
+| Write new or replace old file content | No options passed | Equivalent to `CREATE`, `TRUNCATE_EXISTING`, `WRITE` |
+| Create if absent, then append at end of file | `CREATE`, `APPEND` | Keeps old bytes, writes new content at the end |
+| Create only a new file, never overwrite existing | `CREATE_NEW`, `WRITE` | Throws `FileAlreadyExistsException` if the file already exists |
+| Write to an existing file, truncate old content | `WRITE`, `TRUNCATE_EXISTING` | Does not create a new file |
+| Open existing file to write without truncating | `WRITE` | Starts writing from the beginning of the file; does not create or truncate the file, old trailing bytes beyond the written region may remain |
 
-### 6.1. Append UTF-8
+### 6.1. Appending UTF-8
 
-```java
+````java
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -220,15 +220,15 @@ try (BufferedWriter writer = Files.newBufferedWriter(
     writer.write("INFO|đã xử lý xong");
     writer.newLine();
 }
-```
+````
 
-`CREATE` cho phép tạo file nếu chưa tồn tại; `APPEND` yêu cầu ghi ở cuối file. Khi append vào file có sẵn, charset của phần mới phải tương thích với charset của toàn bộ nội dung cũ.
+`CREATE` allows creating the file if it does not exist; `APPEND` requests writing at the end of the file. When appending to an existing file, the charset of the new part must match the charset of the entire existing content.
 
-`APPEND` không tự thêm newline, delimiter, BOM hay dấu phân cách record. Ví dụ file cũ kết thúc bằng `record-A` mà không có newline, nếu writer ghi `record-B` thì kết quả có thể thành `record-Arecord-B`. Hãy tự xác định separator của định dạng.
+`APPEND` does not automatically add a newline, delimiter, BOM, or record separator. For example, if the old file ends with `record-A` without a newline, writing `record-B` can result in `record-Arecord-B`. Manage the format's separator explicitly.
 
-### 6.2. `CREATE_NEW` để tránh ghi đè ngoài ý muốn
+### 6.2. `CREATE_NEW` to Avoid Unintended Overwrites
 
-```java
+````java
 try (BufferedWriter writer = Files.newBufferedWriter(
         Path.of("daily-report.txt"),
         StandardCharsets.UTF_8,
@@ -237,23 +237,23 @@ try (BufferedWriter writer = Files.newBufferedWriter(
     writer.write("Báo cáo ngày mới");
     writer.newLine();
 }
-```
+````
 
-Nếu đường dẫn đã tồn tại, thao tác mở file thất bại với `FileAlreadyExistsException`. Đây là lựa chọn hữu ích khi tên file phải duy nhất và việc ghi đè có thể làm mất dữ liệu.
+If the path already exists, opening the file fails with `FileAlreadyExistsException`. This option is useful when filenames must be unique and overwriting could cause data loss.
 
-### 6.3. Kết hợp option không hợp lệ
+### 6.3. Invalid Option Combinations
 
-Không kết hợp `APPEND` và `TRUNCATE_EXISTING` cho cùng một lần mở vì ý nghĩa mâu thuẫn. `Files.newBufferedWriter` ném `IllegalArgumentException` nếu nhận tổ hợp options không hợp lệ. Một số option có thể không được file system provider hỗ trợ và gây `UnsupportedOperationException`.
+Do not combine `APPEND` and `TRUNCATE_EXISTING` on the same open call because their meanings conflict. `Files.newBufferedWriter` throws `IllegalArgumentException` if given an invalid option combination. Some options may not be supported by a filesystem provider and throw `UnsupportedOperationException`.
 
-Không truyền `READ` để kỳ vọng writer vừa đọc vừa ghi; `BufferedWriter` là API ghi ký tự. Khi cần đọc/ghi tại vị trí tùy ý, xem xét `SeekableByteChannel` hoặc API khác với hợp đồng phù hợp.
+Do not pass `READ` expecting the writer to both read and write; `BufferedWriter` is a character-writing API. When random-access reading/writing is needed, consider `SeekableByteChannel` or another API with an appropriate contract.
 
-## 7. Xử lý byte không hợp lệ và lỗi chuyển mã
+## 7. Handling Invalid Bytes and Transcoding Errors
 
-### 7.1. Lỗi decode khi đọc
+### 7.1. Decode Errors When Reading
 
-Với overload có charset, Javadoc quy định các thao tác đọc trên reader ném `IOException` nếu gặp chuỗi byte malformed hoặc unmappable theo charset đó.
+For the charset overloads, the Javadoc specifies that read operations on the reader throw `IOException` when encountering malformed or unmappable byte sequences for that charset.
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -269,20 +269,20 @@ try (BufferedReader reader =
         process(line);
     }
 } catch (IOException e) {
-    // Có thể là lỗi mở/đọc file hoặc byte không hợp lệ theo UTF-8.
+    // May be a file open/read error or invalid UTF-8 bytes.
     reportInvalidInput(e);
 }
-```
+````
 
-Lỗi chuyển mã có thể xuất hiện **khi đọc**, không nhất thiết ngay lúc gọi `newBufferedReader`, bởi dữ liệu được tiêu thụ dần. Nếu file thực sự dùng ISO-8859-1, hãy dùng `StandardCharsets.ISO_8859_1` theo hợp đồng nguồn.
+Transcoding errors can occur **while reading**, not necessarily at the moment `newBufferedReader` is called, because data is consumed incrementally. If the file actually uses ISO-8859-1, use `StandardCharsets.ISO_8859_1` per the source contract.
 
-Không tự động thử nhiều charset cho đến khi có kết quả “đọc được”. Một chuỗi byte có thể được diễn giải theo nhiều charset khác nhau; hiển thị có vẻ hợp lý không chứng minh nội dung gốc đúng.
+Do not automatically try multiple charsets until a "readable" result appears. A byte sequence can be interpreted in multiple charsets; plausible-looking output does not prove the original content is accurate.
 
-### 7.2. Lỗi encode khi ghi
+### 7.2. Encode Errors When Writing
 
-Với `Files.newBufferedWriter(path, charset, options)`, thao tác ghi ném `IOException` nếu nội dung không thể mã hóa bằng charset chỉ định. Do writer có buffer, lỗi unmappable/malformed có thể chỉ xuất hiện khi gọi `write`, `flush` hoặc `close`.
+With `Files.newBufferedWriter(path, charset, options)`, writing throws `IOException` if content cannot be encoded in the specified charset. Because the writer is buffered, unmappable/malformed errors may only surface during `write`, `flush`, or `close`.
 
-```java
+````java
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -293,24 +293,24 @@ try (BufferedWriter writer = Files.newBufferedWriter(
         Path.of("ascii.txt"), StandardCharsets.US_ASCII)) {
     writer.write("Tiếng Việt");
 } catch (IOException e) {
-    // US-ASCII không thể biểu diễn các ký tự tiếng Việt.
+    // US-ASCII cannot represent Vietnamese characters.
     reportEncodingFailure(e);
 }
-```
+````
 
-UTF-8 có thể biểu diễn mọi Unicode scalar value hợp lệ. Charset giới hạn như US-ASCII hoặc ISO-8859-1 không biểu diễn được toàn bộ nội dung Unicode. Chọn charset theo định dạng đích và xử lý lỗi thay vì âm thầm làm mất ký tự.
+UTF-8 can represent every valid Unicode scalar value. Restricted charsets like US-ASCII or ISO-8859-1 cannot represent all Unicode content. Choose the charset per the target format and handle errors rather than silently dropping characters.
 
-## 8. Buffer mặc định, readLine, newLine và flush
+## 8. Default Buffer, readLine, newLine, and flush
 
-Hai phương thức `Files.newBufferedReader` và `Files.newBufferedWriter` trả về wrapper đã có buffer mặc định. Chữ ký API không có tham số `bufferSize`.
+`Files.newBufferedReader` and `Files.newBufferedWriter` return wrappers with a default buffer. The API signatures do not have a `bufferSize` parameter.
 
-- Không cần bọc thêm `BufferedReader` hoặc `BufferedWriter` chỉ để có buffer.
-- Không giả định kích thước buffer nội bộ là một con số cố định giữa các JDK.
-- Chỉ tùy chỉnh buffer khi có số đo hiệu năng hoặc yêu cầu cụ thể.
+- There is no need to wrap them in another `BufferedReader` or `BufferedWriter` just for buffering.
+- Do not assume the internal buffer size is a fixed constant across JDKs.
+- Only customize the buffer when backed by performance measurements or specific requirements.
 
-Nếu cần tự điều chỉnh kích thước, có thể dựng pipeline từ byte stream và lớp chuyển mã, rồi truyền `size` cho wrapper. Ví dụ đọc:
+If you need to tune the size yourself, you can build the pipeline from a byte stream and transcoder, then pass `size` to the wrapper. Reading example:
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -322,19 +322,19 @@ try (BufferedReader reader = new BufferedReader(
                 Files.newInputStream(Path.of("large.txt")),
                 StandardCharsets.UTF_8),
         16 * 1024)) {
-    // Xử lý từng dòng hoặc từng khối.
+    // Process line by line or chunk by chunk.
 }
-```
+````
 
-Cách này tạo một buffer ký tự với kích thước do ứng dụng chọn. Chỉ nên làm khi thật sự cần; với đa số file, `Files.newBufferedReader` là đủ.
+This creates a character buffer of an application-chosen size. Do this only when genuinely necessary; for most files, `Files.newBufferedReader` suffices.
 
-`flush()` trên `BufferedWriter` đẩy ký tự đã đệm xuống tầng ghi bên dưới. Nó không đảm bảo dữ liệu đã được đồng bộ vật lý xuống ổ đĩa. `close()` hoàn tất ghi, đóng writer và file bên dưới; try-with-resources là cách quản lý thông thường.
+`flush()` on `BufferedWriter` pushes buffered characters down to the underlying write layer. It does not guarantee data is physically synced to disk. `close()` finishes writing and closes the writer and underlying file; try-with-resources is the standard management pattern.
 
-## 9. Trách nhiệm đóng tài nguyên
+## 9. Resource Closing Responsibility
 
-Các reader/writer do `Files` tạo ra sở hữu handle file được mở trong lời gọi. Đóng reader/writer sẽ giải phóng tài nguyên tương ứng. Hãy dùng try-with-resources:
+Readers/writers created by `Files` own the file handle opened during the call. Closing the reader/writer releases the corresponding resource. Use try-with-resources:
 
-```java
+````java
 try (var reader = Files.newBufferedReader(
              Path.of("input.txt"), StandardCharsets.UTF_8);
      var writer = Files.newBufferedWriter(
@@ -345,19 +345,19 @@ try (var reader = Files.newBufferedReader(
         writer.newLine();
     }
 }
-```
+````
 
-Khi rời khối, cả reader và writer đều được đóng, kể cả khi thân khối ném ngoại lệ. Nếu lỗi chính và lỗi khi đóng cùng xảy ra, Java giữ ngoại lệ chính và ghi nhận lỗi đóng dưới dạng suppressed exception.
+Upon exiting the block, both reader and writer are closed, even if the block body throws an exception. If both a primary error and a close error occur, Java retains the primary exception and records the close error as a suppressed exception.
 
-Đừng giữ reader/writer mở lâu hơn cần thiết. Đặc biệt, nếu đọc file rồi ghi đè chính file đó, hãy đóng reader trước khi mở writer; nếu không, writer có thể truncate nội dung trong lúc reader vẫn còn sử dụng file. Với thao tác thay thế file quan trọng, cân nhắc file tạm và `Files.move` thay vì đọc/ghi đè cùng lúc.
+Do not keep readers/writers open longer than necessary. In particular, if reading a file and overwriting that same file, close the reader before opening the writer; otherwise, the writer could truncate the content while the reader is still using the file. For critical file replacements, consider a temporary file and `Files.move` instead of reading and overwriting simultaneously.
 
-## 10. Xử lý file lớn và các API liên quan
+## 10. Processing Large Files and Related APIs
 
-`Files.newBufferedReader`/`newBufferedWriter` là API streaming: dữ liệu được đọc hoặc ghi dần, phù hợp với file lớn. Đây là khác biệt với `Files.readString(path)` hoặc `Files.readAllLines(path)`, vốn cần giữ toàn bộ nội dung trong bộ nhớ.
+`Files.newBufferedReader`/`newBufferedWriter` are streaming APIs: data is read or written incrementally, suited to large files. This differs from `Files.readString(path)` or `Files.readAllLines(path)`, which hold the entire content in memory.
 
-Nếu chỉ cần xử lý từng dòng, dùng vòng lặp `readLine()`. Nếu cần pipeline dạng stream, có thể dùng `Files.lines(path, charset)`; stream này cần được đóng:
+If you just need line-by-line processing, use a `readLine()` loop. If a stream pipeline is desired, you can use `Files.lines(path, charset)`; this stream must be closed:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -367,24 +367,24 @@ try (var lines = Files.lines(
     long errors = lines.filter(line -> line.contains("ERROR")).count();
     System.out.println(errors);
 }
-```
+````
 
-`Files.lines` đọc lười theo nhu cầu tiêu thụ. Try-with-resources rất quan trọng vì stream giữ tài nguyên file mở. Nếu cần điều khiển buffer, exception handling hoặc xử lý tuần tự phức tạp, `BufferedReader` thường trực quan hơn.
+`Files.lines` reads lazily as consumed. Try-with-resources is critical because the stream holds an open file resource. When you need control over buffering, exception handling, or complex sequential processing, `BufferedReader` is often clearer.
 
-| Nhu cầu | API gợi ý |
+| Need | Suggested API |
 | --- | --- |
-| Đọc file theo dòng | `Files.newBufferedReader(path, charset)` |
-| Ghi file theo dòng/khối | `Files.newBufferedWriter(path, charset, options)` |
-| Đọc toàn bộ file vừa phải | `Files.readString(path, charset)` |
-| Ghi một chuỗi vừa phải | `Files.writeString(path, text, charset, options)` |
-| Stream các dòng để lọc/tổng hợp | `Files.lines(path, charset)` |
-| Copy nguyên byte | `Files.copy(source, target)` |
+| Read file line by line | `Files.newBufferedReader(path, charset)` |
+| Write file by lines/chunks | `Files.newBufferedWriter(path, charset, options)` |
+| Read entire moderate file | `Files.readString(path, charset)` |
+| Write a moderate string | `Files.writeString(path, text, charset, options)` |
+| Stream lines to filter/aggregate | `Files.lines(path, charset)` |
+| Copy raw bytes | `Files.copy(source, target)` |
 
-## 11. Ví dụ hoàn chỉnh: ghi mới, append và đọc lại
+## 11. Complete Example: Overwrite, Append, and Read Back
 
-Ví dụ sau ghi một file UTF-8, nối thêm một dòng rồi đọc lại. Nó dùng file tạm để không ghi đè dữ liệu người dùng:
+The following example writes a UTF-8 file, appends a line, and reads it back. It uses a temporary file so it does not overwrite user data:
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
@@ -397,14 +397,14 @@ public class BufferedFilesDemo {
         Path file = Files.createTempFile("buffered-files-", ".txt");
 
         try {
-            // Mở mặc định: CREATE + TRUNCATE_EXISTING + WRITE.
+            // Default open: CREATE + TRUNCATE_EXISTING + WRITE.
             try (BufferedWriter writer =
                     Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
                 writer.write("Cà phê");
                 writer.newLine();
             }
 
-            // Append, giữ nguyên dòng cũ.
+            // Append, preserving previous line.
             try (BufferedWriter writer = Files.newBufferedWriter(
                     file,
                     StandardCharsets.UTF_8,
@@ -429,15 +429,15 @@ public class BufferedFilesDemo {
         }
     }
 }
-```
+````
 
-Kết quả hiển thị hai dòng. File chứa byte UTF-8, còn newline do `newLine()` tạo ra phụ thuộc nền tảng. Nếu nội dung là giao thức có newline cố định, thay `newLine()` bằng separator được quy định.
+The output displays two lines. The file contains UTF-8 bytes, while the newline generated by `newLine()` depends on the platform. If the content belongs to a protocol with fixed newlines, replace `newLine()` with the specified separator.
 
-## 12. Kiểm thử hợp đồng charset và append
+## 12. Testing the Charset and Append Contract
 
-Một kiểm thử có ích nên xác minh byte đầu ra, không chỉ nhìn text trên terminal:
+A useful test verifies the output bytes, not just text displayed on a terminal:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -457,7 +457,7 @@ try {
     byte[] expected = value.getBytes(StandardCharsets.UTF_8);
 
     if (!Arrays.equals(expected, actual)) {
-        throw new AssertionError("Overload mặc định phải ghi UTF-8");
+        throw new AssertionError("Default overload must write UTF-8");
     }
 
     System.out.println(HexFormat.of().formatHex(actual));
@@ -470,38 +470,37 @@ try {
     }
 
     if (!value.equals(restored)) {
-        throw new AssertionError("Đọc lại UTF-8 không khớp");
+        throw new AssertionError("UTF-8 read-back mismatch");
     }
 } finally {
     Files.deleteIfExists(file);
 }
-```
+````
 
-Kiểm thử này xác nhận overload không charset dùng UTF-8 theo hợp đồng API. Có thể bổ sung các ca:
+This test confirms that the no-charset overloads use UTF-8 per API contract. You can add cases for:
 
-1. Đọc file có charset khác UTF-8 bằng overload `Charset` tương ứng.
-2. Đọc file có byte UTF-8 malformed và xác nhận thao tác đọc ném `IOException`.
-3. Ghi ký tự không biểu diễn được bằng charset đích và xác nhận lỗi khi write/flush/close.
-4. Append file không có newline cuối và xác nhận chương trình tự quản lý delimiter.
-5. `CREATE_NEW` khi file đã tồn tại.
-6. File rỗng, file lớn và file không tồn tại.
+1. Reading a file with a charset other than UTF-8 using the corresponding `Charset` overload.
+2. Reading a file with malformed UTF-8 bytes and verifying the read throws `IOException`.
+3. Writing characters unrepresentable in the target charset and verifying errors on write/flush/close.
+4. Appending to a file without a trailing newline and verifying the program manages delimiters itself.
+5. `CREATE_NEW` when the file already exists.
+6. Empty files, large files, and non-existent files.
 
-## 13. Những nhận định dễ nhầm
+## 13. Common Misconceptions
 
-- **“Java 18 mới làm `Files.newBufferedReader(path)` dùng UTF-8.”** Sai. Overload không charset đã quy định UTF-8 từ Java 8.
-- **“Files.newBufferedReader không truyền charset sẽ lấy default charset JVM.”** Sai. Nó tương đương overload truyền `StandardCharsets.UTF_8`.
-- **“newBufferedWriter mặc định append.”** Sai. Không truyền options sẽ tạo mới hoặc truncate file cũ.
-- **“Charset được quyết định bởi BufferedReader/BufferedWriter.”** Sai. Charset do hợp đồng Files API hoặc tham số `Charset` quyết định; lớp buffer chỉ đệm ký tự.
-- **“APPEND tự thêm newline.”** Sai. Nó chỉ ghi ở cuối file.
-- **“Lỗi charset luôn xuất hiện ngay lúc mở file.”** Sai. Lỗi decode xuất hiện khi đọc; lỗi encode có thể xuất hiện khi ghi, flush hoặc close do buffering.
-- **“File lớn nên dùng readAllLines.”** Không phù hợp nếu toàn bộ danh sách dòng không thể nằm an toàn trong bộ nhớ; dùng reader streaming.
-- **“Đóng writer chỉ giải phóng wrapper.”** Sai. Đóng writer do Files trả về cũng đóng file resource bên dưới.
+- **"Java 18 is what made `Files.newBufferedReader(path)` use UTF-8."** False. The no-charset overload has specified UTF-8 since Java 8.
+- **"Files.newBufferedReader without a charset uses the JVM default charset."** False. It is equivalent to the overload passing `StandardCharsets.UTF_8`.
+- **"newBufferedWriter appends by default."** False. Omitting options creates a new file or truncates an existing one.
+- **"The charset is decided by BufferedReader/BufferedWriter."** False. The charset is decided by the Files API contract or the `Charset` parameter; the buffering layer only buffers characters.
+- **"APPEND automatically adds a newline."** False. It only writes at the end of the file.
+- **"Charset errors always occur right when opening the file."** False. Decode errors occur when reading; encode errors may appear during write, flush, or close due to buffering.
+- **"Large files should use readAllLines."** Unsuitable if the entire list of lines cannot fit safely in memory; use a streaming reader.
+- **"Closing the writer only frees the wrapper."** False. Closing the writer returned by `Files` also closes the underlying file resource.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): hợp đồng của `newBufferedReader`, `newBufferedWriter`, charset, buffer, options và lỗi chuyển mã.
-- [StandardOpenOption — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/StandardOpenOption.html): ý nghĩa `CREATE`, `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING`, `WRITE`.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset từ Java 18 và phạm vi tác động.
-- [BufferedReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html): đọc dòng, mark/reset và buffer ký tự.
-- [BufferedWriter — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedWriter.html): ghi, `newLine()`, `flush()` và `close()`.
-
+- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): contracts for `newBufferedReader`, `newBufferedWriter`, charsets, buffers, options, and transcoding errors.
+- [StandardOpenOption — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/StandardOpenOption.html): meanings of `CREATE`, `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING`, `WRITE`.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset from Java 18 and scope of impact.
+- [BufferedReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html): reading lines, mark/reset, and character buffering.
+- [BufferedWriter — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedWriter.html): writing, `newLine()`, `flush()`, and `close()`.

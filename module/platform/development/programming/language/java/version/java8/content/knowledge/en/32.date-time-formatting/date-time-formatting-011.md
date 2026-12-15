@@ -1,60 +1,60 @@
-# Kiểm thử chuỗi ngày giờ: hợp lệ, sai định dạng và sai ngày thực tế (Java 8+)
+# Testing Date-Time Strings: Valid, Invalid Format, and Invalid Calendar Dates (Java 8+)
 
-## 1. Vì sao một chuỗi trông giống ngày chưa chắc là ngày hợp lệ?
+## 1. Why isn't a string that looks like a date necessarily valid?
 
-Giả sử hệ thống nhận ngày sinh, ngày giao hàng hoặc ngày hẹn theo mẫu **dd/MM/uuuu**. Những chuỗi dưới đây trông khá giống nhau nhưng có ý nghĩa khác nhau:
+Suppose a system accepts birth dates, delivery dates, or appointment dates in the **`dd/MM/uuuu`** pattern. The following strings look quite similar yet have different meanings:
 
-- **29/02/2024**: đúng mẫu, là ngày có thật vì 2024 nhuận.
-- **29/02/2025**: đúng mẫu ký tự nhưng **không phải ngày có thật**, vì 2025 không nhuận.
-- **31/04/2025**: đúng mẫu ký tự nhưng tháng 4 chỉ có 30 ngày.
-- **1/03/2025**: có thể là một ngày có thật khi hiểu là 01/03, nhưng **sai quy ước hai chữ số của dd**.
-- **01-03-2025**: có thể hiểu được nhưng dùng dấu phân cách không đúng contract.
-- **01/03/2025 extra**: có tiền tố đúng mẫu nhưng có dữ liệu dư ngoài định dạng.
-- **15/13/2025**: đúng dạng số/dấu phân cách, nhưng tháng 13 không thuộc lịch ISO.
-- **01/01/0000**: Java **LocalDate** chấp nhận năm 0 trong lịch ISO proleptic; nếu trường dữ liệu là ngày sinh dân sự, ứng dụng có thể phải từ chối theo chính sách.
+- **29/02/2024**: matches the pattern and is a real date because 2024 is a leap year.
+- **29/02/2025**: matches the character pattern, **yet is not a real date**, because 2025 is not a leap year.
+- **31/04/2025**: matches the character pattern, yet April only has 30 days.
+- **1/03/2025**: could represent a real date if read as 01/03, yet **violates the two-digit `dd` convention**.
+- **01-03-2025**: is understandable, yet uses a separator outside the contract.
+- **01/03/2025 extra**: has a valid prefix, yet carries trailing data outside the format.
+- **15/13/2025**: matches the numeric/separator shape, yet month 13 does not belong to the ISO calendar.
+- **01/01/0000**: Java **`LocalDate`** accepts year 0 in the proleptic ISO calendar; if the field represents a civil birth date, the application may need to reject it by policy.
 
-Vì vậy, **kiểm thử chuỗi ngày giờ phải tách ba lớp**: hình thức nhập, tính hợp lệ của ngày/giờ theo lịch, và quy tắc miền dữ liệu. Một biểu thức chính quy chỉ kiểm tra mẫu ký tự **không thể** chứng minh 31/04 là ngày có thật.
+Therefore, **testing date-time strings must separate three layers**: input shape, calendar validity of the date/time, and domain rules. A regular expression checking character patterns alone **cannot** prove April 31 is a real date.
 
-Bài này sử dụng **java.time.LocalDate**, **DateTimeFormatter**, **ResolverStyle**, **DateTimeParseException**, **YearMonth**, **MonthDay** và các kiểu hiện hành trong Java SE. Chúng có từ Java 8 và vẫn còn phù hợp. Các chương trình độc lập được kiểm thử bằng Java 17, thêm ví dụ Java 8 để làm rõ tương thích.
+This article uses **`java.time.LocalDate`**, **`DateTimeFormatter`**, **`ResolverStyle`**, **`DateTimeParseException`**, **`YearMonth`**, **`MonthDay`**, and current Java SE types. They have existed since Java 8 and remain appropriate today. Standalone programs are tested on Java 17, with a Java 8 example included to clarify compatibility.
 
-**Kết quả mong muốn:** phân biệt được các trường hợp VALID, WRONG_FORMAT và INVALID_CALENDAR_DATE, không tự sửa dữ liệu đầu vào sai, có bộ ca kiểm thử tái lập được và biết khi nào cần kiểm tra múi giờ.
+**Expected outcome:** distinguish `VALID`, `WRONG_FORMAT`, and `INVALID_CALENDAR_DATE` cases, avoid silently altering invalid inputs, build reproducible test cases, and know when time-zone validation is needed.
 
-## 2. Ba tầng xác thực cần có một contract rõ
+## 2. Three validation layers require an explicit contract
 
-| Tầng | Câu hỏi | Công cụ phù hợp | Ví dụ bị từ chối |
+| Layer | Question | Appropriate tool | Rejected examples |
 | --- | --- | --- | --- |
-| **1. Hình thức** | Chuỗi có đúng số chữ số và dấu phân cách không? | Kiểm tra cấu trúc hoặc formatter nghiêm ngặt | 1/03/2025, 01-03-2025 |
-| **2. Ngày thực tế** | Ngày/tháng/năm có tạo được LocalDate ISO không? | LocalDate.parse và ResolverStyle.STRICT | 31/04/2025, 29/02/2025 |
-| **3. Nghiệp vụ** | Ngày hợp lệ theo Java có được phép trong hệ thống không? | Kiểm tra trên LocalDate sau khi parse | Ngày sinh ở tương lai, năm 0000 nếu hệ thống chỉ cho năm dương |
+| **1. Shape** | Does the string have the exact digit counts and separators? | Structural check or strict formatter | `1/03/2025`, `01-03-2025` |
+| **2. Real calendar date** | Do day/month/year form an ISO `LocalDate`? | `LocalDate.parse` and `ResolverStyle.STRICT` | `31/04/2025`, `29/02/2025` |
+| **3. Business rules** | Is a Java-valid date permitted by the system? | Checks on `LocalDate` after parsing | Future birth date, year `0000` if system only allows positive years |
 
-Ví dụ, **01/01/0000** có thể vượt qua tầng 1 và tầng 2 nếu format dùng **uuuu**, nhưng có thể bị tầng 3 từ chối với hợp đồng "ngày sinh phải nằm trong một khoảng thời gian cho phép".
+For instance, **01/01/0000** passes Layer 1 and Layer 2 if the format uses **`uuuu`**, yet can be rejected at Layer 3 under a contract requiring "birth date must fall within an allowed time range."
 
-**Đừng gộp ba loại lỗi vào một thông báo mơ hồ** nếu người dùng cần biết cách sửa: sai mẫu cần hướng dẫn sửa cú pháp, sai ngày cần nhắc kiểm tra lịch, vi phạm nghiệp vụ cần thông báo giới hạn cụ thể.
+**Do not lump all three error types into one vague message** if users need to know how to fix them: shape errors need syntax guidance, invalid dates need a calendar reminder, and business violations need specific bounds communicated.
 
-Tuy nhiên, mã lỗi trả cho client không nhất thiết phải lộ toàn bộ nội dung ngoại lệ hệ thống. Trong log, dữ liệu ngày sinh là dữ liệu cá nhân, cần quy tắc riêng về việc ghi lại giá trị đã nhập.
+However, error codes returned to clients need not expose full internal exception details. In logs, birth dates are personal data requiring explicit policies around recording entered values.
 
-## 3. Parse trong java.time diễn ra theo hai bước
+## 3. Parsing in `java.time` occurs in two steps
 
-**DateTimeFormatter** mô hình hóa việc chuyển chuỗi thành các trường ngày giờ, rồi **resolve** các trường thành đối tượng như LocalDate.
+**`DateTimeFormatter`** models converting a string into date-time fields, then **resolving** those fields into an object like `LocalDate`.
 
-1. **Text parsing:** đọc chữ số, dấu phân cách, tên tháng, offset hoặc các trường theo pattern.
-2. **Field resolving:** kiểm tra các trường đã đọc có tạo ra một giá trị hợp lệ hay không. Chính bước này dùng **ResolverStyle**.
+1. **Text parsing:** reads digits, separators, month names, offsets, or fields per the pattern.
+2. **Field resolving:** checks whether the parsed fields produce a valid value. This step uses **`ResolverStyle`**.
 
-Khi gọi:
+When calling:
 
 ~~~java
 LocalDate date = LocalDate.parse(text, formatter);
 ~~~
 
-kết quả chỉ được xem là thành công nếu formatter đọc được input **và** tạo ra một LocalDate phù hợp. Không nên chỉ kiểm tra rằng chuỗi khớp một pattern regex rồi coi đã có ngày hợp lệ.
+the call succeeds only if the formatter parses the input **and** resolves a valid `LocalDate`. Never check only that a string matches a regex and assume you have a valid date.
 
-**DateTimeFormatter là immutable và thread-safe**, có thể tạo một lần và dùng lại để parse ở nhiều thread. Không cần tạo formatter mới cho từng lời gọi nếu mẫu và locale đã cố định.
+**`DateTimeFormatter` is immutable and thread-safe**, so it can be built once and reused across threads. There is no need to create a new formatter per call when pattern and locale are fixed.
 
-**LocalDate cũng immutable**. Khi parse thành công, một LocalDate là dữ liệu ngày đã được chuẩn hóa về cấu trúc, phù hợp để dùng trong logic, thay vì liên tục xử lý chuỗi thô.
+**`LocalDate` is also immutable**. Once parsed cleanly, a `LocalDate` is structurally normalized date data, suitable for logic rather than repeatedly manipulating raw strings.
 
-## 4. Tạo formatter nghiêm ngặt với dd/MM/uuuu
+## 4. Building a strict formatter with `dd/MM/uuuu`
 
-Với hợp đồng ngày dạng **hai chữ số ngày / hai chữ số tháng / bốn chữ số năm**, có thể tạo formatter:
+For a date contract of **two-digit day / two-digit month / four-digit year**, you can build:
 
 ~~~java
 DateTimeFormatter strictDmy =
@@ -65,31 +65,31 @@ LocalDate parsed = LocalDate.parse("29/02/2024", strictDmy);
 // 2024-02-29
 ~~~
 
-Đoạn này cần import **java.time.LocalDate**, **java.time.format.DateTimeFormatter**, **java.time.format.ResolverStyle**, **java.util.Locale**.
+This snippet requires importing **`java.time.LocalDate`**, **`java.time.format.DateTimeFormatter`**, **`java.time.format.ResolverStyle`**, and **`java.util.Locale`**.
 
-**ResolverStyle.STRICT** đảm bảo khi tạo ngày ISO, tháng/ngày phải hợp lệ. Vì vậy 29/02/2025 và 31/04/2025 không được âm thầm sửa thành ngày khác.
+**`ResolverStyle.STRICT`** ensures that when constructing an ISO date, month and day must be valid. Hence `29/02/2025` and `31/04/2025` are not silently converted into other dates.
 
-**uuuu** biểu diễn **proleptic year** (năm theo trục ISO bao gồm năm 0); **yyyy** biểu diễn **year-of-era**. Khi parse nghiêm ngặt chỉ có năm–tháng–ngày mà không có thông tin era, dùng **uuuu** giúp các trường đủ để tạo LocalDate theo ISO.
+**`uuuu`** represents **proleptic year** (ISO axis including year 0); **`yyyy`** represents **year-of-era**. When strictly parsing year–month–day without era data, using **`uuuu`** supplies sufficient fields to construct an ISO `LocalDate`.
 
-**Locale.ROOT** làm rõ lựa chọn locale đối với pattern số; nếu pattern chứa tên tháng hoặc thứ, cần chọn một locale khớp với ngôn ngữ input. Không dựa vô thức vào locale mặc định của server.
+**`Locale.ROOT`** makes the locale explicit for numeric patterns; if a pattern contains month or weekday names, pick a locale matching the input language. Never depend unconsciously on the server's default locale.
 
-### Thận trọng: kiểm tra chiều dài và chữ số
+### Caution: checking length and digits
 
-Pattern giúp đọc trường nhưng **nếu giao thức đòi hình thức tuyệt đối** như chỉ chữ số ASCII và chính xác dd/MM/uuuu, nên thêm bước xác nhận cấu trúc ở phía trước. Ví dụ mẫu của bài dùng một regex neo toàn chuỗi để bảo đảm chính xác 2/2/4 chữ số. Không nên mặc nhiên cho rằng mọi lựa chọn pattern, cấu hình parser và locale đều thực thi một chính sách ký tự Unicode/độ dài giống nhau.
+A pattern parses fields, **but if a protocol demands strict shape** such as ASCII digits only and exact `dd/MM/uuuu`, add an upfront structural check. For example, this article's sample uses a full-string anchored regex to ensure exact 2/2/4 digits. Do not assume every combination of pattern, parser config, and locale enforces the same Unicode digit/width policy.
 
-## 5. Phân biệt STRICT, SMART và LENIENT
+## 5. Distinguishing `STRICT`, `SMART`, and `LENIENT`
 
-**ResolverStyle** có ba chế độ:
+**`ResolverStyle`** has three modes:
 
-| Chế độ | Cách giải quyết trường ngày | Ý nghĩa khi kiểm thử |
+| Mode | How date fields are resolved | Meaning when testing |
 | --- | --- | --- |
-| **STRICT** | Từ chối ngày không tồn tại trong tháng/năm ISO | Phù hợp xác thực input cần đúng tuyệt đối |
-| **SMART** | Có thể điều chỉnh ngày vượt cuối tháng về ngày cuối hợp lệ | Dễ vô tình biến input sai thành ngày khác |
-| **LENIENT** | Có thể cho thành phần ngày/tháng tràn rồi cộng theo lịch | Không phù hợp khi input phải chính xác |
+| **STRICT** | Rejects dates nonexistent in the ISO month/year | Fits validation where inputs must be strictly accurate |
+| **SMART** | Can adjust days past month-end to the last valid day of the month | Easily turns invalid inputs into different dates unintentionally |
+| **LENIENT** | Can overflow day/month components using calendar arithmetic | Unsuitable when inputs must be exact |
 
-**DateTimeFormatter.ofPattern(...) mặc định dùng SMART**. Đây là điểm dễ bị bỏ qua khi viết validation.
+**`DateTimeFormatter.ofPattern(...)` defaults to `SMART`**. This is easy to overlook when writing validation.
 
-Với pattern **uuuu-MM-dd**:
+With pattern **`uuuu-MM-dd`**:
 
 ~~~java
 DateTimeFormatter base =
@@ -103,7 +103,7 @@ DateTimeFormatter lenient =
         base.withResolverStyle(ResolverStyle.LENIENT);
 ~~~
 
-Các kết quả thực nghiệm:
+Observed results:
 
 ~~~text
 strict rejects 2025-02-29: true
@@ -112,19 +112,19 @@ lenient rolls 2025-02-29: 2025-03-01
 lenient accepts month 13: 2026-01-03
 ~~~
 
-**Phân biệt quan trọng:** các chế độ resolver quyết định **cách hợp nhất các trường thành ngày giờ**, không phải cam kết bỏ qua mọi lỗi định dạng. Chuỗi dùng dấu '-' vẫn không tự khớp với một formatter đã định nghĩa dấu '/' chỉ vì đặt LENIENT.
+**Important distinction:** resolver modes determine **how fields merge into a date-time**, not a promise to ignore formatting errors. A string using `'-'` will still fail to match a formatter expecting `'/'` even under `LENIENT`.
 
-Nếu đang xác nhận ngày sinh, ngày đáo hạn, ngày xuất hóa đơn hoặc dữ liệu pháp lý, **không nên âm thầm chuyển 29/02/2025 thành 28/02 hay 01/03** trừ khi đó là chính sách nghiệp vụ được đặc tả rõ ràng.
+When validating birth dates, maturity dates, invoice dates, or legal records, **never silently turn 29/02/2025 into 28/02 or 01/03** unless that is an explicitly specified business policy.
 
-## 6. Bẫy yyyy, uuuu và YYYY trong pattern
+## 6. `yyyy`, `uuuu`, and `YYYY` traps in patterns
 
-Các chữ hoa/thường trong DateTimeFormatter có ý nghĩa riêng:
+Uppercase and lowercase letters in `DateTimeFormatter` carry distinct meanings:
 
-- **u / uuuu**: proleptic year.
-- **y / yyyy**: year-of-era.
-- **Y / YYYY**: week-based-year, phụ thuộc hệ thống tuần/locale, **không** phải năm lịch thông thường.
+- **`u` / `uuuu`**: proleptic year.
+- **`y` / `yyyy`**: year-of-era.
+- **`Y` / `YYYY`**: week-based-year, dependent on week/locale system, **not** the ordinary calendar year.
 
-Đối với parse nghiêm ngặt của một LocalDate theo mẫu ngày/tháng/năm không có era, nên dùng **uuuu**.
+For strict parsing of a `LocalDate` in day/month/year form without an era, use **`uuuu`**.
 
 ~~~java
 DateTimeFormatter strictUuuu =
@@ -136,15 +136,15 @@ DateTimeFormatter strictYyyy =
                 .withResolverStyle(ResolverStyle.STRICT);
 ~~~
 
-Với input **01/05/2025**, formatter **strictUuuu** tạo được LocalDate. Formatter **strictYyyy** chỉ có YEAR_OF_ERA mà không có ERA; khi resolve nghiêm ngặt thành LocalDate, phép parse có thể bị từ chối. Chương trình Java 8 ở phần 12 xác nhận trường hợp này.
+With input **`01/05/2025`**, **`strictUuuu`** produces a `LocalDate`. **`strictYyyy`** has only `YEAR_OF_ERA` without `ERA`; under strict resolution to `LocalDate`, parsing is rejected. The Java 8 program in Section 12 confirms this case.
 
-**Không dùng YYYY thay cho uuuu chỉ vì cả hai trông giống bốn chữ số năm.** Gần cuối/đầu năm, năm tính theo tuần có thể khác năm lịch. Một sai sót pattern có thể khiến chuỗi ngày hẹn bị đưa sang năm khác mà không nhận ra qua test ở giữa năm.
+**Do not use `YYYY` in place of `uuuu` just because both look like four year digits.** Near the start/end of a year, week-based-year can differ from calendar year. A pattern mistake can shift scheduled dates into another year without failing mid-year tests.
 
-**Khuyến nghị:** dùng các formatter ISO có sẵn khi giao thức dùng ISO, hoặc pattern rõ ràng **dd/MM/uuuu** kèm STRICT khi hệ thống đòi ngày/tháng/năm.
+**Recommendation:** use built-in ISO formatters when the protocol uses ISO, or an explicit **`dd/MM/uuuu`** pattern with `STRICT` when the system mandates day/month/year.
 
-## 7. ISO_LOCAL_DATE và LocalDate.parse mặc định
+## 7. `ISO_LOCAL_DATE` and default `LocalDate.parse`
 
-Khi input theo chuẩn ISO **uuuu-MM-dd**, Java cung cấp parser có sẵn:
+When input follows the ISO standard **`uuuu-MM-dd`**, Java provides a built-in parser:
 
 ~~~java
 LocalDate leap = LocalDate.parse("2024-02-29");
@@ -155,56 +155,56 @@ LocalDate other = LocalDate.parse(
 // 2025-05-01
 ~~~
 
-**DateTimeFormatter.ISO_LOCAL_DATE** là formatter ISO ngày cục bộ, có chế độ kiểm tra ngày nghiêm ngặt. **LocalDate.parse(text)** sử dụng ISO_LOCAL_DATE.
+**`DateTimeFormatter.ISO_LOCAL_DATE`** is the ISO local-date formatter, configured with strict date checking. **`LocalDate.parse(text)`** uses `ISO_LOCAL_DATE`.
 
-Do đó:
+Therefore:
 
 ~~~java
-// Không thành công:
+// Does not succeed:
 // LocalDate.parse("2025-02-29");
 ~~~
 
-Sẽ phát sinh **DateTimeParseException**, thay vì coi 2025-02-29 là một ngày hợp lệ. Tương tự, input **01/05/2025** không phải định dạng ISO mặc định; muốn dùng dd/MM/uuuu phải truyền formatter đúng.
+throws **`DateTimeParseException`**, rather than accepting `2025-02-29` as valid. Likewise, **`01/05/2025`** is not the default ISO format; to parse `dd/MM/uuuu`, pass the right formatter.
 
-**Không tự thay '-' bằng '/' trước khi parse** như một giải pháp chung. Một API cần xác định chính xác hình thức mà nó nhận. Nếu chấp nhận nhiều format, hãy công bố chúng, xử lý từng format theo thứ tự được chỉ định và kiểm thử tính không mơ hồ.
+**Do not blindly replace `'-'` with `'/'` before parsing** as a general workaround. An API should define the exact shape it accepts. If multiple formats must be supported, document them, try each in a defined order, and test against ambiguity.
 
-## 8. Bảng ca kiểm thử: đúng ngày, sai mẫu, sai lịch
+## 8. Test case table: valid date, wrong format, invalid calendar
 
-Bộ kiểm thử dưới đây dùng hợp đồng **dd/MM/uuuu**, đúng hai chữ số ngày và tháng, đúng bốn chữ số năm ISO và ký tự '/'.
+The test suite below uses the **`dd/MM/uuuu`** contract: exact two-digit day and month, four-digit ISO year, and `'/'` separators.
 
-| Input | Kết quả mong muốn | Giải thích |
+| Input | Expected result | Explanation |
 | --- | --- | --- |
-| 29/02/2024 | VALID | Năm 2024 nhuận |
-| 01/03/2025 | VALID | Ngày có thật |
-| 31/12/1999 | VALID | Ngày có thật |
-| 29/02/2000 | VALID | Năm 2000 nhuận |
-| 01/01/0000 | VALID về java.time | Proleptic ISO cho phép năm 0; nghiệp vụ có thể cấm |
-| 29/02/2025 | INVALID_CALENDAR_DATE | 2025 không nhuận |
-| 31/04/2025 | INVALID_CALENDAR_DATE | Tháng 4 có 30 ngày |
-| 15/13/2025 | INVALID_CALENDAR_DATE | Tháng 13 không hợp lệ |
-| 00/01/2025 | INVALID_CALENDAR_DATE | Không có ngày 0 |
-| 32/01/2025 | INVALID_CALENDAR_DATE | Không có ngày 32 |
-| 29/02/1900 | INVALID_CALENDAR_DATE | Năm 1900 không nhuận |
-| 1/03/2025 | WRONG_FORMAT | Thiếu chữ số 0 ở ngày |
-| 01-03-2025 | WRONG_FORMAT | Sai dấu phân cách |
-| 01/03/25 | WRONG_FORMAT | Năm chỉ hai chữ số |
-| 01/03/2025x | WRONG_FORMAT | Có dữ liệu dư cuối |
-| Đầu chuỗi có khoảng trắng | WRONG_FORMAT | Không khớp toàn chuỗi |
-| Chuỗi rỗng | WRONG_FORMAT | Thiếu dữ liệu |
-| null | WRONG_FORMAT | Không có chuỗi để parse |
+| `29/02/2024` | `VALID` | 2024 is a leap year |
+| `01/03/2025` | `VALID` | Real date |
+| `31/12/1999` | `VALID` | Real date |
+| `29/02/2000` | `VALID` | 2000 is a leap year |
+| `01/01/0000` | `VALID` for `java.time` | Proleptic ISO permits year 0; business logic may forbid it |
+| `29/02/2025` | `INVALID_CALENDAR_DATE` | 2025 is not a leap year |
+| `31/04/2025` | `INVALID_CALENDAR_DATE` | April has 30 days |
+| `15/13/2025` | `INVALID_CALENDAR_DATE` | Month 13 is invalid |
+| `00/01/2025` | `INVALID_CALENDAR_DATE` | No day 0 |
+| `32/01/2025` | `INVALID_CALENDAR_DATE` | No day 32 |
+| `29/02/1900` | `INVALID_CALENDAR_DATE` | 1900 is not a leap year |
+| `1/03/2025` | `WRONG_FORMAT` | Missing leading zero on day |
+| `01-03-2025` | `WRONG_FORMAT` | Wrong separator |
+| `01/03/25` | `WRONG_FORMAT` | Two-digit year |
+| `01/03/2025x` | `WRONG_FORMAT` | Trailing character |
+| Leading whitespace | `WRONG_FORMAT` | Fails full-string match |
+| Empty string | `WRONG_FORMAT` | Missing data |
+| `null` | `WRONG_FORMAT` | No string to parse |
 
-**Năm nhuận:** thường chia hết cho 4, nhưng năm thế kỷ chỉ nhuận nếu chia hết cho 400. **2000 là năm nhuận**, **1900 không phải năm nhuận**. Đó là lý do phải có test cho cả hai; chỉ kiểm tra year % 4 == 0 là thiếu.
+**Leap years:** generally divisible by 4, yet century years are leap only if divisible by 400. **2000 is a leap year**, **1900 is not a leap year**. That is why tests must include both; checking only `year % 4 == 0` is wrong.
 
-**Tính hợp lệ về java.time chưa đồng nghĩa tính hợp lệ của người dùng:** ngày sinh năm 0, ngày ở tương lai hay ngày ngoài khoảng dữ liệu hệ thống có thể phải bị từ chối ở tầng domain.
+**Validity in `java.time` does not mean business validity:** a year-0 birth date, a future date, or a date outside system bounds may still need rejection in the domain layer.
 
-## 9. Phân loại lỗi bằng kiểm tra hình thức và parser nghiêm ngặt
+## 9. Classifying errors with shape checking and a strict parser
 
-Đôi khi ứng dụng cần trả về hai mã lỗi riêng:
+Sometimes an application needs to return two separate error codes:
 
-- **WRONG_FORMAT:** thiếu chữ số, sai dấu, ký tự lạ, khoảng trắng không được phép, null.
-- **INVALID_CALENDAR_DATE:** đúng đúng hình thức nhưng tổ hợp năm/tháng/ngày không tồn tại trong LocalDate ISO.
+- **`WRONG_FORMAT`:** missing digits, wrong separator, unexpected character, disallowed whitespace, null.
+- **`INVALID_CALENDAR_DATE`:** right shape, yet the year/month/day combination does not exist as an ISO `LocalDate`.
 
-Có thể chia làm hai bước:
+This can be split into two steps:
 
 ~~~java
 private static final Pattern SHAPE =
@@ -226,17 +226,17 @@ static String classify(String input) {
 }
 ~~~
 
-Đây là **đoạn mã thuộc một class** cần import java.util.regex.Pattern, java.time.LocalDate, java.time.format.* và java.util.Locale; chương trình đầy đủ ở phần 10.
+This is a **code snippet inside a class** requiring imports for `java.util.regex.Pattern`, `java.time.LocalDate`, `java.time.format.*`, and `java.util.Locale`; the complete program is in Section 10.
 
-**Regex chỉ là bước cấu trúc.** Nó vẫn cho **29/02/2025**, **31/04/2025** và **15/13/2025** qua được. Chính LocalDate.parse với STRICT mới xác nhận ngày có thật. Không dùng riêng regex làm validator ngày.
+**Regex is only the structural step.** It still lets **`29/02/2025`**, **`31/04/2025`**, and **`15/13/2025`** through. Only `LocalDate.parse` with `STRICT` confirms the date actually exists. Never use a regex alone as a date validator.
 
-**Regex này cố ý giới hạn chữ số ASCII [0-9]**, không dùng một ký hiệu số bất kỳ. Với quốc tế hóa chữ số (Arabic-Indic, v.v.), ứng dụng phải thiết kế hợp đồng khác và kiểm thử DecimalStyle/locale tương ứng.
+**This regex intentionally restricts digits to ASCII `[0-9]`**, not arbitrary numeral characters. For internationalized numerals (Arabic-Indic, etc.), the application must design a different contract and test `DecimalStyle`/locale accordingly.
 
-**Không lấy getErrorIndex() làm bộ phân loại duy nhất.** DateTimeParseException có thông tin lỗi khi parse, nhưng vị trí lỗi không nói chắc đó là lỗi hình thức hay sai lịch trong mọi formatter. Muốn mã lỗi tách bạch, cần một contract input rõ và bộ kiểm tra theo các bước có nghĩa.
+**Do not rely on `getErrorIndex()` as the sole classifier.** `DateTimeParseException` carries parse diagnostic info, yet the error index does not reliably distinguish shape vs. calendar faults across all formatters. For cleanly separated error codes, define an explicit input contract and meaningful validation steps.
 
-## 10. Chương trình Java 17 độc lập: 18 test có đối chiếu kỳ vọng
+## 10. Standalone Java 17 program: 18 tests verified against expectations
 
-Tạo tệp **StrictDateInputDemo.java**:
+Create **`StrictDateInputDemo.java`**:
 
 ~~~java
 import java.time.LocalDate;
@@ -306,14 +306,14 @@ public class StrictDateInputDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 hoặc cao hơn:
+Compile/run on JDK 17 or higher:
 
 ~~~bash
 javac StrictDateInputDemo.java
 java StrictDateInputDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 29/02/2024 -> VALID:2024-02-29
@@ -337,15 +337,15 @@ null -> WRONG_FORMAT
 PASS: 18/18
 ~~~
 
-**Cơ chế test:** mỗi ca khai báo **input và kết quả dự kiến**. Vòng lặp so bằng **String.equals** và ném **AssertionError** nếu khác; vì vậy chương trình không phụ thuộc JVM có bật tùy chọn **-ea** hay không. Chạy thành công chỉ khi cả 18 ca trả đúng. Đây là bộ test đơn giản không cần thư viện bên ngoài.
+**Test mechanism:** each case declares **input and expected result**. The loop compares with **`String.equals`** and throws **`AssertionError`** on mismatch, so the program does not depend on whether the JVM is launched with **`-ea`**. It exits cleanly only when all 18 cases pass. This is a simple self-contained suite with zero external dependencies.
 
-**Tại sao dùng record?** **record Case(...)** là cú pháp chính thức từ Java 16, nên chương trình độc lập này chạy trên Java 17+. Các API LocalDate, DateTimeFormatter và ResolverStyle đều đã có từ Java 8. Phần 12 có chương trình thuần Java 8 để kiểm tra một số quy tắc quan trọng.
+**Why use `record`?** **`record Case(...)`** is official syntax since Java 16, so this standalone program requires Java 17+. `LocalDate`, `DateTimeFormatter`, and `ResolverStyle` have all existed since Java 8. Section 12 gives a pure Java 8 program verifying key rules.
 
-## 11. Ví dụ runnable thứ hai: ba resolver và các kiểu dữ liệu ngày khác nhau
+## 11. Second runnable example: three resolvers and different date types
 
-Chương trình này tách rõ việc kiểm tra **định dạng và giá trị ngày**, đồng thời minh họa một chuỗi LocalDateTime có thể đúng hình thức nhưng không phải giờ thực tại một zone đang chuyển DST.
+This program separates **format and date value checks**, while demonstrating a `LocalDateTime` string that is syntactically valid yet not a real wall-clock time in a zone undergoing a DST transition.
 
-Tạo tệp **DateResolverSemanticsDemo.java**:
+Create **`DateResolverSemanticsDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -411,14 +411,14 @@ public class DateResolverSemanticsDemo {
 }
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 javac DateResolverSemanticsDemo.java
 java DateResolverSemanticsDemo
 ~~~
 
-**Stdout đúng đã kiểm chứng:**
+**Verified correct stdout:**
 
 ~~~text
 strict rejects 2025-02-29: true
@@ -436,13 +436,13 @@ gap valid offsets: 0
 overlap valid offsets: 2
 ~~~
 
-**Tính đúng:** chương trình chạy với dữ liệu ngày cố định, không lấy ngày hiện tại. Hai trường hợp Europe/Paris kiểm tra **ZoneRules** của JDK. Đối với lịch tương lai, các quy tắc múi giờ có thể được cập nhật theo dữ liệu tzdb, vì vậy cần kiểm thử phiên bản tzdb triển khai.
+**Determinism:** the program uses fixed dates, never reading current time. Both `Europe/Paris` cases inspect the JDK's **`ZoneRules`**. For future schedules, time-zone rules can update via tzdb releases, so test against the deployed tzdb version.
 
-## 12. Chương trình tương thích Java 8: uuuu và yyyy
+## 12. Java 8-compatible program: `uuuu` and `yyyy`
 
-Khi phải hỗ trợ runtime Java 8, vẫn có **java.time** và **ResolverStyle.STRICT**. Không cần chuyển sang API parse ngày giờ cũ.
+When targeting a Java 8 runtime, **`java.time`** and **`ResolverStyle.STRICT`** are already available. There is no need to fall back to legacy date-time parsing APIs.
 
-Tạo **YearPatternJava8Demo.java**:
+Create **`YearPatternJava8Demo.java`**:
 
 ~~~java
 import java.time.*;
@@ -477,7 +477,7 @@ public class YearPatternJava8Demo {
 }
 ~~~
 
-Lệnh chạy (mã đã được biên dịch với mục tiêu Java 8):
+Run command (compiled targeting Java 8):
 
 ~~~bash
 javac YearPatternJava8Demo.java
@@ -492,13 +492,13 @@ strict yyyy no era: true
 bad calendar: true
 ~~~
 
-**Phân biệt phiên bản:** chương trình này chỉ dùng API và cú pháp có từ Java 8. Chương trình 18 ca ở phần 10 dùng **record** nên cần Java 17+.
+**Version distinction:** this program uses only Java 8 APIs and syntax. The 18-case program in Section 10 uses **`record`** and collection factories, requiring Java 17+.
 
-## 13. Sai định dạng khác sai ngày thực tế như thế nào?
+## 13. How does wrong format differ from invalid calendar date?
 
-Một validator nên diễn đạt rõ các trường hợp:
+A validator should clearly express each category:
 
-**Sai định dạng (lexical/shape):**
+**Wrong format (lexical/shape):**
 
 ~~~text
 1/03/2025
@@ -507,9 +507,9 @@ Một validator nên diễn đạt rõ các trường hợp:
 01/03/2025 extra
 ~~~
 
-Những chuỗi đó có thể mang ý nghĩa ngày trong cách đọc của con người, nhưng không đúng contract **dd/MM/uuuu** với dấu '/' và độ dài cố định.
+These strings might look like dates to a human reader, yet violate the **`dd/MM/uuuu`** contract with `'/'` and fixed width.
 
-**Sai ngày thực tế (calendar invalid):**
+**Invalid calendar date:**
 
 ~~~text
 29/02/2025
@@ -519,24 +519,24 @@ Những chuỗi đó có thể mang ý nghĩa ngày trong cách đọc của con
 29/02/1900
 ~~~
 
-Các chuỗi này đều khớp biểu thức **[0-9]{2}/[0-9]{2}/[0-9]{4}**, nhưng LocalDate ISO không thể tạo ngày tương ứng.
+These all match **`[0-9]{2}/[0-9]{2}/[0-9]{4}`**, yet no ISO `LocalDate` exists for them.
 
-**Hợp lệ về mặt Java nhưng sai nghiệp vụ:**
+**Valid in Java, invalid by business rules:**
 
 ~~~text
 01/01/0000
 31/12/2999
 ~~~
 
-LocalDate hỗ trợ khoảng năm rộng theo lịch proleptic. Một ngày sinh năm 0000 hoặc 2999 có thể không có ý nghĩa trong ứng dụng. Cần một quy tắc domain bổ sung, ví dụ ngày sinh nằm trong khoảng cho phép và không sau ngày tham chiếu. Không đưa các quy tắc như "phải từ 1900" vào validator chung nếu sản phẩm chưa yêu cầu.
+`LocalDate` supports a wide range of proleptic years. A birth date in year `0000` or `2999` may make no sense in the application. Add a domain rule, e.g., birth date within an allowed range and not after a reference date. Avoid hardcoding rules like "must be >= 1900" inside a generic date validator unless the product specifies it.
 
-## 14. Kiểm tra năm nhuận đúng cách
+## 14. Checking leap years properly
 
-Trong lịch Gregorian mà LocalDate ISO sử dụng:
+In the Gregorian calendar used by ISO `LocalDate`:
 
-- Năm chia hết cho 4 thường là năm nhuận.
-- Nếu chia hết cho 100 thì **không** nhuận, trừ khi còn chia hết cho 400.
-- Vì vậy năm 2000 nhuận, năm 1900 không nhuận; năm 2024 nhuận, 2025 không nhuận.
+- Years divisible by 4 are normally leap years.
+- If divisible by 100, they are **not** leap years unless also divisible by 400.
+- Thus 2000 is leap, 1900 is not; 2024 is leap, 2025 is not.
 
 ~~~java
 System.out.println(Year.isLeap(2024)); // true
@@ -545,28 +545,28 @@ System.out.println(Year.isLeap(1900)); // false
 System.out.println(Year.isLeap(2000)); // true
 ~~~
 
-Đây là mã minh họa bên trong một method có import java.time.Year.
+This is illustrative code inside a method importing `java.time.Year`.
 
-**Không cần tự triển khai thuật toán năm nhuận chỉ để xác thực một LocalDate.** DateTimeFormatter ở STRICT và LocalDate.parse đã kiểm tra xem 29/02 có hợp lệ theo năm/tháng tương ứng hay không. Year.isLeap có ích nếu UI hoặc nghiệp vụ cần chủ động tính số ngày trong tháng.
+**Do not re-implement leap-year arithmetic just to validate a `LocalDate`.** `DateTimeFormatter` under `STRICT` and `LocalDate.parse` already verify whether Feb 29 is valid for that year/month. `Year.isLeap` is useful if UI or business logic needs to compute days in a month proactively.
 
-Các test nên chứa **29/02/2024**, **29/02/2025**, **29/02/1900** và **29/02/2000** để phát hiện code tự viết đơn giản quá mức.
+Tests should include **29/02/2024**, **29/02/2025**, **29/02/1900**, and **29/02/2000** to catch oversimplified custom logic.
 
-## 15. Xác thực ngày không đồng nghĩa xác thực giờ hoặc múi giờ
+## 15. Validating a date is not validating a time or time zone
 
-**LocalDate** chỉ có ngày. Nếu client gửi ngày cùng giờ, cần chọn kiểu đúng:
+**`LocalDate`** holds a date only. If clients send date plus time, pick the right type:
 
-| Dữ liệu được gửi | Mô hình thường phù hợp |
+| Submitted data | Typically suitable model |
 | --- | --- |
-| 2025-05-01 | LocalDate |
-| 15:30 | LocalTime |
-| 2025-05-01T15:30 | LocalDateTime |
-| 2025-05-01T08:30:00Z | Instant |
-| 2025-05-01T15:30+07:00 | OffsetDateTime |
-| Ngày giờ có quy tắc Europe/Paris | ZonedDateTime/ZoneId |
+| `2025-05-01` | `LocalDate` |
+| `15:30` | `LocalTime` |
+| `2025-05-01T15:30` | `LocalDateTime` |
+| `2025-05-01T08:30:00Z` | `Instant` |
+| `2025-05-01T15:30+07:00` | `OffsetDateTime` |
+| Date-time governed by `Europe/Paris` rules | `ZonedDateTime`/`ZoneId` |
 
-**Đừng cố parse timestamp có dấu Z bằng LocalDate.parse** rồi tự cắt 10 ký tự đầu. Nếu mục tiêu là ngày trong một vùng nhất định, trước tiên parse timestamp như Instant/OffsetDateTime, sau đó chuyển sang ZoneId nghiệp vụ để lấy ngày.
+**Never parse a `Z`-suffixed timestamp with `LocalDate.parse`** by slicing the first 10 characters. If the goal is the local date in a specific region, first parse the timestamp as `Instant`/`OffsetDateTime`, then convert to the business `ZoneId` to extract the date.
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant instant = Instant.parse("2025-05-01T18:00:00Z");
@@ -575,16 +575,16 @@ LocalDate inVietnam = instant
         .atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
         .toLocalDate();
 
-// 2025-05-02, khác ngày UTC của instant.
+// 2025-05-02, different from the instant's UTC date.
 ~~~
 
-Ở đây 18:00 UTC + 7 giờ là 01:00 ngày tiếp theo tại Việt Nam. Đó là lý do không thể chỉ lấy phần ngày của chuỗi UTC để tính ngày theo cửa hàng ở vùng khác.
+Here `18:00 UTC + 7 hours` is `01:00` the next day in Vietnam. That is why you cannot simply take the date prefix of a UTC string to compute business dates in another region.
 
-**Nếu input là ngày sinh hoặc hạn hợp đồng theo lịch, giữ LocalDate; đừng tự thêm một offset UTC giả.**
+**If the input is a calendar birth date or contract deadline, keep `LocalDate`; do not attach a fake UTC offset.**
 
-## 16. Giờ local qua DST có thể parse đúng nhưng không tồn tại tại zone
+## 16. Local time across DST can parse cleanly yet not exist in a zone
 
-Ví dụ **LocalDateTime.parse("2025-03-30T02:30")** tạo được một ngày giờ cục bộ hợp lệ về trường (30/03, 02:30). Nhưng tại **Europe/Paris**, ngày 30/03/2025 đồng hồ nhảy từ 02:00 sang 03:00: **02:30 không tồn tại**.
+For instance, **`LocalDateTime.parse("2025-03-30T02:30")`** produces a field-valid local date-time (Mar 30, 02:30). Yet in **`Europe/Paris`**, on March 30, 2025 clocks spring forward from 02:00 to 03:00: **02:30 does not exist**.
 
 ~~~java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -592,51 +592,51 @@ LocalDateTime gap = LocalDateTime.parse(
         "2025-03-30T02:30");
 
 int offsets = paris.getRules().getValidOffsets(gap).size();
-// 0: không có offset hợp lệ.
+// 0: no valid offset.
 ~~~
 
-Với giờ lặp lại trong đêm đổi giờ mùa thu:
+For repeated hours on the autumn fallback night:
 
 ~~~java
 LocalDateTime overlap = LocalDateTime.parse(
         "2025-10-26T02:30");
 
 int offsets = paris.getRules().getValidOffsets(overlap).size();
-// 2: có hai offset hợp lệ.
+// 2: two valid offsets exist.
 ~~~
 
-**Vậy "chuỗi ngày giờ hợp lệ" có ít nhất hai nghĩa:**
+**Thus "a valid date-time string" has at least two meanings:**
 
-1. Các trường LocalDateTime tạo được một giá trị local.
-2. LocalDateTime đó xác định được thời điểm thật ở một **ZoneId** hay chưa.
+1. The fields form a valid local `LocalDateTime`.
+2. That `LocalDateTime` resolves to a real moment in a **`ZoneId`**.
 
-Nếu sản phẩm đặt lịch theo zone cụ thể, phải xác định quy tắc **gap/overlap**: từ chối giờ không tồn tại, dịch giờ đến thời điểm hợp lệ hoặc cho người dùng chọn offset khi trùng giờ. Không nên âm thầm áp một mặc định mà khách hàng không biết.
+If a product schedules appointments in a specific zone, define a **gap/overlap** rule: reject nonexistent times, shift to a valid instant, or let the user pick which offset applies during overlap. Never silently pick a default without the customer's awareness.
 
-**ZoneRules.getValidOffsets** giúp phân biệt 0/1/2 offset trong đa số trường hợp; dữ liệu timezone có thể được cập nhật theo thay đổi của quốc gia.
+**`ZoneRules.getValidOffsets`** distinguishes 0/1/2 offsets in most cases; time-zone data can update when countries change rules.
 
-## 17. Tránh parse mơ hồ và chuẩn hóa âm thầm
+## 17. Avoid ambiguous parsing and silent normalization
 
-**Chuỗi như 01/02/2025 có thể mang nghĩa ngày 1 tháng 2 hoặc tháng 1 ngày 2** nếu client và server không thống nhất định dạng. Vì thế giao diện/API nên xác định một định dạng trao đổi duy nhất như ISO **uuuu-MM-dd**, còn UI có thể hiển thị **dd/MM/uuuu** theo locale.
+**A string like `01/02/2025` can mean February 1 or January 2** if client and server disagree on format. Therefore, APIs should agree on a single exchange format like ISO **`uuuu-MM-dd`**, while UIs can render **`dd/MM/uuuu`** by locale.
 
-Đừng tạo validator chấp nhận bất kỳ chuỗi có dấu '/', '-', '.', chữ tháng hoặc dấu cách rồi thử nhiều formatter không theo thứ tự. Cách thử hết các format có thể vô tình diễn giải **03/04/2025** sai ý nghĩa nếu cả dd/MM và MM/dd đều được cho phép.
+Do not build a validator accepting any string with `/`, `-`, `.`, month names, or spaces and trying formatters in arbitrary order. Trying every format can misinterpret **`03/04/2025`** if both `dd/MM` and `MM/dd` are permitted.
 
-Nếu phải hỗ trợ nhiều định dạng cũ:
+If multiple legacy formats must be supported:
 
-1. Tài liệu hóa **danh sách format được phép**.
-2. Quy định **thứ tự ưu tiên** và xử lý input mơ hồ bằng cách từ chối hoặc yêu cầu nguồn cung cấp format rõ.
-3. Dùng **STRICT** cho từng định dạng có ngày thực tế.
-4. Sau parse, chuyển về **LocalDate** để xử lý, không lưu chuỗi lẫn lộn.
-5. Đoạn API mới nên hướng tới một định dạng trao đổi nhất quán, không mở rộng chấp nhận thiếu kiểm soát.
+1. Document the **list of permitted formats**.
+2. Define a **priority order** and handle ambiguous inputs by rejecting or requiring explicit source format metadata.
+3. Use **`STRICT`** on every format for real calendar dates.
+4. After parsing, convert to **`LocalDate`** for processing rather than storing mixed strings.
+5. New APIs should standardize on one consistent exchange format rather than expanding acceptance unchecked.
 
-### Khoảng trắng và chữ hoa/thường
+### Whitespace and letter casing
 
-Nếu contract yêu cầu chính xác, **" 01/03/2025"** khác **"01/03/2025"**. Gọi trim() trước khi xác thực là một quyết định chuẩn hóa input cần được công bố; không mặc nhiên là đúng. Với các trường text gồm tên tháng (Jan/February hoặc ngôn ngữ khác), cần Locale và chính sách case-sensitivity rõ.
+If the contract demands exact matching, **`" 01/03/2025"` differs from `"01/03/2025"`**. Calling `trim()` before validation is an input-normalization decision that must be documented, not assumed right by default. For text fields with month names (`Jan`/`February` or other languages), require explicit `Locale` and case-sensitivity policies.
 
-**DateTimeFormatterBuilder.parseCaseInsensitive()** có thể hỗ trợ khi thật sự cần parser không phân biệt hoa/thường, nhưng không giải quyết ngày không tồn tại. Không nên biến việc "thoải mái về chữ hoa" thành cho phép điều chỉnh sai ngày lịch.
+**`DateTimeFormatterBuilder.parseCaseInsensitive()`** helps when case-insensitive parsing is genuinely required, without allowing nonexistent calendar dates. Never equate "case-flexible" with permitting invalid calendar dates.
 
-## 18. Thực hành với DateTimeParseException
+## 18. Working with `DateTimeParseException`
 
-Khi parse sai định dạng hoặc sai lịch, **LocalDate.parse** có thể ném **DateTimeParseException** (một subclass của **DateTimeException**).
+When parsing fails on format or calendar validity, **`LocalDate.parse`** throws **`DateTimeParseException`** (a subclass of **`DateTimeException`**).
 
 ~~~java
 try {
@@ -644,27 +644,27 @@ try {
             "31/04/2025", strictDmy);
     System.out.println(date);
 } catch (DateTimeParseException ex) {
-    System.out.println("Ngày không hợp lệ");
+    System.out.println("Invalid date");
 }
 ~~~
 
-Đây là mã minh họa trong một method có biến formatter **strictDmy** và import phù hợp.
+This is illustrative code inside a method with **`strictDmy`** and matching imports.
 
-Exception cung cấp:
+The exception provides:
 
-- **getParsedString()**: chuỗi được thử parse.
-- **getErrorIndex()**: vị trí lỗi do parser báo.
-- **getMessage()**: thông tin kỹ thuật để chẩn đoán.
+- **`getParsedString()`**: the string attempted for parsing.
+- **`getErrorIndex()`**: the error index reported by the parser.
+- **`getMessage()`**: technical diagnostic text.
 
-**Không suy từ getErrorIndex() rằng mọi lỗi cùng một loại.** Một lỗi resolving ngày thực tế có thể được báo khác với lỗi lexical. Tùy formatter, thông tin vị trí không nhất thiết mô tả nguyên nhân theo ý nghĩa nghiệp vụ.
+**Do not infer from `getErrorIndex()` that all errors are of the same kind.** A calendar resolution failure can report differently from a lexical failure. Depending on the formatter, the index does not necessarily identify the business cause.
 
-**Không gửi nguyên getMessage hoặc getParsedString ra client hoặc log đại trà** với dữ liệu nhạy cảm như ngày sinh. Nên trả mã lỗi có ý nghĩa, ví dụ WRONG_FORMAT, INVALID_CALENDAR_DATE, OUT_OF_ALLOWED_RANGE; log có kiểm soát theo chính sách bảo vệ dữ liệu.
+**Never send raw `getMessage` or `getParsedString` to clients or log them indiscriminately** for sensitive data like birth dates. Return meaningful error codes (`WRONG_FORMAT`, `INVALID_CALENDAR_DATE`, `OUT_OF_ALLOWED_RANGE`) and log carefully under data-protection policies.
 
-**Phân biệt ngoại lệ từ factory:** LocalDate.of(year,month,day) có thể ném DateTimeException khi giá trị ngoài phạm vi; đây không phải lời gọi parse một chuỗi. Khi xây validator, catch đúng ngoại lệ bạn mong đợi và không che lỗi lập trình không liên quan.
+**Distinguish factory exceptions:** `LocalDate.of(year, month, day)` throws `DateTimeException` when arguments are out of range; that is not a string-parse call. When building validators, catch the exact exception expected so unrelated bugs are not masked.
 
-## 19. Kiểm thử format so với kiểm thử parser
+## 19. Testing formatting vs. testing parsing
 
-Một số hệ thống nhầm **định dạng đầu ra** với **xác thực đầu vào**.
+Some systems confuse **output formatting** with **input validation**.
 
 ~~~java
 DateTimeFormatter fmt =
@@ -676,9 +676,9 @@ String formatted = date.format(fmt);
 // 01/03/2025
 ~~~
 
-**format(...)** có ngày LocalDate đã hợp lệ nên không kiểm thử liệu một chuỗi input sai ngày có bị từ chối hay không. Muốn kiểm thử parser phải gọi parse trên nhiều chuỗi hợp lệ và không hợp lệ.
+**`format(...)`** starts from an already-valid `LocalDate`, so it does not test whether invalid input strings are rejected. To test a parser, call `parse` across both valid and invalid inputs.
 
-### Test round-trip
+### Round-trip tests
 
 ~~~java
 LocalDate original = LocalDate.of(2024, 2, 29);
@@ -688,19 +688,19 @@ LocalDate after = LocalDate.parse(text, fmt);
 boolean same = original.equals(after); // true
 ~~~
 
-Round-trip cho biết formatter có thể tái tạo một giá trị nhất định, nhưng **không chứng minh** nó từ chối mọi input không hợp lệ. Cần cả ca từ chối 29/02/2025, 31/04/2025, sai dấu và đầu vào dư.
+A round-trip shows the formatter can reconstruct a given value, **but does not prove** it rejects all invalid inputs. You still need rejection cases for `29/02/2025`, `31/04/2025`, wrong separators, and trailing input.
 
-## 20. Mở rộng thành unit test trong dự án
+## 20. Expanding into project unit tests
 
-Bộ **table-driven test** ở phần 10 đã thực thi 18 ca mà không cần dependency. Trong dự án dùng **JUnit Jupiter** hiện hành, có thể chuyển các ca này thành **parameterized tests** và nhóm theo mong đợi:
+The **table-driven test** in Section 10 runs 18 cases with zero dependencies. In projects using modern **JUnit Jupiter**, these cases can become **parameterized tests** grouped by expectation:
 
-- Ca hợp lệ: assertEquals với LocalDate dự kiến, không chỉ assertDoesNotThrow.
-- Ca sai hình thức: assert mã WRONG_FORMAT hoặc kiểm tra parser từ chối, theo contract.
-- Ca đúng hình thức nhưng ngày không tồn tại: assertThrows(DateTimeParseException.class) với parser STRICT.
-- Ca năm 0 hoặc ngày ngoài phạm vi cho phép: parse thành LocalDate thành công, sau đó assert điều kiện domain từ chối.
-- Ca ngày giờ có ZoneId: kiểm tra gap/overlap nếu tính một mốc Instant thực.
+- Valid cases: `assertEquals` against the expected `LocalDate`, not just `assertDoesNotThrow`.
+- Wrong-format cases: assert `WRONG_FORMAT` or parser rejection per contract.
+- Right shape but nonexistent date: `assertThrows(DateTimeParseException.class)` with a `STRICT` parser.
+- Year 0 or out-of-range dates: parse into `LocalDate` cleanly, then assert domain rules reject them.
+- Zoned date-times: verify gaps/overlaps if resolving to a real `Instant`.
 
-Ví dụ về cách kiểm tra chính xác ngày đầu ra (đoạn minh họa trong lớp test JUnit có dependency phù hợp):
+Example verifying exact parsed date values (illustrative snippet in a JUnit test class with appropriate dependencies):
 
 ~~~java
 @Test
@@ -717,22 +717,22 @@ void invalidLeapDayShouldFail() {
 }
 ~~~
 
-Đoạn này cần **JUnit Jupiter** và biến **STRICT_DMY** được khai báo trong class test; đây **không** phải chương trình chạy độc lập. Khi triển khai, dùng dependency JUnit Jupiter được tổ chức phê duyệt, không đặt giả định một phiên bản library cụ thể trong logic parse.
+This snippet requires **JUnit Jupiter** and **`STRICT_DMY`** declared in the test class; it is **not** a standalone program. When implementing, use the JUnit Jupiter dependency approved by your organization and avoid coupling parsing logic to a specific library version.
 
-**Không cần dùng framework test để chứng minh một API có đúng hay không**; nhưng với CI/production, kiểm thử tự động sau mỗi thay đổi formatter, contract hoặc phiên bản JDK rất quan trọng.
+**You do not need a test framework to prove an API's behavior**, yet in CI/production, automated regression tests on every formatter, contract, or JDK change are vital.
 
-## 21. Chính sách domain sau khi parse
+## 21. Domain policies after parsing
 
-Một ngày **đúng lịch** có thể vẫn không được chấp nhận trong sản phẩm:
+A **calendar-valid** date can still be unacceptable to the product:
 
-- Ngày sinh ở tương lai.
-- Ngày hợp đồng quá xa quá khứ.
-- Ngày giao hàng nằm ngoài cửa sổ vận hành.
-- Ngày hẹn rơi vào ngày nghỉ hoặc giờ không làm việc.
-- Ngày 29/02 với yêu cầu kỷ niệm trong một năm không nhuận.
-- Năm 0000 mà dữ liệu nghiệp vụ chỉ cho các năm dân sự dương.
+- Birth date in the future.
+- Contract date too far in the past.
+- Delivery date outside the operational window.
+- Appointment falling on a holiday or outside business hours.
+- Feb 29 when an anniversary requires a non-leap year.
+- Year `0000` when business data allows civil CE years only.
 
-Ví dụ riêng cho ngày sinh, với **ngày tham chiếu được truyền vào**:
+Birth-date example with an **injected reference date**:
 
 ~~~java
 static boolean allowedBirthDate(
@@ -744,124 +744,124 @@ static boolean allowedBirthDate(
 }
 ~~~
 
-Đây là **quy tắc ví dụ**: năm 1900 không phải giới hạn mặc định của Java hoặc quy định bắt buộc. Ứng dụng phải định nghĩa giới hạn theo yêu cầu thực tế.
+This is an **illustrative rule**: 1900 is not a Java default or universal mandate. Applications must define bounds based on real requirements.
 
-**Ngày tham chiếu nên được truyền vào hoặc lấy từ Clock/ZoneId nghiệp vụ**, thay vì âm thầm dùng giờ server. Với input là ngày trong lịch, đừng biến nó thành Instant ở 00:00 UTC rồi so vì việc đổi zone có thể dịch ngày.
+**The reference date should be passed in or read from a business `Clock`/`ZoneId`**, rather than silently relying on server wall time. For calendar-date inputs, never convert them to `00:00 UTC` `Instant`s before comparing, since zone shifts can alter the calendar date.
 
-## 22. Checklist kiểm thử cho hệ thống thực tế
+## 22. Testing checklist for real-world systems
 
-| Nhóm | Ca tối thiểu |
+| Category | Minimum cases |
 | --- | --- |
-| Hợp lệ | Một ngày thường, cuối tháng, cuối năm, 29/02 năm nhuận |
-| Sai hình thức | Thiếu số 0, sai dấu, sai số chữ số năm, chữ lẫn số |
-| Thiếu/dư | Chuỗi rỗng, null, khoảng trắng đầu/cuối, hậu tố dư |
-| Sai lịch | 31/04, 31/06, 29/02 năm thường, tháng 0, tháng 13, ngày 0, ngày 32 |
-| Năm nhuận đặc biệt | 1900 không nhuận, 2000 nhuận, 2024 nhuận, 2025 không nhuận |
-| Resolver | STRICT reject, SMART điều chỉnh, LENIENT có thể tràn |
-| Pattern | uuuu vs yyyy, cảnh giác YYYY |
-| Locale | Input tháng dạng text phải có Locale cố định |
-| Timezone | LocalDateTime hợp lệ nhưng gap/overlap khi đặt ở ZoneId |
-| Domain | Năm 0, ngày sinh tương lai, giới hạn hệ thống |
-| Contract | dd/MM/uuuu và ISO uuuu-MM-dd không bị trộn tùy tiện |
-| Bảo mật | Không log giá trị nhạy cảm hoặc đưa lỗi nội bộ cho client |
-| Regression | Lặp test trong CI sau thay đổi formatter, JDK, locale hoặc tzdb |
+| Valid | Ordinary day, month-end, year-end, leap-year Feb 29 |
+| Wrong shape | Missing leading zero, wrong separator, wrong year width, letters mixed with digits |
+| Missing/extra | Empty string, null, leading/trailing spaces, trailing suffix |
+| Invalid calendar | `31/04`, `31/06`, common-year `29/02`, month 0, month 13, day 0, day 32 |
+| Century leap years | 1900 non-leap, 2000 leap, 2024 leap, 2025 non-leap |
+| Resolver | `STRICT` rejects, `SMART` clamps, `LENIENT` overflows |
+| Pattern | `uuuu` vs. `yyyy`, watch out for `YYYY` |
+| Locale | Textual month inputs must pin `Locale` |
+| Timezone | Valid `LocalDateTime` yet gap/overlap when placed in `ZoneId` |
+| Domain | Year 0, future birth dates, system bounds |
+| Contract | `dd/MM/uuuu` and ISO `uuuu-MM-dd` never mixed arbitrarily |
+| Security | Do not log sensitive values or expose internal errors to clients |
+| Regression | Re-run tests in CI after formatter, JDK, locale, or tzdb updates |
 
-Một bộ kiểm thử tốt cần đảm bảo **cùng input, cùng formatter và cùng policy thì cho cùng kết quả**. Không phụ thuộc Locale.getDefault hoặc ZoneId.systemDefault nếu nghiệp vụ không cho phép.
+A good test suite ensures **the same input, formatter, and policy always produce the same result**. Never depend on `Locale.getDefault` or `ZoneId.systemDefault` unless business logic explicitly allows it.
 
-### Đảm bảo không tự sửa input sai
+### Ensuring invalid inputs are never auto-fixed
 
-Khi người dùng nhập 31/04/2025, hệ thống có thể quyết định trả lỗi rõ thay vì biến thành 30/04/2025. Nếu một quy trình nghiệp vụ muốn "điều chỉnh ngày cuối tháng", đó nên là một thao tác riêng **sau khi đã xác nhận ý định**, không phải tác dụng phụ ẩn của việc parse ở SMART.
+When a user enters `31/04/2025`, the system should return a clear error rather than turning it into `30/04/2025`. If a business workflow wants "adjust to month-end," make that an explicit step **after confirming user intent**, not a hidden side effect of `SMART` parsing.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-1. **Chỉ dùng regex:** 29/02/2025 có hình thức đúng nhưng ngày không tồn tại.
-2. **Dùng ofPattern mà không đặt STRICT:** mặc định SMART có thể điều chỉnh ngày cuối tháng.
-3. **Dùng yyyy thay uuuu trong STRICT rồi thiếu ERA:** năm-of-era không tự trở thành proleptic-year khi resolve.
-4. **Dùng YYYY cho năm lịch:** đây là week-based-year, có thể khác năm dương lịch ở đầu/cuối năm.
-5. **Bỏ qua năm 1900 và 2000:** thiếu quy tắc năm nhuận thế kỷ.
-6. **Tự chuẩn hóa bằng trim hoặc thay dấu:** làm đầu vào sai contract trở thành hợp lệ mà không được công bố.
-7. **Dùng LocalDate.parse cho timestamp:** mất giờ, offset và ngữ nghĩa thời điểm.
-8. **Coi LocalDateTime có nghĩa Instant:** thiếu ZoneId; gap/overlap có thể tạo 0 hoặc 2 offset.
-9. **Chỉ test chuỗi đúng, không test chuỗi sai:** không chứng minh parser nghiêm ngặt.
-10. **Chỉ test format(date), không test parse(text):** format và parse là hai hướng có mục tiêu khác nhau.
-11. **Coi parse thành công là hợp lệ nghiệp vụ:** năm 0 hoặc ngày quá xa tương lai vẫn có thể được LocalDate chấp nhận.
-12. **Dựa vào default locale:** parser đổi hành vi theo môi trường.
-13. **Hiển thị nguyên exception cho người dùng:** thông điệp kỹ thuật và dữ liệu thô có thể không phù hợp hoặc nhạy cảm.
-14. **Dùng đối tượng formatter mutable kiểu cũ:** DateTimeFormatter của java.time có thể tái sử dụng an toàn; không cần sử dụng các API ngày giờ cũ làm giải pháp chính.
+1. **Using regex alone:** `29/02/2025` has the right shape yet does not exist.
+2. **Using `ofPattern` without setting `STRICT`:** default `SMART` adjusts dates to month-end.
+3. **Using `yyyy` instead of `uuuu` in `STRICT` without an `ERA`:** year-of-era does not become proleptic year on its own during resolution.
+4. **Using `YYYY` for calendar year:** that is week-based-year, which can differ from the calendar year at year-start/end.
+5. **Skipping years 1900 and 2000:** misses century leap-year rules.
+6. **Silently normalizing by trimming or swapping separators:** lets out-of-contract inputs succeed undocumented.
+7. **Using `LocalDate.parse` for timestamps:** loses time, offset, and instant semantics.
+8. **Treating `LocalDateTime` as an `Instant`:** lacks `ZoneId`; gaps/overlaps can yield 0 or 2 offsets.
+9. **Testing only valid strings, never invalid ones:** fails to prove strictness.
+10. **Testing only `format(date)`, never `parse(text)`:** formatting and parsing test opposite directions.
+11. **Equating successful parsing with business validity:** year 0 or far-future dates are still accepted by `LocalDate`.
+12. **Relying on default locale:** parser behavior shifts across environments.
+13. **Displaying raw exceptions to users:** technical messages and raw inputs can be confusing or sensitive.
+14. **Using legacy mutable formatter objects:** `java.time`'s `DateTimeFormatter` can be reused safely; do not rely on legacy date-time APIs as the primary solution.
 
-## 24. Bài tập kèm đáp án
+## 24. Exercises with answers
 
-**Bài 1.** Chuỗi "29/02/2024" với dd/MM/uuuu + STRICT có hợp lệ không?
+**Exercise 1.** Is `"29/02/2024"` valid under `dd/MM/uuuu` + `STRICT`?
 
-**Đáp án:** Có; LocalDate là **2024-02-29** vì 2024 nhuận.
+**Answer:** Yes; `LocalDate` is **`2024-02-29`** because 2024 is a leap year.
 
-**Bài 2.** "29/02/2025" sai ở đâu?
+**Exercise 2.** What is wrong with `"29/02/2025"`?
 
-**Đáp án:** Đúng hình thức 2/2/4, nhưng **không có ngày 29/02/2025**. Mã lỗi theo contract mẫu: INVALID_CALENDAR_DATE.
+**Answer:** Valid `2/2/4` shape, yet **Feb 29, 2025 does not exist**. Error code per the sample contract: `INVALID_CALENDAR_DATE`.
 
-**Bài 3.** "01-03-2025" có thể đọc ra ngày không?
+**Exercise 3.** Can `"01-03-2025"` be parsed into a date?
 
-**Đáp án:** Có thể nếu contract khác dùng dấu '-', nhưng theo dd/MM/uuuu phải trả WRONG_FORMAT, không tự đổi dấu.
+**Answer:** Yes under a different contract using `'-'`, yet under `dd/MM/uuuu` it must return `WRONG_FORMAT` rather than swapping separators automatically.
 
-**Bài 4.** SMART xử lý "2025-02-29" như thế nào với pattern uuuu-MM-dd?
+**Exercise 4.** How does `SMART` handle `"2025-02-29"` with pattern `uuuu-MM-dd`?
 
-**Đáp án:** Tạo LocalDate **2025-02-28**. Đây là lý do không dùng SMART để kiểm tra dữ liệu phải chính xác.
+**Answer:** Creates `LocalDate` **`2025-02-28`**. That is why `SMART` should not be used to validate inputs that must be exact.
 
-**Bài 5.** LENIENT xử lý "2025-13-03" thế nào?
+**Exercise 5.** How does `LENIENT` handle `"2025-13-03"`?
 
-**Đáp án:** Chuyển thành **2026-01-03**. Cơ chế tràn tháng có thể hữu ích trong phép tính lịch, nhưng không nên làm validation đầu vào mặc định.
+**Answer:** Converts it to **`2026-01-03`**. Month overflow can help in calendar arithmetic, but should not be the default for input validation.
 
-**Bài 6.** Cách xác nhận chuỗi đúng hình thức nhưng ngày không tồn tại?
+**Exercise 6.** How do you verify a string has the right shape yet represents a nonexistent date?
 
-**Đáp án:** Bước một kiểm tra hình thức; bước hai parse **LocalDate** bằng formatter STRICT và bắt DateTimeParseException. Không chỉ dùng regex.
+**Answer:** Step 1 checks shape; step 2 parses **`LocalDate`** with a `STRICT` formatter and catches `DateTimeParseException`. Never rely on regex alone.
 
-**Bài 7.** Vì sao uuuu khác yyyy?
+**Exercise 7.** Why does `uuuu` differ from `yyyy`?
 
-**Đáp án:** uuuu là proleptic-year; yyyy là year-of-era, có thể thiếu thông tin era trong resolver nghiêm ngặt. Còn YYYY là week-based-year.
+**Answer:** `uuuu` is proleptic-year; `yyyy` is year-of-era, which can lack era info in a strict resolver. And `YYYY` is week-based-year.
 
-**Bài 8.** "01/01/0000" có hợp lệ không?
+**Exercise 8.** Is `"01/01/0000"` valid?
 
-**Đáp án:** LocalDate theo ISO proleptic hỗ trợ năm 0, nên có thể parse được với uuuu. Nếu đây là ngày sinh dân sự, tầng domain có thể từ chối.
+**Answer:** Proleptic ISO `LocalDate` supports year 0, so it parses with `uuuu`. If this is a civil birth date, the domain layer can reject it.
 
-**Bài 9.** LocalDateTime "2025-03-30T02:30" có hợp lệ không?
+**Exercise 9.** Is `LocalDateTime` `"2025-03-30T02:30"` valid?
 
-**Đáp án:** Hợp lệ về trường local; nhưng **Europe/Paris** có DST gap tại giờ này, nên không có offset hợp lệ trong zone đó.
+**Answer:** Valid in local fields; however, **`Europe/Paris`** has a DST gap at that hour, so no valid offset exists in that zone.
 
-**Bài 10.** Đối với dữ liệu giờ có offset, có nên cắt 10 ký tự đầu để kiểm tra LocalDate?
+**Exercise 10.** For offset time data, should you slice the first 10 characters to check `LocalDate`?
 
-**Đáp án:** Không nếu nghiệp vụ muốn ngày địa phương của một vùng. Hãy parse Instant hoặc OffsetDateTime, rồi chuyển về ZoneId được yêu cầu mới lấy LocalDate.
+**Answer:** No if business logic needs the local date of a region. Parse `Instant` or `OffsetDateTime`, then convert to the required `ZoneId` before extracting `LocalDate`.
 
-**Bài 11.** Chỉ format một LocalDate hợp lệ rồi parse lại có đủ kiểm tra validator không?
+**Exercise 11.** Is formatting a valid `LocalDate` and parsing it back enough to test a validator?
 
-**Đáp án:** Không. Round-trip không bao phủ dữ liệu nhập sai, ngày không có thật, sai dấu, null hoặc chuỗi dư.
+**Answer:** No. Round-trips do not cover malformed inputs, nonexistent dates, wrong separators, `null`, or trailing text.
 
-**Bài 12.** Khi validator trả lỗi, có nên log toàn bộ chuỗi ngày sinh và getMessage của exception không?
+**Exercise 12.** When a validator rejects input, should it log the entire birth-date string and exception `getMessage`?
 
-**Đáp án:** Không mặc định. Chọn mã lỗi và logging đã xét bảo vệ dữ liệu, quyền truy cập, thông tin kỹ thuật cần thiết.
+**Answer:** Not by default. Choose error codes and logging policies mindful of data protection, access control, and needed technical diagnostics.
 
-## 25. Tổng kết và tài liệu chính thức
+## 25. Summary and official documentation
 
-**Những quy tắc quan trọng nhất:**
+**Most important rules:**
 
-1. **Đúng hình thức không đồng nghĩa đúng ngày lịch.** Regex chỉ kiểm tra cấu trúc; LocalDate.parse + STRICT xác nhận ngày tồn tại.
-2. **DateTimeFormatter.ofPattern mặc định SMART.** Dùng withResolverStyle(STRICT) khi input phải được xác thực chính xác.
-3. **uuuu là proleptic-year**, **yyyy là year-of-era**, **YYYY là week-based-year**.
-4. **LocalDate.parse(text)** dùng ISO_LOCAL_DATE, thích hợp cho dữ liệu ISO ngày.
-5. **Năm nhuận cần test 1900/2000** ngoài 2024/2025; không tự suy ngày 29/02 luôn hợp lệ.
-6. **DateTimeParseException** có thông tin kỹ thuật nhưng không tự quyết định mã lỗi nghiệp vụ.
-7. **Ngày hợp lệ về java.time vẫn có thể sai domain**, như năm 0 hoặc ngày sinh tương lai.
-8. **LocalDateTime không mang zone**: dữ liệu giờ có thể rơi vào DST gap/overlap khi gắn ZoneId.
-9. **DateTimeFormatter immutable/thread-safe**, có thể dùng lại.
-10. **Test cần cả ca chấp nhận và từ chối**, so giá trị LocalDate thực, không chỉ kiểm tra không ném exception.
+1. **Valid shape does not mean valid calendar date.** Regex checks structure; `LocalDate.parse` + `STRICT` confirms the date exists.
+2. **`DateTimeFormatter.ofPattern` defaults to `SMART`.** Use `withResolverStyle(STRICT)` when inputs must be validated strictly.
+3. **`uuuu` is proleptic-year**, **`yyyy` is year-of-era**, **`YYYY` is week-based-year**.
+4. **`LocalDate.parse(text)`** uses `ISO_LOCAL_DATE`, suitable for ISO date data.
+5. **Leap-year tests must include 1900/2000** in addition to 2024/2025; never assume Feb 29 is always valid.
+6. **`DateTimeParseException`** carries technical diagnostics, yet does not decide business error codes.
+7. **A date valid in `java.time` can still violate domain rules**, such as year 0 or future birth dates.
+8. **`LocalDateTime` carries no zone**: time values can fall in DST gaps/overlaps when paired with a `ZoneId`.
+9. **`DateTimeFormatter` is immutable/thread-safe** and can be reused.
+10. **Tests need both accept and reject cases**, asserting actual `LocalDate` values rather than merely checking no exception is thrown.
 
-**Tài liệu chính thức Java SE hiện hành:**
+**Current official Java SE documentation:**
 
-- **DateTimeFormatter** — pattern, parse, resolver style, locale: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
-- **ResolverStyle** — STRICT, SMART, LENIENT: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/ResolverStyle.html
-- **LocalDate** — parse, lịch ISO và phạm vi giá trị: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
-- **DateTimeParseException** — lỗi parse và error index: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeParseException.html
-- **DateTimeFormatterBuilder** — parseCaseInsensitive và thiết kế parser: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html
-- **ZoneRules** — valid offsets, DST gap/overlap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
-- **Year** — kiểm tra năm nhuận: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Year.html
+- **`DateTimeFormatter`** — patterns, parsing, resolver style, locale: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
+- **`ResolverStyle`** — `STRICT`, `SMART`, `LENIENT`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/ResolverStyle.html
+- **`LocalDate`** — `parse`, ISO calendar, and value ranges: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
+- **`DateTimeParseException`** — parse errors and error index: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeParseException.html
+- **`DateTimeFormatterBuilder`** — `parseCaseInsensitive` and parser design: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html
+- **`ZoneRules`** — valid offsets, DST gaps/overlaps: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
+- **`Year`** — leap-year checks: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Year.html
 
-**Phiên bản:** toàn bộ API java.time chính có từ Java 8 và vẫn áp dụng. Chương trình 18 ca dùng cú pháp record/collection factory của Java 17, còn chương trình YearPatternJava8Demo đã được biên dịch theo Java 8. Không cần dựa vào các API parser ngày giờ legacy cho bài này.
+**Version:** all core `java.time` APIs have existed since Java 8 and remain applicable. The 18-case program uses Java 17 `record`/collection factory syntax, while `YearPatternJava8Demo` compiles targeting Java 8. No legacy date-time parser APIs are needed for this topic.

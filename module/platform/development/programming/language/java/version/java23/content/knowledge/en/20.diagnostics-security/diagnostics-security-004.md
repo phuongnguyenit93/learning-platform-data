@@ -1,39 +1,39 @@
-# Đọc `javap -verify` để bổ sung thông tin kiểm tra class file
+# Reading `javap -verify` to Supplement Class-File Verification Details
 
-Khi một ứng dụng gặp `VerifyError`, hoặc một công cụ biến đổi bytecode tạo ra class file không thể nạp, cần xác định lỗi nằm ở cấu trúc file, bytecode, stack map frame hay môi trường liên kết lúc chạy. `javap` là công cụ đi kèm JDK để đọc cấu trúc class file và giải mã instruction. Kết hợp `-verify`, `-v` và `-c` giúp bổ sung thông tin kiểm tra, metadata và bytecode để điều tra.
+When an application hits a `VerifyError`, or a bytecode transformer emits an unloadable class file, you need to determine whether the fault lies in file structure, bytecode instructions, stack map frames, or runtime linkage environment. `javap` is the JDK tool for inspecting class-file structure and disassembling instructions. Combining `-verify`, `-v`, and `-c` surfaces verification details, metadata, and bytecode to aid investigation.
 
-Với chương trình cần tự động kiểm tra hàng loạt file, Class-File API cung cấp `ClassFile.verify()` từ Java 24. API trả về danh sách `VerifyError` mà bộ kiểm tra phát hiện. Tuy nhiên, kiểm tra một file độc lập không thay thế hoàn toàn việc JVM nạp và liên kết lớp trong môi trường triển khai thực tế: JVM sử dụng class loader, module layer và class hierarchy thực tế khi verification và resolution diễn ra.
+For programs needing automated batch checks across files, the Class-File API provides `ClassFile.verify()` starting in Java 24. The API returns a list of `VerifyError` instances detected by its verifier. However, checking a file in isolation does not fully replace the JVM loading and linking classes in the real deployment environment: the JVM relies on actual class loaders, module layers, and class hierarchies when verification and resolution occur.
 
-**Trạng thái hiện tại:** JDK 27 vẫn hỗ trợ `javap -verify`, `-v` và `-c`. Class-File API là API chính thức từ Java 24. Cần phân biệt `javap -verify` với tùy chọn `java -verify`: JDK 27 vẫn có tùy chọn của `javap`, trong khi các alias launcher cũ như `java -verify`, `-verifyremote`, `-noverify` và `-Xverify:none` đã bị loại bỏ.
+**Current status:** JDK 27 continues to support `javap -verify`, `-v`, and `-c`. The Class-File API is a standard API since Java 24. Distinguish `javap -verify` from the `java -verify` launcher option: JDK 27 retains the `javap` option, whereas legacy launcher aliases such as `java -verify`, `-verifyremote`, `-noverify`, and `-Xverify:none` have been removed.
 
-## 1. Class file cần được kiểm tra những gì?
+## 1. What Needs to Be Verified in a Class File?
 
-File `.class` là biểu diễn nhị phân mà JVM sử dụng để tạo class hoặc interface. Một class file chứa nhiều phần, trong đó các phần liên quan trực tiếp đến bytecode verification gồm:
+A `.class` file is the binary representation the JVM uses to construct a class or interface. It contains multiple sections, among which those directly relevant to bytecode verification include:
 
-- **Phiên bản class file:** cặp major/minor version xác định định dạng mà compiler đã tạo.
-- **Constant pool:** tên lớp, tên trường, method descriptor, method handle và các hằng được bytecode tham chiếu.
-- **Access flags:** các cờ như `public`, `final`, `abstract`, `interface`, `synthetic`.
-- **Method descriptor:** mô tả kiểu tham số và kiểu trả về theo định dạng JVM.
-- **`Code` attribute:** giới hạn stack/local, dãy bytecode và exception table của phương thức.
-- **`StackMapTable`:** các frame mô tả kiểu của local variables và operand stack tại những điểm trong luồng điều khiển.
-- **Attributes khác:** metadata về module, annotation, nest, record, source line và thông tin debug.
+- **Class file version:** major/minor version pair defining the format emitted by the compiler.
+- **Constant pool:** class names, field names, method descriptors, method handles, and constants referenced by bytecode.
+- **Access flags:** flags such as `public`, `final`, `abstract`, `interface`, and `synthetic`.
+- **Method descriptor:** parameter types and return type in JVM format.
+- **`Code` attribute:** stack/local bounds, bytecode sequence, and exception table for a method.
+- **`StackMapTable`:** frames describing the types of local variables and operand stack slots at control-flow merge/branch points.
+- **Other attributes:** metadata covering modules, annotations, nests, records, source lines, and debug info.
 
-Verifier kiểm tra nhiều ràng buộc, ví dụ instruction phải hợp lệ, branch phải nhảy đến đầu instruction, operand stack phải có kiểu phù hợp, local variable phải được dùng đúng kiểu và lời gọi phương thức phải có đối số tương thích với descriptor.
+The verifier enforces numerous constraints: instructions must be valid, branches must target instruction boundaries, the operand stack must hold compatible types, local variables must be read with valid types, and method invocations must pass arguments matching the descriptor.
 
-## 2. Dùng `javap -verify`, `-v` và `-c`
+## 2. Using `javap -verify`, `-v`, and `-c`
 
-JDK 27 mô tả ba tùy chọn như sau:
+JDK 27 defines these options as follows:
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| `-verify` | In thêm thông tin verification của class |
-| `-v` hoặc `-verbose` | In thông tin chi tiết của class, gồm constant pool và attributes |
-| `-c` | Giải mã và in các JVM instruction của từng phương thức |
-| `-p` hoặc `-private` | Hiển thị tất cả thành viên, kể cả private |
-| `-l` | In line number table và local variable table nếu có |
-| `-sysinfo` | In đường dẫn, kích thước, ngày và SHA-256 của class file |
+| `-verify` | Prints additional class verification information |
+| `-v` or `-verbose` | Prints detailed class information, including constant pool and attributes |
+| `-c` | Disassembles and prints JVM instructions for each method |
+| `-p` or `-private` | Shows all members, including private ones |
+| `-l` | Prints line number tables and local variable tables if present |
+| `-sysinfo` | Prints path, size, date, and SHA-256 of the class file |
 
-Ví dụ đọc một class theo tên đầy đủ trên classpath:
+Example inspecting a class by fully qualified name on the classpath:
 
 ```shell
 javap -verify -v -c -p \
@@ -41,25 +41,25 @@ javap -verify -v -c -p \
   com.example.PaymentService
 ```
 
-Hoặc đưa đường dẫn file `.class` trực tiếp:
+Or pass the `.class` file path directly:
 
 ```shell
 javap -verify -v -c -p \
   target/classes/com/example/PaymentService.class
 ```
 
-Khi cần xác nhận đúng artifact đang kiểm tra, thêm `-sysinfo`:
+When you need to confirm the exact artifact under inspection, add `-sysinfo`:
 
 ```shell
 javap -sysinfo -verify -v -c -p \
   target/classes/com/example/PaymentService.class
 ```
 
-`-verify` bổ sung thông tin verification vào output của `javap`. Tài liệu lệnh không định nghĩa nó như một báo cáo pass/fail có thể thay thế việc chạy verifier trong JVM. Khi cần đọc stack map frame, constant pool và instruction, hãy kết hợp `-v` với `-c`; khi cần kiểm tra tự động theo chương trình, dùng Class-File API hoặc nạp class trong runtime đích.
+`-verify` adds verification information to `javap`'s output. The command documentation does not define it as a pass/fail report replacing the JVM's own verifier. To inspect stack map frames, the constant pool, and instructions, combine `-v` with `-c`; for programmatic automated checks, use the Class-File API or load the class in the target runtime.
 
-### Đọc output `-c`
+### Reading `-c` Output
 
-Một đoạn disassembly có thể trông như sau:
+A disassembled snippet may look like:
 
 ```text
 public int calculate(int, int);
@@ -70,22 +70,22 @@ public int calculate(int, int);
      3: ireturn
 ```
 
-Các con số ở đầu dòng là bytecode offset trong `Code` attribute. `iload_1` và `iload_2` đẩy hai giá trị `int` từ local variable lên operand stack; `iadd` lấy hai giá trị `int` và đẩy kết quả lên stack; `ireturn` trả giá trị `int` từ phương thức.
+The numbers at the start of each line are bytecode offsets within the `Code` attribute. `iload_1` and `iload_2` push two `int` values from local variables onto the operand stack; `iadd` pops two `int` values and pushes the sum; `ireturn` returns the `int` from the method.
 
-Khi JVM báo lỗi tại offset, hãy tìm đúng phương thức và offset trong output `-c`. Sau đó kiểm tra instruction ở vị trí đó cùng những instruction trước nó để xác định kiểu dữ liệu nào đang nằm trên operand stack hoặc trong local variable.
+When the JVM reports an error at an offset, locate the corresponding method and offset in `-c` output. Then examine the instruction at that offset and preceding instructions to determine which types reside on the operand stack or in local variables.
 
-### Đọc output `-v`
+### Reading `-v` Output
 
-`-v` cung cấp thông tin giúp diễn giải bytecode:
+`-v` provides metadata needed to interpret bytecode:
 
-- `major version` và `minor version`: phiên bản định dạng class file.
-- `Constant pool`: ánh xạ các chỉ số `#n` được instruction sử dụng thành tên lớp, trường, phương thức hoặc chuỗi.
-- `stack`: giới hạn operand stack của phương thức.
-- `locals`: số slot local variable mà phương thức khai báo.
-- `Exception table`: vùng instruction được bảo vệ và handler tương ứng.
-- `StackMapTable`: frame verification tại các offset trong luồng điều khiển.
+- `major version` and `minor version`: class-file format version.
+- `Constant pool`: maps `#n` indices used by instructions to class names, fields, methods, or strings.
+- `stack`: maximum operand stack depth for the method.
+- `locals`: number of local variable slots declared by the method.
+- `Exception table`: protected bytecode ranges and corresponding handlers.
+- `StackMapTable`: verification frames at control-flow offsets.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```text
 Code:
@@ -101,20 +101,20 @@ Code:
     frame_type = 10 /* same */
 ```
 
-Stack map frame ghi lại trạng thái kiểu tại một điểm của luồng điều khiển. Với class file hiện đại, verifier dùng những frame này để kiểm tra rằng trạng thái operand stack và local variable tại nhánh đến tương thích với frame đã khai báo. Nếu công cụ sửa instruction nhưng không cập nhật stack map, class file có thể bị JVM từ chối bằng `VerifyError`.
+Stack map frames record type state at a point in control flow. For modern class files, the verifier uses these frames to confirm that operand stack and local variable states arriving at a branch target match the declared frame. If a tool modifies instructions without updating stack maps, the JVM can reject the class file with `VerifyError`.
 
-## 3. Dùng Class-File API để nhận danh sách lỗi verification
+## 3. Using the Class-File API to Collect Verification Errors
 
-Class-File API nằm trong package `java.lang.classfile`, module `java.base` và là API chính thức từ Java 24. Trên JDK 27, có thể dùng trực tiếp mà không cần bật Preview.
+The Class-File API resides in package `java.lang.classfile` of module `java.base` and is standard since Java 24. On JDK 27, it can be used directly without enabling Preview features.
 
-`ClassFile.verify(Path)` nhận đường dẫn một class file và trả về `List<VerifyError>`:
+`ClassFile.verify(Path)` accepts a class file path and returns `List<VerifyError>`:
 
-- Danh sách rỗng nghĩa là API không phát hiện verification error.
-- Danh sách có phần tử nghĩa là bộ kiểm tra phát hiện một hoặc nhiều lỗi.
-- `IOException` có thể xảy ra khi không đọc được file.
-- `IllegalArgumentException` có thể xảy ra nếu class file malformed hoặc có phiên bản không được runtime hiện tại hỗ trợ.
+- An empty list means the API found no verification errors.
+- A non-empty list means the verifier detected one or more errors.
+- `IOException` may occur if the file cannot be read.
+- `IllegalArgumentException` may occur if the class file is malformed or has a version unsupported by the current runtime.
 
-Ví dụ CLI nhỏ:
+Small CLI example:
 
 ```java
 import java.io.IOException;
@@ -145,20 +145,20 @@ public class VerifyClassFile {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```shell
 javac VerifyClassFile.java
 java VerifyClassFile target/classes/com/example/PaymentService.class
 ```
 
-`VerifyError` trong ví dụ là lớp `java.lang.VerifyError`. `ClassFile.verify()` trả danh sách các lỗi này thay vì ném ngay lỗi đầu tiên như khi JVM từ chối một class lúc liên kết.
+`VerifyError` in the example is `java.lang.VerifyError`. `ClassFile.verify()` returns a list of these errors rather than throwing immediately on the first failure as the JVM does when rejecting a class during linking.
 
-### Chọn class hierarchy resolver phù hợp
+### Selecting an Appropriate Class Hierarchy Resolver
 
-Verification có thể cần thông tin về quan hệ kế thừa và interface để kiểm tra kiểu. `ClassFile.of()` dùng resolver mặc định `ClassHierarchyResolver.defaultResolver()`. Resolver mặc định dùng reflection để tìm lớp bằng system class loader; nó có thể không tìm thấy class chỉ tồn tại trong custom class loader hoặc môi trường agent.
+Verification may require inheritance and interface relationship data to type-check code. `ClassFile.of()` uses the default `ClassHierarchyResolver.defaultResolver()`. The default resolver uses reflection via the system class loader; it may fail to find classes present only in custom class loaders or agent environments.
 
-Nếu class hierarchy nằm trong resource có thể truy cập bằng class loader, có thể cấu hình resolver đọc trực tiếp class file:
+If the class hierarchy is accessible as resources through a class loader, you can configure a resolver that parses class files directly:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -172,136 +172,136 @@ ClassFile classFile = ClassFile.of(
 List<VerifyError> errors = classFile.verify(path);
 ```
 
-Với ứng dụng có custom class loader, module layer hoặc class hierarchy nằm trong một nguồn riêng, hãy cung cấp resolver tương ứng. Một resolver không tìm thấy kiểu cần thiết có thể làm quá trình kiểm tra thất bại; điều đó cần được phân biệt với kết luận rằng bytecode chắc chắn sai.
+For applications with custom class loaders, module layers, or separate hierarchy sources, supply an appropriate resolver. A resolver unable to locate required types can cause verification to fail; distinguish that from concluding the bytecode itself is definitely invalid.
 
-## 4. Phân biệt ba lớp kiểm tra
+## 4. Distinguishing Three Verification Layers
 
-Các công cụ cùng đề cập đến verification nhưng làm việc ở những ranh giới khác nhau:
+These tools all refer to verification yet operate at different boundaries:
 
-| Cơ chế | Thực hiện điều gì? | Không chứng minh điều gì? |
+| Mechanism | What It Does | What It Does Not Prove |
 | --- | --- | --- |
-| `javap -verify -v -c` | In thêm thông tin verification, metadata và bytecode để con người phân tích | Không chứng minh class sẽ được nạp thành công trong class loader/module layer của ứng dụng |
-| `ClassFile.verify(Path)` | Kiểm tra class file bằng verifier của Class-File API và class hierarchy resolver được cấu hình | Không tái hiện toàn bộ quá trình load, link, access control và resolution trong runtime đích |
-| JVM verification | JVM kiểm tra class khi linking theo JVMS, sử dụng class loader và môi trường runtime thực tế | Không kiểm tra logic nghiệp vụ hoặc bảo đảm chương trình không có bug |
+| `javap -verify -v -c` | Prints verification details, metadata, and bytecode for human inspection | Does not prove the class will load successfully in the application's class loader/module layer |
+| `ClassFile.verify(Path)` | Checks a class file using the Class-File API verifier and configured class hierarchy resolver | Does not reproduce full loading, linking, access control, and resolution in the target runtime |
+| JVM verification | JVM verifies the class during linking per JVMS using actual class loaders and runtime environment | Does not check business logic or guarantee the program is bug-free |
 
-### JVM verification diễn ra khi nào?
+### When Does JVM Verification Occur?
 
-JVM thực hiện verification trong giai đoạn linking. Linking bao gồm verification và preparation; resolution các symbolic reference cũng thuộc linking nhưng JVM có thể thực hiện resolution theo kiểu lazy hoặc eager.
+The JVM performs verification during the linking phase. Linking encompasses verification and preparation; resolution of symbolic references is also part of linking, though the JVM may perform resolution lazily or eagerly.
 
-Verification bảo đảm binary representation thỏa các ràng buộc cấu trúc và type-safety của JVM. Nó kiểm tra, trong số những điều khác:
+Verification ensures the binary representation satisfies the JVM's structural and type-safety constraints. Among other things, it checks:
 
-- Instruction và operand của instruction có hợp lệ không.
-- Branch target có trỏ đến đầu instruction không.
-- Operand stack có đúng chiều cao và kiểu tại các điểm điều khiển không.
-- Local variable có được đọc sau khi đã có giá trị phù hợp không.
-- Lời gọi phương thức có receiver và argument tương thích với descriptor không.
-- Đối tượng mới tạo có được khởi tạo đúng trước khi sử dụng không.
-- Stack map frame có tương thích với trạng thái kiểu được suy ra từ bytecode không.
+- Instructions and their operands are valid.
+- Branch targets point to instruction starts.
+- The operand stack has matching height and types across control-flow paths.
+- Local variables are initialized with compatible types before being read.
+- Method invocations supply receivers and arguments compatible with the descriptor.
+- Newly allocated objects are properly initialized before use.
+- Stack map frames align with type states inferred from the bytecode.
 
-Verification có thể khiến JVM tải thêm class hoặc interface để xác định quan hệ kiểu. Tuy nhiên, việc tải thêm không đồng nghĩa tất cả các lớp đó đã được verify, prepare hoặc resolve ngay tại thời điểm ấy. JVM có quyền trì hoãn một số thao tác linking cho đến khi chương trình thực sự dùng symbolic reference.
+Verification can trigger loading additional classes or interfaces to check type relationships. However, loading them does not imply all those classes are immediately verified, prepared, or resolved at that moment. The JVM may defer portions of linking until symbolic references are actually used.
 
-## 5. Các dạng lỗi verifier thường gặp
+## 5. Common Verifier Error Patterns
 
-Thông báo chính xác phụ thuộc JVM và ngữ cảnh. Những chuỗi dưới đây là dạng thường gặp để định hướng điều tra, không phải danh sách thông báo cố định cho mọi implementation.
+Exact messages depend on the JVM and context. The patterns below serve as investigative signposts rather than a fixed catalog across all implementations.
 
-| Dạng thông báo | Ý nghĩa thường gặp | Nơi nên kiểm tra |
+| Message Pattern | Common Meaning | Where to Inspect |
 | --- | --- | --- |
-| `Bad type on operand stack` | Kiểu giá trị đang nằm trên operand stack không phù hợp với instruction đang chạy | `-c` tại bytecode offset; descriptor trong constant pool; frame tương ứng trong `StackMapTable` |
-| `Bad local variable type` | Local variable chưa được gán trên mọi nhánh hoặc có kiểu không phù hợp khi được đọc | Các lệnh `iload`, `aload`, `istore`, `astore`; luồng điều khiển và frame tại nhánh hợp nhất |
-| `Expecting a stackmap frame at branch target` | Một branch target cần frame nhưng class file không có frame phù hợp | `StackMapTable`, offset của jump và công cụ đã biến đổi bytecode |
-| `Inconsistent stackmap frames` | Các trạng thái kiểu đi vào cùng một điểm không tương thích với frame hoặc không thể hợp nhất | Kiểu object ở từng nhánh, class hierarchy và frame tại branch target |
-| `Illegal target of jump or branch` | Branch nhảy ra ngoài vùng code hoặc vào giữa một instruction | Offset của `goto`, `if_*`, `tableswitch`, `lookupswitch`; chiều dài instruction |
-| Lỗi liên quan uninitialized object | Dùng object trước khi constructor phù hợp hoàn tất hoặc gọi constructor sai thứ tự | Chuỗi `new`, `dup`, `invokespecial <init>` và các frame trong constructor |
+| `Bad type on operand stack` | Value type on operand stack is incompatible with the executing instruction | `-c` at bytecode offset; descriptor in constant pool; matching frame in `StackMapTable` |
+| `Bad local variable type` | Local variable unassigned on some path or holds incompatible type when read | `iload`, `aload`, `istore`, `astore`; control flow and merge-point frames |
+| `Expecting a stackmap frame at branch target` | A branch target requires a frame but none is present in the class file | `StackMapTable`, jump offsets, and bytecode transformation tool |
+| `Inconsistent stackmap frames` | Type states entering the same point conflict with the frame or cannot merge | Object types along each branch, class hierarchy, and branch-target frame |
+| `Illegal target of jump or branch` | Branch jumps outside code bounds or into the middle of an instruction | Offsets of `goto`, `if_*`, `tableswitch`, `lookupswitch`; instruction lengths |
+| Uninitialized object errors | Using an object before its constructor finishes or improper constructor chaining | `new`, `dup`, `invokespecial <init>` sequence and constructor frames |
 
-### Ví dụ: sai kiểu trên operand stack
+### Example: Wrong Type on the Operand Stack
 
-Giả sử instruction `invokevirtual` yêu cầu receiver là một object tương thích với lớp sở hữu method và các argument phải khớp descriptor. Nếu bytecode transformation để lại một `int` ở vị trí mà verifier mong đợi reference, JVM có thể báo `Bad type on operand stack`.
+Suppose an `invokevirtual` instruction expects a receiver compatible with the owning class and arguments matching its descriptor. If a bytecode transformation leaves an `int` where the verifier expects a reference, the JVM may report `Bad type on operand stack`.
 
-Cách điều tra:
+How to investigate:
 
-1. Dùng `javap -c -v` để tìm method và offset trong lỗi.
-2. Xác định instruction tại offset đó và descriptor mà constant pool entry tham chiếu.
-3. Lần ngược các instruction trước đó để biết giá trị nào được push lên stack.
-4. Kiểm tra `StackMapTable` ở branch target gần nhất.
-5. Nếu bytecode do transformer sinh ra, kiểm tra transformer có cập nhật stack map và max stack/local đúng cách không.
+1. Use `javap -c -v` to locate the method and offset cited in the error.
+2. Identify the instruction at that offset and the descriptor referenced in the constant pool.
+3. Trace preceding instructions backward to see what was pushed onto the stack.
+4. Check `StackMapTable` at the nearest branch target.
+5. If bytecode came from a transformer, verify the transformer updates stack maps and max stack/locals properly.
 
-### Ví dụ: stack map không còn đồng bộ
+### Example: Out-of-Sync Stack Maps
 
-Bytecode transformer có thể chèn instruction, thay đổi thứ tự nhánh hoặc xóa một basic block. Khi đó offset của frame có thể thay đổi và trạng thái kiểu ở branch target có thể khác với frame cũ.
+A bytecode transformer may insert instructions, reorder branches, or delete a basic block. Frame offsets can shift, and type states at branch targets may no longer match older frames.
 
-Không nên giải quyết bằng cách xóa tùy tiện `StackMapTable` hoặc bỏ verification. Hãy dùng bytecode transformation API có khả năng tính lại frame, cung cấp class hierarchy đúng và xác minh lại class file sau khi biến đổi.
+Do not work around this by arbitrarily stripping `StackMapTable` or disabling verification. Use a bytecode transformation API capable of recomputing frames, provide the right class hierarchy, and re-verify the class file after transformation.
 
-## 6. Phân biệt `VerifyError` với lỗi format và lỗi linkage
+## 6. Distinguishing `VerifyError` from Format and Linkage Errors
 
-Không phải mọi lỗi khi nạp class đều là lỗi verifier. Phân loại đúng giúp tránh sửa bytecode khi vấn đề thực sự nằm ở phiên bản class file hoặc dependency runtime.
+Not every failure while loading a class is a verifier error. Proper classification prevents editing bytecode when the real fault lies in class-file version or runtime dependencies.
 
-| Lỗi | Giai đoạn/nguyên nhân điển hình | Hướng xử lý |
+| Error | Typical Phase / Cause | Remediation |
 | --- | --- | --- |
-| `ClassFormatError` | Cấu trúc class file không hợp lệ hoặc không tuân thủ định dạng | Kiểm tra magic, constant pool, attribute length, method descriptor và file có bị cắt cụt không |
-| `UnsupportedClassVersionError` | Runtime không hỗ trợ major/minor version của class file | Nâng runtime hoặc biên dịch với `--release` phù hợp |
-| `VerifyError` | Bytecode không thỏa static/structural/type constraints của JVM | Kiểm tra instruction, operand stack, local variables và stack map frames |
-| `NoClassDefFoundError` | Class cần thiết không có hoặc không thể được định nghĩa trong runtime | Kiểm tra classpath, module path, class loader và packaging |
-| `NoSuchMethodError` / `NoSuchFieldError` | Symbolic reference không tìm được thành viên tương ứng khi resolution | Kiểm tra binary compatibility và phiên bản dependency thực sự được nạp |
-| `IllegalAccessError` | Thành viên hoặc kiểu được tham chiếu không truy cập được theo runtime access rules | Kiểm tra access modifier, module exports và module readability |
-| `IncompatibleClassChangeError` | Cách dùng class/interface hoặc static/instance không tương thích với định nghĩa được nạp | Kiểm tra opcode và phiên bản binary của dependency |
+| `ClassFormatError` | Invalid class-file structure or format violation | Check magic number, constant pool, attribute lengths, method descriptors, and truncation |
+| `UnsupportedClassVersionError` | Runtime does not support the class file's major/minor version | Upgrade runtime or compile with the appropriate `--release` |
+| `VerifyError` | Bytecode violates JVM static/structural/type constraints | Inspect instructions, operand stack, local variables, and stack map frames |
+| `NoClassDefFoundError` | Required class is missing or cannot be defined at runtime | Check classpath, module path, class loaders, and packaging |
+| `NoSuchMethodError` / `NoSuchFieldError` | Symbolic reference fails to resolve a matching member | Check binary compatibility and the actual dependency version loaded |
+| `IllegalAccessError` | Referenced member or type is inaccessible under runtime access rules | Check access modifiers, module exports, and module readability |
+| `IncompatibleClassChangeError` | Class/interface or static/instance usage conflicts with the loaded definition | Check opcodes and binary dependency versions |
 
-Verifier có thể kiểm tra một method reference được mã hóa đúng cấu trúc và descriptor hợp lệ mà không chứng minh method đó thực sự tồn tại trong dependency được triển khai. Việc tồn tại và quyền truy cập của thành viên được kiểm tra khi symbolic reference được resolve. Vì thế, một class file có thể vượt qua kiểm tra verifier nhưng vẫn gặp `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi linkage khác khi chạy.
+The verifier can validate a structurally well-formed method reference and descriptor without proving that the method exists in deployed dependencies. Member existence and accessibility are checked when symbolic references are resolved. Thus, a class file can pass verification and still fail at runtime with `NoSuchMethodError`, `NoClassDefFoundError`, or other linkage errors.
 
-## 7. Kiểm tra phiên bản class file trước khi điều tra sâu
+## 7. Checking Class-File Version Before Deep Investigation
 
-Trong output `javap -v`, kiểm tra hai dòng:
+In `javap -v` output, check these two lines:
 
 ```text
 minor version: 0
 major version: 71
 ```
 
-JDK 27 hỗ trợ major version 71. Với class file dùng Preview của Java 27, minor version là `65535` và runtime phải bật Preview tương ứng. Class file Preview của release cũ không thể được nạp bằng JDK 27 chỉ vì runtime đã mới hơn; class file Preview chỉ được nạp bởi JVM của release tương ứng.
+JDK 27 supports major version 71. For class files using Java 27 Preview features, the minor version is `65535` and the runtime must enable Preview accordingly. Preview class files from older releases cannot be loaded by JDK 27 simply because the runtime is newer; Preview class files are loadable only by the JVM of their matching release.
 
-Class-File API cũng cung cấp `ClassFile.latestMajorVersion()` và `latestMinorVersion()` để biết giới hạn định dạng mà runtime hiện tại hỗ trợ. Nếu `parse()` không chấp nhận file vì phiên bản quá mới hoặc malformed, cần xử lý đây là lỗi đọc/format trước khi diễn giải kết quả verifier.
+The Class-File API also exposes `ClassFile.latestMajorVersion()` and `latestMinorVersion()` to query format bounds supported by the current runtime. If `parse()` rejects a file because its version is too new or malformed, treat that as a read/format error before interpreting verifier output.
 
-## 8. Một quy trình điều tra thực tế
+## 8. A Practical Investigation Workflow
 
-Khi nhận được một class file gây `VerifyError`, có thể làm theo trình tự:
+When encountering a class file that triggers `VerifyError`, follow these steps:
 
-1. **Xác định đúng file đang được nạp.** Dùng `javap -sysinfo` hoặc kiểm tra classpath/module path để phát hiện class trùng tên trong nhiều JAR.
-2. **Đọc metadata và bytecode.** Chạy `javap -verify -v -c -p` trên đúng file.
-3. **Đọc offset trong lỗi.** Tìm method và instruction tại offset được JVM báo.
-4. **Đối chiếu frame.** Kiểm tra `StackMapTable`, nhánh điều khiển và kiểu của operand stack/local variables.
-5. **Kiểm tra công cụ biến đổi.** Xác định bytecode đã qua obfuscator, enhancer, agent, weaver hay instrumenter nào; xác nhận công cụ hỗ trợ class-file version hiện tại.
-6. **Chạy Class-File API verifier.** Dùng `ClassFile.verify()` và resolver phù hợp để thu thập lỗi trước khi triển khai.
-7. **Tái hiện trong runtime đích.** Dùng đúng JDK, classpath/module path, class loader và dependency của môi trường thực tế.
-8. **Phân loại lỗi.** Nếu là `VerifyError`, sửa bytecode/frame; nếu là lỗi format, sửa file hoặc version; nếu là linkage error, sửa dependency hoặc runtime configuration.
+1. **Confirm the exact file being loaded.** Use `javap -sysinfo` or inspect classpath/module path to spot duplicate class names across JARs.
+2. **Read metadata and bytecode.** Run `javap -verify -v -c -p` on that exact file.
+3. **Inspect the reported offset.** Find the method and instruction at the JVM-reported offset.
+4. **Cross-check frames.** Inspect `StackMapTable`, control-flow branches, and operand stack/local variable types.
+5. **Audit transformers.** Identify any obfuscators, enhancers, agents, weavers, or instrumenters applied; verify they support the current class-file version.
+6. **Run the Class-File API verifier.** Use `ClassFile.verify()` with an appropriate resolver to gather errors prior to deployment.
+7. **Reproduce in the target runtime.** Use the exact JDK, classpath/module path, class loaders, and dependencies of the live environment.
+8. **Classify the error.** For `VerifyError`, fix bytecode/frames; for format errors, fix the file or version; for linkage errors, fix dependencies or runtime configuration.
 
-Ví dụ lệnh kiểm tra kết hợp:
+Combined inspection commands:
 
 ```shell
-# Đọc class file và xác định đúng artifact.
+# Read class file and confirm exact artifact.
 javap -sysinfo -verify -v -c -p \
   target/classes/com/example/PaymentService.class
 
-# Kiểm tra bằng Class-File API.
+# Verify with the Class-File API.
 java VerifyClassFile target/classes/com/example/PaymentService.class
 
-# Sau đó chạy integration test bằng đúng JDK và dependency của ứng dụng.
+# Then run integration tests on the application's exact JDK and dependencies.
 ```
 
-## 9. Những nhầm lẫn cần tránh trên JDK 27
+## 9. Pitfalls to Avoid on JDK 27
 
-- `javap -verify` vẫn là tùy chọn của công cụ disassembler trong JDK 27.
-- `java -verify` là alias launcher cũ và đã bị loại bỏ trong JDK 27. Không dùng lệnh này để thay thế `javap -verify`.
-- `-verifyremote`, `-noverify` và `-Xverify:none` cũng đã bị loại bỏ trong JDK 27. Không hướng dẫn tắt bytecode verification để “sửa” lỗi.
-- `-v` hiển thị metadata chi tiết; `-c` hiển thị instruction; hai tùy chọn này bổ sung cho thông tin `-verify`.
-- `ClassFile.verify()` là API ổn định từ Java 24, không cần `--enable-preview` trên JDK 27.
-- Kết quả không có lỗi từ Class-File API không chứng minh class sẽ link thành công trong mọi môi trường. Cần resolver phù hợp và kiểm tra runtime thực tế.
-- Một class file hợp lệ về verifier vẫn có thể có lỗi logic, lỗi API, lỗi quyền truy cập module hoặc lỗi resolution khi chạy.
+- `javap -verify` remains a valid disassembler option in JDK 27.
+- `java -verify` is an obsolete launcher alias removed in JDK 27. Do not substitute it for `javap -verify`.
+- `-verifyremote`, `-noverify`, and `-Xverify:none` were also removed in JDK 27. Never advise disabling bytecode verification as a "fix."
+- `-v` prints detailed metadata; `-c` prints instructions; both complement `-verify` information.
+- `ClassFile.verify()` is stable since Java 24 and requires no `--enable-preview` on JDK 27.
+- Zero errors from the Class-File API does not prove a class will link cleanly in every environment. You still need the proper resolver and real runtime verification.
+- A verifier-valid class file can still fail at runtime due to logic bugs, API errors, module access restrictions, or resolution failures.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [The `javap` Command (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — định nghĩa `-verify`, `-v`, `-c`, `-p`, `-sysinfo` và cách chọn class file.
-- [ClassFile (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — `verify(Path)`, `verify(byte[])`, `verify(ClassModel)` và các giới hạn khi parse.
-- [ClassHierarchyResolver (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassHierarchyResolver.html) — cách cung cấp class hierarchy cho verification và lựa chọn resolver theo class loader/resource.
-- [ClassFile.ClassHierarchyResolverOption (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.ClassHierarchyResolverOption.html) — resolver mặc định và khi nào cần thay thế.
-- [The Java Virtual Machine Specification, Chapter 4 (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html) — định dạng class file, static/structural constraints, verification type checking và StackMapTable.
-- [The Java Virtual Machine Specification, Chapter 5 (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-5.html) — loading, linking, verification và resolution của symbolic reference.
-- [JDK 27 Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — các launcher option `-verify`, `-verifyremote`, `-noverify` và `-Xverify:none` đã bị loại bỏ.
+- [The `javap` Command (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html) — definitions of `-verify`, `-v`, `-c`, `-p`, `-sysinfo`, and class-file selection.
+- [ClassFile (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — `verify(Path)`, `verify(byte[])`, `verify(ClassModel)`, and parse limitations.
+- [ClassHierarchyResolver (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassHierarchyResolver.html) — supplying class hierarchies for verification and choosing resolvers by class loader/resource.
+- [ClassFile.ClassHierarchyResolverOption (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.ClassHierarchyResolverOption.html) — default resolver and when to replace it.
+- [The Java Virtual Machine Specification, Chapter 4 (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html) — class-file format, static/structural constraints, verification type checking, and `StackMapTable`.
+- [The Java Virtual Machine Specification, Chapter 5 (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-5.html) — loading, linking, verification, and symbolic reference resolution.
+- [JDK 27 Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — removal of launcher options `-verify`, `-verifyremote`, `-noverify`, and `-Xverify:none`.

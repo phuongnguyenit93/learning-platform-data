@@ -1,187 +1,187 @@
-# Không đồng nhất ZGC mặc định phân thế hệ với bộ GC mặc định của JVM
+# Do Not Confuse Generational ZGC as Default Mode with the JVM's Default GC
 
-> Cập nhật ngày 29-11-2026, theo tài liệu Oracle JDK 27. Trong HotSpot JDK 27, nếu không chỉ định garbage collector, JVM chọn G1. Khi ứng dụng chủ động chọn ZGC bằng `-XX:+UseZGC`, ZGC chạy ở chế độ phân thế hệ; từ JDK 24, chế độ không phân thế hệ đã bị loại bỏ. Hai khái niệm “mặc định của ZGC” và “bộ GC mặc định của JVM” mô tả hai quyết định khác nhau.
+> Updated November 29, 2026, based on Oracle JDK 27 documentation. In HotSpot JDK 27, if no garbage collector is specified, the JVM selects G1. When an application explicitly selects ZGC with `-XX:+UseZGC`, ZGC runs in generational mode; since JDK 24, non-generational mode has been removed. The two concepts "default mode of ZGC" and "default GC of the JVM" describe two different decisions.
 
-Tên gọi *Generational ZGC* dễ gây nhầm rằng từ Java 23 JVM đã tự chuyển sang ZGC làm bộ thu gom rác mặc định. Thực tế, thay đổi ở Java 23 chỉ nói về chế độ hoạt động mặc định **khi đã chọn ZGC**. Bộ GC mặc định của HotSpot JDK 27 vẫn là G1.
+The name *Generational ZGC* can easily cause the misconception that starting in Java 23, the JVM automatically switched to ZGC as the default garbage collector. In reality, the change in Java 23 only refers to the default operating mode **when ZGC has already been selected**. The default GC of HotSpot JDK 27 remains G1.
 
-Để chọn ZGC, ứng dụng phải chỉ định `-XX:+UseZGC`. Trên JDK 24 trở lên, không cần thêm `-XX:+ZGenerational`: ZGC chỉ còn chế độ phân thế hệ và tùy chọn điều khiển chế độ này đã bị loại bỏ.
+To select ZGC, the application must specify `-XX:+UseZGC`. On JDK 24 and later, there is no need to add `-XX:+ZGenerational`: ZGC only has generational mode, and the option controlling this mode has been removed.
 
-## 1. Hai câu hỏi khác nhau về “mặc định”
+## 1. Two Different Questions About "Default"
 
-Khi đọc tài liệu về GC, hãy tách riêng hai câu hỏi:
+When reading GC documentation, keep two questions separate:
 
-1. **JVM chọn bộ GC nào nếu ứng dụng không truyền tùy chọn?** Đây là lựa chọn collector mặc định của JVM. Với HotSpot JDK 27, câu trả lời là G1.
-2. **Nếu ứng dụng đã chọn ZGC thì ZGC dùng thuật toán nào?** Với JDK 24 trở lên, ZGC luôn là generational ZGC.
+1. **Which GC does the JVM select if the application passes no option?** This is the JVM's default collector choice. For HotSpot JDK 27, the answer is G1.
+2. **If the application has selected ZGC, which algorithm does ZGC use?** For JDK 24 and later, ZGC is always generational ZGC.
 
-| Cấu hình chạy HotSpot JDK 27 | Bộ GC được chọn | Chế độ phân thế hệ |
+| HotSpot JDK 27 Startup Configuration | Selected GC | Generational Mode |
 | --- | --- | --- |
-| Không truyền tùy chọn chọn GC | G1 | G1 cũng quản lý heap theo young/old generations |
+| No GC selection option passed | G1 | G1 also manages the heap using young/old generations |
 | `-XX:+UseG1GC` | G1 | G1 |
 | `-XX:+UseZGC` | ZGC | Generational ZGC |
 
-G1 vốn là một collector phân thế hệ. Vì vậy, từ “generational” không đồng nghĩa với “ZGC”, và việc Generational ZGC trở thành chế độ ZGC mặc định không làm thay đổi lựa chọn G1 mặc định của JVM.
+G1 is inherently a generational collector. Therefore, the word "generational" is not synonymous with "ZGC", and Generational ZGC becoming ZGC's default mode does not change the JVM's default choice of G1.
 
-## 2. Generational ZGC là gì?
+## 2. What Is Generational ZGC?
 
-Generational ZGC chia heap thành hai thế hệ: **young generation** và **old generation**. Cách tổ chức này tận dụng một quan sát phổ biến trong ứng dụng: nhiều object chỉ sống trong thời gian ngắn, trong khi một phần nhỏ object tồn tại lâu hơn.
+Generational ZGC divides the heap into two generations: the **young generation** and the **old generation**. This organization leverages a common observation in applications: many objects live for only a short time, while a smaller portion persists longer.
 
-- **Young generation** chứa các object mới được cấp phát. Phần lớn object ngắn hạn có thể được thu hồi tại đây mà không cần quét toàn bộ heap.
-- **Old generation** chứa các object sống đủ lâu và được giữ lại sau các lần thu gom ở young generation. Chúng thường được thu gom ít thường xuyên hơn.
+- **Young generation** holds newly allocated objects. Most short-lived objects can be reclaimed here without scanning the entire heap.
+- **Old generation** holds objects that live long enough and are retained after young generation collections. They are typically collected less frequently.
 
-ZGC thực hiện phần lớn công việc nặng đồng thời với các thread ứng dụng. Phân thế hệ cho phép collector tập trung công việc vào nhóm object có khả năng chết cao, giảm lượng dữ liệu phải xử lý trong một số chu kỳ và giúp ZGC thích ứng với tốc độ cấp phát của ứng dụng.
+ZGC performs most of its heavy work concurrently with application threads. Generations allow the collector to focus work on the group of objects with a high probability of dying, reducing the amount of data processed in certain cycles and helping ZGC adapt to the application's allocation rate.
 
-JDK tự điều chỉnh kích thước các thế hệ, số GC thread và ngưỡng promotion theo workload. Generational ZGC không yêu cầu lập trình viên tự chia heap thành hai vùng hoặc tự quản lý vòng đời object.
+The JDK automatically tunes generation sizes, the number of GC threads, and promotion thresholds based on the workload. Generational ZGC does not require developers to divide the heap into two regions or manage object lifetimes manually.
 
-## 3. Lịch sử thay đổi và các tùy chọn đã bị loại bỏ
+## 3. History of Changes and Removed Options
 
-| JDK | JEP | Thay đổi |
+| JDK | JEP | Change |
 | --- | --- | --- |
-| 21 | [JEP 439](https://openjdk.org/jeps/439) | Giới thiệu Generational ZGC dưới dạng tùy chọn; phải bật bằng `-XX:+UseZGC -XX:+ZGenerational` |
-| 23 | [JEP 474](https://openjdk.org/jeps/474) | Đặt Generational ZGC làm chế độ mặc định của ZGC; chế độ không phân thế hệ bị deprecated |
-| 24 | [JEP 490](https://openjdk.org/jeps/490) | Loại bỏ chế độ ZGC không phân thế hệ và tùy chọn `ZGenerational` |
-| 25–27 | — | ZGC tiếp tục chỉ có chế độ phân thế hệ; G1 vẫn là GC mặc định của HotSpot |
+| 21 | [JEP 439](https://openjdk.org/jeps/439) | Introduced Generational ZGC as an option; had to be enabled with `-XX:+UseZGC -XX:+ZGenerational` |
+| 23 | [JEP 474](https://openjdk.org/jeps/474) | Made Generational ZGC the default mode of ZGC; non-generational mode was deprecated |
+| 24 | [JEP 490](https://openjdk.org/jeps/490) | Removed non-generational ZGC mode and the `ZGenerational` option |
+| 25–27 | — | ZGC continues to have only generational mode; G1 remains HotSpot's default GC |
 
-Các ví dụ cũ thường dùng:
+Older examples commonly used:
 
 ```bash
-# Cú pháp từ JDK 21 đến JDK 22 để bật Generational ZGC
+# Syntax from JDK 21 to JDK 22 to enable Generational ZGC
 java -XX:+UseZGC -XX:+ZGenerational -jar app.jar
 ```
 
-Đây là cú pháp lịch sử, không nên dùng cho JDK 24 trở lên. Từ JDK 24, tùy chọn `ZGenerational` đã bị loại bỏ cùng chế độ ZGC không phân thế hệ. Cấu hình hiện hành chỉ cần:
+This is historical syntax and should not be used for JDK 24 and later. Starting in JDK 24, the `ZGenerational` option was removed along with non-generational ZGC mode. Current configurations only need:
 
 ```bash
 java -XX:+UseZGC -jar app.jar
 ```
 
-Không cần thêm `-XX:-ZGenerational` để tắt phân thế hệ; chế độ cũ không còn tồn tại trong các JDK hiện hành.
+Do not add `-XX:-ZGenerational` to disable generations; the old mode no longer exists in current JDKs.
 
-## 4. G1 vẫn là GC mặc định của HotSpot JDK 27
+## 4. G1 Remains the Default GC of HotSpot JDK 27
 
-Tài liệu GC Tuning Guide của Oracle JDK 27 xác nhận rằng khi không chỉ định collector trên command line, JVM chọn G1, bất kể số bộ xử lý và dung lượng bộ nhớ vật lý khả dụng. Có thể chọn G1 tường minh bằng `-XX:+UseG1GC`, nhưng thông thường không cần truyền tùy chọn này.
+The Oracle JDK 27 GC Tuning Guide confirms that when no collector is specified on the command line, the JVM selects G1, regardless of the number of processors and available physical memory. G1 can be selected explicitly with `-XX:+UseG1GC`, though passing this option is normally unnecessary.
 
-G1 hướng đến sự cân bằng giữa throughput và thời gian tạm dừng. Nó thu gom heap theo region, xử lý young generation thường xuyên và thu hồi old generation theo từng đợt. G1 cũng là collector phân thế hệ, nhưng cơ chế quản lý region và mục tiêu vận hành của nó khác ZGC.
+G1 aims for a balance between throughput and pause times. It collects the heap by region, processing the young generation frequently and reclaiming the old generation incrementally. G1 is also a generational collector, but its region management mechanism and operational goals differ from ZGC.
 
-Vì vậy, các phát biểu sau cần được hiểu chính xác:
+Therefore, the following statements must be understood accurately:
 
-- “G1 là GC mặc định” nghĩa là HotSpot chọn G1 khi ứng dụng không chỉ định collector.
-- “Generational ZGC là chế độ ZGC mặc định” nghĩa là khi ứng dụng chọn ZGC, collector sử dụng mô hình young/old generations.
-- “ZGC đã là generational từ JDK 24” không có nghĩa JVM tự chuyển từ G1 sang ZGC.
+- "G1 is the default GC" means HotSpot selects G1 when the application does not specify a collector.
+- "Generational ZGC is the default ZGC mode" means when the application selects ZGC, the collector uses the young/old generations model.
+- "ZGC has been generational since JDK 24" does not mean the JVM automatically switches from G1 to ZGC.
 
-## 5. Chọn ZGC một cách tường minh
+## 5. Selecting ZGC Explicitly
 
-Nếu ứng dụng có yêu cầu độ trễ nghiêm ngặt, có thể thử ZGC bằng cách chọn nó rõ ràng trong lệnh khởi chạy:
+If an application has strict latency requirements, you can test ZGC by selecting it explicitly in the startup command:
 
 ```bash
 java -XX:+UseZGC -Xms4g -Xmx4g -Xlog:gc -jar app.jar
 ```
 
-Trong đó:
+Where:
 
-- `-XX:+UseZGC` chọn ZGC thay cho collector mặc định.
-- `-Xms4g` đặt heap ban đầu/tối thiểu là 4 GB.
-- `-Xmx4g` đặt heap tối đa là 4 GB.
-- `-Xlog:gc` ghi log GC để quan sát collector và các chu kỳ thu gom.
+- `-XX:+UseZGC` selects ZGC instead of the default collector.
+- `-Xms4g` sets the initial/minimum heap to 4 GB.
+- `-Xmx4g` sets the maximum heap to 4 GB.
+- `-Xlog:gc` logs GC events to observe the collector and collection cycles.
 
-Kích thước 4 GB chỉ là giá trị minh họa. Hãy chọn heap theo live set, tốc độ cấp phát, bộ nhớ giới hạn của container hoặc máy chủ và phần headroom mà GC cần trong khi xử lý đồng thời.
+The 4 GB size is only an illustrative value. Choose heap sizes based on the live set, allocation rate, container or host memory limits, and the headroom GC needs while processing concurrently.
 
-Nếu không muốn khóa heap ở một kích thước cố định, có thể chỉ đặt giới hạn tối đa:
+If you do not want to lock the heap to a fixed size, you can set only the maximum limit:
 
 ```bash
 java -XX:+UseZGC -Xmx8g -Xlog:gc -jar app.jar
 ```
 
-JVM vẫn tự điều chỉnh mức heap sử dụng trong giới hạn được cấu hình. Không nên thêm `-XX:+ZGenerational` vào cấu hình JDK 24 trở lên.
+The JVM still adjusts heap usage automatically within the configured limit. Do not add `-XX:+ZGenerational` to configurations for JDK 24 and later.
 
-## 6. Kiểm tra collector thực sự đang chạy
+## 6. Verifying the Collector Actually Running
 
-Không nên suy luận collector chỉ từ phiên bản Java hoặc từ việc một tùy chọn nào đó có mặt trong file cấu hình. Hãy xem log khởi động của đúng tiến trình ứng dụng:
+Do not infer the collector solely from the Java version or from the presence of a flag in a config file. Check the startup log of the actual application process:
 
 ```bash
-# Không chỉ định GC: HotSpot JDK 27 chọn G1
+# No GC specified: HotSpot JDK 27 selects G1
 java -Xlog:gc -jar app.jar
 
-# Chọn ZGC một cách tường minh
+# Select ZGC explicitly
 java -XX:+UseZGC -Xlog:gc -jar app.jar
 ```
 
-Ở đầu log, JVM ghi tên collector được khởi tạo, ví dụ `Using G1` hoặc `Using The Z Garbage Collector`. Dòng log này xác nhận collector của tiến trình thực tế.
+At the beginning of the log, the JVM records the name of the initialized collector, for example `Using G1` or `Using The Z Garbage Collector`. This log line confirms the collector of the actual running process.
 
-Với ứng dụng đang chạy, có thể dùng `jcmd` để kiểm tra các VM flag và cấu hình runtime:
+For a running application, `jcmd` can be used to inspect VM flags and runtime configuration:
 
 ```bash
 jcmd <pid> VM.flags -all
 jcmd <pid> GC.heap_info
 ```
 
-Thay `<pid>` bằng process ID của JVM cần kiểm tra. Khi chạy trong container hoặc qua service wrapper, cần xem đúng PID của JVM và kiểm tra cả tùy chọn được truyền từ script khởi chạy hoặc biến môi trường như `JDK_JAVA_OPTIONS`.
+Replace `<pid>` with the process ID of the JVM to inspect. When running in a container or via a service wrapper, check the exact JVM PID as well as options passed via startup scripts or environment variables such as `JDK_JAVA_OPTIONS`.
 
-## 7. Khác biệt thực tế giữa G1 và ZGC
+## 7. Practical Differences Between G1 and ZGC
 
-G1 và ZGC đều là collector phân thế hệ trong các JDK hiện đại, nhưng chúng phục vụ các ưu tiên vận hành khác nhau:
+G1 and ZGC are both generational collectors in modern JDKs, but they serve different operational priorities:
 
-| Tiêu chí | G1 | Generational ZGC |
+| Criterion | G1 | Generational ZGC |
 | --- | --- | --- |
-| Vị trí mặc định | GC mặc định của HotSpot JDK 27 | Chỉ được dùng khi chọn ZGC bằng `-XX:+UseZGC` |
-| Mục tiêu chính | Cân bằng throughput, footprint và pause time | Độ trễ rất thấp, các pha GC nặng chạy đồng thời |
-| Cách quản lý heap | Chia heap thành các region; thu hồi old generation theo từng đợt | Young và old generations được điều chỉnh thích nghi |
-| Tài nguyên CPU | Có chi phí xử lý GC đồng thời và các pause | Cần CPU để chạy công việc GC đồng thời; có thể ảnh hưởng throughput |
-| Khi nên thử | Ứng dụng tổng quát, chưa có yêu cầu latency đặc biệt | Dịch vụ có tail latency nhạy cảm, heap lớn hoặc pause GC gây ảnh hưởng rõ rệt |
+| Default status | Default GC of HotSpot JDK 27 | Used only when ZGC is selected with `-XX:+UseZGC` |
+| Primary goal | Balance throughput, footprint, and pause times | Very low latency, heavy GC phases run concurrently |
+| Heap management | Divides heap into regions; reclaims old generation incrementally | Young and old generations are adaptively tuned |
+| CPU resources | Has concurrent GC overhead and pauses | Needs CPU to run concurrent GC work; can impact throughput |
+| When to test | General-purpose applications without special latency requirements | Services with sensitive tail latency, large heaps, or noticeable GC pause impact |
 
-Oracle mô tả ZGC là collector độ trễ thấp, với các pha dừng ứng dụng rất ngắn và phần lớn công việc nặng chạy đồng thời. Tuy nhiên, không nên xem mức pause được quảng bá là cam kết thời gian thực cho mọi workload. CPU, tốc độ cấp phát, live set, hệ điều hành, cấu hình bộ nhớ và các điểm dừng khác của JVM vẫn ảnh hưởng độ trễ quan sát được.
+Oracle describes ZGC as a low-latency collector, with very short application pause phases and most heavy work running concurrently. However, advertised pause levels should not be treated as real-time guarantees for every workload. CPU, allocation rate, live set, operating system, memory configuration, and other JVM pauses still affect observed latency.
 
-ZGC cũng có thể tiêu thụ thêm CPU để duy trì công việc đồng thời. Nếu ứng dụng đang ưu tiên throughput tối đa và pause của G1 đã đáp ứng SLO, đổi sang ZGC có thể không đem lại lợi ích.
+ZGC can also consume additional CPU to sustain concurrent work. If an application prioritizes maximum throughput and G1 pauses already meet the SLO, switching to ZGC may offer no benefit.
 
-## 8. Những tham số cần hiểu khi vận hành ZGC
+## 8. Parameters to Understand When Operating ZGC
 
-ZGC được thiết kế để tự thích nghi và thường không cần điều chỉnh nhiều tham số nội bộ. Nên bắt đầu bằng việc đo workload và điều chỉnh heap trước.
+ZGC is designed to be self-adaptive and usually does not require tuning many internal parameters. Start by measuring the workload and tuning heap sizing first.
 
-### Kích thước heap
+### Heap Size
 
-`-Xmx` là tham số quan trọng nhất. Heap cần đủ chứa live set và có headroom để ứng dụng tiếp tục cấp phát trong lúc ZGC đang thu gom đồng thời. Nếu heap quá nhỏ so với live set và allocation rate, ứng dụng có thể phải chờ GC hoặc gặp áp lực bộ nhớ.
+`-Xmx` is the most important parameter. The heap must be large enough to hold the live set and have headroom for the application to continue allocating while ZGC collects concurrently. If the heap is too small relative to the live set and allocation rate, the application may stall waiting for GC or face memory pressure.
 
-`-XX:SoftMaxHeapSize` đặt một giới hạn mềm cho heuristic kích thước heap. ZGC cố gắng không vượt giới hạn này nhưng vẫn có thể tăng heap vượt soft limit đến `-Xmx` nếu cần để tránh ứng dụng bị đình trệ chờ thu gom.
+`-XX:SoftMaxHeapSize` sets a soft limit for the heap-sizing heuristic. ZGC tries not to exceed this limit, though it can still grow the heap past the soft limit up to `-Xmx` if needed to avoid stalling the application while waiting for collection.
 
 ```bash
 java -XX:+UseZGC -Xmx8g -XX:SoftMaxHeapSize=6g -jar app.jar
 ```
 
-Trong ví dụ, ZGC cố gắng giữ heap quanh 6 GB nhưng vẫn có thể dùng đến 8 GB khi cần.
+In this example, ZGC tries to keep the heap around 6 GB but can still use up to 8 GB when necessary.
 
-### Trả bộ nhớ không sử dụng về hệ điều hành
+### Returning Unused Memory to the Operating System
 
-ZGC mặc định có thể uncommit vùng heap không còn sử dụng để trả bộ nhớ cho hệ điều hành. `-XX:+ZUncommit` bật cơ chế này; đây là mặc định. `-XX:ZUncommitDelay` quy định thời gian vùng heap phải không được sử dụng trước khi đủ điều kiện uncommit; mặc định là 300 giây.
+By default, ZGC can uncommit unused heap regions to return memory to the operating system. `-XX:+ZUncommit` enables this mechanism; it is enabled by default. `-XX:ZUncommitDelay` specifies how long a heap region must remain unused before becoming eligible for uncommitting; the default is 300 seconds.
 
-Việc commit/uncommit bộ nhớ khi ứng dụng đang chạy có thể ảnh hưởng latency. Nếu ưu tiên pause và latency ổn định ở mức rất thấp, có thể cố định `-Xms` bằng `-Xmx` và cân nhắc `-XX:+AlwaysPreTouch` để nạp các trang heap trước khi ứng dụng bắt đầu:
+Committing and uncommitting memory while the application is running can affect latency. If very consistent low pauses and latency are the priority, you can fix `-Xms` equal to `-Xmx` and consider `-XX:+AlwaysPreTouch` to fault in heap pages before the application starts:
 
 ```bash
 java -XX:+UseZGC -Xms8g -Xmx8g -XX:+AlwaysPreTouch -jar app.jar
 ```
 
-Đổi lại, tiến trình cần cam kết trước lượng bộ nhớ lớn hơn ngay từ lúc khởi động. Chỉ dùng cấu hình này khi giới hạn RAM của máy/container cho phép và benchmark xác nhận lợi ích.
+In return, the process must pre-commit a larger amount of memory right at startup. Use this configuration only when host/container RAM limits allow and benchmarks confirm a benefit.
 
-## 9. Đánh giá trước khi chuyển từ G1 sang ZGC
+## 9. Evaluating Before Switching from G1 to ZGC
 
-Việc chọn collector nên dựa trên số liệu production-like, không chỉ dựa vào tên gọi “low latency”. Một quy trình thử nghiệm có thể gồm:
+Collector selection should be based on production-like metrics, not merely on the "low latency" label. An evaluation process can include:
 
-1. Ghi nhận baseline với G1: throughput, p50/p95/p99 latency, CPU, heap occupancy, allocation rate, thời gian và tần suất GC pause.
-2. Chạy cùng workload và giới hạn tài nguyên với `-XX:+UseZGC`.
-3. So sánh tail latency, throughput, CPU và footprint bộ nhớ, không chỉ so sánh thời gian pause GC.
-4. Kiểm tra log GC để tìm allocation stall, chu kỳ GC dày, heap thiếu headroom hoặc thời gian commit/uncommit.
-5. Lặp lại thử nghiệm ở tải đỉnh, tải thấp và tình huống tăng đột biến allocation; xác nhận SLO trước khi triển khai.
+1. Record a baseline with G1: throughput, p50/p95/p99 latency, CPU, heap occupancy, allocation rate, and GC pause duration and frequency.
+2. Run the same workload and resource limits with `-XX:+UseZGC`.
+3. Compare tail latency, throughput, CPU, and memory footprint, not just GC pause times.
+4. Inspect GC logs for allocation stalls, frequent GC cycles, insufficient heap headroom, or commit/uncommit overhead.
+5. Repeat testing at peak load, low load, and allocation spike scenarios; verify SLOs before rollout.
 
-Nếu ZGC giảm pause nhưng làm CPU tăng hoặc throughput giảm vượt ngân sách, cần cân nhắc lại cấu hình hoặc tiếp tục dùng G1. Nếu G1 đã đáp ứng yêu cầu, không cần đổi collector chỉ vì ZGC có pause thấp hơn.
+If ZGC reduces pauses but increases CPU or lowers throughput beyond budget, reconsider the configuration or keep using G1. If G1 already meets requirements, there is no need to change collectors just because ZGC has shorter pauses.
 
-## 10. Các ngộ nhận cần tránh
+## 10. Misconceptions to Avoid
 
-- **“Generational ZGC là GC mặc định của Java 23 trở đi.”** Sai. G1 vẫn là collector mặc định của HotSpot JDK 27; Generational ZGC chỉ là chế độ mặc định bên trong ZGC.
-- **“Phải bật `-XX:+ZGenerational` để dùng ZGC hiện nay.”** Sai. Tùy chọn này đã bị loại bỏ từ JDK 24; `-XX:+UseZGC` là đủ.
-- **“Có thể quay lại ZGC không phân thế hệ bằng `-XX:-ZGenerational`.”** Đây là cấu hình cũ trước JDK 24. Non-generational ZGC đã bị loại bỏ.
-- **“G1 là collector không phân thế hệ.”** Sai. G1 cũng chia heap thành young và old generations.
-- **“ZGC pause thấp nên chắc chắn ứng dụng nhanh hơn.”** Sai. ZGC tối ưu latency nhưng có chi phí CPU và có thể ảnh hưởng throughput; cần benchmark workload thực tế.
-- **“Java SE quy định mọi JVM phải dùng G1 mặc định.”** Không chính xác. Lựa chọn G1 được nêu ở đây là mặc định của HotSpot/Oracle JDK 27; các JVM implementation khác có thể có lựa chọn riêng.
+- **"Generational ZGC is the default GC from Java 23 onward."** False. G1 remains HotSpot JDK 27's default collector; Generational ZGC is only the default mode within ZGC.
+- **"You must enable `-XX:+ZGenerational` to use ZGC today."** False. This option was removed in JDK 24; `-XX:+UseZGC` is sufficient.
+- **"You can revert to non-generational ZGC with `-XX:-ZGenerational`."** That is an old pre-JDK 24 configuration. Non-generational ZGC has been removed.
+- **"G1 is a non-generational collector."** False. G1 also divides the heap into young and old generations.
+- **"ZGC has low pauses, so the application is definitely faster."** False. ZGC optimizes for latency but has CPU overhead and can affect throughput; benchmark on your actual workload.
+- **"Java SE requires every JVM to use G1 by default."** Inaccurate. The choice of G1 noted here is the default for HotSpot/Oracle JDK 27; other JVM implementations may make their own choices.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 439 — Generational ZGC (JDK 21)](https://openjdk.org/jeps/439)
 - [JEP 474 — ZGC: Generational Mode (JDK 23)](https://openjdk.org/jeps/474)

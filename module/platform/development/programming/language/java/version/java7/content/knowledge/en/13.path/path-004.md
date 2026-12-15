@@ -1,23 +1,23 @@
-# Đọc root, tên tệp, thư mục cha và từng đoạn tên với `Path` (Java 7+)
+# Reading Root, File Name, Parent Directory, and Name Elements with `Path` (Java 7+)
 
-> **Chủ đề:** `java.nio.file.Path` mô tả một đường dẫn trong hệ thống tệp. Bài học tập trung vào năm thao tác quan sát cấu trúc: `getRoot()`, `getFileName()`, `getParent()`, `getNameCount()` và `getName(int)`, kèm việc duyệt các thành phần bằng vòng lặp `for-each`. Các API thành phần của `Path` xuất hiện từ Java 7 và vẫn sử dụng trong Java 17+. Ví dụ chạy với JDK 17 nên có thể dùng `Path.of(...)` (được bổ sung từ Java 11); khi cần tương thích mã nguồn Java 7, dùng `Paths.get(...)` cho phần tạo đường dẫn.
+> **Topic:** `java.nio.file.Path` describes a path in a file system. This lesson focuses on five structural inspection operations: `getRoot()`, `getFileName()`, `getParent()`, `getNameCount()`, and `getName(int)`, along with iterating over elements using a `for-each` loop. These `Path` component APIs have existed since Java 7 and are still used in Java 17+. Examples run on JDK 17 so they can use `Path.of(...)` (added in Java 11); when Java 7 source compatibility is required, use `Paths.get(...)` for path creation.
 
-## 1. Cần biết gì trước khi bóc tách một đường dẫn?
+## 1. What Do You Need to Know Before Dissecting a Path?
 
-Một đường dẫn có thể chứa:
+A path may contain:
 
-- **Root (gốc):** điểm bắt đầu của một đường dẫn có gốc, chẳng hạn `/` trên hệ thống kiểu Unix hoặc ổ đĩa/thư mục chia sẻ trên Windows.
-- **Các name elements (đoạn tên):** những thành phần nằm sau gốc, thường ứng với tên thư mục hay tên cuối cùng.
-- **File name (tên cuối):** phần tên nằm ở cuối đường dẫn, nếu có; tên cuối **có thể là tên thư mục**, không bắt buộc là tệp thông thường.
-- **Parent (đường dẫn cha):** đường dẫn trước phần tên cuối cùng, nếu có; `getParent()` không tự đi đọc metadata của hệ thống tệp.
+- **Root:** the starting point of a rooted path, such as `/` on Unix-style systems or a drive/network share on Windows.
+- **Name elements:** the components following the root, typically corresponding to directory names or the final name.
+- **File name:** the final name component of the path, if present; the final name **can be a directory name**, not necessarily a regular file.
+- **Parent:** the path preceding the final name component, if any; `getParent()` does not go read file system metadata.
 
-Ví dụ mô hình:
+Model example:
 
 ```text
-Đường dẫn tuyệt đối kiểu Unix:
+Unix-style absolute path:
 
 /home/lan/projects/report.txt
-^-------------------------- toàn bộ Path
+^-------------------------- entire Path
 ^                              root: /
  ^-- home    (name[0])
       ^-- lan        (name[1])
@@ -30,57 +30,57 @@ root     = /
 nameCount = 4
 ```
 
-Đây là **sơ đồ theo cú pháp đường dẫn Unix**, không phải lời khẳng định rằng tệp thật tồn tại. Trên Windows, root có thể là tên ổ đĩa hoặc điểm chia sẻ mạng, và ký hiệu phân cách đường dẫn thường là dấu `\`. Giá trị chính xác của các thành phần phụ thuộc **file-system provider** mà `Path` thuộc về.
+This is a **diagram in Unix path syntax**, not a claim that the actual file exists. On Windows, the root may be a drive letter or network share, and the path separator is usually `\`. The exact values of components depend on the **file-system provider** that owns the `Path`.
 
-### 1.1. `Path` không phải bản thân tệp
+### 1.1. `Path` is not the file itself
 
-`Path` là một đối tượng **biểu diễn đường dẫn**. Việc gọi `getFileName()` hay `getParent()` chỉ đọc các thành phần của biểu diễn đó; **không yêu cầu file hiện hữu**, không mở file, không đọc dữ liệu, không truy cập metadata và không kiểm tra quyền truy cập.
+`Path` is an object **representing a path**. Calling `getFileName()` or `getParent()` only reads the components of that representation; it **does not require the file to exist**, does not open the file, does not read data, does not access metadata, and does not check permissions.
 
-Ví dụ:
+Example:
 
 ```java
 Path path = Path.of("project", "missing-folder", "missing.txt");
 System.out.println(path.getFileName()); // missing.txt
 ```
 
-Đây là snippet với import `java.nio.file.Path`. Kể cả khi `missing.txt` chưa tồn tại, lệnh vẫn có thể trả tên cuối; nó đang phân tích **tên trong đường dẫn**, không hỏi filesystem xem đó là file hay không.
+This is a snippet with `import java.nio.file.Path`. Even when `missing.txt` does not exist yet, the statement still returns the final name; it is inspecting **names in the path**, not asking the file system whether it is a file.
 
-Nếu cần xác minh thực tế, hãy dùng API thuộc `java.nio.file.Files` như `exists`, `isRegularFile`, `isDirectory` hoặc `readAttributes` theo mục tiêu. `Files.exists` trả false không phải lúc nào cũng chứng minh “chắc chắn không tồn tại”, vì việc truy cập có thể bị giới hạn; không dùng những phương thức này thay một chiến lược quản lý lỗi I/O đúng.
+If you need real verification, use APIs from `java.nio.file.Files` such as `exists`, `isRegularFile`, `isDirectory`, or `readAttributes` as needed. `Files.exists` returning false does not always prove "definitely does not exist", because access may be restricted; do not use these methods in place of a proper I/O error-handling strategy.
 
-## 2. Bảng API thành phần cần ghi nhớ
+## 2. Component API Reference Table
 
-| Method | Giá trị trả về | Ý nghĩa | Tình huống đặc biệt |
+| Method | Return type | Meaning | Special cases |
 | --- | --- | --- | --- |
-| `getRoot()` | `Path` hoặc `null` | Thành phần root nếu đường dẫn có root | Đường dẫn tương đối đơn giản thường trả `null` |
-| `getFileName()` | `Path` hoặc `null` | **Đoạn tên cuối cùng**, không tính root | Path chỉ gồm root có thể trả `null` |
-| `getParent()` | `Path` hoặc `null` | Phần đường dẫn trước đoạn tên cuối, nếu có | Một tên đơn lẻ thường có parent là `null` |
-| `getNameCount()` | `int` | Số name elements, **không tính root** | Path chỉ gồm root thường cho 0 |
-| `getName(i)` | `Path` | Đoạn tên ở chỉ số `i` từ 0 | `i` ngoài `0..nameCount-1` gây lỗi |
-| `iterator()` | `Iterator<Path>` | Duyệt lần lượt các name elements | Root không xuất hiện như một name element |
-| `subpath(begin,end)` | `Path` | Nhiều name elements liên tiếp, không gồm root | `end` là chỉ số **exclusive** |
-| `isAbsolute()` | `boolean` | Path có phải dạng absolute theo provider không | Khác với việc file có tồn tại hay không |
+| `getRoot()` | `Path` or `null` | Root component if the path has a root | Simple relative paths usually return `null` |
+| `getFileName()` | `Path` or `null` | **Final name element**, excluding root | Root-only paths can return `null` |
+| `getParent()` | `Path` or `null` | Path part before the final name element, if any | A single standalone name usually has `null` parent |
+| `getNameCount()` | `int` | Number of name elements, **excluding root** | Root-only paths usually yield 0 |
+| `getName(i)` | `Path` | Name element at index `i` from 0 | `i` outside `0..nameCount-1` throws an error |
+| `iterator()` | `Iterator<Path>` | Iterates sequentially over name elements | Root does not appear as a name element |
+| `subpath(begin,end)` | `Path` | Consecutive name elements, excluding root | `end` is an **exclusive** index |
+| `isAbsolute()` | `boolean` | Whether the Path is absolute per provider | Independent of whether the file exists |
 
-Lưu ý: `getFileName()`, `getParent()` và `getRoot()` trả về **`Path`**, không phải `String`. Nếu muốn hiển thị, dùng `toString()`; nếu muốn nối đường dẫn, ưu tiên các method kiểu `Path` như `resolve` thay vì ghép chuỗi bằng dấu phân cách.
+Note: `getFileName()`, `getParent()`, and `getRoot()` return **`Path`**, not `String`. If you want to display them, use `toString()`; if you want to join paths, prefer `Path` methods like `resolve` instead of concatenating strings with separators.
 
-### 2.1. Không suy ra root từ tên đầu tiên
+### 2.1. Do not infer the root from the first name
 
-Với `Path.of("data", "reports", "q4.txt")`:
+With `Path.of("data", "reports", "q4.txt")`:
 
 - `getRoot() == null`.
 - `getName(0).toString().equals("data")`.
 - `getFileName().toString().equals("q4.txt")`.
-- `getParent()` là `data/reports` (hiển thị bằng dấu phân cách native).
+- `getParent()` is `data/reports` (displayed with native separator).
 - `getNameCount() == 3`.
 
-`"data"` là **name element đầu tiên**, **không phải root**. Một đường dẫn tương đối có thể có nhiều tên nhưng không có root.
+`"data"` is the **first name element**, **not a root**. A relative path can have multiple names without having a root.
 
-### 2.2. Không có dấu phân cách ở tên riêng lẻ
+### 2.2. Individual names contain no separators
 
-`getName(i)` trả về một Path tương đối đại diện cho **một name element**. Ví dụ `path.getName(1)` trả `reports`, không trả `data/reports`. Nếu cần nhiều đoạn tên, dùng `subpath` hoặc `getParent` theo mục tiêu.
+`getName(i)` returns a relative `Path` representing **one name element**. For example, `path.getName(1)` returns `reports`, not `data/reports`. If you need multiple name elements, use `subpath` or `getParent` depending on your goal.
 
-## 3. Ví dụ Java 17 đầy đủ: phân rã một đường dẫn tương đối
+## 3. Complete Java 17 Example: Decomposing a Relative Path
 
-Lưu thành `PathComponentsDemo.java`:
+Save as `PathComponentsDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -111,14 +111,14 @@ public class PathComponentsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 --release 17 PathComponentsDemo.java
 java PathComponentsDemo
 ```
 
-Stdout đã kiểm tra với JDK 17:
+Verified stdout with JDK 17:
 
 ```text
 relative=true
@@ -132,21 +132,21 @@ name[2]=q4.txt
 iteration=projects | reports | q4.txt
 ```
 
-### 3.1. Đọc đầu ra theo đúng cấu trúc
+### 3.1. Reading the output structurally
 
-`relative=true` cho biết `path.isAbsolute() == false`, không phải kết quả kiểm tra sự tồn tại của tệp.
+`relative=true` indicates `path.isAbsolute() == false`, not a file existence check result.
 
-`root=null` là kết quả đúng vì đường dẫn được xây bằng các tên tương đối, không có root. `fileName=q4.txt` là phần tên cuối cùng. `parent=projects/reports` là đường dẫn dẫn đến đoạn tên trước đó.
+`root=null` is correct because the path was constructed from relative names with no root. `fileName=q4.txt` is the final name part. `parent=projects/reports` is the path leading to the preceding name element.
 
-`nameCount=3` bao gồm `projects`, `reports`, `q4.txt`. Vòng lặp dùng chỉ số `0 <= i < path.getNameCount()` để không truy cập ngoài phạm vi. `iteration` chỉ là một cách biểu diễn nối ba tên cho mục đích quan sát, **không thay đổi Path**.
+`nameCount=3` covers `projects`, `reports`, `q4.txt`. The loop uses bounds `0 <= i < path.getNameCount()` to avoid out-of-bounds access. `iteration` is just a formatted display joining the three names for observation; it **does not alter the Path**.
 
-### 3.2. Tại sao có hàm `slash(Path)`?
+### 3.2. Why is there a `slash(Path)` helper?
 
-Trên Windows, `Path.toString()` thường dùng `\` làm dấu phân cách; trên Unix, dấu `/` thường được dùng. Hàm `slash` chỉ **chuẩn hóa cách hiển thị trong ví dụ** để stdout nhất quán. Nó không phải giải pháp chuyển file path giữa các hệ điều hành và **không nên dùng kết quả replace như đường dẫn filesystem chung**. Trong logic thực tế, giữ object `Path` và dùng `resolve`, `getParent`, `getName`…
+On Windows, `Path.toString()` typically uses `\` as the separator; on Unix, `/` is typically used. The `slash` method only **normalizes display formatting in the example** so stdout is consistent. It is not a solution for converting file paths across operating systems and **the replaced string should not be used as a universal file system path**. In real logic, keep the `Path` object and use `resolve`, `getParent`, `getName`, etc.
 
-### 3.3. Cách duyệt name elements bằng `for-each`
+### 3.3. Iterating over name elements with `for-each`
 
-`Path` triển khai `Iterable<Path>`, nên đoạn duyệt có thể viết ngắn hơn:
+`Path` implements `Iterable<Path>`, so iteration can be written more concisely:
 
 ```java
 for (Path name : path) {
@@ -154,15 +154,15 @@ for (Path name : path) {
 }
 ```
 
-Đây là snippet, `path` đã được khai báo. Nó duyệt từng name element theo thứ tự, không có root trong dãy. Với `projects/reports/q4.txt`, các dòng lần lượt là `projects`, `reports` và `q4.txt`.
+This is a snippet where `path` is already declared. It iterates over each name element in order, excluding any root. For `projects/reports/q4.txt`, the printed lines are `projects`, `reports`, and `q4.txt`.
 
-Không dùng `String.split("/")` để làm thay nhiệm vụ này. Dấu phân cách native có thể khác, và `Path` có quy tắc parsing theo file-system provider (bao gồm drive root/UNC trên Windows). Duyệt qua `Path` an toàn hơn cho cấu trúc Path thực tế.
+Do not use `String.split("/")` to do this job. Native separators can differ, and `Path` follows parsing rules per file-system provider (including drive roots/UNC on Windows). Iterating over `Path` is safer for actual Path structures.
 
-## 4. `getRoot()`: thành phần gốc khác gì đường dẫn cha?
+## 4. `getRoot()`: How Does the Root Component Differ from the Parent Path?
 
-**Root** mô tả phần bắt đầu đặc biệt của đường dẫn theo filesystem. **Parent** mô tả đường dẫn đứng trước đoạn tên cuối. Hai khái niệm không đồng nghĩa.
+**Root** describes the special starting part of a path according to the file system. **Parent** describes the path before the final name element. The two concepts are not synonymous.
 
-Với một đường dẫn tuyệt đối kiểu Unix:
+For a Unix-style absolute path:
 
 ```text
 Path:      /home/lan/docs/report.pdf
@@ -172,7 +172,7 @@ fileName:  report.pdf
 names:     home, lan, docs, report.pdf
 ```
 
-Với một đường dẫn tuyệt đối kiểu Windows (minh họa cú pháp Windows, **không phải code chạy đa nền tảng**):
+For a Windows-style absolute path (illustrating Windows syntax, **not cross-platform code**):
 
 ```text
 Path:      C:\work\docs\report.pdf
@@ -182,20 +182,20 @@ fileName:  report.pdf
 names:     work, docs, report.pdf
 ```
 
-Các dòng trên chỉ diễn giải **cấu trúc**, không khẳng định file tồn tại. Với UNC path trên Windows, root có thể liên quan đến tên máy chủ/chia sẻ. Một số dạng đường dẫn như **drive-relative** trên Windows có quy tắc root và absolute riêng; vì vậy không suy ra toàn bộ hành vi chỉ từ việc chuỗi có ký tự `:`.
+These lines only explain **structure**, without asserting that the file exists. For UNC paths on Windows, the root may involve the server/share name. Certain path forms such as **drive-relative** on Windows have their own root and absolute rules; therefore, do not deduce all behavior solely from the presence of a `:` character.
 
-### 4.1. Điều gì xảy ra với Path không có root?
+### 4.1. What happens with a Path without a root?
 
-`Path.of("reports", "2026.txt")` là một ví dụ tương đối. Trong provider mặc định thông thường:
+`Path.of("reports", "2026.txt")` is a relative example. In a typical default provider:
 
 ```java
 Path relative = Path.of("reports", "2026.txt");
 System.out.println(relative.getRoot()); // null
 ```
 
-Không có root **không phải lỗi**. Nó có nghĩa đường dẫn cần được diễn giải tương đối với một ngữ cảnh (thường là thư mục làm việc hoặc một base Path được cung cấp) khi thực hiện I/O.
+Having no root **is not an error**. It means the path must be interpreted relative to a context (usually the working directory or a supplied base Path) when performing I/O.
 
-### 4.2. Kiểm chứng root mà không phụ thuộc tên ổ đĩa/thư mục làm việc
+### 4.2. Verifying root without depending on drive names or working directories
 
 ```java
 Path absolute = Path.of(".").toAbsolutePath();
@@ -203,94 +203,94 @@ Path root = absolute.getRoot();
 System.out.println(root != null);
 ```
 
-Đây là snippet với `java.nio.file.Path`. Trên provider mặc định thông thường, kết quả là `true`. **Không in nguyên absolute path làm stdout cố định** khi muốn ví dụ tái lập, vì thư mục làm việc và tên ổ đĩa phụ thuộc máy.
+This is a snippet with `java.nio.file.Path`. On a typical default provider, the result is `true`. **Do not print the full absolute path as fixed stdout** when you want a reproducible example, because the working directory and drive letter depend on the machine.
 
-`Path.toAbsolutePath()` có thể dựa vào thư mục hiện tại của tiến trình, nhưng **không tự kiểm tra file tồn tại**; nó chuyển sang biểu diễn tuyệt đối theo provider. Nếu trong path có đoạn `.` hoặc `..`, cần hiểu `normalize()` là thao tác khác.
+`Path.toAbsolutePath()` can rely on the process's current directory, yet **does not check whether the file exists**; it converts to an absolute representation per provider. If the path contains `.` or `..` segments, keep in mind that `normalize()` is a separate operation.
 
-### 4.3. Path chỉ gồm root có fileName/parent không?
+### 4.3. Does a root-only Path have a fileName/parent?
 
-Đối với một Path chỉ chứa root, root chính là toàn bộ Path; không có **name element** đứng sau nó. Vì vậy:
+For a Path containing only a root, the root itself is the entire Path; there are no **name elements** following it. Therefore:
 
 - `getNameCount() == 0`.
 - `getFileName() == null`.
 - `getParent() == null`.
 - `getRoot() != null`.
 
-Đây là tình huống quan trọng khi viết code gọi `getFileName().toString()`: nếu đầu vào có thể là root, cần kiểm tra null trước khi dereference.
+This is an important case when writing code that calls `getFileName().toString()`: if the input can be a root, check for null before dereferencing.
 
-## 5. `getFileName()`: tên cuối cùng, không phải chứng nhận là tệp
+## 5. `getFileName()`: The Final Name, Not a Certificate of Being a File
 
-Tên method là “file name”, nhưng nó **không xác định loại đối tượng trên đĩa**.
+The method is named "file name", yet it **does not determine the object type on disk**.
 
-Ví dụ:
+Example:
 
 ```java
 Path folder = Path.of("data", "archive");
 System.out.println(folder.getFileName()); // archive
 ```
 
-Nếu trên filesystem `archive` là thư mục, `getFileName()` vẫn trả `archive`. Nếu chưa có đường dẫn đó, kết quả cũng tương tự. Method chỉ xem **phần tử tên cuối**.
+If `archive` is a directory on the file system, `getFileName()` still returns `archive`. If that path does not exist yet, the result is the same. The method only looks at the **final name element**.
 
-### 5.1. File name có bao gồm extension không?
+### 5.1. Does the file name include the extension?
 
-Có. Với `Path.of("report.tar.gz")`, `getFileName()` trả một `Path` có biểu diễn `report.tar.gz`. Nó **không tự tách** thành stem, extension hay MIME type.
+Yes. For `Path.of("report.tar.gz")`, `getFileName()` returns a `Path` whose representation is `report.tar.gz`. It **does not automatically split** into stem, extension, or MIME type.
 
-Nếu ứng dụng cần phân tích extension, đó là một quy tắc riêng. Một tên như `.gitignore`, `report.` hoặc `archive.tar.gz` có nhiều trường hợp cạnh; không nên cho rằng `getFileName()` đã biết “phần mở rộng” của file.
+If an application needs to parse extensions, that is a separate rule. Names like `.gitignore`, `report.`, or `archive.tar.gz` have many edge cases; do not assume `getFileName()` knows the "file extension".
 
-### 5.2. Đường dẫn kết thúc bằng dấu phân cách
+### 5.2. Paths ending with a separator
 
-Trong nhiều provider mặc định, `Path.of("projects/reports/")` được chuẩn hóa về mặt cú pháp đầu vào để đoạn tên cuối vẫn là `reports`, chứ không tạo thêm một name element rỗng như khi tự tách chuỗi.
+In many default providers, `Path.of("projects/reports/")` is syntactically normalized on input so that the final name element remains `reports`, rather than creating an extra empty name element as manual string splitting would.
 
-Tuy vậy, **đừng dùng dấu / cuối để xác định “đây chắc chắn là thư mục”**. Loại file/thư mục thật cần API `Files` và quyết định theo metadata.
+Even so, **do not use a trailing `/` to decide "this is definitely a directory"**. True file/directory type requires `Files` APIs and metadata checks.
 
-### 5.3. Null cần xử lý ở đâu?
+### 5.3. Where must null be handled?
 
-Khi dữ liệu Path đến từ API bên ngoài, `getFileName()` có thể trả null trong những trường hợp như Path chỉ chứa root. Vì vậy nếu chuẩn bị tên để hiển thị:
+When Path data comes from external APIs, `getFileName()` can return null in cases like a root-only Path. Therefore, when preparing a name for display:
 
 ```java
 Path name = path.getFileName();
 String displayName = name == null ? "(root)" : name.toString();
 ```
 
-Đây là snippet có `Path path` đã tồn tại. Không ghi thẳng `path.getFileName().toString()` khi đầu vào chưa bảo đảm có name element.
+This is a snippet with an existing `Path path`. Do not write `path.getFileName().toString()` directly when the input is not guaranteed to have a name element.
 
-## 6. `getParent()`: cha về mặt cú pháp, không phải tra filesystem
+## 6. `getParent()`: Syntactic Parent, Not a File System Lookup
 
-`getParent()` lấy **đường dẫn đứng trước name element cuối**, nếu có.
+`getParent()` retrieves **the path preceding the final name element**, if one exists.
 
-Với:
+With:
 
 ```java
 Path path = Path.of("a", "b", "c.txt");
-System.out.println(path.getParent()); // a/b hoặc a\b tùy hệ điều hành
+System.out.println(path.getParent()); // a/b or a\b depending on OS
 ```
 
-Nó trả `a/b` về cấu trúc. Không có thao tác xác minh thư mục `a` hoặc `b` đã tồn tại. Ngay cả một đường dẫn có nội dung `..` cũng được xem theo những đoạn tên hiện tại.
+It returns `a/b` structurally. No check is made as to whether directories `a` or `b` exist. Even a path containing `..` is inspected according to its current name elements.
 
-### 6.1. Chỉ một name element thì parent là null
+### 6.1. With only one name element, parent is null
 
-`Path.of("report.txt")` có một đoạn tên; nó không có parent được biểu diễn **ngay trong Path tương đối đó**. Vì vậy `getParent()==null`.
+`Path.of("report.txt")` has one name element; it has no parent represented **within that relative Path**. Thus `getParent()==null`.
 
-Điều này không có nghĩa `report.txt` “không nằm trong thư mục nào”. Khi thực hiện I/O, Path tương đối có thể được hiểu theo thư mục làm việc hiện tại. `getParent` chỉ trả lời **đường dẫn đã viết có bao nhiêu đoạn trước file name**, không tự bổ sung current working directory.
+This does not mean `report.txt` "is not in any directory". When performing I/O, a relative Path may be interpreted against the current working directory. `getParent` only answers **how many elements the written path has before the file name**, without automatically prepending the current working directory.
 
-Nếu cần biểu diễn tuyệt đối theo provider, có thể dùng:
+If you need an absolute representation per provider, you can use:
 
 ```java
 Path absolute = Path.of("report.txt").toAbsolutePath();
 Path parent = absolute.getParent();
 ```
 
-Đây là snippet. `parent` lúc này thường là thư mục hiện tại được suy ra khi tạo absolute Path. Việc này vẫn không tự bảo đảm file có tồn tại; muốn tra cứu file thật thì phải dùng `Files` thích hợp.
+This is a snippet. `parent` here is usually the current directory inferred when creating the absolute Path. This still does not guarantee the file exists; querying real files requires appropriate `Files` calls.
 
-### 6.2. Parent có thể chứa `.` và `..`
+### 6.2. Parent can contain `.` and `..`
 
-Xét `work/./drafts/../note.txt`. `getParent()` ban đầu sẽ diễn giải là `work/./drafts/..`, **không tự rút gọn** thành `work`. Muốn xử lý thành phần `.`/`..` về mặt cú pháp thì gọi `normalize()` rồi đọc parent của Path mới. Chú ý phần 8 về sự khác biệt giữa lexical normalization và đường đi thật qua symbolic links.
+Consider `work/./drafts/../note.txt`. Initially `getParent()` yields `work/./drafts/..`, **without automatically collapsing** to `work`. To process `.`/`..` elements syntactically, call `normalize()` and then read the parent of the new Path. Note section 8 regarding the difference between lexical normalization and real traversal through symbolic links.
 
-## 7. Các trường hợp ranh giới: tên đơn, đường dẫn rỗng, dấu chấm và root
+## 7. Boundary Cases: Single Name, Empty Path, Dot, and Root
 
-Những giá trị đầu vào khác nhau có thể nhìn giống nhau nếu chỉ in string, nhưng method thành phần trả kết quả khác.
+Different inputs can look similar if printed only as strings, yet component methods return different results.
 
-Lưu thành `PathBoundaryDemo.java`:
+Save as `PathBoundaryDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -331,7 +331,7 @@ javac -encoding UTF-8 --release 17 PathBoundaryDemo.java
 java PathBoundaryDemo
 ```
 
-Stdout **đã được kiểm chứng trên provider hệ thống mặc định của JDK 17**:
+Stdout **verified on the JDK 17 default system provider**:
 
 ```text
 single.root=null
@@ -351,38 +351,38 @@ root.fileName=null
 root.count=0
 ```
 
-### 7.1. Điểm bất ngờ: empty Path có một tên rỗng
+### 7.1. A surprise: an empty Path has one empty name
 
-`Path.of("")` đại diện cho một **empty path**. Ở provider thông thường được kiểm thử, `getNameCount()==1` và `getFileName()` là một Path rỗng có `toString().equals("")`. Điều này **khác** Path chỉ gồm root: root-only path có **0 name elements** và `getFileName()==null`.
+`Path.of("")` represents an **empty path**. On the typical tested provider, `getNameCount()==1` and `getFileName()` is an empty Path with `toString().equals("")`. This **differs** from a root-only Path: a root-only path has **0 name elements** and `getFileName()==null`.
 
-Vì vậy:
+Therefore:
 
-- `Path.of("")` không có root, nhưng có name element rỗng theo biểu diễn API.
-- `Path.of(".")` có tên `"."`, là một name element có nội dung dấu chấm.
-- `Path.of("report.txt")` có một name element thông thường.
-- `root` có root, nhưng không có name element.
+- `Path.of("")` has no root, yet has an empty name element in the API representation.
+- `Path.of(".")` has name `"."`, a name element consisting of a dot.
+- `Path.of("report.txt")` has one ordinary name element.
+- `root` has a root, yet has no name elements.
 
-Trường hợp này cần được test khi xử lý đường dẫn được lấy từ input của người dùng. **Không đoán empty Path bằng `getNameCount()==0`.** Dùng ràng buộc đầu vào rõ ràng khi ứng dụng không cho phép path rỗng.
+This case should be tested when handling paths taken from user input. **Do not detect an empty Path by checking `getNameCount()==0`.** Use explicit input constraints when an application disallows empty paths.
 
-### 7.2. `null` không giống Path rỗng
+### 7.2. `null` is not the same as an empty Path
 
-`Path.of((String) null)` sẽ không tạo một Path rỗng hợp lệ; API yêu cầu đầu vào không null. Còn `Path.of("")` là biểu diễn path rỗng. Khi một method nhận `Path`, không nên coi `null`, `Path.of("")`, `Path.of(".")` và Path chỉ gồm root là cùng một trạng thái.
+`Path.of((String) null)` will not create a valid empty Path; the API requires non-null inputs. Meanwhile `Path.of("")` is the empty path representation. When a method accepts a `Path`, do not treat `null`, `Path.of("")`, `Path.of(".")`, and a root-only Path as the same state.
 
-### 7.3. Tại sao in root thực tế bằng phép kiểm tra boolean?
+### 7.3. Why print the actual root using boolean checks?
 
-Tên root có thể khác giữa máy chạy Linux, macOS và Windows, hoặc giữa ổ đĩa của các môi trường Windows. Ví dụ chỉ in `root.present`, `root.isAbsolute`, `root.parent`, `root.fileName` và `root.count` để tập trung vào **tính chất API**, không trói test vào một tên ổ đĩa cố định.
+Root names can vary between machines running Linux, macOS, and Windows, or across drives on Windows environments. The example only prints `root.present`, `root.isAbsolute`, `root.parent`, `root.fileName`, and `root.count` to focus on **API properties** rather than tying tests to a fixed drive name.
 
-## 8. Dấu `.`, `..` và `normalize()` ảnh hưởng đến thành phần nào?
+## 8. Which Components Do `.`, `..`, and `normalize()` Affect?
 
-Trong một Path, `.` và `..` có thể xuất hiện như các name elements:
+In a Path, `.` and `..` can appear as name elements:
 
-- `.` thường biểu thị vị trí hiện tại.
-- `..` thường biểu thị cấp cha theo quy tắc giải quyết đường dẫn.
-- `getNameCount()` và `getName(i)` có thể **đếm và trả lại chúng** trước khi chuẩn hóa.
-- `getParent()` ban đầu trả phần đường dẫn trước tên cuối **theo biểu diễn hiện tại**.
-- `normalize()` tạo Path mới bằng cách loại các đoạn thừa về mặt cú pháp, khi có thể; nó không truy cập filesystem.
+- `.` typically denotes the current location.
+- `..` typically denotes the parent level under path resolution rules.
+- `getNameCount()` and `getName(i)` can **count and return them** before normalization.
+- `getParent()` initially returns the path before the final name **according to the current representation**.
+- `normalize()` creates a new Path by removing redundant segments syntactically, where possible; it does not access the file system.
 
-Lưu thành `PathLexicalDemo.java`:
+Save as `PathLexicalDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -414,7 +414,7 @@ javac -encoding UTF-8 --release 17 PathLexicalDemo.java
 java PathLexicalDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 raw=work/./drafts/../note.txt
@@ -428,28 +428,28 @@ normalized.parent=work
 normalized.count=2
 ```
 
-### 8.1. Phân tích trước và sau chuẩn hóa
+### 8.1. Analysis before and after normalization
 
-Trước `normalize()` có **năm** name elements: `work`, `.`, `drafts`, `..`, `note.txt`. Vì vậy:
+Before `normalize()` there are **five** name elements: `work`, `.`, `drafts`, `..`, `note.txt`. Therefore:
 
 - `getNameCount() == 5`.
-- `getName(1)` trả `.`.
-- `getName(3)` trả `..`.
-- `getParent()` giữ `work/./drafts/..`.
+- `getName(1)` returns `.`.
+- `getName(3)` returns `..`.
+- `getParent()` keeps `work/./drafts/..`.
 
-Sau `normalize()`, các đoạn `.` và `drafts/..` được rút gọn về mặt cú pháp, để lại `work/note.txt`. Khi ấy `getNameCount() == 2` và `getParent()` là `work`.
+After `normalize()`, `.` and `drafts/..` are collapsed syntactically, leaving `work/note.txt`. Then `getNameCount() == 2` and `getParent()` is `work`.
 
-**Quan trọng:** `normalize()` không tự xác minh rằng `work/drafts` có tồn tại. Với symbolic links, việc rút gọn `name/..` có thể **không tương đương** với cách filesystem thật giải quyết liên kết. Khi cần xác định đường dẫn thực của đối tượng hiện hữu, `toRealPath()` là một thao tác khác, có I/O và có thể ném `IOException`.
+**Important:** `normalize()` does not verify whether `work/drafts` exists. With symbolic links, collapsing `name/..` can be **non-equivalent** to how the real file system resolves links. When you need the real path of an existing object, `toRealPath()` is a separate operation that performs I/O and can throw `IOException`.
 
-### 8.2. Có nên normalize mọi Path ngay khi nhận?
+### 8.2. Should every Path be normalized immediately upon receipt?
 
-Không phải lúc nào cũng thế. Nếu ứng dụng cần lưu **biểu diễn nguyên văn** để hiển thị hoặc audit, normalize có thể làm mất dấu vết input ban đầu. Nếu ứng dụng cần so sánh/kiểm tra một cấu trúc đường dẫn dạng lexical, normalize có thể hữu ích.
+Not always. If an application needs to preserve the **verbatim representation** for display or auditing, normalizing can erase traces of the original input. If the application needs to compare/inspect a lexical path structure, normalizing can be helpful.
 
-Hãy xác định mục tiêu trước: hiển thị input, ghép đường dẫn, phân tích cú pháp, hay truy cập đối tượng thật. Đừng normalize chỉ vì muốn in tên tệp.
+Determine the goal first: displaying input, joining paths, parsing syntax, or accessing a real object. Do not normalize merely to print a filename.
 
-## 9. `getNameCount()` và `getName(i)`: chỉ số bắt đầu từ 0
+## 9. `getNameCount()` and `getName(i)`: 0-Based Indexing
 
-Với ba name elements `data`, `reports`, `2026.txt`:
+With three name elements `data`, `reports`, `2026.txt`:
 
 ```java
 Path report = Path.of("data", "reports", "2026.txt");
@@ -460,58 +460,58 @@ Path b = report.getName(1); // reports
 Path c = report.getName(2); // 2026.txt
 ```
 
-Đây là snippet. Mỗi lần `getName(i)` trả một Path có **một đoạn tên**. Phần root không được đếm; nếu đầu vào là tuyệt đối, các đoạn tên vẫn đánh chỉ số bắt đầu từ 0 **sau root**.
+This is a snippet. Each call to `getName(i)` returns a Path with **one name segment**. The root is not counted; if the input is absolute, name segments are still indexed starting at 0 **after the root**.
 
-Nếu `i < 0` hoặc `i >= getNameCount()`, `getName(i)` báo lỗi chỉ số. Vì vậy luôn duyệt bằng:
+If `i < 0` or `i >= getNameCount()`, `getName(i)` throws an index exception. Therefore always iterate using:
 
 ```java
 for (int i = 0; i < path.getNameCount(); i++) {
     Path segment = path.getName(i);
-    // Sử dụng segment theo đúng hợp đồng.
+    // Use segment per contract.
 }
 ```
 
-Đây là snippet với `Path path` đã khai báo. Không dùng `<= path.getNameCount()`; giới hạn trên là **exclusive**.
+This is a snippet with `Path path` already declared. Do not use `<= path.getNameCount()`; the upper bound is **exclusive**.
 
-### 9.1. `subpath` khác `getName` như thế nào?
+### 9.1. How does `subpath` differ from `getName`?
 
-`getName(i)` lấy **một đoạn**, còn `subpath(beginIndex, endIndex)` lấy **một dãy** đoạn liên tiếp. `endIndex` là chỉ số **không bao gồm**.
+`getName(i)` retrieves **one segment**, whereas `subpath(beginIndex, endIndex)` retrieves a **contiguous sequence** of segments. `endIndex` is an **exclusive** index.
 
-Với `Path.of("data","reports","2026.txt")`:
+With `Path.of("data","reports","2026.txt")`:
 
-- `subpath(0, 2)` cho `data/reports`.
-- `subpath(1, 3)` cho `reports/2026.txt`.
-- `getName(2)` cho `2026.txt`.
-- `subpath(0, getNameCount())` lấy toàn bộ name elements **không kèm root** nếu Path có root.
+- `subpath(0, 2)` yields `data/reports`.
+- `subpath(1, 3)` yields `reports/2026.txt`.
+- `getName(2)` yields `2026.txt`.
+- `subpath(0, getNameCount())` retrieves all name elements **without the root** if the Path has a root.
 
-`subpath` cũng trả `Path` tương đối, không phải String đã join và không tự điều chỉnh bằng filesystem. Chỉ số phải thỏa ràng buộc của API; `beginIndex == endIndex` không có nghĩa tạo subpath rỗng hợp lệ.
+`subpath` also returns a relative `Path`, not a joined String, and does not query the file system. Indices must satisfy API constraints; `beginIndex == endIndex` does not produce a valid empty subpath.
 
-### 9.2. Duyệt bằng iterator
+### 9.2. Iterating via iterator
 
-`Path` có thể xuất hiện trực tiếp trong `for (Path segment : path)` vì là `Iterable<Path>`. Nó giúp code dễ đọc khi không cần index. Nếu phải kèm số thứ tự cho UI hoặc breadcrumb, vòng lặp `for (int i=0; ...)` phù hợp hơn.
+`Path` can appear directly in `for (Path segment : path)` because it is an `Iterable<Path>`. This makes code cleaner when indices are unnecessary. If you need index positions for UI or breadcrumbs, a `for (int i=0; ...)` loop is more suitable.
 
-## 10. `resolve` và `resolveSibling` giúp ghép thay vì nối String
+## 10. `resolve` and `resolveSibling` Help Join Instead of Concatenating Strings
 
-Đọc tên/cha/root thường đi cùng việc xây đường dẫn mới. Dùng `Path.resolve` khi ghép một đoạn tương đối vào base:
+Reading names/parents/roots often goes hand-in-hand with building new paths. Use `Path.resolve` when appending a relative segment to a base:
 
 ```java
 Path base = Path.of("data", "reports");
 Path file = base.resolve("2026.txt");
 ```
 
-`file` có name elements `data`, `reports`, `2026.txt`. Không cần viết `base + "/" + "2026.txt"`, vì đường dẫn cần tuân theo filesystem provider và tránh lỗi dấu phân cách.
+`file` has name elements `data`, `reports`, `2026.txt`. There is no need to write `base + "/" + "2026.txt"`, because paths should follow the file-system provider and avoid separator bugs.
 
-`resolveSibling` thay đoạn tên cuối bằng một sibling relative name theo parent của path hiện tại:
+`resolveSibling` replaces the final name element with a sibling relative name against the current path's parent:
 
 ```java
 Path next = file.resolveSibling("2027.txt");
 ```
 
-Nếu `file` là `data/reports/2026.txt`, `next` có cấu trúc `data/reports/2027.txt`.
+If `file` is `data/reports/2026.txt`, `next` has structure `data/reports/2027.txt`.
 
-### 10.1. Ví dụ runnable: resolve, relativize, sibling và subpath
+### 10.1. Runnable example: resolve, relativize, sibling, and subpath
 
-Lưu thành `PathResolveDemo.java`:
+Save as `PathResolveDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -543,7 +543,7 @@ javac -encoding UTF-8 --release 17 PathResolveDemo.java
 java PathResolveDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 base=data/reports
@@ -557,48 +557,48 @@ firstTwoNames=data/reports
 report.count=3
 ```
 
-**Giải thích quan hệ giữa các method:**
+**Explaining the relationships among methods:**
 
-- `base` chỉ chứa hai name elements, `report` chứa ba.
-- `resolve("2026.txt")` thêm đoạn tên cuối vào base; `getFileName()` đọc đoạn mới thêm.
-- `getParent()` lấy hai đoạn trước tên cuối, nên khớp `base`.
-- `base.relativize(report)` tạo đường dẫn `2026.txt` tương đối từ base đến report (hai Path phải tương thích theo provider/loại root). Với các root khác nhau hoặc absolute/relative không tương thích, phép relativize có thể không hợp lệ.
-- `report.resolveSibling("2027.txt")` tạo một Path cùng cha nhưng có tên cuối khác.
-- `report.subpath(0,2)` lấy hai name elements đầu; khác `getParent()` ở chỗ kết quả của `subpath` là **đường dẫn tương đối theo tên**, không giữ root của Path gốc nếu có.
+- `base` contains only two name elements, while `report` contains three.
+- `resolve("2026.txt")` appends the final name segment onto `base`; `getFileName()` reads the newly appended segment.
+- `getParent()` takes the two segments before the final name, matching `base`.
+- `base.relativize(report)` creates the relative path `2026.txt` from `base` to `report` (the two Paths must be compatible in provider/root kind). For different roots or incompatible absolute/relative paths, relativization may be invalid.
+- `report.resolveSibling("2027.txt")` creates a Path with the same parent but a different final name.
+- `report.subpath(0,2)` retrieves the first two name elements; it differs from `getParent()` in that `subpath`'s result is **a relative path by names**, not preserving the original Path's root if present.
 
-### 10.2. Không gọi `relativize` giữa hai Path tùy tiện
+### 10.2. Do not call `relativize` between two arbitrary Paths
 
-`relativize` được thiết kế tính Path tương đối giữa hai Path tương thích. Trên Unix, một absolute Path và một relative Path không thể luôn relativize trực tiếp. Trên Windows, các root khác ổ đĩa cũng có những hạn chế riêng. Hãy thiết lập cùng loại/path provider/root thích hợp trước khi dùng.
+`relativize` is designed to compute a relative Path between two compatible Paths. On Unix, an absolute Path and a relative Path cannot always be relativized directly. On Windows, roots on different drives also have specific restrictions. Ensure matching kind/path provider/compatible roots before calling it.
 
-Nếu chỉ cần đọc file name hoặc parent, không cần gọi `relativize`.
+If you only need to read the file name or parent, there is no need to call `relativize`.
 
-## 11. Đường dẫn tương đối và tuyệt đối: cái nào có root?
+## 11. Relative and Absolute Paths: Which One Has a Root?
 
 ### 11.1. Relative Path
 
-`Path.of("assets", "icons", "logo.png")` có thể được đánh giá tương đối với thư mục làm việc. Nó không chứa root trong biểu diễn. `getFileName()` là `logo.png`; `getParent()` là `assets/icons`; `getNameCount()` là 3.
+`Path.of("assets", "icons", "logo.png")` can be evaluated relative to the working directory. It contains no root in its representation. `getFileName()` is `logo.png`; `getParent()` is `assets/icons`; `getNameCount()` is 3.
 
 ### 11.2. Absolute Path
 
-`Path.of("assets", "icons", "logo.png").toAbsolutePath()` có thể được đưa về dạng absolute dựa trên quy tắc provider và current working directory của tiến trình. Trên provider mặc định, absolute path thường có root.
+`Path.of("assets", "icons", "logo.png").toAbsolutePath()` can be converted to absolute form using provider rules and the process's current working directory. On the default provider, an absolute path usually has a root.
 
-**Không hard-code output đầy đủ của `toAbsolutePath()` trong unit test portable**, vì giá trị cụ thể phụ thuộc máy, project working directory, ổ đĩa, thư mục chạy build tool và người dùng.
+**Do not hardcode the full output of `toAbsolutePath()` in portable unit tests**, because the concrete value depends on the machine, project working directory, drive, build tool directory, and user.
 
-### 11.3. Windows có cú pháp root phức tạp hơn
+### 11.3. Windows has more complex root syntax
 
-Trên Windows, ngoài ví dụ có ổ đĩa như `C:\work\report.txt` còn có dạng UNC trỏ đến chia sẻ mạng. Dạng như `C:report.txt` **khác** `C:\report.txt` về ý nghĩa đường dẫn liên quan đến ổ đĩa; đừng suy đoán absolute chỉ dựa vào ký tự `C:`.
+On Windows, besides drive examples like `C:\work\report.txt`, there is UNC form pointing to network shares. A form like `C:report.txt` **differs** from `C:\report.txt` in drive-related path semantics; do not infer absoluteness merely from the presence of `C:`.
 
-Trên Unix, ký tự backslash `\` có thể là một ký tự bình thường trong tên file thay vì dấu phân cách. Vì thế `Path.of("a\\b")` không phải mẫu portable để tạo hai name elements. Ưu tiên `Path.of("a", "b")` khi biết các thành phần riêng lẻ.
+On Unix, the backslash `\` can be a normal character in a filename rather than a separator. Thus `Path.of("a\\b")` is not a portable pattern for creating two name elements. Prefer `Path.of("a", "b")` when individual components are known.
 
-### 11.4. File-system provider khác nhau
+### 11.4. Different file-system providers
 
-`Path` có thể đến từ default filesystem, một hệ thống tệp ảo hoặc một provider khác như ZIP filesystem tùy cấu hình ứng dụng. Phân tích root và tên cần tôn trọng semantics của provider đó. Không giả định mọi Path đều có root giống Windows/Unix và không trộn Path từ provider khác nhau trong `resolve`/`relativize` mà không kiểm tra ràng buộc.
+A `Path` can come from the default file system, a virtual file system, or another provider such as a ZIP file system depending on application configuration. Analyzing roots and names must respect that provider's semantics. Do not assume every Path has a Windows/Unix-like root, and do not mix Paths from different providers in `resolve`/`relativize` without checking constraints.
 
-## 12. Path và filesystem thật: kiểm tra bằng `Files` khi cần
+## 12. Path and the Real File System: Checking with `Files` When Needed
 
-Khi chỉ cần **đọc tên** thì dùng các method trên `Path`. Khi cần **tạo file, đọc file, kiểm tra loại đối tượng**, sử dụng `Files`. Hai cấp API có trách nhiệm tách biệt.
+When you only need to **read names**, use methods on `Path`. When you need to **create files, read files, or check object types**, use `Files`. The two API levels have separate responsibilities.
 
-Lưu thành `PathFilesystemDemo.java`:
+Save as `PathFilesystemDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -634,7 +634,7 @@ javac -encoding UTF-8 --release 17 PathFilesystemDemo.java
 java PathFilesystemDemo
 ```
 
-Stdout ở môi trường kiểm thử cho phép tạo tệp tạm:
+Stdout in a test environment that permits creating temporary files:
 
 ```text
 fileName=notes.txt
@@ -645,219 +645,219 @@ exists=true
 content=ok
 ```
 
-**Phân biệt các bước:**
+**Distinguishing the steps:**
 
-1. `Files.createTempDirectory` **thực sự tạo** một thư mục tạm. Tên thư mục có hậu tố ngẫu nhiên nên ví dụ không in tên cụ thể.
-2. `directory.resolve("notes.txt")` mới **xây Path**, **chưa tạo file**.
-3. `Files.writeString` tạo/ghi nội dung file bằng UTF-8. Method này được thêm từ **Java 11**.
-4. `file.getFileName()`, `getParent()`, `getRoot()` và `isAbsolute()` mô tả cấu trúc Path; không cần đọc file để trả kết quả.
-5. `Files.isRegularFile(file)` thực hiện một phép kiểm tra về filesystem thật, còn `Files.readString` đọc nội dung.
-6. `finally` dọn file và thư mục **do chương trình tự tạo**, tránh để lại dữ liệu tạm sau khi demo.
+1. `Files.createTempDirectory` **actually creates** a temporary directory. The directory name has a random suffix, so the example does not print the specific name.
+2. `directory.resolve("notes.txt")` only **builds a Path**, **without creating a file**.
+3. `Files.writeString` creates/writes the file content in UTF-8. This method was added in **Java 11**.
+4. `file.getFileName()`, `getParent()`, `getRoot()`, and `isAbsolute()` describe Path structure; they do not need to read the file to return results.
+5. `Files.isRegularFile(file)` performs a check on the real file system, while `Files.readString` reads content.
+6. `finally` cleans up the file and directory **created by the program itself**, avoiding leaving temporary data behind after the demo.
 
-**Không áp dụng đoạn xóa file tạm này cho đường dẫn do người dùng chọn.** Chỉ xóa những resource mà code chủ động tạo và sở hữu.
+**Do not apply this temporary-file deletion block to user-chosen paths.** Only delete resources that your code actively created and owns.
 
-### 12.1. `Path.of` và `Paths.get` khác nhau thế nào về phiên bản?
+### 12.1. How do `Path.of` and `Paths.get` differ by version?
 
-`Path` và `Paths.get(...)` đã có từ Java 7, thuộc NIO.2. `Path.of(...)` được bổ sung từ **Java 11**, tiện hơn về cách viết trong code hiện đại. Hai dòng sau có mục tiêu tương đương trên provider mặc định:
+`Path` and `Paths.get(...)` have existed since Java 7, part of NIO.2. `Path.of(...)` was added in **Java 11**, providing more convenient syntax in modern code. These two lines serve the same purpose on the default provider:
 
 ```java
 Path modern = Path.of("data", "reports", "2026.txt"); // Java 11+.
 Path older = java.nio.file.Paths.get("data", "reports", "2026.txt"); // Java 7+.
 ```
 
-Đây là snippet, không phải hai hệ thống Path khác nhau. Với dự án dùng Java 17+, ưu tiên API phù hợp và thống nhất theo conventions dự án; **không cần quay về `java.io.File` chỉ để đọc tên/path**. `java.io.File` vẫn có khả năng chuyển đổi với `Path` bằng `File.toPath()` khi tích hợp API cũ, nhưng trong code NIO hiện đại `Path` là kiểu biểu đạt rõ hơn.
+This is a snippet, not two different Path systems. For projects using Java 17+, prefer the appropriate API consistently per project conventions; **there is no need to go back to `java.io.File` just to read names/paths**. `java.io.File` still converts to `Path` via `File.toPath()` when integrating older APIs, though in modern NIO code `Path` is the clearer type.
 
-## 13. `getParent()`, `normalize()` và symbolic links không thay thế `toRealPath()`
+## 13. `getParent()`, `normalize()`, and Symbolic Links Do Not Replace `toRealPath()`
 
-Một lỗi tư duy thường thấy: “Có parent là `a/b`, vậy thư mục thật trên đĩa chắc chắn là `a/b`”. Thực tế `getParent()` chỉ trả về **cú pháp path**. Nếu một phần path là symbolic link, cách hệ thống resolve đến đối tượng vật lý có thể khác cấu trúc tên.
+A common mental error: "The parent is `a/b`, so the real directory on disk must be `a/b`." In reality, `getParent()` only returns **path syntax**. If part of the path is a symbolic link, how the system resolves to the physical object can differ from the name structure.
 
-Ba thao tác có bản chất riêng:
+Three operations have distinct natures:
 
-| Thao tác | Có I/O tra cứu hệ thống tệp? | Mục đích |
+| Operation | Performs I/O to query file system? | Purpose |
 | --- | --- | --- |
-| `getParent()` | Không | Lấy phần tên đứng trước tên cuối |
-| `normalize()` | Không | Rút gọn các đoạn `.` và `..` theo quy tắc lexical |
-| `toAbsolutePath()` | Không tra cứu sự tồn tại của file | Đưa path về biểu diễn tuyệt đối theo provider |
-| `toRealPath()` | Có | Phân giải thành đường dẫn thật theo file system; có thể ném `IOException` |
+| `getParent()` | No | Gets the name part preceding the final name |
+| `normalize()` | No | Collapses `.` and `..` segments per lexical rules |
+| `toAbsolutePath()` | Does not query file existence | Converts path to absolute representation per provider |
+| `toRealPath()` | Yes | Resolves to real path via the file system; may throw `IOException` |
 
-`toRealPath()` theo mặc định có thể theo symbolic links theo hợp đồng và cần đối tượng thật tồn tại. Nếu cần không theo links, xem `LinkOption.NOFOLLOW_LINKS` và hành vi cụ thể trong tài liệu API. Đừng dùng nó cho mọi trường hợp chỉ cần tên cuối vì nó thay đổi chi phí và điều kiện lỗi.
+`toRealPath()` by default follows symbolic links per contract and requires the real object to exist. If links must not be followed, check `LinkOption.NOFOLLOW_LINKS` and its specific behavior in the API documentation. Do not use it everywhere when you only need the final name, as it changes cost and failure conditions.
 
-### 13.1. Kiểm tra đường dẫn người dùng và nguy cơ path traversal
+### 13.1. Validating user paths and path traversal risks
 
-Nếu ứng dụng nhận một đường dẫn do người dùng cung cấp rồi kết hợp với thư mục gốc được phép, đừng chỉ dùng `getFileName()` hoặc `normalize()` rồi tuyên bố an toàn. Một chuỗi chứa `..`, absolute path hoặc đường dẫn qua symbolic link có thể thoát khỏi phạm vi dự kiến nếu xử lý sai.
+If an application accepts a user-supplied path and combines it with an allowed root directory, do not just call `getFileName()` or `normalize()` and declare it safe. A string containing `..`, an absolute path, or a path going through a symbolic link can escape the intended scope if mishandled.
 
-Một phép kiểm tra lexical có thể là **bước đầu** khi validate input đã được chuẩn hóa, nhưng không bảo đảm chống mọi thay đổi filesystem đồng thời hoặc symbolic links. Với thao tác nhạy cảm, cần chính sách quyền truy cập, loại bỏ/giới hạn root không mong muốn, xử lý symlinks và cơ chế mở file an toàn theo môi trường.
+A lexical check can be a **first step** when validating normalized input, but it does not guarantee safety against concurrent file system mutations or symbolic links. For sensitive operations, you need access-permission policies, removal/restriction of unwanted roots, symlink handling, and safe file-opening mechanisms suitable for the environment.
 
-Bài này dạy **đọc cấu trúc Path**, không phải một quy trình đầy đủ để bảo vệ file upload/download khỏi directory traversal. Không tự biến tên cuối của đường dẫn thành một “đường dẫn an toàn” nếu chưa có thiết kế quyền và isolation.
+This lesson teaches **reading Path structure**, not a complete workflow for defending file uploads/downloads against directory traversal. Do not turn the final name of a path into a "safe path" without proper permission design and isolation.
 
-## 14. Tình huống thường gặp và API nên dùng
+## 14. Common Scenarios and Which API to Use
 
-| Mục tiêu | API | Ghi chú |
+| Goal | API | Note |
 | --- | --- | --- |
-| Lấy root/ổ đĩa/shares phần gốc | `path.getRoot()` | Có thể `null` nếu Path không có root |
-| Lấy tên cuối để hiển thị | `path.getFileName()` | Có thể `null`; không cam kết là file thường |
-| Lấy đường dẫn cha | `path.getParent()` | Có thể `null` với một tên đơn lẻ hoặc root |
-| Đếm số name elements | `path.getNameCount()` | Không tính root |
-| Lấy tên thứ `i` | `path.getName(i)` | Index bắt đầu từ 0 |
-| Duyệt toàn bộ các tên | `for (Path name : path)` | Trả từng `Path` thành phần |
-| Lấy dãy tên đầu hoặc giữa | `path.subpath(begin,end)` | End-exclusive, không giữ root |
-| Kết hợp base và tên con | `base.resolve(name)` | Giữ ở dạng Path, không tự nối dấu phân cách |
-| Thay tên cuối bằng sibling | `path.resolveSibling(name)` | Hữu ích cho đổi tên có cùng parent về cấu trúc |
-| Biến thành absolute | `path.toAbsolutePath()` | Không chứng minh file tồn tại |
-| Rút gọn `.`/`..` | `path.normalize()` | Chỉ lexical |
-| Lấy path thật | `path.toRealPath()` | Có I/O và lỗi theo filesystem |
-| Kiểm tra file/thư mục tồn tại | `Files.exists`/`Files.isDirectory` | Câu hỏi về filesystem thực |
+| Get root/drive/share base | `path.getRoot()` | Can be `null` if Path has no root |
+| Get final name for display | `path.getFileName()` | Can be `null`; does not promise a regular file |
+| Get parent path | `path.getParent()` | Can be `null` for a single name or root |
+| Count name elements | `path.getNameCount()` | Excludes root |
+| Get the `i`-th name | `path.getName(i)` | Index starts at 0 |
+| Iterate over all names | `for (Path name : path)` | Yields each component `Path` |
+| Get leading or middle range of names | `path.subpath(begin,end)` | End-exclusive, excludes root |
+| Join base and child name | `base.resolve(name)` | Keeps as Path, without manual separator joining |
+| Replace final name with sibling | `path.resolveSibling(name)` | Useful for renaming within the same structural parent |
+| Convert to absolute | `path.toAbsolutePath()` | Does not prove file exists |
+| Collapse `.`/`..` | `path.normalize()` | Lexical only |
+| Get real path | `path.toRealPath()` | Performs I/O and errors per file system |
+| Check if file/dir exists | `Files.exists`/`Files.isDirectory` | Question about real file system |
 
-### 14.1. Dùng API nào khi làm breadcrumb?
+### 14.1. Which API should be used when building breadcrumbs?
 
-Muốn hiển thị từng đoạn thư mục theo trình tự, dùng `getNameCount` và `getName(i)`. Nếu cần breadcrumb đầy đủ từ root, **xử lý root riêng** bằng `getRoot()`, sau đó duyệt các name elements. Nếu không có root, biểu diễn như một chuỗi đường dẫn tương đối theo sản phẩm.
+To display directory segments in order, use `getNameCount` and `getName(i)`. If you need a full breadcrumb starting from the root, **handle the root separately** with `getRoot()`, then iterate through the name elements. If there is no root, represent it as a relative path chain according to product design.
 
-Mẫu ý tưởng:
+Conceptual pattern:
 
 ```java
 Path root = path.getRoot();
 if (root != null) {
-    // Hiển thị root nếu UI cần.
+    // Display root if UI needs it.
 }
 for (Path name : path) {
-    // Hiển thị từng name element theo thứ tự.
+    // Display each name element in order.
 }
 ```
 
-Đây là snippet với `path` đã có. Trong UI thật, mỗi breadcrumb cũng cần xác định Path tích lũy tương ứng với link, không chỉ nối chuỗi hiển thị.
+This is a snippet with an existing `path`. In real UIs, each breadcrumb also needs to track the cumulative Path corresponding to its link, rather than just concatenating display strings.
 
-### 14.2. Tên cuối của thư mục cũng là `getFileName()`
+### 14.2. The final name of a directory is also `getFileName()`
 
-Nếu người dùng chọn `/home/lan/photos` là **thư mục**, `getFileName()` trả `photos`. Tên method chỉ kế thừa thuật ngữ filesystem, không áp đặt loại đối tượng. Để hiển thị “file” hay “folder” khác nhau, ứng dụng cần metadata hoặc thông tin có sẵn từ UI/file chooser.
+If a user picks `/home/lan/photos` as a **directory**, `getFileName()` returns `photos`. The method name merely inherits file system terminology without enforcing object type. To display "file" vs "folder" differently, an application needs metadata or information already known from the UI/file chooser.
 
-## 15. Những lỗi phổ biến nên tránh
+## 15. Common Mistakes to Avoid
 
-| Lỗi | Vì sao sai | Cách tiếp cận đúng |
+| Mistake | Why it is wrong | Right approach |
 | --- | --- | --- |
-| Nghĩ `getRoot()` chính là đoạn tên đầu tiên | Root và name element là hai thành phần khác nhau | Đọc root riêng; tên bắt đầu từ `getName(0)` |
-| Nghĩ `getFileName()` luôn là file trên đĩa | Nó chỉ là đoạn cuối, có thể là thư mục hoặc chưa tồn tại | Dùng `Files` khi cần loại đối tượng |
-| Gọi `getFileName().toString()` với path root-only | `getFileName()` có thể null | Kiểm tra null |
-| Nghĩ `getParent()==null` tức path không có thư mục vật lý | Một tên tương đối chưa ghi current working directory | Dùng base/`toAbsolutePath` khi cần |
-| Nghĩ `getParent()` tự normalize dấu `..` | Nó trả cấu trúc tên hiện tại | Gọi `normalize()` có chủ đích |
-| Dùng `getName(0)` trên root-only path | Root không phải name element, `nameCount=0` | Kiểm tra `getNameCount()` trước |
-| Dùng vòng lặp `i <= getNameCount()` | Vượt chỉ số cuối | Dùng `i < getNameCount()` |
-| Dùng `subpath(0,0)` để lấy empty Path | Chỉ số không hợp lệ theo hợp đồng subpath | Đọc điều kiện end-exclusive |
-| Cho rằng `Path.of("")` có `nameCount()==0` | Empty Path thường có một name element rỗng | Phân biệt empty Path với root-only Path |
-| Tự tách chuỗi theo `"/"` | Dấu phân cách/provider khác nhau | Dùng `Path` và các method của nó |
-| In absolute path và khẳng định stdout giống nhau trên mọi máy | Working directory/root khác nhau | Kiểm tra thuộc tính thay vì tên tuyệt đối cố định |
-| Nhầm `Path.of` đã có từ Java 7 | `Path.of` từ Java 11 | Java 7 dùng `Paths.get` |
-| Nhầm `toAbsolutePath` với `toRealPath` | Một cái đổi dạng, một cái tra filesystem | Chọn theo mục tiêu |
-| Xem lexical normalize như biện pháp bảo mật hoàn chỉnh | Symlink/TOCTOU và provider vẫn có tác động | Bổ sung kiểm tra quyền và thiết kế mở file an toàn |
-| Dùng `File.toString()`/Path string ghép tay để tạo path con | Dễ lỗi separator hoặc absolute override | Dùng `resolve`, `getParent`, `getName` |
-| Bỏ qua các trường hợp null trong UI | Root, một tên đơn có thể không có fileName/parent | Thiết kế trạng thái không có component rõ |
+| Thinking `getRoot()` is the first name segment | Root and name elements are distinct components | Read root separately; names start at `getName(0)` |
+| Thinking `getFileName()` is always a file on disk | It is just the final segment, possibly a directory or nonexistent | Use `Files` when object type is needed |
+| Calling `getFileName().toString()` on a root-only path | `getFileName()` can be null | Check for null |
+| Thinking `getParent()==null` means no physical directory | A single relative name simply omits the current working directory | Use base/`toAbsolutePath` when needed |
+| Thinking `getParent()` automatically normalizes `..` | It returns the current name structure | Call `normalize()` intentionally |
+| Calling `getName(0)` on a root-only path | Root is not a name element, `nameCount=0` | Check `getNameCount()` first |
+| Using loop condition `i <= getNameCount()` | Exceeds the last index | Use `i < getNameCount()` |
+| Using `subpath(0,0)` to get an empty Path | Invalid indices per subpath contract | Follow the end-exclusive constraint |
+| Assuming `Path.of("")` has `nameCount()==0` | Empty Path typically has one empty name element | Distinguish empty Path from root-only Path |
+| Splitting strings manually on `"/"` | Separators/providers differ | Use `Path` and its methods |
+| Printing an absolute path and expecting identical stdout on all machines | Working directories/roots differ | Assert properties instead of fixed absolute names |
+| Thinking `Path.of` existed in Java 7 | `Path.of` is from Java 11 | In Java 7 use `Paths.get` |
+| Confusing `toAbsolutePath` with `toRealPath` | One changes form, the other queries the file system | Pick based on intent |
+| Treating lexical normalize as a complete security measure | Symlinks/TOCTOU and providers still matter | Add permission checks and safe file-opening design |
+| Manually concatenating `File.toString()`/Path strings for child paths | Prone to separator or absolute override bugs | Use `resolve`, `getParent`, `getName` |
+| Ignoring null cases in UI | Root or a single name can lack fileName/parent | Explicitly design states without that component |
 
-## 16. Checklist khi review code dùng `Path`
+## 16. Checklist When Reviewing Code Using `Path`
 
-1. Đầu vào có thể là **relative**, **absolute**, **empty Path**, **root-only** hay một tên đơn lẻ không?
-2. Khi gọi `getRoot()`, đã xử lý trường hợp `null` mà không đoán sai root chưa?
-3. Khi gọi `getFileName()`, đã xét path chỉ gồm root chưa?
-4. Khi gọi `getParent()`, có nhầm parent lexical với thư mục hiện hữu không?
-5. Khi duyệt `getName(i)`, có dùng phạm vi `0 <= i < getNameCount()` không?
-6. Nếu cần root trong danh sách breadcrumb, có xử lý root **riêng** thay vì coi là name index 0 không?
-7. Nếu dùng `subpath`, đã nhớ end index là exclusive và root không nằm trong kết quả chưa?
-8. Nếu path có `.` hoặc `..`, có quyết định có cần `normalize()` trước khi trình bày không?
-9. Nếu cần truy cập file thật, đã sử dụng `Files` hoặc `toRealPath()` theo đúng nhu cầu chưa?
-10. Có đang ghép bằng string separator thủ công không? Có thể thay bằng `resolve`?
-11. Có hard-code đường dẫn Windows trong code phải chạy Unix hoặc ngược lại không?
-12. Nếu nhận path từ người dùng, có giới hạn root/permissions/symlink theo chính sách bảo mật phù hợp không?
-13. Nếu code đích là Java 7–10, có tránh `Path.of` và dùng `Paths.get` không?
-14. Nếu hiển thị đường dẫn, có phân biệt tên cuối với loại file/thư mục thật không?
-15. Các test có bao gồm các ranh giới 0, 1, nhiều name elements và root-only không?
+1. Can the input be **relative**, **absolute**, **empty Path**, **root-only**, or a single standalone name?
+2. When calling `getRoot()`, is `null` handled without guessing a wrong root?
+3. When calling `getFileName()`, is a root-only path considered?
+4. When calling `getParent()`, is lexical parent confused with an existing directory?
+5. When indexing `getName(i)`, is the range `0 <= i < getNameCount()` used?
+6. If a root is needed in a breadcrumb list, is the root handled **separately** rather than treated as name index 0?
+7. If using `subpath`, did you remember the end index is exclusive and root is excluded from the result?
+8. If the path contains `.` or `..`, did you decide whether `normalize()` is needed before presentation?
+9. If accessing a real file, did you use `Files` or `toRealPath()` as required?
+10. Are you concatenating with manual string separators? Can it be replaced with `resolve`?
+11. Are Windows paths hardcoded in code meant for Unix or vice versa?
+12. When receiving user paths, are root/permissions/symlinks restricted under an appropriate security policy?
+13. If targeting Java 7–10, did you avoid `Path.of` and use `Paths.get`?
+14. When displaying paths, do you distinguish the final name from the actual file/directory type?
+15. Do tests cover 0, 1, multiple name elements, and root-only boundaries?
 
-## 17. Bài tập có đáp án để tự kiểm tra
+## 17. Self-Check Exercises with Answers
 
-**Câu 1.** `Path.of("a", "b", "c.txt")` có root, parent, fileName và nameCount gì?  
-**Đáp án:** Root `null`; parent `a/b`; fileName `c.txt`; nameCount `3`.
+**Question 1.** What are the root, parent, fileName, and nameCount of `Path.of("a", "b", "c.txt")`?  
+**Answer:** Root `null`; parent `a/b`; fileName `c.txt`; nameCount `3`.
 
-**Câu 2.** `getName(0)` của `Path.of("projects", "logs", "app.log")` là gì?  
-**Đáp án:** `projects`, tức đoạn tên đầu tiên; không phải root.
+**Question 2.** What is `getName(0)` of `Path.of("projects", "logs", "app.log")`?  
+**Answer:** `projects`, i.e., the first name segment; not the root.
 
-**Câu 3.** `getName(2)` trong ví dụ trên trả một String hay Path?  
-**Đáp án:** Trả một `Path` tương đối biểu diễn `app.log`. Dùng `toString()` nếu cần chuỗi để hiển thị.
+**Question 3.** Does `getName(2)` in the example above return a String or a Path?  
+**Answer:** It returns a relative `Path` representing `app.log`. Use `toString()` if a String is needed for display.
 
-**Câu 4.** Vì sao `getParent()` của `Path.of("report.txt")` là null?  
-**Đáp án:** Path hiện tại chỉ gồm một name element và không biểu diễn đoạn cha phía trước. Điều này không chứng minh tệp không nằm trong thư mục làm việc khi chạy I/O.
+**Question 4.** Why is `getParent()` of `Path.of("report.txt")` null?  
+**Answer:** The current Path consists of only one name element and represents no preceding parent segment. This does not prove the file is not inside the working directory during I/O.
 
-**Câu 5.** Path chỉ gồm root có `getNameCount()` bao nhiêu?  
-**Đáp án:** Thường là `0` vì root không được đếm như name element; `getFileName()` và `getParent()` là null.
+**Question 5.** What is `getNameCount()` for a root-only Path?  
+**Answer:** Typically `0` because root is not counted as a name element; `getFileName()` and `getParent()` are null.
 
-**Câu 6.** `Path.of("")` khác Path chỉ gồm root ở điểm nào?  
-**Đáp án:** Empty Path thường có một name element rỗng (`nameCount=1`), không có root; root-only Path có root nhưng không có name element.
+**Question 6.** How does `Path.of("")` differ from a root-only Path?  
+**Answer:** An empty Path typically has one empty name element (`nameCount=1`) and no root; a root-only Path has a root and no name elements.
 
-**Câu 7.** `Path.of(".")` có tên cuối là gì?  
-**Đáp án:** `"."`, một đoạn tên dấu chấm; có thể được xử lý khi normalize tùy ngữ cảnh.
+**Question 7.** What is the final name of `Path.of(".")`?  
+**Answer:** `"."`, a dot name segment; it can be handled during normalization depending on context.
 
-**Câu 8.** `getParent()` có tự kiểm tra thư mục trên đĩa không?  
-**Đáp án:** Không. Nó là thao tác cấu trúc trên Path, không phải tra metadata.
+**Question 8.** Does `getParent()` check the directory on disk?  
+**Answer:** No. It is a structural operation on Path, not a metadata lookup.
 
-**Câu 9.** Đối với `work/./drafts/../note.txt`, trước normalize có bao nhiêu name elements và parent là gì?  
-**Đáp án:** Năm name elements; parent là `work/./drafts/..`. Sau normalize, Path thành `work/note.txt`, có hai name elements và parent `work`.
+**Question 9.** For `work/./drafts/../note.txt`, before normalization how many name elements are there and what is the parent?  
+**Answer:** Five name elements; parent is `work/./drafts/..`. After normalization, the Path becomes `work/note.txt`, with two name elements and parent `work`.
 
-**Câu 10.** `subpath(0,2)` trên `data/reports/2026.txt` trả gì?  
-**Đáp án:** `data/reports`, gồm name index 0 và 1; end index 2 không được bao gồm.
+**Question 10.** What does `subpath(0,2)` on `data/reports/2026.txt` return?  
+**Answer:** `data/reports`, comprising name indices 0 and 1; end index 2 is excluded.
 
-**Câu 11.** `base.resolve("2026.txt")` có mở hay tạo file không?  
-**Đáp án:** Không. Nó chỉ tạo Path mới. Phải dùng `Files` hoặc API I/O khác để làm việc với file thực.
+**Question 11.** Does `base.resolve("2026.txt")` open or create a file?  
+**Answer:** No. It only creates a new Path. You must use `Files` or another I/O API to work with real files.
 
-**Câu 12.** `resolveSibling("2027.txt")` trên `data/reports/2026.txt` cho cấu trúc gì?  
-**Đáp án:** `data/reports/2027.txt`, một Path ở cùng vị trí cha với tên cuối thay đổi.
+**Question 12.** What structure does `resolveSibling("2027.txt")` on `data/reports/2026.txt` produce?  
+**Answer:** `data/reports/2027.txt`, a Path under the same parent location with the final name changed.
 
-**Câu 13.** `Path.of("foo").toAbsolutePath().getParent()` có thể khác `Path.of("foo").getParent()` không?  
-**Đáp án:** Có. Absolute Path có thể bổ sung prefix từ thư mục làm việc theo provider; parent của Path chỉ có một tên tương đối ban đầu là null.
+**Question 13.** Can `Path.of("foo").toAbsolutePath().getParent()` differ from `Path.of("foo").getParent()`?  
+**Answer:** Yes. The absolute Path can add prefixes from the working directory per provider; the parent of the original single-name relative Path was null.
 
-**Câu 14.** Nếu trên filesystem có thư mục tên `photos`, `getFileName()` của đường dẫn đến nó có trả `photos` không?  
-**Đáp án:** Có. Method đọc tên cuối bất kể nó là file hay directory thật.
+**Question 14.** If a directory named `photos` exists on the file system, does `getFileName()` on a path to it return `photos`?  
+**Answer:** Yes. The method reads the final name regardless of whether it is a real file or directory.
 
-**Câu 15.** Trong Java 7, nên viết `Path.of(...)` hay `Paths.get(...)`?  
-**Đáp án:** `Paths.get(...)`. `Path.of` là tiện ích được thêm ở Java 11, dù các method như `getRoot/getParent/getName` có từ Java 7.
+**Question 15.** In Java 7, should you write `Path.of(...)` or `Paths.get(...)`?  
+**Answer:** `Paths.get(...)`. `Path.of` is a utility added in Java 11, though methods like `getRoot/getParent/getName` have existed since Java 7.
 
-**Câu 16.** Gọi `normalize()` có chứng minh đường dẫn an toàn khi người dùng cung cấp input không?  
-**Đáp án:** Không. Normalize lexical không xử lý toàn bộ symlinks, quyền truy cập và các thay đổi filesystem đồng thời.
+**Question 16.** Does calling `normalize()` prove a path is safe when a user provides input?  
+**Answer:** No. Lexical normalization does not address all symlinks, permissions, and concurrent file system changes.
 
-### Thực hành A — Năm thành phần
+### Practice A — Five components
 
-Thay `PathComponentsDemo` bằng `Path.of("src", "main", "java", "App.java")`. Dự đoán `root`, `parent`, `fileName`, `nameCount` và `getName(2)` rồi kiểm chứng bằng chương trình.
+Update `PathComponentsDemo` to use `Path.of("src", "main", "java", "App.java")`. Predict `root`, `parent`, `fileName`, `nameCount`, and `getName(2)`, then verify with the program.
 
-### Thực hành B — Root-only và empty Path
+### Practice B — Root-only and empty Path
 
-Chạy `PathBoundaryDemo`, bổ sung kiểm tra `getFileName()==null` cho root-only, `getFileName().toString().isEmpty()` cho empty Path và số name elements của mỗi trường hợp.
+Run `PathBoundaryDemo`, adding checks for `getFileName()==null` on root-only, `getFileName().toString().isEmpty()` on empty Path, and the number of name elements in each case.
 
-### Thực hành C — Chỉ số vượt phạm vi
+### Practice C — Out-of-bounds index
 
-Dùng `Path.of("a","b").getName(2)` trong một đoạn `try/catch` dành cho lỗi chỉ số, quan sát exception, rồi sửa vòng lặp thành `i < getNameCount()`. Không gọi method này với chỉ số cuối bằng count trong code production.
+Call `Path.of("a","b").getName(2)` inside a `try/catch` for index errors, observe the exception, then fix the loop to `i < getNameCount()`. Never call this method with index equal to count in production code.
 
-### Thực hành D — Normalize trước hay sau lấy parent?
+### Practice D — Normalize before or after getting parent?
 
-Tạo `Path.of("a", ".", "b", "..", "c.txt")`. So sánh `raw.getParent()`, `raw.normalize().getParent()` và toàn bộ name elements trước/sau. Giải thích tại sao `getParent()` không tự xóa `..`.
+Create `Path.of("a", ".", "b", "..", "c.txt")`. Compare `raw.getParent()`, `raw.normalize().getParent()`, and all name elements before/after. Explain why `getParent()` does not automatically remove `..`.
 
-### Thực hành E — Tách tên bằng Path thay vì String
+### Practice E — Extracting names with Path instead of String
 
-Viết hàm nhận `Path` và trả `List<String>` chứa mỗi `getName(i).toString()`. Thử với đường dẫn tương đối, empty Path và root-only; không dùng `String.split`.
+Write a function taking a `Path` and returning a `List<String>` containing each `getName(i).toString()`. Test with a relative path, empty Path, and root-only Path; do not use `String.split`.
 
-### Thực hành F — Breadcrumb
+### Practice F — Breadcrumb
 
-Viết hàm duyệt root riêng rồi duyệt tên, tạo các Path tích lũy bằng `resolve` để ứng dụng UI có thể hiển thị từng cấp đường dẫn. Kiểm thử trên provider mặc định của hệ điều hành hiện tại mà không hard-code ký tự phân cách.
+Write a function that processes the root separately and then iterates over names, creating cumulative Paths with `resolve` so a UI application can display each path level. Test on the current OS's default provider without hardcoding separator characters.
 
-### Thực hành G — File I/O thật
+### Practice G — Real file I/O
 
-Chạy `PathFilesystemDemo`, sau đó thử đổi `notes.txt` thành tên khác; xác nhận `getFileName()` đổi theo, `getParent()` vẫn khớp thư mục tạm, và `Files.readString` đọc nội dung đúng. Dọn thư mục tạm sau test.
+Run `PathFilesystemDemo`, then change `notes.txt` to another name; verify `getFileName()` updates accordingly, `getParent()` still matches the temp directory, and `Files.readString` reads the expected content. Clean up the temp directory after the test.
 
-### Thực hành H — Dữ liệu người dùng
+### Practice H — User data
 
-Giả lập người dùng gửi `../secret.txt` rồi phân tích bằng `Path.of(input).getNameCount()` và `getName(i)`. Giải thích vì sao biết có `..` chỉ là một bước kiểm tra, chưa đủ để bảo vệ một thư mục file upload khỏi symlink/path traversal.
+Simulate a user sending `../secret.txt` and inspect it with `Path.of(input).getNameCount()` and `getName(i)`. Explain why knowing `..` is present is only one check and is not enough to protect a file upload directory from symlinks/path traversal.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getRoot`, `getFileName`, `getParent`, `getNameCount`, `getName`, `subpath`, `iterator`, `resolve`, `relativize`, `normalize` và `toAbsolutePath`.
-- [Java SE 17 — Paths](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): `Paths.get` từ Java 7.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): thao tác thật trên filesystem, kiểm tra/đọc/ghi tạo file.
-- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): cú pháp/path provider và dấu phân cách.
-- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): tùy chọn xử lý symbolic links khi truy cập metadata/real path.
-- [Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): lấy default filesystem và các provider khác.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getRoot`, `getFileName`, `getParent`, `getNameCount`, `getName`, `subpath`, `iterator`, `resolve`, `relativize`, `normalize`, and `toAbsolutePath`.
+- [Java SE 17 — Paths](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Paths.html): `Paths.get` from Java 7.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): real file system operations, checking/reading/writing/creating files.
+- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): path syntax/provider and separators.
+- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): option for handling symbolic links when accessing metadata/real paths.
+- [Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): obtaining the default file system and other providers.
 
-**Ghi nhớ:** `getRoot()` hỏi “đường dẫn có phần gốc nào?”, `getFileName()` hỏi “tên cuối là gì?”, `getParent()` hỏi “phần trước tên cuối là gì?”, còn `getNameCount()` và `getName(i)` giúp truy cập từng name element sau root. Các method này phân tích **cấu trúc Path**, không xác nhận filesystem thật. Kiểm tra null cho root/fileName/parent, nhớ root không tính vào số tên, và dùng `Files` khi bài toán chuyển từ “xem tên” sang “thao tác với file”.
+**Takeaway:** `getRoot()` asks "what root part does the path have?", `getFileName()` asks "what is the final name?", `getParent()` asks "what precedes the final name?", and `getNameCount()` and `getName(i)` access each name element after the root. These methods inspect **Path structure**, without verifying the real file system. Check for null on root/fileName/parent, remember root is excluded from the name count, and use `Files` when the task shifts from "inspecting names" to "operating on files".

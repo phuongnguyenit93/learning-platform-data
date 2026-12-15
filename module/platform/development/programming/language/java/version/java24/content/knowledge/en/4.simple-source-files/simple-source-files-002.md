@@ -1,25 +1,25 @@
-# Viết `void main()` và chọn chữ ký `main` hợp lệ trong Java 24
+# Writing `void main()` and Choosing Valid `main` Signatures in Java 24
 
-## 1. Mục tiêu và trạng thái tính năng
+## 1. Objectives and Feature Status
 
-Trong Java truyền thống, chương trình thường bắt đầu bằng phương thức `public static void main(String[] args)` nằm trong một lớp tường minh. **Java 24** mở rộng cách viết điểm khởi chạy: phương thức `main` có thể là **instance method** (không có `static`), có thể không có tham số và có thể không khai báo `public`. Đồng thời, một **simple source file** có thể chứa `void main()` ngay ở cấp tệp mà không cần tự viết `class`.
+In traditional Java, a program typically starts with `public static void main(String[] args)` inside an explicit class. **Java 24** expands how entry points can be written: the `main` method can be an **instance method** (without `static`), can take no parameters, and does not need to be declared `public`. At the same time, a **simple source file** can contain `void main()` directly at the file level without writing an enclosing `class`.
 
-Đây là **JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)** của Java 24, phục vụ việc học Java, viết chương trình ngắn, bản thử nghiệm và công cụ nhỏ. Trong module `JAVA_VERSION_JAVA24`, tính năng này là một phần của quá trình khảo sát JDK mới bên cạnh Stream Gatherers, Class-File API, virtual threads, AOT và mật mã hậu lượng tử; mỗi nhóm tính năng có trạng thái chuẩn hóa riêng.
+This is **JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)** in Java 24, designed for learning Java, writing short programs, prototypes, and small utilities. Within the `JAVA_VERSION_JAVA24` module, this feature is part of exploring the new JDK alongside Stream Gatherers, the Class-File API, virtual threads, AOT, and post-quantum cryptography; each feature group has its own standardization status.
 
-> **Trạng thái đến tháng 11/2026:** Cú pháp `void main()` và tệp nguồn rút gọn **không lỗi thời**. Chúng đã trở thành **tính năng chính thức trong Java 25**, theo **JEP 512 — Compact Source Files and Instance Main Methods**, với một vài điều chỉnh về API I/O. Khi **đích là Java 24**, vẫn phải sử dụng cách bật preview của chính JDK 24; khi **đích là Java 25 trở lên**, không cần preview cho tính năng đã chính thức. Java 24 là bản **non-LTS** cũ; đối với dự án duy trì dài hạn, chọn JDK còn được hỗ trợ (ví dụ JDK 25 LTS) và kiểm thử tương thích.
+> **Status as of November 2026:** The `void main()` syntax and compact source files are **not obsolete**. They became a **permanent feature in Java 25** under **JEP 512 — Compact Source Files and Instance Main Methods**, with a few adjustments to the I/O API. When **targeting Java 24**, you still must enable preview on JDK 24 itself; when **targeting Java 25 or later**, preview is no longer needed for this finalized feature. Java 24 is an older **non-LTS** release; for long-lived projects, choose a supported JDK (such as JDK 25 LTS) and test compatibility.
 
-| Nội dung | Java 24 | Java 25 trở lên |
+| Aspect | Java 24 | Java 25 and later |
 | --- | --- | --- |
-| Tên chính thức | **Simple Source Files and Instance Main Methods** | **Compact Source Files and Instance Main Methods** |
-| Trạng thái | JEP 495, **preview lần 4** | JEP 512, **permanent** từ Java 25 |
-| `void main()`, `void main(String[] args)` dạng instance | Có khi bật preview | Có trực tiếp |
-| `main` viết ngoài `class` tường minh | Có khi bật preview; compiler tạo lớp ngầm | Có trực tiếp; tiếp tục dùng lớp ngầm |
-| I/O rút gọn | `java.io.IO`, các phương thức như `println(...)` được import tĩnh ngầm trong simple source file | `java.lang.IO`; dùng `IO.println(...)` hoặc import tĩnh rõ ràng, **không còn** tự import phương thức |
-| Khuyến nghị cho ví dụ chạy qua nhiều bản JDK | `System.out.println(...)` | `System.out.println(...)` |
+| Official name | **Simple Source Files and Instance Main Methods** | **Compact Source Files and Instance Main Methods** |
+| Status | JEP 495, **Fourth Preview** | JEP 512, **permanent** since Java 25 |
+| Instance `void main()`, `void main(String[] args)` | Available with preview enabled | Available directly |
+| `main` written outside an explicit `class` | Available with preview enabled; compiler generates implicit class | Available directly; continues to use implicit class |
+| Simplified I/O | `java.io.IO`, methods such as `println(...)` implicitly static-imported in simple source files | `java.lang.IO`; use `IO.println(...)` or an explicit static import, methods are **no longer** auto-imported |
+| Recommendation for examples run across JDKs | `System.out.println(...)` | `System.out.println(...)` |
 
-## 2. Hiểu đúng `main`, `class` và tệp nguồn đơn giản
+## 2. Understanding `main`, `class`, and Simple Source Files Correctly
 
-### Cách viết cổ điển vẫn hợp lệ
+### Classic Form Remains Valid
 
 ```java
 public class HelloClassic {
@@ -29,11 +29,11 @@ public class HelloClassic {
 }
 ```
 
-Đây vẫn là lựa chọn phù hợp cho codebase truyền thống, công cụ cần hỗ trợ JDK cũ hoặc dự án có quy ước rõ ràng về điểm khởi chạy. **Java 24 không xóa bỏ cách viết này**. Với đoạn mã trên, không cần bật preview vì không dùng tính năng preview.
+This remains the right choice for traditional codebases, tools that must support older JDKs, or projects with strict entry-point conventions. **Java 24 does not remove this style**. For the snippet above, no preview flag is needed because no preview feature is used.
 
-### Cách viết mới trong Java 24: tệp chỉ có `void main()`
+### New Form in Java 24: A File with Only `void main()`
 
-Tạo tệp **`HelloSimple.java`**:
+Create the file **`HelloSimple.java`**:
 
 ```java
 void main() {
@@ -41,100 +41,100 @@ void main() {
 }
 ```
 
-Ở đây:
+Here:
 
-- `void` là kiểu trả về bắt buộc đối với phương thức `main` có thể khởi chạy.
-- `main()` không nhận tham số; khác với `main(String[] args)` ở việc không cần nhận đối số từ dòng lệnh.
-- Không có `static` nên đây là **instance method**; trình khởi chạy tạo đối tượng của lớp rồi mới gọi `main()`.
-- Không có cặp `class HelloSimple { ... }`, nhưng Java **vẫn dùng lớp**. Compiler tạo một **implicitly declared class** (lớp được khai báo ngầm) cho tệp nguồn.
-- Lớp ngầm thuộc **unnamed package**, là lớp `final`, có constructor không tham số và không thể tham chiếu trực tiếp bằng tên trong mã nguồn Java.
+- `void` is the required return type for a launchable `main` method.
+- `main()` takes no parameters; unlike `main(String[] args)`, it does not need to accept command-line arguments.
+- There is no `static`, so it is an **instance method**; the launcher creates an instance of the class before calling `main()`.
+- There is no `class HelloSimple { ... }` wrapper, yet Java **still uses a class**. The compiler generates an **implicitly declared class** for the source file.
+- The implicit class belongs to the **unnamed package**, is `final`, has a no-argument constructor, and cannot be referenced directly by name in Java source code.
 
-Đừng nhầm với “top-level function” độc lập như ở các ngôn ngữ khác: trong Java, `main` này vẫn là phương thức của một lớp.
+Do not confuse this with a standalone "top-level function" as in other languages: in Java, this `main` is still a method of a class.
 
-### Chạy tệp `HelloSimple.java` bằng JDK 24
+### Running `HelloSimple.java` with JDK 24
 
-Kiểm tra compiler và runtime:
+Check the compiler and runtime:
 
 ```shell
 java -version
 javac -version
 ```
 
-Hai lệnh phải dùng **JDK 24** cho các ví dụ preview tiếp theo. **Cách A: chạy trực tiếp từ tệp nguồn** (source-file mode, biên dịch vào bộ nhớ):
+Both commands must use **JDK 24** for the following preview examples. **Method A: run directly from the source file** (source-file mode, compiled in memory):
 
 ```shell
 java --enable-preview --source 24 HelloSimple.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Chào từ Java 24!
 ```
 
-**Cách B: biên dịch rồi chạy**:
+**Method B: compile then run**:
 
 ```shell
 javac --enable-preview --release 24 HelloSimple.java
 java --enable-preview HelloSimple
 ```
 
-`--enable-preview` bật phần ngôn ngữ đang preview. `--release 24`/`--source 24` đặt phiên bản ngôn ngữ/API trong lúc biên dịch, còn `java --enable-preview` bật thực thi bytecode preview. Với `.java`, lệnh chạy nguồn bằng JDK 24 có thể rút ngắn thành `java --enable-preview HelloSimple.java`, do launcher tự suy ra source release hiện tại. Trong hướng dẫn này, viết rõ `--source 24` để người học dễ phân biệt hai kiểu chạy.
+`--enable-preview` enables preview language features. `--release 24`/`--source 24` sets the language/API version during compilation, while `java --enable-preview` enables execution of preview bytecode. For `.java` files, the source-execution command on JDK 24 can be shortened to `java --enable-preview HelloSimple.java`, since the launcher infers the current source release. In this guide, `--source 24` is written explicitly to help learners distinguish the two execution modes.
 
-**Không dùng JDK 25/26 để biên dịch “preview của Java 24” bằng cách gắn `--enable-preview --release 24`:** compiler chỉ bật preview của **phiên bản JDK hiện hành**. Nếu dùng JDK 25 trở lên, biên dịch theo ngôn ngữ và API của phiên bản đó.
+**Do not use JDK 25/26 to compile "Java 24 preview" by passing `--enable-preview --release 24`:** the compiler only enables preview features for the **current JDK version**. If using JDK 25 or later, compile using that version's language and APIs.
 
-### Cùng ví dụ trên Java 25 đã chuẩn hóa
+### Same Example on Standardized Java 25
 
-Trên **JDK 25**, vẫn giữ nguyên nội dung `HelloSimple.java`, nhưng chạy đơn giản:
+On **JDK 25**, keep the exact same content in `HelloSimple.java`, and run it simply:
 
 ```shell
 java HelloSimple.java
 ```
 
-Hoặc:
+Or:
 
 ```shell
 javac HelloSimple.java
 java HelloSimple
 ```
 
-Các lệnh JDK 25 không dùng `--enable-preview` **vì riêng tính năng này đã hoàn thiện**, không hàm ý mọi tính năng preview khác của JDK 25 đều đã chuẩn hóa.
+The JDK 25 commands omit `--enable-preview` **because this specific feature has been finalized**, which does not imply that other preview features in JDK 25 are standardized.
 
-## 3. Các chữ ký `main` được phép khởi chạy trong Java 24
+## 3. Launchable `main` Signatures Allowed in Java 24
 
-Để được chọn làm **launchable main method**, phương thức phải thỏa mãn đồng thời:
+To be selected as a **launchable main method**, a method must simultaneously satisfy:
 
-1. Tên đúng là `main` và **kiểu trả về là `void`**.
-2. Có **0 tham số** hoặc **1 tham số kiểu `String[]`** (có thể viết `String...` theo cú pháp varargs).
-3. Mức truy cập là `public`, `protected` hoặc **package-private** (bỏ access modifier); **`private` không được**.
-4. Có thể là **`static` hoặc instance**. Phương thức instance chỉ chạy được khi trình khởi chạy có thể tạo đối tượng bằng constructor không tham số có quyền truy cập phù hợp.
+1. Exact name `main` and **return type `void`**.
+2. Either **0 parameters** or **1 parameter of type `String[]`** (can be written `String...` using varargs syntax).
+3. Access level is `public`, `protected`, or **package-private** (no access modifier); **`private` is not allowed**.
+4. Can be **`static` or instance**. An instance method can only run if the launcher can instantiate the object using an accessible no-argument constructor.
 
-Những tổ hợp dưới đây đều là dạng chữ ký có thể làm điểm khởi chạy trong **Java 24 khi bật preview**. Mỗi dòng là **một phương thức riêng**, không phải khai báo đồng thời toàn bộ trong cùng lớp.
+All combinations below are valid entry-point signatures in **Java 24 with preview enabled**. Each row is **a separate method**, not meant to be declared all together in the same class.
 
-| Chữ ký | Kiểu | Hợp lệ làm điểm khởi chạy? |
+| Signature | Kind | Valid as entry point? |
 | --- | --- | --- |
-| `public static void main(String[] args)` | Static, nhận đối số | Có; cũng là dạng cổ điển |
-| `public static void main(String... args)` | Static, varargs | Có; tương đương tham số `String[]` |
-| `static void main(String[] args)` | Static, package-private | Có |
-| `protected static void main()` | Static, không tham số | Có |
-| `public static void main()` | Static, không tham số | Có |
-| `public void main(String[] args)` | Instance, nhận đối số | Có |
-| `protected void main(String... args)` | Instance, varargs | Có |
-| `void main(String[] args)` | Instance, package-private | Có |
-| `public void main()` | Instance, không tham số | Có |
-| `protected void main()` | Instance, không tham số | Có |
-| `void main()` | Instance, package-private | Có |
-| `private void main()` | Instance, private | **Không** |
-| `private static void main(String[] args)` | Static, private | **Không** |
-| `int main()` | Sai kiểu trả về | **Không** |
-| `void main(String name)` | Sai kiểu tham số | **Không** |
-| `void main(Object[] values)` | Sai kiểu tham số | **Không** |
+| `public static void main(String[] args)` | Static, accepts arguments | Yes; also the classic form |
+| `public static void main(String... args)` | Static, varargs | Yes; equivalent to `String[]` parameter |
+| `static void main(String[] args)` | Static, package-private | Yes |
+| `protected static void main()` | Static, no parameters | Yes |
+| `public static void main()` | Static, no parameters | Yes |
+| `public void main(String[] args)` | Instance, accepts arguments | Yes |
+| `protected void main(String... args)` | Instance, varargs | Yes |
+| `void main(String[] args)` | Instance, package-private | Yes |
+| `public void main()` | Instance, no parameters | Yes |
+| `protected void main()` | Instance, no parameters | Yes |
+| `void main()` | Instance, package-private | Yes |
+| `private void main()` | Instance, private | **No** |
+| `private static void main(String[] args)` | Static, private | **No** |
+| `int main()` | Wrong return type | **No** |
+| `void main(String name)` | Wrong parameter type | **No** |
+| `void main(Object[] values)` | Wrong parameter type | **No** |
 
-**Ghi nhớ:** `String... args` và `String[] args` có cùng chữ ký phương thức ở cấp kiểu tham số, vì vậy **không thể** khai báo cả hai để overload trong một lớp. Tên biến `args` có thể thay bằng tên khác, ví dụ `arguments`; `throws Exception` cũng được phép trong khai báo `main`.
+**Remember:** `String... args` and `String[] args` have the same method signature at the parameter-type level, so you **cannot** declare both as overloads in the same class. The parameter name `args` can be replaced with another name, such as `arguments`; `throws Exception` is also allowed in a `main` declaration.
 
-### Ví dụ instance `main` nằm trong lớp tường minh
+### Example of Instance `main` Inside an Explicit Class
 
-Tạo **`Greeting.java`**:
+Create **`Greeting.java`**:
 
 ```java
 class Greeting {
@@ -147,33 +147,33 @@ class Greeting {
 }
 ```
 
-Chạy bằng **JDK 24**:
+Run with **JDK 24**:
 
 ```shell
 javac --enable-preview --release 24 Greeting.java
 java --enable-preview Greeting "Lập trình viên"
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào! Lập trình viên
 ```
 
-Trường hợp này **có khai báo `class`**; phần được mở rộng chính là chữ ký `void main(String[] args)` không có `public static`. Không nên đồng nhất “instance main” với “simple source file”: có thể sử dụng chúng độc lập.
+This case **has a `class` declaration**; the expanded part is the `void main(String[] args)` signature without `public static`. Do not conflate "instance main" with "simple source file": they can be used independently.
 
-## 4. Nếu có nhiều `main`, Java gọi phương thức nào?
+## 4. When Multiple `main` Methods Exist, Which One Does Java Call?
 
-Trong Java 24, quy tắc chọn phương thức khởi chạy **ưu tiên số tham số**:
+In Java 24, the launch method selection rule **prioritizes parameter count/type**:
 
-1. Nếu tìm được candidate `main(String[] args)` (hoặc `main(String... args)`), **chọn phương thức đó**.
-2. Nếu không có candidate nhận `String[]`, tìm `main()` **không tham số**.
-3. Nếu không có candidate nào hợp lệ, launcher báo lỗi.
-4. Khi phương thức được chọn là `static`, gọi trực tiếp; khi là instance, khởi tạo đối tượng rồi gọi phương thức.
+1. If a `main(String[] args)` (or `main(String... args)`) candidate is found, **select that method**.
+2. If no candidate accepting `String[]` exists, look for a **no-argument** `main()`.
+3. If no valid candidate exists, the launcher reports an error.
+4. When the selected method is `static`, invoke it directly; when it is an instance method, instantiate the object and then invoke the method.
 
-**Không có quy tắc “luôn ưu tiên static hơn instance”.** Phương thức nhận `String[]` được chọn ngay cả khi phương thức `main()` kia là `static`.
+**There is no rule to "always prefer static over instance".** The method accepting `String[]` is selected even if the other `main()` method is `static`.
 
-Ví dụ, tệp **`MainPriority.java`**:
+For example, **`MainPriority.java`**:
 
 ```java
 static void main() {
@@ -185,25 +185,25 @@ void main(String[] args) {
 }
 ```
 
-Chạy bằng JDK 24:
+Run with JDK 24:
 
 ```shell
 java --enable-preview --source 24 MainPriority.java one two
 ```
 
-Kết quả:
+Output:
 
 ```text
 main(String[]): 2 đối số
 ```
 
-Trình khởi chạy không gọi `static void main()` trong ví dụ trên, vì candidate có tham số `String[]` được ưu tiên. Khi viết bài học cho người mới, **nên khai báo chỉ một `main`** để ý định rõ ràng.
+The launcher does not call `static void main()` in the example above, because the candidate with a `String[]` parameter takes precedence. When writing lessons for beginners, **declare only one `main`** so the intent is clear.
 
-### Instance `main` cần constructor không tham số thích hợp
+### Instance `main` Requires an Accessible No-Argument Constructor
 
-Với **simple source file**, compiler tự tạo lớp ngầm cùng constructor không tham số nên trường hợp `void main()` thông thường hoạt động ngay. Với **class tường minh**, một instance `main` phải có thể dùng một constructor **không tham số** có quyền `public`, `protected` hoặc package-private.
+With a **simple source file**, the compiler automatically generates the implicit class along with a no-argument constructor, so the usual `void main()` case works out of the box. With an **explicit class**, an instance `main` must be able to use a **no-argument** constructor with `public`, `protected`, or package-private access.
 
-Ví dụ **`BadConstructor.java`**:
+Example **`BadConstructor.java`**:
 
 ```java
 class BadConstructor {
@@ -217,7 +217,7 @@ class BadConstructor {
 }
 ```
 
-Đoạn mã có thể biên dịch, nhưng launcher không thể gọi `main()` vì lớp **chỉ có constructor nhận `String`**. Sửa bằng cách khai báo thêm constructor không tham số thích hợp, hoặc sử dụng `static main` nếu không cần trạng thái của đối tượng:
+This code can compile, but the launcher cannot invoke `main()` because the class **only has a constructor taking `String`**. Fix it by adding a suitable no-argument constructor, or use `static main` if no object state is needed:
 
 ```java
 class GoodConstructor {
@@ -230,11 +230,11 @@ class GoodConstructor {
 }
 ```
 
-## 5. Tệp nguồn đơn giản có thể chứa thêm gì?
+## 5. What Else Can a Simple Source File Contain?
 
-Ngoài `main`, simple source file có thể khai báo **field, method, lớp/kiểu lồng bên trong**; tất cả thuộc lớp ngầm, không phải khai báo toàn cục độc lập.
+Besides `main`, a simple source file can declare **fields, methods, and nested classes/types**; all belong to the implicit class, not standalone global declarations.
 
-Tạo **`CounterDemo.java`**:
+Create **`CounterDemo.java`**:
 
 ```java
 int counter = 0;
@@ -255,61 +255,61 @@ void main(String[] args) {
 java --enable-preview --source 24 CounterDemo.java 3
 ```
 
-Kết quả: `counter = 6`. Lớp ngầm có trạng thái `counter` và phương thức `add(...)`; instance `main` truy cập trực tiếp những thành phần này.
+Output: `counter = 6`. The implicit class holds state `counter` and method `add(...)`; the instance `main` accesses these members directly.
 
-Một số giới hạn cần nhớ:
+Some limits to remember:
 
-- Tệp rút gọn phải có **phương thức khởi chạy hợp lệ**; không thể chỉ có field hoặc một method tùy ý mà thiếu `main`.
-- Không khai báo `package ...;` trong simple source file; lớp ngầm thuộc unnamed package.
-- Không thể tự khai báo constructor bằng tên lớp ngầm hay gọi `new HelloSimple()` trong mã Java, vì tên lớp ngầm không thể tham chiếu trực tiếp từ mã nguồn.
-- Khi ứng dụng lớn dần, có thể chuyển phần khai báo thành viên vào một **`class` tường minh** (giữ các câu `import` ngoài lớp) để làm rõ API, namespace, cấu trúc module và khả năng kiểm thử.
+- A compact/simple file must have a **valid launchable method**; it cannot contain only fields or arbitrary methods without `main`.
+- Do not declare `package ...;` in a simple source file; the implicit class belongs to the unnamed package.
+- You cannot explicitly declare a constructor using the implicit class name or call `new HelloSimple()` in Java code, because the implicit class name cannot be referenced directly from source code.
+- As the application grows, you can move the member declarations into an **explicit `class`** (keeping `import` statements outside the class) to clarify the API, namespace, module structure, and testability.
 
-## 6. Bật preview đúng trong IDE và công cụ build
+## 6. Enabling Preview Properly in IDEs and Build Tools
 
-Nếu bài học yêu cầu **chính Java 24**, cần đồng bộ **compiler**, **language level** và **runtime**:
+If a lesson requires **specifically Java 24**, you must align the **compiler**, **language level**, and **runtime**:
 
-| Môi trường | Cấu hình tối thiểu cần kiểm tra |
+| Environment | Minimum configuration to verify |
 | --- | --- |
-| **IntelliJ IDEA** | Project/Module SDK dùng **JDK 24**; language level **24 (Preview)**; thêm `--enable-preview` vào VM options của Run/Debug nếu IDE chưa tự thêm; đồng bộ cấu hình build nếu dùng Maven/Gradle. |
-| **Eclipse IDE** | Chọn JDK 24 ở Installed JREs/JRE System Library, Java compiler compliance **24** và bật preview features; Run Configuration dùng JDK 24 với `--enable-preview`. |
-| **Visual Studio Code** | Java extension và project runtime phải nhận JDK 24; nếu chạy `java` trực tiếp bằng terminal, dùng các lệnh mục 2; nếu Run/Debug, cấu hình JVM preview trong launch configuration phù hợp và kiểm tra compiler options. |
-| **Maven/Gradle** | Cấu hình JDK 24, source/release **24**, cho phép `--enable-preview` ở **compile** và **run/test**; không chỉ bật ở VM chạy ứng dụng. |
+| **IntelliJ IDEA** | Project/Module SDK uses **JDK 24**; language level **24 (Preview)**; add `--enable-preview` to Run/Debug VM options if the IDE does not add it automatically; sync build config if using Maven/Gradle. |
+| **Eclipse IDE** | Select JDK 24 in Installed JREs/JRE System Library, Java compiler compliance **24**, and enable preview features; Run Configuration uses JDK 24 with `--enable-preview`. |
+| **Visual Studio Code** | Java extension and project runtime must recognize JDK 24; if running `java` directly in terminal, use the commands in Section 2; if using Run/Debug, configure JVM preview in the appropriate launch configuration and check compiler options. |
+| **Maven/Gradle** | Configure JDK 24, source/release **24**, and pass `--enable-preview` for both **compile** and **run/test**; do not enable it only on the application VM. |
 
-Ví dụ minh họa các tùy chọn cốt lõi của compiler và runtime:
+Example illustrating the core compiler and runtime options:
 
 ```text
 Compiler: javac --enable-preview --release 24 ...
 Runtime:  java  --enable-preview ...
 ```
 
-Đối với Java 25 LTS hoặc các bản JDK mới còn hỗ trợ, dùng chế độ **thông thường** cho `void main()` và compact source files. Không bật preview một cách đại trà chỉ để chạy tính năng vốn đã chính thức; preview chỉ dành cho các JEP khác thật sự cần nó.
+For Java 25 LTS or newer supported JDKs, use **normal** mode for `void main()` and compact source files. Do not enable preview across the board just to run a feature that is already finalized; preview is only for other JEPs that genuinely require it.
 
-## 7. Lỗi thường gặp và cách xác minh
+## 7. Common Errors and Verification
 
-| Triệu chứng | Giải thích | Hướng giải quyết |
+| Symptom | Explanation | Solution |
 | --- | --- | --- |
-| `void main()` ở cấp tệp bị báo lỗi cú pháp trên JDK 24 | Chưa bật preview hoặc compiler của IDE chạy JDK khác | Xác thực `javac -version`, bật `--enable-preview --release 24` và đồng bộ language level. |
-| `Preview features are not enabled` | `--enable-preview` thiếu ở quá trình compile hoặc runtime | Bật **cả hai phía**; Run Configuration có thể khác terminal. |
-| `Main method not found` hoặc thông báo tương đương | Chữ ký `main` là `private`, sai kiểu trả về/tham số, hoặc không có candidate | Đối chiếu bảng chữ ký ở mục 3; dùng `void main()` hay `void main(String[] args)` hợp lệ. |
-| Instance `main` không khởi chạy dù chữ ký đúng | Không có constructor không tham số có thể truy cập | Thêm constructor không tham số phù hợp hoặc đổi `main` sang `static`. |
-| Cả `main()` và `main(String[])` đều tồn tại nhưng chạy khác dự đoán | Quy tắc chọn ưu tiên phương thức nhận `String[]` | Giữ một điểm khởi chạy hoặc chấp nhận thứ tự chọn ở mục 4. |
-| `println("...")` chạy ở Java 24 nhưng lỗi ở Java 25 | Import tĩnh ngầm của `java.io.IO` ở preview không còn trong JEP 512 | Dùng `System.out.println(...)` cho code đa phiên bản, hoặc `IO.println(...)` theo `java.lang.IO` trên JDK 25+. |
-| `java --enable-preview` từ JDK mới không chạy bytecode preview được biên dịch bằng JDK 24 | Preview bytecode chỉ tương thích với phiên bản Java đã biên dịch | Biên dịch lại nguồn theo JDK đích; kiểm tra thay đổi ở JEP 512 và thử nghiệm lại. |
-| Chạy Java 24 code bằng JDK 23/JDK cũ hơn | Compiler/runtime không hỗ trợ phiên bản hoặc tính năng preview của Java 24 | Cài đúng JDK 24 để thử nghiệm bản preview, hoặc chuyển nguồn sang phiên bản hiện được hỗ trợ. |
+| File-level `void main()` reports syntax error on JDK 24 | Preview is not enabled or IDE compiler uses a different JDK | Verify `javac -version`, enable `--enable-preview --release 24`, and align language level. |
+| `Preview features are not enabled` | `--enable-preview` is missing at compile time or run time | Enable **both sides**; Run Configuration may differ from terminal. |
+| `Main method not found` or equivalent message | `main` signature is `private`, wrong return/parameter type, or no candidate exists | Check the signature table in Section 3; use a valid `void main()` or `void main(String[] args)`. |
+| Instance `main` fails to launch despite valid signature | No accessible no-argument constructor | Add a suitable no-argument constructor or change `main` to `static`. |
+| Both `main()` and `main(String[])` exist, but execution differs from expectations | Selection rule prioritizes the method taking `String[]` | Keep one entry point or follow the selection order in Section 4. |
+| `println("...")` runs on Java 24 but fails on Java 25 | Implicit static import of `java.io.IO` in preview is gone in JEP 512 | Use `System.out.println(...)` for multi-version code, or `IO.println(...)` with `java.lang.IO` on JDK 25+. |
+| `java --enable-preview` on a newer JDK won't run preview bytecode compiled by JDK 24 | Preview bytecode is only compatible with the Java version that compiled it | Recompile source on the target JDK; check JEP 512 changes and retest. |
+| Running Java 24 code on JDK 23/older JDK | Compiler/runtime does not support Java 24 version or preview features | Install JDK 24 to test the preview, or move source to a currently supported version. |
 
-**Bài tự kiểm tra nhanh:** Tạo ba tệp riêng: (1) chỉ có `void main()`, (2) class tường minh có `void main(String[] args)`, (3) lớp có cả `static void main()` và `void main(String[])`. Chạy với JDK 24 cùng `--enable-preview` rồi dự đoán phương thức được gọi; sau đó kiểm tra bằng đầu ra. Lặp lại bằng JDK 25 với các lệnh không có preview để thấy tính năng đã được chuẩn hóa.
+**Quick self-check exercise:** Create three separate files: (1) only `void main()`, (2) an explicit class with `void main(String[] args)`, (3) a class with both `static void main()` and `void main(String[])`. Run them on JDK 24 with `--enable-preview` and predict which method gets called; then verify via output. Repeat on JDK 25 with non-preview commands to see that the feature is standardized.
 
-## 8. Khi nào nên chọn dạng nào?
+## 8. When to Choose Which Form?
 
-- **`void main()` trong compact/simple source file:** phù hợp với bài tập, demo API Java 24, tiện ích một tệp và chương trình thử nhanh; dùng `System.out.println` nếu cần tương thích khi nâng từ Java 24 lên Java 25+.
-- **`void main(String[] args)`:** nên chọn khi muốn nhận tham số dòng lệnh nhưng không cần boilerplate của `public static`; class có thể tường minh hoặc ngầm.
-- **`public static void main(String[] args)`:** vẫn phù hợp với dự án phải chạy trên JDK cũ, cấu hình framework/công cụ hiện có hoặc quy ước đội nhóm.
-- **Ứng dụng lớn và được duy trì lâu dài:** khai báo cấu trúc class/module rõ ràng, đặt JDK và mức `--release` trong build tool; chọn JDK còn hỗ trợ và chạy kiểm thử trên runtime đích.
+- **`void main()` in a compact/simple source file:** well suited for exercises, Java 24 API demos, single-file utilities, and quick test programs; use `System.out.println` if you need compatibility when upgrading from Java 24 to Java 25+.
+- **`void main(String[] args)`:** choose when you want command-line arguments without the `public static` boilerplate; the class can be explicit or implicit.
+- **`public static void main(String[] args)`:** still appropriate for projects that must run on older JDKs, existing framework/tool configurations, or team conventions.
+- **Large, long-lived applications:** declare explicit class/module structures, set the JDK and `--release` level in the build tool, pick a supported JDK, and run tests on the target runtime.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495): phạm vi tính năng trong Java 24.
-2. [Oracle Java 24 — Simple Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): lớp ngầm, lời gọi `main` và import tự động.
-3. [Oracle JLS 24 — Simple Source Files and Instance main Methods (Fourth Preview)](https://docs.oracle.com/en/java/javase/24/docs/specs/simple-source-files-instance-main-methods-jls.html): định nghĩa **candidate main** và thứ tự lựa chọn ở `12.1.4`.
-4. [Oracle Java 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) và [The java Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): cách bật preview trong compile, runtime và source-file mode.
-5. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) và [Oracle Java 25 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): tính năng chính thức từ Java 25, khác biệt của `java.lang.IO`.
+1. [JEP 495 — Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495): feature scope in Java 24.
+2. [Oracle Java 24 — Simple Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/24/language/simple-source-files-and-instance-main-methods.html): implicit classes, `main` invocation, and automatic imports.
+3. [Oracle JLS 24 — Simple Source Files and Instance main Methods (Fourth Preview)](https://docs.oracle.com/en/java/javase/24/docs/specs/simple-source-files-instance-main-methods-jls.html): definition of **candidate main** and selection order in `12.1.4`.
+4. [Oracle Java 24 — Preview Features](https://docs.oracle.com/en/java/javase/24/language/preview-language-and-vm-features.html) and [The java Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): how to enable preview in compile, runtime, and source-file modes.
+5. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512) and [Oracle Java 25 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): permanent feature starting in Java 25, differences in `java.lang.IO`.

@@ -1,24 +1,24 @@
-# Viết mô tả hợp đồng API, đầu vào, đầu ra và ngoại lệ
+# Writing API Contract Descriptions, Inputs, Outputs, and Exceptions
 
-> **Module:** `JAVA_VERSION_JAVA23` · **Chương:** Chất lượng tài liệu.
+> **Module:** `JAVA_VERSION_JAVA23` · **Chapter:** Documentation Quality.
 >
-> **Mục tiêu:** viết Javadoc đủ chính xác để người dùng API biết **được phép truyền gì, nhận kết quả gì, những điều kiện nào khiến lời gọi thất bại**; phân biệt hợp đồng công khai và chi tiết triển khai; dùng Markdown documentation comments (`///`) chuẩn từ Java 23; kiểm tra chất lượng bằng `javadoc`, `javac` và tests dựa trên điều khoản tài liệu.
+> **Goal:** write Javadoc precise enough so API users know **what is allowed to be passed, what result is returned, and which conditions cause the call to fail**; distinguish the public contract from implementation details; use standard Markdown documentation comments (`///`) introduced in Java 23; and verify quality with `javadoc`, `javac`, and tests based on the documented clauses.
 
-**Phạm vi hiện hành (29/11/2026):** **JEP 467 — Markdown Documentation Comments** được chuẩn hóa ngay ở **JDK 23** và tiếp tục hỗ trợ trên những JDK mới. Các Javadoc tag `@param`, `@return`, `@throws`, `{@link ...}` và các cách diễn tả precondition/postcondition vẫn có giá trị. **Không cần `--enable-preview`** cho `///`. Chúng ta không dùng API thử nghiệm, flag đã bị xóa hay kỹ thuật Security Manager cũ để kiểm tra hợp đồng.
+**Current scope (2026-11-29):** **JEP 467 — Markdown Documentation Comments** was standardized in **JDK 23** and continues to be supported on newer JDKs. The Javadoc tags `@param`, `@return`, `@throws`, `{@link ...}`, and ways of expressing preconditions/postconditions remain valid. **No `--enable-preview` is needed** for `///`. We do not use experimental APIs, removed flags, or legacy Security Manager techniques to verify contracts.
 
-**Thông điệp cốt lõi:** API documentation không phải phần giải thích code làm *thế nào*; nó là **hợp đồng giữa người gọi và người triển khai** về điều có thể trông đợi, kể cả các trường hợp lỗi. Một câu như “Trả về tổng tiền” là chưa đủ nếu không nói rõ **đơn vị tiền, giá trị âm, làm tròn, số chữ số thập phân, xử lý `null` và tác dụng phụ**.
+**Core message:** API documentation is not an explanation of *how* the code works; it is a **contract between the caller and the implementer** about what can be expected, including error cases. A sentence like "Returns the total amount" is insufficient if it does not clearly state **currency unit, negative values, rounding, number of decimal places, `null` handling, and side effects**.
 
-## 1. Thế nào là một hợp đồng API đủ dùng?
+## 1. What makes an API contract sufficient?
 
-Hợp đồng của một public API là tập những điều người gọi có quyền dựa vào khi tuân thủ các điều kiện được công bố. Chẳng hạn:
+The contract of a public API is the set of guarantees the caller is entitled to rely upon when complying with the published conditions. For example:
 
 ~~~text
-                 NGƯỜI GỌI
+                 CALLER
                      │
-           Đầu vào + trạng thái ban đầu
+           Inputs + initial state
                      │
          ┌───────────▼──────────────┐
-         │    API có hợp đồng       │
+         │    Contracted API        │
          │ Preconditions            │
          │ Behavior                 │
          │ Postconditions           │
@@ -26,92 +26,92 @@ Hợp đồng của một public API là tập những điều người gọi c�
          │ Side effects             │
          └───────────┬──────────────┘
                      │
-           Kết quả + trạng thái cuối
+           Result + final state
                      ▼
-                 NGƯỜI GỌI
+                 CALLER
 ~~~
 
-Một phương thức public tối thiểu nên trả lời:
+A public method should at minimum answer:
 
-| Câu hỏi | Dữ liệu cần diễn đạt | Ví dụ |
+| Question | Information to express | Example |
 | --- | --- | --- |
-| **Mục đích** | Hành vi quan sát được | “Tính phí vận chuyển dựa trên tổng đơn hàng.” |
-| **Đầu vào hợp lệ** | `null`, khoảng, định dạng, đơn vị, độ dài, tính ổn định của dữ liệu | “`subtotal` không `null`, không âm, tối đa 2 chữ số thập phân.” |
-| **Điều kiện tiên quyết** | Yêu cầu trước khi gọi | “`itemCount` trong [1, 100].” |
-| **Giá trị trả về** | Meaning, range, `null`/empty, thứ tự, mutability | “Luôn trả `Quote` mới với số tiền scale 2.” |
-| **Trạng thái/side effects** | Có ghi file, cập nhật DB, thay đổi input, mạng, logging? | “Không thay đổi collection đầu vào.” |
-| **Ngoại lệ** | Loại và **điều kiện** gây ra | “`IllegalArgumentException` nếu quantity ngoài phạm vi.” |
-| **Điều kiện môi trường** | Encoding, timezone, threads, I/O, implementation variance | “Đọc file dưới encoding UTF-8.” |
-| **Tính đồng thời** | Thread-safety, blocking, caching hoặc synchronization | “Không thay đổi shared state; I/O có thể block.” |
+| **Purpose** | Observable behavior | "Calculates the shipping fee based on the order subtotal." |
+| **Valid inputs** | `null`, range, format, unit, length, data stability | "`subtotal` is non-`null`, non-negative, at most 2 decimal places." |
+| **Preconditions** | Requirements before calling | "`itemCount` in [1, 100]." |
+| **Return value** | Meaning, range, `null`/empty, ordering, mutability | "Always returns a new `Quote` with amounts at scale 2." |
+| **State / side effects** | Does it write files, update DB, mutate input, use network, log? | "Does not mutate the input collection." |
+| **Exceptions** | Type and **condition** that triggers it | "`IllegalArgumentException` if quantity is out of range." |
+| **Environmental conditions** | Encoding, timezone, threads, I/O, implementation variance | "Reads the file using UTF-8 encoding." |
+| **Concurrency** | Thread-safety, blocking, caching, or synchronization | "Does not mutate shared state; I/O may block." |
 
-Điều khoản hợp đồng nên **đủ rõ để chuyển thành test**. Nếu đọc một mô tả không thể nghĩ ra đầu vào hợp lệ, đầu vào không hợp lệ và kết quả cần kiểm tra, tài liệu đó thường còn quá mơ hồ.
+Contract clauses should be **clear enough to translate into tests**. If reading a description does not suggest valid inputs, invalid inputs, and expected results to verify, that documentation is usually still too vague.
 
-### 1.1. Hợp đồng khác với lời kể lại source code
+### 1.1. A contract is different from narrating source code
 
-**Mô tả yếu:**
+**Weak description:**
 
 ~~~java
-/// Kiểm tra quantity rồi cộng phí.
+/// Checks quantity and adds the fee.
 public static BigDecimal calculate(BigDecimal subtotal, int quantity) {
     // ...
 }
 ~~~
 
-Câu này chỉ nói **implementation đang làm gì**; nó không giúp người dùng biết:
+This sentence only states **what the implementation is doing**; it does not help users know:
 
-- Có chấp nhận `null`?
-- Có chấp nhận quantity bằng `0` hoặc âm?
-- Phí được cộng trước hay sau giảm giá?
-- Kết quả có thể âm hoặc `null`?
-- Lỗi input dẫn tới return giá trị mặc định hay exception?
+- Is `null` accepted?
+- Is quantity `0` or negative accepted?
+- Is the fee added before or after a discount?
+- Can the result be negative or `null`?
+- Does an input error result in returning a default value or throwing an exception?
 
-**Mô tả theo hợp đồng:**
+**Contract-based description:**
 
 ~~~java
-/// Tính tổng cần thanh toán sau khi cộng phí xử lý.
+/// Calculates the total payable amount after adding the handling fee.
 ///
-/// Kết quả không âm, có đúng hai chữ số thập phân;
-/// phương thức không thay đổi các đối tượng đầu vào.
+/// The result is non-negative and has a scale of exactly two decimal places;
+/// the method does not mutate the input objects.
 ///
-/// @param subtotal số tiền trước phí, không `null`, không âm,
-///        tối đa hai chữ số thập phân
-/// @param quantity số lượng mặt hàng, từ 1 đến 100
-/// @return tổng tiền sau phí, không `null`
-/// @throws NullPointerException nếu `subtotal` là `null`
-/// @throws IllegalArgumentException nếu `subtotal` âm,
-///         có hơn hai chữ số thập phân hoặc `quantity` ngoài [1, 100]
+/// @param subtotal amount before fee, non-`null`, non-negative,
+///        at most two decimal places
+/// @param quantity number of items, from 1 to 100
+/// @return total amount after fee, non-`null`
+/// @throws NullPointerException if `subtotal` is `null`
+/// @throws IllegalArgumentException if `subtotal` is negative,
+///         has more than two decimal places, or `quantity` is outside [1, 100]
 public static BigDecimal calculate(
         BigDecimal subtotal, int quantity) {
-    // Chỉ là ví dụ về documentation, không phải method hoàn chỉnh.
+    // Documentation illustration only, not a complete method.
     throw new UnsupportedOperationException("illustration only");
 }
 ~~~
 
-**Chú ý:** phương thức ở đây **chỉ minh họa cách viết comment**; body `UnsupportedOperationException` chưa tuân thủ mô tả. **Không dùng nó làm code mẫu triển khai**. Phần 7 có một chương trình hoàn chỉnh, trong đó Javadoc và hành vi khớp nhau.
+**Note:** the method here **only illustrates how to write the comment**; the `UnsupportedOperationException` body does not yet conform to the description. **Do not use it as implementation sample code**. Section 7 provides a complete program in which the Javadoc and behavior match.
 
-## 2. Precondition, postcondition, invariant và failure behavior
+## 2. Precondition, postcondition, invariant, and failure behavior
 
-Đây là bốn lớp ý nghĩa nên phân biệt:
+These are four layers of meaning that should be distinguished:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Precondition** | Người gọi phải bảo đảm điều gì? | Input không `null`, ngày đúng ISO, items không rỗng |
-| **Postcondition** | Nếu lời gọi thành công thì điều gì đúng? | Tổng tiền bằng subtotal + phí; list được trả về không chứa `null` |
-| **Invariant** | Điều gì luôn đúng về đối tượng ở trạng thái hợp lệ? | Một `Quote` có các khoản tiền không âm, scale 2 |
-| **Failure behavior** | Khi vi phạm hoặc môi trường lỗi, điều gì xảy ra? | Ném `IllegalArgumentException` / `IOException`, không ghi output nửa chừng |
+| **Precondition** | What must the caller guarantee? | Input is non-`null`, date is valid ISO, items are non-empty |
+| **Postcondition** | If the call succeeds, what is true? | Total equals subtotal + fee; returned list contains no `null` |
+| **Invariant** | What is always true about an object in a valid state? | A `Quote` has non-negative monetary amounts with scale 2 |
+| **Failure behavior** | On violation or environmental failure, what happens? | Throws `IllegalArgumentException` / `IOException`, writes no partial output |
 
-### 2.1. Phân biệt lời hứa “luôn đúng” và “thông thường”
+### 2.1. Distinguishing "always true" promises from "typical" behavior
 
-- **Contractual:** “Kết quả **không bao giờ `null`**.”
-- **Noncontractual:** “Implementation hiện tại thường dùng `HashMap`.” Không nên hứa thứ tự lặp nếu API không có yêu cầu sắp xếp.
-- **Contractual:** “Nếu file không đọc được, ném `IOException`.”
-- **Cần giới hạn:** “Phương thức không bao giờ ném exception nào khác.” Java có unchecked exceptions và errors mà thư viện không thể liệt kê tuyệt đối.
+- **Contractual:** "The result is **never `null`**."
+- **Noncontractual:** "The current implementation typically uses a `HashMap`." Do not promise iteration order if the API has no ordering requirement.
+- **Contractual:** "If the file cannot be read, throws `IOException`."
+- **Needs qualification:** "The method never throws any other exception." Java has unchecked exceptions and errors that a library cannot exhaustively list.
 
-Không biến mọi dòng code hiện hành thành một lời hứa công khai. Việc **document một chi tiết triển khai** như tên collection cụ thể hoặc thuật toán cache có thể khiến thay thế implementation vô tình trở thành breaking change về mặt tài liệu, dù method signature không đổi.
+Do not turn every line of current code into a public promise. **Documenting an implementation detail** such as a specific collection name or caching algorithm can inadvertently turn replacing the implementation into a documentation breaking change, even when the method signature stays the same.
 
-### 2.2. Hợp đồng phải quan sát được
+### 2.2. Contracts must be observable
 
-Một test đáng tin nên kiểm tra những điều như:
+A reliable test should verify things like:
 
 ~~~text
 Given input: subtotal = 120.00, quantity = 2, express = false
@@ -121,255 +121,255 @@ And: returned Quote is non-null, amounts scale 2
 And: original BigDecimal/input unchanged
 ~~~
 
-Nếu muốn kiểm tra hiệu năng, phải có **yêu cầu định lượng và bối cảnh đo**; đừng ghi “luôn nhanh”, “constant time” hoặc “thread-safe” khi chưa có cơ sở. Với API liên quan bảo mật/mật mã, claims như “constant time” cần bằng chứng chuyên môn, không chỉ qua Javadoc.
+If you want to verify performance, you need **quantitative requirements and measurement context**; do not write "always fast", "constant time", or "thread-safe" without basis. For security/cryptographic APIs, claims like "constant time" require specialized evidence, not just a Javadoc statement.
 
-## 3. Viết câu mở đầu và cấu trúc Javadoc Markdown `///`
+## 3. Writing the opening sentence and Markdown Javadoc `///` structure
 
-Trong JDK 23+, Markdown doc comment là các **dòng liên tiếp** bắt đầu bằng `///`. Dòng trống *bên trong* nội dung nên được viết thành một dòng `///` trống:
+In JDK 23+, a Markdown doc comment consists of **consecutive lines** starting with `///`. A blank line *inside* the content should be written as an empty `///` line:
 
 ~~~java
-/// Tìm một bản ghi theo mã định danh.
+/// Finds a record by identifier.
 ///
-/// Kết quả rỗng nếu không tìm được; không ném lỗi khi
-/// `id` hợp lệ nhưng chưa tồn tại.
+/// Returns empty if not found; does not throw an error when
+/// `id` is valid but does not yet exist.
 ///
-/// @param id mã cần tìm, không `null` hoặc rỗng
-/// @return một `Optional` chứa bản ghi nếu tìm thấy
-/// @throws NullPointerException nếu `id` là `null`
-/// @throws IllegalArgumentException nếu `id` rỗng
+/// @param id identifier to look up, non-`null` and non-empty
+/// @return an `Optional` containing the record if found
+/// @throws NullPointerException if `id` is `null`
+/// @throws IllegalArgumentException if `id` is empty
 Optional<String> findById(String id) {
-    // Đoạn minh họa cấu trúc comment, chưa phải implementation.
+    // Comment structure illustration, not yet an implementation.
     throw new UnsupportedOperationException("illustration only");
 }
 ~~~
 
-**Quy tắc hiện hành:**
+**Current rules:**
 
-1. **Câu đầu** phải mô tả điều API thực hiện. JavaDoc dùng câu đầu ở **summary tables/index**, vì vậy nên ngắn gọn và có ý nghĩa.
-2. Phần **main description** tiếp tục giải thích những cam kết mà caller cần biết: đơn vị, thứ tự, tác dụng phụ, quy tắc cạnh biên.
-3. Sau **block tag đầu tiên** như `@param`, main description đã kết thúc; phần còn lại thuộc block tags.
-4. Đặt `///` **trước annotation/modifier/token đầu tiên của khai báo**. Nếu comment bị chèn giữa `@Override` và `public`, nó không gắn đúng vào khai báo.
-5. Markdown code spans, links và code fences không khiến `@param` trong vùng literal bị xử lý thành Javadoc tag.
-6. `/** ... */` vẫn được hỗ trợ; không cần đổi toàn bộ tài liệu cũ ngay. Chỉ một comment gần declaration nhất được nhận làm tài liệu element.
+1. **The first sentence** must describe what the API does. Javadoc uses the first sentence in **summary tables/indexes**, so it should be concise and meaningful.
+2. The **main description** continues by explaining the commitments the caller needs to know: units, ordering, side effects, boundary rules.
+3. After the **first block tag** such as `@param`, the main description ends; everything after belongs to block tags.
+4. Place `///` **before the first annotation/modifier/token of the declaration**. If the comment is inserted between `@Override` and `public`, it does not attach properly to the declaration.
+5. Markdown code spans, links, and code fences prevent `@param` inside literal regions from being processed as a Javadoc tag.
+6. `/** ... */` is still supported; there is no need to convert all legacy documentation immediately. Only the comment closest to the declaration is recognized as the element's documentation.
 
-**Không cần** `--enable-preview` cho `///` ở JDK 23 hoặc những JDK mới. Tính năng được chuẩn hóa theo **JEP 467**. Khi source dùng một preview feature khác, flag preview chỉ dành cho feature **đó**, không vì Javadoc Markdown.
+**No** `--enable-preview` is needed for `///` in JDK 23 or newer JDKs. The feature was standardized under **JEP 467**. When source uses another preview feature, the preview flag is only for **that** feature, not for Javadoc Markdown.
 
-### 3.1. Tóm tắt dễ đọc hơn tên phương thức
+### 3.1. Summaries more readable than the method name
 
-| Câu đầu yếu | Câu đầu tốt hơn |
+| Weak first sentence | Better first sentence |
 | --- | --- |
-| “Method để lấy invoice.” | “Trả về hóa đơn có ID đã cho nếu tồn tại.” |
-| “Set giá trị.” | “Thay thế thời gian chờ của các request bắt đầu sau lời gọi này.” |
-| “Tính toán price.” | “Tính tổng tiền bằng VND, làm tròn đến đồng gần nhất.” |
-| “Parse ngày.” | “Phân tích ngày ISO-8601, từ chối ngày không hợp lệ.” |
-| “Lưu file.” | “Ghi nội dung UTF-8 vào file đích và thay thế nội dung cũ.” |
+| "Method to get invoice." | "Returns the invoice with the given ID if it exists." |
+| "Set value." | "Replaces the timeout for requests started after this call." |
+| "Calculate price." | "Calculates the total amount in VND, rounded to the nearest dong." |
+| "Parse date." | "Parses an ISO-8601 date, rejecting invalid dates." |
+| "Save file." | "Writes UTF-8 content to the target file and replaces existing content." |
 
-Câu thứ hai vẫn phải được hỗ trợ bởi **các điều khoản chi tiết**: input bounds, failure, overwrite policy, locale/zone, scale hoặc rounding mode. Đừng chỉ thay cách viết câu đầu rồi tuyên bố hợp đồng đã đủ.
+The second sentence must still be backed by **detailed clauses**: input bounds, failure, overwrite policy, locale/zone, scale, or rounding mode. Do not just rephrase the first sentence and declare the contract sufficient.
 
-## 4. Tài liệu đầu vào: `@param` phải nói điều kiện, không nhắc lại kiểu
+## 4. Documenting inputs: `@param` must state conditions, not repeat the type
 
-**Cú pháp** `@param name mô tả`; tên parameter phải khớp tên trong Java declaration. Với generic method, dùng `@param <T> mô tả type parameter`.
+**Syntax** `@param name description`; the parameter name must match the name in the Java declaration. For generic methods, use `@param <T> type parameter description`.
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Chọn các tên phù hợp tiền tố.
+/// Selects names matching the prefix.
 ///
-/// @param <T> kiểu đối tượng trong collection kết quả
-/// @param values danh sách nguồn, không `null`,
-///        không chứa phần tử `null`
-/// @param prefix tiền tố để kiểm tra, không `null`;
-///        chuỗi rỗng chọn mọi phần tử
-/// @return danh sách mới, giữ thứ tự nguồn, không `null`
+/// @param <T> type of objects in the result collection
+/// @param values source list, non-`null`,
+///        must not contain `null` elements
+/// @param prefix prefix to check, non-`null`;
+///        an empty string selects all elements
+/// @return new list preserving source order, non-`null`
 <T> List<T> filterByPrefix(List<T> values, String prefix) {
     throw new UnsupportedOperationException("illustration only");
 }
 ~~~
 
-Đây chỉ là **ví dụ về tag và mô tả**, không phải implementation; với kiểu generic bất kỳ, giả thiết “tên” cần thiết kế một `Function<T,String>` hoặc ràng buộc kiểu cụ thể trước khi triển khai. Đừng sao chép signature không đầy đủ đó vào production.
+This is only an **example of tags and descriptions**, not an implementation; for an arbitrary generic type, assuming a "name" requires designing a `Function<T,String>` or concrete type bound before implementation. Do not copy that incomplete signature into production.
 
-### 4.1. Bảng câu hỏi kiểm tra cho từng parameter
+### 4.1. Checklist of questions for each parameter
 
-| Nhóm input | Cần ghi gì? | Ví dụ hợp đồng |
+| Input category | What to document? | Contract example |
 | --- | --- | --- |
-| Object reference | `null` hợp lệ? Nếu không thì exception? | `customer` không được `null` |
-| Text | Trimming, case sensitivity, blank, độ dài, Unicode? | Cho phép `"  A-01  "` và chuẩn hóa thành `"A-01"` |
-| Number | Min/max, inclusive/exclusive, đơn vị, overflow? | `quantity` trong [1, 100] |
-| Decimal | Scale, rounding, cách biểu diễn | `amount` không âm và có tối đa 2 chữ số thập phân |
-| List/map | `null` elements, duplicates, empty, ordering? | Duplicates bị loại, giữ thứ tự xuất hiện đầu |
-| Path/URI | Relative path, charset, schema, tác dụng phụ? | Đọc file bằng UTF-8; không tạo file |
-| Time | `Instant`, `LocalDate`, `ZoneId`, DST semantics? | Deadline tính theo `Instant` UTC |
-| Enum/flags | Giá trị nào hợp lệ, combinations? | `express=true` không áp dụng miễn phí vận chuyển |
-| Callback | Có thể gọi bao nhiêu lần, có gọi lại đồng thời? | Callback có thể được gọi nhiều lần |
-| Mutable object | Có sửa/giữ reference sau return? | Không sửa và không lưu reference collection của caller |
+| Object reference | Is `null` valid? If not, which exception? | `customer` must not be `null` |
+| Text | Trimming, case sensitivity, blank, length, Unicode? | Allows `"  A-01  "` and normalizes to `"A-01"` |
+| Number | Min/max, inclusive/exclusive, units, overflow? | `quantity` in [1, 100] |
+| Decimal | Scale, rounding, representation | `amount` is non-negative and has at most 2 decimal places |
+| List/map | `null` elements, duplicates, empty, ordering? | Duplicates are removed, keeping first appearance order |
+| Path/URI | Relative path, charset, schema, side effects? | Reads file as UTF-8; does not create the file |
+| Time | `Instant`, `LocalDate`, `ZoneId`, DST semantics? | Deadline evaluated as UTC `Instant` |
+| Enum/flags | Which values are valid, combinations? | `express=true` does not apply free shipping |
+| Callback | How many times can it be called, concurrently? | Callback may be invoked multiple times |
+| Mutable object | Is it modified or retained after return? | Neither modifies nor retains a reference to caller's collection |
 
-### 4.2. `null` và collection rỗng là hai trường hợp khác nhau
+### 4.2. `null` and an empty collection are two different cases
 
-Không viết mơ hồ:
+Do not write vaguely:
 
 ~~~text
-@param items các phần tử cần xử lý
-@return danh sách kết quả
+@param items items to process
+@return result list
 ~~~
 
-Hãy viết theo một trong những chính sách **đã được code thực hiện thật**:
+Write according to one of the policies **actually implemented in code**:
 
-- **Chính sách A:** `items == null` → `NullPointerException`; `items.isEmpty()` → danh sách rỗng.
-- **Chính sách B:** `items == null` và danh sách rỗng cùng được coi là “không có dữ liệu”. Chỉ chọn nếu nghiệp vụ thực sự cần và triển khai đúng.
-- **Chính sách C:** phần tử `null` bị bỏ qua (hoặc bị từ chối), nhưng phải mô tả riêng, không suy từ chính sách collection `null`.
+- **Policy A:** `items == null` → `NullPointerException`; `items.isEmpty()` → empty list.
+- **Policy B:** `items == null` and an empty list are both treated as "no data". Choose this only if business logic genuinely requires it and implements it consistently.
+- **Policy C:** `null` elements are ignored (or rejected), which must be documented separately rather than inferred from the `null` collection policy.
 
-Không thể kết luận một method “hỗ trợ `null`” chỉ từ type reference trong Java; Java mặc định không gắn nullability vào type system cho mọi public API. Nếu dự án dùng nullness annotations của công cụ riêng, phải **nói rõ tập annotation/toolchain**; không giả định có một annotation `@NonNull` duy nhất trong Java SE.
+You cannot conclude a method "supports `null`" merely from a reference type in Java; Java by default does not encode nullability into the type system for all public APIs. If a project uses tool-specific nullness annotations, it must **explicitly state the annotation set/toolchain**; do not assume a single `@NonNull` annotation in Java SE.
 
-### 4.3. Giá trị giới hạn và bao hàm biên
+### 4.3. Boundary values and endpoint inclusion
 
-Với range, ghi rõ **có bao gồm endpoints không**:
+For ranges, explicitly state **whether endpoints are included**:
 
-- `count` trong **[1, 100]** là `1 <= count <= 100`.
-- `rate` trong **[0, 1)** là `0 <= rate < 1`.
-- `index` trong **[0, size)** là các chỉ số của collection.
-- `amount` **không âm** khác **dương**: `0` có thể được chấp nhận.
-- `LocalDate` là ngày lịch, **không** phải một thời điểm có múi giờ.
+- `count` in **[1, 100]** means `1 <= count <= 100`.
+- `rate` in **[0, 1)** means `0 <= rate < 1`.
+- `index` in **[0, size)** are the indices of the collection.
+- **Non-negative** `amount` differs from **positive**: `0` may be accepted.
+- `LocalDate` is a calendar date, **not** an instant with a time zone.
 
-Một lỗi phổ biến là tài liệu ghi “count từ 1 đến 100” nhưng implementation dùng `count < 100`; đây là **lỗi hợp đồng**, không phải lỗi câu chữ. Chuyển từng boundary thành test.
+A common bug is documentation stating "count from 1 to 100" while the implementation uses `count < 100`; that is a **contract bug**, not a wording bug. Turn each boundary into a test.
 
-## 5. Đầu ra và `@return`: ý nghĩa hơn kiểu dữ liệu
+## 5. Outputs and `@return`: meaning matters more than data type
 
-Với method trả giá trị khác `void`, tài liệu nên có `@return`. Những điều quan trọng không thể nhìn hết từ method signature:
+For methods returning a type other than `void`, documentation should include `@return`. Important details that cannot be seen solely from the method signature:
 
-| Dạng trả về | Điều cần nói |
+| Return type | What needs to be stated |
 | --- | --- |
-| `int` hoặc `long` | Đơn vị, phạm vi, overflow/giới hạn, sentinel |
-| `BigDecimal` | Currency/scale/rounding; giá trị có thể âm? |
-| `String` | Encoding khi xuất ra ngoài, chuẩn hóa, case, có thể rỗng? |
-| `Optional<T>` | `empty` nghĩa là “không tìm thấy” hay “chưa tính”? |
-| `List<T>` | Thứ tự, duplicates, mutability, có thể chứa `null`? |
-| `Map<K,V>` | Key/values `null`, ordering, snapshot/live view |
-| `Stream<T>` | Lazy, single-use, thứ tự, đóng resource, side effects |
-| `CompletableFuture<T>` | Kết quả khi hoàn tất, exceptional completion, cancellation |
+| `int` or `long` | Unit, range, overflow/bounds, sentinel |
+| `BigDecimal` | Currency/scale/rounding; can the value be negative? |
+| `String` | External encoding, normalization, case, can it be empty? |
+| `Optional<T>` | Does `empty` mean "not found" or "not yet computed"? |
+| `List<T>` | Ordering, duplicates, mutability, can it contain `null`? |
+| `Map<K,V>` | `null` keys/values, ordering, snapshot/live view |
+| `Stream<T>` | Lazy, single-use, ordering, resource closing, side effects |
+| `CompletableFuture<T>` | Normal completion result, exceptional completion, cancellation |
 | `Path`/`URI` | Absolute/relative, normalization, existence, ownership |
-| `record` | Ý nghĩa từng component và các invariants của kết quả |
+| `record` | Meaning of each component and invariants of the result |
 
-**Không hứa “trả về `ArrayList`” chỉ vì đang dùng `new ArrayList<>()`**, nếu caller không cần phụ thuộc implementation. Hãy hứa những tính chất có chủ đích như **modifiable/unmodifiable**, **thứ tự**, **snapshot** và **không chứa null**.
+**Do not promise "returns an `ArrayList`" just because you use `new ArrayList<>()`**, if callers do not need to depend on the implementation. Promise intentional properties such as **modifiable/unmodifiable**, **ordering**, **snapshot**, and **no nulls**.
 
-### 5.1. “Không trả `null`” và `Optional`
+### 5.1. "Never returns `null`" and `Optional`
 
-Một finder có thể chọn:
+A finder might choose:
 
 ~~~java
-/// Tìm đối tượng theo ID.
+/// Finds an order by ID.
 ///
-/// @param id mã đối tượng, không `null`
-/// @return `Optional.empty()` khi ID hợp lệ nhưng không có kết quả;
-///         ngược lại chứa đối tượng không `null`
-/// @throws NullPointerException nếu `id` là `null`
+/// @param id order ID, non-`null`
+/// @return `Optional.empty()` when ID is valid but no result exists;
+///         otherwise contains the non-`null` order
+/// @throws NullPointerException if `id` is `null`
 Optional<Order> find(String id) { /* implementation */ }
 ~~~
 
-Đoạn trên **chỉ minh họa hợp đồng**, trong đó `Order` và method body phải do project định nghĩa. **Không dùng `Optional` cho một argument bất hợp lệ** nếu contract nói trường hợp đó phải ném exception. `Optional.empty()` thường biểu diễn **sự vắng mặt hợp lệ**, không phải cơ chế giấu lỗi I/O.
+The snippet above **only illustrates the contract**, where `Order` and the method body must be defined by the project. **Do not use `Optional` for an invalid argument** if the contract says that case must throw an exception. `Optional.empty()` typically represents **valid absence**, not a mechanism to hide I/O errors.
 
-### 5.2. Snapshot hay live view?
+### 5.2. Snapshot or live view?
 
 ~~~text
 List<String> result = api.getNames();
 
 SNAPSHOT:
-  result không thay đổi khi dữ liệu bên trong api tiếp tục thay đổi.
+  result does not change when internal data in api continues to change.
 
 LIVE VIEW:
-  result phản ánh các thay đổi của api và có thể có quy tắc
-  đồng thời/iterator riêng.
+  result reflects changes in api and may have its own
+  concurrency/iterator rules.
 ~~~
 
-Hai trường hợp có cùng chữ ký `List<String>`. Nếu thư viện cho phép caller thay đổi kết quả, phải mô tả tác động. Nếu kết quả là **unmodifiable snapshot**, nên ghi rõ:
+Both cases share the same `List<String>` signature. If the library allows callers to mutate the result, the impact must be described. If the result is an **unmodifiable snapshot**, state it clearly:
 
-> Trả về danh sách không thể sửa đổi, lưu theo thứ tự xuất hiện đầu tiên; thay đổi collection gốc sau lời gọi không ảnh hưởng kết quả.
+> Returns an unmodifiable list in first-appearance order; subsequent modifications to the source collection do not affect the result.
 
-Phương thức `List.copyOf(...)` là một lựa chọn hợp lệ để tạo unmodifiable list, nhưng nó **từ chối phần tử `null`** và với đầu vào đã unmodifiable có thể tái sử dụng instance; do đó không nên hứa **“luôn tạo một instance mới”** nếu code chỉ dùng `List.copyOf`.
+`List.copyOf(...)` is a valid option for creating an unmodifiable list, but it **rejects `null` elements** and for an already-unmodifiable input may reuse the instance; therefore do not promise **"always creates a new instance"** if the code simply uses `List.copyOf`.
 
-### 5.3. Định dạng máy và chuỗi hiển thị
+### 5.3. Machine format vs display string
 
-Tài liệu của API trả ngày/số/tiền cần nêu:
+Documentation for APIs returning dates/numbers/money must specify:
 
-- Trả về **`Instant`** hay **`LocalDate`**? Hai type không thay thế nhau.
-- Một số tiền là **VND/USD**, scale và rounding theo quy tắc nào?
-- Một chuỗi ngày là **ISO-8601 machine format** hay định dạng theo `Locale`?
-- Múi giờ mặc định lấy từ OS/JVM hay caller cung cấp `ZoneId`?
+- Does it return **`Instant`** or **`LocalDate`**? The two types are not interchangeable.
+- Is a monetary amount **VND/USD**, and under what scale and rounding rules?
+- Is a date string **ISO-8601 machine format** or formatted per `Locale`?
+- Is the default time zone taken from the OS/JVM or supplied via `ZoneId` by the caller?
 
-Các mẫu ngày, tên tháng và dấu phân tách số theo **CLDR/tzdb** có thể thay đổi theo bản JDK. Đừng công bố “luôn trả chuỗi giống nhau ở mọi JDK” nếu dùng `DateTimeFormatter.ofLocalized...` hoặc `NumberFormat` mà không cố định hợp đồng.
+Date patterns, month names, and number separators under **CLDR/tzdb** can change across JDK versions. Do not advertise "always returns the exact same string across every JDK" if using `DateTimeFormatter.ofLocalized...` or `NumberFormat` without pinning the contract.
 
-## 6. Ngoại lệ: `@throws` mô tả lý do xảy ra, không chỉ tên class
+## 6. Exceptions: `@throws` describes why it happens, not just the class name
 
-**Cú pháp:** `@throws ExceptionType điều kiện cụ thể`.
+**Syntax:** `@throws ExceptionType specific condition`.
 
-| Nhóm | Ví dụ | Cách viết hợp đồng |
+| Category | Example | How to write the contract |
 | --- | --- | --- |
-| **Checked** | `IOException`, `SQLException` | Khai báo `throws` trong signature; tài liệu giải thích trường hợp lỗi |
-| **Unchecked — input** | `NullPointerException`, `IllegalArgumentException` | Mô tả điều kiện input khiến lỗi xuất hiện |
-| **Unchecked — state** | `IllegalStateException` | Nêu trạng thái nào cấm hành động |
-| **Unchecked — index** | `IndexOutOfBoundsException` | Nêu phạm vi index đúng |
-| **Unchecked — unsupported** | `UnsupportedOperationException` | Chỉ khi một thao tác không được hỗ trợ theo contract |
-| **Error** | `OutOfMemoryError`, `StackOverflowError` | Thường **không** đưa vào hợp đồng API thông thường, vì nằm ngoài tình trạng kiểm soát |
+| **Checked** | `IOException`, `SQLException` | Declared `throws` in signature; docs explain failure cases |
+| **Unchecked — input** | `NullPointerException`, `IllegalArgumentException` | Describe input conditions causing the error |
+| **Unchecked — state** | `IllegalStateException` | State which state forbids the action |
+| **Unchecked — index** | `IndexOutOfBoundsException` | State the valid index range |
+| **Unchecked — unsupported** | `UnsupportedOperationException` | Only when an operation is unsupported by contract |
+| **Error** | `OutOfMemoryError`, `StackOverflowError` | Usually **not** included in normal API contracts, as they are outside normal control |
 
-### 6.1. Checked exceptions phải được giải thích
+### 6.1. Checked exceptions must be explained
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Đọc dòng đầu tiên của file văn bản bằng UTF-8.
+/// Reads the first line of a text file using UTF-8.
 ///
-/// @param path đường dẫn file, không `null`
-/// @return `Optional.empty()` nếu file tồn tại nhưng rỗng;
-///         ngược lại chứa dòng đầu tiên (có thể là chuỗi rỗng)
-/// @throws NullPointerException nếu `path` là `null`
-/// @throws IOException nếu không mở, giải mã hoặc đọc được file
+/// @param path file path, non-`null`
+/// @return `Optional.empty()` if the file exists but is empty;
+///         otherwise contains the first line (which may be an empty string)
+/// @throws NullPointerException if `path` is `null`
+/// @throws IOException if the file cannot be opened, decoded, or read
 public static Optional<String> firstLine(Path path) throws IOException {
-    // implementation trong ví dụ hoàn chỉnh ở mục 7
+    // implementation in the complete example in section 7
     throw new UnsupportedOperationException("illustration only");
 }
 ~~~
 
-Chỉ ghi `@throws IOException lỗi I/O` là quá chung; ít nhất nên nói **mở, giải mã hoặc đọc file**. Nếu dùng mã máy quan trọng, có thể bổ sung policy về retry, partial file, encoding và đóng resource.
+Writing only `@throws IOException I/O error` is too generic; at a minimum state **opening, decoding, or reading the file**. If machine-critical, you can add policies on retries, partial files, encoding, and closing resources.
 
-**Cơ chế của Javadoc:** nếu checked exception có trong `throws` clause nhưng thiếu `@throws`, standard doclet có thể vẫn đưa tên exception vào phần HTML **không có mô tả**. Một trang có tên exception **không đồng nghĩa tài liệu đã đủ chi tiết**.
+**Javadoc mechanism:** if a checked exception is in the `throws` clause but lacks `@throws`, the standard doclet may still include the exception name in the HTML **without a description**. A page listing an exception name **does not mean the documentation is sufficiently detailed**.
 
-### 6.2. Unchecked exceptions vẫn đáng được mô tả
+### 6.2. Unchecked exceptions are still worth documenting
 
 ~~~java
-/// Truy cập một phần tử theo vị trí.
+/// Accesses an element by position.
 ///
-/// @param index chỉ số, trong [0, size)
-/// @return phần tử tại vị trí đã cho
-/// @throws IndexOutOfBoundsException nếu `index` nằm ngoài phạm vi
+/// @param index index, in [0, size)
+/// @return the element at the given position
+/// @throws IndexOutOfBoundsException if `index` is out of range
 T get(int index);
 ~~~
 
-Đoạn trên là **signature minh họa trong interface generic**. Không bắt buộc khai báo `throws IndexOutOfBoundsException` trong method signature vì đây là unchecked exception; vẫn có thể và nên viết `@throws` nếu caller cần biết/điều chỉnh input.
+The snippet above is an **illustrative signature in a generic interface**. Declaring `throws IndexOutOfBoundsException` in the method signature is not required because it is an unchecked exception; it can and should still be documented with `@throws` if the caller needs to know/adjust the input.
 
-**Không suy rằng chỉ có các unchecked exceptions đã liệt kê mới được ném.** Ví dụ lỗi do resource, lỗi JVM hoặc các lớp bên dưới có thể phát sinh. Tài liệu cần mô tả các exceptions nằm trong **hợp đồng có chủ đích**, không phải cố đưa mọi exception từng xuất hiện trong stack trace vào API.
+**Do not infer that only the listed unchecked exceptions can be thrown.** For instance, resource errors, JVM errors, or lower-layer failures can arise. Documentation should describe the exceptions in the **intentional contract**, not attempt to list every exception that has ever appeared in a stack trace.
 
-### 6.3. Phân biệt invalid input và absence
+### 6.3. Distinguishing invalid input from absence
 
-| Tình huống | Hợp đồng được đề xuất | Tại sao |
+| Scenario | Recommended contract | Why |
 | --- | --- | --- |
-| `id == null` nhưng contract yêu cầu ID | `NullPointerException` | Lỗi gọi API |
-| `id == ""` và contract không cho rỗng | `IllegalArgumentException` | Sai precondition |
-| ID hợp lệ nhưng không có bản ghi | `Optional.empty()` | Sự vắng mặt hợp lệ |
-| Không thể kết nối DB | Exception hoặc exceptional completion | Lỗi hạ tầng, không phải “không tìm thấy” |
-| File có tồn tại nhưng rỗng | `Optional.empty()` theo contract cụ thể | Không có dòng dữ liệu |
-| File không tồn tại | `IOException` hoặc subtype `NoSuchFileException` | Không giả mạo empty content |
-| Validation fail và có nhiều lỗi | Chọn mô hình exception/result rõ ràng | Caller có thể xử lý nhất quán |
+| `id == null` when contract requires an ID | `NullPointerException` | API misuse |
+| `id == ""` and contract forbids empty | `IllegalArgumentException` | Precondition violation |
+| Valid ID but no record found | `Optional.empty()` | Valid absence |
+| Cannot connect to DB | Exception or exceptional completion | Infrastructure error, not "not found" |
+| File exists but is empty | `Optional.empty()` per specific contract | No lines of data |
+| File does not exist | `IOException` or subtype `NoSuchFileException` | Do not fabricate empty content |
+| Validation fails with multiple errors | Choose a clear exception/result model | Callers can handle consistently |
 
-Một API lẫn lộn “không tìm thấy”, “input sai” và “hạ tầng hỏng” bằng cách trả `null` cho tất cả sẽ khiến caller khó retry, log và phân biệt dữ liệu thực.
+An API that conflates "not found", "bad input", and "broken infrastructure" by returning `null` for all of them makes it hard for callers to retry, log, and distinguish real data.
 
-### 6.4. Exception conditions có thể chồng lấn
+### 6.4. Exception conditions may overlap
 
-Giả sử `subtotal` vừa có scale lớn hơn 2 vừa mang giá trị âm. Hợp đồng có thể mô tả **cả hai điều kiện** dẫn tới `IllegalArgumentException`. Khi có nhiều điều kiện sai, API không nhất thiết bảo đảm **thứ tự kiểm tra** nếu contract không quy định. Đừng viết unit test phụ thuộc vào đúng **nội dung message** của exception nếu message không được công bố như public contract.
+Suppose `subtotal` both has a scale greater than 2 and is negative. The contract can describe **both conditions** leading to `IllegalArgumentException`. When multiple conditions are invalid, the API does not necessarily guarantee **validation order** if the contract does not specify one. Do not write unit tests that depend on the exact **exception message text** if the message is not published as part of the public contract.
 
-## 7. Chương trình mẫu hoàn chỉnh: tài liệu khớp hành vi Java 23
+## 7. Complete sample program: documentation matching Java 23 behavior
 
-**Tệp:** `ApiContractDemo.java` · **Yêu cầu:** JDK 23+ · **Trạng thái:** Java chuẩn; Javadoc Markdown từ JDK 23. Không cần preview, external dependencies hay database.
+**File:** `ApiContractDemo.java` · **Requirement:** JDK 23+ · **Status:** standard Java; Javadoc Markdown from JDK 23. Requires no preview, external dependencies, or database.
 
-Ví dụ bao gồm: phương thức tính phí, phương thức chuẩn hóa collection, phương thức đọc file có checked exception và một record kết quả. Tất cả điều khoản được triển khai để có thể chuyển thành kiểm thử.
+The example includes: a fee calculation method, a collection normalization method, a file-reading method with a checked exception, and a result record. Every clause is implemented so it can be turned into tests.
 
 ~~~java
 import java.io.BufferedReader;
@@ -384,34 +384,34 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-/// Các thao tác minh họa cách viết hợp đồng API rõ ràng.
+/// Operations demonstrating how to write clear API contracts.
 ///
-/// Mỗi method công bố đầu vào hợp lệ, kết quả và ngoại lệ.
+/// Each method publishes valid inputs, results, and exceptions.
 ///
 /// @since 1.0
 public final class ApiContractDemo {
     private ApiContractDemo() { }
 
-    /// Kết quả báo giá vận chuyển bất biến.
+    /// Immutable shipping quote result.
     ///
-    /// Các khoản tiền không âm, có scale bằng 2.
+    /// All monetary amounts are non-negative and have scale 2.
     ///
-    /// @param subtotal tiền hàng đã chuẩn hóa, không âm
-    /// @param shippingFee phí vận chuyển, không âm
-    /// @param grandTotal tổng tiền hàng và phí, không âm
+    /// @param subtotal normalized merchandise amount, non-negative
+    /// @param shippingFee shipping fee, non-negative
+    /// @param grandTotal sum of merchandise and fee, non-negative
     public record Quote(
             BigDecimal subtotal,
             BigDecimal shippingFee,
             BigDecimal grandTotal) {
 
-        /// Tạo báo giá hợp lệ từ ba khoản tiền.
+        /// Creates a valid quote from three monetary amounts.
         ///
-        /// @param subtotal tiền hàng, không âm, scale bằng 2
-        /// @param shippingFee phí vận chuyển, không âm, scale bằng 2
-        /// @param grandTotal tổng bằng hai khoản trên, scale bằng 2
-        /// @throws NullPointerException nếu một khoản tiền là `null`
-        /// @throws IllegalArgumentException nếu có khoản âm,
-        ///         sai scale hoặc tổng không bằng tiền hàng cộng phí
+        /// @param subtotal merchandise amount, non-negative, scale 2
+        /// @param shippingFee shipping fee, non-negative, scale 2
+        /// @param grandTotal total equal to the two amounts above, scale 2
+        /// @throws NullPointerException if any amount is `null`
+        /// @throws IllegalArgumentException if any amount is negative,
+        ///         has an invalid scale, or grandTotal does not equal subtotal plus fee
         public Quote {
             Objects.requireNonNull(subtotal, "subtotal");
             Objects.requireNonNull(shippingFee, "shippingFee");
@@ -429,25 +429,25 @@ public final class ApiContractDemo {
         }
     }
 
-    /// Tính tổng tiền sau khi cộng phí vận chuyển.
+    /// Calculates the total amount after adding the shipping fee.
     ///
-    /// Đơn vị: **USD**, chỉ xét tổng tiền hàng; không tính thuế.
-    /// Đơn tiêu chuẩn (không express) được miễn phí vận chuyển
-    /// khi subtotal ít nhất 100.00 USD. Phí thường là 2.50 USD,
-    /// phí express luôn là 8.00 USD.
+    /// Currency: **USD**, considering merchandise subtotal only; excludes tax.
+    /// Standard orders (non-express) qualify for free shipping
+    /// when subtotal is at least 100.00 USD. Standard fee is 2.50 USD;
+    /// express fee is always 8.00 USD.
     ///
-    /// Kết quả luôn chứa tiền có scale 2; không tự làm tròn
-    /// input có hơn hai chữ số thập phân.
-    /// Không thay đổi trạng thái của caller.
+    /// The result always contains amounts at scale 2; does not silently round
+    /// inputs with more than two decimal places.
+    /// Does not modify caller state.
     ///
-    /// @param subtotal tiền hàng USD, không `null`, không âm,
-    ///        có tối đa 2 chữ số thập phân
-    /// @param itemCount số mặt hàng, từ 1 đến 100
-    /// @param express `true` để chọn giao hàng nhanh, không miễn phí
-    /// @return `Quote` không `null`, tổng bằng tiền hàng cộng phí
-    /// @throws NullPointerException nếu `subtotal` là `null`
-    /// @throws IllegalArgumentException nếu `subtotal` âm,
-    ///         có hơn 2 chữ số thập phân hoặc `itemCount` ngoài [1, 100]
+    /// @param subtotal merchandise amount in USD, non-`null`, non-negative,
+    ///        at most 2 decimal places
+    /// @param itemCount number of items, from 1 to 100
+    /// @param express `true` to select express shipping, never free
+    /// @return non-`null` `Quote`, total equals subtotal plus fee
+    /// @throws NullPointerException if `subtotal` is `null`
+    /// @throws IllegalArgumentException if `subtotal` is negative,
+    ///         has more than 2 decimal places, or `itemCount` is outside [1, 100]
     public static Quote quote(
             BigDecimal subtotal, int itemCount, boolean express) {
         Objects.requireNonNull(subtotal, "subtotal");
@@ -475,19 +475,18 @@ public final class ApiContractDemo {
         return new Quote(normalized, fee, normalized.add(fee));
     }
 
-    /// Chuẩn hóa mã, bỏ phần tử trùng và giữ thứ tự xuất hiện đầu.
+    /// Normalizes codes, removes duplicates, and preserves first-appearance order.
     ///
-    /// Mỗi mã được `strip()` hai đầu; so sánh mã **phân biệt**
-    /// chữ hoa và chữ thường. Input rỗng trả danh sách rỗng.
-    /// Không sửa collection truyền vào; kết quả là danh sách
-    /// không thể sửa đổi, không chứa `null` và không phụ thuộc
-    /// vào các thay đổi tiếp theo của input.
+    /// Each code is stripped at both ends with `strip()`; comparison is **case-sensitive**.
+    /// Empty input returns an empty list.
+    /// Does not mutate the passed collection; the result is an unmodifiable list
+    /// containing no `null` values and independent of subsequent changes to the input.
     ///
-    /// @param input danh sách mã, không `null`; các phần tử
-    ///        cũng không được `null` hoặc chỉ gồm whitespace
-    /// @return danh sách không thể sửa đổi, giữ thứ tự mã đầu tiên
-    /// @throws NullPointerException nếu list hoặc một mã là `null`
-    /// @throws IllegalArgumentException nếu một mã rỗng sau `strip()`
+    /// @param input list of codes, non-`null`; elements must also
+    ///        not be `null` or whitespace-only
+    /// @return unmodifiable list preserving first-appearance order of codes
+    /// @throws NullPointerException if the list or any code is `null`
+    /// @throws IllegalArgumentException if a code is empty after `strip()`
     public static List<String> normalizedIds(List<String> input) {
         Objects.requireNonNull(input, "input");
         LinkedHashSet<String> unique = new LinkedHashSet<>();
@@ -502,18 +501,18 @@ public final class ApiContractDemo {
         return List.copyOf(unique);
     }
 
-    /// Đọc dòng đầu tiên của file văn bản UTF-8.
+    /// Reads the first line of a UTF-8 text file.
     ///
-    /// File tồn tại nhưng không có dòng nào được coi là
-    /// kết quả vắng mặt; dòng đầu trống vẫn là chuỗi rỗng.
-    /// Phương thức không tạo hoặc thay đổi file và đóng
-    /// tài nguyên đọc trước khi trả về.
+    /// A file that exists but has no lines is treated as absent;
+    /// an empty first line is still an empty string.
+    /// The method does not create or modify the file and closes
+    /// the reading resource before returning.
     ///
-    /// @param file đường dẫn file, không `null`
-    /// @return `Optional.empty()` nếu file rỗng; ngược lại
-    ///         chứa dòng đầu tiên, không gồm ký tự kết thúc dòng
-    /// @throws NullPointerException nếu `file` là `null`
-    /// @throws IOException nếu không mở, giải mã hoặc đọc được file
+    /// @param file file path, non-`null`
+    /// @return `Optional.empty()` if the file is empty; otherwise
+    ///         contains the first line without line-termination characters
+    /// @throws NullPointerException if `file` is `null`
+    /// @throws IOException if the file cannot be opened, decoded, or read
     public static Optional<String> firstLine(Path file)
             throws IOException {
         Objects.requireNonNull(file, "file");
@@ -523,9 +522,9 @@ public final class ApiContractDemo {
         }
     }
 
-    /// Chạy một số tình huống hợp lệ để minh họa hợp đồng.
+    /// Runs a few valid scenarios to illustrate the contract.
     ///
-    /// @param args tham số dòng lệnh, không được sử dụng
+    /// @param args command-line arguments, unused
     public static void main(String[] args) {
         Quote result = quote(new BigDecimal("120.00"), 2, false);
         System.out.println(result);
@@ -535,14 +534,14 @@ public final class ApiContractDemo {
 }
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 Quote[subtotal=120.00, shippingFee=0.00, grandTotal=120.00]
 [A-01, B-02]
 ~~~
 
-Lệnh học tập trên **full JDK 23** hoặc JDK mới hơn:
+Study commands on **full JDK 23** or a newer JDK:
 
 ~~~bash
 java --version
@@ -551,96 +550,96 @@ java ApiContractDemo
 javadoc -encoding UTF-8 -Xdoclint:all -d docs ApiContractDemo.java
 ~~~
 
-**Giải thích cách chạy:** `javac --release 23` cần compiler hỗ trợ Java 23; `javadoc` là tool thuộc **JDK bạn đang chạy lệnh** và có thể thêm checks theo phiên bản. Nếu project thực tế còn target JDK 21, **không** mang `///` vào toolchain Javadoc cũ rồi cho rằng JEP 467 đã tồn tại ở JDK 21.
+**How the run works:** `javac --release 23` requires a compiler supporting Java 23; `javadoc` is a tool from **the JDK you are running** and may apply version-specific checks. If an actual project still targets JDK 21, **do not** bring `///` into an old Javadoc toolchain assuming JEP 467 existed in JDK 21.
 
-### 7.1. Đối chiếu từng điều khoản với code
+### 7.1. Mapping each clause to code
 
-| Điều khoản Javadoc | Đường thực thi trong source |
+| Javadoc clause | Execution path in source |
 | --- | --- |
-| `subtotal` không được `null` | `Objects.requireNonNull(subtotal, ...)` |
-| Không âm | `subtotal.signum() < 0` → `IllegalArgumentException` |
-| Tối đa 2 chữ số thập phân | `subtotal.scale() > 2` → từ chối |
-| `itemCount` trong [1, 100] | Range checks hai đầu |
-| Không âm thầm làm tròn | `setScale(2, RoundingMode.UNNECESSARY)` sau validation |
-| Miễn phí khi standard và từ 100.00 | `!express` nhánh chọn phí 0.00 |
-| Express luôn có phí 8.00 | Nhánh `express` đi trước logic miễn phí |
-| Kết quả scale 2 | `normalized` và `fee` đều scale 2 |
-| Duplicates bị loại, giữ thứ tự đầu | `LinkedHashSet` |
-| Kết quả list không sửa được | `List.copyOf(unique)` |
-| File rỗng trả `Optional.empty()` | `Optional.ofNullable(reader.readLine())` |
-| File không mở/đọc được ném `IOException` | `Files.newBufferedReader` / `readLine` |
-| Reader được đóng | `try-with-resources` |
+| `subtotal` must not be `null` | `Objects.requireNonNull(subtotal, ...)` |
+| Non-negative | `subtotal.signum() < 0` → `IllegalArgumentException` |
+| At most 2 decimal places | `subtotal.scale() > 2` → rejected |
+| `itemCount` in [1, 100] | Both-end range checks |
+| No silent rounding | `setScale(2, RoundingMode.UNNECESSARY)` after validation |
+| Free shipping when standard and at least 100.00 | `!express` branch selecting fee 0.00 |
+| Express always has fee 8.00 | `express` branch precedes free-shipping logic |
+| Result scale 2 | `normalized` and `fee` both scale 2 |
+| Duplicates removed, first order preserved | `LinkedHashSet` |
+| Result list is unmodifiable | `List.copyOf(unique)` |
+| Empty file returns `Optional.empty()` | `Optional.ofNullable(reader.readLine())` |
+| Unopenable/unreadable file throws `IOException` | `Files.newBufferedReader` / `readLine` |
+| Reader is closed | `try-with-resources` |
 
-**Ranh giới minh bạch:** record `Quote` có **compact constructor** kiểm tra tất cả components ngay tại lúc tạo, kể cả khi caller dùng `new Quote(...)` thay vì `quote(...)`. Nhờ đó câu “các khoản tiền không âm, scale 2” là **invariant thật sự của kiểu dữ liệu**, không chỉ là điều kiện đúng ngẫu nhiên ở một factory. `Objects.requireNonNull` từ chối null; phần kiểm tra value, scale và phép cộng giữ invariant.
+**Transparent boundary:** the `Quote` record has a **compact constructor** validating all components upon creation, even when callers use `new Quote(...)` instead of `quote(...)`. Thus "all monetary amounts are non-negative and scale 2" is a **true data-type invariant**, not an accidental condition of one factory. `Objects.requireNonNull` rejects nulls; value, scale, and addition checks uphold the invariant.
 
-### 7.2. Phản ví dụ: viết invariant nhưng không bảo đảm khi tạo record
+### 7.2. Counterexample: writing an invariant without enforcing it on record creation
 
-Nếu chỉ có record dưới đây mà lại **hứa trong Javadoc** “mọi đối tượng đều có tổng đúng và các khoản tiền không âm” thì đó là **hợp đồng sai**, vì canonical constructor mặc định không kiểm tra các quan hệ này:
+If you only have the record below while **promising in Javadoc** "every object has a valid total and non-negative amounts", that is a **false contract**, because the default canonical constructor does not check these relationships:
 
 ~~~java
-// Phản ví dụ: chỉ lưu dữ liệu, KHÔNG enforce business invariants.
+// Counterexample: only holds data, DOES NOT enforce business invariants.
 record UncheckedQuote(
         BigDecimal subtotal,
         BigDecimal shippingFee,
         BigDecimal grandTotal) { }
 ~~~
 
-Đây là **phản ví dụ rời** dùng để giải thích rủi ro, không phải code cần thay vào chương trình chính. Một caller hoàn toàn có thể viết `new UncheckedQuote(null, new BigDecimal("-1"), new BigDecimal("999"))` mà không được constructor này từ chối. Nếu cần invariant ở mức type, dùng compact constructor **có validation và Javadoc `@throws`** như `ApiContractDemo.Quote` ở mục 7.
+This is a **standalone counterexample** used to explain the risk, not code to substitute into the main program. A caller can easily write `new UncheckedQuote(null, new BigDecimal("-1"), new BigDecimal("999"))` without being rejected by this constructor. If a type-level invariant is needed, use a compact constructor **with validation and `@throws` Javadoc** like `ApiContractDemo.Quote` in section 7.
 
-**Điểm học được:** bất biến thuộc kiểu dữ liệu phải được cưỡng chế trong **mọi đường tạo kiểu dữ liệu**, không chỉ qua một factory method. Code và mô tả public contract phải khớp nhau.
+**Lesson learned:** data-type invariants must be enforced across **every construction path of the type**, not only via a single factory method. Code and public contract descriptions must match.
 
-## 8. Kiểm thử từ hợp đồng: valid, boundary, invalid và state
+## 8. Testing from the contract: valid, boundary, invalid, and state
 
-Một API có thể có các edge cases không được happy-path sample chạm tới. Với `ApiContractDemo`, đề xuất ma trận:
+An API can have edge cases untouched by happy-path samples. For `ApiContractDemo`, the proposed matrix is:
 
-| ID | Đầu vào | Kỳ vọng hợp đồng |
+| ID | Input | Contract expectation |
 | --- | --- | --- |
 | Q01 | `quote(120.00, 2, false)` | `fee=0.00`, `total=120.00` |
 | Q02 | `quote(99.99, 2, false)` | `fee=2.50`, `total=102.49` |
 | Q03 | `quote(100.00, 1, false)` | `fee=0.00` |
 | Q04 | `quote(100.00, 1, true)` | `fee=8.00`, `total=108.00` |
-| Q05 | `quote(0, 1, false)` | Thành công, `subtotal=0.00` |
+| Q05 | `quote(0, 1, false)` | Succeeds, `subtotal=0.00` |
 | Q06 | `quote(-1, 1, false)` | `IllegalArgumentException` |
-| Q07 | `quote(1.234, 1, false)` | `IllegalArgumentException` (không làm tròn) |
+| Q07 | `quote(1.234, 1, false)` | `IllegalArgumentException` (no rounding) |
 | Q08 | `quote(null, 1, false)` | `NullPointerException` |
 | Q09 | `quote(10.00, 0, false)` | `IllegalArgumentException` |
 | Q10 | `quote(10.00, 101, false)` | `IllegalArgumentException` |
-| N01 | `normalizedIds([" A ", "B", "A"])` | `["A", "B"]`, giữ thứ tự |
+| N01 | `normalizedIds([" A ", "B", "A"])` | `["A", "B"]`, preserves order |
 | N02 | `normalizedIds([])` | Empty unmodifiable list |
 | N03 | `normalizedIds(null)` | `NullPointerException` |
 | N04 | `normalizedIds(["A", null])` | `NullPointerException` |
 | N05 | `normalizedIds([" A ", "   "])` | `IllegalArgumentException` |
-| N06 | Sửa list đầu vào sau khi gọi | Snapshot kết quả không đổi |
+| N06 | Mutate input list after call | Result snapshot unchanged |
 | N07 | `result.add("X")` | `UnsupportedOperationException` |
-| F01 | File UTF-8 có `hello` ở dòng đầu | `Optional.of("hello")` |
-| F02 | File 0 byte | `Optional.empty()` |
-| F03 | File có một dòng trống rồi nội dung | `Optional.of("")` |
-| F04 | File không tồn tại | `IOException` hoặc subtype |
+| F01 | UTF-8 file with `hello` on first line | `Optional.of("hello")` |
+| F02 | 0-byte file | `Optional.empty()` |
+| F03 | File with an empty line then content | `Optional.of("")` |
+| F04 | Non-existent file | `IOException` or subtype |
 | F05 | `firstLine(null)` | `NullPointerException` |
-| F06 | Bytes không hợp lệ theo UTF-8 | I/O decoding failure, có thể là `MalformedInputException` |
+| F06 | Invalid UTF-8 bytes | I/O decoding failure, possibly `MalformedInputException` |
 
-### 8.1. Không nên chỉ kiểm tra message exception
+### 8.1. Do not test only the exception message
 
-Tránh test:
+Avoid tests like:
 
 ~~~text
 assert exception.getMessage().equals("invalid itemCount")
 ~~~
 
-trừ khi **nội dung thông báo** được công bố như một phần API contract. Với ví dụ này, điều được hứa là **loại ngoại lệ và điều kiện gây ra**, không phải chính xác English string từ implementation.
+unless **the message text** is published as part of the API contract. In this example, what is promised is **the exception type and triggering condition**, not the exact English string from the implementation.
 
-Cũng không được bắt một exception quá rộng rồi coi bất kỳ lỗi nào là hợp lệ:
+Also do not catch an overly broad exception and treat any failure as valid:
 
 ~~~java
 try {
     ApiContractDemo.quote(new BigDecimal("-1.00"), 1, false);
     throw new AssertionError("Expected IllegalArgumentException");
 } catch (RuntimeException ignored) {
-    // SAI: có thể đã bắt nhầm một lỗi runtime hoàn toàn khác.
+    // WRONG: may have caught a completely different runtime error.
 }
 ~~~
 
-Phép thử tốt hơn là chỉ bắt **`IllegalArgumentException`** sau lời gọi mục tiêu và đặt fail check rõ:
+A better test catches only **`IllegalArgumentException`** after the target call and puts an explicit failure check:
 
 ~~~java
 boolean failedAsDocumented = false;
@@ -654,11 +653,11 @@ if (!failedAsDocumented) {
 }
 ~~~
 
-Đây là **đoạn test minh họa nằm trong một method/class**; không đòi JUnit. Trong dự án thực, có thể dùng JUnit 5 `assertThrows` nhưng **JUnit không phải thư viện có sẵn trong Java SE** và phải khai báo dependency.
+This is an **illustrative test snippet inside a method/class**; it does not require JUnit. In a real project, JUnit 5 `assertThrows` can be used, though **JUnit is not a built-in Java SE library** and must be declared as a dependency.
 
-### 8.2. Kiểm tra `equals` và scale của `BigDecimal`
+### 8.2. Checking `equals` and `BigDecimal` scale
 
-Java `BigDecimal.equals` phân biệt scale:
+Java `BigDecimal.equals` distinguishes scale:
 
 ~~~java
 System.out.println(new BigDecimal("1.0")
@@ -667,40 +666,40 @@ System.out.println(new BigDecimal("1.0")
         .compareTo(new BigDecimal("1.00"))); // 0
 ~~~
 
-Nếu hợp đồng hứa **scale đúng 2**, test cần kiểm tra `amount.scale() == 2` và giá trị numeric. Không so sánh một cách vô thức rồi kết luận code sai vì sử dụng `equals` khi chỉ quan tâm giá trị numeric.
+If the contract promises **scale exactly 2**, tests must verify `amount.scale() == 2` and numeric value. Do not compare blindly and conclude the code is wrong for using `equals` when only numeric value matters.
 
-### 8.3. Kiểm thử bất biến của record
+### 8.3. Testing record invariants
 
-Với **record `Quote` có compact constructor** của chương trình hoàn chỉnh ở mục 7:
+For the **`Quote` record with compact constructor** in the complete program in section 7:
 
-- `new Quote(null, ..., ...)` phải fail.
-- `new Quote(0.00, -1.00, -1.00)` phải fail.
-- `new Quote(1.00, 2.00, 4.00)` phải fail vì tổng không khớp.
-- `new Quote(1.00, 2.00, 3.00)` thành công.
+- `new Quote(null, ..., ...)` must fail.
+- `new Quote(0.00, -1.00, -1.00)` must fail.
+- `new Quote(1.00, 2.00, 4.00)` must fail because the sum does not match.
+- `new Quote(1.00, 2.00, 3.00)` succeeds.
 
-Javadoc của compact constructor đã giải thích các lỗi này bằng `@throws`, vì vậy caller biết cách dự đoán hành vi ngay cả khi không dùng factory `quote(...)`.
+The compact constructor's Javadoc already explains these failures via `@throws`, so callers know how to predict behavior even when not using the `quote(...)` factory.
 
-## 9. Hợp đồng method, constructor, record và generic API
+## 9. Method, constructor, record, and generic API contracts
 
-| Element | Tài liệu cần ghi |
+| Element | Documentation to write |
 | --- | --- |
-| **Class/interface** | Vai trò, invariants, thread-safety, thời hạn sử dụng, khả năng mở rộng |
-| **Constructor** | Preconditions cho state ban đầu, lỗi input và initialization failures |
+| **Class/interface** | Role, invariants, thread-safety, lifecycle, extensibility |
+| **Constructor** | Preconditions for initial state, input errors, and initialization failures |
 | **Method** | Behavior, `@param`, `@return`, `@throws`, side effects |
-| **Generic method** | `@param <T>` cho type parameter và ràng buộc thực tế |
-| **Record** | `@param component` mô tả từng component, constructor invariants |
-| **Overload** | Điểm khác nhau ở đơn vị, default behavior, exceptions |
-| **Callback API** | Điều kiện gọi callback, exceptions từ callback, concurrent invocation |
-| **Async API** | Nghĩa của kết quả hoàn thành/exceptional completion/cancellation |
-| **Resources** | Caller hay callee đóng stream/channel, trạng thái sau close |
+| **Generic method** | `@param <T>` for type parameter and actual bounds |
+| **Record** | `@param component` describing each component, constructor invariants |
+| **Overload** | Differences in units, default behavior, exceptions |
+| **Callback API** | Invocation conditions, exceptions from callback, concurrent invocation |
+| **Async API** | Meaning of normal/exceptional completion/cancellation |
+| **Resources** | Whether caller or callee closes stream/channel, state after close |
 
-### 9.1. Constructors không có `@return`
+### 9.1. Constructors have no `@return`
 
 ~~~java
-/// Tạo một bộ đếm với giá trị bắt đầu.
+/// Creates a counter with a starting value.
 ///
-/// @param initial giá trị ban đầu, không âm
-/// @throws IllegalArgumentException nếu `initial` âm
+/// @param initial initial value, non-negative
+/// @throws IllegalArgumentException if `initial` is negative
 public Counter(int initial) {
     if (initial < 0) {
         throw new IllegalArgumentException("negative");
@@ -709,122 +708,122 @@ public Counter(int initial) {
 }
 ~~~
 
-Đây là **đoạn code trong class `Counter`** có field `value` phù hợp; constructor không có return type và không có `@return`. Javadoc sẽ liên kết `@param`, `@throws` với constructor.
+This is a **code snippet inside class `Counter`** with a matching `value` field; constructors have no return type and no `@return`. Javadoc associates `@param` and `@throws` with the constructor.
 
-### 9.2. Method `void` vẫn có hậu điều kiện
+### 9.2. `void` methods still have postconditions
 
 ~~~java
-/// Đặt thời gian chờ cho những request mới bắt đầu.
+/// Sets the timeout for newly started requests.
 ///
-/// Không thay đổi các request đã gửi.
+/// Does not affect requests already sent.
 ///
-/// @param timeout thời gian chờ, phải dương
-/// @throws NullPointerException nếu `timeout` là `null`
-/// @throws IllegalArgumentException nếu `timeout` không dương
+/// @param timeout wait duration, must be positive
+/// @throws NullPointerException if `timeout` is `null`
+/// @throws IllegalArgumentException if `timeout` is not positive
 public void setTimeout(Duration timeout) { /* ... */ }
 ~~~
 
-Không có `@return`, nhưng **hậu điều kiện** và **side effects** quan trọng hơn bao giờ hết. Đoạn này là **signature minh họa**, cần code thực thi đúng contract.
+There is no `@return`, yet **postconditions** and **side effects** matter more than ever. This snippet is an **illustrative signature**, requiring implementation code that honors the contract.
 
-### 9.3. Overloads: đừng viết chung mơ hồ
+### 9.3. Overloads: do not write vague shared docs
 
 ~~~java
-/// Phân tích ngày theo ISO-8601.
+/// Parses an ISO-8601 date.
 ///
-/// @param text chuỗi ngày, không `null`
-/// @return ngày được phân tích
-/// @throws DateTimeParseException nếu text không là ngày ISO hợp lệ
+/// @param text date string, non-`null`
+/// @return parsed date
+/// @throws DateTimeParseException if text is not a valid ISO date
 LocalDate parseDate(String text);
 
-/// Phân tích ngày bằng bộ định dạng được cung cấp.
+/// Parses a date using the supplied formatter.
 ///
-/// @param text chuỗi ngày, không `null`
-/// @param formatter formatter không `null`
-/// @return ngày được phân tích
-/// @throws NullPointerException nếu argument là `null`
-/// @throws DateTimeParseException nếu text không khớp formatter
+/// @param text date string, non-`null`
+/// @param formatter formatter, non-`null`
+/// @return parsed date
+/// @throws NullPointerException if an argument is `null`
+/// @throws DateTimeParseException if text does not match formatter
 LocalDate parseDate(String text, DateTimeFormatter formatter);
 ~~~
 
-Đây là **hai khai báo mẫu trong một interface**; source muốn chạy được phải đặt chúng vào interface/class và khai báo imports. Khi overload có thể khác behavior, tài liệu phải chỉ ra khác biệt, không chỉ viết “Giống method trên”.
+These are **two sample declarations in an interface**; runnable source must place them in an interface/class and declare imports. When an overload may differ in behavior, the documentation must state the difference, not merely write "Same as above."
 
-## 10. API đồng bộ, bất đồng bộ và điều kiện ngoại lệ
+## 10. Synchronous APIs, asynchronous APIs, and exception conditions
 
-Một method đồng bộ ném `IOException`:
+A synchronous method throwing `IOException`:
 
 ~~~java
 String read(Path path) throws IOException;
 ~~~
 
-mang nghĩa khác với một method bất đồng bộ trả `CompletableFuture<String>`:
+means something different from an asynchronous method returning `CompletableFuture<String>`:
 
 ~~~java
 CompletableFuture<String> readAsync(Path path);
 ~~~
 
-Cái thứ hai có thể:
+The latter may:
 
-- Ném exception **ngay khi gọi** để từ chối input/configuration.
-- Hoàn thành future **bằng exception** sau khi bắt đầu I/O.
-- Chịu cancellation mà caller cần xử lý.
-- Hoàn thành ở thread/executor cụ thể hoặc không cam kết executor.
-- Có callback diễn ra đồng thời và có quy tắc resource lifetime riêng.
+- Throw an exception **immediately on invocation** to reject input/configuration.
+- Complete the future **exceptionally** after I/O begins.
+- Be subject to cancellation that the caller must handle.
+- Complete on a specific thread/executor or make no executor commitment.
+- Have callbacks execute concurrently and have distinct resource lifetime rules.
 
-Vì vậy **không viết** `@throws IOException` lên async method chỉ để suy rằng lỗi file sẽ xuất hiện đồng bộ. Phải nêu rõ exception nào được ném **ngay**, exception nào nằm trong **exceptional completion**.
+Therefore **do not write** `@throws IOException` on an async method only to imply that file errors occur synchronously. State clearly which exceptions are thrown **immediately** and which arrive via **exceptional completion**.
 
-### 10.1. Ví dụ hợp đồng async (minh họa)
+### 10.1. Async contract example (illustrative)
 
 ~~~java
-/// Bắt đầu tải nội dung UTF-8 từ nguồn dữ liệu đã cấu hình.
+/// Starts loading UTF-8 content from the configured data source.
 ///
-/// Future hoàn thành với nội dung đã tải, hoặc hoàn thành
-/// exceptionally nếu I/O lỗi. Nội dung không bị thay đổi
-/// sau khi future hoàn thành.
+/// The future completes with the loaded content, or completes
+/// exceptionally if I/O fails. The content is not modified
+/// after the future completes.
 ///
-/// @param key mã nguồn dữ liệu, không `null` hoặc blank
-/// @return future không `null`; nếu hoàn thành bình thường,
-///         chứa nội dung không `null`
-/// @throws NullPointerException nếu `key` là `null`
-/// @throws IllegalArgumentException nếu `key` blank
+/// @param key data source key, non-`null` and non-blank
+/// @return non-`null` future; if completed normally,
+///         contains non-`null` content
+/// @throws NullPointerException if `key` is `null`
+/// @throws IllegalArgumentException if `key` is blank
 CompletableFuture<String> loadAsync(String key);
 ~~~
 
-Đây là **signature minh họa**, chưa có implementation. Nếu contract cần nói đến `CompletionException`, `CancellationException`, retry hoặc timeouts, ghi cụ thể theo **implementation/API đã quyết định**. Không tự hứa “tự động retry ba lần” nếu code chưa có.
+This is an **illustrative signature**, without an implementation. If the contract needs to mention `CompletionException`, `CancellationException`, retries, or timeouts, document them specifically according to the **decided implementation/API**. Do not promise "automatically retries three times" if the code does not exist.
 
-## 11. Contract chung, `@apiNote`, `@implSpec` và `@implNote`
+## 11. General contract, `@apiNote`, `@implSpec`, and `@implNote`
 
-Cần phân biệt ba tầng mô tả:
+Distinguish these description layers:
 
-| Khu vực | Mục đích | Thông tin nên đưa vào |
+| Section | Purpose | What to include |
 | --- | --- | --- |
-| **Main API specification** | Nghĩa vụ mà **mọi implementation hợp lệ** phải tuân thủ | Pre/postconditions, results, exceptions, nullability, side effects |
-| **`@apiNote`** | Giải thích, ví dụ dùng, lý do thiết kế; **không thêm điều kiện bắt buộc** | Lưu ý cách gọi dễ hiểu, use cases |
-| **`@implSpec`** | Nghĩa vụ hoặc cách hoạt động **của implementation mặc định/cụ thể** | Mô tả default method xử lý như thế nào |
-| **`@implNote`** | Ghi chú triển khai có thể thay đổi | Cache, algorithm/heuristics hoặc performance characteristic không được bảo đảm |
+| **Main API specification** | Obligations **every valid implementation** must obey | Pre/postconditions, results, exceptions, nullability, side effects |
+| **`@apiNote`** | Explanations, usage examples, design rationale; **adds no mandatory requirements** | Friendly calling tips, use cases |
+| **`@implSpec`** | Obligations or behavior **of the default/specific implementation** | Describes how a default method behaves |
+| **`@implNote`** | Implementation notes subject to change | Caching, algorithms/heuristics, or unguaranteed performance characteristics |
 
-Đây là các tag mở rộng được dùng trong tài liệu JDK; **không phải ba tag nằm trong danh sách standard tags phổ quát** của JavaDoc Comment Specification. Nếu sử dụng trong tài liệu project với standard doclet, hãy **cấu hình custom tags** để tên và nhãn được hiển thị đúng.
+These are extended tags used in JDK documentation; **they are not three tags in the universal standard tag list** of the JavaDoc Comment Specification. If used in project documentation with the standard doclet, **configure custom tags** so names and labels render properly.
 
-Ví dụ (source minh họa trong một interface):
+Example (illustrative source in an interface):
 
 ~~~java
-/// Trả về tên service có thể hiển thị cho người dùng.
+/// Returns a displayable service name for users.
 ///
-/// Kết quả không `null` và không trống.
+/// The result is non-`null` and non-empty.
 ///
 /// @apiNote
-/// Dùng tên này trong UI, không dùng làm identity của service.
+/// Use this name in the UI; do not use it as the service identity.
 ///
 /// @implSpec
-/// Implementation mặc định trả về `id()`.
+/// The default implementation returns `id()`.
 ///
 /// @implNote
-/// Một implementation có thể cache tên đã được tính.
+/// An implementation may cache the computed name.
 default String displayName() {
     return id();
 }
 ~~~
 
-**Cần đặt trong interface có method `String id()` và các loại import phù hợp.** Để tạo HTML bằng standard doclet hỗ trợ ba tag trên, ví dụ Bash:
+**Must be placed in an interface with an `id()` method returning `String` and appropriate imports.** To generate HTML with the standard doclet supporting these three tags, Bash example:
 
 ~~~bash
 javadoc -d docs -Xdoclint:all \
@@ -834,31 +833,31 @@ javadoc -d docs -Xdoclint:all \
   Service.java
 ~~~
 
-Đoạn đó là **mẫu cấu hình tùy project**, không phải yêu cầu bắt buộc khi chỉ dùng `@param`, `@return` và `@throws`. Trên Windows PowerShell, viết một dòng hoặc dùng cú pháp xuống dòng PowerShell; không sao chép dấu `\` của Bash như một escape PowerShell.
+That is a **project-optional configuration example**, not a mandatory requirement when using only `@param`, `@return`, and `@throws`. On Windows PowerShell, write on a single line or use PowerShell line-continuation syntax; do not copy Bash's `\` as a PowerShell escape.
 
-### 11.1. Đừng giấu cam kết trong ghi chú triển khai
+### 11.1. Do not hide commitments inside implementation notes
 
-**SAI:**
+**WRONG:**
 
 ~~~text
-@implNote Các kết quả không bao giờ null.
+@implNote Results are never null.
 ~~~
 
-Nếu caller phải dựa vào điều đó, nó là **API contract** và cần nằm ở **main description hoặc @return**. Không để một sự bảo đảm public chỉ xuất hiện trong ghi chú có thể thay đổi của implementation.
+If callers must rely on that, it is an **API contract** and belongs in the **main description or `@return`**. Do not leave a public guarantee appearing only in notes about changeable implementation details.
 
-**Cũng không nên** dùng `@implSpec` để yêu cầu tất cả implementations độc lập đều có một bộ nhớ cache hoặc dùng cùng thuật toán sorting, trừ khi API thật sự có contract như vậy.
+**Likewise, do not** use `@implSpec` to require all independent implementations to share a cache or use the same sorting algorithm, unless the API genuinely contracts that.
 
-## 12. Kế thừa tài liệu trong interface và override
+## 12. Inheriting documentation in interfaces and overrides
 
-Javadoc hỗ trợ `{@inheritDoc}` để kế thừa phần description/`@param`/`@return`/`@throws` từ phương thức được override. Việc này hữu ích khi implementation **giữ nguyên hợp đồng**.
+Javadoc supports `{@inheritDoc}` to inherit the description/`@param`/`@return`/`@throws` from the overridden method. This is useful when the implementation **preserves the contract**.
 
 ~~~java
 interface Repository<T> {
-    /// Tìm bản ghi theo khóa.
+    /// Finds a record by key.
     ///
-    /// @param key khóa, không `null`
-    /// @return `Optional.empty()` nếu không tìm thấy
-    /// @throws NullPointerException nếu `key` là `null`
+    /// @param key key, non-`null`
+    /// @return `Optional.empty()` if not found
+    /// @throws NullPointerException if `key` is `null`
     Optional<T> find(String key);
 }
 
@@ -872,229 +871,229 @@ final class InMemoryRepository<T> implements Repository<T> {
 }
 ~~~
 
-Đây là **hai type mẫu trong cùng package**, cần imports `java.util.Optional` và `java.util.Objects` nếu muốn biên dịch. Implementation chỉ biểu diễn repository luôn trống, giúp minh họa contract. Việc thừa kế docs là hợp lệ vì hành vi **không phá hợp đồng interface**.
+These are **two sample types in the same package**, requiring `java.util.Optional` and `java.util.Objects` imports to compile. The implementation only represents an always-empty repository to illustrate the contract. Inheriting docs is valid because the behavior **does not violate the interface contract**.
 
-**Cẩn trọng:**
+**Cautions:**
 
-- `{@inheritDoc}` không tự sửa một implementation vi phạm contract.
-- Nếu override bổ sung một checked exception vào method signature (khi Java cho phép), phải tài liệu hóa đúng ngoại lệ.
-- Không dùng inheritDoc nếu override có semantics khác quan trọng cần caller biết, như tính blocking/caching hoặc đồng thời được cam kết.
-- `{@inheritDoc}` có thể dùng trong một số phần cụ thể của Javadoc, **không phải mọi vị trí/tags tùy ý đều cho phép**.
-- Đối với các type thuộc package/module khác, thông tin liên kết có thể cần build config phù hợp; kiểm tra HTML thực tế.
+- `{@inheritDoc}` does not fix an implementation that violates the contract.
+- If an override adds a checked exception to the method signature (where Java permits), document that exception properly.
+- Do not use inheritDoc if the override has important different semantics callers must know, such as committed blocking/caching or concurrency behavior.
+- `{@inheritDoc}` can be used in specific Javadoc sections, **not in arbitrary positions/tags**.
+- For types across different packages/modules, linking info may require appropriate build config; verify actual HTML.
 
-## 13. Các điều khoản phi chức năng có thể là hợp đồng
+## 13. Non-functional clauses that can be part of a contract
 
-### 13.1. Side effects và data ownership
+### 13.1. Side effects and data ownership
 
-Một API thao tác file/DB cần xác định:
+An API operating on files/DBs should specify:
 
-- Có tạo file mới không? Có ghi đè không? Có ghi theo kiểu atomic không?
-- Nếu xảy ra lỗi giữa chừng, file có bị ghi một phần không?
-- Ai đóng stream hoặc connection?
-- Có giữ reference input cho các tác vụ về sau không?
-- Có phát event/log/audit hay gửi request mạng không?
+- Does it create a new file? Overwrite? Write atomically?
+- If an error occurs midway, is the file partially written?
+- Who closes the stream or connection?
+- Does it retain input references for later tasks?
+- Does it emit events/logs/audits or make network requests?
 
-Không hứa “atomic write” chỉ vì dùng `Files.writeString`. Nếu thực sự cần atomic file replacement, thiết kế riêng file tạm, `Files.move` với tùy chọn thích hợp, xử lý file system support và failure modes. Các điều kiện đó cần được **kiểm chứng trên OS/filesystem hỗ trợ**, không suy từ Javadoc đơn thuần.
+Do not promise "atomic write" merely because `Files.writeString` is used. If atomic file replacement is genuinely needed, explicitly design temporary files, `Files.move` with appropriate options, filesystem support handling, and failure modes. Such guarantees must be **verified on supported OSes/filesystems**, not inferred from Javadoc alone.
 
-### 13.2. Thread-safety và consistency
+### 13.2. Thread-safety and consistency
 
-Một API có thể:
+An API may be:
 
-- Thread-safe, linearizable, immutable hoặc chỉ hỗ trợ truy cập tuần tự.
-- Có snapshot semantics hoặc weakly consistent iterator.
-- Call callback trên thread người gọi hoặc executor khác.
-- Làm thay đổi state được chia sẻ ở mức request/application.
+- Thread-safe, linearizable, immutable, or only support sequential access.
+- Providing snapshot semantics or a weakly consistent iterator.
+- Invoking callbacks on the caller's thread or another executor.
+- Mutating shared state at the request/application level.
 
-**Không ghi “thread-safe” theo cảm giác.** Cần mô tả phạm vi bảo đảm, ví dụ “các lời gọi `get` có thể đồng thời; cập nhật đồng bộ với mỗi lần gọi `put`”, và viết concurrency tests thích hợp. `final` trên class hoặc `record` không tự chứng minh mọi referenced objects bất biến theo chiều sâu.
+**Do not write "thread-safe" by intuition.** Describe the scope of the guarantee, e.g., "`get` calls may run concurrently; updates synchronize with each `put` call", and write appropriate concurrency tests. `final` on a class or `record` does not prove all referenced objects are deeply immutable.
 
-### 13.3. Locale, múi giờ và thời gian
+### 13.3. Locale, time zone, and time
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Trả về ngày lập hóa đơn tại múi giờ đã chỉ định.
+/// Returns the invoice date in the specified time zone.
 ///
-/// @param instant thời điểm tuyệt đối, không `null`
-/// @param zone múi giờ IANA/offset dùng để diễn giải, không `null`
-/// @return ngày lịch tương ứng với `instant` trong `zone`
-/// @throws NullPointerException nếu một argument là `null`
+/// @param instant exact point in time, non-`null`
+/// @param zone IANA/offset time zone used for interpretation, non-`null`
+/// @return calendar date corresponding to `instant` in `zone`
+/// @throws NullPointerException if an argument is `null`
 LocalDate invoiceDate(Instant instant, ZoneId zone);
 ~~~
 
-Mã cần thực hiện `instant.atZone(zone).toLocalDate()`. Đừng dùng `ZoneId.systemDefault()` mà tài liệu lại hứa “luôn theo múi giờ của tenant”. Quy tắc DST/tzdb có thể khác giữa JDK builds; hợp đồng phải chọn **zone ID** rõ thay vì dựa vào default JVM mơ hồ.
+The code should perform `instant.atZone(zone).toLocalDate()`. Do not use `ZoneId.systemDefault()` while promising in documentation "always uses the tenant's time zone." DST/tzdb rules can differ across JDK builds; the contract must take an explicit **zone ID** rather than relying on an ambiguous JVM default.
 
-### 13.4. Bảo mật và lỗi xác thực
+### 13.4. Security and authorization errors
 
-Một API thao tác dữ liệu nhạy cảm phải mô tả authorization theo **user/tenant identity**, xử lý thiếu quyền, exposure của message/log, timeout và rate limit nếu đó là phần public contract. Không dùng cách kiểm soát dựa vào **Security Manager** cho code mới: **JEP 486** đã vô hiệu hóa nó từ **JDK 24**. Nguyên tắc an toàn còn dùng được là **least privilege, service authorization, process/container isolation** theo threat model.
+An API handling sensitive data must document authorization by **user/tenant identity**, insufficient-permission handling, message/log exposure, timeouts, and rate limits if they are part of the public contract. Do not rely on **Security Manager**-based controls for new code: **JEP 486** permanently disabled it in **JDK 24**. Viable security principles are **least privilege, service authorization, and process/container isolation** according to the threat model.
 
-## 14. Cách review tài liệu theo hai phía của API
+## 14. Reviewing documentation from both sides of the API
 
-**Góc nhìn người gọi:**
+**Caller perspective:**
 
-1. Tôi biết ngay lúc nào nên gọi method này không?
-2. Tôi biết toàn bộ input hợp lệ và cách xử lý `null`/empty không?
-3. Tôi có thể hiểu đơn vị, normalization, return, ordering và mutability không?
-4. Tôi biết phân biệt absence hợp lệ với lỗi I/O/hệ thống không?
-5. Tôi biết exception nào là do caller, exception nào cần retry/log không?
-6. Tôi biết cần đóng resource hoặc callback có thể được gọi khi nào không?
+1. Do I know immediately when to call this method?
+2. Do I know all valid inputs and how `null`/empty are handled?
+3. Can I understand units, normalization, return values, ordering, and mutability?
+4. Can I distinguish valid absence from I/O/system errors?
+5. Do I know which exceptions are caller errors vs which require retry/logging?
+6. Do I know whether I must close resources or when callbacks may run?
 
-**Góc nhìn người triển khai:**
+**Implementer perspective:**
 
-1. Có thể thay implementation mà **không phá cam kết** không?
-2. Có điều khoản nào ghi nhầm một chi tiết triển khai thành API requirement không?
-3. Các methods override có giữ preconditions/postconditions theo interface không?
-4. Trường hợp input sai được xử lý nhất quán không?
-5. Có race/TOCTOU/resource leak khiến doc đã hứa không thể đảm bảo không?
-6. Có tests chứng minh boundaries và failure modes quan trọng không?
+1. Can the implementation be swapped **without breaking commitments**?
+2. Does any clause mistakenly turn an implementation detail into an API requirement?
+3. Do overriding methods uphold interface preconditions/postconditions?
+4. Are invalid input cases handled consistently?
+5. Could races/TOCTOU/resource leaks prevent upholding a documented promise?
+6. Are there tests proving key boundaries and failure modes?
 
-### 14.1. Ví dụ review sự khác nhau giữa spec và test
+### 14.1. Examples of reviewing spec vs test mismatches
 
-| Javadoc nói | Code thực hiện | Kết luận |
+| Javadoc says | Code does | Conclusion |
 | --- | --- | --- |
-| “Trả list không thể sửa đổi” | `return new ArrayList<>(...)` | **Sai hợp đồng** |
-| “Nếu không tìm thấy thì `Optional.empty`” | `return null` | **Sai hợp đồng** |
-| “Nếu input null thì NPE” | `Objects.requireNonNull(input)` | Phù hợp |
-| “Đọc UTF-8” | `Files.newBufferedReader(path, UTF_8)` | Phù hợp |
-| “Không bao giờ ghi file” | `Files.writeString(...)` | **Sai hợp đồng** |
-| “Không làm tròn âm thầm” | `setScale(2, HALF_UP)` | **Sai nếu nhận scale>2 mà không báo** |
-| “Giữ thứ tự đầu” | Trả kết quả từ `HashSet` | **Không có bảo đảm thứ tự** |
-| “Không có tác dụng phụ” | Tăng counter toàn cục | **Sai hoặc chưa tài liệu hóa** |
+| "Returns an unmodifiable list" | `return new ArrayList<>(...)` | **Contract violation** |
+| "If not found, returns `Optional.empty`" | `return null` | **Contract violation** |
+| "If input is null, throws NPE" | `Objects.requireNonNull(input)` | Consistent |
+| "Reads UTF-8" | `Files.newBufferedReader(path, UTF_8)` | Consistent |
+| "Never writes to a file" | `Files.writeString(...)` | **Contract violation** |
+| "Does not silently round" | `setScale(2, HALF_UP)` | **Wrong if it accepts scale>2 without failing** |
+| "Preserves initial order" | Returns results from `HashSet` | **No ordering guarantee** |
+| "No side effects" | Increments a global counter | **Wrong or undocumented** |
 
-Đừng đổi Javadoc để “khớp code” nếu code đang vi phạm **business requirement**. Ngược lại, cũng đừng sửa implementation chỉ để bảo vệ một câu hứa **không có chủ đích** từ tác giả tài liệu trước đây. Cần xác định **nguồn chân lý về hành vi mong muốn** của API và các consumers đang phụ thuộc vào nó.
+Do not change Javadoc to "match the code" if the code violates a **business requirement**. Conversely, do not alter the implementation merely to defend an **unintended** promise made by an earlier doc author. Determine the **source of truth for intended behavior** of the API and the consumers depending on it.
 
-## 15. Tooling: compiler warnings, DocLint và kiểm tra hành vi
+## 15. Tooling: compiler warnings, DocLint, and behavior verification
 
-Lệnh trên **JDK 23+**:
+Commands on **JDK 23+**:
 
 ~~~bash
-# Kiểm tra syntax và vị trí documentation comment.
+# Check syntax and documentation comment placement.
 javac --release 23 -encoding UTF-8 \
       -Xlint:dangling-doc-comments ApiContractDemo.java
 
-# Kiểm tra nội dung Javadoc và tạo HTML.
+# Check Javadoc content and generate HTML.
 javadoc -encoding UTF-8 -Xdoclint:all \
         -d docs ApiContractDemo.java
 ~~~
 
-**Phân biệt tác dụng:**
+**Distinguishing what each tool proves:**
 
-| Công cụ | Chứng minh được | Không chứng minh được |
+| Tool | What it proves | What it does not prove |
 | --- | --- | --- |
-| `javac -Xlint:dangling-doc-comments` | Phát hiện nhiều documentation comments lạc vị trí | Nội dung `@param` có đúng business rule không |
-| `javadoc -Xdoclint:all` | Kiểm tra missing tags, bad links, HTML/Markdown syntax và tham chiếu theo doclet | Tất cả exception conditions được thực thi như đã mô tả |
-| IDE Javadoc inspection | Nhận diện sai tên params, thiếu tags, doc readability tùy plugin | Binary/runtime behavior mọi JDK |
-| Unit tests/contract tests | Behavior của các test cases đã chạy | Tất cả inputs và tất cả implementations |
-| Integration tests | I/O, network, database, OS policies và runtime behavior | Toàn bộ edge cases chưa được thử |
-| API review và semantic diff | Phát hiện thay đổi nghĩa của public contract | Thay thế hoàn toàn việc test |
+| `javac -Xlint:dangling-doc-comments` | Detects many misplaced documentation comments | Whether `@param` content matches business rules |
+| `javadoc -Xdoclint:all` | Checks missing tags, bad links, HTML/Markdown syntax, and references per doclet | That all exception conditions are enforced as described |
+| IDE Javadoc inspection | Flags wrong param names, missing tags, doc readability depending on plugin | Binary/runtime behavior across all JDKs |
+| Unit tests / contract tests | Behavior for the executed test cases | All inputs and all implementations |
+| Integration tests | I/O, network, database, OS policies, and runtime behavior | Untested edge cases |
+| API review and semantic diff | Detects changes in the meaning of the public contract | Full replacement for testing |
 
-**Tại sao DocLint không đủ?** Nó có thể xác nhận có `@throws IOException` nhưng không chứng minh code thực sự ném `IOException` đúng điều kiện, hoặc không ném `IllegalStateException` ngoài dự kiến. Kiểm thử dựa trên tài liệu và code review vẫn bắt buộc.
+**Why is DocLint not enough?** It can verify that `@throws IOException` is present, but cannot prove the code actually throws `IOException` under the stated condition or avoids throwing an unexpected `IllegalStateException`. Contract-based testing and code review remain mandatory.
 
-### 15.1. Javadoc HTML cần kiểm tra thêm
+### 15.1. Additional checks on Javadoc HTML
 
-- Đoạn summary có **đúng ý** và không bị cắt ở dấu câu không mong muốn?
-- `@param` hiển thị đúng tên từng parameter và type parameter?
-- `@return` nêu tính chất của giá trị chứ không chỉ nhắc lại kiểu?
-- `@throws` xuất đúng exceptions có ý nghĩa cho caller?
-- Markdown bảng/code fences có hiển thị rõ ràng, không mất indentation?
-- Links như `[BigDecimal]` hoặc `{@link java.util.Optional}` có resolve?
-- Các methods overload có trang/mục chi tiết đúng?
-- Private members bị ẩn do **scope xuất tài liệu**, không phải lỗi comment placement?
-- Custom `@apiNote`/`@implSpec` nếu dùng được cấu hình tags phù hợp?
+- Is the summary paragraph **accurate** and not cut off at an unintended punctuation mark?
+- Does `@param` display the exact names of every parameter and type parameter?
+- Does `@return` state value properties rather than merely repeating the type?
+- Does `@throws` output the meaningful exceptions for callers?
+- Do Markdown tables/code fences render clearly without losing indentation?
+- Do links like `[BigDecimal]` or `{@link java.util.Optional}` resolve?
+- Do overloaded methods have the right detail pages/sections?
+- Are private members hidden due to **doc export scope**, rather than a comment placement error?
+- Are custom `@apiNote`/`@implSpec` tags configured appropriately if used?
 
-Đừng tắt toàn bộ `-Xdoclint` chỉ để tránh vài warnings từ code cũ; tốt hơn sửa dần những API docs có rủi ro cao, có owner và thời hạn.
+Do not disable `-Xdoclint` entirely just to avoid a few warnings from legacy code; instead fix high-risk API docs incrementally with an owner and deadline.
 
-## 16. Các sai lầm phổ biến trong hợp đồng API
+## 16. Common mistakes in API contracts
 
-| Sai lầm | Tác động | Sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Chỉ viết “Gets value” | Caller không biết nullability/meaning | Viết behavior và range |
-| `@param` chỉ lặp tên/type | Không có precondition | Ghi bounds, null, units, normalization |
-| `@return` chỉ viết “result” | Không biết mutability/order/empty | Ghi postconditions |
-| Không tài liệu checked exception | Caller không biết lỗi I/O xảy ra khi nào | `@throws IOException` và điều kiện |
-| Không ghi unchecked exceptions quan trọng | Caller khó phân biệt input lỗi với trạng thái lỗi | `@throws IAE/NPE/ISE` theo hợp đồng |
-| Liệt kê mọi exception trên stack trace | Bị khóa vào implementation | Chỉ tài liệu exceptions có ý nghĩa |
-| Dùng `null` thay cho absence, lỗi mạng, invalid input | Nuốt lỗi và khó retry | Tách Optional/exception rõ ràng |
-| Hứa luôn trả instance mới khi dùng `List.copyOf` | Không đúng guarantees | Hứa unmodifiable snapshot |
-| Không nói có ghi file hoặc gọi network | Caller bất ngờ gặp side effect | Nêu I/O và failure behavior |
-| Hứa thứ tự với `HashMap/HashSet` không order | Test flakiness | Chọn ordered collection hoặc bỏ cam kết |
-| Viết “thread-safe” mà không đo/thiết kế | Rủi ro concurrency | Xác định semantics và test |
-| Đặt comment sau `@Override` | Javadoc không nhận đúng method | Di chuyển `///` lên trước annotation |
-| Dòng trống thật giữa `///` | Documentation bị tách nhóm | Chèn một dòng `///` trống |
-| Nhầm `@apiNote` thành phần spec bắt buộc | Consumer hiểu sai hợp đồng | Cam kết vào main description/tags |
-| Chỉ dựa vào `javadoc -Xdoclint` | Sai behavior vẫn không phát hiện | Bổ sung contract tests |
-| Đánh đồng JDK 23 với preview | Dùng flags không cần | JEP467 **standard từ JDK23** |
-| Tuyên bố Java 23 vẫn là runtime nên dùng cho production mới | Bỏ qua vòng đời hỗ trợ | Dùng JDK có support policy phù hợp |
+| Writing only "Gets value" | Caller does not know nullability/meaning | Document behavior and range |
+| `@param` only repeats name/type | No precondition | State bounds, null, units, normalization |
+| `@return` only says "result" | Unknown mutability/order/empty | Document postconditions |
+| Not documenting checked exceptions | Caller does not know when I/O errors happen | `@throws IOException` and conditions |
+| Omitting important unchecked exceptions | Caller cannot distinguish bad input from bad state | `@throws IAE/NPE/ISE` per contract |
+| Listing every exception in stack traces | Locked into implementation | Document only meaningful exceptions |
+| Using `null` for absence, network errors, invalid input | Swallows errors and hinders retries | Clearly separate `Optional`/exceptions |
+| Promising a new instance when using `List.copyOf` | Inaccurate guarantees | Promise an unmodifiable snapshot |
+| Omitting file writes or network calls | Caller hit by unexpected side effects | State I/O and failure behavior |
+| Promising order with unordered `HashMap/HashSet` | Test flakiness | Pick an ordered collection or drop the guarantee |
+| Writing "thread-safe" without measuring/designing | Concurrency risk | Define semantics and test |
+| Placing comment after `@Override` | Javadoc does not attach to the method | Move `///` before the annotation |
+| Real blank line inside `///` | Documentation splits into groups | Insert an empty `///` line |
+| Mistaking `@apiNote` for mandatory spec | Consumers misunderstand the contract | Put commitments in main description/tags |
+| Relying solely on `javadoc -Xdoclint` | Behavior bugs go undetected | Add contract tests |
+| Equating JDK 23 with preview | Using unnecessary flags | JEP 467 is **standard from JDK 23** |
+| Claiming Java 23 should still be used for new production runtimes | Ignores support lifecycle | Use a JDK with an appropriate support policy |
 
-## 17. Checklist xuất bản API documentation
+## 17. API documentation publication checklist
 
-Trước khi merge một public API, review:
+Before merging a public API, review:
 
-1. Mô tả câu đầu **ngắn và chính xác**.
-2. Main description thể hiện **behavior quan sát được**.
-3. Mỗi parameter có **`@param`** và tên khớp signature.
-4. Generic type params có **`@param <T>`** khi áp dụng.
-5. Đầu vào reference có quy tắc `null` và empty rõ.
-6. Number/string có **range**, scale, units, case/Unicode nếu cần.
-7. Collection nêu policy `null` elements, duplicate/order và input mutability.
-8. Với non-`void`, có **`@return`** nói meaning/null/empty/mutability.
-9. Với records/constructors, các invariants được **code thực thi**.
-10. Checked exceptions và các unchecked exceptions quan trọng có **`@throws`** và điều kiện.
-11. Có ghi side effects, I/O, blocking, timeouts và resource ownership nếu có.
-12. Có ghi threading/cancellation/async contract nếu API hỗ trợ.
-13. Không dùng internal classes, flags legacy hoặc preview APIs không cần thiết.
-14. `///` đặt đúng trước declaration, blank lines được viết đúng prefix.
-15. Compiler lint và Javadoc DocLint chạy thành công trên JDK đích.
-16. Có test cases cho normal, boundary, invalid, exception, concurrency nếu cần.
-17. Có review **HTML generated** và links.
-18. Có xem **semantic compatibility** nếu sửa một public API đang có consumers.
+1. First sentence description is **short and accurate**.
+2. Main description expresses **observable behavior**.
+3. Every parameter has **`@param`** with a name matching the signature.
+4. Generic type params have **`@param <T>`** when applicable.
+5. Reference inputs have clear `null` and empty policies.
+6. Numbers/strings have **range**, scale, units, case/Unicode rules if needed.
+7. Collections state `null` elements, duplicate/order, and input mutability policies.
+8. For non-`void`, **`@return`** states meaning/null/empty/mutability.
+9. For records/constructors, invariants are **enforced in code**.
+10. Checked exceptions and significant unchecked exceptions have **`@throws`** and conditions.
+11. Side effects, I/O, blocking, timeouts, and resource ownership are documented if present.
+12. Threading/cancellation/async contracts are documented if supported by the API.
+13. No internal classes, legacy flags, or unnecessary preview APIs are used.
+14. `///` is placed directly before declarations, and blank lines use the proper prefix.
+15. Compiler lint and Javadoc DocLint succeed on the target JDK.
+16. Test cases cover normal, boundary, invalid, exception, and concurrency cases as needed.
+17. **Generated HTML** and links have been reviewed.
+18. **Semantic compatibility** has been checked when modifying a public API with existing consumers.
 
-Một tiêu chí hữu dụng: reviewer nên có thể **viết test từ tài liệu mà không cần xem method body**. Nếu không làm được, hãy bổ sung hợp đồng trước khi đánh dấu tài liệu “đủ”.
+A useful criterion: a reviewer should be able to **write tests from the documentation without looking at the method body**. If not, strengthen the contract before marking the documentation "complete".
 
-## 18. Bài tập và tình huống tự kiểm tra
+## 18. Exercises and self-check scenarios
 
-**Bài 1 — cải thiện mô tả.** Viết lại tài liệu `int percentage(int part, int total)` với range, quy tắc chia cho 0, rounding, `@return` và `@throws`. Chưa biết business rounding policy thì phải hỏi/định nghĩa, không tự đoán.
+**Exercise 1 — improve description.** Rewrite the documentation for `int percentage(int part, int total)` with range, division-by-zero rules, rounding, `@return`, and `@throws`. If the business rounding policy is unknown, ask/define it rather than guessing.
 
-**Bài 2 — null/empty.** Thiết kế `List<String> parseIds(String text)`: `null` có được phép không, chuỗi rỗng xử lý thế nào, duplicates/order? Viết ít nhất 5 test cases tương ứng.
+**Exercise 2 — null/empty.** Design `List<String> parseIds(String text)`: is `null` allowed, how are empty strings handled, duplicates/order? Write at least 5 corresponding test cases.
 
-**Bài 3 — BigDecimal.** Dựa vào `ApiContractDemo.quote`, kiểm tra các giá trị `0`, `0.00`, `99.99`, `100.00`, `120.00`, `-1`, `1.234`. Đối chiếu scale của kết quả.
+**Exercise 3 — BigDecimal.** Based on `ApiContractDemo.quote`, test values `0`, `0.00`, `99.99`, `100.00`, `120.00`, `-1`, `1.234`. Verify the result's scale.
 
-**Bài 4 — input không mutate.** Gọi `normalizedIds` với mutable `ArrayList`, sửa input sau đó. Kiểm tra kết quả giữ nguyên và không thể thêm phần tử.
+**Exercise 4 — unmutated input.** Call `normalizedIds` with a mutable `ArrayList`, then mutate the input afterward. Verify the result remains unchanged and elements cannot be added to it.
 
-**Bài 5 — checked vs unchecked.** Chạy `firstLine` với file 0 byte, file có dòng trống, file không tồn tại, path `null` và dữ liệu UTF-8 hỏng. Phân loại `Optional.empty`, `IOException`, `NullPointerException`.
+**Exercise 5 — checked vs unchecked.** Run `firstLine` on a 0-byte file, a file with a blank line, a non-existent file, a `null` path, and corrupted UTF-8 data. Classify `Optional.empty`, `IOException`, and `NullPointerException`.
 
-**Bài 6 — record invariant.** So hai phiên bản `Quote` trong mục 7/7.2. Chứng minh vì sao record ban đầu chưa cấm caller tạo total không khớp. Bổ sung documentation của compact constructor.
+**Exercise 6 — record invariant.** Compare the two `Quote` versions in sections 7 and 7.2. Prove why the unchecked record fails to stop callers from creating a mismatched total. Add documentation for the compact constructor.
 
-**Bài 7 — exception order.** Một số arguments cùng sai. Hãy xác định có nên hứa thứ tự validation không; nếu không, viết tests chỉ yêu cầu **loại lỗi đã công bố** và tránh phụ thuộc exception message.
+**Exercise 7 — exception order.** Multiple arguments are invalid simultaneously. Decide whether validation order should be promised; if not, write tests that require only **the published exception type** and avoid depending on exception messages.
 
-**Bài 8 — async.** Thiết kế hợp đồng một `CompletableFuture<byte[]> download(URI uri)`, phân biệt exception xảy ra trước khi trả future và exceptional completion về sau; nêu policy size/time/cancellation.
+**Exercise 8 — async.** Design the contract for `CompletableFuture<byte[]> download(URI uri)`, distinguishing exceptions thrown before returning the future from subsequent exceptional completion; state size/time/cancellation policies.
 
-**Bài 9 — inheritance.** Viết interface repository có `find` và implementation `{@inheritDoc}`. Thêm một precondition chặt hơn ở implementation rồi giải thích vì sao có thể phá hợp đồng interface.
+**Exercise 9 — inheritance.** Write a repository interface with `find` and an `{@inheritDoc}` implementation. Add a stricter precondition in the implementation and explain why this can break the interface contract.
 
-**Bài 10 — tags mở rộng.** Tạo interface có default method, tách main spec, `@apiNote`, `@implSpec`, `@implNote`. Dùng tùy chọn `javadoc -tag` phù hợp và kiểm tra HTML.
+**Exercise 10 — extended tags.** Create an interface with a default method separating main spec, `@apiNote`, `@implSpec`, and `@implNote`. Use the appropriate `javadoc -tag` options and inspect the HTML.
 
-**Bài 11 — contract vs implementation.** Một API tài liệu “trả list có thứ tự nhập vào”, implementation dùng `HashSet`. Đề xuất sửa code hoặc hợp đồng dựa vào yêu cầu thực tế, không tự tuyên bố bộ nào cũng có thứ tự.
+**Exercise 11 — contract vs implementation.** An API documents "returns a list in insertion order", while the implementation uses `HashSet`. Propose fixing the code or the contract based on actual requirements, without assuming every set preserves order.
 
-**Bài 12 — Javadoc Markdown.** Viết một method có `///`, `@param`, `@return`, `@throws` và Markdown code fence; thử đặt comment sau `@Override` rồi chạy `-Xlint:dangling-doc-comments` để phát hiện.
+**Exercise 12 — Javadoc Markdown.** Write a method with `///`, `@param`, `@return`, `@throws`, and a Markdown code fence; try placing the comment after `@Override` and run `-Xlint:dangling-doc-comments` to detect it.
 
-**Bài 13 — timezone.** Thiết kế `LocalDate invoiceDate(Instant timestamp, ZoneId zone)`. Vì sao không lấy default timezone theo OS? Test với hai zone khác nhau ở cùng một instant.
+**Exercise 13 — timezone.** Design `LocalDate invoiceDate(Instant timestamp, ZoneId zone)`. Why not take the OS default timezone? Test with two different zones on the same instant.
 
-**Bài 14 — CI.** Thiết kế pipeline gồm compiler, Javadoc DocLint, contract tests và API review. Nêu trường hợp tài liệu đủ tags nhưng logic vẫn sai mà DocLint không phát hiện.
+**Exercise 14 — CI.** Design a pipeline containing compiler checks, Javadoc DocLint, contract tests, and API review. Give an example where docs have all required tags yet logic is still wrong and DocLint does not detect it.
 
-**Bài 15 — review compatibility.** API cũ trả `null` khi không có bản ghi, API mới muốn trả `Optional.empty`. Đây là thay đổi gì đối với source/binary/behavioral contracts? Lập kế hoạch migration cho consumers.
+**Exercise 15 — compatibility review.** An old API returned `null` when no record existed; the new API wants to return `Optional.empty`. What kind of change is this to source/binary/behavioral contracts? Plan consumer migration.
 
-## 19. Nguồn chính thức còn giá trị
+## 19. Authoritative references still applicable
 
-1. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): `///` là cú pháp standard từ Java 23, không cần preview.
-2. [Oracle JDK 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): cấu trúc main description, `@param`/`@return`/`@throws`, override/inheritDoc và Markdown.
-3. [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): đối chiếu các quy tắc vẫn áp dụng tại JDK mới.
-4. [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): CommonMark, inline links/tags, Markdown code spans, code fences và custom tags.
-5. [Oracle JDK 23 — The javadoc Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): cách tạo HTML, `-Xdoclint`, `-tag` và các tùy chọn xuất tài liệu.
-6. [Oracle JDK 23 — The javac Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): compiler `-Xlint:dangling-doc-comments` và source/release modes.
-7. [Oracle — Requirements for Writing Java API Specifications](https://www.oracle.com/java/technologies/javase/api-specifications.html): mô tả behavior, null/argument ranges, return ranges, state changes và exception causes.
-8. [Oracle — How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): hướng dẫn về first sentence, exception contract và cách đặt tags (đọc với bối cảnh tài liệu có từ trước JDK 23; dùng spec hiện hành làm chuẩn).
-9. [Oracle JDK 23 — BigDecimal API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/math/BigDecimal.html): scale, compareTo/equals và rounding semantics.
-10. [Oracle JDK 23 — List API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/List.html): `List.copyOf` và bảo đảm unmodifiable/null handling.
-11. [Oracle JDK 23 — Optional API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/Optional.html): biểu diễn sự vắng mặt thay vì giả vờ là lỗi hạ tầng.
-12. [Oracle JDK 23 — Files API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/nio/file/Files.html): I/O, UTF-8 và checked IOException.
+1. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): `///` is standard syntax since Java 23, requiring no preview.
+2. [Oracle JDK 23 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): main description structure, `@param`/`@return`/`@throws`, override/inheritDoc, and Markdown.
+3. [Oracle JDK 27 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): reference for rules still applying in newer JDKs.
+4. [Oracle JDK 23 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/23/javadoc/using-markdown-documentation-comments.html): CommonMark, inline links/tags, Markdown code spans, code fences, and custom tags.
+5. [Oracle JDK 23 — The javadoc Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): generating HTML, `-Xdoclint`, `-tag`, and documentation output options.
+6. [Oracle JDK 23 — The javac Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): compiler `-Xlint:dangling-doc-comments` and source/release modes.
+7. [Oracle — Requirements for Writing Java API Specifications](https://www.oracle.com/java/technologies/javase/api-specifications.html): describing behavior, null/argument ranges, return ranges, state changes, and exception causes.
+8. [Oracle — How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): guidance on first sentences, exception contracts, and tag placement (read with pre-JDK 23 context; use the current spec as standard).
+9. [Oracle JDK 23 — BigDecimal API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/math/BigDecimal.html): scale, compareTo/equals, and rounding semantics.
+10. [Oracle JDK 23 — List API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/List.html): `List.copyOf` and unmodifiable/null-handling guarantees.
+11. [Oracle JDK 23 — Optional API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/util/Optional.html): representing absence instead of masquerading infrastructure errors.
+12. [Oracle JDK 23 — Files API](https://docs.oracle.com/en/java/javase/23/docs/api/java.base/java/nio/file/Files.html): I/O, UTF-8, and checked IOException.
 
-**Ghi nhớ:** một Javadoc chất lượng phải định nghĩa **preconditions cho `@param`**, **postconditions cho `@return`**, **điều kiện gây `@throws`**, cùng side effects, mutability, ordering và threading khi có liên quan. **`///` là standard từ JDK 23**, phù hợp cả JDK hiện đại mà không cần preview. Công cụ `javadoc`/DocLint có thể bắt lỗi cấu trúc, **không thể chứng minh lời hứa nghiệp vụ đúng**. Vì thế, hãy biến từng điều khoản thành test và kiểm tra code thực hiện được nó trước khi công bố API.
+**Remember:** quality Javadoc must define **preconditions for `@param`**, **postconditions for `@return`**, **trigger conditions for `@throws`**, along with side effects, mutability, ordering, and threading when relevant. **`///` is standard from JDK 23**, suitable for modern JDKs without preview. `javadoc`/DocLint tools can catch structural errors, **not prove business promises are accurate**. Therefore, turn each clause into a test and verify the code upholds it before publishing the API.

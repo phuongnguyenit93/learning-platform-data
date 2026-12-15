@@ -1,18 +1,18 @@
-# JDBC trong Java: Tự đóng Connection, Statement và ResultSet
+# JDBC in Java: Automatically Closing Connection, Statement, and ResultSet
 
-## 1. Vì sao đóng tài nguyên JDBC là một phần của tính đúng đắn?
+## 1. Why Is Closing JDBC Resources Part of Correctness?
 
-Một ứng dụng đọc thông tin khách hàng qua JDBC thường phải mở **ba lớp tài nguyên**:
+An application reading customer information via JDBC typically must open **three layers of resources**:
 
-1. `Connection`: kết nối logic tới database, thường được cấp qua `DataSource` hoặc connection pool.
-2. `Statement` hoặc `PreparedStatement`: câu lệnh SQL, có thể giữ các tài nguyên phía JDBC driver/database.
-3. `ResultSet`: tập kết quả/cursor, có thể giữ buffer, stream hoặc server-side cursor.
+1. `Connection`: a logical connection to the database, usually supplied via a `DataSource` or connection pool.
+2. `Statement` or `PreparedStatement`: an SQL statement, which may hold JDBC driver/database-side resources.
+3. `ResultSet`: a result set/cursor, which may hold buffers, streams, or a server-side cursor.
 
-Nếu một method trả kết quả sớm, phát sinh exception hoặc bị ngắt trước khi gọi `close()`, những tài nguyên này có thể tồn tại lâu hơn mức cần thiết, dẫn tới connection-pool exhaustion, cursor leak, locks không được nhả đúng lúc, memory pressure và request timeout.
+If a method returns early, throws an exception, or is interrupted before calling `close()`, these resources can remain open longer than necessary, leading to connection-pool exhaustion, cursor leaks, locks not being released promptly, memory pressure, and request timeouts.
 
-Từ **Java 7**, cú pháp **try-with-resources** hỗ trợ tự gọi `close()` trên các object triển khai `AutoCloseable`. Các giao diện JDBC **`Connection`, `Statement`, `PreparedStatement` và `ResultSet`** đều phù hợp với cơ chế này trong Java hiện đại.
+Since **Java 7**, the **try-with-resources** syntax automatically calls `close()` on objects implementing `AutoCloseable`. The JDBC interfaces **`Connection`, `Statement`, `PreparedStatement`, and `ResultSet`** all fit this mechanism in modern Java.
 
-Mẫu cần nhớ:
+Pattern to remember:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -27,15 +27,15 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức có xử lý `SQLException`**, với `dataSource` và `customerId` đã được khai báo. Khi thoát các khối — kể cả khi ném exception — Java tự đóng theo thứ tự **ResultSet trước, PreparedStatement sau, Connection cuối cùng**.
+This is an **illustrative snippet inside a method that handles `SQLException`**, with `dataSource` and `customerId` already declared. Upon exiting the blocks — even if an exception is thrown — Java automatically closes them in the order **ResultSet first, PreparedStatement second, Connection last**.
 
-**Điểm quan trọng:** try-with-resources quản lý **vòng đời Java/JDBC resource**; nó **không** tự quyết định commit hay rollback transaction đúng cho nghiệp vụ, cũng không bảo đảm rằng việc đóng một pooled `Connection` là đóng physical TCP connection tới database.
+**Key point:** try-with-resources manages the **Java/JDBC resource lifecycle**; it does **not** automatically decide to commit or roll back a transaction properly for business logic, nor does it guarantee that closing a pooled `Connection` closes the physical TCP connection to the database.
 
-Bài này tập trung đúng đề tài **“Tự đóng Connection, Statement và ResultSet”**, gồm cú pháp, thứ tự đóng, ngoại lệ bị suppressed, transaction và connection pooling, lỗi thường gặp và cách kiểm thử. Những API đề cập **vẫn còn áp dụng**; không dùng `Class.forName("...")` bắt buộc thủ công theo mẫu driver cũ hoặc API JDBC deprecated.
+This article focuses specifically on **"Automatically Closing Connection, Statement, and ResultSet"**, covering syntax, closing order, suppressed exceptions, transactions and connection pooling, common mistakes, and testing approaches. All APIs mentioned **still apply**; it does not use mandatory manual `Class.forName("...")` per legacy driver patterns or deprecated JDBC APIs.
 
-## 2. Ba tài nguyên phụ thuộc nhau như thế nào?
+## 2. How Do the Three Resources Depend on One Another?
 
-Quan hệ thường gặp:
+Common relationship:
 
 ```text
 DataSource / connection pool
@@ -47,26 +47,26 @@ Connection c
             |
             +-- ResultSet rs
                     |
-                    +-- đọc từng row, column, stream/LOB
+                    +-- read each row, column, stream/LOB
 ```
 
-Trong sơ đồ này, lifetime của `rs` phụ thuộc `ps`, còn `ps` phụ thuộc `c`. Vì vậy tài nguyên **tạo sau cùng cần được đóng trước**.
+In this diagram, the lifetime of `rs` depends on `ps`, and `ps` depends on `c`. Therefore, the resource **created last should be closed first**.
 
 ### 2.1. Connection
 
-`Connection` đại diện cho một phiên JDBC có thể tạo statement, quản lý auto-commit/transaction và giải phóng các tài nguyên JDBC. Khi không còn cần dùng, phải đóng **logical connection** càng sớm càng hợp lý.
+`Connection` represents a JDBC session capable of creating statements, managing auto-commit/transactions, and releasing JDBC resources. When no longer needed, the **logical connection** should be closed as soon as reasonably possible.
 
-Với ứng dụng server:
+For server applications:
 
-- Ưu tiên lấy connection từ **`DataSource`/pool** thay vì giữ một global `Connection` dùng chung.
-- Chỉ giữ connection trong scope cần truy vấn hoặc transaction.
-- Khi gọi `close()` lên connection do pool cấp, thường là **trả logical connection cho pool**, không phải đóng ngay physical socket của database. Hành vi cụ thể phụ thuộc pool/provider.
-- Không giữ `Connection` hoặc resource con vượt ra khỏi scope đã đóng.
-- Không coi `isClosed()==false` là một kiểm tra sức khỏe end-to-end thay cho thử thao tác JDBC hoặc validation được provider hỗ trợ.
+- Prefer acquiring connections from a **`DataSource`/pool** rather than keeping a single shared global `Connection`.
+- Only hold a connection within the scope needed for a query or transaction.
+- Calling `close()` on a pool-supplied connection usually **returns the logical connection to the pool** rather than immediately closing the physical database socket. Exact behavior depends on the pool/provider.
+- Do not hold a `Connection` or child resource beyond the scope where it was closed.
+- Do not treat `isClosed()==false` as an end-to-end health check in place of attempting a JDBC operation or provider-supported validation.
 
-### 2.2. Statement và PreparedStatement
+### 2.2. Statement and PreparedStatement
 
-`Statement` dùng để thực thi SQL, `PreparedStatement` hỗ trợ câu lệnh có tham số và thường là lựa chọn an toàn, rõ ràng hơn khi dữ liệu do người dùng cung cấp.
+`Statement` executes SQL, while `PreparedStatement` supports parameterized statements and is usually the safer, clearer choice when data is user-supplied.
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -74,30 +74,30 @@ PreparedStatement ps = connection.prepareStatement(
 ps.setLong(1, customerId);
 ```
 
-Đây là đoạn minh họa, **chưa có try-with-resources**; trong thực tế nên đặt khai báo `ps` trong danh sách tài nguyên của `try`. `PreparedStatement` là subinterface của `Statement` và triển khai `AutoCloseable`.
+This is an illustrative snippet **without try-with-resources yet**; in practice, `ps` should be declared in the resource list of a `try`. `PreparedStatement` is a subinterface of `Statement` and implements `AutoCloseable`.
 
-**Không ghép tham số trực tiếp vào SQL bằng nối chuỗi** để tránh SQL injection. Try-with-resources giải quyết resource lifetime, còn parameter binding giải quyết an toàn dữ liệu đầu vào; hai trách nhiệm khác nhau và đều cần.
+**Do not concatenate parameters directly into SQL strings** to prevent SQL injection. Try-with-resources solves resource lifetime, while parameter binding solves input data safety; these are two separate responsibilities and both are needed.
 
 ### 2.3. ResultSet
 
-`ResultSet` chứa con trỏ và dữ liệu từ query. Với `executeQuery()`:
+`ResultSet` holds the cursor and data from a query. With `executeQuery()`:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
     while (rs.next()) {
         String name = rs.getString("name");
-        // Chuyển thành DTO hoặc kết quả nghiệp vụ.
+        // Map to a DTO or business result.
     }
 }
 ```
 
-Đoạn minh họa có `statement` còn mở và phương thức xử lý `SQLException`. `rs.next()` di chuyển cursor; kết thúc vòng lặp không nhất thiết đồng nghĩa cursor đã được đóng **ngay lúc đó**. Đóng scope giúp release sớm hơn.
+The illustrative snippet assumes `statement` is still open and the method handles `SQLException`. `rs.next()` advances the cursor; reaching the end of the loop does not necessarily mean the cursor was closed **at that moment**. Closing the scope helps release it sooner.
 
-**Không trả trực tiếp `ResultSet` ra khỏi method nếu method sẽ đóng `Statement`/`Connection` trước khi caller đọc.** Thay vào đó, đọc các row trong scope và trả DTO/list/map đã tách khỏi tài nguyên JDBC.
+**Do not return `ResultSet` directly from a method if the method closes `Statement`/`Connection` before the caller reads it.** Instead, read the rows within scope and return a DTO/list/map decoupled from JDBC resources.
 
-## 3. Try-with-resources đóng tài nguyên ra sao?
+## 3. How Does Try-with-resources Close Resources?
 
-Cú pháp Java 7:
+Java 7 syntax:
 
 ```java
 try (ResourceType r = acquire()) {
@@ -105,52 +105,52 @@ try (ResourceType r = acquire()) {
 }
 ```
 
-Đây là cú pháp minh họa, với `ResourceType` triển khai `AutoCloseable`; `acquire` và `use` là phương thức ứng dụng tự định nghĩa.
+This is illustrative syntax, where `ResourceType` implements `AutoCloseable`; `acquire` and `use` are application-defined methods.
 
-JVM/compiler quản lý:
+The JVM/compiler manages:
 
-1. Khởi tạo resource trong ngoặc `try(...)` theo **thứ tự trái sang phải**.
-2. Thực hiện phần thân.
-3. Khi thoát scope, gọi `close()` theo **thứ tự ngược lại**.
-4. Tiếp tục thử đóng **các resource còn lại** ngay cả nếu một lời gọi `close` ném exception.
-5. Nếu body đã ném exception và close cũng ném lỗi, **exception từ body vẫn là primary**; các lỗi close được gắn vào `getSuppressed()`.
+1. Initializing resources inside `try(...)` in **left-to-right order**.
+2. Executing the body.
+3. Upon exiting the scope, calling `close()` in **reverse order**.
+4. Continuing to attempt to close **remaining resources** even if one `close` call throws an exception.
+5. If the body threw an exception and close also throws an error, **the exception from the body remains the primary**; close errors are attached to `getSuppressed()`.
 
-### 3.1. Thứ tự đóng trong JDBC
+### 3.1. Closing Order in JDBC
 
 ```java
 try (Connection c = dataSource.getConnection();
      PreparedStatement ps = c.prepareStatement(sql);
      ResultSet rs = ps.executeQuery()) {
-    // Dùng rs.
+    // Use rs.
 }
 ```
 
-Tạo: `Connection → PreparedStatement → ResultSet`.
+Creation: `Connection → PreparedStatement → ResultSet`.
 
-Đóng: `ResultSet → PreparedStatement → Connection`.
+Closing: `ResultSet → PreparedStatement → Connection`.
 
-Đây là cấu trúc hợp lý với dependency graph. Trong ứng dụng thật, SQL có bind parameters thì thường cần `ps.set...` trước khi gọi `executeQuery`; khi đó dùng **khối try lồng** như ví dụ ở mục 1 hoặc dùng khai báo tài nguyên theo phạm vi phù hợp.
+This structure matches the dependency graph. In real applications, SQL with bound parameters usually requires `ps.set...` before calling `executeQuery`; in that case, use **nested try blocks** like the example in Section 1 or declare resources in appropriate scopes.
 
-### 3.2. Không cần catch chỉ để close thủ công
+### 3.2. No Need to Catch Just for Manual Closing
 
-Trước đây người ta thường viết nhiều `finally` lồng nhau và gọi `close()` thủ công cho từng resource, dễ quên cleanup hoặc vô tình để exception từ close che mất lỗi thực sự.
+Previously, developers often wrote multiple nested `finally` blocks and called `close()` manually on each resource, making it easy to forget cleanup or accidentally let an exception from close mask the real error.
 
-Trong Java hiện đại, thường **không cần**:
+In modern Java, you generally **do not need**:
 
 ```java
 Connection c = null;
 PreparedStatement ps = null;
 ResultSet rs = null;
-// ... hàng loạt kiểm tra null rồi close trong finally ...
+// ... lots of null checks then close in finally ...
 ```
 
-Đây là ví dụ **anti-pattern trình bày ngắn**. Dùng try-with-resources giúp lifecycle ngắn gọn và quản lý suppressed exceptions đúng hơn.
+This is a **briefly presented anti-pattern example**. Using try-with-resources keeps the lifecycle concise and manages suppressed exceptions properly.
 
-### 3.3. Nếu khởi tạo tài nguyên thứ hai thất bại
+### 3.3. If Initializing the Second Resource Fails
 
-Giả sử `dataSource.getConnection()` thành công, nhưng `connection.prepareStatement(sql)` ném `SQLException`.
+Suppose `dataSource.getConnection()` succeeds, but `connection.prepareStatement(sql)` throws `SQLException`.
 
-Với:
+With:
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -159,11 +159,11 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Java tự đóng `c` đã khởi tạo thành công, dù `ps` chưa được gán. **Không bắt buộc chuẩn bị một `finally` riêng chỉ để đóng connection trong trường hợp này**.
+Java automatically closes `c` that was successfully initialized, even though `ps` was never assigned. **You do not need a separate `finally` block just to close the connection in this case**.
 
-Nếu việc đóng `c` tiếp tục lỗi, ngoại lệ close sẽ được xử lý theo quy tắc suppressed exceptions của try-with-resources.
+If closing `c` also fails, the close exception is handled according to try-with-resources' suppressed exception rules.
 
-### 3.4. Nếu có return hoặc break sớm
+### 3.4. If There Is an Early Return or Break
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -176,24 +176,24 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Đây là đoạn minh họa từ method trả `Optional<String>`, có `dataSource`, `sql` phù hợp và `throws SQLException`. Khi method `return`, Java **vẫn đóng** ba resource trước khi thực sự trả về caller.
+This is an illustrative snippet from a method returning `Optional<String>`, with suitable `dataSource`, `sql`, and `throws SQLException`. When the method executes `return`, Java **still closes** all three resources before actually returning to the caller.
 
-Điều này cũng áp dụng khi body ném unchecked exception, miễn việc khởi tạo resource đã thành công.
+This also applies when the body throws an unchecked exception, provided resource initialization succeeded.
 
-### 3.5. ResultSet đã tự đóng khi Statement.close, vậy còn cần khai báo?
+### 3.5. ResultSet Already Closes When Statement.close Is Called, So Why Declare It?
 
-Theo Javadoc, `ResultSet` được statement tạo ra **tự động đóng** khi statement đó đóng, được thực thi lại hoặc chuyển sang result tiếp theo theo hợp đồng JDBC. Tuy nhiên, khai báo `ResultSet` trong try-with-resources vẫn tốt khi:
+Per the Javadoc, a `ResultSet` created by a statement is **automatically closed** when that statement is closed, re-executed, or moved to the next result per the JDBC contract. However, declaring `ResultSet` in try-with-resources is still good when:
 
-- Muốn giải phóng cursor **ngay sau khi đọc xong**, trước khi statement/connection kết thúc.
-- Muốn làm rõ ownership và scope của cursor.
-- Cần quản lý lỗi `ResultSet.close()` riêng và có thể quan sát suppressed exceptions.
-- Muốn tránh phụ thuộc vào việc một statement được giữ mở lâu nhưng result set đã không còn dùng.
+- You want to release the cursor **immediately after finishing reading**, before the statement/connection ends.
+- You want to make the cursor's ownership and scope explicit.
+- You need to handle `ResultSet.close()` errors separately and observe suppressed exceptions.
+- You want to avoid depending on a statement remaining open long after the result set is no longer used.
 
-**Không khẳng định kết quả chỉ được đóng nếu gọi rs.close trực tiếp:** statement.close cũng tự đóng current ResultSet theo JDBC. Và **không** dựa vào garbage collector để đóng đúng lúc.
+**Do not claim that a result set is only closed if `rs.close` is called directly:** `statement.close` also automatically closes the current `ResultSet` per JDBC. And **do not** rely on the garbage collector to close resources on time.
 
-## 4. Mẫu SQL query nên dùng trong service
+## 4. Recommended SQL Query Pattern in Services
 
-Ví dụ một method trả danh sách tên khách hàng:
+Example of a method returning a list of customer names:
 
 ```java
 import java.sql.Connection;
@@ -231,22 +231,22 @@ public final class CustomerRepository {
 }
 ```
 
-Đây là **class Java có thể biên dịch**, nhưng để **chạy với database thật** cần `DataSource`/driver phù hợp, schema có bảng `customers` và cột `name/status`. Không có DB cấu hình trong bài nên **không tuyên bố đã chạy SQL thật**. Ví dụ executable test double không cần database ở mục 10.
+This is a **compilable Java class**, though **running against a real database** requires an appropriate `DataSource`/driver and a schema with a `customers` table and `name/status` columns. No DB is configured in this article, so **we do not claim to have run real SQL**. A runnable test-double example without a database is in Section 10.
 
-### 4.1. Thứ tự thao tác
+### 4.1. Order of Operations
 
-1. Pool cấp connection.
-2. JDBC chuẩn bị SQL có parameter placeholder.
-3. Bind `status` vào parameter thứ nhất.
-4. Execute query, tạo ResultSet.
-5. Đọc hết rows và map thành Java strings.
-6. Thoát khối ResultSet: đóng cursor.
-7. Thoát khối ngoài: đóng statement rồi connection theo thứ tự.
-8. Trả immutable list cho caller sau khi resource đã đóng.
+1. Pool provides a connection.
+2. JDBC prepares SQL with a parameter placeholder.
+3. Bind `status` to the first parameter.
+4. Execute query, creating ResultSet.
+5. Read all rows and map them to Java strings.
+6. Exit ResultSet block: close cursor.
+7. Exit outer block: close statement then connection in order.
+8. Return immutable list to caller after resources are closed.
 
-### 4.2. Không kéo ResultSet ra ngoài scope
+### 4.2. Do Not Leak ResultSet Outside Its Scope
 
-Sai:
+Wrong:
 
 ```java
 ResultSet loadRows(Connection connection) throws SQLException {
@@ -257,28 +257,28 @@ ResultSet loadRows(Connection connection) throws SQLException {
 }
 ```
 
-Đây là một method Java hợp lệ về cú pháp nhưng **sai về lifetime**: `ps` đã đóng trước khi caller sử dụng `ResultSet`, và JDBC thường đóng result set đó cùng statement.
+This is a syntactically valid Java method, but **wrong in terms of lifetime**: `ps` is already closed before the caller uses `ResultSet`, and JDBC normally closes that result set along with the statement.
 
-Đúng: tạo DTO trong scope rồi trả ra hoặc chuyển ownership của **toàn bộ các tài nguyên liên quan** cho một abstraction có `close` rõ ràng. Với code service thông thường, chọn DTO/list là dễ an toàn nhất.
+Right: create a DTO inside the scope and return it, or transfer ownership of **all related resources** to an abstraction with an explicit `close`. For typical service code, returning a DTO/list is the easiest and safest option.
 
-### 4.3. Đừng trả Stream lazy dựa trên ResultSet đã đóng
+### 4.3. Do Not Return a Lazy Stream Backed by a Closed ResultSet
 
-Một `Stream` có pipeline thực thi sau khi method trả về có thể cố đọc ResultSet/connection đã đóng. Nếu muốn streaming result lớn, dùng API abstraction có ownership/cancellation/close rõ ràng, hoặc callback nhận row trong scope, không đơn giản bọc `ResultSet` thành Stream rồi đóng resource ngay.
+A `Stream` whose pipeline executes after the method returns may try to read an already-closed ResultSet/connection. If you need to stream large results, use an API abstraction with clear ownership/cancellation/close semantics, or a callback receiving rows within scope — do not simply wrap `ResultSet` into a Stream and close the resources immediately.
 
-### 4.4. PreparedStatement không an toàn nếu share tùy tiện giữa threads
+### 4.4. PreparedStatement Is Not Safe If Arbitrarily Shared Across Threads
 
-Một `PreparedStatement` có mutable state như parameters, current result set, execution status. Không biến nó thành global singleton và chia sẻ cross-thread rồi tin `try-with-resources` xử lý mọi race. Thường **mỗi operation/request** sở hữu statement của riêng mình trong connection scope tương ứng.
+A `PreparedStatement` holds mutable state such as parameters, current result set, and execution status. Do not turn it into a global singleton shared cross-thread and assume `try-with-resources` handles all races. Typically, **each operation/request** owns its own statement within the corresponding connection scope.
 
-## 5. Statement.closeOnCompletion() — tính năng Java 7 hiện hành
+## 5. Statement.closeOnCompletion() — A Current Java 7 Feature
 
-Ngoài try-with-resources, JDBC còn có:
+Besides try-with-resources, JDBC provides:
 
 - `Statement.closeOnCompletion()`
 - `Statement.isCloseOnCompletion()`
 
-Đây là API **từ Java 7, vẫn còn trong Java SE hiện đại**. `closeOnCompletion()` yêu cầu statement **tự đóng khi mọi ResultSet phụ thuộc đã đóng**. Nếu execution không tạo result set, lời gọi đó không có tác dụng đóng ngay.
+These are APIs **from Java 7, still present in modern Java SE**. `closeOnCompletion()` requests that the statement **automatically close when all dependent ResultSets have closed**. If an execution produces no result set, that call has no immediate closing effect.
 
-Mô hình:
+Pattern:
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -290,15 +290,15 @@ try (Connection c = dataSource.getConnection();
             System.out.println(rs.getString(1));
         }
     }
-    // Khi ResultSet cuối đã đóng, statement có thể đã tự đóng.
+    // Once the last ResultSet closes, the statement may have closed itself.
 }
 ```
 
-Đây là đoạn minh họa trong method có `throws SQLException` và `DataSource` đã khai báo. Tính năng này **không thay thế quy tắc đóng Connection**, và có thể làm statement kết thúc sớm hơn dự định nếu code muốn thực hiện query khác sau khi ResultSet cuối đóng.
+This is an illustrative snippet in a method with `throws SQLException` and `DataSource` already declared. This feature **does not replace Connection closing rules**, and can end the statement earlier than intended if the code wants to execute another query after the last ResultSet closes.
 
-### 5.1. Khi nào không cần closeOnCompletion?
+### 5.1. When Is closeOnCompletion Not Needed?
 
-Trong mẫu phổ biến:
+In the common pattern:
 
 ```java
 try (Connection c = ...;
@@ -309,44 +309,44 @@ try (Connection c = ...;
 }
 ```
 
-try-with-resources đã đảm bảo statement đóng khi ra khỏi scope. `closeOnCompletion` **không bắt buộc** chỉ để tránh leak trong trường hợp này. Chỉ bật nó khi lifetime statement **đúng là** kết thúc cùng với ResultSet cuối và đã hiểu hành vi của driver/provider.
+try-with-resources already guarantees the statement closes on scope exit. `closeOnCompletion` **is not required** just to prevent leaks here. Enable it only when the statement's lifetime **truly** ends with the last ResultSet and you understand the driver/provider's behavior.
 
-### 5.2. Statement.close không tự đóng Connection
+### 5.2. Statement.close Does Not Automatically Close Connection
 
-Cần phân biệt hai liên hệ:
+Distinguish two relationships:
 
-- Khi **`Statement.close()`**, current `ResultSet` liên quan được đóng theo JDBC.
-- Khi **`Statement.closeOnCompletion()`**, statement tự đóng khi các dependent result sets đã đóng.
-- Cả hai **không** có nghĩa JDBC sẽ tự đóng Connection ngay khi statement đóng.
+- On **`Statement.close()`**, the associated current `ResultSet` is closed per JDBC.
+- With **`Statement.closeOnCompletion()`**, the statement closes itself once its dependent result sets are closed.
+- Neither **means** JDBC automatically closes the Connection when the statement closes.
 
-Connection vẫn cần owner và lifecycle riêng.
+The Connection still needs its own owner and lifecycle.
 
-### 5.3. Re-execute Statement cũng có thể đóng ResultSet hiện tại
+### 5.3. Re-executing a Statement Can Also Close the Current ResultSet
 
-Theo Javadoc, mặc định một statement thường chỉ giữ một current result set; gọi execute lại hoặc chuyển sang result tiếp theo có thể làm result set cũ tự đóng. Nếu code cần nhiều result sets sống đồng thời, cần nghiên cứu khả năng driver/database, JDBC `getMoreResults`/holdability và thường dùng những statements độc lập.
+Per the Javadoc, by default a statement normally keeps only one current result set; calling execute again or moving to the next result may automatically close the old result set. If code needs multiple result sets alive concurrently, you must inspect driver/database capabilities, JDBC `getMoreResults`/holdability, and usually use independent statements.
 
-Đừng dùng một `ResultSet` như tập dữ liệu sống mãi trong memory sau khi statement đã được tái sử dụng.
+Do not treat a `ResultSet` as an in-memory dataset that lives forever after the statement has been reused.
 
-## 6. SQLException, suppressed exceptions và nextException
+## 6. SQLException, Suppressed Exceptions, and nextException
 
-Điều làm try-with-resources đáng giá nhất là **không để lỗi cleanup che lấp lỗi chính**.
+What makes try-with-resources most valuable is **preventing cleanup errors from masking the primary error**.
 
-Giả sử:
+Suppose:
 
-- Body SQL đang đọc rows thì ném `SQLException("query failed")`.
-- `ResultSet.close()` ném `SQLException("close result")`.
-- `Statement.close()` ném `SQLException("close statement")`.
-- `Connection.close()` ném `SQLException("close connection")`.
+- The SQL body reading rows throws `SQLException("query failed")`.
+- `ResultSet.close()` throws `SQLException("close result")`.
+- `Statement.close()` throws `SQLException("close statement")`.
+- `Connection.close()` throws `SQLException("close connection")`.
 
-Khi đó:
+Then:
 
-- `SQLException("query failed")` là **primary exception**, được ném ra ngoài.
-- Các lỗi close nằm trong mảng `primary.getSuppressed()` theo thứ tự đóng: result, statement, connection.
-- Java **vẫn thử đóng** statement và connection dù close của ResultSet thất bại.
+- `SQLException("query failed")` is the **primary exception**, thrown to the caller.
+- The close errors appear in the `primary.getSuppressed()` array in closing order: result, statement, connection.
+- Java **still attempts to close** the statement and connection even though closing the ResultSet failed.
 
-Đây là ngữ nghĩa cấp **ngôn ngữ Java** của try-with-resources. JDBC driver có thể cung cấp thêm thông tin chi tiết qua `SQLException.getNextException()`; đó là cơ chế **khác** với `Throwable.getSuppressed()`.
+This is **Java language-level** semantics for try-with-resources. A JDBC driver may provide additional details via `SQLException.getNextException()`; that is a **different** mechanism from `Throwable.getSuppressed()`.
 
-### 6.1. Đọc suppressed exceptions
+### 6.1. Reading Suppressed Exceptions
 
 ```java
 try {
@@ -361,47 +361,47 @@ try {
 }
 ```
 
-Đoạn này thuộc method có `throws SQLException` và hàm `performDatabaseWork` do ứng dụng định nghĩa. Không log credentials hoặc sensitive SQL parameters trong exception message.
+This snippet belongs in a method with `throws SQLException` and an application-defined `performDatabaseWork` method. Do not log credentials or sensitive SQL parameters in exception messages.
 
-**Đừng nuốt suppressed exceptions** nếu chúng báo một vấn đề cleanup quan trọng, nhưng cũng đừng thay lỗi query chính bằng lỗi đóng secondary.
+**Do not swallow suppressed exceptions** if they indicate an important cleanup issue, but also do not replace the primary query error with a secondary close error.
 
-### 6.2. Nếu body không ném lỗi nhưng close ném lỗi
+### 6.2. If the Body Succeeds but Close Throws an Error
 
-Một lỗi `close()` sẽ là primary. Nếu nhiều lời gọi close đều thất bại, các lỗi close còn lại trở thành suppressed của lỗi close primary, theo thứ tự ngược khi tài nguyên được khai báo.
+One `close()` error becomes primary. If multiple close calls fail, the remaining close errors become suppressed exceptions on the primary close error, in reverse order of resource declaration.
 
-Vì vậy **không** được suy: “try-with-resources chỉ có thể ném exception từ executeQuery”. Nó cũng có thể ném từ `close`, kể cả khi SQL body hoàn tất.
+Therefore, **do not** assume: "try-with-resources can only throw exceptions from executeQuery". It can also throw from `close`, even if the SQL body completed.
 
-### 6.3. SQLException.getNextException() khác getSuppressed()
+### 6.3. SQLException.getNextException() Differs from getSuppressed()
 
-`SQLException` có linked chain để JDBC driver có thể gắn thêm các lỗi cơ sở dữ liệu. `getNextException()` không phải bản sao của `getSuppressed()`.
+`SQLException` has a linked chain so a JDBC driver can attach additional database errors. `getNextException()` is not a copy of `getSuppressed()`.
 
-Khi chẩn đoán:
+When diagnosing:
 
-- Xem primary `SQLException`: message, SQLState, vendor error code.
-- Xem `getSuppressed()`: các lỗi cleanup được Java gắn vào trong try-with-resources.
-- Xem `getNextException()` nếu driver cung cấp chuỗi lỗi SQL bổ sung.
-- Xem `getCause()` để thấy causal chain chung.
+- Check the primary `SQLException`: message, SQLState, vendor error code.
+- Check `getSuppressed()`: cleanup errors attached by Java during try-with-resources.
+- Check `getNextException()` if the driver provides a chain of additional SQL errors.
+- Check `getCause()` to see the general causal chain.
 
-Đừng cố khẳng định mọi driver đều tạo cả bốn loại thông tin trong mọi lỗi.
+Do not assume every driver populates all four kinds of information on every error.
 
-### 6.4. Lỗi đóng tài nguyên cần được báo theo policy
+### 6.4. Resource Close Errors Should Be Reported Per Policy
 
-Khi close connection lỗi, pool có thể đã đánh dấu logical connection không còn dùng được hoặc gặp lỗi mạng. Tầng repository nên propagate hoặc ghi telemetry đủ thông tin; không tự xử lý lại toàn bộ transaction một cách mù quáng khi chưa biết lệnh SQL có commit hay chưa.
+When closing a connection fails, the pool may have marked the logical connection unusable or hit a network failure. The repository layer should propagate or record sufficient telemetry; do not blindly retry the entire transaction without knowing whether the SQL committed or not.
 
-## 7. Transaction: close KHÔNG thay commit và rollback
+## 7. Transactions: close Does NOT Replace commit and rollback
 
-Khi `Connection` hoạt động ở `autoCommit=false`, ứng dụng có trách nhiệm hoàn tất transaction bằng `commit` hoặc `rollback` theo nghiệp vụ.
+When a `Connection` operates with `autoCommit=false`, the application is responsible for completing the transaction with `commit` or `rollback` per business logic.
 
-Javadoc `Connection.close()` nhấn mạnh ứng dụng **nên commit hoặc rollback active transaction trước khi close**. Nếu đóng khi transaction còn hoạt động, kết quả là **implementation-defined**.
+The `Connection.close()` Javadoc emphasizes that applications **should commit or roll back an active transaction before closing**. Closing while a transaction is still active has **implementation-defined** results.
 
-Vì vậy:
+Therefore:
 
-- **Không** mặc định `Connection.close` tự rollback cho mọi JDBC driver/pool.
-- **Không** mặc định `try-with-resources` tự commit thành công.
-- **Không** viết `finally { c.close(); }` thay cho transaction state management.
-- Nếu là pooled connection, đừng dựa vào chính sách reset của pool để thay giao thức transaction của ứng dụng.
+- **Do not** assume `Connection.close` automatically rolls back on every JDBC driver/pool.
+- **Do not** assume `try-with-resources` automatically commits on success.
+- **Do not** write `finally { c.close(); }` as a substitute for transaction state management.
+- For pooled connections, do not rely on the pool's reset policy to replace the application's transaction protocol.
 
-### 7.1. Mẫu transaction có commit/rollback tường minh
+### 7.1. Transaction Pattern with Explicit commit/rollback
 
 ```java
 import java.sql.Connection;
@@ -459,134 +459,134 @@ public final class AccountRepository {
 }
 ```
 
-Đây là **ví dụ class về transaction lifecycle**, không phải mẫu nghiệp vụ ngân hàng production đầy đủ. Để chạy thực tế cần DB, schema, ràng buộc amount dương, đơn vị tiền tệ, isolation level, phòng đồng thời chuyển khoản, deadlock retry, idempotency và quyền truy cập. Không dùng trực tiếp cho tài chính thật mà chưa thiết kế đúng.
+This is an **example class for transaction lifecycle**, not a complete production banking business model. Running it in practice requires a DB, schema, positive amount validation, currency units, isolation level, transfer concurrency protection, deadlock retry, idempotency, and authorization. Do not use directly for real financial systems without proper design.
 
-Các điểm về resource:
+Resource points:
 
-1. `Connection` là resource ngoài cùng, tự đóng cuối.
-2. Hai `PreparedStatement` tự đóng khi khối trong kết thúc.
-3. Commit **sau khi statements hoàn thành**, **trước khi Connection đóng**.
-4. Nếu query/update hoặc close của statement ném `SQLException`, code rollback trước khi đóng connection.
-5. Nếu rollback cũng thất bại, lỗi rollback được thêm vào `error.getSuppressed()` rồi lỗi chính được ném tiếp.
+1. `Connection` is the outermost resource, closing automatically last.
+2. Both `PreparedStatement`s close automatically when the inner block finishes.
+3. Commit **after the statements finish**, **before Connection closes**.
+4. If a query/update or statement close throws `SQLException`, the code rolls back before closing the connection.
+5. If rollback also fails, the rollback error is added to `error.getSuppressed()` and the primary error is rethrown.
 
-**Chú ý:** nếu `c.setAutoCommit(false)` thất bại trước khối `try` bên trong, try-with-resources vẫn đóng connection. Nếu có transaction đang hoạt động theo một state ngoài dự kiến, cần policy riêng của provider. Ví dụ mô tả đường đi phổ biến chứ không bao quát mọi failure mode của một distributed transaction.
+**Note:** if `c.setAutoCommit(false)` fails before the inner `try` block, try-with-resources still closes the connection. If an active transaction exists in an unexpected state, a provider-specific policy is needed. The example illustrates the common path rather than covering every failure mode of a distributed transaction.
 
-### 7.2. Vì sao không đặt commit trong finally?
+### 7.2. Why Not Put commit Inside finally?
 
-Nếu luôn `commit()` trong `finally`, bạn có thể commit các thay đổi nửa chừng khi business logic đã ném lỗi. Phải commit ở **nhánh thành công**; rollback ở **nhánh lỗi** theo contract của transaction.
+If you always call `commit()` in `finally`, you can commit half-finished changes when business logic threw an error. Commit must happen on the **success branch**; rollback on the **failure branch** per the transaction contract.
 
-### 7.3. Nếu đang dùng framework quản lý transaction
+### 7.3. If Using a Framework-Managed Transaction
 
-Trong Spring/Jakarta EE hoặc một transaction manager khác, framework có thể là **owner của Connection và transaction**. Khi đó, đừng tự đóng connection do framework cung cấp theo cách phá vỡ active transaction; dùng API/framework quản lý scope mà thành phần đó quy định. Try-with-resources vẫn thích hợp cho những JDBC resources mà chính code của bạn thật sự sở hữu.
+In Spring/Jakarta EE or another transaction manager, the framework may be the **owner of the Connection and transaction**. In that case, do not manually close a framework-provided connection in a way that breaks an active transaction; use the scope-management API specified by that framework. Try-with-resources remains appropriate for JDBC resources that your own code truly owns.
 
-**Ownership quan trọng hơn việc ép mọi object vào try-with-resources.**
+**Ownership matters more than forcing every object into try-with-resources.**
 
-## 8. Connection pool và phạm vi request
+## 8. Connection Pools and Request Scope
 
-### 8.1. Câu “đóng connection” có hai nghĩa
+### 8.1. The Phrase "Close the Connection" Has Two Meanings
 
-Với `DriverManager.getConnection` không qua pool, `Connection.close` thường đóng kết nối JDBC/physical resource. Với `DataSource` có pool, `close` trên connection wrapper thường **trả logical connection về pool** cho request khác, physical connection được giữ để tái sử dụng.
+With unpooled `DriverManager.getConnection`, `Connection.close` normally closes the JDBC/physical resource. With a pooled `DataSource`, `close` on the connection wrapper typically **returns the logical connection to the pool** for another request, while the physical connection is kept for reuse.
 
-Bởi vậy, quy tắc production vẫn là **luôn close logical Connection đúng lúc**, ngay cả khi pool không thực sự đóng network socket.
+Thus, the production rule remains **always close the logical Connection on time**, even when the pool does not actually close the network socket.
 
-### 8.2. Pool leak nguy hiểm hơn một truy vấn chậm
+### 8.2. Pool Leaks Are More Dangerous Than a Slow Query
 
-Nếu code mượn 10 connections từ pool 10 slots rồi không trả lại, request thứ 11 có thể bị chặn tới timeout dù database khỏe. Leak thường xuất hiện trong nhánh exception/early return — đúng nơi try-with-resources có ích nhất.
+If code borrows 10 connections from a 10-slot pool and fails to return them, the 11th request may block until timeout even though the database is healthy. Leaks frequently appear in exception/early-return branches — the exact places where try-with-resources helps most.
 
-Đo:
+Measure:
 
-- Active/idle/pending connections theo pool metrics.
-- Thời gian mượn connection.
-- SQL duration, số result sets/cursors mở.
-- Lỗi execute và lỗi close.
-- Transaction commit/rollback outcome.
+- Active/idle/pending connections from pool metrics.
+- Connection borrow duration.
+- SQL duration and number of open result sets/cursors.
+- Execution errors and close errors.
+- Transaction commit/rollback outcomes.
 
-Không dựa vào garbage collection để trả connection về pool đúng thời điểm.
+Do not rely on garbage collection to return connections to the pool on time.
 
-### 8.3. Ai sở hữu Connection?
+### 8.3. Who Owns the Connection?
 
-| Nguồn cấp | Owner thường gặp | Cách đóng |
+| Source | Common Owner | How to Close |
 | --- | --- | --- |
-| Repository tự gọi `dataSource.getConnection()` | Repository/method đó | TWR quanh Connection |
-| Framework transaction context cung cấp Connection | Framework/transaction manager | Tuân contract framework, không tự ý close |
-| Method nhận Connection từ caller | Caller hoặc hợp đồng rõ | Không close trong callee nếu không sở hữu |
-| Test double Connection | Test harness | TWR và assertions theo contract giả lập |
+| Repository calls `dataSource.getConnection()` itself | That repository/method | TWR around Connection |
+| Framework transaction context provides Connection | Framework/transaction manager | Follow framework contract; do not close arbitrarily |
+| Method receives Connection from caller | Caller or explicit contract | Do not close in callee if not owned |
+| Test double Connection | Test harness | TWR and assertions per mock contract |
 
-Một method nhận `Connection c` từ caller **không mặc nhiên** được đóng nó: caller có thể còn cần dùng cho transaction nhiều statement. Nên ghi rõ quyền sở hữu ở API.
+A method receiving `Connection c` from a caller **must not automatically** close it: the caller may still need it for a multi-statement transaction. Ownership should be clearly documented in the API.
 
-### 8.4. Không giữ connection trong singleton field
+### 8.4. Do Not Hold a Connection in a Singleton Field
 
-`private final Connection connection` sống suốt đời dịch vụ có thể trở thành điểm tranh chấp, giữ transaction state ngoài mong đợi và cản connection pool. Thường giữ `DataSource` trong repository, rồi mượn và trả connection theo scope cần thiết.
+`private final Connection connection` living for the lifetime of a service can become a contention point, hold unexpected transaction state, and bypass connection pooling. Usually keep `DataSource` in the repository, then borrow and return connections per required scope.
 
-## 9. Những điểm tinh tế với ResultSet, Statement và I/O
+## 9. Subtleties with ResultSet, Statement, and I/O
 
-### 9.1. ResultSet có thể bị đóng do Statement re-execute
+### 9.1. ResultSet Can Be Closed by Statement Re-execution
 
-`Statement.executeQuery`, `execute` hoặc thao tác chuyển result có thể đóng current `ResultSet` do statement đang quản lý. Vì vậy:
+`Statement.executeQuery`, `execute`, or moving to the next result can close the current `ResultSet` managed by the statement. Thus:
 
 ```java
 ResultSet old = statement.executeQuery("SELECT id FROM a");
 ResultSet newer = statement.executeQuery("SELECT id FROM b");
-// old thường đã bị đóng khi statement thực thi query thứ hai.
+// old has normally already been closed when statement executed the second query.
 ```
 
-Đây là đoạn minh họa **không có cleanup đúng** để nhấn mạnh lifetime. Trong production, dùng riêng statements/scopes thích hợp và đóng đúng tài nguyên.
+This is an illustrative snippet **without proper cleanup** to highlight lifetime. In production, use separate statements/appropriate scopes and close resources properly.
 
-### 9.2. getGeneratedKeys cũng trả một ResultSet
+### 9.2. getGeneratedKeys Also Returns a ResultSet
 
-Sau một lệnh insert, `statement.getGeneratedKeys()` trả về `ResultSet`. Cần đọc và đóng đúng scope như result set của `executeQuery`. Việc không đóng generated keys cursor có thể gây leak.
+After an insert, `statement.getGeneratedKeys()` returns a `ResultSet`. It must be read and closed within its proper scope just like an `executeQuery` result set. Failing to close the generated keys cursor can cause leaks.
 
 ```java
 try (ResultSet keys = statement.getGeneratedKeys()) {
     while (keys.next()) {
         long generatedId = keys.getLong(1);
-        // Lưu ID vào DTO/kết quả.
+        // Save ID into DTO/result.
     }
 }
 ```
 
-Đây là đoạn minh họa; phải chuẩn bị statement với generated-key mode mà driver hỗ trợ và method xử lý `SQLException`.
+This is an illustrative snippet; the statement must be prepared with a driver-supported generated-key mode and the method must handle `SQLException`.
 
-### 9.3. BLOB/CLOB/streams phụ thuộc ResultSet và Connection
+### 9.3. BLOB/CLOB/Streams Depend on ResultSet and Connection
 
-Nếu code nhận `InputStream` hoặc `Reader` từ dữ liệu cột, vòng đời dữ liệu streaming có thể phụ thuộc cursor và connection. Không gửi stream đang lazy-read ra ngoài try-with-resources rồi đóng ResultSet/Connection trước khi caller đọc.
+If code obtains an `InputStream` or `Reader` from column data, the lifetime of the streaming data may depend on the cursor and connection. Do not send a lazy-reading stream outside try-with-resources and close the ResultSet/Connection before the caller reads it.
 
-Khi cần trả bytes/text, hãy xử lý/đọc dữ liệu trong scope, hoặc chuyển ownership của toàn bộ resource chain qua một abstraction có `close` rõ ràng.
+When returning bytes/text is needed, process/read the data within scope, or transfer ownership of the entire resource chain through an abstraction with an explicit `close`.
 
-### 9.4. Không cần đóng mọi thứ hai lần
+### 9.4. No Need to Close Everything Twice
 
-`ResultSet.close` và `Statement.close` đã có hành vi khi đã đóng theo Javadoc. Nhưng trong code thông thường, tránh gọi thủ công rồi lại đóng qua TWR nếu không có yêu cầu cụ thể; điều đó tạo noise và có thể làm lẫn thứ tự/logging.
+`ResultSet.close` and `Statement.close` define behavior when already closed per Javadoc. However, in normal code, avoid calling close manually and then closing again via TWR unless specifically required; that creates noise and can confuse ordering/logging.
 
-Để scope rõ ràng, viết resource declaration và để Java close tự động.
+To keep scopes clear, write resource declarations and let Java close them automatically.
 
-### 9.5. Không có ResultSet cho mọi câu SQL
+### 9.5. Not Every SQL Statement Has a ResultSet
 
-`executeUpdate` trả row count, không phải `ResultSet`. `execute` có thể trả result set hoặc update count, cần logic đúng với từng loại. **Đừng tạo giả một ResultSet chỉ để đủ ba resource trong TWR**; chỉ đóng cái gì thực sự đã được tạo và do mình sở hữu.
+`executeUpdate` returns a row count, not a `ResultSet`. `execute` may return a result set or an update count, requiring appropriate logic for each case. **Do not fabricate a dummy ResultSet just to have three resources in TWR**; only close what was actually created and is owned by you.
 
-### 9.6. ResultSet metadata không phải ResultSet
+### 9.6. ResultSet Metadata Is Not a ResultSet
 
-`ResultSetMetaData` là một abstraction thông tin metadata; không tự giả định nó có `close()` như `ResultSet`. Đọc dữ liệu metadata trong scope ResultSet khi cần, không cố ép mọi object JDBC vào try-with-resources nếu nó không triển khai `AutoCloseable`.
+`ResultSetMetaData` is a metadata information abstraction; do not assume it has `close()` like `ResultSet`. Read metadata within the ResultSet scope when needed, and do not force every JDBC object into try-with-resources if it does not implement `AutoCloseable`.
 
-### 9.7. closeOnCompletion không tự auto-commit
+### 9.7. closeOnCompletion Does Not Auto-Commit
 
-Đóng Statement khi ResultSet cuối đóng **không** đồng nghĩa transaction đã commit. Commit/rollback thuộc Connection hoặc transaction manager; không trộn lifecycle cursor với finalization of transaction.
+Closing a Statement when its last ResultSet closes **does not** mean the transaction committed. Commit/rollback belongs to the Connection or transaction manager; do not conflate cursor lifecycle with transaction finalization.
 
-## 10. Chương trình Java 17+ chạy được không cần database thật
+## 10. Runnable Java 17+ Program Without a Real Database
 
-Để kiểm tra **ngữ nghĩa Java try-with-resources và hợp đồng interface JDBC** mà không phụ thuộc server/driver, chương trình `JdbcResourceLifecycleDemo.java` dùng **dynamic proxy** triển khai tối thiểu `Connection`, `PreparedStatement` và `ResultSet`.
+To test **Java try-with-resources semantics and JDBC interface contracts** without depending on a server/driver, `JdbcResourceLifecycleDemo.java` uses a **dynamic proxy** implementing minimal `Connection`, `PreparedStatement`, and `ResultSet`.
 
-Đây là một **test double**: nó giả lập việc trả một dòng tên "Ada", và ghi nhận thứ tự các lời gọi `close`. Nó **không** xác minh JDBC driver/database thật thực hiện SQL đúng, không test network/pool behavior và không cung cấp đầy đủ mọi phương thức JDBC. Khi muốn kiểm thử truy vấn SQL thật, dùng test database/driver được cấu hình hoặc integration test phù hợp.
+This is a **test double**: it simulates returning one row named "Ada" and records the order of `close` calls. It does **not** verify that a real JDBC driver/database executes SQL properly, does not test network/pool behavior, and does not implement every JDBC method. When testing real SQL queries, use a configured test database/driver or appropriate integration tests.
 
-Bài demo gồm:
+The demo covers:
 
-1. Chạy một method repository gọi `prepareStatement`, `setLong`, `executeQuery`, `next` và `getString`.
-2. Thoát try-with-resources, xác minh **ResultSet, PreparedStatement, Connection** được đóng theo thứ tự ngược.
-3. Tạo một test double khác có `close` của **cả ba tài nguyên** đều cố tình ném `SQLException`.
-4. Trong phần thân try, cố tình ném `SQLException("body failure")`.
-5. Xác minh exception từ body vẫn primary, cả ba `close` vẫn được thử và có đúng ba suppressed exceptions theo thứ tự đóng.
-6. In sáu dòng trạng thái ổn định.
+1. Running a repository method calling `prepareStatement`, `setLong`, `executeQuery`, `next`, and `getString`.
+2. Exiting try-with-resources and verifying **ResultSet, PreparedStatement, Connection** closed in reverse order.
+3. Creating another test double whose `close` on **all three resources** intentionally throws `SQLException`.
+4. Inside the try body, intentionally throwing `SQLException("body failure")`.
+5. Verifying the body exception stays primary, all three `close` calls are attempted, and there are exactly three suppressed exceptions in closing order.
+6. Printing six deterministic status lines.
 
-### 10.1. Mã đầy đủ: JdbcResourceLifecycleDemo.java
+### 10.1. Full Code: JdbcResourceLifecycleDemo.java
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -719,14 +719,14 @@ public final class JdbcResourceLifecycleDemo {
 }
 ```
 
-### 10.2. Lệnh biên dịch/chạy
+### 10.2. Compile and Run Commands
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 JdbcResourceLifecycleDemo.java
 java JdbcResourceLifecycleDemo
 ```
 
-Đã biên dịch không cảnh báo và chạy thành công trên JDK 17. **Stdout chính xác:**
+Compiled without warnings and ran successfully on JDK 17. **Exact stdout:**
 
 ```text
 query mapped = Ada
@@ -737,294 +737,294 @@ all close attempts performed = true
 checks = PASS
 ```
 
-Không có SQL database nào được kết nối thật trong lượt test này. Test double chỉ kiểm tra lời gọi và vòng đời tài nguyên Java; khi dùng driver thật, cần bổ sung bài test kết nối, truy vấn, transaction/pool behavior theo môi trường.
+No real SQL database was connected in this test run. The test double only verifies method calls and Java resource lifecycles; when using a real driver, add connection, query, and transaction/pool behavior tests appropriate for the environment.
 
-### 10.3. Vì sao dùng Proxy thay vì tạo một database giả?
+### 10.3. Why Use a Proxy Instead of Building a Fake Database?
 
-`Connection`, `Statement` và `ResultSet` có nhiều phương thức bắt buộc. Dynamic proxy cho phép test double chỉ triển khai các phương thức sẽ gọi trong demo, ghi lại `close` theo thứ tự. Điều này phù hợp khi muốn kiểm tra **cơ chế của Java** mà không cần dependency bên ngoài.
+`Connection`, `Statement`, and `ResultSet` have many required methods. Dynamic proxies allow a test double to implement only the methods invoked in the demo and record `close` calls in order. This fits testing **Java's mechanism** without external dependencies.
 
-Không khuyến nghị dùng test double chưa triển khai đầy đủ này để thay một database trong integration test; nó không kiểm tra SQL syntax, isolation, cursor behavior hoặc JDBC driver protocol.
+It is not recommended to use this incomplete test double as a replacement for a database in integration tests; it does not test SQL syntax, isolation, cursor behavior, or JDBC driver protocols.
 
-### 10.4. Vì sao test primary exception khi body lỗi?
+### 10.4. Why Test the Primary Exception When the Body Fails?
 
-Nếu cả query và close đều thất bại, điều quan trọng là **nguyên nhân gốc của việc thực thi body không bị thay thế** chỉ vì cleanup cũng lỗi. `getSuppressed()` giữ các lỗi cleanup để quan sát/diagnose.
+If both the query and close fail, it is crucial that **the root cause of the body execution failure is not replaced** just because cleanup also failed. `getSuppressed()` preserves the cleanup errors for observation/diagnosis.
 
-Trong demo, exception chính có message "body failure"; lần lượt các lỗi đóng result, statement, connection nằm trong suppressed array.
+In the demo, the primary exception has the message "body failure"; the errors closing the result, statement, and connection appear in order in the suppressed array.
 
-### 10.5. Test này chưa chứng minh điều gì?
+### 10.5. What Has This Test Not Proven?
 
-Nó **chưa** kiểm thử:
+It has **not** tested:
 
-- Pool trả logical Connection về pool.
-- Server-side cursor trên một database cụ thể.
-- Commit/rollback trong một transaction thật.
-- SQL parameter binding đúng với schema thật.
-- Statement reexecution có close current ResultSet theo behavior driver.
-- Timeout mạng hoặc lỗi socket/server bị disconnect.
+- Pool returning the logical Connection to the pool.
+- Server-side cursors on a specific database.
+- Commit/rollback in a real transaction.
+- Correct SQL parameter binding against a real schema.
+- Whether statement re-execution closes the current ResultSet per driver behavior.
+- Network timeouts or socket/server disconnect errors.
 
-Đó là các bài integration/contract tests riêng khi dự án có driver và database thích hợp.
+Those belong in separate integration/contract tests once the project has an appropriate driver and database.
 
-## 11. Chiến lược kiểm thử production code JDBC
+## 11. Testing Strategy for Production JDBC Code
 
-### 11.1. Unit test
+### 11.1. Unit Tests
 
-Với repository cho phép inject `DataSource` hoặc `ConnectionSupplier`:
+For repositories allowing injection of `DataSource` or `ConnectionSupplier`:
 
-- Test SQL được prepare và parameters được bind đúng.
-- Test mapping `ResultSet` sang DTO.
-- Test đóng resource trong nhánh thành công.
-- Test đóng resource khi query/mapping ném exception.
-- Test close ordering và suppressed exceptions khi cần.
-- Test không trả ResultSet đã closed ra ngoài scope.
+- Test that SQL is prepared and parameters are bound properly.
+- Test mapping `ResultSet` to DTOs.
+- Test resource closing on the success path.
+- Test resource closing when query/mapping throws an exception.
+- Test close ordering and suppressed exceptions when needed.
+- Test not returning a closed ResultSet outside scope.
 
-Dynamic proxy/mock phù hợp cho những assertion không cần DB thật.
+Dynamic proxies/mocks are suitable for assertions that do not need a real DB.
 
-### 11.2. Integration test với database thật
+### 11.2. Integration Tests with a Real Database
 
-Dùng DB/driver phù hợp môi trường dự án để kiểm tra:
+Use a DB/driver matching the project's environment to verify:
 
-- Kết quả SQL và schema thực tế.
-- Transaction commit/rollback, isolation, lock và timeout.
-- Pool checkout/checkin, connection leak detection.
-- Cursor/LOB streaming và đóng resource.
-- Các exception SQLState/vendor code có thể xuất hiện.
-- Prepared statement cache và behavior driver nếu dự án có dùng.
+- Actual SQL results and schema.
+- Transaction commit/rollback, isolation, locks, and timeouts.
+- Pool checkout/checkin and connection leak detection.
+- Cursor/LOB streaming and resource closing.
+- SQLState/vendor error codes that may occur.
+- Prepared statement caching and driver behavior if used by the project.
 
-Unit test giả lập **không thay thế** test thực tế với DB.
+Mocked unit tests **do not replace** real DB tests.
 
-### 11.3. Load test connection leaks
+### 11.3. Load Testing for Connection Leaks
 
-Dưới tải, đo active/idle/pending connections và thời gian checkout. Một repository có thể vượt unit tests mà vẫn leak khi có async callback hoặc stream giữ reference. Thiết kế cần ranh giới ownership rõ trong các đường lỗi hoặc cancellation.
+Under load, measure active/idle/pending connections and checkout durations. A repository can pass unit tests and still leak when an async callback or stream retains references. Designs need clear ownership boundaries along error or cancellation paths.
 
-### 11.4. Không dựa vào số lần close của driver như một invariant phổ quát
+### 11.4. Do Not Rely on Driver Close Counts as a Universal Invariant
 
-JDBC quy định một vài thao tác close là no-op khi đã đóng, và statement.close đóng ResultSet hiện tại. Driver/pool có thể thực hiện cleanup nội bộ khác nhau. Test ở tầng Java nên assert **số lời gọi close do code sở hữu** khi mock, nhưng không khẳng định mọi backend nhận đúng ba network messages close theo cùng thứ tự.
+JDBC specifies some close operations as no-ops when already closed, and `statement.close` closes the current ResultSet. Drivers/pools may perform internal cleanup differently. Java-layer tests should assert **the close calls made by owned code** when mocking, rather than claiming every backend receives exactly three close network messages in the same order.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không đóng ResultSet | Có thể giữ cursor/buffer lâu | TWR scope ngắn |
-| Chỉ close Connection khi query thành công | Nhánh exception leak connection | TWR bao toàn operation |
-| Trả ResultSet từ method rồi đóng Statement | Caller nhận cursor đã đóng | Map DTO trong scope |
-| Dùng `Statement` với SQL nối input | SQL injection | `PreparedStatement` + bind |
-| Nghĩ ResultSet tự đóng chỉ khi tự gọi rs.close | JDBC còn auto-close khi statement đóng/reexecute | Hiểu dependency + đóng tường minh khi có ích |
-| Nghĩ đóng ResultSet tự đóng Connection | Không có cam kết đó | Owner đóng Connection riêng |
-| Nghĩ `closeOnCompletion` auto-commit transaction | Không liên quan commit | Commit/rollback qua Connection |
-| Bật closeOnCompletion rồi dùng Statement tiếp | Statement có thể đã đóng | Chỉ dùng nếu lifecycle đúng |
-| Dùng `try(Connection)` nhưng quên Statement | Có thể resource statement tồn tại đến khi connection đóng | Khai báo PS/RS TWR |
-| Close mọi resource cùng chiều khai báo | Phụ thuộc sai | TWR đóng ngược thứ tự |
-| Catch exception chỉ để ignore | Mất diagnostic và che lỗi chính | Propagate/log theo policy |
-| Không xem getSuppressed | Bỏ sót lỗi cleanup | Inspect suppressed cùng primary |
-| Nhầm getNextException với getSuppressed | Không tìm được lỗi đúng nơi | Hiểu JDBC exception chain |
-| Close Connection và nghĩ tự rollback hết | Active transaction outcome implementation-defined | Commit/rollback tường minh |
-| Đặt commit trong finally | Có thể commit phần việc lỗi | Commit nhánh thành công |
-| Không rollback khi update một nửa thất bại | Dữ liệu không nhất quán | Transaction rollback |
-| TWR Connection do framework sở hữu | Có thể phá active transaction | Tuân ownership contract |
-| Singleton một Connection cho mọi request | Rủi ro contention/state/leak | Pool per-scope checkout |
-| Không close pooled Connection vì muốn giữ socket | Pool bị cạn | Đóng logical wrapper để trả pool |
-| Nghĩ Connection.close luôn đóng physical socket | Pool thường tái sử dụng physical DB link | Hiểu pool provider |
-| Dùng ResultSet sau khi Statement reexecute | Cursor cũ thường đóng | Scope và statements phù hợp |
-| Không đóng getGeneratedKeys | Leak result set/cursor | TWR với generated keys |
-| Trả lazy Stream phụ thuộc cursor đã đóng | Lỗi đọc sau scope | Map trong scope hoặc ownership rõ |
-| Share PreparedStatement mutable giữa threads | Parameter/result races | Statement theo operation |
-| Dùng SQL mock rồi khẳng định DB thật đúng | Mock không có engine/driver | Integration test |
-| Không xử lý close SQLException | Lỗi cleanup bị che | Propagate/telemetry, suppressed |
-| Quên pool metrics | Leak không được quan sát | Checkout/active/pending metrics |
-| Dùng JVM GC thay lifecycle | Không deterministic | TWR/explicit owner |
-| Không tính cancellation/error path | Leak khi request bị hủy | TWR bao toàn flow |
+| Not closing ResultSet | May hold cursors/buffers long-term | Short TWR scope |
+| Only closing Connection when query succeeds | Exception branch leaks connection | TWR wrapping entire operation |
+| Returning ResultSet from method then closing Statement | Caller receives a closed cursor | Map DTO within scope |
+| Using `Statement` with concatenated SQL input | SQL injection | `PreparedStatement` + bind |
+| Thinking ResultSet only auto-closes on explicit rs.close | JDBC also auto-closes on statement close/re-execute | Understand dependencies + close explicitly when helpful |
+| Thinking closing ResultSet auto-closes Connection | No such guarantee | Owner closes Connection separately |
+| Thinking `closeOnCompletion` auto-commits transaction | Unrelated to commit | Commit/rollback via Connection |
+| Enabling closeOnCompletion then reusing Statement | Statement may already be closed | Use only if lifecycle fits |
+| Using `try(Connection)` while forgetting Statement | Statement resources may live until connection closes | Declare PS/RS in TWR |
+| Closing resources in declaration order | Wrong dependency order | TWR closes in reverse order |
+| Catching exceptions only to ignore them | Loss of diagnostics and hides primary error | Propagate/log per policy |
+| Ignoring getSuppressed | Misses cleanup failures | Inspect suppressed alongside primary |
+| Confusing getNextException with getSuppressed | Fails to find error in the right place | Understand JDBC exception chain |
+| Closing Connection thinking it always rolls back | Active transaction outcome is implementation-defined | Explicit commit/rollback |
+| Putting commit in finally | May commit failed partial work | Commit on success branch |
+| Not rolling back when partial update fails | Inconsistent data | Transaction rollback |
+| Using TWR on framework-owned Connection | May break active transaction | Respect ownership contract |
+| Singleton Connection across all requests | Contention/state/leak risk | Pool per-scope checkout |
+| Not closing pooled Connection to keep socket open | Exhausts pool | Close logical wrapper to return to pool |
+| Thinking Connection.close always closes physical socket | Pools usually reuse physical DB links | Understand pool provider |
+| Using ResultSet after Statement re-execution | Old cursor usually closed | Proper scopes and statements |
+| Not closing getGeneratedKeys | Result set/cursor leak | TWR with generated keys |
+| Returning lazy Stream backed by closed cursor | Read failure after scope | Map within scope or clear ownership |
+| Sharing mutable PreparedStatement across threads | Parameter/result races | Per-operation statement |
+| Using SQL mocks and claiming real DB works | Mocks lack engine/driver | Integration test |
+| Ignoring close SQLException | Cleanup errors masked | Propagate/telemetry, suppressed |
+| Forgetting pool metrics | Leaks go unobserved | Checkout/active/pending metrics |
+| Using JVM GC as lifecycle management | Non-deterministic | TWR/explicit owner |
+| Neglecting cancellation/error paths | Leaks when request is canceled | TWR wrapping entire flow |
 
-## 13. Bài tập kèm đáp án
+## 13. Exercises with Answers
 
-### Bài 1 — Ba resource
+### Exercise 1 — Three Resources
 
-Các đối tượng JDBC nào nên có scope đóng tường minh cho một query đơn giản?
+Which JDBC objects should have explicit closing scopes for a simple query?
 
-**Đáp án:** `Connection`, `Statement`/`PreparedStatement` và `ResultSet`, theo ownership của operation. TWR hỗ trợ `AutoCloseable` của cả ba.
+**Answer:** `Connection`, `Statement`/`PreparedStatement`, and `ResultSet`, according to operation ownership. TWR supports `AutoCloseable` for all three.
 
-### Bài 2 — Thứ tự close
+### Exercise 2 — Close Order
 
-Một TWR khai báo `Connection c`, `PreparedStatement ps`, `ResultSet rs` theo thứ tự đó. Khi thoát scope, thứ tự close?
+A TWR declares `Connection c`, `PreparedStatement ps`, `ResultSet rs` in that order. Upon exiting scope, what is the close order?
 
-**Đáp án:** `rs.close()` → `ps.close()` → `c.close()`.
+**Answer:** `rs.close()` → `ps.close()` → `c.close()`.
 
-### Bài 3 — Early return
+### Exercise 3 — Early Return
 
-Method `return` ngay trong khối ResultSet vì không có row. Các resource có tự đóng không?
+A method executes `return` inside the ResultSet block because there are no rows. Are resources automatically closed?
 
-**Đáp án:** Có. TWR đóng khi rời scope trước khi return thật sự hoàn tất.
+**Answer:** Yes. TWR closes resources upon leaving scope before the return completes.
 
-### Bài 4 — Init failure
+### Exercise 4 — Init Failure
 
-`getConnection()` thành công, `prepareStatement()` ném lỗi. Connection đã tạo có được tự đóng không?
+`getConnection()` succeeds, `prepareStatement()` throws an error. Is the created Connection automatically closed?
 
-**Đáp án:** Có. TWR đóng các resource được khởi tạo thành công trước đó.
+**Answer:** Yes. TWR closes previously initialized resources that succeeded.
 
-### Bài 5 — ResultSet tự đóng
+### Exercise 5 — Auto-closing ResultSet
 
-Nếu `Statement.close()` được gọi khi còn current ResultSet, JDBC có đóng ResultSet không?
+If `Statement.close()` is called while a current ResultSet exists, does JDBC close the ResultSet?
 
-**Đáp án:** Có, current ResultSet được statement đóng theo Javadoc. TWR ResultSet vẫn giúp scope ngắn và rõ hơn.
+**Answer:** Yes, the current ResultSet is closed by the statement per Javadoc. TWR on ResultSet still makes the scope shorter and clearer.
 
-### Bài 6 — getMoreResults
+### Exercise 6 — getMoreResults
 
-Statement thực thi nhiều results. Có thể luôn tiếp tục dùng ResultSet cũ sau khi lấy result mới không?
+A Statement executes multiple results. Can you always continue using the old ResultSet after fetching a new result?
 
-**Đáp án:** Không mặc định. Execution/getMoreResults có semantics đóng current result tùy mode; phải tuân hợp đồng và driver support.
+**Answer:** Not by default. Execution/getMoreResults has semantics that close the current result depending on mode; follow the contract and driver support.
 
-### Bài 7 — TWR với parameters
+### Exercise 7 — TWR with Parameters
 
-Tại sao ví dụ production thường lồng khối `ResultSet` trong khối PS/Connection?
+Why do production examples usually nest the `ResultSet` block inside the PS/Connection block?
 
-**Đáp án:** Vì cần bind parameters trên `PreparedStatement` **trước khi** gọi `executeQuery()`, rồi đóng ResultSet ngay sau khi đọc xong.
+**Answer:** Because parameters must be bound on `PreparedStatement` **before** calling `executeQuery()`, and the ResultSet should close right after reading finishes.
 
-### Bài 8 — closeOnCompletion
+### Exercise 8 — closeOnCompletion
 
-`closeOnCompletion()` dùng để làm gì?
+What is `closeOnCompletion()` used for?
 
-**Đáp án:** Yêu cầu statement tự đóng khi tất cả dependent result sets đóng; nó không tự đóng Connection hoặc commit transaction.
+**Answer:** Requests that the statement close itself once all dependent result sets have closed; it does not automatically close the Connection or commit the transaction.
 
-### Bài 9 — Statement không tạo ResultSet
+### Exercise 9 — Statement Producing No ResultSet
 
-Đã gọi `closeOnCompletion()`, nhưng statement execution không trả ResultSet. Statement có phải đóng ngay do tính năng này không?
+`closeOnCompletion()` was called, but the statement execution returns no ResultSet. Must the statement close immediately because of this feature?
 
-**Đáp án:** Không; theo Javadoc, khi execution không tạo ResultSet thì lời gọi không có tác dụng tự đóng như vậy.
+**Answer:** No; per Javadoc, when an execution creates no ResultSet, the call has no such auto-closing effect.
 
-### Bài 10 — Exception body
+### Exercise 10 — Body Exception
 
-SQL body ném lỗi, rồi close ResultSet cũng ném lỗi. Exception nào primary?
+The SQL body throws an error, and then closing ResultSet also throws an error. Which exception is primary?
 
-**Đáp án:** Lỗi body primary; lỗi close được thêm vào `getSuppressed()`.
+**Answer:** The body error is primary; the close error is added to `getSuppressed()`.
 
-### Bài 11 — Close nhiều lỗi
+### Exercise 11 — Multiple Close Errors
 
-ResultSet, Statement và Connection close đều ném lỗi sau body failure. TWR có dừng sau close ResultSet đầu không?
+ResultSet, Statement, and Connection close all throw errors after a body failure. Does TWR stop after the first ResultSet close?
 
-**Đáp án:** Không. Java tiếp tục thử đóng các resource còn lại; các lỗi cleanup được gắn suppressed.
+**Answer:** No. Java continues attempting to close the remaining resources; cleanup errors are attached as suppressed.
 
-### Bài 12 — Next exception
+### Exercise 12 — Next Exception
 
-`SQLException.getNextException()` có chính là `Throwable.getSuppressed()` không?
+Is `SQLException.getNextException()` the exact same thing as `Throwable.getSuppressed()`?
 
-**Đáp án:** Không. NextException là JDBC exception chain, suppressed là lỗi phụ gắn vào primary theo Java exception handling.
+**Answer:** No. NextException is the JDBC exception chain; suppressed holds secondary errors attached to the primary via Java exception handling.
 
-### Bài 13 — Auto-commit false
+### Exercise 13 — Auto-commit False
 
-Đã gọi `c.setAutoCommit(false)` rồi thao tác thành công; chỉ ra khỏi TWR, không commit. Có bảo đảm các thay đổi được commit không?
+`c.setAutoCommit(false)` was called and operations succeeded; code only exits TWR without committing. Are changes guaranteed to be committed?
 
-**Đáp án:** Không. Active transaction khi close có outcome implementation-defined; phải explicit commit/rollback.
+**Answer:** No. An active transaction on close has an implementation-defined outcome; explicit commit/rollback is required.
 
-### Bài 14 — Rollback
+### Exercise 14 — Rollback
 
-Query thứ hai trong transaction thất bại. Có nên commit trong finally không?
+The second query in a transaction fails. Should you commit in `finally`?
 
-**Đáp án:** Không. Rollback theo policy lỗi trước khi đóng Connection; commit chỉ khi toàn bộ transaction thành công.
+**Answer:** No. Roll back per the error policy before closing the Connection; commit only when the entire transaction succeeds.
 
-### Bài 15 — Connection pool
+### Exercise 15 — Connection Pool
 
-Trong ứng dụng có pool, `Connection.close()` thường có tác dụng gì?
+In an application with a pool, what does `Connection.close()` normally do?
 
-**Đáp án:** Trả logical connection cho pool/tái sử dụng, không nhất thiết đóng physical DB socket ngay.
+**Answer:** Returns the logical connection to the pool for reuse; it does not necessarily close the physical DB socket immediately.
 
-### Bài 16 — Framework ownership
+### Exercise 16 — Framework Ownership
 
-Một framework cấp Connection đang tham gia transaction do framework quản lý. Repository có nên luôn tự close nó?
+A framework supplies a Connection participating in a framework-managed transaction. Should a repository always close it itself?
 
-**Đáp án:** Không tự ý. Phải tuân hợp đồng ownership/transaction của framework.
+**Answer:** Do not close arbitrarily. Follow the framework's ownership/transaction contract.
 
-### Bài 17 — Trả ResultSet
+### Exercise 17 — Returning ResultSet
 
-`loadRows` trả `ResultSet` nhưng `PreparedStatement` được đóng trước method return. Caller có dùng được cursor đó không?
+`loadRows` returns a `ResultSet`, but `PreparedStatement` closes before the method returns. Can the caller use that cursor?
 
-**Đáp án:** Không nên. Statement đóng sẽ đóng current ResultSet; trả DTO/list đã map trong scope.
+**Answer:** No, it shouldn't. Closing the statement closes its current ResultSet; return a DTO/list mapped inside the scope.
 
-### Bài 18 — getGeneratedKeys
+### Exercise 18 — getGeneratedKeys
 
-Insert trả generated keys qua `ResultSet`. Có cần đóng result này không?
+An insert returns generated keys via a `ResultSet`. Must this result be closed?
 
-**Đáp án:** Có, nên đọc và đóng trong TWR scope tương ứng.
+**Answer:** Yes, it should be read and closed within an appropriate TWR scope.
 
-### Bài 19 — Lazy Stream
+### Exercise 19 — Lazy Stream
 
-Một Stream lấy dữ liệu từ ResultSet được trả ra ngoài sau khi TWR đóng connection. Rủi ro?
+A Stream reading from a ResultSet is returned outside after TWR closes the connection. What is the risk?
 
-**Đáp án:** Khi evaluate lazy stream, tài nguyên đã đóng. Cần map trong scope hoặc streaming abstraction giữ ownership và close hợp lệ.
+**Answer:** When the lazy stream is evaluated, the resources are already closed. Map within scope or use a streaming abstraction that retains ownership and closes properly.
 
-### Bài 20 — PreparedStatement cross-thread
+### Exercise 20 — Cross-Thread PreparedStatement
 
-Có nên dùng một mutable PreparedStatement global cho nhiều concurrent requests?
+Should a single global mutable PreparedStatement be used across multiple concurrent requests?
 
-**Đáp án:** Không khuyến nghị. Parameters/current result và lifetime có thể cạnh tranh. Dùng statement theo scope operation.
+**Answer:** Not recommended. Parameters, current result, and lifetime can race. Use statements scoped to individual operations.
 
-### Bài 21 — Không có database
+### Exercise 21 — No Database
 
-Test dùng Proxy ghi close order thành công. Đã chứng minh SQL production chạy đúng trên PostgreSQL/MySQL chưa?
+A test using Proxy successfully records close order. Does that prove production SQL runs properly on PostgreSQL/MySQL?
 
-**Đáp án:** Chưa. Nó chỉ kiểm chứng ngữ nghĩa TWR và lời gọi interface; cần integration test với driver/database thật.
+**Answer:** No. It only verifies TWR semantics and interface calls; integration tests with a real driver/database are required.
 
-### Bài 22 — Test query không có row
+### Exercise 22 — Testing a Query with Zero Rows
 
-Trong method TWR, `rs.next()` trả false ngay. Việc ResultSet rỗng có làm TWR bỏ qua close không?
+Inside a TWR method, `rs.next()` immediately returns false. Does an empty ResultSet cause TWR to skip closing?
 
-**Đáp án:** Không. TWR đóng tài nguyên dù không có row.
+**Answer:** No. TWR closes resources even when there are no rows.
 
-### Bài 23 — isClosed
+### Exercise 23 — isClosed
 
-`Connection.isClosed()==false` có đảm bảo socket tới database còn healthy không?
+Does `Connection.isClosed()==false` guarantee the socket to the database is healthy?
 
-**Đáp án:** Không. Phải dùng cơ chế validation/operation thực theo provider, không dùng isClosed như health-check đủ mạnh.
+**Answer:** No. Use provider-supported validation/real operations; do not treat `isClosed` as a sufficient health check.
 
-### Bài 24 — Lỗi ResultSet.close
+### Exercise 24 — ResultSet.close Failure
 
-Nếu ResultSet.close ném SQLException nhưng Statement/Connection.close thành công, TWR có thể vẫn throw không?
+If `ResultSet.close` throws `SQLException` while Statement/Connection `close` succeed, can TWR still throw?
 
-**Đáp án:** Có. Nếu body không có lỗi, close SQLException có thể là primary; cần xử lý/log theo policy.
+**Answer:** Yes. If the body had no error, the close SQLException can become primary; handle/log per policy.
 
-## 14. Checklist áp dụng trong dự án
+## 14. Project Adoption Checklist
 
-- [ ] Xác định **ai sở hữu** từng Connection/Statement/ResultSet.
-- [ ] Ưu tiên `DataSource`/pool và connection scope ngắn trong server.
-- [ ] Dùng `PreparedStatement` + bind parameters cho input thay vì SQL nối chuỗi.
-- [ ] Khai báo resource trong `try(...)` để auto-close.
-- [ ] Đóng theo thứ tự phụ thuộc: ResultSet → Statement → Connection.
-- [ ] Dùng TWR kể cả khi code có return sớm hoặc có thể ném exception.
-- [ ] Hiểu resource tạo thành công vẫn đóng khi khởi tạo resource sau bị lỗi.
-- [ ] Đọc toàn bộ ResultSet cần dùng và map sang DTO trong scope.
-- [ ] Không trả ResultSet/lazy Stream mà resource owner đã đóng.
-- [ ] Không giữ một PreparedStatement mutable global cross-thread.
-- [ ] Hiểu statement.close đóng current ResultSet; vẫn có thể close explicit sớm.
-- [ ] Biết `closeOnCompletion`, không tự động bật nếu sẽ dùng statement tiếp.
-- [ ] Đóng ResultSet từ `getGeneratedKeys` khi có.
-- [ ] Không coi `close()` thay commit/rollback.
-- [ ] Với autoCommit=false, explicit commit thành công và rollback lỗi trước close.
-- [ ] Nếu rollback lỗi, lưu suppressed/telemetry mà không che lỗi chính.
-- [ ] Phân biệt `getSuppressed`, `getNextException` và `getCause`.
-- [ ] Không nuốt close SQLException quan trọng.
-- [ ] Không tự close Connection do framework transaction sở hữu.
-- [ ] Luôn trả logical pooled Connection đúng lúc qua close theo provider.
-- [ ] Theo dõi pool active/idle/pending, checkout duration và leak metrics.
-- [ ] Test happy path, early return, init failure, body failure và close failure.
-- [ ] Test close order với unit doubles, test SQL thật riêng với database.
-- [ ] Không dùng GC làm cơ chế cleanup.
-- [ ] Không dùng API đã deprecated/legacy khi Java hiện đại có TWR/JDBC hiện hành.
+- [ ] Identify **who owns** each Connection/Statement/ResultSet.
+- [ ] Prefer `DataSource`/pool and short connection scopes in servers.
+- [ ] Use `PreparedStatement` + bound parameters for input instead of string-concatenated SQL.
+- [ ] Declare resources in `try(...)` for automatic closing.
+- [ ] Close in dependency order: ResultSet → Statement → Connection.
+- [ ] Use TWR even when code has early returns or may throw exceptions.
+- [ ] Understand that successfully created resources still close when a later resource fails to initialize.
+- [ ] Read the entire needed ResultSet and map to DTOs within scope.
+- [ ] Do not return a ResultSet/lazy Stream whose resource owner has closed.
+- [ ] Do not hold a global mutable PreparedStatement cross-thread.
+- [ ] Understand `statement.close` closes the current ResultSet; explicit early closing is still fine.
+- [ ] Know `closeOnCompletion`, and do not enable it automatically if reusing the statement later.
+- [ ] Close the ResultSet from `getGeneratedKeys` when present.
+- [ ] Do not treat `close()` as a substitute for commit/rollback.
+- [ ] With `autoCommit=false`, explicitly commit on success and roll back on error before closing.
+- [ ] If rollback fails, preserve suppressed/telemetry without masking the primary error.
+- [ ] Distinguish `getSuppressed`, `getNextException`, and `getCause`.
+- [ ] Do not swallow significant close SQLExceptions.
+- [ ] Do not manually close a Connection owned by a transaction framework.
+- [ ] Always return logical pooled Connections promptly via close per provider.
+- [ ] Monitor pool active/idle/pending, checkout duration, and leak metrics.
+- [ ] Test happy path, early return, init failure, body failure, and close failure.
+- [ ] Test close order with unit doubles, and test real SQL separately with a database.
+- [ ] Do not use GC as a cleanup mechanism.
+- [ ] Do not use deprecated/legacy APIs when modern Java provides TWR/current JDBC.
 
-## 15. Tài liệu Java SE chính thức
+## 15. Official Java SE Documentation
 
-- [Java SE 17 — Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `close`, transaction, autoCommit, commit/rollback, `isClosed`.
-- [Java SE 17 — Statement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): `close`, đóng current ResultSet, `closeOnCompletion`, `getMoreResults`.
-- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding và query/update.
-- [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): `next`, `close`, cursor và dependency vào Statement.
-- [Java SE 17 — SQLException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code và `getNextException`.
-- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close()` cho try-with-resources.
-- [Java SE 17 — Java Language Specification, try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): thứ tự khởi tạo/đóng và suppressed exceptions.
-- [Java SE 17 — DataSource](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): abstraction lấy connection và dữ liệu cấu hình provider.
+- [Java SE 17 — Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `close`, transactions, autoCommit, commit/rollback, `isClosed`.
+- [Java SE 17 — Statement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): `close`, closing current ResultSet, `closeOnCompletion`, `getMoreResults`.
+- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding and queries/updates.
+- [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): `next`, `close`, cursor, and dependency on Statement.
+- [Java SE 17 — SQLException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, and `getNextException`.
+- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract for try-with-resources.
+- [Java SE 17 — Java Language Specification, try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): initialization/closing order and suppressed exceptions.
+- [Java SE 17 — DataSource](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): abstraction for acquiring connections and provider configuration.
 
-## 16. Tổng kết
+## 16. Summary
 
-Để viết JDBC code rõ ràng, an toàn về vòng đời tài nguyên, hãy đặt `Connection`, `PreparedStatement/Statement` và `ResultSet` trong **try-with-resources**, sao cho Java **đóng theo thứ tự ngược của khai báo** và không bỏ qua cleanup khi return, exception hoặc resource initialization lỗi. Dùng `PreparedStatement` cho SQL có tham số, đọc dữ liệu trong scope ResultSet và **trả DTO đã map**, không trả cursor đã bị đóng.
+To write clear JDBC code that is safe regarding resource lifecycles, place `Connection`, `PreparedStatement/Statement`, and `ResultSet` inside **try-with-resources** so Java **closes them in reverse declaration order** and never skips cleanup on return, exceptions, or resource initialization failures. Use `PreparedStatement` for parameterized SQL, read data within the ResultSet scope, and **return mapped DTOs**, not an already-closed cursor.
 
-`Statement.close()` tự đóng current ResultSet, nhưng đóng ResultSet tường minh vẫn làm scope và thời điểm release rõ hơn. `Statement.closeOnCompletion()` là API Java 7 hiện hành khi thật sự muốn statement tự đóng cùng dependent result sets — không phải cách tự đóng Connection hay commit.
+`Statement.close()` automatically closes the current ResultSet, but explicitly closing the ResultSet makes the scope and release timing clearer. `Statement.closeOnCompletion()` is a current Java 7 API for when you genuinely want the statement to close alongside its dependent result sets — not a way to auto-close Connections or commit.
 
-Với **transaction**, commit hoặc rollback **trước khi đóng Connection**; không giao kết quả transaction cho hành vi close implementation-defined. Với **connection pool**, close thường trả logical connection về pool; vẫn phải gọi close theo ownership. Khi gặp nhiều lỗi, Java giữ lỗi body làm primary và lưu lỗi close qua **suppressed exceptions** để điều tra đầy đủ.
+For **transactions**, commit or roll back **before closing the Connection**; do not leave the transaction outcome to implementation-defined close behavior. For **connection pools**, close typically returns the logical connection to the pool; you must still call close according to ownership. When multiple errors occur, Java preserves the body error as primary and stores close errors via **suppressed exceptions** for thorough investigation.
 
-Cuối cùng, test double JDBC có thể chứng minh ngữ nghĩa đóng của **Java**, nhưng kiểm tra driver/SQL/transaction/pool thực tế vẫn cần integration tests với database tương ứng. Tất cả các nguyên tắc này vẫn quan trọng với **Java 17+ và các phiên bản Java hiện hành**.
+Finally, JDBC test doubles can prove **Java's** closing semantics, but verifying real driver/SQL/transaction/pool behavior still requires integration tests with an actual database. All of these principles remain important in **Java 17+ and current Java releases**.

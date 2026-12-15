@@ -1,123 +1,123 @@
-# Phân biệt dữ liệu ngữ cảnh (info) và dữ liệu xác thực bổ sung (AAD)
+# Distinguishing Context Data (info) and Additional Authenticated Data (AAD)
 
-HPKE (Hybrid Public Key Encryption) dùng ba thành phần mật mã phối hợp: cơ chế đóng gói khóa (KEM), hàm dẫn xuất khóa (KDF) và thuật toán mã hóa có xác thực kèm dữ liệu bổ sung (AEAD). Khi dùng HPKE, ứng dụng có thể cung cấp hai loại dữ liệu phụ trợ thường dễ nhầm lẫn:
+HPKE (Hybrid Public Key Encryption) coordinates three cryptographic components: a key encapsulation mechanism (KEM), a key derivation function (KDF), and an authenticated encryption with associated data algorithm (AEAD). When using HPKE, applications can supply two kinds of auxiliary data that are easily confused:
 
-- **Dữ liệu ngữ cảnh (info):** được đưa vào key schedule khi thiết lập HPKE context. Nó ràng buộc khóa được dẫn xuất với mục đích hoặc ngữ cảnh của ứng dụng.
-- **Dữ liệu xác thực bổ sung (AAD):** được đưa vào từng thao tác mã hóa/giải mã của AEAD. AAD không bị mã hóa, nhưng được xác thực cùng ciphertext để phát hiện việc sửa đổi metadata.
+- **Context data (info):** fed into the key schedule when establishing the HPKE context. It binds the derived keys to the application's purpose or context.
+- **Additional authenticated data (AAD):** fed into each AEAD encryption/decryption operation. AAD is not encrypted, but is authenticated along with the ciphertext to detect metadata tampering.
 
-Java 26 bổ sung API HPKE chuẩn qua **Cipher** với tên thuật toán **HPKE** và lớp **HPKEParameterSpec**. API thuộc module **java.base**, được đánh dấu **Since: 26**, là API Java SE ổn định; không phải preview hay incubator. JDK 27 tiếp tục cung cấp API này. Phần quan trọng khi triển khai là dùng đúng dữ liệu ở đúng giai đoạn, bảo đảm hai phía tái tạo cùng byte và giữ đúng thứ tự thông điệp trong một HPKE context.
+Java 26 adds the standard HPKE API via **Cipher** with the algorithm name **HPKE** and class **HPKEParameterSpec**. The API belongs to module **java.base**, is marked **Since: 26**, and is a stable Java SE API—not preview or incubator. JDK 27 continues to supply this API. What matters in implementation is passing the right data at the right stage, ensuring both sides reconstruct identical bytes, and preserving message order within an HPKE context.
 
-## 1. HPKE thiết lập một context như thế nào?
+## 1. How does HPKE establish a context?
 
-Trong RFC 9180, HPKE chia quy trình thành hai giai đoạn:
+In RFC 9180, HPKE splits the process into two phases:
 
-1. **Thiết lập context:** KEM tạo shared secret giữa bên gửi và bên nhận; KDF dùng shared secret cùng các tham số để dẫn xuất khóa, nonce cơ sở và exporter secret.
-2. **Trao đổi thông điệp:** AEAD dùng khóa và nonce nội bộ của context để mã hóa hoặc giải mã plaintext, đồng thời xác thực AAD.
+1. **Context setup:** the KEM establishes a shared secret between sender and recipient; the KDF uses the shared secret and parameters to derive keys, base nonce, and exporter secret.
+2. **Message exchange:** AEAD uses the context's internal key and nonce to encrypt or decrypt plaintext while authenticating AAD.
 
-Các tham số cốt lõi gồm:
+Core parameters include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| KEM | Thỏa thuận shared secret và tạo key encapsulation message |
-| KDF | Dẫn xuất khóa và các giá trị bí mật từ shared secret |
-| AEAD | Mã hóa plaintext và xác thực ciphertext cùng AAD |
-| info | Ràng buộc key schedule với ngữ cảnh do ứng dụng định nghĩa |
-| AAD | Gắn metadata của từng thông điệp vào phép xác thực AEAD |
-| enc | Key encapsulation message công khai mà sender chuyển cho recipient |
+| KEM | Agrees on a shared secret and produces a key encapsulation message |
+| KDF | Derives keys and secret values from the shared secret |
+| AEAD | Encrypts plaintext and authenticates ciphertext along with AAD |
+| info | Binds the key schedule to an application-defined context |
+| AAD | Binds per-message metadata to AEAD verification |
+| enc | Public key encapsulation message sent by sender to recipient |
 
-Trong Java, sender tạo Cipher ở chế độ mã hóa bằng public key của recipient. Recipient tạo Cipher ở chế độ giải mã bằng private key tương ứng và cung cấp encapsulation message do sender tạo ra.
+In Java, the sender creates a Cipher in encrypt mode using the recipient's public key. The recipient creates a Cipher in decrypt mode using the matching private key and supplies the encapsulation message produced by the sender.
 
-HPKE không yêu cầu ứng dụng tự tạo một IV mới cho từng thông điệp. Context duy trì sequence number nội bộ và dẫn xuất nonce riêng cho mỗi lần mã hóa/giải mã. Điều này giúp tránh nonce reuse khi ứng dụng tuân thủ thứ tự thông điệp của context.
+HPKE does not require the application to invent a fresh IV for each message. The context maintains an internal sequence number and derives a distinct nonce for each encryption/decryption. This avoids nonce reuse as long as the application follows the context's message order.
 
-## 2. Dữ liệu ngữ cảnh info dùng để làm gì?
+## 2. What is context data info used for?
 
-Theo RFC 9180, info là dữ liệu do ứng dụng cung cấp, được đưa vào key schedule để gắn khóa dẫn xuất với một ngữ cảnh sử dụng cụ thể. Có thể xem info như một nhãn miền mật mã (domain separation): cùng một khóa công khai và cùng một bộ thuật toán nhưng dùng info khác nhau sẽ tạo context khóa khác nhau.
+Per RFC 9180, info is application-supplied data fed into the key schedule to bind derived keys to a specific usage context. You can view info as a cryptographic domain-separation label: using the same public key and same suite with different info values yields different key contexts.
 
-Ví dụ, một ứng dụng có thể dùng info để phân biệt:
+For example, an application might use info to distinguish:
 
-- Tên giao thức và phiên bản giao thức.
-- Mục đích của dữ liệu, chẳng hạn payload đơn hàng hoặc bản sao lưu.
-- Phiên bản định dạng bản tin.
-- Ngữ cảnh tenant hoặc kênh nghiệp vụ, nếu hai bên đã thống nhất chính xác giá trị đó.
+- Protocol name and protocol version.
+- Data purpose, such as order payload or backup archive.
+- Message format version.
+- Tenant or business channel context, if both sides agree on that exact value.
 
-Ví dụ một nhãn ngữ cảnh:
+Example of a context label:
 
     byte[] info = "com.example.orders|v1|order-payload"
             .getBytes(StandardCharsets.UTF_8);
 
-Thông tin này không phải khóa bí mật. Người quan sát có thể biết giá trị info nếu ứng dụng gửi nó trong giao thức. Bảo mật đến từ key schedule HPKE và private key, không đến từ việc giữ bí mật chuỗi info.
+This information is not a secret key. Observers can know the info value if the application transmits it in the protocol. Security comes from the HPKE key schedule and the private key, not from keeping the info string secret.
 
-### Quy tắc quan trọng
+### Important rules
 
-- Sender và recipient phải cung cấp **cùng một chuỗi byte info**.
-- info được chọn khi tạo HPKEParameterSpec và áp dụng cho toàn bộ context được khởi tạo từ tham số đó.
-- info không phải AAD và không được tự động đưa vào từng ciphertext.
-- Nếu hai phía dùng info khác nhau, key schedule tạo ra kết quả khác nhau; recipient không thể xác thực/giải mã ciphertext tương ứng.
-- Nếu không cần dữ liệu ngữ cảnh riêng, dùng HPKEParameterSpec.of(...) với info rỗng mặc định. Không gọi withInfo() với mảng rỗng; API ném IllegalArgumentException.
-- withInfo(byte[]) yêu cầu giá trị khác null và khác rỗng; API sao chép mảng đầu vào để tránh thay đổi sau khi tạo tham số.
-- Để tương thích theo RFC 9180, Oracle khuyến nghị giới hạn info tối đa 64 byte.
+- Sender and recipient must supply **the exact same byte sequence for info**.
+- info is chosen when building HPKEParameterSpec and applies to the entire context initialized from those parameters.
+- info is not AAD and is not automatically embedded in each ciphertext.
+- If the two sides use different info, the key schedule produces different output; the recipient cannot authenticate/decrypt the ciphertext.
+- If no dedicated context data is needed, use HPKEParameterSpec.of(...) with the default empty info. Never call withInfo() with an empty array; the API throws IllegalArgumentException.
+- withInfo(byte[]) requires a non-null, non-empty value; the API copies the input array to guard against mutation after creating the parameters.
+- For RFC 9180 interoperability, Oracle recommends limiting info to at most 64 bytes.
 
-Không đưa một cấu trúc lớn hoặc biến đổi theo từng thông điệp vào info. Dữ liệu thay đổi theo từng bản tin nên đặt ở AAD hoặc plaintext tùy yêu cầu về tính bí mật.
+Do not put large structures or per-message varying data into info. Data that changes per message belongs in AAD or plaintext depending on confidentiality needs.
 
-## 3. Dữ liệu xác thực bổ sung AAD dùng để làm gì?
+## 3. What is Additional Authenticated Data (AAD) used for?
 
-AAD là metadata được AEAD xác thực cùng ciphertext nhưng **không được mã hóa**. Người quan sát có thể đọc AAD, nhưng nếu sửa AAD rồi chuyển ciphertext cho recipient, bước xác thực sẽ thất bại.
+AAD is metadata authenticated by AEAD alongside ciphertext, yet **not encrypted**. Observers can read AAD, but modifying AAD before delivering the ciphertext to the recipient causes authentication to fail.
 
-Các trường hợp phù hợp với AAD:
+Good candidates for AAD include:
 
-- Số thứ tự bản tin.
-- Loại bản tin hoặc content type.
-- Phiên bản header.
-- ID luồng hoặc ID giao dịch không cần giữ bí mật.
-- Các trường định tuyến hoặc metadata công khai cần được ràng buộc với nội dung đã mã hóa.
+- Message sequence number.
+- Message type or content type.
+- Header version.
+- Stream ID or transaction ID that does not require confidentiality.
+- Routing fields or public metadata that must be bound to the encrypted content.
 
-Ví dụ, một gói tin có header công khai chứa sequence number và message type. Ứng dụng truyền đúng byte header vào AAD. Khi nhận, recipient đọc header, tái tạo hoặc sử dụng đúng byte header đó làm AAD trước khi giải mã ciphertext. Nếu header bị sửa, tag AEAD không còn hợp lệ.
+For example, a packet has a public header carrying sequence number and message type. The application feeds those exact header bytes into AAD. Upon receipt, the recipient reads the header and reconstructs or feeds those exact header bytes as AAD before decrypting the ciphertext. If the header was tampered with, the AEAD tag is no longer valid.
 
-AAD không được tự động lưu trong ciphertext. Giao thức ứng dụng phải vận chuyển metadata đó hoặc bảo đảm hai bên có thể tái tạo chính xác cùng byte.
+AAD is not automatically stored inside the ciphertext. The application protocol must transport that metadata or guarantee both sides can reconstruct the exact same bytes.
 
-### Dùng AAD trong Java
+### Using AAD in Java
 
-Java cung cấp các overload của **Cipher.updateAAD(...)**:
+Java provides overloads of **Cipher.updateAAD(...)**:
 
-- updateAAD(byte[]) nhận toàn bộ mảng byte.
-- updateAAD(byte[], offset, length) nhận một vùng của mảng.
-- updateAAD(ByteBuffer) nhận phần còn lại của buffer.
+- updateAAD(byte[]) takes the entire byte array.
+- updateAAD(byte[], offset, length) takes a slice of the array.
+- updateAAD(ByteBuffer) takes the remaining bytes of the buffer.
 
-Với AEAD, cung cấp toàn bộ AAD cho từng thông điệp **trước khi** gọi update(...) hoặc doFinal(...) để xử lý plaintext/ciphertext. HPKE trong Java cho phép gọi lặp lại doFinal() trên cùng context; mỗi lần có thể được đặt trước bởi updateAAD(...) và update(...).
+With AEAD, supply all AAD for each message **before** calling update(...) or doFinal(...) to process plaintext/ciphertext. HPKE in Java allows repeated doFinal() calls on the same context; each call can be preceded by updateAAD(...) and update(...).
 
-Sender và recipient phải cung cấp AAD giống hệt nhau cho cùng một thông điệp. Chỉ khác một byte, khác thứ tự trường hoặc khác cách mã hóa số/chuỗi cũng khiến xác thực thất bại.
+Sender and recipient must supply identical AAD for a given message. Differing by a single byte, field order, or number/string encoding causes authentication to fail.
 
-## 4. So sánh info và AAD
+## 4. Comparing info and AAD
 
-| Tiêu chí | info | AAD |
+| Criterion | info | AAD |
 |---|---|---|
-| Thời điểm sử dụng | Khi thiết lập HPKE context/key schedule | Trước mỗi lần mã hóa hoặc giải mã một thông điệp |
-| API Java | HPKEParameterSpec.withInfo(byte[]) | Cipher.updateAAD(byte[]) |
-| Phạm vi | Toàn bộ context | Từng thông điệp |
-| Mục đích | Domain separation và ràng buộc mục đích sử dụng của khóa | Xác thực metadata đi kèm ciphertext |
-| Hai phía cần giống nhau? | Có, cùng byte info | Có, cùng byte AAD cho từng thông điệp |
-| Có bị mã hóa không? | Không phải payload; không tự được vận chuyển | Không |
-| Bị sửa đổi thì sao? | Key schedule không khớp; giải mã/xác thực thất bại | AEAD tag không hợp lệ; giải mã thất bại |
-| Có thể thay đổi giữa các message trong cùng context? | Không; muốn thay info phải thiết lập context mới | Có; mỗi message có AAD riêng |
-| Nên chứa | Tên giao thức, phiên bản, mục đích context | Sequence, message type, header công khai |
-| Không nên dùng cho | Secret, payload, metadata thay đổi từng message | Secret hoặc dữ liệu cần giữ kín |
+| When used | When setting up the HPKE context/key schedule | Before each encryption or decryption of a message |
+| Java API | HPKEParameterSpec.withInfo(byte[]) | Cipher.updateAAD(byte[]) |
+| Scope | Entire context | Per message |
+| Purpose | Domain separation and binding key usage purpose | Authenticating metadata accompanying ciphertext |
+| Must match on both sides? | Yes, identical info bytes | Yes, identical AAD bytes per message |
+| Encrypted? | Not a payload; not automatically transported | No |
+| What if altered? | Key schedule mismatch; decryption/authentication fails | Invalid AEAD tag; decryption fails |
+| Can change between messages in one context? | No; changing info requires a new context | Yes; each message has its own AAD |
+| Should contain | Protocol name, version, context purpose | Sequence, message type, public header |
+| Should not be used for | Secrets, payloads, per-message varying metadata | Secrets or data that must remain confidential |
 
-Một cách ghi nhớ:
+A helpful mnemonic:
 
-- **info trả lời:** “Context mật mã này được tạo cho mục đích nào?”
-- **AAD trả lời:** “Metadata công khai nào phải được xác thực cùng thông điệp này?”
+- **info answers:** "For what purpose was this cryptographic context created?"
+- **AAD answers:** "Which public metadata must be authenticated along with this message?"
 
-Không dùng info để thay AAD cho header thay đổi theo từng message. Không dùng AAD để thay info khi cần tách biệt khóa giữa các giao thức hoặc mục đích sử dụng.
+Do not use info in place of AAD for headers that change per message. Do not use AAD in place of info when separating keys across protocols or usage purposes.
 
-## 5. Tạo HPKE context với info trong JDK 26
+## 5. Creating an HPKE context with info in JDK 26
 
-Ví dụ dưới đây dùng bộ thuật toán được Java 26 định nghĩa:
+The example below uses the algorithm suite defined in Java 26:
 
 - KEM: DHKEM(X25519, HKDF-SHA256).
 - KDF: HKDF-SHA256.
 - AEAD: AES-128-GCM.
 
-Đây là một bộ thuật toán chuẩn trong RFC 9180. Oracle JDK 26 có triển khai HPKE trong SunJCE và hỗ trợ các định danh KEM/KDF/AEAD của RFC 9180. Với provider khác, cần kiểm tra tập thuật toán thực sự được hỗ trợ.
+This is a standard ciphersuite in RFC 9180. Oracle JDK 26 implements HPKE in SunJCE and supports the RFC 9180 KEM/KDF/AEAD identifiers. With other providers, verify the actual set of supported algorithms.
 
     import java.nio.charset.StandardCharsets;
     import java.security.KeyPair;
@@ -128,12 +128,12 @@ Ví dụ dưới đây dùng bộ thuật toán được Java 26 định nghĩa:
 
     public class HpkeInfoExample {
         public static void main(String[] args) throws Exception {
-            // Recipient tạo cặp khóa X25519 và công bố public key.
+            // Recipient generates an X25519 key pair and publishes the public key.
             KeyPairGenerator generator =
                     KeyPairGenerator.getInstance("X25519");
             KeyPair recipientKeys = generator.generateKeyPair();
 
-            // Nhãn context giống nhau ở sender và recipient.
+            // Context label matching on sender and recipient.
             byte[] info = "com.example.orders|v1|order-payload"
                     .getBytes(StandardCharsets.UTF_8);
 
@@ -151,8 +151,8 @@ Ví dụ dưới đây dùng bộ thuật toán được Java 26 định nghĩa:
                     senderParameters
             );
 
-            // Đây là KEM encapsulation message, không phải nonce
-            // AEAD mà ứng dụng cần tự quản lý.
+            // This is the KEM encapsulation message, not an AEAD nonce
+            // that the application has to manage itself.
             byte[] encapsulation = sender.getIV();
 
             HPKEParameterSpec recipientParameters =
@@ -183,18 +183,18 @@ Ví dụ dưới đây dùng bộ thuật toán được Java 26 định nghĩa:
         }
     }
 
-Trong giao thức thực tế, sender gửi encapsulation cùng ciphertext cho recipient. Recipient cần biết đúng private key tương ứng, bộ định danh thuật toán và info. Encapsulation là dữ liệu công khai của bước KEM; không phải bí mật và không cần mã hóa riêng.
+In a real protocol, the sender transmits the encapsulation alongside the ciphertext to the recipient. The recipient needs the right matching private key, algorithm identifiers, and info. Encapsulation is public KEM-step data; it is not secret and does not need separate encryption.
 
-Phương thức Cipher.getIV() có tên chung của JCA, nhưng với HPKE nó trả về key encapsulation message. Khi khởi tạo recipient, truyền giá trị đó vào HPKEParameterSpec.withEncapsulation(byte[]).
+The Cipher.getIV() method carries a generic JCA name, yet for HPKE it returns the key encapsulation message. When initializing the recipient, pass that value into HPKEParameterSpec.withEncapsulation(byte[]).
 
-## 6. Thêm AAD cho từng thông điệp
+## 6. Adding AAD for each message
 
-AAD nên được mã hóa thành một cấu trúc byte có quy tắc rõ ràng. Không dùng cách nối chuỗi tùy tiện như tenant + sequence + type nếu không có phân cách hoặc length prefix, vì các trường khác nhau có thể tạo cùng một chuỗi byte.
+AAD should be encoded into a well-defined byte structure. Avoid naive string concatenation such as tenant + sequence + type without delimiters or length prefixes, since different field combinations can produce the same byte string.
 
-Ví dụ này dùng header cố định gồm:
+This example uses a fixed header consisting of:
 
-- 8 byte sequence number (big-endian).
-- 1 byte message type.
+- 8-byte sequence number (big-endian).
+- 1-byte message type.
 
     import java.nio.ByteBuffer;
 
@@ -205,11 +205,11 @@ Ví dụ này dùng header cố định gồm:
                 .array();
     }
 
-Sender và recipient phải gọi hàm theo cùng định dạng và cùng giá trị. Nếu giao thức đã có header nhị phân được serialize, có thể dùng chính byte header đã nhận/gửi làm AAD, miễn là cả hai phía xác thực cùng một biểu diễn.
+Sender and recipient must invoke the helper with the same format and values. If the protocol already has a serialized binary header, the exact sent/received header bytes can serve as AAD, provided both sides authenticate the same representation.
 
-### Ví dụ hai thông điệp trong cùng context
+### Example with two messages in the same context
 
-Sau khi sender và recipient đã được init như ví dụ trước, có thể mã hóa nhiều thông điệp tuần tự:
+Once sender and recipient are initialized as in the previous example, multiple messages can be encrypted sequentially:
 
     byte[] message1 = "Create order".getBytes(StandardCharsets.UTF_8);
     byte[] aad1 = makeAad(0L, (byte) 1);
@@ -229,162 +229,162 @@ Sau khi sender và recipient đã được init như ví dụ trước, có th�
     recipient.updateAAD(aad2);
     byte[] recovered2 = recipient.doFinal(ciphertext2);
 
-Mỗi lần doFinal() là một thông điệp HPKE hoàn chỉnh. AAD tương ứng phải được gọi trước doFinal() của thông điệp đó. Sau khi doFinal() hoàn tất, Cipher HPKE có thể tiếp tục xử lý thông điệp tiếp theo trên cùng context; nonce nội bộ được dẫn xuất từ sequence counter.
+Each doFinal() is one complete HPKE message. The corresponding AAD must be supplied before that message's doFinal(). After doFinal() completes, the HPKE Cipher can continue processing the next message on the same context; the internal nonce is derived from the sequence counter.
 
-Trong ví dụ, sequence 0 và 1 vừa được đưa vào header/AAD để xác thực metadata, vừa phản ánh thứ tự mà ứng dụng phải duy trì. Sequence trong AAD không tự điều khiển nonce HPKE; nonce được quản lý nội bộ bởi HPKE context. Giá trị sequence trong AAD giúp recipient phát hiện và xác thực header theo giao thức ứng dụng.
+In the example, sequences 0 and 1 are included in header/AAD to authenticate metadata and reflect the ordering the application must maintain. The sequence inside AAD does not directly drive the HPKE nonce; the nonce is managed internally by the HPKE context. Including the sequence in AAD enables the recipient to detect and verify the header per the application protocol.
 
-## 7. Vì sao phải giữ đúng thứ tự thông điệp?
+## 7. Why must message order be preserved?
 
-HPKE context là stateful. Sender và recipient cùng tiến qua một sequence counter nội bộ:
+An HPKE context is stateful. Sender and recipient advance together through an internal sequence counter:
 
-- Thông điệp đầu tiên dùng nonce dẫn xuất từ sequence 0.
-- Thông điệp kế tiếp dùng nonce dẫn xuất từ sequence 1.
-- Các thông điệp sau tiếp tục tăng sequence theo quy tắc RFC 9180.
+- The first message uses a nonce derived from sequence 0.
+- The next message uses a nonce derived from sequence 1.
+- Subsequent messages continue incrementing the sequence per RFC 9180 rules.
 
-Vì vậy, recipient phải giải mã đúng số lượng và đúng thứ tự ciphertext mà sender đã tạo trong context đó.
+Therefore, the recipient must decrypt the exact count and exact order of ciphertexts produced by the sender in that context.
 
-Nếu ứng dụng làm mất, bỏ qua hoặc đảo thứ tự một ciphertext, hai phía có thể lệch sequence. Những thông điệp tiếp theo sẽ không được giải mã bằng nonce tương ứng và xác thực AEAD sẽ thất bại. RFC 9180 không thiết kế HPKE context nhiều thông điệp để tự phục hồi sau mất gói.
+If the application loses, skips, or reorders a ciphertext, the two sides fall out of sequence alignment. Subsequent messages will fail to decrypt with matching nonces and AEAD authentication will fail. RFC 9180 does not design multi-message HPKE contexts to self-recover from packet loss.
 
-Cách xử lý ở tầng giao thức:
+Protocol-level handling:
 
-1. Đưa sequence number vào header công khai và AAD.
-2. Chỉ chuyển ciphertext đến cùng context theo thứ tự đã thỏa thuận.
-3. Nếu phát hiện mất gói, lệch sequence hoặc context không còn đồng bộ, thiết lập context HPKE mới theo quy trình giao thức.
-4. Không tự bỏ qua một record rồi tiếp tục dùng context cũ như thể sequence vẫn khớp.
+1. Include the sequence number in the public header and AAD.
+2. Feed ciphertexts to the same context strictly in the agreed order.
+3. If packet loss, sequence mismatch, or loss of context synchronization is detected, establish a new HPKE context per protocol rules.
+4. Never skip a record and continue using the old context as if the sequence still matched.
 
-Nếu hệ thống cần vận chuyển qua mạng có thể reorder/loss, phải có framing, retransmission hoặc cơ chế thiết lập context riêng phù hợp. Không coi HPKE tự cung cấp reliable delivery.
+If the system transports over a network prone to reordering/loss, it needs appropriate framing, retransmission, or context re-establishment mechanisms. Never assume HPKE provides reliable delivery by itself.
 
-## 8. AAD được xác thực nhưng không được giữ bí mật
+## 8. AAD is authenticated, not kept secret
 
-AAD là dữ liệu công khai. Người quan sát có thể đọc header/AAD ngay cả khi không thể đọc plaintext. AEAD chỉ bảo đảm dữ liệu AAD không bị sửa đổi mà không bị phát hiện khi recipient xác thực ciphertext.
+AAD is public data. An observer can inspect headers/AAD even without being able to read the plaintext. AEAD only ensures AAD cannot be modified undetected when the recipient verifies the ciphertext.
 
-Ví dụ AAD phù hợp:
+Appropriate AAD examples:
 
 - Message type = 2.
 - Sequence number = 105.
 - Protocol version = 1.
 - Content type = application/json.
 
-Ví dụ không phù hợp:
+Inappropriate examples:
 
-- Password.
-- Access token.
+- Passwords.
+- Access tokens.
 - Private customer details.
-- Nội dung cần giữ bí mật nhưng không được đưa vào plaintext.
+- Content needing confidentiality that is omitted from plaintext.
 
-Nếu metadata cần bí mật, hãy đưa nó vào plaintext để HPKE mã hóa. Có thể lặp lại một bản công khai của metadata trong AAD để ràng buộc nó với ciphertext, nhưng không được nhầm AAD với dữ liệu mã hóa.
+If metadata requires confidentiality, place it inside the plaintext so HPKE encrypts it. You may include a public counterpart of metadata in AAD to bind it to the ciphertext, but never confuse AAD with encrypted data.
 
-Khi recipient giải mã, nếu ciphertext hoặc AAD bị thay đổi, AEAD tag không hợp lệ và Cipher ném lỗi xác thực, thường là AEADBadTagException. Ứng dụng không được sử dụng plaintext từ một lần giải mã thất bại.
+When the recipient decrypts, if either ciphertext or AAD was modified, the AEAD tag is invalid and Cipher throws an authentication error, typically AEADBadTagException. The application must never use plaintext from a failed decryption.
 
-## 9. info và AAD không thay thế xác thực danh tính sender
+## 9. info and AAD do not replace sender identity authentication
 
-Một nhầm lẫn bảo mật quan trọng: info và AAD giúp ràng buộc dữ liệu với context hoặc ciphertext, nhưng không tự xác minh danh tính người gửi.
+An important security distinction: info and AAD bind data to a context or ciphertext, but do not inherently verify who sent the message.
 
-HPKEParameterSpec.of(...) tạo cấu hình mặc định ở **mode_base**. Base mode mã hóa cho recipient nhưng không xác thực danh tính sender. Bất kỳ ai có public key của recipient đều có thể tạo một ciphertext HPKE hợp lệ ở base mode.
+HPKEParameterSpec.of(...) creates a default configuration in **mode_base**. Base mode encrypts for the recipient without authenticating sender identity. Anyone holding the recipient's public key can create a valid HPKE ciphertext in base mode.
 
-Nếu nghiệp vụ cần xác thực sender, cân nhắc các mode theo RFC 9180:
+If the business logic requires authenticating the sender, consider the RFC 9180 modes:
 
-| Mode | Tham số Java | Ý nghĩa |
+| Mode | Java parameter | Meaning |
 |---|---|---|
-| Base | HPKEParameterSpec.of(...) | Không xác thực danh tính sender |
-| PSK | withPsk(psk, pskId) | Hai phía cùng dùng pre-shared key |
-| Auth | withAuthKey(...) | Sender dùng private key của mình; recipient dùng public key tương ứng |
-| AuthPSK | withPsk(...) và withAuthKey(...) | Kết hợp PSK với xác thực bằng asymmetric key |
+| Base | HPKEParameterSpec.of(...) | Does not authenticate sender identity |
+| PSK | withPsk(psk, pskId) | Both sides share a pre-shared key |
+| Auth | withAuthKey(...) | Sender uses its own private key; recipient uses matching public key |
+| AuthPSK | withPsk(...) and withAuthKey(...) | Combines PSK with asymmetric key authentication |
 
-Không phải mọi KEM đều hỗ trợ mode Auth/AuthPSK. Java API có thể nhận withAuthKey(), nhưng việc khởi tạo Cipher sẽ thất bại nếu KEM không hỗ trợ mode đó. Kiểm tra tài liệu provider và kiểm thử đúng bộ thuật toán.
+Not all KEMs support Auth/AuthPSK mode. The Java API may accept withAuthKey(), yet Cipher initialization will fail if the KEM does not support that mode. Check provider documentation and test with the exact suite.
 
-RFC 9180 yêu cầu PSK có ít nhất 32 byte entropy; định danh PSK phải được cấu hình nhất quán. Không lấy một mật khẩu người dùng ngắn rồi đưa thẳng vào withPsk() như một khóa ngẫu nhiên mạnh.
+RFC 9180 requires a PSK to have at least 32 bytes of entropy; the PSK identifier must be configured consistently. Never take a short user password and pass it straight into withPsk() as if it were a strong random key.
 
-## 10. Những lỗi thường gặp khi dùng info và AAD
+## 10. Common mistakes when using info and AAD
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Recipient giải mã thất bại ngay với ciphertext đầu tiên | info không khớp, private key không tương ứng, encapsulation sai, suite khác nhau hoặc ciphertext bị sửa | So sánh tham số HPKE và byte info; kiểm tra encapsulation/key/ciphertext |
-| Chỉ thông điệp thứ hai trở đi thất bại | Sender/recipient gọi doFinal khác số lần hoặc sai thứ tự | Ghi sequence ở tầng giao thức và kiểm tra thứ tự xử lý |
-| Chỉ một số loại message thất bại | AAD được serialize khác nhau hoặc message type không khớp | So sánh byte AAD thực tế ở hai phía |
-| AEADBadTagException | Ciphertext hoặc AAD không đúng với context/sequence hiện tại | Không sử dụng plaintext; kiểm tra header, info, context và thứ tự |
-| InvalidAlgorithmParameterException khi init | Provider không hỗ trợ KEM/KDF/AEAD hoặc mode đã chọn | Kiểm tra provider, key type và algorithm identifiers |
-| InvalidKeyException khi init | Key type không phù hợp hoặc thiếu encapsulation phía recipient | Kiểm tra public/private key và withEncapsulation |
-| IllegalStateException khi updateAAD | Cipher chưa init, sai mode hoặc AAD được gọi sau khi đã bắt đầu xử lý dữ liệu của message | Gọi updateAAD trước update/doFinal cho từng message |
+| Recipient fails to decrypt on the very first ciphertext | Mismatched info, non-matching private key, wrong encapsulation, different suite, or tampered ciphertext | Compare HPKE parameters and info bytes; verify encapsulation/key/ciphertext |
+| Only the second message onward fails | Sender/recipient called doFinal a different number of times or out of order | Log protocol-level sequence and inspect processing order |
+| Only certain message types fail | AAD serialized differently or message type mismatched | Compare actual AAD bytes on both sides |
+| AEADBadTagException | Ciphertext or AAD does not match current context/sequence | Discard plaintext; check headers, info, context, and ordering |
+| InvalidAlgorithmParameterException on init | Provider does not support chosen KEM/KDF/AEAD or mode | Check provider, key type, and algorithm identifiers |
+| InvalidKeyException on init | Incompatible key type or missing encapsulation on recipient | Verify public/private keys and withEncapsulation |
+| IllegalStateException on updateAAD | Cipher uninitialized, wrong mode, or AAD called after message data processing started | Call updateAAD before update/doFinal for each message |
 
-Các giá trị byte cần được so sánh, không chỉ so sánh chuỗi hiển thị trong log. Hai chuỗi nhìn giống nhau vẫn có thể có encoding, normalization hoặc byte representation khác nhau.
+Compare actual byte values, not merely printed strings in logs. Two strings that look identical can still differ in encoding, normalization, or byte representation.
 
-## 11. Kiểm thử tính đúng đắn của context và AAD
+## 11. Testing context and AAD correctness
 
-Nên có các kiểm thử riêng để phát hiện lỗi cấu hình trước khi đưa HPKE vào giao thức thật:
+Dedicated tests should catch configuration errors before deploying HPKE in a real protocol:
 
-| Thử nghiệm | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| Round trip cơ bản | Cùng info, cùng suite, cùng encapsulation và plaintext | Recipient khôi phục đúng plaintext |
-| Sai info | Recipient dùng info khác sender | Giải mã/xác thực thất bại |
-| Sai AAD | Thay một byte AAD trước khi giải mã | AEAD tag không hợp lệ |
-| Sai ciphertext | Thay một byte ciphertext | AEAD tag không hợp lệ |
-| Sai encapsulation | Dùng encapsulation không thuộc context | Init hoặc giải mã thất bại |
-| Sai message type | Recipient tạo AAD với type khác | Xác thực thất bại |
-| Sai sequence | Giải mã record với thứ tự không khớp | Xác thực thất bại |
-| Mất record | Bỏ một ciphertext rồi xử lý record sau trên cùng context | Context lệch sequence; cần khôi phục theo giao thức |
-| Nhiều message đúng thứ tự | Gọi updateAAD/doFinal tuần tự trên cả hai Cipher | Các message giải mã đúng |
+| Basic round trip | Same info, same suite, same encapsulation, and plaintext | Recipient recovers exact plaintext |
+| Wrong info | Recipient uses different info from sender | Decryption/authentication fails |
+| Wrong AAD | Modify one byte of AAD before decrypting | Invalid AEAD tag |
+| Tampered ciphertext | Modify one byte of ciphertext | Invalid AEAD tag |
+| Wrong encapsulation | Use an encapsulation not from this context | Init or decryption fails |
+| Wrong message type | Recipient builds AAD with a different type | Authentication fails |
+| Wrong sequence | Decrypt record out of order | Authentication fails |
+| Dropped record | Drop one ciphertext and process the next on the same context | Context sequence diverges; protocol recovery needed |
+| Multiple in-order messages | Call updateAAD/doFinal sequentially on both Ciphers | All messages decrypt properly |
 
-Không chỉ test một lần doFinal(). Tính năng dùng lại HPKE context cho nhiều message là điểm quan trọng của API và cần được kiểm thử trong đúng thứ tự.
+Do not test only a single doFinal(). Reusing an HPKE context across multiple messages is a key API capability and must be tested in proper sequence.
 
-## 12. Kiểm tra provider và khả năng tương thích
+## 12. Checking provider and compatibility
 
-HPKEParameterSpec định nghĩa các hằng định danh chuẩn, nhưng đặc tả API cho phép một implementation HPKE chỉ hỗ trợ một phần các KEM/KDF/AEAD hoặc bổ sung định danh riêng. Không nên suy ra rằng mọi provider Java đều hỗ trợ mọi suite.
+HPKEParameterSpec defines standard identifier constants, yet the API specification allows an HPKE implementation to support only a subset of KEM/KDF/AEAD or add custom identifiers. Never assume every Java provider supports every suite.
 
-Trong Oracle JDK 26, release notes xác nhận triển khai HPKE và hỗ trợ các định danh KEM, KDF, AEAD được định nghĩa trong RFC 9180. Tài liệu SunJCE liệt kê HPKE, DHKEM cho các khóa EC/XDH, HKDF-SHA256/SHA384/SHA512. Tuy vậy, ứng dụng dùng provider bên thứ ba hoặc môi trường runtime tùy biến vẫn cần kiểm tra thực tế.
+In Oracle JDK 26, release notes confirm HPKE implementation and support for the KEM, KDF, and AEAD identifiers defined in RFC 9180. SunJCE documentation lists HPKE, DHKEM for EC/XDH keys, and HKDF-SHA256/SHA384/SHA512. Still, applications running on third-party providers or custom runtimes must test on the actual target environment.
 
-Có thể kiểm tra provider được chọn:
+You can check the selected provider:
 
     Cipher hpke = Cipher.getInstance("HPKE");
     System.out.println("HPKE provider: " + hpke.getProvider().getName());
 
-Nên dùng tên thuật toán chuẩn mà không ghim tên provider nếu không có lý do triển khai cụ thể. Nếu cần phần cứng bảo vệ khóa hoặc provider chuyên biệt, xác minh provider đó có hỗ trợ HPKE và đúng KEM/key type.
+Use the standard algorithm name without pinning a provider name unless there is a specific deployment reason. If hardware key protection or a specialized provider is needed, verify that the provider supports HPKE and the right KEM/key type.
 
-Một số lỗi phổ biến:
+Common errors:
 
-- NoSuchAlgorithmException: runtime không có provider đăng ký Cipher tên HPKE.
-- InvalidKeyException: không có HPKE implementation hỗ trợ key type được cung cấp hoặc thiếu tham số bắt buộc.
-- InvalidAlgorithmParameterException: suite hoặc mode không được provider chấp nhận.
-- AEADBadTagException: xác thực thông điệp thất bại; nguyên nhân có thể là ciphertext, AAD, info hoặc sequence không khớp.
+- NoSuchAlgorithmException: the runtime lacks a provider registering a Cipher named HPKE.
+- InvalidKeyException: no HPKE implementation supports the provided key type or required parameters are missing.
+- InvalidAlgorithmParameterException: the suite or mode is rejected by the provider.
+- AEADBadTagException: message authentication failed; possible causes are mismatched ciphertext, AAD, info, or sequence.
 
-## 13. Các nguyên tắc bảo mật khi thiết kế giao thức
+## 13. Security principles for protocol design
 
-1. Dùng info để domain-separate context theo giao thức, phiên bản và mục đích sử dụng.
-2. Cố định định dạng byte của info và AAD; tránh serialization không xác định thứ tự.
-3. Dùng AAD cho header công khai cần xác thực, không dùng cho dữ liệu bí mật.
-4. Đặt sequence number và message type trong AAD nếu chúng là một phần của framing.
-5. Không tái sử dụng cùng context đồng thời từ nhiều thread nếu ứng dụng không tuần tự hóa thứ tự thao tác trên Cipher.
-6. Giữ đúng thứ tự số lượng và thứ tự ciphertext ở recipient.
-7. Thiết lập context mới nếu giao thức cần phục hồi sau mất gói hoặc lệch sequence.
-8. Không xem info hoặc AAD là bằng chứng xác thực danh tính sender.
-9. Chọn mode Auth/PSK phù hợp nếu cần xác thực sender; kiểm tra hỗ trợ KEM/provider.
-10. Không ghi private key, PSK, plaintext hoặc dữ liệu nhạy cảm vào log.
-11. Xử lý AEADBadTagException như lỗi xác thực; không trả dữ liệu chưa xác thực cho tầng nghiệp vụ.
-12. Chọn KEM/KDF/AEAD theo chính sách mật mã và khả năng tương thích của các hệ thống giao tiếp.
+1. Use info to domain-separate contexts by protocol, version, and intended purpose.
+2. Standardize the byte format of info and AAD; avoid non-deterministic serialization order.
+3. Use AAD for public headers requiring authentication, never for secret data.
+4. Put sequence numbers and message types in AAD when they are part of framing.
+5. Never reuse the same context concurrently from multiple threads unless the application serializes Cipher operations.
+6. Preserve exact ciphertext counts and ordering on the recipient side.
+7. Establish a new context if the protocol needs to recover from packet loss or sequence drift.
+8. Never treat info or AAD as proof of sender identity authentication.
+9. Choose Auth/PSK modes when sender authentication is required; verify KEM/provider support.
+10. Never log private keys, PSKs, plaintexts, or sensitive data.
+11. Handle AEADBadTagException as an authentication failure; never pass unauthenticated data to business layers.
+12. Choose KEM/KDF/AEAD according to cryptographic policies and peer interoperability.
 
-## 14. Biên dịch và chạy trên JDK 26
+## 14. Compiling and running on JDK 26
 
-HPKEParameterSpec và Cipher thuộc module java.base. Đây là API Java SE ổn định từ JDK 26, vì vậy không cần bật preview hoặc thêm module incubator.
+HPKEParameterSpec and Cipher belong to module java.base. This is a stable Java SE API since JDK 26, so preview flags or incubator modules are not needed.
 
-Biên dịch:
+Compile:
 
     javac --release 26 -encoding UTF-8 -d out src/HpkeInfoExample.java
 
-Chạy:
+Run:
 
     java -cp out HpkeInfoExample
 
-JDK 27 tiếp tục có HPKEParameterSpec và hỗ trợ Cipher HPKE. Khi triển khai, vẫn phải kiểm tra suite và provider cụ thể thay vì chỉ dựa vào phiên bản Java.
+JDK 27 continues to include HPKEParameterSpec and support the HPKE Cipher. In deployment, always verify the concrete suite and provider rather than relying solely on the Java version.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Java SE 26 API — HPKEParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): định nghĩa info, PSK, authentication key, encapsulation, algorithm identifiers và hành vi nhiều lần doFinal.
-- [Java SE 26 API — Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html): updateAAD, thứ tự đưa AAD vào AEAD và xác thực tag.
-- [Oracle — JCA Reference Guide, Securely Exchanging Messages with HPKE](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html): ví dụ HPKE với X25519, info, encapsulation và các mode xác thực.
-- [Oracle — JDK 26 Release Notes, Hybrid Public Key Encryption](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): xác nhận HPKE Cipher và HPKEParameterSpec được bổ sung trong JDK 26.
-- [Oracle — JDK 26 Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): hỗ trợ HPKE, DHKEM, HKDF và các dịch vụ mật mã của SunJCE.
-- [Java SE 27 API — HPKEParameterSpec](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): xác nhận API tiếp tục có trong JDK 27.
-- [Oracle — JDK 27 JCA Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html): hướng dẫn HPKE trong JDK 27.
-- [RFC 9180 — Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180.html): định nghĩa info trong key schedule, AAD trong Seal/Open, sequence counter, message ordering và các mode HPKE.
+- [Java SE 26 API — HPKEParameterSpec](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): defines info, PSK, authentication keys, encapsulation, algorithm identifiers, and multi-doFinal behavior.
+- [Java SE 26 API — Cipher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html): updateAAD, order of feeding AAD to AEAD, and tag verification.
+- [Oracle — JCA Reference Guide, Securely Exchanging Messages with HPKE](https://docs.oracle.com/en/java/javase/26/security/java-cryptography-architecture-jca-reference-guide.html): HPKE examples with X25519, info, encapsulation, and authenticated modes.
+- [Oracle — JDK 26 Release Notes, Hybrid Public Key Encryption](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): confirms HPKE Cipher and HPKEParameterSpec were added in JDK 26.
+- [Oracle — JDK 26 Providers Documentation](https://docs.oracle.com/en/java/javase/26/security/oracle-providers.html): SunJCE support for HPKE, DHKEM, HKDF, and cryptographic services.
+- [Java SE 27 API — HPKEParameterSpec](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/javax/crypto/spec/HPKEParameterSpec.html): confirms the API remains in JDK 27.
+- [Oracle — JDK 27 JCA Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html): HPKE guide in JDK 27.
+- [RFC 9180 — Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180.html): defines info in the key schedule, AAD in Seal/Open, sequence counters, message ordering, and HPKE modes.
 
-HPKE trong JDK 26 là API ổn định, không phải preview. Hãy dùng info một lần để định danh mục đích của context; dùng AAD cho metadata công khai của từng thông điệp; giữ byte representation và thứ tự message nhất quán ở hai phía. Cả hai đều không thay thế việc xác thực danh tính sender hoặc thiết kế framing/recovery của giao thức ứng dụng.
+HPKE in JDK 26 is a stable API, not preview. Use info once to identify a context's purpose; use AAD for per-message public metadata; keep byte representations and message order consistent on both sides. Neither replaces sender identity authentication or application-protocol framing and recovery design.

@@ -1,18 +1,18 @@
-# Scanner: xác định charset ở nơi tiếp nhận byte và phân biệt lỗi mã hóa với lỗi token hoặc locale
+# Scanner: Specifying Charset Where Bytes Enter and Separating Encoding Errors from Token or Locale Errors
 
-## 1. Scanner làm gì và charset nằm ở đâu?
+## 1. What Does Scanner Do and Where Does Charset Sit?
 
-`java.util.Scanner` phân tích dữ liệu đầu vào thành token hoặc dòng. Nó có thể đọc từ file, `Path`, `InputStream`, `ReadableByteChannel`, `Readable`, hoặc một `String` đã có sẵn. Scanner hỗ trợ các thao tác như `next()`, `nextLine()`, `nextInt()`, `nextDouble()`, kiểm tra trước bằng `hasNext...()`, và thay đổi delimiter, locale hoặc radix.
+`java.util.Scanner` parses input data into tokens or lines. It can read from a file, `Path`, `InputStream`, `ReadableByteChannel`, `Readable`, or an existing `String`. Scanner supports operations like `next()`, `nextLine()`, `nextInt()`, `nextDouble()`, lookahead via `hasNext...()`, and changing the delimiter, locale, or radix.
 
-Khi nguồn đầu vào là **byte** (ví dụ `InputStream`, file hoặc channel), chương trình phải giải mã byte thành ký tự trước khi Scanner có thể phân tích token. Vì vậy, cần chọn charset ở đúng constructor nhận byte hoặc ở `Reader` được truyền vào Scanner.
+When the input source is **bytes** (e.g., `InputStream`, file, or channel), the program must decode bytes into characters before Scanner can parse tokens. Therefore, you must choose the charset in the constructor taking bytes or on the `Reader` passed into Scanner.
 
-```text
+````text
 File / socket / InputStream
           |
           | byte
           v
-  Charset decoder
-  (ví dụ UTF-8)
+   Charset decoder
+   (e.g., UTF-8)
           |
           | char
           v
@@ -23,39 +23,39 @@ File / socket / InputStream
           +--> locale / radix
           |
           v
-   Logic ứng dụng
-```
+  Application logic
+````
 
-**Charset, delimiter và locale giải quyết ba vấn đề khác nhau:**
+**Charset, delimiter, and locale solve three different problems:**
 
-- Charset xác định cách diễn giải byte thành ký tự.
-- Delimiter xác định cách tách chuỗi ký tự thành token.
-- Locale xác định quy ước địa phương khi phân tích các giá trị như số thập phân, dấu nhóm hàng nghìn hoặc ngày tháng nếu ứng dụng tự xử lý.
+- Charset determines how bytes are interpreted into characters.
+- Delimiter determines how a character sequence is split into tokens.
+- Locale determines regional conventions when parsing values such as decimals, grouping separators, or dates if handled by the application.
 
-Một token không phân tích được thành số chưa chắc là lỗi charset. Ngược lại, nếu byte bị giải mã sai, token có thể đã sai trước khi Scanner kiểm tra kiểu dữ liệu.
+A token that fails to parse as a number is not necessarily a charset error. Conversely, if bytes are decoded incorrectly, the token may already be wrong before Scanner checks its data type.
 
-## 2. Chọn constructor có charset khi nguồn là byte
+## 2. Choosing Constructors with a Charset When the Source Is Bytes
 
-### 2.1. Các dạng constructor thường dùng
+### 2.1. Common Constructor Forms
 
-| Nguồn | Constructor | Charset |
+| Source | Constructor | Charset |
 | --- | --- | --- |
-| `InputStream` | `new Scanner(input)` | Default charset của JVM |
-| `InputStream` | `new Scanner(input, charset)` | Charset chỉ định |
-| `File` | `new Scanner(file)` | Default charset của JVM |
-| `File` | `new Scanner(file, charset)` | Charset chỉ định |
-| `Path` | `new Scanner(path)` | Default charset của JVM |
-| `Path` | `new Scanner(path, charset)` | Charset chỉ định |
-| `ReadableByteChannel` | `new Scanner(channel)` | Default charset của JVM |
-| `ReadableByteChannel` | `new Scanner(channel, charset)` | Charset chỉ định |
-| `Readable` | `new Scanner(readable)` | Không chọn charset ở Scanner |
-| `String` | `new Scanner(string)` | Không chọn charset ở Scanner |
+| `InputStream` | `new Scanner(input)` | JVM default charset |
+| `InputStream` | `new Scanner(input, charset)` | Specified charset |
+| `File` | `new Scanner(file)` | JVM default charset |
+| `File` | `new Scanner(file, charset)` | Specified charset |
+| `Path` | `new Scanner(path)` | JVM default charset |
+| `Path` | `new Scanner(path, charset)` | Specified charset |
+| `ReadableByteChannel` | `new Scanner(channel)` | JVM default charset |
+| `ReadableByteChannel` | `new Scanner(channel, charset)` | Specified charset |
+| `Readable` | `new Scanner(readable)` | Charset not chosen in Scanner |
+| `String` | `new Scanner(string)` | Charset not chosen in Scanner |
 
-Các overload nhận `Charset` được bổ sung từ Java 10 và vẫn dùng được trên JDK hiện đại. Ưu tiên truyền `StandardCharsets.UTF_8` hoặc charset thực tế của dữ liệu thay vì dựa vào default charset.
+Overloads taking `Charset` were added in Java 10 and remain usable on modern JDKs. Prefer passing `StandardCharsets.UTF_8` or the data's true charset rather than relying on the default charset.
 
-Ví dụ đọc file UTF-8:
+Example reading a UTF-8 file:
 
-```java
+````java
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -73,18 +73,18 @@ try (Scanner scanner = new Scanner(path, StandardCharsets.UTF_8)) {
         throw sourceFailure;
     }
 } catch (IOException e) {
-    // Lỗi mở file hoặc lỗi đọc được Scanner ghi nhận.
+    // File-open error or read error recorded by Scanner.
     reportReadFailure(e);
 }
-```
+````
 
-Scanner đọc và giải mã dữ liệu theo UTF-8 trước khi tách token hoặc dòng. Nếu file thực sự được tạo theo ISO-8859-1, hãy truyền `StandardCharsets.ISO_8859_1` thay vì UTF-8.
+Scanner reads and decodes data as UTF-8 before splitting tokens or lines. If the file was actually created in ISO-8859-1, pass `StandardCharsets.ISO_8859_1` instead of UTF-8.
 
-### 2.2. Khi nguồn đã là ký tự, charset đã được quyết định ở tầng trước
+### 2.2. When the Source Is Already Characters, Charset Was Decided at an Earlier Layer
 
-`Scanner(Readable)` và `Scanner(String)` không nhận charset vì dữ liệu đầu vào đã là ký tự Java. Ví dụ:
+`Scanner(Readable)` and `Scanner(String)` do not take a charset because the input is already Java characters. For example:
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -98,59 +98,59 @@ try (Scanner scanner = new Scanner(reader)) {
         process(scanner.nextLine());
     }
 }
-```
+````
 
-Trong ví dụ này, `InputStreamReader` chịu trách nhiệm giải mã UTF-8; Scanner chỉ đọc ký tự từ `Reader`. Nếu đổi charset, phải đổi ở `InputStreamReader`, không có tác dụng khi cố tìm một constructor `Scanner(Reader, Charset)` vì constructor như vậy không tồn tại.
+In this example, `InputStreamReader` is responsible for UTF-8 decoding; Scanner only reads characters from the `Reader`. To change the charset, change it at `InputStreamReader`—there is no point looking for a `Scanner(Reader, Charset)` constructor because no such constructor exists.
 
-### 2.3. Tên charset dạng String và dạng Charset
+### 2.3. Charset Name as String vs. Charset
 
-Scanner cũng có các overload nhận tên charset dạng `String`, ví dụ `new Scanner(path, "UTF-8")`. Tuy nhiên, nếu đã biết charset, dạng `Charset` thường dễ kiểm tra và an toàn hơn:
+Scanner also has overloads taking a `String` charset name, such as `new Scanner(path, "UTF-8")`. However, when the charset is known, the `Charset` form is easier to check and safer:
 
-```java
+````java
 new Scanner(path, StandardCharsets.UTF_8);
-```
+````
 
-Các hằng số trong `StandardCharsets` như `UTF_8`, `ISO_8859_1`, `US_ASCII` được chuẩn Java bảo đảm có sẵn. Constructor nhận tên charset có thể ném `IllegalArgumentException` nếu tên không được hỗ trợ hoặc không hợp lệ.
+Constants in `StandardCharsets` such as `UTF_8`, `ISO_8859_1`, and `US_ASCII` are guaranteed by the Java standard to be available. Constructors taking a charset name can throw `IllegalArgumentException` if the name is unsupported or illegal.
 
-## 3. Java 18 và JEP 400: default charset không thay thế hợp đồng dữ liệu
+## 3. Java 18 and JEP 400: Default Charset Does Not Replace the Data Contract
 
-JEP 400 đặt UTF-8 làm default charset thông thường của Java SE từ Java 18. Vì vậy, constructor Scanner không truyền charset thường sử dụng UTF-8 trong cấu hình mặc định của JDK 18+.
+JEP 400 set UTF-8 as the standard default charset of Java SE starting in Java 18. Therefore, Scanner constructors without a charset usually use UTF-8 in the default configuration of JDK 18+.
 
-Tuy nhiên, cần tách hai trường hợp:
+However, distinguish two cases:
 
-1. `new Scanner(inputStream)` dùng default charset của JVM. Kết quả có thể chịu ảnh hưởng của cấu hình tương thích mà JDK hỗ trợ, chẳng hạn `-Dfile.encoding=COMPAT`.
-2. `new Scanner(inputStream, StandardCharsets.UTF_8)` luôn thể hiện rõ charset theo hợp đồng của dữ liệu, không phụ thuộc default charset.
+1. `new Scanner(inputStream)` uses the JVM's default charset. Results can be affected by compatibility settings supported by the JDK, such as `-Dfile.encoding=COMPAT`.
+2. `new Scanner(inputStream, StandardCharsets.UTF_8)` always states the charset explicitly per the data contract, independent of the default charset.
 
-Không nên coi Java 18 là lý do để bỏ tham số charset trong ứng dụng đọc file hoặc giao thức có encoding đã được quy định. Nếu bên gửi đã công bố UTF-8, hãy chỉ rõ UTF-8; nếu bên gửi công bố charset khác, dùng charset đó.
+Do not treat Java 18 as a reason to drop the charset parameter in applications reading files or protocols with a defined encoding. If the sender declares UTF-8, specify UTF-8; if the sender declares another charset, use that charset.
 
-Có thể kiểm tra default charset tại runtime:
+You can check the default charset at runtime:
 
-```java
+````java
 import java.nio.charset.Charset;
 
 System.out.println(Charset.defaultCharset());
-```
+````
 
-Thông tin này hữu ích để chẩn đoán môi trường. Nó không tự cho biết charset mà một file tùy ý hoặc một terminal bên ngoài đang sử dụng.
+This information is useful for diagnosing the environment. It does not by itself tell you what charset an arbitrary file or external terminal uses.
 
-## 4. Đọc token và đọc dòng là hai cách phân tích khác nhau
+## 4. Reading Tokens vs. Reading Lines Are Different Parsing Modes
 
-Scanner mặc định tách token bằng các ký tự whitespace. Các phương thức thường dùng:
+By default, Scanner splits tokens using whitespace characters. Common methods:
 
-| Phương thức | Kết quả | Hành vi |
+| Method | Result | Behavior |
 | --- | --- | --- |
-| `next()` | `String` | Lấy token kế tiếp |
-| `hasNext()` | `boolean` | Kiểm tra có token kế tiếp |
-| `nextLine()` | `String` | Lấy phần còn lại của dòng hiện tại, bỏ line separator |
-| `hasNextLine()` | `boolean` | Kiểm tra còn dòng hay không |
-| `nextInt()` | `int` | Phân tích token kế tiếp thành số nguyên |
-| `hasNextInt()` | `boolean` | Kiểm tra token kế tiếp có phân tích được thành số nguyên không |
-| `nextDouble()` | `double` | Phân tích token kế tiếp thành số thực theo locale |
-| `hasNextDouble()` | `boolean` | Kiểm tra token kế tiếp có phân tích được thành số thực không |
+| `next()` | `String` | Gets the next token |
+| `hasNext()` | `boolean` | Checks if there is a next token |
+| `nextLine()` | `String` | Gets the remainder of the current line, stripping the line separator |
+| `hasNextLine()` | `boolean` | Checks if another line exists |
+| `nextInt()` | `int` | Parses the next token as an integer |
+| `hasNextInt()` | `boolean` | Checks if the next token can be parsed as an integer |
+| `nextDouble()` | `double` | Parses the next token as a floating-point number per locale |
+| `hasNextDouble()` | `boolean` | Checks if the next token can be parsed as a floating-point number |
 
-Ví dụ tách token:
+Example splitting tokens:
 
-```java
+````java
 import java.util.Scanner;
 
 try (Scanner scanner = new Scanner("red green blue")) {
@@ -158,15 +158,15 @@ try (Scanner scanner = new Scanner("red green blue")) {
         System.out.println(scanner.next());
     }
 }
-```
+````
 
-Kết quả là ba token `red`, `green`, `blue`. Scanner không tự biết cấu trúc nghiệp vụ của dữ liệu; delimiter mặc định chỉ là whitespace.
+The output consists of three tokens: `red`, `green`, `blue`. Scanner has no inherent knowledge of business data structures; the default delimiter is simply whitespace.
 
-### 4.1. Đổi delimiter
+### 4.1. Changing the Delimiter
 
-Có thể dùng biểu thức chính quy để xác định dấu phân cách:
+A regular expression can specify the delimiter:
 
-```java
+````java
 import java.util.Scanner;
 
 String record = "alice,42,active";
@@ -180,44 +180,44 @@ try (Scanner scanner = new Scanner(record)) {
 
     System.out.println(name + " / " + age + " / " + status);
 }
-```
+````
 
-`useDelimiter` nhận một regex, không phải chuỗi delimiter literal trong mọi trường hợp. Nếu delimiter có ký tự đặc biệt của regex như dấu chấm hoặc dấu gạch đứng, cần escape hoặc dùng `Pattern.quote`.
+`useDelimiter` takes a regex, not necessarily a literal delimiter string in all cases. If the delimiter contains regex special characters like a dot or pipe, escape them or use `Pattern.quote`.
 
-`nextLine()` có ngữ nghĩa riêng: nó trả phần còn lại của dòng, không tách theo delimiter token hiện tại. Điều này giải thích vì sao trộn `nextInt()` và `nextLine()` có thể khiến chương trình nhận một dòng rỗng ngoài dự kiến.
+`nextLine()` has its own semantics: it returns the rest of the line, not splitting by the current token delimiter. This explains why mixing `nextInt()` and `nextLine()` can cause a program to read an unexpected empty line.
 
-### 4.2. Tránh lỗi khi trộn nextInt và nextLine
+### 4.2. Avoiding Pitfalls When Mixing nextInt and nextLine
 
-Ví dụ:
+Example:
 
-```java
+````java
 try (Scanner scanner = new Scanner("25\nNguyen Van A\n")) {
     int age = scanner.nextInt();
-    String name = scanner.nextLine(); // Có thể chỉ nhận phần còn lại sau 25: ""
+    String name = scanner.nextLine(); // May only get the remainder after 25: ""
 }
-```
+````
 
-`nextInt()` chỉ tiêu thụ token `25`; ký tự newline còn lại vẫn ở trong input. Lệnh `nextLine()` tiếp theo lấy phần còn lại của dòng đó, thường là chuỗi rỗng.
+`nextInt()` consumes only the token `25`; the trailing newline character remains in the input. The subsequent `nextLine()` call consumes the rest of that line, usually an empty string.
 
-Có thể bỏ phần còn lại của dòng trước khi đọc dòng tiếp theo:
+You can discard the rest of the line before reading the next line:
 
-```java
+````java
 try (Scanner scanner = new Scanner("25\nNguyen Van A\n")) {
     int age = scanner.nextInt();
-    scanner.nextLine(); // Bỏ phần còn lại của dòng chứa số.
+    scanner.nextLine(); // Discard the remainder of the line containing the number.
     String name = scanner.nextLine();
 }
-```
+````
 
-Một cách khác là đọc tất cả theo dòng rồi phân tích từng trường; cách này thường dễ kiểm soát hơn với dữ liệu nhập theo record.
+Another approach is to read everything line by line and parse fields per line; this is often easier to control for record-based input.
 
-## 5. Phân biệt lỗi token với lỗi charset
+## 5. Distinguishing Token Errors from Charset Errors
 
-### 5.1. InputMismatchException: token không đúng kiểu hoặc ngoài phạm vi
+### 5.1. InputMismatchException: Token Does Not Match Type or Range
 
-`nextInt()` ném `InputMismatchException` nếu token kế tiếp không khớp cú pháp số nguyên hoặc giá trị nằm ngoài phạm vi `int`. `InputMismatchException` là lớp con của `NoSuchElementException`, nhưng biểu thị trường hợp token có tồn tại mà không khớp kiểu yêu cầu.
+`nextInt()` throws `InputMismatchException` if the next token does not match integer syntax or the value is out of `int` range. `InputMismatchException` is a subclass of `NoSuchElementException`, representing the case where a token exists but does not match the requested type.
 
-```java
+````java
 import java.util.InputMismatchException;
 import java.util.Scanner;
 
@@ -225,21 +225,21 @@ try (Scanner scanner = new Scanner("abc 42")) {
     try {
         int value = scanner.nextInt();
     } catch (InputMismatchException e) {
-        // Token "abc" không phải số nguyên hợp lệ.
+        // Token "abc" is not a valid integer.
         String invalidToken = scanner.next();
-        System.out.println("Token không hợp lệ: " + invalidToken);
+        System.out.println("Invalid token: " + invalidToken);
     }
 
     int nextValue = scanner.nextInt();
     System.out.println(nextValue); // 42
 }
-```
+````
 
-Khi `nextInt()` ném `InputMismatchException`, token gây lỗi **không bị tiêu thụ**. Nếu vòng lặp chỉ gọi lại `nextInt()` mà không bỏ qua hoặc xử lý token, chương trình có thể lặp vô hạn trên cùng một token.
+When `nextInt()` throws `InputMismatchException`, the offending token is **not consumed**. If a loop simply calls `nextInt()` again without skipping or handling the token, the program can loop infinitely on the same token.
 
-Có thể kiểm tra trước:
+You can check ahead of time:
 
-```java
+````java
 while (scanner.hasNext()) {
     if (scanner.hasNextInt()) {
         int value = scanner.nextInt();
@@ -249,27 +249,27 @@ while (scanner.hasNext()) {
         reportInvalidToken(invalid);
     }
 }
-```
+````
 
-`hasNextInt()` không tiêu thụ token; `next()` trong nhánh lỗi mới bỏ token đó để vòng lặp tiếp tục.
+`hasNextInt()` does not consume the token; `next()` in the error branch consumes and discards that token so the loop advances.
 
-### 5.2. NoSuchElementException: không còn dữ liệu
+### 5.2. NoSuchElementException: No More Data
 
-`next()`, `nextInt()` hoặc phương thức `next...()` tương ứng có thể ném `NoSuchElementException` nếu không còn token phù hợp. Đây là trạng thái hết input, khác với việc token tồn tại nhưng sai định dạng.
+`next()`, `nextInt()`, or a corresponding `next...()` method can throw `NoSuchElementException` if no matching token remains. This indicates exhausted input, distinct from a token existing with the wrong format.
 
-Dùng `hasNext...()` khi cần kiểm tra trước khi đọc. Với nguồn tương tác như bàn phím hoặc socket, thao tác kiểm tra có thể chờ dữ liệu mới; không phải lúc nào nó cũng trả về ngay.
+Use `hasNext...()` when checking before reading. With interactive sources like a keyboard or socket, lookahead operations may block waiting for new data; they do not always return immediately.
 
-### 5.3. IllegalStateException: Scanner đã đóng
+### 5.3. IllegalStateException: Scanner Is Closed
 
-Sau khi gọi `close()`, các thao tác đọc tiếp theo trên Scanner ném `IllegalStateException`. Không tái sử dụng Scanner sau khi đóng.
+After calling `close()`, subsequent read operations on Scanner throw `IllegalStateException`. Do not reuse a Scanner after closing it.
 
-### 5.4. IOException từ nguồn đầu vào
+### 5.4. IOException from the Input Source
 
-Scanner xử lý `IOException` từ `Readable` như kết thúc input. Lỗi I/O gần nhất có thể truy xuất bằng `scanner.ioException()`.
+Scanner treats an `IOException` from its `Readable` as end of input. The most recent I/O error can be retrieved with `scanner.ioException()`.
 
-Điều này khác với `InputMismatchException`: một bên là lỗi đọc nguồn, bên kia là token đã đọc được nhưng không phân tích được thành kiểu yêu cầu.
+This differs from `InputMismatchException`: one is a source reading error, while the other is a token that was read successfully but could not be parsed into the requested type.
 
-```java
+````java
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -288,26 +288,26 @@ try (Scanner scanner = new Scanner(
 } catch (IOException e) {
     reportReadFailure(e);
 }
-```
+````
 
-Với Scanner trên file, kiểm tra `ioException()` sau khi tiêu thụ giúp phát hiện lỗi I/O bị Scanner giữ lại thay vì ném trực tiếp từ `next...()`.
+With a Scanner over a file, checking `ioException()` after consumption catches I/O errors held by Scanner rather than thrown directly from `next...()`.
 
-## 6. Malformed bytes: Scanner có thể không báo như lỗi token
+## 6. Malformed Bytes: Scanner Might Not Report Them as Token Errors
 
-Charset được chọn ở constructor Scanner quyết định cách giải mã byte. Tuy nhiên, các constructor Scanner nhận `InputStream`, `File` hoặc `Path` cùng `Charset` không cung cấp tham số để cấu hình `CodingErrorAction` cho decoder.
+The charset chosen in the Scanner constructor determines how bytes are decoded. However, Scanner constructors taking `InputStream`, `File`, or `Path` along with `Charset` do not offer a parameter to configure `CodingErrorAction` on the decoder.
 
-Với các chuỗi byte không hợp lệ, decoder ở tầng `InputStreamReader` thông thường có thể thay thế bằng ký tự thay thế thay vì làm cho Scanner ném `InputMismatchException`. Kết quả là:
+For invalid byte sequences, the decoder in a typical `InputStreamReader` layer may substitute the replacement character rather than causing Scanner to throw `InputMismatchException`. As a result:
 
-- Token có thể chứa ký tự `�` (replacement character).
-- Token không khớp cú pháp mong đợi.
-- Scanner có thể báo lỗi token, dù nguyên nhân ban đầu là byte không hợp lệ.
-- Nếu dữ liệu sai nằm ở trường văn bản không được parse thành số, lỗi có thể không lộ rõ ngay.
+- A token may contain `�` (replacement character).
+- The token fails to match expected syntax.
+- Scanner might report a token error, even though the root cause was invalid bytes.
+- If the corrupted data sits in a text field not parsed as a number, the error may not surface immediately.
 
-Không nên coi `InputMismatchException` là bằng chứng chắc chắn rằng charset đúng. Nếu ứng dụng cần xác thực dữ liệu byte nghiêm ngặt, hãy cấu hình decoder ở tầng trước Scanner.
+Do not treat `InputMismatchException` as definitive proof that the charset is right. If the application requires strict byte validation, configure a decoder at the layer before Scanner.
 
-### 6.1. Decode nghiêm ngặt bằng CharsetDecoder
+### 6.1. Strict Decoding with CharsetDecoder
 
-```java
+````java
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.CodingErrorAction;
@@ -329,27 +329,27 @@ try (var scanner = new Scanner(
         process(scanner.nextLine());
     }
 
-    // Scanner giữ IOException từ Reader và coi nó như kết thúc input.
+    // Scanner retains IOException from Reader and treats it as end of input.
     IOException decodeOrReadFailure = scanner.ioException();
     if (decodeOrReadFailure != null) {
         throw decodeOrReadFailure;
     }
 }
-```
+````
 
-`CodingErrorAction.REPORT` yêu cầu decoder báo lỗi khi gặp chuỗi byte malformed hoặc không thể ánh xạ. `InputStreamReader` phát sinh ngoại lệ I/O khi đọc tới vùng byte lỗi. Scanner có thể ghi nhận lỗi này trong `ioException()` và ngừng đọc như thể đã hết input; vì vậy phải kiểm tra `ioException()` sau khi tiêu thụ stream.
+`CodingErrorAction.REPORT` instructs the decoder to report errors on malformed or unmappable byte sequences. `InputStreamReader` raises an I/O exception when reaching the corrupted byte region. Scanner may store this error in `ioException()` and stop reading as if input ended; therefore, check `ioException()` after consuming the stream.
 
-Nếu chỉ dùng `new Scanner(path, StandardCharsets.UTF_8)`, Scanner có charset rõ ràng nhưng không cho ứng dụng chọn chế độ `REPORT` ở constructor. Hãy chọn pipeline decoder riêng khi yêu cầu nghiệp vụ bắt buộc từ chối byte lỗi.
+If you only use `new Scanner(path, StandardCharsets.UTF_8)`, Scanner has an explicit charset, but does not let the application select `REPORT` mode in the constructor. Choose a separate decoder pipeline when business requirements mandate rejecting bad bytes.
 
-## 7. Locale và radix: quy tắc diễn giải giá trị không phải charset
+## 7. Locale and Radix: Value Interpretation Rules That Are Not Charset
 
-Charset quyết định byte thành ký tự. Sau đó, Scanner còn phải phân tích token số theo locale và radix.
+Charset turns bytes into characters. Afterward, Scanner also parses numeric tokens according to locale and radix.
 
-### 7.1. Locale ảnh hưởng cách đọc số
+### 7.1. Locale Affects Number Parsing
 
-`nextDouble()` và các phương thức phân tích số có xét locale. Nếu không gọi `useLocale`, Scanner lấy locale mặc định của nhóm `FORMAT` tại thời điểm tạo Scanner. Ví dụ dấu thập phân và dấu phân nhóm có thể khác giữa các locale:
+`nextDouble()` and numeric parsing methods take locale into account. If `useLocale` is not called, Scanner takes the default `FORMAT` locale at the time Scanner is constructed. For instance, decimal points and grouping separators can differ across locales:
 
-```java
+````java
 import java.util.Locale;
 import java.util.Scanner;
 
@@ -358,17 +358,17 @@ try (Scanner scanner = new Scanner("3.14")) {
     double value = scanner.nextDouble();
     System.out.println(value);
 }
-```
+````
 
-Nếu dữ liệu được quy định theo dấu thập phân dấu chấm, hãy chọn locale tường minh phù hợp, ví dụ `Locale.US` hoặc `Locale.ROOT` tùy định dạng. Không dựa vào locale mặc định của máy người dùng cho một file hoặc giao thức có định dạng cố định.
+If data uses a dot as the decimal separator, explicitly choose a matching locale such as `Locale.US` or `Locale.ROOT` depending on the format. Do not rely on the user's machine default locale for a file or protocol with a fixed format.
 
-Locale không thay charset. Một file UTF-8 hợp lệ vẫn có thể chứa token số không khớp locale hiện tại.
+Locale does not replace charset. A valid UTF-8 file can still contain numeric tokens that do not match the current locale.
 
-### 7.2. Radix ảnh hưởng cách phân tích số nguyên
+### 7.2. Radix Affects Integer Parsing
 
-Radix là cơ số số học, thường là 10, 16 hoặc 8. Nó khác hoàn toàn với charset và locale:
+Radix is the numeric base, commonly 10, 16, or 8. It is completely distinct from charset and locale:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
 
@@ -378,46 +378,46 @@ try (Scanner scanner = new Scanner("FF 100")) {
     int first = scanner.nextInt();  // 255
     int second = scanner.nextInt(); // 256
 }
-```
+````
 
-Nếu chỉ một trường dùng radix khác, có thể truyền radix trực tiếp vào `nextInt(radix)` thay vì thay trạng thái Scanner cho toàn bộ lần đọc.
+If only a single field uses another radix, pass the radix directly to `nextInt(radix)` rather than mutating Scanner's state for the entire read.
 
-| Khái niệm | Ví dụ | Ảnh hưởng |
+| Concept | Example | Effect |
 | --- | --- | --- |
-| Charset | UTF-8, ISO-8859-1 | Byte thành ký tự |
-| Delimiter | whitespace, dấu phẩy | Tách ký tự thành token |
-| Locale | `Locale.US`, `Locale.GERMANY` | Cách diễn giải số có quy ước địa phương |
-| Radix | 10, 16, 8 | Cơ số của số nguyên |
+| Charset | UTF-8, ISO-8859-1 | Bytes to characters |
+| Delimiter | whitespace, comma | Splitting characters into tokens |
+| Locale | `Locale.US`, `Locale.GERMANY` | How numbers with regional conventions are interpreted |
+| Radix | 10, 16, 8 | Base of integers |
 
-## 8. Đọc dữ liệu console và vòng đời System.in
+## 8. Reading Console Data and the Lifecycle of System.in
 
-Có thể tạo Scanner từ `System.in`:
+You can create a Scanner from `System.in`:
 
-```java
+````java
 import java.util.Scanner;
 
 Scanner scanner = new Scanner(System.in);
-```
+````
 
-Nhưng constructor này sử dụng default charset của JVM. Với đầu vào terminal, encoding của console có thể có quy tắc riêng. Nếu ứng dụng biết rõ charset của dữ liệu stdin, hãy truyền charset đó:
+However, this constructor uses the JVM's default charset. For terminal input, console encoding may follow separate rules. If the application knows the exact charset of stdin data, pass that charset:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 
 Scanner scanner = new Scanner(System.in, StandardCharsets.UTF_8);
-```
+````
 
-Nếu chương trình tương tác trực tiếp với console, JDK hiện đại cung cấp `System.console()` khi có console tương ứng; `Console.charset()` cho biết charset của console. Cần kiểm tra `System.console()` có thể trả về `null` trong IDE, service, pipeline hoặc môi trường không gắn console.
+If a program interacts directly with a console, modern JDKs provide `System.console()` when an associated console exists; `Console.charset()` reports the console's charset. Check for `null`, as `System.console()` may return `null` in IDEs, services, pipelines, or non-console environments.
 
-Một điểm quan trọng về tài nguyên: `Scanner.close()` đóng nguồn bên dưới nếu nguồn đó có thể đóng. Vì vậy, đóng Scanner bọc `System.in` cũng đóng `System.in`. Không nên tạo một Scanner mới cho mỗi phương thức rồi đóng nó nếu các phần khác của ứng dụng còn cần đọc stdin. Với chương trình console nhỏ, có thể giữ một Scanner dùng chung trong suốt vòng đời chương trình và chỉ đóng khi thật sự kết thúc việc đọc.
+An important resource point: `Scanner.close()` closes the underlying source if that source is closeable. Thus, closing a Scanner wrapping `System.in` also closes `System.in`. Do not create a new Scanner per method and close it if other parts of the application still need to read stdin. For small console programs, you can keep a shared Scanner for the lifetime of the program and close it only when reading is truly finished.
 
-Với file hoặc stream riêng do phương thức sở hữu, dùng try-with-resources để đóng Scanner và nguồn bên dưới đúng lúc.
+For private files or streams owned by a method, use try-with-resources to close Scanner and its underlying source promptly.
 
-## 9. Ví dụ hoàn chỉnh: đọc file CSV đơn giản theo hợp đồng UTF-8
+## 9. Complete Example: Reading a Simple CSV File Under a UTF-8 Contract
 
-Ví dụ minh họa một file UTF-8, mỗi dòng có ba trường phân tách bằng dấu phẩy. Đây là ví dụ parsing đơn giản, không thay thế parser CSV đầy đủ vì CSV thực tế còn có dấu nháy, dấu phẩy nằm trong trường và newline bên trong quoted field.
+This example illustrates a UTF-8 file where each line has three comma-separated fields. This is a simple parsing example and does not replace a full CSV parser, because real CSV also has quotes, commas inside fields, and newlines inside quoted fields.
 
-```java
+````java
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -442,14 +442,14 @@ public class ScannerCsvDemo {
                     String name = fields.next();
 
                     if (!fields.hasNextInt()) {
-                        System.err.println("Age không hợp lệ trong dòng: " + line);
+                        System.err.println("Invalid age in line: " + line);
                         continue;
                     }
 
                     int age = fields.nextInt();
 
                     if (!fields.hasNext()) {
-                        System.err.println("Thiếu status trong dòng: " + line);
+                        System.err.println("Missing status in line: " + line);
                         continue;
                     }
 
@@ -460,37 +460,37 @@ public class ScannerCsvDemo {
 
             IOException sourceFailure = scanner.ioException();
             if (sourceFailure != null) {
-                throw new IOException("Lỗi khi đọc file CSV", sourceFailure);
+                throw new IOException("Error reading CSV file", sourceFailure);
             }
         } catch (IOException e) {
-            System.err.println("Không thể xử lý file: " + e.getMessage());
+            System.err.println("Cannot process file: " + e.getMessage());
         }
     }
 }
-```
+````
 
-Scanner ngoài đọc byte từ file bằng UTF-8 và tách dòng. Scanner bên trong nhận `String` đã decode, nên không cần charset. Delimiter dấu phẩy được áp dụng cho trường trong mỗi dòng. `hasNextInt()` kiểm tra tuổi trước khi gọi `nextInt()` để tránh lỗi token.
+The outer Scanner reads bytes from the file in UTF-8 and splits lines. The inner Scanner receives an already-decoded `String`, so it needs no charset. The comma delimiter is applied to fields within each line. `hasNextInt()` validates the age before calling `nextInt()` to avoid token errors.
 
-Nếu file CSV có quoted fields hoặc quy tắc escape chuẩn, nên dùng thư viện CSV chuyên dụng thay vì tự tách mỗi dòng bằng Scanner.
+If the CSV file contains quoted fields or standard escape rules, use a dedicated CSV library instead of splitting each line with Scanner.
 
-## 10. Kiểm thử theo từng loại lỗi
+## 10. Testing by Error Category
 
-Một bộ kiểm thử hữu ích cần tách các lớp nguyên nhân:
+A useful test suite isolates the classes of root causes:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| File UTF-8 có tiếng Việt | Giải mã đúng khi dùng `StandardCharsets.UTF_8` |
-| File theo ISO-8859-1 | Phải truyền ISO-8859-1 |
-| Token `"abc"` đọc bằng `nextInt()` | `InputMismatchException` |
-| Hết token rồi gọi `next()` | `NoSuchElementException` |
-| Scanner đã đóng rồi gọi `next()` | `IllegalStateException` |
-| Số `"3,14"` với locale không phù hợp | Không parse theo quy tắc số mong đợi |
-| Radix 16 với token `"FF"` | Giá trị 255 |
-| Byte malformed khi dùng decoder `REPORT` | Reader báo lỗi; Scanner ghi nhận qua `ioException()` |
+| UTF-8 file with Vietnamese | Decodes properly when using `StandardCharsets.UTF_8` |
+| ISO-8859-1 file | Must pass ISO-8859-1 |
+| Token `"abc"` read with `nextInt()` | `InputMismatchException` |
+| Calling `next()` after tokens are exhausted | `NoSuchElementException` |
+| Calling `next()` on a closed Scanner | `IllegalStateException` |
+| Number `"3,14"` with mismatched locale | Fails to parse under expected numeric rules |
+| Radix 16 with token `"FF"` | Value 255 |
+| Malformed bytes using `REPORT` decoder | Reader reports error; Scanner records via `ioException()` |
 
-Ví dụ kiểm tra token sai và khôi phục:
+Example testing a bad token and recovering:
 
-```java
+````java
 import java.util.InputMismatchException;
 import java.util.Scanner;
 
@@ -505,27 +505,26 @@ try (Scanner scanner = new Scanner("not-a-number 12")) {
     int valid = scanner.nextInt();
     System.out.println(valid); // 12
 }
-```
+````
 
-Khi kiểm thử charset, xác minh nội dung Unicode hoặc byte đầu vào theo encoding đã quy định. Khi kiểm thử locale, tạo token số có dấu thập phân/nhóm cụ thể và gọi `useLocale` tường minh. Khi kiểm thử lỗi token, giữ nguyên charset hợp lệ để không trộn hai nguyên nhân.
+When testing charset, verify Unicode content or input bytes against the specified encoding. When testing locale, create numeric tokens with specific decimal/grouping separators and call `useLocale` explicitly. When testing token errors, keep the charset valid so the two causes are not mixed.
 
-## 11. Những nhận định dễ nhầm
+## 11. Common Misconceptions
 
-- **“Java 18 dùng UTF-8 mặc định nên `new Scanner(input)` luôn là lựa chọn tốt.”** Không nhất thiết. API vẫn phụ thuộc default charset; truyền charset theo hợp đồng dữ liệu rõ ràng hơn.
-- **“Scanner(String) cần charset.”** Sai. Chuỗi đã là ký tự Java; charset chỉ cần ở bước chuyển byte thành ký tự.
-- **“Locale quyết định cách giải mã byte.”** Sai. Locale chỉ tác động việc phân tích giá trị có quy ước địa phương sau khi đã có ký tự.
-- **“InputMismatchException nghĩa là file bị sai charset.”** Không. Nó chỉ cho biết token hiện tại không khớp kiểu hoặc phạm vi; nguyên nhân có thể là dữ liệu sai, locale hoặc radix.
-- **“hasNextInt() tiêu thụ token.”** Sai. Phương thức kiểm tra trước, token vẫn còn cho `nextInt()` hoặc `next()`.
-- **“Scanner tự đóng khi gọi count hoặc hết dữ liệu.”** Scanner không phải Stream; phải đóng Scanner theo quyền sở hữu nguồn.
-- **“Scanner luôn ném IOException khi nguồn đọc lỗi.”** Sai. Scanner giữ lỗi gần nhất trong `ioException()` và có thể coi lỗi đó như kết thúc input.
-- **“Truyền Charset cho Scanner đồng nghĩa có thể yêu cầu decoder REPORT.”** Sai. Nếu cần kiểm soát hành vi malformed/unmappable, cấu hình `CharsetDecoder` ở Reader bên dưới.
-- **“nextLine() giống next() nhưng lấy token dài hơn.”** Sai. `nextLine()` lấy phần còn lại của dòng, độc lập với delimiter token.
+- **"Java 18 uses UTF-8 by default, so `new Scanner(input)` is always a good choice."** Not necessarily. The API still depends on the default charset; passing the charset per the data contract is clearer.
+- **"Scanner(String) needs a charset."** False. The string is already Java characters; a charset is only needed when converting bytes to characters.
+- **"Locale determines how bytes are decoded."** False. Locale only affects parsing region-specific values after characters already exist.
+- **"InputMismatchException means the file has the wrong charset."** No. It only indicates the current token does not match the type or range; the cause could be bad data, locale, or radix.
+- **"hasNextInt() consumes the token."** False. The method peeks ahead; the token remains for `nextInt()` or `next()`.
+- **"Scanner closes itself when calling count or reaching end of data."** Scanner is not a Stream; you must close Scanner according to source ownership.
+- **"Scanner always throws IOException when the input source fails."** False. Scanner holds the latest error in `ioException()` and can treat that error as end of input.
+- **"Passing Charset to Scanner means you can request a REPORT decoder."** False. To control malformed/unmappable behavior, configure a `CharsetDecoder` on an underlying Reader.
+- **"nextLine() is like next() but grabs a longer token."** False. `nextLine()` reads the remainder of the line, independent of token delimiters.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Scanner — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Scanner.html): constructor nhận `Charset`, token, locale, radix, `ioException()` và vòng đời.
-- [CharsetDecoder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): `CodingErrorAction.REPORT` và xử lý byte malformed/unmappable.
-- [InputStreamReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStreamReader.html): giải mã byte theo charset hoặc decoder.
-- [Locale — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): locale và các quy tắc định dạng.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi default charset từ Java 18 và các điểm tương thích.
-
+- [Scanner — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Scanner.html): constructors taking `Charset`, tokens, locale, radix, `ioException()`, and lifecycle.
+- [CharsetDecoder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html): `CodingErrorAction.REPORT` and handling malformed/unmappable bytes.
+- [InputStreamReader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStreamReader.html): decoding bytes by charset or decoder.
+- [Locale — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): locales and formatting rules.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change from Java 18 and compatibility notes.

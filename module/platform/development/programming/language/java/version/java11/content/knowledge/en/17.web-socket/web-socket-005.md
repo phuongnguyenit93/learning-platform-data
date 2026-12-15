@@ -1,24 +1,24 @@
-# WebSocket: Phân mảnh, cờ last và lắp ghép nội dung trong Java 11+
+# WebSocket: Fragmentation, the `last` Flag, and Content Assembly in Java 11+
 
-> **Phạm vi:** WebSocket client chuẩn `java.net.http.WebSocket` của Java 11. Một thông điệp text/binary có thể được gửi hoặc nhận qua nhiều phần; cờ `last` báo phần hiện tại có kết thúc **thông điệp** hay chưa. Bài học tập trung vào `WebSocket.Listener.onText`, `onBinary`, `WebSocket.sendText`, `sendBinary`, cách ghép thông điệp, kiểm soát kích thước và vòng đời dữ liệu. Các API này được hỗ trợ trên JDK hiện đại; không dùng thư viện WebSocket đã lỗi thời.
+> **Scope:** Standard Java 11 WebSocket client `java.net.http.WebSocket`. A text or binary message may be sent or received in multiple parts; the `last` flag indicates whether the current part ends the **message**. This lesson focuses on `WebSocket.Listener.onText`, `onBinary`, `WebSocket.sendText`, `sendBinary`, message assembly, size control, and data lifetimes. These APIs are supported on modern JDKs; do not use obsolete WebSocket libraries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **WebSocket message**, **phần dữ liệu** mà API Java callback chuyển đến và **frame** trong giao thức WebSocket.
-2. Hiểu `last=false` nghĩa là **chưa kết thúc message** và `last=true` nghĩa là **đã đến phần cuối của message**.
-3. Lắp ghép text bằng `StringBuilder` trong `onText(WebSocket, CharSequence, boolean)` mà không phát sự kiện nghiệp vụ quá sớm.
-4. Lắp ghép binary bằng `ByteArrayOutputStream` hoặc stream/file; chỉ đọc từ `ByteBuffer.position()` đến `limit()`.
-5. Nắm hợp đồng vòng đời `CharSequence`/`ByteBuffer`, `CompletionStage<?>` và quy tắc `request(n)` để không giữ tham chiếu dữ liệu sắp được client thu hồi.
-6. Gửi từng phần bằng `sendText(data, last)`/`sendBinary(data, last)`, nối các lần gửi qua `CompletableFuture` để tránh gửi chồng chéo.
-7. Xử lý ping/pong xen giữa các phần, message rỗng, nhiều message liên tiếp, `onClose`/`onError` khi còn dữ liệu dang dở.
-8. Đặt giới hạn kích thước, thời gian và số kết nối để tránh tăng heap vì một message quá lớn.
-9. Chạy hai chương trình Java 11+ độc lập, không cần mạng ngoài: một chương trình kiểm listener lắp ghép, một chương trình kiểm quy trình gửi. Các chương trình dùng **WebSocket mô phỏng** để kiểm logic Java; chúng **không giả lập đầy đủ handshake và framing trên dây**.
+1. Distinguish a **WebSocket message**, a **data chunk** delivered to a Java API callback, and a **frame** in the WebSocket protocol.
+2. Understand that `last=false` means **the message has not ended yet** and `last=true` means **the final part of the message has arrived**.
+3. Assemble text using `StringBuilder` inside `onText(WebSocket, CharSequence, boolean)` without emitting business events prematurely.
+4. Assemble binary using `ByteArrayOutputStream` or a stream/file; read only from `ByteBuffer.position()` to `limit()`.
+5. Master the lifecycle contract of `CharSequence`/`ByteBuffer`, `CompletionStage<?>`, and `request(n)` rules so you do not retain references to data about to be reclaimed by the client.
+6. Send parts using `sendText(data, last)`/`sendBinary(data, last)`, chaining sends via `CompletableFuture` to avoid overlapping sends.
+7. Handle ping/pong interleaved between fragments, empty messages, consecutive messages, and `onClose`/`onError` while partial data remains.
+8. Enforce size, time, and connection limits to prevent heap growth from an oversized message.
+9. Run two standalone Java 11+ programs requiring no external network: one testing listener assembly and one testing sending workflow. The programs use **simulated WebSockets** to test Java logic; they **do not fully simulate wire-level handshakes and framing**.
 
-## 2. Phân biệt message, fragment và callback
+## 2. Distinguishing Messages, Fragments, and Callbacks
 
-Một **WebSocket message** là đơn vị nội dung mà ứng dụng muốn gửi/nhận, có loại **text** hoặc **binary**. Trong giao thức WebSocket (RFC 6455), một message có thể được truyền trong một frame dữ liệu hoặc nhiều frame liên tiếp. Khi dùng Java API, ứng dụng làm việc chủ yếu với các lần gọi:
+A **WebSocket message** is the unit of content an application wants to send or receive, typed as **text** or **binary**. In the WebSocket protocol (RFC 6455), a message can be transmitted in a single data frame or multiple consecutive frames. When using the Java API, the application primarily works with invocations of:
 
 ~~~java
 CompletionStage<?> onText(
@@ -28,51 +28,51 @@ CompletionStage<?> onBinary(
         WebSocket webSocket, ByteBuffer data, boolean last);
 ~~~
 
-Đây là **chữ ký tóm lược** các callback của `WebSocket.Listener`, không phải tệp Java độc lập.
+These are **summarized callback signatures** of `WebSocket.Listener`, not a standalone Java file.
 
-**`last` phản ánh kết thúc message ở API**, không phải lời hứa rằng mỗi lần `onText`/`onBinary` trùng chính xác với một frame trên mạng. Java HTTP Client có thể chia dữ liệu nhận được cho listener thành nhiều lần gọi; không nên dựa vào số lượng callback, kích thước chunk hoặc ranh giới TCP packet để xác định ranh giới nghiệp vụ.
+**`last` reflects message completion in the API**, not a guarantee that each `onText`/`onBinary` call matches exactly one frame on the wire. The Java HTTP Client can split incoming data into multiple listener calls; never rely on callback count, chunk size, or TCP packet boundaries to determine business boundaries.
 
-Ví dụ ứng dụng nhận một message text có nội dung `Hello`:
+Example where the application receives a text message `"Hello"`:
 
 ~~~text
-Trường hợp A — một callback:
+Case A — single callback:
 onText("Hello", true)
                   |
-                  +--> message hoàn chỉnh: Hello
+                  +--> complete message: Hello
 
-Trường hợp B — nhiều callback:
-onText("Hel", false)  -- chưa phát message
-onText("lo",  true)   -- message hoàn chỉnh: Hello
+Case B — multiple callbacks:
+onText("Hel", false)  -- message not emitted yet
+onText("lo",  true)   -- complete message: Hello
 
-Trường hợp C — nhiều callback hơn:
-onText("H",   false)  -- chưa xong
-onText("ell", false)  -- chưa xong
-onText("o",   true)   -- message hoàn chỉnh: Hello
+Case C — even more callbacks:
+onText("H",   false)  -- not finished yet
+onText("ell", false)  -- not finished yet
+onText("o",   true)   -- complete message: Hello
 ~~~
 
-Cả ba cách giao cho listener trên đều biểu diễn **một message text hoàn chỉnh** cùng nội dung. Không được coi mỗi callback là một message riêng.
+All three listener delivery patterns above represent **one complete text message** with the same content. Never treat each callback as a separate message.
 
-### Bảng ý nghĩa của last
+### Table of `last` Meanings
 
-| Callback / lệnh gửi | `last=false` | `last=true` |
+| Callback / Send Call | `last=false` | `last=true` |
 | --- | --- | --- |
-| `Listener.onText(ws, data, last)` | Có thêm một phần text cho message hiện tại; tiếp tục tích lũy | Phần text cuối của message; lắp ghép và công bố một lần |
-| `Listener.onBinary(ws, data, last)` | Có thêm byte của message binary hiện tại; tiếp tục tích lũy | Phần binary cuối; kết thúc message |
-| `WebSocket.sendText(data, last)` | Bắt đầu/tiếp tục gửi text chưa kết thúc | Gửi phần cuối, kết thúc text message |
-| `WebSocket.sendBinary(data, last)` | Bắt đầu/tiếp tục gửi binary chưa kết thúc | Gửi phần cuối, kết thúc binary message |
+| `Listener.onText(ws, data, last)` | Another text part of the current message; keep accumulating | Final text part of the message; assemble and publish once |
+| `Listener.onBinary(ws, data, last)` | More bytes of the current binary message; keep accumulating | Final binary part; complete the message |
+| `WebSocket.sendText(data, last)` | Start/continue sending an incomplete text message | Send final part, completing the text message |
+| `WebSocket.sendBinary(data, last)` | Start/continue sending an incomplete binary message | Send final part, completing the binary message |
 
-Đừng dịch `last=false` là “frame lỗi” hoặc “message chưa nhận gì”. Nó chỉ báo **chưa kết thúc message**. `last=true` vẫn có thể đi cùng `data` rỗng (message rỗng hoặc phần cuối rỗng), tùy tình huống.
+Do not misinterpret `last=false` as a "corrupted frame" or "empty message". It simply signals **the message is not yet finished**. `last=true` can still arrive with empty `data` (an empty message or empty final chunk), depending on the situation.
 
-## 3. State machine của một message
+## 3. State Machine of a Message
 
-Với thông điệp text, có thể hình dung:
+For text messages, visualize it as:
 
 ~~~text
-      chưa có text message đang nhận
+      no text message currently being received
                     |
                     v
         +---------------------+
-        | StringBuilder rỗng  |
+        | Empty StringBuilder |
         +---------------------+
                     |
              onText(chunk, ?)
@@ -84,40 +84,40 @@ Với thông điệp text, có thể hình dung:
             false        true
              |            |
              v            v
-        chờ phần sau   tạo String hoàn chỉnh
+     wait for next     build complete String
              |            |
-             |         xử lý/phát message
+             |         process/emit message
              |            |
              |         reset StringBuilder
              |            |
              +-----<------+
 ~~~
 
-Quy tắc lõi:
+Core rules:
 
-1. Mỗi khi nhận phần text, **sao chép** nội dung vào bộ tích lũy hiện tại.
-2. Nếu `last=false`, **không** parse/dispatch như một message hoàn chỉnh.
-3. Nếu `last=true`, tạo kết quả cuối, đưa vào xử lý nghiệp vụ **một lần**, rồi **reset trạng thái** cho message tiếp theo.
-4. Nếu xảy ra lỗi hoặc đóng kết nối trước `last=true`, **không tự coi phần dang dở là message hoàn chỉnh**.
-5. Trước khi append, kiểm tra giới hạn kích thước và tài nguyên.
-6. Bảo đảm một bộ state thuộc về **một WebSocket**, hoặc có cơ chế phân biệt socket rõ ràng nếu một listener được dùng chung.
+1. Each time a text part is received, **copy** its content into the current accumulator.
+2. If `last=false`, do **not** parse/dispatch it as a complete message.
+3. If `last=true`, produce the final result, pass it to business processing **once**, then **reset state** for the next message.
+4. If an error or connection closure happens before `last=true`, **do not treat the partial data as a complete message**.
+5. Before appending, check size and resource limits.
+6. Ensure one state instance belongs to **one WebSocket**, or clearly partition by socket if a listener is shared.
 
-Với binary, thay `StringBuilder` bằng bộ tích lũy byte hoặc output stream/file. Cờ `last` có cùng ý nghĩa kết thúc một **binary message**.
+For binary, replace `StringBuilder` with a byte accumulator or output stream/file. The `last` flag carries the same meaning of ending a **binary message**.
 
-### Nhiều message liên tiếp
+### Multiple Consecutive Messages
 
 ~~~text
 onText("A", true)       -> message #1: "A"
-onText("B", false)      -> chưa xong message #2
+onText("B", false)      -> message #2 not finished yet
 onText("C", true)       -> message #2: "BC"
-onText("", true)        -> message #3: "" (message rỗng)
+onText("", true)        -> message #3: "" (empty message)
 ~~~
 
-Không để ký tự của message trước lưu lại trong buffer khi bắt đầu message mới. Lỗi quên reset có thể biến `"A"` và `"BC"` thành nội dung sai `"ABC"` hoặc tạo message trùng.
+Do not leave characters from the previous message in the buffer when starting a new message. Forgetting to reset can merge `"A"` and `"BC"` into the wrong content `"ABC"` or produce duplicate messages.
 
-## 4. Listener.onText: nối đúng, không giữ CharSequence gốc
+## 4. Listener.onText: Appending Properly Without Keeping the Original CharSequence
 
-Callback từ Java 11:
+Callback from Java 11:
 
 ~~~java
 @Override
@@ -136,26 +136,26 @@ public CompletionStage<?> onText(
 }
 ~~~
 
-**Đây là đoạn minh họa**, cần có `StringBuilder text`, method `handleWholeText`, imports và lớp implements `WebSocket.Listener`.
+**This is an illustrative snippet**; it requires `StringBuilder text`, method `handleWholeText`, imports, and a class implementing `WebSocket.Listener`.
 
-Điều quan trọng:
+Important details:
 
-- `data` là **CharSequence**, không được giả định luôn là `String`. `StringBuilder.append(CharSequence)` nhận được nhiều implementation của `CharSequence`.
-- Javadoc của `onText` đảm bảo dữ liệu được giao ở dạng **chuỗi UTF-16 hợp lệ**. Không tự thực hiện `new String(data.getBytes(...))` vì `CharSequence` không có phương thức `getBytes` chung và không cần giải mã lại byte đã được HTTP Client chuyển thành text.
-- `StringBuilder.append(data)` **sao chép nội dung** vào accumulator. Việc này phù hợp với cảnh báo vòng đời `CharSequence`: sau khi `CompletionStage` do callback trả về hoàn thành, WebSocket được phép **thu hồi/tái sử dụng** đối tượng dữ liệu. Không lưu nguyên tham chiếu `data` vào list và đọc nó mãi về sau.
-- `text.toString()` tạo `String` độc lập cho tầng xử lý. Khi callback `last=true`, reset builder **trước hoặc sau khi dispatch** tùy hợp đồng; không để một handler xử lý message sau vô tình append vào builder cũ.
-- Nếu handler chạy bất đồng bộ, hãy trao cho nó **bản sao độc lập** `String`, không đưa một `StringBuilder` có thể bị thay đổi trong lúc tác vụ đang chạy.
-- Vì `StringBuilder` không thread-safe, trạng thái phải thuộc listener/socket có tính tuần tự theo hợp đồng callback. **Không dùng một StringBuilder dùng chung cho nhiều WebSocket** nếu không khóa/phân vùng.
-- `webSocket.request(1)` ở cuối callback cho phép gọi callback nhận tiếp theo. Nếu quên, listener có thể dừng nhận khi demand trở về 0.
-- `return null` hợp lệ theo Javadoc listener: WebSocket xử lý như một `CompletionStage` đã hoàn thành bình thường. Chỉ làm vậy khi bạn **đã dùng xong dữ liệu callback** trước khi return; việc xử lý cả message trong background cần thiết kế ownership/queue/buffer riêng.
+- `data` is a **`CharSequence`**; never assume it is always a `String`. `StringBuilder.append(CharSequence)` accepts any `CharSequence` implementation.
+- The Javadoc for `onText` guarantees the delivered data is a **valid UTF-16 sequence**. Do not perform `new String(data.getBytes(...))` because `CharSequence` has no general `getBytes` method and there is no need to re-decode bytes already converted to text by HTTP Client.
+- `StringBuilder.append(data)` **copies the contents** into the accumulator. This honors the `CharSequence` lifecycle warning: once the `CompletionStage` returned by the callback completes, WebSocket is allowed to **reclaim/reuse** the data object. Never store the raw `data` reference in a list and read it later.
+- `text.toString()` creates an independent `String` for the processing layer. When `last=true`, reset the builder **before or after dispatch** per your contract; ensure a subsequent handler never accidentally appends to the old builder.
+- If the handler runs asynchronously, give it an **independent copy** `String`, not a `StringBuilder` that could be mutated while the task is running.
+- Because `StringBuilder` is not thread-safe, state must belong to a listener/socket subject to sequential callback guarantees. **Do not share a single `StringBuilder` across multiple WebSockets** without locking or partitioning.
+- `webSocket.request(1)` at the end of the callback permits the next receive callback. If forgotten, the listener can stop receiving when demand reaches 0.
+- `return null` is valid per the listener Javadoc: WebSocket treats it as a normally completed `CompletionStage`. Do this only when you are **done using the callback data** before returning; background processing of the whole message requires separate ownership/queue/buffer design.
 
-### Độ dài text cần đo đúng đơn vị
+### Measure Text Length in the Right Units
 
-`StringBuilder.length()` đo **đơn vị UTF-16**, không phải số byte UTF-8 và không hẳn số Unicode code point. Với emoji, số code unit có thể lớn hơn số code point. Nếu hợp đồng cho phép tối đa 1 MiB **byte UTF-8**, đếm `StringBuilder.length()` không phải bảo đảm chính xác; cần chọn chiến lược giới hạn theo byte sau encoding hoặc bảo vệ ở tầng nhận byte phù hợp.
+`StringBuilder.length()` measures **UTF-16 code units**, not UTF-8 byte count and not necessarily Unicode code points. With emoji, the code unit count can exceed the code point count. If a contract allows at most 1 MiB of **UTF-8 bytes**, counting `StringBuilder.length()` is not an exact guarantee; choose an encoded byte-limiting strategy or enforce protection at an appropriate byte-receiving layer.
 
-## 5. Listener.onBinary: ByteBuffer.position đến limit, không lấy toàn bộ array
+## 5. Listener.onBinary: ByteBuffer.position to limit, Never the Whole Array
 
-Khi nhận binary:
+When receiving binary:
 
 ~~~java
 @Override
@@ -163,7 +163,7 @@ public CompletionStage<?> onBinary(
         WebSocket webSocket, ByteBuffer data, boolean last) {
 
     byte[] piece = new byte[data.remaining()];
-    data.get(piece);            // Chỉ đọc [position, limit).
+    data.get(piece);            // Read only [position, limit).
     pendingBinary.write(piece, 0, piece.length);
 
     if (last) {
@@ -177,18 +177,18 @@ public CompletionStage<?> onBinary(
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần `ByteArrayOutputStream pendingBinary`, `handleWholeBinary` và imports. Phù hợp payload nhỏ và đã có hạn mức.
+This is an **illustrative snippet**, requiring `ByteArrayOutputStream pendingBinary`, `handleWholeBinary`, and imports. Suitable for small payloads with enforced limits.
 
-Với `ByteBuffer`:
+With `ByteBuffer`:
 
-- Dữ liệu hợp lệ nằm **từ `position()` (bao gồm) đến `limit()` (không bao gồm)**.
-- `remaining() == limit() - position()` là số byte của **phần đang giao**.
-- Không dùng `data.capacity()` hay `data.array().length` làm kích thước nội dung. Buffer có thể là **direct/read-only/sliced** hoặc có mảng nền lớn hơn phần dữ liệu; `array()` có thể ném `UnsupportedOperationException`.
-- `data.get(piece)` lấy đúng số byte đang còn và **tăng position**. Nếu cần giữ nguyên position của buffer trong thời gian callback, có thể đọc từ `data.asReadOnlyBuffer()`/`duplicate()`, nhưng bản duplicate vẫn chia sẻ vùng dữ liệu và không được giữ sau khi vòng đời callback kết thúc.
-- Java WebSocket được phép **thu hồi `ByteBuffer`** khi `CompletionStage` của `onBinary` hoàn tất; nên **sao chép phần cần giữ** trước khi hoàn thành stage.
-- `ByteArrayOutputStream` tích lũy byte trong heap; `toByteArray()` tạo **bản sao**. Với binary lớn, dùng stream/file/chunk processor và giới hạn kích thước thay vì tích lũy không giới hạn.
+- Valid data spans **from `position()` (inclusive) to `limit()` (exclusive)**.
+- `remaining() == limit() - position()` is the byte count of the **current chunk**.
+- Do not use `data.capacity()` or `data.array().length` as the content size. The buffer may be **direct/read-only/sliced** or backed by an array larger than the payload; `array()` can throw `UnsupportedOperationException`.
+- `data.get(piece)` reads the exact remaining bytes and **advances `position`**. If you need to preserve the buffer's position during the callback, read from `data.asReadOnlyBuffer()`/`duplicate()`, though the duplicate still shares backing memory and must not be retained past the callback's lifecycle.
+- Java WebSocket may **reclaim the `ByteBuffer`** once `onBinary`'s `CompletionStage` completes; **copy what you need to keep** before completing the stage.
+- `ByteArrayOutputStream` accumulates bytes on the heap; `toByteArray()` creates a **copy**. For large binary payloads, use streams/files/chunk processors with size limits instead of unbounded accumulation.
 
-### Ví dụ buffer có offset
+### Example of a Buffer with Offset
 
 ~~~java
 ByteBuffer part = ByteBuffer.wrap(
@@ -197,11 +197,11 @@ part.position(1);
 part.limit(3);
 ~~~
 
-Ở đây `part.remaining() == 2` và phần dữ liệu phải append là **byte 1 và byte 2**. Hai byte `99` ở đầu/cuối **không** thuộc fragment đang giao. Ví dụ chạy ở mục 8 có test chính xác tình huống này.
+Here `part.remaining() == 2` and the data to append consists of **byte 1 and byte 2**. The two `99` bytes at the start and end do **not** belong to the delivered fragment. The runnable example in Section 8 explicitly tests this case.
 
-## 6. onOpen, request(n) và CompletionStage: hai cơ chế độc lập
+## 6. onOpen, request(n), and CompletionStage: Two Independent Mechanisms
 
-`WebSocket.Listener` nhận data theo cơ chế **demand**. Khi một socket mới được xây dựng, bộ đếm demand ban đầu bằng 0; Java HTTP Client chỉ gọi các receive callback khi đã có demand.
+`WebSocket.Listener` receives data using a **demand** mechanism. When a new socket is constructed, the initial demand counter is 0; Java HTTP Client invokes receive callbacks only when demand exists.
 
 ~~~java
 @Override
@@ -210,63 +210,63 @@ public void onOpen(WebSocket webSocket) {
 }
 ~~~
 
-Đây là method có thể đặt trong `WebSocket.Listener`. Nếu không override, implementation mặc định `onOpen` cũng gọi `request(1)`. Nếu **đã override**, phải tự bảo đảm request phù hợp.
+This method can be placed inside `WebSocket.Listener`. If not overridden, the default `onOpen` implementation also calls `request(1)`. If **overridden**, you must ensure appropriate requests are made.
 
-### request(1) xin một *callback*, không phải một message
+### request(1) Requests One *Callback*, Not One Message
 
-`webSocket.request(1)` tăng khả năng nhận **một lần gọi receive callback**, không đảm bảo nhận được **một thông điệp hoàn chỉnh**. Callback được tính bao gồm `onText`, `onBinary`, `onPing`, `onPong` và `onClose`.
+`webSocket.request(1)` increases the allowance by **one receive callback invocation**, without guaranteeing delivery of **one complete message**. Counted callbacks include `onText`, `onBinary`, `onPing`, `onPong`, and `onClose`.
 
-Ví dụ:
+Example:
 
 ~~~text
 onOpen -> request(1)             demand +1
 
-onText("Hel", false)             dùng 1 callback
+onText("Hel", false)             uses 1 callback
     -> request(1)               demand +1
 
-onPing(...)                      dùng 1 callback
+onPing(...)                      uses 1 callback
     -> request(1)               demand +1
 
-onText("lo", true)               dùng 1 callback
+onText("lo", true)               uses 1 callback
     -> request(1)               demand +1
 ~~~
 
-Nếu callback `onPing` được bạn override nhưng **quên gọi `request(1)`**, dòng nhận tiếp theo có thể không được gọi khi demand đã về 0. Ping và pong là **control messages**, không phải fragment text/binary; không append nội dung ping/pong vào message accumulator.
+If you override `onPing` and **forget to call `request(1)`**, subsequent receives may stop being delivered once demand hits 0. Ping and pong are **control messages**, not text/binary fragments; do not append ping/pong contents into message accumulators.
 
-### CompletionStage quản lý vòng đời dữ liệu, không thay request
+### CompletionStage Manages Data Lifetime, Not Demand
 
-`onText`/`onBinary` có thể trả `CompletionStage<?>`. Khi stage hoàn tất, WebSocket được phép thu hồi đối tượng `CharSequence` hoặc `ByteBuffer` được truyền vào callback. Nếu trả `null`, nó được coi như stage **đã hoàn thành bình thường**.
+`onText`/`onBinary` may return a `CompletionStage<?>`. When the stage completes, WebSocket is allowed to reclaim the `CharSequence` or `ByteBuffer` passed into the callback. Returning `null` is treated as a **normally completed** stage.
 
-Điểm rất dễ nhầm: theo Javadoc Java 11, stage completion **không phải bộ đếm demand**. Một stage chưa hoàn thành không tự ngăn WebSocket gọi receive callback khác **nếu bạn đã `request(n)` thêm**. Để giới hạn inflight processing, phải phối hợp demand và ownership của message/buffer đúng cách.
+A very common misconception: per the Java 11 Javadoc, stage completion is **not a demand counter**. An incomplete stage does not prevent WebSocket from invoking other receive callbacks **if you have already called `request(n)` further**. To limit inflight processing, coordinate both demand and message/buffer ownership properly.
 
-| Cơ chế | Nó điều khiển điều gì? | Không bảo đảm điều gì? |
+| Mechanism | What Does It Control? | What Does It Not Guarantee? |
 | --- | --- | --- |
-| `request(n)` | Số lần listener có thể nhận callback tiếp theo | Không tương ứng đúng n thông điệp hoàn chỉnh |
-| `CompletionStage<?>` trả từ `onText`/`onBinary` | Khi nào client được phép thu hồi dữ liệu tham số | Không tự giảm/tăng demand cho callback tiếp theo |
-| `last` | Khi nào message hiện tại hoàn chỉnh | Không thay demand hay báo hết kết nối |
-| `sendText`/`sendBinary` Future | Kết quả của **thao tác gửi** | Không nói bên nhận đã xử lý xong nghiệp vụ |
+| `request(n)` | How many more callbacks the listener may receive | Does not correspond to `n` complete messages |
+| `CompletionStage<?>` returned by `onText`/`onBinary` | When the client may reclaim parameter data | Does not automatically decrement or increment demand for future callbacks |
+| `last` | When the current message is complete | Does not replace demand or signal connection closure |
+| `sendText`/`sendBinary` Future | Outcome of the **send operation** | Does not indicate the receiver finished business processing |
 
-### Ví dụ xử lý message trong background
+### Example: Processing Messages in the Background
 
-Nếu muốn đưa whole message vào queue để xử lý khác thread, hãy:
+If you want to push whole messages onto a queue for processing on another thread:
 
-1. Tạo `String`/`byte[]` **sao chép độc lập** trong callback.
-2. Chỉ đưa **bản sao** vào queue.
-3. Có giới hạn queue, kích thước message và concurrency.
-4. Gọi `request(1)` theo chính sách backpressure, không request vô hạn khiến hàng đợi tăng mãi.
-5. Nếu cần chờ xử lý xong mới nhận tiếp, hãy điều phối `request(1)` trong completion của tác vụ xử lý; việc kéo dài `CompletionStage` riêng nó không đủ thay thế demand control.
+1. Create an **independent copy** (`String`/`byte[]`) inside the callback.
+2. Enqueue **only the copy**.
+3. Enforce queue bounds, message size caps, and concurrency limits.
+4. Call `request(1)` according to a backpressure policy; do not request infinitely and let the queue grow forever.
+5. If you need processing to finish before receiving more, invoke `request(1)` upon completion of the processing task; merely holding `CompletionStage` open alone is not a substitute for demand control.
 
-Không giữ `CharSequence`/`ByteBuffer` gốc qua lifetime của stage đã hoàn tất.
+Never keep the original `CharSequence`/`ByteBuffer` past the lifetime of a completed stage.
 
-## 7. Ping, pong và close xen giữa các fragment
+## 7. Ping, Pong, and Close Interleaved Between Fragments
 
-Giao thức WebSocket cho phép **control frames** như ping/pong xuất hiện giữa các frame của một message dữ liệu đang được phân mảnh. Java listener có callback riêng cho chúng:
+The WebSocket protocol permits **control frames** such as ping/pong to appear between frames of a fragmented data message. The Java listener provides separate callbacks for them:
 
 ~~~java
 @Override
 public CompletionStage<?> onPing(
         WebSocket webSocket, ByteBuffer message) {
-    // Không append ping vào pendingText / pendingBinary.
+    // Do not append ping into pendingText / pendingBinary.
     webSocket.request(1);
     return null;
 }
@@ -274,15 +274,15 @@ public CompletionStage<?> onPing(
 @Override
 public CompletionStage<?> onPong(
         WebSocket webSocket, ByteBuffer message) {
-    // Cập nhật metric/heartbeat nếu cần.
+    // Update metrics/heartbeat if needed.
     webSocket.request(1);
     return null;
 }
 ~~~
 
-Đây là **mã minh họa**. Default implementation của `onPing`/`onPong` đã gọi `request(1)`; nếu override để xử lý metric, nhớ duy trì demand. Java HTTP Client tự gửi pong đáp lại ping theo hợp đồng API; thường không cần gọi `sendPong` thủ công mỗi khi `onPing` nhận dữ liệu.
+This is **illustrative code**. The default implementations of `onPing`/`onPong` already call `request(1)`; if you override them to record metrics, remember to maintain demand. Java HTTP Client automatically sends a pong in reply to ping per its API contract; you usually do not need to call `sendPong` manually whenever `onPing` arrives.
 
-Ví dụ:
+Example:
 
 ~~~text
 onText("Hel", false)
@@ -290,21 +290,21 @@ onPing(<control>)
 onText("lo", true)  --> TEXT message "Hello"
 ~~~
 
-Lắp ghép đúng phải giữ `"Hel"` trong `pendingText` khi callback ping xảy ra, rồi nối `"lo"` khi quay lại text callback. **Không reset pendingText chỉ vì có ping**.
+Proper assembly keeps `"Hel"` in `pendingText` when the ping callback occurs, then appends `"lo"` when text callbacks resume. **Do not reset `pendingText` just because a ping arrived.**
 
-### Close và dữ liệu chưa hoàn tất
+### Close and Incomplete Data
 
-`onClose(WebSocket, statusCode, reason)` báo đầu **nhận** đã đóng; theo hợp đồng, đây là callback cuối cho socket đó. Nếu ứng dụng vẫn giữ text/binary fragment với `last=false` trước khi close, **không dispatch fragment dang dở thành message thành công**.
+`onClose(WebSocket, statusCode, reason)` reports that the **receive** side has closed; per the contract, this is the final callback for that socket. If the application still holds a text/binary fragment with `last=false` prior to close, **do not dispatch the partial fragment as a successful message**.
 
-Có thể ghi metric/lỗi “incomplete message” và giải phóng accumulator. Nếu muốn đáp lại close một cách trật tự, tuân thủ hợp đồng `sendClose`/`onClose`; khi cần cắt kết nối nhanh vì dữ liệu bất hợp lệ hoặc vượt hạn mức, `abort()` là lựa chọn mạnh hơn nhưng đóng đột ngột và có thể khiến bên kia thấy lỗi kết nối.
+You can record an "incomplete message" metric/error and free the accumulator. To respond to close cleanly, follow the `sendClose`/`onClose` contract; when you must cut a connection quickly due to invalid data or exceeded limits, `abort()` is a stronger option but closes abruptly and may cause the peer to see a connection error.
 
-`onError(WebSocket, Throwable)` có thể xảy ra khi lỗi I/O hoặc callback thất bại. Hãy dọn trạng thái chưa hoàn chỉnh, báo lỗi cho tầng quản lý, không tự “đóng message” bằng cách đặt last=true giả tạo.
+`onError(WebSocket, Throwable)` can occur on I/O errors or callback failures. Clean up incomplete state, report the error to the management layer, and never "close" a partial message by faking `last=true`.
 
-## 8. Chương trình Java 11+ độc lập: thử lắp ghép text và binary
+## 8. Standalone Java 11+ Program: Testing Text and Binary Assembly
 
-Ví dụ này kiểm **thuật toán nhận fragment** bằng cách gọi các callback listener một cách trực tiếp với một `FakeSocket`. Nó có ưu điểm không cần server, Internet, DNS hoặc handshake, và stdout được kiểm chứng. Nó **không chứng minh** một WebSocket server thực sẽ tạo số lượng callback giống fixture: Java API không hứa một frame tương ứng chính xác một callback.
+This example tests the **fragment receiving algorithm** by invoking listener callbacks directly with a `FakeSocket`. It requires no server, Internet, DNS, or handshake, and its stdout is verified. It **does not prove** that a real WebSocket server produces the exact same callback count as the fixture: the Java API does not promise a 1:1 mapping between wire frames and callbacks.
 
-Tạo tệp **`FragmentAssemblyDemo.java`**:
+Create the file **`FragmentAssemblyDemo.java`**:
 
 ~~~java
 import java.net.http.WebSocket;
@@ -318,8 +318,8 @@ import java.io.ByteArrayOutputStream;
 
 public class FragmentAssemblyDemo {
 
-    // Fake chỉ ghi nhận request(n) và trả Future đã hoàn thành.
-    // Không thực hiện kết nối mạng hoặc mô phỏng giao thức WebSocket đầy đủ.
+    // Fake only records request(n) and returns completed Futures.
+    // Does not perform network I/O or simulate the full WebSocket protocol.
     static final class FakeSocket implements WebSocket {
         long demand;
 
@@ -383,15 +383,15 @@ public class FragmentAssemblyDemo {
         public CompletionStage<?> onText(
                 WebSocket ws, CharSequence chars, boolean last) {
 
-            // Không dùng pendingText.length() + chars.length():
-            // phép cộng có thể tràn số ở hệ thống lớn.
+            // Avoid pendingText.length() + chars.length():
+            // addition can overflow in large systems.
             if (chars.length() > MAX_TEXT_UNITS
                     - pendingText.length()) {
                 throw new IllegalArgumentException(
                         "text too large");
             }
 
-            // Sao chép CharSequence vào accumulator.
+            // Copy CharSequence into accumulator.
             pendingText.append(chars);
 
             if (last) {
@@ -415,7 +415,7 @@ public class FragmentAssemblyDemo {
                         "binary too large");
             }
 
-            // Chỉ giữ bytes giữa position và limit.
+            // Keep only bytes between position and limit.
             byte[] part = new byte[count];
             buffer.get(part);
             pendingBinary.write(part, 0, part.length);
@@ -434,7 +434,7 @@ public class FragmentAssemblyDemo {
         @Override
         public CompletionStage<?> onPing(
                 WebSocket ws, ByteBuffer data) {
-            // Ping không làm đổi nội dung message text/binary.
+            // Ping does not alter text/binary message content.
             ws.request(1);
             return null;
         }
@@ -446,7 +446,7 @@ public class FragmentAssemblyDemo {
                     + (pendingText.length() > 0
                             || pendingBinary.size() > 0));
 
-            // Không phát hành fragment còn dang dở như message thành công.
+            // Do not publish unfinished fragments as successful messages.
             pendingText.setLength(0);
             pendingBinary.reset();
             return null;
@@ -462,14 +462,14 @@ public class FragmentAssemblyDemo {
         System.out.println("completed.afterFirst="
                 + listener.completed.size());
 
-        // Control message xen giữa hai fragment text.
+        // Control message interleaved between two text fragments.
         listener.onPing(ws, ByteBuffer.wrap(new byte[] {4}));
 
         listener.onText(ws, "lo", true);
         listener.onText(ws, "OK", true);
 
-        // Binary fragment: lấy byte 1 và 2,
-        // bỏ hai byte 9 nằm ngoài position..limit.
+        // Binary fragment: take bytes 1 and 2,
+        // skip the two 9 bytes outside position..limit.
         ByteBuffer first = ByteBuffer.wrap(
                 new byte[] {9, 1, 2, 9});
         first.position(1);
@@ -479,7 +479,7 @@ public class FragmentAssemblyDemo {
         listener.onBinary(
                 ws, ByteBuffer.wrap(new byte[] {3}), true);
 
-        // Mô phỏng connection đóng giữa một text message.
+        // Simulate connection closing mid-text-message.
         listener.onText(ws, "partial", false);
         listener.onClose(ws, 1000, "done");
 
@@ -492,14 +492,14 @@ public class FragmentAssemblyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ~~~bash
 javac FragmentAssemblyDemo.java
 java FragmentAssemblyDemo
 ~~~
 
-**Stdout đã kiểm chứng bằng thực thi Java:**
+**Stdout verified by Java execution:**
 
 ~~~text
 completed.afterFirst=0
@@ -510,22 +510,22 @@ CLOSE:incomplete=true
 requested.invocations=8
 ~~~
 
-### Giải thích kết quả
+### Result Explanation
 
-1. Sau `onText("Hel", false)`, danh sách `completed` vẫn rỗng, nên `completed.afterFirst=0`.
-2. `onPing(...)` **không** làm reset `pendingText`. Khi `onText("lo", true)` chạy, listener hoàn thành `Hello` và ghi `TEXT:Hello`.
-3. `onText("OK", true)` là một message khác; vì builder đã reset, output là `TEXT:OK`, không phải `TEXT:HelloOK`.
-4. Fragment binary đầu chứa byte **1, 2** (không gồm 9). Fragment cuối chứa byte **3**. Ba byte `[1, 2, 3]` được mã hóa Base64 thành **`AQID`**. Base64 chỉ dùng để **hiển thị nội dung nhị phân** dễ kiểm tra, không phải một bước bắt buộc của WebSocket.
-5. `onText("partial", false)` không được hoàn tất bởi `last=true` trước `onClose`. Chương trình ghi `CLOSE:incomplete=true`, rồi dọn accumulator. Không công bố `partial` thành message thành công.
-6. `requested.invocations=8` là **tổng số lần mã giả gọi `request(1)`**, gồm một lần `onOpen`, các callback text, binary và ping. **Nó không phải số message đã được xử lý** và fake không thực thi cơ chế decrement/demand thực của một WebSocket.
-7. Ví dụ giới hạn **256 đơn vị UTF-16** cho text và **256 byte** cho binary. Các ngưỡng này chỉ phục vụ kiểm thử, **không phải hạn mức mặc định của Java**. Trong sản phẩm thật cần chọn cap từ yêu cầu nghiệp vụ và ngân sách tài nguyên.
-8. Hai lớp `FakeSocket` và `Assembler` chỉ kiểm **quy tắc lắp ghép**. Tình huống close trong lúc đang dang dở là dữ liệu mô phỏng để kiểm cleanup; test WebSocket mạng thực cần server hỗ trợ protocol.
+1. After `onText("Hel", false)`, `completed` is still empty, so `completed.afterFirst=0`.
+2. `onPing(...)` does **not** reset `pendingText`. When `onText("lo", true)` runs, the listener finishes `Hello` and records `TEXT:Hello`.
+3. `onText("OK", true)` is a separate message; because the builder was reset, the output is `TEXT:OK`, not `TEXT:HelloOK`.
+4. The first binary fragment contains bytes **1, 2** (excluding 9). The final fragment contains byte **3**. The three bytes `[1, 2, 3]` are Base64-encoded as **`AQID`**. Base64 is used only to **display binary content** readably for verification, not as a required WebSocket step.
+5. `onText("partial", false)` is not terminated by `last=true` before `onClose`. The program records `CLOSE:incomplete=true`, then clears the accumulator. It does not publish `partial` as a successful message.
+6. `requested.invocations=8` is the **total number of times the fixture called `request(1)`**, including one `onOpen` plus the text, binary, and ping callbacks. **It is not the number of processed messages**, and the fake does not implement a real WebSocket's decrement/demand mechanics.
+7. The example caps text at **256 UTF-16 units** and binary at **256 bytes**. These thresholds are for testing only, **not Java defaults**. In real products, choose caps from business requirements and resource budgets.
+8. `FakeSocket` and `Assembler` test only **assembly rules**. Closing mid-message uses simulated data to test cleanup; real networked WebSocket tests require a protocol-compliant server.
 
-**Mấu chốt:** không dispatch message trước `last=true`, sao chép nội dung từ buffer trước khi hoàn tất stage, không coi ping là fragment dữ liệu.
+**Bottom line:** do not dispatch a message before `last=true`, copy content out of buffers before completing the stage, and do not treat ping as a data fragment.
 
-## 9. Chương trình Java 11+ độc lập: kiểm cách gửi fragment
+## 9. Standalone Java 11+ Program: Testing Fragment Sending
 
-Phía gửi có hai API quan trọng:
+The sending side has two key APIs:
 
 ~~~java
 CompletableFuture<WebSocket> sendText(
@@ -535,18 +535,18 @@ CompletableFuture<WebSocket> sendBinary(
         ByteBuffer data, boolean last);
 ~~~
 
-Đây là **chữ ký tóm lược**. Cờ `last` có ý nghĩa “đây là phần cuối của message”. Các lần gửi trả `CompletableFuture<WebSocket>` để người gọi biết thời điểm **thao tác gửi** hoàn thành; nó không chứng minh server đã xử lý xong dữ liệu nghiệp vụ.
+These are **summarized signatures**. The `last` flag means "this is the final part of the message". Send calls return `CompletableFuture<WebSocket>` so callers know when the **send operation** finishes; it does not prove the server finished processing the business payload.
 
-### Trình tự gửi chuẩn
+### Standard Sending Sequence
 
 ~~~java
 socket.sendText("Hel", false)
         .thenCompose(ws -> ws.sendText("lo", true));
 ~~~
 
-Đây là **đoạn minh họa**, trong đó `socket` đã kết nối. Hai phần hình thành **một** text message `Hello`. `thenCompose` đảm bảo thao tác gửi phần tiếp theo chỉ bắt đầu sau khi Future phần trước hoàn thành bình thường.
+This is an **illustrative snippet**, where `socket` is already connected. The two parts form **one** text message `Hello`. `thenCompose` ensures sending the next part starts only after the previous Future completes normally.
 
-Với binary:
+For binary:
 
 ~~~java
 socket.sendBinary(ByteBuffer.wrap(new byte[] {1, 2}), false)
@@ -554,11 +554,11 @@ socket.sendBinary(ByteBuffer.wrap(new byte[] {1, 2}), false)
                 ByteBuffer.wrap(new byte[] {3}), true));
 ~~~
 
-Nếu hai thao tác được gọi đồng thời mà trước đó đang có send text/binary pending, hoặc một kiểu dữ liệu khác được gửi khi message cũ chưa kết thúc, API có thể hoàn thành Future thất bại với `IllegalStateException`. Không tự gửi chồng chéo và giả định JDK sẽ xếp đúng thứ tự nghiệp vụ thay bạn.
+If two operations are called concurrently while an earlier text/binary send is pending, or a different data type is sent before the current message finishes, the API may complete the Future exceptionally with `IllegalStateException`. Do not overlap sends and assume the JDK will queue them in business order for you.
 
-### Demo kiểm trình tự gửi bằng RecordingSocket
+### Demo Testing Send Sequencing with RecordingSocket
 
-Tạo tệp **`FragmentSendingDemo.java`**. Lớp `RecordingSocket` triển khai interface để **ghi lại** các lời gọi gửi, không thiết lập kết nối mạng. Nó minh họa cờ last, cách dùng `thenCompose` và loại trừ việc xen text/binary khi message chưa kết thúc:
+Create **`FragmentSendingDemo.java`**. `RecordingSocket` implements the interface to **record** send calls without establishing a network connection. It illustrates the `last` flag, `thenCompose` usage, and rejecting interleaved text/binary while a message is unfinished:
 
 ~~~java
 import java.net.http.WebSocket;
@@ -662,14 +662,14 @@ public class FragmentSendingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FragmentSendingDemo.java
 java FragmentSendingDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 sendText=Hel:last=false
@@ -678,11 +678,11 @@ sendBinary=AQI=:last=false
 sendBinary=Aw==:last=true
 ~~~
 
-**Giới hạn của fixture:** Đây là mock tự trả Future đã hoàn tất, không gửi WebSocket frame trên dây, không phản ánh timing hoặc lỗi I/O của một server thật. Nó kiểm **cấu trúc các lệnh gửi và cờ last**. Với triển khai thật, dùng `HttpClient.newWebSocketBuilder().buildAsync(...)` kết nối một WebSocket server, sau đó thực hiện cùng chuỗi `thenCompose` trên socket đã kết nối.
+**Fixture limitation:** This is a mock returning already-completed Futures; it sends no WebSocket frames on the wire and does not reflect real server timing or I/O errors. It tests **send call structure and the `last` flag**. In a real implementation, use `HttpClient.newWebSocketBuilder().buildAsync(...)` to connect to a WebSocket server, then run the same `thenCompose` chain on the connected socket.
 
-## 10. Tạo WebSocket client thật bằng Java 11
+## 10. Creating a Real WebSocket Client in Java 11
 
-Phần trước cố ý dùng fake để kiểm logic fragment không phụ thuộc hạ tầng. Với một WebSocket endpoint thực tế do bạn quản lý, dạng kết nối chuẩn là:
+The previous sections intentionally used fakes to test fragment logic without infrastructure dependencies. Against a real WebSocket endpoint you control, the standard connection pattern is:
 
 ~~~java
 HttpClient client = HttpClient.newHttpClient();
@@ -702,18 +702,18 @@ CompletableFuture<WebSocket> sent =
                                 connected.sendText("lo", true)));
 ~~~
 
-**Đây là đoạn minh họa**, không phải chương trình độc lập: `MyFragmentListener` là listener do ứng dụng cần triển khai và endpoint `wss://ws.example.com/events` là địa chỉ ví dụ, không cam kết hoạt động. Cần import `HttpClient`, `WebSocket`, `URI`, `CompletableFuture` và có chính sách xử lý lỗi.
+**This is an illustrative snippet**, not a standalone program: `MyFragmentListener` is a listener the application must implement and `wss://ws.example.com/events` is an example address with no uptime guarantee. You must import `HttpClient`, `WebSocket`, `URI`, `CompletableFuture` and establish an error-handling policy.
 
-- `buildAsync` trả `CompletableFuture<WebSocket>`; khi hoàn thành bình thường, WebSocket đã được tạo/thiết lập, và `onOpen` được gọi theo hợp đồng API.
-- `thenCompose` nối các lần gửi theo đúng thứ tự.
-- Nếu handshake thất bại, Future kết nối hoàn thành bất thường. Đừng bắt lỗi rồi gửi tiếp trên một socket chưa có.
-- Chọn `wss:` (WebSocket qua TLS) cho hệ thống thật có dữ liệu nhạy cảm; `ws:` thích hợp khi chủ đích dùng mạng không TLS như fixture loopback. Không vô hiệu hóa kiểm chứng TLS.
-- `WebSocket.Listener` nhận **các callback** riêng và phải gọi `request(n)` để nhận dữ liệu.
-- Listener do ứng dụng quản lý, nên thiết kế **một listener với state riêng cho mỗi connection** để tránh lẫn fragment giữa các socket.
+- `buildAsync` returns `CompletableFuture<WebSocket>`; upon normal completion, the WebSocket has been created/established and `onOpen` is called per the API contract.
+- `thenCompose` chains sends in strict order.
+- If the handshake fails, the connection Future completes exceptionally. Do not catch the error and proceed to send on a non-existent socket.
+- Choose `wss:` (WebSocket over TLS) for real systems with sensitive data; `ws:` is appropriate when intentionally using non-TLS networks such as loopback fixtures. Never disable TLS verification.
+- `WebSocket.Listener` receives separate **callbacks** and must call `request(n)` to receive data.
+- Listeners are managed by the application, so design **one listener with isolated state per connection** to prevent mixing fragments across sockets.
 
-### Đóng kết nối đúng lúc
+### Closing the Connection at the Right Time
 
-Sau khi hoàn tất gửi message, có thể dùng:
+After sending messages finishes, you can use:
 
 ~~~java
 CompletableFuture<WebSocket> closed =
@@ -721,21 +721,21 @@ CompletableFuture<WebSocket> closed =
                 ws.sendClose(WebSocket.NORMAL_CLOSURE, ""));
 ~~~
 
-Đây là đoạn minh họa. `sendClose` khởi tạo quá trình đóng **đầu gửi**. Nó không đồng nghĩa đầu nhận đã đóng ngay; thông thường cần xử lý `onClose`/`onError` và timeout cho việc đóng. `abort()` đóng đột ngột và phù hợp cleanup khi không thể tiếp tục an toàn, nhưng có thể làm mất dữ liệu còn đang truyền.
+This is an illustrative snippet. `sendClose` initiates closing the **send side**. It does not mean the receive side closes immediately; typically you must handle `onClose`/`onError` and apply a close timeout. `abort()` closes abruptly and suits cleanup when continuing safely is impossible, though it may drop data still in transit.
 
-## 11. Vòng đời CharSequence và ByteBuffer ở cả hai chiều
+## 11. CharSequence and ByteBuffer Lifetimes on Both Sides
 
-Một lỗi khó phát hiện là **giữ hoặc thay đổi buffer khi HTTP Client vẫn còn dùng**.
+A subtle bug is **retaining or mutating a buffer while HTTP Client is still using it**.
 
-### 11.1. Chiều nhận
+### 11.1. Receiving Side
 
-Với `onText`/`onBinary`, Javadoc định nghĩa `CompletionStage<?>` do callback trả về là tín hiệu cho phép WebSocket thu hồi đối tượng dữ liệu. Sau khi stage hoàn thành:
+For `onText`/`onBinary`, the Javadoc defines the `CompletionStage<?>` returned by the callback as the signal allowing WebSocket to reclaim the data object. After the stage completes:
 
-- **Không truy cập `CharSequence` gốc** do callback cung cấp.
-- **Không truy cập `ByteBuffer` gốc** do callback cung cấp.
-- Nếu xử lý background, tạo **`String`/`byte[]` bản sao trước khi kết thúc stage**, rồi chỉ dùng bản sao ở worker khác.
+- **Do not access the original `CharSequence`** supplied by the callback.
+- **Do not access the original `ByteBuffer`** supplied by the callback.
+- If processing in the background, create a **copied `String`/`byte[]` before finishing the stage**, and use only the copy on the other worker.
 
-Ví dụ **sai**:
+**Wrong** example:
 
 ~~~java
 List<ByteBuffer> parts = new ArrayList<>();
@@ -743,36 +743,36 @@ List<ByteBuffer> parts = new ArrayList<>();
 @Override
 public CompletionStage<?> onBinary(
         WebSocket ws, ByteBuffer data, boolean last) {
-    parts.add(data);             // Giữ buffer do client sở hữu.
+    parts.add(data);             // Retains client-owned buffer.
     ws.request(1);
-    return null;                 // Cho phép thu hồi data ngay!
+    return null;                 // Permits reclaiming data immediately!
 }
 ~~~
 
-Đoạn sai minh họa lỗi ownership: các byte có thể bị đọc sai hoặc không hợp lệ nếu buffer được tái sử dụng.
+This wrong snippet illustrates an ownership bug: bytes may be read corrupted or invalidly if the buffer is reused.
 
-**Sửa:** dùng `byte[] copy = new byte[data.remaining()]`; `data.get(copy)`; giữ bản copy có giới hạn, không giữ `data`.
+**Fix:** use `byte[] copy = new byte[data.remaining()]`; `data.get(copy)`; keep the bounded copy, never `data`.
 
-### 11.2. Chiều gửi text
+### 11.2. Text Sending Side
 
-Javadoc `sendText(CharSequence, boolean)` yêu cầu **không thay đổi `CharSequence`** cho tới khi Future gửi hoàn thành.
+The `sendText(CharSequence, boolean)` Javadoc requires **not modifying the `CharSequence`** until the send Future completes.
 
 ~~~java
 StringBuilder mutable = new StringBuilder("Hel");
 CompletableFuture<WebSocket> sent =
         socket.sendText(mutable, false);
 
-// Không gọi mutable.append(...) ngay tại đây khi sent còn pending.
-// An toàn hơn là gửi một String immutable:
+// Do not call mutable.append(...) right here while sent is pending.
+// Safer to pass an immutable String:
 CompletableFuture<WebSocket> safe =
         sent.thenCompose(ws -> ws.sendText("lo", true));
 ~~~
 
-**Đoạn minh họa** trong method với socket đã kết nối. Nếu cần tính nội dung từ `StringBuilder`, tạo `String` immutable trước khi gửi giúp hạn chế lỗi thay đổi nội dung đang pending.
+**Illustrative snippet** inside a method with a connected socket. If content is computed with a `StringBuilder`, converting to an immutable `String` before sending helps avoid mutating pending content.
 
-### 11.3. Chiều gửi binary
+### 11.3. Binary Sending Side
 
-Với `sendBinary(ByteBuffer, boolean)`, nội dung được lấy từ `position` đến `limit`. Theo Javadoc, sau khi Future gửi **hoàn thành bình thường**, buffer đã **không còn remaining byte**; trước khi thao tác kết thúc, người gọi **không được truy cập buffer**.
+For `sendBinary(ByteBuffer, boolean)`, content is taken from `position` to `limit`. Per the Javadoc, after the send Future **completes normally**, the buffer has **no remaining bytes**; until the operation finishes, the caller **must not access the buffer**.
 
 ~~~java
 ByteBuffer payload = ByteBuffer.wrap(new byte[] {1, 2, 3});
@@ -780,28 +780,28 @@ ByteBuffer payload = ByteBuffer.wrap(new byte[] {1, 2, 3});
 CompletableFuture<WebSocket> sent =
         socket.sendBinary(payload, true);
 
-// Chỉ kiểm/mở lại buffer sau khi Future đã hoàn thành.
-// Không modify payload hoặc đọc nó trong lúc send đang pending.
+// Inspect or reset the buffer only AFTER sent completes.
+// Do not modify or read payload while send is pending.
 ~~~
 
-**Đoạn minh họa**; không dùng lại buffer cho nhiều lần gửi đồng thời. Để gửi nhiều fragment, tạo buffer riêng từng fragment hoặc chuẩn bị lại buffer theo đúng trạng thái sau Future trước đó.
+**Illustrative snippet**; do not reuse the same buffer for concurrent sends. To send multiple fragments, create a separate buffer per fragment or properly prepare the buffer again after the prior Future finishes.
 
-### Sự khác nhau giữa last và hoàn tất Future
+### Differences Between `last` and Future Completion
 
-- `last=true`: **phần gửi/nhận này kết thúc message**.
-- Future của `sendText`/`sendBinary` hoàn thành: **thao tác gửi phần này đã hoàn thành**.
-- `CompletionStage<?>` của callback nhận hoàn thành: **listener đã cho phép thu hồi buffer của callback đó**.
-- `request(n)`: **cho phép thêm n lần receive callback**.
+- `last=true`: **this sent/received chunk concludes the message**.
+- `sendText`/`sendBinary` Future completes: **this send operation has completed**.
+- Receive callback `CompletionStage<?>` completes: **the listener has permitted reclaiming that callback's buffer**.
+- `request(n)`: **grants `n` more receive callbacks**.
 
-Đây là **bốn khái niệm khác nhau**. Không dùng một khái niệm để suy luận máy chủ đã parse, lưu database hoặc xác nhận nghiệp vụ.
+These are **four distinct concepts**. Never use one concept to infer that the server parsed the message, wrote to a database, or confirmed business processing.
 
-## 12. Giới hạn kích thước: không để fragment tích lũy vô hạn
+## 12. Size Limits: Never Let Fragments Accumulate Unboundedly
 
-Một WebSocket message có thể rất lớn và đến qua nhiều callback `last=false`. Nếu cứ append đến lúc `last=true` mà không có cap, kẻ gửi có thể làm heap tăng liên tục hoặc giữ kết nối mở lâu.
+A WebSocket message can be very large and arrive over many `last=false` callbacks. If you keep appending until `last=true` without a cap, a sender can grow the heap continuously or hold the connection open indefinitely.
 
-### 12.1. Hạn mức cho text
+### 12.1. Text Quota
 
-Với accumulator dạng `StringBuilder`:
+With a `StringBuilder` accumulator:
 
 ~~~java
 static final int MAX_TEXT_UNITS = 64 * 1024;
@@ -814,11 +814,11 @@ if (data.length() > MAX_TEXT_UNITS
 text.append(data);
 ~~~
 
-**Đoạn minh họa**: cap là **64 Ki đơn vị UTF-16**, không phải cap byte UTF-8; `text` là `StringBuilder`. So sánh với phần **còn lại** giúp tránh tính `text.length() + data.length()` có thể gây tràn số.
+**Illustrative snippet**: the cap is **64 Ki UTF-16 units**, not a UTF-8 byte cap; `text` is a `StringBuilder`. Comparing against the **remaining allowance** avoids computing `text.length() + data.length()`, which can overflow.
 
-Nếu hợp đồng yêu cầu cap tính theo **số byte mã hóa UTF-8**, phải kiểm thêm giới hạn ở tầng decode/byte hoặc tính kích thước encoding đúng cách; đừng nhầm code unit với byte. Đối với text cực lớn cần parse theo luồng, nên thiết kế parser incremental và giới hạn độ sâu/cấu trúc dữ liệu.
+If the contract specifies a cap in **encoded UTF-8 bytes**, add a check at the decoding/byte layer or calculate the encoded size properly; do not confuse code units with bytes. For huge text needing streaming parsing, design an incremental parser with depth and structure limits.
 
-### 12.2. Hạn mức cho binary
+### 12.2. Binary Quota
 
 ~~~java
 int bytes = data.remaining();
@@ -829,48 +829,48 @@ if (bytes > MAX_BINARY_BYTES - pendingBinary.size()) {
 }
 ~~~
 
-**Đoạn minh họa** bên trong `onBinary`. `MAX_BINARY_BYTES` là hạn mức tin cậy do ứng dụng chọn. Nếu cần lưu file lớn, hãy xử lý từng chunk hoặc ghi xuống file **có cap**, chỉ công bố file hoàn chỉnh sau `last=true`; khi kết nối đóng hoặc có lỗi, xóa file tạm.
+**Illustrative snippet** inside `onBinary`. `MAX_BINARY_BYTES` is an application-chosen trusted limit. If large files must be saved, process chunk by chunk or write to a **capped** file, publishing the complete file only after `last=true`; delete temporary files if the connection closes or errors.
 
-### 12.3. Quá giới hạn thì làm gì?
+### 12.3. What to Do When Exceeding Limits?
 
-Lỗi kích thước thường là **lỗi giao thức ứng dụng hoặc policy**, không nên cố giữ phần đầu của message rồi tiếp tục coi là hợp lệ. Tùy chính sách:
+Size violations are usually **application protocol or policy errors**; do not try to keep the prefix of the message and treat it as valid. Depending on policy:
 
-1. Báo lỗi nghiệp vụ phù hợp, đánh dấu message bị từ chối.
-2. Dọn accumulator/file tạm.
-3. Không cấp thêm demand vô hạn cho message đang vượt hạn mức.
-4. Xem xét đóng kết nối có mã thích hợp khi có thể, hoặc `abort()` nếu không còn cách tiếp tục an toàn.
-5. Ghi metric và reason đã redaction, tránh log toàn bộ payload hoặc token.
-6. Đặt timeout/deadline cho việc chờ `last=true`; byte cap không chặn peer gửi một fragment rất nhỏ rồi im lặng mãi mãi.
+1. Report an appropriate business error and mark the message rejected.
+2. Clean up the accumulator/temporary files.
+3. Do not grant infinite additional demand for an over-limit message.
+4. Consider closing the connection with an appropriate code if possible, or call `abort()` if continuing safely is impossible.
+5. Record metrics and a redacted reason, avoiding logging full payloads or tokens.
+6. Set a timeout/deadline waiting for `last=true`; a byte cap alone does not stop a peer from sending one tiny fragment and then staying silent forever.
 
-**Không dùng `OutOfMemoryError` làm bộ giới hạn kích thước**; hãy chặn trước khi cấp phát.
+**Do not rely on `OutOfMemoryError` as a size limiter**; reject before allocating.
 
-## 13. Khi nào nên stream thay vì ghép trong heap?
+## 13. When Should You Stream Instead of Assembling on the Heap?
 
-Ghép bằng `StringBuilder`/`ByteArrayOutputStream` phù hợp với message nhỏ. Với message lớn hoặc độ dài không biết trước:
+Assembling with `StringBuilder`/`ByteArrayOutputStream` suits small messages. For large or unknown-length messages:
 
-| Nhu cầu | Chiến lược nên chọn |
+| Need | Recommended Strategy |
 | --- | --- |
-| Text nhỏ, cần parse một lần sau đủ message | `StringBuilder` + cap + `last=true` |
-| Binary nhỏ, cần checksum hoặc xử lý nguyên mảng | `ByteArrayOutputStream` + cap |
-| Binary lớn cần ghi file | Ghi mỗi chunk vào `OutputStream`/file tạm có cap; publish sau `last=true` |
-| Text lớn cần parse dần | Parser incremental có giới hạn; cân nhắc ranh giới encoding và cú pháp |
-| Chỉ cần prefix | Thiết kế quy tắc riêng cho prefix; **không** coi prefix là message hoàn chỉnh |
-| Nhiều connection đồng thời | State theo connection, cap message và cap concurrency tổng |
-| Chờ message có thể treo | Deadline/idle timeout và cleanup khi close/error |
+| Small text, parsed once complete | `StringBuilder` + cap + `last=true` |
+| Small binary, needs checksum or full-array processing | `ByteArrayOutputStream` + cap |
+| Large binary written to file | Write each chunk to a capped `OutputStream`/temp file; publish after `last=true` |
+| Large text parsed progressively | Bounded incremental parser; mind encoding and syntax boundaries |
+| Need only a prefix | Define explicit prefix rules; **do not** treat a prefix as a complete message |
+| Many concurrent connections | Per-connection state, per-message cap, and global concurrency cap |
+| Message wait might hang | Deadline/idle timeout and cleanup on close/error |
 
-### Tệp tạm phải được xử lý theo kết quả cuối cùng
+### Temporary Files Must Depend on Final Outcome
 
-Nếu nhận binary thành nhiều phần và ghi tệp:
+If receiving multi-part binary data and writing to a file:
 
 ~~~java
-// Mẫu thiết kế, không phải chương trình độc lập.
+// Design pattern, not a standalone program.
 @Override
 public CompletionStage<?> onBinary(
         WebSocket ws, ByteBuffer data, boolean last) {
 
-    writeChunkWithLimit(data);  // Ghi đúng [position, limit).
+    writeChunkWithLimit(data);  // Write only [position, limit).
     if (last) {
-        finishAndPublishFile(); // Chỉ sau byte cuối.
+        finishAndPublishFile(); // Only after the final byte.
     }
 
     ws.request(1);
@@ -878,80 +878,80 @@ public CompletionStage<?> onBinary(
 }
 ~~~
 
-Cần tự triển khai `writeChunkWithLimit`, `finishAndPublishFile`, quản lý `OutputStream`, permission và cleanup ở `onError/onClose`. Không công bố file nếu chỉ nhận 99% rồi gặp lỗi. Những thao tác file có thể block; nếu đưa sang executor, phải tạo bản sao byte an toàn và giữ backpressure.
+You must implement `writeChunkWithLimit`, `finishAndPublishFile`, manage the `OutputStream`, permissions, and cleanup in `onError/onClose`. Never publish a file if 99% arrived before an error occurred. File operations can block; if offloaded to an executor, make safe byte copies and maintain backpressure.
 
-## 14. Trật tự callback, nhiều kết nối và concurrency
+## 14. Callback Ordering, Multiple Connections, and Concurrency
 
-Javadoc Java 11 nói rằng các lần gọi từ một WebSocket vào listener được thực hiện **theo thứ tự an toàn**, và callback sau có thể bắt đầu **chỉ khi callback trước đã kết thúc**. Vì vậy listener thường không phải xử lý reentrancy giữa các callback nhận dữ liệu **của cùng một socket**.
+The Java 11 Javadoc states that calls from a single WebSocket to its listener are invoked in a **strictly sequential** manner, and the next callback starts **only after the previous callback returns**. Therefore, a listener generally does not have to handle reentrancy across receive callbacks **for the same socket**.
 
-Tuy nhiên:
+However:
 
-- Một listener có thể được chia sẻ bởi **nhiều WebSocket**; callback từ các socket khác nhau có thể đồng thời và không có thứ tự chung. Nếu lưu `StringBuilder` chung, dữ liệu các socket có thể bị trộn.
-- Nếu callback giao dữ liệu sang một thread khác để parse hoặc ghi tệp, phần việc ở thread khác có thể đang chạy khi callback tiếp theo đến. Hãy thiết kế queue/ownership/concurrency rõ ràng.
-- `CompletionStage<?>` không tự ngăn callback sau khi đã gọi `request(n)` thêm, theo ghi chú API.
-- `WebSocket.sendText`/`sendBinary` trả Future và có thể thất bại nếu một thao tác gửi đang pending; đừng sử dụng nhiều thread gọi send riêng lẻ mà không có bộ sắp thứ tự.
-- Không coi TCP packet boundaries, frame boundaries và callback boundaries là như nhau.
-- Với protocol cấp ứng dụng có ID message hoặc request-response correlation, hãy giữ state theo khóa/connection phù hợp, không suy ra ID từ số lần callback.
+- One listener may be shared by **multiple WebSockets**; callbacks from different sockets can run concurrently with no global ordering. Sharing a single `StringBuilder` can interleave data across sockets.
+- If a callback hands data off to another thread for parsing or file I/O, that background work may still be running when the next callback arrives. Design explicit queue/ownership/concurrency boundaries.
+- `CompletionStage<?>` does not block later callbacks once additional `request(n)` calls have been made, per the API notes.
+- `WebSocket.sendText`/`sendBinary` return Futures and can fail if another send is pending; do not have multiple threads call send independently without an ordering coordinator.
+- Do not equate TCP packet boundaries, frame boundaries, and callback boundaries.
+- For application protocols with message IDs or request-response correlation, track state by an appropriate key/connection, never by inferring IDs from callback counts.
 
-Đơn giản nhất: **tạo một instance listener cho mỗi kết nối**, mỗi listener có state riêng và báo completion lên service qua queue hoặc callback; service giới hạn tổng số kết nối và message đang xử lý.
+Simplest rule: **create one listener instance per connection**, each with isolated state reporting completions to a service via queues or callbacks; the service limits total connections and in-flight messages.
 
-## 15. Các tình huống lỗi dễ mắc
+## 15. Common Error Scenarios
 
-| Cách viết hoặc suy luận | Vấn đề | Sửa thế nào |
+| Code or Assumption | Problem | How to Fix |
 | --- | --- | --- |
-| Mỗi `onText` là một message | Fragment `false` bị phát sớm | Chỉ dispatch khi `last=true` |
-| `last=false` là message rỗng/hỏng | Hiểu sai hợp đồng | Giữ state và chờ phần cuối |
-| `last=true` là cuối kết nối | Nhầm ranh giới message với connection | Message mới có thể đến tiếp sau đó |
-| Quên reset StringBuilder khi nhận `last=true` | Hai message dính vào nhau | Tạo bản hoàn chỉnh rồi reset |
-| `onPing` reset accumulator | Phá message text/binary đang nhận | Ping/pong không thuộc payload |
-| Gọi `request(1)` một lần và nghĩ đã xin một message | Chỉ đủ một callback | Request tiếp ở mỗi callback cần thiết |
-| Giữ nguyên `CharSequence` do `onText` truyền cho worker | Có thể bị client thu hồi sau stage | Copy thành `String` trước |
-| Lưu `ByteBuffer` gốc vào list | Dữ liệu/buffer có thể bị client tái sử dụng | Copy byte trong [position,limit) |
-| Dùng `data.array()` thay vì `remaining/get` | Sai trên sliced/direct/read-only buffers | Đọc đúng slice dữ liệu |
-| Chỉ dựa vào `capacity()` | Lấy thừa byte ngoài fragment | Dùng `remaining()` |
-| Không chặn tổng kích thước qua nhiều fragment | Heap tăng đến khi message kết thúc | Cap trước append/write |
-| Nhầm UTF-16 code unit với byte UTF-8 | Giới hạn sai đơn vị | Đếm theo đơn vị yêu cầu |
-| Gửi `sendText(false)` rồi lập tức `sendBinary` | Message text đang dở | Kết thúc text trước khi đổi loại |
-| Gửi các phần đồng thời | Future có thể thất bại/đảo logic | Nối `thenCompose` |
-| Mutate `StringBuilder` đang được `sendText` dùng | Dữ liệu gửi có thể thay đổi | Chuyển thành `String` immutable hoặc đợi Future |
-| Truy cập `ByteBuffer` khi `sendBinary` pending | Vi phạm hợp đồng vòng đời | Đợi Future hoàn tất |
-| Chờ mỗi phần bằng `join` trên event-loop | Chặn thread không cần thiết | Compose bất đồng bộ |
-| Xử lý `onClose` như `last=true` | Công bố message chưa đủ | Hủy pending data và cleanup |
-| Một listener shared cho nhiều socket không tách state | Trộn dữ liệu các kết nối | State per socket hoặc map đồng bộ |
-| Bỏ qua Future lỗi và `onError` | Không biết message bị bỏ dở | Quan sát lỗi, dọn tài nguyên |
-| Mock test mà cho là đã kiểm network framing | Bỏ qua rủi ro server/protocol thật | Có thêm integration test với endpoint WebSocket thực |
+| Every `onText` is one message | `false` fragments emitted prematurely | Dispatch only when `last=true` |
+| `last=false` means empty/broken message | Misunderstanding the contract | Hold state and wait for the final part |
+| `last=true` means connection ended | Confusing message boundary with connection | More messages can arrive afterward |
+| Forgetting to reset `StringBuilder` on `last=true` | Two messages concatenated together | Build the complete String, then reset |
+| `onPing` resets the accumulator | Corrupts an ongoing text/binary message | Ping/pong are not payload data |
+| Calling `request(1)` once thinking it asks for one message | Covers only one callback | Request again on every callback as needed |
+| Passing callback's `CharSequence` directly to worker | Client may reclaim it after stage | Copy to `String` first |
+| Saving raw `ByteBuffer` in a list | Buffer/data may be reused by client | Copy bytes in `[position, limit)` |
+| Using `data.array()` instead of `remaining`/`get` | Fails on sliced/direct/read-only buffers | Read the exact data slice |
+| Relying only on `capacity()` | Reads extra bytes outside fragment | Use `remaining()` |
+| Not capping total size across fragments | Heap grows until message finishes | Cap before append/write |
+| Confusing UTF-16 code units with UTF-8 bytes | Cap enforces wrong unit | Count in the required unit |
+| Sending `sendText(false)` then immediately `sendBinary` | Text message still unfinished | Finish text before switching type |
+| Sending parts concurrently | Future may fail or reorder logic | Chain with `thenCompose` |
+| Mutating `StringBuilder` used by `sendText` | Outbound payload can corrupt | Pass immutable `String` or wait for Future |
+| Accessing `ByteBuffer` while `sendBinary` is pending | Violates lifecycle contract | Wait for Future completion |
+| Waiting on each chunk with `join` on event-loop | Unnecessarily blocks threads | Compose asynchronously |
+| Treating `onClose` like `last=true` | Publishes incomplete message | Discard pending data and clean up |
+| Sharing one listener's mutable state across sockets unsynchronized | Data corruption across connections | Per-socket state or synchronized map |
+| Ignoring failed Futures and `onError` | Unaware of aborted messages | Observe errors and clean up resources |
+| Assuming mock tests verified network framing | Misses real server/protocol risks | Add integration tests with a real WebSocket endpoint |
 
-## 16. Ma trận kiểm thử cần có
+## 16. Required Test Matrix
 
-Một bộ test thực tế nên bao gồm:
+A practical test suite should cover:
 
-| Test case | Dữ liệu/chỗi callback | Kết quả |
+| Test Case | Data / Callback Sequence | Outcome |
 | --- | --- | --- |
-| Text một phần | `onText("OK", true)` | Một message `OK` |
-| Text nhiều phần | `onText("Hel", false)`, `onText("lo", true)` | Một message `Hello` |
-| Text ba phần | false/false/true | Chỉ dispatch ở lần cuối |
-| Nhiều message liên tiếp | `("A",true)`, `("B",true)` | Hai message tách biệt |
-| Message rỗng | `("",true)` | Một message text rỗng, không bỏ sót |
-| Binary hai phần | byte `[1,2]` false, `[3]` true | Byte hoàn chỉnh `[1,2,3]` |
-| ByteBuffer offset | Buffer có position/limit khác capacity | Không lấy byte ngoài giới hạn |
-| ByteBuffer direct | `ByteBuffer.allocateDirect(...)` | Không phụ thuộc `array()` |
-| Ping xen kẽ | text false, ping, text true | Text vẫn ghép đúng |
-| Pong xen kẽ | binary false, pong, binary true | Binary vẫn ghép đúng |
-| Đóng giữa message | text false rồi onClose | Không dispatch dữ liệu dở |
-| Lỗi mạng giữa message | binary false rồi onError | Dọn state, phát lỗi |
-| Quá hạn text | Nhiều fragment khiến tổng code units > cap | Từ chối trước append |
-| Quá hạn binary | Nhiều fragment khiến tổng bytes > cap | Từ chối trước cấp phát/tích lũy |
-| Gửi text nhiều phần | `sendText(false)` rồi `sendText(true)` | Một message hoàn chỉnh |
-| Gửi binary nhiều phần | `sendBinary(false)` rồi `sendBinary(true)` | Một message hoàn chỉnh |
-| Gửi trộn sai loại | Text đang dở rồi sendBinary | Thất bại theo hợp đồng, không cố gửi |
-| Future gửi lỗi | Một thao tác send thất bại | Các bước sau không tự coi là thành công |
-| Nhiều socket chung listener | Fragment khác socket xen kẽ | Không lẫn nội dung (tách state) |
+| Single-part text | `onText("OK", true)` | One message `OK` |
+| Multi-part text | `onText("Hel", false)`, `onText("lo", true)` | One message `Hello` |
+| Three-part text | false/false/true | Dispatched only on the last call |
+| Consecutive messages | `("A",true)`, `("B",true)` | Two separate messages |
+| Empty message | `("",true)` | One empty text message, not dropped |
+| Two-part binary | bytes `[1,2]` false, `[3]` true | Complete bytes `[1,2,3]` |
+| Offset `ByteBuffer` | Buffer with `position`/`limit` smaller than `capacity` | No out-of-bounds bytes read |
+| Direct `ByteBuffer` | `ByteBuffer.allocateDirect(...)` | No reliance on `array()` |
+| Interleaved Ping | text false, ping, text true | Text still assembled accurately |
+| Interleaved Pong | binary false, pong, binary true | Binary still assembled accurately |
+| Close mid-message | text false then `onClose` | Partial data not dispatched |
+| Network error mid-message | binary false then `onError` | State cleaned up, error surfaced |
+| Over text limit | Fragments pushing total code units > cap | Rejected before append |
+| Over binary limit | Fragments pushing total bytes > cap | Rejected before allocation/accumulation |
+| Multi-part text send | `sendText(false)` then `sendText(true)` | One complete message |
+| Multi-part binary send | `sendBinary(false)` then `sendBinary(true)` | One complete message |
+| Mixed-type send error | Unfinished text then `sendBinary` | Fails per contract, does not force send |
+| Send Future failure | One send operation fails | Subsequent steps do not assume success |
+| Multiple sockets sharing listener | Interleaved fragments across sockets | No cross-talk (isolated state) |
 
-**Unit test** có thể gọi trực tiếp listener với fake như demo. **Integration test** nên dùng một WebSocket server thử nghiệm thực, gửi các frame/fragment và control frame hợp lệ rồi kiểm message cuối; không assert cứng rằng mỗi frame luôn tạo một callback riêng. Với server không đáng tin, giới hạn thời gian, kích thước và connection count để test không treo vô hạn.
+**Unit tests** can invoke the listener directly with a fake like the demo. **Integration tests** should use a real test WebSocket server, send valid frames/fragments and control frames, and verify final messages; do not hard-assert that every frame always yields its own callback. Against untrusted servers, bound time, size, and connection counts so tests never hang indefinitely.
 
-### Ví dụ assertion không phụ thuộc console
+### Console-Independent Assertion Example
 
-Với các biến `listener` và `ws` trong demo:
+Using the `listener` and `ws` variables from the demo:
 
 ~~~java
 if (!listener.completed.contains("TEXT:Hello")) {
@@ -962,98 +962,98 @@ if (!listener.completed.contains("BINARY:AQID")) {
 }
 ~~~
 
-**Đoạn minh họa**, cần chạy sau khi hai message hoàn chỉnh được phát. Trong test suite JUnit, có thể dùng `assertEquals`/`assertArrayEquals`; JUnit là dependency riêng chứ không nằm trong Java SE 11.
+**Illustrative snippet**, run after the two complete messages have been emitted. In a JUnit test suite, you can use `assertEquals`/`assertArrayEquals`; JUnit is a separate dependency not bundled in Java SE 11.
 
-## 17. Hợp đồng Java 11 vẫn đúng trên JDK mới
+## 17. Java 11 Contracts Remain Valid on Modern JDKs
 
-Những API cốt lõi sau đều có trong Java 11 và được tiếp tục duy trì:
+The following core APIs exist in Java 11 and remain maintained:
 
-- `java.net.http.WebSocket`, `WebSocket.Listener` và `WebSocket.Builder`.
+- `java.net.http.WebSocket`, `WebSocket.Listener`, and `WebSocket.Builder`.
 - `HttpClient.newWebSocketBuilder().buildAsync(URI, Listener)`.
-- `WebSocket.sendText(CharSequence, boolean)` và `sendBinary(ByteBuffer, boolean)`.
-- `WebSocket.Listener.onText(..., boolean last)` và `onBinary(..., boolean last)`.
-- `WebSocket.request(long n)`, `sendClose(...)`, `abort()`, `onClose` và `onError`.
+- `WebSocket.sendText(CharSequence, boolean)` and `sendBinary(ByteBuffer, boolean)`.
+- `WebSocket.Listener.onText(..., boolean last)` and `onBinary(..., boolean last)`.
+- `WebSocket.request(long n)`, `sendClose(...)`, `abort()`, `onClose`, and `onError`.
 - `java.util.concurrent.CompletableFuture`/`CompletionStage`.
-- `StringBuilder`, `ByteBuffer`, `ByteArrayOutputStream` và `Base64`.
+- `StringBuilder`, `ByteBuffer`, `ByteArrayOutputStream`, and `Base64`.
 
-Không cần dùng `javax.websocket` hoặc thư viện WebSocket cũ chỉ để minh họa các API của Java 11. `javax.websocket`/Jakarta WebSocket là một hệ sinh thái API riêng, phù hợp trong những stack server/framework cụ thể nhưng **khác** với `java.net.http.WebSocket`; không trộn tên kiểu và hợp đồng của chúng trong cùng một đoạn code Java SE.
+There is no need to use `javax.websocket` or legacy WebSocket libraries when demonstrating Java 11 APIs. `javax.websocket`/Jakarta WebSocket is a separate API ecosystem suited to specific server/framework stacks, yet **distinct** from `java.net.http.WebSocket`; do not mix their type names and contracts in the same Java SE snippet.
 
-### Nên nhớ những giới hạn do implementation
+### Remember Implementation Boundaries
 
-- Không có bảo đảm mọi callback ứng với **một frame** hoặc có kích thước fragment cố định.
-- Không giả định mọi server hỗ trợ extension/compression/subprotocol giống nhau; negotiated subprotocol được đọc bằng `getSubprotocol()`.
-- Không suy luận thời điểm ack nghiệp vụ từ completion của Future gửi.
-- Không giả định giới hạn kích thước/hạn mức queue mặc định đủ an toàn cho ứng dụng: đặt cap của chính ứng dụng.
-- Không dùng các chi tiết nội bộ của JDK như internal WebSocket implementation để quyết định business logic.
+- No guarantee that every callback maps to **one frame** or has a fixed fragment size.
+- Do not assume all servers support the same extensions/compression/subprotocols; read the negotiated subprotocol via `getSubprotocol()`.
+- Do not infer business ACK timing from send Future completion.
+- Do not assume default size/queue limits are safe for your application: enforce your own caps.
+- Do not rely on internal JDK implementation details of WebSocket to drive business logic.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-Check Questions
 
-**Câu 1.** Listener nhận `onText("Hel", false)` rồi `onText("lo", true)`. Có mấy message hoàn chỉnh?
+**Q1.** The listener receives `onText("Hel", false)` then `onText("lo", true)`. How many complete messages are there?
 
-**Một.** `last=false` chỉ là phần đầu; `last=true` đánh dấu hoàn tất message `Hello`.
+**One.** `last=false` is only the first part; `last=true` marks completion of the message `Hello`.
 
-**Câu 2.** `onText("A", true)` rồi `onText("B", true)` có phải một message `AB` không?
+**Q2.** Are `onText("A", true)` followed by `onText("B", true)` a single message `AB`?
 
-**Không.** Đó là **hai message**. Phải reset state sau `last=true` của message trước.
+**No.** Those are **two messages**. You must reset state after the first message's `last=true`.
 
-**Câu 3.** `ByteBuffer.capacity() == 100` nhưng `position=10` và `limit=13`; fragment dài bao nhiêu byte?
+**Q3.** `ByteBuffer.capacity() == 100`, while `position=10` and `limit=13`; how many bytes long is the fragment?
 
-**Ba byte** (`remaining()==3`). Không đọc 100 byte từ mảng nền.
+**Three bytes** (`remaining()==3`). Do not read 100 bytes from the backing array.
 
-**Câu 4.** Có thể giữ `ByteBuffer` của `onBinary` vào list rồi đọc sau khi callback trả `null` không?
+**Q4.** Can you keep `onBinary`'s `ByteBuffer` in a list and read it after the callback returns `null`?
 
-**Không nên.** Trả `null` báo dữ liệu có thể được thu hồi ngay. Nếu cần giữ, sao chép byte trước khi trả.
+**You should not.** Returning `null` indicates the data may be reclaimed immediately. If you need to keep it, copy the bytes before returning.
 
-**Câu 5.** `webSocket.request(1)` xin một message hay một callback?
+**Q5.** Does `webSocket.request(1)` request one message or one callback?
 
-**Một callback**. Nếu message bị chia nhiều phần, cần request thêm; ping/pong cũng tiêu thụ demand.
+**One callback.** If a message is split into multiple parts, you must request more; ping/pong also consume demand.
 
-**Câu 6.** Ping đến giữa message text có được xem như fragment của text không?
+**Q6.** Is a Ping arriving mid-text-message considered a text fragment?
 
-**Không.** Ping là control message. Không append payload ping vào `pendingText` và cũng không xóa fragment text đang chờ phần cuối.
+**No.** Ping is a control message. Do not append ping payloads to `pendingText` and do not clear text fragments waiting for the final part.
 
-**Câu 7.** Tại sao gửi `sendText("Hel", false)` nên nối Future rồi mới gửi `sendText("lo", true)`?
+**Q7.** Why should you chain the Future after sending `sendText("Hel", false)` before sending `sendText("lo", true)`?
 
-**Vì** nó tránh chồng chéo send operation và bảo đảm thứ tự. `last=true` hoàn tất **cùng một text message**.
+**Because** it prevents overlapping send operations and guarantees ordering. `last=true` finishes the **same text message**.
 
-**Câu 8.** Nếu binary message dài 100 MiB và ứng dụng không giới hạn, `ByteArrayOutputStream` có an toàn vì mỗi fragment chỉ 8 KiB không?
+**Q8.** If a binary message is 100 MiB and the application enforces no limit, is `ByteArrayOutputStream` safe simply because each fragment is only 8 KiB?
 
-**Không.** Tổng dữ liệu tích lũy vẫn có thể phình lên rất lớn. Cần cap, streaming/file và giới hạn concurrency.
+**No.** Total accumulated data can still grow huge. Enforce caps, streaming/files, and concurrency limits.
 
-**Câu 9.** `onClose` xảy ra khi `pendingText` vẫn chứa `"partial"` từ `last=false`. Có được dispatch `"partial"` như message hoàn chỉnh không?
+**Q9.** `onClose` occurs while `pendingText` still holds `"partial"` from `last=false`. May `"partial"` be dispatched as a complete message?
 
-**Không.** Không có `last=true`; phải coi đó là message chưa đầy đủ và dọn state.
+**No.** There was no `last=true`; treat it as an incomplete message and clear state.
 
-**Câu 10.** Cờ `last=true` có nghĩa server đã lưu dữ liệu vào database chưa?
+**Q10.** Does `last=true` mean the server has saved the data to a database?
 
-**Không.** Nó chỉ đánh dấu kết thúc **message WebSocket** ở API. Xác nhận nghiệp vụ phải dùng giao thức ứng dụng riêng (ví dụ message xác nhận có ID/ACK).
+**No.** It only marks the end of the **WebSocket message** in the API. Business confirmation requires an application-level protocol (e.g., confirmation messages with IDs/ACKs).
 
-## 19. Checklist khi review code
+## 19. Code Review Checklist
 
-- [ ] Listener phân biệt text và binary, không trộn các fragment thuộc message khác loại.
-- [ ] Chỉ dispatch message khi callback có `last=true`.
-- [ ] Accumulator được reset sau mỗi message hoàn chỉnh.
-- [ ] Ping/pong không phá accumulator và callback vẫn cấp demand hợp lý.
-- [ ] `request(n)` được hiểu là số callback, không phải số message.
-- [ ] `CharSequence`/`ByteBuffer` của callback được sao chép khi cần giữ sau stage.
-- [ ] Binary chỉ dùng dữ liệu từ `position()` tới `limit()`.
-- [ ] Text/binary có giới hạn theo **đơn vị đo được định nghĩa rõ** và check trước append.
-- [ ] Có cleanup khi `onClose`/`onError`, không publish fragment dở.
-- [ ] Gửi text/binary theo chuỗi Future, tránh pending sends và đổi loại giữa message chưa xong.
-- [ ] Không mutate `CharSequence` hay truy cập `ByteBuffer` gửi trước khi Future hoàn thành.
-- [ ] Có timeout, giới hạn memory, concurrency và policy đóng kết nối.
-- [ ] Các test bao gồm last=false/true, nhiều message, buffer offset, ping interleave, empty, limit và lỗi.
-- [ ] Mã target Java 11 không vô tình dùng API mới chỉ xuất hiện sau Java 11.
+- [ ] Listener separates text and binary, never mixing fragments belonging to different message types.
+- [ ] Dispatches messages only when the callback has `last=true`.
+- [ ] Accumulator is reset after every complete message.
+- [ ] Ping/pong do not corrupt accumulators, and callbacks maintain sensible demand.
+- [ ] `request(n)` is treated as callback count, not message count.
+- [ ] Callback `CharSequence`/`ByteBuffer` are copied if needed past the stage lifetime.
+- [ ] Binary reads only bytes from `position()` to `limit()`.
+- [ ] Text/binary limits use **clearly defined units** and check before appending.
+- [ ] Cleanup runs in `onClose`/`onError` without publishing partial fragments.
+- [ ] Text/binary sends are chained by Future, avoiding pending sends and switching types mid-message.
+- [ ] Outbound `CharSequence` is not mutated and outbound `ByteBuffer` is not accessed before the Future completes.
+- [ ] Timeouts, memory limits, concurrency bounds, and connection-close policies are enforced.
+- [ ] Tests cover `last=false/true`, multiple messages, buffer offsets, interleaved ping, empty messages, limits, and errors.
+- [ ] Code targeting Java 11 does not accidentally use APIs introduced only after Java 11.
 
-## 20. Tài liệu chính thức
+## 20. Official Documentation
 
-- [`WebSocket` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html): `sendText`, `sendBinary`, `request`, `sendClose`, semantics của Future và `last`.
-- [`WebSocket.Listener` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html): `onText`/`onBinary`, hợp đồng `CompletionStage`, vòng đời buffer, callback ordering và ví dụ lắp ghép message.
-- [`WebSocket.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html): tạo WebSocket với `buildAsync`, headers/subprotocol và thời gian chờ kết nối.
-- [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `newWebSocketBuilder()`, cấu hình HTTP Client.
-- [`ByteBuffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `remaining`, `get` và thuộc tính của buffer.
-- [`CompletionStage` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletionStage.html): cách nối và hoàn tất thao tác bất đồng bộ.
-- [`WebSocket.Listener` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/WebSocket.Listener.html): đối chiếu những phương thức cốt lõi vẫn được hỗ trợ trên JDK hiện đại.
-- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455): khái niệm message, frame, fragmentation, FIN và control frames.
+- [`WebSocket` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html): `sendText`, `sendBinary`, `request`, `sendClose`, Future semantics, and `last`.
+- [`WebSocket.Listener` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html): `onText`/`onBinary`, `CompletionStage` contract, buffer lifetimes, callback ordering, and message assembly examples.
+- [`WebSocket.Builder` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html): creating WebSockets with `buildAsync`, headers/subprotocols, and connect timeout.
+- [`HttpClient` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `newWebSocketBuilder()`, HTTP Client configuration.
+- [`ByteBuffer` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `position`, `limit`, `remaining`, `get`, and buffer properties.
+- [`CompletionStage` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletionStage.html): chaining and completing asynchronous operations.
+- [`WebSocket.Listener` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/WebSocket.Listener.html): cross-checking core methods still supported on modern JDKs.
+- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455): concepts of messages, frames, fragmentation, FIN, and control frames.
 
-**Ghi nhớ:** `last=false` nghĩa là **còn phần tiếp theo của message**, `last=true` nghĩa là **đã nhận/gửi phần cuối**. Chỉ công bố message sau khi ghép đủ phần; copy dữ liệu trước khi stage cho phép thu hồi; giữ demand thông qua `request(n)`; giới hạn kích thước và dọn state trên close/error. Đây là hợp đồng Java 11 còn nguyên giá trị trên các JDK hiện đại.
+**Remember:** `last=false` means **more parts of the message follow**, `last=true` means **the final part has been received/sent**. Publish a message only after assembling all parts; copy data before the stage allows reclamation; maintain demand via `request(n)`; enforce size limits and clean up state on close/error. This Java 11 contract remains valid across modern JDKs.

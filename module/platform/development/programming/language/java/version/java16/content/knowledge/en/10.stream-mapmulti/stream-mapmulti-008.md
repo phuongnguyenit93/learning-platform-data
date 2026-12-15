@@ -1,14 +1,14 @@
-# Kết hợp instanceof pattern và mapMulti để lọc kiểu có biến kết quả
+# Combining instanceof Patterns and mapMulti for Type Filtering with a Result Variable
 
-Từ Java 16, pattern matching cho toán tử `instanceof` cho phép kiểm tra kiểu và khai báo biến đại diện cho giá trị đã khớp trong cùng một biểu thức. Khi kết hợp với `Stream.mapMulti`, ta có thể kiểm tra kiểu của từng phần tử, sử dụng trực tiếp biến pattern và phát giá trị phù hợp xuống Stream kết quả.
+Since Java 16, pattern matching for the `instanceof` operator allows checking a type and declaring a variable representing the matched value in the same expression. When combined with `Stream.mapMulti`, you can check the type of each element, use the pattern variable directly, and emit appropriate values into the resulting Stream.
 
-Cách kết hợp này hữu ích khi Stream nguồn chứa nhiều kiểu đối tượng và mapper cần chọn một số kiểu để xử lý. Mỗi phần tử không khớp có thể không phát kết quả; phần tử khớp có thể phát một hoặc nhiều giá trị đã chuyển đổi.
+This combination is useful when the source Stream contains multiple object types and the mapper needs to select certain types to process. Unmatched elements can emit no results; matched elements can emit one or more transformed values.
 
-## 1. Vì sao kết hợp instanceof pattern với mapMulti?
+## 1. Why Combine instanceof Patterns with mapMulti?
 
-Giả sử một Stream có kiểu phần tử là `Object`, bên trong chứa chuỗi, số nguyên, số thực và các kiểu khác. Ta chỉ muốn lấy chuỗi và chuyển chúng thành chữ hoa.
+Suppose a Stream has element type `Object`, containing strings, integers, floating-point numbers, and other types. We want to extract only the strings and convert them to uppercase.
 
-Nếu dùng cách kiểm tra kiểu truyền thống, mã thường phải kiểm tra `instanceof`, ép kiểu rồi mới sử dụng giá trị:
+With traditional type checking, the code typically had to check `instanceof`, cast, and only then use the value:
 
 ```java
 if (value instanceof String) {
@@ -17,7 +17,7 @@ if (value instanceof String) {
 }
 ```
 
-Pattern matching cho `instanceof` gộp kiểm tra kiểu và khai báo biến:
+Pattern matching for `instanceof` combines the type check and variable declaration:
 
 ```java
 if (value instanceof String text) {
@@ -25,18 +25,18 @@ if (value instanceof String text) {
 }
 ```
 
-Ở đây:
+Here:
 
-- `value instanceof String` kiểm tra đối tượng có phải là một `String` hay không.
-- `text` là pattern variable, có kiểu `String`.
-- Khi điều kiện đúng, `text` tham chiếu đến chính đối tượng đã khớp.
-- Khi điều kiện sai, nhánh thân `if` không chạy và `text` không được sử dụng.
+- `value instanceof String` checks whether the object is a `String`.
+- `text` is a pattern variable of type `String`.
+- When the condition is true, `text` refers to the matched object itself.
+- When the condition is false, the `if` body does not execute and `text` is not used.
 
-Kết hợp với `mapMulti`, nhánh không khớp chỉ cần không gọi Consumer. Nhánh khớp dùng biến pattern để tạo và phát kết quả, không cần ép kiểu thủ công.
+Combined with `mapMulti`, an unmatched branch simply does not call the Consumer. A matched branch uses the pattern variable to produce and emit results without manual casting.
 
-## 2. Cú pháp cơ bản với mapMulti
+## 2. Basic Syntax with mapMulti
 
-Ví dụ sau lọc các phần tử kiểu `String` từ một danh sách hỗn hợp:
+The following example filters elements of type `String` from a mixed list:
 
 ```java
 import java.util.List;
@@ -58,21 +58,21 @@ List<String> texts = values.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [Java, Stream]
 ```
 
-Mapper nhận từng phần tử kiểu `Object`. Nếu phần tử là `String`, pattern variable `text` được tạo và gửi qua `emit.accept`. Các phần tử kiểu `Integer`, `Double` hoặc `Boolean` không gọi Consumer nên không xuất hiện trong Stream kết quả.
+The mapper receives each element of type `Object`. If the element is a `String`, the pattern variable `text` is created and sent via `emit.accept`. Elements of type `Integer`, `Double`, or `Boolean` do not call the Consumer and thus do not appear in the resulting Stream.
 
-Type witness `.<String>mapMulti` chỉ rõ kiểu phần tử đầu ra là `String`. Nhờ đó, Consumer trong mapper có kiểu `Consumer<String>`.
+The type witness `.<String>mapMulti` explicitly specifies the output element type as `String`. Consequently, the Consumer in the mapper has type `Consumer<String>`.
 
-## 3. Dùng pattern variable để xử lý ngay giá trị đã khớp
+## 3. Using the Pattern Variable to Process the Matched Value Immediately
 
-Pattern variable không chỉ giúp tránh ép kiểu. Nó còn cho phép gọi phương thức và đọc thuộc tính của giá trị đã khớp ngay trong nhánh điều kiện.
+A pattern variable does more than just eliminate casting. It also allows calling methods and reading properties of the matched value right inside the conditional branch.
 
-Ví dụ, ta muốn chuẩn hóa các chuỗi bằng cách bỏ khoảng trắng ở hai đầu và chuyển thành chữ hoa:
+For example, we want to normalize strings by trimming whitespace at both ends and converting to uppercase:
 
 ```java
 import java.util.List;
@@ -94,21 +94,21 @@ List<String> normalized = values.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [JAVA, STREAM API]
 ```
 
-Biến `text` có kiểu `String`, vì vậy có thể gọi `trim()` và `toUpperCase()` trực tiếp. Biến `result` chứa giá trị sau chuyển đổi và được phát xuống pipeline.
+The variable `text` has type `String`, so `trim()` and `toUpperCase()` can be called directly. The variable `result` holds the transformed value and is emitted downstream.
 
-Nếu phần tử không phải chuỗi, mapper không phát kết quả. Điều này cho phép vừa lọc theo kiểu vừa chuyển đổi dữ liệu trong cùng một bước `mapMulti`.
+If the element is not a string, the mapper emits no result. This allows both type filtering and data transformation in the same `mapMulti` step.
 
-## 4. Kết hợp nhiều kiểu pattern trong một mapper
+## 4. Combining Multiple Pattern Types in One Mapper
 
-Một Stream hỗn hợp có thể chứa nhiều kiểu mà ứng dụng cần xử lý theo những quy tắc khác nhau. Ta có thể dùng chuỗi `if` và `else if` với các pattern variable tương ứng.
+A mixed Stream may contain multiple types that the application needs to handle with different rules. You can use an `if` and `else if` chain with corresponding pattern variables.
 
-Ví dụ, chuỗi được chuẩn hóa, số nguyên được chuyển thành nhãn số lượng, còn số thực được định dạng thành nhãn tỷ lệ:
+For example, strings are normalized, integers are turned into quantity labels, and floating-point numbers are formatted as ratio labels:
 
 ```java
 import java.util.List;
@@ -134,7 +134,7 @@ List<String> descriptions = values.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [
@@ -145,15 +145,15 @@ Kết quả:
 ]
 ```
 
-Phần tử `true` không khớp với các pattern đã khai báo nên không tạo đầu ra. Mỗi nhánh có một biến pattern với kiểu cụ thể, giúp trình biên dịch kiểm tra các lời gọi phương thức và phép chuyển đổi.
+The element `true` does not match any of the declared patterns and therefore produces no output. Each branch has a pattern variable with a concrete type, letting the compiler check method calls and conversions.
 
-Thứ tự các nhánh cần phản ánh các kiểu muốn phân biệt. Nếu kiểm tra một kiểu cha trước kiểu con, nhánh kiểu cha có thể nhận luôn các đối tượng thuộc kiểu con và khiến nhánh sau không còn cơ hội chạy. Ví dụ, nếu muốn phân biệt `Integer` với các loại `Number` khác, hãy kiểm tra `Integer` trước `Number`.
+The order of branches should reflect the types you want to distinguish. If you check a supertype before a subtype, the supertype branch will match subtype objects as well and prevent later branches from ever running. For example, if you want to distinguish `Integer` from other `Number` types, check `Integer` before `Number`.
 
-## 5. Dùng điều kiện bổ sung cùng pattern variable
+## 5. Using Additional Conditions Alongside a Pattern Variable
 
-Pattern variable có thể được sử dụng trong phần còn lại của biểu thức điều kiện khi quy tắc flow scoping bảo đảm biến đã được khởi tạo.
+A pattern variable can be used in the remainder of a conditional expression when flow scoping rules guarantee that the variable has been initialized.
 
-Ví dụ, chỉ phát chuỗi không rỗng và không phải chuỗi trắng:
+For example, emitting only strings that are non-empty and not blank:
 
 ```java
 import java.util.List;
@@ -175,27 +175,27 @@ List<String> nonBlankTexts = values.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [Java, Stream]
 ```
 
-Toán tử `&&` chỉ đánh giá vế phải khi vế trái đúng. Nếu `value` không phải `String`, biến `text` không được tạo và biểu thức `!text.isBlank()` không được đánh giá. Khi vế phải được đánh giá, `text` đã có sẵn và có thể được sử dụng an toàn.
+The `&&` operator evaluates the right-hand side only when the left-hand side is true. If `value` is not a `String`, the variable `text` is not created and `!text.isBlank()` is not evaluated. When the right-hand side is evaluated, `text` is already available and can be used safely.
 
-Cách viết này kết hợp ba việc trong một nhánh:
+This style combines three actions in a single branch:
 
-1. Kiểm tra kiểu đối tượng.
-2. Kiểm tra điều kiện trên giá trị đã khớp.
-3. Phát kết quả nếu tất cả điều kiện đều đúng.
+1. Check the object's type.
+2. Check a condition on the matched value.
+3. Emit the result if all conditions are true.
 
-Không cần tạo biến trung gian kiểu `Object`, ép kiểu hoặc lồng thêm một `if` nếu điều kiện có thể diễn đạt rõ bằng `&&`.
+There is no need to declare an intermediate `Object` variable, cast, or nest another `if` when the condition can be clearly expressed with `&&`.
 
-## 6. Dùng phủ định và return để giảm lồng nhau
+## 6. Using Negation and return to Reduce Nesting
 
-Java 16 hỗ trợ flow scoping cho pattern variable trong điều kiện phủ định. Khi nhánh không khớp kết thúc chắc chắn bằng `return`, biến pattern có thể được sử dụng ở phần còn lại của phương thức.
+Java 16 supports flow scoping for pattern variables in negated conditions. When the non-matching branch definitely terminates with `return`, the pattern variable can be used in the remainder of the method.
 
-Ví dụ tách logic phát nhãn thành helper method:
+Example extracting label-emission logic into a helper method:
 
 ```java
 import java.util.List;
@@ -220,35 +220,35 @@ class TextEmitter {
 }
 ```
 
-Nếu `value` không phải `String`, phương thức kết thúc tại `return`. Nếu chương trình đi tiếp qua câu lệnh `if`, điều đó có nghĩa `value` đã khớp với `String`, nên biến `text` hợp lệ trong phần còn lại.
+If `value` is not a `String`, the method exits at `return`. If execution continues past the `if` statement, it means `value` matched `String`, so the variable `text` is valid for the rest of the method.
 
-Mẫu này được gọi là guard clause. Nó giúp đưa trường hợp không phù hợp ra khỏi phần xử lý chính và giảm mức độ lồng nhau.
+This pattern is called a guard clause. It moves unsuitable cases out of the main processing path and reduces nesting depth.
 
-## 7. Phạm vi của pattern variable
+## 7. Scope of a Pattern Variable
 
-Pattern variable không có phạm vi giống một biến được khai báo ở đầu phương thức. Java dùng flow scoping: biến chỉ có thể được tham chiếu tại những vị trí mà trình biên dịch xác định chắc chắn pattern đã khớp.
+A pattern variable does not have the same scope as a variable declared at the top of a method. Java uses flow scoping: the variable can only be referenced at locations where the compiler determines with certainty that the pattern matched.
 
-Một số quy tắc thực tế:
+Some practical rules:
 
-- Trong thân `if (value instanceof String text)`, biến `text` có thể được sử dụng.
-- Trong biểu thức `value instanceof String text && condition(text)`, biến có thể được sử dụng ở vế phải của `&&`.
-- Với `if (!(value instanceof String text)) return;`, biến có thể được sử dụng sau câu lệnh `if`, vì đường đi tiếp tục chỉ xảy ra khi pattern đã khớp.
-- Không thể dùng biến pattern ở vị trí mà điều kiện có thể chưa khớp.
+- Inside the body of `if (value instanceof String text)`, the variable `text` can be used.
+- In the expression `value instanceof String text && condition(text)`, the variable can be used on the right-hand side of `&&`.
+- With `if (!(value instanceof String text)) return;`, the variable can be used after the `if` statement, because execution continues only when the pattern matched.
+- A pattern variable cannot be used in a position where the condition might not have matched.
 
-Đặc biệt, không nên viết điều kiện dùng pattern variable ở vế phải của `||` theo cách giả định biến luôn tồn tại:
+In particular, do not write a condition using a pattern variable on the right-hand side of `||` assuming the variable always exists:
 
 ```java
-// Không hợp lệ: khi vế trái false, text chưa được tạo.
+// Invalid: when the left-hand side is false, text has not been created.
 if (value instanceof String text || text.isBlank()) {
     // ...
 }
 ```
 
-Với `||`, vế phải có thể được đánh giá khi vế trái sai. Khi đó pattern không khớp và biến `text` không sẵn sàng để sử dụng. Hãy dùng `&&` khi điều kiện tiếp theo chỉ có ý nghĩa sau khi pattern đã khớp.
+With `||`, the right-hand side may be evaluated when the left-hand side is false. At that point, the pattern did not match and the variable `text` is not available for use. Use `&&` when the subsequent condition only makes sense after the pattern has matched.
 
-## 8. Khi nào nên dùng filter kết hợp map?
+## 8. When Should You Use filter Combined with map?
 
-Nếu mục tiêu chỉ là giữ các phần tử thuộc một kiểu và không có logic phát kết quả bổ sung, `filter` kết hợp `map` cũng là cách viết rõ ràng:
+If the goal is simply to keep elements of one type with no extra emission logic, `filter` combined with `map` is also a clear way to write it:
 
 ```java
 import java.util.List;
@@ -261,29 +261,29 @@ List<String> texts = values.stream()
     .toList();
 ```
 
-Ở đây:
+Here:
 
-- `filter(String.class::isInstance)` giữ các phần tử là chuỗi.
-- `map(String.class::cast)` chuyển kiểu phần tử của Stream thành `String`.
+- `filter(String.class::isInstance)` keeps elements that are strings.
+- `map(String.class::cast)` changes the element type of the Stream to `String`.
 
-Cách này phù hợp khi chỉ cần lọc một kiểu duy nhất. Tuy nhiên, pattern variable được khai báo bên trong lambda của `filter` không tự tồn tại trong lambda của thao tác `map` tiếp theo. Mỗi lambda là một phạm vi riêng.
+This works well when filtering a single type. However, a pattern variable declared inside `filter`'s lambda does not automatically carry over into the lambda of the next `map` operation. Each lambda has its own scope.
 
-Với `mapMulti`, kiểm tra kiểu, sử dụng biến pattern và phát kết quả được đặt trong cùng mapper. Điều này hữu ích khi có nhiều nhánh kiểu, cần chuyển đổi theo từng kiểu hoặc một phần tử có thể tạo ra nhiều kết quả.
+With `mapMulti`, type checking, using the pattern variable, and emitting results are placed in the same mapper. This is helpful when there are multiple type branches, type-specific transformations are needed, or one element can produce multiple results.
 
-| Nhu cầu | Cách viết thường phù hợp |
+| Need | Usually suitable style |
 |---|---|
-| Chỉ giữ phần tử thuộc một kiểu | `filter` + `map` |
-| Lọc kiểu và xử lý nhiều nhánh trong cùng callback | `mapMulti` + pattern matching |
-| Một phần tử khớp có thể phát nhiều giá trị | `mapMulti` |
-| Phép biến đổi tự nhiên tạo một Stream con | `flatMap` |
+| Only keep elements of a single type | `filter` + `map` |
+| Filter types and handle multiple branches in the same callback | `mapMulti` + pattern matching |
+| One matched element can emit multiple values | `mapMulti` |
+| Transformation naturally creates a nested Stream | `flatMap` |
 
-Hãy chọn thao tác diễn đạt rõ nhất ý định. Không cần dùng `mapMulti` chỉ để thay thế một phép lọc đơn giản.
+Choose the operation that expresses intent most clearly. There is no need to use `mapMulti` just to replace a simple filter.
 
-## 9. Một kiểu khớp có thể phát nhiều kết quả
+## 9. One Matched Type Can Emit Multiple Results
 
-Pattern matching chỉ xác định kiểu và cung cấp biến tham chiếu đến đối tượng. Sau đó mapper quyết định phát bao nhiêu kết quả.
+Pattern matching only checks the type and provides a variable referencing the object. After that, the mapper decides how many results to emit.
 
-Ví dụ, một chuỗi có thể phát cả giá trị gốc đã chuẩn hóa và phiên bản chữ hoa:
+For example, a string can emit both its normalized original value and its uppercase version:
 
 ```java
 import java.util.List;
@@ -308,19 +308,19 @@ List<String> variants = values.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [Java, JAVA, Stream, STREAM]
 ```
 
-Mỗi chuỗi hợp lệ phát hai kết quả. Số nguyên không khớp với pattern nên không phát gì. Đây là điểm kết hợp quan trọng: `instanceof` quyết định cách xử lý dựa trên kiểu; `mapMulti` quyết định số lượng và nội dung đầu ra.
+Each valid string emits two results. The integer does not match the pattern and emits nothing. This is the key synergy: `instanceof` determines how to handle an element based on its type; `mapMulti` determines the count and content of the output.
 
-## 10. Xử lý null và kiểu dữ liệu không khớp
+## 10. Handling null and Unmatched Data Types
 
-Biểu thức `null instanceof String text` luôn cho kết quả `false`. Vì vậy, pattern variable không được tạo và thân nhánh không chạy. Không cần kiểm tra null riêng chỉ để bảo vệ phép kiểm tra `instanceof`.
+The expression `null instanceof String text` always evaluates to `false`. Therefore, the pattern variable is not created and the branch body does not run. You do not need a separate null check just to guard the `instanceof` check.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Arrays;
@@ -342,21 +342,21 @@ List<String> texts = values.stream()
     .toList();
 ```
 
-Dùng `Arrays.asList` trong ví dụ này vì nó cho phép phần tử null; `List.of` không chấp nhận null.
+`Arrays.asList` is used in this example because it allows null elements; `List.of` does not accept null.
 
-Pattern matching kiểm tra kiểu, không tự kiểm tra nội dung nghiệp vụ. Một chuỗi rỗng vẫn khớp với `String`; nếu không muốn nhận chuỗi rỗng, hãy thêm điều kiện `!text.isBlank()` hoặc điều kiện phù hợp với yêu cầu.
+Pattern matching checks the type, not business validity of the content. An empty string still matches `String`; if you do not want empty strings, add `!text.isBlank()` or a condition suited to your requirements.
 
-## 11. Giới hạn cú pháp cần nhớ trong Java 16
+## 11. Syntax Limitations to Remember in Java 16
 
-Trong Java 16, pattern matching cho `instanceof` đã là tính năng chính thức. Cú pháp type pattern có dạng:
+In Java 16, pattern matching for `instanceof` became a standard feature. The type pattern syntax has the form:
 
 ```java
 if (value instanceof String text) {
-    // dùng text như một String
+    // use text as a String
 }
 ```
 
-Java 16 chưa có record patterns để phân rã thành phần của record ngay trong `instanceof`. Vì vậy, với record, hãy kiểm tra kiểu trước rồi gọi accessor trên biến pattern:
+Java 16 does not yet have record patterns to deconstruct a record's components directly inside `instanceof`. Therefore, with records, check the type first and then call accessors on the pattern variable:
 
 ```java
 record User(String name, int age) {}
@@ -371,42 +371,41 @@ class UserExample {
 }
 ```
 
-Cách này dùng record và pattern matching `instanceof` đã ổn định trong Java 16. Khi mã cần tương thích với Java 16, hãy lấy thành phần record qua accessor như `user.name()` và `user.age()`; cú pháp record pattern thuộc các phiên bản Java mới hơn.
+This approach uses records and `instanceof` pattern matching that are stable in Java 16. When code needs Java 16 compatibility, retrieve record components via accessors like `user.name()` and `user.age()`; record pattern syntax belongs to newer Java versions.
 
-## 12. Đặc tính Stream và lưu ý khi sử dụng
+## 12. Stream Behavior and Usage Notes
 
-`mapMulti` là thao tác trung gian, nên mapper chỉ chạy khi terminal operation tiêu thụ pipeline, chẳng hạn `toList()`, `count()` hoặc `findFirst()`. Việc đặt pattern matching bên trong mapper không làm thay đổi đặc tính lazy này.
+`mapMulti` is an intermediate operation, so the mapper runs only when a terminal operation consumes the pipeline, such as `toList()`, `count()`, or `findFirst()`. Placing pattern matching inside the mapper does not change this lazy behavior.
 
-Khi Stream chạy song song, mapper của các phần tử nguồn khác nhau có thể được gọi đồng thời. Hãy giữ logic kiểm tra kiểu và tạo kết quả độc lập theo từng phần tử; tránh cập nhật collection mutable dùng chung hoặc dựa vào thứ tự thực thi của các mapper.
+When a Stream runs in parallel, mappers for different source elements may be invoked concurrently. Keep type checking and result generation independent per element; avoid updating shared mutable collections or relying on the execution order of mappers.
 
-Pattern variable chỉ là biến tham chiếu cục bộ cho giá trị đã khớp. Không lưu nó vào trạng thái dùng chung để điều khiển các lần xử lý khác. Hãy phát dữ liệu qua Consumer và để các thao tác Stream phía sau chịu trách nhiệm xử lý hoặc thu thập kết quả.
+A pattern variable is merely a local reference variable for the matched value. Do not store it in shared state to control other processing passes. Emit data via the Consumer and let downstream Stream operations handle processing or collecting the results.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-**Kiểm tra instanceof rồi vẫn ép kiểu thủ công.** Khi dùng `value instanceof String text`, biến `text` đã có kiểu `String`. Không cần viết thêm `(String) value`.
+**Checking instanceof and still casting manually.** When using `value instanceof String text`, the variable `text` already has type `String`. There is no need to write `(String) value`.
 
-**Dùng pattern variable ngoài phạm vi hợp lệ.** Biến pattern chỉ dùng được ở nơi Java xác định chắc chắn pattern đã khớp. Hãy đặt logic trong thân `if`, vế phải của `&&`, hoặc sau guard clause kết thúc bằng `return`.
+**Using a pattern variable outside its valid scope.** A pattern variable can only be used where Java determines with certainty that the pattern matched. Place logic inside the `if` body, on the right-hand side of `&&`, or after a guard clause ending with `return`.
 
-**Dùng `||` thay cho `&&` khi cần biến pattern ở vế phải.** Vế phải của `||` có thể chạy khi pattern chưa khớp. Hãy dùng `&&` cho điều kiện bổ sung phụ thuộc vào biến pattern.
+**Using `||` instead of `&&` when the right-hand side needs the pattern variable.** The right-hand side of `||` can run when the pattern has not matched. Use `&&` for additional conditions that depend on the pattern variable.
 
-**Quên chỉ định kiểu đầu ra.** Với Stream nguồn là `Stream<Object>` và kết quả mong muốn là chuỗi, `.<String>mapMulti` làm rõ kiểu `R` và kiểu Consumer.
+**Forgetting to specify the output type.** With a source Stream of `Stream<Object>` and desired string results, `.<String>mapMulti` clarifies type `R` and the Consumer type.
 
-**Dùng mapMulti cho phép lọc đơn giản.** Nếu chỉ cần giữ một kiểu và không có logic phát bổ sung, `filter` kết hợp `map` có thể ngắn gọn hơn.
+**Using mapMulti for simple filtering.** If you only need to keep one type with no extra emission logic, `filter` combined with `map` can be more concise.
 
-**Cho rằng instanceof kiểm tra luôn nội dung hợp lệ.** Một chuỗi rỗng vẫn là `String`. Hãy thêm điều kiện nghiệp vụ sau khi pattern khớp.
+**Assuming instanceof also validates content.** An empty string is still a `String`. Add business conditions after the pattern matches.
 
-**Dùng cú pháp của phiên bản Java mới hơn.** Với Java 16, dùng type pattern như `instanceof User user`; record patterns không thuộc cú pháp Java 16.
+**Using syntax from newer Java versions.** For Java 16, use type patterns such as `instanceof User user`; record patterns are not part of Java 16 syntax.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Pattern matching cho `instanceof` được hoàn thiện trong Java 16.
-- Cú pháp `value instanceof String text` vừa kiểm tra kiểu vừa khai báo biến pattern.
-- Trong `mapMulti`, phần tử không khớp có thể không phát kết quả; phần tử khớp có thể phát một hoặc nhiều giá trị.
-- Pattern variable có phạm vi theo luồng điều khiển, không phải toàn bộ phương thức.
-- Dùng `&&` để kiểm tra thêm điều kiện trên biến pattern; dùng guard clause với `return` để giảm lồng nhau.
-- Dùng `filter` + `map` khi chỉ lọc một kiểu đơn giản; dùng `mapMulti` khi cần nhiều nhánh hoặc nhiều kết quả.
-- Kiểm tra kiểu không đồng nghĩa với kiểm tra dữ liệu hợp lệ; hãy bổ sung điều kiện nghiệp vụ.
-- Với mã Java 16, dùng type patterns cho `instanceof`; không dùng record patterns từ phiên bản mới hơn.
+- Pattern matching for `instanceof` was finalized in Java 16.
+- The syntax `value instanceof String text` both checks the type and declares a pattern variable.
+- In `mapMulti`, unmatched elements can emit no results; matched elements can emit one or more values.
+- A pattern variable is scoped according to control flow, not the entire method.
+- Use `&&` to check extra conditions on the pattern variable; use guard clauses with `return` to reduce nesting.
+- Use `filter` + `map` when simply filtering a single type; use `mapMulti` when multiple branches or multiple results are needed.
+- Checking a type does not mean checking valid data; add business conditions as needed.
+- For Java 16 code, use type patterns for `instanceof`; do not use record patterns from newer versions.
 
-Kết hợp pattern matching với `mapMulti` giúp xử lý Stream chứa nhiều kiểu dữ liệu một cách an toàn về kiểu và dễ đọc. Biến pattern cung cấp đối tượng đã khớp, còn Consumer của `mapMulti` cho phép phát chính xác những kết quả mà pipeline cần.
-
+Combining pattern matching with `mapMulti` helps process Streams containing multiple data types in a type-safe and readable way. The pattern variable provides the matched object, while `mapMulti`'s Consumer lets you emit exactly the results the pipeline needs.

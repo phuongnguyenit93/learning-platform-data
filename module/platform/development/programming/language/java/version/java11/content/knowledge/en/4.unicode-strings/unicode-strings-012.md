@@ -1,110 +1,110 @@
-# Kiểm thử tiếng Việt, ký tự bổ sung và khoảng trắng đặc biệt trong Java 11
+# Testing Vietnamese Text, Supplementary Characters, and Special Whitespace in Java 11
 
-## Mục tiêu học tập
+## Learning objectives
 
-Khi xử lý chuỗi Unicode, kiểm thử thành công với `"hello"` hoặc `"abc"` chưa đủ. Một trường văn bản hiển thị đúng trên màn hình có thể mang nhiều chuỗi mã Unicode khác nhau; một ký tự biểu tượng có thể chiếm hai đơn vị `char` trong Java; một dấu cách không ngắt dòng có thể làm `isBlank()` trả về `false`. Những khác biệt này ảnh hưởng đến so sánh, tìm kiếm, kiểm tra dữ liệu, cắt chuỗi và lưu/đọc dữ liệu.
+When working with Unicode strings, testing with `"hello"` or `"abc"` is not enough. A text field that looks identical on screen can carry different Unicode code sequences; a symbol character can occupy two `char` units in Java; a non-breaking space can make `isBlank()` return `false`. These differences affect comparison, search, validation, slicing, and reading/writing data.
 
-Sau bài học, bạn sẽ biết cách xây dựng **bộ kiểm thử hồi quy có kết quả xác định**, bao phủ ba nhóm đầu vào:
+After this lesson, you will know how to build a **deterministic regression test suite** covering three input groups:
 
-1. **Tiếng Việt có dấu:** ký tự tạo sẵn (precomposed), chuỗi dấu kết hợp (combining marks), so sánh trước/sau chuẩn hóa Unicode.
-2. **Ký tự bổ sung (supplementary code points):** khác biệt giữa UTF-16 `char`, Unicode code point, và ký tự người dùng nhìn thấy; biên của surrogate pair.
-3. **Khoảng trắng đặc biệt:** khoảng trắng Java, non-breaking spaces, zero-width characters, và khác biệt giữa `isBlank()`, `isEmpty()`, `strip()`, `trim()`.
+1. **Accented Vietnamese:** precomposed characters, combining-mark sequences, and comparisons before/after Unicode normalization.
+2. **Supplementary characters (supplementary code points):** differences between UTF-16 `char`, Unicode code points, and user-perceived characters; surrogate pair boundaries.
+3. **Special whitespace:** Java whitespace, non-breaking spaces, zero-width characters, and differences among `isBlank()`, `isEmpty()`, `strip()`, and `trim()`.
 
-Các API sử dụng (`String`, `Character`, `Normalizer`, `StandardCharsets.UTF_8` và `Files.readString/writeString`) là API công khai, tiếp tục được hỗ trợ. Ví dụ sử dụng **Java 11**, có thể biên dịch với `--release 11` và áp dụng trên JDK mới hơn.
+The APIs used (`String`, `Character`, `Normalizer`, `StandardCharsets.UTF_8`, and `Files.readString/writeString`) are public APIs that remain supported. The examples use **Java 11**, compile with `--release 11`, and apply on newer JDKs.
 
-## 1. Xác định chính xác đơn vị được kiểm thử
+## 1. Identify the exact unit being tested
 
-### 1.1. `char`, code point và grapheme không phải một khái niệm
+### 1.1. `char`, code point, and grapheme are not the same concept
 
-Java `String` biểu diễn chuỗi theo **UTF-16**:
+Java `String` represents strings in **UTF-16**:
 
-- `String.length()` trả số **UTF-16 code units**, không phải số «chữ cái hiển thị».
-- `String.charAt(index)` truy cập một `char` (16 bit); ký tự ngoài BMP (`U+10000` đến `U+10FFFF`) sử dụng **surrogate pair** gồm hai `char`.
-- `String.codePointCount(begin, end)` đếm Unicode code points trong một đoạn (các index vẫn tính bằng `char`).
-- `String.codePointAt(index)` đọc code point tại index của **UTF-16 code unit**; `String.offsetByCodePoints(index, amount)` giúp di chuyển theo code point mà không tự cắt đôi cặp surrogate hợp lệ.
-- Một **grapheme cluster** (đơn vị văn bản người dùng thường cảm nhận là một ký tự) có thể chứa **nhiều code points**: chữ có dấu kết hợp, hoặc chuỗi emoji với dấu nối `U+200D`. Vì vậy `codePointCount()` cũng không phải bộ đếm grapheme.
+- `String.length()` returns the number of **UTF-16 code units**, not "visible letters".
+- `String.charAt(index)` accesses a single `char` (16-bit); characters outside the BMP (`U+10000` to `U+10FFFF`) use a **surrogate pair** of two `char`s.
+- `String.codePointCount(begin, end)` counts Unicode code points in a range (indices are still measured in `char`).
+- `String.codePointAt(index)` reads a code point at a **UTF-16 code unit** index; `String.offsetByCodePoints(index, amount)` moves by code points without splitting a valid surrogate pair.
+- A **grapheme cluster** (a text unit users typically perceive as one character) can contain **multiple code points**: letters with combining marks, or emoji sequences joined with `U+200D`. Thus `codePointCount()` is not a grapheme counter either.
 
-Ví dụ với `"A" + U+1F642 + "B"`, trong đó `U+1F642` là ký tự biểu tượng ngoài BMP:
+Example with `"A" + U+1F642 + "B"`, where `U+1F642` is a non-BMP symbol character:
 
-| Phép kiểm thử | Kết quả |
+| Check | Result |
 | --- | --- |
-| `s.length()` | `4` code units: `A` (1) + biểu tượng (2) + `B` (1). |
+| `s.length()` | `4` code units: `A` (1) + symbol (2) + `B` (1). |
 | `s.codePointCount(0, s.length())` | `3` code points. |
 | `s.codePointAt(1)` | `0x1F642`. |
-| `s.offsetByCodePoints(0, 2)` | `3` — index `char` ngay trước `B`. |
-| `s.substring(1, 3)` | Trả đúng cặp surrogate của biểu tượng. |
+| `s.offsetByCodePoints(0, 2)` | `3` — the `char` index immediately before `B`. |
+| `s.substring(1, 3)` | Returns the complete surrogate pair of the symbol. |
 
-**Lỗi dễ gặp:** gọi `substring(1, 2)` sẽ chỉ lấy **một nửa** cặp surrogate, khiến chuỗi chứa một surrogate lẻ. Không dùng `charAt()` hay `length()` một cách máy móc để cắt «một ký tự nhìn thấy». Ngoài ra, Java `String` **có thể chứa surrogate lẻ**; `codePointCount()` vẫn đếm chúng như một phần tử. Việc đếm code point không tự chứng minh chuỗi UTF-16 hợp lệ.
+**Common mistake:** calling `substring(1, 2)` extracts only **half** of the surrogate pair, leaving a string with a lone surrogate. Do not mechanically use `charAt()` or `length()` to slice "one visible character". Furthermore, a Java `String` **can contain lone surrogates**; `codePointCount()` still counts them as elements. Counting code points does not itself prove a UTF-16 string is valid.
 
-### 1.2. Tiếng Việt có thể có nhiều dạng mã hóa hợp lệ
+### 1.2. Vietnamese can have multiple valid encodings
 
-Ví dụ chữ **ắ** có thể là:
+For example, the letter **ắ** can be:
 
-- **NFC / dạng soạn sẵn:** `"\u1EAF"`, một code point `U+1EAF` (LATIN SMALL LETTER A WITH BREVE AND ACUTE).
-- **NFD / dạng tách:** `"a\u0306\u0301"`, ba code points `U+0061 U+0306 U+0301` (chữ a, dấu breve, dấu sắc).
+- **NFC / precomposed form:** `"\u1EAF"`, one code point `U+1EAF` (LATIN SMALL LETTER A WITH BREVE AND ACUTE).
+- **NFD / decomposed form:** `"a\u0306\u0301"`, three code points `U+0061 U+0306 U+0301` (letter a, breve mark, acute accent).
 
-Hai cách có thể nhìn giống nhau nhưng `String.equals()` so sánh chuỗi code units nên **không bằng nhau nếu chưa chuẩn hóa**. `java.text.Normalizer` cung cấp `NFC` và `NFD` để đưa văn bản về dạng chuẩn hóa nhất quán:
+Both forms may look alike, yet `String.equals()` compares code-unit sequences and therefore **does not consider them equal before normalization**. `java.text.Normalizer` provides `NFC` and `NFD` to bring text to a consistent normalized form:
 
-- `Normalizer.normalize(text, Normalizer.Form.NFC)` tạo dạng ghép chuẩn (canonical composition).
-- `Normalizer.normalize(text, Normalizer.Form.NFD)` tạo dạng tách chuẩn (canonical decomposition).
-- `Normalizer.isNormalized(text, form)` kiểm tra một chuỗi đã ở dạng yêu cầu hay chưa.
+- `Normalizer.normalize(text, Normalizer.Form.NFC)` produces canonical composition.
+- `Normalizer.normalize(text, Normalizer.Form.NFD)` produces canonical decomposition.
+- `Normalizer.isNormalized(text, form)` checks whether a string is already in the requested form.
 
-**NFC/NFD không có nghĩa là xóa dấu tiếng Việt.** Ví dụ `đ` (`U+0111`) **không** phải dạng NFC tương đương với `d`. Việc bỏ dấu hoặc gộp các chữ cái khác nhau là một quy tắc nghiệp vụ khác, không tự động phát sinh từ chuẩn hóa canonical. Nếu hệ thống cần so khớp không phân biệt hoa/thường, dấu hoặc có quy tắc ngôn ngữ, hãy định nghĩa và kiểm thử chính sách đó riêng; không được coi `equalsIgnoreCase()` hoặc `Normalizer` là bộ so sánh đầy đủ theo ngôn ngữ tiếng Việt.
+**NFC/NFD does not mean stripping Vietnamese accents.** For example, `đ` (`U+0111`) is **not** canonically equivalent under NFC to `d`. Accent removal or folding distinct letters is a separate business rule and does not arise automatically from canonical normalization. If a system requires case-insensitive, accent-insensitive, or language-specific matching, define and test that policy separately; do not treat `equalsIgnoreCase()` or `Normalizer` as a full Vietnamese linguistic comparator.
 
-## 2. Thiết kế ma trận kiểm thử trước khi viết code
+## 2. Design a test matrix before writing code
 
-Một ma trận nhỏ nhưng rõ *input → hành vi mong đợi → loại lỗi phát hiện* hiệu quả hơn danh sách chuỗi ngẫu nhiên.
+A small, clear matrix of *input → expected behavior → bug class caught* is more effective than a random list of strings.
 
-### 2.1. Tiếng Việt và chuẩn hóa
+### 2.1. Vietnamese and normalization
 
-| Dữ liệu đầu vào | Kỳ vọng | Điều đang kiểm tra |
+| Input data | Expectation | What is being tested |
 | --- | --- | --- |
-| `"\u1EAF"` và `"a\u0306\u0301"` | `equals() == false` trước chuẩn hóa, bằng nhau sau khi cả hai về NFC. | Phân biệt tương đương hiển thị và bằng nhau theo code units. |
-| `"\u1EAF"` | `length() == 1`, `codePointCount() == 1`. | Ký tự tiếng Việt precomposed. |
-| `"a\u0306\u0301"` | `length() == 3`, `codePointCount() == 3`. | Dấu kết hợp vẫn là những code points riêng. |
-| `"\u0111"` (đ) và `"d"` | Không bằng nhau sau NFC. | Chuẩn hóa canonical không được tự bỏ dấu hay đổi chữ. |
-| `"Ti\u1EBFng Vi\u1EC7t"` | Giữ nguyên sau round-trip UTF-8. | Tệp chứa tiếng Việt không mất dấu. |
+| `"\u1EAF"` and `"a\u0306\u0301"` | `equals() == false` before normalization, equal after converting both to NFC. | Distinguishing visual equivalence from code-unit equality. |
+| `"\u1EAF"` | `length() == 1`, `codePointCount() == 1`. | Precomposed Vietnamese character. |
+| `"a\u0306\u0301"` | `length() == 3`, `codePointCount() == 3`. | Combining marks remain separate code points. |
+| `"\u0111"` (đ) and `"d"` | Not equal after NFC. | Canonical normalization must not strip accents or alter letters. |
+| `"Ti\u1EBFng Vi\u1EC7t"` | Preserved after UTF-8 round-trip. | Files containing Vietnamese do not lose accents. |
 
-Khi so sánh khóa văn bản với Unicode, áp dụng **cùng dạng chuẩn hóa và cùng chính sách** cho cả giá trị nhập và giá trị lưu; nếu dùng cho tìm kiếm hoặc lưu trữ, xác định bước chuẩn hóa ngay tại ranh giới dữ liệu. Đừng tự biến `NFD` thành `NFC` nếu hợp đồng yêu cầu **bảo toàn chính xác** bytes hoặc code points.
+When comparing Unicode text keys, apply **the same normalization form and policy** to both incoming and stored values; if used for search or storage, establish the normalization step right at the data boundary. Do not convert `NFD` into `NFC` if the contract requires **exact preservation** of bytes or code points.
 
-### 2.2. Ký tự bổ sung, dấu nối và surrogate pair
+### 2.2. Supplementary characters, joiners, and surrogate pairs
 
-| Dữ liệu | Kỳ vọng | Loại lỗi cần phát hiện |
+| Data | Expectation | Bug class to catch |
 | --- | --- | --- |
-| `U+1F642` | `length() == 2`, `codePointCount() == 1`. | Giả định mỗi ký tự = một `char`. |
-| `"A" + U+1F642 + "B"` | `length() == 4`, `codePointCount() == 3`. | Nhầm UTF-16 index và code-point index. |
-| Hai `char` của `U+1F642` | `Character.isSurrogatePair(high, low) == true`. | Cắt sai ranh giới surrogate pair. |
-| Một `char` high surrogate đứng một mình | Không phải cặp surrogate hoàn chỉnh, dù `String` vẫn chứa được. | Đầu vào UTF-16 bị hỏng cần phát hiện riêng. |
-| Chuỗi emoji nối với `U+200D` | Có thể hiển thị thành một grapheme dù có nhiều code points. | Đồng nhất code-point count với số ký tự trực quan. |
+| `U+1F642` | `length() == 2`, `codePointCount() == 1`. | Assuming one character = one `char`. |
+| `"A" + U+1F642 + "B"` | `length() == 4`, `codePointCount() == 3`. | Confusing UTF-16 indices with code-point indices. |
+| The two `char`s of `U+1F642` | `Character.isSurrogatePair(high, low) == true`. | Slicing across a surrogate pair boundary. |
+| A standalone high surrogate `char` | Not a complete surrogate pair, even though `String` can hold it. | Corrupted UTF-16 input requiring separate detection. |
+| Emoji sequence joined with `U+200D` | May display as one grapheme despite multiple code points. | Equating code-point count with visual character count. |
 
-`U+200D` (ZERO WIDTH JOINER) không đồng nghĩa với khoảng trắng; dấu nối có thể tham gia vào các chuỗi biểu tượng hợp lệ. Không tự động xóa mọi ký tự vô hình khi làm sạch chuỗi.
+`U+200D` (ZERO WIDTH JOINER) is not synonymous with whitespace; joiners can participate in valid emoji sequences. Do not automatically delete all invisible characters when cleaning strings.
 
-### 2.3. Khoảng trắng đặc biệt
+### 2.3. Special whitespace
 
-Theo hợp đồng `String.isBlank()`, một chuỗi blank là chuỗi rỗng hoặc có mọi code point thỏa `Character.isWhitespace(int)`. `Character.isSpaceChar(int)` dùng nhóm Unicode separator, có tập kết quả khác. **Unicode White_Space** của tiêu chuẩn Unicode cũng không mặc nhiên đồng nhất với «Java whitespace».
+Under the `String.isBlank()` contract, a blank string is empty or has every code point satisfying `Character.isWhitespace(int)`. `Character.isSpaceChar(int)` uses Unicode separator categories and has a different result set. **Unicode White_Space** in the Unicode Standard is also not automatically identical to "Java whitespace".
 
-| Input Java | Tên Unicode | `isBlank()` | Điều cần nhớ |
+| Java input | Unicode name | `isBlank()` | Point to remember |
 | --- | --- | --- | --- |
-| `""` | Empty string | `true` | Chuỗi rỗng cũng là blank. |
-| `" \t\n"` | SPACE + TAB + LF | `true` | Không chỉ có dấu cách thông thường. |
-| `"\u2003"` | EM SPACE | `true` | `strip()` loại bỏ được; `trim()` không. |
-| `"\u3000"` | IDEOGRAPHIC SPACE | `true` | Dấu cách Unicode trong BMP. |
-| `"\u2028"` | LINE SEPARATOR | `true` | `Character.isWhitespace` nhận diện. |
-| `"\u00A0"` | NO-BREAK SPACE | **`false`** | Là `isSpaceChar` nhưng không là `isWhitespace`. |
-| `"\u2007"` | FIGURE SPACE | **`false`** | Một trong ba non-breaking exceptions. |
-| `"\u202F"` | NARROW NO-BREAK SPACE | **`false`** | Một trong ba non-breaking exceptions. |
-| `"\u200B"` | ZERO WIDTH SPACE | **`false`** | Vô hình không có nghĩa Java blank. |
-| `"\u0085"` | NEXT LINE (NEL) | **`false`** | Không thỏa định nghĩa Java whitespace dù có liên hệ đến phân loại Unicode White_Space. |
-| `"\u0000"` | NULL control | **`false`** | `trim()` và `isBlank()` khác nghĩa. |
-| `"A\u2003"` | Chữ A + EM SPACE | **`false`** | Có nội dung, không phải chuỗi toàn khoảng trắng. |
+| `""` | Empty string | `true` | An empty string is also blank. |
+| `" \t\n"` | SPACE + TAB + LF | `true` | Not limited to ordinary spaces. |
+| `"\u2003"` | EM SPACE | `true` | Removed by `strip()`; not by `trim()`. |
+| `"\u3000"` | IDEOGRAPHIC SPACE | `true` | Unicode space inside the BMP. |
+| `"\u2028"` | LINE SEPARATOR | `true` | Recognized by `Character.isWhitespace`. |
+| `"\u00A0"` | NO-BREAK SPACE | **`false`** | Is `isSpaceChar` but not `isWhitespace`. |
+| `"\u2007"` | FIGURE SPACE | **`false`** | One of the three non-breaking exceptions. |
+| `"\u202F"` | NARROW NO-BREAK SPACE | **`false`** | One of the three non-breaking exceptions. |
+| `"\u200B"` | ZERO WIDTH SPACE | **`false`** | Invisible does not mean Java blank. |
+| `"\u0085"` | NEXT LINE (NEL) | **`false`** | Does not satisfy Java whitespace despite relation to Unicode White_Space. |
+| `"\u0000"` | NULL control | **`false`** | `trim()` and `isBlank()` have different meanings. |
+| `"A\u2003"` | Letter A + EM SPACE | **`false`** | Has content, not a whitespace-only string. |
 
-Ba non-breaking spaces `U+00A0`, `U+2007` và `U+202F` được `Character.isWhitespace` **loại trừ rõ ràng**. Đừng viết một bài test khẳng định «mọi Unicode separator đều được `isBlank` xem là blank» vì kỳ vọng đó trái Javadoc.
+The three non-breaking spaces `U+00A0`, `U+2007`, and `U+202F` are **explicitly excluded** by `Character.isWhitespace`. Do not write a test asserting "every Unicode separator is treated as blank by `isBlank`" because that expectation contradicts the Javadoc.
 
-## 3. Bộ kiểm thử tự chạy trên Java 11, không cần thư viện bổ sung
+## 3. Self-contained test suite on Java 11, no extra libraries needed
 
-Tạo tệp **UnicodeRegressionTest.java** dưới đây. Các chuỗi Unicode quan trọng được ghi bằng `\uXXXX`, còn ký tự bổ sung được tạo bằng `Character.toChars(int)`. Điều này giúp cố định **chính xác code points trong đầu vào**, kể cả khi editor hoặc font hiển thị khác nhau.
+Create the file **UnicodeRegressionTest.java** below. Important Unicode strings are written with `\uXXXX`, and supplementary characters are constructed via `Character.toChars(int)`. This fixes the **exact code points in the input**, even across different editors or display fonts.
 
-Bộ kiểm thử sử dụng hàm `check` ném `AssertionError` khi sai; vì vậy có hiệu lực khi chạy `java` thông thường, **không phụ thuộc tùy chọn `-ea`** (khác với câu lệnh Java `assert` mặc định có thể bị tắt).
+The test suite uses a `check` helper that throws `AssertionError` on failure, so it takes effect when running normal `java` **without depending on `-ea`** (unlike Java's `assert` statement, which can be disabled by default).
 
 ~~~java
 import java.io.IOException;
@@ -245,16 +245,16 @@ public class UnicodeRegressionTest {
 }
 ~~~
 
-### Chạy và đọc kết quả
+### Running and reading the results
 
-Dùng JDK 11 hoặc JDK mới hỗ trợ `--release 11`:
+Use JDK 11 or a newer JDK supporting `--release 11`:
 
 ~~~bash
 javac --release 11 -encoding UTF-8 UnicodeRegressionTest.java
 java UnicodeRegressionTest
 ~~~
 
-**Đầu ra mong đợi khi tất cả kiểm thử thành công:**
+**Expected output when all tests pass:**
 
 ~~~text
 PASS Vietnamese NFC/NFD
@@ -264,61 +264,61 @@ PASS UTF-8 round trip
 ALL TESTS PASSED
 ~~~
 
-Khi bất kỳ điều kiện nào sai, `check` ném `AssertionError`, chương trình kết thúc với lỗi và **không** in dòng `ALL TESTS PASSED`. Đây là cách đơn giản để dùng với build hoặc CI mà không phụ thuộc thư viện test. `--release 11` hạn chế cú pháp, class files và API công khai theo Java 11 ngay cả khi bạn đang cài một JDK mới; khi sản phẩm thực sự triển khai trên Java 11, CI cũng cần có một lượt chạy bằng **runtime Java 11 thực**.
+When any condition fails, `check` throws `AssertionError`, the program terminates with an error, and it does **not** print `ALL TESTS PASSED`. This is a simple approach for builds or CI without test-library dependencies. `--release 11` restricts syntax, class files, and public APIs to Java 11 even when you have a newer JDK installed; when a product genuinely deploys on Java 11, CI should also include a run on an **actual Java 11 runtime**.
 
-Bộ kiểm thử chủ động tạo một tệp tạm trong hệ thống, dùng `Files.writeString`/`Files.readString` với `StandardCharsets.UTF_8`, sau đó xóa trong `finally`. File không được ghi vào mã nguồn dự án và không bị phụ thuộc vào hệ mã mặc định của máy. `Files.writeString` và `Files.readString` là API được giới thiệu ở Java 11, vẫn phù hợp với bài toán đọc/ghi file văn bản nhỏ. Đối với tệp lớn, cần mô hình đọc/ghi theo luồng thay vì tải toàn bộ vào một `String`.
+The test suite creates a temporary system file, uses `Files.writeString`/`Files.readString` with `StandardCharsets.UTF_8`, and deletes it in `finally`. No file is written into the project source tree and it does not depend on the machine's default encoding. `Files.writeString` and `Files.readString` are APIs introduced in Java 11 and remain suitable for reading/writing small text files. For large files, a streaming read/write model is needed instead of loading everything into a single `String`.
 
-### Vì sao dùng các so sánh như vậy?
+### Why use comparisons like these?
 
-- **So sánh trước và sau NFC:** chứng minh hai cách biểu diễn của `ắ` không bằng nhau theo chuỗi gốc nhưng bằng nhau sau chuẩn hóa canonical.
-- **Kiểm tra `length()` và `codePointCount()` độc lập:** buộc kiểm thử bắt được lỗi giả định `char == code point`.
-- **Kiểm tra `offsetByCodePoints`:** phòng lỗi lấy substring cắt giữa hai `char` của ký tự bổ sung.
-- **Kiểm tra surrogate lẻ:** chứng minh `codePointCount()` không tự bảo đảm mọi code point là Unicode scalar value hợp lệ.
-- **Bảng `isBlank`:** thể hiện cả giá trị `true` và `false` với ký tự nhìn giống khoảng trắng, tránh trường hợp chỉ kiểm thử dấu cách ASCII.
-- **Round-trip UTF-8:** kiểm tra giữ nguyên **chuỗi code units và bytes đầu ra**, bao gồm tiếng Việt, dạng NFD, ký tự bổ sung và NBSP; không lặng lẽ chuẩn hóa lại dữ liệu.
+- **Comparing before and after NFC:** proves the two representations of `ắ` are not equal as raw strings, yet become equal after canonical normalization.
+- **Checking `length()` and `codePointCount()` independently:** forces tests to catch the bug of assuming `char == code point`.
+- **Checking `offsetByCodePoints`:** guards against slicing substrings in the middle of a supplementary character's two `char`s.
+- **Checking a lone surrogate:** proves `codePointCount()` does not automatically guarantee every code point is a valid Unicode scalar value.
+- **`isBlank` table:** covers both `true` and `false` for characters resembling spaces, avoiding testing only ASCII space.
+- **UTF-8 round-trip:** verifies preservation of **the exact code-unit sequence and output bytes**, including Vietnamese, NFD form, supplementary characters, and NBSP; without silently re-normalizing the data.
 
-## 4. Cách chọn thêm test case cho dự án thật
+## 4. How to select additional test cases for real projects
 
-### 4.1. Nhóm dữ liệu tiếng Việt
+### 4.1. Vietnamese data group
 
-Khi hệ thống xử lý tên người, tên đường, trường tìm kiếm hay dữ liệu sao chép từ nhiều nguồn, tối thiểu nên có:
+When a system handles personal names, street names, search fields, or data copied from multiple sources, include at a minimum:
 
-- **Chuỗi rỗng, `null` và chuỗi chỉ có dấu cách:** xem hợp đồng nghiệp vụ đang dùng; các trường hợp này không đồng nhất.
-- **Dấu tiếng Việt kết hợp:** `ắ` dạng `U+1EAF` và `a + U+0306 + U+0301`; các nguyên âm khác như `ế`, `ệ`; chữ `đ/Đ`.
-- **Thứ tự dấu kết hợp và chuẩn hóa:** xác nhận dạng NFC/NFD theo tiêu chuẩn thay vì giả định chuỗi hiển thị bằng nhau sẽ có `equals() == true`.
-- **Chữ hoa/chữ thường và dấu:** chỉ test so khớp không dấu, không phân biệt hoa/thường hoặc sắp xếp theo tiếng Việt **nếu nghiệp vụ yêu cầu**; đừng trộn các tiêu chí này với NFC/NFD.
-- **Nguồn vào ngoài editor:** fixture UTF-8 từ API, tệp, form nhập và copy/paste; kiểm tra chuỗi thật theo code points khi báo cáo lỗi.
+- **Empty strings, `null`, and space-only strings:** check the active business contract; these cases are not identical.
+- **Vietnamese combining marks:** `ắ` in `U+1EAF` form and `a + U+0306 + U+0301`; other vowels such as `ế`, `ệ`; the letter `đ/Đ`.
+- **Combining-mark order and normalization:** verify standard NFC/NFD forms rather than assuming visually identical strings have `equals() == true`.
+- **Case and accents:** test accent-insensitive, case-insensitive, or Vietnamese alphabetical sorting **only if business rules require it**; do not mix these criteria with NFC/NFD.
+- **Inputs outside the editor:** UTF-8 fixtures from APIs, files, input forms, and copy/paste; inspect actual strings by code points when reporting bugs.
 
-Nên duy trì vài fixture có literal tiếng Việt thật để phát hiện lỗi cấu hình encoding ở tập tin mã nguồn/test resource; đồng thời giữ các fixture viết bằng `\uXXXX` để xác nhận chính xác các code point mong đợi. Với Java compiler, cấu hình rõ `-encoding UTF-8` thay vì dựa vào encoding mặc định của máy.
+Keep a few fixtures with real Vietnamese literals to catch encoding configuration bugs in source files or test resources; at the same time, keep fixtures written with `\uXXXX` to lock down the exact expected code points. For the Java compiler, configure `-encoding UTF-8` explicitly instead of relying on the machine's default encoding.
 
-### 4.2. Nhóm ký tự bổ sung
+### 4.2. Supplementary characters group
 
-Bên cạnh một code point ngoài BMP đơn lẻ, cần kiểm thử ở **biên** của chuỗi:
+Beyond a single non-BMP code point, test at string **boundaries**:
 
-- Ký tự bổ sung đứng đầu, ở giữa và cuối chuỗi; truy cập bằng `codePointAt`.
-- Lấy đoạn trước/sau emoji bằng `offsetByCodePoints` hoặc tính index UTF-16 đúng; tránh cắt surrogate pair.
-- Chuỗi nhiều code points nhưng hiển thị như một cụm (chữ có dấu kết hợp, emoji có `U+200D`, modifier): yêu cầu «độ dài = số grapheme» là một quy tắc khác với `codePointCount`.
-- Surrogate lẻ do dữ liệu hỏng hoặc thao tác cắt sai. Nếu đường dữ liệu yêu cầu Unicode hợp lệ, phải chọn cách **phát hiện và xử lý** theo hợp đồng (từ chối, thay thế theo quy định, hoặc báo lỗi), không coi kết quả `length()/codePointCount()` là xác nhận hợp lệ.
+- Supplementary characters at the start, middle, and end of the string; accessed via `codePointAt`.
+- Slicing before/after emoji via `offsetByCodePoints` or proper UTF-16 index math; avoid splitting surrogate pairs.
+- Sequences of multiple code points displayed as one cluster (accented letters, emoji with `U+200D`, modifiers): a requirement like "length = grapheme count" is a different rule from `codePointCount`.
+- Lone surrogates from corrupted data or bad slicing. If a data path requires valid Unicode, choose how to **detect and handle** them per contract (reject, replace per spec, or report error), rather than treating `length()/codePointCount()` results as validity proof.
 
-**Lưu ý:** các phép thao tác chuỗi Java cơ bản không tự thực hiện đầy đủ phân tách *extended grapheme clusters* mới nhất của Unicode. Nếu sản phẩm có thao tác «xóa một ký tự mà người dùng nhìn thấy», kiểm thử theo đặc tả grapheme đang áp dụng và lựa chọn thư viện/công cụ có bảo đảm tương ứng.
+**Note:** basic Java string operations do not automatically implement full segmentation of the latest Unicode *extended grapheme clusters*. If the product has a "delete one user-visible character" operation, test against the applicable grapheme specification and choose a library/tool that provides matching guarantees.
 
-### 4.3. Nhóm khoảng trắng đặc biệt
+### 4.3. Special whitespace group
 
-Một bộ test tối thiểu nên có cả **mẫu đối chứng** và **mẫu âm**:
+A minimal test suite should include both **positive controls** and **negative samples**:
 
-- SPACE, TAB, CR/LF, EM SPACE, IDEOGRAPHIC SPACE, LINE SEPARATOR → `isBlank() == true` khi chỉ chứa các ký tự đó.
-- NO-BREAK SPACE `U+00A0`, FIGURE SPACE `U+2007`, NARROW NO-BREAK SPACE `U+202F` → `isBlank() == false`, dù `Character.isSpaceChar` là `true`.
-- ZERO WIDTH SPACE `U+200B`, NEXT LINE `U+0085` và NULL control `U+0000` → `isBlank() == false`.
-- Chuỗi pha trộn chữ thật với whitespace như `"A\t"` → `false`.
-- Kiểm tra `"\u2003".strip().isEmpty() == true` nhưng `"\u2003".trim().isEmpty() == false`.
+- SPACE, TAB, CR/LF, EM SPACE, IDEOGRAPHIC SPACE, LINE SEPARATOR → `isBlank() == true` when containing only those characters.
+- NO-BREAK SPACE `U+00A0`, FIGURE SPACE `U+2007`, NARROW NO-BREAK SPACE `U+202F` → `isBlank() == false`, even though `Character.isSpaceChar` is `true`.
+- ZERO WIDTH SPACE `U+200B`, NEXT LINE `U+0085`, and NULL control `U+0000` → `isBlank() == false`.
+- Mixed real text with whitespace such as `"A\t"` → `false`.
+- Verify `"\u2003".strip().isEmpty() == true` while `"\u2003".trim().isEmpty() == false`.
 
-**Không nên đặt tên bài kiểm thử «loại bỏ toàn bộ khoảng trắng Unicode» nếu chỉ dùng `strip` hoặc `trim`.** Mỗi API có hợp đồng cụ thể. Với dữ liệu có NBSP, có thể cần chính sách riêng dựa trên yêu cầu nhập liệu; quy tắc đó phải có test cases riêng và không được áp dụng bừa cho toàn bộ dữ liệu văn bản.
+**Do not name a test case “removes all Unicode whitespace” if it only uses `strip` or `trim`.** Each API has a specific contract. For data containing NBSP, a custom policy may be needed based on input requirements; that rule must have its own test cases and must not be applied indiscriminately to all text data.
 
-## 5. Gỡ lỗi Unicode bằng code point, không bằng mắt
+## 5. Debug Unicode by code point, not by eye
 
-Hai chuỗi trông giống nhau có thể có độ dài và code points khác nhau. Khi một test thất bại, in danh sách mã thay vì chỉ in chuỗi hiển thị.
+Two strings that look identical can have different lengths and code points. When a test fails, print the code list rather than only printing the rendered string.
 
-Đoạn helper dưới đây **đặt bên trong một class Java** (không phải chương trình độc lập):
+The helper snippet below **goes inside a Java class** (not a standalone program):
 
 ~~~java
 private static String codePointSequence(String text) {
@@ -328,88 +328,88 @@ private static String codePointSequence(String text) {
 }
 ~~~
 
-Ví dụ nếu gọi với `"\u1EAF"` và `"a\u0306\u0301"`, chuỗi trả về lần lượt là:
+For example, when called with `"\u1EAF"` and `"a\u0306\u0301"`, the returned strings are respectively:
 
 ~~~text
 U+1EAF
 U+0061 U+0306 U+0301
 ~~~
 
-Phương thức hiển thị cho việc điều tra, **không** dùng làm thuật toán chuẩn hóa. Khi log dữ liệu thực tế, chỉ log những đoạn kiểm thử không nhạy cảm và ưu tiên các giá trị code point do bạn chủ động tạo; không cần ghi toàn bộ thông tin người dùng.
+This method displays data for investigation, **not** as a normalization algorithm. When logging real data, log only non-sensitive test snippets and prefer code point values you constructed yourself; there is no need to log full user information.
 
-Phân biệt ba lớp lỗi khi phân tích:
+Distinguish three classes of bugs during analysis:
 
-1. **Mã Unicode khác nhau:** hai chuỗi code points khác nhau dù nhìn giống; dùng `Normalizer` đúng chính sách nếu cần so sánh canonical.
-2. **Biểu diễn UTF-16 khác nhau:** một code point supplementary là hai `char`; dùng các API dựa trên code point khi cần.
-3. **Chuyển mã qua I/O:** code points bị thay đổi khi mã hóa/giải mã file, truyền qua API hoặc lưu vào cơ sở dữ liệu; chỉ định `UTF-8` rõ ràng và kiểm tra round-trip.
+1. **Different Unicode codes:** two code-point sequences differ despite looking alike; use `Normalizer` per policy if canonical comparison is needed.
+2. **Different UTF-16 representations:** one supplementary code point is two `char`s; use code-point-based APIs when needed.
+3. **Transcoding across I/O:** code points get altered during file encoding/decoding, API transmission, or database storage; specify `UTF-8` explicitly and test round-trip.
 
-## 6. Đưa kiểm thử vào CI và tránh test dễ vỡ
+## 6. Integrating tests into CI and avoiding brittle tests
 
-Khi chuyển từ chương trình độc lập sang framework kiểm thử như JUnit Jupiter, có thể tổ chức ba nhóm test thành các phương thức riêng hoặc các test có tham số lấy từ bảng case. Những **đầu ra đã có hợp đồng rõ** như `isBlank`, `isWhitespace`, `Normalizer NFC/NFD` và `codePointCount` nên được kiểm bằng giá trị kỳ vọng cụ thể thay vì kiểm «không ném exception». Kiểm thử các giá trị mã `U+XXXX` rõ ràng để tránh trường hợp hai fixture vô tình được editor lưu giống nhau.
+When moving from standalone programs to a testing framework like JUnit Jupiter, you can organize the three test groups into separate methods or parameterized tests driven by case tables. **Outputs with clear contracts** such as `isBlank`, `isWhitespace`, `Normalizer NFC/NFD`, and `codePointCount` should be asserted against exact expected values rather than merely checking "does not throw an exception". Test explicit `U+XXXX` code values to prevent editors from accidentally saving two fixtures identically.
 
-Với dự án yêu cầu chạy trên **Java 11**, cấu hình kiểm tra:
+For projects required to run on **Java 11**, configure verification to:
 
-- Biên dịch bằng `javac --release 11` hoặc cấu hình tương đương trong build.
-- Chạy test trên JDK 11 thật ít nhất trong một job của CI; có thể thêm một JDK mới để phát hiện khác biệt giữa các bản, đặc biệt nếu dự án cần hỗ trợ nhiều runtime.
-- Đặt encoding tệp nguồn/test resource thành UTF-8 và kiểm tra round-trip ở ranh giới có file, DB hoặc HTTP.
-- Không phụ thuộc vào font, locale mặc định hoặc cách terminal vẽ emoji để quyết định PASS/FAIL; dùng mã Unicode, boolean và giá trị String có thể so sánh chính xác.
-- Nếu yêu cầu nghiệp vụ có liên quan đến thuộc tính Unicode hoặc grapheme segmentation thay đổi theo phiên bản dữ liệu Unicode, ghi rõ **JDK, phiên bản Unicode và đặc tả** được kiểm thử. Không kỳ vọng một bộ Unicode metadata bất biến trên mọi bản JDK.
-- Giữ test của **hợp đồng sản phẩm** riêng với test minh họa **hợp đồng Java**. Ví dụ nghiệp vụ có thể xem NBSP là giá trị rỗng, nhưng không được sửa kỳ vọng chuẩn của `String.isBlank()` thành `true`.
+- Compile with `javac --release 11` or equivalent build settings.
+- Run tests on an actual JDK 11 in at least one CI job; you can add a newer JDK to detect cross-version differences, especially if the project must support multiple runtimes.
+- Set source/test resource encoding to UTF-8 and verify round-trips at file, DB, or HTTP boundaries.
+- Do not rely on fonts, default locale, or how a terminal draws emoji to decide PASS/FAIL; use Unicode codes, booleans, and exact comparable `String` values.
+- If business requirements depend on Unicode properties or grapheme segmentation that vary across Unicode data versions, document **the JDK, Unicode version, and specification** tested. Do not expect an immutable set of Unicode metadata across every JDK release.
+- Keep **product contract** tests separate from tests demonstrating **Java's contract**. For example, business rules may treat NBSP as empty, but you must not change the standard expectation of `String.isBlank()` to `true`.
 
-### Các lỗi kiểm thử phổ biến
+### Common testing mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ nhập ký tự qua bàn phím bằng mắt. | Bỏ qua NFD, NBSP, zero-width và dấu kết hợp. | Dùng `\uXXXX`/`Character.toChars`, in code points. |
-| Gộp `length`, code point và grapheme thành một số đếm. | Cắt surrogate pair, sai giới hạn nhập liệu. | Kiểm riêng từng đơn vị, dùng `offsetByCodePoints` khi phù hợp. |
-| So sánh tiếng Việt bằng `equals` mà không xác định dạng chuẩn hóa. | Hai chuỗi hiển thị giống nhau vẫn không bằng. | Xác định chuẩn hóa canonical ở ranh giới dữ liệu và test trước/sau. |
-| Chỉ kiểm thử `" "` cho `isBlank`. | Bỏ qua EM SPACE, NBSP, ZERO WIDTH SPACE. | Thêm bảng true/false với từng code point. |
-| Dùng `trim` như phép kiểm tra Unicode whitespace. | Sai trên nhiều ký tự Unicode, bao gồm `U+2003`. | Đọc đúng hợp đồng `trim` và `strip`; kiểm thử theo chính sách cần dùng. |
-| Dùng Java `assert` rồi quên bật `-ea`. | Test có thể bị bỏ qua khi chạy mặc định. | Dùng framework test hoặc hàm kiểm tra ném `AssertionError` luôn hoạt động. |
-| Chạy test trên một JDK rồi mặc định mọi JDK giống nhau. | Bỏ qua khác biệt Unicode database hoặc cấu hình runtime. | Chạy CI theo các JDK sản phẩm thực sự phải hỗ trợ. |
+| Typing characters via keyboard by eye. | Misses NFD, NBSP, zero-width, and combining marks. | Use `\uXXXX`/`Character.toChars`, print code points. |
+| Merging `length`, code point, and grapheme into one count. | Splits surrogate pairs, wrong input length limits. | Test each unit separately, use `offsetByCodePoints` when appropriate. |
+| Comparing Vietnamese with `equals` without defining normalization form. | Visually identical strings fail equality. | Define canonical normalization at data boundaries and test before/after. |
+| Testing only `" "` for `isBlank`. | Misses EM SPACE, NBSP, ZERO WIDTH SPACE. | Add a true/false table for individual code points. |
+| Using `trim` as a Unicode whitespace check. | Fails on many Unicode characters, including `U+2003`. | Read `trim` and `strip` contracts carefully; test per required policy. |
+| Using Java `assert` and forgetting `-ea`. | Tests can be silently skipped under default runs. | Use a test framework or an assertion helper that always throws `AssertionError`. |
+| Running tests on one JDK and assuming all JDKs match. | Misses Unicode database or runtime config differences. | Run CI against the JDKs the product actually supports. |
 
-## 7. Câu hỏi tự luyện
+## 7. Practice questions
 
-**Câu 1.** Hai chuỗi `"\u1EAF"` và `"a\u0306\u0301"` hiển thị gần giống nhau. Vì sao `equals()` là `false` nhưng so sánh sau `Normalizer.Form.NFC` là `true`?
+**Question 1.** The two strings `"\u1EAF"` and `"a\u0306\u0301"` look nearly identical. Why is `equals()` `false`, while comparing after `Normalizer.Form.NFC` is `true`?
 
-**Đáp án:** Chúng có dãy code points/code units khác nhau; chuẩn hóa canonical NFC chuyển các dạng tương đương về cùng biểu diễn. NFC **không** phải xóa dấu.
+**Answer:** They have different code-point/code-unit sequences; canonical NFC normalization converts equivalent forms into the same representation. NFC is **not** accent stripping.
 
-**Câu 2.** Một biểu tượng có code point `U+1F642`. `String.length()` và `codePointCount(0, length())` lần lượt là gì?
+**Question 2.** A symbol has code point `U+1F642`. What are `String.length()` and `codePointCount(0, length())` respectively?
 
-**Đáp án:** `2` UTF-16 code units và `1` Unicode code point.
+**Answer:** `2` UTF-16 code units and `1` Unicode code point.
 
-**Câu 3.** Có được dùng `substring(index, index + 1)` để lấy một ký tự emoji supplementary không?
+**Question 3.** Can you use `substring(index, index + 1)` to extract a supplementary emoji character?
 
-**Đáp án:** Không. Nó có thể trả một surrogate lẻ; phải xác định biên code point hoặc grapheme tùy mục đích.
+**Answer:** No. It may return a lone surrogate; determine code-point or grapheme boundaries depending on your goal.
 
-**Câu 4.** `"\u00A0".isBlank()` và `Character.isSpaceChar(0x00A0)` trả về gì?
+**Question 4.** What do `"\u00A0".isBlank()` and `Character.isSpaceChar(0x00A0)` return?
 
-**Đáp án:** `false` và `true`. NBSP là Unicode separator nhưng được loại trừ khỏi định nghĩa `Character.isWhitespace`.
+**Answer:** `false` and `true`. NBSP is a Unicode separator, yet it is excluded from the `Character.isWhitespace` definition.
 
-**Câu 5.** Vì sao kiểm thử round-trip của chuỗi `"a\u0306\u0301"` quan trọng dù giao diện hiển thị chữ `ắ`?
+**Question 5.** Why is round-trip testing of `"a\u0306\u0301"` important even though the UI displays `ắ`?
 
-**Đáp án:** Round-trip **bảo toàn dữ liệu** phải giữ đúng các code points ban đầu, trừ khi hệ thống có hợp đồng cho phép chuẩn hóa. Chỉ nhìn màn hình không chứng minh byte hoặc code-point sequence còn nguyên.
+**Answer:** **Data-preserving** round-trips must keep the exact original code points unless the system has a contract permitting normalization. Just looking at the screen does not prove bytes or code-point sequences remain intact.
 
-**Câu 6.** Tại sao phải chạy test trên Java 11 nếu đã biên dịch bằng `javac --release 11` và chạy thành công trên JDK mới?
+**Question 6.** Why must tests run on Java 11 if already compiled with `javac --release 11` and passing on a newer JDK?
 
-**Đáp án:** `--release 11` kiểm tra khả năng biên dịch với tập API và class-file target Java 11, nhưng không thay thế việc xác nhận hành vi trên runtime Java 11 thực tế, cấu hình encoding và dữ liệu Unicode của môi trường phải hỗ trợ.
+**Answer:** `--release 11` checks compilation against Java 11 APIs and class-file targets, but does not replace verifying behavior on the actual Java 11 runtime, encoding configuration, and Unicode data of the supported environment.
 
-## Checklist hoàn thành bài
+## Lesson completion checklist
 
-- [ ] Có test **cả NFC và NFD**, bao gồm dấu tiếng Việt và một trường hợp không được đổi chữ như `đ` so với `d`.
-- [ ] Có test **UTF-16 length, code point count, surrogate pair, index boundary** cho một ký tự ngoài BMP.
-- [ ] Có case **surrogate lẻ** để biết đếm code point không đủ xác nhận đầu vào hợp lệ.
-- [ ] Có test `isBlank()` trả cả `true` và `false` với **EM SPACE, NBSP, FIGURE SPACE, NARROW NBSP, ZERO WIDTH SPACE**.
-- [ ] Có test **UTF-8 round-trip** với tiếng Việt, dấu kết hợp và ký tự supplementary.
-- [ ] Có thể chạy chương trình bằng `javac --release 11` và biết kết quả chuẩn; khi sai, test phải tạo lỗi rõ ràng.
-- [ ] Biết khi nào chỉ sử dụng API Java chuẩn, khi nào cần một **quy tắc Unicode/ngôn ngữ của sản phẩm** được thiết kế và kiểm thử riêng.
+- [ ] Have tests for **both NFC and NFD**, including Vietnamese accents and a case where letters must not change such as `đ` vs `d`.
+- [ ] Have tests for **UTF-16 length, code point count, surrogate pairs, and index boundaries** on a non-BMP character.
+- [ ] Have a **lone surrogate** case to show that code point counting alone does not validate input.
+- [ ] Have tests where `isBlank()` returns both `true` and `false` for **EM SPACE, NBSP, FIGURE SPACE, NARROW NBSP, ZERO WIDTH SPACE**.
+- [ ] Have a **UTF-8 round-trip** test with Vietnamese, combining marks, and supplementary characters.
+- [ ] Can run the program with `javac --release 11` and know the expected output; on failure, tests must fail clearly.
+- [ ] Know when standard Java APIs suffice and when a **product-specific Unicode/linguistic rule** must be designed and tested separately.
 
-## Nguồn tham khảo chính thức
+## Official reference sources
 
 - [Java SE 11 — String: UTF-16, length, codePointCount, codePointAt, offsetByCodePoints, isBlank, strip](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html)
-- [Java SE 11 — Character: Unicode code point, surrogate pair, isWhitespace và isSpaceChar](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html)
-- [Java SE 11 — java.text.Normalizer: NFC, NFD và các dạng chuẩn hóa](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/text/Normalizer.html)
-- [Java SE 11 — Files: readString/writeString và charset](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html)
+- [Java SE 11 — Character: Unicode code point, surrogate pair, isWhitespace, and isSpaceChar](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html)
+- [Java SE 11 — java.text.Normalizer: NFC, NFD, and normalization forms](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/text/Normalizer.html)
+- [Java SE 11 — Files: readString/writeString and charset](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html)
 - [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/)
 - [Unicode Standard Annex #29 — Unicode Text Segmentation](https://unicode.org/reports/tr29/)
-- [Java SE API Specification của JDK hiện hành](https://docs.oracle.com/en/java/javase/27/docs/api/)
+- [Java SE API Specification of current JDKs](https://docs.oracle.com/en/java/javase/27/docs/api/)

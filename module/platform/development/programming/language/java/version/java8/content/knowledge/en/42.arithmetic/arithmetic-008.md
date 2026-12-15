@@ -1,10 +1,10 @@
-# nextDown và các giá trị số thực liền kề trong Java 8
+# `nextDown` and Adjacent Floating-Point Values in Java 8
 
-## 1. Khi “nhỏ hơn một chút” không có nghĩa trừ một epsilon bất kỳ
+## 1. When "slightly smaller" does not mean subtracting an arbitrary epsilon
 
-Trong tính toán số thực, một câu hỏi tưởng đơn giản là: **“Số `double` lớn nhất nhưng vẫn nhỏ hơn 1.0 là số nào?”** Nếu tự viết `1.0 - 0.000001`, ta chỉ tìm được một số nhỏ hơn 1.0, không chứng minh đó là **giá trị biểu diễn gần 1.0 nhất**. Trừ một lượng quá nhỏ còn có thể không làm thay đổi giá trị do làm tròn dấu chấm động.
+In floating-point computation, a seemingly simple question is: **"What is the largest `double` value that is still less than 1.0?"** Writing `1.0 - 0.000001` only finds some number smaller than 1.0—it does not prove you found the **closest representable value to 1.0**. Subtracting too small an amount can even leave the value unchanged due to floating-point rounding.
 
-Java cung cấp:
+Java provides:
 
 ```java
 double previous = Math.nextDown(1.0d);
@@ -14,49 +14,49 @@ float previousFloat = Math.nextDown(1.0f);
 // 0.99999994
 ```
 
-`Math.nextDown(x)` trả về **giá trị dấu chấm động liền kề với x theo hướng âm vô cực** (*negative infinity*), xét tập các giá trị mà **kiểu đầu vào** biểu diễn được. Nó không phải một phép trừ theo bước cố định, không tự chuyển `float` thành `double` rồi trả kết quả `double`, và không phải công cụ làm tròn tiền tệ.
+`Math.nextDown(x)` returns the **floating-point value adjacent to `x` in the direction of negative infinity** (*negative infinity*), over the set of values representable by the **input type**. It is not a fixed-step subtraction, does not automatically widen `float` to `double` and return `double`, and is not a currency rounding tool.
 
-Bài học **“nextDown và các giá trị số thực liền kề”** thuộc nhóm **Số học**, module **Java 8**, bao gồm: cách biểu diễn số dấu chấm động, hai overload của `nextDown`, `nextUp`/`nextAfter`/`ulp`, tính bất đối xứng tại lũy thừa của hai, giá trị subnormal, hai số 0 có dấu, NaN/vô cực, kiểm tra ranh giới khoảng số, vấn đề so sánh/tính chính xác, những lỗi hay gặp và bài tập. **Bảy chương trình Java độc lập** trong bài đã được biên dịch với `javac --release 8` và chạy đối chiếu stdout. Tất cả API đều còn hữu ích trên JDK hiện đại, không dựa trên API nội bộ hoặc cách làm đã legacy.
+The lesson **"nextDown and Adjacent Floating-Point Values"** belongs to the **Arithmetic** topic in the **Java 8** module and covers: floating-point representation, both overloads of `nextDown`, `nextUp`/`nextAfter`/`ulp`, asymmetry at powers of two, subnormal values, signed zeros, `NaN`/infinities, interval boundary checks, comparison/precision issues, common pitfalls, and exercises. **Seven standalone Java programs** in this lesson were compiled with `javac --release 8` and run to verify stdout. All APIs remain useful on modern JDKs, without relying on internal APIs or legacy workarounds.
 
-**Ý chính:** `nextDown(x)` thực hiện **một bước trong lưới giá trị `float` hoặc `double` có thể biểu diễn**, đi về phía số nhỏ hơn. Kích thước bước thay đổi theo độ lớn của x, và các trường hợp đặc biệt phải được xử lý bằng ngữ nghĩa IEEE 754 của Java.
+**Core idea:** `nextDown(x)` takes **one step on the grid of representable `float` or `double` values** toward smaller numbers. Step size varies with the magnitude of `x`, and special values must follow Java's IEEE 754 semantics.
 
-## 2. Hai overload của Math.nextDown
+## 2. Two overloads of `Math.nextDown`
 
-Java 8 có hai phương thức cùng tên:
+Java 8 has two methods with the same name:
 
 ```java
 public static double nextDown(double d)
 public static float  nextDown(float f)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 double d = Math.nextDown(1.0);  // double
 float  f = Math.nextDown(1.0f); // float
 ```
 
-Điểm quan trọng là **hậu tố literal `f`**:
+What matters is the **literal suffix `f`**:
 
-- `1.0` là literal kiểu `double`; lời gọi nhận/trả `double`.
-- `1.0f` là literal kiểu `float`; lời gọi nhận/trả `float`.
-- Nếu ép `float` sang `double` rồi gọi `nextDown`, bạn đang bước trên **lưới double**, không phải trên lưới float.
-- Không thể lấy một bước `nextDown(double)` rồi ép về float và tự cho rằng đó là `nextDown(float)`. Số double liền trước có thể làm tròn về đúng giá trị float ban đầu.
+- `1.0` is a `double` literal; the call takes/returns `double`.
+- `1.0f` is a `float` literal; the call takes/returns `float`.
+- Casting `float` to `double` before calling `nextDown` steps on the **`double` grid**, not the `float` grid.
+- You cannot take one `nextDown(double)` step, cast back to `float`, and assume you got `nextDown(float)`. The adjacent `double` may round back to the original `float` value.
 
-Sự khác nhau xuất phát từ **độ chính xác biểu diễn**:
+This difference comes from **representation precision**:
 
-| Kiểu | Độ rộng | Significand chính xác | Ví dụ giá trị liền dưới 1 |
+| Type | Width | Significand precision | Example value immediately below 1 |
 | --- | --- | --- | --- |
-| `float` | 32 bit | 24 bit độ chính xác nhị phân (kể cả bit ẩn của số normal) | `0.99999994` |
-| `double` | 64 bit | 53 bit độ chính xác nhị phân (kể cả bit ẩn của số normal) | `0.9999999999999999` |
+| `float` | 32 bits | 24 bits of binary precision (including hidden bit for normal numbers) | `0.99999994` |
+| `double` | 64 bits | 53 bits of binary precision (including hidden bit for normal numbers) | `0.9999999999999999` |
 
-Với số bình thường (*normal*) cùng bậc độ lớn, `double` có các bước nhỏ hơn `float` rất nhiều.
+For normal numbers of the same magnitude, `double` has vastly smaller steps than `float`.
 
-### Mô hình tập số có thể biểu diễn
+### Representable value grid model
 
-IEEE 754 binary32/binary64 chỉ biểu diễn **một tập hữu hạn các giá trị hữu hạn** và các giá trị đặc biệt. Trong khoảng giữa hai giá trị kề nhau không có một giá trị khác **thuộc chính kiểu đó**, dù trên trục số thực toán học vẫn có vô số số.
+IEEE 754 binary32/binary64 represents only **a finite set of finite values** plus special values. Between two adjacent values there is no other representable value **of that same type**, even though infinitely many real numbers exist on the mathematical number line.
 
-Hình dung:
+Visualization:
 
 ```text
 ... ---- previous ---- x ---- next ---- ...
@@ -64,41 +64,41 @@ Hình dung:
       nextDown(x)       x    nextUp(x)
 ```
 
-Các khoảng cách trong sơ đồ không phải lúc nào cũng bằng nhau. Đặc biệt tại ranh giới giữa các bậc nhị phân, bước sang trái và sang phải có thể khác độ dài.
+Spacings in the diagram are not always equal. Specifically at boundaries between binary exponent ranges, stepping left and stepping right can differ in length.
 
-## 3. Hợp đồng chính xác của nextDown
+## 3. Exact contract of `nextDown`
 
-Theo Java SE 8 API, `Math.nextDown(double d)` và `Math.nextDown(float f)` trả **giá trị biểu diễn liền kề theo hướng âm vô cực**. Ngữ nghĩa tương đương với:
+Per the Java SE 8 API, `Math.nextDown(double d)` and `Math.nextDown(float f)` return **the adjacent representable value in the direction of negative infinity**. The semantics are equivalent to:
 
 ```java
 Math.nextAfter(d, Double.NEGATIVE_INFINITY);
 Math.nextAfter(f, Float.NEGATIVE_INFINITY);
 ```
 
-Tuy nhiên, các phương thức riêng `nextDown` được thiết kế để diễn đạt rõ hướng đi và có thể được hiện thực tối ưu hơn lời gọi `nextAfter` tương đương.
+However, the dedicated `nextDown` methods express direction more clearly and may be implemented more efficiently than the equivalent `nextAfter` calls.
 
-Các trường hợp đặc biệt:
+Special cases:
 
-| Đầu vào `double x` | `Math.nextDown(x)` |
+| Input `double x` | `Math.nextDown(x)` |
 | --- | --- |
 | `1.0` | `0.9999999999999999` |
 | `0.0` | `-Double.MIN_VALUE` |
 | `-0.0` | `-Double.MIN_VALUE` |
 | `Double.MIN_VALUE` | `+0.0` |
 | `-Double.MIN_VALUE` | `-2.0 * Double.MIN_VALUE` |
-| `Double.MIN_NORMAL` | Số subnormal dương lớn nhất |
+| `Double.MIN_NORMAL` | Largest positive subnormal |
 | `Double.POSITIVE_INFINITY` | `Double.MAX_VALUE` |
-| `Double.NEGATIVE_INFINITY` | `Double.NEGATIVE_INFINITY` (không còn số nhỏ hơn) |
+| `Double.NEGATIVE_INFINITY` | `Double.NEGATIVE_INFINITY` (no smaller value exists) |
 | `-Double.MAX_VALUE` | `Double.NEGATIVE_INFINITY` |
 | `Double.NaN` | `NaN` |
 
-Bảng trên được trình bày theo ngữ nghĩa số học và các biểu diễn đặc biệt của Java. Hai số 0 có dấu sẽ được phân tích riêng vì cách so sánh `==` và cách biểu diễn bit cho kết quả khác nhau.
+The table reflects Java's arithmetic semantics and special representations. The two signed zeros are examined separately because `==` comparison and bit representation behave differently.
 
-**Không cộng/trừ epsilon tùy chọn.** Muốn “giá trị `double` ngay dưới 1.0”, `nextDown(1.0d)` đúng nghĩa hơn `1.0 - 1e-12` hay `1.0 - Double.MIN_VALUE` (lượng cuối quá nhỏ và phép trừ có thể làm tròn về 1.0).
+**Do not add/subtract an arbitrary epsilon.** When you want the "highest `double` strictly below 1.0", `nextDown(1.0d)` is far more accurate than `1.0 - 1e-12` or `1.0 - Double.MIN_VALUE` (the latter is too small and subtraction rounds back to 1.0).
 
-## 4. Ví dụ Java 8 số 1 — một bước dưới và trên 1.0
+## 4. Java 8 Example 1 — one step below and above 1.0
 
-Tệp **`NextDownBasicsDemo.java`** in kết quả thập phân, dạng thập lục phân của số thực nhị phân và độ dài các bước cạnh 1.0. Đồng thời nó xác nhận hai giá trị kề nhau qua raw bits đối với **riêng dãy số dương gần 1.0**.
+**`NextDownBasicsDemo.java`** prints decimal values, binary-hex floating-point strings, and step sizes around 1.0. It also verifies adjacency via raw bits **specifically for positive numbers near 1.0**.
 
 ```java
 public class NextDownBasicsDemo {
@@ -136,21 +136,21 @@ public class NextDownBasicsDemo {
 }
 ```
 
-Biên dịch/chạy trên JDK 8:
+Compile and run on JDK 8:
 
 ```bash
 javac -encoding UTF-8 NextDownBasicsDemo.java
 java NextDownBasicsDemo
 ```
 
-Trên JDK hiện đại, có thể bắt buộc mức API Java 8:
+On a modern JDK, you can enforce Java 8 API level:
 
 ```bash
 javac --release 8 -encoding UTF-8 NextDownBasicsDemo.java
 java NextDownBasicsDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 down1=0.9999999999999999
@@ -165,22 +165,22 @@ adjacentRawBits=true
 PASS
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Số liền dưới 1.0 là `0.9999999999999999`, số liền trên là `1.0000000000000002`.
-2. `Double.toHexString` hiển thị dạng nhị phân-base-16: `1.0` ở một ranh giới exponent, giá trị dưới nó có significand gần 2 và exponent nhỏ hơn một.
-3. `Math.ulp(1.0)` trả độ dài một ULP của 1.0 theo định nghĩa API, ở đây bằng khoảng bước **phía trên** 1.0.
-4. `1.0 - nextDown(1.0)` chỉ bằng **một nửa** `Math.ulp(1.0)` vì 1.0 nằm tại biên giữa hai binade.
-5. Kiểm raw-bit chênh 1 chỉ được dùng cho số dương normal gần 1.0 trong ví dụ, **không** phải công thức thay nextDown cho mọi dấu, số 0, vô cực hay NaN.
-6. `Math.nextUp(Math.nextDown(1.0)) == 1.0` và ngược lại là invariant đúng ở vị trí hữu hạn này.
+1. Immediately below 1.0 is `0.9999999999999999`; immediately above is `1.0000000000000002`.
+2. `Double.toHexString` prints binary-base-16 form: `1.0` sits on an exponent boundary, so the value below it has a significand near 2 and an exponent one lower.
+3. `Math.ulp(1.0)` returns one ULP of 1.0 by API definition, which here equals the step **above** 1.0.
+4. `1.0 - nextDown(1.0)` is only **half** of `Math.ulp(1.0)` because 1.0 lies on the boundary between two binades.
+5. Checking a raw-bit difference of 1 applies only to positive normal numbers near 1.0 in this example, **not** as a replacement for `nextDown` across all signs, zeros, infinities, or `NaN`.
+6. `Math.nextUp(Math.nextDown(1.0)) == 1.0` and its inverse hold as invariants at this finite point.
 
-## 5. ULP và vì sao khoảng cách số thực không cố định
+## 5. ULP and why floating-point spacing is not constant
 
-`ULP` là *unit in the last place*. Trong Java, `Math.ulp(x)` trả một độ lớn bước dương theo định nghĩa của API đối với `x` (các giá trị NaN/vô cực có trường hợp riêng). Một hiểu nhầm phổ biến là:
+`ULP` stands for *unit in the last place*. In Java, `Math.ulp(x)` returns a positive step magnitude per the API specification for `x` (`NaN`/infinity have special rules). A common misconception is:
 
-> “Cứ lấy `x - Math.ulp(x)` sẽ luôn ra `Math.nextDown(x)`.”
+> "Just compute `x - Math.ulp(x)` and you always get `Math.nextDown(x)`."
 
-**Không đúng ở mọi x.** Ngay tại `x = 1.0`, ta vừa đo được:
+**This is false for arbitrary `x`.** At `x = 1.0`, we just measured:
 
 ```text
 Math.ulp(1.0)                    = 2.220446049250313E-16
@@ -188,30 +188,30 @@ Math.ulp(1.0)                    = 2.220446049250313E-16
 Math.nextUp(1.0) - 1.0           = 2.220446049250313E-16
 ```
 
-Bước sang trái bằng **nửa** bước sang phải. Lý do: các lũy thừa chính xác của 2 thường là ranh giới giữa các khoảng exponent của kiểu nhị phân. Ngược lại, ở những vùng khác của cùng một binade, khoảng cách giữa các số normal liền kề thường giống nhau.
+Stepping left is **half** of stepping right. Reason: exact powers of 2 are boundaries between binary exponent intervals. Within the interior of a single binade, spacing between adjacent normal numbers is uniform.
 
-### Khoảng cách thay đổi theo độ lớn
+### Spacing scales with magnitude
 
-Gần các giá trị lớn, số biểu diễn cách nhau nhiều hơn trên trục số thực; gần 0, có các giá trị rất nhỏ thuộc vùng subnormal.
+Near large values, representable numbers sit much farther apart on the real line; near 0, tiny subnormal values fill the gap.
 
 ```text
-Gần 1.0:       bước cỡ 10^-16 cho double
-Gần 10^16:     bước cỡ đơn vị hoặc nhiều đơn vị
-Gần 0:         có subnormal, bước Double.MIN_VALUE
+Near 1.0:      step around 10^-16 for double
+Near 10^16:    step around 1 unit or multiple units
+Near 0:        subnormals exist, step Double.MIN_VALUE
 ```
 
-Các dòng trên chỉ là **minh họa cấp độ**, không phải bảng ULP chính xác cho mọi số. Kích thước từng bước phụ thuộc exponent và chế độ biểu diễn normal/subnormal.
+These lines illustrate **order of magnitude only**, not an exact ULP table for every number. Each step size depends on exponent and normal vs. subnormal encoding.
 
-Vì vậy:
+Therefore:
 
-- Không chọn một epsilon tuyệt đối duy nhất để so sánh mọi giá trị từ rất nhỏ đến rất lớn.
-- Khi cần đúng **một giá trị kề**, dùng `nextDown`/`nextUp`.
-- Khi cần thước đo độ phân giải cục bộ, có thể dùng `Math.ulp` nhưng phải hiểu bất đối xứng quanh lũy thừa của hai.
-- Khi cần tính toán decimal chính xác, chọn `BigDecimal` với biểu diễn từ chuỗi và quy tắc làm tròn rõ ràng.
+- Do not pick a single fixed absolute epsilon to compare both tiny and huge values.
+- When you need the exact **adjacent representable value**, use `nextDown`/`nextUp`.
+- When you need a measure of local resolution, `Math.ulp` works if you account for asymmetry around powers of two.
+- When exact decimal arithmetic is needed, choose `BigDecimal` constructed from strings with explicit rounding rules.
 
-## 6. Signed zero: +0.0 và -0.0 có hai bit pattern, nhưng so sánh == bằng nhau
+## 6. Signed zero: `+0.0` and `-0.0` have distinct bit patterns, yet compare equal with `==`
 
-Java `double` và `float` có **hai số 0 có dấu** theo IEEE 754:
+Java `double` and `float` have **two signed zeros** per IEEE 754:
 
 ```java
 double plusZero = +0.0d;
@@ -221,54 +221,54 @@ System.out.println(plusZero == minusZero); // true
 System.out.println(Double.compare(minusZero, plusZero)); // -1
 ```
 
-Dù `==` coi chúng bằng nhau về giá trị số, raw bits khác nhau và `Double.compare(-0.0,+0.0)` phân biệt theo thứ tự tổng quát mà lớp Double cung cấp.
+Although `==` treats them as numerically equal, their raw bits differ, and `Double.compare(-0.0,+0.0)` distinguishes them under the total order defined by `Double`.
 
-### nextDown(0.0) có trả -0.0 không?
+### Does `nextDown(0.0)` return `-0.0`?
 
-**Không.** Theo Java SE 8 `Math.nextDown`:
+**No.** Per Java SE 8 `Math.nextDown`:
 
 ```text
 Math.nextDown(+0.0d) -> -Double.MIN_VALUE
 Math.nextDown(-0.0d) -> -Double.MIN_VALUE
 ```
 
-Vì `-Double.MIN_VALUE` là **số âm hữu hạn nhỏ nhất về độ lớn** trong double, tức số âm khác 0 gần 0 nhất.
+Because `-Double.MIN_VALUE` is the **negative finite `double` smallest in magnitude**, i.e., the non-zero negative number closest to 0.
 
-Nếu muốn một dấu 0 âm từ 0 dương, việc thay dấu hoặc dùng `Math.copySign(0.0,-1.0)` có ngữ nghĩa khác, **không phải** cùng operation nextDown. Ngoài ra, `Math.nextAfter(+0.0,-0.0)` trả `-0.0` vì hai toán hạng so sánh bằng nhau và nextAfter trả **direction** trong trường hợp đặc biệt đó. Sẽ có ví dụ riêng.
+If you want a negative-signed zero from positive zero, negating or using `Math.copySign(0.0,-1.0)` has different semantics and is **not** `nextDown`. Note also that `Math.nextAfter(+0.0,-0.0)` returns `-0.0` because the two arguments compare equal and `nextAfter` returns **`direction`** in that special case. A dedicated example follows.
 
-## 7. Subnormal: vùng giữa 0 và số normal dương nhỏ nhất
+## 7. Subnormals: the region between 0 and the smallest positive normal number
 
-Các tên dễ gây nhầm:
+Easily confused constants:
 
-- `Double.MIN_VALUE` là **số dương double khác 0 nhỏ nhất**, một số **subnormal**, xấp xỉ `4.9E-324`.
-- `Double.MIN_NORMAL` là **số double normal dương nhỏ nhất**, xấp xỉ `2.2250738585072014E-308`.
-- `Double.MAX_VALUE` là số **hữu hạn dương lớn nhất**, không phải vô cực.
-- `Double.NEGATIVE_INFINITY` và `Double.POSITIVE_INFINITY` là những giá trị đặc biệt vượt ngoài tập số hữu hạn.
+- `Double.MIN_VALUE` is the **smallest positive non-zero `double`**, a **subnormal** number around `4.9E-324`.
+- `Double.MIN_NORMAL` is the **smallest positive normal `double`**, around `2.2250738585072014E-308`.
+- `Double.MAX_VALUE` is the **largest finite positive `double`**, not infinity.
+- `Double.NEGATIVE_INFINITY` and `Double.POSITIVE_INFINITY` are special values outside the finite numbers.
 
-Đặc biệt:
+Specifically:
 
 ```text
 Math.nextDown(Double.MIN_VALUE)    -> +0.0
 Math.nextUp(-Double.MIN_VALUE)     -> -0.0
-Math.nextDown(Double.MIN_NORMAL)   -> subnormal dương lớn nhất
+Math.nextDown(Double.MIN_NORMAL)   -> largest positive subnormal
 Math.nextDown(-Double.MIN_VALUE)   -> -2 * Double.MIN_VALUE
 ```
 
-**Đừng suy rằng MIN_VALUE là giá trị âm nhỏ nhất** vì trong một số kiểu khác (như Integer.MIN_VALUE) tên MIN_VALUE có nghĩa giá trị nhỏ nhất theo thứ tự số. Với `Double.MIN_VALUE` và `Float.MIN_VALUE`, đó lại là số **dương khác 0 nhỏ nhất**.
+**Never assume `MIN_VALUE` is the most negative value** just because in integer types (like `Integer.MIN_VALUE`) `MIN_VALUE` means the lowest signed number. For `Double.MIN_VALUE` and `Float.MIN_VALUE`, it is the **smallest positive non-zero** number.
 
-### Tại ranh giới normal/subnormal
+### At the normal/subnormal boundary
 
-`Double.toHexString(Math.nextDown(Double.MIN_NORMAL))` cho:
+`Double.toHexString(Math.nextDown(Double.MIN_NORMAL))` gives:
 
 ```text
 0x0.fffffffffffffp-1022
 ```
 
-Đây là giá trị subnormal dương lớn nhất. Ngược lại, `Math.nextUp` của giá trị này trở về `Double.MIN_NORMAL`. Các giá trị liền kề quanh ranh giới này được thiết kế theo chuẩn số dấu chấm động.
+This is the largest positive subnormal value. Calling `Math.nextUp` on it returns `Double.MIN_NORMAL`. Adjacency across this boundary follows the floating-point standard.
 
-## 8. Ví dụ Java 8 số 2 — hai số 0 có dấu và subnormal
+## 8. Java 8 Example 2 — signed zeros and subnormals
 
-Tệp **`SignedZeroSubnormalDemo.java`** kiểm raw bits để phân biệt +0.0 và -0.0, đồng thời dùng toHexString xác minh điểm cuối của vùng subnormal.
+**`SignedZeroSubnormalDemo.java`** inspects raw bits to distinguish `+0.0` from `-0.0` and uses `toHexString` to verify the edge of the subnormal range.
 
 ```java
 public class SignedZeroSubnormalDemo {
@@ -325,7 +325,7 @@ javac -encoding UTF-8 SignedZeroSubnormalDemo.java
 java SignedZeroSubnormalDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 downPositiveZero=-4.9E-324
@@ -338,45 +338,45 @@ downMinNormalHex=0x0.fffffffffffffp-1022
 PASS
 ```
 
-**Lý giải:**
+**Explanation:**
 
-1. Bước từ 0 về phía số nhỏ hơn đi đến `-Double.MIN_VALUE`, không dừng ở -0.0.
-2. Bước từ dương subnormal nhỏ nhất đi xuống cho `+0.0`.
-3. Bước từ âm subnormal gần 0 nhất đi lên cho `-0.0`.
-4. So sánh `-0.0 == +0.0` cho true; so sánh raw bits cho thấy hai biểu diễn khác nhau.
-5. Số ngay dưới `Double.MIN_NORMAL` là số subnormal lớn nhất, được thể hiện bằng dạng hex.
-6. Không tự làm mất dấu zero khi yêu cầu kiểm tra bit chính xác, serialization nhị phân hoặc numerical algorithm có phụ thuộc dấu.
+1. Stepping downward from either zero moves to `-Double.MIN_VALUE`, not stopping at `-0.0`.
+2. Stepping down from the smallest positive subnormal produces `+0.0`.
+3. Stepping up from the negative subnormal closest to 0 produces `-0.0`.
+4. `-0.0 == +0.0` evaluates to `true`; comparing raw bits reveals two distinct representations.
+5. The value immediately below `Double.MIN_NORMAL` is the largest subnormal, shown in hex notation.
+6. Avoid silently losing the sign of zero when exact bit checks, binary serialization, or sign-sensitive numerical algorithms require it.
 
-## 9. float và double: cùng hàm, khác lưới giá trị
+## 9. `float` and `double`: same method name, different value grids
 
-`float` có độ chính xác thấp hơn và vùng exponent hẹp hơn `double`. Vì thế:
+`float` has lower precision and a narrower exponent range than `double`. Hence:
 
 ```java
 float f = Math.nextDown(1.0f);
 double d = Math.nextDown(1.0d);
 ```
 
-cho hai con số khác nhau:
+produce two different numbers:
 
 ```text
 float  -> 0.99999994
 double -> 0.9999999999999999
 ```
 
-Một bẫy phổ biến:
+A common trap:
 
 ```java
 float x = 1.0f;
 float wrongIdea = (float) Math.nextDown((double) x);
 ```
 
-Số `double` ngay dưới 1.0 quá gần 1.0 so với độ phân giải float; ép trở lại float có thể làm tròn thành **chính 1.0f**, trong khi `Math.nextDown(1.0f)` thực sự giảm xuống 0.99999994f.
+The `double` immediately below 1.0 is too close to 1.0 for `float`'s resolution; casting back to `float` rounds right back to **`1.0f` itself**, whereas `Math.nextDown(1.0f)` genuinely steps down to `0.99999994f`.
 
-**Quy tắc:** khi thuật toán cần tìm phần tử liền trước của kiểu `float`, hãy gọi overload `float`; khi dùng `double`, gọi overload `double`. Không lạm dụng cast giữa hai kiểu nếu ý nghĩa “liền kề” phải chính xác.
+**Rule:** when an algorithm needs the predecessor in `float`, call the `float` overload; when working in `double`, call the `double` overload. Never mix casts between the two types when "adjacency" must be exact.
 
-## 10. Ví dụ Java 8 số 3 — so sánh độ phân giải float/double
+## 10. Java 8 Example 3 — comparing `float` and `double` resolution
 
-Tệp **`FloatAndDoubleDemo.java`** đối chiếu hai overload, ULP và điểm gần 0 trong float.
+**`FloatAndDoubleDemo.java`** compares both overloads, ULP, and behavior near zero in `float`.
 
 ```java
 public class FloatAndDoubleDemo {
@@ -421,7 +421,7 @@ javac -encoding UTF-8 FloatAndDoubleDemo.java
 java FloatAndDoubleDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 floatBelowOne=0.99999994
@@ -434,35 +434,35 @@ floatNaN=true
 PASS
 ```
 
-Ở 1.0f, bước xuống cũng bằng **nửa** ULP của 1.0f, tương tự tình huống double. Nhưng các bước float lớn hơn rất nhiều. `Float.MIN_VALUE` là số float subnormal dương nhỏ nhất, còn `Double.MIN_VALUE` là số double subnormal dương nhỏ nhất: chúng khác nhau về độ lớn và kiểu.
+At `1.0f`, stepping down is also **half** an ULP of `1.0f`, matching the `double` pattern. Yet `float` steps are much coarser. `Float.MIN_VALUE` is the smallest positive subnormal `float`, while `Double.MIN_VALUE` is the smallest positive subnormal `double`: they differ in both magnitude and type.
 
-### Không dùng float để giữ phần tiền có sai số bằng 0
+### Do not use `float` to hold money expecting zero error
 
-Số thực dấu chấm động dùng nhị phân, nên nhiều phân số thập phân như 0.1 không có biểu diễn hữu hạn chính xác. Chọn `float` chỉ vì tiết kiệm bộ nhớ mà không xem xét sai số/biên độ là rủi ro. Với nghiệp vụ yêu cầu decimal chính xác, ưu tiên số nguyên trong đơn vị nhỏ nhất có kiểm tra tràn số, hoặc `BigDecimal` theo domain.
+Binary floating-point types cannot represent many decimal fractions like `0.1` finitely and accurately. Choosing `float` merely to save memory without accounting for precision and range errors is risky. For business logic requiring exact decimals, prefer overflow-checked integers in minor units or `BigDecimal` per domain rules.
 
-## 11. NaN và infinities: nextDown không luôn trả số hữu hạn nhỏ hơn
+## 11. `NaN` and infinities: `nextDown` does not always return a smaller finite number
 
-Tưởng tượng một đoạn code:
+Imagine writing:
 
 ```java
 double previous = Math.nextDown(value);
 if (previous < value) {
-    // Đã bước được về phía nhỏ hơn.
+    // Stepped to a smaller value.
 }
 ```
 
-Với phần lớn số hữu hạn, check có thể đúng. Nhưng:
+For most finite numbers, the check holds. However:
 
-- Nếu `value=Double.NaN`, kết quả là NaN. Các toán tử so sánh có thứ tự như `<` và `>` với NaN đều false.
-- Nếu `value=Double.NEGATIVE_INFINITY`, kết quả vẫn là âm vô cực. Không có giá trị double nhỏ hơn nó.
-- Nếu `value=Double.POSITIVE_INFINITY`, bước xuống đưa đến `Double.MAX_VALUE`, số hữu hạn dương lớn nhất.
-- Nếu `value=-Double.MAX_VALUE`, bước xuống đưa đến `Double.NEGATIVE_INFINITY`. Kết quả không còn hữu hạn.
+- If `value=Double.NaN`, the result is `NaN`. Ordered comparisons such as `<` and `>` with `NaN` always evaluate to `false`.
+- If `value=Double.NEGATIVE_INFINITY`, the result remains negative infinity. No smaller `double` exists.
+- If `value=Double.POSITIVE_INFINITY`, stepping down yields `Double.MAX_VALUE`, the largest positive finite number.
+- If `value=-Double.MAX_VALUE`, stepping down yields `Double.NEGATIVE_INFINITY`. The result is no longer finite.
 
-Do đó một thuật toán đòi “giá trị hữu hạn liền dưới” phải **xác nhận điều kiện đầu vào** và các trường hợp biên. Không tự giả định `nextDown(x)` luôn hữu hạn khi x hữu hạn.
+Consequently, any algorithm requiring "the finite value immediately below" must **validate input preconditions** and boundary cases. Never assume `nextDown(x)` is finite whenever `x` is finite.
 
-### Kiểm tra giá trị đặc biệt đúng cách
+### Checking special values properly
 
-Java 8 cung cấp:
+Java 8 provides:
 
 ```java
 Double.isNaN(x);
@@ -474,11 +474,11 @@ Float.isInfinite(f);
 Float.isFinite(f);
 ```
 
-Đừng kiểm NaN bằng `x == Double.NaN`: biểu thức đó luôn false. Hãy dùng `Double.isNaN(x)`. Đừng dùng `Double.isFinite` nếu bài toán của bạn thực sự muốn cho phép vô cực như một sentinel; khi đó cần một contract biên rõ ràng riêng.
+Never test for `NaN` with `x == Double.NaN`: that expression is always `false`. Use `Double.isNaN(x)`. Do not use `Double.isFinite` if your domain intentionally treats infinity as a valid sentinel; define an explicit boundary contract instead.
 
-## 12. Ví dụ Java 8 số 4 — NaN, ±Infinity và giới hạn hữu hạn
+## 12. Java 8 Example 4 — `NaN`, `±Infinity`, and finite limits
 
-Tệp **`SpecialValuesDemo.java`** thử những trường hợp không thể suy ra chỉ bằng “trừ một chút”.
+**`SpecialValuesDemo.java`** tests cases that cannot be guessed by "subtracting a tiny amount".
 
 ```java
 public class SpecialValuesDemo {
@@ -532,7 +532,7 @@ javac -encoding UTF-8 SpecialValuesDemo.java
 java SpecialValuesDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 nextDownPositiveInf=1.7976931348623157E308
@@ -544,50 +544,50 @@ finiteCheckMax=true
 PASS
 ```
 
-**Bài học:** ở biên dương, bước từ +∞ đi xuống là số dương hữu hạn lớn nhất; ở biên âm, `nextDown(-Double.MAX_VALUE)` đã đi tới -∞. Với input -∞, bước xuống không tiến thêm. Với NaN, kết quả vẫn là NaN. Đặc biệt, **một hàm nextDown không phải bộ lọc bảo đảm kết quả hữu hạn**.
+**Lesson:** at the positive extreme, stepping down from `+∞` produces the largest finite positive number; at the negative extreme, `nextDown(-Double.MAX_VALUE)` reaches `-∞`. From `-∞`, stepping down moves no further. For `NaN`, the result stays `NaN`. In particular, **`nextDown` is not a filter that guarantees a finite result**.
 
-## 13. nextDown, nextUp và nextAfter khác nhau ra sao?
+## 13. How `nextDown`, `nextUp`, and `nextAfter` differ
 
-Java SE 8 hỗ trợ ba API liên quan:
+Java SE 8 supports three related APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `Math.nextDown(x)` | Giá trị liền kề theo hướng -∞ |
-| `Math.nextUp(x)` | Giá trị liền kề theo hướng +∞ |
-| `Math.nextAfter(start, direction)` | Giá trị liền kề từ start theo hướng direction, hoặc direction khi hai toán hạng so sánh bằng nhau |
+| `Math.nextDown(x)` | Adjacent representable value toward `-∞` |
+| `Math.nextUp(x)` | Adjacent representable value toward `+∞` |
+| `Math.nextAfter(start, direction)` | Adjacent representable value from `start` toward `direction`, or `direction` when both arguments compare equal |
 
-Đối với giá trị thông thường:
+For ordinary values:
 
 ```java
 Math.nextDown(x) ==
     Math.nextAfter(x, Double.NEGATIVE_INFINITY);
 ```
 
-Trong hợp đồng API, chúng tương đương về ngữ nghĩa khi gọi đúng overload. `nextAfter` linh hoạt hơn khi hướng là một giá trị tùy ý, không chỉ ±∞.
+Under the API contract, they are semantically equivalent when called with matching overloads. `nextAfter` is more general when the target direction is arbitrary rather than `±∞`.
 
-### nextAfter và hai số 0 có dấu
+### `nextAfter` and signed zeros
 
-Một khác biệt dễ bỏ sót là:
+An easily overlooked difference:
 
 ```text
 Math.nextDown(+0.0)          -> -Double.MIN_VALUE
 Math.nextAfter(+0.0, -0.0)   -> -0.0
 ```
 
-Vì `+0.0` và `-0.0` **so sánh bằng nhau** theo các toán tử dấu chấm động, `nextAfter(start,direction)` có trường hợp trả lại `direction` khi hai đối số so sánh bằng nhau. Đây là **khác nhau về yêu cầu đầu vào**: hướng cố định -∞ không giống hướng chỉ đến -0.0.
+Because `+0.0` and `-0.0` **compare equal** under floating-point operators, `nextAfter(start,direction)` specifically returns `direction` when both arguments compare equal. That reflects **different input intent**: a fixed `-∞` direction differs from aiming at `-0.0`.
 
-Một mối quan hệ khác:
+Another relation:
 
 ```text
 Math.nextAfter(-0.0, +0.0)   -> +0.0
 Math.nextDown(-Double.MIN_VALUE) -> -2 * Double.MIN_VALUE
 ```
 
-Nếu bạn cần phân biệt raw sign bit của zero, hãy dùng `Double.doubleToRawLongBits`/`Double.compare` theo yêu cầu. Không dựa vào toán tử `==` để phân biệt hai zero.
+If you need to inspect the raw sign bit of zero, use `Double.doubleToRawLongBits`/`Double.compare`. Never rely on `==` to tell the two zeros apart.
 
-## 14. Ví dụ Java 8 số 5 — nextAfter và dấu của zero
+## 14. Java 8 Example 5 — `nextAfter` and signed zeros
 
-Tệp **`NextAfterDirectionDemo.java`** so sánh nextDown với nextAfter theo hướng âm vô cực, đồng thời kiểm các trường hợp direction bằng ±0.0.
+**`NextAfterDirectionDemo.java`** compares `nextDown` against `nextAfter` toward negative infinity, and tests `direction = ±0.0`.
 
 ```java
 public class NextAfterDirectionDemo {
@@ -659,7 +659,7 @@ javac -encoding UTF-8 NextAfterDirectionDemo.java
 java NextAfterDirectionDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 downEqualsNextAfter=true
@@ -671,24 +671,24 @@ equalDirectionReturnsSame=true
 PASS
 ```
 
-**Diễn giải:** nextDown(1.0) tương đương bước nextAfter(1.0, -∞). Nhưng khi direction là zero có dấu, nextAfter trả đúng zero ở phía đích mà không bước sang subnormal. Về phía số âm, nextDown(-Double.MIN_VALUE) lại đi xa 0 hơn thành -2 lần số subnormal nhỏ nhất.
+**Interpretation:** `nextDown(1.0)` matches `nextAfter(1.0, -∞)`. Yet when `direction` is a signed zero, `nextAfter` returns that target zero without stepping into subnormals. On the negative side, `nextDown(-Double.MIN_VALUE)` moves farther from 0 to `-2` times the smallest subnormal.
 
-## 15. Vì sao không tự thao tác bit để thay nextDown?
+## 15. Why not manipulate raw bits manually instead of `nextDown`?
 
-Kiểu double dùng biểu diễn 64 bit, và cách sắp thứ tự bit đối với số dương normal có thể gợi ý “chỉ giảm raw bits đi 1”. Nhưng cách đó **không đúng tổng quát**:
+`double` uses a 64-bit representation, and bit ordering among positive normal numbers might tempt someone to "just subtract 1 from the raw bits". That approach is **not generally valid**:
 
-- Với số dương, bước xuống có thể ứng với raw bits giảm.
-- Với số âm, quan hệ giữa raw bits và thứ tự số học có chiều khác; raw-bit manipulation tùy tiện dễ sai.
-- Với ±0.0, bit sign gây ra điểm chuyển đặc biệt.
-- Với NaN, nhiều payload bit khác nhau không tạo ra một thứ tự số học thông thường.
-- Với ±Infinity hoặc ranh giới normal/subnormal, phép tăng/giảm bit thiếu guard có thể sinh giá trị không mong muốn.
-- Với kiểu float, cấu trúc bit khác và phải dùng `Float.floatToRawIntBits` nếu cần debug, không thể dùng trực tiếp logic double.
+- For positive numbers, stepping down corresponds to decreasing raw bits.
+- For negative numbers, the mapping between raw bits and arithmetic order runs in the opposite direction; ad-hoc raw-bit arithmetic is error-prone.
+- At `±0.0`, the sign bit creates a special transition point.
+- For `NaN`, multiple payload bit patterns have no ordinary arithmetic ordering.
+- At `±Infinity` or the normal/subnormal boundary, unguarded bit increments/decrements can produce unintended values.
+- For `float`, the bit layout differs and requires `Float.floatToRawIntBits` for debugging rather than `double` logic.
 
-**Giải pháp:** dùng `Math.nextDown`/`Math.nextUp` cho thuật toán số; dùng `Double.doubleToRawLongBits` chỉ khi cần kiểm tra biểu diễn, serialization nhị phân hoặc bit-level debugging.
+**Solution:** use `Math.nextDown`/`Math.nextUp` in numerical algorithms; use `Double.doubleToRawLongBits` only for representation inspection, binary serialization, or bit-level debugging.
 
-### Dạng hex để đọc chính xác
+### Hex format for exact inspection
 
-`Double.toHexString(x)` mô tả giá trị dấu chấm động dưới dạng hex exponent, tránh phải đoán từ chuỗi thập phân ngắn:
+`Double.toHexString(x)` displays floating-point values in hex-exponent notation without guessing from short decimal strings:
 
 ```text
 Math.nextDown(1.0) = 0x1.fffffffffffffp-1
@@ -696,19 +696,19 @@ Math.nextDown(1.0) = 0x1.fffffffffffffp-1
 Math.nextUp(1.0)   = 0x1.0000000000001p0
 ```
 
-Đây là ba giá trị kề nhau trong double. Biểu diễn hex hữu ích cho test chính xác, nhưng không phải định dạng mà người dùng thông thường cần xem trên giao diện.
+These are three consecutive values in `double`. Hex notation is great for exact tests, though not a format end users expect in a UI.
 
-## 16. Dùng nextDown để xác định biên trên *exclusive* khi thật sự cần
+## 16. Using `nextDown` to find an *exclusive* upper bound when truly needed
 
-Một ứng dụng kỹ thuật của nextDown là tìm giá trị `double` hữu hạn lớn nhất dưới một ngưỡng `high` **đã được biểu diễn chính xác dưới dạng double**.
+One technical use of `nextDown` is finding the largest finite `double` strictly below a threshold `high` **that is already exactly represented as a `double`**.
 
-Ví dụ khoảng:
+For example, the interval:
 
 ```text
 [0.0, 1.0)
 ```
 
-có nghĩa các giá trị cho phép gồm 0.0 và những số nhỏ hơn 1.0, **không gồm 1.0**. Trong lưới double, giá trị lớn nhất vẫn thỏa `x < 1.0` là:
+includes `0.0` and numbers strictly less than `1.0`, **excluding `1.0`**. On the `double` grid, the largest value satisfying `x < 1.0` is:
 
 ```java
 double high = 1.0;
@@ -716,28 +716,28 @@ double last = Math.nextDown(high);
 // 0.9999999999999999
 ```
 
-Nếu bạn có một bộ dữ liệu chỉ chứa **double hữu hạn** và cần hiển thị “giá trị double cuối cùng dưới 1”, nextDown là thao tác thích hợp.
+If you have a dataset of **finite `double`s** and need to display "the last `double` below 1", `nextDown` is the right tool.
 
-Tuy nhiên, trong code nghiệp vụ:
+However, in business logic:
 
 ```java
 boolean allowed = x < high;
 ```
 
-thường **rõ nghĩa và an toàn hơn** so với biến đổi mọi biên exclusive sang inclusive rồi so sánh `x <= Math.nextDown(high)`, vì còn NaN, ±0.0, infinity, tập input không phải double, các kiểu hỗn hợp và những ràng buộc nghiệp vụ khác. Dùng toán tử `<` để diễn đạt khoảng nửa mở nếu đó chính là ý định.
+is usually **clearer and safer** than converting every exclusive bound to an inclusive check `x <= Math.nextDown(high)`, because of `NaN`, `±0.0`, infinity, non-`double` input sources, mixed types, and domain constraints. Use `<` directly to express a half-open interval when that is what you mean.
 
-### Khi nào không được tự ý dùng nextDown?
+### When should you avoid applying `nextDown` blindly?
 
-- Nếu `high = Double.NaN`, nextDown(high) vẫn NaN, không có một upper bound hợp lệ theo thứ tự số thực.
-- Nếu `high = Double.NEGATIVE_INFINITY`, nextDown(high) vẫn -∞, không tạo ra số hữu hạn nhỏ hơn upper bound.
-- Nếu `high` thuộc một domain decimal khác, `nextDown` của bản double gần nhất không thể tạo ra “bước decimal nhỏ nhất” một cách tổng quát.
-- Nếu dữ liệu gồm `BigDecimal`, giới hạn nên theo `BigDecimal.compareTo` và quy tắc scale/precision của domain.
-- Nếu dùng `float` thì upper bound liền dưới phải được tìm bằng overload float, không phải double.
-- Nếu bài toán chấp nhận ±∞ làm sentinel, phải định nghĩa rõ semantics; không áp mẫu finite-only một cách máy móc.
+- If `high = Double.NaN`, `nextDown(high)` is still `NaN`, yielding no valid real upper bound.
+- If `high = Double.NEGATIVE_INFINITY`, `nextDown(high)` is still `-∞`, yielding no finite number below the upper bound.
+- If `high` belongs to a decimal domain, `nextDown` on the nearest `double` cannot yield a general "smallest decimal step".
+- If data uses `BigDecimal`, enforce bounds using `BigDecimal.compareTo` and domain scale/precision rules.
+- If working in `float`, find the adjacent lower bound via the `float` overload, not `double`.
+- If the problem allows `±∞` as sentinels, specify those semantics explicitly instead of blindly enforcing a finite-only pattern.
 
-## 17. Ví dụ Java 8 số 6 — khoảng nửa mở và điểm ngay dưới biên
+## 17. Java 8 Example 6 — half-open intervals and the point just below the bound
 
-Tệp **`ExclusiveUpperBoundDemo.java`** dùng biểu thức khoảng `[low, high)`, chủ động chỉ chấp nhận input và bounds hữu hạn. Đây là **chính sách ví dụ**, không phải ràng buộc bắt buộc của Math.nextDown.
+**`ExclusiveUpperBoundDemo.java`** implements the `[low, high)` interval, intentionally accepting finite inputs and bounds only. This is an **example policy**, not an inherent restriction of `Math.nextDown`.
 
 ```java
 public class ExclusiveUpperBoundDemo {
@@ -803,7 +803,7 @@ javac -encoding UTF-8 ExclusiveUpperBoundDemo.java
 java ExclusiveUpperBoundDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 lastBelowHigh=0.9999999999999999
@@ -817,42 +817,42 @@ sumAboveLiteralPointThree=true
 PASS
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `lastBelowHigh` là giá trị double lớn nhất nhỏ hơn 1.0.
-- Hàm `inHalfOpenRange` định nghĩa khoảng **không gồm cận trên**, trả true cho last và false cho high.
-- NaN bị loại chủ động bằng `Double.isFinite`.
-- Với phạm vi bài toán ví dụ, mọi bound cũng phải hữu hạn, và `low < high`.
-- `Math.nextUp(lastBelowHigh) == high` chứng minh last là láng giềng trực tiếp của high.
-- `0.1 + 0.2` cho `0.30000000000000004`, cho thấy không thể coi mọi phép tính decimal trên double là chính xác. Sự chênh lệch đó **không tự chứng minh nextDown là phương pháp sửa mọi sai số decimal**.
+- `lastBelowHigh` is the largest `double` value less than `1.0`.
+- `inHalfOpenRange` defines an interval **excluding the upper bound**, returning `true` for `last` and `false` for `high`.
+- `NaN` is actively rejected via `Double.isFinite`.
+- Within this example's problem scope, all bounds must also be finite with `low < high`.
+- `Math.nextUp(lastBelowHigh) == high` proves `last` is the immediate neighbor of `high`.
+- `0.1 + 0.2` yields `0.30000000000000004`, showing that decimal arithmetic in `double` is not always exact. That difference **does not make `nextDown` a general fix for decimal rounding errors**.
 
-## 18. nextDown không phải chiến lược sửa sai số số thực
+## 18. `nextDown` is not a strategy for fixing floating-point rounding error
 
-Có thể gặp tình huống:
+You may encounter:
 
 ```java
 double sum = 0.1 + 0.2;
 // 0.30000000000000004
 ```
 
-Lấy `Math.nextDown(sum)` đúng một lần tạo ra giá trị double được in là `0.3`. Điều đó dễ dẫn đến hiểu nhầm:
+Calling `Math.nextDown(sum)` once yields a `double` that prints as `0.3`. That can lead to the misconception:
 
-> “Nếu phép tính double có sai số, chỉ cần nextDown kết quả là sẽ đúng.”
+> "If a `double` calculation has rounding error, just call `nextDown` on the result to fix it."
 
-**Đây là lời khuyên sai.** Vì:
+**This is bad advice.** Because:
 
-1. Lỗi làm tròn có thể hướng **lên hoặc xuống**; nextDown luôn đi về -∞.
-2. Mức sai có thể lớn hơn **một ULP**, hoặc tích lũy qua nhiều phép tính.
-3. Nếu giá trị ban đầu đã đúng, nextDown sẽ làm nó nhỏ hơn.
-4. 0.3 kiểu double vẫn không phải số thập phân 0.3 chính xác về mặt toán học.
-5. Quy tắc tiền tệ/đo lường có thể yêu cầu round-to-nearest, HALF_EVEN, HALF_UP hoặc số chữ số thập phân cụ thể, không liên quan “láng giềng double”.
-6. Cận biên NaN, infinity và subnormal làm cách “bước một lần” càng không phù hợp làm cơ chế sửa lỗi chung.
+1. Rounding error can go **up or down**; `nextDown` always moves toward `-∞`.
+2. Error can exceed **one ULP**, or accumulate over many operations.
+3. If the initial result was already exact, `nextDown` makes it too small.
+4. `0.3` as a `double` is still not the exact mathematical decimal 0.3.
+5. Currency or measurement rules may require round-to-nearest, `HALF_EVEN`, `HALF_UP`, or a specific decimal digit count—unrelated to "neighboring `double`".
+6. `NaN`, infinity, and subnormal boundaries make a "single step down" even less suitable as a general error-correction mechanism.
 
-Khi làm kế toán/định giá/định lượng thập phân, nên mô hình hóa **từ đầu** bằng `BigDecimal` hoặc số nguyên theo đơn vị nhỏ nhất, và có chính sách làm tròn ở đúng bước nghiệp vụ. Khi dùng số thực trong simulation, tính sai số bằng phương pháp phân tích phù hợp, không che lỗi với nextDown.
+For accounting, pricing, or exact decimal quantities, model from the start with `BigDecimal` or integer minor units and apply rounding at the appropriate business step. In scientific floating-point simulations, analyze error properly rather than masking it with `nextDown`.
 
-## 19. Ví dụ Java 8 số 7 — kết quả double và decimal chính xác
+## 19. Java 8 Example 7 — `double` results vs. exact decimal arithmetic
 
-Tệp **`DecimalPrecisionDemo.java`** so sánh phép cộng nhị phân với phép cộng BigDecimal từ các chuỗi decimal. Đây là ví dụ minh họa **khác biệt hai mô hình**, không đề xuất nextDown để làm tròn tiền.
+**`DecimalPrecisionDemo.java`** compares binary floating-point addition with `BigDecimal` addition from decimal strings. This illustrates the **difference between the two models**, not a recommendation to use `nextDown` for rounding money.
 
 ```java
 import java.math.BigDecimal;
@@ -904,7 +904,7 @@ javac -encoding UTF-8 DecimalPrecisionDemo.java
 java DecimalPrecisionDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 doubleSum=0.30000000000000004
@@ -916,13 +916,13 @@ exactDecimalIsPointThree=true
 PASS
 ```
 
-**Phân tích:** kết quả cộng double được in `0.30000000000000004`; nextDown cho một giá trị double liền trước, được in là `0.3`; BigDecimal cộng hai decimal literal dưới dạng chuỗi cho **decimal 0.3 chính xác theo scale**. `BigDecimal.valueOf(sum)` dùng biểu diễn thập phân của double đầu vào để tạo BigDecimal, nên khác BigDecimal cộng trực tiếp từ chuỗi.
+**Analysis:** adding `double`s prints `0.30000000000000004`; `nextDown` moves to the preceding `double`, which prints as `0.3`; `BigDecimal` adding two string-constructed decimal literals gives **exact scale-1 decimal `0.3`**. `BigDecimal.valueOf(sum)` converts using the decimal string representation of the input `double`, so it differs from `BigDecimal` added directly from strings.
 
-**Lưu ý khác:** để biểu diễn chính xác *giá trị nhị phân* của double 0.1, `new BigDecimal(0.1)` có thể cho một số thập phân dài hơn rất nhiều; `BigDecimal.valueOf(0.1)` lại dựa trên biểu diễn dạng String của double. Hãy phân biệt nguồn giá trị decimal nghiệp vụ với một số đã đi qua phép tính nhị phân.
+**Additional note:** to represent the exact *binary value* of `double 0.1`, `new BigDecimal(0.1)` produces a much longer decimal expansion; `BigDecimal.valueOf(0.1)` uses the `String` representation of the `double`. Distinguish business decimal inputs from numbers that have already undergone binary floating-point arithmetic.
 
-## 20. Bước liền kề và thứ tự số học
+## 20. Adjacent steps and arithmetic ordering
 
-Đối với các số double hữu hạn không NaN nằm ngoài một vài vị trí đặc biệt, một số tính chất quan trọng:
+For finite, non-`NaN` `double` values outside a few edge points, key properties hold:
 
 ```text
 Math.nextDown(x) < x
@@ -931,29 +931,29 @@ Math.nextUp(Math.nextDown(x)) == x
 Math.nextDown(Math.nextUp(x)) == x
 ```
 
-**Không sao chép các tính chất này thành luật toàn cục thiếu guard.**
+**Do not copy these properties as unguarded universal laws.**
 
-- Ở `x = Double.NEGATIVE_INFINITY`, `nextDown(x) == x`.
-- Ở `x = Double.POSITIVE_INFINITY`, `nextUp(x) == x`.
-- Ở NaN, phép so sánh thứ tự bằng `<` hoặc `>` không đúng như với số hữu hạn.
-- Gần số 0 có dấu, các phép toán theo **giá trị số** và kiểm tra **raw bit identity** có thể khác ngữ nghĩa.
-- Nếu ép kết quả sang float hoặc một kiểu nguyên, quan hệ láng giềng của double có thể bị mất.
+- At `x = Double.NEGATIVE_INFINITY`, `nextDown(x) == x`.
+- At `x = Double.POSITIVE_INFINITY`, `nextUp(x) == x`.
+- At `NaN`, ordering comparisons `<` or `>` do not behave like finite numbers.
+- Near signed zeros, **numeric value** operations and **raw bit identity** checks can have different semantics.
+- Casting results to `float` or an integer type can destroy `double` adjacency relationships.
 
-### Nguy cơ vòng lặp không dừng
+### Risk of non-terminating loops
 
-Đoạn sau là thiết kế rủi ro:
+This is a risky design:
 
 ```java
-// Pseudocode: KHÔNG CHẠY để tránh vòng lặp dài/vô hạn.
+// Pseudocode: DO NOT RUN to avoid long/infinite loops.
 while (true) {
     x = Math.nextDown(x);
 }
 ```
 
-Số bước có thể cực lớn và ở `-Infinity` bước tiếp theo vẫn là `-Infinity`. Nếu bạn cần duyệt một số lượng hữu hạn giá trị kề, hãy dùng **bộ đếm số bước rõ ràng** và xác định điều kiện kết thúc:
+The number of steps can be astronomical, and at `-Infinity` the next step remains `-Infinity`. When iterating over a finite neighborhood, always use an **explicit step counter** and termination checks:
 
 ```java
-// Snippet minh họa, không phải chương trình standalone.
+// Illustrative snippet, not a standalone program.
 for (int i = 0; i < 5; i++) {
     if (!Double.isFinite(x)) break;
     double down = Math.nextDown(x);
@@ -962,127 +962,127 @@ for (int i = 0; i < 5; i++) {
 }
 ```
 
-Nếu hàm của bạn yêu cầu x luôn hữu hạn, kết quả `down` cũng phải được kiểm trước khi sử dụng ở bước tiếp theo; `Math.nextDown(-Double.MAX_VALUE)` sẽ cho -∞.
+If your function requires `x` to stay finite, validate `down` as well before using it in the next iteration: `Math.nextDown(-Double.MAX_VALUE)` yields `-∞`.
 
-### Vấn đề NaN khi dùng toán tử so sánh
+### `NaN` with comparison operators
 
-`Double.NaN < 1.0`, `Double.NaN > 1.0` và `Double.NaN == 1.0` đều false. Những phương thức như `Double.compare` dùng một thứ tự tổng quát cho mục tiêu sorting, có quy tắc riêng với NaN và signed zero. Vì vậy kết quả sắp xếp theo Double.compare không phải “trục số học thông thường” đối với mọi special value.
+`Double.NaN < 1.0`, `Double.NaN > 1.0`, and `Double.NaN == 1.0` are all `false`. Methods like `Double.compare` define a total order for sorting with special rules for `NaN` and signed zeros. Consequently, sorting by `Double.compare` is not "ordinary real-line ordering" for special values.
 
-Nếu ứng dụng cấm NaN và infinity, **validate đầu vào**, không mong nextDown tự lọc chúng.
+If your application forbids `NaN` and infinity, **validate inputs** rather than expecting `nextDown` to filter them out.
 
-## 21. Những công cụ liên quan và khi nào dùng
+## 21. Related utilities and when to use each
 
-| Công cụ Java 8 | Chức năng | Khi dùng |
+| Java 8 utility | Purpose | When to use |
 | --- | --- | --- |
-| `Math.nextDown(double/float)` | Một giá trị biểu diễn liền trước theo -∞ | Tìm predecessor trong lưới số thực |
-| `Math.nextUp(double/float)` | Một giá trị biểu diễn liền sau theo +∞ | Tìm successor |
-| `Math.nextAfter(start,direction)` | Bước một giá trị theo hướng bất kỳ | Thuật toán cần target/direction động |
-| `Math.ulp(x)` | Độ dài ULP theo API | Phân tích độ phân giải và sai số cục bộ |
-| `Math.scalb(x,k)` | Nhân với lũy thừa 2 và làm tròn đúng theo API | Thao tác exponent/scaling nhị phân |
-| `Double.toHexString(x)` | Biểu diễn chính xác dạng hex | Gỡ lỗi bit/giá trị dấu chấm động |
-| `Double.doubleToRawLongBits(x)` | Lấy raw 64-bit representation | Phân biệt signed zero, debug bit |
-| `Float.floatToRawIntBits(f)` | Lấy raw 32-bit representation | Phân biệt bit của float |
-| `Double.isFinite/isNaN/isInfinite` | Kiểm loại giá trị | Input validation |
-| `Double.compare(a,b)` | Thứ tự tổng quát theo Double | Comparator/sorting (bao gồm NaN/signed zero) |
-| `Math.copySign(magnitude,sign)` | Sao chép dấu | Điều khiển dấu, kể cả ±0 theo contract |
-| `BigDecimal.compareTo` | So sánh giá trị thập phân | Domain decimal chính xác |
-| `StrictMath.nextDown/nextUp` | Phiên bản StrictMath cho láng giềng | Khi API/hợp đồng số học dùng StrictMath |
+| `Math.nextDown(double/float)` | Adjacent representable value toward `-∞` | Finding the predecessor on the floating-point grid |
+| `Math.nextUp(double/float)` | Adjacent representable value toward `+∞` | Finding the successor |
+| `Math.nextAfter(start,direction)` | Step one representable value in any direction | Algorithms with dynamic target/direction |
+| `Math.ulp(x)` | ULP step length per API | Analyzing resolution and local error |
+| `Math.scalb(x,k)` | Multiply by power of 2 with proper rounding | Binary exponent scaling |
+| `Double.toHexString(x)` | Exact hex representation | Debugging floating-point bits/values |
+| `Double.doubleToRawLongBits(x)` | Extract raw 64-bit representation | Distinguishing signed zero, bit debugging |
+| `Float.floatToRawIntBits(f)` | Extract raw 32-bit representation | Inspecting `float` bits |
+| `Double.isFinite/isNaN/isInfinite` | Classify value kind | Input validation |
+| `Double.compare(a,b)` | Total order for `Double` | Comparators/sorting (including `NaN`/signed zero) |
+| `Math.copySign(magnitude,sign)` | Copy sign bit | Sign control, including `±0` per contract |
+| `BigDecimal.compareTo` | Compare decimal values | Exact decimal domains |
+| `StrictMath.nextDown/nextUp` | `StrictMath` neighbor variants | When arithmetic contracts specify `StrictMath` |
 
-Các API này **không thay thế trực tiếp** lẫn nhau. Đặc biệt, `ulp` là **độ dài bước**, `nextDown` là **giá trị đầu ra**; nhầm chúng sẽ cho thuật toán sai tại ranh giới exponent.
+These APIs are **not directly interchangeable**. In particular, `ulp` is a **step length**, while `nextDown` is an **output coordinate**; confusing them breaks algorithms at exponent boundaries.
 
-## 22. Ví dụ sai và cách sửa
+## 22. Wrong examples and fixes
 
-### Sai lầm A: trừ Double.MIN_VALUE để “giảm một bước”
+### Mistake A: subtracting `Double.MIN_VALUE` to "step down by one"
 
 ```java
-// Sai ý nghĩa predecessor tổng quát.
+// Wrong for general predecessor semantics.
 double predecessor = 1.0 - Double.MIN_VALUE;
 ```
 
-Vì `Double.MIN_VALUE` quá nhỏ so với ULP quanh 1.0, phép trừ được làm tròn về **chính 1.0**.
+Because `Double.MIN_VALUE` is tiny compared to the ULP around 1.0, subtraction rounds right back to **`1.0`**.
 
-**Sửa:**
+**Fix:**
 
 ```java
 double predecessor = Math.nextDown(1.0);
 ```
 
-### Sai lầm B: trừ Math.ulp(x) ở mọi giá trị
+### Mistake B: subtracting `Math.ulp(x)` for all values
 
 ```java
-// Không tương đương nextDown(x) ở mọi x.
+// Not equivalent to nextDown(x) for every x.
 double predecessor = x - Math.ulp(x);
 ```
 
-Ở 1.0, bước sang trái chỉ bằng nửa ULP theo định nghĩa Math.ulp(1.0).
+At 1.0, stepping left is only half of `Math.ulp(1.0)`.
 
-**Sửa:** dùng `Math.nextDown(x)` nếu yêu cầu đúng predecessor.
+**Fix:** use `Math.nextDown(x)` when you need the true predecessor.
 
-### Sai lầm C: cast overload double về float
+### Mistake C: casting the `double` overload result to `float`
 
 ```java
 float previous = (float) Math.nextDown((double) 1.0f);
 ```
 
-Giá trị double predecessor gần 1.0 quá mức mà float có thể phân biệt; cast có thể làm tròn thành 1.0f.
+The `double` predecessor near 1.0 is too close to 1.0 for `float` to distinguish; casting rounds back to `1.0f`.
 
-**Sửa:**
+**Fix:**
 
 ```java
 float previous = Math.nextDown(1.0f);
 ```
 
-### Sai lầm D: nghĩ nextDown(0.0) là -0.0
+### Mistake D: thinking `nextDown(0.0)` is `-0.0`
 
 ```java
 double result = Math.nextDown(0.0);
-// -Double.MIN_VALUE, không phải -0.0
+// -Double.MIN_VALUE, not -0.0
 ```
 
-**Sửa hiểu biết:** nếu yêu cầu signed zero, dùng `-0.0`, `Math.copySign` hoặc `nextAfter(+0.0,-0.0)` theo đúng ý định. Đừng gọi nextDown cho mục tiêu chỉ đổi dấu 0.
+**Clarification:** if signed zero is desired, use `-0.0`, `Math.copySign`, or `nextAfter(+0.0,-0.0)` per intent. Never call `nextDown` just to flip zero's sign.
 
-### Sai lầm E: nextDown như cách sửa 0.1 + 0.2
+### Mistake E: using `nextDown` to fix `0.1 + 0.2`
 
 ```java
-// Sai nếu coi là quy tắc xử lý decimal tổng quát.
+// Wrong if treated as a general decimal rule.
 double corrected = Math.nextDown(a + b);
 ```
 
-Nó chỉ bước một giá trị về -∞, không áp một quy tắc làm tròn decimal hợp lệ.
+It merely steps one value toward `-∞` rather than applying valid decimal rounding.
 
-**Sửa:** chọn decimal representation và rounding theo domain; hoặc phân tích sai số số thực đúng phương pháp khoa học/kỹ thuật.
+**Fix:** pick decimal representation and rounding per domain; or apply proper numerical error analysis in scientific/engineering code.
 
-### Sai lầm F: dùng Math.nextDown cho tiền với giới hạn số lẻ
+### Mistake F: using `Math.nextDown` for currency steps
 
-Một giá tiền nhỏ hơn 100 đồng thường có bước nhỏ nhất **1 đồng** hoặc **0,01 đơn vị tiền**, không phải một ULP double quanh 100. `nextDown(100.0)` tạo giá trị biểu diễn nhị phân rất sát 100, không phải 99.99 hay 99 đồng.
+A price just below 100 typically steps by **1** or **0.01 currency units**, not one `double` ULP around 100. `nextDown(100.0)` yields a binary floating-point value extremely close to 100, not 99.99 or 99.
 
-**Sửa:** dùng `BigDecimal` hoặc integer minor units theo quy tắc nghiệp vụ.
+**Fix:** use `BigDecimal` or integer minor units per business rules.
 
-## 23. Khi cần kiểm đúng bit, không chỉ kiểm chuỗi in ra
+## 23. When inspecting exact bits matters, not just printed strings
 
-`Double.toString` chọn biểu diễn thập phân có thể round-trip tới cùng double. Điều này hữu ích nhưng không có nghĩa số decimal được in ra là **giá trị thập phân toán học chính xác của bit pattern**.
+`Double.toString` chooses a decimal string that round-trips back to the same `double`. That is helpful, yet it does not mean the printed decimal is the **exact mathematical decimal value of the bit pattern**.
 
-Ví dụ `Math.nextDown(1.0)` hiển thị `0.9999999999999999`; biểu diễn hex cho phép xác định vị trí binary chính xác. Nếu cần so sánh bit:
+For instance, `Math.nextDown(1.0)` prints as `0.9999999999999999`; hex notation pinpoints the exact binary position. If bit-level comparison is needed:
 
 ```java
 long bits = Double.doubleToRawLongBits(value);
 ```
 
-Nhưng nếu chỉ cần **điều kiện số học**, dùng `<`/`<=` hoặc `Double.compare` phù hợp với domain. Không lạm dụng raw bits để chứng minh inequality, vì NaN và signed zeros có ngữ nghĩa riêng.
+For **arithmetic conditions**, use `<`/`<=` or `Double.compare` matching your domain. Avoid abusing raw bit integers to prove inequalities, since `NaN` and signed zeros have special semantics.
 
-### Kiểm thử số thực cần chú ý gì?
+### What to pay attention to in floating-point tests?
 
-- So sánh exact `==` hợp lý khi kiểm một giá trị IEEE được đặc tả chính xác, như `Math.nextDown(1.0d)` với literal đã biết hoặc raw bits cho signed zero.
-- Với phép tính liên quan sai số xấp xỉ, nên dùng tolerance/relative error/ULP budget được xác định từ thuật toán, không tự động dùng `==`.
-- Với NaN, dùng `Double.isNaN`.
-- Với infinity, dùng `Double.isInfinite` hoặc so với hằng infinity khi phù hợp.
-- Với signed zero, dùng raw bits hoặc `Double.compare` tùy mục tiêu.
-- Với float, kiểm test theo **float grid**, tránh so với giá trị double tưởng cùng độ phân giải.
-- Với subnormal, có thể dùng `Double.toHexString` để in chính xác kết quả.
+- Exact `==` comparison is appropriate when checking an exact IEEE-specified value, such as `Math.nextDown(1.0d)` against a known literal or raw bits for signed zero.
+- For calculations involving approximation error, define an explicit tolerance, relative error, or ULP budget from the algorithm rather than blindly using `==`.
+- For `NaN`, use `Double.isNaN`.
+- For infinity, use `Double.isInfinite` or compare against infinity constants where appropriate.
+- For signed zero, inspect raw bits or use `Double.compare` depending on goal.
+- For `float`, test on the **`float` grid** rather than against `double` values assuming equal precision.
+- For subnormals, `Double.toHexString` helps inspect exact values cleanly.
 
-## 24. Ma trận kiểm thử dành cho nextDown
+## 24. Test matrix for `nextDown`
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
 | `nextDown(1.0d)` | `0.9999999999999999` |
 | `nextUp(1.0d)` | `1.0000000000000002` |
@@ -1095,9 +1095,9 @@ Nhưng nếu chỉ cần **điều kiện số học**, dùng `<`/`<=` hoặc `D
 | `Math.ulp(1.0f)` | `1.1920929E-7` |
 | `nextDown(+0.0d)` | `-Double.MIN_VALUE` |
 | `nextDown(-0.0d)` | `-Double.MIN_VALUE` |
-| `nextDown(Double.MIN_VALUE)` | `+0.0` (kiểm raw bits) |
-| `nextUp(-Double.MIN_VALUE)` | `-0.0` (kiểm raw bits) |
-| `nextDown(Double.MIN_NORMAL)` | Subnormal dương lớn nhất |
+| `nextDown(Double.MIN_VALUE)` | `+0.0` (verify raw bits) |
+| `nextUp(-Double.MIN_VALUE)` | `-0.0` (verify raw bits) |
+| `nextDown(Double.MIN_NORMAL)` | Largest positive subnormal |
 | `nextDown(-Double.MIN_VALUE)` | `-2.0 * Double.MIN_VALUE` |
 | `nextDown(Double.POSITIVE_INFINITY)` | `Double.MAX_VALUE` |
 | `nextDown(Double.NEGATIVE_INFINITY)` | `Double.NEGATIVE_INFINITY` |
@@ -1106,201 +1106,201 @@ Nhưng nếu chỉ cần **điều kiện số học**, dùng `<`/`<=` hoặc `D
 | `nextAfter(+0.0,-0.0)` | `-0.0` |
 | `nextAfter(-0.0,+0.0)` | `+0.0` |
 | `nextAfter(1.0,1.0)` | `1.0` |
-| `Math.nextDown(1.0d) == Math.nextAfter(1.0d,-∞)` | true |
-| `Double.isFinite(nextDown(+∞))` | true |
-| `Double.isFinite(nextDown(-Double.MAX_VALUE))` | false |
+| `Math.nextDown(1.0d) == Math.nextAfter(1.0d,-∞)` | `true` |
+| `Double.isFinite(nextDown(+∞))` | `true` |
+| `Double.isFinite(nextDown(-Double.MAX_VALUE))` | `false` |
 | `Math.nextDown(0.0f)` | `-Float.MIN_VALUE` |
-| `Double.compare(-0.0,+0.0) < 0` | true |
-| `-0.0 == +0.0` | true |
-| `Math.nextDown(0.1+0.2) == 0.3d` | true trong test cụ thể, không phải giải pháp decimal |
-| `BigDecimal("0.1")+BigDecimal("0.2")` | Decimal 0.3 chính xác |
+| `Double.compare(-0.0,+0.0) < 0` | `true` |
+| `-0.0 == +0.0` | `true` |
+| `Math.nextDown(0.1+0.2) == 0.3d` | `true` in this specific check, not a decimal solution |
+| `BigDecimal("0.1")+BigDecimal("0.2")` | Exact decimal `0.3` |
 
-Một test đúng cần kiểm **ngữ nghĩa** chứ không dựa vào việc một giá trị “in giống 0.3” là cùng một số thực toán học. Khi test signed zero, so sánh raw bits; khi test NaN, dùng isNaN; khi test upper bound, xác định rõ liệu có cho phép infinity hay không.
+A sound test verifies **semantics** rather than assuming that a value "printing like 0.3" is the exact real number. When testing signed zero, compare raw bits; for `NaN`, use `isNaN`; for upper bounds, clarify whether infinities are permitted.
 
-## 25. Bảng lỗi thường gặp và phương án sửa
+## 25. Common mistakes and fixes table
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ nextDown = x - epsilon cố định | Sai bước tùy exponent | Dùng Math.nextDown |
-| Nghĩ x - Double.MIN_VALUE luôn giảm x | Phép trừ có thể làm tròn về x | Dùng nextDown |
-| Nghĩ x - Math.ulp(x) luôn là predecessor | Sai tại ranh giới lũy thừa 2 | Dùng nextDown |
-| Dùng literal 1.0 thay vì 1.0f | Gọi overload double | Chọn đúng kiểu |
-| Cast double predecessor về float | Có thể trở về float ban đầu | Gọi nextDown(float) |
-| Tưởng -0.0 là nextDown(+0.0) | Sai special case | -Double.MIN_VALUE |
-| Quên phân biệt ±0 bit pattern | Sai test/serialization | Raw bits hoặc Double.compare |
-| Cho rằng Double.MIN_VALUE âm | Hiểu nhầm tên hằng | Đó là subnormal dương nhỏ nhất |
-| Cho rằng Double.MIN_NORMAL=MIN_VALUE | Sai vùng subnormal | Phân biệt hai hằng |
-| Cho rằng nextDown(-∞) tiến thêm | Có thể lặp vô hạn | Guard -∞ |
-| Cho rằng nextDown(+∞) vẫn +∞ | Sai kết quả | Double.MAX_VALUE |
-| Cho rằng nextDown(-MAX_VALUE) hữu hạn | Sai kết quả | -Infinity |
-| Bỏ qua NaN | So sánh có thể luôn false | isNaN/validate |
-| Đọc `ulp(x)` như số phần tử | Sai định nghĩa | ULP là khoảng cách |
-| Áp nextDown để sửa 0.1+0.2 | Không tổng quát, có thể làm sai | BigDecimal/rounding phù hợp |
-| Dùng nextDown cho bước đơn vị tiền | Bước IEEE không phải đơn vị tiền | Integer minor units/BigDecimal |
-| Dùng bit decrement cho mọi double | Sai dấu/zero/NaN | Math.nextDown |
-| Dùng `nextAfter(+0,-0)` như nextDown(0) | Hành vi khác | Hiểu direction equal case |
-| Dùng nextDown để biến exclusive thành inclusive vô điều kiện | Biên đặc biệt và domain khác | Giữ toán tử < khi phù hợp |
-| Dùng String.format để nghĩ thay đổi underlying number | Chỉ đổi biểu diễn text | Định nghĩa rounding thực |
-| Không giữ count khi duyệt nextDown lặp | Thời gian cực dài/không dừng | Giới hạn bước, guard |
-| Lấy output khi không kiểm hữu hạn | Infinite/NaN lan vào pipeline | Double.isFinite theo policy |
+| Thinking `nextDown = x - fixedEpsilon` | Wrong step size depending on exponent | Use `Math.nextDown` |
+| Thinking `x - Double.MIN_VALUE` always decreases `x` | Subtraction can round back to `x` | Use `nextDown` |
+| Thinking `x - Math.ulp(x)` is always the predecessor | Wrong at power-of-2 boundaries | Use `nextDown` |
+| Passing literal `1.0` instead of `1.0f` | Invokes `double` overload | Pick the matching type |
+| Casting `double` predecessor to `float` | Can round back to original `float` | Call `nextDown(float)` |
+| Assuming `-0.0` is `nextDown(+0.0)` | Wrong special case | `-Double.MIN_VALUE` |
+| Ignoring `±0` bit patterns | Broken tests/serialization | Raw bits or `Double.compare` |
+| Thinking `Double.MIN_VALUE` is negative | Misunderstood constant name | It is the smallest positive subnormal |
+| Assuming `Double.MIN_NORMAL == MIN_VALUE` | Misunderstands subnormal range | Distinguish both constants |
+| Thinking `nextDown(-∞)` advances further | Potential infinite loop | Guard `-∞` |
+| Thinking `nextDown(+∞)` stays `+∞` | Wrong result | `Double.MAX_VALUE` |
+| Thinking `nextDown(-MAX_VALUE)` is finite | Wrong result | `-Infinity` |
+| Ignoring `NaN` | Comparisons always return `false` | `isNaN`/validate |
+| Reading `ulp(x)` as an element count | Wrong definition | ULP is a distance |
+| Using `nextDown` to fix `0.1+0.2` | Not general, can corrupt values | `BigDecimal`/proper rounding |
+| Using `nextDown` for currency steps | IEEE step is not a currency unit | Integer minor units/`BigDecimal` |
+| Decrementing raw bits for all `double`s | Breaks on sign, zero, `NaN`, infinity | `Math.nextDown` |
+| Treating `nextAfter(+0,-0)` like `nextDown(0)` | Different behavior | Understand equal-direction case |
+| Unconditionally turning exclusive bounds inclusive via `nextDown` | Special values and domain differences | Keep `<` where appropriate |
+| Thinking `String.format` alters underlying numbers | Changes text formatting only | Define actual rounding |
+| Iterating `nextDown` without a step cap | Extremely long or infinite runtime | Bound steps, guard |
+| Consuming output without checking finiteness | `Infinity`/`NaN` leaks into pipeline | `Double.isFinite` per policy |
 
-## 26. Bài tập thực hành có đáp án
+## 26. Practice exercises with answers
 
-### Bài 1 — số ngay dưới 1
+### Exercise 1 — number immediately below 1
 
-**Đề:** Giá trị `double` lớn nhất nhỏ hơn `1.0d` là gì? Phương thức nào tìm chính xác?
+**Prompt:** What is the largest `double` value less than `1.0d`? Which method finds it accurately?
 
-**Đáp án:** `Math.nextDown(1.0d)`, bằng `0.9999999999999999`.
+**Answer:** `Math.nextDown(1.0d)`, equal to `0.9999999999999999`.
 
-### Bài 2 — đổi kiểu
+### Exercise 2 — changing types
 
-**Đề:** `Math.nextDown(1.0f)` và `Math.nextDown(1.0d)` có kết quả giống nhau không?
+**Prompt:** Do `Math.nextDown(1.0f)` and `Math.nextDown(1.0d)` return the same value?
 
-**Đáp án:** không. Float predecessor là `0.99999994`; double predecessor là `0.9999999999999999`. Hai kiểu có lưới biểu diễn khác nhau.
+**Answer:** No. The `float` predecessor is `0.99999994`; the `double` predecessor is `0.9999999999999999`. The two types have different representable grids.
 
-### Bài 3 — subtract MIN_VALUE
+### Exercise 3 — subtracting `MIN_VALUE`
 
-**Đề:** `double y = 1.0 - Double.MIN_VALUE;` có chắc là số double ngay dưới 1.0 không?
+**Prompt:** Is `double y = 1.0 - Double.MIN_VALUE;` guaranteed to be the `double` immediately below 1.0?
 
-**Đáp án:** không. Lượng bị trừ quá nhỏ so với ULP quanh 1.0 nên phép trừ được làm tròn về 1.0.
+**Answer:** No. The subtracted quantity is too small relative to the ULP around 1.0, so subtraction rounds back to 1.0.
 
-### Bài 4 — ULP
+### Exercise 4 — ULP
 
-**Đề:** `Math.ulp(1.0d)` có bằng `1.0 - Math.nextDown(1.0)` không?
+**Prompt:** Does `Math.ulp(1.0d)` equal `1.0 - Math.nextDown(1.0)`?
 
-**Đáp án:** không. Giá trị ULP ở 1.0 là khoảng bước bên phải, gấp đôi khoảng bước ngay dưới 1.0 vì đây là lũy thừa của 2.
+**Answer:** No. The ULP at 1.0 is the step size to the right, which is twice the step size immediately below 1.0 because 1.0 is a power of 2.
 
-### Bài 5 — số 0
+### Exercise 5 — zero
 
-**Đề:** `Math.nextDown(+0.0)` trả -0.0 hay một số âm khác 0?
+**Prompt:** Does `Math.nextDown(+0.0)` return `-0.0` or a non-zero negative number?
 
-**Đáp án:** `-Double.MIN_VALUE`, tức số double âm khác 0 gần 0 nhất.
+**Answer:** `-Double.MIN_VALUE`, the negative non-zero `double` closest to 0.
 
-### Bài 6 — min positive
+### Exercise 6 — minimum positive
 
-**Đề:** `Math.nextDown(Double.MIN_VALUE)` trả gì?
+**Prompt:** What does `Math.nextDown(Double.MIN_VALUE)` return?
 
-**Đáp án:** `+0.0`. Đây là bước từ positive subnormal nhỏ nhất về zero.
+**Answer:** `+0.0`. This steps from the smallest positive subnormal down to zero.
 
-### Bài 7 — ngược chiều ở vùng âm
+### Exercise 7 — opposite direction on the negative side
 
-**Đề:** `Math.nextUp(-Double.MIN_VALUE)` trả gì? Cách kiểm dấu chính xác?
+**Prompt:** What does `Math.nextUp(-Double.MIN_VALUE)` return? How do you verify its sign bit accurately?
 
-**Đáp án:** `-0.0`. Dùng `Double.doubleToRawLongBits` để phân biệt -0.0 với +0.0.
+**Answer:** `-0.0`. Use `Double.doubleToRawLongBits` to distinguish `-0.0` from `+0.0`.
 
-### Bài 8 — vô cực dương
+### Exercise 8 — positive infinity
 
-**Đề:** `Math.nextDown(Double.POSITIVE_INFINITY)` có kết quả hữu hạn không?
+**Prompt:** Is the result of `Math.nextDown(Double.POSITIVE_INFINITY)` finite?
 
-**Đáp án:** có, bằng `Double.MAX_VALUE`.
+**Answer:** Yes, it equals `Double.MAX_VALUE`.
 
-### Bài 9 — vô cực âm
+### Exercise 9 — negative infinity
 
-**Đề:** `Math.nextDown(Double.NEGATIVE_INFINITY)` có giảm được thêm một bước không?
+**Prompt:** Can `Math.nextDown(Double.NEGATIVE_INFINITY)` step down any further?
 
-**Đáp án:** không. Trả lại `Double.NEGATIVE_INFINITY`.
+**Answer:** No. It returns `Double.NEGATIVE_INFINITY`.
 
-### Bài 10 — NaN
+### Exercise 10 — `NaN`
 
-**Đề:** `Math.nextDown(Double.NaN) == Double.NaN` đúng hay sai?
+**Prompt:** Is `Math.nextDown(Double.NaN) == Double.NaN` true or false?
 
-**Đáp án:** sai vì mọi toán tử equality của NaN với NaN trả false. Dùng `Double.isNaN(Math.nextDown(Double.NaN))` để kiểm kết quả là NaN.
+**Answer:** False, because every `==` comparison involving `NaN` returns `false`. Use `Double.isNaN(Math.nextDown(Double.NaN))` to verify the result is `NaN`.
 
-### Bài 11 — nextAfter signed zero
+### Exercise 11 — `nextAfter` signed zero
 
-**Đề:** `Math.nextAfter(+0.0,-0.0)` có giống `Math.nextDown(+0.0)` không?
+**Prompt:** Is `Math.nextAfter(+0.0,-0.0)` the same as `Math.nextDown(+0.0)`?
 
-**Đáp án:** không. nextAfter trả -0.0 khi start và direction so sánh bằng nhau; nextDown trả -Double.MIN_VALUE.
+**Answer:** No. `nextAfter` returns `-0.0` when `start` and `direction` compare equal; `nextDown` returns `-Double.MIN_VALUE`.
 
-### Bài 12 — khoảng nửa mở
+### Exercise 12 — half-open interval
 
-**Đề:** Khoảng double hữu hạn `[0,1)` có giá trị lớn nhất là gì?
+**Prompt:** What is the largest finite `double` in `[0,1)`?
 
-**Đáp án:** `Math.nextDown(1.0d)`. Nhưng nếu chỉ cần membership, điều kiện `0.0 <= x && x < 1.0` cùng validation theo domain rõ nghĩa hơn.
+**Answer:** `Math.nextDown(1.0d)`. However, if you only need membership testing, `0.0 <= x && x < 1.0` with domain validation expresses intent more clearly.
 
-### Bài 13 — tiền
+### Exercise 13 — money
 
-**Đề:** Muốn tìm số tiền ngay dưới 100 với bước tối thiểu 0.01, có dùng `Math.nextDown(100.0)` không?
+**Prompt:** To find the monetary amount immediately below 100 with minimum step 0.01, should you call `Math.nextDown(100.0)`?
 
-**Đáp án:** không. Bước đồng tiền là decimal 0.01; dùng `BigDecimal("100.00").subtract(BigDecimal("0.01"))` hoặc minor units.
+**Answer:** No. Currency steps by decimal 0.01; use `BigDecimal("100.00").subtract(BigDecimal("0.01"))` or integer minor units.
 
-### Bài 14 — số thập phân
+### Exercise 14 — decimals
 
-**Đề:** `Math.nextDown(0.1 + 0.2)` in `0.3`. Có nên dùng nextDown sau mọi phép cộng không?
+**Prompt:** `Math.nextDown(0.1 + 0.2)` prints `0.3`. Should you call `nextDown` after every addition?
 
-**Đáp án:** không. Sai số có thể ở các hướng/mức khác nhau. Chọn decimal arithmetic/rounding theo yêu cầu.
+**Answer:** No. Rounding errors can differ in direction and magnitude. Choose decimal arithmetic and rounding per requirements.
 
-### Bài 15 — vòng lặp nextDown
+### Exercise 15 — `nextDown` loop
 
-**Đề:** Bắt đầu `x=-Double.MAX_VALUE`, liên tục gọi `x=Math.nextDown(x)` đến khi không còn giảm. Sẽ gặp gì?
+**Prompt:** Starting at `x=-Double.MAX_VALUE`, repeatedly calling `x=Math.nextDown(x)` until it stops decreasing. What happens?
 
-**Đáp án:** bước đầu tới `-Infinity`, các bước sau vẫn -Infinity. Cần điều kiện dừng và xác định handling giá trị không hữu hạn.
+**Answer:** The first step reaches `-Infinity`, and every subsequent step remains `-Infinity`. You need a stopping condition and non-finite handling.
 
-### Bài 16 — raw bits
+### Exercise 16 — raw bits
 
-**Đề:** Có thể luôn tính predecessor bằng `Double.longBitsToDouble(Double.doubleToRawLongBits(x)-1)` không?
+**Prompt:** Can you always compute the predecessor via `Double.longBitsToDouble(Double.doubleToRawLongBits(x)-1)`?
 
-**Đáp án:** không. Raw bits không ánh xạ thứ tự số học đơn giản cho cả dấu, zero, NaN và infinities. Dùng Math.nextDown.
+**Answer:** No. Raw bits do not map monotonically to arithmetic order across signs, zeros, `NaN`, and infinities. Use `Math.nextDown`.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-**1. nextDown đi theo hướng nào?** — Hướng âm vô cực.
+**1. Which direction does `nextDown` move?** — Toward negative infinity.
 
-**2. nextUp đi theo hướng nào?** — Hướng dương vô cực.
+**2. Which direction does `nextUp` move?** — Toward positive infinity.
 
-**3. Hai overload của nextDown nhận kiểu gì?** — `double` và `float`.
+**3. What parameter types do the two `nextDown` overloads accept?** — `double` and `float`.
 
-**4. nextDown trả số thực toán học bất kỳ hay số biểu diễn được?** — Giá trị liền kề biểu diễn được theo kiểu đầu vào.
+**4. Does `nextDown` return an arbitrary mathematical real number or a representable one?** — The adjacent representable value in the input's type.
 
-**5. nextDown(1.0d) bằng bao nhiêu?** — `0.9999999999999999`.
+**5. What is `nextDown(1.0d)`?** — `0.9999999999999999`.
 
-**6. nextDown(1.0f) bằng bao nhiêu?** — `0.99999994`.
+**6. What is `nextDown(1.0f)`?** — `0.99999994`.
 
-**7. nextDown(+0.0d) trả -0.0 đúng không?** — Không; trả -Double.MIN_VALUE.
+**7. Does `nextDown(+0.0d)` return `-0.0`, true or false?** — False; it returns `-Double.MIN_VALUE`.
 
-**8. Double.MIN_VALUE có phải số âm không?** — Không; đó là số dương subnormal nhỏ nhất.
+**8. Is `Double.MIN_VALUE` a negative number?** — No; it is the smallest positive subnormal number.
 
-**9. Double.MIN_NORMAL khác gì?** — Là số normal dương nhỏ nhất.
+**9. How does `Double.MIN_NORMAL` differ?** — It is the smallest positive normal number.
 
-**10. nextDown(+Infinity) trả gì?** — Double.MAX_VALUE.
+**10. What does `nextDown(+Infinity)` return?** — `Double.MAX_VALUE`.
 
-**11. nextDown(-Infinity) trả gì?** — -Infinity.
+**11. What does `nextDown(-Infinity)` return?** — `-Infinity`.
 
-**12. nextDown(NaN) trả gì?** — NaN.
+**12. What does `nextDown(NaN)` return?** — `NaN`.
 
-**13. Có nên kiểm NaN bằng == không?** — Không, dùng Double.isNaN.
+**13. Should you check `NaN` with `==`?** — No, use `Double.isNaN`.
 
-**14. ULP và nextDown có cùng kiểu kết quả không?** — Cả hai có thể trả double nhưng ULP là độ dài bước, nextDown là tọa độ giá trị liền kề.
+**14. Do `ulp` and `nextDown` return the same kind of quantity?** — Both can return `double`, yet `ulp` is a step length while `nextDown` is the coordinate of the adjacent value.
 
-**15. Vì sao bước hai phía của 1.0 không đối xứng?** — 1.0 là ranh giới binade/lũy thừa của 2.
+**15. Why are steps on either side of 1.0 asymmetric?** — 1.0 is a binade / power-of-2 boundary.
 
-**16. nextAfter(start,direction) có thể trả lại direction không?** — Có khi cả hai so sánh bằng nhau, đáng chú ý ở signed zero.
+**16. Can `nextAfter(start,direction)` return `direction` itself?** — Yes, when both compare equal, notably with signed zeros.
 
-**17. Khi cần khoảng [a,b) nên ưu tiên phép kiểm gì?** — `a <= x && x < b` với validation theo domain.
+**17. For an interval `[a,b)`, which check should be preferred?** — `a <= x && x < b` with domain validation.
 
-**18. nextDown có phải công cụ round tiền tệ?** — Không.
+**18. Is `nextDown` a currency rounding tool?** — No.
 
-**19. Cách hiển thị bit-value double chính xác?** — Double.toHexString hoặc raw bits khi cần.
+**19. How do you display exact `double` bit values?** — `Double.toHexString` or raw bits when needed.
 
-**20. Kết quả nextDown(-Double.MAX_VALUE) có hữu hạn không?** — Không; là -Infinity.
+**20. Is `nextDown(-Double.MAX_VALUE)` finite?** — No; it is `-Infinity`.
 
-**21. nextUp(nextDown(x)) có luôn == x kể cả NaN và vô cực?** — Không nên áp dụng như luật toàn cục; phải xử lý special cases.
+**21. Is `nextUp(nextDown(x)) == x` always true including `NaN` and infinities?** — Do not apply it as an unguarded universal rule; handle special cases.
 
-**22. Có nên bước lặp nextDown để duyệt hàng tỷ giá trị?** — Không nếu không giới hạn rõ tài nguyên và điều kiện dừng.
+**22. Should you iterate `nextDown` across billions of values?** — Not without strict resource limits and termination conditions.
 
-**23. Vì sao BigDecimal("0.1") phù hợp decimal hơn double 0.1?** — Chuỗi decimal không trải qua sai số biểu diễn nhị phân trước khi tạo BigDecimal.
+**23. Why is `BigDecimal("0.1")` better for decimals than `double 0.1`?** — A decimal string avoids binary representation error before creating the `BigDecimal`.
 
-**24. Mục tiêu cốt lõi của nextDown là gì?** — Tìm một **láng giềng trong kiểu IEEE** chứ không sửa sai số tùy ý.
+**24. What is the core purpose of `nextDown`?** — Finding an **adjacent neighbor in the IEEE floating-point type**, not fixing arbitrary errors.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Java SE 8 — Math](https://docs.oracle.com/javase/8/docs/api/java/lang/Math.html): `nextDown`, `nextUp`, `nextAfter`, `ulp`, `scalb`, `copySign`.
-- [Java SE 26 — Math](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): các API số học tiếp tục còn hỗ trợ trên Java mới.
+- [Java SE 26 — Math](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html): arithmetic APIs remaining supported in modern Java.
 - [Java SE 8 — Double](https://docs.oracle.com/javase/8/docs/api/java/lang/Double.html): `MIN_VALUE`, `MIN_NORMAL`, `MAX_VALUE`, `isFinite`, `isNaN`, `toHexString`, raw bits.
-- [Java SE 8 — Float](https://docs.oracle.com/javase/8/docs/api/java/lang/Float.html): binary32, các hằng và công cụ kiểm giá trị đặc biệt.
-- [Java SE 8 — StrictMath](https://docs.oracle.com/javase/8/docs/api/java/lang/StrictMath.html): các phép số học với ngữ nghĩa được đặc tả.
-- [Java SE 8 — BigDecimal](https://docs.oracle.com/javase/8/docs/api/java/math/BigDecimal.html): decimal arithmetic, compareTo và rounding theo ngữ cảnh.
-- [Java Language Specification — Floating-Point Types](https://docs.oracle.com/javase/specs/jls/se8/html/jls-4.html#jls-4.2.3): kiểu float/double và các giá trị biểu diễn.
-- [Java Language Specification — Numerical Comparison Operators](https://docs.oracle.com/javase/specs/jls/se8/html/jls-15.html#jls-15.20.1): ngữ nghĩa so sánh số, NaN và các giá trị đặc biệt.
+- [Java SE 8 — Float](https://docs.oracle.com/javase/8/docs/api/java/lang/Float.html): binary32, constants, and special-value checks.
+- [Java SE 8 — StrictMath](https://docs.oracle.com/javase/8/docs/api/java/lang/StrictMath.html): arithmetic operations with specified semantics.
+- [Java SE 8 — BigDecimal](https://docs.oracle.com/javase/8/docs/api/java/math/BigDecimal.html): decimal arithmetic, `compareTo`, and context-appropriate rounding.
+- [Java Language Specification — Floating-Point Types](https://docs.oracle.com/javase/specs/jls/se8/html/jls-4.html#jls-4.2.3): `float`/`double` types and representable values.
+- [Java Language Specification — Numerical Comparison Operators](https://docs.oracle.com/javase/specs/jls/se8/html/jls-15.html#jls-15.20.1): comparison semantics, `NaN`, and special values.
 
-**Ghi nhớ cuối:** `Math.nextDown` trả **số `float`/`double` liền kề với đầu vào theo -∞**, không phải trừ một epsilon tùy ý. Ở 1.0, bước xuống nhỏ hơn bước lên vì ranh giới lũy thừa 2; ở 0.0, bước xuống là `-MIN_VALUE`, không phải -0.0; ở +∞ trả MAX_VALUE, ở -∞ giữ nguyên, ở NaN trả NaN. Để xử lý biên số hữu hạn, dùng `nextDown` khi thật sự cần predecessor, nhưng giữ toán tử `<` và validation cho khoảng nửa mở. Không dùng nextDown để sửa mọi sai số decimal hoặc làm tròn tiền tệ: chọn đúng mô hình số học và quy tắc làm tròn theo nghiệp vụ.
+**Final takeaway:** `Math.nextDown` returns the **adjacent `float`/`double` value toward `-∞`**, not the result of subtracting an arbitrary epsilon. At `1.0`, stepping down is smaller than stepping up because of the power-of-2 boundary; at `0.0`, stepping down gives `-MIN_VALUE`, not `-0.0`; at `+∞` it returns `MAX_VALUE`, at `-∞` it stays `-∞`, and at `NaN` it returns `NaN`. For finite bounds, use `nextDown` when you genuinely need the predecessor, yet prefer `<` and explicit validation for half-open intervals. Never use `nextDown` to fix arbitrary decimal errors or round currency: choose the numeric model and rounding rules matching your domain.

@@ -1,36 +1,36 @@
-# Lazy parsing, mô hình bất biến và xử lý class file lỗi
+# Lazy Parsing, Immutable Models, and Handling Malformed Class Files
 
-> **Phạm vi: Class-File API của Java 24.** Từ **JDK 24, JEP 484** đưa API đọc, sinh và biến đổi class file trong `java.lang.classfile` thành **tính năng chính thức** của Java SE; không cần `--enable-preview`. Bài giải thích cách **phân tích lười (lazy parsing)**, ý nghĩa của **mô hình bất biến**, và cách **phát hiện, phân loại, xử lý class file hỏng** khi xây dựng công cụ kiểm tra bytecode. Các nguyên tắc vẫn áp dụng trên JDK mới hơn (Javadoc Java 25/26 tiếp tục mô tả lazy inflation và lỗi tại accessor). Tại **29/11/2026**, JDK 24 đã qua vòng cập nhật phổ biến; hãy dùng JDK đang được hỗ trợ để chạy công cụ trong production, ví dụ một bản phân phối **JDK 25 LTS** còn nhận bản vá.
+> **Scope: Java 24 Class-File API.** Starting in **JDK 24, JEP 484** makes the API for reading, generating, and transforming class files in `java.lang.classfile` a **standard feature** of Java SE; `--enable-preview` is not required. This lesson explains **lazy parsing**, the meaning of **immutable models**, and how to **detect, classify, and handle corrupted class files** when building bytecode inspection tools. The principles still apply on newer JDKs (Java 25/26 Javadocs continue to describe lazy inflation and errors at accessors). As of **29/11/2026**, JDK 24 is past its regular update cycle; use a supported JDK to run tools in production, such as a **JDK 25 LTS** distribution still receiving patches.
 
-## 1. Class-File API dùng để làm gì?
+## 1. What Is the Class-File API Used For?
 
-Tệp `.class` chứa định dạng nhị phân được quy định bởi **Java Virtual Machine Specification (JVMS) — Chapter 4**: phiên bản class file, constant pool, thông tin lớp, fields, methods, attributes, bytecode, stack map frames...
+A `.class` file contains the binary format specified by the **Java Virtual Machine Specification (JVMS) — Chapter 4**: class-file version, constant pool, class info, fields, methods, attributes, bytecode, stack map frames, and more.
 
-Java 24 cung cấp **Class-File API** để thao tác với định dạng này theo mô hình đã được chuẩn hóa:
+Java 24 provides the **Class-File API** to manipulate this format through a standardized model:
 
-- **Đọc và phân tích:** chuyển bytes của class file thành mô hình `ClassModel` để duyệt cấu trúc.
-- **Sinh:** xây class file từ các builder tương ứng.
-- **Biến đổi:** đọc phần tử gốc, chọn phần giữ lại/thay thế và ghi ra bytes của class mới.
-- **Kiểm tra:** dùng `ClassFile.verify(...)` để thu thập lỗi xác minh ở mức class/bytecode.
+- **Reading and analyzing:** converting class-file bytes into a `ClassModel` to traverse its structure.
+- **Generating:** constructing class files using the corresponding builders.
+- **Transforming:** reading original elements, choosing what to keep or replace, and emitting bytes for a new class.
+- **Verifying:** using `ClassFile.verify(...)` to collect verification errors at the class/bytecode level.
 
-Các package chính:
+Main packages:
 
-| Package | Nội dung |
+| Package | Contents |
 | --- | --- |
-| `java.lang.classfile` | `ClassFile`, `ClassModel`, `MethodModel`, `FieldModel`, `CodeModel`, phần tử, builders và transforms |
-| `java.lang.classfile.attribute` | Các dạng attribute của class, method, field, code và quy tắc đọc/ghi |
-| `java.lang.classfile.constantpool` | `ClassEntry`, `Utf8Entry` và các entry trong constant pool |
-| `java.lang.classfile.instruction` | Mô hình các bytecode instructions và pseudo-instructions |
+| `java.lang.classfile` | `ClassFile`, `ClassModel`, `MethodModel`, `FieldModel`, `CodeModel`, elements, builders, and transforms |
+| `java.lang.classfile.attribute` | Attribute types for classes, methods, fields, code, and read/write rules |
+| `java.lang.classfile.constantpool` | `ClassEntry`, `Utf8Entry`, and constant pool entries |
+| `java.lang.classfile.instruction` | Models for bytecode instructions and pseudo-instructions |
 
-API được đưa vào Java 22–23 ở trạng thái preview, **hoàn thiện trong Java 24** theo **JEP 484**. Không nên bê nguyên ví dụ của các đợt preview cũ khi Javadoc phiên bản cuối đã thay đổi chữ ký hoặc quy tắc. Hãy tra cứu API của **đúng JDK đích**.
+The API was introduced in Java 22–23 in preview and **finalized in Java 24** via **JEP 484**. Do not copy examples from older preview iterations verbatim when the final Javadoc changed signatures or rules. Always look up the API for the **exact target JDK**.
 
-### Phân biệt với nạp/lập trình runtime
+### Distinguishing from Runtime Loading/Programming
 
-`ClassFile.of().parse(bytes)` **phân tích dữ liệu nhị phân**, không tạo một instance của lớp trong class file và **không khởi chạy `main` hay `<clinit>`** của lớp đó. Đây là lựa chọn thích hợp cho công cụ phân tích tĩnh. Nó cũng **không thay thế hoàn toàn** class loading, linkage, xác minh của JVM hay chính sách bảo mật hệ thống.
+`ClassFile.of().parse(bytes)` **analyzes binary data**; it does not create an instance of the class in the class file and **does not run `main` or `<clinit>`** of that class. This makes it well-suited for static analysis tools. It also **does not completely replace** class loading, linkage, JVM verification, or system security policies.
 
-## 2. Mô hình API: element, model, builder, transform
+## 2. API Model: Element, Model, Builder, Transform
 
-Khi đọc bytes, API trả về **cây mô hình**:
+When reading bytes, the API returns a **model tree**:
 
 ```mermaid
 flowchart TD
@@ -39,28 +39,28 @@ flowchart TD
     C --> F["FieldModel"]
     C --> M["MethodModel"]
     C --> A["Attributes / Constant Pool"]
-    M --> CM["CodeModel (nếu có)"]
+    M --> CM["CodeModel (if present)"]
     CM --> I["Bytecode instructions"]
-    C -.->|"Elements bất biến"| T["Builders / ClassTransform"]
-    T --> NB["class bytes mới"]
+    C -.->|"Immutable Elements"| T["Builders / ClassTransform"]
+    T --> NB["new class bytes"]
 ```
 
-`ClassModel` là **gốc** của mô hình một class. `fields()` và `methods()` giúp đi trực tiếp đến những phần cần thiết; duyệt `ClassModel` như `Iterable<ClassElement>` phù hợp khi muốn xem một chuỗi phần tử đa dạng. `MethodModel.code()` trả `Optional<CodeModel>` vì method `abstract` hoặc `native` có thể không mang `Code` attribute.
+`ClassModel` is the **root** of a class model. `fields()` and `methods()` provide direct access to what is needed; traversing `ClassModel` as an `Iterable<ClassElement>` fits when inspecting a heterogeneous stream of elements. `MethodModel.code()` returns `Optional<CodeModel>` because `abstract` or `native` methods may lack a `Code` attribute.
 
-Các cấu trúc **element/model** đại diện cho dữ liệu đã đọc theo giao diện bất biến. Các **builder** cung cấp thao tác viết class mới. **Transform** kết nối mô hình đầu vào với builder đầu ra. Phương pháp này cho phép tái dùng phần tử cũ trong biến đổi mà không cần cập nhật một `ClassModel` đang tồn tại.
+**Element/model** structures represent parsed data through an immutable interface. **Builders** provide operations for writing a new class. **Transforms** connect an input model to an output builder. This approach allows reusing old elements in a transformation without mutating an existing `ClassModel`.
 
-| Khái niệm | Công việc | Bản chất |
+| Concept | Role | Nature |
 | --- | --- | --- |
-| `ClassFile` | Context parse/build/transform/verify với options | Cửa vào thao tác class file |
-| `ClassModel` | Truy cập phiên bản, tên, field, method, attribute | Mô hình dữ liệu bất biến, nội dung được phân tích theo nhu cầu |
-| `FieldModel`, `MethodModel` | Đọc tên, descriptor, flags và các attribute | Các phần tử/mô hình con |
-| `CodeModel` | Duyệt instructions, exception tables và thành phần code | Có thể được tạo/giải mã muộn |
-| `ClassBuilder` và các builder liên quan | Ghi cấu trúc mới | Mô hình xây dựng có trạng thái riêng |
-| `ClassTransform` | Lọc/chuyển phần tử khi ghi class mới | Không cần mutate class đã parse |
+| `ClassFile` | Context for parse/build/transform/verify with options | Entry point for class-file operations |
+| `ClassModel` | Accesses version, name, fields, methods, attributes | Immutable data model whose contents are parsed on demand |
+| `FieldModel`, `MethodModel` | Reads names, descriptors, flags, and attributes | Sub-elements/models |
+| `CodeModel` | Traverses instructions, exception tables, and code components | May be instantiated/decoded lazily |
+| `ClassBuilder` and related builders | Writes new structures | Stateful construction model |
+| `ClassTransform` | Filters/converts elements when writing a new class | No need to mutate the parsed class |
 
-## 3. Lazy parsing là gì?
+## 3. What Is Lazy Parsing?
 
-**Lazy parsing** (*lazy inflation*) nghĩa là **API trì hoãn việc diễn giải nhiều phần của tệp nhị phân cho đến khi chương trình thực sự yêu cầu**. Chẳng hạn, công cụ chỉ đọc tên lớp và danh sách method có thể không cần diễn giải mọi instruction trong `Code` attribute, mọi annotation hay mọi symbolic descriptor trong constant pool.
+**Lazy parsing** (*lazy inflation*) means **the API defers interpreting many parts of the binary file until the program actually requests them**. For example, a tool that only reads the class name and method list might not need to decode every instruction in the `Code` attribute, every annotation, or every symbolic descriptor in the constant pool.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -71,9 +71,9 @@ System.out.println(model.thisClass().asInternalName());
 System.out.println(model.methods().size());
 ```
 
-Các thao tác trên cần metadata cấu trúc; chúng **không yêu cầu duyệt bytecode** của toàn bộ method.
+The operations above require structural metadata; they **do not require traversing the bytecode** of every method.
 
-Ngược lại:
+Conversely:
 
 ```java
 model.methods().forEach(method ->
@@ -83,43 +83,43 @@ model.methods().forEach(method ->
 );
 ```
 
-Khi chương trình truy cập `CodeModel` và các instruction, nhiều phần dữ liệu trước đó chưa được phân tích mới được diễn giải. **Không có cam kết** rằng mọi accessor đều có cùng chi phí hoặc rằng implementation bắt buộc dùng một lịch phân tích chính xác; nên benchmark trên bản JDK thực tế.
+When the program accesses `CodeModel` and its instructions, previously unparsed data gets decoded. **There is no guarantee** that all accessors have the same cost or that implementations follow an exact parsing schedule; benchmark on the actual JDK.
 
-### Lazy parsing khác gì “đọc tệp từng phần”?
+### How Does Lazy Parsing Differ from "Partial File Reading"?
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-- **Đọc bytes:** `ClassFile.parse(byte[])` nhận sẵn mảng bytes; `parse(Path)` có thể thực hiện thao tác I/O để lấy dữ liệu từ tệp.
-- **Diễn giải bytes:** nhiều cấu trúc, attribute và constant-pool entry được tạo/giải mã **khi cần**, thay vì duyệt toàn bộ ngay trong một bước.
-- **Kiểm tra nội dung:** dữ liệu chưa được truy cập có thể **chưa bị phát hiện lỗi**.
+- **Reading bytes:** `ClassFile.parse(byte[])` accepts an existing byte array; `parse(Path)` may perform I/O to read the file's data.
+- **Interpreting bytes:** many structures, attributes, and constant-pool entries are constructed/decoded **on demand**, instead of parsing everything in a single pass.
+- **Validating contents:** unaccessed data may **not yet have had errors detected**.
 
-Vì vậy, lazy parsing **không** đồng nghĩa stream dữ liệu từ ổ đĩa với bộ nhớ hằng số. Không khẳng định `parse(Path)` sẽ tránh đọc toàn bộ tệp, cũng không coi `parse(bytes)` là “đã đọc hết và hợp lệ”.
+Therefore, lazy parsing does **not** mean streaming data from disk in constant memory. Do not claim `parse(Path)` avoids reading the whole file, nor treat `parse(bytes)` as "fully read and valid."
 
-### Vì sao lazy có ích?
+### Why Is Lazy Parsing Useful?
 
-Trong công cụ phân tích hàng nghìn class files, ta thường chỉ cần tên class, method và một vài attribute. Lazy parsing cho phép giảm công việc không cần thiết. Tuy nhiên, cấu trúc nằm sâu hơn sẽ chỉ được đánh giá khi được yêu cầu; **chi phí CPU và thời điểm lỗi có thể chuyển sang bước duyệt mô hình**.
+In tools analyzing thousands of class files, we often only need class names, method names, and a few attributes. Lazy parsing avoids unnecessary work. However, deeper structures are evaluated only when requested; **CPU cost and error timing can shift to the model traversal step**.
 
-## 4. Mô hình bất biến: lợi ích và giới hạn
+## 4. Immutable Models: Benefits and Limits
 
-Các **class-file elements** và mô hình đọc được có **giao diện bất biến**: không có thao tác thay `methodName`, xóa field hay cập nhật instruction **ngay trên đối tượng `ClassModel` gốc**. Mô hình này phù hợp với phân tích và biến đổi có kiểm soát:
+**Class-file elements** and parsed models expose an **immutable interface**: there is no operation to change `methodName`, delete a field, or update an instruction **directly on the original `ClassModel` object**. This model fits controlled analysis and transformation:
 
-1. Parse bytes thành `ClassModel`.
-2. Duyệt phần tử cần giữ, bỏ hoặc thay.
-3. Truyền phần tử đã chọn vào builder/transform.
-4. Nhận **mảng bytes class file mới**.
-5. Parse và verify đầu ra trước khi đưa vào pipeline tiếp theo.
+1. Parse bytes into a `ClassModel`.
+2. Traverse elements to keep, drop, or replace.
+3. Pass selected elements into a builder/transform.
+4. Receive a **new class-file byte array**.
+5. Parse and verify the output before feeding it to the next pipeline stage.
 
-**Bất biến không có nghĩa tự động thread-safe.** Javadoc Java 24/25/26 ghi rõ mô hình có thể **không an toàn khi truy cập đồng thời** vì việc khởi tạo/làm giàu dữ liệu diễn ra lười. Một mô hình có API read-only vẫn có thể giữ **cache nội bộ** cần được khởi tạo lần đầu.
+**Immutable does not automatically mean thread-safe.** The Java 24/25/26 Javadocs state explicitly that models may **not be safe for concurrent access** because initialization/inflation happens lazily. A model with a read-only API can still hold **internal caches** populated on first access.
 
-Quy tắc sử dụng:
+Usage rules:
 
-- **Ưu tiên sở hữu mỗi `ClassModel` trong một task/thread** trong lúc duyệt dữ liệu lazy.
-- Nếu cần xử lý nhiều class file song song, phân bổ **các class file khác nhau cho các task**, mỗi task parse và duyệt mô hình của mình.
-- Nếu cần chia sẻ kết quả giữa thread, **chuyển metadata sang DTO/record riêng** đã được đọc và kiểm tra đầy đủ. Record/danh sách bất biến tạo ra để chia sẻ khác với `ClassModel` lười.
-- Không tự suy ra rằng “đã gọi `methods()` một lần” là toàn bộ cây mô hình đã warm up. Attribute, constant-pool entry, instruction có thể còn chưa được truy cập.
-- Muốn thay đổi class file, **dùng builder/transform**, không tìm cách mutate cache/mô hình.
+- **Prefer owning each `ClassModel` within a single task/thread** while traversing lazy data.
+- To process many class files in parallel, assign **different class files to separate tasks**, each parsing and traversing its own model.
+- To share results across threads, **copy metadata into dedicated DTOs/records** that have been fully read and validated. Immutable records/lists created for sharing differ from a lazy `ClassModel`.
+- Do not assume that "calling `methods()` once" warmed up the entire model tree. Attributes, constant-pool entries, and instructions may still be unaccessed.
+- To modify a class file, **use builders/transforms**, never attempt to mutate caches/models.
 
-### Ví dụ snapshot dữ liệu để chia sẻ
+### Example of Snapshotting Data for Sharing
 
 ```java
 record MethodInfo(String name, String descriptor) {}
@@ -134,11 +134,11 @@ static java.util.List<MethodInfo> snapshotMethods(
 }
 ```
 
-`MethodInfo` là record chứa hai `String`, danh sách từ `toList()` là không thể chỉnh sửa. Khi đã hoàn tất thành công trong một thread, kết quả này thích hợp hơn để chia sẻ cho bước xử lý báo cáo. Tuy nhiên, bản thân `snapshotMethods` **có thể ném lỗi** khi truy cập tên hoặc descriptor từ class file hỏng, nên phải nằm trong phạm vi xử lý ngoại lệ.
+`MethodInfo` is a record holding two `String`s, and the list from `toList()` is unmodifiable. Once completed successfully on one thread, this result is far more suitable to share with reporting steps. However, `snapshotMethods` itself **can throw** when accessing names or descriptors from a corrupted class file, so it must stay within exception-handling scope.
 
-## 5. Ví dụ hoàn chỉnh: chỉ đọc thông tin class và danh sách method
+## 5. Complete Example: Reading Only Class Info and Method List
 
-Tạo file **`ClassFileInspector.java`**:
+Create **`ClassFileInspector.java`**:
 
 ```java
 import java.io.IOException;
@@ -159,7 +159,7 @@ public class ClassFileInspector {
             ClassFile api = ClassFile.of();
             ClassModel model = api.parse(input);
 
-            // Các lệnh đọc bên dưới CÓ THỂ gây lỗi parse lười.
+            // The reads below MAY trigger lazy parsing errors.
             System.out.println("Class: " + model.thisClass().asInternalName());
             System.out.println("Version: " + model.majorVersion()
                     + "." + model.minorVersion());
@@ -171,11 +171,11 @@ public class ClassFileInspector {
                         method.methodType().stringValue());
             }
         } catch (IOException e) {
-            System.err.println("Không đọc được file: " + input);
+            System.err.println("Unable to read file: " + input);
             System.err.println(e.getMessage());
             System.exit(3);
         } catch (IllegalArgumentException e) {
-            System.err.println("Class file không hợp lệ/không được hỗ trợ: " + input);
+            System.err.println("Invalid or unsupported class file: " + input);
             System.err.println(e.getMessage());
             System.exit(4);
         }
@@ -183,27 +183,27 @@ public class ClassFileInspector {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 24 hoặc mới hơn** (đổi `--release` theo JDK sử dụng):
+Compile and run with **JDK 24 or newer** (adjust `--release` to match the JDK used):
 
 ```sh
 javac --release 24 ClassFileInspector.java
 java ClassFileInspector ClassFileInspector.class
 ```
 
-Dự kiến xuất hiện tên `ClassFileInspector`, phiên bản class và các method như `<init>`, `main`. **Không cần preview** cho `java.lang.classfile` từ Java 24 trở đi.
+Expected output includes the name `ClassFileInspector`, the class version, and methods such as `<init>` and `main`. **No preview is required** for `java.lang.classfile` from Java 24 onward.
 
-### Điều gì đáng chú ý trong đoạn mã?
+### What Is Notable in This Code?
 
-- `ClassFile.of().parse(input)` có thể ném `IOException` khi truy cập tệp, `IllegalArgumentException` khi cấu trúc hoặc phiên bản không hỗ trợ.
-- **Toàn bộ quá trình đọc `thisClass()`, `fields()`, `methods()`, `methodName()`, `methodType()` nằm trong `try`**, bởi lỗi dữ liệu có thể chỉ xuất hiện ở các accessor này.
-- `methodType().stringValue()` trả về **descriptor** kiểu JVM (ví dụ `([Ljava/lang/String;)V`), không phải biểu diễn Java source. Nếu cần kiểu tượng trưng, có `methodTypeSymbol()`; thao tác chuyển descriptor cũng có thể phát hiện dữ liệu lỗi.
-- `majorVersion()` cho biết phiên bản định dạng class file; **major 68 ứng với Java 24**. Không đánh đồng version tệp với phiên bản nhà cung cấp JDK hoặc mức hỗ trợ bảo mật.
+- `ClassFile.of().parse(input)` can throw `IOException` on file access and `IllegalArgumentException` when structure or version is unsupported.
+- **All reads of `thisClass()`, `fields()`, `methods()`, `methodName()`, and `methodType()` are inside `try`**, because data errors may surface only at these accessors.
+- `methodType().stringValue()` returns a **JVM descriptor** (e.g., `([Ljava/lang/String;)V`), not a Java source representation. If a symbolic type is needed, `methodTypeSymbol()` is available; descriptor conversion can also uncover invalid data.
+- `majorVersion()` gives the class-file format version; **major 68 corresponds to Java 24**. Do not equate the file version with the JDK vendor release or security support level.
 
-Đây là **công cụ liệt kê metadata**, chưa thể kết luận class file hoàn toàn hợp lệ: vì lazy parsing, một `Code` attribute hỏng mà ta không động tới có thể chưa phát hiện.
+This is a **metadata-listing tool**; it cannot conclude the class file is completely valid: due to lazy parsing, a corrupted `Code` attribute that was not touched may remain undetected.
 
-## 6. Đi sâu vào bytecode: hiểu điểm phát sinh lỗi muộn
+## 6. Diving Into Bytecode: Understanding Late Failure Points
 
-Để kiểm tra các lời gọi method trong bytecode, duyệt `CodeModel` và lọc `InvokeInstruction`. Ví dụ tiện ích độc lập (có thể thêm vào `ClassFileInspector`):
+To inspect method calls in bytecode, traverse `CodeModel` and filter `InvokeInstruction`. Standalone helper snippet (can be added to `ClassFileInspector`):
 
 ```java
 import java.lang.classfile.ClassModel;
@@ -226,55 +226,55 @@ static void printInvocations(ClassModel model) {
 }
 ```
 
-Đây là **đoạn phương thức và import để đưa vào một lớp**, không phải một file Java tự chạy. `code()` trả `Optional<CodeModel>` và sẽ trống với method không có code body.
+This is a **method snippet with imports to place inside a class**, not a standalone runnable Java file. `code()` returns `Optional<CodeModel>` and is empty for methods without a code body.
 
-Ví dụ một `InvokeInstruction` vẫn có thể được duyệt, nhưng gọi `invoke.owner().asInternalName()` có thể ném `IllegalArgumentException` nếu instruction trỏ vào constant-pool index không hợp lệ. Tương tự, `ClassEntry.asSymbol()` có thể xác thực tên class/descriptor và phát hiện dữ liệu chưa được kiểm tra trước đó.
+For instance, an `InvokeInstruction` might be iterated, yet calling `invoke.owner().asInternalName()` can throw `IllegalArgumentException` if the instruction points to an invalid constant-pool index. Similarly, `ClassEntry.asSymbol()` validates class names/descriptors and uncovers previously unchecked data.
 
-Vì thế, **đừng bắt lỗi chỉ quanh `parse(...)` rồi coi mọi accessor phía sau luôn an toàn**. Với công cụ xử lý tệp bên ngoài, phạm vi xử lý nên bao trùm toàn bộ thao tác phân tích theo yêu cầu.
+Therefore, **do not catch errors only around `parse(...)` and assume all subsequent accessors are safe**. In tools handling external files, error-handling scope should cover the entire requested analysis pass.
 
-### Một cách duyệt chỉ khi cần
+### Traversing Only When Needed
 
 ```java
 for (MethodModel method : model.methods()) {
     if (method.methodName().equalsString("main")) {
-        // Chỉ khi tìm được method phù hợp mới đọc sâu code.
+        // Only read code deeply when the target method is found.
         method.code().ifPresent(code -> {
             long invokeCount = code.elementStream()
                     .filter(InvokeInstruction.class::isInstance)
                     .count();
-            System.out.println("Số lời gọi trực tiếp: " + invokeCount);
+            System.out.println("Direct call count: " + invokeCount);
         });
     }
 }
 ```
 
-`Utf8Entry.equalsString("main")` tránh tạo `String` không cần thiết cho các entry không khớp. Để hiểu ý nghĩa của mọi instruction thì vẫn phải diễn giải operand và constant-pool reference liên quan.
+`Utf8Entry.equalsString("main")` avoids allocating unnecessary `String` objects for non-matching entries. Understanding the full semantics of every instruction still requires interpreting operands and related constant-pool references.
 
-## 7. Xử lý class file lỗi: phân biệt 4 nhóm sự cố
+## 7. Handling Malformed Class Files: Distinguishing 4 Issue Categories
 
-| Nhóm | Biểu hiện thường gặp | Đường xử lý |
+| Category | Common Symptoms | Handling Path |
 | --- | --- | --- |
-| **I/O** | Tệp không tồn tại, không có quyền, lỗi đọc/ổ đĩa | `IOException` ở `parse(Path)` / `verify(Path)` |
-| **Malformed hoặc unsupported format/version** | Header sai, truncated, constant pool index sai, class version chưa được JDK hiểu | `IllegalArgumentException` ở `parse(...)` **hoặc accessor sau đó** |
-| **Lỗi xác minh bytecode** | Stack map, operand stack, điều khiển luồng hoặc cấu trúc bytecode không nhất quán | `ClassFile.verify(...)` có thể trả danh sách `VerifyError` |
-| **Ràng buộc vượt ngoài cú pháp class file** | Thiếu dependency runtime, class loader/module access, policy triển khai | Kiểm tra tích hợp/loader thực tế; parse và verify không bảo đảm thành công |
+| **I/O** | File missing, permission denied, read/disk failure | `IOException` on `parse(Path)` / `verify(Path)` |
+| **Malformed or unsupported format/version** | Bad header, truncated, invalid constant pool index, class version unknown to JDK | `IllegalArgumentException` in `parse(...)` **or subsequent accessors** |
+| **Bytecode verification errors** | Inconsistent stack map, operand stack, control flow, or bytecode structure | `ClassFile.verify(...)` may return a list of `VerifyError` |
+| **Constraints beyond class-file syntax** | Missing runtime dependencies, class loader/module access, deployment policies | Test actual integration/loader; parse and verify do not guarantee success |
 
-Tùy cấu trúc, một vấn đề có thể xuất hiện ở nhiều bước. Không nên áp đặt quy tắc “`parse` thành công thì `verify` chắc chắn trống”, cũng không khẳng định mọi lỗi format đều chỉ xuất hiện trong `verify`.
+Depending on structure, a problem can surface at multiple steps. Do not enforce a rule like "if `parse` succeeds, `verify` is guaranteed empty," nor claim all format errors appear only in `verify`.
 
-### Lỗi dữ liệu đến muộn do lazy parsing
+### Late Data Errors Due to Lazy Parsing
 
-Một class file có thể đủ cấu trúc để `parse(bytes)` dựng `ClassModel`. Nhưng phần annotation, code attribute, constant pool hoặc symbolic name chỉ được giải mã khi chương trình thật sự yêu cầu.
+A class file may be structurally intact enough for `parse(bytes)` to construct a `ClassModel`. Yet annotations, code attributes, constant pool entries, or symbolic names are only decoded when the program actually requests them.
 
-Điều đó tạo ra hai nhu cầu triển khai khác nhau:
+That leads to two distinct implementation needs:
 
-- **Tool khảo sát metadata:** có thể duyệt các trường cần thiết, trả kết quả một phần **nếu chính sách nghiệp vụ cho phép**, đồng thời đánh dấu phần bị lỗi. Không coi phần chưa đọc là đã được xác minh.
-- **Tool kiểm tra đầu vào trước khi biến đổi, phát hành hoặc nạp:** phải đi sâu đúng những phần cần xác thực, gọi `verify` và kiểm thử quy trình tiêu thụ thực tế; **chặn đầu vào khi có lỗi nghiêm trọng**.
+- **Metadata inspection tools:** can traverse the needed fields and return partial results **if business policy permits**, while flagging failed parts. Do not treat unread sections as verified.
+- **Tools validating inputs before transforming, publishing, or loading:** must traverse all parts requiring validation, call `verify`, and test the real consumption pipeline; **reject inputs on serious errors**.
 
-Quy tắc đọc file lỗi không nên bị biến thành “bắt mọi exception và bỏ qua”: ngoài `IllegalArgumentException` do malformed class file, chương trình cũng có thể có **bug** riêng. Cần ghi rõ **đường dẫn tệp, bước đọc, loại lỗi và chính sách tiếp tục/thất bại**.
+Error-handling rules must never turn into "catch everything and ignore": besides `IllegalArgumentException` from malformed class files, the program itself can have **bugs**. Always log the **file path, reading step, error type, and continue/fail policy**.
 
-## 8. `ClassFile.verify(...)`: dùng đúng mục đích, không hứa quá mức
+## 8. `ClassFile.verify(...)`: Use for Its Intended Purpose, Do Not Overpromise
 
-API chính thức của Java 24 có các overload:
+The official Java 24 API has these overloads:
 
 ```java
 List<VerifyError> verify(byte[] bytes);
@@ -282,9 +282,9 @@ List<VerifyError> verify(ClassModel model);
 List<VerifyError> verify(Path path) throws IOException;
 ```
 
-Dùng `verify` để thu thập các lỗi xác minh mà API phát hiện. Một danh sách rỗng có nghĩa là **không phát hiện verification error theo phạm vi kiểm tra hiện tại**, chứ không chứng minh mã bytecode an toàn trước mọi hình thức tấn công, không thể có lỗi liên kết, hoặc tương thích với mọi runtime.
+Use `verify` to collect verification errors detected by the API. An empty list means **no verification errors were detected within the current verification scope**; it does not prove the bytecode is safe against all attacks, free of linkage errors, or compatible with every runtime.
 
-Một tiện ích kiểm tra class file trước khi chấp nhận vào pipeline:
+A utility to check a class file before accepting it into a pipeline:
 
 ```java
 import java.io.IOException;
@@ -307,19 +307,19 @@ public class ClassFileVerifier {
             List<VerifyError> problems = api.verify(path);
 
             if (!problems.isEmpty()) {
-                System.err.println("Phát hiện " + problems.size() + " lỗi xác minh:");
+                System.err.println("Found " + problems.size() + " verification error(s):");
                 for (VerifyError problem : problems) {
                     System.err.println(" - " + problem.getMessage());
                 }
                 System.exit(1);
             }
 
-            System.out.println("Không phát hiện lỗi xác minh.");
+            System.out.println("No verification errors detected.");
         } catch (IOException e) {
-            System.err.println("Lỗi đọc tệp: " + path + ": " + e.getMessage());
+            System.err.println("Error reading file: " + path + ": " + e.getMessage());
             System.exit(3);
         } catch (IllegalArgumentException e) {
-            System.err.println("Class file không hợp lệ hoặc version chưa hỗ trợ: "
+            System.err.println("Invalid class file or unsupported version: "
                     + path + ": " + e.getMessage());
             System.exit(4);
         }
@@ -327,32 +327,32 @@ public class ClassFileVerifier {
 }
 ```
 
-**Biên dịch/chạy (JDK 24+):**
+**Compile/run (JDK 24+):**
 
 ```sh
 javac --release 24 ClassFileVerifier.java
 java ClassFileVerifier ClassFileVerifier.class
 ```
 
-`VerifyError` ở đây là **`java.lang.VerifyError`**, một subtype của `LinkageError`; phương thức `verify(...)` **trả danh sách** các đối tượng loại này để công cụ có thể báo cáo. Không nhầm cơ chế đó với việc JVM trực tiếp **ném** `VerifyError` khi nạp một class ở runtime.
+`VerifyError` here is **`java.lang.VerifyError`**, a subtype of `LinkageError`; the `verify(...)` method **returns a list** of these objects so tools can report them. Do not confuse that mechanism with the JVM directly **throwing** `VerifyError` when loading a class at runtime.
 
-Thực tế, `verify` có thể cần đọc sâu nhiều phần hơn so với một báo cáo chỉ liệt kê tên class/method, nên có chi phí khác. Trong CI có nhiều class file, cân nhắc **chỉ verify những artifact cần tin cậy cao** hoặc chia tầng quét nhanh/quét đầy đủ.
+In practice, `verify` may need to read deeper than a report that merely lists class/method names, so it has a different cost. In CI pipelines with many class files, consider **verifying only high-trust artifacts** or splitting fast scans from full verification.
 
-### Chính sách cho một batch có class lỗi
+### Policy for a Batch Containing Corrupted Classes
 
 ```text
-ClassFile A.class  -- đọc & verify thành công --> ACCEPT
-ClassFile B.class  -- lỗi format/verify -------> REJECT, báo file + nguyên nhân
-ClassFile C.class  -- lỗi I/O ------------------> RETRY có giới hạn hoặc REPORT
+ClassFile A.class  -- read & verify succeeded --> ACCEPT
+ClassFile B.class  -- format/verify error ------> REJECT, report file + cause
+ClassFile C.class  -- I/O error ----------------> bounded RETRY or REPORT
 ```
 
-Quyết định tiếp tục đọc class file khác hay dừng toàn bộ batch phụ thuộc hợp đồng công cụ; không để một file hỏng bị nuốt im lặng khi sản phẩm cam kết kiểm tra tất cả artifact.
+Deciding whether to continue reading other class files or abort the entire batch depends on the tool's contract; never silently swallow a corrupted file when the product promises to check all artifacts.
 
-## 9. Trường hợp đặc biệt: attribute hỏng
+## 9. Special Case: Corrupted Attributes
 
-Các thuộc tính như annotation, signature, metadata nguồn hay debug information được mô hình hóa trong `java.lang.classfile.attribute`. Javadoc xác nhận **nội dung attribute được giải mã khi truy cập**. Một attribute có thể chứa constant-pool entry chưa hợp lệ; vì vậy lỗi có thể xuất hiện khi truy cập thuộc tính hoặc giá trị của nó.
+Attributes such as annotations, signatures, source metadata, or debug information are modeled in `java.lang.classfile.attribute`. The Javadoc confirms **attribute contents are decoded on access**. An attribute may reference an invalid constant-pool entry; hence errors may appear when accessing the attribute or its values.
 
-Ví dụ dùng `findAttribute`:
+Example using `findAttribute`:
 
 ```java
 import java.lang.classfile.AttributedElement;
@@ -370,27 +370,27 @@ static void printAnnotations(AttributedElement element) {
 }
 ```
 
-Đây là snippet để đưa vào một lớp, không phải file tự chạy. Vị trí phát hiện lỗi có thể nằm ngay ở `findAttribute`, `annotations()` hoặc `annotation.className().stringValue()`.
+This is a snippet to place inside a class, not a standalone runnable file. The error detection point may be right at `findAttribute`, `annotations()`, or `annotation.className().stringValue()`.
 
-**Chính sách đúng phụ thuộc từng loại attribute.** Theo JVMS, có những annotation attribute lỗi mà JVM được yêu cầu **bỏ qua âm thầm**. Với công cụ kiểm tra tương thích theo JVM, có thể bắt `IllegalArgumentException` ở **phạm vi attribute đó** và đánh dấu/skip theo đúng quy định. Điều này **không có nghĩa được bỏ qua mọi lỗi** ở `Code`, constant pool hoặc metadata cần thiết để chạy.
+**The right policy depends on each attribute kind.** Per JVMS, there are malformed annotation attributes that the JVM is required to **silently ignore**. In tools checking JVM compatibility, you can catch `IllegalArgumentException` at the **scope of that attribute** and flag/skip as specified. This **does not mean ignoring all errors** in `Code`, the constant pool, or metadata required for execution.
 
-Một cách tiếp cận thận trọng:
+A cautious approach:
 
 ```java
 try {
     printAnnotations(method);
 } catch (IllegalArgumentException invalidAnnotation) {
-    // Chỉ bỏ qua nếu loại attribute và chính sách JVMS cho phép.
-    System.err.println("Annotation metadata lỗi: "
+    // Only ignore if the attribute kind and JVMS policy allow it.
+    System.err.println("Invalid annotation metadata: "
             + invalidAnnotation.getMessage());
 }
 ```
 
-Trong bộ phân tích bảo mật, nên lưu cả **mức độ tin cậy của báo cáo**. Chỉ tiêu “class có 0 annotation” không giống “class có annotation lỗi và công cụ không thể đọc được”. Nếu dùng skip hợp lệ theo JVMS, báo cáo phải nêu rõ metadata đã bị bỏ qua.
+In security analyzers, also record the **confidence level of the report**. Reporting "class has 0 annotations" is not the same as "class has corrupted annotations that the tool could not read." If performing a JVMS-permitted skip, the report must explicitly state which metadata was skipped.
 
-## 10. Mô hình bất biến và biến đổi không phá dữ liệu gốc
+## 10. Immutable Models and Non-Destructive Transformation
 
-Để thay đổi bytes, tạo class file mới bằng builders/transforms. Ví dụ minh họa loại các method có tên bắt đầu `debug`, theo mẫu chính thức trong Javadoc:
+To modify bytes, create a new class file via builders/transforms. Illustrative example dropping methods named `debug`, following the official pattern in the Javadoc:
 
 ```java
 import java.lang.classfile.ClassElement;
@@ -398,7 +398,7 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.MethodModel;
 
-// byte[] bytes đã được đọc từ nguồn đáng tin cậy.
+// byte[] bytes already read from a trusted source.
 ClassFile api = ClassFile.of();
 ClassModel source = api.parse(bytes);
 
@@ -412,91 +412,91 @@ byte[] transformed = api.build(source.thisClass().asSymbol(), builder -> {
 });
 ```
 
-Mẫu này giữ các element không bị lọc và sinh **một `byte[]` mới**; `source` không bị sửa trực tiếp. Tuy nhiên đây **không phải** công thức có thể dùng vô điều kiện cho mọi class file production:
+This pattern keeps unfiltered elements and generates **a new `byte[]`**; `source` is not modified in place. However, this is **not** an unconditional recipe for every production class file:
 
-- Tên method khác đi có thể ảnh hưởng đến **khả năng liên kết** của code gọi đến method đó; cần xem các reference khác.
-- Khi xây class mới, phải xem xét **class version, các attribute, constant pool, stack maps và tính nhất quán** sau biến đổi.
-- **Builder không tự kiểm tra mọi bất nhất về mặt ngữ nghĩa** khi nhận element; có thể phát sinh `IllegalArgumentException` ở bước build nếu gặp mâu thuẫn nghiêm trọng.
-- Chạy `verify(transformed)` và kiểm thử lại trên JDK sẽ triển khai. Với thay đổi làm ảnh hưởng API công khai, cần kiểm thử cả ứng dụng phụ thuộc.
+- Changing methods can affect **linkability** of code calling that method; other references must be checked.
+- When building a new class, you must consider **class version, attributes, constant pool, stack maps, and consistency** after transformation.
+- **Builders do not automatically validate all semantic inconsistencies** when receiving elements; `IllegalArgumentException` can occur at build time on serious contradictions.
+- Run `verify(transformed)` and retest on the target JDK. For changes affecting public APIs, also test dependent applications.
 
-Ví dụ nhằm giải thích **bất biến ở bước đọc và cách tạo đầu ra mới**. Đối với dự án thực, `ClassFile.transformClass(source, transform)` và các `ClassTransform` chuyên dụng thường cho phép diễn đạt logic thay đổi rõ hơn.
+This example explains **read-side immutability and producing new output**. For real projects, `ClassFile.transformClass(source, transform)` and dedicated `ClassTransform` implementations usually express modification logic more clearly.
 
-## 11. Chi phí lazy parsing: chọn đúng mức phân tích
+## 11. Lazy Parsing Cost: Choosing the Right Analysis Level
 
-| Mục tiêu công cụ | Dữ liệu cần truy cập | Cân nhắc hiệu năng/chính xác |
-| --- | --- | --- |
-| Tạo danh sách class trong một JAR | Header, tên class, version | Thường không cần duyệt mọi `CodeModel`; phát hiện lỗi chủ yếu ở phần đọc |
-| Báo cáo public API | Access flags, tên/descriptor field, method, một số attributes | Đọc có chọn lọc; kiểm tra descriptor khi cần tính chính xác |
-| Phát hiện lời gọi tới package nhạy cảm | Duyệt `CodeModel`, `InvokeInstruction`, constant pool | Tốn hơn; cần xử lý operand và tham chiếu lỗi |
-| Thống kê annotation | Runtime-visible/invisible annotations tùy chính sách | Giải mã các attribute tương ứng; không bỏ qua silently nếu báo cáo yêu cầu đầy đủ |
-| Chặn class file nguy cơ lỗi | Kiểm tra cấu trúc cần thiết và `verify` | Không chỉ dựa vào parse thành công |
-| Instrumentation/biến đổi | Elements, builders, transforms, verify và test runtime | Đặc biệt chú ý stack maps, class version và thông tin tương thích |
+| Tool Goal | Data Needed | Performance / Accuracy Considerations |
+|---|---|---|
+| List classes in a JAR | Header, class name, version | Usually no need to traverse every `CodeModel`; errors surface mostly in read sections |
+| Public API report | Access flags, field/method names/descriptors, some attributes | Selective reads; validate descriptors when accuracy is required |
+| Detect calls to sensitive packages | Traverse `CodeModel`, `InvokeInstruction`, constant pool | More expensive; must handle invalid operands and references |
+| Annotation statistics | Runtime-visible/invisible annotations per policy | Decode corresponding attributes; do not skip silently if full report is required |
+| Block potentially corrupted class files | Inspect required structures and `verify` | Do not rely solely on `parse` succeeding |
+| Instrumentation / transformation | Elements, builders, transforms, verify, and runtime tests | Pay special attention to stack maps, class version, and compatibility info |
 
-Một vài gợi ý:
+Some tips:
 
-- **Lọc trước khi giải mã sâu:** kiểm tra `method.flags().flagsMask()` rồi `methodName().equalsString("work")` trước khi đọc `methodTypeSymbol()` hoặc `code()`, nếu mục tiêu chỉ là tìm một method cụ thể.
-- **Không phân tích mọi code khi chỉ cần metadata:** để lazy parsing tiết kiệm thời gian/CPU đúng cách.
-- **Giới hạn tài nguyên với đầu vào không tin cậy:** kích thước class file/JAR, tổng số entry, thời gian chạy, dung lượng heap và số luồng công cụ; lazy parsing không tự thay thế các hạn mức này.
-- **Đọc riêng từng class file để chạy song song:** tránh chia cùng `ClassModel` lười giữa các worker.
-- **Đo theo dữ liệu thật:** một class file có constant pool/annotations lớn có thể đắt ở accessor khác với một class file đơn giản; không hứa mức tăng tốc cố định.
+- **Filter before deep decoding:** check `method.flags().flagsMask()` then `methodName().equalsString("work")` before reading `methodTypeSymbol()` or `code()`, if searching for a specific method.
+- **Do not parse all code when only metadata is needed:** let lazy parsing save time and CPU properly.
+- **Bound resources for untrusted input:** class-file/JAR size, total entry count, execution time, heap usage, and tool thread count; lazy parsing does not replace these quotas.
+- **Read each class file independently for parallelism:** avoid sharing the same lazy `ClassModel` across workers.
+- **Measure on real data:** a class file with a huge constant pool/annotations can be expensive at a different accessor than a simple class file; do not promise a fixed speedup.
 
-## 12. Kiểm thử lỗi cần bao phủ những trường hợp nào?
+## 12. What Error Cases Should Testing Cover?
 
-| Ca | Cách tạo đầu vào thử nghiệm | Kết quả mong muốn |
-| --- | --- | --- |
-| Hợp lệ — metadata | Class vừa biên dịch bằng `javac` | Đọc tên, version, fields/methods đúng |
-| Hợp lệ — code sâu | Class có nhiều method/lời gọi | Duyệt `CodeModel` và instruction không phát sinh lỗi |
-| File không tồn tại | Path sai | Báo `IOException`, giữ rõ đường dẫn |
-| Magic/header sai | Bytes không phải class file | Báo đầu vào không hợp lệ; không tiếp tục như class hợp lệ |
-| Truncated class | Cắt bớt bytes của bản sao class | Báo lỗi sớm hoặc muộn tùy cấu trúc; không crash ngoài chính sách |
-| Unsupported version | Class file tạo bởi JDK mới hơn JDK phân tích hỗ trợ | Không suy là hỏng nội dung; thông báo version không hỗ trợ và đề nghị dùng JDK mới |
-| Constant pool lỗi | Fixture cố tình có index hoặc tag không hợp lệ | Lỗi có thể ở `parse` hoặc accessor; phải được ghi nhận |
-| Instruction lỗi | Fixture có reference opcode/operand không hợp lệ | Duyệt sâu hoặc `verify` phát hiện lỗi theo phạm vi API |
-| Attribute hỏng | Fixture annotation/signature có payload lỗi | Áp dụng đúng quy tắc JVMS của từng attribute; báo metadata bị bỏ qua nếu có |
-| Chia sẻ mô hình giữa thread | Tình huống truy cập lazy từ nhiều thread | Thiết kế phải tránh dựa vào tính thread-safe chưa được API đảm bảo |
-| Sau transform | Verify, so sánh metadata và chạy test ứng dụng | Bytes mới hợp lệ và hành vi phụ thuộc không bị phá |
+| Case | How to Create Test Input | Expected Result |
+|---|---|---|
+| Valid — metadata | Class freshly compiled by `javac` | Reads name, version, fields/methods accurately |
+| Valid — deep code | Class with many methods/calls | Traversing `CodeModel` and instructions throws no error |
+| Missing file | Invalid path | Reports `IOException`, preserving clear path info |
+| Bad magic/header | Non-class-file bytes | Reports invalid input; does not proceed as valid class |
+| Truncated class | Truncate bytes of a class copy | Reports error early or late depending on structure; no unhandled crash |
+| Unsupported version | Class file built by a newer JDK than the analyzer supports | Do not misclassify as corrupted content; report unsupported version and recommend newer JDK |
+| Invalid constant pool | Fixture deliberately containing invalid index or tag | Error may happen in `parse` or accessor; must be recorded |
+| Invalid instruction | Fixture with invalid opcode/operand reference | Deep traversal or `verify` detects error within API scope |
+| Corrupted attribute | Annotation/signature fixture with malformed payload | Apply JVMS rule for that attribute; report skipped metadata if any |
+| Cross-thread sharing | Lazy access from multiple threads | Design must avoid relying on thread-safety not guaranteed by the API |
+| Post-transform | Verify, compare metadata, and run application tests | New bytes are valid and dependent behaviors remain unbroken |
 
-Không nên tạo dữ liệu lỗi bằng cách sửa class đang triển khai thật. Dùng **fixture riêng trong test**, không đưa dữ liệu hỏng vào classpath production. Nếu phát hiện lỗi tại runtime, cần có **vị trí và provenance của artifact** để điều tra.
+Do not create faulty data by editing live deployed classes. Use **dedicated test fixtures**, and never place corrupted data on the production classpath. If an error occurs at runtime, capture the **location and provenance of the artifact** for investigation.
 
-## 13. Tình trạng tính năng và kế hoạch nâng cấp
+## 13. Feature Status and Upgrade Plan
 
-| Khả năng | Java 24 | Java 25/26 trở lên | Lưu ý |
+| Capability | Java 24 | Java 25/26+ | Notes |
 | --- | --- | --- | --- |
-| `ClassFile.of().parse(...)` và `ClassModel` | **Final (JEP 484)** | Vẫn là API chính thức | Không cần preview |
-| Lazy parsing | Được mô tả rõ trong package Javadoc | Javadoc 25/26 tiếp tục mô tả | Lỗi có thể nằm ở accessor |
-| Mô hình element bất biến | Là nguyên tắc thiết kế | Tiếp tục áp dụng | Không mặc định thread-safe |
-| `ClassFile.verify(...)` | Có API trả lỗi xác minh | Tiếp tục có | Không thay test runtime, linkage/security |
-| ClassFile transform/build | Là API chính thức | Tiếp tục có | Kiểm thử output theo class version/JDK đích |
-| JDK 24 runtime cho production mới | Đã hết chu kỳ cập nhật thông thường | Nên chuyển sang JDK được bảo trì | Ưu tiên bản LTS có bản vá |
+| `ClassFile.of().parse(...)` and `ClassModel` | **Final (JEP 484)** | Remains official API | No preview needed |
+| Lazy parsing | Clearly described in package Javadoc | Java 25/26 Javadoc continues to describe | Errors can occur at accessors |
+| Immutable element model | Design principle | Continues to apply | Not thread-safe by default |
+| `ClassFile.verify(...)` | API returns verification errors | Continues to exist | Does not replace runtime, linkage/security tests |
+| ClassFile transform/build | Official API | Continues to exist | Test output against target class version/JDK |
+| JDK 24 runtime for new production | Past regular update cycle | Should migrate to a maintained JDK | Prefer patched LTS releases |
 
-**Khi nâng cấp từ JDK 24**, cách an toàn là: dùng API đã final thay cho ví dụ preview cũ → chọn JDK đang nhận bản vá → biên dịch lại công cụ theo JDK đích → chạy bộ fixture hợp lệ và lỗi → verify các class được biến đổi → kiểm thử classloading/integration ở môi trường đích.
+**When upgrading from JDK 24**, a safe path is: use the finalized API instead of old preview examples → select a patched JDK → recompile the tool for the target JDK → run valid and malformed fixture suites → verify transformed classes → run classloading/integration tests in the target environment.
 
-Nếu công cụ đọc **class file mới hơn** JDK của nó, lớp có thể bị từ chối vì **phiên bản không được hỗ trợ**; điều này khác với class file hỏng. `ClassFile.latestMajorVersion()` giúp xem major version tối đa mà API của runtime đang hỗ trợ. JDK 24 dùng **major 68**; hệ thống phân tích bytecode phải cập nhật JDK/toolchain để hiểu định dạng mới nếu đầu vào nâng phiên bản.
+If a tool reads a **class file newer** than its JDK, the class may be rejected for an **unsupported version**; this differs from a corrupted class file. `ClassFile.latestMajorVersion()` checks the maximum major version supported by the running runtime's API. JDK 24 uses **major 68**; bytecode analysis systems must upgrade their JDK/toolchain to understand newer formats when inputs advance in version.
 
-## 14. Checklist áp dụng
+## 14. Adoption Checklist
 
-- [ ] Đã xác nhận **Class-File API là tính năng final từ Java 24**, không bật preview vô ích.
-- [ ] Mỗi phần tử đọc từ class file được đối xử như **mô hình bất biến**; mọi sửa đổi đi qua builder/transform.
-- [ ] Đã hiểu **lazy parsing**: chỉ đọc gì cần, nhưng mọi accessor có thể phát hiện dữ liệu lỗi.
-- [ ] Không mặc định `ClassModel` lazy **an toàn để chia sẻ đa luồng**.
-- [ ] Có xử lý `IOException` khi đọc Path và `IllegalArgumentException` quanh **toàn bộ quá trình duyệt**.
-- [ ] Phân biệt file **không hỗ trợ version** với file thực sự **malformed**.
-- [ ] Quy định rõ khi nào cần đọc sâu/verify và khi nào báo cáo được phép một phần.
-- [ ] Chỉ bỏ qua attribute lỗi khi **JVMS và yêu cầu nghiệp vụ cho phép**, có ghi nhận trong báo cáo.
-- [ ] Với class đã biến đổi, thực hiện `verify` cùng kiểm thử linkage/runtime trên JDK đích.
-- [ ] Chạy công cụ trên bản JDK còn được cập nhật, giới hạn tài nguyên khi nhận đầu vào không tin cậy.
+- [ ] Confirmed **Class-File API is a final feature since Java 24**, without unnecessarily enabling preview.
+- [ ] Every element read from a class file is treated as an **immutable model**; all changes go through builders/transforms.
+- [ ] Understood **lazy parsing**: read only what is needed, but any accessor can uncover invalid data.
+- [ ] Do not assume a lazy `ClassModel` is **safe for multi-threaded sharing**.
+- [ ] Handle `IOException` when reading Paths and `IllegalArgumentException` around **the entire traversal process**.
+- [ ] Distinguish **unsupported version** files from genuinely **malformed** files.
+- [ ] Define clearly when deep reading/verification is required and when partial reporting is allowed.
+- [ ] Skip malformed attributes only when **JVMS and business requirements permit**, recording this in reports.
+- [ ] For transformed classes, run `verify` alongside linkage/runtime tests on the target JDK.
+- [ ] Run the tool on a maintained JDK and enforce resource limits on untrusted inputs.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-- [JEP 484 — Class-File API](https://openjdk.org/jeps/484) — API final trong Java 24, cách tiếp cận mô hình/builder/transform.
-- [Java SE 24 — Class-File API package](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — lazy parsing, mô hình bất biến, cảnh báo thread-safety và ví dụ duyệt.
-- [Java SE 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — `parse(Path)`, `parse(byte[])`, `verify`, `build`, `transformClass`, phiên bản.
+- [JEP 484 — Class-File API](https://openjdk.org/jeps/484) — final API in Java 24, model/builder/transform approach.
+- [Java SE 24 — Class-File API package](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/package-summary.html) — lazy parsing, immutable model, thread-safety warning, and traversal examples.
+- [Java SE 24 — `ClassFile`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassFile.html) — `parse(Path)`, `parse(byte[])`, `verify`, `build`, `transformClass`, versions.
 - [Java SE 24 — `ClassModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/ClassModel.html) — `thisClass`, `fields`, `methods`, `majorVersion`/`minorVersion`.
 - [Java SE 24 — `MethodModel`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/MethodModel.html) — `methodName`, `methodType`, `code`.
-- [Java SE 24 — Class-File Attributes](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html) — lazy attributes, `IllegalArgumentException`, một số annotation lỗi phải được bỏ qua theo JVMS.
-- [Java SE 24 — Constant Pool](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html) — giải mã lười, `equalsString` và xác thực descriptor.
-- [Java SE 24 — Bytecode Instructions](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/package-summary.html) — lazy instruction inflation, lỗi khi đọc operands.
-- [Java SE 25 — `ClassFile` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html) — xác nhận API còn chính thức và semantics lỗi truy cập muộn.
-- [Java SE 26 — Class-File API package](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html) — kiểm tra quy tắc lazy và immutability trên JDK mới.
-- [JVMS §4 — The Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html) — cấu trúc nhị phân và quy tắc class file.
-- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — lựa chọn dòng JDK còn được hỗ trợ khi triển khai.
+- [Java SE 24 — Class-File Attributes](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/attribute/package-summary.html) — lazy attributes, `IllegalArgumentException`, certain invalid annotations must be ignored per JVMS.
+- [Java SE 24 — Constant Pool](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/constantpool/package-summary.html) — lazy decoding, `equalsString`, and descriptor validation.
+- [Java SE 24 — Bytecode Instructions](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/classfile/instruction/package-summary.html) — lazy instruction inflation, errors when reading operands.
+- [Java SE 25 — `ClassFile` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/ClassFile.html) — confirms the API remains standard and late-access error semantics.
+- [Java SE 26 — Class-File API package](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html) — checks lazy and immutability rules on newer JDKs.
+- [JVMS §4 — The Class File Format](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html) — binary structure and class-file rules.
+- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — selecting a supported JDK line for deployment.

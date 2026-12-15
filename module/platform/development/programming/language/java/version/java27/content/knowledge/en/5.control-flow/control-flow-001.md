@@ -1,147 +1,147 @@
-# Điều kiện `if` và tổ chức nhánh rõ ràng
+# `if` Conditions and Clear Branch Organization
 
-Trong Java 27, câu lệnh `if` quyết định khối mã nào được thực hiện dựa trên một điều kiện đúng hoặc sai. Đây là công cụ điều khiển luồng cơ bản cho kiểm tra dữ liệu đầu vào, xử lý trạng thái, áp dụng quy tắc nghiệp vụ và chọn hành vi của chương trình. Viết được `if` là bước đầu; thiết kế các nhánh **dễ đọc, không chồng chéo và xử lý đủ trường hợp** mới là kỹ năng quan trọng khi phát triển phần mềm.
+In Java 27, the `if` statement decides which block of code is executed based on a true or false condition. It is the fundamental control-flow construct for validating input data, handling state, applying business rules, and selecting program behavior. Being able to write an `if` is the first step; designing **readable, non-overlapping branches that handle all cases** is the essential skill in software development.
 
-Bài học thuộc chương **Điều khiển luồng** của module **JAVA_VERSION_JAVA27 (Java 27 và các kiến thức liên quan)**. Các ví dụ sử dụng cú pháp và API vẫn được hỗ trợ trong Java 27, không dựa trên tính năng preview hay cách viết đã lỗi thời.
+This lesson belongs to the **Control Flow** chapter of the **JAVA_VERSION_JAVA27 (Java 27 and Related Knowledge)** module. The examples use syntax and APIs still supported in Java 27, without relying on preview features or deprecated idioms.
 
-## 1. `if` đánh giá điều kiện như thế nào?
+## 1. How does `if` evaluate a condition?
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```java
 if (condition) {
-    // Chạy khi condition là true.
+    // Runs when condition is true.
 }
 ```
 
-Biểu thức `condition` phải có kiểu `boolean` hoặc `Boolean`. Nếu kết quả là `true`, thân `if` được thực thi; nếu là `false`, JVM bỏ qua thân `if` và tiếp tục lệnh phía sau. Java không tự chuyển số, chuỗi hoặc đối tượng thành giá trị đúng/sai như một số ngôn ngữ khác.
+The `condition` expression must have type `boolean` or `Boolean`. If the result is `true`, the `if` body is executed; if it is `false`, the JVM skips the `if` body and continues with the statement after it. Java does not automatically convert numbers, strings, or objects into truthy/falsy values as some other languages do.
 
 ```java
 int stock = 3;
 
 if (stock > 0) {
-    System.out.println("Có thể nhận đơn hàng");
+    System.out.println("Can accept order");
 }
 ```
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```java
 int stock = 3;
 
-// Không biên dịch: int không tự chuyển thành boolean.
+// Does not compile: int does not automatically convert to boolean.
 // if (stock) { ... }
 ```
 
-Điều kiện được đánh giá ở thời điểm chương trình đi tới câu lệnh `if`, không phải một lần cho toàn bộ chương trình. Nếu việc đánh giá biểu thức ném ngoại lệ, nhánh `if` không tiếp tục chạy như bình thường; ngoại lệ được truyền theo quy tắc xử lý ngoại lệ của Java.
+The condition is evaluated at the moment the program reaches the `if` statement, not once for the entire program. If evaluating the expression throws an exception, the `if` branch does not continue running normally; the exception propagates according to Java's exception handling rules.
 
-### 1.1. `if` kết hợp với `else`
+### 1.1. `if` combined with `else`
 
-Khi có đúng hai hướng xử lý loại trừ nhau, dùng `if`–`else`:
+When there are exactly two mutually exclusive execution paths, use `if`–`else`:
 
 ```java
 boolean paid = true;
 
 if (paid) {
-    System.out.println("Đơn hàng đã thanh toán");
+    System.out.println("Order is paid");
 } else {
-    System.out.println("Đơn hàng chưa thanh toán");
+    System.out.println("Order is unpaid");
 }
 ```
 
-Trong một lần thực thi, chương trình chỉ chọn **một** trong hai nhánh. `else` không có điều kiện riêng: nó chạy khi điều kiện của `if` là `false`.
+In a single execution, the program chooses **only one** of the two branches. `else` has no condition of its own: it runs when the `if` condition is `false`.
 
-### 1.2. Nhiều nhánh với `else if`
+### 1.2. Multiple branches with `else if`
 
-Trong Java, `else if` là cách viết nối tiếp một câu lệnh `if` nằm trong nhánh `else` trước đó; nó cho phép biểu diễn chuỗi quyết định dễ đọc:
+In Java, `else if` is a way of chaining an `if` statement inside the preceding `else` branch; it allows expressing a readable decision chain:
 
 ```java
 int score = 84;
 
 if (score < 0 || score > 100) {
-    System.out.println("Điểm không hợp lệ");
+    System.out.println("Invalid score");
 } else if (score >= 90) {
-    System.out.println("Xuất sắc");
+    System.out.println("Excellent");
 } else if (score >= 70) {
-    System.out.println("Đạt tốt");
+    System.out.println("Good");
 } else if (score >= 50) {
-    System.out.println("Đạt");
+    System.out.println("Pass");
 } else {
-    System.out.println("Chưa đạt");
+    System.out.println("Fail");
 }
 ```
 
-Điều kiện được xét **từ trên xuống dưới**. Khi gặp nhánh đầu tiên có điều kiện `true`, chương trình chạy nhánh đó rồi bỏ qua các nhánh còn lại trong chuỗi. Nếu tất cả điều kiện là `false`, nhánh `else` cuối cùng (nếu có) được thực thi. Nhờ đã kiểm tra `score >= 90` ở trên, nhánh `score >= 70` không cần viết thêm `score < 90`.
+Conditions are evaluated **from top to bottom**. When the first branch with a `true` condition is encountered, the program executes that branch and skips the remaining branches in the chain. If all conditions are `false`, the final `else` branch (if present) is executed. Because `score >= 90` was already checked above, the `score >= 70` branch does not need to also write `score < 90`.
 
-Với ngưỡng điểm, thứ tự rất quan trọng: nếu kiểm tra `score >= 50` trước `score >= 90`, điểm 95 sẽ rơi vào nhánh “Đạt” và không bao giờ tới nhánh “Xuất sắc”.
+With score thresholds, order is critical: if you check `score >= 50` before `score >= 90`, a score of 95 will fall into the "Pass" branch and never reach the "Excellent" branch.
 
-## 2. Phân biệt các `if` độc lập và chuỗi `if`–`else if`
+## 2. Distinguishing independent `if` statements from `if`–`else if` chains
 
-Hai câu lệnh `if` độc lập có thể **đều** chạy nếu cả hai điều kiện đúng:
+Two independent `if` statements can **both** run if both conditions are true:
 
 ```java
 boolean priorityCustomer = true;
 int orderTotal = 2_000_000;
 
 if (priorityCustomer) {
-    System.out.println("Tặng điểm thưởng");
+    System.out.println("Award bonus points");
 }
 
 if (orderTotal >= 1_000_000) {
-    System.out.println("Miễn phí vận chuyển");
+    System.out.println("Free shipping");
 }
 ```
 
-Ở ví dụ này, khách hàng được cả hai quyền lợi nên dùng hai `if` là phù hợp. Nếu thay câu lệnh thứ hai bằng `else if`, khách hàng ưu tiên sẽ không được kiểm tra điều kiện miễn phí vận chuyển.
+In this example, the customer receives both benefits, so using two `if` statements is appropriate. If the second statement were replaced with `else if`, a priority customer would not have the free-shipping condition checked.
 
-| Yêu cầu nghiệp vụ | Cách tổ chức | Lý do |
+| Business requirement | Organization style | Reason |
 |---|---|---|
-| Có thể áp dụng nhiều quy tắc cùng lúc | Nhiều `if` độc lập | Mỗi điều kiện có thể kích hoạt một hành động |
-| Chỉ chọn một kết quả trong nhiều mức ưu tiên | `if`–`else if`–`else` | Nhánh khớp đầu tiên quyết định kết quả |
-| Chỉ có hai kết quả đối lập | `if`–`else` | Bao phủ hai khả năng của một điều kiện boolean |
-| Dữ liệu không hợp lệ phải dừng xử lý sớm | `if` + `return`/`throw` | Tách kiểm tra đầu vào khỏi luồng nghiệp vụ chính |
+| Multiple rules can apply at the same time | Multiple independent `if` statements | Each condition can trigger an action |
+| Only one outcome is chosen among priority levels | `if`–`else if`–`else` | The first matching branch determines the outcome |
+| Only two opposing outcomes | `if`–`else` | Covers the two possibilities of a boolean condition |
+| Invalid data must stop processing early | `if` + `return`/`throw` | Separates input validation from the main business flow |
 
-Quyết định cấu trúc trước khi viết mã: **các hành động có được phép xảy ra đồng thời không?** Nếu có, các `if` độc lập thường diễn đạt đúng ý hơn; nếu không, cân nhắc chuỗi nhánh loại trừ nhau.
+Decide the structure before writing code: **are the actions allowed to happen simultaneously?** If yes, independent `if` statements usually express the intent better; if not, consider a mutually exclusive branch chain.
 
-## 3. Xây dựng điều kiện boolean an toàn
+## 3. Building safe boolean conditions
 
-### 3.1. Toán tử so sánh và logic
+### 3.1. Comparison and logical operators
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| `==`, `!=` | Bằng, khác bằng đối với giá trị nguyên thủy; so sánh tham chiếu đối với đối tượng | `quantity == 0` |
-| `<`, `<=`, `>`, `>=` | So sánh thứ tự của giá trị số hoặc kiểu tương ứng | `age >= 18` |
-| `&&` | Và logic, dừng đánh giá khi vế trái `false` | `age >= 18 && verified` |
-| `||` | Hoặc logic, dừng đánh giá khi vế trái `true` | `isAdmin || isOwner` |
-| `!` | Phủ định logic | `!paid` |
+| `==`, `!=` | Equal, not equal for primitive values; reference comparison for objects | `quantity == 0` |
+| `<`, `<=`, `>`, `>=` | Order comparison for numeric or compatible types | `age >= 18` |
+| `&&` | Logical AND, stops evaluating when the left side is `false` | `age >= 18 && verified` |
+| `\|\|` | Logical OR, stops evaluating when the left side is `true` | `isAdmin \|\| isOwner` |
+| `!` | Logical negation | `!paid` |
 
-Ví dụ kiểm tra một số nằm trong khoảng:
+Example checking whether a number is within a range:
 
 ```java
 int quantity = 8;
 
 if (quantity >= 1 && quantity <= 100) {
-    System.out.println("Số lượng hợp lệ");
+    System.out.println("Valid quantity");
 }
 ```
 
-Java không hỗ trợ cách viết gộp `1 <= quantity <= 100`; cần tạo **hai** phép so sánh và nối bằng `&&`.
+Java does not support chained notation like `1 <= quantity <= 100`; you must create **two** comparisons and join them with `&&`.
 
-Khi kết hợp nhiều điều kiện, nên dùng dấu ngoặc để truyền đạt chủ ý, kể cả khi người viết biết quy tắc ưu tiên toán tử:
+When combining multiple conditions, use parentheses to communicate intent, even when the author knows operator precedence rules:
 
 ```java
 boolean canApprove = isManager && (hasBudget || hasOverride);
 
 if (canApprove) {
-    System.out.println("Có quyền phê duyệt");
+    System.out.println("Has approval permission");
 }
 ```
 
-Tên `canApprove` thể hiện ý nghĩa nghiệp vụ rõ hơn một biểu thức dài nằm trực tiếp trong `if`.
+The name `canApprove` expresses the business meaning more clearly than a long expression placed directly inside `if`.
 
-### 3.2. Short-circuit giúp tránh lỗi truy cập `null`
+### 3.2. Short-circuiting helps avoid `null` access errors
 
-`&&` và `||` thực hiện **short-circuit evaluation** (đánh giá đoản mạch). Với `&&`, nếu vế trái sai thì vế phải không được đánh giá; với `||`, nếu vế trái đúng thì vế phải không được đánh giá.
+`&&` and `||` perform **short-circuit evaluation**. With `&&`, if the left side is false, the right side is not evaluated; with `||`, if the left side is true, the right side is not evaluated.
 
 ```java
 String email = null;
@@ -151,68 +151,68 @@ if (email != null && !email.isBlank()) {
 }
 ```
 
-Vì `email != null` là `false`, phần `email.isBlank()` không chạy; chương trình tránh được `NullPointerException`. Thứ tự vế trái và phải phải được giữ đúng:
+Because `email != null` is `false`, `email.isBlank()` does not run; the program avoids a `NullPointerException`. The order of left and right operands must be kept correct:
 
 ```java
-// Sai: có thể gọi isBlank() trên null trước khi kiểm tra null.
+// Wrong: may call isBlank() on null before checking for null.
 // if (!email.isBlank() && email != null) { ... }
 ```
 
-Với `||`, có thể viết một điều kiện từ chối dữ liệu:
+With `||`, you can write a data-rejection condition:
 
 ```java
 if (email == null || email.isBlank()) {
-    System.out.println("Email bắt buộc");
+    System.out.println("Email is required");
 }
 ```
 
-`&` và `|` cũng có thể áp dụng lên các giá trị `boolean`, nhưng **luôn đánh giá cả hai vế**. Vì thế, khi diễn đạt điều kiện điều khiển luồng và cần kiểm tra an toàn theo thứ tự, `&&` và `||` thường là lựa chọn thích hợp.
+`&` and `|` can also be applied to `boolean` values, but they **always evaluate both sides**. Therefore, when expressing control-flow conditions that require safe ordered checks, `&&` and `||` are usually the appropriate choice.
 
-### 3.3. So sánh chuỗi và đối tượng đúng cách
+### 3.3. Comparing strings and objects properly
 
-`==` giữa hai tham chiếu đối tượng kiểm tra chúng có trỏ tới cùng một đối tượng hay không. Khi cần so sánh **nội dung** của chuỗi, dùng `.equals()` hoặc `.equalsIgnoreCase()` nếu nghiệp vụ cho phép bỏ qua khác biệt hoa/thường:
+`==` between two object references checks whether they point to the same object. When you need to compare the **contents** of strings, use `.equals()` or `.equalsIgnoreCase()` if business rules allow ignoring case differences:
 
 ```java
 String status = "READY";
 
 if ("READY".equals(status)) {
-    System.out.println("Sẵn sàng xử lý");
+    System.out.println("Ready to process");
 }
 ```
 
-Viết hằng chuỗi ở bên trái giúp biểu thức trả về `false` thay vì ném ngoại lệ khi `status == null`. Với hai tham chiếu bất kỳ, `java.util.Objects.equals(left, right)` là lựa chọn so sánh nội dung có xử lý `null` an toàn nếu kiểu dữ liệu triển khai `equals` phù hợp.
+Placing the string literal on the left lets the expression return `false` instead of throwing an exception when `status == null`. For any two references, `java.util.Objects.equals(left, right)` is a null-safe content comparison option provided the type implements `equals` appropriately.
 
-### 3.4. Chú ý kiểu `Boolean` có thể nhận `null`
+### 3.4. Watch out for nullable `Boolean`
 
-Điều kiện `if` chấp nhận `Boolean`, nhưng Java phải **unbox** thành `boolean` để quyết định nhánh. Nếu giá trị là `null`, thao tác này ném `NullPointerException`:
+An `if` condition accepts `Boolean`, but Java must **unbox** it to `boolean` to decide the branch. If the value is `null`, this operation throws a `NullPointerException`:
 
 ```java
 Boolean approved = null;
 
-// Có thể ném NullPointerException:
+// May throw NullPointerException:
 // if (approved) { ... }
 
 if (Boolean.TRUE.equals(approved)) {
-    System.out.println("Đã duyệt");
+    System.out.println("Approved");
 }
 ```
 
-`Boolean.TRUE.equals(approved)` phù hợp khi nghiệp vụ quy định chỉ `true` mới được xử lý, còn `false` và `null` cùng là “chưa được duyệt”. Nếu `null` mang ý nghĩa “chưa biết” và cần xử lý riêng, hãy viết nhánh phân biệt thay vì âm thầm xem nó là `false`.
+`Boolean.TRUE.equals(approved)` is suitable when business rules specify that only `true` should be processed, while both `false` and `null` mean "not approved". If `null` means "unknown" and requires separate handling, write a distinct branch instead of silently treating it as `false`.
 
-## 4. Tổ chức nhánh để người đọc hiểu ngay
+## 4. Organizing branches so readers understand immediately
 
-### 4.1. Luôn dùng dấu ngoặc nhọn `{}`
+### 4.1. Always use curly braces `{}`
 
-Java cho phép `if` không có `{}` khi phần thân chỉ gồm một câu lệnh, nhưng cách viết đó dễ làm người bảo trì hiểu sai vị trí của lệnh mới được thêm vào.
+Java allows an `if` without `{}` when the body consists of a single statement, but that style makes it easy for maintainers to misread where newly added statements belong.
 
 ```java
-// Dễ nhầm: chỉ lệnh đầu tiên thuộc if.
+// Misleading: only the first statement belongs to if.
 if (hasPermission)
     saveDocument();
     auditChange();
 ```
 
-`auditChange()` ở ví dụ trên **luôn chạy**. Cách viết rõ ràng:
+In the example above, `auditChange()` **always runs**. The clear way to write it:
 
 ```java
 if (hasPermission) {
@@ -221,76 +221,76 @@ if (hasPermission) {
 }
 ```
 
-Dấu ngoặc còn làm rõ một quy tắc cú pháp: nếu có nhiều `if` lồng nhau mà thiếu `{}`, từ khóa `else` gắn với `if` gần nhất chưa có `else` (*dangling else*). Dùng khối `{}` để biểu đạt đúng cây quyết định và tránh phải suy từ độ thụt lề.
+Braces also clarify a syntax rule: if there are multiple nested `if` statements without `{}`, an `else` keyword attaches to the nearest `if` that does not yet have an `else` (*dangling else*). Use `{}` blocks to accurately express the decision tree and avoid having to infer it from indentation.
 
-### 4.2. Dùng guard clause để kiểm tra đầu vào sớm
+### 4.2. Use guard clauses for early input validation
 
-Một **guard clause** là điều kiện kiểm tra ngoại lệ hoặc tiền điều kiện ở đầu phương thức, thường kết thúc bằng `return` hoặc `throw`. Nó giúp giảm số tầng `if` lồng nhau và làm luồng xử lý chính nổi bật.
+A **guard clause** is an exception or precondition check at the beginning of a method, usually ending with `return` or `throw`. It reduces nested `if` levels and makes the main processing flow stand out.
 
 ```java
 static String shipmentStatus(String customerId, int quantity, boolean paid) {
     if (customerId == null || customerId.isBlank()) {
-        return "Thiếu mã khách hàng";
+        return "Missing customer ID";
     }
     if (quantity <= 0) {
-        return "Số lượng phải lớn hơn 0";
+        return "Quantity must be greater than 0";
     }
     if (!paid) {
-        return "Chờ thanh toán";
+        return "Awaiting payment";
     }
 
-    return "Sẵn sàng giao hàng";
+    return "Ready for shipment";
 }
 ```
 
-Đoạn mã có hai tầng ý nghĩa: **loại bỏ trường hợp không thể tiếp tục**, rồi trả về kết quả chính. Mỗi guard xử lý một điều kiện rõ ràng. Không cần viết `else` sau `return` vì nhánh trước đã kết thúc phương thức.
+The code has two semantic layers: **eliminating cases that cannot proceed**, then returning the main result. Each guard handles one clear condition. There is no need to write `else` after `return` because the preceding branch already exited the method.
 
-Guard clause chỉ phù hợp khi thoát sớm không bỏ qua thao tác bắt buộc. Chẳng hạn, với giao dịch cơ sở dữ liệu hoặc tài nguyên cần giải phóng, phải bảo đảm việc đóng tài nguyên bằng cấu trúc quản lý vòng đời tương ứng (như `try`-with-resources).
+Guard clauses are only appropriate when early exit does not skip a mandatory operation. For example, with database transactions or resources that must be released, ensure proper resource closing via the corresponding lifecycle management construct (such as `try`-with-resources).
 
-### 4.3. Sắp xếp nhánh theo ý nghĩa và độ ưu tiên
+### 4.3. Order branches by meaning and priority
 
-Một thứ tự dễ hiểu cho nhiều quy tắc nghiệp vụ là:
+An easy-to-follow order for many business rules is:
 
-1. Kiểm tra dữ liệu đầu vào không hợp lệ.
-2. Xử lý điều kiện ngăn thao tác tiếp tục, như thiếu quyền hoặc chưa thanh toán.
-3. Xét những ngoại lệ hoặc trường hợp ưu tiên cao.
-4. Xử lý trường hợp thông thường.
+1. Check for invalid input data.
+2. Handle conditions that block the operation from proceeding, such as missing permissions or unpaid status.
+3. Evaluate exceptions or high-priority cases.
+4. Handle the normal case.
 
-Không phải mọi bài toán đều tuân theo đúng thứ tự này. Điều quyết định là **ưu tiên nghiệp vụ** phải hiện rõ và không để nhánh rộng bắt mất dữ liệu của nhánh hẹp.
+Not every problem follows this exact order. What matters is that **business priority** is clearly visible and a broad branch does not capture data meant for a narrower branch.
 
-Ví dụ, nhánh `amount >= 500_000` phải nằm **sau** nhánh `amount >= 2_000_000` nếu cả hai thuộc cùng chuỗi `else if` và mức chiết khấu cao hơn cần được ưu tiên.
+For example, the `amount >= 500_000` branch must come **after** the `amount >= 2_000_000` branch if both belong to the same `else if` chain and the higher discount tier should take priority.
 
-### 4.4. Đặt tên cho quy tắc thay vì lặp điều kiện phức tạp
+### 4.4. Name rules instead of repeating complex conditions
 
-Khi một điều kiện có ý nghĩa riêng trong nghiệp vụ, đặt tên bằng biến `boolean` hoặc phương thức có tên rõ ràng:
+When a condition has a distinct business meaning, name it using a `boolean` variable or a clearly named method:
 
 ```java
 boolean isLargeOrder = itemCount >= 10;
 boolean isPriorityCustomer = customerTier >= 3;
 
 if (isLargeOrder || isPriorityCustomer) {
-    System.out.println("Chuyển sang hàng đợi ưu tiên");
+    System.out.println("Move to priority queue");
 }
 ```
 
-Tránh đặt tên mơ hồ như `flag`, `check`, `x` hoặc phủ định chồng nhau như `!notAllowed`. Nếu điều kiện dựa vào trạng thái có thể thay đổi, nên bảo đảm biến trung gian được tính vào đúng thời điểm, tránh dùng kết quả đã cũ.
+Avoid vague names such as `flag`, `check`, `x`, or stacked negations like `!notAllowed`. If a condition depends on mutable state, make sure intermediate variables are computed at the right time so stale results are not used.
 
-## 5. `if` hiện đại với pattern matching `instanceof`
+## 5. Modern `if` with pattern matching `instanceof`
 
-Java 27 tiếp tục hỗ trợ **type pattern** trong `instanceof`, tính năng đã chính thức từ Java 16. Cách viết này vừa kiểm tra kiểu của đối tượng, vừa tạo biến có kiểu tương ứng khi pattern khớp:
+Java 27 continues to support **type patterns** in `instanceof`, a feature finalized since Java 16. This syntax both checks an object's type and declares a variable of the corresponding type when the pattern matches:
 
 ```java
 static String displayName(Object value) {
     if (value instanceof String text && !text.isBlank()) {
         return text.trim();
     }
-    return "Chưa có tên hợp lệ";
+    return "No valid name yet";
 }
 ```
 
-Ở đây, `text` chỉ được sử dụng sau khi phép kiểm tra `value instanceof String text` khớp. Toán tử `&&` bảo đảm `text` có giá trị trước khi gọi `isBlank()`; biểu thức `instanceof` đối với `null` trả về `false`.
+Here, `text` is only used after the `value instanceof String text` check matches. The `&&` operator guarantees `text` has a value before calling `isBlank()`; an `instanceof` expression evaluates to `false` for `null`.
 
-Phạm vi của biến pattern phụ thuộc vào **luồng điều khiển**, không chỉ vào dấu ngoặc. Ví dụ guard clause sau hợp lệ:
+The scope of a pattern variable depends on **control flow**, not just braces. The following guard clause example is valid:
 
 ```java
 static int textLength(Object value) {
@@ -302,11 +302,11 @@ static int textLength(Object value) {
 }
 ```
 
-Sau khi nhánh `return 0` kết thúc, chỉ còn khả năng pattern đã khớp, nên `text` có thể được sử dụng. Tránh giả định rằng biến pattern luôn dùng được ở nhánh `else`, hoặc sau một biểu thức `||` có thể đúng mà không cần pattern khớp; trình biên dịch Java kiểm soát những trường hợp này.
+After the `return 0` branch exits, only the case where the pattern matched remains possible, so `text` can be used. Avoid assuming a pattern variable is always usable in an `else` branch, or after an `||` expression that can evaluate to true without the pattern matching; the Java compiler enforces these rules.
 
-## 6. Ví dụ hoàn chỉnh: quyết định xử lý đơn hàng
+## 6. Complete example: order processing decision
 
-Ví dụ sau dùng `record` (cú pháp đã ổn định trong Java 27), guard clause và chuỗi quyết định loại trừ nhau. Tệp `OrderDecision.java` có thể chạy trực tiếp bằng `java OrderDecision.java` trên JDK 27:
+The following example uses `record` (a stable construct in Java 27), guard clauses, and a mutually exclusive decision chain. The file `OrderDecision.java` can be run directly with `java OrderDecision.java` on JDK 27:
 
 ```java
 public class OrderDecision {
@@ -314,23 +314,23 @@ public class OrderDecision {
 
     static String decide(Order order) {
         if (order == null) {
-            return "LỖI: Thiếu đơn hàng";
+            return "ERROR: Missing order";
         }
         if (order.customerId() == null || order.customerId().isBlank()) {
-            return "LỖI: Mã khách hàng không hợp lệ";
+            return "ERROR: Invalid customer ID";
         }
         if (order.quantity() <= 0) {
-            return "LỖI: Số lượng không hợp lệ";
+            return "ERROR: Invalid quantity";
         }
         if (!order.paid()) {
-            return "Chờ thanh toán";
+            return "Awaiting payment";
         }
 
         if (order.priority() || order.quantity() >= 10) {
-            return "Chuyển xử lý ưu tiên";
+            return "Move to priority processing";
         }
 
-        return "Xử lý tiêu chuẩn";
+        return "Standard processing";
     }
 
     public static void main(String[] args) {
@@ -341,98 +341,98 @@ public class OrderDecision {
 }
 ```
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 java --version
 java OrderDecision.java
 ```
 
-Kết quả:
+Output:
 
 ```text
-Xử lý tiêu chuẩn
-Chuyển xử lý ưu tiên
-Chờ thanh toán
+Standard processing
+Move to priority processing
+Awaiting payment
 ```
 
-Thứ tự này phản ánh quy tắc: **đơn chưa thanh toán không được xử lý ưu tiên**, dù `priority == true`. Chỉ sau khi bảo đảm đơn hợp lệ và đã thanh toán, chương trình mới đánh giá điều kiện ưu tiên.
+This order reflects the rule: **unpaid orders do not receive priority processing**, even when `priority == true`. Only after ensuring the order is valid and paid does the program evaluate the priority condition.
 
-Trong ứng dụng thực tế, tùy yêu cầu API, lỗi dữ liệu đầu vào có thể được thể hiện bằng exception hoặc kiểu kết quả riêng thay vì chuỗi. Ví dụ trên chủ ý giữ kết quả đơn giản để tập trung vào luồng `if`.
+In real applications, depending on API requirements, input data errors may be represented by exceptions or a dedicated result type instead of strings. The example above intentionally keeps the result simple to focus on the `if` flow.
 
-## 7. Khi nào nên dùng `if`, toán tử ba ngôi hoặc `switch`?
+## 7. When should you use `if`, the ternary operator, or `switch`?
 
-`if` thường phù hợp nhất khi điều kiện là phép so sánh ngưỡng, kiểm tra quyền, kết hợp nhiều mệnh đề hoặc cần thực hiện hành động khác nhau. Với lựa chọn **một giá trị rất đơn giản** giữa hai trường hợp, có thể dùng biểu thức ba ngôi `condition ? whenTrue : whenFalse`:
+`if` is usually best suited when conditions involve range comparisons, permission checks, combining multiple clauses, or performing different actions. For choosing **a very simple single value** between two cases, you can use the ternary expression `condition ? whenTrue : whenFalse`:
 
 ```java
-String label = paid ? "Đã thanh toán" : "Chưa thanh toán";
+String label = paid ? "Paid" : "Unpaid";
 ```
 
-Đừng lồng nhiều toán tử ba ngôi chỉ để thay thế một chuỗi `if`–`else if`: mã sẽ khó đọc và khó kiểm tra điều kiện ưu tiên. Khi nhiều nhánh cùng xét **một giá trị phân loại** (như `enum` hoặc một tập nhãn trạng thái), `switch` expression của Java hiện đại đôi khi rõ ràng hơn. Ví dụ, bên trong một lớp có thể khai báo:
+Do not nest multiple ternary operators just to replace an `if`–`else if` chain: the code becomes hard to read and hard to verify priority conditions. When multiple branches inspect **a single categorical value** (such as an `enum` or a set of state labels), a modern Java `switch` expression is sometimes clearer. For example, inside a class you can declare:
 
 ```java
 enum State { NEW, PAID, SHIPPED }
 
 static String label(State state) {
     return switch (state) {
-        case NEW -> "Mới tạo";
-        case PAID -> "Đã thanh toán";
-        case SHIPPED -> "Đã giao";
+        case NEW -> "Newly created";
+        case PAID -> "Paid";
+        case SHIPPED -> "Shipped";
     };
 }
 ```
 
-`switch` expression với `enum` có thể được kiểm tra tính đầy đủ các trường hợp ở thời điểm biên dịch; ví dụ trên chỉ dành cho giá trị `state` khác `null`. Nếu đầu vào có thể là `null`, hãy quy định cách xử lý nó rõ ràng. Giữ `if` cho các điều kiện dạng khoảng, tổ hợp boolean và guard clause; chọn cấu trúc mô tả đúng bài toán nhất.
+A `switch` expression over an `enum` can be checked for exhaustiveness at compile time; the example above is only for non-`null` `state` values. If the input can be `null`, specify how to handle it explicitly. Keep `if` for range conditions, boolean combinations, and guard clauses; choose the construct that describes the problem most accurately.
 
-## 8. Những lỗi thường gặp và cách phòng tránh
+## 8. Common mistakes and how to avoid them
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt điều kiện rộng trước điều kiện hẹp trong `else if` | Nhánh cụ thể không bao giờ chạy | Xếp điều kiện theo ưu tiên và kiểm tra ngưỡng biên |
-| Dùng các `if` độc lập cho các trường hợp phải loại trừ nhau | Nhiều hành động cùng chạy ngoài ý muốn | Dùng `if`–`else if`–`else` hoặc `return` rõ ràng |
-| Bỏ `{}` và tin vào độ thụt lề | Lệnh nằm ngoài nhánh mong muốn; `else` gắn nhầm `if` | Luôn đặt thân nhánh trong `{}` |
-| Viết dấu `;` ngay sau `if (condition)` | Thân `if` trở thành lệnh rỗng, khối sau đó có thể chạy vô điều kiện | Viết `if (condition) { ... }` và kiểm tra bằng trình định dạng/linter |
-| Gọi phương thức trước khi kiểm tra `null` | `NullPointerException` | Kiểm tra `null` trước bằng `&&` hoặc `||` |
-| Dùng `==` để so sánh nội dung chuỗi | So sánh tham chiếu thay vì giá trị | Dùng `.equals()` hoặc `Objects.equals()` |
-| Dùng `Boolean` có thể là `null` trực tiếp trong `if` | Unboxing có thể gây `NullPointerException` | Quy định cách xử lý `null`; cân nhắc `Boolean.TRUE.equals(value)` |
-| Kết hợp `&`/`|` khi cần short-circuit | Vế phải vẫn chạy và có thể gây tác dụng phụ/lỗi | Dùng `&&`/`||` khi phù hợp |
-| Vừa kiểm tra vừa thay đổi trạng thái trong biểu thức dài | Khó dự đoán thứ tự và khó kiểm thử | Tách việc cập nhật trạng thái khỏi điều kiện, đặt tên cho biểu thức |
+| Putting a broad condition before a narrow condition in `else if` | Specific branch never runs | Order conditions by priority and check boundary thresholds |
+| Using independent `if` statements for mutually exclusive cases | Multiple actions run unexpectedly together | Use `if`–`else if`–`else` or explicit `return` |
+| Omitting `{}` and relying on indentation | Statements end up outside the intended branch; `else` attaches to the wrong `if` | Always wrap branch bodies in `{}` |
+| Putting `;` immediately after `if (condition)` | The `if` body becomes an empty statement, and the following block may run unconditionally | Write `if (condition) { ... }` and check with a formatter/linter |
+| Calling a method before checking for `null` | `NullPointerException` | Check `null` first using `&&` or `\|\|` |
+| Using `==` to compare string contents | Compares references instead of values | Use `.equals()` or `Objects.equals()` |
+| Using a nullable `Boolean` directly in `if` | Unboxing can cause `NullPointerException` | Define `null` handling; consider `Boolean.TRUE.equals(value)` |
+| Combining with `&`/`\|` when short-circuiting is needed | The right side still runs and may cause side effects/errors | Use `&&`/`\|\|` when appropriate |
+| Both checking and mutating state in a long expression | Hard to predict order and hard to test | Separate state updates from conditions and name expressions |
 
-Java cũng cho phép gán vào một biến `boolean` ngay trong điều kiện, chẳng hạn `if (ready = check())`, nhưng cách viết này dễ bị nhầm với phép so sánh. Trong mã nghiệp vụ thông thường, nên tách phép gán khỏi biểu thức `if` để tăng khả năng đọc và rà soát.
+Java also allows assigning to a `boolean` variable directly inside a condition, such as `if (ready = check())`, but this style is easily confused with comparison. In ordinary business code, separate assignments from `if` expressions to improve readability and reviewability.
 
-## 9. Kiểm thử nhánh và giá trị biên
+## 9. Testing branches and boundary values
 
-Kiểm thử điều kiện không chỉ dừng ở một trường hợp đúng và một trường hợp sai. Với `else if`, cần kiểm tra **thứ tự ưu tiên**; với `&&` và `||`, cần kiểm tra các tổ hợp giá trị; với dữ liệu đầu vào, cần kiểm tra `null`, chuỗi trắng và các ngưỡng biên.
+Testing conditions does not stop at one true case and one false case. With `else if`, you must test **priority order**; with `&&` and `||`, you must test value combinations; with input data, you must test `null`, blank strings, and boundary thresholds.
 
-Ví dụ các trường hợp nên kiểm tra cho phương thức `decide` ở trên:
+Examples of cases to test for the `decide` method above:
 
-| Đầu vào | Kết quả mong đợi | Nhánh cần xác nhận |
+| Input | Expected result | Branch to verify |
 |---|---|---|
-| `order == null` | `LỖI: Thiếu đơn hàng` | Guard đầu tiên |
-| `customerId == null` hoặc chỉ chứa khoảng trắng | `LỖI: Mã khách hàng không hợp lệ` | Kiểm tra chuỗi, short-circuit |
-| `quantity == 0` hoặc âm | `LỖI: Số lượng không hợp lệ` | Ngưỡng thấp nhất |
-| `paid == false`, `priority == true` | `Chờ thanh toán` | Thứ tự nhánh ưu tiên |
-| `paid == true`, `priority == true`, `quantity == 2` | `Chuyển xử lý ưu tiên` | Vế trái của `||` |
-| `paid == true`, `priority == false`, `quantity == 10` | `Chuyển xử lý ưu tiên` | Giá trị đúng tại ngưỡng 10 |
-| `paid == true`, `priority == false`, `quantity == 9` | `Xử lý tiêu chuẩn` | Giá trị ngay dưới ngưỡng 10 |
+| `order == null` | `ERROR: Missing order` | First guard |
+| `customerId == null` or whitespace only | `ERROR: Invalid customer ID` | String check, short-circuit |
+| `quantity == 0` or negative | `ERROR: Invalid quantity` | Lower bound |
+| `paid == false`, `priority == true` | `Awaiting payment` | Priority branch order |
+| `paid == true`, `priority == true`, `quantity == 2` | `Move to priority processing` | Left side of `\|\|` |
+| `paid == true`, `priority == false`, `quantity == 10` | `Move to priority processing` | Exact value at threshold 10 |
+| `paid == true`, `priority == false`, `quantity == 9` | `Standard processing` | Value just below threshold 10 |
 
-Một lỗi thiết kế thường gặp là thêm nhánh mà không bổ sung trường hợp kiểm thử tương ứng. Khi quy tắc nghiệp vụ thay đổi, cập nhật ví dụ đầu vào và kết quả mong đợi để thể hiện rõ nhánh nào được chọn. Với codebase thực tế, những trường hợp này có thể được tự động hóa bằng JUnit.
+A common design mistake is adding a branch without adding corresponding test cases. When business rules change, update the sample inputs and expected results to clearly reflect which branch is selected. In real codebases, these cases can be automated with JUnit.
 
-## 10. Checklist khi viết `if` trong Java 27
+## 10. Checklist when writing `if` in Java 27
 
-1. Điều kiện có kiểu `boolean` hoặc `Boolean` và xử lý đúng mọi trường hợp `null` có thể xảy ra không?
-2. Các nhánh có được phép chạy đồng thời, hay bắt buộc loại trừ nhau?
-3. Thứ tự `else if` có đúng theo mức ưu tiên và các ngưỡng nghiệp vụ không?
-4. Dấu ngoặc `{}` và tên điều kiện có khiến người đọc hiểu ngay luồng chạy không?
-5. Có thể dùng guard clause để giảm lồng nhau mà vẫn bảo đảm tài nguyên được xử lý đúng không?
-6. Các phép kiểm tra nhiều vế có dùng `&&`/`||` và thứ tự đánh giá an toàn không?
-7. Các trường hợp biên, dữ liệu lỗi và nhánh mặc định đã được kiểm thử chưa?
+1. Does the condition have type `boolean` or `Boolean`, and does it properly handle every possible `null` case?
+2. Are the branches allowed to execute concurrently, or must they be mutually exclusive?
+3. Is the `else if` order aligned with business priorities and thresholds?
+4. Do the `{}` braces and condition names make the execution flow immediately understandable to readers?
+5. Can guard clauses be used to reduce nesting while still ensuring resources are handled properly?
+6. Do multi-clause checks use `&&`/`||` with a safe evaluation order?
+7. Have boundary cases, invalid data, and the default branch been tested?
 
-Trong Java 27, các công cụ như pattern matching `instanceof`, record và switch expression có thể hỗ trợ viết luồng điều khiển rõ ràng hơn, nhưng không làm thay đổi nguyên tắc cốt lõi: **mỗi nhánh phải có ý nghĩa, điều kiện dễ hiểu, và các trường hợp đầu vào cần được bao phủ có chủ đích**.
+In Java 27, tools such as pattern matching `instanceof`, records, and switch expressions can help write clearer control flow, without changing the core principle: **every branch must have clear meaning, conditions must be easy to understand, and input cases must be covered intentionally**.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official references
 
-- [Java Language Specification, Java SE 27 — §14.9: The `if` Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.9): kiểu điều kiện, quy tắc chọn nhánh và vấn đề *dangling else*.
-- [Java Language Specification, Java SE 27 — §15.23 và §15.24](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html): toán tử điều kiện `&&`, `||` và thứ tự đánh giá.
-- [Java Language Specification, Java SE 27 — §6.3](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.3): phạm vi biến pattern theo luồng điều khiển.
-- [Java Language Specification, Java SE 27 — §14.30](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.30): pattern và quy tắc khớp pattern.
+- [Java Language Specification, Java SE 27 — §14.9: The `if` Statement](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.9): condition types, branch selection rules, and the *dangling else* problem.
+- [Java Language Specification, Java SE 27 — §15.23 and §15.24](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html): conditional operators `&&`, `||` and evaluation order.
+- [Java Language Specification, Java SE 27 — §6.3](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html#jls-6.3): flow-scoped pattern variables.
+- [Java Language Specification, Java SE 27 — §14.30](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.30): patterns and pattern matching rules.

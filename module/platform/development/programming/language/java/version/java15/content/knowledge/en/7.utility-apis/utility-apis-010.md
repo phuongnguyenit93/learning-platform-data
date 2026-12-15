@@ -1,73 +1,73 @@
-# Mô tả hằng số và sự khác biệt với chuyển đổi giá trị trong Java
+# Constant Descriptions vs. Value Conversions in Java
 
-> **Phạm vi:** Bài học thuộc nhóm **API tiện ích** trong module Java 15. Nội dung tập trung vào `describeConstable()`, `Constable`, `ConstantDesc` và sự khác biệt với các API **chuyển đổi giá trị** như `String.valueOf(...)`, `Integer.valueOf(...)`, `Integer.parseInt(...)`, `toString()`. Các API hằng số được trình bày đều đã chuẩn hóa và tiếp tục được dùng trên JDK 17, 21, 25 và các JDK hiện đại. Không cần chạy JDK 15 hay bật preview feature để học bài này.
+> **Scope:** This lesson belongs to the **Utility APIs** group in the Java 15 module. It focuses on `describeConstable()`, `Constable`, `ConstantDesc`, and how they differ from **value conversion** APIs such as `String.valueOf(...)`, `Integer.valueOf(...)`, `Integer.parseInt(...)`, and `toString()`. All constant APIs presented are standardized and continue to be used on JDK 17, 21, 25, and modern JDKs. You do not need to run JDK 15 or enable preview features to study this lesson.
 
-## 1. Cần phân biệt hai câu hỏi khác nhau
+## 1. Distinguishing Two Different Questions
 
-Hãy đặt hai câu hỏi cho một giá trị Java, ví dụ số nguyên 42:
+Ask two questions about a Java value, such as the integer 42:
 
-1. **Mô tả hằng số:** "Có thể biểu diễn giá trị này bằng một **mô tả hằng số danh nghĩa** (*nominal constant descriptor*) dùng trong mô hình constant pool của JVM hay không?"
-2. **Chuyển đổi giá trị:** "Tôi muốn chuyển số 42 thành chuỗi `"42"`, hoặc chuyển chuỗi `"42"` thành số 42, bằng API nào?"
+1. **Constant description:** "Can this value be represented as a **nominal constant descriptor** used in the JVM constant pool model?"
+2. **Value conversion:** "Which API do I use to convert the number 42 into the string `"42"`, or parse the string `"42"` into the number 42?"
 
-Hai câu hỏi có **mục đích và kiểu kết quả khác nhau**.
+These two questions have **different purposes and return types**.
 
 ```java
 Integer number = 42;
 
-// Hỏi cách mô tả giá trị như một hằng số có thể nạp.
+// Ask how to describe the value as a loadable constant.
 java.util.Optional<Integer> description = number.describeConstable();
 
-// Chuyển số thành văn bản.
+// Convert the number to text.
 String text = String.valueOf(number);
 
-// Phân tích văn bản để nhận số nguyên primitive.
+// Parse text to obtain a primitive integer.
 int parsed = Integer.parseInt(text);
 ```
 
-Ở đây:
+Here:
 
-- `description` là `Optional<Integer>`, thuộc cơ chế mô tả hằng số.
-- `text` là `String` mang nội dung `"42"`.
-- `parsed` là giá trị primitive `int` bằng 42.
-- Dù vài giá trị trông giống nhau khi in, ý nghĩa API **không** giống nhau.
+- `description` is an `Optional<Integer>`, belonging to the constant-description mechanism.
+- `text` is a `String` containing `"42"`.
+- `parsed` is a primitive `int` equal to 42.
+- Even though several values look identical when printed, their API semantics are **not** the same.
 
-Đặc biệt, **`describeConstable()` không phải cách gọi khác của `toString()`, `String.valueOf()` hoặc `parseInt()`**. Nó không có nhiệm vụ biến một giá trị tùy ý thành văn bản cho người dùng hay phân tích văn bản thành một kiểu dữ liệu.
+In particular, **`describeConstable()` is not an alias for `toString()`, `String.valueOf()`, or `parseInt()`**. Its purpose is neither turning an arbitrary value into user-facing text nor parsing text into a data type.
 
-## 2. `Constable` và `ConstantDesc` là gì?
+## 2. What Are `Constable` and `ConstantDesc`?
 
-Các kiểu trung tâm nằm trong package `java.lang.constant` của Java:
+The core types reside in Java's `java.lang.constant` package:
 
-| Thành phần | Vai trò | Ghi nhớ |
+| Component | Role | Key note |
 | --- | --- | --- |
-| `Constable` | Interface dành cho loại giá trị có khả năng **tự mô tả bằng descriptor danh nghĩa** | Công bố phương thức `describeConstable()` |
-| `ConstantDesc` | Interface đại diện cho **một mô tả hằng số có thể nạp** (loadable constant) | Có phương thức `resolveConstantDesc(MethodHandles.Lookup)` |
-| `ClassDesc` | Mô tả danh nghĩa cho một kiểu `Class` | Có thể chứa dạng descriptor như `Ljava/lang/String;` |
-| `MethodTypeDesc`, `MethodHandleDesc` | Mô tả danh nghĩa cho kiểu phương thức hoặc method handle | Hữu ích cho xử lý bytecode, liên kết động |
-| `DynamicConstantDesc<T>` | Mô tả một hằng số động qua bootstrap method và các đối số | Ví dụ dùng để biểu diễn một số kiểu enum hoặc wrapper |
-| `Optional` | Vỏ chứa kết quả nếu có descriptor | `Optional.empty()` nghĩa là không tạo được mô tả theo API |
+| `Constable` | Interface for value types capable of **describing themselves with a nominal descriptor** | Declares `describeConstable()` |
+| `ConstantDesc` | Interface representing a **nominal descriptor for a loadable constant** | Has `resolveConstantDesc(MethodHandles.Lookup)` |
+| `ClassDesc` | Nominal descriptor for a `Class` type | Can hold descriptor forms like `Ljava/lang/String;` |
+| `MethodTypeDesc`, `MethodHandleDesc` | Nominal descriptors for method types or method handles | Useful for bytecode processing and dynamic linking |
+| `DynamicConstantDesc<T>` | Describes a dynamic constant via a bootstrap method and arguments | Used, for example, to represent certain enum or wrapper types |
+| `Optional` | Wrapper holding the result if a descriptor exists | `Optional.empty()` means no description could be created per the API |
 
-Giao diện `Constable` công bố dạng tổng quát:
+The `Constable` interface declares the general form:
 
 ```java
 Optional<? extends ConstantDesc> describeConstable();
 ```
 
-Một số lớp hiện thực có **kiểu trả về cụ thể hơn**. Chẳng hạn `String` trả `Optional<String>`, còn `Class<?>` trả `Optional<ClassDesc>`. Chúng vẫn đáp ứng quy tắc tổng quát của `Constable`.
+Some implementing classes have **more specific return types**. For example, `String` returns `Optional<String>`, while `Class<?>` returns `Optional<ClassDesc>`. They still satisfy `Constable`'s general contract.
 
-### "Mô tả danh nghĩa" nghĩa là gì?
+### What Does "Nominal Description" Mean?
 
-`ConstantDesc` biểu diễn **thông tin đủ để mô tả hoặc, khi phù hợp, tìm lại giá trị hằng số trong ngữ cảnh nạp lớp**. Hãy xem nó như một **công thức hoặc ký hiệu liên kết** cho hệ thống xử lý classfile/bytecode:
+`ConstantDesc` represents **information sufficient to describe or, when appropriate, resolve a constant value in a class-loading context**. Think of it as a **recipe or symbolic link** for classfile/bytecode processing systems:
 
-- `ClassDesc` có thể mô tả lớp `java.lang.String` bằng descriptor `Ljava/lang/String;`.
-- Khi cần, một descriptor có thể được **resolve** trong ngữ cảnh `MethodHandles.Lookup` để thu được giá trị tương ứng.
-- Quá trình resolve có thể phụ thuộc vào **class loader, khả năng truy cập, tên lớp/phương thức và môi trường chạy**; không phải lúc nào cũng thành công.
-- Descriptor **không mặc nhiên là một chuỗi để hiển thị**, cũng không có nghĩa dữ liệu được ghi ngay vào constant pool chỉ vì bạn gọi `describeConstable()`.
+- `ClassDesc` can describe the class `java.lang.String` using the descriptor `Ljava/lang/String;`.
+- When needed, a descriptor can be **resolved** in a `MethodHandles.Lookup` context to obtain the corresponding value.
+- Resolution can depend on **class loaders, accessibility, class/method names, and the runtime environment**; it is not guaranteed to always succeed.
+- A descriptor is **not inherently a display string**, nor does calling `describeConstable()` cause data to be written immediately into the constant pool.
 
-Đây là cơ sở cho các công cụ đọc/ghi bytecode, phân tích chương trình, xử lý lệnh `ldc`, constant pool và liên kết động. Đối với chương trình quản lý form, xử lý số hoặc in thông báo thông thường, các API chuyển đổi giá trị thường đúng nhu cầu hơn.
+This forms the foundation for tools that read/write bytecode, analyze programs, and work with `ldc` instructions, constant pools, and dynamic linking. For programs managing forms, processing numbers, or printing ordinary messages, value conversion APIs are usually what you actually need.
 
-## 3. Vì sao `describeConstable()` trả về `Optional`?
+## 3. Why Does `describeConstable()` Return `Optional`?
 
-Một kiểu `Constable` có thể mô tả được **một số instance nhưng không phải mọi instance**. Vì vậy:
+A `Constable` type may be able to describe **some instances but not all instances**. Therefore:
 
 ```java
 import java.lang.constant.Constable;
@@ -81,39 +81,39 @@ class DescriptorHelpers {
 }
 ```
 
-Đoạn này là **một lớp tiện ích độc lập không có `main`**, chỉ minh họa đúng kiểu trả về khi gọi qua interface. Nó không giải mã, chuyển đổi hay in giá trị.
+This is a **standalone utility class without `main`**, solely demonstrating the return type when called through the interface. It does not decode, convert, or print values.
 
-Ý nghĩa của kết quả:
+Meaning of the result:
 
-- `Optional.of(descriptor)`: instance hiện tại **có thể cung cấp mô tả**.
-- `Optional.empty()`: instance đó **không thể cung cấp mô tả** theo quy tắc của kiểu này. Không nên mặc định coi đó là lỗi lập trình.
-- Gọi `get()` khi `Optional` rỗng gây `NoSuchElementException`; có thể dùng `isPresent()`, `ifPresent(...)` hoặc `orElseThrow()` khi đã xác định chắc chắn descriptor phải tồn tại.
-- `Optional` không phải một cơ chế chuyển đổi kiểu. Kiểu bên trong vẫn là một dạng `ConstantDesc` cụ thể.
+- `Optional.of(descriptor)`: the current instance **can provide a description**.
+- `Optional.empty()`: that instance **cannot provide a description** according to the type's rules. Do not automatically treat that as a programming bug.
+- Calling `get()` on an empty `Optional` throws `NoSuchElementException`; use `isPresent()`, `ifPresent(...)`, or `orElseThrow()` when a descriptor is guaranteed to exist.
+- `Optional` is not a type-conversion mechanism. The value inside remains a concrete `ConstantDesc`.
 
-Ví dụ có thật: không phải mọi `MethodHandle` đều có mô tả danh nghĩa được hỗ trợ; những handle kết hợp bằng các combinator có thể không mô tả được như một direct method handle.
+Real-world example: not every `MethodHandle` has a supported nominal descriptor; handles built via combinators may not be describable like a direct method handle.
 
-**Đừng nhầm `Optional.empty()` với `null`**: đây là một trạng thái hợp lệ được biểu diễn rõ qua API. Không thể gọi `null.describeConstable()`; lời gọi trên `null` sẽ dẫn tới `NullPointerException`.
+**Do not confuse `Optional.empty()` with `null`**: it is a valid state explicitly represented by the API. You cannot call `null.describeConstable()`; calling it on `null` results in a `NullPointerException`.
 
-## 4. Các kiểu descriptor điển hình vẫn dùng hiện nay
+## 4. Typical Descriptor Types Used Today
 
-| Giá trị gốc | Lời gọi | Kiểu kết quả | Điểm đáng chú ý |
+| Original value | Call | Result type | Notable point |
 | --- | --- | --- | --- |
-| `String`, ví dụ `"Java"` | `"Java".describeConstable()` | `Optional<String>` | Bản thân `String` vừa là giá trị vừa là `ConstantDesc` |
-| `Integer`, ví dụ `Integer.valueOf(42)` | `number.describeConstable()` | `Optional<Integer>` | `Integer` tự mô tả bằng chính instance |
-| `Long`, `Float`, `Double` | `value.describeConstable()` | `Optional<Long/Float/Double>` tương ứng | Những wrapper này cũng làm `ConstantDesc` |
-| `Class<?>`, ví dụ `String.class` | `String.class.describeConstable()` | `Optional<ClassDesc>` | Descriptor tượng trưng cho **lớp**, không phải tên lớp hiển thị |
-| `Enum`, ví dụ `Status.READY` | `Status.READY.describeConstable()` | `Optional<Enum.EnumDesc<Status>>` | Mô tả enum constant qua descriptor chuyên biệt, nếu tạo được |
-| `Boolean`, `Byte`, `Short`, `Character` | `value.describeConstable()` | `Optional<DynamicConstantDesc<...>>` tương ứng | Dùng dạng mô tả động theo API, không nên ép mọi descriptor thành `String` |
+| `String`, e.g. `"Java"` | `"Java".describeConstable()` | `Optional<String>` | `String` itself is both the value and a `ConstantDesc` |
+| `Integer`, e.g. `Integer.valueOf(42)` | `number.describeConstable()` | `Optional<Integer>` | `Integer` describes itself using the same instance |
+| `Long`, `Float`, `Double` | `value.describeConstable()` | Corresponding `Optional<Long/Float/Double>` | These wrappers also implement `ConstantDesc` |
+| `Class<?>`, e.g. `String.class` | `String.class.describeConstable()` | `Optional<ClassDesc>` | Symbolic descriptor for the **class**, not its display name |
+| `Enum`, e.g. `Status.READY` | `Status.READY.describeConstable()` | `Optional<Enum.EnumDesc<Status>>` | Describes an enum constant via a specialized descriptor, if creatable |
+| `Boolean`, `Byte`, `Short`, `Character` | `value.describeConstable()` | Corresponding `Optional<DynamicConstantDesc<...>>` | Uses dynamic descriptions per the API; do not force every descriptor into a `String` |
 
-Lưu ý cú pháp `Optional<Long/Float/Double>` trong bảng là **cách viết gộp để giải thích**, không phải mã Java generic hợp lệ. Mỗi lớp có kiểu riêng, như `Optional<Long>` và `Optional<Double>`.
+Note that `Optional<Long/Float/Double>` in the table is **shorthand notation for explanation**, not valid Java generic syntax. Each class has its own type, such as `Optional<Long>` and `Optional<Double>`.
 
-**Với `String` và `Integer`:** việc gọi `describeConstable()` thường cho `Optional` chứa **chính instance đang có**. Vì vậy, khi in descriptor ra console, kết quả **có thể nhìn giống văn bản do `valueOf` tạo ra**, nhưng cơ chế API và kiểu trả về vẫn khác nhau.
+**For `String` and `Integer`:** calling `describeConstable()` typically yields an `Optional` holding **the very instance you already have**. Thus, when printing the descriptor to the console, the output **may look identical to text produced by `valueOf`**, yet the API mechanism and return type remain different.
 
-**Với `Class` và `Enum`:** descriptor thường là một đối tượng mô tả chuyên biệt. Đây là lý do không được suy luận rằng `describeConstable()` luôn trả về "chuỗi biểu diễn" của giá trị.
+**For `Class` and `Enum`:** the descriptor is typically a specialized descriptor object. This is why you must never infer that `describeConstable()` always returns a "string representation" of the value.
 
-## 5. Chương trình hoàn chỉnh: mô tả và resolve hằng số
+## 5. Complete Program: Describing and Resolving Constants
 
-Tạo tệp **`ConstantDescriptionDemo.java`** với nội dung sau. Ví dụ dùng Java 17+, các lớp `java.base` và các giá trị truy cập được trong chương trình.
+Create the file **`ConstantDescriptionDemo.java`** with the following content. The example uses Java 17+, `java.base` classes, and values accessible within the program.
 
 ```java
 import java.lang.constant.ClassDesc;
@@ -157,14 +157,14 @@ public class ConstantDescriptionDemo {
 }
 ```
 
-Chạy trên JDK 17 trở lên:
+Run on JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 ConstantDescriptionDemo.java
 java ConstantDescriptionDemo
 ```
 
-**Stdout dự kiến trên JDK 17+:**
+**Expected stdout on JDK 17+:**
 
 ```text
 string.present=true
@@ -178,40 +178,40 @@ enum.name=DONE
 enum.resolved=true
 ```
 
-Phân tích:
+Analysis:
 
-1. `text.describeConstable()` cho `Optional<String>` chứa `"Java"`. In `String` ấy ra console sẽ hiện `Java`, nhưng **không phát sinh bước chuyển String sang String**.
-2. `count.describeConstable()` cho `Optional<Integer>` chứa giá trị Integer 42. `println` **tự định dạng** Integer khi in, nên màn hình cũng hiện `42`; đây **không** phải giá trị String do `describeConstable` trả về.
-3. `String.class.describeConstable()` cho một `ClassDesc`, và `descriptorString()` trả về chuỗi descriptor của JVM: `Ljava/lang/String;`. Dạng này **khác** tên Java dễ đọc `java.lang.String`.
-4. `classDesc.resolveConstantDesc(MethodHandles.lookup())` giải descriptor theo lookup hiện tại; với `String.class` công khai, kết quả là chính lớp `String`.
-5. `Status.DONE.describeConstable()` cho `EnumDesc<Status>` trong ví dụ này. `constantName()` là `DONE`; resolve theo lookup của lớp chứa enum thu lại constant `Status.DONE`.
+1. `text.describeConstable()` returns `Optional<String>` containing `"Java"`. Printing that `String` to the console displays `Java`, yet **no String-to-String conversion step occurs**.
+2. `count.describeConstable()` returns `Optional<Integer>` containing the `Integer` value 42. `println` **automatically formats** the `Integer` when printing, so the screen also displays `42`; this is **not** a `String` value returned by `describeConstable`.
+3. `String.class.describeConstable()` returns a `ClassDesc`, and `descriptorString()` returns the JVM descriptor string: `Ljava/lang/String;`. This form **differs** from the human-readable Java name `java.lang.String`.
+4. `classDesc.resolveConstantDesc(MethodHandles.lookup())` resolves the descriptor using the current lookup; for the public `String.class`, the result is the `String` class itself.
+5. `Status.DONE.describeConstable()` returns an `EnumDesc<Status>` in this example. `constantName()` is `DONE`; resolving with the lookup of the enclosing class returns the `Status.DONE` constant.
 
-**Vì sao `throws ReflectiveOperationException`?** Việc resolve descriptor có thể cần nạp hoặc truy cập kiểu theo tên và có thể thất bại. Chữ ký API cho phép ném checked exception thuộc nhóm phản chiếu. Không nên tự ý gọi resolve trên các descriptor không rõ nguồn gốc chỉ để “xem nó là gì”.
+**Why `throws ReflectiveOperationException`?** Resolving a descriptor may require loading or accessing a type by name and can fail. The API signature allows throwing checked reflection exceptions. Do not casually call resolve on descriptors from untrusted sources just to "inspect what it is".
 
-## 6. Chuyển đổi giá trị: việc của `valueOf`, `parseInt`, `toString`
+## 6. Value Conversion: The Job of `valueOf`, `parseInt`, and `toString`
 
-Bảng sau đặt các API cạnh nhau để tránh nhầm tên gọi:
+The following table places these APIs side by side to avoid name confusion:
 
-| API | Đầu vào | Kết quả | Mục đích |
+| API | Input | Output | Purpose |
 | --- | --- | --- | --- |
-| `someConstable.describeConstable()` | Một instance hỗ trợ `Constable` | `Optional<? extends ConstantDesc>` hoặc kiểu `Optional` chuyên biệt | Nhận **mô tả danh nghĩa của hằng số**, nếu có |
-| `someDesc.resolveConstantDesc(lookup)` | Descriptor và ngữ cảnh lookup | Giá trị được mô tả, hoặc lỗi khi resolve | Giải mô tả sang thực thể JVM |
-| `String.valueOf(42)` | Giá trị số `int` | `String` `"42"` | Chuyển giá trị thành văn bản |
-| `String.valueOf((Object) item)` | Đối tượng bất kỳ | `String` biểu diễn đối tượng (dùng `toString` của đối tượng nếu không null) | Hiển thị/ghi văn bản |
-| `Integer.toString(42)` | `int` | `String` `"42"` | Đổi số nguyên thành chữ số thập phân |
-| `Integer.parseInt("42")` | `String` hợp lệ | primitive `int` 42 | Phân tích văn bản thành số |
-| `Integer.valueOf("42")` | `String` hợp lệ | `Integer` 42 | Phân tích và nhận wrapper object |
-| `Integer.valueOf(42)` | primitive `int` | `Integer` 42 | Nhận wrapper object, có thể dùng cache nội bộ |
-| `String.format("%04d", 7)` | Mẫu và đối số | `String` `"0007"` | Định dạng chuỗi theo quy tắc `Formatter` |
-| `Enum.valueOf(Status.class, "DONE")` | Lớp enum và tên chính xác | `Status.DONE` | Tra cứu enum constant từ tên |
+| `someConstable.describeConstable()` | An instance supporting `Constable` | `Optional<? extends ConstantDesc>` or specialized `Optional` | Obtain a **nominal constant descriptor**, if available |
+| `someDesc.resolveConstantDesc(lookup)` | Descriptor and lookup context | Described value, or resolution error | Resolve the description to a JVM entity |
+| `String.valueOf(42)` | Numeric `int` value | `String` `"42"` | Convert a value to text |
+| `String.valueOf((Object) item)` | Any object | `String` representation (uses the object's `toString` if non-null) | Display/write text |
+| `Integer.toString(42)` | `int` | `String` `"42"` | Convert an integer to decimal digits |
+| `Integer.parseInt("42")` | Valid `String` | primitive `int` 42 | Parse text into a number |
+| `Integer.valueOf("42")` | Valid `String` | `Integer` 42 | Parse and obtain a wrapper object |
+| `Integer.valueOf(42)` | primitive `int` | `Integer` 42 | Obtain a wrapper object, possibly using internal cache |
+| `String.format("%04d", 7)` | Pattern and arguments | `String` `"0007"` | Format a string per `Formatter` rules |
+| `Enum.valueOf(Status.class, "DONE")` | Enum class and exact name | `Status.DONE` | Look up an enum constant by name |
 
-Cần nhớ `valueOf` **không có một ý nghĩa chung duy nhất** với mọi lớp. `String.valueOf` hướng tới kết quả **String**; `Integer.valueOf` hướng tới kết quả **Integer**; `Enum.valueOf` tìm một giá trị enum theo tên. Phải đọc **lớp sở hữu phương thức và kiểu tham số** để hiểu đúng.
+Remember that `valueOf` **does not have a single universal meaning** across all classes. `String.valueOf` targets a **`String`** result; `Integer.valueOf` targets an **`Integer`** result; `Enum.valueOf` looks up an enum value by name. Always read the **owning class and parameter types** to understand it accurately.
 
-### Ví dụ mất cách viết nguồn khi chuyển đổi
+### Example of Losing Original Formatting During Conversion
 
-Giả sử dữ liệu bên ngoài có giá trị `"0042"`. Chuyển sang số làm mất **hai số 0 đầu**, bởi số nguyên 42 không giữ thông tin hình thức chữ số ban đầu.
+Suppose external data has the value `"0042"`. Converting it to a number loses the **two leading zeros**, because the integer 42 retains no information about the original digit formatting.
 
-Tạo **`ValueConversionDemo.java`**:
+Create **`ValueConversionDemo.java`**:
 
 ```java
 public class ValueConversionDemo {
@@ -242,14 +242,14 @@ public class ValueConversionDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac -encoding UTF-8 ValueConversionDemo.java
 java ValueConversionDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 raw=0042
@@ -262,18 +262,18 @@ describedText=0042
 invalidNumber=true
 ```
 
-Giải thích:
+Explanation:
 
-- `parseInt("0042")` phân tích thành số `int` 42. `Integer.valueOf("0042")` phân tích và trả wrapper `Integer` 42.
-- `String.valueOf(parsed)` xây dựng văn bản từ **giá trị số**, nên thành `"42"`; không biết trước đó chuỗi chứa hai số 0 đầu.
-- `raw.describeConstable()` mô tả **chính String `"0042"`**; với `String`, mô tả là bản thân chuỗi và vẫn có hai số 0 đầu.
-- `Integer.parseInt("four")` ném `NumberFormatException`; đây là **lỗi chuyển đổi chuỗi thành số**, không liên quan đến `Optional.empty()` của `Constable`.
+- `parseInt("0042")` parses into `int` 42. `Integer.valueOf("0042")` parses and returns wrapper `Integer` 42.
+- `String.valueOf(parsed)` constructs text from the **numeric value**, yielding `"42"`; it has no knowledge that the original string had two leading zeros.
+- `raw.describeConstable()` describes **the `String` `"0042"` itself**; for `String`, the description is the string itself and still preserves the two leading zeros.
+- `Integer.parseInt("four")` throws `NumberFormatException`; this is a **string-to-number conversion error**, unrelated to `Constable`'s `Optional.empty()`.
 
-Nếu bạn xử lý **mã học viên, mã bưu chính, mã hóa đơn** có số 0 đầu mang ý nghĩa, hãy giữ kiểu `String` và **không tự động dùng `parseInt`** chỉ vì ký tự đều là chữ số.
+If you handle **student IDs, postal codes, or invoice numbers** where leading zeros carry meaning, keep them as `String` and **do not automatically call `parseInt`** merely because all characters are digits.
 
-## 7. Một `String` làm descriptor của chính nó có phải chuyển kiểu không?
+## 7. Is a `String` Serving as Its Own Descriptor a Type Conversion?
 
-Không. Theo API hiện hành, `String` và `Integer` đều hiện thực **cả `Constable` lẫn `ConstantDesc`**. Điều đó cho phép chúng đóng vai trò **giá trị** và **mô tả danh nghĩa của giá trị đó** trong cơ chế JVM.
+No. Under current APIs, `String` and `Integer` implement **both `Constable` and `ConstantDesc`**. That allows them to serve as both **the value** and **the nominal description of that value** within the JVM model.
 
 ```java
 String s = "hello";
@@ -281,9 +281,9 @@ String desc = s.describeConstable().orElseThrow();
 boolean sameText = s.equals(desc);
 ```
 
-`sameText` là `true`. Thế nhưng kết luận đúng là "`describeConstable` cung cấp mô tả thành công; ở kiểu `String`, mô tả là chính chuỗi đó". Không nên nói "nó đã chuyển `String` sang một kiểu descriptor mới có văn bản giống hệt".
+`sameText` is `true`. Yet the accurate statement is "`describeConstable` succeeded in providing a description; for `String`, the description is that string itself". Do not say "it converted the `String` to a new descriptor type with identical text".
 
-So sánh:
+Compare:
 
 ```java
 String original = "0042";
@@ -292,15 +292,15 @@ int numeric = Integer.parseInt(original);
 String converted = String.valueOf(numeric);
 ```
 
-- `descriptor` còn là `"0042"`, vì mô tả hằng số của `String` này giữ nguyên giá trị nguồn.
-- `numeric` là `int` 42.
-- `converted` là `"42"`, phản ánh giá trị số đã phân tích.
+- `descriptor` remains `"0042"`, because this `String`'s constant description preserves the original value.
+- `numeric` is `int` 42.
+- `converted` is `"42"`, reflecting the parsed numeric value.
 
-Đó là một cách trực quan để thấy **mô tả hằng số** và **chuyển đổi giá trị** thuộc hai loại hành vi khác nhau.
+This is a direct way to see that **constant descriptions** and **value conversions** belong to two different categories of behavior.
 
-### `ConstantDesc` và việc giải mô tả
+### `ConstantDesc` and Resolving Descriptions
 
-Một `ConstantDesc` có phương thức:
+A `ConstantDesc` has the method:
 
 ```java
 Object resolveConstantDesc(
@@ -308,22 +308,22 @@ Object resolveConstantDesc(
         throws ReflectiveOperationException;
 ```
 
-Đây là chữ ký **khái quát theo interface**; các kiểu con có thể khai báo kiểu trả về cụ thể hơn.
+This is the **general interface signature**; subtypes may declare more specific return types.
 
-- Với `String`, `Integer` và một số giá trị tĩnh tương tự, lời giải descriptor về cơ bản trả lại giá trị được mô tả.
-- Với `ClassDesc`, kết quả liên quan đến kiểu `Class<?>` trong ngữ cảnh nạp lớp và quyền truy cập.
-- Với `EnumDesc` hoặc dynamic constants, việc giải descriptor có thể dựa vào bootstrap method và thông tin lớp liên quan.
-- Việc có descriptor **không đảm bảo** resolve luôn thành công trong **mọi** class loader hoặc môi trường khác nhau.
+- For `String`, `Integer`, and similar static values, resolving the descriptor essentially returns the described value.
+- For `ClassDesc`, the result involves a `Class<?>` within the class-loading and access-control context.
+- For `EnumDesc` or dynamic constants, resolution may rely on bootstrap methods and associated class information.
+- Having a descriptor **does not guarantee** resolution will succeed in **every** class loader or environment.
 
-Hãy coi `resolveConstantDesc` là thao tác của **API mô hình JVM**, không phải phương thức parse dữ liệu người dùng.
+Treat `resolveConstantDesc` as a **JVM model API** operation, not a user-data parsing method.
 
-## 8. "Hằng số" ở đây không đồng nghĩa với từ khóa `final`
+## 8. "Constant" Here Is Not Synonymous with the `final` Keyword
 
-Trong Java, từ **hằng số** xuất hiện ở nhiều ngữ cảnh:
+In Java, the word **constant** appears in multiple contexts:
 
-- `final int count = 10;`: biến không thể được **gán lại** sau khi khởi tạo đúng quy tắc của ngôn ngữ. Trường hợp cụ thể có thể là *constant variable* theo JLS nếu thỏa kiểu và constant expression.
-- `static final int LIMIT = 10;`: mẫu khai báo hằng số số học quen thuộc; vẫn phải phân biệt những trường hợp không thỏa điều kiện constant expression.
-- `Constable` / `ConstantDesc`: API **mô tả hằng số nạp được của JVM**. Khả năng tạo descriptor không phải một cách khai báo biến `final`, không biến mọi instance thành bất biến, cũng không phải cơ chế lưu dữ liệu lâu dài.
+- `final int count = 10;`: a variable that cannot be **reassigned** after initialization under language rules. Specific cases may qualify as a *constant variable* per the JLS if they satisfy type and constant-expression rules.
+- `static final int LIMIT = 10;`: a familiar pattern for declaring numeric constants; cases that do not meet constant-expression rules must still be distinguished.
+- `Constable` / `ConstantDesc`: an API for **describing JVM loadable constants**. Being able to produce a descriptor is not a way to declare `final` variables, does not make arbitrary instances immutable, and is not a long-term data storage mechanism.
 
 ```java
 final String name = "Java";
@@ -331,9 +331,9 @@ String other = String.valueOf(123);
 boolean canDescribe = name.describeConstable().isPresent();
 ```
 
-`final` chỉ nói tới **ràng buộc gán lại** của biến `name`. Việc `name` có thể tạo descriptor là nhờ **kiểu và instance `String`**, không phải vì từ khóa `final`.
+`final` only expresses a **reassignment constraint** on the `name` variable. `name` can produce a descriptor because of the **`String` type and instance**, not because of the `final` keyword.
 
-Ngược lại, một instance `String` **không được lưu trong biến `final`** vẫn có `describeConstable()`:
+Conversely, a `String` instance **not stored in a `final` variable** still has `describeConstable()`:
 
 ```java
 String current = "first";
@@ -341,19 +341,19 @@ current = "second";
 boolean present = current.describeConstable().isPresent();
 ```
 
-Giá trị `present` là `true`, vì giá trị String hiện tại vẫn có thể tự mô tả.
+`present` is `true`, because the current `String` value can still describe itself.
 
-## 9. Khi nào nên dùng API nào?
+## 9. When Should You Use Which API?
 
-**Đọc/ghi classfile hoặc phát sinh bytecode:** dùng `ClassDesc`, `MethodTypeDesc`, `ConstantDesc` và các API liên quan khi cần biểu diễn toán hạng hằng số hoặc tên kiểu theo chuẩn JVM. `describeConstable()` có thể giúp thu descriptor từ instance hiện có.
+**Reading/writing classfiles or generating bytecode:** use `ClassDesc`, `MethodTypeDesc`, `ConstantDesc`, and related APIs when representing constant operands or type names per JVM standards. `describeConstable()` can help extract descriptors from existing instances.
 
-**Hiển thị số lượng sản phẩm hoặc điểm số trên giao diện:** dùng `String.valueOf`, `String.format` hoặc API định dạng locale tương ứng. Đừng tạo descriptor chỉ để lấy chữ số rồi in.
+**Displaying item counts or scores in a UI:** use `String.valueOf`, `String.format`, or locale-aware formatting APIs. Do not create descriptors just to obtain digits to print.
 
-**Nhận số từ form hoặc file CSV:** dùng `Integer.parseInt` hoặc `Integer.valueOf`, kiểm tra định dạng đầu vào và xử lý `NumberFormatException`. Đây là một bước phân tích dữ liệu thực sự.
+**Reading numbers from forms or CSV files:** use `Integer.parseInt` or `Integer.valueOf`, validate input format, and handle `NumberFormatException`. This is genuine data parsing.
 
-**Tìm giá trị enum từ văn bản tin cậy:** dùng `Enum.valueOf(Status.class, "DONE")` hoặc `Status.valueOf("DONE")`, với tên chính xác và xử lý lỗi nếu không tồn tại. `Enum.EnumDesc` phục vụ mô tả danh nghĩa; nó không thay thế API chuyển tên người dùng thành enum theo nhu cầu thông thường.
+**Looking up an enum value from trusted text:** use `Enum.valueOf(Status.class, "DONE")` or `Status.valueOf("DONE")` with the exact name, handling errors if it does not exist. `Enum.EnumDesc` is for nominal descriptions; it does not replace everyday name-to-enum lookup APIs.
 
-**Muốn biết một instance có thể được mô tả hay không:** dùng `describeConstable()` và kiểm tra `Optional`:
+**Checking whether an instance can be described:** call `describeConstable()` and inspect the `Optional`:
 
 ```java
 import java.lang.constant.Constable;
@@ -369,35 +369,35 @@ class DescribeCheck {
 }
 ```
 
-Đây là lớp **minh họa không có `main`**. Phương thức không cần tự ép kiểu kết quả sang `String` hay `Integer`. Nếu cần dùng descriptor, hãy kiểm tra kiểu cụ thể và mục tiêu xử lý thay vì gọi `toString()` rồi suy đoán nội dung.
+This is an **illustrative class without `main`**. The method does not need to cast the result to `String` or `Integer`. When you actually need to use a descriptor, check its concrete type and purpose rather than calling `toString()` and guessing its contents.
 
-## 10. Các lỗi hay gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách hiểu/cách sửa |
+| Mistake | Consequence | Proper understanding / fix |
 | --- | --- | --- |
-| Cho rằng `describeConstable()` trả chuỗi để in | Kiểu trả về thường là `Optional` chứa một descriptor | Dùng `String.valueOf`/`toString` nếu mục đích là biểu diễn văn bản |
-| Cho rằng `describeConstable()` parse một `String` thành số | `"0042".describeConstable()` vẫn mô tả **String `"0042"`** | Dùng `Integer.parseInt`/`Integer.valueOf` để phân tích số |
-| Khẳng định mọi `Constable` luôn có descriptor | Một số instance có thể trả `Optional.empty()` | Kiểm tra `isPresent` hoặc xử lý nhánh rỗng |
-| Gọi `optional.get()` khi chưa biết trạng thái | Có thể ném `NoSuchElementException` | Dùng `ifPresent`, `map`, `orElseThrow` trong trường hợp phù hợp |
-| Ép mọi `ConstantDesc` sang `String` | `ClassDesc`, `EnumDesc` và nhiều loại khác không phải `String` | Tôn trọng kiểu descriptor cụ thể hoặc dùng interface tổng quát |
-| Tưởng `final` làm mọi đối tượng trở thành `Constable` | `final` nói về gán lại, không nói về khả năng mô tả JVM constant | Xem kiểu có hiện thực `Constable` và instance có descriptor hay không |
-| Dùng `==` để so sánh hai wrapper có cùng số | Có thể phụ thuộc identity/cache thay vì bằng nhau về giá trị | Dùng `equals` cho đối tượng hoặc unbox có chủ đích |
-| Dùng `Integer.parseInt` cho mã có số 0 đầu | Mất cách viết ban đầu của mã | Giữ `String` nếu số 0 đầu có ý nghĩa |
-| Gọi resolve với descriptor tùy ý và giả định luôn thành công | Có thể thất bại vì tên lớp, class loader hoặc quyền truy cập | Kiểm soát nguồn descriptor, dùng `Lookup` phù hợp và xử lý lỗi |
-| Dùng `toString` của descriptor làm định dạng lưu trữ bền vững | Không phải mọi `toString` đều là serialization contract | Dùng API cấu trúc chính thức và giao thức lưu trữ được quy định |
+| Assuming `describeConstable()` returns a printable string | Return type is usually an `Optional` holding a descriptor | Use `String.valueOf`/`toString` when the goal is text representation |
+| Assuming `describeConstable()` parses a `String` into a number | `"0042".describeConstable()` still describes **the `String` `"0042"`** | Use `Integer.parseInt`/`Integer.valueOf` to parse numbers |
+| Claiming every `Constable` always has a descriptor | Some instances can return `Optional.empty()` | Check `isPresent` or handle the empty branch |
+| Calling `optional.get()` without checking state | May throw `NoSuchElementException` | Use `ifPresent`, `map`, or `orElseThrow` appropriately |
+| Casting every `ConstantDesc` to `String` | `ClassDesc`, `EnumDesc`, and many others are not `String` | Respect the specific descriptor type or use the general interface |
+| Thinking `final` makes any object `Constable` | `final` governs reassignment, not JVM constant describability | Check whether the type implements `Constable` and the instance yields a descriptor |
+| Using `==` to compare two wrappers with the same number | May depend on identity/caching instead of value equality | Use `equals` for objects or unbox intentionally |
+| Using `Integer.parseInt` on codes with leading zeros | Loses original formatting of the code | Keep as `String` when leading zeros carry meaning |
+| Calling resolve on arbitrary descriptors assuming it always succeeds | Can fail due to class name, class loader, or access permissions | Control descriptor sources, use an appropriate `Lookup`, and handle errors |
+| Using descriptor `toString` as a durable storage format | Not every `toString` is a serialization contract | Use official structural APIs and defined storage protocols |
 
-### Ngoại lệ và cách xử lý thực tế
+### Exceptions and Practical Handling
 
-- `NumberFormatException`: văn bản không thể được phân tích thành số hợp lệ, ví dụ `Integer.parseInt("abc")`.
-- `IllegalArgumentException`: có thể xuất hiện với tên enum không tồn tại khi dùng `valueOf`, hoặc đầu vào descriptor không hợp lệ khi tạo mô tả.
-- `ReflectiveOperationException`: có thể xuất hiện trong quá trình `resolveConstantDesc` vì không thể giải quyết một phần mô tả theo ngữ cảnh lookup.
-- `NoSuchElementException`: có thể phát sinh nếu lấy giá trị từ `Optional` rỗng mà không xử lý trạng thái.
+- `NumberFormatException`: text cannot be parsed into a valid number, e.g. `Integer.parseInt("abc")`.
+- `IllegalArgumentException`: can occur with a non-existent enum name in `valueOf`, or invalid descriptor inputs when constructing descriptions.
+- `ReflectiveOperationException`: can occur during `resolveConstantDesc` when part of a description cannot be resolved under the lookup context.
+- `NoSuchElementException`: can occur if extracting from an empty `Optional` without checking its state.
 
-Đừng tự động bắt mọi exception rồi in `null`: mỗi tình huống phản ánh **hợp đồng API khác nhau** và nên có phương án báo lỗi hoặc xử lý phù hợp.
+Do not blindly catch every exception and print `null`: each case reflects a **different API contract** and should have appropriate error reporting or handling.
 
-## 11. Bài tập thực hành có đáp án
+## 11. Practice Exercises with Answers
 
-**Bài 1.** Với `String raw = "0009";`, hãy dự đoán kết quả:
+**Exercise 1.** Given `String raw = "0009";`, predict the output:
 
 ```java
 String raw = "0009";
@@ -405,63 +405,63 @@ System.out.println(raw.describeConstable().orElseThrow());
 System.out.println(String.valueOf(Integer.parseInt(raw)));
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```text
 0009
 9
 ```
 
-Dòng đầu mô tả String giữ nguyên; dòng sau parse thành số rồi chuyển lại thành văn bản nên mất các số 0 đầu.
+The first line describes the `String` verbatim; the second parses it into a number and converts back to text, dropping the leading zeros.
 
-**Bài 2.** `String.class.describeConstable()` trả về `Optional<String>` hay `Optional<ClassDesc>`?
+**Exercise 2.** Does `String.class.describeConstable()` return `Optional<String>` or `Optional<ClassDesc>`?
 
-**Đáp án:** `Optional<ClassDesc>`. Descriptor mô tả **kiểu lớp `String`**, không phải một instance String chứa văn bản.
+**Answer:** `Optional<ClassDesc>`. The descriptor describes **the `String` class type**, not a `String` instance containing text.
 
-**Bài 3.** Tại sao không thể mặc định `someConstable.describeConstable().get()` luôn thành công?
+**Exercise 3.** Why can you not assume `someConstable.describeConstable().get()` always succeeds?
 
-**Đáp án:** `Constable` cho phép `Optional.empty()` khi instance không thể tạo nominal descriptor. Cần xử lý trường hợp thiếu mô tả.
+**Answer:** `Constable` permits `Optional.empty()` when an instance cannot produce a nominal descriptor. Handle the missing-descriptor case.
 
-**Bài 4.** Đầu vào form là `"24"` và bạn cần làm phép cộng 1. Chọn API phù hợp nhất?
+**Exercise 4.** A form input is `"24"` and you need to add 1 to it. Which API fits best?
 
 ```java
 int age = Integer.parseInt("24");
 int next = age + 1; // 25
 ```
 
-Dùng `parseInt` vì yêu cầu là chuyển văn bản thành số, không phải mô tả constant pool.
+Use `parseInt` because the requirement is converting text to a number, not describing a constant pool entry.
 
-**Bài 5.** `Integer.valueOf("17")` và `String.valueOf(17)` trả về cùng kiểu không?
+**Exercise 5.** Do `Integer.valueOf("17")` and `String.valueOf(17)` return the same type?
 
-**Đáp án:** Không. Dòng đầu trả `Integer` (giá trị số dạng wrapper), dòng sau trả `String` (văn bản `"17"`).
+**Answer:** No. The first returns `Integer` (a boxed numeric value), while the second returns `String` (the text `"17"`).
 
-**Bài 6.** `String.class.describeConstable().orElseThrow().descriptorString()` cho giá trị gì?
+**Exercise 6.** What value does `String.class.describeConstable().orElseThrow().descriptorString()` produce?
 
-**Đáp án:** `Ljava/lang/String;`, là **descriptor kiểu trường của JVM**; `String.class.getName()` mới cho tên lớp dạng `java.lang.String`.
+**Answer:** `Ljava/lang/String;`, which is a **JVM field type descriptor**; `String.class.getName()` gives the class name `java.lang.String`.
 
-**Bài 7.** Khi nào cần gọi `resolveConstantDesc(MethodHandles.lookup())`?
+**Exercise 7.** When should you call `resolveConstantDesc(MethodHandles.lookup())`?
 
-**Đáp án:** Khi thật sự cần **giải một nominal descriptor thành giá trị hoặc thực thể JVM**, trong ngữ cảnh class loader và quyền truy cập thích hợp. Không dùng nó như bước thay thế `valueOf`, `parseInt` hay `toString`.
+**Answer:** When you genuinely need to **resolve a nominal descriptor into a JVM value or entity** within an appropriate class-loader and access context. Do not use it as a substitute for `valueOf`, `parseInt`, or `toString`.
 
 ### Checklist
 
-- [ ] Tôi giải thích được `Constable`, `ConstantDesc` và `describeConstable()`.
-- [ ] Tôi biết `describeConstable()` trả `Optional` và đôi khi không có descriptor.
-- [ ] Tôi biết tại sao `String`, `Integer` có thể là descriptor của chính mình.
-- [ ] Tôi phân biệt `ClassDesc`, `EnumDesc` và các descriptor chuyên biệt.
-- [ ] Tôi biết khi nào cần `resolveConstantDesc` và vai trò của `MethodHandles.Lookup`.
-- [ ] Tôi dùng `String.valueOf`, `Integer.valueOf`, `parseInt` cho đúng kiểu đầu ra mong muốn.
-- [ ] Tôi hiểu khác biệt giữa mô tả JVM constant, chuyển đổi kiểu và từ khóa `final`.
-- [ ] Tôi không dùng `describeConstable()` như phương thức hiển thị hoặc parse dữ liệu.
+- [ ] I can explain `Constable`, `ConstantDesc`, and `describeConstable()`.
+- [ ] I know `describeConstable()` returns `Optional` and sometimes has no descriptor.
+- [ ] I know why `String` and `Integer` can serve as descriptors of themselves.
+- [ ] I can distinguish `ClassDesc`, `EnumDesc`, and specialized descriptors.
+- [ ] I know when `resolveConstantDesc` is needed and the role of `MethodHandles.Lookup`.
+- [ ] I use `String.valueOf`, `Integer.valueOf`, and `parseInt` for the exact output type desired.
+- [ ] I understand the difference between JVM constant descriptions, type conversions, and the `final` keyword.
+- [ ] I do not use `describeConstable()` as a display or data-parsing method.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Java SE 25 — Package `java.lang.constant`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/package-summary.html): mục đích, nominal descriptors và hệ thống `ConstantDesc`.
-2. [Java SE 25 — Interface `Constable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/Constable.html): `describeConstable()` và trường hợp `Optional.empty()`.
-3. [Java SE 25 — Interface `ConstantDesc`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/ConstantDesc.html): mô tả hằng số có thể nạp và `resolveConstantDesc`.
-4. [Java SE 25 — `String` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `describeConstable`, `valueOf` và chuyển chuỗi.
-5. [Java SE 25 — `Integer` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): `describeConstable`, `parseInt`, `valueOf`.
-6. [Java SE 25 — `ClassDesc` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/ClassDesc.html): kiểu descriptor, `descriptorString` và resolve.
-7. [JVM Specification 25, `4.4](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.4): cấu trúc constant pool trong class file.
+1. [Java SE 25 — Package `java.lang.constant`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/package-summary.html): purpose, nominal descriptors, and the `ConstantDesc` system.
+2. [Java SE 25 — Interface `Constable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/Constable.html): `describeConstable()` and `Optional.empty()` cases.
+3. [Java SE 25 — Interface `ConstantDesc`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/ConstantDesc.html): loadable constant descriptions and `resolveConstantDesc`.
+4. [Java SE 25 — `String` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `describeConstable`, `valueOf`, and string conversions.
+5. [Java SE 25 — `Integer` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): `describeConstable`, `parseInt`, and `valueOf`.
+6. [Java SE 25 — `ClassDesc` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/constant/ClassDesc.html): descriptor types, `descriptorString`, and resolution.
+7. [JVM Specification 25, `4.4`](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.4): constant pool structure in class files.
 
-**Kết luận:** `describeConstable()` trả về **mô tả hằng số danh nghĩa** nếu tạo được; nó thuộc hệ thống biểu diễn giá trị và liên kết của JVM. `valueOf(...)`, `parseInt(...)` và `toString()` phục vụ **chuyển đổi hoặc biểu diễn giá trị**. Hãy chọn API theo kiểu đầu vào, kiểu đầu ra và nhu cầu thực tế, thay vì chỉ nhìn tên “hằng số” hoặc “giá trị”.
+**Conclusion:** `describeConstable()` returns a **nominal constant descriptor** if one can be created; it belongs to the JVM value-representation and linking model. `valueOf(...)`, `parseInt(...)`, and `toString()` serve **value conversion or representation**. Choose the API based on input type, output type, and actual purpose rather than just looking at the words "constant" or "value".

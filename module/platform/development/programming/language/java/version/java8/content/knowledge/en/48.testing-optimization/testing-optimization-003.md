@@ -1,13 +1,13 @@
-# Đối chiếu vòng lặp với Stream tuần tự và song song trong Java
+# Comparing Loops with Sequential and Parallel Streams in Java
 
-> **Module:** Java 8 — **Kiểm thử và tối ưu**. Bài học so sánh ba cách xử lý cùng một tập dữ liệu: **vòng lặp for**, **Stream tuần tự (stream())** và **Stream song song (parallelStream() hoặc parallel())**. Trọng tâm là giữ nguyên kết quả và semantics trước khi đo hiệu năng; hiểu chi phí pipeline, boxing, phân tách dữ liệu, kết hợp kết quả, ordering và contention; chọn cách phù hợp với workload thực tế; và benchmark đúng bằng **JMH**. Các API Stream từ Java 8 vẫn được sử dụng trong Java hiện hành.
+> **Module:** Java 8 — **Testing and Optimization**. This lesson compares three ways to process the same dataset: **for loops**, **sequential Streams (`stream()`)**, and **parallel Streams (`parallelStream()` or `parallel()`)**. The focus is on preserving identical results and semantics before measuring performance; understanding pipeline costs, boxing, data splitting, result combining, ordering, and contention; choosing the approach suited to the real workload; and benchmarking properly with **JMH**. Stream APIs from Java 8 remain in use in current Java versions.
 
-## 1. Vì sao cần so sánh ba cách?
+## 1. Why compare the three approaches?
 
-Cùng một yêu cầu — lọc các số chẵn rồi tính tổng một phép biến đổi — có thể viết theo ba phong cách:
+The same requirement—filtering even numbers and summing a transformation—can be written in three styles:
 
 ~~~java
-// 1. Vòng lặp
+// 1. Loop
 long sum = 0L;
 for (int value : values) {
     if ((value & 1) == 0) {
@@ -17,7 +17,7 @@ for (int value : values) {
 ~~~
 
 ~~~java
-// 2. Stream tuần tự
+// 2. Sequential Stream
 long sum = values.stream()
         .filter(value -> (value & 1) == 0)
         .mapToLong(MyClass::score)
@@ -25,28 +25,28 @@ long sum = values.stream()
 ~~~
 
 ~~~java
-// 3. Stream song song
+// 3. Parallel Stream
 long sum = values.parallelStream()
         .filter(value -> (value & 1) == 0)
         .mapToLong(MyClass::score)
         .sum();
 ~~~
 
-Cả ba đều có thể đúng. Nhưng chúng khác nhau về cách diễn đạt, điều khiển luồng, chi phí runtime và cách tận dụng CPU:
+All three can be correct. However, they differ in expressiveness, control flow, runtime overhead, and CPU utilization:
 
-- **Vòng lặp:** chương trình điều khiển trực tiếp thứ tự duyệt và cập nhật biến cục bộ.
-- **Stream tuần tự:** mô tả pipeline filter–map–reduce; các phần tử được xử lý theo chế độ tuần tự.
-- **Stream song song:** runtime phân tách nguồn thành các phần, xử lý một số phần đồng thời rồi kết hợp kết quả.
+- **Loop:** the program directly controls traversal order and updates local variables.
+- **Sequential Stream:** describes a filter–map–reduce pipeline; elements are processed sequentially.
+- **Parallel Stream:** the runtime splits the source into chunks, processes portions concurrently, and combines the results.
 
-Không có quy tắc chung rằng vòng lặp luôn nhanh nhất, Stream luôn dễ tối ưu hơn, hoặc parallel stream luôn nhanh hơn. Kết quả phụ thuộc loại dữ liệu, số lượng phần tử, chi phí trên mỗi phần tử, khả năng phân tách nguồn, thứ tự cần giữ, số lõi CPU và tải của ứng dụng.
+There is no universal rule that loops are always fastest, Streams always optimize better, or parallel streams are always faster. The outcome depends on data type, element count, per-element cost, source splittability, ordering requirements, CPU core count, and application load.
 
-**Mục tiêu đúng của tối ưu:** trước tiên ba cách phải thực hiện cùng một công việc và trả kết quả đúng theo cùng một contract; sau đó mới đo hiệu năng trong điều kiện đại diện cho môi trường sử dụng.
+**The right optimization goal:** first ensure all three approaches perform the exact same work and return the right result under the same contract; only then measure performance under conditions representative of the target environment.
 
-## 2. Phân biệt Stream tuần tự và song song
+## 2. Distinguishing sequential and parallel Streams
 
-### 2.1. Stream là pipeline xử lý, không phải collection mới
+### 2.1. A Stream is a processing pipeline, not a new collection
 
-Stream không lưu trữ các phần tử như List hoặc Set. Nó truyền dữ liệu từ một source qua các operation:
+A Stream does not store elements like a `List` or `Set`. It conveys data from a source through operations:
 
 ~~~text
 Source
@@ -63,11 +63,11 @@ Terminal operation
 Result
 ~~~
 
-Các intermediate operations như **filter**, **map** và **distinct** trả về một Stream mới. Chúng thường lazy: pipeline chưa duyệt dữ liệu cho đến khi có terminal operation. Terminal operation như **sum**, **count**, **collect** hoặc **forEach** kích hoạt quá trình xử lý.
+Intermediate operations such as **filter**, **map**, and **distinct** return a new Stream. They are typically lazy: the pipeline does not traverse data until a terminal operation is invoked. A terminal operation such as **sum**, **count**, **collect**, or **forEach** triggers execution.
 
-Một Stream đã thực hiện terminal operation thì được xem là đã tiêu thụ; muốn xử lý lại cùng source, tạo Stream mới từ source đó. Không tái sử dụng cùng một Stream instance cho nhiều lần đo.
+Once a Stream has executed a terminal operation, it is considered consumed; to process the same source again, create a new Stream from that source. Do not reuse the same Stream instance across multiple measurements.
 
-### 2.2. Stream tuần tự
+### 2.2. Sequential Stream
 
 ~~~java
 long total = values.stream()
@@ -76,11 +76,11 @@ long total = values.stream()
         .sum();
 ~~~
 
-**Collection.stream()** tạo Stream tuần tự. Các phần tử được xử lý theo chế độ sequential; Stream không tự chia công việc cho nhiều worker threads.
+**`Collection.stream()`** creates a sequential Stream. Elements are processed sequentially; the Stream does not automatically split work across multiple worker threads.
 
-Stream tuần tự vẫn có pipeline abstraction, laziness, primitive streams và terminal operations. Nó không đồng nghĩa với parallelism.
+A sequential Stream still provides pipeline abstraction, laziness, primitive streams, and terminal operations. It is not synonymous with parallelism.
 
-### 2.3. Stream song song
+### 2.3. Parallel Stream
 
 ~~~java
 long total = values.parallelStream()
@@ -89,7 +89,7 @@ long total = values.parallelStream()
         .sum();
 ~~~
 
-**Collection.parallelStream()** tạo Stream ở chế độ parallel. Một cách khác là:
+**`Collection.parallelStream()`** creates a Stream in parallel mode. Another way is:
 
 ~~~java
 long total = values.stream()
@@ -99,88 +99,88 @@ long total = values.stream()
         .sum();
 ~~~
 
-**BaseStream.parallel()** chuyển mode của pipeline sang parallel. **sequential()** có thể chuyển lại sang sequential. Mode được đặt gần nhất áp dụng cho toàn pipeline khi terminal operation chạy; không nên nghĩ mỗi stage có một pool hay một mode độc lập.
+**`BaseStream.parallel()`** switches the pipeline mode to parallel. **`sequential()`** can switch it back to sequential. The most recently set mode applies to the entire pipeline when the terminal operation runs; do not think of each stage as having its own independent pool or mode.
 
-Có thể kiểm tra mode:
+You can check the mode:
 
 ~~~java
 boolean parallel = values.parallelStream().isParallel();
 ~~~
 
-### 2.4. Parallel không có nghĩa mỗi phần tử có một thread riêng
+### 2.4. Parallel does not mean one thread per element
 
-Runtime chia nguồn thành các phần nhỏ hơn, lập task và phân phối công việc. Nhiều phần tử có thể được xử lý trên cùng worker thread; một phần tử không được bảo đảm gắn với một thread cố định.
+The runtime divides the source into smaller parts, schedules tasks, and distributes work. Many elements may be processed on the same worker thread; an element is not guaranteed to be bound to a fixed thread.
 
-Không viết code dựa vào giả định:
+Do not write code assuming:
 
-- Mỗi phần tử chạy trên một thread mới.
-- Các phần tử được xử lý theo thứ tự đầu vào.
-- Một lambda luôn chạy trên cùng thread.
-- parallelStream() luôn dùng toàn bộ CPU cores.
-- Số task luôn bằng số phần tử hoặc số cores.
+- Each element runs on a new thread.
+- Elements are processed in input order.
+- A lambda always runs on the same thread.
+- `parallelStream()` always uses all CPU cores.
+- The number of tasks always equals the element count or core count.
 
-Đó không phải các bảo đảm của Stream API.
+Those are not guarantees of the Stream API.
 
-## 3. So sánh tổng quan
+## 3. High-level comparison
 
-| Tiêu chí | for loop | Sequential Stream | Parallel Stream |
+| Criterion | for loop | Sequential Stream | Parallel Stream |
 | --- | --- | --- | --- |
-| Cách diễn đạt | Imperative, điều khiển từng bước | Declarative pipeline | Declarative pipeline có parallel execution |
-| Thứ tự duyệt | Code kiểm soát trực tiếp | Theo semantics của source/operation | Có thể xử lý song song; encounter order vẫn phụ thuộc operation |
-| Chi phí điều phối | Thường thấp, không cần chia task | Có pipeline machinery | Có thêm splitting, scheduling, merging |
-| Điều khiển break/continue | Trực tiếp | Dùng short-circuit operations hoặc cấu trúc khác | Short-circuit có thể cần phối hợp các task |
-| Shared mutable state | Có thể dùng local state đơn giản | Có thể dùng local state trong loop/pipeline | Phải tránh race và contention |
-| Tận dụng nhiều cores | Không tự động | Không | Có thể |
-| Phù hợp với công việc CPU độc lập | Có | Có | Có thể có lợi nếu workload đủ lớn |
-| Công việc I/O blocking | Có thể điều khiển bằng executor phù hợp | Tuần tự, dễ kiểm soát | Thường không phải lựa chọn mặc định |
-| Độ rõ ràng | Tốt cho logic nhiều nhánh | Tốt cho biến đổi dữ liệu | Tốt nếu pipeline stateless và reduction hợp lệ |
-| Kết quả hiệu năng | Phụ thuộc workload/JIT | Phụ thuộc workload/JIT | Phụ thuộc thêm phân tách, scheduling và contention |
+| Expressiveness | Imperative, step-by-step control | Declarative pipeline | Declarative pipeline with parallel execution |
+| Traversal order | Directly controlled by code | Follows source/operation semantics | Can process concurrently; encounter order still depends on operation |
+| Coordination cost | Usually low, no task splitting | Has pipeline machinery | Adds splitting, scheduling, merging |
+| break/continue control | Direct | Uses short-circuit operations or different structures | Short-circuiting may require coordinating tasks |
+| Shared mutable state | Can use simple local state | Can use local state in loops/pipelines | Must avoid races and contention |
+| Multi-core utilization | Not automatic | No | Possible |
+| Fit for independent CPU work | Yes | Yes | Potentially beneficial if workload is large enough |
+| Fit for blocking I/O | Can be managed with an appropriate executor | Sequential, easy to control | Usually not the default choice |
+| Clarity | Good for multi-branch logic | Good for data transformations | Good if pipeline is stateless and reduction is valid |
+| Performance outcome | Depends on workload/JIT | Depends on workload/JIT | Also depends on splitting, scheduling, and contention |
 
-### 3.1. Khi nào vòng lặp là lựa chọn tốt?
+### 3.1. When is a loop a good choice?
 
-Vòng lặp thường phù hợp khi:
+Loops are often appropriate when:
 
-- Logic có nhiều nhánh, break, continue, return hoặc trạng thái cục bộ phức tạp.
-- Cần dừng ngay theo một điều kiện đặc biệt.
-- Muốn điều khiển rõ ràng index, buffer hoặc cập nhật nhiều biến.
-- Đang xử lý primitive arrays với phép toán đơn giản.
-- Pipeline Stream làm code khó đọc hơn.
-- Đo đạc cho thấy loop phù hợp hơn với hot path.
+- Logic involves multiple branches, `break`, `continue`, `return`, or complex local state.
+- You need to stop immediately on a special condition.
+- You want explicit control over indices, buffers, or updating multiple variables.
+- You are processing primitive arrays with simple operations.
+- A Stream pipeline makes the code harder to read.
+- Measurements show a loop performs better on a hot path.
 
-Không nên chọn vòng lặp chỉ vì một niềm tin chung rằng loop luôn nhanh hơn Stream.
+Do not choose a loop solely out of a blanket belief that loops are always faster than Streams.
 
-### 3.2. Khi nào Stream tuần tự phù hợp?
+### 3.2. When is a sequential Stream suitable?
 
-Sequential Stream phù hợp khi:
+Sequential Streams are suitable when:
 
-- Bài toán tự nhiên là filter–map–reduce.
-- Pipeline ngắn, stateless và dễ đọc.
-- Muốn dùng Optional, primitive streams, collectors hoặc short-circuit operations.
-- Không cần tận dụng nhiều CPU cores.
-- Workload nhỏ hoặc overhead của parallel execution không đáng đánh đổi.
+- The problem naturally fits filter–map–reduce.
+- The pipeline is short, stateless, and readable.
+- You want to leverage `Optional`, primitive streams, collectors, or short-circuit operations.
+- Utilizing multiple CPU cores is unnecessary.
+- The workload is small or parallel execution overhead is not worth the trade-off.
 
-### 3.3. Khi nào Parallel Stream đáng thử?
+### 3.3. When is a Parallel Stream worth trying?
 
-Parallel Stream đáng thử khi:
+A Parallel Stream is worth trying when:
 
-- Có đủ dữ liệu để bù chi phí phân tách và kết hợp.
-- Mỗi phần tử có công việc CPU đáng kể.
-- Công việc giữa các phần tử độc lập.
-- Nguồn có thể chia thành các phần cân bằng.
-- Phép tổng hợp có thể kết hợp đúng.
-- Không có shared mutable state gây race hoặc contention.
-- Ứng dụng còn CPU capacity và common execution resources không bị quá tải.
+- There is enough data to offset splitting and combining overhead.
+- Each element performs substantial CPU work.
+- Work across elements is independent.
+- The source splits into balanced chunks.
+- The aggregation operation combines properly.
+- There is no shared mutable state causing races or contention.
+- The application has spare CPU capacity and shared execution resources are not overloaded.
 
-Dù đáp ứng các điều kiện này, vẫn phải benchmark và kiểm tra trên workload thật.
+Even when these conditions hold, you still must benchmark and verify against real workloads.
 
-## 4. Giữ cùng semantics khi đối chiếu
+## 4. Keeping identical semantics when comparing
 
-So sánh hiệu năng sẽ vô nghĩa nếu ba cách làm khác công việc.
+Performance comparisons are meaningless if the three approaches do different work.
 
-Ví dụ không công bằng:
+Unfair example:
 
 ~~~java
-// Loop chỉ cộng các số dương.
+// Loop only sums positive numbers.
 long loopSum = 0L;
 for (int value : values) {
     if (value > 0) {
@@ -188,25 +188,25 @@ for (int value : values) {
     }
 }
 
-// Stream cộng tất cả số.
+// Stream sums all numbers.
 long streamSum = values.stream()
         .mapToLong(Integer::longValue)
         .sum();
 ~~~
 
-Hai kết quả không thể so sánh vì điều kiện lọc khác nhau.
+The two results cannot be compared because the filter conditions differ.
 
-Một đối chiếu đúng phải thống nhất:
+A fair comparison must unify:
 
-1. Cùng source và cùng dữ liệu.
-2. Cùng điều kiện lọc.
-3. Cùng phép biến đổi trên mỗi phần tử.
-4. Cùng kiểu số và overflow policy.
-5. Cùng cách xử lý null/invalid values.
-6. Cùng yêu cầu về thứ tự.
-7. Cùng cách tổng hợp và kết quả quan sát được.
+1. Same source and same data.
+2. Same filter condition.
+3. Same per-element transformation.
+4. Same numeric types and overflow policy.
+5. Same handling of null/invalid values.
+6. Same ordering requirements.
+7. Same aggregation and observable output.
 
-### 4.1. Dùng cùng một hàm xử lý phần tử
+### 4.1. Using the same element-processing function
 
 ~~~java
 private static long score(int value) {
@@ -219,9 +219,9 @@ private static long score(int value) {
 }
 ~~~
 
-Đây là hàm deterministic, không đọc/ghi shared state và tạo cùng kết quả với cùng input. Nó chỉ dùng làm workload CPU cho ví dụ, không phải thuật toán mã hóa hoặc hàm băm bảo mật.
+This is a deterministic function that reads/writes no shared state and produces identical outputs for identical inputs. It serves purely as a CPU workload for the example, not as a cryptographic algorithm or secure hash function.
 
-### 4.2. Loop trên List
+### 4.2. Loop over a List
 
 ~~~java
 long sum = 0L;
@@ -232,7 +232,7 @@ for (Integer value : values) {
 }
 ~~~
 
-### 4.3. Sequential Stream trên cùng List
+### 4.3. Sequential Stream over the same List
 
 ~~~java
 long sum = values.stream()
@@ -241,7 +241,7 @@ long sum = values.stream()
         .sum();
 ~~~
 
-### 4.4. Parallel Stream trên cùng List
+### 4.4. Parallel Stream over the same List
 
 ~~~java
 long sum = values.parallelStream()
@@ -250,11 +250,11 @@ long sum = values.parallelStream()
         .sum();
 ~~~
 
-Cả ba phiên bản dùng cùng List<Integer>, điều kiện số chẵn và score. Vì source là ArrayList, phép chia nguồn thường thuận lợi hơn các source có khả năng splitting kém.
+All three versions use the same `List<Integer>`, even-number filter, and `score`. Because the source is an `ArrayList`, splitting is generally more favorable than with poorly splitting sources.
 
-### 4.5. Primitive array và boxing
+### 4.5. Primitive arrays and boxing
 
-Nếu dữ liệu thực tế là int[], dùng primitive stream:
+If the actual data is `int[]`, use a primitive stream:
 
 ~~~java
 long sum = Arrays.stream(numbers)
@@ -264,21 +264,21 @@ long sum = Arrays.stream(numbers)
         .sum();
 ~~~
 
-IntStream xử lý primitive int, tránh boxing mỗi phần tử thành Integer như Stream<Integer>. Khi benchmark, đừng so loop trên int[] với Stream trên List<Integer> rồi kết luận chênh lệch chỉ do loop/Stream; kiểu source và boxing đã khác nhau.
+`IntStream` processes primitive `int` values, avoiding boxing each element into `Integer` as `Stream<Integer>` does. When benchmarking, do not compare a loop over `int[]` against a Stream over `List<Integer>` and conclude the difference comes solely from loop vs. Stream; the source types and boxing already differ.
 
-## 5. Parallel Stream hoạt động như thế nào?
+## 5. How does Parallel Stream work?
 
-### 5.1. Phân tách bằng Spliterator
+### 5.1. Splitting via Spliterator
 
-Stream source cung cấp Spliterator, một abstraction có khả năng:
+A Stream source provides a `Spliterator`, an abstraction capable of:
 
-- Duyệt từng phần tử.
-- Duyệt nhiều phần tử.
-- Ước lượng số phần tử còn lại.
-- Chia phần dữ liệu thành một Spliterator khác thông qua trySplit().
-- Công bố characteristics như ORDERED, SIZED, SUBSIZED, IMMUTABLE hoặc CONCURRENT khi phù hợp.
+- Traversing elements one by one.
+- Traversing remaining elements in bulk.
+- Estimating the remaining element count.
+- Splitting a portion of data into another `Spliterator` via `trySplit()`.
+- Declaring characteristics such as `ORDERED`, `SIZED`, `SUBSIZED`, `IMMUTABLE`, or `CONCURRENT` when applicable.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~text
              Original source
@@ -304,45 +304,45 @@ Mô hình khái quát:
                Final result
 ~~~
 
-Runtime có thể tiếp tục chia mỗi partition thành các phần nhỏ hơn. Sau khi xử lý, partial results được kết hợp để tạo kết quả cuối.
+The runtime can keep splitting each partition into smaller parts. After processing, partial results are combined to produce the final result.
 
-### 5.2. Chất lượng Spliterator ảnh hưởng khả năng song song
+### 5.2. Spliterator quality affects parallelizability
 
-Một nguồn tốt để parallelize thường có:
+A good source for parallelization generally has:
 
-- Kích thước có thể biết hoặc ước lượng tốt.
-- Cách chia cân bằng.
-- Chi phí trySplit() thấp.
-- Các phần dữ liệu độc lập và không cần copy quá nhiều.
-- Characteristics chính xác.
+- A known or well-estimated size.
+- Balanced splits.
+- Low `trySplit()` cost.
+- Independent data segments without excessive copying.
+- Accurate characteristics.
 
-Arrays và một số collection có thể cung cấp splitting hiệu quả. Nguồn tự tạo dựa trên iterator không biết kích thước hoặc có Spliterator chia không cân bằng có thể khiến một worker làm nhiều việc hơn các worker khác.
+Arrays and certain collections can provide efficient splitting. Custom sources backed by an unknown-size iterator or a `Spliterator` that splits unevenly can leave one worker doing far more work than others.
 
-Nếu một partition mất quá lâu, các worker khác có thể rảnh trong khi task cuối vẫn chưa xong. Chia nhiều task hơn không tự bảo đảm hiệu năng tốt; tạo quá nhiều task cũng có chi phí.
+If one partition takes too long, other workers may sit idle waiting on the last task. Splitting into more tasks does not automatically guarantee better performance; creating too many tasks also incurs overhead.
 
-### 5.3. Fork/Join và work stealing
+### 5.3. Fork/Join and work stealing
 
-Trong OpenJDK/Oracle JDK, parallel stream thường được thực thi bằng cơ chế fork/join. ForkJoinPool dùng work stealing: worker có thể lấy task đang chờ từ queue của worker khác để cân bằng công việc.
+In OpenJDK/Oracle JDK, parallel streams are typically executed via the fork/join mechanism. `ForkJoinPool` uses work stealing: an idle worker can pull pending tasks from another worker's queue to balance load.
 
-Parallel Stream thường chia sẻ common pool trong implementation này. Common pool cũng có thể phục vụ các ForkJoinTask khác trong ứng dụng. **Đây là hành vi implementation cần hiểu khi vận hành, không phải cam kết rằng mỗi Stream có pool riêng hoặc mỗi phần tử có thread riêng.**
+Parallel Streams typically share the common pool in this implementation. The common pool may also serve other `ForkJoinTask`s in the application. **This is an implementation behavior to understand for operations, not a guarantee that each Stream gets its own pool or each element gets its own thread.**
 
-### 5.4. Parallelism không đồng nghĩa với tăng số cores
+### 5.4. Parallelism does not equate to core count
 
-Một máy có nhiều cores không bảo đảm pipeline tận dụng được hết chúng. Các yếu tố khác gồm:
+Having many cores does not guarantee a pipeline can utilize all of them. Other factors include:
 
-- Số phần tử và độ lớn công việc mỗi phần tử.
-- Chất lượng source splitting.
-- Các task có cân bằng hay không.
-- Chi phí combine.
-- Memory bandwidth và cache behavior.
-- Contention với những công việc khác.
-- Runtime/JIT/GC và cấu hình container.
+- Element count and per-element work size.
+- Source splitting quality.
+- Whether tasks are balanced.
+- Combine cost.
+- Memory bandwidth and cache behavior.
+- Contention with other work.
+- Runtime/JIT/GC and container configuration.
 
-## 6. Chi phí của ba cách xử lý
+## 6. Overhead of the three approaches
 
-### 6.1. Vòng lặp
+### 6.1. Loops
 
-Loop có thể rất trực tiếp:
+Loops can be very direct:
 
 ~~~java
 long sum = 0L;
@@ -351,28 +351,28 @@ for (int value : numbers) {
 }
 ~~~
 
-Không cần tạo pipeline hoặc chia task. Tuy vậy, compiler/JIT vẫn có thể tối ưu loop; hiệu năng thực tế phụ thuộc code, kiểu dữ liệu, branch, memory access và runtime.
+No pipeline construction or task splitting is needed. Still, the compiler/JIT can optimize the loop; actual performance depends on the code, data types, branches, memory access, and runtime.
 
-### 6.2. Sequential Stream
+### 6.2. Sequential Streams
 
-Sequential Stream có thêm abstraction và pipeline traversal. Nhưng pipeline có thể được tối ưu, các intermediate operations lazy và có thể được fuse thành một lần duyệt với ít intermediate state.
+Sequential Streams add abstraction and pipeline traversal. However, the pipeline can be optimized, intermediate operations are lazy, and they can be fused into a single pass with minimal intermediate state.
 
-Không phải cứ có nhiều stage thì sẽ tạo một collection mới cho mỗi stage. filter/map thường không materialize List trung gian.
+Having multiple stages does not mean a new collection is created for every stage. `filter`/`map` typically do not materialize intermediate `List`s.
 
-### 6.3. Parallel Stream
+### 6.3. Parallel Streams
 
-Parallel Stream có thêm các chi phí:
+Parallel Streams incur additional costs:
 
-- Tạo/split tasks.
-- Schedule task.
+- Creating/splitting tasks.
+- Scheduling tasks.
 - Worker coordination.
-- Kết hợp partial results.
-- Buffering hoặc giữ encounter order khi cần.
-- Cạnh tranh CPU/cache/memory với các hoạt động khác.
+- Combining partial results.
+- Buffering or preserving encounter order when required.
+- Competing for CPU/cache/memory with other activities.
 
-Với workload nhỏ hoặc mỗi phần tử quá rẻ, overhead có thể lớn hơn lợi ích. Với workload CPU-bound đủ lớn và độc lập, chi phí này có thể được bù bằng xử lý đồng thời.
+For small workloads or very cheap per-element operations, overhead can outweigh benefits. For sufficiently large, independent CPU-bound workloads, this cost can be offset by concurrent execution.
 
-### 6.4. Boxing và unboxing
+### 6.4. Boxing and unboxing
 
 ~~~java
 List<Integer> values = ...;
@@ -382,54 +382,54 @@ long sum = values.stream()
         .sum();
 ~~~
 
-List<Integer> lưu references tới Integer objects. Pipeline có thể cần unbox để tính số học. Nếu dữ liệu là primitive, IntStream, LongStream hoặc DoubleStream tránh boxing trong phần pipeline tương ứng.
+`List<Integer>` stores references to `Integer` objects. The pipeline may need to unbox them for arithmetic. If data is primitive, `IntStream`, `LongStream`, or `DoubleStream` avoids boxing within that part of the pipeline.
 
-### 6.5. Memory allocation và garbage collection
+### 6.5. Memory allocation and garbage collection
 
-Không chỉ thời gian CPU quan trọng. Pipeline có thể tạo object phụ trợ, lambda objects, buffers hoặc collector containers tùy implementation và operation. Parallel processing có thể tạo nhiều partial result containers rồi kết hợp.
+CPU time is not the only thing that matters. Pipelines can allocate helper objects, lambda objects, buffers, or collector containers depending on the implementation and operations. Parallel processing can create multiple partial result containers before combining them.
 
-Không đếm allocation chỉ bằng số lần xuất hiện -> trong source. Hãy đo allocation/GC trên đúng runtime và workload bằng profiler hoặc benchmark phù hợp.
+Do not count allocations merely by counting `->` occurrences in source code. Measure allocation/GC on the target runtime and workload using an appropriate profiler or benchmark.
 
-## 7. Workload nào phù hợp với Parallel Stream?
+## 7. Which workloads fit Parallel Streams?
 
-| Workload | Đánh giá | Lý do |
+| Workload | Assessment | Reason |
 | --- | --- | --- |
-| Tính toán CPU độc lập trên mảng lớn | Đáng thử | Dữ liệu dễ chia, mỗi phần tử có đủ công việc |
-| Filter/map/reduce stateless | Đáng thử | Có thể xử lý từng partition rồi kết hợp |
-| Tổng hợp số với phép toán hợp lệ | Đáng thử | Reduction có identity/combiner đúng |
-| Mảng nhỏ, phép tính rất rẻ | Thường không đáng | Overhead chia task có thể lớn hơn công việc |
-| ArrayList lớn, source ổn định | Đáng thử | Có kích thước và splitting thuận lợi |
-| Source iterator không biết kích thước | Cần đo kỹ | Có thể chia partition kém |
-| Gọi HTTP/database/file cho mỗi phần tử | Thường không phải lựa chọn mặc định | Blocking có thể chiếm worker/common pool |
-| Cập nhật một biến hoặc collection dùng chung | Không nên làm trực tiếp | Race hoặc contention |
-| Cần side effects theo thứ tự chính xác | Cần cân nhắc | Parallel execution không đảm bảo thứ tự thực thi lambda |
-| sorted, distinct, ordered limit | Cần đo kỹ | Stateful/order constraints có thể cần buffer/coordination |
-| Công việc đang cạnh tranh common pool | Cần đo tải thực | Parallel stream có thể làm tăng contention |
-| Cần break/continue phức tạp | Loop thường rõ hơn | Điều khiển luồng trực tiếp dễ hiểu |
+| Independent CPU work on large arrays | Worth trying | Easy to split data, sufficient work per element |
+| Stateless filter/map/reduce | Worth trying | Partitions can be processed and then combined |
+| Numeric aggregation with valid operator | Worth trying | Reduction has proper identity/combiner |
+| Small array, very cheap operations | Usually not worthwhile | Splitting overhead can exceed the work |
+| Large ArrayList, stable source | Worth trying | Favorable sizing and splitting |
+| Unknown-size iterator source | Measure carefully | May split poorly |
+| HTTP/database/file call per element | Usually not the default choice | Blocking can occupy common pool workers |
+| Updating a shared variable or collection | Do not do directly | Races or contention |
+| Requires side effects in exact order | Reconsider | Parallel execution does not guarantee lambda order |
+| `sorted`, `distinct`, ordered `limit` | Measure carefully | Stateful/order constraints can require buffering/coordination |
+| Competing for common pool | Measure under real load | Parallel stream can increase contention |
+| Complex break/continue needs | Loop is usually clearer | Direct control flow is easier to understand |
 
-### 7.1. CPU-bound và I/O-bound
+### 7.1. CPU-bound vs. I/O-bound
 
-**CPU-bound:** mỗi phần tử thực hiện tính toán, xử lý ảnh, biến đổi dữ liệu hoặc kiểm tra độc lập. Parallel execution có cơ hội tận dụng nhiều cores.
+**CPU-bound:** each element performs computation, image processing, data transformation, or independent checks. Parallel execution has an opportunity to leverage multiple cores.
 
-**I/O-bound:** mỗi phần tử chờ network, database, file hoặc dịch vụ bên ngoài. Worker có thể bị block trong khi chờ I/O. Parallel Stream không phải một framework tổng quát để điều phối hàng nghìn tác vụ I/O; hãy chọn concurrency model và executor được thiết kế cho workload blocking, có giới hạn concurrency, timeout và backpressure.
+**I/O-bound:** each element waits on network, database, files, or external services. Workers can block while waiting on I/O. Parallel Streams are not a general framework for orchestrating thousands of I/O tasks; choose a concurrency model and executor designed for blocking workloads, with concurrency limits, timeouts, and backpressure.
 
-Không nên đổi một vòng lặp gọi database tuần tự thành parallelStream() chỉ để “tăng tốc”. Cách đó có thể tạo tải lớn hơn lên connection pool, service downstream và common pool.
+Do not convert a sequential loop calling a database into `parallelStream()` just to "speed it up". That can overload the connection pool, downstream services, and the common pool.
 
-### 7.2. Kích thước dữ liệu không phải điều kiện duy nhất
+### 7.2. Data size is not the only factor
 
-Một triệu phép cộng rất rẻ có thể không đáng parallelize. Một tập nhỏ hơn nhưng mỗi phần tử cần tính toán CPU nặng có thể hưởng lợi. Hãy xét cả:
+A million trivial additions might not be worth parallelizing. A smaller set where each element requires heavy CPU computation might benefit. Consider all of:
 
-- N (số phần tử).
-- C (chi phí mỗi phần tử).
-- S (chi phí split/schedule/combine).
-- P (parallelism khả dụng).
-- M (memory và cache behavior).
+- `N` (element count).
+- `C` (cost per element).
+- `S` (split/schedule/combine cost).
+- `P` (available parallelism).
+- `M` (memory and cache behavior).
 
-Không có một ngưỡng N cố định dùng đúng cho mọi ứng dụng và mọi máy.
+There is no fixed threshold `N` that works across all applications and machines.
 
-## 8. Reduction phải có identity và tính kết hợp phù hợp
+## 8. Reductions need proper identity and associativity
 
-### 8.1. Vì sao sum parallel dễ biểu diễn?
+### 8.1. Why is parallel sum straightforward to express?
 
 ~~~java
 long sum = numbers.parallelStream()
@@ -437,43 +437,43 @@ long sum = numbers.parallelStream()
         .sum();
 ~~~
 
-Runtime có thể tính partial sums rồi cộng lại. Phép cộng có tính kết hợp theo số học integer Java (phép cộng long thực hiện theo modulo 64-bit nếu overflow), nên có thể kết hợp các partial sums mà không cần một biến shared mutable duy nhất.
+The runtime can compute partial sums and add them together. Addition is associative in Java integer arithmetic (`long` addition wraps modulo 64-bit on overflow), so partial sums can be combined without a single shared mutable variable.
 
-Tuy nhiên, overflow vẫn có thể làm kết quả không phù hợp với domain. Nếu tổng không được phép vượt miền long, cần kiểm tra range hoặc dùng kiểu số phù hợp.
+However, overflow can still make the result invalid for the domain. If sums must not exceed `long` range, check bounds or use an appropriate numeric type.
 
-### 8.2. reduce phải dùng toán tử associative
+### 8.2. reduce must use an associative operator
 
 ~~~java
 int sum = numbers.parallelStream()
         .reduce(0, Integer::sum);
 ~~~
 
-Một reduction có identity và combiner hợp lệ có thể được chia thành nhiều phần. Với phép cộng, identity là 0.
+A reduction with a valid identity and combiner can be split across partitions. For addition, the identity is `0`.
 
-Phép toán cần thỏa tính kết hợp:
+The operator must satisfy associativity:
 
 ~~~text
 (a op b) op c == a op (b op c)
 ~~~
 
-Nếu phép toán không associative, thay đổi cách nhóm phần tử có thể thay đổi kết quả.
+If the operator is not associative, changing how elements are grouped can alter the result.
 
-### 8.3. Ví dụ không phù hợp: phép trừ
+### 8.3. Unsuitable example: subtraction
 
 ~~~java
 int result = numbers.parallelStream()
         .reduce(0, (left, right) -> left - right);
 ~~~
 
-Phép trừ không associative. Kết quả có thể phụ thuộc cách chia/nhóm dữ liệu. Không dùng một phép toán tùy ý trong reduce rồi cho rằng parallel sẽ luôn giống loop.
+Subtraction is not associative. The result can depend on how data is split and grouped. Do not plug an arbitrary operation into `reduce` and assume parallel execution will always match a loop.
 
-### 8.4. Floating-point có thể khác ở bit cuối
+### 8.4. Floating-point can differ in the last bits
 
-Số thực dấu phẩy động có rounding. Phép cộng double không associative theo nghĩa toán học chính xác; các cách nhóm khác nhau có thể tạo khác biệt ở một vài bit cuối.
+Floating-point numbers involve rounding. `double` addition is not associative in the exact mathematical sense; different groupings can produce differences in the last few bits.
 
-Nếu yêu cầu nghiệp vụ là so sánh số thực, xác định tolerance phù hợp. Nếu yêu cầu kết quả thập phân chính xác như tiền, chọn BigDecimal cùng scale/rounding policy rõ ràng. Đừng mặc định parallel floating-point sum sẽ luôn có cùng bit pattern với một loop tuần tự.
+If business logic requires comparing floating-point values, define an appropriate tolerance. If exact decimal results like money are required, choose `BigDecimal` with an explicit scale and rounding policy. Do not assume a parallel floating-point sum will always produce the exact same bit pattern as a sequential loop.
 
-### 8.5. Collector phải tuân thủ contract
+### 8.5. Collectors must obey their contract
 
 ~~~java
 List<String> names = people.parallelStream()
@@ -481,13 +481,13 @@ List<String> names = people.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-collect với Collector phù hợp được thiết kế để hỗ trợ reduction. Runtime có thể tạo các container partial rồi kết hợp chúng theo contract của Collector.
+`collect` with a proper `Collector` is designed to support reduction. The runtime can create partial containers and merge them according to the `Collector` contract.
 
-Không tự thay bằng shared ArrayList bên ngoài rồi thêm phần tử từ nhiều worker.
+Do not replace it with an external shared `ArrayList` populated from multiple workers.
 
-## 9. Tránh side effects và shared mutable state
+## 9. Avoid side effects and shared mutable state
 
-### 9.1. Lỗi race khi cập nhật một biến dùng chung
+### 9.1. Race bug when updating a shared variable
 
 ~~~java
 long[] total = {0L};
@@ -497,9 +497,9 @@ numbers.parallelStream().forEach(value -> {
 });
 ~~~
 
-Đây là code sai: nhiều thread có thể đọc và ghi total[0] đồng thời. Một số phép cộng có thể bị mất.
+This code is broken: multiple threads can read and write `total[0]` concurrently. Some additions can be lost.
 
-### 9.2. Dùng reduction thay cho shared accumulator
+### 9.2. Use reduction instead of a shared accumulator
 
 ~~~java
 long total = numbers.parallelStream()
@@ -507,61 +507,61 @@ long total = numbers.parallelStream()
         .sum();
 ~~~
 
-Đây là biểu đạt đúng ý định: runtime quản lý partial results và combine.
+This expresses the intent properly: the runtime manages partial results and combining.
 
-### 9.3. Không mutate source collection trong pipeline
+### 9.3. Do not mutate the source collection during the pipeline
 
 ~~~java
-// Không sửa collection nguồn trong lúc stream đang duyệt.
+// Do not modify the source collection while the stream is traversing it.
 numbers.parallelStream()
         .filter(value -> {
-            // numbers.remove(value); // Sai: interference.
+            // numbers.remove(value); // Wrong: interference.
             return value > 0;
         })
         .count();
 ~~~
 
-Với source thông thường như ArrayList, không sửa collection trong khi pipeline đang thực thi. Interference có thể dẫn tới exception, kết quả sai hoặc behavior không phù hợp contract.
+For ordinary sources like `ArrayList`, do not modify the collection while the pipeline is executing. Interference can cause exceptions, wrong results, or behavior violating the contract.
 
-### 9.4. Không dùng synchronized để chữa mọi shared-state pipeline
+### 9.4. Do not use synchronized to fix every shared-state pipeline
 
-Có thể khóa một accumulator dùng chung, nhưng lock contention có thể triệt tiêu lợi ích parallelism. Tốt hơn là dùng reduction/collector phù hợp để mỗi partition có accumulator riêng và kết hợp kết quả.
+You can lock a shared accumulator, but lock contention can wipe out the benefits of parallelism. It is better to use an appropriate reduction/collector so each partition has its own accumulator and merges results.
 
-### 9.5. Lambda nên stateless và non-interfering
+### 9.5. Lambdas should be stateless and non-interfering
 
-Một lambda stateless không phụ thuộc vào state thay đổi giữa các lần gọi. Non-interfering nghĩa là không làm thay đổi source theo cách ảnh hưởng traversal.
+A stateless lambda does not depend on state that changes between invocations. Non-interfering means it does not modify the source in a way that affects traversal.
 
-Các điều kiện này giúp pipeline cho kết quả nhất quán và hỗ trợ parallel execution an toàn.
+These conditions help the pipeline produce consistent results and safely support parallel execution.
 
-### 9.6. Không dùng peek cho side effect nghiệp vụ
+### 9.6. Do not use peek for business side effects
 
-peek chủ yếu phục vụ quan sát/debug trong pipeline. Intermediate operations lazy; implementation có thể tối ưu/elide một số stage khi không ảnh hưởng kết quả terminal. Vì vậy không dùng peek để ghi dữ liệu bắt buộc, gửi message hoặc cập nhật trạng thái nghiệp vụ.
+`peek` is primarily meant for observing/debugging in a pipeline. Intermediate operations are lazy; implementations may optimize away or elide certain stages if they do not affect the terminal result. Therefore, do not use `peek` to persist required data, send messages, or update business state.
 
-## 10. Encounter order và chi phí giữ thứ tự
+## 10. Encounter order and the cost of preserving order
 
-### 10.1. Ordered source
+### 10.1. Ordered sources
 
-List và arrays có encounter order. Một pipeline giữ order phải trả kết quả phù hợp với thứ tự đó khi operation yêu cầu.
+Lists and arrays have encounter order. An order-preserving pipeline must return results matching that order when required by the operation.
 
-Nhưng trong parallel execution, mapper/filter có thể chạy trên các thread và thời điểm khác nhau. **Encounter order của kết quả không đồng nghĩa với thứ tự gọi lambda.**
+However, in parallel execution, mappers/filters may run on different threads and at different times. **Result encounter order does not mean lambda invocation order.**
 
-### 10.2. forEach và forEachOrdered
+### 10.2. forEach vs. forEachOrdered
 
 ~~~java
 numbers.parallelStream()
         .forEach(System.out::println);
 ~~~
 
-forEach không đảm bảo in theo encounter order trong parallel stream.
+`forEach` does not guarantee printing in encounter order in a parallel stream.
 
 ~~~java
 numbers.parallelStream()
         .forEachOrdered(System.out::println);
 ~~~
 
-forEachOrdered đảm bảo thực hiện action theo encounter order, nhưng coordination để giữ thứ tự có thể làm giảm lợi ích song song.
+`forEachOrdered` ensures the action executes in encounter order, though coordination to maintain order can reduce parallel speedups.
 
-### 10.3. unordered chỉ khi không cần thứ tự
+### 10.3. unordered only when order is not needed
 
 ~~~java
 long count = numbers.parallelStream()
@@ -570,73 +570,73 @@ long count = numbers.parallelStream()
         .count();
 ~~~
 
-unordered() cho phép bỏ ràng buộc encounter order nếu semantics của bài toán không cần thứ tự. Điều này có thể giúp một số stateful/terminal operations chạy hiệu quả hơn.
+`unordered()` allows dropping the encounter-order constraint if the problem semantics do not require ordering. This can help certain stateful/terminal operations run more efficiently.
 
-Không thêm unordered() chỉ vì thấy nó trong ví dụ tối ưu; nếu thứ tự là yêu cầu nghiệp vụ, bỏ order sẽ đổi semantics.
+Do not add `unordered()` merely because you saw it in an optimization example; if ordering is a business requirement, dropping order changes semantics.
 
 ### 10.4. Stateful operations
 
-Các operation như sorted() và distinct() có thể cần state/buffering. Ordered limit() cũng có thể cần phối hợp để đảm bảo lấy đúng những phần tử đầu tiên theo encounter order.
+Operations such as `sorted()` and `distinct()` may require state/buffering. Ordered `limit()` may also need coordination to ensure taking the first elements in encounter order.
 
-Nếu pipeline chủ yếu là stateless filter/map, parallel execution thường dễ chia hơn. Nếu pipeline có nhiều stateful operations, cần đo memory, buffering và thời gian combine.
+If a pipeline consists mostly of stateless `filter`/`map`, parallel execution is usually easier to split. If a pipeline has many stateful operations, measure memory, buffering, and combine time.
 
-## 11. Data source: ArrayList, LinkedList, array và custom source
+## 11. Data sources: ArrayList, LinkedList, arrays, and custom sources
 
-### 11.1. Array và ArrayList
+### 11.1. Arrays and ArrayList
 
-Arrays và ArrayList thường cung cấp size information và cách split tương đối thuận lợi. Chúng là source hợp lý để bắt đầu benchmark CPU-bound parallel operations.
+Arrays and `ArrayList` generally provide size information and relatively favorable splitting. They are reasonable sources for starting benchmarks of CPU-bound parallel operations.
 
 ### 11.2. LinkedList
 
-Không giả định mọi collection đều split tốt như array. Một source cần đi qua nhiều node để tìm ranh giới partition hoặc có cách chia mất cân bằng có thể làm giảm lợi ích parallelism.
+Do not assume every collection splits as well as an array. A source that must walk many nodes to find partition boundaries or splits unevenly can diminish parallel benefits.
 
-Hãy kiểm tra spliterator() và đo source thực tế thay vì chọn parallel mode chỉ theo số phần tử.
+Inspect `spliterator()` and measure the actual source instead of choosing parallel mode based solely on element count.
 
-### 11.3. Iterator-based/custom Stream
+### 11.3. Iterator-based / custom Streams
 
-Nếu tạo Stream từ một Iterator bằng Spliterators.spliteratorUnknownSize, runtime có thể thiếu thông tin size và bị giới hạn bởi cách split đơn giản. Parallel performance có thể kém.
+If creating a Stream from an `Iterator` via `Spliterators.spliteratorUnknownSize`, the runtime may lack size information and be limited to simple splits. Parallel performance can be poor.
 
-Nếu tự triển khai Spliterator, phải thiết kế đúng trySplit, estimateSize và characteristics. Chỉ khai báo SIZED, SUBSIZED, ORDERED hoặc CONCURRENT khi semantics thực sự đáp ứng các đặc tính đó.
+If implementing a custom `Spliterator`, design `trySplit`, `estimateSize`, and characteristics carefully. Only declare `SIZED`, `SUBSIZED`, `ORDERED`, or `CONCURRENT` when semantics actually satisfy those properties.
 
-### 11.4. Source phải ổn định trong quá trình xử lý
+### 11.4. Sources must remain stable during processing
 
-Một source có thể thay đổi đồng thời sẽ tạo rủi ro interference. Nếu source là concurrent collection và Spliterator báo CONCURRENT, semantics khác với ArrayList thông thường. Không tự giả định mọi collection đều cho phép concurrent mutation.
+A source modified concurrently creates interference risks. If the source is a concurrent collection and its `Spliterator` reports `CONCURRENT`, its semantics differ from an ordinary `ArrayList`. Do not assume every collection permits concurrent mutation.
 
-## 12. Common ForkJoinPool và contention
+## 12. Common ForkJoinPool and contention
 
-### 12.1. Common pool là tài nguyên dùng chung
+### 12.1. The common pool is a shared resource
 
-Trong OpenJDK, parallel stream thường dựa trên Fork/Join common pool. Pool này có thể được chia sẻ với các ForkJoinTask khác trong cùng JVM.
+In OpenJDK, parallel streams typically rely on the Fork/Join common pool. This pool may be shared with other `ForkJoinTask`s in the same JVM.
 
-Nếu một ứng dụng có nhiều thành phần cùng chạy parallel tasks, chúng có thể cạnh tranh:
+If an application has multiple components running parallel tasks simultaneously, they can contend for:
 
 - CPU cores.
 - Worker threads.
 - Queue/task scheduling.
-- Memory bandwidth và cache.
-- Tài nguyên downstream nếu tác vụ có side effects/I/O.
+- Memory bandwidth and caches.
+- Downstream resources if tasks have side effects/I/O.
 
-### 12.2. Blocking I/O có thể làm worker không sẵn sàng
+### 12.2. Blocking I/O can starve workers
 
-Fork/Join phù hợp với task có thể chia nhỏ và join. Nếu worker bị block lâu trên HTTP, database hoặc file I/O, pool có thể không còn worker sẵn sàng cho các tác vụ CPU khác.
+Fork/Join is designed for tasks that can split and join. If workers block for long periods on HTTP, database, or file I/O, the pool may run out of available workers for other CPU tasks.
 
-Tài liệu ForkJoinPool cảnh báo không có bảo đảm duy trì đủ parallelism khi task bị block bởi I/O hoặc synchronization không được quản lý.
+`ForkJoinPool` documentation warns that maintaining sufficient parallelism is not guaranteed when tasks block on unmanaged I/O or synchronization.
 
-### 12.3. Không tự điều chỉnh common pool như giải pháp đầu tiên
+### 12.3. Do not tweak the common pool as a first resort
 
-Common pool có system properties cấu hình parallelism và thread factory trong các runtime hỗ trợ. Thay đổi chúng ảnh hưởng đến các công việc khác dùng common pool, nên cần đánh giá toàn ứng dụng.
+The common pool has system properties configuring parallelism and thread factories on supported runtimes. Changing them affects other work using the common pool, so evaluate application-wide impact.
 
-Nếu workload cần concurrency isolation, deadline, cancellation hoặc blocking I/O, dùng executor/concurrency model được thiết kế cho nhu cầu đó thay vì dùng parallel stream làm thread pool tổng quát.
+If a workload needs concurrency isolation, deadlines, cancellation, or blocking I/O, use an executor/concurrency model built for that need rather than using parallel streams as a general thread pool.
 
-### 12.4. Nested parallelism có thể làm khó dự đoán
+### 12.4. Nested parallelism can become unpredictable
 
-Nếu một parallel stream gọi thêm một parallel stream trong mỗi phần tử, nhiều lớp task decomposition có thể cạnh tranh cùng tài nguyên. Không mặc định nested parallel stream sẽ nhân số cores hoặc tăng throughput.
+If a parallel stream invokes another parallel stream inside each element, multiple layers of task decomposition can contend for the same resources. Do not assume nested parallel streams multiply cores or increase throughput.
 
-Đo toàn bộ workload và ưu tiên một cấp phân chia công việc rõ ràng.
+Measure the entire workload and prefer a single clear level of work decomposition.
 
-## 13. Benchmark đúng: vì sao không nên chỉ dùng System.nanoTime?
+## 13. Benchmarking properly: why not just use System.nanoTime?
 
-Một phép đo đơn giản:
+A simple measurement:
 
 ~~~java
 long start = System.nanoTime();
@@ -644,58 +644,58 @@ long result = calculate();
 long elapsed = System.nanoTime() - start;
 ~~~
 
-có thể hữu ích để đo latency của một đoạn ứng dụng đã được kiểm soát, nhưng **không đủ để kết luận microbenchmark loop vs Stream** nếu chạy một lần.
+can be useful for measuring the latency of a controlled application segment, but it is **insufficient to draw microbenchmark conclusions comparing loops vs. Streams** from a single run.
 
-JVM là runtime tối ưu hóa thích nghi. Các yếu tố ảnh hưởng phép đo:
+The JVM is an adaptive optimizing runtime. Factors affecting measurements include:
 
-- Class loading và JIT compilation.
-- Warmup và code profile.
+- Class loading and JIT compilation.
+- Warmup and code profiles.
 - Dead-code elimination.
 - Constant folding.
 - Garbage collection.
 - CPU frequency/power state.
-- Thread scheduling và background load.
-- Input size, data distribution và cache state.
-- Runtime version và JVM flags.
+- Thread scheduling and background load.
+- Input size, data distribution, and cache state.
+- Runtime version and JVM flags.
 
-### 13.1. Dùng JMH cho microbenchmark JVM
+### 13.1. Use JMH for JVM microbenchmarks
 
-JMH (Java Microbenchmark Harness) là công cụ OpenJDK dành cho việc xây dựng và chạy benchmark JVM. Nó cung cấp cơ chế warmup, measurement, forks và xử lý kết quả để giảm nhiều sai lệch phổ biến.
+JMH (Java Microbenchmark Harness) is OpenJDK's tool for building and running JVM benchmarks. It provides warmup, measurement, forks, and result handling to mitigate common measurement pitfalls.
 
-JMH không làm một benchmark sai methodology tự động trở nên đúng; người viết vẫn phải bảo đảm workload công bằng và kết quả được sử dụng.
+JMH does not automatically make a methodologically flawed benchmark valid; the author must still ensure fair workloads and consumed results.
 
-### 13.2. Đặt input preparation ngoài vùng đo
+### 13.2. Keep input preparation outside the timed region
 
-Nếu ứng dụng production nhận một mảng đã có sẵn, benchmark không nên tạo lại mảng trong từng invocation nếu mục tiêu là đo traversal. Dùng @Setup(Level.Trial) để chuẩn bị dữ liệu trước benchmark.
+If the production application receives a pre-existing array, the benchmark should not recreate the array on every invocation if the goal is to measure traversal. Use `@Setup(Level.Trial)` to prepare data before the benchmark.
 
-Nếu chi phí tạo dữ liệu là một phần của đường xử lý thật, tạo một benchmark khác bao gồm bước đó. Đừng trộn hai câu hỏi vào một phép đo.
+If data creation cost is part of the real code path, create a separate benchmark that includes that step. Do not mix two questions into one measurement.
 
-### 13.3. Giữ cùng một phép tính
+### 13.3. Keep the computation identical
 
-Mỗi benchmark method phải:
+Each benchmark method must:
 
-- Dùng cùng input.
-- Cùng điều kiện filter.
-- Cùng hàm tính toán.
-- Cùng kiểu result.
-- Cùng overflow/rounding semantics.
-- Không thêm logging hoặc I/O.
-- Không tạo thêm công việc ngoài ý định đo.
+- Use the same input.
+- Use the same filter condition.
+- Use the same calculation function.
+- Use the same result type.
+- Use the same overflow/rounding semantics.
+- Avoid adding logging or I/O.
+- Avoid creating extra work outside what is meant to be measured.
 
-### 13.4. Warmup, measurement và forks
+### 13.4. Warmup, measurement, and forks
 
-- **Warmup:** cho JVM thời gian chạy và tối ưu code trước khi đo.
-- **Measurement:** thu thập các lần đo sau warmup.
-- **Fork:** chạy benchmark trong JVM process riêng để giảm ảnh hưởng trạng thái từ benchmark khác.
-- **Threads:** xác định số caller chạy đồng thời; benchmark một caller khác với tải nhiều request.
+- **Warmup:** gives the JVM time to run and optimize code before measuring.
+- **Measurement:** collects measurements after warmup.
+- **Fork:** runs benchmarks in separate JVM processes to reduce state carryover from other benchmarks.
+- **Threads:** sets the number of concurrent callers; a single-caller benchmark differs from multi-request load.
 
-### 13.5. Không bỏ kết quả tính toán
+### 13.5. Do not discard the computed result
 
-Nếu benchmark không dùng result, JIT có thể loại bỏ phần computation không tạo ra observable effect. Một benchmark method trả về kết quả thường đủ để JMH consume result. Nếu benchmark method cần trả void hoặc tạo nhiều kết quả, dùng Blackhole theo hướng dẫn JMH.
+If a benchmark ignores the result, the JIT may eliminate computation that produces no observable effect. Returning the result from a benchmark method is usually enough for JMH to consume it. If a benchmark method must return `void` or produces multiple results, use `Blackhole` as documented by JMH.
 
-### 13.6. Đo nhiều khía cạnh
+### 13.6. Measure multiple dimensions
 
-Ngoài average time, xem xét:
+Beyond average time, consider:
 
 - Throughput.
 - Latency distribution.
@@ -704,15 +704,15 @@ Ngoài average time, xem xét:
 - CPU utilization.
 - Contention.
 - Memory footprint.
-- Ảnh hưởng đến các request khác.
+- Impact on other requests.
 
-Một biến thể nhanh hơn trong microbenchmark không nhất thiết làm toàn ứng dụng nhanh hơn nếu nó làm common pool hoặc downstream service quá tải.
+A faster variant in a microbenchmark does not necessarily make the entire application faster if it overloads the common pool or downstream services.
 
-## 14. Ví dụ JMH: đối chiếu loop, sequential Stream và parallel Stream
+## 14. JMH example: comparing loop, sequential Stream, and parallel Stream
 
-Đây là benchmark riêng, cần dependency và annotation processor của JMH. Nó không phải một file Java độc lập chỉ với JDK.
+This is a standalone benchmark requiring JMH dependencies and its annotation processor. It is not a standalone JDK-only Java file.
 
-Tạo project theo Maven archetype JMH chính thức:
+Create a project using the official JMH Maven archetype:
 
 ~~~bash
 mvn archetype:generate \
@@ -724,7 +724,7 @@ mvn archetype:generate \
   -Dversion=1.0
 ~~~
 
-Thêm class **LoopVsStreamBenchmark.java** vào source folder của project được tạo:
+Add **`LoopVsStreamBenchmark.java`** to the generated project's source folder:
 
 ~~~java
 import java.util.Arrays;
@@ -806,219 +806,219 @@ public class LoopVsStreamBenchmark {
 }
 ~~~
 
-Trong benchmark này:
+In this benchmark:
 
-- Cả ba methods dùng cùng int[] và cùng score.
-- Dữ liệu được tạo ở @Setup(Level.Trial), ngoài vùng đo.
-- @Param cho phép đo nhiều kích thước dữ liệu.
-- @Threads(1) giúp bắt đầu bằng kịch bản một benchmark caller; parallel stream vẫn có thể chia công việc bên trong.
-- Các method trả long để kết quả được harness quan sát.
-- Workload là CPU-bound có chủ đích, không phải ví dụ cho network/database I/O.
+- All three methods use the same `int[]` and the same `score`.
+- Data is generated in `@Setup(Level.Trial)`, outside the timed region.
+- `@Param` allows measuring multiple data sizes.
+- `@Threads(1)` starts with a single benchmark caller scenario; the parallel stream can still split work internally.
+- Methods return `long` so results are observed by the harness.
+- The workload is intentionally CPU-bound, not an example for network/database I/O.
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 mvn clean verify
 java -jar target/benchmarks.jar
 ~~~
 
-Đây là lệnh chạy benchmark JMH. Không có một stdout thời gian cố định cho mọi máy; JMH sẽ báo kết quả dựa trên CPU, JVM, runtime flags, kích thước input và môi trường thực thi.
+This is the command to run the JMH benchmark. There is no single fixed timing stdout across all machines; JMH reports results based on CPU, JVM, runtime flags, input size, and execution environment.
 
-### 14.1. Vì sao không đưa một con số thắng cuộc vào bài?
+### 14.1. Why not declare a single winning number in the article?
 
-Một máy có ít cores, một máy nhiều cores, hoặc một container bị giới hạn CPU có thể cho kết quả khác nhau. Khi đổi JDK, GC, heap, data size hoặc số request đồng thời, thứ hạng cũng có thể đổi.
+A machine with few cores, a machine with many cores, or a CPU-throttled container can yield different results. Changing JDK, GC, heap, data size, or concurrent requests can also change the ranking.
 
-Hãy lưu benchmark result cùng metadata: CPU, số cores/CPU quota, OS, JDK vendor/version, JVM flags, JMH version, input size, benchmark mode và số threads.
+Record benchmark results together with metadata: CPU, core count/CPU quota, OS, JDK vendor/version, JVM flags, JMH version, input size, benchmark mode, and thread count.
 
-### 14.2. So sánh thêm tải đồng thời
+### 14.2. Comparing under concurrent load
 
-Benchmark @Threads(1) trả lời câu hỏi: “Một caller chạy từng phương án có hiệu năng ra sao khi parallel stream được phép dùng parallel workers?”
+A `@Threads(1)` benchmark answers: "How does each option perform for one caller when the parallel stream is allowed to use parallel workers?"
 
-Nó không trả lời đầy đủ: “100 request đồng thời trong production sẽ ra sao?” Để trả lời câu hỏi thứ hai, cần benchmark/load test có mức concurrency tương ứng và theo dõi common pool, CPU, latency, queueing và downstream services.
+It does not fully answer: "What happens under 100 concurrent requests in production?" To answer the second question, run benchmarks/load tests at matching concurrency and monitor the common pool, CPU, latency, queueing, and downstream services.
 
-### 14.3. Không dùng một microbenchmark làm quyết định kiến trúc
+### 14.3. Do not make architectural decisions from a single microbenchmark
 
-JMH phù hợp để cô lập hot path. Load test và production profiling giúp đánh giá hệ thống tổng thể. Dùng cả hai khi tối ưu một service quan trọng.
+JMH is well-suited for isolating hot paths. Load testing and production profiling evaluate the overall system. Use both when optimizing a critical service.
 
-## 15. Cách đọc kết quả benchmark
+## 15. Interpreting benchmark results
 
-### 15.1. Average time thấp hơn
+### 15.1. Lower average time
 
-Nếu Mode.AverageTime, score thường biểu diễn thời gian trung bình mỗi invocation theo đơn vị đã chọn. Giá trị thấp hơn nghĩa là nhanh hơn trong benchmark đó.
+In `Mode.AverageTime`, the score typically represents the average time per invocation in the chosen unit. Lower values mean faster in that benchmark.
 
-### 15.2. Throughput cao hơn
+### 15.2. Higher throughput
 
-Nếu Mode.Throughput, score biểu diễn số operation mỗi đơn vị thời gian. Giá trị cao hơn nghĩa là nhiều operation hơn trong benchmark đó.
+In `Mode.Throughput`, the score represents operations per unit of time. Higher values mean more operations in that benchmark.
 
-Không so trực tiếp các score nếu mode/unit khác nhau.
+Do not compare scores directly if modes or units differ.
 
-### 15.3. Error/confidence interval quan trọng
+### 15.3. Error and confidence intervals matter
 
-Nếu chênh lệch giữa hai phương án nhỏ hơn độ dao động của phép đo, không nên kết luận phương án này nhanh hơn một cách chắc chắn. Chạy đủ forks/iterations và lặp lại trong điều kiện ổn định.
+If the difference between two options is smaller than measurement variance, do not conclude one is definitively faster. Run enough forks/iterations and repeat under stable conditions.
 
-### 15.4. Xem kết quả theo input size
+### 15.4. Inspect results by input size
 
-Một phương án có thể thua ở 1.000 phần tử nhưng thắng ở 1.000.000 phần tử. Hãy đọc kết quả theo từng @Param, không lấy một kích thước rồi suy rộng cho tất cả.
+One option might lose at 1,000 elements yet win at 1,000,000 elements. Read results per `@Param` rather than taking one size and generalizing to all sizes.
 
-### 15.5. Xem allocation và GC
+### 15.5. Watch allocation and GC
 
-Parallel Stream có thể tăng throughput nhưng cũng tăng allocation hoặc memory pressure trong một số pipeline. Nếu GC tăng làm latency p99 xấu đi, lợi ích average time chưa chắc phù hợp production.
+Parallel Streams can raise throughput while also increasing allocation or memory pressure in some pipelines. If higher GC worsens p99 latency, an average-time improvement might not fit production.
 
-## 16. Các sai lầm thường gặp và cách sửa
+## 16. Common mistakes and fixes
 
-### Lỗi 1 — Nghĩ parallelStream luôn nhanh hơn stream
+### Mistake 1 — Assuming parallelStream is always faster than stream
 
-Parallel có overhead split/schedule/combine. **Sửa:** đo trên input và workload thật.
+Parallel execution has split/schedule/combine overhead. **Fix:** measure on real inputs and workloads.
 
-### Lỗi 2 — Nghĩ loop luôn nhanh hơn Stream
+### Mistake 2 — Assuming loops are always faster than Streams
 
-JIT có thể tối ưu cả loop và pipeline; kết quả phụ thuộc workload. **Sửa:** so sánh cùng semantics bằng benchmark.
+JIT can optimize both loops and pipelines; results depend on workload. **Fix:** compare identical semantics with a benchmark.
 
-### Lỗi 3 — So ba cách với ba bộ dữ liệu khác nhau
+### Mistake 3 — Comparing the three approaches on three different datasets
 
-Kết quả không còn apples-to-apples. **Sửa:** dùng cùng source/input và cùng phép tính.
+The comparison is no longer apples-to-apples. **Fix:** use the same source/input and calculation.
 
-### Lỗi 4 — Đo cả thời gian tạo dữ liệu ở một phương án
+### Mistake 4 — Including data generation time in only one option
 
-Đã thêm chi phí không thuộc mục tiêu đo. **Sửa:** chuẩn bị input ngoài timed region hoặc đo riêng end-to-end.
+Adds cost outside what is meant to be measured. **Fix:** prepare inputs outside the timed region or benchmark end-to-end separately.
 
-### Lỗi 5 — Dùng System.nanoTime một lần làm kết luận
+### Mistake 5 — Drawing conclusions from a single System.nanoTime run
 
-JIT/warmup/GC/scheduler có thể chi phối. **Sửa:** dùng JMH cho microbenchmark.
+JIT/warmup/GC/scheduler effects can dominate. **Fix:** use JMH for microbenchmarks.
 
-### Lỗi 6 — Benchmark không consume kết quả
+### Mistake 6 — Not consuming the benchmark result
 
-JIT có thể loại computation không ảnh hưởng kết quả. **Sửa:** trả result hoặc dùng Blackhole.
+JIT can eliminate computation with no observable effect. **Fix:** return the result or use `Blackhole`.
 
-### Lỗi 7 — Đưa System.out.println vào vòng benchmark
+### Mistake 7 — Putting System.out.println inside the benchmark loop
 
-Console I/O áp đảo chi phí cần đo. **Sửa:** bỏ logging khỏi timed method.
+Console I/O swamps the cost being measured. **Fix:** remove logging from timed methods.
 
-### Lỗi 8 — Dùng input quá nhỏ
+### Mistake 8 — Using inputs that are too small
 
-Chi phí split/schedule lớn hơn công việc. **Sửa:** đo nhiều kích thước.
+Split/schedule cost exceeds the work. **Fix:** measure multiple sizes.
 
-### Lỗi 9 — Chỉ đo input rất lớn
+### Mistake 9 — Measuring only huge inputs
 
-Có thể bỏ lỡ workload thực tế nhỏ/vừa. **Sửa:** dùng phân phối kích thước gần production.
+Can miss typical small/medium production workloads. **Fix:** use a size distribution close to production.
 
-### Lỗi 10 — So List<Integer> với int[]
+### Mistake 10 — Comparing List<Integer> against int[]
 
-Boxing/unboxing và data layout khác nhau. **Sửa:** dùng cùng source type hoặc benchmark riêng hai representation.
+Boxing/unboxing and data layouts differ. **Fix:** use the same source type or benchmark both representations separately.
 
-### Lỗi 11 — Dùng LinkedList rồi suy ra mọi Stream song song chậm
+### Mistake 11 — Using LinkedList and concluding all parallel Streams are slow
 
-Source splitting khác nhau. **Sửa:** đánh giá Spliterator và source thật.
+Source splitting differs. **Fix:** evaluate the `Spliterator` and actual source.
 
-### Lỗi 12 — Tạo shared accumulator trong parallel forEach
+### Mistake 12 — Creating a shared accumulator in parallel forEach
 
-Có data race hoặc lost updates. **Sửa:** dùng sum, reduce hoặc Collector đúng.
+Causes data races or lost updates. **Fix:** use `sum`, `reduce`, or an appropriate `Collector`.
 
-### Lỗi 13 — Đồng bộ mọi update bằng synchronized rồi kỳ vọng tăng tốc
+### Mistake 13 — Synchronizing every update and expecting speedups
 
-Lock contention có thể triệt tiêu parallelism. **Sửa:** dùng reduction/partition-local accumulation.
+Lock contention can cancel out parallelism. **Fix:** use reduction/partition-local accumulation.
 
-### Lỗi 14 — Dùng stateful lambda trong map/filter
+### Mistake 14 — Using stateful lambdas in map/filter
 
-Kết quả có thể phụ thuộc scheduling và thứ tự thực thi. **Sửa:** giữ behavioral parameters stateless.
+Results can depend on scheduling and execution order. **Fix:** keep behavioral parameters stateless.
 
-### Lỗi 15 — Sửa source collection khi Stream đang chạy
+### Mistake 15 — Mutating the source collection while a Stream runs
 
-Có thể gây exception hoặc kết quả không đúng. **Sửa:** không can thiệp source trong traversal.
+Can cause exceptions or incorrect results. **Fix:** do not interfere with the source during traversal.
 
-### Lỗi 16 — Nghĩ parallel mapper chạy theo encounter order
+### Mistake 16 — Thinking parallel mappers run in encounter order
 
-Thứ tự xử lý lambda không được bảo đảm. **Sửa:** chỉ dựa vào encounter order của kết quả khi API operation bảo đảm.
+Lambda execution order is not guaranteed. **Fix:** rely on result encounter order only where guaranteed by the API operation.
 
-### Lỗi 17 — Dùng forEach để in kết quả song song theo thứ tự
+### Mistake 17 — Using forEach to print parallel results in order
 
-forEach không đảm bảo encounter order. **Sửa:** dùng forEachOrdered nếu thứ tự bắt buộc, và đo chi phí ordering.
+`forEach` does not guarantee encounter order. **Fix:** use `forEachOrdered` if order is mandatory, and measure ordering overhead.
 
-### Lỗi 18 — Gọi unordered khi nghiệp vụ cần order
+### Mistake 18 — Calling unordered when the business needs order
 
-Kết quả có thể đổi semantics. **Sửa:** chỉ bỏ order khi không có yêu cầu thứ tự.
+Results may change semantics. **Fix:** drop order only when there is no ordering requirement.
 
-### Lỗi 19 — Quên tính chi phí sorted/distinct/limit
+### Mistake 19 — Forgetting the cost of sorted/distinct/limit
 
-Stateful/order-sensitive operations có thể buffer và phối hợp nhiều hơn. **Sửa:** benchmark toàn pipeline.
+Stateful/order-sensitive operations may require more buffering and coordination. **Fix:** benchmark the full pipeline.
 
-### Lỗi 20 — Dùng phép toán không associative trong reduce
+### Mistake 20 — Using a non-associative operator in reduce
 
-Kết quả phụ thuộc cách nhóm. **Sửa:** chọn identity, accumulator và combiner phù hợp.
+Results depend on grouping. **Fix:** choose an appropriate identity, accumulator, and combiner.
 
-### Lỗi 21 — Cho rằng double sum luôn giống loop từng bit
+### Mistake 21 — Assuming double sum always matches a loop bit-for-bit
 
-Floating-point rounding phụ thuộc thứ tự cộng. **Sửa:** xác định tolerance/reproducibility policy.
+Floating-point rounding depends on addition order. **Fix:** define a tolerance/reproducibility policy.
 
-### Lỗi 22 — Dùng parallel stream cho blocking I/O
+### Mistake 22 — Using parallel streams for blocking I/O
 
-Worker có thể bị giữ khi chờ I/O và ảnh hưởng common pool. **Sửa:** chọn executor/concurrency model dành cho blocking tasks.
+Workers can be held waiting on I/O, affecting the common pool. **Fix:** choose an executor/concurrency model built for blocking tasks.
 
-### Lỗi 23 — Nghĩ mỗi parallel stream có pool riêng
+### Mistake 23 — Thinking each parallel stream has its own pool
 
-Trong OpenJDK, common pool thường được dùng. **Sửa:** đánh giá contention ở cấp JVM và không phụ thuộc pool riêng.
+In OpenJDK, the common pool is typically used. **Fix:** evaluate JVM-wide contention and do not rely on a private pool.
 
-### Lỗi 24 — Tạo nested parallel streams không đo
+### Mistake 24 — Creating unmeasured nested parallel streams
 
-Các tầng parallel tasks có thể cạnh tranh. **Sửa:** thiết kế một cấp phân chia công việc rõ ràng.
+Layers of parallel tasks can contend with one another. **Fix:** design a single clear level of work decomposition.
 
-### Lỗi 25 — Chỉ xem average time
+### Mistake 25 — Looking only at average time
 
-Latency tail, allocation, GC và throughput có thể xấu đi. **Sửa:** theo dõi metric phù hợp với SLA.
+Tail latency, allocation, GC, and throughput can degrade. **Fix:** track metrics aligned with your SLA.
 
-### Lỗi 26 — Chọn parallel chỉ vì server có nhiều cores
+### Mistake 26 — Choosing parallel solely because the server has many cores
 
-CPU quota, memory bandwidth, contention và workload có thể hạn chế. **Sửa:** benchmark trong môi trường deployment.
+CPU quota, memory bandwidth, contention, and workload can limit gains. **Fix:** benchmark in the deployment environment.
 
-### Lỗi 27 — Benchmark JDK khác với production
+### Mistake 27 — Benchmarking on a different JDK than production
 
-JIT, GC và library implementation có thể khác. **Sửa:** dùng cùng runtime hoặc xác nhận trên runtime triển khai.
+JIT, GC, and library implementations can differ. **Fix:** use the same runtime or validate on the target runtime.
 
-### Lỗi 28 — Chỉnh common pool toàn JVM để sửa một benchmark
+### Mistake 28 — Tuning the JVM-wide common pool to fix one benchmark
 
-Có thể ảnh hưởng những thành phần khác. **Sửa:** profile và đánh giá toàn ứng dụng trước khi đổi cấu hình.
+Can impact other components. **Fix:** profile and assess the whole application before changing global settings.
 
-### Lỗi 29 — Cho rằng parallel stream là thay thế cho executor quản lý task
+### Mistake 29 — Treating parallel streams as a replacement for a managed task executor
 
-Stream phù hợp cho aggregate data processing; không cung cấp đầy đủ queue, per-task timeout, retry, cancellation và isolation theo nhu cầu service. **Sửa:** dùng concurrency API phù hợp khi cần điều phối task.
+Streams are suited for aggregate data processing; they do not provide full queues, per-task timeouts, retries, cancellation, and service-level isolation. **Fix:** use an appropriate concurrency API when task orchestration is needed.
 
-### Lỗi 30 — Tối ưu trước khi biết bottleneck
+### Mistake 30 — Optimizing before knowing the bottleneck
 
-Có thể hot path thực tế là I/O, database, lock hoặc serialization. **Sửa:** profile ứng dụng, xác định bottleneck rồi benchmark đoạn code liên quan.
+The real hot path might be I/O, database, locks, or serialization. **Fix:** profile the application, find the bottleneck, then benchmark the relevant code.
 
-## 17. Checklist trước khi chọn loop, sequential hoặc parallel
+## 17. Checklist before choosing loop, sequential, or parallel
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to verify |
 | --- | --- |
-| Ba phương án làm cùng một việc? | Cùng input, filter, mapping, reduction |
-| Kiểu dữ liệu giống nhau? | Primitive array/List và boxing rõ ràng |
-| Kết quả có đúng không? | Unit test/correctness check trước benchmark |
-| Có side effects trong lambda? | Loại bỏ hoặc quản lý rõ ràng |
-| Có shared mutable state? | Dùng reduction/collector phù hợp |
-| Phép toán có associative không? | Identity/accumulator/combiner hợp lệ |
-| Có yêu cầu encounter order? | forEachOrdered/order constraints khi cần |
-| Source có split tốt không? | Spliterator size và characteristics |
-| Workload CPU-bound hay I/O-bound? | Chọn execution model phù hợp |
-| Dữ liệu đủ lớn và công việc đủ nặng? | Đo nhiều input sizes |
-| Có common pool contention? | Xem workload khác trong JVM |
-| Có memory/GC pressure? | Đo allocation và GC |
-| Có JMH warmup/forks? | Benchmark methodology đúng |
-| Input setup có nằm trong timed region? | Tách hoặc benchmark riêng |
-| Result có được consume? | Return value/Blackhole |
-| Đã test concurrency production-like? | Load test theo số caller thực tế |
-| Có so cùng JDK/CPU flags? | Ghi lại environment metadata |
-| Chênh lệch có vượt measurement noise? | Xem error/variance |
-| Cách nhanh hơn có dễ bảo trì? | Cân bằng performance và readability |
+| Do all three options do the same work? | Same input, filter, mapping, reduction |
+| Are the data types the same? | Primitive array/List and boxing made explicit |
+| Is the result correct? | Unit tests/correctness checks before benchmarking |
+| Are there side effects in lambdas? | Remove or manage explicitly |
+| Is there shared mutable state? | Use appropriate reduction/collector |
+| Is the operation associative? | Valid identity/accumulator/combiner |
+| Is encounter order required? | `forEachOrdered`/order constraints when needed |
+| Does the source split well? | `Spliterator` size and characteristics |
+| Is the workload CPU-bound or I/O-bound? | Choose the matching execution model |
+| Is data large enough and work heavy enough? | Measure multiple input sizes |
+| Is there common pool contention? | Check other workloads in the JVM |
+| Is there memory/GC pressure? | Measure allocation and GC |
+| Are there JMH warmups/forks? | Proper benchmark methodology |
+| Is input setup inside the timed region? | Separate or benchmark independently |
+| Is the result consumed? | Return value/`Blackhole` |
+| Was production-like concurrency tested? | Load test with realistic caller counts |
+| Were the same JDK/CPU flags used? | Record environment metadata |
+| Does the difference exceed measurement noise? | Check error/variance |
+| Is the faster option maintainable? | Balance performance and readability |
 
-## 18. Chương trình Java 8 chạy độc lập: ba cách cho cùng kết quả
+## 18. Standalone Java 8 program: three ways producing the same result
 
-Chương trình **LoopVsStreamDemo.java** dưới đây dùng cùng một ArrayList<Integer>, cùng điều kiện lọc số chẵn và cùng phép tính score trong cả ba phương án.
+The program **`LoopVsStreamDemo.java`** below uses the same `ArrayList<Integer>`, the same even-number filter, and the same `score` computation across all three approaches:
 
-1. Vòng lặp for-each.
+1. For-each loop.
 2. Sequential Stream.
 3. Parallel Stream.
 
-Nó kiểm tra ba kết quả bằng nhau và in output deterministic. Chương trình **không đo thời gian**, nên không dùng kết quả này để tuyên bố cách nào nhanh hơn.
+It verifies all three results are equal and prints deterministic output. The program **does not measure time**, so do not use this output to claim which approach is faster.
 
 ~~~java
 import java.util.ArrayList;
@@ -1086,21 +1086,21 @@ public final class LoopVsStreamDemo {
 }
 ~~~
 
-Biên dịch với JDK mới có hỗ trợ target Java 8:
+Compile with a newer JDK supporting the Java 8 target:
 
 ~~~bash
 javac --release 8 LoopVsStreamDemo.java
 java LoopVsStreamDemo
 ~~~
 
-Trên JDK 8 trực tiếp:
+Directly on JDK 8:
 
 ~~~bash
 javac LoopVsStreamDemo.java
 java LoopVsStreamDemo
 ~~~
 
-**Stdout đã được biên dịch và chạy xác minh:**
+**Compiled and run-verified stdout:**
 
 ~~~text
 input count = 10000
@@ -1111,134 +1111,134 @@ parallel stream sum = 162296697
 all results equal = true
 ~~~
 
-### 18.1. Vì sao ba kết quả bằng nhau?
+### 18.1. Why are all three results equal?
 
-- Cùng List 10.000 số.
-- Điều kiện lọc là số chẵn trong cả ba cách.
-- Hàm score giống nhau.
-- Tổng dùng long.
-- Reduction là phép cộng có thể kết hợp.
-- Không có shared mutable accumulator trong parallel pipeline.
+- Same List of 10,000 numbers.
+- Filter condition is even numbers in all three approaches.
+- Identical `score` function.
+- Sum uses `long`.
+- Reduction is associative addition.
+- No shared mutable accumulator in the parallel pipeline.
 
-### 18.2. Vì sao chương trình không in thời gian?
+### 18.2. Why does the program not print timing?
 
-Một lần chạy trên một máy không đại diện cho performance của workload thực. Để so sánh tốc độ, dùng JMH với nhiều input sizes, warmup, measurement, forks và cùng môi trường.
+A single run on one machine does not represent real-workload performance. To compare speed, use JMH with multiple input sizes, warmups, measurements, forks, and identical environments.
 
-### 18.3. Nếu chuyển sang int[]?
+### 18.3. What if switching to int[]?
 
-Có thể đổi source sang primitive array và dùng Arrays.stream(values)/IntStream. Đây là một benchmark representation khác, nên so sánh riêng với List để nhìn rõ ảnh hưởng boxing và data layout.
+You can switch the source to a primitive array and use `Arrays.stream(values)`/`IntStream`. That is a different benchmark representation, so compare it separately from `List` to clearly see the effects of boxing and data layout.
 
-## 19. Hỏi đáp tự kiểm tra
+## 19. Self-check Q&A
 
-**Câu 1.** for loop, sequential Stream và parallel Stream khác nhau chính ở đâu?
+**Question 1.** What is the main difference between a for loop, a sequential Stream, and a parallel Stream?
 
-**Đáp án:** Loop điều khiển trực tiếp traversal; sequential Stream dùng pipeline tuần tự; parallel Stream cho runtime phân tách và xử lý các phần dữ liệu đồng thời rồi combine.
+**Answer:** A loop directly controls traversal; a sequential Stream uses a sequential pipeline; a parallel Stream lets the runtime split and process data chunks concurrently and then combine them.
 
-**Câu 2.** Collection.stream() có tự chạy song song không?
+**Question 2.** Does `Collection.stream()` run in parallel automatically?
 
-**Đáp án:** Không. Nó tạo sequential Stream; muốn parallel cần parallelStream() hoặc parallel().
+**Answer:** No. It creates a sequential Stream; for parallel execution, use `parallelStream()` or `parallel()`.
 
-**Câu 3.** Parallel Stream có tạo một thread cho mỗi phần tử không?
+**Question 3.** Does a Parallel Stream create one thread per element?
 
-**Đáp án:** Không. Runtime chia nguồn thành task/partition và phân phối trên worker threads.
+**Answer:** No. The runtime splits the source into tasks/partitions and distributes them across worker threads.
 
-**Câu 4.** Vì sao parallel stream có overhead?
+**Question 4.** Why does a parallel stream have overhead?
 
-**Đáp án:** Splitting, scheduling, coordination, buffering và combining partial results.
+**Answer:** Splitting, scheduling, coordination, buffering, and combining partial results.
 
-**Câu 5.** Workload nào thường đáng thử parallel?
+**Question 5.** Which workloads are usually worth trying in parallel?
 
-**Đáp án:** CPU-bound, đủ lớn, phần tử độc lập, source split tốt và reduction kết hợp đúng.
+**Answer:** CPU-bound, sufficiently large, independent elements, well-splitting source, and a valid associative reduction.
 
-**Câu 6.** Workload I/O-bound có nên chuyển thẳng sang parallelStream không?
+**Question 6.** Should an I/O-bound workload be switched directly to `parallelStream`?
 
-**Đáp án:** Không mặc định. Blocking có thể chiếm worker/common pool; chọn executor/concurrency model dành cho I/O.
+**Answer:** Not by default. Blocking can occupy workers/the common pool; choose an executor/concurrency model built for I/O.
 
-**Câu 7.** Spliterator có vai trò gì?
+**Question 7.** What is the role of `Spliterator`?
 
-**Đáp án:** Cung cấp traversal và khả năng chia source thành các phần để parallel processing.
+**Answer:** Provides traversal and the ability to split a source into chunks for parallel processing.
 
-**Câu 8.** Vì sao source có size/splitting tốt quan trọng?
+**Question 8.** Why are good source size/splitting important?
 
-**Đáp án:** Runtime có thể tạo partition cân bằng với chi phí thấp hơn.
+**Answer:** The runtime can create balanced partitions at lower cost.
 
-**Câu 9.** parallelStream().forEach(...) có giữ thứ tự List không?
+**Question 9.** Does `parallelStream().forEach(...)` preserve `List` order?
 
-**Đáp án:** Không đảm bảo encounter order. Dùng forEachOrdered nếu thứ tự bắt buộc.
+**Answer:** Encounter order is not guaranteed. Use `forEachOrdered` if ordering is mandatory.
 
-**Câu 10.** Vì sao forEachOrdered có thể làm chậm parallel pipeline?
+**Question 10.** Why can `forEachOrdered` slow down a parallel pipeline?
 
-**Đáp án:** Nó phải phối hợp để thực hiện action theo encounter order.
+**Answer:** It must coordinate to execute the action in encounter order.
 
-**Câu 11.** unordered() có nên thêm vào mọi parallel stream?
+**Question 11.** Should `unordered()` be added to every parallel stream?
 
-**Đáp án:** Không. Chỉ dùng nếu bài toán không cần encounter order.
+**Answer:** No. Use it only when the problem does not need encounter order.
 
-**Câu 12.** Vì sao reduce cần associative operation?
+**Question 12.** Why does `reduce` need an associative operation?
 
-**Đáp án:** Runtime có thể nhóm các phần tử và kết hợp partial results theo nhiều cách; phép toán không associative có thể tạo kết quả khác.
+**Answer:** The runtime can group elements and combine partial results in various ways; non-associative operations can yield different results.
 
-**Câu 13.** Có nên cập nhật một long[] dùng chung trong parallel forEach?
+**Question 13.** Should a shared `long[]` be updated inside parallel `forEach`?
 
-**Đáp án:** Không. Có race/lost updates. Dùng primitive reduction hoặc Collector phù hợp.
+**Answer:** No. That causes races/lost updates. Use a primitive reduction or appropriate `Collector`.
 
-**Câu 14.** Effectively stateless lambda có lợi gì?
+**Question 14.** What is the benefit of an effectively stateless lambda?
 
-**Đáp án:** Mỗi phần tử có thể được xử lý độc lập, tránh race và kết quả phụ thuộc scheduling.
+**Answer:** Each element can be processed independently, avoiding races and scheduling-dependent results.
 
-**Câu 15.** Vì sao ArrayList<Integer> và int[] cho benchmark khác nhau?
+**Question 15.** Why do `ArrayList<Integer>` and `int[]` yield different benchmarks?
 
-**Đáp án:** List dùng Integer references/boxing; int[] dùng primitive contiguous data và IntStream có thể tránh boxing.
+**Answer:** `List` uses `Integer` references/boxing; `int[]` uses contiguous primitive data, and `IntStream` can avoid boxing.
 
-**Câu 16.** Parallel double sum có luôn bằng tuần tự ở từng bit không?
+**Question 16.** Does a parallel `double` sum always match a sequential loop bit-for-bit?
 
-**Đáp án:** Không được bảo đảm vì floating-point rounding và thứ tự nhóm phép cộng có thể khác.
+**Answer:** It is not guaranteed because floating-point rounding and addition grouping order can differ.
 
-**Câu 17.** sorted() và distinct() có thể ảnh hưởng parallel performance ra sao?
+**Question 17.** How can `sorted()` and `distinct()` affect parallel performance?
 
-**Đáp án:** Đây là stateful operations, có thể cần buffering hoặc phối hợp giữa các partition.
+**Answer:** They are stateful operations that may require buffering or cross-partition coordination.
 
-**Câu 18.** Vì sao không dùng peek cho side effect bắt buộc?
+**Question 18.** Why avoid `peek` for required side effects?
 
-**Đáp án:** Intermediate operations lazy và implementation có thể elide stage nếu không ảnh hưởng kết quả terminal.
+**Answer:** Intermediate operations are lazy and implementations may elide stages if they do not affect the terminal result.
 
-**Câu 19.** Common ForkJoinPool có phải pool riêng cho mỗi stream không?
+**Question 19.** Is the common `ForkJoinPool` a dedicated pool per stream?
 
-**Đáp án:** Không. Trong OpenJDK, parallel stream thường sử dụng common pool dùng chung; đây là implementation detail cần xét khi vận hành.
+**Answer:** No. In OpenJDK, parallel streams typically use the shared common pool; this is an implementation detail to account for in operations.
 
-**Câu 20.** JMH giải quyết vấn đề nào?
+**Question 20.** What problem does JMH solve?
 
-**Đáp án:** Cung cấp harness với warmup, measurement, forks và cơ chế benchmark JVM có kiểm soát hơn.
+**Answer:** Provides a harness with warmup, measurement, forks, and more controlled JVM benchmarking mechanisms.
 
-**Câu 21.** Vì sao cần return hoặc consume benchmark result?
+**Question 21.** Why must benchmark results be returned or consumed?
 
-**Đáp án:** Để computation có kết quả được quan sát và giảm nguy cơ JIT loại bỏ phần việc không cần thiết.
+**Answer:** So computation has an observable outcome, reducing the risk of the JIT eliminating unused work.
 
-**Câu 22.** Có nên tạo input trong mỗi benchmark invocation không?
+**Question 22.** Should inputs be created inside every benchmark invocation?
 
-**Đáp án:** Chỉ khi mục tiêu đo bao gồm cả chi phí tạo input; nếu muốn đo traversal, chuẩn bị input trong setup ngoài timed region.
+**Answer:** Only if the goal is to measure input creation cost too; if measuring traversal, prepare inputs in setup outside the timed region.
 
-**Câu 23.** Một benchmark một thread có đại diện cho service 100 concurrent requests không?
+**Question 23.** Does a single-threaded benchmark represent a service handling 100 concurrent requests?
 
-**Đáp án:** Không. Cần benchmark/load test với concurrency và contention gần production.
+**Answer:** No. Benchmarks/load tests with production-like concurrency and contention are needed.
 
-**Câu 24.** Nếu parallel stream nhanh hơn trong benchmark nhỏ, có nên chuyển cả ứng dụng không?
+**Question 24.** If a parallel stream is faster in a small benchmark, should the whole application be converted?
 
-**Đáp án:** Không. Xác định workload, bottleneck, common pool usage và latency/throughput toàn hệ thống trước.
+**Answer:** No. Assess the workload, bottlenecks, common pool usage, and system-wide latency/throughput first.
 
-## 20. Tổng kết
+## 20. Summary
 
-- **Vòng lặp, Stream tuần tự và Stream song song là ba cách biểu đạt/thi hành khác nhau cho cùng một bài toán.** Trước khi đo, phải đảm bảo cùng input, filter, transform, reduction và semantics.
-- **Sequential Stream** phù hợp với pipeline declarative dễ đọc, không cần parallelism. **Vòng lặp** phù hợp với control flow phức tạp và local state rõ ràng.
-- **Parallel Stream** có thể tăng tốc workload CPU-bound đủ lớn, độc lập và có source Spliterator chia tốt; nó phải trả thêm chi phí split, schedule và combine.
-- Parallel execution không bảo đảm thứ tự gọi lambda, không tạo thread cho từng phần tử và không tự làm shared mutable state an toàn.
-- Reduction phải có identity/combiner đúng và phép toán associative. Floating-point có thể khác ở các bit cuối khi nhóm phép cộng khác nhau.
-- Data source, boxing, ordering, stateful operations, common pool contention, memory và GC đều có thể thay đổi kết quả benchmark.
-- **JMH** là công cụ phù hợp cho microbenchmark JVM; cần warmup, measurement, forks, input đại diện và result được consume. Load test vẫn cần thiết để đánh giá ứng dụng nhiều request.
-- Không có ngưỡng số phần tử hoặc phần trăm speedup chung cho mọi máy. Chọn cách thực thi bằng correctness tests, benchmark và profiling trên môi trường triển khai.
-- Chương trình Java 8 demo đã biên dịch và chạy; cả ba phương án cho cùng tổng **162296697** trên 10.000 phần tử.
+- **Loops, sequential Streams, and parallel Streams are three different ways to express and execute the same problem.** Before measuring, ensure identical inputs, filters, transforms, reductions, and semantics.
+- **Sequential Streams** fit readable declarative pipelines that do not need parallelism. **Loops** fit complex control flow and explicit local state.
+- **Parallel Streams** can speed up sufficiently large, independent CPU-bound workloads with well-splitting `Spliterator` sources; they incur extra split, schedule, and combine overhead.
+- Parallel execution does not guarantee lambda invocation order, does not spawn a thread per element, and does not automatically make shared mutable state safe.
+- Reductions must have a valid identity/combiner and an associative operator. Floating-point results can differ in the last bits under different addition groupings.
+- Data source, boxing, ordering, stateful operations, common pool contention, memory, and GC can all change benchmark outcomes.
+- **JMH** is the appropriate tool for JVM microbenchmarks; it needs warmup, measurement, forks, representative inputs, and consumed results. Load tests remain necessary to evaluate multi-request applications.
+- There is no universal element-count threshold or speedup percentage across all machines. Choose the execution style through correctness tests, benchmarks, and profiling on the deployment environment.
+- The Java 8 demo program compiled and ran; all three approaches produced the same sum **162296697** over 10,000 elements.
 
-### Tài liệu tham khảo chính thức
+### Official reference documentation
 
 - [Java SE 8 — Stream package summary](https://docs.oracle.com/javase/8/docs/api/java/util/stream/package-summary.html)
 - [Java SE 8 — Stream API](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Stream.html)

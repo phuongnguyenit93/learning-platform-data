@@ -1,30 +1,30 @@
-# Đọc cùng tạo lệnh bytecode, label, nhánh rẽ và vùng xử lý ngoại lệ
+# Reading and Generating Bytecode Instructions, Labels, Branches, and Exception Regions
 
-## Mục tiêu
+## Objective
 
-Class-File API cho phép chương trình Java đọc, tạo và biến đổi file `.class` mà không phải tự phân tích từng byte trong constant pool hay tự tính offset của lệnh nhảy. Khi làm việc với phần thân method, API cung cấp hai góc nhìn:
+The Class-File API enables Java programs to read, generate, and transform `.class` files without manually parsing individual bytes in the constant pool or calculating jump instruction offsets. When working with method bodies, the API provides two views:
 
-- **Đọc bytecode:** `CodeModel` biểu diễn phần `Code` attribute của method. Ta duyệt các `CodeElement`, trong đó có instruction, label target và exception table entry.
-- **Tạo bytecode:** `CodeBuilder` cung cấp các factory method theo mnemonic như `iload`, `ifge`, `goto_`, `ireturn`, đồng thời cho phép tạo và gắn `Label` để mô tả luồng điều khiển.
+- **Reading bytecode:** `CodeModel` represents a method's `Code` attribute. You traverse `CodeElement`s, including instructions, label targets, and exception table entries.
+- **Generating bytecode:** `CodeBuilder` provides mnemonic factory methods such as `iload`, `ifge`, `goto_`, and `ireturn`, while allowing you to create and bind `Label`s to describe control flow.
 
-Class-File API xuất hiện ở JDK 22 dưới dạng preview trong JEP 457, tiếp tục preview ở JDK 23 qua JEP 466 và trở thành API chính thức từ JDK 24 qua JEP 484. Các ví dụ trong bài dùng API final từ JDK 24 trở lên, không cần bật `--enable-preview`.
+The Class-File API appeared in JDK 22 as a preview in JEP 457, continued in preview in JDK 23 via JEP 466, and became an official API starting in JDK 24 via JEP 484. The examples in this article use the final API from JDK 24 onward, without requiring `--enable-preview`.
 
-## Bytecode và luồng điều khiển của method
+## Bytecode and method control flow
 
-Khi biên dịch Java source, compiler chuyển `if`, `else`, vòng lặp và `try/catch` thành các thành phần trong `Code` attribute của method:
+When compiling Java source, the compiler translates `if`, `else`, loops, and `try/catch` into components inside the method's `Code` attribute:
 
-- **Instruction** là lệnh JVM có thể thực thi, ví dụ `ILOAD`, `IADD`, `IFGE`, `GOTO`, `IRETURN`.
-- **Branch instruction** thay đổi vị trí thực thi dựa trên điều kiện hoặc chuyển vô điều kiện đến một vị trí khác.
-- **Label** đánh dấu một vị trí trong danh sách instruction. Lệnh nhảy và exception handler tham chiếu đến label thay vì tự tính bytecode index.
-- **Exception table** mô tả đoạn instruction được bảo vệ và vị trí handler sẽ nhận exception nếu có lỗi phù hợp xảy ra.
-- **Pseudo-instruction** là thành phần mô tả như label target, exception handler hoặc debug metadata; chúng không phải instruction JVM thông thường.
+- **Instruction** is an executable JVM command, such as `ILOAD`, `IADD`, `IFGE`, `GOTO`, `IRETURN`.
+- **Branch instruction** changes the execution position conditionally or transfers unconditionally to another location.
+- **Label** marks a position in the instruction list. Jump instructions and exception handlers reference labels rather than manually calculating bytecode indices.
+- **Exception table** describes the protected range of instructions and the handler location that receives an exception if a matching error occurs.
+- **Pseudo-instruction** is a descriptive element such as a label target, exception handler, or debug metadata; they are not regular JVM instructions.
 
 ```text
 MethodModel
     |
     +-- code(): Optional<CodeModel>
              |
-             +-- CodeElement theo thứ tự
+             +-- CodeElement in order
              |      +-- Instruction
              |      +-- LabelTarget
              |      +-- ExceptionCatch
@@ -33,13 +33,13 @@ MethodModel
              +-- exceptionHandlers(): List<ExceptionCatch>
 ```
 
-Thứ tự các element trong `CodeModel` có ý nghĩa. Đặc biệt, thứ tự instruction quyết định luồng bytecode; không sắp xếp lại danh sách này như thể nó là tập hợp không có thứ tự.
+The order of elements in `CodeModel` is meaningful. In particular, instruction order determines bytecode flow; do not reorder this list as though it were an unordered collection.
 
-## Đọc CodeModel và instruction
+## Reading CodeModel and instructions
 
-`ClassFile.of().parse(...)` đọc file `.class` thành `ClassModel`. Từ `ClassModel.methods()` lấy các `MethodModel`; method có phần thân sẽ trả về `Optional<CodeModel>` qua `code()`.
+`ClassFile.of().parse(...)` reads a `.class` file into a `ClassModel`. From `ClassModel.methods()` you retrieve `MethodModel`s; methods with a body return `Optional<CodeModel>` via `code()`.
 
-Ví dụ sau in opcode, nhánh rẽ và các label target trong từng method:
+The following example prints opcodes, branches, and label targets in each method:
 
 ```java
 import java.io.IOException;
@@ -93,7 +93,7 @@ public class ReadMethodBytecode {
 }
 ```
 
-Chạy với đường dẫn đến class file đã biên dịch, ví dụ:
+Run with the path to a compiled class file, for example:
 
 ```shell
 javac -g Sample.java
@@ -101,48 +101,48 @@ javac ReadMethodBytecode.java
 java ReadMethodBytecode Sample.class
 ```
 
-Các kiểu quan trọng trong ví dụ:
+Important types in the example:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `CodeModel` | Mô hình phần thân method; có thể duyệt như một `Iterable<CodeElement>`. |
-| `CodeElement` | Kiểu gốc của các element xuất hiện trong phần thân method. |
-| `Instruction` | Lệnh JVM thực thi được; `opcode()` trả về mnemonic dưới dạng `Opcode`. |
-| `BranchInstruction` | Instruction có đích nhảy; `target()` trả về `Label` đích. |
-| `LabelTarget` | Pseudo-instruction đánh dấu vị trí mà một `Label` đại diện. |
-| `ExceptionCatch` | Entry trong exception table; chứa `tryStart`, `tryEnd`, `handler` và `catchType`. |
+| `CodeModel` | Model of a method body; traversable as an `Iterable<CodeElement>`. |
+| `CodeElement` | Root type of elements appearing in a method body. |
+| `Instruction` | Executable JVM command; `opcode()` returns the mnemonic as an `Opcode`. |
+| `BranchInstruction` | Instruction with a jump target; `target()` returns the destination `Label`. |
+| `LabelTarget` | Pseudo-instruction marking the position represented by a `Label`. |
+| `ExceptionCatch` | Entry in the exception table; contains `tryStart`, `tryEnd`, `handler`, and `catchType`. |
 
-`CodeModel` cũng cung cấp `exceptionHandlers()` để đọc exception table trực tiếp. Trong biểu diễn streaming, exception entry còn xuất hiện như một `CodeElement` dạng pseudo-instruction.
+`CodeModel` also provides `exceptionHandlers()` to read the exception table directly. In the streaming representation, an exception entry also appears as a `CodeElement` pseudo-instruction.
 
-### Label không phải bytecode offset cố định
+### A Label is not a fixed bytecode offset
 
-`Label` là một marker cho vị trí trong danh sách instruction. Khi đọc class file, label gắn với bytecode index (BCI) trong `Code` attribute. Khi xây dựng hoặc biến đổi code, label giúp tham chiếu vị trí mà không cần tự tính BCI.
+`Label` is a marker for a position in the instruction list. When reading a class file, a label corresponds to a bytecode index (BCI) in the `Code` attribute. When building or transforming code, labels allow referencing positions without manually calculating BCIs.
 
-Khi duyệt `CodeModel`, `LabelTarget` cho biết label tương ứng với vị trí hiện tại. Khi tạo code, `CodeBuilder.newLabel()` tạo label chưa gắn vị trí; `labelBinding(label)` gắn label tại vị trí hiện tại. Mỗi label phải được bind đúng một lần trong `CodeBuilder` nơi nó được sử dụng.
+When traversing `CodeModel`, `LabelTarget` indicates the label corresponding to the current position. When generating code, `CodeBuilder.newLabel()` creates an unbound label; `labelBinding(label)` binds the label at the current position. Each label must be bound exactly once in the `CodeBuilder` where it is used.
 
-Không nên lưu BCI rồi giả định nó vẫn đúng sau khi biến đổi bytecode. Thêm hoặc bỏ instruction có thể làm thay đổi offset. Khi biến đổi, hãy giữ và xử lý các label theo mô hình của Class-File API.
+Do not store a BCI and assume it remains valid after bytecode transformation. Adding or removing instructions can shift offsets. During transformations, preserve and manage labels according to the Class-File API model.
 
-## Các loại nhánh rẽ thường gặp
+## Common branch types
 
-`CodeBuilder` có các factory method tương ứng với mnemonic của JVM. Một số lệnh thường dùng:
+`CodeBuilder` has factory methods matching JVM mnemonics. Commonly used ones include:
 
-| Factory method | Điều kiện hoặc hành vi |
+| Factory method | Condition or behavior |
 |---|---|
-| `ifeq(label)` | Nhảy nếu giá trị int trên operand stack bằng 0. |
-| `ifne(label)` | Nhảy nếu giá trị int khác 0. |
-| `iflt(label)`, `ifge(label)` | Nhảy nếu int nhỏ hơn 0 hoặc lớn hơn/bằng 0. |
-| `if_icmplt(label)`, `if_icmpge(label)` | So sánh hai int trên stack rồi nhảy theo quan hệ nhỏ hơn hoặc lớn hơn/bằng. |
-| `ifnull(label)`, `ifnonnull(label)` | Nhảy theo việc reference có phải `null` hay không. |
-| `goto_(label)` | Nhảy vô điều kiện. Dùng tên `goto_` vì `goto` là keyword của Java. |
-| `tableswitch(...)`, `lookupswitch(...)` | Nhánh theo một giá trị int với tập key liên tiếp hoặc rời rạc. |
+| `ifeq(label)` | Jumps if the `int` value on the operand stack equals 0. |
+| `ifne(label)` | Jumps if the `int` value is non-zero. |
+| `iflt(label)`, `ifge(label)` | Jumps if the `int` is less than 0 or greater than/equal to 0. |
+| `if_icmplt(label)`, `if_icmpge(label)` | Compares two `int`s on the stack and jumps based on less-than or greater-than/equal-to. |
+| `ifnull(label)`, `ifnonnull(label)` | Jumps depending on whether a reference is `null`. |
+| `goto_(label)` | Unconditional jump. Named `goto_` because `goto` is a Java keyword. |
+| `tableswitch(...)`, `lookupswitch(...)` | Branches on an `int` value across contiguous or sparse key sets. |
 
-Các nhánh có điều kiện tiêu thụ operand theo quy tắc của opcode. Vì vậy, khi tạo bytecode, cần kiểm soát chính xác giá trị nào đang nằm trên operand stack trước lệnh nhảy.
+Conditional branches consume operands according to the opcode's rules. Therefore, when generating bytecode, precisely track which values are on the operand stack before each branch instruction.
 
-## Tạo bytecode với CodeBuilder
+## Generating bytecode with CodeBuilder
 
-`ClassFile.of().build(...)` tạo class file mới. `ClassBuilder.withMethodBody(...)` là cách ngắn gọn để thêm method có phần thân; tham số cuối nhận một `Consumer<CodeBuilder>` để sinh các instruction.
+`ClassFile.of().build(...)` creates a new class file. `ClassBuilder.withMethodBody(...)` is a concise way to add a method with a body; the last parameter takes a `Consumer<CodeBuilder>` to emit instructions.
 
-Ví dụ method `abs(int)` được tạo bằng một nhánh điều kiện:
+Example of method `abs(int)` constructed with a conditional branch:
 
 ```java
 Label nonNegative = code.newLabel();
@@ -157,20 +157,20 @@ code.iload(0)
     .ireturn();
 ```
 
-Giải thích:
+Explanation:
 
-1. `iload(0)` đưa tham số đầu tiên lên operand stack.
-2. `ifge(nonNegative)` nhảy đến label nếu giá trị lớn hơn hoặc bằng 0; lệnh này lấy giá trị vừa đưa lên stack ra để kiểm tra.
-3. Nếu điều kiện sai, `iload(0)` nạp lại tham số, `ineg()` đổi dấu và `ireturn()` trả kết quả.
-4. `labelBinding(nonNegative)` gắn vị trí hiện tại cho nhánh không âm; code nạp tham số rồi trả nguyên giá trị.
+1. `iload(0)` pushes the first parameter onto the operand stack.
+2. `ifge(nonNegative)` jumps to the label if the value is greater than or equal to 0; this instruction pops the value just pushed to test it.
+3. If the condition is false, `iload(0)` reloads the parameter, `ineg()` negates it, and `ireturn()` returns the result.
+4. `labelBinding(nonNegative)` binds the current position for the non-negative branch; the code loads the parameter and returns it as-is.
 
-Đối với method `static`, slot `0` là tham số đầu tiên. Với method instance, slot `0` thường dành cho `this`, nên tham số đầu tiên bắt đầu ở slot `1`. Kiểu `long` và `double` chiếm hai local variable slot.
+For `static` methods, slot `0` is the first parameter. For instance methods, slot `0` is normally reserved for `this`, so the first parameter starts at slot `1`. `long` and `double` occupy two local variable slots.
 
-## Tạo vòng lặp bằng label và goto
+## Creating loops with labels and goto
 
-Một vòng lặp `for` hoặc `while` thường được biểu diễn bằng một label đầu vòng, nhánh kiểm tra điều kiện và một nhánh quay lại đầu vòng.
+A `for` or `while` loop is typically represented by a loop-start label, a condition-checking branch, and a backward jump to the loop start.
 
-Ví dụ tạo method `sumTo(int n)` tính tổng từ 1 đến `n`:
+Example creating `sumTo(int n)` to compute the sum from 1 to `n`:
 
 ```java
 Label loop = code.newLabel();
@@ -181,7 +181,7 @@ code.iconst_0().istore(1)       // sum = 0
     .labelBinding(loop)
     .iload(2)
     .iload(0)
-    .if_icmpgt(done)            // nếu i > n thì thoát
+    .if_icmpgt(done)            // exit if i > n
     .iload(1)
     .iload(2)
     .iadd()
@@ -193,30 +193,30 @@ code.iconst_0().istore(1)       // sum = 0
     .ireturn();
 ```
 
-Ở đây:
+Here:
 
-- Slot `0` giữ tham số `n`.
-- Slot `1` giữ biến cục bộ `sum`.
-- Slot `2` giữ biến cục bộ `i`.
-- `loop` là đích của nhánh quay lại sau mỗi vòng.
-- `done` là đích của nhánh khi điều kiện dừng được thỏa mãn.
+- Slot `0` holds parameter `n`.
+- Slot `1` holds local variable `sum`.
+- Slot `2` holds local variable `i`.
+- `loop` is the target of the backward branch after each iteration.
+- `done` is the branch target when the termination condition is met.
 
-Đây là vòng lặp với biến `int`; nếu `n` quá lớn, tổng có thể tràn số nguyên như phép cộng `int` thông thường của Java. Khi cần miền giá trị rộng hơn, dùng local `long` và các instruction `lload`, `ladd`, `lstore`, `lreturn` phù hợp.
+This is a loop using `int` variables; if `n` is too large, the sum can overflow just like regular Java `int` addition. When a wider range is needed, use `long` locals and the appropriate `lload`, `ladd`, `lstore`, and `lreturn` instructions.
 
-## Tạo exception handler
+## Creating exception handlers
 
-Trong file `.class`, `try/catch` được lưu trong exception table của `Code` attribute. Một entry mô tả:
+In a `.class` file, `try/catch` is stored in the exception table of the `Code` attribute. An entry describes:
 
-- `tryStart`: đầu vùng instruction được bảo vệ.
-- `tryEnd`: cuối vùng instruction được bảo vệ; đây là ranh giới không bao gồm instruction ở vị trí cuối.
-- `handler`: vị trí bắt đầu đoạn xử lý exception.
-- `catchType`: kiểu exception cần bắt; giá trị rỗng có nghĩa bắt tất cả exception và error.
+- `tryStart`: start of the protected instruction region.
+- `tryEnd`: end of the protected instruction region; this is an exclusive boundary (not including the instruction at the end position).
+- `handler`: start position of the exception-handling block.
+- `catchType`: exception type to catch; an empty value means catch all exceptions and errors.
 
-`CodeBuilder.exceptionCatch(start, end, handler, catchType)` thêm entry có kiểu bắt cụ thể. `exceptionCatchAll(start, end, handler)` thêm entry bắt tất cả.
+`CodeBuilder.exceptionCatch(start, end, handler, catchType)` adds an entry with a specific catch type. `exceptionCatchAll(start, end, handler)` adds a catch-all entry.
 
-Khi JVM chuyển điều khiển tới handler, exception object được đặt trên operand stack. Handler phải tiêu thụ hoặc lưu object đó bằng `pop`, `astore` hoặc instruction phù hợp trước khi thực hiện các thao tác tiếp theo.
+When the JVM transfers control to a handler, the exception object is placed on the operand stack. The handler must consume or store that object using `pop`, `astore`, or an appropriate instruction before proceeding with further operations.
 
-Ví dụ tạo method `safeDivide(int a, int b)`. Nếu chia cho 0, method bắt `ArithmeticException` và trả `-1`:
+Example creating `safeDivide(int a, int b)`. On division by 0, the method catches `ArithmeticException` and returns `-1`:
 
 ```java
 Label tryStart = code.newLabel();
@@ -230,7 +230,7 @@ code.labelBinding(tryStart)
     .ireturn()
     .labelBinding(tryEnd)
     .labelBinding(handler)
-    .pop()                       // bỏ ArithmeticException khỏi operand stack
+    .pop()                       // discard ArithmeticException from operand stack
     .iconst_m1()
     .ireturn()
     .exceptionCatch(
@@ -240,17 +240,17 @@ code.labelBinding(tryStart)
             ClassDesc.of("java.lang.ArithmeticException"));
 ```
 
-Đường đi bình thường kết thúc tại `ireturn`. Nếu `idiv` ném `ArithmeticException`, JVM tìm entry phù hợp trong exception table và chuyển đến `handler`; `pop()` bỏ exception object rồi trả `-1`.
+The normal path ends at `ireturn`. If `idiv` throws `ArithmeticException`, the JVM looks up the matching entry in the exception table and transfers to `handler`; `pop()` discards the exception object and returns `-1`.
 
-Khi nhiều exception handler có vùng bảo vệ chồng lấp, thứ tự entry trong exception table có ý nghĩa: JVM chọn handler phù hợp đầu tiên. Hãy sắp xếp entry theo đúng ý định bắt exception, từ kiểu cụ thể tới kiểu tổng quát nếu cần.
+When multiple exception handlers have overlapping protected regions, the order of entries in the exception table matters: the JVM picks the first matching handler. Order entries according to the intended catch order, from specific types to more general types if needed.
 
-## Ví dụ hoàn chỉnh: sinh class có nhánh, vòng lặp và try/catch
+## Complete example: generating a class with branches, loops, and try/catch
 
-Chương trình sau tạo `GeneratedFlow.class` với ba method tĩnh:
+The following program creates `GeneratedFlow.class` with three static methods:
 
-- `abs(int)`: tạo nhánh `ifge`.
-- `sumTo(int)`: tạo vòng lặp bằng `Label`, `if_icmpgt` và `goto_`.
-- `safeDivide(int, int)`: tạo exception table để bắt `ArithmeticException`.
+- `abs(int)`: creates an `ifge` branch.
+- `sumTo(int)`: creates a loop using `Label`, `if_icmpgt`, and `goto_`.
+- `safeDivide(int, int)`: creates an exception table to catch `ArithmeticException`.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -349,14 +349,14 @@ public class GenerateControlFlowClass {
 }
 ```
 
-Chạy chương trình tạo class:
+Run the class-generating program:
 
 ```shell
 javac GenerateControlFlowClass.java
 java GenerateControlFlowClass
 ```
 
-Sau đó tạo một chương trình gọi các method vừa sinh:
+Then create a program calling the generated methods:
 
 ```java
 public class RunGeneratedFlow {
@@ -368,7 +368,7 @@ public class RunGeneratedFlow {
 }
 ```
 
-Chạy:
+Run:
 
 ```shell
 javac RunGeneratedFlow.java
@@ -376,7 +376,7 @@ java RunGeneratedFlow
 javap -c -v GeneratedFlow
 ```
 
-Kết quả chạy chương trình:
+Program output:
 
 ```text
 7
@@ -384,44 +384,44 @@ Kết quả chạy chương trình:
 -1
 ```
 
-`javap -c -v` hiển thị bytecode, branch offset và exception table để đối chiếu với các label và handler đã tạo. `javap` là công cụ quan sát class file; phần sinh class ở trên được thực hiện bằng Class-File API.
+`javap -c -v` displays bytecode, branch offsets, and the exception table so you can verify them against the labels and handlers you created. `javap` is a class-file inspection tool; the class generation above is performed with the Class-File API.
 
-## Stack map và tính hợp lệ của bytecode
+## Stack maps and bytecode validity
 
-Một method có nhánh hoặc exception handler cần có trạng thái operand stack và local variable nhất quán tại các điểm điều khiển có thể hợp nhất. JVM dùng `StackMapTable` để hỗ trợ xác minh kiểu trong bytecode.
+A method with branches or exception handlers needs consistent operand stack and local variable states at control-flow merge points. The JVM uses `StackMapTable` to support type verification in bytecode.
 
-Class-File API mặc định dùng `StackMapsOption.STACK_MAPS_WHEN_REQUIRED`: tạo stack map hoặc tái sử dụng dữ liệu hiện có nếu tương thích. Khi tự tạo hoặc biến đổi bytecode, hãy giữ cấu trúc control flow hợp lệ để quá trình tạo stack map thành công.
+By default, the Class-File API uses `StackMapsOption.STACK_MAPS_WHEN_REQUIRED`: it generates stack maps or reuses existing data if compatible. When manually generating or transforming bytecode, keep control flow valid so stack map generation succeeds.
 
-`DROP_STACK_MAPS` chỉ phù hợp khi chương trình tự cung cấp `StackMapTable` cần thiết. Nếu code có branch hoặc exception handler mà bỏ stack map nhưng không cung cấp bảng tương ứng, class file có thể không vượt qua verifier của JVM.
+`DROP_STACK_MAPS` is only suitable when the program supplies the required `StackMapTable` itself. If code has branches or exception handlers and stack maps are dropped without providing a corresponding table, the class file may fail JVM verification.
 
-Các điểm cần kiểm tra khi tạo bytecode:
+Points to check when generating bytecode:
 
-- Mọi label được branch hoặc exception table tham chiếu phải được bind đúng một lần trong cùng `CodeBuilder`.
-- Các nhánh hợp nhất phải có kiểu operand stack tương thích.
-- Handler phải xử lý exception object đang có trên operand stack.
-- Local variable slot phải đúng kiểu và đúng chỉ số; `long` và `double` chiếm hai slot.
-- Instruction phải để lại stack shape phù hợp với đường đi tiếp theo và kiểu trả về của method.
-- Vùng `tryStart` đến `tryEnd` phải bao đúng các instruction cần bảo vệ.
-- Không tạo nhánh tới vị trí không hợp lệ hoặc để lại dead code khiến stack map generation thất bại.
+- Every label referenced by a branch or exception table must be bound exactly once in the same `CodeBuilder`.
+- Merging branches must have compatible operand stack types.
+- Handlers must handle the exception object present on the operand stack.
+- Local variable slots must have the right type and index; `long` and `double` occupy two slots.
+- Instructions must leave a stack shape matching the subsequent path and the method's return type.
+- The `tryStart` to `tryEnd` region must cover the exact instructions to be protected.
+- Do not create branches to invalid positions or leave dead code that causes stack map generation to fail.
 
-Sau khi tạo file, có thể dùng `javap -c -v` để kiểm tra cấu trúc, rồi tải class và gọi method trong một chương trình thử nghiệm. Class-File API giúp xây dựng và kiểm tra cấu trúc class; nó không thay thế việc kiểm thử hành vi của chương trình.
+After generating the file, you can use `javap -c -v` to inspect the structure, then load the class and invoke its methods in a test program. The Class-File API helps construct and check class structures; it does not replace testing program behavior.
 
-## Chọn cách viết bytecode phù hợp
+## Choosing the right approach for writing bytecode
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 |---|---|
-| Tạo một nhánh đơn giản | Dùng các factory method như `ifeq`, `ifge`, `if_icmpgt`, `goto_`. |
-| Tạo vòng lặp hoặc control flow phức tạp | Dùng `newLabel`, `labelBinding` và branch instruction để điều khiển vị trí. |
-| Tạo `if/else` thông thường | Có thể dùng `CodeBuilder.ifThen`, `ifThenElse` ở mức trừu tượng cao hơn. |
-| Đăng ký vùng xử lý exception chính xác | Dùng `exceptionCatch` hoặc `exceptionCatchAll` với label đầu, cuối và handler. |
-| Đọc bytecode hiện có | Duyệt `CodeModel` và phân loại `Instruction`, `BranchInstruction`, `LabelTarget`, `ExceptionCatch`. |
-| Biến đổi bytecode hiện có | Dùng `CodeTransform`/`CodeBuilder.transforming` và giữ quan hệ giữa branch target, label cùng exception range. |
+| Create a simple branch | Use factory methods such as `ifeq`, `ifge`, `if_icmpgt`, `goto_`. |
+| Create loops or complex control flow | Use `newLabel`, `labelBinding`, and branch instructions to control positions. |
+| Create standard `if/else` | You can use `CodeBuilder.ifThen`, `ifThenElse` at a higher abstraction level. |
+| Register exact exception handling regions | Use `exceptionCatch` or `exceptionCatchAll` with start, end, and handler labels. |
+| Read existing bytecode | Traverse `CodeModel` and classify `Instruction`, `BranchInstruction`, `LabelTarget`, `ExceptionCatch`. |
+| Transform existing bytecode | Use `CodeTransform`/`CodeBuilder.transforming` and preserve relationships between branch targets, labels, and exception ranges. |
 
-Với code được sinh từ Java source, thường không cần tạo bytecode thủ công. Class-File API hữu ích khi xây dựng compiler, agent, instrumentation, công cụ phân tích hoặc thư viện cần tạo và biến đổi class file ở cấp thấp.
+For code generated from Java source, manual bytecode generation is usually unnecessary. The Class-File API is useful when building compilers, agents, instrumentation, analysis tools, or libraries that need to generate and transform class files at a low level.
 
-## Tài liệu tham khảo
+## References
 
-### JEP
+### JEPs
 
 - [JEP 457 — Class-File API (Preview, JDK 22)](https://openjdk.org/jeps/457)
 - [JEP 466 — Class-File API (Second Preview, JDK 23)](https://openjdk.org/jeps/466)

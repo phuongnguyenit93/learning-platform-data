@@ -1,97 +1,97 @@
-# Đóng gói đủ nest host và các lớp cần thiết (Java 11+)
+# Packaging the nest host and all required classes (Java 11+)
 
-## 1. Vấn đề: chạy được trong IDE nhưng hỏng sau khi tạo JAR
+## 1. The problem: works in the IDE yet breaks after building a JAR
 
-Trong Java, một file nguồn có thể chứa lớp ngoài cùng và nhiều lớp lồng nhau. Chúng có vẻ là một khối mã nguồn, nhưng khi biên dịch, JVM thường nhận **nhiều tệp `.class`**. Từ **Java 11**, **nest-based access control** (JEP 181) cho phép những lớp thuộc cùng **nest** truy cập trực tiếp thành viên `private` của nhau. JVM xác nhận quyền truy cập bằng **metadata trong các class files**, không chỉ dựa vào tên có dấu `$`.
+In Java, a single source file can contain an outermost class and multiple nested classes. They look like one block of source code, yet when compiled, the JVM normally receives **multiple `.class` files**. Starting in **Java 11**, **nest-based access control** (JEP 181) allows classes belonging to the same **nest** to directly access each other's `private` members. The JVM validates access using **metadata in the class files**, not merely names containing `$`.
 
-Nếu công cụ đóng JAR hoặc rút gọn ứng dụng loại mất một tệp `.class`, đặc biệt **nest host**, chương trình có thể khởi động được nhưng thất bại khi thực hiện private access. Đây là một lỗi đóng gói và class loading, không phải lý do nên thay `private` thành `public`.
+If a JAR packager or application shrinker drops a `.class` file, especially the **nest host**, the program may start up yet fail when performing private access. This is a packaging and class-loading bug, not a reason to change `private` to `public`.
 
-Bài này hướng dẫn:
+This lesson shows how to:
 
-1. Xác định **nest host** và **nest members** ở mức JVM.
-2. Hiểu tại sao phải đóng gói đủ class files, ngay cả khi host chỉ là “holder” không có method nghiệp vụ được gọi trực tiếp.
-3. Biên dịch Java 11, tạo **JAR có đầy đủ host và members**, kiểm tra `NestHost`/`NestMembers` bằng `javap`.
-4. Nhận diện hai loại artifact sai: **thiếu host** và **thiếu member**.
-5. Thiết lập kiểm thử khi dùng class loader, Maven/Gradle, shading, shrinking hoặc multi-release JAR.
+1. Identify the **nest host** and **nest members** at the JVM level.
+2. Understand why all required class files must be packaged, even when the host is only a "holder" with no directly invoked business methods.
+3. Compile for Java 11, create a **JAR containing complete host and members**, and inspect `NestHost`/`NestMembers` with `javap`.
+4. Recognize two broken artifact types: **missing host** and **missing member**.
+5. Set up testing when using class loaders, Maven/Gradle, shading, shrinking, or multi-release JARs.
 
-**Special Note:** chỉ dùng cơ chế Java 11+ vẫn còn áp dụng. Không dùng mẹo truy cập private, API nội bộ hoặc cách phát hành bytecode cũ làm giải pháp chính.
+**Special Note:** use only Java 11+ mechanisms that still apply. Do not use private-access tricks, internal APIs, or legacy bytecode-release approaches as primary solutions.
 
-## 2. Nest-based access trong Java 11 hoạt động thế nào?
+## 2. How does nest-based access in Java 11 work?
 
-Một **nest** là tập hợp những lớp/giao diện có chung một **nest host**. JVM cho phép truy cập `private` giữa các **nestmates** khi xác minh membership hợp lệ.
+A **nest** is a set of classes/interfaces sharing a **nest host**. The JVM allows `private` access between **nestmates** when valid membership is verified.
 
-Ví dụ trong package `lab.nest`:
+Example in package `lab.nest`:
 
 ~~~text
 NestBox                      <-- host
 ├── NestBox$Reader           <-- member
 └── NestBox$Vault            <-- member
 
-Launch                       <-- entry point khác, không thuộc nest trên
+Launch                       <-- another entry point, not in the nest above
 ~~~
 
-Sau biên dịch:
+After compilation:
 
-| File bytecode | Thuộc tính chính | Ý nghĩa |
+| Bytecode file | Key attribute | Meaning |
 | --- | --- | --- |
-| `NestBox.class` | `NestMembers` | Host liệt kê `NestBox$Reader` và `NestBox$Vault` |
-| `NestBox$Reader.class` | `NestHost` | Reader khai báo `NestBox` là host |
-| `NestBox$Vault.class` | `NestHost` | Vault khai báo cùng host |
-| `Launch.class` | Không tự thành member chỉ vì cùng package | Chạy app và gọi public API của Reader |
+| `NestBox.class` | `NestMembers` | Host lists `NestBox$Reader` and `NestBox$Vault` |
+| `NestBox$Reader.class` | `NestHost` | Reader declares `NestBox` as host |
+| `NestBox$Vault.class` | `NestHost` | Vault declares the same host |
+| `Launch.class` | Does not automatically become a member just by sharing a package | Runs the app and calls Reader's public API |
 
-Đây là cơ chế **class file version 55.0** (Java 11), được định nghĩa ở JVMS `4.7.28` (NestHost), `4.7.29` (NestMembers) và `5.4.4` (Access Control). Một host thông thường có `NestMembers`; từng member có `NestHost` trỏ về host. **Hai phía phải nhất quán** và thuộc cùng run-time package phù hợp.
+This is a **class file version 55.0** (Java 11) mechanism, defined in JVMS §4.7.28 (NestHost), §4.7.29 (NestMembers), and §5.4.4 (Access Control). A typical host has `NestMembers`; each member has `NestHost` pointing to the host. **Both sides must be consistent** and belong to the appropriate same run-time package.
 
-### Tên giống nhau chưa đủ
+### Similar names are not enough
 
-Không thể suy ra nestmate chỉ vì hai tên file có cùng tiền tố `NestBox$`. JVM còn kiểm:
+You cannot infer nestmates merely because two filenames share the prefix `NestBox$`. The JVM also checks:
 
-- Bytecode của member ghi đúng host.
-- Host cho phép member đó trong `NestMembers`.
-- Class và host thuộc **cùng run-time package** theo JVM.
-- Class loader có thể phân giải đúng class identity và classfile không bị mâu thuẫn.
-- Việc nạp/liên kết class và truy cập method/field thật sự thành công.
+- The member's bytecode records the right host.
+- The host authorizes that member in `NestMembers`.
+- The class and host belong to the **same run-time package** per the JVM.
+- The class loader can resolve the exact class identity and class files do not conflict.
+- Class loading/linking and the actual method/field access succeed.
 
-Cũng đừng nhầm `InnerClasses` và `NestHost`/`NestMembers`: thuộc tính `InnerClasses` hỗ trợ thông tin về các lớp lồng nhau, nhưng **không thay thế** metadata cho nest-based private access.
+Also do not confuse `InnerClasses` with `NestHost`/`NestMembers`: the `InnerClasses` attribute provides information about nested classes, yet **does not replace** metadata for nest-based private access.
 
-### Không phải một “nest object” ở Java source
+### Not a "nest object" in Java source
 
-Đây là một **quy tắc JVM**, không phải một class Java `Nest` mà ta tự khởi tạo. Khi viết nested Java classes theo cú pháp thông thường và biên dịch cho Java 11, `javac` sinh metadata tương ứng. Đối với ứng dụng bình thường, bạn **không cần tự ghi `NestMembers` vào bytecode**.
+This is a **JVM rule**, not a Java `Nest` class you instantiate yourself. When you write nested Java classes with normal syntax and compile for Java 11, `javac` generates the corresponding metadata. For ordinary applications, you **do not need to manually write `NestMembers` into bytecode**.
 
-## 3. Tại sao host có thể bắt buộc dù không được gọi trực tiếp?
+## 3. Why can a host be required even if never called directly?
 
-Một trường hợp đặc biệt được nêu trong **Oracle JDK 11 Release Notes**: một **top-level class hoặc interface** chỉ làm holder chứa nested classes, nên công cụ đóng gói có thể nghĩ rằng `Outer.class` “không sử dụng” và loại khỏi thư viện.
+A special case noted in the **Oracle JDK 11 Release Notes**: a **top-level class or interface** serves solely as a holder containing nested classes, so a packaging tool might think `Outer.class` is "unused" and strip it from the library.
 
-Nhưng hai nested classes có thể truy cập `private` của nhau. Khi liên kết những thao tác đó, JVM cần **đọc host** để xác minh membership. Nếu host không còn, JVM không thể xác nhận quyền truy cập dựa trên những classfiles đang có. **Một nest host không thể bị bỏ chỉ vì nó không có public method nghiệp vụ được gọi trực tiếp.**
+However, two nested classes may access each other's `private` members. When linking those operations, the JVM needs to **read the host** to verify membership. If the host is gone, the JVM cannot confirm access rights from the remaining class files. **A nest host cannot be omitted merely because it has no public business methods invoked directly.**
 
 ~~~text
-Trước khi đóng gói:                     JAR bị lọc sai:
-  NestBox.class                           (thiếu NestBox.class)
-  NestBox$Reader.class                    NestBox$Reader.class
-  NestBox$Vault.class                     NestBox$Vault.class
-  Launch.class                            Launch.class
+Before packaging:                        Wrongly filtered JAR:
+  NestBox.class                            (missing NestBox.class)
+  NestBox$Reader.class                     NestBox$Reader.class
+  NestBox$Vault.class                      NestBox$Vault.class
+  Launch.class                             Launch.class
 
-  NestHost/NestMembers hợp lệ            Reader -> private Vault.prefix()
-  JVM xác minh private access            JVM phải tìm NestBox để kiểm nest
-                                        -> runtime linkage/access error
+  Valid NestHost/NestMembers               Reader -> private Vault.prefix()
+  JVM verifies private access              JVM must look up NestBox to check nest
+                                         -> runtime linkage/access error
 ~~~
 
-Trong Java 11+, **kết luận đúng không phải “mọi tên có dấu `$` đều tự động là nestmate”**, mà là **mọi class cần cho liên kết và kiểm tra nestmate phải được cung cấp đúng runtime**.
+In Java 11+, **the right conclusion is not "every name with `$` is automatically a nestmate,"** but rather **"every class needed for linking and nestmate checking must be supplied properly at runtime."**
 
-### “Đủ các lớp cần thiết” có phạm vi nào?
+### What is the scope of "all required classes"?
 
-Tập class cần đóng gói gồm:
+The set of classes to package includes:
 
-- **Host** có `NestMembers` tương ứng.
-- **Members thực sự được sử dụng**, kể cả được gọi bởi các paths ít gặp, reflection hoặc framework.
-- **Các dependencies** mà bytecode có thể nạp/tham chiếu, không chỉ những class ở trong nest.
-- **Metadata nhất quán**, cùng bản build phù hợp, không lấy host của một phiên bản và member của phiên bản khác.
-- **Package path và class loader phù hợp** với cách runtime tải classes.
+- The **host** with its corresponding `NestMembers`.
+- **Members actually used**, including those invoked by uncommon paths, reflection, or frameworks.
+- **Dependencies** that bytecode may load/reference, not just classes inside the nest.
+- **Consistent metadata** from the same matching build, not taking the host from one version and a member from another.
+- **Matching package paths and class loaders** aligned with how the runtime loads classes.
 
-Khi dùng `Class.getNestMembers()`, Java phải tải/kiểm tra danh sách members theo hợp đồng; class bị mất có thể làm `getNestMembers()` ném `LinkageError` dù luồng nghiệp vụ chưa gọi đến member đó. Vì vậy cách ít rủi ro nhất cho thư viện/application thông thường là **đóng gói toàn bộ output classfiles của module**, thay vì chọn thủ công vài class có vẻ cần ngay lúc start.
+When using `Class.getNestMembers()`, Java must load/check the listed members per its contract; a missing class can cause `getNestMembers()` to throw `LinkageError` even if business logic has not yet called that member. Therefore, the lowest-risk approach for ordinary libraries/applications is to **package the entire class-file output of the module**, rather than hand-picking a few classes that appear needed at startup.
 
-## 4. Ví dụ Java 11 đầy đủ: hai nestmates đọc private method và field
+## 4. Complete Java 11 example: two nestmates reading private method and field
 
-Ví dụ có **hai file source** và **bốn class files** sau biên dịch:
+The example has **two source files** and **four class files** after compilation:
 
 ~~~text
 src/
@@ -121,9 +121,9 @@ public class NestBox {
 }
 ~~~
 
-`NestBox` là **host**. `Vault` và `Reader` là hai nested classes cùng nest. `Vault.prefix()` và `Vault.secret` đều là `private` nhưng `Reader.read()` có thể truy cập trực tiếp nhờ nest-based access.
+`NestBox` is the **host**. `Vault` and `Reader` are two nested classes in the same nest. `Vault.prefix()` and `Vault.secret` are both `private`, yet `Reader.read()` can access them directly thanks to nest-based access.
 
-**Vì sao `secret` không có `final`?** Một `private static final int` được gán hằng lúc compile có thể bị compiler inlined. Dùng `private static int` đảm bảo bytecode thực hiện `getstatic` để thấy rõ **truy cập private field qua nestmate**.
+**Why is `secret` not `final`?** A `private static final int` assigned a compile-time constant may be inlined by the compiler. Using `private static int` ensures the bytecode executes `getstatic` to clearly show **accessing a private field via a nestmate**.
 
 ### File `src/lab/nest/Launch.java`
 
@@ -147,19 +147,19 @@ public class Launch {
 }
 ~~~
 
-`Launch` dùng các API public của `java.lang.Class` được bổ sung trong Java 11:
+`Launch` uses the public `java.lang.Class` APIs added in Java 11:
 
-- `getNestHost()`: xác định nest host tại runtime.
-- `isNestmateOf(other)`: xác định hai class thuộc cùng nest.
-- `getNestMembers()`: liệt kê host và các members.
+- `getNestHost()`: identifies the nest host at runtime.
+- `isNestmateOf(other)`: determines whether two classes belong to the same nest.
+- `getNestMembers()`: lists the host and members.
 
-Ta sắp xếp tên bằng `sorted()` vì JDK **không bảo đảm thứ tự các members sau host** trong mảng trả về; nhờ đó stdout test ổn định.
+We sort names using `sorted()` because the JDK **does not guarantee the order of members after the host** in the returned array; that keeps test stdout stable.
 
-**Hai file trên là một chương trình chạy được**, không phụ thuộc thư viện bên ngoài. Tên thư mục/package và tên file là bắt buộc vì chúng xác định binary names.
+**The two files above form a runnable program**, with no external library dependencies. Directory/package names and filenames are mandatory because they determine binary names.
 
-## 5. Biên dịch đúng target Java 11
+## 5. Compiling properly for the Java 11 target
 
-Trong terminal Bash/Linux/macOS, ở thư mục có `src`:
+In a Bash/Linux/macOS terminal, in the directory containing `src`:
 
 ~~~bash
 mkdir -p out
@@ -168,14 +168,14 @@ javac --release 11 -d out \
   src/lab/nest/Launch.java
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
 javac --release 11 -d out src/lab/nest/NestBox.java src/lab/nest/Launch.java
 ~~~
 
-`--release 11` khiến `javac` dùng API, cú pháp và bytecode tương thích Java 11. `-d out` đặt kết quả biên dịch vào thư mục output theo package. Các classfiles phải là:
+`--release 11` makes `javac` use Java 11-compatible APIs, syntax, and bytecode. `-d out` places compiled output into the output directory by package. The class files must be:
 
 ~~~text
 out/
@@ -187,32 +187,32 @@ out/
         └── NestBox$Vault.class
 ~~~
 
-Điều quan trọng: **một `NestBox.java` có thể sinh ra ba classfiles**, không phải chỉ `NestBox.class`. Nhân viên viết build script không được liệt kê “mỗi file source = một file .class” rồi loại các nested files.
+Important: **a single `NestBox.java` can produce three class files**, not just `NestBox.class`. Build-script authors must not assume "one source file = one `.class` file" and drop the nested files.
 
-### Test trực tiếp output classes
+### Test the output classes directly
 
 ~~~bash
 java -cp out lab.nest.Launch
 ~~~
 
-Nếu lệnh trên chạy được nhưng `java -jar ...` không chạy được, nên kiểm tra **bước đóng JAR, classpath hoặc class loader** trước khi sửa code business.
+If the command above runs yet `java -jar ...` fails, inspect the **JAR packaging step, classpath, or class loader** before modifying business code.
 
-### Clean build quan trọng
+### Clean builds matter
 
-`javac -d out` không nhất thiết xóa các classfiles cũ còn sót từ những lần compile trước. Nếu refactor nested class hoặc chuyển package, **clean output directory trong build pipeline** trước khi tạo artifact; dùng lệnh clean tương ứng của build system. Không trộn host/member của những source versions khác nhau.
+`javac -d out` does not necessarily delete stale class files left over from earlier compiles. If you refactor nested classes or move packages, **clean the output directory in the build pipeline** before creating the artifact; use the corresponding clean command of your build system. Do not mix host/members from different source versions.
 
-## 6. Tạo executable JAR chứa toàn bộ classes
+## 6. Creating an executable JAR containing all classes
 
-Dùng JDK `jar`:
+Use JDK `jar`:
 
 ~~~bash
 jar --create --file nest-app.jar --main-class lab.nest.Launch -C out .
 java -jar nest-app.jar
 ~~~
 
-`--main-class` đặt entry point trong manifest của JAR. `-C out .` yêu cầu đưa **toàn bộ nội dung `out`** vào archive, bảo toàn package path. Cách này không vô tình chỉ giữ `Launch.class` và các nested classes mà quên host.
+`--main-class` sets the entry point in the JAR manifest. `-C out .` instructs it to include the **entire contents of `out`** in the archive, preserving package paths. This avoids accidentally keeping only `Launch.class` and nested classes while forgetting the host.
 
-**Stdout chính xác đã kiểm chứng** trên JDK 24 sau khi biên dịch `javac --release 11`:
+**Exact verified stdout** on JDK 24 after compiling with `javac --release 11`:
 
 ~~~text
 value=CODE-73
@@ -221,20 +221,20 @@ mates=true
 members=NestBox,Reader,Vault
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `value=CODE-73` cho biết `Reader` gọi trực tiếp `Vault.prefix()` và đọc `Vault.secret` (cả hai đều private) thành công.
-2. `host=lab.nest.NestBox` xác nhận `Reader.getNestHost()` nhận đúng host.
-3. `mates=true` cho biết `Vault` và `Reader` có cùng host được JVM công nhận.
-4. `members=NestBox,Reader,Vault` là tên của host và hai members, đã được sort để tránh phụ thuộc thứ tự do runtime trả về.
+1. `value=CODE-73` indicates `Reader` directly called `Vault.prefix()` and read `Vault.secret` (both private) successfully.
+2. `host=lab.nest.NestBox` confirms `Reader.getNestHost()` identifies the right host.
+3. `mates=true` indicates `Vault` and `Reader` share the same JVM-recognized host.
+4. `members=NestBox,Reader,Vault` are the names of the host and two members, sorted to avoid depending on runtime return order.
 
-### Kiểm tra nội dung JAR sau khi build
+### Inspecting JAR contents after building
 
 ~~~bash
 jar --list --file nest-app.jar
 ~~~
 
-Các entries liên quan đã được thấy trong test:
+The relevant entries observed in testing:
 
 ~~~text
 META-INF/
@@ -247,13 +247,13 @@ lab/nest/NestBox$Vault.class
 lab/nest/NestBox.class
 ~~~
 
-**Không phụ thuộc thứ tự entries** trong một JAR khác. Khi viết CI assertion, kiểm tra bốn `.class` có tồn tại, không so sánh toàn bộ danh sách thành một chuỗi cứng.
+**Do not rely on entry order** in another JAR. When writing CI assertions, check that the four `.class` files exist rather than comparing the full listing as a rigid string.
 
-Chỉ thấy `NestBox.class` trong `jar --list` cũng **chưa đủ**; nếu classfile đó lấy nhầm từ version khác thì metadata vẫn có thể mâu thuẫn với member đang phát hành.
+Merely seeing `NestBox.class` in `jar --list` is also **not enough**; if that class file was accidentally taken from a different version, metadata can still conflict with the released members.
 
-## 7. Kiểm tra nest metadata thật bằng `javap -v`
+## 7. Inspecting real nest metadata with `javap -v`
 
-`javap` đọc bytecode. Chạy:
+`javap` reads bytecode. Run:
 
 ~~~bash
 javap -v -classpath nest-app.jar lab.nest.NestBox
@@ -261,7 +261,7 @@ javap -v -classpath nest-app.jar 'lab.nest.NestBox$Reader'
 javap -v -classpath nest-app.jar 'lab.nest.NestBox$Vault'
 ~~~
 
-Trong output rất dài, những phần đáng chú ý (đã rút gọn) là:
+In the very long output, the notable parts (abbreviated) are:
 
 ~~~text
 NestBox.class:
@@ -279,28 +279,28 @@ NestBox$Vault.class:
     NestHost: class lab/nest/NestBox
 ~~~
 
-`NestHost` nằm ở member và chỉ hướng tới host; `NestMembers` ở host xác nhận những class được xem là member. **JVM xác minh quan hệ đó, không phải tên file tự quyết định quyền.**
+`NestHost` resides on the member and points toward the host; `NestMembers` on the host confirms which classes are treated as members. **The JVM verifies that relationship; filenames do not decide permissions on their own.**
 
-Dấu nháy đơn quanh tên có `$` là quan trọng với Bash/PowerShell để shell không coi `$Reader` là tên biến. Nếu dùng Windows `cmd.exe`, cần quoting tương ứng với shell đó.
+Single quotes around names with `$` are important in Bash/PowerShell so the shell does not treat `$Reader` as a variable name. If using Windows `cmd.exe`, use quoting appropriate for that shell.
 
-### Bytecode cho private access
+### Bytecode for private access
 
 ~~~bash
 javap -c -p -classpath nest-app.jar 'lab.nest.NestBox$Reader'
 ~~~
 
-Trong bytecode của `read()`, test cho thấy các lệnh (đoạn rút gọn):
+In `read()`'s bytecode, testing shows these instructions (abbreviated excerpt):
 
 ~~~text
 invokestatic ... // Method lab/nest/NestBox$Vault.prefix:()Ljava/lang/String;
 getstatic    ... // Field lab/nest/NestBox$Vault.secret:I
 ~~~
 
-Đó là các thao tác trực tiếp tới **private method và field thuộc một class khác**. Compiler Java 11 không cần tạo cầu nối truy cập private theo cách của các compiler-target cũ. Chính vì thế **mối quan hệ nest phải còn nguyên vẹn khi chạy JAR**.
+Those are direct operations on a **private method and field belonging to another class**. The Java 11 compiler did not need to generate a private-access bridge the way older compiler targets did. That is precisely why **the nest relationship must remain intact when running the JAR**.
 
-## 8. Phản ví dụ: JAR thiếu nest host
+## 8. Counterexample: JAR missing the nest host
 
-Tạo một artifact thử nghiệm cố tình chỉ chứa `Launch.class`, `NestBox$Reader.class`, `NestBox$Vault.class`, nhưng **không** có `NestBox.class`:
+Create a test artifact intentionally containing `Launch.class`, `NestBox$Reader.class`, and `NestBox$Vault.class`, yet **missing** `NestBox.class`:
 
 ~~~bash
 jar --create --file missing-host.jar --main-class lab.nest.Launch \
@@ -311,11 +311,11 @@ jar --create --file missing-host.jar --main-class lab.nest.Launch \
 java -jar missing-host.jar
 ~~~
 
-**Đây là phản ví dụ, tuyệt đối không phát hành artifact này.** Các class `Reader` và `Vault` có thể được tải, nhưng khi `Reader.read()` cần truy cập `Vault.prefix()` (private), JVM phải giải quyết nest host. Do `NestBox.class` không có, kiểm tra này thất bại.
+**This is a counterexample—never ship such an artifact.** `Reader` and `Vault` can be loaded, yet when `Reader.read()` needs to access `Vault.prefix()` (private), the JVM must resolve the nest host. Since `NestBox.class` is absent, that check fails.
 
-**Kết quả kiểm chứng trên JDK 24:** `java` thoát với mã lỗi khác 0. Exception chính là `IllegalAccessError` khi Reader truy cập private method của Vault; thông báo còn chỉ ra lỗi **`NoClassDefFoundError: lab/nest/NestBox`** trong quá trình giải quyết host.
+**Verified result on JDK 24:** `java` exits with a non-zero error code. The main exception is `IllegalAccessError` when `Reader` accesses `Vault`'s private method; the message also indicates **`NoClassDefFoundError: lab/nest/NestBox`** during host resolution.
 
-Thông báo bên dưới đã được rút gọn cho dễ đọc, **không phải stderr nguyên văn**:
+The message below is abbreviated for readability, **not verbatim stderr**:
 
 ~~~text
 java.lang.IllegalAccessError: class lab.nest.NestBox$Reader
@@ -325,11 +325,11 @@ Nest host resolution failed:
   java.lang.NoClassDefFoundError: lab/nest/NestBox
 ~~~
 
-Đừng cố định một kiểu exception duy nhất cho mọi JDK/code path: lỗi class loading, nestmate validation hoặc private access có thể biểu hiện khác nhau. **Nguyên nhân cần sửa ở đây là thiếu classfile host**, không phải cú pháp `private` trong Java source.
+Do not hardcode a single exception type across all JDKs/code paths: class-loading, nestmate-validation, or private-access errors can manifest differently. **The root cause to fix here is the missing host class file**, not the `private` syntax in Java source.
 
-## 9. Phản ví dụ: JAR có host nhưng thiếu member
+## 9. Counterexample: JAR has host yet is missing a member
 
-Tạo artifact khác: có `NestBox.class` và `NestBox$Reader.class`, nhưng thiếu `NestBox$Vault.class`:
+Create another artifact: containing `NestBox.class` and `NestBox$Reader.class`, yet missing `NestBox$Vault.class`:
 
 ~~~bash
 jar --create --file missing-vault.jar --main-class lab.nest.Launch \
@@ -340,24 +340,24 @@ jar --create --file missing-vault.jar --main-class lab.nest.Launch \
 java -jar missing-vault.jar
 ~~~
 
-**Trong lần kiểm chứng**, `Reader.read()` không tải được Vault nên có lỗi:
+**During verification**, `Reader.read()` could not load `Vault`, resulting in the error:
 
 ~~~text
 java.lang.NoClassDefFoundError: lab/nest/NestBox$Vault
-Caused by: java.lang.ClassNotFoundException: lab.nest.NestBox$Vault
+Caused by: java.lang.ClassNotFoundException: lab/nest/NestBox$Vault
 ~~~
 
-Các dòng là phần có ý nghĩa của stderr, không phải toàn bộ output. Để tái hiện, hãy tạo hai source files ở phần 4 và biên dịch trước khi làm phản ví dụ. **Không chọn bản JAR lỗi làm đầu ra cần phát hành.**
+These lines are the meaningful part of stderr, not the full output. To reproduce, create the two source files from section 4 and compile before building the counterexamples. **Do not pick a broken JAR as a release output.**
 
-### Tại sao lỗi có thể xuất hiện muộn?
+### Why can errors surface late?
 
-Class loading/resolution có thể xảy ra khi một đường code được sử dụng. Nếu chương trình chưa gọi method cần `Vault`, việc `main` chạy qua một số bước không chứng minh toàn bộ JAR hợp lệ. Nhưng `Class.getNestMembers()` được thiết kế để lấy/kiểm tra các members do host ghi và có thể ném **`LinkageError`** khi member không có hoặc không hợp lệ.
+Class loading/resolution can occur when a code path is exercised. If the program has not yet called a method needing `Vault`, `main` progressing through a few steps does not prove the entire JAR is valid. However, `Class.getNestMembers()` is designed to retrieve/verify the members recorded by the host and can throw **`LinkageError`** when a member is missing or invalid.
 
-Vì vậy test artifact nên gồm **cả chạy các thao tác private thật và kiểm `getNestMembers()`**. Không xem việc một lệnh `java -version` hoặc startup banner thành công là kiểm thử package đạt yêu cầu.
+Therefore, artifact tests should include **both executing real private operations and checking `getNestMembers()`**. Do not treat a `java -version` command or a startup banner succeeding as sufficient package verification.
 
-## 10. Class loader, package và module identity
+## 10. Class loader, package, and module identity
 
-Đối với JVM, run-time package không được quyết định chỉ bởi tên gói trong mã nguồn. Nó còn phụ thuộc vào **defining class loader**. Nếu hai class có cùng tên `lab.nest` nhưng được định nghĩa bởi hai loaders khác nhau, chúng có thể không thuộc cùng run-time package để kiểm nestmate access.
+To the JVM, a run-time package is not determined solely by the package name in source code. It also depends on the **defining class loader**. If two classes share the name `lab.nest` yet are defined by two different loaders, they may not belong to the same run-time package for nestmate access checks.
 
 ~~~text
 AppClassLoader:
@@ -368,17 +368,17 @@ PluginClassLoader:
   lab.nest.NestBox$Reader
 ~~~
 
-Đây là **sơ đồ tình huống rủi ro**, không phải cấu hình được khuyến nghị. Trong một hệ thống plugin hoặc custom class loader, có thể thiếu host ở loader định nghĩa member hoặc vô tình nạp những class names giống nhau nhưng identity khác. Khi đó `getNestHost()`/`isNestmateOf()` và thao tác private có thể không như mong đợi, thậm chí dẫn tới access/linkage error.
+This is a **risk-scenario diagram**, not a recommended configuration. In a plugin system or custom class loader, the host may be missing from the loader defining the member, or matching class names with different identities may be loaded accidentally. In that case `getNestHost()`/`isNestmateOf()` and private operations may behave unexpectedly, or even lead to access/linkage errors.
 
-### Runtime package và module boundaries
+### Runtime package and module boundaries
 
-- Giữ host/member dưới **binary names** đúng, thuộc cùng runtime package khi JVM thực hiện nest checks.
-- Với JPMS, module location/readability/exports/opens còn ảnh hưởng cách truy cập qua modules. Nest-based access **không** là đường tắt cho caller bất kỳ vượt ranh giới module.
-- Không nhân bản cùng class name trong nhiều JAR ở classpath rồi phụ thuộc tình cờ vào thứ tự resolution.
-- Không trộn `NestBox.class` thuộc build A với `NestBox$Reader.class` thuộc build B.
-- Không đổi `private` thành `public` để che lỗi class loader. Cần chẩn đoán identity và cách phân phối các file bytecode.
+- Keep host/members under exact **binary names**, belonging to the same runtime package when the JVM performs nest checks.
+- With JPMS, module location/readability/exports/opens also govern cross-module access. Nest-based access is **not** a shortcut for any caller to cross module boundaries.
+- Do not duplicate the same class name across multiple JARs on the classpath and rely accidentally on resolution order.
+- Do not mix `NestBox.class` from build A with `NestBox$Reader.class` from build B.
+- Do not change `private` to `public` to mask class-loader bugs. Diagnose identity and how bytecode files are distributed.
 
-Khi debug, có thể kiểm:
+When debugging, you can inspect:
 
 ~~~java
 Class<?> reader = NestBox.Reader.class;
@@ -390,115 +390,115 @@ ClassLoader readerLoader = reader.getClassLoader();
 ClassLoader hostLoader = host.getClassLoader();
 ~~~
 
-**Mã minh họa trong package có `NestBox`**, không phải chương trình độc lập. Các `Class<?>` khác nhau không trở thành cùng loại chỉ vì `getName()` giống nhau. `ClassLoader` của class thuộc bootstrap loader có thể là `null`, điều đó tự nó không phải lỗi.
+**Illustrative code in a package containing `NestBox`**, not a standalone program. Distinct `Class<?>` objects do not become the same type merely because `getName()` matches. `ClassLoader` of a class loaded by the bootstrap loader can be `null`, which by itself is not an error.
 
-## 11. Build tools, shading và shrinkers
+## 11. Build tools, shading, and shrinkers
 
 ### Maven / Gradle
 
-Các plugin JAR thông thường lấy toàn bộ `.class` từ thư mục output. Tuy nhiên, cấu hình exclude/filter/assembly riêng có thể loại bớt classes. Khi build Java 11:
+Standard JAR plugins pick up all `.class` files from the output directory. However, custom exclude/filter/assembly rules can drop classes. When building for Java 11:
 
-1. Clean build output, tránh stale bytecode.
-2. Compile với `--release 11` (hoặc source/target hợp lệ theo requirement).
-3. Kiểm output directory **có host và nested member files**.
-4. Kiểm **JAR cuối cùng**, không chỉ output của IDE.
-5. Thực sự chạy chính artifact sẽ đưa lên môi trường triển khai.
+1. Clean build output to avoid stale bytecode.
+2. Compile with `--release 11` (or valid source/target per requirement).
+3. Verify the output directory **contains both host and nested member files**.
+4. Inspect the **final JAR**, not just IDE output.
+5. Actually run the exact artifact that will be deployed.
 
-**Không viết exclude pattern kiểu “bỏ tất cả `*$*.class`”**: ký tự `$` thường xuất hiện trong tên nested, local hoặc anonymous classes. Không chỉ tìm những class Java public ở gốc package rồi quyết định JAR đã đủ.
+**Do not write an exclude pattern like "exclude all `*$*.class`":** the `$` character commonly appears in names of nested, local, or anonymous classes. Do not look only for public Java classes at the package root and conclude the JAR is complete.
 
-### Fat JAR, shadow, relocate và obfuscation
+### Fat JARs, shadowing, relocation, and obfuscation
 
-Các công cụ shading có thể đổi package hoặc binary names. Một phép đổi tên **file entry ZIP** mà không sửa đồng bộ **constant pool, `NestHost` và `NestMembers`** là không đúng.
+Shading tools may change package or binary names. Renaming a **ZIP file entry** without synchronously updating the **constant pool, `NestHost`, and `NestMembers`** is incorrect.
 
-Ví dụ thay:
+For example, changing:
 
 ~~~text
 lab/nest/NestBox$Reader.class
-       thành
+       to
 relocated/nest/NestBox$Reader.class
 ~~~
 
-nhưng vẫn giữ `NestHost: lab/nest/NestBox` trong bytecode mới sẽ khiến quan hệ nest không tương ứng với lớp đã di chuyển.
+while leaving `NestHost: lab/nest/NestBox` in the new bytecode causes the nest relationship not to match the relocated class.
 
-**Cách đúng:** dùng transformer/shrinker hỗ trợ Java 11 nest metadata, cấu hình keep rules và relocation nhất quán, rồi kiểm artifact **sau biến đổi** bằng `javap -v` và smoke test private access. Nếu build tool loại host vì không thấy reference trực tiếp, phải điều chỉnh keep rules phù hợp với metadata và các đường reflective loading.
+**Proper approach:** use a transformer/shrinker that supports Java 11 nest metadata, configure consistent keep rules and relocations, and then inspect the **post-transformation** artifact with `javap -v` and a private-access smoke test. If a build tool strips the host because it sees no direct reference, adjust keep rules to account for metadata and reflective loading paths.
 
-### Thin JAR và dependency ngoài
+### Thin JARs and external dependencies
 
-Không nhất thiết **tất cả** dependency của chương trình phải đóng trong một JAR. Một thin JAR có thể chạy với classpath/module path đầy đủ. Nhưng đối với **các members trong một nest**, tránh chia host/member qua các loaders độc lập, tránh missing artifact và giữ classfile metadata/version tương ứng. Khi lệnh `java -jar` được dùng, đừng giả định mọi dependency nằm đâu đó trong thư mục đều tự được đưa vào classpath; phải thiết lập manifest/module/runtime launcher phù hợp.
+Not **every** dependency of a program must be bundled into a single JAR. A thin JAR can run with a complete classpath/module path. However, for **members within a nest**, avoid splitting host/members across independent loaders, avoid missing artifacts, and keep class-file metadata/versions aligned. When `java -jar` is used, do not assume every dependency sitting somewhere in a directory is automatically on the classpath; configure the manifest/module/runtime launcher properly.
 
-### Multi-release JAR
+### Multi-release JARs
 
-Một multi-release JAR có thể có những biến thể class cho các JDK khác nhau. Với classfiles thuộc nest, cần bảo toàn host và members **trong mỗi runtime view được chọn** và không ghép classfile phiên bản này với metadata phiên bản khác. Hãy test trên JDK 11 và các JDK triển khai đã xác định.
+A multi-release JAR can hold class variants for different JDKs. For class files belonging to a nest, preserve the host and members **within each selected runtime view** and do not pair a class file from one version with metadata from another version. Test on Java 11 and the designated deployment JDKs.
 
-## 12. Kiểm thử CI: không dừng ở “có file JAR”
+## 12. CI testing: do not stop at "the JAR file exists"
 
-| Bài kiểm tra | Công cụ | Điều cần đạt |
+| Check | Tool | Pass criterion |
 | --- | --- | --- |
-| Compiler target | `javac --release 11` | Không dùng API/classfile mới ngoài Java 11 |
-| Classfile version | `javap -v` | `major version: 55` với output Java 11 |
-| Host hiện diện | `jar --list --file ...` | Có `NestBox.class` |
-| Members hiện diện | `jar --list --file ...` | Có `NestBox$Reader.class` và `NestBox$Vault.class` |
-| Nest metadata | `javap -v` | Host có `NestMembers`; members có `NestHost` đúng |
-| Runtime membership | `getNestHost()`, `isNestmateOf()` | Host đúng, mates là true |
-| Reflective membership | `getNestMembers()` | Nạp/kiểm danh sách không có linkage error |
-| Private access thực tế | `java -jar nest-app.jar` | `value=CODE-73`, exit code 0 |
-| Negative test thiếu host | `java -jar missing-host.jar` | Phát hiện access/linkage failure |
-| Negative test thiếu member | `java -jar missing-vault.jar` | Phát hiện missing class |
-| Build sau shading/shrinking | Lặp các test trên JAR cuối | Metadata và class inventory còn phù hợp |
-| Runtime classloader thật | Integration test cùng launcher/plugin framework | Không nhầm loader và runtime package |
+| Compiler target | `javac --release 11` | No APIs/class files newer than Java 11 used |
+| Class-file version | `javap -v` | `major version: 55` for Java 11 output |
+| Host present | `jar --list --file ...` | Contains `NestBox.class` |
+| Members present | `jar --list --file ...` | Contains `NestBox$Reader.class` and `NestBox$Vault.class` |
+| Nest metadata | `javap -v` | Host has `NestMembers`; members have right `NestHost` |
+| Runtime membership | `getNestHost()`, `isNestmateOf()` | Right host, `mates` is true |
+| Reflective membership | `getNestMembers()` | Loads/verifies list with no linkage error |
+| Real private access | `java -jar nest-app.jar` | `value=CODE-73`, exit code 0 |
+| Negative test missing host | `java -jar missing-host.jar` | Detects access/linkage failure |
+| Negative test missing member | `java -jar missing-vault.jar` | Detects missing class |
+| Post-shading/shrinking build | Repeat tests on final JAR | Metadata and class inventory remain consistent |
+| Real runtime class loader | Integration test with launcher/plugin framework | No loader and runtime-package mismatch |
 
-**`jdeps` có ích** để phân tích phụ thuộc class/module, nhưng không tự chứng minh quan hệ nestmate và mọi khả năng tải class bằng reflection. Cần phối hợp **kiểm tĩnh file/attributes + runtime tests**.
+**`jdeps` is useful** for analyzing class/module dependencies, yet it does not on its own prove nestmate relationships or all reflective class-loading paths. Combine **static file/attribute checks + runtime tests**.
 
-Khi automation cần kiểm source/classfile, dùng đường dẫn đúng của artifact vừa build; không vô tình kiểm một file `nest-app.jar` cũ. Với CI, có thể lấy sha256 của artifact cuối rồi sử dụng cùng tệp đó cho test và deploy.
+When automation checks source/class files, use the exact path of the newly built artifact; do not accidentally check a stale `nest-app.jar`. In CI, you can take the sha256 of the final artifact and use that exact file for testing and deployment.
 
-## 13. Phân biệt các lỗi dễ gặp
+## 13. Distinguishing common errors
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và khắc phục |
+| Symptom | Possible cause | Inspection and fix |
 | --- | --- | --- |
-| `NoClassDefFoundError: NestBox$Vault` | Thiếu member trực tiếp dùng | Kiểm JAR entries và classpath |
-| `ClassNotFoundException` khi `Class.forName` | Loader không tìm tên binary được yêu cầu | Kiểm package path / loader / artifact |
-| `IllegalAccessError` khi Reader gọi private Vault | Nest validation thất bại, có thể thiếu host hoặc metadata lệch | Kiểm host `NestMembers`, member `NestHost` và runtime loader |
-| `NoClassDefFoundError: NestBox` trong nguyên nhân lỗi host | Host bị loại hoặc không tải được | Phục hồi host đúng build |
-| `LinkageError` từ `getNestMembers()` | Một nest member không thể tải/xác minh | Giữ đủ members, kiểm biến đổi bytecode |
-| `isNestmateOf` trả false | Hai class không chia cùng host hợp lệ | Dùng `getNestHost` và `javap` đối chiếu |
-| `getNestHost()` trả chính member | Host không xác minh được, hoặc class là singleton nest | Kiểm metadata và source gốc |
-| `UnsupportedClassVersionError` | JDK chạy cũ hơn classfile target | Triển khai Java 11+ phù hợp |
-| IDE chạy nhưng JAR lỗi | JAR thiếu host/member, shadow trùng class, launcher khác | Kiểm artifact sau đóng gói |
-| Lỗi chỉ ở môi trường plugin | Class loader/runtime package khác nhau | Kiểm loaders và cách chia modules |
-| Runtime báo private access lỗi sau obfuscate | Metadata hoặc references bị rewrite không nhất quán | Sửa transformer và test lại final artifact |
+| `NoClassDefFoundError: NestBox$Vault` | Directly used member is missing | Check JAR entries and classpath |
+| `ClassNotFoundException` in `Class.forName` | Loader cannot find requested binary name | Check package path / loader / artifact |
+| `IllegalAccessError` when Reader calls private Vault | Nest validation failed, possibly missing host or mismatched metadata | Check host `NestMembers`, member `NestHost`, and runtime loader |
+| `NoClassDefFoundError: NestBox` in host-resolution cause | Host was stripped or cannot be loaded | Restore host from matching build |
+| `LinkageError` from `getNestMembers()` | A nest member cannot be loaded/verified | Keep all members, check bytecode transformations |
+| `isNestmateOf` returns false | Two classes do not share a valid host | Cross-check with `getNestHost` and `javap` |
+| `getNestHost()` returns member itself | Host could not be verified, or class is a singleton nest | Check metadata and original source |
+| `UnsupportedClassVersionError` | Running JDK is older than class-file target | Deploy an appropriate Java 11+ runtime |
+| Runs in IDE yet breaks in JAR | JAR missing host/member, duplicate shaded classes, different launcher | Inspect the post-packaging artifact |
+| Error occurs only in plugin environment | Class loader/runtime package differs | Check loaders and module layout |
+| Runtime private-access error after obfuscation | Metadata or references rewritten inconsistently | Fix transformer and re-test final artifact |
 
-**Không sửa bằng cách thay visibility trong source**, thêm reflection bypass hoặc thay đổi bảo mật JVM. Những giải pháp đó làm mất ý nghĩa encapsulation, che giấu lỗi phát hành và có thể hỏng thêm ở các runtime mới.
+**Do not fix by changing visibility in source**, adding reflection bypasses, or altering JVM security. Those solutions destroy encapsulation, hide release bugs, and can break further on newer runtimes.
 
-## 14. Checklist phát hành một thư viện dùng nest-based access
+## 14. Release checklist for a library using nest-based access
 
-1. [ ] Xác định rõ **host** và mọi **member** qua compiler output và `javap`.
-2. [ ] Đóng đầy đủ class files liên quan, kể cả host chỉ đóng vai trò holder.
-3. [ ] Không exclude file chứa `$` hoặc xóa host chỉ vì “không gọi trực tiếp”.
-4. [ ] Dùng clean build, tránh stale class files và trộn versions.
-5. [ ] Giữ đúng package directory, binary name và class loader.
-6. [ ] Kiểm `NestMembers` và `NestHost` còn khớp sau packaging/obfuscation.
-7. [ ] Dùng `--release 11` khi module yêu cầu Java 11; kiểm major version 55.
-8. [ ] Không phụ thuộc ngẫu nhiên vào classpath ordering/duplicate classes.
-9. [ ] Nếu dùng shading, transformer phải hỗ trợ nest metadata.
-10. [ ] Nếu dùng class loaders hoặc modules, test trong môi trường triển khai tương đương.
-11. [ ] Kiểm JAR bằng `jar --list` và `javap -v`.
-12. [ ] Chạy `java -jar`/entry point thực trên final artifact; kiểm exit code.
-13. [ ] Gọi `getNestHost()`, `getNestMembers()`, `isNestmateOf()` và private access thật trong QA.
-14. [ ] Có test âm thiếu host/member để chắc chắn pipeline phát hiện lỗi trước release.
-15. [ ] Không thay `private` thành `public` hoặc sử dụng tricks legacy để che lỗi đóng gói.
+1. [ ] Clearly identify the **host** and all **members** via compiler output and `javap`.
+2. [ ] Package all related class files completely, even if the host only acts as a holder.
+3. [ ] Do not exclude files containing `$` or delete the host merely because it is "not called directly."
+4. [ ] Use clean builds, avoiding stale class files and mixed versions.
+5. [ ] Preserve exact package directories, binary names, and class loaders.
+6. [ ] Verify `NestMembers` and `NestHost` still match after packaging/obfuscation.
+7. [ ] Use `--release 11` when the module requires Java 11; verify major version 55.
+8. [ ] Do not rely accidentally on classpath ordering or duplicate classes.
+9. [ ] If using shading, the transformer must support nest metadata.
+10. [ ] If using class loaders or modules, test in an equivalent deployment environment.
+11. [ ] Inspect the JAR with `jar --list` and `javap -v`.
+12. [ ] Run `java -jar`/actual entry point on the final artifact; check exit code.
+13. [ ] Exercise `getNestHost()`, `getNestMembers()`, `isNestmateOf()`, and real private access in QA.
+14. [ ] Have negative tests for missing host/member to ensure the pipeline catches defects before release.
+15. [ ] Do not change `private` to `public` or use legacy tricks to mask packaging bugs.
 
-**Kết luận:** Java 11 nest-based access cho phép các lớp cùng nest truy cập trực tiếp `private`, nhưng cơ chế này phụ thuộc **đúng class files, metadata và runtime identity**. **Nest host phải đi kèm các members cần thiết**, ngay cả khi host không có business method được gọi. Hãy kiểm tra **JAR thực tế**, không chỉ source hoặc output IDE.
+**Conclusion:** Java 11 nest-based access allows classes in the same nest to directly access `private` members, yet this mechanism depends on **exact class files, metadata, and runtime identity**. **The nest host must ship alongside the required members**, even when the host has no business methods invoked directly. Inspect the **actual JAR**, not just source code or IDE output.
 
-## Tài liệu chính thức vẫn còn áp dụng
+## Official documentation that still applies
 
-- [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): cơ chế nestmate của Java 11.
-- [Oracle JDK 11 Release Notes — JEP 181 và packaging](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): yêu cầu giữ top-level host khi members truy cập private.
-- [Java SE 11 JVMS `4.7.28 — NestHost](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.28): metadata ở member.
-- [Java SE 11 JVMS `4.7.29 — NestMembers](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.29): metadata ở host.
-- [Java SE 11 JVMS `5.4.4 — Access Control](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.4): kiểm tra private nestmate access.
+- [OpenJDK JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): Java 11's nestmate mechanism.
+- [Oracle JDK 11 Release Notes — JEP 181 and packaging](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): requirement to keep the top-level host when members access private members.
+- [Java SE 11 JVMS §4.7.28 — NestHost](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.28): metadata on members.
+- [Java SE 11 JVMS §4.7.29 — NestMembers](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.29): metadata on host.
+- [Java SE 11 JVMS §5.4.4 — Access Control](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.4): private nestmate access checks.
 - [Oracle Java SE 11 — `Class`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getNestHost()`, `getNestMembers()`, `isNestmateOf()`.
-- [Oracle Java SE 25 — `Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): API vẫn được hỗ trợ.
+- [Oracle Java SE 25 — `Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): API remains supported.
 - [Oracle Java SE 25 — jar tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): `--create`, `--file`, `--list`, `-C`, `--main-class`.
 - [Oracle Java SE 25 — javap tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): `-v`, `-p`, `-c`.
 
-Bài chỉ dùng cơ chế chuẩn **Java 11+ hiện còn áp dụng**. Các kết quả thực thi và lỗi minh họa được kiểm bằng classfiles Java 11 trên JDK 24, không suy đoán rằng thông báo exception phải giống nhau trên mọi môi trường.
+This lesson uses only standard **Java 11+ mechanisms that still apply**. Execution results and illustrative errors were verified with Java 11 class files on JDK 24, without assuming exception messages must be identical across all environments.

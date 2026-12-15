@@ -1,35 +1,35 @@
-# Kiểu mô hình bất biến và cách duyệt phần tử
+# Immutable Models and Element Traversal
 
-Class-File API biểu diễn nội dung `.class` bằng các *model* và *element* bất biến. Thay vì sửa trực tiếp một đối tượng đại diện cho class file, chương trình đọc các model, duyệt các element cần thiết, rồi dùng builder/transform để tạo bytes của class file mới nếu cần thay đổi.
+The Class-File API represents `.class` contents using immutable *models* and *elements*. Instead of mutating an object representing a class file in place, a program reads models, traverses the required elements, and then uses a builder or transform to generate bytes for a new class file when changes are needed.
 
-Các model có cấu trúc phân cấp: `ClassModel` đại diện cho toàn bộ class; `FieldModel` và `MethodModel` đại diện cho field và method; `CodeModel` đại diện cho phần thân method. Mỗi model có thể được đọc theo hai cách:
+Models have a hierarchical structure: `ClassModel` represents the entire class; `FieldModel` and `MethodModel` represent fields and methods; `CodeModel` represents a method body. Each model can be read in two ways:
 
-- **Truy cập ngẫu nhiên (random access):** gọi accessor như `fields()`, `methods()`, `code()` khi đã biết loại dữ liệu cần lấy.
-- **Duyệt phần tử (traversal):** dùng `elementStream()`, `forEach()`, `iterator()` hoặc `elementList()` để xử lý các member element theo cấu trúc của class file.
+- **Random access:** calling accessors such as `fields()`, `methods()`, and `code()` when you already know the kind of data to retrieve.
+- **Traversal:** using `elementStream()`, `forEach()`, `iterator()`, or `elementList()` to process member elements according to the class-file structure.
 
-## Trạng thái API hiện hành
+## Current API Status
 
-Class-File API được preview trong Java 22 và Java 23, sau đó được hoàn tất bằng JEP 484 trong Java 24:
+The Class-File API was previewed in Java 22 and Java 23, then finalized by JEP 484 in Java 24:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| Java 22 | JEP 457 | Preview lần đầu |
-| Java 23 | JEP 466 | Preview lần thứ hai |
-| Java 24 | JEP 484 | Chính thức, không còn preview |
-| Java 25, 26 và 27 | — | API ổn định được kế thừa từ Java 24 |
+| Java 22 | JEP 457 | First preview |
+| Java 23 | JEP 466 | Second preview |
+| Java 24 | JEP 484 | Final, no longer in preview |
+| Java 25, 26, and 27 | — | Stable API carried forward from Java 24 |
 
-Trong JDK 27, các kiểu đọc class file nằm trong `java.base`, package `java.lang.classfile` và các package con như `java.lang.classfile.attribute`, `java.lang.classfile.constantpool`, `java.lang.classfile.instruction`. Không cần `--enable-preview` khi dùng các API này trên Java 24 trở lên.
+In JDK 27, the types for reading class files reside in `java.base`, package `java.lang.classfile` and subpackages such as `java.lang.classfile.attribute`, `java.lang.classfile.constantpool`, and `java.lang.classfile.instruction`. `--enable-preview` is not needed when using these APIs on Java 24 or later.
 
-## Model và element là gì?
+## What Are Models and Elements?
 
-*Model* mô tả một cấu trúc lớn trong class file, ví dụ class, field, method hoặc code body. *Element* là một thành phần có thể xuất hiện trong quá trình duyệt cấu trúc đó. Một model cũng có thể đồng thời là element của model cấp trên:
+A *model* describes a major structure in a class file, such as a class, field, method, or code body. An *element* is a component that can appear while traversing that structure. A model can simultaneously be an element of a parent model:
 
-- `FieldModel` là model của một field và cũng là `ClassElement` của `ClassModel`.
-- `MethodModel` là model của một method và cũng là `ClassElement` của `ClassModel`.
-- `CodeModel` là model của thân method và cũng là `MethodElement` của `MethodModel`.
-- `Instruction` là `CodeElement` đại diện cho một lệnh bytecode.
+- `FieldModel` is the model of a field and also a `ClassElement` of `ClassModel`.
+- `MethodModel` is the model of a method and also a `ClassElement` of `ClassModel`.
+- `CodeModel` is the model of a method body and also a `MethodElement` of `MethodModel`.
+- `Instruction` is a `CodeElement` representing a bytecode instruction.
 
-Mối quan hệ có thể hình dung như sau:
+The hierarchy can be visualized as follows:
 
 ```text
 ClassModel
@@ -45,7 +45,7 @@ ClassModel
   |     +-- MethodModel
   |            +-- MethodElement
   |            +-- Attribute
-  |            +-- CodeModel (nếu method có Code attribute)
+  |            +-- CodeModel (if the method has a Code attribute)
   |                   +-- CodeElement
   |                          +-- Instruction
   |                          +-- PseudoInstruction
@@ -54,54 +54,54 @@ ClassModel
   +-- Class-level Attribute
 ```
 
-Không phải mọi method đều có `CodeModel`. Method `abstract`, `native` hoặc method không có `Code` attribute sẽ không có phần thân bytecode; vì vậy `MethodModel.code()` trả về `Optional<CodeModel>`.
+Not every method has a `CodeModel`. `abstract` methods, `native` methods, or methods lacking a `Code` attribute have no bytecode body; therefore `MethodModel.code()` returns `Optional<CodeModel>`.
 
-## Vì sao model và element là bất biến?
+## Why Are Models and Elements Immutable?
 
-Các model và element là mô tả bất biến của nội dung class file. Chúng không cung cấp setter để thay tên method, đổi access flag hoặc sửa instruction ngay trên model đã parse. Cách thiết kế này có một số lợi ích:
+Models and elements are immutable descriptions of class-file contents. They provide no setters to rename a method, change access flags, or edit instructions directly on a parsed model. This design offers several benefits:
 
-- Nhiều bước phân tích có thể đọc cùng một mô tả mà không làm thay đổi nội dung gốc.
-- Kết quả đọc dễ dự đoán vì accessor không thay đổi cấu trúc model.
-- Việc thay đổi class file được thể hiện rõ qua `ClassBuilder`, `MethodBuilder`, `CodeBuilder` hoặc các `ClassTransform`/`MethodTransform`/`CodeTransform`.
-- Ranh giới giữa dữ liệu đầu vào và class file được tạo mới rõ ràng hơn.
+- Multiple analysis passes can read the same description without mutating the original content.
+- Read results are predictable because accessors never alter the model structure.
+- Class-file modifications are expressed explicitly via `ClassBuilder`, `MethodBuilder`, `CodeBuilder`, or `ClassTransform`/`MethodTransform`/`CodeTransform`.
+- The boundary between input data and newly generated class files is clearer.
 
-Ví dụ, đọc tên method chỉ truy vấn model:
+For instance, reading a method name simply queries the model:
 
 ```java
 String name = method.methodName().stringValue();
 ```
 
-Không có thao tác `method.setMethodName(...)`. Nếu muốn đổi nội dung class file, hãy tạo class file mới bằng builder hoặc transform. Model cũ tiếp tục đại diện cho nội dung đã parse.
+There is no `method.setMethodName(...)` operation. If you want to change class-file contents, generate a new class file using a builder or transform. The old model continues to represent the parsed input.
 
-**Bất biến không đồng nghĩa với luôn thread-safe.** Class-File API parse theo nhu cầu (*lazy inflation*): nhiều phần của class file chỉ được giải mã khi accessor hoặc traversal chạm tới. Javadoc lưu ý các model có thể không thread-safe do cơ chế lazy này. Không nên tự động chia sẻ cùng một model cho nhiều thread cùng lúc nếu chưa kiểm soát việc truy cập. Với tác vụ song song, có thể parse riêng theo thread hoặc trích xuất trước các dữ liệu cần thiết thành cấu trúc ứng dụng an toàn để chia sẻ.
+**Immutability does not automatically imply thread safety.** The Class-File API parses on demand (*lazy inflation*): many parts of the class file are decoded only when an accessor or traversal reaches them. The Javadoc notes that models may not be thread-safe due to this lazy mechanism. Do not automatically share a single model across multiple threads concurrently without controlled access. For parallel workloads, parse independently per thread or pre-extract the needed data into thread-safe application structures.
 
-## Lazy parsing: dữ liệu chỉ được đọc khi cần
+## Lazy Parsing: Data Is Read Only When Needed
 
-`ClassFile.of().parse(path)` tạo `ClassModel`, nhưng không nhất thiết giải mã mọi attribute, constant pool entry và instruction ngay lập tức. Các thành phần được inflation khi chương trình yêu cầu chúng.
+`ClassFile.of().parse(path)` creates a `ClassModel`, without necessarily decoding every attribute, constant pool entry, and instruction immediately. Components are inflated when the program requests them.
 
-Điều này giúp đọc hiệu quả hơn khi chỉ quan tâm một phần class file. Ví dụ, nếu chỉ cần tên class và danh sách method, chương trình không cần duyệt bytecode của mọi method.
+This makes reading more efficient when only part of a class file is needed. For example, if you only need the class name and list of methods, the program does not need to traverse the bytecode of every method.
 
-Mặt khác, class file malformed có thể chỉ được phát hiện khi accessor cụ thể được gọi. `parse()` có thể thành công, nhưng một lần đọc `instruction.type()` hoặc attribute sâu hơn vẫn có thể ném `IllegalArgumentException` nếu cấu trúc nhị phân tương ứng không hợp lệ. Vì vậy, xử lý lỗi quanh cả bước parse lẫn bước duyệt/đọc dữ liệu.
+On the other hand, a malformed class file might only be detected when a specific accessor is called. `parse()` can succeed, yet a subsequent call to `instruction.type()` or a deeper attribute may still throw `IllegalArgumentException` if the underlying binary structure is invalid. Therefore, apply error handling around both parsing and traversal/reading.
 
-## CompoundElement: cổng duyệt chung
+## CompoundElement: The Common Traversal Gateway
 
-`ClassModel`, `FieldModel`, `MethodModel` và `CodeModel` đều là `CompoundElement<E>`. Interface này cung cấp các cách duyệt member element:
+`ClassModel`, `FieldModel`, `MethodModel`, and `CodeModel` are all `CompoundElement<E>` instances. This interface provides ways to traverse member elements:
 
-| API | Công dụng | Khi nên dùng |
+| API | Purpose | When to Use |
 |---|---|---|
-| `elementStream()` | Trả về `Stream<E>` chứa member element | Lọc, map, tìm kiếm hoặc kết hợp pipeline Stream |
-| `forEach(consumer)` | Gọi consumer cho từng element | Duyệt và xử lý từng element mà không cần pipeline |
-| `iterator()` | Trả về `Iterator<E>` | Duyệt tuần tự bằng `while` hoặc vòng lặp |
-| `elementList()` | Trả về `List<E>` chứa các element | Khi cần giữ danh sách để truy cập nhiều lần |
-| `toDebugString()` | Tạo chuỗi debug mô tả cấu trúc | Quan sát nhanh khi debug, không dùng làm định dạng trao đổi |
+| `elementStream()` | Returns a `Stream<E>` containing member elements | Filtering, mapping, searching, or composing Stream pipelines |
+| `forEach(consumer)` | Invokes a consumer for each element | Iterating and processing each element without a pipeline |
+| `iterator()` | Returns an `Iterator<E>` | Sequential iteration with `while` or loops |
+| `elementList()` | Returns a `List<E>` containing the elements | When you need to retain the list for repeated access |
+| `toDebugString()` | Produces a debug string describing the structure | Quick inspection during debugging, not as an interchange format |
 
-`elementList()` cần giữ các element đã duyệt trong một danh sách; nếu chỉ cần lọc hoặc thống kê một lần, `elementStream()` thường gọn hơn. `toDebugString()` chỉ phục vụ debug: Javadoc không cam kết format, cấu trúc hay nội dung chuỗi ổn định giữa các phiên bản.
+`elementList()` retains all traversed elements in a list; if you only need a single-pass filter or count, `elementStream()` is usually leaner. `toDebugString()` is strictly for debugging: the Javadoc does not guarantee a stable format, structure, or exact string content across releases.
 
-Một `CompoundElement` cung cấp các member element theo loại tương thích nếu chúng hiện diện. Một số element có quy tắc xuất hiện tối đa một lần hoặc đúng một lần. Khi làm việc với builder/transform, nếu một loại element chỉ được phép có một bản mà nhiều bản được đưa vào, bản xuất hiện sau cùng là bản có hiệu lực; không nên coi các element lặp là các bản thay thế độc lập.
+A `CompoundElement` delivers member elements of compatible types if present. Some elements have cardinality rules requiring at most one or exactly one occurrence. When working with builders/transforms, if an element type allows only one instance and multiple are supplied, the last one takes effect; do not treat repeated elements as independent replacements.
 
-## Cách 1: truy cập ngẫu nhiên khi biết rõ dữ liệu cần đọc
+## Approach 1: Random Access When You Know Exactly What to Read
 
-Nếu chỉ cần danh sách field và method, dùng các accessor chuyên biệt của `ClassModel`:
+If you only need the list of fields and methods, use the dedicated accessors on `ClassModel`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -132,11 +132,11 @@ public class RandomAccessReader {
 }
 ```
 
-`fields()` trả danh sách `FieldModel`; `methods()` trả danh sách `MethodModel`. Đây là cách phù hợp cho công cụ thống kê method, kiểm tra field, tìm descriptor hoặc lọc method theo tên.
+`fields()` returns a list of `FieldModel`s; `methods()` returns a list of `MethodModel`s. This approach suits tools that count methods, inspect fields, retrieve descriptors, or filter methods by name.
 
-## Cách 2: duyệt tất cả ClassElement
+## Approach 2: Traversing All ClassElements
 
-Khi muốn quan sát không chỉ field và method mà cả access flags, class version, superclass, interfaces và attributes, dùng `ClassModel.elementStream()` hoặc `forEach()`.
+When you want to observe not only fields and methods, but also access flags, class version, superclass, interfaces, and attributes, use `ClassModel.elementStream()` or `forEach()`.
 
 ```java
 import java.lang.classfile.Attribute;
@@ -176,13 +176,13 @@ public class ClassElementWalker {
 }
 ```
 
-`ClassElement` là sealed interface mô tả member của `ClassModel`. Các loại có thể gặp gồm `AccessFlags`, `ClassFileVersion`, `Superclass`, `Interfaces`, `FieldModel`, `MethodModel` và các attribute. Nhánh `default` giúp chương trình vẫn xử lý được loại element mới được bổ sung khi định dạng class file hoặc API phát triển.
+`ClassElement` is a sealed interface describing members of `ClassModel`. Types you may encounter include `AccessFlags`, `ClassFileVersion`, `Superclass`, `Interfaces`, `FieldModel`, `MethodModel`, and attributes. A `default` branch helps ensure your program can still handle new element types introduced as the class-file format or API evolves.
 
-Pattern matching trong `switch` đã ổn định từ Java 21. Đây là cách gọn để phân loại các subtype đã biết mà không cần chuỗi `instanceof` và ép kiểu thủ công.
+Pattern matching in `switch` has been final since Java 21. It provides a concise way to classify known subtypes without chains of `instanceof` checks and manual casts.
 
-## Duyệt sâu từ ClassModel đến MethodModel và CodeModel
+## Drilling Down from ClassModel to MethodModel and CodeModel
 
-Mô hình phân cấp cho phép bắt đầu từ class, lấy từng method, rồi đi sâu vào code body:
+The hierarchical model lets you start from a class, examine each method, and descend into its code body:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -223,21 +223,21 @@ public class MethodWalker {
 }
 ```
 
-`MethodModel.code()` trả `Optional<CodeModel>`. Dùng `ifPresent()` hoặc `ifPresentOrElse()` để xử lý trường hợp method không có code. Không giả định mọi method đều có bytecode: abstract method và native method là các ví dụ phổ biến không có `CodeModel`.
+`MethodModel.code()` returns `Optional<CodeModel>`. Use `ifPresent()` or `ifPresentOrElse()` to handle methods without code. Do not assume every method has bytecode: abstract methods and native methods are common examples without a `CodeModel`.
 
-`CodeModel` cũng là `CompoundElement<CodeElement>`, vì vậy có thể gọi `elementStream()`, `forEach()`, `iterator()` hoặc `elementList()` để duyệt nội dung code.
+`CodeModel` is also a `CompoundElement<CodeElement>`, so you can call `elementStream()`, `forEach()`, `iterator()`, or `elementList()` to traverse its code contents.
 
-## Duyệt CodeElement: Instruction, PseudoInstruction và Attribute
+## Traversing CodeElement: Instruction, PseudoInstruction, and Attribute
 
-`CodeModel.elementStream()` không chỉ chứa lệnh bytecode thực thi. `CodeElement` có thể thuộc các nhóm:
+`CodeModel.elementStream()` contains more than executable bytecode instructions. A `CodeElement` can belong to the following groups:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Group | Meaning | Examples |
 |---|---|---|
-| `Instruction` | Lệnh JVM thực thi trong code array | `LoadInstruction`, `FieldInstruction`, `InvokeInstruction`, `ReturnInstruction` |
-| `PseudoInstruction` | Metadata biểu diễn vị trí hoặc thông tin gắn với code | `LabelTarget`, `LineNumber`, `LocalVariable`, `ExceptionCatch` |
-| `Attribute<?>` | Attribute được mô hình hóa trong code body | Type annotation hoặc attribute chưa nhận diện |
+| `Instruction` | Executable JVM instruction in the code array | `LoadInstruction`, `FieldInstruction`, `InvokeInstruction`, `ReturnInstruction` |
+| `PseudoInstruction` | Metadata representing positions or information attached to code | `LabelTarget`, `LineNumber`, `LocalVariable`, `ExceptionCatch` |
+| `Attribute<?>` | Attribute modeled within the code body | Type annotations or unrecognized attributes |
 
-Nếu chỉ cần opcode thực thi, lọc `Instruction`. Nếu đang xây dựng công cụ phân tích control flow hoặc transform bytecode, cần giữ cả `PseudoInstruction`, vì label và thông tin vị trí có thể cần thiết để xác định đích nhảy hoặc vị trí debug.
+If you only need executable opcodes, filter for `Instruction`. If you are building control-flow analysis or bytecode transformation tools, retain `PseudoInstruction`s as well, because labels and positional information may be required to resolve jump targets or debug locations.
 
 ```java
 import java.lang.classfile.Attribute;
@@ -267,11 +267,11 @@ static void inspectCode(CodeModel code) {
 }
 ```
 
-Thứ tự các element trong `CodeModel` có ý nghĩa. Thứ tự `Instruction` phải được giữ vì nó phản ánh thứ tự lệnh trong code array. Một số pseudo-instruction như `LabelTarget` và `LineNumber` cũng có quan hệ thứ tự với instruction. Không sort hoặc xử lý song song các code element theo cách làm mất thứ tự này.
+The order of elements in `CodeModel` is meaningful. The order of `Instruction`s must be preserved because it reflects the instruction order in the code array. Certain pseudo-instructions such as `LabelTarget` and `LineNumber` also have positional ordering relative to instructions. Do not sort or process code elements in parallel in a way that loses this ordering.
 
-### Lọc một loại instruction cụ thể
+### Filtering a Specific Instruction Type
 
-Có thể lọc trực tiếp bằng `instanceof`/pattern matching hoặc Stream filter. Ví dụ, tìm các lệnh truy cập field:
+You can filter directly using `instanceof`/pattern matching or a Stream filter. For example, finding field access instructions:
 
 ```java
 import java.lang.classfile.instruction.FieldInstruction;
@@ -289,13 +289,13 @@ code.elementStream()
         ));
 ```
 
-`FieldInstruction` cung cấp owner, tên field và descriptor thông qua constant pool reference đã được giải mã. Cách này đáng tin cậy hơn việc đọc comment hoặc số index constant pool từ output disassembler.
+`FieldInstruction` provides the owner, field name, and descriptor via a decoded constant pool reference. This is more reliable than parsing comments or constant pool index numbers from disassembler output.
 
-Nếu cần gọi method, có thể lọc `InvokeInstruction`; nếu cần tìm lệnh tạo object, lọc `NewObjectInstruction`; nếu cần phân tích nhánh, lọc `BranchInstruction`, `TableSwitchInstruction` và `LookupSwitchInstruction`. Mỗi loại instruction có accessor phù hợp với operand của nó.
+If you need method calls, filter for `InvokeInstruction`; to find object allocations, filter for `NewObjectInstruction`; to analyze branches, filter for `BranchInstruction`, `TableSwitchInstruction`, and `LookupSwitchInstruction`. Each instruction type provides accessors suited to its operands.
 
-## Duyệt attribute bằng accessor chuyên biệt
+## Traversing Attributes Using Dedicated Accessors
 
-Model có thể triển khai `AttributedElement`, cung cấp `attributes()`, `findAttribute()` và `findAttributes()`. Dùng accessor chuyên biệt nếu chỉ cần một attribute:
+Models may implement `AttributedElement`, providing `attributes()`, `findAttribute()`, and `findAttributes()`. Use dedicated accessors if you only need a single attribute:
 
 ```java
 import java.lang.classfile.Attributes;
@@ -308,7 +308,7 @@ method.findAttribute(Attributes.exceptions())
         );
 ```
 
-Nếu cần tất cả attribute, có thể dùng:
+If you need all attributes, you can use:
 
 ```java
 method.attributes().forEach(attribute ->
@@ -316,44 +316,44 @@ method.attributes().forEach(attribute ->
 );
 ```
 
-Không phải mọi attribute đều xuất hiện như một member element trong mọi traversal. Ví dụ, `StackMapTableAttribute` được truy cập qua việc đọc attribute tường minh vì nó được xem là dữ liệu suy ra từ code body; `BootstrapMethodsAttribute` được mô hình hóa như một phần constant pool. Khi cần một attribute cụ thể, hãy kiểm tra API của model tương ứng thay vì giả định nó luôn xuất hiện trong `elementStream()`.
+Not every attribute appears as a member element in every traversal. For example, `StackMapTableAttribute` is accessed via explicit attribute lookup because it is treated as derived data for the code body; `BootstrapMethodsAttribute` is modeled as part of the constant pool. When you need a specific attribute, check the API of the corresponding model rather than assuming it always appears in `elementStream()`.
 
-## Các phương thức duyệt khác nhau khi nào?
+## When Do Traversal Methods Differ?
 
-| Cách duyệt | Ví dụ | Ưu điểm | Lưu ý |
+| Traversal Method | Example | Advantages | Caveats |
 |---|---|---|---|
-| Random access | `model.methods()` | Đọc đúng loại dữ liệu, dễ hiểu | Không tự duyệt các element khác như class attributes |
-| Stream | `model.elementStream()` | Dễ lọc/map/collect và kết hợp pipeline | Tránh làm mất thứ tự nếu duyệt CodeModel |
-| forEach | `model.forEach(...)` | Đơn giản khi chỉ cần xử lý từng element | Không thuận tiện khi cần short-circuit hoặc kết quả tổng hợp phức tạp |
-| Iterator | `for (var e : model)` hoặc `iterator()` | Duyệt tuần tự theo kiểu Iterable | Cần tự quản lý logic dừng và xử lý |
-| List | `model.elementList()` | Có thể truy cập nhiều lần theo index | Tạo danh sách giữ các element đã duyệt, tốn thêm bộ nhớ |
+| Random access | `model.methods()` | Reads the exact data type, easy to understand | Does not automatically traverse other elements such as class attributes |
+| Stream | `model.elementStream()` | Easy to filter/map/collect and compose pipelines | Avoid breaking encounter order when traversing `CodeModel` |
+| forEach | `model.forEach(...)` | Simple when you only need to process each element | Less convenient when short-circuiting or complex aggregation is needed |
+| Iterator | `for (var e : model)` or `iterator()` | Sequential iteration in `Iterable` style | Requires managing stop conditions and handling manually |
+| List | `model.elementList()` | Allows repeated indexed access | Allocates a list retaining traversed elements, using extra memory |
 
-Chọn cách duyệt dựa trên mục tiêu. Nếu biết rõ cần fields, dùng `fields()`. Nếu cần quét mọi element cùng loại trong class, dùng `elementStream()`. Nếu cần đọc bytecode, đi từ `MethodModel.code()` rồi duyệt `CodeModel`.
+Choose the traversal method based on your goal. If you know you need fields, use `fields()`. If you need to scan all element kinds in a class, use `elementStream()`. If you need to read bytecode, start from `MethodModel.code()` and traverse `CodeModel`.
 
-## Lưu ý về thứ tự và element xuất hiện một lần
+## Notes on Ordering and Single-Occurrence Elements
 
-Không phải mọi compound model đều có cùng quy tắc thứ tự:
+Not every compound model shares the same ordering rules:
 
-- Với `CodeModel`, thứ tự element có ý nghĩa vì instruction và một số pseudo-instruction gắn với vị trí bytecode.
-- Với `ClassModel`, `MethodModel` và `FieldModel`, dùng accessor chuyên biệt để lấy dữ liệu theo nhóm khi mục tiêu chỉ là đọc metadata. Không nên suy luận một thứ tự ngữ nghĩa giữa mọi loại element nếu Javadoc không cam kết.
-- Một số element chỉ xuất hiện đúng một lần, ví dụ `AccessFlags` và `ClassFileVersion` trong traversal của `ClassModel`.
-- `Superclass` và `Interfaces` có thể vắng mặt hoặc xuất hiện tối đa một lần tùy loại class file.
+- For `CodeModel`, element order is meaningful because instructions and certain pseudo-instructions correspond to bytecode positions.
+- For `ClassModel`, `MethodModel`, and `FieldModel`, use dedicated accessors to retrieve grouped data when the goal is purely metadata inspection. Do not infer semantic ordering across arbitrary element types unless the Javadoc guarantees it.
+- Some elements appear at most once or exactly once, such as `AccessFlags` and `ClassFileVersion` in a `ClassModel` traversal.
+- `Superclass` and `Interfaces` may be absent or appear at most once depending on the kind of class file.
 
-Các sealed hierarchy cho phép pattern matching theo kiểu cụ thể, nhưng Java Platform có thể bổ sung subtype mới khi class file format phát triển. Nên có nhánh `default` hoặc cách xử lý unknown element để công cụ đọc class file có khả năng thích ứng tốt hơn.
+Sealed hierarchies support pattern matching on concrete types, yet the Java Platform may add new subtypes as the class-file format evolves. Include a `default` branch or unknown-element handler so your class-file reader remains resilient.
 
-## Debug model mà không phụ thuộc format chuỗi
+## Debugging Models Without Relying on String Formats
 
-`toDebugString()` hữu ích khi cần quan sát nhanh model:
+`toDebugString()` is useful when you need a quick look at a model:
 
 ```java
 System.out.println(model.toDebugString());
 ```
 
-Chuỗi này dành cho debug. Format, cấu trúc và nội dung chính xác không được đặc tả ổn định và có thể thay đổi ở bất kỳ phiên bản tương lai nào. Không lưu `toDebugString()` làm định dạng dữ liệu, không parse chuỗi này bằng regex để thay thế việc duyệt model có kiểu.
+This string is intended for debugging. Its exact format, structure, and contents are not specified as stable and may change in any future release. Do not persist `toDebugString()` as a data format, and do not parse it with regular expressions as a substitute for typed model traversal.
 
-## Immutable model không phải là cách sửa class file
+## Immutable Models Are Not the Way to Edit Class Files
 
-Model là mô tả đầu vào. Khi cần biến đổi class file, hãy dùng builder hoặc transform để tạo nội dung mới:
+Models are input descriptions. When you need to modify a class file, use a builder or transform to produce new contents:
 
 ```text
 ClassFile.parse(...)
@@ -361,52 +361,52 @@ ClassFile.parse(...)
        v
    ClassModel (immutable)
        |
-       +-- đọc accessor / duyệt element
+       +-- read accessors / traverse elements
        |
        +-- ClassTransform / ClassBuilder
                     |
                     v
-             byte[] class file mới
+             new class file byte[]
 ```
 
-`ClassFile.transformClass(model, transform)` nhận model gốc, duyệt element và chuyển những element được giữ/thay thế vào builder để tạo bytes mới. Cách này giữ rõ ranh giới giữa model đã parse và kết quả transform.
+`ClassFile.transformClass(model, transform)` takes the original model, traverses its elements, and feeds retained or replaced elements into a builder to produce new bytes. This keeps a clean boundary between the parsed model and the transformed output.
 
-Không tìm cách cast model thành implementation nội bộ, không dùng reflection để sửa field private của implementation, và không giả định `elementList()` là nơi để chỉnh sửa cấu trúc gốc. Các kiểu trong API là sealed interface và implementation do JDK quản lý.
+Do not attempt to cast models to internal implementation classes, use reflection to mutate private fields of implementations, or treat `elementList()` as a way to edit the original structure. The API types are sealed interfaces with JDK-managed implementations.
 
-## Các lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Coi model là đối tượng reflection `Class<?>` | `ClassModel` mô tả file nhị phân, không phải class đã load | Dùng accessor của Class-File API để đọc metadata |
-| Tìm setter để sửa `MethodModel` | Model/element là immutable | Dùng builder hoặc transform để tạo class file mới |
-| Giả định parse đã đọc/kiểm tra toàn bộ class file | Parsing được thực hiện lazy | Bao cả accessor và traversal trong xử lý lỗi |
-| Chia sẻ một model lazy cho nhiều thread cùng truy cập | Model có thể không thread-safe do lazy inflation | Tránh concurrent access hoặc parse riêng theo thread |
-| Cho rằng `elementStream()` chỉ chứa bytecode instruction | Class/field/method/code traversal có nhiều loại element | Pattern match theo `FieldModel`, `MethodModel`, `Attribute`, `Instruction`, `PseudoInstruction` |
-| Chỉ xử lý `Instruction` trong mọi bài toán code analysis | Có thể bỏ mất label, line number hoặc exception metadata | Giữ cả pseudo-instruction khi phân tích cấu trúc code |
-| Sort CodeElement trước khi xử lý | Làm thay đổi thứ tự instruction/label | Giữ encounter order của `CodeModel` |
-| Dùng `toDebugString()` làm format dữ liệu | Format không được cam kết ổn định | Dùng model accessor và element traversal |
-| Viết switch exhaustive không có default | Sealed hierarchy có thể mở rộng ở JDK tương lai | Có nhánh xử lý element chưa biết |
+| Treating a model as a reflection `Class<?>` object | `ClassModel` describes a binary file, not a loaded class | Use Class-File API accessors to read metadata |
+| Looking for setters to mutate `MethodModel` | Models and elements are immutable | Use a builder or transform to create a new class file |
+| Assuming `parse` has already read/validated the entire class file | Parsing is performed lazily | Wrap both accessors and traversal in error handling |
+| Sharing one lazy model concurrently across threads | Models may not be thread-safe due to lazy inflation | Avoid concurrent access or parse separately per thread |
+| Assuming `elementStream()` yields only bytecode instructions | Class/field/method/code traversals contain multiple element types | Pattern match on `FieldModel`, `MethodModel`, `Attribute`, `Instruction`, `PseudoInstruction` |
+| Handling only `Instruction` in every code analysis task | May drop labels, line numbers, or exception metadata | Retain pseudo-instructions when analyzing code structure |
+| Sorting `CodeElement`s before processing | Breaks instruction and label ordering | Preserve the encounter order of `CodeModel` |
+| Using `toDebugString()` as a data format | Format is not guaranteed to be stable | Use model accessors and element traversal |
+| Writing exhaustive switches without a `default` branch | Sealed hierarchies may expand in future JDKs | Include a branch for unknown elements |
 
-## Biên dịch và chạy trên JDK 27
+## Compiling and Running on JDK 27
 
-Class-File API là API chính thức từ Java 24, thuộc `java.base`. Ví dụ dùng `ClassFile`, `ClassModel`, `CompoundElement` và các model/element không cần bật preview hoặc thêm module:
+The Class-File API is an official API starting in Java 24, belonging to `java.base`. Examples using `ClassFile`, `ClassModel`, `CompoundElement`, and models/elements do not require enabling preview or adding modules:
 
 ```bash
 javac --release 27 ClassElementWalker.java
 java ClassElementWalker out/demo/PriceCalculator.class
 ```
 
-Nếu muốn đọc class file được tạo bởi JDK mới hơn, hãy chạy parser bằng JDK hỗ trợ class file version tương ứng. `ClassFile.parse()` có thể ném `IllegalArgumentException` nếu class file malformed hoặc có version mà runtime hiện tại không hỗ trợ.
+If you want to read class files generated by a newer JDK, run the parser on a JDK that supports that class file version. `ClassFile.parse()` may throw `IllegalArgumentException` if the class file is malformed or has a version unsupported by the current runtime.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — hoàn tất API trong Java 24.
-- [Class-File API — Java Virtual Machine APIs, Java SE 27](https://docs.oracle.com/en/java/javase/27/vm/jvm-apis.html) — nguyên tắc model/element bất biến, cấu trúc cây và lazy parsing.
-- [java.lang.classfile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — các package và mô hình Class-File API.
-- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — truy cập metadata và traversal của class.
-- [CompoundElement — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CompoundElement.html) — `elementStream()`, `elementList()`, `forEach()`, `iterator()` và quy tắc member element.
-- [FieldModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) — model field và các member element của field.
-- [MethodModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — model method, `code()` và traversal.
-- [CodeModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — code elements, thứ tự instruction và pseudo-instruction.
-- [java.lang.classfile.instruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/package-summary.html) — instruction, pseudo-instruction và cách đọc instruction theo pattern matching.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — trạng thái preview của API trong Java 23.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — finalized the API in Java 24.
+- [Class-File API — Java Virtual Machine APIs, Java SE 27](https://docs.oracle.com/en/java/javase/27/vm/jvm-apis.html) — immutable model/element principles, tree structure, and lazy parsing.
+- [java.lang.classfile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — packages and Class-File API model.
+- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — metadata access and class traversal.
+- [CompoundElement — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CompoundElement.html) — `elementStream()`, `elementList()`, `forEach()`, `iterator()`, and member element rules.
+- [FieldModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) — field model and field member elements.
+- [MethodModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — method model, `code()`, and traversal.
+- [CodeModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — code elements, instruction order, and pseudo-instructions.
+- [java.lang.classfile.instruction — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/instruction/package-summary.html) — instructions, pseudo-instructions, and reading instructions with pattern matching.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — preview status of the API in Java 23.

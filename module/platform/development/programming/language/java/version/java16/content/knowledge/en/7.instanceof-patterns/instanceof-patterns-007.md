@@ -1,71 +1,71 @@
-# Lỗi biên dịch khi kiểu nguồn đã là subtype của kiểu pattern
+# Compile-time error when the source type is already a subtype of the pattern type
 
-## 1. Khi nào type pattern bị xem là luôn khớp?
+## 1. When is a type pattern considered always-matching?
 
-Trong pattern matching for instanceof, trình biên dịch xét **kiểu tĩnh của biểu thức nguồn** và kiểu được khai báo trong pattern. Nếu kiểu tĩnh nguồn đã là subtype của kiểu pattern, pattern được xem là *unconditional* (luôn khớp theo quan hệ kiểu) và Java từ chối biểu thức type pattern đó.
+In pattern matching for instanceof, the compiler inspects the **static type of the source expression** and the type declared in the pattern. If the static source type is already a subtype of the pattern type, the pattern is considered *unconditional* (always matching according to the type relationship) and Java rejects that type pattern expression.
 
-Ví dụ:
+Example:
 
 ~~~java
 String title = "Java";
 
-// Lỗi biên dịch: kiểu nguồn String đã là String.
+// Compile-time error: source type String is already String.
 // if (title instanceof String text) {
 //     System.out.println(text);
 // }
 ~~~
 
-Kiểu nguồn và kiểu pattern đều là String. Biến title đã có kiểu tĩnh đủ cụ thể, nên pattern không cung cấp thêm thông tin kiểu nào. Tính năng pattern matching for instanceof được chuẩn hóa từ Java 16 theo JEP 394 và áp dụng quy tắc này trong cú pháp ổn định.
+Both the source type and the pattern type are String. The variable title already has a sufficiently specific static type, so the pattern provides no additional type information. Pattern matching for instanceof was standardized in Java 16 by JEP 394 and enforces this rule in its stable syntax.
 
-## 2. Không chỉ kiểu giống hệt nhau mới bị từ chối
+## 2. Not only identical types are rejected
 
-Lỗi không chỉ xảy ra khi kiểu nguồn trùng với kiểu pattern. Nếu kiểu nguồn là subtype của kiểu pattern, pattern cũng luôn đúng theo quan hệ kiểu và bị từ chối.
+The error does not occur only when the source type equals the pattern type. If the source type is a subtype of the pattern type, the pattern is also always true according to the type relationship and is rejected.
 
 ~~~java
 String title = "Java";
 
-// Lỗi biên dịch: String triển khai CharSequence.
+// Compile-time error: String implements CharSequence.
 // if (title instanceof CharSequence chars) {
 //     System.out.println(chars.length());
 // }
 
-// Lỗi biên dịch: mọi String đều là Object.
+// Compile-time error: every String is an Object.
 // if (title instanceof Object object) {
 //     System.out.println(object);
 // }
 ~~~
 
-Các quan hệ kiểu trong ví dụ:
+The type relationships in this example:
 
-- String là chính nó.
-- String triển khai CharSequence.
-- Mọi String đều là Object.
+- String is itself.
+- String implements CharSequence.
+- Every String is an Object.
 
-Do đó, theo quan hệ kiểu, mọi giá trị không null của String title đều thuộc cả ba kiểu. Quy tắc unconditional được xác định từ kiểu tĩnh; trình biên dịch không cho phép dùng type pattern để khai báo lại một kiểu đã được bảo đảm, kể cả khi biến tham chiếu vẫn có thể chứa null. Nếu mục tiêu là kiểm tra null, hãy dùng điều kiện null tường minh.
+Therefore, by type relationship, every non-null value of String title belongs to all three types. The unconditional rule is determined from the static type; the compiler does not allow using a type pattern to redeclare a type that is already guaranteed, even if the reference variable may still hold null. If the goal is to check for null, use an explicit null condition.
 
-Một ví dụ khác với lớp con và lớp cha:
+Another example with a subclass and superclass:
 
 ~~~java
 Integer count = 10;
 
-// Lỗi biên dịch: Integer là subtype của Number.
+// Compile-time error: Integer is a subtype of Number.
 // if (count instanceof Number number) {
 //     System.out.println(number.doubleValue());
 // }
 ~~~
 
-Integer kế thừa Number, nên biến Integer count đã có thể sử dụng các thành viên của Number. Nếu muốn dùng một biến có kiểu Number để truyền vào API hoặc đặt tên khác, hãy khai báo/gán biến thông thường:
+Integer extends Number, so the variable Integer count can already use Number's members. If you want a variable of type Number to pass to an API or use a different name, declare/assign a regular variable:
 
 ~~~java
 Number number = count;
 System.out.println(number.doubleValue());
 ~~~
 
-## 3. Hướng quan hệ kiểu quyết định kết quả
+## 3. The direction of the type relationship determines the outcome
 
-Điều quan trọng là xác định kiểu nào là subtype của kiểu nào. Pattern không bị từ chối chỉ vì hai kiểu có liên quan; nó bị từ chối trong trường hợp kiểu nguồn đã là subtype của kiểu pattern.
+The important thing is identifying which type is a subtype of which. A pattern is not rejected simply because two types are related; it is rejected when the source type is already a subtype of the pattern type.
 
-### 3.1. Nguồn rộng hơn pattern: có thể hợp lệ
+### 3.1. Source broader than pattern: can be valid
 
 ~~~java
 Object candidate = "Java";
@@ -75,9 +75,9 @@ if (candidate instanceof String text) {
 }
 ~~~
 
-Kiểu tĩnh nguồn là Object, còn kiểu pattern là String. Một biến Object có thể tham chiếu đến String, nhưng cũng có thể tham chiếu đến các đối tượng không phải chuỗi. Vì vậy, phép kiểm tra có ý nghĩa và được biên dịch; đối tượng thực tế quyết định điều kiện đúng hay sai.
+The static source type is Object, while the pattern type is String. An Object variable can refer to a String, but it can also refer to non-string objects. Thus, the check is meaningful and compiles; the actual object decides whether the condition is true or false.
 
-Tương tự, một nguồn kiểu giao diện rộng hơn có thể được kiểm tra với một lớp triển khai:
+Similarly, a source with a broader interface type can be checked against an implementing class:
 
 ~~~java
 CharSequence input = new StringBuilder("Java");
@@ -85,26 +85,26 @@ CharSequence input = new StringBuilder("Java");
 if (input instanceof String text) {
     System.out.println(text.toUpperCase());
 } else {
-    System.out.println("Không phải String");
+    System.out.println("Not a String");
 }
 ~~~
 
-CharSequence có thể được triển khai bởi StringBuilder, StringBuffer và String. Vì vậy, kiểu tĩnh CharSequence không bảo đảm nguồn là String; pattern String text có thể khớp hoặc không khớp khi chạy.
+CharSequence can be implemented by StringBuilder, StringBuffer, and String. Therefore, the static type CharSequence does not guarantee the source is a String; the pattern String text may or may not match at runtime.
 
-### 3.2. Nguồn hẹp hơn pattern: bị từ chối
+### 3.2. Source narrower than pattern: rejected
 
 ~~~java
 String input = "Java";
 
-// Lỗi biên dịch: String là subtype của CharSequence.
+// Compile-time error: String is a subtype of CharSequence.
 // if (input instanceof CharSequence chars) { ... }
 ~~~
 
-Ở đây hướng quan hệ bị đảo ngược so với ví dụ trước. Nguồn đã là String, một kiểu con của CharSequence. Không cần kiểm tra lại để xác nhận điều mà kiểu tĩnh đã bảo đảm.
+Here the relationship direction is reversed compared to the previous example. The source is already a String, a subtype of CharSequence. There is no need to re-check something the static type already guarantees.
 
-### 3.3. Giao diện con và giao diện cha
+### 3.3. Subinterface and superinterface
 
-Quy tắc tương tự áp dụng cho kế thừa giữa các interface:
+The same rule applies to inheritance between interfaces:
 
 ~~~java
 interface Resource {
@@ -115,13 +115,13 @@ interface ReadableResource extends Resource {
 
 class ResourceExample {
     static void inspect(ReadableResource resource) {
-        // Lỗi biên dịch: ReadableResource là subtype của Resource.
+        // Compile-time error: ReadableResource is a subtype of Resource.
         // if (resource instanceof Resource parent) { ... }
     }
 }
 ~~~
 
-Mọi ReadableResource đều là Resource. Nếu phương thức nhận một ReadableResource, biến tham số đã có thể dùng ở nơi yêu cầu Resource:
+Every ReadableResource is a Resource. If a method accepts a ReadableResource, the parameter variable can already be used where Resource is required:
 
 ~~~java
 interface Resource {
@@ -132,7 +132,7 @@ interface ReadableResource extends Resource {
 
 class ResourceUsageExample {
     static void acceptResource(Resource resource) {
-        System.out.println("Đã nhận resource");
+        System.out.println("Received resource");
     }
 
     static void useReadable(ReadableResource readable) {
@@ -141,22 +141,22 @@ class ResourceUsageExample {
 }
 ~~~
 
-### 3.4. Bảng hướng quan hệ
+### 3.4. Relationship direction table
 
-| Kiểu tĩnh nguồn | Kiểu pattern | Kết quả |
+| Source static type | Pattern type | Result |
 | --- | --- | --- |
-| Object | String text | Hợp lệ; nguồn rộng hơn pattern |
-| CharSequence | String text | Hợp lệ; có thể khớp hoặc không khi chạy |
-| String | String text | Lỗi biên dịch; kiểu trùng nhau |
-| String | CharSequence chars | Lỗi biên dịch; nguồn là subtype |
-| String | Object object | Lỗi biên dịch; nguồn là subtype |
-| Number | Integer number | Hợp lệ; có thể là Integer hoặc subtype khác |
-| Integer | Number number | Lỗi biên dịch; nguồn là subtype |
-| ReadableResource | Resource parent | Lỗi biên dịch; interface nguồn mở rộng interface pattern |
+| Object | String text | Valid; source is broader than pattern |
+| CharSequence | String text | Valid; may or may not match at runtime |
+| String | String text | Compile-time error; identical types |
+| String | CharSequence chars | Compile-time error; source is a subtype |
+| String | Object object | Compile-time error; source is a subtype |
+| Number | Integer number | Valid; may be Integer or another subtype |
+| Integer | Number number | Compile-time error; source is a subtype |
+| ReadableResource | Resource parent | Compile-time error; source interface extends pattern interface |
 
-## 4. Phân biệt type pattern với phép instanceof chỉ trả về boolean
+## 4. Distinguishing type patterns from boolean-only instanceof
 
-Một điểm dễ gây nhầm lẫn là phép kiểm tra instanceof truyền thống không có pattern variable vẫn có thể được dùng khi kiểu nguồn là subtype của kiểu kiểm tra:
+A common point of confusion is that the traditional instanceof check without a pattern variable can still be used when the source type is a subtype of the checked type:
 
 ~~~java
 class InstanceofBooleanDemo {
@@ -170,14 +170,14 @@ class InstanceofBooleanDemo {
 }
 ~~~
 
-Hai phương thức trên hợp lệ. Chúng trả về false nếu value là null và trả về true nếu giá trị là một chuỗi không null.
+Both methods above are valid. They return false if value is null and true if the value is a non-null string.
 
-Nhưng khi thêm pattern variable, biểu thức có quy tắc khác:
+However, when a pattern variable is added, the expression follows a different rule:
 
 ~~~java
 class InvalidPatternExample {
     static void printText(String value) {
-        // Lỗi biên dịch: pattern String text là unconditional với nguồn String.
+        // Compile-time error: pattern String text is unconditional for source String.
         // if (value instanceof String text) {
         //     System.out.println(text);
         // }
@@ -185,13 +185,13 @@ class InvalidPatternExample {
 }
 ~~~
 
-Lý do là type pattern không chỉ tính một giá trị boolean; nó còn khai báo biến mới có kiểu cụ thể và phạm vi sử dụng được kiểm soát theo luồng điều khiển. Nếu kiểu nguồn đã là subtype của kiểu pattern, biến mới không đem lại thông tin kiểu bổ sung. Quy tắc Java 16 từ chối trường hợp này để tránh pattern binding dư thừa.
+The reason is that a type pattern does not only compute a boolean value; it also declares a new variable with a concrete type whose scope is controlled by control flow. If the source type is already a subtype of the pattern type, the new variable brings no additional type information. Java 16's rule rejects this case to avoid redundant pattern bindings.
 
-Lưu ý: phép kiểm tra value instanceof String vẫn kiểm tra được trường hợp null, còn việc một pattern bị xem là unconditional được xác định theo quan hệ kiểu tĩnh của Java. Không nên suy luận rằng type pattern được phép chỉ vì biến nguồn có thể chứa null.
+Note: the check value instanceof String still checks for null, while whether a pattern is considered unconditional is determined by Java's static type relationship. Do not infer that a type pattern is permitted merely because the source variable might hold null.
 
-## 5. Nếu mục tiêu là kiểm tra null, hãy kiểm tra null
+## 5. If the goal is to check for null, check for null
 
-Trong nhiều trường hợp, lập trình viên viết pattern dư thừa vì muốn chắc chắn biến có giá trị khác null. Nếu kiểu nguồn đã là String, cách rõ ràng là:
+In many cases, developers write a redundant pattern because they want to ensure a variable has a non-null value. If the source type is already String, the clear way is:
 
 ~~~java
 class NullCheckDemo {
@@ -203,7 +203,7 @@ class NullCheckDemo {
 }
 ~~~
 
-Hoặc kết hợp điều kiện nghiệp vụ:
+Or combined with business conditions:
 
 ~~~java
 class TextValidation {
@@ -215,9 +215,9 @@ class TextValidation {
 }
 ~~~
 
-Toán tử && đánh giá ngắn mạch. Nếu value == null, các điều kiện tiếp theo không được đánh giá, nên không có lời gọi phương thức trên tham chiếu null.
+The && operator uses short-circuit evaluation. If value == null, the subsequent conditions are not evaluated, so there is no method call on a null reference.
 
-Nếu cần dùng một interface mà kiểu nguồn đã triển khai, hãy gán hoặc truyền trực tiếp:
+If you need to use an interface that the source type already implements, assign or pass it directly:
 
 ~~~java
 class InterfaceUseDemo {
@@ -233,11 +233,11 @@ class InterfaceUseDemo {
 }
 ~~~
 
-String đã triển khai CharSequence; không cần pattern để chứng minh lại quan hệ đó.
+String already implements CharSequence; no pattern is needed to re-prove that relationship.
 
-## 6. Khi nguồn thực sự có kiểu tổng quát, type pattern vẫn hữu ích
+## 6. When the source truly has a general type, type patterns remain useful
 
-Type pattern phù hợp khi kiểu tĩnh nguồn chưa cho biết kiểu cụ thể:
+A type pattern is appropriate when the static source type does not yet tell you the concrete type:
 
 ~~~java
 class GenericFormatDemo {
@@ -248,14 +248,14 @@ class GenericFormatDemo {
         if (value instanceof Number number) {
             return number.toString();
         }
-        return "Kiểu khác";
+        return "Other type";
     }
 }
 ~~~
 
-Ở đây value có kiểu Object. Pattern String text và Number number đều có thể kiểm tra các khả năng cụ thể tại runtime.
+Here value has type Object. The patterns String text and Number number can each test specific possibilities at runtime.
 
-Nếu dữ liệu ban đầu đã có kiểu String, việc đổi sang Object chỉ để ép trình biên dịch chấp nhận pattern thường làm mã khó hiểu:
+If the original data already has type String, converting it to Object just to force the compiler to accept a pattern usually makes the code harder to understand:
 
 ~~~java
 String value = "Java";
@@ -266,25 +266,25 @@ if (candidate instanceof String text) {
 }
 ~~~
 
-Đoạn này hợp lệ vì kiểu tĩnh của candidate là Object. Tuy nhiên, nếu mục tiêu chỉ là kiểm tra null hoặc sử dụng chuỗi, hãy thao tác trực tiếp trên value. Chỉ giữ kiểu tổng quát khi ranh giới API hoặc mô hình dữ liệu thực sự yêu cầu nó.
+This snippet is valid because the static type of candidate is Object. However, if the goal is simply checking null or using the string, operate directly on value. Keep a general type only when an API boundary or data model truly requires it.
 
-## 7. Cách đọc và sửa lỗi compiler
+## 7. How to read and fix compiler errors
 
-Khi gặp lỗi với pattern variable, hãy kiểm tra theo thứ tự:
+When you encounter an error with a pattern variable, check in order:
 
-1. Xác định kiểu tĩnh của biểu thức ngay bên trái instanceof. Đừng chỉ nhìn giá trị khởi tạo hoặc lớp runtime mà bạn đang kỳ vọng.
-2. Xác định kiểu pattern ở bên phải.
-3. Kiểm tra quan hệ subtype: nếu kiểu nguồn đã là subtype của kiểu pattern, pattern bị xem là unconditional và không hợp lệ.
-4. Nếu chỉ cần loại trừ null, thay pattern bằng điều kiện value != null.
-5. Nếu cần hành vi của interface hoặc lớp cha, dùng trực tiếp biến nguồn trong lời gọi hoặc phép gán.
-6. Nếu nguồn thực sự là Object hoặc một kiểu tổng quát, giữ pattern để kiểm tra kiểu cụ thể tại runtime.
+1. Identify the static type of the expression directly to the left of instanceof. Do not look only at its initialization value or the runtime class you expect.
+2. Identify the pattern type on the right.
+3. Check the subtype relationship: if the source type is already a subtype of the pattern type, the pattern is considered unconditional and is invalid.
+4. If you only need to exclude null, replace the pattern with the condition value != null.
+5. If you need behavior from an interface or superclass, use the source variable directly in a call or assignment.
+6. If the source is genuinely Object or a general type, keep the pattern to check the concrete type at runtime.
 
-| Mục tiêu | Cách viết phù hợp |
+| Goal | Suitable way to write |
 | --- | --- |
-| Xác nhận một Object là chuỗi và lấy biến String | value instanceof String text |
-| Kiểm tra một biến String khác null | value != null |
-| Gọi hành vi của CharSequence từ String | Truyền trực tiếp String vào tham số CharSequence |
-| Chuyển biến Integer sang góc nhìn Number | Number number = integer; |
-| Kiểm tra một CharSequence có thực sự là String | value instanceof String text |
+| Confirm an Object is a string and obtain a String variable | value instanceof String text |
+| Check that a String variable is non-null | value != null |
+| Invoke CharSequence behavior from a String | Pass the String directly to a CharSequence parameter |
+| Convert an Integer variable to a Number view | Number number = integer; |
+| Check whether a CharSequence is actually a String | value instanceof String text |
 
-**Ghi nhớ:** Type pattern bị từ chối khi kiểu tĩnh của nguồn đã là subtype của kiểu pattern, kể cả khi hai kiểu không giống hệt nhau mà có quan hệ qua lớp cha hoặc interface. Nếu chỉ cần kiểm tra null, hãy kiểm tra null; nếu cần kiểm tra kiểu cụ thể của dữ liệu tổng quát, type pattern vẫn là công cụ phù hợp.
+**Remember:** A type pattern is rejected when the static type of the source is already a subtype of the pattern type, even when the two types are not identical and are related through a superclass or interface. If you only need to check for null, check for null; if you need to check the concrete type of general data, a type pattern remains the right tool.

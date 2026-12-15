@@ -1,12 +1,12 @@
-# Ràng buộc cùng package với lookup class khi định nghĩa hidden class (Java 15)
+# Same-Package Constraint with the Lookup Class When Defining Hidden Classes (Java 15)
 
-> **Mục tiêu:** Hiểu và sử dụng đúng quy tắc **class file bytes phải khai báo package trùng với package của `MethodHandles.Lookup.lookupClass()`** khi gọi `Lookup.defineHiddenClass(...)`; biết khác biệt giữa package name và runtime package, yêu cầu về quyền của `Lookup`, các lỗi thường gặp và cách tạo lookup cho package đích. Bài dùng các API **chính thức từ Java 15, vẫn được hỗ trợ trên Java hiện đại**, với chương trình **Java 17+** biên dịch/chạy được. Tránh kỹ thuật legacy, API nội bộ và những giả định chưa được JVM bảo đảm.
+> **Objective:** Understand and properly apply the rule that **class file bytes must declare a package matching `MethodHandles.Lookup.lookupClass()`'s package** when calling `Lookup.defineHiddenClass(...)`; know the difference between package name and runtime package, `Lookup` privilege requirements, common errors, and how to obtain a lookup for the target package. This lesson uses **official APIs from Java 15 that remain supported in modern Java**, with a compilable/runnable **Java 17+** program. Avoid legacy techniques, internal APIs, and assumptions not guaranteed by the JVM.
 
-## 1. Hidden class được tạo trong ngữ cảnh của một Lookup
+## 1. A Hidden Class Is Created in the Context of a Lookup
 
-**Hidden class** là class/interface được JVM định nghĩa động từ bytecode và không có tên nhị phân thông thường để chương trình khác tìm lại bằng `Class.forName` hay `ClassLoader.loadClass`. JEP 371 chuẩn hóa khả năng này ở **JDK 15**; các framework cần sinh implementation tại runtime có thể dùng nó.
+A **hidden class** is a class/interface dynamically defined by the JVM from bytecode without an ordinary binary name for other code to look up via `Class.forName` or `ClassLoader.loadClass`. JEP 371 standardized this capability in **JDK 15**; frameworks needing to generate implementations at runtime can use it.
 
-API chính:
+Main API:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -15,38 +15,38 @@ MethodHandles.Lookup hiddenLookup =
 Class<?> hiddenClass = hiddenLookup.lookupClass();
 ~~~
 
-Trong đó:
+Where:
 
-- `classBytes` là `byte[]` chứa một **class file JVM hợp lệ**. Tệp có thể đến từ compiler hoặc bộ sinh bytecode đúng chuẩn.
-- `lookup` là capability mô tả **class, package, module, class loader và quyền truy cập** của bên định nghĩa.
-- `initialize` điều khiển việc **khởi tạo class** trong lúc định nghĩa; **không tự tạo instance** hoặc gọi constructor.
-- `hiddenLookup` là lookup **mới**, có ngữ cảnh class vừa được định nghĩa; `lookupClass()` trả về `Class<?>` của hidden class.
-- Hidden class có runtime name đặc biệt, **không thể tra cứu lại bằng tên** như một class thông thường; phải giữ `Class`, `Lookup` hoặc method handles để sử dụng.
+- `classBytes` is a `byte[]` containing a **valid JVM class file**. The file may come from a compiler or a spec-compliant bytecode generator.
+- `lookup` is a capability describing the **class, package, module, class loader, and access privileges** of the defining side.
+- `initialize` controls **class initialization** during definition; it **does not instantiate an object** or call a constructor.
+- `hiddenLookup` is a **new** lookup whose context class is the newly defined hidden class; `lookupClass()` returns the hidden class's `Class<?>`.
+- A hidden class has a special runtime name and **cannot be looked up by name** like an ordinary class; you must retain the `Class`, `Lookup`, or method handles to use it.
 
-**Điểm khác biệt quan trọng:** API không chấp nhận một class file bất kỳ và cũng không đơn thuần nạp file vào một class loader tùy ý. Nó định nghĩa class **trong package của lookup class** với các quy tắc kiểm tra nghiêm ngặt.
+**Key distinction:** the API neither accepts an arbitrary class file nor simply loads a file into an arbitrary class loader. It defines a class **in the lookup class's package** under strict verification rules.
 
-## 2. Hợp đồng “cùng package” thực sự có nghĩa gì?
+## 2. What Does the "Same Package" Contract Actually Mean?
 
-Javadoc của `Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` yêu cầu **class name được khai báo trong bytes phải cùng package với `lookup.lookupClass()`**.
+The Javadoc of `Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` requires that the **class name declared in the bytes be in the same package as `lookup.lookupClass()`**.
 
-Giả sử:
+Suppose:
 
 ~~~java
 package demo.host;
 
 public class Host {
-    // MethodHandles.lookup() gọi bên trong đây.
+    // MethodHandles.lookup() called inside here.
 }
 ~~~
 
-Thì `MethodHandles.lookup()` gọi trong `Host` tạo lookup với:
+Then `MethodHandles.lookup()` called in `Host` creates a lookup with:
 
 ~~~java
 lookup.lookupClass() == Host.class; // true
 lookup.lookupClass().getPackageName(); // "demo.host"
 ~~~
 
-Một class file từ:
+A class file from:
 
 ~~~java
 package demo.host;
@@ -55,7 +55,7 @@ public class SamePayload {
 }
 ~~~
 
-là **đúng package**. Nhưng class file từ:
+is in the **right package**. However, a class file from:
 
 ~~~java
 package demo.other;
@@ -64,24 +64,24 @@ public class OtherPayload {
 }
 ~~~
 
-là **khác package**. Khi dùng lookup của `Host` gọi `defineHiddenClass(bytesOfOtherPayload, false)`, JVM ném **`IllegalArgumentException`**.
+is in a **different package**. When calling `defineHiddenClass(bytesOfOtherPayload, false)` with `Host`'s lookup, the JVM throws **`IllegalArgumentException`**.
 
-Quy tắc được xét theo **tên class có trong cấu trúc class file** (internal name, ví dụ `demo/other/OtherPayload`). Di chuyển file `OtherPayload.class` sang thư mục `demo/host` hay đổi tên file trên đĩa **không làm đổi** internal name. Việc `OtherPayload` có modifier `public` cũng không bỏ được ràng buộc package.
+The rule is evaluated against the **class name stored inside the class file structure** (the internal name, e.g. `demo/other/OtherPayload`). Moving `OtherPayload.class` to the `demo/host` directory or renaming the file on disk **does not change** the internal name. Having a `public` modifier on `OtherPayload` also does not bypass the package constraint.
 
-**Không cần class bytes có tên trùng lookup class.** `Host` và `SamePayload` có tên class khác nhau; chỉ **tên package** phải khớp. Sau khi định nghĩa thành công, JVM biến danh tính class thành một hidden class riêng; việc tên gốc của bytecode không trở thành tên nhị phân tra cứu thông thường là đặc tính có chủ đích.
+**The class bytes do not need the same class name as the lookup class.** `Host` and `SamePayload` have different class names; only the **package name** must match. Once defined successfully, the JVM turns the class's identity into a distinct hidden class; the fact that the bytecode's original name does not become a normal lookupable binary name is an intentional property.
 
-## 3. Runtime package còn liên quan đến class loader và module
+## 3. Runtime Package Also Involves the Class Loader and Module
 
-**Tên package trong source** và **runtime package** không phải hai khái niệm hoàn toàn giống nhau:
+**Package name in source** and **runtime package** are not completely identical concepts:
 
-- Tên package Java là phần như `demo.host` được khai báo trong source và encoded trong class file.
-- Ở JVM, quyền truy cập package gắn với ngữ cảnh **defining class loader** và module/runtime package, không chỉ một chuỗi tên.
-- Class hidden được định nghĩa với **defining class loader, runtime package và protection domain** theo ngữ cảnh lookup class.
-- Hai class cùng viết `package demo.host;` nhưng do **hai class loaders độc lập** định nghĩa không mặc nhiên trở thành thành viên cùng runtime package có thể truy cập package-private lẫn nhau.
+- A Java package name is the portion such as `demo.host` declared in source and encoded in the class file.
+- In the JVM, package access permissions are tied to the **defining class loader** and module/runtime package context, not just a string name.
+- A hidden class is defined with the **defining class loader, runtime package, and protection domain** from the lookup class's context.
+- Two classes both written with `package demo.host;` but defined by **two independent class loaders** do not automatically become members of the same runtime package capable of accessing each other's package-private members.
 
-Vì vậy, khi debug, cần hỏi **lookup class thực tế là ai, được nạp bởi loader nào, và bytes khai báo package gì**, thay vì chỉ nhìn path của file.
+Therefore, when debugging, ask **who the actual lookup class is, which loader loaded it, and what package the bytes declare**, rather than looking only at file paths.
 
-Ví dụ kiểm tra sau khi định nghĩa thành công:
+Example check after a successful definition:
 
 ~~~java
 Class<?> defined = hiddenLookup.lookupClass();
@@ -92,18 +92,18 @@ System.out.println(
         defined.getClassLoader() == Host.class.getClassLoader()); // true
 ~~~
 
-Đoạn này được đặt trong method thuộc class `Host`, với biến `hiddenLookup` đã định nghĩa hợp lệ. Nó chỉ minh họa các quan sát có ý nghĩa; chương trình hoàn chỉnh ở mục 5.
+This snippet is placed in a method belonging to `Host`, with `hiddenLookup` already validly defined. It only illustrates meaningful observations; the complete program is in section 5.
 
-## 4. Hai điều kiện phải đúng đồng thời
+## 4. Two Conditions Must Hold Simultaneously
 
-| Điều kiện | Cách kiểm tra | Lỗi khi không đáp ứng |
+| Condition | How to verify | Error when unmet |
 | --- | --- | --- |
-| Class file chứa class thuộc **cùng package** với `lookup.lookupClass()` | Kiểm tra package từ internal name của class file và lookup class | `IllegalArgumentException` |
-| Lookup có **full privilege access** | `lookup.hasFullPrivilegeAccess()` | `IllegalAccessException` |
-| Bytes có cấu trúc class file hợp lệ, được runtime JDK hỗ trợ | Dùng compiler/bộ sinh bytecode hợp lệ; kiểm tra JDK target | `ClassFormatError`, `UnsupportedClassVersionError`, `VerifyError` hoặc các `LinkageError` khác tùy nguyên nhân |
-| Tham số không `null` và class file không có kiểu cấu trúc bị cấm | Đúng hợp đồng API | `NullPointerException` hoặc `IllegalArgumentException` tùy lỗi |
+| Class file contains a class in the **same package** as `lookup.lookupClass()` | Check the package from the class file's internal name and the lookup class | `IllegalArgumentException` |
+| Lookup has **full privilege access** | `lookup.hasFullPrivilegeAccess()` | `IllegalAccessException` |
+| Bytes have valid class file structure supported by the runtime JDK | Use a valid compiler/bytecode generator; verify JDK target | `ClassFormatError`, `UnsupportedClassVersionError`, `VerifyError`, or other `LinkageError`s depending on cause |
+| Parameters are non-`null` and class file does not have a disallowed structural kind | Follow the API contract | `NullPointerException` or `IllegalArgumentException` depending on the error |
 
-`MethodHandles.lookup()` được gọi trong code có quyền phù hợp thường tạo lookup với full privilege access trong module của caller. Nhưng **`MethodHandles.publicLookup()`** chỉ là lookup công khai hạn chế; nó **không thể** dùng để định nghĩa hidden class.
+`MethodHandles.lookup()` called in code with appropriate authority normally creates a lookup with full privilege access in the caller's module. However, **`MethodHandles.publicLookup()`** is only a restricted public lookup; it **cannot** be used to define a hidden class.
 
 ~~~java
 MethodHandles.Lookup owner = MethodHandles.lookup();
@@ -113,15 +113,15 @@ MethodHandles.Lookup publicOnly = MethodHandles.publicLookup();
 System.out.println(publicOnly.hasFullPrivilegeAccess()); // false
 ~~~
 
-**Đúng package chưa đủ**, vì một lookup ở đúng package nhưng thiếu full privilege vẫn thất bại. **Đủ quyền chưa đủ**, vì bytes khác package vẫn bị từ chối.
+**Matching package alone is not enough**, because a lookup in the right package lacking full privilege still fails. **Having sufficient privileges alone is not enough**, because bytes from another package are still rejected.
 
-Đừng nhầm `Lookup.defineHiddenClass(...)` với `Lookup.defineClass(byte[])`: API thứ hai tạo **class có tên bình thường** và yêu cầu `PACKAGE` access, còn **hidden class đòi full privilege access**. Cả hai vẫn ràng buộc package khai báo trong bytes.
+Do not confuse `Lookup.defineHiddenClass(...)` with `Lookup.defineClass(byte[])`: the second API creates a **normally named class** and requires `PACKAGE` access, whereas **hidden classes require full privilege access**. Both still enforce the package declared in the bytes.
 
-## 5. Chương trình Java 17+ có thể chạy độc lập để kiểm chứng
+## 5. Standalone Runnable Java 17+ Program for Verification
 
-Để tránh phụ thuộc thư viện sinh bytecode ngoài JDK, ta biên dịch bốn class thật bằng `javac` rồi đọc bytes từ `.class`. Thí nghiệm chạy trên **classpath trong cùng unnamed module**, để có thể phân biệt lỗi package và lỗi quyền bằng những đường đi rõ ràng.
+To avoid depending on an external bytecode-generation library, we compile four real classes with `javac` and read bytes from the `.class` files. The experiment runs on the **classpath in the same unnamed module**, so package errors and privilege errors can be clearly distinguished along separate paths.
 
-Cây tệp:
+File tree:
 
 ~~~text
 demo/
@@ -166,7 +166,7 @@ public class OtherAnchor {
 }
 ~~~
 
-`OtherAnchor` là class bình thường, giúp tạo lookup **đúng package `demo.other`** khi được quyền. Nó không chứa hành vi nghiệp vụ.
+`OtherAnchor` is a normal class that helps obtain a lookup **in package `demo.other`** when permitted. It contains no business logic.
 
 ### 5.4. `demo/host/Host.java`
 
@@ -247,18 +247,18 @@ public class Host {
 }
 ~~~
 
-### 5.5. Biên dịch và chạy
+### 5.5. Compiling and Running
 
-Đứng tại **thư mục chứa `demo`**, chạy:
+Standing in the **directory containing `demo`**, run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out demo/host/Host.java demo/host/SamePayload.java demo/other/OtherAnchor.java demo/other/OtherPayload.java
 java -cp out demo.host.Host
 ~~~
 
-Lệnh `javac` tạo bytes class ở `out/demo/host` và `out/demo/other`; đường dẫn tương đối trong `Host` phụ thuộc việc chạy `java` từ đúng thư mục gốc của ví dụ. Đây là **bốn source files**, không phải một `Host.java` duy nhất chứa toàn bộ class.
+`javac` outputs class bytes in `out/demo/host` and `out/demo/other`; the relative paths in `Host` depend on running `java` from the exact root directory of the example. These are **four source files**, not a single `Host.java` containing all classes.
 
-**Stdout chính xác đã kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 lookupPackage=demo.host
@@ -276,11 +276,11 @@ otherPackageCall=other-ok
 byName=ClassNotFoundException
 ~~~
 
-Các dòng output có thể được so sánh nguyên văn. Không cần `--enable-preview`, `--add-opens` hay sử dụng `jdk.internal` để chạy ví dụ này.
+The output lines can be compared verbatim. No `--enable-preview`, `--add-opens`, or `jdk.internal` usage is needed to run this example.
 
-## 6. Giải thích thí nghiệm cùng package
+## 6. Explaining the Same-Package Experiment
 
-Trong `Host`:
+In `Host`:
 
 ~~~java
 MethodHandles.Lookup original = MethodHandles.lookup();
@@ -288,57 +288,57 @@ MethodHandles.Lookup hidden =
         original.defineHiddenClass(same, true);
 ~~~
 
-- `original.lookupClass()` chính là `demo.host.Host`; package của nó là `demo.host`.
-- `SamePayload.class` cũng khai báo `demo.host` trong class file.
-- `original` được tạo trong `Host` và có full privilege access.
-- Do cả hai điều kiện đúng, JVM tạo hidden class; `hidden.lookupClass().isHidden() == true`.
-- Hidden class được định nghĩa với class loader tương ứng lookup class; ví dụ in `sameLoader=true`.
-- `Host.call(hidden)` dùng **method handle cho constructor** và `greet()` để chứng minh class mới có thể được khởi tạo và gọi; kết quả là `same-ok`.
+- `original.lookupClass()` is `demo.host.Host`; its package is `demo.host`.
+- `SamePayload.class` also declares `demo.host` in the class file.
+- `original` was created in `Host` and has full privilege access.
+- Because both conditions hold, the JVM creates the hidden class; `hidden.lookupClass().isHidden() == true`.
+- The hidden class is defined with the lookup class's class loader; the example prints `sameLoader=true`.
+- `Host.call(hidden)` uses **method handles for the constructor** and `greet()` to prove the new class can be instantiated and invoked; the result is `same-ok`.
 
-Đừng suy từ `initialize=true` rằng một object đã được tạo. Nó điều khiển **class initialization**, còn constructor phải được gọi riêng.
+Do not infer from `initialize=true` that an object has already been created. It controls **class initialization**, while the constructor must be invoked separately.
 
-`hidden.lookupClass().getName()` biểu diễn tên runtime đặc biệt có suffix của hidden class. Nó **không** phải binary name tra cứu được; vì vậy `Class.forName(hidden.lookupClass().getName())` thất bại bằng `ClassNotFoundException`. Nếu framework cần dùng class sau khi tạo, giữ `Class<?>`/`Lookup`/`MethodHandle` thay vì lưu tên rồi đi tìm lại.
+`hidden.lookupClass().getName()` represents the special runtime name with the hidden class's suffix. It is **not** a lookupable binary name; therefore `Class.forName(hidden.lookupClass().getName())` fails with `ClassNotFoundException`. If a framework needs to use the class after creation, keep `Class<?>`/`Lookup`/`MethodHandle` rather than storing the name and searching for it later.
 
-## 7. Giải thích thí nghiệm package sai và lookup thiếu quyền
+## 7. Explaining the Wrong-Package and Insufficient-Lookup Experiments
 
-### Package khác: `IllegalArgumentException`
+### Different Package: `IllegalArgumentException`
 
 ~~~java
 original.defineHiddenClass(other, false);
 ~~~
 
-Bytes `other` được biên dịch từ `demo.other.OtherPayload`, còn `original` trỏ về `demo.host.Host`. Do không cùng package, JVM từ chối bằng **`IllegalArgumentException`**.
+The `other` bytes were compiled from `demo.other.OtherPayload`, whereas `original` points to `demo.host.Host`. Because they are not in the same package, the JVM rejects the call with **`IllegalArgumentException`**.
 
-Những thao tác sau **không sửa** được điều kiện package:
+The following actions **do not fix** the package condition:
 
-- Chuyển hoặc đổi tên file `OtherPayload.class` trên disk.
-- Đặt `initialize=false` thay vì `true`.
-- Thêm `ClassOption.NESTMATE` hay `ClassOption.STRONG`.
-- Dùng `publicLookup()` hoặc chỉ làm `OtherPayload` thành class `public`.
-- Bắt ngoại lệ rồi cố tìm class bằng `Class.forName`.
+- Moving or renaming `OtherPayload.class` on disk.
+- Setting `initialize=false` instead of `true`.
+- Adding `ClassOption.NESTMATE` or `ClassOption.STRONG`.
+- Using `publicLookup()` or simply making `OtherPayload` a `public` class.
+- Catching the exception and trying to find the class with `Class.forName`.
 
-Để sửa đúng, **tạo class bytes có package trùng lookup** hoặc **có một lookup hợp lệ thuộc package mà bytes đã khai báo**.
+To fix it properly, **generate class bytes whose package matches the lookup** or **obtain a valid lookup belonging to the package declared by the bytes**.
 
-### Lookup thiếu quyền: `IllegalAccessException`
+### Under-Privileged Lookup: `IllegalAccessException`
 
 ~~~java
 MethodHandles.publicLookup().defineHiddenClass(same, false);
 ~~~
 
-`publicLookup()` không có full privilege access. Thí nghiệm trả **`IllegalAccessException`**. Điều này độc lập với chuyện bytes có thể thuộc package nào; nên xác định quyền lookup trước khi chọn cách tạo class.
+`publicLookup()` does not have full privilege access. The experiment returns **`IllegalAccessException`**. This is independent of which package the bytes belong to; determine lookup privileges before choosing how to create the class.
 
-### `Lookup.in(...)` không tự leo thang quyền
+### `Lookup.in(...)` Does Not Escalate Privileges
 
 ~~~java
 MethodHandles.Lookup restricted = original.in(OtherAnchor.class);
 System.out.println(restricted.hasFullPrivilegeAccess()); // false
 ~~~
 
-`in` đổi lookup class làm ngữ cảnh tra cứu nhưng có thể **làm giảm quyền**. Trong thí nghiệm, `restricted` có lookup class thuộc `demo.other` nhưng không đủ full privilege; `restricted.defineHiddenClass(other, false)` ném **`IllegalAccessException`**. Không có lối tắt “đúng package rồi cấp tự động mọi quyền”.
+`in` changes the lookup class used as the lookup context, but it can **reduce privileges**. In the experiment, `restricted` has a lookup class in `demo.other` yet lacks full privilege; `restricted.defineHiddenClass(other, false)` throws **`IllegalAccessException`**. There is no shortcut of "matching package automatically grants all privileges".
 
-## 8. Tạo lookup đúng package bằng `privateLookupIn` khi điều kiện cho phép
+## 8. Obtaining a Same-Package Lookup with `privateLookupIn` When Conditions Permit
 
-Trong thí nghiệm, `Host` và `OtherAnchor` thuộc **cùng unnamed module** (chạy trên cùng classpath). Đoạn sau hợp lệ:
+In the experiment, `Host` and `OtherAnchor` belong to the **same unnamed module** (running on the same classpath). The following is valid:
 
 ~~~java
 MethodHandles.Lookup original = MethodHandles.lookup();
@@ -350,21 +350,21 @@ MethodHandles.Lookup otherHidden =
         otherLookup.defineHiddenClass(other, true);
 ~~~
 
-Lúc đó `otherLookup.lookupClass()` là `OtherAnchor.class` thuộc `demo.other`; `other` chứa class bytes của `OtherPayload` cũng thuộc `demo.other`. Vì thuộc cùng module và caller đủ quyền, `otherLookup.hasFullPrivilegeAccess() == true` trong thí nghiệm, nên `defineHiddenClass` thành công và `greet()` trả `other-ok`.
+At that point `otherLookup.lookupClass()` is `OtherAnchor.class` in `demo.other`; `other` contains the class bytes of `OtherPayload`, also in `demo.other`. Because they are in the same module and the caller has sufficient privileges, `otherLookup.hasFullPrivilegeAccess() == true` in the experiment, so `defineHiddenClass` succeeds and `greet()` returns `other-ok`.
 
-**Không mở rộng kết luận sai sang nhiều module:** `privateLookupIn` có các điều kiện bảo vệ module. Khi caller và target thuộc **hai named modules khác nhau**, caller module phải **đọc** target module và package đích phải **opens** cho caller module để có deep reflection. Ngay cả khi được trả một private lookup xuyên module, lookup này **bị loại `MODULE` access**, nên **không có full privilege access cần thiết** cho `defineHiddenClass`.
+**Do not overgeneralize this conclusion across multiple modules:** `privateLookupIn` has module protection conditions. When caller and target belong to **two different named modules**, the caller module must **read** the target module and the target package must **`opens`** to the caller module for deep reflection. Even when a cross-module private lookup is returned, that lookup **has `MODULE` access stripped**, so it **lacks the full privilege access required** for `defineHiddenClass`.
 
-Do đó, “đã mở package cho reflection” **không đồng nghĩa** có quyền định nghĩa hidden class trong module đó. Cách rõ ràng là để code tin cậy **trong module/package đích** sở hữu hoặc thực thi việc định nghĩa, thay vì giả định một lookup xuyên module có thể tạo class tùy ý.
+Therefore, "having opened the package for reflection" **does not mean** having permission to define hidden classes in that module. The clean approach is for trusted code **in the target module/package** to own or execute the definition, rather than assuming a cross-module lookup can create classes arbitrarily.
 
-### Vì sao không chuyển lookup bằng `Lookup.in`?
+### Why Not Switch Lookup Using `Lookup.in`?
 
-`Lookup.in(Target.class)` **không** tương đương `privateLookupIn(Target.class, caller)`. Phương thức `in` thay đổi lookup context trong giới hạn quyền đang có; nó không tự xác thực khả năng deep reflection mới của caller hoặc cấp lại quyền `PRIVATE`/`MODULE` đã mất. Luôn kiểm tra khả năng thực tế và xử lý `IllegalAccessException`.
+`Lookup.in(Target.class)` is **not** equivalent to `privateLookupIn(Target.class, caller)`. The `in` method changes the lookup context within currently held privileges; it does not verify new deep-reflection capabilities of the caller or restore lost `PRIVATE`/`MODULE` privileges. Always check actual capabilities and handle `IllegalAccessException`.
 
-## 9. Cùng package không có nghĩa cùng nest
+## 9. Same Package Does Not Mean Same Nest
 
-Cùng package theo Java có ý nghĩa đối với **package-private members**. Nhưng nó **không tự cấp quyền truy cập các `private` members của một class khác**.
+In Java, being in the same package matters for **package-private members**. However, it **does not automatically grant permission to access `private` members of another class**.
 
-Khi cần hidden class tham gia nest của lookup class, API hỗ trợ option hiện hành:
+When a hidden class needs to join the lookup class's nest, the API supports the current option:
 
 ~~~java
 MethodHandles.Lookup hidden = lookup.defineHiddenClass(
@@ -373,110 +373,110 @@ MethodHandles.Lookup hidden = lookup.defineHiddenClass(
         MethodHandles.Lookup.ClassOption.NESTMATE);
 ~~~
 
-`NESTMATE` cho phép hidden class trở thành **nestmate** theo quy tắc JVM, để bytecode có thể tương tác private members trong cùng nest khi hợp lệ. Nhưng option này **không làm thay đổi package của class bytes**, và không bù quyền `Lookup` thiếu.
+`NESTMATE` allows the hidden class to become a **nestmate** under JVM rules, so bytecode can interact with private members in the same nest when permitted. However, this option **does not change the package of the class bytes**, and does not compensate for missing `Lookup` privileges.
 
-| Câu hỏi | Trả lời |
+| Question | Answer |
 | --- | --- |
-| Class có bytes khác package, thêm `NESTMATE` có thành công? | **Không**, vẫn vi phạm điều kiện package |
-| Hidden class cùng package tự nhiên được vào nest của `Host`? | **Không**, chỉ khi dùng cơ chế nest membership phù hợp |
-| Cùng package cho quyền gọi mọi private method? | **Không**, private vẫn chịu kiểm tra nest/access |
-| Dùng `STRONG` có sửa lỗi quyền/package? | **Không**, nó điều khiển mối liên hệ mạnh với defining loader, liên quan vòng đời/unloading |
+| If class bytes are in a different package, will adding `NESTMATE` succeed? | **No**, it still violates the package condition |
+| Does a same-package hidden class naturally join `Host`'s nest? | **No**, only when using the appropriate nest membership mechanism |
+| Does same package grant permission to call any private method? | **No**, private still undergoes nest/access checks |
+| Does using `STRONG` fix privilege/package errors? | **No**, it controls the strong association with the defining loader, relating to lifecycle/unloading |
 
-Chỉ dùng những option này khi thiết kế framework thực sự cần; với bài toán định nghĩa class cùng package đơn giản, không cần truyền option nào.
+Use these options only when your framework design genuinely needs them; for simply defining a class in the same package, no options need to be passed.
 
-## 10. Phân biệt `defineHiddenClass` và `defineClass`
+## 10. Distinguishing `defineHiddenClass` and `defineClass`
 
-| Thuộc tính | `defineHiddenClass(byte[], boolean, ...)` | `defineClass(byte[])` |
+| Property | `defineHiddenClass(byte[], boolean, ...)` | `defineClass(byte[])` |
 | --- | --- | --- |
-| Có từ Java | **15** | **9** |
-| Kết quả | `MethodHandles.Lookup` cho hidden class | `Class<?>` của class bình thường |
-| Tên class | Hidden name, không phải binary name tra cứu thường | Tên nhị phân bình thường |
-| Quyền bắt buộc | **Full privilege access** | **PACKAGE access** |
-| Package trong bytes | Phải trùng package lookup class | Phải trùng package lookup class |
-| Dùng phù hợp | Framework/runtime tạo implementation riêng biệt | Khi cần class mang tên bình thường, có thể tra cứu/tham chiếu theo tên |
-| Vòng đời | Cơ chế hidden class với lựa chọn unloading/strong liên quan loader | Cơ chế quản lý class có tên bình thường |
+| Available since Java | **15** | **9** |
+| Return value | `MethodHandles.Lookup` for the hidden class | `Class<?>` of a normal class |
+| Class name | Hidden name, not a normally lookupable binary name | Ordinary binary name |
+| Required privilege | **Full privilege access** | **PACKAGE access** |
+| Package in bytes | Must match lookup class package | Must match lookup class package |
+| Best suited for | Frameworks/runtimes creating isolated implementations | When a normally named class is needed, lookupable/referenceable by name |
+| Lifecycle | Hidden class mechanism with unloading/strong loader-link options | Ordinary named class management mechanism |
 
-Cả hai đều có ràng buộc cùng package, nhưng **không được suy luận cùng yêu cầu quyền**. `defineHiddenClass` không phải công cụ thay thế class loader chung để tự ý đưa code vào package bất kỳ.
+Both have the same-package constraint, yet you **must not infer the same privilege requirement**. `defineHiddenClass` is not a general class-loader replacement for arbitrarily injecting code into any package.
 
-Hidden class **không phải sandbox**: bytecode có thể thực thi logic và ảnh hưởng tài nguyên theo quyền JVM của nó. Chỉ nạp class bytes có nguồn gốc đáng tin hoặc qua quy trình sinh bytecode được kiểm soát.
+A hidden class **is not a sandbox**: bytecode can execute logic and affect resources under its JVM privileges. Only load class bytes from a trusted origin or a controlled bytecode generation pipeline.
 
-## 11. Những lỗi thường gặp và cách chẩn đoán
+## 11. Common Mistakes and How to Diagnose Them
 
-1. **Lấy lookup từ class bên ngoài package đích rồi cố định nghĩa class đích.** Kiểm tra `lookup.lookupClass().getPackageName()` và internal class name của bytes.
-2. **Đổi tên file `.class` và tưởng package đã đổi.** Tên bên trong class file mới là nguồn dữ liệu chính; cần biên dịch/sinh lại bytes đúng package.
-3. **Thấy class `public` rồi cho rằng đã đủ.** Quyền truy cập public class khác với quyền định nghĩa class mới trong package của nó.
-4. **Dùng `publicLookup()` vì method cần gọi là public.** API định nghĩa hidden class yêu cầu full privilege access, không chỉ quyền gọi public methods.
-5. **Dùng `Lookup.in` như một phép cấp thêm `PRIVATE`/`MODULE`.** `in` chỉ giữ hoặc giới hạn quyền, không leo thang quyền.
-6. **Cho rằng `privateLookupIn` xuyên module luôn đủ quyền define.** Lookup xuyên module mất `MODULE` access; check `hasFullPrivilegeAccess()` và thiết kế lại ownership.
-7. **Thêm `NESTMATE` để chữa lỗi package.** Option tác động quan hệ nest, không đổi package name.
-8. **Dùng `initialize=true` rồi tưởng đã có instance.** Class initialization và object construction là hai giai đoạn khác nhau.
-9. **Lưu tên hidden class để `Class.forName` về sau.** Hidden class không tra cứu theo binary name bình thường; giữ `Class/Lookup`.
-10. **Bắt mọi `LinkageError` như lỗi package.** Bytecode có thể sai version, verifier, phụ thuộc, superclass/interface; phân loại theo ngoại lệ thật.
-11. **Không kiểm soát nguồn bytecode.** Định nghĩa class từ bytes không đáng tin không phải cách cô lập hành vi nguy hiểm.
-12. **Suy luận cùng runtime package chỉ vì trùng chuỗi `package`.** Cần xét defining class loader và module.
+1. **Taking a lookup from a class outside the target package and trying to define the target class.** Check `lookup.lookupClass().getPackageName()` and the internal class name in the bytes.
+2. **Renaming the `.class` file and assuming the package changed.** The name inside the class file is the primary source of truth; recompile/regenerate bytes for the right package.
+3. **Seeing a `public` class and assuming that suffices.** Access to a public class differs from permission to define a new class in its package.
+4. **Using `publicLookup()` because the method to call is public.** The hidden-class definition API requires full privilege access, not just permission to call public methods.
+5. **Using `Lookup.in` as an operation that grants `PRIVATE`/`MODULE`.** `in` only preserves or restricts privileges, never escalates them.
+6. **Assuming `privateLookupIn` across modules always has enough privilege to define.** Cross-module lookups lose `MODULE` access; check `hasFullPrivilegeAccess()` and redesign ownership.
+7. **Adding `NESTMATE` to fix a package error.** The option affects nest relationships, not the package name.
+8. **Using `initialize=true` and assuming an instance already exists.** Class initialization and object construction are two distinct stages.
+9. **Saving the hidden class name for `Class.forName` later.** Hidden classes cannot be looked up by ordinary binary name; retain `Class/Lookup`.
+10. **Treating every `LinkageError` as a package error.** Bytecode might fail version, verifier, dependency, or superclass/interface checks; classify by the actual exception.
+11. **Failing to control bytecode sources.** Defining classes from untrusted bytes is not a way to isolate dangerous behavior.
+12. **Inferring the same runtime package merely from matching `package` strings.** You must account for the defining class loader and module.
 
-Khi debug, nên ghi **loại ngoại lệ**, **lookup class/package/module/loader** và tên lớp mà bộ sinh bytes dự định tạo; không cần dump toàn bộ bytecode hoặc thông tin nhạy cảm. Để xem package của class file compile bình thường, có thể dùng công cụ JDK:
+When debugging, log the **exception type**, **lookup class/package/module/loader**, and the class name the byte generator intended to create; there is no need to dump entire bytecode buffers or sensitive data. To inspect the package of a normally compiled class file, you can use the JDK tool:
 
 ~~~bash
 javap -classpath out demo.host.SamePayload
 javap -classpath out demo.other.OtherPayload
 ~~~
 
-Đây là hai class nguồn bình thường; lệnh chỉ xem thông tin class file. Nó không có nghĩa hidden class được tra cứu bằng `javap` sau khi `defineHiddenClass`.
+These are two ordinary source classes; the command only inspects class file information. It does not mean a hidden class can be looked up with `javap` after `defineHiddenClass`.
 
-## 12. Thiết kế framework: chọn package sở hữu một cách có chủ đích
+## 12. Framework Design: Choosing the Owning Package Deliberately
 
-Một luồng đơn giản:
+A straightforward flow:
 
 ~~~text
-Code đáng tin ở package/module chủ đích
+Trusted code in the intended target package/module
       |
-      | MethodHandles.lookup() với đủ quyền
+      | MethodHandles.lookup() with sufficient privileges
       v
-Lookup có full privilege access
+Lookup with full privilege access
       |
-      | Class bytes khai báo cùng package
+      | Class bytes declaring the same package
       v
 defineHiddenClass(bytes, initialize, options)
       |
       v
-Lookup của hidden class -> Class<?> -> method handles/instance
+Lookup of hidden class -> Class<?> -> method handles/instance
 ~~~
 
-Những quyết định nên viết rõ trong thiết kế:
+Decisions that should be stated clearly in the design:
 
-- **Package nào sở hữu class mới?** Nếu framework `framework.internal` cần tạo một class trong `app.domain`, không thể chỉ dùng lookup của `framework.internal` cùng bytes tự nhận `app.domain`.
-- **Ai được giữ lookup có full privilege?** Đây là capability nhạy cảm; không chia sẻ trực tiếp cho plugin không đáng tin hoặc thư viện không kiểm soát.
-- **Bytecode được sinh ra thế nào?** Dùng compiler hoặc bộ sinh class-file hợp lệ, nhất quán với package, superclass, interface và JDK target.
-- **Có thật sự cần hidden class?** Với logic ứng dụng thông thường, class/record/interface/lambda hay proxy API mức cao có thể phù hợp hơn.
-- **Thời điểm chạy static initializer?** `initialize=true` có thể làm code trong `<clinit>` chạy khi định nghĩa; chỉ dùng bytes hợp lệ và đáng tin.
-- **Có cần `NESTMATE`?** Chỉ thêm khi bytecode cần private access trong nest phù hợp.
-- **Cần vòng đời như thế nào?** `STRONG` điều khiển quan hệ với class loader, không sửa các lỗi package/quyền.
+- **Which package owns the new class?** If `framework.internal` needs to create a class in `app.domain`, it cannot simply use `framework.internal`'s lookup with bytes claiming `app.domain`.
+- **Who is allowed to hold the full-privilege lookup?** This is a sensitive capability; do not share it directly with untrusted plugins or uncontrolled libraries.
+- **How is the bytecode generated?** Use a compiler or valid class-file generator consistent with the package, superclass, interfaces, and JDK target.
+- **Is a hidden class genuinely needed?** For normal application logic, a regular class/record/interface/lambda or high-level proxy API may be more suitable.
+- **When should the static initializer run?** `initialize=true` can execute code in `<clinit>` during definition; use only valid and trusted bytes.
+- **Is `NESTMATE` needed?** Add it only when the bytecode needs private access within the corresponding nest.
+- **What lifecycle is required?** `STRONG` controls the relationship with the class loader; it does not fix package/privilege errors.
 
-Thiết kế module rõ ownership giúp tránh việc gửi lookup quyền cao qua nhiều lớp tích hợp, giảm rủi ro và dễ viết test.
+Designing modules with clear ownership avoids passing high-privilege lookups through multiple integration layers, reduces risk, and makes tests easier to write.
 
-## 13. Bài luyện tập và tiêu chí đạt
+## 13. Practice Exercises and Passing Criteria
 
-**Bài 1 — Same package.** Biên dịch `Host` và `SamePayload` cùng `demo.host`. **Đạt** khi thấy `isHidden=true`, `hiddenPackage=demo.host`, `sameLoader=true` và `samePackageCall=same-ok`.
+**Exercise 1 — Same package.** Compile `Host` and `SamePayload` together in `demo.host`. **Pass** when you observe `isHidden=true`, `hiddenPackage=demo.host`, `sameLoader=true`, and `samePackageCall=same-ok`.
 
-**Bài 2 — Mismatch.** Giữ lookup của `Host` nhưng dùng bytes `OtherPayload` thuộc `demo.other`. **Đạt** khi bắt `IllegalArgumentException` và giải thích rõ tên package được kiểm tra **trong class file**, không phải path/tên file.
+**Exercise 2 — Mismatch.** Keep `Host`'s lookup but use `OtherPayload` bytes belonging to `demo.other`. **Pass** when catching `IllegalArgumentException` and clearly explaining that the package name is checked **inside the class file**, not the file path/name.
 
-**Bài 3 — Lookup quyền thấp.** Dùng `publicLookup()` và `original.in(OtherAnchor.class)`. **Đạt** khi giải thích các kết quả `IllegalAccessException` và `restrictedFull=false`, không nhầm với lỗi package.
+**Exercise 3 — Low-privilege lookup.** Use `publicLookup()` and `original.in(OtherAnchor.class)`. **Pass** when explaining the `IllegalAccessException` and `restrictedFull=false` results without confusing them with a package error.
 
-**Bài 4 — Đổi ngữ cảnh đúng cách.** Trong cùng unnamed module, dùng `privateLookupIn(OtherAnchor.class, original)` rồi define bytes của `OtherPayload`. **Đạt** khi được `targetFull=true` và `otherPackageCall=other-ok`.
+**Exercise 4 — Switching context properly.** Within the same unnamed module, use `privateLookupIn(OtherAnchor.class, original)` and then define `OtherPayload`'s bytes. **Pass** when achieving `targetFull=true` and `otherPackageCall=other-ok`.
 
-**Bài 5 — Module boundary.** Mô tả trường hợp caller và target ở hai named modules, dù target package đã `opens` cho caller. **Đạt** khi biết private lookup xuyên module **không tự đủ full privilege** để định nghĩa hidden class.
+**Exercise 5 — Module boundary.** Describe the case where caller and target reside in two named modules, even if the target package `opens` to the caller. **Pass** when recognizing that a cross-module private lookup **does not retain sufficient full privilege** to define a hidden class.
 
-**Bài 6 — Lookup và nest.** Trả lời: `ClassOption.NESTMATE` có sửa mismatch package không? Hidden class cùng package tự được phép truy cập private methods của `Host` không? **Đạt** khi cả hai câu trả lời là **không**, kèm giải thích ranh giới package và nest.
+**Exercise 6 — Lookup and nest.** Answer: Does `ClassOption.NESTMATE` fix a package mismatch? Can a same-package hidden class automatically access private methods of `Host`? **Pass** when both answers are **no**, accompanied by an explanation of package vs. nest boundaries.
 
-**Bài 7 — Không tra theo tên.** Thử `Class.forName(hidden.lookupClass().getName())`. **Đạt** khi dự đoán `ClassNotFoundException` và biết giữ lookup/class object để sử dụng hidden class.
+**Exercise 7 — No lookup by name.** Try `Class.forName(hidden.lookupClass().getName())`. **Pass** when predicting `ClassNotFoundException` and knowing to retain the lookup/class object to use the hidden class.
 
-## 14. Nguồn chính thức
+## 14. Official Sources
 
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): tính năng hidden class chính thức từ JDK 15, mục đích và ràng buộc ngữ cảnh.
-- [Oracle Java SE 25 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): đặc tả `defineHiddenClass`, yêu cầu package, full privilege access, `Lookup.in`, `defineClass`, `NESTMATE` và `STRONG`.
-- [Oracle Java SE 25 — MethodHandles](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup()`, `publicLookup()`, `privateLookupIn`, điều kiện module.
-- [Oracle Java SE 25 — Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): hidden name không phải binary name, `Class.isHidden()`.
-- [JVM Specification 25 — Loading, Linking and Initializing](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html): runtime package, class loader và quá trình định nghĩa/liên kết class.
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371): official hidden class feature since JDK 15, goals and contextual constraints.
+- [Oracle Java SE 25 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): specification of `defineHiddenClass`, package requirements, full privilege access, `Lookup.in`, `defineClass`, `NESTMATE`, and `STRONG`.
+- [Oracle Java SE 25 — MethodHandles](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): `lookup()`, `publicLookup()`, `privateLookupIn`, module conditions.
+- [Oracle Java SE 25 — Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): hidden name is not a binary name, `Class.isHidden()`.
+- [JVM Specification 25 — Loading, Linking and Initializing](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html): runtime package, class loader, and class definition/linking process.
 
-**Ghi nhớ:** `Lookup.defineHiddenClass` yêu cầu **hai điều kiện độc lập**: class bytes phải khai báo **cùng package với lookup class**, và lookup phải có **full privilege access**. Lỗi package thường là `IllegalArgumentException`; lookup thiếu quyền là `IllegalAccessException`. `Lookup.in` không tự mở rộng quyền; `privateLookupIn` phụ thuộc module boundary; `NESTMATE` không thay thế điều kiện package. Dùng đúng class bytes và đúng lookup trong package chủ đích, rồi giữ kết quả `Lookup/Class` để sử dụng.
+**Remember:** `Lookup.defineHiddenClass` requires **two independent conditions**: the class bytes must declare the **same package as the lookup class**, and the lookup must have **full privilege access**. A package error is typically `IllegalArgumentException`; an under-privileged lookup is `IllegalAccessException`. `Lookup.in` does not automatically expand privileges; `privateLookupIn` depends on module boundaries; `NESTMATE` does not substitute for the package condition. Use the right class bytes and the right lookup in the intended package, then retain the resulting `Lookup/Class` for use.

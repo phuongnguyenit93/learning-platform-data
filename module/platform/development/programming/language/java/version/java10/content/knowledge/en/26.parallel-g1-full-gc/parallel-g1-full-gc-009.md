@@ -1,236 +1,236 @@
-# Giới hạn bảo đảm về thời gian dừng trong G1 Parallel Full GC (Java 10+)
+# Pause-Time Guarantee Limits in G1 Parallel Full GC (Java 10+)
 
-## 1. Câu hỏi cốt lõi: có thể cam kết “GC không bao giờ dừng quá 50 ms” không?
+## 1. Core Question: Can You Guarantee "GC Never Pauses Over 50 ms"?
 
-**Không.** Với G1 (Garbage-First Garbage Collector), cờ `-XX:MaxGCPauseMillis=50` chỉ đặt **mục tiêu thời gian dừng mềm** (*soft pause-time goal*). HotSpot cố gắng điều chỉnh những hoạt động GC thông thường để đáp ứng mục tiêu với xác suất cao, **không bảo đảm tất cả các lần dừng đều tối đa 50 ms**.
+**No.** With G1 (Garbage-First Garbage Collector), the flag `-XX:MaxGCPauseMillis=50` only sets a **soft pause-time goal**. HotSpot tries to adjust routine GC activities to meet the target with high probability, **not guaranteeing all pauses stay at or below 50 ms**.
 
-Ngay cả khi sử dụng **Parallel Full GC for G1**, được đưa vào **Java 10 qua JEP 307**, một lần **Full GC vẫn là stop-the-world (STW)**: các luồng ứng dụng phải dừng trong khi nhiều GC worker cùng thực hiện công việc dọn dẹp/compaction. Việc **song song hóa công việc bên trong Full GC** có thể giảm thời gian dừng so với cách làm đơn luồng trước Java 10, nhưng **không biến Full GC thành concurrent collection**, không tạo hard deadline và không thay thế cơ chế quản lý độ trễ của ứng dụng.
+Even when using **Parallel Full GC for G1**, introduced in **Java 10 via JEP 307**, a **Full GC remains stop-the-world (STW)**: application threads must pause while multiple GC workers execute cleanup/compaction work together. **Parallelizing work inside Full GC** can shorten pause duration compared to the pre-Java-10 single-threaded approach, yet **does not turn Full GC into a concurrent collection**, does not establish a hard deadline, and does not replace application-level latency management.
 
-### Ba kết luận quan trọng nhất
+### Three Most Important Conclusions
 
-1. **`-XX:MaxGCPauseMillis=N` không phải SLA.** Một lần G1 pause có thể dài hơn N ms, cả với Young/Mixed GC lẫn khi xảy ra Full GC.
-2. **Parallel không có nghĩa không dừng ứng dụng.** Nhiều worker xử lý Full GC cùng lúc, nhưng luồng ứng dụng vẫn phải chờ kết thúc STW.
-3. **Chiến lược chính là hạn chế Full GC**, chứ không chỉ cố tăng số GC worker: thiết lập heap hợp lý, giảm áp lực cấp phát/giữ đối tượng, để concurrent marking hoàn tất kịp, và theo dõi log/latency trên workload thật.
+1. **`-XX:MaxGCPauseMillis=N` is not an SLA.** A G1 pause can exceed N ms, both for Young/Mixed GC and when Full GC occurs.
+2. **Parallel does not mean not stopping the application.** Multiple workers process Full GC simultaneously, yet application threads still must wait until STW finishes.
+3. **The primary strategy is limiting Full GC**, rather than merely trying to raise GC worker count: size the heap sensibly, reduce allocation/retention pressure, allow concurrent marking to finish in time, and track logs/latency on real workloads.
 
-Trong bài, “**giới hạn bảo đảm về thời gian dừng**” được hiểu chính xác là **G1 không cung cấp giới hạn cứng cho mọi pause**. Nếu sản phẩm có yêu cầu latency nghiêm ngặt, cần đo, lựa chọn GC/runtime và thiết kế hệ thống tương ứng; không thể lấy một flag thay cho bằng chứng về SLO.
+In this lesson, "**pause-time guarantee limits**" accurately means **G1 does not provide a hard bound for every pause**. If a product has strict latency requirements, measure, choose an appropriate GC/runtime, and design the system accordingly; a single flag cannot stand in for SLO evidence.
 
-## 2. G1 bình thường làm việc như thế nào?
+## 2. How Does G1 Work Normally?
 
-G1 chia Java heap thành nhiều **region** và cố gắng thu hồi những region có hiệu quả cao trước. Nó dùng một số công việc chạy **đồng thời với ứng dụng** (*concurrent*) để theo dõi đối tượng sống và lên kế hoạch reclaim, cùng các đợt **STW evacuation** để di chuyển đối tượng còn sống ra vùng được chọn.
+G1 divides the Java heap into many **regions** and tries to reclaim high-yield regions first. It uses work running **concurrently with the application** (*concurrent*) to track live objects and plan reclamation, along with **STW evacuation** passes to copy live objects out of selected regions.
 
-Những khái niệm quan trọng:
+Key concepts:
 
-| Cơ chế | Ứng dụng có dừng không? | Vai trò |
+| Mechanism | Does the Application Stop? | Role |
 | --- | --- | --- |
-| **Young GC / G1 Evacuation Pause** | Có, STW | Thu hồi young regions; sao chép live objects bằng GC workers |
-| **Mixed GC** | Có, STW | Evacuate young regions cùng một số old regions được chọn |
-| **Concurrent marking** | Phần lớn chạy cùng ứng dụng, nhưng có các điểm STW | Phân tích live data và chuẩn bị thu hồi old regions |
-| **Remark/Cleanup** | Có những giai đoạn STW | Hoàn tất xử lý của concurrent cycle và chuẩn bị collection set |
-| **Full GC / G1 Compaction Pause** | **Có, STW toàn heap** | Fallback khi G1 không thể thu hồi đủ bộ nhớ theo cơ chế thông thường hoặc có yêu cầu khác |
+| **Young GC / G1 Evacuation Pause** | Yes, STW | Reclaims young regions; copies live objects using GC workers |
+| **Mixed GC** | Yes, STW | Evacuates young regions alongside selected old regions |
+| **Concurrent marking** | Mostly runs with app, yet has STW points | Analyzes live data and prepares to reclaim old regions |
+| **Remark/Cleanup** | Has STW stages | Completes concurrent cycle work and prepares collection sets |
+| **Full GC / G1 Compaction Pause** | **Yes, whole-heap STW** | Fallback when G1 cannot reclaim enough memory via normal mechanisms or upon other requests |
 
-G1 cố chia công việc reclaim thành những bước nhỏ để tăng khả năng đạt mục tiêu pause. Những bước nhỏ này vẫn có chi phí và vẫn có thể kéo dài hơn dự đoán.
+G1 tries to split reclamation work into small steps to improve the odds of meeting the pause goal. These small steps still carry overhead and can still run longer than predicted.
 
-### 2.1. Phân biệt “concurrent” và “parallel”
+### 2.1. Distinguishing "Concurrent" and "Parallel"
 
-- **Concurrent:** GC thực hiện công việc cùng lúc các luồng ứng dụng còn hoạt động. Việc này giảm phần việc phải làm trong pause, nhưng có thể tiêu thụ thêm CPU.
-- **Parallel:** nhiều GC worker cùng thực hiện một công việc GC; nó **có thể** diễn ra trong một STW pause.
-- **Stop-the-world:** các luồng thực thi Java của ứng dụng bị tạm dừng để GC hoàn thành giai đoạn cần tính nhất quán.
+- **Concurrent:** GC performs work while application threads remain active. This shrinks work inside pauses, though it can consume extra CPU.
+- **Parallel:** multiple GC workers perform one GC task together; it **can** happen inside an STW pause.
+- **Stop-the-world:** application Java execution threads are paused so GC completes a stage requiring consistency.
 
-Vì vậy, “**G1 Parallel Full GC**” không hề mâu thuẫn với “**Full GC vẫn dừng toàn bộ ứng dụng**”.
+Therefore, "**G1 Parallel Full GC**" does not contradict "**Full GC still stops the entire application**."
 
-### 2.2. G1 không phải real-time collector
+### 2.2. G1 Is Not a Real-Time Collector
 
-Tài liệu **Java SE 27 — Garbage-First (G1) Garbage Collector** khẳng định G1 **không phải real-time collector**. Nó cố đạt pause-time target với xác suất cao trong một giai đoạn hoạt động dài, **không bảo đảm tuyệt đối cho từng lần pause**.
+The **Java SE 27 — Garbage-First (G1) Garbage Collector** documentation states G1 **is not a real-time collector**. It tries to meet the pause-time target with high probability over a sustained operating period, **without providing an absolute guarantee for each individual pause**.
 
-Điều này là bản chất của bộ thu gom nhằm cân bằng **throughput, heap efficiency và latency**, không phải lỗi riêng của Java 10 hay của một bản JDK cụ thể.
+This is inherent to a collector balancing **throughput, heap efficiency, and latency**, not a bug unique to Java 10 or any particular JDK release.
 
-## 3. Java 10 đã thay đổi gì? JEP 307
+## 3. What Did Java 10 Change? JEP 307
 
-Trước **Java 10**, G1 khi phải thực hiện fallback Full GC dùng thuật toán mark-sweep-compact theo hướng **một luồng**. Vì Full GC có thể quét và compact toàn heap, đây là tình huống gây pause dài đặc biệt bất lợi khi G1 đã được chọn để giảm độ trễ.
+Before **Java 10**, when G1 had to execute a fallback Full GC, it used a **single-threaded** mark-sweep-compact algorithm. Because Full GC can scan and compact the entire heap, this caused particularly adverse long pauses when G1 had been chosen specifically to curb latency.
 
-**JEP 307 — Parallel Full GC for G1**, delivered trong Java 10, đưa tính song song vào các pha của **G1 Full GC**. Từ đó, nhiều GC worker có thể tham gia công việc marking, tính vị trí compact và di chuyển/xử lý đối tượng trong một lần Full GC.
+**JEP 307 — Parallel Full GC for G1**, delivered in Java 10, brought parallelism into **G1 Full GC** phases. As a result, multiple GC workers can participate in marking, computing compaction locations, and moving/processing objects during a single Full GC.
 
-### 3.1. Điều được cải thiện
+### 3.1. What Improved
 
-- Tận dụng nhiều CPU worker thay vì bắt một worker xử lý toàn bộ Full GC.
-- Có thể giảm **wall-clock pause duration** của Full GC khi lượng công việc phù hợp và phần overhead song song hóa được bù lại.
-- Giảm tác động của một số tình huống fallback Full GC so với phiên bản G1 đơn luồng lịch sử.
+- Utilizes multiple CPU workers instead of forcing one worker to handle the whole Full GC.
+- Can reduce **wall-clock pause duration** of Full GC when workload size fits and parallelization overhead is offset.
+- Mitigates the impact of certain fallback Full GC scenarios compared to historical single-threaded G1.
 
-### 3.2. Điều không được bảo đảm
+### 3.2. What Is Not Guaranteed
 
-- **Không** xóa bỏ STW.
-- **Không** biến Full GC thành một concurrent GC.
-- **Không** bảo đảm Full GC luôn nhanh hơn trong mọi kích thước heap, số CPU, container quota hay cấu trúc object graph.
-- **Không** bảo đảm pause ≤ `MaxGCPauseMillis`.
-- **Không** bảo đảm application response time ≤ GC pause target.
-- **Không** xử lý tận gốc các nguyên nhân heap cạn, promotion/evacuation failure hoặc humongous-object fragmentation.
+- **Does not** eliminate STW.
+- **Does not** turn Full GC into a concurrent GC.
+- **Does not** guarantee Full GC is always faster across all heap sizes, CPU counts, container quotas, or object-graph shapes.
+- **Does not** guarantee pause ≤ `MaxGCPauseMillis`.
+- **Does not** guarantee application response time ≤ GC pause target.
+- **Does not** fix root causes like heap exhaustion, promotion/evacuation failure, or humongous-object fragmentation.
 
-Vì vậy, nếu sản phẩm bị Full GC kéo dài, giải pháp lâu dài thường không đơn giản là “bật cờ parallel” — G1 trên JDK mới đã có cơ chế này. Bạn cần xác định **vì sao Full GC xảy ra** và **mức độ ảnh hưởng tới latency**.
+Thus, if a product suffers prolonged Full GCs, the durable solution is rarely "turn on a parallel flag" — G1 on modern JDKs already has it. You need to find **why Full GC occurs** and **how much it affects latency**.
 
-### 3.3. `-XX:ParallelGCThreads` ảnh hưởng thế nào?
+### 3.3. How Does `-XX:ParallelGCThreads` Affect It?
 
 ```text
 -XX:ParallelGCThreads=N
 ```
 
-Cờ này đặt số GC worker tối đa cho các pha **parallel stop-the-world** trong các collector có hỗ trợ, bao gồm công việc Young/Mixed và Full GC của G1. Với G1 hiện hành, số worker thực dùng có thể còn được **điều chỉnh bởi JVM ergonomics** theo CPU/heap và điều kiện của từng pause.
+This flag sets the maximum GC workers for **parallel stop-the-world** phases in supporting collectors, including G1's Young/Mixed and Full GC tasks. In current G1, actual workers used can still be **adjusted by JVM ergonomics** based on CPU/heap and per-pause conditions.
 
-**Quan trọng:** tăng `ParallelGCThreads` không phải giải pháp “giảm pause tuyến tính”. Các yếu tố giới hạn:
+**Important:** raising `ParallelGCThreads` is not a "linear pause-reduction" solution. Limiting factors include:
 
-- mức song song thực sự của thuật toán;
-- khối lượng đối tượng sống và tham chiếu phải duyệt;
-- phối hợp/synchronization overhead giữa workers;
-- hiệu năng bộ nhớ, cache, NUMA và bandwidth;
-- CPU quota/throttling trong container;
-- các pha không thể chia đều hoàn toàn.
+- actual parallelizability of the algorithm;
+- volume of live objects and references to traverse;
+- coordination/synchronization overhead across workers;
+- memory, cache, NUMA, and bandwidth performance;
+- container CPU quota/throttling;
+- phases that cannot be divided completely evenly.
 
-Trong ví dụ phòng thử nghiệm sẽ dùng `-XX:ParallelGCThreads=2` **chỉ để dễ quan sát** log, không phải lời khuyên đặt 2 threads cho production.
+The lab example below uses `-XX:ParallelGCThreads=2` **only to make logs easy to inspect**, not as a recommendation to set 2 threads in production.
 
-### 3.4. Khác với `-XX:ConcGCThreads`
+### 3.4. Difference from `-XX:ConcGCThreads`
 
-`-XX:ConcGCThreads` điều khiển một phần số thread **concurrent marking**; nó không phải cùng một tham số với GC worker count cho Full GC STW. Khi concurrent marking bị tụt lại sau tốc độ cấp phát, có thể cần điều tra số concurrent workers, nhưng không nên tùy tiện tăng cả hai loại thread nếu chưa đo CPU và GC phases.
+`-XX:ConcGCThreads` partly controls **concurrent marking** thread count; it is not the same parameter as the GC worker count for STW Full GC. When concurrent marking falls behind allocation rate, concurrent workers may be worth investigating, yet do not arbitrarily raise both thread types without measuring CPU and GC phases.
 
-## 4. `-XX:MaxGCPauseMillis` là mục tiêu, không phải hard bound
+## 4. `-XX:MaxGCPauseMillis` Is a Goal, Not a Hard Bound
 
-Ví dụ:
+Example:
 
 ```bash
 java -XX:+UseG1GC -XX:MaxGCPauseMillis=50 MyApplication
 ```
 
-Lệnh trên là **minh họa cấu hình**; `MyApplication` chỉ là tên class ví dụ, không có trong bài thực hành. Ý nghĩa:
+This command is a **configuration illustration**; `MyApplication` is just an example class name, not part of the hands-on exercise. Meaning:
 
-> Đặt **mục tiêu khoảng 50 ms cho những GC pauses mà G1 đang điều chỉnh**; JVM cố tối ưu kích thước collection set và các quyết định GC dựa trên mô hình chi phí để tiến gần mục tiêu.
+> Sets a **target of about 50 ms for the GC pauses G1 regulates**; the JVM tries to optimize collection set size and GC decisions using a cost model to approach the goal.
 
-Nó **không** có nghĩa:
+It **does not** mean:
 
-> JVM sẽ chặn mọi GC pause ở đúng 50 ms, và một lần Full GC sẽ tự dừng khi hết 50 ms.
+> The JVM will cap every GC pause at exactly 50 ms, and a Full GC will stop itself when 50 ms elapses.
 
-### 4.1. Vì sao GC không thể “dừng giữa chừng” để giữ hẹn?
+### 4.1. Why Can't GC "Stop Mid-Way" to Keep an Appointment?
 
-Trong một STW phase, JVM phải duy trì tính đúng đắn của heap/object references. Khi đã bắt đầu một công việc buộc phải hoàn tất để an toàn — nhất là **Full GC compact cả heap** — nó không thể đơn giản mở ứng dụng trở lại với những con trỏ chưa được sửa chỉ vì hết thời gian mục tiêu.
+During an STW phase, the JVM must preserve heap and object-reference correctness. Once it starts work that must finish for safety — especially **Full GC compacting the entire heap** — it cannot simply resume the application with unadjusted pointers just because a target timer expired.
 
-G1 **dự đoán** chi phí của những lần thu gom bình thường, điều chỉnh lượng vùng cần thu và nhiều tham số động. Đây là **adaptive heuristic**, không phải bộ lập lịch hard real-time có khả năng preempt mọi thao tác GC một cách an toàn theo deadline.
+G1 **predicts** the cost of routine collections, adjusting how many regions to collect and many dynamic parameters. This is an **adaptive heuristic**, not a hard real-time scheduler able to safely preempt any GC operation by deadline.
 
-### 4.2. Young/Mixed vẫn có thể vượt mục tiêu
+### 4.2. Young/Mixed Can Still Exceed the Goal
 
-Ngay cả ở Young/Mixed GC, thời gian thực có thể lớn hơn prediction do:
+Even in Young/Mixed GC, actual time can exceed predictions due to:
 
-- object survival cao bất ngờ, phải sao chép nhiều live objects;
-- nhiều references/remembered-set entries và root scanning;
-- reference processing hoặc class unloading tốn thời gian;
-- OS scheduling, CPU throttling, page fault hoặc memory pressure;
-- concurrent work chưa theo kịp, gây khối lượng xử lý lớn hơn;
-- bộ nhớ không đủ để evacuation bình thường.
+- unexpectedly high object survival, forcing copying of many live objects;
+- many references/remembered-set entries and root scanning;
+- costly reference processing or class unloading;
+- OS scheduling, CPU throttling, page faults, or memory pressure;
+- concurrent work falling behind, leaving larger processing volume;
+- insufficient memory for normal evacuation.
 
-Do đó, một log Young GC có pause **1,92 ms** dù target **1 ms** là hoàn toàn có thể xảy ra; JVM không xem đó là vi phạm một hard deadline.
+Therefore, a Young GC log showing a **1.92 ms** pause despite a **1 ms** target is entirely possible; the JVM does not view that as breaking a hard deadline.
 
-### 4.3. Full GC không được cam kết bởi pause target
+### 4.3. Full GC Is Not Bound by the Pause Target
 
-**Fallback Full GC là trường hợp đặc biệt khó kiểm soát**: nó có thể cần xét và compact một phần rất lớn hoặc toàn bộ heap, tùy lượng live data, heap fragmentation, bộ nhớ và khả năng song song hóa.
+**Fallback Full GC is an especially hard-to-bound scenario**: it may need to inspect and compact a huge share or all of the heap, depending on live data volume, heap fragmentation, memory, and parallelizability.
 
-JEP 307 làm quá trình đó có thể **ngắn hơn bằng cách chia công việc cho nhiều worker**, nhưng `MaxGCPauseMillis` không biến Full GC thành tập các pause nhỏ tự động bảo đảm không quá N ms.
+JEP 307 can make that process **shorter by splitting work across multiple workers**, yet `MaxGCPauseMillis` does not turn Full GC into a series of small pauses automatically capped at N ms.
 
-Một người vận hành thấy:
+An operator seeing:
 
 ```text
 -XX:MaxGCPauseMillis=50
 GC(...) Pause Full (...) ... 470.123ms
 ```
 
-không được kết luận ngay rằng HotSpot “đã bỏ qua một hard constraint” hoặc “GC bug”. Đây là **ví dụ giả định** về một Full GC kéo dài, cần điều tra nguyên nhân; G1 vốn không cam kết mọi Full GC dưới 50 ms.
+must not immediately conclude HotSpot "ignored a hard constraint" or has a "GC bug." This is a **hypothetical example** of a prolonged Full GC whose cause needs investigating; G1 never promised every Full GC stays under 50 ms.
 
-### 4.4. Mặc định 200 ms không phải SLA mặc định
+### 4.4. The 200 ms Default Is Not a Default SLA
 
-Tài liệu G1 của JDK hiện đại nêu **`-XX:MaxGCPauseMillis=200`** là **default goal**, không phải “mỗi 200 ms ứng dụng sẽ chạy ít nhất một lần”, cũng không phải “GC luôn phải xong trong 200 ms”.
+Modern JDK G1 documentation states **`-XX:MaxGCPauseMillis=200`** is the **default goal**, not "every 200 ms the application runs at least once," nor "GC must always finish within 200 ms."
 
-Hãy đo latency của **chính ứng dụng**; không dùng giá trị default 200 ms làm kết luận rằng sản phẩm đã đạt SLO.
+Measure **the application's own** latency; do not use the 200 ms default to conclude a product meets its SLO.
 
-## 5. Vì sao G1 vẫn phải chạy Full GC?
+## 5. Why Must G1 Still Run Full GC?
 
-Thiết kế của G1 ưu tiên **tránh Full GC** bằng các chu kỳ concurrent marking và incremental region reclamation. Nhưng đây là hệ thống hữu hạn: khi ứng dụng cấp phát/giữ bộ nhớ nhanh hơn G1 có thể dọn, nó có thể cần **Full GC** để tìm và compact lại vùng trống.
+G1's design prioritizes **avoiding Full GC** via concurrent marking cycles and incremental region reclamation. Yet this is a finite system: when an application allocates/retains memory faster than G1 can clean, it may need **Full GC** to find and compact free space.
 
-### 5.1. Evacuation failure do thiếu vùng đích
+### 5.1. Evacuation Failure Due to Lack of Destination Regions
 
-Trong một lần Young/Mixed evacuation, G1 cần vùng đích để chuyển live objects. Nếu heap không có đủ vùng đích, GC có thể gặp **Evacuation Failure: Allocation**.
+During a Young/Mixed evacuation, G1 needs destination regions to relocate live objects. If the heap lacks enough destination regions, GC may hit **Evacuation Failure: Allocation**.
 
-Đây là một dấu hiệu nguy cơ: nếu G1 không thể reclaim đủ để tiếp tục cấp phát, nó có thể phải thực hiện Full GC fallback. Trong log JDK mới, failure có thể còn liên quan **Pinned** objects được giữ cố định bởi một số native/JNI interactions; hai dạng nguyên nhân cần đọc theo log cụ thể.
+This is a risk signal: if G1 cannot reclaim enough to continue allocating, it may have to execute fallback Full GC. In newer JDK logs, failures may also involve **Pinned** objects held stationary by certain native/JNI interactions; read both cause types according to the specific log.
 
-**Không suy rằng cứ một Evacuation Failure là ngay lập tức có Full GC**: G1 còn các bước xử lý/fallback khác. Phải đọc chuỗi sự kiện và kết quả thực tế.
+**Do not assume every Evacuation Failure immediately produces a Full GC**: G1 has other handling/fallback steps. Read the actual event sequence and outcomes.
 
-### 5.2. Concurrent marking không hoàn thành kịp
+### 5.2. Concurrent Marking Not Finishing in Time
 
-G1 muốn hoàn tất marking trong khi ứng dụng đang chạy để xác định old regions có thể reclaim. Nếu tốc độ cấp phát/promotion tăng nhanh hoặc marking bắt đầu quá muộn, G1 có thể không có đủ thông tin/thời gian để reclaim old gen trước khi heap gần đầy.
+G1 wants to finish marking while the application runs to identify reclaimable old regions. If allocation/promotion rate climbs rapidly or marking starts too late, G1 may lack enough info/time to reclaim old gen before the heap nearly fills.
 
-Dấu hiệu có thể gồm:
+Signs can include:
 
-- old generation occupancy tăng liên tục;
-- nhiều mixed/young pauses nối nhau;
-- concurrent cycle kéo dài;
-- evacuation failures hoặc Full GC vì allocation failure;
-- lượng free regions thấp khi ứng dụng vẫn cần cấp phát.
+- old-generation occupancy climbing continuously;
+- multiple back-to-back mixed/young pauses;
+- prolonged concurrent cycles;
+- evacuation failures or Full GC due to allocation failure;
+- low free regions while the application still needs to allocate.
 
-Mục tiêu tuning là **để quá trình reclaim bắt kịp tốc độ tạo live data**, không phải chỉ chỉnh pause target.
+The tuning goal is **allowing reclamation to keep up with live-data creation**, not merely adjusting the pause target.
 
-### 5.3. Humongous objects và fragmentation
+### 5.3. Humongous Objects and Fragmentation
 
-G1 chia heap thành regions; một **humongous object** thường là đối tượng có kích thước **lớn hơn một nửa G1 region**, được cấp phát trong các regions đặc biệt. Những object lớn/giữ lâu có thể khiến số vùng trống liên tiếp không đủ, trong khi tổng lượng memory chưa hoàn toàn dùng hết.
+G1 splits the heap into regions; a **humongous object** is usually an object **larger than half a G1 region**, allocated in special regions. Large/long-lived objects can exhaust contiguous free regions while total free memory is not completely zero.
 
-Vì vậy, có thể xuất hiện:
+As a result, you may see:
 
-- humongous region count tăng;
-- không có dãy region trống đủ dài;
-- Full GC do áp lực cấp phát/fragmentation;
-- OutOfMemoryError nếu Full GC không giải phóng đủ chỗ.
+- rising humongous region count;
+- no sufficiently long contiguous sequence of free regions;
+- Full GC due to allocation/fragmentation pressure;
+- OutOfMemoryError if Full GC cannot free enough room.
 
-Không tự tăng `-XX:G1HeapRegionSize` như một “bí quyết” cho mọi workload. Phải xem **humongous-region metrics, kích thước object và throughput/latency** để cân nhắc giảm số object humongous hoặc điều chỉnh region size.
+Do not raise `-XX:G1HeapRegionSize` as a "secret recipe" for every workload. Inspect **humongous-region metrics, object sizes, and throughput/latency** to weigh reducing humongous objects or adjusting region size.
 
-### 5.4. Full GC do yêu cầu chủ động
+### 5.4. Full GC Due to Explicit Requests
 
-Một lời gọi `System.gc()` hoặc một công cụ bên ngoài có thể yêu cầu full-heap collection. Nhưng `System.gc()` chỉ là **yêu cầu**, không phải hợp đồng “mỗi lần gọi chắc chắn sinh đúng một Full GC STW” trên mọi JVM/cấu hình.
+A `System.gc()` call or an external tool can request a full-heap collection. Yet `System.gc()` is only a **request**, not a contract saying "every call definitely produces one STW Full GC" on all JVMs/configurations.
 
-HotSpot có các tùy chọn như:
+HotSpot has options such as:
 
-- `-XX:+ExplicitGCInvokesConcurrent`: có thể chuyển hướng explicit GC sang concurrent cycle trong các tình huống được hỗ trợ.
-- `-XX:+DisableExplicitGC`: bỏ qua lời yêu cầu explicit GC.
+- `-XX:+ExplicitGCInvokesConcurrent`: can redirect explicit GC to a concurrent cycle in supported scenarios.
+- `-XX:+DisableExplicitGC`: ignores explicit GC requests.
 
-**Không thêm `System.gc()` vào code production để “tránh Full GC lâu”**. Đó có thể là nguồn kích hoạt pause không cần thiết. Bài thực hành bên dưới dùng lời gọi này **chỉ để tạo một sự kiện có thể chẩn đoán**, và sẽ giải thích rõ vì sao không dùng nó làm chiến lược GC.
+**Do not add `System.gc()` to production code to "avoid long Full GCs."** That can trigger unnecessary pauses. The hands-on exercise below uses this call **only to create an observable diagnostic event**, and explains clearly why not to use it as a GC strategy.
 
-## 6. Đọc log để phân biệt pause target và kết quả thật
+## 6. Reading Logs to Distinguish Pause Target from Actual Results
 
-JDK hiện đại hỗ trợ **unified logging**. Một cấu hình thường dùng:
+Modern JDKs support **unified logging**. A common setup:
 
 ```bash
 java -XX:+UseG1GC -Xlog:gc*=info:file=gc.log:uptime,level,tags MyApplication
 ```
 
-Đây là lệnh mẫu, `MyApplication` là tên class tượng trưng. Cần kiểm tra syntax/quoting của shell và quyền ghi file log ở môi trường đang dùng.
+This is a sample command; `MyApplication` is an illustrative class name. Check shell syntax/quoting and log-file write permissions in your environment.
 
-Trong GC log, cần phân biệt:
+In GC logs, distinguish:
 
-| Dấu hiệu | Cách hiểu |
+| Signal | Interpretation |
 | --- | --- |
 | `Pause Young (Normal) (G1 Evacuation Pause)` | STW young collection |
-| `Pause Young (Mixed) (G1 Evacuation Pause)` | Mixed collection có young và một số old regions |
-| `Pause Full (G1 Compaction Pause)` | Full GC fallback compact heap |
-| `Pause Full (System.gc())` | Full GC được ghi nhận khi JVM xử lý explicit GC request ở dạng STW |
-| `Using N workers of M for full compaction` | Số workers JVM dùng cho công việc Full GC song song |
-| `Evacuation Failure: Allocation` | Không đủ vùng đích để di chuyển object khi evacuation |
-| `Humongous regions: X->Y` | Thay đổi số regions bị chiếm bởi humongous objects |
-| `User=... Sys=... Real=...` | CPU user/system và wall-clock time giúp chẩn đoán pause |
+| `Pause Young (Mixed) (G1 Evacuation Pause)` | Mixed collection with young and some old regions |
+| `Pause Full (G1 Compaction Pause)` | Fallback Full GC heap compaction |
+| `Pause Full (System.gc())` | Full GC recorded when JVM handles an explicit GC request in STW form |
+| `Using N workers of M for full compaction` | Number of workers JVM used for parallel Full GC work |
+| `Evacuation Failure: Allocation` | Insufficient destination regions to move objects during evacuation |
+| `Humongous regions: X->Y` | Change in regions occupied by humongous objects |
+| `User=... Sys=... Real=...` | CPU user/system and wall-clock time aiding pause diagnosis |
 
-**Thời lượng cuối dòng `Pause ... 3.590ms` là số đo pause thực tế của sự kiện đó**, không phải mục tiêu từ flag. Thời lượng tổng thể request còn chịu ảnh hưởng ứng dụng, network, I/O, thread scheduling và các thời điểm safepoint khác.
+**The duration at the end of `Pause ... 3.590ms` is the actual measured pause of that event**, not the flag's target. Overall request duration is also affected by application code, network, I/O, thread scheduling, and other safepoints.
 
-### 6.1. Ví dụ về một log vượt pause target
+### 6.1. Example of a Log Exceeding the Pause Target
 
-Giả sử JVM chạy với:
+Suppose the JVM runs with:
 
 ```text
 -XX:MaxGCPauseMillis=1
 -XX:ParallelGCThreads=2
 ```
 
-Một đoạn log **đã quan sát thực tế với OpenJDK 24.0.2**:
+A log snippet **actually observed on OpenJDK 24.0.2**:
 
 ```text
 GC(6) Pause Full (System.gc())
@@ -238,37 +238,37 @@ GC(6) Using 2 workers of 2 for full compaction
 GC(6) Pause Full (System.gc()) 32M->25M(64M) 3.590ms
 ```
 
-**Kết luận đúng:** JVM đã dùng 2 workers trong Full GC, nhưng pause thực tế là **3,590 ms**, lớn hơn **mục tiêu mềm 1 ms**. Không có hard guarantee nào bị vi phạm; GC vẫn phải hoàn tất một công việc an toàn.
+**Correct conclusion:** the JVM used 2 workers during Full GC, yet the actual pause was **3.590 ms**, exceeding the **1 ms soft goal**. No hard guarantee was broken; GC still had to complete safe work.
 
-**Không kết luận sai** rằng mọi lần Full GC đều dài 3,590 ms hoặc 2 workers luôn tối ưu. Con số thay đổi theo JDK, CPU, heap, object graph và môi trường. Trong log thực còn prefix thời gian, mức log và tags.
+**Do not wrongly conclude** every Full GC takes 3.590 ms or 2 workers is always optimal. Numbers vary by JDK, CPU, heap, object graph, and environment. Real logs also include time prefixes, log levels, and tags.
 
-### 6.2. Một Young GC cũng có thể vượt target
+### 6.2. A Young GC Can Also Exceed the Target
 
-Cùng lần thử đó, log Young GC ghi nhận:
+In that same test run, the Young GC log recorded:
 
 ```text
 GC(0) Pause Young (Normal) (G1 Evacuation Pause) 3M->3M(64M) 1.920ms
 ```
 
-Đây là **quan sát của lần chạy cụ thể**, minh họa target 1 ms là **mục tiêu mềm đối với cả những pause thông thường**. Đặt một mục tiêu cực nhỏ không làm JVM ngừng GC khi chạm mốc thời gian.
+This is a **specific run observation**, illustrating that the 1 ms target is a **soft goal even for routine pauses**. Setting a tiny target does not make the JVM abort GC when the timer expires.
 
-### 6.3. Xem `Real` khi phân tích chậm vì OS
+### 6.3. Checking `Real` When Analyzing OS-Related Slowdowns
 
-Tài liệu Oracle khuyên xem dòng `gc+cpu=info`:
+Oracle docs recommend inspecting the `gc+cpu=info` line:
 
 ```text
 User=0.19s Sys=0.00s Real=0.01s
 ```
 
-Đây là **ví dụ minh họa từ tài liệu**, không phải số đo của chương trình trong bài. Khi `Real` cao bất thường so với thời gian CPU đã dùng, có thể cần xem tình trạng CPU bị chia sẻ/quota, OS scheduling, page faults hoặc I/O. Ngược lại, với nhiều GC threads, tổng `User` time có thể **lớn hơn** wall-clock `Real`; đó không phải bằng chứng thời gian bị tính sai.
+This is an **illustrative example from documentation**, not a measurement of this lesson's program. When `Real` is unusually high compared to CPU time consumed, inspect CPU sharing/quotas, OS scheduling, page faults, or I/O. Conversely, with multiple GC threads, total `User` time can **exceed** wall-clock `Real`; that is not proof of miscalculated time.
 
-## 7. Chương trình Java 17+ độc lập để kiểm tra giới hạn mềm
+## 7. Standalone Java 17+ Program to Test Soft Limits
 
-Chương trình tạo một lượng đối tượng còn tham chiếu, ghi các số đếm **xác định**, và **yêu cầu** GC tường minh một lần chỉ để quan sát log trong lab.
+The program creates a set of referenced objects, prints **deterministic** counts, and **requests** explicit GC once purely to observe lab logs.
 
-**Cảnh báo:** Không đưa `System.gc()` vào mã nghiệp vụ production. Mục tiêu demo không phải benchmark, không chứng minh mọi môi trường đều sinh Full GC, cũng không đưa ra tỷ lệ tăng tốc khi thay số worker.
+**Warning:** Do not put `System.gc()` into production business code. The demo goal is not benchmarking, does not prove all environments emit Full GC, and does not provide speedup ratios when changing worker counts.
 
-Lưu file **`G1PauseDemo.java`**:
+Save file **`G1PauseDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -286,7 +286,7 @@ public final class G1PauseDemo {
         System.out.println("retainedBlocks=" + retained.size());
         System.out.println("retainedMiB=" + (retained.size() * 256 / 1024));
 
-        System.gc(); // Chi dung cho demo/chan doan, khong su dung de tune production.
+        System.gc(); // Only for demo/diagnostics, do not use for production tuning.
 
         System.out.println("explicitGcRequested=true");
         System.out.println("retainedStillReachable=" + !retained.isEmpty());
@@ -294,13 +294,13 @@ public final class G1PauseDemo {
 }
 ```
 
-### 7.1. Biên dịch
+### 7.1. Compile
 
 ```bash
 javac --release 17 -encoding UTF-8 G1PauseDemo.java
 ```
 
-### 7.2. Chạy với cấu hình thí nghiệm có mục tiêu cực thấp
+### 7.2. Run with an Experimental Config Having a Tiny Target
 
 ```bash
 java -Xms64m -Xmx64m -XX:+UseG1GC \
@@ -309,15 +309,15 @@ java -Xms64m -Xmx64m -XX:+UseG1GC \
      G1PauseDemo
 ```
 
-Dấu `\` nối dòng dành cho **POSIX shell**. Với PowerShell/Windows CMD, chạy trên một dòng:
+The `\` line continuation is for **POSIX shells**. On PowerShell/Windows CMD, run on a single line:
 
 ```powershell
 java -Xms64m -Xmx64m -XX:+UseG1GC -XX:MaxGCPauseMillis=1 -XX:ParallelGCThreads=2 "-Xlog:gc*=info:file=g1-demo.log:uptime,level,tags" G1PauseDemo
 ```
 
-**Vì sao dùng `1 ms`?** Chỉ để làm rõ ranh giới của một **soft goal** bằng một thí nghiệm nhỏ. Đây là target cực thấp, không phải khuyến nghị cho server production. Tương tự, `-Xms64m -Xmx64m` và `ParallelGCThreads=2` chỉ dành cho lab, không phải thông số mặc định tốt cho mọi ứng dụng.
+**Why `1 ms`?** Purely to make the boundary of a **soft goal** clear in a small experiment. This is an ultra-low target, not recommended for production servers. Likewise, `-Xms64m -Xmx64m` and `ParallelGCThreads=2` are for lab use only, not good defaults for every application.
 
-### 7.3. Stdout chính xác của chương trình
+### 7.3. Exact Program Stdout
 
 ```text
 retainedBlocks=96
@@ -326,23 +326,23 @@ explicitGcRequested=true
 retainedStillReachable=true
 ```
 
-Các dòng trên được xác định bởi code, **không phụ thuộc việc JVM có thực thi Full GC hay không**. `retainedMiB=24` là tổng dung lượng **payload của 96 byte arrays**, không phải số đo heap footprint toàn phần: Java object headers, alignment, ArrayList và những đối tượng khác làm heap sử dụng thực tế lớn hơn.
+These lines are determined by code, **independent of whether the JVM ran a Full GC**. `retainedMiB=24` is the total **payload size of 96 byte arrays**, not total heap footprint: Java object headers, alignment, `ArrayList`, and other objects make actual heap used larger.
 
-### 7.4. Đọc GC log
+### 7.4. Reading the GC Log
 
-Trên POSIX shell:
+On POSIX shells:
 
 ```bash
 grep -E "Pause Full|Pause Young|full compaction" g1-demo.log
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Select-String -Path g1-demo.log -Pattern 'Pause Full','Pause Young','full compaction'
 ```
 
-Với **OpenJDK 24.0.2, Windows**, lần chạy thử ghi:
+With **OpenJDK 24.0.2, Windows**, the test run recorded:
 
 ```text
 GC(6) Pause Full (System.gc())
@@ -350,326 +350,326 @@ GC(6) Using 2 workers of 2 for full compaction
 GC(6) Pause Full (System.gc()) 32M->25M(64M) 3.590ms
 ```
 
-Những dòng này là **đoạn log được lược bỏ prefix** để tập trung vào tín hiệu. Mỗi lần chạy có thể có GC IDs, worker count, heap usage, pause duration khác.
+These lines are a **log excerpt with prefixes stripped** to focus on the signals. Each run can produce different GC IDs, worker counts, heap usage, and pause durations.
 
-**Tại sao không bảo đảm tái hiện đúng Full GC trên mọi runtime?**
+**Why isn't reproducing the exact Full GC guaranteed across all runtimes?**
 
-- `System.gc()` là **yêu cầu**, có thể bị bỏ qua hoặc xử lý concurrent theo JVM options.
-- Một số JVM/distribution/version có hành vi khác HotSpot thử nghiệm.
-- GC ergonomics và CPU/thread availability có thể khác.
-- Thứ tự/độ dài GC events thay đổi theo môi trường.
+- `System.gc()` is a **request**, which can be ignored or handled concurrently depending on JVM options.
+- Different JVMs/distributions/versions can behave differently from the tested HotSpot build.
+- GC ergonomics and CPU/thread availability can differ.
+- Order and length of GC events vary by environment.
 
-Nếu chạy demo mà không thấy `Pause Full`, không được sửa tài liệu để tuyên bố JVM hỏng. Kiểm tra `UseG1GC`, startup flags, chính sách xử lý explicit GC và GC log. Mục tiêu của bài là **quan sát**, không cưỡng bức một tình huống OOM nguy hiểm để tạo log Full GC.
+If running the demo shows no `Pause Full`, do not alter the doc to claim the JVM is broken. Check `UseG1GC`, startup flags, explicit-GC policy, and GC logs. The goal of this lesson is **observation**, not forcing a dangerous OOM state to produce Full GC logs.
 
-### 7.5. Kết luận từ demo
+### 7.5. Conclusions from the Demo
 
-- Program stdout chứng minh dữ liệu mô phỏng đã được tạo.
-- GC log, **không phải stdout**, chứng minh sự kiện GC nào đã xảy ra.
-- Trong phép thử, một Full GC sử dụng **2 workers** mà vẫn dài hơn `MaxGCPauseMillis=1`.
-- Full GC song song có thể rút ngắn công việc STW, nhưng **không có giới hạn cứng** về pause duration.
-- Demo nhỏ **không phải bằng chứng** về hiệu năng ứng dụng production; phải đo thêm trên workload thực.
+- Program stdout proves the simulated data was created.
+- GC logs, **not stdout**, prove which GC events occurred.
+- In the test, a Full GC used **2 workers** yet still lasted longer than `MaxGCPauseMillis=1`.
+- Parallel Full GC can shorten STW work, yet has **no hard limit** on pause duration.
+- A tiny demo **is not proof** of production application performance; further measurement on real workloads is required.
 
-## 8. Thiết lập `MaxGCPauseMillis` như thế nào mới có ý nghĩa?
+## 8. How Should `MaxGCPauseMillis` Be Configured Meaningfully?
 
-Một mục tiêu độ trễ có ích nên được chọn theo **SLO của ứng dụng**, không phải theo cảm tính rằng “càng nhỏ càng tốt”.
+A useful latency goal should be chosen from the **application's SLO**, not from a hunch that "smaller is always better."
 
-Ví dụ một API cần p99 response time dưới 200 ms. Đây là SLO **phần lớn request**, không phải hard deadline của GC. Trong budget 200 ms còn có:
+For example, an API needs p99 response time under 200 ms. This is an SLO for **most requests**, not a hard GC deadline. Within a 200 ms budget, there are also:
 
-- thời gian CPU xử lý business logic;
+- CPU time executing business logic;
 - network, database, disk I/O;
 - scheduling, thread contention;
-- safepoint/GC pauses và overhead GC concurrent;
+- safepoint/GC pauses and concurrent GC overhead;
 - serialization/deserialization;
-- queueing, retries và downstream dependencies.
+- queueing, retries, and downstream dependencies.
 
-Nếu đặt `-XX:MaxGCPauseMillis=50`, đó là **một tín hiệu cho G1 hướng tới pause ngắn**, chứ không cấp cho ứng dụng “chính xác 150 ms cho các phần còn lại”.
+Setting `-XX:MaxGCPauseMillis=50` is **a signal to G1 to aim for short pauses**, not granting the application "exactly 150 ms for everything else."
 
-### 8.1. Phân biệt ba tầng yêu cầu
+### 8.1. Distinguishing Three Requirement Layers
 
-| Tầng | Ví dụ | Có được G1 bảo đảm bởi một flag không? |
+| Layer | Example | Guaranteed by One G1 Flag? |
 | --- | --- | --- |
-| **GC target** | `MaxGCPauseMillis=50` | Không, soft goal |
-| **Observed GC behavior** | p99 GC pause = 34 ms, max = 410 ms trong một cửa sổ đo | Phải thu số liệu thực, không suy ra từ flag |
-| **Application SLO** | p99 HTTP request < 200 ms | Phải đo request latency end-to-end; không do GC flag tự bảo đảm |
+| **GC target** | `MaxGCPauseMillis=50` | No, soft goal |
+| **Observed GC behavior** | p99 GC pause = 34 ms, max = 410 ms in a measurement window | Must collect real metrics, not infer from flag |
+| **Application SLO** | p99 HTTP request < 200 ms | Must measure end-to-end request latency; not guaranteed by GC flag |
 
-Các con số trong bảng là **minh họa giả định**, không phải benchmark thực tế. Khi viết acceptance criteria, ghi rõ **workload, cửa sổ thời gian, percentile, tài nguyên và số lượng lần đo**.
+The numbers in the table are **hypothetical illustrations**, not real benchmarks. When writing acceptance criteria, specify **workload, time window, percentile, resources, and sample count**.
 
-### 8.2. Vì sao giảm target quá thấp có thể gây tác dụng ngược?
+### 8.2. Why Can Lowering the Target Too Far Backfire?
 
-G1 có thể thu nhỏ young generation hoặc collection set để giảm mỗi pause. Khi làm vậy, ứng dụng có thể gặp:
+G1 may shrink the young generation or collection set to shorten each pause. When it does, the application can experience:
 
-- GC thường xuyên hơn;
-- tăng CPU/GC overhead;
-- ít thời gian hữu ích cho business code;
-- promotion pressure hoặc old-gen pressure lớn hơn trong một số workload;
-- throughput thấp hơn dù một số Young GC ngắn hơn.
+- more frequent GCs;
+- higher CPU/GC overhead;
+- less useful CPU time for business code;
+- higher promotion pressure or old-gen pressure in some workloads;
+- lower throughput even if some Young GCs become shorter.
 
-Nếu G1 không thể đạt mục tiêu vì live set và memory pressure, **tiếp tục giảm target không tự giúp Full GC ít xảy ra**. Cần nhìn cả số lần GC, phân bố pause, CPU và throughput.
+If G1 cannot meet the goal due to live set and memory pressure, **continuing to lower the target will not make Full GC happen less often**. Examine GC count, pause distribution, CPU, and throughput together.
 
-### 8.3. Tránh khóa young generation bằng cờ cũ một cách máy móc
+### 8.3. Avoid Mechanically Locking the Young Generation with Legacy Flags
 
-Tài liệu Oracle G1 tuning hiện hành khuyên **không cố định young generation size** bằng những lựa chọn như `-Xmn`/`-XX:NewRatio` nếu muốn cơ chế adaptive pause-time control hoạt động tốt.
+Current Oracle G1 tuning docs advise **against fixing the young generation size** with options like `-Xmn`/`-XX:NewRatio` if you want adaptive pause-time control to work well.
 
-Nếu bạn ép young generation kích thước cố định, G1 mất một trong những phương tiện chính để điều chỉnh độ dài pause. Hãy bắt đầu bằng **default ergonomics** với heap size và pause goal hợp lý, chỉ tinh chỉnh sâu sau khi log xác định vấn đề.
+If you force a fixed young generation size, G1 loses one of its primary levers for regulating pause length. Start with **default ergonomics** alongside a reasonable heap size and pause goal, and only fine-tune deeply after logs pinpoint an issue.
 
-## 9. Khi thấy Full GC: điều tra nguyên nhân, không chỉ thêm threads
+## 9. When Seeing Full GC: Investigate the Cause, Do Not Just Add Threads
 
-### 9.1. Quy trình chẩn đoán đầu tiên
+### 9.1. Initial Diagnostic Workflow
 
-1. Bật log GC vừa đủ, ví dụ `-Xlog:gc*=info` hoặc lưu file log có rotation phù hợp.
-2. Tìm cụm **`Pause Full`**, đặc biệt `Pause Full (G1 Compaction Pause)` nếu là fallback.
-3. Xem **nguyên nhân**: `Allocation Failure`, `System.gc()`, công cụ bên ngoài, fragmentation hay nhiều đợt evacuation không đủ chỗ.
-4. Đọc occupancy trước/sau GC, old generation/humongous regions và số free regions.
-5. Xem concurrent marking cycle có hoàn tất kịp trước khi heap gần đầy không.
-6. Kiểm tra live set, allocation rate, promotion rate và retained objects từ application.
-7. Đánh giá CPU quota/throttling, OS memory pressure và GC worker count.
-8. Đối chiếu GC events với latency spikes của user requests.
-9. Chạy benchmark A/B **mỗi lần chỉ thay một nhóm biến** để đo tác động thực.
-10. Nếu heap liên tục không đủ để chứa live set, tăng worker count không giải quyết OutOfMemoryError.
+1. Enable adequate GC logging, e.g., `-Xlog:gc*=info` or log to files with appropriate rotation.
+2. Search for **`Pause Full`**, especially `Pause Full (G1 Compaction Pause)` if it is a fallback.
+3. Check the **cause**: `Allocation Failure`, `System.gc()`, external tool, fragmentation, or repeated evacuations running out of space.
+4. Read pre/post-GC occupancy, old-generation/humongous regions, and free region counts.
+5. Check whether concurrent marking cycles finished in time before the heap got nearly full.
+6. Inspect live set, allocation rate, promotion rate, and application retained objects.
+7. Evaluate CPU quota/throttling, OS memory pressure, and GC worker counts.
+8. Correlate GC events with user-request latency spikes.
+9. Run A/B benchmarks **changing one group of variables at a time** to measure real impact.
+10. If the heap is consistently too small to hold the live set, raising worker counts will not resolve OutOfMemoryError.
 
-### 9.2. Khi old gen tăng quá nhanh
+### 9.2. When Old Gen Grows Too Fast
 
-Đầu tiên xem **ứng dụng có giữ quá nhiều đối tượng sống** không. Những ví dụ:
+First check whether **the application retains too many live objects**. Examples:
 
-- cache không giới hạn hoặc eviction chính sách kém;
-- queue backlog tăng liên tục;
-- batch/load dữ liệu quá lớn trong một request;
-- retention ngoài dự kiến do static collections/listeners;
-- heap quá nhỏ so với live set theo tải thực;
-- allocations và promotions tăng đột ngột sau thay đổi code.
+- unbounded caches or poor eviction policies;
+- continuously growing queue backlogs;
+- loading too much batch/data in a single request;
+- unintended retention via static collections/listeners;
+- heap too small for live set under real load;
+- allocations and promotions spiking after a code change.
 
-Nếu nguyên nhân ở logic lưu trữ/retention, chỉnh GC flags chỉ có thể che triệu chứng tạm thời. Cần profiling allocation/heap và sửa vòng đời đối tượng.
+If the cause lies in storage/retention logic, tuning GC flags can only mask symptoms temporarily. Profile allocations/heap and fix object lifecycles.
 
-### 9.3. Cho concurrent marking đủ thời gian
+### 9.3. Giving Concurrent Marking Enough Time
 
-Oracle G1 tuning gợi ý điều tra:
+Oracle G1 tuning suggests investigating:
 
 - heap headroom, `-Xmx`;
-- tốc độ allocation vào old generation;
-- số concurrent marking workers `-XX:ConcGCThreads`;
-- adaptive IHOP và reserve headroom;
-- số/khối lượng humongous objects.
+- allocation rate into old generation;
+- concurrent marking workers `-XX:ConcGCThreads`;
+- adaptive IHOP and reserve headroom;
+- count/volume of humongous objects.
 
-**Không có “bộ flags tăng tốc chuẩn” áp dụng cho mọi ứng dụng.** Ví dụ `G1ReservePercent`/IHOP có trade-offs và phải dựa trên log. Chỉ thử khi đã xác nhận concurrent marking không hoàn tất kịp; sau đó đo lại pause tails và throughput.
+**There is no "standard speedup flag bundle" for every application.** For example, `G1ReservePercent`/IHOP carry trade-offs and must rely on logs. Try them only after confirming concurrent marking cannot finish in time; then re-measure pause tails and throughput.
 
-### 9.4. Khi xuất hiện humongous allocations
+### 9.4. When Humongous Allocations Appear
 
-Dùng thông tin `Humongous regions: X->Y` trong GC log để biết mức độ. Nếu số region bị humongous objects chiếm cao, có thể:
+Use `Humongous regions: X->Y` in GC logs to gauge extent. If regions occupied by humongous objects are high, consider:
 
-- giảm cấp phát mảng/object cực lớn;
-- chia nhỏ đối tượng/buffers nếu hợp lệ nghiệp vụ;
-- giảm retention/lifetime của những objects ấy;
-- cân nhắc thay `G1HeapRegionSize` trên cơ sở profile;
-- tăng heap có kiểm soát nếu memory budget cho phép.
+- reducing allocations of huge arrays/objects;
+- splitting objects/buffers if valid for business logic;
+- shortening retention/lifetimes of those objects;
+- considering adjusting `G1HeapRegionSize` based on profiling;
+- increasing heap carefully if the memory budget allows.
 
-Không tăng region size chỉ vì “đọc được trên Internet”. Thay đổi region size ảnh hưởng cả chi phí region management và evacuation. Benchmark cần phản ánh workload thực tế.
+Do not raise region size just because you "read it online." Changing region size affects both region management costs and evacuation. Benchmarks must reflect real workloads.
 
-### 9.5. Khi `System.gc()` gây pause
+### 9.5. When `System.gc()` Causes Pauses
 
-Tìm `Pause Full (System.gc())` trong log; truy ra nơi gọi trong ứng dụng/thư viện hoặc công cụ vận hành. Một số trường hợp dùng `System.gc()` như “dọn bộ nhớ định kỳ” là antipattern, có thể tạo STW không cần thiết.
+Look for `Pause Full (System.gc())` in logs; trace the call site in application code, libraries, or operational tools. Calling `System.gc()` as "periodic memory cleanup" is usually an antipattern that can create needless STW pauses.
 
-Có thể đánh giá `-XX:+ExplicitGCInvokesConcurrent` hoặc `-XX:+DisableExplicitGC` **nếu hiểu hệ quả và có bằng chứng cần thiết**. Nhưng không nên bật tùy chọn bỏ explicit GC mù quáng khi ứng dụng/thư viện có hợp đồng hành vi phụ thuộc nó. Mọi thay đổi cần qua test và tài liệu HotSpot của phiên bản mục tiêu.
+You can evaluate `-XX:+ExplicitGCInvokesConcurrent` or `-XX:+DisableExplicitGC` **if you understand the consequences and have supporting evidence**. However, do not blindly enable ignoring explicit GC when an app/library depends on its behavioral contract. Every change needs testing and target-version HotSpot docs.
 
-## 10. Theo dõi và đánh giá SLO/latency
+## 10. Monitoring and Evaluating SLOs/Latency
 
-### 10.1. Những metric nên thu
+### 10.1. Metrics to Collect
 
-| Nhóm số liệu | Ý nghĩa |
+| Metric Group | Meaning |
 | --- | --- |
-| Số lần `Pause Full` và tổng thời gian | Full GC có còn là fallback bất thường hay xảy ra thường xuyên? |
-| Histogram pause duration (p50/p95/p99/max) | Đuôi độ trễ có vấn đề không? |
-| Young/Mixed pause frequency | GC có phải đang chạy quá dày? |
-| Old occupancy, allocation/promotion rate | Heap có đủ headroom không? |
-| Humongous region count, evacuation failures | Có fragmentation/thiếu vùng đích? |
-| Concurrent marking duration | G1 có hoàn tất marking kịp không? |
-| GC CPU & process CPU | Tuning có đổi latency lấy throughput không? |
-| End-to-end request p95/p99/p99.9 | Người dùng thực sự trải nghiệm độ trễ ra sao? |
+| `Pause Full` count and total time | Is Full GC still a rare fallback or happening frequently? |
+| Pause duration histogram (p50/p95/p99/max) | Is the latency tail problematic? |
+| Young/Mixed pause frequency | Is GC running too densely? |
+| Old occupancy, allocation/promotion rate | Does the heap have enough headroom? |
+| Humongous region count, evacuation failures | Is there fragmentation / missing destination regions? |
+| Concurrent marking duration | Is G1 finishing marking in time? |
+| GC CPU & process CPU | Did tuning trade throughput for latency? |
+| End-to-end request p95/p99/p99.9 | What latency do users actually experience? |
 
-Nếu Full GC chỉ xảy ra 1 lần trên 10 triệu request, chỉ nhìn p99 request latency có thể **không phát hiện tail xấu nhất**. Khi có yêu cầu availability/latency rất nghiêm, nên theo dõi cả **max pause**, sự kiện ngoài percentile và phân phối theo tải.
+If Full GC happens once in 10 million requests, looking only at p99 request latency may **miss the worst tail**. When availability/latency requirements are very strict, track **max pause**, out-of-percentile events, and distributions under load as well.
 
-### 10.2. GC logs và JFR
+### 10.2. GC Logs and JFR
 
-JDK Flight Recorder (**JFR**) hỗ trợ quan sát GC pauses, allocation và nhiều sự kiện runtime; GC unified logging giúp nhìn chi tiết từng phase. Nên kết hợp:
+JDK Flight Recorder (**JFR**) supports observing GC pauses, allocations, and many runtime events; GC unified logging reveals phase-by-phase detail. Combine:
 
-- **JFR/metrics** để liên hệ pause với request latency và CPU;
-- **GC log** để xác định Full GC, nguyên nhân và các phases;
-- **heap/allocation profiler** để tìm source tạo/giữ objects;
-- **load test** trên heap, CPU quota và deployment settings gần production.
+- **JFR/metrics** to correlate pauses with request latency and CPU;
+- **GC logs** to identify Full GCs, causes, and phases;
+- **heap/allocation profilers** to locate allocation/retention sources;
+- **load tests** under production-like heap, CPU quotas, and deployment settings.
 
-Đừng dùng thời lượng `System.gc()` trong ví dụ nhỏ làm benchmark cho một server xử lý hàng nghìn request.
+Do not use `System.gc()` duration from a tiny example as a benchmark for a server handling thousands of requests.
 
-### 10.3. Đọc pause đúng loại
+### 10.3. Reading the Right Pause Type
 
-Một log Young GC dài hơn goal không tự chứng minh Full GC xảy ra. Ngược lại, một Full GC dài không được “sửa” chỉ bằng cách giảm `MaxGCPauseMillis`.
+A Young GC log exceeding the goal does not prove Full GC happened. Conversely, a long Full GC is not "fixed" simply by lowering `MaxGCPauseMillis`.
 
-Mỗi kết quả phân tích phải nêu rõ **loại GC event**, **thời gian thực tế**, **nguyên nhân**, **heap trước/sau** và **bối cảnh tải**.
+Every analysis must clearly state **GC event type**, **actual duration**, **cause**, **before/after heap**, and **load context**.
 
-### 10.4. Safepoint và latency end-to-end
+### 10.4. Safepoints and End-to-End Latency
 
-GC pause chỉ là **một phần** của thời gian ngừng thực thi mà ứng dụng có thể trải nghiệm. Safepoint synchronization, OS scheduling, CPU starvation, locks, blocking I/O và tầng mạng có thể cộng thêm vào độ trễ.
+GC pauses are only **one part** of execution stops an application can experience. Safepoint synchronization, OS scheduling, CPU starvation, locks, blocking I/O, and networking can all add to latency.
 
-Do đó, một sản phẩm có `MaxGCPauseMillis=50` mà vẫn có request 2 giây không chứng minh GC là nguyên nhân; phải **đối chiếu timeline**. Tương tự, một GC pause 500 ms có thể ảnh hưởng nhiều request khác nhau tùy workload và lịch phục vụ.
+Thus, a product with `MaxGCPauseMillis=50` still seeing 2-second requests does not prove GC is the culprit; **correlate timelines**. Likewise, a 500 ms GC pause can affect different numbers of requests depending on workload and scheduling.
 
-## 11. Tác động của cấu hình CPU và heap
+## 11. Impact of CPU and Heap Configuration
 
-### 11.1. Giới hạn CPU trong container
+### 11.1. CPU Limits in Containers
 
-Trong container, `-XX:ParallelGCThreads` có thể bị giới hạn bởi CPU mà JVM thấy hoặc cấu hình thủ công, nhưng ngay cả khi thông báo có nhiều workers, thực tế **CPU quota và throttling** có thể khiến workers không cùng tiến nhanh như mong đợi.
+In containers, `-XX:ParallelGCThreads` may be bounded by the CPUs the JVM detects or configured manually, yet even when many workers are reported, **CPU quotas and throttling** can prevent workers from progressing as fast as expected.
 
-Kiểm tra container CPU limit, cgroup stats, host load và JVM ergonomics. **Đừng suy rằng 8 workers sẽ luôn nhanh hơn 2 workers bốn lần**.
+Check container CPU limits, cgroup stats, host load, and JVM ergonomics. **Do not assume 8 workers are always 4× faster than 2 workers**.
 
-### 11.2. Heap quá nhỏ
+### 11.2. Heap Too Small
 
-Một heap rất nhỏ so với live set khiến GC thường xuyên, promotion pressure cao và dễ rơi vào Full GC. Ở đầu kia, tăng heap có thể làm memory footprint lớn hơn và một số kiểu GC mất thời gian lâu hơn nếu phải xử lý nhiều live objects.
+A heap very small relative to the live set causes frequent GC, high promotion pressure, and high risk of Full GC. At the other extreme, raising heap can enlarge memory footprint and lengthen certain GC work if many live objects must be processed.
 
-Không đưa công thức “Xmx càng lớn thì pause chắc chắn càng nhỏ” vào quy trình vận hành. Chọn heap dựa trên **live set, allocation rate, container memory budget và SLO**.
+Do not put a formula like "larger Xmx guarantees smaller pauses" into operational playbooks. Choose heap size based on **live set, allocation rate, container memory budget, and SLOs**.
 
-### 11.3. `Xms`, `Xmx` và pretouch
+### 11.3. `Xms`, `Xmx`, and Pretouch
 
-Tài liệu Oracle nêu `-Xms` bằng `-Xmx` có thể tránh công việc mở rộng/thu nhỏ heap trong runtime; `-XX:+AlwaysPreTouch` chuyển một phần chi phí cấp phát trang vật lý sang startup. Đây là **trade-off**: có thể làm khởi động chậm hơn/tăng resident memory sớm, nhưng giúp giảm biến động do cấp phát page trong runtime.
+Oracle docs note setting `-Xms` equal to `-Xmx` can avoid runtime heap expansion/shrinking overhead; `-XX:+AlwaysPreTouch` shifts part of physical page allocation cost to startup. This is a **trade-off**: startup may slow down and resident memory rises earlier, yet it reduces runtime page-allocation jitter.
 
-Chỉ sử dụng nếu đã xác định OS memory operations đóng góp đáng kể vào pause/latency. Không coi `AlwaysPreTouch` là giải pháp áp dụng mặc định cho mọi container nhỏ.
+Use it only if OS memory operations are confirmed to contribute noticeably to pauses/latency. Do not treat `AlwaysPreTouch` as a default fix for every small container.
 
-## 12. Tại sao Full GC song song vẫn có giới hạn vật lý?
+## 12. Why Does Parallel Full GC Still Have Physical Limits?
 
-G1 Full GC không chỉ “làm một phép tính” có thể chia hoàn toàn đều trên N CPU. Nó phải duyệt object graph, xác định đối tượng còn sống, sắp xếp/compact dữ liệu, cập nhật references và bảo đảm tính nhất quán heap.
+G1 Full GC is not merely "doing one calculation" divisible cleanly across N CPUs. It must traverse the object graph, identify live objects, arrange/compact data, update references, and ensure heap consistency.
 
-Điều đó đặt ra các giới hạn:
+That imposes limits:
 
-1. **Công việc không phân chia đồng đều.** Có pha hoặc cấu trúc object graph làm một số workers bận hơn workers khác.
-2. **Băng thông bộ nhớ hữu hạn.** Nhiều worker cùng di chuyển dữ liệu có thể bão hòa memory bandwidth.
-3. **Synchronization overhead.** GC worker phải phối hợp và cập nhật metadata chính xác.
-4. **Số lượng live objects.** Full GC không thể tránh chi phí xử lý nhiều dữ liệu còn sống.
-5. **Thời gian JVM tới safepoint/OS.** Pause thực có thể chịu ảnh hưởng ngoài thuật toán compact.
-6. **GC workers cũng dùng CPU.** Tăng parallelism có thể ảnh hưởng throughput toàn hệ thống và workloads khác.
-7. **Heap fragmentation và humongous data.** Không thể giải quyết mọi vấn đề bằng cách tăng thread.
+1. **Work does not divide evenly.** Certain phases or object-graph shapes keep some workers busier than others.
+2. **Finite memory bandwidth.** Multiple workers moving data concurrently can saturate memory bandwidth.
+3. **Synchronization overhead.** GC workers must coordinate and update metadata accurately.
+4. **Live object volume.** Full GC cannot avoid the cost of handling large amounts of live data.
+5. **JVM safepoint/OS time.** Real pause duration can suffer effects outside the compaction algorithm.
+6. **GC workers also use CPU.** Increasing parallelism can impact overall system throughput and co-located workloads.
+7. **Heap fragmentation and humongous data.** Not every problem can be solved by adding threads.
 
-Vì thế JEP 307 là cải tiến **giảm tác động của fallback Full GC** chứ không phải **bằng chứng hard latency guarantee**.
+Hence JEP 307 is an improvement that **reduces fallback Full GC impact**, not **proof of a hard latency guarantee**.
 
-## 13. Chiến lược khi sản phẩm cần độ trễ rất thấp
+## 13. Strategies When a Product Requires Very Low Latency
 
-Nếu yêu cầu sản phẩm là “p99 request latency dưới 100 ms”, hãy xác định phương án theo số liệu. Nếu yêu cầu là “không bao giờ có pause quá 10 ms”, cần nhận ra G1 không cung cấp hard guarantee đó, và các công nghệ GC low-latency cũng phải đánh giá **theo phạm vi cam kết thực sự**.
+If a product requirement is "p99 request latency under 100 ms," choose an approach based on measurements. If the requirement is "never have a pause over 10 ms," recognize G1 does not provide that hard guarantee, and low-latency GC technologies must also be evaluated **within their actual commitment scope**.
 
-Những bước cần xem xét:
+Steps to consider:
 
-- giảm allocation và retention ở ứng dụng;
-- chọn heap đủ headroom;
-- tránh Full GC fallback;
-- tối ưu từng đợt Young/Mixed GC dựa trên log;
-- đo GC pause tail cùng request latency;
-- thử nghiệm collector khác nếu yêu cầu đặt trọng tâm vào latency rất thấp (ví dụ ZGC trên JDK hỗ trợ), nhưng **không mặc định nó là hard real-time collector**;
-- tính tới trade-off CPU, heap footprint, throughput và cost;
-- thử trên đúng JDK/OS/CPU/container workload được triển khai.
+- reduce allocation and retention in the application;
+- choose a heap with enough headroom;
+- avoid Full GC fallback;
+- optimize individual Young/Mixed GCs based on logs;
+- measure GC pause tails alongside request latency;
+- test another collector if the priority is ultra-low latency (e.g., ZGC on supported JDKs), yet **do not assume it is a hard real-time collector**;
+- account for CPU, heap footprint, throughput, and cost trade-offs;
+- test on the exact deployed JDK/OS/CPU/container workload.
 
-**Không nên so “collector A max pause = x ms” từ một benchmark trên Internet với “collector B max pause = y ms” trên một máy khác rồi xem là kết luận.** Đo cùng workload, cùng phần cứng, cùng ràng buộc và đủ thời gian.
+**Do not compare "collector A max pause = x ms" from an online benchmark against "collector B max pause = y ms" on a different machine and treat it as a conclusion.** Measure under the same workload, hardware, constraints, and sufficient duration.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Lỗi 1 — Coi `MaxGCPauseMillis=50` là bảo đảm 50 ms.**  
-Sai: đây là **soft goal**, G1 không cung cấp hard bound cho từng pause.
+**Mistake 1 — Treating `MaxGCPauseMillis=50` as a 50 ms guarantee.**  
+False: it is a **soft goal**; G1 provides no hard bound on individual pauses.
 
-**Lỗi 2 — Coi Full GC song song là concurrent với ứng dụng.**  
-Sai: các GC workers chạy song song **trong một STW phase**.
+**Mistake 2 — Treating parallel Full GC as concurrent with the application.**  
+False: GC workers run in parallel **inside an STW phase**.
 
-**Lỗi 3 — Nghĩ Java 10 đã xóa Full GC của G1.**  
-Sai: JEP 307 song song hóa fallback Full GC, không loại bỏ nó.
+**Mistake 3 — Thinking Java 10 removed G1 Full GC.**  
+False: JEP 307 parallelized fallback Full GC, it did not eliminate it.
 
-**Lỗi 4 — Giảm target càng thấp càng tốt.**  
-Sai: có thể tăng GC frequency/overhead và làm throughput kém đi; Full GC vẫn có thể dài.
+**Mistake 4 — Lowering the target as far as possible.**  
+False: this can increase GC frequency/overhead and hurt throughput; Full GC can still be long.
 
-**Lỗi 5 — Tăng `ParallelGCThreads` là sẽ giảm pause tuyến tính.**  
-Sai: chịu giới hạn bởi CPU, work distribution, object graph và memory bandwidth.
+**Mistake 5 — Raising `ParallelGCThreads` shrinks pauses linearly.**  
+False: bounded by CPU, work distribution, object graph, and memory bandwidth.
 
-**Lỗi 6 — Nhầm `ParallelGCThreads` với `ConcGCThreads`.**  
-Hai nhóm tham số liên quan các công việc parallel STW và concurrent marking khác nhau.
+**Mistake 6 — Confusing `ParallelGCThreads` with `ConcGCThreads`.**  
+These two parameter groups govern distinct parallel STW and concurrent marking tasks.
 
-**Lỗi 7 — Thấy `Pause Full` rồi chỉ chỉnh target.**  
-Sai: phải điều tra heap occupancy, allocation rate, fragmentation và concurrent marking.
+**Mistake 7 — Seeing `Pause Full` and only tweaking the pause target.**  
+False: investigate heap occupancy, allocation rate, fragmentation, and concurrent marking.
 
-**Lỗi 8 — Coi `System.gc()` là cách dọn bộ nhớ định kỳ.**  
-Sai trong hầu hết ứng dụng: có thể kích hoạt STW Full GC ngoài mong đợi.
+**Mistake 8 — Treating `System.gc()` as periodic memory cleanup.**  
+False in most apps: it can trigger unexpected STW Full GCs.
 
-**Lỗi 9 — Coi một Young GC dài là bằng chứng đã có Full GC.**  
-Sai: log có nhãn sự kiện khác nhau, cần đọc đúng loại pause.
+**Mistake 9 — Treating a long Young GC as proof Full GC occurred.**  
+False: logs use different event labels; read the pause type properly.
 
-**Lỗi 10 — Dùng stdout ứng dụng để đo GC pause.**  
-Sai: stdout không chứa toàn bộ GC events; cần GC log/JFR.
+**Mistake 10 — Using application stdout to measure GC pauses.**  
+False: stdout omits full GC events; use GC logs/JFR.
 
-**Lỗi 11 — G1 không đạt 1 ms trong lab nên JVM bị lỗi.**  
-Không đúng: mục tiêu cực thấp chỉ là tín hiệu tuning, không phải deadline.
+**Mistake 11 — G1 missed 1 ms in the lab so the JVM is broken.**  
+Incorrect: an ultra-low target is just a tuning signal, not a deadline.
 
-**Lỗi 12 — Coi p99 GC pause là p99 HTTP response time.**  
-Sai: hai metric khác phạm vi, cần quan sát request end-to-end.
+**Mistake 12 — Equating p99 GC pause with p99 HTTP response time.**  
+False: the two metrics differ in scope; measure requests end-to-end.
 
-**Lỗi 13 — Ép young generation bằng `-Xmn` để “ổn định” pause.**  
-Có thể vô hiệu hóa khả năng G1 điều chỉnh young size theo mục tiêu pause.
+**Mistake 13 — Forcing young generation size with `-Xmn` to "stabilize" pauses.**  
+Can disable G1's ability to size young around the pause goal.
 
-**Lỗi 14 — Cứ Full GC song song là không thể OOME.**  
-Sai: nếu live set quá lớn hoặc không có vùng cấp phát phù hợp, Full GC vẫn có thể không giải phóng đủ.
+**Mistake 14 — Parallel Full GC means OOME is impossible.**  
+False: if the live set is too large or no suitable allocation region exists, Full GC may still fail to free enough.
 
-**Lỗi 15 — Bật nhiều GC threads dù container thiếu CPU.**  
-Có thể tăng overhead và contention, không chứng minh cải thiện latency.
+**Mistake 15 — Enabling many GC threads despite a CPU-starved container.**  
+Can raise overhead and contention without proving latency improvement.
 
-**Lỗi 16 — Coi kết quả demo ở một JDK là cam kết toàn bộ hệ sinh thái Java.**  
-Sai: mục đích demo là chứng minh cơ chế/log, số đo thay đổi theo phiên bản và môi trường.
+**Mistake 16 — Treating demo results on one JDK as a commitment across the Java ecosystem.**  
+False: demos verify mechanics/logs; measurements change by version and environment.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `-XX:MaxGCPauseMillis=100` có bảo đảm mỗi GC pause ≤ 100 ms không?  
-**Đáp án:** Không. Đó là soft pause-time goal, không phải hard deadline.
+**Q1.** Does `-XX:MaxGCPauseMillis=100` guarantee every GC pause ≤ 100 ms?  
+**Answer:** No. It is a soft pause-time goal, not a hard deadline.
 
-**Câu 2.** G1 Full GC song song có cho phép các luồng ứng dụng tiếp tục chạy trong suốt Full GC không?  
-**Đáp án:** Không. Đây vẫn là stop-the-world; chỉ công việc GC được chia cho nhiều worker.
+**Q2.** Does parallel G1 Full GC allow application threads to keep running during Full GC?  
+**Answer:** No. It remains stop-the-world; only GC work is shared across multiple workers.
 
-**Câu 3.** JEP nào đưa Parallel Full GC cho G1 vào Java 10?  
-**Đáp án:** **JEP 307 — Parallel Full GC for G1**.
+**Q3.** Which JEP introduced Parallel Full GC for G1 in Java 10?  
+**Answer:** **JEP 307 — Parallel Full GC for G1**.
 
-**Câu 4.** Log `Using 2 workers of 2 for full compaction` cho biết điều gì?  
-**Đáp án:** JVM sử dụng 2 workers trong một lần Full GC compaction; không cho biết pause có đạt target hay không.
+**Q4.** What does the log `Using 2 workers of 2 for full compaction` indicate?  
+**Answer:** The JVM used 2 workers during a Full GC compaction; it does not state whether the pause met the target.
 
-**Câu 5.** Nếu target 1 ms nhưng log Full GC là 3,590 ms, có phải JVM vi phạm một hard guarantee không?  
-**Đáp án:** Không. Target không phải bảo đảm cứng.
+**Q5.** If the target is 1 ms yet the Full GC log shows 3.590 ms, did the JVM violate a hard guarantee?  
+**Answer:** No. The target is not a hard commitment.
 
-**Câu 6.** Nếu log không có `Pause Full` nhưng p99 request latency cao, có thể khẳng định G1 Full GC là nguyên nhân không?  
-**Đáp án:** Không. Cần đối chiếu Young/Mixed pauses, OS/CPU, ứng dụng và downstream.
+**Q6.** If logs have no `Pause Full` yet p99 request latency is high, can you conclude G1 Full GC is the cause?  
+**Answer:** No. Cross-check Young/Mixed pauses, OS/CPU, application code, and downstream dependencies.
 
-**Câu 7.** Vì sao Full GC có thể xảy ra trước khi heap hoàn toàn hết mọi byte trống?  
-**Đáp án:** Fragmentation, humongous objects và thiếu vùng liên tiếp/có thể dùng cho evacuation/cấp phát có thể gây vấn đề.
+**Q7.** Why can Full GC happen before the heap runs completely out of every free byte?  
+**Answer:** Fragmentation, humongous objects, and lacking contiguous/usable regions for evacuation/allocation can cause trouble.
 
-**Câu 8.** `System.gc()` có luôn tạo Full GC STW trên mọi JVM không?  
-**Đáp án:** Không. JVM có thể bỏ qua hoặc dùng cơ chế concurrent; trong bài chỉ sử dụng nó để quan sát trên HotSpot lab.
+**Q8.** Does `System.gc()` always cause an STW Full GC on every JVM?  
+**Answer:** No. The JVM may ignore it or use a concurrent mechanism; this lesson only uses it for observation in a HotSpot lab.
 
-**Câu 9.** Với evacuation failure, có phải lần GC kế tiếp chắc chắn luôn là Full GC không?  
-**Đáp án:** Không. Evacuation failure là dấu hiệu nguy cơ; cần xem log cụ thể và trạng thái heap.
+**Q9.** With an evacuation failure, is the next GC guaranteed to be a Full GC?  
+**Answer:** No. Evacuation failure is a warning sign; check actual logs and heap state.
 
-**Câu 10.** Vì sao G1 không phải real-time collector?  
-**Đáp án:** Nó hướng tới pause target với xác suất cao, nhưng không có cơ chế bảo đảm tuyệt đối cho mọi lần pause.
+**Q10.** Why is G1 not a real-time collector?  
+**Answer:** It aims at pause targets with high probability, yet lacks mechanisms to guarantee every pause absolutely.
 
-**Câu 11.** Với p99 API 200 ms, đặt `MaxGCPauseMillis=50` có đủ để ký SLA không?  
-**Đáp án:** Không. Phải đo end-to-end latency và kiểm soát network, business logic, DB, OS và GC, cùng tỷ lệ vi phạm.
+**Q11.** With a 200 ms API p99, is setting `MaxGCPauseMillis=50` enough to sign an SLA?  
+**Answer:** No. Measure end-to-end latency and control network, business logic, DB, OS, and GC, along with violation rates.
 
-**Câu 12.** Bước đầu tiên hợp lý khi thấy Full GC thường xuyên là gì?  
-**Đáp án:** Thu GC log/metrics, xem nguyên nhân và allocation/live-set pressure; không vội tăng `ParallelGCThreads`.
+**Q12.** What is the sensible first step when seeing frequent Full GCs?  
+**Answer:** Collect GC logs/metrics, check cause and allocation/live-set pressure; do not rush to increase `ParallelGCThreads`.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-1. **Java 10/JEP 307** đưa **Parallel Full GC for G1** vào HotSpot; cơ chế này **vẫn còn áp dụng** trên JDK mới.
-2. Parallel Full GC **vẫn dừng toàn bộ luồng ứng dụng**. Song song hóa chỉ giảm khả năng một worker phải làm hết công việc.
-3. **`-XX:MaxGCPauseMillis` là soft goal**, không bảo đảm giới hạn cứng cho mọi Young/Mixed/Full GC.
-4. **G1 không phải real-time collector.** Nhu cầu hard deadline không thể được đáp ứng chỉ bằng cách thêm một JVM flag.
-5. Full GC có thể đến từ memory pressure, evacuation failure, marking không kịp, humongous fragmentation hoặc explicit GC request.
-6. **Đọc log thật**: `Pause Full`, `Using N workers for full compaction`, `Evacuation Failure`, heap before/after và duration.
-7. `-XX:ParallelGCThreads` không tạo tăng tốc tuyến tính; `-XX:ConcGCThreads` có vai trò khác.
-8. Mục tiêu vận hành là **tránh Full GC fallback và đáp ứng SLO ứng dụng bằng số liệu**, không “ép Full GC xong trong N ms”.
-9. Code lab minh họa vượt mục tiêu 1 ms, **không** đưa `System.gc()` hoặc cấu hình lab vào production như mẹo tối ưu.
-10. Tuning phải cân bằng latency, throughput, memory footprint, CPU và chi phí vận hành trên workload thực tế.
+1. **Java 10 / JEP 307** brought **Parallel Full GC for G1** into HotSpot; this mechanism **still applies** on newer JDKs.
+2. Parallel Full GC **still stops all application threads**. Parallelization only reduces the risk of one worker doing all the work.
+3. **`-XX:MaxGCPauseMillis` is a soft goal**, not guaranteeing a hard cap for all Young/Mixed/Full GCs.
+4. **G1 is not a real-time collector.** Hard deadline requirements cannot be met simply by adding a JVM flag.
+5. Full GC can stem from memory pressure, evacuation failures, marking falling behind, humongous fragmentation, or explicit GC requests.
+6. **Read real logs**: `Pause Full`, `Using N workers for full compaction`, `Evacuation Failure`, heap before/after, and duration.
+7. `-XX:ParallelGCThreads` does not yield linear speedup; `-XX:ConcGCThreads` serves a different role.
+8. The operational objective is **avoiding Full GC fallback and meeting application SLOs based on metrics**, not "forcing Full GC to finish in N ms."
+9. The lab code demonstrates exceeding a 1 ms target; **do not** put `System.gc()` or lab configs into production as optimization tricks.
+10. Tuning must balance latency, throughput, memory footprint, CPU, and operational cost on real workloads.
 
-## Tài liệu tham khảo chính thức và hiện hành
+## Current Official References
 
 - OpenJDK **JEP 307 — Parallel Full GC for G1**, delivered in Java 10: https://openjdk.org/jeps/307
 - Oracle Java SE 27 — **Garbage-First (G1) Garbage Collector** (G1 is not a real-time collector, Full GC fallback, ergonomics): https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html
 - Oracle Java SE 27 — **Garbage-First Garbage Collector Tuning** (soft goal, Full GC diagnosis, humongous objects, logs): https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-garbage-collector-tuning.html
-- Dev.java — **The G1 Garbage Collector**, mục tiêu pause mềm và các trade-offs: https://dev.java/learn/jvm/tool/garbage-collection/g1gc-overview/
-- Oracle Java SE — **The java Command**, `-XX:MaxGCPauseMillis` và unified logging `-Xlog`: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
-- Java SE 27 — **JDK Flight Recorder**, quan sát các sự kiện runtime/GC: https://docs.oracle.com/en/java/javase/27/jfapi/
-- OpenJDK **JEP 423 — Region Pinning for G1**, bối cảnh evacuation failure với pinned objects: https://openjdk.org/jeps/423
+- Dev.java — **The G1 Garbage Collector**, soft pause goal and trade-offs: https://dev.java/learn/jvm/tool/garbage-collection/g1gc-overview/
+- Oracle Java SE — **The java Command**, `-XX:MaxGCPauseMillis` and unified logging `-Xlog`: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- Java SE 27 — **JDK Flight Recorder**, observing runtime/GC events: https://docs.oracle.com/en/java/javase/27/jfapi/
+- OpenJDK **JEP 423 — Region Pinning for G1**, context on evacuation failure with pinned objects: https://openjdk.org/jeps/423

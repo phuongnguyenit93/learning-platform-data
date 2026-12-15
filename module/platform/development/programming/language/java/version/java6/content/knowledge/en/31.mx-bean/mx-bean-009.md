@@ -1,14 +1,14 @@
-# MXBean: Notification và quan sát thay đổi trạng thái trong Java 17+
+# MXBean: Notifications and Observing State Changes in Java 17+
 
-## 1. Vì sao cần Notification khi đã có MXBean?
+## 1. Why are notifications needed when MXBeans already exist?
 
-MXBean cho phép công cụ quản trị truy vấn các **attributes** và gọi những **operations** của đối tượng Java thông qua JMX (Java Management Extensions). Ví dụ một ứng dụng có MXBean đại diện cho trạng thái dịch vụ:
+MXBeans let management tools query **attributes** and invoke **operations** on Java objects through JMX (Java Management Extensions). For example, an application has an MXBean representing service state:
 
-- `State`: `STOPPED` hoặc `RUNNING`.
-- `Version`: số lần trạng thái thực sự thay đổi.
-- `start()` và `stop()`: operations làm thay đổi trạng thái.
+- `State`: `STOPPED` or `RUNNING`.
+- `Version`: number of times the state actually changed.
+- `start()` and `stop()`: operations that change the state.
 
-Một dashboard có thể liên tục gọi `getState()`; đây là **polling**. Tuy nhiên, polling mỗi vài giây vừa tốn tài nguyên vừa không thấy được những chuyển trạng thái ngắn giữa hai lần đọc. **JMX Notification** cho phép nguồn phát chủ động thông báo tới các bên đã đăng ký nghe khi sự kiện xảy ra.
+A dashboard can repeatedly call `getState()`; this is **polling**. However, polling every few seconds wastes resources and misses brief state transitions occurring between reads. **JMX Notification** allows an emitter to proactively notify registered listeners when events occur.
 
 ~~~text
                      JMX MBeanServer
@@ -32,45 +32,45 @@ Một dashboard có thể liên tục gọi `getState()`; đây là **polling**.
   +--------------------------------------------------+
 ~~~
 
-**Điều quan trọng:** một interface đặt tên `ServiceMXBean` và một setter làm thay đổi giá trị **không tự khiến JMX phát notification**. Đối với MXBean tự xây dựng, **chính implementation** phải tạo `Notification` và gọi `sendNotification(...)`, hoặc dùng một emitter đã cung cấp sẵn hành vi đó.
+**Important:** naming an interface `ServiceMXBean` and having a setter modify a field **does not automatically make JMX emit notifications**. For custom MXBeans, **the implementation itself** must construct a `Notification` and call `sendNotification(...)`, or delegate to an emitter that provides that behavior.
 
-### Khi nào dùng notification?
+### When to use notifications?
 
-- Quan sát trạng thái khởi động/dừng của service, feature hoặc worker.
-- Cảnh báo cấu hình, capacity, threshold hoặc độ sẵn sàng thay đổi.
-- Theo dõi một sự kiện hiếm, khó nhận ra nếu chỉ polling.
-- Kết hợp JMX dashboard với monitoring nội bộ để chuyển trạng thái gần thời gian thực.
-- Kết hợp `MemoryMXBean` phát thông báo khi JVM vượt ngưỡng sử dụng bộ nhớ được hỗ trợ/cấu hình.
+- Observing start/stop transitions of a service, feature, or worker.
+- Alerting when configuration, capacity, thresholds, or availability change.
+- Tracking rare events that are hard to catch by polling alone.
+- Combining a JMX dashboard with internal monitoring for near-real-time state updates.
+- Pairing with `MemoryMXBean` to emit notifications when the JVM crosses supported/configured memory usage thresholds.
 
-**Không dùng notification làm nguồn dữ liệu duy nhất cho trạng thái quan trọng.** JMX Notification là cơ chế quan sát và chuyển phát sự kiện, **không phải durable message queue** với persistence, acknowledgement, replay và exactly-once delivery. Muốn biết trạng thái hiện tại một cách có thẩm quyền, vẫn phải đọc thuộc tính hiện hành từ MXBean.
+**Never use notifications as the sole source of truth for critical state.** JMX Notification is an event observation and delivery mechanism, **not a durable message queue** with persistence, acknowledgements, replay, or exactly-once delivery. To learn the authoritative current state, read the current attribute from the MXBean.
 
-## 2. API vẫn còn áp dụng trên Java hiện đại
+## 2. APIs still applicable in modern Java
 
-Các API chính nằm trong module **`java.management`**, package **`javax.management`** và `java.lang.management`. Chúng còn được hỗ trợ trong Java 17 và Java SE 25.
+The core APIs reside in module **`java.management`**, packages **`javax.management`** and `java.lang.management`. They remain supported in Java 17 and Java SE 25.
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `@MXBean` hoặc interface tên kết thúc bằng `MXBean` | Định nghĩa management contract với Open Type mapping |
-| `MBeanServer` | Đăng ký MXBean theo `ObjectName`; đọc attributes/gọi operations/thêm listener |
-| `ManagementFactory.getPlatformMBeanServer()` | Lấy local platform MBeanServer của JVM |
-| `Notification` | Dữ liệu sự kiện: type, source, sequence, timestamp, message, userData |
-| `AttributeChangeNotification` | Notification chuyên dụng khi attribute đổi giá trị |
+| `@MXBean` or interface ending in `MXBean` | Defines management contract with Open Type mapping |
+| `MBeanServer` | Registers MXBeans by `ObjectName`; reads attributes/invokes operations/adds listeners |
+| `ManagementFactory.getPlatformMBeanServer()` | Obtains the JVM's local platform `MBeanServer` |
+| `Notification` | Event payload: type, source, sequence, timestamp, message, `userData` |
+| `AttributeChangeNotification` | Specialized notification emitted when an attribute changes value |
 | `NotificationListener` | Callback `handleNotification(Notification,Object handback)` |
-| `NotificationFilter` | Predicate xác định event được chuyển đến listener |
-| `NotificationBroadcaster` | Cho phép đăng ký listener và công bố metadata |
-| `NotificationEmitter` | Bổ sung khả năng gỡ listener theo bộ ba listener/filter/handback |
-| `NotificationBroadcasterSupport` | Implementation hỗ trợ đăng ký/gỡ listener và `sendNotification` |
-| `MBeanNotificationInfo` | Metadata công bố các notification types mà MBean có thể phát |
-| `JMX.newMXBeanProxy(...)` | Tạo typed proxy gọi attributes/operations qua MBeanServerConnection |
-| `MBeanServerDelegate` | JMX MBean đặc biệt phát notification khi MBean được đăng ký/gỡ |
-| `MemoryMXBean` | MXBean nền tảng có thể phát memory threshold notifications |
-| `MemoryNotificationInfo` | Chuyển dữ liệu `CompositeData` trong memory notification thành thông tin có kiểu |
+| `NotificationFilter` | Predicate determining which events are delivered to a listener |
+| `NotificationBroadcaster` | Supports adding listeners and advertising metadata |
+| `NotificationEmitter` | Adds listener removal by exact `(listener, filter, handback)` triple |
+| `NotificationBroadcasterSupport` | Helper base implementation managing listeners and `sendNotification` |
+| `MBeanNotificationInfo` | Metadata advertising which notification types the MBean can emit |
+| `JMX.newMXBeanProxy(...)` | Builds a typed proxy calling attributes/operations over `MBeanServerConnection` |
+| `MBeanServerDelegate` | Special JMX MBean emitting notifications when MBeans are registered/unregistered |
+| `MemoryMXBean` | Platform MXBean that can emit memory threshold notifications |
+| `MemoryNotificationInfo` | Converts `CompositeData` inside memory notifications into typed info |
 
-**Không nhầm `NotificationListener` của JMX** với `java.beans.PropertyChangeListener`, `java.util.concurrent.Flow.Subscriber`, event listeners của GUI, hoặc distributed messaging qua Kafka. Mỗi cơ chế có contract khác nhau, đặc biệt về scheduling, buffering, ordering và độ tin cậy.
+**Do not confuse JMX `NotificationListener`** with `java.beans.PropertyChangeListener`, `java.util.concurrent.Flow.Subscriber`, GUI event listeners, or distributed messaging over Kafka. Each mechanism has distinct contracts regarding scheduling, buffering, ordering, and reliability.
 
-### MXBean khác Standard MBean ở đâu?
+### How does an MXBean differ from a Standard MBean?
 
-Một interface có tên kết thúc bằng `MXBean` được JMX nhận dạng là MXBean theo conventions, ví dụ:
+An interface whose name ends with `MXBean` is recognized by JMX as an MXBean by convention, for example:
 
 ~~~java
 public interface ServiceMXBean {
@@ -81,34 +81,34 @@ public interface ServiceMXBean {
 }
 ~~~
 
-Đây chỉ là một **interface**, không phải một class chạy độc lập. Các getter được ánh xạ thành attributes `State` và `Version`; `start`/`stop` là operations. MXBean dùng **Open Types** để biểu diễn dữ liệu management tương thích qua kết nối, trong khi notifications vẫn được vận chuyển qua cơ chế JMX `NotificationEmitter`.
+This is only an **interface**, not a standalone runnable class. Getters map to attributes `State` and `Version`; `start`/`stop` are operations. MXBeans use **Open Types** to represent management data interoperably across connections, while notifications continue to use the JMX `NotificationEmitter` mechanism.
 
-Có thể dùng annotation `@MXBean` khi không dùng naming convention, nhưng hãy nhất quán để JMX introspector nhận đúng interface. Không tự cho rằng mọi class có tên `SomethingMXBean` đều là một broadcaster: **phải triển khai notification mechanism**.
+You can use `@MXBean` when opting out of the naming convention, but stay consistent so the JMX introspector recognizes the interface properly. Never assume every class named `SomethingMXBean` is a broadcaster: **you must implement the notification mechanism**.
 
-## 3. Hợp đồng của một JMX Notification
+## 3. Contract of a JMX `Notification`
 
-Một notification thông thường chứa các trường:
+A typical notification carries these fields:
 
-| Trường | API | Giải thích |
+| Field | API | Explanation |
 | --- | --- | --- |
-| Type | `getType()` | Chuỗi phân loại, ví dụ `jmx.attribute.change` |
-| Source | `getSource()` | Nguồn phát, thường dùng `ObjectName` ổn định |
-| Sequence number | `getSequenceNumber()` | Số thứ tự do emitter cấp |
-| Timestamp | `getTimeStamp()` | Thời điểm tạo notification, thường epoch milliseconds |
-| Message | `getMessage()` | Nội dung ngắn, dễ đọc, không chứa bí mật |
-| User data | `getUserData()` | Payload tùy biến; phải xem xét serialization/compatibility |
+| Type | `getType()` | Classification string, e.g., `jmx.attribute.change` |
+| Source | `getSource()` | Emitter identity, typically a stable `ObjectName` |
+| Sequence number | `getSequenceNumber()` | Sequence number assigned by the emitter |
+| Timestamp | `getTimeStamp()` | Creation time of the notification, usually epoch milliseconds |
+| Message | `getMessage()` | Short human-readable text containing no secrets |
+| User data | `getUserData()` | Custom payload; must account for serialization/compatibility |
 
-`Notification.getType()` **không phải** Java class name. Một object `AttributeChangeNotification` thường có type **`AttributeChangeNotification.ATTRIBUTE_CHANGE`**, với giá trị `jmx.attribute.change`. Listener nên dựa vào type contract, và khi cần đọc old/new values thì kiểm subclass phù hợp.
+`Notification.getType()` is **not** a Java class name. An `AttributeChangeNotification` typically has type **`AttributeChangeNotification.ATTRIBUTE_CHANGE`**, whose value is `jmx.attribute.change`. Listeners should rely on the type contract and check the subclass before reading old/new values.
 
-`AttributeChangeNotification` cung cấp thêm:
+`AttributeChangeNotification` adds:
 
-- `getAttributeName()`: tên thuộc tính thay đổi, ví dụ `State`.
-- `getAttributeType()`: tên kiểu thuộc tính, ví dụ `java.lang.String`.
-- `getOldValue()` và `getNewValue()`: hai giá trị tại thời điểm tạo event.
+- `getAttributeName()`: name of the changed attribute, e.g., `State`.
+- `getAttributeType()`: attribute type name, e.g., `java.lang.String`.
+- `getOldValue()` and `getNewValue()`: values at the time the event was created.
 
-**Timestamp và sequence là metadata, không tự là đồng hồ/trật tự toàn cục.** Sequence number do từng emitter quyết định; nó không được JMX tự phát sinh cho mỗi MXBean và không bảo đảm duy nhất giữa nhiều instances hoặc sau restart. Nếu phần mềm cần phát hiện event bị bỏ lỡ, nên phát **version đơn điệu theo nguồn** và có phương pháp đọc lại trạng thái hiện tại.
+**Timestamp and sequence are metadata, not a global clock or total order.** The sequence number is managed by each emitter; JMX does not auto-generate it per MXBean, nor guarantee uniqueness across instances or restarts. If software needs to detect missed events, emit a **per-source monotonic version** and provide a way to re-read current state.
 
-### Ví dụ tạo một AttributeChangeNotification
+### Example creating an `AttributeChangeNotification`
 
 ~~~java
 AttributeChangeNotification event = new AttributeChangeNotification(
@@ -124,24 +124,24 @@ event.setUserData(Long.valueOf(42L));
 sendNotification(event);
 ~~~
 
-Đây là **snippet trong một class extends NotificationBroadcasterSupport**, có biến `objectName` hợp lệ và đã cập nhật trạng thái. Số 42 chỉ là minh họa. Trong chương trình chạy độc lập bên dưới, số thứ tự tăng theo `Version`.
+This is a **snippet inside a class extending `NotificationBroadcasterSupport`**, with a valid `objectName` and already-updated state. The number 42 is illustrative. In the standalone program below, sequence numbers increment with `Version`.
 
-**Phát event sau khi state đã thực sự commit**. Nếu emit trước rồi update thất bại, người quan sát nhận một sự kiện không phản ánh trạng thái. Nếu một operation bị từ chối hoặc giá trị mới bằng giá trị cũ, quyết định có phát “attempted change” hay không phải là một event contract riêng — **không giả gọi AttributeChangeNotification là có thay đổi thật**.
+**Emit events only after state has actually committed.** Emitting before updating lets observers see an event that never persisted if the update fails. If an operation is rejected or the new value equals the old value, whether to emit an “attempted change” event is a separate contract—**do not emit a fake `AttributeChangeNotification` when no real change occurred**.
 
-## 4. NotificationBroadcasterSupport và getNotificationInfo
+## 4. `NotificationBroadcasterSupport` and `getNotificationInfo`
 
-Cách phổ biến để tự phát notifications:
+Common way to emit notifications:
 
 ~~~java
 public final class Service extends NotificationBroadcasterSupport
         implements ServiceMXBean {
-    // Đọc/ghi state và gọi sendNotification khi state thay đổi.
+    // Read/write state and call sendNotification when state changes.
 }
 ~~~
 
-Đây là **khung minh họa**, thiếu định nghĩa interface/constructor/methods nên không chạy độc lập. `NotificationBroadcasterSupport` đã triển khai `NotificationEmitter`, quản lý registrations và cung cấp `sendNotification`.
+This is an **illustrative skeleton**, missing interface, constructor, and method definitions so it does not run standalone. `NotificationBroadcasterSupport` already implements `NotificationEmitter`, manages listener registrations, and provides `sendNotification`.
 
-Khai báo trước notification types hỗ trợ:
+Declare supported notification types upfront:
 
 ~~~java
 super(new MBeanNotificationInfo(
@@ -150,22 +150,22 @@ super(new MBeanNotificationInfo(
         "Notifies when State changes"));
 ~~~
 
-Đây là lời gọi **ở constructor của subclass**. Nó tạo metadata để `getNotificationInfo()` và `MBeanServer.getMBeanInfo(ObjectName).getNotifications()` công bố loại thông báo mong đợi. Nếu MBean phát nhiều loại sự kiện, cung cấp metadata cho từng nhóm type/class phù hợp.
+This call belongs **in the subclass constructor**. It supplies metadata so `getNotificationInfo()` and `MBeanServer.getMBeanInfo(ObjectName).getNotifications()` advertise expected notification types. If an MBean emits multiple event types, provide metadata for each appropriate type/class group.
 
-**Metadata không tự phát sự kiện.** Ngược lại, nếu implementation có phát notifications nhưng metadata không mô tả chúng, công cụ khám phá JMX dễ không biết MXBean có khả năng gì. Hãy giữ `MBeanNotificationInfo[]` đồng bộ với event contract thực sự.
+**Metadata does not emit events by itself.** Conversely, if an implementation emits notifications without advertising them in metadata, JMX discovery tools will not know the MXBean supports notifications. Keep `MBeanNotificationInfo[]` aligned with the real event contract.
 
-JMX client có thể kiểm:
+A JMX client can inspect:
 
 ~~~java
 MBeanNotificationInfo[] info =
         server.getMBeanInfo(objectName).getNotifications();
 ~~~
 
-Đây là đoạn code ở nơi đã có `server`, `objectName`, không phải file độc lập. Nó cho biết **các loại sự kiện được công bố**, không cho biết listener đã đăng ký hay notification đã từng phát.
+This snippet belongs where `server` and `objectName` exist, not in a standalone file. It reveals **advertised event types**, not whether listeners are registered or whether notifications have ever been sent.
 
-## 5. Đăng ký listener, filter và handback
+## 5. Adding listeners, filters, and handback
 
-Người quan sát không bắt buộc có reference trực tiếp tới Java object. Có thể đăng ký qua JMX server:
+Observers do not need a direct reference to the Java object. They can subscribe through the JMX server:
 
 ~~~java
 NotificationFilter filter =
@@ -174,7 +174,7 @@ NotificationFilter filter =
 
 NotificationListener listener = (notification, handback) -> {
     if (notification instanceof AttributeChangeNotification change) {
-        // Xử lý change.getAttributeName(),
+        // Handle change.getAttributeName(),
         // change.getOldValue(), change.getNewValue().
     }
 };
@@ -183,42 +183,42 @@ Object handback = "my-observer";
 server.addNotificationListener(objectName, listener, filter, handback);
 ~~~
 
-Đây là snippet trong method với server/objectName hợp lệ, không phải toàn chương trình. `NotificationListener` là functional interface. `NotificationFilter` cho phép giữ lại event đúng type; demo hoàn chỉnh còn kiểm `attributeName="State"`.
+This is a snippet inside a method with valid `server`/`objectName`, not a complete program. `NotificationListener` is a functional interface. `NotificationFilter` keeps events of the right type; the complete demo also checks `attributeName="State"`.
 
-**Handback** là dữ liệu do bên đăng ký cung cấp, JMX sẽ trả lại callback khi event được chuyển đến. Nó có thể giúp listener nhận ra subscription hoặc correlation context; **không phải bằng chứng xác thực người phát và không nên là nơi chứa secret**. Với kết nối remote, cân nhắc payload nhỏ, serializable và tương thích.
+**Handback** is subscriber-supplied context data that JMX passes back into the callback upon delivery. It helps listeners identify a subscription or correlation context; it is **not proof of sender authenticity and must never hold secrets**. Over remote connections, keep handback payloads small, serializable, and version-compatible.
 
-Khi ứng dụng đóng observer:
+When closing the observer:
 
 ~~~java
 server.removeNotificationListener(
         objectName, listener, filter, handback);
 ~~~
 
-**Dùng đúng các object references filter/handback đã đăng ký** khi gỡ theo bộ ba. Overload chỉ nhận `listener` thường gỡ mọi registrations của listener ấy trên broadcaster, dễ rộng hơn ý định. Việc gỡ listener không biến mất một callback đang chạy; với dispatch bất đồng bộ cần chính sách shutdown và in-flight handling.
+**Pass the exact `filter` and `handback` object references used at registration** when removing by the four-argument overload. The overload taking only `listener` removes all registrations of that listener on the broadcaster, which may be broader than intended. Removing a listener does not cancel an already-running callback; asynchronous dispatch requires explicit shutdown and in-flight handling policies.
 
-### NotificationFilterSupport: một lưu ý nhỏ
+### `NotificationFilterSupport`: a small caveat
 
-`NotificationFilterSupport.enableType(typePrefix)` là tiện ích cho type strings, nhưng Javadoc mô tả cơ chế **prefix matching**, không phải chỉ so bằng tuyệt đối. Nếu ứng dụng chỉ muốn event chính xác `jmx.attribute.change` và không muốn `jmx.attribute.change.extra`, hãy dùng một `NotificationFilter` với `equals(...)` như trong ví dụ.
+`NotificationFilterSupport.enableType(typePrefix)` is a convenience utility for type strings, yet its Javadoc documents **prefix matching**, not strict equality. If an application wants only exact `jmx.attribute.change` events and not `jmx.attribute.change.extra`, write a `NotificationFilter` using `equals(...)` as shown in the example.
 
-Không đưa logic phân quyền vào filter: client có thể thay filter, còn authorization phải được thực thi tại nguồn sự kiện/remote connector dựa vào policy riêng.
+Never put authorization logic inside a filter: clients supply the filter, whereas authorization must be enforced at the event source or remote connector per security policy.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: một MXBean phát và nhận thay đổi State
+## 6. Complete Java 17+ program: an MXBean emitting and receiving State changes
 
-File độc lập **`MxBeanNotificationDemo.java`** sử dụng **chỉ JDK chuẩn**, không Maven, không network port, không JMX remote connector. Nó đăng ký một MXBean vào **platform MBeanServer cục bộ**, gắn listener và filter, thao tác qua **`JMX.newMXBeanProxy`**, kiểm metadata, gỡ listener và dọn MXBean.
+The standalone file **`MxBeanNotificationDemo.java`** uses **only the standard JDK**, with no Maven, no network ports, and no JMX remote connector. It registers an MXBean in the **local platform `MBeanServer`**, attaches a listener and filter, drives state changes through **`JMX.newMXBeanProxy`**, checks metadata, removes the listener, and cleans up the MXBean.
 
-Thiết kế:
+Design:
 
-1. Interface `ServiceMXBean` định nghĩa `State`, `Version`, `start`, `stop`.
-2. Class `Service` extends `NotificationBroadcasterSupport`, implements `ServiceMXBean`.
-3. Trạng thái ban đầu `STOPPED`, `Version=0`.
-4. `start()` đổi sang `RUNNING`: phát event 1 (old/new).
-5. Gọi `start()` lần thứ hai khi đã `RUNNING`: **không** phát event.
-6. `stop()` đổi về `STOPPED`: phát event 2.
-7. Gỡ listener, gọi `start()` lần nữa: trạng thái vẫn đổi và `Version=3`, nhưng observer không nhận event 3.
-8. Gỡ MXBean khỏi MBeanServer trong `finally`; tránh giữ name/listener sau test.
-9. Source của event là `ObjectName("example.monitor:type=Service")`, phù hợp khai báo JMX.
+1. Interface `ServiceMXBean` defines `State`, `Version`, `start`, and `stop`.
+2. Class `Service` extends `NotificationBroadcasterSupport` and implements `ServiceMXBean`.
+3. Initial state `STOPPED`, `Version=0`.
+4. `start()` transitions to `RUNNING`: emits event 1 (old/new).
+5. Calling `start()` a second time when already `RUNNING`: emits **no** event.
+6. `stop()` transitions back to `STOPPED`: emits event 2.
+7. Remove listener, call `start()` again: state still changes and `Version=3`, yet the observer receives no event 3.
+8. Unregister the MXBean from `MBeanServer` in `finally` to avoid leaving stale names/listeners after the test.
+9. Event source is `ObjectName("example.monitor:type=Service")`, matching the JMX registration.
 
-**Mã đầy đủ:**
+**Full source:**
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -362,14 +362,14 @@ public final class MxBeanNotificationDemo {
 }
 ~~~
 
-Chạy trên Java 17 trở lên:
+Run on Java 17 or newer:
 
 ~~~bash
 javac --release 17 MxBeanNotificationDemo.java
 java MxBeanNotificationDemo
 ~~~
 
-**Stdout chính xác** đã được biên dịch và chạy trên OpenJDK 24.0.2 với `--release 17`:
+**Exact stdout** compiled and executed on OpenJDK 24.0.2 with `--release 17`:
 
 ~~~text
 is MXBean interface: true
@@ -387,103 +387,103 @@ Version after third transition: 3
 unregistered: true
 ~~~
 
-### Từng kết quả cho ta biết điều gì?
+### What does each output line tell us?
 
-- `is MXBean interface: true`: naming convention `ServiceMXBean` được `JMX.isMXBeanInterface` xác nhận.
-- `registered: true`: object đã được MBeanServer đăng ký với `ObjectName` cụ thể.
-- `advertises AttributeChangeNotification: true`: `MBeanNotificationInfo` xuất hiện trong metadata quản trị.
-- `initial State: STOPPED`: proxy đọc thuộc tính hiện hành qua JMX.
-- `events from two real transitions: 2`: chỉ `STOPPED→RUNNING` và `RUNNING→STOPPED` tạo event; gọi `start()` khi đã RUNNING không tạo event ảo.
-- Hai dòng `event one/two` cho thấy sequence, old/new values, source ObjectName, handback và userData version.
-- `current State: STOPPED`, `current Version: 2`: trạng thái authoritative sau hai lần chuyển đổi.
-- `events after listener removal: 2`: listener không nhận event khi đã gỡ; điều này **không** có nghĩa emitter ngừng thay đổi.
-- `State after third transition: RUNNING` và `Version after third transition: 3`: một sự kiện khác đã phát mà listener không còn quan sát.
-- `unregistered: true`: dọn MBean có ObjectName demo khỏi local MBeanServer.
+- `is MXBean interface: true`: the `ServiceMXBean` naming convention is confirmed by `JMX.isMXBeanInterface`.
+- `registered: true`: the object is registered in `MBeanServer` under the exact `ObjectName`.
+- `advertises AttributeChangeNotification: true`: `MBeanNotificationInfo` appears in management metadata.
+- `initial State: STOPPED`: the proxy reads the current attribute via JMX.
+- `events from two real transitions: 2`: only `STOPPED→RUNNING` and `RUNNING→STOPPED` emit events; calling `start()` when already `RUNNING` emits no spurious event.
+- The two `event one/two` lines show sequence, old/new values, source `ObjectName`, handback, and `userData` version.
+- `current State: STOPPED`, `current Version: 2`: authoritative state after two transitions.
+- `events after listener removal: 2`: the listener receives no events once removed; that does **not** mean the emitter stopped mutating.
+- `State after third transition: RUNNING` and `Version after third transition: 3`: another event was emitted that the removed listener no longer observes.
+- `unregistered: true`: cleaned up the demo `ObjectName` from the local `MBeanServer`.
 
-**Phạm vi chứng minh:** demo đồng bộ, chạy trong một thread và local JMX server. Khi ứng dụng thật dùng executor bất đồng bộ, nhiều threads hoặc JMX remote, callbacks có thể chạy ở thread khác, cần cấu trúc dữ liệu thread-safe, xử lý reordering/delivery gaps và shutdown.
+**Proof scope:** the demo is synchronous, running on a single thread and local JMX server. When real applications use asynchronous executors, multiple threads, or remote JMX, callbacks can run on different threads, requiring thread-safe structures, reordering/delivery-gap handling, and shutdown coordination.
 
-### Tại sao tạo notification bên trong synchronized nhưng gửi bên ngoài?
+### Why construct the notification inside `synchronized` yet send it outside?
 
-Trong `changeState`, đoạn cập nhật `state`, `version` và tạo event được đồng bộ hóa để old/new/version nhất quán. Sau khi rời lock mới gọi `sendNotification(notification)`. Với dispatch **đồng bộ mặc định**, gọi listener dưới lock có thể khiến listener blocking, gọi lại MXBean hoặc lấy lock khác dẫn đến delay/deadlock.
+In `changeState`, updating `state`, `version`, and building the event are synchronized so old/new/version remain consistent. `sendNotification(notification)` is called only after releasing the lock. With **default synchronous dispatch**, invoking listeners under the lock allows slow listeners, re-entrant MXBean calls, or other lock acquisitions to cause delays or deadlocks.
 
-Nhưng quyết định này có trade-off: **khi nhiều threads cùng gọi `start/stop`**, event của phiên bản 2 có thể được gửi trước phiên bản 1 vì hai threads rời lock ở thời điểm khác nhau. Vì vậy `Version` tăng đúng theo state transitions **không tự bảo đảm thứ tự giao event** trên nhiều threads. Nếu ordering là yêu cầu bắt buộc, cần **single-thread sequencer/outbox** hoặc serial executor với logic enqueue ngay trong critical section, backpressure và failure handling rõ ràng.
+However, this choice has a trade-off: **when multiple threads call `start`/`stop` concurrently**, version 2's event could be sent before version 1 because the two threads exit the lock at different times. Thus incrementing `Version` in transition order **does not automatically guarantee delivery order** across threads. If strict ordering is required, use a **single-thread sequencer/outbox** or serial executor enqueuing inside the critical section, with explicit backpressure and failure handling.
 
-## 7. Phân biệt State, Version và Notification sequence
+## 7. Distinguishing State, Version, and Notification sequence
 
-Ba loại dữ liệu không nên bị nhầm:
+Three kinds of data must not be confused:
 
-| Loại | Mục đích | Cách dùng |
+| Kind | Purpose | Usage |
 | --- | --- | --- |
-| Current state | Sự thật hiện tại được MXBean lưu | `getState()` hoặc snapshot authoritative |
-| State version | Số lần chuyển trạng thái được commit | `getVersion()`, phát hiện state đã đổi |
-| Notification sequence | Số thứ tự của event từ emitter | Dedupe/đánh giá gap trong phạm vi emitter |
+| Current state | Current ground truth held by the MXBean | `getState()` or authoritative snapshot |
+| State version | Count of committed state transitions | `getVersion()`, detects state changes |
+| Notification sequence | Event sequence number from an emitter | Deduplication / gap detection per emitter |
 
-Trong demo, `Version` được dùng luôn làm sequence number. Đây là quyết định thiết kế, không phải điều mà JMX bắt buộc. Một emitter có thể phát nhiều loại notification cho cùng một cập nhật hoặc chỉ phát một subset, khi đó sequence và attribute version sẽ không đồng nhất.
+In the demo, `Version` also serves as the sequence number. That is a design choice, not a JMX requirement. An emitter can send multiple notification types for a single update or emit only for a subset, in which case sequence and attribute version diverge.
 
-### Tại sao polling vẫn cần?
+### Why is polling still necessary?
 
-Sự kiện có thể đến sau, listener có thể mới được gắn, kết nối JMX có thể đứt, và event **không được lưu mãi cho người đăng ký muộn**. Khởi động dashboard an toàn:
+Events can arrive late, listeners can attach after transitions occurred, JMX connections can drop, and events are **not retained indefinitely for late subscribers**. Safe dashboard startup:
 
 ~~~text
-1. Kết nối tới MBeanServer/management endpoint đáng tin.
-2. Đăng ký NotificationListener với filter rõ ràng.
-3. Đọc State và Version hiện tại.
-4. Trong quá trình chạy, dùng event để cập nhật gần thời gian thực.
-5. Nếu reconnect, thấy sequence/version gap hoặc trạng thái không chắc chắn:
-      đọc lại State/Version authoritative và resynchronize.
-6. Khi dừng dashboard: removeNotificationListener và đóng connector.
+1. Connect to a trusted MBeanServer / management endpoint.
+2. Register NotificationListener with an explicit filter.
+3. Read current State and Version.
+4. During steady state, apply events for near-real-time updates.
+5. On reconnect, sequence/version gap, or uncertain state:
+      re-read authoritative State/Version and resynchronize.
+6. When stopping the dashboard: removeNotificationListener and close connector.
 ~~~
 
-**Đăng ký trước rồi đọc trạng thái** giảm cửa sổ bỏ lỡ event khi khởi tạo, nhưng sự kiện có thể đến **trong lúc snapshot đang được đọc**. Nếu hai getters State/Version không cung cấp snapshot atomic, hãy dùng version trước/sau, retry khi thấy thay đổi hoặc bổ sung một **management operation có snapshot nhất quán** với Open Types phù hợp. Một event consumer phải xử lý duplicates/reordering/races thay vì giả định đọc trạng thái và sự kiện luôn có total order toàn hệ thống.
+**Subscribing first and then reading state** narrows the window of missed events during initialization, yet an event can still arrive **while the snapshot is being read**. If `State`/`Version` getters do not provide an atomic snapshot, read version before and after, retry on mismatch, or add a **management operation returning a consistent snapshot** using Open Types. Event consumers must tolerate duplicates, reordering, and races rather than assuming global total order between state reads and events.
 
-### Xử lý gap
+### Handling gaps
 
-Giả sử đã thấy version 8 rồi nhận notification version 11. Có thể version 9/10 đã bị bỏ lỡ hoặc đến trễ — không thể biết nội dung chỉ bằng version 11. Đừng tự tổng hợp “đã đi qua tất cả các trạng thái”. Hãy đọc `getState/getVersion` lại, ghi một metric gap và nếu yêu cầu audit chính xác, dùng một **event log durable riêng** do nghiệp vụ quản lý.
+Suppose you have seen version 8 and next receive notification version 11. Versions 9 and 10 may have been dropped or delayed—you cannot infer intermediate states from version 11 alone. Never synthesize “all intermediate states occurred cleanly”. Re-read `getState/getVersion`, record a gap metric, and if exact auditing is required, use a **dedicated durable event log** managed by the business layer.
 
-Sequence có thể được reset khi process restart hoặc MBean re-registration. Nên định danh emitter bằng ObjectName **và lifecycle instance ID** nếu cần so sánh qua restart, không chỉ dựa vào sequence. Đối với nguồn không có version contract, event chỉ là tín hiệu nên kiểm trạng thái, không có nghĩa là state log đầy đủ.
+Sequence numbers can reset upon process restart or MBean re-registration. Identify an emitter by `ObjectName` **plus a lifecycle instance ID** when comparing across restarts, rather than sequence alone. For sources without a version contract, events are merely hints to re-check state, not a complete state log.
 
-## 8. NotificationListener và điều kiện vận hành an toàn
+## 8. `NotificationListener` and safe operational requirements
 
-`NotificationBroadcasterSupport` có **dispatch đồng bộ theo mặc định**: `sendNotification` thường gọi `handleNotification` của listeners trong thread phát sự kiện. API cũng có các constructors nhận `Executor` để xử lý notification delivery theo cách khác. Một dispatch mechanism bất đồng bộ không tự tạo hàng đợi vô hạn đáng tin, retry hoặc bảo đảm ordering.
+`NotificationBroadcasterSupport` uses **synchronous dispatch by default**: `sendNotification` normally calls listeners' `handleNotification` on the event-emitting thread. The API also provides constructors accepting an `Executor` to dispatch notifications differently. An asynchronous dispatch mechanism does not automatically create an unbounded reliable queue, retries, or ordering guarantees.
 
-**Không nên làm trong listener:**
-- Gọi mạng chậm, query database blocking không timeout.
-- Thực hiện I/O lớn hoặc nén hàng MB khi đang callback.
-- Lock vào đối tượng đang được emitter dùng theo thứ tự lock nguy hiểm.
-- Gửi raw credential, session ID, token hoặc PII qua `userData`/logs.
-- Throw unchecked exception như cách ra lệnh broadcaster phải retry.
-- Tin rằng callback sẽ gọi đúng một lần cho mỗi trạng thái ở hệ thống phân tán.
+**Avoid inside a listener:**
+- Slow network calls or blocking database queries without timeouts.
+- Heavy I/O or compressing megabytes inside the callback.
+- Acquiring locks held by the emitter in a deadlock-prone lock order.
+- Putting raw credentials, session IDs, tokens, or PII into `userData` or logs.
+- Throwing unchecked exceptions expecting the broadcaster to retry.
+- Assuming callbacks run exactly once per state in a distributed system.
 
-**Nên làm:**
-- Filter hẹp theo type/attribute.
-- Chỉ đọc những metadata cần thiết và sao chép giá trị đơn giản.
-- Đẩy việc xử lý tốn thời gian vào **bounded queue hoặc executor có kiểm soát**.
-- Có policy rõ khi queue đầy: drop có metric, hợp nhất trạng thái mới nhất, hoặc backpressure nếu contract hỗ trợ.
-- Xử lý exceptions bên trong callback, ghi logs được redact.
-- Gỡ listener và đóng JMX connector khi không sử dụng.
-- Resynchronize bằng polling/snapshot khi phát hiện mất sự kiện.
+**Best practices:**
+- Filter narrowly by type and attribute.
+- Read only needed metadata and copy simple values.
+- Offload heavy processing to a **bounded queue or controlled executor**.
+- Define a clear full-queue policy: drop with a metric, coalesce to latest state, or apply backpressure if supported.
+- Catch exceptions inside the callback and write redacted logs.
+- Remove listeners and close JMX connectors when done.
+- Resynchronize via polling/snapshots whenever missed events are detected.
 
-Javadoc `NotificationBroadcasterSupport` nói exception từ filter/listener không ngăn các listeners khác được gọi, nhưng **không nên dựa vào việc này như cơ chế phục hồi lỗi**. Nếu người quan sát thực thi side effects quan trọng cần idempotency, retry, durable queue và auditing ở một thành phần khác.
+The `NotificationBroadcasterSupport` Javadoc notes that exceptions from a filter/listener do not stop other listeners from being called, yet **you should never rely on this as an error-recovery mechanism**. Observers performing critical side effects need idempotency, retries, durable queues, and auditing in a dedicated component.
 
-### Thread-safety của collector
+### Collector thread safety
 
-Trong demo, `ArrayList` đủ vì mọi lệnh thay state trên một thread và default broadcaster gọi listeners đồng bộ. Nếu thay bằng `NotificationBroadcasterSupport(Executor, info...)`, hoặc khi JMX remote chuyển phát ở thread khác, `ArrayList` có thể không còn an toàn. Dùng `ConcurrentLinkedQueue`, `CopyOnWriteArrayList`, synchronized collections hoặc một pipeline sự kiện chuyên dụng tùy profile tải.
+In the demo, `ArrayList` suffices because all state changes occur on one thread and the default broadcaster invokes listeners synchronously. If switched to `NotificationBroadcasterSupport(Executor, info...)`, or when remote JMX delivers on another thread, `ArrayList` becomes unsafe. Use `ConcurrentLinkedQueue`, `CopyOnWriteArrayList`, synchronized collections, or a dedicated event pipeline matching the load profile.
 
-**Không giữ reference tới listener vô thời hạn:** một MXBean sống lâu có thể giữ listener và mọi object mà callback capture, tạo memory leak sau khi module/class loader đã bỏ dùng. Điều này đặc biệt quan trọng với application servers, plugin systems và long-lived platform MBeanServer.
+**Never retain listener references indefinitely:** a long-lived MXBean can pin the listener and everything its callback captures, leaking memory after a module or classloader is unloaded. This is critical in application servers, plugin architectures, and the long-lived platform `MBeanServer`.
 
-## 9. MBeanServer, ObjectName, registration và event nguồn
+## 9. `MBeanServer`, `ObjectName`, registration, and event sources
 
-### ObjectName là định danh JMX, không phải Java class name
+### `ObjectName` is a JMX identifier, not a Java class name
 
-ObjectName ví dụ:
+Example `ObjectName`:
 
 ~~~text
 example.monitor:type=Service
 ~~~
 
-Mỗi `ObjectName` phải duy nhất tại thời điểm register trong một MBeanServer. Đặt domain/property có ý nghĩa, phù hợp quy tắc ObjectName và không chứa dữ liệu bí mật. Nếu nhiều tenants/processes, tên nên có các tags có thể quản lý cardinality, nhưng đừng để một user tự tạo vô hạn ObjectNames.
+Each `ObjectName` must be unique at registration time within an `MBeanServer`. Pick meaningful domains/properties conforming to `ObjectName` rules and free of secrets. Across tenants/processes, use tags with bounded cardinality, never allowing users to spawn unbounded `ObjectName`s.
 
-Đăng ký:
+Registration:
 
 ~~~java
 MBeanServer server = ManagementFactory.getPlatformMBeanServer();
@@ -491,19 +491,19 @@ ObjectName name = new ObjectName("example.monitor:type=Service");
 server.registerMBean(service, name);
 ~~~
 
-Đây là snippet trong method, `service` là MBean instance hợp lệ và caller phải xử lý cleanup/errors. `registerMBean` chỉ đăng ký khả năng quản trị; **không tự bật JMX remote** trong ví dụ này. `ManagementFactory.getPlatformMBeanServer()` là local server của JVM hiện tại.
+This is a snippet inside a method; `service` is a valid MBean instance and the caller handles cleanup/errors. `registerMBean` registers management capabilities; it **does not enable remote JMX** in this example. `ManagementFactory.getPlatformMBeanServer()` is the local server of the current JVM.
 
-### Notification khi một MBean được đăng ký/gỡ
+### Notifications when an MBean is registered or unregistered
 
-JMX còn có built-in **`MBeanServerDelegate`** được nhận diện bởi:
+JMX also has the built-in **`MBeanServerDelegate`**, identified by:
 
 ~~~text
 JMImplementation:type=MBeanServerDelegate
 ~~~
 
-Nếu muốn nghe **registration/unregistration**, đăng ký listener trên `MBeanServerDelegate`, và xử lý `MBeanServerNotification.REGISTRATION_NOTIFICATION` hoặc `UNREGISTRATION_NOTIFICATION`. Đây là **loại sự kiện khác** với `AttributeChangeNotification` của Service. Việc một MXBean được register không có nghĩa attribute `State` đã đổi.
+To listen for **registration/unregistration**, attach a listener to `MBeanServerDelegate` and handle `MBeanServerNotification.REGISTRATION_NOTIFICATION` or `UNREGISTRATION_NOTIFICATION`. That is a **different event category** from `Service`'s `AttributeChangeNotification`. Registering an MXBean does not mean its `State` attribute changed.
 
-Snippet mô tả cơ chế:
+Snippet illustrating the mechanism:
 
 ~~~java
 ObjectName delegate = new ObjectName(
@@ -514,30 +514,30 @@ NotificationFilter registrations = n ->
 NotificationListener observer = (notification, handback) -> {
     if (notification instanceof MBeanServerNotification event) {
         ObjectName changedBean = event.getMBeanName();
-        // Kiểm domain/type và làm công việc rất nhẹ.
+        // Check domain/type and perform minimal work.
     }
 };
 server.addNotificationListener(delegate, observer, registrations, null);
-// Trong finally: server.removeNotificationListener(
+// In finally: server.removeNotificationListener(
 //        delegate, observer, registrations, null);
 ~~~
 
-Đây là đoạn code trong method có imports `ObjectName`, `MBeanServerNotification`, `NotificationFilter`, `NotificationListener`; không phải file Java chạy độc lập. Gỡ listener trong finally để tránh giữ reference.
+This is a method snippet requiring imports `ObjectName`, `MBeanServerNotification`, `NotificationFilter`, and `NotificationListener`; it is not a standalone Java file. Remove the listener in `finally` to avoid dangling references.
 
-## 10. Platform MXBean: MemoryMXBean cũng phát Notification
+## 10. Platform MXBean: `MemoryMXBean` also emits notifications
 
-Ngoài MXBean tự tạo, `ManagementFactory.getMemoryMXBean()` trả đối tượng thực thi `MemoryMXBean` và có thể dùng như một **`NotificationEmitter`**. Tài liệu Java SE 25 mô tả các loại memory threshold notifications:
+Beyond custom MXBeans, `ManagementFactory.getMemoryMXBean()` returns a `MemoryMXBean` that can be used as a **`NotificationEmitter`**. Java SE 25 documentation specifies two memory threshold notification types:
 
-- `MemoryNotificationInfo.MEMORY_THRESHOLD_EXCEEDED`: usage threshold bị vượt tại một `MemoryPoolMXBean` hỗ trợ cơ chế này.
-- `MemoryNotificationInfo.MEMORY_COLLECTION_THRESHOLD_EXCEEDED`: collection usage threshold bị vượt sau hoạt động thu gom, nếu pool hỗ trợ.
+- `MemoryNotificationInfo.MEMORY_THRESHOLD_EXCEEDED`: usage threshold exceeded on a `MemoryPoolMXBean` supporting this feature.
+- `MemoryNotificationInfo.MEMORY_COLLECTION_THRESHOLD_EXCEEDED`: collection usage threshold exceeded after garbage collection, if the pool supports it.
 
-**Không phải mọi lần cấp phát heap đều có notification.** Chỉ các threshold event khi pool có hỗ trợ/cấu hình điều kiện phù hợp; loại pool/provider/collector có thể khác nhau. Kiểm `MemoryPoolMXBean.isUsageThresholdSupported()` và `isCollectionUsageThresholdSupported()` trước khi định cấu hình threshold. Không lấy notification memory làm cơ chế duy nhất chống OutOfMemoryError hoặc cố ép GC để hy vọng nhận event.
+**Not every heap allocation emits a notification.** Only threshold-crossing events fire when supported and configured on compatible pools; pools, providers, and GC collectors vary. Check `MemoryPoolMXBean.isUsageThresholdSupported()` and `isCollectionUsageThresholdSupported()` before configuring thresholds. Never rely on memory notifications as the sole defense against `OutOfMemoryError`, and never force GC hoping to trigger events.
 
-**Payload của MemoryMXBean có cấu trúc:** `notification.getUserData()` là `CompositeData` có thể chuyển thành `MemoryNotificationInfo` qua `MemoryNotificationInfo.from(...)`, cho biết pool name, memory usage và crossing count. Không cast trực tiếp userData thành `MemoryNotificationInfo`.
+**`MemoryMXBean` payload is structured:** `notification.getUserData()` is a `CompositeData` convertible to `MemoryNotificationInfo` via `MemoryNotificationInfo.from(...)`, reporting pool name, memory usage, and crossing count. Never cast `userData` directly to `MemoryNotificationInfo`.
 
-### Mã Java 17+ số 2: quan sát MemoryMXBean không đổi threshold
+### Java 17+ Program #2: observing `MemoryMXBean` without modifying thresholds
 
-File độc lập **`PlatformMemoryNotificationDemo.java`** có listener đúng type và giải mã `CompositeData`, nhưng **không** thay đổi thresholds, không cố cấp phát làm đầy heap và không kỳ vọng sẽ luôn nhận event trong vài milliseconds. Điều này giúp kết quả kiểm thử ổn định trên những JVM có memory pool layout khác nhau.
+The standalone file **`PlatformMemoryNotificationDemo.java`** attaches a typed listener and decodes `CompositeData`, yet **does not** modify thresholds, try to fill the heap, or assume an event will arrive within milliseconds. This keeps test behavior deterministic across JVMs with varying memory pool layouts.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -584,14 +584,14 @@ public final class PlatformMemoryNotificationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 PlatformMemoryNotificationDemo.java
 java PlatformMemoryNotificationDemo
 ~~~
 
-**Stdout chính xác** đã kiểm thử trên OpenJDK 24.0.2:
+**Exact stdout** verified on OpenJDK 24.0.2:
 
 ~~~text
 memory MXBean: java.lang:type=Memory
@@ -600,63 +600,63 @@ pool list available: true
 listener removed: true
 ~~~
 
-Tại runtime khác, số memory pools và mức hỗ trợ threshold có thể thay đổi. Code chỉ kiểm danh sách pools **có sẵn**, không giả định một pool cụ thể hoặc tên GC cố định. `AtomicLong handled` minh họa một counter thread-safe cho callback; nó không xuất ra dòng “event count=0” vì event ngưỡng có thể phát ở thời điểm không kiểm soát.
+Across different runtimes, memory pool counts and threshold support vary. The code checks only that the pool list is **available**, without assuming specific pool or GC names. `AtomicLong handled` illustrates a thread-safe callback counter; it does not print “event count=0” because threshold events could fire asynchronously outside test control.
 
-### Nếu muốn giám sát threshold trong production
+### When monitoring thresholds in production
 
-Một hệ thống thực phải:
-1. Duyệt `ManagementFactory.getMemoryPoolMXBeans()`.
-2. Lọc pools có `isUsageThresholdSupported()` hoặc `isCollectionUsageThresholdSupported()` tương ứng.
-3. Chọn threshold hợp lý theo heap size/usage và capacity policy; set ngưỡng sau khi có quyền và kiểm giá trị hợp lệ.
-4. Đăng ký `NotificationEmitter` listener và filter theo `MemoryNotificationInfo` types.
-5. Dùng `MemoryNotificationInfo.from((CompositeData)notification.getUserData())`.
-6. Ghi metric/alert với throttling; kết hợp polling, allocation metrics và JVM monitoring.
-7. Không gọi `System.gc()` như một “cách tạo event” trong production.
+A real system should:
+1. Iterate over `ManagementFactory.getMemoryPoolMXBeans()`.
+2. Filter pools where `isUsageThresholdSupported()` or `isCollectionUsageThresholdSupported()` is true.
+3. Choose thresholds matching heap size/usage and capacity policies; set them with proper permissions and bounds checks.
+4. Register a `NotificationEmitter` listener filtering for `MemoryNotificationInfo` types.
+5. Decode via `MemoryNotificationInfo.from((CompositeData)notification.getUserData())`.
+6. Emit throttled metrics/alerts alongside polling, allocation metrics, and JVM monitoring.
+7. Never call `System.gc()` as an “event generator” in production.
 
-Memory notifications là tín hiệu threshold crossing theo JVM provider, **không phải durable event stream từng lần cấp phát**. Oracle MemoryMXBean docs còn nói cơ chế theo dõi này hữu ích cho load distribution và không nhằm khôi phục khỏi một tình trạng thiếu memory nghiêm trọng.
+Memory notifications signal threshold crossings per the JVM provider, **not a durable event stream for every allocation**. Oracle's `MemoryMXBean` docs also note this mechanism is meant for load distribution and not for recovering from severe low-memory conditions.
 
-## 11. Open Types, userData và remote compatibility
+## 11. Open Types, `userData`, and remote compatibility
 
-MXBean attribute/operation types sử dụng JMX **Open Type mapping**; ví dụ `String` và `long` có thể được expose qua MXBean proxy rõ ràng. Nhưng **`Notification.userData`** là một field `Object` tùy biến của Notification, không tự được chuyển mọi kiểu Java thành Open Types giống hệt getter MXBean.
+MXBean attribute/operation types use JMX **Open Type mapping**; for instance, `String` and `long` are cleanly exposed through MXBean proxies. However, **`Notification.userData`** is an arbitrary `Object` field on `Notification`, and is not automatically converted to Open Types the way MXBean getters are.
 
-Khi notification có thể đi qua JMX remote connector, nên thiết kế payload:
-- Nhỏ, ít trường, có version;
-- Dùng những kiểu dễ serialize/nhận diện như `String`, `Long`, `CompositeData`;
-- Không chứa class application đặc thù nếu remote client không có class;
-- Không chứa secrets, raw config chứa passwords hoặc PII;
-- Có documentation về nullability, units và các trường ổn định.
+When notifications cross a JMX remote connector, design payloads to be:
+- Small, flat, and versioned;
+- Built from easy-to-serialize/recognize types like `String`, `Long`, or `CompositeData`;
+- Free of application-specific classes if remote clients lack those classes;
+- Free of secrets, raw configs with passwords, or PII;
+- Documented regarding nullability, units, and stable fields.
 
-Chương trình số 1 dùng `Long` làm `userData` cho version. Đó là kiểu đơn giản, dễ dùng, nhưng **contract của userData do ứng dụng định nghĩa**. `AttributeChangeNotification.getOldValue()/getNewValue()` là Object và có những cân nhắc tương tự khi truyền qua remote connector. Không đẩy một large mutable object graph/byte array hàng MB vào event.
+Program #1 uses `Long` in `userData` for the version. That is simple and portable, yet **the `userData` contract is application-defined**. `AttributeChangeNotification.getOldValue()/getNewValue()` are also `Object`s and carry the same considerations over remote connectors. Never push megabyte-sized mutable object graphs or byte arrays into events.
 
-### Metadata cũng là API công khai
+### Metadata is also a public API
 
-Nếu client dựa vào `getNotificationInfo` để đăng ký tự động, thay đổi type strings hoặc attribute names là thay đổi contract. Nên đặt stable event types, tài liệu versioning, backward compatibility và khả năng client bỏ qua event chưa hiểu. Nếu thay sơ đồ `userData`, cần phối hợp migration.
+If clients rely on `getNotificationInfo` to auto-subscribe, changing type strings or attribute names is a breaking contract change. Use stable event types, version documentation, backward compatibility, and client tolerance for unknown events. Coordinate migrations whenever `userData` schemas change.
 
-**Không gắn schema version bằng cách thêm dữ liệu bí mật** hoặc dùng class name có yếu tố nội bộ không ổn định làm `getType` nếu không có lý do tương thích.
+**Never encode schema versions using secret data** or unstable internal class names as `getType` without compatibility justification.
 
-## 12. Quan sát thay đổi bằng JMX local và remote
+## 12. Observing changes via local and remote JMX
 
 ### Local JMX
 
-`ManagementFactory.getPlatformMBeanServer()` trả server trong JVM. Đăng ký MXBean rồi dùng JMX API trực tiếp như chương trình số 1 giúp test nhanh, không mở TCP port và không yêu cầu cấu hình RMI. Một môi trường dev có thể dùng công cụ hỗ trợ JMX/JConsole để xem MBeans nếu JVM được cấu hình và cho phép attach; không nên dựa vào UI như một phần của test có tính quyết định.
+`ManagementFactory.getPlatformMBeanServer()` returns the in-JVM server. Registering MXBeans and calling JMX APIs directly as in Program #1 enables fast local tests with no TCP ports or RMI configuration. Developers can inspect MBeans using JConsole/JMC if JVM attach is configured and permitted, though UIs should not be part of deterministic automated tests.
 
 ### Remote JMX
 
-Qua `MBeanServerConnection` hoặc JMX connector, một công cụ ngoài process có thể đọc attributes, gọi operations và đăng ký notifications nếu được cấp quyền. **Đây là bề mặt tấn công nhạy cảm**: một MXBean có operation `stop` có thể bị lạm dụng để tắt dịch vụ.
+Over an `MBeanServerConnection` or JMX connector, external tools can read attributes, invoke operations, and subscribe to notifications when authorized. **This is a sensitive attack surface**: an MXBean exposing `stop()` could be abused to shut down the service.
 
-Đối với remote:
-- Bắt buộc authentication mạnh, authorization phù hợp và transport encryption/TLS;
-- Giới hạn firewall/bind address, không mở remote RMI/JMX công khai;
-- Phân quyền **read-only monitoring** khác **mutating management operations**;
-- Đảm bảo secrets/notification payload được redact;
-- Xử lý reconnect, reconnect gaps, timeouts và connector lifecycle;
-- Không sao chép hướng dẫn mở JMX **không xác thực** để “test nhanh” trên máy production.
+For remote access:
+- Require strong authentication, proper authorization, and transport encryption/TLS;
+- Restrict firewall/bind addresses; never expose remote RMI/JMX publicly;
+- Separate **read-only monitoring** roles from **mutating management operation** roles;
+- Ensure secrets and notification payloads are redacted;
+- Handle reconnects, reconnect gaps, timeouts, and connector lifecycles;
+- Never copy instructions disabling JMX **authentication** for “quick testing” onto production machines.
 
-Nếu tạo `JMX.newMXBeanProxy(connection,name,ServiceMXBean.class,true)`, overload bật hỗ trợ `NotificationEmitter` ở proxy khi nguồn thực sự hỗ trợ, khác với proxy mặc định. Chương trình chính cố ý dùng `MBeanServer.addNotificationListener` trực tiếp để người học nhìn rõ nguồn đăng ký và dễ dọn.
+Calling `JMX.newMXBeanProxy(connection,name,ServiceMXBean.class,true)` uses the overload enabling `NotificationEmitter` on the proxy when the target supports it, unlike the default proxy. The main program intentionally uses `MBeanServer.addNotificationListener` directly so subscription ownership and cleanup remain explicit.
 
-## 13. Quan sát thay đổi trạng thái so với monitoring bằng metrics
+## 13. State-change observation vs. metrics monitoring
 
-Dùng notification cho **tín hiệu**:
+Use notifications as **signals**:
 
 ~~~text
 State STARTING -> RUNNING
@@ -665,179 +665,179 @@ Notification: type=jmx.attribute.change, attribute=State,
 old=STARTING, new=RUNNING, source=...
 ~~~
 
-Dùng polling/snapshot cho **current state**, và metrics cho **đo lường theo thời gian**:
+Use polling/snapshots for **current state**, and metrics for **measurements over time**:
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 | --- | --- |
-| Đọc state hiện tại | MXBean getter |
-| Biết có một thay đổi vừa xảy ra | JMX Notification |
-| Biết bao nhiêu transitions trong 5 phút | Metric counter/histogram |
-| Theo dõi thời gian ở trạng thái unhealthy | Timers/gauges và tracing |
-| Xác định mọi thay đổi để audit pháp lý | Durable audit log/event store |
-| Khôi phục đúng state sau reconnect | Read current state + version/snapshot |
-| Tái phát tất cả missed events | Durable broker/log, không phải JMX Notification thuần |
+| Read current state | MXBean getter |
+| Learn that a change just occurred | JMX Notification |
+| Count how many transitions happened in 5 minutes | Metric counter/histogram |
+| Track time spent in unhealthy state | Timers/gauges and tracing |
+| Record every change for legal audit | Durable audit log/event store |
+| Recover accurate state after reconnect | Read current state + version/snapshot |
+| Replay all missed events | Durable broker/log, not raw JMX Notification |
 
-Không coi notification là hệ thống lưu trạng thái lâu dài. Những transitions quan trọng cho recovery cần được commit vào database/outbox/event journal cùng nghiệp vụ. Notification được phát sau đó để monitoring có latency thấp; nếu phát không thành công, nguồn dữ liệu authoritative vẫn đúng.
+Never treat notifications as persistent state storage. Transitions critical for recovery must be committed to a database, outbox, or event journal alongside business work. Notifications fire afterwards for low-latency observability; even if delivery fails, the authoritative source remains accurate.
 
-## 14. Security và concurrency: những giới hạn không thể bỏ qua
+## 14. Security and concurrency: non-negotiable boundaries
 
-### Event có thể reorder
+### Events can reorder
 
-Ví dụ service có hai concurrent threads:
-1. Thread A commit `STOPPED→RUNNING` version 5 và rời lock.
-2. Thread B commit `RUNNING→STOPPED` version 6.
-3. Thread B gọi `sendNotification(version=6)` trước A.
-4. Thread A gọi `sendNotification(version=5)` sau.
+Suppose a service has two concurrent threads:
+1. Thread A commits `STOPPED→RUNNING` version 5 and exits the lock.
+2. Thread B commits `RUNNING→STOPPED` version 6.
+3. Thread B calls `sendNotification(version=6)` before A.
+4. Thread A calls `sendNotification(version=5)` afterwards.
 
-Nếu dashboard áp event vào state theo **arrival order**, nó có thể hiển thị RUNNING dù current state là STOPPED. Đây là lý do dùng version và chọn xử lý event cũ/lại trễ, đồng thời có snapshot reconciliation.
+If a dashboard applies events strictly by **arrival order**, it can show `RUNNING` when the true state is `STOPPED`. That is why you attach versions, handle stale/out-of-order events, and reconcile via snapshots.
 
-Muốn bảo đảm ordering per emitter, có thể dùng một **serial event dispatcher**, bảo đảm enqueue theo commit order; nhớ giới hạn queue và có chiến lược xử lý overload. Một serial Executor được cấu hình không tự đủ nếu **việc submit** vào executor còn có thể reorder giữa nhiều threads.
+To enforce per-emitter ordering, use a **serial event dispatcher** enqueuing in commit order, with bounded queues and overload handling. Simply configuring a serial `Executor` is insufficient if **submission** into that executor can still race across threads.
 
-### Thời điểm event và nghiệp vụ
+### Event timing and business logic
 
-- **Không phát trước commit:** có thể thông báo trạng thái chưa tồn tại.
-- **Không gửi dưới lock quá rộng:** listener chậm hoặc gọi lại nguồn gây lock contention.
-- **Không cho listener lỗi phá state mutation:** nguồn dữ liệu có thẩm quyền phải độc lập.
-- **Không gửi toàn bộ cấu hình nhạy cảm:** chỉ cung cấp field names hoặc redacted values.
-- **Không để event trở thành permission check:** consumer có thể bỏ lỡ event; server vẫn phải áp quyền hiện hành.
+- **Never emit before commit:** observers may see a state that never existed.
+- **Never emit while holding broad locks:** slow or re-entrant listeners cause lock contention.
+- **Never let listener failures abort state mutations:** the authoritative source must stay independent.
+- **Never emit entire sensitive configs:** include only field names or redacted values.
+- **Never treat events as permission checks:** consumers can drop events; the server must still enforce current authorization.
 
-Với updates qua database, JMX MBean nên đọc state từ service/repository; notification phát **sau transaction commit** hoặc từ transactional outbox, tránh ghi trạng thái hai nơi không đồng bộ.
+For database-backed updates, MXBeans should read state from the service/repository; emit notifications **after transaction commit** or from a transactional outbox rather than writing state to two unsynchronized places.
 
-### Sequence, timestamp, runtime lifecycle
+### Sequence, timestamp, and runtime lifecycle
 
-- Sequence number phải tăng trong một emitter nếu contract yêu cầu, thường dùng `AtomicLong` hoặc increment trong synchronized block.
-- Event timestamp từ `System.currentTimeMillis()` phụ thuộc wall clock và có thể nhảy; không dùng nó cho duration chính xác hoặc total ordering trên nhiều máy.
-- Một ObjectName có thể được đăng ký lại sau restart. Không giả version 1 của instance mới nối tiếp version 99 của instance cũ.
-- Listener mới không nhận lịch sử notifications trước khi đăng ký.
-- Khi unregistration/deregistration, dọn listener và reconnect; nếu cần phát hiện MBean xuất hiện trở lại, dùng `MBeanServerDelegate` notifications và query names.
+- Sequence numbers should increase per emitter when required by contract, typically via `AtomicLong` or inside a synchronized block.
+- Event timestamps from `System.currentTimeMillis()` depend on wall clocks and can jump; never use them for precise durations or cross-machine total ordering.
+- An `ObjectName` can be re-registered after a restart. Never assume version 1 of a new instance continues from version 99 of an old instance.
+- Newly attached listeners do not receive historical notifications emitted before registration.
+- Upon unregistration/deregistration, clean up listeners and reconnect; to detect an MBean reappearing, combine `MBeanServerDelegate` notifications with `queryNames`.
 
-## 15. Lỗi phổ biến, triệu chứng và cách sửa
+## 15. Common mistakes, symptoms, and fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ triển khai `ServiceMXBean` mà không dùng broadcaster | Không có notification | Implement `NotificationEmitter`/`NotificationBroadcasterSupport` |
-| Setter đổi field nhưng không gọi `sendNotification` | Listener không nhận | Phát sau state change thành công |
-| Phát cả khi newValue == oldValue | Event spam/metrics sai | Xác định rõ “thay đổi thực” |
-| Không khai báo `MBeanNotificationInfo` | JMX client khó khám phá event types | Công bố metadata đúng |
-| Dùng Java class name làm `type` tùy tiện | Client không nhận ra event | Dùng contract type ổn định |
-| Không xét `getAttributeName` | Listener xử lý nhầm thuộc tính | Filter đúng type và attribute |
-| Nhầm `NotificationFilterSupport` là exact-match | Nhận cả type prefix mở rộng | Dùng predicate `equals` khi cần |
-| Dùng `Notification` thường nhưng cast thẳng `AttributeChangeNotification` | `ClassCastException` | Kiểm type và `instanceof` |
-| Không gỡ listener | Memory leak/duplicate callbacks | remove trong finally |
-| Gỡ listener với filter/handback khác | ListenerNotFoundException hoặc không gỡ | Giữ object references đăng ký |
-| Dùng `ArrayList` khi dispatch async | Data race/corruption | Thread-safe queue/collection |
-| Callback gửi request mạng chậm | Block thread thay đổi state | Async bounded queue + timeouts |
-| Gửi notification trước commit | Observer thấy trạng thái chưa tồn tại | Commit trước, emit sau |
-| Gửi ngoài lock rồi coi arrival order là commit order | State có thể hiển thị ngược | Version/snapshot/serial dispatch |
-| Chỉ dựa notification để xác định current state | Mất đồng bộ khi thiếu events | Poll/resync version |
-| Xem sequence là global unique | Trùng qua restart/emitters | Thêm source/lifecycle identity |
-| Chỉ dùng `System.currentTimeMillis` để sort | Clock drift/ties | Per-source sequence, version/monotonic clock |
-| UserData là object nội bộ khó serialize | Remote client không decode được | Simple types/CompositeData/schema |
-| UserData chứa secret/PII | Rò rỉ qua monitoring | Redact + least privilege |
-| Xem `MemoryMXBean` phát mọi lần heap tăng | Lỗi logic, nhiều misses | Chỉ threshold crossing có điều kiện |
-| Cố gọi System.gc để tạo notification | Hiệu năng xấu, behavior không bảo đảm | Config threshold và monitoring đúng |
-| Remote JMX không có auth/TLS | Lộ operations/metrics, có thể control JVM | Authenticated encrypted management network |
-| Nhầm MBeanServerDelegate event là State change | Cập nhật dashboard sai | Tách registration/unregistration và AttributeChange |
-| Quên unregisterMBean trong demo | Name collision khi chạy lại | finally + unregister |
-| Coi notification như Kafka/exactly-once | Mất dữ liệu audit | Durable broker/event store riêng |
+| Only implementing `ServiceMXBean` without a broadcaster | No notifications emitted | Implement `NotificationEmitter`/`NotificationBroadcasterSupport` |
+| Setter updates field without calling `sendNotification` | Listeners receive nothing | Emit after successful state change |
+| Emitting even when `newValue == oldValue` | Event spam / skewed metrics | Define “real change” strictly |
+| Omitting `MBeanNotificationInfo` | JMX clients cannot discover event types | Advertise proper metadata |
+| Using arbitrary Java class names as `type` | Clients fail to recognize events | Use stable contract type strings |
+| Ignoring `getAttributeName` | Listener processes wrong attributes | Filter by both type and attribute |
+| Assuming `NotificationFilterSupport` is exact-match | Matches extended prefix types too | Use an `equals` predicate when needed |
+| Casting plain `Notification` directly to `AttributeChangeNotification` | `ClassCastException` | Check type and `instanceof` |
+| Not removing listeners | Memory leaks / duplicate callbacks | Remove in `finally` |
+| Removing listener with mismatched filter/handback | `ListenerNotFoundException` or leaked registration | Retain registered object references |
+| Using `ArrayList` with async dispatch | Data races / corruption | Thread-safe queue/collection |
+| Callback makes slow network requests | Blocks state-mutating threads | Async bounded queue + timeouts |
+| Emitting before commit | Observer sees uncommitted state | Commit first, emit after |
+| Emitting outside lock and trusting arrival order | UI shows inverted state order | Use versions, snapshots, or serial dispatch |
+| Relying solely on notifications for current state | Desyncs when events drop | Poll/resync by version |
+| Treating sequence as globally unique | Collides across restarts/emitters | Combine with source/lifecycle identity |
+| Sorting solely by `System.currentTimeMillis` | Clock drift / ties | Per-source sequence, version, monotonic clock |
+| Putting hard-to-serialize internal objects in `userData` | Remote clients fail to decode | Simple types / `CompositeData` / schema |
+| Putting secrets/PII in `userData` | Leaks via monitoring | Redact + least privilege |
+| Expecting `MemoryMXBean` to fire on every heap growth | Logic bug, missed expectations | Fires only on supported threshold crossings |
+| Calling `System.gc()` to force notifications | Poor performance, non-deterministic | Configure thresholds and proper monitoring |
+| Remote JMX without auth/TLS | Exposes metrics/ops and JVM control | Authenticated, encrypted management network |
+| Mistaking `MBeanServerDelegate` event for a `State` change | Corrupts dashboard state | Separate registration/unregistration from `AttributeChange` |
+| Forgetting `unregisterMBean` in demos | Name collisions on re-runs | `finally` + `unregisterMBean` |
+| Treating notifications like Kafka / exactly-once | Lost audit records | Separate durable broker/event store |
 
-## 16. Checklist kiểm thử một MXBean có notifications
+## 16. Testing checklist for an MXBean with notifications
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Interface name kết thúc MXBean hoặc dùng @MXBean | JMX nhận đúng MXBean |
-| Register với ObjectName duy nhất | Server.isRegistered == true |
-| MBeanInfo.getNotifications | Type jmx.attribute.change được công bố |
-| Lúc mới tạo, getState | State xác định và version 0 |
-| Register listener/filter/handback | Không ném exception |
-| Operation tạo change STOPPED→RUNNING | Một AttributeChangeNotification |
-| Repeat operation khi RUNNING | Không tạo change notification mới |
-| Operation đổi RUNNING→STOPPED | Một notification thứ hai |
-| Event type | Bằng AttributeChangeNotification.ATTRIBUTE_CHANGE |
-| Event attribute name/type | State/java.lang.String |
-| Old/new values | Khớp đúng before/after |
-| Event source | Đúng ObjectName/emitter |
-| Event sequence | Tăng theo design |
-| UserData version | Giải mã/cast đúng Long |
-| Listener handback | Đúng object do subscriber cung cấp |
-| Filter không match | Không deliver event |
-| Remove exact listener/filter/handback | Không nhận thêm notification |
-| Remove listener khi không tồn tại | Xử lý ListenerNotFoundException có chủ đích |
-| Bean vẫn đổi state khi không listener | State/version vẫn cập nhật |
-| Unregister MBean | MBeanServer.isRegistered == false |
-| Multiple emitters cùng type | Phân biệt qua ObjectName |
-| Concurrent state updates | Consistent old/new/version; xử lý reorder |
-| Slow listener | Không làm block critical state operations |
-| Async executor shutdown | Không leak threads hoặc mất events không báo |
-| Remote JMX disconnected | Reconnect và resync snapshot |
-| Source restarted | Không trộn sequence của instance mới |
-| MemoryMXBean threshold support | Kiểm support flags trước khi set |
-| Memory notification userData | CompositeData → MemoryNotificationInfo |
-| MXBean notification chứa PII | Không lộ qua logs/remote connector |
-| Remote permissions | Monitor không có quyền gọi mutating operations |
+| Interface ends with `MXBean` or uses `@MXBean` | JMX recognizes it as an MXBean |
+| Register with unique `ObjectName` | `server.isRegistered == true` |
+| `MBeanInfo.getNotifications` | Advertises `jmx.attribute.change` |
+| Initial `getState` | Deterministic initial state and version 0 |
+| Register listener/filter/handback | No exception thrown |
+| Operation transitions `STOPPED→RUNNING` | One `AttributeChangeNotification` |
+| Repeated operation while `RUNNING` | No new change notification emitted |
+| Operation transitions `RUNNING→STOPPED` | Second notification emitted |
+| Event type | Equals `AttributeChangeNotification.ATTRIBUTE_CHANGE` |
+| Event attribute name/type | `State` / `java.lang.String` |
+| Old/new values | Match exact before/after values |
+| Event source | Matches emitter `ObjectName` |
+| Event sequence | Increments per design |
+| `userData` version | Decodes/casts cleanly as `Long` |
+| Listener handback | Matches subscriber-provided object |
+| Non-matching filter | Event is not delivered |
+| Exact listener/filter/handback removal | Receives no further notifications |
+| Removing non-existent listener | Handles `ListenerNotFoundException` intentionally |
+| Bean still mutates state without listeners | State/version continue updating |
+| Unregister MBean | `MBeanServer.isRegistered == false` |
+| Multiple emitters of same type | Distinguished by `ObjectName` |
+| Concurrent state updates | Consistent old/new/version; handles reordering |
+| Slow listener | Does not stall critical state operations |
+| Async executor shutdown | No leaked threads or silent event loss |
+| Remote JMX disconnected | Reconnects and resyncs snapshot |
+| Source restarted | Does not mix sequences with new instance |
+| `MemoryMXBean` threshold support | Checks support flags before setting |
+| Memory notification `userData` | `CompositeData` → `MemoryNotificationInfo` |
+| MXBean notification containing PII | Never leaked to logs/remote connectors |
+| Remote permissions | Monitors lack permission to invoke mutating operations |
 
-**Test chỉ kiểm callback count chưa đủ:** phải kiểm **type, attribute, source, old/new values, sequence và handback**. Nếu dùng JMX remote, bổ sung test ACL/TLS/connection loss/reconnect, và hiệu năng khi hàng trăm events/second.
+**Testing only callback counts is insufficient:** verify **type, attribute, source, old/new values, sequence, and handback**. For remote JMX, add tests for ACLs, TLS, disconnects/reconnects, and throughput at hundreds of events/second.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-check quiz
 
-1. **Notification trong JMX là gì?** Sự kiện do MBean/MXBean phát cho listeners đã đăng ký.
-2. **MXBean có tự phát notification khi getter đổi không?** Không.
-3. **Dùng class nào để dễ phát notification?** `NotificationBroadcasterSupport`.
-4. **Emitter có interface nào?** `NotificationEmitter`, mở rộng `NotificationBroadcaster`.
-5. **Tại sao cần `getNotificationInfo`?** Công bố metadata sự kiện cho clients.
-6. **Đăng ký listener từ ngoài MBean instance?** `MBeanServer.addNotificationListener`.
-7. **Gỡ đúng đăng ký?** `removeNotificationListener(name,listener,filter,handback)`.
-8. **Filter dùng để làm gì?** Chỉ nhận notification types/attributes cần quan sát.
-9. **Handback là gì?** Context do subscriber đặt, được trả cho callback.
-10. **Notification.getType khác getSource thế nào?** Type là loại event; source là nguồn phát.
-11. **AttributeChangeNotification chứa gì ngoài Notification?** AttributeName/Type và Old/NewValue.
-12. **Tên type attribute change hiện hành?** `jmx.attribute.change`.
-13. **Số thứ tự do ai cấp?** Emitter/application contract, không phải JMX tự đảm bảo.
-14. **Timestamp có tạo total order phân tán không?** Không.
-15. **Phát event trước hay sau commit state?** Sau commit.
-16. **Nhận trễ hoặc thiếu event thì làm gì?** Poll/resync current state + version.
-17. **Có guarantee replay cho listener mới không?** Không.
-18. **NotificationBroadcasterSupport dispatch mặc định thế nào?** Đồng bộ.
-19. **Một listener chậm có ảnh hưởng nguồn không?** Có thể, nếu dispatch sync.
-20. **Khi đổi sang async executor có thể dùng ArrayList không?** Cần thread-safe coordination.
-21. **Có thể reorder khi hai threads send ngoài lock không?** Có.
-22. **Server đăng ký MBean có phát AttributeChangeNotification không?** Không tự động; delegate phát event registration riêng.
-23. **ObjectName của MBeanServerDelegate là gì?** `JMImplementation:type=MBeanServerDelegate`.
-24. **MemoryMXBean phát notification khi nào?** Khi các memory thresholds được hỗ trợ và điều kiện vượt ngưỡng xảy ra.
-25. **Memory notification userData có kiểu gì?** `CompositeData`, chuyển bằng `MemoryNotificationInfo.from`.
-26. **Có nên ép JVM full heap để lấy event?** Không.
-27. **MXBean interface dùng Open Types ở đâu?** Attributes/operations qua JMX.
-28. **Notification userData tùy biến có tự Open-Type map mọi object không?** Không.
-29. **Sequence number có thể reset qua restart không?** Có.
-30. **Notification có thay durable audit log không?** Không.
-31. **Remote JMX cần gì?** Authentication, authorization, TLS, network isolation.
-32. **Chứng minh current state từ đâu?** Getter/snapshot authoritative, không phải event history giả định.
-33. **Sao cần finally khi add listener?** Tránh leaks và callback không mong muốn sau shutdown.
-34. **Hai listeners có dùng cùng callback được không?** Có thể đăng ký nhiều lần; cần quản lý removal.
-35. **Có nên log toàn bộ userData không?** Không nếu chứa dữ liệu nhạy cảm.
-36. **Vì sao notification tốt hơn polling trong vài tình huống?** Độ trễ quan sát thấp và ít request liên tục.
-37. **Vì sao polling vẫn quan trọng?** Khởi tạo, reconnect, recovery và kiểm trạng thái cuối.
-38. **MXBean proxy có giúp nhận event tự động không?** Proxy mặc định để gọi attributes/operations; subscription cần cơ chế emitter/server và cấu hình thích hợp.
-39. **Một consumer cần biết schema type nào?** Type, source, attribute, old/new, version, userData.
-40. **MBeanServerNotification dùng làm gì?** Phát hiện MBeans được register/unregister, không phải value change.
+1. **What is a JMX Notification?** An event emitted by an MBean/MXBean to registered listeners.
+2. **Does an MXBean emit notifications automatically when a getter changes?** No.
+3. **Which base class simplifies emitting notifications?** `NotificationBroadcasterSupport`.
+4. **Which interface does an emitter implement?** `NotificationEmitter`, extending `NotificationBroadcaster`.
+5. **Why implement `getNotificationInfo`?** To advertise event metadata to clients.
+6. **How to register a listener from outside the MBean instance?** `MBeanServer.addNotificationListener`.
+7. **How to remove a specific registration?** `removeNotificationListener(name,listener,filter,handback)`.
+8. **What is a filter for?** Receiving only relevant notification types/attributes.
+9. **What is handback?** Subscriber-supplied context passed back to the callback.
+10. **How does `Notification.getType` differ from `getSource`?** Type classifies the event; source identifies the emitter.
+11. **What does `AttributeChangeNotification` add beyond `Notification`?** `AttributeName`/`Type` and `Old`/`NewValue`.
+12. **What is the standard attribute-change type string?** `jmx.attribute.change`.
+13. **Who assigns the sequence number?** The emitter/application contract; JMX does not guarantee it automatically.
+14. **Do timestamps establish distributed total order?** No.
+15. **Should events be emitted before or after committing state?** After committing.
+16. **What should you do when events arrive late or are missed?** Poll/resync current state + version.
+17. **Is replay guaranteed for newly registered listeners?** No.
+18. **How does `NotificationBroadcasterSupport` dispatch by default?** Synchronously.
+19. **Can a slow listener affect the emitter?** Yes, under synchronous dispatch.
+20. **When switching to an async executor, is `ArrayList` safe?** Thread-safe coordination is required.
+21. **Can events reorder when two threads send outside a lock?** Yes.
+22. **Does registering an MBean emit an `AttributeChangeNotification`?** Not automatically; the delegate emits separate registration events.
+23. **What is the `ObjectName` of `MBeanServerDelegate`?** `JMImplementation:type=MBeanServerDelegate`.
+24. **When does `MemoryMXBean` emit notifications?** When supported memory thresholds are configured and crossed.
+25. **What type is `userData` on memory notifications?** `CompositeData`, decoded via `MemoryNotificationInfo.from`.
+26. **Should you force the JVM heap full to trigger events?** No.
+27. **Where does an MXBean interface use Open Types?** Attributes/operations across JMX.
+28. **Does custom notification `userData` automatically Open-Type map every object?** No.
+29. **Can sequence numbers reset across restarts?** Yes.
+30. **Do notifications replace a durable audit log?** No.
+31. **What does remote JMX require?** Authentication, authorization, TLS, and network isolation.
+32. **Where is current state proven from?** Authoritative getters/snapshots, not assumed event history.
+33. **Why use `finally` when adding listeners?** To avoid leaks and unwanted callbacks after shutdown.
+34. **Can two listeners reuse the same callback?** Yes, multiple registrations are allowed; track removal properly.
+35. **Should full `userData` always be logged?** Not if it may contain sensitive data.
+36. **Why can notifications beat polling in certain cases?** Lower observation latency and fewer continuous requests.
+37. **Why does polling remain important?** Initialization, reconnects, recovery, and verifying final state.
+38. **Does an MXBean proxy receive events automatically?** Proxies default to attribute/operation calls; subscriptions require emitter/server setup and configuration.
+39. **Which schema fields should a consumer know?** Type, source, attribute, old/new, version, and `userData`.
+40. **What is `MBeanServerNotification` used for?** Detecting MBean registrations/unregistrations, not value changes.
 
-## 18. Tài liệu chính thức còn áp dụng
+## 18. Current official documentation
 
-- [Java SE 25 — javax.management.Notification](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/Notification.html): type/source/sequence/timestamp/message/userData.
-- [Java SE 25 — AttributeChangeNotification](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/AttributeChangeNotification.html): old/new values và `ATTRIBUTE_CHANGE`.
-- [Java SE 25 — NotificationBroadcasterSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationBroadcasterSupport.html): `sendNotification`, metadata, default synchronous dispatch, Executor.
-- [Java SE 25 — NotificationListener](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationListener.html): callback và handback.
+- [Java SE 25 — javax.management.Notification](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/Notification.html): type/source/sequence/timestamp/message/`userData`.
+- [Java SE 25 — AttributeChangeNotification](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/AttributeChangeNotification.html): old/new values and `ATTRIBUTE_CHANGE`.
+- [Java SE 25 — NotificationBroadcasterSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationBroadcasterSupport.html): `sendNotification`, metadata, default synchronous dispatch, `Executor`.
+- [Java SE 25 — NotificationListener](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationListener.html): callback and handback.
 - [Java SE 25 — NotificationEmitter](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationEmitter.html): register/remove overloads.
 - [Java SE 25 — NotificationFilter](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationFilter.html): filter contract.
 - [Java SE 25 — NotificationFilterSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/NotificationFilterSupport.html): prefix-based type filter.
-- [Java SE 25 — MBeanNotificationInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanNotificationInfo.html): metadata phát notifications.
+- [Java SE 25 — MBeanNotificationInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanNotificationInfo.html): notification metadata.
 - [Java SE 25 — MBeanServer](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanServer.html): register/unregister/listener/metadata/query operations.
-- [Java SE 25 — JMX](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/JMX.html): MXBean proxy và `isMXBeanInterface`.
-- [Java SE 25 — MBeanServerNotification](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanServerNotification.html): registration/unregistration notification.
-- [Java SE 25 — MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): platform MXBean có notification threshold.
-- [Java SE 25 — MemoryNotificationInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryNotificationInfo.html): `CompositeData` payload và threshold types.
-- [Java SE 25 — MemoryPoolMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html): kiểm khả năng threshold monitoring.
-- [Oracle Java SE 25 — JMX Guide](https://docs.oracle.com/en/java/javase/25/jmx/java-management-extensions-guide.pdf): triển khai notifications, broadcaster, listeners, JMX monitoring.
-- [Oracle Java SE 25 — Management and Monitoring](https://docs.oracle.com/en/java/javase/25/management/): hướng dẫn quản lý/monitoring JVM hiện đại.
+- [Java SE 25 — JMX](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/JMX.html): MXBean proxy and `isMXBeanInterface`.
+- [Java SE 25 — MBeanServerNotification](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/javax/management/MBeanServerNotification.html): registration/unregistration notifications.
+- [Java SE 25 — MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): platform MXBean with threshold notifications.
+- [Java SE 25 — MemoryNotificationInfo](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryNotificationInfo.html): `CompositeData` payload and threshold types.
+- [Java SE 25 — MemoryPoolMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html): checking threshold monitoring support.
+- [Oracle Java SE 25 — JMX Guide](https://docs.oracle.com/en/java/javase/25/jmx/java-management-extensions-guide.pdf): implementing notifications, broadcasters, listeners, and JMX monitoring.
+- [Oracle Java SE 25 — Management and Monitoring](https://docs.oracle.com/en/java/javase/25/management/): modern JVM management and monitoring guide.
 
-**Kết luận:** MXBean exposes current state và operations; `NotificationBroadcasterSupport` + `AttributeChangeNotification` cho phép phát tín hiệu khi state thực sự thay đổi. Listener đăng ký qua `MBeanServer` với filter và handback; metadata trong `MBeanNotificationInfo` giúp JMX tools khám phá event type. Sequence/version cần được thiết kế rõ, phát sau commit và tránh callback blocking. **Notification không thay current-state snapshot, không bảo đảm replay/đúng một lần**, nên luôn có polling/resync khi khởi tạo hoặc reconnect. Với platform MXBeans như `MemoryMXBean`, chỉ nghe các threshold notifications phù hợp support và giải mã `CompositeData` đúng API — tất cả là kiến thức vẫn áp dụng cho Java 17+ hiện nay.
+**Conclusion:** MXBeans expose current state and operations; `NotificationBroadcasterSupport` + `AttributeChangeNotification` emit signals when state actually changes. Listeners subscribe through `MBeanServer` with filters and handbacks; `MBeanNotificationInfo` metadata helps JMX tools discover event types. Sequence/version contracts must be designed explicitly, emitted after commit, and kept free of blocking callbacks. **Notifications do not replace current-state snapshots and do not guarantee replay or exactly-once delivery**, so always poll/resync on startup or reconnect. For platform MXBeans like `MemoryMXBean`, listen only to supported threshold notifications and decode `CompositeData` via the proper API—all of which remains fully applicable in Java 17+ today.

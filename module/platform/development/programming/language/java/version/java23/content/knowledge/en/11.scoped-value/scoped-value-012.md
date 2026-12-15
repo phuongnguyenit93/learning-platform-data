@@ -1,35 +1,35 @@
-# Giữ dữ liệu ngữ cảnh nhỏ, rõ chủ sở hữu và dễ kiểm thử
+# Keeping Contextual Data Small, Clearly Owned, and Easy to Test
 
-`ScopedValue` giúp truyền dữ liệu ngữ cảnh qua nhiều tầng lời gọi mà không phải thêm tham số vào mọi phương thức trung gian. Tuy nhiên, nếu gom quá nhiều dữ liệu vào một context, công khai key cho toàn ứng dụng hoặc bind ở một phạm vi không rõ ràng, code sẽ khó hiểu và khó kiểm thử giống như khi dùng một biến toàn cục.
+`ScopedValue` makes it easy to pass contextual data across multiple call layers without adding parameters to every intermediate method. However, if you pack too much data into one context, expose keys across the whole application, or bind at an unclear scope, code becomes hard to understand and test—just like using a global variable.
 
-Một cách dùng dễ duy trì là giữ context nhỏ và bất biến, gom những giá trị luôn đi cùng nhau vào một `record`, giới hạn quyền truy cập key, và bind context tại ranh giới của một thao tác nghiệp vụ. Các tầng bên dưới chỉ đọc dữ liệu cần thiết. Khi `run()` hoặc `call()` kết thúc, binding tự động được khôi phục, kể cả khi có ngoại lệ.
+A maintainable approach is to keep the context small and immutable, group values that always travel together into a `record`, restrict key access, and bind the context at the boundary of a business operation. Lower layers only read the data they need. When `run()` or `call()` finishes, the binding is automatically restored, even when an exception occurs.
 
-`ScopedValue` là API ổn định từ Java 25 theo JEP 506 và tiếp tục ổn định trong JDK 27. Bài viết dùng API hiện hành `ScopedValue.where(...).run(...)` và `ScopedValue.where(...).call(...)`; không dùng các phương thức preview cũ như `runWhere()` hoặc `callWhere()`.
+`ScopedValue` has been a stable API since Java 25 under JEP 506 and remains stable in JDK 27. This article uses the current API `ScopedValue.where(...).run(...)` and `ScopedValue.where(...).call(...)`; it does not use old preview methods such as `runWhere()` or `callWhere()`.
 
-## 1. Vì sao context cần nhỏ và có ranh giới rõ?
+## 1. Why does context need to be small and well-bounded?
 
-Trong một yêu cầu web, nhiều tầng có thể cần một số thông tin chung:
+In a web request, multiple layers may need a few shared pieces of information:
 
-- `requestId` để ghi log và liên kết trace.
-- `tenantId` để chọn phạm vi dữ liệu.
-- `userId` hoặc principal để ghi audit.
-- Locale để định dạng thông báo.
+- `requestId` for logging and trace correlation.
+- `tenantId` for scoping data access.
+- `userId` or principal for audit logging.
+- Locale for formatting messages.
 
-Những giá trị này có thể cần đến ở một tầng sâu, dù các phương thức trung gian không trực tiếp sử dụng chúng. Đây là trường hợp phù hợp với `ScopedValue`.
+These values may be needed in a deep layer even though intermediate methods do not use them directly. This is a natural fit for `ScopedValue`.
 
-Ngược lại, không nên đưa mọi thứ liên quan đến request vào một context lớn. Ví dụ, một `HttpServletRequest`, đối tượng transaction mutable, repository, service, toàn bộ entity graph hoặc một cache lớn thường có vòng đời và quyền sở hữu riêng. Bind chúng chỉ để tránh truyền tham số sẽ khiến context trở thành một kho trạng thái khó kiểm soát.
+Conversely, avoid putting everything related to a request into one large context. For example, an `HttpServletRequest`, a mutable transaction object, a repository, a service, a full entity graph, or a large cache typically has its own lifecycle and ownership. Binding them solely to avoid passing parameters turns the context into an unruly state bag.
 
-Một context tốt nên trả lời được ba câu hỏi:
+A good context should answer three questions:
 
-1. **Dữ liệu nào thực sự cần truyền ngầm?** Chỉ giữ metadata cần thiết ở nhiều tầng.
-2. **Ai tạo và bind dữ liệu?** Thường là request boundary hoặc application service bắt đầu thao tác.
-3. **Khi nào dữ liệu hết hiệu lực?** Khi thao tác được truyền vào `run()` hoặc `call()` kết thúc.
+1. **Which data truly needs implicit propagation?** Keep only metadata required across multiple layers.
+2. **Who creates and binds the data?** Usually the request boundary or the application service starting the operation.
+3. **When does the data expire?** When the operation passed to `run()` or `call()` completes.
 
-Nếu một giá trị chỉ được một hoặc hai phương thức sử dụng, tham số tường minh thường dễ đọc hơn. `ScopedValue` có ích khi dữ liệu đi qua nhiều tầng trung gian mà các tầng đó không cần khai báo lại tham số.
+If a value is used by only one or two methods, an explicit parameter is usually clearer. `ScopedValue` helps when data crosses many intermediate layers that do not need to re-declare the parameter.
 
-## 2. Gom các giá trị liên quan vào một record
+## 2. Grouping related values into a record
 
-Scoped Values được thiết kế để dùng với số lượng binding tương đối nhỏ. Nếu một nhóm giá trị luôn được truyền cùng nhau, hãy tạo một kiểu context có tên và bind một key duy nhất thay vì tạo một `ScopedValue` cho từng trường.
+Scoped Values are designed for a relatively small number of bindings. If a group of values is always passed together, create a named context type and bind a single key instead of creating one `ScopedValue` per field.
 
 ```java
 import java.util.Locale;
@@ -53,27 +53,27 @@ record RequestContext(
 }
 ```
 
-Record này gom các giá trị nhỏ, có ý nghĩa rõ ràng và thường cần đi cùng nhau trong một request. `Set.copyOf()` tạo bản sao không thể sửa đổi của tập quyền, tránh việc caller giữ một tham chiếu mutable rồi thay đổi nội dung sau khi context đã được tạo.
+This record groups small, well-defined values that normally travel together in a request. `Set.copyOf()` creates an unmodifiable copy of the permission set, preventing callers from retaining a mutable reference and altering contents after the context is built.
 
-`record` chỉ cung cấp tính bất biến nông (*shallow immutability*). Các thành phần kiểu `String` và `Locale` là bất biến; nếu một record chứa `List`, `Map`, mảng hoặc object mutable, cần sao chép phòng vệ hoặc chọn kiểu dữ liệu bất biến thích hợp. Không nên cho rằng khai báo `record` tự động làm mọi object bên trong trở nên bất biến.
+`record` provides only shallow immutability (*shallow immutability*). Components of type `String` and `Locale` are immutable; if a record contains a `List`, `Map`, array, or mutable object, make defensive copies or choose appropriate immutable data types. Do not assume declaring a `record` automatically makes every object inside immutable.
 
-### Chọn số lượng trường vừa đủ
+### Choosing the right number of fields
 
-| Nên đưa vào context | Nên giữ ngoài context |
+| Put in context | Keep outside context |
 | --- | --- |
-| Request ID, correlation ID | DTO nghiệp vụ lớn chỉ dùng ở một tầng |
-| Tenant ID, user ID đã xác thực | Toàn bộ HTTP request/response |
-| Locale hoặc timezone đã chọn | Entity graph hoặc collection lớn |
-| Metadata tracing bất biến | Connection, transaction hoặc session mutable |
-| Tập quyền đã chuẩn hóa và bất biến | Service, repository hoặc dependency injection container |
+| Request ID, correlation ID | Large business DTOs used in only one layer |
+| Tenant ID, authenticated user ID | Entire HTTP request/response |
+| Selected locale or timezone | Large entity graphs or collections |
+| Immutable tracing metadata | Mutable connections, transactions, or sessions |
+| Normalized, immutable permission set | Services, repositories, or dependency injection containers |
 
-Không cần tạo một `RequestContext` chung cho mọi loại tác vụ nếu các tác vụ có dữ liệu và vòng đời khác nhau. Có thể dùng những record nhỏ theo từng ranh giới, chẳng hạn `RequestContext`, `JobContext` hoặc `MessageContext`, để tên kiểu thể hiện đúng ý nghĩa.
+You do not need a single generic `RequestContext` for every kind of task if tasks have different data and lifecycles. You can use small records tailored per boundary, such as `RequestContext`, `JobContext`, or `MessageContext`, so type names convey clear meaning.
 
-## 3. Giữ key trong phạm vi sở hữu rõ ràng
+## 3. Keeping keys under clear ownership
 
-Một `ScopedValue` object vừa là key vừa là capability để đọc giá trị đang bind. Mã có quyền truy cập key mới gọi được `get()` trên key đó. Vì vậy, không nên công khai key cho toàn bộ ứng dụng nếu không cần thiết.
+A `ScopedValue` object is both the key and the capability to read the bound value. Only code with access to the key can call `get()` on it. Therefore, do not expose the key across the entire application unless necessary.
 
-Một mẫu đơn giản là đóng gói key và các thao tác truy cập trong một lớp:
+A simple pattern is to encapsulate the key and access operations within a single class:
 
 ```java
 import java.lang.ScopedValue;
@@ -104,13 +104,13 @@ final class RequestContextScope {
 }
 ```
 
-Key `CURRENT` là `private static final`. Mã bên ngoài lớp không thể tự bind một giá trị khác trực tiếp vào key; nó chỉ sử dụng các phương thức mà lớp chủ sở hữu cung cấp. Trong ứng dụng lớn, có thể giới hạn các phương thức `current()`, `callWith()` và `runWith()` ở package hoặc module phù hợp thay vì mặc định public.
+The `CURRENT` key is `private static final`. Code outside the class cannot bind another value directly to the key; it can only use the methods provided by the owning class. In large applications, you can restrict `current()`, `callWith()`, and `runWith()` to an appropriate package or module instead of making them public by default.
 
-Không nên trả key từ một getter công khai, lưu key trong registry toàn cục hoặc truyền key cho plugin không đáng tin cậy. Việc kiểm soát quyền truy cập key là một phần của thiết kế bảo mật, đặc biệt khi context chứa danh tính người dùng hoặc metadata tenant.
+Do not return the key from a public getter, store the key in a global registry, or pass the key to untrusted plugins. Controlling key access is part of security design, especially when the context holds user identity or tenant metadata.
 
-## 4. Bind tại ranh giới của thao tác
+## 4. Binding at the operation boundary
 
-Lớp nhận request hoặc application service bắt đầu use case thường là nơi phù hợp để tạo context. Sau đó, nó mở phạm vi bằng `callWith()` hoặc `runWith()`. Các tầng bên dưới chỉ đọc context khi thực sự cần.
+The layer receiving the request or the application service initiating a use case is typically the right place to construct the context. It then opens the scope with `callWith()` or `runWith()`. Lower layers read the context only when genuinely needed.
 
 ```java
 import java.util.Locale;
@@ -143,41 +143,41 @@ final class OrderService {
 }
 ```
 
-Trong ví dụ, `OrderEndpoint` sở hữu thời điểm bind context. `OrderService` đọc các trường cần thiết nhưng không thể thay đổi binding. `OrderDraft` vẫn được truyền bằng tham số vì đó là dữ liệu đầu vào trực tiếp của nghiệp vụ.
+In this example, `OrderEndpoint` owns when the context is bound. `OrderService` reads the fields it needs but cannot mutate the binding. `OrderDraft` is still passed as a parameter because it is the direct business input of the use case.
 
-Ranh giới này cũng giúp xác định rõ vòng đời. Khi `OrderService.create()` hoàn tất, `callWith()` khôi phục binding trước đó. Nếu đây là request ngoài cùng, key trở lại trạng thái chưa bind.
+This boundary also clarifies the lifecycle. When `OrderService.create()` completes, `callWith()` restores the previous binding. If this is the outermost request, the key returns to the unbound state.
 
-### Dùng `call()` hay `run()`?
+### Using `call()` or `run()`?
 
-- Dùng `call()` khi thao tác có kết quả cần trả về cho caller.
-- Dùng `run()` khi thao tác chỉ thực hiện công việc và không trả kết quả.
+- Use `call()` when the operation has a result to return to the caller.
+- Use `run()` when the operation only performs work and returns no result.
 
-`Carrier` do `where()` tạo ra là bất biến và an toàn luồng. Có thể nối nhiều binding bằng `.where(key, value)`. Tuy nhiên, bản thân việc tạo `Carrier` chưa mở phạm vi; binding chỉ có hiệu lực khi gọi `run()` hoặc `call()` trên carrier.
+The `Carrier` created by `where()` is immutable and thread-safe. You can chain multiple bindings with `.where(key, value)`. However, creating a `Carrier` does not open a scope by itself; bindings take effect only when `run()` or `call()` is called on the carrier.
 
-Không nên giữ một carrier chứa request context trong singleton hoặc cache dùng chung sau khi request kết thúc. Carrier có thể giữ tham chiếu đến các giá trị đã bind; giữ nó lâu hơn vòng đời nghiệp vụ có thể kéo dài thời gian giữ object không cần thiết.
+Avoid holding a carrier containing request context inside a singleton or shared cache after the request finishes. A Carrier can retain references to bound values; holding it past the business lifecycle can prolong object retention unnecessarily.
 
-## 5. Không dùng Scoped Value thay cho mọi tham số
+## 5. Do not use Scoped Value to replace every parameter
 
-Scoped Value là một dạng tham số ngầm định, nhưng không phải mọi dữ liệu đều nên trở thành context. Hãy phân biệt dữ liệu đầu vào trực tiếp với metadata xuyên tầng.
+Scoped Value is a form of implicit parameter, yet not all data should become context. Distinguish direct input data from cross-cutting metadata.
 
-| Loại dữ liệu | Cách truyền phù hợp |
+| Kind of data | Appropriate way to pass |
 | --- | --- |
-| `orderId` mà phương thức xử lý trực tiếp | Tham số phương thức |
-| `OrderDraft` là dữ liệu chính của use case | Tham số phương thức |
-| `requestId` cần cho logging ở nhiều tầng | Scoped Value |
-| `tenantId` được nhiều tầng dùng để giới hạn dữ liệu | Scoped Value hoặc tham số tường minh tùy ranh giới bảo mật |
-| Kết quả truy vấn cần trả về caller | Giá trị trả về hoặc kiểu kết quả |
-| Trạng thái mutable cần được nhiều tác vụ cập nhật | Thiết kế đồng bộ, aggregate hoặc storage riêng |
+| `orderId` that the method processes directly | Method parameter |
+| `OrderDraft` that is the primary input of the use case | Method parameter |
+| `requestId` needed for logging across many layers | Scoped Value |
+| `tenantId` used by many layers to scope data | Scoped Value or explicit parameter depending on security boundaries |
+| Query result to return to caller | Return value or result type |
+| Mutable state updated by multiple tasks | Synchronized design, aggregate, or dedicated storage |
 
-Nếu dùng Scoped Value cho mọi dependency, chữ ký phương thức sẽ trông gọn hơn nhưng dependency thật trở nên khó nhìn thấy. Một phương thức `calculatePrice()` nên nhận giá, số lượng và chính sách giá mà nó xử lý trực tiếp. Chỉ những metadata thực sự cần xuyên qua nhiều tầng mới nên nằm trong context.
+If you use Scoped Value for every dependency, method signatures look shorter, yet real dependencies become hidden. A `calculatePrice()` method should take the price, quantity, and pricing policy it operates on directly. Only metadata that genuinely needs to cross many layers belongs in the context.
 
-Với dữ liệu nhạy cảm như quyền truy cập, không dùng context để bỏ qua kiểm tra authorization. Scoped Value giúp truyền thông tin đã xác thực; mỗi thao tác vẫn phải thực hiện chính sách truy cập phù hợp với tài nguyên đang được yêu cầu.
+For sensitive data such as permissions, do not use context to bypass authorization checks. Scoped Value helps carry authenticated information; every operation must still enforce access policies appropriate to the requested resource.
 
-## 6. Giữ context bất biến và tránh chia sẻ trạng thái mutable
+## 6. Keeping context immutable and avoiding shared mutable state
 
-Binding Scoped Value là theo từng thread. Khi giá trị được chia sẻ sang các thread con trong cấu trúc đồng thời được hỗ trợ, object được bind phải bất biến hoặc mọi truy cập phải được đồng bộ phù hợp.
+Scoped Value bindings are per-thread. When a value is shared with child threads in a supported concurrency construct, the bound object must be immutable or all accesses must be properly synchronized.
 
-Ví dụ này không an toàn về mặt thiết kế:
+This design is unsafe:
 
 ```java
 final class MutableRequestContext {
@@ -186,9 +186,9 @@ final class MutableRequestContext {
 }
 ```
 
-Nếu object này được bind và nhiều tác vụ cùng sửa `auditEvents`, Scoped Value không tự bảo vệ danh sách khỏi race condition. Nó chỉ quản lý binding của tham chiếu, không quản lý đồng bộ nội dung object.
+If this object is bound and multiple tasks mutate `auditEvents` concurrently, Scoped Value does not protect the list from race conditions. It manages the binding of the reference, not synchronization of the object's contents.
 
-Thay vào đó, hãy dùng record context và sao chép phòng vệ các collection mutable bằng `List.copyOf()` hoặc `Set.copyOf()` ngay trong constructor. Nếu cần cập nhật context trong một phần xử lý lồng nhau, hãy tạo một giá trị mới rồi rebind trong phạm vi con:
+Instead, use a context record and defensively copy mutable collections with `List.copyOf()` or `Set.copyOf()` directly in the constructor. If you need to update context for a nested segment of processing, construct a new value and rebind it in the child scope:
 
 ```java
 RequestContext outer = RequestContextScope.current();
@@ -204,26 +204,26 @@ RequestContextScope.callWith(inner, () -> {
     return null;
 });
 
-// Sau callWith(), context ngoài lại có hiệu lực.
+// After callWith(), the outer context is active again.
 ```
 
-Không sửa object context đang được chia sẻ. Rebinding làm rõ rằng một thao tác con đang dùng một góc nhìn hoặc metadata khác, còn caller vẫn giữ context ban đầu.
+Do not mutate a shared context object. Rebinding makes it explicit that a sub-operation is using a different view or metadata, while the caller preserves the original context.
 
-## 7. Giữ số lượng Scoped Value ở mức hợp lý
+## 7. Keeping the number of Scoped Values reasonable
 
-Tài liệu API lưu ý Scoped Values được thiết kế để dùng với số lượng tương đối nhỏ. Cơ chế tra cứu binding có cache theo thread; khi ứng dụng sử dụng quá nhiều key theo chu kỳ, tỷ lệ cache hit có thể giảm.
+The API documentation notes that Scoped Values are designed for a relatively small number of bindings. The binding lookup mechanism uses a per-thread cache; when an application cycles through too many keys, the cache hit rate can drop.
 
-Vì vậy, nếu một request luôn cần `requestId`, `tenantId`, `userId` và `locale`, hãy cân nhắc bind một `ScopedValue<RequestContext>` thay vì bốn key riêng biệt. Điều này cũng giúp người đọc nhận ra chúng cùng thuộc một đơn vị ngữ cảnh.
+Accordingly, if a request always needs `requestId`, `tenantId`, `userId`, and `locale`, consider binding one `ScopedValue<RequestContext>` instead of four separate keys. This also helps readers recognize that they belong to the same unit of context.
 
-Không cần gộp các giá trị có vòng đời hoặc quyền sở hữu khác nhau chỉ để giảm số key. Ví dụ, context request và context giao dịch có thể có ranh giới riêng. Chọn cấu trúc dựa trên quan hệ nghiệp vụ trước, sau đó mới cân nhắc số lượng binding.
+Do not merge values with different lifecycles or ownership just to reduce key count. For instance, request context and transaction context may have separate boundaries. Choose structure based on domain relationships first, then consider the number of bindings.
 
-Không thiết kế ứng dụng dựa trên một con số cache cố định hoặc tự điều chỉnh system property nội bộ để bù cho quá nhiều key. Kích thước cache là chi tiết triển khai của JDK; cách thiết kế bền vững là giữ số binding hợp lý và đo hiệu năng trong workload thật khi cần.
+Do not design applications around a fixed cache size number or tune internal system properties to compensate for having too many keys. Cache size is a JDK implementation detail; the durable design is to keep the number of bindings reasonable and benchmark real workloads when needed.
 
-## 8. Kiểm thử Scoped Value mà không để rò rỉ trạng thái
+## 8. Testing Scoped Value without leaking state
 
-Vì binding tự động kết thúc khi `run()` hoặc `call()` hoàn tất, bài kiểm thử có thể tự tạo context cho từng trường hợp. Không cần một bước `tearDown()` để gọi `remove()` như khi dùng `ThreadLocal`.
+Because bindings end automatically when `run()` or `call()` completes, each test can construct its own context per case. There is no need for a `tearDown()` step calling `remove()` as with `ThreadLocal`.
 
-Ví dụ dùng JUnit Jupiter:
+Example using JUnit Jupiter:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -297,17 +297,17 @@ class RequestContextScopeTest {
 }
 ```
 
-Các bài kiểm thử trên xác nhận bốn thuộc tính quan trọng: giá trị có mặt trong phạm vi bind, binding lồng nhau khôi phục giá trị ngoài, ngoại lệ không làm rò rỉ binding và việc đọc context bắt buộc ngoài phạm vi sẽ thất bại rõ ràng.
+These tests verify four important properties: the value is present inside the bound scope, nested bindings restore the outer value, exceptions do not leak bindings, and reading a required context outside a scope fails fast cleanly.
 
-### Kiểm thử độc lập và chạy song song
+### Independent and parallel testing
 
-Binding được quản lý theo thread. Các bài kiểm thử chạy trên những thread khác nhau có binding độc lập, nhưng vẫn nên tránh chia sẻ context mutable giữa test. Không dùng một static mutable context giả lập rồi sửa giá trị trong từng test; hãy bind một record mới cho mỗi trường hợp.
+Bindings are managed per thread. Tests running on different threads have independent bindings, yet you should still avoid sharing mutable contexts across tests. Never use a mock static mutable context and mutate its fields in each test; bind a fresh record per test case.
 
-Với một context tùy chọn, có thể kiểm tra `isBound()` hoặc dùng `orElse(defaultValue)`. Với context bắt buộc như tenant hoặc principal đã xác thực, nên để `get()` thất bại hoặc dùng `orElseThrow()` để phát hiện test thiếu setup. Không dùng giá trị mặc định như `"anonymous"` để che giấu một test hoặc request bị thiếu ngữ cảnh bắt buộc.
+For an optional context, you can check `isBound()` or use `orElse(defaultValue)`. For required contexts such as tenant or authenticated principal, let `get()` fail or use `orElseThrow()` to catch missing setup in tests. Do not use defaults like `"anonymous"` to mask a test or request missing mandatory context.
 
-## 9. Truyền context sang tác vụ bất đồng bộ
+## 9. Propagating context to asynchronous tasks
 
-Scoped Value không tự động được kế thừa bởi mọi thread hoặc mọi tác vụ trong executor. Nếu gửi công việc sang `ExecutorService`, hãy lấy context hiện tại và bind lại trong thân tác vụ:
+Scoped Value is not automatically inherited by every thread or every task in an executor. If submitting work to an `ExecutorService`, capture the current context and rebind inside the task body:
 
 ```java
 RequestContext captured = RequestContextScope.current();
@@ -318,49 +318,49 @@ executor.execute(() ->
         }));
 ```
 
-Việc truyền tường minh ở ranh giới gửi tác vụ giúp người đọc biết context nào được chuyển sang công việc nền. Nó cũng tránh việc một thread pool vô tình dùng binding của request trước.
+Passing it explicitly at the task submission boundary shows readers which context transfers to background work. It also prevents a thread pool from accidentally reusing a previous request's binding.
 
-Trong Structured Concurrency, các tác vụ con được tạo qua `StructuredTaskScope` có thể kế thừa binding được chụp khi scope được mở. Tuy nhiên, Structured Concurrency vẫn là Preview trong JDK 27 theo JEP 533; nếu dùng, cần bật preview tương ứng. Không được suy luận rằng mọi API bất đồng bộ hoặc `CompletableFuture` đều tự động truyền Scoped Value.
+In Structured Concurrency, child tasks created via `StructuredTaskScope` can inherit bindings captured when the scope is opened. However, Structured Concurrency remains Preview in JDK 27 under JEP 533; if used, enable the corresponding preview flag. Never infer that all asynchronous APIs or `CompletableFuture` automatically propagate Scoped Values.
 
-Nếu tác vụ nền có thể sống lâu hơn request, hãy quyết định rõ dữ liệu nào được phép tồn tại sau request. Chỉ truyền snapshot context nhỏ cần thiết, không giữ nguyên một object request lớn hoặc tài nguyên có vòng đời ngắn.
+If a background task can outlive the request, decide explicitly which data may live past the request. Pass only the small context snapshot needed, not an entire large request object or short-lived resources.
 
-## 10. Checklist thiết kế và kiểm thử
+## 10. Design and testing checklist
 
-- Context chỉ chứa metadata cần truyền qua nhiều tầng.
-- Dữ liệu nghiệp vụ trực tiếp vẫn được truyền bằng tham số hoặc giá trị trả về.
-- Các giá trị luôn đi cùng nhau được gom vào một record nhỏ.
-- Record dùng kiểu bất biến hoặc sao chép phòng vệ các collection mutable.
-- Key là `private static final` trong lớp sở hữu; không công khai key nếu không cần.
-- Request boundary hoặc application service chịu trách nhiệm bind context.
-- Dùng `run()` hoặc `call()` để giới hạn thời gian sống; không tự quản lý cleanup.
-- Không dùng Scoped Value như một kênh trả kết quả hoặc chia sẻ trạng thái mutable.
-- Với executor độc lập, truyền context và bind lại rõ ràng.
-- Kiểm thử trường hợp có binding, không có binding, nested rebinding và ngoại lệ.
-- Không dùng fallback để che giấu context bắt buộc bị thiếu.
-- Giữ số binding ở mức hợp lý; không dựa vào chi tiết cache nội bộ của JDK.
+- Context contains only metadata that must cross multiple layers.
+- Direct business data continues to be passed via parameters or return values.
+- Values that always travel together are grouped into a small record.
+- The record uses immutable types or defensively copies mutable collections.
+- Keys are `private static final` in the owning class; do not expose keys unnecessarily.
+- The request boundary or application service is responsible for binding context.
+- Use `run()` or `call()` to bound lifetime; do not manage cleanup manually.
+- Do not use Scoped Value as a return-value channel or for sharing mutable state.
+- For independent executors, pass context and rebind explicitly.
+- Test bound, unbound, nested rebinding, and exception scenarios.
+- Do not use fallbacks to mask missing mandatory context.
+- Keep the number of bindings reasonable; do not rely on internal JDK cache details.
 
-## 11. Trạng thái theo phiên bản Java
+## 11. Status across Java versions
 
-Scoped Values đã trải qua các mốc phát triển sau:
+Scoped Values went through the following milestones:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 | --- | --- | --- |
 | Java 20 | JEP 429 | Incubator |
-| Java 21 | JEP 446 | Preview lần đầu |
-| Java 22 | JEP 464 | Preview lần thứ hai |
-| Java 23 | JEP 481 | Preview lần thứ ba |
-| Java 24 | JEP 487 | Preview lần thứ tư |
-| Java 25 | JEP 506 | Chính thức, không cần bật preview |
-| Java 26–27 | — | API ổn định |
+| Java 21 | JEP 446 | First preview |
+| Java 22 | JEP 464 | Second preview |
+| Java 23 | JEP 481 | Third preview |
+| Java 24 | JEP 487 | Fourth preview |
+| Java 25 | JEP 506 | Official, no preview required |
+| Java 26–27 | — | Stable API |
 
-Một số ví dụ cũ dùng `ScopedValue.runWhere()` hoặc `ScopedValue.callWhere()`. Hai phương thức này đã bị loại bỏ trong Java 24 để API dùng nhất quán dạng fluent `ScopedValue.where(key, value).run(...)` hoặc `.call(...)`. Java 25 cũng không cho phép dùng `null` làm giá trị dự phòng trong `orElse()`; nên cung cấp fallback có ý nghĩa hoặc dùng `orElseThrow()`.
+Some older examples use `ScopedValue.runWhere()` or `ScopedValue.callWhere()`. Those two methods were removed in Java 24 so the API consistently uses the fluent form `ScopedValue.where(key, value).run(...)` or `.call(...)`. Java 25 also disallows `null` as a default value in `orElse()`; provide a meaningful fallback or use `orElseThrow()`.
 
-Với JDK 25 trở lên, có thể sử dụng API ổn định mà không cần `--enable-preview`. Nếu dự án vẫn biên dịch ở mức Java 23 hoặc 24, Scoped Values trong các release đó vẫn là Preview và cần bật preview tương ứng. Không lấy trạng thái final của JDK 25 để suy ra source level thấp hơn cũng có API ổn định.
+With JDK 25 and later, the stable API can be used without `--enable-preview`. If a project still compiles at Java 23 or 24, Scoped Values in those releases remain in Preview and require enabling preview accordingly. Do not extrapolate from JDK 25's final status to assume lower source levels also have the stable API.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — lý do thiết kế và trạng thái chính thức từ Java 25.
-- [ScopedValue (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) — dynamic scope, binding theo thread, capability, rebinding, kế thừa trong StructuredTaskScope và hướng dẫn giữ số binding nhỏ.
-- [ScopedValue.Carrier (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.Carrier.html) — carrier bất biến, cách kết hợp nhiều binding bằng `where()` và thực thi qua `run()` hoặc `call()`.
-- [StructuredTaskScope (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — quy tắc kế thừa binding và trạng thái Preview của Structured Concurrency.
-- [Oracle Java 25 Migration Guide: Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — xác nhận Scoped Values trở thành tính năng chính thức trong Java 25.
+- [JEP 506: Scoped Values](https://openjdk.org/jeps/506) — design rationale and official status from Java 25 onward.
+- [ScopedValue (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html) — dynamic scope, per-thread binding, capability, rebinding, inheritance in StructuredTaskScope, and guidance on keeping binding counts small.
+- [ScopedValue.Carrier (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.Carrier.html) — immutable carrier, combining multiple bindings via `where()`, and executing via `run()` or `call()`.
+- [StructuredTaskScope (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — binding inheritance rules and Preview status of Structured Concurrency.
+- [Oracle Java 25 Migration Guide: Significant Changes](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html) — confirming Scoped Values became a standard feature in Java 25.

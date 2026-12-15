@@ -1,119 +1,119 @@
-# Public member trong public class và vai trò của package được export
+# Public Members in a Public Class and the Role of Exported Packages
 
-## 1. Mục tiêu: public chưa đủ nếu package không được export
+## 1. Objective: public Is Not Enough If the Package Is Not Exported
 
-Trong module **JAVA_VERSION_JAVA18**, chương **Quyền reflection** giúp kiểm chứng các hợp đồng truy cập Java còn áp dụng trên JDK hiện đại. Một trong những nhầm lẫn phổ biến là cho rằng chỉ cần khai báo lớp `public` và phương thức `public` thì reflection từ mọi module sẽ gọi được phương thức đó.
+In the **JAVA_VERSION_JAVA18** module, the **Reflection Access Control** chapter verifies Java access contracts that remain applicable on modern JDKs. A common misconception is assuming that merely declaring a `public` class and a `public` method allows reflection from any module to invoke that method.
 
-Từ khi Java Platform Module System (JPMS) tồn tại, cần xem xét **cả quyền Java thông thường lẫn ranh giới module**. Với caller ở một *named module khác*, phép gọi công khai thông thường cần:
+Since the introduction of the Java Platform Module System (JPMS), **both normal Java access rules and module boundaries** must be considered. For a caller in a *different named module*, a normal public call requires:
 
-1. Phương thức là `public` (hoặc có quyền phù hợp với caller).
-2. Lớp khai báo phương thức có khả năng truy cập công khai, ví dụ một top-level `public class`.
-3. **Package chứa lớp khai báo được module sở hữu export cho module caller**: `exports p;` hoặc `exports p to caller.module;`.
+1. The method is `public` (or has access appropriate to the caller).
+2. The class declaring the method is publicly accessible, such as a top-level `public class`.
+3. **The package containing the declaring class is exported by its owning module to the caller module**: `exports p;` or `exports p to caller.module;`.
 
-Ba điều kiện này không đồng nghĩa với việc có thể truy cập member `private`. Và ngược lại, một `public class` nằm trong package không được export **không tự tạo API công khai vượt qua module boundary**.
+These three conditions do not mean `private` members can be accessed. Conversely, a `public class` located in a non-exported package **does not automatically create a public API across module boundaries**.
 
-Bài tập trung vào các API hiện đại và vẫn được hỗ trợ: `Class.getMethod`, `Class.getDeclaredMethod`, `Method.invoke`, `AccessibleObject.canAccess` / `trySetAccessible`, cùng `Module.isExported` và `Module.isOpen`. Không sử dụng cơ chế nới lỏng encapsulation đã lỗi thời để né cấu hình module.
+This lesson focuses on modern, supported APIs: `Class.getMethod`, `Class.getDeclaredMethod`, `Method.invoke`, `AccessibleObject.canAccess` / `trySetAccessible`, along with `Module.isExported` and `Module.isOpen`. It does not use deprecated mechanisms for relaxing encapsulation to work around module configuration.
 
-Sau bài này, bạn sẽ phân biệt được: **khám phá method** (lookup metadata), **quyền gọi method** (access check), **export package** (API công khai cho module khác), và **open package** (cho phép deep reflection khi cần).
+After this lesson, you will be able to distinguish: **method discovery** (metadata lookup), **permission to invoke a method** (access check), **exporting a package** (public API for other modules), and **opening a package** (allowing deep reflection when needed).
 
-## 2. Bốn lớp của hợp đồng truy cập
+## 2. Four Layers of the Access Contract
 
-### 2.1. Khả năng truy cập của lớp
+### 2.1. Class Accessibility
 
-`public class Service` là lớp public ở mức khai báo Java. Nhưng khi nó thuộc named module `demo.library`, package của `Service` vẫn phải được export phù hợp để module khác truy cập nó qua cơ chế truy cập công khai thông thường.
+`public class Service` is a public class at the Java declaration level. However, when it belongs to named module `demo.library`, `Service`'s package must still be appropriately exported so other modules can access it through normal public access mechanisms.
 
-Đừng gộp hai câu hỏi:
+Do not conflate two questions:
 
-- `Modifier.isPublic(Service.class.getModifiers())` trả lời lớp có khai báo `public` không.
-- `Service.class.getModule().isExported("demo.api", callerModule)` trả lời module sở hữu có export package cho caller hay không.
+- `Modifier.isPublic(Service.class.getModifiers())` answers whether the class is declared `public`.
+- `Service.class.getModule().isExported("demo.api", callerModule)` answers whether the owning module exports the package to the caller.
 
-Một lớp có thể là `public` ở câu thứ nhất nhưng package không được export ở câu thứ hai.
+A class can be `public` for the first question while its package is not exported for the second.
 
-### 2.2. Khả năng truy cập của member
+### 2.2. Member Accessibility
 
-`getMethod("ping", String.class)` tìm method `public` theo tên và kiểu tham số khai báo, bao gồm public inherited methods. `getDeclaredMethod` tìm method được khai báo tại lớp, kể cả private, nhưng không tự cấp quyền gọi.
+`getMethod("ping", String.class)` searches for a `public` method by name and declared parameter types, including inherited public methods per the API contract. `getDeclaredMethod` searches for a method declared directly on the class, including private ones, without automatically granting permission to call it.
 
-Với instance method, caller còn phải cung cấp receiver thuộc kiểu phù hợp; với static method, receiver truyền vào `Method.invoke` có thể là `null`. Bài sẽ dùng static method để chỉ đo **quyền module**, không làm nhiễu phép thử vì tạo object.
+For an instance method, the caller must also provide a receiver of a compatible type; for a static method, the receiver passed to `Method.invoke` can be `null`. This lesson uses static methods to measure **module permissions** alone without introducing noise from object instantiation.
 
-### 2.3. Khả năng đọc module và export package
+### 2.3. Module Readability and Package Exports
 
-JPMS phân biệt:
+JPMS distinguishes:
 
-- `requires demo.library;`: module tiêu thụ khai báo **readability** để dùng API khác khi biên dịch.
-- `exports demo.api;`: module thư viện công bố một package không giới hạn đích export cho các module khác có khả năng đọc module đó.
-- `exports demo.api to demo.consumer;`: chỉ export package cho module đích đã nêu.
-- Không có `exports demo.internal;`: package internal **không nằm trong API được export**, cho dù các class trong đó là `public`.
+- `requires demo.library;`: the consuming module declares **readability** to use another API at compile time.
+- `exports demo.api;`: the library module exposes an unqualified exported package to other modules that can read that module.
+- `exports demo.api to demo.consumer;`: exports the package only to the stated target module.
+- Without `exports demo.internal;`: the internal package is **not part of the exported API**, even if the classes inside it are `public`.
 
-**Lưu ý kỹ thuật quan trọng:** kiểm tra truy cập của *core reflection* có một khác biệt với kiểm tra ngôn ngữ Java ở compile time: đối với reflected object, việc kiểm tra access được thực hiện như thể module chứa caller đọc module khai báo member. Vì vậy `Module.canRead(...)` là thông tin kiến trúc hữu ích, nhưng không nên máy móc kết luận rằng `Method.invoke` chắc chắn thất bại chỉ vì không có một cạnh readability được khai báo trực tiếp. Export và các điều kiện access còn lại vẫn phải được đánh giá. Với source code Java dùng API trực tiếp, thiết lập `requires` phù hợp.
+**Important technical note:** *core reflection* access checks have a difference from compile-time Java language checks: for reflected objects, access checks are performed as if the module containing the caller reads the module declaring the member. Therefore, `Module.canRead(...)` is useful architectural information, yet one should not mechanically conclude that `Method.invoke` is guaranteed to fail solely because no direct readability edge was declared. Exports and the remaining access conditions must still be evaluated. For Java source code using APIs directly, configure `requires` appropriately.
 
-### 2.4. Mở package cho reflection sâu
+### 2.4. Opening a Package for Deep Reflection
 
-`opens demo.internal to demo.consumer;` **khác** `exports demo.internal to demo.consumer;`:
+`opens demo.internal to demo.consumer;` is **different** from `exports demo.internal to demo.consumer;`:
 
-- `exports` cho phép truy cập các type/member đủ điều kiện `public` theo hợp đồng module.
-- `opens` cho phép caller phù hợp *yêu cầu bỏ kiểm tra truy cập* qua `trySetAccessible()`/`setAccessible(true)` cho reflection; nó **không** tự biến package thành exported API để source code import/compile.
-- `opens` không tự khiến `Method.invoke` bỏ access check khi chưa yêu cầu suppression; code vẫn cần `trySetAccessible()` nếu chỉ được open mà không được export.
-- Export một package **không** tự cho phép gọi private field/method từ module khác.
+- `exports` permits access to eligible `public` types/members under the module contract.
+- `opens` lets an eligible caller *request access-check suppression* via `trySetAccessible()`/`setAccessible(true)` for reflection; it **does not** automatically turn the package into an exported API for source code import/compilation.
+- `opens` does not automatically cause `Method.invoke` to skip access checks before suppression is requested; code still needs `trySetAccessible()` if the package is only opened and not exported.
+- Exporting a package **does not** automatically permit calling private fields/methods from another module.
 
-Trong thiết kế API mới, ưu tiên export những public API thật sự cần; chỉ open package hạn chế theo framework sử dụng deep reflection. Tránh mở toàn module chỉ vì một testcase.
+In new API designs, prefer exporting only the public APIs genuinely needed; open packages narrowly for frameworks that use deep reflection. Avoid opening an entire module just for a test case.
 
-## 3. Sơ đồ quyết định khi reflection qua module boundary
+## 3. Decision Diagram for Reflection Across Module Boundaries
 
 ```text
-Class<?> đã được load, Method đã được lấy
+Class<?> is loaded, Method has been obtained
                     |
                     v
-         Caller muốn gọi public member?
+         Does caller want to call a public member?
                     |
                     v
-  Declaring class có public / public member?
+  Is declaring class public / member public?
          |                               |
-        Không                            Có
+        No                              Yes
          |                               |
          v                               v
-  Cần access riêng              Package của declaring class
-  hoặc thiết kế lại              được export cho caller?
+  Needs separate access         Is declaring class's package
+  or redesign                   exported to caller?
                                          |      |
-                                       Không    Có
+                                        No     Yes
                                          |      |
                                          v      v
-                               Invoke thường  invoke có thể
-                               bị từ chối      gọi (còn kiểm tra
+                              Normal invoke    invoke can proceed
+                              is denied        (still checks
                                          |     receiver/arguments)
                                          v
-                               Có opens phù hợp?
+                              Is there an appropriate opens?
                                      |     |
-                                   Không   Có
+                                    No    Yes
                                      |     |
                                      v     v
-                                 Không được  thử trySetAccessible()
-                                 bypass      rồi mới invoke
+                                 Cannot   try trySetAccessible()
+                                 bypass   before invoking
 ```
 
-Trong sơ đồ, `declaring class` là kết quả `method.getDeclaringClass()`. Khi method được kế thừa hoặc được compiler sinh bridge, **đừng suy quyền truy cập chỉ từ tên lớp dùng để gọi `getMethod`**: cần biết method đang được khai báo ở lớp nào và module nào sở hữu nó.
+In the diagram, `declaring class` is the result of `method.getDeclaringClass()`. When a method is inherited or compiler-generated as a bridge method, **do not infer access solely from the class name used to call `getMethod`**: you need to know which class declares the method and which module owns it.
 
-Một method vẫn có thể thất bại tại bước gọi vì sai receiver, sai số lượng/kiểu tham số hoặc vì method đích ném exception. Đây là các vấn đề **khác** với export.
+A method can still fail at invocation time due to a wrong receiver, wrong argument count/types, or because the target method throws an exception. Those are **different** issues from exports.
 
-## 4. So sánh các cấu hình module
+## 4. Comparing Module Configurations
 
-Giả sử code ở `demo.consumer` muốn phản chiếu method trong `demo.library`.
+Suppose code in `demo.consumer` wants to reflect a method in `demo.library`.
 
-| Thư viện: class / method | Package trong `module-info.java` | Lookup bằng `getMethod` | `invoke` khi chưa suppression | `trySetAccessible` từ module khác |
+| Library: class / method | Package in `module-info.java` | Lookup with `getMethod` | `invoke` without suppression | `trySetAccessible` from another module |
 | --- | --- | --- | --- | --- |
-| `public class` + `public static ping` | `exports demo.api;` | Tìm được | Được phép nếu các điều kiện gọi khác đúng | Có thể thành công, nhưng không cần |
-| `public class` + `public static ping` | Không export/open `demo.internal` | Có thể lấy metadata | Bị chặn bởi module access | `false` (khi không có ngoại lệ quyền nào khác) |
-| `public class` + `public static ping` | `opens demo.internal to demo.consumer;`, không export | Có thể lấy metadata | Vẫn bị chặn khi chưa suppression | `true` cho caller phù hợp; sau đó có thể gọi |
-| `public class` + `public static ping` | `exports demo.internal to demo.consumer;` | Tìm được | Được phép từ `demo.consumer` | Có thể thành công cho public method đó |
-| `public class` + `private static secret` | Chỉ `exports demo.api;` | `getMethod` không lấy private; `getDeclaredMethod` tìm được | Không được phép | Không tự thành công vì private và package chưa open |
-| Lớp package-private với `public` member | `exports demo.api;` | Có thể lấy metadata | Không đủ vì lớp khai báo không public | Cần quyền hợp lệ hoặc package open |
+| `public class` + `public static ping` | `exports demo.api;` | Found | Permitted if other call conditions hold | May succeed, though unnecessary |
+| `public class` + `public static ping` | Neither exported nor opened `demo.internal` | Can obtain metadata | Blocked by module access | `false` (absent other access exceptions) |
+| `public class` + `public static ping` | `opens demo.internal to demo.consumer;`, not exported | Can obtain metadata | Still blocked prior to suppression | `true` for eligible caller; can invoke afterward |
+| `public class` + `public static ping` | `exports demo.internal to demo.consumer;` | Found | Permitted from `demo.consumer` | Can succeed for that public method |
+| `public class` + `private static secret` | Only `exports demo.api;` | `getMethod` does not find private; `getDeclaredMethod` finds it | Not permitted | Does not succeed because private and package not opened |
+| Package-private class with `public` member | `exports demo.api;` | Can obtain metadata | Insufficient because declaring class is not public | Needs valid access or opened package |
 
-**Điều cần nhớ:** lấy được metadata của một method không phải bằng chứng gọi được method. Một package `opens` không đồng nghĩa với `exports`; và modifier `public` của member không thay thế modifier của declaring class hoặc export policy của module.
+**Key takeaway:** obtaining a method's metadata is not proof of permission to call the method. An `opens` package is not equivalent to `exports`; and a member's `public` modifier does not substitute for the declaring class's modifier or the module's export policy.
 
-## 5. Bài thực hành bằng hai named module thực sự
+## 5. Hands-On Lab with Two Real Named Modules
 
-Để thấy chính xác vai trò của `exports`, ví dụ sử dụng hai module riêng thay vì đặt mọi class trên classpath. Một module công bố API, module còn lại là caller chạy reflection.
+To see the exact role of `exports`, this example uses two separate modules rather than placing all classes on the classpath. One module publishes an API, and the other is the caller running reflection.
 
-### 5.1. Cấu trúc mã nguồn
+### 5.1. Source Structure
 
 ```text
 jpms-reflection-lab/
@@ -132,9 +132,9 @@ jpms-reflection-lab/
                 └── Main.java
 ```
 
-`demo.library` có hai package. Chỉ `demo.api` được export, còn `demo.internal` không được export hoặc open. Cả hai class đều cố ý khai báo `public` và cả hai method `ping` đều `public static`: khác biệt kết quả vì **module policy**, không vì modifier method.
+`demo.library` has two packages. Only `demo.api` is exported, while `demo.internal` is neither exported nor opened. Both classes are intentionally declared `public` and both `ping` methods are `public static`: the differing outcomes stem from **module policy**, not method modifiers.
 
-### 5.2. Module thư viện: chỉ export API
+### 5.2. Library Module: Exporting Only the API
 
 File `src/demo.library/module-info.java`:
 
@@ -176,9 +176,9 @@ public final class InternalService {
 }
 ```
 
-`PublishedService` có method `public` trong package được export. `InternalService` cũng là `public` và method `ping` cũng `public`, nhưng package `demo.internal` là nội bộ. Phương thức `secret()` minh họa trường hợp **package exported** nhưng **member private**.
+`PublishedService` has a `public` method in an exported package. `InternalService` is also `public` and its `ping` method is also `public`, yet package `demo.internal` is internal. The `secret()` method illustrates the case of an **exported package** with a **private member**.
 
-### 5.3. Module tiêu thụ: requires thư viện
+### 5.3. Consumer Module: Requiring the Library
 
 File `src/demo.consumer/module-info.java`:
 
@@ -188,9 +188,9 @@ module demo.consumer {
 }
 ```
 
-Khai báo `requires` làm `demo.library` đọc được ở cấp source/module graph; consumer có thể import `demo.api.PublishedService` vì package đó được export. Consumer không được import `demo.internal.InternalService` theo API ngôn ngữ Java thông thường, vì thư viện không export `demo.internal`.
+The `requires` directive makes `demo.library` readable at the source/module-graph level; the consumer can import `demo.api.PublishedService` because that package is exported. The consumer cannot import `demo.internal.InternalService` via normal Java language APIs because the library does not export `demo.internal`.
 
-### 5.4. Main: quan sát lookup và access độc lập
+### 5.4. Main: Observing Lookup and Access Independently
 
 File `src/demo.consumer/demo/consumer/Main.java`:
 
@@ -205,7 +205,7 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         Module callerModule = Main.class.getModule();
 
-        // Ca A: public member + public class + exported package.
+        // Case A: public member + public class + exported package.
         Method published = PublishedService.class.getMethod(
                 "ping", String.class);
         Module libraryModule = published.getDeclaringClass().getModule();
@@ -217,17 +217,17 @@ public final class Main {
         System.out.println("API_CAN_ACCESS=" + published.canAccess(null));
 
         if (!published.canAccess(null)) {
-            throw new AssertionError("Public exported API phải truy cập được");
+            throw new AssertionError("Public exported API must be accessible");
         }
 
         Object publishedResult = published.invoke(null, "hello");
         if (!"PUBLIC:hello".equals(publishedResult)) {
-            throw new AssertionError("Sai kết quả public API");
+            throw new AssertionError("Incorrect public API result");
         }
         System.out.println("API_INVOKE=PASS");
 
-        // Ca B: public member + public class + NON-exported package.
-        // Class.forName có thể load class; lookup metadata có thể thành công.
+        // Case B: public member + public class + NON-exported package.
+        // Class.forName can load the class; metadata lookup can succeed.
         Class<?> internalType = Class.forName(
                 "demo.internal.InternalService");
         Method internal = internalType.getMethod("ping", String.class);
@@ -242,28 +242,28 @@ public final class Main {
         System.out.println("INTERNAL_CAN_ACCESS=" + internal.canAccess(null));
 
         if (internal.canAccess(null)) {
-            throw new AssertionError("Internal method bị lộ access");
+            throw new AssertionError("Internal method leaked access");
         }
 
         try {
             internal.invoke(null, "hello");
-            throw new AssertionError("Invoke không được phép thành công");
+            throw new AssertionError("Unpermitted invoke succeeded");
         } catch (IllegalAccessException expected) {
             System.out.println("INTERNAL_INVOKE=DENIED");
         }
 
         boolean internalSuppression = internal.trySetAccessible();
         if (internalSuppression) {
-            throw new AssertionError("Internal package không được open");
+            throw new AssertionError("Internal package is not open");
         }
         System.out.println("INTERNAL_TRY_SET_ACCESSIBLE=false");
 
-        // Ca C: package được export nhưng private method vẫn private.
+        // Case C: package is exported but private method remains private.
         Method privateMethod = PublishedService.class
                 .getDeclaredMethod("secret");
         boolean privateSuppression = privateMethod.trySetAccessible();
         if (privateSuppression) {
-            throw new AssertionError("Exports không mở private reflection");
+            throw new AssertionError("Exports do not open private reflection");
         }
         System.out.println("PRIVATE_TRY_SET_ACCESSIBLE=false");
 
@@ -272,13 +272,13 @@ public final class Main {
 }
 ```
 
-Lưu ý các chỗ dùng `canAccess(null)`: cả `ping` và `secret` đều là **static method**, nên receiver của kiểm tra access là `null`. Đối với instance method, `canAccess` cần receiver không-null thuộc kiểu khai báo thích hợp; không sử dụng `null` cho instance method.
+Note the uses of `canAccess(null)`: both `ping` and `secret` are **static methods**, so the receiver for the access check is `null`. For instance methods, `canAccess` requires a non-null receiver of the appropriate declaring type; do not pass `null` for instance methods.
 
-Trong mã này, `getMethod` xác định tên và kiểu tham số `String.class`. Nó không tự kiểm tra việc `demo.internal` có được export và cũng không tự mở package; việc truy cập được đo bằng `canAccess` và kiểm tra thực tế khi `invoke`.
+In this code, `getMethod` resolves the name and `String.class` parameter type. It does not itself check whether `demo.internal` is exported nor open the package; accessibility is measured by `canAccess` and checked for real upon `invoke`.
 
-### 5.5. Biên dịch và chạy đúng chế độ module
+### 5.5. Compiling and Running in Proper Module Mode
 
-Từ thư mục `jpms-reflection-lab` trên JDK 18 trở lên:
+From the `jpms-reflection-lab` directory on JDK 18 or later:
 
 ```bash
 javac -encoding UTF-8 --module-source-path src -d mods \
@@ -288,16 +288,16 @@ java --module-path mods \
     -m demo.consumer/demo.consumer.Main
 ```
 
-Dấu `\` cuối dòng là cú pháp tiếp tục lệnh trong Bash; nếu dùng Windows PowerShell hoặc Command Prompt, đặt từng lệnh trên một dòng:
+The trailing `\` is Bash line-continuation syntax; if using Windows PowerShell or Command Prompt, put each command on a single line:
 
 ```powershell
 javac -encoding UTF-8 --module-source-path src -d mods -m demo.library,demo.consumer
 java --module-path mods -m demo.consumer/demo.consumer.Main
 ```
 
-**Không chuyển hai module sang classpath để chạy thử hợp đồng export.** Class trong unnamed module hoặc trên classpath có quy tắc module khác với named module. Nếu chạy `java -cp ...` và không thiết lập module graph như trên, bạn không còn đang đo cùng một tình huống JPMS.
+**Do not move both modules onto the classpath to test the export contract.** Classes in the unnamed module or on the classpath follow different module rules than named modules. If you run `java -cp ...` without setting up the module graph as above, you are no longer measuring the same JPMS scenario.
 
-### 5.6. Kết quả cần quan sát
+### 5.6. Observed Output
 
 ```text
 API_EXPORTED_TO_CALLER=true
@@ -312,20 +312,20 @@ PRIVATE_TRY_SET_ACCESSIBLE=false
 MODULE_ACCESS_CONTRACT=PASS
 ```
 
-Các dòng quan trọng nhất:
+Most important lines:
 
-- `API_CAN_ACCESS=true`: một phương thức public trong lớp public thuộc package export cho caller có thể gọi được mà không cần phá access.
-- `INTERNAL_CAN_ACCESS=false` và `INTERNAL_INVOKE=DENIED`: chỉ khai báo `public` không biến một class nội bộ thành API liên module.
-- `INTERNAL_TRY_SET_ACCESSIBLE=false`: khi package không export/open theo những điều kiện phù hợp, suppression cũng không được phép.
-- `PRIVATE_TRY_SET_ACCESSIBLE=false`: export cho phép API công khai, không cho phép deep reflection tùy ý vào private method.
+- `API_CAN_ACCESS=true`: a public method in a public class inside a package exported to the caller can be invoked without breaking encapsulation.
+- `INTERNAL_CAN_ACCESS=false` and `INTERNAL_INVOKE=DENIED`: merely declaring `public` does not turn an internal class into a cross-module API.
+- `INTERNAL_TRY_SET_ACCESSIBLE=false`: when a package is not exported/opened under eligible conditions, suppression is not permitted either.
+- `PRIVATE_TRY_SET_ACCESSIBLE=false`: exporting enables public API usage, not arbitrary deep reflection into private methods.
 
-Ví dụ cố ý chỉ gọi `trySetAccessible()` đối với các method bị từ chối để minh họa chính sách truy cập; không cần `setAccessible(true)` để gọi public exported API.
+The example intentionally calls `trySetAccessible()` only on denied methods to illustrate the access policy; `setAccessible(true)` is unnecessary when calling a public exported API.
 
-## 6. Thử thay đổi riêng export policy để xem khác biệt
+## 6. Changing Only the Export Policy to See the Difference
 
-### 6.1. Unqualified export: công bố cho mọi module phù hợp
+### 6.1. Unqualified Export: Publishing to Every Eligible Module
 
-Trong `demo.library/module-info.java`:
+In `demo.library/module-info.java`:
 
 ```java
 module demo.library {
@@ -334,15 +334,15 @@ module demo.library {
 }
 ```
 
-`demo.internal` giờ trở thành exported package. Từ `demo.consumer`, method `InternalService.ping` đủ điều kiện public-access nên `internal.canAccess(null)` có thể thành `true` và `internal.invoke(null, "hello")` thành công.
+`demo.internal` now becomes an exported package. From `demo.consumer`, `InternalService.ping` meets public-access conditions, so `internal.canAccess(null)` becomes `true` and `internal.invoke(null, "hello")` succeeds.
 
-Tất nhiên test `Main` ở mục 5 đang **mong đợi thất bại** cho internal API, nên cần sửa assertion hoặc chạy một test khác khi thử cấu hình này. Không giữ nguyên kỳ vọng `DENIED` rồi kết luận module policy sai.
+Of course, the `Main` test in Section 5 currently **expects failure** for the internal API, so update the assertion or run a separate test when trying this configuration. Do not keep the `DENIED` expectation and conclude the module policy is broken.
 
-Xuất bản toàn bộ internal package chỉ để test chạy qua thường không phải lựa chọn kiến trúc tốt. Trước hết hãy xem phương thức thực sự cần nằm ở public API nào.
+Publishing an entire internal package just to make a test pass is rarely a good architectural choice. First examine which public API a method actually belongs to.
 
-### 6.2. Qualified export: công bố cho một module cụ thể
+### 6.2. Qualified Export: Publishing to a Specific Module
 
-Nếu chỉ `demo.consumer` được phép dùng public API trong `demo.internal`:
+If only `demo.consumer` is allowed to use public APIs in `demo.internal`:
 
 ```java
 module demo.library {
@@ -351,17 +351,17 @@ module demo.library {
 }
 ```
 
-Khi đó:
+Then:
 
-- `libraryModule.isExported("demo.internal")` có thể là `false` vì không export vô điều kiện.
-- `libraryModule.isExported("demo.internal", callerModule)` là `true` đối với `demo.consumer`.
-- Với một module khác không được nêu trong danh sách `to`, kết quả `isExported(package, otherModule)` vẫn là `false`.
+- `libraryModule.isExported("demo.internal")` can be `false` because it is not unconditionally exported.
+- `libraryModule.isExported("demo.internal", callerModule)` is `true` for `demo.consumer`.
+- For another module not listed in the `to` clause, `isExported(package, otherModule)` remains `false`.
 
-**Đừng dùng overload `isExported(String)` để kết luận qualified export không tồn tại.** Khi kiểm tra quyền cho một consumer cụ thể, phải truyền `Module` caller vào `isExported(String, Module)`.
+**Do not use the `isExported(String)` overload to conclude a qualified export does not exist.** When checking permissions for a specific consumer, pass the caller `Module` to `isExported(String, Module)`.
 
-### 6.3. Open package không giống export package
+### 6.3. Opening a Package Is Not Exporting a Package
 
-Thay vì export `demo.internal`, hãy thử:
+Instead of exporting `demo.internal`, try:
 
 ```java
 module demo.library {
@@ -370,27 +370,27 @@ module demo.library {
 }
 ```
 
-Trong trường hợp này, `demo.internal` **không** là package exported cho source-level public access. Tuy nhiên, `internal.trySetAccessible()` có thể trả `true` cho module `demo.consumer`, và `internal.invoke(null, "hello")` có thể thành công **sau khi** suppression được bật trên đúng `Method`.
+In this case, `demo.internal` is **not** an exported package for source-level public access. However, `internal.trySetAccessible()` can return `true` for module `demo.consumer`, and `internal.invoke(null, "hello")` can succeed **after** suppression is enabled on that `Method`.
 
-Điểm cần chú ý ở chương trình mục 5: `internal.canAccess(null)` trước `trySetAccessible` vẫn phản ánh kiểm tra access ban đầu. Sau khi bật suppression thành công, kiểm tra lại `internal.canAccess(null)` và thử `invoke` để quan sát khác biệt. Vì assertion cũ cố ý yêu cầu `trySetAccessible=false`, hãy đổi kỳ vọng khi thực hành case `opens`.
+Note in the Section 5 program: `internal.canAccess(null)` before `trySetAccessible` still reflects the initial access check. After enabling suppression successfully, check `internal.canAccess(null)` again and try `invoke` to observe the difference. Since the old assertion intentionally required `trySetAccessible=false`, update the expectation when practicing the `opens` case.
 
-`opens` là cơ chế cho các tình huống reflection sâu có kiểm soát như serializer/mapping framework. Đừng thay `exports` bằng `opens` nếu mục tiêu của bạn là cung cấp một thư viện Java với public API ổn định cho module khác.
+`opens` is the mechanism for controlled deep reflection scenarios such as serializers or mapping frameworks. Do not replace `exports` with `opens` if your goal is to provide a Java library with a stable public API for other modules.
 
-### 6.4. Export không mở private method
+### 6.4. Exporting Does Not Open Private Methods
 
-Dù `demo.api` đã `exports`, `PublishedService.secret()` vẫn là private. `getDeclaredMethod("secret")` có thể trả về metadata, nhưng caller khác module không được gọi private method chỉ nhờ export.
+Even when `demo.api` is `exports`ed, `PublishedService.secret()` remains private. `getDeclaredMethod("secret")` can return metadata, but a caller in another module cannot invoke a private method solely via export.
 
-Nếu cố ý cần deep reflection cho một framework đáng tin cậy, có thể bổ sung:
+If deep reflection is intentionally needed for a trusted framework, you can add:
 
 ```java
 opens demo.api to demo.consumer;
 ```
 
-Sau đó `trySetAccessible` cho private method có thể thành công với caller phù hợp. Cân nhắc kỹ vì mở package cho reflection sâu tạo ra bề mặt truy cập lớn hơn export. Thường tốt hơn là đưa ra public accessor/API chính thức thay vì mở private implementation chỉ để test.
+Then `trySetAccessible` on the private method can succeed for an eligible caller. Weigh this carefully because opening a package for deep reflection creates a wider access surface than exporting. It is usually better to expose a formal public accessor/API rather than opening private implementation solely for tests.
 
-## 7. Cấu hình dòng lệnh dùng khi chẩn đoán
+## 7. Command-Line Options Used for Diagnostics
 
-Khi kiểm tra một ứng dụng modular đã được build mà không thể sửa ngay `module-info.java`, JVM còn hỗ trợ các tùy chọn khởi động có phạm vi rõ:
+When inspecting an already built modular application whose `module-info.java` cannot be edited immediately, the JVM also supports scoped startup flags:
 
 ```bash
 java --module-path mods \
@@ -398,9 +398,9 @@ java --module-path mods \
     -m demo.consumer/demo.consumer.Main
 ```
 
-Tùy chọn `--add-exports` bổ sung quyền export package cho module đích; về mặt access public, kết quả gần với qualified export từ descriptor. Test ban đầu phải điều chỉnh vì `internal.invoke` có thể thành công.
+The `--add-exports` option grants additional package export permission to the target module; for public access, the effect closely matches a qualified export in the descriptor. The initial test must be adjusted because `internal.invoke` can now succeed.
 
-Để thử deep reflection có kiểm soát:
+To test controlled deep reflection:
 
 ```bash
 java --module-path mods \
@@ -408,43 +408,43 @@ java --module-path mods \
     -m demo.consumer/demo.consumer.Main
 ```
 
-`--add-opens` làm package có thể được mở cho caller thích hợp, để `trySetAccessible` có thể thành công; nó **không thay cho** `--add-exports` khi cần compile/import public API.
+`--add-opens` makes the package open to the appropriate caller so `trySetAccessible` can succeed; it **does not substitute for** `--add-exports` when compiling/importing public APIs.
 
-Hai tùy chọn này vẫn là cơ chế JDK hiện đại, nhưng nên dùng như công cụ chẩn đoán/migration có phạm vi hạn chế. Không coi chúng là phương án mặc định để một thư viện liên module tiếp cận nội bộ của thư viện khác. Nếu cần phân phối API ổn định, cấu hình `exports`/`opens` đúng chỗ trong module descriptor và ghi rõ hợp đồng.
+Both options remain modern JDK mechanisms, yet should be used as scoped diagnostic/migration tools. Do not treat them as the default approach for one cross-module library to reach into another library's internals. If distributing a stable API, configure `exports`/`opens` in the module descriptor and document the contract clearly.
 
-Không sử dụng các hướng dẫn dựa trên `--illegal-access=permit` hoặc truy cập sâu mặc định vào các package nội bộ của JDK: đó là hướng tiếp cận lỗi thời, không phù hợp với strong encapsulation của JDK hiện đại.
+Do not follow guides relying on `--illegal-access=permit` or default deep access to internal JDK packages: that is an obsolete approach incompatible with strong encapsulation on modern JDKs.
 
-## 8. Các khác biệt quan trọng khi chẩn đoán reflection
+## 8. Important Distinctions When Diagnosing Reflection
 
-### 8.1. Metadata lookup không đồng nghĩa với quyền invocation
+### 8.1. Metadata Lookup Does Not Equal Invocation Permission
 
 ```java
 Class<?> type = Class.forName("demo.internal.InternalService");
 Method m = type.getMethod("ping", String.class);
 
-// Cả hai lời gọi đầu có thể thành công dù module không export package.
+// Both initial calls can succeed even if the module does not export the package.
 System.out.println(m.getDeclaringClass().getName());
 System.out.println(m.getParameterTypes().length);
 
-// Kiểm tra quyền gọi tách biệt.
+// Invocation access check is separate.
 System.out.println(m.canAccess(null));
-m.invoke(null, "hello"); // có thể IllegalAccessException
+m.invoke(null, "hello"); // may throw IllegalAccessException
 ```
 
-`getMethod` trả về metadata cho public member nhưng không cấp quyền vượt module. Ngược lại, `getDeclaredMethod` có thể cho phép bạn tìm thấy method private mà không được phép gọi.
+`getMethod` returns metadata for public members without granting permission across modules. Conversely, `getDeclaredMethod` can let you find a private method without permission to call it.
 
-Trong hệ thống plugin, cũng cần lưu ý `Class.forName(String)` mặc định yêu cầu khởi tạo class, có thể kích hoạt static initializer. Khi chỉ cần metadata, cân nhắc `Class.forName(name, false, loader)` với class loader phù hợp để không khởi tạo class quá sớm; điều đó vẫn **không** cấp thêm quyền truy cập module.
+In plugin systems, also note that `Class.forName(String)` defaults to initializing the class, which can trigger static initializers. When only metadata is needed, consider `Class.forName(name, false, loader)` with an appropriate class loader to avoid premature initialization; that still **does not** grant additional module access.
 
-### 8.2. Cần xét cả quyền của declaring class
+### 8.2. Declaring Class Access Must Also Be Checked
 
-Một `public` method trong class không phải public vẫn chưa trở thành một API công khai cho caller khác package.
+A `public` method in a non-public class does not become a public API for callers in another package.
 
-Ví dụ bổ sung (không nằm trong chương trình hai module ở mục 5):
+Additional example (not in the two-module program in Section 5):
 
 ```java
 package demo.api;
 
-// Lớp package-private dù package demo.api được export.
+// Package-private class even though package demo.api is exported.
 final class PackagePrivateService {
     public static String ping() {
         return "not a public class";
@@ -452,7 +452,7 @@ final class PackagePrivateService {
 }
 ```
 
-Caller khác package có thể lấy metadata của method theo reflection, nhưng không được gọi method đó bằng public Java access thông thường chỉ vì modifier của method là `public`. Luôn kiểm tra cả declaring class:
+Callers in another package can retrieve the method's metadata via reflection, yet cannot invoke that method through normal public Java access merely because the method's modifier is `public`. Always check the declaring class as well:
 
 ```java
 boolean publicClass = java.lang.reflect.Modifier.isPublic(
@@ -461,11 +461,11 @@ boolean publicMethod = java.lang.reflect.Modifier.isPublic(
         method.getModifiers());
 ```
 
-Nếu declaring class là inner/nested type, còn có yếu tố enclosing type và access của ngữ cảnh khai báo. Đừng biến riêng kiểm tra modifier của method thành quyết định cho phép gọi.
+If the declaring class is an inner/nested type, the enclosing type and declaring context access also apply. Never turn the method modifier check alone into the decision to permit invocation.
 
-### 8.3. Export của module sở hữu method, không của caller
+### 8.3. Export of the Module Owning the Method, Not the Caller
 
-Khi đã có `Method`, kiểm tra module theo **declaring class**:
+Once you have a `Method`, check the module via the **declaring class**:
 
 ```java
 Class<?> owner = method.getDeclaringClass();
@@ -477,114 +477,114 @@ boolean exported = ownerModule.isExported(packageName, callerModule);
 boolean opened = ownerModule.isOpen(packageName, callerModule);
 ```
 
-`callerModule` phải là module của **code thực hiện access** theo ngữ cảnh cụ thể, không nhất thiết là module chứa đối tượng nhận kết quả hoặc module của một interface đầu vào.
+`callerModule` must be the module of **the code performing the access** in the given context, not necessarily the module containing the target receiver object or an input interface's module.
 
-Trong framework nhiều module, đoạn code gọi `method.invoke(...)` có thể nằm trong module của framework. Khi thư viện cần deep reflection, câu hỏi “package được opens cho ai?” phải trả lời theo **framework module** thực hiện `trySetAccessible`, không đơn giản theo module ứng dụng đang dùng framework. Đây là lý do `opens package to framework.module;` thường chính xác hơn mở cho một module ứng dụng không trực tiếp thực hiện reflection.
+In multi-module frameworks, the code calling `method.invoke(...)` may live inside the framework's module. When a library needs deep reflection, the question "who is the package opened to?" must be answered for the **framework module** performing `trySetAccessible`, rather than simply the application module using the framework. That is why `opens package to framework.module;` is generally more accurate than opening to an application module that does not directly perform reflection.
 
-### 8.4. Reflection và MethodHandle không có cùng API kiểm tra
+### 8.4. Reflection and MethodHandle Do Not Share the Same Checking API
 
-`Method.invoke` và `MethodHandles.Lookup` đều bị ràng buộc bởi quyền truy cập, nhưng API lookup và khái niệm lookup class/access mode của MethodHandle có quy tắc riêng. Đặc biệt, không thể lấy một `Method` bằng `getMethod` rồi suy ra `MethodHandles.publicLookup()` chắc chắn lấy được handle cùng cách trong mọi tình huống, nhất là qualified exports.
+`Method.invoke` and `MethodHandles.Lookup` are both constrained by access control, yet MethodHandle lookup APIs and lookup class/access mode concepts have their own rules. Specifically, you cannot obtain a `Method` via `getMethod` and assume `MethodHandles.publicLookup()` will obtain a handle the same way in all situations, especially with qualified exports.
 
-Khi dùng MethodHandle, hãy kiểm tra hợp đồng riêng của `MethodHandles.lookup()`, `publicLookup()`, `privateLookupIn(...)` và các điều kiện module. Không suy luận rằng `setAccessible` hay `trySetAccessible` đối với một `Method` đã tạo ra một quyền truy cập phổ quát cho mọi Lookup khác.
+When using MethodHandles, check the dedicated contracts of `MethodHandles.lookup()`, `publicLookup()`, `privateLookupIn(...)`, and module requirements. Do not infer that calling `setAccessible` or `trySetAccessible` on a `Method` creates universal access for every other Lookup.
 
-### 8.5. Phân biệt các loại exception
+### 8.5. Distinguishing Exception Types
 
-| Bước | Exception / kết quả | Ý nghĩa |
+| Step | Exception / Result | Meaning |
 | --- | --- | --- |
-| `Class.forName` | `ClassNotFoundException` | Class không được tìm thấy qua cách phân giải đang dùng |
-| `getMethod` / `getDeclaredMethod` | `NoSuchMethodException` | Tên hoặc kiểu tham số khai báo không đúng |
-| `canAccess` | `false` | Access check hiện tại không cho phép; không tự mở quyền |
-| `trySetAccessible` | `false` | Không thể bật suppression theo quyền hiện tại |
-| `setAccessible(true)` | `InaccessibleObjectException` | Không được phép bypass module encapsulation theo yêu cầu |
-| `Method.invoke` | `IllegalAccessException` | Method tồn tại nhưng quyền gọi bị từ chối |
-| `Method.invoke` | `IllegalArgumentException` | Sai receiver/argument hoặc chuyển đổi argument không hợp lệ |
-| `Method.invoke` | `InvocationTargetException` | Code trong method đã được gọi và ném exception |
+| `Class.forName` | `ClassNotFoundException` | Class was not found via the resolution method used |
+| `getMethod` / `getDeclaredMethod` | `NoSuchMethodException` | Declared name or parameter types are wrong |
+| `canAccess` | `false` | Current access check denies it; does not grant access |
+| `trySetAccessible` | `false` | Cannot enable suppression under current permissions |
+| `setAccessible(true)` | `InaccessibleObjectException` | Not permitted to bypass module encapsulation as requested |
+| `Method.invoke` | `IllegalAccessException` | Method exists, but invocation access was denied |
+| `Method.invoke` | `IllegalArgumentException` | Wrong receiver/arguments or invalid argument conversion |
+| `Method.invoke` | `InvocationTargetException` | Code inside the method was invoked and threw an exception |
 
-`NoSuchMethodException` không chứng minh package bị chặn; đây thường là lỗi *tra cứu*. `IllegalAccessException` với method đã tìm thấy chỉ ra lỗi *quyền gọi*. Nếu thấy `InvocationTargetException`, quyền gọi đã vượt qua ranh giới access; cần xem `getCause()` để xác định lỗi nghiệp vụ trong method.
+`NoSuchMethodException` does not prove a package is blocked; it is usually a *lookup* error. `IllegalAccessException` on a found method indicates an *invocation permission* error. If `InvocationTargetException` appears, invocation crossed the access boundary; inspect `getCause()` to determine the business logic error inside the method.
 
-Lưu ý `trySetAccessible` chỉ là một phép yêu cầu suppression, không nên dùng kết quả `true` để suy rằng mọi receiver hoặc đối số đều hợp lệ. Kiểm tra access là một phần của lời gọi, không phải toàn bộ tính đúng đắn của lời gọi.
+Note that `trySetAccessible` is only a suppression request; do not use a `true` result to infer that all receivers or arguments are valid. Access checking is one part of a call, not the entire correctness of the call.
 
-## 9. Thiết kế bộ test hợp đồng module
+## 9. Designing a Module Contract Test Suite
 
-Một bộ test nên có cả **kỳ vọng được phép** và **kỳ vọng bị từ chối**; không chỉ in ra kết quả bằng console rồi đánh giá bằng mắt.
+A test suite should include both **expected-allowed** and **expected-denied** expectations, rather than merely printing console output and judging visually.
 
-| Test | Điều kiện ban đầu | Assertion cốt lõi |
+| Test | Initial Condition | Core Assertion |
 | --- | --- | --- |
-| T1 — public exported | `demo.api` được `exports`; class và method public | `canAccess(null) == true`; `invoke` thành công |
-| T2 — public unexported | `demo.internal` không export/open | `getMethod` tìm được; `canAccess(null) == false`; `invoke` ném `IllegalAccessException` |
-| T3 — no deep access | `demo.internal` không open | `trySetAccessible() == false` |
-| T4 — export != opens | `demo.api` export nhưng không open; method `secret` private | `getDeclaredMethod` tìm được; `trySetAccessible() == false` |
-| T5 — qualified export | `exports demo.internal to demo.consumer;` | `isExported(pkg, consumerModule) == true` và public invocation được phép |
-| T6 — qualified opens | `opens demo.internal to demo.consumer;`, không export | `trySetAccessible() == true`; sau suppression có thể gọi |
-| T7 — negative caller | Một module không nằm trong danh sách `to` | Không thừa hưởng quyền export/open dành cho consumer khác |
+| T1 — public exported | `demo.api` is `exports`ed; class and method are public | `canAccess(null) == true`; `invoke` succeeds |
+| T2 — public unexported | `demo.internal` neither exported nor opened | `getMethod` finds it; `canAccess(null) == false`; `invoke` throws `IllegalAccessException` |
+| T3 — no deep access | `demo.internal` not opened | `trySetAccessible() == false` |
+| T4 — export != opens | `demo.api` exported but not opened; `secret` method private | `getDeclaredMethod` finds it; `trySetAccessible() == false` |
+| T5 — qualified export | `exports demo.internal to demo.consumer;` | `isExported(pkg, consumerModule) == true` and public invocation is permitted |
+| T6 — qualified opens | `opens demo.internal to demo.consumer;`, not exported | `trySetAccessible() == true`; invocable after suppression |
+| T7 — negative caller | A module not in the `to` list | Does not inherit export/open permissions granted to another consumer |
 
-Các test T1–T4 chạy với cấu hình ở mục 5. T5–T7 yêu cầu descriptor hoặc bộ module fixture riêng vì chính policy đã thay đổi; không thể vừa mong `INTERNAL_INVOKE=DENIED` vừa mong `INTERNAL_INVOKE=PASS` trong cùng cấu hình mà không thay đổi điều kiện.
+Tests T1–T4 run under the Section 5 configuration. T5–T7 require separate descriptors or module fixtures because the policy itself changes; you cannot expect both `INTERNAL_INVOKE=DENIED` and `INTERNAL_INVOKE=PASS` in the same configuration without changing the conditions.
 
-### 9.1. Đảm bảo chạy trên module path
+### 9.1. Ensuring Execution on the Module Path
 
-Một test có thể bất ngờ “PASS” vì vô tình chạy class trên classpath và không tạo named module như dự kiến. Trước khi assert access, có thể kiểm tra:
+A test may unexpectedly "PASS" if classes accidentally run on the classpath without creating named modules as intended. Before asserting access, you can check:
 
 ```java
 Module consumer = Main.class.getModule();
 if (!consumer.isNamed()) {
-    throw new AssertionError("Test phải chạy trong named module");
+    throw new AssertionError("Test must run in a named module");
 }
 
 Module library = PublishedService.class.getModule();
 if (!"demo.library".equals(library.getName())) {
-    throw new AssertionError("Sai module thư viện");
+    throw new AssertionError("Wrong library module");
 }
 ```
 
-Nếu module consumer hoặc library là unnamed, hãy sửa cấu hình test runner/module path trước khi kết luận về JPMS.
+If either the consumer or library module is unnamed, fix the test runner/module path configuration before drawing conclusions about JPMS.
 
-### 9.2. Không đánh đồng read-edge và export-edge
+### 9.2. Do Not Equate Read Edges and Export Edges
 
-Trong code compile-time, `requires` xác định module readability, `exports` xác định phần API công khai của module đích. Trong core reflection, việc kiểm tra readability được giả định thuận lợi cho reflective caller theo đặc tả, nên không cố biến `Module.canRead` thành một assertion tương đương `canAccess`.
+In compile-time code, `requires` defines module readability and `exports` defines the target module's public API surface. In core reflection, readability checks are assumed favorably for the reflective caller per specification, so do not try to turn `Module.canRead` into an assertion equivalent to `canAccess`.
 
-Một test hữu ích sẽ in cả `getModule().getName()`, `isExported(pkg, caller)` và `canAccess(receiver)` khi chẩn đoán. Phép gọi thực tế (`invoke`) vẫn là bằng chứng cuối cho quyền gọi ở cấu hình đó.
+A helpful test prints `getModule().getName()`, `isExported(pkg, caller)`, and `canAccess(receiver)` during diagnostics. The actual call (`invoke`) remains the final proof of invocation access in that configuration.
 
-### 9.3. Tránh biến test thành thay đổi quyền sản xuất
+### 9.3. Avoid Turning Tests into Production Permission Changes
 
-Một test cần đọc private state của ứng dụng có thể nên dùng API công khai, factory hoặc adapter dành cho test thay vì thêm `open module` vào production descriptor. Nếu phải mở package cho framework thật sự, dùng qualified `opens` đến module framework khi có thể, kèm test chứng minh module không được chỉ định vẫn không có deep access.
+A test that needs to read an application's private state should likely use a public API, factory, or test adapter instead of adding `open module` to the production descriptor. If a package truly must be opened for a framework, use qualified `opens` to the framework module when possible, accompanied by a test proving an unlisted module still has no deep access.
 
-Đừng sửa modifier class từ package-private thành public hoặc export toàn bộ package internal chỉ để làm cho reflection “chạy được”; thay đổi đó mở rộng API surface và có thể trở thành cam kết tương thích mà thư viện phải duy trì.
+Do not change class modifiers from package-private to public or export an entire internal package just to make reflection "work"; that change widens the public API surface and can become a compatibility commitment the library must maintain.
 
-## 10. Checklist chẩn đoán khi public method vẫn bị từ chối
+## 10. Diagnostic Checklist When a Public Method Is Still Denied
 
-1. **Kiểm tra chữ ký:** tên + `Class<?>[]` tham số có chính xác không? Nếu không, sửa lookup trước.
-2. **Kiểm tra declaring class:** `method.getDeclaringClass()` có phải public không? Có phải superclass/internal implementation không?
-3. **Kiểm tra member:** `Modifier.isPublic(method.getModifiers())` có đúng không?
-4. **Kiểm tra module thực:** `method.getDeclaringClass().getModule()` và module của caller có đúng như kỳ vọng không?
-5. **Kiểm tra export:** `ownerModule.isExported(packageName, callerModule)`; đừng chỉ gọi overload không tham số caller khi package qualified export.
-6. **Kiểm tra opens nếu cần deep reflection:** `ownerModule.isOpen(packageName, callerModule)`; chỉ yêu cầu `trySetAccessible` khi thật sự cần.
-7. **Tách quyền và đối số:** method có public access vẫn có thể lỗi khi receiver không phù hợp, số lượng/kiểu đối số sai, hoặc code trong method ném exception.
-8. **Xác nhận launch mode:** chạy trên module path với named modules, không lẫn với classpath.
-9. **Ưu tiên sửa hợp đồng module:** export public API, chỉ open chính xác package cần deep reflection.
-10. **Chạy lại test được phép và bị từ chối:** quyền mới mở cho đúng caller nhưng không vô tình công khai internal API cho mọi module.
+1. **Verify signature:** are the name + `Class<?>[]` parameter types exact? If not, fix lookup first.
+2. **Verify declaring class:** is `method.getDeclaringClass()` public? Could it be a superclass/internal implementation?
+3. **Verify member:** is `Modifier.isPublic(method.getModifiers())` true?
+4. **Verify actual modules:** are `method.getDeclaringClass().getModule()` and the caller's module as expected?
+5. **Verify export:** `ownerModule.isExported(packageName, callerModule)`; do not call only the overload without a caller parameter when the package has a qualified export.
+6. **Verify opens if deep reflection is needed:** `ownerModule.isOpen(packageName, callerModule)`; only request `trySetAccessible` when genuinely necessary.
+7. **Separate access from arguments:** a method with public access can still fail on an incompatible receiver, wrong argument count/types, or exceptions thrown inside the method.
+8. **Verify launch mode:** run on the module path with named modules, not mixed with classpath.
+9. **Prefer fixing the module contract:** export public APIs, and open only the exact packages requiring deep reflection.
+10. **Re-run both allowed and denied tests:** new permissions open for the intended caller without accidentally exposing internal APIs to every module.
 
-## 11. Bài tập và tiêu chí hoàn thành
+## 11. Exercises and Completion Criteria
 
-**Bài A — exported API:** chạy bài mục 5, giải thích vì sao `PublishedService.ping` được invoke dù caller ở module khác. Ghi lại `getDeclaringClass`, `isExported` và `canAccess`.
+**Exercise A — exported API:** run the Section 5 lab and explain why `PublishedService.ping` can be invoked even though the caller is in another module. Record `getDeclaringClass`, `isExported`, and `canAccess`.
 
-**Bài B — public nhưng internal:** giữ class và method `InternalService.ping` đều public, không export/open package. Xác nhận lấy được `Method`, nhưng `invoke` thất bại với `IllegalAccessException`.
+**Exercise B — public yet internal:** keep class and method `InternalService.ping` both public without exporting/opening the package. Confirm that `Method` is retrieved, yet `invoke` fails with `IllegalAccessException`.
 
-**Bài C — qualified export:** thêm `exports demo.internal to demo.consumer;`. Điều chỉnh test để method public được gọi. Dùng overload `isExported(String, Module)`, không dựa vào `isExported(String)`.
+**Exercise C — qualified export:** add `exports demo.internal to demo.consumer;`. Adjust the test so the public method is invoked. Use the `isExported(String, Module)` overload rather than relying on `isExported(String)`.
 
-**Bài D — qualified opens:** thay qualified exports bằng `opens demo.internal to demo.consumer;`. Xác nhận `trySetAccessible` là bước cần thiết trước khi gọi; không nhầm kết quả với source-level import.
+**Exercise D — qualified opens:** replace the qualified export with `opens demo.internal to demo.consumer;`. Confirm `trySetAccessible` is a required step prior to invoking; do not confuse the result with source-level importing.
 
-**Bài E — public class nhưng private member:** giữ `demo.api` exported, tra cứu `secret()` bằng `getDeclaredMethod`. Xác nhận chỉ export không cho phép deep reflection vào private method.
+**Exercise E — public class with private member:** keep `demo.api` exported and look up `secret()` using `getDeclaredMethod`. Confirm that exporting alone does not allow deep reflection into private methods.
 
-**Bài F — named module vs classpath:** chạy cùng nội dung qua module path và thử một cấu hình classpath ở môi trường thực hành riêng. So sánh kết quả, nêu rõ vì sao chỉ phép thử named-module mới xác minh hợp đồng `exports` của JPMS.
+**Exercise F — named module vs. classpath:** run the same code via module path and try a classpath configuration in a separate practice directory. Compare the outcomes and state clearly why only the named-module test verifies JPMS `exports` contracts.
 
-**Tiêu chí hoàn thành:** bạn giải thích và kiểm thử được vì sao “`public method` trong `public class`” vẫn có thể bị từ chối giữa các module; xác định đúng module và package của declaring class; phân biệt export với opens và discovery với invocation; sửa đúng `module-info.java` hoặc cấu hình test mà không tùy tiện mở rộng quyền production.
+**Completion criteria:** you can explain and test why a "`public method` in a `public class`" can still be denied across modules; accurately identify the declaring class's module and package; distinguish `exports` from `opens` and discovery from invocation; and fix `module-info.java` or test configurations properly without arbitrarily expanding production permissions.
 
-### Tài liệu tham khảo
+### References
 
-- [Java SE Class — getMethod / getDeclaredMethod](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): phạm vi tìm public/declared method.
-- [Java SE AccessibleObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible`, `canAccess`, giới hạn khi qua module.
-- [Java SE Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `invoke` và các ngoại lệ.
+- [Java SE Class — getMethod / getDeclaredMethod](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): scope of searching for public/declared methods.
+- [Java SE AccessibleObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible`, `canAccess`, cross-module limits.
+- [Java SE Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `invoke` and exceptions.
 - [Java SE Module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Module.html): `isExported`, `isOpen`, `canRead`.
-- [Java Language Specification — Modules and Access Control](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7): module declaration, `requires`, `exports`, `opens`.
+- [Java Language Specification — Modules and Access Control](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7): module declarations, `requires`, `exports`, `opens`.
 - [Java Platform Module System — javac/java tooling](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `--module-path`, `--add-exports`, `--add-opens`.
-- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): bối cảnh strong encapsulation vẫn áp dụng trên JDK hiện đại.
+- [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): strong encapsulation context still applicable on modern JDKs.

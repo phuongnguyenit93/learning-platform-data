@@ -1,16 +1,16 @@
-# Áp dụng SSLParameters cho SSLSocket và SSLEngine trong Java 17+
+# Applying SSLParameters to SSLSocket and SSLEngine in Java 17+
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một ứng dụng Java kết nối bằng TLS cần làm nhiều hơn việc tạo `SSLContext`: nó phải chọn phiên bản TLS/cipher phù hợp, xác minh **đúng danh tính hostname của server**, gửi đúng SNI, chọn ALPN khi cần, và quyết định có yêu cầu client certificate (mTLS) không. Trong JSSE, class `javax.net.ssl.SSLParameters` gom các thuộc tính này thành một object có thể áp cho:
+A Java application connecting over TLS needs to do more than create an `SSLContext`: it must select an appropriate TLS version/cipher, verify the **server's exact hostname identity**, send the right SNI, choose ALPN when needed, and decide whether to require a client certificate (mTLS). In JSSE, the class `javax.net.ssl.SSLParameters` groups these properties into an object that can be applied to:
 
-- `SSLSocket`: kết nối TLS với `InputStream`/`OutputStream`, thường blocking I/O;
-- `SSLEngine`: TLS/DTLS engine không gắn sẵn network transport, xử lý ciphertext và plaintext qua `ByteBuffer`;
-- `SSLServerSocket`: listener TLS, áp policy trước khi nhận các kết nối.
+- `SSLSocket`: TLS connection with `InputStream`/`OutputStream`, typically blocking I/O;
+- `SSLEngine`: transport-independent TLS/DTLS engine processing ciphertext and plaintext via `ByteBuffer`;
+- `SSLServerSocket`: TLS listener, applying policy before accepting connections.
 
-`SSLParameters` vẫn là API **hiện hành** trong Java SE 17 và Java SE 25, thuộc module `java.base`. Bài chỉ dùng API còn áp dụng: TLS 1.3 và TLS 1.2 khi phù hợp, HTTPS endpoint identification, SNI, ALPN, JSSE `KeyManager`/`TrustManager`. Không dùng SSLv3, TLS 1.0/1.1, thuật toán yếu hoặc các internal APIs như `sun.security.*`.
+`SSLParameters` remains a **current** API in Java SE 17 and Java SE 25, residing in module `java.base`. This lesson uses only still-applicable APIs: TLS 1.3 and TLS 1.2 where appropriate, HTTPS endpoint identification, SNI, ALPN, and JSSE `KeyManager`/`TrustManager`. It does not use SSLv3, TLS 1.0/1.1, weak algorithms, or internal APIs such as `sun.security.*`.
 
-**Phân biệt cốt lõi:** `SSLParameters` biểu diễn **cấu hình** cho handshake; kết quả TLS thực sự thương lượng phải được lấy **sau khi handshake hoàn tất** qua `SSLSession.getProtocol()`, `getCipherSuite()` và `SSLSocket/SSLEngine.getApplicationProtocol()`. Một phép kiểm `setSSLParameters` + `getSSLParameters` thành công **không chứng minh** certificate hoặc server identity đã được xác minh.
+**Core distinction:** `SSLParameters` represents the **configuration** for the handshake; the actual negotiated TLS result must be retrieved **after the handshake completes** via `SSLSession.getProtocol()`, `getCipherSuite()`, and `SSLSocket/SSLEngine.getApplicationProtocol()`. A check that `setSSLParameters` + `getSSLParameters` succeeds **does not prove** that the certificate or server identity was verified.
 
 ~~~text
 SSLContext (key managers, trust managers, JSSE provider)
@@ -20,81 +20,81 @@ SSLContext (key managers, trust managers, JSSE provider)
        SSLSocket                        SSLEngine
           |                                |
    getSSLParameters()              getSSLParameters()
-   thay đổi cấu hình               thay đổi cấu hình
+   modify configuration            modify configuration
           |                                |
    setSSLParameters(p)             setSSLParameters(p)
           |                                |
    startHandshake()             beginHandshake() + wrap/unwrap
           |                                |
-   TLS record transport            Caller tự vận chuyển TLS records
+   TLS record transport            Caller transports TLS records
           |                                |
    SSLSession/ALPN                  SSLSession/ALPN
 ~~~
 
-## 2. API và mô hình trách nhiệm
+## 2. APIs and Responsibility Model
 
-| Thành phần | API | Ý nghĩa |
+| Component | API | Meaning |
 | --- | --- | --- |
-| `SSLContext` | `getDefault()`, `getInstance("TLS")`, `init(...)` | Khởi tạo TLS provider cùng credentials/trust |
-| `SSLContext` | `getDefaultSSLParameters()` | Cấu hình mặc định cho provider |
-| `SSLContext` | `getSupportedSSLParameters()` | Những option provider có hỗ trợ, có thể không enabled/allowed |
-| `SSLParameters` | `setProtocols(String[])` | TLS versions được phép |
-| `SSLParameters` | `setCipherSuites(String[])` | Cipher suites được enable |
-| `SSLParameters` | `setEndpointIdentificationAlgorithm("HTTPS")` | Bật kiểm tra identity/hostname của TLS peer |
+| `SSLContext` | `getDefault()`, `getInstance("TLS")`, `init(...)` | Initializes TLS provider with credentials/trust |
+| `SSLContext` | `getDefaultSSLParameters()` | Default configuration for the provider |
+| `SSLContext` | `getSupportedSSLParameters()` | Options supported by provider; may not be enabled/allowed |
+| `SSLParameters` | `setProtocols(String[])` | Allowed TLS versions |
+| `SSLParameters` | `setCipherSuites(String[])` | Enabled cipher suites |
+| `SSLParameters` | `setEndpointIdentificationAlgorithm("HTTPS")` | Enables TLS peer identity/hostname verification |
 | `SSLParameters` | `setServerNames(List<SNIServerName>)` | SNI server names |
 | `SSLParameters` | `setApplicationProtocols(String[])` | ALPN protocol names |
-| `SSLParameters` | `setNeedClientAuth(boolean)` | Server yêu cầu bắt buộc client certificate |
-| `SSLParameters` | `setWantClientAuth(boolean)` | Server yêu cầu tùy chọn client certificate |
-| `SSLParameters` | `setUseCipherSuitesOrder(boolean)` | Gợi ý preference cipher phía server |
-| `SSLParameters` | `setAlgorithmConstraints(AlgorithmConstraints)` | Bổ sung hạn chế thuật toán |
-| `SSLSocket` | `getSSLParameters/setSSLParameters/startHandshake` | Áp config vào blocking TLS socket |
-| `SSLEngine` | `setUseClientMode/setSSLParameters/wrap/unwrap` | Áp config và điều khiển TLS state |
-| `SSLSession` | `getProtocol/getCipherSuite` | Kết quả đã thương lượng |
-| `SSLSocket/SSLEngine` | `getApplicationProtocol` | ALPN đã được lựa chọn sau handshake |
+| `SSLParameters` | `setNeedClientAuth(boolean)` | Server mandatorily requires client certificate |
+| `SSLParameters` | `setWantClientAuth(boolean)` | Server optionally requests client certificate |
+| `SSLParameters` | `setUseCipherSuitesOrder(boolean)` | Hints server-side cipher preference |
+| `SSLParameters` | `setAlgorithmConstraints(AlgorithmConstraints)` | Additional algorithm restrictions |
+| `SSLSocket` | `getSSLParameters/setSSLParameters/startHandshake` | Applies config to blocking TLS socket |
+| `SSLEngine` | `setUseClientMode/setSSLParameters/wrap/unwrap` | Applies config and drives TLS state |
+| `SSLSession` | `getProtocol/getCipherSuite` | Negotiated results |
+| `SSLSocket/SSLEngine` | `getApplicationProtocol` | Selected ALPN after handshake |
 
-**Supported khác default/enabled:** `getSupportedSSLParameters` có thể liệt kê nhiều options hơn `getDefaultSSLParameters`. Một protocol/cipher supported có thể bị runtime cấm theo `jdk.tls.disabledAlgorithms` hoặc không được default bật vì lý do an toàn. Không bật toàn bộ supported values để chữa lỗi handshake.
+**Supported differs from default/enabled:** `getSupportedSSLParameters` may list more options than `getDefaultSSLParameters`. A supported protocol/cipher may be prohibited at runtime by `jdk.tls.disabledAlgorithms` or not enabled by default for security reasons. Do not enable all supported values to fix handshake errors.
 
-**SSLParameters không chứa private key/trust roots.** Key/cert chain của phía local đến từ `KeyManagerFactory`; trust anchors và certificate path verification đến từ `TrustManagerFactory`; cả hai được gắn vào `SSLContext.init(...)`. Cài `setEndpointIdentificationAlgorithm("HTTPS")` không biến một chứng thư không đáng tin thành đáng tin.
+**`SSLParameters` does not hold private keys/trust roots.** Local key/cert chains come from `KeyManagerFactory`; trust anchors and certificate path verification come from `TrustManagerFactory`; both are passed to `SSLContext.init(...)`. Setting `setEndpointIdentificationAlgorithm("HTTPS")` does not turn an untrusted certificate into a trusted one.
 
-## 3. Thứ tự cấu hình đúng
+## 3. Correct Configuration Order
 
 ~~~text
-1. Có SSLContext với KeyManager/TrustManager thích hợp.
-2. Tạo target SSLSocket hoặc SSLEngine MỚI.
-3. Với SSLEngine, setUseClientMode(true/false) TRƯỚC handshake.
-4. Lấy target.getSSLParameters hoặc context.getDefaultSSLParameters.
-5. Chỉnh protocols/ciphers, endpoint identification, SNI, ALPN,
-   thêm need/want clientAuth nếu là server.
-6. GỌI target.setSSLParameters(p) để thực sự áp dụng.
-7. CHỈ SAU ĐÓ:
+1. Obtain SSLContext with appropriate KeyManager/TrustManager.
+2. Create a NEW target SSLSocket or SSLEngine.
+3. For SSLEngine, call setUseClientMode(true/false) BEFORE handshake.
+4. Retrieve target.getSSLParameters or context.getDefaultSSLParameters.
+5. Adjust protocols/ciphers, endpoint identification, SNI, ALPN,
+   and need/want clientAuth if acting as server.
+6. CALL target.setSSLParameters(p) to actually apply them.
+7. ONLY THEN:
       SSLSocket -> connect/startHandshake/I/O.
-      SSLEngine -> beginHandshake, wrap/unwrap, vận chuyển records.
-8. Khi handshake xong, kiểm SSLSession/ALPN/peer identity.
-9. Đóng socket hoặc chạy TLS close_notify qua engine.
+      SSLEngine -> beginHandshake, wrap/unwrap, transport records.
+8. Once handshake finishes, inspect SSLSession/ALPN/peer identity.
+9. Close socket or run TLS close_notify through engine.
 ~~~
 
-**Đừng quên bước 6.** `SSLParameters p = socket.getSSLParameters(); p.setProtocols(...);` chưa bảo đảm socket dùng thiết lập mới nếu chưa gọi `socket.setSSLParameters(p)`. Hãy coi `getSSLParameters` trả một cấu hình để chỉnh rồi **apply lại**. Tương tự với engine.
+**Do not forget step 6.** `SSLParameters p = socket.getSSLParameters(); p.setProtocols(...);` does not ensure the socket uses the new settings unless `socket.setSSLParameters(p)` is called. Treat `getSSLParameters` as returning a copy to edit and then **apply back**. The same applies to the engine.
 
-**Thời điểm phải trước handshake:** `SSLSocket.startHandshake`, read/write đầu tiên hoặc `getSession` có thể kích hoạt handshake; `SSLEngine.beginHandshake`, `wrap` và `unwrap` cũng có thể bắt đầu TLS. Cấu hình mode/parameters trước các lệnh ấy. Sau khi TLS đã negotiated, đổi parameters không có nghĩa phiên đang dùng lập tức đổi cipher, hostname hay giao thức.
+**Timing must precede the handshake:** `SSLSocket.startHandshake`, the first read/write, or `getSession` can trigger the handshake; `SSLEngine.beginHandshake`, `wrap`, and `unwrap` can also start TLS. Configure mode/parameters before these calls. Once TLS is negotiated, changing parameters does not mean the active session immediately switches cipher, hostname, or protocol.
 
-Ví dụ ngắn khi đã có socket:
+Short example with an existing socket:
 
 ~~~java
 SSLParameters p = socket.getSSLParameters();
 p.setEndpointIdentificationAlgorithm("HTTPS");
 p.setServerNames(List.of(new SNIHostName("service.example.test")));
 p.setApplicationProtocols(new String[]{"h2", "http/1.1"});
-socket.setSSLParameters(p);  // Bắt buộc trước handshake.
+socket.setSSLParameters(p);  // Required before handshake.
 socket.startHandshake();
 ~~~
 
-Đây là snippet **trong method**: `socket` là SSLSocket đã chuẩn bị, dùng trust context hợp lệ; cần import `SSLParameters`, `SNIHostName`, `List`. Không phải chương trình runnable độc lập.
+This is a **method-body** snippet: `socket` is a prepared `SSLSocket` using a valid trust context; requires imports `SSLParameters`, `SNIHostName`, `List`. Not a standalone runnable program.
 
-## 4. Phiên bản TLS và cipher suites hiện hành
+## 4. Current TLS Versions and Cipher Suites
 
-**TLS 1.3** nên được ưu tiên; **TLS 1.2** vẫn có thể được dùng với cipher/crypto policy phù hợp khi cần tương thích. Theo RFC 9325, không thương lượng SSLv2/SSLv3/TLSv1.0/TLSv1.1. Không “bật lại” TLS 1.0/1.1 chỉ để kết nối được với một server lỗi thời; nên nâng cấp server hoặc cô lập compatibility bridge qua đánh giá bảo mật.
+**TLS 1.3** should be preferred; **TLS 1.2** may still be used with an appropriate cipher/crypto policy when compatibility is required. Per RFC 9325, do not negotiate SSLv2/SSLv3/TLSv1.0/TLSv1.1. Do not "re-enable" TLS 1.0/1.1 just to connect to an outdated server; upgrade the server or isolate a compatibility bridge under security review.
 
-Đoạn helper chọn **giao giữa default enabled protocols và danh sách hiện hành**:
+Helper selecting the **intersection of default enabled protocols and current protocols**:
 
 ~~~java
 static String[] modernDefaultProtocols(SSLContext context) {
@@ -109,11 +109,11 @@ static String[] modernDefaultProtocols(SSLContext context) {
 }
 ~~~
 
-Đây là method hợp lệ Java 17+ nếu đã import `SSLContext` và `Arrays`. **Fail closed** nếu không có protocol an toàn đang enabled. Với hệ thống chỉ TLS 1.3, đổi allowlist theo approved policy, và test đối tác hỗ trợ.
+This is a valid Java 17+ method once `SSLContext` and `Arrays` are imported. **Fail closed** if no secure protocol is enabled. For TLS 1.3-only systems, update the allowlist per approved policy and test peer support.
 
-### Cipher suite chọn thế nào?
+### How to Select Cipher Suites?
 
-Ưu tiên để **JDK default enabled cipher suites** xử lý nếu chưa có nhu cầu allowlist riêng. Nếu cần tổ chức quy định cipher allowlist, lấy giao với các suites đang enabled và xét cả loại certificate/key exchange:
+Prefer letting **JDK default enabled cipher suites** handle selection unless a custom allowlist is required. If organizational policy mandates a cipher allowlist, intersect it with currently enabled suites and account for certificate/key exchange types:
 
 ~~~java
 SSLParameters p = context.getDefaultSSLParameters();
@@ -130,46 +130,46 @@ if (selected.length == 0) {
 p.setCipherSuites(selected);
 ~~~
 
-Snippet này **không độc lập**: cần context/imports. Danh sách chỉ minh họa AES-GCM với một môi trường thích hợp, không phải policy hoàn chỉnh cho mọi ECDSA-only profile/FIPS/provider. TLS 1.3 cipher names không tự mô tả toàn bộ key-exchange/signature algorithm; certificate policy và `jdk.tls.disabledAlgorithms` vẫn tham gia.
+This snippet is **not standalone**: it requires context/imports. The list illustrates AES-GCM in a suitable environment, not a complete policy for every ECDSA-only profile/FIPS/provider. TLS 1.3 cipher names do not themselves describe the full key-exchange/signature algorithm; certificate policy and `jdk.tls.disabledAlgorithms` still apply.
 
-JDK còn có `jdk.certpath.disabledAlgorithms` và có thể có `jdk.tls.legacyAlgorithms` theo security configuration. `SSLParameters.setAlgorithmConstraints` là **lớp hạn chế bổ sung**, không phải cơ chế hợp lệ để bỏ disabled algorithms của JVM. Khi cấu hình một suite unsupported, `setSSLParameters` hoặc handshake có thể báo lỗi: sửa policy/compatibility, không tự hạ an toàn.
+The JDK also has `jdk.certpath.disabledAlgorithms` and may have `jdk.tls.legacyAlgorithms` depending on security configuration. `SSLParameters.setAlgorithmConstraints` is an **additional restriction layer**, not a valid mechanism to bypass JVM disabled algorithms. When configuring an unsupported suite, `setSSLParameters` or the handshake may fail: fix policy/compatibility rather than weakening security.
 
-## 5. Hostname verification và SNI — phải nhất quán
+## 5. Hostname Verification and SNI — Must Be Consistent
 
-Raw `SSLSocket` hay `SSLEngine` **không được mặc định coi là đã xác minh đúng hostname HTTP**. Nếu client có ý định truy cập `api.example.test`, certificate cần được kiểm tra với **hostname logic đó**, bên cạnh certificate chain/trust anchors. Bật:
+Raw `SSLSocket` or `SSLEngine` **must not be assumed to verify HTTP hostnames by default**. If a client intends to reach `api.example.test`, the certificate must be checked against **that logical hostname**, in addition to the certificate chain/trust anchors. Enable:
 
 ~~~java
 p.setEndpointIdentificationAlgorithm("HTTPS");
 p.setServerNames(List.of(new SNIHostName("api.example.test")));
 ~~~
 
-**Endpoint identification** yêu cầu JSSE áp quy tắc đối chiếu server identity theo HTTPS tại handshake. **SNI** đưa tên server mong muốn vào ClientHello để virtual-host server chọn đúng certificate. SNI **không phải** chứng minh danh tính; vẫn cần PKIX/trust manager/hostname check. Không lấy SNI từ user header không tin cậy.
+**Endpoint identification** instructs JSSE to apply HTTPS server-identity matching rules during the handshake. **SNI** places the desired server name in `ClientHello` so a virtual-hosted server selects the right certificate. SNI **is not** proof of identity; PKIX/trust manager/hostname checks are still required. Do not take SNI from an untrusted user header.
 
-**Chi tiết bảo mật quan trọng trong SunJSSE:** SNI **có thể được dùng trước peerHost khi xác minh endpoint**. Oracle JSSE Guide và implementation `X509ExtendedTrustManager` đề cập server name của SNI ảnh hưởng hostname identity check. Khi code thiết lập SNI khác với logical hostname, handshake có thể kiểm tra tên khác ý định ứng dụng. Hãy nhất quán **expected origin host ↔ peer host ↔ SNI name**.
+**Important security detail in SunJSSE:** SNI **can be used ahead of `peerHost` during endpoint verification**. The Oracle JSSE Guide and `X509ExtendedTrustManager` implementation note that the SNI server name influences hostname identity checks. When code sets SNI differently from the logical hostname, the handshake may verify a different name than the application intended. Keep **expected origin host <-> peer host <-> SNI name** consistent.
 
-Trong ví dụ end-to-end, khi muốn thử sai tên, ta đổi **cả peerHost và SNI** thành `untrusted.invalid`. Để SNI `localhost` mà chỉ đổi peerHost có thể khiến test không chứng minh đúng điều cần chứng minh.
+In the end-to-end example, when testing a wrong name, we change **both `peerHost` and SNI** to `untrusted.invalid`. Leaving SNI as `localhost` while changing only `peerHost` can prevent the test from proving what it needs to prove.
 
-Với IP literal, IDN, wildcard hay tên khác canonical URI, thiết kế rõ mối quan hệ certificate SAN, SNI và hostname kỳ vọng. Đừng “chữa” name mismatch bằng trust-all manager hoặc tắt `HTTPS` algorithm.
+For IP literals, IDNs, wildcards, or aliases differing from canonical URIs, design the relationship between certificate SAN, SNI, and expected hostname explicitly. Do not "fix" name mismatches with a trust-all manager or by disabling the `HTTPS` algorithm.
 
-## 6. ALPN: áp config nhưng phải kiểm kết quả
+## 6. ALPN: Apply Config and Verify the Outcome
 
 Application-Layer Protocol Negotiation:
 
 ~~~java
 p.setApplicationProtocols(new String[]{"h2", "http/1.1"});
-// Sau TLS handshake:
+// After TLS handshake:
 String selected = socket.getApplicationProtocol();
 ~~~
 
-`getApplicationProtocol()` trả kết quả thương lượng, **không phải phần tử đầu của mảng được cấu hình**. Khi chưa handshake, kết quả có thể không có giá trị; nếu TLS handshake hoàn tất nhưng không chọn được application protocol, code phải xử lý theo provider/application protocol. Một server có thể có callback chọn ALPN và thứ tự ưu tiên riêng.
+`getApplicationProtocol()` returns the negotiated result, **not the first element of the configured array**. Before the handshake, the value may be unset; if the TLS handshake finishes without selecting an application protocol, the code must handle it according to provider/application protocol semantics. A server may use an ALPN selection callback and its own preference order.
 
-**ALPN không tự biến TLS socket thành HTTP/2 implementation.** Nếu negotiated `h2`, application phải dùng đúng HTTP/2 parser/protocol; nếu negotiated `http/1.1` thì xử lý HTTP/1.1. Đừng gửi bytes của giao thức sai rồi đổ lỗi cho SSLParameters.
+**ALPN does not automatically turn a TLS socket into an HTTP/2 implementation.** If `h2` is negotiated, the application must use the proper HTTP/2 parser/protocol; if `http/1.1` is negotiated, handle HTTP/1.1. Do not send bytes of the wrong protocol and blame `SSLParameters`.
 
-ALPN có cả trên `SSLSocket` và `SSLEngine` qua `getApplicationProtocol()`. Trong chương trình chạy thật ở phần 10, hai phía cùng chỉ quảng bá `http/1.1` nên có thể assert kết quả chính xác.
+ALPN is available on both `SSLSocket` and `SSLEngine` via `getApplicationProtocol()`. In the runnable program in Section 10, both sides advertise only `http/1.1`, allowing exact assertion of the result.
 
-## 7. SSLParameters cho SSLEngine: mode và transport
+## 7. SSLParameters for SSLEngine: Mode and Transport
 
-`SSLEngine` không tự tạo TCP socket hoặc tự gửi TLS records. Cấu hình client:
+`SSLEngine` does not create a TCP socket or send TLS records on its own. Client configuration:
 
 ~~~java
 SSLEngine engine = context.createSSLEngine("api.example.test", 443);
@@ -182,33 +182,33 @@ p.setServerNames(List.of(new SNIHostName("api.example.test")));
 p.setApplicationProtocols(new String[]{"h2", "http/1.1"});
 engine.setSSLParameters(p);
 
-// Khi buffers và transport đã sẵn sàng:
+// When buffers and transport are ready:
 engine.beginHandshake();
 ~~~
 
-Đây là snippet **trong một method**, cần context/helper/imports. `createSSLEngine(peerHost,port)` truyền peer metadata mang tính **advisory**, nhưng có ích cho hostname verification và session management. Trong client mode, đừng tạo engine không có peer host rồi mong JSSE tự suy ra expected hostname.
+This is a **method-body** snippet requiring context/helper/imports. `createSSLEngine(peerHost, port)` passes peer metadata that is **advisory**, yet useful for hostname verification and session management. In client mode, do not create an engine without a peer host and expect JSSE to guess the expected hostname.
 
-Sau `beginHandshake`, application **bắt buộc điều khiển vòng state machine**:
+After `beginHandshake`, the application **must drive the state machine loop**:
 
 ~~~text
-NEED_WRAP         -> engine.wrap(plaintext, networkOut) -> gửi TLS records
-NEED_UNWRAP       -> nhận bytes -> engine.unwrap(networkIn, plaintextOut)
-NEED_UNWRAP_AGAIN -> tiếp tục unwrap theo yêu cầu provider
-NEED_TASK         -> chạy getDelegatedTask() đến hết
-FINISHED          -> kết quả operation báo hoàn thành handshake
-NOT_HANDSHAKING   -> TLS hiện không trong handshake; xử lý app data
+NEED_WRAP         -> engine.wrap(plaintext, networkOut) -> send TLS records
+NEED_UNWRAP       -> receive bytes -> engine.unwrap(networkIn, plaintextOut)
+NEED_UNWRAP_AGAIN -> continue unwrapping as required by provider
+NEED_TASK         -> run getDelegatedTask() until exhausted
+FINISHED          -> operation result reports handshake completion
+NOT_HANDSHAKING   -> TLS not currently handshaking; process app data
 ~~~
 
-`SSLEngineResult.Status` khác `HandshakeStatus`:
+`SSLEngineResult.Status` differs from `HandshakeStatus`:
 
-| Status | Ý nghĩa | Cách phản ứng |
+| Status | Meaning | How to react |
 | --- | --- | --- |
-| `OK` | Operation tiến bình thường | Xem HandshakeStatus/bytesConsumed/Produced |
-| `BUFFER_UNDERFLOW` | Input thiếu một TLS record hoàn chỉnh | Nhận thêm bytes, giữ partial bytes |
-| `BUFFER_OVERFLOW` | Output buffer không đủ | Resize hoặc dùng buffer lớn theo SSLSession |
-| `CLOSED` | TLS engine đã/đang đóng | Hoàn tất closure/cleanup |
+| `OK` | Operation progressed normally | Check `HandshakeStatus`/`bytesConsumed`/`Produced` |
+| `BUFFER_UNDERFLOW` | Input lacks a complete TLS record | Read more bytes, preserve partial bytes |
+| `BUFFER_OVERFLOW` | Output buffer too small | Resize or size buffer per `SSLSession` |
+| `CLOSED` | TLS engine is closed/closing | Complete closure/cleanup |
 
-Khi `NEED_TASK`:
+When `NEED_TASK`:
 
 ~~~java
 Runnable task;
@@ -217,9 +217,9 @@ while ((task = engine.getDelegatedTask()) != null) {
 }
 ~~~
 
-Đoạn minh họa trong handshake driver có biến `engine`, không phải driver độc lập. Delegated task có thể thực hiện certificate verification hoặc tính toán tốn CPU; với event loop cần executor phù hợp. Bỏ qua tasks dẫn tới state không tiến.
+Illustrative snippet inside a handshake driver with variable `engine`, not a standalone driver. Delegated tasks may execute certificate verification or CPU-intensive computations; event loops require an appropriate executor. Skipping tasks prevents state progression.
 
-Lấy kích thước buffer ban đầu từ API:
+Obtain initial buffer sizes from the API:
 
 ~~~java
 int packetSize = engine.getSession().getPacketBufferSize();
@@ -228,13 +228,13 @@ ByteBuffer networkBuffer = ByteBuffer.allocate(packetSize);
 ByteBuffer applicationBuffer = ByteBuffer.allocate(applicationSize);
 ~~~
 
-Snippet cần `import java.nio.ByteBuffer` và biến engine hợp lệ. Không hardcode một cỡ buffer cố định rồi giả định đủ với mọi provider/handshake. Theo dõi `bytesConsumed()`/`bytesProduced()`, `ByteBuffer.flip/compact`, xử lý read/write từng phần và deadlines. `wrap` có thể tạo handshake data mà chưa consume application data.
+Snippet requires `import java.nio.ByteBuffer` and a valid engine variable. Do not hardcode a fixed buffer size and assume it suffices for every provider/handshake. Track `bytesConsumed()`/`bytesProduced()`, `ByteBuffer.flip/compact`, and handle partial reads/writes and deadlines. `wrap` may produce handshake data without consuming application data.
 
-**Đóng engine:** `closeOutbound()` không tự gửi close_notify tới peer; cần tiếp tục `wrap`, chuyển TLS records ra transport và xử lý response theo policy. Khi nhận closure bằng `unwrap`, theo dõi `isInboundDone()`; EOF TCP mà không có TLS close_notify có thể gây truncation risk. Engine đã đóng không được reuse.
+**Closing the engine:** `closeOutbound()` does not itself send `close_notify` to the peer; you must keep calling `wrap`, transport TLS records out, and handle responses per policy. When receiving closure via `unwrap`, monitor `isInboundDone()`; a TCP EOF without TLS `close_notify` poses a truncation risk. A closed engine must not be reused.
 
-## 8. Server side: need/want client certificate
+## 8. Server Side: Need/Want Client Certificate
 
-Một TLS server có thể áp:
+A TLS server can apply:
 
 ~~~java
 SSLEngine serverEngine = context.createSSLEngine();
@@ -247,17 +247,17 @@ p.setApplicationProtocols(new String[]{"http/1.1"});
 serverEngine.setSSLParameters(p);
 ~~~
 
-Đoạn minh họa trong method, **chưa** tạo server credentials và chưa handshake. `setNeedClientAuth(true)` buộc client gửi certificate được server trust; nếu client không có, handshake thất bại theo TLS/profile. `setWantClientAuth(true)` chỉ yêu cầu tùy chọn và có thể cho phép client không có certificate.
+Method-body illustrative snippet; it has **not** created server credentials or performed a handshake. `setNeedClientAuth(true)` forces the client to send a certificate trusted by the server; if the client lacks one, the handshake fails per TLS/profile. `setWantClientAuth(true)` only requests one optionally and may allow a client without a certificate.
 
-**`needClientAuth` và `wantClientAuth` loại trừ lẫn nhau.** Gọi `setNeedClientAuth(true)` xóa `wantClientAuth`; gọi `setWantClientAuth(true)` xóa `needClientAuth`. Những flags này chỉ có ý nghĩa với server-side TLS client certificate authentication, **không phải hostname verification của client**.
+**`needClientAuth` and `wantClientAuth` are mutually exclusive.** Calling `setNeedClientAuth(true)` clears `wantClientAuth`; calling `setWantClientAuth(true)` clears `needClientAuth`. These flags are meaningful only for server-side TLS client certificate authentication, **not client hostname verification**.
 
-Với `SSLServerSocket` cũng có `getSSLParameters/setSSLParameters`; hãy áp server policy **trước accept**. Server cần private key/cert qua `KeyManagerFactory`; nếu bật mTLS, server cần `TrustManagerFactory` tin đúng client CA. Một certificate TLS hợp lệ vẫn chưa cấp role `admin`: application phải map identity/tenant và kiểm authorization.
+`SSLServerSocket` likewise has `getSSLParameters/setSSLParameters`; apply server policy **before `accept`**. The server needs a private key/cert via `KeyManagerFactory`; if mTLS is enabled, the server needs a `TrustManagerFactory` trusting the right client CA. A valid TLS certificate alone does not grant an `admin` role: the application must map identity/tenant and enforce authorization.
 
-`setUseCipherSuitesOrder(true)` nói về preference server, có thể ảnh hưởng khác nhau theo provider/protocol; không bảo đảm server chọn phần tử đầu tiên trong mọi TLS handshake.
+`setUseCipherSuitesOrder(true)` expresses server preference and may behave differently across providers/protocols; it does not guarantee the server picks the first element in every TLS handshake.
 
-## 9. Chương trình Java 17+ số 1: chỉ áp cấu hình, không mở network
+## 9. Java 17+ Program #1: Configuration Application Only, No Network Opened
 
-File **`TlsParametersDemo.java`** chạy độc lập với JDK chuẩn, không cần internet, certificate hoặc server. Nó tạo SSLSocket **chưa connected**, một SSLEngine client (peerHost có khai báo) và một server-mode engine, rồi kiểm `getSSLParameters` sau khi áp.
+The file **`TlsParametersDemo.java`** runs standalone with the standard JDK, requiring no internet, certificates, or server. It creates an **unconnected** `SSLSocket`, a client `SSLEngine` (with `peerHost` declared), and a server-mode engine, then inspects `getSSLParameters` after applying them.
 
 ~~~java
 import java.util.Arrays;
@@ -371,14 +371,14 @@ public final class TlsParametersDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 17 TlsParametersDemo.java
 java TlsParametersDemo
 ~~~
 
-**Stdout chính xác** đã kiểm thử với OpenJDK **24.0.2** và `--release 17`:
+**Exact stdout** verified with OpenJDK **24.0.2** and `--release 17`:
 
 ~~~text
 socket modern protocols: true
@@ -400,20 +400,20 @@ server cipher order configured: true
 need clears want: true
 ~~~
 
-**Ý nghĩa:** tất cả dòng true ở đây là **kiểm cấu hình**, không phải chứng minh đã bảo mật một kết nối TCP. `socket connected: false` và `engine handshake not started: true` cho thấy hoàn toàn không có TLS negotiation với đối tác bên ngoài. `server engine mTLS required: true` chỉ là một cờ, không chứng minh server có private key/cert hoặc client có certificate.
+**Meaning:** all `true` lines here are **configuration checks**, not proof that a TCP connection has been secured. `socket connected: false` and `engine handshake not started: true` show that no TLS negotiation with an external peer took place at all. `server engine mTLS required: true` is just a flag, not proof that the server has a private key/cert or that the client has a certificate.
 
-## 10. Chương trình số 2: handshake TLS thật với chứng thư test trên localhost
+## 10. Program #2: Real TLS Handshake with Test Certificate on localhost
 
-Để quan sát `SSLParameters` tác động vào handshake, dùng `SSLServerSocket` và `SSLSocket` trên **127.0.0.1**. Chương trình chỉ cần JDK, không cần internet hay thư viện ngoài. Hai phía dùng **chứng thư self-signed test** tạo bởi `keytool` và explicit TrustManager. Test:
-1. TLS 1.2/1.3 được negotiated;
-2. certificate test `localhost` được trust và hostname check được bật;
-3. ALPN `http/1.1` thương lượng;
-4. hai peer trao đổi một byte trong TLS tunnel;
-5. hostname/SNI khác certificate là `untrusted.invalid` bị từ chối handshake.
+To observe `SSLParameters` taking effect in a handshake, use `SSLServerSocket` and `SSLSocket` on **127.0.0.1**. The program requires only the JDK, no internet or external libraries. Both sides use a **self-signed test certificate** generated by `keytool` and an explicit `TrustManager`. It tests:
+1. TLS 1.2/1.3 is negotiated;
+2. test certificate `localhost` is trusted and hostname checking is enabled;
+3. ALPN `http/1.1` is negotiated;
+4. both peers exchange one byte inside the TLS tunnel;
+5. a hostname/SNI differing from the certificate (`untrusted.invalid`) is rejected at handshake.
 
-**Tuyệt đối không dùng keystore và password demo ở production.** Lệnh sử dụng password giả cố định dễ thấy trong shell/process list để mục tiêu học tập có thể tái lập; production dùng secrets manager, CA/trust anchors đã thẩm định và kiểm rotation/revocation.
+**Never use the demo keystore and password in production.** Commands use a hardcoded dummy password visible in the shell/process list so the lesson is reproducible; production uses a secrets manager, vetted CAs/trust anchors, and rotation/revocation checks.
 
-### A. Tạo PKCS12 bằng keytool
+### A. Create PKCS12 Using keytool
 
 ~~~bash
 keytool -genkeypair -alias localhost -keyalg RSA -keysize 3072 \
@@ -423,13 +423,13 @@ keytool -genkeypair -alias localhost -keyalg RSA -keysize 3072 \
   -storepass testpass123 -keypass testpass123 -noprompt
 ~~~
 
-Với Windows PowerShell, chạy một dòng duy nhất (không dùng dấu `\` của Bash):
+On Windows PowerShell, run on a single line (without Bash `\` continuation):
 
 ~~~powershell
 keytool -genkeypair -alias localhost -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 2 -dname "CN=localhost" -ext "SAN=dns:localhost,ip:127.0.0.1" -keystore test.p12 -storetype PKCS12 -storepass testpass123 -keypass testpass123 -noprompt
 ~~~
 
-Đây là private key/cert **tạm**, thời hạn hai ngày. Xóa file test khi không dùng; nếu cert hết hạn, tạo mới. Không commit file `test.p12` vào Git, không sử dụng như một Root CA cho dịch vụ thật.
+This is a **temporary** private key/cert with a two-day validity. Delete the test file when done; if the cert expires, generate a new one. Do not commit `test.p12` to Git, and do not use it as a Root CA for real services.
 
 ### B. File TlsLoopbackHandshakeDemo.java
 
@@ -561,14 +561,14 @@ public final class TlsLoopbackHandshakeDemo {
 }
 ~~~
 
-### C. Biên dịch và chạy
+### C. Compile and Run
 
 ~~~bash
 javac --release 17 TlsLoopbackHandshakeDemo.java
 java TlsLoopbackHandshakeDemo test.p12 testpass123
 ~~~
 
-**Stdout chính xác** đã kiểm thử với JDK 24.0.2 và chứng thư localhost được tạo bằng keytool:
+**Exact stdout** verified with JDK 24.0.2 and the `localhost` certificate created with `keytool`:
 
 ~~~text
 modern TLS negotiated: true
@@ -580,186 +580,186 @@ wrong hostname rejected: true
 server handled failed handshake: true
 ~~~
 
-**Lưu ý cách diễn giải:**
-- `modern TLS negotiated` dùng `SSLSession.getProtocol()` **sau** handshake, không phải mảng enabled.
-- `peer certificate accepted` kết hợp handshake đã thành công với kiểm tên subject của fixture; việc kiểm SAN/hostname thực sự do HTTPS endpoint identification + TrustManager trong JSSE làm. **Chỉ so chuỗi CN không thay certificate verification.**
-- `ALPN negotiated` là negotiated value, còn byte 42→43 không có nghĩa đang chạy HTTP/1.1 request thực; code chỉ thực hiện TLS protected raw-byte exchange.
-- `wrong hostname rejected` chứng minh cấu hình HTTPS ID check có tác dụng khi expected peerHost và SNI cùng là tên không có trong SAN.
-- `server handled failed handshake` gộp các lỗi IOException (TLS alert hoặc transport closed/reset); cụ thể Windows/Linux có thể phát exception khác nhau, không coi mọi lỗi là cùng một TLS alert.
-- Bằng chứng này là về **SSLSocket**; `SSLEngine` ở chương trình số 1 mới kiểm config, chưa có engine-to-engine driver. Không suy luận engine handshake đã được kiểm thử.
+**Notes on interpretation:**
+- `modern TLS negotiated` uses `SSLSession.getProtocol()` **after** the handshake, not the enabled array.
+- `peer certificate accepted` combines a successful handshake with checking the fixture's subject name; actual SAN/hostname checking is performed by JSSE's HTTPS endpoint identification + `TrustManager`. **String-matching CN alone does not replace certificate verification.**
+- `ALPN negotiated` is the negotiated value, while byte `42->43` does not mean a real HTTP/1.1 request is running; the code only performs a TLS-protected raw-byte exchange.
+- `wrong hostname rejected` proves the HTTPS ID check configuration works when both expected `peerHost` and SNI are a name absent from the SAN.
+- `server handled failed handshake` groups `IOException` failures (TLS alert or transport closed/reset); specifically, Windows/Linux may throw different exceptions, so do not assume every failure produces the exact same TLS alert.
+- This evidence applies to **`SSLSocket`**; `SSLEngine` in Program #1 only checked config and had no engine-to-engine driver. Do not infer that an engine handshake was tested.
 
-### Lỗi test SNI lệch peerHost
+### Test Bug: SNI Diverging from peerHost
 
-Nếu giả lập wrong peerHost nhưng vẫn ép `SNIHostName("localhost")`, SunJSSE có thể dùng tên SNI để kiểm certificate và làm test pass sai mục tiêu. Mọi security test phải nói rõ **logical target**. Trong production cần lấy expected hostname từ origin tin cậy rồi nhất quán giữa URL, peer metadata và SNI.
+If you simulate a wrong `peerHost` while still forcing `SNIHostName("localhost")`, SunJSSE may use the SNI name to verify the certificate and make the test pass for the wrong reason. Every security test must specify the **logical target** clearly. In production, take the expected hostname from a trusted origin and keep URL, peer metadata, and SNI consistent.
 
-## 11. SNI, ALPN, mTLS và authentication có thể sai dù TLS hoạt động
+## 11. SNI, ALPN, mTLS, and Authentication Can Be Wrong Even When TLS Works
 
-**SNI không cung cấp identity:** client gửi SNI để server chọn virtual-host certificate. Cert sau đó vẫn phải có chain và SAN đúng. Đừng cho rằng server nhìn thấy SNI là user đã đăng nhập hoặc client chứng minh được gì.
+**SNI does not provide identity:** the client sends SNI so the server picks the virtual-host certificate. That cert must still have a valid chain and SAN. Do not assume that because the server sees SNI, the user is logged in or the client has proven anything.
 
-**ALPN không phải authorization:** `h2`, `http/1.1` chỉ tên protocol. Application phải có HTTP implementation đúng negotiated result, kiểm authentication và phân quyền riêng.
+**ALPN is not authorization:** `h2` and `http/1.1` are just protocol names. The application must implement the negotiated HTTP protocol properly and enforce authentication and authorization separately.
 
-**mTLS chỉ cung cấp client certificate authentication ở TLS layer.** Muốn user/service nào được gọi API nào, cần map certificate subject/issuer/fingerprint/trust domain tới chính sách role/tenant/scope. Một TLS session client cert hợp lệ chưa tự cho phép xóa dữ liệu.
+**mTLS provides client certificate authentication only at the TLS layer.** To decide which user/service may call which API, map certificate subject/issuer/fingerprint/trust domain to role/tenant/scope policies. A valid client-cert TLS session alone does not authorize deleting data.
 
-**Session reuse/rotation:** TLS session resumption và pooled connections có thể có vòng đời khác việc thay store/certificate. Thay SSLParameters/keystore file không buộc các TLS sessions đang mở tái xác minh. Khi rotate credentials, cần thay SSLContext/connection theo lifecycle và kiểm chính sách ứng dụng tại thời điểm request.
+**Session reuse/rotation:** TLS session resumption and pooled connections can have lifecycles separate from rotating stores/certificates. Changing `SSLParameters` or keystore files does not force open TLS sessions to re-verify. When rotating credentials, replace `SSLContext`/connections according to lifecycle and check application policy at request time.
 
-**TLS 1.3 0-RTT:** early data có replay risk; không tự giả định mọi dữ liệu trước handshake completion là an toàn. Ví dụ không bật 0-RTT; với tác vụ thay đổi trạng thái cần ngăn replay ở application layer.
+**TLS 1.3 0-RTT:** early data carries replay risks; do not assume data sent before handshake completion is safe. The examples do not enable 0-RTT; state-changing operations require replay protection at the application layer.
 
-## 12. SSLSocket và SSLEngine khác nhau ra sao?
+## 12. How Do SSLSocket and SSLEngine Differ?
 
-| Vấn đề | SSLSocket | SSLEngine |
+| Aspect | SSLSocket | SSLEngine |
 | --- | --- | --- |
-| Tạo mới | `SSLContext.getSocketFactory().createSocket` | `SSLContext.createSSLEngine` |
+| Creation | `SSLContext.getSocketFactory().createSocket` | `SSLContext.createSSLEngine` |
 | Client/server mode | `setUseClientMode` | `setUseClientMode` |
 | Apply SSLParameters | `setSSLParameters` | `setSSLParameters` |
-| Bắt đầu handshake | `startHandshake`/I/O ngầm | `beginHandshake` hoặc wrap/unwrap |
-| Transport | Có Socket/TCP streams | Caller lo channel/network |
-| ByteBuffers | Provider xử lý nội bộ | Caller quản lý packet/app buffers |
-| Delegated tasks | Provider/socket handling | Caller phải chạy tasks |
+| Start handshake | `startHandshake`/implicit I/O | `beginHandshake` or `wrap`/`unwrap` |
+| Transport | Has Socket/TCP streams | Caller manages channel/network |
+| ByteBuffers | Handled internally by provider | Caller manages packet/app buffers |
+| Delegated tasks | Handled by provider/socket | Caller must run tasks |
 | Negotiated TLS | `getSession` | `getSession` |
 | ALPN result | `getApplicationProtocol` | `getApplicationProtocol` |
-| Closure | `close` socket | closeOutbound/closeInbound/close_notify |
-| I/O model | Thường blocking | Thích hợp NIO/nonblocking event loop |
-| Chứng thư/identity | SSLContext + SSLParameters | Cùng cơ chế |
-| Security level | Do policy/trust quyết định | Do policy/trust quyết định |
+| Closure | `close` socket | `closeOutbound`/`closeInbound`/`close_notify` |
+| I/O model | Usually blocking | Suited for NIO/nonblocking event loops |
+| Certificates/identity | `SSLContext` + `SSLParameters` | Same mechanism |
+| Security level | Determined by policy/trust | Determined by policy/trust |
 
-SSLEngine không “bảo mật hơn” SSLSocket chỉ vì nonblocking; bảo mật của cả hai phụ thuộc certificate/trust, hostname, protocol/cipher, SNI, ALPN và authorization.
+`SSLEngine` is not "more secure" than `SSLSocket` merely because it is nonblocking; security for both depends on certificate/trust, hostname, protocol/cipher, SNI, ALPN, and authorization.
 
-## 13. Troubleshooting các lỗi TLS
+## 13. Troubleshooting TLS Errors
 
-| Hiện tượng | Nguyên nhân có thể | Phản ứng đúng |
+| Symptom | Possible Cause | Right Response |
 | --- | --- | --- |
-| Sửa getSSLParameters nhưng không tác dụng | Quên gọi setSSLParameters | Apply lại trước handshake |
-| Protocol/cipher unsupported | Danh sách không thuộc provider | Dùng defaults+allowlist và fail closed |
-| TLS protocol_version alert | Hai phía không có version chung | Kiểm TLS 1.3/1.2, không bật legacy |
-| No cipher suites in common | Cipher/key/cert không tương thích | Kiểm suites enabled, certificate algorithms |
-| PKIX path building failed | Thiếu trust anchor hoặc certificate chain sai | Sửa truststore/PKI, không trust-all |
-| No subject alternative DNS name matching | Hostname/SNI không match SAN | Sửa origin/SAN, giữ HTTPS identification |
-| Sai hostname nhưng handshake thành công | Endpoint algo chưa bật hoặc SNI mismatch | Kiểm p.getEndpointIdentificationAlgorithm/SNI/peerHost |
-| No application protocol | ALPN không giao nhau | Sửa app-layer protocol policy |
-| getApplicationProtocol null/empty | Chưa handshake hoặc chưa negotiate | Chỉ đọc sau handshake và có fallback rõ |
-| Server needClientAuth nhưng client không có cert | mTLS yêu cầu cert bắt buộc | Cấp client cert/KeyManager phù hợp |
-| SSLEngine đứng ở NEED_TASK | Chưa chạy delegated tasks | Run getDelegatedTask |
-| SSLEngine BUFFER_UNDERFLOW | TLS packet chưa nhận đủ | Đọc thêm bytes, giữ input buffer |
-| SSLEngine BUFFER_OVERFLOW | Output buffer thiếu | Resize và retry |
-| TCP reset khi wrong-host handshake | Client đã đóng khi validation fail | Báo expected failure, không suy luận cipher |
-| Đổi SSLParameters sau handshake mà không đổi session | Parameters không renegotiate tự động | Tạo connection mới |
-| Server thiếu private key | Chỉ có TrustManager mà không KeyManager | Cấu hình keystore server |
-| Certificate hợp lệ nhưng app user không có quyền | TLS authentication khác authorization | Kiểm tenant/role/permissions |
-| Debug log lộ TLS internals | Bật javax.net.debug trên production | Giới hạn debug và redact dữ liệu |
+| Modified `getSSLParameters` with no effect | Forgot to call `setSSLParameters` | Apply back before handshake |
+| Protocol/cipher unsupported | List outside provider support | Use defaults+allowlist and fail closed |
+| TLS `protocol_version` alert | Both sides share no version | Check TLS 1.3/1.2; do not enable legacy |
+| No cipher suites in common | Incompatible cipher/key/cert | Check enabled suites, certificate algorithms |
+| `PKIX path building failed` | Missing trust anchor or invalid certificate chain | Fix truststore/PKI; no trust-all |
+| No subject alternative DNS name matching | Hostname/SNI does not match SAN | Fix origin/SAN; keep HTTPS identification |
+| Wrong hostname yet handshake succeeded | Endpoint algo not enabled or SNI mismatch | Check `p.getEndpointIdentificationAlgorithm`/SNI/`peerHost` |
+| No application protocol | No ALPN overlap | Fix app-layer protocol policy |
+| `getApplicationProtocol` null/empty | Handshake not done or nothing negotiated | Read only after handshake and handle fallback clearly |
+| Server `needClientAuth` but client has no cert | mTLS requires mandatory cert | Provision proper client cert/`KeyManager` |
+| `SSLEngine` stuck at `NEED_TASK` | Delegated tasks not run | Run `getDelegatedTask` |
+| `SSLEngine` `BUFFER_UNDERFLOW` | Incomplete TLS packet received | Read more bytes, keep input buffer |
+| `SSLEngine` `BUFFER_OVERFLOW` | Output buffer too small | Resize and retry |
+| TCP reset during wrong-host handshake | Client closed when validation failed | Report expected failure, do not infer cipher issue |
+| Changing `SSLParameters` after handshake does not change session | Parameters do not auto-renegotiate | Create new connection |
+| Server missing private key | Only `TrustManager` configured without `KeyManager` | Configure server keystore |
+| Valid certificate yet app user lacks permission | TLS authentication differs from authorization | Check tenant/role/permissions |
+| Debug logs leak TLS internals | `javax.net.debug` enabled in production | Limit debugging and redact data |
 
-## 14. Security/test checklist
+## 14. Security/Test Checklist
 
-| Test | Điều mong đợi |
+| Test | Expected Behavior |
 | --- | --- |
-| SSLContext có modern default protocols | Giao với TLSv1.3/TLSv1.2 không rỗng |
-| SSLSocket setSSLParameters | Readback protocols/HTTPS/SNI/ALPN đúng |
-| SSLSocket chưa connect | Không coi cấu hình là handshake |
-| SSLEngine client mode | `getUseClientMode() == true` |
-| SSLEngine peerHost | Bằng hostname logic cần xác minh |
-| SSLEngine setSSLParameters | Readback HTTPS/SNI/ALPN |
-| SSLEngine chưa beginHandshake | NOT_HANDSHAKING |
-| Server engine mTLS required | need=true, want=false |
-| SSLServerSocket config trước accept | TLS versions/ALPN áp vào accepted socket |
-| Trust chain và SAN localhost đúng | Handshake thành công |
-| Peer hostname/SNI sai | Fail TLS handshake |
-| Certificate không được trust | Fail closed, không cài trust-all |
-| ALPN http/1.1 của hai phía | Negotiated result đúng |
-| TLSv1.0/TLSv1.1 server | Không fallback xuống legacy |
-| TLSv1.2 hoặc 1.3 có cipher compatible | Handshake được nếu trust cũng đúng |
-| Server require client cert, client thiếu | TLS handshake fail |
-| Server want client cert, client thiếu | Có thể pass TLS nhưng app policy xét tiếp |
-| Engine NEED_TASK | Tasks được chạy trước khi tiến |
-| Engine BUFFER_UNDERFLOW | Retry khi nhận thêm data, không mất partial record |
-| Engine BUFFER_OVERFLOW | Resize và retry |
-| Engine close_notify | TLS orderly shutdown theo policy |
-| Session protocol/cipher | Đọc negotiated, không suy đoán từ config |
-| Cert/key rotation | Connection mới dùng context mới |
-| TLS log | Không lộ private keys, secrets, plaintext |
+| `SSLContext` has modern default protocols | Intersection with `TLSv1.3`/`TLSv1.2` is non-empty |
+| `SSLSocket` `setSSLParameters` | Readback of protocols/HTTPS/SNI/ALPN is accurate |
+| Unconnected `SSLSocket` | Do not treat configuration as handshake |
+| `SSLEngine` client mode | `getUseClientMode() == true` |
+| `SSLEngine` `peerHost` | Equals logical hostname to verify |
+| `SSLEngine` `setSSLParameters` | Readback HTTPS/SNI/ALPN |
+| `SSLEngine` before `beginHandshake` | `NOT_HANDSHAKING` |
+| Server engine mTLS required | `need=true`, `want=false` |
+| `SSLServerSocket` config before accept | TLS versions/ALPN apply to accepted socket |
+| Valid trust chain and `localhost` SAN | Handshake succeeds |
+| Wrong peer hostname/SNI | TLS handshake fails |
+| Untrusted certificate | Fails closed; no trust-all installed |
+| Both sides ALPN `http/1.1` | Negotiated result matches |
+| TLSv1.0/TLSv1.1 server | No fallback to legacy |
+| TLSv1.2 or 1.3 with compatible cipher | Handshakes if trust also valid |
+| Server requires client cert, client lacks one | TLS handshake fails |
+| Server wants client cert, client lacks one | May pass TLS, then app policy evaluates further |
+| Engine `NEED_TASK` | Tasks run before progressing |
+| Engine `BUFFER_UNDERFLOW` | Retry when more data arrives, no partial record lost |
+| Engine `BUFFER_OVERFLOW` | Resize and retry |
+| Engine `close_notify` | Orderly TLS shutdown per policy |
+| Session protocol/cipher | Read negotiated values, do not guess from config |
+| Cert/key rotation | New connections use new context |
+| TLS logs | Do not leak private keys, secrets, plaintext |
 
-**Ba tầng kiểm thử khác nhau:** (1) config readback trên socket/engine; (2) TLS handshake thật với trust/certificate/ALPN; (3) business authorization và credential lifecycle. Chỉ test một tầng không đủ chứng minh cả hệ thống an toàn.
+**Three distinct testing layers:** (1) config readback on socket/engine; (2) real TLS handshake with trust/certificate/ALPN; (3) business authorization and credential lifecycle. Testing only one layer is insufficient to prove the whole system is secure.
 
-## 15. Sai lầm thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “SSLParameters là TLS handshake.” | Nó chỉ là config object |
-| “Chỉnh params từ getSSLParameters là tự áp.” | Phải setSSLParameters trở lại |
-| “Supported protocols là secure defaults.” | Supported có thể bị disabled hoặc không hợp policy |
-| “Bật hết supported ciphers sẽ sửa mọi lỗi.” | Có thể mở thuật toán không nên dùng |
-| “Hostname verification tự bật trên raw SSLSocket.” | Phải cấu hình HTTPS endpoint algorithm/trust đúng |
-| “SNI chỉ là routing, không ảnh hưởng name check.” | SunJSSE có thể dùng SNI trong endpoint validation |
-| “Tùy ý đặt peerHost và SNI khác nhau.” | Có thể kiểm sai identity logic |
-| “ALPN h2 tức đã có HTTP/2.” | Chỉ negotiate protocol name |
-| “setNeedClientAuth ở client để kiểm server.” | NeedClientAuth dành cho server-side mTLS |
-| “setWantClientAuth và setNeedClientAuth cùng true.” | Setter này xóa cờ kia |
-| “SSLEngine tự tạo network socket.” | Caller vận chuyển TLS records |
-| “SSLEngine không cần delegated tasks.” | NEED_TASK phải được xử lý |
-| “NEED_UNWRAP_AGAIN là error.” | Đây là handshake status cần được drive |
-| “BUFFER_UNDERFLOW tức invalid TLS.” | Thường input chưa đủ |
-| “BUFFER_OVERFLOW tức cipher lỗi.” | Thường output ByteBuffer quá nhỏ |
-| “Đóng TCP tương đương TLS close_notify.” | Đóng TLS engine có state/records riêng |
-| “TrustManager bỏ hết kiểm cert thì test thực tế.” | Mất tính đúng của TLS peer authentication |
-| “Keystore self-signed demo dùng được trên production.” | Chỉ là ephemeral test trust |
-| “Cipher đầu tiên trong mảng chắc chắn negotiated.” | Đọc SSLSession sau handshake |
-| “TLS client cert đủ thay authorization.” | Vẫn cần identity/role/tenant checks |
-| “Đổi SSLParameters là xoay TLS session đã tồn tại.” | Phải quản lý context và connection lifecycle |
+| "`SSLParameters` is a TLS handshake." | It is only a config object |
+| "Modifying params from `getSSLParameters` applies automatically." | Must call `setSSLParameters` back |
+| "Supported protocols are secure defaults." | Supported may be disabled or against policy |
+| "Enabling all supported ciphers fixes all errors." | May expose algorithms that should not be used |
+| "Hostname verification is enabled by default on raw `SSLSocket`." | Must configure HTTPS endpoint algorithm and proper trust |
+| "SNI is only routing and does not affect name checks." | SunJSSE may use SNI during endpoint validation |
+| "Arbitrarily setting `peerHost` and SNI differently is fine." | May check the wrong logical identity |
+| "ALPN `h2` means HTTP/2 is active." | Only negotiates the protocol name |
+| "`setNeedClientAuth` on client verifies the server." | `NeedClientAuth` is for server-side mTLS |
+| "`setWantClientAuth` and `setNeedClientAuth` both true." | One setter clears the other flag |
+| "`SSLEngine` creates its own network socket." | Caller transports TLS records |
+| "`SSLEngine` needs no delegated tasks." | `NEED_TASK` must be processed |
+| "`NEED_UNWRAP_AGAIN` is an error." | It is a handshake status to be driven |
+| "`BUFFER_UNDERFLOW` means invalid TLS." | Usually insufficient input bytes |
+| "`BUFFER_OVERFLOW` means broken cipher." | Usually output `ByteBuffer` is too small |
+| "Closing TCP equals TLS `close_notify`." | Closing TLS engine has its own state/records |
+| "A `TrustManager` skipping all cert checks tests realistically." | Loses validity of TLS peer authentication |
+| "Self-signed demo keystore works in production." | Ephemeral test trust only |
+| "The first cipher in the array is guaranteed to be negotiated." | Read `SSLSession` after handshake |
+| "A TLS client cert alone suffices for authorization." | Still requires identity/role/tenant checks |
+| "Changing `SSLParameters` rotates existing TLS sessions." | Must manage context and connection lifecycle |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. SSLParameters thuộc package nào? — `javax.net.ssl`.
-2. Gắn SSLParameters lên SSLSocket bằng gì? — `setSSLParameters`.
-3. Gắn lên SSLEngine bằng gì? — `setSSLParameters`.
-4. Có cần gọi setSSLParameters sau khi sửa getSSLParameters? — Có.
-5. Nên chỉnh trước khi nào? — Trước handshake/đọc ghi đầu tiên.
-6. Modern TLS versions? — TLSv1.3 và TLSv1.2 theo policy.
-7. Supported có tương đương enabled không? — Không.
-8. TLS 1.0/1.1 nên bật không? — Không.
-9. HTTPS hostname verification bật bằng gì? — `setEndpointIdentificationAlgorithm("HTTPS")`.
-10. Nó có thay TrustManager không? — Không.
-11. SNI dùng làm gì? — Gửi tên server mong muốn trong ClientHello.
-12. Vì sao peerHost/SNI phải khớp? — JSSE có thể dùng SNI để xác minh identity.
-13. ALPN cấu hình ở đâu? — `setApplicationProtocols`.
-14. Đọc ALPN thực tế ở đâu? — `getApplicationProtocol` sau handshake.
-15. Đọc TLS version sau handshake? — `SSLSession.getProtocol`.
-16. Đọc cipher suite thực tế? — `SSLSession.getCipherSuite`.
-17. setNeedClientAuth và setWantClientAuth khác nhau? — Bắt buộc/tùy chọn client cert.
-18. Hai flags need và want có cùng true được không? — Không theo setters.
-19. SSLEngine client mode đặt khi nào? — Trước beginHandshake/wrap/unwrap.
-20. Client engine nên tạo với peerHost không? — Có khi cần đúng peer identity.
-21. SSLEngine tự làm TCP I/O không? — Không.
-22. NEED_WRAP cần làm gì? — Gọi wrap và gửi TLS bytes.
-23. NEED_UNWRAP cần làm gì? — Nhận bytes, gọi unwrap.
-24. NEED_TASK cần làm gì? — Chạy các delegated tasks.
-25. BUFFER_UNDERFLOW thường xử lý thế nào? — Đọc thêm dữ liệu.
-26. BUFFER_OVERFLOW thường xử lý thế nào? — Tăng output buffer.
-27. TLS engine đóng sạch thế nào? — closeOutbound và gửi close_notify theo contract.
-28. mTLS đã pass có tự cho phép admin không? — Không.
-29. Test config có chứng minh handshake không? — Không.
-30. Test loopback chứng minh gì? — TLS handshake, trust+hostname, ALPN và data exchange.
-31. CN test có thay SAN verification không? — Không.
-32. Sao wrong-host test cần đổi cả SNI? — Để kiểm đúng expected hostname theo JSSE.
-33. Đổi certificate file có tự cập nhật SSLContext đang chạy không? — Không.
-34. TLSv1.3 có renegotiation kiểu TLSv1.2 không? — Không.
-35. 0-RTT có replay risk không? — Có, nếu protocol/provider sử dụng.
-36. Hệ thống thật nên kiểm thêm gì? — Truststore, authz, timeouts, credentials rotation và negative TLS tests.
+1. Which package does `SSLParameters` belong to? — `javax.net.ssl`.
+2. What attaches `SSLParameters` to an `SSLSocket`? — `setSSLParameters`.
+3. What attaches them to an `SSLEngine`? — `setSSLParameters`.
+4. Do you need to call `setSSLParameters` after modifying `getSSLParameters`? — Yes.
+5. When should parameters be configured? — Before the handshake or first read/write.
+6. Modern TLS versions? — `TLSv1.3` and `TLSv1.2` per policy.
+7. Does `supported` equal `enabled`? — No.
+8. Should TLS 1.0/1.1 be enabled? — No.
+9. What enables HTTPS hostname verification? — `setEndpointIdentificationAlgorithm("HTTPS")`.
+10. Does it replace `TrustManager`? — No.
+11. What is SNI used for? — Sending the desired server name in `ClientHello`.
+12. Why must `peerHost`/SNI match? — JSSE may use SNI for identity verification.
+13. Where is ALPN configured? — `setApplicationProtocols`.
+14. Where is the actual ALPN read? — `getApplicationProtocol` after handshake.
+15. How to read the TLS version after handshake? — `SSLSession.getProtocol`.
+16. How to read the actual cipher suite? — `SSLSession.getCipherSuite`.
+17. How do `setNeedClientAuth` and `setWantClientAuth` differ? — Mandatory vs optional client cert.
+18. Can both `need` and `want` flags be true simultaneously? — No, per setter behavior.
+19. When is `SSLEngine` client mode set? — Before `beginHandshake`/`wrap`/`unwrap`.
+20. Should a client engine be created with `peerHost`? — Yes, when proper peer identity is needed.
+21. Does `SSLEngine` perform TCP I/O itself? — No.
+22. What does `NEED_WRAP` require? — Call `wrap` and send TLS bytes.
+23. What does `NEED_UNWRAP` require? — Receive bytes and call `unwrap`.
+24. What does `NEED_TASK` require? — Run delegated tasks.
+25. How is `BUFFER_UNDERFLOW` usually handled? — Read more data.
+26. How is `BUFFER_OVERFLOW` usually handled? — Enlarge the output buffer.
+27. How is a TLS engine closed cleanly? — `closeOutbound` and send `close_notify` per contract.
+28. Does passing mTLS automatically grant admin access? — No.
+29. Does testing configuration prove the handshake? — No.
+30. What does the loopback test prove? — TLS handshake, trust+hostname, ALPN, and data exchange.
+31. Does a CN check replace SAN verification? — No.
+32. Why must a wrong-host test also change SNI? — To test the expected hostname accurately under JSSE.
+33. Does replacing a certificate file automatically update a running `SSLContext`? — No.
+34. Does TLSv1.3 have TLSv1.2-style renegotiation? — No.
+35. Does 0-RTT carry replay risk? — Yes, if used by the protocol/provider.
+36. What else should a real system verify? — Truststore, authz, timeouts, credential rotation, and negative TLS tests.
 
-## 17. Tài liệu chính thức còn áp dụng
+## 17. Still-Applicable Official Documentation
 
 - [Java SE 25 — SSLParameters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html): protocols, ciphers, endpoint identification, SNI, ALPN, mTLS.
-- [Java SE 25 — SSLSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLSocket.html): setSSLParameters/startHandshake/getSession.
-- [Java SE 25 — SSLEngine](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLEngine.html): transport-independent TLS, wrap/unwrap, tasks, close.
-- [Java SE 25 — SSLEngineResult](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLEngineResult.html): Status/HandshakeStatus/bytesConsumed.
-- [Java SE 25 — SSLContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLContext.html): defaults, supported params, createSSLEngine.
+- [Java SE 25 — SSLSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLSocket.html): `setSSLParameters`/`startHandshake`/`getSession`.
+- [Java SE 25 — SSLEngine](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLEngine.html): transport-independent TLS, `wrap`/`unwrap`, tasks, close.
+- [Java SE 25 — SSLEngineResult](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLEngineResult.html): `Status`/`HandshakeStatus`/`bytesConsumed`.
+- [Java SE 25 — SSLContext](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLContext.html): defaults, supported params, `createSSLEngine`.
 - [Java SE 25 — SSLServerSocket](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLServerSocket.html): server-side TLS listener.
 - [Java SE 25 — SNIHostName](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SNIHostName.html): SNI host names.
 - [Java SE 25 — SSLSession](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLSession.html): negotiated protocol/cipher and buffer sizing.
 - [Java SE 25 — KeyManagerFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): private-key credentials.
 - [Java SE 25 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): certificate trust anchors.
-- [Oracle Java SE 25 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html): application of SSLParameters, TLS/DTLS, SNI/hostname verification, ALPN, disabled algorithms.
+- [Oracle Java SE 25 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html): application of `SSLParameters`, TLS/DTLS, SNI/hostname verification, ALPN, disabled algorithms.
 - [RFC 9325 — TLS/DTLS Security Recommendations](https://www.rfc-editor.org/rfc/rfc9325): TLS 1.3 priority, TLS 1.2 compatibility, disabled legacy versions.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake và TLS record protocol.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake and TLS record protocol.
 - [RFC 6066 — TLS SNI Extension](https://www.rfc-editor.org/rfc/rfc6066): server name indication.
 - [RFC 7301 — TLS ALPN Extension](https://www.rfc-editor.org/rfc/rfc7301): application protocol negotiation.
-- [Java SE 25 — keytool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/keytool.html): tạo PKCS12 test certificate với SAN.
+- [Java SE 25 — keytool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/keytool.html): generating PKCS12 test certificates with SAN.
 
-**Kết luận:** để áp dụng cấu hình TLS trên Java 17+, lấy `SSLParameters`, điều chỉnh chính sách TLS/hostname/SNI/ALPN và **gọi `setSSLParameters` trước handshake** trên đúng `SSLSocket` hoặc `SSLEngine`. Trong client mode phải xác minh server certificate và hostname bằng TrustManager + endpoint identification; trong server mode, `needClientAuth`/`wantClientAuth` điều khiển mTLS đúng vai trò. `SSLEngine` còn cần state machine wrap/unwrap/ByteBuffer/delegated tasks do caller điều phối. Chỉ tin kết quả TLS thật sau handshake (SSLSession/ALPN), không coi các cờ cấu hình hay một chứng thư self-signed test là bằng chứng security production.
+**Conclusion:** to apply TLS configuration on Java 17+, retrieve `SSLParameters`, adjust TLS/hostname/SNI/ALPN policies, and **call `setSSLParameters` before the handshake** on the target `SSLSocket` or `SSLEngine`. In client mode, verify the server certificate and hostname using `TrustManager` + endpoint identification; in server mode, `needClientAuth`/`wantClientAuth` control mTLS according to role. `SSLEngine` additionally requires a caller-driven `wrap`/`unwrap`/`ByteBuffer`/delegated-task state machine. Trust only real TLS outcomes after the handshake (`SSLSession`/ALPN), and never treat configuration flags or a self-signed test certificate as proof of production security.

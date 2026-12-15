@@ -1,16 +1,16 @@
-# Type pattern với kiểu nguyên thủy
+# Type patterns with primitive types
 
-*Tình trạng phiên bản tại ngày 27/11/2026.*
+*Version status as of 2026-11-27.*
 
-Java 26 mở rộng pattern matching để type pattern có thể khai báo biến thuộc kiểu nguyên thủy như `int`, `double` hoặc `boolean`. Nhờ vậy, `instanceof` và `switch` có thể kiểm tra một giá trị có chuyển đổi chính xác sang kiểu đích hay không, đồng thời gán kết quả vào pattern variable. Tính năng này được đặc tả trong **JEP 530 – Primitive Types in Patterns, instanceof, and switch (Fourth Preview)**.
+Java 26 extends pattern matching so that a type pattern can declare a variable of a primitive type such as `int`, `double`, or `boolean`. Consequently, `instanceof` and `switch` can test whether a value converts exactly to the target type while simultaneously binding the result to a pattern variable. This feature is specified in **JEP 530 – Primitive Types in Patterns, instanceof, and switch (Fourth Preview)**.
 
-Đây vẫn là tính năng ngôn ngữ preview của Java 26, không phải cú pháp ổn định của Java SE. Java 27 tiếp tục preview lần thứ năm dưới JEP 532; tài liệu Oracle ghi nhận không có thay đổi ngữ nghĩa đáng kể so với bản Java 26. Vì vậy, cần ghi rõ JDK dùng để biên dịch và chạy mọi ví dụ có primitive type pattern.
+This remains a preview language feature in Java 26, not stable Java SE syntax. Java 27 continues the fifth preview under JEP 532; Oracle documentation notes no significant semantic changes compared to the Java 26 version. Therefore, clearly specify the JDK used to compile and run any examples containing primitive type patterns.
 
-## 1. Type pattern nguyên thủy là gì?
+## 1. What is a primitive type pattern?
 
-Một type pattern gồm một kiểu và một biến mẫu. Khi giá trị khớp với pattern, Java khởi tạo biến mẫu bằng giá trị đã chuyển đổi sang kiểu được khai báo.
+A type pattern consists of a type and a pattern variable. When a value matches the pattern, Java initializes the pattern variable with the value converted to the declared type.
 
-Với kiểu tham chiếu, cú pháp quen thuộc là:
+With reference types, the familiar syntax is:
 
 ```java
 Object value = "Java";
@@ -20,7 +20,7 @@ if (value instanceof String text) {
 }
 ```
 
-Java 26 cho phép dùng kiểu nguyên thủy trong type pattern:
+Java 26 allows using primitive types in type patterns:
 
 ```java
 float value = 1000.01f;
@@ -38,44 +38,44 @@ if (value instanceof int i) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 float: 1000.01
 double: 1000.010009765625
 ```
 
-Pattern `float f` khớp vì giá trị đã là `float`. Pattern `double d` cũng khớp vì chuyển đổi từ `float` sang `double` bảo toàn chính xác giá trị nhị phân của `float`. Pattern `int i` không khớp vì chuyển đổi từ `float` sang `int` sẽ bỏ phần thập phân.
+The pattern `float f` matches because the value is already a `float`. The pattern `double d` also matches because converting from `float` to `double` preserves the exact binary value of the `float`. The pattern `int i` does not match because converting from `float` to `int` drops the fractional part.
 
-Lưu ý rằng `1000.01f` đã được làm tròn theo định dạng `float` khi khởi tạo biến. Việc chuyển giá trị `float` đó sang `double` không khôi phục lại số thập phân ban đầu; nó chỉ biểu diễn chính xác giá trị nhị phân mà biến `float` đang lưu.
+Note that `1000.01f` was already rounded to the `float` format when the variable was initialized. Converting that `float` value to `double` does not restore the original decimal number; it simply represents the exact binary value stored in the `float` variable.
 
-Các kiểu nguyên thủy có thể xuất hiện trong type pattern gồm:
+Primitive types that can appear in type patterns include:
 
-| Kiểu | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `boolean` | Giá trị đúng hoặc sai |
-| `byte` | Số nguyên có dấu 8 bit |
-| `short` | Số nguyên có dấu 16 bit |
-| `char` | Ký tự mã UTF-16, giá trị không dấu 16 bit |
-| `int` | Số nguyên có dấu 32 bit |
-| `long` | Số nguyên có dấu 64 bit |
-| `float` | Số thực dấu phẩy động 32 bit |
-| `double` | Số thực dấu phẩy động 64 bit |
+| `boolean` | True or false value |
+| `byte` | 8-bit signed integer |
+| `short` | 16-bit signed integer |
+| `char` | UTF-16 code unit, 16-bit unsigned value |
+| `int` | 32-bit signed integer |
+| `long` | 64-bit signed integer |
+| `float` | 32-bit floating-point number |
+| `double` | 64-bit floating-point number |
 
-Type pattern nguyên thủy không phải là kiểm tra lớp runtime của một object như `instanceof String s`. Với giá trị nguyên thủy, Java kiểm tra khả năng chuyển đổi giá trị sang kiểu đích và chỉ khớp khi chuyển đổi đó chính xác.
+A primitive type pattern is not a runtime class check of an object like `instanceof String s`. With primitive values, Java checks the convertibility of the value to the target type and matches only when that conversion is exact.
 
-## 2. Quy tắc khớp: chuyển đổi phải chính xác
+## 2. Matching rule: conversion must be exact
 
-Một giá trị khớp với type pattern khi có thể chuyển đổi sang kiểu được khai báo mà không mất thông tin và không phát sinh ngoại lệ. Đây là điểm quan trọng nhất khi dùng primitive type pattern.
+A value matches a type pattern when it can be converted to the declared type without losing information and without throwing an exception. This is the most important point when using primitive type patterns.
 
-Ví dụ với narrowing conversion từ `int` sang `byte`:
+Example with a narrowing conversion from `int` to `byte`:
 
 ```java
 static void printByteIfSafe(int value) {
     if (value instanceof byte b) {
-        System.out.println("Giá trị byte: " + b);
+        System.out.println("byte value: " + b);
     } else {
-        System.out.println("Ngoài miền byte hoặc không chuyển đổi chính xác");
+        System.out.println("Outside byte range or cannot convert exactly");
     }
 }
 
@@ -85,16 +85,16 @@ public static void main(String[] args) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Giá trị byte: 42
-Ngoài miền byte hoặc không chuyển đổi chính xác
+byte value: 42
+Outside byte range or cannot convert exactly
 ```
 
-Số `42` biểu diễn được chính xác bằng `byte` nên pattern khớp. Số `2345323` nằm ngoài miền `byte` nên pattern không khớp. Không có phép ép kiểu làm tràn số âm thầm như khi viết `(byte) value`.
+The number `42` can be represented exactly as a `byte`, so the pattern matches. The number `2345323` lies outside the `byte` range, so the pattern does not match. There is no silent overflowing cast like writing `(byte) value`.
 
-Điều này khác với cast thông thường:
+This differs from a regular cast:
 
 ```java
 int value = 2345323;
@@ -103,18 +103,18 @@ byte narrowed = (byte) value;
 System.out.println(narrowed); // 107
 ```
 
-Cast primitive vẫn có thể làm mất thông tin mà không ném `ClassCastException`. Primitive type pattern giúp kiểm tra trước rằng giá trị có thể chuyển đổi chính xác hay không, rồi mới cung cấp biến mẫu đã chuyển đổi.
+A primitive cast can still lose information without throwing `ClassCastException`. A primitive type pattern checks beforehand whether the value can be converted exactly, and only then provides the converted pattern variable.
 
-### Ví dụ với số thực
+### Example with floating-point numbers
 
-Một số phép chuyển đổi được phân loại là widening nhưng vẫn có thể mất độ chính xác. Ví dụ `int` sang `float` không bảo toàn chính xác mọi giá trị `int`:
+Some conversions classified as widening can still lose precision. For example, `int` to `float` does not preserve all `int` values exactly:
 
 ```java
 static void checkFloat(int value) {
     if (value instanceof float f) {
-        System.out.println("Chuyển đổi chính xác: " + f);
+        System.out.println("Exact conversion: " + f);
     } else {
-        System.out.println("Không thể biểu diễn chính xác bằng float");
+        System.out.println("Cannot represent exactly as float");
     }
 }
 
@@ -124,26 +124,26 @@ public static void main(String[] args) {
 }
 ```
 
-Giá trị `1234` có thể biểu diễn chính xác bằng `float` nên khớp. Giá trị `1234567890` không thể được biểu diễn chính xác bằng `float` nên pattern không khớp. Từ khóa *widening* chỉ nói về miền giá trị theo quy tắc chuyển đổi của Java; nó không đảm bảo mọi bit có nghĩa đều được giữ nguyên.
+The value `1234` can be represented exactly as a `float`, so it matches. The value `1234567890` cannot be represented exactly as a `float`, so the pattern does not match. The term *widening* refers only to value range according to Java's conversion rules; it does not guarantee that all significant bits are preserved.
 
-Một số trường hợp thường gặp:
+Some common cases:
 
-| Chuyển đổi | Điều kiện để pattern khớp |
+| Conversion | Condition for pattern match |
 |---|---|
-| `int` sang `long` | Luôn chính xác |
-| `float` sang `double` | Luôn chính xác đối với giá trị `float` đã có |
-| `int` sang `float` | Chỉ khi giá trị cụ thể biểu diễn chính xác bằng `float` |
-| `double` sang `float` | Chỉ khi giá trị cụ thể không mất độ chính xác hoặc miền giá trị |
-| `int` sang `byte` | Chỉ khi giá trị nằm trong miền `byte` |
-| `float` sang `int` | Chỉ khi chuyển đổi không làm mất phần lẻ, miền giá trị hoặc thông tin khác |
+| `int` to `long` | Always exact |
+| `float` to `double` | Always exact for the current `float` value |
+| `int` to `float` | Only when the specific value is represented exactly as `float` |
+| `double` to `float` | Only when the specific value loses neither precision nor range |
+| `int` to `byte` | Only when the value is within the `byte` range |
+| `float` to `int` | Only when the conversion loses no fractional part, range, or other information |
 
-Không nên chỉ dựa vào tên widening/narrowing để dự đoán kết quả. Quy tắc pattern dựa trên tính chính xác của chuyển đổi đối với giá trị thực tế.
+Do not rely solely on the names widening/narrowing to predict the outcome. Pattern rules are based on the exactness of the conversion for the actual runtime value.
 
-## 3. Dùng primitive type pattern với instanceof
+## 3. Using primitive type patterns with instanceof
 
-Trước Java 26, `instanceof` chủ yếu kiểm tra quan hệ tương thích giữa các kiểu tham chiếu. Với JEP 530, toán tử này có thể kiểm tra chuyển đổi giữa các kiểu nguyên thủy và pattern matching có thể khai báo biến mẫu nguyên thủy.
+Before Java 26, `instanceof` primarily checked compatibility relationships between reference types. With JEP 530, this operator can test conversions between primitive types, and pattern matching can declare primitive pattern variables.
 
-Ví dụ kiểm tra một phép chuyển đổi an toàn:
+Example of checking a safe conversion:
 
 ```java
 static void printIfNarrowingIsSafe(int value) {
@@ -153,12 +153,12 @@ static void printIfNarrowingIsSafe(int value) {
 }
 ```
 
-Ở đây `instanceof byte b` thực hiện hai việc:
+Here `instanceof byte b` does two things:
 
-1. Kiểm tra giá trị `value` có chuyển đổi chính xác sang `byte` không.
-2. Nếu có, khởi tạo biến mẫu `b` có kiểu `byte` để dùng trong nhánh đúng.
+1. Checks whether `value` converts exactly to `byte`.
+2. If so, initializes the pattern variable `b` with type `byte` for use in the true branch.
 
-Có thể dùng nhiều pattern để phân loại theo khả năng biểu diễn:
+Multiple patterns can be used to classify by representability:
 
 ```java
 static String smallestIntegralType(int value) {
@@ -178,66 +178,66 @@ static String smallestIntegralType(int value) {
 }
 ```
 
-Thứ tự kiểm tra có ý nghĩa vì các miền kiểu có phần giao nhau. Ví dụ một giá trị nhỏ có thể chuyển đổi chính xác sang cả `byte`, `short`, `char` và `int`. Khi kiểm tra từ kiểu hẹp hơn trước, chương trình chọn cách biểu diễn hẹp nhất trong các trường hợp được liệt kê. Nếu muốn phân loại theo quy tắc nghiệp vụ khác, hãy sắp xếp pattern tương ứng và giải thích rõ tiêu chí.
+The order of checks matters because type ranges overlap. For example, a small value might convert exactly to `byte`, `short`, `char`, and `int`. When checking narrower types first, the program selects the narrowest representation among the listed cases. If you want to classify according to different business rules, order the patterns accordingly and document the criteria clearly.
 
-### Phân biệt type comparison và pattern matching
+### Distinguishing type comparison and pattern matching
 
-Java 26 cũng cho phép dùng `instanceof` với kiểu nguyên thủy ở dạng chỉ kiểm tra:
+Java 26 also allows using `instanceof` with primitive types in a test-only form:
 
 ```java
 int value = 42;
 
 if (value instanceof byte) {
-    System.out.println("Có thể chuyển đổi chính xác sang byte");
+    System.out.println("Can convert exactly to byte");
 }
 ```
 
-Dạng `value instanceof byte` chỉ trả về boolean. Nó không tạo biến `byte` và không thực hiện phép chuyển đổi để cung cấp kết quả cho phần thân. Nếu cần dùng giá trị đã chuyển đổi, dùng type pattern:
+The form `value instanceof byte` only returns a boolean. It does not create a `byte` variable and does not perform a conversion to supply the result to the body. If you need to use the converted value, use a type pattern:
 
 ```java
 if (value instanceof byte b) {
-    System.out.println("Giá trị sau kiểm tra: " + b);
+    System.out.println("Value after check: " + b);
 }
 ```
 
-Dạng thứ hai giúp tránh lặp lại cast và gắn việc sử dụng giá trị đã chuyển đổi với điều kiện kiểm tra an toàn.
+The second form avoids repeating a cast and binds the use of the converted value to the safety check condition.
 
-## 4. Pattern variable và phạm vi sử dụng
+## 4. Pattern variables and scope
 
-Pattern variable chỉ được khởi tạo khi pattern khớp. Java áp dụng quy tắc flow scoping: biến mẫu chỉ có thể được tham chiếu ở những vị trí mà trình biên dịch chứng minh rằng pattern đã khớp.
+A pattern variable is initialized only when the pattern matches. Java applies flow scoping rules: a pattern variable can only be referenced in locations where the compiler can prove that the pattern has matched.
 
-Ví dụ:
+Example:
 
 ```java
 int value = 100;
 
 if (value instanceof byte b) {
-    // b chỉ tồn tại trong nhánh này
+    // b exists only in this branch
     System.out.println(b);
 }
 
-// Không thể tham chiếu b ở đây.
+// Cannot reference b here.
 ```
 
-Có thể kết hợp với toán tử điều kiện ngắn mạch:
+It can be combined with short-circuit conditional operators:
 
 ```java
 int value = 100;
 
 if (value instanceof byte b && b > 0) {
-    System.out.println("Byte dương: " + b);
+    System.out.println("Positive byte: " + b);
 }
 ```
 
-Nếu pattern không khớp, vế phải của `&&` không được đánh giá nên `b` không thể bị dùng khi chưa được khởi tạo. Với `||`, cần chú ý flow scoping: không thể sử dụng biến mẫu ở nhánh mà pattern có thể thất bại.
+If the pattern does not match, the right-hand side of `&&` is not evaluated, so `b` cannot be used uninitialized. With `||`, pay attention to flow scoping: a pattern variable cannot be used in a branch where the pattern might have failed.
 
-Đặt tên biến mẫu theo ý nghĩa nghiệp vụ, ví dụ `port`, `smallValue` hoặc `exactFloat`. Tránh đặt tên quá chung khiến người đọc không biết biến đang mang kiểu gốc hay kiểu sau chuyển đổi.
+Name pattern variables according to business meaning, such as `port`, `smallValue`, or `exactFloat`. Avoid overly generic names that make it unclear whether the variable holds the original type or the converted type.
 
-## 5. Kết hợp type pattern nguyên thủy với switch
+## 5. Combining primitive type patterns with switch
 
-JEP 530 mở rộng `switch` để selector có thể là kiểu nguyên thủy, gồm cả `long`, `float`, `double` và `boolean`. Type pattern có thể chuyển đổi selector sang một kiểu khác nếu chuyển đổi chính xác.
+JEP 530 extends `switch` so that the selector can be a primitive type, including `long`, `float`, `double`, and `boolean`. A type pattern can convert the selector to another type if the conversion is exact.
 
-Ví dụ phân loại một giá trị `double` theo kiểu nguyên thủy có thể biểu diễn chính xác nó:
+Example of classifying a `double` value by the primitive type that can represent it exactly:
 
 ```java
 static String classify(double value) {
@@ -252,9 +252,9 @@ static String classify(double value) {
 }
 ```
 
-Các pattern hẹp hơn đứng trước vì chúng chỉ khớp với một tập con các giá trị có thể biểu diễn chính xác. Pattern `double d` ở cuối là pattern bao phủ toàn bộ giá trị của selector `double`, nên nó đảm bảo switch expression exhaustive. Với giá trị `42.0d`, pattern `byte b` có thể khớp trước; với `42.5d`, các kiểu nguyên và `float` chỉ khớp nếu chuyển đổi tương ứng giữ nguyên giá trị chính xác. Nếu không có kiểu hẹp nào khớp, `double d` nhận giá trị.
+Narrower patterns come first because they only match a subset of values representable exactly. The pattern `double d` at the end covers all values of the `double` selector, ensuring the switch expression is exhaustive. For `42.0d`, the pattern `byte b` matches first; for `42.5d`, integral types and `float` only match if their corresponding conversion preserves the exact value. If no narrower type matches, `double d` receives the value.
 
-Một ví dụ khác dùng guard `when` để phân loại số thực:
+Another example using a `when` guard to classify floating-point numbers:
 
 ```java
 static String describe(float value) {
@@ -267,11 +267,11 @@ static String describe(float value) {
 }
 ```
 
-Pattern `float f` khớp mọi giá trị của selector `float`. Hai nhánh đầu dùng guard để kiểm tra điều kiện bổ sung. Pattern cuối cùng bắt các giá trị còn lại, làm switch expression đầy đủ. Các nhánh có guard không tự bao phủ toàn bộ miền giá trị vì điều kiện `when` có thể sai.
+The pattern `float f` matches every value of a `float` selector. The first two branches use guards to check additional conditions. The final pattern catches the remaining values, making the switch expression exhaustive. Guarded branches do not cover the entire value domain on their own because the `when` condition can evaluate to false.
 
-## 6. Wrapper type, unboxing và null
+## 6. Wrapper types, unboxing, and null
 
-Primitive type pattern cũng hữu ích khi làm việc với wrapper. Ví dụ, một giá trị `Integer` có thể được unbox để kiểm tra và khởi tạo pattern variable kiểu `int` nếu chuyển đổi chính xác:
+Primitive type patterns are also useful when working with wrappers. For example, an `Integer` value can be unboxed to test and initialize a pattern variable of type `int` if the conversion is exact:
 
 ```java
 Integer boxed = 42;
@@ -281,9 +281,9 @@ if (boxed instanceof int value) {
 }
 ```
 
-Khi nguồn là reference type, chuyển đổi cần thiết có thể bao gồm kiểm tra kiểu tham chiếu và unboxing. Nếu reference là `null`, pattern primitive không khớp; nhánh `if` không chạy. Không có việc tự unbox `null` thành primitive gây `NullPointerException` trong quá trình pattern matching.
+When the source is a reference type, the required conversion may include a reference type check and unboxing. If the reference is `null`, the primitive pattern does not match; the `if` branch does not execute. There is no automatic unboxing of `null` into a primitive causing a `NullPointerException` during pattern matching.
 
-Ví dụ xử lý dữ liệu wrapper có thể null:
+Example of handling nullable wrapper data:
 
 ```java
 Integer boxed = readOptionalInteger();
@@ -295,50 +295,50 @@ if (boxed instanceof int value) {
 }
 ```
 
-Nếu kiểu tĩnh của biến là wrapper cụ thể, trình biên dịch biết phép unboxing cần thiết. Nếu nguồn có kiểu `Object`, việc kiểm tra còn phụ thuộc liệu giá trị runtime có thể chuyển đổi an toàn qua kiểu wrapper tương ứng hay không. Luôn đọc kiểu tĩnh của biểu thức nguồn khi phân tích một pattern, nhất là với generic type và type erasure.
+If the static type of the variable is a specific wrapper, the compiler knows the required unboxing. If the source has type `Object`, the check also depends on whether the runtime value can be converted safely through the corresponding wrapper type. Always inspect the static type of the source expression when analyzing a pattern, especially with generic types and type erasure.
 
-## 7. Những thay đổi và giới hạn cần nhớ trong Java 26
+## 7. Changes and limitations to remember in Java 26
 
-JEP 530 là lần preview thứ tư của tính năng, sau các lần preview ở Java 23, Java 24 và Java 25. Java 26 có các điều chỉnh quan trọng liên quan đến tính chính xác vô điều kiện và quy tắc dominance trong `switch`.
+JEP 530 is the fourth preview of the feature, following previews in Java 23, Java 24, and Java 25. Java 26 introduces important adjustments regarding unconditional exactness and dominance rules in `switch`.
 
-- **Exact testing conversion:** phép chuyển đổi được kiểm tra tại runtime chỉ được xem là khớp nếu kết quả không mất thông tin. Điều này áp dụng cả chuyển đổi widening có thể mất độ chính xác lẫn narrowing.
-- **Unconditionally exact conversion:** một số chuyển đổi được chứng minh là chính xác với mọi giá trị của kiểu nguồn; một số chuyển đổi khác chỉ chính xác với một constant expression cụ thể. Khái niệm này ảnh hưởng đến tính exhaustive và dominance của switch.
-- **Dominance:** một pattern đứng trước không được làm cho pattern đứng sau trở nên không thể đạt tới. Vì một pattern primitive có thể khớp với một tập giá trị rộng hơn hoặc hẹp hơn tùy chuyển đổi, cần kiểm tra thứ tự case và các quy tắc dominance của JLS.
-- **Primitive và reference không đồng nhất:** pattern nguyên thủy kiểm tra chuyển đổi giá trị; pattern tham chiếu kiểm tra đối tượng và kiểu runtime. Không suy diễn rằng quy tắc pattern của `String s` áp dụng y hệt cho `int i`.
+- **Exact testing conversion:** a conversion tested at runtime is considered a match only if the result loses no information. This applies to both widening conversions that may lose precision and narrowing conversions.
+- **Unconditionally exact conversion:** some conversions are proven exact for all values of the source type; others are only exact for a specific constant expression. This concept affects switch exhaustiveness and dominance.
+- **Dominance:** a preceding pattern must not make a subsequent pattern unreachable. Because a primitive pattern may match a wider or narrower set of values depending on the conversion, case ordering and JLS dominance rules must be checked.
+- **Primitive and reference are not identical:** primitive patterns test value conversions; reference patterns test objects and runtime types. Do not assume the pattern rules for `String s` apply identically to `int i`.
 
-Tại Java 27, tính năng tiếp tục là preview lần thứ năm (JEP 532), và tài liệu Oracle ghi nhận không có thay đổi ngữ nghĩa đáng kể so với Java 26. Dù vậy, code preview vẫn phải biên dịch và chạy với đúng JDK của release tương ứng.
+In Java 27, the feature continues as a fifth preview (JEP 532), and Oracle documentation notes no significant semantic changes compared to Java 26. Even so, preview code must still be compiled and run with the exact JDK of the corresponding release.
 
-## 8. Biên dịch và chạy đúng JDK
+## 8. Compiling and running with the right JDK
 
-Vì primitive type pattern vẫn là preview, cần bật preview ở cả compiler và runtime. Ví dụ dưới đây dùng JDK 26:
+Because primitive type patterns are still in preview, preview must be enabled in both the compiler and runtime. The example below uses JDK 26:
 
 ```bash
 javac --enable-preview --release 26 -d out PrimitivePatternDemo.java
 java --enable-preview -cp out PrimitivePatternDemo
 ```
 
-Nếu thử trên JDK 27, phải biên dịch và chạy bằng JDK 27:
+If testing on JDK 27, you must compile and run using JDK 27:
 
 ```bash
 javac --enable-preview --release 27 -d out27 PrimitivePatternDemo.java
 java --enable-preview -cp out27 PrimitivePatternDemo
 ```
 
-Không dùng class file được biên dịch với preview của JDK 26 để chạy bằng JDK 27 hoặc ngược lại. `--enable-preview` không phải công tắc để chạy preview cũ trên runtime mới; preview được ràng buộc với release cụ thể.
+Do not use class files compiled with JDK 26 preview to run on JDK 27 or vice versa. `--enable-preview` is not a switch to run an old preview on a new runtime; preview features are tied to a specific release.
 
-Các lưu ý khi cấu hình IDE và pipeline:
+Notes for configuring IDEs and pipelines:
 
-- Đặt language level và compiler JDK đúng release mục tiêu.
-- Bật preview features cho cả compile và run configuration.
-- Với Maven, Gradle hoặc IDE, kiểm tra cấu hình tương ứng có truyền cờ preview đến cả compiler và JVM chạy test.
-- Không bật preview cho toàn bộ sản phẩm chỉ vì một ví dụ học tập cần nó; cô lập code thử nghiệm và xác định kế hoạch thay thế khi tính năng đổi.
-- Khi tính năng trở thành final trong một JDK tương lai, kiểm tra lại JLS và loại bỏ cờ preview theo hướng dẫn của release đó. Không giả định cú pháp preview tự động ổn định mà không cần kiểm tra.
+- Set the language level and compiler JDK to the target release.
+- Enable preview features for both compile and run configurations.
+- For Maven, Gradle, or IDEs, verify that the respective configuration passes preview flags to both the compiler and the JVM running tests.
+- Do not enable preview for an entire product simply because an educational example needs it; isolate experimental code and define a replacement plan if the feature changes.
+- When the feature becomes final in a future JDK, re-check the JLS and remove preview flags according to that release's instructions. Do not assume preview syntax stabilizes automatically without verification.
 
-## 9. Khi nào nên dùng?
+## 9. When should you use it?
 
-Primitive type pattern phù hợp khi chương trình cần xác minh một chuyển đổi số an toàn trước khi dùng giá trị đã chuyển đổi, đặc biệt ở ranh giới dữ liệu, bộ giải mã, bộ phân loại giá trị hoặc logic chọn kiểu lưu trữ.
+Primitive type patterns are suitable when a program needs to verify a safe numeric conversion before using the converted value, especially at data boundaries, decoders, value classifiers, or storage-type selection logic.
 
-Ví dụ, khi nhận một số nguyên từ nguồn dữ liệu và muốn chọn kiểu nhỏ nhất mà vẫn giữ nguyên giá trị, pattern giúp tránh cast làm tràn:
+For example, when receiving an integer from a data source and wanting to choose the smallest type that preserves the value, patterns help avoid overflowing casts:
 
 ```java
 static Object compactNumber(int value) {
@@ -355,11 +355,11 @@ static Object compactNumber(int value) {
 }
 ```
 
-Ví dụ này chỉ minh họa kỹ thuật chọn kiểu; trong ứng dụng thật, cần cân nhắc `char` có phù hợp với ý nghĩa dữ liệu không. `char` là đơn vị mã UTF-16 không dấu, không phải kiểu số nguyên tổng quát để thay thế `short`.
+This example only illustrates the type-selection technique; in real applications, consider whether `char` suits the data's semantics. `char` is an unsigned UTF-16 code unit, not a general-purpose integer type to replace `short`.
 
-Không cần dùng primitive pattern cho phép chuyển đổi đơn giản đã được chứng minh an toàn ở compile time, chẳng hạn gán `int` sang `long`. Nó hữu ích nhất khi kết quả phụ thuộc giá trị runtime và khi việc kiểm tra cùng chuyển đổi cần được biểu đạt trong một cấu trúc rõ ràng.
+There is no need to use primitive patterns for simple conversions already proven safe at compile time, such as assigning `int` to `long`. It is most useful when the outcome depends on runtime values and when both testing and conversion need to be expressed in a single clear construct.
 
-## Tài liệu tham chiếu
+## References
 
 1. [JEP 530 – Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530)
 2. [Oracle Java SE 26 – Type Patterns with Primitive Types](https://docs.oracle.com/en/java/javase/26/language/type-patterns.html)
@@ -368,4 +368,3 @@ Không cần dùng primitive pattern cho phép chuyển đổi đơn giản đã
 5. [Java Language Specification, Java SE 26 – Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://docs.oracle.com/en/java/javase/26/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html)
 6. [Oracle Java Language Changes by Release – Java SE 27 (Fifth Preview)](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html)
 7. [JEP 532 – Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532)
-

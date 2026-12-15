@@ -1,12 +1,12 @@
-# Java 11 — BodyHandler tùy biến theo status, header
+# Java 11 — Custom BodyHandler by Status and Headers
 
-**Chủ đề:** Java 11 → HTTP Response. Bài học hướng dẫn sử dụng `HttpResponse.BodyHandler<T>` để quyết định **cách nhận và xử lý response body** dựa vào HTTP status và headers *trước khi tải nội dung*, sau đó tạo `HttpResponse.BodySubscriber<T>` phù hợp. Trọng tâm là thiết kế đúng luồng dữ liệu, phân loại lỗi, kiểm soát RAM/tài nguyên và xây test HTTP cục bộ đáng tin cậy. Chỉ dùng các API chuẩn có trên JDK 11 và những thực hành vẫn còn áp dụng hiện nay; không dùng HTTP Client incubator cũ hoặc cú pháp Java mới hơn không tương thích Java 11.
+**Topic:** Java 11 → HTTP Response. This lesson explains how to use `HttpResponse.BodyHandler<T>` to decide **how to receive and process a response body** based on HTTP status and headers *before downloading the content*, and then create the appropriate `HttpResponse.BodySubscriber<T>`. The focus is on designing clean data flows, classifying errors, controlling RAM/resources, and writing reliable local HTTP tests. Only standard JDK 11 APIs and practices that remain valid today are used; no old incubator HTTP Client or newer Java syntax incompatible with Java 11 is included.
 
-**Mục tiêu học:** Người học phân biệt `BodyHandler` với `BodySubscriber` và `BodyPublisher`, dùng `ResponseInfo.statusCode()` / `headers()` / `version()`, rẽ nhánh text–binary–no-content–HTTP-error, trả một kiểu kết quả thống nhất, tránh đọc body nguy hiểm, hiểu khi nào cần streaming và kiểm thử được các lựa chọn đó.
+**Learning goal:** Learners distinguish `BodyHandler` from `BodySubscriber` and `BodyPublisher`, use `ResponseInfo.statusCode()` / `headers()` / `version()`, branch across text, binary, no-content, and HTTP-error cases, return a unified result type, avoid dangerous body reads, understand when streaming is needed, and test those choices.
 
-## 1. Tại sao cần BodyHandler tùy biến?
+## 1. Why do you need a custom BodyHandler?
 
-Cách đơn giản nhất để gọi Java 11 HTTP Client là:
+The simplest way to call the Java 11 HTTP Client is:
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -14,61 +14,61 @@ HttpResponse<String> response = client.send(
     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ~~~
 
-Đây là **đoạn minh họa**: `client` là `HttpClient`, `request` là `HttpRequest`, cần import `java.net.http.HttpResponse`, `java.nio.charset.StandardCharsets` và xử lý `IOException` / `InterruptedException`.
+This is an **illustrative snippet**: `client` is an `HttpClient`, `request` is an `HttpRequest`, and you must import `java.net.http.HttpResponse`, `java.nio.charset.StandardCharsets`, and handle `IOException` / `InterruptedException`.
 
-`BodyHandlers.ofString(UTF_8)` **luôn cố đọc body thành String**, dù server trả `200 text/plain`, `404 application/json` hay `200 application/octet-stream`. Điều này có thể không phù hợp khi một endpoint có nhiều kiểu phản hồi: tải file thành công nhưng trả JSON lỗi; nhận text khi thành công nhưng trả binary cho ảnh; không muốn lưu nội dung của response ngoài dự kiến.
+`BodyHandlers.ofString(UTF_8)` **always attempts to read the body as a String**, whether the server returns `200 text/plain`, `404 application/json`, or `200 application/octet-stream`. This can be unsuitable when an endpoint has multiple response types: downloading a file on success yet returning JSON on error; receiving text on success yet binary for an image; or not wanting to store unexpected response payloads.
 
-**Tình huống thực tế:**
+**Real-world scenarios:**
 
-- Với `2xx` và `Content-Type: text/plain`, giải mã thành text.
-- Với `2xx` và `Content-Type: application/octet-stream`, nhận byte hoặc lưu file mà không chuyển qua String.
-- Với `4xx/5xx`, đọc lỗi nhỏ để phân loại, nhưng không đưa body lỗi vào nhánh xử lý dữ liệu thành công.
-- Với `204 No Content`, trả trạng thái “không có nội dung” mà không cố parse JSON/bytes.
-- Với MIME type ngoài allowlist, **loại bỏ body an toàn** thay vì tự tải nội dung lớn hoặc giải mã sai.
-- Với file tải xuống rất lớn, chỉ ghi file khi status/header hợp lệ; tránh `ofByteArray()` vì nó tích lũy toàn bộ bytes trong RAM.
+- For `2xx` and `Content-Type: text/plain`, decode as text.
+- For `2xx` and `Content-Type: application/octet-stream`, receive bytes or save to a file without converting through `String`.
+- For `4xx/5xx`, read a small error message to classify the failure without routing error bodies into the success data branch.
+- For `204 No Content`, return a "no content" state without attempting to parse JSON or bytes.
+- For a MIME type outside an allowlist, **safely discard the body** instead of downloading large content or misdecoding it.
+- For very large file downloads, write to disk only when status and headers are valid; avoid `ofByteArray()` because it accumulates all bytes in RAM.
 
-`BodyHandler` giúp chọn **chiến lược xử lý body sớm**. Nó không thay thế validation, authorization, JSON parser, retry policy hay phân loại lỗi HTTP ở tầng nghiệp vụ.
+`BodyHandler` lets you choose the **body-handling strategy early**. It does not replace validation, authorization, JSON parsing, retry policies, or business-layer HTTP error classification.
 
-## 2. Vòng đời Java 11: header trước, body sau
+## 2. Java 11 lifecycle: headers first, body second
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 HttpRequest → HttpClient.send()/sendAsync()
                         |
-                 Nhận status + headers
+                 Receive status + headers
                         |
-          Gọi BodyHandler.apply(ResponseInfo)
+          Call BodyHandler.apply(ResponseInfo)
                         |
-                 Chọn BodySubscriber<T>
+                 Select BodySubscriber<T>
                /          |           \
            ofString     ofByteArray   replacing/stream
                \          |           /
-                  Nhận body bytes
+                  Receive body bytes
                         |
-                BodySubscriber hoàn tất
+                BodySubscriber completes
                         |
                    HttpResponse<T>
          statusCode(), headers(), version(), body()
 ~~~
 
-**Điều gì đến trước?** Java 11 gọi `BodyHandler.apply(info)` khi đã có thông tin status và headers nhưng **trước khi body bytes được nhận để xử lý**. Trong `apply` có thể đọc metadata, lựa chọn subscriber rồi trả về ngay. Java HTTP Client dùng subscriber để tiêu thụ nội dung theo giao thức `Flow`.
+**What comes first?** Java 11 invokes `BodyHandler.apply(info)` once status and headers are available, **before body bytes are delivered for processing**. Inside `apply`, you can inspect metadata, pick a subscriber, and return immediately. The Java HTTP Client uses the subscriber to consume content via the `Flow` protocol.
 
-Bảng phân vai:
+Role breakdown:
 
-| Thành phần | Thuộc phía nào? | Chức năng |
+| Component | Which side? | Function |
 | --- | --- | --- |
-| `HttpRequest.BodyPublisher` | **Request** | Phát byte body gửi **lên server**. |
-| `HttpResponse.BodyHandler<T>` | **Response** | Chọn cách xử lý response từ **status + headers**. |
-| `HttpResponse.ResponseInfo` | **Response metadata sớm** | Cung cấp `statusCode()`, `headers()`, `version()` trước lúc xử lý body. |
-| `HttpResponse.BodySubscriber<T>` | **Response** | Tiêu thụ bytes và tạo giá trị kiểu `T` cho `response.body()`. |
-| `HttpResponse<T>` | **Response kết quả** | Chứa status, headers, URI, version và body kết quả; không tự suy đoán “2xx mới thành công”. |
+| `HttpRequest.BodyPublisher` | **Request** | Emits request body bytes sent **to the server**. |
+| `HttpResponse.BodyHandler<T>` | **Response** | Selects how to process the response from **status + headers**. |
+| `HttpResponse.ResponseInfo` | **Early response metadata** | Provides `statusCode()`, `headers()`, and `version()` before body handling. |
+| `HttpResponse.BodySubscriber<T>` | **Response** | Consumes bytes and produces a value of type `T` for `response.body()`. |
+| `HttpResponse<T>` | **Result response** | Holds status, headers, URI, version, and result body; does not automatically assume "only 2xx is success". |
 
-**Không phải một cơ chế “đọc vài byte rồi quyết định”**: `ResponseInfo` chưa chứa body bytes. Nếu muốn lựa chọn sau khi xem vài byte, cần tự thiết kế subscriber/decoder streaming có buffer và state, thay vì mong `BodyHandler` phân tích được body trước khi nó đến.
+**This is not a "read a few bytes then decide" mechanism:** `ResponseInfo` does not contain body bytes yet. If you want to branch after inspecting initial bytes, design a streaming subscriber/decoder with buffering and state rather than expecting `BodyHandler` to inspect the body before it arrives.
 
-## 3. Chữ ký API và ba nguồn thông tin
+## 3. API signature and three sources of information
 
-Java 11 định nghĩa `BodyHandler<T>` là functional interface:
+Java 11 defines `BodyHandler<T>` as a functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -78,7 +78,7 @@ public interface BodyHandler<T> {
 }
 ~~~
 
-Đây là **chữ ký rút gọn để giải thích**, không phải mã cần tự khai báo trong dự án. Có thể cài bằng lambda:
+This is a **simplified signature for explanation**, not code to declare in your project. It can be implemented with a lambda:
 
 ~~~java
 HttpResponse.BodyHandler<String> handler = info -> {
@@ -90,19 +90,19 @@ HttpResponse.BodyHandler<String> handler = info -> {
 };
 ~~~
 
-Đây là **đoạn minh họa**, cần import `HttpResponse` và `StandardCharsets`. Hai nhánh cùng trả `BodySubscriber<String>`, nên generic `BodyHandler<String>` hợp lệ. `replacing("")` bỏ bytes body (nếu có) và trả giá trị thay thế; nó không phải “dừng HTTP request trước khi tải header” hay bảo đảm không có traffic nào tới máy.
+This is an **illustrative snippet**, requiring imports for `HttpResponse` and `StandardCharsets`. Both branches return `BodySubscriber<String>`, so the generic `BodyHandler<String>` is valid. `replacing("")` discards any body bytes (if present) and returns the replacement value; it does not mean "abort the HTTP request before fetching headers" or guarantee zero network traffic reaches the machine.
 
-Thông tin có trong `ResponseInfo`:
+Information available in `ResponseInfo`:
 
-| Phương thức | Kiểu | Ý nghĩa |
+| Method | Type | Meaning |
 | --- | --- | --- |
-| `info.statusCode()` | `int` | Mã HTTP response, ví dụ 200, 204, 404, 503. |
-| `info.headers()` | `HttpHeaders` | Headers của response; có `firstValue`, `allValues`, `map`. |
-| `info.version()` | `HttpClient.Version` | HTTP/1.1 hoặc HTTP/2 **thực tế** của response. |
+| `info.statusCode()` | `int` | HTTP response code, e.g., 200, 204, 404, 503. |
+| `info.headers()` | `HttpHeaders` | Response headers; provides `firstValue`, `allValues`, `map`. |
+| `info.version()` | `HttpClient.Version` | Actual `HTTP_1_1` or `HTTP_2` of the response. |
 
-Cùng các dữ liệu trên vẫn có thể đọc từ `HttpResponse` sau khi nhận; sự khác biệt của `BodyHandler` là **ra quyết định sớm** để không phải tải mọi response theo cùng cách.
+The same data can still be read from `HttpResponse` afterward; the difference with `BodyHandler` is **making an early decision** so not every response is downloaded the same way.
 
-### 3.1. Đọc header không phân biệt hoa/thường
+### 3.1. Case-insensitive header reading
 
 ~~~java
 String contentType = info.headers()
@@ -110,55 +110,55 @@ String contentType = info.headers()
     .orElse("");
 ~~~
 
-`HttpHeaders.firstValue(name)` không phân biệt hoa/thường ở tên header. Giá trị trả về là `Optional<String>` vì header có thể không tồn tại. Nếu server gửi nhiều giá trị, `firstValue` chỉ lấy **giá trị đầu**. Một ứng dụng có chính sách bảo mật nghiêm ngặt có thể cần phát hiện nhiều header mâu thuẫn thay vì tự chọn đầu tiên.
+`HttpHeaders.firstValue(name)` is case-insensitive for header names. It returns `Optional<String>` because a header may be absent. If the server sends multiple values, `firstValue` returns only the **first value**. Applications with strict security policies may need to detect conflicting duplicate headers rather than silently taking the first one.
 
-**Không dùng `headerValue.equals("application/json")` mà bỏ qua tham số**: header thực tế có thể là `application/json; charset=utf-8`. Để định tuyến theo *media type*, tách phần trước dấu `;`, trim và so sánh không phân biệt hoa/thường trong ngữ cảnh tên media type:
+**Do not use `headerValue.equals("application/json")` and ignore parameters:** real headers may look like `application/json; charset=utf-8`. To route by *media type*, take the substring before `;`, trim, and compare case-insensitively in the media-type context:
 
 ~~~java
 String mime = contentType.split(";", 2)[0]
     .trim().toLowerCase(Locale.ROOT);
 ~~~
 
-Đây chỉ là **cách đơn giản cho danh sách MIME cố định và header hợp lệ**; nếu cần phân tích đầy đủ tham số (chuỗi được quote, nhiều giá trị, charset, boundary), dùng parser phù hợp và kiểm tra ngữ nghĩa. Dữ liệu header đến từ server/đường trung gian **không mặc nhiên đáng tin**.
+This is only a **simple approach for a fixed MIME allowlist and well-formed headers**; if full parameter parsing (quoted strings, multiple values, charset, boundary) is required, use an appropriate parser and validate semantics. Header data arriving from servers or intermediaries is **not automatically trustworthy**.
 
-## 4. Status HTTP không phải exception Java
+## 4. HTTP status is not a Java exception
 
-Các status phổ biến:
+Common statuses:
 
-| HTTP status | Body có thể xuất hiện? | Chiến lược thường gặp |
+| HTTP status | Can a body appear? | Typical strategy |
 | --- | --- | --- |
-| `200 OK` | Có thể có text, JSON, binary | Dựa vào media type + hợp đồng để chọn subscriber. |
-| `201 Created` | Có thể có thông tin tài nguyên mới | Kiểm tra schema/hợp đồng; không tự giả định text. |
-| `202 Accepted` | Có thể có metadata công việc | Phân loại accepted, không nhầm là đã hoàn tất nghiệp vụ. |
-| `204 No Content` | Không có body theo HTTP semantics | Trả giá trị trạng thái không có nội dung, không parse. |
-| `206 Partial Content` | Có thể là một đoạn dữ liệu có range | Chỉ ghép/ghi khi đã kiểm tra `Content-Range`, range mong đợi và format. |
-| `301/302/307/308` | Redirect, có thể có body | Theo redirect policy, không lẫn body redirect với dữ liệu đích. |
-| `400/422` | Thường có thông tin validation | Đọc lỗi nhỏ theo schema, không xử lý như success. |
-| `401/403` | Authentication/authorization | Xử lý quyền, tránh log credential/body nhạy cảm. |
-| `404` | Không tìm thấy | Có thể đọc thông điệp lỗi, hoặc bỏ qua nếu không cần. |
-| `429/500/503` | Có thể có lỗi tạm thời | Kiểm tra `Retry-After`/chính sách retry, không retry vô hạn. |
+| `200 OK` | May have text, JSON, binary | Choose subscriber based on media type + contract. |
+| `201 Created` | May include info on newly created resource | Check schema/contract; do not assume text automatically. |
+| `202 Accepted` | May include job metadata | Classify as accepted, do not mistake for completed business action. |
+| `204 No Content` | No body per HTTP semantics | Return a no-content state value; do not parse. |
+| `206 Partial Content` | May be a ranged data segment | Assemble/write only after verifying `Content-Range`, expected range, and format. |
+| `301/302/307/308` | Redirect, may carry a body | Follow redirect policy; do not mix redirect bodies with target data. |
+| `400/422` | Usually contains validation details | Read small error payload per schema; do not treat as success. |
+| `401/403` | Authentication/authorization | Handle access error; avoid logging credentials/sensitive bodies. |
+| `404` | Not found | May read error message, or discard if unneeded. |
+| `429/500/503` | May indicate transient failures | Inspect `Retry-After`/retry policy; never retry infinitely. |
 
-`HttpClient.send(...)` **không tự ném `IOException` chỉ vì server trả `404` hoặc `500`**. Một response HTTP lỗi vẫn là response, có status và headers để handler chọn subscriber. Ngoại lệ Java thường phản ánh lỗi kết nối, TLS, timeout, I/O hoặc lỗi trong quá trình xử lý body.
+`HttpClient.send(...)` **does not automatically throw `IOException` simply because the server returned `404` or `500`**. An error HTTP response is still a response with status and headers for the handler to select a subscriber. Java exceptions generally indicate connection, TLS, timeout, I/O, or body-processing errors.
 
-`BodyHandler` không nên im lặng biến `404` thành `200`. Bạn có thể **bỏ body**, nhưng `response.statusCode()` vẫn giữ status thật. Nếu dùng `BodySubscribers.replacing` để trả một giá trị mặc định, đừng nhầm giá trị đó với dữ liệu thành công của server.
+`BodyHandler` should not silently turn `404` into `200`. You may **discard the body**, yet `response.statusCode()` still retains the real status. If using `BodySubscribers.replacing` to return a placeholder value, do not confuse that placeholder with successful data from the server.
 
-## 5. BodySubscribers được cung cấp trên Java 11
+## 5. BodySubscribers provided in Java 11
 
-`HttpResponse.BodySubscribers` gồm các factory chuẩn, phù hợp để return từ lambda `BodyHandler`.
+`HttpResponse.BodySubscribers` contains standard factory methods suitable for returning from a `BodyHandler` lambda.
 
-| Factory | Kiểu trả về | Tác dụng và lưu ý |
+| Factory | Return type | Effect and notes |
 | --- | --- | --- |
-| `BodySubscribers.ofString(charset)` | `BodySubscriber<String>` | Decode response thành String; chọn charset có hợp đồng. |
-| `BodySubscribers.ofByteArray()` | `BodySubscriber<byte[]>` | Gom body vào RAM; chỉ an toàn khi có giới hạn dung lượng. |
-| `BodySubscribers.ofFile(path)` | `BodySubscriber<Path>` | Ghi bytes xuống file; phải kiểm soát path, quyền và khi nào được ghi. |
-| `BodySubscribers.discarding()` | `BodySubscriber<Void>` | Tiêu thụ và bỏ body, không giữ nội dung. |
-| `BodySubscribers.replacing(value)` | `BodySubscriber<T>` | Bỏ body và trả giá trị thay thế có kiểu `T`. |
-| `BodySubscribers.mapping(downstream, mapper)` | `BodySubscriber<U>` | Chuyển kết quả của subscriber khác sang kiểu miền dữ liệu mong muốn. |
-| `BodySubscribers.ofInputStream()` | `BodySubscriber<InputStream>` | Cho phép đọc body theo stream; caller phải đọc/đóng đúng vòng đời. |
-| `BodySubscribers.ofPublisher()` | `BodySubscriber<Flow.Publisher<List<ByteBuffer>>>` | Chuyển body thành publisher, cần subscribe và xử lý backpressure/cancel đúng. |
-| `BodySubscribers.fromSubscriber(...)` | Generic theo subscriber/finisher | Tích hợp subscriber tùy biến với Flow; dùng khi có yêu cầu streaming đặc biệt. |
+| `BodySubscribers.ofString(charset)` | `BodySubscriber<String>` | Decodes response into `String`; choose charset per contract. |
+| `BodySubscribers.ofByteArray()` | `BodySubscriber<byte[]>` | Buffers body in RAM; safe only with size limits. |
+| `BodySubscribers.ofFile(path)` | `BodySubscriber<Path>` | Writes bytes to file; must control path, permissions, and when writing happens. |
+| `BodySubscribers.discarding()` | `BodySubscriber<Void>` | Consumes and discards body without keeping content. |
+| `BodySubscribers.replacing(value)` | `BodySubscriber<T>` | Discards body and returns replacement value of type `T`. |
+| `BodySubscribers.mapping(downstream, mapper)` | `BodySubscriber<U>` | Transforms another subscriber's result to the desired domain type. |
+| `BodySubscribers.ofInputStream()` | `BodySubscriber<InputStream>` | Allows reading body as a stream; caller must read/close per lifecycle. |
+| `BodySubscribers.ofPublisher()` | `BodySubscriber<Flow.Publisher<List<ByteBuffer>>>` | Exposes body as publisher; requires subscribing and handling backpressure/cancel properly. |
+| `BodySubscribers.fromSubscriber(...)` | Generic per subscriber/finisher | Integrates custom subscriber with Flow; use for special streaming requirements. |
 
-**Điều rất quan trọng về generic:** Một `BodyHandler<T>` phải trả `BodySubscriber<T>` ở **mọi nhánh**. Không thể đơn giản:
+**Very important rule about generics:** A `BodyHandler<T>` must return `BodySubscriber<T>` in **every branch**. You cannot simply write:
 
 ~~~java
 HttpResponse.BodyHandler<Object> wrong = info -> {
@@ -170,11 +170,11 @@ HttpResponse.BodyHandler<Object> wrong = info -> {
 };
 ~~~
 
-Đây là **đoạn cố tình sai kiểu Java**: `BodySubscriber<String>` và `BodySubscriber<byte[]>` không phải `BodySubscriber<Object>` do generic invariance. Đừng copy nguyên đoạn này vào chương trình. Cách đúng là **chọn một kiểu kết quả duy nhất** và bọc kết quả các subscriber bằng `BodySubscribers.mapping(...)`, hoặc sử dụng một kiểu phù hợp chung như `Path`/`String` theo hợp đồng.
+This is an **intentionally invalid Java snippet**: `BodySubscriber<String>` and `BodySubscriber<byte[]>` are not `BodySubscriber<Object>` due to generic invariance. Do not copy this snippet into a program. The right approach is to **choose one unified result type** and wrap each subscriber's output using `BodySubscribers.mapping(...)`, or use a shared type such as `Path` or `String` per contract.
 
-## 6. Thiết kế một kiểu domain cho nhiều dạng body
+## 6. Designing a domain type for multiple body shapes
 
-Nếu endpoint có nhiều loại response, tạo một kiểu mô tả **cách diễn giải body** chứ không ép tất cả thành String. Trên Java 11, dùng class thông thường:
+If an endpoint has multiple response kinds, create a type describing **how the body was interpreted** rather than forcing everything into a plain `String`. In Java 11, use a regular class:
 
 ~~~java
 final class DecodedBody {
@@ -188,9 +188,9 @@ final class DecodedBody {
 }
 ~~~
 
-Đây là **định nghĩa kiểu minh họa**. Với ứng dụng thật, nên dùng enum thay vì string cho `kind`, bổ sung validation và phân biệt payload dữ liệu với thông tin chẩn đoán. Dùng `record` hoặc sealed types chỉ khi target JDK phù hợp; **không dùng record trong source cần compile Java 11**.
+This is an **illustrative type definition**. In real applications, prefer an enum over a string for `kind`, add validation, and separate data payloads from diagnostic info. Use `record` or sealed types only when targeting a matching JDK; **do not use `record` in source files that must compile for Java 11**.
 
-Những nhánh xử lý có thể cùng trả `BodySubscriber<DecodedBody>` bằng mapping:
+Different handling branches can all return `BodySubscriber<DecodedBody>` via mapping:
 
 ~~~java
 HttpResponse.BodySubscriber<DecodedBody> text =
@@ -210,21 +210,21 @@ HttpResponse.BodySubscriber<DecodedBody> ignored =
         new DecodedBody("IGNORED", "-"));
 ~~~
 
-Đây là **đoạn minh họa**, `DecodedBody` đã có; cần import `HttpResponse` và `StandardCharsets`. Các nhánh trả **cùng kiểu generic**, vì vậy có thể dùng trong một `BodyHandler<DecodedBody>`. Ở đây `Arrays.toString(bytes)` chỉ để hiển thị minh họa; ứng dụng thực sự nhận binary thường nên giữ `byte[]` hoặc lưu file, không biến thành chuỗi dạng `[1, 2, 3]`.
+This is an **illustrative snippet** assuming `DecodedBody` exists; import `HttpResponse` and `StandardCharsets`. Each branch returns the **same generic type**, so they can all be used inside one `BodyHandler<DecodedBody>`. Here `Arrays.toString(bytes)` is only for readable demonstration; real applications receiving binary should generally keep `byte[]` or write to a file rather than converting into `[1, 2, 3]` strings.
 
-## 7. Chương trình Java 11 hoàn chỉnh: phân nhánh theo status và Content-Type
+## 7. Complete Java 11 program: branching by status and Content-Type
 
-Ví dụ sau **chạy offline** bằng HTTP server loopback của JDK, tạo 5 endpoint có status/header khác nhau:
+The following example **runs offline** using the JDK's loopback HTTP server, creating 5 endpoints with different statuses/headers:
 
-- `/text`: 200 + `text/plain` → decode UTF-8 thành String.
-- `/binary`: 200 + `application/octet-stream` → nhận byte[] rồi biểu diễn để kiểm tra.
-- `/error`: 404 + `text/plain` → giữ thông điệp lỗi, không gắn nhãn success.
-- `/empty`: 204 → không đọc nội dung, trả một trạng thái cố định.
-- `/ignored`: 200 + `application/json` (không nằm trong allowlist demo) → discard, không cố parse.
+- `/text`: 200 + `text/plain` → decode UTF-8 into `String`.
+- `/binary`: 200 + `application/octet-stream` → receive `byte[]` and format for inspection.
+- `/error`: 404 + `text/plain` → preserve error message without labeling as success.
+- `/empty`: 204 → read no content, return a fixed state.
+- `/ignored`: 200 + `application/json` (not in the demo's allowlist) → discard without attempting to parse.
 
-Mục tiêu chính là **quyết định bằng status/header trước khi body đến**. Ví dụ này chọn đọc toàn bộ body cho hai dạng nội dung nhỏ; với dữ liệu lớn, xem mục streaming.
+The primary goal is **deciding from status/headers before the body arrives**. This example chooses whole-body reads for two small payload types; for large data, see the streaming section.
 
-Lưu file **`ConditionalBodyHandlerDemo.java`**:
+Save the file as **`ConditionalBodyHandlerDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -372,14 +372,14 @@ public final class ConditionalBodyHandlerDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 11 với file UTF-8, trên môi trường cho phép socket loopback:
+Compile and run with JDK 11 using UTF-8 source encoding in an environment allowing loopback sockets:
 
 ~~~bash
 javac -encoding UTF-8 --add-modules jdk.httpserver ConditionalBodyHandlerDemo.java
 java --add-modules jdk.httpserver ConditionalBodyHandlerDemo
 ~~~
 
-**Stdout chính xác trong điều kiện chạy bình thường:**
+**Exact stdout under normal execution:**
 
 ~~~text
 text status=200 kind=TEXT data=Xin chào
@@ -389,29 +389,29 @@ empty status=204 kind=NO_CONTENT data=-
 ignored status=200 kind=IGNORED data=-
 ~~~
 
-**Giải thích những điểm quan trọng:**
+**Explaining the key points:**
 
-1. `HttpServer` trong module `jdk.httpserver` là **server test HTTP/1.1 cục bộ**; không yêu cầu Internet hay thư viện khác. Port 0 để OS chọn cổng đang trống; không hard-code 8080.
-2. `handler()` dùng `statusCode()` **trước**, rồi kiểm tra `Content-Type`. Nếu lỗi HTTP thì không đưa body vào nhánh thành công chỉ vì header là text/plain.
-3. `mime` được chuẩn hóa bằng `Locale.ROOT`, và bỏ tham số như `charset=utf-8` để so sánh đúng media type. Ví dụ có chủ đích chỉ hỗ trợ UTF-8 cho text.
-4. `BodySubscribers.mapping(ofString(UTF_8), ...)` chỉ xây object `DecodedBody` sau khi subscriber gốc đọc/giải mã text.
-5. `BodySubscribers.mapping(ofByteArray(), ...)` nhận binary rồi biến thành định dạng dễ nhìn để kiểm chứng; production không nên chuyển binary lớn sang String để log.
-6. `BodySubscribers.replacing(...)` **tiêu thụ và bỏ** nội dung; nhánh `/ignored` không parse `application/json` chỉ vì status 200.
-7. `204` không có response body theo hợp đồng HTTP, nên handler không cố parse dữ liệu.
-8. `client.send(...)` trả response cả với `404`; status và content là dữ liệu riêng, không được đánh đồng `404` với exception Java.
-9. `Redirect.NEVER` ngăn việc tự động chuyển URL khiến demo bất ngờ nhận response từ endpoint khác.
-10. `server.stop(0)` dừng server sau test; nếu hệ điều hành cấm mở socket loopback, demo có thể ném lỗi trước khi in đủ các dòng. Đây là giới hạn môi trường, không phải một kết quả stdout khác của mã thành công.
+1. `HttpServer` in module `jdk.httpserver` is a **local HTTP/1.1 test server**; it requires no Internet or external libraries. Port 0 lets the OS pick an available port; do not hard-code 8080.
+2. `handler()` checks `statusCode()` **first**, then inspects `Content-Type`. If an HTTP error occurs, the body is not routed into the success branch just because the header is `text/plain`.
+3. `mime` is normalized using `Locale.ROOT`, stripping parameters like `charset=utf-8` to compare the media type accurately. The example intentionally supports only UTF-8 for text.
+4. `BodySubscribers.mapping(ofString(UTF_8), ...)` constructs `DecodedBody` only after the underlying subscriber reads and decodes the text.
+5. `BodySubscribers.mapping(ofByteArray(), ...)` receives binary and formats it readably for verification; production code should not convert large binaries to `String` for logging.
+6. `BodySubscribers.replacing(...)` **consumes and discards** content; the `/ignored` branch does not parse `application/json` just because status is 200.
+7. `204` has no response body per HTTP contract, so the handler does not attempt to parse data.
+8. `client.send(...)` returns a response even for `404`; status and content are separate pieces of data, and `404` must not be equated with a Java exception.
+9. `Redirect.NEVER` prevents automatically following URLs so the demo does not unexpectedly receive a response from another endpoint.
+10. `server.stop(0)` shuts down the server after the test; if the OS disallows opening loopback sockets, the demo may fail before printing all lines. That is an environment restriction, not an alternative stdout of successful execution.
 
-**Giới hạn của demo:** ứng dụng thực cần validate header, giới hạn kích thước body, phân biệt schema lỗi, bảo vệ dữ liệu nhạy cảm và xử lý lỗi I/O. Demo dùng `ofString`/`ofByteArray` vì payload nhỏ. Không sử dụng logic “nếu MIME không đúng thì tự đoán JSON/CSV” cho dữ liệu không tin cậy.
+**Demo limitations:** real applications must validate headers, bound body size, distinguish error schemas, protect sensitive data, and handle I/O errors. The demo uses `ofString`/`ofByteArray` because payloads are small. Do not use "if MIME doesn't match, guess JSON/CSV" on untrusted data.
 
-## 8. Chọn nhánh theo header khác ngoài Content-Type
+## 8. Branching on headers other than Content-Type
 
-Ngoài `Content-Type`, có nhiều header ảnh hưởng cách xử lý, nhưng **header chỉ là metadata**, không bảo đảm body đúng định dạng.
+Besides `Content-Type`, several headers affect handling, though **headers are only metadata** and do not guarantee the body matches the format.
 
 ### 8.1. `Content-Length`
 
 ~~~java
-long limit = 1024L * 1024L; // Chính sách: 1 MiB.
+long limit = 1024L * 1024L; // Policy: 1 MiB.
 long declared = info.headers()
     .firstValueAsLong("Content-Length")
     .orElse(-1L);
@@ -421,33 +421,33 @@ if (declared > limit) {
 }
 ~~~
 
-Đây là **đoạn minh họa đặt trong BodyHandler<DecodedBody>`**, không phải toàn chương trình; `DecodedBody` đã được định nghĩa. Header `Content-Length` có thể thiếu (chunked HTTP/1.1 hoặc HTTP/2), có thể bị parser từ chối nếu không hợp lệ, hoặc không phản ánh kích thước giải nén. **Đây chỉ là bước kiểm tra sớm**, không phải giới hạn bảo mật tuyệt đối. Phải áp dụng giới hạn **khi thực sự nhận byte** ở subscriber hoặc lớp streaming, và giới hạn dữ liệu **sau giải nén** khi áp dụng.
+This is an **illustrative snippet inside `BodyHandler<DecodedBody>`**, not a complete program; `DecodedBody` is already defined. `Content-Length` may be absent (chunked HTTP/1.1 or HTTP/2), rejected by parsers if invalid, or fail to reflect decompressed size. **This is only an early check**, not an absolute security boundary. You must enforce limits **when actually receiving bytes** in the subscriber or streaming layer, as well as **after decompression** when applicable.
 
-Với `firstValueAsLong`, nếu header có nhưng không parse được thành `long` có thể ném `NumberFormatException`. Nếu nhiều giá trị Content-Length hoặc giá trị âm/bất nhất, phải áp dụng chính sách HTTP và không tự tin rằng một giá trị đầu là hợp lệ.
+With `firstValueAsLong`, if the header is present but cannot be parsed as a `long`, it can throw `NumberFormatException`. If there are multiple `Content-Length` values or negative/inconsistent values, apply strict HTTP policy rather than trusting the first value blindly.
 
 ### 8.2. `Content-Encoding`
 
-`Content-Encoding: gzip` mô tả cách mã hóa **representation** của payload. Nó khác `Content-Type`: `application/json` vẫn có thể được gửi dưới dạng bytes nén gzip. Không dựa vào `Content-Type` rồi decode ngay bytes nén bằng UTF-8. Hệ thống cần một bước giải nén đúng, kiểm tra kích thước/CRC/giới hạn tài nguyên trước khi parse theo media type. Không mặc định mọi môi trường Java 11 HTTP Client tự giải mã mọi Content-Encoding.
+`Content-Encoding: gzip` describes the encoding of the payload's **representation**. It is distinct from `Content-Type`: `application/json` can still be transmitted as gzip-compressed bytes. Do not look at `Content-Type` and immediately decode gzip-compressed bytes as UTF-8. The system needs a proper decompression step checking size/CRC/resource limits before parsing per media type. Do not assume every Java 11 HTTP Client setup decompresses every `Content-Encoding` automatically.
 
-Không tự chấp nhận các thuật toán nén không hỗ trợ hoặc những phản hồi có tỉ lệ giải nén bất thường; đặt giới hạn CPU, thời gian và số byte để chống **decompression bomb**.
+Do not blindly accept unsupported compression algorithms or responses with abnormal expansion ratios; set CPU, time, and byte limits to defend against **decompression bombs**.
 
-### 8.3. `Content-Disposition` khi tải file
+### 8.3. `Content-Disposition` when downloading files
 
-Header `Content-Disposition: attachment; filename=...` có thể dùng cho tải file, nhưng **filename là dữ liệu từ server**, không phải đường dẫn tin cậy. Tránh nối chuỗi tên file bất kỳ trực tiếp vào đường dẫn lưu. Chuẩn hóa, loại ký tự nguy hiểm, giới hạn thư mục đích, kiểm tra symlink/race và quyền ghi.
+A `Content-Disposition: attachment; filename=...` header can be used for file downloads, yet **filename is server-supplied data**, not a trusted path. Avoid concatenating arbitrary filenames directly onto storage paths. Normalize, strip dangerous characters, restrict destination directories, and check symlinks, races, and write permissions.
 
-Java 11 có `BodyHandlers.ofFileDownload(directory, options...)` khi muốn filename từ response, nhưng ứng dụng vẫn phải thực hiện kiểm soát an toàn đường dẫn theo mô hình tin cậy; không nên dùng một header bên ngoài để quyết định nơi ghi file nhạy cảm.
+Java 11 provides `BodyHandlers.ofFileDownload(directory, options...)` when you want the filename from the response, but the application must still enforce path safety per its trust model; do not let an external header decide where sensitive files are written.
 
-### 8.4. `ETag`, `Last-Modified` và status `304`
+### 8.4. `ETag`, `Last-Modified`, and status `304`
 
-Nếu cache/conditional request trả `304 Not Modified`, đó không phải body dữ liệu mới để parse. Client có thể dùng bản cache cũ do ứng dụng đã kiểm chứng và quản lý, thay vì tự diễn giải `304` như `200`. `BodyHandler` có thể chọn bỏ body, còn logic cache và tính đúng của validator nằm ở tầng cao hơn.
+If a cache/conditional request returns `304 Not Modified`, there is no new body payload to parse. The client can use a validated, application-managed cached copy instead of interpreting `304` like `200`. `BodyHandler` can discard the body while caching logic and validator correctness live at a higher layer.
 
-### 8.5. `Retry-After` với 429/503
+### 8.5. `Retry-After` on 429/503
 
-Header `Retry-After` có thể là số giây hoặc HTTP-date tùy định dạng. Nó ảnh hưởng **quyết định retry**, không phải lý do để đọc mọi body vào RAM. Phải tôn trọng deadline/backoff và idempotency; không retry vô hạn hoặc gửi lại request có side effect mà không có chiến lược chống lặp.
+`Retry-After` may be an integer number of seconds or an HTTP-date depending on format. It informs the **retry decision**, not a reason to read every body into RAM. Respect deadlines/backoff and idempotency; never retry indefinitely or resend side-effecting requests without deduplication.
 
-## 9. Lựa chọn streaming và ghi file khi response lớn
+## 9. Choosing streaming and file writing for large responses
 
-Việc chọn đúng subscriber có thể tránh tích lũy file lớn trong bộ nhớ:
+Picking the right subscriber avoids buffering large files in memory:
 
 ~~~java
 HttpResponse.BodyHandler<Path> downloadHandler =
@@ -463,15 +463,15 @@ HttpResponse.BodyHandler<Path> downloadHandler =
     };
 ~~~
 
-Đây là **đoạn minh họa** với `destination` là `Path` an toàn, đã được xác định bởi ứng dụng. Dạng `startsWith` ở đây chỉ để minh họa; trong production phải so sánh media type đã parse, tránh loại MIME có tiền tố giống nhưng không hợp lệ. `Path.of("not-downloaded")` là **sentinel minh họa**, không có file thật được tạo; không được suy nó là output download thành công. Mọi nhánh đều trả `BodySubscriber<Path>`.
+This is an **illustrative snippet** with `destination` being a safe, application-determined `Path`. `startsWith` here is purely illustrative; in production, parse the media type and compare accurately to avoid prefix-matching unintended MIME types. `Path.of("not-downloaded")` is an **illustrative sentinel** with no real file created; do not treat it as a successful download output. Every branch returns `BodySubscriber<Path>`.
 
-### 9.1. Không ghi file khi status/header không đạt
+### 9.1. Do not write to a file when status/headers fail checks
 
-Khi trả `BodySubscribers.ofFile`, việc ghi bắt đầu sau khi subscriber được chọn; **đừng tạo file đích rồi mới kiểm tra status** nếu mục tiêu là tránh rác từ response lỗi. Với download quan trọng, nên ghi vào đường dẫn tạm thuộc thư mục được phép, verify checksum/kích thước/schema, sau đó mới di chuyển sang đích theo quy tắc overwrite/atomic move đã thiết kế.
+When returning `BodySubscribers.ofFile`, writing begins once the subscriber is selected; **do not create the destination file first and check status afterward** if your goal is avoiding junk from error responses. For important downloads, write to a temporary path inside an allowed directory, verify checksum/size/schema, and then move to the final target per your overwrite/atomic-move policy.
 
-Nếu kết nối đứt giữa chừng, file có thể đã được ghi **một phần**. `BodyHandler` không tự mang lại transactional write. Dùng `try/finally` và cleanup phù hợp ở tầng điều phối, không coi `HttpResponse<Path>` xuất hiện đồng nghĩa dữ liệu đã được xác minh cryptographic integrity.
+If the connection drops mid-transfer, the file may be **partially written**. `BodyHandler` does not automatically provide transactional writes. Use `try/finally` and proper cleanup in the orchestration layer, and do not equate `HttpResponse<Path>` appearing with cryptographic integrity verification.
 
-### 9.2. Với `ofInputStream()`
+### 9.2. With `ofInputStream()`
 
 ~~~java
 HttpResponse.BodyHandler<InputStream> streaming =
@@ -481,9 +481,9 @@ HttpResponse.BodyHandler<InputStream> streaming =
             InputStream.nullInputStream());
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.io.InputStream` và `HttpResponse`. `InputStream.nullInputStream()` được giới thiệu trong Java 11. Với `ofInputStream()`, `HttpResponse` có thể được trả về **trước khi toàn bộ body bytes đến**; **caller phải đọc và đóng** `response.body()` bằng `try-with-resources`. Nếu không đọc/đóng stream, có thể giữ tài nguyên network và ảnh hưởng connection reuse.
+This is an **illustrative snippet**, requiring imports `java.io.InputStream` and `HttpResponse`. `InputStream.nullInputStream()` was introduced in Java 11. With `ofInputStream()`, `HttpResponse` can return **before all body bytes arrive**; **the caller must read and close** `response.body()` via `try-with-resources`. Failing to read/close the stream can hold network resources and hinder connection reuse.
 
-Đọc streaming:
+Reading from the stream:
 
 ~~~java
 try (InputStream in = response.body()) {
@@ -500,25 +500,25 @@ try (InputStream in = response.body()) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, `response` có kiểu `HttpResponse<InputStream>`, `MAX_ALLOWED_BYTES` và `consume` do ứng dụng khai báo. Khi input quá lớn, dừng đọc và đóng stream; không gọi `readAllBytes()` đối với payload chưa kiểm soát. Với output cần atomicity, đưa dữ liệu vào staging/transaction thay vì commit từng chunk rồi không thể rollback.
+This is an **illustrative snippet**, where `response` has type `HttpResponse<InputStream>` and `MAX_ALLOWED_BYTES` and `consume` are defined by the application. When input exceeds the cap, stop reading and close the stream; do not call `readAllBytes()` on untrusted payloads. When output requires atomicity, stage chunks in a temporary/transactional buffer instead of committing partial writes you cannot roll back.
 
-### 9.3. `BodyHandlers.buffering` không phải giới hạn kích thước
+### 9.3. `BodyHandlers.buffering` is not a size limit
 
-Java 11 có `BodyHandlers.buffering(handler, bufferSize)` để gom dữ liệu thành các nhóm có kích thước mục tiêu trước khi chuyển cho downstream subscriber. Nó **không** giới hạn tổng số byte response. Không dùng bufferSize=8192 rồi khẳng định download tối đa 8192 byte; `ofByteArray()` phía sau vẫn có thể tích lũy cả response cực lớn.
+Java 11 includes `BodyHandlers.buffering(handler, bufferSize)` to group data into buffers of a target size before forwarding to a downstream subscriber. It **does not** cap total response bytes. Do not pass `bufferSize=8192` and claim the download is capped at 8192 bytes; a downstream `ofByteArray()` can still accumulate a huge response.
 
-## 10. Mỗi nhánh phải có một kiểu kết quả nhất quán
+## 10. Every branch must produce a consistent result type
 
-Một số thiết kế phù hợp:
+Suitable designs include:
 
-**Phương án A — dùng một kiểu domain duy nhất:** `BodyHandler<DecodedBody>`; mọi nhánh dùng `mapping` hoặc `replacing` để tạo `DecodedBody`. Đây là cách demo đã dùng.
+**Approach A — use a single domain type:** `BodyHandler<DecodedBody>`; every branch uses `mapping` or `replacing` to produce `DecodedBody`. This is what the demo uses.
 
-**Phương án B — mọi nhánh tạo `String`:** status thành công đọc text, lỗi trả text lỗi hoặc một nhãn thay thế, body binary bị bỏ. Hợp lý nếu hợp đồng đầu ra luôn là text; không phù hợp nếu cần giữ byte nhị phân.
+**Approach B — every branch produces `String`:** success statuses read text, errors return error text or a placeholder label, and binary bodies are discarded. Reasonable if the output contract is always text; unsuitable when binary bytes must be preserved.
 
-**Phương án C — mọi nhánh trả `Path`:** với endpoint download, response thành công lưu file, status lỗi trả trạng thái riêng. Nếu dùng `Path` giả như sentinel, phải kết hợp thêm status và không để caller tưởng đường dẫn đó là file tải thành công.
+**Approach C — every branch returns `Path`:** for download endpoints, successful responses save a file while error statuses return a sentinel state. If a dummy `Path` sentinel is used, pair it with status checks so callers never mistake it for a downloaded file.
 
-**Phương án D — chỉ dùng `BodyHandler<Void>`:** tất cả response body bị bỏ hoặc chuyển qua sink bên ngoài. Hợp cho endpoint chỉ cần status, nhưng không thích hợp khi ứng dụng cần phân tích JSON lỗi hoặc file trả về.
+**Approach D — use only `BodyHandler<Void>`:** all response bodies are discarded or routed to an external sink. Works for endpoints needing only status, not suitable when the application must inspect error JSON or returned files.
 
-Nếu kết quả thật sự gồm nhiều dạng dữ liệu, ưu tiên một kiểu trả về rõ ràng:
+When results genuinely have multiple data forms, prefer an explicit return type:
 
 ~~~java
 final class ApiPayload {
@@ -548,48 +548,48 @@ final class ApiPayload {
 }
 ~~~
 
-Đây là **định nghĩa class minh họa**, chưa có constructor/factory cho mọi `Kind`; trong dự án thật hoàn thiện bất biến, accessors phòng thủ và error handling. Có thể dùng `BodySubscribers.mapping(ofByteArray(), ApiPayload::bytes)` để giữ bytes mà không chuyển thành chuỗi. Nếu trả mảng ra từ getter, cân nhắc copy phòng thủ; đừng vô tình cho code ngoài sửa dữ liệu đã được xác thực.
+This is an **illustrative class definition**, omitting constructors/factories for every `Kind`; in a real project, complete immutability, defensive accessors, and error handling. You can use `BodySubscribers.mapping(ofByteArray(), ApiPayload::bytes)` to retain bytes without turning them into strings. When returning arrays from getters, consider defensive copies so external code cannot mutate validated data.
 
-Điểm chính là **generic T của BodyHandler thể hiện hợp đồng trả về**, không phải loại byte mà HTTP transport đang truyền.
+The key idea is that **generic `T` of `BodyHandler` expresses the return contract**, not the raw byte format sent over the HTTP transport.
 
-## 11. Charset, JSON và vấn đề giải mã
+## 11. Charsets, JSON, and decoding issues
 
-### 11.1. `ofString()` và `ofString(charset)`
+### 11.1. `ofString()` and `ofString(charset)`
 
-`BodyHandlers.ofString()` có thể chọn charset từ `Content-Type` theo quy tắc Java 11; khi header không chỉ định charset hỗ trợ, API dùng fallback UTF-8. `BodyHandlers.ofString(StandardCharsets.UTF_8)` hoặc `BodySubscribers.ofString(UTF_8)` dùng UTF-8 **tường minh**, bất kể server khai báo charset khác.
+`BodyHandlers.ofString()` can choose the charset from `Content-Type` per Java 11 rules; when the header omits a supported charset, the API falls back to UTF-8. `BodyHandlers.ofString(StandardCharsets.UTF_8)` or `BodySubscribers.ofString(UTF_8)` **explicitly** uses UTF-8 regardless of what charset the server declares.
 
-Với API JSON hiện đại, quy định codec/encoding theo **hợp đồng endpoint**, thường là UTF-8. Nếu server gửi charset không khớp mà bạn cố decode, có thể ra text sai. Một BodyHandler chỉ dựa vào tên MIME không thể tự sửa dữ liệu encoding hỏng; phải validate theo schema, byte encoding và nội dung.
+For modern JSON APIs, define the codec/encoding per the **endpoint contract**, typically UTF-8. If the server sends mismatched encoding and you decode it anyway, corrupted text can result. A `BodyHandler` inspecting only the MIME name cannot repair broken encoding; validate against schema, byte encoding, and content.
 
-### 11.2. Java SE 11 không có thư viện JSON parser tích hợp
+### 11.2. Java SE 11 has no built-in JSON parser library
 
-`application/json` không có nghĩa có thể gọi `new JSONObject(response.body())` bằng Java SE 11 chuẩn mà không thêm dependency. Khi xử lý JSON thật, dùng thư viện parser được duy trì (chẳng hạn Jackson bản phù hợp với Java target) và kiểm soát size/depth/schema. `BodySubscribers.mapping(ofString(UTF_8), parser::parse)` có thể dùng về mặt cấu trúc, nhưng **nó vẫn tích lũy toàn bộ body String trước khi parse**; chỉ phù hợp khi có giới hạn kích thước.
+`application/json` does not mean you can call `new JSONObject(response.body())` in standard Java SE 11 without adding a dependency. For real JSON handling, use a maintained parser library (such as a Java 11-compatible Jackson version) and bound size, depth, and schema. `BodySubscribers.mapping(ofString(UTF_8), parser::parse)` works structurally, yet **it still buffers the entire body `String` before parsing**; only use it when size is bounded.
 
-### 11.3. Không tự đoán nội dung dựa vào vài byte khi header không đúng
+### 11.3. Do not guess content from a few bytes when headers are wrong
 
-Khi `Content-Type` thiếu/mâu thuẫn, giải pháp an toàn tùy hợp đồng có thể là **từ chối**, bỏ body hoặc lưu vào vùng kiểm định riêng. Sniffing dựa trên byte đầu có thể tạo rủi ro type confusion; không nên “cứ đọc như text xem được không” đối với dữ liệu từ nguồn không tin cậy.
+When `Content-Type` is missing or contradictory, the safe choice depending on the contract may be to **reject**, discard the body, or store it in a quarantine area. Sniffing initial bytes can introduce type-confusion risks; do not "just try reading as text to see if it works" on untrusted data.
 
-## 12. Kiểm thử phân nhánh mà không phụ thuộc Internet
+## 12. Testing branching without relying on the Internet
 
-Chương trình hoàn chỉnh ở mục 7 đã là một integration fixture tại loopback. Test cần khẳng định **đúng cả status lẫn kiểu body**, vì chỉ test text success không chứng minh nhánh lỗi hoạt động.
+The complete program in section 7 is already a loopback integration fixture. Tests must assert **both the status and the body kind**, because testing only text success does not prove error branches work.
 
-Bảng test quan trọng:
+Key test table:
 
-| Tình huống | Status/Headers | Kết quả mong đợi |
+| Scenario | Status/Headers | Expected result |
 | --- | --- | --- |
-| Text thành công | 200 + `text/plain; charset=utf-8` | `DecodedBody.kind=TEXT`, nội dung UTF-8 đúng. |
-| Binary thành công | 200 + `application/octet-stream` | `kind=BINARY`, bytes không bị decode như String. |
-| Lỗi text | 404 + `text/plain` | `kind=HTTP_ERROR`, HTTP status vẫn 404. |
-| Không có body | 204 | `kind=NO_CONTENT`, không parse nội dung. |
-| MIME ngoài allowlist | 200 + `application/json` trong demo | `kind=IGNORED`, không trả nội dung JSON trong body. |
-| Header thiếu | 200 + không có `Content-Type` | Chính sách rõ ràng, demo chọn IGNORED. |
-| Status 5xx | 503 + `text/plain` | Nhánh HTTP_ERROR nếu được phép đọc lỗi. |
-| Body rất lớn | 200 + media type hợp lệ | Giới hạn RAM/streaming, không chỉ tin Content-Length. |
-| Disconnect giữa chừng | Headers đến nhưng body fail | Request xử lý lỗi I/O/partial file, không báo thành công. |
-| Redirect | 302 rồi 200 khi policy follow | Nhánh phản hồi cuối theo response đã chọn, cần test policy. |
+| Text success | 200 + `text/plain; charset=utf-8` | `DecodedBody.kind=TEXT`, correct UTF-8 content. |
+| Binary success | 200 + `application/octet-stream` | `kind=BINARY`, bytes not decoded as `String`. |
+| Text error | 404 + `text/plain` | `kind=HTTP_ERROR`, HTTP status still 404. |
+| No body | 204 | `kind=NO_CONTENT`, content not parsed. |
+| MIME outside allowlist | 200 + `application/json` in demo | `kind=IGNORED`, JSON content not returned in body. |
+| Missing header | 200 + no `Content-Type` | Clear policy; demo chooses `IGNORED`. |
+| 5xx status | 503 + `text/plain` | `HTTP_ERROR` branch if reading error bodies is allowed. |
+| Very large body | 200 + valid media type | RAM limits/streaming enforced, not trusting `Content-Length` alone. |
+| Mid-stream disconnect | Headers arrive then body fails | Request handles I/O error/partial file without reporting success. |
+| Redirect | 302 then 200 when policy follows | Final response branch per selected response; test policy explicitly. |
 
-### 12.1. Unit test logic chọn subscriber với ResponseInfo giả
+### 12.1. Unit testing subscriber selection with fake ResponseInfo
 
-JDK 11 cho phép dựng `HttpHeaders.of(...)` để hỗ trợ test. Có thể tạo `ResponseInfo` giả để test *việc lựa chọn*, không cần socket:
+JDK 11 allows constructing `HttpHeaders.of(...)` to support tests. You can create a fake `ResponseInfo` to test *selection logic* without sockets:
 
 ~~~java
 HttpResponse.ResponseInfo info = new HttpResponse.ResponseInfo() {
@@ -611,13 +611,13 @@ HttpResponse.BodySubscriber<ConditionalBodyHandlerDemo.DecodedBody> sub =
     ConditionalBodyHandlerDemo.handler().apply(info);
 ~~~
 
-Đây là **đoạn minh họa**, cần import `HttpResponse` và `HttpClient`. Bạn có thể assert `sub` khác null; muốn kiểm tra object body mà subscriber tạo ra, phải đưa subscriber qua một Flow subscription hợp lệ và đợi completion, **không** đơn giản gọi `getBody().toCompletableFuture().join()` khi subscriber chưa được hoàn tất — dễ treo test.
+This is an **illustrative snippet**, requiring imports `HttpResponse` and `HttpClient`. You can assert `sub` is non-null; to verify the body object produced by the subscriber, drive the subscriber through a valid `Flow` subscription and await completion — **do not** simply call `getBody().toCompletableFuture().join()` before the subscriber is driven to completion, or the test will hang.
 
-Với logic phức tạp, tách riêng hàm phân loại status/MIME thành **pure function** và unit test trả về enum, còn integration test kiểm chứng subscriber thực nhận body và trả đúng kiểu.
+For complex logic, extract status/MIME classification into a **pure function** and unit test the returned enum, while integration tests verify that the real subscriber receives the body and returns the right type.
 
-### 12.2. Ví dụ JUnit Jupiter 5.x với HTTP fixture
+### 12.2. JUnit Jupiter 5.x example with an HTTP fixture
 
-Lớp sau cần JUnit Jupiter bản tương thích Java 11, module `jdk.httpserver` và Maven/Gradle test runner. Nó kiểm tra nhánh HTTP error của `ConditionalBodyHandlerDemo.handler()` bằng server cục bộ. Lưu `ConditionalBodyHandlerDemoTest.java` cùng package với demo:
+The following class requires a Java 11-compatible JUnit Jupiter version, the `jdk.httpserver` module, and a Maven/Gradle test runner. It tests the HTTP error branch of `ConditionalBodyHandlerDemo.handler()` against a local server. Save `ConditionalBodyHandlerDemoTest.java` in the same package as the demo:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -681,25 +681,25 @@ class ConditionalBodyHandlerDemoTest {
 }
 ~~~
 
-Không cần Internet. **Đây là class test hoàn chỉnh khi nằm trong dự án đã khai báo JUnit Jupiter**, không tự compile bằng JDK 11 thuần nếu thiếu dependency. Trong bài Knowledge, không giả định test đã chạy trên CI; khi triển khai cần dùng test task của build tool và bảo đảm fixture dọn tài nguyên dù test fail.
+Needs no Internet. **This is a complete test class when placed in a project declaring JUnit Jupiter**; it does not compile with plain JDK 11 if the dependency is missing. In Knowledge articles, do not assume tests already ran on CI; when implementing, run the build tool's test task and ensure fixtures release resources even when tests fail.
 
-## 13. Backpressure, concurrency và BodySubscriber tùy biến
+## 13. Backpressure, concurrency, and custom BodySubscribers
 
-`BodySubscriber<T>` triển khai `Flow.Subscriber<List<ByteBuffer>>` và công bố `CompletionStage<T> getBody()`. Mỗi lần `onNext` có thể mang nhiều `ByteBuffer`; không được giả định mỗi buffer là một HTTP/1.1 chunk hay HTTP/2 frame tương ứng.
+`BodySubscriber<T>` implements `Flow.Subscriber<List<ByteBuffer>>` and exposes `CompletionStage<T> getBody()`. Each `onNext` call may deliver multiple `ByteBuffer` instances; never assume each buffer corresponds one-to-one with an HTTP/1.1 chunk or HTTP/2 frame.
 
-Khi chọn subscriber chuẩn như `ofByteArray`, `ofString`, `ofFile`, JDK quản lý flow theo contract. Khi **tự viết** một `BodySubscriber`:
+When choosing standard subscribers like `ofByteArray`, `ofString`, or `ofFile`, the JDK manages Flow compliance. When **writing your own** `BodySubscriber`:
 
-1. Xử lý `onSubscribe`, giữ `Flow.Subscription` và gọi `request(n)` theo nhu cầu; **không phát/lấy dữ liệu vượt demand**.
-2. Từng `onNext(List<ByteBuffer>)` phải xử lý đúng `remaining()` của các buffer, không lấy `capacity()` làm số byte hợp lệ.
-3. Tôn trọng `onError` và `onComplete`, hoàn tất `getBody()` theo đúng trạng thái.
-4. Khi cancel, hủy subscription và đóng/hoàn trả tài nguyên; không phụ thuộc vào một thread callback cố định.
-5. Không giả định body hoàn thành trước khi `HttpResponse` xuất hiện nếu subscriber trả về stream/publisher, trái với các handler tích lũy toàn bộ body.
-6. Kiểm soát kích thước, thời gian và hành vi xử lý bất đồng bộ; mapping blocking CPU nặng hoặc I/O ngoài trong callback có thể ảnh hưởng throughput.
-7. Không chia sẻ state mutable giữa các request nếu một `BodyHandler` object được dùng lại cho nhiều lần send.
+1. Handle `onSubscribe`, retain the `Flow.Subscription`, and call `request(n)` based on demand; **do not emit or request data exceeding demand**.
+2. Every `onNext(List<ByteBuffer>)` must read only `remaining()` bytes from each buffer, never treating `capacity()` as the valid byte count.
+3. Honor `onError` and `onComplete`, completing `getBody()` with the appropriate state.
+4. On cancellation, cancel the subscription and close/release resources; do not rely on callbacks running on one fixed thread.
+5. Do not assume the body is finished before `HttpResponse` appears if the subscriber returns a stream or publisher, unlike whole-body buffering handlers.
+6. Control size, time, and async behavior; heavy blocking CPU mapping or external I/O inside callbacks can hurt throughput.
+7. Do not share mutable state across requests if a single `BodyHandler` object is reused across multiple sends.
 
-**Ưu tiên tổ hợp các factory `BodySubscribers` trước khi tự viết Flow subscriber**. Custom subscriber đúng nghĩa hữu ích khi cần streaming parser, bounded accumulator hoặc xử lý trực tiếp vào sink có backpressure, nhưng đó là trách nhiệm khó hơn chọn một nhánh dựa vào header.
+**Prefer composing built-in `BodySubscribers` factories before writing a custom Flow subscriber.** A truly custom subscriber is useful for incremental streaming parsers, bounded accumulators, or backpressure-aware sinks, which carry more responsibility than branching on headers.
 
-### 13.1. `BodySubscribers.mapping` hoạt động khi nào?
+### 13.1. When does `BodySubscribers.mapping` run?
 
 ~~~java
 HttpResponse.BodySubscriber<Integer> sizeSubscriber =
@@ -708,37 +708,37 @@ HttpResponse.BodySubscriber<Integer> sizeSubscriber =
         bytes -> bytes.length);
 ~~~
 
-Đây là **đoạn minh họa**. Kết quả body là số byte sau khi subscriber gốc đã tích lũy **toàn bộ** body. Nó không tiết kiệm RAM chỉ vì kiểu trả về cuối là `Integer`. Với file lớn cần đếm byte, dùng streaming subscriber có giới hạn thay vì `mapping(ofByteArray())`.
+This is an **illustrative snippet**. The body result is the byte count after the underlying subscriber has accumulated the **entire** body. It does not save RAM merely because the final return type is `Integer`. For large files where you want to count bytes, use a bounded streaming subscriber instead of `mapping(ofByteArray())`.
 
-### 13.2. Không chặn mã lâu trong `BodyHandler.apply`
+### 13.2. Do not block for long inside `BodyHandler.apply`
 
-`apply(info)` phải chọn subscriber nhanh và trả về. Không thực hiện truy vấn DB, đọc file lớn, gọi HTTP khác hoặc đợi `CompletableFuture.join()` trong lambda handler theo cách có thể làm tắc thread của HTTP Client. Nếu cần cấu hình ngoài, chuẩn bị trước trong một service có thread-safe state và thời gian chờ có giới hạn.
+`apply(info)` should choose a subscriber quickly and return. Do not run DB queries, read large files, make nested HTTP calls, or wait on `CompletableFuture.join()` inside the handler lambda in a way that can stall HTTP Client threads. If external configuration is needed, prepare it beforehand in a service with thread-safe state and bounded waits.
 
-## 14. Những rủi ro bảo mật và vận hành
+## 14. Security and operational risks
 
-**1. Header không đáng tin tuyệt đối.** `Content-Type` do server/proxy gửi, có thể sai hoặc cố tình đánh lừa. Chỉ cho phép MIME kỳ vọng, kiểm tra magic bytes/schema/checksum khi tải tệp nhạy cảm, và không thực thi dữ liệu nhận được.
+**1. Headers are not unconditionally trustworthy.** `Content-Type` is sent by servers/proxies and may be wrong or intentionally misleading. Allow only expected MIME types, check magic bytes/schema/checksum when downloading sensitive files, and never execute received data.
 
-**2. Không dựa riêng vào Content-Length.** Khi header thiếu/sai hoặc response nén, cần giới hạn **bytes thực nhận** và **bytes sau giải nén**. Một file nhỏ trên wire có thể thành hàng GB sau giải nén.
+**2. Do not rely solely on Content-Length.** When headers are missing/wrong or responses are compressed, limit **actual received bytes** and **decompressed bytes**. A small payload on the wire can expand to gigabytes after decompression.
 
-**3. Không ghi đè file khi không kiểm soát.** Dùng đường dẫn nằm trong thư mục được phép, filename an toàn, giới hạn quyền, file tạm, verify và move theo policy. Phải dọn partial file khi network fail hoặc mapping lỗi.
+**3. Never overwrite files unchecked.** Use paths inside an allowed directory, safe filenames, restricted permissions, temp files, verification, and moves per policy. Clean up partial files when network failures or mapping errors occur.
 
-**4. Không biến HTTP error thành success.** `BodySubscribers.replacing("ok")` trên 500 sẽ cho body “ok” nhưng HTTP status vẫn 500; nếu caller chỉ xem body có thể xử lý sai. Đóng gói status/error rõ ràng hoặc check `statusCode()` sau send.
+**4. Do not turn HTTP errors into successes.** `BodySubscribers.replacing("ok")` on a 500 yields body `"ok"` while HTTP status remains 500; if callers inspect only the body, they may misbehave. Propagate status/errors clearly or check `statusCode()` after `send`.
 
-**5. Không log raw response body.** Body có thể chứa token, PII, HTML/script hoặc binary. Log loại MIME, status, request ID, byte count an toàn và error category; giới hạn cardinality của nhãn metrics.
+**5. Do not log raw response bodies.** Bodies may hold tokens, PII, HTML/scripts, or binary bytes. Log MIME type, status, request ID, safe byte count, and error category; bound metric label cardinality.
 
-**6. Không tin rằng status 2xx = payload hợp lệ.** Dữ liệu vẫn có thể lỗi JSON, charset, thiếu trường, sai checksum hoặc schema version. BodyHandler chỉ chọn kiểu tiêu thụ; validation vẫn bắt buộc.
+**6. Do not assume 2xx status equals valid payload.** Data can still fail JSON parsing, charset decoding, required fields, checksums, or schema versions. `BodyHandler` only chooses how to consume bytes; validation remains mandatory.
 
-**7. Không retry mù quáng.** Request POST có thể đã tạo side effect trước khi client bị timeout; một subscriber bị lỗi giữa chừng không chứng minh server chưa nhận request. Phải có idempotency/retry policy.
+**7. Do not retry blindly.** A POST request may already have caused side effects before the client timed out; a mid-stream subscriber failure does not prove the server never received the request. Enforce idempotency/retry policies.
 
-**8. Không dùng `ofInputStream()` mà quên đóng.** Body streaming có thể giữ kết nối và tài nguyên nếu client không đọc/đóng; áp dụng `try-with-resources`.
+**8. Never use `ofInputStream()` and forget to close it.** Streaming bodies can keep connections and resources open if the client neither reads nor closes them; use `try-with-resources`.
 
-**9. Không dựa vào một phiên bản HTTP.** Java 11 client có thể dùng HTTP/1.1 hoặc HTTP/2; `ResponseInfo.version()` cho actual protocol. Logic xử lý status/body cần đúng ở cả hai vì việc chia frame/packet không phải ranh giới dữ liệu ứng dụng.
+**9. Do not rely on one HTTP version.** Java 11 client may use HTTP/1.1 or HTTP/2; `ResponseInfo.version()` tells the actual protocol. Status/body handling logic must work for both because frame/packet splits are not application data boundaries.
 
-**10. Không giả định JSON parser có sẵn trong Java SE.** Dùng thư viện được duy trì khi thật sự parse và validate JSON; chọn version thư viện tương thích JDK 11 và cập nhật bản vá.
+**10. Do not assume a JSON parser exists in Java SE.** Use a maintained library when truly parsing and validating JSON; pick a library version compatible with JDK 11 and keep patches up to date.
 
-## 15. Phân loại lỗi, timeout và async
+## 15. Error classification, timeouts, and async
 
-HTTP error response và lỗi kết nối là hai nhóm khác nhau:
+HTTP error responses and connection errors are two separate groups:
 
 ~~~java
 try {
@@ -762,9 +762,9 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, `DecodedBody`/`handler` như demo; `client`/`request` và các hàm `handle...`/`report...` do ứng dụng định nghĩa. `HttpConnectTimeoutException` là subclass của `HttpTimeoutException` nên đặt catch cụ thể trước. Nếu `BodySubscriber` gặp lỗi decoding, ghi file hoặc mapping, CompletableFuture hay `send` có thể kết thúc lỗi; không tự phát minh một status HTTP khi **không có HttpResponse hoàn chỉnh**.
+This is an **illustrative snippet** using `DecodedBody`/`handler` as in the demo; `client`/`request` and `handle...`/`report...` methods are defined by the application. `HttpConnectTimeoutException` is a subclass of `HttpTimeoutException`, so catch the more specific type first. If `BodySubscriber` fails during decoding, file writing, or mapping, the `CompletableFuture` or `send` call can terminate with an error; do not invent an HTTP status when **no complete `HttpResponse` exists**.
 
-Với `sendAsync`:
+With `sendAsync`:
 
 ~~~java
 CompletableFuture<HttpResponse<DecodedBody>> future =
@@ -779,83 +779,83 @@ future.thenAccept(response -> {
 });
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.util.concurrent.CompletableFuture` và khai báo `reportAsyncFailure`. Async không đổi semantics của `BodyHandler`: lựa chọn vẫn dựa vào status/headers; chỉ khác cách nhận hoàn tất và exception. Luồng nghiệp vụ phải giữ/chờ future ở nơi phù hợp với vòng đời ứng dụng, xử lý cancellation/timeout và không để tác vụ thất bại âm thầm.
+This is an **illustrative snippet**, requiring `import java.util.concurrent.CompletableFuture` and defining `reportAsyncFailure`. Async does not change `BodyHandler` semantics: selection still depends on status/headers; only how completion and exceptions are received changes. Business workflows must retain/await the future at an appropriate lifecycle point, handle cancellation/timeouts, and never let tasks fail silently.
 
-### 15.1. Redirect và nhiều response
+### 15.1. Redirects and multiple responses
 
-Nếu `HttpClient.Redirect.NORMAL`/`ALWAYS` được bật, client có thể nhận response trung gian trước khi có response cuối. `HttpResponse.previousResponse()` có thể cho biết chuỗi trước đó, nhưng body trung gian trong đối tượng previous response không phải payload để ứng dụng parse như response cuối. Khi áp dụng policy dựa trên status/header, cần xác định **response cuối hay từng hop** bạn thực sự muốn xử lý. Không tin rằng redirect tới host khác vẫn có cùng Content-Type hoặc quyền truy cập.
+If `HttpClient.Redirect.NORMAL`/`ALWAYS` is enabled, the client may receive intermediate responses before the final response. `HttpResponse.previousResponse()` exposes the prior chain, yet intermediate bodies in previous-response objects are not payloads for the application to parse like the final response. When enforcing status/header policies, decide whether you want to inspect **the final response or each hop**. Do not assume a redirect to another host preserves the same `Content-Type` or authorization rules.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common mistakes and fixes
 
-| Cách viết sai | Hậu quả | Giải pháp |
+| Incorrect approach | Consequence | Fix |
 | --- | --- | --- |
-| `BodyHandlers.ofString()` cho mọi response | Binary bị diễn giải như text, dữ liệu lớn tốn RAM. | Chọn subscriber bằng status và MIME. |
-| Chỉ kiểm tra status **sau** khi đã `ofFile` | Response lỗi có thể bị ghi ra file đích. | Dùng custom BodyHandler kiểm tra status trước khi chọn `ofFile`. |
-| Gọi `info.body()` trong `apply` | `ResponseInfo` **không có body()**. | Dùng `info.statusCode()`/`headers()`, body do subscriber nhận về sau. |
-| Trả `BodySubscriber<String>` và `BodySubscriber<byte[]>` từ `BodyHandler<Object>` | Lỗi generic invariance. | Dùng `mapping` để mọi nhánh trả cùng `T`. |
-| Dùng `BodySubscribers.replacing` rồi nghĩ đã chặn mọi bytes trên mạng | Subscriber bỏ body, nhưng giao thức có thể vẫn nhận/tiêu thụ bytes. | Hiểu đúng discard, giới hạn ở nhiều tầng nếu cần. |
-| Tin Content-Length mà không kiểm tổng byte thực nhận | Có thể OOM hoặc nhận payload vượt limit. | Bounded streaming và kiểm tra sau giải nén. |
-| Dùng `startsWith("application/json")` tùy tiện | Có thể nhận MIME không mong muốn có cùng tiền tố. | Parse media type rồi so sánh chính xác. |
-| Dùng `ofString(UTF_8)` với dữ liệu gzip | Nhận ký tự rác/decoding sai. | Kiểm tra `Content-Encoding` và giải nén đúng. |
-| Ghi file từ `Content-Disposition` không kiểm tra filename | Path traversal/ghi đè nguy hiểm. | Giới hạn thư mục và sanitize filename, verify/atomic move. |
-| Tưởng `200 OK` đồng nghĩa JSON hợp lệ | Schema/charset/format vẫn có thể sai. | Validate sau khi subscriber nhận body. |
-| Dùng `BodyHandlers.buffering(..., 8192)` làm giới hạn 8 KiB | Đây là kích thước buffer giữa tầng, không chặn tổng tải. | Dùng bounded subscriber/stream. |
-| Quên đóng `response.body()` kiểu InputStream | Rò rỉ tài nguyên/kết nối không tái sử dụng đúng. | `try-with-resources`. |
-| Tự parse text lỗi không giới hạn từ server | Error response cũng có thể rất lớn. | Hạn mức lỗi, streaming hoặc bỏ body. |
-| Bắt mọi exception rồi trả một response giả 200 | Che lỗi network/TLS/IO. | Phân biệt HTTP status thật và exception. |
-| Dùng nhiều request chung một mutable handler state | Race, ghi dữ liệu sang request khác. | Handler stateless hoặc per-request state được đồng bộ. |
-| Dùng record/sealed/virtual-thread API trong ví dụ Java 11 | Không biên dịch được với source target 11. | Dùng class Java 11 và API chuẩn có từ JDK 11. |
+| `BodyHandlers.ofString()` for every response | Binary gets decoded as text; large payloads eat RAM. | Choose subscriber by status and MIME. |
+| Checking status only **after** `ofFile` | Error responses can be written to the target file. | Use a custom `BodyHandler` checking status before picking `ofFile`. |
+| Calling `info.body()` inside `apply` | `ResponseInfo` **has no `body()`**. | Use `info.statusCode()`/`headers()`; body arrives later via subscriber. |
+| Returning `BodySubscriber<String>` and `BodySubscriber<byte[]>` from `BodyHandler<Object>` | Generic invariance compile error. | Use `mapping` so every branch returns the same `T`. |
+| Using `BodySubscribers.replacing` and thinking it stopped network bytes | Subscriber discards body, though protocol may still receive/consume bytes. | Understand discard properly; enforce limits at multiple layers if needed. |
+| Trusting `Content-Length` without checking actual received bytes | Risk of OOM or exceeding payload limits. | Bounded streaming and post-decompression checks. |
+| Using `startsWith("application/json")` carelessly | Can accept unwanted MIME types sharing that prefix. | Parse media type and compare accurately. |
+| Using `ofString(UTF_8)` on gzipped data | Garbled characters / broken decoding. | Inspect `Content-Encoding` and decompress properly. |
+| Writing files from `Content-Disposition` without validating filename | Path traversal / dangerous overwrites. | Restrict directory, sanitize filename, verify and atomic move. |
+| Assuming `200 OK` means valid JSON | Schema/charset/format can still be wrong. | Validate after subscriber receives body. |
+| Using `BodyHandlers.buffering(..., 8192)` as an 8 KiB limit | That is an intermediate buffer size, not a total download cap. | Use a bounded subscriber/stream. |
+| Forgetting to close `InputStream` `response.body()` | Resource leaks / connections cannot be reused properly. | `try-with-resources`. |
+| Unbounded parsing of server error text | Error responses can also be huge. | Cap error sizes, stream, or discard body. |
+| Catching all exceptions and returning a fake 200 response | Masks network/TLS/I/O failures. | Separate real HTTP statuses from exceptions. |
+| Sharing mutable handler state across multiple requests | Races, cross-request data corruption. | Stateless handler or synchronized per-request state. |
+| Using record/sealed/virtual-thread APIs in Java 11 code | Fails to compile with target 11. | Use Java 11 classes and standard APIs available since JDK 11. |
 
-## 17. Bài tập thực hành có tiêu chí kiểm tra
+## 17. Practice exercises with verification criteria
 
-**Bài 1 — đọc đường đi:** Xác định thứ tự gọi `HttpClient.send`, `BodyHandler.apply`, `BodySubscriber.onNext`, `getBody`, `HttpResponse.body`. Giải thích vì sao không thể dựa vào body bytes trong `ResponseInfo`.
+**Exercise 1 — Trace the path:** Determine the invocation order of `HttpClient.send`, `BodyHandler.apply`, `BodySubscriber.onNext`, `getBody`, and `HttpResponse.body`. Explain why you cannot rely on body bytes in `ResponseInfo`.
 
-**Bài 2 — rẽ nhánh MIME:** Bổ sung `text/csv; charset=utf-8` vào demo; chọn subscriber text và viết test cho input có dấu tiếng Việt, nhưng chỉ khi endpoint thật sự cam kết CSV UTF-8.
+**Exercise 2 — MIME branching:** Add `text/csv; charset=utf-8` to the demo; choose a text subscriber and write a test with accented Vietnamese input, only when the endpoint truly guarantees UTF-8 CSV.
 
-**Bài 3 — status 503:** Cho `/error` trả 503 và text “service unavailable”. Dự đoán `kind`, status và stdout. Kết quả mong đợi: vẫn `HTTP_ERROR`, status 503; không ném IOException chỉ vì status đó.
+**Exercise 3 — Status 503:** Have `/error` return 503 and text "service unavailable". Predict `kind`, status, and stdout. Expected outcome: still `HTTP_ERROR`, status 503; no `IOException` thrown just for that status.
 
-**Bài 4 — binary:** Thay mảng `{1,2,3}` bằng `{0, (byte)255, 10}`. Dự đoán `Arrays.toString` thể hiện byte signed là `[0, -1, 10]`; giải thích vì sao không nên chuyển binary thành String UTF-8 để xử lý file.
+**Exercise 4 — Binary:** Replace `{1,2,3}` with `{0, (byte)255, 10}`. Predict `Arrays.toString` displaying signed bytes `[0, -1, 10]`; explain why binary should not be converted to UTF-8 `String` for file handling.
 
-**Bài 5 — thiếu Content-Type:** Tạo endpoint 200 không gửi header Content-Type; demo sẽ trả `IGNORED`. Nếu sản phẩm yêu cầu response thiếu MIME phải báo lỗi, đề xuất cấu trúc `DecodedBody` rõ nhánh `UNSUPPORTED_MEDIA`.
+**Exercise 5 — Missing Content-Type:** Create a 200 endpoint that omits the `Content-Type` header; the demo will return `IGNORED`. If a product requires missing MIME to be treated as an error, propose a `DecodedBody` design with an explicit `UNSUPPORTED_MEDIA` branch.
 
-**Bài 6 — giới hạn 1 MiB:** Đọc `Content-Length` để bỏ ngay body có header quá lớn, sau đó triển khai **giới hạn byte thực nhận** bằng subscriber/stream có kiểm soát. Chứng minh header thiếu hoặc sai không làm vượt giới hạn.
+**Exercise 6 — 1 MiB cap:** Read `Content-Length` to immediately reject bodies whose header exceeds the limit, then implement an **actual received-byte limit** with a controlled subscriber/stream. Prove that a missing or wrong header cannot bypass the limit.
 
-**Bài 7 — tải file:** Chọn `BodySubscribers.ofFile(tempPath)` chỉ cho response 200 đúng media type. Sau khi tải xong, verify file rồi chuyển vào thư mục đích. Viết test status 404 không tạo file đích và test ngắt mạng không để file partial ngoài ý muốn.
+**Exercise 7 — File download:** Select `BodySubscribers.ofFile(tempPath)` only for 200 responses with the right media type. After downloading, verify the file and move it to the destination directory. Write a test where 404 creates no destination file and a mid-stream disconnect leaves no unintended partial files behind.
 
-**Bài 8 — generic:** Vì sao `BodyHandler<Object>` không thể trực tiếp trả `BodySubscriber<String>`? Chứng minh bằng compile error, sau đó dùng `BodySubscribers.mapping` để tạo kiểu `ApiPayload` nhất quán.
+**Exercise 8 — Generics:** Why cannot `BodyHandler<Object>` directly return `BodySubscriber<String>`? Prove with a compile error, then use `BodySubscribers.mapping` to produce a consistent `ApiPayload` type.
 
-**Bài 9 — concurrency:** Hai request đồng thời dùng cùng một handler chứa mutable `StringBuilder` chung. Mô tả race và chuyển sang kiểu immutable/per-response. Viết test chạy song song kiểm tra không trộn dữ liệu.
+**Exercise 9 — Concurrency:** Two concurrent requests share one handler holding a shared mutable `StringBuilder`. Describe the race and refactor to an immutable/per-response design. Write a parallel test verifying no data mixing occurs.
 
-**Bài 10 — JSON thật:** Chọn một thư viện JSON parser được duy trì, cấu hình dependency cho Java 11, đặt giới hạn chiều sâu/dung lượng JSON, triển khai nhánh `application/json` chỉ cho status hợp lệ và kiểm tra lỗi schema.
+**Exercise 10 — Real JSON:** Pick a maintained JSON parser library, configure the dependency for Java 11, enforce JSON depth/size limits, implement the `application/json` branch only for valid statuses, and test schema errors.
 
-**Bài 11 — redirect:** Server A trả 302 sang B có `application/octet-stream`. Nếu app cần chỉ tải từ domain A, cần policy nào trước khi theo redirect? Vì sao handler kiểm MIME ở response cuối không giải quyết toàn bộ SSRF/redirect security?
+**Exercise 11 — Redirects:** Server A returns 302 to B with `application/octet-stream`. If the app must only download from domain A, what policy is needed before following redirects? Why does checking MIME in the handler on the final response not solve all SSRF/redirect security issues?
 
-**Bài 12 — async:** Gửi cùng demo bằng `sendAsync`, xác nhận output logic theo từng request (không giả định thứ tự completion của nhiều request song song) và phân biệt lỗi future với HTTP 404 hợp lệ.
+**Exercise 12 — Async:** Run the same demo with `sendAsync`, verify logical output per request (without assuming completion order across parallel requests), and distinguish future failures from valid HTTP 404s.
 
-## 18. Checklist thiết kế dùng trong dự án
+## 18. Design checklist for production projects
 
-Trước khi deploy một custom `BodyHandler`:
+Before deploying a custom `BodyHandler`:
 
-1. **Hợp đồng response:** endpoint có các status nào, mỗi status được phép có body định dạng gì?
-2. **Policy sớm:** với status và headers hiện có, chọn subscriber nào, có cần bỏ dữ liệu ngoài allowlist không?
-3. **Kiểu trả về:** mọi nhánh có cùng `BodySubscriber<T>` và kết quả domain không mơ hồ không?
-4. **Header parsing:** Content-Type có được chuẩn hóa chính xác, Content-Encoding và charset có được xử lý riêng không?
-5. **Dung lượng:** có giới hạn bytes thực nhận, decoded bytes, thời gian và CPU chứ không chỉ tin Content-Length không?
-6. **Filesystem:** download có dùng path an toàn, file tạm, cleanup và cơ chế verify trước khi publish không?
-7. **Flow:** nếu dùng stream/subscriber riêng, đã kiểm soát backpressure, cancellation, lifecycle và thread-safety chưa?
-8. **Lỗi:** HTTP 4xx/5xx có được phân biệt với IOException/TLS/timeout không? Stack trace/cause được giữ đúng không?
-9. **Redirect/proxy:** có xác định hop/URL nào trả response và có chính sách host/scheme allowlist không?
-10. **Testing:** có test local cho 200 text, 200 binary, 204, 404, MIME lạ, header thiếu, body quá lớn và ngắt kết nối không?
-11. **Observability:** ghi status, MIME đã giới hạn, payload size, duration, error category; không log token/raw body?
-12. **Tương thích:** source/bytecode/dependency thực sự chạy được trên JDK 11; không dùng API legacy hoặc phiên bản Java ngoài mục tiêu?
+1. **Response contract:** which statuses can the endpoint return, and what body format is allowed for each status?
+2. **Early policy:** given the available status and headers, which subscriber is selected, and should out-of-allowlist payloads be discarded?
+3. **Return type:** do all branches produce the same `BodySubscriber<T>` and an unambiguous domain result?
+4. **Header parsing:** is `Content-Type` normalized properly, and are `Content-Encoding` and charset handled separately?
+5. **Size bounds:** are actual received bytes, decoded bytes, time, and CPU bounded rather than trusting `Content-Length` alone?
+6. **Filesystem:** do downloads use safe paths, temp files, cleanup, and verification before publishing?
+7. **Flow:** if using custom streams/subscribers, are backpressure, cancellation, lifecycle, and thread-safety handled?
+8. **Errors:** are HTTP 4xx/5xx separated from `IOException`/TLS/timeouts? Are stack traces and causes preserved properly?
+9. **Redirects/proxies:** is it clear which hop/URL produced the response, and is there a host/scheme allowlist policy?
+10. **Testing:** are there local tests for 200 text, 200 binary, 204, 404, unknown MIME, missing header, oversized body, and mid-stream disconnect?
+11. **Observability:** do logs capture status, bounded MIME, payload size, duration, and error category without leaking tokens or raw bodies?
+12. **Compatibility:** do source, bytecode, and dependencies genuinely run on JDK 11 without legacy APIs or out-of-target Java versions?
 
-## 19. Tài liệu chính thức và tổng kết
+## 19. Official documentation and summary
 
-- [Java SE 11 — HttpResponse.BodyHandler](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html): lambda `apply(ResponseInfo)`, lựa chọn subscriber trước khi body đến.
-- [Java SE 11 — HttpResponse.ResponseInfo](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.ResponseInfo.html): status, headers và actual HTTP version.
+- [Java SE 11 — HttpResponse.BodyHandler](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html): `apply(ResponseInfo)` lambda, selecting a subscriber before the body arrives.
+- [Java SE 11 — HttpResponse.ResponseInfo](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.ResponseInfo.html): status, headers, and actual HTTP version.
 - [Java SE 11 — HttpResponse.BodySubscribers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodySubscribers.html): `ofString`, `ofByteArray`, `ofFile`, `mapping`, `replacing`, `discarding`, streaming.
-- [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): các factory xử lý response có sẵn.
-- [Java SE 11 — HttpHeaders](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html): `firstValue`, `allValues` và các quy tắc về tên header.
-- [JEP 321 — HTTP Client API](https://openjdk.org/jeps/321): Java HTTP Client chuẩn từ Java 11.
+- [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): built-in response-handling factories.
+- [Java SE 11 — HttpHeaders](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html): `firstValue`, `allValues`, and header-name rules.
+- [JEP 321 — HTTP Client API](https://openjdk.org/jeps/321): standard Java HTTP Client introduced in Java 11.
 
-**Ghi nhớ:** `BodyHandler` **chọn cách nhận body theo status và header trước khi body được xử lý**; `BodySubscriber` thực sự **tiêu thụ byte và tạo kết quả kiểu T**. Phân nhánh theo status trước, xác minh MIME/charset/encoding, giữ cùng kiểu generic ở mọi nhánh, bỏ dữ liệu không cần thiết, giới hạn tài nguyên cho response lớn và kiểm thử bằng HTTP server cục bộ. `BodyHandler` giúp đọc đúng dữ liệu chứ không tự thay thế validation, an toàn filesystem hoặc chính sách retry.
+**Key takeaway:** `BodyHandler` **chooses how to receive the body based on status and headers before the body is processed**; `BodySubscriber` actually **consumes the bytes and builds a result of type T**. Branch on status first, verify MIME/charset/encoding, keep the same generic type across all branches, discard unneeded data, bound resources for large responses, and test with a local HTTP server. `BodyHandler` helps read the right data, yet does not automatically replace validation, filesystem safety, or retry policies.

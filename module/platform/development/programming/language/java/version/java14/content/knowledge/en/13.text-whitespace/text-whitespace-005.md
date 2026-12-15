@@ -1,14 +1,14 @@
-# Dòng trống, tab và khoảng trắng ở cuối dòng trong Java Text Blocks
+# Blank Lines, Tabs, and Trailing White Space in Java Text Blocks
 
-## 1. Mục tiêu và phiên bản Java áp dụng
+## 1. Objectives and Applicable Java Versions
 
-Text block là một dạng literal kiểu `String` dùng dấu ba nháy kép `"""` để viết văn bản nhiều dòng. Java **không giữ nguyên từng dấu cách, tab và dấu xuống dòng trong source**: compiler thực hiện một số bước chuẩn hóa. Bài học tập trung vào ba vấn đề:
+A text block is a `String` literal form using triple double quotes `"""` to write multiline text. Java **does not preserve every space, tab, and line break literally from the source**: the compiler performs several normalization steps. This lesson focuses on three topics:
 
-1. **Dòng trống:** Dòng trắng ở giữa, đầu và cuối text block được giữ hay loại thế nào?
-2. **Tab:** Ký tự tab vật lý trong file Java khác gì escape `\t`? Trộn tab và space trong phần thụt lề gây ra điều gì?
-3. **Khoảng trắng cuối dòng:** Vì sao dấu cách hoặc tab vô hình ở cuối source line bị loại, và làm sao giữ những ký tự trắng thực sự là dữ liệu?
+1. **Blank lines:** How are blank lines in the middle, beginning, and end of a text block kept or removed?
+2. **Tabs:** How does a physical tab character in a Java file differ from the `\t` escape? What happens when mixing tabs and spaces in indentation?
+3. **Trailing white space:** Why are invisible spaces or tabs at the end of a source line stripped, and how do you keep white space characters that are genuinely part of the data?
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~java
 String greeting = """
@@ -17,55 +17,55 @@ String greeting = """
     """;
 ~~~
 
-Kết quả tương đương với `"Xin chào,\nJava!\n"`. Các khoảng trắng đầu dòng dùng để trình bày code bị loại; newline trước dấu đóng trở thành một phần của chuỗi.
+The result is equivalent to `"Xin chào,\nJava!\n"`. Leading white space used for code layout is stripped; the newline before the closing delimiter becomes part of the string.
 
-**Ghi chú về phiên bản:** Text blocks đã là tính năng **chính thức từ Java 15 (JEP 378)**. Java 14 từng có text blocks ở dạng preview, nhưng đó chỉ là lịch sử phát triển. Tất cả mã chạy trong bài sử dụng **Java 17+**, không cần `--enable-preview`, chỉ dạy cú pháp còn sử dụng trong Java hiện đại.
+**Version note:** Text blocks have been a **standard feature since Java 15 (JEP 378)**. Java 14 had text blocks in preview form, which is only historical development context. All runnable code in this lesson uses **Java 17+**, requires no `--enable-preview`, and teaches only syntax still used in modern Java.
 
-## 2. Thứ tự xử lý là chìa khóa
+## 2. Processing Order Is the Key
 
-Theo Java Language Specification `3.10.6, compiler tạo giá trị text block theo **ba bước tuần tự**:
+According to Java Language Specification §3.10.6, the compiler constructs a text block value in **three sequential steps**:
 
-| Bước | Compiler làm gì? | Hệ quả |
+| Step | What the compiler does | Consequence |
 | --- | --- | --- |
-| 1. Chuẩn hóa line terminator | Chuyển CRLF và CR vật lý thành LF (`\n`) | Nội dung không phụ thuộc cách xuống dòng của editor hoặc hệ điều hành |
-| 2. Bỏ incidental whitespace | Bỏ phần thụt lề chung không cần thiết và khoảng trắng vật lý cuối dòng, như `String.stripIndent()` | Text block không chứa nguyên những khoảng trắng dùng để căn code |
-| 3. Giải mã escape | Xử lý `\t`, `\s`, `\n` và escape nối dòng | Escape được dịch sau bước bỏ khoảng trắng nên có thể tạo tab/space có chủ đích |
+| 1. Normalize line terminators | Converts physical CRLF and CR into LF (`\n`) | Content does not depend on the editor's or OS's line-ending convention |
+| 2. Strip incidental white space | Removes unnecessary common indentation and physical trailing white space, like `String.stripIndent()` | The text block does not literally include the white space used to align code |
+| 3. Translate escapes | Processes `\t`, `\s`, `\n`, and line-continuation escapes | Escapes are translated after white-space removal, so they can introduce intentional tabs/spaces |
 
 ~~~text
-Nội dung text block trong file .java
+Text block content in .java file
           |
           v
    CRLF / CR  --> LF
           |
           v
-   Xóa thụt lề phụ và trailing whitespace
+   Remove incidental indentation and trailing white space
           |
           v
-   Giải mã escape sequences (\t, \s, \n, \ + xuống dòng)
+   Translate escape sequences (\t, \s, \n, \ + newline)
           |
           v
-    Giá trị String lúc chạy
+    Runtime String value
 ~~~
 
-**Điểm dễ nhầm nhất:** Trong source, `\t` gồm ký tự backslash và chữ `t`; ở bước xử lý thụt lề nó **chưa phải tab thật**. Tương tự `\s` chưa phải space thật khi compiler đang loại trailing whitespace. Đến bước cuối hai escape này mới biến thành ký tự trắng.
+**Most common confusion:** In source, `\t` consists of a backslash and the letter `t`; during indentation processing it is **not yet a real tab**. Likewise, `\s` is not yet a real space when the compiler strips trailing white space. Only in the final step do these two escapes become white space characters.
 
-### Cú pháp mở text block
+### Text block opening syntax
 
-Text block phải có một line terminator sau dấu mở `"""`:
+A text block must have a line terminator after the opening `"""`:
 
 ~~~java
-// Hợp lệ:
+// Valid:
 String s = """
     A
     """;
 
-// Không hợp lệ: dấu mở và nội dung nằm trên cùng dòng.
+// Invalid: opening delimiter and content are on the same line.
 // String wrong = """A""";
 ~~~
 
-LF bắt buộc **ngay sau dấu mở** chỉ dùng để phân cách cú pháp, **không tự làm chuỗi bắt đầu bằng `\n`**. Nếu cần dòng trống ở đầu giá trị, phải thêm một dòng trống thật sự sau dòng mở.
+The mandatory LF **immediately after the opening delimiter** serves only as a syntactic separator and **does not make the string start with `\n`**. If a blank line is needed at the start of the value, an actual blank line must be added after the opening line.
 
-## 3. Dòng trống ở giữa nội dung
+## 3. Blank Lines in the Middle of Content
 
 ~~~java
 String lines = """
@@ -75,44 +75,44 @@ String lines = """
     """;
 ~~~
 
-Giá trị có biểu diễn escape chính xác:
+The value has the exact escape representation:
 
 ~~~text
 alpha\n\nbeta\n
 ~~~
 
-Ở đây `\n` trong phần giải thích là **ký hiệu hiển thị** của một LF, không phải hai ký tự được lưu trong chuỗi. Dòng trống giữa `alpha` và `beta` được giữ lại:
+Here `\n` in the explanation is a **visual notation** for one LF, not two characters stored in the string. The blank line between `alpha` and `beta` is preserved:
 
-- LF thứ nhất kết thúc dòng `alpha`.
-- LF thứ hai biểu diễn dòng trống ở giữa.
-- LF cuối đứng sau `beta` vì dấu đóng `"""` nằm ở dòng riêng.
-- `lines.length()` bằng `12`: `alpha` (5) + hai LF (2) + `beta` (4) + LF (1).
+- The first LF terminates the `alpha` line.
+- The second LF represents the blank line in the middle.
+- The final LF follows `beta` because the closing `"""` is on its own line.
+- `lines.length()` equals `12`: `alpha` (5) + two LFs (2) + `beta` (4) + LF (1).
 
-**Dòng trống không bị xóa chỉ vì compiler xóa khoảng trắng phụ.** Các dấu cách/tab nằm riêng trên một dòng trắng có thể bị loại, nhưng ký tự xuống dòng tạo ra dòng trắng đó vẫn được giữ.
+**Blank lines are not deleted just because the compiler removes incidental white space.** Spaces/tabs sitting alone on a blank line may be stripped, but the newline character that creates that blank line is preserved.
 
-### 3.1. Dòng trống chỉ chứa dấu cách hoặc tab
+### 3.1. Blank lines containing only spaces or tabs
 
-Trong editor, hai tình huống có thể trông giống nhau:
-
-~~~text
-alpha
-[dòng hoàn toàn không có ký tự]
-beta
-~~~
-
-và
+In an editor, two situations may look identical:
 
 ~~~text
 alpha
-[dòng chứa 4 dấu cách và 1 tab]
+[line with completely no characters]
 beta
 ~~~
 
-Các dấu `[ ... ]` trên là **chú thích sơ đồ**, không phải mã Java. Cả hai kiểu dòng có thể trở thành dòng rỗng trong giá trị text block: **khoảng trắng vật lý trên dòng trắng bị loại**, nhưng một LF vẫn biểu diễn ranh giới dòng đó.
+and
 
-Một dòng trống hoàn toàn **không được tính như dòng có 0 indent để phá mức thụt lề chung** của các dòng có nội dung. Nếu không, mỗi dòng trắng sẽ làm thuật toán xóa thụt lề bị vô hiệu; Java được thiết kế để tránh điều đó.
+~~~text
+alpha
+[line containing 4 spaces and 1 tab]
+beta
+~~~
 
-### 3.2. Dòng trống cuối
+The `[ ... ]` markers above are **diagram annotations**, not Java code. Both kinds of lines can become empty lines in the text block value: **physical white space on the blank line is stripped**, yet one LF still represents that line boundary.
+
+A completely empty line is **not treated as a line with 0 indent that breaks the common indentation** of content lines. Otherwise, every blank line would nullify indentation stripping; Java is designed to prevent that.
+
+### 3.2. Trailing blank line
 
 ~~~java
 String endBlank = """
@@ -121,18 +121,18 @@ String endBlank = """
     """;
 ~~~
 
-Kết quả là `"x\n\n"` và `endBlank.length() == 3`. Có hai LF: một kết thúc dòng chứa `x`, một đại diện dòng trống cuối.
+The result is `"x\n\n"` and `endBlank.length() == 3`. There are two LFs: one ending the line containing `x`, and one representing the final blank line.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 String noEnd = """
     x""";
 ~~~
 
-`noEnd` chỉ là `"x"` và dài `1`. Dấu đóng cùng dòng với ký tự cuối không làm phát sinh LF cuối.
+`noEnd` is just `"x"` with length `1`. A closing delimiter on the same line as the last character does not generate a trailing LF.
 
-### 3.3. Dòng trống đầu
+### 3.3. Leading blank line
 
 ~~~java
 String startBlank = """
@@ -141,11 +141,11 @@ String startBlank = """
     """;
 ~~~
 
-Chuỗi thực là `"\nalpha\n"`. LF bắt buộc của dấu mở không được tính vào nội dung; **dòng trống bổ sung sau đó** mới tạo LF đầu tiên trong giá trị.
+The actual string is `"\nalpha\n"`. The mandatory LF of the opening delimiter does not count as content; the **additional blank line afterward** creates the first LF in the value.
 
-## 4. Thụt lề chung (*incidental indentation*) liên quan thế nào?
+## 4. How Does Common Indentation (*Incidental Indentation*) Relate?
 
-Xét:
+Consider:
 
 ~~~java
 String html = """
@@ -155,7 +155,7 @@ String html = """
         """;
 ~~~
 
-Dòng `<ul>` và `</ul>` có 8 dấu cách ở đầu source; dòng `<li>` có 12 dấu cách. Với dấu đóng căn ở 8 dấu cách, compiler bỏ mức indent chung, nên giá trị tương đương:
+The `<ul>` and `</ul>` lines have 8 leading spaces in source; the `<li>` line has 12 spaces. With the closing delimiter aligned at 8 spaces, the compiler strips the common indent, so the equivalent value is:
 
 ~~~text
 <ul>
@@ -163,11 +163,11 @@ Dòng `<ul>` và `</ul>` có 8 dấu cách ở đầu source; dòng `<li>` có 1
 </ul>
 ~~~
 
-Chỉ **4 dấu cách có ý nghĩa** trước `<li>` được giữ lại.
+Only the **4 essential spaces** before `<li>` are preserved.
 
-Compiler xét lượng khoảng trắng dẫn đầu ở các dòng có nội dung và dòng chứa **dấu đóng trên dòng riêng** khi tính mức thụt lề. Dòng trắng không khiến mức indent bị ép về zero.
+The compiler examines the amount of leading white space on content lines and on the line containing **the closing delimiter on its own line** when computing the indentation level. Blank lines do not force the indent level to zero.
 
-### 4.1. Di chuyển dấu đóng để giữ thêm indent
+### 4.1. Moving the closing delimiter to preserve extra indentation
 
 ~~~java
 String indented = """
@@ -176,28 +176,28 @@ String indented = """
     """;
 ~~~
 
-Với dấu đóng lùi về trái, một phần indent của các dòng nội dung được giữ trong chuỗi. Vì vậy thay đổi vị trí `"""` đóng có thể thay đổi giá trị `String`, chứ không chỉ thay đổi cách căn mã nguồn.
+With the closing delimiter shifted left, part of the content lines' indentation is retained in the string. Therefore, changing the position of the closing `"""` can change the `String` value rather than merely changing source formatting.
 
-Trong trường hợp dấu đóng nằm **cùng dòng với nội dung cuối**, nó không tạo thêm dòng đóng để tính indent; đồng thời nội dung không có LF cuối. Khi chủ ý biểu diễn văn bản nhiều dòng có LF kết thúc, nên đặt dấu đóng trên dòng riêng và căn thống nhất.
+When the closing delimiter sits **on the same line as the final content**, it creates no separate closing line for indentation calculation, and the content has no trailing LF. When intentionally representing multiline text with a terminating LF, place the closing delimiter on its own line and align consistently.
 
-## 5. Tab vật lý không tương đương với bốn hay tám dấu cách
+## 5. A Physical Tab Is Not Equivalent to Four or Eight Spaces
 
-Tab là ký tự U+0009. Editor có thể trình bày nó rộng bằng 2, 4, 8 hoặc một số cột khác; **Java không thể dựa vào thiết lập tab-width của từng editor**.
+A tab is character U+0009. An editor may display it as 2, 4, 8, or another number of columns; **Java cannot rely on each editor's tab-width setting**.
 
-Khi tính incidental indentation của text block, **một tab vật lý được tính là một ký tự trắng**, giống như một dấu cách ở mức đếm ký tự, chứ không phải bằng số cột mà editor hiển thị.
+When computing incidental indentation of a text block, **one physical tab counts as one white space character**, just like one space at the character-counting level—not as the number of columns the editor displays.
 
-Ví dụ sơ đồ, `·` là một space và `⇥` là một tab thật:
+Diagram example, where `·` is one space and `⇥` is one real tab:
 
 ~~~text
-Dòng A: ················wide    (16 dấu cách)
-Dòng B: ⇥···short              (1 tab + 3 dấu cách = 4 ký tự trắng)
+Line A: ················wide    (16 spaces)
+Line B: ⇥···short              (1 tab + 3 spaces = 4 white space characters)
 ~~~
 
-Nếu mức thụt lề nhỏ nhất trong text block là 4 ký tự, Java bỏ 4 ký tự trắng đầu dòng: `wide` vẫn còn 12 dấu cách phía trước, `short` không còn. Hai dòng có thể trông thẳng hàng trong một editor nhưng có **mức indent thực tế khác nhau**.
+If the minimum indentation in the text block is 4 characters, Java strips 4 leading white space characters: `wide` still has 12 spaces in front of it, while `short` has none left. Two lines can look aligned in an editor yet have **different actual indentation levels**.
 
-**Khuyến nghị:** Với text block lưu SQL, JSON, HTML, email hoặc văn bản cần căn lề, hãy dùng **một quy ước indent nhất quán** trong source; không trộn tab và space nếu có thể.
+**Recommendation:** For text blocks storing SQL, JSON, HTML, emails, or alignment-sensitive text, use **one consistent indentation convention** in source; avoid mixing tabs and spaces whenever possible.
 
-### 5.1. Escape `\t` an toàn hơn tab vật lý trong dữ liệu
+### 5.1. The `\t` escape is safer than physical tabs in data
 
 ~~~java
 String table = """
@@ -206,19 +206,19 @@ String table = """
     """;
 ~~~
 
-Kết quả có thể biểu diễn:
+The result can be represented as:
 
 ~~~text
 Name\tScore\nLan\t10\n
 ~~~
 
-Ký hiệu `\t` trong sơ đồ đại diện **một tab thật**. Escape `\t` không tham gia phép tính incidental indentation vì compiler chỉ dịch escape ở bước cuối.
+The `\t` notation in the diagram represents **one real tab**. The `\t` escape does not participate in the incidental indentation calculation because the compiler translates escapes only in the final step.
 
-Dùng escape khi tab là **nội dung mong muốn**, thay vì dùng ký tự tab vật lý vô hình để căn trong code.
+Use the escape when a tab is **desired content**, instead of using invisible physical tab characters for alignment in code.
 
-### 5.2. Tab cuối dòng
+### 5.2. Trailing tabs
 
-Tab vật lý ở cuối dòng nguồn được xem là **trailing whitespace** và bị strip. Nhưng:
+A physical tab at the end of a source line is treated as **trailing white space** and stripped. However:
 
 ~~~java
 String s = """
@@ -226,11 +226,11 @@ String s = """
     """;
 ~~~
 
-giữ được một tab thật trước LF, vì `\t` được giải mã sau bước strip. Giá trị `s` tương đương `"X\t\n"` và dài `3` ký tự (X, tab, LF). Chỉ thêm tab cuối dòng nếu định dạng đích thực sự yêu cầu.
+preserves one real tab before LF, because `\t` is decoded after the strip step. The value of `s` is equivalent to `"X\t\n"` and has length `3` characters (X, tab, LF). Only add a trailing tab if the target format genuinely requires it.
 
-## 6. Dấu cách và tab vật lý ở cuối dòng sẽ bị loại
+## 6. Physical Spaces and Tabs at the End of a Line Are Removed
 
-Xét:
+Consider:
 
 ~~~java
 String removed = """
@@ -239,22 +239,22 @@ String removed = """
     """;
 ~~~
 
-**Lưu ý:** Dòng `red` trong đoạn mã vừa rồi có **hai dấu cách vật lý ngay sau chữ `d`**; chúng rất khó nhìn thấy và có thể bị editor xóa khi copy. Java loại chúng khỏi giá trị text block.
+**Note:** The `red` line in the snippet above has **two physical spaces immediately after `d`**; they are hard to see and editors may delete them when copying. Java removes them from the text block value.
 
-`removed` tương đương `"red\nblue\n"`, dài `9` ký tự. Không có dấu cách nào sau `red`.
+`removed` is equivalent to `"red\nblue\n"`, length `9` characters. There are no spaces after `red`.
 
-Đây là xử lý **khi biên dịch text block**, không có nghĩa Java tự động bỏ trailing whitespace ở mọi `String`:
+This is **compile-time text block processing**, not a rule that Java automatically strips trailing white space from every `String`:
 
 ~~~java
 String normal = "red  ";
-System.out.println(normal.length()); // 5, vì hai space vẫn tồn tại.
+System.out.println(normal.length()); // 5, because the two spaces remain.
 ~~~
 
-Lý do xóa trailing whitespace nguồn: các dấu cách/tab cuối dòng vô hình, dễ bị editor hoặc formatter vô tình thay đổi, và thường chỉ là sản phẩm phụ khi chỉnh sửa mã.
+Reason for stripping source trailing white space: spaces/tabs at line ends are invisible, easily altered accidentally by editors or formatters, and often merely editing artifacts.
 
-### 6.1. Giữ dấu cách có chủ đích bằng `\s`
+### 6.1. Preserving intentional spaces with `\s`
 
-Java hỗ trợ escape `\s` để biểu diễn **một ký tự space**. Vì nó được giải mã sau bước xóa incidental whitespace, nó giúp duy trì trailing spaces:
+Java supports the `\s` escape to represent **a single space character**. Because it is decoded after incidental white space removal, it helps preserve trailing spaces:
 
 ~~~java
 String kept = """
@@ -263,38 +263,38 @@ String kept = """
     """;
 ~~~
 
-Kết quả hiển thị với `·` đại diện một dấu cách và `\n` đại diện LF:
+Visualized result with `·` representing one space and `\n` representing LF:
 
 ~~~text
 red···\ngreen·\n
 ~~~
 
-Diễn giải:
+Explanation:
 
-- Sau `red` có **hai dấu cách vật lý trước escape `\s`** cộng thêm **một dấu cách do `\s`** sinh ra → tổng **3 dấu cách**.
-- Sau `green` chỉ có một `\s` → **1 dấu cách**.
-- Dòng đóng ở dòng riêng → có LF cuối.
-- `kept.length()` là `14`.
+- After `red`, there are **two physical spaces before the `\s` escape** plus **one space produced by `\s`** → **3 spaces** total.
+- After `green`, there is only one `\s` → **1 space**.
+- Closing delimiter on its own line → trailing LF present.
+- `kept.length()` is `14`.
 
-Hai dấu cách nguồn trước `\s` không bị xem là trailing whitespace vì dòng nguồn kết thúc bởi ký tự `s` trong escape, không phải bởi dấu cách. Compiler dịch `\s` thành một dấu cách **sau** bước strip.
+The two source spaces before `\s` are not considered trailing white space because the source line ends with the character `s` of the escape, not with spaces. The compiler translates `\s` into a space **after** the strip step.
 
-Nếu muốn nhiều dấu cách mà không dùng dấu cách nguồn, có thể dùng nhiều escape `\s` liền nhau; ưu tiên một cách trình bày đủ rõ để người đọc biết độ dài mong muốn.
+If you want multiple spaces without relying on source spaces, you can place multiple `\s` escapes consecutively; prefer a presentation clear enough that readers know the intended length.
 
-### 6.2. Những cách giữ trailing whitespace khác
+### 6.2. Other ways to preserve trailing white space
 
-- `\t` dùng khi **tab cuối dòng** là dữ liệu thật; escape dịch sau bước strip.
-- `\040` vẫn là escape hợp lệ của dấu cách trong Java, nhưng `\s` thường rõ nghĩa hơn cho nhu cầu giữ space.
-- Có thể thay ký tự đánh dấu rồi `replace` sau khi tạo text block, nhưng thường phức tạp hơn escape `\s` và phải đảm bảo marker không xuất hiện hợp lệ trong dữ liệu.
+- Use `\t` when a **trailing tab** is real data; the escape is translated after stripping.
+- `\040` remains a valid space escape in Java, though `\s` is usually clearer when preserving spaces.
+- You can use a marker character and `replace` it after creating the text block, though that is usually more cumbersome than `\s` and requires ensuring the marker cannot legitimately appear in the data.
 
-**Không dùng `\u0020` để né trailing whitespace stripping.** Unicode escape được Java dịch rất sớm khi đọc source, nên khoảng trắng nhận được vẫn có thể bị xử lý như khoảng trắng vật lý. `\s` khác ở chỗ nó được giải mã trong giai đoạn escape của text block.
+**Do not use `\u0020` to bypass trailing white space stripping.** Unicode escapes are translated very early when reading source code, so the resulting space can still be treated as physical white space. `\s` differs in that it is decoded during the text block escape phase.
 
-### 6.3. Đừng sử dụng `trim()` để “sửa” mọi text block
+### 6.3. Do not use `trim()` to "fix" every text block
 
-Một lời gọi `trim()` hoặc `strip()` ở runtime có thể xóa luôn các LF hoặc dấu cách **có ý nghĩa** ở đầu/cuối toàn bộ chuỗi, chứ không chỉ incidental whitespace của source. Chỉ gọi chúng khi hợp đồng dữ liệu thực sự yêu cầu bỏ khoảng trắng đầu/cuối giá trị.
+Calling `trim()` or `strip()` at runtime can also delete **essential** LFs or spaces at the beginning/end of the entire string, not just source incidental white space. Call them only when the data contract genuinely requires stripping leading/trailing white space from the value.
 
-## 7. Kiểm soát ký tự LF cuối cùng
+## 7. Controlling the Final LF Character
 
-Khi dấu đóng trên dòng riêng:
+When the closing delimiter is on its own line:
 
 ~~~java
 String withFinalLf = """
@@ -303,9 +303,9 @@ String withFinalLf = """
     """;
 ~~~
 
-kết quả có LF cuối: `"red\nblue\n"`.
+the result has a trailing LF: `"red\nblue\n"`.
 
-Có hai cách tạo `"red\nblue"` **không có LF cuối**:
+There are two ways to produce `"red\nblue"` **without a trailing LF**:
 
 ~~~java
 String inlineClose = """
@@ -318,19 +318,19 @@ String lineContinued = """
     """;
 ~~~
 
-Ở `inlineClose`, dấu đóng `"""` đứng ngay sau `blue` nên không có line terminator cuối trong nội dung. Ở `lineContinued`, dấu backslash **ngay trước line terminator** tạo escape nối dòng; dấu `\` và line terminator đó không tạo ký tự trong giá trị.
+In `inlineClose`, the closing `"""` sits immediately after `blue`, so there is no final line terminator in the content. In `lineContinued`, the backslash **immediately before the line terminator** creates a line-continuation escape; that `\` and line terminator produce no characters in the value.
 
-Không được đặt các ký tự khác sau backslash nối dòng rồi nghĩ nó vẫn hợp lệ. Khi muốn backslash **thật** trong giá trị thì dùng escape `\\`, không phải backslash nối dòng.
+Do not place other characters after a line-continuation backslash and expect it to remain valid. When you want a **literal** backslash in the value, use the `\\` escape, not line continuation.
 
-## 8. Ví dụ Java 17+ chạy được và stdout chính xác
+## 8. Runnable Java 17+ Example and Exact Stdout
 
-Để nhìn thấy ký tự trắng, chương trình chuyển:
-- mỗi space thành `·`;
-- tab thật thành chuỗi hiển thị `\t`;
-- LF thật thành chuỗi hiển thị `\n`;
-- dấu backslash thành `\\` để phân biệt với ký tự escape.
+To make white space characters visible, the program converts:
+- each space to `·`;
+- a real tab to the visible sequence `\t`;
+- a real LF to the visible sequence `\n`;
+- a backslash to `\\` to distinguish it from escape notation.
 
-Lưu toàn bộ nội dung vào tệp **`TextBlockWhitespaceDemo.java`**:
+Save the entire contents to **`TextBlockWhitespaceDemo.java`**:
 
 ~~~java
 public final class TextBlockWhitespaceDemo {
@@ -387,16 +387,16 @@ public final class TextBlockWhitespaceDemo {
 }
 ~~~
 
-Dòng `red` trong `trailingRemoved` có **hai dấu cách cuối dòng cố ý**; editor có thể tự động trim chúng. Điều đó **không thay đổi kết quả chương trình** vì compiler vốn loại những space ấy.
+The `red` line in `trailingRemoved` has **two intentional trailing spaces**; an editor might trim them automatically. That **does not change the program output** because the compiler strips those spaces anyway.
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile/run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 TextBlockWhitespaceDemo.java
 java TextBlockWhitespaceDemo
 ~~~
 
-**Stdout chính xác** đã kiểm chứng (các `\n` và `\t` ở output là hai ký tự hiển thị do `visible` tạo ra):
+**Exact verified stdout** (the `\n` and `\t` in the output are two visible characters produced by `visible`):
 
 ~~~text
 Blank: [alpha\n\nbeta\n] length=12
@@ -409,32 +409,32 @@ Backslash line continuation: [red\nblue] length=8
 NoFinal equals Continued: true
 ~~~
 
-### 8.1. Giải thích các dòng output
+### 8.1. Explaining the Output Lines
 
-1. `Blank`: Có **hai LF giữa `alpha` và `beta`**, cho thấy dòng trống được giữ; LF cuối do dấu đóng riêng dòng.
-2. `Blank-end`: Dòng trống cuối tạo thêm một LF.
-3. `Trailing removed`: Hai dấu cách cuối dòng `red` trong source bị loại.
-4. `Trailing preserved`: `\s` giữ đúng số dấu cách có chủ đích; ký hiệu `·` giúp đếm được chúng.
-5. `Tabs`: Hai escape `\t` đã trở thành tab thật. Mỗi tab có `length` bằng 1 đơn vị UTF-16, không phải nhiều dấu cách.
-6. `No final LF`: Dấu đóng ngay sau `blue` làm chuỗi không có LF cuối.
-7. `Backslash line continuation`: `\` cuối dòng `blue` ức chế LF, tạo cùng giá trị.
-8. So sánh bằng `equals` cho `true` vì hai cách bỏ LF cuối tương đương nhau.
+1. `Blank`: There are **two LFs between `alpha` and `beta`**, showing the blank line is kept; the final LF comes from the closing delimiter on its own line.
+2. `Blank-end`: The trailing blank line adds one extra LF.
+3. `Trailing removed`: The two trailing spaces on the `red` line in source are stripped.
+4. `Trailing preserved`: `\s` keeps the intended number of spaces; the `·` symbol lets us count them.
+5. `Tabs`: The two `\t` escapes have become real tabs. Each tab has `length` equal to 1 UTF-16 unit, not multiple spaces.
+6. `No final LF`: The closing delimiter immediately after `blue` leaves the string with no trailing LF.
+7. `Backslash line continuation`: `\` at the end of the `blue` line suppresses the LF, producing the same value.
+8. Comparing with `equals` yields `true` because the two ways of omitting the trailing LF are equivalent.
 
-### 8.2. Lint giúp phát hiện whitespace khó nhìn
+### 8.2. Lint Helps Detect Hard-to-See White Space
 
-Nếu muốn compiler cảnh báo về cách trình bày text block:
+If you want compiler warnings about text block formatting:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:text-blocks TextBlockWhitespaceDemo.java
 ~~~
 
-Với source còn các dấu cách cuối dòng thật, compiler có thể cảnh báo `trailing white space will be removed`. Với các dòng indent trộn tab và space không nhất quán, cảnh báo có thể là `inconsistent white space indentation`.
+If the source still contains physical trailing spaces, the compiler may warn `trailing white space will be removed`. For indentation lines mixing tabs and spaces inconsistently, the warning may be `inconsistent white space indentation`.
 
-Đây là **cảnh báo biên dịch**, không phải exception khi chạy; khi text block hợp lệ, chương trình vẫn có thể biên dịch thành công. Đừng dựa vào cảnh báo thay cho unit test trên nội dung `String`.
+These are **compiler warnings**, not runtime exceptions; when the text block is valid, the program still compiles successfully. Do not rely on warnings as a substitute for unit tests on `String` contents.
 
-## 9. Kiểm thử chính xác khoảng trắng trong ứng dụng
+## 9. Testing White Space Accurately in Applications
 
-### 9.1. Dùng `equals` so với chuỗi escape rõ ràng
+### 9.1. Use `equals` against a string with explicit escapes
 
 ~~~java
 String actual = """
@@ -447,9 +447,9 @@ String expected = "one\n\ntwo\n";
 System.out.println(actual.equals(expected)); // true
 ~~~
 
-Đây là đoạn mã minh họa đặt trong một phương thức. So sánh trực tiếp giúp phát hiện LF thừa/thiếu mà terminal không biểu diễn rõ.
+This is an illustrative snippet placed inside a method. Direct comparison catches extra or missing LFs that a terminal does not clearly reveal.
 
-### 9.2. Dùng `length()` và `charAt()`
+### 9.2. Use `length()` and `charAt()`
 
 ~~~java
 String data = "A\tB\n";
@@ -458,9 +458,9 @@ System.out.println((int) data.charAt(1));  // 9: tab U+0009
 System.out.println((int) data.charAt(3));  // 10: LF U+000A
 ~~~
 
-`String.length()` đếm các đơn vị mã UTF-16; ở ví dụ chỉ dùng ASCII, mỗi ký tự hiển thị hoặc điều khiển có độ dài 1. Vì vậy một tab thật **không** được tính là bốn hay tám dấu cách.
+`String.length()` counts UTF-16 code units; in this ASCII-only example, every printable or control character has length 1. Therefore a real tab is **not** counted as four or eight spaces.
 
-### 9.3. Tách dòng mà không làm mất đoạn rỗng ở cuối
+### 9.3. Splitting lines without losing trailing empty segments
 
 ~~~java
 String data = "a\n\nb\n";
@@ -469,9 +469,9 @@ System.out.println(java.util.Arrays.toString(parts));
 // [a, , b, ]
 ~~~
 
-Tham số `-1` giữ các phần tử rỗng cuối; nếu bỏ nó, bạn có thể vô tình làm mất dấu vết của LF cuối khi debug.
+The `-1` parameter retains trailing empty elements; omitting it can cause you to lose track of a trailing LF while debugging.
 
-### 9.4. Phân biệt text block stripping với `stripTrailing()`
+### 9.4. Distinguishing text block stripping from `stripTrailing()`
 
 ~~~java
 String ordinary = "abc  ";
@@ -479,28 +479,28 @@ System.out.println(ordinary.length());                 // 5
 System.out.println(ordinary.stripTrailing().length()); // 3
 ~~~
 
-`stripTrailing()` là **method được gọi ở runtime**. Xử lý incidental whitespace của text block xảy ra **khi tạo literal**, không tác động lên mọi `String` hoặc những chuỗi được nối thêm sau đó.
+`stripTrailing()` is a **method called at runtime**. Text block incidental white space processing occurs **when creating the literal**, and does not affect every `String` or strings concatenated later.
 
-## 10. Lỗi phổ biến
+## 10. Common Mistakes
 
-| Hiểu sai | Thực tế | Cách tránh |
+| Misconception | Reality | How to Avoid |
 | --- | --- | --- |
-| Dòng trống trong text block luôn bị xóa | Số dòng trống được giữ, whitespace vật lý trên dòng trắng bị loại | Kiểm tra biểu diễn `\n\n` |
-| LF sau `"""` mở là LF đầu của chuỗi | Nó là phần bắt buộc của cú pháp mở | Muốn LF đầu phải thêm dòng trống nội dung |
-| Dấu đóng riêng dòng không thêm LF | LF trước dấu đóng là nội dung | Dùng `equals` để kiểm tra LF cuối |
-| Dấu đóng cùng dòng chữ cuối vẫn thêm LF | Không có LF tự sinh sau ký tự cuối | Đặt dấu đóng đúng chỗ |
-| Tab luôn bằng 4 dấu cách | Tab vật lý được tính là một ký tự khi xử lý indent | Không trộn tab/space |
-| Tab vật lý cuối dòng luôn được giữ | Bị coi là trailing whitespace | Dùng `\t` khi tab là dữ liệu |
-| Dấu cách vật lý cuối dòng vẫn còn | Bị compiler bỏ trong text block | Dùng `\s` để giữ |
-| `\s` bị bỏ như space thật | Escape được dịch sau bước stripping | Giữ số space cần thiết |
-| `\u0020` thay cho `\s` để giữ space | Unicode escape xử lý sớm | Dùng `\s` |
-| `trim()` sẽ chỉ xóa incidental indent | Nó có thể xóa ký tự dữ liệu đầu/cuối | Chỉ trim theo hợp đồng đầu vào |
-| `println` là đủ kiểm tra số space | Terminal che giấu trailing whitespace | Dùng `visible` và `length` |
-| Phải bật preview của Java 14 | Text blocks chính thức từ Java 15 | Dùng Java 17+ bình thường |
+| Blank lines in a text block are always deleted | Blank-line count is kept; physical white space on blank lines is stripped | Check the `\n\n` representation |
+| The LF after opening `"""` is the string's first LF | It is a required part of the opening syntax | Add a content blank line if a leading LF is desired |
+| A closing delimiter on its own line adds no LF | The LF before the closing delimiter is content | Use `equals` to verify trailing LF |
+| A closing delimiter on the same line as the last text still adds an LF | No LF is generated automatically after the last character | Place the closing delimiter appropriately |
+| A tab always equals 4 spaces | Physical tabs count as one character during indent processing | Do not mix tabs and spaces |
+| Physical trailing tabs at line ends are always preserved | Treated as trailing white space | Use `\t` when a tab is data |
+| Physical trailing spaces at line ends remain | Stripped by the compiler in text blocks | Use `\s` to preserve them |
+| `\s` gets stripped like a real space | The escape is translated after the stripping step | Keep the exact spaces needed |
+| `\u0020` substitutes for `\s` to keep spaces | Unicode escapes are processed early | Use `\s` |
+| `trim()` only strips incidental indentation | It can strip leading/trailing data characters | Trim only according to the input contract |
+| `println` is enough to check space counts | Terminals hide trailing white space | Use `visible` and `length` |
+| Java 14 preview must be enabled | Text blocks have been standard since Java 15 | Use Java 17+ normally |
 
-## 11. Bài tập và đáp án
+## 11. Exercises and Answers
 
-### Bài 1 — Đếm ký tự xuống dòng
+### Exercise 1 — Count newline characters
 
 ~~~java
 String s = """
@@ -511,15 +511,15 @@ String s = """
     """;
 ~~~
 
-**Hỏi:** Giá trị và độ dài?
+**Question:** Value and length?
 
-**Đáp án:** `"A\n\nB\n\n"`, có hai chữ cái và bốn LF, tổng độ dài **6**.
+**Answer:** `"A\n\nB\n\n"`, containing two letters and four LFs, total length **6**.
 
-### Bài 2 — Giữ đúng ba dấu cách cuối dòng
+### Exercise 2 — Keep exactly three trailing spaces on a line
 
-Trong source text block, cần tạo dòng `ID: 1` theo sau bởi **ba dấu cách** và LF. Không dùng dấu cách vật lý đơn độc ở cuối.
+In text block source, produce the line `ID: 1` followed by **three spaces** and an LF. Do not rely on a lone physical space at the end.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 String s = """
@@ -527,9 +527,9 @@ String s = """
     """;
 ~~~
 
-Sau `ID: 1` là hai dấu cách đứng trước escape và một dấu cách do `\s` tạo ra: `"ID: 1   \n"`.
+After `ID: 1` are two spaces before the escape and one space generated by `\s`: `"ID: 1   \n"`.
 
-### Bài 3 — Tab có độ dài bao nhiêu?
+### Exercise 3 — How long is a tab?
 
 ~~~java
 String s = """
@@ -537,13 +537,13 @@ String s = """
     """;
 ~~~
 
-**Đáp án:** `s.length() == 4` vì có `A`, tab, `B`, LF. `s.charAt(1) == '\t'` là `true`.
+**Answer:** `s.length() == 4` because it has `A`, tab, `B`, LF. `s.charAt(1) == '\t'` is `true`.
 
-### Bài 4 — Viết hai kiểu không có LF cuối
+### Exercise 4 — Write two ways without a trailing LF
 
-Yêu cầu chuỗi đúng `"red\nblue"`.
+Required exact string `"red\nblue"`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 String first = """
@@ -556,27 +556,27 @@ String second = """
     """;
 ~~~
 
-Hai biến có cùng nội dung; cách thứ hai cho phép giữ dấu đóng trên dòng riêng.
+Both variables have the same content; the second form keeps the closing delimiter on its own line.
 
-### Bài 5 — Vì sao dòng trắng không phá mức indent?
+### Exercise 5 — Why does a blank line not break the indentation level?
 
-Một text block có các dòng `<p>`, dòng trống, rồi `</p>`; các dòng nội dung đều có tám space chung trong source. 
+A text block has `<p>`, a blank line, and `</p>`; the content lines share eight common spaces in source.
 
-**Đáp án:** Dòng trắng không được coi là dòng có indent zero để quyết định lượng incidental whitespace. Compiler vẫn xóa tám space chung, nhưng **giữ LF** của dòng trống. Giá trị có hai LF giữa `<p>` và `</p>`.
+**Answer:** A blank line is not treated as a zero-indent line for deciding how much incidental white space to strip. The compiler still removes the eight common spaces while **preserving the LF** of the blank line. The value has two LFs between `<p>` and `</p>`.
 
-## 12. Tóm tắt
+## 12. Summary
 
-- **Dòng trống**: giữ số LF, nhưng bỏ các dấu cách/tab vật lý không cần thiết trên dòng trắng.
-- **Thụt lề**: xóa phần indent chung của source; vị trí dấu đóng ảnh hưởng đến kết quả.
-- **Tab vật lý**: tính theo từng ký tự, không theo bề rộng hiển thị của editor; tránh trộn với space.
-- **Trailing whitespace vật lý**: được bỏ; muốn giữ space/tab dữ liệu thì dùng **`\s` / `\t`**.
-- **Thứ tự rất quan trọng**: chuẩn hóa CR/LF → strip incidental whitespace → giải mã escape.
-- **LF cuối**: dấu đóng cùng dòng, dấu đóng riêng dòng và escape nối dòng cho ra kết quả khác nhau.
-- Kiểm tra bằng `equals`, `length`, `charAt` và công cụ hiển thị ký tự ẩn khi dữ liệu cần chính xác tuyệt đối.
-- Mọi quy tắc nêu trong bài đã là **Java 15+ chính thức** và dùng ổn định trên Java 17+.
+- **Blank lines**: preserve LF count, while removing unnecessary physical spaces/tabs on blank lines.
+- **Indentation**: removes the common source indent; closing-delimiter placement affects the result.
+- **Physical tabs**: counted per character, not by editor display width; avoid mixing with spaces.
+- **Physical trailing white space**: stripped; to keep data spaces/tabs, use **`\s` / `\t`**.
+- **Order matters**: normalize CR/LF → strip incidental white space → translate escapes.
+- **Trailing LF**: same-line closing delimiter, own-line closing delimiter, and line-continuation escape produce different results.
+- Verify with `equals`, `length`, `charAt`, and hidden-character visualizers when exact data accuracy is required.
+- All rules covered here are **standard in Java 15+** and stable on Java 17+.
 
-**Tài liệu chính thức:**
-- [Java SE 17 Language Specification — `3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.6).
-- [Java SE 17 Language Specification — `3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.7).
+**Official documentation:**
+- [Java SE 17 Language Specification — §3.10.6 Text Blocks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.6).
+- [Java SE 17 Language Specification — §3.10.7 Escape Sequences](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.7).
 - [Oracle Java SE 17 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html).
 - [OpenJDK JEP 378 — Text Blocks (Java 15)](https://openjdk.org/jeps/378).

@@ -1,119 +1,119 @@
-# Pipeline làm sạch văn bản không làm mất ý nghĩa dữ liệu (Java 11+)
+# Text-Cleaning Pipelines Without Losing Data Meaning (Java 11+)
 
-## 1. Làm sạch văn bản đúng nghĩa là gì?
+## 1. What does proper text cleaning mean?
 
-Dữ liệu văn bản có thể trông giống nhau trên màn hình nhưng khác chuỗi Unicode, dấu cách, kiểu xuống dòng hoặc cách viết hoa. Một **pipeline làm sạch văn bản** là chuỗi bước nhận đầu vào, kiểm tra và biến đổi có chủ đích để dữ liệu có thể hiển thị, so sánh hoặc tìm kiếm nhất quán.
+Text data can look identical on screen while differing in Unicode sequences, spaces, line-ending styles, or casing. A **text-cleaning pipeline** is a sequence of steps that accepts input, validates it, and applies deliberate transformations so data can be displayed, compared, or searched consistently.
 
-Mục tiêu **không làm mất ý nghĩa dữ liệu** không có nghĩa “xóa càng nhiều ký tự càng tốt”. Không có hàm `clean(String)` nào an toàn cho mọi loại dữ liệu. Tính an toàn phụ thuộc vào **ngữ nghĩa của từng trường dữ liệu** và quy tắc nghiệp vụ đã xác định.
+The goal of **not losing data meaning** does not mean "delete as many characters as possible". There is no single `clean(String)` function safe for every kind of data. Safety depends on the **semantics of each data field** and well-defined business rules.
 
-Ví dụ:
+Examples:
 
-- Với **tên hiển thị** do người dùng nhập, bỏ khoảng trắng thông thường ở hai đầu và chuẩn hóa Unicode về NFC thường hữu ích nếu hợp đồng dữ liệu cho phép.
-- Với **mật khẩu, token, chữ ký số, khóa truy cập, mã định danh phân biệt từng ký tự hoặc văn bản pháp lý**, một ký tự hay một dấu cách cũng có thể là dữ liệu quan trọng: **không tự động `strip()`, đổi chữ hoa/thường hoặc chuẩn hóa nội dung dùng để xác thực**.
-- Với **đoạn mã, Markdown, thơ, bảng căn cột, địa chỉ nhiều dòng**, dấu cách bên trong, thụt lề và xuống dòng có thể mang ý nghĩa.
-- Với tiếng Việt, `ma`, `má`, `mà`, `mã` là những từ khác nhau; xóa dấu để “làm sạch” đã làm mất thông tin.
+- For a user-entered **display name**, removing ordinary whitespace at both ends and applying Unicode NFC normalization is often helpful if the data contract allows it.
+- For **passwords, tokens, digital signatures, access keys, character-exact identifiers, or legal text**, even a single character or space can be critical data: **do not automatically `strip()`, change case, or normalize content used for authentication**.
+- For **code snippets, Markdown, poetry, column-aligned tables, or multiline addresses**, internal spaces, indentation, and line breaks can carry meaning.
+- In Vietnamese, `ma`, `má`, `mà`, `mã` are distinct words; stripping accents to "clean" them destroys information.
 
-Hãy phân biệt ba dạng dữ liệu:
+Distinguish three forms of data:
 
-| Dạng | Vai trò | Có thể thay đổi? |
+| Form | Role | Can it be modified? |
 | --- | --- | --- |
-| **Raw/original** | Bản nhập gốc phục vụ kiểm chứng, đối soát hoặc khôi phục | Giữ nguyên nếu cần toàn vẹn dữ liệu |
-| **Canonical/display** | Bản hiển thị đã áp dụng các biến đổi mà nghiệp vụ cho phép | Có, nhưng chỉ theo chính sách cụ thể |
-| **Search key** | Bản phụ trợ để tìm kiếm gần đúng, so khớp không phân biệt hoa/thường | Có thể mất thông tin; không thay thế bản gốc |
+| **Raw/original** | Original input kept for auditing, verification, or recovery | Keep unchanged when data integrity is needed |
+| **Canonical/display** | Display form after applying transformations allowed by business rules | Yes, but only under an explicit policy |
+| **Search key** | Auxiliary form for fuzzy search or case-insensitive matching | May lose information; never replaces the original |
 
-**Nguyên tắc nền tảng:** Không dùng chuỗi đã biến đổi để thay thế bản gốc khi việc thay đổi đó có thể ảnh hưởng danh tính, chữ ký, cách trình bày hoặc quyền truy cập.
+**Foundational principle:** Do not use a transformed string to replace the original when that transformation could affect identity, signatures, layout, or access control.
 
-## 2. Hiểu đúng Unicode và `String` trong Java
+## 2. Understanding Unicode and `String` accurately in Java
 
-`String` của Java biểu diễn nội dung bằng các đơn vị mã **UTF-16**. Một ký tự người dùng thấy trên màn hình không nhất thiết ứng với đúng một `char` hay một mã Unicode (code point).
+Java's `String` represents content as **UTF-16** code units. A character a user sees on screen does not necessarily correspond to one `char` or one Unicode code point.
 
-- `String.length()` đếm **đơn vị mã UTF-16**, không phải số “chữ” theo cảm nhận.
-- `String.codePointCount(beginIndex, endIndex)` đếm **code point**, không phải số cụm ký tự hiển thị (grapheme cluster).
-- `String.codePoints()` duyệt code point; không tự nhóm dấu kết hợp hoặc chuỗi emoji có zero-width joiner thành một cụm hiển thị.
-- Các thao tác cắt chuỗi theo chỉ số `char` có thể cắt giữa một **surrogate pair**. Không tự cắt Unicode theo “độ dài ký tự” nếu yêu cầu là giữ nguyên những ký tự người dùng nhìn thấy.
+- `String.length()` counts **UTF-16 code units**, not the number of perceived "letters".
+- `String.codePointCount(beginIndex, endIndex)` counts **code points**, not visible character clusters (grapheme clusters).
+- `String.codePoints()` traverses code points; it does not automatically group combining marks or emoji sequences joined with zero-width joiners into a single display cluster.
+- Slicing strings by `char` index can cut in the middle of a **surrogate pair**. Do not slice Unicode naively by "character length" if the requirement is to keep user-visible characters intact.
 
-Ví dụ một chữ có dấu có thể được mã hóa theo hai cách:
+For example, an accented letter can be encoded in two ways:
 
 ~~~text
-"Hà" = U+0048 'H' + U+00E0 'à'               (dạng dựng sẵn)
-"Hà" = U+0048 'H' + U+0061 'a' + U+0300        (dạng dấu kết hợp)
+"Hà" = U+0048 'H' + U+00E0 'à'               (precomposed form)
+"Hà" = U+0048 'H' + U+0061 'a' + U+0300        (combining-mark form)
 ~~~
 
-Hai chuỗi có thể hiển thị tương đương nhưng `String.equals()` trả về `false` nếu dãy đơn vị mã khác nhau. **Chuẩn hóa Unicode dạng NFC** có thể đưa chúng về cùng biểu diễn chuẩn tắc để so sánh nhất quán.
+Two strings can appear visually equivalent yet cause `String.equals()` to return `false` if their code-unit sequences differ. **Unicode NFC normalization** can bring them to the same canonical representation for consistent comparison.
 
-Lưu ý: `String` đã tồn tại lâu trước Java 11. Những API `strip()`, `isBlank()` và `lines()` được thêm ở Java 11 và vẫn áp dụng trên các Java hiện hành. `java.text.Normalizer` cũng tiếp tục được hỗ trợ; các quy tắc chuẩn hóa cụ thể đến từ chuẩn Unicode.
+Note: `String` existed long before Java 11. The `strip()`, `isBlank()`, and `lines()` APIs were added in Java 11 and still apply in current Java releases. `java.text.Normalizer` also continues to be supported; the specific normalization rules come from the Unicode Standard.
 
-## 3. Pipeline đề xuất: xác định chính sách rồi mới biến đổi
+## 3. Recommended pipeline: define the policy before transforming
 
-Một pipeline có kiểm soát cho **trường tên hiển thị** có thể là:
+A controlled pipeline for a **display name field** might look like:
 
 ~~~text
-Nguồn văn bản
+Text source
     |
     v
-Giải mã chính xác (nếu nguồn là byte) và kiểm tra đầu vào
+Decode accurately (if source is bytes) and validate input
     |
     v
-Giữ bản gốc khi cần truy vết
+Preserve original when traceability is required
     |
     v
-Áp dụng quy tắc riêng của trường: strip() ở hai đầu (nếu cho phép)
+Apply field-specific rules: strip() at both ends (if allowed)
     |
     v
 Normalizer.normalize(text, Normalizer.Form.NFC)
     |
     v
-Kiểm tra kết quả: không rỗng, độ dài hợp lệ, quy tắc nghiệp vụ
+Validate result: non-empty, valid length, business rules
     |
-    +--> Chuỗi hiển thị/canonical
+    +--> Canonical/display string
     |
-    +--> Search key tách biệt, nếu thực sự cần
+    +--> Separate search key, if actually needed
 ~~~
 
-Thứ tự trên là ví dụ chính sách cho **tên hiển thị**. Với ghi chú nhiều dòng hoặc mã định danh, các bước được phép có thể khác hẳn.
+The order above is an example policy for a **display name**. For multiline notes or identifiers, the permitted steps can be completely different.
 
-### Bước A — Đầu vào và giải mã
+### Step A — Input and decoding
 
-Nếu dữ liệu ban đầu là **byte** (từ tệp, mạng, hàng đợi), cần biết đúng bảng mã. Thường dùng UTF-8 theo hợp đồng. Tránh “thử nhiều encoding cho đến khi nhìn có vẻ đúng” vì có thể biến dữ liệu thành ký tự sai.
+If the initial data is **bytes** (from files, networks, or queues), you must know the exact encoding. UTF-8 is commonly used by contract. Avoid "trying multiple encodings until it looks right", as that can corrupt data into wrong characters.
 
-Khi hệ thống bắt buộc phát hiện dữ liệu UTF-8 không hợp lệ thay vì âm thầm thay bằng ký tự `�` (U+FFFD), dùng `CharsetDecoder` với `CodingErrorAction.REPORT` hoặc validation theo giao thức. `String` sau khi đã giải mã không cho biết chắc trước đó byte nguồn có bị thay thế hay không. Nếu cần toàn vẹn byte, phải lưu/kiểm tra byte gốc trước.
+When a system must detect invalid UTF-8 rather than silently substituting `�` (U+FFFD), use `CharsetDecoder` with `CodingErrorAction.REPORT` or protocol-level validation. Once decoded into a `String`, you can no longer tell for sure whether source bytes were replaced. If byte integrity is needed, store/verify raw bytes first.
 
-### Bước B — Giữ bản gốc trước khi biến đổi
+### Step B — Preserve the original before transforming
 
-Trong Java, `String` là immutable: `strip()`, `replace()`, `Normalizer.normalize(...)` trả về kết quả mới, không sửa chính đối tượng chuỗi cũ.
+In Java, `String` is immutable: `strip()`, `replace()`, and `Normalizer.normalize(...)` return new results without modifying the old string object.
 
 ~~~java
 String raw = "  An  ";
 String display = raw.strip();
-// raw vẫn là "  An  "; display là "An".
+// raw is still "  An  "; display is "An".
 ~~~
 
-Tuy nhiên tính immutable **không tự động lưu bản gốc vào cơ sở dữ liệu**. Nếu luồng xử lý chỉ ghi `display` và bỏ `raw`, vẫn không thể khôi phục chính xác đầu vào. Thiết kế lưu trữ theo yêu cầu nghiệp vụ và bảo mật, không lưu mọi dữ liệu nhạy cảm tùy tiện.
+However, immutability **does not automatically persist the original to a database**. If the workflow saves only `display` and discards `raw`, the exact input still cannot be recovered. Design storage around business and security requirements, without storing all sensitive data indiscriminately.
 
-### Bước C — Chỉ loại bỏ khoảng trắng khi được phép
+### Step C — Remove whitespace only when permitted
 
-Java 11 cung cấp:
+Java 11 provides:
 
-- `strip()`: loại khoảng trắng ở **đầu và cuối** theo định nghĩa `Character.isWhitespace(int)`.
-- `stripLeading()` / `stripTrailing()`: chỉ loại ở một phía tương ứng.
-- `isBlank()`: kiểm tra chuỗi rỗng hoặc toàn ký tự được `Character.isWhitespace` nhận diện.
-- `trim()`: cơ chế cũ kiểm tra các đơn vị mã `<= U+0020`; không tương đương `strip()` với Unicode.
+- `strip()`: removes whitespace at **the beginning and end** as defined by `Character.isWhitespace(int)`.
+- `stripLeading()` / `stripTrailing()`: removes only at the respective end.
+- `isBlank()`: checks whether the string is empty or consists solely of characters recognized by `Character.isWhitespace`.
+- `trim()`: the older mechanism checking code units `<= U+0020`; not equivalent to `strip()` for Unicode.
 
-**Điểm dễ sai:** Java **không xem** một số dấu cách không ngắt dòng như U+00A0 NO-BREAK SPACE, U+2007 FIGURE SPACE, U+202F NARROW NO-BREAK SPACE là `Character.isWhitespace`. Vì vậy:
+**Common pitfall:** Java **does not consider** certain non-breaking spaces such as U+00A0 NO-BREAK SPACE, U+2007 FIGURE SPACE, and U+202F NARROW NO-BREAK SPACE to be `Character.isWhitespace`. Therefore:
 
 ~~~java
 "\u2003".isBlank();        // true: EM SPACE
 "\u00A0".isBlank();        // false: NO-BREAK SPACE
-"\u00A0x\u00A0".strip();   // vẫn còn U+00A0 ở hai đầu
+"\u00A0x\u00A0".strip();   // still retains U+00A0 at both ends
 ~~~
 
-Không nên từ kết quả trên suy ra U+00A0 là “ký tự rác”: khoảng trắng không ngắt dòng có thể phục vụ định dạng và quy tắc ngôn ngữ. Nếu trường dữ liệu của bạn coi chúng là khoảng trắng có thể xóa, hãy **đặc tả rõ danh sách ký tự và trường được phép áp dụng**; đừng thay đổi hàng loạt mọi bản ghi.
+Do not deduce from this result that U+00A0 is "junk": non-breaking spaces can serve formatting and linguistic rules. If your data field treats them as removable whitespace, **explicitly specify the character list and the fields where it applies**; do not alter all records indiscriminately.
 
-Quan trọng hơn: `strip()` **không xóa khoảng trắng giữa chuỗi**. Hai dấu cách trong `"Mã  07"` vẫn được giữ; đây thường là điều bạn muốn ở bước làm sạch chung.
+More importantly: `strip()` **does not remove whitespace in the middle of a string**. The two spaces in `"Mã  07"` remain intact; this is usually what you want in general cleaning.
 
-### Bước D — Chuẩn hóa Unicode bằng NFC khi phù hợp
+### Step D — Normalize Unicode with NFC when appropriate
 
-Java hỗ trợ:
+Java supports:
 
 ~~~java
 import java.text.Normalizer;
@@ -121,29 +121,29 @@ import java.text.Normalizer;
 String normalized = Normalizer.normalize(input, Normalizer.Form.NFC);
 ~~~
 
-**NFC** gộp các chuỗi tương đương **theo chuẩn tắc Unicode** vào dạng chuẩn, giúp so sánh và lưu trữ nhất quán mà vẫn bảo toàn tương đương chuẩn tắc. Ví dụ `"Ha\u0300"` và `"H\u00E0"` trở thành cùng chuỗi NFC.
+**NFC** merges sequences that are **canonically equivalent under Unicode** into a canonical form, making comparison and storage consistent while preserving canonical equivalence. For instance, `"Ha\u0300"` and `"H\u00E0"` become the same NFC string.
 
-Phân biệt các dạng:
+Distinguish the forms:
 
-| Dạng | Đặc điểm | Dùng khi nào |
+| Form | Characteristic | When to use |
 | --- | --- | --- |
-| `NFC` | Phân rã chuẩn tắc rồi tổ hợp lại | Thường phù hợp cho văn bản hiển thị/tìm kiếm chính xác theo chuẩn tắc |
-| `NFD` | Phân rã chuẩn tắc | Xử lý chuyên biệt cần phân tách ký tự cơ sở và dấu kết hợp |
-| `NFKC` | Phân rã tương thích rồi tổ hợp | So khớp tương thích có chính sách riêng; **có thể xóa khác biệt có ý nghĩa** |
-| `NFKD` | Phân rã tương thích | Xử lý đặc thù, cũng có thể làm mất khác biệt tương thích |
+| `NFC` | Canonical decomposition followed by composition | Usually suitable for display text / canonical exact matching |
+| `NFD` | Canonical decomposition | Specialized processing requiring separation of base characters and combining marks |
+| `NFKC` | Compatibility decomposition followed by composition | Compatibility matching under an explicit policy; **can erase meaningful distinctions** |
+| `NFKD` | Compatibility decomposition | Specialized processing; can also lose compatibility distinctions |
 
-Ví dụ **không nên mặc định dùng NFKC**:
+Example of why **not to use NFKC by default**:
 
 ~~~java
 Normalizer.normalize("\u2460", Normalizer.Form.NFC);   // "①"
 Normalizer.normalize("\u2460", Normalizer.Form.NFKC);  // "1"
 ~~~
 
-`①` và `1` có thể mang ý nghĩa trình bày hoặc danh mục khác nhau. NFC là phép biến đổi chuẩn tắc nhưng **không bảo đảm chuỗi byte/UTF-16 giữ nguyên**; nếu cần tái hiện đúng đầu vào hoặc kiểm chữ ký, vẫn phải giữ raw.
+`①` and `1` can carry distinct presentation or catalog meanings. NFC is a canonical transformation, yet **it does not guarantee unchanged bytes/UTF-16 units**; if exact input reconstruction or signature verification is needed, you still must keep raw.
 
-### Bước E — Xuống dòng và khoảng trắng nội bộ: bảo toàn mặc định
+### Step E — Line endings and internal whitespace: preserve by default
 
-Đối với ghi chú nhiều dòng, nội dung như:
+For multiline notes, content such as:
 
 ~~~text
 Tên mục
@@ -151,15 +151,15 @@ Tên mục
 Một dòng có hai khoảng trắng ở cuối  
 ~~~
 
-có thể chứa thụt lề, dòng trống và khoảng trắng mang ý nghĩa. Không mặc định:
+may contain meaningful indentation, blank lines, and spaces. Do not write by default:
 
 ~~~java
-text.replaceAll("\\s+", " "); // Ví dụ CẦN TRÁNH khi phải giữ cấu trúc văn bản.
+text.replaceAll("\\s+", " "); // Example TO AVOID when text structure must be preserved.
 ~~~
 
-Biểu thức trên có thể gộp nhiều dấu cách, tab và một số dấu kết thúc dòng thành một khoảng trắng, từ đó phá hỏng bố cục; phạm vi `\\s` trong regex còn phụ thuộc cấu hình Unicode của `Pattern`. Tương tự, `replaceAll("[^\\p{ASCII}]", "")` xóa tiếng Việt, nhiều ngôn ngữ và emoji; tuyệt đối không coi đó là làm sạch Unicode không mất dữ liệu.
+That expression can collapse multiple spaces, tabs, and certain line terminators into a single space, breaking layout; moreover, the scope of `\\s` in regex depends on `Pattern`'s Unicode configuration. Similarly, `replaceAll("[^\\p{ASCII}]", "")` strips Vietnamese, many other languages, and emoji; never treat that as lossless Unicode cleaning.
 
-Khi **quy tắc nghiệp vụ xác định CRLF, CR và LF chỉ là các biến thể xuống dòng tương đương**, có thể chuẩn hóa chúng về LF mà vẫn giữ **số dòng, thứ tự nội dung và dấu cách nội bộ**:
+When **business rules define CRLF, CR, and LF as equivalent line-ending variants**, you can normalize them to LF while preserving **line count, content order, and internal spaces**:
 
 ~~~java
 String normalizedLines = input
@@ -167,13 +167,13 @@ String normalizedLines = input
         .replace('\r', '\n');
 ~~~
 
-Đây vẫn là **thay đổi biểu diễn dữ liệu**, vì mất thông tin kiểu ký tự xuống dòng ban đầu. Không dùng cho chữ ký byte, các định dạng quy định xuống dòng chính xác hoặc trường cần giữ nguyên nguồn.
+This is still a **modification of data representation**, because information about the original line-ending style is lost. Do not use it for byte signatures, formats mandating exact line endings, or fields requiring verbatim source preservation.
 
-`String.lines()` (Java 11+) rất hữu ích để **đọc** các dòng, nhưng các phần tử stream **không chứa ký tự xuống dòng**, và không tạo một dòng rỗng bổ sung sau dấu kết thúc dòng cuối cùng. Vì thế, `text.lines().collect(Collectors.joining("\n"))` **không bảo toàn chính xác** việc có hay không có dấu xuống dòng cuối; đừng dùng làm phương pháp làm sạch mặc định nếu cần giữ cấu trúc.
+`String.lines()` (Java 11+) is great for **reading** lines, but stream elements **do not include line-ending characters**, and it does not emit an extra empty line after a final line terminator. Therefore, `text.lines().collect(Collectors.joining("\n"))` **does not preserve accurately** whether a trailing newline was present; do not use it as a default cleaning method when structure must be preserved.
 
-## 4. Ví dụ Java 11+ hoàn chỉnh: giữ raw, tạo display và search key riêng
+## 4. Complete Java 11+ example: keeping raw, producing separate display and search key
 
-Tạo tệp **UnicodeCleaningPipeline.java**:
+Create the file **UnicodeCleaningPipeline.java**:
 
 ~~~java
 import java.text.Normalizer;
@@ -182,8 +182,8 @@ import java.util.Objects;
 
 public class UnicodeCleaningPipeline {
     public static void main(String[] args) {
-        // Chữ "Hà Nội" viết bằng các dấu Unicode kết hợp.
-        // Không dùng ký tự có dấu trong source để dễ kiểm thử trên nhiều máy.
+        // The phrase "Hà Nội" written using Unicode combining marks.
+        // Avoids accented characters in source for easy cross-machine testing.
         String rawName = "  Ha\u0300 No\u0323\u0302i  ";
 
         String display = cleanDisplayName(rawName);
@@ -196,11 +196,11 @@ public class UnicodeCleaningPipeline {
         System.out.println("idempotent=" +
                 cleanDisplayName(display).equals(display));
 
-        // Dùng chỉ cho tìm kiếm, không thay thế display hoặc raw.
+        // Used only for search, never replacing display or raw.
         System.out.println("searchKeyMatches=" +
                 searchKey(display).equals("h\u00E0 n\u1ED9i"));
 
-        // Chỉ chuẩn hóa xuống dòng vì trường ghi chú cho phép.
+        // Normalize line endings only because the notes field permits it.
         String note = normalizeLineEndings("Line 1\r\nLine 2  \r\n");
         System.out.println("twoLines=" + (note.lines().count() == 2));
         System.out.println("finalNewlinePreserved=" +
@@ -208,7 +208,7 @@ public class UnicodeCleaningPipeline {
         System.out.println("spacesPreserved=" +
                 note.contains("Line 2  \n"));
 
-        // Chú ý: U+00A0 không thuộc Character.isWhitespace.
+        // Note: U+00A0 is not part of Character.isWhitespace.
         String noBreak = "\u00A0Hello\u00A0";
         System.out.println("nbspUntouched=" +
                 noBreak.strip().equals(noBreak));
@@ -216,7 +216,7 @@ public class UnicodeCleaningPipeline {
         System.out.println("nbspBlank=" + "\u00A0".isBlank());
     }
 
-    // Chỉ dùng cho field tên hiển thị đã cho phép bỏ biên trắng.
+    // Use only for display-name fields where boundary stripping is permitted.
     static String cleanDisplayName(String input) {
         Objects.requireNonNull(input, "input");
         String cleaned = Normalizer.normalize(
@@ -227,13 +227,13 @@ public class UnicodeCleaningPipeline {
         return cleaned;
     }
 
-    // Không gộp nhiều khoảng trắng hoặc xóa dòng trống.
+    // Does not collapse multiple spaces or remove blank lines.
     static String normalizeLineEndings(String input) {
         Objects.requireNonNull(input, "input");
         return input.replace("\r\n", "\n").replace('\r', '\n');
     }
 
-    // Phép so khớp phụ trợ; KHÔNG bảo toàn chữ hoa/thường.
+    // Auxiliary matching; DOES NOT preserve letter case.
     static String searchKey(String displayName) {
         return Normalizer.normalize(
                 displayName, Normalizer.Form.NFC)
@@ -242,14 +242,14 @@ public class UnicodeCleaningPipeline {
 }
 ~~~
 
-Biên dịch với JDK hỗ trợ Java 11 và chạy:
+Compile with a JDK supporting Java 11 and run:
 
 ~~~bash
 javac --release 11 UnicodeCleaningPipeline.java
 java UnicodeCleaningPipeline
 ~~~
 
-Kết quả **chính xác**:
+**Exact** output:
 
 ~~~text
 displayMatches=true
@@ -265,64 +265,64 @@ emSpaceBlank=true
 nbspBlank=false
 ~~~
 
-**Giải thích kết quả:**
+**Explanation of output:**
 
-1. `displayMatches=true`: chuỗi chứa dấu kết hợp được `NFC` đưa về biểu diễn tương đương với `"Hà Nội"` (dùng Unicode escapes trong mã). Hai dấu cách ở biên được bỏ theo chính sách của tên hiển thị.
-2. `nfc=true` và `idempotent=true`: sau lần làm sạch đầu, chạy lại cùng bước không đổi kết quả trong ví dụ. Tính **idempotent** là phẩm chất nên kiểm tra ở pipeline.
-3. `rawPreserved=true`: biến `rawName` vẫn chứa khoảng trắng ban đầu vì `String` là immutable. Để lưu raw qua nhiều phiên chạy phải có quyết định lưu trữ riêng.
-4. `searchKeyMatches=true`: khóa tìm kiếm được chuyển về chữ thường bằng `Locale.ROOT` và vẫn giữ dấu tiếng Việt; khóa này **không dùng để xác định hai tên chắc chắn thuộc cùng một người**.
-5. `twoLines=true`, `finalNewlinePreserved=true`, `spacesPreserved=true`: đổi CRLF thành LF **không xóa** dòng cuối, newline cuối hay hai dấu cách trước newline trong ví dụ. Khi dùng `lines()` chỉ để **đếm/đọc**, không tự ghép rồi ghi đè văn bản.
-6. `nbspUntouched=true`, `emSpaceBlank=true`, `nbspBlank=false`: minh họa khác biệt giữa dấu cách không ngắt dòng U+00A0 và EM SPACE U+2003 theo định nghĩa khoảng trắng của Java.
+1. `displayMatches=true`: the string with combining marks is brought by `NFC` to the equivalent representation of `"Hà Nội"` (using Unicode escapes in code). The two boundary spaces are removed per the display-name policy.
+2. `nfc=true` and `idempotent=true`: after the first cleaning pass, running the same step again does not change the result in the example. **Idempotence** is a property worth testing in pipelines.
+3. `rawPreserved=true`: `rawName` still holds the original spaces because `String` is immutable. Persisting raw across sessions requires a separate storage decision.
+4. `searchKeyMatches=true`: the search key is lowercased with `Locale.ROOT` while keeping Vietnamese accents; this key **must not be used to conclude two names definitely belong to the same person**.
+5. `twoLines=true`, `finalNewlinePreserved=true`, `spacesPreserved=true`: converting CRLF to LF **does not delete** the last line, trailing newline, or the two spaces before the newline in the example. Use `lines()` only to **count/read**, not to automatically join and overwrite text.
+6. `nbspUntouched=true`, `emSpaceBlank=true`, `nbspBlank=false`: illustrates the difference between non-breaking space U+00A0 and EM SPACE U+2003 under Java's whitespace definition.
 
-Đây là một **pipeline ví dụ có chính sách rõ ràng cho từng field**: `cleanDisplayName` dành cho tên; `normalizeLineEndings` dành cho văn bản nhiều dòng khi cho phép; `searchKey` chỉ cho nhu cầu tìm kiếm. Không đem cả ba hàm áp dụng theo chuỗi cho mọi đầu vào.
+This is an **example pipeline with clear per-field policies**: `cleanDisplayName` is for names; `normalizeLineEndings` is for multiline text when permitted; `searchKey` is only for search needs. Do not chain all three functions across every input.
 
-### Giới hạn có chủ ý của ví dụ
+### Intentional limitations of the example
 
-- `cleanDisplayName` chỉ nhận biết “blank” theo `Character.isWhitespace`, vì vậy tên chỉ có U+00A0 **không được xem là blank**. Nếu hệ thống quy định U+00A0 không hợp lệ cho trường tên, cần kiểm tra riêng một cách minh bạch.
-- `searchKey` dùng `Locale.ROOT` để tránh phụ thuộc locale mặc định của máy, nhưng `toLowerCase` không phải **Unicode full case folding**, không thay thế so khớp theo ngôn ngữ, và cũng không phải phép chuẩn hóa để bảo toàn danh tính.
-- `normalizeLineEndings` thay đổi chuỗi gốc nếu ban đầu dùng CR/CRLF, nên chỉ gọi ở nơi cho phép. Ví dụ không thực hiện loại bỏ ký tự điều khiển, dấu câu hay các khoảng trắng nội bộ.
+- `cleanDisplayName` recognizes "blank" solely via `Character.isWhitespace`, so a name containing only U+00A0 **is not treated as blank**. If the system forbids U+00A0-only names, add an explicit check transparently.
+- `searchKey` uses `Locale.ROOT` to avoid depending on the machine's default locale, yet `toLowerCase` is not **Unicode full case folding**, does not replace linguistic matching, and is not an identity-preserving normalization.
+- `normalizeLineEndings` alters the original string if CR/CRLF was used, so invoke it only where allowed. The example does not strip control characters, punctuation, or internal whitespace.
 
-## 5. Bảng chính sách: không phải chuỗi nào cũng “làm sạch” như nhau
+## 5. Policy table: not every string is “cleaned” the same way
 
-| Đầu vào/ngữ cảnh | Biến đổi được cân nhắc | Không nên tự động làm |
+| Input / context | Transformations to consider | What not to do automatically |
 | --- | --- | --- |
-| `"  Hà Nội  "`, tên hiển thị | `strip()` nếu UX quy định bỏ dấu cách biên; `NFC` | Bỏ dấu, xóa khoảng trắng giữa từ, đổi họ tên |
-| `"Ha\u0300"`, Unicode tương đương | `NFC` cho dạng canonical | Kết luận một chuỗi raw byte-for-byte giống chuỗi đã chuẩn hóa |
-| `"má"` và `"ma"` | Giữ nguyên phân biệt có dấu | Xóa dấu vì cho rằng dấu là “nhiễu” |
-| `"  0012  "`, mã định danh | Áp dụng đúng quy tắc ID được chủ sở hữu dữ liệu quy định | Chuyển thành số `12`, mất số 0 đầu |
-| `"A  B"`, chuỗi tự do | Mặc định giữ cả hai dấu cách | Gộp thành `"A B"` vô điều kiện |
-| `"Line 1\r\nLine 2\r\n"`, note | Đổi line ending nếu định dạng đích cho phép | Bỏ dòng trống/newline cuối nếu tài liệu cần giữ |
-| `"①"` và `"1"` | Bảo toàn nếu ký hiệu khác nhau quan trọng | NFKC toàn hệ thống khiến hai giá trị nhập thành một |
-| Password/token/chữ ký | Không sửa nội dung; kiểm tra theo giao thức | `strip()`, `toLowerCase()`, `NFC` tự ý |
-| Markdown/source code | Giữ dấu cách, thụt lề, ký tự xuống dòng khi cần | `replaceAll("\\s+", " ")` |
+| `"  Hà Nội  "`, display name | `strip()` if UX specifies removing boundary spaces; `NFC` | Strip accents, remove spaces between words, alter full name |
+| `"Ha\u0300"`, Unicode equivalent | `NFC` for canonical form | Conclude a raw string is byte-for-byte identical to the normalized string |
+| `"má"` and `"ma"` | Preserve accent distinctions | Strip accents assuming accents are "noise" |
+| `"  0012  "`, identifier | Apply exact ID rules defined by the data owner | Parse as number `12`, losing leading zeros |
+| `"A  B"`, free-form string | Keep both spaces by default | Unconditionally collapse into `"A B"` |
+| `"Line 1\r\nLine 2\r\n"`, note | Convert line endings if target format allows | Drop blank lines / trailing newline if document must keep them |
+| `"①"` and `"1"` | Preserve when distinct symbols matter | System-wide NFKC collapsing two distinct inputs into one |
+| Password/token/signature | Do not modify content; validate per protocol | Arbitrary `strip()`, `toLowerCase()`, `NFC` |
+| Markdown/source code | Keep spaces, indentation, newlines when needed | `replaceAll("\\s+", " ")` |
 
-**Lưu ý:** Bảng là ví dụ ra quyết định, không phải quy chuẩn áp dụng cho mọi sản phẩm. Với một định danh cụ thể, có thể có quy tắc kiểm tra và chuẩn hóa bắt buộc do tiêu chuẩn định danh quy định. Khi đó **theo đúng tiêu chuẩn của định danh**, không theo “clean text” chung.
+**Note:** This table is a decision-making example, not a standard for every product. For a specific identifier, the identifier's specification may mandate validation and normalization rules. In that case, **follow the identifier's exact standard**, not generic "clean text" rules.
 
-## 6. Chữ hoa/thường, ngôn ngữ và dấu: đặc biệt cẩn thận
+## 6. Casing, language, and accents: take extra care
 
-**Đừng dùng `toLowerCase()` không tham số** khi ý định là tạo khóa tìm kiếm ổn định giữa các máy: kết quả có thể phụ thuộc `Locale.getDefault()`. Một số ngôn ngữ như tiếng Thổ Nhĩ Kỳ có quy tắc chữ I khác với tiếng Anh.
+**Do not use `toLowerCase()` with no arguments** when the intent is to generate a search key consistent across machines: the result can depend on `Locale.getDefault()`. Some languages such as Turkish have different casing rules for the letter I than English.
 
-Nếu chỉ cần một khóa tìm kiếm kỹ thuật **không phụ thuộc locale mặc định**, có thể dùng:
+If you only need a technical search key **independent of the default locale**, you can use:
 
 ~~~java
 String key = Normalizer.normalize(input, Normalizer.Form.NFC)
         .toLowerCase(Locale.ROOT);
 ~~~
 
-Nhưng cần hiểu chính xác:
+However, understand accurately:
 
-- `Locale.ROOT` là locale trung tính, **không đại diện đầy đủ cho mọi quy tắc ngôn ngữ**.
-- So khớp không phân biệt chữ hoa/thường theo người dùng có thể cần `Collator` với locale phù hợp hoặc thư viện Unicode chuyên dụng tùy yêu cầu.
-- Chuẩn hóa chữ thường **làm mất khác biệt chữ hoa**, và không cho phép suy ra hai tên người, mã hàng hoặc ID có cùng danh tính.
-- **Không xóa dấu tiếng Việt mặc định.** Loại dấu có thể khiến hai từ khác nghĩa trở thành cùng chuỗi; nếu cần tìm kiếm không dấu thì chỉ tạo **chỉ mục tìm kiếm riêng**, giữ bản hiển thị và raw.
-- **Không xóa mọi ký tự độ rộng bằng không.** Một số ký tự như ZERO WIDTH JOINER (U+200D) góp phần tạo chuỗi emoji hoặc cách biểu diễn của ngôn ngữ; xóa bừa có thể đổi cách hiển thị và ý nghĩa.
-- **Không mặc định thay NFKC cho NFC.** NFKC đưa nhiều ký hiệu tương thích về dạng khác, có thể mong muốn ở một số trường định danh theo chuẩn cụ thể nhưng không an toàn cho mọi văn bản.
+- `Locale.ROOT` is a neutral locale and **does not represent all linguistic rules**.
+- User-facing case-insensitive matching may require `Collator` with an appropriate locale or a dedicated Unicode library depending on requirements.
+- Lowercasing **destroys case distinctions**, and does not permit concluding that two personal names, product codes, or IDs share the same identity.
+- **Do not strip Vietnamese accents by default.** Removing accents can turn two words with different meanings into the same string; if accent-insensitive search is needed, build a **separate search index** while keeping the display and raw forms.
+- **Do not strip every zero-width character.** Characters like ZERO WIDTH JOINER (U+200D) participate in emoji sequences or script shaping; blind removal can alter rendering and meaning.
+- **Do not substitute NFKC for NFC by default.** NFKC folds compatibility symbols into other forms, which may be desired for certain standardized identifier fields but is unsafe for general text.
 
-## 7. Khi muốn lọc ký tự bất thường, hãy kiểm tra có mục đích
+## 7. When filtering anomalous characters, check with purpose
 
-Trong dữ liệu thực tế có thể xuất hiện ký tự điều khiển, kí tự thay thế U+FFFD, surrogate không ghép đôi, ký tự ngoài bảng chữ cái dự kiến hoặc ký tự dùng để giả mạo hiển thị. **Phát hiện bất thường** và **xóa bất thường** là hai việc khác nhau.
+Real-world data can include control characters, the replacement character U+FFFD, unpaired surrogates, characters outside the expected alphabet, or characters used for visual spoofing. **Detecting anomalies** and **deleting anomalies** are two different actions.
 
-Ví dụ, nếu hệ thống yêu cầu chuỗi Java phải là UTF-16 well-formed (không có surrogate lẻ), có thể kiểm tra theo từng `char` trước khi tiếp tục. Hàm dưới đây là **đoạn mã bổ trợ**, đặt vào một lớp Java nếu cần dùng; nó không sửa dữ liệu:
+For instance, if a system requires Java strings to be well-formed UTF-16 (no lone surrogates), you can check `char` by `char` before proceeding. The function below is a **helper snippet** to place inside a Java class if needed; it does not mutate data:
 
 ~~~java
 static boolean isWellFormedUtf16(String s) {
@@ -333,7 +333,7 @@ static boolean isWellFormedUtf16(String s) {
                     || !Character.isLowSurrogate(s.charAt(i + 1))) {
                 return false;
             }
-            i++; // Bỏ qua low surrogate đi cùng high surrogate.
+            i++; // Skip the low surrogate paired with the high surrogate.
         } else if (Character.isLowSurrogate(current)) {
             return false;
         }
@@ -342,26 +342,26 @@ static boolean isWellFormedUtf16(String s) {
 }
 ~~~
 
-Hàm kiểm tra một thuộc tính kỹ thuật của UTF-16, **không chứng minh văn bản đúng ngữ pháp, đúng chính tả, được phép lưu hay không chứa ký tự gây nhầm lẫn**. Nếu định dạng đầu vào đã quy định UTF-8 hợp lệ, cần kiểm tra lỗi ngay ở bước giải mã; không trông chờ một bước “xóa ký tự lạ” sau đó sẽ khôi phục dữ liệu.
+This function checks a technical property of UTF-16; it **does not prove text is grammatical, spelled right, allowed to be stored, or free of confusable characters**. If the input format requires valid UTF-8, catch errors right at decoding time; do not expect a later "delete weird characters" step to recover lost data.
 
-Cách xử lý khi gặp ký tự không hợp lệ phụ thuộc vào trường dữ liệu: từ chối và yêu cầu nhập lại, ghi thông báo validation, hoặc áp dụng quy tắc thay thế đã được thiết kế. Không che giấu vấn đề bằng cách lặng lẽ xóa.
+How to handle invalid characters depends on the field: reject and ask for re-entry, log/return a validation message, or apply a designed replacement rule. Do not hide issues by silently deleting them.
 
-## 8. Kiểm thử pipeline: đúng nghĩa và có thể lặp lại
+## 8. Testing the pipeline: meaningful and repeatable
 
-Một pipeline dùng trong ứng dụng nên có bộ kiểm thử sát dữ liệu thực. Những thuộc tính đáng kiểm tra:
+An application pipeline should have a test suite reflecting real data. Properties worth testing:
 
-1. **Bảo toàn raw** khi cần đối soát: pipeline không ghi đè bản gốc.
-2. **Tương đương chuẩn tắc:** hai cách mã hóa Unicode tương đương theo NFC cho kết quả canonical giống nhau.
-3. **Không gộp nhầm:** những chuỗi phải phân biệt theo nghiệp vụ (ví dụ `"ma"` / `"má"`, `"0012"` / `"12"`) vẫn khác nhau.
-4. **Idempotence:** `clean(clean(x)).equals(clean(x))` với các đầu vào thuộc miền hợp lệ.
-5. **Biên trắng:** thử space, tab, EM SPACE, NBSP, NARROW NBSP, dòng trống và input chỉ chứa khoảng trắng.
-6. **Dấu xuống dòng:** thử `\n`, `\r\n`, `\r`, dòng trống và newline cuối; đừng đoán rằng `lines()` có thể ghép lại nguyên văn.
-7. **Unicode đa ngôn ngữ:** tiếng Việt có dấu dựng sẵn/dấu kết hợp, chữ khác bảng, emoji có biến thể trình bày, ký tự supplementary.
-8. **Null, dữ liệu rỗng và độ dài lớn:** xác định lỗi phù hợp, giới hạn theo đúng **đơn vị** (byte UTF-8, UTF-16 code unit, code point, grapheme hay số ký tự hiển thị) mà nghiệp vụ yêu cầu.
-9. **Tính ổn định giữa môi trường:** nếu dùng lowercase/collation, kiểm soát `Locale`; chú ý phiên bản Unicode được JDK cung cấp có thể ảnh hưởng một số quy tắc ký tự.
-10. **Tương tác với nơi lưu/truy vấn:** kiểm tra chuẩn hóa theo ứng dụng, database collation, chỉ mục và validation cùng tuân thủ một hợp đồng. Không dùng search key làm khóa định danh nếu có thể xảy ra va chạm.
+1. **Raw preservation** when auditing is needed: the pipeline does not overwrite the original.
+2. **Canonical equivalence:** two canonically equivalent Unicode encodings produce the same canonical result under NFC.
+3. **No accidental merging:** strings that business logic must distinguish (e.g., `"ma"` / `"má"`, `"0012"` / `"12"`) remain distinct.
+4. **Idempotence:** `clean(clean(x)).equals(clean(x))` for inputs in the valid domain.
+5. **Whitespace boundaries:** test space, tab, EM SPACE, NBSP, NARROW NBSP, empty lines, and whitespace-only inputs.
+6. **Line endings:** test `\n`, `\r\n`, `\r`, blank lines, and trailing newlines; do not assume `lines()` can reassemble text verbatim.
+7. **Multilingual Unicode:** Vietnamese with precomposed/combining accents, non-Latin scripts, emoji with variation selectors, supplementary characters.
+8. **Null, empty data, and large lengths:** define appropriate errors and enforce limits using the exact **unit** (UTF-8 bytes, UTF-16 code units, code points, graphemes, or visible characters) required by business rules.
+9. **Cross-environment stability:** when using lowercasing/collation, control the `Locale`; note that the Unicode version bundled with the JDK can affect certain character rules.
+10. **Interaction with storage/queries:** verify that application normalization, database collation, indexes, and validation all adhere to one contract. Do not use a search key as an identity key if collisions can occur.
 
-Ví dụ kiểm thử mang tính ý tưởng:
+Conceptual test example:
 
 ~~~java
 String a = "Ha\u0300";
@@ -370,48 +370,48 @@ String b = "H\u00E0";
 assert Normalizer.normalize(a, Normalizer.Form.NFC)
         .equals(Normalizer.normalize(b, Normalizer.Form.NFC));
 
-// Không được áp dụng hàm xóa dấu không kiểm soát:
-// "má" và "ma" khác nhau theo chính tả/ngữ nghĩa.
+// Must not apply an uncontrolled accent-stripping function:
+// "má" and "ma" differ in spelling and semantics.
 ~~~
 
-Đoạn này là mã minh họa tính chất chuẩn tắc; nếu dùng `assert` trong chương trình Java, nhớ bật với `java -ea`. Trong ứng dụng, nên dùng JUnit/test framework phù hợp để kiểm thử tự động, bao gồm trường hợp lỗi.
+This snippet illustrates the canonical property; if using `assert` in a Java program, remember to enable it with `java -ea`. In an application, use JUnit or an appropriate testing framework for automated tests, including failure cases.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Lỗi | Vì sao có vấn đề | Cách thay |
+| Mistake | Why it is problematic | Replacement |
 | --- | --- | --- |
-| “Một hàm clean cho tất cả các field” | Token, tên, note và ID có ngữ nghĩa khác nhau | Chính sách theo field, hàm và test riêng |
-| `trim()` đủ cho mọi Unicode | Khác định nghĩa `strip()` và nhiều khoảng trắng Unicode | Chọn API/danh sách ký tự theo hợp đồng |
-| Gộp mọi khoảng trắng bằng regex | Mất thụt lề, dòng, dấu cách quan trọng | Giữ nguyên nội bộ trừ khi có yêu cầu rõ |
-| Bỏ dấu “để chuẩn hóa” | Mất khác biệt tiếng Việt và nhiều ngôn ngữ | Dùng NFC; chỉ tạo chỉ mục tìm kiếm không dấu nếu cần |
-| Đổi hoa/thường ngay trên dữ liệu gốc | Có thể đổi định danh hoặc văn bản | Tạo search key phụ và kiểm soát Locale |
-| Chuẩn hóa NFKC toàn bộ văn bản | Một số ký hiệu tương thích bị gộp | NFC làm mặc định có điều kiện; NFKC theo chính sách chuyên biệt |
-| Dùng `lines().joining("\n")` để “giữ nguyên dòng” | Mất dấu kết thúc dòng và loại line ending gốc | Chỉ đọc/đếm lines; nếu được phép, thay CRLF/CR có kiểm soát |
-| So sánh `length()` với số ký tự hiển thị | UTF-16 length không bằng grapheme count | Xác định rõ đơn vị độ dài |
-| Xóa mọi ký tự vô hình hoặc emoji | Có thể thay đổi hiển thị/ngữ nghĩa | Phát hiện, phân loại, xử lý có chính sách |
-| Thấy `isBlank()==false` và suy ra “không chỉ có dấu cách” | NBSP không phải `Character.isWhitespace` | Tạo validation riêng theo định nghĩa trường |
+| “One clean function for all fields” | Tokens, names, notes, and IDs have different semantics | Per-field policies, separate functions and tests |
+| “`trim()` is enough for all Unicode” | Differs from `strip()` and many Unicode whitespace characters | Pick API/character list per contract |
+| Collapsing all whitespace with regex | Loses indentation, line breaks, and meaningful spaces | Preserve internal whitespace unless explicitly required |
+| Stripping accents “to normalize” | Loses distinctions in Vietnamese and many languages | Use NFC; build an accent-free search index only if needed |
+| Changing case directly on original data | Can alter identifiers or text | Create a secondary search key and control Locale |
+| NFKC-normalizing all text | Compatibility symbols get folded together | Conditional NFC by default; NFKC only under specialized policies |
+| Using `lines().joining("\n")` to “keep lines intact” | Loses trailing newline and original line-ending types | Use `lines` only to read/count; if allowed, convert CRLF/CR explicitly |
+| Equating `length()` with visible character count | UTF-16 length does not equal grapheme count | Define the length unit explicitly |
+| Deleting all invisible characters or emoji | Can alter rendering/semantics | Detect, classify, and handle by policy |
+| Seeing `isBlank()==false` and inferring “not just spaces” | NBSP is not `Character.isWhitespace` | Write custom validation matching the field definition |
 
-## 10. Checklist trước khi triển khai
+## 10. Pre-deployment checklist
 
-Trước khi đưa pipeline vào xử lý dữ liệu thật, hãy trả lời:
+Before putting a pipeline into production data processing, answer:
 
-- **Dữ liệu là gì?** Tên, nội dung tự do, mã định danh, mật khẩu hay payload có chữ ký?
-- **Thế nào là “cùng ý nghĩa” đối với trường đó?** Unicode canonical equivalence, cách hiển thị, so khớp theo locale hay byte-for-byte?
-- **Dữ liệu gốc có cần giữ không?** Nếu có, lưu/bảo vệ raw theo đúng nhu cầu, quyền truy cập và thời hạn lưu trữ.
-- **Bước biến đổi nào được cho phép?** `strip`, NFC, chuẩn hóa newline, lowercase cho search key — mỗi bước phải có lý do nghiệp vụ riêng.
-- **Có những dữ liệu đặc biệt nào?** Tiếng Việt có dấu, NBSP, emoji, tab, line break, định dạng Markdown, số 0 đầu trong mã.
-- **Đo lường mất mát ra sao?** Test các cặp khác nghĩa, idempotence, chiều ngược/khôi phục khi cần, đồng nhất giữa môi trường.
-- **Sau khi làm sạch, có cần validate lại không?** Có: giá trị có thể thành rỗng, vượt/giảm độ dài theo đơn vị đo hoặc va chạm khóa tìm kiếm.
+- **What is the data?** A name, free-form content, identifier, password, or signed payload?
+- **What does “same meaning” mean for that field?** Unicode canonical equivalence, visual appearance, locale matching, or byte-for-byte?
+- **Must raw data be retained?** If yes, store/protect raw according to requirements, access permissions, and retention limits.
+- **Which transformations are allowed?** `strip`, NFC, newline normalization, lowercasing for search keys — each step must have its own business justification.
+- **What special data cases exist?** Accented Vietnamese, NBSP, emoji, tabs, line breaks, Markdown formatting, leading zeros in codes.
+- **How is loss measured?** Test pairs with distinct meanings, idempotence, round-trip/recovery when needed, and cross-environment consistency.
+- **After cleaning, is re-validation needed?** Yes: a value can become empty, exceed/fall short of length limits in the target unit, or collide on a search key.
 
-**Ghi nhớ:** Pipeline bảo toàn ý nghĩa là **chính sách có điều kiện**, không phải tập lệnh xóa ký tự. Với Java 11+, hãy dùng `strip()`/`isBlank()` để xử lý khoảng trắng *theo định nghĩa của Java*, `Normalizer.Form.NFC` cho tương đương Unicode chuẩn tắc khi phù hợp, và xử lý xuống dòng/locale như **các bước riêng có kiểm soát**. Luôn phân biệt **raw**, **display/canonical** và **search key**.
+**Takeaway:** A meaning-preserving pipeline is a **conditional policy**, not a blind character-deletion script. With Java 11+, use `strip()`/`isBlank()` for whitespace *under Java's definition*, `Normalizer.Form.NFC` for canonical Unicode equivalence where appropriate, and handle line endings/locale as **separate controlled steps**. Always distinguish **raw**, **display/canonical**, and **search key**.
 
-## Tài liệu chuẩn, còn áp dụng
+## Standard, applicable references
 
-- [Java SE 11 — `String`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html): định nghĩa `strip()`, `isBlank()`, `lines()`, `length()` và các API liên quan.
-- [Java SE 11 — `Character`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html): định nghĩa Unicode whitespace, `isSpaceChar`, surrogate, code point.
-- [Java SE 26 — `Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): API Java hiện hành về Unicode normalization.
-- [The Unicode Consortium — Normalization FAQ](https://unicode.org/faq/normalization.html): vì sao NFC/NFD giữ tương đương chuẩn tắc và NFKC/NFKD có thể mất phân biệt tương thích.
-- [Unicode Standard Annex #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): đặc tả chuẩn Unicode.
-- [Java SE 11 — `Locale`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Locale.html): chính sách locale và xử lý văn bản phụ thuộc ngôn ngữ.
+- [Java SE 11 — `String`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html): definitions of `strip()`, `isBlank()`, `lines()`, `length()`, and related APIs.
+- [Java SE 11 — `Character`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html): definitions of Unicode whitespace, `isSpaceChar`, surrogates, code points.
+- [Java SE 26 — `Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): current Java API for Unicode normalization.
+- [The Unicode Consortium — Normalization FAQ](https://unicode.org/faq/normalization.html): why NFC/NFD preserve canonical equivalence while NFKC/NFKD can lose compatibility distinctions.
+- [Unicode Standard Annex #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): Unicode standard specification.
+- [Java SE 11 — `Locale`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Locale.html): locale policy and language-dependent text processing.
 
-Bài học tập trung vào các API và nguyên tắc vẫn được dùng trong Java hiện nay; không dựa vào kỹ thuật legacy hoặc giả định rằng một phép “clean” có thể an toàn cho mọi kiểu dữ liệu.
+This lesson focuses on APIs and principles still used in modern Java; it does not rely on legacy techniques or assume a single "clean" operation is safe for every data type.

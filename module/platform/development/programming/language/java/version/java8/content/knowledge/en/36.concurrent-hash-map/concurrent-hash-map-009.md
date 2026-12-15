@@ -1,20 +1,20 @@
-# ConcurrentHashMap: thứ tự, null và hợp đồng của Map trong Java 8+
+# ConcurrentHashMap: Ordering, null, and the Map Contract in Java 8+
 
-## 1. Vì sao cần hiểu hợp đồng, không chỉ cách dùng put/get?
+## 1. Why understand the contract, not just how to call put/get?
 
-Một dịch vụ Java lưu job, cache, số lượt truy cập hoặc trạng thái dùng chung trên **ConcurrentHashMap<K,V>** để nhiều thread có thể cập nhật cùng cấu trúc. Dù đây là một Map, không thể suy mọi thuộc tính từ tên Map hoặc từ kết quả in console.
+A Java service stores jobs, caches, hit counts, or shared state in a **ConcurrentHashMap<K,V>** so multiple threads can update the same structure. Although it is a `Map`, you cannot infer every property from the name `Map` or from console output.
 
-Ba câu hỏi cốt lõi:
+Three core questions:
 
-1. **Thứ tự:** keySet/entrySet có theo thứ tự chèn, thứ tự key, thứ tự cập nhật hay không?
-2. **null:** key hoặc value có được null không? Khi get trả null, nó có nghĩa gì?
-3. **Hợp đồng Map:** equals, hashCode, views, các update và iterator bảo đảm điều gì, nhất là khi có writer đồng thời?
+1. **Ordering:** do `keySet`/`entrySet` follow insertion order, key order, or update order?
+2. **null:** can keys or values be null? When `get` returns null, what does it mean?
+3. **Map contract:** what do `equals`, `hashCode`, views, updates, and iterators guarantee, especially with concurrent writers?
 
-**Trả lời ngắn:** ConcurrentHashMap **không bảo đảm thứ tự duyệt**; **không nhận null key/value**; Map.equals/hashCode xét mapping thay vì thứ tự; các thao tác như **putIfAbsent, compute và merge** có hỗ trợ atomic per-key; iterator **weakly consistent**, không phải một snapshot giao dịch.
+**Short answer:** `ConcurrentHashMap` **does not guarantee traversal order**; **does not accept null keys/values**; `Map.equals/hashCode` consider mappings rather than order; operations such as **putIfAbsent, compute, and merge** support per-key atomicity; iterators are **weakly consistent**, not a transactional snapshot.
 
-**ConcurrentHashMap là API hiện hành** trong java.util.concurrent, đã tồn tại trước Java 8. Các method computeIfAbsent, compute và merge từ Java 8 vẫn còn áp dụng, không phải kỹ thuật legacy.
+**`ConcurrentHashMap` is a current API** in `java.util.concurrent`, existing since before Java 8. Methods such as `computeIfAbsent`, `compute`, and `merge` from Java 8 still apply and are not legacy techniques.
 
-## 2. Map không phải List, một key chỉ có tối đa một mapping
+## 2. A Map is not a List; a key has at most one mapping
 
 ~~~java
 ConcurrentHashMap<String, Integer> scores =
@@ -26,18 +26,18 @@ scores.put("alice", 12);
 System.out.println(scores.get("alice")); // 12
 ~~~
 
-Lần put thứ hai **thay giá trị** của key "alice", không tạo entry thứ hai.
+The second `put` **replaces the value** of key `"alice"`, rather than creating a second entry.
 
-Map<K,V> mô tả quan hệ key→value chứ không có "phần tử thứ 0" như List. Một số implementation có quy tắc thứ tự (LinkedHashMap hoặc sorted map), nhưng **bản thân interface Map không hứa insertion order cho mọi implementation**.
+`Map<K,V>` describes a `key→value` relation rather than having a "0th element" like `List`. Some implementations have ordering rules (`LinkedHashMap` or sorted maps), yet **the `Map` interface itself does not promise insertion order for every implementation**.
 
 ~~~java
 Map<String, Integer> a = new ConcurrentHashMap<>();
 Map<String, Integer> b = new LinkedHashMap<>();
 ~~~
 
-Cùng được khai báo kiểu Map, nhưng runtime của a và b mang các quy tắc khác nhau về null, thread-safety và thứ tự. Phân biệt **kiểu interface** với **hợp đồng implementation thực tế**.
+Both variables are declared as `Map`, yet at runtime `a` and `b` carry different rules for null, thread-safety, and ordering. Distinguish the **interface type** from the **actual implementation contract**.
 
-## 3. ConcurrentHashMap không bảo đảm iteration order
+## 3. ConcurrentHashMap does not guarantee iteration order
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
@@ -47,36 +47,36 @@ map.put("first", 1);
 map.put("second", 2);
 ~~~
 
-Không có cam kết rằng map.keySet() sẽ duyệt **third, first, second** như thứ tự gọi put. Nó cũng không cam kết duyệt **first, second, third** theo alphabet, hoặc theo hashCode, bucket hay thứ tự thread hoàn thành.
+There is no guarantee that `map.keySet()` traverses **third, first, second** in `put` order. Nor does it guarantee traversing **first, second, third** alphabetically, or by `hashCode`, bucket, or thread completion order.
 
-**Không viết assert kiểu này:**
+**Do not write assertions like this:**
 
 ~~~java
-// Test không hợp lệ theo contract:
+// Invalid test per contract:
 // assertEquals("[third, first, second]", map.keySet().toString());
 ~~~
 
-Một lần chạy tình cờ hiển thị thứ tự như mong muốn không phải bằng chứng về bảo đảm. Quy mô map, hash distribution, concurrent updates và các chi tiết implementation có thể khiến thứ tự thay đổi.
+One run coincidentally printing the desired order is not proof of a guarantee. Map size, hash distribution, concurrent updates, and implementation details can change the order.
 
-**Nếu thứ tự là yêu cầu nghiệp vụ, phải mô hình hóa nó.** Sort phục vụ hiển thị; một event sequence phục vụ thứ tự sự kiện. Không dùng thứ tự CHM keySet làm lịch sử giao dịch.
+**If ordering is a business requirement, model it explicitly.** Sorting serves display; an event sequence serves event order. Do not use CHM `keySet` order as a transaction history.
 
-## 4. So sánh các implementation Map còn dùng hiện nay
+## 4. Comparing Map implementations still used today
 
-| Loại Map | Update đồng thời an toàn không? | Thứ tự duyệt | null key/value |
+| Map type | Safe for concurrent updates? | Traversal order | null keys/values |
 | --- | --- | --- | --- |
-| **HashMap** | Không tự thread-safe | Không bảo đảm | Cho phép null key và null values |
-| **LinkedHashMap** | Không tự thread-safe | Insertion-order mặc định; có tùy chọn access-order | Cho phép null |
-| **TreeMap** | Không tự thread-safe | Sorted theo key/comparator | null key tùy comparator; null values được hỗ trợ |
-| **ConcurrentHashMap** | Có, theo contract concurrent map | Không bảo đảm | Cấm null key và null value |
-| **ConcurrentSkipListMap** | Có | Sorted theo key/comparator | Cấm null key và null value |
+| **HashMap** | Not thread-safe on its own | Not guaranteed | Allows null key and null values |
+| **LinkedHashMap** | Not thread-safe on its own | Insertion-order by default; optional access-order | Allows null |
+| **TreeMap** | Not thread-safe on its own | Sorted by key/comparator | null key depends on comparator; null values supported |
+| **ConcurrentHashMap** | Yes, per concurrent map contract | Not guaranteed | Forbids null keys and null values |
+| **ConcurrentSkipListMap** | Yes | Sorted by key/comparator | Forbids null keys and null values |
 
-**ConcurrentSkipListMap** là lựa chọn khi vừa cần concurrent map vừa cần key order. Nó không có nghĩa duyệt theo thứ tự chèn.
+**ConcurrentSkipListMap** is the choice when you need both a concurrent map and key order. It does not mean insertion-order traversal.
 
-**LinkedHashMap** giữ thứ tự chèn nhưng không tự an toàn cho nhiều writer. Nếu buộc chia sẻ một map có thứ tự chèn, cần cơ chế đồng bộ phù hợp; dùng Collections.synchronizedMap(...) thì phải chú ý cả cách đồng bộ khi duyệt.
+**LinkedHashMap** preserves insertion order, but is not safe for multiple writers on its own. If you must share an insertion-ordered map, provide proper synchronization; if using `Collections.synchronizedMap(...)`, synchronize during iteration as well.
 
-**Comparator nhất quán với equals** là điều đáng quan tâm khi chọn sorted map. Nếu comparator đánh giá hai key bằng 0 nhưng equals của key khác, sorted map có thể coi hai key là cùng một mapping, khiến Map contract khó hiểu.
+**A comparator consistent with equals** matters when choosing a sorted map. If a comparator evaluates two keys as 0 while the keys' `equals` disagrees, the sorted map may treat two keys as the same mapping, making the `Map` contract confusing.
 
-## 5. Muốn thứ tự khi xuất báo cáo thì tự sort
+## 5. If ordering is needed for reports, sort explicitly
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
@@ -93,45 +93,45 @@ System.out.println(sortedKeys);
 // [first, second, third]
 ~~~
 
-Đây là snippet bên trong method có import java.util.*, java.util.concurrent.* và java.util.stream.Collectors.
+This is a method-body snippet importing `java.util.*`, `java.util.concurrent.*`, and `java.util.stream.Collectors`.
 
-**Stream.sorted() sắp kết quả đã đọc, không thay đổi thứ tự nội bộ của CHM.**
+**`Stream.sorted()` sorts the read results; it does not change CHM's internal order.**
 
-Với mục đích tạo Map sorted copy:
+To build a sorted copy of the Map:
 
 ~~~java
 Map<String, Integer> orderedCopy = new TreeMap<>(map);
 ~~~
 
-Nhưng một vòng duyệt/copy khi writer vẫn cập nhật không tạo **atomic snapshot**. Việc sắp key và việc bảo đảm tất cả value cùng thuộc một phiên bản dữ liệu là **hai bài toán khác nhau**.
+However, a traversal/copy while writers keep updating does not create an **atomic snapshot**. Sorting keys and ensuring all values belong to the same data version are **two separate problems**.
 
-Nếu cần sorted concurrent map **duy trì** thứ tự key, hãy cân nhắc ConcurrentSkipListMap. Nếu cần insertion-order của sự kiện, cấu trúc sorted theo key không thay thế event log hoặc sequence ID.
+If you need a sorted concurrent map that **maintains** key order, consider `ConcurrentSkipListMap`. If you need event insertion order, a key-sorted structure does not replace an event log or sequence ID.
 
-## 6. null key và null value đều không được phép
+## 6. Neither null keys nor null values are allowed
 
-**ConcurrentHashMap không hỗ trợ null ở cả hai vị trí**:
+**`ConcurrentHashMap` does not support null in either position**:
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
         new ConcurrentHashMap<>();
 map.put("exists", 1);
 
-// Các lệnh sau ném NullPointerException:
+// The following statements throw NullPointerException:
 // map.put(null, 2);
 // map.put("missing", null);
 // map.get(null);
 // map.containsValue(null);
 ~~~
 
-Không phải chỉ put mới bị hạn chế; API tra cứu null key hoặc containsValue(null) cũng có quy tắc riêng. Các lệnh trên đã được kiểm thử trong chương trình runnable.
+It is not only `put` that is restricted; null-key lookups and `containsValue(null)` follow specific rules too. These calls were verified in a runnable program.
 
-**Vì sao quan trọng?** Khi map không thể lưu value null, lời gọi **get(k) trả null** có nghĩa **không thấy mapping của k** tại lần tra cứu, không phải "key này đang chứa value null".
+**Why does this matter?** When a map cannot store null values, **`get(k)` returning null** means **no mapping for `k` was found** at that lookup, not "this key stores a null value."
 
-HashMap cho phép null key/value, vì thế với HashMap, get trả null có thể do key vắng mặt hoặc do value null; có thể cần containsKey để phân biệt khi không có update đồng thời.
+`HashMap` permits null keys/values, so on `HashMap`, `get` returning null can mean either an absent key or a null value; `containsKey` may be needed to distinguish them when no concurrent updates occur.
 
-**Không áp dụng quy tắc null của ConcurrentHashMap cho toàn bộ Map interface.** Mỗi implementation có contract về null và optional operations.
+**Do not apply `ConcurrentHashMap`'s null rules to the entire `Map` interface.** Each implementation has its own contract for nulls and optional operations.
 
-## 7. get(k)==null là thiếu mapping tại lần đọc, không phải kết luận vĩnh viễn
+## 7. get(k)==null means missing at that read, not permanently absent
 
 ~~~java
 ConcurrentHashMap<String, String> registry =
@@ -141,9 +141,9 @@ System.out.println(registry.get("unknown") == null);
 // true
 ~~~
 
-Nếu nhiều thread đang thay đổi map, một thread khác có thể thêm/xóa key **ngay sau khi get trả về**. Không viết code dựa vào kết luận rằng key sẽ vắng mặt ở mọi lệnh tiếp theo.
+If multiple threads mutate the map, another thread can add or remove the key **right after `get` returns**. Do not write code assuming the key stays absent for subsequent statements.
 
-**Sai do check-then-act:**
+**Broken due to check-then-act:**
 
 ~~~java
 if (registry.get("job") == null) {
@@ -151,25 +151,25 @@ if (registry.get("job") == null) {
 }
 ~~~
 
-Hai thread có thể cùng quan sát vắng mặt rồi cùng put.
+Two threads can both observe absence and both call `put`.
 
-**Cách phù hợp cho insert-if-absent:**
+**Appropriate approach for insert-if-absent:**
 
 ~~~java
 String previous = registry.putIfAbsent("job", "READY");
 ~~~
 
-putIfAbsent thực hiện thao tác theo contract atomic trên key đó. Nếu chưa có mapping, nó có thể chèn "READY" và trả null. Nếu có value trước, nó trả value cũ.
+`putIfAbsent` performs the operation per its atomic contract on that key. If absent, it can insert `"READY"` and return null. If a value existed previously, it returns the old value.
 
-**getOrDefault(k, defaultValue)** trả fallback khi k chưa có mapping nhưng **không insert fallback** vào map:
+**`getOrDefault(k, defaultValue)`** returns the fallback when `k` has no mapping, yet **does not insert the fallback** into the map:
 
 ~~~java
 String result = registry.getOrDefault("unknown", "MISSING");
 ~~~
 
-## 8. computeIfAbsent trả null nhưng không lưu null
+## 8. computeIfAbsent returns null without storing null
 
-Với Java 8+:
+In Java 8+:
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
@@ -181,55 +181,55 @@ System.out.println(value); // null
 System.out.println(map.containsKey("optional")); // false
 ~~~
 
-Đây là **giá trị trả về của function** mang nghĩa "không có kết quả tạo value", không phải null value trong ConcurrentHashMap.
+This is a **function return value** meaning "no value produced," not a null value inside `ConcurrentHashMap`.
 
-Nếu mappingFunction trả một value khác null, CHM có thể gắn value vào key vắng mặt theo semantics nguyên tử của method.
+If `mappingFunction` returns a non-null value, CHM can associate it with the absent key under the method's atomic semantics.
 
-**compute** có ngữ nghĩa khác: function có thể nhận oldValue == null khi key vắng mặt; nếu nó trả null, mapping bị xóa hoặc giữ vắng mặt:
+**`compute`** has different semantics: the function can receive `oldValue == null` when the key is absent; if it returns null, the mapping is removed or remains absent:
 
 ~~~java
 map.put("optional", 4);
 map.compute("optional", (key, old) -> null);
 
-// Key "optional" không còn mapping.
+// Key "optional" no longer has a mapping.
 ~~~
 
-**merge** yêu cầu tham số value đầu vào nonnull; khi key đã có value, function kết hợp hai value được gọi và nếu nó trả null thì mapping bị xóa:
+**`merge`** requires a non-null incoming value parameter; when the key already has a value, the combining function is invoked and if it returns null, the mapping is removed:
 
 ~~~java
 map.put("counter", 2);
 map.merge("counter", 3, Integer::sum); // 5
 map.merge("counter", 1, (oldValue, incoming) -> null);
-// Key counter bị xóa.
+// Key counter is removed.
 ~~~
 
-**Không gọi put(key,null) hay merge(key,null,fn) để xóa key.** Nếu muốn xóa, dùng remove hoặc kết quả remapping theo đúng contract.
+**Never call `put(key,null)` or `merge(key,null,fn)` to remove a key.** To remove, use `remove` or a remapping result per contract.
 
-## 9. Bảng nhanh về hợp đồng null của CHM
+## 9. Quick table on CHM's null contract
 
-| Cách gọi | Kết quả |
+| Call | Result |
 | --- | --- |
-| put(null, value) | NullPointerException |
-| put(key, null) | NullPointerException |
-| get(null) | NullPointerException |
-| containsValue(null) | NullPointerException |
-| get(key không tồn tại) | null |
-| putIfAbsent(key, nonnullValue) | Thêm nguyên tử khi vắng mặt |
-| computeIfAbsent(key, fn trả null) | Không tạo mapping |
-| computeIfPresent(key, fn trả null) | Xóa mapping đã có |
-| compute(key, fn trả null) | Xóa hoặc giữ vắng mặt |
-| merge(key, nonnullValue, fn trả null) | Xóa mapping nếu key đã có value |
-| getOrDefault(key, fallback) | Trả fallback khi vắng, không ghi |
-| keySet().add(key) | UnsupportedOperationException |
-| keySet(mappedValue).add(key) | Thêm key với value được cho |
+| `put(null, value)` | `NullPointerException` |
+| `put(key, null)` | `NullPointerException` |
+| `get(null)` | `NullPointerException` |
+| `containsValue(null)` | `NullPointerException` |
+| `get(nonexistent key)` | `null` |
+| `putIfAbsent(key, nonnullValue)` | Atomically inserts when absent |
+| `computeIfAbsent(key, fn returning null)` | Creates no mapping |
+| `computeIfPresent(key, fn returning null)` | Removes existing mapping |
+| `compute(key, fn returning null)` | Removes or keeps absent |
+| `merge(key, nonnullValue, fn returning null)` | Removes mapping if key already had a value |
+| `getOrDefault(key, fallback)` | Returns fallback when absent, does not write |
+| `keySet().add(key)` | `UnsupportedOperationException` |
+| `keySet(mappedValue).add(key)` | Adds key with the given value |
 
-**Lưu ý merge:** nếu key **vắng mặt**, merge không gọi remapping function và sẽ gắn value đầu vào. Vì vậy không được nói "merge có callback trả null luôn xóa key" mà thiếu điều kiện key đã có.
+**Note on `merge`:** if the key is **absent**, `merge` does not call the remapping function and installs the incoming value directly. Therefore, do not say "merge with a callback returning null always removes the key" without noting the key-present condition.
 
-**Function compute/merge nên ngắn và không sửa lại chính map** từ bên trong callback, theo hướng dẫn của Oracle API. Một số update khác có thể bị chặn khi tính toán cho key.
+**`compute`/`merge` functions should be short and must not modify the same map** from inside the callback, per Oracle API guidance. Other updates may be blocked while computing for the key.
 
-## 10. Khi nghiệp vụ có trạng thái thiếu, dùng một value nonnull rõ nghĩa
+## 10. When business logic has a missing state, use a meaningful non-null value
 
-Các trạng thái khác nhau như PENDING, RUNNING, DONE, FAILED không nên bị nhồi vào null:
+Distinct states like `PENDING`, `RUNNING`, `DONE`, `FAILED` should not be crammed into `null`:
 
 ~~~java
 enum Status { PENDING, RUNNING, DONE, FAILED }
@@ -239,15 +239,15 @@ ConcurrentHashMap<String, Status> jobs =
 jobs.put("job-7", Status.PENDING);
 ~~~
 
-Đây là snippet minh họa có enum ở scope class.
+This is an illustrative snippet with an enum in class scope.
 
-**Key vắng mặt** có thể nghĩa là job không tồn tại. **Status.PENDING** nghĩa job tồn tại nhưng chưa chạy. **Status.FAILED** nghĩa job đã thất bại. Cả ba khác nhau về business semantics.
+**An absent key** can mean the job does not exist. **`Status.PENDING`** means the job exists but has not run yet. **`Status.FAILED`** means the job failed. All three have distinct business semantics.
 
-Có thể dùng một value object mang status và payload; nếu muốn biểu diễn thiếu giá trị tùy ngữ cảnh, Optional<T> cũng là kiểu Java hiện hành, nhưng không mặc nhiên cần lưu Optional làm value trong mọi map.
+You can use a value object carrying status and payload; if representing an optional missing value depending on context, `Optional<T>` is also a current Java type, though you do not necessarily need to store `Optional` as a value in every map.
 
-Không dùng sentinel như -1 hoặc chuỗi "UNKNOWN" nếu chúng có thể trùng dữ liệu thật, trừ khi API đã công bố quy tắc phân biệt.
+Do not use sentinels like `-1` or `"UNKNOWN"` if they could collide with real data, unless the API publishes explicit disambiguation rules.
 
-## 11. Map.equals, Map.hashCode độc lập với thứ tự duyệt
+## 11. Map.equals and Map.hashCode are independent of traversal order
 
 ~~~java
 ConcurrentHashMap<String, Integer> concurrent =
@@ -266,21 +266,21 @@ System.out.println(concurrent.equals(insertion));
 // true
 ~~~
 
-**Map.equals** dựa trên mapping key/value, không dựa trên thứ tự iterator. HashCode của Map theo contract được tính từ các entry, không theo vị trí.
+**`Map.equals`** is based on key/value mappings, not iterator order. `Map`'s `hashCode` per contract is computed from its entries, not position.
 
-Trong khi có writer, một lần so sánh map tổng thể không phải atomic transaction snapshot của mọi key. Nếu cần chứng minh hai registry đang nhất quán ở cùng một thời điểm, phải thiết kế đồng bộ hoặc snapshot ở tầng cao hơn.
+While writers run, a whole-map comparison is not an atomic transactional snapshot of every key. If you must prove two registries agree at the same instant, design synchronization or snapshots at a higher layer.
 
-**Key phải có equals/hashCode ổn định.** Khi object key mutable thay đổi trường tham gia hashCode sau khi chèn, lookup có thể không còn tìm đúng mapping. Ưu tiên immutable keys như String hoặc ID có invariant rõ.
+**Keys must have stable `equals`/`hashCode`.** When a mutable key object changes fields involved in `hashCode` after insertion, lookups may fail to locate the mapping. Prefer immutable keys such as `String` or IDs with clear invariants.
 
-## 12. keySet, values, entrySet là live views
+## 12. keySet, values, and entrySet are live views
 
-Các collection views:
+Collection views:
 
-- **keySet()**: các key trong map.
-- **values()**: các value trong map.
-- **entrySet()**: các mapping đang có.
+- **`keySet()`**: the keys in the map.
+- **`values()`**: the values in the map.
+- **`entrySet()`**: the current mappings.
 
-Đây là **views được backed by map**, không phải bản sao không thay đổi.
+These are **views backed by the map**, not immutable copies.
 
 ~~~java
 ConcurrentHashMap<String, Integer> map =
@@ -293,14 +293,14 @@ keys.remove("a");
 System.out.println(map.containsKey("a")); // false
 ~~~
 
-keySet mặc định hỗ trợ remove, removeAll, iterator.remove và clear ở các điều kiện được mô tả, nhưng **không hỗ trợ add/addAll** vì không có value dùng cho key mới.
+The default `keySet` supports `remove`, `removeAll`, `iterator.remove`, and `clear` under documented conditions, yet **does not support `add`/`addAll`** because there is no value for new keys.
 
 ~~~java
-// Ném UnsupportedOperationException:
+// Throws UnsupportedOperationException:
 // map.keySet().add("new");
 ~~~
 
-Khi muốn thêm key gắn với **value cố định**, dùng:
+When you want to add keys paired with a **fixed value**, use:
 
 ~~~java
 ConcurrentHashMap<String, Boolean> flags =
@@ -310,16 +310,16 @@ enabled.add("feature-A");
 // flags.get("feature-A") == true.
 ~~~
 
-Ngoài ra **ConcurrentHashMap.newKeySet()** tạo một concurrent Set chỉ quan tâm đến keys. Các method views và iterators vẫn cần được sử dụng theo contract riêng, không tự suy là bản copy bất biến.
-## 13. Weakly consistent iteration: không CME nhưng cũng không snapshot
+Additionally, **`ConcurrentHashMap.newKeySet()`** creates a concurrent `Set` concerned solely with keys. View methods and iterators still must follow their own contracts rather than being assumed immutable copies.
+## 13. Weakly consistent iteration: no CME, yet no snapshot either
 
-Iterator, Spliterator và Enumeration của ConcurrentHashMap có tính chất **weakly consistent**.
+`ConcurrentHashMap`'s `Iterator`, `Spliterator`, and `Enumeration` are **weakly consistent**.
 
-- Chúng không ném **ConcurrentModificationException** chỉ vì map bị cập nhật đồng thời.
-- Một lượt duyệt có thể phản ánh entry ở thời điểm nào đó trong/sau khi iterator được tạo.
-- Không bảo đảm thấy mọi key được thêm trong lúc duyệt.
-- Không bảo đảm một tập entry tồn tại cùng lúc tại một thời điểm logic.
-- **Một instance iterator không được thiết kế để hai thread cùng next đồng thời**; map an toàn với các iterator riêng, không có nghĩa bản thân một iterator được share tự do.
+- They do not throw **`ConcurrentModificationException`** merely because the map is updated concurrently.
+- A traversal may reflect entries at some point during or after iterator creation.
+- There is no guarantee of seeing every key added during traversal.
+- There is no guarantee that a set of entries existed simultaneously at one logical instant.
+- **A single iterator instance is not designed for two threads calling `next` concurrently**; the map is safe with separate iterators, not sharing one iterator arbitrarily.
 
 ~~~java
 Iterator<String> iterator = map.keySet().iterator();
@@ -328,31 +328,31 @@ map.put("new", 100);
 
 while (iterator.hasNext()) {
     String key = iterator.next();
-    // Không kết luận iterator chắc chắn có hoặc không có "new".
+    // Do not conclude the iterator definitely includes or excludes "new".
 }
 ~~~
 
-Đoạn trên là minh họa trong method có biến map.
+The snippet above is an illustration inside a method with a `map` variable.
 
-Khác với HashMap có fail-fast theo best effort khi structural change, CHM duyệt yếu nhất quán để làm việc hữu ích giữa các update. **Không có CME không chứng minh snapshot đúng**.
+Unlike `HashMap`, which does best-effort fail-fast on structural changes, CHM traverses weakly consistently to remain usable across updates. **No CME does not prove a consistent snapshot**.
 
-## 14. Các phép trạng thái toàn map không thay thế đồng bộ
+## 14. Whole-map status methods do not replace synchronization
 
-**size(), isEmpty(), containsValue()** phản ánh một quan sát tổng hợp; nếu thread khác đang update thì kết quả có thể thay đổi rất nhanh, không nên dùng làm điều kiện đồng bộ toàn hệ thống.
+**`size()`, `isEmpty()`, and `containsValue()`** reflect an aggregate observation; if other threads are updating, results can change rapidly and should not be used for system-wide synchronization conditions.
 
-**mappingCount()** trả long và được Oracle mô tả là **ước lượng** khi có concurrent updates. Nó hữu ích nếu map đủ lớn để vượt phạm vi int, nhưng vẫn không có nghĩa đã chụp một snapshot nguyên tử.
+**`mappingCount()`** returns a `long` and is described by Oracle as an **estimate** under concurrent updates. It helps when a map grows beyond the `int` range, yet still does not mean an atomic snapshot was captured.
 
 ~~~java
 long numberObserved = map.mappingCount();
 ~~~
 
-**Đừng viết if(map.isEmpty()) để khẳng định tất cả worker đã hoàn tất.** Worker có thể chưa ghi mapping hoặc có thể thêm ngay sau lần check.
+**Never write `if(map.isEmpty())` to conclude all workers finished.** Workers may not have written mappings yet or may insert right after the check.
 
-Muốn chờ task, dùng **Future.get(), CountDownLatch, Phaser** hoặc completion protocol có nghĩa nghiệp vụ rõ. Muốn số liệu chính xác tại một thời điểm cho đối soát, cần cơ chế snapshot/quiescence/transaction phù hợp.
+To await tasks, use **`Future.get()`, `CountDownLatch`, `Phaser`**, or a completion protocol with clear business meaning. To get exact point-in-time figures for reconciliation, use an appropriate snapshot/quiescence/transaction mechanism.
 
-## 15. Atomic per-key nhưng không phải giao dịch nhiều key
+## 15. Atomic per-key, not multi-key transactions
 
-Các thao tác thích hợp cho concurrency:
+Operations suited for concurrency:
 
 ~~~java
 map.putIfAbsent(key, value);
@@ -363,42 +363,42 @@ map.compute(key, remappingFunction);
 map.merge(key, delta, combiningFunction);
 ~~~
 
-Đây là các lời gọi có biến giả định, không phải một chương trình độc lập.
+These are calls with placeholder variables, not a standalone program.
 
-**Cách tăng counter dễ mất cập nhật:**
+**Counter increment prone to lost updates:**
 
 ~~~java
 Integer old = map.get("hits");
 map.put("hits", old == null ? 1 : old + 1);
 ~~~
 
-Hai writer có thể cùng đọc old rồi ghi cùng số mới. Dùng:
+Two writers can read the same `old` and write the same new number. Use:
 
 ~~~java
 map.merge("hits", 1, Integer::sum);
 ~~~
 
-**merge** cập nhật mapping cho một key với ngữ nghĩa nguyên tử của CHM. Tuy nhiên việc trừ account A rồi cộng account B bằng hai lần compute riêng **không** tạo transaction atomic giữa hai key. Các invariant nhiều key cần cơ chế riêng.
+**`merge`** updates the mapping for one key with CHM's atomic semantics. However, debiting account A and crediting account B via two separate `compute` calls **does not** form an atomic transaction across two keys. Multi-key invariants require dedicated mechanisms.
 
-Các callback compute/merge nên ngắn, đơn giản và không tự cập nhật lại chính map trong lúc callback chạy; có thể phát sinh contention hoặc illegal recursive update nếu dùng sai.
+`compute`/`merge` callbacks should be short, simple, and must not re-update the same map while running; contention or illegal recursive updates can occur if misused.
 
-## 16. Function trả null, function throw, và update chỉ một key
+## 16. Functions returning null, throwing exceptions, and single-key updates
 
-| API | Mô hình | Function trả null |
+| API | Model | Function returns null |
 | --- | --- | --- |
-| computeIfAbsent | Khởi tạo lazy khi không có mapping | Không chèn |
-| computeIfPresent | Chỉ chạy khi có value | Xóa |
-| compute | Tính mapping từ old value; old có thể null khi thiếu | Xóa/giữ thiếu |
-| merge | Kết hợp value cũ và value mới nếu có mapping | Xóa nếu callback chạy và trả null |
-| replaceAll | Biến đổi các value được thấy | Không thể ghi value null vào CHM |
+| `computeIfAbsent` | Lazy initialization when no mapping exists | Does not insert |
+| `computeIfPresent` | Runs only when a value exists | Removes |
+| `compute` | Computes mapping from old value; old can be null if absent | Removes / keeps absent |
+| `merge` | Combines old and new values if mapping exists | Removes if callback runs and returns null |
+| `replaceAll` | Transforms seen values | Cannot write null values into CHM |
 
-Trong CHM, các method compute/merge được thiết kế để phối hợp update phù hợp **trên key của invocation**. **Không đồng nghĩa toàn bộ vòng forEach hoặc nhiều lần compute trên nhiều key atomic với nhau.**
+In CHM, `compute`/`merge` methods coordinate updates **on the invocation's key**. **This does not mean an entire `forEach` loop or multiple `compute` calls across keys are atomic together.**
 
-Khi function ném unchecked exception, exception được chuyển cho caller; mapping không nhận một value tính toán mới như thể function thành công.
+When a function throws an unchecked exception, it propagates to the caller; the mapping does not receive a new computed value as if the function succeeded.
 
-Không biến callback trong compute thành thao tác gửi email hoặc thanh toán không idempotent mà không có thiết kế riêng. Một operation map atomic không bảo đảm side effect ở hệ thống ngoài diễn ra đúng một lần nếu tầng gọi retry.
+Never put non-idempotent email sending or payments inside a `compute` callback without dedicated design. An atomic map operation does not ensure external side effects execute only once if the caller retries.
 
-## 17. Thread-safety của map không tự làm value thread-safe
+## 17. Map thread-safety does not automatically make values thread-safe
 
 ~~~java
 ConcurrentHashMap<String, List<String>> groups =
@@ -407,20 +407,20 @@ ConcurrentHashMap<String, List<String>> groups =
 groups.put("team", new ArrayList<String>());
 ~~~
 
-Nhiều thread cùng gọi groups.get("team").add(...) vẫn có thể race vì ArrayList không thread-safe.
+Multiple threads concurrently calling `groups.get("team").add(...)` can still race because `ArrayList` is not thread-safe.
 
-Tùy yêu cầu:
+Depending on requirements:
 
-- Dùng immutable values rồi replace/compute một mapping mới.
-- Dùng ConcurrentLinkedQueue nếu value cần một queue concurrent.
-- Dùng LongAdder nếu value là counter nhiều writer, hiểu sum() không là atomic snapshot khi update.
-- Đồng bộ riêng cho invariant của object chứa trong value nếu cần.
+- Use immutable values and replace/compute a new mapping.
+- Use `ConcurrentLinkedQueue` if the value needs a concurrent queue.
+- Use `LongAdder` if the value is a multi-writer counter, understanding `sum()` is not an atomic snapshot during updates.
+- Synchronize separately for invariants on objects stored in values if needed.
 
-CHM cung cấp visibility/happens-before cho cập nhật và lần đọc nonnull quan sát mapping tương ứng, **nhưng không biến nhiều lệnh trên value mutable thành một giao dịch**.
+CHM provides visibility/happens-before between updates and non-null reads observing that mapping, **yet does not turn multiple operations on a mutable value into a transaction**.
 
-## 18. Chương trình Java 17: null, thứ tự và Map contract
+## 18. Java 17 program: null, ordering, and the Map contract
 
-Tạo tệp **ConcurrentMapContractDemo.java**:
+Create the file **ConcurrentMapContractDemo.java**:
 
 ~~~java
 import java.util.*;
@@ -536,14 +536,14 @@ public class ConcurrentMapContractDemo {
 }
 ~~~
 
-Lệnh chạy với JDK 17+:
+Run command with JDK 17+:
 
 ~~~bash
 javac ConcurrentMapContractDemo.java
 java ConcurrentMapContractDemo
 ~~~
 
-**Stdout đã kiểm chứng thực tế:**
+**Actually verified stdout:**
 
 ~~~text
 sorted keys: [first, second, third]
@@ -575,11 +575,11 @@ atomic hits: 8000
 mapping count: 1
 ~~~
 
-**Giải thích:** sorted keys có được nhờ sorted(), không phải do CHM. LinkedHashMap duy trì thứ tự chèn nhưng vẫn Map.equals với CHM khi mapping bằng nhau. Các phép null ném NPE. computeIfAbsent callback null không chèn; compute và merge callback null xóa mapping đã có. keySet view hỗ trợ remove nhưng không add mặc định. Weak iterator không báo CME nhưng không được kiểm thử theo số lượng key nhìn thấy. Counter merge tổng 8000 vì 4 worker × 2000 lần, và main đã đợi các Future hoàn tất trước khi đọc.
+**Explanation:** sorted keys come from `sorted()`, not from CHM. `LinkedHashMap` preserves insertion order yet still satisfies `Map.equals` with CHM when mappings match. Null calls throw NPE. `computeIfAbsent` callback returning null does not insert; `compute` and `merge` callbacks returning null remove existing mappings. `keySet` view supports `remove` but not default `add`. The weak iterator raises no CME, yet is not asserted by seen key count. Counter `merge` totals 8000 from 4 workers × 2000 operations, and `main` awaits all Futures before reading.
 
-## 19. Java 8 runnable: LongAdder và keySet(mappedValue)
+## 19. Runnable Java 8: LongAdder and keySet(mappedValue)
 
-Tạo tệp **ConcurrentMapJava8Demo.java**:
+Create the file **ConcurrentMapJava8Demo.java**:
 
 ~~~java
 import java.util.*;
@@ -640,7 +640,7 @@ public class ConcurrentMapJava8Demo {
 }
 ~~~
 
-Lệnh chạy (biên dịch kiểm thử với mục tiêu Java 8):
+Run command (compiled targeting Java 8):
 
 ~~~bash
 javac ConcurrentMapJava8Demo.java
@@ -658,9 +658,9 @@ removed from map: true
 sorted snapshot keys: [a, z]
 ~~~
 
-Chương trình dùng 4 worker × 3000 lần LongAdder.increment. **LongAdder.sum() không phải snapshot nguyên tử trong lúc update**; output xác định ở đây vì main đợi Future.get() của tất cả task. keySet(Boolean.TRUE) cho phép add và ghi TRUE vào map, khác với keySet() mặc định.
+The program uses 4 workers × 3000 `LongAdder.increment` calls. **`LongAdder.sum()` is not an atomic snapshot during updates**; output is deterministic here because `main` waits for `Future.get()` on all tasks. `keySet(Boolean.TRUE)` allows `add` and writes `TRUE` into the map, unlike default `keySet()`.
 
-## 20. Snapshot và export: ordering khác consistency
+## 20. Snapshots and exports: ordering differs from consistency
 
 ~~~java
 Map<String, Integer> sortedCopy = new TreeMap<>(map);
@@ -668,87 +668,87 @@ sortedCopy.forEach((key, value) ->
         System.out.println(key + "=" + value));
 ~~~
 
-Đây là đoạn minh họa trong method, map là Map nguồn.
+This is an illustrative snippet inside a method where `map` is the source `Map`.
 
-**Điều sortedCopy giải quyết:** thứ tự key của dữ liệu đã copy. **Điều nó không tự giải quyết:** nhiều entry được copy có phải một trạng thái giao dịch ở cùng một thời điểm không, nếu writer đang tiếp tục thay đổi map.
+**What `sortedCopy` solves:** key ordering of the copied data. **What it does not automatically solve:** whether the copied entries form a consistent transactional state at a single instant if writers continue modifying the map.
 
-**Map.copyOf(map)** (Java 10+) tạo bản sao unmodifiable theo contract, nhưng không tự dừng writer ở source, không hứa iteration order nhất định và không nhận null key/value.
+**`Map.copyOf(map)`** (Java 10+) creates an unmodifiable copy per contract, yet does not stop writers on the source, promises no specific iteration order, and rejects null keys/values.
 
-Khi cần trạng thái kiểm toán ở một mốc, ứng dụng phải có quiescence, versioned immutable state, transaction database hoặc protocol đồng bộ cụ thể. Đừng gọi copy/sort rồi gọi kết quả là atomic snapshot.
+When an auditable point-in-time state is needed, the application must use quiescence, versioned immutable state, database transactions, or an explicit synchronization protocol. Never call copy/sort and label the result an atomic snapshot.
 
-## 21. Bulk operations và thứ tự xử lý
+## 21. Bulk operations and processing order
 
-CHM cung cấp các bulk operations như **forEach, search và reduce**, kể cả một số overload nhận parallelismThreshold. Tài liệu Oracle nhấn mạnh việc chúng có thể hữu ích với map concurrent, nhưng **không nên phụ thuộc thứ tự phần tử**.
+CHM offers bulk operations such as **forEach, search, and reduce**, including overloads accepting `parallelismThreshold`. Oracle documentation emphasizes they can be useful on concurrent maps, yet **must not depend on element order**.
 
-- Callback của parallel search/reduce không nên dựa trên thứ tự duyệt.
-- Phép kết hợp của reduce nên **associative và commutative** khi muốn kết quả không phụ thuộc cách chia/chạy song song.
-- Search có thể trả một kết quả nonnull tìm thấy, **không phải "phần tử đầu tiên theo key"**.
-- Trong một số function, trả null có nghĩa là không có kết quả/không đưa vào reduce, không có nghĩa map lưu value null.
-- Song song không bảo đảm nhanh hơn với map nhỏ, vì có overhead.
-- Một kết quả tổng hợp khi writer đang update phản ánh các quan sát per-element, thường không phải snapshot atomic toàn map.
+- Parallel search/reduce callbacks must not rely on traversal order.
+- The combining function in `reduce` should be **associative and commutative** when results must not depend on splitting/parallel execution.
+- `search` may return any non-null result found, **not the "first element by key."**
+- In some functions, returning null means no result / exclude from reduction, not that the map stores null values.
+- Parallelism is not guaranteed faster on small maps due to overhead.
+- An aggregated result while writers update reflects per-element observations, typically not a whole-map atomic snapshot.
 
-Nếu muốn tìm top N theo một tiêu chí deterministic, nên định nghĩa comparator rõ và xử lý tập dữ liệu được quan sát theo chính sách snapshot thích hợp.
+If you want top N by a deterministic criterion, define an explicit comparator and process the observed dataset under an appropriate snapshot policy.
 
-## 22. Checklist để tránh lỗi production
+## 22. Checklist to prevent production bugs
 
-**Thứ tự:** bạn có cần insertion-order, sorted key hay chỉ stable display? CHM không tự cung cấp insertion/sorted order. Sort result hoặc dùng ConcurrentSkipListMap/thiết kế thứ tự phù hợp.
+**Ordering:** do you need insertion order, sorted keys, or just stable display? CHM provides neither insertion nor sorted order on its own. Sort results or use `ConcurrentSkipListMap`/proper ordering design.
 
-**Null:** có null input không? Callback compute/merge trả null có đang vô tình xóa mapping hoặc không chèn? Có value nonnull diễn đạt đủ trạng thái nghiệp vụ chưa?
+**Null:** can inputs be null? Do `compute`/`merge` callbacks returning null accidentally remove or fail to insert mappings? Are non-null values expressing all business states clearly?
 
-**Map contract:** key equals/hashCode ổn định chưa? Có so hai Map theo mapping thay vì thứ tự không? Có dùng keySet, values, entrySet như live views và hiểu tác dụng của remove không?
+**Map contract:** are key `equals`/`hashCode` stable? Are two `Map`s compared by mappings rather than order? Are `keySet`, `values`, and `entrySet` treated as live views with awareness of `remove` effects?
 
-**Concurrency:** còn đoạn get rồi put dễ mất cập nhật không? Dùng compute/merge atomic per-key có đúng ngữ nghĩa không? Có nhầm size/isEmpty là tín hiệu worker đã xong? Có thể chờ Future/latch thay cho sleep không?
+**Concurrency:** are there `get`-then-`put` snippets prone to lost updates? Are per-key atomic `compute`/`merge` semantics right? Is `size`/`isEmpty` mistaken for a worker-done signal? Can `Future`/latches replace `sleep`?
 
-**Snapshot:** kết quả copy/sort có được hiểu đúng là dữ liệu quan sát được, không phải transaction? Nếu cần nhất quán nhiều key, đã có cơ chế riêng chưa?
+**Snapshot:** are copy/sort results understood as observed data rather than transactions? If multi-key consistency is required, is a dedicated mechanism in place?
 
-**Value:** nếu value mutable, nó đã an toàn khi nhiều thread cùng mutate chưa? Có cần immutable key/value hoặc một concurrent collection bên trong không?
+**Value:** if values are mutable, are they safe when multiple threads mutate them? Do you need immutable keys/values or an internal concurrent collection?
 
-## 23. Bài tập có đáp án
+## 23. Exercises with answers
 
-**1.** map.put("x",null) với ConcurrentHashMap? — **NullPointerException**.
+**1.** `map.put("x",null)` on `ConcurrentHashMap`? — **`NullPointerException`**.
 
-**2.** map.get("x")==null có phải x→null? — **Không**. Lần đọc không thấy mapping, nhưng writer có thể cập nhật ngay sau.
+**2.** Does `map.get("x")==null` mean `x→null`? — **No**. The read found no mapping, though a writer may update right afterward.
 
-**3.** put("c"),put("a"),put("b") có hứa keySet là c,a,b? — **Không**; phải định nghĩa ordering riêng.
+**3.** Do `put("c")`, `put("a")`, `put("b")` promise `keySet` is `c,a,b`? — **No**; explicit ordering must be defined separately.
 
-**4.** ConcurrentHashMap và LinkedHashMap cùng mapping nhưng hiển thị khác thứ tự có equals? — **Có**, khi mapping bằng nhau và ổn định.
+**4.** Are a `ConcurrentHashMap` and a `LinkedHashMap` with identical mappings but different display order `equals`? — **Yes**, when mappings match and are quiescent.
 
-**5.** computeIfAbsent callback trả null? — **Không chèn mapping**.
+**5.** `computeIfAbsent` callback returns null? — **Inserts no mapping**.
 
-**6.** compute callback trả null ở key có mapping? — **Xóa mapping**.
+**6.** `compute` callback returns null on a key with a mapping? — **Removes the mapping**.
 
-**7.** merge callback trả null khi key đã có? — **Xóa mapping**; khi vắng, merge dùng value đầu vào.
+**7.** `merge` callback returns null when key already exists? — **Removes the mapping**; when absent, `merge` uses the incoming value.
 
-**8.** keySet().add(key) có được? — **Không**, UnsupportedOperationException; keySet(mappedValue) là một view khác.
+**8.** Is `keySet().add(key)` allowed? — **No**, `UnsupportedOperationException`; `keySet(mappedValue)` is a different view.
 
-**9.** Iterator weakly consistent có thấy mọi key mới không? — **Không có cam kết**; nó không phải snapshot.
+**9.** Do weakly consistent iterators see every new key? — **No guarantee**; they are not snapshots.
 
-**10.** map.size()==0 có đủ chứng minh mọi worker xong? — **Không**, phải có completion protocol.
+**10.** Is `map.size()==0` enough to prove all workers finished? — **No**, a completion protocol is required.
 
-**11.** Value ArrayList có tự thread-safe vì nằm trong CHM không? — **Không**.
+**11.** Is an `ArrayList` value automatically thread-safe because it sits inside CHM? — **No**.
 
-**12.** new TreeMap<>(chm) tạo atomic snapshot khi writer còn chạy? — **Không**, chỉ có sorted copy dữ liệu được quan sát.
+**12.** Does `new TreeMap<>(chm)` create an atomic snapshot while writers keep running? — **No**, only a sorted copy of observed data.
 
-**13.** Hai update atomic per-key là transaction hai key? — **Không**, invariant nhiều key cần đồng bộ riêng.
+**13.** Are two per-key atomic updates a two-key transaction? — **No**, multi-key invariants need separate synchronization.
 
-**14.** Vì sao counter bằng 8000? — 4 worker × 2000 merge nguyên tử, rồi main đợi tất cả Future.get() xong mới đọc.
+**14.** Why did the counter equal 8000? — 4 workers × 2000 atomic `merge`s, and `main` awaited all `Future.get()` calls before reading.
 
-## 24. Tổng kết và tài liệu Oracle hiện hành
+## 24. Summary and current Oracle documentation
 
-**10 nguyên tắc:**
+**10 principles:**
 
-1. **ConcurrentHashMap không bảo đảm iteration order** theo chèn, key hoặc hash.
-2. **Không cho null key/value**; get trả null khi lần đọc không nhìn thấy mapping.
-3. **Map.equals/hashCode độc lập thứ tự duyệt**; key cần hashCode/equals ổn định.
-4. **computeIfAbsent trả null không ghi mapping**, còn compute/merge remapping trả null có thể xóa.
-5. **putIfAbsent/compute/merge nguyên tử ở mức key**, không phải transaction nhiều key.
-6. **keySet/values/entrySet là backed views**, không phải bản copy; keySet mặc định remove được, add không được.
-7. **Weakly consistent iterators** không ném CME vì concurrent update nhưng không cung cấp atomic snapshot.
-8. **size/isEmpty/mappingCount** không thay thế coordination giữa workers.
-9. **Sort kết quả** là order của dữ liệu đã thấy, không bảo đảm consistency của toàn map.
-10. **Value mutable cần tự được bảo vệ**; thread-safe map không giải quyết mọi race bên trong value.
+1. **`ConcurrentHashMap` does not guarantee iteration order** by insertion, key, or hash.
+2. **Forbids null keys/values**; `get` returns null when the read finds no mapping.
+3. **`Map.equals/hashCode` are independent of traversal order**; keys need stable `hashCode/equals`.
+4. **`computeIfAbsent` returning null writes no mapping**, whereas `compute`/`merge` remapping returning null can remove mappings.
+5. **`putIfAbsent`/`compute`/`merge` are atomic at the key level**, not multi-key transactions.
+6. **`keySet`/`values`/`entrySet` are backed views**, not copies; default `keySet` allows remove, not add.
+7. **Weakly consistent iterators** do not throw CME on concurrent updates, yet provide no atomic snapshot.
+8. **`size`/`isEmpty`/`mappingCount`** do not replace coordination across workers.
+9. **Sorting results** orders the observed data without guaranteeing whole-map consistency.
+10. **Mutable values must protect themselves**; a thread-safe map does not resolve races inside values.
 
-**Tài liệu chính thức Java SE 25 đang được hỗ trợ:**
+**Official Java SE 25 documentation currently supported:**
 
 - ConcurrentHashMap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html
 - ConcurrentMap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html
@@ -758,4 +758,4 @@ Nếu muốn tìm top N theo một tiêu chí deterministic, nên định nghĩa
 - ConcurrentSkipListMap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html
 - LongAdder: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html
 
-**Phiên bản:** CHM đã có từ trước Java 8, nhưng mọi method được học ở bài đều vẫn còn áp dụng. Ví dụ chính được chạy trên Java 17; ví dụ thứ hai đã biên dịch với target Java 8. Map.copyOf được nêu có đánh dấu Java 10+, không nhầm với Java 8.
+**Version:** CHM has existed since before Java 8, yet every method covered in this lesson still applies. The main example ran on Java 17; the second example compiled targeting Java 8. `Map.copyOf` mentioned is marked Java 10+, not to be confused with Java 8.

@@ -1,30 +1,30 @@
-# Đóng gói ứng dụng desktop bằng jpackage trong Java 27
+# Packaging Desktop Applications with jpackage in Java 27
 
-Ứng dụng Java desktop có thể chạy trong IDE nhưng chưa tiện phân phối cho người dùng cuối. Người dùng thường cần **launcher**, biểu tượng, bộ cài đặt có thể gỡ bỏ và một **Java runtime đi kèm**, thay vì phải cài JDK rồi chạy lệnh `java -jar`.
+A desktop Java application may run fine inside an IDE yet still be inconvenient to distribute to end users. Users typically expect a **launcher**, an icon, an uninstallable installer, and a **bundled Java runtime**, rather than having to install a JDK and run `java -jar`.
 
-`jpackage` là công cụ chính thức trong JDK 27 để tạo **application image** và **native installer** từ ứng dụng non-modular (JAR/class path) hoặc modular (JPMS). Công cụ này là tính năng ổn định từ JDK 16, không cần `--enable-preview`. Bài thuộc chương **Đóng gói và triển khai** của module **JAVA_VERSION_JAVA27**, tập trung vào cách làm hiện hành.
+`jpackage` is the official tool in JDK 27 for creating an **application image** and **native installer** from either a non-modular (JAR/classpath) or modular (JPMS) application. The tool has been a stable feature since JDK 16 and does not require `--enable-preview`. This lesson belongs to the **Packaging and Deployment** chapter of the **JAVA_VERSION_JAVA27** module and focuses on current best practices.
 
-> **jpackage không tự biên dịch mã Java thành native machine code.** Launcher của bộ cài là chương trình native theo OS, còn ứng dụng Java vẫn được thực thi trên JVM trong runtime được đóng kèm.
+> **`jpackage` does not compile Java code into native machine code.** The installer's launcher is an OS-native executable, while the Java application still runs on the JVM inside the bundled runtime.
 
-## 1. JAR, application image và installer
+## 1. JAR, Application Image, and Installer
 
-| Hiện vật | Bên trong | Mục đích |
+| Artifact | Inside | Purpose |
 | --- | --- | --- |
-| **JAR** | Bytecode, tài nguyên, manifest; có thể cần dependency JAR khác | Chạy bằng Java launcher trong môi trường có runtime |
-| **Application image** | Native launcher, application JAR/modules, Java runtime | Kiểm thử bản phân phối trước khi tạo bộ cài |
-| **Installer** | Gói cài đặt từ image theo chuẩn hệ điều hành | Trải nghiệm cài/gỡ, shortcut, metadata nâng cấp |
+| **JAR** | Bytecode, resources, manifest; may require other dependency JARs | Run via the Java launcher in an environment with an existing runtime |
+| **Application image** | Native launcher, application JAR/modules, Java runtime | Test the distribution bundle before creating an installer |
+| **Installer** | OS-standard installation package built from the image | Install/uninstall experience, shortcuts, upgrade metadata |
 
 ```text
 Source + dependencies
        |
   javac / Gradle / Maven
        |
-   JAR hoặc modules
+   JAR or modules
        |
      jpackage
        |
-  jlink tự tạo runtime
-     HOẶC --runtime-image
+  jlink auto-creates runtime
+     OR --runtime-image
        |
   app-image (launcher + JVM + app)
        |
@@ -32,35 +32,35 @@ Source + dependencies
        |
   Windows / macOS / Linux installer
        |
-  ký số, kiểm thử cài-gỡ, phát hành
+  code signing, install/uninstall test, release
 ```
 
-**Không dùng jpackage để thay bước build source.** Trước tiên cần có JAR/modular JAR và toàn bộ runtime dependencies.
+**Do not use `jpackage` to replace the source build step.** First, you must produce the JAR/modular JAR and gather all runtime dependencies.
 
-### 1.1. Công cụ nào làm việc gì?
+### 1.1. Which Tool Does What?
 
-| Công cụ | Việc chính | Không tự làm |
+| Tool | Primary Job | Does Not Automatically Do |
 | --- | --- | --- |
-| `javac` | Biên dịch source ra class | Không tạo installer |
-| `jar` | Tạo JAR, manifest `Main-Class` | Không bundle runtime |
-| `jdeps` | Phân tích class/module dependencies | Không tìm hết reflection và provider tải động |
-| `jlink` | Tạo runtime image theo module graph | Không tạo installer desktop |
-| `jpackage` | Tạo image/launcher/installer theo OS | Không cross-package qua OS |
-| Gradle/Maven | Build, test và staging dependencies | Không thay smoke test package thực tế |
+| `javac` | Compiles source into class files | Does not create installers |
+| `jar` | Creates JARs, `Main-Class` manifest | Does not bundle a runtime |
+| `jdeps` | Analyzes class/module dependencies | Does not find all reflection or dynamically loaded providers |
+| `jlink` | Creates a runtime image from a module graph | Does not create desktop installers |
+| `jpackage` | Creates OS-specific image/launcher/installer | Does not cross-package across OSes |
+| Gradle/Maven | Builds, tests, and stages dependencies | Does not replace smoke testing the actual package |
 
-## 2. Nền tảng, định dạng và công cụ cần có
+## 2. Platforms, Formats, and Required Tools
 
-Theo tài liệu **Oracle Java SE 27**, `jpackage` phải tạo native package trên **nền tảng mà package sẽ chạy**.
+According to the **Oracle Java SE 27** documentation, `jpackage` must build native packages on the **platform where the package will run**.
 
-| Máy build | `--type` installer | `--type app-image` | Điều kiện bổ sung |
+| Build Machine | Installer `--type` | `--type app-image` | Additional Requirements |
 | --- | --- | --- | --- |
-| Windows | `exe`, `msi` | Thư mục chứa launcher `.exe` | WiX Toolset 3.0 trở lên theo hướng dẫn Oracle |
-| macOS | `dmg`, `pkg` | Bundle `.app` | Xcode CLI tools cho một số tác vụ icon/signing; certificate hợp lệ nếu ký |
-| Linux | `deb`, `rpm` | Thư mục có launcher trong `bin/` | `rpm-build` hoặc `fakeroot` tùy distro/loại gói |
+| Windows | `exe`, `msi` | Directory containing `.exe` launcher | WiX Toolset 3.0 or later per Oracle guidelines |
+| macOS | `dmg`, `pkg` | `.app` bundle | Xcode CLI tools for certain icon/signing tasks; valid certificate if signing |
+| Linux | `deb`, `rpm` | Directory with launcher in `bin/` | `rpm-build` or `fakeroot` depending on distro/package type |
 
-**Không thể** chạy `jpackage --type msi` trên Linux rồi kỳ vọng có MSI hợp lệ, hoặc đóng runtime Windows vào macOS app bundle. Phân phối nhiều OS và kiến trúc (x64/ARM64) cần những runner tương ứng.
+You **cannot** run `jpackage --type msi` on Linux and expect a valid MSI, nor package a Windows runtime inside a macOS app bundle. Distributing across multiple OSes and architectures (x64/ARM64) requires corresponding build runners.
 
-Kiểm tra công cụ đang dùng:
+Check the tools in use:
 
 ```text
 java -version
@@ -70,11 +70,11 @@ jpackage --version
 jpackage --help
 ```
 
-`--help` cho danh sách tùy chọn theo đúng **OS hiện tại**. Lệnh `java -version` trong shell chưa chắc mô tả JDK mà Gradle/Maven/CI chọn để đóng gói; cần ghim JDK của packaging job và xác minh riêng.
+`--help` lists options for the **current OS**. Running `java -version` in your shell does not necessarily reflect the JDK chosen by Gradle/Maven/CI for packaging; pin the packaging job's JDK and verify it separately.
 
-## 3. Ví dụ DeskNotes: một ứng dụng Swing độc lập
+## 3. DeskNotes Example: A Standalone Swing Application
 
-Ta dùng **Swing** từ module `java.desktop` của Java 27, không thêm thư viện ngoài. Ứng dụng có ô ghi chú và nút Lưu. Cấu trúc minh họa:
+We use **Swing** from Java 27's `java.desktop` module without external libraries. The application has a note text area and a Save button. Illustrative layout:
 
 ```text
 desktop-demo/
@@ -86,9 +86,9 @@ desktop-demo/
     installers/
 ```
 
-### 3.1. Mã nguồn đầy đủ
+### 3.1. Complete Source Code
 
-Lưu ở `src/com/example/desknote/DeskNotes.java`:
+Save at `src/com/example/desknote/DeskNotes.java`:
 
 ```java
 package com.example.desknote;
@@ -123,22 +123,22 @@ public final class DeskNotes {
         JScrollPane scroll = new JScrollPane(editor);
         scroll.setPreferredSize(new Dimension(480, 280));
 
-        // Nơi lưu chỉ nhằm minh họa, không phải vị trí chuẩn mọi OS.
+        // Storage path is for demonstration only, not standard across all OSes.
         Path userData = Path.of(
                 System.getProperty("user.home"), ".desknotes-demo");
         Path noteFile = userData.resolve("note.txt");
 
-        JButton save = new JButton("Lưu ghi chú");
+        JButton save = new JButton("Save Note");
         save.addActionListener(event -> {
             try {
                 Files.createDirectories(userData);
                 Files.writeString(
                     noteFile, editor.getText(), StandardCharsets.UTF_8);
-                JOptionPane.showMessageDialog(frame, "Đã lưu ghi chú");
+                JOptionPane.showMessageDialog(frame, "Note saved");
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(
-                    frame, "Lỗi lưu: " + ex.getMessage(),
-                    "Lỗi", JOptionPane.ERROR_MESSAGE);
+                    frame, "Save error: " + ex.getMessage(),
+                    "Error", JOptionPane.ERROR_MESSAGE);
             }
         });
 
@@ -153,16 +153,16 @@ public final class DeskNotes {
 }
 ```
 
-**Ý nghĩa:**
+**Significance:**
 
-- `SwingUtilities.invokeLater` giúp tạo UI trên Event Dispatch Thread.
-- Lưu dữ liệu dưới thư mục người dùng, **không ghi vào thư mục cài đặt** như `Program Files` hoặc `/opt`, nơi app có thể không có quyền ghi.
-- `.desknotes-demo` chỉ là vị trí demo; ứng dụng production nên dùng thư mục application data chuẩn từng OS và thêm chính sách backup/quyền.
-- I/O đang nằm trên UI thread để ví dụ ngắn. Với tác vụ chậm, chuyển sang background worker để không làm treo UI.
+- `SwingUtilities.invokeLater` creates the UI on the Event Dispatch Thread.
+- Data is stored under the user's home directory, **not written to the installation directory** such as `Program Files` or `/opt`, where the app may lack write permissions.
+- `.desknotes-demo` is just a demo location; production apps should use the standard OS application data directory and include backup and permission policies.
+- I/O runs on the UI thread to keep the example short. For slow tasks, offload to a background worker to avoid freezing the UI.
 
-### 3.2. Biên dịch và tạo executable JAR
+### 3.2. Compiling and Creating an Executable JAR
 
-Ví dụ trong **shell Linux/macOS** tại thư mục `desktop-demo`:
+Example in a **Linux/macOS shell** inside `desktop-demo`:
 
 ```sh
 mkdir -p build/classes build/input build/dist build/installers
@@ -173,7 +173,7 @@ jar --create --file build/input/DeskNotes.jar \
   --main-class com.example.desknote.DeskNotes -C build/classes .
 ```
 
-Trên **Windows PowerShell** có thể dùng lệnh một dòng, không cần ký tự nối dòng:
+On **Windows PowerShell**, you can use single-line commands without line-continuation characters:
 
 ```powershell
 New-Item -ItemType Directory -Force build/classes,build/input,build/dist,build/installers | Out-Null
@@ -181,36 +181,36 @@ javac --release 27 -d build/classes src/com/example/desknote/DeskNotes.java
 jar --create --file build/input/DeskNotes.jar --main-class com.example.desknote.DeskNotes -C build/classes .
 ```
 
-Kiểm thử JAR trước khi đóng gói:
+Test the JAR before packaging:
 
 ```text
 java -jar build/input/DeskNotes.jar
 ```
 
-Chạy trên máy có giao diện desktop. Nếu source cần hỗ trợ Java cũ hơn, `javac` của JDK 27 có thể dùng `--release` phù hợp, **nhưng** runtime được bundle bởi jpackage là vấn đề riêng. Đừng nhầm target bytecode với JDK dùng để đóng gói.
+Run on a machine with a desktop GUI. If the source needs to support older Java versions, JDK 27's `javac` can use an appropriate `--release`, **however** the runtime bundled by `jpackage` is a separate matter. Do not confuse the target bytecode level with the JDK used for packaging.
 
-## 4. Bước đầu tiên của jpackage: tạo app-image
+## 4. First Step of jpackage: Creating an app-image
 
-Từ thư mục chứa `build/input/DeskNotes.jar`, gọi **trên OS đích**:
+From the directory containing `build/input/DeskNotes.jar`, invoke **on the target OS**:
 
 ```text
 jpackage --type app-image --name DeskNotes --app-version 1.0.0 --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --dest build/dist
 ```
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--type app-image` | Tạo image, chưa tạo installer |
-| `--name` | Tên app và launcher |
-| `--app-version` | Version trong metadata |
-| `--input` | Thư mục chứa JAR và các files cần phân phối |
-| `--main-jar` | JAR chính, tên tương đối với `--input` |
-| `--main-class` | Main class, có thể bỏ khi manifest khai báo đúng |
-| `--dest` | Nơi ghi kết quả |
-| `--verbose` | Chế độ diagnostic khi cần kiểm tra lỗi |
+| `--type app-image` | Creates an image, without creating an installer yet |
+| `--name` | Application and launcher name |
+| `--app-version` | Version stored in metadata |
+| `--input` | Directory containing JARs and files to distribute |
+| `--main-jar` | Primary JAR, relative to `--input` |
+| `--main-class` | Main class; can be omitted if properly declared in the manifest |
+| `--dest` | Destination directory for output |
+| `--verbose` | Diagnostic mode for troubleshooting errors |
 
-`--input` có thể mang theo **mọi file trong thư mục**; không copy thư mục build tạp chứa file tạm, credentials hoặc test-only dependencies vào input.
+`--input` can sweep in **every file inside that directory**; do not copy cluttered build directories containing temporary files, credentials, or test-only dependencies into the input directory.
 
-### 4.1. Cấu trúc image điển hình
+### 4.1. Typical Image Structure
 
 **Windows:**
 
@@ -245,78 +245,78 @@ build/dist/DeskNotes.app/
     runtime/
 ```
 
-Đường dẫn bên trong image chỉ minh họa theo cấu trúc phổ biến của Oracle. Chi tiết file cấu hình có thể thay đổi theo implementation, không nên hard-code thành API của ứng dụng.
+Internal image paths reflect common Oracle layouts. Config file details can vary across implementations and should not be hardcoded as an application API.
 
-### 4.2. Smoke test trước bộ cài
+### 4.2. Smoke Testing Before Creating the Installer
 
-- **Windows**: chạy `build\dist\DeskNotes\DeskNotes.exe`.
-- **Linux**: chạy `build/dist/DeskNotes/bin/DeskNotes`.
-- **macOS**: mở `build/dist/DeskNotes.app` hoặc launcher trong bundle.
+- **Windows**: run `build\dist\DeskNotes\DeskNotes.exe`.
+- **Linux**: run `build/dist/DeskNotes/bin/DeskNotes`.
+- **macOS**: open `build/dist/DeskNotes.app` or the launcher inside the bundle.
 
-Kiểm tra cửa sổ GUI mở, nút Lưu hoạt động, file ghi chú nằm trong vùng dữ liệu người dùng và ứng dụng khởi chạy được **không cần cài JDK toàn cục**. Trong Linux CI headless cần môi trường desktop/display phù hợp mới chạy smoke test Swing được.
+Verify that the GUI window opens, the Save button works, the note file lands in user data, and the application launches **without needing a global JDK installed**. In headless Linux CI, an appropriate desktop/display environment is required to run Swing smoke tests.
 
-## 5. Tạo installer native từ image đã kiểm thử
+## 5. Creating a Native Installer from a Tested Image
 
-Có thể tạo native installer từ `--app-image`:
+You can build a native installer from `--app-image`:
 
 ```text
-# Chạy chỉ trên Windows có WiX
+# Run only on Windows with WiX
 jpackage --type msi --name DeskNotes --app-image build/dist/DeskNotes --dest build/installers
 
-# Chạy chỉ trên macOS
+# Run only on macOS
 jpackage --type dmg --name DeskNotes --app-image build/dist/DeskNotes.app --dest build/installers
 
-# Chạy chỉ trên Linux có công cụ DEB
+# Run only on Linux with DEB tooling
 jpackage --type deb --name DeskNotes --app-image build/dist/DeskNotes --dest build/installers
 ```
 
-Đây là **ba phương án độc lập**. Windows cũng hỗ trợ `exe`, macOS hỗ trợ `pkg` và Linux RPM-based hỗ trợ `rpm`.
+These are **three independent options**. Windows also supports `exe`, macOS supports `pkg`, and RPM-based Linux supports `rpm`.
 
-Có thể tạo installer trực tiếp từ JAR, ví dụ **trên Windows**:
+You can also create an installer directly from a JAR, for example **on Windows**:
 
 ```text
 jpackage --type exe --name DeskNotes --app-version 1.0.0 --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --dest build/installers --win-menu --win-shortcut
 ```
 
-Nếu không đặt `--type`, jpackage chọn định dạng mặc định phụ thuộc hệ điều hành, ví dụ Windows thường là `exe` và macOS là `dmg`. **CI nên luôn chỉ định tường minh định dạng, tên, version và output** để tránh sai khác môi trường.
+If `--type` is omitted, `jpackage` picks an OS-dependent default format—for example `exe` on Windows and `dmg` on macOS. **CI should always specify format, name, version, and output explicitly** to prevent environment drift.
 
-App-image có thể chạy trực tiếp nhưng không tự bảo đảm chức năng installer như nâng cấp, shortcut, cài/gỡ hoặc code signing. Vì vậy, kiểm thử image **chưa đủ** để xác nhận bộ cài thành công.
+An app-image can run directly, yet does not guarantee installer features like upgrades, shortcuts, install/uninstall, or code signing. Therefore, testing the image alone is **insufficient** to verify the installer succeeds.
 
-## 6. Metadata, icon và tùy chọn cài đặt
+## 6. Metadata, Icons, and Installation Options
 
-Ví dụ dành riêng Windows, giả định có file `branding/DeskNotes.ico`:
+Windows-specific example, assuming `branding/DeskNotes.ico` exists:
 
 ```text
-jpackage --type msi --name DeskNotes --app-version 1.2.0 --vendor "Example Studio" --description "Ứng dụng ghi chú" --icon branding/DeskNotes.ico --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --dest build/installers --win-menu --win-shortcut
+jpackage --type msi --name DeskNotes --app-version 1.2.0 --vendor "Example Studio" --description "Note-taking application" --icon branding/DeskNotes.ico --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --dest build/installers --win-menu --win-shortcut
 ```
 
-Các định dạng icon thông dụng:
+Common icon formats:
 
-| OS | Định dạng icon | Lưu ý |
+| OS | Icon Format | Notes |
 | --- | --- | --- |
-| Windows | `.ico` | Hỗ trợ nhiều kích cỡ |
-| macOS | `.icns` | Phù hợp ứng dụng `.app` |
+| Windows | `.ico` | Supports multiple resolutions |
+| macOS | `.icns` | Suitable for `.app` applications |
 | Linux | `.png` | Desktop launcher/shortcut |
 
-`--icon` không tự chuyển SVG tùy ý thành icon chuẩn mọi OS.
+`--icon` does not automatically convert arbitrary SVGs into standard OS icons.
 
-| Option | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| `--license-file` | Tệp giấy phép cho bộ cài theo khả năng từng platform |
-| `--install-dir` | Vị trí/nhánh cài đặt theo semantics OS |
-| `--win-menu`, `--win-shortcut` | Tích hợp Start Menu, desktop shortcut |
-| `--win-per-user-install` | Cài đặt cấp user trên Windows |
-| `--win-dir-chooser` | Chọn thư mục cài khi installer hỗ trợ |
-| `--linux-shortcut` | Tạo desktop shortcut trên Linux |
-| `--mac-package-identifier` | Bundle identity, ví dụ `com.example.desknote` |
-| `--mac-package-name` | Tên ứng dụng trên macOS |
-| `--app-version` | Version của application/package |
+| `--license-file` | License file for the installer per platform capabilities |
+| `--install-dir` | Install location/subpath following OS semantics |
+| `--win-menu`, `--win-shortcut` | Start Menu integration, desktop shortcut |
+| `--win-per-user-install` | Per-user installation on Windows |
+| `--win-dir-chooser` | Allows choosing install directory when supported by installer |
+| `--linux-shortcut` | Creates a desktop shortcut on Linux |
+| `--mac-package-identifier` | Bundle identity, e.g., `com.example.desknote` |
+| `--mac-package-name` | Application name on macOS |
+| `--app-version` | Application/package version |
 
-Không copy option chỉ có trên Windows sang Linux/macOS. Khi dùng một app-image có sẵn, một số metadata/launcher option phải được quyết định **ngay lúc tạo image**, không phải sửa tùy ý ở giai đoạn installer.
+Do not copy Windows-only options to Linux/macOS. When using a pre-built app-image, certain metadata and launcher options must be decided **at image creation time**, rather than altered arbitrarily at the installer stage.
 
-### 6.1. File association
+### 6.1. File Associations
 
-Nếu app mở file `.dnote`, tạo `file-association.properties`:
+If the app opens `.dnote` files, create `file-association.properties`:
 
 ```properties
 extension=dnote
@@ -324,23 +324,23 @@ mime-type=application/x-desknotes
 description=DeskNotes Document
 ```
 
-Khi tạo installer, thêm:
+When creating the installer, add:
 
 ```text
 --file-associations file-association.properties
 ```
 
-Property được hỗ trợ gồm `extension`, `mime-type`, `description` và `icon`. Association chỉ đưa đường dẫn file tới launcher; ứng dụng còn phải xử lý input trong `main(String[] args)`, kiểm tra quyền truy cập, kích thước file và path traversal.
+Supported properties include `extension`, `mime-type`, `description`, and `icon`. File association only passes the file path to the launcher; the application must still handle the input in `main(String[] args)`, check access permissions, file size, and path traversal.
 
-### 6.2. JVM options và launcher phụ
+### 6.2. JVM Options and Additional Launchers
 
-`--java-options` truyền tham số cho JVM; `--arguments` truyền tham số cho main class. Ví dụ:
+`--java-options` passes arguments to the JVM; `--arguments` passes arguments to the main class. Example:
 
 ```text
 jpackage --type app-image --name DeskNotes --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --java-options "-Ddesknotes.mode=desktop" --dest build/dist
 ```
 
-Để thêm launcher phụ, có thể tạo file `diagnostics.properties`:
+To add a secondary launcher, create `diagnostics.properties`:
 
 ```properties
 main-jar=DeskNotes.jar
@@ -349,55 +349,55 @@ description=Diagnostic launcher
 java-options=-Ddesknotes.diagnostic=true
 ```
 
-Rồi dùng:
+Then pass:
 
 ```text
 --add-launcher DeskNotesDiagnostics=diagnostics.properties
 ```
 
-Đây là ví dụ cấu hình: bản DeskNotes chưa xử lý diagnostic property. **Không lưu password/token/API key** trong launcher config, vì các giá trị có thể bị đọc từ package.
+This is a configuration example: the DeskNotes code does not yet handle the diagnostic property. **Never store passwords, tokens, or API keys** in launcher configs, as those values can be read directly from the package.
 
-## 7. jlink và runtime đi kèm
+## 7. jlink and the Bundled Runtime
 
-Nếu không có `--runtime-image`, jpackage sử dụng `jlink` tạo runtime. Runtime mặc định thường bỏ những thành phần của **developer JDK** như một số command, debug symbols, man pages và header files.
+If `--runtime-image` is omitted, `jpackage` invokes `jlink` to create the runtime. The default runtime usually omits **developer JDK** components such as certain commands, debug symbols, man pages, and header files.
 
-### 7.1. Tự dựng runtime cho Swing
+### 7.1. Building a Custom Runtime for Swing
 
-Từ JDK 27 đang chạy trên OS mục tiêu:
+From JDK 27 running on the target OS:
 
 ```text
 jlink --add-modules java.desktop --strip-debug --no-header-files --no-man-pages --output build/desknote-runtime
 ```
 
-Sau đó dùng:
+Then pass it:
 
 ```text
 jpackage --type app-image --name DeskNotes --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --runtime-image build/desknote-runtime --dest build/dist
 ```
 
-Module `java.desktop` kéo theo những module phụ thuộc theo module graph. Nhưng **ứng dụng thật** có thể cần module/provider tải động, không suy ra rằng runtime tối giản chỉ có module được phát hiện qua static analysis là đã đủ.
+The `java.desktop` module pulls in its dependent modules along the module graph. However, a **real application** may require dynamically loaded modules or providers; do not assume a minimal runtime containing only modules detected via static analysis is sufficient.
 
-Để phân tích:
+To analyze dependencies:
 
 ```text
 jdeps --print-module-deps build/input/DeskNotes.jar
 ```
 
-`jdeps` không bảo đảm tìm hết module dùng qua `ServiceLoader`, reflection hoặc native integration. Test image trên các luồng nghiệp vụ đại diện trước khi quyết định runtime cuối.
+`jdeps` is not guaranteed to detect every module used via `ServiceLoader`, reflection, or native integration. Test the image across representative business flows before finalizing the runtime.
 
-### 7.2. JDK 25+ thay đổi service binding
+### 7.2. JDK 25+ Changes to Service Binding
 
-Trong Java 27, `jpackage` **không tự đưa service bindings** vào runtime từ JDK 25 trở đi. Nếu thật sự cần service provider modules, có thể thêm `--bind-services` bằng `--jlink-options`:
+In Java 27, `jpackage` **no longer includes service bindings automatically** in the runtime as of JDK 25+. If you genuinely need service provider modules, you can add `--bind-services` via `--jlink-options`:
 
 ```text
 jpackage --type app-image --name DeskNotes --input build/input --main-jar DeskNotes.jar --main-class com.example.desknote.DeskNotes --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services" --dest build/dist
 ```
 
-Khi tự khai báo `--jlink-options`, hãy liệt kê **các tùy chọn strip còn muốn dùng**; không tự giả định default vẫn được cộng lại. `--bind-services` có thể thêm provider modules và tăng kích thước runtime, chỉ bật khi cần thiết.
+When specifying `--jlink-options` yourself, list **all strip options you still want applied**; do not assume the defaults are automatically appended. `--bind-services` can add provider modules and increase runtime size, so enable it only when needed.
 
-## 8. Ứng dụng modular theo JPMS
+## 8. Modular Applications with JPMS
 
-Nếu dự án dùng `module-info.java`:
+If the project uses `module-info.java`:
 
 ```java
 module com.example.desknote {
@@ -405,26 +405,26 @@ module com.example.desknote {
 }
 ```
 
-Với **modular JAR đã được build** trong `build/mods`:
+With **modular JARs already built** in `build/mods`:
 
 ```text
 jpackage --type app-image --name DeskNotes --module-path build/mods --module com.example.desknote/com.example.desknote.DeskNotes --dest build/dist
 ```
 
-Lệnh này áp dụng cho artifact modular; phần 3 tạo non-modular JAR nên không trực tiếp dùng chung. Khác biệt chính:
+This command applies to modular artifacts; Section 3 created a non-modular JAR and therefore cannot use this directly. Main differences:
 
 | Non-modular | Modular |
 | --- | --- |
-| `--input` và `--main-jar` | `--module-path` và `--module` |
-| `--main-class` khi cần | `--module moduleName[/mainClass]` |
-| Class path | Module graph JPMS |
-| Runtime default cho classpath app | Runtime theo module dependencies |
+| `--input` and `--main-jar` | `--module-path` and `--module` |
+| `--main-class` when needed | `--module moduleName[/mainClass]` |
+| Class path | JPMS module graph |
+| Default runtime for classpath app | Runtime based on module dependencies |
 
-Không được kết hợp `--main-jar` với `--module`. Danh sách đường dẫn trong `--module-path` dùng phân cách theo OS (`:` trên Unix, `;` trên Windows).
+You cannot combine `--main-jar` with `--module`. Path entries in `--module-path` use the OS separator (`:` on Unix, `;` on Windows).
 
-## 9. Runtime dependencies và tài nguyên
+## 9. Runtime Dependencies and Resources
 
-`jpackage` **không tự tải thư viện Gradle/Maven** chỉ vì chúng được khai báo trong build files. Nếu ứng dụng dùng thư viện ngoài, staging input phải chứa đủ JARs/files cần cho runtime:
+`jpackage` **does not download Gradle/Maven libraries** just because they are declared in build files. If the app uses external libraries, input staging must include all JARs and files required at runtime:
 
 ```text
 build/input/
@@ -435,57 +435,57 @@ build/input/
     app.png
 ```
 
-IDE có thể chạy nhờ classpath tự động thêm dependency, trong khi app-image thiếu JAR dẫn tới `ClassNotFoundException` hoặc `NoClassDefFoundError`. Dùng build task để tạo distribution input **sạch, đúng runtime classpath**, không copy lẫn test dependencies hoặc secrets.
+An IDE may run by automatically adding dependencies to the classpath, whereas an app-image missing a JAR throws `ClassNotFoundException` or `NoClassDefFoundError`. Use a build task to assemble a **clean distribution input with the exact runtime classpath**, avoiding test dependencies or secrets.
 
-Không dựa vào current working directory `"."` khi ứng dụng được khởi động từ Start Menu/icon. Dùng resource loading qua `getResourceAsStream` cho assets trong JAR, và **application data directory** của OS cho settings, cache, local database và log.
+Do not rely on the current working directory `"."` when the app is launched from the Start Menu or a desktop icon. Load JAR-bundled assets via `getResourceAsStream`, and use the OS's **application data directory** for settings, caches, local databases, and logs.
 
-## 10. JavaFX và native libraries
+## 10. JavaFX and Native Libraries
 
-`jpackage` cũng đóng gói được JavaFX, nhưng **JavaFX không được bundle sẵn trong JDK 27**. Ứng dụng JavaFX cần các JavaFX modules/JARs và **native libraries phù hợp với OS/CPU**. Các chương trình Swing/AWT sử dụng `java.desktop` sẵn trong Java SE, nhưng vẫn phải kiểm tra display, font và đồ họa trên máy đích.
+`jpackage` can also package JavaFX, but **JavaFX is not bundled with JDK 27**. JavaFX apps require JavaFX modules/JARs and **native libraries matching the OS and CPU**. Swing/AWT programs use `java.desktop` built into Java SE, yet must still be tested for display, fonts, and graphics on target machines.
 
-| Loại ứng dụng | Cần đóng gói/kiểm tra |
+| Application Type | Must Package/Verify |
 | --- | --- |
-| Swing/AWT | `java.desktop`, font, icon, graphics, desktop environment |
-| JavaFX | JavaFX modules, dependencies, thư viện native theo OS/architecture |
-| JNI/JNA | `.dll`, `.so`, `.dylib`, khả năng load, hệ điều hành và kiến trúc |
-| Embedded browser/media | Runtime/native engine, codec, GPU và giấy phép |
-| Custom fonts/assets | Resource files và giấy phép sử dụng |
+| Swing/AWT | `java.desktop`, fonts, icons, graphics, desktop environment |
+| JavaFX | JavaFX modules, dependencies, OS/architecture-specific native libraries |
+| JNI/JNA | `.dll`, `.so`, `.dylib`, loadability, OS and architecture |
+| Embedded browser/media | Runtime/native engine, codecs, GPU, and licensing |
+| Custom fonts/assets | Resource files and usage licenses |
 
-**Không** chỉ copy một thư viện JavaFX dành cho Windows vào app-image Linux. Kể cả classpath hợp lệ, launcher có thể lỗi `UnsatisfiedLinkError` hoặc lỗi khởi tạo GUI do thiếu thư viện native.
+**Never** copy a Windows JavaFX library into a Linux app-image. Even with a valid classpath, the launcher can fail with `UnsatisfiedLinkError` or GUI initialization errors due to missing native libraries.
 
-### 10.1. Kiểm thử runtime tối giản
+### 10.1. Testing a Minimal Runtime
 
-Khi dùng `jdeps`/`jlink`:
+When using `jdeps`/`jlink`:
 
-1. Chạy **launcher từ image** thay vì chỉ chạy JAR trên JDK đầy đủ.
-2. Thử cả các tính năng ít gặp: in ấn, export, TLS, font, locale và mở file.
-3. Kiểm tra exception liên quan thiếu module/provider hoặc thư viện native.
-4. Thêm modules hoặc `--bind-services` khi có bằng chứng cần thiết.
-5. Đo lại kích thước và thời gian khởi động, không giảm runtime tới mức hỏng tính năng.
+1. Run the **launcher from the image** rather than only running the JAR on a full JDK.
+2. Exercise less-common features as well: printing, exporting, TLS, fonts, locales, and opening files.
+3. Check for exceptions related to missing modules/providers or native libraries.
+4. Add modules or `--bind-services` when evidence shows they are needed.
+5. Re-measure size and startup time; do not shrink the runtime to the point of breaking features.
 
-## 11. Chẩn đoán launcher và lỗi startup
+## 11. Diagnosing Launchers and Startup Failures
 
-Nếu ứng dụng chạy trong IDE nhưng không chạy khi click icon, có thể vì **entry point**, dependencies, working directory, custom runtime, native libraries hoặc chính sách bảo mật của OS.
+If the app runs in the IDE but fails when clicking its icon, the cause may be the **entry point**, dependencies, working directory, custom runtime, native libraries, or OS security policies.
 
-### 11.1. Chạy launcher trong terminal
+### 11.1. Running the Launcher in a Terminal
 
-- Windows: chạy file `DeskNotes.exe` trong terminal; với build chẩn đoán có thể dùng `--win-console` để mở console. Flag này **chỉ dành cho Windows**.
-- Linux: chạy launcher trong thư mục `bin` để xem stderr/log.
-- macOS: chạy launcher trong `Contents/MacOS` hoặc mở bundle, kiểm tra logs, Gatekeeper và code signature.
+- Windows: run `DeskNotes.exe` in a terminal; for diagnostic builds, `--win-console` can open a console. This flag is **Windows-only**.
+- Linux: run the launcher inside `bin` to observe stderr/logs.
+- macOS: run the launcher inside `Contents/MacOS` or open the bundle, checking logs, Gatekeeper, and code signatures.
 
-`--win-console` không phải flag dùng chung trên macOS/Linux; cũng không nên để console chẩn đoán hiện với mọi người dùng nếu ứng dụng là GUI thông thường.
+`--win-console` is not a cross-platform flag for macOS/Linux; nor should a diagnostic console pop up for end users in a standard GUI app.
 
-### 11.2. Đừng ghi log vào thư mục cài đặt
+### 11.2. Do Not Write Logs to the Installation Directory
 
-Ứng dụng phải dùng một thư mục log **có quyền ghi cho người dùng**, không giả định có quyền ghi ở `Program Files`, `/Applications` hay `/opt`. Giới hạn file log và giữ nội dung không có secret. Với lỗi UI, hiển thị thông báo ngắn gọn, còn stack trace được ghi có redaction nếu policy cho phép.
+The application must use a **user-writable log directory**, never assuming write permissions in `Program Files`, `/Applications`, or `/opt`. Rotate/bound log files and keep their contents free of secrets. For UI errors, show a concise message while writing stack traces with redaction if policy permits.
 
-**Không** nhúng password, API key hoặc signing credentials vào `--java-options` hoặc launcher config; những giá trị này có thể đọc được từ package.
+**Never** embed passwords, API keys, or signing credentials in `--java-options` or launcher configs; those values can be extracted from the package.
 
-## 12. Ký số và phát hành đáng tin cậy
+## 12. Code Signing and Trusted Distribution
 
 ### 12.1. macOS
 
-Trên macOS, `jpackage` hỗ trợ các option:
+On macOS, `jpackage` supports:
 
 ```text
 --mac-sign
@@ -493,207 +493,207 @@ Trên macOS, `jpackage` hỗ trợ các option:
 --mac-package-identifier com.example.desknote
 ```
 
-Phải có signing identity hợp lệ trong keychain và Xcode command-line tools theo yêu cầu. **Ký package không tự đồng nghĩa đã notarize**. Trong quy trình phân phối macOS phù hợp, thường cần:
+A valid signing identity in the keychain and Xcode command-line tools are required as applicable. **Signing a package does not automatically notarize it.** A proper macOS distribution workflow typically involves:
 
 ```text
 Build app-image
     -> Smoke test
-    -> Sign bằng certificate phù hợp
+    -> Sign with appropriate certificate
     -> Create DMG/PKG
-    -> Notarize theo quy định Apple
-    -> Verify signature / Gatekeeper / staple nếu cần
+    -> Notarize per Apple rules
+    -> Verify signature / Gatekeeper / staple as needed
     -> Publish
 ```
 
-Sử dụng hướng dẫn Apple hiện hành cho `codesign`, `notarytool`, `stapler`. Không đưa private key hay mật khẩu ký số vào source repo, log CI hoặc artifacts public.
+Follow current Apple guidelines for `codesign`, `notarytool`, and `stapler`. Never store private keys or signing passwords in source repos, CI logs, or public artifacts.
 
 ### 12.2. Windows
 
-`jpackage` tạo `.exe`/`.msi` nhưng **không dùng `--mac-sign`** để ký Windows. Dùng code-signing certificate của đơn vị phát hành và công cụ Windows phù hợp, ví dụ `signtool`; kiểm tra publisher, signature, timestamp và phản ứng của hệ điều hành.
+`jpackage` creates `.exe`/`.msi`, but **does not use `--mac-sign`** for Windows signing. Use your publisher's code-signing certificate and an appropriate Windows tool such as `signtool`; verify publisher, signature, timestamp, and OS behavior.
 
 ### 12.3. Linux
 
-Với `.deb`/`.rpm`, kiểm tra package metadata, dependency, quyền file và cơ chế trust của package manager/repository. Một gói tạo thành công không tự bảo đảm đã ký số hay được hệ điều hành tin cậy.
+For `.deb`/`.rpm`, verify package metadata, dependencies, file permissions, and repository/package-manager trust mechanisms. A successfully built package does not guarantee it is signed or trusted by the OS.
 
-## 13. Update, version và Java runtime đã bundle
+## 13. Updates, Versioning, and the Bundled Java Runtime
 
-`--app-version` chỉ quyết định metadata version, **không tự cung cấp hệ thống auto-update**. Khi phát hành bản `1.0.0` rồi `1.0.1`, cần giữ danh tính ứng dụng ổn định.
+`--app-version` only sets version metadata; **it does not provide an auto-update system**. When releasing version `1.0.0` followed by `1.0.1`, maintain a consistent application identity.
 
-| Nền tảng | Cần giữ nhất quán |
+| Platform | Must Keep Consistent |
 | --- | --- |
-| Windows | Package identity, tên và metadata nâng cấp; `--win-upgrade-uuid` theo contract của installer |
+| Windows | Package identity, name, and upgrade metadata; `--win-upgrade-uuid` per installer contract |
 | macOS | `--mac-package-identifier`, signing identity, update policy |
 | Linux | Package name, version/release, repository metadata |
 
-Nếu đổi identity không chủ đích, bản mới có thể bị cài **song song** như một app khác.
+If the identity changes unintentionally, the new version may be installed **side-by-side** as a separate application.
 
-### 13.1. Người dùng nâng JDK toàn cục không vá runtime trong image
+### 13.1. Users Upgrading Their Global JDK Do Not Patch the In-Image Runtime
 
-Application image thường chứa **một Java runtime riêng**. Việc người dùng cài bản vá Java mới trên máy **không** tự thay runtime đó.
+An application image usually bundles **its own Java runtime**. Installing a newer Java patch on the user's machine **does not** replace that bundled runtime.
 
-Khi JDK có bản vá bảo mật:
+When the JDK receives a security patch:
 
-1. Nâng JDK dùng ở packaging runner và kiểm tra version/build.
-2. Tạo lại runtime image, app-image và native installer.
-3. Chạy regression tests, gồm những tính năng dùng module/provider tải động.
-4. Ký số lại artifact, tạo checksums và phát hành bản update.
-5. Có rollback và giữ dữ liệu người dùng theo chính sách.
+1. Upgrade the JDK on the packaging runner and verify its version/build.
+2. Rebuild the runtime image, app-image, and native installer.
+3. Run regression tests, including features using dynamically loaded modules/providers.
+4. Re-sign the artifacts, generate checksums, and publish the update.
+5. Maintain rollback support and preserve user data per policy.
 
-Không đánh giá bảo mật của ứng dụng chỉ qua source code hoặc `app-version`; runtime đã bundle cũng có vòng đời bản vá.
+Do not assess application security solely from source code or `app-version`; the bundled runtime has its own patch lifecycle.
 
-### 13.2. Tách dữ liệu người dùng khỏi install files
+### 13.2. Separating User Data from Installation Files
 
-| Loại | Nơi lưu | Khi update/uninstall |
+| Category | Storage Location | On Update/Uninstall |
 | --- | --- | --- |
-| JAR, launcher, runtime | Thư mục installation | Installer có quyền thay thế |
-| Notes, settings, local DB | Application data directory của user | Giữ/di chuyển theo chính sách migration |
-| Logs, cache | Vùng writable có retention | Dọn an toàn theo quy định |
-| Credentials | Kho bí mật phù hợp OS | Không lưu cố định trong installer |
+| JARs, launcher, runtime | Installation directory | Installer has permission to replace |
+| Notes, settings, local DB | User's application data directory | Preserved/migrated per migration policy |
+| Logs, cache | Writable location with retention | Safely cleaned per policy |
+| Credentials | OS-appropriate secret store | Never stored statically inside the installer |
 
-Cách lưu note ở `user.home` trong demo giúp tránh ghi nhầm vào thư mục installation, nhưng sản phẩm cần chọn đường dẫn application-data cụ thể cho từng OS.
+Storing notes under `user.home` in the demo avoids accidentally writing to the installation directory, though production apps should select the OS-specific application-data path.
 
-## 14. CI/CD phải chạy riêng trên các nền tảng
+## 14. CI/CD Must Run Separately on Each Target Platform
 
-Quy trình phát hành có thể chia thành các bước:
+The release pipeline can be broken down into steps:
 
 ```text
-1. Checkout source, xác minh dependencies
+1. Checkout source, verify dependencies
 2. Compile + unit/integration tests
 3. Build JAR/modular distribution
-4. Stage --input directory sạch
-5. jpackage --type app-image trên runner OS đích
+4. Stage a clean --input directory
+5. jpackage --type app-image on the target OS runner
 6. Smoke test launcher/GUI/file I/O
-7. Build native installer theo OS
-8. Sign/notarize/verify theo platform
-9. Cài lên môi trường sạch, test launch
-10. Test upgrade và uninstall, không mất user data
-11. Tạo checksums, SBOM/provenance
-12. Publish qua kênh tin cậy, có rollback
+7. Build native installer per OS
+8. Sign/notarize/verify per platform
+9. Install on a clean environment, test launch
+10. Test upgrade and uninstall without losing user data
+11. Generate checksums, SBOM/provenance
+12. Publish via trusted channel with rollback support
 ```
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| CI runner | Output | Những điều cần kiểm tra |
+| CI Runner | Output | What to Verify |
 | --- | --- | --- |
-| Windows x64/ARM64 theo mục tiêu | `.exe`/`.msi` | WiX, shortcut, install/uninstall, code signing |
+| Target Windows x64/ARM64 | `.exe`/`.msi` | WiX, shortcuts, install/uninstall, code signing |
 | macOS Intel/Apple silicon | `.app`/`.dmg`/`.pkg` | Bundle ID, signature, Gatekeeper, notarization |
 | Debian/Ubuntu Linux | `.deb` | GUI, dependencies, permissions, package manager |
 | RPM-based Linux | `.rpm` | Metadata, launcher, package manager |
 
-Chạy thử Java Swing trên runner Linux **headless** có thể thất bại dù bộ cài đúng; dùng runner có GUI hoặc môi trường display-test phù hợp. Không dùng kết quả test trên một OS để khẳng định các bản phân phối còn lại cũng hoạt động.
+Testing Java Swing on a **headless** Linux runner may fail even when the installer is valid; use a GUI runner or an appropriate display-test environment. Never use test results from one OS to claim the remaining distributions also work.
 
-### 14.2. Thông tin cần ghi vào release manifest
+### 14.2. Information to Record in the Release Manifest
 
 ```text
 Source commit / release tag
 Build tool, plugin versions
-JDK major/vendor/update version của packaging runner
-Target Java release của source và runtime bundle
+Packaging runner JDK major/vendor/update version
+Source target Java release and bundled runtime version
 OS/CPU architecture
-Dependency versions và checksums
+Dependency versions and checksums
 jpackage options, icons, resource files
 Package name, app version, bundle ID
-Signing identity metadata (không lưu private key)
-SHA-256 của artifacts, SBOM và test results
+Signing identity metadata (never store private keys)
+SHA-256 of artifacts, SBOM, and test results
 ```
 
-Không chạy signing step với secret trên pull request không tin cậy, không tự ký artifact tải từ nguồn chưa xác minh.
+Do not run signing steps with secrets on untrusted pull requests, and do not blindly sign artifacts downloaded from unverified sources.
 
-## 15. Những lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `jpackage: command not found` | Chưa chọn JDK có công cụ | Dùng JDK 27 và kiểm tra `jpackage --version` |
-| Tạo MSI/EXE không thành công | Thiếu hoặc sai WiX | Chuẩn bị WiX phù hợp trên Windows |
-| Gọi `--type dmg` trên Linux | Không hỗ trợ cross-platform packaging | Dùng macOS runner |
-| App-image mở rồi thoát | Sai main class, thiếu JAR, exception | Chạy launcher trong terminal, thu log |
-| `ClassNotFoundException` | Thiếu thư viện trong staging | Đưa runtime dependencies đúng vào `--input` |
-| `NoClassDefFoundError` của JavaFX | Thiếu JavaFX/native components | Đóng đủ dependency theo OS/arch |
-| `Module not found` | Module path/runtime image thiếu module | Dùng `jdeps`, kiểm tra `--module-path`/`--add-modules` |
-| Không có service provider | Runtime không có service binding từ JDK25+ | Xem `ServiceLoader` và `--bind-services` nếu cần |
-| IDE chạy nhưng launcher lỗi | CWD/resource path không đúng | Dùng resource API và user-data directory |
-| Không ghi được settings | Ghi vào install directory | Chuyển dữ liệu sang nơi writable của user |
-| Runtime tự tạo không chạy class Java 27 | Runtime từ JDK không tương thích | Dựng runtime từ JDK đủ mới |
-| macOS cảnh báo app | Signing/notarization/Gatekeeper | Kiểm tra certificate và quy trình Apple |
-| Windows cảnh báo publisher | Installer thiếu chữ ký tin cậy | Code sign và verify theo Windows |
-| Update tạo ứng dụng thứ hai | Identity/package metadata thay đổi | Giữ bundle/package ID ổn định |
-| Không thấy desktop shortcut | Thiếu option phù hợp | `--win-shortcut` hoặc `--linux-shortcut` |
-| Bộ cài quá lớn | Quá nhiều modules/JAR/assets | Tối ưu runtime sau khi đã chạy đúng |
-| Image chạy, installer không cài được | Permission hoặc package-builder issue | Test installer thực trên OS sạch |
-| CI GUI test lỗi | Runner không có display | Tách logic tests và GUI smoke tests |
+| `jpackage: command not found` | Selected JDK lacks the tool | Use JDK 27 and check `jpackage --version` |
+| MSI/EXE creation fails | Missing or wrong WiX | Prepare compatible WiX on Windows |
+| Running `--type dmg` on Linux | Cross-platform packaging unsupported | Use a macOS runner |
+| App-image opens then exits | Wrong main class, missing JAR, exception | Run launcher in terminal, collect logs |
+| `ClassNotFoundException` | Missing library in staging | Include exact runtime dependencies in `--input` |
+| JavaFX `NoClassDefFoundError` | Missing JavaFX/native components | Package full dependencies per OS/arch |
+| `Module not found` | Module path/runtime image missing module | Use `jdeps`, check `--module-path`/`--add-modules` |
+| Missing service provider | Runtime lacks service bindings since JDK 25+ | Check `ServiceLoader` and `--bind-services` if needed |
+| Runs in IDE but launcher fails | Wrong CWD/resource path | Use resource APIs and user-data directory |
+| Cannot save settings | Writing to install directory | Move data to a user-writable location |
+| Custom runtime fails on Java 27 classes | Runtime built from incompatible JDK | Build runtime from a sufficiently new JDK |
+| macOS warns about app | Signing/notarization/Gatekeeper | Check certificate and Apple workflow |
+| Windows publisher warning | Installer lacks trusted signature | Code sign and verify per Windows rules |
+| Update installs a second app | Identity/package metadata changed | Keep bundle/package ID stable |
+| Missing desktop shortcut | Missing option | `--win-shortcut` or `--linux-shortcut` |
+| Installer too large | Too many modules/JARs/assets | Trim runtime only after it runs correctly |
+| Image runs, installer fails to install | Permissions or package-builder issue | Test real installer on a clean OS |
+| CI GUI test fails | Runner lacks a display | Separate logic tests from GUI smoke tests |
 
-## 16. Những hiểu lầm cần tránh
+## 16. Misconceptions to Avoid
 
-**“jpackage tạo native executable không cần JVM.”** Không đúng: launcher native sử dụng JVM được đóng kèm để thực thi bytecode Java.
+**“`jpackage` creates a native executable that doesn’t need a JVM.”** False: the native launcher uses the bundled JVM to execute Java bytecode.
 
-**“Một bộ cài tạo trên một OS chạy ở mọi OS.”** Không đúng: installer và runtime gắn với nền tảng, đôi khi cả CPU architecture.
+**“An installer built on one OS runs on all OSes.”** False: installers and runtimes are tied to the platform, and often to the CPU architecture as well.
 
-**“Runtime jlink nhỏ nhất luôn tốt nhất.”** Không đúng: thiếu một module/provider có thể khiến chỉ một tính năng ít dùng bị hỏng.
+**“The smallest `jlink` runtime is always best.”** False: omitting one module or provider can silently break a less-frequently used feature.
 
-**“App-image chạy thì installer chắc chắn thành công.”** Không đúng: còn quyền, shortcut, update, uninstall, metadata và signing.
+**“If the app-image runs, the installer is guaranteed to succeed.”** False: permissions, shortcuts, upgrades, uninstalls, metadata, and signing still matter.
 
-**“jpackage là auto-updater.”** Không đúng: version metadata khác với cơ chế phát hành/cài bản mới.
+**“`jpackage` is an auto-updater.”** False: version metadata is not an update delivery and installation mechanism.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài tập A — Tạo app-image Java 27
+### Exercise A — Create a Java 27 app-image
 
-1. Biên dịch `DeskNotes.java` bằng `javac --release 27`.
-2. Tạo JAR có `Main-Class`; chạy thử `java -jar`.
-3. Tạo `jpackage --type app-image` trên OS của mình.
-4. Chạy launcher native, kiểm tra giao diện và nút Lưu.
-5. Kiểm tra note được ghi ở user data, không phải thư mục installation.
-6. Trên máy test phù hợp, xác minh launcher không cần Java toàn cục trên `PATH`.
+1. Compile `DeskNotes.java` with `javac --release 27`.
+2. Create a JAR with `Main-Class`; test with `java -jar`.
+3. Create `jpackage --type app-image` on your OS.
+4. Run the native launcher, verify the UI and Save button.
+5. Verify the note is written to user data, not the installation directory.
+6. On an appropriate test machine, verify the launcher does not require global Java on `PATH`.
 
-### Bài tập B — So sánh runtime
+### Exercise B — Compare Runtimes
 
-Tạo hai image:
+Create two images:
 
-- Image A: `jpackage` tự tạo runtime.
-- Image B: tự dùng `jlink --add-modules java.desktop` và truyền `--runtime-image`.
+- Image A: `jpackage` creates the runtime automatically.
+- Image B: manually create the runtime with `jlink --add-modules java.desktop` and pass `--runtime-image`.
 
-So sánh kích thước, các module cần thiết, startup, hiển thị Unicode, font và lưu file. Giải thích vì sao image nhỏ hơn không tự chứng minh an toàn/chính xác hơn.
+Compare size, included modules, startup, Unicode rendering, fonts, and file saving. Explain why a smaller image does not automatically prove it is safer or more accurate.
 
-### Bài tập C — Thử cài/gỡ và update
+### Exercise C — Test Install/Uninstall and Upgrade
 
-Trên OS đích, tạo một installer `1.0.0` rồi bản `1.0.1`. Cài trên máy/VM sạch, khởi chạy, lưu note, update và kiểm tra dữ liệu còn nguyên. Gỡ cài, xác nhận shortcut và thành phần installer được xử lý theo chính sách.
+On the target OS, build installer `1.0.0` and then `1.0.1`. Install on a clean machine/VM, launch, save a note, upgrade, and verify user data remains intact. Uninstall and verify shortcuts and installer artifacts are handled per policy.
 
-### Bài tập D — Phân tích lỗi launcher
+### Exercise D — Analyze Launcher Failures
 
-Một JAR chạy được trong IDE nhưng app-image không mở cửa sổ. Đề xuất năm nguyên nhân thuộc các nhóm: main class, dependency JAR, module/runtime, working directory, native library, headless display hoặc quyền OS. Với mỗi nhóm hãy chỉ ra lệnh/hành động xác minh.
+A JAR runs in the IDE, yet the app-image does not open a window. Propose five causes across these categories: main class, dependency JARs, module/runtime, working directory, native library, headless display, or OS permissions. For each category, state a verification command or action.
 
-## 18. Checklist trước khi phát hành desktop Java 27
+## 18. Pre-Release Checklist for Java 27 Desktop Apps
 
-1. **Chọn đúng OS/CPU đích**; không giả định jpackage cross-package.
-2. **Ghim JDK 27 bản vá phù hợp** và xác minh phiên bản jpackage.
-3. **Build và test JAR trước** khi gọi jpackage.
-4. **Dùng staging input sạch**, không mang tệp tạm/secret.
-5. **Phân biệt non-modular và modular**: `--main-jar` khác `--module`.
-6. **Tạo app-image và smoke test launcher** có GUI.
-7. **Kiểm soát runtime**: đủ modules, providers và native libraries.
-8. **Nhớ thay đổi service bindings từ JDK 25** khi thiết kế custom runtime.
-9. **Không ghi dữ liệu user vào install directory**.
-10. **Kiểm tra icons/metadata/shortcuts/file association**.
-11. **Giữ package identity và versioning đúng** cho upgrade.
-12. **Sign và verify theo OS**; notarize macOS nếu cần.
-13. **Test install, update, uninstall** trên máy sạch và giữ user data.
-14. **Cập nhật runtime bundle** khi JDK nhận bản vá bảo mật.
-15. **Lưu checksums, SBOM và provenance** theo quy trình.
-16. **Bảo vệ signing secrets** và kiểm tra nguồn artifact.
-17. **Có kế hoạch rollback** khi release gặp lỗi.
-18. **Không dùng flags cũ/preview không cần thiết**.
-19. **Không coi build xanh là release thành công** nếu chưa kiểm thử installer thực.
+1. **Choose the right target OS/CPU**; do not assume `jpackage` cross-packages.
+2. **Pin an appropriately patched JDK 27** and verify the `jpackage` version.
+3. **Build and test the JAR first** before invoking `jpackage`.
+4. **Use a clean staging input directory**, without temp files or secrets.
+5. **Distinguish non-modular from modular**: `--main-jar` vs `--module`.
+6. **Build the app-image and smoke test the launcher** with a GUI.
+7. **Verify the runtime**: complete modules, providers, and native libraries.
+8. **Remember the JDK 25 service-binding change** when designing custom runtimes.
+9. **Never write user data into the install directory**.
+10. **Verify icons/metadata/shortcuts/file associations**.
+11. **Keep package identity and versioning consistent** for upgrades.
+12. **Sign and verify per OS**; notarize on macOS when required.
+13. **Test install, update, and uninstall** on a clean machine while preserving user data.
+14. **Update the bundled runtime** when the JDK receives security patches.
+15. **Store checksums, SBOM, and provenance** per process.
+16. **Protect signing secrets** and verify artifact sources.
+17. **Have a rollback plan** if a release fails.
+18. **Avoid unnecessary legacy or preview flags**.
+19. **Do not treat a green build as a successful release** without testing the real installer.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 27 — The jpackage Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html) — các tùy chọn hiện hành, image/installer, launcher và platform.
-- [Oracle Java SE 27 — Packaging Overview](https://docs.oracle.com/en/java/javase/27/jpackage/packaging-overview.html) — yêu cầu OS, cấu trúc image, runtime và service bindings.
-- [Oracle Java SE 27 — Basic Packaging](https://docs.oracle.com/en/java/javase/27/jpackage/basic-packaging.html) — đóng gói modular/non-modular và defaults.
-- [Oracle Java SE 27 — Manage the Installation](https://docs.oracle.com/en/java/javase/27/jpackage/manage-installation.html) — license, shortcut, install path, menu.
-- [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html) — custom runtime image và module graph.
-- [Oracle Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — phân tích module dependencies.
-- [Oracle Java SE 27 — jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html) — tạo executable JAR.
-- [Oracle Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — biên dịch Java và `--release`.
+- [Oracle Java SE 27 — The jpackage Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html) — current options, image/installer, launchers, and platforms.
+- [Oracle Java SE 27 — Packaging Overview](https://docs.oracle.com/en/java/javase/27/jpackage/packaging-overview.html) — OS requirements, image layout, runtime, and service bindings.
+- [Oracle Java SE 27 — Basic Packaging](https://docs.oracle.com/en/java/javase/27/jpackage/basic-packaging.html) — modular/non-modular packaging and defaults.
+- [Oracle Java SE 27 — Manage the Installation](https://docs.oracle.com/en/java/javase/27/jpackage/manage-installation.html) — licenses, shortcuts, install paths, menus.
+- [Oracle Java SE 27 — jlink](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html) — custom runtime images and module graphs.
+- [Oracle Java SE 27 — jdeps](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — analyzing module dependencies.
+- [Oracle Java SE 27 — jar](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html) — creating executable JARs.
+- [Oracle Java SE 27 — javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — compiling Java and `--release`.
 - [Oracle Java SE 27 — java.desktop](https://docs.oracle.com/en/java/javase/27/docs/api/java.desktop/module-summary.html) — Swing/AWT.
-- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — jpackage chính thức từ JDK 16.
-- [dev.java — jpackage](https://dev.java/learn/jvm/tool/jpackage/) — hướng dẫn sử dụng và các tùy chọn.
+- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` standardized since JDK 16.
+- [dev.java — jpackage](https://dev.java/learn/jvm/tool/jpackage/) — usage guide and options.

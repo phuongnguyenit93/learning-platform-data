@@ -1,75 +1,75 @@
-# Path.of với chuỗi đường dẫn hoặc URI (Java 11+)
+# Path.of with Path Strings or URI (Java 11+)
 
-## 1. Bài toán: từ thông tin vị trí đến đối tượng Path
+## 1. The Problem: From Location Information to a Path Object
 
-Khi làm việc với **tệp văn bản** trong Java, ta thường bắt đầu từ một chuỗi như tên tệp `notes.txt`, các thành phần thư mục như `data` và `reports`, hoặc một **URI** nhận được từ API khác. Để đọc/ghi tệp bằng `java.nio.file.Files`, bước đầu tiên là có một đối tượng `Path` mô tả vị trí tệp.
+When working with **text files** in Java, we often start from a string such as a file name `notes.txt`, directory components such as `data` and `reports`, or a **URI** received from another API. To read or write a file using `java.nio.file.Files`, the first step is to have a `Path` object describing the file location.
 
-Từ **Java 11**, interface `java.nio.file.Path` cung cấp hai phương thức tĩnh thường dùng:
+Since **Java 11**, the `java.nio.file.Path` interface provides two commonly used static methods:
 
 ```java
 Path.of(String first, String... more)
 Path.of(URI uri)
 ```
 
-Cả hai trả về một `Path`, nhưng chúng xử lý **hai loại đầu vào khác nhau**:
+Both return a `Path`, but they handle **two different types of input**:
 
-- `Path.of("data", "notes.txt")`: nhận một hoặc nhiều **chuỗi thành phần đường dẫn** theo cú pháp của filesystem mặc định trên máy.
-- `Path.of(uri)`: nhận một đối tượng `java.net.URI`. Java chọn **filesystem provider** tương ứng với scheme của URI (ví dụ `file`), rồi yêu cầu provider diễn giải URI đó.
+- `Path.of("data", "notes.txt")`: takes one or more **path component strings** according to the syntax of the default filesystem on the machine.
+- `Path.of(uri)`: takes a `java.net.URI` object. Java selects the **filesystem provider** corresponding to the URI scheme (for example, `file`), then asks the provider to interpret that URI.
 
-Đối tượng `Path` **không phải chính tệp hay nội dung tệp**. Việc tạo `Path` không tự tạo tệp, không đọc nội dung, không đảm bảo vị trí đang tồn tại và cũng không chứng minh ứng dụng có quyền truy cập. Các thao tác thực tế như `Files.readString`, `Files.writeString`, `Files.exists`, `Files.createDirectories` mới tương tác với filesystem.
+A `Path` object **is not the file itself or the file's contents**. Creating a `Path` does not create the file, does not read its contents, does not guarantee the location exists, and does not prove the application has access permissions. Actual operations such as `Files.readString`, `Files.writeString`, `Files.exists`, and `Files.createDirectories` are what interact with the filesystem.
 
-Mục tiêu bài: chọn đúng overload `Path.of`, hiểu URI/đường dẫn tương đối hoặc tuyệt đối, viết được thao tác đọc/ghi tệp UTF-8 và tránh các lỗi không tương thích giữa máy hoặc filesystem.
+Lesson objectives: choose the right `Path.of` overload, understand relative and absolute paths/URIs, write UTF-8 file read/write operations, and avoid incompatibility errors across machines or filesystems.
 
-## 2. Dùng `Path.of(String first, String... more)`
+## 2. Using `Path.of(String first, String... more)`
 
-### 2.1. Một chuỗi đường dẫn
+### 2.1. A single path string
 
 ```java
 import java.nio.file.Path;
 
-Path one = Path.of("notes.txt");       // Tệp tương đối
-Path two = Path.of("data/notes.txt");  // Một chuỗi chứa dấu phân cách
+Path one = Path.of("notes.txt");       // Relative file
+Path two = Path.of("data/notes.txt");  // A string containing a separator
 ```
 
-Hai dòng này là **mảnh mã minh họa**, cần đặt trong phương thức/lớp khi biên dịch độc lập. Cách diễn giải cú pháp phụ thuộc filesystem mặc định: trên các hệ điều hành khác nhau, tên ổ đĩa, root, dấu phân cách hoặc ký tự không hợp lệ có thể khác nhau.
+These two lines are an **illustrative code snippet** and need to be placed inside a method/class when compiled standalone. How the syntax is interpreted depends on the default filesystem: on different operating systems, drive names, roots, separators, or invalid characters may differ.
 
-`Path.of("notes.txt")` là **đường dẫn tương đối**. Khi ứng dụng thực sự mở tệp, vị trí được hiểu dựa trên **working directory** của tiến trình và các quy tắc của filesystem; nó không mặc nhiên trỏ tới thư mục chứa tệp `.java`, `.class` hoặc JAR.
+`Path.of("notes.txt")` is a **relative path**. When the application actually opens the file, the location is interpreted based on the process's **working directory** and the rules of the filesystem; it does not implicitly point to the directory containing the `.java`, `.class`, or JAR file.
 
-### 2.2. Ghép các thành phần tên
+### 2.2. Joining name components
 
 ```java
 Path report = Path.of("data", "reports", "2026.txt");
 System.out.println(report.getFileName()); // 2026.txt
 ```
 
-Các phần tử `first, more...` được nối theo quy tắc của **filesystem provider mặc định**, thường bằng dấu phân cách thư mục của hệ điều hành. Việc truyền riêng từng thành phần là cách rõ ràng khi các tên thư mục/tệp được xây dựng độc lập. Không cần tự ghép bằng `"\\"` hay `"/"` trong mã ứng dụng thông thường.
+The elements `first, more...` are joined according to the rules of the **default filesystem provider**, usually with the operating system's directory separator. Passing each component separately is a clear approach when directory/file names are built independently. There is no need to concatenate manually with `"\\"` or `"/"` in typical application code.
 
-`Path.of("data", "reports", "2026.txt")` không tạo thư mục `data` hoặc `reports`. Nó chỉ tạo đối tượng mô tả đường dẫn. Nếu cần ghi vào đó, hãy tạo thư mục cha trước bằng `Files.createDirectories` rồi dùng `Files.writeString`.
+`Path.of("data", "reports", "2026.txt")` does not create the `data` or `reports` directories. It only creates an object describing the path. If you need to write there, create the parent directories first with `Files.createDirectories`, then use `Files.writeString`.
 
-### 2.3. Các thao tác Path thường dùng
+### 2.3. Common Path operations
 
 ```java
 Path relative = Path.of("docs", "notes.txt");
 
-relative.isAbsolute();                 // false với ví dụ tương đối này
+relative.isAbsolute();                 // false for this relative example
 relative.getFileName();                // notes.txt
 relative.getParent();                  // docs
-relative.toAbsolutePath();             // Gắn với thư mục làm việc mặc định
-relative.toAbsolutePath().normalize(); // Đường dẫn tuyệt đối, chuẩn hóa cú pháp
+relative.toAbsolutePath();             // Combines with the default working directory
+relative.toAbsolutePath().normalize(); // Absolute path, syntactically normalized
 ```
 
-- `getFileName()` và `getParent()` cho thành phần tên cuối và đường dẫn cha (có trường hợp trả `null` tùy dạng `Path`).
-- `toAbsolutePath()` tạo dạng tuyệt đối dựa trên filesystem/working directory; **không kiểm tra tệp tồn tại**.
-- `normalize()` loại bỏ các đoạn dư thừa về mặt **cú pháp**, như `.` và cặp tên thư mục/`..` khi có thể. Nó **không truy cập đĩa**, không xác minh symlink và không đảm bảo hai đường dẫn sau chuẩn hóa tham chiếu cùng tệp thật.
-- `toRealPath()` là thao tác khác: liên quan filesystem thật, kiểm tra đường dẫn tồn tại và xử lý liên kết theo tùy chọn; có thể ném `IOException`.
+- `getFileName()` and `getParent()` return the last name component and the parent path (in some cases returning `null` depending on the `Path` form).
+- `toAbsolutePath()` produces an absolute form based on the filesystem/working directory; **it does not check whether the file exists**.
+- `normalize()` removes **syntactically** redundant segments, such as `.` and directory-name/`..` pairs where possible. It **does not access disk**, does not verify symlinks, and does not guarantee that two paths after normalization reference the same actual file.
+- `toRealPath()` is a different operation: it involves the actual filesystem, checks that the path exists, and resolves links according to options; it can throw `IOException`.
 
-Ví dụ `Path.of("docs", ".", "drafts", "..", "notes.txt").normalize()` thường tạo `Path` tương đương về cú pháp với `Path.of("docs", "notes.txt")`. Nếu có symbolic link, loại bỏ `..` theo cú pháp có thể khác ý nghĩa khi truy cập thực tế; đừng dùng `normalize()` thay cho kiểm tra quyền truy cập hoặc bảo mật.
+For example, `Path.of("docs", ".", "drafts", "..", "notes.txt").normalize()` usually produces a `Path` syntactically equivalent to `Path.of("docs", "notes.txt")`. If symbolic links exist, removing `..` syntactically can differ in meaning from actual access; do not use `normalize()` as a substitute for access control or security checks.
 
-## 3. Dùng `Path.of(URI uri)`
+## 3. Using `Path.of(URI uri)`
 
-### 3.1. URI là gì và khác chuỗi đường dẫn ra sao?
+### 3.1. What is a URI and how does it differ from a path string?
 
-`java.net.URI` mô tả một *resource identifier* có thể có **scheme**, ví dụ:
+`java.net.URI` describes a *resource identifier* that may have a **scheme**, for example:
 
 ```text
 file:///var/app/notes.txt
@@ -77,13 +77,13 @@ https://example.org/notes.txt
 jar:file:///app/archive.zip!/docs/notes.txt
 ```
 
-Ba dòng trên là các **ví dụ định dạng URI**, không phải các đường dẫn file đều dùng được bởi mọi hệ điều hành/provider. Scheme `file` thường tương ứng filesystem mặc định; `https` trỏ tới tài nguyên web và không có nghĩa là một tệp trong filesystem; `jar` có thể liên quan provider của filesystem trong ZIP/JAR.
+The three lines above are **URI format examples**, not file paths usable by every operating system or provider. The `file` scheme typically corresponds to the default filesystem; `https` points to a web resource and does not mean a file in the filesystem; `jar` may involve the filesystem provider for ZIP/JAR archives.
 
-`Path.of(URI uri)` chọn filesystem provider dựa trên **scheme**. Với provider mặc định, URI phải có scheme `file` và một path tuyệt đối, không có query hoặc fragment. Một vài phần khác như authority/UNC path có quy tắc phụ thuộc nền tảng.
+`Path.of(URI uri)` selects a filesystem provider based on the **scheme**. For the default provider, the URI must have the `file` scheme and an absolute path, without a query or fragment. Some other parts such as authority/UNC paths have platform-dependent rules.
 
-**Không thể dùng một HTTP URI với `Path.of(uri)` để tự động tải dữ liệu qua mạng.** Nếu bài toán là đọc nội dung từ HTTP(S), phải dùng API dành cho HTTP; `Path.of` dành cho filesystem, bao gồm những provider có hỗ trợ.
+**You cannot use an HTTP URI with `Path.of(uri)` to automatically download data over the network.** If the task is to read content from HTTP(S), you must use an HTTP API; `Path.of` is for filesystems, including supported providers.
 
-### 3.2. Cách an toàn để tạo URI file từ một Path đã biết
+### 3.2. A safe way to create a file URI from a known Path
 
 ```java
 Path file = Path.of("docs", "notes.txt").toAbsolutePath();
@@ -91,52 +91,52 @@ URI uri = file.toUri();
 Path restored = Path.of(uri);
 ```
 
-Mã trên là mảnh minh họa, cần import `java.net.URI` và `java.nio.file.Path`. `toUri()` sinh URI tương thích cho filesystem sở hữu `Path`; với provider mặc định, URI sinh ra có scheme `file`. `Path.of(uri)` diễn giải URI đó để trả về `Path`.
+The code above is an illustrative snippet and requires importing `java.net.URI` and `java.nio.file.Path`. `toUri()` generates a compatible URI for the filesystem that owns the `Path`; with the default provider, the generated URI has the `file` scheme. `Path.of(uri)` interprets that URI to return a `Path`.
 
-Đối với **filesystem mặc định**, Java đảm bảo `Path.of(p.toUri()).equals(p.toAbsolutePath())` khi các đối tượng được tạo trong cùng JVM theo điều kiện của API. Đối với provider khác, mức đảm bảo có thể khác. Dùng một `Path` có sẵn để tạo URI là cách thuận tiện hơn việc tự nối chuỗi `"file://"` với đường dẫn hệ điều hành.
+For the **default filesystem**, Java guarantees `Path.of(p.toUri()).equals(p.toAbsolutePath())` when the objects are created in the same JVM under the API's conditions. For other providers, the guarantee may differ. Using an existing `Path` to generate a URI is more convenient than manually concatenating `"file://"` with an operating system path.
 
-**Lưu ý:** `file.toUri()` có thể mã hóa khoảng trắng và ký tự đặc biệt trong URI (ví dụ khoảng trắng thành `%20` ở dạng ASCII). Không tự ghép chuỗi chưa encode từ tên tệp có dấu hoặc dấu cách; đừng dùng kết quả của `URI.getRawPath()` như một đường dẫn chưa giải mã.
+**Note:** `file.toUri()` may encode spaces and special characters in the URI (for example, a space becomes `%20` in ASCII form). Do not manually concatenate unencoded strings from file names with accents or spaces; do not use the result of `URI.getRawPath()` as an unencoded path.
 
-### 3.3. Tạo Path từ URI nhận được bên ngoài
+### 3.3. Creating a Path from an externally received URI
 
 ```java
 URI uri = URI.create("file:///tmp/notes.txt");
 Path file = Path.of(uri);
 ```
 
-Đoạn này minh họa cú pháp một file URI theo **đường dẫn kiểu Unix**. Trên Windows, URI của tệp cục bộ thường có dạng chứa ổ đĩa (ví dụ `file:///C:/data/notes.txt`); cách hiểu URI phụ thuộc provider và nền tảng. Đừng viết cố định đường dẫn Unix/Windows cho chương trình muốn chạy nhiều hệ điều hành. Ưu tiên nhận `URI` hợp lệ từ API tin cậy hoặc sinh từ `Path.toUri()`.
+This snippet illustrates the syntax of a file URI using a **Unix-style path**. On Windows, a local file URI typically contains a drive letter (for example `file:///C:/data/notes.txt`); how the URI is interpreted depends on the provider and platform. Do not hardcode Unix/Windows paths for a program intended to run across multiple operating systems. Prefer receiving a valid `URI` from a trusted API or generating it from `Path.toUri()`.
 
-`URI.create(...)` tự phân tích cú pháp chuỗi URI và có thể ném `IllegalArgumentException` nếu chuỗi không hợp lệ (như khoảng trắng thô). `Path.of(uri)` tiếp tục kiểm tra xem scheme/provider và các thành phần có phù hợp với filesystem hay không.
+`URI.create(...)` parses the URI string itself and can throw `IllegalArgumentException` if the string is invalid (such as raw spaces). `Path.of(uri)` further checks whether the scheme/provider and components are valid for the filesystem.
 
-Một URI **tương đối** như `URI.create("docs/notes.txt")` không có scheme, do đó không phù hợp cho `Path.of(URI)` theo hợp đồng provider file mặc định. Nếu đầu vào thực sự là **chuỗi đường dẫn tương đối**, hãy dùng `Path.of("docs", "notes.txt")`.
+A **relative** URI such as `URI.create("docs/notes.txt")` has no scheme, and therefore is not suitable for `Path.of(URI)` under the default file provider contract. If the input is actually a **relative path string**, use `Path.of("docs", "notes.txt")`.
 
-### 3.4. Provider: file, jar và scheme không hỗ trợ
+### 3.4. Providers: file, jar, and unsupported schemes
 
-Với `Path.of(URI)`, provider được tìm theo scheme. Có thể gặp:
-- `IllegalArgumentException` nếu URI không thỏa tiền điều kiện của provider, ví dụ URI không có scheme phù hợp hoặc có query/fragment khi provider file không chấp nhận.
-- `FileSystemNotFoundException` nếu provider cho scheme không được cài đặt, hoặc filesystem được chỉ định chưa tồn tại/không thể tự tạo.
-- `SecurityException` trong các môi trường có kiểm soát quyền tương ứng.
-- Các lỗi nhập URI trước đó từ `URI.create` nếu chuỗi URI sai cú pháp.
+With `Path.of(URI)`, the provider is looked up by scheme. You may encounter:
+- `IllegalArgumentException` if the URI does not satisfy the provider's preconditions, for example a URI without a suitable scheme or with a query/fragment when the file provider does not accept it.
+- `FileSystemNotFoundException` if a provider for the scheme is not installed, or the specified filesystem does not yet exist/cannot be created automatically.
+- `SecurityException` in environments with corresponding permission controls.
+- Earlier URI parsing errors from `URI.create` if the URI string is syntactically invalid.
 
-Với `jar:...`, khả năng dùng phụ thuộc provider ZIP/JAR và filesystem liên quan đã được khởi tạo đúng cách. `Path.of(URI)` không có lời hứa rằng mọi URI tùy ý được tự động chuyển thành `Path`. Chủ đề xử lý filesystem trong ZIP/JAR là bài toán riêng; khi viết code thư viện hỗ trợ nhiều filesystem, nên giữ `Path` đã nhận và gọi `resolve` trên nó, thay vì tùy tiện chuyển qua filesystem mặc định.
+With `jar:...`, usability depends on the ZIP/JAR provider and whether the associated filesystem has been initialized properly. `Path.of(URI)` makes no promise that any arbitrary URI is automatically converted to a `Path`. Handling filesystems inside ZIP/JAR archives is a separate topic; when writing library code that supports multiple filesystems, you should keep the `Path` you received and call `resolve` on it, rather than arbitrarily converting through the default filesystem.
 
-## 4. So sánh hai overload bằng ví dụ
+## 4. Comparing the Two Overloads by Example
 
-| Tiêu chí | `Path.of(String, String...)` | `Path.of(URI)` |
+| Criterion | `Path.of(String, String...)` | `Path.of(URI)` |
 | --- | --- | --- |
-| Đầu vào | Một hoặc nhiều **chuỗi đường dẫn**. | Đối tượng `java.net.URI`. |
-| Chọn filesystem | **Filesystem mặc định**. | Tìm **provider theo scheme** của URI. |
-| Đường dẫn tương đối | Cho phép, ví dụ `Path.of("data", "notes.txt")`. | Provider `file` mặc định yêu cầu URI file có đường dẫn tuyệt đối. |
-| Ghép tên thư mục | Có thể truyền nhiều thành phần vào `first, more...`. | Đọc vị trí từ các thành phần của URI; không tự ghép tên thư mục từ nhiều chuỗi. |
-| Đọc/ghi tệp ngay? | Không; tạo `Path`. | Không; tạo `Path`. |
-| Dùng phổ biến | Tên tệp, đường dẫn trong cấu hình, thư mục do ứng dụng lựa chọn. | Chuyển một URI file hợp lệ thành `Path`; roundtrip từ `Path.toUri()`. |
-| Sai đầu vào thường gặp | `InvalidPathException` cho chuỗi không hợp lệ theo filesystem mặc định. | `IllegalArgumentException` hoặc `FileSystemNotFoundException` do URI/provider không phù hợp. |
+| Input | One or more **path strings**. | A `java.net.URI` object. |
+| Filesystem selection | **Default filesystem**. | Looks up **provider by URI scheme**. |
+| Relative paths | Allowed, e.g., `Path.of("data", "notes.txt")`. | The default `file` provider requires a file URI with an absolute path. |
+| Joining directory names | Can pass multiple components to `first, more...`. | Reads location from URI components; does not join directory names from multiple strings. |
+| Reads/writes file immediately? | No; creates a `Path`. | No; creates a `Path`. |
+| Common usage | File names, paths in config, directories chosen by the application. | Converting a valid file URI into a `Path`; round-tripping from `Path.toUri()`. |
+| Common invalid input errors | `InvalidPathException` for strings invalid under the default filesystem. | `IllegalArgumentException` or `FileSystemNotFoundException` due to unsuitable URI/provider. |
 
-Khi một API đã đưa cho bạn `Path`, thông thường **giữ nguyên `Path` đó** và gọi `resolve("child.txt")` sẽ tốt hơn việc chuyển qua chuỗi rồi tạo lại bằng `Path.of(...)`; như vậy thông tin về filesystem provider không bị mất.
+When an API has already given you a `Path`, it is generally better to **keep that `Path`** and call `resolve("child.txt")` rather than converting to a string and recreating it with `Path.of(...)`; that way, information about the filesystem provider is not lost.
 
-## 5. Ví dụ Java hoàn chỉnh: cả String, URI và đọc tệp UTF-8
+## 5. Complete Java Example: String, URI, and Reading a UTF-8 File
 
-Tạo tệp **`PathOfDemo.java`** với nội dung sau (dùng Java 11+):
+Create a file named **`PathOfDemo.java`** with the following content (using Java 11+):
 
 ```java
 import java.io.IOException;
@@ -147,27 +147,27 @@ import java.nio.file.Path;
 
 public class PathOfDemo {
     public static void main(String[] args) throws IOException {
-        // 1) Tạo Path từ các chuỗi đường dẫn, chưa đọc/ghi tệp.
+        // 1) Create a Path from path strings without reading/writing a file yet.
         Path relative = Path.of("notes", "draft.txt");
         Path longer = Path.of("notes", ".", "drafts", "..", "draft.txt");
         System.out.println("relative=" + !relative.isAbsolute());
         System.out.println("name=" + relative.getFileName());
         System.out.println("normalizedEqual=" + relative.equals(longer.normalize()));
 
-        // 2) Tạo tệp thật trong thư mục tạm; thư mục được dọn ở finally.
+        // 2) Create an actual file in a temp directory; the directory is cleaned up in finally.
         Path folder = Files.createTempDirectory("path-of-demo-");
         Path file = folder.resolve("greeting.txt");
         try {
             Files.writeString(file, "Xin chào Java 11\n", StandardCharsets.UTF_8);
 
-            // 3) Chuyển Path thành URI file rồi lấy lại Path.
+            // 3) Convert the Path to a file URI and obtain the Path back.
             URI uri = file.toUri();
             Path restored = Path.of(uri);
             System.out.println("scheme=" + uri.getScheme());
             System.out.println("absolute=" + restored.isAbsolute());
             System.out.println("roundTrip=" + restored.equals(file.toAbsolutePath()));
 
-            // 4) Files mới kiểm tra tệp và đọc nội dung của nó.
+            // 4) Files actually checks the file and reads its content.
             System.out.println("exists=" + Files.exists(restored));
             System.out.println("content=" +
                     Files.readString(restored, StandardCharsets.UTF_8).trim());
@@ -179,14 +179,14 @@ public class PathOfDemo {
 }
 ```
 
-Lệnh biên dịch và chạy với compiler còn hỗ trợ mức Java 11:
+Compile and run commands with a compiler that supports Java 11 level:
 
 ```bash
 javac -encoding UTF-8 --release 11 PathOfDemo.java
 java PathOfDemo
 ```
 
-**Đầu ra đã kiểm chứng trên JDK 24 khi biên dịch bằng `--release 11`:**
+**Output verified on JDK 24 when compiled with `--release 11`:**
 
 ```text
 relative=true
@@ -199,95 +199,95 @@ exists=true
 content=Xin chào Java 11
 ```
 
-Giải thích theo từng nhóm dòng:
+Line-by-line explanation:
 
-1. `Path.of("notes", "draft.txt")` tạo đường dẫn tương đối trong ví dụ; `getFileName()` là `draft.txt`. `normalize()` đưa đường dẫn có `.` và `..` về cùng cấu trúc tên, **không yêu cầu thư mục `notes` tồn tại**.
-2. `Files.createTempDirectory(...)` mới thực sự tạo thư mục tạm. `folder.resolve("greeting.txt")` lấy đường dẫn tệp con; `Files.writeString` ghi tệp UTF-8. Không cần tạo thủ công `Path` từ chuỗi tuyệt đối phụ thuộc hệ điều hành.
-3. `file.toUri()` và `Path.of(uri)` thực hiện roundtrip qua URI scheme `file` cho filesystem mặc định; `restored` là một đường dẫn tuyệt đối.
-4. `Files.exists(restored)` kiểm tra tệp đã được tạo; `Files.readString` đọc nội dung theo UTF-8. `trim()` chỉ loại dấu xuống dòng của chuỗi đọc để in kết quả một dòng.
-5. Khối `finally` xóa tệp và thư mục tạm đã tạo. Ví dụ chỉ dọn đúng những đường dẫn do chương trình tự tạo; trong ứng dụng thật cần xử lý cẩn thận lỗi I/O và chính sách lưu giữ dữ liệu.
+1. `Path.of("notes", "draft.txt")` creates a relative path in the example; `getFileName()` is `draft.txt`. `normalize()` reduces the path with `.` and `..` to the same name structure, **without requiring the `notes` directory to exist**.
+2. `Files.createTempDirectory(...)` actually creates a temporary directory. `folder.resolve("greeting.txt")` gets the child file path; `Files.writeString` writes the UTF-8 file. There is no need to manually create a `Path` from an OS-dependent absolute string.
+3. `file.toUri()` and `Path.of(uri)` perform a round trip via the `file` URI scheme for the default filesystem; `restored` is an absolute path.
+4. `Files.exists(restored)` checks that the file has been created; `Files.readString` reads the content as UTF-8. `trim()` only removes the newline from the read string to print the result on one line.
+5. The `finally` block deletes the temporary file and directory that were created. The example only cleans up the exact paths created by the program; in a real application, I/O errors and data retention policies must be handled carefully.
 
-`Files.readString` và `Files.writeString` có từ Java 11 và vẫn là API phù hợp cho **tệp văn bản nhỏ/vừa có thể xử lý trực tiếp thành một `String`**. Với tệp rất lớn, cân nhắc đọc/ghi dòng hoặc stream để tránh tải toàn bộ nội dung vào bộ nhớ.
+`Files.readString` and `Files.writeString` have existed since Java 11 and remain the appropriate APIs for **small/medium text files that can be handled directly as a single `String`**. For very large files, consider reading/writing line by line or streaming to avoid loading the entire content into memory.
 
-## 6. Đường dẫn tương đối, tuyệt đối và cách giải quyết thư mục gốc
+## 6. Relative Paths, Absolute Paths, and Resolving the Root Directory
 
-### 6.1. `Path.of` không “đứng ở thư mục source code”
+### 6.1. `Path.of` does not "start in the source code directory"
 
 ```java
 Path config = Path.of("config", "app.txt");
 Path absolute = config.toAbsolutePath().normalize();
 ```
 
-`config` là đường dẫn **tương đối**. `toAbsolutePath()` dựa trên working directory của JVM (thường xem bằng `System.getProperty("user.dir")`), có thể khác thư mục của dự án hoặc tệp chạy. Chạy cùng chương trình từ các thư mục terminal/IDE khác nhau có thể tìm tệp ở các vị trí khác nhau.
+`config` is a **relative** path. `toAbsolutePath()` relies on the JVM's working directory (often viewed with `System.getProperty("user.dir")`), which can differ from the project directory or the executable file's location. Running the same program from different terminal/IDE directories can look for files in different locations.
 
-Khi cần vị trí xác định, dùng một **base directory** được cấu hình rõ:
+When a deterministic location is needed, use an explicitly configured **base directory**:
 
 ```java
 Path base = Path.of("storage").toAbsolutePath().normalize();
 Path log = base.resolve("events.txt");
 ```
 
-`resolve` nối đường dẫn con với một `Path` sẵn có, giữ filesystem provider của `base`. Nên dùng cách này khi base đến từ thư mục dữ liệu do người dùng hoặc hệ thống cấu hình.
+`resolve` appends a child path to an existing `Path`, preserving the filesystem provider of `base`. Use this approach when the base comes from a user-configured or system-configured data directory.
 
-### 6.2. `normalize`, `toAbsolutePath` và `toRealPath`
+### 6.2. `normalize`, `toAbsolutePath`, and `toRealPath`
 
-| Thao tác | Có cần tệp đang tồn tại? | Ý nghĩa |
+| Operation | Requires existing file? | Meaning |
 | --- | --- | --- |
-| `Path.of(...)` | Không | Tạo đối tượng biểu diễn vị trí. |
-| `normalize()` | Không | Chuẩn hóa cú pháp, loại phần dư thừa như `.`/`..`. |
-| `toAbsolutePath()` | Không | Chuyển về đường dẫn tuyệt đối theo filesystem. |
-| `Files.exists(path)` | Có truy cập/check filesystem | Kiểm tra tồn tại; `false` cũng có thể do không xác định được tình trạng. |
-| `toRealPath()` | Thông thường có | Trả đường dẫn thực và xử lý symlink theo tùy chọn; có thể ném `IOException`. |
+| `Path.of(...)` | No | Creates an object representing a location. |
+| `normalize()` | No | Normalizes syntax, removing redundant parts such as `.`/`..`. |
+| `toAbsolutePath()` | No | Converts to an absolute path according to the filesystem. |
+| `Files.exists(path)` | Accesses/checks filesystem | Checks existence; `false` can also occur if status cannot be determined. |
+| `toRealPath()` | Usually yes | Returns the real path and resolves symlinks according to options; can throw `IOException`. |
 
-**Không dùng `normalize()` như bằng chứng rằng tệp an toàn hoặc chắc chắn nằm trong một thư mục mong muốn**, nhất là khi người dùng có thể kiểm soát tên tệp hoặc filesystem có symbolic link.
+**Do not use `normalize()` as proof that a file is safe or guaranteed to be inside an intended directory**, especially when users can control the file name or the filesystem has symbolic links.
 
-## 7. Chuỗi chứa ký tự đặc biệt, dấu cách và Unicode
+## 7. Strings Containing Special Characters, Spaces, and Unicode
 
-Một **chuỗi đường dẫn** và **chuỗi URI** có luật cú pháp khác nhau:
+A **path string** and a **URI string** have different syntax rules:
 
 ```java
-Path name = Path.of("my documents", "ghi chú.txt"); // Đường dẫn theo filesystem
-URI fileUri = name.toAbsolutePath().toUri();         // URI đã mã hóa cần thiết
-Path again = Path.of(fileUri);                       // Chuyển trở lại Path
+Path name = Path.of("my documents", "ghi chú.txt"); // Filesystem path
+URI fileUri = name.toAbsolutePath().toUri();         // URI encoded as needed
+Path again = Path.of(fileUri);                       // Convert back to Path
 ```
 
-Với URI, những ký tự như dấu cách phải được mã hóa đúng theo luật URI. Ví dụ, `URI.create("file:///tmp/my notes.txt")` có dấu cách thô trong chuỗi và có thể bị từ chối ngay ở bước phân tích URI. Không giải quyết việc đó bằng cách tự thay một số ký tự theo cảm tính; hãy dùng API `Path.toUri()` hoặc trình tạo URI đúng cấu trúc từ nguồn tin cậy.
+With URIs, characters like spaces must be properly encoded according to URI rules. For example, `URI.create("file:///tmp/my notes.txt")` has a raw space in the string and can be rejected right at the URI parsing step. Do not solve this by arbitrarily replacing a few characters by guesswork; use the `Path.toUri()` API or a properly structured URI builder from a trusted source.
 
-Tên tệp Unicode như `"ghi chú.txt"` được xử lý theo filesystem; lưu ý mỗi hệ điều hành/filesystem có thể có quy tắc riêng về ký tự hợp lệ, phân biệt chữ hoa và chữ thường hoặc chuẩn hóa Unicode. Tạo `Path` thành công trên máy này **không** chứng minh cùng tên sẽ hoạt động y hệt trên mọi máy.
+Unicode file names such as `"ghi chú.txt"` are handled according to the filesystem; note that each operating system/filesystem may have its own rules regarding valid characters, case sensitivity, or Unicode normalization. Successfully creating a `Path` on one machine does **not** prove the same name will work identically on every machine.
 
-Ngoài ra, dấu `~` trong `Path.of("~/notes.txt")` hay chuỗi `"$HOME"` không mặc nhiên được Java mở rộng thành thư mục người dùng. Đó là hành vi do shell, cấu hình hoặc mã ứng dụng thực hiện nếu cần. Nếu muốn thư mục home, dùng cấu hình rõ ràng, ví dụ:
+In addition, the `~` character in `Path.of("~/notes.txt")` or the string `"$HOME"` is not automatically expanded by Java to the user's home directory. That is behavior performed by a shell, configuration, or application code if needed. If you want the home directory, use an explicit configuration, for example:
 
 ```java
 Path homeNote = Path.of(System.getProperty("user.home"), "notes.txt");
 ```
 
-Đây vẫn chỉ là tạo `Path`; việc đọc/ghi cần `Files` và quyền trên thư mục đích.
+This still only creates a `Path`; reading/writing requires `Files` and permissions on the target directory.
 
-## 8. Xử lý lỗi thực tế khi chuyển String/URI thành Path
+## 8. Practical Error Handling When Converting String/URI to Path
 
-### 8.1. `InvalidPathException` với đầu vào chuỗi
+### 8.1. `InvalidPathException` with string input
 
-`Path.of("...")` có thể ném `java.nio.file.InvalidPathException` khi tên chứa ký tự/cú pháp không hợp lệ theo filesystem mặc định. Không có một bộ ký tự cấm giống nhau cho Windows, Linux và macOS.
+`Path.of("...")` can throw `java.nio.file.InvalidPathException` when the name contains characters/syntax invalid under the default filesystem. There is no single identical set of forbidden characters across Windows, Linux, and macOS.
 
-Cùng một chuỗi có thể là đường dẫn hợp lệ trên nền tảng này nhưng không hợp lệ ở nền tảng khác. Đừng dựa vào việc chỉ kiểm tra bằng regex tự viết để đảm bảo đường dẫn hợp lệ trên mọi filesystem.
+The same string may be a valid path on one platform but invalid on another. Do not rely solely on checking with a custom regex to guarantee a path is valid on every filesystem.
 
-### 8.2. Lỗi URI/provider không phù hợp
+### 8.2. Unsuitable URI/provider errors
 
-Các trường hợp dễ nhầm:
-- `Path.of(URI.create("https://example.org/notes.txt"))` không biến URI HTTP thành tệp. Nếu không có provider thích hợp, `FileSystemNotFoundException` có thể xảy ra; xử lý HTTP bằng API HTTP.
-- `Path.of(URI.create("notes.txt"))`: URI không có scheme nên không đáp ứng tiền điều kiện của `Path.of(URI)`. Với đường dẫn tương đối, dùng `Path.of("notes.txt")`.
-- URI file có query/fragment hoặc cấu trúc không phù hợp provider mặc định có thể bị từ chối bằng `IllegalArgumentException`.
-- URI của ZIP/JAR chỉ giải quyết được khi filesystem/provider liên quan đã được cung cấp/khởi tạo đúng cách.
+Common cases of confusion:
+- `Path.of(URI.create("https://example.org/notes.txt"))` does not turn an HTTP URI into a file. If no suitable provider exists, `FileSystemNotFoundException` may occur; handle HTTP using an HTTP API.
+- `Path.of(URI.create("notes.txt"))`: the URI has no scheme and thus does not satisfy the preconditions of `Path.of(URI)`. For relative paths, use `Path.of("notes.txt")`.
+- A file URI with a query/fragment or structure unsuitable for the default provider may be rejected with `IllegalArgumentException`.
+- A ZIP/JAR URI can only be resolved when the associated filesystem/provider has been properly provided/initialized.
 
-### 8.3. Có Path chưa có nghĩa thao tác Files thành công
+### 8.3. Having a Path does not mean Files operations will succeed
 
-`Files.readString` hoặc `Files.writeString` vẫn có thể ném `IOException` nếu tệp không tồn tại, thiếu quyền, đường dẫn cha không có, thư mục không cho ghi, đĩa lỗi hoặc encoding không hợp lệ. Hãy xử lý ngoại lệ ở tầng tương ứng với nghiệp vụ.
+`Files.readString` or `Files.writeString` can still throw `IOException` if the file does not exist, permissions are lacking, the parent path does not exist, the directory is not writable, a disk error occurs, or encoding is invalid. Handle exceptions at the layer appropriate to your business logic.
 
-`Files.createDirectories(parent)` có thể tạo chuỗi thư mục cha nếu cần, nhưng việc tạo thư mục và tệp là **thao tác ghi thực tế**, cần lựa chọn rõ đường dẫn đích và quyền truy cập. Mã ví dụ hoàn chỉnh sử dụng thư mục tạm do chương trình tạo để tránh sửa dữ liệu có sẵn.
+`Files.createDirectories(parent)` can create the chain of parent directories if needed, but creating directories and files are **actual write operations**, requiring an explicit target path choice and access permissions. The complete example code uses a program-created temporary directory to avoid modifying existing data.
 
-## 9. Lưu ý về an toàn khi đường dẫn do người dùng nhập
+## 9. Security Notes When Paths Come from User Input
 
-Khi dùng input từ người dùng, cần phân biệt **tạo một `Path`** với **cho phép truy cập tệp đó**:
+When using input from users, distinguish between **creating a `Path`** and **permitting access to that file**:
 
 ```java
 Path allowedRoot = Path.of("workspace").toAbsolutePath().normalize();
@@ -298,63 +298,63 @@ if (!requested.startsWith(allowedRoot)) {
 }
 ```
 
-Đây là đoạn **minh họa kiểm tra vị trí theo cú pháp**, không phải cơ chế bảo mật hoàn chỉnh. `userInput` là một chuỗi đã có từ bên ngoài. `startsWith(Path)` xét quan hệ thành phần đường dẫn trên cùng filesystem; nó tốt hơn kiểm tra chuỗi bằng `startsWith(String)` vì chuỗi tiền tố như `"/safe"` cũng khớp với `"/safe-other"`.
+This is an **illustration of syntactic location checking**, not a complete security mechanism. `userInput` is an external string. `startsWith(Path)` evaluates path component relationships on the same filesystem; it is better than string prefix checking with `startsWith(String)` because a string prefix like `"/safe"` also matches `"/safe-other"`.
 
-Tuy vậy, phép kiểm tra cú pháp có thể bị vượt qua khi filesystem có **symlink**, đường dẫn được thay đổi giữa lúc kiểm tra và lúc mở tệp, mount point hoặc một chính sách quyền phức tạp. Khi cần bảo vệ dữ liệu nhạy cảm, phải thiết kế kiểm tra filesystem thật và cơ chế mở tệp phù hợp với mô hình đe dọa, không chỉ dựa vào `normalize()/startsWith()`.
+However, syntactic checks can be bypassed when the filesystem has **symlinks**, the path is modified between check time and open time, mount points exist, or complex permission policies apply. When sensitive data needs protection, you must design actual filesystem checks and file-opening mechanisms suited to the threat model, rather than relying solely on `normalize()/startsWith()`.
 
-Đối với ứng dụng chỉ tạo tên tệp từ dữ liệu tin cậy, `Path.of(base, child)` hoặc `base.resolve(child)` thường đủ rõ ràng; đừng biến những tình huống đơn giản thành cơ chế kiểm tra rườm rà.
+For applications that only construct file names from trusted data, `Path.of(base, child)` or `base.resolve(child)` is usually clear enough; do not turn simple situations into cumbersome checking mechanisms.
 
-## 10. Những lỗi học viên thường mắc
+## 10. Common Learner Mistakes
 
-| Lỗi | Nguyên nhân | Cách làm đúng |
+| Mistake | Cause | Correct Approach |
 | --- | --- | --- |
-| Nghĩ `Path.of("notes.txt")` đã tạo tệp | `Path.of` chỉ tạo mô tả đường dẫn. | Gọi `Files.writeString` hoặc API tạo tệp khi muốn ghi. |
-| Dùng `Path.of("https://example.org/a.txt")` để đọc web | Chuỗi này không phải filesystem HTTP; dấu `:` có thể còn không hợp lệ trên một số hệ điều hành. | Dùng client HTTP cho HTTP(S); dùng `Path` cho filesystem. |
-| Dùng `Path.of(URI.create("notes.txt"))` cho đường dẫn tương đối | URI không có scheme phù hợp. | `Path.of("notes.txt")`. |
-| Tự ghép `"file://" + rawPath` | Phụ thuộc hệ điều hành, dễ sai escape và ký tự đặc biệt. | Dùng `path.toUri()` hoặc tạo URI hợp lệ bằng API đúng loại. |
-| Chèn `"/"` hoặc `"\\"` cố định vào mọi đường dẫn | Dễ sai khi chuyển hệ điều hành/provider. | Dùng các thành phần `Path.of("a", "b")` hoặc `path.resolve("b")`. |
-| Nghĩ `toAbsolutePath()` kiểm tra tồn tại | Nó chỉ tạo một dạng đường dẫn tuyệt đối. | Dùng `Files.exists`/`toRealPath` và xử lý lỗi I/O khi cần. |
-| Nghĩ `normalize()` bảo vệ khỏi mọi `..`/symlink | Chỉ chuẩn hóa cú pháp. | Xây dựng giới hạn truy cập theo filesystem và chính sách thực tế. |
-| Dùng đường dẫn tương đối, nhưng IDE/CLI đọc khác tệp | Working directory có thể khác nhau. | Cố định base directory rõ ràng. |
-| Tin rằng `Path.of(uri)` tải file `https` | `Path.of` chọn provider, không phải HTTP downloader. | Dùng HTTP client nếu tài nguyên nằm trên web. |
-| Dùng `Files.readString` cho tệp nhiều GB | Đọc toàn bộ nội dung vào một `String` có thể tốn nhiều bộ nhớ. | Chọn API stream/reader phù hợp quy mô dữ liệu. |
+| Thinking `Path.of("notes.txt")` has created the file | `Path.of` only creates a path descriptor. | Call `Files.writeString` or a file creation API when you want to write. |
+| Using `Path.of("https://example.org/a.txt")` to read the web | This string is not an HTTP filesystem; `:` may also be invalid on some OSes. | Use an HTTP client for HTTP(S); use `Path` for filesystems. |
+| Using `Path.of(URI.create("notes.txt"))` for a relative path | The URI lacks an appropriate scheme. | `Path.of("notes.txt")`. |
+| Manually concatenating `"file://" + rawPath` | OS-dependent, error-prone with escaping and special characters. | Use `path.toUri()` or construct a valid URI using the right API. |
+| Hardcoding `"/"` or `"\\"` into every path | Breaks easily when switching OS/provider. | Use components `Path.of("a", "b")` or `path.resolve("b")`. |
+| Thinking `toAbsolutePath()` checks existence | It only creates an absolute path form. | Use `Files.exists`/`toRealPath` and handle I/O errors when needed. |
+| Thinking `normalize()` protects against all `..`/symlinks | It only normalizes syntax. | Build access boundaries based on the actual filesystem and policy. |
+| Using relative paths, but IDE/CLI reads different files | The working directory may differ. | Fix an explicit base directory. |
+| Believing `Path.of(uri)` downloads `https` files | `Path.of` selects a provider, not an HTTP downloader. | Use an HTTP client if the resource is on the web. |
+| Using `Files.readString` for multi-GB files | Reading the entire content into a single `String` can consume excessive memory. | Choose a stream/reader API suited to the data scale. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** Cần mở file `notes.txt` trong thư mục `data` của working directory trên Windows/Linux. Viết dạng `Path.of` nào rõ ràng?
+**Question 1.** You need to open `notes.txt` inside the `data` directory of the working directory on Windows/Linux. What is a clear `Path.of` form to write?
 
-**Đáp án:** `Path.of("data", "notes.txt")`. Nó ghép các thành phần theo filesystem mặc định; còn muốn mở thực tế, gọi `Files.readString` hoặc API Files tương ứng.
+**Answer:** `Path.of("data", "notes.txt")`. It joins the components according to the default filesystem; to actually open it, call `Files.readString` or the corresponding `Files` API.
 
-**Câu 2.** Nếu `URI` được tạo từ `file.toUri()`, có thể dùng `Path.of(uri)` để lấy lại đường dẫn file không?
+**Question 2.** If a `URI` was created from `file.toUri()`, can `Path.of(uri)` be used to get the file path back?
 
-**Đáp án:** Có, với URI `file` do filesystem mặc định sinh ra, và API có bảo đảm roundtrip về dạng tuyệt đối trong điều kiện đã nêu. Không suy rộng bảo đảm này sang mọi provider tùy ý.
+**Answer:** Yes, for a `file` URI generated by the default filesystem, and the API guarantees round-trip equality to the absolute form under the stated conditions. Do not generalize this guarantee to every arbitrary provider.
 
-**Câu 3.** Vì sao `Path.of(URI.create("https://example.org/file.txt"))` không phải cách đọc một tệp văn bản từ website?
+**Question 3.** Why is `Path.of(URI.create("https://example.org/file.txt"))` not the way to read a text file from a website?
 
-**Đáp án:** Vì `Path.of(URI)` yêu cầu filesystem provider tương ứng; nó không tải HTTP(S) qua mạng. Dùng Java HTTP Client hoặc công cụ HTTP phù hợp.
+**Answer:** Because `Path.of(URI)` requires a corresponding filesystem provider; it does not download HTTP(S) over the network. Use the Java HTTP Client or a suitable HTTP tool.
 
-**Câu 4.** `Path.of("data", "..", "secret.txt").normalize()` có đảm bảo không thể thoát thư mục dữ liệu không?
+**Question 4.** Does `Path.of("data", "..", "secret.txt").normalize()` guarantee that it cannot escape the data directory?
 
-**Đáp án:** Không. `normalize()` chỉ xử lý cú pháp đường dẫn; cần ràng buộc base directory và xét rủi ro symlink/quyền filesystem khi input không tin cậy.
+**Answer:** No. `normalize()` only processes path syntax; you need base directory constraints and must consider symlink/filesystem permission risks when input is untrusted.
 
-**Câu 5.** Hai lệnh `Path.of("logs", "today.txt")` và `Files.writeString(path, "...")` khác nhau ở đâu?
+**Question 5.** How do `Path.of("logs", "today.txt")` and `Files.writeString(path, "...")` differ?
 
-**Đáp án:** Lệnh thứ nhất tạo `Path` mà không thực hiện I/O; lệnh thứ hai mới ghi file và có thể ném `IOException`.
+**Answer:** The first statement creates a `Path` without performing I/O; only the second statement writes the file and can throw `IOException`.
 
-**Câu 6.** Một tệp tên có dấu cách và tiếng Việt cần chuyển thành URI. Nên dùng `"file://" + path.toString()` không?
+**Question 6.** A file name with spaces and Vietnamese accents needs to be converted to a URI. Should you use `"file://" + path.toString()`?
 
-**Đáp án:** Không. Dùng `path.toUri()` giúp tạo URI đúng cho filesystem provider, bao gồm mã hóa các ký tự cần thiết.
+**Answer:** No. Using `path.toUri()` creates the proper URI for the filesystem provider, including encoding the necessary characters.
 
-## 12. Kết luận và tài liệu chính thức
+## 12. Conclusion and Official Documentation
 
-- `Path.of(String, String...)` và `Path.of(URI)` có từ **Java 11** và vẫn là API chuẩn trong Java hiện đại.
-- Chọn đầu vào đúng loại: **chuỗi đường dẫn** thì dùng `Path.of(String...)`; **URI file hợp lệ** thì dùng `Path.of(URI)`.
-- `Path.of(String...)` dùng filesystem mặc định; `Path.of(URI)` tìm provider theo URI scheme. Không phải URI nào cũng biểu diễn đường dẫn của một filesystem đã có.
-- `Path` là mô tả đường dẫn, không có nghĩa tệp đã tồn tại. Dùng `Files` cho các thao tác thật sự; với văn bản UTF-8, `Files.readString` và `Files.writeString` là lựa chọn thuận tiện khi nội dung vừa với bộ nhớ.
-- Tránh đường dẫn cố định theo OS, URI ghép chuỗi thủ công, nhầm đường dẫn tương đối với thư mục source, và xem `normalize()` như biện pháp bảo mật hoàn chỉnh.
+- `Path.of(String, String...)` and `Path.of(URI)` have existed since **Java 11** and remain the standard APIs in modern Java.
+- Choose the right input type: for **path strings**, use `Path.of(String...)`; for a **valid file URI**, use `Path.of(URI)`.
+- `Path.of(String...)` uses the default filesystem; `Path.of(URI)` looks up the provider by URI scheme. Not every URI represents a path of an existing filesystem.
+- `Path` is a path descriptor and does not mean the file already exists. Use `Files` for actual operations; for UTF-8 text, `Files.readString` and `Files.writeString` are convenient choices when the content fits in memory.
+- Avoid OS-hardcoded paths, manually concatenated URI strings, confusing relative paths with the source directory, and treating `normalize()` as a complete security measure.
 
-Nguồn tham khảo API Java chính thức:
-- [Java SE 11 — Path.of(String...) và Path.of(URI)](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html).
+Official Java API references:
+- [Java SE 11 — Path.of(String...) and Path.of(URI)](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html).
 - [Java SE 11 — java.net.URI](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/URI.html).
-- [Java SE 11 — Files.readString, Files.writeString và createTempDirectory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html).
+- [Java SE 11 — Files.readString, Files.writeString, and createTempDirectory](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html).
 - [Java SE 11 — FileSystemProvider](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html).

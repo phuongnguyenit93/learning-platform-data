@@ -1,77 +1,77 @@
-# Kiểm thử ký tự tiếng Việt, ký tự phân cách và dữ liệu rỗng khi mã hóa biểu mẫu
+# Testing Vietnamese Characters, Separators, and Empty Data When Encoding Forms
 
-**Chủ đề:** Mã hóa dữ liệu biểu mẫu — Java 10 trở lên.
+**Topic:** Form data encoding — Java 10 and later.
 
-Khi gửi dữ liệu có dấu tiếng Việt, các ký tự như `+`, `&`, `=`, `?`, `#`, `/`, `%` hoặc các trường có giá trị rỗng, mã hóa sai có thể làm máy chủ đọc nhầm **giá trị thành nhiều tham số**, làm mất dấu, biến dấu cộng thành khoảng trắng, hoặc không phân biệt được **trường rỗng** với **trường hoàn toàn vắng mặt**. Bài học này cung cấp các ca kiểm thử có thể chạy thật bằng Java, theo đúng định dạng `application/x-www-form-urlencoded`.
+When sending data with Vietnamese diacritics, characters like `+`, `&`, `=`, `?`, `#`, `/`, `%`, or fields with empty values, incorrect encoding can cause the server to misread a **value as multiple parameters**, lose diacritics, turn plus signs into spaces, or fail to distinguish an **empty field** from an **entirely absent field**. This lesson provides runnable Java test cases following the exact `application/x-www-form-urlencoded` format.
 
-Từ **Java 10**, có thể dùng `java.net.URLEncoder.encode(String, Charset)` và `java.net.URLDecoder.decode(String, Charset)`. Chỉ định `StandardCharsets.UTF_8` để kết quả nhất quán và phù hợp với phần lớn giao thức hiện đại. Các overload này **vẫn là API hiện hành**, không phải tính năng đã lỗi thời. Năm chương trình Java hoàn chỉnh dưới đây đã được biên dịch với `javac --release 10` và chạy đối chiếu stdout.
+Since **Java 10**, you can use `java.net.URLEncoder.encode(String, Charset)` and `java.net.URLDecoder.decode(String, Charset)`. Specify `StandardCharsets.UTF_8` for consistent results compatible with most modern protocols. These overloads **remain current APIs**, not deprecated features. The five complete Java programs below were compiled with `javac --release 10` and run to verify stdout.
 
-## 1. Mã hóa biểu mẫu khác với mã hóa một URL hoàn chỉnh
+## 1. Form encoding differs from encoding a complete URL
 
-`URLEncoder` tạo **một thành phần khóa hoặc giá trị biểu mẫu** theo quy tắc `application/x-www-form-urlencoded`. Nó **không phải** phương thức tổng quát để mã hóa cả đường dẫn URL, cả chuỗi query, hay toàn bộ URL.
+`URLEncoder` produces **a single form key or value component** according to `application/x-www-form-urlencoded` rules. It is **not** a general-purpose method for encoding an entire URL path, an entire query string, or a full URL.
 
-Ví dụ, muốn gửi cặp dữ liệu:
+For example, if you want to send the data pair:
 
 ~~~text
-Tên trường: name
-Giá trị:    Hà Nội & Đà Nẵng
+Field name: name
+Value:      Hà Nội & Đà Nẵng
 ~~~
 
-thì cần mã hóa phần **giá trị** theo UTF-8, giữ dấu `=` nối khóa–giá trị và dấu `&` nối **các trường** ở tầng xây dựng form:
+then you need to encode the **value** in UTF-8, keeping `=` to join key–value and `&` to join **fields** at the form-building layer:
 
 ~~~java
 String value = URLEncoder.encode("Hà Nội & Đà Nẵng", StandardCharsets.UTF_8);
 String body = "name=" + value;
 ~~~
 
-Đây là **đoạn mã đặt trong một phương thức**, có import `URLEncoder` và `StandardCharsets`. Dấu `&` **nằm trong dữ liệu** phải được mã hóa thành `%26`, không được giữ nguyên như dấu phân tách hai trường.
+This is a **code snippet placed inside a method**, with imports for `URLEncoder` and `StandardCharsets`. The `&` **inside the data** must be encoded as `%26`, not kept raw like a separator between two fields.
 
-Cần phân biệt ba tầng:
+Three layers must be distinguished:
 
-| Tầng | Ví dụ | Trách nhiệm |
+| Layer | Example | Responsibility |
 | --- | --- | --- |
-| Dữ liệu ứng dụng | `"a&b"`, `"Hà Nội"` | Giữ nội dung gốc đúng Unicode |
-| Thành phần đã mã hóa | `"a%26b"`, `"H%C3%A0+N%E1%BB%99i"` | `URLEncoder.encode(value, UTF_8)` |
-| Body biểu mẫu | `"name=H%C3%A0+N%E1%BB%99i&tag=a%26b"` | Nối các cặp **đã mã hóa riêng** bằng `=` và `&` |
+| Application data | `"a&b"`, `"Hà Nội"` | Holds original content in proper Unicode |
+| Encoded component | `"a%26b"`, `"H%C3%A0+N%E1%BB%99i"` | `URLEncoder.encode(value, UTF_8)` |
+| Form body | `"name=H%C3%A0+N%E1%BB%99i&tag=a%26b"` | Joins **individually encoded** pairs with `=` and `&` |
 
-Với một HTTP POST form-encoded, phần thân thường được gửi với `Content-Type: application/x-www-form-urlencoded; charset=UTF-8`, và sau khi xây body dạng String có thể chuyển thành byte bằng `body.getBytes(StandardCharsets.UTF_8)`. Tùy framework, lớp HTTP client có thể tự mã hóa tham số; **không mã hóa thêm lần nữa** nếu client đã làm việc đó.
+For a form-encoded HTTP POST, the body is typically sent with `Content-Type: application/x-www-form-urlencoded; charset=UTF-8`, and after building the String body it can be converted to bytes via `body.getBytes(StandardCharsets.UTF_8)`. Depending on the framework, the HTTP client layer may auto-encode parameters; **do not encode again** if the client already does so.
 
-## 2. Quy tắc chính của `URLEncoder.encode(..., UTF_8)`
+## 2. Core rules of `URLEncoder.encode(..., UTF_8)`
 
-Các quy tắc từ Javadoc Java hiện hành:
+Rules from current Java Javadoc:
 
-- Chữ Latin không dấu `a–z`, `A–Z` và chữ số `0–9` được giữ nguyên.
-- Bốn ký tự `.`, `-`, `*`, `_` được giữ nguyên.
-- **Khoảng trắng U+0020** trở thành dấu cộng `+`.
-- Các ký tự khác phải được chuyển thành byte theo charset đã chọn (ở đây UTF-8), rồi mỗi byte được biểu diễn bằng `%HH` với hai chữ số thập lục phân.
-- Dấu cộng `+` là **dữ liệu gốc** phải thành `%2B` để không bị đọc nhầm thành khoảng trắng.
-- Dấu `&` thành `%26`, dấu `=` thành `%3D`, dấu `?` thành `%3F`, dấu `#` thành `%23`, dấu `/` thành `%2F`, dấu `%` thành `%25`.
-- **Chuỗi rỗng `""` được mã hóa thành chuỗi rỗng**, không thành `null`, dấu `+`, hoặc `%00`.
-- `~` thường được giữ nguyên trong một số kiểu percent-encoding URL khác, nhưng **`URLEncoder` Java chuyển `~` thành `%7E`**. Đừng dùng tập ký tự an toàn của URI path để phỏng đoán kết quả của form-encoding.
+- Unaccented Latin letters `a–z`, `A–Z`, and digits `0–9` are preserved.
+- Four characters `.`, `-`, `*`, `_` are preserved.
+- **Space U+0020** becomes a plus sign `+`.
+- Other characters must be converted to bytes using the selected charset (here UTF-8), then each byte is represented as `%HH` with two hexadecimal digits.
+- A `+` sign that is **original data** must become `%2B` so it is not misread as a space.
+- `&` becomes `%26`, `=` becomes `%3D`, `?` becomes `%3F`, `#` becomes `%23`, `/` becomes `%2F`, `%` becomes `%25`.
+- **Empty string `""` encodes to an empty string**, not `null`, `+`, or `%00`.
+- `~` is often kept unchanged in some other URL percent-encoding schemes, yet **Java's `URLEncoder` converts `~` to `%7E`**. Do not use a URI path's safe character set to guess form-encoding results.
 
-Quy tắc giải mã đối ứng của `URLDecoder`: `+` trở thành khoảng trắng và `%HH` được đọc thành byte; các byte nhiều phần của cùng chuỗi escape được giải mã theo `Charset` đã cung cấp.
+Symmetric decoding rule of `URLDecoder`: `+` becomes a space and `%HH` is read as a byte; multi-part bytes of the same escape sequence are decoded using the provided `Charset`.
 
-### Bảng vector kiểm thử quan trọng
+### Table of important test vectors
 
-| Dữ liệu gốc | Kết quả `URLEncoder.encode(input, UTF_8)` | Mục tiêu kiểm tra |
+| Original data | Result of `URLEncoder.encode(input, UTF_8)` | Test objective |
 | --- | --- | --- |
-| `Tiếng Việt` | `Ti%E1%BA%BFng+Vi%E1%BB%87t` | Dấu tiếng Việt, Unicode UTF-8, khoảng trắng |
-| `Hà Nội` | `H%C3%A0+N%E1%BB%99i` | Dấu huyền, dấu nặng, khoảng trắng |
-| `A🚀B` | `A%F0%9F%9A%80B` | Unicode ngoài BMP: 4 byte UTF-8 |
-| `a b` | `a+b` | Khoảng trắng → `+` |
-| `a+b` | `a%2Bb` | Dấu cộng thực → `%2B` |
-| `a+b&c=d?e#f/g%h` | `a%2Bb%26c%3Dd%3Fe%23f%2Fg%25h` | Dữ liệu có nhiều dấu phân cách |
-| `AZaz09-._*` | `AZaz09-._*` | Tập ký tự được giữ nguyên |
-| `~` | `%7E` | Khác một số cơ chế mã hóa URI |
-| Chuỗi rỗng `""` | Chuỗi rỗng `""` | Không tự tạo sentinel |
-| `?` | `%3F` | Dấu mở query khi nằm trong dữ liệu |
-| `#` | `%23` | Dấu phân tách fragment khi nằm trong dữ liệu |
+| `Tiếng Việt` | `Ti%E1%BA%BFng+Vi%E1%BB%87t` | Vietnamese diacritics, UTF-8 Unicode, space |
+| `Hà Nội` | `H%C3%A0+N%E1%BB%99i` | Grave/dot-below accents, space |
+| `A🚀B` | `A%F0%9F%9A%80B` | Non-BMP Unicode: 4 UTF-8 bytes |
+| `a b` | `a+b` | Space → `+` |
+| `a+b` | `a%2Bb` | Literal plus → `%2B` |
+| `a+b&c=d?e#f/g%h` | `a%2Bb%26c%3Dd%3Fe%23f%2Fg%25h` | Data with multiple separator characters |
+| `AZaz09-._*` | `AZaz09-._*` | Preserved character set |
+| `~` | `%7E` | Differs from some URI encoding mechanisms |
+| Empty string `""` | Empty string `""` | Does not generate a sentinel |
+| `?` | `%3F` | Query opener when inside data |
+| `#` | `%23` | Fragment separator when inside data |
 
-Các giá trị ở bảng là **golden test vectors**: kết quả cụ thể phải khớp chính xác, không chỉ kiểm tra rằng một chương trình giải mã lại được dữ liệu ban đầu.
+The values in the table are **golden test vectors**: exact output must match strictly, rather than merely checking that a program can decode back to the initial data.
 
-## 3. Chương trình chạy được 1 — Dấu tiếng Việt và Unicode ngoài BMP
+## 3. Runnable program 1 — Vietnamese diacritics and non-BMP Unicode
 
-Lưu đầy đủ tệp **`VietnameseFormEncodingDemo.java`**:
+Save the full file **`VietnameseFormEncodingDemo.java`**:
 
 ~~~java
 import java.net.URLEncoder;
@@ -107,14 +107,14 @@ public class VietnameseFormEncodingDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 VietnameseFormEncodingDemo.java
 java VietnameseFormEncodingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 encoded=Ti%E1%BA%BFng+Vi%E1%BB%87t
@@ -126,20 +126,20 @@ emoji=A%F0%9F%9A%80B
 emoji-roundtrip=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Java source dùng các Unicode escape cho các chữ có dấu và emoji để việc biên dịch không phụ thuộc vào cách terminal hiển thị tiếng Việt. Giá trị runtime tương ứng là `"Tiếng Việt"`, `"Hà Nội"` và `"A🚀B"`.
-2. Chữ `ế` của `"Tiếng"` chuyển thành UTF-8 `E1 BA BF`, nên được mã hóa `%E1%BA%BF`; chữ `ệ` trong `"Việt"` thành `%E1%BB%87`. Khoảng trắng đứng giữa hai từ thành `+`.
-3. Chữ `à` thành `%C3%A0`; chữ `ộ` thành `%E1%BB%99`.
-4. Emoji `🚀` có code point U+1F680, mã UTF-8 `F0 9F 9A 80`; do đó có `%F0%9F%9A%80`.
-5. Các phép so sánh `roundtrip=true` xác nhận việc giải mã bằng **cùng UTF-8** lấy lại chuỗi Unicode gốc. Dùng cả golden string và roundtrip giúp phát hiện sai bảng mã hoặc sai cách viết phần trăm.
-6. Không dùng `String.length()` để dự đoán số byte: một chữ có dấu hoặc emoji có thể chiếm nhiều byte UTF-8.
+1. Java source uses Unicode escapes for accented letters and emoji so compilation does not depend on how the terminal displays Vietnamese. Runtime values are `"Tiếng Việt"`, `"Hà Nội"`, and `"A🚀B"`.
+2. Letter `ế` of `"Tiếng"` converts to UTF-8 `E1 BA BF`, so it is encoded as `%E1%BA%BF`; `ệ` in `"Việt"` becomes `%E1%BB%87`. The space between the two words becomes `+`.
+3. `à` becomes `%C3%A0`; `ộ` becomes `%E1%BB%99`.
+4. Emoji `🚀` has code point U+1F680, UTF-8 bytes `F0 9F 9A 80`; hence `%F0%9F%9A%80`.
+5. The `roundtrip=true` comparisons confirm decoding with the **same UTF-8** recovers the original Unicode strings. Using both golden strings and roundtrips helps catch wrong charsets or wrong percent formatting.
+6. Do not use `String.length()` to predict byte count: an accented letter or emoji can take multiple UTF-8 bytes.
 
-**Giới hạn của roundtrip:** `decode(encode(text, UTF_8), UTF_8)` đúng khi đầu vào là chuỗi Unicode hợp lệ đối với quá trình mã hóa đang dùng. Dữ liệu Java có surrogate không hợp lệ hoặc charset không thể biểu diễn ký tự có thể bị thay thế theo chính sách encoder. Vì vậy roundtrip là kiểm thử cần thiết nhưng không thay thế kiểm thử golden vector và validation dữ liệu.
+**Limits of roundtrip:** `decode(encode(text, UTF_8), UTF_8)` holds when the input is a valid Unicode string for the encoding process in use. Java data with invalid surrogates or a charset unable to represent characters may undergo replacement per encoder policy. Therefore roundtrip is a necessary check, yet does not replace golden vector tests and data validation.
 
-## 4. Chương trình chạy được 2 — Ký tự phân cách, dấu cộng và chuỗi rỗng
+## 4. Runnable program 2 — Separators, plus signs, and empty strings
 
-Lưu tệp **`FormSeparatorsDemo.java`**:
+Save the file **`FormSeparatorsDemo.java`**:
 
 ~~~java
 import java.net.URLEncoder;
@@ -169,14 +169,14 @@ public class FormSeparatorsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 FormSeparatorsDemo.java
 java FormSeparatorsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 separators=a%2Bb%26c%3Dd%3Fe%23f%2Fg%25h
@@ -190,35 +190,35 @@ question=%3F
 hash=%23
 ~~~
 
-Điểm cốt lõi:
+Core points:
 
-- Nếu giá trị là `"a+b"`, biểu diễn form phải là `a%2Bb`, vì decoder sẽ đọc `a+b` thành `"a b"`. Đây là lỗi “mất dấu cộng” rất thường gặp trong kiểm thử.
-- Dấu `&` trong giá trị được mã hóa thành `%26` để không thành dấu tách field; dấu `=` trong giá trị thành `%3D` để không bị hiểu là ranh giới khóa–giá trị.
-- Dấu `?`/`#` rất quan trọng với URL nhưng trong **form field** cũng phải được mã hóa nếu thuộc nội dung dữ liệu; `/` và `%` cũng tương tự.
-- `encode("")` trả chuỗi rỗng. Phương thức này **không quyết định** một field có được gửi hay không: đó là quyết định của tầng xây dựng form.
-- Tập ký tự `AZaz09-._*` và `~` là test nhỏ giúp phân biệt chính xác ngữ nghĩa của `URLEncoder` với các bộ mã hóa URI khác.
+- If the value is `"a+b"`, its form representation must be `a%2Bb`, because the decoder reads `a+b` as `"a b"`. This "lost plus sign" bug is very common in testing.
+- `&` inside a value is encoded as `%26` so it does not become a field separator; `=` inside a value becomes `%3D` so it is not treated as a key–value boundary.
+- `?`/`#` are crucial to URLs, yet inside a **form field** they must also be encoded if part of data content; `/` and `%` likewise.
+- `encode("")` returns an empty string. This method **does not decide** whether a field is sent: that decision belongs to the form-building layer.
+- The character set `AZaz09-._*` and `~` serve as a small test to accurately distinguish `URLEncoder` semantics from other URI encoders.
 
-## 5. Xây dựng một body form: mã hóa **riêng** key và value
+## 5. Building a form body: encode key and value **separately**
 
-Một biểu mẫu có thể chứa nhiều cặp khóa–giá trị:
+A form can contain multiple key–value pairs:
 
 ~~~text
 tên  = Nguyễn An
 tag  = a&b
-tag  = (chuỗi rỗng)
+tag  = (empty string)
 note = a+b = 100%
-empty = (chuỗi rỗng)
+empty = (empty string)
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Khóa `"tên"` cũng có Unicode, vì vậy **key phải được encode**, không chỉ value.
-- `"Nguyễn An"` có dấu và khoảng trắng; `"a&b"` có dấu phân cách; `"a+b = 100%"` có cộng, bằng, khoảng trắng, phần trăm.
-- Tên `"tag"` xuất hiện **hai lần**, đại diện cho hai trường hợp cùng tên. **Không chuyển tùy tiện sang `Map<String,String>`** nếu yêu cầu bảo toàn nhiều giá trị cho một tên trường.
-- `tag=` và `empty=` là hai cặp có **giá trị rỗng được gửi thật**, khác với trường không có mặt trong body.
-- Dấu `=` dùng để nối key đã encode với value đã encode; `&` chỉ nối các cặp hoàn chỉnh. Hai dấu này được thêm **sau khi** đã encode từng thành phần.
+- The key `"tên"` also has Unicode, so the **key must be encoded**, not only the value.
+- `"Nguyễn An"` has accents and a space; `"a&b"` has a separator; `"a+b = 100%"` has plus, equals, spaces, percent.
+- The name `"tag"` appears **twice**, representing two entries with the same name. **Do not convert arbitrarily to `Map<String,String>`** if preserving multiple values for one field name is required.
+- `tag=` and `empty=` are two pairs with **actual empty values sent**, distinct from a field absent from the body.
+- `=` joins an encoded key with an encoded value; `&` only joins complete pairs. Both signs are added **after** encoding each component.
 
-Cách ghép một tập cặp form:
+How to join a collection of form pairs:
 
 ~~~java
 String body = fields.stream()
@@ -228,20 +228,20 @@ String body = fields.stream()
         .collect(Collectors.joining("&"));
 ~~~
 
-Đây là **đoạn minh họa bên trong một phương thức**; `fields` là một `List<Map.Entry<String,String>>` theo thứ tự mong muốn và không chứa null key/value. Nó giữ các cặp lặp tên vì danh sách cho phép phần tử nhiều lần.
+This is an **illustrative snippet inside a method**; `fields` is a `List<Map.Entry<String,String>>` in the desired order containing no null keys/values. It keeps duplicate-name pairs because a list allows repeated elements.
 
-**Không viết:**
+**Do not write:**
 
 ~~~java
 String wrong = URLEncoder.encode(
         "name=An&tag=a+b", StandardCharsets.UTF_8);
 ~~~
 
-Nếu mục tiêu là body có hai cặp key/value, câu trên **sai** vì nó encode cả dấu phân cách `=` và `&` thành `%3D`/`%26`. Cách đúng là encode mỗi key/value rồi tự nối `name=An&tag=a%2Bb`.
+If the goal is a body with two key/value pairs, the statement above is **wrong** because it encodes both `=` and `&` separators into `%3D`/`%26`. The right way is to encode each key/value and manually join `name=An&tag=a%2Bb`.
 
-## 6. Chương trình chạy được 3 — Tiếng Việt, trường lặp tên và value rỗng
+## 6. Runnable program 3 — Vietnamese text, repeated field names, and empty values
 
-Lưu tệp **`FormFieldsDemo.java`**:
+Save the file **`FormFieldsDemo.java`**:
 
 ~~~java
 import java.net.URLEncoder;
@@ -308,14 +308,14 @@ public class FormFieldsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 FormFieldsDemo.java
 java FormFieldsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 body=t%C3%AAn=Nguy%E1%BB%85n+An&tag=a%26b&tag=&note=a%2Bb+%3D+100%25&empty=
@@ -326,77 +326,77 @@ empty-values=2
 empty-present=true
 ~~~
 
-Chương trình dùng `List.of(Map.entry(...), ...)` có từ Java 9, nên chạy được với `--release 10`. Các entry này không nhận null key/value; **chuỗi rỗng `""` hoàn toàn hợp lệ**.
+The program uses `List.of(Map.entry(...), ...)` available since Java 9, so it compiles/runs with `--release 10`. These entries do not accept null keys/values; **the empty string `""` is completely valid**.
 
-Tại sao `bytes=70`? Toàn bộ body sau form-encoding chỉ chứa ký tự ASCII in được, nên `getBytes(UTF_8).length` bằng số ký tự ASCII của chính body. Đây là số bytes của **body đã encode**, không phải số byte của các chuỗi gốc chưa encode.
+Why `bytes=70`? The entire body after form-encoding contains only printable ASCII characters, so `getBytes(UTF_8).length` equals the number of ASCII characters in the body itself. This is the byte count of the **encoded body**, not the byte count of the unencoded raw strings.
 
-### Ý nghĩa phép kiểm tra
+### Meaning of the checks
 
-- `roundtrip-all=true`: cách decode **từng cặp đã tách đúng ranh giới** phục hồi cả tiếng Việt, dấu `&` trong value, dấu `+` thực và các value rỗng.
-- `tag-fields=2`: tên trùng được giữ nguyên, không làm rơi field thứ hai.
-- `empty-values=2`: `tag=` và `empty=` đều là value rỗng thực sự.
-- `empty-present=true`: body có cặp `empty=`, khác với việc bỏ hoàn toàn field đó.
-- Không dựa vào một `Map` thông thường để test số lượng field lặp, bởi một Map chỉ có một mapping cho mỗi khóa.
-- Trong ví dụ, thứ tự cặp được bảo toàn vì `fields` là một `List` được stream tuần tự. Nếu dùng một map không bảo đảm iteration order, không nên viết test đòi body có thứ tự cụ thể mà không chủ động kiểm soát.
+- `roundtrip-all=true`: decoding **each pair split at proper boundaries** restores Vietnamese text, `&` inside values, literal `+` signs, and empty values.
+- `tag-fields=2`: duplicate names are preserved, without dropping the second field.
+- `empty-values=2`: `tag=` and `empty=` are both actual empty values.
+- `empty-present=true`: the body contains the `empty=` pair, distinct from omitting that field completely.
+- Do not rely on a regular `Map` to test repeated field counts, because a Map holds only one mapping per key.
+- In the example, pair order is preserved because `fields` is a `List` streamed sequentially. If using a map that does not guarantee iteration order, do not write tests expecting a specific body order without actively controlling it.
 
-## 7. Rỗng, không có field, chỉ có khoảng trắng và giá trị `"null"`
+## 7. Empty, absent field, whitespace-only, and `"null"` value
 
-Không đánh đồng những trạng thái sau:
+Do not conflate the following states:
 
-| Tình trạng nghiệp vụ | Ví dụ biểu diễn | Ý nghĩa cần test |
+| Business state | Representation example | Meaning to test |
 | --- | --- | --- |
-| **Không có field** | Body không xuất hiện cặp `note` nào | Caller không gửi tham số đó |
-| **Field có value rỗng** | `note=` | Gửi tham số `note` với chuỗi rỗng |
-| **Field chỉ có key, không có `=`** | `note` | Một số parser coi như value rỗng, nhưng không áp đặt hành vi đồng nhất cho mọi server |
-| **Value có một khoảng trắng** | `note=+` | Sau `URLDecoder`, value là `" "`, **không** phải `""` |
-| **Value là dấu cộng thật** | `note=%2B` | Sau decode, value là `"+"` |
-| **Value là chuỗi ký tự `null`** | `note=null` | Sau decode, value là chuỗi `"null"`, **không phải Java `null`** |
-| **Value là ký tự NUL U+0000** | `note=%00` | Là ký tự điều khiển trong chuỗi sau decode, **không đồng nghĩa Java null** |
-| **Key rỗng** | `=value` | Trường có tên rỗng, tùy hợp đồng server có chấp nhận không |
-| **Body hoàn toàn rỗng** | `""` | Không có cặp key/value được biểu diễn |
+| **Absent field** | Body has no `note` pair at all | Caller did not send that parameter |
+| **Field with empty value** | `note=` | Sent parameter `note` with an empty string |
+| **Field with key only, no `=`** | `note` | Some parsers treat as empty value, but do not assume uniform behavior across all servers |
+| **Value with one space** | `note=+` | After `URLDecoder`, value is `" "`, **not** `""` |
+| **Value is literal plus** | `note=%2B` | After decoding, value is `"+"` |
+| **Value is literal string `null`** | `note=null` | After decoding, value is string `"null"`, **not Java `null`** |
+| **Value is NUL char U+0000** | `note=%00` | Is a control character inside the decoded string, **not synonymous with Java null** |
+| **Empty key** | `=value` | Field with an empty name, depending on whether the server contract accepts it |
+| **Completely empty body** | `""` | No key/value pairs represented |
 
-`URLEncoder.encode("")` không tự thêm dấu `=`. **Lớp ghép body** có trách nhiệm tạo `key=` nếu cần biểu diễn field rỗng. Quy tắc “empty value có khác absent parameter không” thuộc về API đích, không được suy luận từ một phương thức encode chuỗi.
+`URLEncoder.encode("")` does not add `=` automatically. The **body-assembling layer** is responsible for writing `key=` if representing an empty field. Whether "empty value differs from absent parameter" belongs to the target API, not to be inferred from a string-encoding method.
 
-Nếu đầu vào của một field là `null` trong Java, hãy có chính sách rõ: **bỏ field**, **chuyển thành chuỗi rỗng** hoặc **từ chối dữ liệu**. `URLEncoder.encode((String) null, UTF_8)` ném `NullPointerException`; nó không mặc định coi null là rỗng.
+If a field's input is `null` in Java, define an explicit policy: **omit field**, **convert to empty string**, or **reject data**. `URLEncoder.encode((String) null, UTF_8)` throws `NullPointerException`; it does not treat null as empty by default.
 
-### Vì sao `String.split` cũng dễ làm mất thông tin?
+### Why can `String.split` also easily lose information?
 
-Trong một parser đơn giản dùng để **kiểm thử** body:
+In a simple parser used for **testing** a body:
 
 ~~~java
 String[] pairs = body.split("&", -1);
 ~~~
 
-Dùng `-1` để giữ các phần tử rỗng ở cuối nếu cấu trúc body có chúng. Khi tách riêng một cặp `key=value`, chỉ lấy **vị trí `=` đầu tiên**; value đã được encode đúng sẽ không chứa literal `=`, nhưng cách lấy vị trí đầu tiên vẫn là thói quen parser rõ ràng.
+Use `-1` to keep trailing empty elements if the body structure contains them. When splitting a single `key=value` pair, take only the **first `=` position**; properly encoded values will not contain literal `=`, yet taking the first position remains a clear parser habit.
 
-Với ứng dụng HTTP thật, nên ưu tiên parser biểu mẫu của framework đã được kiểm chứng và tuân thủ giới hạn kích thước, chính sách duplicate key, charset, và quy tắc lỗi. Ví dụ parser thủ công ở bài chỉ phục vụ **chứng minh mã hóa/giải mã của các ca kiểm thử xác định**.
+For real HTTP applications, prefer a proven framework form parser and adhere to size limits, duplicate key policies, charsets, and error rules. Manual parser examples in this lesson only serve to **demonstrate encoding/decoding of deterministic test cases**.
 
-## 8. Decode **sau khi tách cặp**, không decode cả body trước
+## 8. Decode **after splitting pairs**, not the whole body first
 
-Một sai lầm quan trọng: decode toàn bộ body trước rồi mới tách dấu `&`. Khi đó `%26` trong một value sẽ biến thành `&` và **bị nhầm thành field separator**.
+An important mistake: decoding the whole body first and then splitting on `&`. When doing that, `%26` inside a value turns into `&` and **is mistaken for a field separator**.
 
-Ví dụ form body:
+Example form body:
 
 ~~~text
 note=a%26b%3Dc&space=a+b&plus=a%2Bb&empty=
 ~~~
 
-Cách đúng: trước tiên tách theo dấu `&` raw của form, sau đó với mỗi cặp, xác định dấu `=` raw rồi decode **riêng key và value**.
+Right way: first split on raw `&` signs of the form, then for each pair, locate the raw `=` sign and decode **key and value separately**.
 
 ~~~text
 note  -> a&b=c
 space -> a b
 plus  -> a+b
-empty -> "" (chuỗi rỗng)
+empty -> "" (empty string)
 ~~~
 
-Nếu decode nguyên body trước, bạn sẽ có một chuỗi kiểu `note=a&b=c&...`, không còn phân biệt được dấu `&` do data với dấu `&` làm separator.
+If you decode the whole body first, you end up with a string like `note=a&b=c&...`, unable to distinguish data `&` from separator `&`.
 
-**Tuyệt đối tránh decode hai lần một cách mặc định.** Ví dụ value chứa chuỗi literal `"%26"` được encode thành `%2526`. Decode **một lần** được `"%26"` đúng nguyên dữ liệu; decode thêm lần nữa thành `"&"` và làm sai ý nghĩa. Nếu một hệ thống có nhiều tầng encode/decode, quy định rõ tầng nào sở hữu bước giải mã duy nhất để tránh bug và sự khác biệt giữa proxy, gateway và server.
+**Strictly avoid decoding twice by default.** For example, a value containing the literal string `"%26"` encodes to `%2526`. Decoding **once** yields `"%26"`, preserving the original data; decoding a second time yields `"&"` and alters the meaning. If a system has multiple encode/decode layers, clearly designate which layer owns the single decoding step to prevent bugs and discrepancies across proxies, gateways, and servers.
 
-### Chương trình chạy được 4 — Phân biệt ký tự cộng và separator
+### Runnable program 4 — Distinguishing plus characters and separators
 
-Lưu **`ComponentDecodingDemo.java`**:
+Save **`ComponentDecodingDemo.java`**:
 
 ~~~java
 import java.net.URLDecoder;
@@ -438,14 +438,14 @@ public class ComponentDecodingDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 10 ComponentDecodingDemo.java
 java ComponentDecodingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 note=[a&b=c]
@@ -459,35 +459,35 @@ invalid-percent=IllegalArgumentException
 empty-decode=true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `note=[a&b=c]` xác nhận `&` và `=` thuộc value được phục hồi đúng khi decode thành phần sau khi tách.
-- `space=[a b]` và `plus=[a+b]` cho thấy `+` dùng để biểu diễn khoảng trắng, còn `%2B` dùng cho dấu cộng thật.
-- `empty=[]` cho thấy một cặp `empty=` vẫn tồn tại với value rỗng.
-- `whole-decode-before-split` chứng minh vì sao decode cả body ở thời điểm sai sẽ phá ranh giới parser.
-- `URLDecoder.decode("bad%GG", UTF_8)` trong ví dụ ném `IllegalArgumentException` vì cú pháp escape không hợp lệ; dữ liệu `%HH` hợp lệ về cú pháp nhưng tạo byte UTF-8 sai là một vấn đề khác và có thể được decoder thay ký tự theo chính sách Charset.
+- `note=[a&b=c]` confirms `&` and `=` belonging to the value are restored accurately when decoding components after splitting.
+- `space=[a b]` and `plus=[a+b]` show `+` represents a space, while `%2B` represents a literal plus sign.
+- `empty=[]` shows an `empty=` pair still exists with an empty value.
+- `whole-decode-before-split` proves why decoding the whole body at the wrong time breaks parser boundaries.
+- `URLDecoder.decode("bad%GG", UTF_8)` in the example throws `IllegalArgumentException` due to invalid escape syntax; syntactically valid `%HH` data producing invalid UTF-8 bytes is a separate issue where the decoder may substitute characters per Charset policy.
 
-`URLDecoder` phục vụ **form-encoding**; không dùng nó tùy tiện để “decode nguyên URL” vì `+` trong các thành phần URI khác không nhất thiết có cùng ngữ nghĩa khoảng trắng.
+`URLDecoder` serves **form-encoding**; do not use it arbitrarily to "decode an entire URL" because `+` in other URI components does not necessarily share space semantics.
 
-## 9. Unicode có thể trông giống nhau nhưng byte khác nhau
+## 9. Unicode can look identical yet have different bytes
 
-Một ca kiểm thử nâng cao với tiếng Việt và các ngôn ngữ có dấu là **Unicode normalization**. Ví dụ chữ `é` có thể được biểu diễn theo hai cách:
+An advanced test case with Vietnamese and accented languages is **Unicode normalization**. For example, the letter `é` can be represented in two ways:
 
-- **Dạng dựng sẵn:** `é` = U+00E9.
-- **Dạng phân tách:** `e` = U+0065 và dấu sắc kết hợp U+0301.
+- **Precomposed form:** `é` = U+00E9.
+- **Decomposed form:** `e` = U+0065 and combining acute accent U+0301.
 
-Người đọc có thể nhìn hai chuỗi như giống nhau, nhưng các code point khác nhau. `URLEncoder.encode(text, UTF_8)` **mã hóa nội dung được cung cấp**, không tự chuẩn hóa cả hai thành một dạng Unicode duy nhất:
+Readers may view both strings as identical, yet the code points differ. `URLEncoder.encode(text, UTF_8)` **encodes the content supplied**, rather than automatically normalizing both into a single Unicode form:
 
 ~~~text
 café      -> caf%C3%A9
 cafe + ◌́ -> cafe%CC%81
 ~~~
 
-Do đó, nếu hệ thống yêu cầu tìm kiếm, dedup, chữ ký, hoặc so sánh định danh dựa trên một dạng normalization, nên **chọn chính sách ở tầng dữ liệu**, ví dụ `Normalizer.Form.NFC`, rồi encode giá trị đã chuẩn hóa. Không tự ý normalize mọi dữ liệu trước gửi nếu protocol yêu cầu giữ nguyên byte/string gốc.
+Therefore, if the system requires search, deduplication, signing, or identifier comparison based on one normalization form, **choose the policy at the data layer**, such as `Normalizer.Form.NFC`, and then encode the normalized value. Do not arbitrarily normalize all data before sending if the protocol requires preserving exact original bytes/strings.
 
-### Chương trình chạy được 5 — Null và Unicode normalization
+### Runnable program 5 — Null and Unicode normalization
 
-Lưu **`FormValidationDemo.java`**:
+Save **`FormValidationDemo.java`**:
 
 ~~~java
 import java.net.URLEncoder;
@@ -537,7 +537,7 @@ public class FormValidationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 FormValidationDemo.java
@@ -558,156 +558,156 @@ normalized-equal=true
 normalized-encoding-equal=true
 ~~~
 
-Chương trình xác nhận:
+The program confirms:
 
-1. `URLEncoder.encode` và `URLDecoder.decode` phiên bản nhận `Charset` không chấp nhận giá trị `String` đầu vào null hoặc `Charset` null; chúng ném `NullPointerException`. Đây là lỗi **khác hoàn toàn** với chuỗi rỗng `""` hợp lệ.
-2. Hai cách viết `café` khác nhau về code point được mã hóa thành hai chuỗi phần trăm khác nhau.
-3. `Normalizer.normalize(..., NFC)` chủ động chuẩn hóa dữ liệu; sau đó hai chuỗi trong ví dụ trở thành bằng nhau và cho kết quả form-encoding giống nhau.
-4. Việc normalization phải được quyết định theo hợp đồng nghiệp vụ. `URLEncoder` không tự normalize dữ liệu Unicode để “sửa” một đầu vào không thống nhất.
+1. The `Charset`-accepting versions of `URLEncoder.encode` and `URLDecoder.decode` do not accept a null input `String` or null `Charset`; they throw `NullPointerException`. This error is **completely different** from a valid empty string `""`.
+2. Two ways of writing `café` with different code points are encoded into two different percent strings.
+3. `Normalizer.normalize(..., NFC)` intentionally normalizes data; afterward the two strings in the example become equal and yield identical form-encoding output.
+4. Normalization must be decided per business contract. `URLEncoder` does not automatically normalize Unicode data to "fix" inconsistent input.
 
-Nếu đầu vào chứa **surrogate UTF-16 lỗi** hoặc ký tự không thể biểu diễn trong charset chỉ định, encoder có thể dùng ký tự/byte thay thế. Khi yêu cầu bảo toàn tuyệt đối dữ liệu, cần validation input và chính sách encoding thích hợp; không suy luận rằng một vòng `encode/decode` sẽ phục hồi được mọi chuỗi Java bất kỳ.
+If the input contains **invalid UTF-16 surrogates** or characters unrepresentable in the specified charset, the encoder may use replacement characters/bytes. When strict data preservation is required, apply input validation and appropriate encoding policies; do not infer that an `encode/decode` cycle will recover any arbitrary Java string.
 
-## 10. Chọn ca kiểm thử nào cho biểu mẫu thực tế?
+## 10. Which test cases should you choose for real forms?
 
-### Nhóm A — Quốc tế hóa và tiếng Việt
+### Group A — Internationalization and Vietnamese
 
-Kiểm thử ít nhất các trường hợp:
+Test at least these cases:
 
-- Chữ có dấu ở **key** và **value**: `tên`, `Nguyễn An`, `Tiếng Việt`, `Hà Nội`.
-- Tổ hợp dấu khác nhau: `à`, `ế`, `ộ`, `ễ`, `ư`, `đ`; đảm bảo code point và UTF-8 đúng.
-- Chữ ngoài BMP như emoji `🚀` khi domain cho phép; đảm bảo nhiều byte không bị cắt hoặc thay ngẫu nhiên.
-- Dạng Unicode dựng sẵn và kết hợp nếu hệ thống có yêu cầu normalization. Chỉ normalize khi hợp đồng quy định.
-- Chuỗi chỉ ASCII làm baseline, để phân biệt lỗi Unicode với lỗi delimiter.
+- Accented letters in **keys** and **values**: `tên`, `Nguyễn An`, `Tiếng Việt`, `Hà Nội`.
+- Different diacritic combinations: `à`, `ế`, `ộ`, `ễ`, `ư`, `đ`; ensure code points and UTF-8 are accurate.
+- Non-BMP characters such as emoji `🚀` when the domain allows them; ensure multi-byte sequences are not truncated or randomly replaced.
+- Precomposed and combining Unicode forms if the system requires normalization. Normalize only when specified by the contract.
+- ASCII-only strings as a baseline, to separate Unicode bugs from delimiter bugs.
 
-**Không chỉ test `"hello"`**: ASCII thường không giúp phát hiện sai charset hoặc sai codepoint.
+**Do not test only `"hello"`**: ASCII usually fails to uncover wrong charsets or wrong codepoints.
 
-### Nhóm B — Phân cách và chuỗi có ký tự đặc biệt
+### Group B — Separators and strings with special characters
 
-- Khoảng trắng giữa từ: `"a b"` → `a+b`.
-- Dấu cộng thật: `"a+b"` → `a%2Bb`.
-- `&` và `=` xuất hiện bên trong value: phải giữ nguyên dữ liệu sau khi decode đúng.
-- `?`, `#`, `/`, `%`: mã hóa khi là dữ liệu form; không dùng luật của URI path để bỏ qua.
-- Ký tự `~` và `*` để nhận diện đúng bộ quy tắc `URLEncoder`.
-- Chuỗi đã chứa `"%20"` hay `"%26"` như **text literal**: encode dấu phần trăm thành `%25` và decode đúng **một lần**.
+- Spaces between words: `"a b"` → `a+b`.
+- Literal plus signs: `"a+b"` → `a%2Bb`.
+- `&` and `=` appearing inside values: must preserve data after proper decoding.
+- `?`, `#`, `/`, `%`: encode when acting as form data; do not use URI path rules to skip them.
+- `~` and `*` characters to recognize the exact `URLEncoder` rule set.
+- Strings already containing `"%20"` or `"%26"` as **literal text**: encode `%` as `%25` and decode **exactly once**.
 
-### Nhóm C — Dữ liệu rỗng và missing
+### Group C — Empty and missing data
 
-- Value là `""`: `encode("")` trả `""`.
-- Một field có giá trị rỗng được đưa vào body thành `key=`; không tự bỏ.
-- Field **không có mặt**: khác với field có value rỗng; server có thể áp dụng default khác nhau.
-- Value chỉ có một khoảng trắng: form-encoded `+`, decode thành `" "`, khác `""`.
-- Value là `"+"`: form-encoded `%2B`, decode thành `"+"`.
-- Hai field cùng key, một value có dữ liệu và một value rỗng: bảo toàn cả hai nếu API cần repeated parameters.
-- `null` trong ứng dụng: xử lý rõ là omit/empty/error; không pass thẳng vào `URLEncoder.encode`.
+- Value is `""`: `encode("")` returns `""`.
+- A field with an empty value is included in the body as `key=`; do not omit silently.
+- Field **not present**: differs from a field with an empty value; the server may apply different defaults.
+- Value with only one space: form-encoded `+`, decodes to `" "`, distinct from `""`.
+- Value is `"+"`: form-encoded `%2B`, decodes to `"+"`.
+- Two fields with the same key, one having data and one empty: preserve both if the API needs repeated parameters.
+- `null` in the application: handle explicitly as omit/empty/error; do not pass straight to `URLEncoder.encode`.
 
-### Nhóm D — Lỗi và tính nhất quán end-to-end
+### Group D — Errors and end-to-end consistency
 
-- Kiểm tra percent escape không hợp lệ, như `%GG` hoặc `%` cuối chuỗi; `URLDecoder` có thể ném `IllegalArgumentException`.
-- Kiểm tra hệ thống **không decode cả body trước khi split**.
-- Kiểm tra **không double-encode hoặc double-decode** giữa tầng ứng dụng và HTTP client/server framework.
-- Kiểm tra Content-Type/charset ở phía nhận tương thích UTF-8.
-- Kiểm tra giới hạn kích thước form, số field và chính sách trùng key của server/framework.
-- Kiểm tra mọi tầng cùng định nghĩa “empty vs missing”, không chỉ mỗi bộ mã hóa.
-- Không suy ra rằng encoding đủ bảo đảm an toàn ứng dụng: server vẫn phải validate dữ liệu, giới hạn đầu vào và escape output theo ngữ cảnh khi hiển thị.
+- Test invalid percent escapes, such as `%GG` or trailing `%`; `URLDecoder` may throw `IllegalArgumentException`.
+- Verify the system **does not decode the whole body before splitting**.
+- Verify **no double-encoding or double-decoding** between the application layer and HTTP client/server frameworks.
+- Verify Content-Type/charset on the receiving side is UTF-8 compatible.
+- Verify server/framework limits on form size, field count, and duplicate key policies.
+- Verify every layer shares the same definition of "empty vs missing", not just the encoder.
+- Do not infer that encoding suffices for application security: the server must still validate data, limit inputs, and escape output per context when rendering.
 
-### Mẫu kiểm thử bằng golden vector và roundtrip
+### Test pattern using golden vectors and roundtrip
 
-Nếu dùng JUnit trong dự án, một unit test có thể so sánh kết quả encode với **chuỗi kỳ vọng cố định** và thêm một assertion về roundtrip:
+If using JUnit in a project, a unit test can compare the encoded result against a **fixed expected string** and add a roundtrip assertion:
 
 ~~~java
 String input = "Hà Nội";
 String encoded = URLEncoder.encode(input, StandardCharsets.UTF_8);
 
-// Ví dụ trong hàm test (tùy JUnit/framework):
+// Example inside a test function (depends on JUnit/framework):
 assertEquals("H%C3%A0+N%E1%BB%99i", encoded);
 assertEquals(input, URLDecoder.decode(encoded, StandardCharsets.UTF_8));
 ~~~
 
-Đây là **đoạn minh họa test**, không phải một chương trình Java thuần độc lập; `assertEquals` cần import từ thư viện kiểm thử mà dự án sử dụng. Các chương trình đầy đủ trong bài đều sử dụng Java standard library và có thể chạy không cần dependency.
+This is an **illustrative test snippet**, not a standalone pure Java program; `assertEquals` requires importing from the test library used by the project. All complete programs in this lesson use the Java standard library and run without dependencies.
 
-**Vì sao cần cả hai dạng assertion?** Roundtrip có thể **vẫn đúng** dù encoder và decoder cùng tuân theo một quy tắc sai so với bên ngoài; golden vector kiểm tra **khả năng tương thích định dạng**. Ngược lại, golden test chỉ vài chuỗi không bao phủ mọi Unicode; roundtrip giúp kiểm tra giá trị được phục hồi.
+**Why are both assertion styles needed?** Roundtrip can **still pass** if both encoder and decoder follow the same externally wrong rule; golden vectors verify **format compatibility**. Conversely, golden tests on just a few strings do not cover all Unicode; roundtrip helps check value recovery.
 
-## 11. Khi nào không dùng `URLEncoder`?
+## 11. When NOT to use `URLEncoder`?
 
-### Không mã hóa cả URL
+### Do not encode an entire URL
 
 ~~~java
-// SAI khi url là URL hoàn chỉnh:
+// WRONG when url is a complete URL:
 String result = URLEncoder.encode(url, StandardCharsets.UTF_8);
 ~~~
 
-Đây là **đoạn mã minh họa trong method**, `url` là chuỗi giả định. Cách này sẽ encode cả dấu `:`, `/`, `?`, `&` và `=`, phá cấu trúc URL. Đối với URI, dùng API xử lý URI/HTTP client phù hợp và mã hóa đúng **thành phần** theo hợp đồng của nó.
+This is an **illustrative code snippet inside a method**, where `url` is a hypothetical string. This approach will also encode `:`, `/`, `?`, `&`, and `=`, breaking URL structure. For URIs, use an appropriate URI/HTTP client API and encode the exact **components** per its contract.
 
-### Không dùng form-encoding thay cho path encoding
+### Do not use form-encoding in place of path encoding
 
-Dấu cách form-encoded thành `+`, nhưng một URI path segment không mặc nhiên diễn giải `+` là khoảng trắng. `URLEncoder` được mô tả chuyên cho `application/x-www-form-urlencoded`; không dùng thay thế tùy tiện cho path segment hoặc filename trong đường dẫn URL.
+Form-encoded spaces become `+`, whereas a URI path segment does not by default interpret `+` as a space. `URLEncoder` is documented specifically for `application/x-www-form-urlencoded`; do not use it indiscriminately as a substitute for path segments or filenames in URL paths.
 
-### Không áp dụng cho upload file/binary
+### Do not apply to file/binary uploads
 
-Với dữ liệu file, ảnh hoặc nội dung nhị phân, không biến byte[] thành `String` rồi gọi `URLEncoder`. Các biểu mẫu tải file thường dùng `multipart/form-data` và API upload chuyên biệt; nếu API chấp nhận base64 hay một chuỗi biểu diễn khác, đó là hợp đồng dữ liệu riêng.
+For files, images, or binary content, do not turn `byte[]` into a `String` and call `URLEncoder`. File-upload forms usually use `multipart/form-data` and dedicated upload APIs; if an API accepts base64 or another representation string, that is a separate data contract.
 
-### Không tin tưởng rằng form-encoding là validation hoặc escaping toàn diện
+### Do not trust form-encoding as validation or comprehensive escaping
 
-Mã hóa thành phần giúp phân biệt **dấu phân cách dữ liệu và dấu phân cách định dạng**, nhưng không thay thế kiểm soát đầu vào. Một value sau decode vẫn có thể chứa ký tự `<`, `>`, dấu nháy, chuỗi SQL hoặc giá trị nằm ngoài miền nghiệp vụ. Xử lý SQL bằng parameterized query, render HTML bằng escaping đúng ngữ cảnh, và áp dụng validation theo API đích.
+Component encoding distinguishes **data characters from format separators**, yet does not replace input validation. A value after decoding can still contain `<`, `>`, quotes, SQL strings, or values outside business bounds. Handle SQL via parameterized queries, render HTML with context-appropriate escaping, and apply validation per target API.
 
-## 12. Những lỗi phổ biến và hướng sửa
+## 12. Common bugs and fixes
 
-| Lỗi thường gặp | Hệ quả | Cách sửa |
+| Common bug | Consequence | Fix |
 | --- | --- | --- |
-| Dùng bộ mã hóa mặc định theo môi trường | Tiếng Việt có thể khác kết quả giữa hệ thống | `URLEncoder.encode(value, StandardCharsets.UTF_8)` |
-| Ghép body trước rồi encode toàn bộ | Dấu `=`/`&` của form cũng bị encode, mất cấu trúc | Encode từng key và value rồi ghép |
-| Giữ dấu `+` nguyên trong value | Decoder đọc `+` thành khoảng trắng | Encode dấu cộng thật thành `%2B` |
-| Không encode `&` trong value | Parser thấy một field bổ sung sai | Để `URLEncoder` biến thành `%26` |
-| Không encode `=` trong value | Parser có thể hiểu sai khóa–giá trị | Encode giá trị đầy đủ rồi nối dấu `=` raw |
-| Trả `null` trực tiếp cho `encode` | Ném `NullPointerException` | Quyết định rõ omit, empty hoặc reject |
-| Tưởng `encode("")` tạo `key=` | `encode("")` chỉ trả chuỗi rỗng | Tầng ghép form phải thêm `key=` |
-| Dùng `Map<String,String>` cho repeated parameters | Mất các lần xuất hiện trước của cùng key | Dùng danh sách các cặp hoặc multi-value map |
-| Decode cả body rồi mới tách `&` | `%26` trong value biến thành delimiter | Tách raw trước, decode từng component |
-| Decode hai lần | `%2526` có thể thành `&`, thay đổi ý nghĩa | Quy định một tầng sở hữu decode |
-| Dùng luật URI path để đoán `~`/`+` | Kết quả không khớp form-encoding | Test theo Javadoc `URLEncoder` |
-| Chỉ test ASCII | Không phát hiện sai UTF-8/Unicode | Thêm tiếng Việt, dấu kết hợp, emoji |
-| Chỉ test roundtrip | Hai bên cùng sai nhưng vẫn roundtrip | Thêm golden vector kỳ vọng cố định |
-| Tưởng Java `null` và `""` là một | Sai nghiệp vụ, NPE hoặc mất field | Test từng trạng thái riêng |
-| Bỏ qua Unicode normalization khi domain cần | Hai chuỗi nhìn giống nhau nhưng key/bytes khác | Chuẩn hóa có chủ đích trước encode |
-| Dùng bộ giải mã form cho URL nguyên vẹn | Dấu `+` có thể bị hiểu sai; phá cấu trúc URI | Dùng API giải mã đúng loại thành phần |
+| Using environment default encoding | Vietnamese text can produce different outputs across systems | `URLEncoder.encode(value, StandardCharsets.UTF_8)` |
+| Joining body first then encoding all | Form `=`/`&` also get encoded, losing structure | Encode each key and value separately, then join |
+| Keeping `+` raw inside values | Decoder reads `+` as a space | Encode literal plus signs as `%2B` |
+| Not encoding `&` inside values | Parser sees an erroneous extra field | Let `URLEncoder` turn it into `%26` |
+| Not encoding `=` inside values | Parser can misread key–value | Encode full value and then join raw `=` |
+| Passing `null` directly to `encode` | Throws `NullPointerException` | Decide explicitly: omit, empty, or reject |
+| Thinking `encode("")` produces `key=` | `encode("")` returns only an empty string | The form-assembling layer must add `key=` |
+| Using `Map<String,String>` for repeated parameters | Drops earlier occurrences of the same key | Use a list of pairs or multi-value map |
+| Decoding entire body before splitting `&` | `%26` in value turns into delimiter | Split raw first, decode each component |
+| Decoding twice | `%2526` can become `&`, changing meaning | Designate one layer to own decoding |
+| Using URI path rules to guess `~`/`+` | Results do not match form-encoding | Test against `URLEncoder` Javadoc |
+| Testing only ASCII | Fails to catch wrong UTF-8/Unicode | Add Vietnamese, combining marks, emojis |
+| Testing only roundtrip | Both sides wrong in the same way still roundtrip | Add fixed expected golden vectors |
+| Assuming Java `null` and `""` are identical | Business bugs, NPE, or dropped fields | Test each state separately |
+| Ignoring Unicode normalization when domain needs it | Two identical-looking strings have different keys/bytes | Normalize intentionally before encoding |
+| Using form decoder on an intact URL | `+` can be misinterpreted; breaks URI structure | Use decoding API matching component type |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-1. `URLEncoder.encode("a b", UTF_8)` trả gì? Khác `URLEncoder.encode("a+b", UTF_8)` như thế nào?
-2. Vì sao giá trị `"a&b"` phải mã hóa dấu `&`? Nếu không, có rủi ro gì khi server tách tham số?
-3. `URLEncoder.encode("", UTF_8)` có sinh `%00` hoặc `+` không?
-4. Body có `note=` khác gì body không có `note`?
-5. Nếu `body` có value `a%26b%3Dc`, nên tách cặp trước hay decode trước?
-6. Hai tên trường `tag` xuất hiện trong một form: dùng `Map<String,String>` có lưu cả hai không?
-7. Tại sao tiếng Việt cần golden test UTF-8 thay vì chỉ test ASCII?
-8. `URLEncoder.encode("~", UTF_8)` trả gì? `*` được xử lý thế nào?
-9. Vì sao `URLDecoder.decode("a+b", UTF_8)` và `URLDecoder.decode("a%2Bb", UTF_8)` khác nhau?
-10. Khi Java string là `null`, điều gì xảy ra nếu gọi overload `encode(String, Charset)`?
-11. Hai chuỗi `café` ở dạng composed và decomposed có thể tạo percent string giống nhau mà không normalize không?
-12. Vì sao không nên gọi `URLEncoder.encode` trên một URL đầy đủ?
+1. What does `URLEncoder.encode("a b", UTF_8)` return? How does it differ from `URLEncoder.encode("a+b", UTF_8)`?
+2. Why must the value `"a&b"` encode the `&` sign? If not, what risk arises when the server splits parameters?
+3. Does `URLEncoder.encode("", UTF_8)` produce `%00` or `+`?
+4. How does a body with `note=` differ from a body without `note`?
+5. If `body` has value `a%26b%3Dc`, should you split pairs first or decode first?
+6. Two field names `tag` appear in one form: does `Map<String,String>` store both?
+7. Why does Vietnamese text need UTF-8 golden tests instead of testing only ASCII?
+8. What does `URLEncoder.encode("~", UTF_8)` return? How is `*` handled?
+9. Why do `URLDecoder.decode("a+b", UTF_8)` and `URLDecoder.decode("a%2Bb", UTF_8)` differ?
+10. When a Java string is `null`, what happens if you call the `encode(String, Charset)` overload?
+11. Can two `café` strings in composed and decomposed forms produce the same percent string without normalizing?
+12. Why shouldn't you call `URLEncoder.encode` on a full URL?
 
-**Đáp án:**
+**Answers:**
 
-1. `a+b` và `a%2Bb`; khoảng trắng khác dấu cộng thật.
-2. `&` là dấu phân cách cặp field ở tầng form; phải thành `%26` trong dữ liệu để không tạo field giả.
-3. Không. Chuỗi rỗng vẫn rỗng; tầng ghép body tự quyết định viết `key=`.
-4. `note=` là field hiện diện với value rỗng; không có `note` là field vắng mặt, có thể được server xử lý khác.
-5. Tách body raw theo `&`, tìm `=` của từng cặp, rồi decode key/value riêng.
-6. Không bảo đảm; Map thông thường chỉ có một mapping cho mỗi key. Dùng danh sách cặp hoặc cấu trúc multi-value.
-7. ASCII có thể cho kết quả giống nhau dưới nhiều bảng mã; tiếng Việt giúp phát hiện lỗi UTF-8 và cách percent-encoding byte.
-8. `%7E`; `*` được giữ nguyên.
-9. `+` raw thành khoảng trắng; `%2B` thành dấu cộng thật.
-10. `NullPointerException`; phải xử lý null theo hợp đồng domain.
-11. Có thể khác nhau; nếu muốn thống nhất, chủ động normalize theo một form như NFC.
-12. Vì nó mã hóa luôn dấu cấu trúc `:`, `/`, `?`, `&`, `=`; chỉ dùng cho thành phần form phù hợp.
+1. `a+b` and `a%2Bb`; space differs from a literal plus sign.
+2. `&` is a field pair separator at the form layer; it must become `%26` inside data so it does not create a fake field.
+3. No. An empty string remains empty; the body-assembling layer decides to write `key=`.
+4. `note=` is a present field with an empty value; omitting `note` is an absent field, which the server may handle differently.
+5. Split raw body on `&`, locate `=` of each pair, then decode key/value separately.
+6. Not guaranteed; a regular Map has only one mapping per key. Use a list of pairs or a multi-value structure.
+7. ASCII can yield identical output across many encodings; Vietnamese helps catch UTF-8 and byte percent-encoding bugs.
+8. `%7E`; `*` is preserved unchanged.
+9. Raw `+` becomes a space; `%2B` becomes a literal plus sign.
+10. `NullPointerException`; handle null according to the domain contract.
+11. They can differ; to unify them, intentionally normalize using a form such as NFC.
+12. Because it also encodes structural `:`, `/`, `?`, `&`, `=`; use it only for appropriate form components.
 
-## 14. Tài liệu Java chính thức, đang áp dụng hiện nay
+## 14. Official Java documentation applicable today
 
-- **Oracle Javadoc — `URLEncoder` Java SE 10, ghi `encode(String, Charset)` từ Java 10:** https://docs.oracle.com/javase/10/docs/api/java/net/URLEncoder.html
-- **Oracle Javadoc — `URLDecoder` Java SE 10, ghi `decode(String, Charset)` từ Java 10:** https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html
-- **Oracle Javadoc — `URLEncoder` Java SE 26, quy tắc form-encoding, UTF-8, null và replacement:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLEncoder.html
-- **Oracle Javadoc — `URLDecoder` Java SE 26, dấu cộng, percent escape và lỗi decode:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLDecoder.html
+- **Oracle Javadoc — `URLEncoder` Java SE 10, noting `encode(String, Charset)` since Java 10:** https://docs.oracle.com/javase/10/docs/api/java/net/URLEncoder.html
+- **Oracle Javadoc — `URLDecoder` Java SE 10, noting `decode(String, Charset)` since Java 10:** https://docs.oracle.com/javase/10/docs/api/java/net/URLDecoder.html
+- **Oracle Javadoc — `URLEncoder` Java SE 26, form-encoding rules, UTF-8, null, and replacement:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLEncoder.html
+- **Oracle Javadoc — `URLDecoder` Java SE 26, plus sign, percent escapes, and decoding errors:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLDecoder.html
 - **Oracle Javadoc — `StandardCharsets`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html
 - **Oracle Javadoc — `Normalizer`:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html
 
-**Kết luận:** Hãy kiểm thử mã hóa biểu mẫu bằng **golden vectors tiếng Việt**, **các dấu phân cách được encode đúng**, và **các trường rỗng vẫn tồn tại**. Với Java 10+, chọn `URLEncoder.encode(value, StandardCharsets.UTF_8)` và `URLDecoder.decode(value, StandardCharsets.UTF_8)` cho **từng thành phần** form. Khi ghép body, chỉ dùng `=` và `&` làm delimiter sau khi đã encode key/value riêng. Phân biệt rạch ròi `null`, chuỗi rỗng, giá trị chỉ có khoảng trắng và field vắng mặt; không tự nhận dạng charset, không double-decode và không dùng form encoder để mã hóa cả URL.
+**Conclusion:** Test form encoding with **Vietnamese golden vectors**, **properly encoded separators**, and **empty fields still present**. With Java 10+, choose `URLEncoder.encode(value, StandardCharsets.UTF_8)` and `URLDecoder.decode(value, StandardCharsets.UTF_8)` for **each form component**. When assembling a body, use `=` and `&` only as delimiters after encoding keys/values separately. Clearly distinguish `null`, empty strings, whitespace-only values, and absent fields; do not guess charsets, do not double-decode, and do not use the form encoder to encode an entire URL.

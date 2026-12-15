@@ -1,271 +1,271 @@
-# Thẻ {@summary ...} để khai báo phần tóm tắt trong Javadoc (Java 10+)
+# The `{@summary ...}` Tag for Declaring a Summary in Javadoc (Java 10+)
 
-## 1. Vấn đề: câu nào thực sự được hiện trong bảng API Summary?
+## 1. The Problem: Which Sentence Actually Appears in the API Summary Table?
 
-Khi mở trang Javadoc của một thư viện Java, người đọc thường nhìn **Class Summary, Method Summary, Field Summary hoặc Index** trước khi kéo xuống phần mô tả chi tiết. Mỗi hàng cần một câu ngắn mô tả trách nhiệm chính của API, giúp người dùng quyết định sẽ mở chi tiết của phần tử nào.
+When opening a Javadoc page for a Java library, readers often look at the **Class Summary, Method Summary, Field Summary, or Index** before scrolling down to the detailed description. Each row needs a short sentence describing the primary responsibility of the API, helping users decide which element's details to open.
 
-Theo mặc định, **standard doclet** của công cụ `javadoc` trích **câu đầu tiên của phần mô tả chính** trong Javadoc comment làm summary. Nhưng câu đầu tiên không phải lúc nào cũng được phân tích chính xác: tên miền `api.example.test`, phiên bản `v1.2.3`, ký hiệu viết tắt, dấu câu hoặc cách diễn đạt phức tạp có thể khiến người soạn muốn chọn một đoạn tóm tắt minh bạch thay vì để công cụ phỏng đoán.
+By default, the **standard doclet** of the `javadoc` tool extracts the **first sentence of the main description** in a Javadoc comment as the summary. However, the first sentence is not always parsed accurately: domain names like `api.example.test`, versions like `v1.2.3`, abbreviations, punctuation, or complex phrasing can make the author want to choose an explicit summary segment rather than letting the tool guess.
 
-**Từ JDK 10**, thẻ inline **`{@summary ...}`** cho phép **khai báo trực tiếp phần văn bản dùng làm API summary**:
+**Starting in JDK 10**, the inline tag **`{@summary ...}`** allows **explicitly declaring the text used as the API summary**:
 
 ```java
 /**
- * {@summary Chuẩn hóa mã API trước khi lưu vào bộ nhớ.}
- * Phương thức này loại khoảng trắng hai đầu rồi viết hoa ổn định.
+ * {@summary Normalizes an API code before storing it in memory.}
+ * This method trims leading and trailing whitespace and converts to uppercase consistently.
  *
- * @param code mã cần chuẩn hóa
- * @return mã đã được chuẩn hóa
+ * @param code the code to normalize
+ * @return the normalized code
  */
 public static String normalize(String code) {
     return code.trim().toUpperCase(java.util.Locale.ROOT);
 }
 ```
 
-Trong trường hợp này, nội dung tóm tắt được chọn là:
+In this case, the selected summary content is:
 
 ```text
-Chuẩn hóa mã API trước khi lưu vào bộ nhớ.
+Normalizes an API code before storing it in memory.
 ```
 
-Câu “Phương thức này loại khoảng trắng ...” là **nội dung giải thích tiếp theo**, vẫn được đưa vào phần mô tả đầy đủ trong trang HTML, nhưng **không bị kéo vào phần summary**.
+The sentence "This method trims leading and trailing whitespace..." is **subsequent explanatory content**, which is still included in the full description on the HTML page, but **is not pulled into the summary**.
 
-**Điểm mấu chốt:** `{@summary ...}` là **thẻ nội tuyến của Javadoc**, không phải một Java annotation, Java keyword, runtime API hoặc `@summary` block tag. Nó được **công cụ tạo tài liệu** xử lý, không làm thay đổi thuật toán đang chạy của phương thức Java.
+**Key point:** `{@summary ...}` is a **Javadoc inline tag**, not a Java annotation, Java keyword, runtime API, or `@summary` block tag. It is processed by the **documentation generation tool** and does not alter the runtime algorithm of the Java method.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu lý do Java 10 bổ sung thẻ `{@summary ...}` và giải thích vấn đề first-sentence inference.
-2. Viết đúng cú pháp và **đặt thẻ ở đầu main description**.
-3. Phân biệt nội dung của thẻ với phần mô tả chi tiết bên dưới.
-4. Hiểu summary được đưa vào những khu vực nào trong HTML do standard doclet sinh ra.
-5. So sánh **không có thẻ** với **có thẻ** và **thẻ đặt sai vị trí**.
-6. Dùng `javadoc -Xdoclint:all` để tìm lỗi vị trí, reference và cú pháp.
-7. Biên dịch chương trình Java 17+ rồi sinh và kiểm tra Javadoc HTML.
-8. Biết cú pháp Javadoc truyền thống `/** ... */` và chú thích Markdown `///` trên JDK 23+.
-9. Viết summary tốt cho class, interface, method, field và các phần tử tài liệu phù hợp.
-10. Tránh hiểu nhầm với `@return`, `@since`, `@deprecated` hoặc mô tả trong runtime.
-11. Tự rà soát phần tóm tắt trước khi phát hành tài liệu API.
-12. Chỉ áp dụng những kiến thức **vẫn còn hiệu lực trên JDK mới**, không dựa vào mẹo hoặc định dạng Javadoc đã lỗi thời.
+1. State why Java 10 added the `{@summary ...}` tag and explain the first-sentence inference problem.
+2. Write the correct syntax and **place the tag at the beginning of the main description**.
+3. Distinguish the content of the tag from the detailed description below it.
+4. Understand which areas of the HTML generated by the standard doclet receive the summary.
+5. Compare **without the tag** against **with the tag** and **a misplaced tag**.
+6. Use `javadoc -Xdoclint:all` to detect placement, reference, and syntax errors.
+7. Compile a Java 17+ program, then generate and inspect the Javadoc HTML.
+8. Know the traditional Javadoc syntax `/** ... */` and Markdown comments `///` in JDK 23+.
+9. Write good summaries for classes, interfaces, methods, fields, and appropriate documentation elements.
+10. Avoid confusion with `@return`, `@since`, `@deprecated`, or runtime descriptions.
+11. Self-review summaries before publishing API documentation.
+12. Apply only knowledge that **remains valid in modern JDKs**, without relying on obsolete Javadoc tricks or formats.
 
-## 2. Bối cảnh Java 10: vì sao cần một tag riêng?
+## 2. Java 10 Context: Why Is a Dedicated Tag Needed?
 
-Trong **Oracle JDK 10 Release Notes**, mục **“Comment Tag for Summary of an API Description”** ghi nhận thay đổi **JDK-8173425**.
+In the **Oracle JDK 10 Release Notes**, the section **“Comment Tag for Summary of an API Description”** records the change **JDK-8173425**.
 
-Trước khi có thẻ summary tường minh, standard doclet xác định đoạn tóm tắt bằng **heuristic chọn câu đầu tiên**. Công cụ có thể dùng thuật toán đơn giản dựa trên dấu chấm và khoảng trắng, hoặc sử dụng cơ chế phân tích ranh giới câu như `java.text.BreakIterator` tùy chế độ. Cách này không phải lúc nào cũng trùng với chủ ý của tác giả Javadoc.
+Before an explicit summary tag existed, the standard doclet determined the summary using a **first-sentence selection heuristic**. Depending on the mode, the tool could use a simple algorithm based on periods and whitespace or a sentence-boundary analysis mechanism such as `java.text.BreakIterator`. This approach did not always match the Javadoc author's intent.
 
-Ví dụ:
+For example:
 
 ```java
 /**
- * Hỗ trợ API v1.2.3. Cung cấp các phép kiểm tra dữ liệu bổ sung.
+ * Supports API v1.2.3. Provides additional data validation operations.
  */
 public final class ApiVersionGuide { }
 ```
 
-Người viết thường muốn mô tả đầy đủ API, nhưng hệ thống lấy summary dựa trên các quy tắc dấu câu có thể khó dự đoán với những chuỗi chứa dấu chấm hoặc văn bản đa ngôn ngữ.
+Authors often want to describe the API thoroughly, but a system extracting summaries based on punctuation rules can be unpredictable with strings containing periods or multilingual text.
 
-Từ Java 10, có thể thể hiện **ranh giới summary** một cách rõ ràng:
+Starting in Java 10, the **summary boundary** can be expressed explicitly:
 
 ```java
 /**
- * {@summary Hỗ trợ API v1.2.3 cùng các phép kiểm tra dữ liệu.}
- * Những ví dụ, ràng buộc và cách dùng chi tiết được trình bày sau đây.
+ * {@summary Supports API v1.2.3 along with data validation operations.}
+ * Examples, constraints, and detailed usage are presented below.
  */
 public final class ApiVersionGuide { }
 ```
 
-Dù văn bản summary có dấu chấm bên trong `v1.2.3`, **toàn bộ nội dung nằm trong cặp dấu ngoặc của tag** được dùng làm summary.
+Even though the summary text contains periods inside `v1.2.3`, **the entire content inside the tag's braces** is used as the summary.
 
-### Mốc phiên bản
+### Version Milestones
 
-| Phiên bản | Điểm liên quan | Tình trạng sử dụng |
+| Version | Relevant Point | Usage Status |
 | --- | --- | --- |
-| **JDK 10** | Bổ sung thẻ inline `{@summary ...}`, JDK-8173425 | **Vẫn còn hỗ trợ trong Javadoc hiện đại** |
-| **JDK 17 / 21** | Dùng thẻ trong Javadoc comment truyền thống `/** ... */` | Phù hợp với source Java 17+ |
-| **JDK 23+** | Thêm **Markdown documentation comments** `///` theo JEP 467 | Có thể dùng `{@summary ...}` trong dạng Markdown |
-| **JDK 25 / 26** | Đặc tả standard doclet vẫn ghi rõ nghĩa của thẻ summary | Cần đọc đúng đặc tả của toolchain đang dùng |
+| **JDK 10** | Added inline tag `{@summary ...}`, JDK-8173425 | **Still supported in modern Javadoc** |
+| **JDK 17 / 21** | Use the tag in traditional `/** ... */` Javadoc comments | Suitable for Java 17+ sources |
+| **JDK 23+** | Added **Markdown documentation comments** `///` per JEP 467 | `{@summary ...}` can be used in Markdown form |
+| **JDK 25 / 26** | Standard doclet specification still clearly defines the summary tag semantics | Consult the specification of the toolchain in use |
 
-**Không phải vì tính năng xuất hiện ở Java 10 mà phải biên dịch ứng dụng bằng JDK 10 cũ.** Có thể dùng JDK 17+ hoặc JDK hiện hành để biên dịch và sinh tài liệu với thẻ này.
+**Just because the feature appeared in Java 10 does not mean you must compile your application with the old JDK 10.** You can use JDK 17+ or a current JDK to compile and generate documentation with this tag.
 
-## 3. Cú pháp chính xác và vị trí đặt thẻ
+## 3. Exact Syntax and Tag Placement
 
-Cú pháp:
+Syntax:
 
 ```text
-{@summary nội dung tóm tắt}
+{@summary summary text}
 ```
 
-Trong một comment Javadoc truyền thống, đặt thẻ **ở đầu phần mô tả chính (main description)**:
+In a traditional Javadoc comment, place the tag **at the beginning of the main description**:
 
 ```java
 /**
- * {@summary Đọc giá trị cấu hình theo tên khóa.}
- * Giá trị được lấy từ nguồn cấu hình đã đăng ký.
- * Nếu không có khóa tương ứng, phương thức trả về null.
+ * {@summary Reads a configuration value by key name.}
+ * The value is retrieved from the registered configuration source.
+ * If no matching key exists, the method returns null.
  *
- * @param key tên khóa
- * @return giá trị tìm được hoặc null
+ * @param key the key name
+ * @return the found value or null
  */
 public String find(String key) {
     return settings.get(key);
 }
 ```
 
-Chú ý ba thành phần:
+Note the three parts:
 
-- `/** ... */`: comment tài liệu, khác comment thường `/* ... */` hoặc `// ...`.
-- `{@summary ...}`: **inline tag** có ngoặc nhọn. Trong ví dụ, nó xuất hiện **trước mọi câu mô tả khác**.
-- `@param`, `@return`: **block tags** đặt sau phần mô tả chính; không thay vai trò summary.
+- `/** ... */`: a documentation comment, distinct from ordinary comments `/* ... */` or `// ...`.
+- `{@summary ...}`: an **inline tag** with curly braces. In the example, it appears **before any other descriptive sentence**.
+- `@param`, `@return`: **block tags** placed after the main description; they do not replace the summary role.
 
-### Main description là vùng nào?
+### Where Is the Main Description?
 
-Theo đặc tả Javadoc, main description bắt đầu từ phần nội dung của comment và kết thúc trước **block tag đầu tiên**. Khi đã sang phần `@param`, `@return`, `@throws`, `@see`, các dòng sau thuộc phần block tags, không phải tiếp tục phần mô tả chính thông thường.
+According to the Javadoc specification, the main description starts at the body of the comment and ends before the **first block tag**. Once the `@param`, `@return`, `@throws`, `@see` section begins, subsequent lines belong to block tags, not a continuation of the normal main description.
 
 ```text
 /**
- * {@summary Mở tài nguyên theo ID.}   <-- đầu main description
- * Mô tả cơ chế đọc, lỗi, giới hạn.    <-- phần main description tiếp theo
+ * {@summary Opens a resource by ID.}              <-- start of main description
+ * Describes reading mechanism, errors, limits.    <-- continuation of main description
  *
- * @param id mã tài nguyên             <-- bắt đầu block tags
- * @return tài nguyên                  <-- block tag
+ * @param id resource identifier                 <-- start of block tags
+ * @return the resource                            <-- block tag
  */
 ```
 
-**Quy tắc quan trọng nhất từ đặc tả:** thẻ `{@summary ...}` **chỉ có ý nghĩa chọn summary khi được dùng ở đầu main description**. Ở vị trí khác, Javadoc vẫn có thể render nội dung của tag nhưng **không dùng tag đó để định nghĩa summary**.
+**Most important rule from the specification:** the `{@summary ...}` tag **only has summary-selection meaning when used at the beginning of the main description**. Elsewhere, Javadoc may still render the tag's content, but **does not use that tag to define the summary**.
 
-### Chữ hoa, dấu cách và dấu câu
+### Capitalization, Spacing, and Punctuation
 
-- Viết đúng `summary` chữ thường. Tên tag **phân biệt hoa/thường**.
-- Chừa khoảng trắng giữa `summary` và nội dung.
-- Tóm tắt nên ngắn gọn, rõ nghĩa, thông thường kết thúc bằng dấu chấm.
-- Có thể có dấu chấm trong version/hostname; tag explicit tránh việc công cụ tự đoán điểm kết thúc.
-- Không viết nhiều câu dài vào tag chỉ vì nó không bị giới hạn bởi heuristic chọn câu đầu.
-- Không đặt một câu mở đầu đứng trước tag rồi hy vọng tag sẽ “thay” câu đầu đó.
+- Write `summary` strictly in lowercase. Tag names are **case-sensitive**.
+- Leave whitespace between `summary` and the content.
+- The summary should be concise and clear, typically ending with a period.
+- It may contain periods in versions/hostnames; an explicit tag avoids letting the tool guess the endpoint.
+- Do not pack multiple long sentences into the tag just because it is not constrained by the first-sentence heuristic.
+- Do not place an introductory sentence before the tag and expect the tag to "replace" that first sentence.
 
-## 4. Vì sao tag khác với cách tự lấy câu đầu tiên?
+## 4. How Does the Tag Differ from Automatic First-Sentence Extraction?
 
-Khi **không có** `{@summary}`, standard doclet thường dùng câu đầu main description:
+When `{@summary}` is **absent**, the standard doclet normally uses the first sentence of the main description:
 
 ```java
 /**
- * Kiểm tra xem cấu hình có được cung cấp hay không.
- * Đây là phần giải thích điều kiện null và chuỗi rỗng.
+ * Checks whether the configuration is provided.
+ * This section explains null and empty-string conditions.
  */
 public static boolean isConfigured(String value) {
     return value != null && !value.isBlank();
 }
 ```
 
-Summary mặc định:
+Default summary:
 
 ```text
-Kiểm tra xem cấu hình có được cung cấp hay không.
+Checks whether the configuration is provided.
 ```
 
-Với thẻ explicit:
+With an explicit tag:
 
 ```java
 /**
- * {@summary Kiểm tra cấu hình đầu vào.}
- * Cấu hình được coi là có mặt khi khác null và có ký tự không trắng.
+ * {@summary Checks the input configuration.}
+ * A configuration is considered present when non-null and containing non-whitespace characters.
  */
 public static boolean isConfigured(String value) {
     return value != null && !value.isBlank();
 }
 ```
 
-Summary explicit:
+Explicit summary:
 
 ```text
-Kiểm tra cấu hình đầu vào.
+Checks the input configuration.
 ```
 
-**Lợi ích chính** là người đọc và người bảo trì có thể thấy ngay đâu là câu tóm tắt có chủ ý, dù phần giải thích bên dưới dài hoặc có những dấu câu khiến heuristic khó suy đoán.
+The **main benefit** is that readers and maintainers can immediately see which sentence is the intentional summary, even when the explanation below is long or contains punctuation that confuses heuristics.
 
-| Tình huống | Quy tắc chọn summary |
+| Situation | Summary Selection Rule |
 | --- | --- |
-| Không có thẻ `{@summary}` | Standard doclet suy từ câu đầu main description |
-| Có thẻ ở đầu main description | Dùng nội dung của thẻ làm summary |
-| Có thẻ ở giữa/sau câu mở đầu | Không dùng thẻ đó làm summary; có thể có cảnh báo |
-| Comment chỉ gồm block tags và không có main description | Không có nội dung main description thích hợp để tạo một câu tóm tắt rõ nghĩa |
-| Có nội dung sau thẻ đúng vị trí | Nội dung đó vẫn được render ở phần mô tả đầy đủ |
+| No `{@summary}` tag | Standard doclet infers from the first sentence of the main description |
+| Tag at the beginning of the main description | Uses the tag's content as the summary |
+| Tag in the middle or after an opening sentence | Does not use that tag as the summary; may produce a warning |
+| Comment consists only of block tags with no main description | No suitable main description content to form a clear summary sentence |
+| Content follows a properly placed tag | That content is still rendered in the full description |
 
-**Không cần dùng thẻ ở mọi API.** Nếu câu đầu đã là summary ngắn gọn, không mơ hồ và công cụ cho output đúng, để mặc định là hợp lệ. Dùng `{@summary}` khi cần kiểm soát rõ ràng hoặc dự án có style guide yêu cầu.
+**You do not need to use the tag on every API.** If the first sentence is already a concise, unambiguous summary and the tool produces the right output, leaving the default is valid. Use `{@summary}` when explicit control is needed or when a project style guide requires it.
 
-## 5. Thẻ summary ảnh hưởng tới phần nào của tài liệu HTML?
+## 5. Which Parts of the HTML Documentation Does the Summary Tag Affect?
 
-Trong HTML được tạo bởi **standard doclet**, một summary được dùng ở các khu vực tóm lược và chỉ mục, chẳng hạn:
+In HTML generated by the **standard doclet**, a summary is used in overview and index areas, such as:
 
-- **Class/Interface Summary** khi listing các types.
-- **Method Summary** cho các phương thức.
-- **Field Summary** cho fields.
-- **Constructor Summary** cho constructors.
-- **Index** hoặc những danh sách liên kết do doclet tạo.
-- Các vùng tóm tắt khác tùy declaration và cấu trúc tài liệu.
+- **Class/Interface Summary** when listing types.
+- **Method Summary** for methods.
+- **Field Summary** for fields.
+- **Constructor Summary** for constructors.
+- **Index** or other linked lists generated by the doclet.
+- Other summary regions depending on the declaration and documentation structure.
 
-Trong phần chi tiết của phần tử, toàn bộ nội dung main description vẫn được render: summary tag **không cắt bỏ mô tả sau đó**.
+In the element's detail section, the entire main description is still rendered: the summary tag **does not truncate the description that follows**.
 
-### Cùng một mô tả được dùng hai cách
+### One Description Used in Two Ways
 
-Ví dụ:
+Example:
 
 ```java
 /**
- * {@summary Tạo một mã an toàn cho đường dẫn dịch vụ.}
- * Thao tác dùng quy tắc chuẩn hóa được mô tả tại đây và không gọi mạng.
+ * {@summary Creates a safe code for service paths.}
+ * The operation uses the normalization rules described here and makes no network calls.
  *
- * @param raw mã chưa chuẩn hóa
- * @return mã đã chuẩn hóa
+ * @param raw the unnormalized code
+ * @return the normalized code
  */
 public String normalize(String raw) {
     return raw.trim();
 }
 ```
 
-**Method Summary** thường chỉ lấy:
+**Method Summary** normally takes only:
 
 ```text
-Tạo một mã an toàn cho đường dẫn dịch vụ.
+Creates a safe code for service paths.
 ```
 
-**Method Detail** hiển thị phần mô tả lớn hơn:
+**Method Detail** displays the larger description:
 
 ```text
-Tạo một mã an toàn cho đường dẫn dịch vụ.
-Thao tác dùng quy tắc chuẩn hóa được mô tả tại đây và không gọi mạng.
+Creates a safe code for service paths.
+The operation uses the normalization rules described here and makes no network calls.
 Parameters: raw ...
 Returns: ...
 ```
 
-Đây là mô tả về nội dung hiển thị, không phải HTML copy nguyên bản; các class/CSS/structure thực tế có thể thay theo phiên bản JDK.
+This is a description of the displayed content, not verbatim HTML; actual classes/CSS/structure may vary across JDK versions.
 
-### Tag không làm gì ở runtime
+### The Tag Does Nothing at Runtime
 
-Thẻ `{@summary ...}` không:
+The `{@summary ...}` tag does not:
 
-- Thay kiểu dữ liệu hoặc contract của phương thức.
-- Tạo annotation/metadata runtime để reflection đọc.
-- Thay output của `main()`.
-- Ảnh hưởng hiệu năng JVM hoặc Garbage Collector.
-- Tạo validate logic cho `@param` / `@return`.
-- Tự động làm unit tests hay API tests pass.
+- Change the return type or contract of the method.
+- Create a runtime annotation/metadata for reflection to read.
+- Change the output of `main()`.
+- Affect JVM or Garbage Collector performance.
+- Generate validation logic for `@param` / `@return`.
+- Automatically make unit tests or API tests pass.
 
-Thẻ chỉ tác động tới **nội dung tài liệu được công cụ hỗ trợ sinh ra**.
+The tag only affects **documentation content generated by supporting tools**.
 
-## 6. Java 17+ demo đầy đủ: SummaryTagDemo.java
+## 6. Complete Java 17+ Demo: SummaryTagDemo.java
 
-Để tự kiểm chứng, viết một class công khai có hai methods: một phương thức dùng `{@summary}`, một phương thức để **first-sentence default**.
+To verify this yourself, write a public class with two methods: one using `{@summary}`, and one relying on the **first-sentence default**.
 
-Tạo file **`SummaryTagDemo.java`**:
+Create the file **`SummaryTagDemo.java`**:
 
 ```java
 import java.util.Locale;
 
 /**
- * {@summary Tiện ích chuẩn hóa mã API cho miền api.example.test.}
- * Lớp này minh họa việc Javadoc lấy toàn bộ nội dung của summary tag
- * dù bên trong có các dấu chấm ở tên miền.
+ * {@summary Utility for normalizing API codes for the domain api.example.test.}
+ * This class demonstrates that Javadoc extracts the entire content of the summary tag
+ * even when it contains periods inside a domain name.
  *
  * @since 10
  */
@@ -273,12 +273,12 @@ public final class SummaryTagDemo {
     private SummaryTagDemo() { }
 
     /**
-     * {@summary Chuyển mã nhập thành chữ hoa sau khi loại khoảng trắng ở hai đầu.}
-     * Chi tiết: sử dụng locale ổn định và không sửa đối tượng chuỗi đầu vào.
+     * {@summary Converts an input code to uppercase after trimming leading and trailing whitespace.}
+     * Details: uses a stable locale and does not mutate the input string object.
      *
-     * @param value mã cần xử lý, không được null
-     * @return mã đã chuẩn hóa
-     * @throws IllegalArgumentException nếu giá trị null
+     * @param value the code to process, must not be null
+     * @return the normalized code
+     * @throws IllegalArgumentException if value is null
      */
     public static String normalize(String value) {
         if (value == null) {
@@ -288,20 +288,20 @@ public final class SummaryTagDemo {
     }
 
     /**
-     * Kiểm tra cấu hình có được cung cấp hay không. Chi tiết bổ sung
-     * không thuộc câu tóm tắt mặc định.
+     * Checks whether the configuration is provided. Additional details
+     * do not belong to the default summary sentence.
      *
-     * @param value giá trị kiểm tra
-     * @return true nếu khác null và không trống
+     * @param value the value to check
+     * @return true if non-null and non-blank
      */
     public static boolean isConfigured(String value) {
         return value != null && !value.isBlank();
     }
 
     /**
-     * Chạy ví dụ để kiểm tra hành vi Java độc lập với Javadoc.
+     * Runs the example to verify Java behavior independently of Javadoc.
      *
-     * @param args tham số dòng lệnh không được dùng
+     * @param args unused command-line arguments
      */
     public static void main(String[] args) {
         System.out.println("normalized=" + normalize("  java  "));
@@ -311,18 +311,18 @@ public final class SummaryTagDemo {
 }
 ```
 
-Class có private constructor vì chỉ cung cấp static utility methods. `Locale.ROOT` giúp phép viết hoa ổn định hơn so với lấy default locale của người dùng.
+The class has a private constructor because it only provides static utility methods. `Locale.ROOT` makes uppercase conversion more consistent than using the user's default locale.
 
-**Lưu ý `@since 10` trong demo** là ví dụ metadata về **phiên bản mà API của một thư viện giả định được giới thiệu**, không phải cách kích hoạt summary tag. Với code production, phải ghi số phiên bản public API thực tế, không chép nguyên `@since 10` nếu thư viện không dùng version đó.
+**Note on `@since 10` in the demo:** it is an example of metadata about **the version in which a hypothetical library's API was introduced**, not a way to enable the summary tag. In production code, record the actual public API version; do not blindly copy `@since 10` if the library does not use that version.
 
-### Biên dịch và chạy code
+### Compiling and Running the Code
 
 ```bash
 javac --release 17 -encoding UTF-8 SummaryTagDemo.java
 java SummaryTagDemo
 ```
 
-**Stdout chính xác đã được biên dịch/chạy kiểm chứng:**
+**Exact verified stdout from compiling/running:**
 
 ```text
 normalized=JAVA
@@ -330,9 +330,9 @@ configured=true
 emptyConfigured=false
 ```
 
-Kết quả trên đến từ logic Java thông thường. Nó **không phụ thuộc việc có chạy `javadoc` hay không**.
+The output above comes from ordinary Java logic. It **does not depend on whether `javadoc` was run**.
 
-### Tạo tài liệu HTML
+### Generating HTML Documentation
 
 ```bash
 javadoc -quiet -Xdoclint:all \
@@ -340,141 +340,141 @@ javadoc -quiet -Xdoclint:all \
   -d docs SummaryTagDemo.java
 ```
 
-Đây là lệnh cho **POSIX shell**; dấu `\` dùng để nối dòng. Với PowerShell/Windows, viết lệnh một dòng:
+This is a **POSIX shell** command; `\` is used for line continuation. On PowerShell/Windows, write the command on a single line:
 
 ```powershell
 javadoc -quiet -Xdoclint:all -encoding UTF-8 -charset UTF-8 -d docs SummaryTagDemo.java
 ```
 
-Lệnh đã được chạy thành công bằng **Zulu OpenJDK 24.0.2**, sử dụng source file trên và `javadoc -Xdoclint:all`, không có warning/error từ nội dung Javadoc trong bản demo.
+The command was run successfully with **Zulu OpenJDK 24.0.2**, using the source file above and `javadoc -Xdoclint:all`, with zero warnings/errors from the Javadoc content in the demo.
 
-File quan trọng được sinh:
+Important generated files:
 
 ```text
 docs/SummaryTagDemo.html
 docs/index-all.html
 ```
 
-Tùy JDK, doclet còn tạo nhiều trang, stylesheet, script và search data khác. Không cần phụ thuộc cấu trúc CSS/HTML classes nội bộ để kiểm chứng nội dung.
+Depending on the JDK, the doclet also creates several other pages, stylesheets, scripts, and search data. You do not need to depend on internal CSS/HTML classes to verify content.
 
-## 7. Kết quả HTML đã kiểm chứng: summary và detail khác nhau
+## 7. Verified HTML Output: Summary and Detail Differ
 
-Trong tài liệu do Javadoc tạo từ file demo:
+In the documentation generated by Javadoc from the demo file:
 
-**Class description summary** có nội dung:
-
-```text
-Tiện ích chuẩn hóa mã API cho miền api.example.test.
-```
-
-Nội dung tóm tắt class xuất hiện trong `SummaryTagDemo.html` và phần Index của `index-all.html`.
-
-**Method Summary** của `normalize(String)` có nội dung:
+**Class description summary** contains:
 
 ```text
-Chuyển mã nhập thành chữ hoa sau khi loại khoảng trắng ở hai đầu.
+Utility for normalizing API codes for the domain api.example.test.
 ```
 
-**Method Summary** của `isConfigured(String)` có nội dung:
+The class summary appears in `SummaryTagDemo.html` and in the Index section of `index-all.html`.
+
+**Method Summary** for `normalize(String)` contains:
 
 ```text
-Kiểm tra cấu hình có được cung cấp hay không.
+Converts an input code to uppercase after trimming leading and trailing whitespace.
 ```
 
-Còn nội dung “Chi tiết bổ sung không thuộc câu tóm tắt mặc định” có trong **Method Detail**, không nằm trong summary table. Điều này xác nhận sự khác nhau giữa việc **chọn summary** và việc **render toàn bộ mô tả**.
+**Method Summary** for `isConfigured(String)` contains:
 
-### Bằng chứng thú vị: dấu chấm trong tên miền
+```text
+Checks whether the configuration is provided.
+```
 
-Class summary của ví dụ chứa `api.example.test.` — nhiều dấu chấm nằm trong đoạn người viết muốn giữ. Phần HTML summary vẫn chứa **đầy đủ tên miền và câu tóm tắt**, thay vì phải suy luận nên cắt tại dấu chấm nào.
+Meanwhile, the text "Additional details do not belong to the default summary sentence" appears in **Method Detail**, not in the summary table. This confirms the difference between **selecting the summary** and **rendering the full description**.
 
-Đây là một tình huống thẻ `{@summary ...}` có thể tốt hơn heuristic tự suy first sentence.
+### Interesting Proof: Periods in a Domain Name
 
-### Cách tự kiểm tra khi phát triển
+The class summary in the example contains `api.example.test.` — multiple periods inside a passage the author wants to keep intact. The HTML summary still contains **the full domain name and summary sentence**, rather than having to guess which period to split on.
 
-1. Chạy `javadoc` bằng JDK mục tiêu.
-2. Mở `docs/index.html` hoặc `docs/SummaryTagDemo.html` trong trình duyệt.
-3. Tìm bảng **Method Summary** và kiểm tra summary của từng method.
-4. Nhấp vào một method để mở **Method Detail**.
-5. Kiểm tra mô tả sau tag vẫn có mặt trong detail.
-6. So sánh với `index-all.html` nếu muốn xác nhận summary trên chỉ mục.
-7. Nếu output không đúng, kiểm tra vị trí tag và lệnh/toolchain đang dùng.
+This is a situation where `{@summary ...}` can outperform the automatic first-sentence inference heuristic.
 
-Đừng viết test của tài liệu phụ thuộc mã CSS class do JDK tạo nếu mục tiêu chỉ là nội dung: cấu trúc HTML có thể đổi qua các bản JDK.
+### How to Self-Check During Development
 
-## 8. Phản ví dụ: đặt {@summary} sau câu mở đầu là sai
+1. Run `javadoc` with the target JDK.
+2. Open `docs/index.html` or `docs/SummaryTagDemo.html` in a browser.
+3. Locate the **Method Summary** table and inspect each method's summary.
+4. Click a method to open **Method Detail**.
+5. Verify that the description after the tag is still present in the detail view.
+6. Compare with `index-all.html` if you want to confirm the summary in the index.
+7. If the output is wrong, check the tag placement and the command/toolchain in use.
 
-Một comment sai vị trí:
+Do not write documentation tests that depend on JDK-generated CSS class names if your goal is only content verification: HTML structure can change across JDK releases.
+
+## 8. Counterexample: Placing {@summary} After an Opening Sentence Is Wrong
+
+A misplaced comment:
 
 ```java
 /**
- * Đây là câu tóm tắt mặc định.
- * {@summary Đoạn này không thay câu tóm tắt.}
- * Thông tin chi tiết tiếp theo.
+ * This is the default summary sentence.
+ * {@summary This passage does not replace the summary sentence.}
+ * Subsequent detailed information.
  */
 public void process() { }
 ```
 
-Nhìn bề ngoài vẫn có một tag summary, nhưng nó **không ở đầu main description**.
+On the surface there is still a summary tag, but it is **not at the beginning of the main description**.
 
-Theo đặc tả, thẻ chỉ có ý nghĩa chọn summary nếu xuất hiện ở **đầu**. Trong một thí nghiệm với JDK 24, cùng trường hợp sai vị trí này tạo cảnh báo:
+According to the specification, the tag only has summary-selection meaning if it appears at the **beginning**. In an experiment on JDK 24, this exact misplaced case produced the warning:
 
 ```text
 warning: invalid use of @summary
 ```
 
-Và trong **Method Summary** vẫn là câu:
+And in **Method Summary**, the sentence remained:
 
 ```text
-Đây là câu tóm tắt mặc định.
+This is the default summary sentence.
 ```
 
-Đoạn văn bản trong thẻ đặt sai có thể được render ở mô tả chi tiết, nhưng không thay phần tóm tắt như mong muốn. **Không mặc định rằng thẻ bị đặt sai vị trí sẽ tạo lỗi build**; có thể chỉ là warning nếu build chưa chọn chế độ nâng warning lên error.
+The text inside the misplaced tag may still be rendered in the detailed description, but it does not replace the summary as intended. **Do not assume that a misplaced tag will cause a build failure**; it may only be a warning if the build is not configured to promote warnings to errors.
 
-### Cách sửa
+### How to Fix It
 
 ```java
 /**
- * {@summary Đây là câu tóm tắt do tác giả lựa chọn.}
- * Đoạn mô tả chi tiết nằm sau thẻ.
+ * {@summary This is the author-chosen summary sentence.}
+ * The detailed description passage follows the tag.
  */
 public void process() { }
 ```
 
-### Trường hợp viết hai câu trong summary
+### Writing Two Sentences Inside a Summary
 
 ```java
 /**
- * {@summary Cung cấp các API phiên bản v1.2.3. Hoạt động trên nhiều nguồn.}
+ * {@summary Provides v1.2.3 APIs. Operates across multiple sources.}
  */
 public final class MultiSentenceExample { }
 ```
 
-Thẻ xác định một **vùng văn bản** chứ không có hợp đồng yêu cầu mỗi dấu chấm bên trong tự cắt đoạn. Nhưng **khuyến nghị nội dung** là giữ summary **một câu ngắn và hoàn chỉnh**. Không nên dùng khả năng bao nhiều câu để nhồi toàn bộ hướng dẫn vào bảng Summary.
+The tag defines a **text region** rather than having a contract that every period inside automatically splits the text. However, the **content recommendation** is to keep the summary to **one short, complete sentence**. Do not use the ability to enclose multiple sentences to cram an entire guide into the Summary table.
 
-## 9. Phân biệt inline tag và block tag
+## 9. Distinguishing Inline Tags from Block Tags
 
-Javadoc có hai dạng tag chính.
+Javadoc has two primary tag forms.
 
-### Inline tags
+### Inline Tags
 
-Có dạng:
+They take the form:
 
 ```text
 {@tag text}
 ```
 
-Ví dụ:
+Examples:
 
-- `{@summary ...}`: khai báo summary tường minh.
-- `{@code ...}`: hiển thị một đoạn mã ở dạng code font.
-- `{@link ...}`: liên kết tới một phần tử API.
-- `{@literal ...}`: hiển thị text theo cách literal.
+- `{@summary ...}`: declares an explicit summary.
+- `{@code ...}`: displays a code snippet in code font.
+- `{@link ...}`: links to an API element.
+- `{@literal ...}`: displays text literally.
 
-Một số inline tags có giới hạn vị trí đặc biệt, trong đó `{@summary}` chỉ có ý nghĩa summary ở **đầu main description**.
+Some inline tags have special placement restrictions; among them, `{@summary}` only has summary semantics at the **beginning of the main description**.
 
-### Block tags
+### Block Tags
 
-Có dạng:
+They take the form:
 
 ```text
 @param name description
@@ -484,162 +484,162 @@ Có dạng:
 @see reference
 ```
 
-Chúng xuất hiện sau phần mô tả chính, tạo mục riêng hoặc metadata trong documentation output.
+They appear after the main description, creating dedicated sections or metadata in the documentation output.
 
-**Không có thẻ block chuẩn `@summary` để thay `{@summary ...}`.** Nếu người viết gõ:
+**There is no standard `@summary` block tag to replace `{@summary ...}`.** If an author writes:
 
 ```java
 /**
- * @summary Đây là tóm tắt.
+ * @summary This is the summary.
  */
 public class WrongStyle { }
 ```
 
-thì đó không phải cú pháp của thẻ Javadoc summary chuẩn. Standard doclet có thể báo unknown tag hoặc không tạo output mong muốn. Hãy luôn dùng dạng **inline có cặp ngoặc nhọn**.
+that is not standard Javadoc summary tag syntax. The standard doclet may report an unknown tag or fail to produce the desired output. Always use the **inline form with curly braces**.
 
-### Phân biệt với @return
+### Distinguishing from @return
 
-`@return` giải thích **giá trị được trả về**. Nó không mô tả toàn bộ hành vi API. Một method cần cả summary lẫn thông tin return thì viết hai phần rõ ràng:
+`@return` explains **the value returned**. It does not describe the entire API behavior. A method needing both a summary and return information writes both clearly:
 
 ```java
 /**
- * {@summary Tìm người dùng theo mã định danh.}
- * Truy vấn nguồn dữ liệu được cấu hình cho dịch vụ này.
+ * {@summary Finds a user by identifier.}
+ * Queries the data source configured for this service.
  *
- * @param id mã người dùng
- * @return người dùng tìm được hoặc null nếu không tồn tại
+ * @param id the user identifier
+ * @return the found user, or null if none exists
  */
 public User findUser(String id) { ... }
 ```
 
-Đây là **đoạn minh họa API chưa runnable** vì `User` và thân phương thức không được định nghĩa; để biên dịch thực tế, hãy dựa vào chương trình hoàn chỉnh ở mục 6.
+This is a **non-runnable API illustration snippet** because `User` and the method body are undefined; to compile in practice, refer to the complete program in Section 6.
 
-Trên các JDK hiện đại còn có dạng inline `{@return ...}` trong một số trường hợp method documentation, với chức năng tạo cả tóm tắt và phần Returns. Đây là **một thẻ khác**, không nên thay thế tất cả summaries bằng `{@return}` nếu method có hành vi chính không chỉ là trả một giá trị.
+Modern JDKs also provide an inline `{@return ...}` form in certain method documentation cases, which generates both the summary and the Returns section. That is **a different tag**, and you should not replace all summaries with `{@return}` when a method's main behavior is not merely returning a value.
 
-## 10. Truyền thống /** ... */ và Markdown /// trên JDK 23+
+## 10. Traditional /** ... */ vs. Markdown /// on JDK 23+
 
-Đây là hai dạng comment tài liệu hiện được standard doclet hỗ trợ trên JDK mới.
+These are the two documentation comment forms currently supported by the standard doclet on recent JDKs.
 
-### Dạng truyền thống: dùng được từ Java 10
+### Traditional Form: Works Since Java 10
 
 ```java
 /**
- * {@summary Chuyển chuỗi thành dạng chữ hoa.}
- * Nội dung chi tiết và các block tags theo cú pháp Javadoc quen thuộc.
+ * {@summary Converts a string to uppercase.}
+ * Detailed content and block tags follow familiar Javadoc syntax.
  */
 public static String upper(String value) {
     return value.toUpperCase(java.util.Locale.ROOT);
 }
 ```
 
-Đây là lựa chọn **tương thích rộng** với JDK 17+, 21+ và môi trường xây dựng tài liệu chưa dùng Markdown documentation comments.
+This is the **broadly compatible** choice for JDK 17+, 21+, and documentation build environments not yet using Markdown documentation comments.
 
-### Dạng Markdown: JDK 23 trở lên
+### Markdown Form: JDK 23 and Later
 
-**JEP 467 — Markdown Documentation Comments** (JDK 23) hỗ trợ những dòng comment bắt đầu bằng `///`. Inline Javadoc tags, gồm `{@summary ...}`, vẫn có thể xuất hiện trong phần text.
+**JEP 467 — Markdown Documentation Comments** (JDK 23) supports comment lines starting with `///`. Inline Javadoc tags, including `{@summary ...}`, can still appear in the text.
 
-Ví dụ:
+Example:
 
 ```java
-/// {@summary Chuyển một giá trị thành cấu hình chuẩn.}
+/// {@summary Converts a value to a canonical configuration.}
 ///
-/// Thông tin chi tiết có thể dùng **Markdown** trên JDK 23+.
+/// Detailed information can use **Markdown** on JDK 23+.
 public class MarkdownSummaryCase {
-    /// {@summary Đếm ký tự trong một chuỗi không null.}
+    /// {@summary Counts characters in a non-null string.}
     ///
-    /// @param value chuỗi đầu vào
-    /// @return số ký tự UTF-16
+    /// @param value the input string
+    /// @return the number of UTF-16 characters
     public static int length(String value) {
         return value.length();
     }
 }
 ```
 
-Mã này đã được biên dịch với **`javac --release 23`** và Javadoc tạo HTML thành công trên JDK 24, có xác nhận nội dung summary của class và method.
+This code was compiled with **`javac --release 23`** and Javadoc generated HTML successfully on JDK 24, with confirmed summary content for both the class and method.
 
-**Giới hạn phải nhớ:**
+**Limits to remember:**
 
-- Tính năng `{@summary}` xuất hiện từ **Java 10**.
-- Cú pháp comment Markdown `///` chỉ được hỗ trợ từ **JDK 23**.
-- Nếu phải build tài liệu với JDK 17/21, dùng `/** ... */` thay cho `///`.
-- Không coi nội dung `README.md` thông thường là một Javadoc comment có thể gắn cho method chỉ vì chứa `{@summary}`.
-- Với dạng `///`, các dòng liên tiếp là một comment; một dòng trống không bắt đầu bằng `///` có thể kết thúc nhóm comment. Xem JDK-specific spec để tránh mất nội dung.
+- The `{@summary}` feature appeared in **Java 10**.
+- The `///` Markdown comment syntax is only supported starting in **JDK 23**.
+- If you must build documentation with JDK 17/21, use `/** ... */` instead of `///`.
+- Do not treat an ordinary `README.md` file as a Javadoc comment attachable to a method just because it contains `{@summary}`.
+- With the `///` form, consecutive lines form one comment; a blank line not starting with `///` can end the comment group. Check the JDK-specific specification to avoid losing content.
 
-**Ví dụ chính mục 6 dùng comment truyền thống** để giữ khả năng chạy trên Java 17+, đúng theo mốc Java 10 của chủ đề.
+**The main example in Section 6 uses traditional comments** to remain runnable on Java 17+, aligned with the Java 10 milestone of the topic.
 
-## 11. Các loại phần tử có thể có summary
+## 11. Types of Elements That Can Have a Summary
 
-Theo bảng khả năng tag của standard doclet trên JDK 25, `summary` có thể xuất hiện trong mô tả tài liệu của nhiều phần tử, ví dụ:
+According to the standard doclet tag capability table in JDK 25, `summary` can appear in the documentation description of many elements, for example:
 
-| Phần tử | Ý nghĩa summary |
+| Element | Meaning of Summary |
 | --- | --- |
-| **Module** | Mô tả ngắn mục đích của module |
-| **Package** (thường từ `package-info.java`) | Nêu vai trò package |
-| **Class / interface / enum / record** | Tóm tắt contract hoặc trách nhiệm của type |
-| **Constructor** | Tóm tắt việc khởi tạo object |
-| **Method / annotation element** | Tóm tắt hành vi của member |
-| **Field / enum constant** | Tóm tắt ý nghĩa dữ liệu |
-| **Overview và một số doc-files** | Tạo nội dung giới thiệu/tóm tắt theo khả năng standard doclet |
+| **Module** | Briefly describes the purpose of the module |
+| **Package** (usually from `package-info.java`) | States the role of the package |
+| **Class / interface / enum / record** | Summarizes the contract or responsibility of the type |
+| **Constructor** | Summarizes object initialization |
+| **Method / annotation element** | Summarizes member behavior |
+| **Field / enum constant** | Summarizes the meaning of the data |
+| **Overview and certain doc-files** | Provides introductory/summary content per standard doclet capabilities |
 
-**Vị trí vẫn là nguyên tắc quyết định:** nằm ở đầu main description của phần tử hoặc của nội dung được doclet xử lý tương ứng.
+**Placement remains the deciding principle:** at the beginning of the element's main description or the corresponding doclet-processed content.
 
-Không đặt một `{@summary}` trong method A rồi kỳ vọng nó thay summary của method B. Mỗi Javadoc comment gắn với **declaration ngay sau nó**.
+Do not place `{@summary}` in method A and expect it to replace method B's summary. Each Javadoc comment attaches to the **declaration immediately following it**.
 
-### Ví dụ với field
+### Example with a Field
 
 ```java
 /**
- * {@summary Số lần thử tối đa trước khi trả lỗi.}
- * Giá trị được dùng bởi bộ xử lý retry của ứng dụng.
+ * {@summary Maximum number of attempts before returning an error.}
+ * This value is used by the application's retry handler.
  */
 public static final int MAX_ATTEMPTS = 3;
 ```
 
-Đây là đoạn minh họa, không phải một chương trình Java hoàn chỉnh. Field Summary sẽ dùng câu khai báo nếu doclet xử lý comment tương ứng.
+This is an illustrative snippet, not a complete Java program. The Field Summary will use the declared sentence if the doclet processes the corresponding comment.
 
-### Ví dụ với interface
+### Example with an Interface
 
 ```java
 /**
- * {@summary Cung cấp cách nạp cấu hình theo tên.}
- * Implementation có thể lấy cấu hình từ file, database hoặc biến môi trường.
+ * {@summary Provides a way to load configuration by name.}
+ * Implementations may load configuration from a file, database, or environment variables.
  */
 public interface ConfigReader {
     String load(String name);
 }
 ```
 
-Summary giúp người đọc chọn đúng abstraction; phần mô tả dài hơn trình bày các đảm bảo và giới hạn.
+The summary helps readers pick the right abstraction; the longer description presents guarantees and limitations.
 
-## 12. Cách viết một summary thật sự hữu ích
+## 12. How to Write a Truly Useful Summary
 
-Dùng tag đúng cú pháp chưa đủ. Nội dung trong summary cần giúp người dùng đọc API ở chế độ lướt.
+Using the tag with valid syntax is not enough. The summary content should help users skim the API.
 
-### Nên
+### Do
 
-- Dùng **một câu rõ ràng** mô tả trách nhiệm hoặc hành vi quan trọng nhất.
-- Dùng động từ thích hợp đối với method: “Chuyển…”, “Lấy…”, “Tìm…”, “Kiểm tra…”.
-- Đối với type, diễn đạt vai trò: “Đại diện cho…”, “Cung cấp…”, “Quản lý…”.
-- Đối với field, nói **giá trị dùng để làm gì**, không nhắc lại tên field.
-- Giữ thuật ngữ nhất quán với code và tên tham số.
-- Để ngoại lệ, thuật toán, điều kiện tiền đề/hậu điều kiện **ở phần detail** và block tags.
-- Nếu một mô tả có tên miền, version, dấu chấm hoặc cấu trúc có thể gây sai first-sentence parsing, dùng explicit summary.
-- Sinh Javadoc HTML kiểm tra output thay vì chỉ đọc source code.
+- Use **one clear sentence** describing the most important responsibility or behavior.
+- Use appropriate verbs for methods: "Converts...", "Retrieves...", "Finds...", "Checks...".
+- For types, express the role: "Represents...", "Provides...", "Manages...".
+- For fields, state **what the value is used for**, without merely repeating the field name.
+- Keep terminology consistent with the code and parameter names.
+- Leave exceptions, algorithms, and preconditions/postconditions **in the detail section** and block tags.
+- If a description contains domain names, versions, periods, or structures that may break first-sentence parsing, use an explicit summary.
+- Generate Javadoc HTML to inspect the output instead of only reading source code.
 
-### Không nên
+### Do Not
 
-- Dùng tóm tắt “This is a class”, “Utility method”, “Does something”.
-- Viết nhiều câu dài, chứa toàn bộ ví dụ và thuật toán vào summary table.
-- Lặp nguyên xi tên method theo cách không cung cấp thêm ý nghĩa.
-- Đưa secrets, thông tin môi trường private hoặc URL nội bộ nhạy cảm vào Javadoc công khai.
-- Viết một câu mơ hồ, không nhất quán với return type hoặc exception contract.
-- Nhầm summary với mục `@return`.
-- Lặp nhiều thẻ summary để tạo danh sách nhiều mục.
-- Đặt summary tag sau block tags hoặc sau câu mô tả mở đầu.
+- Use summaries like "This is a class", "Utility method", or "Does something".
+- Write multiple long sentences containing full examples and algorithms inside the summary table.
+- Repeat the method name verbatim without adding meaning.
+- Put secrets, private environment details, or sensitive internal URLs into public Javadoc.
+- Write a vague sentence inconsistent with the return type or exception contract.
+- Confuse the summary with the `@return` section.
+- Repeat multiple summary tags to create a multi-item list.
+- Place the summary tag after block tags or after an opening descriptive sentence.
 
-### Ví dụ trước – sau
+### Before – After Example
 
-Trước:
+Before:
 
 ```java
 /**
@@ -649,307 +649,307 @@ Trước:
 public Result process(Input data) { ... }
 ```
 
-Sau:
+After:
 
 ```java
 /**
- * {@summary Chuẩn hóa dữ liệu đầu vào trước khi kiểm tra tính hợp lệ.}
- * Phương thức chuyển định dạng và áp dụng các quy tắc nghiệp vụ.
+ * {@summary Normalizes input data before validation.}
+ * The method converts formats and applies business rules.
  *
- * @param data dữ liệu đầu vào
- * @return kết quả chuẩn hóa
+ * @param data the input data
+ * @return the normalized result
  */
 public Result process(Input data) { ... }
 ```
 
-Hai đoạn này chỉ để so **cách viết tài liệu**, chưa phải code runnable vì các types nghiệp vụ không được định nghĩa. Khi triển khai cần mô tả đúng sự thật về contract.
+These two snippets only compare **documentation writing style** and are not runnable code because the domain types are undefined. When implementing, describe the contract truthfully.
 
-## 13. Lỗi liên quan dấu ngoặc, HTML và inline tags
+## 13. Errors Related to Braces, HTML, and Inline Tags
 
-### Lỗi: quên dấu đóng ngoặc
-
-```java
-/**
- * {@summary Tìm dữ liệu theo tên khóa.
- */
-```
-
-Thiếu dấu `}` có thể làm Javadoc parse sai thẻ hoặc báo lỗi. Đừng chỉ kiểm tra Java code compile được; chạy công cụ `javadoc` để bắt các lỗi doc comment.
-
-### Lỗi: dùng HTML đặc biệt không đúng
-
-Với **traditional Javadoc comments**, dấu `<`, `>` và `&` trong text cần được xử lý theo cú pháp HTML/Javadoc hợp lệ. Để hiển thị đoạn code, nên dùng inline `{@code ...}` hoặc escape thích hợp khi cần.
+### Error: Missing Closing Brace
 
 ```java
 /**
- * {@summary So sánh hai giá trị số nguyên.}
- * Điều kiện: {@code left < right}.
+ * {@summary Finds data by key name.
  */
 ```
 
-Dấu `<` trong `{@code ...}` được hiển thị theo cách hỗ trợ mã, tránh coi nó là tag HTML trong text.
+A missing `}` can cause Javadoc to misparse the tag or report an error. Do not only verify that Java code compiles; run the `javadoc` tool to catch doc comment errors.
 
-### Lỗi: dùng ngoặc nhọn không cân bằng
+### Error: Misusing Special HTML Characters
 
-Nội dung của inline tags phải có **dấu ngoặc nhọn khớp nhau** để parser tìm được điểm kết thúc đúng. Nếu cần diễn đạt một literal có ngoặc đặc biệt, dùng escaping/tag phù hợp với đặc tả của JDK đang chạy, hoặc viết lại văn bản đơn giản.
+In **traditional Javadoc comments**, `<`, `>`, and `&` in text must be handled according to valid HTML/Javadoc syntax. To display code snippets, use inline `{@code ...}` or escape appropriately when needed.
 
-### Lỗi: nhét cả block HTML lớn vào summary
+```java
+/**
+ * {@summary Compares two integer values.}
+ * Condition: {@code left < right}.
+ */
+```
 
-Về kỹ thuật, summary tag render nội dung của nó. Nhưng một bảng HTML, đoạn code nhiều dòng hoặc heading trong summary dễ làm bố cục API table dài và khó quét.
+The `<` inside `{@code ...}` is rendered as code, avoiding being treated as an HTML tag in text.
 
-**Nên đặt câu ngắn trong summary**, rồi đưa bảng, list và ví dụ vào phần mô tả chi tiết hoặc doc-files.
+### Error: Unbalanced Curly Braces
 
-### Lỗi: tin rằng summary tự sinh ra return/throws contract
+The content of inline tags must have **matching curly braces** so the parser can locate the true end of the tag. If you need to express a literal with special braces, use escaping/tags supported by the running JDK's specification, or rephrase the text simply.
 
-Không. `{@summary ...}` chỉ chọn đoạn summary. Các thông tin về tham số, return value và exceptions vẫn cần mô tả bằng các block tags hoặc nội dung rõ ràng.
+### Error: Stuffing a Large HTML Block into the Summary
 
-## 14. Dùng doclint và kiểm thử tài liệu trong CI
+Technically, the summary tag renders its content. However, an HTML table, multiline code block, or heading inside a summary easily makes the API table tall and hard to scan.
 
-Công cụ `javadoc` hiện đại cung cấp DocLint để phát hiện nhiều vấn đề trong comments như cú pháp, references, accessibility và mô tả thiếu.
+**Put a short sentence in the summary**, then place tables, lists, and examples in the detailed description or `doc-files`.
 
-Lệnh gợi ý:
+### Error: Believing Summary Auto-Generates Return/Throws Contracts
+
+No. `{@summary ...}` only selects the summary text. Information about parameters, return values, and exceptions still needs to be documented with block tags or clear prose.
+
+## 14. Using DocLint and Testing Documentation in CI
+
+The modern `javadoc` tool provides DocLint to detect many comment issues such as syntax, references, accessibility, and missing descriptions.
+
+Recommended command:
 
 ```bash
 javadoc -Xdoclint:all -d docs SummaryTagDemo.java
 ```
 
-Nếu muốn build thất bại khi có warnings:
+If you want the build to fail on warnings:
 
 ```bash
 javadoc -Xdoclint:all -Werror -d docs SummaryTagDemo.java
 ```
 
-**Có điều kiện:** `-Werror` yêu cầu Javadoc version hỗ trợ cờ này; nó báo lỗi khi có warnings. Cần kiểm chứng lệnh với JDK build của dự án.
+**Condition:** `-Werror` requires a Javadoc version that supports this flag; it turns warnings into errors. Verify the command with the project's build JDK.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `javac` và `javadoc` không phải cùng một bước; code compile được không chứng minh tài liệu HTML đã chính xác.
-- `-Xdoclint:all` có thể cảnh báo những vấn đề khác như thiếu `@param` hoặc method documentation, không chỉ `{@summary}`.
-- Với tag đặt sai vị trí, phép thử JDK 24 hiển thị **warning: invalid use of @summary**.
-- DocLint giúp bắt nhiều lỗi phổ biến nhưng **không tự bảo đảm chất lượng ngữ nghĩa của câu tóm tắt**.
-- Sau khi CI pass, vẫn nên kiểm tra một vài bảng Summary trong HTML, nhất là các API quan trọng.
+- `javac` and `javadoc` are not the same step; compiling code does not prove the HTML documentation is accurate.
+- `-Xdoclint:all` can warn about other issues such as missing `@param` or method documentation, not only `{@summary}`.
+- For a misplaced tag, the JDK 24 test produced **warning: invalid use of @summary**.
+- DocLint catches many common errors, but **does not guarantee the semantic quality of the summary sentence**.
+- After CI passes, still inspect a few Summary tables in HTML, especially for key APIs.
 
-### Quy trình review cụ thể
+### Concrete Review Workflow
 
-1. Chạy Java tests để chắc logic không thay.
-2. Sinh Javadoc bằng **JDK được CI dùng**.
-3. Đọc warnings/errors và sửa nguồn comment.
-4. Kiểm tra summary của class/method xuất hiện đúng trong output HTML.
-5. Kiểm tra mô tả chi tiết không bị biến mất.
-6. Đối chiếu `@param`, `@return`, `@throws` với signature thật.
-7. Đảm bảo code examples trong documentation là đúng phiên bản API.
-8. Nếu phát hành tài liệu public, kiểm tra cross-links và những nội dung nhạy cảm.
-9. Không chỉ dựa vào một lệnh grep nguồn để kết luận summary được nhận.
-10. Thực hiện lại kiểm tra khi nâng JDK/toolchain vì doclet HTML có thể đổi.
+1. Run Java tests to confirm logic has not changed.
+2. Generate Javadoc using **the JDK used by CI**.
+3. Read warnings/errors and fix the comment sources.
+4. Verify class/method summaries appear properly in the HTML output.
+5. Verify detailed descriptions have not disappeared.
+6. Cross-check `@param`, `@return`, `@throws` against the actual signature.
+7. Ensure code examples in documentation match the API version.
+8. If publishing public docs, check cross-links and sensitive content.
+9. Do not rely solely on a `grep` over source files to conclude a summary was accepted.
+10. Re-run checks when upgrading the JDK/toolchain because doclet HTML may change.
 
-## 15. Phân biệt thẻ summary với các cơ chế tài liệu khác
+## 15. Distinguishing the Summary Tag from Other Documentation Mechanisms
 
-| Công cụ / cú pháp | Dùng cho | Không nên hiểu là |
+| Tool / Syntax | Used For | Should Not Be Confused With |
 | --- | --- | --- |
-| `{@summary ...}` | Chọn văn bản tóm tắt của một API description | Runtime annotation/validation |
-| Câu đầu không tag | Chính sách summary mặc định | Luôn chính xác với mọi văn bản |
-| `@param` | Mô tả tham số | Thay câu summary |
-| `@return` | Mô tả giá trị trả về | Bắt buộc giống summary |
-| `@throws` / `@exception` | Mô tả lỗi có thể ném | Thay đổi code exception |
-| `@since` | Ghi mốc phiên bản API | Kích hoạt hỗ trợ của javac |
-| `@deprecated` | Mô tả lý do API deprecated và cách thay thế | Tự động đổi hành vi code |
-| `{@code ...}` | Hiển thị literal/code với formatting thích hợp | Dùng để chọn summary |
-| `{@link ...}` | Liên kết phần tử API khác | Tự động chọn đoạn summary |
-| `/// ...` (JDK 23+) | Dạng Markdown Javadoc comments | Tính năng Java 10 |
-| `README.md` | Tài liệu cấp repo hoặc module | Javadoc comment cho một method cụ thể |
+| `{@summary ...}` | Selecting the summary text of an API description | Runtime annotation/validation |
+| First sentence without tag | Default summary policy | Always accurate for all text |
+| `@param` | Describing a parameter | Replacing the summary sentence |
+| `@return` | Describing the return value | Having to match the summary |
+| `@throws` / `@exception` | Describing throwable errors | Changing code exception behavior |
+| `@since` | Recording API version milestone | Enabling `javac` support |
+| `@deprecated` | Explaining why an API is deprecated and replacements | Automatically changing code behavior |
+| `{@code ...}` | Rendering literals/code with proper formatting | Selecting the summary |
+| `{@link ...}` | Linking to another API element | Automatically selecting the summary |
+| `/// ...` (JDK 23+) | Markdown Javadoc comment form | A Java 10 feature |
+| `README.md` | Repo- or module-level documentation | A Javadoc comment for a specific method |
 
-Khi một API đã deprecated, cách viết summary nên phản ánh contract rõ ràng và phần `@deprecated` mô tả lý do thay thế. Nhưng `{@summary}` **không tự đánh dấu API bị deprecated** và không thay annotation `@Deprecated`.
+When an API is deprecated, the summary should reflect the contract clearly and `@deprecated` should explain the reason and replacement. However, `{@summary}` **does not mark an API as deprecated** and does not replace the `@Deprecated` annotation.
 
-## 16. Câu hỏi thực tế trong dự án
+## 16. Practical Project Questions
 
-### “Nếu câu đầu đã ngắn và đúng, có cần thêm tag không?”
+### “If the first sentence is already short and accurate, do I need to add the tag?”
 
-Không. Có thể giữ cơ chế first-sentence mặc định. Thêm thẻ khi cần cố định ranh giới summary, giảm nhập nhằng, hoặc theo quy ước documentation của nhóm.
+No. You can keep the default first-sentence mechanism. Add the tag when you need to lock down the summary boundary, reduce ambiguity, or follow team documentation conventions.
 
-### “Có dùng tag trong Javadoc mô tả module không?”
+### “Can the tag be used in module Javadoc descriptions?”
 
-Có trong phạm vi phần tử/nội dung mà standard doclet hỗ trợ. Nhưng vẫn phải theo cấu trúc comment đúng và xem kết quả trên JDK mục tiêu. Thẻ là cách định nghĩa summary, không thay nhu cầu mô tả purpose, exports/uses/provides của module nếu cần.
+Yes, within the elements/content supported by the standard doclet. Still, follow proper comment structure and inspect the output on the target JDK. The tag defines the summary; it does not replace the need to describe the module's purpose, exports/uses/provides where needed.
 
-### “Dùng JDK 17 sinh tài liệu từ code Java 10 có được không?”
+### “Can JDK 17 generate documentation from Java 10 code?”
 
-Có nếu source và API được toolchain hỗ trợ. `{@summary}` xuất hiện từ Java 10, nên có thể dùng trong comment truyền thống khi sinh Javadoc bằng JDK 17+. Không dùng `///` với JDK 17 vì đó là tính năng JDK 23+.
+Yes, if the source and APIs are supported by the toolchain. `{@summary}` has existed since Java 10, so it can be used in traditional comments when generating Javadoc with JDK 17+. Do not use `///` with JDK 17 because that is a JDK 23+ feature.
 
-### “Lấy tên miền có nhiều dấu chấm vào summary được không?”
+### “Can a domain name with multiple periods be included in a summary?”
 
-Có. Ví dụ thực tế `api.example.test.` đã xuất hiện trọn vẹn trong summary HTML do Javadoc tạo từ source.
+Yes. The real example `api.example.test.` appeared intact in the HTML summary generated by Javadoc from source.
 
-### “Tại sao tag xuất hiện trong Method Detail dù không chọn được summary?”
+### “Why does the tag appear in Method Detail even though it failed to set the summary?”
 
-Theo đặc tả, nội dung của tag được **render như văn bản**; ý nghĩa đặc biệt **chọn summary** chỉ có khi tag ở đầu main description. Trường hợp đặt giữa mô tả có thể tạo cảnh báo invalid use.
+According to the specification, the tag's content is **rendered as text**; the special **summary-selection** meaning only applies when the tag is at the beginning of the main description. Placing it mid-description may produce an invalid-use warning.
 
-### “Đổi Javadoc có làm ảnh hưởng API binary compatibility?”
+### “Does changing Javadoc affect API binary compatibility?”
 
-Chỉ thay documentation comment thông thường **không thay các method signatures hoặc Java runtime logic**, nhưng luôn chạy build/tests. Nếu code bị sửa thêm, cần kiểm tra binary/API compatibility riêng.
+Changing only ordinary documentation comments **does not alter method signatures or Java runtime logic**, though you should always run builds/tests. If code is also modified, check binary/API compatibility separately.
 
-### “Có nên gắn summary với @since 10 để báo tính năng?”
+### “Should I pair summary with `@since 10` to indicate the feature?”
 
-Không. `@since` mô tả **phiên bản API được giới thiệu**, không phải phiên bản JDK đầu tiên nhận cú pháp Javadoc. Với một thư viện phát hành từ v3.4, `@since 3.4` có thể đúng hơn `@since 10`.
+No. `@since` records **the version in which the API was introduced**, not the first JDK version supporting the Javadoc syntax. For a library released since v3.4, `@since 3.4` would be more accurate than `@since 10`.
 
-### “Có cách tự động nhìn summary mà không mở HTML không?”
+### “Is there a way to automatically inspect summaries without opening HTML?”
 
-Có thể kiểm tra generated HTML hoặc dùng công cụ kiểm thử documentation phù hợp. Nhưng không nên phụ thuộc DOM classes hoặc cách đặt tên file chỉ có ở một JDK version. Với code review, việc xem HTML trực tiếp thường rõ ràng và ít nhầm hơn.
+You can inspect generated HTML or use appropriate documentation testing tools. However, do not depend on DOM classes or file naming specific to one JDK version. For code review, viewing the HTML directly is usually clearer and less error-prone.
 
-## 17. Những lỗi phổ biến cần tránh
+## 17. Common Mistakes to Avoid
 
-**Sai 1 — “Thẻ là `@summary`.”** Không. Cú pháp chuẩn là **`{@summary ...}`**.
+**Mistake 1 — “The tag is `@summary`.”** No. The standard syntax is **`{@summary ...}`**.
 
-**Sai 2 — “Đặt tag ở bất cứ đâu đều ghi đè summary.”** Không. Chỉ có ý nghĩa summary ở **đầu main description**.
+**Mistake 2 — “Placing the tag anywhere overrides the summary.”** No. It only has summary meaning at the **beginning of the main description**.
 
-**Sai 3 — “Javadoc sẽ tự nhận tag sau câu mở đầu.”** Sai. Thử nghiệm cho warning và bảng Summary tiếp tục dùng câu đầu.
+**Mistake 3 — “Javadoc will automatically pick up the tag after an opening sentence.”** Wrong. Testing produces a warning and the Summary table continues using the first sentence.
 
-**Sai 4 — “Có tag summary nghĩa là phần mô tả chi tiết biến mất.”** Không. Nội dung summary và chi tiết vẫn được render.
+**Mistake 4 — “Having a summary tag means the detailed description disappears.”** No. Both summary and detail content are still rendered.
 
-**Sai 5 — “Tag hoạt động như annotation runtime.”** Không. Đây là cách chỉ dẫn doclet sinh tài liệu.
+**Mistake 5 — “The tag works like a runtime annotation.”** No. It is a directive for the doclet generating documentation.
 
-**Sai 6 — “Một thẻ tự giải quyết các tài liệu thiếu `@param` / `@return`.”** Không. Các block tags có vai trò riêng.
+**Mistake 6 — “One tag automatically solves missing `@param` / `@return` docs.”** No. Block tags have separate roles.
 
-**Sai 7 — “Dấu chấm trong hostname luôn làm nội dung tag bị cắt.”** Không; phần nội dung tag định nghĩa ranh giới explicit.
+**Mistake 7 — “Periods in a hostname always truncate the tag content.”** No; the tag's body defines an explicit boundary.
 
-**Sai 8 — “Viết nhiều câu dài trong tag càng tốt.”** Không. Summary table nên ngắn, có nghĩa, dễ lướt.
+**Mistake 8 — “Writing multiple long sentences inside the tag is better.”** No. The Summary table should be short, meaningful, and easy to skim.
 
-**Sai 9 — “Thẻ chỉ có ở JDK 10 và đã bị bỏ ở JDK mới.”** Không. Đặc tả Java 25/26 vẫn hỗ trợ.
+**Mistake 9 — “The tag existed only in JDK 10 and was removed in newer JDKs.”** No. Java 25/26 specifications still support it.
 
-**Sai 10 — “Dạng `///` dùng được với JDK 17 vì summary có từ Java 10.”** Không. Markdown Javadoc comments là khả năng của JDK 23+.
+**Mistake 10 — “The `///` form works with JDK 17 because summary existed since Java 10.”** No. Markdown Javadoc comments are a JDK 23+ capability.
 
-**Sai 11 — “`javac` thành công chứng minh Method Summary HTML đúng.”** Không; phải chạy `javadoc` và kiểm tra output.
+**Mistake 11 — “`javac` succeeding proves the Method Summary HTML is right.”** No; you must run `javadoc` and inspect the output.
 
-**Sai 12 — “DocLint không cảnh báo thẻ sai vị trí.”** Không chắc. JDK 24 đã cho warning `invalid use of @summary`.
+**Mistake 12 — “DocLint does not warn on a misplaced tag.”** Not true. JDK 24 produced the warning `invalid use of @summary`.
 
-**Sai 13 — “Có tag là không cần kiểm tra grammar/nội dung.”** Không. Nội dung ngắn gọn, chính xác vẫn do tác giả chịu trách nhiệm.
+**Mistake 13 — “Using the tag means no need to check grammar/content.”** No. Conciseness and accuracy remain the author's responsibility.
 
-**Sai 14 — “Mỗi summary nên lặp tên method và toàn bộ signature.”** Không. Các cột khác thường đã trình bày signature; dùng câu để nói ý nghĩa/hành vi.
+**Mistake 14 — “Every summary should repeat the method name and full signature.”** No. Other columns already show the signature; use the sentence to state meaning/behavior.
 
-**Sai 15 — “Block tag đặt rồi vẫn có thể viết tiếp main description ở dưới.”** Không; main description kết thúc khi bắt đầu block tags.
+**Mistake 15 — “After block tags, you can still continue writing the main description below.”** No; the main description ends when block tags begin.
 
-**Sai 16 — “Tài liệu sinh bằng bất kỳ third-party doclet nào cũng có HTML giống standard doclet.”** Không. Đặc tả dùng để mô tả standard doclet; doclet khác có thể hỗ trợ/hiển thị khác.
+**Mistake 16 — “Documentation generated by any third-party doclet has HTML identical to the standard doclet.”** No. The specification describes the standard doclet; other doclets may support/render differently.
 
-**Sai 17 — “`@since 10` chính là cách bật summary.”** Không. Thẻ có mặt khi Javadoc tool hỗ trợ; @since là metadata phiên bản API.
+**Mistake 17 — “`@since 10` is what enables the summary.”** No. The tag works whenever the Javadoc tool supports it; `@since` is API version metadata.
 
-**Sai 18 — “Có thể bỏ mọi thông tin điều kiện đầu vào và ném lỗi vì summary đã đủ.”** Không. Summary chỉ cho cái nhìn nhanh, chi tiết contract vẫn rất quan trọng.
+**Mistake 18 — “You can omit all precondition and exception details because the summary is enough.”** No. The summary only gives a quick overview; contract details remain vital.
 
-**Sai 19 — “Summary không thể viết tiếng Việt hoặc chứa Unicode.”** Không. Với toolchain dùng UTF-8, Javadoc có thể hiển thị nội dung Unicode đúng; demo đã sinh và kiểm tra HTML tiếng Việt.
+**Mistake 19 — “Summaries cannot be written in Vietnamese or contain Unicode.”** No. With a UTF-8 toolchain, Javadoc displays Unicode content accurately; the demo generated and verified Vietnamese HTML.
 
-**Sai 20 — “Có thể dùng thẻ này để tự động tạo Markdown README từ runtime.”** Không. Javadoc inline tag được toolchain sinh tài liệu xử lý, không phải cơ chế tạo README từ JVM đang chạy.
+**Mistake 20 — “You can use this tag to automatically generate a Markdown README at runtime.”** No. A Javadoc inline tag is processed by the documentation generation toolchain, not a mechanism to generate a README from a running JVM.
 
-## 18. Checklist review Javadoc với {@summary}
+## 18. Javadoc Review Checklist with {@summary}
 
-- [ ] Dùng JDK đang được hỗ trợ và có standard doclet hiểu thẻ từ JDK 10.
-- [ ] Comment đúng loại `/** ... */` hoặc `///` nếu dùng JDK 23+.
-- [ ] `{@summary ...}` nằm **ngay đầu main description**, trước mọi câu mô tả khác.
-- [ ] Không gõ nhầm `@summary` dạng block tag.
-- [ ] Dấu ngoặc nhọn của inline tag cân bằng và đóng đầy đủ.
-- [ ] Văn bản summary ngắn, chính xác, không mơ hồ.
-- [ ] Không dùng quá nhiều câu hoặc list/bảng trong summary.
-- [ ] Summary có ích với người đọc phần API index/summary table.
-- [ ] Mô tả chi tiết vẫn giải thích trường hợp góc, điều kiện, giới hạn.
-- [ ] `@param` và `@return` khớp signature và logic.
-- [ ] `@throws` phản ánh các exceptional cases quan trọng.
-- [ ] Dùng `{@code}`/escaping đúng cho dấu HTML đặc biệt.
-- [ ] Nếu code comment dùng Markdown, CI có JDK 23+ tương thích.
-- [ ] Đã chạy `javadoc -Xdoclint:all` và xử lý warnings/errors.
-- [ ] Có kiểm tra HTML Method Summary/Class Summary thực tế.
-- [ ] Có kiểm tra Method Detail vẫn đầy đủ.
-- [ ] Không phụ thuộc CSS/HTML internals của một bản doclet cụ thể.
-- [ ] Không ghi `@since` theo version Java 10 nếu đó không phải phiên bản public API.
-- [ ] Không đưa internal secrets vào tài liệu xuất bản.
-- [ ] Đã chạy `javac`/unit tests để đảm bảo sửa comment không che thay đổi code.
+- [ ] Use a supported JDK with a standard doclet that understands the JDK 10+ tag.
+- [ ] Use the proper `/** ... */` comment type, or `///` if targeting JDK 23+.
+- [ ] `{@summary ...}` is **right at the beginning of the main description**, before any other descriptive sentence.
+- [ ] Not mistyped as a `@summary` block tag.
+- [ ] Inline tag curly braces are balanced and properly closed.
+- [ ] Summary text is concise, accurate, and unambiguous.
+- [ ] No excessive sentences or lists/tables inside the summary.
+- [ ] Summary is helpful to readers scanning the API index/summary table.
+- [ ] Detailed description still explains edge cases, conditions, and limits.
+- [ ] `@param` and `@return` match the signature and logic.
+- [ ] `@throws` reflects important exceptional cases.
+- [ ] Use `{@code}`/escaping properly for special HTML characters.
+- [ ] If code comments use Markdown, CI has a compatible JDK 23+.
+- [ ] Ran `javadoc -Xdoclint:all` and resolved warnings/errors.
+- [ ] Actually inspected the HTML Method Summary/Class Summary.
+- [ ] Checked that Method Detail is still complete.
+- [ ] Did not depend on CSS/HTML internals of a specific doclet release.
+- [ ] Did not write `@since 10` if that is not the public API version.
+- [ ] No internal secrets included in published documentation.
+- [ ] Ran `javac`/unit tests to ensure comment edits did not mask code changes.
 
-## 19. Câu hỏi tự kiểm tra và đáp án
+## 19. Self-Check Questions and Answers
 
-**1. Thẻ nào được bổ sung vào JDK 10 để khai báo summary tường minh?**
+**1. Which tag was added in JDK 10 to declare an explicit summary?**
 
-**Đáp án:** `{@summary nội dung}`, được ghi trong JDK-8173425.
+**Answer:** `{@summary content}`, recorded in JDK-8173425.
 
-**2. Khi không có thẻ summary, standard doclet chọn tóm tắt thế nào?**
+**2. Without a summary tag, how does the standard doclet pick a summary?**
 
-**Đáp án:** Từ câu đầu của main description theo heuristic của Javadoc.
+**Answer:** From the first sentence of the main description using Javadoc's heuristic.
 
-**3. Vị trí bắt buộc để tag có ý nghĩa chọn summary là đâu?**
+**3. What is the mandatory position for the tag to have summary-selection meaning?**
 
-**Đáp án:** Ở **đầu main description**, trước các câu mô tả khác.
+**Answer:** At the **beginning of the main description**, before other descriptive sentences.
 
-**4. Nếu tag đặt sau câu đầu, Javadoc có chắc dùng nội dung tag làm summary không?**
+**4. If the tag is placed after the first sentence, will Javadoc definitely use the tag's content as the summary?**
 
-**Đáp án:** Không. Trong thử nghiệm JDK 24, tag sai vị trí bị warning và câu đầu vẫn là summary.
+**Answer:** No. In JDK 24 testing, a misplaced tag produced a warning and the first sentence remained the summary.
 
-**5. Có phải toàn bộ mô tả sau summary biến mất trên HTML không?**
+**5. Does the rest of the description after the summary disappear from the HTML?**
 
-**Đáp án:** Không. Phần còn lại vẫn được render trong detail.
+**Answer:** No. The rest is still rendered in the detail section.
 
-**6. Vì sao summary explicit hữu ích khi có chuỗi v1.2.3 hoặc api.example.test?**
+**6. Why is an explicit summary useful when strings like v1.2.3 or api.example.test appear?**
 
-**Đáp án:** Giúp định nghĩa ranh giới tóm tắt rõ ràng mà không dựa vào heuristic dấu câu.
+**Answer:** It defines a clear summary boundary without relying on punctuation heuristics.
 
-**7. `@summary` và `{@summary ...}` có giống nhau không?**
+**7. Are `@summary` and `{@summary ...}` the same?**
 
-**Đáp án:** Không. Dạng chuẩn là **inline tag có ngoặc nhọn**.
+**Answer:** No. The standard form is an **inline tag with curly braces**.
 
-**8. Thẻ này có làm thay đổi `main()` hoặc bytecode runtime không?**
+**8. Does this tag alter `main()` or runtime bytecode?**
 
-**Đáp án:** Không. Nó là metadata cho công cụ sinh tài liệu, không phải logic thực thi.
+**Answer:** No. It is metadata for the documentation generator, not execution logic.
 
-**9. Lệnh nào kiểm tra đầu ra Javadoc của demo?**
+**9. Which command checks the demo's Javadoc output?**
 
-**Đáp án:** `javadoc -Xdoclint:all -d docs SummaryTagDemo.java`, rồi mở trang HTML.
+**Answer:** `javadoc -Xdoclint:all -d docs SummaryTagDemo.java`, followed by opening the HTML page.
 
-**10. `javac --release 17` có dùng thẻ summary được không?**
+**10. Can `javac --release 17` use the summary tag?**
 
-**Đáp án:** Có trong Javadoc comment truyền thống, vì tag đã có từ JDK 10.
+**Answer:** Yes, in traditional Javadoc comments, because the tag has existed since JDK 10.
 
-**11. Dạng comment Markdown `///` xuất hiện từ JDK nào?**
+**11. Which JDK introduced the `///` Markdown comment form?**
 
-**Đáp án:** JDK 23, theo JEP 467.
+**Answer:** JDK 23, per JEP 467.
 
-**12. Dùng `///` với JDK 17 để có summary có đúng không?**
+**12. Is using `///` with JDK 17 for summaries valid?**
 
-**Đáp án:** Không. Hãy dùng comment truyền thống `/** ... */` cho JDK 17.
+**Answer:** No. Use traditional `/** ... */` comments for JDK 17.
 
-**13. `@return` có thay chức năng của summary không?**
+**13. Does `@return` replace the role of a summary?**
 
-**Đáp án:** Không. Nó mô tả giá trị được trả về, khác tóm tắt trách nhiệm API.
+**Answer:** No. It describes the returned value, distinct from summarizing the API's responsibility.
 
-**14. Có thể dùng `{@summary}` cho class và field không?**
+**14. Can `{@summary}` be used for classes and fields?**
 
-**Đáp án:** Có trong phạm vi comments được standard doclet hỗ trợ.
+**Answer:** Yes, within comments supported by the standard doclet.
 
-**15. Nếu summary chứa tên miền có nhiều dấu chấm thì sao?**
+**15. What happens if a summary contains a domain name with multiple periods?**
 
-**Đáp án:** Toàn bộ text của tag được dùng theo khai báo; demo đã kiểm tra output có `api.example.test.`.
+**Answer:** The entire text of the tag is used as declared; the demo verified output containing `api.example.test.`.
 
-**16. Vì sao Javadoc có thể cảnh báo dù Java source compile bình thường?**
+**16. Why can Javadoc warn even when Java source compiles cleanly?**
 
-**Đáp án:** Công cụ tạo tài liệu kiểm tra cú pháp/vị trí của Javadoc tags; compiler và doclet có nhiệm vụ khác nhau.
+**Answer:** The documentation tool checks the syntax/placement of Javadoc tags; compiler and doclet have different responsibilities.
 
-**17. `@since 10` có phải điều kiện cần cho thẻ summary không?**
+**17. Is `@since 10` required for the summary tag?**
 
-**Đáp án:** Không. @since ghi phiên bản API, không bật một thẻ Javadoc.
+**Answer:** No. `@since` records the API version, not enabling a Javadoc tag.
 
-**18. Có nên ép tất cả methods phải chứa thẻ summary không?**
+**18. Should all methods be forced to contain a summary tag?**
 
-**Đáp án:** Không bắt buộc. Nếu câu đầu rõ nghĩa và doclet lấy đúng, mặc định vẫn hợp lệ.
+**Answer:** Not mandatory. If the first sentence is clear and the doclet extracts it accurately, the default remains valid.
 
-**19. Chỉ có output `normalized=JAVA` chứng minh summary HTML đúng không?**
+**19. Does getting the output `normalized=JAVA` alone prove the HTML summary is right?**
 
-**Đáp án:** Không. Output kiểm tra code, còn summary cần kiểm tra file HTML sinh bởi Javadoc.
+**Answer:** No. Runtime output tests the code; summaries must be checked in the HTML files generated by Javadoc.
 
-**20. Một câu tóm tắt chất lượng cao cần điều gì?**
+**20. What makes a high-quality summary sentence?**
 
-**Đáp án:** Ngắn gọn, chính xác về hành vi, hữu ích khi lướt API và không lấn át phần mô tả chi tiết.
+**Answer:** Concise, behaviorally accurate, helpful when skimming the API, and not crowding out the detailed description.
 
-## 20. Tài liệu chính thức, còn áp dụng
+## 20. Official References Still Applicable
 
-1. [Oracle JDK 10 Release Notes — Comment Tag for Summary of an API Description](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): xác nhận tính năng thêm ở JDK 10, issue JDK-8173425 và lý do không thể luôn suy summary chính xác từ câu đầu.
-2. [Oracle Java SE 25 — Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): cú pháp chính thức `{@summary text}`, vị trí ở đầu main description, quy tắc render và các declaration được hỗ trợ.
-3. [Oracle Java SE 26 — Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): đối chiếu thẻ vẫn hiện diện trong đặc tả Javadoc mới.
-4. [Oracle Java SE 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html): cách dùng cú pháp `///` từ JDK 23, kết hợp inline Javadoc tags.
-5. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): mốc JDK 23 cho dạng Markdown Javadoc comments, khác tính năng `{@summary}` từ JDK 10.
-6. [Oracle Java SE 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): các option `-Xdoclint`, `-Werror`, encoding, doclet và xuất HTML.
-7. [Oracle Java SE 25 — The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `-Xdoclint` và phân biệt kiểm tra Java code/Javadoc comments.
-8. [dev.java — Javadoc Documentation Generator](https://dev.java/learn/jvm/core-tools/javadoc/): các khái niệm, cách sinh và kiểm tra HTML API documentation.
+1. [Oracle JDK 10 Release Notes — Comment Tag for Summary of an API Description](https://www.oracle.com/java/technologies/javase/10all-relnotes.html): confirms the feature added in JDK 10, issue JDK-8173425, and why the summary cannot always be inferred accurately from the first sentence.
+2. [Oracle Java SE 25 — Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): official `{@summary text}` syntax, placement at the start of the main description, rendering rules, and supported declarations.
+3. [Oracle Java SE 26 — Documentation Comment Specification for the Standard Doclet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html): cross-check showing the tag remains present in modern Javadoc specifications.
+4. [Oracle Java SE 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html): how to use `///` syntax from JDK 23 together with inline Javadoc tags.
+5. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): JDK 23 milestone for Markdown Javadoc comments, distinct from the `{@summary}` feature from JDK 10.
+6. [Oracle Java SE 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `-Xdoclint`, `-Werror`, encoding, doclets, and HTML output options.
+7. [Oracle Java SE 25 — The javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `-Xdoclint`, and distinguishing Java code checks from Javadoc comment checks.
+8. [dev.java — Javadoc Documentation Generator](https://dev.java/learn/jvm/core-tools/javadoc/): concepts, generating, and inspecting HTML API documentation.
 
-**Kết luận:** `{@summary ...}` được giới thiệu ở **Java 10** để tác giả Javadoc có thể **chọn chính xác nội dung phần tóm tắt**, thay vì hoàn toàn phụ thuộc heuristic tách câu đầu. Đặt thẻ ở **đầu main description**, viết một câu ngắn có ý nghĩa, rồi để phần mô tả dài và `@param`/`@return`/`@throws` theo sau. Công cụ `javadoc` sẽ hiển thị nội dung đó trong các bảng Summary/Index và vẫn render mô tả chi tiết. Đây là tính năng **vẫn áp dụng trên JDK hiện hành**; nếu dùng JDK 23+, có thể viết comment Markdown `///`, còn với JDK 17/21, comment truyền thống `/** ... */` là lựa chọn tương thích.
+**Conclusion:** `{@summary ...}` was introduced in **Java 10** so Javadoc authors can **explicitly choose the summary content**, rather than relying entirely on first-sentence splitting heuristics. Place the tag at the **beginning of the main description**, write one meaningful short sentence, and let the longer description and `@param`/`@return`/`@throws` follow. The `javadoc` tool displays that text in Summary/Index tables while still rendering the detailed description. This feature **still applies in current JDKs**; on JDK 23+, you can write `///` Markdown comments, while on JDK 17/21, traditional `/** ... */` comments are the compatible choice.

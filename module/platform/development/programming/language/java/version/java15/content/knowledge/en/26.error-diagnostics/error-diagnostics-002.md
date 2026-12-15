@@ -1,93 +1,93 @@
-# Giới hạn thông tin khi exception do chương trình tự tạo (Java 15+)
+# Limiting Information in Program-Created Exceptions (Java 15+)
 
-## 1. Vấn đề: exception là công cụ chẩn đoán, không phải phản hồi công khai
+## 1. The Problem: Exceptions Are Diagnostic Tools, Not Public Responses
 
-Khi tự tạo và ném một exception trong Java, lập trình viên thường muốn biết **điều gì đã sai, tại vị trí nào và phải khắc phục ra sao**. Nhưng một exception có thể đi qua các tầng xử lý, logger, HTTP framework, message queue hoặc hệ thống giám sát rồi trở thành dữ liệu mà **người dùng/đối tượng không tin cậy** có thể xem.
+When creating and throwing an exception in Java, developers often want to know **what went wrong, where it happened, and how to fix it**. However, an exception can travel through handling layers, loggers, HTTP frameworks, message queues, or monitoring systems and become data visible to **untrusted users/parties**.
 
-Ví dụ sai về an toàn thông tin:
+Information-security anti-example:
 
 ```java
-// Phản ví dụ, KHÔNG dùng trong production:
+// Anti-example, DO NOT use in production:
 throw new IllegalArgumentException(
         "Could not authorize account=" + accountId
         + "; token=" + accessToken
         + "; databaseHost=" + internalHost);
 ```
 
-Ngay cả khi exception chỉ được ném ở service nội bộ, chuỗi này có thể bị lộ nếu caller dùng `ex.getMessage()`, trả `ex.toString()` qua API, in stack trace, hoặc cấu hình logger tự động kèm exception.
+Even if the exception is thrown only in an internal service, this string can leak if a caller invokes `ex.getMessage()`, returns `ex.toString()` over an API, prints the stack trace, or configures a logger that automatically includes the exception.
 
-**Mục tiêu của bài trong nhóm “Chẩn đoán lỗi”:**
+**Goals of this article in the "Error Diagnostics" section:**
 
-- Giới hạn **thông tin được phép nằm trong exception message** ngay từ lúc tạo lỗi.
-- Phân biệt **thông báo cho client** với **chi tiết vận hành nội bộ**.
-- Không làm lộ thông tin bí mật trong `message`, `cause`, `suppressed exceptions`, stack trace hoặc object được serialize.
-- Vẫn chẩn đoán được lỗi bằng **mã lỗi ổn định, correlation/request ID, log nội bộ có kiểm soát** và công cụ quan sát.
-- Xử lý lỗi không che giấu hành vi nguy hiểm hoặc biến lỗi bảo mật thành thành công.
+- Restrict **what information is allowed inside an exception message** from the moment the error is created.
+- Separate **client-facing messages** from **internal operational details**.
+- Avoid leaking secrets in `message`, `cause`, `suppressed exceptions`, stack traces, or serialized objects.
+- Still diagnose errors using **stable error codes, correlation/request IDs, access-controlled internal logs**, and observability tools.
+- Handle errors without concealing dangerous behavior or turning security failures into successes.
 
-Những quy tắc này áp dụng cho `Exception`, `RuntimeException`, exception tùy chỉnh và cơ chế `Throwable` hiện hành trong Java 15+. Bài sử dụng API **vẫn được hỗ trợ trong Java hiện đại**, không dựa vào cơ chế logging/exceptions đã lỗi thời.
+These rules apply to `Exception`, `RuntimeException`, custom exceptions, and current `Throwable` mechanisms in Java 15+. This guide uses APIs **still supported in modern Java** rather than deprecated logging/exception mechanisms.
 
-## 2. Tại sao thông tin trong exception có thể nguy hiểm?
+## 2. Why Can Information Inside an Exception Be Dangerous?
 
-Một exception chứa nhiều thành phần hơn một chuỗi `message`:
+An exception contains more components than a single `message` string:
 
-| Thành phần | API | Rủi ro nếu để lộ ra client/log không kiểm soát |
+| Component | API | Risk if Exposed to Clients or Uncontrolled Logs |
 | --- | --- | --- |
-| **Detail message** | `Throwable.getMessage()` | Token, mật khẩu, thông tin cá nhân, path, SQL, raw request |
-| **Localized message** | `getLocalizedMessage()` | Có thể trả cùng dữ liệu như `getMessage()`; bản dịch không tự làm sạch |
-| **Loại exception** | `getClass().getName()` / `toString()` | Có thể lộ class/package/framework, cấu trúc hệ thống |
-| **Stack trace** | `getStackTrace()`, `printStackTrace()` | Lộ class, method, file, line number, đường xử lý |
-| **Cause chain** | `getCause()` | Lộ message/stack của lỗi tầng dưới, đôi khi chứa bí mật |
-| **Suppressed exceptions** | `getSuppressed()` | Lộ lỗi khi đóng resource hoặc các ngoại lệ đi kèm |
-| **Fields riêng của exception** | Các getter trên custom exception | Lộ raw payload, account ID, credential, query, path |
-| **Serialization tự động** | Framework/serializer/observability agent | Có thể thu exception object và duyệt cả message/cause/stack |
+| **Detail message** | `Throwable.getMessage()` | Tokens, passwords, personal data, paths, SQL, raw requests |
+| **Localized message** | `getLocalizedMessage()` | May return the same data as `getMessage()`; translation does not sanitize |
+| **Exception type** | `getClass().getName()` / `toString()` | May expose classes/packages/frameworks and system structure |
+| **Stack trace** | `getStackTrace()`, `printStackTrace()` | Exposes classes, methods, files, line numbers, execution paths |
+| **Cause chain** | `getCause()` | Exposes messages/stacks of lower-layer errors, sometimes containing secrets |
+| **Suppressed exceptions** | `getSuppressed()` | Exposes resource-closing errors or accompanying exceptions |
+| **Custom exception fields** | Getters on custom exceptions | Exposes raw payloads, account IDs, credentials, queries, paths |
+| **Automatic serialization** | Framework/serializer/observability agent | May capture the exception object and traverse message/cause/stack |
 
-**Điểm dễ bỏ sót:** Đổi message của exception ngoài thành `"Operation failed"` **không xóa** message trong exception nguyên nhân (`cause`) hoặc suppressed exceptions. Nếu framework ghi `logger.log(..., ex)` hoặc trực tiếp serialize exception, thông tin nội bộ vẫn có thể xuất hiện.
+**Easy-to-miss point:** Changing the outer exception's message to `"Operation failed"` **does not erase** messages inside the underlying `cause` or suppressed exceptions. If a framework calls `logger.log(..., ex)` or directly serializes the exception, internal details can still appear.
 
-Ngược lại, không phải tất cả thông tin lỗi đều phải bí mật: một thông báo **đã được kiểm duyệt** như `"Quantity must be positive."` giúp người dùng sửa đầu vào mà không hé lộ dữ liệu nhạy cảm.
+Conversely, not all error information has to be secret: a **reviewed** message such as `"Quantity must be positive."` helps the user fix invalid input without exposing sensitive data.
 
-## 3. Nguyên tắc tách ba tầng thông tin
+## 3. Principle of Separating Three Information Layers
 
 ```text
-  Lỗi tại domain / adapter / database / remote service
+  Failure in domain / adapter / database / remote service
                      |
                      v
-          Exception nội bộ (Throwable)
+          Internal exception (Throwable)
          code, safe message, optional cause
                      |
             Error boundary / mapper
             /                     \
            v                       v
-   Phản hồi công khai          Telemetry nội bộ
-   - mã lỗi ổn định            - request ID
-   - thông báo an toàn         - error code / category
-   - request ID không nhạy cảm - loại lỗi đủ để điều tra
-   - HTTP status phù hợp       - stack trace chỉ nếu an toàn
-   KHÔNG exception object      - access control / retention
+    Public response            Internal telemetry
+    - stable error code        - request ID
+    - safe message             - error code / category
+    - non-sensitive request ID - error type sufficient to investigate
+    - appropriate HTTP status  - stack trace only if safe
+    NO exception object        - access control / retention
 ```
 
-Ba tầng có vai trò khác nhau:
+The three layers serve different roles:
 
-1. **Domain/application:** ném exception có kiểu và ý nghĩa đúng. Dữ liệu đầu vào không tin cậy **không được** tự động ghép vào error message.
-2. **Boundary/API adapter:** ánh xạ exception sang **cấu trúc phản hồi riêng**; chỉ xuất code/message thuộc danh sách được phép và request ID do server kiểm soát.
-3. **Vận hành/chẩn đoán:** ghi log/trace/metrics tối thiểu cần thiết cho điều tra, có kiểm soát truy cập và lọc dữ liệu nhạy cảm.
+1. **Domain/application:** throws exceptions with the right type and semantics. Untrusted input data **must not** be concatenated into error messages automatically.
+2. **Boundary/API adapter:** maps exceptions to a **dedicated response structure**; emits only allowlisted codes/messages and a server-controlled request ID.
+3. **Operations/diagnostics:** records the minimum logs/traces/metrics needed for investigation, with access control and sensitive-data filtering.
 
-Không dùng exception làm đối tượng HTTP response trực tiếp. Một `Throwable` vốn là cấu trúc chẩn đoán, không phải DTO công khai.
+Never use an exception directly as an HTTP response object. A `Throwable` is a diagnostic structure, not a public DTO.
 
-### 3.1. Danh sách dữ liệu nên tránh trong lỗi
+### 3.1. Data to Avoid Putting in Errors
 
-- Mật khẩu, API key, session cookie, `Authorization` header, bearer token, private key, seed.
-- Dữ liệu cá nhân: email/số điện thoại đầy đủ, số giấy tờ, địa chỉ, thông tin sức khỏe/tài chính.
-- Raw request body, raw JWT, OAuth authorization code, toàn bộ query string có token.
-- Chuỗi kết nối DB, hostname nội bộ, đường dẫn file riêng tư, tên bucket, câu SQL chứa parameter.
-- Trạng thái phân quyền hoặc thông tin cho phép **user enumeration**: ví dụ trả kết quả khác nhau cho tài khoản có tồn tại và không tồn tại nếu điều đó là nhạy cảm.
-- Nội dung record của tenant khác hoặc các ID giúp suy đoán tài nguyên không được phép truy cập.
-- Stack trace, tên class/package nội bộ và phiên bản dependency trong phản hồi công khai.
+- Passwords, API keys, session cookies, `Authorization` headers, bearer tokens, private keys, seeds.
+- Personal data: full emails/phone numbers, government IDs, addresses, health/financial information.
+- Raw request bodies, raw JWTs, OAuth authorization codes, full query strings containing tokens.
+- Database connection strings, internal hostnames, private file paths, bucket names, SQL statements containing parameters.
+- Authorization state or information enabling **user enumeration**: e.g., returning different responses for existing vs. non-existing accounts when that distinction is sensitive.
+- Other tenants' record contents or IDs that allow guessing unauthorized resources.
+- Stack traces, internal class/package names, and dependency versions in public responses.
 
-**Không phải ID nào cũng nhạy cảm như nhau:** một request ID ngẫu nhiên do server sinh và chỉ dùng để tương quan thường có thể trả công khai; còn ID tài khoản, session token hoặc trace metadata có khả năng suy đoán phải qua chính sách riêng.
+**Not all IDs have the same sensitivity:** a random server-generated request ID used solely for correlation can typically be returned publicly; account IDs, session tokens, or predictable trace metadata require dedicated policies.
 
-## 4. Thiết kế custom exception có mã lỗi ổn định
+## 4. Designing Custom Exceptions with Stable Error Codes
 
-Một cách thực tế là **không cho code truyền tùy ý message động**, mà tạo một `enum` chứa mã lỗi và thông báo công khai đã được duyệt:
+A practical approach is to **disallow arbitrary dynamic messages in throwing code**, and instead define an `enum` containing error codes and approved public messages:
 
 ```java
 enum ErrorCode {
@@ -103,15 +103,15 @@ enum ErrorCode {
 }
 ```
 
-Điểm tốt của mô hình:
+Benefits of this model:
 
-- Mã lỗi có tính **ổn định**, phù hợp cho monitoring và client behavior.
-- Thông báo không ghép trực tiếp token, raw input hoặc chi tiết triển khai.
-- Người dùng vẫn có thông tin hành động được khi lỗi là input hợp lệ để công khai.
-- Có thể địa phương hóa thông báo bằng **bộ template được kiểm duyệt**, không bằng cách đưa `ex.getLocalizedMessage()` ra client.
-- Khi đổi dependency nội bộ, public error contract không cần thay đổi.
+- Error codes are **stable**, suitable for monitoring and client handling.
+- Messages do not directly interpolate tokens, raw inputs, or implementation details.
+- Users still receive actionable feedback when an input error is safe to disclose.
+- Messages can be localized using **reviewed templates**, not by exposing `ex.getLocalizedMessage()` directly to clients.
+- Changing an internal dependency does not require breaking the public error contract.
 
-Ở class exception tùy chỉnh:
+In the custom exception class:
 
 ```java
 static final class AppException extends RuntimeException {
@@ -133,90 +133,90 @@ static final class AppException extends RuntimeException {
 }
 ```
 
-Đây là **các khai báo minh họa cần đặt trong lớp Java**, chưa phải một file chạy độc lập. Chương trình đầy đủ có ở phần 7.
+These are **illustrative declarations to place inside a Java class**, not a standalone runnable file. The complete program appears in Section 7.
 
-**Lưu ý quan trọng:** Constructor có `cause` chỉ an toàn khi **vòng đời exception và đường log/serialize được kiểm soát**. Dù message bên ngoài là chuỗi an toàn, `cause` vẫn có thể chứa thông tin nhạy cảm. **Không tự động xem mọi `Throwable` của thư viện tầng dưới là an toàn để lưu hoặc log.**
+**Important note:** The constructor taking `cause` is safe only when **exception lifecycles and log/serialization paths are controlled**. Even when the outer message is a safe string, `cause` can still hold sensitive data. **Do not automatically treat every `Throwable` from a lower-level library as safe to store or log.**
 
-### 4.1. Nên dùng checked hay unchecked exception?
+### 4.1. Checked or Unchecked Exceptions?
 
-Java phân biệt `Exception` (checked, trừ subclasses của `RuntimeException`) và `RuntimeException` (unchecked). Quyết định checked/unchecked tùy **hợp đồng gọi API và khả năng phục hồi**, chứ **không** quyết định exception có làm lộ thông tin hay không.
+Java distinguishes `Exception` (checked, excluding `RuntimeException` subclasses) and `RuntimeException` (unchecked). Choosing checked vs. unchecked depends on **API calling contracts and recoverability**, **not** whether an exception leaks information.
 
-- Một lỗi domain không thể phục hồi ở điểm gọi có thể được biểu diễn bằng một `RuntimeException` có code.
-- Một tình huống caller phải xử lý rõ (ví dụ lỗi đọc file được khai báo qua `IOException`) có thể dùng checked exception.
-- Cả checked và unchecked đều có thể làm lộ thông tin nếu message/cause/log không được kiểm soát.
-- Không dùng `Error` làm lớp lỗi nghiệp vụ bình thường.
+- A domain error that cannot be recovered at the call site can be represented by a `RuntimeException` carrying an error code.
+- A condition callers must explicitly handle (e.g., a file read failure declared via `IOException`) can use a checked exception.
+- Both checked and unchecked exceptions can leak information if messages, causes, or logs are uncontrolled.
+- Never use `Error` for normal business error cases.
 
-Không biến mọi lỗi thành `RuntimeException` chung chung rồi mất mã phân loại; nhưng cũng đừng tạo hàng trăm custom exception class khi enum/mapping theo domain đã đủ.
+Do not turn every error into a generic `RuntimeException` and lose classification codes; likewise, do not create hundreds of custom exception classes when a domain enum/mapping suffices.
 
-## 5. Đặt giới hạn ngay tại nơi ném exception
+## 5. Enforcing Limits Right Where Exceptions Are Thrown
 
-### 5.1. Khi validate đầu vào
+### 5.1. During Input Validation
 
-**Sai**:
+**Wrong**:
 
 ```java
-// Phản ví dụ: raw input có thể chứa PII, token hoặc ký tự điều khiển.
+// Anti-example: raw input may contain PII, tokens, or control characters.
 throw new IllegalArgumentException("Invalid user value: " + rawInput);
 ```
 
-**Đúng hơn**:
+**Better**:
 
 ```java
-// Snippet trong method; AppException và ErrorCode đã được định nghĩa.
+// Method snippet; AppException and ErrorCode are already defined.
 throw new AppException(ErrorCode.INVALID_QUANTITY);
 ```
 
-Thông báo `Quantity must be positive.` cho phép người dùng sửa dữ liệu nhưng không in nguyên dữ liệu đã nhập. Nếu cần nêu tên field, dùng **field identifier thuộc allowlist** (ví dụ `"quantity"`), không dùng field name do client gửi tùy ý.
+The message `Quantity must be positive.` lets the user fix their data without echoing back the raw input. If a field name must be included, use an **allowlisted field identifier** (e.g., `"quantity"`), never an arbitrary client-supplied field name.
 
-Một biểu thức `Objects.requireNonNull(value, "Missing token="+secret)` cũng có nguy cơ rò rỉ nếu message được log. **Thông điệp tự thiết kế luôn phải được xem như dữ liệu có thể thoát khỏi ranh giới hiện tại.**
+Even `Objects.requireNonNull(value, "Missing token=" + secret)` risks leakage if the message is logged. **Self-constructed messages must always be treated as data that can cross the current boundary.**
 
-### 5.2. Khi lỗi dịch vụ phụ thuộc
+### 5.2. During Dependency Failures
 
-**Sai**:
+**Wrong**:
 
 ```java
-// Phản ví dụ:
+// Anti-example:
 throw new RuntimeException(
         "DB error: " + sql + "; username=" + dbUser
         + "; password=" + dbPassword, cause);
 ```
 
-**Đúng hơn**:
+**Better**:
 
 ```java
-// Snippet trong method, cần định nghĩa/kiểm soát cause:
+// Method snippet; define/control cause carefully:
 throw new AppException(ErrorCode.DEPENDENCY_UNAVAILABLE, cause);
 ```
 
-Thông báo public được chọn cố định. Nhưng cần **đánh giá cause**: một driver exception có thể chứa SQL/connection URL hoặc tham số đã nạp; nếu cause chứa secret, không nên tự động log/serialize toàn bộ cây lỗi. Trong một số thiết kế cần **không giữ raw cause** trong exception được truyền qua các tầng rộng hoặc boundary; thay vào đó ghi nhận một **diagnostic event an toàn** và tạo exception được làm sạch.
+The public message is chosen from a fixed set. Still, you must **evaluate the cause**: a driver exception may contain SQL, connection URLs, or bound parameters; if `cause` holds secrets, do not automatically log or serialize the entire exception tree. In some designs, you must **drop the raw cause** on exceptions crossing broad layers or boundaries; instead, emit a **safe diagnostic event** and construct a sanitized exception.
 
-### 5.3. Lỗi không xác định
+### 5.3. Unknown Errors
 
-Không nên phản hồi công khai:
+Never return publicly:
 
 ```text
 java.lang.NullPointerException: Cannot invoke ...
 at com.internal.billing.SecretCredentialProvider.java:137
 ```
 
-Ánh xạ lỗi ngoài dự kiến thành mã `INTERNAL_ERROR` và thông báo an toàn như `Request could not be completed.`. Ở log nội bộ, chỉ ghi những trường đã được phép để phục vụ điều tra; không có nghĩa mọi exception phải bị nuốt và hệ thống vẫn tiếp tục thực hiện giao dịch.
+Map unexpected failures to `INTERNAL_ERROR` and a safe message such as `Request could not be completed.`. In internal logs, record only approved fields for investigation; this does not mean swallowing every exception and letting the system continue the transaction.
 
-### 5.4. Giới hạn độ dài và dữ liệu động
+### 5.4. Limiting Length and Dynamic Data
 
-Mã lỗi và template cố định giúp tránh nội dung quá dài, nhưng trong thực tế vẫn cần kiểm tra:
+Error codes and fixed templates prevent overly long content, yet in practice you should still verify:
 
-- **Chiều dài message:** không đưa raw payload hoặc stack vào một trường hiển thị ngắn.
-- **Ký tự xuống dòng/điều khiển:** nếu có dữ liệu từ ngoài trong log, phải áp dụng structured logging/escaping thích hợp để tránh log forging/injection.
-- **Encoding:** tránh đặt các byte không kiểm chứng trực tiếp thành message Unicode.
-- **Phân loại dữ liệu:** PII/secrets phải được xử lý theo chính sách bảo vệ dữ liệu, không chỉ cắt chuỗi bằng `substring`.
+- **Message length:** do not place raw payloads or stack traces in a short display field.
+- **Newlines/control characters:** if external data appears in logs, apply proper structured logging/escaping to prevent log forging/injection.
+- **Encoding:** avoid turning unvalidated bytes directly into Unicode messages.
+- **Data classification:** PII/secrets must be handled under data-protection policies, not merely truncated with `substring`.
 
-**Cắt một message đang chứa secret xuống 200 ký tự không làm nó tự động an toàn.** Cách tốt hơn là **chọn thông tin được phép công khai ngay từ đầu**, thay vì “đổ tất cả vào rồi che đi một phần”.
+**Truncating a message containing a secret to 200 characters does not make it safe.** A better approach is to **select only data permitted for disclosure from the outset**, rather than dumping everything and redacting a portion afterward.
 
-## 6. Phân biệt `message`, `cause`, `suppressed` và stack trace
+## 6. Distinguishing `message`, `cause`, `suppressed`, and Stack Traces
 
-### 6.1. Cơ chế `Throwable` hiện hành
+### 6.1. Current `Throwable` Mechanisms
 
-Theo Java API, `Throwable` có:
+In the Java API, `Throwable` provides:
 
 ```java
 String message = ex.getMessage();
@@ -226,66 +226,66 @@ Throwable[] suppressed = ex.getSuppressed();
 StackTraceElement[] frames = ex.getStackTrace();
 ```
 
-Đoạn minh họa giả định một biến `ex` kiểu `Throwable` đã tồn tại. Các thành phần khác nhau:
+The illustrative snippet assumes a variable `ex` of type `Throwable` exists. The components differ:
 
-| Lấy gì? | Thực chất | Rủi ro |
+| What Is Retrieved? | What It Actually Is | Risk |
 | --- | --- | --- |
-| `getMessage()` | Message gắn với throwable hiện tại | Có thể chứa dữ liệu developer đã ghép |
-| `getLocalizedMessage()` | Mô tả địa phương hóa, thường mặc định giống message | Không phải bộ lọc thông tin |
-| `getCause()` | Exception gốc/tầng dưới | Có thể chứa secret/path/SQL |
-| `getSuppressed()` | Exception bị giữ lại khi exception khác được ưu tiên, ví dụ cleanup | Có thể có log/credential từ resource |
-| `getStackTrace()` | Frames chứa class/method/file/line | Tiết lộ cấu trúc code |
-| `printStackTrace()` | In stack và thông tin cause/suppressed | **Không dùng trong HTTP response** |
-| `toString()` | Tên class + localized message nếu có | Không phù hợp để in ra client |
+| `getMessage()` | Message attached to the current throwable | May contain developer-interpolated data |
+| `getLocalizedMessage()` | Localized description, usually identical to message by default | Not an information filter |
+| `getCause()` | Underlying/root-cause exception | May contain secrets, paths, SQL |
+| `getSuppressed()` | Exceptions retained when another takes precedence, e.g., during cleanup | May contain logs/credentials from resources |
+| `getStackTrace()` | Frames containing class/method/file/line | Exposes code structure |
+| `printStackTrace()` | Prints stack, causes, and suppressed exceptions | **Never use in HTTP responses** |
+| `toString()` | Class name + localized message if present | Unsuitable for returning to clients |
 
-Đừng coi `getLocalizedMessage()` là cách loại bỏ PII: Java không có cơ chế mặc định bảo đảm điều đó.
+Do not treat `getLocalizedMessage()` as a way to strip PII: Java provides no default mechanism guaranteeing that.
 
-### 6.2. Bẫy constructor chỉ nhận `cause`
+### 6.2. The Trap of Constructors Accepting Only `cause`
 
-`Throwable(Throwable cause)` tạo message mặc định dựa trên `cause.toString()`. Nếu cause chứa thông tin không muốn lộ, **dù không gọi `cause.getMessage()` trực tiếp**, message của exception bọc ngoài vẫn có thể lộ nội dung từ cause.
+`Throwable(Throwable cause)` creates a default message based on `cause.toString()`. If the cause holds information you do not want exposed, **even without calling `cause.getMessage()` directly**, the outer wrapper exception's message can still leak content from the cause.
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ```java
-// Sai nếu underlyingException có message nhạy cảm:
+// Wrong if underlyingException has a sensitive message:
 throw new RuntimeException(underlyingException);
 ```
 
-Nên định nghĩa **message an toàn tường minh** khi wrap:
+Define an **explicit safe message** when wrapping:
 
 ```java
-// Phải bảo đảm không đưa exception này ra phía client hoặc logger không kiểm soát:
+// Must ensure this exception is not exposed to clients or uncontrolled loggers:
 throw new RuntimeException("Internal operation failed", underlyingException);
 ```
 
-Cách thứ hai chỉ làm message **lớp ngoài** an toàn hơn; cause nguyên gốc vẫn nằm bên trong. Khi một root cause có bí mật, giải pháp tốt nhất là **không đưa bí mật vào message ngay từ nơi tạo lỗi**. Nếu thư viện không kiểm soát được, cần thiết kế vùng chẩn đoán có policy; không serialize/log raw tree tùy tiện.
+The second form only makes the **outer** message safer; the original cause remains inside. When a root cause carries secrets, the best fix is **not putting secrets into the message where the error originates**. If a library is outside your control, design a diagnostic zone governed by policy and never serialize/log the raw tree indiscriminately.
 
-### 6.3. Suppressed exceptions và try-with-resources
+### 6.3. Suppressed Exceptions and try-with-resources
 
-Với `try-with-resources`, exception khi đóng resource có thể được thêm vào `getSuppressed()` của exception chính. Vì vậy một công cụ ghi toàn bộ stack trace có thể in cả **lỗi chính lẫn lỗi cleanup**.
+With `try-with-resources`, exceptions thrown while closing a resource can be added to the primary exception's `getSuppressed()`. Thus, a tool printing the full stack trace can output both **the primary failure and cleanup failures**.
 
-Không nên tắt suppressed exceptions hoặc xóa stack trace cho toàn hệ thống chỉ để “giảm thông tin lộ”. Việc đó có thể phá khả năng điều tra. **Giải pháp là kiểm soát ranh giới phản hồi và quyền truy cập log**, đồng thời ngăn secret được đưa vào các message ngay từ đầu.
+Do not disable suppressed exceptions or strip stack traces system-wide just to "reduce leakage." That can cripple incident investigation. **The solution is to control response boundaries and log access permissions**, while preventing secrets from entering messages in the first place.
 
-### 6.4. Không tắt stack trace như một cách “bảo mật”
+### 6.4. Do Not Disable Stack Traces as a "Security Measure"
 
-`Throwable` có constructor đặc biệt cho phép điều khiển suppression và writable stack trace trong subclass phù hợp. Nhưng chọn `writableStackTrace=false` **không làm message/cause tự an toàn** và có thể làm việc truy tìm lỗi khó hơn.
+`Throwable` has a specialized constructor controlling suppression and writable stack traces in suitable subclasses. Choosing `writableStackTrace=false`, however, **does not make messages or causes safe** and can make debugging much harder.
 
-Chỉ cân nhắc tối ưu stack trace đối với một loại lỗi đặc biệt sau khi có số liệu hiệu năng, và vẫn phải tuân thủ quy tắc công khai/riêng tư. Không khuyến nghị vô hiệu stack trace đại trà, cũng không dùng `printStackTrace()` để trả dữ liệu cho người dùng.
+Consider disabling stack traces only for a specialized exception class after performance measurements, and still obey public/private data rules. Disabling stack traces broadly is not recommended, nor is calling `printStackTrace()` to send output to users.
 
-## 7. Ví dụ Java 17+ hoàn chỉnh: trả thông báo an toàn nhưng vẫn nhận diện lỗi
+## 7. Complete Java 17+ Example: Returning Safe Messages While Still Identifying Errors
 
-Ví dụ minh họa một service tạo đơn hàng:
+This example simulates an order-creation service:
 
-- Request hợp lệ: không có exception.
-- Số lượng sai: ném `AppException` với code/message an toàn.
-- Dependency lỗi: wrap một cause có **chuỗi nhạy cảm giả dùng để kiểm thử**; *cố ý cho thấy dữ liệu nguy hiểm có thể nằm trong cause*.
-- Lỗi không dự kiến: rơi vào `INTERNAL_ERROR`.
-- Tầng response chỉ ánh xạ sang `PublicError`, **không** trả object `Throwable` ra ngoài.
-- Tầng audit chỉ in **loại lỗi** và việc có cause hay không, không in message/raw cause/stack.
+- Valid request: no exception.
+- Invalid quantity: throws `AppException` with a safe code/message.
+- Dependency failure: wraps a cause containing a **fake sensitive test string**; *deliberately demonstrates that dangerous data can sit inside a cause*.
+- Unexpected failure: falls into `INTERNAL_ERROR`.
+- Response layer maps only to `PublicError`, **never** returning the `Throwable` object externally.
+- Audit layer prints only **error type** and whether a cause exists, without printing messages, raw causes, or stack traces.
 
-**Chú ý:** `DUMMY_SECRET_NOT_REAL` là **marker giả, không phải credential thật**; nó chỉ xuất hiện trong chương trình kiểm thử để chứng minh phản hồi không làm lộ. **Không nên tạo và giữ một cause chứa secret thật như trong bài test này ở production**, vì các hệ thống auto-logging/APM có thể tự thu exception chain.
+**Note:** `DUMMY_SECRET_NOT_REAL` is a **fake marker, not a real credential**; it appears only in this test program to prove the response does not leak it. **Do not construct and retain causes containing real secrets like this in production**, because auto-logging/APM agents may automatically capture the exception chain.
 
-Tạo file **`SafeExceptionDemo.java`**:
+Create **`SafeExceptionDemo.java`**:
 
 ```java
 public class SafeExceptionDemo {
@@ -377,14 +377,14 @@ public class SafeExceptionDemo {
 }
 ```
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac --release 17 SafeExceptionDemo.java
 java SafeExceptionDemo
 ```
 
-**Stdout chính xác**, đã biên dịch thành Java 17 và chạy trên JDK 24:
+**Exact stdout**, compiled for Java 17 and run on JDK 24:
 
 ```text
 valid client=OK
@@ -396,28 +396,28 @@ unknown client=INTERNAL_ERROR | Request could not be completed. | req-demo-001
 unknown audit=type:IllegalStateException,cause:none
 ```
 
-### 7.1. Giải thích chính xác
+### 7.1. Exact Explanation
 
-1. **`valid client=OK`:** trường hợp thành công không cần exception.
-2. **`invalid`:** chỉ public code `INVALID_QUANTITY` và message đã duyệt được trả; không in raw input.
-3. **`dependency`:** exception ngoài giữ một cause; nhưng phản hồi công khai chỉ thấy `DEPENDENCY_UNAVAILABLE`. Đây không phải bằng chứng cause an toàn để log, mà chỉ chứng minh **boundary mapper không lộ cause**.
-4. **`unknown`:** `IllegalStateException` ngoài dự kiến bị map thành `INTERNAL_ERROR`, tránh lộ đường dẫn nội bộ/marker.
-5. **`audit`:** phần minh họa in exception type và cause type, không in message/stack. Trong sản phẩm, đây phải là hệ thống logging nội bộ có quyền truy cập, retention và cảnh báo phù hợp, không phải thông tin trả trong HTTP response.
-6. **Assertion chống lộ:** nếu public string chứa marker giả hoặc path `/srv/private`, ví dụ ném `AssertionError` để phép kiểm thử thất bại.
+1. **`valid client=OK`:** the success path needs no exception.
+2. **`invalid`:** only the public code `INVALID_QUANTITY` and approved message are returned; raw input is not printed.
+3. **`dependency`:** the outer exception holds a cause, but the public response shows only `DEPENDENCY_UNAVAILABLE`. This does not prove the cause is safe to log; it proves only that **the boundary mapper does not leak the cause**.
+4. **`unknown`:** the unexpected `IllegalStateException` is mapped to `INTERNAL_ERROR`, avoiding exposing the internal path/marker.
+5. **`audit`:** the demonstration prints the exception type and cause type without printing messages or stack traces. In production, this must go to an internal logging system with appropriate access control, retention, and alerting, not into the HTTP response.
+6. **Anti-leakage assertion:** if the public string contains the fake marker or `/srv/private`, the example throws `AssertionError` so the check fails.
 
-**Output của lần chạy khác vẫn giống nhau** vì chương trình dùng request ID giả cố định và không chứa thời gian ngẫu nhiên. Trong production, request/correlation ID nên được tạo hoặc chuẩn hóa bởi tầng hạ tầng tin cậy, không lấy nguyên chuỗi tùy ý do client cung cấp.
+**Output across different runs remains identical** because the program uses a fixed fake request ID and no random timestamps. In production, request/correlation IDs should be generated or normalized by trusted infrastructure rather than accepting arbitrary client-supplied strings verbatim.
 
-### 7.2. Những gì ví dụ không tự bảo đảm
+### 7.2. What the Example Does Not Guarantee on Its Own
 
-Ví dụ chỉ mô phỏng tầng mapping, **không phải một HTTP server**. Nó không cấu hình TLS, authorization, structured logging framework hoặc sanitization trên mọi thư viện.
+The example simulates only the mapping layer; it is **not an HTTP server**. It does not configure TLS, authorization, a structured logging framework, or sanitization across all libraries.
 
-Lệnh `System.out.println` được dùng để làm bài học dễ kiểm chứng. **Không xem stdout chứa audit records là kênh bảo mật** nếu nó có thể hiển thị ra client/console chia sẻ. Trong production, cần logger được cấu hình rõ ràng, có kiểm soát quyền truy cập và phân loại dữ liệu.
+`System.out.println` is used to make the lesson easy to verify. **Do not treat stdout containing audit records as a secure channel** if it can be viewed by clients or shared consoles. In production, use a properly configured logger with access control and data classification.
 
-Đặc biệt, nhánh dependency/unknown **cố tình tạo cause message nguy hiểm** để kiểm tra không lộ qua phản hồi. Không tái sử dụng mẫu chứa credential trong exception khi triển khai; nên tránh gắn secret vào message từ gốc.
+In particular, the `dependency` and `unknown` branches **deliberately construct dangerous cause messages** to verify they do not leak into the response. Do not reuse the pattern of placing credentials in exceptions in real implementations; avoid putting secrets into messages at the source.
 
-## 8. Lớp boundary: ánh xạ exception sang API response an toàn
+## 8. The Boundary Layer: Mapping Exceptions to Safe API Responses
 
-Trong HTTP API, thay vì trả:
+In an HTTP API, instead of returning:
 
 ```json
 {
@@ -427,7 +427,7 @@ Trong HTTP API, thay vì trả:
 }
 ```
 
-hãy trả một DTO ổn định được thiết kế riêng, ví dụ:
+return a purpose-built, stable DTO, for example:
 
 ```json
 {
@@ -437,9 +437,9 @@ hãy trả một DTO ổn định được thiết kế riêng, ví dụ:
 }
 ```
 
-**Đoạn JSON đầu là phản ví dụ**, không phải dữ liệu thực cần ghi log. Đoạn thứ hai có thông điệp đã kiểm duyệt và một request ID ví dụ.
+**The first JSON block is an anti-example**, not real data to log. The second contains a reviewed message and an example request ID.
 
-Nếu hệ thống áp dụng **Problem Details for HTTP APIs**, chuẩn hiện hành là **RFC 9457** (`application/problem+json`), đã thay thế RFC 7807. Có thể biểu diễn an toàn:
+If the system adopts **Problem Details for HTTP APIs**, the current standard is **RFC 9457** (`application/problem+json`), which replaced RFC 7807. You can represent it safely:
 
 ```json
 {
@@ -451,147 +451,147 @@ Nếu hệ thống áp dụng **Problem Details for HTTP APIs**, chuẩn hiện 
 }
 ```
 
-Đây là **minh họa giao thức**, không phải URI đang hoạt động. Chọn HTTP status, `type`, `detail` và `instance` theo API contract. **Không đưa stack trace, SQL, secrets hoặc cause chain vào Problem Details**: RFC 9457 là định dạng mô tả lỗi cho client, không phải cơ chế chuyển debug data.
+This is a **protocol illustration**, not a live URI. Choose HTTP status, `type`, `detail`, and `instance` according to your API contract. **Do not put stack traces, SQL, secrets, or cause chains into Problem Details**: RFC 9457 is a client error description format, not a transport for debug data.
 
-### 8.1. Mapping phải nhất quán với HTTP status và quyền
+### 8.1. Mappings Must Be Consistent with HTTP Statuses and Permissions
 
-| Loại lỗi | Mã lỗi công khai | HTTP status minh họa | Thông tin công khai |
+| Failure Category | Public Error Code | Illustrative HTTP Status | Public Information |
 | --- | --- | --- | --- |
-| Số lượng không hợp lệ | `INVALID_QUANTITY` | `400 Bad Request` hoặc `422 Unprocessable Content` tùy contract | Tên field và quy tắc đã công khai |
-| Dịch vụ phụ thuộc tạm lỗi | `DEPENDENCY_UNAVAILABLE` | `503 Service Unavailable` khi phù hợp | “Service temporarily unavailable.” |
-| Lỗi nội bộ chưa phân loại | `INTERNAL_ERROR` | `500 Internal Server Error` | Thông báo tổng quát và request ID |
-| Không có quyền xem tài nguyên | Mã thuộc auth policy | `403` hoặc `404` theo chính sách | Không tiết lộ tài nguyên tồn tại nếu nhạy cảm |
-| Không xác minh được chữ ký/token | Mã authentication/authorization phù hợp | Từ chối truy cập | Không bật bypass; không tiết lộ credential |
+| Invalid quantity | `INVALID_QUANTITY` | `400 Bad Request` or `422 Unprocessable Content` per contract | Allowlisted field name and public rule |
+| Dependency temporarily failing | `DEPENDENCY_UNAVAILABLE` | `503 Service Unavailable` when appropriate | "Service temporarily unavailable." |
+| Unclassified internal error | `INTERNAL_ERROR` | `500 Internal Server Error` | Generic message and request ID |
+| Unauthorized to view resource | Auth-policy code | `403` or `404` per policy | Do not reveal resource existence if sensitive |
+| Signature/token verification failed | Appropriate authn/authz code | Deny access | Do not bypass; do not reveal credentials |
 
-Các mã HTTP chỉ minh họa. Đừng dùng `500` cho mọi input error nếu hợp đồng API có thể trả lỗi có ích; nhưng cũng không cung cấp thông tin làm lộ trạng thái tài khoản/tài nguyên mà client không được biết.
+The HTTP codes are illustrative only. Do not use `500` for every input error when the API contract can return helpful validation feedback; equally, do not provide information revealing account or resource existence that the client should not know.
 
-### 8.2. Không serialize exception object
+### 8.2. Do Not Serialize Exception Objects
 
-Một framework có thể tự serialize các getter của object được trả về. **Không trả thẳng `Throwable` hoặc custom exception** rồi hy vọng framework sẽ ẩn `getMessage()`, `getCause()` và `getStackTrace()`.
+A framework may automatically serialize the getters of a returned object. **Never return `Throwable` or a custom exception directly** hoping the framework will hide `getMessage()`, `getCause()`, and `getStackTrace()`.
 
-Nên dùng một DTO **chỉ chứa các trường allowlist**:
+Use a DTO **containing only allowlisted fields**:
 
 ```java
 record PublicError(String code, String message, String requestId) {}
 ```
 
-Cấu trúc này là Java record hiện hành (Java 16+), tương thích với ví dụ Java 17+. Nó không chứa reference tới `Throwable`, nên không có đường serialize vô ý toàn bộ exception chain. Tuy nhiên vẫn phải bảo đảm **giá trị chuỗi** được sinh từ nguồn tin cậy/đã kiểm duyệt.
+This construct is a current Java record (Java 16+), compatible with the Java 17+ example. It holds no reference to `Throwable`, leaving no path to accidentally serialize the entire exception chain. Even so, ensure **the string values** come from trusted/reviewed sources.
 
-## 9. Logging và chẩn đoán không làm lộ dữ liệu
+## 9. Logging and Diagnostics Without Leaking Data
 
-### 9.1. Tách thông tin người dùng và vận hành
+### 9.1. Separating User Information from Operational Information
 
-Phản hồi công khai nên ưu tiên:
+Public responses should prioritize:
 
-- `errorCode` hoặc `type` ổn định.
-- Thông báo ngắn, giúp người dùng sửa lỗi **nếu được phép tiết lộ**.
-- `requestId`/correlation ID ngẫu nhiên hoặc do server chuẩn hóa.
-- HTTP status phù hợp với quy tắc xử lý.
+- A stable `errorCode` or `type`.
+- A short message helping the user fix the error **if disclosure is permitted**.
+- A random or server-normalized `requestId`/correlation ID.
+- An HTTP status matching handling rules.
 
-Log nội bộ có thể có thêm:
+Internal logs can additionally include:
 
 - Service/component, timestamp, environment, event ID.
-- Error code/classification và exception **type** đã kiểm soát.
-- Operation name/phase (giá trị tĩnh đã định nghĩa).
+- Error code/classification and controlled exception **type**.
+- Operation name/phase (predefined static value).
 - Dependency category, retry count, latency, correlation ID.
-- Stack trace/cause chain **chỉ khi nội dung đã được xem xét và được phép**.
+- Stack trace/cause chain **only when its contents have been reviewed and permitted**.
 
-**Không log bằng mọi giá:** password, access token, session cookie, số định danh nhạy cảm, raw request body/headers và raw exception message không đáng tin.
+**Never log under any circumstances:** passwords, access tokens, session cookies, sensitive identification numbers, raw request bodies/headers, and untrusted raw exception messages.
 
-### 9.2. Cẩn thận với logger tự động in Throwable
+### 9.2. Watch Out for Loggers That Automatically Print Throwables
 
-Một số logging frameworks có overload nhận `Throwable`; khi truyền exception làm tham số, chúng có thể ghi stack trace và **cả cause chain/suppressed exceptions**:
+Many logging frameworks provide overloads accepting `Throwable`; when passing an exception argument, they can log the stack trace and **the entire cause chain/suppressed exceptions**:
 
 ```java
-// Phản ví dụ nếu exception chưa được kiểm duyệt:
+// Anti-example if the exception has not been vetted:
 logger.log(java.util.logging.Level.SEVERE, "Operation failed", exception);
 ```
 
-Câu lệnh là snippet giả định `logger` và `exception` đã có. Bản thân overload này **không lỗi thời** và rất hữu ích khi cause đã an toàn. Vấn đề là **nó có thể in dữ liệu nhạy cảm do ứng dụng/thư viện đưa vào exception**.
+This statement is a snippet assuming `logger` and `exception` exist. The overload itself is **not deprecated** and is very useful when causes are safe. The risk is that **it can print sensitive data placed into the exception by application or library code**.
 
-Cách giảm rủi ro:
+Ways to reduce risk:
 
-1. Hạn chế việc đưa secret vào exception từ nguồn.
-2. Dùng error code và metadata đã kiểm duyệt cho telemetry thường kỳ.
-3. Chỉ ghi full stack trace ở kênh có quyền/retention phù hợp và khi đã đánh giá nguồn dữ liệu.
-4. Cấu hình redaction có kiểm thử, nhưng **đừng dựa duy nhất vào regex** để che mọi secret có thể xuất hiện.
-5. Không đặt nội dung raw đầu vào làm message template hoặc structured-log key.
-6. Giới hạn tốc độ và dung lượng log để tránh spam/DoS từ client gửi nhiều request sai.
+1. Avoid placing secrets into exceptions at their origin.
+2. Use error codes and reviewed metadata for routine telemetry.
+3. Log full stack traces only to channels with appropriate permissions/retention and after assessing data sources.
+4. Configure tested redaction, but **do not rely solely on regex** to mask every possible secret.
+5. Never use raw external input as a message template or structured-log key.
+6. Rate-limit and bound log volume to prevent spam/DoS from clients sending many bad requests.
 
-**Đặc biệt:** Nếu một thư viện cấp thấp tạo exception chứa credential, log `ex.getClass().getSimpleName()` **không chứa message gốc**, nhưng không được hiểu rằng mọi cơ chế auto-capture APM đều sẽ bỏ qua message/cause. Cần review cấu hình toàn bộ logging/tracing pipeline.
+**Specifically:** if a low-level library creates an exception containing credentials, logging `ex.getClass().getSimpleName()` **omits the original message**, but do not assume every APM auto-capture mechanism ignores the message/cause. Review the entire logging/tracing pipeline configuration.
 
-## 10. Định danh tương quan và dữ liệu an toàn
+## 10. Correlation Identifiers and Safe Data
 
-Dùng request/correlation ID giúp người dùng báo lỗi mà không cần gửi stack trace:
+Using a request/correlation ID lets users report errors without sending stack traces:
 
 ```text
 Client: Request failed. Reference: req-demo-001.
-Support: Tìm event nội bộ có cùng requestId và errorCode.
+Support: Search internal events with the same requestId and errorCode.
 ```
 
-Quy tắc thực tế:
+Practical rules:
 
-- ID nên khó đoán nếu dùng để tra cứu dữ liệu nhạy cảm; cần kiểm tra authorization khi cho phép tra cứu incident.
-- Không tái sử dụng **session token** làm request ID.
-- Nếu nhận `X-Request-ID` từ client, cần validate giới hạn độ dài, ký tự, provenance và chính sách thay thế/chuẩn hóa.
-- Không dùng request ID làm bằng chứng người dùng có quyền xem toàn bộ log của trace đó.
-- Dùng format nhất quán nhưng không đưa dữ liệu cá nhân hoặc bí mật vào ID.
-- Correlation ID là **đầu mối hỗ trợ**, không phải lớp bảo mật thay thế authentication hoặc authorization.
+- IDs should be hard to guess if used to look up sensitive data; enforce authorization when allowing incident lookups.
+- Never reuse a **session token** as a request ID.
+- If accepting `X-Request-ID` from clients, validate length limits, allowed characters, provenance, and replacement/normalization policy.
+- Never treat a request ID as proof the user is authorized to view all logs for that trace.
+- Use a consistent format without embedding personal data or secrets in the ID.
+- A correlation ID is a **support pointer**, not a security layer replacing authentication or authorization.
 
-Trong ví dụ, ID cố định chỉ phục vụ stdout tái lập được. Trong dịch vụ thật, một middleware/tracing component đáng tin cậy thường quản lý giá trị này.
+In the example, a fixed ID serves only to produce reproducible stdout. In real services, trusted middleware or tracing components typically manage this value.
 
-## 11. Không biến lỗi thành bypass hoặc kết quả sai
+## 11. Do Not Turn Errors into Bypasses or Wrong Outcomes
 
-Giới hạn thông tin không có nghĩa **nuốt mọi exception**:
+Limiting information does not mean **swallowing all exceptions**:
 
 ```java
-// SAI: Không áp dụng trong xử lý yêu cầu có xác thực bắt buộc.
+// WRONG: Never apply in handling requests requiring mandatory verification.
 try {
     verifySignature();
 } catch (RuntimeException ex) {
-    return true; // Lỗi bị biến thành cho phép.
+    return true; // Failure is turned into permission.
 }
 ```
 
-Đoạn trên chỉ là phản ví dụ trong một method giả định. Khi không xác minh được chữ ký, cần **từ chối** hoặc báo lỗi theo hợp đồng; không trả thành công chỉ để tránh lộ nội dung exception.
+The snippet above is only an anti-example inside a hypothetical method. When signature verification fails, you must **deny** or report an error per contract; never return success just to avoid leaking exception details.
 
-Tương tự:
+Similarly:
 
-- Không trả `200 OK` nếu thao tác thất bại.
-- Không ghi dữ liệu/commit transaction sau khi nhận lỗi không cho phép tiếp tục.
-- Không retry vô hạn một lỗi với side effect không idempotent.
-- Không dùng `catch (Throwable)` để nuốt mọi lỗi JVM, ví dụ `OutOfMemoryError` hoặc `StackOverflowError`. Các lỗi nghiêm trọng cần chiến lược phục hồi/giám sát riêng.
-- Không catch quá rộng rồi che mất lý do điều tra; vẫn ghi metadata an toàn ở kênh nội bộ.
-- Khi dùng `try-with-resources`, vẫn phải cleanup resource đúng cách dù response công khai được làm gọn.
+- Never return `200 OK` when an operation failed.
+- Never persist data or commit a transaction after an error that forbids proceeding.
+- Never retry infinitely on an error with non-idempotent side effects.
+- Never use `catch (Throwable)` to swallow JVM errors such as `OutOfMemoryError` or `StackOverflowError`. Severe errors require dedicated recovery/monitoring strategies.
+- Never catch overly broadly and erase the reason needed for investigation; still record safe metadata on internal channels.
+- When using `try-with-resources`, ensure resources are still cleaned up properly even when the public response is minimal.
 
-**An toàn thông tin và tính đúng đắn của hệ thống phải đi cùng nhau**: response ngắn không thể bù cho việc xác thực sai hoặc ứng dụng tiếp tục khi trạng thái không còn tin cậy.
+**Information security and system correctness go hand in hand**: a terse response cannot compensate for broken verification or continuing execution when state is no longer trustworthy.
 
-## 12. Kiểm thử tự động các điểm rò rỉ
+## 12. Automated Testing for Leakage Points
 
-Một bộ test chất lượng nên kiểm tra cả **phản hồi**, **log/telemetry** và **cấu hình framework**.
+A solid test suite should verify **responses**, **logs/telemetry**, and **framework configuration**.
 
-| Ca test | Dữ kiện | Điều kiện PASS |
+| Test Case | Input / Setup | PASS Condition |
 | --- | --- | --- |
-| Input sai | `quantity <= 0` | Trả `INVALID_QUANTITY`, không echo raw request |
-| Dependency fail | Lỗi adapter với cause nội bộ | Trả code/message an toàn, không lộ cause |
-| Unknown runtime exception | `IllegalStateException` | Map `INTERNAL_ERROR`, status thích hợp |
-| Cause chứa marker giả | `DUMMY_SECRET_NOT_REAL` | Marker không xuất hiện trong JSON/HTML response |
-| Suppressed chứa marker giả | Resource cleanup exception | Không xuất hiện trong phản hồi và log công khai |
-| Stack trace | Ném lỗi qua class nội bộ | Không xuất hiện class/method/file/line trong client payload |
-| SQL/connection detail | Driver exception giả lập | Không lộ URL/password/query params |
-| PII | Raw user fields | Không lộ email/số điện thoại/tài khoản không được phép |
-| Error mapping | Unknown error code | Fallback an toàn, không chuyển `getMessage()` ra client |
-| Request ID | Header dài, ký tự xuống dòng | ID được chuẩn hóa/tạo lại; không log injection |
-| User enumeration | Tài khoản tồn tại vs không tồn tại | Hành vi/response không tiết lộ trạng thái nhạy cảm |
-| Auth failure | Verify lỗi hoặc exception | Từ chối, không bypass |
-| Serialization | Framework serialize Error DTO | Không có `cause`, `stackTrace`, `suppressed` |
-| Production diagnostics | Tracing/APM bật | Không tự thu raw exception chứa dữ liệu nhạy cảm |
+| Invalid input | `quantity <= 0` | Returns `INVALID_QUANTITY`, does not echo raw request |
+| Dependency failure | Adapter failure with internal cause | Returns safe code/message, does not leak cause |
+| Unknown runtime exception | `IllegalStateException` | Maps to `INTERNAL_ERROR` with appropriate status |
+| Cause with fake marker | `DUMMY_SECRET_NOT_REAL` | Marker does not appear in JSON/HTML response |
+| Suppressed with fake marker | Resource cleanup exception | Does not appear in responses or public logs |
+| Stack trace | Error thrown through internal classes | No class/method/file/line in client payload |
+| SQL/connection details | Simulated driver exception | Does not leak URL/password/query params |
+| PII | Raw user fields | Does not leak email/phone/unauthorized account details |
+| Error mapping | Unknown error code | Safe fallback, does not pass `getMessage()` to client |
+| Request ID | Long header, newline characters | ID normalized/regenerated; no log injection |
+| User enumeration | Existing vs. non-existing account | Behavior/response does not leak sensitive state |
+| Auth failure | Verification failure or exception | Rejects, does not bypass |
+| Serialization | Framework serializes Error DTO | No `cause`, `stackTrace`, or `suppressed` fields |
+| Production diagnostics | Tracing/APM enabled | Does not auto-capture raw exceptions holding sensitive data |
 
-**Đừng chỉ assert `getMessage()` của custom exception an toàn.** Test HTTP response thực tế và logging/tracing pipeline, bởi một serializer có thể vô tình duyệt `cause` hoặc stack trace mặc dù error mapper đã được viết đúng.
+**Do not assert only that a custom exception's `getMessage()` is safe.** Test the actual HTTP responses and logging/tracing pipeline, because a serializer can inadvertently traverse `cause` or the stack trace even when the error mapper is written properly.
 
-### 12.1. Ví dụ assertion bảo mật
+### 12.1. Security Assertion Example
 
-Trong chương trình phần 7:
+In the Section 7 program:
 
 ```java
 if (publicText.contains("DUMMY_SECRET_NOT_REAL")
@@ -600,92 +600,92 @@ if (publicText.contains("DUMMY_SECRET_NOT_REAL")
 }
 ```
 
-Đây là phép kiểm tra cơ bản, không phải hệ thống redaction hoàn chỉnh. Trong automated tests thực tế, cần thêm các pattern nhạy cảm, kiểm tra headers, JSON fields, HTML error pages, tracing spans và log appenders. Khi tích hợp framework, cần test cả **error handler mặc định** trong điều kiện production, không chỉ một `toPublicError()` thuần Java.
+This is a basic check, not a complete redaction system. In real automated tests, add sensitive patterns and inspect headers, JSON fields, HTML error pages, tracing spans, and log appenders. When integrating a framework, test the **default error handler** under production-like configuration, not just a pure Java `toPublicError()` helper.
 
-### 12.2. Các nguyên tắc thiết kế test
+### 12.2. Test Design Principles
 
-- Dùng **dữ liệu bí mật giả** để test, không dùng credentials thật.
-- Assert mã lỗi và status chính xác, không chỉ “response không chứa stack”.
-- Assert mọi trường public đến từ allowlist, không từ `Throwable.toString()`.
-- Thử nhiều lớp nested causes và suppressed exceptions.
-- Thử dữ liệu có newline, Unicode và chuỗi rất dài để phát hiện log injection.
-- Kiểm tra cả client không được cấp quyền và client có quyền khác nhau.
-- Thử tình huống framework tự bật debug mode trong cấu hình kiểm thử tương đương production.
-- Không trộn audit event an toàn và raw debug logs vào một kênh mà client có thể đọc.
+- Use **fake secret markers** for testing, never real credentials.
+- Assert exact error codes and statuses, not just "response contains no stack trace."
+- Assert all public fields come from an allowlist, not from `Throwable.toString()`.
+- Test multiple levels of nested causes and suppressed exceptions.
+- Test inputs with newlines, Unicode, and very long strings to catch log injection.
+- Test both unauthenticated clients and clients with varying permissions.
+- Test scenarios where a framework's debug mode might be misconfigured in production-equivalent checks.
+- Never mix safe audit events and raw debug logs into a channel readable by clients.
 
-## 13. Ranh giới giữa “quá ít” và “quá nhiều” thông tin
+## 13. The Line Between "Too Little" and "Too Much" Information
 
-Một lỗi **quá ít thông tin** gây khó dùng: `"Something went wrong"` cho mọi tình huống input thông thường không giúp người dùng sửa request. Nhưng lỗi **quá nhiều thông tin** như raw SQL/stack/credential lại tạo rủi ro.
+An error with **too little information** harms usability: returning `"Something went wrong"` for every normal input problem gives users no way to fix their request. Conversely, **too much information** such as raw SQL, stack traces, or credentials creates risk.
 
-Cách cân bằng:
+How to balance:
 
-| Loại lỗi | Thông báo nên công khai | Không nên công khai |
+| Error Type | Safe Public Message | Should Not Be Public |
 | --- | --- | --- |
-| Validation | Tên field trong allowlist + điều kiện hợp lệ | Toàn bộ giá trị nhạy cảm người dùng nhập |
-| Resource missing | Mô tả phù hợp authorization policy | Xác nhận tồn tại của dữ liệu tenant khác |
-| Duplicate request | Mã lỗi/retry guidance đã duyệt | Nội dung giao dịch hoặc ID nội bộ không được phép |
+| Validation | Allowlisted field name + validity rule | Entire raw sensitive user input |
+| Missing resource | Description aligned with authorization policy | Confirmation that another tenant's data exists |
+| Duplicate request | Approved error code/retry guidance | Transaction contents or unauthorized internal IDs |
 | Database failure | `"Service temporarily unavailable."` | SQL, DB username/password, hostname, schema |
 | Unexpected exception | `"Request could not be completed."` | Class name, stack trace, line number, path |
-| Rate limit | Trạng thái/điều kiện retry được phép | Chi tiết thuật toán chống lạm dụng cần giữ kín |
-| Authentication failure | Thông báo thống nhất theo policy | Chi tiết tài khoản/token/khóa không hợp lệ |
+| Rate limit | Permitted retry state/condition | Anti-abuse algorithm internals meant to stay private |
+| Authentication failure | Uniform message per policy | Specific invalid account/token/key details |
 
-Với lỗi dự kiến từ input, có thể cung cấp **chi tiết hữu ích** nếu dữ liệu đó được phép xuất hiện. Ví dụ `"quantity must be between 1 and 10"` là một quy tắc validation tĩnh. Còn `"user john@example.net is blocked in tenant X"` có thể vô tình tiết lộ thông tin không cần thiết.
+For expected input errors, **helpful details** can be given if that information is permitted for disclosure. For example, `"quantity must be between 1 and 10"` is a static validation rule. By contrast, `"user john@example.net is blocked in tenant X"` may inadvertently disclose unnecessary information.
 
-### 13.1. Quốc tế hóa thông báo
+### 13.1. Internationalizing Messages
 
-Nếu ứng dụng đa ngôn ngữ, hãy dùng **error code hoặc message key** ổn định để tra các bản dịch đã được duyệt. Đừng coi `getLocalizedMessage()` trên một exception đến từ database/provider là chuỗi “đã được chuẩn hóa để công khai”. Việc dịch phải không được biến một string nội bộ thành nội dung gửi client.
+If the application is multilingual, use a stable **error code or message key** to look up reviewed translations. Do not treat `getLocalizedMessage()` on an exception from a database/provider as a string "sanitized for public display." Translation must never turn an internal string into client-facing output.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Ghép raw input vào `new IllegalArgumentException(...)`:** có thể lộ token/PII qua logs và response.
-2. **Chỉ đổi exception message bên ngoài, giữ raw cause và log toàn bộ:** cause vẫn có thể lộ secret.
-3. **Dùng `new RuntimeException(cause)` rồi công khai `getMessage()`:** message có thể dựa trên `cause.toString()`.
-4. **Trả `ex.toString()` cho client:** lộ tên class và message.
-5. **Trả `printStackTrace()`/stackTrace ra HTML/JSON:** lộ thông tin triển khai.
-6. **Serialize trực tiếp custom exception:** serializer có thể duyệt `cause`, `suppressed`, `stackTrace`.
-7. **Dùng `getLocalizedMessage()` như bộ lọc bí mật:** nó không có hợp đồng sanitization.
-8. **Cắt chuỗi lỗi nhạy cảm để coi là an toàn:** phần đầu vẫn có thể chứa secret.
-9. **Log mọi exception object ở mức INFO/WARN cho request không tin cậy:** tạo kho dữ liệu nhạy cảm và tốn tài nguyên.
-10. **Dùng regex redaction mà không kiểm thử:** bỏ sót biến thể token, encoding hoặc nested structures.
-11. **Đặt request ID bằng raw input không kiểm chứng:** dễ gây log injection hoặc lộ dữ liệu.
-12. **Hiển thị nội dung lỗi framework mặc định trên production:** có thể lộ stack/framework versions.
-13. **Dùng thông báo khác nhau làm lộ user/resource tồn tại:** nguy cơ enumeration.
-14. **Nuốt exception rồi trả thành công:** phá tính đúng đắn, có thể bypass bảo mật.
-15. **Tắt stack trace toàn hệ thống để tránh rò rỉ:** làm giảm khả năng chẩn đoán mà không xử lý nguyên nhân.
-16. **Gửi toàn bộ lỗi vào APM ngoài mà không kiểm tra chính sách dữ liệu:** có thể chuyển secret sang hệ thống khác.
-17. **Không kiểm tra suppressed exceptions:** đường cleanup có thể làm lộ thông tin.
-18. **Bắt `Throwable` bừa bãi:** có thể che giấu sự cố nghiêm trọng của JVM.
-19. **Dùng HTTP 200 cho lỗi thật:** client có thể hiểu sai trạng thái.
-20. **Thiếu correlation ID:** người dùng buộc phải gửi stack/log thô để được hỗ trợ, tăng rủi ro lộ thông tin.
+1. **Concatenating raw input into `new IllegalArgumentException(...)`:** can leak tokens/PII through logs and responses.
+2. **Changing only the outer exception message while keeping the raw cause and logging everything:** `cause` can still leak secrets.
+3. **Using `new RuntimeException(cause)` and exposing `getMessage()`:** the message can be built from `cause.toString()`.
+4. **Returning `ex.toString()` to the client:** leaks the class name and message.
+5. **Returning `printStackTrace()`/stackTrace in HTML/JSON:** exposes implementation details.
+6. **Directly serializing custom exceptions:** serializers may traverse `cause`, `suppressed`, and `stackTrace`.
+7. **Treating `getLocalizedMessage()` as a secret filter:** it has no sanitization contract.
+8. **Truncating a sensitive error string and assuming it is safe:** the prefix can still hold secrets.
+9. **Logging every exception object at INFO/WARN for untrusted requests:** creates a sensitive-data store and wastes resources.
+10. **Using regex redaction without tests:** misses token variants, encodings, or nested structures.
+11. **Setting request ID from unvalidated raw input:** invites log injection or data leakage.
+12. **Displaying default framework error pages in production:** can expose stacks and framework versions.
+13. **Using distinct messages that reveal user/resource existence:** enumeration risk.
+14. **Swallowing exceptions and returning success:** breaks correctness and can bypass security.
+15. **Disabling stack traces system-wide to prevent leaks:** degrades diagnostics without fixing the cause.
+16. **Sending all errors to external APM without data-policy review:** may ship secrets to third-party systems.
+17. **Ignoring suppressed exceptions:** cleanup paths can leak information.
+18. **Catching `Throwable` indiscriminately:** can hide severe JVM failures.
+19. **Returning HTTP 200 for real errors:** clients can misinterpret the outcome.
+20. **Lacking correlation IDs:** forces users to send raw stacks/logs for support, increasing leakage risk.
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Custom exception dùng **error code** và thông báo đã duyệt, không ghép token/PII/raw payload?
-- [ ] Các constructor exception nhận `cause` chỉ được dùng khi **cause chain có chính sách kiểm soát**?
-- [ ] Không sử dụng `new RuntimeException(cause)` như phản hồi công khai?
-- [ ] Response mapper chỉ tạo **DTO allowlist**, không serialize `Throwable`?
-- [ ] Lỗi không dự kiến được ánh xạ sang message tổng quát, có status phù hợp?
-- [ ] Validation errors cung cấp thông tin sửa lỗi vừa đủ mà không echo dữ liệu nhạy cảm?
-- [ ] `getMessage()`, `getLocalizedMessage()`, `toString()`, `getCause()`, `getSuppressed()` và stack trace được phân loại đúng?
-- [ ] Log/tracing/APM không tự lưu thông tin nhạy cảm hoặc chuyển tới kênh không được phép?
-- [ ] Request/correlation ID không chứa token/PII và được xác thực/chuẩn hóa nếu đến từ client?
-- [ ] Các nhánh lỗi xác thực/phân quyền đều **fail closed**?
-- [ ] Cleanup resource và trạng thái transaction vẫn đúng khi exception xảy ra?
-- [ ] Có kiểm thử response, headers, logs, error pages và serialization trong cấu hình production?
-- [ ] Có test nested causes, suppressed, SQL message, user enumeration và Unicode/control chars?
-- [ ] Mức log, quyền truy cập, retention và alert được vận hành theo chính sách?
-- [ ] Không coi việc tắt stack trace hoặc che message đơn thuần là thay thế cho việc kiểm soát dữ liệu?
+- [ ] Do custom exceptions use **error codes** and reviewed messages without interpolating tokens/PII/raw payloads?
+- [ ] Are exception constructors taking `cause` used only when the **cause chain has a controlled policy**?
+- [ ] Is `new RuntimeException(cause)` never exposed as a public response?
+- [ ] Does the response mapper build only an **allowlisted DTO**, without serializing `Throwable`?
+- [ ] Are unexpected errors mapped to a generic message with an appropriate status?
+- [ ] Do validation errors give just enough guidance to fix input without echoing sensitive data?
+- [ ] Are `getMessage()`, `getLocalizedMessage()`, `toString()`, `getCause()`, `getSuppressed()`, and stack traces classified properly?
+- [ ] Do logs/tracing/APM avoid automatically capturing sensitive data or routing it to unauthorized channels?
+- [ ] Are request/correlation IDs free of tokens/PII and validated/normalized if supplied by clients?
+- [ ] Do authentication/authorization error branches **fail closed**?
+- [ ] Are resource cleanup and transaction state still correct when exceptions occur?
+- [ ] Have responses, headers, logs, error pages, and serialization been tested under production configuration?
+- [ ] Have nested causes, suppressed exceptions, SQL messages, user enumeration, and Unicode/control characters been tested?
+- [ ] Are log levels, access permissions, retention, and alerts operated per policy?
+- [ ] Is disabling stack traces or merely masking messages never treated as a substitute for controlling data at the source?
 
-**Kết luận:** Giới hạn thông tin trong exception do chương trình tự tạo bắt đầu **ngay tại chỗ ném lỗi**: dùng mã lỗi ổn định, thông báo public cố định/được kiểm duyệt, không đưa raw input hoặc secrets vào message. Ở ranh giới API, **chuyển `Throwable` thành DTO có các trường cho phép**, không trả cause/stack; ở tầng vận hành, giữ thông tin chẩn đoán vừa đủ và có kiểm soát. Hãy nhớ **message an toàn không tự làm cause/suppressed/logging an toàn**. Đây là cách xử lý exception đúng và còn áp dụng trong Java hiện đại.
+**Conclusion:** Limiting information in program-created exceptions begins **at the throw site**: use stable error codes, fixed/reviewed public messages, and never embed raw input or secrets in messages. At API boundaries, **convert `Throwable` into an allowlisted DTO** without returning causes or stacks; in operations, retain just enough diagnostic information under strict access control. Remember that **a safe outer message does not automatically make causes, suppressed exceptions, or logging safe**. This is the proper, still-applicable approach to exception handling in modern Java.
 
-## 16. Tài liệu chính thức và chuẩn hiện hành
+## 16. Official Documentation and Current Standards
 
-- [Oracle Java SE 26 — Throwable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): `getMessage()`, `getCause()`, `getSuppressed()`, `getStackTrace()`, `printStackTrace()`, constructors và exception chaining.
-- [Oracle Java SE 26 — RuntimeException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/RuntimeException.html): unchecked exception và constructors.
-- [Oracle Java SE 26 — try-with-resources / AutoCloseable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): quản lý resource, suppressed exceptions trong cleanup.
-- [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): không đưa stack trace và chi tiết backend ra error response.
-- [OWASP Developer Guide — Handle Errors and Exceptions](https://devguide.owasp.org/en/04-design/02-web-app-checklist/10-handle-errors-exceptions/): xử lý tập trung, phản hồi không lộ dữ liệu nhạy cảm, audit an toàn, deny by default.
-- [MITRE CWE-209 — Generation of Error Message Containing Sensitive Information](https://cwe.mitre.org/data/definitions/209.html): mô tả lỗi thông tin và cách giảm thiểu rò rỉ.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): định dạng `application/problem+json` hiện hành, thay thế RFC 7807; trường `detail` dành cho client, không dùng để debug internals.
+- [Oracle Java SE 26 — Throwable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): `getMessage()`, `getCause()`, `getSuppressed()`, `getStackTrace()`, `printStackTrace()`, constructors, and exception chaining.
+- [Oracle Java SE 26 — RuntimeException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/RuntimeException.html): unchecked exceptions and constructors.
+- [Oracle Java SE 26 — try-with-resources / AutoCloseable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html): resource management and suppressed exceptions during cleanup.
+- [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): omitting stack traces and backend details from error responses.
+- [OWASP Developer Guide — Handle Errors and Exceptions](https://devguide.owasp.org/en/04-design/02-web-app-checklist/10-handle-errors-exceptions/): centralized handling, non-leaky responses, safe auditing, deny by default.
+- [MITRE CWE-209 — Generation of Error Message Containing Sensitive Information](https://cwe.mitre.org/data/definitions/209.html): description of information exposure in error messages and mitigations.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): current `application/problem+json` format replacing RFC 7807; the `detail` field is for clients, not for debugging internals.
 
-Bài học chỉ sử dụng cơ chế exception và tiêu chuẩn xử lý lỗi còn áp dụng hiện nay, không dùng những cách logging/exception đã trở thành legacy hoặc không an toàn.
+This lesson uses only currently applicable exception mechanisms and error-handling standards, avoiding legacy or insecure logging/exception patterns.

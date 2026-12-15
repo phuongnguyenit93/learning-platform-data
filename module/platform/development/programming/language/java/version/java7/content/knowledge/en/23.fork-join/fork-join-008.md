@@ -1,72 +1,72 @@
-# Tránh dữ liệu dùng chung và phụ thuộc tạo chu kỳ trong Java Fork/Join
+# Avoiding Shared Data and Cyclic Dependencies in Java Fork/Join
 
-## 1. Hai nguy cơ lớn của thuật toán chia để trị song song
+## 1. Two Major Risks of Parallel Divide-and-Conquer Algorithms
 
-Khi sử dụng `ForkJoinPool`, `RecursiveTask<V>`, `RecursiveAction` và `ForkJoinTask.fork()/join()`, lập trình viên thường quan tâm đến việc chia nhỏ tác vụ để chạy trên nhiều lõi CPU. Nhưng chương trình chạy song song **đúng** trước rồi mới tính đến tốc độ. Hai nhóm sai lầm quan trọng trong chủ đề này là:
+When using `ForkJoinPool`, `RecursiveTask<V>`, `RecursiveAction`, and `ForkJoinTask.fork()/join()`, developers often focus on splitting tasks to run across multiple CPU cores. Yet a parallel program must be **correct** first before optimizing for speed. Two major categories of mistakes in this area are:
 
-1. **Dữ liệu mutable bị dùng chung không kiểm soát:** nhiều tasks đọc/ghi chung biến, mảng, `ArrayList`, `HashMap` hoặc trạng thái phiên xử lý mà không có quy tắc sở hữu và đồng bộ phù hợp. Hậu quả có thể là *data race*, mất cập nhật, kết quả không quyết định, thấy trạng thái trung gian, hoặc lỗi khi cấu trúc dữ liệu bị sửa đồng thời.
-2. **Quan hệ chờ kết quả tạo thành chu kỳ:** task A `join()` B, B `join()` C, rồi C lại cần A hoàn tất. Đây không phải một cây phụ thuộc có thể hoàn thành từ lá tới gốc. Theo **Javadoc Java SE 21 của `ForkJoinTask`, `join` chỉ thích hợp khi dependency graph là DAG (directed acyclic graph)**; phụ thuộc có chu kỳ có thể dẫn đến một dạng deadlock.
+1. **Uncontrolled shared mutable data:** multiple tasks read/write shared variables, arrays, `ArrayList`, `HashMap`, or session state without clear ownership and synchronization rules. Consequences include *data races*, lost updates, non-deterministic results, observing intermediate states, or errors from concurrent structural modification.
+2. **Result-waiting relationships forming a cycle:** task A `join()`s B, B `join()`s C, and C in turn needs A to complete. This is not a dependency tree that can finish from leaves up to the root. According to **Java SE 21 Javadoc for `ForkJoinTask`, `join` is only suitable when the dependency graph is a DAG (directed acyclic graph)**; cyclic dependencies can lead to a form of deadlock.
 
-Hai lỗi có thể xảy ra độc lập. Một bài toán không có race vẫn có thể deadlock vì chờ vòng tròn; một cây fork/join có thứ tự chờ đúng vẫn có thể cho kết quả sai nếu các lá cùng cập nhật một biến global.
+The two bugs can occur independently. A race-free program can still deadlock from circular waits; a fork/join tree with valid wait ordering can still produce wrong results if leaves all update a global variable.
 
-**Đề bài chính:** “Tránh dữ liệu dùng chung và phụ thuộc tạo chu kỳ”, trong nhóm “Fork/Join”.
+**Main topic:** "Avoiding Shared Data and Cyclic Dependencies", under the "Fork/Join" group.
 
-**Special Note:** Chỉ dùng kiến thức **vẫn còn áp dụng trên các JDK hiện đại**; không đưa hướng dẫn lỗi thời hoặc legacy làm phương pháp khuyến nghị. `ForkJoinTask`, `ForkJoinPool`, `RecursiveTask` và `RecursiveAction` là API tiêu chuẩn có từ Java 7 và vẫn hiện hành trên Java 17/21. Mã thực hành dùng Java 21 để tận dụng `record`, `Map.of` và `List.of`; không nhận là các cú pháp này có sẵn từ Java 7.
+**Special Note:** Use only knowledge **that still applies on modern JDKs**; do not recommend outdated or legacy guidance as best practice. `ForkJoinTask`, `ForkJoinPool`, `RecursiveTask`, and `RecursiveAction` are standard APIs since Java 7 and remain current in Java 17/21. Practical code uses Java 21 to take advantage of `record`, `Map.of`, and `List.of`; do not claim those syntax features existed in Java 7.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Tại sao `private final int[] numbers` chỉ bảo đảm **tham chiếu field không được gán lại**, chứ không làm các phần tử mảng bất biến.
-- Thiết kế một `RecursiveTask` **trả kết quả cục bộ** và chỉ hợp nhất qua `join`, không dùng biến tích lũy `static` dùng chung.
-- Thiết kế một `RecursiveAction` ghi **vào các vùng chỉ số không giao nhau** của mảng kết quả, tránh nhiều tasks ghi cùng phần tử.
-- Đảm bảo dữ liệu đầu vào là snapshot hoặc không bị sửa đồng thời trong vòng đời computation.
-- Hiểu phụ thuộc A→B→C và phát hiện chu kỳ bằng DFS trước khi tạo các task chờ nhau.
-- Dùng `fork`, `compute`, `join`, `invokeAll` có hướng và base case đúng; tránh self-join, child-join-parent và lock-order cycle.
-- Phân biệt `join` với `get(timeout)`, cancellation, failure propagation; timeout không tự sửa đồ thị phụ thuộc.
-- Dùng Fork/Join cho CPU-bound work; không vô tình làm cạn worker pool bằng blocking I/O hoặc đồng bộ khóa vòng.
-- Thực hành một Java 21 demo chạy được và **không thực sự tạo deadlock** chỉ để chứng minh lỗi.
+- Understand why `private final int[] numbers` only guarantees **the field reference cannot be reassigned**, not that array elements are immutable.
+- Design a `RecursiveTask` that **returns a local result** and combines only via `join`, without a shared `static` accumulator.
+- Design a `RecursiveAction` writing **to non-overlapping index regions** of a destination array, preventing multiple tasks from writing the same element.
+- Ensure input data is a snapshot or is not concurrently mutated over the computation's lifetime.
+- Understand A→B→C dependencies and detect cycles via DFS before creating tasks that wait on one another.
+- Use directed `fork`, `compute`, `join`, and `invokeAll` with proper base cases; avoid self-join, child-join-parent, and lock-order cycles.
+- Distinguish `join` from `get(timeout)`, cancellation, and failure propagation; timeouts do not fix dependency graphs.
+- Use Fork/Join for CPU-bound work; avoid inadvertently starving the worker pool with blocking I/O or circular lock synchronization.
+- Run a working Java 21 demo that **never actually induces a deadlock** just to demonstrate the bug.
 
-## 2. Minh họa data race: hai workers cùng cập nhật một biến
+## 2. Illustrating a Data Race: Two Workers Updating One Variable
 
-Giả sử mỗi child task phải đếm số phần tử hợp lệ và viết vào biến `static long total`:
+Suppose each child task must count valid elements and write into a `static long total` variable:
 
 ~~~java
 static long total;
 
-// Nhiều subtasks cùng thực hiện:
+// Multiple subtasks concurrently execute:
 total += countOfThisChunk;
 ~~~
 
-Đây là **phản ví dụ**, không phải mã ứng dụng nên dùng. `total += x` gồm nhiều thao tác logic: đọc total cũ, tính tổng mới, ghi total mới. Hai worker có thể cùng thấy giá trị cũ rồi ghi đè nhau:
+This is an **anti-pattern**, not application code you should use. `total += x` consists of multiple logical steps: reading old total, computing new sum, writing new total. Two workers can read the same old value and overwrite each other:
 
 ~~~text
-Ban đầu total = 0
+Initially total = 0
 
 Worker A                      Worker B
-đọc total -> 0                đọc total -> 0
-tính 0 + 5 = 5                tính 0 + 7 = 7
-ghi total = 5                 ghi total = 7
+reads total -> 0              reads total -> 0
+computes 0 + 5 = 5            computes 0 + 7 = 7
+writes total = 5              writes total = 7
 
-Kết quả cuối: 7 hoặc 5, thay vì 12
+Final result: 7 or 5, instead of 12
 ~~~
 
-Lịch chạy thực có thể khác sơ đồ; nó chỉ minh họa **mất cập nhật** (*lost update*). Khai báo field `volatile` **không biến phép `+=` thành atomic**. `volatile` có thuộc tính visibility/ordering nhưng không tự làm read-modify-write thành một thao tác nguyên tử.
+Actual execution schedules may differ from the diagram; it merely illustrates a **lost update**. Marking the field `volatile` **does not make `+=` atomic**. `volatile` provides visibility/ordering properties, not atomicity for read-modify-write operations.
 
-Dùng `AtomicLong.addAndGet` hoặc `LongAdder.add` có thể sửa phần lost-update trong một số tình huống, nhưng mỗi phần tử đồng thời cập nhật một shared counter vẫn có thể gây contention và khiến thuật toán khó ghép/kiểm thử. Với Fork/Join có phép kết hợp rõ ràng, cách thường tốt hơn là **mỗi task trả subtotal riêng, parent ghép kết quả**.
+Using `AtomicLong.addAndGet` or `LongAdder.add` can fix lost updates in some scenarios, yet having every element update a shared counter concurrently can still cause contention and make algorithms harder to compose and test. For Fork/Join problems with a clear combine operation, it is usually better for **each task to return its own subtotal and let the parent merge**.
 
-### 2.1. Dữ liệu dùng chung không nhất thiết luôn nguy hiểm
+### 2.1. Shared Data Is Not Always Dangerous
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- Nhiều tasks **chỉ đọc** một snapshot không đổi trong suốt computation: thường an toàn nếu object đã được publish/khởi tạo đúng.
-- Mỗi task **ghi một vùng riêng** của mảng đầu ra, không overlap, và caller chỉ đọc sau khi root hoàn tất: có thể an toàn.
-- Nhiều tasks **cùng ghi một index** hoặc mutation cấu trúc collection không thread-safe: nguy hiểm nếu không có cơ chế đồng bộ rõ.
-- Một thread bên ngoài **đang sửa snapshot** trong khi leaves đọc: dữ liệu đầu vào có thể không nhất quán, kể cả task fields là `final`.
+- Multiple tasks **only reading** an unchanged snapshot throughout computation: generally safe if the object was properly published/initialized.
+- Each task **writing its own region** of an output array, with no overlap, and caller reading only after root completes: can be safe.
+- Multiple tasks **writing the same index** or mutating an unthread-safe collection structure: dangerous without clear synchronization.
+- An external thread **mutating the snapshot** while leaves read: input becomes inconsistent, even if task fields are `final`.
 
-Vì vậy “tránh dữ liệu dùng chung” nên hiểu là **tránh chia sẻ trạng thái mutable một cách thiếu kỷ luật**, không phải “cấm mọi task tham chiếu cùng một mảng”.
+Therefore, "avoid shared data" means **avoid sharing mutable state without discipline**, not "forbid tasks from referencing the same array."
 
-## 3. Mô hình an toàn thứ nhất: mỗi task trả kết quả riêng
+## 3. Safe Pattern One: Each Task Returns Its Own Result
 
-Với bài toán tính tổng:
+For summation:
 
 ~~~text
              Sum[0,8) -> Summary(sum=36,count=8)
@@ -77,7 +77,7 @@ Với bài toán tính tổng:
              3         7                11        15
 ~~~
 
-Ở mỗi lá, `subtotal` là biến **local** của invocation `compute()`, không nằm trong một shared static field. Parent tạo hai children với intervals không chồng lấp:
+At each leaf, `subtotal` is a **local** variable of the `compute()` invocation, not a shared `static` field. The parent creates two children with non-overlapping intervals:
 
 ~~~java
 int middle = from + (to - from) / 2;
@@ -90,19 +90,19 @@ Summary leftResult = left.join();
 return leftResult.merge(rightResult);
 ~~~
 
-Đây là **đoạn trích minh họa** của class trong chương trình hoàn chỉnh phần 8. Các ý chính:
+This is an **illustrative excerpt** of the class in the complete program in section 8. Key points:
 
-1. `left.fork()` sắp lịch child trái, **không chờ** kết quả.
-2. Thread hiện tại tính child phải bằng `right.compute()`, cho phép tiến triển hữu ích.
-3. Sau đó `left.join()` nhận kết quả trái khi cần.
-4. `Summary.merge(...)` ghép hai kết quả theo phép toán có nghĩa.
-5. Task gốc trả về một `Summary` mới; không có biến `total` toàn cục phải cập nhật từ nhiều worker.
+1. `left.fork()` schedules the left child **without waiting** for its result.
+2. The current thread computes the right child via `right.compute()`, making useful progress.
+3. Then `left.join()` receives the left result when needed.
+4. `Summary.merge(...)` combines both results using a meaningful operation.
+5. The root task returns a new `Summary`; no global `total` variable has to be updated across workers.
 
-Đây là một *reduction tree*: thứ tự quan hệ **parent đợi children**, không có child nào đợi parent. Nó tạo ra một **DAG không có chu kỳ** nếu mỗi lần chia bảo đảm đoạn nhỏ hơn và task mới là child riêng.
+This forms a *reduction tree*: the relationship is **parent waits on children**, with no child waiting on its parent. It forms an **acyclic DAG** provided each split strictly shrinks the range and each new task is a dedicated child.
 
-### 3.1. Kết quả immutable
+### 3.1. Immutable Results
 
-Trong Java 21, có thể dùng record:
+In Java 21, a record can be used:
 
 ~~~java
 record Summary(long sum, long count) {
@@ -113,31 +113,31 @@ record Summary(long sum, long count) {
 }
 ~~~
 
-Đây là class dùng trong chương trình hoàn chỉnh. Các fields của record này là final và chỉ có hai primitive values, nên `Summary` là **immutable value object**; không lộ một mutable list hoặc array bên trong. Nếu record chứa `List` hoặc `int[]`, record **không tự làm cấu trúc bên trong immutable**: cần defensive copy/immutable container khi hợp đồng yêu cầu.
+This is the class used in the complete program. Its record fields are final and only hold two primitives, so `Summary` is an **immutable value object**; it exposes no internal mutable list or array. If a record holds a `List` or `int[]`, the record **does not automatically make the nested structure immutable**: defensive copying or immutable containers are needed when the contract requires it.
 
-Kết quả đã join có thể được đọc theo phối hợp hoàn tất task, thay vì thread khác polling một mutable accumulator trong lúc task đang chạy. Khi tính với số rất lớn, chọn `Math.addExact` để phát hiện overflow; nếu cần phạm vi vô hạn, cân nhắc `BigInteger` hoặc định nghĩa chính sách số học riêng.
+Joined results are read with proper task completion coordination, rather than another thread polling a mutable accumulator mid-flight. For very large numbers, choose `Math.addExact` to detect overflow; if unbounded range is needed, consider `BigInteger` or define a separate numeric policy.
 
-### 3.2. Dữ liệu đầu vào phải ổn định
+### 3.2. Input Data Must Be Stable
 
-Trong ví dụ, `int[] snapshot = input.clone()` tạo bản sao trước khi nộp tasks. Sau khi submit root task, không sửa `snapshot` cho tới khi computation kết thúc. Điều này quan trọng vì:
+In the example, `int[] snapshot = input.clone()` creates a copy before submitting tasks. After submitting the root task, `snapshot` is not modified until computation finishes. This matters because:
 
 ~~~java
 private final int[] snapshot;
 ~~~
 
-`final` chỉ nói reference `snapshot` của task không được gán lại. Nó **không ngăn** một thread khác thực hiện `snapshot[0] = 999` giữa lúc leaves đọc và cho tổng không quyết định.
+`final` only states that the task's `snapshot` reference cannot be reassigned. It **does not prevent** another thread from executing `snapshot[0] = 999` while leaves are reading, causing non-deterministic sums.
 
-Trong ứng dụng thật, chọn một trong các cách: dữ liệu immutable; defensive snapshot trước khi submit; ownership/handoff độc quyền; hay synchronization/snapshot transaction phù hợp. Đừng clone dữ liệu khổng lồ một cách máy móc nếu chi phí bộ nhớ quá cao — khi đó cần thiết kế ownership hoặc immutable representations phù hợp.
+In real applications, pick one approach: immutable data; a defensive snapshot before submission; exclusive ownership/handoff; or appropriate synchronization/snapshot transactions. Do not mechanically clone huge datasets if memory cost is prohibitive — design proper ownership or immutable representations instead.
 
-## 4. Mô hình an toàn thứ hai: ghi kết quả theo vùng không giao nhau
+## 4. Safe Pattern Two: Writing Results to Non-Intersecting Regions
 
-Không phải lúc nào cũng cần trả một object cho mỗi child. Nếu muốn nhân đôi các phần tử của mảng, có thể dùng `RecursiveAction`. Nhưng mỗi action phải **sở hữu một khoảng output**.
+You do not always need to return an object per child. To double array elements, you can use `RecursiveAction`. However, each action must **own a disjoint output slice**.
 
 ~~~text
-Nguồn snapshot (chỉ đọc):
+Read-only snapshot source:
  [1,2,3,4,5,6,7,8]
 
-Đích destination (khởi tạo riêng):
+Separate destination array:
  [0,0,0,0,0,0,0,0]
 
 Action[0,8)
@@ -146,15 +146,15 @@ Action[0,4)                       Action[4,8)
  /       \                          /       \
 [0,2)    [2,4)                  [4,6)     [6,8)
   |         |                       |         |
-ghi 0,1   ghi 2,3                ghi 4,5   ghi 6,7
+write 0,1 write 2,3              write 4,5 write 6,7
 
-Sau khi root Action hoàn tất:
+After root Action completes:
  [2,4,6,8,10,12,14,16]
 ~~~
 
-Hai actions dùng **cùng tham chiếu tới mảng đích** nhưng không ghi cùng index; không có lost update cho phần tử. Đây là **partitioned ownership**.
+Two actions hold **the same reference to the destination array**, yet never write the same index; no element experiences a lost update. This is **partitioned ownership**.
 
-Ví dụ phần `compute()`:
+Example `compute()` body:
 
 ~~~java
 @Override
@@ -171,16 +171,16 @@ protected void compute() {
 }
 ~~~
 
-Đây là **đoạn trích minh họa** trong class hoàn chỉnh. Parent chia `[from,to)` thành hai đoạn **nửa mở**:
+This is an **illustrative excerpt** from the complete class. The parent splits `[from,to)` into two **half-open** ranges:
 
-- `[from,middle)` gồm from tới middle-1.
-- `[middle,to)` gồm middle tới to-1.
-- Hai đoạn không giao nhau và hợp lại đúng interval ban đầu.
-- `invokeAll` phối hợp để parent chỉ hoàn tất khi children đã hoàn tất bình thường.
-- `source` chỉ đọc, `destination` chỉ ghi các indices riêng.
-- Sau khi `pool.invoke(new DoubleAction(...))` trở về bình thường, caller mới dùng output.
+- `[from,middle)` covers `from` through `middle-1`.
+- `[middle,to)` covers `middle` through `to-1`.
+- The two ranges do not intersect and their union equals the original interval.
+- `invokeAll` coordinates so the parent completes only after children complete normally.
+- `source` is read-only, while `destination` only receives writes at disjoint indices.
+- Only after `pool.invoke(new DoubleAction(...))` returns normally does the caller consume the output.
 
-### 4.1. Phản ví dụ: overlap phạm vi
+### 4.1. Anti-Pattern: Overlapping Ranges
 
 ~~~java
 invokeAll(
@@ -189,38 +189,38 @@ invokeAll(
 );
 ~~~
 
-Đây là **phản ví dụ**: indices 4 và 5 nằm trong cả hai child tasks. Dù cả hai cùng ghi giá trị “giống nhau” trong một trường hợp, đây vẫn là conflicting writes/race không nên dựa vào. Nếu công thức là `destination[i] += ...`, kết quả có thể sai rõ ràng.
+This is an **anti-pattern**: indices 4 and 5 belong to both child tasks. Even if both happen to write the "same" value in one scenario, it remains conflicting writes/a race you must never rely on. If the formula were `destination[i] += ...`, the result would clearly be corrupted.
 
-Để tránh lỗi, dùng `mid` duy nhất và ranh giới half-open, validate `0 <= from <= to <= length` ở public entrypoint. Với bài toán chia 2D, đảm bảo mỗi task sở hữu một hình chữ nhật/tile không chồng lấp.
+To prevent bugs, use a single `mid` with half-open bounds, validating `0 <= from <= to <= length` at the public entry point. For 2D problems, ensure each task owns a non-overlapping rectangle/tile.
 
-### 4.2. Tách source và destination để hạn chế side effect
+### 4.2. Separating source and destination to Limit Side Effects
 
-Ví dụ dùng `input.clone()` và tạo `new int[snapshot.length]` cho kết quả. Một action thất bại vì overflow có thể đã viết **một phần output**, nhưng **không làm thay đổi input**. Chỉ publish output cho phần khác của hệ thống **sau khi root hoàn tất thành công**. Đây là một cách staging đơn giản, không biến `RecursiveAction` thành một database transaction tự động.
+The example uses `input.clone()` and creates `new int[snapshot.length]` for output. An action failing due to overflow may have written **part of the output**, yet it **leaves input untouched**. Publish the output to the rest of the system **only after root completes normally**. This is simple staging, without turning `RecursiveAction` into an automatic database transaction.
 
-Nếu cần mutate in-place để tiết kiệm bộ nhớ, chỉ thực hiện khi không có reader/writer khác và chấp nhận semantics khi task lỗi; nếu yêu cầu all-or-nothing, phải có chiến lược rollback/staging riêng.
+If mutating in place to save memory is necessary, do so only with no concurrent readers/writers and accept failure semantics; if all-or-nothing is required, implement explicit rollback/staging.
 
-## 5. Phụ thuộc tạo chu kỳ trong Fork/Join là gì?
+## 5. What Is a Cyclic Dependency in Fork/Join?
 
-Một task thường chỉ nên join **những task con đã được nó tạo/sắp lịch**. Nếu task đợi một task vốn lại đợi chính nó trực tiếp hoặc gián tiếp, quan hệ chờ trở thành vòng:
+A task should normally only join **child tasks it created/scheduled**. If a task waits for another task that directly or indirectly waits back on it, waiting forms a loop:
 
 ~~~text
 A  --join/wait-->  B
 B  --join/wait-->  C
 C  --join/wait-->  A
 
-Không có task nào có thể hoàn tất để giải phóng vòng chờ.
+No task can complete to break the wait cycle.
 ~~~
 
-Đó là **cyclic dependency**. Theo Javadoc Java SE 21 của `ForkJoinTask`, `join()` và các variants chỉ thích hợp khi completion dependencies **acyclic**, nghĩa là computation biểu diễn được dưới dạng **DAG**. Nếu tạo vòng chờ, chương trình **có thể deadlock**: tasks chờ nhau mãi, không có result dù pool có work-stealing.
+That is a **cyclic dependency**. Per Java SE 21 `ForkJoinTask` Javadoc, `join()` and its variants are only appropriate when completion dependencies are **acyclic**, meaning the computation forms a **DAG**. Creating a wait cycle **can deadlock**: tasks wait on one another forever with no result despite the pool's work-stealing.
 
-Có hai loại thường gặp:
+Two common forms:
 
-- **Self-dependency:** A đợi chính A hoàn tất; chưa có một computation độc lập nào làm cho A hoàn tất.
-- **Mutual/transitive dependency:** A đợi B, B đợi A; hoặc A→B→C→A.
+- **Self-dependency:** A waits for A itself to finish; no independent computation can complete A.
+- **Mutual/transitive dependency:** A waits for B, B waits for A; or A→B→C→A.
 
-Lưu ý không phải mọi đồ thị task có cạnh hai chiều về *dữ liệu* đều tạo deadlock; điều nguy hiểm là **completion-wait dependency**. Nếu hai tasks chỉ đọc thông tin của nhau ở những thời điểm có sẵn và không chờ vòng, có thể vẫn hợp lệ. Ngược lại, một vòng `join()` thật trên các tasks chưa hoàn tất là sai.
+Note that not every task graph with bidirectional *data* edges deadlocks; the hazard is a **completion-wait dependency**. If two tasks only read available snapshots without cyclic waiting, that can be valid. Conversely, a true `join()` cycle among uncompleted tasks is wrong.
 
-### 5.1. Phản ví dụ ý tưởng — đừng chạy
+### 5.1. Conceptual Anti-Pattern — Do Not Run
 
 ~~~text
 Task A.compute():
@@ -230,19 +230,19 @@ Task A.compute():
 Task B.compute():
     wait until A completes (A.join())
 
-A chưa thể hoàn tất vì đang đợi B.
-B chưa thể hoàn tất vì đang đợi A.
+A cannot finish because it is waiting for B.
+B cannot finish because it is waiting for A.
 ~~~
 
-Đây là **pseudocode chỉ để phân tích**, cố ý **không** cung cấp một chương trình Java có thể treo máy khi chạy. Bài kiểm thử sẽ **phát hiện** chu kỳ trên graph descriptor trước khi nộp tasks, thay vì khởi chạy deadlock thật.
+This is **pseudocode solely for analysis**, intentionally **not** providing a Java program that hangs at runtime. Our test will **detect** cycles on a graph descriptor before submitting tasks, rather than triggering an actual deadlock.
 
-### 5.2. Vì sao tăng số worker không tự giải quyết?
+### 5.2. Why Doesn't Adding More Workers Fix It?
 
-Work-stealing cho phép một worker rảnh thực hiện các tasks sẵn sàng chạy, nhưng nó không thể làm cho A hoàn tất khi A chỉ được phép hoàn tất sau B và B lại chỉ được phép hoàn tất sau A. Thêm threads không làm dependency graph trở thành acyclic.
+Work-stealing lets an idle worker execute ready tasks, yet it cannot make A finish when A can only finish after B and B can only finish after A. Adding threads does not turn a cyclic dependency graph into a DAG.
 
-`ForkJoinPool` có cơ chế hỗ trợ tiến triển của worker trong một số hình thức join/blocking, nhưng **không có hợp đồng tự phân tích và phá mọi chu kỳ `join` mà ứng dụng tạo ra**. Đừng kỳ vọng pool tự sửa lỗi dependency design.
+`ForkJoinPool` has mechanisms to assist worker progress for certain forms of join/blocking, yet **it has no contract to analyze and break arbitrary `join` cycles created by an application**. Do not expect the pool to fix dependency design bugs.
 
-### 5.3. Đúng: parent đợi child, child không đợi parent
+### 5.3. Correct: Parent Waits on Child, Child Never Waits on Parent
 
 ~~~text
              ROOT
@@ -255,16 +255,16 @@ ROOT depends on LEFT and RIGHT
 LEFT depends on L1 and L2
 RIGHT depends on R1 and R2
 
-L1, L2, R1, R2 là base cases: không đợi ROOT.
+L1, L2, R1, R2 are base cases: they do not wait on ROOT.
 ~~~
 
-Cây là một DAG đặc biệt. Với DAG tổng quát, một child có thể được **chia sẻ logic** giữa hai parents nhưng cần rõ ownership/execution/completion, không fork cùng một `ForkJoinTask` instance nhiều lần khi nó đang pending. Có thể dùng kết quả immutable và graph scheduler được thiết kế riêng thay vì lạm dụng `fork()` trên cùng object.
+A tree is a special DAG. In a general DAG, a child can be **logically shared** by two parents, yet requires clear ownership/execution/completion rather than forking the same `ForkJoinTask` instance multiple times while pending. Use immutable results and a purpose-built graph scheduler instead of misusing `fork()` on the same object.
 
-### 5.4. “Khởi tạo sau rồi join trước” cũng nguy hiểm
+### 5.4. "Creating Later and Joining First" Is Also Dangerous
 
-Đừng gọi `join()` trên task chưa được fork/submit/invoke và không có thread nào sẽ chạy nó, rồi mong `join` tự đảm bảo mọi task sẽ được xử lý. `join()` là **cơ chế chờ task**, không phải một API đăng ký root computation vào custom pool. Từ outside pool, khởi chạy root với `pool.invoke(root)` hoặc `pool.submit(root)`.
+Never call `join()` on a task that has never been forked/submitted/invoked with no thread set to run it, expecting `join` to make everything execute. `join()` is a **task-waiting mechanism**, not an API to register a root computation with a custom pool. From outside a pool, launch the root with `pool.invoke(root)` or `pool.submit(root)`.
 
-Trong recursion, mẫu phổ biến là:
+In recursion, the common pattern is:
 
 ~~~java
 left.fork();
@@ -273,98 +273,98 @@ Result leftResult = left.join();
 return combine(leftResult, rightResult);
 ~~~
 
-Đây là **pseudocode Java** với các kiểu `Result` và `combine` do ứng dụng định nghĩa, không phải đoạn độc lập. Quan hệ chờ rõ ràng là parent đợi left, không tạo cạnh ngược từ left về parent.
+This is **Java pseudocode** with application-defined `Result` and `combine`, not a standalone snippet. The wait relationship is explicitly parent waiting on left, creating no backward edge from left to parent.
 
-## 6. Kiểm tra DAG trước khi lập lịch tasks phụ thuộc lẫn nhau
+## 6. Validating a DAG Before Scheduling Mutually Dependent Tasks
 
-Nếu dữ liệu nghiệp vụ mô tả một graph các công việc: mỗi node có danh sách task phải hoàn tất trước, hãy **kiểm tra chu kỳ trước** khi tạo những joins tương ứng.
+If business data describes a task graph where each node lists prerequisite tasks that must finish first, **check for cycles first** before creating corresponding joins.
 
-Ví dụ graph hợp lệ:
+Valid graph example:
 
 ~~~text
 deploy -> build -> generate
        -> test  -> build
 
-Quy ước: X -> Y nghĩa X cần Y hoàn tất trước.
-Không có đường quay từ generate trở lại deploy.
+Convention: X -> Y means X requires Y to finish first.
+There is no path from generate back to deploy.
 ~~~
 
-Ví dụ graph không hợp lệ:
+Invalid graph example:
 
 ~~~text
 A -> B
 B -> C
-C -> A   (chu kỳ A -> B -> C -> A)
+C -> A   (cycle A -> B -> C -> A)
 ~~~
 
-Một thuật toán DFS có thể dùng hai tập:
+A DFS algorithm can use two sets:
 
-- `visiting` (*đang nằm trên call stack hiện tại*, màu xám).
-- `completed` (*đã được duyệt và không có chu kỳ trong subtree*, màu đen).
+- `visiting` (*currently on the active call stack*, gray).
+- `completed` (*already traversed with no cycles in its subtree*, black).
 
-Khi DFS đi vào task:
-1. Nếu đã `completed`, bỏ qua vì đã kiểm tra.
-2. Nếu task không tồn tại trong graph, báo **unknown dependency**, không âm thầm coi là task rỗng.
-3. Nếu task đang `visiting` mà bị đi vào lần nữa, ta đã tìm được **back-edge tạo chu kỳ**.
-4. Nếu chưa, đánh dấu `visiting`, duyệt từng dependency.
-5. Khi kết thúc, gỡ khỏi `visiting` và thêm vào `completed`.
+When DFS visits a task:
+1. If already `completed`, skip because it has been verified.
+2. If the task does not exist in the graph, report **unknown dependency** rather than silently treating it as an empty task.
+3. If the task is already in `visiting`, we have found a **back-edge forming a cycle**.
+4. Otherwise, mark `visiting` and traverse each dependency.
+5. When done, remove from `visiting` and add to `completed`.
 
-Complexity là **O(V+E)** cho V nodes, E dependency edges nếu sets/maps có thao tác trung bình O(1). DFS đệ quy dùng O(V) stack trong trường hợp chuỗi sâu; với graph khổng lồ hoặc input không tin cậy, cân nhắc **DFS lặp/topological sort (Kahn)** để tránh `StackOverflowError` và giới hạn số nodes/edges.
+Complexity is **O(V+E)** for V nodes and E dependency edges assuming O(1) average set/map operations. Recursive DFS uses O(V) stack space on deep chains; for huge graphs or untrusted inputs, consider **iterative DFS or topological sort (Kahn's algorithm)** to avoid `StackOverflowError` and cap node/edge counts.
 
-### 6.1. Validation khác execution
+### 6.1. Validation vs. Execution
 
-Đồ thị `Map<String,List<String>>` chỉ là **mô tả dependencies**. Hàm `requireAcyclic` trong ví dụ sắp tới **không chạy các ForkJoinTasks của graph**. Nó là một bước *preflight* an toàn. Sau khi graph hợp lệ, bạn vẫn cần thiết kế scheduler đếm dependencies, chỉ phát việc khi prerequisites đã hoàn tất, tránh submit task chưa sẵn sàng mà lại chờ ngược trong pool.
+The `Map<String,List<String>>` graph is merely a **dependency descriptor**. `requireAcyclic` in the upcoming example **does not execute ForkJoinTasks for the graph**. It is a safe *preflight* step. Once the graph is valid, you still need a scheduler tracking dependency counts and only dispatching tasks once prerequisites complete, avoiding submitting unready tasks that block back inside the pool.
 
-Với tác vụ chia mảng ở đây, task graph thực tế **tự nhiên là cây**; graph validator được đặt cạnh để minh họa rõ điều kiện cấm phụ thuộc vòng trong một bài độc lập.
+For the array-splitting tasks here, the actual task graph is **naturally a tree**; the graph validator sits alongside it to illustrate the anti-cycle rule clearly in one standalone lesson.
 
-### 6.2. Không nên dùng timeout như bộ dò chu kỳ
+### 6.2. Do Not Use Timeout as a Cycle Detector
 
-`task.get(5, TimeUnit.SECONDS)` ném `TimeoutException` nếu chưa xong trong thời hạn, **nhưng một task tính toán hợp lệ cũng có thể mất hơn 5 giây**. Timeout không chứng minh có chu kỳ; đồng thời nó **không tự hủy/bẻ vòng** các dependencies.
+`task.get(5, TimeUnit.SECONDS)` throws `TimeoutException` if unfinished by the deadline, **yet a valid computational task can also take longer than 5 seconds**. A timeout does not prove a cycle exists, nor does it **cancel/break** cyclic dependencies.
 
-Ngược lại, phát hiện một chu kỳ bằng graph DFS trước scheduling là kiểm chứng cấu trúc rõ ràng, không phải dựa trên tốc độ máy hoặc thread timing. Với hệ thống động, cần đảm bảo graph không bị sửa đồng thời giữa lúc validate và lúc schedule, hoặc có validation/locking ở mỗi lần thêm dependency.
+By contrast, detecting a cycle with graph DFS prior to scheduling is a clear structural check, independent of machine speed or thread timing. In dynamic systems, ensure the graph is not mutated concurrently between validation and scheduling, or apply validation/locking whenever an edge is added.
 
-## 7. Mẫu thiết kế cùng giải quyết hai nguy cơ
+## 7. Design Patterns That Solve Both Risks Together
 
-Kết hợp hai nhóm nguyên tắc:
+Combining both sets of principles:
 
-| Vấn đề | Thay thế an toàn hơn | Vì sao |
+| Problem | Safer Alternative | Why |
 | --- | --- | --- |
-| Mỗi leaf cập nhật `static long total` | `RecursiveTask<Summary>` trả subtotal riêng | Không có shared accumulator |
-| Các leaves cùng `ArrayList.add` | Trả lists riêng rồi merge, hoặc collection concurrent theo contract | Tránh mutation cấu trúc không an toàn |
-| Mọi action ghi chung buffer tùy ý | `[from,to)` chia thành vùng độc quyền | Không có conflicting writes |
-| Input bị thread khác sửa khi workers đọc | Immutable snapshot/handoff rõ | Không đọc trạng thái biến động |
-| Task A `join()` B và B `join()` A | DAG: parent→children, children không join ancestor | Không có cycle |
-| Root task `join()` task chưa submit | `pool.invoke(root)` / `pool.submit(root)` | Có task được lập lịch thực |
-| Một task có reference tới parent mutable state | Truyền input/immutable context và return value | Dependency rõ và giảm races |
-| Dùng `synchronized` lồng nhau trong compute | Thực hiện tính cục bộ/merge, tránh nhiều locks | Giảm deadlocks và contention |
-| Tasks làm network I/O blocking lâu | Executor riêng/virtual threads theo workload | Không giữ hết ForkJoin workers |
-| Shared `ForkJoinTask` instance bị fork hai lần | Mỗi logical subtask có instance riêng, kết quả shared immutable | Không dùng lại task pending sai contract |
-| Ngưỡng chia bằng 0 không có base case | Base case dừng ở đoạn đủ nhỏ | Không tạo recursion vô hạn |
-| Không xử lý exceptions của children | `join/invoke/get` và policy error | Không để lỗi bị che |
+| Every leaf updates `static long total` | `RecursiveTask<Summary>` returns its own subtotal | No shared accumulator |
+| Leaves concurrently call `ArrayList.add` | Return separate lists and merge, or use a concurrent collection per contract | Avoids unsafe structural mutation |
+| Actions write arbitrarily to a shared buffer | Split `[from,to)` into exclusive regions | No conflicting writes |
+| Input mutated by another thread while workers read | Immutable snapshot / clear handoff | No reading shifting state |
+| Task A `join()`s B and B `join()`s A | DAG: parent→children, children never join ancestors | No cycles |
+| Root task `join()`s an unsubmitted task | `pool.invoke(root)` / `pool.submit(root)` | Ensures task is scheduled |
+| Task holds reference to parent mutable state | Pass input/immutable context and return values | Clear dependencies and fewer races |
+| Nested `synchronized` inside `compute` | Compute locally/merge, minimize locks | Reduces deadlocks and contention |
+| Tasks perform long blocking network I/O | Separate executor / virtual threads by workload | Prevents exhausting ForkJoin workers |
+| Shared `ForkJoinTask` instance forked twice | Dedicated instance per logical subtask, shared immutable result | Avoids invalid reuse of pending task |
+| Zero threshold with no base case | Base case stops at small segment | Prevents infinite recursion |
+| Child exceptions unhandled | `join/invoke/get` and error policy | Never mask failures |
 
-Các hướng trên **không thay thế** việc test concurrency; chúng tạo những bất biến (*invariants*) dễ kiểm chứng hơn.
+These practices **do not replace** concurrency testing; they establish *invariants* that are much easier to verify.
 
-## 8. Chương trình Java 21 hoàn chỉnh và kết quả thực tế
+## 8. Complete Java 21 Program and Actual Output
 
-Chương trình `SafeForkJoinExample` chứng minh hai vế:
+The program `SafeForkJoinExample` proves both sides:
 
-**Vế 1: không chia sẻ mutable state không kiểm soát.** `SumTask extends RecursiveTask<Summary>` chỉ đọc snapshot và trả kết quả; `DoubleAction extends RecursiveAction` ghi các đoạn riêng vào một mảng destination độc lập. Không có biến `static` cộng tổng và không có hai leaves ghi cùng index. Caller chỉ đọc output sau `pool.invoke(action)` trở về bình thường.
+**Part 1: avoiding uncontrolled shared mutable state.** `SumTask extends RecursiveTask<Summary>` only reads a snapshot and returns results; `DoubleAction extends RecursiveAction` writes disjoint slices into a separate destination array. There is no `static` sum variable and no two leaves write the same index. The caller reads output only after `pool.invoke(action)` returns normally.
 
-**Vế 2: không tạo cyclic joins.** `requireAcyclic` duyệt một DAG hợp lệ và một graph có chu kỳ. Nó báo lỗi **trước khi lập lịch các tác vụ mô tả bởi graph**, nên bài thử không làm chương trình tự treo bằng một vòng join thật.
+**Part 2: avoiding cyclic joins.** `requireAcyclic` traverses a valid DAG and a cyclic graph. It detects the error **before scheduling tasks described by the graph**, so the test never hangs itself with an actual join cycle.
 
-**Kế hoạch của chương trình:**
+**Program plan:**
 
-1. Tạo mảng số 1..8; clone làm snapshot ổn định.
-2. Dùng `ForkJoinPool(4)` chạy root `SumTask`; nhận `Summary(sum=36,count=8)`.
-3. Tạo mảng đích riêng, chạy `DoubleAction` để có giá trị gấp đôi.
-4. Xác nhận input gốc không bị sửa.
-5. Test mảng rỗng cho cả result-bearing task và action.
+1. Create numbers 1..8; clone as a stable snapshot.
+2. Use `ForkJoinPool(4)` to run root `SumTask`; obtain `Summary(sum=36,count=8)`.
+3. Create a separate destination array and run `DoubleAction` to produce doubled values.
+4. Confirm original input is unchanged.
+5. Test empty arrays for both result-bearing task and action.
 6. Validate DAG `deploy→build/test`, `test→build`, `build→generate`.
-7. Validate graph A→B→C→A, bắt `IllegalArgumentException`, in `cycle-rejected=true`.
-8. `shutdown()` pool do chương trình sở hữu và `awaitTermination` có giới hạn.
-9. Không in tên threads hay thứ tự leaves vì scheduling work-stealing không được API bảo đảm.
+7. Validate graph `A→B→C→A`, catch `IllegalArgumentException`, print `cycle-rejected=true`.
+8. `shutdown()` the owned pool and `awaitTermination` with a bound.
+9. Do not print thread names or leaf order because work-stealing schedules are unguaranteed by the API.
 
-Tạo file `src/main/java/demo/SafeForkJoinExample.java`:
+Create `src/main/java/demo/SafeForkJoinExample.java`:
 
 ~~~java
 package demo;
@@ -532,14 +532,14 @@ public final class SafeForkJoinExample {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 21** từ thư mục chứa `src`:
+Compile and run with **JDK 21** from the directory containing `src`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/SafeForkJoinExample.java
 java -cp out demo.SafeForkJoinExample
 ~~~
 
-**Stdout chính xác đã kiểm thử với Java 21:**
+**Exact verified stdout with Java 21:**
 
 ~~~text
 snapshot=[1, 2, 3, 4, 5, 6, 7, 8]
@@ -553,140 +553,140 @@ cycle-rejected=true
 pool-terminated=true
 ~~~
 
-### 8.1. Từng dòng output có nghĩa gì?
+### 8.1. What Does Each Output Line Mean?
 
-| Output | Ý nghĩa |
+| Output | Meaning |
 | --- | --- |
-| `snapshot=[1,...,8]` | Snapshot không bị các children thay đổi |
-| `summary=sum=36,count=8` | Tổng và số lượng được ghép qua `Summary.merge`, không có shared mutable counter |
-| `transformed=[2,4,...,16]` | `DoubleAction` đã ghi vào destination của từng khoảng không overlap |
-| `original-unchanged=true` | Phần tử của mảng input vẫn giữ nguyên sau computation |
-| `empty-summary=sum=0,count=0` | Đoạn trống đi qua base case đúng và trả phần tử đơn vị |
-| `empty-output=[]` | Action với mảng rỗng không sinh tác vụ đệ quy vô hạn |
-| `dag-valid=true` | DFS không tìm thấy cycle trong graph nhiệm vụ hợp lệ |
-| `cycle-rejected=true` | DFS tìm back-edge của A→B→C→A và từ chối trước khi schedule |
-| `pool-terminated=true` | Custom pool đã shutdown và kết thúc trong giới hạn test |
+| `snapshot=[1,...,8]` | Snapshot was untouched by children |
+| `summary=sum=36,count=8` | Sum and count merged via `Summary.merge`, with no shared mutable counter |
+| `transformed=[2,4,...,16]` | `DoubleAction` wrote into destination across non-overlapping ranges |
+| `original-unchanged=true` | Input array elements stayed intact after computation |
+| `empty-summary=sum=0,count=0` | Empty slice took the right base case and returned identity values |
+| `empty-output=[]` | Action on empty array caused no infinite recursion |
+| `dag-valid=true` | DFS found no cycle in the valid task graph |
+| `cycle-rejected=true` | DFS found back-edge of A→B→C→A and rejected prior to scheduling |
+| `pool-terminated=true` | Custom pool shut down and terminated within test deadline |
 
-Đầu ra không phụ thuộc thứ tự worker chạy, vì không có shared counter và graph validator chạy tuần tự trước khi scheduling graph. Không có sleep và không tạo một ví dụ cyclic joins thực sự để rồi treo chương trình.
+The output does not depend on worker execution order, since there is no shared counter and the graph validator runs sequentially prior to graph scheduling. There are no sleeps and no actual cyclic joins created just to hang the program.
 
-### 8.2. Vì sao `Summary` an toàn hơn global accumulator?
+### 8.2. Why Is `Summary` Safer Than a Global Accumulator?
 
-- Mỗi leaf tạo ra một đối tượng `Summary` mới.
-- Mỗi parent ghép **kết quả riêng của hai children**.
-- Không có field `static long total` mà nhiều worker cùng cập nhật.
-- `join()` đồng bộ completion của child trước khi parent dùng kết quả đó.
-- Mọi dữ liệu đọc là snapshot không bị sửa trong suốt computation.
-- Tính đúng không dựa vào ai chạy trước hay số lần work-steal.
+- Each leaf constructs a fresh `Summary` object.
+- Each parent merges **its two children's private results**.
+- There is no `static long total` field updated concurrently by workers.
+- `join()` synchronizes child completion before the parent reads that result.
+- All read data is an unmodified snapshot throughout computation.
+- Correctness does not rely on who runs first or how many work-steals occur.
 
-### 8.3. Vì sao `DoubleAction` vẫn dùng chung một mảng?
+### 8.3. Why Can `DoubleAction` Still Share One Array?
 
-Hai child tasks tham chiếu cùng `destination` nhưng **quyền ghi được phân vùng theo chỉ số**. Nếu đảm bảo mọi node chia đúng `[from,middle)` và `[middle,to)`, không có hai leaves ghi cùng phần tử. Sau `pool.invoke(root)` hoàn tất bình thường, caller mới tiêu thụ mảng.
+Both child tasks reference the same `destination`, yet **write ownership is partitioned by index**. Provided every node splits strictly at `[from,middle)` and `[middle,to)`, no two leaves write the same element. Only after `pool.invoke(root)` completes normally does the caller consume the array.
 
-Lưu ý: một action có thể thất bại sau khi đã ghi một phần, vì vậy **chỉ publish destination sau root thành công**. Java Fork/Join không tự rollback arrays.
+Note: an action may fail after partial writes, so **publish destination only after root succeeds**. Java Fork/Join does not roll back arrays automatically.
 
-### 8.4. Vì sao `requireAcyclic` không sử dụng ForkJoinPool?
+### 8.4. Why Does `requireAcyclic` Not Use ForkJoinPool?
 
-Validation graph phải diễn ra **trước khi chạy những tác vụ có khả năng chờ vòng**, nên chạy DFS đơn giản trên graph descriptor. Nó không phải là một scheduler DAG tổng quát. Nếu input là graph rất lớn, DFS đệ quy có nguy cơ `StackOverflowError`; ứng dụng thực có thể dùng topo sort lặp, giới hạn graph, và chặn mutations đồng thời trong giai đoạn validation.
+Graph validation must occur **before running tasks that could cyclically wait**, so a simple DFS runs on the graph descriptor. It is not a general DAG scheduler. For very large input graphs, recursive DFS risks `StackOverflowError`; real applications can use iterative topological sort, size limits, and block concurrent mutations during validation.
 
-### 8.5. `serialVersionUID` có liên quan đến chủ đề không?
+### 8.5. Is `serialVersionUID` Related to This Topic?
 
-`ForkJoinTask` implements `Serializable` nên `javac -Xlint:all` có thể cảnh báo subclass thiếu `serialVersionUID`. Hai subclasses của demo khai báo `private static final long serialVersionUID = 1L;` để biên dịch sạch. Điều này **không biến task thành một đối tượng nên serialize khi đang chạy**, càng không làm Fork/Join thành distributed scheduler.
+`ForkJoinTask` implements `Serializable`, so `javac -Xlint:all` can warn on subclasses missing `serialVersionUID`. The demo subclasses declare `private static final long serialVersionUID = 1L;` for clean compilation. This **does not make a running task suitable for serialization**, nor does it turn Fork/Join into a distributed scheduler.
 
-### 8.6. Vì sao `THRESHOLD=2`?
+### 8.6. Why `THRESHOLD=2`?
 
-Ngưỡng 2 chỉ để dễ quan sát cây chia nhỏ với 8 phần tử. Trong ứng dụng thật, task quá nhỏ gây overhead của allocation/scheduling; task quá lớn khiến không khai thác được parallelism. Chọn threshold qua benchmark với workload thực và số cores/GC/CPU cache. Không có threshold tối ưu chung.
+Threshold 2 merely makes the split tree easy to observe on 8 elements. In real applications, tasks too small cause allocation/scheduling overhead; tasks too large fail to exploit parallelism. Choose thresholds by benchmarking real workloads alongside core counts, GC, and CPU cache. There is no universal optimal threshold.
 
-## 9. Ngoài data race: tránh deadlock do synchronized và blocking
+## 9. Beyond Data Races: Avoiding Deadlocks from synchronized and Blocking
 
-Ngay cả khi task dependency graph là DAG, chương trình vẫn có thể deadlock do **khóa hoặc điều kiện chờ bên ngoài**.
+Even when the task dependency graph is a DAG, a program can still deadlock due to **locks or external wait conditions**.
 
-### 9.1. Đảo thứ tự lấy lock
+### 9.1. Inverted Lock Acquisition Order
 
 ~~~java
-// Task A giữ lockX rồi chờ lockY.
-// Task B giữ lockY rồi chờ lockX.
+// Task A holds lockX and waits for lockY.
+// Task B holds lockY and waits for lockX.
 ~~~
 
-Đây là **pseudocode cảnh báo**, không phải mã runnable. Nếu hai threads giữ lock đầu tiên rồi cần lock của nhau, chúng có thể deadlock dù cấu trúc `fork/join` của các tasks không có cycle tường minh.
+This is **cautionary pseudocode**, not runnable code. If two threads acquire a first lock and each needs the other's lock, they can deadlock even though the tasks' `fork/join` graph has no explicit cycle.
 
-Thay thế: tránh shared mutable state nên giảm nhu cầu synchronized; nếu bắt buộc nhiều locks, áp dụng **một thứ tự lock thống nhất** trong toàn bộ code, giữ critical sections ngắn, không gọi `join()` khi đang giữ lock có thể được child cần.
+Alternative: avoiding shared mutable state reduces the need for `synchronized`; if multiple locks are mandatory, enforce a **consistent global lock order** across all code, keep critical sections brief, and never call `join()` while holding a lock a child might need.
 
-### 9.2. Chờ child khi giữ lock mà child cần
+### 9.2. Waiting on a Child While Holding a Lock the Child Needs
 
 ~~~text
 Parent holds lock L
   Parent forks child
   Parent joins child while still holding L
 Child tries to acquire L to finish
-=> Có thể không tiến triển.
+=> May fail to make progress.
 ~~~
 
-Đây là một ví dụ **phụ thuộc chéo giữa completion và lock ownership**. Không có lý do tốt để giữ một global lock qua `join()` của một child mà chính child có thể cần lock đó. Hãy tạo dữ liệu cục bộ ngoài lock, release lock, rồi fork/join, hoặc viết lại thuật toán trả result thay vì thao tác shared state.
+This is an example of **cross-dependency between completion and lock ownership**. There is no good reason to hold a global lock across a child's `join()` when that child itself may need the lock. Prepare local data outside the lock, release the lock, then fork/join, or rewrite the algorithm to return results rather than mutating shared state.
 
-### 9.3. Blocking I/O trong ForkJoinPool
+### 9.3. Blocking I/O in ForkJoinPool
 
-Javadoc Java 21 khuyên ForkJoinTasks nên hạn chế synchronized và các blocking operations ngoài cơ chế phối hợp Fork/Join. Nếu tất cả workers bị giữ bởi file/network/database I/O, các subtasks khác có thể bị trì hoãn, thậm chí gặp tình trạng thiếu tiến triển nếu có dependency chéo.
+Java 21 Javadoc advises that ForkJoinTasks should avoid `synchronized` and blocking operations outside Fork/Join coordination mechanisms. If all workers are tied up by file/network/database I/O, other subtasks can be delayed or even fail to progress under cross-dependencies.
 
-`ForkJoinPool.managedBlock(ForkJoinPool.ManagedBlocker)` có thể thông báo một số trường hợp blocking để pool cân nhắc bù workers. Nhưng nó không biến cyclic task joins thành hợp lệ và không phải giải pháp chung cho mọi tác vụ I/O. Nếu workload chủ yếu chờ mạng/DB, cân nhắc executor phù hợp; trên Java 21 có virtual threads hữu ích cho nhiều blocking tasks, nhưng chúng không thay thế Fork/Join cho phép chia CPU-bound thuần.
+`ForkJoinPool.managedBlock(ForkJoinPool.ManagedBlocker)` can declare certain blocking points so the pool may consider compensating workers. Still, it does not make cyclic task joins valid and is not a universal fix for every I/O task. If workloads mainly wait on network/DB, consider a suitable executor; on Java 21 virtual threads help with many blocking tasks, though they do not replace Fork/Join for pure CPU-bound splitting.
 
-### 9.4. Dùng một `CompletableFuture` cho hai phía chờ vòng cũng không an toàn
+### 9.4. Cyclic Waiting with `CompletableFuture` Is Also Unsafe
 
-Mẫu bất kỳ trong đó completion của promise A phụ thuộc B còn completion của B lại phụ thuộc A cũng không có điểm bắt đầu thực sự. Đổi từ `ForkJoinTask.join()` sang `CompletableFuture.join()` **không tự cắt vòng phụ thuộc**. Thiết kế hướng dependency phải là acyclic hoặc dùng một mô hình tương tác/phối hợp khác có các state transitions tiến triển.
+Any pattern where promise A's completion depends on B while B's completion depends on A likewise has no true starting point. Switching from `ForkJoinTask.join()` to `CompletableFuture.join()` **does not automatically break dependency cycles**. Dependency direction must be acyclic, or use another coordination model with progressing state transitions.
 
-## 10. Những vấn đề thường bị nhầm với chu kỳ
+## 10. Issues Often Mistaken for Cycles
 
-| Triệu chứng | Có chắc là cycle? | Cách phân biệt |
+| Symptom | Definitely a Cycle? | How to Distinguish |
 | --- | --- | --- |
-| Job chạy chậm lâu | Không | Có thể task quá lớn, GC, CPU contention |
-| `get(timeout)` quá hạn | Không | Timeout không chứng minh cyclic dependency |
-| Một task `join()` child quá lâu | Không | Child có thể blocking hoặc bị thiếu workers |
-| A đợi B, B đợi A | Có chu kỳ completion nếu cả hai chưa hoàn tất | Vẽ task wait-for graph |
-| Một task đợi chính task đó | Self-cycle nếu chưa hoàn tất | Tránh self-join/self-wait |
-| Hai tasks cùng dùng shared lock | Chưa chắc | Phụ thuộc thứ tự lấy/giữ locks |
-| Một task cùng xuất hiện trong hai branches | Chưa chắc, nhưng cần ownership rõ | Đừng fork lại cùng pending task instance |
-| Recursion không có base case | Có thể không phải dependency cycle; vẫn vô hạn | Đảm bảo input range nhỏ dần |
-| Workers bị block do I/O | Không nhất thiết | Đo trạng thái threads và blocking tasks |
-| Kết quả thay đổi giữa các lần chạy | Thường gợi ý race/undefined ownership | Kiểm tra mutable state, input mutation, ordering |
+| Job takes a long time | No | Could be huge tasks, GC, or CPU contention |
+| `get(timeout)` expires | No | Timeout does not prove a cyclic dependency |
+| One task `join()`s a child for a long time | No | Child could be blocking or short on workers |
+| A waits on B, B waits on A | Completion cycle if both unfinished | Draw the task wait-for graph |
+| A task waits on itself | Self-cycle if unfinished | Avoid self-join / self-wait |
+| Two tasks share a lock | Not necessarily | Depends on lock acquisition/hold order |
+| One task appears in two branches | Not necessarily, needs clear ownership | Never re-fork the same pending instance |
+| Recursion lacks a base case | Not necessarily a dependency cycle; still infinite | Ensure input range shrinks |
+| Workers blocked on I/O | Not necessarily | Inspect thread states and blocking tasks |
+| Output changes across runs | Usually suggests race/undefined ownership | Check mutable state, input mutation, ordering |
 
-**Cần chẩn đoán theo cấu trúc chờ thực**, không dùng thêm threads hoặc tăng timeout làm “cách sửa” chung.
+**Diagnose by actual wait structure**, rather than adding threads or increasing timeouts as a universal "fix."
 
-## 11. Contract của ForkJoinTask và cách xử lý lỗi
+## 11. ForkJoinTask Contract and Error Handling
 
-### 11.1. `fork()` và `join()`
+### 11.1. `fork()` and `join()`
 
-`fork()` sắp lịch task, không đợi kết quả. `join()` đợi completion rồi lấy result. Trong một thuật toán dạng cây, parent nên fork child trái, tính child phải, join trái, rồi combine.
+`fork()` schedules a task without waiting for its result. `join()` awaits completion and retrieves the result. In a tree algorithm, the parent should fork the left child, compute the right child, join left, then combine.
 
-Nếu child ném unchecked exception trong `compute()`, `join()`/`invoke()` của parent có thể truyền lỗi đó lên. **Không coi exception là một kết quả cục bộ hợp lệ** rồi tiếp tục hợp nhất như không có gì xảy ra.
+If a child throws an unchecked exception in `compute()`, the parent's `join()`/`invoke()` can propagate that error upward. **Never treat an exception as a valid local result** and keep merging as if nothing happened.
 
-### 11.2. `get(timeout)` và cancellation
+### 11.2. `get(timeout)` and Cancellation
 
-`ForkJoinTask` implements `Future`. `get(timeout, unit)` có thể ném `TimeoutException`, `InterruptedException`, `ExecutionException` hoặc `CancellationException` theo outcome tương ứng. Timeout trên caller **không tự làm các children ngừng chạy**, và cancellation không có nghĩa mọi side effects đã rollback. Nếu có lỗi, cần quyết định có chấp nhận output một phần hay discard toàn bộ.
+`ForkJoinTask` implements `Future`. `get(timeout, unit)` can throw `TimeoutException`, `InterruptedException`, `ExecutionException`, or `CancellationException` per outcome. A timeout on the caller **does not automatically stop running children**, and cancellation does not mean side effects were rolled back. On error, decide whether to accept partial output or discard everything.
 
-### 11.3. Không fork lại một pending task
+### 11.3. Never Re-Fork a Pending Task
 
-Javadoc nói dùng lại một task đã `fork()` mà chưa completed/reinitialized là **usage error**, dù không phải lúc nào cũng được framework phát hiện ngay. Mỗi logical subtask nên có một instance mới, hoặc thiết kế DAG scheduler sử dụng promise/result chung một cách có chủ ý, không gọi `fork()` hai lần trên cùng `ForkJoinTask`.
+Javadoc states that reusing a task already `fork()`ed without completing/reinitializing is a **usage error**, even if not always caught immediately by the framework. Each logical subtask should have a fresh instance, or a DAG scheduler should deliberately share immutable promise/result objects without calling `fork()` twice on the same `ForkJoinTask`.
 
-### 11.4. `isDone()` chưa đủ để biết thành công
+### 11.4. `isDone()` Is Not Enough to Confirm Success
 
-`isDone()` có thể true khi task thành công, fail hoặc cancel. Dùng `join()`/`get()` hoặc `isCompletedNormally()`/`isCompletedAbnormally()` và các nguyên nhân tương ứng. Đừng công bố mảng output chỉ vì một cờ done không phân biệt error path.
+`isDone()` can be true when a task succeeded, failed, or was cancelled. Use `join()`/`get()` or `isCompletedNormally()`/`isCompletedAbnormally()` and check causes. Never publish an output array based solely on an `isDone` flag that does not distinguish error paths.
 
-### 11.5. Debugging cyclic dependencies
+### 11.5. Debugging Cyclic Dependencies
 
-Một cách tìm vấn đề:
+One way to track down issues:
 
-1. Liệt kê từng task ID và những tasks mà nó **phải đợi để hoàn tất**.
-2. Vẽ directed edges `A -> B` nghĩa A chờ B.
-3. Tìm DFS back-edge hoặc chạy topological sort để phát hiện chu kỳ.
-4. Kiểm tra cả non-ForkJoin waits: locks, semaphores, external queues và callbacks.
-5. Nếu graph động, log ID/task parent/dependency khi thêm cạnh, kiểm tra cycle trước khi commit edge.
-6. Thêm bounded metrics/diagnostic timeout để quan sát, **không** coi timeout là vòng đã được sửa.
-7. Nếu gặp cycle, sửa thiết kế phụ thuộc (phá vòng bằng state machine/event/message, hoặc dời bước trao đổi dữ liệu ra khỏi completion dependency).
+1. List each task ID and the tasks it **must wait on to complete**.
+2. Draw directed edges `A -> B` meaning A waits on B.
+3. Search for a DFS back-edge or run topological sort to detect cycles.
+4. Check non-ForkJoin waits as well: locks, semaphores, external queues, and callbacks.
+5. For dynamic graphs, log task/parent/dependency IDs on edge addition and check for cycles before committing edges.
+6. Add bounded diagnostic metrics/timeouts for observation, **without** treating timeouts as fixing a cycle.
+7. When a cycle is found, fix the dependency design (break the cycle via a state machine/event/message, or decouple data exchange from completion dependencies).
 
-Trong công việc production, có thể dùng thread dump/JFR/JDK tooling để xem threads đang block ở đâu, nhưng kết luận vẫn phải dựa trên quan hệ chờ thật.
+In production, thread dumps, JFR, and JDK tooling show where threads are blocked, yet conclusions still rest on true wait relationships.
 
-## 12. Khi cần graph phức tạp hơn một cây
+## 12. When You Need a Graph More Complex Than a Tree
 
-Fork/Join rất tự nhiên khi có cây recursion:
+Fork/Join fits naturally when recursion forms a tree:
 
 ~~~text
 parent computes:
@@ -698,183 +698,183 @@ parent computes:
    return combine(leftResult, rightResult)
 ~~~
 
-Nếu công việc có các dependency **giao nhau** (một node cần nhiều prerequisites và nhiều nodes khác phụ thuộc cùng một kết quả), hãy thiết kế DAG scheduler:
+If work has **overlapping** dependencies (one node needs multiple prerequisites and multiple nodes depend on the same result), design a DAG scheduler:
 
-- Validation DAG trước execution, hoặc validation khi thêm cạnh.
-- Mỗi node chỉ được thực thi khi **tất cả prerequisites** đã hoàn tất.
-- Mỗi logical node có result/status và ownership rõ.
-- Chỉ tạo một execution cho một logical task; các consumers chia sẻ **kết quả immutable** sau completion.
-- Thêm backpressure và bounded concurrency.
-- Khi một node lỗi, cập nhật dependents theo failure policy (fail-fast, skip, retry có kiểm soát).
-- Không bắt các worker đứng chờ vô hạn ở mỗi node thay vì scheduling những nodes đã sẵn sàng.
+- Validate the DAG before execution, or validate on edge insertion.
+- Each node executes only when **all prerequisites** have completed.
+- Each logical node has explicit result/status and ownership.
+- Execute each logical task only once; consumers share **immutable results** after completion.
+- Add backpressure and bounded concurrency.
+- When a node fails, update dependents per failure policy (fail-fast, skip, controlled retry).
+- Avoid tying up workers waiting indefinitely at every node instead of scheduling ready nodes.
 
-`CompletableFuture` có thể biểu diễn một số DAG completion workflows; `CountedCompleter` là API Fork/Join được thiết kế cho những trường hợp completed actions kích hoạt hành động khác và có thể tránh một số patterns join trực tiếp. Nhưng đó **không phải** giấy phép để tạo cycle vô hạn: vẫn phải chứng minh progression và điều kiện dừng, tránh coi advanced API là cách sửa tự động cho graph sai.
+`CompletableFuture` can express many DAG completion workflows; `CountedCompleter` is a Fork/Join API designed for completed actions triggering follow-up actions, avoiding some direct join patterns. Neither is a license to create infinite cycles: you must still prove progress and termination rather than expecting an advanced API to magically fix a broken graph.
 
-### 12.1. Kahn topological sort là lựa chọn khác DFS
+### 12.1. Kahn's Topological Sort as an Alternative to DFS
 
-Một graph với cạnh `task -> prerequisite` có thể được xử lý bằng việc đếm dependencies và chọn những task có **zero prerequisites** trước. Kahn algorithm:
+A graph with `task -> prerequisite` edges can be processed by counting dependencies and picking tasks with **zero prerequisites** first. Kahn's algorithm:
 
-1. Xác định số prerequisites chưa thỏa của mỗi task.
-2. Đưa các task có zero prerequisites vào queue.
-3. Khi task hoàn tất, giảm số prerequisites của các dependents.
-4. Các dependents chuyển về zero được cho phép chạy.
-5. Nếu còn nodes nhưng không có node sẵn sàng, graph có cycle hoặc tình huống thiếu dependency.
+1. Determine the count of unsatisfied prerequisites for each task.
+2. Enqueue tasks with zero prerequisites.
+3. When a task completes, decrement the prerequisite count of its dependents.
+4. Dependents reaching zero become eligible to run.
+5. If nodes remain yet none are ready, the graph has a cycle or missing dependency.
 
-Đây là mô hình hữu ích cho một DAG scheduler production. Cần index reverse edges (prerequisite -> dependents), không dùng raw Map input mà không kiểm tra node tồn tại, duplicates và concurrency. Đây là lựa chọn thiết kế, **không phải thuật toán chạy của `ForkJoinPool` tự động**.
+This is a useful model for a production DAG scheduler. Index reverse edges (prerequisite -> dependents), and never consume raw Map inputs without checking node existence, duplicates, and concurrency. This is a design choice, **not an automatic execution algorithm inside `ForkJoinPool`**.
 
-## 13. Hiệu năng: correctness rồi mới song song hóa
+## 13. Performance: Correctness First, Then Parallelize
 
-Tránh shared mutable state thường còn giúp giảm **contention**. Nhưng việc tạo hàng triệu result objects cũng có chi phí. Cần cân bằng:
+Avoiding shared mutable state often reduces **contention** as well. Still, allocating millions of result objects has cost. Balance:
 
-- **Chunk/threshold:** với tác vụ đơn giản trên mỗi phần tử, dùng chunk đủ lớn để giảm overhead.
-- **Merge cost:** `Summary.merge` nhỏ và rẻ; nếu trả các `Map` hàng triệu entries, chi phí merge có thể áp đảo.
-- **Memory:** clone snapshot và tạo destination tăng memory; cân nhắc đổi với trách nhiệm ownership.
-- **Cache:** phân chia đoạn liên tục cải thiện locality, hạn chế false sharing của writes gần nhau trong một số workload.
-- **Parallelism:** `new ForkJoinPool(4)` là mục tiêu song song, không hứa đúng bốn threads luôn bận.
-- **Task lifetime:** tránh fork/join từ quá nhiều nested small tasks nếu vòng lặp tuần tự rẻ hơn.
-- **Measurement:** benchmark cùng input, có warm-up JIT, không in log trong hot loop, so với sequential baseline và sử dụng công cụ như JMH nếu cần.
-- **Scalability:** nếu mọi leaf đều cần cùng một global lock, thêm nhiều workers có thể không tăng throughput.
+- **Chunk/threshold:** for simple per-element work, use chunks large enough to reduce overhead.
+- **Merge cost:** `Summary.merge` is tiny and cheap; returning `Map`s with millions of entries can make merging dominate.
+- **Memory:** cloning snapshots and creating destinations raises memory usage; weigh against ownership rules.
+- **Cache:** contiguous slice partitioning improves locality and reduces false sharing of nearby writes in some workloads.
+- **Parallelism:** `new ForkJoinPool(4)` is a target parallelism, not a promise that all four threads stay busy.
+- **Task lifetime:** avoid forking/joining vast numbers of nested tiny tasks when a sequential loop is cheaper.
+- **Measurement:** benchmark identical inputs with JIT warm-up, zero hot-loop logging, a sequential baseline, and tools like JMH when needed.
+- **Scalability:** if every leaf needs the same global lock, adding workers may yield zero throughput gain.
 
-### 13.1. Ngưỡng chia task và base case
+### 13.1. Task Splitting Threshold and Base Case
 
-Trong ví dụ `THRESHOLD=2` để test tám phần tử. Một algorithm production phải đảm bảo `to-from` giảm sau mỗi recursion và base case xử lý tất cả đoạn nhỏ, kể cả đoạn trống. Nếu không có base case, recursion có thể lặp vô hạn/`StackOverflowError` dù task graph vẫn có vẻ dạng cây. Đây là **lỗi termination riêng**, không nhất thiết là cyclic `join`.
+In the example, `THRESHOLD=2` tests eight elements. A production algorithm must ensure `to-from` shrinks at every recursive step and the base case handles all small slices, including empty ones. Without a base case, recursion can loop indefinitely / throw `StackOverflowError` even if the task graph looks tree-shaped. That is a **termination bug**, not necessarily a cyclic `join`.
 
-### 13.2. Dữ liệu rất lớn và overflow
+### 13.2. Very Large Data and Overflow
 
-Ví dụ dùng `Math.addExact` và `Math.multiplyExact` để phát hiện integer overflow rõ ràng thay vì wrap âm thầm. Nếu một leaf báo `ArithmeticException`, có thể một số other leaves đã xử lý. Với output staging, không publish mảng khi root fail. Nếu cần tính tổng vượt `long`, thiết kế `BigInteger` hoặc kết quả số học phù hợp.
+The example uses `Math.addExact` and `Math.multiplyExact` to catch integer overflow explicitly instead of wrapping silently. If one leaf throws `ArithmeticException`, other leaves may have already processed. With output staging, do not publish the array when root fails. If sums can exceed `long`, design with `BigInteger` or appropriate arithmetic.
 
-### 13.3. Khi chia dữ liệu không đều
+### 13.3. When Data Splits Unevenly
 
-Nếu mỗi phần tử có chi phí tính khác nhau, chia interval theo số lượng có thể gây load imbalance. Cân nhắc work estimates/partitioning động; tuy nhiên luôn giữ **ownership của output** và **acyclic dependency**. Không đổi bằng cách cho mọi task cập nhật một object mutable global.
+If elements vary widely in computation cost, splitting intervals by count can cause load imbalance. Consider work estimates or dynamic partitioning; always preserve **output ownership** and **acyclic dependencies**. Never trade that away by letting every task mutate a global mutable object.
 
-## 14. Bảng kiểm lỗi và cách sửa
+## 14. Error Check and Fix Table
 
-| Sai lầm | Điều có thể xảy ra | Cách đúng |
+| Mistake | What Can Happen | Correct Approach |
 | --- | --- | --- |
-| `static long sum` cập nhật từ mọi task | Lost updates | Return subtotal qua `RecursiveTask` |
-| Thêm `volatile` vào `sum` rồi tin `+=` atomic | Lost updates vẫn tồn tại | Per-task reduction hoặc atomic theo nhu cầu |
-| Nhiều tasks gọi `ArrayList.add` lên cùng list | Race/structure corruption | Return local lists rồi merge |
-| Nhiều tasks ghi cùng index mảng | Conflicting writes | Partition disjoint intervals |
-| Tasks đọc array đang bị sửa bên ngoài | Không nhất quán | Snapshot hoặc handoff/lock |
-| `final int[]` được cho là immutable | Người khác vẫn sửa phần tử | Defensive copy và ownership |
-| Child join parent | Wait-cycle | Parent→children only |
-| Task A join B, B join A | Có thể deadlock | Validate DAG và thay dependency |
-| Một task join chính nó | Self-wait | Không self-join |
-| Join task chưa từng submit/fork | Có thể chờ không tiến triển | Khởi chạy root qua pool |
-| Fork lại cùng task pending | Vi phạm usage contract | Task instance mới/result shared |
-| Giữ lock khi join child cần lock đó | Lock/wait deadlock | Thả lock trước join |
-| Mọi worker bị block I/O | Starvation/throughput thấp | Executor phù hợp hoặc managed blocking |
-| Catch exception của child rồi publish output partial | Dữ liệu không đầy đủ | Fail closed, staging, error policy |
-| Dùng `get(timeout)` để “phá” cycle | Cycle vẫn còn | Sửa graph |
-| Task quá nhỏ | Scheduling overhead | Tune threshold bằng benchmark |
-| Không có base case | Recursion vô hạn | Đảm bảo kích thước giảm |
-| `isDone()` được coi là success | Có thể task fail/cancel | Kiểm tra completion normal |
-| Dừng common pool | Ảnh hưởng toàn JVM hoặc không hiệu lực như mong | Custom pool đúng ownership |
-| Pool riêng không shutdown | Threads và resources còn sống | shutdown + awaitTermination |
+| `static long sum` updated by all tasks | Lost updates | Return subtotals via `RecursiveTask` |
+| Adding `volatile` to `sum` thinking `+=` is atomic | Lost updates still happen | Per-task reduction or proper atomic |
+| Multiple tasks calling `ArrayList.add` on one list | Race / structural corruption | Return local lists and merge |
+| Multiple tasks writing the same array index | Conflicting writes | Partition disjoint intervals |
+| Tasks reading an array mutated externally | Inconsistent results | Snapshot or handoff/lock |
+| Assuming `final int[]` is immutable | Elements can still be mutated | Defensive copy and ownership |
+| Child joins parent | Wait-cycle | Parent→children only |
+| Task A joins B, B joins A | Potential deadlock | Validate DAG and restructure dependencies |
+| A task joins itself | Self-wait | No self-join |
+| Joining an unsubmitted/unforked task | Can wait forever | Launch root via pool |
+| Re-forking the same pending task | Violates usage contract | New task instance / shared immutable result |
+| Holding a lock while joining a child needing it | Lock/wait deadlock | Release lock before joining |
+| All workers blocked on I/O | Starvation / low throughput | Suitable executor or managed blocking |
+| Catching child exception and publishing partial output | Incomplete data | Fail closed, staging, error policy |
+| Using `get(timeout)` to "break" a cycle | Cycle still exists | Fix the graph |
+| Tasks too small | Scheduling overhead | Tune threshold with benchmarks |
+| Missing base case | Infinite recursion | Guarantee shrinking size |
+| Treating `isDone()` as success | Task may have failed/cancelled | Check normal completion |
+| Stopping the common pool | Affects whole JVM or ineffective | Custom pool with clear ownership |
+| Private pool not shut down | Lingering threads and resources | shutdown + awaitTermination |
 
-## 15. Câu hỏi tự kiểm tra và đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** Nhiều `RecursiveTask` cùng cập nhật một `static long total` có thể sai ra sao?  
-**Đáp án:** Các phép `+=` không atomic, có thể mất cập nhật. Tránh shared accumulator, cho mỗi task trả subtotal và merge qua `join`.
+**Q1.** How can multiple `RecursiveTask`s updating a single `static long total` go wrong?  
+**Answer:** `+=` is not atomic, so updates can be lost. Avoid shared accumulators; have each task return a subtotal and merge via `join`.
 
-**Câu 2.** Thêm `volatile` cho `total` có đủ chưa?  
-**Đáp án:** Chưa. Visibility không biến phép read-modify-write thành atomic.
+**Q2.** Is adding `volatile` to `total` enough?  
+**Answer:** No. Visibility does not make read-modify-write atomic.
 
-**Câu 3.** Hai tasks chỉ đọc một mảng dùng chung có bắt buộc bị race không?  
-**Đáp án:** Không nếu mảng đã được publish đúng và không có thread nào sửa nó trong khi tasks đọc.
+**Q3.** Do two tasks merely reading a shared array necessarily race?  
+**Answer:** No, if the array was properly published and no thread modifies it while tasks read.
 
-**Câu 4.** `final int[] snapshot` bảo đảm các phần tử bất biến không?  
-**Đáp án:** Không. `final` chỉ ngăn field tham chiếu bị gán lại; phần tử mảng vẫn mutable.
+**Q4.** Does `final int[] snapshot` guarantee elements are immutable?  
+**Answer:** No. `final` only prevents reassigning the field reference; array elements remain mutable.
 
-**Câu 5.** Vì sao dùng record `Summary` hữu ích?  
-**Đáp án:** Mỗi task trả immutable value, không cần ghi global state; parent merge các kết quả đã hoàn tất.
+**Q5.** Why is the `Summary` record helpful?  
+**Answer:** Each task returns an immutable value without writing global state; the parent merges completed results.
 
-**Câu 6.** Vì sao `DoubleAction` ghi cùng một mảng destination mà vẫn có thể an toàn?  
-**Đáp án:** Mỗi leaf chỉ ghi một đoạn index **không chồng lấp**, caller chỉ đọc sau root hoàn tất thành công.
+**Q6.** Why can `DoubleAction` write to the same `destination` array safely?  
+**Answer:** Each leaf writes only a **non-overlapping** index slice, and the caller reads only after root completes normally.
 
-**Câu 7.** Nếu hai actions cùng ghi index 5 thì sao?  
-**Đáp án:** Có conflicting writes và có thể mất cập nhật, race hoặc thứ tự tác động khó kiểm soát.
+**Q7.** What if two actions both write index 5?  
+**Answer:** Conflicting writes occur, causing lost updates, races, or unpredictable effects.
 
-**Câu 8.** Tại sao cần base case?  
-**Đáp án:** Ngăn recursion vô hạn và giảm overhead khi xử lý đoạn đủ nhỏ.
+**Q8.** Why is a base case needed?  
+**Answer:** To prevent infinite recursion and reduce overhead on sufficiently small segments.
 
-**Câu 9.** `A.join(B)`, `B.join(C)`, `C.join(A)` có vấn đề gì?  
-**Đáp án:** Completion dependencies có chu kỳ, theo `ForkJoinTask` Javadoc có thể deadlock. Đây là ký hiệu wait-for, không phải chữ ký Java thật.
+**Q9.** What is wrong with `A.join(B)`, `B.join(C)`, `C.join(A)`?  
+**Answer:** Completion dependencies form a cycle, which per `ForkJoinTask` Javadoc can deadlock. (This is wait-for notation, not real Java syntax.)
 
-**Câu 10.** Dùng `new ForkJoinPool(32)` có tự chữa cycle không?  
-**Đáp án:** Không. Vấn đề là quan hệ dependency không có điểm giải phóng, không phải thiếu workers đơn thuần.
+**Q10.** Does `new ForkJoinPool(32)` cure a cycle?  
+**Answer:** No. The problem is a dependency relationship with no release point, not merely a shortage of workers.
 
-**Câu 11.** Đồ thị DAG có thể có node dùng chung giữa hai parents không?  
-**Đáp án:** Có ở mức graph, nhưng scheduler phải bảo đảm một logical node được thực thi một lần hoặc có semantics rõ, không fork lại cùng pending task instance.
+**Q11.** Can a DAG share a node between two parents?  
+**Answer:** Graph-wise yes, though the scheduler must ensure a logical node runs once or has clear semantics, without re-forking the same pending task instance.
 
-**Câu 12.** Một task `join()` task chưa khởi chạy có sao?  
-**Đáp án:** Có thể chờ không tiến triển. `join` chờ, không phải cách submit task root cho custom pool.
+**Q12.** What happens if a task `join()`s an unstarted task?  
+**Answer:** It may wait indefinitely without progress. `join` waits; it does not submit a root task to a custom pool.
 
-**Câu 13.** `get(timeout)` timeout có nghĩa đồ thị chắc chắn có cycle không?  
-**Đáp án:** Không. Task hợp lệ có thể chậm; timeout không chứng minh hoặc phá cycle.
+**Q13.** Does a `get(timeout)` expiration prove the graph has a cycle?  
+**Answer:** No. A valid task can be slow; a timeout neither proves nor breaks a cycle.
 
-**Câu 14.** DFS phát hiện cycle dựa vào dấu hiệu gì?  
-**Đáp án:** Trong lúc DFS từ một node, gặp lại node **đang nằm trong visiting/current recursion stack** → back-edge/cycle.
+**Q14.** What signal does DFS use to detect a cycle?  
+**Answer:** While traversing from a node, encountering a node **currently in `visiting`/current recursion stack** → back-edge/cycle.
 
-**Câu 15.** Nếu graph tham chiếu một dependency không tồn tại, có nên bỏ qua?  
-**Đáp án:** Không. Bài demo ném `IllegalArgumentException`; production cần policy validation minh bạch.
+**Q15.** If a graph references a nonexistent dependency, should it be ignored?  
+**Answer:** No. The demo throws `IllegalArgumentException`; production needs an explicit validation policy.
 
-**Câu 16.** Vì sao bài test không chạy một cặp tasks tự join nhau thật?  
-**Đáp án:** Vì nó có nguy cơ deadlock, treo worker/pool. Kiểm tra graph trước scheduling an toàn và cho kết quả quyết định hơn.
+**Q16.** Why does the test not actually run two tasks joining each other?  
+**Answer:** Because it risks deadlocking and hanging workers/pools. Validating the graph before scheduling is safer and deterministic.
 
-**Câu 17.** `ForkJoinTask.join()` có tự động rollback side effects nếu child lỗi không?  
-**Đáp án:** Không. Nếu action ghi một phần output rồi fail, phải discard/stage/compensate theo application policy.
+**Q17.** Does `ForkJoinTask.join()` automatically roll back side effects if a child fails?  
+**Answer:** No. If an action wrote partial output and failed, discard/stage/compensate per application policy.
 
-**Câu 18.** Vì sao không nên giữ `synchronized(lock)` bao quanh `child.join()` nếu child cần lock?  
-**Đáp án:** Parent giữ lock rồi chờ child, child cần lock mới xong → có thể deadlock.
+**Q18.** Why avoid holding `synchronized(lock)` across `child.join()` if the child needs the lock?  
+**Answer:** Parent holds lock and awaits child; child needs lock to finish → potential deadlock.
 
-**Câu 19.** Blocking I/O trong `compute()` có lợi cho work-stealing không?  
-**Đáp án:** Thường không; giữ worker pool có thể gây thiếu tiến triển. Dùng executor thích hợp hoặc managed blocking khi thật sự cần.
+**Q19.** Is blocking I/O inside `compute()` good for work-stealing?  
+**Answer:** Usually no; tying up the worker pool can stall progress. Use an appropriate executor or managed blocking when truly necessary.
 
-**Câu 20.** Vì sao demo in `pool-terminated=true` sau `awaitTermination`?  
-**Đáp án:** Pool do demo sở hữu được shutdown và đã hoàn tất tasks; không mặc nhiên coi `shutdown()` đã tương đương termination.
+**Q20.** Why does the demo print `pool-terminated=true` after `awaitTermination`?  
+**Answer:** The demo-owned pool was shut down and finished its tasks; never assume `shutdown()` alone equals termination.
 
-**Câu 21.** `ForkJoinTask.isDone() == true` có nghĩa task đã thành công?  
-**Đáp án:** Không. Nó cũng true khi task cancel/fail; dùng `join/get` hoặc `isCompletedNormally()`.
+**Q21.** Does `ForkJoinTask.isDone() == true` mean the task succeeded?  
+**Answer:** No. It is also true when cancelled or failed; use `join/get` or `isCompletedNormally()`.
 
-**Câu 22.** Có bắt buộc dùng `RecursiveTask` nếu muốn tránh shared mutable state không?  
-**Đáp án:** Không. `RecursiveAction` với disjoint ownership và output staging cũng có thể an toàn. Lựa chọn dựa vào hợp đồng kết quả/hành động.
+**Q22.** Is `RecursiveTask` mandatory to avoid shared mutable state?  
+**Answer:** No. `RecursiveAction` with disjoint ownership and output staging can also be safe. Choose based on the result/action contract.
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-- [ ] Task graph có hướng từ parent tới các prerequisites/children và **không có chu kỳ completion**.
-- [ ] Không self-join, child-join-parent hoặc mutual joins chưa có điều kiện hoàn tất.
-- [ ] Nếu graph động/từ người dùng, validate DAG hoặc bảo vệ cạnh được thêm trước scheduling.
-- [ ] Không bỏ qua unknown dependencies; không lập lịch nodes chưa sẵn sàng.
-- [ ] Mỗi subtask pending là một instance/scheduling contract hợp lệ.
-- [ ] Dữ liệu đầu vào không bị mutate concurrent; có snapshot/immutable ownership.
-- [ ] Không dùng global mutable counter/list/map nếu result local + merge đáp ứng bài toán.
-- [ ] Nếu có `volatile`, không nhầm với atomic compound update.
-- [ ] Các actions ghi output theo intervals không giao nhau.
-- [ ] Caller chỉ đọc/publish output sau root hoàn tất bình thường.
-- [ ] Không giữ locks có thể được child cần khi `join()`.
-- [ ] Không dùng unbounded blocking I/O/`sleep` làm logic đồng bộ giữa fork/join workers.
-- [ ] Có base case, threshold, khoảng `[from,to)` và midpoint chính xác.
-- [ ] Kết quả empty input và overflow được định nghĩa.
-- [ ] Có chính sách failure/cancellation/timeout; không giả định side effects tự rollback.
-- [ ] `join`/`get`/`invoke` đều được dùng đúng ngữ cảnh và xử lý error.
-- [ ] Không coi timeout là bằng chứng cycle; dùng graph analysis.
-- [ ] Không chọn parallelism/threshold dựa trên lời hứa speedup cố định.
-- [ ] Với graph lớn/không tin cậy, giới hạn nodes/edges và tránh DFS recursive stack overflow.
-- [ ] Không tự shutdown `ForkJoinPool.commonPool()` trong thư viện.
-- [ ] Pool riêng được shutdown/awaitTermination, không báo completed khi timeout.
-- [ ] Test empty/single/odd-size/race/overlap/cycle/error cùng sequential baseline.
-- [ ] Sử dụng API Java Fork/Join còn được hỗ trợ trên JDK hiện đại.
+- [ ] Task graph is directed from parents to prerequisites/children with **no completion cycles**.
+- [ ] No self-join, child-join-parent, or mutual joins without an independent completion path.
+- [ ] If the graph is dynamic or user-supplied, validate DAG or guard added edges before scheduling.
+- [ ] Never ignore unknown dependencies; never schedule unready nodes.
+- [ ] Every pending subtask has a valid instance/scheduling contract.
+- [ ] Input data is not mutated concurrently; snapshot or immutable ownership is enforced.
+- [ ] No global mutable counter/list/map when local results + merge solve the problem.
+- [ ] If `volatile` is used, it is not mistaken for atomic compound updates.
+- [ ] Actions write outputs across non-intersecting intervals.
+- [ ] Caller reads/publishes output only after root completes normally.
+- [ ] Never hold locks a child might need across `join()`.
+- [ ] Never use unbounded blocking I/O or `sleep` as synchronization between fork/join workers.
+- [ ] Has proper base case, threshold, `[from,to)` bounds, and midpoint calculation.
+- [ ] Empty-input results and overflow behavior are defined.
+- [ ] Has failure/cancellation/timeout policies; does not assume automatic side-effect rollback.
+- [ ] `join`/`get`/`invoke` are used in appropriate contexts with proper error handling.
+- [ ] Never treat timeouts as cycle proof; use graph analysis.
+- [ ] Never pick parallelism/threshold based on fixed speedup promises.
+- [ ] For huge/untrusted graphs, cap node/edge counts and avoid recursive DFS stack overflow.
+- [ ] Never shut down `ForkJoinPool.commonPool()` inside a library.
+- [ ] Private pools use `shutdown`/`awaitTermination`, never reporting completed on timeout.
+- [ ] Test empty/single/odd-size/race/overlap/cycle/error cases alongside a sequential baseline.
+- [ ] Use Java Fork/Join APIs still supported on modern JDKs.
 
-## 17. Tài liệu chính thức Java SE 21
+## 17. Official Java SE 21 Documentation
 
-- [ForkJoinTask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): hạn chế shared mutable state, blocking, `fork()`/`join()`, yêu cầu completion dependencies là DAG; cảnh báo deadlock khi cyclic.
-- [RecursiveTask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveTask.html): task trả kết quả, `compute()` và cách fork một nhánh, compute một nhánh rồi join.
-- [RecursiveAction](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveAction.html): action không trả value, chia việc và xử lý vùng dữ liệu.
+- [ForkJoinTask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinTask.html): limiting shared mutable state and blocking, `fork()`/`join()`, requiring completion dependencies to form a DAG; deadlock warning on cycles.
+- [RecursiveTask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveTask.html): result-bearing task, `compute()`, and fork-one, compute-one, join pattern.
+- [RecursiveAction](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RecursiveAction.html): non-value-returning action, splitting work and processing data regions.
 - [ForkJoinPool](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): work-stealing, pool lifecycle, `ManagedBlocker`.
-- [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, cancellation và trạng thái completion.
-- [HashSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashSet.html): sets sử dụng cho `visiting`/`completed` trong DFS validator.
-- [Map](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): biểu diễn task→dependencies và `Map.of`.
-- [Java Language Specification — Memory Model](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html): happens-before, data races, `final` và visibility.
+- [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `get`, cancellation, and completion status.
+- [HashSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashSet.html): sets used for `visiting`/`completed` in the DFS validator.
+- [Map](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html): representing task→dependencies and `Map.of`.
+- [Java Language Specification — Memory Model](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html): happens-before, data races, `final`, and visibility.
 
-**Kết luận:** trong Fork/Join, muốn chạy nhanh mà vẫn đúng, hãy **giảm shared mutable state**, dùng kết quả cục bộ và immutable merge hoặc phân hoạch vùng ghi độc quyền, đồng thời giữ quan hệ `fork/join` là **DAG không có vòng chờ**. `fork()` tạo cơ hội song song, `join()` lấy kết quả và phối hợp completion — không phải công cụ phá các phụ thuộc chu kỳ. Chuẩn hóa ownership, xác minh DAG, test các boundary cases và hiểu failure semantics giúp thuật toán vừa an toàn vừa dễ tối ưu trên Java hiện đại.
+**Conclusion:** In Fork/Join, to run fast while staying correct, **minimize shared mutable state**—use local results with immutable merges or partition exclusive write regions—while keeping `fork/join` relationships an **acyclic DAG with no wait cycles**. `fork()` creates parallelism opportunities and `join()` collects results and coordinates completion — it is not a tool to break cyclic dependencies. Standardizing ownership, validating DAGs, testing boundary cases, and understanding failure semantics keep algorithms both safe and easy to optimize on modern Java.

@@ -1,71 +1,71 @@
-# `var` và `final` trong Java: suy luận kiểu, kiểm soát phép gán
+# `var` and `final` in Java: Type Inference and Assignment Control
 
-`var` giúp Java **suy luận kiểu của biến cục bộ từ biểu thức khởi tạo**; `final` giúp ràng buộc rằng **một biến chỉ được gán một lần**. Khi kết hợp thành `final var`, ta vừa viết gọn khai báo vừa thể hiện rõ ý định không gán lại biến. Đây đều là cơ chế hiện còn được hỗ trợ trong các phiên bản Java hiện đại.
+`var` lets Java **infer a local variable's type from its initializer expression**; `final` enforces that **a variable can be assigned only once**. Combining them as `final var` makes the declaration concise while clearly signaling the intent not to reassign the variable. Both mechanisms remain supported in modern Java versions.
 
-Bài học thuộc nền tảng Java 10: suy luận kiểu biến cục bộ bằng `var` xuất hiện từ **Java 10**; cú pháp `var` cho tham số lambda được bổ sung từ **Java 11**. Các ví dụ chính tương thích Java 17 trở lên và cũng dùng được trong Java 10, trừ phần lambda được ghi rõ phiên bản.
+This lesson covers Java 10 fundamentals: local-variable type inference with `var` appeared in **Java 10**; `var` syntax for lambda parameters was added in **Java 11**. The main examples are compatible with Java 17 and later and also work in Java 10, except where the lambda version is explicitly noted.
 
-## 1. `var` suy luận kiểu ở lúc biên dịch
+## 1. `var` infers the type at compile time
 
-Hai khai báo sau có cùng kiểu biến:
+The two declarations below give the variable the same type:
 
 ~~~java
 String message = "Xin chào";
-var greeting = "Xin chào"; // Trình biên dịch suy luận String
+var greeting = "Xin chào"; // Compiler infers String
 ~~~
 
-Tại thời điểm biên dịch, Java xác định kiểu tĩnh của `greeting` là `String`. Sau đó, biến chịu các quy tắc kiểm tra kiểu như một biến khai báo tường minh. `var` **không** tạo kiểu động, không biến Java thành JavaScript và không có nghĩa là biến có thể đổi sang kiểu khác trong khi chạy.
+At compile time, Java determines the static type of `greeting` as `String`. Afterward, the variable is subject to the same type-checking rules as an explicitly declared variable. `var` does **not** create dynamic typing, does not turn Java into JavaScript, and does not mean the variable can switch to another type at runtime.
 
 ~~~java
 var count = 10;       // int
-count = 12;           // Hợp lệ: vẫn là int
-// count = "mười";    // Lỗi biên dịch: String không thể gán cho int
+count = 12;           // Valid: still int
+// count = "mười";    // Compile error: String cannot be assigned to int
 
 var price = 10.5;     // double
 var title = "Java";   // String
 var enabled = true;   // boolean
 ~~~
 
-`var` là tên kiểu bị hạn chế dùng trong một số vị trí cú pháp (restricted type name), không phải kiểu dữ liệu `Var`, và **không** có phép suy luận lại kiểu sau khi biến đã được khai báo.
+`var` is a restricted type name used in certain syntactic positions, not a data type named `Var`, and there is **no** re-inference of the type after the variable has been declared.
 
-### Dùng `var` ở đâu?
+### Where can `var` be used?
 
-| Vị trí | Hợp lệ? | Ví dụ/giải thích |
+| Location | Valid? | Example/explanation |
 | --- | --- | --- |
-| Biến cục bộ có biểu thức khởi tạo | Có, Java 10+ | `var age = 20;` |
-| Biến khởi tạo của vòng `for` | Có, Java 10+ | `for (var i = 0; i < 3; i++)` |
-| Biến trong vòng `for-each` | Có, Java 10+ | `for (var item : items)` |
-| Tài nguyên trong `try-with-resources` | Có, Java 10+ | `try (var reader = Files.newBufferedReader(path))` |
-| Tham số lambda | Có, **Java 11+**, theo quy tắc riêng | `(var a, var b) -> a + b` khi có kiểu đích phù hợp |
-| Trường (field) của lớp, kể cả `static` | Không | Phải ghi kiểu tường minh |
-| Tham số phương thức/constructor, kiểu trả về phương thức | Không | Phải ghi kiểu tường minh |
-| Biến cục bộ không có biểu thức khởi tạo | Không | Không có cơ sở suy luận kiểu |
+| Local variable with an initializer expression | Yes, Java 10+ | `var age = 20;` |
+| `for` loop initializer variable | Yes, Java 10+ | `for (var i = 0; i < 3; i++)` |
+| `for-each` loop variable | Yes, Java 10+ | `for (var item : items)` |
+| Resource in `try-with-resources` | Yes, Java 10+ | `try (var reader = Files.newBufferedReader(path))` |
+| Lambda parameter | Yes, **Java 11+**, under its own rules | `(var a, var b) -> a + b` when a suitable target type exists |
+| Class field, including `static` | No | Must write an explicit type |
+| Method/constructor parameter, method return type | No | Must write an explicit type |
+| Local variable without an initializer expression | No | No basis to infer a type |
 
-Ví dụ với vòng lặp:
+Loop example:
 
 ~~~java
 for (var i = 0; i < 3; i++) {
     System.out.println(i);
 }
-// Các dòng in ra: 0, 1, 2
+// Printed lines: 0, 1, 2
 ~~~
 
-Cú pháp `var` trong một khai báo cục bộ chỉ đi với **một biến và một biểu thức khởi tạo**. Ví dụ `var a = 1, b = 2;` không hợp lệ; hãy khai báo hai biến riêng.
+`var` syntax in a local declaration applies to **one variable and one initializer expression**. For instance, `var a = 1, b = 2;` is invalid; declare two separate variables.
 
-## 2. `final` ràng buộc điều gì?
+## 2. What does `final` restrict?
 
-Đối với biến, từ khóa `final` có nghĩa là **không thể gán lại biến sau khi nó đã được gán giá trị hợp lệ**. `final` không quyết định kiểu biến; kiểu vẫn có thể khai báo tường minh hoặc suy luận bằng `var`.
+For a variable, the `final` keyword means **the variable cannot be reassigned after it has been assigned a valid value**. `final` does not determine the variable's type; the type can still be declared explicitly or inferred with `var`.
 
 ~~~java
 final int maxRetries = 3;
-// maxRetries = 4; // Lỗi biên dịch: không thể gán lại biến final
+// maxRetries = 4; // Compile error: cannot reassign a final variable
 
-final var port = 8080; // Java suy luận int, đồng thời cấm gán lại port
-// port = 9090;        // Lỗi biên dịch
+final var port = 8080; // Java infers int and also forbids reassigning port
+// port = 9090;        // Compile error
 ~~~
 
-Viết đúng là `final var name = expression;`, trong đó `final` là modifier và `var` cho phép suy luận kiểu. Không thể viết `var final name = ...`. Vì `var` cần biểu thức khởi tạo để suy luận kiểu, `final var` cũng phải khởi tạo ngay khi khai báo.
+The valid order is `final var name = expression;`, where `final` is a modifier and `var` enables type inference. You cannot write `var final name = ...`. Because `var` requires an initializer expression to infer the type, `final var` must also be initialized right at declaration.
 
-Một biến cục bộ có **kiểu tường minh** có thể khai báo `final` trước rồi gán chính xác một lần theo các nhánh điều khiển hợp lệ:
+A local variable with an **explicit type** can be declared `final` first and then assigned exactly once along valid control-flow branches:
 
 ~~~java
 final int result;
@@ -74,29 +74,29 @@ if (args.length > 0) {
 } else {
     result = 0;
 }
-// result = 2; // Không hợp lệ: result đã được gán
+// result = 2; // Invalid: result has already been assigned
 ~~~
 
-Đoạn trên là **mã minh họa đặt bên trong phương thức có tham số `String[] args`**; không phải chương trình độc lập. Không thể thay `final int result;` bằng `final var result;` vì thiếu biểu thức khởi tạo.
+The snippet above is **illustrative code placed inside a method with a `String[] args` parameter**; it is not a standalone program. You cannot replace `final int result;` with `final var result;` because it lacks an initializer expression.
 
-### `final` với tham chiếu đối tượng: không đồng nghĩa bất biến
+### `final` with object references: not synonymous with immutability
 
-Khi `final` gắn với biến tham chiếu, Java khóa **việc gán lại tham chiếu**, chứ không tự khóa trạng thái của đối tượng.
+When `final` is attached to a reference variable, Java locks **reassignment of the reference**, not the state of the object itself.
 
 ~~~java
 final var names = new java.util.ArrayList<String>();
-names.add("An");                  // Hợp lệ: sửa nội dung đối tượng
-names.add("Bình");                // Hợp lệ
-// names = new java.util.ArrayList<>(); // Lỗi: gán lại biến final
+names.add("An");                  // Valid: mutates object contents
+names.add("Bình");                // Valid
+// names = new java.util.ArrayList<>(); // Error: reassigning a final variable
 ~~~
 
-Điều tương tự đúng với mảng: `final var numbers = new int[] {1, 2};` vẫn cho phép `numbers[0] = 9;`. Nếu cần một tập hợp không cho thêm/xóa/thay phần tử qua API của nó, hãy chọn cấu trúc phù hợp, ví dụ `List.of("An", "Bình")`; tính không sửa đổi của danh sách đến từ API `List.of`, **không** đến từ `final`. `final` một mình cũng không bảo đảm tính bất biến sâu hay an toàn luồng.
+The same holds for arrays: `final var numbers = new int[] {1, 2};` still allows `numbers[0] = 9;`. If you need a collection that does not permit adding/removing/replacing elements through its API, choose an appropriate structure such as `List.of("An", "Bình")`; the list's unmodifiability comes from the `List.of` API, **not** from `final`. Nor does `final` alone guarantee deep immutability or thread safety.
 
-`final` còn dùng được với field, tham số phương thức, phương thức và lớp, nhưng ý nghĩa theo ngữ cảnh khác nhau: field `final` chỉ được gán theo quy tắc khởi tạo của field; phương thức `final` không thể bị override; lớp `final` không thể bị kế thừa. Trọng tâm của `final var` ở bài này là **biến cục bộ**.
+`final` can also be used with fields, method parameters, methods, and classes, though its meaning depends on context: a `final` field can only be assigned according to field initialization rules; a `final` method cannot be overridden; a `final` class cannot be subclassed. The focus of `final var` in this lesson is **local variables**.
 
-## 3. Chương trình đầy đủ: kết hợp `var`, `final var` và `for-each`
+## 3. Complete program: combining `var`, `final var`, and `for-each`
 
-Lưu mã sau vào tệp **`VarFinalDemo.java`**:
+Save the following code to a file named **`VarFinalDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -105,16 +105,16 @@ import java.util.List;
 public class VarFinalDemo {
     public static void main(String[] args) {
         var total = 10;                      // int
-        total += 5;                          // var không ngăn gán lại
-        final var limit = 20;                // int, không thể gán lại
+        total += 5;                          // var does not prevent reassignment
+        final var limit = 20;                // int, cannot be reassigned
 
         final var names = new ArrayList<String>();
         names.add("An");
-        names.add("Bình");                   // final không khóa nội dung List
+        names.add("Bình");                   // final does not lock List contents
 
         var numbers = List.of(1, 2, 3);      // List<Integer>
         var sum = 0;
-        for (final var number : numbers) {   // number không gán lại trong lượt lặp
+        for (final var number : numbers) {   // number cannot be reassigned per iteration
             sum += number;
         }
 
@@ -126,14 +126,14 @@ public class VarFinalDemo {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa tệp bằng JDK 17+:
+Compile and run from the directory containing the file using JDK 17+:
 
 ~~~bash
 javac VarFinalDemo.java
 java VarFinalDemo
 ~~~
 
-Kết quả chuẩn:
+Exact output:
 
 ~~~text
 total=15
@@ -142,93 +142,93 @@ names=[An, Bình]
 sum=6
 ~~~
 
-Giải thích: `total` được suy luận là `int` nên tăng từ 10 lên 15; `limit` cũng là `int` nhưng `final` cấm gán lại. `names` có kiểu suy luận `ArrayList<String>` và tham chiếu của nó là `final`, song gọi `add` vẫn làm danh sách thay đổi. `numbers` được suy luận là `List<Integer>`; từng `number` là một biến `final` riêng cho mỗi lượt lặp, còn `sum` là biến thường nên được cộng dồn.
+Explanation: `total` is inferred as `int`, so it increases from 10 to 15; `limit` is also `int`, but `final` forbids reassignment. `names` has inferred type `ArrayList<String>` and its reference is `final`, yet calling `add` still mutates the list. `numbers` is inferred as `List<Integer>`; each `number` is a separate `final` variable for each iteration, while `sum` is a regular variable so it accumulates values.
 
-## 4. Những trường hợp suy luận kiểu cần để ý
+## 4. Type inference cases to watch out for
 
-### Kiểu đến từ biểu thức bên phải, không đến từ ý định của người viết
+### The type comes from the right-hand expression, not the author's intent
 
 ~~~java
-var index = 1;          // int, không tự chuyển thành long
+var index = 1;          // int, not automatically converted to long
 var ratio = 1.0;        // double
 var text = "hello";     // String
 
-// index = 2L;          // Lỗi biên dịch: long không gán cho int nếu không chuyển kiểu
+// index = 2L;          // Compile error: long cannot be assigned to int without conversion
 ~~~
 
-Biểu thức bên phải có thể là lời gọi phương thức. Khi đó, trình biên dịch dựa trên **kiểu trả về được khai báo của phương thức** và các quy tắc suy luận generic; nó không đợi đến lúc chạy để đoán kiểu đối tượng.
+The right-hand expression can be a method call. In that case, the compiler relies on the **declared return type of the method** and generic inference rules; it does not wait until runtime to guess the object's type.
 
-### Dùng toán tử diamond `<>` cẩn thận
+### Use the diamond operator `<>` carefully
 
 ~~~java
 var items = new java.util.ArrayList<String>();
-// Kiểu của items: ArrayList<String>
+// Type of items: ArrayList<String>
 
 var unknown = new java.util.ArrayList<>();
-// Kiểu của unknown: ArrayList<Object> trong ngữ cảnh này
+// Type of unknown: ArrayList<Object> in this context
 
 java.util.List<String> names = new java.util.ArrayList<>();
-// Kiểu biến names: List<String>, theo kiểu tường minh bên trái
+// Type of variable names: List<String>, per explicit left-hand type
 ~~~
 
-Khi viết `var unknown = new ArrayList<>();`, không có thông tin kiểu phần tử bên trái để suy luận `String`. Nếu ý định là `String`, hãy viết rõ `new ArrayList<String>()` hoặc dùng kiểu khai báo tường minh. Cũng cần phân biệt kiểu triển khai với kiểu giao diện: `var items = new ArrayList<String>()` cho biến kiểu `ArrayList<String>`; nếu hợp đồng lập trình mong đợi `List<String>`, khai báo `List<String> items = new ArrayList<>();` làm ý định rõ hơn.
+When writing `var unknown = new ArrayList<>();`, there is no element type information on the left to infer `String`. If `String` is intended, write `new ArrayList<String>()` explicitly or use an explicit type declaration. Also distinguish the implementation type from the interface type: `var items = new ArrayList<String>()` yields a variable of type `ArrayList<String>`; if the programming contract expects `List<String>`, declaring `List<String> items = new ArrayList<>();` makes the intent clearer.
 
-### Các khai báo không hợp lệ
+### Invalid declarations
 
-Các dòng sau là **ví dụ lỗi biên dịch có chủ đích**, không ghép vào chương trình chạy:
+The lines below are **intentional compile-error examples**; do not merge them into a runnable program:
 
 ~~~java
-// var missing;                 // Thiếu biểu thức khởi tạo
-// var unknown = null;          // Không thể suy luận kiểu chỉ từ null
-// var data = {1, 2, 3};        // Cần new int[] {1, 2, 3}
-// var a = 1, b = 2;            // Không khai báo nhiều biến bằng một var
-// final var late;              // final var vẫn phải khởi tạo ngay
-// var action = () -> 42;       // Lambda cần kiểu đích (functional interface)
+// var missing;                 // Missing initializer expression
+// var unknown = null;          // Cannot infer type from null alone
+// var data = {1, 2, 3};        // Requires new int[] {1, 2, 3}
+// var a = 1, b = 2;            // Cannot declare multiple variables with one var
+// final var late;              // final var must still be initialized immediately
+// var action = () -> 42;       // Lambda needs a target type (functional interface)
 ~~~
 
-Với mảng, cách đúng là `var data = new int[] {1, 2, 3};`. Với lambda, có thể viết `java.util.function.Supplier<Integer> action = () -> 42;` để cung cấp kiểu đích. Các hạn chế này vẫn có ý nghĩa trong Java hiện đại.
+For arrays, the correct form is `var data = new int[] {1, 2, 3};`. For lambdas, you can write `java.util.function.Supplier<Integer> action = () -> 42;` to provide a target type. These restrictions remain relevant in modern Java.
 
-## 5. `var` trong lambda và quy tắc `effectively final`
+## 5. `var` in lambdas and the `effectively final` rule
 
-Từ **Java 11**, tham số lambda được phép khai báo bằng `var` nếu lambda có kiểu đích phù hợp. Khi viết kiểu `var` tường minh cho các tham số, phải dùng `var` nhất quán cho **tất cả** tham số của lambda; không trộn `(var a, b)`.
+Since **Java 11**, lambda parameters can be declared with `var` if the lambda has an appropriate target type. When writing explicit `var` types for parameters, `var` must be used consistently for **all** parameters of the lambda; do not mix `(var a, b)`.
 
 ~~~java
-// Đoạn minh họa Java 11+; đặt trong phương thức và import BiFunction.
+// Java 11+ illustrative snippet; place in a method and import BiFunction.
 java.util.function.BiFunction<String, String, String> join =
         (var first, var second) -> first + " " + second;
 
 System.out.println(join.apply("Xin", "chào")); // Xin chào
 ~~~
 
-`final` cũng liên quan đến lambda theo một quy tắc quan trọng: biến cục bộ được lambda sử dụng từ phạm vi bên ngoài phải là **final hoặc effectively final**. *Effectively final* nghĩa là biến không mang từ khóa `final` nhưng trên thực tế không bị gán lại sau lần khởi tạo.
+`final` also relates to lambdas through an important rule: a local variable captured by a lambda from an enclosing scope must be **final or effectively final**. *Effectively final* means the variable does not carry the `final` keyword, yet in practice is never reassigned after initialization.
 
 ~~~java
-// Đoạn minh họa; đặt trong phương thức.
+// Illustrative snippet; place in a method.
 var prefix = "Chào ";
 java.util.List.of("An", "Bình")
         .forEach(name -> System.out.println(prefix + name));
 
-// prefix = "Xin chào "; // Nếu thêm phép gán này, đoạn lambda không biên dịch
+// prefix = "Xin chào "; // Adding this assignment causes the lambda to fail compilation
 ~~~
 
-Nếu muốn thể hiện cam kết đó ngay trong mã, hãy viết `final var prefix = "Chào ";`. Dù là `var` hay `final var`, lambda không làm kiểu của `prefix` thay đổi.
+If you want to express that guarantee directly in code, write `final var prefix = "Chào ";`. Whether `var` or `final var`, the lambda does not alter the type of `prefix`.
 
-## 6. Khi nào nên dùng kiểu tường minh, `var` hoặc `final var`?
+## 6. When to use an explicit type, `var`, or `final var`?
 
-| Tình huống | Lựa chọn gợi ý | Lý do |
+| Situation | Suggested choice | Reason |
 | --- | --- | --- |
-| Biểu thức khởi tạo đã nêu rõ kiểu, tên biến có ý nghĩa | `var service = new PaymentService();` | Tránh lặp tên kiểu khi mục đích rõ |
-| Biến cục bộ không cần gán lại | `final var timeout = Duration.ofSeconds(5);` | Ngắn gọn và ràng buộc phép gán |
-| Muốn lập trình theo giao diện trừu tượng | `List<String> users = new ArrayList<>();` | Giữ rõ hợp đồng `List<String>` |
-| Biểu thức trả về phức tạp, kiểu suy luận khó đoán | Kiểu tường minh | Người đọc thấy được ý định mà không cần lần theo API |
-| Field, chữ ký phương thức, tham số thông thường | Kiểu tường minh | `var` không hợp lệ ở các vị trí này |
-| Giá trị có thể thay đổi qua các bước tính toán | `var total = 0;` hoặc `int total = 0;` | Không nên dùng `final` nếu cần gán lại |
+| Initializer clearly states the type, meaningful variable name | `var service = new PaymentService();` | Avoids repeating the type name when the purpose is clear |
+| Local variable that does not need reassignment | `final var timeout = Duration.ofSeconds(5);` | Concise and enforces the assignment constraint |
+| Wanting to program to an abstract interface | `List<String> users = new ArrayList<>();` | Preserves a clear `List<String>` contract |
+| Complex return expression, hard-to-guess inferred type | Explicit type | Readers see the intent without tracing the API |
+| Field, method signature, regular parameter | Explicit type | `var` is invalid in these positions |
+| Value may change across computation steps | `var total = 0;` or `int total = 0;` | Do not use `final` if reassignment is needed |
 
-Đừng chọn `var` chỉ để làm mã ngắn hơn: **khả năng đọc được kiểu và ý nghĩa biến quan trọng hơn số ký tự tiết kiệm**. `final var` có ích khi bạn thực sự muốn cố định phép gán; đừng dùng nó như một lời hứa rằng toàn bộ đối tượng bất biến.
+Do not choose `var` merely to shorten code: **readability of the variable's type and meaning matters more than characters saved**. `final var` is helpful when you genuinely want to lock reassignment; do not use it as a promise that the entire object is immutable.
 
-## 7. Tự kiểm tra nhanh
+## 7. Quick self-check
 
-Xét các khai báo sau, hãy xác định kiểu của biến và khả năng gán lại:
+Consider the following declarations and determine each variable's type and reassignability:
 
 ~~~java
 var a = 100L;
@@ -237,11 +237,11 @@ var c = new java.util.ArrayList<Integer>();
 final var d = new int[] {2, 4};
 ~~~
 
-Đáp án:
+Answers:
 
-1. `a` có kiểu `long`, được phép gán lại bằng giá trị tương thích `long`.
-2. `b` có kiểu `String`, không thể gán lại. Bản thân `String` cũng là kiểu đối tượng bất biến.
-3. `c` có kiểu `ArrayList<Integer>`; có thể gán lại tham chiếu và thêm/xóa phần tử nếu API cho phép.
-4. `d` có kiểu `int[]`; không thể gán lại tham chiếu, nhưng có thể sửa phần tử như `d[0] = 8;`.
+1. `a` has type `long`, and can be reassigned a `long`-compatible value.
+2. `b` has type `String`, and cannot be reassigned. `String` itself is also an immutable object type.
+3. `c` has type `ArrayList<Integer>`; the reference can be reassigned and elements can be added/removed if the API allows.
+4. `d` has type `int[]`; the reference cannot be reassigned, yet elements can be modified such as `d[0] = 8;`.
 
-Ghi nhớ: **`var` quyết định cách khai báo kiểu tĩnh; `final` quyết định có được gán lại biến hay không.** Kết hợp hai từ này không thay đổi quy tắc kiểu của Java và không tự tạo bất biến cho đối tượng.
+Takeaway: **`var` governs how the static type is declared; `final` governs whether the variable can be reassigned.** Combining these two words does not alter Java's typing rules and does not automatically make an object immutable.

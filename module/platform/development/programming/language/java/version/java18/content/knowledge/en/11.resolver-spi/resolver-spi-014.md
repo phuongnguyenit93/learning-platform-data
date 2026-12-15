@@ -1,92 +1,92 @@
-# ServiceLoader và system class loader: phạm vi provider được InetAddress phát hiện
+# ServiceLoader and the System Class Loader: Scope of Providers Discovered by InetAddress
 
-## 1. Vấn đề thực tế
+## 1. Real-World Problem
 
-Một ứng dụng có thể nạp các thư viện bằng nhiều class loader: class loader của ứng dụng, class loader của plugin, hoặc class loader do framework tạo. Nếu một plugin mang theo implementation của `InetAddressResolverProvider`, liệu `InetAddress.getByName(...)` có tự động dùng implementation ấy?
+An application may load libraries using multiple class loaders: the application class loader, a plugin class loader, or a framework-created class loader. If a plugin brings along an `InetAddressResolverProvider` implementation, will `InetAddress.getByName(...)` automatically use that implementation?
 
-**Không nhất thiết.** Từ Java 18, API `java.net.InetAddress` có cơ chế mở rộng việc phân giải tên và địa chỉ IP qua `java.net.spi.InetAddressResolverProvider`. Cơ chế phát hiện provider của `InetAddress` dựa vào `ServiceLoader` với **system class loader**. Vì vậy, điều quyết định là provider có được tìm thấy trong phạm vi nạp dịch vụ đó hay không; việc một class loader riêng có thể tự nạp lớp provider chưa đủ.
+**Not necessarily.** Since Java 18, the `java.net.InetAddress` API provides an extension mechanism for resolving hostnames and IP addresses via `java.net.spi.InetAddressResolverProvider`. `InetAddress`'s provider discovery mechanism relies on `ServiceLoader` with the **system class loader**. Therefore, what decides discovery is whether the provider is visible within that service-loading scope; having a private class loader able to load the provider class on its own is not enough.
 
-Bài học tập trung vào hợp đồng API này trên các JDK hiện đại, đặc biệt là phạm vi tìm kiếm, cách đăng ký và cách xác minh provider được dùng.
+This lesson focuses on this API contract on modern JDKs, specifically the search scope, how to register, and how to verify which provider is used.
 
-## 2. Ba thành phần cần phân biệt
+## 2. Three Components to Distinguish
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `InetAddress` | API mà mã ứng dụng gọi để phân giải tên máy thành địa chỉ IP và thực hiện các thao tác liên quan đến tra cứu ngược. |
-| `InetAddressResolverProvider` | Điểm mở rộng (SPI): cung cấp một `InetAddressResolver` để `InetAddress` sử dụng. |
-| `ServiceLoader` | Cơ chế Java tìm implementation đã đăng ký dưới dạng service provider, dựa trên class loader và cấu hình module/class path tương ứng. |
+| `InetAddress` | The API application code calls to resolve hostnames to IP addresses and perform reverse-lookup-related operations. |
+| `InetAddressResolverProvider` | Extension point (SPI): supplies an `InetAddressResolver` for `InetAddress` to use. |
+| `ServiceLoader` | Java's mechanism for finding implementations registered as service providers, based on the corresponding class loader and module/classpath configuration. |
 
-Trong API này, `InetAddressResolver` định nghĩa hai thao tác chính:
+In this API, `InetAddressResolver` defines two primary operations:
 
-- `lookupByName(String host, InetAddressResolver.LookupPolicy lookupPolicy)` trả về luồng địa chỉ IP phù hợp với chính sách tra cứu.
-- `lookupByAddress(byte[] addr)` thực hiện tra cứu ngược từ địa chỉ IP sang tên máy; có thể ném `UnknownHostException` khi không giải được.
+- `lookupByName(String host, InetAddressResolver.LookupPolicy lookupPolicy)` returns a stream of IP addresses matching the lookup policy.
+- `lookupByAddress(byte[] addr)` performs a reverse lookup from an IP address to a hostname; may throw `UnknownHostException` when unresolvable.
 
-`InetAddressResolverProvider` cung cấp `name()` và `get(Configuration)`. Thông qua `Configuration.builtinResolver()`, provider có thể lấy resolver tích hợp của JDK để ủy quyền các truy vấn mà nó không tự xử lý.
+`InetAddressResolverProvider` supplies `name()` and `get(Configuration)`. Through `Configuration.builtinResolver()`, the provider can obtain the JDK's built-in resolver to delegate queries it does not handle itself.
 
-Điểm quan trọng: đây là **resolver dùng chung ở cấp JVM** cho `InetAddress`, không phải một resolver được chọn riêng cho từng đối tượng `InetAddress`, từng thread hoặc từng class loader gọi API.
+Key point: this is a **JVM-wide shared resolver** for `InetAddress`, not a resolver chosen separately per `InetAddress` instance, per thread, or per calling class loader.
 
-## 3. System class loader giới hạn phạm vi phát hiện như thế nào?
+## 3. How Does the System Class Loader Bound the Discovery Scope?
 
-Trong nhiều ứng dụng thông thường, system class loader là class loader nạp các lớp của ứng dụng ở class path. Có thể xem nó bằng:
+In many typical applications, the system class loader is the class loader that loads application classes on the classpath. You can inspect it with:
 
 ~~~java
 ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
 System.out.println(systemLoader);
 ~~~
 
-JVM không bắt buộc mọi môi trường phải có cùng tên/lớp implementation của system class loader. Hãy dựa vào `ClassLoader.getSystemClassLoader()` thay vì giả định nó luôn là một lớp cụ thể.
+The JVM does not require every environment to have the same name or implementation class for the system class loader. Rely on `ClassLoader.getSystemClassLoader()` rather than assuming it is always a specific concrete class.
 
-Cần tách biệt hai cách sử dụng `ServiceLoader`:
+Two ways of invoking `ServiceLoader` must be kept separate:
 
 ~~~java
 import java.net.spi.InetAddressResolverProvider;
 import java.util.ServiceLoader;
 
-// Lời gọi tiện ích thông thường: sử dụng thread context class loader.
+// Typical convenience call: uses the thread context class loader.
 var byContextLoader = ServiceLoader.load(InetAddressResolverProvider.class);
 
-// Phạm vi class loader dùng để tìm provider cho InetAddress.
+// Class loader scope used to locate providers for InetAddress.
 var bySystemLoader = ServiceLoader.load(
         InetAddressResolverProvider.class,
         ClassLoader.getSystemClassLoader());
 ~~~
 
-Lời gọi `ServiceLoader.load(Service.class)` thường dùng **thread context class loader (TCCL)** của thread hiện tại. Nhưng `InetAddress` không dựa vào việc ứng dụng đổi TCCL để chọn resolver hệ thống. Nếu TCCL nhìn thấy provider còn system class loader không nhìn thấy, một phép liệt kê `ServiceLoader` từ TCCL có thể thành công trong khi `InetAddress` vẫn không dùng provider đó.
+Calling `ServiceLoader.load(Service.class)` typically uses the current thread's **thread context class loader (TCCL)**. However, `InetAddress` does not rely on an application changing the TCCL to select the system resolver. If the TCCL sees the provider while the system class loader does not, a `ServiceLoader` enumeration via TCCL can succeed while `InetAddress` still does not use that provider.
 
-### Những trường hợp thường gặp
+### Common Scenarios
 
-| Vị trí/cách đóng gói provider | Kết quả cần hiểu |
+| Provider Location / Packaging | Outcome to Understand |
 | --- | --- |
-| JAR trên application class path, có khai báo `META-INF/services` chính xác | Provider có thể được phát hiện qua system class loader. |
-| Named module đã được resolve, có `provides ... with ...` và nằm trong phạm vi nạp dịch vụ phù hợp | Provider có thể được phát hiện qua cơ chế service của hệ module. |
-| JAR chỉ nằm trong custom child class loader, không hiện diện với system class loader | Không tự động trở thành provider của `InetAddress`. |
-| Chỉ đặt TCCL trỏ tới custom class loader | Không đủ để thay resolver hệ thống mà `InetAddress` sử dụng. |
-| Tự gọi `ServiceLoader.load(..., childLoader)` trong mã plugin | Chỉ chứng minh **lời gọi ServiceLoader ấy** thấy provider; không phải bằng chứng `InetAddress` đã chọn nó. |
-| Nhiều provider cùng được phát hiện | Chỉ provider đầu tiên được phát hiện được dùng; không nên dựa vào thứ tự để thiết kế hệ thống. |
+| JAR on the application classpath with an accurate `META-INF/services` declaration | Provider can be discovered via the system class loader. |
+| Resolved named module with `provides ... with ...` in the appropriate service-loading scope | Provider can be discovered via the module system's service mechanism. |
+| JAR only inside a custom child class loader, not visible to the system class loader | Does not automatically become the provider for `InetAddress`. |
+| Only setting TCCL to point to a custom class loader | Insufficient to replace the system resolver used by `InetAddress`. |
+| Calling `ServiceLoader.load(..., childLoader)` inside plugin code | Only proves **that ServiceLoader call** sees the provider; not proof `InetAddress` selected it. |
+| Multiple providers discovered simultaneously | Only the first discovered provider is used; do not rely on ordering to design the system. |
 
-Với hệ module, **có JAR trên module path** chưa đồng nghĩa module đó đã được resolve trong cấu hình chạy. Cũng không nên giả định module được tạo trong một `ModuleLayer` riêng, hoặc thư viện trong class loader của application server, sẽ tự được chọn làm resolver của `InetAddress`.
+With the module system, **having a JAR on the module path** does not mean that module has been resolved in the runtime configuration. Nor should you assume a module created in a separate `ModuleLayer`, or a library in an application server's class loader, will automatically be selected as `InetAddress`'s resolver.
 
-Sơ đồ luồng khái quát:
+High-level flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Mã ứng dụng gọi InetAddress"] --> B["Resolver hệ thống của JVM"]
-    B --> C["ServiceLoader phát hiện provider trong phạm vi system class loader"]
-    C --> D{"Tìm thấy provider?"}
-    D -->|Có| E["Chọn provider được phát hiện đầu tiên"]
-    D -->|Không| F["Dùng resolver tích hợp của JDK"]
-    E --> G["Provider tạo InetAddressResolver"]
-    G --> H["Thực hiện tra cứu tên / địa chỉ"]
+    A["Application code calls InetAddress"] --> B["JVM system resolver"]
+    B --> C["ServiceLoader discovers providers in system class loader scope"]
+    C --> D{"Provider found?"}
+    D -->|Yes| E["Select the first discovered provider"]
+    D -->|No| F["Use the JDK built-in resolver"]
+    E --> G["Provider creates InetAddressResolver"]
+    G --> H["Perform name / address lookup"]
     F --> H
 ~~~
 
-Sơ đồ mô tả **quyết định khởi tạo resolver hệ thống**; không có nghĩa mỗi lần gọi `getByName` đều chạy lại `ServiceLoader`.
+The diagram depicts **the system resolver initialization decision**; it does not mean every `getByName` call re-runs `ServiceLoader`.
 
-## 4. Ví dụ provider ủy quyền cho resolver tích hợp
+## 4. Example Provider Delegating to the Built-in Resolver
 
-Để quan sát luồng mà không viết một DNS resolver mới, ta tạo một provider ghi log rồi ủy quyền cho resolver tích hợp. Các API dùng trong ví dụ là API công khai từ Java 18 và còn có ý nghĩa trên JDK hiện đại.
+To observe the flow without writing a new DNS resolver, we create a provider that logs and delegates to the built-in resolver. The APIs used in the example have been public since Java 18 and remain relevant on modern JDKs.
 
-Tệp `src/main/java/demo/dns/TracingResolverProvider.java`:
+File `src/main/java/demo/dns/TracingResolverProvider.java`:
 
 ~~~java
 package demo.dns;
@@ -134,31 +134,31 @@ public final class TracingResolverProvider extends InetAddressResolverProvider {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `TracingResolverProvider` là implementation của SPI và có constructor công khai không tham số để `ServiceLoader` có thể khởi tạo.
-2. `name()` trả về tên của provider; việc ghi tên ở đây **không thay thế** cơ chế đăng ký service.
-3. `get(Configuration)` dùng `builtinResolver()` để lấy resolver tích hợp, tạo một `InetAddressResolver` có hành vi rõ ràng.
-4. Phương thức `lookupByName` chuyển nguyên `lookupPolicy` đến delegate, tránh tự ý bỏ qua các yêu cầu về IPv4/IPv6 và thứ tự ưu tiên.
-5. Phương thức `lookupByAddress` cũng ủy quyền, giữ đầy đủ cả chiều tra cứu ngược.
+1. `TracingResolverProvider` is an SPI implementation and has a public no-argument constructor so `ServiceLoader` can instantiate it.
+2. `name()` returns the provider's name; setting a name here **does not replace** the service registration mechanism.
+3. `get(Configuration)` uses `builtinResolver()` to obtain the built-in resolver, constructing an `InetAddressResolver` with clear behavior.
+4. `lookupByName` forwards `lookupPolicy` unchanged to the delegate, avoiding arbitrarily dropping IPv4/IPv6 requirements or ordering preferences.
+5. `lookupByAddress` also delegates, keeping reverse lookup coverage intact.
 
-**Không gọi `InetAddress.getByName(...)` từ chính implementation của `lookupByName(...)` để «ủy quyền».** Khi resolver tùy chỉnh đã được kích hoạt, cách gọi đó có thể dẫn đến việc đi lại qua chính resolver và gây đệ quy. Hãy sử dụng `configuration.builtinResolver()` khi mục đích là dựa trên resolver tích hợp.
+**Do not call `InetAddress.getByName(...)` from inside the `lookupByName(...)` implementation itself to "delegate".** Once the custom resolver is active, that call can route back through the resolver itself and cause recursion. Use `configuration.builtinResolver()` when the goal is to build on the built-in resolver.
 
-Đây là ví dụ phục vụ học tập: ghi log trên đường tra cứu có thể làm lộ tên máy được truy vấn. Khi triển khai thực tế, cần quản lý dữ liệu log và bảo đảm implementation sử dụng an toàn từ nhiều thread.
+This is a learning example: logging on the lookup path can expose queried hostnames. In production deployments, manage log data carefully and ensure the implementation is safe for concurrent use by multiple threads.
 
-## 5. Đăng ký provider trên class path
+## 5. Registering a Provider on the Classpath
 
-Khi provider là một thư viện thông thường, tạo tệp service descriptor trong resources:
+When the provider is a standard library, create the service descriptor file in resources:
 
 `src/main/resources/META-INF/services/java.net.spi.InetAddressResolverProvider`
 
-Nội dung tệp chỉ gồm tên đầy đủ của lớp provider:
+The file content consists solely of the fully qualified provider class name:
 
 ~~~text
 demo.dns.TracingResolverProvider
 ~~~
 
-Khi đóng gói JAR, bảo đảm đường dẫn chính xác là:
+When packaging the JAR, ensure the exact layout is:
 
 ~~~text
 tracing-resolver.jar
@@ -167,9 +167,9 @@ tracing-resolver.jar
 └── META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-Tên service descriptor phải là **tên đầy đủ của interface SPI**; nội dung phải trỏ đúng lớp provider. Provider và descriptor phải nằm trong phần mà system class loader tìm được khi chạy chương trình.
+The service descriptor filename must be the **fully qualified name of the SPI interface**; its content must point to the exact provider class. Both the provider and descriptor must reside where the system class loader can find them when running the program.
 
-Ví dụ ứng dụng kiểm tra:
+Verification application example:
 
 ~~~java
 package demo.app;
@@ -185,29 +185,29 @@ public final class Main {
 }
 ~~~
 
-Nếu `app.jar` chứa ứng dụng và `tracing-resolver.jar` chứa provider đã đóng gói đúng, có thể chạy theo dạng:
+If `app.jar` contains the application and `tracing-resolver.jar` contains the properly packaged provider, you can run it as:
 
 ~~~bash
-# macOS / Linux: dấu ':' phân cách các mục class path
+# macOS / Linux: ':' separates classpath entries
 java -cp "app.jar:tracing-resolver.jar" demo.app.Main
 ~~~
 
 ~~~powershell
-# Windows: dấu ';' phân cách các mục class path
+# Windows: ';' separates classpath entries
 java -cp "app.jar;tracing-resolver.jar" demo.app.Main
 ~~~
 
-Khi `InetAddress` thực sự gọi resolver và truy vấn chưa được đáp ứng từ cache, đầu ra lỗi chuẩn có thể có dòng tương tự:
+When `InetAddress` actually calls the resolver and the query is not yet satisfied from cache, standard error output may include a line like:
 
 ~~~text
 [resolver] lookupByName: localhost
 ~~~
 
-Không dùng một dòng log đơn lẻ làm tiêu chí duy nhất để kết luận: JVM có thể đã thực hiện truy vấn trước khi vào `main`, và kết quả `InetAddress` có thể được cache. Nên chạy bằng **JVM mới** cho từng phép thử và đối chiếu với phép liệt kê provider ở phần chẩn đoán.
+Do not use a single log line as the sole criterion for conclusions: the JVM may have performed a query before entering `main`, and `InetAddress` results may be cached. Run each test in a **fresh JVM** and cross-check with the diagnostic provider listing.
 
-## 6. Đăng ký bằng named module
+## 6. Registering via a Named Module
 
-Với Java Platform Module System, service provider được khai báo trong `module-info.java` của **module provider**:
+With the Java Platform Module System, the service provider is declared in the **provider module's** `module-info.java`:
 
 ~~~java
 module demo.resolver {
@@ -216,36 +216,36 @@ module demo.resolver {
 }
 ~~~
 
-Một module tiêu thụ `InetAddress` không cần thêm `uses` chỉ để gọi `InetAddress.getByName(...)`. Chính cơ chế nội bộ của JDK sử dụng service này. Nếu ứng dụng **trực tiếp** gọi `ServiceLoader.load(InetAddressResolverProvider.class)` từ một named module riêng, module trực tiếp gọi `ServiceLoader` cần khai báo `uses` theo quy tắc JPMS.
+A module that consumes `InetAddress` does not need `uses` merely to call `InetAddress.getByName(...)`. The JDK's internal mechanism uses this service. If an application **directly** calls `ServiceLoader.load(InetAddressResolverProvider.class)` from a separate named module, the module directly calling `ServiceLoader` must declare `uses` per JPMS rules.
 
-Khi chạy, bảo đảm module provider đã được resolve, chẳng hạn với module provider nằm trong thư mục `mods`:
+When running, ensure the provider module is resolved, for example with the provider module located in the `mods` directory:
 
 ~~~bash
 java --module-path mods --add-modules demo.resolver \
      -cp app.jar demo.app.Main
 ~~~
 
-Lệnh trên minh họa cách bổ sung provider module vào cấu hình khởi động. Thư mục `mods` phải chứa artifact module đã biên dịch đúng; layout cụ thể còn phụ thuộc cách build. Đối với named module khai báo `provides`, không cần đồng thời tạo `META-INF/services` để thay thế cho khai báo trong `module-info.java`.
+The command above illustrates adding the provider module to the startup configuration. The `mods` directory must contain the properly compiled module artifact; exact layout depends on your build. For a named module declaring `provides`, you do not need to also create `META-INF/services` to substitute for `module-info.java`.
 
-**Lưu ý:** Nếu `demo.resolver` chỉ là module có mặt trên module path nhưng chưa được resolve, đừng mặc định `InetAddress` sẽ phát hiện nó. Tương tự, chỉ tạo module layer mới khi ứng dụng đã chạy không tự động thay provider được chọn trước đó.
+**Note:** If `demo.resolver` is merely present on the module path without being resolved, do not assume `InetAddress` will discover it. Likewise, creating a new module layer after the application has already started will not automatically swap a previously selected provider.
 
-## 7. Thời điểm lựa chọn và ảnh hưởng của nhiều provider
+## 7. Selection Timing and the Impact of Multiple Providers
 
-Khi `InetAddress` thiết lập resolver dùng chung, JDK tìm các provider theo cơ chế nêu trên. Nếu không có provider hợp lệ nào được phát hiện, resolver tích hợp được sử dụng. Nếu nhiều provider hiện diện, **provider được phát hiện đầu tiên** là provider được chọn. Thứ tự phát hiện không phải hợp đồng cấu hình ưu tiên ổn định giữa các cách đóng gói và môi trường chạy.
+When `InetAddress` establishes the shared resolver, the JDK searches for providers using the mechanism described above. If no valid provider is discovered, the built-in resolver is used. If multiple providers are present, **the first discovered provider** is selected. Discovery order is not a stable priority configuration contract across packaging methods and runtime environments.
 
-Các hệ quả thực hành:
+Practical consequences:
 
-- Đăng ký một provider chủ đích cho mỗi cấu hình chạy, thay vì phụ thuộc vào thứ tự các JAR hoặc module.
-- Hoàn tất việc đóng gói và cấu hình provider trước khi JVM bắt đầu thực hiện phân giải tên. Đổi TCCL hoặc thêm JAR vào class loader riêng sau khi resolver đã được chọn sẽ không thay thế resolver đang dùng.
-- Không giả định có thể chọn resolver khác nhau cho từng tenant, plugin hoặc thread bằng cách chuyển context class loader.
-- Khi thử thay đổi provider, khởi động một tiến trình JVM mới để phép đo phản ánh cấu hình mới.
-- Nếu provider có lỗi đăng ký, lỗi khởi tạo hoặc lỗi khi thực hiện tra cứu, phải điều tra lỗi đó; không giả định JDK luôn bỏ qua lỗi và âm thầm dùng provider kế tiếp.
+- Register a single intentional provider per runtime configuration rather than relying on JAR or module ordering.
+- Finish packaging and configuring the provider before the JVM begins performing name resolution. Changing the TCCL or adding a JAR to a custom class loader after the resolver has been selected will not replace the active resolver.
+- Do not assume you can pick different resolvers per tenant, plugin, or thread by switching the context class loader.
+- When testing provider changes, launch a fresh JVM process so measurements reflect the new configuration.
+- If a provider has registration errors, initialization errors, or lookup errors, investigate those errors; do not assume the JDK always ignores errors and silently moves to the next provider.
 
-Resolver do provider cung cấp có thể phục vụ nhiều lời gọi cùng lúc. Khi triển khai sản phẩm, cân nhắc thread safety, chính sách IPv4/IPv6, cache của `InetAddress`, lỗi `UnknownHostException` và tính nhất quán giữa tra cứu thuận/ngược.
+A resolver supplied by a provider may serve multiple concurrent calls. In production implementations, consider thread safety, IPv4/IPv6 policy, `InetAddress` caching, `UnknownHostException` errors, and consistency between forward and reverse lookups.
 
-## 8. Kiểm tra đúng phạm vi thay vì chỉ kiểm tra có class
+## 8. Checking the Right Scope Instead of Only Checking Class Presence
 
-Đoạn mã sau là bước chẩn đoán đơn giản để **liệt kê** những provider mà `ServiceLoader` nhìn thấy qua system class loader:
+The following snippet is a simple diagnostic step to **list** the providers `ServiceLoader` sees through the system class loader:
 
 ~~~java
 import java.net.spi.InetAddressResolverProvider;
@@ -264,50 +264,50 @@ public final class ProviderDiagnostics {
 }
 ~~~
 
-`provider.type()` cho phép quan sát lớp implementation mà không phải tự gọi `provider.get()`. Phép liệt kê giúp xác định lỗi **discovery**, nhưng chưa chứng minh toàn bộ quá trình tạo resolver và tra cứu đều thành công. Để kiểm tra end-to-end, chạy trong JVM mới và thực hiện một truy vấn qua `InetAddress`.
+`provider.type()` lets you inspect the implementation class without calling `provider.get()` yourself. Enumeration helps catch **discovery** errors, though it does not yet prove the entire resolver creation and lookup path succeeds. To test end-to-end, run in a fresh JVM and execute a query via `InetAddress`.
 
-Trường hợp khó hiểu thường gặp là:
+A commonly confusing case is:
 
 ~~~java
 Thread.currentThread().setContextClassLoader(pluginClassLoader);
 
-// Có thể tìm thấy provider vì dùng TCCL:
+// May find the provider because it uses TCCL:
 ServiceLoader.load(InetAddressResolverProvider.class);
 
-// Không đồng nghĩa InetAddress sẽ chọn provider trong pluginClassLoader:
+// Does not mean InetAddress will select the provider inside pluginClassLoader:
 InetAddress.getByName("example.com");
 ~~~
 
-Ví dụ trên chỉ minh họa sự khác biệt về **phạm vi class loader**. `pluginClassLoader` là một class loader riêng do ứng dụng tạo; mẫu mã này không phải cách cài resolver hệ thống.
+The snippet above only illustrates the difference in **class loader scope**. `pluginClassLoader` is a custom class loader created by the application; this code pattern is not how you install the system resolver.
 
-### Quy trình chẩn đoán
+### Diagnostic Workflow
 
-| Triệu chứng | Nơi cần kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Lớp provider có trong JAR nhưng phép liệt kê qua system loader rỗng | Kiểm tra `META-INF/services`, tên lớp đầy đủ, class path thực tế hoặc trạng thái resolve của named module. |
-| Tự gọi `ServiceLoader` bằng TCCL thấy provider, nhưng system loader không thấy | Provider chỉ nằm trong phạm vi của class loader riêng; kiểm tra mô hình đóng gói/nạp JAR. |
-| Nhìn thấy nhiều provider | Loại bỏ đăng ký ngoài ý muốn; bảo đảm cấu hình chỉ có provider cần dùng. |
-| Provider được liệt kê nhưng không thấy log phân giải tên | Xác minh provider tạo resolver thành công, truy vấn có đi qua API cần kiểm tra, thời điểm khởi tạo và cache; thử JVM mới. |
-| Chỉ gặp lỗi ở packaged application hoặc framework | Kiểm tra cách framework nạp nested JAR, module và class loader. Đừng suy luận từ kết quả chạy trong IDE. |
+| Provider class is in the JAR, yet system-loader enumeration is empty | Check `META-INF/services`, fully qualified class name, actual classpath, or resolved state of the named module. |
+| Calling `ServiceLoader` via TCCL finds the provider, yet the system loader does not | The provider sits only inside a private class loader's scope; check packaging/JAR loading model. |
+| Multiple providers visible | Remove unintended registrations; ensure configuration includes only the desired provider. |
+| Provider is listed, yet no name-resolution logs appear | Verify the provider creates the resolver successfully, queries pass through the expected API, check initialization timing and cache; try a fresh JVM. |
+| Fails only in a packaged application or framework | Inspect how the framework loads nested JARs, modules, and class loaders. Do not extrapolate from IDE runs. |
 
-## 9. Bài thực hành tự kiểm chứng
+## 9. Self-Verification Lab
 
-Thực hiện theo ba cấu hình độc lập, mỗi lần một JVM mới:
+Run three independent configurations, each in a fresh JVM:
 
-1. **Không nạp provider:** chạy ứng dụng chỉ với `app.jar`. Quan sát kết quả `InetAddress.getAllByName("localhost")`, đây là đường dùng resolver tích hợp trong cấu hình không có provider.
-2. **Nạp qua system class loader:** bổ sung `tracing-resolver.jar` vào class path hoặc resolve module provider qua JPMS. Liệt kê provider bằng `ProviderDiagnostics`, sau đó chạy thử truy vấn và quan sát log.
-3. **Chỉ nạp qua class loader riêng:** bỏ provider khỏi class path/module configuration của hệ thống, đặt nó trong plugin loader, rồi so sánh phép liệt kê qua TCCL với phép liệt kê qua system class loader. Quan sát vì sao thấy service trong plugin chưa đủ để thay resolver hệ thống.
+1. **Without loading the provider:** run the application with only `app.jar`. Observe the output of `InetAddress.getAllByName("localhost")`; this is the path using the built-in resolver when no provider is configured.
+2. **Loading via system class loader:** add `tracing-resolver.jar` to the classpath or resolve the provider module via JPMS. List providers with `ProviderDiagnostics`, then run a test query and observe the logs.
+3. **Loading only via a private class loader:** remove the provider from the system classpath/module configuration, place it in a plugin loader, and compare enumeration via TCCL against enumeration via the system class loader. Observe why seeing a service in a plugin is insufficient to replace the system resolver.
 
-Khi thực hiện, tự trả lời các câu hỏi:
+While doing this, answer these questions yourself:
 
-- `ServiceLoader.load(Service.class)` khác `ServiceLoader.load(Service.class, ClassLoader.getSystemClassLoader())` ở điểm nào?
-- Vì sao `Class.forName` nạp được lớp provider vẫn chưa chứng minh `InetAddress` sẽ dùng nó?
-- Với named module, vì sao có artifact trên module path chưa chắc đủ?
-- Vì sao một phép thử provider nên khởi động JVM mới?
-- Vì sao dùng `configuration.builtinResolver()` an toàn hơn việc gọi ngược `InetAddress.getByName` từ trong resolver tùy chỉnh?
+- How does `ServiceLoader.load(Service.class)` differ from `ServiceLoader.load(Service.class, ClassLoader.getSystemClassLoader())`?
+- Why does successfully loading the provider class with `Class.forName` still not prove `InetAddress` will use it?
+- For named modules, why is merely having the artifact on the module path not necessarily enough?
+- Why should a provider test start a fresh JVM?
+- Why is using `configuration.builtinResolver()` safer than calling `InetAddress.getByName` back from inside a custom resolver?
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-**Phạm vi phát hiện** của `InetAddressResolverProvider` gắn với `ServiceLoader` qua **system class loader**. **Phạm vi sử dụng** của resolver được chọn là cấp JVM. Hai điều đó giải thích phần lớn tình huống provider hoạt động khi nạp trực tiếp nhưng không được `InetAddress` sử dụng trong môi trường plugin, framework hoặc module layer riêng.
+The **discovery scope** of `InetAddressResolverProvider` is bound to `ServiceLoader` via the **system class loader**. The **usage scope** of the selected resolver is JVM-wide. Those two facts explain most cases where a provider works when loaded directly yet is not used by `InetAddress` inside plugins, frameworks, or separate module layers.
 
-Để triển khai đáng tin cậy: khai báo provider theo cơ chế service tương ứng với class path hoặc named module; bảo đảm cấu hình khởi động khiến system class loader có thể tìm thấy provider; chỉ để một provider dự kiến; và kiểm chứng trong JVM mới với cả bước phát hiện lẫn truy vấn thực tế.
+For reliable deployment: declare the provider using the service mechanism matching classpath or named module; ensure startup configuration lets the system class loader find the provider; keep only the single intended provider; and verify in a fresh JVM covering both discovery and actual queries.

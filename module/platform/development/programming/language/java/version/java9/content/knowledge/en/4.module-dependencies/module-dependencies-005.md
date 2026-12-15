@@ -1,41 +1,41 @@
-# Mô-đun gốc và quá trình phân giải đồ thị
+# Root Modules and the Graph Resolution Process
 
-## Mục tiêu
+## Objectives
 
-JPMS không tự động nạp mọi module chỉ vì chúng xuất hiện trên module path. Khi khởi chạy một ứng dụng dạng named module, module system bắt đầu từ một tập **root module** (mô-đun gốc), lần theo các directive `requires` để xác định những module cần có, sau đó kiểm tra và tạo cấu hình module có thể chạy.
+JPMS does not automatically load every module just because it appears on the module path. When launching a named-module application, the module system starts from a set of **root modules**, follows `requires` directives to determine which modules are needed, and then validates and constructs a runnable module configuration.
 
-Quá trình đó được gọi là **module resolution** (phân giải module). Kết quả là một cấu hình gồm các module đã được chọn cùng những quan hệ phụ thuộc cần thiết. Cấu hình này là nền tảng để JVM thiết lập readability và tải lớp trong module layer.
+That process is called **module resolution**. The result is a configuration consisting of the selected modules together with the required dependency relationships. This configuration forms the basis for the JVM to establish readability and load classes in a module layer.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích root module và cách launcher chọn root.
-- Phân biệt module nằm trên module path với module thực sự được phân giải.
-- Mô tả cách module system lần theo `requires` để tạo dependency closure.
-- Hiểu vai trò của `--module`, `--add-modules`, `--limit-modules` và `--module-path`.
-- Phân biệt tập module được phân giải với khả năng đọc giữa các module.
-- Dùng công cụ JDK để quan sát và chẩn đoán module resolution.
+- Explain root modules and how the launcher selects roots.
+- Distinguish modules located on the module path from modules that are actually resolved.
+- Describe how the module system follows `requires` to build the dependency closure.
+- Understand the roles of `--module`, `--add-modules`, `--limit-modules`, and `--module-path`.
+- Distinguish the set of resolved modules from readability between modules.
+- Use JDK tools to observe and diagnose module resolution.
 
-Các ví dụ dùng cú pháp JPMS hiện hành và tương thích JDK 17 trở lên.
+The examples use current JPMS syntax and are compatible with JDK 17 and later.
 
-## 1. Root module là gì?
+## 1. What Is a Root Module?
 
-**Root module** là module được chọn làm điểm bắt đầu khi module system phân giải một cấu hình. Root có thể là module ứng dụng được chỉ định khi khởi chạy hoặc module được thêm rõ ràng bằng tùy chọn launcher.
+A **root module** is a module chosen as a starting point when the module system resolves a configuration. A root can be the application module specified at launch or a module explicitly added via a launcher option.
 
-Ví dụ, lệnh:
+For example, the command:
 
 ~~~bash
 java --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-chỉ định:
+specifies:
 
-- `--module-path mods`: nơi tìm các module ứng dụng.
-- `--module com.example.app/com.example.app.Main`: chạy class Main thuộc module `com.example.app`.
-- `com.example.app` là root module của ứng dụng trong lần khởi chạy này.
+- `--module-path mods`: where to find application modules.
+- `--module com.example.app/com.example.app.Main`: runs class Main belonging to module `com.example.app`.
+- `com.example.app` is the application's root module for this launch.
 
-Root không có nghĩa là module không phụ thuộc vào module khác. Root chỉ là điểm bắt đầu để module system lần theo dependency.
+Being a root does not mean the module does not depend on other modules. A root is simply the starting point for the module system to trace dependencies.
 
-Nếu `com.example.app` khai báo:
+If `com.example.app` declares:
 
 ~~~java
 module com.example.app {
@@ -43,9 +43,9 @@ module com.example.app {
 }
 ~~~
 
-thì `com.example.app` là root, còn `com.example.model` được đưa vào cấu hình do quan hệ `requires`.
+then `com.example.app` is the root, while `com.example.model` is brought into the configuration due to the `requires` relationship.
 
-Đồ thị ban đầu:
+Initial graph:
 
 ~~~text
 Root: com.example.app
@@ -57,21 +57,21 @@ com.example.app ──requires──> com.example.model
                                    java.base
 ~~~
 
-Mọi named module, ngoại trừ `java.base`, có dependency ngầm định đến `java.base`. Vì vậy `java.base` luôn xuất hiện trong cấu hình của ứng dụng modular thông thường.
+Every named module, except `java.base`, has an implicit dependency on `java.base`. Therefore, `java.base` always appears in the configuration of a typical modular application.
 
-## 2. Module path và tập module có thể quan sát
+## 2. Module Path and the Set of Observable Modules
 
-Trước khi lần theo dependency, module system cần xác định những module nào có thể tìm thấy.
+Before tracing dependencies, the module system needs to determine which modules can be found.
 
-Nguồn module thường gặp:
+Common module sources:
 
-- **System modules**: các module thuộc runtime image/JDK hiện tại, ví dụ `java.base`, `java.logging`, `java.sql`.
-- **Application modules**: các modular JAR hoặc thư mục module đã biên dịch được đặt trên `--module-path`.
-- **Upgrade module path**: cơ chế thay thế một số module hệ thống trong các tình huống triển khai đặc thù; ứng dụng thông thường thường chỉ cần module path.
+- **System modules**: modules belonging to the current runtime image/JDK, such as `java.base`, `java.logging`, `java.sql`.
+- **Application modules**: modular JARs or compiled module directories placed on `--module-path`.
+- **Upgrade module path**: a mechanism to replace certain system modules in specialized deployment scenarios; ordinary applications typically only need the module path.
 
-Một module nằm trên module path mới chỉ là module có thể được tìm thấy. Nó chưa chắc đã được đưa vào cấu hình đang chạy.
+A module sitting on the module path is merely a module that can be found. It is not necessarily included in the running configuration.
 
-Ví dụ, thư mục `mods` có ba module:
+For example, the `mods` directory has three modules:
 
 ~~~text
 mods/
@@ -80,13 +80,13 @@ mods/
 └── com.example.audit/
 ~~~
 
-Nếu app chỉ khai báo `requires com.example.model`, module audit không tự động được phân giải chỉ vì nó nằm cạnh hai module còn lại.
+If app only declares `requires com.example.model`, the audit module is not automatically resolved just because it sits next to the other two modules.
 
-Điều này giúp ứng dụng chỉ đưa vào cấu hình những module có liên quan đến root set và dependency của chúng.
+This ensures the application brings into the configuration only the modules relevant to the root set and their dependencies.
 
-### Module descriptor là nguồn khai báo dependency
+### The Module Descriptor Is the Source of Dependency Declarations
 
-Module descriptor nằm trong file `module-info.class`, được biên dịch từ `module-info.java`. Nó khai báo tên module và các directive như:
+The module descriptor resides in `module-info.class`, compiled from `module-info.java`. It declares the module name and directives such as:
 
 ~~~java
 module com.example.app {
@@ -95,42 +95,42 @@ module com.example.app {
 }
 ~~~
 
-Module system dùng descriptor để tìm các dependency theo **tên module**. Tên package, tên class hay tên file JAR không thay thế cho tên module trong directive `requires`.
+The module system uses the descriptor to locate dependencies by **module name**. Package names, class names, or JAR file names do not substitute for the module name in a `requires` directive.
 
-## 3. Quá trình phân giải đồ thị
+## 3. The Graph Resolution Process
 
-Có thể hình dung module resolution qua các bước sau.
+Module resolution can be understood through the following steps.
 
-### Bước 1: Xác định tập module có thể quan sát
+### Step 1: Determine the Set of Observable Modules
 
-Module system tìm các module trong những nguồn được cấu hình, chẳng hạn system modules và application module path. `ModuleFinder` là API chuẩn dùng để tìm module reference từ các nguồn này.
+The module system locates modules in the configured sources, such as system modules and the application module path. `ModuleFinder` is the standard API used to find module references from these sources.
 
-Mỗi tên module phải xác định được một module phù hợp trong tập module có thể quan sát. Nếu dependency bắt buộc không tìm thấy, quá trình phân giải thất bại.
+Each module name must resolve to a matching module within the set of observable modules. If a mandatory dependency cannot be found, resolution fails.
 
-### Bước 2: Chọn root set
+### Step 2: Select the Root Set
 
-Root set là tập module bắt đầu của lần phân giải. Khi chạy named module bằng `--module`, module ứng dụng được chỉ định là root. Tùy chọn `--add-modules` có thể bổ sung thêm root.
+The root set is the starting set of modules for a resolution pass. When running a named module with `--module`, the specified application module is a root. The `--add-modules` option can supplement additional roots.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --module-path mods --add-modules com.example.audit --module com.example.app/com.example.app.Main
 ~~~
 
-Lúc này root set gồm:
+At this point the root set consists of:
 
 ~~~text
 com.example.app
 com.example.audit
 ~~~
 
-Hai module đều được yêu cầu phân giải. Điều đó không tự tạo quan hệ readability giữa chúng: app không đọc audit nếu descriptor của app không khai báo một quan hệ phù hợp.
+Both modules are requested for resolution. That does not automatically create a readability relationship between them: app does not read audit unless app's descriptor declares an appropriate relationship.
 
-### Bước 3: Lần theo các directive `requires`
+### Step 3: Follow `requires` Directives
 
-Với mỗi root, module system đọc module descriptor và tìm những module được yêu cầu. Các module dependency được tìm thấy tiếp tục được kiểm tra descriptor để lần theo dependency của chúng.
+For each root, the module system reads the module descriptor and locates the required modules. The descriptors of the located dependency modules are inspected in turn to follow their dependencies.
 
-Ví dụ:
+Example:
 
 ~~~text
 Root: com.example.app
@@ -141,44 +141,44 @@ com.example.app
                     └── implicit requires java.base
 ~~~
 
-Tập module cần phân giải là closure của root set theo các dependency bắt buộc. Quá trình tiếp tục cho đến khi không còn dependency mới cần bổ sung.
+The set of modules to resolve is the closure of the root set across mandatory dependencies. The process continues until no new dependencies remain to be added.
 
-`requires transitive` cũng là một dependency và module được yêu cầu vẫn phải được phân giải. Modifier `transitive` còn ảnh hưởng đến readability: module đọc module hiện tại cũng đọc dependency được truyền tiếp.
+`requires transitive` is also a dependency, and the requested module must still be resolved. The `transitive` modifier additionally affects readability: modules reading the current module also read the propagated dependency.
 
-### Bước 4: Xử lý dependency tùy chọn và service binding
+### Step 4: Handle Optional Dependencies and Service Binding
 
-Dependency khai báo bằng `requires static` bắt buộc phải có khi biên dịch, nhưng có thể vắng mặt khi chạy. Nếu module tùy chọn không có trong môi trường runtime, việc thiếu nó không tự động làm module resolution thất bại. Code sử dụng phần tích hợp tùy chọn phải được thiết kế để không nạp hoặc gọi class của dependency khi dependency vắng mặt.
+Dependencies declared with `requires static` must be present at compile time, yet may be absent at runtime. If an optional module is absent in the runtime environment, its absence does not automatically cause module resolution to fail. Code using the optional integration must be designed not to load or call classes of the dependency when the dependency is absent.
 
-Service là một cơ chế riêng. Module tiêu thụ service khai báo `uses`; module cung cấp implementation khai báo `provides ... with ...`. Các directive này không giống một cạnh `requires` trực tiếp. API `Configuration.resolveAndBind` có thể mở rộng quá trình phân giải bằng cách tìm và liên kết những module cung cấp service cần thiết. Công cụ `jlink` có tùy chọn `--bind-services` cho mục tiêu tạo runtime image.
+Services are a separate mechanism. A module consuming a service declares `uses`; a module providing an implementation declares `provides ... with ...`. These directives are not like a direct `requires` edge. The `Configuration.resolveAndBind` API can extend resolution by finding and binding modules that provide required services. The `jlink` tool has the `--bind-services` option for the purpose of building runtime images.
 
-### Bước 5: Kiểm tra tính hợp lệ
+### Step 5: Validate the Configuration
 
-Module system kiểm tra cấu hình đã chọn. Một số tình huống có thể làm resolution thất bại:
+The module system checks the selected configuration. Several situations can cause resolution to fail:
 
-- Dependency bắt buộc không tìm thấy.
-- Có module trùng tên trong cấu hình có thể quan sát.
-- Đồ thị dependency tạo chu trình không hợp lệ.
-- Các module đọc cùng lúc những package xung đột theo quy tắc module system.
-- Descriptor hoặc module artifact không hợp lệ.
+- A mandatory dependency is not found.
+- Duplicate module names exist in the observable configuration.
+- The dependency graph forms an invalid cycle.
+- Modules read conflicting packages simultaneously under module system rules.
+- The descriptor or module artifact is invalid.
 
-Khi cấu hình không hợp lệ, JVM không tiếp tục khởi chạy ứng dụng như thể dependency đã được giải quyết.
+When the configuration is invalid, the JVM does not proceed to launch the application as if dependencies were resolved.
 
-### Bước 6: Tạo cấu hình và module layer
+### Step 6: Create the Configuration and Module Layer
 
-Kết quả resolution được biểu diễn bởi `Configuration`. Khi chạy ứng dụng thông thường, launcher sử dụng cấu hình boot để tạo môi trường module cho JVM.
+The resolution result is represented by `Configuration`. When running a normal application, the launcher uses the boot configuration to construct the JVM module environment.
 
-Trong ứng dụng cần plugin hoặc nhóm module được nạp độc lập, API `ModuleLayer` có thể tạo layer mới từ một `Configuration`. Mỗi layer có thể có quan hệ parent với layer khác và có class loader được chọn theo cách định nghĩa layer.
+In applications that need plugins or independently loaded module groups, the `ModuleLayer` API can create new layers from a `Configuration`. Each layer can have parent relationships with other layers and has class loaders chosen according to how the layer is defined.
 
-Tạo custom layer là nhu cầu nâng cao; ứng dụng thông thường không cần tự triển khai module resolution vì Java launcher đã thực hiện bước này.
+Creating custom layers is an advanced need; normal applications do not need to implement module resolution themselves because the Java launcher performs this step.
 
-## 4. Root set khác với dependency closure
+## 4. Root Set Differs from Dependency Closure
 
-Hai khái niệm này thường bị nhầm lẫn:
+These two concepts are often confused:
 
-- **Root set**: các module được chọn trực tiếp làm điểm bắt đầu.
-- **Dependency closure**: các module được đưa vào do root và các module dependency tiếp tục yêu cầu.
+- **Root set**: the modules selected directly as starting points.
+- **Dependency closure**: the modules brought in due to the roots and the modules those dependencies further require.
 
-Ví dụ:
+Example:
 
 ~~~text
 Root set:
@@ -188,7 +188,7 @@ Dependency closure:
 { com.example.app, com.example.service, com.example.model, java.base }
 ~~~
 
-Nếu thêm audit bằng `--add-modules`:
+If audit is added via `--add-modules`:
 
 ~~~text
 Root set:
@@ -199,80 +199,80 @@ Dependency closure:
   com.example.model, java.base }
 ~~~
 
-Root set chỉ chứa những module được chọn trực tiếp. Các dependency xuất hiện trong closure không tự biến thành root.
+The root set contains only the directly selected modules. Dependencies appearing in the closure do not automatically become roots.
 
-Tương tự, module có mặt trên module path nhưng không thuộc root set hoặc closure có thể không được đưa vào cấu hình.
+Similarly, a module present on the module path that does not belong to the root set or closure may not be included in the configuration.
 
-## 5. Các tùy chọn launcher ảnh hưởng đến resolution
+## 5. Launcher Options Affecting Resolution
 
 ### `--module-path`
 
-Chỉ định nơi tìm application modules:
+Specifies where to locate application modules:
 
 ~~~bash
 java --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Có thể chỉ định nhiều đường dẫn, phân tách bằng dấu phân cách đường dẫn của hệ điều hành. Trên Windows dùng dấu chấm phẩy; trên Linux và macOS dùng dấu hai chấm.
+Multiple paths can be specified, separated by the operating system's path separator. On Windows use a semicolon; on Linux and macOS use a colon.
 
-### `--module` hoặc `-m`
+### `--module` or `-m`
 
-Chỉ định module và class chính:
+Specifies the main module and main class:
 
 ~~~bash
 java --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Module `com.example.app` trở thành root của ứng dụng.
+Module `com.example.app` becomes the application's root.
 
 ### `--add-modules`
 
-Bổ sung một hoặc nhiều module vào root set:
+Adds one or more modules to the root set:
 
 ~~~bash
 java --module-path mods --add-modules com.example.audit --module com.example.app/com.example.app.Main
 ~~~
 
-Có thể chỉ định nhiều tên module, phân tách bằng dấu phẩy. Token đặc biệt `ALL-MODULE-PATH` chọn tất cả module tìm thấy trên module path làm root:
+Multiple module names can be specified, separated by commas. The special token `ALL-MODULE-PATH` selects all modules found on the module path as roots:
 
 ~~~bash
 java --module-path mods --add-modules ALL-MODULE-PATH --module com.example.app/com.example.app.Main
 ~~~
 
-Dùng token này có chủ đích vì nó có thể đưa vào cấu hình nhiều module không cần thiết đối với ứng dụng.
+Use this token intentionally because it may pull many modules into the configuration that are unnecessary for the application.
 
 ### `--limit-modules`
 
-Giới hạn tập module có thể quan sát khi phân giải:
+Limits the set of observable modules during resolution:
 
 ~~~bash
 java --limit-modules java.base,java.logging --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Nếu một dependency bắt buộc bị loại khỏi tập module có thể quan sát, resolution có thể thất bại. Tùy chọn này hữu ích khi muốn giới hạn module hệ thống có thể được dùng trong môi trường chạy.
+If a mandatory dependency is excluded from the observable module set, resolution may fail. This option is useful when you want to restrict which system modules can be used in the runtime environment.
 
 ### `--show-module-resolution`
 
-Hiển thị các module và quan hệ được phân giải:
+Displays the resolved modules and relationships:
 
 ~~~bash
 java --show-module-resolution --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Đầu ra thường có các dòng dạng:
+Output typically includes lines such as:
 
 ~~~text
 root com.example.app ...
 com.example.app requires com.example.model ...
 ~~~
 
-Ngoài các module ứng dụng, đầu ra có thể chứa những module hệ thống và quan hệ service binding do JDK thiết lập.
+In addition to application modules, the output may include system modules and service binding relationships established by the JDK.
 
-## 6. Ví dụ thực hành: module không được chọn làm root
+## 6. Hands-On Example: A Module Not Selected as a Root
 
-Ví dụ có ba module. App phụ thuộc model; audit độc lập và không được app yêu cầu.
+The example has three modules. App depends on model; audit is independent and is not required by app.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 module-demo/
@@ -353,129 +353,129 @@ public class Main {
 }
 ~~~
 
-### Biên dịch cả ba module
+### Compiling All Three Modules
 
-Chạy từ thư mục `module-demo`:
+Run from the `module-demo` directory:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.model,com.example.audit,com.example.app
 ~~~
 
-Lệnh biên dịch tạo ba module trong thư mục `out`. Việc biên dịch audit không có nghĩa audit sẽ luôn được phân giải khi chạy app.
+The compile command builds three modules into the `out` directory. Compiling audit does not mean audit will always be resolved when running app.
 
-### Chạy với root mặc định là app
+### Running with app as the Default Root
 
 ~~~bash
 java --show-module-resolution --module-path out --module com.example.app/com.example.app.Main
 ~~~
 
-Root set có `com.example.app`. Module model được phân giải vì app khai báo `requires com.example.model`. Audit có mặt trên module path nhưng không nằm trong closure của app, vì vậy nó không được chọn.
+The root set contains `com.example.app`. The model module is resolved because app declares `requires com.example.model`. Audit is present on the module path, yet is not in app's closure, so it is not selected.
 
-Kết quả stdout của chương trình:
+Program stdout output:
 
 ~~~text
 Customer C-001
 ~~~
 
-### Bổ sung audit vào root set
+### Adding audit to the Root Set
 
-Chạy lại:
+Run again:
 
 ~~~bash
 java --show-module-resolution --module-path out --add-modules com.example.audit --module com.example.app/com.example.app.Main
 ~~~
 
-Lúc này `com.example.audit` cũng được phân giải như một root bổ sung. App vẫn in cùng kết quả:
+Now `com.example.audit` is also resolved as an additional root. App still prints the same output:
 
 ~~~text
 Customer C-001
 ~~~
 
-App không đọc audit chỉ vì audit đã được đưa vào cấu hình. Muốn sử dụng public API của audit, app vẫn cần một quan hệ readability phù hợp và package tương ứng phải được export.
+App does not read audit merely because audit has been brought into the configuration. To use audit's public API, app still needs an appropriate readability relationship and the corresponding package must be exported.
 
-## 7. Readability graph và resolved module set
+## 7. Readability Graph and Resolved Module Set
 
-Module resolution và readability liên quan chặt chẽ nhưng trả lời hai câu hỏi khác nhau:
+Module resolution and readability are closely related yet answer two different questions:
 
-- **Resolved module set**: những module nào đã được chọn và phân giải trong cấu hình?
-- **Readability graph**: module nào được phép đọc module nào?
+- **Resolved module set**: which modules have been selected and resolved in the configuration?
+- **Readability graph**: which module is permitted to read which module?
 
-Ví dụ, `--add-modules com.example.audit` có thể đưa audit vào resolved module set mà không làm app đọc audit. Ngược lại, `requires transitive` truyền readability từ một dependency đã được phân giải sang module đọc module hiện tại.
+For example, `--add-modules com.example.audit` can bring audit into the resolved module set without making app read audit. Conversely, `requires transitive` propagates readability from an already-resolved dependency to modules reading the current module.
 
-Một module muốn sử dụng kiểu public từ module khác cần đáp ứng cả hai điều kiện:
+A module wishing to use public types from another module must satisfy both conditions:
 
-1. Module cung cấp phải có trong cấu hình và module sử dụng phải đọc được nó.
-2. Package chứa kiểu phải được export cho module sử dụng.
+1. The providing module must be present in the configuration, and the consuming module must read it.
+2. The package containing the type must be exported to the consuming module.
 
-`exports` không chọn root và không tự đưa module vào dependency closure. `opens` chỉ điều khiển reflective access ở runtime, không thay thế dependency hoặc readability.
+`exports` does not select roots and does not automatically pull a module into the dependency closure. `opens` only controls reflective access at runtime and does not replace dependencies or readability.
 
-## 8. Module tự động và classpath trong quá trình phân giải
+## 8. Automatic Modules and the Classpath During Resolution
 
-Khi một JAR không có explicit module descriptor được đặt trên module path, nó có thể được coi là **automatic module**. Tên module được suy ra theo quy tắc đặt tên của module system hoặc được xác định qua metadata của JAR.
+When a JAR without an explicit module descriptor is placed on the module path, it may be treated as an **automatic module**. The module name is derived according to the module system's naming rules or determined via JAR metadata.
 
-Automatic module là cơ chế hỗ trợ chuyển đổi thư viện từ classpath sang module path. Nó có quy tắc readability/export rộng hơn explicit named module và có thể làm đồ thị lớn hơn. Với module mới, nên ưu tiên modular JAR có `module-info.java` rõ ràng.
+Automatic modules are a mechanism to help transition libraries from the classpath to the module path. They have broader readability/export rules than explicit named modules and can make the graph larger. For new modules, prefer modular JARs with explicit `module-info.java` files.
 
-JAR đặt trên classpath thuộc unnamed module. Unnamed module có quy tắc readability riêng; nó không tự biến thành named module. Khi học hoặc triển khai JPMS, hãy xác định rõ ứng dụng đang dùng classpath hay module path để tránh hiểu sai kết quả resolution.
+JARs placed on the classpath belong to the unnamed module. The unnamed module has its own readability rules; it does not automatically become a named module. When learning or deploying JPMS, clearly determine whether the application uses the classpath or the module path to avoid misinterpreting resolution results.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-### Module không tìm thấy
+### Module Not Found
 
-Ví dụ: `java.lang.module.FindException: Module com.example.model not found`.
+Example: `java.lang.module.FindException: Module com.example.model not found`.
 
-Kiểm tra tên module trong `requires`, vị trí modular JAR hoặc exploded module, và đường dẫn `--module-path`.
+Check the module name in `requires`, the location of the modular JAR or exploded module, and the `--module-path` path.
 
-### Module có trên module path nhưng không được phân giải
+### Module Is on the Module Path but Not Resolved
 
-Đây thường là hành vi đúng nếu module không thuộc root set hoặc dependency closure. Nếu cần module độc lập đó trong cấu hình, thêm nó bằng `--add-modules`.
+This is usually the expected behavior if the module does not belong to the root set or dependency closure. If that standalone module is needed in the configuration, add it with `--add-modules`.
 
-### Thiếu dependency do giới hạn module
+### Missing Dependency Due to Module Limits
 
-`--limit-modules` có thể làm module cần thiết không còn quan sát được. Hãy kiểm tra tập module bị giới hạn và các directive `requires` trong dependency chain.
+`--limit-modules` can make a required module no longer observable. Check the limited module set and the `requires` directives in the dependency chain.
 
-### Đồ thị dependency có chu trình
+### Dependency Graph Contains a Cycle
 
-Nếu module A yêu cầu B và B lại yêu cầu A, module system không thể phân giải cấu hình hợp lệ. Hãy tách abstraction chung thành module thứ ba hoặc điều chỉnh ranh giới dependency để loại bỏ chu trình.
+If module A requires B and B in turn requires A, the module system cannot resolve a valid configuration. Extract a shared abstraction into a third module or adjust dependency boundaries to eliminate the cycle.
 
-### Trùng module hoặc xung đột package
+### Duplicate Modules or Package Conflicts
 
-Kiểm tra các bản JAR trùng tên module, package bị chia giữa nhiều module được đọc cùng lúc và các artifact cũ còn sót trên module path.
+Check for JARs with duplicate module names, split packages across multiple modules read simultaneously, and stale artifacts left on the module path.
 
-### Công cụ kiểm tra
+### Inspection Tools
 
 ~~~bash
-# Hiển thị module và dependency được phân giải khi chạy
+# Display modules and dependencies resolved at startup
 java --show-module-resolution --module-path out --module com.example.app/com.example.app.Main
 
-# Kiểm tra tính hợp lệ của các module quan sát được
+# Validate consistency of observable modules
 java --validate-modules --module-path out
 
-# Xem descriptor của một modular JAR
+# View the descriptor of a modular JAR
 jar --describe-module --file mods/com.example.app.jar
 
-# Phân tích dependency module từ bytecode
+# Analyze module dependencies from bytecode
 jdeps --print-module-deps app.jar
 ~~~
 
-`--show-module-resolution` hữu ích nhất khi cần xác định root và dependency thực tế. `jar --describe-module` giúp kiểm tra descriptor đã đóng gói; `jdeps` hỗ trợ phân tích dependency bytecode để đối chiếu với thiết kế module.
+`--show-module-resolution` is most useful when you need to determine the actual roots and dependencies. `jar --describe-module` helps inspect a packaged descriptor; `jdeps` assists in analyzing bytecode dependencies to cross-check against the module design.
 
-## 10. Nguyên tắc thiết kế và vận hành
+## 10. Design and Operational Principles
 
-- Chọn root theo chức năng thực sự cần chạy; tránh đưa mọi module trên module path vào root set nếu không có lý do.
-- Khai báo dependency trực tiếp trong `module-info.java`; giữ dependency graph rõ ràng và không tạo chu trình.
-- Dùng `requires transitive` khi dependency là một phần API public mà consumer cần đọc.
-- Dùng `requires static` cho dependency tùy chọn ở runtime và bảo đảm code xử lý khi module vắng mặt.
-- Phân biệt module đã được phân giải với module mà ứng dụng có readability.
-- Giữ module path ổn định giữa môi trường build, test và production.
-- Khi dùng `--limit-modules`, kiểm tra toàn bộ dependency closure trước khi triển khai.
-- Với plugin hoặc module nạp động, tìm hiểu `Configuration` và `ModuleLayer` thay vì cố thay đổi boot layer sau khi JVM đã khởi động.
-- Quan sát resolution bằng `--show-module-resolution` khi gặp lỗi chỉ xuất hiện ở runtime.
+- Choose roots according to the functionality actually needed at runtime; avoid adding every module on the module path to the root set without a reason.
+- Declare direct dependencies in `module-info.java`; keep the dependency graph clear and free of cycles.
+- Use `requires transitive` when a dependency is part of a public API that consumers need to read.
+- Use `requires static` for optional runtime dependencies and ensure code handles the module's absence.
+- Distinguish resolved modules from modules to which the application has readability.
+- Keep the module path consistent across build, test, and production environments.
+- When using `--limit-modules`, verify the entire dependency closure before deployment.
+- For plugins or dynamically loaded modules, explore `Configuration` and `ModuleLayer` instead of trying to mutate the boot layer after the JVM has started.
+- Observe resolution with `--show-module-resolution` when encountering errors that only surface at runtime.
 
-## Tóm tắt
+## Summary
 
-Root module là điểm bắt đầu của module resolution. Java launcher chọn module chính làm root và có thể bổ sung root bằng `--add-modules`. Module system tìm các module quan sát được trên system modules và module path, lần theo dependency `requires` để tạo dependency closure, kiểm tra tính hợp lệ rồi tạo cấu hình module cho JVM. Một module có trên module path chưa chắc được phân giải; một module đã được phân giải cũng chưa chắc được app đọc. Hiểu rõ root set, dependency closure và readability graph giúp kiểm soát chính xác module nào có mặt và module nào được phép sử dụng API của module khác.
+A root module is the starting point of module resolution. The Java launcher selects the main module as a root and can add roots with `--add-modules`. The module system locates observable modules on system modules and the module path, follows `requires` dependencies to build the dependency closure, validates consistency, and creates the module configuration for the JVM. A module present on the module path is not necessarily resolved; a resolved module is not necessarily read by the app. Clearly understanding the root set, dependency closure, and readability graph gives you precise control over which modules are present and which module is permitted to use another module's API.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26 — The java Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html)
 - [Java SE 26 API — Configuration](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/module/Configuration.html)

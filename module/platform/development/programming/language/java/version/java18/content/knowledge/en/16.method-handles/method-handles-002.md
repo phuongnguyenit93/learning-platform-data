@@ -1,10 +1,10 @@
-# MethodType.methodType(): khai báo kiểu trả về và thứ tự kiểu tham số
+# MethodType.methodType(): Declaring Return Type and Parameter Type Order
 
-## 1. Vì sao `MethodType` cần đúng kiểu và đúng thứ tự?
+## 1. Why Does `MethodType` Require Exact Types and Exact Order?
 
-Với reflection thông thường, lập trình viên có thể quen tìm một phương thức theo tên và kiểu tham số. Khi dùng `java.lang.invoke.MethodHandle`, chữ ký lời gọi còn được mô tả bằng một đối tượng `java.lang.invoke.MethodType`: nó nêu **kiểu trả về** và **danh sách kiểu tham số theo đúng thứ tự**.
+With traditional reflection, developers are often used to looking up a method by name and parameter types. When using `java.lang.invoke.MethodHandle`, an invocation signature is also described by a `java.lang.invoke.MethodType` object: it specifies the **return type** and the **parameter type list in exact order**.
 
-Ví dụ, với phương thức:
+For example, given the method:
 
 ~~~java
 static String describe(int level, String message) {
@@ -12,35 +12,35 @@ static String describe(int level, String message) {
 }
 ~~~
 
-Kiểu phương thức tương ứng được tạo như sau:
+The corresponding method type is created as follows:
 
 ~~~java
 import java.lang.invoke.MethodType;
 
 MethodType type = MethodType.methodType(
-        String.class,  // kiểu TRẢ VỀ
-        int.class,     // tham số thứ nhất: level
-        String.class   // tham số thứ hai: message
+        String.class,  // RETURN type
+        int.class,     // first parameter: level
+        String.class   // second parameter: message
 );
 
 System.out.println(type); // (int,String)String
 ~~~
 
-Công thức cần nhớ:
+Formula to remember:
 
 ~~~text
 MethodType.methodType(RETURN_TYPE, PARAMETER_TYPE_1, PARAMETER_TYPE_2, ...)
                       ^             ^                 ^
-                      kiểu trả về   tham số đầu tiên   tham số thứ hai
+                      return type   first parameter   second parameter
 ~~~
 
-Đây không phải cú pháp khai báo một phương thức Java mới. `MethodType.methodType(...)` tạo **mô tả kiểu** để tra cứu, kiểm tra hoặc kết hợp với `MethodHandle`. Nó không chứa tên phương thức, không chứa thân phương thức và không tự thực thi mã.
+This is not syntax for declaring a new Java method. `MethodType.methodType(...)` creates a **type descriptor** for lookup, validation, or composition with `MethodHandle`. It contains no method name, no method body, and executes no code by itself.
 
-Trong module Java 18, đây là kiến thức về hợp đồng `MethodHandle` còn hữu ích trên các JDK hiện đại. API `MethodType` đã tồn tại từ trước Java 18 và vẫn được hỗ trợ; bài học chỉ dùng những khả năng hiện hành.
+In the Java 18 module, this covers the `MethodHandle` contract that remains useful on modern JDKs. The `MethodType` API existed prior to Java 18 and remains supported; this lesson uses only current, supported capabilities.
 
-## 2. Đọc đúng hai thành phần của MethodType
+## 2. Reading Both Parts of a MethodType Correctly
 
-Xét khai báo:
+Consider the declaration:
 
 ~~~java
 public static long total(String group, int amount, boolean active) {
@@ -48,7 +48,7 @@ public static long total(String group, int amount, boolean active) {
 }
 ~~~
 
-Phần khai báo kiểu của nó là:
+Its type declaration is:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -59,24 +59,24 @@ MethodType type = MethodType.methodType(
 );
 ~~~
 
-Ta đọc lần lượt:
+Read each position in order:
 
-| Vị trí trong `methodType(...)` | Giá trị | Vai trò |
+| Position in `methodType(...)` | Value | Role |
 | --- | --- | --- |
-| Đối số đầu tiên | `long.class` | **Kiểu trả về** của phương thức. |
-| Đối số thứ hai | `String.class` | Kiểu tham số số 1: `group`. |
-| Đối số thứ ba | `int.class` | Kiểu tham số số 2: `amount`. |
-| Đối số thứ tư | `boolean.class` | Kiểu tham số số 3: `active`. |
+| First argument | `long.class` | **Return type** of the method. |
+| Second argument | `String.class` | Type of parameter 1: `group`. |
+| Third argument | `int.class` | Type of parameter 2: `amount`. |
+| Fourth argument | `boolean.class` | Type of parameter 3: `active`. |
 
-Dạng rút gọn của `MethodType` là:
+The compact string representation of `MethodType` is:
 
 ~~~text
 (String,int,boolean)long
 ~~~
 
-Phía **trong ngoặc** biểu diễn các kiểu tham số theo thứ tự khai báo; kiểu **sau ngoặc** biểu diễn kiểu trả về. Dù kết quả in ra có kiểu trả về phía cuối, lời gọi factory `methodType(...)` vẫn đặt kiểu trả về **ở đầu**.
+The types **inside parentheses** represent the parameters in declaration order; the type **after the parentheses** represents the return type. Even though the printed output places the return type at the end, the `methodType(...)` factory call places the return type **first**.
 
-Thứ tự tham số là một phần của kiểu. Hai mô tả sau không giống nhau:
+Parameter order is part of the type. The following two descriptors are not equal:
 
 ~~~java
 MethodType first = MethodType.methodType(
@@ -88,21 +88,21 @@ MethodType second = MethodType.methodType(
 System.out.println(first.equals(second)); // false
 ~~~
 
-Hai `MethodType` chỉ bằng nhau khi **kiểu trả về** và **toàn bộ kiểu tham số ở đúng từng vị trí** bằng nhau. Tên tham số (`group`, `amount`), tên phương thức và tên lớp khai báo không tham gia vào phép so sánh này.
+Two `MethodType` instances are equal only when their **return types** and **all parameter types at every position** are equal. Parameter names (`group`, `amount`), method names, and declaring class names do not participate in this comparison.
 
-## 3. Các cách gọi methodType thường dùng
+## 3. Common Ways to Call methodType
 
-Lớp `MethodType` cung cấp các overload để tạo kiểu phương thức mà không cần tự ghép một chuỗi descriptor.
+The `MethodType` class provides overloads for constructing method types without manually concatenating descriptor strings.
 
-| Nhu cầu | Ví dụ | Kiểu được biểu diễn |
+| Need | Example | Represented Type |
 | --- | --- | --- |
-| Không có tham số | `MethodType.methodType(void.class)` | `()void` |
-| Một tham số | `MethodType.methodType(String.class, int.class)` | `(int)String` |
-| Nhiều tham số | `MethodType.methodType(long.class, String.class, int.class)` | `(String,int)long` |
-| Danh sách kiểu dưới dạng mảng | `MethodType.methodType(String.class, new Class<?>[] {int.class, String.class})` | `(int,String)String` |
-| Danh sách kiểu dưới dạng `List` | `MethodType.methodType(String.class, List.of(int.class, String.class))` | `(int,String)String` |
+| No parameters | `MethodType.methodType(void.class)` | `()void` |
+| Single parameter | `MethodType.methodType(String.class, int.class)` | `(int)String` |
+| Multiple parameters | `MethodType.methodType(long.class, String.class, int.class)` | `(String,int)long` |
+| Parameter types as an array | `MethodType.methodType(String.class, new Class<?>[] {int.class, String.class})` | `(int,String)String` |
+| Parameter types as a `List` | `MethodType.methodType(String.class, List.of(int.class, String.class))` | `(int,String)String` |
 
-Đối số đầu tiên **luôn** là kiểu trả về, kể cả khi truyền tham số qua mảng hoặc `List`. Trong hai cách sau, thứ tự các phần tử của mảng/danh sách chính là thứ tự tham số:
+The first argument is **always** the return type, even when passing parameters via an array or `List`. In the two forms below, the element order of the array or list is the parameter order:
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -119,11 +119,11 @@ MethodType fromList = MethodType.methodType(
 System.out.println(fromArray.equals(fromList)); // true
 ~~~
 
-Hãy chọn overload dễ đọc nhất cho tình huống: vài tham số cố định thì truyền trực tiếp; dữ liệu chữ ký được thu thập động thì dùng mảng hoặc `List`.
+Choose the overload that reads cleanest for the situation: pass types directly for a few fixed parameters, or use an array or `List` when signature metadata is gathered dynamically.
 
-### Phương thức không trả về kết quả
+### Methods That Return No Value
 
-Trong Java, `void` là một kiểu trả về hợp lệ:
+In Java, `void` is a valid return type:
 
 ~~~java
 static void log(String message) {
@@ -131,7 +131,7 @@ static void log(String message) {
 }
 ~~~
 
-Chữ ký tương ứng là:
+The corresponding signature is:
 
 ~~~java
 MethodType loggerType = MethodType.methodType(
@@ -140,28 +140,28 @@ MethodType loggerType = MethodType.methodType(
 System.out.println(loggerType); // (String)void
 ~~~
 
-Trường hợp **không có tham số và không có giá trị trả về**:
+For **no parameters and no return value**:
 
 ~~~java
 MethodType noArgs = MethodType.methodType(void.class);
 System.out.println(noArgs); // ()void
 ~~~
 
-**`void.class` chỉ hợp lệ ở vị trí kiểu trả về**, không hợp lệ như kiểu một tham số:
+**`void.class` is valid only in the return type position**, never as a parameter type:
 
 ~~~java
-// Không hợp lệ: tham số Java không thể có kiểu void.
+// Invalid: a Java parameter cannot have type void.
 MethodType invalid = MethodType.methodType(String.class, void.class);
-// Ném IllegalArgumentException khi tạo MethodType.
+// Throws IllegalArgumentException when creating MethodType.
 ~~~
 
-Đoạn lỗi ở trên dùng để giải thích ràng buộc; đừng đặt nó trong chương trình chạy bình thường nếu chưa bắt ngoại lệ.
+The erroneous snippet above illustrates the constraint; do not place it in normal runnable code without catching the exception.
 
-## 4. Kiểu nguyên thủy, wrapper, mảng và varargs
+## 4. Primitives, Wrappers, Arrays, and Varargs
 
-`MethodType` làm việc với các đối tượng `Class<?>`. Cần mô tả kiểu **thật sự xuất hiện trong chữ ký Java**, không suy luận rằng boxing luôn xảy ra.
+`MethodType` operates on `Class<?>` objects. You must describe the types that **actually appear in the Java signature**, rather than assuming boxing always occurs.
 
-| Khai báo phương thức | MethodType đúng |
+| Method Declaration | Correct MethodType |
 | --- | --- |
 | `int plus(int a, int b)` | `methodType(int.class, int.class, int.class)` |
 | `Integer plus(Integer a, Integer b)` | `methodType(Integer.class, Integer.class, Integer.class)` |
@@ -169,7 +169,7 @@ MethodType invalid = MethodType.methodType(String.class, void.class);
 | `void consume(byte[] payload)` | `methodType(void.class, byte[].class)` |
 | `void printAll(String... parts)` | `methodType(void.class, String[].class)` |
 
-Hai trường hợp sau **khác kiểu**, dù Java đôi khi cho phép boxing/unboxing ở lời gọi bình thường:
+The following two types are **different**, even though Java sometimes allows boxing/unboxing in ordinary calls:
 
 ~~~java
 MethodType primitive = MethodType.methodType(
@@ -181,15 +181,15 @@ MethodType boxed = MethodType.methodType(
 System.out.println(primitive.equals(boxed)); // false
 ~~~
 
-Một tham số khai báo `String... parts` có kiểu runtime là `String[]`. Vì vậy descriptor của phương thức varargs có **một tham số mảng**, không phải số lượng tùy ý các tham số `String.class`.
+A parameter declared as `String... parts` has runtime type `String[]`. Therefore, the descriptor of a varargs method has **one array parameter**, not an arbitrary number of `String.class` parameters.
 
-Tương tự, `int[].class` là kiểu mảng số nguyên; `int.class` là một số nguyên đơn. Chúng không hoán đổi vị trí cho nhau khi tìm phương thức bằng `MethodHandles.Lookup`.
+Similarly, `int[].class` is an integer array type, whereas `int.class` is a single primitive integer. They are not interchangeable when looking up methods with `MethodHandles.Lookup`.
 
-## 5. Ví dụ hoàn chỉnh: findStatic và invokeExact
+## 5. Complete Example: findStatic and invokeExact
 
-Ví dụ sau minh họa chuỗi thao tác thực tế: tạo `MethodType`, tìm một phương thức `static` bằng `MethodHandles.Lookup.findStatic` và gọi bằng `invokeExact`.
+The following example demonstrates a practical workflow: creating a `MethodType`, looking up a `static` method with `MethodHandles.Lookup.findStatic`, and calling it with `invokeExact`.
 
-Tệp `MethodTypeOrderDemo.java`:
+File `MethodTypeOrderDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -204,11 +204,11 @@ public class MethodTypeOrderDemo {
     }
 
     public static void main(String[] args) throws Throwable {
-        // 1. Kiểu trả về đặt trước; tham số theo thứ tự (int, String).
+        // 1. Return type first; parameters in order (int, String).
         MethodType signature = MethodType.methodType(
                 String.class, int.class, String.class);
 
-        // 2. Lookup cần tên phương thức và MethodType khớp chữ ký.
+        // 2. Lookup requires the method name and a matching MethodType.
         MethodHandle handle = MethodHandles.lookup().findStatic(
                 MethodTypeOrderDemo.class,
                 "describe",
@@ -217,12 +217,12 @@ public class MethodTypeOrderDemo {
         System.out.println("type = " + handle.type());
         System.out.println("same type = " + handle.type().equals(signature));
 
-        // 3. invokeExact đòi hỏi kiểu argument và return tại call site
-        //    khớp chính xác với type của MethodHandle.
+        // 3. invokeExact requires argument and return types at the call site
+        //    to match the MethodHandle's type exactly.
         String result = (String) handle.invokeExact(3, "ready");
         System.out.println("result = " + result);
 
-        // 4. Đổi chỗ kiểu tham số sẽ tạo kiểu phương thức khác.
+        // 4. Swapping parameter types produces a different method type.
         MethodType reversed = MethodType.methodType(
                 String.class, String.class, int.class);
 
@@ -234,7 +234,7 @@ public class MethodTypeOrderDemo {
             System.out.println("wrong order: NoSuchMethodException");
         }
 
-        // 5. invokeExact cũng không tự đổi kiểu trả về String -> Object.
+        // 5. invokeExact also does not adapt return type String -> Object.
         try {
             Object unexpected = (Object) handle.invokeExact(3, "ready");
             System.out.println(unexpected);
@@ -245,14 +245,14 @@ public class MethodTypeOrderDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac MethodTypeOrderDemo.java
 java MethodTypeOrderDemo
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 type = (int,String)String
@@ -262,18 +262,18 @@ wrong order: NoSuchMethodException
 wrong call site: WrongMethodTypeException
 ~~~
 
-Các điểm quan trọng:
+Key takeaways:
 
-1. `MethodType.methodType(String.class, int.class, String.class)` tương ứng đúng với `describe(int, String): String`.
-2. `findStatic` cần **tên** phương thức, **lớp** chứa phương thức và **MethodType**. Khi thứ tự tham số khác, phương thức có chữ ký ấy không tồn tại, nên phép tra cứu có thể ném `NoSuchMethodException`.
-3. `handle.type()` phản ánh kiểu của handle đã tạo. Với handle trỏ tới phương thức static ở ví dụ, nó khớp `signature`.
-4. `invokeExact` dùng kiểu tại **call site**, gồm kiểu các đối số **và** kiểu trả về mà trình biên dịch suy ra. Gán kết quả kiểu `String` trực tiếp cho biến `Object` trong lời gọi `invokeExact` sẽ tạo call site yêu cầu kiểu trả về `Object`, nên không khớp handle trả về `String`.
+1. `MethodType.methodType(String.class, int.class, String.class)` matches `describe(int, String): String` accurately.
+2. `findStatic` requires the method **name**, enclosing **class**, and **`MethodType`**. When parameter order differs, no method with that signature exists, so lookup can throw `NoSuchMethodException`.
+3. `handle.type()` reflects the type of the created handle. For the static method handle in this example, it matches `signature`.
+4. `invokeExact` uses the **call-site** type, consisting of the argument types **and** the return type inferred by the compiler. Assigning a `String` result directly to an `Object` variable in an `invokeExact` call creates a call site expecting `Object`, which mismatches a handle returning `String`.
 
-Trong thực hành, `MethodHandle.invoke(...)` có thể áp dụng các phép thích nghi kiểu hợp lệ; `invokeExact(...)` yêu cầu khớp chính xác. Không xem `invoke` là một cơ chế tự sửa mọi chữ ký sai: phép chuyển đổi bất hợp lệ vẫn gây lỗi.
+In practice, `MethodHandle.invoke(...)` can apply valid type adaptations; `invokeExact(...)` requires an exact match. Do not treat `invoke` as an automatic fixer for arbitrary mismatched signatures: invalid conversions still fail.
 
-## 6. Thứ tự tham số là thứ tự phương thức khai báo, không phải thứ tự “đẹp mắt”
+## 6. Parameter Order Is Declaration Order, Not "Pretty" Order
 
-Giả sử có hai phương thức với tên giống nhau:
+Suppose there are two methods with the same name:
 
 ~~~java
 public static String build(String code, int count) {
@@ -285,7 +285,7 @@ public static String build(int count, String code) {
 }
 ~~~
 
-Hai overload được phân biệt bởi **vị trí kiểu tham số**:
+The two overloads are distinguished by **parameter type positions**:
 
 ~~~java
 MethodType stringThenInt = MethodType.methodType(
@@ -295,24 +295,24 @@ MethodType intThenString = MethodType.methodType(
         String.class, int.class, String.class);
 ~~~
 
-Một lời gọi `findStatic(..., "build", stringThenInt)` chọn overload nhận `(String, int)`; `findStatic(..., "build", intThenString)` chọn overload nhận `(int, String)`. Cùng tên và cùng kiểu trả về vẫn chưa đủ để hai chữ ký là một.
+A `findStatic(..., "build", stringThenInt)` call selects the overload taking `(String, int)`; `findStatic(..., "build", intThenString)` selects the overload taking `(int, String)`. Having the same name and same return type is not enough for two signatures to be identical.
 
-Một lỗi thường gặp là nhìn tên biến rồi tạo danh sách theo thứ tự bảng dữ liệu, JSON field hoặc key của map. `MethodType` không biết các tên đó; chỉ danh sách **kiểu theo đúng thứ tự khai báo** mới quan trọng.
+A common mistake is looking at variable names and building the list in the order of a data table, JSON fields, or map keys. `MethodType` knows nothing about those names; only the list of **types in exact declaration order** matters.
 
-### MethodType có chứa tên tham số không?
+### Does MethodType Contain Parameter Names?
 
-Không. Đối tượng `MethodType` không lưu tên `code`, `count`, annotation của tham số hoặc tên phương thức. Nó chỉ lưu:
+No. A `MethodType` object does not store names like `code` or `count`, parameter annotations, or method names. It stores only:
 
-- Một `Class<?>` cho kiểu trả về.
-- Một danh sách có thứ tự các `Class<?>` cho kiểu tham số.
+- One `Class<?>` for the return type.
+- An ordered list of `Class<?>` objects for parameter types.
 
-Nếu framework cần ánh xạ tên field JSON vào vị trí đối số, đó là một bước riêng của framework trước khi dùng `MethodHandle`.
+If a framework needs to map JSON field names to argument positions, that is a separate framework step performed before using `MethodHandle`.
 
-## 7. Đối với instance method, phân biệt kiểu khai báo và kiểu handle
+## 7. For Instance Methods, Distinguish Declared Type from Handle Type
 
-Một điểm dễ nhầm: `Lookup.findVirtual(...)` nhận `MethodType` mô tả **tham số được khai báo trong phương thức**, **chưa thêm receiver**. Sau khi tìm được phương thức instance, `MethodHandle` trả về có receiver ở vị trí tham số đầu tiên.
+An easy point of confusion: `Lookup.findVirtual(...)` accepts a `MethodType` describing the **parameters declared in the method**, **without adding the receiver**. After finding the instance method, the returned `MethodHandle` has the receiver in the first parameter slot.
 
-Ví dụ với phương thức có sẵn `String.substring(int beginIndex, int endIndex)`:
+For example, with the built-in method `String.substring(int beginIndex, int endIndex)`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -332,27 +332,27 @@ String value = (String) substring.invokeExact("method", 1, 4);
 System.out.println(value);           // eth
 ~~~
 
-Ở `findVirtual`:
+In `findVirtual`:
 
-- `String.class` chỉ **lớp sở hữu phương thức**.
-- `declaredType` mô tả `substring(int, int): String`.
-- `substring.type()` chứa thêm tham số receiver `String` ở đầu, bởi handle cần biết sẽ gọi phương thức trên **đối tượng nào**.
+- `String.class` specifies the **class that owns the method**.
+- `declaredType` describes `substring(int, int): String`.
+- `substring.type()` includes the additional `String` receiver parameter at the front, because the handle needs to know **which object** to invoke the method on.
 
-Do đó, đừng khai báo `MethodType.methodType(String.class, String.class, int.class, int.class)` làm đối số của `findVirtual` cho `String.substring(int, int)`. Descriptor truyền vào lookup phải khớp **kiểu khai báo**; receiver sẽ được thể hiện ở type của handle tạo ra.
+Therefore, do not pass `MethodType.methodType(String.class, String.class, int.class, int.class)` as the argument to `findVirtual` for `String.substring(int, int)`. The descriptor passed to lookup must match the **declared signature**; the receiver appears in the type of the created handle.
 
-Sự phân biệt này đặc biệt quan trọng khi tạo lời gọi động trong thư viện xử lý đối tượng: thứ tự đối số khi `invokeExact` trên handle của instance method là **receiver trước, các tham số thực sau**.
+This distinction is especially important when building dynamic invocations in object-processing libraries: the argument order when calling `invokeExact` on an instance method handle is **receiver first, actual arguments after**.
 
-## 8. Đối với constructor, kiểu trả về ở bước lookup là void
+## 8. For Constructors, the Lookup Return Type Is void
 
-Constructor không khai báo kiểu trả về trong cú pháp Java. API `Lookup.findConstructor(...)` dùng một `MethodType` có **return type là `void.class`** để mô tả các tham số của constructor.
+Constructors do not declare a return type in Java syntax. The `Lookup.findConstructor(...)` API uses a `MethodType` whose **return type is `void.class`** to describe the constructor's parameters.
 
-Ví dụ:
+For example:
 
 ~~~java
 public record Ticket(String code, int quantity) {}
 ~~~
 
-Tìm constructor theo chữ ký:
+Look up the constructor by signature:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -372,17 +372,17 @@ Ticket ticket = (Ticket) constructor.invokeExact("T-01", 2);
 System.out.println(ticket); // Ticket[code=T-01, quantity=2]
 ~~~
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `constructorType` truyền vào `findConstructor` có return type là `void` theo hợp đồng tra cứu constructor.
-- `constructor.type()` của handle sau tra cứu **trả về đối tượng mới** thuộc `Ticket`.
-- Thứ tự hai tham số vẫn phải là `String.class` rồi `int.class`, đúng thứ tự constructor nhận.
+- `constructorType` passed to `findConstructor` has a `void` return type per the constructor lookup contract.
+- `constructor.type()` of the returned handle **returns the newly created object** of type `Ticket`.
+- The order of the two parameters must still be `String.class` then `int.class`, matching the constructor's parameter order.
 
-Không dùng `MethodType.methodType(Ticket.class, String.class, int.class)` làm descriptor truyền trực tiếp cho `findConstructor`; chữ ký tìm constructor và chữ ký handle trả về khác nhau ở kiểu trả về.
+Do not pass `MethodType.methodType(Ticket.class, String.class, int.class)` directly as the descriptor to `findConstructor`; the constructor lookup signature and the returned handle signature differ in return type.
 
-## 9. Khám phá MethodType thay vì đoán từ chuỗi
+## 9. Inspecting MethodType Instead of Guessing from Strings
 
-`MethodType` cung cấp các phương thức để kiểm tra mô tả kiểu một cách có cấu trúc:
+`MethodType` provides methods to inspect type descriptors structurally:
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -401,9 +401,9 @@ System.out.println(Arrays.toString(type.parameterArray()));
 // [class java.lang.String, int, boolean]
 ~~~
 
-**Chỉ số tham số bắt đầu từ 0.** `parameterType(0)` là tham số đầu tiên, **không phải kiểu trả về**. Kiểu trả về đọc riêng qua `returnType()`.
+**Parameter indices start at 0.** `parameterType(0)` is the first parameter, **not the return type**. The return type is read separately via `returnType()`.
 
-Nếu cần biểu diễn theo descriptor của JVM, có thể dùng:
+If you need the JVM descriptor representation, you can use:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -413,11 +413,11 @@ System.out.println(type.toMethodDescriptorString());
 // (ILjava/lang/String;)Ljava/lang/String;
 ~~~
 
-Ký hiệu JVM descriptor khác với dạng in người đọc dễ hiểu `(int,String)String`. Trong descriptor, `I` là `int`, `Ljava/lang/String;` là `java.lang.String`, và phần sau dấu `)` là kiểu trả về. Đây là một cách kiểm tra chữ ký khi làm việc với bytecode hoặc công cụ JVM; với logic Java thông thường, ưu tiên đọc `returnType()`, `parameterCount()` và `parameterType(i)`.
+The JVM descriptor notation differs from the human-readable format `(int,String)String`. In a descriptor, `I` is `int`, `Ljava/lang/String;` is `java.lang.String`, and the part after `)` is the return type. This is useful for inspecting signatures when working with bytecode or JVM tools; for ordinary Java logic, prefer reading `returnType()`, `parameterCount()`, and `parameterType(i)`.
 
-## 10. MethodType là bất biến: biến đổi kiểu tạo đối tượng kiểu mới
+## 10. MethodType Is Immutable: Transformations Return New Type Objects
 
-Một `MethodType` không được sửa tại chỗ. Các thao tác như `changeReturnType(...)` và `insertParameterTypes(...)` trả về **một mô tả kiểu mới**.
+A `MethodType` is never mutated in place. Operations like `changeReturnType(...)` and `insertParameterTypes(...)` return **a new type descriptor**.
 
 ~~~java
 import java.lang.invoke.MethodType;
@@ -437,51 +437,51 @@ System.out.println(differentReturn); // (int)Object
 System.out.println(withPrefix);      // (long,int)String
 ~~~
 
-Điều này có ích khi xây pipeline `MethodHandle`: thư viện có thể tạo một kiểu cơ sở rồi tính ra kiểu đích cho các bộ biến đổi khác nhau. Tuy nhiên, **thay đổi mô tả kiểu chưa làm thay đổi phương thức Java mà handle đang gọi**. Khi cần chuyển một `MethodHandle` sang kiểu tương thích, phải dùng các API thích nghi handle thích hợp (ví dụ `asType(...)`) và tôn trọng các quy tắc chuyển đổi được hỗ trợ.
+This is helpful when building `MethodHandle` pipelines: a library can construct a base type and derive target types for different adapters. However, **changing a type descriptor does not change the Java method that a handle invokes**. When you need to convert a `MethodHandle` to a compatible type, use the appropriate handle adaptation APIs (such as `asType(...)`) and respect supported conversion rules.
 
-### Các lỗi đầu vào cần tránh
+### Input Mistakes to Avoid
 
-- **Kiểu trả về `null`:** `MethodType` yêu cầu một `Class<?>` hợp lệ; đầu vào `null` dẫn đến `NullPointerException`.
-- **Một kiểu tham số `null`:** không hợp lệ; không thể tạo chữ ký chứa một kiểu chưa xác định.
-- **`void.class` ở vị trí tham số:** không hợp lệ; `void` chỉ được phép làm kiểu trả về.
-- **Thứ tự tham số đảo ngược:** tạo thành một `MethodType` hoàn toàn hợp lệ, nhưng không tìm đúng phương thức dự định nếu chữ ký không tồn tại.
-- **Dùng wrapper thay primitive:** tạo mô tả khác, có thể khiến lookup không tìm thấy phương thức.
+- **`null` return type:** `MethodType` requires a valid `Class<?>`; passing `null` causes a `NullPointerException`.
+- **A `null` parameter type:** invalid; cannot create a signature containing an unspecified type.
+- **`void.class` in a parameter position:** invalid; `void` is allowed only as a return type.
+- **Reversed parameter order:** creates a completely valid `MethodType`, but fails to find the intended method if that signature does not exist.
+- **Using a wrapper instead of a primitive:** creates a different descriptor, which can cause lookup to miss the method.
 
-Trên JDK hiện đại, còn có giới hạn về kích thước kiểu phương thức theo ràng buộc JVM. Các API tạo `MethodType` có thể từ chối descriptor quá lớn; đây là tình huống hiếm đối với phương thức nghiệp vụ bình thường, nhưng cần lưu ý nếu framework sinh chữ ký từ dữ liệu động.
+On modern JDKs, there is also a limit on method type size imposed by JVM constraints. `MethodType` factory APIs may reject overly large descriptors; this is rare for ordinary business methods, though worth noting if a framework generates signatures from dynamic data.
 
-## 11. Phân biệt lỗi tìm phương thức và lỗi gọi handle
+## 11. Distinguishing Lookup Errors from Invocation Errors
 
-Ba thời điểm lỗi quan trọng trong luồng dùng `MethodType`:
+Three key failure points in the `MethodType` workflow:
 
-| Thời điểm | Ví dụ | Lỗi thường gặp | Ý nghĩa |
+| Stage | Example | Typical Error | Meaning |
 | --- | --- | --- | --- |
-| **Tạo kiểu** | `methodType(String.class, void.class)` | `IllegalArgumentException` | Mô tả kiểu vi phạm quy tắc của `MethodType`. |
-| **Tìm method/constructor** | `findStatic(..., wrongType)` | `NoSuchMethodException` hoặc `IllegalAccessException` | Không có member đúng chữ ký hoặc không đủ quyền lookup. |
-| **Gọi MethodHandle** | `handle.invokeExact(...)` với call site khác kiểu | `WrongMethodTypeException` | Handle tồn tại nhưng kiểu tại call site không khớp. |
+| **Type creation** | `methodType(String.class, void.class)` | `IllegalArgumentException` | Type descriptor violates `MethodType` rules. |
+| **Method/constructor lookup** | `findStatic(..., wrongType)` | `NoSuchMethodException` or `IllegalAccessException` | No member matches the signature, or lookup lacks sufficient privileges. |
+| **MethodHandle invocation** | `handle.invokeExact(...)` with a mismatched call site | `WrongMethodTypeException` | Handle exists, but the call-site type does not match. |
 
-Một sơ đồ ngắn:
+A short flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo MethodType"] --> B{"Kiểu hợp lệ?"}
-    B -->|Không| X["Lỗi khi tạo MethodType"]
-    B -->|Có| C["Lookup theo tên + lớp + MethodType"]
-    C --> D{"Tìm thấy và truy cập được?"}
-    D -->|Không| Y["NoSuchMethodException hoặc IllegalAccessException"]
-    D -->|Có| E["Nhận MethodHandle"]
-    E --> F["Gọi invokeExact với kiểu call site"]
-    F --> G{"Kiểu khớp handle.type()?"}
-    G -->|Không| Z["WrongMethodTypeException"]
-    G -->|Có| H["Thực thi phương thức đích"]
+    A["Declare MethodType"] --> B{"Valid type?"}
+    B -->|No| X["Error creating MethodType"]
+    B -->|Yes| C["Lookup by name + class + MethodType"]
+    C --> D{"Found and accessible?"}
+    D -->|No| Y["NoSuchMethodException or IllegalAccessException"]
+    D -->|Yes| E["Receive MethodHandle"]
+    E --> F["Call invokeExact with call-site type"]
+    F --> G{"Matches handle.type()?"}
+    G -->|No| Z["WrongMethodTypeException"]
+    G -->|Yes| H["Execute target method"]
 ~~~
 
-Ngoài các lỗi về chữ ký, mã của phương thức đích có thể tự ném exception. Khi đó vấn đề nằm ở thân phương thức, không nên tự động kết luận `MethodType` sai.
+In addition to signature errors, the target method's own code can throw an exception. In that case, the issue lies in the method body, and you should not automatically conclude `MethodType` is wrong.
 
-Nếu đang xây API thư viện, ghi lại `handle.type()`, `methodType.returnType()` và danh sách `parameterArray()` tại điểm lỗi để chẩn đoán. Tránh ghi dữ liệu nhạy cảm chứa trong đối số thực tế.
+When building library APIs, log `handle.type()`, `methodType.returnType()`, and `parameterArray()` at failure points for diagnostics. Avoid logging sensitive data contained in actual argument values.
 
-## 12. Tình huống thực tế: ánh xạ cấu hình động vào MethodHandle
+## 12. Real-World Scenario: Mapping Dynamic Configuration to MethodHandle
 
-Giả sử một bộ điều phối chỉ biết tên tác vụ `"validate"` và muốn gọi:
+Suppose a dispatcher only knows the task name `"validate"` and wants to call:
 
 ~~~java
 public static boolean validate(String token, int retryCount) {
@@ -489,40 +489,40 @@ public static boolean validate(String token, int retryCount) {
 }
 ~~~
 
-Metadata của framework phải giữ danh sách kiểu **theo thứ tự khai báo**:
+The framework's metadata must preserve the type list **in declaration order**:
 
 ~~~java
 MethodType signature = MethodType.methodType(
         boolean.class, String.class, int.class);
 ~~~
 
-Sau đó, framework tra cứu `validate` bằng `findStatic` trong lớp đã xác định và truyền các đối số vào đúng thứ tự. Nếu framework nhận đầu vào dưới dạng map có key `retryCount` và `token`, thứ tự lặp của map **không quyết định** thứ tự đối số method handle. Nó cần một bước mapping có quy tắc từ tên trường vào **vị trí 0, 1, ...** tương ứng chữ ký đích.
+Next, the framework looks up `validate` via `findStatic` in the target class and passes arguments in the exact order. If the framework receives input as a map with keys `retryCount` and `token`, the map's iteration order **does not determine** the method handle's argument order. It needs an explicit mapping step from field names to **positions 0, 1, ...** corresponding to the target signature.
 
-Cách này áp dụng cho mapper, RPC dispatcher và plugin được phép truy cập bằng API công khai. Với named module, `MethodHandles.Lookup` vẫn tuân thủ quy tắc kiểm soát truy cập của JDK; `MethodType` chỉ mô tả kiểu chứ không cấp thêm quyền vào member private.
+This approach applies to mappers, RPC dispatchers, and plugins accessed through public APIs. With named modules, `MethodHandles.Lookup` still enforces JDK access control rules; `MethodType` only describes the type and grants no extra permission to private members.
 
-## 13. Bài thực hành tự kiểm chứng
+## 13. Self-Verification Exercises
 
-Thực hiện bằng một JDK hiện đại, chỉ sử dụng API `java.lang.invoke` công khai.
+Perform these using a modern JDK, relying only on public `java.lang.invoke` APIs.
 
-1. Viết phương thức `static double scale(int count, double factor)`. Tạo `MethodType` đúng rồi dùng `findStatic` và `invokeExact` để nhận kết quả.
-2. Đổi chỗ `int.class` và `double.class` trong `methodType(...)`. Ghi nhận kết quả khi tìm phương thức; giải thích vì sao **cả hai kiểu đều hợp lệ** nhưng chỉ một kiểu tương ứng phương thức đã viết.
-3. Thay `double.class` bằng `Double.class` ở vị trí tham số thứ hai. Ghi lại khác biệt giữa kiểu primitive và wrapper.
-4. Tạo `MethodType.methodType(void.class)` và `MethodType.methodType(int.class)`. So sánh ý nghĩa của kiểu trả về và số tham số.
-5. Tìm một instance method bằng `findVirtual`, sau đó so sánh descriptor truyền vào lookup với `handle.type()` trả về. Xác định vị trí receiver.
-6. Tìm constructor đơn giản bằng `findConstructor`. So sánh kiểu trả về của `MethodType` truyền vào với kiểu trả về của handle được tạo.
-7. Dùng `returnType()`, `parameterCount()`, `parameterType(i)` và `toMethodDescriptorString()` để ghi lại cùng một chữ ký dưới các cách biểu diễn.
+1. Write a method `static double scale(int count, double factor)`. Create the proper `MethodType`, then use `findStatic` and `invokeExact` to obtain the result.
+2. Swap `int.class` and `double.class` in `methodType(...)`. Record the lookup outcome; explain why **both types are valid** yet only one matches the method you wrote.
+3. Replace `double.class` with `Double.class` in the second parameter position. Note the difference between primitive and wrapper types.
+4. Create `MethodType.methodType(void.class)` and `MethodType.methodType(int.class)`. Compare the meaning of return type and parameter count.
+5. Look up an instance method using `findVirtual`, then compare the descriptor passed to lookup with the returned `handle.type()`. Identify the receiver's position.
+6. Look up a simple constructor using `findConstructor`. Compare the return type of the input `MethodType` with the return type of the created handle.
+7. Use `returnType()`, `parameterCount()`, `parameterType(i)`, and `toMethodDescriptorString()` to record the same signature in multiple representations.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao kiểu trả về đứng **đầu** danh sách đối số `methodType(...)` nhưng lại đứng **sau ngoặc** khi in `MethodType`?
-- Hai phương thức có cùng kiểu trả về và cùng tập kiểu tham số, nhưng khác thứ tự tham số, có cùng `MethodType` không?
-- `MethodType.methodType(void.class, String.class)` mô tả điều gì?
-- Tại sao `MethodType.methodType(Integer.class, Integer.class)` không giống `MethodType.methodType(int.class, int.class)`?
-- Vì sao `findVirtual` không nhận thêm receiver vào `MethodType` đầu vào, trong khi `handle.type()` của kết quả lại chứa receiver?
-- `NoSuchMethodException` và `WrongMethodTypeException` xuất hiện ở hai giai đoạn khác nhau như thế nào?
+- Why does the return type appear **first** in the `methodType(...)` argument list but **after the parentheses** when printing `MethodType`?
+- Do two methods with the same return type and the same set of parameter types, but in different parameter order, share the same `MethodType`?
+- What does `MethodType.methodType(void.class, String.class)` describe?
+- Why is `MethodType.methodType(Integer.class, Integer.class)` different from `MethodType.methodType(int.class, int.class)`?
+- Why does `findVirtual` not take the receiver in its input `MethodType`, while the resulting `handle.type()` includes the receiver?
+- How do `NoSuchMethodException` and `WrongMethodTypeException` arise in two distinct stages?
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**`MethodType.methodType(...)` đặt kiểu trả về trước, rồi liệt kê kiểu tham số đúng thứ tự khai báo.** `MethodType` mô tả một chữ ký mạnh về kiểu, không chứa tên phương thức và không thực thi mã.
+**`MethodType.methodType(...)` places the return type first, followed by parameter types in exact declaration order.** `MethodType` describes a strongly typed signature without storing method names or executing code.
 
-Khi dùng `MethodHandles.Lookup`, phải truyền đúng kiểu trả về, đúng kiểu và thứ tự tham số; chú ý `int.class` khác `Integer.class`. Với instance method và constructor, phân biệt **kiểu được dùng khi lookup** và **`handle.type()` sau lookup**. Khi gọi `invokeExact`, cả kiểu đối số và kiểu trả về tại call site phải khớp chính xác với handle.
+When using `MethodHandles.Lookup`, supply the exact return type, parameter types, and parameter order; keep in mind `int.class` differs from `Integer.class`. For instance methods and constructors, distinguish the **type used for lookup** from **`handle.type()` after lookup**. When calling `invokeExact`, both the argument types and the return type at the call site must match the handle exactly.

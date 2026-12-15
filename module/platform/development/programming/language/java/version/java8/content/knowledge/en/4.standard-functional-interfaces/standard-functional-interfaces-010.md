@@ -1,12 +1,12 @@
-# Các biến thể primitive giúp tránh boxing trong Java
+# Primitive Variants to Avoid Boxing in Java
 
-Khi dùng lambda và Stream với dữ liệu số, Java có hai thế giới kiểu dữ liệu: **primitive** (`int`, `long`, `double`...) và **reference type** như `Integer`, `Long`, `Double`. Các functional interface tổng quát (`Function<T,R>`, `Predicate<T>`, `Consumer<T>`, `Supplier<T>`) sử dụng **generic type arguments**, mà Java không cho dùng primitive trực tiếp. Vì thế, đối với một số phép xử lý số, ta buộc phải dùng wrapper object hoặc chọn các **functional interface chuyên biệt cho primitive** trong `java.util.function`.
+When using lambdas and Streams with numeric data, Java has two type worlds: **primitives** (`int`, `long`, `double`, etc.) and **reference types** like `Integer`, `Long`, `Double`. General functional interfaces (`Function<T,R>`, `Predicate<T>`, `Consumer<T>`, `Supplier<T>`) use **generic type arguments**, and Java does not allow primitives directly there. Therefore, for some numeric operations, we either use wrapper objects or choose **primitive-specialized functional interfaces** in `java.util.function`.
 
-Đây không phải mẹo riêng của Java 8 đã lỗi thời: các interface như `IntUnaryOperator`, `ToIntFunction<T>` và `IntPredicate` cùng `IntStream`, `LongStream`, `DoubleStream` vẫn được sử dụng trong Java hiện đại, đặc biệt ở pipeline tính toán có nhiều phần tử. Mục tiêu là **diễn đạt đúng kiểu đầu vào/đầu ra và giảm chuyển đổi boxing/unboxing không cần thiết**; không nên tối ưu mù quáng khi dữ liệu hoặc API vốn đã cần object.
+This is not an outdated Java 8 trick: interfaces such as `IntUnaryOperator`, `ToIntFunction<T>`, and `IntPredicate`, together with `IntStream`, `LongStream`, and `DoubleStream`, remain used in modern Java, especially in computational pipelines with many elements. The goal is to **express the exact input/output types and reduce unnecessary boxing/unboxing conversions**; do not optimize blindly when data or APIs already require objects.
 
-## 1. Boxing và unboxing thực sự là gì?
+## 1. What are boxing and unboxing really?
 
-**Boxing** chuyển giá trị primitive thành đối tượng wrapper tương ứng, còn **unboxing** lấy primitive từ wrapper:
+**Boxing** converts a primitive value into its corresponding wrapper object, while **unboxing** extracts the primitive from the wrapper:
 
 ```java
 int quantity = 5;
@@ -14,27 +14,27 @@ Integer boxed = quantity;   // autoboxing: int -> Integer
 int restored = boxed;       // unboxing: Integer -> int
 ```
 
-Đây là **đoạn mã minh họa**, chưa phải chương trình độc lập. Trong thực tế, wrapper thường cần khi lưu `Integer` vào `List<Integer>`, truyền vào API generic, hoặc thể hiện giá trị `null`. Nhưng khi phép toán chỉ tính số, chuỗi chuyển `int -> Integer -> int` có thể bổ sung công việc chuyển đổi và áp lực bộ nhớ nếu thực sự phát sinh object. JIT có thể tối ưu một số trường hợp, nên lợi ích hiệu năng **không phải bảo đảm tuyệt đối cho mọi chương trình**.
+This is an **illustrative code snippet**, not a standalone program. In practice, wrappers are needed when storing `Integer` in a `List<Integer>`, passing to generic APIs, or representing `null`. Yet when an operation merely calculates numbers, repeated `int -> Integer -> int` conversions can add conversion work and memory pressure if objects are actually allocated. The JIT compiler can optimize some cases, so performance gains are **not an absolute guarantee for every program**.
 
-Ví dụ:
+Example:
 
 ```java
 Function<Integer, Integer> squareBoxed = x -> x * x;
 IntUnaryOperator squarePrimitive = x -> x * x;
 ```
 
-Đây là hai khai báo minh họa, cần `import java.util.function.*;`. Cả hai đều tính bình phương, nhưng hợp đồng khác nhau:
+These are two illustrative declarations requiring `import java.util.function.*;`. Both compute the square, yet their contracts differ:
 
-- `Function<Integer,Integer>.apply(Integer)` nhận và trả **wrapper**; phép nhân trong body sử dụng unboxing và kết quả có thể cần boxing.
-- `IntUnaryOperator.applyAsInt(int)` nhận và trả **int**, không đòi chuyển sang `Integer` trên đường dữ liệu primitive của chính interface.
+- `Function<Integer,Integer>.apply(Integer)` accepts and returns a **wrapper**; multiplication in the body uses unboxing and the result may require boxing.
+- `IntUnaryOperator.applyAsInt(int)` accepts and returns **`int`**, requiring no conversion to `Integer` along the interface's own primitive data path.
 
-**Không thể viết `Function<int, int>`:** generic type arguments trong Java phải là reference type. Khi yêu cầu giữ primitive trên đường xử lý, chọn đúng specialization thay vì cố dùng generic với primitive.
+**You cannot write `Function<int, int>`:** generic type arguments in Java must be reference types. When keeping primitives along the processing path is desired, pick the appropriate specialization rather than trying to force primitives into generics.
 
-## 2. Các họ functional interface cho int, long và double
+## 2. Functional interface families for int, long, and double
 
-`java.util.function` có nhiều specialization; không cần học thuộc tất cả tên. Hãy xác định **kiểu đầu vào, số lượng tham số, kiểu kết quả** rồi tìm interface tương ứng.
+`java.util.function` has many specializations; there is no need to memorize every name. Identify the **input type, parameter count, and result type** and locate the matching interface.
 
-| Hợp đồng mong muốn | Phiên bản object/generic | Primitive specialization thường dùng | Phương thức SAM |
+| Desired contract | Object/generic version | Common primitive specialization | SAM method |
 | --- | --- | --- | --- |
 | `int -> boolean` | `Predicate<Integer>` | `IntPredicate` | `boolean test(int)` |
 | `long -> boolean` | `Predicate<Long>` | `LongPredicate` | `boolean test(long)` |
@@ -52,7 +52,7 @@ IntUnaryOperator squarePrimitive = x -> x * x;
 | `(long,long) -> long` | `BinaryOperator<Long>` | `LongBinaryOperator` | `long applyAsLong(long,long)` |
 | `(double,double) -> double` | `BinaryOperator<Double>` | `DoubleBinaryOperator` | `double applyAsDouble(double,double)` |
 
-Một vài ví dụ ngắn, **chỉ minh họa** (cần `import java.util.function.*;`):
+A few short examples, **purely illustrative** (require `import java.util.function.*;`):
 
 ```java
 IntPredicate even = n -> n % 2 == 0;
@@ -66,30 +66,30 @@ LongBinaryOperator addLong = Long::sum;
 DoubleUnaryOperator square = v -> v * v;
 ```
 
-`IntPredicate.test`, `IntUnaryOperator.applyAsInt`, `DoubleUnaryOperator.applyAsDouble`... cho thấy Java dùng **tên phương thức khác nhau** để biểu thị chính xác loại kết quả. Đừng gọi `apply` lên `IntUnaryOperator` vì nó có `applyAsInt`. Đừng gọi `get` lên `IntSupplier` vì nó có `getAsInt`.
+`IntPredicate.test`, `IntUnaryOperator.applyAsInt`, `DoubleUnaryOperator.applyAsDouble`, etc., show that Java uses **different method names** to express the exact result type. Do not call `apply` on `IntUnaryOperator` because it has `applyAsInt`. Do not call `get` on `IntSupplier` because it has `getAsInt`.
 
-### Những primitive khác thì sao?
+### What about other primitives?
 
-Các specialization chuẩn trong `java.util.function` chủ yếu bao phủ `int`, `long`, `double`. Không có một bộ tương tự đầy đủ cho từng `byte`, `short`, `char`, `float` hay `boolean`; riêng predicate biểu diễn **kết quả boolean**, không phải một `BooleanUnaryOperator` trong thư viện chuẩn. Có thể dùng phép mở rộng kiểu hợp lệ (chẳng hạn `char` hoặc `short` sang `int`) khi logic cho phép, nhưng phải tự bảo đảm ngữ nghĩa và chuyển đổi đầu ra. Nếu API đặc thù thật sự cần kiểu khác, có thể định nghĩa functional interface riêng, không nên giả định JDK có sẵn mọi biến thể.
+Standard specializations in `java.util.function` primarily cover `int`, `long`, and `double`. There is no complete matching set for every `byte`, `short`, `char`, `float`, or `boolean`; predicates represent **boolean results** rather than a `BooleanUnaryOperator` in the standard library. Valid widening conversions (such as `char` or `short` to `int`) can be used when logic permits, though you must ensure semantics and output conversions yourself. If a specialized API genuinely needs other types, define a custom functional interface rather than assuming the JDK provides every variant.
 
-## 3. Chuyển từ object sang primitive: ToIntFunction, ToLongFunction, ToDoubleFunction
+## 3. Converting from object to primitive: ToIntFunction, ToLongFunction, ToDoubleFunction
 
-Dữ liệu đầu vào của ứng dụng thường là object nghiệp vụ, nhưng kết quả muốn lấy là primitive. Đây là nhóm specialization thiết thực nhất:
+Application inputs are often business objects, while the desired result is a primitive. This is the most practical group of specializations:
 
 - `ToIntFunction<T>`: `int applyAsInt(T value)`.
 - `ToLongFunction<T>`: `long applyAsLong(T value)`.
 - `ToDoubleFunction<T>`: `double applyAsDouble(T value)`.
 
-Ví dụ:
+Example:
 
 ```java
 ToIntFunction<String> length = String::length;
 int size = length.applyAsInt("Lambda"); // 6
 ```
 
-Đây là đoạn minh họa cần import `java.util.function.ToIntFunction`. Nếu viết `Function<String,Integer>`, đầu ra của method reference vẫn hợp lệ nhưng phải thích ứng với wrapper `Integer`. `ToIntFunction` diễn đạt chính xác rằng kết quả là `int`.
+This is an illustrative snippet requiring `import java.util.function.ToIntFunction`. If written as `Function<String,Integer>`, the method reference output is still valid yet must adapt to the `Integer` wrapper. `ToIntFunction` states accurately that the result is `int`.
 
-Một ví dụ object nghiệp vụ:
+A domain object example:
 
 ```java
 record Product(String name, long priceInCents) {}
@@ -98,32 +98,32 @@ ToLongFunction<Product> price = Product::priceInCents;
 long cents = price.applyAsLong(new Product("Book", 1250L)); // 1250
 ```
 
-Đây là đoạn minh họa, cần import `java.util.function.ToLongFunction` và đặt record/khai báo tại vị trí hợp lệ trong tệp Java. `record` có từ Java 16, nên thích hợp khi bạn biên dịch ví dụ trên Java 17+. Nếu dự án chỉ dùng Java 8, thay record bằng một class với getter tương ứng; **các functional interface `ToLongFunction` vẫn là tính năng Java 8**.
+This is an illustrative snippet requiring `import java.util.function.ToLongFunction` and placing the record/declaration at a valid location in a Java file. `record` was introduced in Java 16, making it suitable when compiling on Java 17+. If a project targets strictly Java 8, replace the record with a class and corresponding getter; **the `ToLongFunction` functional interface itself is still a Java 8 feature**.
 
-**Chọn đúng bộ đo:** `priceInCents` trả `long` vì tiền được lưu theo đơn vị nguyên nhỏ nhất; ví dụ không khẳng định `long` phù hợp cho mọi nghiệp vụ tiền tệ. Với tiền có phần lẻ và quy tắc làm tròn, thường dùng `BigDecimal` và contract riêng, không chuyển bừa thành `double` chỉ để dùng primitive.
+**Choose the right unit:** `priceInCents` returns `long` because money is stored in the smallest integer unit; the example does not claim `long` suits every monetary workflow. For currency with fractional parts and rounding rules, `BigDecimal` with an explicit contract is typically used instead of arbitrarily switching to `double` just to use a primitive.
 
-## 4. Chuyển từ primitive sang object: IntFunction, LongFunction, DoubleFunction
+## 4. Converting from primitive to object: IntFunction, LongFunction, DoubleFunction
 
-Khi đầu vào là primitive nhưng kết quả là reference type, dùng:
+When the input is primitive yet the result is a reference type, use:
 
-| Interface | Phương thức | Ví dụ |
+| Interface | Method | Example |
 | --- | --- | --- |
-| `IntFunction<R>` | `R apply(int value)` | Tạo nhãn từ chỉ số nguyên |
-| `LongFunction<R>` | `R apply(long value)` | Tạo object từ thời điểm dạng `long` |
-| `DoubleFunction<R>` | `R apply(double value)` | Format số thực thành chuỗi |
+| `IntFunction<R>` | `R apply(int value)` | Creating a label from an integer index |
+| `LongFunction<R>` | `R apply(long value)` | Creating an object from a `long` timestamp |
+| `DoubleFunction<R>` | `R apply(double value)` | Formatting a floating-point number into a string |
 
 ```java
 IntFunction<String> label = n -> "item-" + n;
 String text = label.apply(7); // "item-7"
 ```
 
-Đây là đoạn minh họa cần import `java.util.function.IntFunction`. Mặc dù **đầu vào `int`** không cần boxing khi gọi `apply(7)`, kết quả là một `String` object theo bản chất bài toán. Dùng specialization không có nghĩa mọi object trong pipeline biến mất.
+This is an illustrative snippet requiring `import java.util.function.IntFunction`. Although the **`int` input** needs no boxing when calling `apply(7)`, the result is a `String` object by the nature of the problem. Using specializations does not mean every object in a pipeline disappears.
 
-Các API JDK thường dùng `IntFunction` trong `IntStream.mapToObj` và các phép tạo mảng object. Khi cần kết quả thuộc primitive khác, chuyển qua nhóm ở phần tiếp theo để không bắt buộc tạo wrapper object ở ranh giới.
+JDK APIs frequently use `IntFunction` in `IntStream.mapToObj` and object-array creation operations. When the output must be another primitive, switch to the group in the next section to avoid creating wrapper objects at the boundary.
 
-## 5. Chuyển đổi giữa các primitive và các interface hai đối số
+## 5. Converting between primitives and two-argument interfaces
 
-Các phép chuyển kiểu hoặc tính tổng thường có specialization cụ thể:
+Type conversions or aggregations often have specific specializations:
 
 - `IntToLongFunction`: `long applyAsLong(int)`.
 - `IntToDoubleFunction`: `double applyAsDouble(int)`.
@@ -138,31 +138,31 @@ IntToDoubleFunction half = n -> n / 2.0;
 LongToIntFunction narrow = n -> Math.toIntExact(n);
 ```
 
-Đoạn minh họa cần `import java.util.function.*;`. `Math.toIntExact(long)` ném `ArithmeticException` nếu giá trị `long` ngoài miền `int`, đáng tin cậy hơn cast âm thầm khi việc mất dữ liệu là lỗi nghiệp vụ. Với `DoubleToIntFunction`, chuyển `double` sang `int` còn cần chính sách làm tròn, NaN, vô cực và giá trị ngoài miền; không phải “tránh boxing” là đủ để có kết quả số học đúng.
+Illustrative snippet requiring `import java.util.function.*;`. `Math.toIntExact(long)` throws `ArithmeticException` if the `long` value lies outside the `int` range, which is safer than silent casting when data loss is a business error. With `DoubleToIntFunction`, converting `double` to `int` also requires policies for rounding, NaN, infinity, and out-of-range values; merely "avoiding boxing" is not enough for numerically accurate results.
 
-Khi có hai object và muốn trả primitive, `ToIntBiFunction<T,U>`, `ToLongBiFunction<T,U>`, `ToDoubleBiFunction<T,U>` biểu diễn chính xác hợp đồng:
+When taking two objects and returning a primitive, `ToIntBiFunction<T,U>`, `ToLongBiFunction<T,U>`, and `ToDoubleBiFunction<T,U>` express the exact contract:
 
 ```java
 ToIntBiFunction<String, String> totalLength =
         (a, b) -> a.length() + b.length();
 ```
 
-Đây là minh họa cần `java.util.function.ToIntBiFunction`. Cả hai đầu vào là object, nhưng kết quả là `int`.
+This is an illustration requiring `java.util.function.ToIntBiFunction`. Both inputs are objects, yet the result is `int`.
 
-Khi có một object và một primitive làm đầu vào, JDK có `ObjIntConsumer<T>`, `ObjLongConsumer<T>`, `ObjDoubleConsumer<T>`:
+When taking one object and one primitive as input, the JDK provides `ObjIntConsumer<T>`, `ObjLongConsumer<T>`, and `ObjDoubleConsumer<T>`:
 
 ```java
 ObjIntConsumer<StringBuilder> appendNumber =
         (builder, number) -> builder.append(number);
 ```
 
-Đây là minh họa cần `java.util.function.ObjIntConsumer`. `StringBuilder.append(int)` hỗ trợ primitive trực tiếp, không cần chuyển sang `Integer` chỉ để nối chuỗi. Tuy nhiên, nó **sửa trạng thái StringBuilder**, vì vậy đây là hành động có tác dụng phụ có chủ đích; không dùng để thay thế phép biến đổi thuần trong Stream khi có trạng thái chia sẻ.
+This is an illustration requiring `java.util.function.ObjIntConsumer`. `StringBuilder.append(int)` supports primitive `int` directly without converting to `Integer` just to append text. However, it **mutates the StringBuilder's state**, so this is an intentional side-effecting action; do not use it to replace pure transformations in a Stream with shared state.
 
-## 6. Primitive Stream: giữ phép toán số ở dạng nguyên thủy
+## 6. Primitive Streams: keeping numeric operations unboxed
 
-Stream tổng quát `Stream<T>` mang **object references**. Java cung cấp `IntStream`, `LongStream` và `DoubleStream` để xử lý ba loại primitive phổ biến. Điều này cho phép thực hiện `sum`, `average`, `min`, `max`, `summaryStatistics` và các phép biến đổi theo primitive mà không buộc từng phần tử phải đi qua wrapper object ở các bước đó.
+General `Stream<T>` carries **object references**. Java provides `IntStream`, `LongStream`, and `DoubleStream` to handle the three common primitives. This enables `sum`, `average`, `min`, `max`, `summaryStatistics`, and primitive transformations without forcing each element through wrapper objects in those steps.
 
-Ví dụ tính tổng chiều dài:
+Example computing total length:
 
 ```java
 List<String> names = List.of("An", "Binh", "Chi");
@@ -172,11 +172,11 @@ int total = names.stream()
 // total = 2 + 4 + 3 = 9
 ```
 
-Đây là đoạn minh họa, cần `import java.util.List;`. `mapToInt` nhận `ToIntFunction<? super String>` và trả `IntStream`. Nếu dùng `map(String::length)`, kết quả là `Stream<Integer>`; nếu lại cộng các giá trị đó trong một pipeline object, có thể cần boxing/unboxing không cần thiết.
+This is an illustrative snippet requiring `import java.util.List;`. `mapToInt` takes `ToIntFunction<? super String>` and returns an `IntStream`. Using `map(String::length)` produces a `Stream<Integer>`; summing those values in an object pipeline could cause unnecessary boxing/unboxing.
 
 ### map, mapToInt, mapToLong, mapToDouble
 
-| Nguồn | Phép biến đổi | Kết quả |
+| Source | Transformation | Result |
 | --- | --- | --- |
 | `Stream<Person>` | `map(Person::name)` | `Stream<String>` |
 | `Stream<Person>` | `mapToInt(Person::age)` | `IntStream` |
@@ -186,7 +186,7 @@ int total = names.stream()
 | `IntStream` | `mapToLong(n -> n)` | `LongStream` |
 | `IntStream` | `mapToObj(n -> "id=" + n)` | `Stream<String>` |
 
-`Person` là kiểu miền minh họa, không phải class có sẵn trong JDK. Điểm quan trọng là **`map` có thể có ý nghĩa khác tùy kiểu nguồn**: `Stream<T>.map` nhận `Function<T,R>`, còn `IntStream.map` nhận `IntUnaryOperator`.
+`Person` is an illustrative domain type, not a built-in JDK class. The key point is that **`map` means different things depending on the source type**: `Stream<T>.map` accepts `Function<T,R>`, whereas `IntStream.map` accepts `IntUnaryOperator`.
 
 ```java
 int[] squares = IntStream.rangeClosed(1, 5)
@@ -195,9 +195,9 @@ int[] squares = IntStream.rangeClosed(1, 5)
 // [1, 4, 9, 16, 25]
 ```
 
-Đây là đoạn minh họa cần `java.util.stream.IntStream`. `IntStream.rangeClosed(1,5)` phát các giá trị `1` đến `5` **bao gồm 5**; `range(1,5)` chỉ lấy từ `1` tới `4`. `toArray()` trả `int[]`, không phải `Integer[]`.
+This is an illustrative snippet requiring `java.util.stream.IntStream`. `IntStream.rangeClosed(1,5)` emits values `1` through `5` **inclusive of 5**; `range(1,5)` emits only `1` through `4`. `toArray()` returns `int[]`, not `Integer[]`.
 
-### boxed(): quay lại thế giới object khi cần
+### boxed(): returning to the object world when needed
 
 ```java
 List<Integer> numbers = IntStream.rangeClosed(1, 3)
@@ -205,13 +205,13 @@ List<Integer> numbers = IntStream.rangeClosed(1, 3)
         .collect(Collectors.toList());
 ```
 
-Đoạn minh họa cần `List`, `IntStream`, `Collectors`. `boxed()` chuyển `IntStream` thành `Stream<Integer>`. Đây là bước **box rõ ràng** để tích hợp với collection API generic. Việc boxing lúc này là cần thiết nếu dữ liệu thực sự cần `List<Integer>`; chuyên biệt hóa primitive giúp bạn kiểm soát nó xảy ra ở đâu, không phải cấm wrapper ở mọi nơi.
+Illustrative snippet requiring `List`, `IntStream`, and `Collectors`. `boxed()` converts an `IntStream` into a `Stream<Integer>`. This is an **explicit boxing** step to integrate with generic collection APIs. Boxing here is necessary if the data genuinely requires a `List<Integer>`; primitive specializations give you control over where boxing occurs, rather than banning wrappers everywhere.
 
-Nếu cần dữ liệu dạng mảng nguyên thủy, ưu tiên `int[] values = intStream.toArray();` thay vì `List<Integer>` chỉ để lưu các số. Nếu đầu vào vốn là `List<Integer>`, phương thức `mapToInt(Integer::intValue)` vẫn phải unbox các wrapper đã có; nó không thể xóa chi phí cấp phát object đã xảy ra trước đó.
+If you need primitive array data, prefer `int[] values = intStream.toArray();` rather than `List<Integer>` just to store numbers. If the input is already a `List<Integer>`, `mapToInt(Integer::intValue)` still has to unbox the existing wrappers; it cannot erase prior object allocation costs.
 
 ### OptionalInt, OptionalLong, OptionalDouble
 
-Các thao tác `min()`, `max()`, `average()` của primitive stream trả về kiểu Optional phù hợp vì Stream có thể **rỗng**:
+`min()`, `max()`, and `average()` on primitive streams return corresponding Optional types because a Stream may be **empty**:
 
 ```java
 OptionalInt maximum = IntStream.of(5, 8, 2).max();
@@ -221,11 +221,11 @@ OptionalDouble mean = IntStream.of(5, 7, 9).average();
 double average = mean.orElse(0.0); // 7.0
 ```
 
-Đây là đoạn minh họa, cần `java.util.OptionalInt`, `java.util.OptionalDouble` và `java.util.stream.IntStream`. Primitive Optional tránh phải gói kết quả vào `Optional<Integer>` hay `Optional<Double>`. Tuy nhiên, `orElse(0)` hoặc `orElse(0.0)` là **chính sách nghiệp vụ**, không phải lúc nào cũng đúng: với danh sách rỗng, “không có trung bình” có thể khác “trung bình bằng 0”. Khi cần phân biệt, dùng `isPresent()`/`isEmpty()` hoặc xử lý `OptionalInt`/`OptionalDouble` thích hợp.
+This is an illustrative snippet requiring `java.util.OptionalInt`, `java.util.OptionalDouble`, and `java.util.stream.IntStream`. Primitive Optionals avoid wrapping the result in `Optional<Integer>` or `Optional<Double>`. However, `orElse(0)` or `orElse(0.0)` is a **business policy**, not universally valid: for an empty list, "no average" may differ from "average is 0". When you need to distinguish them, check `isPresent()`/`isEmpty()` or handle `OptionalInt`/`OptionalDouble` appropriately.
 
-## 7. Ghép logic với primitive operator và predicate
+## 7. Composing logic with primitive operators and predicates
 
-Các specialization không chỉ là chữ ký primitive; nhiều interface còn cung cấp default/static methods giúp ghép phép toán giống bản generic.
+Specializations are not just primitive signatures; many interfaces also provide default/static methods for composing operations just like the generic versions.
 
 ```java
 IntUnaryOperator plusTwo = n -> n + 2;
@@ -238,7 +238,7 @@ IntUnaryOperator step2 = plusTwo.compose(triple);
 // step2.applyAsInt(4) = 4 * 3 + 2 = 14
 ```
 
-Đây là minh họa cần `java.util.function.IntUnaryOperator`. `andThen` thực hiện phép toán hiện tại rồi tới toán tử sau; `compose` thực hiện toán tử đầu vào trước. Có thể dùng `IntUnaryOperator.identity()` nếu cần phép biến đổi đồng nhất. Không nên lặp lại các thao tác “chuyển sang Integer rồi về int” chỉ để ghép hàm số.
+This is an illustration requiring `java.util.function.IntUnaryOperator`. `andThen` runs the current operator then the subsequent one; `compose` runs the argument operator first. You can use `IntUnaryOperator.identity()` when an identity transformation is needed. Avoid bouncing back and forth between `Integer` and `int` just to compose numeric functions.
 
 ```java
 IntPredicate positive = n -> n > 0;
@@ -249,30 +249,30 @@ IntPredicate positiveEven = positive.and(even);
 // positiveEven.test(-2) == false
 ```
 
-Đây là minh họa cần `IntPredicate`. `and` và `or` có short-circuit như các toán tử logic Java; `negate` đảo predicate. Hãy để predicate dùng **kết quả boolean** chứ không giấu những thao tác sửa dữ liệu ngoài trong body.
+This is an illustration requiring `IntPredicate`. `and` and `or` short-circuit just like Java logical operators; `negate` inverts the predicate. Keep predicates focused on **boolean results** rather than hiding external state mutations inside their bodies.
 
-## 8. Những lợi ích, giới hạn và hiểu nhầm về hiệu năng
+## 8. Benefits, limits, and misconceptions about performance
 
-**Lợi ích có cơ sở:**
+**Well-founded benefits:**
 
-- Chữ ký thể hiện chính xác giá trị là primitive hay object; người gọi không thể truyền `null` vào tham số `int`, `long` hoặc `double`.
-- Đường tính toán có thể tránh một số boxing/unboxing và object trung gian không cần thiết.
-- Primitive streams cung cấp reduction số học thuận tiện như `sum`, `average`, `summaryStatistics`.
-- Với pipeline nhiều phần tử hoặc mã thực thi lặp lại, giảm chi phí chuyển đổi **có thể** có ý nghĩa.
+- Signatures accurately communicate primitive vs. object values; callers cannot pass `null` into an `int`, `long`, or `double` parameter.
+- Calculation paths can avoid unnecessary boxing/unboxing and intermediate objects.
+- Primitive streams offer convenient numeric reductions such as `sum`, `average`, and `summaryStatistics`.
+- In pipelines with many elements or hot loops, reducing conversion overhead **can** be meaningful.
 
-**Những giới hạn phải biết:**
+**Limits you must know:**
 
-1. **Không phải lời hứa tăng tốc:** JIT, escape analysis, kích thước dữ liệu, bộ nhớ đệm, nhánh điều kiện, thiết bị và thuật toán đều ảnh hưởng. Khi hiệu năng quan trọng, đo benchmark đúng cách (chẳng hạn với JMH) và đánh giá allocation/GC trong workload thực.
-2. **Không loại bỏ boxing ở API boundary:** `List<Integer>`, `Map<Integer, ...>`, `Stream<Integer>` hoặc dữ liệu cần giá trị `null` vẫn dùng wrapper. `ObjIntConsumer<List<Integer>>` có thể nhận `int` không boxing tại call site nhưng khi gọi `list.add(n)` vẫn cần boxing để chứa trong danh sách.
-3. **Primitive stream không tự giúp truy vấn nhanh hơn:** chọn cấu trúc dữ liệu và thuật toán đúng trước; pipeline Stream có thể tạo thêm overhead so với vòng lặp đơn giản trên mảng.
-4. **Primitive không chữa lỗi số học:** `int` và `long` có thể overflow; `double` là số dấu phẩy động nhị phân, không thích hợp cho mọi yêu cầu làm tròn thập phân.
-5. **API dễ đọc vẫn là tiêu chí quan trọng:** một bước chuyển đổi đơn giản trên vài giá trị không cần được viết thành chuỗi operator rối chỉ để tránh một lần boxing.
+1. **Not a guaranteed speedup:** JIT compilation, escape analysis, dataset size, CPU caches, branches, hardware, and algorithms all matter. When performance matters, benchmark properly (e.g., with JMH) and evaluate allocation/GC under realistic workloads.
+2. **Does not remove boxing at API boundaries:** `List<Integer>`, `Map<Integer, ...>`, `Stream<Integer>`, or nullable fields still use wrappers. `ObjIntConsumer<List<Integer>>` can accept an unboxed `int` at the call site, yet calling `list.add(n)` still boxes it to store in the list.
+3. **Primitive streams do not automatically make queries faster:** pick the right data structure and algorithm first; Stream pipelines can add overhead compared to simple loops over arrays.
+4. **Primitives do not fix arithmetic bugs:** `int` and `long` can overflow; `double` is binary floating point, unsuitable for all decimal rounding needs.
+5. **API readability remains critical:** a simple transformation over a few values should not be twisted into a convoluted operator chain merely to avoid one boxing conversion.
 
-### Ví dụ overflow khác với boxing
+### Overflow vs. boxing example
 
 ```java
 int wrapped = IntStream.of(Integer.MAX_VALUE, 1).sum();
-// wrapped == Integer.MIN_VALUE do tràn int
+// wrapped == Integer.MIN_VALUE due to int overflow
 
 long widened = IntStream.of(Integer.MAX_VALUE, 1)
         .mapToLong(n -> n)
@@ -280,28 +280,28 @@ long widened = IntStream.of(Integer.MAX_VALUE, 1)
 // widened == 2147483648L
 ```
 
-Đoạn minh họa cần `IntStream`. `mapToLong` mở rộng từng số trước khi cộng, nhờ đó tổng ở ví dụ nằm trong miền `long`; nó không phải “cách chữa” mọi overflow nếu tổng `long` cũng vượt giới hạn. Khi cần an toàn toán học, chọn kiểu và phép kiểm tra phạm vi dựa trên miền giá trị thật.
+Illustrative snippet requiring `IntStream`. `mapToLong` widens each number before summing, so the sum here fits within `long`; it is not a "cure" for all overflows if the `long` sum also exceeds limits. For mathematical safety, choose types and range checks based on real value domains.
 
-### Đừng gọi boxed() chỉ để lại unbox ngay
+### Do not call boxed() only to unbox immediately
 
 ```java
-// KHÔNG NÊN nếu mục tiêu chỉ là tổng:
+// AVOID if the goal is just the sum:
 int sum = IntStream.rangeClosed(1, 10)
         .boxed()
         .mapToInt(Integer::intValue)
         .sum();
 
-// RÕ HƠN: giữ primitive xuyên suốt phép tính:
+// CLEARER: stay primitive throughout the calculation:
 int directSum = IntStream.rangeClosed(1, 10).sum();
 ```
 
-Đây là ví dụ minh họa. Cả hai cho `55`. Java có thể tối ưu một phần trường hợp đầu, nhưng phiên bản sau nói rõ ý định và không yêu cầu chuyển đổi vô ích trong mô hình API.
+This is an illustrative example. Both give `55`. Java may optimize part of the first case, yet the second version states intent clearly and avoids pointless conversions in the API model.
 
-## 9. Chương trình đầy đủ chạy được trên Java 17+
+## 9. Complete runnable program on Java 17+
 
-Chương trình sau minh họa: operator/predicate/consumer/supplier cho primitive, `ToIntFunction`, `IntFunction`, chuyển kiểu, `ObjIntConsumer`, primitive stream, ranh giới boxed và mở rộng `int` sang `long` để cộng an toàn. Không cần thư viện bên ngoài.
+The following program demonstrates: primitive operator/predicate/consumer/supplier, `ToIntFunction`, `IntFunction`, type conversions, `ObjIntConsumer`, primitive streams, boxed boundaries, and widening `int` to `long` for safe summation. No external libraries are needed.
 
-Lưu thành **PrimitiveFunctionalDemo.java**:
+Save as **PrimitiveFunctionalDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -381,7 +381,7 @@ public class PrimitiveFunctionalDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac PrimitiveFunctionalDemo.java
@@ -406,44 +406,44 @@ Boxed: [1, 2, 3]
 Widened sum: 2147483648
 ```
 
-**Vì sao kết quả như vậy?**
+**Why does it produce this output?**
 
-1. `IntStream.rangeClosed(1,6)` tạo `1..6`. `IntPredicate` giữ `2,4,6`, `IntUnaryOperator` nhân mười và `sum()` trả `20 + 40 + 60 = 120`.
-2. `IntBinaryOperator` cộng các số trong `reduce(0, add)`, cho `12`; đây là reduction có giá trị khởi tạo `0`.
-3. `IntSupplier` trả một `int` cố định `42`; `ToIntFunction<String>` đọc độ dài `"Java"` là `4` và `IntFunction<String>` tạo chuỗi `"item-7"`.
-4. `List<String>.stream().mapToInt(length).sum()` thu được `2 + 4 + 3 = 9`; pipeline tính tổng vẫn ở dạng primitive.
-5. `IntToDoubleFunction` trả `3.5` từ `7 / 2.0`. `DoubleUnaryOperator` nhân giá trị `20.0` với `1.10`; `printf(Locale.ROOT, "%.2f%n", ...)` in chính xác định dạng `22.00` với dấu chấm thập phân.
-6. `ObjIntConsumer<StringBuilder>` nối `42` vào builder, đây là thay đổi đối tượng ở ranh giới được chỉ rõ.
-7. `average()` trả `OptionalDouble` chứa `20.0`; `toArray()` của `IntStream` trả `int[]`; `boxed()` chuyển sang `Stream<Integer>` trước `Collectors.toList()`.
-8. `mapToLong(n -> n)` mở rộng cả hai số sang `long` trước khi cộng nên `Integer.MAX_VALUE + 1` được biểu diễn là `2147483648` thay vì tràn trong `int`.
+1. `IntStream.rangeClosed(1,6)` generates `1..6`. `IntPredicate` keeps `2,4,6`, `IntUnaryOperator` multiplies by ten, and `sum()` returns `20 + 40 + 60 = 120`.
+2. `IntBinaryOperator` sums the numbers in `reduce(0, add)`, yielding `12`; this is a reduction with initial seed `0`.
+3. `IntSupplier` returns a constant `int` `42`; `ToIntFunction<String>` reads the length of `"Java"` as `4`, and `IntFunction<String>` builds `"item-7"`.
+4. `List<String>.stream().mapToInt(length).sum()` yields `2 + 4 + 3 = 9`; the summing pipeline remains primitive.
+5. `IntToDoubleFunction` returns `3.5` from `7 / 2.0`. `DoubleUnaryOperator` multiplies `20.0` by `1.10`; `printf(Locale.ROOT, "%.2f%n", ...)` prints `22.00` consistently with a decimal point.
+6. `ObjIntConsumer<StringBuilder>` appends `42` to the builder, which is an object mutation at a clearly specified boundary.
+7. `average()` returns an `OptionalDouble` containing `20.0`; `IntStream.toArray()` returns `int[]`; `boxed()` converts to `Stream<Integer>` before `Collectors.toList()`.
+8. `mapToLong(n -> n)` widens both numbers to `long` before adding, so `Integer.MAX_VALUE + 1` is represented as `2147483648` instead of overflowing in `int`.
 
-## 10. Các lỗi phổ biến khi áp dụng specialization
+## 10. Common mistakes when applying specializations
 
-### Lỗi: nhầm tên phương thức
+### Mistake: wrong method name
 
 ```java
 IntUnaryOperator twice = n -> n * 2;
-// SAI: twice.apply(4)
-// ĐÚNG:
+// WRONG: twice.apply(4)
+// RIGHT:
 int result = twice.applyAsInt(4);
 ```
 
-Đoạn minh họa cần import `IntUnaryOperator`. Tra cứu chữ ký SAM chính xác; các nhóm `IntFunction<R>` và `IntUnaryOperator` có tên `apply`/`applyAsInt` khác nhau.
+Illustrative snippet requiring `IntUnaryOperator` imported. Check the exact SAM signature; families like `IntFunction<R>` and `IntUnaryOperator` have different names (`apply` vs. `applyAsInt`).
 
-### Lỗi: tưởng primitive có thể là type argument generic
+### Mistake: thinking primitives can be generic type arguments
 
 ```java
-// SAI: Function<int, int> f = n -> n + 1;
-// ĐÚNG khi muốn tránh boxing tại interface:
+// WRONG: Function<int, int> f = n -> n + 1;
+// RIGHT when avoiding boxing at the interface:
 IntUnaryOperator f = n -> n + 1;
 ```
 
-Generic type arguments phải là reference type. Nếu API yêu cầu `Function<Integer,Integer>` thì bạn phải làm việc theo hợp đồng đó; không thể truyền thẳng `IntUnaryOperator` mà không có bước thích ứng tương ứng.
+Generic type arguments must be reference types. If an API requires `Function<Integer,Integer>`, you must abide by that contract; you cannot pass `IntUnaryOperator` directly without an adaptation step.
 
-### Lỗi: thay đổi list nguồn trong Stream
+### Mistake: modifying the source list inside a Stream
 
 ```java
-// KHÔNG NÊN: không can thiệp nguồn Stream khi đang duyệt.
+// AVOID: never interfere with the Stream source during traversal.
 List<Integer> items = new java.util.ArrayList<>(
         Arrays.asList(1, 2, 3));
 items.stream().mapToInt(n -> {
@@ -452,9 +452,9 @@ items.stream().mapToInt(n -> {
 }).sum();
 ```
 
-Đây là **ví dụ phản diện, không dùng trong chương trình chạy**. Stream behavioral parameter phải non-interfering; ngoài ra, `ArrayList` không an toàn cho mutation đồng thời. Dùng phép biến đổi không đổi nguồn, collector, hoặc một thao tác collection tại chỗ phù hợp ngoài pipeline đang duyệt.
+This is an **anti-pattern example, not for runnable programs**. Stream behavioral parameters must be non-interfering; moreover, `ArrayList` is not safe for concurrent modification. Use transformations that do not mutate the source, collectors, or an appropriate in-place collection operation outside the active pipeline.
 
-### Lỗi: dùng boxed Stream rồi nghĩ đã hết boxing
+### Mistake: using a boxed Stream and assuming boxing is gone
 
 ```java
 List<Integer> values = IntStream.range(0, 3)
@@ -462,9 +462,9 @@ List<Integer> values = IntStream.range(0, 3)
         .collect(Collectors.toList());
 ```
 
-Đoạn minh họa cần `List`, `IntStream` và `Collectors`. `List<Integer>` chứa wrapper chứ không chứa trực tiếp phần tử `int`; boxing vẫn xảy ra ở điểm chuyển đổi theo mô hình kiểu. Đây có thể là thiết kế đúng nếu API phía sau cần `List<Integer>`.
+Illustrative snippet requiring `List`, `IntStream`, and `Collectors`. `List<Integer>` holds wrappers rather than raw `int` elements; boxing still occurs at the conversion point per the type model. This can be the right design if downstream APIs require `List<Integer>`.
 
-### Lỗi: nhầm phép chia nguyên và số thực
+### Mistake: confusing integer division and floating-point division
 
 ```java
 IntToDoubleFunction wrongHalf = n -> n / 2;
@@ -473,35 +473,35 @@ IntToDoubleFunction correctHalf = n -> n / 2.0;
 // correctHalf.applyAsDouble(7) == 3.5
 ```
 
-Đoạn minh họa cần `IntToDoubleFunction`. Đầu ra `double` không tự sửa phép toán chia `int / int` đã thực hiện trước đó.
+Illustrative snippet requiring `IntToDoubleFunction`. A `double` return type does not retroactively change an `int / int` integer division performed beforehand.
 
-### Lỗi: tin rằng primitive luôn giải quyết bài toán hiệu năng
+### Mistake: believing primitives always solve performance problems
 
-Với vài phần tử, chi phí code phức tạp có thể lớn hơn lợi ích tiết kiệm boxing. Với API cuối cùng phải tạo `Integer` hoặc lưu đối tượng, bước boxing chưa biến mất. Nên chọn loại primitive vì **hợp đồng đầu ra đúng và dữ liệu thuộc loại số**, sau đó dùng benchmark/measurement để kết luận về tối ưu hiệu năng.
+With a handful of elements, code complexity costs can outweigh boxing savings. When an API ultimately must create `Integer` instances or store objects, boxing has not vanished. Choose primitive types for **exact output contracts and numeric data**, then use benchmarks/measurements to draw conclusions about performance optimizations.
 
-## 11. Checklist và bài tập thực hành
+## 11. Checklist and practice exercises
 
-**Checklist khi chọn một functional interface:**
+**Checklist when choosing a functional interface:**
 
-1. Đầu vào có phải `int`, `long` hoặc `double` không? Nếu phải, ưu tiên specialization tương ứng ở ranh giới tính toán.
-2. Kết quả là primitive hay object? Phân biệt `IntFunction<R>` với `ToIntFunction<T>` và `IntUnaryOperator`.
-3. Có hai đầu vào không? Xem `IntBinaryOperator`, `ToIntBiFunction`, `ObjIntConsumer` theo hợp đồng.
-4. Dùng `Stream<T>` hay `IntStream`/`LongStream`/`DoubleStream`? Có bước `boxed()` hoặc unbox không cần thiết không?
-5. Giá trị có thể rỗng không? Dùng `OptionalInt`/`OptionalLong`/`OptionalDouble` và chính sách default có ý nghĩa.
-6. Có nguy cơ overflow, mất độ chính xác hoặc tác dụng phụ trong callback không? Primitive giúp tối ưu biểu diễn chứ không tự bảo đảm đúng nghiệp vụ.
-7. Với workload lớn, có đo benchmark/GC/allocations để xác nhận lợi ích thay vì suy đoán không?
+1. Is the input `int`, `long`, or `double`? If so, prefer the matching specialization at calculation boundaries.
+2. Is the result a primitive or an object? Distinguish `IntFunction<R>` from `ToIntFunction<T>` and `IntUnaryOperator`.
+3. Are there two inputs? Check `IntBinaryOperator`, `ToIntBiFunction`, or `ObjIntConsumer` per the contract.
+4. Use `Stream<T>` or `IntStream`/`LongStream`/`DoubleStream`? Are there unnecessary `boxed()` or unboxing steps?
+5. Could the result be empty? Use `OptionalInt`/`OptionalLong`/`OptionalDouble` and a meaningful default policy.
+6. Is there a risk of overflow, precision loss, or side effects in callbacks? Primitives optimize representation, not business correctness.
+7. For large workloads, did you measure benchmarks/GC/allocations to confirm benefits instead of guessing?
 
-**Bài tập 1 — lọc và tổng:** Dùng `IntStream.rangeClosed(1, 10)`, `IntPredicate` giữ các số chia hết cho 3, rồi tính tổng bình phương bằng `IntUnaryOperator`. Đáp án: `3² + 6² + 9² = 126`.
+**Exercise 1 — filter and sum:** Using `IntStream.rangeClosed(1, 10)`, `IntPredicate` keeping numbers divisible by 3, then compute the sum of squares using `IntUnaryOperator`. Answer: `3² + 6² + 9² = 126`.
 
-**Bài tập 2 — object sang primitive:** Từ `List<String>` gồm `"A"`, `"Java"`, `"Lambda"`, viết `ToIntFunction<String>` lấy độ dài và `mapToInt(...).average()`. Tính trung bình độ dài: `(1 + 4 + 6) / 3.0 = 3.666...`. Xác định chính sách khi danh sách rỗng.
+**Exercise 2 — object to primitive:** From a `List<String>` containing `"A"`, `"Java"`, `"Lambda"`, write a `ToIntFunction<String>` extracting length and run `mapToInt(...).average()`. Compute the average length: `(1 + 4 + 6) / 3.0 = 3.666...`. Define a policy for an empty list.
 
-**Bài tập 3 — primitive sang object:** Dùng `IntStream.range(1, 4).mapToObj(n -> "id-" + n)` tạo `List<String>`; chỉ ra chính xác đầu ra kiểu gì và vì sao đối tượng `String` vẫn được tạo.
+**Exercise 3 — primitive to object:** Use `IntStream.range(1, 4).mapToObj(n -> "id-" + n)` to build a `List<String>`; identify the exact output type and explain why `String` objects are still created.
 
-**Bài tập 4 — thứ tự operator:** Với `IntUnaryOperator multiply = n -> n * 5` và `plusOne = n -> n + 1`, tính `multiply.andThen(plusOne).applyAsInt(2)` và `multiply.compose(plusOne).applyAsInt(2)`. Đáp án: `11` và `15`.
+**Exercise 4 — operator order:** Given `IntUnaryOperator multiply = n -> n * 5` and `plusOne = n -> n + 1`, compute `multiply.andThen(plusOne).applyAsInt(2)` and `multiply.compose(plusOne).applyAsInt(2)`. Answers: `11` and `15`.
 
-**Bài tập 5 — overflow:** Tại sao `IntStream.of(Integer.MAX_VALUE, 1).sum()` không tạo kết quả `2147483648`? Sửa bằng `mapToLong(n -> n).sum()`, và giải thích khi nào `BigInteger` hoặc một chính sách số học có kiểm tra sẽ cần thiết.
+**Exercise 5 — overflow:** Why does `IntStream.of(Integer.MAX_VALUE, 1).sum()` not produce `2147483648`? Fix it with `mapToLong(n -> n).sum()`, and explain when `BigInteger` or checked arithmetic is necessary.
 
-### Tài liệu chính thức để tra cứu
+### Official references
 
 - [Java SE 25: java.util.function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html)
 - [Java SE 25: IntUnaryOperator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/IntUnaryOperator.html)

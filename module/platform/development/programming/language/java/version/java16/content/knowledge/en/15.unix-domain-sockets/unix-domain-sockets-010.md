@@ -1,26 +1,26 @@
-# Xử lý partial read, partial write và ByteBuffer trong giao thức
+# Handling Partial Reads, Partial Writes, and ByteBuffer in Protocols
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Unix-domain socket. Java 16 chuẩn hóa Unix-domain socket channels trong NIO, cho phép ứng dụng giao tiếp qua địa chỉ socket trên hệ thống tệp bằng `UnixDomainSocketAddress`, `ServerSocketChannel` và `SocketChannel`. Các channel này truyền dữ liệu theo dạng byte stream: một lần đọc có thể chỉ nhận một phần header hoặc payload, còn một lần ghi có thể chỉ gửi được một phần buffer. Bài học hướng dẫn xây dựng framing cho giao thức, xử lý partial read/write với `ByteBuffer` ở chế độ blocking và non-blocking, phát hiện EOF giữa frame và kiểm chứng dữ liệu trước khi chuyển cho tầng ứng dụng.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Unix-domain sockets. Java 16 standardized Unix-domain socket channels in NIO, enabling applications to communicate over filesystem socket addresses via `UnixDomainSocketAddress`, `ServerSocketChannel`, and `SocketChannel`. These channels transmit data as a byte stream: one read may receive only part of a header or payload, while one write may send only part of a buffer. This lesson guides building protocol framing, handling partial reads/writes with `ByteBuffer` in blocking and non-blocking modes, detecting mid-frame EOF, and validating data before passing it to the application layer.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mở server và client Unix-domain socket bằng API chuẩn từ Java 16.
-- Hiểu vì sao ranh giới của lần gọi read/write không phải ranh giới message.
-- Thiết kế giao thức có header độ dài và giới hạn kích thước frame.
-- Dùng vòng lặp để đọc đủ header/payload và ghi hết frame ở chế độ blocking.
-- Duy trì trạng thái đọc khi channel non-blocking chỉ nhận được một phần dữ liệu.
-- Dùng `flip()`, `clear()` và `compact()` đúng theo trạng thái buffer.
-- Quản lý hàng đợi ghi và `OP_WRITE` để không làm mất phần dữ liệu chưa gửi.
-- Phân biệt EOF sạch với kết nối bị đóng giữa header hoặc payload.
-- Kiểm thử các trường hợp phân mảnh, gộp frame, dữ liệu sai và giới hạn tài nguyên.
+- Open a Unix-domain socket server and client using standard APIs from Java 16.
+- Understand why read/write call boundaries are not message boundaries.
+- Design a protocol with a length header and frame size limits.
+- Use loops to read complete headers/payloads and write complete frames in blocking mode.
+- Maintain read state when a non-blocking channel receives only partial data.
+- Use `flip()`, `clear()`, and `compact()` properly according to buffer state.
+- Manage write queues and `OP_WRITE` so unsent data is not lost.
+- Distinguish clean EOF from connections closed mid-header or mid-payload.
+- Test fragmentation, frame coalescing, malformed data, and resource limits.
 
-## 1. Unix-domain SocketChannel là byte stream
+## 1. A Unix-Domain SocketChannel Is a Byte Stream
 
-Java 16 bổ sung hỗ trợ Unix-domain socket cho các channel stream của NIO. Server mở channel với `StandardProtocolFamily.UNIX`, bind tới một địa chỉ file-system và accept kết nối. Client mở `SocketChannel` cùng protocol family rồi connect tới địa chỉ đó.
+Java 16 added Unix-domain socket support to NIO stream channels. The server opens a channel with `StandardProtocolFamily.UNIX`, binds to a file-system address, and accepts connections. The client opens a `SocketChannel` of the same protocol family and connects to that address.
 
-Ví dụ phần khởi tạo server:
+Server initialization example:
 
 ```java
 import java.io.IOException;
@@ -39,7 +39,7 @@ try (ServerSocketChannel server =
     server.bind(UnixDomainSocketAddress.of(socketPath));
 
     try (SocketChannel connection = server.accept()) {
-        // Đọc và ghi dữ liệu qua connection.
+        // Read and write data via connection.
     }
 } finally {
     Files.deleteIfExists(socketPath);
@@ -47,7 +47,7 @@ try (ServerSocketChannel server =
 }
 ```
 
-Client kết nối tới cùng địa chỉ:
+Client connecting to the same address:
 
 ```java
 import java.net.StandardProtocolFamily;
@@ -60,49 +60,49 @@ Path socketPath = Path.of("/path/to/private-directory/orders.sock");
 try (SocketChannel channel =
              SocketChannel.open(StandardProtocolFamily.UNIX)) {
     channel.connect(UnixDomainSocketAddress.of(socketPath));
-    // Gửi request và nhận response.
+    // Send requests and receive responses.
 }
 ```
 
-Các ví dụ này dùng API chuẩn của Java 16 trở lên. Khả năng mở Unix-domain socket phụ thuộc hệ điều hành và provider NIO; nếu nền tảng không hỗ trợ, việc mở channel có thể thất bại. Địa chỉ là đường dẫn socket trên hệ thống tệp, vì vậy quyền truy cập thư mục, quyền socket, giới hạn độ dài đường dẫn và việc dọn socket file cũ đều thuộc trách nhiệm triển khai.
+These examples use standard Java 16+ APIs. The ability to open Unix-domain sockets depends on the OS and NIO provider; if unsupported by the platform, opening the channel may fail. The address is a socket path on the filesystem, so directory permissions, socket permissions, path length limits, and old socket file cleanup are deployment responsibilities.
 
-Chỉ xóa socket path mà ứng dụng sở hữu trong thư mục riêng. Không xóa tùy tiện một đường dẫn đã tồn tại vì có thể đó là socket của tiến trình khác.
+Only delete socket paths owned by the application inside a dedicated directory. Never arbitrarily delete an existing path because it may be another process's socket.
 
-### 1.1. Stream không giữ ranh giới message
+### 1.1. Streams Do Not Preserve Message Boundaries
 
-Unix-domain `SocketChannel` có semantics stream giống socket TCP. Giả sử ứng dụng gửi hai frame:
+Unix-domain `SocketChannel` has stream semantics like TCP sockets. Suppose an application sends two frames:
 
 ```text
 [HEADER A][PAYLOAD A][HEADER B][PAYLOAD B]
 ```
 
-Bên nhận không được đảm bảo một lần `read()` sẽ trả về đúng một frame. Một lần đọc có thể nhận:
+The receiver has no guarantee that one `read()` returns exactly one frame. A single read might receive:
 
-- Chỉ một phần header.
-- Header đầy đủ nhưng payload mới có vài byte.
-- Phần còn lại của payload.
-- Một frame đầy đủ và một phần frame tiếp theo.
-- Nhiều frame nối liền trong cùng một lần đọc.
+- Only part of a header.
+- A full header with only a few bytes of payload.
+- The remainder of a payload.
+- One full frame and part of the next frame.
+- Multiple frames concatenated in a single read.
 
-Tương tự, một lần `write()` có thể gửi ít byte hơn số byte còn lại trong buffer. Vì thế, ứng dụng cần tự định nghĩa ranh giới message và duy trì trạng thái phần dữ liệu chưa đọc hoặc chưa ghi.
+Likewise, one `write()` may send fewer bytes than remain in the buffer. Thus, the application must define message boundaries and maintain state for unread or unwritten data.
 
-Không được viết logic kiểu “mỗi lần read là một request”. Điều đó có thể hoạt động trong một số lần chạy thử nhưng không phải hợp đồng của stream channel.
+Do not write logic assuming "each read is one request." That may appear to work in some test runs, yet it is not part of a stream channel's contract.
 
-## 2. Định nghĩa framing cho giao thức
+## 2. Defining Framing for the Protocol
 
-Một cách phổ biến là dùng length-prefixed frame: header có độ dài cố định cho biết payload dài bao nhiêu byte.
+A common approach uses length-prefixed frames: a fixed-length header states how many bytes the payload contains.
 
-Trong bài này, giao thức dùng header 4 byte big-endian:
+In this lesson, the protocol uses a 4-byte big-endian header:
 
 ```text
 +----------------------+---------------------------+
 | Length: 4 bytes      | Payload: Length bytes     |
 +----------------------+---------------------------+
-| Big-endian int       | UTF-8 hoặc binary payload |
+| Big-endian int       | UTF-8 or binary payload   |
 +----------------------+---------------------------+
 ```
 
-Ví dụ payload UTF-8 là `HELLO` có 5 byte:
+For example, the 5-byte UTF-8 payload `HELLO`:
 
 ```text
 00 00 00 05 48 45 4C 4C 4F
@@ -110,25 +110,25 @@ Ví dụ payload UTF-8 là `HELLO` có 5 byte:
   length=5       payload
 ```
 
-Header có độ dài byte, không phải số ký tự. Với UTF-8, một ký tự có thể chiếm nhiều byte; không tính length bằng `String.length()`.
+The header holds the byte length, not character count. In UTF-8, a character can take multiple bytes; never compute length using `String.length()`.
 
-Giao thức cần quy định rõ:
+The protocol must clearly specify:
 
-- Kích thước header và byte order.
-- Đơn vị của length: byte hay ký tự.
-- Kích thước frame tối đa.
-- Cách xử lý length âm hoặc vượt giới hạn.
-- Encoding của payload nếu payload là văn bản.
-- Hành vi khi peer đóng kết nối giữa frame.
-- Quy tắc phiên bản, loại message hoặc correlation ID nếu ứng dụng cần.
+- Header size and byte order.
+- Unit of length: bytes or characters.
+- Maximum frame size.
+- How negative or over-limit lengths are handled.
+- Payload encoding if the payload is text.
+- Behavior when a peer closes the connection mid-frame.
+- Rules for version, message type, or correlation ID if needed by the application.
 
-Ví dụ này dùng giới hạn 1 MiB để minh họa. Ứng dụng phải chọn giới hạn phù hợp với tài nguyên và giao thức thực tế.
+This example uses a 1 MiB limit for illustration. Applications must pick a limit matching their resources and real protocol.
 
-### 2.1. Kiểm tra length trước khi cấp phát
+### 2.1. Validating Length Before Allocation
 
-Không cấp phát buffer trực tiếp theo một length chưa được xác thực từ peer. Nếu header khai báo vài gigabyte, việc cấp phát ngay có thể làm cạn heap.
+Never allocate a buffer directly from an unvalidated length sent by a peer. If a header claims several gigabytes, immediate allocation can exhaust the heap.
 
-Quy tắc tối thiểu:
+Minimal rule:
 
 ```java
 private static final int HEADER_BYTES = Integer.BYTES;
@@ -141,11 +141,11 @@ static void validateLength(int length) throws IOException {
 }
 ```
 
-Một giao thức có thể dùng unsigned length hoặc header nhiều trường, nhưng phải thống nhất cách diễn giải ở cả hai phía. Ví dụ này dùng signed 32-bit integer và từ chối số âm.
+A protocol can use unsigned lengths or multi-field headers, provided both sides agree on interpretation. This example uses a signed 32-bit integer and rejects negative values.
 
-## 3. Tạo và gửi frame ở chế độ blocking
+## 3. Building and Sending a Frame in Blocking Mode
 
-Khi gửi frame, ghi length trước rồi ghi payload vào cùng một `ByteBuffer`. Sau đó gọi `flip()` để chuyển buffer từ write mode sang read mode trước khi gửi.
+When sending a frame, write the length first and then the payload into the same `ByteBuffer`. Then call `flip()` to switch the buffer from write mode to read mode before sending.
 
 ```java
 import java.io.IOException;
@@ -181,19 +181,19 @@ final class BlockingFrameWriter {
 }
 ```
 
-Điểm quan trọng là vòng lặp `while (frame.hasRemaining())`. Một lần `write()` không nhất thiết tiêu thụ toàn bộ buffer. Mỗi lần ghi thành công, position của buffer tăng theo số byte đã gửi. Vòng lặp tiếp tục từ position mới cho đến khi frame được gửi hết.
+The crucial detail is the `while (frame.hasRemaining())` loop. One `write()` call does not necessarily consume the whole buffer. On each successful write, the buffer's position advances by the number of bytes sent. The loop continues from the new position until the entire frame is sent.
 
-Không gọi `clear()` giữa các lần ghi. `clear()` sẽ đặt position về 0 và khiến dữ liệu đã gửi bị gửi lại. Cũng không gọi `flip()` lặp lại trong vòng lặp vì điều đó có thể làm thay đổi vùng byte còn lại cần gửi.
+Do not call `clear()` between write calls. `clear()` resets position to 0 and would re-send already-transmitted data. Also do not call `flip()` repeatedly inside the loop, as that alters the remaining byte range to send.
 
-### 3.1. Vì sao blocking vẫn có partial write?
+### 3.1. Why Does Blocking Mode Still Have Partial Writes?
 
-Blocking mode có nghĩa thao tác có thể chờ khi channel chưa sẵn sàng. Nó không có nghĩa một lần ghi luôn gửi hết toàn bộ buffer. Socket có thể chỉ nhận một phần dữ liệu trong lần gọi hiện tại, nên caller vẫn phải kiểm tra `hasRemaining()` và tiếp tục ghi.
+Blocking mode means the operation can wait when the channel is not ready. It does not mean one write call always transmits the whole buffer. The socket may accept only part of the data on the current call, so the caller must still check `hasRemaining()` and continue writing.
 
-Với buffer không rỗng trên blocking `SocketChannel`, thao tác thường chờ đến khi ít nhất một byte được ghi hoặc phát sinh lỗi. Nếu channel được cấu hình non-blocking, `write()` có thể trả về 0; khi đó không được dùng vòng lặp blocking này vì có thể tạo busy loop.
+With a non-empty buffer on a blocking `SocketChannel`, the call normally waits until at least one byte is written or an error occurs. If the channel is configured non-blocking, `write()` can return 0; in that case never use this blocking loop because it can create a busy loop.
 
-## 4. Đọc đủ header và payload ở chế độ blocking
+## 4. Reading Complete Header and Payload in Blocking Mode
 
-Một frame có hai phần cần đọc đủ: header 4 byte và payload theo length trong header. Phương thức `readFully` tiếp tục đọc cho đến khi buffer đầy hoặc kết nối kết thúc.
+A frame has two parts to read in full: a 4-byte header and the payload according to the length in the header. `readFully` continues reading until the buffer is full or the connection ends.
 
 ```java
 import java.io.EOFException;
@@ -215,7 +215,7 @@ final class BlockingFrameReader {
                 .allocate(Integer.BYTES)
                 .order(ByteOrder.BIG_ENDIAN);
 
-        // EOF trước byte đầu tiên của header là kết thúc stream sạch.
+        // EOF before the first byte of the header is a clean end of stream.
         if (!readFully(channel, header, true)) {
             return null;
         }
@@ -258,15 +258,15 @@ final class BlockingFrameReader {
 }
 ```
 
-`readFully()` không giả định một lần đọc đủ số byte. Ví dụ header 4 byte có thể được nhận qua bốn lần đọc, mỗi lần một byte. Payload 100 byte cũng có thể đến thành nhiều phần.
+`readFully()` does not assume one read returns all bytes. For example, a 4-byte header might arrive across four reads of one byte each. A 100-byte payload may also arrive in multiple chunks.
 
-Phương thức trả về `null` chỉ khi peer đóng kết nối trước khi gửi bất kỳ byte nào của header mới. Nếu đã nhận một phần header rồi EOF, hoặc header hoàn chỉnh nhưng payload chưa đủ rồi EOF, đó là frame bị cắt cụt và phải được báo lỗi.
+The method returns `null` only when the peer closes the connection before sending any byte of a new header. If a partial header was received before EOF, or a complete header was received with an incomplete payload before EOF, that is a truncated frame and must fail with an error.
 
-Payload có length bằng 0 là hợp lệ trong ví dụ này: `ByteBuffer.allocate(0)` không còn byte cần đọc, nên kết quả là mảng rỗng.
+A payload of length 0 is valid in this example: `ByteBuffer.allocate(0)` has no bytes left to read, so the result is an empty array.
 
-### 4.1. Chuyển payload thành văn bản
+### 4.1. Converting Payload to Text
 
-Chỉ giải mã văn bản sau khi đã nhận đủ payload. Một ký tự UTF-8 có thể bị chia giữa hai lần `read()`. Nếu decode từng mảnh độc lập, byte cuối của mảnh đầu có thể là byte mở đầu của một ký tự nhiều byte và bị xử lý sai.
+Decode text only after the complete payload is received. A UTF-8 character can be split across two `read()` calls. Decoding fragments independently can leave the trailing byte of the first fragment as the leading byte of a multi-byte character and corrupt it.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -278,11 +278,11 @@ if (payload != null) {
 }
 ```
 
-`new String` dùng hành vi thay thế cho chuỗi byte UTF-8 không hợp lệ. Nếu giao thức yêu cầu từ chối văn bản sai encoding, dùng `CharsetDecoder` với `CodingErrorAction.REPORT` thay vì âm thầm thay byte lỗi.
+`new String` uses replacement behavior for invalid UTF-8 byte sequences. If the protocol requires rejecting malformed text encoding, use `CharsetDecoder` with `CodingErrorAction.REPORT` instead of silently replacing bad bytes.
 
-## 5. Luồng blocking hoàn chỉnh ở phía client
+## 5. Complete Blocking Flow on the Client Side
 
-Client có thể dùng `SocketChannel` ở blocking mode mặc định. Nó gửi một frame và đọc một frame phản hồi:
+A client can use `SocketChannel` in default blocking mode. It sends one frame and reads one response frame:
 
 ```java
 import java.io.EOFException;
@@ -310,25 +310,25 @@ try (SocketChannel channel =
 }
 ```
 
-Phần server có thể gọi `BlockingFrameReader.readFrame()` trong vòng lặp để xử lý nhiều frame trên cùng kết nối. Khi client đóng kết nối sạch giữa hai frame, phương thức trả về `null` và server kết thúc vòng lặp.
+The server can call `BlockingFrameReader.readFrame()` in a loop to handle multiple frames on the same connection. When the client closes cleanly between two frames, the method returns `null` and the server ends the loop.
 
-Nếu server chỉ gọi `read()` một lần sau `accept()`, nó có thể nhận một phần header rồi xử lý thiếu dữ liệu. Hãy để logic framing chịu trách nhiệm lắp ráp message.
+If the server calls `read()` just once after `accept()`, it could receive a partial header and process incomplete data. Let the framing logic handle message assembly.
 
-## 6. Non-blocking: giữ trạng thái giữa các lần readiness
+## 6. Non-Blocking: Maintaining State Between Readiness Events
 
-Trong non-blocking mode, `read()` và `write()` có thể trả về 0 khi hiện tại không có byte nào được chuyển. Selector thông báo khi channel có thể đọc hoặc ghi; nó không đảm bảo toàn bộ frame đã sẵn sàng.
+In non-blocking mode, `read()` and `write()` can return 0 when no bytes can currently be transferred. Selector notifies when a channel is readable or writable; it does not guarantee a complete frame is ready.
 
-Mỗi kết nối cần giữ trạng thái riêng:
+Each connection must keep its own state:
 
-- Buffer header và vị trí đã nhận.
-- Length của frame hiện tại.
-- Buffer payload và số byte đã nhận.
-- Hàng đợi frame đang chờ gửi.
-- Buffer đang được ghi và position hiện tại.
+- Header buffer and received position.
+- Length of the current frame.
+- Payload buffer and received byte count.
+- Queue of frames pending transmission.
+- Currently writing buffer and its position.
 
-Không tạo lại buffer header hoặc payload mỗi lần `OP_READ` xảy ra. Nếu làm vậy, phần byte đã nhận ở lần trước sẽ bị mất.
+Do not recreate the header or payload buffer on every `OP_READ`. Doing so discards bytes received in earlier readiness cycles.
 
-### 6.1. State cho một kết nối
+### 6.1. State for a Connection
 
 ```java
 import java.nio.ByteBuffer;
@@ -347,11 +347,11 @@ final class ConnectionState {
 }
 ```
 
-Header và body được giữ ở write mode trong lúc nhận. Position cho biết số byte đã tích lũy; khi buffer đầy, gọi `flip()` để đọc giá trị hoặc payload.
+Header and body are kept in write mode while receiving. Position indicates how many bytes have accumulated; once a buffer is full, call `flip()` to read the length or payload.
 
-### 6.2. Đọc nhiều frame mà vẫn giữ phần chưa đủ
+### 6.2. Reading Multiple Frames While Retaining Partial Data
 
-Method dưới đây được gọi khi selector báo `OP_READ`. Nó đọc cho đến khi channel trả về 0, xử lý mọi frame hoàn chỉnh và giữ phần frame chưa đủ trong state.
+The method below is invoked when the selector reports `OP_READ`. It reads until the channel returns 0, dispatches every complete frame, and keeps any incomplete frame in state.
 
 ```java
 import java.io.EOFException;
@@ -391,7 +391,7 @@ final class NonBlockingFrameReader {
             }
 
             if (count == 0) {
-                return; // Chờ lần OP_READ tiếp theo.
+                return; // Wait for the next OP_READ.
             }
 
             if (state.body == null && !state.header.hasRemaining()) {
@@ -426,15 +426,15 @@ final class NonBlockingFrameReader {
 }
 ```
 
-Method có thể đọc một phần header rồi trả về khi `read()` trả 0. Lần `OP_READ` sau tiếp tục ghi vào chính buffer header đó. Khi header đầy, code đọc length, kiểm tra giới hạn và chuyển sang buffer body. Khi body đầy, code phát frame hoàn chỉnh rồi quay lại đọc header frame tiếp theo.
+This method can read a partial header and return when `read()` returns 0. The next `OP_READ` continues writing into that same header buffer. When the header is full, the code reads the length, checks limits, and transitions to the body buffer. When the body is full, the code emits the complete frame and loops back to read the next frame's header.
 
-Vòng lặp cũng xử lý trường hợp nhiều frame đã nằm sẵn trong socket receive buffer: sau khi phát frame đầu, nó tiếp tục đọc frame kế tiếp cho đến khi `read()` trả 0.
+The loop also handles the case where multiple frames are already waiting in the socket receive buffer: after emitting the first frame, it continues reading the next frame until `read()` returns 0.
 
-Nếu peer đóng kết nối khi header hoặc body còn dang dở, code ném `EOFException`. Nếu EOF xảy ra đúng giữa hai frame, state không có byte dang dở và kết nối được đóng sạch.
+If the peer closes the connection while a header or body is incomplete, the code throws `EOFException`. If EOF occurs right between two frames, state holds no partial bytes and the connection closes cleanly.
 
-### 6.3. Selector và đăng ký OP_READ
+### 6.3. Selector and Registering OP_READ
 
-Khi chấp nhận một kết nối non-blocking, cấu hình channel trước khi đăng ký selector:
+When accepting a non-blocking connection, configure the channel before registering with the selector:
 
 ```java
 channel.configureBlocking(false);
@@ -447,15 +447,15 @@ SelectionKey key = channel.register(
 );
 ```
 
-Khi key readable, lấy state từ attachment và gọi `readAvailable`. Không chia sẻ cùng một `ConnectionState` cho nhiều kết nối; mỗi channel có header, body và outbound queue riêng.
+When a key is readable, retrieve state from the attachment and call `readAvailable`. Never share one `ConnectionState` across multiple connections; each channel has its own header, body, and outbound queue.
 
-Nếu callback `onFrame` thực hiện xử lý lâu, hãy cân nhắc chuyển công việc nghiệp vụ sang executor để không chặn event loop. Việc cập nhật key interest set và queue phải tuân theo mô hình thread ownership đã chọn cho selector.
+If the `onFrame` callback performs lengthy work, consider offloading business work to an executor so the event loop is not blocked. Updates to the key's interest set and queue must follow the thread-ownership model chosen for the selector.
 
-## 7. Non-blocking write: giữ phần buffer chưa gửi
+## 7. Non-Blocking Write: Retaining Unsent Buffer Data
 
-Với non-blocking channel, `write()` có thể gửi một phần hoặc trả về 0. Sau lần gọi, position của buffer phản ánh byte đã được gửi. Không bỏ buffer cho đến khi `hasRemaining()` trả false.
+With a non-blocking channel, `write()` may send a partial buffer or return 0. After the call, the buffer's position reflects the bytes sent. Do not discard the buffer until `hasRemaining()` returns false.
 
-Khi enqueue một frame, tạo buffer hoàn chỉnh ở read mode:
+When enqueuing a frame, create a complete buffer in read mode:
 
 ```java
 import java.io.IOException;
@@ -489,7 +489,7 @@ final class NonBlockingFrameWriter {
 }
 ```
 
-Khi selector báo `OP_WRITE`, ghi từ buffer đầu hàng đợi:
+When the selector signals `OP_WRITE`, write from the head of the queue:
 
 ```java
 import java.io.IOException;
@@ -509,7 +509,7 @@ final class NonBlockingFrameFlusher {
             channel.write(current);
 
             if (current.hasRemaining()) {
-                break; // Partial write hoặc write trả về 0.
+                break; // Partial write or write returned 0.
             }
 
             state.outbound.remove();
@@ -524,15 +524,15 @@ final class NonBlockingFrameFlusher {
 }
 ```
 
-Nếu buffer đầu queue còn remaining sau lần `write()`, giữ nguyên buffer và chờ lần `OP_WRITE` tiếp theo. Nếu buffer đã cạn, bỏ nó và tiếp tục frame kế tiếp.
+If the head buffer still has remaining bytes after `write()`, keep it in the queue and wait for the next `OP_WRITE`. If the buffer is drained, remove it and proceed to the next frame.
 
-Chỉ đăng ký `OP_WRITE` khi thực sự có dữ liệu chờ gửi. Socket thường xuyên writable; nếu luôn bật `OP_WRITE`, selector có thể liên tục đánh thức event loop dù không có gì cần gửi.
+Only register `OP_WRITE` when there is actually data waiting to be sent. Sockets are almost always writable; keeping `OP_WRITE` enabled continuously can wake up the event loop repeatedly even with nothing to send.
 
-Khi queue rỗng, bỏ `OP_WRITE` khỏi interest set. Khi enqueue frame mới, bật lại interest này.
+When the queue becomes empty, clear `OP_WRITE` from the interest set. When enqueuing a new frame, enable it again.
 
-### 7.1. Event loop tối thiểu
+### 7.1. Minimal Event Loop
 
-Phần xử lý key thường có dạng:
+Key handling typically looks like:
 
 ```java
 if (key.isReadable()) {
@@ -549,31 +549,31 @@ if (key.isValid() && key.isWritable()) {
 }
 ```
 
-`handleFrame` là xử lý nghiệp vụ của ứng dụng. Nếu callback thêm response vào queue, gọi `NonBlockingFrameWriter.enqueue()` để bật `OP_WRITE`. Trong ứng dụng nhiều thread, không cập nhật `interestOps` tùy tiện từ thread khác; dùng cơ chế điều phối về selector thread hoặc `wakeup()` theo kiến trúc đã chọn.
+`handleFrame` is the application's business processing. If the callback adds a response to the queue, call `NonBlockingFrameWriter.enqueue()` to enable `OP_WRITE`. In multi-threaded applications, do not mutate `interestOps` arbitrarily from other threads; dispatch back to the selector thread or use `wakeup()` per the chosen architecture.
 
-## 8. flip, compact và buffer tích lũy
+## 8. flip, compact, and an Accumulation Buffer
 
-Các ví dụ state machine ở trên dùng một buffer cho header và một buffer cho payload. Cách khác là dùng một buffer tích lũy cho toàn bộ byte đến. Khi đó `flip()` chuyển sang đọc, parser lấy các frame hoàn chỉnh và `compact()` giữ phần đuôi chưa đủ.
+The state machine examples above use one buffer for the header and one for the payload. An alternative is using a single accumulation buffer for all incoming bytes. In that approach, `flip()` switches to reading, the parser extracts complete frames, and `compact()` retains the incomplete tail.
 
-Chu trình:
+Cycle:
 
 ```text
-Read mode (đọc dữ liệu từ channel)
+Read mode (reading data from channel)
         |
         v
 flip() -> parse complete frames
         |
         v
-Giữ lại byte của frame chưa hoàn chỉnh
+Retain bytes of incomplete frame
         |
         v
 compact()
         |
         v
-Write mode (đón thêm byte)
+Write mode (accepting more bytes)
 ```
 
-Ví dụ logic parser cho một buffer đã flip:
+Parser logic example for a flipped buffer:
 
 ```java
 input.flip();
@@ -585,7 +585,7 @@ while (input.remaining() >= Integer.BYTES) {
     validateLength(length);
 
     if (input.remaining() < length) {
-        input.reset(); // Giữ nguyên cả header để parse lại lần sau.
+        input.reset(); // Keep the header intact to re-parse next time.
         break;
     }
 
@@ -597,141 +597,141 @@ while (input.remaining() >= Integer.BYTES) {
 input.compact();
 ```
 
-Nếu chưa đủ 4 byte header, vòng lặp không đọc gì và `compact()` giữ toàn bộ byte. Nếu header đủ nhưng payload chưa đủ, `reset()` quay lại vị trí trước header; `compact()` giữ cả header lẫn phần payload đã nhận để lần sau parse lại.
+If fewer than 4 header bytes are present, the loop reads nothing and `compact()` preserves all bytes. If the header is complete but the payload is incomplete, `reset()` restores position before the header; `compact()` retains both header and partial payload for the next parse pass.
 
-Buffer tích lũy phải có khả năng chứa frame lớn nhất cộng header. Nếu không, một frame hợp lệ lớn hơn capacity có thể lấp đầy buffer trong khi parser vẫn chưa có đủ dữ liệu để xử lý. Khi đó cần tăng dung lượng có kiểm soát hoặc dùng state machine tách header/body như phần trước.
+The accumulation buffer must be large enough to hold the largest valid frame plus its header. Otherwise, a valid frame exceeding capacity could fill the buffer while the parser still lacks enough data to process it. In that case, controlled buffer growth or the separate header/body state machine shown earlier is needed.
 
-### 8.1. Không gọi clear khi cần giữ phần dang dở
+### 8.1. Do Not Call clear When Retaining Partial Data
 
-`clear()` đặt position về 0 và limit bằng capacity. Nó không giữ lại ranh giới phần dữ liệu chưa xử lý. Nếu parser đã nhận một phần payload rồi gọi `clear()`, các byte đó sẽ bị bỏ khỏi trạng thái logic và frame không thể được lắp ráp chính xác.
+`clear()` resets position to 0 and limit to capacity. It does not preserve the boundary of unprocessed data. If a parser has received part of a payload and calls `clear()`, those bytes are lost from logical state and the frame cannot be reassembled correctly.
 
-Dùng `compact()` khi cần giữ byte còn lại ở đầu buffer để ghi thêm dữ liệu phía sau. Dùng `clear()` chỉ khi mọi byte hiện có đã được xử lý hoặc cố ý loại bỏ.
+Use `compact()` when remaining bytes must be kept at the front of the buffer to append subsequent data. Use `clear()` only when all current bytes have been processed or intentionally discarded.
 
-## 9. EOF, timeout và lỗi giao thức
+## 9. EOF, Timeouts, and Protocol Errors
 
-EOF có ý nghĩa khác nhau tùy vị trí xảy ra:
+EOF has different meanings depending on where it occurs:
 
-| Thời điểm EOF | Diễn giải |
+| EOF timing | Interpretation |
 |---|---|
-| Trước byte đầu tiên của header mới | Peer đóng kết nối giữa các frame; kết thúc sạch |
-| Sau một phần header | Frame bị cắt cụt; giao thức không hoàn chỉnh |
-| Sau header nhưng trước khi đủ payload | Frame bị cắt cụt; giao thức không hoàn chỉnh |
-| Sau payload hoàn chỉnh | Frame đã nhận đủ; lần đọc tiếp theo có thể trả EOF sạch |
+| Before the first byte of a new header | Peer closed the connection between frames; clean termination |
+| After a partial header | Frame truncated; incomplete protocol |
+| After header but before full payload | Frame truncated; incomplete protocol |
+| After a complete payload | Frame fully received; next read may yield clean EOF |
 
-Không chờ vô hạn nếu giao thức yêu cầu thời gian phản hồi. Blocking channel có thể đợi lâu khi peer ngừng gửi giữa header và payload. Ứng dụng cần timeout ở tầng giao thức, cơ chế quản lý deadline hoặc chuyển sang non-blocking selector để áp dụng thời hạn cho từng kết nối/frame.
+Never wait indefinitely if the protocol requires a response deadline. Blocking channels can hang when a peer stalls between header and payload. Applications need protocol-level timeouts, deadline management, or non-blocking selectors enforcing per-connection/per-frame deadlines.
 
-Với non-blocking mode, nếu một frame đã bắt đầu nhưng không hoàn tất trong thời hạn quy định, đóng kết nối hoặc áp dụng chính sách phục hồi được giao thức định nghĩa. Không giữ buffer dang dở vô thời hạn vì mỗi kết nối có thể chiếm bộ nhớ.
+In non-blocking mode, if a frame has started yet fails to complete within the configured deadline, close the connection or apply the recovery policy defined by the protocol. Never hold incomplete buffers indefinitely because each connection consumes memory.
 
-### 9.1. Xử lý length không hợp lệ
+### 9.1. Handling Invalid Lengths
 
-Khi length âm hoặc vượt `MAX_FRAME_BYTES`, từ chối frame ngay sau khi đọc header. Không cố cấp phát payload, không tiếp tục diễn giải byte tiếp theo như một frame mới vì stream đã mất đồng bộ.
+When a length is negative or exceeds `MAX_FRAME_BYTES`, reject the frame right after reading the header. Do not attempt to allocate the payload, and do not try to interpret subsequent bytes as a new frame because stream synchronization is lost.
 
-Các lựa chọn thường là đóng kết nối và ghi log lỗi giao thức. Không phản hồi bằng cách cấp phát buffer lớn hơn giới hạn chỉ vì peer yêu cầu.
+Typical choices are closing the connection and logging a protocol error. Never respond by allocating a buffer larger than the limit simply because a peer asked for it.
 
-### 9.2. Phân biệt lỗi I/O với lỗi payload
+### 9.2. Distinguishing I/O Errors from Payload Errors
 
-`IOException` có thể xuất hiện khi socket bị đóng, quyền truy cập bị từ chối hoặc lỗi hệ thống xảy ra. Lỗi giao thức có thể do header sai, length không hợp lệ hoặc EOF giữa frame. Lỗi decode có thể do payload không phải UTF-8 hợp lệ.
+`IOException` can occur when the socket closes, access is denied, or a system error happens. Protocol errors arise from bad headers, invalid lengths, or mid-frame EOF. Decoding errors arise when a payload is not valid UTF-8.
 
-Giữ các lớp lỗi riêng biệt giúp logging và phản hồi phù hợp. Không nên biến mọi lỗi thành một payload rỗng vì điều đó làm mất thông tin nguyên nhân và có thể che giấu lỗi giao thức.
+Keeping error classes distinct aids logging and appropriate responses. Do not collapse every error into an empty payload, as that obscures the root cause and can mask protocol violations.
 
-## 10. Kiểm thử partial read/write có chủ đích
+## 10. Deliberately Testing Partial Reads and Writes
 
-Partial I/O phụ thuộc trạng thái socket và lịch chạy, nên test tích hợp chỉ gửi một payload nhỏ có thể không tái hiện được tình huống phân mảnh. Hãy kiểm thử parser và writer với các mảnh dữ liệu được điều khiển, sau đó bổ sung test tích hợp qua socket thật.
+Partial I/O depends on socket state and scheduling, so an integration test that sends only a small payload may never reproduce fragmentation. Test the parser and writer with controlled byte chunks, and complement that with integration tests over real sockets.
 
-Một số trường hợp cần có:
+Cases to cover:
 
-- Header đến thành 1 + 3 byte.
-- Payload đến thành nhiều mảnh.
-- Hai frame đến liền nhau trong một lần đọc.
-- Header đầy đủ nhưng payload chưa đủ.
-- EOF giữa header.
-- EOF giữa payload.
-- Length âm hoặc vượt giới hạn.
-- Write chỉ tiêu thụ một phần buffer.
-- Non-blocking write trả về 0 và queue vẫn giữ nguyên phần còn lại.
+- Header arriving as 1 + 3 bytes.
+- Payload arriving across multiple chunks.
+- Two frames arriving back-to-back in a single read.
+- Complete header yet incomplete payload.
+- EOF mid-header.
+- EOF mid-payload.
+- Negative or over-limit length.
+- Write consuming only part of a buffer.
+- Non-blocking write returning 0 with the queue retaining the remainder.
 
-### 10.1. Kiểm thử parser theo mảnh
+### 10.1. Testing the Parser in Chunks
 
-Nếu dùng state machine, có thể tách logic nhận byte khỏi `SocketChannel` để test deterministic. Mỗi lần test đưa một mảnh byte vào state rồi gọi parser. Ví dụ giao thức frame có header length 5 và payload `HELLO`:
+With a state machine, byte-feeding logic can be decoupled from `SocketChannel` for deterministic tests. Each step feeds a byte chunk into state and runs the parser. For example, a framed message with length header 5 and payload `HELLO`:
 
 ```text
-Lần 1: 00
-Lần 2: 00 00 05 48
-Lần 3: 45 4C
-Lần 4: 4C 4F
-Kết quả: một payload HELLO sau lần 4
+Step 1: 00
+Step 2: 00 00 05 48
+Step 3: 45 4C
+Step 4: 4C 4F
+Result: one HELLO payload after step 4
 ```
 
-Parser không được phát frame ở lần 1, 2 hoặc 3. Nó chỉ phát frame sau khi nhận đủ 4 byte header và 5 byte payload.
+The parser must not emit a frame on step 1, 2, or 3. It emits the frame only after receiving all 4 header bytes and all 5 payload bytes.
 
-Với buffer tích lũy, test cần kiểm tra rằng `compact()` giữ đúng các byte chưa xử lý. Với state machine header/body, test cần kiểm tra position của buffer tương ứng được giữ qua các lần gọi.
+With an accumulation buffer, tests must verify `compact()` retains unprocessed bytes properly. With a header/body state machine, tests must verify the respective buffer positions persist across calls.
 
-### 10.2. Kiểm thử writer với buffer giả lập
+### 10.2. Testing the Writer with a Simulated Buffer
 
-Có thể tách việc xếp frame khỏi thao tác channel để kiểm tra trạng thái buffer. Trong test tích hợp, dùng socket channel thật và payload đủ lớn để có cơ hội partial write, nhưng không dựa vào giả định rằng hệ điều hành chắc chắn sẽ trả partial write trong mọi lần chạy.
+Frame enqueuing can be separated from channel operations to inspect buffer state. In integration tests, use real socket channels and sufficiently large payloads to give partial writes a chance to occur, without assuming the OS will deterministically produce partial writes on every run.
 
-Nếu muốn kiểm tra deterministic việc queue giữ phần còn lại, trừu tượng hóa thao tác ghi bằng một interface nhỏ hoặc một adapter test có thể giới hạn số byte tiêu thụ mỗi lần. Test phải xác minh position tăng theo byte đã ghi và frame chỉ bị lấy khỏi queue khi buffer hết remaining.
+To deterministically verify that the queue retains remaining data, abstract the write operation behind a small interface or test adapter that caps bytes consumed per call. The test must verify position advances by bytes written and the frame is removed from the queue only when the buffer has no remaining bytes.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem mỗi `read()` là một message | Mất framing khi header/payload bị chia hoặc nhiều frame gộp | Định nghĩa header và parser state |
-| Gọi `write()` một lần rồi bỏ buffer | Byte cuối frame có thể chưa được gửi | Lặp đến khi hết ở blocking; giữ queue ở non-blocking |
-| Gọi `clear()` sau một partial read | Mất byte đã nhận nhưng chưa đủ frame | Dùng state header/body hoặc `compact()` |
-| `flip()` lại ở mỗi lần readiness | Đọc sai vùng byte hoặc bỏ trạng thái | Chỉ flip khi chuyển từ write mode sang read mode |
-| Cấp phát theo length chưa kiểm tra | Có thể cạn heap | Kiểm tra length với giới hạn giao thức |
-| Decode UTF-8 theo từng mảnh tùy ý | Ký tự nhiều byte có thể bị hỏng | Decode sau khi đủ payload hoặc dùng decoder giữ state |
-| Bật `OP_WRITE` liên tục | Selector có thể busy wakeup | Chỉ bật khi outbound queue không rỗng |
-| Bỏ frame khỏi queue sau partial write | Mất phần byte chưa gửi | Giữ buffer đến khi `hasRemaining()` false |
-| Không phân biệt EOF sạch và EOF giữa frame | Chấp nhận dữ liệu bị cắt cụt | Theo dõi header/body state |
-| Dùng một state cho nhiều kết nối | Trộn byte giữa các client | Mỗi channel có state riêng |
-| Cho rằng blocking mode đảm bảo full write | Frame có thể bị gửi thiếu | Vẫn lặp theo `hasRemaining()` |
-| Cho rằng UNIX socket có mặt trên mọi OS | Ứng dụng có thể không mở được channel | Kiểm tra hỗ trợ của platform/provider |
+| Treating each `read()` as a message | Framing breaks when header/payload split or frames coalesce | Define a header and parser state |
+| Calling `write()` once and discarding the buffer | Trailing frame bytes may not be sent | Loop until empty in blocking; keep queue in non-blocking |
+| Calling `clear()` after a partial read | Already-received incomplete frame bytes are lost | Use header/body state or `compact()` |
+| Calling `flip()` again on every readiness event | Reads wrong byte range or loses state | Only flip when switching from write mode to read mode |
+| Allocating from an unvalidated length | Heap can be exhausted | Validate length against protocol limits |
+| Decoding UTF-8 chunk by chunk arbitrarily | Multi-byte characters can be corrupted | Decode after full payload or use a stateful decoder |
+| Keeping `OP_WRITE` enabled continuously | Selector may busy-wake | Enable only while the outbound queue is non-empty |
+| Removing a frame from queue after partial write | Unsent bytes are lost | Retain buffer until `hasRemaining()` is false |
+| Not separating clean EOF from mid-frame EOF | Accepts truncated data | Track header/body state |
+| Sharing one state across multiple connections | Mixes bytes between clients | Give each channel its own state |
+| Assuming blocking mode guarantees a full write | Frames can be sent incomplete | Always loop on `hasRemaining()` |
+| Assuming UNIX sockets exist on every OS | App may fail to open channel | Check platform/provider support |
 
-## 12. Checklist triển khai giao thức
+## 12. Protocol Implementation Checklist
 
-Trước khi đưa Unix-domain socket protocol vào ứng dụng, hãy kiểm tra:
+Before shipping a Unix-domain socket protocol into an application, verify:
 
-1. Nền tảng chạy có hỗ trợ `StandardProtocolFamily.UNIX` không?
-2. Socket path nằm trong thư mục riêng với quyền truy cập phù hợp không?
-3. Giao thức có header framing rõ ràng và byte order cố định không?
-4. Length được xác thực trước khi cấp phát buffer không?
-5. Blocking read có đọc đủ header và payload không?
-6. Blocking write có tiếp tục đến khi hết buffer không?
-7. Non-blocking state có giữ buffer dang dở giữa các lần readiness không?
-8. `flip()`, `compact()` và `clear()` có được dùng đúng trạng thái không?
-9. `OP_WRITE` chỉ bật khi còn dữ liệu chờ gửi không?
-10. EOF giữa frame có được phát hiện và xử lý như lỗi không?
-11. UTF-8 payload có được decode sau khi lắp ráp đầy đủ không?
-12. Có test phân mảnh, gộp frame, invalid length và partial write không?
-13. Có timeout/deadline và giới hạn bộ nhớ trên mỗi kết nối không?
-14. Socket path được dọn an toàn khi server dừng không?
+1. Does the target platform support `StandardProtocolFamily.UNIX`?
+2. Is the socket path inside a dedicated directory with appropriate permissions?
+3. Does the protocol have explicit framing headers and fixed byte order?
+4. Is length validated before allocating buffers?
+5. Do blocking reads read complete headers and payloads?
+6. Do blocking writes continue until buffers are exhausted?
+7. Does non-blocking state retain partial buffers across readiness events?
+8. Are `flip()`, `compact()`, and `clear()` used properly for each state?
+9. Is `OP_WRITE` enabled only while data awaits sending?
+10. Is mid-frame EOF detected and handled as an error?
+11. Are UTF-8 payloads decoded only after full reassembly?
+12. Are fragmentation, coalescing, invalid lengths, and partial writes tested?
+13. Are timeouts/deadlines and per-connection memory limits enforced?
+14. Is the socket path cleaned up safely when the server stops?
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Framing:** Thiết kế frame gồm 4 byte length big-endian và payload UTF-8. Viết hàm encode/decode và kiểm tra payload có ký tự tiếng Việt.
+**Exercise 1 — Framing:** Design a frame with a 4-byte big-endian length and UTF-8 payload. Write encode/decode functions and test a payload containing Vietnamese characters.
 
-**Bài 2 — Blocking I/O:** Hoàn thiện `readFully()` và `writeFrame()`. Kiểm tra EOF trước header, EOF giữa header và EOF giữa payload.
+**Exercise 2 — Blocking I/O:** Implement `readFully()` and `writeFrame()`. Test EOF before header, EOF mid-header, and EOF mid-payload.
 
-**Bài 3 — Partial read:** Cho header đến thành nhiều mảnh và payload đến thành nhiều mảnh. Viết test chứng minh parser chỉ phát frame khi nhận đủ dữ liệu.
+**Exercise 3 — Partial reads:** Feed a header across multiple chunks and a payload across multiple chunks. Write a test proving the parser emits a frame only when all data arrives.
 
-**Bài 4 — Non-blocking write:** Tạo outbound queue, mô phỏng write chỉ gửi một phần buffer. Xác minh frame vẫn nằm trong queue cho đến khi hết remaining và `OP_WRITE` được tắt khi queue rỗng.
+**Exercise 4 — Non-blocking write:** Create an outbound queue and simulate writes that send only part of a buffer. Verify the frame remains in the queue until remaining is zero and `OP_WRITE` is cleared when the queue becomes empty.
 
-**Bài 5 — Gộp frame:** Gửi liên tiếp ba frame trên cùng kết nối. Đảm bảo parser có thể phát cả ba dù chúng đến trong một lần đọc hoặc qua nhiều lần đọc.
-
----
-
-## Tài liệu tham khảo
-
-- [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380): hỗ trợ Unix-domain socket channels được chuẩn hóa trong Java 16.
-- [UnixDomainSocketAddress — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html): biểu diễn địa chỉ Unix-domain socket bằng đường dẫn.
-- [SocketChannel — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html): kết nối, đọc/ghi, blocking và non-blocking mode.
-- [ByteBuffer — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/ByteBuffer.html): trạng thái buffer, flip, compact và các thao tác byte.
-- [SelectionKey — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SelectionKey.html): `OP_READ`, `OP_WRITE` và interest set.
-- [SocketChannel — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html): API channel hiện hành và semantics read/write.
-- [ByteBuffer — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html): API buffer hiện hành.
+**Exercise 5 — Coalesced frames:** Send three consecutive frames on the same connection. Ensure the parser emits all three whether they arrive in one read or across multiple reads.
 
 ---
 
-**Ghi nhớ:** Unix-domain `SocketChannel` là byte stream, không phải message queue. Một frame có thể đến qua nhiều lần đọc và một lần đọc có thể chứa nhiều frame. Hãy định nghĩa framing, kiểm tra length, lặp đến khi đủ dữ liệu ở blocking mode, giữ state và outbound queue ở non-blocking mode, đồng thời dùng `flip()`/`compact()` đúng lúc để không làm mất byte chưa xử lý.
+## References
+
+- [JEP 380 — Unix-Domain Socket Channels](https://openjdk.org/jeps/380): Unix-domain socket channel support standardized in Java 16.
+- [UnixDomainSocketAddress — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/UnixDomainSocketAddress.html): represents a Unix-domain socket address via a path.
+- [SocketChannel — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html): connecting, reading/writing, blocking and non-blocking modes.
+- [ByteBuffer — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/ByteBuffer.html): buffer state, flip, compact, and byte operations.
+- [SelectionKey — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SelectionKey.html): `OP_READ`, `OP_WRITE`, and interest sets.
+- [SocketChannel — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html): current channel API and read/write semantics.
+- [ByteBuffer — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/ByteBuffer.html): current buffer API.
+
+---
+
+**Key Takeaway:** A Unix-domain `SocketChannel` is a byte stream, not a message queue. One frame can arrive across multiple reads, and one read can contain multiple frames. Define framing, validate length, loop until complete in blocking mode, preserve state and outbound queues in non-blocking mode, and use `flip()`/`compact()` at the right times so unprocessed bytes are never lost.

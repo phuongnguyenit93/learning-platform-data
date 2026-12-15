@@ -1,32 +1,32 @@
-# bindTo() và insertArguments(): cố định receiver hoặc tham số theo đúng vị trí và kiểu
+# `bindTo()` and `insertArguments()`: Fixing Receivers or Parameters by Exact Position and Type
 
-## 1. Mục tiêu: cố định đối số mà không làm sai chữ ký MethodHandle
+## 1. Goal: Fixing Arguments Without Breaking MethodHandle Signatures
 
-Trong module **JAVA_VERSION_JAVA18**, chương **Lookup và adapter** hướng dẫn cách tạo, biến đổi và gọi `MethodHandle` trên JDK hiện đại. Bài này tập trung vào hai adapter vẫn được dùng rộng rãi:
+In module **JAVA_VERSION_JAVA18**, the **Lookup and Adapters** chapter teaches how to create, transform, and invoke `MethodHandle` instances on modern JDKs. This lesson focuses on two widely used adapters:
 
-- `MethodHandle.bindTo(Object value)`: cố định **tham số tham chiếu đầu tiên** của một method handle.
-- `MethodHandles.insertArguments(MethodHandle target, int pos, Object... values)`: cố định một hoặc nhiều tham số **liên tiếp bắt đầu tại vị trí được chỉ định**, kể cả tham số primitive khi giá trị tương thích.
+- `MethodHandle.bindTo(Object value)`: binds the **first reference parameter** of a method handle.
+- `MethodHandles.insertArguments(MethodHandle target, int pos, Object... values)`: binds one or more **consecutive parameters starting at the specified position**, including primitive parameters when values are compatible.
 
-Một cách hiểu cốt lõi:
+A core mental model:
 
-> Adapter tạo ra **method handle mới** có một số đối số đã được lưu sẵn. Khi gọi handle mới, caller chỉ truyền các đối số **chưa được cố định**.
+> An adapter creates a **new method handle** with certain arguments pre-stored. When invoking the new handle, the caller supplies only the **unbound** arguments.
 
-Bài thuộc chương về lookup và adapter, không phải mẹo tối ưu phụ thuộc vào một phiên bản triển khai JDK. Trong Java 18 và các JDK hiện đại, việc đọc chính xác `MethodType` trước/sau adapter là hợp đồng quan trọng hơn mọi suy đoán về chi phí nano-giây.
+This lesson belongs to the chapter on lookups and adapters, not optimization tricks tied to a single JDK implementation version. In Java 18 and modern JDKs, reading `MethodType` accurately before and after adaptation is a far more important contract than speculating about nanosecond costs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc chữ ký handle bằng `type()`, phân biệt receiver của instance method với các tham số nghiệp vụ.
-2. Dùng `bindTo` để giữ receiver, đồng thời hiểu nó cũng có thể giữ **tham số đầu tiên không phải receiver** nếu đó là reference type.
-3. Dùng `insertArguments` với đúng vị trí `pos`, đúng số lượng và đúng kiểu các giá trị bị giữ.
-4. Tính lại thứ tự chỉ số sau từng bước bind, tránh cố định nhầm tham số.
-5. Gọi `invokeExact` với chữ ký chính xác; nhận diện lỗi kiểu và giới hạn với primitive, mảng, varargs, `null`.
-6. Thiết kế test chứng minh kết quả, `MethodType`, và sự độc lập giữa handle gốc và handle đã adapter.
+1. Read a handle's signature via `type()`, distinguishing an instance method's receiver from business parameters.
+2. Use `bindTo` to bind a receiver, while understanding it can also bind a **non-receiver leading parameter** if it has a reference type.
+3. Use `insertArguments` with the right `pos`, count, and types of bound values.
+4. Recompute parameter indices after each binding step, avoiding binding the wrong parameter.
+5. Call `invokeExact` with the exact signature; recognize type errors and constraints involving primitives, arrays, varargs, and `null`.
+6. Design tests proving output values, `MethodType`, and independence between the original handle and adapted handles.
 
-## 2. MethodType là hợp đồng của mỗi handle
+## 2. MethodType Is Every Handle's Contract
 
-### 2.1. Phương thức instance có receiver tường minh trong MethodHandle
+### 2.1. Instance Methods Have an Explicit Receiver in MethodHandle
 
-Giả sử:
+Suppose:
 
 ```java
 public final class Formatter {
@@ -36,7 +36,7 @@ public final class Formatter {
 }
 ```
 
-Dùng lookup:
+Using a lookup:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -47,7 +47,7 @@ MethodHandle render = lookup.findVirtual(
         MethodType.methodType(String.class, int.class, String.class));
 ```
 
-Chữ ký `MethodType` truyền vào `findVirtual` mô tả **tham số đã khai báo trong method Java**, không gồm receiver. Nhưng handle trả về có kiểu:
+The `MethodType` passed to `findVirtual` describes **the parameters declared on the Java method**, excluding the receiver. Yet the returned handle has type:
 
 ```text
 (Formatter, int, String)String
@@ -56,18 +56,18 @@ Chữ ký `MethodType` truyền vào `findVirtual` mô tả **tham số đã kha
  receiver   times   word   return type
 ```
 
-Trong một `MethodHandle` lấy bằng `findVirtual`, receiver là **tham số đầu tiên của handle**. Khi gọi handle chưa bind, phải truyền receiver tường minh:
+In a `MethodHandle` obtained via `findVirtual`, the receiver is **the handle's first parameter**. When invoking an unbound handle, you must pass the receiver explicitly:
 
 ```java
 Formatter f = new Formatter();
 String result = (String) render.invokeExact(f, 2, "ab"); // "abab"
 ```
 
-Điều này khác cú pháp Java bình thường `f.render(2, "ab")`, nơi receiver đứng trước dấu chấm và không xuất hiện trong danh sách đối số của method.
+This differs from ordinary Java syntax `f.render(2, "ab")`, where the receiver sits before the dot and does not appear in the method's parameter list.
 
-### 2.2. Phương thức static không có receiver
+### 2.2. Static Methods Have No Receiver
 
-Với:
+Given:
 
 ```java
 public static String label(String marker, int n, String value) {
@@ -75,7 +75,7 @@ public static String label(String marker, int n, String value) {
 }
 ```
 
-Handle tạo bởi:
+The handle created by:
 
 ```java
 MethodHandle label = lookup.findStatic(
@@ -84,16 +84,16 @@ MethodHandle label = lookup.findStatic(
                 String.class, String.class, int.class, String.class));
 ```
 
-có kiểu:
+has type:
 
 ```text
 (String, int, String)String
   pos0    pos1   pos2      return
 ```
 
-Ở đây vị trí `0` là tham số nghiệp vụ `marker`, **không phải receiver**. `bindTo("X")` vẫn có thể cố định vị trí `0` của handle này, vì đó là reference type. Do đó không nên dịch `bindTo` thành “luôn bind receiver”; nói chính xác hơn là “bind đối số reference **đầu tiên**”.
+Here position `0` is the business parameter `marker`, **not a receiver**. `bindTo("X")` can still fix position `0` of this handle because it has a reference type. Thus `bindTo` should not be described as "always binds the receiver"; more accurately, it "binds the **first** reference argument."
 
-### 2.3. Xem chữ ký thực tế trước khi adapter
+### 2.3. Inspect the Actual Signature Before Adapting
 
 ```java
 MethodType before = render.type();
@@ -103,13 +103,13 @@ System.out.println(before.parameterType(0));  // class Formatter
 System.out.println(before.returnType());      // class java.lang.String
 ```
 
-`MethodType` là bất biến. Adapter tạo một handle mới với `MethodType` mới; `render.type()` của handle gốc không bị sửa.
+`MethodType` is immutable. An adapter creates a new handle with a new `MethodType`; the original handle's `render.type()` is not mutated.
 
-Nếu logic phụ thuộc vào index `pos`, hãy luôn đối chiếu `target.type().parameterType(pos)` với kiểu mong muốn. Index là **zero-based trên chính handle đang được adapter**, không phải thứ tự tham số của method Java ban đầu hay thứ tự giá trị bạn vừa truyền trong lời gọi Java thông thường.
+Whenever logic depends on index `pos`, always verify `target.type().parameterType(pos)` against the expected type. Indices are **zero-based on the handle currently being adapted**, not the parameter order of the original Java method or the argument order you passed in a normal Java call.
 
-## 3. bindTo(): giữ tham số tham chiếu đầu tiên
+## 3. bindTo(): Fixing the First Reference Parameter
 
-### 3.1. Ví dụ điển hình: giữ receiver của instance method
+### 3.1. Typical Example: Binding an Instance Method's Receiver
 
 ```java
 Formatter receiver = new Formatter();
@@ -121,29 +121,29 @@ MethodHandle original = lookup.findVirtual(
 MethodHandle boundReceiver = original.bindTo(receiver);
 ```
 
-Kiểu trước và sau:
+Before and after types:
 
 ```text
 original      : (Formatter, int, String)String
 boundReceiver : (           int, String)String
 ```
 
-Caller không truyền receiver lần nữa:
+The caller no longer passes the receiver:
 
 ```java
 String text = (String) boundReceiver.invokeExact(3, "ha");
 // "hahaha"
 ```
 
-`boundReceiver` giữ **tham chiếu đến object receiver**. Nó không tạo bản sao object; nếu receiver có trạng thái mutable, các lần gọi sau có thể thấy trạng thái đã thay đổi. Khi giữ receiver trong cache có vòng đời dài, hãy cân nhắc nguy cơ giữ object và class loader không còn cần thiết.
+`boundReceiver` holds a **reference to the receiver object**. It does not copy the object; if the receiver has mutable state, later invocations can observe mutated state. When keeping bound receivers in long-lived caches, watch out for retaining objects and class loaders longer than needed.
 
-### 3.2. Không có phép tìm overload hay đổi method đích
+### 3.2. No Overload Resolution or Changing the Target Method
 
-`bindTo(receiver)` không gọi lại `findVirtual`. Nó không tự nhìn kiểu runtime receiver rồi chọn một overload khác. Nó chỉ tạo adapter cho handle đã chọn và giữ đối số đầu tiên.
+`bindTo(receiver)` does not call `findVirtual` again. It does not inspect the receiver's runtime type to select a different overload. It simply wraps the already-selected handle and binds the first argument.
 
-Nếu method đã chọn là `render(int, String)`, bind receiver vẫn giữ nguyên phương thức này. Dispatch override ở runtime của virtual method vẫn tuân theo semantics của JVM cho virtual invocation; bind không biến nó thành một lời gọi static mới tới implementation tùy ý.
+If the selected method is `render(int, String)`, binding the receiver keeps that exact method. Runtime override dispatch on virtual methods still obeys JVM virtual invocation semantics; binding does not turn it into a fresh static call to an arbitrary implementation.
 
-### 3.3. Tham số đầu tiên là reference type — không bắt buộc là receiver
+### 3.3. First Parameter as Reference Type — Not Necessarily a Receiver
 
 ```java
 MethodHandle label = lookup.findStatic(
@@ -159,63 +159,63 @@ String output = (String) marked.invokeExact(7, "ok");
 // "TAG:7:ok"
 ```
 
-`bindTo` có thể bind tham số `String marker` của static method vì kiểu của tham số đầu tiên là reference. **Không có receiver nào** trong ví dụ này.
+`bindTo` can bind the `String marker` parameter of a static method because the first parameter has a reference type. There is **no receiver** in this example.
 
-### 3.4. Không bind được tham số primitive đứng đầu bằng bindTo
+### 3.4. Cannot Bind a Leading Primitive Parameter With bindTo
 
-Giả sử `add(int, int)` có handle kiểu `(int,int)int`:
+Suppose `add(int, int)` has handle type `(int,int)int`:
 
 ```java
 MethodHandle add = lookup.findStatic(
         Example.class, "add",
         MethodType.methodType(int.class, int.class, int.class));
 
-// Không dùng:
+// Do not use:
 add.bindTo(Integer.valueOf(5)); // IllegalArgumentException
 ```
 
-`bindTo(Object)` chỉ dành cho **leading reference parameter**. Nó không tự unbox để bind một tham số primitive đứng đầu. Cách phù hợp ở đây là `MethodHandles.insertArguments(add, 0, Integer.valueOf(5))`.
+`bindTo(Object)` is strictly for a **leading reference parameter**. It does not auto-unbox to bind a leading primitive parameter. The appropriate approach here is `MethodHandles.insertArguments(add, 0, Integer.valueOf(5))`.
 
-### 3.5. bindTo(null): phân biệt reference hợp lệ và yêu cầu receiver
+### 3.5. bindTo(null): Valid Reference vs. Receiver Requirements
 
-Với một handle có leading reference parameter, giá trị `null` có thể được cố định vào tham số đó. Điều này **không** đảm bảo lúc invoke thành công:
+For a handle with a leading reference parameter, `null` can be bound to that parameter. That does **not** guarantee invocation will succeed:
 
-- Nếu tham số là dữ liệu nullable và method biết xử lý `null`, lời gọi có thể thành công.
-- Nếu tham số là receiver của một instance method, việc gọi method thông qua receiver `null` thường phát sinh `NullPointerException` khi thực thi.
+- If the parameter represents nullable data and the method handles `null`, invocation can succeed.
+- If the parameter is the receiver of an instance method, invoking the method with a `null` receiver normally throws `NullPointerException` at execution time.
 
-Do đó, cần tách **bind có đúng kiểu tham chiếu** và **method sau bind có thể thực thi đúng logic**. Nếu API không cho phép receiver null, kiểm tra `Objects.requireNonNull(receiver)` trước khi bind giúp báo lỗi tại nơi tạo handle.
+Therefore, separate **binding a valid reference type** from **whether the bound method can execute successfully**. If an API forbids null receivers, calling `Objects.requireNonNull(receiver)` before binding surfaces errors right at handle creation.
 
-## 4. insertArguments(): cố định theo vị trí và kiểu
+## 4. insertArguments(): Binding by Position and Type
 
-### 4.1. Chữ ký adapter
+### 4.1. Adapter Signature
 
 ```java
 MethodHandle partial = MethodHandles.insertArguments(
         target, pos, value0, value1 /*, ... */);
 ```
 
-Trong đó:
+Where:
 
-- `target` là handle đang xét, **không nhất thiết là handle gốc**.
-- `pos` là **vị trí tham số đầu tiên cần cố định**, tính từ `0` trên `target.type()`.
-- `values` là các giá trị cố định vào các vị trí `pos`, `pos + 1`, ... **liên tiếp**.
-- Handle mới loại các vị trí đã cố định khỏi danh sách tham số. **Thứ tự tương đối của các tham số còn lại không đổi**.
+- `target` is the handle under consideration, **not necessarily the original handle**.
+- `pos` is the **first parameter position to bind**, zero-based on `target.type()`.
+- `values` are the values bound into **consecutive** positions `pos`, `pos + 1`, ...
+- The new handle drops the bound positions from its parameter list. **The relative order of remaining parameters is preserved.**
 
-Ví dụ:
+Example:
 
 ```text
 target: (Formatter, int, String)String
 index:       0       1     2
 
 insertArguments(target, 1, 3)
-             giữ times=3
+             binds times=3
 result: (Formatter, String)String
 index:        0       1
 ```
 
-Ở đây chỉ số `1` của handle mới là tham số `String`, không còn là `int` như handle cũ.
+Here index `1` of the new handle is the `String` parameter, no longer `int` as on the old handle.
 
-### 4.2. Cố định primitive ở vị trí bất kỳ
+### 4.2. Binding a Primitive at Any Position
 
 ```java
 MethodHandle repeatThree = MethodHandles.insertArguments(
@@ -226,9 +226,9 @@ String text = (String) repeatThree.invokeExact(receiver, "ha");
 // "hahaha"
 ```
 
-`insertArguments` hỗ trợ binding primitive qua các giá trị boxed tương thích, theo quy tắc chuyển đổi mà API chấp nhận. Để code dễ kiểm chứng, truyền wrapper **đúng** kiểu của primitive cần bind, ví dụ `Integer.valueOf(3)` cho `int`, `Long.valueOf(3L)` cho `long`, thay vì trông chờ chuyển đổi ngầm từ một wrapper khác.
+`insertArguments` supports primitive binding via compatible boxed values, following the conversions accepted by the API. To keep code easy to verify, pass the wrapper **matching** the exact primitive type being bound—for example `Integer.valueOf(3)` for `int`, `Long.valueOf(3L)` for `long`—rather than relying on implicit conversion from another wrapper.
 
-### 4.3. Cố định cả receiver và tham số kế tiếp
+### 4.3. Binding Both the Receiver and the Next Parameter
 
 ```java
 MethodHandle fixedTwo = MethodHandles.insertArguments(
@@ -239,9 +239,9 @@ String result = (String) fixedTwo.invokeExact("ab");
 // "abab"
 ```
 
-Các giá trị `receiver` và `Integer.valueOf(2)` được bind vào hai tham số **kề nhau** ở index `0` và `1`. Khi muốn bind vị trí không liên tiếp, thực hiện nhiều adapter theo thứ tự tính toán lại index.
+`receiver` and `Integer.valueOf(2)` are bound to two **adjacent** parameters at indices `0` and `1`. When binding non-adjacent positions, chain multiple adapters while recalculating indices at each step.
 
-### 4.4. Cố định một tham số không phải leading parameter
+### 4.4. Binding a Non-Leading Parameter
 
 ```java
 MethodHandle fixedWord = MethodHandles.insertArguments(
@@ -252,24 +252,24 @@ String result = (String) fixedWord.invokeExact(receiver, 3);
 // "hahaha"
 ```
 
-`bindTo("ha")` không thể thay thế trường hợp này vì `bindTo` luôn nhìn **tham số đầu tiên**. `insertArguments` là lựa chọn tự nhiên khi bạn biết vị trí tham số muốn giữ.
+`bindTo("ha")` cannot substitute here because `bindTo` always targets **the first parameter**. `insertArguments` is the natural choice when you know the parameter position to fix.
 
-### 4.5. Điều kiện vị trí và số lượng giá trị
+### 4.5. Position and Value-Count Bounds
 
-Với target có `N` tham số và `K` giá trị cần bind, phạm vi hợp lệ phải thỏa:
+For a target with `N` parameters and `K` values to bind, the valid range must satisfy:
 
 ```text
 0 <= pos
 pos + K <= N
 ```
 
-Ví dụ handle có ba tham số, bind hai giá trị ở `pos = 2` là vượt danh sách; `insertArguments` sẽ báo `IllegalArgumentException`. Khi kiểu giá trị không tương thích với formal parameter ở vị trí tương ứng, việc tạo adapter cũng thất bại thay vì âm thầm chọn một overload khác.
+For example, on a three-parameter handle, binding two values at `pos = 2` exceeds the parameter list; `insertArguments` throws `IllegalArgumentException`. When a value's type is incompatible with the formal parameter at that position, adapter creation likewise fails instead of silently selecting another overload.
 
-Với source code dùng `MethodHandles.insertArguments`, kiểu `Object...` của tham số `values` chỉ là cơ chế truyền danh sách các giá trị cố định, **không thay đổi** `MethodType` của target hay định nghĩa “tham số liên tiếp”.
+In source code calling `MethodHandles.insertArguments`, the `Object...` parameter `values` is merely Java's mechanism for passing the list of bound values; it **does not alter** the target's `MethodType` or the definition of "consecutive parameters."
 
-## 5. Chương trình đầy đủ: bind receiver, primitive, nhiều tham số và mảng
+## 5. Complete Program: Binding Receiver, Primitives, Multiple Parameters, and Arrays
 
-Lưu chương trình sau thành `BoundArgumentsLab.java` bằng UTF-8. Đây là ví dụ có thể chạy với JDK 18 hoặc mới hơn, chỉ sử dụng API chuẩn `java.lang.invoke`, không cần thư viện ngoài.
+Save the following program as `BoundArgumentsLab.java` in UTF-8. This example runs on JDK 18 or newer using only standard `java.lang.invoke` APIs and no external libraries.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -310,7 +310,7 @@ public final class BoundArgumentsLab {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
         Formatter receiver = new Formatter(">");
 
-        // 1. findVirtual trả handle có receiver ở vị trí 0.
+        // 1. findVirtual returns a handle with receiver at position 0.
         MethodHandle render = lookup.findVirtual(
                 Formatter.class,
                 "render",
@@ -320,14 +320,14 @@ public final class BoundArgumentsLab {
         requireType(render, MethodType.methodType(
                 String.class, Formatter.class, int.class, String.class));
 
-        // 2. bindTo giữ receiver.
+        // 2. bindTo fixes the receiver.
         MethodHandle boundReceiver = render.bindTo(receiver);
         requireType(boundReceiver, MethodType.methodType(
                 String.class, int.class, String.class));
         require("BOUND_RECEIVER", ">hahaha",
                 (String) boundReceiver.invokeExact(3, "ha"));
 
-        // 3. insertArguments ở pos=0 giữ cùng receiver.
+        // 3. insertArguments at pos=0 fixes the same receiver.
         MethodHandle viaInsert = MethodHandles.insertArguments(
                 render, 0, receiver);
         requireType(viaInsert, MethodType.methodType(
@@ -335,7 +335,7 @@ public final class BoundArgumentsLab {
         require("INSERT_RECEIVER", ">abab",
                 (String) viaInsert.invokeExact(2, "ab"));
 
-        // 4. Giữ tham số primitive count ở vị trí 1 của render.
+        // 4. Fix primitive parameter count at position 1 of render.
         MethodHandle fixedCount = MethodHandles.insertArguments(
                 render, 1, Integer.valueOf(2));
         requireType(fixedCount, MethodType.methodType(
@@ -343,7 +343,7 @@ public final class BoundArgumentsLab {
         require("INSERT_PRIMITIVE", ">xyxy",
                 (String) fixedCount.invokeExact(receiver, "xy"));
 
-        // 5. Giữ tham số cuối word ở vị trí 2.
+        // 5. Fix final parameter word at position 2.
         MethodHandle fixedWord = MethodHandles.insertArguments(
                 render, 2, "z");
         requireType(fixedWord, MethodType.methodType(
@@ -351,7 +351,7 @@ public final class BoundArgumentsLab {
         require("INSERT_LAST", ">zzz",
                 (String) fixedWord.invokeExact(receiver, 3));
 
-        // 6. Giữ hai vị trí liên tiếp: receiver + count.
+        // 6. Fix two consecutive positions: receiver + count.
         MethodHandle fixedTwo = MethodHandles.insertArguments(
                 render, 0, receiver, Integer.valueOf(2));
         requireType(fixedTwo, MethodType.methodType(
@@ -359,16 +359,16 @@ public final class BoundArgumentsLab {
         require("INSERT_TWO", ">mm",
                 (String) fixedTwo.invokeExact("m"));
 
-        // 7. Giữ tất cả vị trí: handle mới không nhận tham số.
+        // 7. Fix all positions: new handle takes no parameters.
         MethodHandle fixedAll = MethodHandles.insertArguments(
                 render, 0, receiver, Integer.valueOf(3), "q");
         requireType(fixedAll, MethodType.methodType(String.class));
         require("INSERT_ALL", ">qqq",
                 (String) fixedAll.invokeExact());
 
-        // 8. Bind theo từng bước: index của handle mới đã thay đổi.
+        // 8. Step-by-step binding: indices of the new handle have shifted.
         MethodHandle firstStep = render.bindTo(receiver);
-        // firstStep: (int,String)String, count giờ là pos 0.
+        // firstStep: (int,String)String, count is now pos 0.
         MethodHandle secondStep = MethodHandles.insertArguments(
                 firstStep, 0, Integer.valueOf(2));
         requireType(secondStep, MethodType.methodType(
@@ -376,8 +376,8 @@ public final class BoundArgumentsLab {
         require("CHAINED", ">hehe",
                 (String) secondStep.invokeExact("he"));
 
-        // 9. Static method: bindTo giữ first reference parameter,
-        //    không phải receiver.
+        // 9. Static method: bindTo binds the first reference parameter,
+        //    not a receiver.
         MethodHandle label = lookup.findStatic(
                 BoundArgumentsLab.class,
                 "label",
@@ -397,7 +397,7 @@ public final class BoundArgumentsLab {
         require("STATIC_MIDDLE", "T:9:yes",
                 (String) fixedMiddle.invokeExact("T", "yes"));
 
-        // 10. Với leading primitive, bindTo bị từ chối.
+        // 10. With a leading primitive, bindTo is rejected.
         MethodHandle add = lookup.findStatic(
                 BoundArgumentsLab.class,
                 "add",
@@ -405,7 +405,7 @@ public final class BoundArgumentsLab {
 
         try {
             add.bindTo(Integer.valueOf(5));
-            throw new AssertionError("bindTo không được nhận primitive");
+            throw new AssertionError("bindTo must not accept primitive");
         } catch (IllegalArgumentException expected) {
             System.out.println("PRIMITIVE_BIND_TO=REJECTED_AS_EXPECTED");
         }
@@ -419,7 +419,7 @@ public final class BoundArgumentsLab {
         }
         System.out.println("PRIMITIVE_INSERT=PASS");
 
-        // 11. null chỉ được giữ vào reference parameter.
+        // 11. null can only be bound into a reference parameter.
         MethodHandle nullable = lookup.findStatic(
                 BoundArgumentsLab.class,
                 "nullable",
@@ -429,14 +429,14 @@ public final class BoundArgumentsLab {
         require("NULL_REFERENCE", "NULL",
                 (String) fixedNull.invokeExact());
 
-        // 12. Varargs tại method đích vẫn là String[] trong MethodType.
+        // 12. Varargs on target method is still String[] in MethodType.
         MethodHandle join = lookup.findStatic(
                 BoundArgumentsLab.class,
                 "join",
                 MethodType.methodType(
                         String.class, String.class, String[].class));
 
-        // Cố định mảng thành một đối số duy nhất.
+        // Fix the array as a single argument.
         MethodHandle joined = MethodHandles.insertArguments(
                 join.asFixedArity(),
                 1,
@@ -446,25 +446,25 @@ public final class BoundArgumentsLab {
         require("ARRAY_ARGUMENT", "H:a,b",
                 (String) joined.invokeExact("H"));
 
-        // 13. Sai call-site type của invokeExact -> WrongMethodTypeException.
+        // 13. Wrong invokeExact call-site type -> WrongMethodTypeException.
         Object genericWord = "ha";
         try {
             String result = (String) boundReceiver.invokeExact(
                     2, genericWord);
-            throw new AssertionError("invokeExact không được tự cast Object");
+            throw new AssertionError("invokeExact must not auto-cast Object");
         } catch (WrongMethodTypeException expected) {
             System.out.println("INVOKE_EXACT_TYPE=REJECTED_AS_EXPECTED");
         }
 
-        // 14. Index vượt phạm vi -> IllegalArgumentException.
+        // 14. Out-of-range index -> IllegalArgumentException.
         try {
             MethodHandles.insertArguments(render, 3, "unused");
-            throw new AssertionError("pos + K vượt parameterCount");
+            throw new AssertionError("pos + K exceeds parameterCount");
         } catch (IllegalArgumentException expected) {
             System.out.println("BAD_POSITION=REJECTED_AS_EXPECTED");
         }
 
-        // Handle gốc vẫn giữ nguyên chữ ký và sử dụng được.
+        // Original handle retains its signature and remains usable.
         requireType(render, MethodType.methodType(
                 String.class, Formatter.class, int.class, String.class));
         require("ORIGINAL_UNCHANGED", ">aa",
@@ -493,16 +493,16 @@ public final class BoundArgumentsLab {
 }
 ```
 
-### 5.1. Biên dịch và chạy
+### 5.1. Compile and Run
 
 ```bash
 javac -encoding UTF-8 BoundArgumentsLab.java
 java BoundArgumentsLab
 ```
 
-Đây là bài kiểm tra thuần Java, không cần bật preview feature hoặc thêm module ngoài `java.base`. `String.repeat` đã có từ Java 11; `MethodHandle.bindTo`, `MethodHandles.insertArguments` và `invokeExact` vẫn là API được hỗ trợ trên các JDK hiện đại.
+This is pure Java requiring no preview flags or modules beyond `java.base`. `String.repeat` has existed since Java 11; `MethodHandle.bindTo`, `MethodHandles.insertArguments`, and `invokeExact` remain supported APIs on modern JDKs.
 
-Các dòng kiểm tra chính được mong đợi:
+Expected main check output lines:
 
 ```text
 BOUND_RECEIVER=PASS
@@ -524,31 +524,31 @@ ORIGINAL_UNCHANGED=PASS
 ALL_BOUND_ARGUMENT_CHECKS=PASS
 ```
 
-Nếu JVM báo lỗi khác kỳ vọng, trước tiên xem `MethodType` tại mỗi bước. Đừng vội sửa `invokeExact` thành `invoke` để bỏ qua lỗi kiểu: mục tiêu bài là hiểu đúng hợp đồng adapter, không phải làm cho một lời gọi sai chữ ký được ép kiểu ngầm đến khi chạy.
+If the JVM reports an unexpected failure, inspect `MethodType` at each step first. Do not hastily replace `invokeExact` with `invoke` to mask a type error: the goal is to understand the adapter contract accurately, not coerce an ill-typed call at runtime.
 
-### 5.2. Bảng tóm tắt của chương trình
+### 5.2. Summary Table of the Program
 
-| Nguồn và phép biến đổi | Kiểu handle mới | Giá trị caller phải truyền |
+| Source and Transformation | New Handle Type | Values Caller Must Pass |
 | --- | --- | --- |
-| `render` gốc | `(Formatter,int,String)String` | `receiver, count, word` |
+| Original `render` | `(Formatter,int,String)String` | `receiver, count, word` |
 | `render.bindTo(receiver)` | `(int,String)String` | `count, word` |
 | `insertArguments(render,0,receiver)` | `(int,String)String` | `count, word` |
 | `insertArguments(render,1,2)` | `(Formatter,String)String` | `receiver, word` |
 | `insertArguments(render,2,"z")` | `(Formatter,int)String` | `receiver, count` |
 | `insertArguments(render,0,receiver,2)` | `(String)String` | `word` |
-| `insertArguments(render,0,receiver,3,"q")` | `()String` | không tham số |
+| `insertArguments(render,0,receiver,3,"q")` | `()String` | no arguments |
 | `label.bindTo("TAG")` | `(int,String)String` | `n, text` |
-| `insertArguments(add,0,5)` | `(int)int` | một số int |
+| `insertArguments(add,0,5)` | `(int)int` | one `int` |
 
-Đọc hàng dữ liệu theo đúng thứ tự tham số của **handle nguồn**. Hai adapter có thể tạo ra cùng kiểu mới nhưng lưu những giá trị khác nhau, nên `MethodType` chỉ mô tả chữ ký; nó không hiển thị mọi giá trị đã được bind bên trong adapter.
+Read each row in the exact parameter order of the **source handle**. Two adapters can yield the same resulting type while holding different bound values, so `MethodType` describes only the signature; it does not display every value bound inside an adapter.
 
-## 6. Cố định đúng vị trí sau nhiều lần adapter
+## 6. Getting Positions Right Across Chained Adapters
 
-### 6.1. Index được tính lại sau mỗi bước
+### 6.1. Indices Are Recomputed After Every Step
 
-Một nguồn lỗi phổ biến là lấy index theo chữ ký ban đầu khi thao tác trên handle đã được bind.
+A common source of bugs is reading indices from the initial signature when working on an already-bound handle.
 
-Bắt đầu bằng:
+Start with:
 
 ```text
 H0 = render
@@ -564,7 +564,7 @@ H1.type(): (int, String)String
 index       0     1
 ```
 
-Lúc này, muốn giữ `count=3` phải dùng vị trí `0`, không phải vị trí `1` như ở H0:
+Now, to fix `count=3`, you must use position `0`, not position `1` from `H0`:
 
 ```java
 MethodHandle h1 = render.bindTo(receiver);
@@ -574,20 +574,20 @@ MethodHandle h2 = MethodHandles.insertArguments(h1, 0, 3);
 String output = (String) h2.invokeExact("ab"); // ">ababab"
 ```
 
-Nếu gọi `insertArguments(h1, 1, 3)`, adapter sẽ cố gán số `3` cho tham số `String` ở vị trí `1`. Đây là **lỗi kiểu của giá trị bind**, không phải lỗi `invokeExact`. Kiểm tra `h1.type()` trước khi tạo h2 giúp phát hiện sai index ngay khi review.
+If you call `insertArguments(h1, 1, 3)`, the adapter attempts to assign `3` to the `String` parameter at position `1`. That is a **bound-value type error**, not an `invokeExact` error. Checking `h1.type()` before building `h2` catches index mistakes right during code review.
 
-### 6.2. Muốn giữ hai tham số không liền nhau?
+### 6.2. Need to Bind Two Non-Adjacent Parameters?
 
-Giả sử handle ban đầu:
+Suppose the initial handle is:
 
 ```text
 (Formatter, int, String)String
   pos0       pos1  pos2
 ```
 
-Muốn giữ `Formatter receiver` và `String word`, nhưng để `int count` còn tự do. Hai tham số này không liền nhau ở handle gốc; vì vậy không thể truyền một `pos` duy nhất và hai giá trị vào `insertArguments` để chỉ giữ pos0 + pos2 mà bỏ qua pos1.
+Suppose you want to bind `Formatter receiver` and `String word`, leaving `int count` free. Those two parameters are not adjacent in the original handle, so you cannot pass a single `pos` and two values to `insertArguments` to bind `pos0` + `pos2` while skipping `pos1`.
 
-Cách rõ ràng:
+A clean approach:
 
 ```java
 MethodHandle h1 = MethodHandles.insertArguments(
@@ -601,64 +601,64 @@ MethodHandle h2 = MethodHandles.insertArguments(
 String result = (String) h2.invokeExact(2); // ">haha"
 ```
 
-Trong chuỗi adapter này, bind vị trí sau cùng trước giúp giữ nguyên chỉ số của những tham số đứng trước. Tuy nhiên không có quy tắc “luôn bind từ cuối về đầu” bắt buộc. Quy tắc thật sự là **mỗi lần dùng pos theo kiểu hiện tại của handle đang xử lý**.
+In this adapter chain, binding the trailing position first keeps earlier parameter indices unchanged. However, there is no mandatory rule to "always bind from right to left." The real rule is **always compute `pos` against the current handle's type**.
 
-### 6.3. Không được dùng vị trí âm hoặc vượt chữ ký
+### 6.3. Never Use Negative or Out-of-Bounds Positions
 
-Với handle kiểu `(Formatter,int,String)String`:
+For a handle of type `(Formatter,int,String)String`:
 
-| Lời gọi | Hợp lệ? | Vì sao |
+| Call | Valid? | Why |
 | --- | --- | --- |
-| `insertArguments(render,0,receiver)` | Có | Giữ pos0 |
-| `insertArguments(render,1,3)` | Có | Giữ pos1 |
-| `insertArguments(render,2,"x")` | Có | Giữ pos2 |
-| `insertArguments(render,0,receiver,3)` | Có | Giữ pos0–pos1 |
-| `insertArguments(render,2,"x","y")` | Không | Giữ hai vị trí nhưng chỉ còn một vị trí từ pos2 |
-| `insertArguments(render,-1,receiver)` | Không | Index âm |
-| `insertArguments(render,3,"x")` | Không | Pos3 không tồn tại để giữ một giá trị |
+| `insertArguments(render,0,receiver)` | Yes | Binds pos0 |
+| `insertArguments(render,1,3)` | Yes | Binds pos1 |
+| `insertArguments(render,2,"x")` | Yes | Binds pos2 |
+| `insertArguments(render,0,receiver,3)` | Yes | Binds pos0–pos1 |
+| `insertArguments(render,2,"x","y")` | No | Binds two slots, yet only one slot remains from pos2 |
+| `insertArguments(render,-1,receiver)` | No | Negative index |
+| `insertArguments(render,3,"x")` | No | Pos3 does not exist to bind a value |
 
-Đừng dựa vào exception rồi thử lại pos khác cho đến khi chạy được. Trong code thư viện, nên thiết kế adapter từ `MethodType` đã biết và dùng test xác nhận kiểu trước/sau.
+Do not rely on exceptions to guess positions by trial and error. In library code, derive adapters from known `MethodType` instances and write tests asserting types before and after.
 
-## 7. invokeExact(), invoke() và kiểu call site
+## 7. invokeExact(), invoke(), and Call-Site Types
 
-### 7.1. invokeExact đòi chữ ký tĩnh chính xác
+### 7.1. invokeExact Demands an Exact Static Signature
 
-Khi đã bind receiver:
+After binding the receiver:
 
 ```text
 boundReceiver.type() = (int,String)String
 ```
 
-Lời gọi đúng:
+Valid invocation:
 
 ```java
 String answer = (String) boundReceiver.invokeExact(2, "ab");
 ```
 
-Compiler tạo một call site có tham số `(int,String)` và return type `String`. Với `invokeExact`, kiểu tại call site phải **khớp chính xác** với `MethodType` của handle.
+The compiler emits a call site with parameters `(int,String)` and return type `String`. With `invokeExact`, the call-site types must match the handle's `MethodType` **exactly**.
 
-Lời gọi sau **không tương đương**:
+The following call **is not equivalent**:
 
 ```java
 Object word = "ab";
 
 String answer = (String) boundReceiver.invokeExact(2, word);
-// Call site là (int,Object)String, không phải (int,String)String.
+// Call site is (int,Object)String, not (int,String)String.
 ```
 
-Dù `word` thực sự chứa String, **kiểu tĩnh** của biến ở call site là `Object`. Lời gọi ném `WrongMethodTypeException`. Sửa bằng cách sử dụng đúng kiểu tĩnh/cast:
+Even though `word` holds a `String` at runtime, the variable's **static type** at the call site is `Object`. The call throws `WrongMethodTypeException`. Fix it by supplying the right static type or cast:
 
 ```java
 String answer = (String) boundReceiver.invokeExact(2, (String) word);
 ```
 
-Tương tự, handle có tham số primitive `int` không nhận call site tham số `Integer` trong `invokeExact` chỉ vì object có thể unbox được ở mã Java thường. Nếu cần gọi đúng hợp đồng, biểu đạt rõ `int` tại call site.
+Likewise, a handle with a primitive `int` parameter rejects an `Integer` call-site argument in `invokeExact` even though objects can unbox in normal Java code. To satisfy the contract, express `int` explicitly at the call site.
 
-### 7.2. invoke có thể thực hiện chuyển đổi, nhưng không thay MethodType gốc
+### 7.2. invoke Can Convert Types, Without Altering the Underlying MethodType
 
-`MethodHandle.invoke` hỗ trợ thích nghi kiểu theo quy tắc `asType` của MethodHandle khi phù hợp. Nó có thể hữu ích cho adapter động nhưng không nên dùng để che việc tính sai vị trí/kiểu từ đầu.
+`MethodHandle.invoke` supports type adaptation following `MethodHandle` `asType` rules where appropriate. It can be helpful for dynamic adapters, yet should not be used to hide miscalculated positions or types.
 
-Nếu cần một chữ ký đã chuyển đổi ổn định, hãy tạo handle mới bằng `asType` và kiểm tra `type()` của nó:
+If you want a stable converted signature, construct a new handle with `asType` and inspect its `type()`:
 
 ```java
 MethodHandle target = boundReceiver;  // (int,String)String
@@ -669,24 +669,24 @@ MethodHandle adapted = target.asType(newType);
 // adapted.type(): (int,Object)Object
 ```
 
-`asType` và `insertArguments` giải quyết **hai việc khác nhau**:
+`asType` and `insertArguments` solve **two different problems**:
 
-- `asType` thay kiểu biên của handle bằng các conversion được phép.
-- `insertArguments` giảm số tham số vì lưu sẵn một số giá trị.
+- `asType` changes the handle's boundary types via permitted conversions.
+- `insertArguments` reduces the parameter count by pre-storing specific values.
 
-Không nhầm với `MethodHandle.asVarargsCollector` hay `asCollector`, vốn xử lý dạng đối số mảng/varargs.
+Do not confuse them with `MethodHandle.asVarargsCollector` or `asCollector`, which handle array/varargs argument shapes.
 
-### 7.3. bindTo và insertArguments không thay thế lookup/access check
+### 7.3. bindTo and insertArguments Do Not Replace Lookup Access Checks
 
-`findVirtual`, `findStatic` và `findSpecial` dùng `MethodHandles.Lookup` để kiểm tra quyền truy cập khi tạo handle. `bindTo` và `insertArguments` thao tác trên handle **đã có**; chúng không “nâng quyền” để lấy một private method từ module không mở package.
+`findVirtual`, `findStatic`, and `findSpecial` use `MethodHandles.Lookup` to check access permissions when creating a handle. `bindTo` and `insertArguments` operate on an **already-obtained** handle; they do not "elevate privileges" to access a private method in an unopened module.
 
-Nếu lookup không được phép, hãy dùng API public đúng hợp đồng hoặc một `Lookup` được cấp quyền phù hợp. Đừng xem cố định receiver như cách vượt JPMS/module encapsulation.
+If lookup is denied, use a contractually proper public API or a suitably authorized `Lookup`. Never treat receiver binding as a way to bypass JPMS/module encapsulation.
 
-## 8. Mảng, varargs và tham số Object... của insertArguments
+## 8. Arrays, Varargs, and the `Object...` Parameter of `insertArguments`
 
-### 8.1. Varargs trong khai báo đích là tham số mảng
+### 8.1. Varargs in Target Declarations Is an Array Parameter
 
-Với:
+Given:
 
 ```java
 public static String join(String heading, String... parts) {
@@ -694,7 +694,7 @@ public static String join(String heading, String... parts) {
 }
 ```
 
-`String...` được biểu diễn trong `MethodType` như `String[].class`:
+`String...` is represented in `MethodType` as `String[].class`:
 
 ```java
 MethodHandle join = lookup.findStatic(
@@ -703,7 +703,7 @@ MethodHandle join = lookup.findStatic(
                 String.class, String.class, String[].class));
 ```
 
-Để cố định **cả mảng** ở vị trí thứ hai:
+To bind the **entire array** at the second position:
 
 ```java
 MethodHandle withParts = MethodHandles.insertArguments(
@@ -715,14 +715,14 @@ MethodHandle withParts = MethodHandles.insertArguments(
 String result = (String) withParts.invokeExact("H"); // "H:a,b"
 ```
 
-Ở đây có **hai cơ chế varargs riêng biệt**:
+There are **two distinct varargs mechanisms** here:
 
-1. Method nguồn `join(String, String...)` có một tham số mảng cuối; handle tạo cho method varargs có thể là variable-arity collector.
-2. `MethodHandles.insertArguments(..., Object... values)` nhận **danh sách các giá trị để bind** bằng varargs của chính API adapter.
+1. The target method `join(String, String...)` has a trailing array parameter; a handle created for a varargs method may be a variable-arity collector.
+2. `MethodHandles.insertArguments(..., Object... values)` takes the **list of values to bind** using the adapter API's own varargs parameter.
 
-`join.asFixedArity()` giúp thao tác với kiểu `String[]` như **một đối số mảng** của method đích. Cast `(Object) new String[] {...}` giúp lời gọi `insertArguments` nhận đúng một giá trị bind là mảng String, thay vì để Java coi mảng String là danh sách các phần tử trong `Object...`.
+`join.asFixedArity()` treats the `String[]` type as **a single array argument** of the target method. Casting `(Object) new String[] {...}` ensures `insertArguments` receives one bound value that is a `String` array, rather than letting Java unpack the `String[]` as multiple elements of `Object...`.
 
-Cũng có thể truyền rõ một danh sách values kiểu `Object[]`:
+You can also pass an explicit `Object[]` array of bound values:
 
 ```java
 String[] values = { "a", "b" };
@@ -730,11 +730,11 @@ MethodHandle withParts = MethodHandles.insertArguments(
         join.asFixedArity(), 1, new Object[] { values });
 ```
 
-Nếu bỏ cast và viết `insertArguments(join, 1, new String[] {"a","b"})`, Java có thể phát cảnh báo varargs và diễn giải tham số cuối thành danh sách nhiều values, làm số lượng hoặc kiểu values bị bind không đúng ý định.
+If you omit the cast and write `insertArguments(join, 1, new String[] {"a","b"})`, Java can emit a varargs warning and interpret the trailing array as a list of multiple values, binding the wrong count or wrong value types.
 
-### 8.2. Bound array vẫn có trạng thái có thể thay đổi
+### 8.2. A Bound Array Still Has Mutable State
 
-Adapter lưu **giá trị tham chiếu** đã bind, không thực hiện deep copy toàn bộ object graph:
+The adapter stores the bound **reference value** without deep-copying the object graph:
 
 ```java
 String[] parts = { "a", "b" };
@@ -746,31 +746,31 @@ parts[0] = "changed";
 String after = (String) fixed.invokeExact("H");  // "H:changed,b"
 ```
 
-Vì mảng mutable được chia sẻ, đây là **đầu vào đã cố định về tham chiếu**, chứ không phải dữ liệu bất biến. Nếu yêu cầu adapter ổn định trước mọi mutation từ bên ngoài, sao chép mảng khi tạo và không để caller giữ tham chiếu có thể thay đổi của bản sao đó.
+Because the mutable array is shared, it is **an input fixed by reference**, not immutable data. If the adapter must remain insulated from external mutations, copy the array when creating it and do not let callers retain a mutable reference to that copy.
 
-### 8.3. Binding String... không phải phép thêm đối số mặc định
+### 8.3. Binding `String...` Does Not Append Default Elements
 
-`insertArguments` không tạo ra overload mới và không cho phép caller sau này đưa thêm các phần tử tùy ý của varargs nếu tham số mảng đã bị cố định. Sau khi bind `parts`, handle mới chỉ còn `(String)String`; muốn cho caller truyền thêm các phần tử, thiết kế handle khác dùng collector/adapters phù hợp thay vì lạm dụng `insertArguments`.
+`insertArguments` neither creates a new overload nor lets callers later supply extra trailing varargs items once the array parameter has been fixed. After binding `parts`, the new handle is purely `(String)String`; if callers need to pass additional items, design another handle using appropriate collectors/adapters rather than misusing `insertArguments`.
 
-## 9. Phân biệt các lỗi: bind sai kiểu, sai index và invoke sai chữ ký
+## 9. Distinguishing Errors: Wrong Bind Type, Wrong Index, and Wrong Invoke Signature
 
-| Tình huống | Lỗi hoặc hành vi cần dự kiến | Cách sửa |
+| Situation | Error or Behavior to Expect | Fix |
 | --- | --- | --- |
-| `bindTo` trên handle có tham số đầu `int` | `IllegalArgumentException` | Dùng `insertArguments(target, 0, Integer.valueOf(...))` |
-| `bindTo` với object không phù hợp leading reference type | Binding không hợp lệ, thường `ClassCastException` | Kiểm tra `target.type().parameterType(0)` |
-| `insertArguments` với `pos < 0` | `IllegalArgumentException` | Dùng index không âm của handle hiện tại |
-| `insertArguments` khi `pos + values.length > parameterCount` | `IllegalArgumentException` | Giảm số values hoặc chọn pos hợp lệ |
-| `insertArguments` với value không thể gán cho parameter tương ứng | Lỗi kiểu khi tạo adapter | Chọn đúng wrapper/reference theo `MethodType` |
-| Gọi `invokeExact` bằng `Object` khi handle chờ `String` | `WrongMethodTypeException` | Đảm bảo kiểu tĩnh call site trùng `MethodType` |
-| Bind receiver null rồi gọi instance method | Thường `NullPointerException` tại lời gọi | Kiểm tra receiver trước khi bind nếu API cấm null |
-| Giữ `String[]` bằng cú pháp `Object...` mơ hồ | Có thể bind từng phần tử thay vì cả mảng | Dùng `asFixedArity()` và cast `(Object) array` |
-| Bind nhầm vị trí sau adapter | Giá trị được kiểm tra theo formal type **mới**, có thể lỗi kiểu hoặc ra kết quả sai | In/so `handle.type()` sau từng bước |
-| Handle đã bind nhưng method đích ném exception | Exception của method đích truyền theo semantics của MethodHandle | Điều tra logic đích, không đổ cho lookup |
-| Lookup private member không đủ quyền | `IllegalAccessException` hoặc lỗi lookup/access liên quan | Dùng `Lookup` có quyền theo JPMS, không tìm cách lách bằng bind |
+| `bindTo` on handle whose first parameter is `int` | `IllegalArgumentException` | Use `insertArguments(target, 0, Integer.valueOf(...))` |
+| `bindTo` with object incompatible with leading reference type | Invalid binding, typically `ClassCastException` | Check `target.type().parameterType(0)` |
+| `insertArguments` with `pos < 0` | `IllegalArgumentException` | Use a non-negative index of the current handle |
+| `insertArguments` when `pos + values.length > parameterCount` | `IllegalArgumentException` | Reduce number of values or pick a valid `pos` |
+| `insertArguments` with value unassignable to corresponding parameter | Type error at adapter creation | Supply matching wrapper/reference per `MethodType` |
+| Calling `invokeExact` with `Object` when handle expects `String` | `WrongMethodTypeException` | Ensure call-site static types match `MethodType` |
+| Binding `null` receiver and invoking instance method | Usually `NullPointerException` at invocation | Validate receiver before binding if API forbids null |
+| Binding `String[]` via ambiguous `Object...` syntax | May bind individual elements instead of the array | Use `asFixedArity()` and `(Object) array` cast |
+| Binding wrong position after an earlier adapter | Value checked against **new** formal type, causing type error or wrong result | Print/assert `handle.type()` after every step |
+| Bound handle runs, yet target method throws exception | Target exception propagates per `MethodHandle` semantics | Debug target logic, not lookup |
+| Looking up private member without permission | `IllegalAccessException` or related lookup/access error | Use a `Lookup` authorized by JPMS, never try bypassing via bind |
 
-### 9.1. Lỗi sai vị trí có thể không gây exception
+### 9.1. A Position Mistake Might Throw No Exception at All
 
-Đây là trường hợp nguy hiểm hơn. Với:
+This is the more dangerous failure mode. Given:
 
 ```java
 public static String pair(String first, String second) {
@@ -778,55 +778,55 @@ public static String pair(String first, String second) {
 }
 ```
 
-Handle có kiểu `(String,String)String`. Cả hai giá trị đều String, vì vậy:
+The handle has type `(String,String)String`. Both parameters are `String`, so:
 
 ```java
 MethodHandle fixed = MethodHandles.insertArguments(pairHandle, 1, "X");
 String result = (String) fixed.invokeExact("Y");
-// "Y/X", không phải "X/Y".
+// "Y/X", not "X/Y".
 ```
 
-Nếu người viết muốn cố định `first = "X"` nhưng dùng `pos = 1`, adapter vẫn được tạo thành công vì kiểu ở vị trí 1 cũng là String. Chỉ **test giá trị đầu ra** mới phát hiện lỗi; việc xem `MethodType` không đủ phân biệt hai giá trị cùng kiểu đã bị hoán đổi vai trò.
+If the author meant to fix `first = "X"` yet wrote `pos = 1`, the adapter still builds cleanly because position 1 is also a `String`. Only **testing the output values** catches the bug; checking `MethodType` alone cannot distinguish two same-typed parameters swapped in role.
 
-Hãy thiết kế test với các giá trị khác nhau, dễ nhận biết như `"FIRST"` và `"SECOND"`; tránh dùng cùng giá trị cho mọi tham số vì dễ che giấu lỗi index.
+Design tests using distinct, easily identifiable values such as `"FIRST"` and `"SECOND"`; avoid passing identical values for multiple parameters, which easily hides index bugs.
 
-### 9.2. Lỗi bị phát hiện ở các giai đoạn khác nhau
+### 9.2. Errors Are Caught at Different Stages
 
 ```text
 Lookup method
     |
-    | không đủ quyền / không có chữ ký
+    | insufficient privileges / missing signature
     v
-Có MethodHandle gốc
+Original MethodHandle obtained
     |
     | bindTo / insertArguments
-    | sai pos hoặc kiểu bound value?
+    | wrong pos or bound value type?
     v
-Có MethodHandle đã adapter
+Adapted MethodHandle obtained
     |
     | invokeExact
-    | call-site type không khớp?
+    | call-site type mismatch?
     v
-Lời gọi tới method đích
+Invocation of target method
     |
-    | dữ liệu / logic method có hợp lệ?
+    | valid data / method logic?
     v
-Kết quả
+Result
 ```
 
-**Phân loại theo giai đoạn** giúp sửa lỗi nhanh: `WrongMethodTypeException` ở `invokeExact` khác lỗi bị từ chối lúc tạo adapter; lỗi logic của target khác cả hai.
+**Classifying by stage** speeds up debugging: `WrongMethodTypeException` at `invokeExact` differs from rejections during adapter creation; target logic errors differ from both.
 
-## 10. Cách chọn adapter trong ứng dụng
+## 10. Choosing Adapters in Applications
 
-### 10.1. Khi nên dùng bindTo
+### 10.1. When to Use `bindTo`
 
-Chọn `bindTo` nếu:
+Choose `bindTo` when:
 
-- Handle có **leading reference parameter** rõ ràng.
-- Bạn cần cố định tham chiếu receiver, hoặc một tham số tham chiếu ở vị trí đầu.
-- Code sau bind cần một handle gọn hơn, dễ gọi đi gọi lại.
+- The handle has an obvious **leading reference parameter**.
+- You need to fix a receiver reference, or a reference parameter at position 0.
+- Downstream code needs a cleaner handle to invoke repeatedly.
 
-Ví dụ tạo callback cho một service instance:
+Example creating a callback for a service instance:
 
 ```java
 MethodHandle unbound = lookup.findVirtual(
@@ -837,18 +837,18 @@ MethodHandle callback = unbound.bindTo(greeterInstance);
 // callback.type() == (String)String
 ```
 
-`callback` phù hợp để lưu cùng vòng đời của `greeterInstance`. Khi không cần chi phí adapter/reflection, một lambda trực tiếp có kiểu tĩnh như `greeterInstance::greet` có thể dễ bảo trì hơn; không mặc định dùng MethodHandle trong mọi callback.
+`callback` works well when stored alongside `greeterInstance`'s lifetime. When adapter/reflection machinery is unnecessary, a direct statically typed lambda such as `greeterInstance::greet` can be easier to maintain; do not default to `MethodHandle` for every callback.
 
-### 10.2. Khi nên dùng insertArguments
+### 10.2. When to Use `insertArguments`
 
-Chọn `insertArguments` nếu:
+Choose `insertArguments` when:
 
-- Cần bind một tham số **không ở đầu**.
-- Cần bind tham số **primitive**.
-- Cần bind một đoạn **tham số liên tiếp** cùng lúc.
-- Cần phối hợp với các adapter khác và muốn kiểm soát chính xác `pos`.
+- You need to bind a **non-leading** parameter.
+- You need to bind a **primitive** parameter.
+- You need to bind a **contiguous span** of parameters at once.
+- You are composing multiple adapters and want explicit control over `pos`.
 
-Ví dụ giữ một “mode” ở giữa chữ ký:
+Example fixing a "mode" in the middle of a signature:
 
 ```java
 MethodHandle encoder = lookup.findStatic(
@@ -862,9 +862,9 @@ MethodHandle strictUtf8 = MethodHandles.insertArguments(
 // strictUtf8.type(): (String)byte[]
 ```
 
-Đây là ví dụ minh họa adapter: giá trị `65001` chỉ là tham số nghiệp vụ giả định của `Codec.encode`, **không phải API charset của Java** và không khuyến nghị dùng code page số để chọn charset. Trong code thực, hãy dùng `StandardCharsets.UTF_8`/`Charset` khi làm việc với dữ liệu mã hóa văn bản.
+This is an adapter illustration only: `65001` is purely a hypothetical domain parameter of `Codec.encode`, **not a Java charset API**, and numeric code pages are not recommended for selecting charsets. In real code, use `StandardCharsets.UTF_8`/`Charset` when working with text encoding.
 
-### 10.3. Có thể kết hợp cả hai
+### 10.3. Both Can Be Combined
 
 ```java
 MethodHandle receiverBound = original.bindTo(receiver);
@@ -876,69 +876,69 @@ MethodHandle fullyConfigured = MethodHandles.insertArguments(
 // fullyConfigured: ()String
 ```
 
-Trong pipeline này, `insertArguments` nhận `pos = 0` vì receiver đã được bind xong. Không dùng `pos = 1` theo handle gốc.
+In this pipeline, `insertArguments` receives `pos = 0` because the receiver is already bound. Do not use `pos = 1` from the original handle.
 
-### 10.4. Chú ý lifetime, mutability và class loader
+### 10.4. Watch Lifetime, Mutability, and Class Loaders
 
-Một handle được bind giữ tham chiếu đến các giá trị đã giữ lại. Điều này có thể tác động tới vòng đời:
+A bound handle retains references to the values it fixed. This can affect lifetimes:
 
-- Cache handle gắn với receiver của mỗi request có thể giữ cả request/session sau khi request kết thúc.
-- Bind một mảng/map mutable thì nội dung bên trong có thể thay đổi giữa các lần invoke.
-- Cache handle gắn với class từ plugin class loader cũ có thể làm loader đó khó được garbage collect.
-- Adapter không tự tạo thêm thread hay tài nguyên đóng được; nhưng object bound có thể sở hữu tài nguyên (file/socket/database) cần quản lý theo vòng đời riêng.
+- Caching handles bound to per-request receivers can retain entire request/session objects after the request ends.
+- Binding a mutable array or map lets its contents change between invocations.
+- Caching handles tied to classes from old plugin class loaders can prevent those loaders from being garbage collected.
+- An adapter does not create threads or closeable resources by itself, yet a bound object may own resources (files/sockets/databases) requiring separate lifecycle management.
 
-Nếu cache rộng, hãy xem **ai sở hữu receiver** và thời hạn cache. Không dùng `bindTo` như một cơ chế sao chép dữ liệu hay cô lập trạng thái giữa các thread.
+When caching broadly, check **who owns the receiver** and the cache expiration policy. Never use `bindTo` as a data-copying mechanism or to isolate state across threads.
 
-### 10.5. Hiệu năng chỉ kết luận sau benchmark phù hợp
+### 10.5. Judge Performance Only After Proper Benchmarking
 
-`bindTo` và `insertArguments` hữu ích vì biểu đạt **partial application** và giảm các tham số phải truyền. Tuy vậy, không có hứa hẹn rằng mọi handle sau bind đều nhanh hơn một lambda/direct call hoặc `Method.invoke` trên mọi JDK.
+`bindTo` and `insertArguments` are valuable for expressing **partial application** and reducing passed arguments. Even so, there is no promise that every bound handle is faster than a lambda/direct call or `Method.invoke` on every JDK.
 
-Nếu cần tối ưu thật sự, dùng JMH hoặc bài đo chuyên dụng trên JDK đang triển khai. Phân biệt chi phí **tạo adapter một lần** với chi phí **invoke adapter nhiều lần**; kiểm tra warmup, kiểu call site, JIT inlining, bộ dữ liệu và allocation. Không xây adapter mới ở mỗi vòng đo rồi so với phương án cache sẵn trừ khi production thực sự tạo adapter mỗi lần.
+When optimizing for real, use JMH or a dedicated benchmark on the target deployment JDK. Separate the one-time cost of **creating the adapter** from the cost of **invoking the adapter repeatedly**; check warmup, call-site types, JIT inlining, datasets, and allocations. Do not construct a new adapter per benchmark iteration and compare it against a pre-cached alternative unless production actually rebuilds the adapter on every call.
 
-## 11. Checklist kiểm chứng và thiết kế test
+## 11. Verification and Test Design Checklist
 
-Trước khi chấp nhận adapter mới vào code, nên trả lời được:
+Before accepting a new adapter into code, you should be able to answer:
 
-- [ ] Handle nguồn có `MethodType` nào, gồm cả receiver nếu là instance method?
-- [ ] Đối số muốn bind nằm ở index nào trên **handle hiện tại**?
-- [ ] `bindTo` có được dùng đúng leading **reference** parameter không?
-- [ ] `insertArguments` có dùng pos hợp lệ và các giá trị đúng thứ tự, đúng kiểu không?
-- [ ] Nếu bind primitive, đã dùng wrapper đúng loại và không giả định `bindTo` sẽ unbox?
-- [ ] Nếu bind `null`, method đích có hợp đồng xử lý `null` không?
-- [ ] Nếu bind array, đã tránh spread `Object...` ngoài ý muốn chưa?
-- [ ] Có test `handle.type()` **trước và sau** từng bước adapter không?
-- [ ] Có test kết quả bằng các giá trị phân biệt vị trí (FIRST/SECOND) không?
-- [ ] Lời gọi `invokeExact` có đúng kiểu tĩnh cho mọi đối số và return type không?
-- [ ] Handle gốc có còn hoạt động với chữ ký cũ sau khi tạo adapter không?
-- [ ] Bound receiver/dữ liệu có vòng đời và mutability phù hợp cache/thread không?
-- [ ] Quyền `Lookup`/module access đã được xác lập trước khi bind không?
+- [ ] What is the source handle's `MethodType`, including the receiver if it is an instance method?
+- [ ] At which index on the **current handle** does the parameter to bind reside?
+- [ ] Is `bindTo` used strictly for a leading **reference** parameter?
+- [ ] Does `insertArguments` use a valid `pos` and values in the exact order and types?
+- [ ] When binding a primitive, did you use the matching wrapper type rather than assuming `bindTo` unboxes?
+- [ ] When binding `null`, does the target method have a contract to handle `null`?
+- [ ] When binding an array, did you prevent unintended `Object...` spreading?
+- [ ] Do tests verify `handle.type()` **before and after** each adapter step?
+- [ ] Do tests verify outputs using position-distinguishing values (FIRST/SECOND)?
+- [ ] Do `invokeExact` calls match static types for every argument and return type?
+- [ ] Does the original handle still work with its original signature after creating the adapter?
+- [ ] Are bound receivers/data appropriate in lifetime and mutability for caching/threading?
+- [ ] Were `Lookup`/module access permissions established prior to binding?
 
-Nếu tất cả chỉ được kiểm tra bằng “chạy ra chuỗi có vẻ đúng”, test chưa đủ để phát hiện nhầm vị trí khi các tham số cùng kiểu.
+If tests only check "prints a string that looks right," they are insufficient to catch wrong-position binds when multiple parameters share the same type.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài A — giữ receiver:** từ `Formatter.render(int,String)`, dùng `bindTo` và in `type()` trước/sau. Gọi với `(int,String)` và xác nhận receiver không còn xuất hiện trong danh sách tham số của handle mới.
+**Exercise A — Binding receiver:** starting from `Formatter.render(int,String)`, use `bindTo` and print `type()` before and after. Invoke with `(int,String)` and confirm the receiver no longer appears in the new handle's parameter list.
 
-**Bài B — giữ primitive:** dùng `insertArguments(render,1,Integer.valueOf(4))`. Kiểm tra handle mới có kiểu `(Formatter,String)String`. Thử thay bằng `render.bindTo(Integer.valueOf(4))`, giải thích vì sao đó không cố định count và có thể lỗi kiểu.
+**Exercise B — Binding primitive:** use `insertArguments(render,1,Integer.valueOf(4))`. Verify the new handle has type `(Formatter,String)String`. Try replacing with `render.bindTo(Integer.valueOf(4))` and explain why that does not bind `count` and fails with a type error.
 
-**Bài C — giữ tham số không đầu:** từ `label(String,int,String)`, giữ `n=7` tại vị trí `1`. Xác minh kiểu mới `(String,String)String` và kết quả có đúng giá trị n.
+**Exercise C — Binding non-leading parameter:** from `label(String,int,String)`, bind `n=7` at position `1`. Verify the new type `(String,String)String` and confirm the result contains the value `n`.
 
-**Bài D — bind không liên tiếp:** giữ receiver tại pos0 và word tại pos2 của handle gốc, để count còn tự do. Thực hiện qua hai bước, in `type()` sau mỗi bước và chứng minh cách tính index.
+**Exercise D — Non-adjacent binding:** bind the receiver at `pos0` and `word` at `pos2` of the original handle, leaving `count` free. Perform it in two steps, print `type()` after each step, and show how the indices are computed.
 
-**Bài E — sai index nhưng đúng kiểu:** dùng `pair(String,String)`, thử bind `pos=0` rồi `pos=1` cùng giá trị. Chứng minh `MethodType` mới giống nhau nhưng kết quả khác nhau; viết assertion để bắt lỗi.
+**Exercise E — Wrong index, same type:** using `pair(String,String)`, bind `pos=0` then `pos=1` with the same value. Demonstrate that the resulting `MethodType` is identical yet the outputs differ; write assertions to catch the mistake.
 
-**Bài F — mảng/varargs:** tạo `join(String,String...)` và bind cả mảng `String[]` ở vị trí `1` bằng `asFixedArity()`, cast `(Object)`; thử thay đổi nội dung mảng sau khi bind để quan sát object reference được giữ.
+**Exercise F — Arrays/varargs:** create `join(String,String...)` and bind the entire `String[]` array at position `1` using `asFixedArity()` and `(Object)` cast; mutate the array contents after binding to observe that the object reference is retained.
 
-**Bài G — invokeExact tĩnh/động:** thử gọi handle `(int,String)String` bằng biến `Object` mang String; bắt `WrongMethodTypeException` và sửa call site bằng cast tường minh.
+**Exercise G — Static vs. dynamic `invokeExact`:** attempt invoking a `(int,String)String` handle using an `Object` variable holding a `String`; catch `WrongMethodTypeException` and fix the call site with an explicit cast.
 
-**Bài H — dữ liệu và vòng đời:** bind một receiver có trạng thái mutable (ví dụ counter), gọi nhiều lần và ghi nhận trạng thái thay đổi. Giải thích vì sao cache bound handle quá lâu có thể giữ receiver ngoài vòng đời dự kiến.
+**Exercise H — Data and lifetime:** bind a receiver holding mutable state (such as a counter), invoke it multiple times, and observe state mutations. Explain why caching a bound handle too long can retain the receiver past its intended lifetime.
 
-**Tiêu chí hoàn thành:** bạn luôn biểu diễn được kiểu nguồn, các vị trí bind, kiểu mới và kiểu call site; chọn đúng `bindTo` khi có leading reference parameter, `insertArguments` khi cần vị trí/primitive/đa giá trị; chứng minh handle gốc không đổi; và có test bắt được lỗi bind sai vị trí dù các tham số cùng kiểu.
+**Completion criteria:** you can always state the source type, bound positions, new type, and call-site type; pick `bindTo` for leading reference parameters and `insertArguments` for arbitrary positions, primitives, or multiple values; prove the original handle is unchanged; and write tests that catch wrong-position binds even when parameters have identical types.
 
-### Tài liệu tham khảo
+### References
 
 - [MethodHandle — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `bindTo`, `type`, `invoke`, `invokeExact`, `asFixedArity`.
 - [MethodHandles — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): `insertArguments`, `Lookup.findVirtual`, `Lookup.findStatic`.
-- [MethodType — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): phương thức mô tả return type và parameter types.
-- [Java Language Specification — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): kiểu call site và lời gọi method.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh Java 18, phân biệt core reflection với API MethodHandle hiện đại.
+- [MethodType — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): methods describing return type and parameter types.
+- [Java Language Specification — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): call-site types and method invocation.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 context, distinguishing core reflection from the modern MethodHandle API.

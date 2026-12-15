@@ -1,42 +1,42 @@
-# Phân biệt annotation trên component với annotation trên kiểu dữ liệu
+# Distinguishing Annotations on a Component from Annotations on a Data Type
 
-Trong record header, annotation có thể mô tả **chính record component** hoặc mô tả **kiểu dữ liệu của component**. Hai annotation này đôi khi được viết ở cùng một vị trí cú pháp, nhưng Java phân biệt chúng dựa trên `@Target` của annotation type.
+In a record header, an annotation can describe **the record component itself** or describe **the component's data type**. These two kinds of annotations are sometimes written at the same syntactic position, yet Java distinguishes them based on the `@Target` of the annotation type.
 
-Sự khác nhau ảnh hưởng trực tiếp đến cách đọc metadata:
+This difference directly affects how metadata is read:
 
-- Annotation áp dụng cho record component declaration được đọc bằng `RecordComponent.getAnnotation(...)`.
-- Annotation áp dụng cho kiểu dữ liệu được đọc qua `RecordComponent.getAnnotatedType()` và các API `AnnotatedType` tương ứng.
+- Annotations applied to a record component declaration are read via `RecordComponent.getAnnotation(...)`.
+- Annotations applied to a data type are read via `RecordComponent.getAnnotatedType()` and the corresponding `AnnotatedType` APIs.
 
-Nếu một annotation có cả target `RECORD_COMPONENT` và `TYPE_USE`, annotation ở vị trí đó có thể đồng thời áp dụng cho declaration và kiểu gần nhất. Vì vậy, cần kiểm tra đúng cả hai bề mặt metadata khi thiết kế thư viện hoặc công cụ phân tích record.
+If an annotation has both `RECORD_COMPONENT` and `TYPE_USE` targets, an annotation at that position can apply simultaneously to both the declaration and the nearest type. Therefore, you should inspect both metadata surfaces properly when designing libraries or record analysis tools.
 
-Bài học thuộc chương **Metadata record** của module **JAVA_VERSION_JAVA16**, tập trung vào các API annotation và reflection chính thức từ Java 16, vẫn áp dụng trong Java hiện đại.
+This lesson belongs to the **Record Metadata** chapter of the **JAVA_VERSION_JAVA16** module, focusing on the official annotation and reflection APIs since Java 16, which still apply in modern Java.
 
-## 1. Hai khái niệm: declaration annotation và type-use annotation
+## 1. Two Concepts: Declaration Annotations and Type-Use Annotations
 
-Xét khai báo:
+Consider the declaration:
 
 ```java
 record Customer(String name) {}
 ```
 
-Record component `name` có hai khía cạnh:
+The `name` record component has two aspects:
 
-1. **Declaration:** đây là component có tên `name` trong record header.
-2. **Type:** kiểu khai báo của component là `String`.
+1. **Declaration:** this is a component named `name` in the record header.
+2. **Type:** the declared type of the component is `String`.
 
-Annotation gắn tại vị trí trước kiểu có thể áp dụng cho một trong hai khía cạnh, tùy theo target:
+An annotation placed before the type can apply to either aspect, depending on its target:
 
-| Loại annotation | Target | Nó mô tả | Reflection API |
+| Annotation kind | Target | What it describes | Reflection API |
 | --- | --- | --- | --- |
 | Declaration annotation | `ElementType.RECORD_COMPONENT` | Component declaration | `RecordComponent.getAnnotation(...)` |
-| Type-use annotation | `ElementType.TYPE_USE` | Kiểu dữ liệu của component | `RecordComponent.getAnnotatedType()` |
-| Cả hai | `RECORD_COMPONENT` và `TYPE_USE` | Declaration và kiểu gần nhất | Đọc qua cả hai API |
+| Type-use annotation | `ElementType.TYPE_USE` | Component's data type | `RecordComponent.getAnnotatedType()` |
+| Both | `RECORD_COMPONENT` and `TYPE_USE` | Both the declaration and the nearest type | Read via both APIs |
 
-Đây là quy tắc của Java Language Specification về vị trí annotation. Cú pháp đặt annotation trước kiểu không tự quyết định annotation thuộc declaration hay type; khả năng áp dụng của annotation type mới là yếu tố quyết định.
+This is a rule of the Java Language Specification on annotation placement. Placing an annotation before a type syntactically does not by itself determine whether it belongs to the declaration or the type; the applicability of the annotation type is the deciding factor.
 
-## 2. Annotation chỉ dành cho record component
+## 2. Annotations Only for Record Components
 
-Nếu muốn mô tả component như một trường dữ liệu trong schema, khai báo annotation với target `RECORD_COMPONENT`:
+If you want to describe a component as a data field in a schema, declare an annotation with the `RECORD_COMPONENT` target:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -51,16 +51,16 @@ import java.lang.annotation.Target;
 }
 ```
 
-Áp dụng:
+Usage:
 
 ```java
 record Customer(
-        @DisplayLabel("Mã khách hàng") String code,
-        @DisplayLabel("Tên khách hàng") String name
+        @DisplayLabel("Customer ID") String code,
+        @DisplayLabel("Customer Name") String name
 ) {}
 ```
 
-Đọc metadata:
+Reading metadata:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -71,18 +71,18 @@ for (RecordComponent component : Customer.class.getRecordComponents()) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-code -> Mã khách hàng
-name -> Tên khách hàng
+code -> Customer ID
+name -> Customer Name
 ```
 
-`DisplayLabel` mô tả ý nghĩa của component. Nó không phải annotation của kiểu `String`, vì target không bao gồm `TYPE_USE`. Do đó, không tìm annotation này bằng `component.getAnnotatedType().getAnnotation(DisplayLabel.class)`.
+`DisplayLabel` describes the meaning of the component. It is not an annotation on the `String` type, because its targets do not include `TYPE_USE`. Therefore, do not look up this annotation with `component.getAnnotatedType().getAnnotation(DisplayLabel.class)`.
 
-## 3. Annotation chỉ dành cho kiểu dữ liệu
+## 3. Annotations Only for Data Types
 
-Khi cần đánh dấu kiểu, khai báo `@Target(ElementType.TYPE_USE)`:
+When you need to mark a type, declare `@Target(ElementType.TYPE_USE)`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -95,18 +95,18 @@ import java.lang.annotation.Target;
 @interface Sensitive {}
 ```
 
-Áp dụng lên kiểu component:
+Applied to the component's type:
 
 ```java
 record Account(@Sensitive String secret) {}
 ```
 
-Ở đây, `@Sensitive` áp dụng cho kiểu `String` của component. Nó không phải annotation declaration của record component. Vì vậy:
+Here, `@Sensitive` applies to the component's `String` type. It is not a declaration annotation of the record component. Therefore:
 
-- `component.getAnnotation(Sensitive.class)` trả về `null`.
-- `component.getAnnotatedType().getAnnotation(Sensitive.class)` trả về annotation `Sensitive`.
+- `component.getAnnotation(Sensitive.class)` returns `null`.
+- `component.getAnnotatedType().getAnnotation(Sensitive.class)` returns the `Sensitive` annotation.
 
-Ví dụ đọc đúng vị trí:
+Example reading from the correct location:
 
 ```java
 import java.lang.reflect.AnnotatedType;
@@ -127,20 +127,20 @@ public class TypeUseReadDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 null
 true
 ```
 
-`RecordComponent.getAnnotatedType()` trả về đối tượng `AnnotatedType` mô tả kiểu cùng các annotation gắn lên kiểu đó. Nếu chỉ dùng `getType()`, ta nhận được `Class<?>` và không có API để đọc type-use annotation từ đối tượng `Class` này.
+`RecordComponent.getAnnotatedType()` returns an `AnnotatedType` object describing the type along with annotations attached to that type. If you only use `getType()`, you receive a `Class<?>` and have no API to read type-use annotations from that `Class` object.
 
-## 4. Một annotation có thể áp dụng đồng thời cho declaration và type
+## 4. A Single Annotation Can Apply to Both Declaration and Type
 
-Theo JLS `9.7.4, nếu annotation type áp dụng được cả trong record component declaration context và type context, annotation tại vị trí cú pháp đó được xem là áp dụng cho **cả hai**.
+According to JLS 9.7.4, if an annotation type is applicable in both a record component declaration context and a type context, an annotation at that syntactic position is considered to apply to **both**.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -177,31 +177,31 @@ public class DualTargetAnnotationDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 user-name
 user-name
 ```
 
-Hai lời gọi đọc cùng một annotation type nhưng ở hai context khác nhau:
+The two calls read the same annotation type, but in two different contexts:
 
-- `getAnnotation(Metadata.class)` đọc annotation của record component declaration.
-- `getAnnotatedType().getAnnotation(Metadata.class)` đọc annotation của kiểu component.
+- `getAnnotation(Metadata.class)` reads the annotation of the record component declaration.
+- `getAnnotatedType().getAnnotation(Metadata.class)` reads the annotation of the component type.
 
-Điều này không có nghĩa Reflection tự động hợp nhất hai metadata. Mỗi API vẫn phản ánh đúng vị trí mà nó đại diện. Nếu annotation chỉ có một target, chỉ context tương ứng mới nhận annotation.
+This does not mean Reflection automatically merges the two pieces of metadata. Each API still reflects the exact location it represents. If an annotation has only one target, only the corresponding context receives the annotation.
 
-## 5. `getType()`, `getGenericType()` và `getAnnotatedType()`
+## 5. `getType()`, `getGenericType()`, and `getAnnotatedType()`
 
-Ba API này liên quan đến kiểu component nhưng cung cấp các lớp thông tin khác nhau:
+These three APIs relate to the component type but provide different layers of information:
 
-| API | Kiểu trả về | Thông tin |
+| API | Return type | Information |
 | --- | --- | --- |
-| `RecordComponent.getType()` | `Class<?>` | Kiểu runtime sau type erasure |
-| `RecordComponent.getGenericType()` | `Type` | Kiểu khai báo, bao gồm cấu trúc generic nếu có |
-| `RecordComponent.getAnnotatedType()` | `AnnotatedType` | Cấu trúc kiểu khai báo cùng annotation trên các vị trí kiểu |
+| `RecordComponent.getType()` | `Class<?>` | Runtime type after type erasure |
+| `RecordComponent.getGenericType()` | `Type` | Declared type, including generic structure if present |
+| `RecordComponent.getAnnotatedType()` | `AnnotatedType` | Declared type structure along with annotations on type positions |
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -244,7 +244,7 @@ public class AnnotatedGenericTypeDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 java.util.List
@@ -253,17 +253,17 @@ java.lang.String
 true
 ```
 
-Ta có thể đọc được:
+We can observe:
 
-- `getType()` chỉ cho biết raw type là `List`.
-- `getGenericType()` giữ cấu trúc `List<String>` nhưng không cung cấp API đọc annotation.
-- `getAnnotatedType()` cho phép duyệt vào tham số `String` và đọc `@Sensitive` trên kiểu đó.
+- `getType()` only reveals the raw type `List`.
+- `getGenericType()` preserves the `List<String>` structure, but provides no API to read annotations.
+- `getAnnotatedType()` lets you navigate into the `String` argument and read `@Sensitive` on that type.
 
-Khi làm schema hoặc framework validation, đây là điểm rất quan trọng: biết kiểu generic và biết annotation trên từng vị trí generic là hai yêu cầu khác nhau.
+When building schema or validation frameworks, this is a very important point: knowing the generic type and knowing the annotations at each generic position are two different requirements.
 
-## 6. Đọc annotation trong generic lồng nhau
+## 6. Reading Annotations in Nested Generics
 
-Với kiểu generic lồng nhau:
+With nested generic types:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -292,7 +292,7 @@ public class NestedGenericTypeUseDemo {
         AnnotatedParameterizedType mapType =
                 (AnnotatedParameterizedType) component.getAnnotatedType();
 
-        // Map có hai tham số: key String và value List<@Sensitive String>.
+        // Map has two type arguments: key String and value List<@Sensitive String>.
         AnnotatedType valueType =
                 mapType.getAnnotatedActualTypeArguments()[1];
 
@@ -310,32 +310,32 @@ public class NestedGenericTypeUseDemo {
 }
 ```
 
-Không nên chỉ kiểm tra annotation ở lớp ngoài cùng. `SearchIndex` có component kiểu `Map`, nên `component.getAnnotatedType().getAnnotation(Sensitive.class)` trả về `null` trong ví dụ này; annotation nằm trên kiểu phần tử của danh sách lồng bên trong.
+You should not inspect annotations only at the outermost layer. `SearchIndex` has a component of type `Map`, so `component.getAnnotatedType().getAnnotation(Sensitive.class)` returns `null` in this example; the annotation resides on the element type of the nested list inside.
 
-### Các dạng cấu trúc kiểu khác
+### Other Type Structure Forms
 
-Tùy khai báo component, `AnnotatedType` có thể là một trong các dạng:
+Depending on the component declaration, `AnnotatedType` can be one of these forms:
 
-| Kiểu | Dùng để phân tích |
+| Type | Used to analyze |
 | --- | --- |
-| `AnnotatedType` | Kiểu đơn giản hoặc kiểu tổng quát |
-| `AnnotatedParameterizedType` | Kiểu generic có tham số, ví dụ `List<String>` |
-| `AnnotatedArrayType` | Kiểu mảng và kiểu component của mảng |
-| `AnnotatedWildcardType` | Wildcard, ví dụ `? extends Number` |
-| `AnnotatedTypeVariable` | Biến kiểu, ví dụ `T extends CharSequence` |
+| `AnnotatedType` | Simple types or general types |
+| `AnnotatedParameterizedType` | Parameterized generic types, such as `List<String>` |
+| `AnnotatedArrayType` | Array types and the array's component type |
+| `AnnotatedWildcardType` | Wildcards, such as `? extends Number` |
+| `AnnotatedTypeVariable` | Type variables, such as `T extends CharSequence` |
 
-Với mảng, `AnnotatedArrayType.getAnnotatedGenericComponentType()` giúp đọc annotation trên kiểu phần tử. Với wildcard và biến kiểu, dùng các phương thức lấy annotated bound tương ứng. Mỗi tầng có thể mang annotation riêng, vì vậy cần duyệt đến đúng vị trí cần kiểm tra.
+For arrays, `AnnotatedArrayType.getAnnotatedGenericComponentType()` lets you read annotations on the element type. For wildcards and type variables, use the corresponding methods to retrieve annotated bounds. Each layer can carry its own annotations, so you must traverse to the exact position to be checked.
 
-## 7. Annotation trên kiểu mảng: vị trí cũng quan trọng
+## 7. Annotations on Array Types: Placement Matters Too
 
-Type-use annotation có thể đánh dấu kiểu mảng, từng chiều mảng hoặc kiểu phần tử. Ví dụ:
+Type-use annotations can mark the array type, individual array dimensions, or the element type. For example:
 
-Hai vị trí không hoàn toàn giống nhau:
+Two placements are not quite the same:
 
-- `@Sensitive String[]` đặt annotation trên kiểu phần tử `String`.
-- `String @Sensitive []` đặt annotation trên kiểu mảng.
+- `@Sensitive String[]` places the annotation on the `String` element type.
+- `String @Sensitive []` places the annotation on the array type.
 
-Có thể đọc cấu trúc bằng `AnnotatedArrayType`:
+You can read the structure using `AnnotatedArrayType`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -375,13 +375,13 @@ public class AnnotatedArrayTypeDemo {
 }
 ```
 
-Kết quả lần lượt là `true` và `true`, nhưng annotation nằm ở hai tầng khác nhau. Nếu cần xác định chính xác annotation đánh dấu phần tử hay mảng, hãy kiểm tra cả `AnnotatedArrayType` và `getAnnotatedGenericComponentType()`.
+The outputs are `true` and `true` respectively, yet the annotation resides at two different layers. If you need to determine accurately whether an annotation marks the element or the array, check both `AnnotatedArrayType` and `getAnnotatedGenericComponentType()`.
 
-## 8. Annotation type không khai báo target
+## 8. Annotation Types Without a Declared Target
 
-Trong Java hiện đại, nếu annotation interface không có `@Target`, annotation có thể được dùng trong các declaration context, nhưng không được xem là áp dụng trong type contexts. Vì vậy, không dựa vào việc bỏ `@Target` để đánh dấu kiểu dữ liệu.
+In modern Java, if an annotation interface has no `@Target`, the annotation can be used in declaration contexts, but is not considered applicable in type contexts. Therefore, do not rely on omitting `@Target` to annotate data types.
 
-Muốn annotation được áp dụng cho kiểu dữ liệu, hãy khai báo `ElementType.TYPE_USE` rõ ràng. Muốn đọc annotation ở component declaration, khai báo `ElementType.RECORD_COMPONENT`. Nếu cần cả hai, liệt kê cả hai:
+To make an annotation apply to data types, explicitly declare `ElementType.TYPE_USE`. To read an annotation on a component declaration, declare `ElementType.RECORD_COMPONENT`. If both are needed, list both:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -394,79 +394,79 @@ import java.lang.annotation.Target;
 @interface ComponentAndType {}
 ```
 
-Khi đọc metadata, đừng suy luận target từ tên annotation hoặc vị trí đặt trong mã nguồn. Hãy xem định nghĩa annotation type và gọi đúng API Reflection.
+When reading metadata, do not infer the target from the annotation's name or its placement in source code. Inspect the annotation type definition and invoke the appropriate Reflection API.
 
-## 9. Annotation propagation và API đọc metadata
+## 9. Annotation Propagation and Metadata Reading APIs
 
-Annotation trên component có thể được áp dụng cho các thành phần liên quan nếu target của annotation phù hợp với context đích. Điều này có thể xảy ra với field component, accessor ngầm định và formal parameter của canonical constructor ngầm định hoặc compact constructor.
+An annotation on a component can be applied to related members if the annotation's target matches the destination context. This can occur for the component field, implicit accessor, and formal parameters of an implicit or compact canonical constructor.
 
-Đối với declaration annotation:
+For declaration annotations:
 
-| Vị trí | API đọc declaration annotation |
+| Location | API to read declaration annotation |
 | --- | --- |
 | Component | `RecordComponent.getAnnotation(...)` |
 | Field | `Field.getAnnotation(...)` |
 | Accessor | `Method.getAnnotation(...)` |
 | Constructor parameter | `Parameter.getAnnotation(...)` |
 
-Đối với type-use annotation:
+For type-use annotations:
 
-| Vị trí | API đọc type annotation |
+| Location | API to read type annotation |
 | --- | --- |
-| Kiểu component | `RecordComponent.getAnnotatedType()` |
-| Kiểu field | `Field.getAnnotatedType()` |
-| Kiểu trả về accessor | `Method.getAnnotatedReturnType()` |
-| Kiểu tham số constructor | `Parameter.getAnnotatedType()` |
+| Component type | `RecordComponent.getAnnotatedType()` |
+| Field type | `Field.getAnnotatedType()` |
+| Accessor return type | `Method.getAnnotatedReturnType()` |
+| Constructor parameter type | `Parameter.getAnnotatedType()` |
 
-Accessor tường minh và normal canonical constructor tường minh có quy tắc riêng: annotation component không tự động lan truyền sang các khai báo tường minh đó. Nếu cần annotation ở những vị trí ấy, hãy khai báo trực tiếp trên method hoặc formal parameter. Với type-use annotation, cũng cần đọc đúng annotated type của khai báo tương ứng.
+Explicit accessors and explicit normal canonical constructors follow separate rules: component annotations do not automatically propagate to those explicit declarations. If annotations are needed at those sites, declare them directly on the method or formal parameter. For type-use annotations, you also need to read the annotated type of the corresponding declaration.
 
-## 10. Retention: điều kiện để Reflection đọc annotation
+## 10. Retention: Condition for Reflection to Read Annotations
 
-Target xác định vị trí annotation được áp dụng. Retention xác định annotation có được giữ lại để đọc ở runtime hay không.
+Target determines where an annotation applies. Retention determines whether the annotation is preserved to be read at runtime.
 
-| Retention | Hành vi |
+| Retention | Behavior |
 | --- | --- |
-| `SOURCE` | Chỉ có trong mã nguồn; không có trong class file |
-| `CLASS` | Có trong class file nhưng không đọc được qua runtime Reflection |
-| `RUNTIME` | Có thể đọc bằng Reflection khi chương trình chạy |
+| `SOURCE` | Present only in source code; not present in the class file |
+| `CLASS` | Present in the class file, but not readable via runtime Reflection |
+| `RUNTIME` | Readable via Reflection when the program runs |
 
-Nếu không khai báo `@Retention`, mặc định là `RetentionPolicy.CLASS`. Vì vậy, annotation dùng cho reflection metadata cần khai báo:
+If `@Retention` is omitted, the default is `RetentionPolicy.CLASS`. Thus, annotations used for reflection metadata need to declare:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
 ```
 
-Khi `getAnnotation(...)` hoặc `getAnnotatedType().getAnnotation(...)` trả về `null`, hãy kiểm tra cả target và retention trước khi kết luận annotation không tồn tại.
+When `getAnnotation(...)` or `getAnnotatedType().getAnnotation(...)` returns `null`, check both target and retention before concluding that no annotation exists.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-**Dùng `RecordComponent.getAnnotation()` để đọc type-use annotation**
+**Using `RecordComponent.getAnnotation()` to read a type-use annotation**
 
-API này đọc annotation của component declaration. Với annotation trên kiểu, dùng `getAnnotatedType()`.
+This API reads annotations on the component declaration. For annotations on the type, use `getAnnotatedType()`.
 
-**Dùng `getAnnotatedType().getAnnotation()` để đọc declaration annotation**
+**Using `getAnnotatedType().getAnnotation()` to read a declaration annotation**
 
-Annotation declaration nằm trên `RecordComponent`. Hãy dùng `component.getAnnotation(...)`.
+Declaration annotations reside on `RecordComponent`. Use `component.getAnnotation(...)`.
 
-**Cho rằng annotation đặt trước tên component luôn là annotation của component**
+**Assuming an annotation placed before the component name is always a component annotation**
 
-Vị trí cú pháp có thể tương ứng với declaration, type hoặc cả hai. `@Target` xác định annotation áp dụng ở context nào.
+The syntactic position can correspond to the declaration, the type, or both. `@Target` determines which contexts the annotation applies to.
 
-**Cho rằng `getType()` giữ annotation**
+**Assuming `getType()` preserves annotations**
 
-`getType()` trả về `Class<?>` sau type erasure. Dùng `AnnotatedType` để đọc annotation trên kiểu.
+`getType()` returns the `Class<?>` after type erasure. Use `AnnotatedType` to read annotations on types.
 
-**Chỉ kiểm tra kiểu generic ngoài cùng**
+**Inspecting only the outermost generic type**
 
-Annotation có thể nằm ở tham số generic hoặc kiểu lồng sâu hơn. Duyệt `AnnotatedParameterizedType` đến đúng tầng.
+Annotations may reside on generic type arguments or deeper nested types. Traverse `AnnotatedParameterizedType` to the exact layer.
 
-**Quên retention runtime**
+**Forgetting runtime retention**
 
-Annotation có target phù hợp nhưng retention `CLASS` hoặc `SOURCE` vẫn không đọc được bằng Reflection lúc chạy.
+An annotation with the right target but `CLASS` or `SOURCE` retention still cannot be read via Reflection at runtime.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercise
 
-Cho annotation và record:
+Given the annotations and record:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -495,36 +495,36 @@ import java.util.List;
 }
 
 record Employee(
-        @Label("Mã nhân viên") String id,
+        @Label("Employee ID") String id,
         @Confidential String secret,
-        @Both("Tên hiển thị") String displayName,
+        @Both("Display Name") String displayName,
         List<@Confidential String> aliases
 ) {}
 ```
 
-Hãy xác định:
+Determine:
 
-1. Annotation `Label` của component `id` được đọc bằng API nào?
-2. Annotation `Confidential` trên kiểu `String` của `secret` được đọc bằng API nào?
-3. `component.getAnnotation(Confidential.class)` có tìm thấy annotation của `secret` không?
-4. Annotation `Both` của `displayName` có thể đọc ở những vị trí nào?
-5. Làm thế nào để kiểm tra annotation `Confidential` trên phần tử `String` của `aliases`?
-6. Vì sao `getType()` không đủ để kiểm tra câu 5?
+1. Which API reads the `Label` annotation of component `id`?
+2. Which API reads the `Confidential` annotation on the `String` type of `secret`?
+3. Does `component.getAnnotation(Confidential.class)` find the annotation on `secret`?
+4. At which locations can the `Both` annotation of `displayName` be read?
+5. How do you check the `Confidential` annotation on the `String` element of `aliases`?
+6. Why is `getType()` insufficient for checking Question 5?
 
-**Đáp án:**
+**Answers:**
 
 1. `RecordComponent.getAnnotation(Label.class)`.
 2. `RecordComponent.getAnnotatedType().getAnnotation(Confidential.class)`.
-3. Không. `Confidential` chỉ có target `TYPE_USE`, không áp dụng cho record component declaration.
-4. Cả `component.getAnnotation(Both.class)` và `component.getAnnotatedType().getAnnotation(Both.class)` đều đọc được vì annotation có cả hai target.
-5. Lấy `AnnotatedParameterizedType` từ `component.getAnnotatedType()` rồi gọi `getAnnotatedActualTypeArguments()[0].isAnnotationPresent(Confidential.class)`.
-6. `getType()` chỉ trả về `Class<?>` của raw type `List`, không giữ annotation trên tham số kiểu `String`.
+3. No. `Confidential` only has the `TYPE_USE` target and does not apply to record component declarations.
+4. Both `component.getAnnotation(Both.class)` and `component.getAnnotatedType().getAnnotation(Both.class)` can read it because the annotation has both targets.
+5. Obtain `AnnotatedParameterizedType` from `component.getAnnotatedType()`, then call `getAnnotatedActualTypeArguments()[0].isAnnotationPresent(Confidential.class)`.
+6. `getType()` only returns the `Class<?>` of the raw type `List` and does not preserve annotations on the `String` type argument.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Annotation trên component mô tả declaration; annotation trên kiểu mô tả type use.** Dùng `RecordComponent.getAnnotation(...)` để đọc declaration annotation và `RecordComponent.getAnnotatedType()` để đọc annotation trên kiểu. Nếu annotation có cả target `RECORD_COMPONENT` và `TYPE_USE`, nó có thể áp dụng đồng thời cho cả hai. Với generic hoặc mảng, hãy duyệt cấu trúc `AnnotatedType` đến đúng vị trí; `getType()` và `getGenericType()` không thay thế việc đọc annotated type.
+**Component annotations describe the declaration; type annotations describe the type use.** Use `RecordComponent.getAnnotation(...)` to read declaration annotations and `RecordComponent.getAnnotatedType()` to read annotations on types. If an annotation has both `RECORD_COMPONENT` and `TYPE_USE` targets, it can apply to both simultaneously. For generics or arrays, traverse the `AnnotatedType` structure to the exact site; `getType()` and `getGenericType()` do not substitute for reading the annotated type.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — Where Annotations May Appear](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7.4)
 - [Java Language Specification — Record Components](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.1)

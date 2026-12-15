@@ -1,10 +1,10 @@
-# Kiểm tra giá trị biên, mất độ chính xác, NaN và giá trị null khi có boxing
+# Checking Boundary Values, Precision Loss, NaN, and Null Values with Boxing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Primitive type patterns mở rộng pattern matching để một giá trị có thể được kiểm tra và chuyển đổi an toàn sang kiểu nguyên thủy như `byte`, `int`, `long`, `float` hoặc `double`. Điểm quan trọng là pattern không chấp nhận một phép chuyển đổi chỉ vì Java có thể thực hiện phép cast đó. Pattern chỉ khớp khi phép chuyển đổi tại thời điểm chạy **không làm mất thông tin và không phát sinh exception**.
+Primitive type patterns extend pattern matching so a value can be safely checked and converted to a primitive type such as `byte`, `int`, `long`, `float`, or `double`. The key point is that a pattern does not accept a conversion merely because Java can perform that cast. A pattern matches only when the runtime conversion **loses no information and throws no exception**.
 
-Ví dụ, một `int` có thể cast sang `byte`, nhưng giá trị ngoài khoảng -128 đến 127 sẽ bị cắt bớt bit. Primitive type pattern từ chối trường hợp mất dữ liệu đó:
+For example, an `int` can be cast to `byte`, yet values outside -128 to 127 will have bits truncated. A primitive type pattern rejects that lossy case:
 
 ~~~java
 int value = 1000;
@@ -12,30 +12,30 @@ int value = 1000;
 if (value instanceof byte b) {
     System.out.println("byte: " + b);
 } else {
-    System.out.println("Không thể chuyển chính xác sang byte");
+    System.out.println("Cannot convert exactly to byte");
 }
 ~~~
 
-Kết quả là nhánh `else`, vì cast thông thường `(byte) 1000` cho ra `-24`, làm thay đổi giá trị.
+The result enters the `else` branch, because a regular cast `(byte) 1000` yields `-24`, altering the value.
 
-Bài **Kiểm tra giá trị biên, mất độ chính xác, NaN và giá trị null khi có boxing** thuộc chương **Mẫu kiểu nguyên thủy** của module **JAVA_VERSION_JAVA25**. Nội dung tập trung vào phép chuyển đổi kiểm tra (testing conversion), tính chính xác (exactness), miền giá trị, floating-point và quá trình boxing/unboxing.
+The lesson **Checking Boundary Values, Precision Loss, NaN, and Null Values with Boxing** belongs to the **Primitive Type Patterns** chapter of the **JAVA_VERSION_JAVA25** module. The content focuses on testing conversions, exactness, value ranges, floating-point behavior, and boxing/unboxing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao primitive type pattern chỉ khớp khi phép chuyển đổi là exact.
-2. Kiểm tra các giá trị sát biên khi chuyển giữa `int`, `byte`, `short`, `char` và `long`.
-3. Nhận biết mất độ chính xác khi chuyển giữa số nguyên và `float`/`double`.
-4. Xử lý `NaN`, vô cực, `+0.0` và `-0.0` đúng theo quy tắc IEEE 754 và JLS.
-5. Phân biệt boxing từ primitive sang wrapper với unboxing từ wrapper sang primitive trong pattern matching.
-6. Xử lý wrapper `null` mà không vô tình gây `NullPointerException`.
-7. Dùng `instanceof` và `switch` để kiểm tra chuyển đổi an toàn mà không làm tròn, cắt bit hoặc âm thầm đổi giá trị.
-8. Biên dịch và chạy đúng phiên bản preview tương ứng với JDK đang dùng.
+1. Explain why a primitive type pattern matches only when the conversion is exact.
+2. Check boundary-adjacent values when converting between `int`, `byte`, `short`, `char`, and `long`.
+3. Recognize precision loss when converting between integers and `float`/`double`.
+4. Handle `NaN`, infinities, `+0.0`, and `-0.0` according to IEEE 754 and JLS rules.
+5. Distinguish boxing from primitive to wrapper vs. unboxing from wrapper to primitive in pattern matching.
+6. Handle `null` wrappers without accidentally causing a `NullPointerException`.
+7. Use `instanceof` and `switch` to test safe conversions without rounding, bit truncation, or silently altering values.
+8. Compile and run the exact preview version corresponding to the active JDK.
 
-> **Trạng thái tính năng tại thời điểm hiện tại:** Primitive Types in Patterns, `instanceof`, and `switch` vẫn là preview trong JDK 27 theo JEP 532 (Fifth Preview). Trong JDK 25, tính năng này là JEP 507 (Third Preview); JDK 26 là JEP 530 (Fourth Preview). Đây chưa phải tính năng ngôn ngữ permanent. Ví dụ chính trong bài bám theo JDK 27 hiện hành; khi thử trên JDK 25, phải dùng chính JDK 25 và bật preview của release đó.
+> **Current Feature Status:** Primitive Types in Patterns, `instanceof`, and `switch` remains preview in JDK 27 under JEP 532 (Fifth Preview). In JDK 25, this feature is JEP 507 (Third Preview); JDK 26 is JEP 530 (Fourth Preview). It is not yet a permanent language feature. The main examples in this lesson follow current JDK 27; when testing on JDK 25, you must use JDK 25 itself and enable preview for that release.
 
-## 1. Cốt lõi: pattern kiểm tra phép chuyển đổi có an toàn không
+## 1. Core Concept: Patterns Check Whether a Conversion Is Safe
 
-Trong Java truyền thống, một cast primitive có thể làm thay đổi giá trị mà không ném exception:
+In traditional Java, a primitive cast can alter a value without throwing an exception:
 
 ~~~java
 int source = 1000;
@@ -44,62 +44,62 @@ byte result = (byte) source;
 System.out.println(result); // -24
 ~~~
 
-Đây là hành vi hợp lệ của narrowing primitive conversion. Java bỏ các bit cao không thể chứa trong kiểu đích. Điều này có thể làm thay đổi độ lớn và thậm chí cả dấu của giá trị.
+This is valid behavior for a narrowing primitive conversion. Java discards the high-order bits that cannot fit in the target type. This can alter both the magnitude and even the sign of the value.
 
-Primitive type pattern dùng một quy tắc khác:
+Primitive type patterns use a different rule:
 
 ~~~java
 int source = 1000;
 
 if (source instanceof byte value) {
-    System.out.println("Giá trị byte: " + value);
+    System.out.println("byte value: " + value);
 } else {
-    System.out.println("Chuyển đổi sẽ làm mất dữ liệu");
+    System.out.println("Conversion would lose data");
 }
 ~~~
 
-Pattern chỉ khớp nếu phép chuyển đổi từ giá trị nguồn sang kiểu đích là **exact**. Nếu phép chuyển đổi không exact, kết quả kiểm tra là `false`; pattern variable không được khởi tạo và phần thân nhánh không chạy.
+The pattern matches only if the conversion from the source value to the target type is **exact**. If the conversion is not exact, the test evaluates to `false`; the pattern variable is not initialized and the branch body does not execute.
 
-### 1.1. Testing conversion khác với cast thông thường
+### 1.1. Testing Conversion Differs from Regular Casting
 
-| Tình huống | Cast thông thường | Primitive type pattern |
+| Scenario | Regular Cast | Primitive Type Pattern |
 |---|---|---|
-| Chuyển `int 10` sang `byte` | Kết quả là 10 | Khớp, pattern variable nhận 10 |
-| Chuyển `int 1000` sang `byte` | Kết quả là -24 | Không khớp |
-| Chuyển `double 12.5` sang `int` | Kết quả là 12 | Không khớp |
-| Chuyển `double NaN` sang `int` | Kết quả là 0 | Không khớp |
-| Unbox `Integer null` sang `int` | Ném `NullPointerException` | Không khớp, không làm exception thoát ra |
+| Convert `int 10` to `byte` | Result is 10 | Matches, pattern variable receives 10 |
+| Convert `int 1000` to `byte` | Result is -24 | Does not match |
+| Convert `double 12.5` to `int` | Result is 12 | Does not match |
+| Convert `double NaN` to `int` | Result is 0 | Does not match |
+| Unbox `Integer null` to `int` | Throws `NullPointerException` | Does not match, no exception escapes |
 
-Một testing conversion có thể được phép về mặt kiểu dữ liệu nhưng vẫn không exact với một giá trị cụ thể. Ví dụ, `int` có thể được kiểm tra với pattern `byte`, nhưng chỉ những giá trị biểu diễn chính xác bằng `byte` mới khớp.
+A testing conversion may be permitted at the type level yet still be inexact for a specific value. For example, an `int` can be tested against pattern `byte`, yet only values exactly representable as `byte` match.
 
-### 1.2. Quy tắc exactness
+### 1.2. Exactness Rules
 
-Theo JLS, một testing conversion là exact khi nó tạo ra kết quả mà **không mất thông tin và không ném exception**. Nếu có mất thông tin hoặc có exception, phép chuyển đổi là inexact.
+Under the JLS, a testing conversion is exact when it produces a result with **no loss of information and no exception thrown**. If information is lost or an exception occurs, the conversion is inexact.
 
-Các dạng mất thông tin thường gặp:
+Common forms of information loss:
 
-- **Mất độ lớn (magnitude):** giá trị sau chuyển đổi cách số 0 ít hoặc nhiều hơn giá trị gốc.
-- **Mất độ chính xác (precision):** các bit có nghĩa thấp bị làm tròn hoặc loại bỏ.
-- **Mất miền biểu diễn (range):** giá trị vượt khỏi `MIN_VALUE`/`MAX_VALUE` của kiểu đích.
-- **Mất dấu (sign):** giá trị đổi dấu hoặc mất dấu, ví dụ `-0.0` thành số nguyên 0.
+- **Loss of magnitude:** the converted value is closer to or farther from 0 than the original value.
+- **Loss of precision:** low-order significant bits are rounded or discarded.
+- **Loss of range:** the value exceeds `MIN_VALUE`/`MAX_VALUE` of the target type.
+- **Loss of sign:** the value flips sign or loses sign, such as `-0.0` becoming integer 0.
 
-Nếu testing conversion gồm nhiều bước, tất cả các bước phải exact. Ví dụ, kiểm tra một wrapper bằng primitive pattern có thể gồm kiểm tra kiểu tham chiếu, unboxing và widening primitive conversion.
+If a testing conversion comprises multiple steps, every step must be exact. For instance, testing a wrapper with a primitive pattern may involve a reference type check, unboxing, and a widening primitive conversion.
 
-**Hệ quả:** pattern matching không phải cú pháp viết tắt cho cast. Nó là phép kiểm tra trước khi cho phép sử dụng giá trị đã chuyển đổi.
+**Consequence:** pattern matching is not shorthand syntax for casting. It is a validation check before allowing use of the converted value.
 
-## 2. Kiểm tra biên khi thu hẹp kiểu số nguyên
+## 2. Boundary Checking When Narrowing Integer Types
 
-Các kiểu nguyên thủy có miền giá trị khác nhau:
+Primitive types have distinct value ranges:
 
-| Kiểu | Miền giá trị |
+| Type | Value Range |
 |---|---|
-| `byte` | -128 đến 127 |
-| `short` | -32.768 đến 32.767 |
-| `char` | 0 đến 65.535 |
-| `int` | -2³¹ đến 2³¹ - 1 |
-| `long` | -2⁶³ đến 2⁶³ - 1 |
+| `byte` | -128 to 127 |
+| `short` | -32,768 to 32,767 |
+| `char` | 0 to 65,535 |
+| `int` | -2³¹ to 2³¹ - 1 |
+| `long` | -2⁶³ to 2⁶³ - 1 |
 
-Khi kiểm tra một giá trị `int` với pattern `byte`, chỉ giá trị nằm trong miền của `byte` mới được chuyển đổi chính xác.
+When testing an `int` value with pattern `byte`, only values within the `byte` range convert exactly.
 
 ~~~java
 public final class IntegerBoundaryDemo {
@@ -108,7 +108,7 @@ public final class IntegerBoundaryDemo {
         if (value instanceof byte b) {
             System.out.println(value + " -> byte " + b);
         } else {
-            System.out.println(value + " nằm ngoài miền byte");
+            System.out.println(value + " is outside byte range");
         }
     }
 
@@ -122,21 +122,21 @@ public final class IntegerBoundaryDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
--129 nằm ngoài miền byte
+-129 is outside byte range
 -128 -> byte -128
 0 -> byte 0
 127 -> byte 127
-128 nằm ngoài miền byte
+128 is outside byte range
 ~~~
 
-Giá trị ngay tại hai biên vẫn khớp vì không mất thông tin. Giá trị lệch ra ngoài dù chỉ một đơn vị cũng không khớp.
+Values right at both boundaries still match because no information is lost. Values off by even one unit outside the bounds do not match.
 
-### 2.1. Kiểm tra các kiểu đích khác
+### 2.1. Testing Other Target Types
 
-Có thể dùng cùng một cách cho `short`, `char` và `int`:
+The same approach works for `short`, `char`, and `int`:
 
 ~~~java
 static void inspectInteger(int value) {
@@ -147,50 +147,50 @@ static void inspectInteger(int value) {
     } else if (value instanceof char c) {
         System.out.println("char code: " + (int) c);
     } else {
-        System.out.println("Không khớp byte, short hoặc char");
+        System.out.println("Does not match byte, short, or char");
     }
 }
 ~~~
 
-Thứ tự trên có ý nghĩa vì một giá trị nhỏ có thể biểu diễn chính xác bằng nhiều kiểu đích. Ví dụ `int 65` có thể chuyển exact sang `byte`, `short` và `char`; nhánh đầu tiên khớp sẽ được thực thi.
+The order above matters because a small value can be represented exactly by multiple target types. For example, `int 65` converts exactly to `byte`, `short`, and `char`; the first matching branch executes.
 
-Với `char`, cần nhớ đây là kiểu số nguyên 16-bit **không dấu**. Vì vậy:
+For `char`, remember it is an **unsigned** 16-bit integer type. Therefore:
 
-- `int 0` và `int 65535` có thể chuyển exact sang `char`.
-- `int -1` không thể chuyển exact sang `char`.
-- `int 65536` không thể chuyển exact sang `char`.
+- `int 0` and `int 65535` convert exactly to `char`.
+- `int -1` cannot convert exactly to `char`.
+- `int 65536` cannot convert exactly to `char`.
 
-### 2.2. Không nhầm exact conversion với kiểm tra miền bằng cast vòng lại
+### 2.2. Do Not Confuse Exact Conversion with Round-Trip Cast Range Checks
 
-Một cách kiểm tra cũ thường thấy là cast sang kiểu nhỏ rồi cast ngược lại:
+An older technique often seen is casting to the smaller type and then casting back:
 
 ~~~java
 int value = 1000;
 boolean looksSafe = (int) (byte) value == value;
 ~~~
 
-Cách này không phải quy tắc tổng quát để kiểm tra exactness. Một số phép chuyển đổi kép có thể che lấp việc mất thông tin ở bước đầu.
+This is not a general rule for checking exactness. Certain double conversions can mask information loss in the first step.
 
-Ví dụ đáng chú ý là `Integer.MAX_VALUE` sang `float`: giá trị này không biểu diễn chính xác được bằng `float`. Khi cast ngược từ kết quả `float` về `int`, quy tắc bão hòa của narrowing floating-to-integral conversion có thể trả lại `Integer.MAX_VALUE`. So sánh vòng lại có thể cho cảm giác giá trị không đổi dù bước chuyển đầu tiên đã mất độ chính xác.
+A notable example is `Integer.MAX_VALUE` to `float`: this value cannot be represented exactly as a `float`. When casting back from the `float` result to `int`, the saturation rule of narrowing floating-to-integral conversion can yield `Integer.MAX_VALUE` again. A round-trip comparison can make it appear the value stayed unchanged even though the first step lost precision.
 
-Primitive type pattern sử dụng quy tắc exactness của JLS, không dựa vào phép cast vòng lại do ứng dụng tự viết.
+Primitive type patterns follow the JLS exactness rules rather than relying on hand-written round-trip casts.
 
-## 3. Mất độ chính xác khi chuyển số nguyên sang float hoặc double
+## 3. Precision Loss When Converting Integers to float or double
 
-Một phép widening không phải lúc nào cũng bảo toàn mọi bit. Tên gọi “widening” mô tả miền biểu diễn rộng hơn, nhưng không bảo đảm mọi giá trị nguyên đều được biểu diễn chính xác trong định dạng floating-point.
+A widening conversion does not always preserve every bit. The term "widening" describes a wider representation domain, yet does not guarantee that every integer value is represented exactly in a floating-point format.
 
-### 3.1. int sang float
+### 3.1. int to float
 
-`float` có 24 bit độ chính xác significand (bao gồm bit ẩn). Vì vậy, tất cả số nguyên liên tiếp chỉ được biểu diễn chính xác đến \(2^{24}\). Ở phía trên ngưỡng này, một số số nguyên vẫn exact, nhưng các giá trị nằm giữa những điểm biểu diễn sẽ bị làm tròn.
+`float` has 24 bits of significand precision (including the implicit bit). Thus, all consecutive integers are represented exactly only up to \(2^{24}\). Above that threshold, some integers are still exact, while values between representable points are rounded.
 
 ~~~java
 public final class IntToFloatDemo {
 
     static void inspect(int value) {
         if (value instanceof float f) {
-            System.out.println(value + " biểu diễn exact bằng float: " + f);
+            System.out.println(value + " is represented exactly as float: " + f);
         } else {
-            System.out.println(value + " bị mất độ chính xác khi đổi sang float");
+            System.out.println(value + " loses precision when converted to float");
         }
     }
 
@@ -202,28 +202,28 @@ public final class IntToFloatDemo {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
-16777216 biểu diễn exact bằng float: 1.6777216E7
-16777217 bị mất độ chính xác khi đổi sang float
-16777218 biểu diễn exact bằng float: 1.6777218E7
+16777216 is represented exactly as float: 1.6777216E7
+16777217 loses precision when converted to float
+16777218 is represented exactly as float: 1.6777218E7
 ~~~
 
-Điểm cần nhớ là không nên viết quy tắc đơn giản “mọi số lớn hơn 16.777.216 đều mất chính xác”. Từ ngưỡng đó, khoảng cách giữa các giá trị `float` biểu diễn được tăng dần; những số phù hợp với bước biểu diễn vẫn có thể exact.
+Remember not to write a naive rule saying "all numbers greater than 16,777,216 lose precision." Above that threshold, the spacing between representable `float` values increases; numbers landing on representable steps remain exact.
 
-### 3.2. long sang double
+### 3.2. long to double
 
-`double` có 53 bit độ chính xác significand. Mọi số nguyên trong khoảng \([-2^{53}, 2^{53}]\) đều biểu diễn chính xác. Ngoài khoảng này, một số giá trị vẫn exact, nhưng không phải mọi số nguyên liên tiếp.
+`double` has 53 bits of significand precision. Every integer in the range \([-2^{53}, 2^{53}]\) is represented exactly. Outside that range, certain values remain exact, though not every consecutive integer.
 
 ~~~java
 public final class LongToDoubleDemo {
 
     static void inspect(long value) {
         if (value instanceof double d) {
-            System.out.println(value + " -> double exact: " + d);
+            System.out.println(value + " -> exact double: " + d);
         } else {
-            System.out.println(value + " không biểu diễn exact bằng double");
+            System.out.println(value + " is not represented exactly as double");
         }
     }
 
@@ -235,24 +235,24 @@ public final class LongToDoubleDemo {
 }
 ~~~
 
-Giá trị \(2^{53}+1\) không biểu diễn chính xác bằng `double`; giá trị \(2^{53}+2\) có thể biểu diễn chính xác vì nó nằm đúng trên một điểm biểu diễn.
+The value \(2^{53}+1\) is not represented exactly as `double`; the value \(2^{53}+2\) can be represented exactly because it lands directly on a representable point.
 
-### 3.3. Những widening primitive conversion luôn exact
+### 3.3. Widening Primitive Conversions That Are Always Exact
 
-Một số phép widening được xác định là exact với mọi giá trị của kiểu nguồn:
+Certain widening conversions are exact for every value of the source type:
 
-| Kiểu nguồn | Kiểu đích | Exact với mọi giá trị? |
+| Source Type | Target Type | Exact for All Values? |
 |---|---|---|
-| `byte` | `short`, `int`, `long` | Có |
-| `short` | `int`, `long` | Có |
-| `char` | `int`, `long` | Có |
-| `int` | `long` | Có |
-| `float` | `double` | Có |
-| `int` | `float` | Không |
-| `long` | `float` | Không |
-| `long` | `double` | Không |
+| `byte` | `short`, `int`, `long` | Yes |
+| `short` | `int`, `long` | Yes |
+| `char` | `int`, `long` | Yes |
+| `int` | `long` | Yes |
+| `float` | `double` | Yes |
+| `int` | `float` | No |
+| `long` | `float` | No |
+| `long` | `double` | No |
 
-Ví dụ `float` sang `double` luôn exact, nhưng giá trị `double` thu được phản ánh đúng giá trị nhị phân mà `float` đang giữ, không tự khôi phục số thập phân ban đầu.
+For example, `float` to `double` is always exact, yet the resulting `double` reflects the exact binary value stored by `float`, without restoring the original decimal literal.
 
 ~~~java
 float f = 1000.01f;
@@ -262,30 +262,30 @@ if (f instanceof double d) {
 }
 ~~~
 
-Kết quả gần như:
+Output is approximately:
 
 ~~~text
 1000.010009765625
 ~~~
 
-Đây là phép widening exact: `double` biểu diễn chính xác giá trị nhị phân của `float`. Sai số đã xuất hiện khi số thập phân ban đầu được làm tròn thành `float`, trước khi pattern chạy.
+This is an exact widening conversion: `double` represents the exact binary value of `float`. The approximation occurred when the original decimal literal was rounded to `float` before the pattern ran.
 
-## 4. Kiểm tra floating-point khi thu hẹp kiểu
+## 4. Checking Floating-Point Narrowing Conversions
 
-Khi chuyển `double` sang `float`, có ba tình huống thường gặp:
+When converting `double` to `float`, three common situations arise:
 
-- Giá trị biểu diễn chính xác được bằng `float`: pattern khớp.
-- Giá trị phải làm tròn hoặc vượt/thiếu miền biểu diễn: pattern không khớp.
-- Giá trị là NaN, vô cực hoặc số 0: có quy tắc exactness riêng.
+- The value is represented exactly as `float`: the pattern matches.
+- The value must be rounded or overflows/underflows the range: the pattern does not match.
+- The value is NaN, infinity, or zero: dedicated exactness rules apply.
 
 ~~~java
 public final class DoubleToFloatDemo {
 
     static void inspect(double value) {
         if (value instanceof float f) {
-            System.out.println(value + " -> float exact: " + f);
+            System.out.println(value + " -> exact float: " + f);
         } else {
-            System.out.println(value + " không thể chuyển exact sang float");
+            System.out.println(value + " cannot convert exactly to float");
         }
     }
 
@@ -298,31 +298,31 @@ public final class DoubleToFloatDemo {
 }
 ~~~
 
-Kết quả theo nguyên tắc:
+Results in principle:
 
-| Giá trị nguồn | Có khớp `float`? | Lý do |
+| Source Value | Matches `float`? | Reason |
 |---|---|---|
-| `0.5d` | Có | Biểu diễn chính xác trong binary32 |
-| `0.1d` | Không | Giá trị double không bằng chính xác giá trị float sau làm tròn |
-| `1.0e100` | Không | Chuyển sang float sẽ thành dương vô cực |
-| `1.0e-100` | Không | Chuyển sang float sẽ underflow thành 0 |
+| `0.5d` | Yes | Represented exactly in binary32 |
+| `0.1d` | No | Double value is not equal to the rounded float value |
+| `1.0e100` | No | Converts to positive infinity in float |
+| `1.0e-100` | No | Underflows to 0 in float |
 
-Không nên đánh giá exactness bằng cách nhìn số chữ số thập phân in ra. So sánh phải dựa trên giá trị nhị phân thực tế theo quy tắc của JLS.
+Do not judge exactness by counting printed decimal digits. Comparison must be based on actual binary values per JLS rules.
 
-## 5. NaN, vô cực và signed zero
+## 5. NaN, Infinity, and Signed Zero
 
-IEEE 754 có các giá trị đặc biệt mà phép cast thông thường xử lý theo quy tắc riêng. Primitive type pattern áp dụng kiểm tra exactness nên không chấp nhận những phép chuyển đổi làm mất thông tin.
+IEEE 754 has special values that regular casts handle with special rules. Primitive type patterns apply exactness checks and therefore reject conversions that lose information.
 
-### 5.1. NaN sang kiểu nguyên
+### 5.1. NaN to Integer Types
 
-Khi cast một NaN sang kiểu nguyên, Java cho kết quả 0:
+When casting a NaN to an integral type, Java produces 0:
 
 ~~~java
 int value = (int) Double.NaN;
 System.out.println(value); // 0
 ~~~
 
-Nhưng `NaN` không có giá trị nguyên tương đương. Pattern từ chối phép chuyển đổi:
+However, `NaN` has no equivalent integer value. The pattern rejects the conversion:
 
 ~~~java
 double value = Double.NaN;
@@ -330,15 +330,15 @@ double value = Double.NaN;
 if (value instanceof int i) {
     System.out.println("int: " + i);
 } else {
-    System.out.println("NaN không thể chuyển exact sang int");
+    System.out.println("NaN cannot convert exactly to int");
 }
 ~~~
 
-Kết quả là nhánh `else`.
+The result enters the `else` branch.
 
-### 5.2. NaN giữa hai kiểu floating-point
+### 5.2. NaN Between Two Floating-Point Types
 
-Khi nguồn và đích đều là kiểu floating-point, JLS coi phép chuyển đổi của NaN là exact. Vì vậy, `double NaN` có thể khớp pattern `float`:
+When both source and target are floating-point types, the JLS considers converting NaN to be exact. Thus, `double NaN` can match pattern `float`:
 
 ~~~java
 double value = Double.NaN;
@@ -348,27 +348,27 @@ if (value instanceof float f) {
 }
 ~~~
 
-Điều này không có nghĩa NaN có thể so sánh bằng toán tử `==`. Theo IEEE 754, `NaN == NaN` vẫn là `false`. Hãy dùng `Float.isNaN` hoặc `Double.isNaN` để kiểm tra NaN.
+This does not mean NaN can be compared with the `==` operator. Per IEEE 754, `NaN == NaN` remains `false`. Use `Float.isNaN` or `Double.isNaN` to test for NaN.
 
 ### 5.3. Infinity
 
-| Chuyển đổi | Exact? | Giải thích |
+| Conversion | Exact? | Explanation |
 |---|---|---|
-| `double +Infinity` sang `float` | Có | Dương vô cực vẫn là dương vô cực |
-| `double -Infinity` sang `float` | Có | Âm vô cực vẫn là âm vô cực |
-| `double +Infinity` sang `int` | Không | Cast cho `Integer.MAX_VALUE`, mất thông tin |
-| `double -Infinity` sang `long` | Không | Cast cho `Long.MIN_VALUE`, mất thông tin |
+| `double +Infinity` to `float` | Yes | Positive infinity remains positive infinity |
+| `double -Infinity` to `float` | Yes | Negative infinity remains negative infinity |
+| `double +Infinity` to `int` | No | Cast produces `Integer.MAX_VALUE`, losing information |
+| `double -Infinity` to `long` | No | Cast produces `Long.MIN_VALUE`, losing information |
 
-### 5.4. +0.0 và -0.0
+### 5.4. +0.0 and -0.0
 
-Floating-point phân biệt số dương 0 và âm 0. Chúng so sánh bằng nhau với `==`, nhưng có bit biểu diễn khác nhau và có thể tạo kết quả khác trong một số phép toán.
+Floating-point distinguishes positive zero from negative zero. They compare equal under `==`, yet have different bit representations and can produce different results in certain operations.
 
 ~~~java
 static void inspectZero(double value) {
     if (value instanceof int i) {
         System.out.println("exact int zero: " + i);
     } else {
-        System.out.println("Không exact khi chuyển sang int");
+        System.out.println("Not exact when converting to int");
     }
 }
 
@@ -378,10 +378,10 @@ public static void main(String[] args) {
 }
 ~~~
 
-- `+0.0d` sang `int 0` là exact.
-- `-0.0d` sang `int 0` là inexact vì mất dấu âm.
+- `+0.0d` to `int 0` is exact.
+- `-0.0d` to `int 0` is inexact because the negative sign is lost.
 
-Nếu cần phân biệt signed zero:
+If you need to distinguish signed zeros:
 
 ~~~java
 static String describe(double value) {
@@ -402,18 +402,18 @@ static String describe(double value) {
 }
 ~~~
 
-Không dùng `value == 0.0d` một mình để kết luận đó là dương 0, vì cả `+0.0` và `-0.0` đều cho kết quả `true`.
+Do not use `value == 0.0d` alone to conclude a value is positive zero, because both `+0.0` and `-0.0` evaluate to `true`.
 
-## 6. Kiểm tra null khi có boxing và unboxing
+## 6. Checking Null with Boxing and Unboxing
 
-Primitive type pattern có thể tham gia các phép chuyển đổi giữa primitive và wrapper reference. Cần phân biệt hai hướng:
+Primitive type patterns can participate in conversions between primitives and wrapper references. Distinguish the two directions:
 
-- **Boxing:** chuyển primitive thành wrapper tương ứng, ví dụ `int` thành `Integer`.
-- **Unboxing:** lấy primitive từ wrapper, ví dụ `Integer` thành `int`.
+- **Boxing:** converting a primitive to its corresponding wrapper, e.g., `int` to `Integer`.
+- **Unboxing:** extracting a primitive from its wrapper, e.g., `Integer` to `int`.
 
-### 6.1. Boxing từ primitive sang wrapper
+### 6.1. Boxing from Primitive to Wrapper
 
-Một primitive có thể được box sang wrapper tương ứng. Ví dụ:
+A primitive can be boxed to its corresponding wrapper. For example:
 
 ~~~java
 int value = 42;
@@ -427,13 +427,13 @@ if (value instanceof Number number) {
 }
 ~~~
 
-Pattern `Integer boxed` khớp vì boxing `int` tạo ra `Integer`. Pattern `Number number` cũng khớp vì sau boxing, `Integer` có thể widening reference conversion sang `Number`.
+Pattern `Integer boxed` matches because boxing `int` produces `Integer`. Pattern `Number number` also matches because after boxing, `Integer` undergoes a widening reference conversion to `Number`.
 
-Boxing không tự chuyển `int` thành `Long`. Việc đổi primitive type rồi mới boxing là một chuỗi chuyển đổi khác; không được suy luận rằng `int` có thể match mọi wrapper chứa kiểu số tương thích.
+Boxing does not automatically convert `int` to `Long`. Changing the primitive type before boxing is a different conversion sequence; do not infer that `int` can match any wrapper holding a compatible numeric type.
 
-### 6.2. Unboxing từ wrapper sang primitive
+### 6.2. Unboxing from Wrapper to Primitive
 
-Khi kiểm tra wrapper bằng primitive pattern, runtime có thể thực hiện unboxing. Với wrapper có giá trị hợp lệ:
+When testing a wrapper with a primitive pattern, the runtime can perform unboxing. For a wrapper with a valid value:
 
 ~~~java
 Integer boxed = Integer.valueOf(42);
@@ -443,32 +443,32 @@ if (boxed instanceof int value) {
 }
 ~~~
 
-Pattern khớp vì unboxing `Integer` thành `int` không mất thông tin và không ném exception.
+The pattern matches because unboxing `Integer` to `int` loses no information and throws no exception.
 
-Nếu nguồn là một reference tổng quát như `Object` hoặc `Number`, testing conversion còn phải kiểm tra object thực tế có phải wrapper phù hợp hay không:
+If the source is a general reference such as `Object` or `Number`, the testing conversion must also check whether the actual object is an appropriate wrapper:
 
 ~~~java
 static void inspectNumber(Number value) {
     if (value instanceof int i) {
-        System.out.println("Integer được unbox: " + i);
+        System.out.println("Unboxed Integer: " + i);
     } else {
-        System.out.println("Không phải Integer có thể unbox thành int");
+        System.out.println("Not an Integer that can unbox to int");
     }
 }
 ~~~
 
-Với `Number` đang tham chiếu tới `Integer`, pattern `int i` có thể khớp. Nếu object thực tế là `Double` hoặc `Long`, phép kiểm tra kiểu wrapper tương ứng không thành công. Pattern không tự chuyển mọi loại `Number` sang `int`.
+With a `Number` referencing an `Integer`, pattern `int i` can match. If the actual object is a `Double` or `Long`, the corresponding wrapper type check fails. The pattern does not automatically convert any `Number` subtype into `int`.
 
-### 6.3. Wrapper null không làm pattern ném NullPointerException
+### 6.3. Null Wrappers Do Not Cause Patterns to Throw NullPointerException
 
-Unboxing trực tiếp một wrapper null sẽ ném `NullPointerException`:
+Directly unboxing a null wrapper throws `NullPointerException`:
 
 ~~~java
 Integer boxed = null;
 int value = boxed; // NullPointerException
 ~~~
 
-Trong testing context của pattern matching, nếu unboxing ném exception thì phép chuyển đổi được xem là inexact và không được chấp nhận. Do đó:
+In the testing context of pattern matching, if unboxing would throw an exception, the conversion is considered inexact and rejected. Therefore:
 
 ~~~java
 Integer boxed = null;
@@ -476,70 +476,70 @@ Integer boxed = null;
 if (boxed instanceof int value) {
     System.out.println("int: " + value);
 } else {
-    System.out.println("Không có giá trị Integer để unbox");
+    System.out.println("No Integer value to unbox");
 }
 ~~~
 
-Kết quả là nhánh `else`; pattern không làm `NullPointerException` thoát ra.
+The result enters the `else` branch; the pattern lets no `NullPointerException` escape.
 
-Quy tắc này áp dụng cho phép kiểm tra pattern. Nó không thay đổi hành vi unboxing thông thường ở phép gán, phép toán hoặc lời gọi method.
+This rule applies to pattern testing. It does not alter normal unboxing behavior in assignments, expressions, or method invocations.
 
-### 6.4. null không phải là một primitive value
+### 6.4. null Is Not a Primitive Value
 
-Một reference `null` không thuộc miền giá trị của bất kỳ primitive type nào. Vì vậy:
+A `null` reference does not belong to the domain of any primitive type. Thus:
 
-- `null instanceof int i` không khớp.
-- `null instanceof double d` không khớp.
-- `null instanceof Integer i` cũng không khớp với type pattern thông thường.
-- Nếu cần xử lý null trong `switch` có selector là reference type, phải khai báo `case null`.
+- `null instanceof int i` does not match.
+- `null instanceof double d` does not match.
+- `null instanceof Integer i` also does not match a normal type pattern.
+- If null must be handled in a `switch` with a reference-type selector, `case null` must be declared.
 
-Ví dụ:
+Example:
 
 ~~~java
 static String classify(Object value) {
     return switch (value) {
         case null -> "null";
-        case int i -> "Integer unboxed exact: " + i;
-        default -> "Giá trị khác";
+        case int i -> "Exact unboxed Integer: " + i;
+        default -> "Other value";
     };
 }
 ~~~
 
-Nếu bỏ `case null` và selector là null, switch sẽ ném `NullPointerException` như quy tắc switch hiện hành. Primitive type pattern không thay thế nhãn `case null`.
+If `case null` is omitted and the selector is null, the switch throws `NullPointerException` per current switch rules. Primitive type patterns do not replace the `case null` label.
 
-## 7. Phân biệt pattern với kiểm tra wrapper class thông thường
+## 7. Distinguishing Patterns from Conventional Wrapper Class Checks
 
-Một lỗi thiết kế là cho rằng primitive pattern thực hiện chuyển đổi số học giữa các wrapper. Thực tế, pattern kiểm tra một testing conversion được JLS cho phép.
+A design mistake is assuming primitive patterns perform arithmetic conversions across wrappers. In reality, a pattern tests a JLS-permitted testing conversion.
 
-| Giá trị runtime | Pattern | Kết quả | Lý do |
+| Runtime Value | Pattern | Result | Reason |
 |---|---|---|---|
-| `Integer.valueOf(42)` | `int i` | Khớp | Unbox Integer thành int |
-| `Integer.valueOf(42)` | `long l` | Có thể khớp khi static source type cho phép unboxing rồi widening | int có thể widening exact sang long |
-| `Long.valueOf(42L)` | `int i` | Không khớp qua chuyển đổi wrapper | Không có phép unbox Long rồi narrowing sang int trong testing conversion này |
-| `Double.valueOf(42.0)` | `int i` | Không khớp qua chuyển đổi wrapper | Không tự unbox double rồi narrowing sang int |
-| `Integer.valueOf(1000)` | `byte b` | Không khớp nếu nguồn primitive int phải narrowing ngoài miền | 1000 không biểu diễn được bằng byte |
-| `null` | `int i` | Không khớp | Unboxing null là inexact |
+| `Integer.valueOf(42)` | `int i` | Matches | Unboxes Integer to int |
+| `Integer.valueOf(42)` | `long l` | Can match when static source type permits unboxing then widening | int widens exactly to long |
+| `Long.valueOf(42L)` | `int i` | Does not match via wrapper conversion | No Long unbox + narrowing to int in this testing conversion |
+| `Double.valueOf(42.0)` | `int i` | Does not match via wrapper conversion | Does not automatically unbox double + narrow to int |
+| `Integer.valueOf(1000)` | `byte b` | Does not match if primitive int source narrows out of range | 1000 is not representable as byte |
+| `null` | `int i` | Does not match | Unboxing null is inexact |
 
-Khi làm việc với reference có static type `Number` hoặc `Object`, kiểm tra conversion còn có thể gồm checked narrowing reference conversion tới wrapper phù hợp. Do đó, cần xét cả **static type của expression** và **runtime class của object**, không chỉ nhìn giá trị số được in ra.
+When working with references whose static type is `Number` or `Object`, checking the conversion may also involve a checked narrowing reference conversion to the appropriate wrapper. Thus, consider both the **static type of the expression** and the **runtime class of the object**, not just the printed numeric value.
 
-## 8. Dùng switch để phân loại giá trị theo conversion safety
+## 8. Using switch to Classify Values by Conversion Safety
 
-Primitive type patterns cũng có thể dùng trong `switch`. Ví dụ sau nhận một `double`, rồi thử xem giá trị có thể được biểu diễn exact bằng `float` hay không:
+Primitive type patterns can also be used in `switch`. The following example accepts a `double` and tests whether the value can be represented exactly as a `float`:
 
 ~~~java
 static String classifyDoubleAsFloat(double value) {
     return switch (value) {
-        case float f -> "Có thể biểu diễn exact bằng float: " + f;
-        default -> "Chuyển sang float sẽ làm mất thông tin";
+        case float f -> "Exactly representable as float: " + f;
+        default -> "Converting to float would lose information";
     };
 }
 ~~~
 
-Pattern `float f` chỉ khớp nếu phép chuyển `double` sang `float` là exact. Các giá trị như `0.5d`, NaN, vô cực và signed zero có thể khớp theo quy tắc exactness tương ứng; một giá trị như `0.1d` thường không khớp vì giá trị double không được biểu diễn chính xác bằng float.
+Pattern `float f` matches only if converting `double` to `float` is exact. Values such as `0.5d`, NaN, infinity, and signed zero can match according to their respective exactness rules; a value such as `0.1d` typically does not match because the double value is not represented identically as a float.
 
-### 8.1. Guard để phân loại NaN và infinity
+### 8.1. Guards to Classify NaN and Infinity
 
-Có thể dùng `when` để kiểm tra giá trị sau khi đã khớp primitive type pattern:
+You can use `when` to inspect values after a primitive type pattern matches:
 
 ~~~java
 static String describe(double value) {
@@ -556,141 +556,141 @@ static String describe(double value) {
 }
 ~~~
 
-Ví dụ này dùng pattern `double d` cùng guard để phân loại giá trị. Pattern `double d` là cùng kiểu với selector nên phép chuyển đổi không mất thông tin; guard mới quyết định nhánh cụ thể.
+This example uses pattern `double d` with guards to classify values. Pattern `double d` has the same type as the selector, so the conversion loses no information; the guard determines the specific branch.
 
-### 8.2. Thứ tự và dominance của switch labels
+### 8.2. Ordering and Dominance of switch Labels
 
-Compiler kiểm tra một nhãn có bị nhãn đứng trước bao phủ hay không (dominance). Một pattern có thể unconditional đối với kiểu của pattern khác nếu phép chuyển đổi luôn exact.
+The compiler checks whether a label is covered by a preceding label (dominance). A pattern can be unconditional with respect to another pattern's type if the conversion is always exact.
 
-Ví dụ, với selector `float`, mọi giá trị `float` đều có thể chuyển exact sang `double`. Vì vậy, `case double d` có thể bao phủ các pattern phía sau mà nó luôn match. Đừng đặt một pattern rộng/unconditional trước các nhãn cần xử lý riêng.
+For example, with a `float` selector, every `float` value converts exactly to `double`. Thus, `case double d` can dominate subsequent patterns it always matches. Do not place a wide/unconditional pattern before labels requiring specialized handling.
 
-Trong các bản preview JDK 26 và JDK 27, quy tắc unconditional exactness và dominance đã được tinh chỉnh. Hãy biên dịch bằng đúng JDK đích và đọc lỗi compiler thay vì sao chép thứ tự case từ một bản preview cũ.
+In the JDK 26 and JDK 27 previews, unconditional exactness and dominance rules were refined. Compile with the exact target JDK and read compiler errors rather than copying case orderings from an older preview release.
 
-## 9. Cách biên dịch và chạy theo JDK
+## 9. How to Compile and Run by JDK Release
 
-Primitive type patterns vẫn là preview trong JDK 27. Preview feature phải được bật ở cả compiler và runtime.
+Primitive type patterns remain preview in JDK 27. Preview features must be enabled on both compiler and runtime.
 
-### 9.1. Dùng JDK 27 hiện hành
+### 9.1. Using Current JDK 27
 
 ~~~bash
 javac --enable-preview --release 27 PrimitivePatternDemo.java
 java --enable-preview PrimitivePatternDemo
 ~~~
 
-### 9.2. Thử trên JDK 25
+### 9.2. Testing on JDK 25
 
-JDK 25 dùng JEP 507 (Third Preview). Cần dùng compiler và runtime JDK 25:
+JDK 25 uses JEP 507 (Third Preview). You must use the JDK 25 compiler and runtime:
 
 ~~~bash
 javac --enable-preview --release 25 PrimitivePatternDemo.java
 java --enable-preview PrimitivePatternDemo
 ~~~
 
-Không compile preview bằng JDK 25 rồi mặc định rằng class file đó sẽ chạy như preview feature của JDK 27. Oracle quy định preview code cần được biên dịch và chạy bằng release tương ứng; preview feature của một release cũ không được bảo đảm sẽ tiếp tục compile/run ở release mới.
+Do not compile preview code with JDK 25 and assume the class file will run as a JDK 27 preview feature. Oracle specifies that preview code must be compiled and run with the corresponding release; a preview feature from an older release is not guaranteed to keep compiling/running on a newer release.
 
-### 9.3. Lịch sử các lần preview
+### 9.3. History of Preview Iterations
 
-| Release | JEP | Trạng thái |
+| Release | JEP | Status |
 |---|---|---|
-| JDK 23 | JEP 455 | Preview lần đầu |
+| JDK 23 | JEP 455 | First Preview |
 | JDK 24 | JEP 488 | Second Preview |
 | JDK 25 | JEP 507 | Third Preview |
-| JDK 26 | JEP 530 | Fourth Preview; tinh chỉnh unconditional exactness và dominance |
-| JDK 27 | JEP 532 | Fifth Preview; không có thay đổi ngữ nghĩa đáng kể theo tài liệu release |
+| JDK 26 | JEP 530 | Fourth Preview; refined unconditional exactness and dominance |
+| JDK 27 | JEP 532 | Fifth Preview; no significant semantic changes per release docs |
 
-Không viết tài liệu production với giả định cú pháp đã final. Khi feature còn preview, cần kiểm tra JEP và release notes của JDK mà dự án triển khai.
+Do not write production documentation assuming the syntax is final. While a feature remains in preview, check the JEP and release notes of the JDK your project deploys on.
 
-## 10. Các lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `int instanceof byte b` không khớp với giá trị 1000 | Narrowing conversion làm mất thông tin | Kiểm tra miền `byte` hoặc xử lý nhánh không khớp |
-| `int instanceof float f` không khớp ở một số giá trị lớn | Widening sang float có thể mất precision | Dùng pattern để chỉ nhận giá trị exact |
-| `double instanceof int i` không khớp với 12.5 | Phần thập phân bị loại bỏ nếu cast | Không dùng cast nếu nghiệp vụ yêu cầu giữ nguyên giá trị |
-| NaN không match `int` | NaN sang integer tạo 0 và mất thông tin | Kiểm tra NaN riêng bằng `Double.isNaN` |
-| NaN match `float` từ `double` | NaN giữa hai kiểu floating-point được xem là exact | Dùng `isNaN` để phân biệt với số hữu hạn |
-| `-0.0` không match `int` | Chuyển sang 0 làm mất dấu âm | Dùng `doubleToRawLongBits` nếu cần phân biệt |
-| `Integer null` không match `int` | Unboxing null sẽ ném exception, nên testing conversion inexact | Kiểm tra null hoặc dùng nhánh không khớp |
-| `switch(null)` ném NPE | Không có `case null` cho reference selector | Thêm `case null` khi null là input hợp lệ |
-| `Long` không match `int` dù giá trị nhỏ | Wrapper không tự chuyển qua wrapper số khác | Kiểm tra đúng wrapper và chuyển đổi được phép |
-| Compile error vì preview disabled | Chưa bật preview ở compiler/runtime | Dùng `--enable-preview` với đúng JDK release |
-| Switch báo dominated label | Pattern trước unconditional hoặc bao phủ pattern sau | Sắp xếp case và kiểm tra exactness/dominance |
-| Preview code cũ không compile ở JDK mới | Quy tắc preview đã thay đổi | Dùng code phù hợp JEP của release đích |
+| `int instanceof byte b` fails to match 1000 | Narrowing conversion loses information | Validate `byte` range or handle non-matching branch |
+| `int instanceof float f` fails to match certain large values | Widening to float can lose precision | Use the pattern to accept only exact values |
+| `double instanceof int i` fails to match 12.5 | Fractional part would be dropped if cast | Do not cast if business logic requires preserving value |
+| NaN fails to match `int` | NaN to integer yields 0 and loses information | Check NaN separately using `Double.isNaN` |
+| NaN matches `float` from `double` | NaN between two floating-point types is treated as exact | Use `isNaN` to distinguish from finite numbers |
+| `-0.0` fails to match `int` | Converting to 0 loses the negative sign | Use `doubleToRawLongBits` if distinguishing signed zeros |
+| `Integer null` fails to match `int` | Unboxing null would throw an exception, so testing conversion is inexact | Check for null or use the non-matching branch |
+| `switch(null)` throws NPE | Missing `case null` for reference selector | Add `case null` when null is a valid input |
+| `Long` fails to match `int` despite small value | Wrappers do not auto-convert across other numeric wrappers | Check exact wrapper and permitted conversions |
+| Compile error due to preview disabled | Preview not enabled on compiler/runtime | Use `--enable-preview` with matching JDK release |
+| Switch reports dominated label | Earlier pattern is unconditional or covers later pattern | Reorder cases and verify exactness/dominance |
+| Old preview code fails to compile on newer JDK | Preview rules changed | Update code to match target release's JEP |
 
-## 11. Ma trận kiểm thử giá trị biên
+## 11. Boundary Value Test Matrix
 
-Dùng ma trận này để kiểm tra chương trình xử lý số, parser, API nhận dữ liệu và các lớp chuyển đổi:
+Use this matrix to test numeric processors, parsers, input-receiving APIs, and conversion layers:
 
-| Mã | Giá trị nguồn | Pattern đích | Kết quả mong đợi |
+| ID | Source Value | Target Pattern | Expected Result |
 |---|---|---|---|
-| P1 | `int -128` | `byte b` | Khớp |
-| P2 | `int 127` | `byte b` | Khớp |
-| P3 | `int -129` | `byte b` | Không khớp |
-| P4 | `int 128` | `byte b` | Không khớp |
-| P5 | `int 65535` | `char c` | Khớp |
-| P6 | `int -1` | `char c` | Không khớp |
-| P7 | `int 16_777_216` | `float f` | Khớp |
-| P8 | `int 16_777_217` | `float f` | Không khớp |
-| P9 | `long 2^53` | `double d` | Khớp |
-| P10 | `long 2^53 + 1` | `double d` | Không khớp |
-| P11 | `double 0.5` | `float f` | Khớp |
-| P12 | `double 0.1` | `float f` | Không khớp |
-| P13 | `double NaN` | `int i` | Không khớp |
-| P14 | `double NaN` | `float f` | Khớp |
-| P15 | `double +Infinity` | `float f` | Khớp |
-| P16 | `double +Infinity` | `int i` | Không khớp |
-| P17 | `double +0.0` | `int i` | Khớp |
-| P18 | `double -0.0` | `int i` | Không khớp |
-| P19 | `Integer.valueOf(42)` | `int i` | Khớp |
-| P20 | `Integer null` | `int i` | Không khớp, không ném NPE |
+| P1 | `int -128` | `byte b` | Matches |
+| P2 | `int 127` | `byte b` | Matches |
+| P3 | `int -129` | `byte b` | Does not match |
+| P4 | `int 128` | `byte b` | Does not match |
+| P5 | `int 65535` | `char c` | Matches |
+| P6 | `int -1` | `char c` | Does not match |
+| P7 | `int 16_777_216` | `float f` | Matches |
+| P8 | `int 16_777_217` | `float f` | Does not match |
+| P9 | `long 2^53` | `double d` | Matches |
+| P10 | `long 2^53 + 1` | `double d` | Does not match |
+| P11 | `double 0.5` | `float f` | Matches |
+| P12 | `double 0.1` | `float f` | Does not match |
+| P13 | `double NaN` | `int i` | Does not match |
+| P14 | `double NaN` | `float f` | Matches |
+| P15 | `double +Infinity` | `float f` | Matches |
+| P16 | `double +Infinity` | `int i` | Does not match |
+| P17 | `double +0.0` | `int i` | Matches |
+| P18 | `double -0.0` | `int i` | Does not match |
+| P19 | `Integer.valueOf(42)` | `int i` | Matches |
+| P20 | `Integer null` | `int i` | Does not match, does not throw NPE |
 
-Các kết quả trên mô tả exactness của testing conversion. Với switch, còn cần kiểm tra tính exhaustive và dominance của toàn bộ tập nhãn.
+These results describe testing conversion exactness. For switches, you must also check exhaustiveness and dominance across the entire label set.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Lab
 
-Xây dựng một lớp `SafeNumericClassifier` nhận dữ liệu số từ API có thể chứa primitive, wrapper, NaN, vô cực hoặc null.
+Build a `SafeNumericClassifier` class that accepts numeric data from an API that may contain primitives, wrappers, NaN, infinities, or null.
 
-Thực hiện:
+Tasks:
 
-1. Viết method nhận `int` và thử pattern `byte`, `short`, `char`.
-2. Kiểm tra các giá trị sát biên của từng kiểu đích.
-3. Viết method nhận `long` và thử pattern `double`; kiểm tra \(2^{53}-1\), \(2^{53}\), \(2^{53}+1\), \(2^{53}+2\).
-4. Viết method nhận `double` và thử pattern `float`, `int`, `long`.
-5. Phân biệt `NaN`, positive/negative infinity, positive/negative zero.
-6. Nhận `Number` và kiểm tra pattern `int`; thử lần lượt `Integer`, `Long`, `Double` và null.
-7. Nhận `Object` và viết switch có `case null`, primitive pattern và `default`.
-8. So sánh kết quả pattern với cast thông thường để nhận diện các trường hợp cast làm mất dữ liệu.
-9. Biên dịch và chạy bằng JDK 27 preview; nếu cần hỗ trợ JDK 25, chạy riêng bằng JDK 25 preview.
-10. Viết test cho toàn bộ ma trận P1–P20.
+1. Write a method accepting `int` and test patterns `byte`, `short`, `char`.
+2. Test boundary-adjacent values for each target type.
+3. Write a method accepting `long` and test pattern `double`; test \(2^{53}-1\), \(2^{53}\), \(2^{53}+1\), \(2^{53}+2\).
+4. Write a method accepting `double` and test patterns `float`, `int`, `long`.
+5. Distinguish `NaN`, positive/negative infinity, and positive/negative zero.
+6. Accept `Number` and test pattern `int`; pass `Integer`, `Long`, `Double`, and null in turn.
+7. Accept `Object` and write a switch with `case null`, primitive patterns, and `default`.
+8. Compare pattern results against regular casts to identify cases where casting loses data.
+9. Compile and run with JDK 27 preview; if JDK 25 support is needed, run separately with JDK 25 preview.
+10. Write tests for the entire P1–P20 matrix.
 
-**Sản phẩm nghiệm thu:** mã nguồn classifier, bảng kết quả P1–P20, lệnh compile/run theo JDK, giải thích vì sao từng giá trị khớp hoặc không khớp và một báo cáo ngắn về các trường hợp null/NaN/signed zero.
+**Deliverables:** classifier source code, P1–P20 result table, compile/run commands per JDK, explanation of why each value matches or fails to match, and a short report on null/NaN/signed zero cases.
 
-## 13. Checklist khi dùng primitive type patterns
+## 13. Checklist When Using Primitive Type Patterns
 
-- Kiểm tra feature đang ở preview hay permanent trong JDK đích.
-- Dùng compiler và runtime cùng release khi bật preview.
-- Hiểu rõ static type của expression và runtime type của wrapper.
-- Kiểm tra miền giá trị trước khi chuyển kiểu hẹp.
-- Không giả định widening sang floating-point luôn exact.
-- Dùng primitive pattern thay cho cast khi muốn kiểm tra an toàn trước khi sử dụng giá trị.
-- Nhớ NaN/infinity không chuyển exact sang integer.
-- Nhớ negative zero mất dấu khi chuyển sang integer.
-- Dùng `Double.isNaN`/`Float.isNaN`, không dùng `==` để phát hiện NaN.
-- Phân biệt boxing với unboxing; wrapper null không match primitive pattern.
-- Thêm `case null` cho switch có reference selector nếu null là input hợp lệ.
-- Kiểm tra switch dominance và exhaustiveness bằng compiler của release đích.
-- Không dùng kết quả preview làm cam kết tương thích lâu dài khi chưa final.
+- Verify whether the feature is preview or permanent in the target JDK.
+- Use matching compiler and runtime releases when enabling preview.
+- Clearly understand the static type of the expression and the runtime type of wrappers.
+- Check value bounds before narrowing types.
+- Never assume widening to floating-point is always exact.
+- Use primitive patterns instead of casts when checking safety before using a value.
+- Remember NaN/infinity do not convert exactly to integers.
+- Remember negative zero loses its sign when converted to an integer.
+- Use `Double.isNaN`/`Float.isNaN`, never `==`, to detect NaN.
+- Distinguish boxing from unboxing; null wrappers do not match primitive patterns.
+- Add `case null` to switches with reference selectors if null is a valid input.
+- Verify switch dominance and exhaustiveness using the target release compiler.
+- Never treat preview behavior as a long-term compatibility commitment while not yet final.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): trạng thái preview hiện hành trong JDK 27.
-- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): thay đổi trong JDK 26 về unconditional exactness và dominance.
-- [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): phiên bản preview của JDK 25.
-- [JEP 455 — Primitive Types in Patterns, instanceof, and switch](https://openjdk.org/jeps/455): lần preview đầu tiên trong JDK 23.
-- [Oracle Java SE 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): tổng quan các ngữ cảnh pattern, instanceof và switch.
-- [Oracle Java SE 27 — Type Patterns](https://docs.oracle.com/en/java/javase/27/language/type-patterns.html): ví dụ primitive type patterns và giá trị floating-point.
-- [Oracle Java SE 27 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html): cách kiểm tra chuyển đổi an toàn và ví dụ giá trị biên.
-- [Java Language Specification, Java SE 27 — Fifth Preview specification](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): testing contexts, exactness, NaN, signed zero, null và pattern matching.
-- [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): cách bật preview khi compile và run.
-- [Oracle Java SE 25 — Type Patterns](https://docs.oracle.com/en/java/javase/25/language/type-patterns.html): ví dụ và trạng thái JEP 507 trong JDK 25.
-- [Oracle Java SE 25 — Primitive Types in Patterns, instanceof, and switch (Third Preview JLS)](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): đặc tả preview đúng release Java 25.
+- [JEP 532 — Primitive Types in Patterns, instanceof, and switch (Fifth Preview)](https://openjdk.org/jeps/532): current preview status in JDK 27.
+- [JEP 530 — Primitive Types in Patterns, instanceof, and switch (Fourth Preview)](https://openjdk.org/jeps/530): changes in JDK 26 regarding unconditional exactness and dominance.
+- [JEP 507 — Primitive Types in Patterns, instanceof, and switch (Third Preview)](https://openjdk.org/jeps/507): JDK 25 preview version.
+- [JEP 455 — Primitive Types in Patterns, instanceof, and switch](https://openjdk.org/jeps/455): first preview in JDK 23.
+- [Oracle Java SE 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): overview of pattern, instanceof, and switch contexts.
+- [Oracle Java SE 27 — Type Patterns](https://docs.oracle.com/en/java/javase/27/language/type-patterns.html): primitive type pattern examples and floating-point values.
+- [Oracle Java SE 27 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html): how to check safe conversions and boundary value examples.
+- [Java Language Specification, Java SE 27 — Fifth Preview specification](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): testing contexts, exactness, NaN, signed zero, null, and pattern matching.
+- [Oracle Java SE 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): how to enable preview at compile and run time.
+- [Oracle Java SE 25 — Type Patterns](https://docs.oracle.com/en/java/javase/25/language/type-patterns.html): examples and JEP 507 status in JDK 25.
+- [Oracle Java SE 25 — Primitive Types in Patterns, instanceof, and switch (Third Preview JLS)](https://docs.oracle.com/en/java/javase/25/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): preview specification for the exact Java 25 release.

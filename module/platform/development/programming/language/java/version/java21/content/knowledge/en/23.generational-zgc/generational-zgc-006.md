@@ -1,66 +1,66 @@
-# Thiết lập heap có đủ headroom cho thu gom đồng thời
+# Sizing the Heap with Enough Headroom for Concurrent Collection
 
-Generational ZGC thực hiện phần lớn công việc thu gom rác đồng thời với ứng dụng. Trong lúc GC đang đánh dấu và thu hồi object, ứng dụng vẫn tiếp tục cấp phát object mới. Vì vậy, heap phải có đủ chỗ cho **live set** và lượng cấp phát phát sinh trong thời gian GC hoàn thành một chu kỳ cần thiết. Phần dung lượng còn lại đó được gọi là **headroom**.
+Generational ZGC performs most garbage collection work concurrently with the application. While GC is marking and reclaiming objects, the application continues allocating new objects. Therefore, the heap must have enough room for the **live set** and the allocations generated during the time it takes GC to finish a required cycle. That remaining capacity is called **headroom**.
 
-Nếu chỉ đặt heap vừa bằng lượng object còn sống, ứng dụng có thể cấp phát nhanh hơn GC thu hồi và dẫn tới allocation stall hoặc hết bộ nhớ. Cấu hình heap vì thế cần dựa trên live set, allocation rate, thời gian chu kỳ GC, các đợt tăng tải và ngân sách bộ nhớ của container hoặc máy chủ.
+If the heap is sized just equal to the volume of live objects, the application may allocate faster than GC reclaims and run into allocation stalls or out-of-memory conditions. Heap configuration must therefore be based on live set, allocation rate, GC cycle duration, load spikes, and container or host memory budgets.
 
-## 1. Vì sao Generational ZGC cần headroom?
+## 1. Why Does Generational ZGC Need Headroom?
 
-ZGC là garbage collector có tính đồng thời: ứng dụng tiếp tục chạy trong khi GC thực hiện các công việc tốn thời gian. Generational ZGC chia object theo thế hệ để ưu tiên thu gom các object trẻ thường chết sớm, giảm lượng công việc và chi phí GC trong nhiều workload.
+ZGC is a concurrent garbage collector: the application continues running while GC performs time-consuming tasks. Generational ZGC separates objects by generation to prioritize collecting young objects that typically die early, reducing GC work and cost in many workloads.
 
-ZGC tự điều chỉnh kích thước các thế hệ, số GC thread và ngưỡng tenuring theo workload. Vì vậy, bước tuning heap đầu tiên thường là cung cấp -Xmx đủ headroom và đo kết quả; không nên tự đặt kích thước young/old generation theo một tỷ lệ cố định nếu chưa có số liệu chứng minh cần thiết.
+ZGC automatically tunes generation sizes, GC thread counts, and tenuring thresholds based on the workload. Therefore, the first heap tuning step is usually providing `-Xmx` with sufficient headroom and measuring results; do not manually fix young/old generation sizes to a static ratio without data proving it necessary.
 
-Tuy nhiên, GC đồng thời không thể thu hồi ngay mọi object đã trở nên không còn được tham chiếu. Trong khi chu kỳ GC diễn ra:
+However, concurrent GC cannot immediately reclaim every object that becomes unreferenced. While a GC cycle runs:
 
-- Ứng dụng tiếp tục tạo object mới.
-- Một số object cũ vẫn còn được tham chiếu và thuộc live set.
-- Object sống lâu có thể được giữ lại hoặc chuyển sang thế hệ cũ.
-- GC cần thời gian và tài nguyên CPU để hoàn thành công việc thu gom.
+- The application keeps creating new objects.
+- Some older objects remain referenced and belong to the live set.
+- Long-lived objects may be retained or promoted to the old generation.
+- GC requires time and CPU resources to complete collection work.
 
-Heap phải đủ lớn để các allocation tiếp tục được đáp ứng trong khoảng thời gian GC đang làm việc. Generational ZGC giảm áp lực bộ nhớ so với ZGC không phân thế hệ trong nhiều trường hợp, nhưng không loại bỏ yêu cầu headroom.
+The heap must be large enough so allocations continue to be satisfied while GC works. Generational ZGC reduces memory pressure compared to non-generational ZGC in many cases, yet it does not eliminate the headroom requirement.
 
-## 2. Phân biệt live set, heap occupancy và headroom
+## 2. Distinguishing Live Set, Heap Occupancy, and Headroom
 
-Ba khái niệm này không đồng nghĩa:
+These three concepts are not synonymous:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Live set** | Dung lượng object còn được ứng dụng tham chiếu và phải giữ lại |
-| **Heap occupancy** | Dung lượng heap đang được sử dụng tại một thời điểm, gồm cả object sẽ được thu hồi |
-| **Headroom** | Dung lượng heap còn khả dụng để đáp ứng allocation trước khi GC thu hồi đủ bộ nhớ |
+| **Live set** | Volume of objects still referenced by the application that must be retained |
+| **Heap occupancy** | Heap capacity currently in use at a given moment, including objects awaiting reclamation |
+| **Headroom** | Remaining available heap capacity to satisfy allocations before GC reclaims sufficient memory |
 
-Ví dụ, heap có giới hạn 8 GB, live set ổn định khoảng 4 GB và đang có 2 GB object chờ được thu hồi. Nếu 2 GB còn lại chưa được GC thu hồi, heap occupancy có thể gần 6 GB. Không thể kết luận rằng live set là 6 GB chỉ từ một lần quan sát heap đang dùng.
+For example, a heap has an 8 GB limit, a steady live set of ~4 GB, and 2 GB of objects waiting to be reclaimed. If that remaining 2 GB has not yet been reclaimed by GC, heap occupancy may be near 6 GB. You cannot conclude the live set is 6 GB from a single observation of used heap.
 
-Khi sizing, hãy quan sát lượng dữ liệu còn sống sau các chu kỳ thu gom phù hợp, thay vì lấy một con số heap used ở thời điểm tải cao làm live set. Với Generational ZGC, cần đọc log và số liệu theo thế hệ để hiểu áp lực ở young generation và old generation.
+When sizing, observe the amount of live data after appropriate collection cycles rather than taking one high-load heap-used number as the live set. With Generational ZGC, read logs and metrics by generation to understand pressure in the young generation and old generation.
 
-## 3. Ước lượng headroom từ allocation rate và thời gian GC
+## 3. Estimating Headroom from Allocation Rate and GC Duration
 
-Một ước lượng ban đầu hữu ích là:
+A useful initial estimate is:
 
-**Heap mục tiêu ≈ Live set + Headroom + Khoảng dự phòng**
+**Target heap ≈ Live set + Headroom + Reserve margin**
 
-Trong đó:
+Where:
 
-**Headroom ước lượng ≈ Allocation rate × Thời gian GC cần để thu hồi bộ nhớ**
+**Estimated headroom ≈ Allocation rate × Time GC needs to reclaim memory**
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Live set ở tải cao: khoảng 4,5 GB.
-- Allocation rate quan sát được: 0,8 GB/giây.
-- Thời gian chu kỳ GC liên quan: 1,5 giây.
-- Dự phòng cho burst allocation và dao động workload: 0,8 GB.
+- Live set at high load: ~4.5 GB.
+- Observed allocation rate: 0.8 GB/second.
+- Relevant GC cycle duration: 1.5 seconds.
+- Margin for allocation bursts and workload variance: 0.8 GB.
 
-Headroom cơ sở ước lượng là 0,8 × 1,5 = 1,2 GB. Tổng dung lượng ban đầu cần tính đến là 4,5 + 1,2 + 0,8 = 6,5 GB. Có thể bắt đầu thử nghiệm với **-Xmx8g**, sau đó đo lại dưới workload thực tế.
+The estimated baseline headroom is 0.8 × 1.5 = 1.2 GB. Total initial capacity to account for is 4.5 + 1.2 + 0.8 = 6.5 GB. You can start testing with **-Xmx8g**, then measure again under the actual workload.
 
-Đây là mô hình ước lượng để chọn cấu hình thử nghiệm, không phải công thức bảo đảm chính xác. Allocation rate, thời gian GC, tỷ lệ object sống sót và burst có thể thay đổi theo tải. Hãy dùng các giá trị đo ở giai đoạn xấu nhất có tính đại diện, rồi kiểm chứng bằng load test.
+This is an estimation model for choosing a test configuration, not an exact guarantee formula. Allocation rate, GC duration, object survival rate, and bursts can vary with load. Use measurements from representative worst-case periods, then verify with load testing.
 
-Không chỉ dùng allocation rate trung bình. Một đợt burst ngắn có thể tạo nhiều object hơn mức trung bình trong khoảng thời gian GC đang thu gom. Cần quan sát cả peak allocation rate và phân bố thời gian chu kỳ GC.
+Do not use average allocation rate alone. A short burst can create far more objects than average during the window GC is collecting. Observe both peak allocation rate and the distribution of GC cycle durations.
 
-## 4. Đặt giới hạn heap bằng -Xmx
+## 4. Setting the Heap Limit with -Xmx
 
-**-Xmx** là giới hạn tối đa của Java heap và là nút cấu hình quan trọng nhất khi tuning ZGC. Heap tối đa phải chứa được live set cùng headroom cần thiết cho allocation trong lúc GC chạy.
+**-Xmx** is the maximum Java heap limit and the most important configuration knob when tuning ZGC. Maximum heap must accommodate the live set plus headroom needed for allocations while GC runs.
 
-Ví dụ cấu hình Java 21:
+Java 21 configuration example:
 
 ~~~bash
 java \
@@ -71,20 +71,20 @@ java \
   -jar application.jar
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **-XX:+UseZGC** chọn ZGC.
-- **-XX:+ZGenerational** bật Generational ZGC trên JDK 21.
-- **-Xms4g** đặt kích thước heap tối thiểu ban đầu là 4 GB.
-- **-Xmx8g** giới hạn heap tối đa ở 8 GB.
+- **-XX:+UseZGC** selects ZGC.
+- **-XX:+ZGenerational** enables Generational ZGC on JDK 21.
+- **-Xms4g** sets the initial minimum heap size to 4 GB.
+- **-Xmx8g** caps maximum heap at 8 GB.
 
-Nếu -Xmx quá sát live set, ứng dụng dễ thiếu chỗ cho allocation khi GC chưa thu hồi xong. Nếu -Xmx quá lớn so với nhu cầu và ngân sách bộ nhớ, tiến trình có thể chiếm dụng tài nguyên không cần thiết hoặc gây áp lực lên các workload khác.
+If `-Xmx` is too close to the live set, the application easily runs out of room for allocations before GC finishes reclaiming. If `-Xmx` is too large relative to demand and memory budget, the process may occupy unnecessary resources or put pressure on other workloads.
 
-Không đặt -Xmx bằng tổng RAM của máy hoặc container. JVM còn cần bộ nhớ ngoài heap.
+Do not set `-Xmx` equal to total host or container RAM. The JVM also needs off-heap memory.
 
-## 5. Dùng SoftMaxHeapSize như một giới hạn mềm
+## 5. Using SoftMaxHeapSize as a Soft Limit
 
-**-XX:SoftMaxHeapSize** đặt mục tiêu mềm cho kích thước heap. ZGC cố gắng giữ heap không vượt mức này, nhưng vẫn được phép tăng vượt SoftMaxHeapSize tới giới hạn cứng -Xmx nếu cần để tránh ứng dụng bị stall vì chờ GC thu hồi bộ nhớ.
+**-XX:SoftMaxHeapSize** sets a soft target for heap size. ZGC attempts to keep the heap within this limit, yet is still allowed to grow past `SoftMaxHeapSize` up to the hard limit `-Xmx` if necessary to avoid stalling the application while waiting for GC to reclaim memory.
 
 ~~~bash
 java \
@@ -96,49 +96,49 @@ java \
   -jar application.jar
 ~~~
 
-Với cấu hình trên, 7 GB là mục tiêu mềm cho các heuristic của ZGC; 8 GB vẫn là giới hạn tối đa. SoftMaxHeapSize không phải giới hạn cứng và không thay thế -Xmx.
+With the configuration above, 7 GB is the soft target for ZGC's heuristics; 8 GB remains the hard maximum. `SoftMaxHeapSize` is not a hard limit and does not replace `-Xmx`.
 
-Chỉ nên đặt SoftMaxHeapSize sau khi đã đo được live set và headroom. Nếu đặt quá thấp, ZGC có thể thường xuyên phải dùng phần dung lượng vượt soft limit. Nếu cần dùng phần vượt này trong thời gian dài, hãy đánh giá lại soft limit hoặc giảm live set/allocation rate thay vì dựa vào nó như một heap tối đa thứ hai.
+Only set `SoftMaxHeapSize` after measuring live set and headroom. If set too low, ZGC may frequently need to use space above the soft limit. If exceeding the soft limit is needed over long periods, re-evaluate the soft limit or reduce live set/allocation rate instead of treating it as a second maximum heap.
 
-## 6. Tách ngân sách heap khỏi bộ nhớ của tiến trình
+## 6. Separating Heap Budget from Process Memory
 
-**-Xmx** chỉ giới hạn Java heap. Tổng bộ nhớ tiến trình còn bao gồm:
+**-Xmx** only limits the Java heap. Total process memory also includes:
 
-- Metaspace và class metadata.
+- Metaspace and class metadata.
 - JIT code cache.
-- Thread stack của platform thread.
-- Direct buffer và các vùng native memory.
-- Thư viện native, cấu trúc nội bộ của JVM và dữ liệu phục vụ GC.
-- Bộ nhớ khác do ứng dụng hoặc thư viện cấp phát ngoài heap.
+- Platform thread stacks.
+- Direct buffers and native memory areas.
+- Native libraries, internal JVM structures, and data used by GC.
+- Other memory allocated off-heap by the application or libraries.
 
-Trong container, tổng RSS hoặc mức memory usage có thể cao hơn heap occupancy đáng kể. Nếu đặt -Xmx sát memory limit của container, tiến trình có thể bị hệ điều hành kết thúc vì vượt giới hạn bộ nhớ dù Java heap chưa chạm -Xmx.
+In containers, total RSS or memory usage can be substantially higher than heap occupancy. If `-Xmx` is set right up against the container memory limit, the OS may terminate the process for exceeding its memory limit even before the Java heap reaches `-Xmx`.
 
-Ví dụ minh họa với container giới hạn 10 GiB:
+Illustrative example with a 10 GiB container limit:
 
-| Thành phần | Ngân sách ví dụ |
+| Component | Example budget |
 |---|---:|
-| Java heap tối đa | 7 GiB |
-| Metaspace, code cache, stack và native memory | 2 GiB |
-| Dự phòng cho biến động và bộ nhớ hệ thống | 1 GiB |
-| Tổng | 10 GiB |
+| Maximum Java heap | 7 GiB |
+| Metaspace, code cache, stacks, and native memory | 2 GiB |
+| Margin for variance and OS memory | 1 GiB |
+| Total | 10 GiB |
 
-Các con số trên chỉ minh họa cách chia ngân sách. Hãy đo mức sử dụng native memory và RSS của ứng dụng thật; không mặc định mọi ứng dụng đều cần đúng 2 GiB ngoài heap.
+The numbers above only illustrate how to partition a budget. Measure native memory usage and RSS of the real application; do not assume every application needs exactly 2 GiB off-heap.
 
-## 7. Chọn Xms, uncommit và AlwaysPreTouch theo mục tiêu vận hành
+## 7. Choosing Xms, Uncommit, and AlwaysPreTouch by Operational Goal
 
-ZGC có thể trả lại vùng heap không còn cần thiết cho hệ điều hành bằng cơ chế **uncommit**. Điều này giảm memory footprint khi tải giảm, nhưng việc commit/uncommit trong lúc ứng dụng chạy có thể ảnh hưởng latency.
+ZGC can return unneeded heap regions back to the operating system via **uncommit**. This lowers memory footprint when load drops, though committing/uncommitting while the application runs can affect latency.
 
-Các tùy chọn cần biết:
+Options to know:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| **-Xms** | Kích thước heap tối thiểu |
-| **-Xmx** | Kích thước heap tối đa |
-| **-XX:-ZUncommit** | Tắt việc ZGC trả lại bộ nhớ heap không dùng cho hệ điều hành |
-| **-XX:ZUncommitDelay** | Đặt thời gian chờ uncommit theo giây; mặc định là 300 giây |
-| **-XX:+AlwaysPreTouch** | Chạm vào các trang heap trước khi ứng dụng bắt đầu chạy để giảm công việc page-in về sau |
+| **-Xms** | Minimum heap size |
+| **-Xmx** | Maximum heap size |
+| **-XX:-ZUncommit** | Disables ZGC returning unused heap memory to the operating system |
+| **-XX:ZUncommitDelay** | Sets the idle wait time before uncommit in seconds; default is 300 seconds |
+| **-XX:+AlwaysPreTouch** | Touches heap pages before the application starts running to reduce later page-in work |
 
-Nếu ưu tiên latency rất thấp và máy/container có đủ ngân sách, có thể đặt **-Xms bằng -Xmx** để giữ heap ở kích thước cố định. Khi Xms bằng Xmx, ZGC không uncommit heap xuống thấp hơn mức đó; có thể kết hợp AlwaysPreTouch để page-in bộ nhớ trước khi xử lý request.
+If very low latency is the priority and the host/container has sufficient budget, you can set **-Xms equal to -Xmx** to keep the heap at a fixed size. When `Xms` equals `Xmx`, ZGC does not uncommit heap below that level; this can be combined with `AlwaysPreTouch` to page in memory before handling requests.
 
 ~~~bash
 java \
@@ -150,20 +150,20 @@ java \
   -jar application.jar
 ~~~
 
-Cấu hình heap cố định làm tăng mức bộ nhớ được giữ trong suốt vòng đời tiến trình và có thể làm startup lâu hơn. Nếu ưu tiên giảm memory footprint trong môi trường dùng chung, giữ Xms thấp hơn Xmx và để ZGC uncommit bộ nhớ không dùng có thể phù hợp hơn. Không tắt uncommit hoặc pre-touch chỉ vì đó là cấu hình được dùng trong một workload khác.
+A fixed-heap configuration increases retained memory throughout the process lifecycle and can lengthen startup. If reducing memory footprint in a shared environment is the priority, keeping `Xms` lower than `Xmx` and letting ZGC uncommit unused memory may be more suitable. Do not disable uncommit or enable pre-touch simply because another workload used that configuration.
 
-## 8. Đo live set và allocation rate trước khi tăng heap
+## 8. Measuring Live Set and Allocation Rate Before Increasing Heap
 
-Trước khi thay đổi -Xmx, cần có số liệu đại diện cho production:
+Before changing `-Xmx`, collect data representative of production:
 
-1. Chạy workload có tỷ lệ request, payload, cache và thời gian sống object gần với thực tế.
-2. Warm up ứng dụng và JVM trước khi lấy baseline.
-3. Quan sát heap sau các chu kỳ GC thích hợp để ước lượng live set.
-4. Đo allocation rate trong cả tải bình thường và burst.
-5. Ghi thời gian các chu kỳ GC và mức heap còn trống khi GC đang chạy.
-6. Theo dõi p95/p99 latency, throughput và allocation stall cùng với GC.
+1. Run a workload with request ratios, payloads, caches, and object lifetimes close to reality.
+2. Warm up the application and JVM before taking a baseline.
+3. Observe the heap after appropriate GC cycles to estimate live set.
+4. Measure allocation rate under both normal load and bursts.
+5. Record GC cycle durations and remaining free heap while GC runs.
+6. Track p95/p99 latency, throughput, and allocation stalls alongside GC.
 
-Có thể dùng unified logging để thu thập thông tin GC:
+You can use unified logging to gather GC information:
 
 ~~~bash
 java \
@@ -174,83 +174,83 @@ java \
   -jar application.jar
 ~~~
 
-Trong quá trình chạy, **jcmd** có thể cung cấp thông tin heap và flags đang hoạt động:
+At runtime, **jcmd** can report heap details and active flags:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 jcmd <pid> VM.flags
 ~~~
 
-Java Flight Recorder có thể bổ sung dữ liệu về allocation, GC và hoạt động của ứng dụng. Hãy dùng log/JFR để đối chiếu thời điểm allocation tăng với chu kỳ GC, thay vì chỉ lấy một ảnh chụp heap đơn lẻ.
+Java Flight Recorder can add data on allocations, GC, and application activity. Use logs/JFR to correlate spikes in allocation with GC cycles rather than taking only a single heap snapshot.
 
-## 9. Dấu hiệu heap thiếu headroom
+## 9. Signs of Insufficient Heap Headroom
 
-Một số tín hiệu cho thấy cấu hình heap có thể quá sát nhu cầu:
+Several signals indicate heap configuration may be too tight for demand:
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| Allocation stall hoặc ứng dụng phải chờ GC thu hồi bộ nhớ | Headroom còn lại, allocation rate và thời gian GC |
-| Heap thường xuyên tiến sát -Xmx | Live set, burst allocation, SoftMaxHeapSize và Xmx |
-| GC chạy liên tục nhưng heap sau thu gom vẫn cao | Live set tăng, cache giữ object hoặc memory leak |
-| p99 tăng trong lúc CPU GC tăng | GC cần thêm CPU hoặc đang cạnh tranh CPU với ứng dụng |
-| Container bị OOMKilled khi heap chưa chạm -Xmx | Native memory, direct buffer, stack, metaspace và memory limit |
-| Heap giảm sau khi tải kết thúc nhưng latency tăng khi tải quay lại | Uncommit/commit và chính sách Xms, ZUncommitDelay |
+| Allocation stalls or application waiting for GC to reclaim memory | Remaining headroom, allocation rate, and GC duration |
+| Heap frequently approaching `-Xmx` | Live set, allocation bursts, `SoftMaxHeapSize`, and `Xmx` |
+| GC runs continuously yet post-collection heap remains high | Growing live set, cache retaining objects, or memory leak |
+| p99 rises alongside rising GC CPU | GC needs more CPU or is competing with the application for CPU |
+| Container OOMKilled before heap hits `-Xmx` | Native memory, direct buffers, stacks, metaspace, and memory limit |
+| Heap shrinks after load ends but latency spikes when load returns | Uncommit/commit and `Xms`, `ZUncommitDelay` policy |
 
-Không phải mọi latency spike đều do thiếu headroom. CPU throttling, lock contention, I/O, network và dịch vụ phụ thuộc cũng có thể gây chậm. Luôn đối chiếu GC logs với metrics của ứng dụng và container.
+Not every latency spike is caused by insufficient headroom. CPU throttling, lock contention, I/O, network, and dependent services can also cause slowdowns. Always correlate GC logs with application and container metrics.
 
-## 10. Điều chỉnh headroom theo workload
+## 10. Adjusting Headroom to the Workload
 
-Khi kết quả đo cho thấy thiếu headroom, thực hiện thay đổi theo từng bước:
+When measurements show insufficient headroom, apply changes step by step:
 
-- Tăng -Xmx nếu container hoặc máy chủ còn đủ ngân sách ngoài heap.
-- Giảm allocation rate bằng cách tránh tạo object không cần thiết, tái sử dụng dữ liệu phù hợp hoặc giảm copy payload.
-- Giảm live set bằng cách giới hạn cache, rút ngắn thời gian giữ tham chiếu và loại bỏ dữ liệu không cần thiết.
-- Kiểm tra CPU có đủ để GC hoàn tất công việc đồng thời đúng thời gian hay không.
-- Điều chỉnh SoftMaxHeapSize nếu soft limit đang quá thấp so với nhu cầu thực tế.
-- Kiểm tra workload burst và giới hạn concurrency để tránh tạo lượng allocation vượt khả năng hệ thống.
+- Increase `-Xmx` if the container or host still has enough off-heap budget.
+- Lower allocation rate by avoiding unnecessary object creation, reusing data appropriately, or reducing payload copying.
+- Reduce live set by bounding caches, shortening reference retention, and removing unneeded data.
+- Check whether CPU is sufficient for GC to finish concurrent work on time.
+- Adjust `SoftMaxHeapSize` if the soft limit is set too low for actual demand.
+- Inspect workload bursts and cap concurrency to avoid generating allocation volume beyond system capacity.
 
-Không tăng -Xmx nếu container đã gần memory limit. Trong trường hợp đó, hãy xem xét giảm live set, allocation rate hoặc concurrency; nếu vẫn cần headroom lớn hơn, phải tăng ngân sách memory của môi trường triển khai.
+Do not increase `-Xmx` if the container is already close to its memory limit. In that situation, consider reducing live set, allocation rate, or concurrency; if more headroom is still needed, increase the deployment environment's memory budget.
 
-## 11. Phân biệt cấu hình Generational ZGC theo phiên bản JDK
+## 11. Distinguishing Generational ZGC Configuration by JDK Version
 
-Generational ZGC được giới thiệu trong Java 21. Tùy chọn bật chế độ generational thay đổi theo phiên bản:
+Generational ZGC was introduced in Java 21. The option to enable generational mode changes across versions:
 
-| Runtime | Cách dùng |
+| Runtime | Usage |
 |---|---|
-| **JDK 21** | Bật bằng **-XX:+UseZGC -XX:+ZGenerational** |
-| **JDK 23** | Generational mode trở thành mặc định của ZGC; chế độ không phân thế hệ bị deprecated |
-| **JDK 24 trở lên** | ZGC luôn là generational; tùy chọn **ZGenerational** đã bị loại bỏ |
+| **JDK 21** | Enable with **-XX:+UseZGC -XX:+ZGenerational** |
+| **JDK 23** | Generational mode becomes ZGC's default; non-generational mode is deprecated |
+| **JDK 24 and later** | ZGC is always generational; the **ZGenerational** option has been removed |
 
-Các ví dụ lệnh trong bài có cả **-XX:+ZGenerational** là dành cho JDK 21. Khi chạy trên JDK 24 hoặc mới hơn, bỏ tùy chọn đó và dùng **-XX:+UseZGC**. Không đưa cờ đã bị loại bỏ vào cấu hình runtime mới.
+Command examples in this article containing **-XX:+ZGenerational** apply to JDK 21. When running on JDK 24 or newer, omit that option and use **-XX:+UseZGC**. Do not include removed flags in new runtime configurations.
 
-Điểm cốt lõi của việc sizing heap vẫn giữ nguyên ở các phiên bản: heap phải chứa live set và có đủ headroom cho allocation trong khi GC chạy. Tên hoặc mặc định của chế độ GC thay đổi không làm mất yêu cầu này.
+The core principle of heap sizing remains unchanged across versions: the heap must hold the live set and provide enough headroom for allocations while GC runs. Changes to mode names or defaults do not remove this requirement.
 
-## 12. Quy trình sizing heap có headroom
+## 12. Workflow for Sizing a Heap with Headroom
 
-1. Xác nhận JDK/runtime thực tế và chế độ Generational ZGC đang chạy.
-2. Đo live set trong workload đại diện, gồm cả giờ cao điểm.
-3. Đo allocation rate và thời gian chu kỳ GC liên quan.
-4. Ước lượng headroom từ allocation trong thời gian GC, cộng dự phòng cho burst.
-5. Chọn -Xmx theo live set + headroom + khoảng dự phòng.
-6. Trừ riêng ngân sách metaspace, code cache, stack, direct buffer và native memory khỏi memory limit của container.
-7. Chọn -Xms, SoftMaxHeapSize và uncommit theo mục tiêu latency hay memory footprint.
-8. Load test ở tải bình thường, peak và burst; kiểm tra p95/p99, GC logs, allocation stalls và container RSS.
-9. Điều chỉnh từng biến một và giữ lại cấu hình có kết quả đo đáp ứng SLO.
+1. Confirm the actual JDK/runtime and that Generational ZGC mode is running.
+2. Measure live set in a representative workload, including peak hours.
+3. Measure allocation rate and relevant GC cycle durations.
+4. Estimate headroom from allocations during GC time, plus a margin for bursts.
+5. Choose `-Xmx` based on live set + headroom + reserve margin.
+6. Subtract separate budgets for metaspace, code cache, stacks, direct buffers, and native memory from the container memory limit.
+7. Choose `-Xms`, `SoftMaxHeapSize`, and uncommit settings based on latency vs. memory footprint goals.
+8. Load test at normal, peak, and burst load; inspect p95/p99, GC logs, allocation stalls, and container RSS.
+9. Adjust one variable at a time and retain configurations whose measurements meet SLOs.
 
-## 13. Checklist cấu hình Generational ZGC
+## 13. Generational ZGC Configuration Checklist
 
-- [ ] Dùng Generational ZGC trên runtime mục tiêu; với JDK 21 bật rõ **-XX:+UseZGC -XX:+ZGenerational**.
-- [ ] Đo live set thay vì sizing theo heap occupancy tại một thời điểm bất kỳ.
-- [ ] Đo allocation rate và thời gian GC để ước lượng headroom.
-- [ ] Có dự phòng cho burst allocation và biến động workload.
-- [ ] Đặt -Xmx đủ cho live set cùng headroom.
-- [ ] Giữ ngân sách cho native memory và phần ngoài heap trong container.
-- [ ] Dùng SoftMaxHeapSize như giới hạn mềm, không nhầm với -Xmx.
-- [ ] Chọn Xms/uncommit/AlwaysPreTouch theo yêu cầu latency và memory footprint.
-- [ ] Theo dõi GC logs, JFR, heap info, allocation stalls và container RSS.
-- [ ] Không dùng cờ ZGenerational trên JDK 24 trở lên.
+- [ ] Use Generational ZGC on the target runtime; on JDK 21 explicitly enable **-XX:+UseZGC -XX:+ZGenerational**.
+- [ ] Measure live set instead of sizing from heap occupancy at an arbitrary moment.
+- [ ] Measure allocation rate and GC duration to estimate headroom.
+- [ ] Leave margin for allocation bursts and workload variability.
+- [ ] Set `-Xmx` large enough for live set plus headroom.
+- [ ] Reserve budget for native memory and off-heap usage in containers.
+- [ ] Use `SoftMaxHeapSize` as a soft limit, without confusing it with `-Xmx`.
+- [ ] Choose `Xms`/uncommit/`AlwaysPreTouch` based on latency and memory footprint requirements.
+- [ ] Monitor GC logs, JFR, heap info, allocation stalls, and container RSS.
+- [ ] Do not use the `ZGenerational` flag on JDK 24 and later.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21: The Z Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html)
 - [Java SE 21: Available Garbage Collectors](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html)

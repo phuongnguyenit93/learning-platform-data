@@ -1,8 +1,8 @@
-# Nội dung chứa dấu nháy kép hoặc dấu phân cách trong Java text blocks
+# Content Containing Double Quotes or Delimiters in Java Text Blocks
 
-## 1. Text block và quy tắc trọng tâm
+## 1. Text Blocks and Core Rules
 
-**Text block** là cú pháp biểu diễn `String` nhiều dòng trong Java, hữu ích khi dữ liệu có nhiều dấu nháy kép như JSON, HTML, SQL hoặc mã nguồn cần hiển thị. So với việc ghép nhiều string literal thông thường, text block thường dễ viết và đọc hơn:
+A **text block** is a syntax for representing a multiline `String` in Java, useful when data contains many double quotes such as JSON, HTML, SQL, or source code to display. Compared to concatenating many regular string literals, a text block is usually easier to write and read:
 
 ```java
 String json = """
@@ -13,26 +13,26 @@ String json = """
     """;
 ```
 
-Các dấu `"` bao quanh `name`, `An` và `active` là **nội dung bình thường**, không cần viết thêm `\"`. Text block **vẫn có kiểu `String`**, không tạo kiểu dữ liệu mới và không tự phân tích JSON.
+The `"` characters surrounding `name`, `An`, and `active` are **ordinary content**, requiring no `\"`. A text block **still has type `String`**, creates no new data type, and does not automatically parse JSON.
 
-Text block được giới hạn bởi:
+A text block is bounded by:
 
-- **Dấu mở:** ba dấu nháy kép liên tiếp `"""`, theo sau bởi một ký tự xuống dòng (có thể có khoảng trắng hợp lệ trước xuống dòng).
-- **Dấu đóng:** ba dấu nháy kép liên tiếp `"""`, có thể đặt trên dòng riêng hoặc ngay sau ký tự nội dung cuối cùng.
+- **Opening delimiter:** three consecutive double quotes `"""`, followed by a newline character (valid whitespace may precede the newline).
+- **Closing delimiter:** three consecutive double quotes `"""`, placed either on its own line or immediately after the last content character.
 
-**Quy tắc quan trọng:** Một hoặc hai dấu `"` liên tiếp trong nội dung thường không cần escape. Nếu cần chứa **ba dấu `"""` liên tiếp**, phải escape ít nhất một dấu để tránh bị hiểu là dấu đóng. Khuyến nghị của Oracle là escape **dấu đầu tiên** trong từng chuỗi ba dấu nháy kép.
+**Key rule:** One or two consecutive `"` characters inside content normally need no escaping. If **three consecutive `"""`** are needed in content, at least one quote must be escaped to avoid being interpreted as the closing delimiter. Oracle's recommendation is to escape the **first quote** in each trio of double quotes.
 
-**Phiên bản:** Text blocks từng được giới thiệu dưới dạng preview trong Java 13/14 và **được chuẩn hóa từ Java 15** (JEP 378). Bài này chỉ áp dụng những quy tắc vẫn hiện hành với Java 17 trở lên, không cần dùng các cờ preview cũ.
+**Version:** Text blocks were introduced as a preview feature in Java 13/14 and **standardized in Java 15** (JEP 378). This article applies only the rules currently valid in Java 17 and later, without needing old preview flags.
 
-## 2. Một hoặc hai dấu nháy kép nằm trong nội dung
+## 2. One or Two Double Quotes Inside Content
 
-Trong chuỗi thông thường, muốn chứa dấu `"` cần escape:
+In a regular string, including a `"` requires escaping:
 
 ```java
 String ordinary = "She said \"Hello\".";
 ```
 
-Trong text block, viết trực tiếp là đủ:
+In a text block, writing it directly is enough:
 
 ```java
 String quoted = """
@@ -40,9 +40,9 @@ String quoted = """
     """;
 ```
 
-Giá trị `quoted` chứa `She said "Hello".` và một ký tự xuống dòng ở cuối. Dấu `"` đứng lẻ trong dòng không phải là dấu phân cách đóng của text block.
+The value of `quoted` contains `She said "Hello".` and a trailing newline character. A lone `"` within a line is not a closing delimiter of the text block.
 
-Hai dấu liền nhau `""` cũng không đóng khối:
+Two adjacent quotes `""` do not close the block either:
 
 ```java
 String html = """
@@ -51,11 +51,11 @@ String html = """
     """;
 ```
 
-Đây là lý do text block đặc biệt thuận tiện khi nội dung chứa các thuộc tính HTML/XML hoặc dấu nháy kép trong JSON.
+This is why text blocks are especially convenient when content includes HTML/XML attributes or JSON double quotes.
 
-### Có được viết `\"` không?
+### Can You Still Write `\"`?
 
-Có. `\"` vẫn là escape sequence hợp lệ của Java, nhưng không bắt buộc trong phần lớn tình huống với text block:
+Yes. `\"` remains a valid Java escape sequence, though it is unnecessary in most text block cases:
 
 ```java
 String plain = """
@@ -69,26 +69,26 @@ String escaped = """
 boolean same = plain.equals(escaped); // true
 ```
 
-Hai giá trị bằng nhau. Escape `\"` được chuyển thành đúng một ký tự dấu nháy kép trong chuỗi kết quả; dấu gạch chéo ngược không được giữ lại. Đừng escape mọi dấu `"` theo thói quen nếu không có lý do, vì làm thế thường giảm lợi ích dễ đọc của text block.
+Both values are equal. The `\"` escape translates into a single double-quote character in the resulting string; the backslash is not retained. Do not escape every `"` out of habit without reason, as doing so reduces the readability benefit of text blocks.
 
-## 3. Khi nội dung chứa đúng ba dấu `"""`
+## 3. When Content Contains Exactly Three `"""`
 
-Giả sử cần tạo chuỗi chứa dòng sau:
+Suppose you need a string containing the line:
 
 ```text
 Triple: """
 ```
 
-Đoạn sau **không hợp lệ** vì Java sẽ nhận ra ba dấu nháy kép trong nội dung là dấu đóng quá sớm:
+The snippet below is **invalid** because Java recognizes the three double quotes in content as an early closing delimiter:
 
 ```java
-// KHÔNG biên dịch: delimiter bị đóng sớm.
+// DOES NOT compile: delimiter closes prematurely.
 String broken = """
     Triple: """
     """;
 ```
 
-Đoạn đúng:
+Correct snippet:
 
 ```java
 String triple = """
@@ -96,13 +96,13 @@ String triple = """
     """;
 ```
 
-Dãy `\"""` trong **mã nguồn** có một dấu gạch chéo ngược trước dấu nháy kép đầu tiên; `\"` sẽ tạo một dấu `"` thực ở runtime, và hai dấu `"` còn lại cũng nằm trong nội dung. Kết quả cuối **có đúng ba dấu `"""`, không có backslash trước chúng**.
+The sequence `\"""` in **source code** has a backslash before the first double quote; `\"` produces an actual `"` at runtime, and the remaining two `"` characters also belong to the content. The final result **has exactly three `"""` characters, with no backslash before them**.
 
-Khi dữ liệu có nhiều chuỗi từ ba dấu nháy kép trở lên, xử lý từng dãy để tránh tạo dấu đóng ngoài ý muốn. Cách dễ đọc nhất là escape **dấu đầu của mỗi dãy ba dấu nháy kép**.
+When data contains sequences of three or more double quotes, handle each sequence to avoid creating an unintended closing delimiter. The most readable approach is to escape the **first quote of each trio of double quotes**.
 
-### Text block nằm bên trong mã nguồn được lưu bằng text block
+### A Text Block Inside Source Code Stored in a Text Block
 
-Một ứng dụng có thể dùng text block để tạo đoạn mã Java chứa chính một text block khác:
+An application can use a text block to generate a Java code snippet that itself contains another text block:
 
 ```java
 String sourceCode = """
@@ -112,21 +112,21 @@ String sourceCode = """
     """;
 ```
 
-Ở mã nguồn **bên ngoài**, các dãy `\"""` là nội dung đã escape. Trong `sourceCode` ở runtime, chúng trở thành ký tự `"""` mở/đóng **text block bên trong đoạn mã được tạo**. Chỉ `"""` cuối cùng, không escape, mới đóng text block ngoài.
+In the **outer** source code, the `\"""` sequences are escaped content. Inside `sourceCode` at runtime, they become the `"""` delimiters opening and closing the **inner text block in the generated code**. Only the final unescaped `"""` closes the outer text block.
 
-Hãy phân biệt **ký tự cần có trong kết quả** và **ký tự dùng để viết cú pháp Java ở nguồn**. Đây là nguồn gốc của nhiều lỗi khi nhúng code, định dạng văn bản hoặc tài liệu kỹ thuật.
+Distinguish between **characters desired in the output** and **characters used to write Java syntax in source**. This is a common source of errors when embedding code, formatted text, or technical documentation.
 
-## 4. Vị trí dấu mở và dấu đóng cũng quan trọng
+## 4. Opening and Closing Delimiter Placement Also Matters
 
-### 4.1. Sau dấu mở phải xuống dòng
+### 4.1. A Newline Must Follow the Opening Delimiter
 
-Sai:
+Wrong:
 
 ```java
-String invalid = """Hello"""; // Lỗi biên dịch
+String invalid = """Hello"""; // Compilation error
 ```
 
-Đúng:
+Right:
 
 ```java
 String valid = """
@@ -134,9 +134,9 @@ String valid = """
     """;
 ```
 
-Không thể đặt nội dung ngay sau dấu mở trên cùng một dòng như string literal đơn giản. Dấu mở `"""` yêu cầu xuống dòng tiếp theo.
+Content cannot be placed immediately after the opening delimiter on the same line as in a simple string literal. The opening `"""` requires moving to the next line.
 
-### 4.2. Dấu đóng trên dòng riêng và ký tự `\n` cuối
+### 4.2. Closing Delimiter on Its Own Line and the Trailing `\n`
 
 ```java
 String withNewline = """
@@ -144,20 +144,20 @@ String withNewline = """
     """;
 ```
 
-Giá trị là `"done\n"`. Dấu xuống dòng sau `done` được giữ ở cuối chuỗi.
+The value is `"done\n"`. The newline after `done` is kept at the end of the string.
 
-### 4.3. Dấu đóng cùng dòng với nội dung cuối
+### 4.3. Closing Delimiter on the Same Line as the Final Content
 
 ```java
 String withoutNewline = """
     done""";
 ```
 
-Giá trị là `"done"`. Hai biểu thức trên đều hợp lệ nhưng **không tạo chuỗi bằng nhau** vì khác ký tự xuống dòng cuối. Cần xác định rõ điều này khi tạo dữ liệu để so sánh chính xác, ký nội dung hoặc gửi tới API.
+The value is `"done"`. Both expressions are valid, yet they **do not produce equal strings** because they differ in the trailing newline. Be explicit about this when generating data for exact comparisons, signing content, or sending to an API.
 
-Nếu một dòng nội dung kết thúc bằng dấu nháy kép rồi dấu đóng đặt sát ngay phía sau, dãy dấu nháy kép có thể dài và khó phân biệt. Để mã dễ bảo trì, hãy cân nhắc đặt dấu đóng ở dòng riêng hoặc escape ký tự nội dung phù hợp.
+If a content line ends with a double quote and the closing delimiter is placed right after it, the run of double quotes can become long and hard to read. To keep code maintainable, consider putting the closing delimiter on its own line or escaping a content quote appropriately.
 
-### 4.4. Thụt lề được chuẩn hóa
+### 4.4. Indentation Is Normalized
 
 ```java
 String lines = """
@@ -166,25 +166,25 @@ String lines = """
     """;
 ```
 
-Giá trị tương đương `"first\nsecond\n"`. Các khoảng trắng chung dùng để thụt lề mã nguồn không mặc nhiên được giữ nguyên. Vị trí, đặc biệt **độ thụt lề của dấu đóng**, góp phần xác định phần khoảng trắng phụ sẽ bị loại bỏ.
+The value is equivalent to `"first\nsecond\n"`. Common spaces used to indent source code are not preserved by default. Position—especially the **indentation of the closing delimiter**—participates in determining how much incidental whitespace is stripped.
 
-Java xử lý text block theo thứ tự: **chuẩn hóa kết thúc dòng thành LF → bỏ incidental whitespace → diễn giải escape sequence**. Khi kiểm thử dữ liệu nhạy whitespace, nên dùng `String.equals` hoặc so độ dài và ký tự thực tế, thay vì suy luận chỉ từ hình thức trong editor.
+Java processes text blocks in order: **normalize line endings to LF → strip incidental whitespace → interpret escape sequences**. When testing whitespace-sensitive data, use `String.equals` or compare exact length and characters rather than inferring solely from visual appearance in the editor.
 
-## 5. Text block không phải raw string: escape vẫn có hiệu lực
+## 5. Text Blocks Are Not Raw Strings: Escapes Still Take Effect
 
-Text block cho phép viết nhiều dấu `"` trực tiếp, nhưng vẫn diễn giải các escape Java:
+Text blocks allow writing many `"` directly, yet still interpret Java escapes:
 
-| Ký hiệu trong nguồn | Ý nghĩa ở runtime |
+| Symbol in Source | Meaning at Runtime |
 | --- | --- |
-| `"`, `""` | Một hoặc hai dấu nháy kép làm nội dung |
-| `\"` | Một dấu nháy kép |
-| Hai dấu gạch chéo ngược liền nhau | Một dấu gạch chéo ngược |
-| `\n` | Một ký tự xuống dòng |
-| `\t` | Một ký tự tab |
-| `\s` | Một dấu cách, hữu ích khi muốn giữ khoảng trắng cuối dòng |
-| Dấu gạch chéo ngược ngay trước line terminator | Nối dòng nguồn, không đưa line terminator đó vào kết quả |
+| `"`, `""` | One or two double quotes as content |
+| `\"` | One double quote |
+| Two consecutive backslashes | One backslash |
+| `\n` | One newline character |
+| `\t` | One tab character |
+| `\s` | One space, useful when preserving trailing whitespace |
+| Backslash immediately before line terminator | Joins source lines without including that line terminator in the result |
 
-Đặc biệt, text block **không có nghĩa mọi backslash được giữ nguyên**. Ví dụ đường dẫn Windows:
+In particular, text blocks **do not keep every backslash verbatim**. For example, a Windows path:
 
 ```java
 String path = """
@@ -192,17 +192,17 @@ String path = """
     """;
 ```
 
-Giá trị `path` là dòng `C:\data\report.txt`, sau đó có `\n` cuối. Mỗi cặp hai ký tự gạch chéo ngược ở nguồn tạo một ký tự gạch chéo ngược trong kết quả. Viết trực tiếp `C:\temp\new` là nguy hiểm vì `\t` hoặc `\n` sẽ được xử lý như escape.
+The `path` value is the line `C:\data\report.txt`, followed by a trailing `\n`. Each pair of backslashes in source produces one backslash in the result. Writing `C:\temp\new` directly is dangerous because `\t` or `\n` will be processed as escapes.
 
-### Ký tự escape thuộc nhiều ngôn ngữ lồng nhau
+### Escapes Across Multiple Nested Languages
 
-Text block chỉ xử lý **escape của Java**. Nếu nội dung cuối là JSON có chuỗi chứa dấu nháy kép ở giữa, bản thân **JSON** cũng yêu cầu escape. Ví dụ muốn tạo đúng dữ liệu JSON:
+Text blocks process only **Java escapes**. If the final content is JSON whose string value contains double quotes in the middle, **JSON** itself also requires escaping. For example, to produce valid JSON data:
 
 ```json
 {"message":"Say \"Hi\" now"}
 ```
 
-Mã Java có thể viết:
+The Java code can be written as:
 
 ```java
 String json = """
@@ -210,13 +210,13 @@ String json = """
     """;
 ```
 
-Trong mã nguồn Java, `\\\"` được diễn giải để chuỗi kết quả có ký tự backslash trước dấu nháy kép, đúng theo escape của JSON. Ngược lại, nếu chỉ viết `\"` trong nguồn Java, dấu backslash bị Java tiêu thụ và không còn trong dữ liệu JSON.
+In the Java source, `\\\"` is interpreted so that the resulting string contains a backslash before the double quote, matching JSON's escape rules. Conversely, if you write only `\"` in Java source, the backslash is consumed by Java and will not appear in the JSON data.
 
-Cần ghi nhớ **hai tầng xử lý**: trước hết Java tạo `String`; sau đó parser JSON/SQL/regex mới hiểu nội dung. Text block không tự đảm bảo JSON hợp lệ, không tự ngăn SQL injection và không thay thế thư viện serialize/escape phù hợp. Với câu lệnh SQL lấy dữ liệu người dùng, hãy dùng `PreparedStatement` và bind tham số thay vì nối chuỗi trực tiếp.
+Remember the **two layers of processing**: first Java constructs the `String`; then the JSON/SQL/regex parser interprets its content. Text blocks do not guarantee valid JSON, do not prevent SQL injection, and do not replace a proper serialization/escaping library. For SQL statements taking user data, use `PreparedStatement` and parameter binding instead of direct string concatenation.
 
-## 6. Chương trình Java 17+ có đầu ra kiểm chứng
+## 6. Java 17+ Program with Verified Output
 
-Lưu chương trình hoàn chỉnh vào **`TextBlockDelimiterDemo.java`**:
+Save the complete program as **`TextBlockDelimiterDemo.java`**:
 
 ```java
 public class TextBlockDelimiterDemo {
@@ -272,14 +272,14 @@ public class TextBlockDelimiterDemo {
 }
 ```
 
-Dùng JDK 17 trở lên và biên dịch theo chuẩn ngôn ngữ Java 17:
+Use JDK 17 or higher and compile against the Java 17 language standard:
 
 ```bash
 javac --release 17 TextBlockDelimiterDemo.java
 java TextBlockDelimiterDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 single=true
@@ -293,66 +293,66 @@ noFinalNewline=true
 withFinalNewline=true
 ```
 
-Ý nghĩa từng phép kiểm:
+Meaning of each check:
 
-1. `single` cho thấy dấu `"` đơn không cần escape.
-2. `double` cho thấy `""` nằm trong nội dung bình thường.
-3. `triple` xác nhận escape dấu đầu của `"""` vẫn giữ ba dấu đó trong chuỗi.
-4. `escapedSame` xác nhận `\"` và dấu `"` viết trực tiếp có thể tạo cùng giá trị.
-5. `json` xác nhận các dấu nháy kép JSON đơn lẻ không cần escape trong nguồn text block.
-6. `path` xác nhận quy tắc backslash của Java.
-7. `nested` xác nhận delimiter của text block nằm trong **đoạn mã nhúng** không đóng khối bên ngoài.
-8. Hai dòng cuối kiểm tra sự khác nhau giữa dấu đóng ở dòng riêng và dấu đóng ngay sau nội dung.
+1. `single` shows a single `"` needs no escape.
+2. `double` shows `""` remains normal content.
+3. `triple` confirms escaping the first quote of `"""` preserves all three quotes in the string.
+4. `escapedSame` confirms `\"` and a direct `"` can produce the same value.
+5. `json` confirms individual JSON double quotes need no escaping in text block source.
+6. `path` confirms Java's backslash rule.
+7. `nested` confirms text block delimiters inside an **embedded code snippet** do not close the outer block.
+8. The last two lines verify the difference between closing on its own line and closing immediately after the content.
 
-Ví dụ được kiểm tra bằng JDK có hỗ trợ `--release 17`; tất cả chín kết quả in ra `true`. Dùng phép `equals` giúp kiểm chứng cả xuống dòng cuối, vốn khó nhìn thấy nếu chỉ `println` chuỗi.
+The example is verified using a JDK supporting `--release 17`; all nine checks print `true`. Using `equals` verifies the trailing newline as well, which is hard to spot by just printing the string with `println`.
 
-## 7. Lỗi thường gặp và cách tránh
+## 7. Common Mistakes and How to Avoid Them
 
-| Lỗi hoặc hiểu nhầm | Hậu quả | Cách xử lý |
+| Mistake or Misconception | Consequence | Fix |
 | --- | --- | --- |
-| Escape mọi dấu `"` trong text block | Mã rối và kém dễ đọc | Viết trực tiếp dấu `"` đơn, cặp `""` |
-| Viết `"""` trực tiếp khi muốn nó là nội dung | Delimiter có thể đóng sớm | Escape dấu đầu bằng `\"""` |
-| Viết `String s = """abc""";` | Lỗi cú pháp vì thiếu xuống dòng sau dấu mở | Đặt nội dung từ dòng tiếp theo |
-| Đóng text block ở dòng riêng nhưng mong không có `\n` cuối | Kết quả khác chuỗi mong muốn | Đóng ngay sau nội dung cuối khi cần |
-| Nghĩ khoảng trắng nguồn được giữ toàn bộ | Kết quả bị strip indent | Xem vị trí delimiter đóng, kiểm thử chuỗi |
-| Nghĩ text block là raw string | Escape `\n`, `\t`, backslash vẫn được diễn giải | Phân biệt ký tự nguồn với ký tự kết quả |
-| Viết `C:\temp\new` trực tiếp | `\t`, `\n` có thể làm sai dữ liệu | Escape backslash trong nguồn |
-| JSON cần `\"` nhưng nguồn Java chỉ dùng `\"` | Java loại dấu backslash | Giữ backslash bằng `\\\"` |
-| Nhúng mã có dấu `"""` nhưng không escape delimiter nội bộ | Text block ngoài đóng sai vị trí | Escape dấu đầu của từng delimiter nhúng |
-| Tin rằng text block tự bảo đảm JSON/SQL hợp lệ | Lỗi parse hoặc bảo mật | Dùng parser/serializer và bind tham số |
+| Escaping every `"` in a text block | Cluttered and less readable code | Write single `"` and paired `""` directly |
+| Writing `"""` directly when intended as content | Delimiter may close early | Escape the first quote with `\"""` |
+| Writing `String s = """abc""";` | Syntax error due to missing newline after opening delimiter | Start content on the next line |
+| Closing a text block on its own line while expecting no trailing `\n` | Result differs from expected string | Close right after the last content when needed |
+| Thinking all source whitespace is preserved | Indentation gets stripped | Check closing delimiter position and test the string |
+| Thinking text blocks are raw strings | Escapes `\n`, `\t`, backslash are still interpreted | Distinguish source characters from resulting characters |
+| Writing `C:\temp\new` directly | `\t`, `\n` can corrupt the data | Escape backslashes in source |
+| JSON needs `\"` but Java source only writes `\"` | Java consumes the backslash | Preserve the backslash using `\\\"` |
+| Embedding code containing `"""` without escaping inner delimiters | Outer text block closes at the wrong place | Escape the first quote of each embedded delimiter |
+| Believing text blocks guarantee valid JSON/SQL | Parse or security errors | Use a parser/serializer and bind parameters |
 
-## 8. Bài tập và đáp án
+## 8. Exercises and Answers
 
-**Câu 1.** Text block chứa `<p title="Hi">Hello</p>` có cần escape dấu `"` không?  
-**Đáp án:** Không. Chúng không tạo ba dấu nháy kép liên tiếp.
+**Question 1.** Does a text block containing `<p title="Hi">Hello</p>` need to escape `"`?  
+**Answer:** No. They do not form three consecutive double quotes.
 
-**Câu 2.** Muốn kết quả chứa đúng ba dấu `"""`, phải viết thế nào trong dòng nội dung?  
-**Đáp án:** Một cách rõ ràng là `\"""`, escape dấu đầu tiên.
+**Question 2.** To make the result contain exactly three `"""`, how should you write it in a content line?  
+**Answer:** A clear way is `\"""`, escaping the first quote.
 
-**Câu 3.** `String s = """abc""";` có hợp lệ không?  
-**Đáp án:** Không, vì thiếu ký tự xuống dòng sau delimiter mở.
+**Question 3.** Is `String s = """abc""";` valid?  
+**Answer:** No, because a newline character is missing after the opening delimiter.
 
-**Câu 4.** Dấu đóng đặt ở dòng riêng sau `abc` làm kết quả khác gì so với đóng ngay sau `abc`?  
-**Đáp án:** Dòng riêng tạo `"abc\n"`; đóng sát nội dung tạo `"abc"`, giả sử cách căn lề thông thường.
+**Question 4.** How does placing the closing delimiter on its own line after `abc` differ from closing immediately after `abc`?  
+**Answer:** Its own line produces `"abc\n"`; closing flush with content produces `"abc"`, assuming standard indentation.
 
-**Câu 5.** Dùng `\"` có giữ lại backslash ở runtime không?  
-**Đáp án:** Không. Nó tạo dấu `"`; để giữ backslash cần escape thêm ở mã Java.
+**Question 5.** Does using `\"` keep a backslash at runtime?  
+**Answer:** No. It produces `"`; to keep a backslash, add another escape in Java source.
 
-**Câu 6.** Vì sao JSON có `\"` trong giá trị cần xử lý riêng?  
-**Đáp án:** Vì đó là escape **của JSON**, không chỉ của Java. Cần tạo đúng các ký tự backslash và dấu nháy kép trong chuỗi kết quả.
+**Question 6.** Why does JSON containing `\"` in a value need special handling?  
+**Answer:** Because that is a **JSON** escape, not only a Java escape. Both the backslash and the double quote characters must be produced in the resulting string.
 
-**Câu 7.** Có nên dùng text block để ghép trực tiếp input người dùng thành SQL không?  
-**Đáp án:** Không. Text block không ngăn injection; dùng câu lệnh có tham số và API phù hợp.
+**Question 7.** Should text blocks be used to concatenate user input directly into SQL?  
+**Answer:** No. Text blocks do not prevent injection; use parameterized statements and appropriate APIs.
 
-## 9. Tổng kết và nguồn chính thức
+## 9. Summary and Official References
 
-- **Một hay hai dấu nháy kép** thường có thể xuất hiện trực tiếp trong text block.
-- **Ba dấu `"""`** thuộc nội dung phải escape ít nhất một dấu, nên escape dấu đầu: `\"""`.
-- **Dấu mở phải có xuống dòng**; vị trí dấu đóng ảnh hưởng tới `\n` cuối và cách tính thụt lề.
-- **Text block vẫn diễn giải escape sequence** của Java; dữ liệu JSON/SQL/regex nhúng có thể có thêm quy tắc riêng.
-- Những quy tắc này **đã ổn định từ Java 15 và vẫn còn hiệu lực** trong Java 17+.
+- **One or two double quotes** can usually appear directly inside a text block.
+- **Three `"""` quotes** belonging to content must escape at least one quote, preferably the first: `\"""`.
+- **The opening delimiter must have a newline**; the closing delimiter's position affects the trailing `\n` and indentation calculation.
+- **Text blocks still interpret Java escape sequences**; embedded JSON/SQL/regex data may have additional rules of its own.
+- These rules **have been stable since Java 15 and remain in effect** in Java 17+.
 
-Tài liệu chính thức:
-- [Oracle Java 17 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): dấu phân cách, escape của ba dấu nháy kép, thụt lề và hướng dẫn thực hành G8.
-- [JLS Java SE 17 `3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.6): cú pháp delimiter, escape và xử lý whitespace.
-- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): tính năng được chuẩn hóa từ Java 15.
+Official documentation:
+- [Oracle Java 17 — Programmer's Guide to Text Blocks](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html): delimiters, escaping triple double quotes, indentation, and G8 guidelines.
+- [JLS Java SE 17 `3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-3.html#jls-3.10.6): delimiter syntax, escapes, and whitespace handling.
+- [OpenJDK JEP 378 — Text Blocks](https://openjdk.org/jeps/378): feature standardized in Java 15.

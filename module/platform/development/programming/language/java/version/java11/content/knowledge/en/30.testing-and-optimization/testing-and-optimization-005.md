@@ -1,18 +1,18 @@
-# WebSocket phân mảnh, backpressure và đóng kết nối (Java 11+)
+# WebSocket Fragmentation, Backpressure, and Closing Connections (Java 11+)
 
-**Chủ đề cha: Kiểm thử và tối ưu.** Client WebSocket của Java 11 (`java.net.http.WebSocket`) cho phép trao đổi dữ liệu hai chiều, lâu dài và bất đồng bộ. Các lỗi khó tái hiện thường xuất hiện khi message bị **phân mảnh**, ứng dụng nhận quá nhanh hoặc quên cấp **demand**, và kết nối không được **đóng đúng cách**. Một chương trình chạy tốt với echo server nhỏ vẫn có thể mất dữ liệu, tăng heap hoặc treo khi gặp message lớn, Ping xen giữa fragments, slow consumer hay peer ngắt mạng.
+**Parent topic: Testing and Optimization.** Java 11's WebSocket client (`java.net.http.WebSocket`) enables bidirectional, long-lived, asynchronous communication. Hard-to-reproduce bugs typically appear when messages are **fragmented**, when the application receives too fast or forgets to grant **demand**, and when connections are not **closed properly**. A program that works against a small echo server can still lose data, balloon heap usage, or hang when encountering large messages, Pings interleaved between fragments, slow consumers, or sudden peer disconnects.
 
-Bài này tập trung vào ba kỹ thuật **còn áp dụng trên các JDK hiện đại**: xử lý text/binary message phân mảnh bằng `last`; backpressure đầu vào qua `request(n)` và hàng đợi đầu ra có giới hạn; thực hiện close handshake với `sendClose/onClose`, timeout và `abort`. Mã dùng **Java 11+**, không yêu cầu thư viện WebSocket cũ/legacy. Có ví dụ tích hợp chạy trên localhost bằng JDK 11, kiểm tra fragmentation, Unicode, Ping, binary, close và một bộ test cases cho production.
+This lesson focuses on three techniques **still applicable on modern JDKs**: assembling fragmented text/binary messages using `last`; inbound backpressure via `request(n)` and bounded outbound queues; and performing the close handshake with `sendClose/onClose`, timeouts, and `abort`. The code uses **Java 11+**, requiring no legacy WebSocket libraries. It includes a localhost integration example built with JDK 11 that tests fragmentation, Unicode, Ping, binary, and close, along with a production test suite.
 
-## 1. Ba khái niệm: TCP bytes, WebSocket frame và message
+## 1. Three Concepts: TCP Bytes, WebSocket Frames, and Messages
 
-| Tầng | Ý nghĩa | Có tương ứng 1-1 với callback Java không? |
+| Layer | Meaning | 1-to-1 with Java Callbacks? |
 | --- | --- | --- |
-| TCP | Dòng bytes trên socket | Không |
-| WebSocket frame | Frame RFC 6455 chứa opcode, FIN, payload | Không bảo đảm |
-| WebSocket message | Logical text/binary message; có thể gồm nhiều frames | Có thể giao qua nhiều callbacks |
+| TCP | Byte stream on a socket | No |
+| WebSocket frame | RFC 6455 frame with opcode, FIN, payload | Not guaranteed |
+| WebSocket message | Logical text/binary message; may span multiple frames | May be delivered across multiple callbacks |
 
-Một **text message** có thể có nhiều wire frames:
+A **text message** can span multiple wire frames:
 
 ```text
 Logical text message: "Xin chào"
@@ -28,49 +28,49 @@ WebSocket.Listener
     onText(ws, ..., last=true)
     |
     v
-Application xử lý MỘT text message: "Xin chào"
+Application processes ONE text message: "Xin chào"
 ```
 
-**Sơ đồ minh họa semantics**, không cam kết số lần callback trùng đúng số wire frames. JDK có thể phân phối khác nhau; ứng dụng phải tôn trọng **`last=true` là cuối logical message**, không tự suy frame boundaries từ callback. Theo **RFC 6455 §5.4**, control frames (Ping, Pong, Close) **có thể chen giữa** data fragments; control frames **không phân mảnh** và payload tối đa 125 byte.
+**This diagram illustrates semantics**, without guaranteeing that callback count equals wire frame count. The JDK may split or coalesce differently; the application must treat **`last=true` as the end of the logical message**, rather than inferring frame boundaries from callbacks. Per **RFC 6455 §5.4**, control frames (Ping, Pong, Close) **may be injected between** data fragments; control frames are **never fragmented** and have at most 125 payload bytes.
 
-Một text message dài là **một** message dù nhận qua năm `onText` calls. Một Ping ở giữa **không** kết thúc text message. Khi ứng dụng cần parse JSON, không được đưa một fragment chưa hoàn chỉnh cho JSON parser rồi coi nó là message hoàn chỉnh, trừ khi parser thực sự hỗ trợ incremental parsing.
+A long text message is **one** message even if delivered across five `onText` calls. A Ping in the middle does **not** terminate a text message. When parsing JSON, never feed an incomplete fragment to a JSON parser as a complete message unless the parser explicitly supports incremental parsing.
 
-## 2. API của Java 11
+## 2. Java 11 APIs
 
-Các API nằm trong module `java.net.http`:
+The APIs live in module `java.net.http`:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `HttpClient.newWebSocketBuilder()` | Tạo WebSocket client builder |
-| `WebSocket.Builder.buildAsync(URI, Listener)` | Handshake và kết nối bất đồng bộ |
-| `WebSocket.sendText(data, last)` | Gửi text data và quyết định message đã kết thúc chưa |
-| `WebSocket.sendBinary(buffer, last)` | Gửi binary data với ByteBuffer |
-| `WebSocket.sendPing/sendPong` | Gửi control frames, tối đa 125 bytes |
-| `WebSocket.request(n)` | Cấp quyền cho n lần gọi receive callback |
-| `WebSocket.sendClose(status, reason)` | Bắt đầu graceful closing chiều gửi |
-| `WebSocket.abort()` | Đóng ngay cả chiều gửi/nhận |
-| `WebSocket.isInputClosed/isOutputClosed` | Đọc trạng thái hai chiều |
-| `WebSocket.Listener.onOpen` | Thông báo đã kết nối, nên cấp demand ban đầu |
-| `Listener.onText/onBinary` | Nhận text/binary, có thể phân mảnh |
-| `Listener.onPing/onPong` | Nhận control frames |
-| `Listener.onClose/onError` | Callback kết thúc nhận |
+| `HttpClient.newWebSocketBuilder()` | Creates a WebSocket client builder |
+| `WebSocket.Builder.buildAsync(URI, Listener)` | Asynchronous handshake and connection |
+| `WebSocket.sendText(data, last)` | Sends text data and marks whether the message is complete |
+| `WebSocket.sendBinary(buffer, last)` | Sends binary data via `ByteBuffer` |
+| `WebSocket.sendPing/sendPong` | Sends control frames, up to 125 bytes |
+| `WebSocket.request(n)` | Grants credit for `n` receive callback invocations |
+| `WebSocket.sendClose(status, reason)` | Initiates graceful closing of the outbound direction |
+| `WebSocket.abort()` | Immediately closes both send and receive directions |
+| `WebSocket.isInputClosed/isOutputClosed` | Reads bidirectional closure state |
+| `WebSocket.Listener.onOpen` | Notifies connection open; should grant initial demand |
+| `Listener.onText/onBinary` | Receives text/binary, possibly fragmented |
+| `Listener.onPing/onPong` | Receives control frames |
+| `Listener.onClose/onError` | Terminal receive callbacks |
 
-**Java 11 cung cấp WebSocket client chứ không cung cấp một WebSocket server hoàn chỉnh trong package này.** Test server ở mục 11 chỉ là server tối giản bằng socket để tạo wire frames có kiểm soát.
+**Java 11 provides a WebSocket client, not a full WebSocket server in this package.** The test server in Section 11 is merely a minimal raw-socket server for emitting controlled wire frames.
 
-### Gửi message phân mảnh
+### Sending a Fragmented Message
 
-Giả sử `WebSocket ws` đã được kết nối:
+Assuming `WebSocket ws` is connected:
 
 ```java
 ws.sendText("Xin ", false)
   .thenCompose(socket -> socket.sendText("chào", true));
 ```
 
-- `false`: text message **chưa hoàn tất**.
-- `true`: hoàn tất message.
-- `thenCompose` đợi future gửi phần đầu hoàn tất **trước khi** gửi phần sau.
+- `false`: text message is **not yet complete**.
+- `true`: completes the message.
+- `thenCompose` waits for the first send future to finish **before** sending the next part.
 
-Gửi binary:
+Sending binary:
 
 ```java
 ByteBuffer a = ByteBuffer.wrap(new byte[] {1, 2});
@@ -80,23 +80,23 @@ ws.sendBinary(a, false)
   .thenCompose(socket -> socket.sendBinary(b, true));
 ```
 
-Đây là hai đoạn **minh họa**, cần khai báo/import `WebSocket`/`ByteBuffer` và xử lý failed futures trong mã thực tế.
+These are two **illustrative snippets**, requiring `WebSocket`/`ByteBuffer` declarations/imports and failed-future handling in real code.
 
-**Không chen một binary message khi text message trước vẫn `last=false`.** Javadoc `WebSocket` mô tả một send data đang pending hoặc gửi loại data khác khi message trước chưa hoàn tất có thể khiến `CompletableFuture` hoàn tất exceptionally với `IllegalStateException`.
+**Do not interleave a binary message while a previous text message still has `last=false`.** The `WebSocket` Javadoc notes that a pending data send or sending a different data type before the previous message finishes can complete the `CompletableFuture` exceptionally with `IllegalStateException`.
 
-### Send future không phải xác nhận của remote
+### Send Future Is Not Remote Confirmation
 
-`sendText`/`sendBinary` trả `CompletableFuture<WebSocket>`. Future hoàn tất **bình thường** nghĩa thao tác gửi đã hoàn tất theo API; **không chứng minh** peer đã đọc, xử lý nghiệp vụ hoặc commit transaction. Nếu yêu cầu delivery/processing guarantee, thiết kế **application-level ACK** có sequence ID, timeout, retry và idempotency.
+`sendText`/`sendBinary` return `CompletableFuture<WebSocket>`. Normal completion means the send operation completed at the API level; **it does not prove** the peer has read it, executed business logic, or committed a transaction. If delivery/processing guarantees are needed, design an **application-level ACK** with sequence IDs, timeouts, retries, and idempotency.
 
-### Vòng đời dữ liệu gửi
+### Outbound Data Lifetime
 
-- **Text:** không thay đổi đối tượng `CharSequence` khi send future chưa hoàn tất. Nếu dùng `StringBuilder` khả biến, snapshot thành `String` trước khi gửi.
-- **Binary:** ByteBuffer gửi bytes từ `position` tới `limit`. Khi hoàn tất bình thường, buffer thường đã được tiêu thụ; **không sửa/access buffer khi send chưa xong**.
-- Dù gửi nhiều fragments, đừng giữ một collection vô hạn của payloads/futures trong heap.
+- **Text:** do not mutate the `CharSequence` object while the send future is incomplete. If using a mutable `StringBuilder`, snapshot it into a `String` before sending.
+- **Binary:** `ByteBuffer` sends bytes from `position` to `limit`. Upon normal completion, the buffer has typically been consumed; **never modify/access the buffer while the send is in flight**.
+- Even across many fragments, never retain an unbounded collection of payloads/futures in the heap.
 
-## 3. Nhận fragments: chú ý last và vòng đời buffer
+## 3. Receiving Fragments: Mind `last` and Buffer Lifetimes
 
-Hai callback quan trọng:
+Two key callbacks:
 
 ```java
 CompletionStage<?> onText(WebSocket ws,
@@ -108,53 +108,53 @@ CompletionStage<?> onBinary(WebSocket ws,
                             boolean last);
 ```
 
-**Đoạn này mô tả signatures**, không phải chương trình main.
+**These are signatures**, not a `main` program.
 
-Ví dụ:
+Example:
 
 ```text
 onText("ab", false)
 onText("cd", true)
-=> một message "abcd"
+=> one message "abcd"
 
 onBinary([1,2], false)
 onBinary([3,4], true)
-=> một message [1,2,3,4]
+=> one message [1,2,3,4]
 ```
 
-Cần giữ trạng thái assembling **riêng theo WebSocket connection** và reset khi `last=true`. Nếu một listener object được dùng cho nhiều WebSockets, callbacks từ **những WebSockets khác nhau** có thể xen kẽ/chạy đồng thời; không dùng chung một StringBuilder không đồng bộ để trộn messages.
+Keep assembly state **per WebSocket connection** and reset when `last=true`. If one listener instance serves multiple WebSockets, callbacks from **different WebSockets** can interleave or run concurrently; never share a single unsynchronized `StringBuilder` across connections.
 
-### Text và Unicode
+### Text and Unicode
 
-RFC 6455 cho phép một ký tự UTF-8 nhiều byte bị cắt giữa các wire frames. Client JDK đưa vào `onText` một `CharSequence` chứa dữ liệu UTF-16 hợp lệ. Không lấy một frame rồi tự decode như thể nó là một chuỗi UTF-8 hoàn chỉnh. Ứng dụng có thể copy fragment bằng `String part = data.toString();` rồi nối tới `last=true`.
+RFC 6455 allows a multi-byte UTF-8 character to be split across wire frames. The JDK client passes `onText` a `CharSequence` containing valid UTF-16 data. Never grab a fragment and manually decode it as if it were a standalone UTF-8 string. The application can copy fragments with `String part = data.toString();` and append until `last=true`.
 
-**`String.length()` đếm UTF-16 code units**, không phải byte UTF-8, code points hay số grapheme. Nếu protocol đặt giới hạn 1 MiB bytes, phải dùng byte budget tương ứng và tốt hơn là giới hạn ở tầng server/gateway trước khi dữ liệu bị copy vào heap.
+**`String.length()` counts UTF-16 code units**, not UTF-8 bytes, code points, or graphemes. If the protocol specifies a 1 MiB byte limit, enforce a corresponding byte budget—ideally at the server/gateway layer before data is copied into the heap.
 
-### Binary với position/limit
+### Binary with Position/Limit
 
-Một ByteBuffer không nhất thiết có backing array. Đây là cách copy hợp lệ:
+A `ByteBuffer` does not necessarily have a backing array. Here is a valid copy:
 
 ```java
 byte[] bytes = new byte[data.remaining()];
 data.get(bytes);
 ```
 
-Đoạn trên giả sử biến `ByteBuffer data` trong `onBinary`. Không gọi `data.array()` rồi tự cho rằng mảng bắt đầu ở offset 0; direct/read-only buffers có thể không có array.
+This assumes `ByteBuffer data` inside `onBinary`. Never call `data.array()` assuming the array starts at offset 0; direct or read-only buffers may lack an accessible array.
 
-**Quan trọng về vòng đời:** khi `onText/onBinary` trả `CompletionStage` đã hoàn tất, WebSocket được phép reclaim dữ liệu callback. Không giữ `CharSequence`/`ByteBuffer` do JDK cấp để đọc sau khi stage completed; copy hoặc hoàn tất xử lý **trước** khi stage kết thúc.
+**Crucial lifetime rule:** once the `CompletionStage` returned by `onText`/`onBinary` completes, `WebSocket` is free to reclaim the callback data. Do not store the JDK-provided `CharSequence`/`ByteBuffer` to read after the stage completes; copy or finish processing **before** completing the stage.
 
-## 4. request(n): demand tính theo callbacks, không phải messages
+## 4. `request(n)`: Demand Counts Callbacks, Not Messages
 
-Theo Javadoc Java 11:
+Per the Java 11 Javadoc:
 
-- Một WebSocket vừa tạo có **receive counter = 0**.
-- `request(n)` với `n > 0` cộng thêm credit.
-- Mỗi lần gọi **một** trong `onText`, `onBinary`, `onPing`, `onPong` hoặc `onClose` thì trừ một credit.
-- Khi counter = 0, WebSocket **không gọi receive callbacks tiếp**.
-- `onOpen` và `onError` **không** tiêu thụ credit.
-- `onClose` hoặc `onError` là terminal callback: về sau không có các callbacks khác của cùng WebSocket.
+- A newly opened `WebSocket` has a **receive counter = 0**.
+- `request(n)` with `n > 0` adds credit.
+- Each invocation of **one** of `onText`, `onBinary`, `onPing`, `onPong`, or `onClose` decrements the credit by one.
+- When the counter hits 0, `WebSocket` **stops invoking receive callbacks**.
+- `onOpen` and `onError` **do not** consume credit.
+- `onClose` or `onError` is terminal: no further callbacks will be fired for that `WebSocket`.
 
-Listener an toàn bắt đầu:
+Safe listener startup:
 
 ```java
 @Override
@@ -163,39 +163,39 @@ public void onOpen(WebSocket ws) {
 }
 ```
 
-**Nếu không override `onOpen`**, default implementation đã gọi `request(1)`. Nhưng nếu **override mà quên gọi request**, bạn thay thế hành vi mặc định và có thể không nhận được payload nào.
+**If you do not override `onOpen`**, the default implementation already calls `request(1)`. However, if you **override it and forget to call `request`**, you replace the default behavior and may never receive any payload.
 
-**`request(1)` cho phép một callback, không phải một message.** Một message nhiều fragments cần nhiều credits; Ping/Pong xen vào cũng tiêu thụ credit. `request(0)` hoặc giá trị âm ném `IllegalArgumentException`.
+**`request(1)` permits one callback, not one message.** A multi-fragment message needs multiple credits; interleaved Ping/Pong frames also consume credit. Calling `request(0)` or a negative value throws `IllegalArgumentException`.
 
-| Cấu hình | Hậu quả |
+| Configuration | Consequence |
 | --- | --- |
-| `request(1)` sau xử lý fragment | Dễ điều tiết một callback mỗi lần |
-| `request(100)` | Tối đa thêm 100 receive callbacks |
-| `request(Long.MAX_VALUE)` | Gần như vô hạn credit, không tạo backpressure hữu ích |
-| Không request sau fragment `last=false` | Có thể đứng yên vì chưa đủ credit để nhận phần tiếp |
-| Không request sau `onPing` | Có thể không nhận fragments tiếp theo |
-| Request ngay cả khi queue đã quá tải | Ứng dụng tự tạo backlog/memory pressure |
+| `request(1)` after processing fragment | Easily paces one callback at a time |
+| `request(100)` | Up to 100 additional receive callbacks |
+| `request(Long.MAX_VALUE)` | Virtually unbounded credit; provides no useful backpressure |
+| Not requesting after `last=false` fragment | Can stall because credit is exhausted before the rest arrives |
+| Not requesting after `onPing` | Can stop receiving subsequent fragments |
+| Requesting even when queue is overloaded | Application builds its own backlog/memory pressure |
 
-### Hai cơ chế độc lập: request và CompletionStage
+### Two Independent Mechanisms: `request` and `CompletionStage`
 
-`CompletionStage<?>` mà receive callback trả về **không tự tăng request counter**. Javadoc thậm chí nêu rõ có thể nhận thêm callbacks khi stage trước **chưa** completed, nếu counter vẫn còn dương. Stage được dùng để báo **khi nào buffer/data có thể reclaim**, không làm nhiệm vụ cấp demand.
+The `CompletionStage<?>` returned by a receive callback **does not increment the request counter**. The Javadoc explicitly notes that additional callbacks may arrive even while a prior stage is **not yet** completed, if positive credit remains. The stage signals **when callback buffers/data may be reclaimed**, not demand replenishment.
 
 ```text
-request(1)          => permit cho 1 callback nhận
-returned stage      => báo lúc data/buffer callback được release
+request(1)          => permit for 1 receive callback
+returned stage      => signals when callback data/buffer can be released
 
-Thực hiện backpressure:
-    Nhận callback -> copy/process -> khi xử lý xong
-                    -> request(1) cho callback tiếp theo
+Implementing backpressure:
+    Receive callback -> copy/process -> when processing finishes
+                    -> request(1) for the next callback
 ```
 
-Nếu muốn **một** callback xử lý tại một thời điểm, đừng cấp nhiều credits từ trước. Với async processing, cấp demand mới ở completion của công việc, không chỉ ở lúc enqueue vào hàng đợi vô hạn.
+If you want **one** callback processed at a time, do not grant excess credits upfront. With async processing, issue new demand upon task completion, not merely upon enqueueing into an unbounded queue.
 
-## 5. Listener giới hạn số bytes/message
+## 5. Listener Bounding Bytes/Messages
 
-Ví dụ sau là **class độc lập có thể biên dịch**, nhưng không phải ứng dụng main tự kết nối. Nó ghép text/binary với giới hạn, xử lý đồng bộ nhỏ và cấp demand tuần tự.
+The following example is a **standalone compilable class**, not a `main` application that connects on its own. It assembles text/binary with limits, performs small synchronous processing, and issues demand sequentially.
 
-### Tệp `BoundedListener.java`
+### File `BoundedListener.java`
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -260,7 +260,7 @@ public final class BoundedListener
     @Override
     public CompletionStage<?> onPing(
             WebSocket ws, ByteBuffer ping) {
-        // JDK tự đáp Pong nhưng callback vẫn tiêu thụ credit.
+        // JDK replies with Pong automatically, yet callback still consumes credit.
         ws.request(1);
         return CompletableFuture.completedFuture(null);
     }
@@ -274,17 +274,17 @@ public final class BoundedListener
 }
 ```
 
-Biên dịch bằng:
+Compile with:
 
 ```bash
 javac --release 11 -encoding UTF-8 BoundedListener.java
 ```
 
-**Giới hạn:** ví dụ tính text theo **UTF-16 units**, không phải UTF-8 bytes. Phần đầu tiên do JDK giao vẫn có thể rất lớn; ứng dụng cũng phải giới hạn inbound size ở server/proxy và trên transport. Khi message bị chia vô hạn fragments nhưng không bao giờ `last=true`, code không tăng buffer vượt giới hạn, nhưng cần thêm **timeout và connection quota** để không giữ partial state mãi.
+**Limitation:** this example counts text in **UTF-16 units**, not UTF-8 bytes. Even a single first fragment delivered by the JDK can be large; the application must also enforce inbound size limits on the server/proxy and transport. If a peer streams endless fragments without ever setting `last=true`, the buffer will not exceed the cap, yet **timeouts and connection quotas** are still needed to avoid holding partial state indefinitely.
 
-### Khi cần xử lý bất đồng bộ
+### When Asynchronous Processing Is Needed
 
-Một pattern minh họa (giả sử `processChunkAsync(copy, last)` xử lý có hạn mức và trả `CompletionStage<Void>`):
+An illustrative pattern (assuming `processChunkAsync(copy, last)` performs bounded work and returns `CompletionStage<Void>`):
 
 ```java
 @Override
@@ -307,11 +307,11 @@ public CompletionStage<?> onBinary(
 }
 ```
 
-Đây là đoạn **minh họa**, không phải chương trình đầy đủ. Khi chỉ có một credit, JVM sẽ không gọi receive callback tiếp cho đến khi công việc hoàn thành và `request(1)` được phát. Vẫn cần **bounded executor/queue**, timeout và error cleanup; hoàn tất stage mà không cấp credit mới có thể làm hệ thống ngừng nhận.
+This is an **illustrative snippet**, not a complete program. With only one credit, the JVM will not invoke the next receive callback until the work completes and `request(1)` is called. A **bounded executor/queue**, timeouts, and error cleanup are still required; completing the stage without issuing new credit stalls receiving.
 
-## 6. Backpressure chiều gửi: không để producer làm phình queue
+## 6. Outbound Backpressure: Do Not Let Producers Bloat the Queue
 
-Các send methods như `sendText` và `sendBinary` trả `CompletableFuture<WebSocket>`. Nếu gửi thêm data trong lúc data send trước còn pending, hoặc đổi loại message khi fragment chưa hoàn tất, API có thể trả future hoàn tất **exceptionally** với `IllegalStateException`. Phải **tuần tự hóa các thao tác gửi data** cho một WebSocket.
+Send methods like `sendText` and `sendBinary` return `CompletableFuture<WebSocket>`. Sending more data while a previous data send is still pending, or switching message types mid-fragment, can complete the future **exceptionally** with `IllegalStateException`. You must **serialize data send operations** per WebSocket.
 
 ```java
 CompletableFuture<WebSocket> chain =
@@ -322,17 +322,17 @@ chain = chain.thenCompose(
         socket -> socket.sendText("two", true));
 ```
 
-Đoạn trên minh họa cho biến `WebSocket ws` đã kết nối. **Không** tiếp tục tạo hàng triệu mắt xích future bằng cách append vô hạn, vì queue/closures/payload có thể tăng memory dù send operations được serialize.
+This illustrates chaining for a connected `WebSocket ws`. **Never** keep chaining millions of future links indefinitely, because the queue, closures, and payloads can exhaust memory even though sends are serialized.
 
-Một thiết kế production gồm:
+A production design includes:
 
-1. **Bounded outbound queue** theo số messages **và số bytes**.
-2. **Một sender consumer** cho mỗi kết nối (hoặc scheduler đảm bảo serial gửi), chỉ gửi tiếp khi future trước hoàn tất.
-3. **Deadline** cho send future và ACK nghiệp vụ nếu cần.
-4. Chính sách khi queue đầy: phản hồi overload cho producer, loại dữ liệu có thể thay thế, drop có thống kê, hoặc close kết nối theo protocol.
-5. Dừng sender, fail pending promises, giải phóng buffers khi socket terminal.
+1. **Bounded outbound queue** by message count **and byte count**.
+2. **One sender consumer** per connection (or a scheduler guaranteeing serial sends), sending the next item only after the previous future completes.
+3. **Deadlines** for send futures and business ACKs if required.
+4. Policy when the queue is full: signal overload to the producer, drop replaceable data, drop with metrics, or close the connection per protocol.
+5. Stop the sender, fail pending promises, and release buffers when the socket hits a terminal state.
 
-Ví dụ kiểm soát số messages:
+Example bounding message count:
 
 ```java
 ArrayBlockingQueue<String> queue =
@@ -344,27 +344,27 @@ if (!queue.offer("event-42")) {
 }
 ```
 
-Đây chỉ là **đoạn minh họa queue**, chưa phải sender loop; cần import `java.util.concurrent.ArrayBlockingQueue`. Một thread dành cho send có thể `take()` rồi `ws.sendText(item, true).join()` tuần tự (có xử lý lỗi/stop), nhưng **không chặn callback của WebSocket** bằng `join()`.
+This is only a **queue snippet**, not a full sender loop; it requires importing `java.util.concurrent.ArrayBlockingQueue`. A dedicated sender thread can call `take()` and then `ws.sendText(item, true).join()` sequentially (with error/stop handling), **never blocking WebSocket callbacks** with `join()`.
 
-## 7. Ping/Pong giữa fragments
+## 7. Ping/Pong Between Fragments
 
-Theo RFC 6455, Ping (opcode 9), Pong (10) và Close (8) là **control frames**, có thể xen giữa data fragments. Ping/Pong payload tối đa **125 bytes**. JDK WebSocket tự đáp **Pong** khi nhận Ping.
+Per RFC 6455, Ping (opcode 9), Pong (10), and Close (8) are **control frames** that can appear between data fragments. Ping/Pong payloads are at most **125 bytes**. The JDK WebSocket automatically replies with **Pong** upon receiving a Ping.
 
 ```java
 ws.sendPing(ByteBuffer.wrap(new byte[] {1, 2, 3}));
 ```
 
-Đây là đoạn minh họa, cần biến `WebSocket ws` và import `ByteBuffer`.
+This is an illustrative snippet requiring `WebSocket ws` and importing `ByteBuffer`.
 
-- `onPing/onPong` tiêu thụ demand nếu được gọi. Khi override, đừng quên request tiếp.
-- Gặp Ping **không** reset message assembler.
-- `sendPing` future hoàn tất khi thao tác **gửi** thành công, **không** có nghĩa Pong đã về.
-- Ping/Pong giúp giám sát link nhưng **không thay thế application ACK**.
-- Khi đo RTT, dùng nonce hoặc correlation thích hợp, timeout và metric phân phối; tránh nhầm các Pong không chủ động.
+- `onPing/onPong` consume demand when called. When overriding them, do not forget to request again.
+- Receiving a Ping does **not** reset the message assembler.
+- The `sendPing` future completes when the **send** operation finishes, **not** when the Pong returns.
+- Ping/Pong help monitor link liveness but **do not replace application ACKs**.
+- When measuring RTT, use a nonce or proper correlation, timeouts, and distribution metrics; avoid confusing unsolicited Pongs.
 
-## 8. Đóng kết nối: gửi Close không đồng nghĩa đóng cả hai chiều
+## 8. Closing Connections: Sending Close Does Not Close Both Directions
 
-`WebSocket` có input/output độc lập:
+`WebSocket` has independent input and output halves:
 
 ```text
 OPEN (input + output)
@@ -373,26 +373,26 @@ OPEN (input + output)
      v
 OUTPUT CLOSED, INPUT MAY STILL BE OPEN
      |
-     | nhận Close từ peer
+     | receive Close from peer
      v
 onClose(ws, status, reason)
      |
      v
 INPUT CLOSED, connection shutdown completes
 
-Bất kỳ lúc nào cần fail-fast:
-     abort() -> đóng ngay input + output
+Whenever fail-fast is needed:
+     abort() -> immediately closes input + output
 ```
 
-`sendClose(code, reason)` bắt đầu gửi Close để đóng **output**. Khi future gửi Close hoàn tất, **không giả định input đã đóng**: Javadoc nêu input còn mở cho tới khi nhận Close từ peer, `abort` hoặc lỗi.
+`sendClose(code, reason)` initiates sending Close to close **output**. When the `sendClose` future completes, **do not assume input is closed**: the Javadoc states input remains open until Close arrives from the peer, `abort` is called, or an error occurs.
 
-`onClose` xảy ra khi nhận Close; đây là callback **cuối cùng** trên nhánh nhận. WebSocket JDK xử lý reciprocal Close tự động theo protocol. Callback `onClose` trả `CompletionStage<?>` để quyết định khi output còn mở có thể đóng; **đừng trả stage không bao giờ complete** vì sẽ ngăn phản hồi close.
+`onClose` fires when Close is received; it is the **final** callback on the receive side. The JDK WebSocket automatically handles sending the reciprocal Close per protocol. `onClose` returns a `CompletionStage<?>` controlling when an still-open output may close; **never return a stage that never completes**, as that stalls the close response.
 
-`onError` là terminal error callback; khi nó bắt đầu, input và output đã đóng. Không coi một lỗi network là một graceful close 1000.
+`onError` is the terminal error callback; when it begins, both input and output are already closed. Do not treat a network error as a graceful 1000 close.
 
-### Graceful close có timeout
+### Graceful Close with Timeout
 
-Giả sử `ws` đã kết nối và listener có future `peerClosed` được complete trong `onClose`:
+Assuming `ws` is connected and the listener completes `peerClosed` inside `onClose`:
 
 ```java
 try {
@@ -405,25 +405,25 @@ try {
 }
 ```
 
-Đây là đoạn **minh họa**, cần xử lý `InterruptedException`/`ExecutionException`, import `TimeUnit/TimeoutException` và định nghĩa future `peerClosed`. Nếu peer không hợp tác thì deadline phải dẫn đến cleanup, không giữ socket mãi. `abort()` là **abrupt close**, không giống close handshake.
+This is an **illustrative snippet**, requiring `InterruptedException`/`ExecutionException` handling, `TimeUnit/TimeoutException` imports, and defining `peerClosed`. If the peer is uncooperative, the deadline must trigger cleanup rather than holding the socket forever. `abort()` is an **abrupt close**, not a close handshake.
 
-### Các close codes và giới hạn Java 11
+### Close Codes and Java 11 Restrictions
 
-| Mã | Ý nghĩa | Ghi chú |
+| Code | Meaning | Note |
 | --- | --- | --- |
-| **1000** | Normal closure | `WebSocket.NORMAL_CLOSURE`, dùng phổ biến |
-| **1001** | Going away | Có thể dùng tùy ngữ cảnh |
-| **1002** | Protocol error | RFC định nghĩa, nhưng Java 11 `sendClose` **không cho gửi** |
-| **1005** | Không có status được gửi | Sentinel, **không** gửi trên wire |
-| **1006** | Abnormal closure | Sentinel, **không** gửi trên wire |
-| **1008** | Policy violation | Java 11 cho gửi; chỉ dùng đúng ngữ nghĩa |
-| **1009** | Message too big | RFC định nghĩa, nhưng Java 11 `sendClose` **không cho gửi** |
-| **1015** | TLS failure | Sentinel, không gửi |
-| **4000–4999** | Private application codes | Có thể dùng theo protocol riêng |
+| **1000** | Normal closure | `WebSocket.NORMAL_CLOSURE`, commonly used |
+| **1001** | Going away | Usable depending on context |
+| **1002** | Protocol error | Defined by RFC, but Java 11 `sendClose` **forbids sending it** |
+| **1005** | No status received | Sentinel, **never** sent on the wire |
+| **1006** | Abnormal closure | Sentinel, **never** sent on the wire |
+| **1008** | Policy violation | Allowed in Java 11; use only with proper semantics |
+| **1009** | Message too big | Defined by RFC, but Java 11 `sendClose` **forbids sending it** |
+| **1015** | TLS failure | Sentinel, never sent |
+| **4000–4999** | Private application codes | Available for custom protocols |
 
-**Điểm rất dễ sai:** Javadoc Java 11 quy định `sendClose` nhận code từ 1000 đến 4999 nhưng **cấm** các mã **1002, 1003, 1006, 1007, 1009, 1010, 1012, 1013 và 1015**. Vì thế không truyền 1009 từ client Java11 dù RFC khuyến nghị 1009 cho quá tải message. Có thể chọn `abort()` hoặc một close code ứng dụng **được API cho phép và có ý nghĩa đúng**; không gán sai status cho lỗi chỉ để tránh exception.
+**Common pitfall:** the Java 11 Javadoc specifies that `sendClose` accepts codes 1000 to 4999 yet **forbids** **1002, 1003, 1006, 1007, 1009, 1010, 1012, 1013, and 1015**. Therefore do not pass 1009 from a Java 11 client even though RFC recommends 1009 for oversized messages. Choose `abort()` or an application close code **permitted by the API with accurate semantics**; never assign a misleading status just to dodge an exception.
 
-**Close reason** là chuỗi có biểu diễn **UTF-8 tối đa 123 bytes**, không phải 123 ký tự Java. Kiểm tra:
+**Close reason** is a string whose **UTF-8 representation is at most 123 bytes**, not 123 Java characters. Validate:
 
 ```java
 if (reason.getBytes(StandardCharsets.UTF_8).length > 123) {
@@ -431,25 +431,25 @@ if (reason.getBytes(StandardCharsets.UTF_8).length > 123) {
 }
 ```
 
-Đây là đoạn minh họa với biến `String reason` và import `StandardCharsets`. Nếu code/reason không hợp lệ, `sendClose` có thể trả future hoàn tất exceptionally với `IllegalArgumentException`.
+This snippet assumes `String reason` and `StandardCharsets`. If the code or reason is invalid, `sendClose` can return a future completed exceptionally with `IllegalArgumentException`.
 
-## 9. Test tích hợp cục bộ: client Java 11, fragmented server
+## 9. Local Integration Test: Java 11 Client, Fragmented Server
 
-Để kiểm tra **thực tế** mà không phụ thuộc echo WebSocket public, dùng một test có server TCP loopback chỉ phục vụ mục đích thử nghiệm.
+To test **realistically** without relying on public WebSocket echo servers, use a test with a loopback TCP server solely for testing.
 
-Test xác minh:
+The test verifies:
 
-- Handshake HTTP Upgrade tới WebSocket.
-- Client dùng `sendText("CLI", false)` và `sendText("ENT", true)` để phát **một** logical message `CLIENT`.
-- Server trả một message text `Xin chào` trong **hai wire fragments**, tách ngay giữa hai bytes của Unicode `à`.
-- Server chèn một **Ping** giữa hai fragments.
-- Server gửi một binary message qua hai fragments.
-- Server gửi Close 1000; client nhận `onClose` và gửi reciprocal Close.
-- Listener quản lý receive demand một callback mỗi lượt, không phụ thuộc số lượng `onText`/`onBinary` do JDK phân phối.
+- HTTP Upgrade handshake to WebSocket.
+- Client calls `sendText("CLI", false)` and `sendText("ENT", true)` to send **one** logical message `CLIENT`.
+- Server returns text message `Xin chào` across **two wire fragments**, split right between the two UTF-8 bytes of `à`.
+- Server injects a **Ping** between the two fragments.
+- Server sends a binary message across two fragments.
+- Server sends Close 1000; client receives `onClose` and sends the reciprocal Close.
+- Listener manages receive demand one callback at a time, independent of how many `onText`/`onBinary` calls the JDK dispatches.
 
-**Cảnh báo:** server này chỉ thực hiện một phần nhỏ RFC 6455, giới hạn frame size và không có auth/TLS/extensions/cơ chế chống abuse đầy đủ. Chỉ bind **127.0.0.1** trong bài học, **không** dùng làm server production.
+**Warning:** this server implements only a small subset of RFC 6455, limits frame size, and has no auth/TLS/extensions/abuse protection. Bind only to **127.0.0.1** in this lesson; **never** use it as a production server.
 
-### Tệp hoàn chỉnh: `WebSocketFragmentLab.java`
+### Complete File: `WebSocketFragmentLab.java`
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -825,14 +825,14 @@ public final class WebSocketFragmentLab {
 }
 ```
 
-### Lệnh chạy
+### Run Commands
 
 ```bash
 javac --release 11 -encoding UTF-8 WebSocketFragmentLab.java
 java WebSocketFragmentLab
 ```
 
-Stdout mong đợi trên JDK 11+ có quyền loopback networking:
+Expected stdout on JDK 11+ with loopback networking permitted:
 
 ```text
 text: Xin chào
@@ -842,160 +842,160 @@ close code: 1000
 PASS: fragmentation, demand, close
 ```
 
-**Lý do test có giá trị:**
+**Why this test is valuable:**
 
-1. Server bind **127.0.0.1 và ephemeral port**, tránh phụ thuộc Internet/port cố định.
-2. Handshake tính `Sec-WebSocket-Accept` theo RFC 6455 và upgrade HTTP 101.
-3. Server kiểm tra **client frames được mask** theo RFC, ghép data thành `CLIENT` dù client gửi nhiều parts.
-4. Server cố tình chia bytes Unicode `à` và gửi Ping giữa fragments. Listener vẫn ghép text thành `Xin chào`.
-5. Binary message chia hai phần và được ghép chính xác.
-6. Server gửi Close 1000, xác nhận client trả Close.
-7. Mọi callback đã dùng `request(1)` để tránh đứng yên vì hết demand.
-8. Test assert **toàn message** chứ không khẳng định số lần `onText` hoặc `onBinary` cố định.
+1. Server binds **127.0.0.1 and an ephemeral port**, avoiding Internet or fixed-port dependencies.
+2. Handshake computes `Sec-WebSocket-Accept` per RFC 6455 and upgrades HTTP 101.
+3. Server verifies **client frames are masked** per RFC, assembling `CLIENT` even though the client sent multiple parts.
+4. Server deliberately splits the UTF-8 bytes of `à` and injects a Ping between fragments. The listener still assembles `Xin chào`.
+5. Binary message is split across two parts and reassembled accurately.
+6. Server sends Close 1000, verifying the client returns Close.
+7. Every callback calls `request(1)` to avoid stalling from exhausted demand.
+8. The test asserts **entire messages** rather than asserting a fixed count of `onText` or `onBinary` calls.
 
-Nếu môi trường sandbox không cho mở loopback socket hoặc không có module `java.net.http`, test có thể không chạy vì cấu hình runtime; không tự diễn giải là API không tồn tại. Server giả lập này **không phải** server WebSocket production; nó cố tình hỗ trợ small frames và một quy trình test duy nhất.
+If a sandbox environment forbids opening loopback sockets or lacks module `java.net.http`, the test may fail to run due to runtime configuration; do not misinterpret that as the API not existing. This mock server is **not** a production WebSocket server; it intentionally supports only small frames and a single test flow.
 
-## 10. Negative tests: kiểm thử sai lệch và lỗi
+## 10. Negative Tests: Testing Faults and Errors
 
-| Kịch bản | Cách gây lỗi | Kết quả mong đợi |
+| Scenario | How to Trigger | Expected Result |
 | --- | --- | --- |
-| Nhận message nhiều fragments | Server gửi `FIN=false,false,true` | Ứng dụng xử lý đúng **một** logical message |
-| Unicode bị cắt giữa frames | UTF-8 split như trong lab | Ghép và decode đúng, không mất ký tự |
-| Ping xen giữa data | Ping trước continuation | Không reset assembler; demand vẫn tiến |
-| Binary buffer có offset | Dùng `position/limit` khác 0 | Không đọc nhầm bytes bên ngoài |
-| Listener override onOpen không request | Bỏ `request(1)` | Không nhận receive callback như kỳ vọng |
-| Fragment nhận xong không request | Demand về 0 | Receiver không nhận phần kế |
-| `request(0)` | Gọi trực tiếp | `IllegalArgumentException` |
-| Async handler xử lý chậm | Delay processor | Không cấp thêm demand khi đang overload |
-| Message vô hạn fragments | Peer không bao giờ gửi `last=true` | Giới hạn bytes/thời gian, kết thúc an toàn |
-| Outbound queue đầy | Producer > network rate | Thực thi overload policy, không OOM |
-| Data sends chồng nhau | Gửi khi data send còn pending | Handle failed future/serialize |
-| Chèn binary vào text chưa last | Vi phạm loại message | Send lỗi theo API |
-| Ping >125 bytes | Payload quá lớn | `IllegalArgumentException` |
-| Reason >123 UTF-8 bytes | Reason Unicode dài | `IllegalArgumentException` |
-| Gửi close code 1006 hoặc 1009 | Code không được Java11 phép | `IllegalArgumentException` |
-| Server Close 1000 | Peer gửi Close hợp lệ | `onClose(1000,...)`, cleanup |
-| Peer đóng TCP không gửi Close | RST/EOF/network break | Error/abnormal close, không giả normal |
-| Client sendClose nhưng peer im lặng | Không nhận Close reply | Timeout, `abort()` |
-| Listener dùng chung nhiều sockets | Fragments của 2 connections | State phải theo connection |
-| Handshake thất bại | Server trả HTTP 403/không upgrade | `buildAsync` hoàn tất exceptionally |
-| Connection idle lâu | Proxy idle timeout | Heartbeat/timeout có kiểm soát |
+| Multi-fragment message | Server sends `FIN=false,false,true` | Application processes exactly **one** logical message |
+| Unicode split across frames | UTF-8 split as in lab | Reassembled and decoded accurately without losing characters |
+| Ping interleaved in data | Ping before continuation | Assembler not reset; demand keeps progressing |
+| Binary buffer with offset | Non-zero `position/limit` | Does not read out-of-range bytes |
+| Listener overrides `onOpen` without `request` | Omit `request(1)` | Receive callbacks do not arrive as expected |
+| Fragment received without requesting | Demand drops to 0 | Receiver stops receiving next part |
+| `request(0)` | Direct call | `IllegalArgumentException` |
+| Slow async handler | Delay processor | Does not issue more demand while overloaded |
+| Infinite-fragment message | Peer never sends `last=true` | Byte/time limits enforced, safely terminated |
+| Outbound queue full | Producer > network rate | Overload policy enforced, no OOM |
+| Concurrent data sends | Send while data send is pending | Handle failed future / serialize |
+| Interleave binary into incomplete text | Violates message framing | Send fails per API |
+| Ping >125 bytes | Oversized payload | `IllegalArgumentException` |
+| Reason >123 UTF-8 bytes | Long Unicode reason | `IllegalArgumentException` |
+| Sending close code 1006 or 1009 | Disallowed in Java 11 | `IllegalArgumentException` |
+| Server Close 1000 | Peer sends valid Close | `onClose(1000,...)`, cleanup |
+| Peer drops TCP without Close | RST/EOF/network break | Error/abnormal close, never fake normal |
+| Client `sendClose` while peer stays silent | No Close reply received | Timeout, `abort()` |
+| One listener shared across sockets | Fragments from 2 connections | State isolated per WebSocket |
+| Handshake fails | Server returns HTTP 403/no upgrade | `buildAsync` completes exceptionally |
+| Long-idle connection | Proxy idle timeout | Controlled heartbeat/timeout |
 
-Những test này cần cả **unit tests** cho assembler/budget và **integration tests** với server mock có điều khiển frames, ngoài ra cần thử với TLS/proxy/server production ở môi trường staging.
+These tests require both **unit tests** for the assembler/budgets and **integration tests** with a mock server controlling frames, plus staging tests with TLS/proxies/production servers.
 
-## 11. Đo hiệu năng và tối ưu
+## 11. Performance Measurement and Optimization
 
-Với ứng dụng chat, push notifications hoặc telemetry, các metrics hữu ích:
+For chat, push notifications, or telemetry apps, useful metrics include:
 
 - **Connections:** active, openings/s, close handshakes/s, abnormal closes, time to close.
 - **Inbound/outbound:** messages/s, bytes/s, message-size p50/p95/p99/max, fragmentation count.
-- **Flow control:** outstanding receive demand, số lần thiếu credit, callback processing latency.
-- **Queues:** messages/bytes queued, high-water mark, rejected/expired, số send futures pending.
-- **Health:** Ping/Pong correlation RTT, idle timeout, reconnect rate và backoff.
-- **Runtime:** CPU usage, heap/direct memory, GC pauses, thread count và open file descriptors.
-- **Error budget:** handshake failure, protocol rejection, timeout, close code, TLS/network errors.
+- **Flow control:** outstanding receive demand, credit-starvation counts, callback processing latency.
+- **Queues:** queued messages/bytes, high-water mark, rejected/expired counts, pending send futures.
+- **Health:** Ping/Pong correlation RTT, idle timeouts, reconnect rate, and backoff.
+- **Runtime:** CPU usage, heap/direct memory, GC pauses, thread count, and open file descriptors.
+- **Error budget:** handshake failures, protocol rejections, timeouts, close codes, TLS/network errors.
 
-### Sự khác nhau giữa chậm do GC và chậm do backpressure
+### Distinguishing GC Slowdowns from Backpressure Slowdowns
 
-Nếu response/stream chậm:
+If responses/streams slow down:
 
 ```text
-Receive callback không chạy?
-    +-- counter = 0? quên request?
-    +-- handler async bị treo?
-    +-- remote không gửi hoặc mạng có vấn đề?
+Receive callbacks stopped running?
+    +-- counter = 0? forgot request?
+    +-- async handler hung?
+    +-- remote stopped sending or network issue?
 
-Memory tăng?
-    +-- partial message không có last?
-    +-- queue output không có giới hạn?
-    +-- giữ lại ByteBuffer/CharSequence sau stage?
-    +-- sockets/pending promises không cleanup?
+Memory growing?
+    +-- partial message never saw last?
+    +-- unbounded outbound queue?
+    +-- retaining ByteBuffer/CharSequence after stage?
+    +-- unclosed sockets/pending promises?
 
-Send future chậm?
-    +-- peer chậm đọc, TCP buffers đầy?
-    +-- outbound queue quá lớn?
+Send future slow?
+    +-- slow peer reading, TCP buffers full?
+    +-- outbound queue too deep?
     +-- CPU quota/GC/scheduling?
 ```
 
-**Đừng chỉ tăng `request(Long.MAX_VALUE)` để “sửa” throughput.** Nó có thể đẩy backlog từ TCP/library sang application heap. Cần giới hạn byte budgets, giảm allocations, gộp các application messages nhỏ khi protocol cho phép, và cân bằng throughput với p99 latency.
+**Never just bump `request(Long.MAX_VALUE)` to "fix" throughput.** That can shift backlog from TCP/library buffers into the application heap. Enforce byte budgets, reduce allocations, coalesce small application messages when the protocol allows, and balance throughput against p99 latency.
 
-### Quy trình benchmark
+### Benchmarking Workflow
 
-1. Warm up, dùng workload đại diện: nhiều connections, cả message nhỏ/lớn và binary/text.
-2. Kiểm thử slow consumers và producers, áp cả byte cap và queue cap.
-3. Tiêm Ping/Close xen giữa frames, TCP reset, handshake failure và timeout.
-4. Giữ nguyên JDK/vendor, server, proxy, CPU quota, memory limit giữa các lần.
-5. Đo throughput, p95/p99, heap, CPU, GC, FDs và queue high-water marks.
-6. Chạy dài để phát hiện partial-message retention và socket leak.
-7. Không lấy một vòng echo localhost làm kết luận production throughput.
-8. Roll out có canary, metrics và rollback plan khi thay fragment sizing hoặc concurrency.
+1. Warm up using representative workloads: multiple connections, small/large messages, binary and text.
+2. Test slow consumers and producers, enforcing both byte caps and queue caps.
+3. Inject Pings/Closes mid-frame, TCP resets, handshake failures, and timeouts.
+4. Keep JDK/vendor, server, proxy, CPU quota, and memory limits identical across runs.
+5. Measure throughput, p95/p99, heap, CPU, GC, FDs, and queue high-water marks.
+6. Run soak tests to catch partial-message retention and socket leaks.
+7. Never treat a single localhost echo loop as production throughput proof.
+8. Roll out with canaries, metrics, and a rollback plan when tuning fragment sizing or concurrency.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Tác hại | Cách đúng |
+| Mistake | Harm | Right Way |
 | --- | --- | --- |
-| Xem từng onText là một message | JSON/message bị cắt | Ghép đến `last=true` |
-| Ghép dữ liệu không có byte cap | Peer gửi lâu gây tăng heap | Giới hạn message/connection |
-| Quên request khi override onOpen | Receiver đứng | Cấp demand khởi tạo |
-| Quên request sau onPing | Dừng nhận phần message tiếp | Cấp credit sau control frame |
-| Hiểu CompletionStage là request | Receiver không hoạt động như dự đoán | Phân biệt lifetime với demand |
-| Lưu ByteBuffer sau khi stage completed | Dữ liệu bị reuse/không an toàn | Copy trước khi stage hoàn tất |
-| Dùng buffer.array() bất kể position | Sai payload | Copy `remaining()` |
-| Gửi text/binary đồng thời | Pending send lỗi | Single writer hoặc future chain |
-| Hàng đợi output vô hạn | OOM/p99 tăng | Bounded queue |
-| Send future = ACK bên nhận | Mất/nhân đôi nghiệp vụ khi retry | Application ACK + idempotency |
-| Dùng 1009 với Java11 sendClose | API từ chối | Tôn trọng danh sách code Java11 |
-| Đo reason bằng Java char count | Vượt 123 UTF-8 bytes | Kiểm tra UTF-8 byte count |
-| sendClose xong coi socket đã chết | Input còn mở | Đợi onClose + timeout |
-| onClose trả stage không hoàn tất | Reciprocal close bị trì hoãn | Hoàn tất stage/timeout |
-| abort thay thế graceful close | Mất cơ hội close handshake | Chọn theo tình huống |
-| Ping gửi xong cho rằng peer khỏe | Future chỉ hoàn tất send | Quan sát Pong và timeout |
-| Một listener nhiều connection dùng state chung | Trộn fragments | State tách theo WebSocket |
-| Test chỉ một echo endpoint | Bỏ sót lỗi phân mảnh/overload | Inject protocol fault cases |
+| Treating each `onText` as a complete message | JSON/messages get truncated | Assemble until `last=true` |
+| Assembling data without a byte cap | Long peer stream balloons heap | Cap per message and per connection |
+| Forgetting `request` when overriding `onOpen` | Receiver stalls | Issue initial demand |
+| Forgetting `request` after `onPing` | Stops receiving rest of message | Replenish credit after control frames |
+| Assuming `CompletionStage` equals `request` | Receiver behaves unexpectedly | Separate lifetime from demand |
+| Retaining `ByteBuffer` after stage completion | Buffer reused/unsafe | Copy before stage completes |
+| Calling `buffer.array()` ignoring position | Corrupted payload | Copy `remaining()` |
+| Sending text/binary concurrently | Pending send error | Single writer or future chain |
+| Unbounded outbound queue | OOM / p99 spikes | Bounded queue |
+| Treating send future as remote ACK | Lost/duplicated ops on retry | Application ACK + idempotency |
+| Passing 1009 to Java 11 `sendClose` | Rejected by API | Respect Java 11's permitted code list |
+| Measuring reason by Java char count | Exceeds 123 UTF-8 bytes | Check UTF-8 byte length |
+| Assuming `sendClose` kills the socket | Input stays open | Wait for `onClose` + timeout |
+| Returning a non-completing stage from `onClose` | Delays reciprocal close | Complete stage / enforce timeout |
+| Using `abort` instead of graceful close | Skips close handshake | Pick per situation |
+| Assuming `sendPing` completion means peer is healthy | Future only confirms send | Track Pong and timeout |
+| One listener sharing state across connections | Interleaved fragments | Isolate state per `WebSocket` |
+| Testing only against an echo endpoint | Misses fragmentation/overload bugs | Inject protocol fault cases |
 
-## 13. Checklist và câu hỏi tự luyện
+## 13. Checklist and Practice Questions
 
 **Checklist:**
 
-- [ ] Đúng Java 11 `java.net.http.WebSocket`, không dựa API legacy.
-- [ ] Phân biệt frame, message, callback; dùng `last`.
-- [ ] Ghép text/binary có cap; Unicode/UTF-8 chính xác.
-- [ ] `onOpen` cấp receive demand; mọi receive callback cần chính sách request tiếp.
-- [ ] `CompletionStage` chỉ liên quan lifetime data, không cộng credit.
-- [ ] Không chặn listener bằng I/O/CPU nặng, dùng bounded worker.
-- [ ] Outbound send serial, có queue byte/message budget.
-- [ ] Send future không phải application ACK.
-- [ ] Ping/Pong và Close có thể xen fragments; heartbeat có timeout.
-- [ ] SendClose chỉ đóng output, chờ onClose; abort khi phải fail-fast.
-- [ ] Close reason <=123 **UTF-8 bytes**; không gửi các status bị cấm.
-- [ ] onClose/onError terminal, cleanup promises và connection state.
-- [ ] Test Unicode split, slow peer, overload, close timeout, network reset.
-- [ ] Benchmark cả CPU, p99, heap/direct memory, queues, FD count.
+- [ ] Use Java 11 `java.net.http.WebSocket`, not legacy APIs.
+- [ ] Distinguish frames, messages, and callbacks; handle `last`.
+- [ ] Assemble text/binary with caps; handle Unicode/UTF-8 accurately.
+- [ ] Issue receive demand in `onOpen`; every receive callback has a replenishment policy.
+- [ ] `CompletionStage` governs data lifetime only, not credit replenishment.
+- [ ] Never block listeners with heavy I/O/CPU; use bounded workers.
+- [ ] Serialize outbound sends with queue byte/message budgets.
+- [ ] Send futures are not application ACKs.
+- [ ] Handle Ping/Pong and Close between fragments; heartbeats have timeouts.
+- [ ] `sendClose` closes output only—await `onClose`; use `abort` when fail-fast is required.
+- [ ] Close reason <=123 **UTF-8 bytes**; never send forbidden status codes.
+- [ ] Handle `onClose`/`onError` as terminal, cleaning up promises and connection state.
+- [ ] Test Unicode splits, slow peers, overload, close timeouts, and network resets.
+- [ ] Benchmark CPU, p99, heap/direct memory, queues, and FD counts.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `onText("ab", false)` rồi `onText("cd", true)` là mấy message?
-2. `request(1)` cấp quyền một message hay một callback?
-3. Khi override `onPing` có cần cấp demand tiếp không?
-4. Stage chưa completed nhưng receive credit còn, WebSocket có thể tiếp tục callback không?
-5. Java11 có cho `sendClose(1009, "")` không?
-6. `sendClose(1000, "")` có đóng ngay input không?
-7. Ping future thành công có chứng minh remote đã xử lý Ping không?
-8. Có nên giữ ByteBuffer của callback sau khi stage hoàn tất không?
-9. Vì sao message-size limit phải tính tới fragment không bao giờ last=true?
-10. Vì sao 10.000 sends chained không đồng nghĩa outbound queue đã an toàn?
+1. `onText("ab", false)` followed by `onText("cd", true)` is how many messages?
+2. Does `request(1)` authorize one message or one callback?
+3. When overriding `onPing`, do you need to issue further demand?
+4. If a stage is not yet completed while receive credit remains, can `WebSocket` fire the next callback?
+5. Does Java 11 allow `sendClose(1009, "")`?
+6. Does `sendClose(1000, "")` immediately close input?
+7. Does a successful Ping future prove the remote peer processed the Ping?
+8. Should you retain a callback's `ByteBuffer` after its stage completes?
+9. Why must message-size limits account for fragments that never send `last=true`?
+10. Why do 10,000 chained sends not guarantee a safe outbound queue?
 
-**Đáp án:** 1) Một. 2) Một callback. 3) Có nếu muốn nhận tiếp. 4) Có, demand và stage độc lập. 5) Không, Java11 cấm mã đó. 6) Không, output đóng trước và input chờ peer Close. 7) Không, chỉ xác nhận thao tác gửi. 8) Không. 9) Vì peer có thể khiến partial state tồn tại vô hạn và gây OOM. 10) Chaining chỉ đảm bảo thứ tự, không giới hạn backlog.
+**Answers:** 1) One. 2) One callback. 3) Yes, if you want to keep receiving. 4) Yes, demand and stage lifetime are independent. 5) No, Java 11 forbids that code. 6) No, output closes first and input awaits the peer's Close. 7) No, it confirms only the send operation. 8) No. 9) Because a peer can keep partial state alive indefinitely and cause OOM. 10) Chaining guarantees only ordering, not backlog bounding.
 
-## Tóm tắt
+## Summary
 
-**Fragmentation** cần ghép đến `last=true`, không đồng nhất callback với wire frame. **Backpressure** trong Java 11 dùng `request(n)` theo **số callbacks**, kết hợp CompletionStage để quản lý lifetime của buffer và queue/budget ở tầng ứng dụng. **Graceful close** sử dụng `sendClose` và chờ `onClose`, nhưng phải có deadline và `abort()` khi peer không hợp tác. Các quy tắc này vẫn áp dụng cho WebSocket API hiện đại; kiểm thử trên localhost và staging phải bao phủ Unicode split, control frames, slow consumers, oversize messages và network errors.
+**Fragmentation** requires assembling until `last=true` without equating callbacks to wire frames. **Backpressure** in Java 11 uses `request(n)` counted in **callbacks**, paired with `CompletionStage` for buffer lifetimes and application-level queues/budgets. **Graceful close** uses `sendClose` and waits for `onClose`, yet requires a deadline and `abort()` when the peer does not cooperate. These rules still apply to modern WebSocket APIs; localhost and staging tests must cover Unicode splits, control frames, slow consumers, oversized messages, and network errors.
 
-## Tài liệu chính thức và còn áp dụng
+## Official, Currently Applicable References
 
-- [Java SE 11 — WebSocket interface: request, sendText, sendBinary, sendPing, sendClose, abort](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html).
-- [Java SE 11 — WebSocket.Listener: onOpen/onText/onBinary/onPing/onClose/onError](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html).
-- [Java SE 11 — WebSocket.Builder: buildAsync và connectTimeout](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html).
-- [Java SE 11 — HttpClient API và newWebSocketBuilder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
-- [Java SE 26 — WebSocket.Listener hiện hành](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/WebSocket.Listener.html).
+- [Java SE 11 — WebSocket interface: `request`, `sendText`, `sendBinary`, `sendPing`, `sendClose`, `abort`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.html).
+- [Java SE 11 — `WebSocket.Listener`: `onOpen`/`onText`/`onBinary`/`onPing`/`onClose`/`onError`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Listener.html).
+- [Java SE 11 — `WebSocket.Builder`: `buildAsync` and `connectTimeout`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/WebSocket.Builder.html).
+- [Java SE 11 — `HttpClient` API and `newWebSocketBuilder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 26 — Current `WebSocket.Listener`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/WebSocket.Listener.html).
 - [IETF RFC 6455 — WebSocket Protocol, fragmentation, control, close handshake](https://www.rfc-editor.org/rfc/rfc6455).

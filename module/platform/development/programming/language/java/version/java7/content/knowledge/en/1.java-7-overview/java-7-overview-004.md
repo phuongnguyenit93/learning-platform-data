@@ -1,29 +1,29 @@
-# Tổ chức ví dụ Java 7 trên một JDK còn được hỗ trợ
+# Organizing Java 7 Examples on a Supported JDK
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and Scope
 
-Trong module Java 7, tên phiên bản cho biết **thời điểm một tính năng xuất hiện**, không có nghĩa phải cài hoặc chạy Java 7 để học tính năng đó. Cách học có giá trị hiện nay là dùng một **JDK đang được nhà cung cấp cập nhật bảo mật**, rồi thực hành những cơ chế vẫn tồn tại và còn được sử dụng trong Java hiện đại.
+In the Java 7 module, the version name indicates **when a feature appeared**, not that you must install or run Java 7 to learn that feature. The valuable way to learn today is to use a **JDK still receiving security updates from its vendor**, and practice mechanisms that still exist and remain used in modern Java.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn và xác minh JDK dùng để biên dịch, chạy và kiểm thử ví dụ.
-- Sắp xếp ví dụ theo cấu trúc thư mục, tên lớp, yêu cầu đầu vào và kết quả đầu ra nhất quán.
-- Viết một chương trình độc lập dùng `try-with-resources` và `java.nio.file`, hai khả năng xuất hiện từ Java 7 nhưng vẫn hữu ích.
-- Hiểu sự khác nhau giữa **JDK biên dịch**, **mức Java đích** và **JDK chạy**, tránh ví dụ hoạt động trên máy tác giả nhưng thất bại ở môi trường khác.
-- Dùng lệnh `javac`/`java` hoặc Java toolchain của Gradle để chạy lại một cách có thể kiểm chứng.
+- Select and verify the JDK used to compile, run, and test examples.
+- Organize examples with consistent directory structure, class names, input requirements, and output results.
+- Write a standalone program using `try-with-resources` and `java.nio.file`, two capabilities introduced in Java 7 that remain useful.
+- Understand the difference between the **compile JDK**, **target Java level**, and **runtime JDK**, avoiding examples that work on the author's machine but fail in other environments.
+- Use `javac`/`java` commands or Gradle's Java toolchain to reproduce runs verifiably.
 
-**Lựa chọn cho bài thực hành:** JDK **21 LTS** với mức biên dịch `--release 21`. Tính đến tháng 11/2026, JDK 25 là bản LTS mới hơn; JDK 21 vẫn là một nhánh LTS. Việc một bản cài đặt còn được hỗ trợ phụ thuộc **nhà phân phối, hệ điều hành và lịch cập nhật**: kiểm tra chính sách của nhà cung cấp, dùng bản vá hiện hành và nâng cấp theo chính sách dự án. Không cần dựng môi trường Java 7 cũ cho bài học này.
+**Choice for this practice lesson:** JDK **21 LTS** with compilation level `--release 21`. As of November 2026, JDK 25 is a newer LTS release; JDK 21 remains an LTS branch. Whether an installation remains supported depends on the **distributor, operating system, and update schedule**: check the vendor's policy, apply current patches, and upgrade according to project policy. There is no need to set up an old Java 7 environment for this lesson.
 
-## 2. Xác minh môi trường trước khi chạy
+## 2. Verify the Environment Before Running
 
-Cài **JDK**, không chỉ runtime, từ nguồn phát hành được tổ chức tin cậy và còn cung cấp bản vá. Mở terminal mới rồi kiểm tra:
+Install a **JDK**, not just a runtime, from a trusted distributor still providing patches. Open a new terminal and check:
 
 ~~~sh
 java --version
 javac --version
 ~~~
 
-Hai lệnh phải chạy được; phiên bản được chọn phải phù hợp với mức biên dịch của ví dụ. Để xác định lệnh nào đang nằm trên `PATH`:
+Both commands must succeed; the selected version must match the example's compilation level. To identify which executables are on `PATH`:
 
 ~~~powershell
 # Windows PowerShell
@@ -37,21 +37,21 @@ command -v java
 command -v javac
 ~~~
 
-Nếu có nhiều JDK, kiểm tra cả cấu hình JDK trong IDE và Gradle toolchain; đừng kết luận IDE, terminal và Gradle chắc chắn dùng cùng một JDK chỉ vì một lệnh `java --version` thành công. `JAVA_HOME` và `PATH` cũng cần trỏ đến cài đặt mong muốn nếu công cụ đang dựa vào chúng. Khi thay đổi JDK hoặc bản vá, chạy lại ví dụ và kiểm thử.
+If multiple JDKs are installed, check both the IDE's JDK configuration and the Gradle toolchain; do not assume the IDE, terminal, and Gradle definitely use the same JDK simply because one `java --version` command succeeded. `JAVA_HOME` and `PATH` must also point to the intended installation if tools rely on them. Whenever changing JDKs or patch levels, re-run examples and tests.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Thành phần | Vai trò | Ví dụ của bài |
+| Component | Role | Example in this lesson |
 | --- | --- | --- |
-| JDK biên dịch | Cung cấp `javac` và công cụ phát triển | JDK 21 có bản vá hiện hành |
-| Mức Java đích (`--release`) | Giới hạn cú pháp, API nền tảng và phiên bản bytecode được biên dịch | 21 |
-| JDK chạy | Thực thi chương trình đã biên dịch | JDK 21 tương thích |
+| Compile JDK | Provides `javac` and development tools | Currently patched JDK 21 |
+| Target Java level (`--release`) | Constrains syntax, standard APIs, and compiled bytecode version | 21 |
+| Runtime JDK | Executes the compiled program | Compatible JDK 21 |
 
-Có thể dùng một JDK mới hơn để biên dịch với `--release 21` nếu trình biên dịch hỗ trợ mức đó. Ngược lại, chương trình được biên dịch cho Java 21 không thể mặc nhiên chạy trên runtime Java 17. `--release` cũng không thay thế việc kiểm thử trên runtime thực tế, nhất là khi có thư viện ngoài, native code hoặc khác biệt hệ điều hành.
+You can use a newer JDK to compile with `--release 21` if the compiler supports that level. Conversely, a program compiled for Java 21 cannot automatically run on a Java 17 runtime. Nor does `--release` replace testing on the actual runtime, especially when external libraries, native code, or OS differences are involved.
 
-## 3. Tổ chức một ví dụ thành đơn vị học độc lập
+## 3. Organizing an Example as a Standalone Learning Unit
 
-Mẫu tối thiểu cho bài học này:
+Minimal layout for this lesson:
 
 ~~~text
 jdk-examples/
@@ -63,19 +63,19 @@ jdk-examples/
                 └── JdkSupportExample.java
 ~~~
 
-Khi dự án cần kiểm thử tự động, có thể bổ sung `src/test/java/demo/`; khi sử dụng Gradle, thêm `build.gradle` và Gradle Wrapper do dự án quản lý. Thư mục `out/` từ lệnh biên dịch thủ công là sản phẩm sinh ra, không phải mã nguồn cần lưu vào Git.
+When a project needs automated tests, you can add `src/test/java/demo/`; when using Gradle, add `build.gradle` and the project-managed Gradle Wrapper. The `out/` directory from manual compilation commands is a build artifact, not source code to commit to Git.
 
-Quy tắc tổ chức lâu dài:
+Long-term organization rules:
 
-1. **Mỗi ví dụ có một mục tiêu rõ ràng.** Tên lớp, package và tên file khớp nhau; không dồn nhiều tình huống độc lập vào một `main` lớn.
-2. **Có lệnh chạy lại và stdout dự kiến.** Ghi cụ thể phiên bản JDK/mức `--release` và thư mục phải đứng khi thực thi.
-3. **Đầu vào chủ động và an toàn.** Ưu tiên chuỗi cố định, dữ liệu mẫu hoặc file tạm; không đòi tài khoản, bí mật, dịch vụ mạng hay đường dẫn tuyệt đối trên máy người viết.
-4. **Tách phần cốt lõi khỏi tiện ích hiện đại.** Nếu đang minh họa khả năng có từ Java 7, nêu rõ phần nào là tính năng chính và phần nào là API mới hơn giúp viết ví dụ gọn hơn.
-5. **Dọn tài nguyên và giữ tính lặp lại.** Đóng luồng, giải phóng file tạm, không phụ thuộc thứ tự chạy của các ví dụ khác.
+1. **Each example has one clear objective.** Class name, package, and filename match; do not cram multiple unrelated scenarios into one large `main`.
+2. **Include reproducible commands and expected stdout.** Explicitly state the JDK version/`--release` level and the working directory from which to run.
+3. **Controlled and safe inputs.** Prefer fixed strings, sample data, or temporary files; do not require accounts, secrets, network services, or absolute paths from the author's machine.
+4. **Separate core concepts from modern conveniences.** If illustrating a capability from Java 7, state clearly which part is the core feature and which part is a newer API used to keep the example concise.
+5. **Clean up resources and keep runs repeatable.** Close streams, release temporary files, and avoid depending on execution order across other examples.
 
-## 4. Ví dụ Java hoàn chỉnh: thao tác file và tự đóng tài nguyên
+## 4. Complete Java Example: File Operations and Auto-Closing Resources
 
-Tạo file `src/main/java/demo/JdkSupportExample.java` với nội dung:
+Create `src/main/java/demo/JdkSupportExample.java` with the following contents:
 
 ~~~java
 package demo;
@@ -110,33 +110,33 @@ public final class JdkSupportExample {
 }
 ~~~
 
-Từ thư mục `jdk-examples/`, biên dịch và chạy bằng JDK hỗ trợ `--release 21`:
+From the `jdk-examples/` directory, compile and run using a JDK supporting `--release 21`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -d out src/main/java/demo/JdkSupportExample.java
 java -cp out demo.JdkSupportExample
 ~~~
 
-Hai câu lệnh `javac` và `java` ở trên cũng dùng được trong PowerShell nếu JDK đã nằm trên `PATH`. Kết quả stdout dự kiến, đúng thứ tự và không in đường dẫn file tạm:
+The `javac` and `java` commands above also work in PowerShell if the JDK is already on `PATH`. The expected stdout, in exact order and without printing the temp file path, is:
 
 ~~~text
 first
 second
 ~~~
 
-**Giải thích theo luồng thực thi:**
+**Execution flow explanation:**
 
-1. `Files.createTempFile` tạo file trong vùng tạm được hệ điều hành quản lý, trả về `Path`; chương trình không cần biết thư mục tạm cụ thể.
-2. `Files.writeString` ghi dữ liệu với `UTF-8`. Đây là API hiện đại (có từ Java 11), được dùng có chủ đích vì bài chạy trên JDK còn được hỗ trợ; **không gán nhầm API này cho Java 7**.
-3. `Files.newBufferedReader` mở trình đọc với charset tường minh. `try-with-resources` bảo đảm `reader.close()` được gọi khi rời khối `try`, kể cả khi đọc phát sinh lỗi. Cả NIO.2 và `try-with-resources` đều là các khả năng giới thiệu trong Java 7 và vẫn được dùng.
-4. Vòng lặp in từng dòng cho đến `null` (kết thúc file). `finally` xóa file tạm sau khi trình đọc đã đóng; `deleteIfExists` tránh lỗi chỉ vì file không còn tồn tại. Nếu thao tác I/O thất bại, `IOException` được báo lên người chạy thay vì bị nuốt.
-5. Chương trình không phụ thuộc network, múi giờ, thư viện bên thứ ba hoặc đường dẫn cá nhân. Tên file tạm có thể thay đổi giữa các lần chạy nhưng stdout không đổi.
+1. `Files.createTempFile` creates a file in the OS-managed temporary area and returns a `Path`; the program does not need to know the exact temp directory.
+2. `Files.writeString` writes data using `UTF-8`. This is a modern API (introduced in Java 11), used intentionally because the lesson runs on a supported JDK; **do not misattribute this API to Java 7**.
+3. `Files.newBufferedReader` opens a reader with an explicit charset. `try-with-resources` guarantees `reader.close()` is called upon exiting the `try` block, even if reading throws an error. Both NIO.2 and `try-with-resources` are capabilities introduced in Java 7 and still used today.
+4. The loop prints each line until `null` (end of file). `finally` deletes the temp file after the reader is closed; `deleteIfExists` avoids failing merely because the file is gone. If an I/O operation fails, `IOException` is propagated to the caller instead of being swallowed.
+5. The program has no dependency on the network, time zones, third-party libraries, or personal paths. The temp filename may vary across runs, but stdout stays identical.
 
-**Điểm cần hiểu:** `try-with-resources` quản lý vòng đời đối tượng `AutoCloseable`, còn `finally` trong ví dụ quản lý vòng đời **file tạm trên hệ thống**. Đóng luồng không đồng nghĩa tự xóa file. Khi có nhiều tài nguyên trong cùng một `try-with-resources`, Java đóng chúng theo thứ tự ngược với thứ tự khai báo.
+**Key point to understand:** `try-with-resources` manages the lifecycle of `AutoCloseable` objects, whereas `finally` in the example manages the lifecycle of the **temporary file on the system**. Closing a stream does not automatically delete the file. When multiple resources appear in the same `try-with-resources`, Java closes them in reverse order of declaration.
 
-## 5. Khi chuyển từ một file sang dự án Gradle
+## 5. Moving from a Single File to a Gradle Project
 
-Với nhiều ví dụ, test hoặc dependency, hãy quản lý JDK qua **Java toolchain** để thành viên trong nhóm dùng cùng mức Java khi build. Ví dụ cấu hình `build.gradle` độc lập (Groovy DSL):
+With multiple examples, tests, or dependencies, manage the JDK via a **Java toolchain** so team members build with the same Java version. Example standalone `build.gradle` configuration (Groovy DSL):
 
 ~~~groovy
 plugins {
@@ -159,7 +159,7 @@ application {
 }
 ~~~
 
-Đặt Java source vào cùng cấu trúc `src/main/java/demo/` như trên. Với Gradle Wrapper đã được dự án cấu hình ở phiên bản tương thích JDK 21:
+Place Java source files in the same `src/main/java/demo/` structure as above. With the Gradle Wrapper configured by the project at a JDK 21–compatible version:
 
 ~~~sh
 # Linux/macOS
@@ -171,39 +171,39 @@ application {
 .\gradlew.bat run
 ~~~
 
-Toolchain chọn trình biên dịch/JDK theo yêu cầu của dự án; `options.release` giới hạn phiên bản Java của mã biên dịch. Chúng giải quyết **hai việc khác nhau**. Một số môi trường cần cấu hình nguồn cung cấp JDK cho Gradle toolchain nếu JDK yêu cầu chưa có sẵn. Dùng wrapper của dự án giúp thống nhất phiên bản Gradle, nhưng vẫn cần xác minh phiên bản Gradle ấy hỗ trợ JDK sử dụng.
+The toolchain selects the compiler/JDK required by the project; `options.release` constrains the Java version of the compiled code. They solve **two different tasks**. Some environments require configuring a JDK provisioning source for Gradle toolchains if the requested JDK is not locally available. Using the project's wrapper unifies the Gradle version, though you still must verify that the Gradle version supports the JDK in use.
 
-Trong dự án nhiều bài, mỗi chương trình có thể là một lớp `main` riêng. Chỉ định `application.mainClass` cho bài muốn chạy, hoặc tạo task chạy riêng cho từng ví dụ; không buộc nhiều `main` cùng thực thi và không để logic chương trình phụ thuộc vào thứ tự các bài.
+In a multi-lesson project, each program can be a separate `main` class. Point `application.mainClass` to the lesson you want to run, or create dedicated run tasks per example; do not force multiple `main` classes to run together and do not let program logic depend on lesson order.
 
-## 6. Kiểm tra tương thích và tránh lỗi phổ biến
+## 6. Checking Compatibility and Avoiding Common Mistakes
 
-| Tình huống | Cách xử lý phù hợp hiện nay |
+| Situation | Appropriate modern approach |
 | --- | --- |
-| Muốn minh họa một tính năng xuất hiện ở Java 7 | Nêu rõ tính năng đó, chạy trên JDK đang được vá; dùng API hiện đại khác khi chúng chỉ đóng vai trò hỗ trợ |
-| Terminal chạy được nhưng IDE/Gradle lỗi | So sánh JDK của terminal, IDE và toolchain; kiểm tra cả mức `--release` |
-| Compile thành công, runtime báo `UnsupportedClassVersionError` | Kiểm tra phiên bản bytecode/JDK chạy; dùng runtime tương thích hoặc chọn mức biên dịch đúng yêu cầu |
-| Dùng API mới nhưng hạ `--release` thấp hơn | Trình biên dịch phải báo lỗi; thay API bằng cách được hỗ trợ tại mức đích hoặc nâng mức đích có chủ đích |
-| File xuất hiện ký tự sai | Dùng charset tường minh, nguồn UTF-8 và kiểm tra encoding của terminal |
-| File tạm còn tồn tại hoặc bị khóa | Đóng tài nguyên bằng `try-with-resources`; chỉ xóa file do chương trình tạo và thực hiện cleanup sau khi đóng |
-| Ví dụ chỉ chạy trên máy người viết | Bỏ đường dẫn tuyệt đối, thông tin bí mật và giả định về thư mục hiện tại; mô tả chính xác lệnh chạy |
+| Wanting to illustrate a feature introduced in Java 7 | Name that feature clearly, run on a patched JDK; use other modern APIs when they only serve a supporting role |
+| Terminal works but IDE/Gradle fails | Compare the JDKs of terminal, IDE, and toolchain; check `--release` as well |
+| Compiles successfully, runtime throws `UnsupportedClassVersionError` | Check bytecode/runtime JDK versions; use a compatible runtime or pick the required compilation level |
+| Using a newer API while lowering `--release` | The compiler must report an error; replace the API with one supported at the target level or intentionally raise the target level |
+| File shows garbled characters | Use an explicit charset, UTF-8 source encoding, and check terminal encoding |
+| Temp file remains or is locked | Close resources with `try-with-resources`; only delete files created by the program and clean up after closing |
+| Example runs only on the author's machine | Remove absolute paths, secrets, and current-directory assumptions; document exact run commands |
 
-Những thành phần Java 7 **vẫn hữu ích** để học trên JDK hiện đại gồm `try-with-resources`, NIO.2 (`Path`, `Files`), `multi-catch` và cú pháp generic diamond (`<>`). Chỉ chọn chúng khi phục vụ mục tiêu bài; không phục dựng cấu hình JVM, API nội bộ hoặc kỹ thuật đã lỗi thời chỉ để làm cho ví dụ giống môi trường phát hành cũ.
+Java 7 components that **remain useful** to learn on modern JDKs include `try-with-resources`, NIO.2 (`Path`, `Files`), `multi-catch`, and generic diamond syntax (`<>`). Select them only when they serve the lesson's goal; do not resurrect legacy JVM settings, internal APIs, or obsolete techniques merely to make an example resemble an old release environment.
 
-## 7. Checklist cho từng ví dụ trước khi đưa vào bộ bài học
+## 7. Checklist for Each Example Before Adding to the Lesson Set
 
-- [ ] Mục tiêu bài và phiên bản Java mục tiêu được mô tả rõ.
-- [ ] JDK có hỗ trợ cập nhật từ nhà cung cấp; `java` và `javac`/Gradle toolchain được xác minh.
-- [ ] Package, tên file và lớp `public` khớp nhau; lệnh build và chạy xuất phát từ thư mục đã ghi.
-- [ ] Mã dùng API được hỗ trợ ở mức `--release` đã chọn; không phụ thuộc API nội bộ.
-- [ ] Chạy lại cho stdout hoặc phép kiểm thử đúng như README; tài nguyên I/O được đóng.
-- [ ] Không cần credential, host mạng, file cá nhân hay tác động tới dữ liệu thật.
-- [ ] Nếu ví dụ dùng API mới hơn Java 7, đã chú thích rõ để tránh nhầm mốc ra đời.
-- [ ] Có thể thay phiên bản JDK hỗ trợ theo chính sách dự án mà vẫn giữ mục tiêu học tập và chạy lại kiểm thử.
+- [ ] The lesson objective and target Java version are clearly stated.
+- [ ] The JDK receives vendor updates; `java` and `javac`/Gradle toolchain are verified.
+- [ ] Package, filename, and `public` class match; build and run commands start from the documented directory.
+- [ ] Code uses APIs supported at the chosen `--release` level; no reliance on internal APIs.
+- [ ] Re-running produces the exact stdout or test results described in the README; I/O resources are closed.
+- [ ] No credentials, network hosts, personal files, or effects on real data are required.
+- [ ] If the example uses APIs newer than Java 7, they are clearly annotated to avoid origin confusion.
+- [ ] The supported JDK version can be updated per project policy while preserving learning goals and repeatable tests.
 
-**Tài liệu chính thức để kiểm chứng khi cập nhật bài:**
+**Official documentation to verify when updating lessons:**
 
 - Oracle Java SE Support Roadmap: https://www.oracle.com/java/technologies/java-se-support-roadmap.html
-- Tùy chọn `javac --release` (JDK 21): https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html
+- `javac --release` option (JDK 21): https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html
 - Gradle Java toolchains: https://docs.gradle.org/current/userguide/toolchains.html
 
-Hãy xem lịch hỗ trợ của **nhà cung cấp JDK cụ thể** trước mỗi lần chọn hoặc nâng phiên bản; tài liệu đào tạo không nên đóng đinh một số phiên bản thành bảo đảm hỗ trợ vĩnh viễn.
+Check the support schedule of your **specific JDK vendor** before choosing or upgrading a version; training materials should not hardcode a version number as a perpetual support guarantee.

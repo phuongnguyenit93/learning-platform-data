@@ -1,29 +1,29 @@
-# Chụp dữ liệu cần thiết trước khi chuyển sang luồng xử lý khác trong JFR
+# Capturing Needed Data Before Handing Off to Another Processing Thread in JFR
 
-## 1. Mục tiêu: xử lý bất đồng bộ nhưng không đánh mất ý nghĩa của sự kiện
+## 1. Goal: Process Asynchronously Without Losing Event Semantics
 
-Khi dùng **Java Flight Recorder (JFR)**, ứng dụng có thể nhận sự kiện qua `jdk.jfr.consumer.EventStream` hoặc `RecordingStream` bằng callback `onEvent(...)`. Callback nên xử lý nhanh để không làm chậm luồng tiêu thụ các đợt sự kiện. Một cách phổ biến là chuyển dữ liệu cần xử lý nặng (ghi database, tính metric, phân tích, gom báo cáo) sang một **executor/worker thread** khác.
+When using **Java Flight Recorder (JFR)**, an application can receive events via `jdk.jfr.consumer.EventStream` or `RecordingStream` using the `onEvent(...)` callback. Callbacks should execute quickly so they do not slow down the event-consumption thread. A common pattern is offloading heavy work (database writes, metric computation, analysis, report aggregation) to another **executor/worker thread**.
 
-Nhưng có một bẫy: **không nên đưa trực tiếp tham chiếu `RecordedEvent` từ callback vào hàng đợi để đọc sau**. Theo hợp đồng `EventStream` trong các JDK hiện đại, **mặc định cùng một đối tượng `RecordedEvent` có thể được tái sử dụng cho nhiều sự kiện**. Sau khi callback hoàn tất, đối tượng đó có thể được dùng để biểu diễn sự kiện khác. Vì vậy một lambda chạy chậm ở worker có nguy cơ nhìn thấy giá trị không còn thuộc về sự kiện ban đầu.
+There is a trap, however: **do not push a `RecordedEvent` reference directly from a callback into a queue to read later**. Under the `EventStream` contract in modern JDKs, **by default the same `RecordedEvent` object may be reused across multiple events**. Once the callback finishes, that object may be reused to represent a different event. A slow lambda running on a worker risks seeing values that no longer belong to the original event.
 
-Giải pháp ưu tiên là **chụp (snapshot) những trường thực sự cần ngay bên trong callback** thành một đối tượng dữ liệu độc lập, đủ bất biến, rồi **chỉ chuyển snapshot** sang worker.
+The preferred solution is to **capture (snapshot) the fields actually needed right inside the callback** into an independent, sufficiently immutable data object, and **hand off only the snapshot** to the worker.
 
-Bài này thuộc nhóm **Xử lý sự kiện JFR**. Những quy tắc về `EventStream` và `RecordedEvent` bắt đầu từ Java 14 và vẫn còn áp dụng. Ví dụ thực hành dùng **Java 17+**, bao gồm `record` đã ổn định từ Java 16, không dùng API preview hay kiến thức legacy.
+This lesson belongs to **JFR Event Processing**. These rules for `EventStream` and `RecordedEvent` began in Java 14 and still apply. The practical examples use **Java 17+**, including `record` types stabilized in Java 16, without preview APIs or legacy mechanisms.
 
-**Đích đến sau bài học:**
+**Outcomes after this lesson:**
 
-- Giải thích được vì sao giữ tham chiếu `RecordedEvent` sau callback có thể sai.
-- Biết lấy trường sự kiện bằng `getInt`, `getString`, `getEndTime`, `getEventType()` ngay khi callback đang xử lý.
-- Thiết kế một snapshot có các trường rõ nghĩa và bất biến, tránh giữ cả graph đối tượng không cần thiết.
-- Chuyển snapshot an toàn tới executor/queue, xử lý giới hạn hàng đợi và lỗi công việc.
-- Phân biệt phương án snapshot với `stream.setReuse(false)` cùng chi phí của mỗi cách.
-- Dùng chương trình Java 17+ có kết quả xác định để kiểm chứng việc xử lý trên thread khác.
+- Explain why retaining a `RecordedEvent` reference after a callback can produce wrong data.
+- Extract event fields using `getInt`, `getString`, `getEndTime`, and `getEventType()` while the callback is executing.
+- Design a snapshot with well-defined, immutable fields, avoiding holding unnecessary object graphs.
+- Hand off snapshots safely to an executor/queue while handling queue bounds and task errors.
+- Contrast the snapshot approach with `stream.setReuse(false)` along with the costs of each.
+- Use a deterministic Java 17+ program to verify cross-thread handoff.
 
-## 2. Cơ chế gây lỗi: RecordedEvent có thể được tái sử dụng
+## 2. Failure Mechanism: `RecordedEvent` Can Be Reused
 
-### 2.1. Callback hoạt động ra sao?
+### 2.1. How do callbacks work?
 
-Ví dụ một stream nhận sự kiện custom:
+Example of a stream receiving custom events:
 
 ~~~java
 stream.onEvent("demo.Task", event -> {
@@ -31,23 +31,23 @@ stream.onEvent("demo.Task", event -> {
 });
 ~~~
 
-Đây là **đoạn minh họa**, giả định `stream` là `EventStream` đã mở và loại `demo.Task` có trường `id` kiểu `int`. Callback nhận một `RecordedEvent` đại diện cho sự kiện đang được stream gửi đến.
+This is an **illustrative snippet**, assuming `stream` is an opened `EventStream` and `demo.Task` has an `int` field `id`. The callback receives a `RecordedEvent` representing the event currently dispatched by the stream.
 
-Trong thời gian callback chạy, bạn có thể đọc các trường của `event`. Khi callback kết thúc, **không được giả định rằng cùng đối tượng đó vẫn luôn đại diện cho sự kiện cũ** nếu stream giữ chế độ reuse mặc định.
+While the callback runs, you can read fields from `event`. Once the callback ends, **you must not assume the same object still represents the old event** if the stream keeps its default reuse mode.
 
-Javadoc `EventStream` nói rõ:
+The `EventStream` Javadoc states clearly:
 
-- Theo mặc định một đối tượng `RecordedEvent` **có thể** đại diện cho nhiều sự kiện khác nhau.
-- Đối tượng ấy có thể được chuyển tới cùng một handler nhiều lần, hoặc nhiều handler khác nhau.
-- Khi `setReuse(true)`, handler **không nên giữ tham chiếu tới event sau khi callback kết thúc**.
-- Nếu thật sự cần giữ đối tượng event qua thời gian callback, có thể cấu hình `setReuse(false)` để một đối tượng `RecordedEvent` mới được cấp phát cho mỗi event.
+- By default, a `RecordedEvent` object **may** represent multiple different events.
+- That object may be passed to the same handler multiple times, or to different handlers.
+- When `setReuse(true)` is active, handlers **should not keep references to the event after the callback finishes**.
+- If you truly need to retain the event object beyond the callback, you can configure `setReuse(false)` so a new `RecordedEvent` object is allocated for each event.
 
-Từ **“có thể”** rất quan trọng. Một bài thử ngắn đôi khi không thấy lỗi chỉ vì runtime chưa tái sử dụng object theo cách dễ quan sát. Đây không phải bằng chứng mã giữ tham chiếu an toàn.
+The word **"may"** is critical. A short test sometimes shows no bug simply because the runtime happened not to reuse the object in an observable way. That is not proof that retaining the reference is safe.
 
-### 2.2. Đoạn code nguy hiểm
+### 2.2. Dangerous code
 
 ~~~java
-// Ví dụ CỐ Ý SAI về vòng đời dữ liệu.
+// Intentionally WRONG example regarding data lifetime.
 stream.onEvent("demo.Task", event -> {
     executor.execute(() -> {
         int id = event.getInt("id");
@@ -56,34 +56,34 @@ stream.onEvent("demo.Task", event -> {
 });
 ~~~
 
-Đây là đoạn minh họa với `executor` và `saveTask(int)` do ứng dụng cung cấp. Nó có thể **biên dịch hợp lệ**, nhưng sai ở thiết kế: lambda của worker **giữ tham chiếu `event`**, không giữ giá trị `id` đã chụp. Worker chạy lúc nào không xác định; đến khi worker gọi `getInt("id")`, callback có thể đã trả về và stream có thể dùng lại đối tượng `RecordedEvent`.
+This is an illustrative snippet with application-provided `executor` and `saveTask(int)`. It **compiles cleanly**, yet its design is broken: the worker lambda **captures the `event` reference**, not the captured `id` value. When the worker runs is nondeterministic; by the time it calls `getInt("id")`, the callback may have returned and the stream may have reused the `RecordedEvent` object.
 
-Điều kiện “lambda là biểu thức hợp lệ của Java” hoặc “biến `event` là effectively final” **không có nghĩa nội dung object được capture cũng bất biến**. Trong Java, lambda ở trên chỉ giữ **tham chiếu** tới đối tượng event.
+The fact that "the lambda is valid Java" or "the variable `event` is effectively final" **does not mean the captured object's contents are immutable**. In Java, the lambda above holds only a **reference** to the event object.
 
-### 2.3. Dòng thời gian dễ nhớ
+### 2.3. Easy-to-remember timeline
 
 ~~~text
-Thread đọc JFR            Worker thread
+JFR Reader Thread          Worker Thread
        |                        |
        | callback event A       |
        | event.id = 10          |
-       |-------- queue(event) ->| (chưa chạy)
-       | callback A kết thúc    |
+       |-------- queue(event) ->| (not running yet)
+       | callback A finishes    |
        |                        |
-       | stream có thể reuse    |
-       | cùng RecordedEvent      |
-       | cho event B (id=20)    |
-       |                        | worker đọc event.id
-       |                        | có thể thấy 20 thay vì 10
+       | stream may reuse       |
+       | same RecordedEvent     |
+       | for event B (id=20)    |
+       |                        | worker reads event.id
+       |                        | may see 20 instead of 10
        v                        v
-  Dữ liệu sai do truyền tham chiếu có vòng đời ngắn
+  Corrupted data from passing a short-lived reference
 ~~~
 
-Đây là sơ đồ **nguy cơ theo hợp đồng API**, không phải cam kết JVM luôn luôn tái sử dụng đúng lúc này.
+This diagram illustrates the **risk per the API contract**, not a guarantee that the JVM always reuses at that exact moment.
 
-## 3. Mẫu chuẩn: đọc dữ liệu trước, chuyển snapshot sau
+## 3. Standard Pattern: Read Data First, Hand Off Snapshot After
 
-Thay vì chuyển cả đối tượng JFR, hãy trích trường cần dùng **ngay trong callback**:
+Instead of forwarding the JFR object itself, extract the needed fields **inside the callback**:
 
 ~~~java
 stream.onEvent("demo.Task", event -> {
@@ -98,9 +98,9 @@ stream.onEvent("demo.Task", event -> {
 });
 ~~~
 
-Đây là **đoạn code minh họa**, với `TaskSnapshot`, `executor`, `process` cần được định nghĩa trong ứng dụng. Ba giá trị được lấy ra khi `event` còn đang ở trong callback; worker chỉ giữ tham chiếu đến `snapshot`.
+This is an **illustrative snippet**, requiring `TaskSnapshot`, `executor`, and `process` to be defined in the application. The three values are extracted while `event` is still inside the callback; the worker holds a reference only to `snapshot`.
 
-Nếu Java 17+, một kiểu snapshot phù hợp:
+In Java 17+, a suitable snapshot type is:
 
 ~~~java
 record TaskSnapshot(
@@ -110,19 +110,19 @@ record TaskSnapshot(
 ) {}
 ~~~
 
-Với các trường trên:
+With these fields:
 
-- `int` là primitive: giá trị được sao chép, không giữ tham chiếu đến vùng dữ liệu event.
-- `String` là đối tượng bất biến theo hợp đồng Java. Sau khi trích `getString`, giá trị chuỗi có thể được giữ trong snapshot.
-- `Instant` cũng là kiểu bất biến, biểu diễn timestamp đã đọc từ event.
-- `record` giúp khai báo dữ liệu với các component fields `private final` và accessor rõ ràng. Không cần tự viết setters.
-- Việc xuất bản snapshot sang worker qua `ExecutorService.execute(...)` sử dụng cơ chế chuyển giao thread-safe của executor; hành động trước khi submit xảy ra trước lúc công việc tương ứng được thực thi theo hợp đồng memory consistency của `Executor`.
+- `int` is a primitive: the value is copied and holds no reference to the event's internal data.
+- `String` is immutable under Java's contract. Once extracted via `getString`, the string value can safely be kept in the snapshot.
+- `Instant` is likewise immutable, representing the timestamp read from the event.
+- `record` declares data with `private final` component fields and clean accessors. No need to write setters.
+- Publishing the snapshot to a worker via `ExecutorService.execute(...)` uses the executor's thread-safe handoff mechanism; actions prior to submission happen-before execution of the submitted task per `Executor`'s memory consistency contract.
 
-**Quy tắc vàng:** **Mọi phép đọc `RecordedEvent` cần thiết cho tác vụ bất đồng bộ phải diễn ra trước khi callback trả về; worker không cần và không nhận tham chiếu `RecordedEvent`.**
+**Golden rule:** **All `RecordedEvent` reads required for asynchronous work must occur before the callback returns; the worker neither needs nor receives a `RecordedEvent` reference.**
 
-### Không phải mọi snapshot đều tự động bất biến sâu
+### Not every snapshot is automatically deeply immutable
 
-Một `record` chỉ bảo đảm các trường thành phần không thể được gán lại sau khi khởi tạo; nó **không tự động deep-copy** những đối tượng mutable. Nếu muốn giữ một danh sách:
+A `record` only ensures component fields cannot be reassigned after construction; it **does not automatically deep-copy** mutable objects. If you need to keep a list:
 
 ~~~java
 record TraceSnapshot(java.util.List<String> frames) {
@@ -132,23 +132,23 @@ record TraceSnapshot(java.util.List<String> frames) {
 }
 ~~~
 
-Đây là một record độc lập dùng được trong Java 17. `List.copyOf` tạo danh sách không thể sửa đổi qua API `List`, nhưng chỉ sao chép **tham chiếu phần tử**, không tự deep-copy từng phần tử mutable. Với phần tử `String` bất biến, ví dụ phù hợp. Nếu nguồn là một mảng `byte[]`, cần cân nhắc `clone()`/`Arrays.copyOf(...)` ở **cả phía nhận và trả** nếu API công bố mảng có thể thay đổi.
+This is a standalone record usable in Java 17. `List.copyOf` creates a list that cannot be modified through the `List` API, though it only copies **element references** and does not deep-copy mutable elements. With immutable `String` elements, this example works well. If the source is a `byte[]` array, consider `clone()`/`Arrays.copyOf(...)` on **both input and output** if the API exposes an array that could be mutated.
 
-## 4. Chụp chính xác những trường nào?
+## 4. Which Exact Fields Should You Capture?
 
-Đừng giải mã toàn bộ JFR event chỉ vì có thể. Chọn dữ liệu theo **mục tiêu xử lý ở downstream**.
+Do not decode the entire JFR event just because you can. Pick data based on **downstream processing goals**.
 
-| Nhu cầu downstream | Dữ liệu nên chụp trong callback | Lưu ý |
+| Downstream need | Data to capture in callback | Notes |
 |---|---|---|
-| Tính số sự kiện | Tên event, loại kết quả hoặc một counter | Không nhất thiết cần stack trace |
-| Ghép theo tác vụ | Request/task ID từ custom event | ID phải được ứng dụng phát sinh rõ nghĩa |
-| Phân tích độ trễ | `getStartTime()`, `getEndTime()` hoặc `getDuration()` | Dùng `Instant`/`Duration` bất biến; không lấy thời điểm worker chạy làm thời điểm event |
-| Theo dõi loại sự kiện | `getEventType().getName()` | Trả chuỗi tên loại event; kiểm tra schema khi xử lý nhiều event types |
-| Metric lỗi | Trường code/trạng thái từ event như `getString("status")` | Chỉ đọc trường có trong metadata của loại event đó |
-| Chẩn đoán thread | Chỉ các thuộc tính thread thực sự cần, trích ngay trong callback | Đừng giữ nguyên object `RecordedThread` theo quán tính |
-| Chẩn đoán stack | Các string/tên phương thức hoặc giá trị dẫn xuất cần thiết | Stack có thể không được ghi; hạn chế dung lượng và thông tin nhạy cảm |
+| Event counts | Event name, outcome category, or a counter | Stack trace not necessarily needed |
+| Task correlation | Request/task ID from custom event | ID must be meaningfully generated by the application |
+| Latency analysis | `getStartTime()`, `getEndTime()`, or `getDuration()` | Use immutable `Instant`/`Duration`; do not use worker execution time as event time |
+| Event type tracking | `getEventType().getName()` | Returns event type name string; check schema when handling multiple event types |
+| Error metrics | Code/status field from event such as `getString("status")` | Only read fields defined in that event type's metadata |
+| Thread diagnostics | Only genuinely needed thread properties, extracted inside callback | Do not retain the whole `RecordedThread` object out of habit |
+| Stack diagnostics | Needed strings/method names or derived values | Stack may not be recorded; limit size and sensitive data |
 
-Một snapshot đơn giản thường gồm:
+A simple snapshot typically looks like:
 
 ~~~java
 record EventSummary(
@@ -159,17 +159,17 @@ record EventSummary(
 ) {}
 ~~~
 
-Kiểu trên chỉ là **schema minh họa**; `status` và `requestId` là custom fields, không có trên mọi JFR event hệ thống. Nếu xử lý hỗn hợp `jdk.CPULoad`, `jdk.GarbageCollection` và custom events, đừng gọi cùng một field name cho mọi loại mà không xem `event.hasField(...)`, event metadata hoặc kiểm tra schema tương ứng.
+The type above is only an **illustrative schema**; `status` and `requestId` are custom fields not present on every system JFR event. If handling a mix of `jdk.CPULoad`, `jdk.GarbageCollection`, and custom events, do not call the same field name on every type without checking `event.hasField(...)`, event metadata, or verifying the schema.
 
-### Các giá trị tham chiếu phức tạp
+### Complex reference values
 
-`RecordedEvent` có thể cung cấp `getThread()`, `getStackTrace()`, `getEventType()` hoặc các giá trị lồng nhau. Để tạo snapshot **không phụ thuộc vòng đời stream**, nên chuyển chúng thành **giá trị đơn giản đã chọn lọc**: string, số, `Instant`, `Duration`, và collection copy phòng vệ của những giá trị bất biến đó.
+`RecordedEvent` can expose `getThread()`, `getStackTrace()`, `getEventType()`, or nested values. To create a snapshot **independent of stream lifecycle**, convert them into **selected simple values**: strings, numbers, `Instant`, `Duration`, and defensive copies of collections of those immutable values.
 
-Tránh đặt trực tiếp `RecordedEvent`, `RecordedObject`, `RecordedThread`, `RecordedStackTrace` hay cả một cấu trúc metadata nặng vào snapshot **nếu worker chỉ cần vài trường**. `setReuse(false)` có thể thay đổi cách cấp phát event object, nhưng không giải quyết bài toán bộ nhớ, quyền riêng tư hay lựa chọn trường không cần thiết.
+Avoid placing `RecordedEvent`, `RecordedObject`, `RecordedThread`, `RecordedStackTrace`, or heavy metadata structures directly into snapshots **if the worker only needs a few fields**. `setReuse(false)` can change how event objects are allocated, but it does not solve memory growth, privacy concerns, or capturing unnecessary fields.
 
-## 5. Sai và đúng khi dùng lambda hoặc queue
+## 5. Right vs. Wrong with Lambdas and Queues
 
-### Sai: chụp tham chiếu, không chụp giá trị
+### Wrong: capturing a reference instead of values
 
 ~~~java
 stream.onEvent("demo.Task", event -> {
@@ -177,9 +177,9 @@ stream.onEvent("demo.Task", event -> {
 });
 ~~~
 
-Dạng này giữ object `RecordedEvent` sau callback. Nếu stream còn ở chế độ reuse, consumer nhận sau có thể đọc nội dung thuộc sự kiện khác. Đây là lỗi **semantic lifetime**, không chỉ là vấn đề `queue` có thread-safe hay không. Một `BlockingQueue<RecordedEvent>` không tự sửa lỗi dữ liệu.
+This keeps the `RecordedEvent` object after the callback. If the stream remains in reuse mode, a later consumer may read content belonging to another event. This is a **semantic lifetime bug**, not merely a matter of whether `queue` is thread-safe. A `BlockingQueue<RecordedEvent>` does not fix the data corruption.
 
-### Đúng: chụp giá trị rồi gửi
+### Right: capturing values and then sending
 
 ~~~java
 stream.onEvent("demo.Task", event -> {
@@ -196,9 +196,9 @@ stream.onEvent("demo.Task", event -> {
 });
 ~~~
 
-Đây là **mảnh code minh họa**: `queue` là một `BlockingQueue<TaskSnapshot>` **có giới hạn kích thước**, còn `rejected` là `AtomicInteger` được định nghĩa bởi ứng dụng. `offer` trả ngay nếu queue đầy, không mặc định chặn callback. Phải quyết định chính sách khi `false`: tăng metric lỗi, sampling, ghi bản tóm tắt hoặc phát cảnh báo với giới hạn tần suất; không âm thầm bỏ sự kiện quan trọng.
+This is an **illustrative snippet**: `queue` is a **bounded** `BlockingQueue<TaskSnapshot>`, and `rejected` is an application-defined `AtomicInteger`. `offer` returns immediately if the queue is full instead of blocking the callback by default. Decide on a policy when it returns `false`: increment an error metric, sample, record a summary, or emit a rate-limited alert; do not silently drop critical events.
 
-### Đúng: dùng executor
+### Right: using an executor
 
 ~~~java
 stream.onEvent("demo.Task", event -> {
@@ -216,25 +216,25 @@ stream.onEvent("demo.Task", event -> {
 });
 ~~~
 
-Đây là đoạn minh họa: `worker`, `process` và `onRejected` do ứng dụng định nghĩa. `worker.execute(...)` sẽ chuyển quyền thực hiện công việc theo cơ chế của executor, nhưng không đảm bảo tác vụ được nhận trong mọi tình huống. Với executor có hàng đợi hữu hạn và `AbortPolicy`, quá tải có thể sinh `RejectedExecutionException`; chương trình cần xử lý.
+This is an illustrative snippet: `worker`, `process`, and `onRejected` are application-defined. `worker.execute(...)` hands off execution per the executor's mechanics, but does not guarantee acceptance under all conditions. With a bounded-queue executor using `AbortPolicy`, overload can throw `RejectedExecutionException`; the program must handle it.
 
-**Quan trọng:** không đưa công việc nặng vào `onRejected(...)` của callback nếu như vậy lại khiến luồng đọc JFR bị chặn; lựa chọn chính sách phụ thuộc mức độ cần thiết của dữ liệu và ngân sách tài nguyên.
+**Important:** do not perform heavy work inside `onRejected(...)` in the callback if that would end up blocking the JFR reader thread; policy choice depends on data criticality and resource budgets.
 
-## 6. Chương trình Java 17+ đầy đủ: snapshot rồi giao việc sang worker
+## 6. Complete Java 17+ Program: Snapshot Then Hand Off to Worker
 
-Ví dụ dưới đây cố ý dùng **`EventStream.openFile(...)` trên file JFR vừa tạo**, thay vì phụ thuộc vào thời gian flush khi mở repository live. Điều này giúp đầu ra **ổn định và dễ tái lập** khi học quy tắc snapshot. Chính ngữ nghĩa `EventStream.onEvent` và reuse được áp dụng giống nhau khi dùng `openRepository()` hoặc `RecordingStream`.
+The example below intentionally uses **`EventStream.openFile(...)` on a freshly created JFR file**, rather than depending on flush timing when opening a live repository. This keeps output **stable and reproducible** while learning the snapshot rule. The exact same `EventStream.onEvent` and reuse semantics apply when using `openRepository()` or `RecordingStream`.
 
-Chương trình:
+The program:
 
-1. Tạo một recording trên JVM và bật custom event `demo.SnapshotEvent`.
-2. Phát sinh ba event với ID `1, 2, 3`, dừng recording và dump vào file tạm `.jfr`.
-3. Mở file bằng `EventStream.openFile`.
-4. Trong từng callback, chụp `id`, `phase` và `endTime` thành **record `Snapshot`**.
-5. Gửi **snapshot** đến một executor có queue hữu hạn, để worker thread xử lý.
-6. Đợi executor hoàn tất; kiểm tra số callback, số snapshot đã nhận, rejection count và xử lý khác thread.
-7. Xóa file/thư mục tạm sau khi chạy.
+1. Creates a JVM recording and enables custom event `demo.SnapshotEvent`.
+2. Emits three events with IDs `1, 2, 3`, stops the recording, and dumps it to a temporary `.jfr` file.
+3. Opens the file with `EventStream.openFile`.
+4. Inside each callback, captures `id`, `phase`, and `endTime` into a **`Snapshot` record**.
+5. Submits the **snapshot** to a bounded-queue executor so a worker thread processes it.
+6. Waits for the executor to finish; checks callback count, processed snapshot count, rejection count, and cross-thread execution.
+7. Deletes the temporary file/directory afterward.
 
-Tạo file **`JfrSnapshotHandoffDemo.java`**:
+Create file **`JfrSnapshotHandoffDemo.java`**:
 
 ~~~java
 import jdk.jfr.Event;
@@ -347,14 +347,14 @@ public class JfrSnapshotHandoffDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên; JVM phải có module JFR:
+Compile and run with JDK 17 or later; the JVM must include the JFR module:
 
 ~~~bash
 javac --release 17 JfrSnapshotHandoffDemo.java
 java JfrSnapshotHandoffDemo
 ~~~
 
-**Standard output đã kiểm chứng bằng biên dịch/chạy thực tế:**
+**Standard output verified by actual compilation and execution:**
 
 ~~~text
 callbacks=3
@@ -366,42 +366,42 @@ differentThread=true
 3=done-3, timePresent=true
 ~~~
 
-### Vì sao từng kết quả xuất hiện?
+### Why did each output line appear?
 
-- **`callbacks=3`:** ba `SnapshotEvent` đã được ghi, dump, đọc và callback lọc theo đúng tên `demo.SnapshotEvent`.
-- **`processed=3`:** executor đã xử lý cả ba snapshot được chuyển giao.
-- **`rejected=0`:** queue hữu hạn 16 phần tử không bị quá tải trong ví dụ chỉ có ba event.
-- **`differentThread=true`:** lambda chạy trong executor khác thread của callback. Điều này được kiểm tra bằng **đối tượng `Thread`**, không đoán dựa vào tên thread vốn phụ thuộc hệ thống.
-- **`1/2/3=done-*`:** thông tin đã chụp trong callback được giữ đúng đến khi worker xử lý. `ConcurrentSkipListMap` hiển thị theo ID tăng dần, tránh dựa vào thứ tự callback như một bằng chứng về thứ tự toàn JVM.
-- **`timePresent=true`:** `getEndTime()` trả một `Instant` cho event; chương trình không in timestamp cố định vì timestamp phụ thuộc thời điểm chạy.
+- **`callbacks=3`:** three `SnapshotEvent` instances were recorded, dumped, read, and matched by `demo.SnapshotEvent` in the callback.
+- **`processed=3`:** the executor processed all three handed-off snapshots.
+- **`rejected=0`:** the bounded 16-element queue did not overflow in this three-event example.
+- **`differentThread=true`:** the lambda ran in an executor thread distinct from the callback thread. This is checked by comparing **`Thread` objects**, not guessing by system-dependent thread names.
+- **`1/2/3=done-*`:** the info captured in the callback remained intact until the worker processed it. `ConcurrentSkipListMap` prints in ascending ID order, avoiding relying on callback order as proof of JVM-wide ordering.
+- **`timePresent=true`:** `getEndTime()` returns an `Instant` for the event; the program does not print hardcoded timestamps since timestamps depend on runtime.
 
-Ví dụ dùng một **single-thread worker** và `ConcurrentSkipListMap` để có kết quả dễ hiểu. Nếu có nhiều worker, thứ tự hoàn tất công việc có thể khác thứ tự event nhận được; nếu nghiệp vụ cần thứ tự, phải thiết kế cơ chế tuần tự hóa hoặc sắp xếp phù hợp.
+The example uses a **single-thread worker** and `ConcurrentSkipListMap` for predictable output. With multiple workers, task completion order can differ from event arrival order; if business logic requires ordering, design appropriate serialization or sorting.
 
-**Giới hạn:** đầu ra mẫu giả định JFR khả dụng, ghi file tạm thành công và máy không gặp sự cố I/O/timeout. Nếu quyền ghi bị từ chối, JFR bị vô hiệu hoặc worker không kết thúc trong timeout, chương trình sẽ báo lỗi thay vì in đủ các dòng này. Phần minh họa không khẳng định mọi môi trường có cùng thời gian chạy hay kích thước file.
+**Limitations:** the sample output assumes JFR is available, temporary file writing succeeds, and the machine encounters no I/O or timeout failures. If write permissions are denied, JFR is disabled, or the worker does not finish within the timeout, the program throws an error instead of printing these lines. The demo does not claim identical runtimes or file sizes across all environments.
 
-## 7. Vì sao phải đóng stream trước khi chờ worker hoàn tất?
+## 7. Why Close the Stream Before Waiting for the Worker to Finish?
 
-Trong ví dụ, `stream.start()` đọc hết file và hoàn tất việc gọi các callback. Sau khi đọc, stream được đóng; executor đã nhận những snapshot cần xử lý và có thể được `shutdown()`, `awaitTermination(...)`.
+In the example, `stream.start()` reads the entire file and completes invoking all callbacks. Once reading finishes, the stream is closed; the executor has already received all snapshots to process and can be `shutdown()` and `awaitTermination(...)`.
 
-Cần phân biệt ba cột mốc:
+Distinguish three milestones:
 
-| Cột mốc | Nghĩa | Chưa bảo đảm điều gì? |
+| Milestone | Meaning | What is NOT yet guaranteed? |
 |---|---|---|
-| Callback `onEvent` trả về | Snapshot đã được tạo và **đã thử gửi** tới queue/executor | Worker đã xử lý xong |
-| EventStream kết thúc hoặc đóng | Reader không tiếp tục gửi event mới | Mọi tác vụ trong executor đã hoàn tất |
-| Executor `awaitTermination(...)` thành công sau `shutdown()` | Các task đã được worker xử lý đến khi executor kết thúc | Tác vụ đã thành công về nghiệp vụ nếu task tự bắt lỗi/ghi dữ liệu không đúng |
+| `onEvent` callback returns | Snapshot was created and **submission was attempted** to queue/executor | That the worker has finished processing |
+| EventStream finishes or closes | Reader will no longer dispatch new events | That all tasks in the executor have completed |
+| Executor `awaitTermination(...)` succeeds after `shutdown()` | Tasks have been executed by workers until executor termination | That tasks succeeded in business terms if tasks swallowed errors or wrote invalid data |
 
-`EventStream.close()` **không bảo đảm** mọi callback hoặc công việc downstream đã hoàn thành trước khi trả về; điều này được Java API nêu rõ. Vì vậy, đừng dùng “stream đã close” như một dấu hiệu duy nhất để gửi thông báo “đã xử lý xong tất cả sự kiện”.
+`EventStream.close()` **does not guarantee** that all callbacks or downstream work have finished before returning; the Java API states this explicitly. Therefore, never use "stream closed" as the sole signal to report "all events have finished processing."
 
-### Nếu dùng startAsync() trên live stream
+### When using `startAsync()` on a live stream
 
-Với `startAsync()`, callback chạy ở thread riêng. Luồng chính phải chủ động quản lý vòng đời: khi nào ngừng nhận event, khi nào đóng stream, khi nào ngừng nhận thêm task và khi nào chờ worker hoàn tất. Trong dịch vụ thật, có thể cần một **handoff coordinator** để ngăn submit sau khi executor đã `shutdown()`; chỉ bắt `RejectedExecutionException` và đếm số từ chối chưa đủ nếu mọi event đều quan trọng.
+With `startAsync()`, callbacks run on a separate thread. The main thread must actively manage the lifecycle: when to stop receiving events, when to close the stream, when to stop accepting new tasks, and when to wait for workers to finish. In a real service, a **handoff coordinator** may be needed to prevent submitting after the executor has called `shutdown()`; catching `RejectedExecutionException` and counting rejections alone is insufficient if every event matters.
 
-Khi dùng `start()` trên file như ví dụ, trình tự đơn giản hơn: các callback đọc file chạy trong thread gọi, và sau khi stream kết thúc, không còn callback mới nào gửi task.
+When using `start()` on a file as in the example, the sequence is simpler: file-reading callbacks run on the calling thread, and once the stream finishes, no further callbacks submit tasks.
 
-## 8. setReuse(false) có thể dùng khi nào?
+## 8. When Can `setReuse(false)` Be Used?
 
-`EventStream.setReuse(boolean)` cho phép đổi việc reuse event object:
+`EventStream.setReuse(boolean)` lets you change event object reuse:
 
 ~~~java
 try (EventStream stream = EventStream.openFile(file)) {
@@ -413,28 +413,28 @@ try (EventStream stream = EventStream.openFile(file)) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, với `file` và `queue` cần được định nghĩa, không phải chương trình độc lập. Khi `setReuse(false)`, một `RecordedEvent` mới được cấp phát cho mỗi event. Vì vậy, theo hợp đồng JFR, có thể giữ tham chiếu event sau callback mà **không gặp lỗi do chính stream reuse object event**.
+This is an **illustrative snippet**, with `file` and `queue` needing definitions, not a standalone program. When `setReuse(false)` is set, a new `RecordedEvent` is allocated per event. Thus, under the JFR contract, you can retain the event reference after the callback **without encountering errors from the stream itself reusing the event object**.
 
-Tuy nhiên, việc chọn cách này có các đánh đổi:
+However, choosing this approach involves trade-offs:
 
-- Tạo thêm object trên đường xử lý, tăng cấp phát và áp lực GC khi lưu lượng sự kiện lớn.
-- Giữ cả metadata/graph liên quan trong khi worker có thể chỉ cần vài số và chuỗi.
-- Có thể giữ dữ liệu nhạy cảm lâu hơn trong bộ nhớ hoặc gửi qua queue một cách không cần thiết.
-- Không tự cấp quyền truy cập an toàn cho các đối tượng mutable tùy ý khác do ứng dụng gắn vào xử lý.
-- **Không giải quyết** vấn đề queue đầy, worker chậm, exception trong task hay shutdown không đúng thứ tự.
-- Cần cấu hình **trước khi bắt đầu stream** để hành vi rõ ràng và có thể kiểm thử.
+- Creates additional objects on the hot path, increasing allocation and GC pressure at high event volumes.
+- Retains associated metadata/graphs even when the worker only needs a few numbers and strings.
+- May hold sensitive data in memory longer or pass it through queues unnecessarily.
+- Does not automatically grant safe access to arbitrary mutable objects attached by the application during processing.
+- **Does not solve** full queues, slow workers, task exceptions, or out-of-order shutdowns.
+- Should be configured **before starting the stream** so behavior is clear and testable.
 
-**Khuyến nghị thiết kế:** ưu tiên **chụp snapshot trường cần thiết trong callback**. Chỉ xem xét `setReuse(false)` khi thực sự cần giữ nguyên `RecordedEvent` để xử lý sâu ở nơi khác và đã đánh giá chi phí cấp phát, bộ nhớ và chính sách dữ liệu.
+**Design recommendation:** prefer **capturing needed fields into a snapshot inside the callback**. Consider `setReuse(false)` only when you genuinely need the full `RecordedEvent` for deep downstream inspection and have evaluated allocation cost, memory retention, and data policies.
 
-### Câu hỏi: setReuse(false) có giống snapshot không?
+### Question: Is `setReuse(false)` the same as a snapshot?
 
-**Không.** `setReuse(false)` thay đổi hợp đồng **cấp phát đối tượng event** ở reader. Snapshot là việc ứng dụng **chọn lọc, trích xuất, chuẩn hóa và công bố dữ liệu** cho công việc khác. Snapshot có thể giảm dữ liệu giữ lại, đổi kiểu thành DTO bất biến và kiểm soát quyền riêng tư tốt hơn.
+**No.** `setReuse(false)` changes the **event-object allocation** contract in the reader. Snapshotting is the application's act of **selecting, extracting, normalizing, and publishing data** for other work. Snapshots can reduce retained data, convert types into immutable DTOs, and better control privacy.
 
-## 9. Giữ snapshot an toàn khi có tham chiếu và collection
+## 9. Keeping Snapshots Safe with References and Collections
 
-### 9.1. Primitive, String, Instant và Duration
+### 9.1. Primitives, `String`, `Instant`, and `Duration`
 
-Các kiểu `int`, `long`, `boolean` là giá trị sao chép. `String`, `Instant` và `Duration` bất biến nên rất phù hợp để đưa vào snapshot.
+Types `int`, `long`, and `boolean` are copied by value. `String`, `Instant`, and `Duration` are immutable, making them well-suited for snapshots.
 
 ~~~java
 record MetricSnapshot(
@@ -445,7 +445,7 @@ record MetricSnapshot(
 ) {}
 ~~~
 
-Đây là kiểu độc lập. Nếu đọc từ một sự kiện hợp lệ:
+This is a standalone type. When reading from a valid event:
 
 ~~~java
 MetricSnapshot snapshot = new MetricSnapshot(
@@ -456,11 +456,11 @@ MetricSnapshot snapshot = new MetricSnapshot(
 );
 ~~~
 
-Đoạn này **minh họa** trong callback của một event có trường `count` kiểu `long`; không phải tất cả event đều có trường đó. Đừng tự suy rằng `getLong("count")` sẽ thành công với event khác.
+This snippet **illustrates** a callback for an event having a `long` field `count`; not every event has that field. Do not assume `getLong("count")` succeeds on other events.
 
-### 9.2. Mảng và đối tượng mutable
+### 9.2. Arrays and mutable objects
 
-Nếu dữ liệu trung gian là `byte[]`, copy-in/copy-out cần được xem xét. Ví dụ:
+If intermediate data is a `byte[]`, copy-in/copy-out should be considered. Example:
 
 ~~~java
 import java.util.Arrays;
@@ -477,50 +477,50 @@ record PayloadSnapshot(byte[] bytes) {
 }
 ~~~
 
-Đây là một **record độc lập**. Hai copy tạo hàng rào phòng vệ trước thay đổi bên ngoài. Lưu ý: array có `equals` theo tham chiếu, nên record với component array không tự có **value equality theo nội dung**; nếu cần so sánh snapshot theo giá trị, phải thiết kế `equals/hashCode` hoặc một wrapper phù hợp. Mục đích ở đây là minh họa **độc lập dữ liệu khi qua thread**, không phải tạo kiểu value object hoàn chỉnh cho mảng.
+This is a **standalone record**. Both copies create a defensive barrier against external mutation. Note: arrays use reference `equals`, so a record with an array component does not automatically get **content-based value equality**; if value-based snapshot comparison is needed, design `equals/hashCode` or an appropriate wrapper. The purpose here is to illustrate **data independence across threads**, not to build a full array value object.
 
-### 9.3. Collection và deep copy
+### 9.3. Collections and deep copies
 
-Với `List<String>`, `List.copyOf` thường đủ để có danh sách không thể sửa đổi và các phần tử bất biến. Với `List<MutableFrame>`, nó chỉ tạo bản sao **nông**; nếu phần tử còn mutable, snapshot vẫn có thể đổi ý nghĩa. Hãy chuyển mỗi phần tử thành DTO bất biến trước khi `List.copyOf`.
+For `List<String>`, `List.copyOf` is generally sufficient for an unmodifiable list with immutable elements. For `List<MutableFrame>`, it only creates a **shallow** copy; if elements remain mutable, the snapshot can still change meaning. Convert each element into an immutable DTO before calling `List.copyOf`.
 
-### 9.4. Không giữ đối tượng dùng lại từ buffer/pool
+### 9.4. Do not retain reused objects from buffers/pools
 
-Quy tắc không chỉ dành cho JFR: buffer từ pool, iterator view hoặc object được tái sử dụng thường có vòng đời ngắn. Nếu worker cần dữ liệu sau callback, hãy trích hoặc sao chép theo đúng hợp đồng nguồn. Với `ByteBuffer`, `duplicate()` hay `slice()` có thể vẫn chia sẻ vùng dữ liệu nền, nên chúng **không tương đương** sao chép byte độc lập.
+This rule is not unique to JFR: pooled buffers, iterator views, or reused objects typically have short lifetimes. If a worker needs data after the callback, extract or copy it according to the source's contract. With `ByteBuffer`, `duplicate()` or `slice()` can still share the underlying backing storage, so they are **not equivalent** to an independent byte copy.
 
-## 10. Hàng đợi hữu hạn và chiến lược quá tải
+## 10. Bounded Queues and Overload Strategies
 
-Snapshot đã đúng nhưng pipeline vẫn có thể hỏng nếu tạo vô hạn công việc khi số event/giây vượt khả năng xử lý.
+Even with proper snapshots, a pipeline can still fail if it creates unbounded work when events per second exceed processing capacity.
 
-**Nguyên tắc:**
+**Principles:**
 
-1. Chọn queue **có giới hạn rõ ràng**, dựa trên tốc độ event, kích thước trung bình của snapshot, lượng RAM và độ trễ cho phép.
-2. Đo số snapshot đã nhận, đã xử lý, bị từ chối, backlog và thời gian nằm trong queue.
-3. Xác định chính sách khi quá tải, tránh `DiscardPolicy` âm thầm bỏ dữ liệu nếu việc bỏ sự kiện ảnh hưởng tính chính xác.
-4. `AbortPolicy` giúp phát hiện đầy queue bằng `RejectedExecutionException`. Trong code mẫu, callback tăng `rejected`.
-5. `CallerRunsPolicy` có thể khiến tác vụ được chạy **ngay trên thread đọc JFR**, làm chậm callback và khiến stream bị tụt hậu; không chọn nó một cách vô thức.
-6. `BlockingQueue.put(...)` có thể chặn vô hạn khi queue đầy. Trong callback JFR, điều này có nguy cơ khiến đường đọc event bị treo khi downstream dừng hoặc gặp sự cố.
-7. Nếu cho phép sampling/drop có chủ đích, ghi số đã bỏ và mô tả chính sách; nếu không được phép mất dữ liệu, cần thiết kế cơ chế lưu bền vững, retry hoặc backpressure có giám sát rõ ràng.
+1. Choose a queue with an **explicit capacity bound**, based on event rate, average snapshot size, available RAM, and acceptable latency.
+2. Measure received snapshots, processed snapshots, rejected snapshots, backlog, and queue wait time.
+3. Define an overload policy, avoiding `DiscardPolicy` silently dropping data if event loss impacts accuracy.
+4. `AbortPolicy` surfaces a full queue via `RejectedExecutionException`. In the sample code, the callback increments `rejected`.
+5. `CallerRunsPolicy` can cause the task to execute **directly on the JFR reader thread**, slowing callbacks and making the stream fall behind; do not choose it blindly.
+6. `BlockingQueue.put(...)` can block indefinitely when the queue is full. Inside a JFR callback, this risks stalling the event reader when downstream stops or degrades.
+7. If intentional sampling/dropping is allowed, count drops and document the policy; if data loss is unacceptable, design durable storage, retries, or explicitly monitored backpressure.
 
-Một nguyên tắc đánh giá dung lượng: nếu queue giữ `N` snapshot, mỗi snapshot chiếm trung bình `B` byte cả dữ liệu tham chiếu và overhead, ngân sách tối thiểu của phần payload xấp xỉ `N × B`, chưa kể overhead của queue, worker và vật thể được tham chiếu. Không đặt queue capacity theo cảm tính rồi coi đó là giới hạn tổng RAM.
+A sizing rule of thumb: if a queue holds `N` snapshots and each snapshot takes an average of `B` bytes including referenced data and overhead, the minimum payload budget is roughly `N × B`, excluding queue, worker, and referenced-object overhead. Do not guess a queue capacity and treat it as a total RAM bound.
 
-### Tại sao bài demo dùng ConcurrentSkipListMap?
+### Why did the demo use `ConcurrentSkipListMap`?
 
-Việc đọc event từ JFR và thực thi task không đồng nghĩa thứ tự hoàn tất của các task luôn giống thứ tự phát sinh. Trong chương trình học, `ConcurrentSkipListMap` lưu theo ID để in kết quả ổn định. Với production, chọn cấu trúc theo yêu cầu thật: `ConcurrentHashMap` khi chỉ cần tra cứu, queue có thứ tự khi cần xử lý lần lượt, hoặc một hệ thống phân vùng theo khóa nếu cần duy trì thứ tự cho từng request.
+Reading events from JFR and executing tasks does not mean task completion order always matches emission order. In this learning program, `ConcurrentSkipListMap` stores by ID so output prints deterministically. In production, choose structures per actual needs: `ConcurrentHashMap` when only lookup is needed, ordered queues when sequential processing is required, or key-partitioned execution if per-request ordering must be preserved.
 
-**Không suy ra quan hệ nhân quả chỉ từ thứ tự callback.** JFR có thể giao event theo batch; thời điểm phát sinh, kết thúc và hoàn tất xử lý downstream là các khái niệm riêng.
+**Do not infer causality solely from callback order.** JFR may deliver events in batches; emission time, event end time, and downstream processing completion time are distinct concepts.
 
-## 11. Chụp timestamp nào? Khi worker chạy thì event đã xảy ra
+## 11. Which Timestamp to Capture? By the Time the Worker Runs, the Event Already Happened
 
-Một sự kiện JFR có `getStartTime()`, `getEndTime()` và `getDuration()`:
+A JFR event has `getStartTime()`, `getEndTime()`, and `getDuration()`:
 
-- `getStartTime()`: thời điểm bắt đầu sự kiện.
-- `getEndTime()`: thời điểm kết thúc sự kiện.
-- `getDuration()`: độ dài sự kiện; với event tức thời có thể bằng zero.
-- `Instant.now()` trong worker: **thời điểm worker đang xử lý**, không tự trở thành thời điểm event phát sinh.
+- `getStartTime()`: when the event started.
+- `getEndTime()`: when the event ended.
+- `getDuration()`: event length; for instant events this may be zero.
+- `Instant.now()` inside the worker: **when the worker is processing**, which does not become when the event occurred.
 
-Đừng ghi lại timestamp bằng `Instant.now()` ở worker rồi gọi đó là `eventTime`: queue có thể làm trễ vài giây hoặc lâu hơn, khiến các biểu đồ thời gian bị lệch. Snapshot nên lưu timestamp JFR trước khi bàn giao; nếu cần đo độ trễ pipeline, lưu **thêm** thời điểm enqueue và processedAt với tên phân biệt.
+Do not record `Instant.now()` in the worker and call it `eventTime`: a queue can delay processing by seconds or more, skewing timelines. Snapshots should capture JFR timestamps before handoff; if measuring pipeline latency, store **additional** `enqueuedAt` and `processedAt` fields with distinct names.
 
-Ví dụ schema:
+Example schema:
 
 ~~~java
 record TimedSnapshot(
@@ -531,27 +531,27 @@ record TimedSnapshot(
 ) {}
 ~~~
 
-Trong callback, có thể lấy `event.getEndTime()` và `Instant.now()` khi enqueue, sau đó worker lấy thời điểm xử lý để đo **latency của pipeline**. Đây là thông tin khác với **duration của sự kiện trong JVM**.
+Inside the callback, you can capture `event.getEndTime()` and `Instant.now()` when enqueuing, then have the worker record processing time to measure **pipeline latency**. This is distinct from the **event duration inside the JVM**.
 
-## 12. Callback lỗi và thread safety
+## 12. Callback Errors and Thread Safety
 
-### 12.1. Đọc field không tồn tại
+### 12.1. Reading non-existent fields
 
-Không gọi `event.getInt("id")` trên loại event không có field `id`. API có `event.hasField("id")`, nhưng đối với event được lọc theo tên, cách tốt là biết trước schema của event.
+Do not call `event.getInt("id")` on an event type lacking an `id` field. The API provides `event.hasField("id")`, though for name-filtered events, knowing the event's schema beforehand is best.
 
 ~~~java
 stream.onEvent(event -> {
     if (event.getEventType().getName().equals("demo.Task")
             && event.hasField("id")) {
         long id = event.getLong("id");
-        // Chụp snapshot với kiểu trường tương ứng.
+        // Capture snapshot with the matching field type.
     }
 });
 ~~~
 
-Đây là đoạn **minh họa** cho custom event có trường `id` kiểu `long`. Việc có field không bảo đảm giá trị thuộc đúng kiểu bạn đang mong đợi; người xử lý cần thống nhất schema ở nguồn.
+This is an **illustrative snippet** for a custom event with a `long` field `id`. Having the field does not guarantee its type matches your expectation; the consumer must agree on schema with the source.
 
-### 12.2. onError và ngoại lệ trong callback
+### 12.2. `onError` and exceptions inside callbacks
 
 ~~~java
 stream.onError(error -> {
@@ -560,48 +560,48 @@ stream.onError(error -> {
 });
 ~~~
 
-Dạng này cần được đăng ký trước khi stream bắt đầu. Nếu không có handler, EventStream có thể in stack trace xuống `stderr`. Tuy nhiên, **callback exception không giống task exception**: khi đã chuyển sang executor, exception xảy ra ở worker có thể không được chuyển về `EventStream.onError`. Bạn phải theo dõi lỗi và kết quả task riêng ở downstream.
+This should be registered before the stream starts. Without a handler, `EventStream` may print stack traces to `stderr`. However, **callback exceptions differ from task exceptions**: once offloaded to an executor, an exception occurring in a worker might not be routed to `EventStream.onError`. You must track worker errors and task outcomes separately downstream.
 
-Nếu dùng `execute(...)`, exception chưa xử lý trong worker có thể được báo bởi cơ chế xử lý uncaught exception của thread; nếu dùng `submit(...)`, exception thường được lưu trong `Future` và cần `get()`/giám sát rõ ràng. Đừng coi “executor không ném lỗi ở chỗ submit” là bằng chứng công việc đã thành công.
+If using `execute(...)`, uncaught worker exceptions may be reported by the thread's uncaught exception handler; if using `submit(...)`, exceptions are typically stored in the `Future` and require `get()`/explicit monitoring. Do not treat "the executor did not throw during submit" as proof the task succeeded.
 
 ### 12.3. Thread-safe handoff
 
-Một biến thường như:
+A plain variable such as:
 
 ~~~java
 int processedCount = 0;
 ~~~
 
-không nên được nhiều thread cùng tăng bằng `processedCount++` mà không có đồng bộ phù hợp. Trong bài demo, `AtomicInteger` theo dõi callback và rejection; `AtomicBoolean` lưu kết quả kiểm tra thread; `ConcurrentSkipListMap` nhận kết quả từ worker.
+should not be incremented concurrently by multiple threads via `processedCount++` without proper synchronization. In the demo, `AtomicInteger` tracks callbacks and rejections; `AtomicBoolean` stores the thread-check result; `ConcurrentSkipListMap` collects worker output.
 
-`record` với các component phù hợp giúp dữ liệu snapshot ổn định, nhưng khi có **nhiều worker** cùng cập nhật một collection chứa snapshot, bản thân collection vẫn phải có cơ chế đồng bộ/thread-safe hoặc được truy cập theo mô hình sở hữu rõ ràng.
+A `record` with appropriate components keeps snapshot data stable, but when **multiple workers** concurrently update a collection holding snapshots, the collection itself still needs thread-safe synchronization or a clear ownership model.
 
-### 12.4. Callback phải đủ nhẹ
+### 12.4. Keep callbacks lightweight
 
-Tác vụ callback nên ưu tiên:
+Callbacks should prioritize:
 
-- Kiểm tra tên/schema event khi cần.
-- Trích xuất ít trường thực sự cần.
-- Tạo snapshot ngắn, không có object graph khổng lồ.
-- Gửi snapshot vào queue/executor với quy tắc từ chối rõ ràng.
-- Trả về nhanh để reader có thể tiếp tục.
+- Checking event name/schema when needed.
+- Extracting the few fields genuinely required.
+- Creating a small snapshot without huge object graphs.
+- Submitting the snapshot to a bounded queue/executor with a clear rejection policy.
+- Returning quickly so the reader can continue.
 
-Không thực hiện database transaction dài, HTTP blocking, thao tác file dung lượng lớn hoặc log quá nhiều trong một callback nhận hàng nghìn event/giây khi chưa đánh giá ảnh hưởng.
+Do not perform long database transactions, blocking HTTP calls, heavy file I/O, or excessive logging inside a callback receiving thousands of events per second without evaluating the impact.
 
-## 13. Live stream và file stream: snapshot giống nhau, timing khác nhau
+## 13. Live Streams vs. File Streams: Same Snapshots, Different Timing
 
-Có các lựa chọn thường dùng:
+Common options available:
 
-| API | Nguồn dữ liệu | Cách khởi chạy | Lưu ý cho snapshot |
+| API | Data source | How it runs | Snapshot notes |
 |---|---|---|---|
-| `EventStream.openFile(Path)` | File `.jfr` đã dump | `start()` hoặc `startAsync()` | Callback vẫn có thể nhận đối tượng `RecordedEvent` được reuse |
-| `EventStream.openRepository()` | Repository JVM hiện tại | `start()` hoặc `startAsync()` | Mặc định đọc từ event được flush tiếp theo; phải có recording phù hợp |
-| `EventStream.openRepository(Path)` | Disk repository được chỉ định | `start()` hoặc `startAsync()` | Chỉ mở repository đáng tin cậy |
-| `RecordingStream` | Recording do stream quản lý | `enable(...)`, `onEvent(...)`, `start...` | Có thể vừa bật event vừa tiêu thụ, vẫn cần snapshot khi giao việc sang worker |
+| `EventStream.openFile(Path)` | Dumped `.jfr` file | `start()` or `startAsync()` | Callbacks may still receive reused `RecordedEvent` objects |
+| `EventStream.openRepository()` | Current JVM repository | `start()` or `startAsync()` | By default reads from the next flushed event; requires an active recording |
+| `EventStream.openRepository(Path)` | Specified disk repository | `start()` or `startAsync()` | Open only trusted repositories |
+| `RecordingStream` | Recording managed by the stream | `enable(...)`, `onEvent(...)`, `start...` | Both enables events and consumes them; still needs snapshots when offloading to workers |
 
-**Không nên chỉ lấy tên class `RecordedEvent` rồi tin rằng đối tượng là bản ghi vĩnh viễn**. Với `EventStream`, hợp đồng reuse vẫn áp dụng dù dữ liệu xuất phát từ file hay repository.
+**Do not look solely at the class name `RecordedEvent` and assume the object is an immutable permanent record.** With `EventStream`, the reuse contract applies whether data comes from a file or a repository.
 
-### Đoạn chuyển đổi sang RecordingStream
+### Switching to `RecordingStream`
 
 ~~~java
 try (jdk.jfr.consumer.RecordingStream stream =
@@ -612,97 +612,97 @@ try (jdk.jfr.consumer.RecordingStream stream =
         executor.execute(() -> consumeMachineLoad(machineTotal));
     });
     stream.startAsync();
-    // Duy trì vòng đời ứng dụng và đóng stream ở thời điểm phù hợp.
+    // Maintain application lifecycle and close stream at the appropriate time.
 }
 ~~~
 
-Đây là **đoạn minh họa**, với `executor` và `consumeMachineLoad(double)` do ứng dụng cung cấp. Nó thể hiện việc chụp primitive `double` **trước khi gửi**. Không đặt một `try` kết thúc ngay sau `startAsync()` trong ứng dụng thật vì như vậy stream có thể đóng trước khi có event mới.
+This is an **illustrative snippet**, with application-provided `executor` and `consumeMachineLoad(double)`. It shows capturing the primitive `double` **before submitting**. Do not let a `try` block exit immediately after `startAsync()` in a real application, as that may close the stream before new events arrive.
 
-## 14. Các lỗi phổ biến khi chuyển xử lý JFR sang thread khác
+## 14. Common Mistakes When Offloading JFR Processing to Another Thread
 
-| Sai lầm | Triệu chứng hoặc rủi ro | Cách sửa |
+| Mistake | Symptom or risk | Fix |
 |---|---|---|
-| `executor.execute(() -> event.getInt("id"))` | Worker đọc event sau callback; object có thể bị reuse | Đọc `id` trước, chỉ capture giá trị |
-| Cho `RecordedEvent` trực tiếp vào `BlockingQueue` | Queue thread-safe nhưng payload có vòng đời không an toàn | Dùng snapshot bất biến, hoặc cân nhắc `setReuse(false)` đúng điều kiện |
-| Cho rằng `setReuse(false)` làm mọi xử lý bất đồng bộ tự an toàn | Vẫn có queue đầy, memory pressure, task failures | Thiết kế handoff, shutdown và error handling |
-| Snapshot chứa `List<MutableItem>` nhưng chỉ `List.copyOf` | Phần tử bên trong có thể đổi | Chuyển từng phần tử thành value bất biến |
-| Chuyển `byte[]` gốc mà không copy | Worker hoặc producer có thể thay đổi cùng mảng | `Arrays.copyOf`, copy-in/out khi cần |
-| Lưu lại cả stack trace/metadata dù không cần | Tăng memory, overhead, nguy cơ lộ thông tin | Chỉ trích trường thiết yếu |
-| Dùng `Instant.now()` ở worker làm event timestamp | Sai lệch khi queue có độ trễ | Chụp `getEndTime()` trong callback |
-| Executor dùng queue không giới hạn | Tích lũy task, nguy cơ out-of-memory | Hàng đợi hữu hạn, giám sát backlog |
-| Đặt `BlockingQueue.put` blocking vô thời hạn trong callback | Reader bị nghẽn, khó shutdown | Có timeout/chính sách quá tải có giám sát |
-| Dùng `CallerRunsPolicy` mà không xét hậu quả | Worker task chạy ngay trên callback thread | Đánh giá backpressure và số event |
-| Bỏ qua `RejectedExecutionException` | Mất sự kiện âm thầm | Đếm lỗi, cảnh báo, áp dụng chính sách rõ |
-| Coi `EventStream.close()` là “worker xong” | Báo cáo sớm, dữ liệu downstream chưa ghi | `shutdown` và `awaitTermination`/Future theo yêu cầu |
-| Mọi event đều `getString("status")` | Lỗi nếu field không tồn tại/khác kiểu | Lọc event name/schema và dùng getter phù hợp |
-| Callback in log mọi event | Lãng phí tài nguyên, có thể chậm stream | Sampling, batch, metric thay vì log per-event |
-| Bắt exception ở `onError` nhưng bỏ qua lỗi task executor | Không nhìn thấy lỗi downstream | Theo dõi `Future`, worker handler, completion metrics |
+| `executor.execute(() -> event.getInt("id"))` | Worker reads event after callback; object may be reused | Read `id` first, capture only the value |
+| Putting `RecordedEvent` directly into a `BlockingQueue` | Queue is thread-safe, yet payload lifetime is unsafe | Use an immutable snapshot, or consider `setReuse(false)` under proper conditions |
+| Assuming `setReuse(false)` makes all async processing safe | Full queues, memory pressure, and task failures still occur | Design handoff, shutdown, and error handling |
+| Snapshot contains `List<MutableItem>` with only `List.copyOf` | Inner elements can still be mutated | Convert each element into an immutable value |
+| Passing raw `byte[]` without copying | Worker or producer can mutate the same array | `Arrays.copyOf`, copy-in/copy-out as needed |
+| Storing entire stack traces/metadata unnecessarily | Increases memory, overhead, and exposure risk | Extract only essential fields |
+| Using `Instant.now()` in the worker as the event timestamp | Skewed when the queue adds delay | Capture `getEndTime()` inside the callback |
+| Executor using an unbounded queue | Task accumulation, out-of-memory risk | Bounded queue, monitor backlog |
+| Putting an unbounded blocking `BlockingQueue.put` in callback | Reader stalls, hard to shut down | Timeout or monitored overload policy |
+| Using `CallerRunsPolicy` without considering consequences | Worker task executes on the callback thread | Evaluate backpressure and event rates |
+| Ignoring `RejectedExecutionException` | Silent event loss | Count errors, alert, enforce explicit policy |
+| Treating `EventStream.close()` as "workers are done" | Reports early while downstream writes are incomplete | `shutdown` and `awaitTermination`/Future as required |
+| Calling `getString("status")` on every event | Fails if field does not exist or has a different type | Filter event name/schema and use matching getter |
+| Logging every event in the callback | Wastes resources, may slow down the stream | Sample, batch, or emit metrics instead of per-event logging |
+| Catching exceptions in `onError` while ignoring executor task errors | Downstream failures go unnoticed | Monitor `Future`, worker handlers, completion metrics |
 
-## 15. Checklist thiết kế trong production
+## 15. Production Design Checklist
 
-1. **Đầu vào:** sự kiện đến từ `openFile`, `openRepository` hay `RecordingStream`? Có bật đúng event type không?
-2. **Schema:** đã biết rõ tên, kiểu, khả năng null của từng field muốn chụp chưa?
-3. **Snapshot:** các field được đọc từ `RecordedEvent` ngay trong callback và không giữ tham chiếu event sau callback?
-4. **Bất biến:** primitive, `String`, `Instant` và collection copy phòng vệ đã phù hợp chưa?
-5. **Dữ liệu nhạy cảm:** snapshot có mang thông tin không cần thiết hoặc bí mật không?
-6. **Thread safety:** queue/executor an toàn khi chuyển task; collection và counter dùng chung được đồng bộ chưa?
-7. **Ordering:** nghiệp vụ có cần xử lý theo thời gian event hoặc theo khóa hay chỉ cần tổng hợp?
-8. **Overload:** queue có giới hạn và chính sách reject/drop/retry rõ ràng chưa?
-9. **Lỗi:** lỗi trong callback, lúc submit và trong worker có được quan sát riêng không?
-10. **Shutdown:** luồng JFR có được đóng, producer ngừng submit và executor được chờ hoàn tất hợp lý không?
-11. **Kiểm thử:** đã có test cho nhiều sự kiện liên tiếp, worker chậm, queue đầy, field thiếu, event null và tắt stream chưa?
-12. **Đo lường:** đã có số callback/processed/rejected cùng độ trễ pipeline chưa?
+1. **Input:** do events come from `openFile`, `openRepository`, or `RecordingStream`? Are the right event types enabled?
+2. **Schema:** are the names, types, and nullability of every field to capture clearly known?
+3. **Snapshot:** are fields read from `RecordedEvent` inside the callback without retaining event references afterward?
+4. **Immutability:** are primitives, `String`, `Instant`, and defensive collection copies appropriate?
+5. **Sensitive data:** do snapshots carry unnecessary information or secrets?
+6. **Thread safety:** is the queue/executor safe for handoff; are shared collections and counters synchronized?
+7. **Ordering:** does business logic require processing in event-time order or per-key order, or is aggregation sufficient?
+8. **Overload:** is the queue bounded with a clear reject/drop/retry policy?
+9. **Errors:** are errors in the callback, at submission, and inside workers observed separately?
+10. **Shutdown:** is the JFR stream closed, producer submission stopped, and executor awaited appropriately?
+11. **Testing:** are there tests for rapid consecutive events, slow workers, full queues, missing fields, null events, and stream shutdown?
+12. **Metrics:** are callback, processed, and rejected counts plus pipeline latency measured?
 
-## 16. Tự kiểm tra kiến thức
+## 16. Self-Check Knowledge Quiz
 
-**Câu 1.** Vì sao `stream.onEvent("demo.Task", event -> executor.execute(() -> save(event.getInt("id"))))` có thể sai dù queue của executor thread-safe?
+**Question 1.** Why can `stream.onEvent("demo.Task", event -> executor.execute(() -> save(event.getInt("id"))))` be wrong even when the executor's queue is thread-safe?
 
-**Đáp án:** Lambda giữ tham chiếu `RecordedEvent` và đọc `id` về sau. EventStream có thể reuse đối tượng khi callback kết thúc; queue thread-safe không thay đổi vòng đời payload. Phải đọc `id` trong callback thành biến `int`/snapshot trước khi enqueue.
+**Answer:** The lambda holds a `RecordedEvent` reference and reads `id` later. `EventStream` may reuse the object once the callback finishes; a thread-safe queue does not alter payload lifetime. You must read `id` into an `int` variable or snapshot inside the callback before enqueuing.
 
-**Câu 2.** Nếu dùng `setReuse(false)`, có bắt buộc phải dùng snapshot nữa không?
+**Question 2.** If using `setReuse(false)`, are snapshots still strictly mandatory?
 
-**Đáp án:** Không bắt buộc chỉ để tránh **reuse của đối tượng event**. Tuy nhiên snapshot vẫn thường tốt hơn vì giảm dữ liệu giữ lại, giảm phụ thuộc API JFR, có thể phòng vệ dữ liệu mutable và tạo hợp đồng DTO rõ nghĩa. Vẫn phải xử lý queue, lỗi và shutdown.
+**Answer:** Not strictly required solely to avoid **event object reuse**. However, snapshots are still generally better because they reduce retained data, decouple from JFR APIs, protect against mutable data, and establish a clear DTO contract. Queue bounds, errors, and shutdown still need handling.
 
-**Câu 3.** Có thể lấy `event.getEndTime()` ở worker để đảm bảo timestamp đúng không?
+**Question 3.** Can you call `event.getEndTime()` in the worker to obtain the exact timestamp?
 
-**Đáp án:** Không nên nếu worker giữ `RecordedEvent` với reuse mặc định. Hãy lấy `Instant endedAt = event.getEndTime()` trong callback rồi truyền `endedAt`.
+**Answer:** Do not do so if the worker holds a `RecordedEvent` with default reuse enabled. Capture `Instant endedAt = event.getEndTime()` inside the callback and pass `endedAt`.
 
-**Câu 4.** Một `record Snapshot(List<MutableData> items)` có tự động an toàn khi gửi sang thread khác không?
+**Question 4.** Is a `record Snapshot(List<MutableData> items)` automatically safe to send to another thread?
 
-**Đáp án:** Không. Trường `final` chỉ ngăn gán lại tham chiếu; danh sách/phần tử có thể mutable. Cần copy, chuyển thành kiểu bất biến hoặc xác lập ownership/đồng bộ phù hợp.
+**Answer:** No. `final` component fields only prevent reassigning the reference; the list or its elements may be mutable. Copy them, convert to immutable types, or establish explicit ownership/synchronization.
 
-**Câu 5.** Tại sao ví dụ dùng `ThreadPoolExecutor` với `ArrayBlockingQueue<>(16)` thay vì queue không giới hạn?
+**Question 5.** Why does the example use `ThreadPoolExecutor` with `ArrayBlockingQueue<>(16)` instead of an unbounded queue?
 
-**Đáp án:** Để chặn việc tồn đọng vô hạn khi producer sinh event nhanh hơn consumer. Khi quá tải, `AbortPolicy` từ chối tác vụ; callback đếm `rejected` để phát hiện thay vì âm thầm bỏ.
+**Answer:** To prevent unbounded backlog when the producer generates events faster than the consumer processes them. On overload, `AbortPolicy` rejects tasks; the callback increments `rejected` to detect overload instead of silently dropping.
 
-**Câu 6.** `callbacks=3` và `processed=2` trong một pipeline có thể có ý nghĩa gì?
+**Question 6.** What might `callbacks=3` and `processed=2` mean in a pipeline?
 
-**Đáp án:** Ba callback đã diễn ra, nhưng chỉ có hai snapshot được xử lý đến thời điểm đo. Có thể có task bị reject, task chưa hoàn tất, lỗi worker hoặc shutdown quá sớm. Phải xem thêm `rejected`, backlog, task failures và trạng thái termination.
+**Answer:** Three callbacks occurred, but only two snapshots had been processed at the time of measurement. A task may have been rejected, still pending, failed in the worker, or shut down early. Inspect `rejected`, backlog, task failures, and termination state.
 
-**Câu 7.** Đóng EventStream có bảo đảm mọi task gửi sang executor hoàn tất không?
+**Question 7.** Does closing `EventStream` guarantee every task submitted to the executor has finished?
 
-**Đáp án:** Không. Vòng đời stream và vòng đời downstream là hai thành phần khác nhau. Cần quản lý `shutdown()`, `awaitTermination(...)`/`Future` hoặc cơ chế tương đương riêng.
+**Answer:** No. Stream lifecycle and downstream lifecycle are two separate components. Manage `shutdown()`, `awaitTermination(...)`/`Future`, or an equivalent mechanism independently.
 
-**Câu 8.** Vì sao không nên in `RecordedStackTrace` nguyên vẹn trong mọi callback?
+**Question 8.** Why should you not print an entire `RecordedStackTrace` in every callback?
 
-**Đáp án:** Có thể tăng chi phí xử lý, lưu dữ liệu không cần thiết và làm lộ class/method names hay thông tin runtime. Chỉ lấy dữ liệu stack thực sự cần, theo chính sách bảo mật và ngân sách hiệu năng.
+**Answer:** It can increase processing overhead, store unnecessary data, and expose class/method names or runtime details. Extract only stack details truly needed, within security policies and performance budgets.
 
-**Câu 9.** Cùng ba snapshot có thể được xử lý trên ba thread khác nhau; thứ tự hoàn thành có nhất thiết là 1–2–3 không?
+**Question 9.** If three snapshots are processed across three different threads, is completion order guaranteed to be 1–2–3?
 
-**Đáp án:** Không. Nếu dùng nhiều worker, thời gian thực thi khác nhau làm thứ tự hoàn tất khác nhau. Dùng thứ tự/khóa/timestamp rõ ràng nếu nghiệp vụ yêu cầu.
+**Answer:** No. With multiple workers, differing execution times make completion order vary. Enforce explicit ordering, keys, or timestamps if business logic requires it.
 
-**Câu 10.** Java record có phải lúc nào cũng immutable sâu không?
+**Question 10.** Is a Java `record` always deeply immutable?
 
-**Đáp án:** Không. Record component fields là `final` nhưng kiểu tham chiếu bên trong có thể mutable. Cần chọn kiểu giá trị bất biến hoặc copy phòng vệ theo mức độ bảo đảm mong muốn.
+**Answer:** No. Record component fields are `final`, yet referenced objects inside may be mutable. Use immutable value types or defensive copies depending on the required guarantee.
 
-## 17. Tài liệu tham khảo hiện hành
+## 17. Current Reference Documentation
 
-- [Oracle Java SE 17 — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): hợp đồng tái sử dụng `RecordedEvent`, `setReuse(boolean)`, `onEvent`, `onError`, `startAsync` và `close`.
-- [Oracle Java SE 17 — RecordedEvent](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEventType`, `getStartTime`, `getEndTime`, `getDuration` và trường sự kiện.
-- [Oracle Java SE 17 — RecordedObject](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `getInt`, `getString`, `getLong`, `hasField` và các getter khác.
-- [Oracle Java SE 17 — Recording](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): bật custom event, ghi và dump recording để đọc thử.
-- [Oracle Java SE 17 — Executor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Executor.html): hợp đồng chuyển công việc giữa thread và memory consistency.
-- [Oracle Java SE 17 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queue hữu hạn, `AbortPolicy` và handling công việc bị từ chối.
-- [Oracle Java SE 17 — java.lang.Record](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html): record component fields và giới hạn của shallow immutability.
+- [Oracle Java SE 17 — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `RecordedEvent` reuse contract, `setReuse(boolean)`, `onEvent`, `onError`, `startAsync`, and `close`.
+- [Oracle Java SE 17 — RecordedEvent](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getEventType`, `getStartTime`, `getEndTime`, `getDuration`, and event fields.
+- [Oracle Java SE 17 — RecordedObject](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `getInt`, `getString`, `getLong`, `hasField`, and other getters.
+- [Oracle Java SE 17 — Recording](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): enabling custom events, recording, and dumping recordings for test reading.
+- [Oracle Java SE 17 — Executor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Executor.html): cross-thread task handoff contract and memory consistency.
+- [Oracle Java SE 17 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): bounded queues, `AbortPolicy`, and handling rejected work.
+- [Oracle Java SE 17 — java.lang.Record](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html): record component fields and limits of shallow immutability.
 
-**Tổng kết:** Đối với **Xử lý sự kiện JFR**, hãy **đọc đúng những trường cần dùng từ `RecordedEvent` trong callback, đưa chúng vào một snapshot đủ bất biến rồi mới gửi sang executor/queue**. Không capture trực tiếp event object ở lambda chạy sau callback khi stream có reuse mặc định. `setReuse(false)` là lựa chọn thay thế có chi phí, không thay thế thiết kế snapshot, hàng đợi hữu hạn, quản lý lỗi và shutdown đúng.
+**Summary:** For **JFR Event Processing**, **read the exact fields needed from `RecordedEvent` inside the callback, place them into a sufficiently immutable snapshot, and only then submit to an executor or queue**. Do not capture the event object directly in a lambda running after the callback when the stream uses default reuse. `setReuse(false)` is an alternative with allocation costs and does not replace snapshot design, bounded queues, error management, and proper shutdown.

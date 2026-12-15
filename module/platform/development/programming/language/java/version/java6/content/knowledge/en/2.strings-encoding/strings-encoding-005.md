@@ -1,40 +1,40 @@
-# Biên giới giữa byte, ký tự và dữ liệu văn bản
+# The Boundary Between Bytes, Characters, and Text Data
 
-Một tệp hoặc gói tin mang các byte. Ứng dụng muốn đọc văn bản thì phải diễn giải các byte đó theo một quy tắc mã hóa. Khi đã có `String`, ta lại làm việc với đơn vị mã và điểm mã, không phải trực tiếp với số byte trên đường truyền.
+A file or packet carries bytes. An application that wants to read text must interpret those bytes according to an encoding rule. Once you have a `String`, you work with code units and code points, not directly with the byte count on the wire.
 
-Nhận ra ranh giới này giúp tránh chữ tiếng Việt bị sai, cắt hỏng emoji và mất dữ liệu khi chuyển nội dung nhị phân thành chuỗi.
+Recognizing this boundary prevents corrupted Vietnamese text, broken emoji, and data loss when turning binary content into strings.
 
-## 1. Ba tầng cần phân biệt
+## 1. Three Layers to Distinguish
 
 ```text
-byte[] ở tệp/đường truyền
+byte[] in file/on the wire
         |
-        | giải mã theo charset
+        | decode using charset
         v
-String: chuỗi đơn vị mã UTF-16
+String: sequence of UTF-16 code units
         |
-        | diễn giải điểm mã và văn bản
+        | interpret code points and text
         v
-nội dung mà chương trình/người dùng sử dụng
+content used by the program/user
 ```
 
-Chiều ngược lại là mã hóa: `String` được chuyển thành byte theo charset đã chọn.
+The reverse direction is encoding: `String` is converted into bytes using the chosen charset.
 
-| Tầng | Đơn vị thường gặp | Câu hỏi phù hợp |
+| Layer | Common Units | Appropriate Question |
 | --- | --- | --- |
-| Dữ liệu nhị phân | Byte | Đã nhận đủ bao nhiêu byte? |
-| Chuỗi Java | Đơn vị mã UTF-16, điểm mã Unicode | Chỉ số String đang trỏ tới đâu? |
-| Văn bản hiển thị | Cụm ký tự mà người dùng cảm nhận | Người dùng nhìn thấy bao nhiêu ký tự? |
+| Binary data | Byte | How many bytes have been received? |
+| Java String | UTF-16 code unit, Unicode code point | Where does the String index point? |
+| Displayed text | User-perceived character cluster | How many characters does the user see? |
 
-Một byte có 8 bit. Kiểu `byte` của Java có dấu, nhưng khi xem dữ liệu mã hóa thường biểu diễn theo hex để nhìn rõ từng mẫu 8 bit. Giá trị âm khi in một phần tử `byte[]` không có nghĩa dữ liệu mã hóa bị lỗi.
+A byte has 8 bits. Java's `byte` type is signed, yet when inspecting encoded data it is typically shown in hex to clearly see each 8-bit pattern. A negative value when printing a `byte[]` element does not mean the encoded data is corrupted.
 
-`char` của Java là một đơn vị mã UTF-16, không luôn tương ứng trọn một ký tự Unicode. Một điểm mã ngoài vùng BMP, chẳng hạn emoji trong ví dụ, cần một cặp surrogate gồm hai `char`.
+Java's `char` is a UTF-16 code unit and does not always correspond to a complete Unicode character. A code point outside the BMP, such as the emoji in the example, requires a surrogate pair of two `char`s.
 
-Xem [biểu diễn String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html) và [khái niệm Charset](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html).
+See [String representation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html) and [Charset concepts](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html).
 
-## 2. Đừng gắn một số “độ dài” cho mọi tầng
+## 2. Do Not Attach One "Length" Number to Every Layer
 
-Xét chuỗi gồm ba điểm mã:
+Consider a string of three code points:
 
 ```text
 A
@@ -42,15 +42,15 @@ A
 😀 (U+1F600)
 ```
 
-Với cách biểu diễn đúng các điểm mã đó:
+With the proper representation of those code points:
 
-| Phép đo | Kết quả |
+| Measurement | Result |
 | --- | --- |
-| Số đơn vị mã UTF-16 của String | `4` |
-| Số điểm mã Unicode | `3` |
-| Số byte khi mã hóa UTF-8 | `8` |
+| Number of String UTF-16 code units | `4` |
+| Number of Unicode code points | `3` |
+| Number of bytes when UTF-8 encoded | `8` |
 
-Phân tích UTF-8:
+UTF-8 breakdown:
 
 ```text
 A    -> 41
@@ -58,40 +58,40 @@ A    -> 41
 😀   -> f0 9f 98 80
 ```
 
-Vì thế:
+Therefore:
 
 ```java
 text.length()
 ```
 
-không phải số byte mà `text.getBytes(StandardCharsets.UTF_8)` tạo ra.
+is not the number of bytes that `text.getBytes(StandardCharsets.UTF_8)` produces.
 
-Ngay cả số điểm mã cũng không luôn bằng số ký tự người dùng cảm nhận. Một chữ có dấu có thể được biểu diễn bằng một điểm mã dựng sẵn hoặc một chữ nền đi cùng dấu kết hợp. Đây là tầng xử lý văn bản cao hơn; không nên dùng `length()` để áp đặt mọi giới hạn giao diện mà chưa xác định đơn vị.
+Even the code point count does not always equal the number of user-perceived characters. An accented letter can be represented by a precomposed code point or a base letter followed by combining marks. That belongs to a higher text-processing layer; you should not use `length()` to enforce every UI limit without defining the unit.
 
-Các mô tả UTF-16 ở đây là hợp đồng nhìn từ API, không phải một khẳng định rằng mọi JDK phải lưu mọi String bằng cùng bố trí mảng nội bộ.
+The UTF-16 descriptions here describe the API-level contract, not a claim that every JDK must store every `String` with the same internal array layout.
 
-## 3. Charset nằm ở ranh giới chuyển đổi
+## 3. Charset Lives at the Conversion Boundary
 
-Hai thao tác có hướng khác nhau:
+Two operations have opposite directions:
 
 ```java
 byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(encoded, StandardCharsets.UTF_8);
 ```
 
-Đây là đoạn minh họa khi đã có `text`; chương trình đầy đủ ở phần sau.
+This is an illustrative snippet assuming `text` already exists; the full program is below.
 
-- `getBytes` mã hóa chuỗi thành byte.
-- Constructor `String(byte[], Charset)` giải mã byte thành chuỗi.
-- Tên charset phải phù hợp với hợp đồng của nơi ghi/gửi dữ liệu.
+- `getBytes` encodes a string into bytes.
+- The `String(byte[], Charset)` constructor decodes bytes into a string.
+- The charset name must match the contract of the writer/sender.
 
-Một `byte[]` không tự mang nhãn “đây là UTF-8”. Hợp đồng có thể nằm trong định dạng tệp, giao thức hoặc cấu hình. Không mặc định suy ra charset chỉ từ đuôi tệp hay từ việc một lần giải mã có ném ngoại lệ hay không.
+A `byte[]` does not carry an inherent label saying "this is UTF-8". The contract may live in a file format, protocol, or configuration. Do not infer the charset solely from a file extension or from whether one decoding attempt throws an exception.
 
-Sau khi đã thành `String`, nội dung không có một thuộc tính “charset gốc” mà bạn lấy ra để khôi phục mọi bước đã xảy ra. Charset sẽ lại cần được chọn khi ghi chuỗi ra một biểu diễn byte mới.
+Once converted to a `String`, the content has no "original charset" attribute you can extract to undo everything that happened. A charset will again need to be chosen when writing the string out to a new byte representation.
 
-## 4. Ví dụ hoàn chỉnh: đo và kiểm tra từng ranh giới
+## 4. Complete Example: Measuring and Checking Each Boundary
 
-Tạo tệp `TextBoundaryDemo.java`:
+Create the file `TextBoundaryDemo.java`:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -152,13 +152,13 @@ public class TextBoundaryDemo {
 }
 ```
 
-Mã dùng các escape Unicode để nguồn ví dụ không phụ thuộc việc nhập trực tiếp emoji. Phần in điểm mã và hex cũng dùng ký tự ASCII, nên dễ đối chiếu ngay cả khi terminal chưa hiển thị đúng tiếng Việt.
+The code uses Unicode escapes so the example source does not depend on typing emoji directly. The code point and hex output also uses ASCII characters, making it easy to verify even when the terminal does not render Vietnamese properly.
 
-Các API phụ trợ của ví dụ như `HexFormat` thuộc JDK hiện đại; bài này thực hành khái niệm trên JDK 17+ chứ không gán toàn bộ mã thành cú pháp/API Java 6.
+Auxiliary APIs in the example such as `HexFormat` belong to modern JDKs; this lesson practices the concepts on JDK 17+ rather than claiming all of the code is Java 6 syntax/API.
 
-### Biên dịch và chạy
+### Compile and Run
 
-Lưu tệp UTF-8 không BOM. Mở terminal tại thư mục chứa mã, có `javac` và `java` trong `PATH`:
+Save the file as UTF-8 without BOM. Open a terminal in the directory containing the code, with `javac` and `java` in `PATH`:
 
 ```powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -166,7 +166,7 @@ javac --release 17 -d out TextBoundaryDemo.java
 java -cp out TextBoundaryDemo
 ```
 
-Stdout đã kiểm chứng trên Microsoft OpenJDK 21.0.9:
+Verified stdout on Microsoft OpenJDK 21.0.9:
 
 ```text
 utf16.units=4
@@ -182,103 +182,103 @@ strict=MalformedInputException
 reader.roundtrip=true
 ```
 
-## 5. Đọc ba kiểu kết quả giải mã
+## 5. Interpreting Three Types of Decoding Results
 
-### 5.1. Đúng charset, đúng byte
+### 5.1. Right Charset, Valid Bytes
 
-`roundtrip=true` cho thấy chuỗi mẫu được mã hóa UTF-8 rồi giải mã đúng UTF-8 trở lại bằng nội dung ban đầu.
+`roundtrip=true` shows that the sample string encoded as UTF-8 and decoded back as UTF-8 yields the original content.
 
-Đây là bằng chứng với đầu vào hợp lệ của ví dụ, không phải định luật rằng mọi phép chuyển String → byte → String đều không mất thông tin. Charset đích có thể không biểu diễn được nội dung, hoặc String có thể chứa đơn vị surrogate không hợp lệ.
+This is evidence for the example's valid input, not a law that every `String → byte → String` conversion is lossless. The target charset may not be able to represent the content, or the `String` may contain invalid surrogate units.
 
-### 5.2. Sai charset nhưng vẫn tạo được String
+### 5.2. Wrong Charset Yet Still Produces a String
 
-`wrong.length=8` và danh sách `wrong.points` chứng minh cùng tám byte đã bị diễn giải thành nội dung khác khi chọn ISO-8859-1.
+`wrong.length=8` and the `wrong.points` list prove that the same eight bytes were interpreted as different content when ISO-8859-1 was chosen.
 
-Lượt này không ném lỗi. Việc giải mã thành công về mặt kỹ thuật không chứng minh ta chọn đúng charset. Một bảng ánh xạ có thể nhận các byte đó hợp lệ nhưng tạo ra văn bản không đúng ý người gửi.
+This pass did not throw an error. Technical success in decoding does not prove you chose the right charset. A character map may accept those bytes as valid while producing text that does not match the sender's intent.
 
-Nếu văn bản hiển thị sai, hãy kiểm tra tại ranh giới đầu tiên byte thành chuỗi. Đừng tùy ý đổi qua nhiều charset liên tiếp mà chưa xác định bước nào sai và byte gốc còn được giữ hay không.
+If text displays incorrectly, inspect the very first byte-to-string boundary. Do not arbitrarily convert through multiple charsets in sequence without identifying which step went wrong and whether the original bytes are still preserved.
 
-### 5.3. Byte không hợp lệ với charset đã chọn
+### 5.3. Bytes Invalid for the Chosen Charset
 
-Dãy `c3 28` không phải một chuỗi UTF-8 hợp lệ: byte đầu yêu cầu phần tiếp nối nhưng byte sau không đáp ứng.
+The sequence `c3 28` is not valid UTF-8: the first byte requires a continuation byte, which the second byte does not satisfy.
 
-Constructor `String(byte[], Charset)` thay đầu vào lỗi bằng ký tự thay thế. Trong stdout:
+The `String(byte[], Charset)` constructor replaces malformed input with the replacement character. In stdout:
 
 ```text
 U+FFFD U+0028
 ```
 
-U+FFFD là REPLACEMENT CHARACTER, còn U+0028 là dấu mở ngoặc.
+U+FFFD is REPLACEMENT CHARACTER, while U+0028 is the left parenthesis.
 
-Khi cần phát hiện dữ liệu lỗi, dùng `CharsetDecoder` với hành động `REPORT`. Ví dụ nhận `MalformedInputException`, thay vì âm thầm đưa ký tự thay thế vào dữ liệu. Xem [CharsetDecoder và chính sách xử lý lỗi](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
+When malformed data must be detected, use `CharsetDecoder` with the `REPORT` action. The example receives `MalformedInputException` instead of silently introducing replacement characters into the data. See [CharsetDecoder and error-handling policies](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
 
-Hai loại vấn đề cần phân biệt: byte không hợp lệ theo charset, và byte hợp lệ nhưng charset được chọn sai với hợp đồng. Chế độ nghiêm ngặt phát hiện loại thứ nhất; không tự chứng minh được ý nghĩa văn bản của loại thứ hai.
+Two kinds of issues must be distinguished: bytes invalid under the charset, and valid bytes interpreted under a charset that disagrees with the contract. Strict mode detects the first kind; it cannot verify the textual meaning of the second kind.
 
-## 6. Biên giới đọc luồng không phải biên giới ký tự
+## 6. Stream Read Boundaries Are Not Character Boundaries
 
-Một ký tự UTF-8 có thể gồm nhiều byte. Mỗi lần đọc từ tệp hoặc mạng có thể kết thúc giữa dãy byte của cùng một điểm mã.
+A UTF-8 character can consist of multiple bytes. Each read from a file or network may end in the middle of the byte sequence of a single code point.
 
-Cách dễ gây lỗi:
-
-```text
-đọc khối byte thứ nhất -> new String(khối 1, UTF_8)
-đọc khối byte thứ hai  -> new String(khối 2, UTF_8)
-nối hai chuỗi
-```
-
-Nếu điểm cắt nằm giữa dãy UTF-8, mỗi lần giải mã độc lập có thể coi phần còn thiếu là lỗi. Nối chuỗi sau đó không tự khôi phục byte đã bị thay thế.
-
-`InputStreamReader` trong chương trình là cầu nối có bộ giải mã giữa luồng byte và luồng ký tự. Nó duy trì quá trình giải mã qua các lượt đọc. Xem [InputStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html).
-
-Bộ đệm `char[2]` của ví dụ không cam kết mỗi lượt đọc ứng với một từ, dòng, điểm mã hay cụm ký tự hoàn chỉnh. Vòng lặp ghép đúng số đơn vị đã nhận để giữ nguyên chuỗi. Nếu cần xử lý từng điểm mã hoặc từng dòng, phải chọn bước xử lý tương ứng sau ranh giới giải mã.
-
-Khi tự dùng `CharsetDecoder` cho nhiều `ByteBuffer`, cần giữ byte chưa xử lý và thực hiện đúng vòng đời decode/end-of-input/flush. Không biến mỗi buffer thành một tài liệu riêng nếu chúng chỉ là các phần của cùng luồng.
-
-## 7. Văn bản còn có cấu trúc ở trên lớp mã hóa
-
-Sau khi giải mã đúng, ta mới có thể diễn giải văn bản theo định dạng:
+An error-prone approach:
 
 ```text
-byte HTTP/tệp
-    -> giải mã
-    -> String/ký tự
-    -> phân tích JSON, CSV hoặc định dạng khác
-    -> dữ liệu nghiệp vụ
+read first byte chunk -> new String(chunk 1, UTF_8)
+read second byte chunk -> new String(chunk 2, UTF_8)
+concatenate the two strings
 ```
 
-Charset trả lời “các byte biểu diễn ký tự nào?”. Bộ phân tích định dạng trả lời “các ký tự này tạo thành trường và giá trị gì?”. Một tài liệu có thể là UTF-8 hợp lệ nhưng JSON sai cú pháp; một tài liệu JSON hợp lệ cũng có thể chứa giá trị nghiệp vụ không hợp lệ.
+If the split falls inside a UTF-8 sequence, each independent decode may treat the incomplete portion as an error. Concatenating the strings afterward does not recover bytes that were already replaced.
 
-Tương tự, escape trong JSON và mã hóa UTF-8 là hai tầng khác nhau. Đừng sửa lỗi giải mã bằng cách tùy ý thay dấu gạch chéo hoặc escape của định dạng.
+`InputStreamReader` in the program acts as a bridge with a decoder between a byte stream and a character stream. It preserves decoding state across read calls. See [InputStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html).
 
-## 8. Dữ liệu nhị phân không tự trở thành văn bản
+The `char[2]` buffer in the example does not promise that each read yields a complete word, line, code point, or character cluster. The loop appends the exact number of units received to keep the string intact. If you need to process per code point or per line, choose the appropriate step after the decoding boundary.
 
-Ảnh, ZIP, dữ liệu nén và giá trị băm có thể là các dãy byte tùy ý. Gọi `new String(bytes, UTF_8)` lên chúng không tạo ra một cách lưu trữ khôi phục được bảo đảm.
+When using `CharsetDecoder` directly across multiple `ByteBuffer`s, retain unprocessed trailing bytes and follow the full decode/end-of-input/flush lifecycle. Do not treat each buffer as a separate document when they are simply parts of the same stream.
 
-Khi cần chuyển dữ liệu nhị phân qua một kênh văn bản, dùng một biểu diễn được thiết kế cho việc đó, chẳng hạn hex hoặc Base64, rồi giải ngược theo đúng quy ước. Base64 là cách biểu diễn dữ liệu, không phải mã hóa bảo mật.
+## 7. Text Also Has Structure Above the Encoding Layer
 
-Hex trong chương trình giúp ta nhìn chính xác byte UTF-8; nó không thay đổi charset của nội dung gốc.
+Only after decoding correctly can you interpret text according to its format:
 
-## 9. Áp dụng tại ranh giới nhập/xuất
+```text
+HTTP/file bytes
+    -> decode
+    -> String/characters
+    -> parse JSON, CSV, or another format
+    -> business data
+```
 
-| Tình huống | Quy tắc cần chốt |
+The charset answers "which characters do these bytes represent?". The format parser answers "which fields and values do these characters form?". A document can be valid UTF-8 yet syntactically invalid JSON; a valid JSON document can also contain invalid business values.
+
+Likewise, escapes inside JSON and UTF-8 encoding are two separate layers. Do not fix decoding bugs by arbitrarily altering backslashes or format escapes.
+
+## 8. Binary Data Does Not Automatically Become Text
+
+Images, ZIP archives, compressed data, and hash digests can be arbitrary byte sequences. Calling `new String(bytes, UTF_8)` on them does not create a guaranteed recoverable storage format.
+
+When binary data must pass through a text channel, use a representation designed for that purpose, such as hex or Base64, and decode it back according to the same convention. Base64 is a data representation, not security encryption.
+
+Hex in the program lets us see exact UTF-8 bytes; it does not change the charset of the original content.
+
+## 9. Applying at I/O Boundaries
+
+| Scenario | Rule to Lock Down |
 | --- | --- |
-| Đọc tệp văn bản | Charset của tệp và chính sách khi byte lỗi |
-| Gửi văn bản thành byte | Charset ghi và khả năng biểu diễn nội dung |
-| Giới hạn kích thước gói tin | Đếm byte sau khi mã hóa, không dùng String.length |
-| Cắt chuỗi theo chỉ số | Biết chỉ số là đơn vị UTF-16; tránh cắt giữa surrogate |
-| Xử lý khối dữ liệu mạng | Giữ trạng thái giải mã qua ranh giới khối |
-| Lưu byte nhị phân trong trường văn bản | Dùng biểu diễn nhị phân–văn bản phù hợp |
+| Reading a text file | File charset and policy for malformed bytes |
+| Sending text as bytes | Output charset and content representability |
+| Packet size limits | Count bytes after encoding, do not use String.length |
+| Slicing strings by index | Know indices are UTF-16 units; avoid splitting surrogates |
+| Processing network data chunks | Preserve decoding state across chunk boundaries |
+| Storing binary bytes in a text field | Use an appropriate binary-to-text representation |
 
-Với API có overload không truyền charset, hãy đọc hợp đồng nó chọn mặc định nào. Ở ranh giới dữ liệu có quy ước rõ, truyền charset tường minh giúp người đọc thấy ngay hợp đồng và dễ tái lập kết quả.
+For APIs with overloads that omit the charset, read the contract to see what default they choose. At data boundaries with a clear convention, passing an explicit charset lets readers see the contract immediately and makes results reproducible.
 
-Charset của tệp nguồn, charset của dữ liệu ứng dụng và cách terminal hiển thị stdout là ba cấu hình có thể khác nhau. Một lỗi hiển thị chưa đủ kết luận String trong bộ nhớ đã sai; in điểm mã/hex như ví dụ giúp khoanh vùng.
+Source file charset, application data charset, and terminal stdout rendering are three configurations that can differ. A display issue alone is not enough to conclude the in-memory `String` is wrong; printing code points/hex as in the example helps isolate the layer.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao chuỗi mẫu có `length()=4` nhưng UTF-8 lại có `8` byte?
-2. Vì sao giải mã ISO-8859-1 không ném lỗi nhưng vẫn sai nội dung?
-3. U+FFFD trong ví dụ đến từ đâu, và vì sao cần giữ byte gốc khi điều tra?
-4. Vì sao không nên giải mã độc lập mỗi khối byte đọc từ mạng?
-5. Một giới hạn “100 ký tự” cần làm rõ điều gì trước khi triển khai?
+1. Why does the sample string have `length()=4` while its UTF-8 encoding has `8` bytes?
+2. Why does decoding with ISO-8859-1 throw no error yet still produce wrong content?
+3. Where does U+FFFD in the example come from, and why should you preserve original bytes when investigating?
+4. Why should you not decode each byte chunk read from the network independently?
+5. What must be clarified before implementing a "100-character" limit?
 
-Tại mỗi bước, hãy gọi đúng đơn vị và đúng phép chuyển: **byte được giải mã thành ký tự; ký tự được phân tích thành dữ liệu văn bản; văn bản được mã hóa thành byte khi xuất ra ngoài**.
+At every step, name the right unit and conversion: **bytes are decoded into characters; characters are parsed into text data; text is encoded into bytes when output externally**.

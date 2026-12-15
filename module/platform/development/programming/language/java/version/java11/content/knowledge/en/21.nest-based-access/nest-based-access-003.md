@@ -1,8 +1,8 @@
-# Quan hệ giữa nest-based access, nested class, inner class và interface (Java 11+)
+# Relationship between nest-based access, nested classes, inner classes, and interfaces (Java 11+)
 
-## 1. Vấn đề mà nest-based access giải quyết
+## 1. The problem that nest-based access solves
 
-Khi học Java, ta thường thấy một lớp bên trong lớp khác có thể truy cập trường/phương thức `private` của lớp bao ngoài, và lớp bao ngoài cũng có thể truy cập `private` của lớp lồng bên trong:
+When learning Java, we often see that a class inside another class can access the `private` fields/methods of the enclosing class, and the enclosing class can also access the `private` members of the nested class:
 
 ```java
 class Box {
@@ -10,38 +10,38 @@ class Box {
 
     class Reader {
         int read() {
-            return number; // Hợp lệ trong Java.
+            return number; // Valid in Java.
         }
     }
 }
 ```
 
-Đây là **mảnh mã minh họa**, không phải chương trình có `main`. Các quy tắc truy cập ở **ngôn ngữ Java** đã cho phép những trường hợp lồng kiểu hợp lệ từ lâu. Nhưng khi biên dịch, `Box` và `Box.Reader` thường là **hai class file riêng**. Ở tầng JVM, `private` vốn được kiểm soát theo lớp, nên một class file khác không thể tự nhiên truy cập trực tiếp private member.
+This is an **illustrative code snippet**, not a program with `main`. Access rules in the **Java language** have long permitted such valid nested-type cases. However, when compiled, `Box` and `Box.Reader` are usually **two separate class files**. At the JVM layer, `private` was originally controlled per class, so another class file could not naturally access a private member directly.
 
-**Java 11 bổ sung JEP 181 — Nest-Based Access Control.** JVM nhận biết một nhóm class/interface thuộc cùng một **nest** (*nestmates*), cho phép chúng truy cập private member của nhau ở tầng bytecode. Compiler Java 11+ có thể phát lệnh truy cập trực tiếp thay vì phải tạo các phương thức cầu nối mở rộng quyền truy cập chỉ để xử lý private access của các kiểu lồng nhau.
+**Java 11 added JEP 181 — Nest-Based Access Control.** The JVM recognizes a group of classes/interfaces belonging to the same **nest** (*nestmates*), allowing them to access each other's private members at the bytecode layer. The Java 11+ compiler can emit direct access instructions instead of having to generate bridge methods that widen access visibility just to handle private access for nested types.
 
-**Điểm quan trọng nhất:** nest-based access là **cơ chế JVM**, không phải modifier mới và **không thay đổi các quy tắc Java source về quyền truy cập**. Đừng hiểu “cùng nest” là có thể viết bất kỳ cú pháp truy cập nào không hợp lệ hoặc tự động có một object bao ngoài.
+**Most important point:** nest-based access is a **JVM mechanism**, not a new modifier, and it **does not change Java source rules on access permissions**. Do not interpret "same nest" to mean you can write any invalid access syntax or automatically have an enclosing object.
 
-Bài này làm rõ quan hệ của cơ chế đó với:
+This lesson clarifies the relationship between that mechanism and:
 
-1. `static nested class` — lớp thành viên lồng `static`.
-2. `inner class` — đặc biệt là non-static member class có đối tượng bao ngoài.
-3. `local class` và `anonymous class`.
-4. `nested interface`, interface có private methods, và class lồng trong interface.
-5. `Class.getNestHost()`, `getNestMembers()`, `isNestmateOf()` cùng các thuộc tính class file `NestHost`/`NestMembers`.
+1. `static nested class` — a `static` nested member class.
+2. `inner class` — especially a non-static member class that has an enclosing object.
+3. `local class` and `anonymous class`.
+4. `nested interface`, interfaces with private methods, and classes nested inside interfaces.
+5. `Class.getNestHost()`, `getNestMembers()`, `isNestmateOf()`, together with the `NestHost`/`NestMembers` class-file attributes.
 
-Những API và quy tắc này vẫn áp dụng trong Java hiện đại. Các ví dụ dùng tính năng sẵn có ở Java 11 và được kiểm tra bằng `javac --release 11`.
+These APIs and rules still apply in modern Java. The examples use features available in Java 11 and are verified with `javac --release 11`.
 
-## 2. Nestmates và nested types: hai khái niệm liên quan nhưng không đồng nhất
+## 2. Nestmates and nested types: two related but distinct concepts
 
-**Nested type** là khái niệm của **ngôn ngữ Java**: một khai báo class hoặc interface nằm trong khai báo class/interface khác, hay một local/anonymous class được khai báo ở ngữ cảnh phù hợp.
+**Nested type** is a concept of the **Java language**: a class or interface declaration located inside another class/interface declaration, or a local/anonymous class declared in an appropriate context.
 
-**Nest** là khái niệm của **JVM**: tập hợp những class/interface có cùng một **nest host**, được nhận biết qua metadata của class file. Các member trong cùng nest có thể truy cập private member của nhau theo kiểm tra quyền ở JVM.
+**Nest** is a concept of the **JVM**: a set of classes/interfaces sharing the same **nest host**, recognized via class-file metadata. Members in the same nest can access each other's private members under JVM access checks.
 
-Trong trường hợp thông thường, `javac --release 11` nhóm một **top-level class/interface** với các kiểu lồng tương ứng (kể cả local/anonymous class được biên dịch) vào cùng một nest.
+In the typical case, `javac --release 11` groups a **top-level class/interface** with its corresponding nested types (including compiled local/anonymous classes) into the same nest.
 
 ```text
-Một tệp nguồn Java
+A Java source file
 |
 +-- class Outer                 <-- nest host (class file Outer.class)
 |   |
@@ -54,43 +54,43 @@ Một tệp nguồn Java
 |   |    +-- class Impl        <-- nest member (Outer$Rule$Impl.class)
 |   |
 |   +-- method() {
-|           class Local { ... } <-- nest member (class file riêng)
-|           new Runnable() {...} <-- nest member (class file riêng)
+|           class Local { ... } <-- nest member (separate class file)
+|           new Runnable() {...} <-- nest member (separate class file)
 |       }
 |
-+-- class OtherTopLevel         <-- nest riêng, dù cùng tệp nguồn
++-- class OtherTopLevel         <-- separate nest, even in the same source file
 ```
 
-Sơ đồ mô tả **trường hợp compiler Java 11 thường tạo**; nó không có nghĩa mọi class có tên chứa ký tự `$` đều là nestmate. Quyền truy cập được quyết định bằng **thuộc tính class file hợp lệ**, không phải việc tên lớp “trông giống” lớp lồng.
+The diagram depicts **what the Java 11 compiler typically generates**; it does not mean every class whose name contains `$` is a nestmate. Access permission is determined by **valid class-file attributes**, not because a class name "looks like" a nested class.
 
-### 2.1. Một nest có một host
+### 2.1. A nest has one host
 
-- `Outer` là **nest host**.
-- `Outer$Tool`, `Outer$Inner` và các member khác ghi host tương ứng.
-- Các member của cùng host là **nestmates**, kể cả hai member không nằm trực tiếp trong nhau.
-- Một class/interface không ghi thuộc nest nào thì thuộc **nest chỉ có chính nó**, và tự làm host.
+- `Outer` is the **nest host**.
+- `Outer$Tool`, `Outer$Inner`, and other members record the corresponding host.
+- Members of the same host are **nestmates**, even if the two members are not declared directly inside one another.
+- A class/interface that is not recorded as belonging to any other nest belongs to a **nest consisting only of itself**, and serves as its own host.
 
-Chẳng hạn `Outer.Tool` và `Outer.Inner` có thể là nestmates dù chúng là **hai loại member khác nhau**: một class `static`, một inner class. Quan hệ nest không quyết định chuyện một đối tượng có tham chiếu đến đối tượng bao ngoài hay không.
+For example, `Outer.Tool` and `Outer.Inner` can be nestmates even though they are **two different kinds of members**: one `static` class and one inner class. The nest relationship does not decide whether an object holds a reference to an enclosing object.
 
-### 2.2. Bảng so sánh phạm vi
+### 2.2. Scope comparison table
 
-| Loại khai báo | Có thể là nestmate của top-level enclosing type? | Có ngay một enclosing instance không? | Điều cần hiểu |
+| Declaration kind | Can it be a nestmate of the top-level enclosing type? | Does it immediately have an enclosing instance? | What to understand |
 | --- | --- | --- | --- |
-| `static class Nested` trong class | Có, khi biên dịch thành cùng nest | **Không** | Truy cập private static của outer; private instance cần **object outer tường minh**. |
-| `class Inner` non-static trong class | Có | **Có**, theo ngữ nghĩa inner member class | Có thể dùng `Outer.this` và private instance member của outer. |
-| `class Local` trong method | Có trong mô hình javac Java 11 | Phụ thuộc ngữ cảnh khai báo | Có thể truy cập thành viên hợp lệ và biến local **final/effectively final**. |
-| Anonymous class | Có trong mô hình javac Java 11 | Phụ thuộc ngữ cảnh tạo | Thường dùng để triển khai interface/lớp; vẫn chịu luật scope/capture. |
-| `interface Rule` trong class | Có | **Không** (nested interface implicitly static) | Private method trong interface và các nestmate có thể tương tác hợp lệ. |
-| Class/interface là member của interface | Có | **Không** (member type của interface implicitly static) | Không tự giữ một instance của interface. |
-| Subclass chỉ vì `extends Outer` | **Không tự động** | Quan hệ kế thừa, không phải enclosing instance | `extends` không tạo nest membership. |
-| Class khác trong cùng package/tệp nguồn | **Không tự động** | Không | Cùng package/file không mở quyền `private`. |
-| Class chỉ `implements Interface` | **Không tự động** | Không | Implement interface không tự cho quyền đọc private method của interface. |
+| `static class Nested` inside a class | Yes, when compiled into the same nest | **No** | Accesses outer's private static members; private instance members require an **explicit outer object**. |
+| Non-static `class Inner` inside a class | Yes | **Yes**, per inner member class semantics | Can use `Outer.this` and outer's private instance members. |
+| `class Local` inside a method | Yes in the Java 11 `javac` model | Depends on the declaration context | Can access eligible members and **final/effectively final** local variables. |
+| Anonymous class | Yes in the Java 11 `javac` model | Depends on the creation context | Commonly used to implement an interface/class; still subject to scope/capture rules. |
+| `interface Rule` inside a class | Yes | **No** (nested interfaces are implicitly static) | Private methods in the interface and nestmates can interact validly. |
+| Class/interface as a member of an interface | Yes | **No** (member types of an interface are implicitly static) | Does not automatically hold an instance of the interface. |
+| Subclass merely via `extends Outer` | **Not automatically** | Inheritance relationship, not an enclosing instance | `extends` does not create nest membership. |
+| Another class in the same package/source file | **Not automatically** | No | Same package/file does not open `private` access. |
+| Class merely implementing `implements Interface` | **Not automatically** | No | Implementing an interface does not automatically grant permission to read the interface's private methods. |
 
-**Nhớ:** nestmate access là một điều kiện của kiểm tra private access ở **runtime**. Nó không vượt qua các điều kiện tên, lexical scope, instance/static context và visibility của **source language**.
+**Remember:** nestmate access is a condition of private access checking at **runtime**. It does not bypass the name, lexical scope, instance/static context, and visibility rules of the **source language**.
 
-## 3. Static nested class: cùng nest nhưng không có Outer.this
+## 3. Static nested classes: same nest but no Outer.this
 
-Ví dụ:
+Example:
 
 ```java
 class Account {
@@ -105,31 +105,31 @@ class Account {
 }
 ```
 
-Đây là một **mảnh mã Java hợp lệ**. `Inspector` là **static nested class**:
-- Nó là kiểu thành viên lồng trong `Account`.
-- Nó **không cần `Account` instance để được khởi tạo**: về mặt cú pháp, có thể tạo `new Account.Inspector()` nếu đủ quyền truy cập.
-- Nó **không có `Account.this`** và không thể đọc `balance` như một trường instance của outer nếu không có đối tượng nào.
-- Nó có thể đọc `category` vì đây là static member.
-- Nó có thể đọc `account.balance` mặc dù `balance` là private, vì quan hệ lồng kiểu cho phép cú pháp này và JVM Java 11 hỗ trợ truy cập private giữa nestmates.
+This is a **valid Java code snippet**. `Inspector` is a **static nested class**:
+- It is a member type nested inside `Account`.
+- It **does not need an `Account` instance to be instantiated**: syntactically, you can write `new Account.Inspector()` if access permissions allow.
+- It **does not have `Account.this`** and cannot read `balance` as an outer instance field without an object.
+- It can read `category` because that is a static member.
+- It can read `account.balance` even though `balance` is private, because type nesting permits this syntax and the Java 11 JVM supports private access between nestmates.
 
-### 3.1. Lỗi thường gặp: nghĩ nestmate tạo enclosing instance
+### 3.1. Common mistake: thinking nestmate creates an enclosing instance
 
-**Sai (mã cố ý không biên dịch):**
+**Wrong (code intentionally does not compile):**
 
 ```java
 class Container {
     private int value = 10;
     static class Nested {
         int read() {
-            return value; // ERROR: không có enclosing instance.
+            return value; // ERROR: no enclosing instance.
         }
     }
 }
 ```
 
-Đây là **phản ví dụ**, không đưa vào chương trình chạy. Lỗi không phải vì JVM thiếu nestmate permission; lỗi là thiếu **một đối tượng** cho trường instance.
+This is a **counterexample**, not to be placed in a runnable program. The error is not that the JVM lacks nestmate permission; the error is lacking **an object** for the instance field.
 
-**Đúng:**
+**Right:**
 
 ```java
 class Container {
@@ -142,21 +142,21 @@ class Container {
 }
 ```
 
-Nestmates giúp truy cập **private member**, nhưng không tự tạo tham chiếu `outer`. Khi cần state từ outer, hãy truyền đối tượng rõ ràng qua constructor/phương thức thay vì tìm cách truy cập `Outer.this` trong static context.
+Nestmates enable access to **private members**, but do not automatically create an `outer` reference. When state from outer is needed, pass the object explicitly via a constructor/method instead of trying to access `Outer.this` in a static context.
 
-### 3.2. Static nested class vẫn có lexical enclosing class
+### 3.2. Static nested classes still have a lexical enclosing class
 
-`StaticNested.class.getEnclosingClass()` có thể trả outer class, dù static nested class **không có enclosing instance**. Hai khái niệm phải tách rời:
+`StaticNested.class.getEnclosingClass()` can return the outer class, even though a static nested class **has no enclosing instance**. The two concepts must be kept separate:
 
-- **Enclosing class**: mối quan hệ của **khai báo kiểu**.
-- **Enclosing instance**: quan hệ của **đối tượng runtime**.
-- **Nest host**: quan hệ **cấp class file/JVM** cho private access.
+- **Enclosing class**: a relationship of **type declaration**.
+- **Enclosing instance**: a relationship of **runtime objects**.
+- **Nest host**: a **class-file/JVM-level** relationship for private access.
 
-Không dùng riêng `getEnclosingClass() != null` để kết luận một nested class giữ tham chiếu đến object outer.
+Do not rely solely on `getEnclosingClass() != null` to conclude that a nested class holds a reference to an outer object.
 
-## 4. Non-static inner class: có enclosing instance và là nestmate
+## 4. Non-static inner classes: have an enclosing instance and are nestmates
 
-Trong Java, một **inner member class** là class thành viên không khai báo `static`:
+In Java, an **inner member class** is a member class not declared `static`:
 
 ```java
 class Wallet {
@@ -164,7 +164,7 @@ class Wallet {
 
     class Printer {
         String print() {
-            return String.valueOf(balance); // Ngầm hiểu Wallet.this.balance.
+            return String.valueOf(balance); // Implicitly Wallet.this.balance.
         }
     }
 
@@ -175,30 +175,30 @@ class Wallet {
 }
 ```
 
-Đây là mảnh mã hợp lệ trong Java 11. `Printer` là **inner class**, có thể truy cập `balance` của một `Wallet` instance đang bao chứa nó.
+This is a valid snippet in Java 11. `Printer` is an **inner class**, able to access `balance` of an enclosing `Wallet` instance.
 
-Có thể tạo từ bên ngoài nơi có quyền sử dụng kiểu:
+It can be instantiated from outside where the type is accessible:
 
 ```java
 Wallet wallet = new Wallet();
 Wallet.Printer printer = wallet.new Printer();
 ```
 
-Mảnh mã thứ hai giả định hai lớp được khai báo và phạm vi truy cập cho phép.
+The second snippet assumes the two classes are declared and within accessible scope.
 
-### 4.1. Điều gì là của inner class, điều gì là của nestmate?
+### 4.1. What belongs to inner class, and what belongs to nestmate?
 
-| Hành vi | Cơ chế chính |
+| Behavior | Primary mechanism |
 | --- | --- |
-| `new Wallet().new Printer()` | Ngữ nghĩa **inner class / enclosing instance**. |
-| Dùng `Wallet.this.balance` trong `Printer` | Có **enclosing instance** trong ngữ nghĩa source. |
-| JVM cho class file `Wallet$Printer` truy cập trực tiếp private field của `Wallet` | **Nest-based access** trên Java 11+. |
-| Class outer đọc private field/constructor của `Printer` | Quy tắc truy cập source của các kiểu lồng + **nest-based access** ở JVM. |
-| `Printer` được dùng làm subclass hoặc implements interface | Kế thừa/triển khai **độc lập** với nest membership. |
+| `new Wallet().new Printer()` | **Inner class / enclosing instance** semantics. |
+| Using `Wallet.this.balance` in `Printer` | Has an **enclosing instance** in source semantics. |
+| JVM letting class file `Wallet$Printer` directly access private field of `Wallet` | **Nest-based access** on Java 11+. |
+| Outer class reading private field/constructor of `Printer` | Source access rules for nested types + **nest-based access** in the JVM. |
+| `Printer` acting as a subclass or implementing an interface | Inheritance/implementation is **independent** of nest membership. |
 
-**Không suy ngược rằng mọi nestmate đều có enclosing instance.** `Wallet.Printer` có, nhưng `Wallet.StaticMember` không.
+**Do not infer in reverse that every nestmate has an enclosing instance.** `Wallet.Printer` does, whereas `Wallet.StaticMember` does not.
 
-### 4.2. Outer và inner có thể đọc private member lẫn nhau
+### 4.2. Outer and inner can read each other's private members
 
 ```java
 class Outer {
@@ -219,15 +219,15 @@ class Outer {
 }
 ```
 
-Cả hai hướng truy cập trên đều hợp lệ trong Java. `private` không biến thành `public`; code ngoài nest và ngoài phạm vi được cho phép vẫn không thể tự truy cập những trường ấy.
+Both directions of access above are valid in Java. `private` does not become `public`; code outside the nest and outside the permitted scope still cannot directly access those fields.
 
-**Vòng đời bộ nhớ:** một instance inner có thể giữ quan hệ với outer instance. Nếu đặt inner object ở cấu trúc sống lâu (callback, listener, cache), phải cân nhắc việc nó giữ outer state sống lâu hơn dự kiến. Khi không cần enclosing instance, dùng static nested class hoặc tách một lớp độc lập có dependency truyền tường minh sẽ đơn giản hơn.
+**Memory lifecycle:** an inner instance can retain a reference to its outer instance. If an inner object is placed in a long-lived structure (callbacks, listeners, caches), you must consider that it keeps outer state alive longer than expected. When an enclosing instance is not needed, using a static nested class or separating into an independent class with an explicitly passed dependency is simpler.
 
-## 5. Local class và anonymous class: cũng có thể thuộc cùng nest
+## 5. Local classes and anonymous classes: can also belong to the same nest
 
-### 5.1. Local class
+### 5.1. Local classes
 
-Local class được khai báo bên trong block/method:
+A local class is declared inside a block/method:
 
 ```java
 class Service {
@@ -247,16 +247,16 @@ class Service {
 }
 ```
 
-Đây là mảnh mã hợp lệ. `LocalFormatter` có thể đọc private field `token` của `Service` (tùy ngữ cảnh enclosing instance) và biến local `suffix` vì nó **effectively final**.
+This is a valid snippet. `LocalFormatter` can read the private field `token` of `Service` (depending on the enclosing-instance context) and the local variable `suffix` because it is **effectively final**.
 
-Các ràng buộc:
-- Local class là kiểu được khai báo trong block, **không phải member class** của enclosing class.
-- Không viết `private class LocalFormatter` trong block để thay thế quy tắc phạm vi; local class không khai báo access modifier như member class.
-- `getDeclaringClass()` của local class thường trả **null**, vì nó không phải **member class**.
-- `getEnclosingClass()` trả enclosing class tương ứng.
-- `getNestHost()` của class được `javac --release 11` tạo thông thường có thể trả **top-level nest host** chung.
+Constraints:
+- A local class is a type declared inside a block, **not a member class** of the enclosing class.
+- Do not write `private class LocalFormatter` inside a block to replace scope rules; local classes do not declare access modifiers like member classes do.
+- `getDeclaringClass()` on a local class normally returns **null**, because it is not a **member class**.
+- `getEnclosingClass()` returns the corresponding enclosing class.
+- `getNestHost()` on a class generated by `javac --release 11` can normally return the shared **top-level nest host**.
 
-### 5.2. Anonymous class
+### 5.2. Anonymous classes
 
 ```java
 class Service {
@@ -273,20 +273,20 @@ class Service {
 }
 ```
 
-Đây là mảnh mã Java hợp lệ. Anonymous class có thể truy cập private member của enclosing class; compiler Java 11 có thể đưa class file anonymous vào nest của host.
+This is a valid Java snippet. An anonymous class can access private members of its enclosing class; the Java 11 compiler can place the anonymous class file into the host's nest.
 
-**Không nhầm anonymous class với lambda:**
-- `new Runnable() { ... }` biểu diễn một **anonymous class**.
-- `() -> ...` là **lambda expression**, có cơ chế triển khai riêng và không nên suy luận về classfile nest membership chỉ từ tên runtime của lambda.
-- Nestmate là quan hệ xác định qua metadata/class semantics, không phải “được khai báo gần nhau trong một method”.
+**Do not confuse anonymous classes with lambdas:**
+- `new Runnable() { ... }` represents an **anonymous class**.
+- `() -> ...` is a **lambda expression**, which has its own implementation mechanism and should not have class-file nest membership inferred merely from the lambda's runtime name.
+- Nestmate status is a relationship determined via metadata/class semantics, not "declared near each other in a method."
 
-### 5.3. Tên lớp không phải bằng chứng của nest
+### 5.3. Class names are not proof of a nest
 
-Class file của local/anonymous thường có tên chứa `$` và chữ số do compiler sinh ra, nhưng **đừng dựa vào mẫu tên** `Outer$1`/`Outer$1Local` làm kiểm tra bảo mật. Tên có thể khác giữa compiler, phiên bản và cách sắp xếp source. Dùng `Class.isNestmateOf(...)` hoặc xem metadata khi cần chẩn đoán.
+Class files of local/anonymous classes typically have names containing `$` and digits generated by the compiler, yet **do not rely on naming patterns** like `Outer$1`/`Outer$1Local` as a security check. Names can vary across compilers, versions, and source layout. Use `Class.isNestmateOf(...)` or inspect metadata when diagnosing.
 
-## 6. Nested interface: implicitly static nhưng vẫn tham gia nest
+## 6. Nested interfaces: implicitly static yet still participate in the nest
 
-### 6.1. Interface lồng bên trong class
+### 6.1. Interface nested inside a class
 
 ```java
 class Outer {
@@ -296,13 +296,13 @@ class Outer {
 }
 ```
 
-`Strategy` là một **member interface** của `Outer`, có mức truy cập `private` (chỉ dùng hợp lệ trong ngữ cảnh member interface của một class). **Nested interface là implicitly static**, nên không có `Outer.this` và không tự giữ một instance `Outer`.
+`Strategy` is a **member interface** of `Outer`, with `private` access (valid only in the context of a member interface of a class). **Nested interfaces are implicitly static**, so there is no `Outer.this` and it does not automatically hold an `Outer` instance.
 
-Tuy nhiên, nếu compiler Java 11 đặt `Outer.Strategy` trong cùng nest với `Outer`, quan hệ nest cho phép kiểm tra private access giữa các class/interface member hợp lệ.
+Nevertheless, if the Java 11 compiler places `Outer.Strategy` in the same nest as `Outer`, the nest relationship permits private access checks among eligible member classes/interfaces.
 
-### 6.2. Class thành viên bên trong interface
+### 6.2. Member class inside an interface
 
-Trong Java 11, member class/interface được khai báo trong interface là **implicitly `public static`**:
+In Java 11, a member class/interface declared inside an interface is **implicitly `public static`**:
 
 ```java
 interface Registry {
@@ -314,13 +314,13 @@ interface Registry {
 }
 ```
 
-Đoạn minh họa hợp lệ. Có thể gọi `Registry.Entry.kind()` từ nơi có quyền truy cập `Registry`. **`Registry.Entry` không có một instance `Registry`**, vì interface không được tạo đối tượng trực tiếp và member class implicitly static.
+Valid illustrative snippet. You can call `Registry.Entry.kind()` from anywhere with access to `Registry`. **`Registry.Entry` does not have a `Registry` instance**, because interfaces cannot be instantiated directly and member classes are implicitly static.
 
-**Điểm thường nhầm:** `Entry` là class lồng trong interface nhưng không phải non-static inner class. Mọi **nested interface** cũng implicitly static; không có “inner interface” theo nghĩa một interface giữ đối tượng outer.
+**Common confusion:** `Entry` is a class nested inside an interface, but it is not a non-static inner class. Every **nested interface** is also implicitly static; there is no "inner interface" in the sense of an interface holding an outer object.
 
-### 6.3. Private methods trong interface và nestmates
+### 6.3. Private methods in interfaces and nestmates
 
-Java 11 hỗ trợ **private methods trong interface**. Một member class thuộc cùng nest có thể gọi private static helper trong interface khi ngữ cảnh source cho phép:
+Java 11 supports **private methods in interfaces**. A member class belonging to the same nest can call a private static helper in the interface when source context allows:
 
 ```java
 interface Policy {
@@ -336,11 +336,11 @@ interface Policy {
 }
 ```
 
-Đây là **mảnh mã hợp lệ trong Java 11**. `Policy.Member` là member class implicitly public static. Nhờ ngữ nghĩa truy cập của kiểu lồng và cơ chế nestmates, lời gọi private helper có thể thực hiện mà không cần công khai helper.
+This is a **valid snippet in Java 11**. `Policy.Member` is an implicitly public static member class. Thanks to nested-type access semantics and the nestmate mechanism, the call to the private helper can succeed without making the helper public.
 
-Nhưng một class **khác**, chỉ `implements Policy` ở bên ngoài, **không tự thành nestmate** và **không có quyền truy cập `Policy.rule()`**. `implements` là quan hệ thực thi contract, không phải bằng chứng same nest.
+However, **another** class outside that merely writes `implements Policy` **does not automatically become a nestmate** and **has no permission to access `Policy.rule()`**. `implements` is a contract-implementation relationship, not proof of being in the same nest.
 
-### 6.4. Các member nằm sâu trong nhiều tầng
+### 6.4. Deeply nested members across multiple levels
 
 ```java
 class Top {
@@ -350,67 +350,67 @@ class Top {
 }
 ```
 
-Khi `javac --release 11` tạo class files, `Top`, `Top.A` và `Top.A.B` có thể thuộc **một nest có host `Top`**. Nest host không nhất thiết là `getDeclaringClass()` trực tiếp của B:
+When `javac --release 11` generates class files, `Top`, `Top.A`, and `Top.A.B` can belong to **a single nest with host `Top`**. The nest host is not necessarily `B`'s immediate `getDeclaringClass()`:
 
 - `Top.A.B.class.getDeclaringClass()` → `Top.A.class`.
-- `Top.A.B.class.getNestHost()` → `Top.class` (với metadata bình thường do compiler Java 11 tạo).
+- `Top.A.B.class.getNestHost()` → `Top.class` (with normal metadata generated by the Java 11 compiler).
 
-Điều này cho thấy **nest host** và **immediate declaring/enclosing class** không đồng nhất.
+This shows that **nest host** and **immediate declaring/enclosing class** are not identical.
 
-## 7. Cơ chế JVM của Java 11: NestHost, NestMembers và private access
+## 7. Java 11 JVM mechanism: NestHost, NestMembers, and private access
 
-### 7.1. JEP 181 thay đổi tầng nào?
+### 7.1. Which layer does JEP 181 change?
 
-Java 11 đưa vào hai thuộc tính class file:
+Java 11 introduces two class-file attributes:
 
-- **`NestMembers`** nằm trên **nest host**, liệt kê các class/interface được phép tuyên bố thuộc nest này.
-- **`NestHost`** nằm trên **member**, ghi class/interface làm host mà member tham gia.
+- **`NestMembers`** resides on the **nest host**, listing the classes/interfaces permitted to claim membership in this nest.
+- **`NestHost`** resides on a **member**, recording the class/interface acting as the host that the member joins.
 
-Quy tắc phải được **xác nhận nhất quán**: member tự khai là thuộc host, còn host phải liệt kê member, và chúng phải thỏa ràng buộc runtime package. Không thể tự tạo tên class chứa `$` hoặc sửa một thuộc tính tùy ý rồi mặc định đã được JVM trao quyền private access.
+The rule must be **consistently confirmed**: the member declares it belongs to the host, while the host must list the member, and they must satisfy the runtime-package constraint. You cannot just create a class name containing `$` or edit an attribute arbitrarily and assume the JVM will grant private access.
 
-Class file Java 11 có **major version 55**. Trong chương trình Java thông thường biên dịch `--release 11`, các thuộc tính mới cho phép JVM kiểm tra quyền private giữa nestmates mà compiler không cần tạo thêm synthetic accessor chỉ vì hai member cần truy cập private của nhau.
+Java 11 class files have **major version 55**. In a normal Java program compiled with `--release 11`, the new attributes allow the JVM to check private access between nestmates without requiring the compiler to generate additional synthetic accessors merely because two members need to access each other's private members.
 
-### 7.2. Vì sao trước đây người ta nói đến synthetic accessor?
+### 7.2. Why were synthetic accessors discussed previously?
 
-Ở mô hình class file thiếu nest metadata, compiler có thể dùng các **cầu nối tổng hợp** với mức truy cập rộng hơn private để hỗ trợ cú pháp Java cho phép các kiểu lồng đọc private member của nhau. Java 11/JEP 181 giải quyết việc này ở JVM để compiler có thể tạo **direct private access**.
+In a class-file model lacking nest metadata, the compiler could use **synthetic bridges** with broader access than private to support Java syntax allowing nested types to read each other's private members. Java 11/JEP 181 resolves this in the JVM so the compiler can emit **direct private access**.
 
-Ví dụ khi biên dịch mã trong mục 8 theo Java 11, lệnh `javap` xác nhận:
+For example, when compiling the code in section 8 for Java 11, `javap` confirms:
 
 ```text
 major version: 55
-NestMembers: ...        (trên nest host)
-NestHost: ...           (trên các member)
+NestMembers: ...        (on the nest host)
+NestHost: ...           (on the members)
 ```
 
-Đây là **mô tả những thông tin cần tìm**, không phải output đầy đủ của `javap -v` (vì output dài và các index constant pool thay đổi theo compiler).
+This is a **description of what information to look for**, not the complete output of `javap -v` (because the output is long and constant-pool indices vary by compiler).
 
-**Lưu ý:** không nói “mọi synthetic member trong mọi Java class đã biến mất”. Các synthetic constructs có thể còn xuất hiện vì nhiều mục đích khác. Điều chính xác là: với mã private access giữa nestmates được biên dịch theo Java 11, compiler **không cần** accessor mở rộng quyền truy cập chỉ để vượt qua ranh giới class file.
+**Note:** do not say "all synthetic members in all Java classes have disappeared." Synthetic constructs can still appear for many other purposes. What is accurate is: for private access between nestmates compiled targeting Java 11, the compiler **no longer needs** accessors that widen visibility solely to cross the class-file boundary.
 
-### 7.3. JVM private access khác với Java source access
+### 7.3. JVM private access differs from Java source access
 
-JVM quyết định việc một member có quyền đọc private member khác **sau khi bytecode đã được tạo**. Compiler Java vẫn kiểm tra cú pháp và quy tắc scope của Java:
+The JVM decides whether a member has permission to read another private member **after bytecode has been generated**. The Java compiler still enforces Java's syntax and scope rules:
 
-- Static nested class không có `Outer.this`.
-- Non-static inner class có enclosing instance theo ngữ nghĩa source.
-- Một class khác không được phép đọc private field chỉ vì **cùng package** hoặc **cùng file .java**.
-- Không thể tạo nest bằng một từ khóa `nest` trong Java source.
-- Quan hệ `extends`/`implements` không làm hai type trở thành nestmates.
+- Static nested classes do not have `Outer.this`.
+- Non-static inner classes have an enclosing instance according to source semantics.
+- Another class is not permitted to read a private field merely because it is in the **same package** or **same `.java` file**.
+- You cannot create a nest using a `nest` keyword in Java source.
+- `extends`/`implements` relationships do not make two types nestmates.
 
-**Nest-based access không biến private thành package-private hoặc public.** Nó bảo toàn private khi cho các classfile được khai báo cùng nest truy cập nhau ở mức JVM.
+**Nest-based access does not turn private into package-private or public.** It preserves private while allowing class files declared in the same nest to access each other at the JVM level.
 
-## 8. Chương trình Java 11 đầy đủ: class, inner, interface, local, anonymous
+## 8. Complete Java 11 program: class, inner, interface, local, anonymous
 
-Ví dụ sau kiểm tra **cả truy cập private lẫn quan hệ class metadata**:
+The following example tests **both private access and class-metadata relationships**:
 
-- `StaticMember` đọc private state và private method của `NestRelationsDemo` qua **đối tượng outer được truyền vào**.
-- `InnerMember` truy cập private state của outer qua enclosing instance, và đọc private state từ nested class khác.
-- Outer đọc private field của inner; truy cập private constructor nested.
-- `Policy` là private nested interface; `Policy.Member` là class implicitly public static bên trong interface, truy cập private static method của `Policy`.
-- Anonymous implementation có thể gọi helper private của nested interface `Handler` và private method outer.
-- Local/anonymous class và nested interface đều được kiểm tra qua `Class.isNestmateOf`.
-- Hai class top-level khác, kể cả một subclass, **không tự là nestmates**.
+- `StaticMember` reads `NestRelationsDemo`'s private state and private method via an **explicitly passed outer object**.
+- `InnerMember` accesses outer's private state via its enclosing instance, and reads private state from another nested class.
+- Outer reads inner's private field; accesses nested private constructors.
+- `Policy` is a private nested interface; `Policy.Member` is an implicitly public static class inside the interface that accesses `Policy`'s private static method.
+- An anonymous implementation can call the private helper of nested interface `Handler` and outer's private method.
+- Local/anonymous classes and nested interfaces are all checked via `Class.isNestmateOf`.
+- Two other top-level classes, including a subclass, **are not automatically nestmates**.
 
-Lưu file **`NestRelationsDemo.java`**:
+Save the file **`NestRelationsDemo.java`**:
 
 ```java
 import java.lang.reflect.Modifier;
@@ -534,14 +534,14 @@ class OtherTopLevel {}
 class SubclassOutside extends NestRelationsDemo {}
 ```
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac -encoding UTF-8 --release 11 NestRelationsDemo.java
 java NestRelationsDemo
 ```
 
-**Đầu ra kiểm chứng** (biên dịch bằng `--release 11` trên JDK 24):
+**Verified output** (compiled with `--release 11` on JDK 24):
 
 ```text
 staticAccess=7:outer:inner
@@ -569,41 +569,41 @@ localDeclaringNull=true
 localEnclosingOuter=true
 ```
 
-### 8.1. Giải thích phần truy cập private
+### 8.1. Explanation of private access
 
-- `staticAccess=7:outer:inner`: `StaticMember` truy cập `outer.points`, `outer.secret()` và private field `InnerMember.own` qua một **outer instance tường minh**. Static nested class không có `NestRelationsDemo.this`, nhưng vẫn có thể dùng một object outer được truyền vào.
-- `innerAccess=7:outer:static`: `InnerMember` truy cập private field/method từ enclosing instance và private static field của sibling nested class.
-- `outerReadsInner=inner`: outer code truy cập private field của `InnerMember`.
-- `outerReadsNested=static`: outer code đọc field của static nested class.
-- `interfaceMember=policy`: class nested trong interface gọi private static method của chính interface.
-- `outerReadsInterface=policy`: outer class truy cập private method trong nested interface theo quyền truy cập của các kiểu lồng.
+- `staticAccess=7:outer:inner`: `StaticMember` accesses `outer.points`, `outer.secret()`, and the private field `InnerMember.own` through an **explicit outer instance**. A static nested class does not have `NestRelationsDemo.this`, yet it can still use an outer object passed in.
+- `innerAccess=7:outer:static`: `InnerMember` accesses private field/method from its enclosing instance and a private static field of a sibling nested class.
+- `outerReadsInner=inner`: outer code accesses the private field of `InnerMember`.
+- `outerReadsNested=static`: outer code reads a field of the static nested class.
+- `interfaceMember=policy`: the class nested inside the interface calls the interface's private static method.
+- `outerReadsInterface=policy`: the outer class accesses a private method inside the nested interface under nested-type access rules.
 
-### 8.2. Giải thích phần Class metadata
+### 8.2. Explanation of Class metadata
 
-- `host=NestRelationsDemo`: `InnerMember` thuộc nest có host là top-level class.
-- `staticNestmate=true`: `StaticMember` và `InnerMember` là nestmates, dù class thứ nhất static và class thứ hai là inner.
-- `policyNestmate=true`, `policyMemberNestmate=true`: nested interface và class nằm bên trong nó thuộc cùng nest với các member khác.
-- `interfaceStatic=true`: `Policy.Member` trong interface là implicitly static.
-- `innerNonStatic=true`: `InnerMember` là non-static member class.
-- `staticEnclosingClassOuter=true`: static nested class vẫn **được khai báo bên trong** outer type. Dòng này **không** có nghĩa nó mang một outer instance.
-- `differentTopLevelNestmate=false`: `OtherTopLevel` là top-level class khác, dù được khai báo **trong cùng tệp nguồn**.
-- `subclassNestmate=false`: `SubclassOutside extends NestRelationsDemo` nhưng **chỉ kế thừa** không tạo nestmate.
-- `nestedDeclaringOuter=true`: member class `InnerMember` có declaring class trực tiếp là `NestRelationsDemo`.
-- `membersContainPolicy=true`: `getNestMembers()` của host bao gồm nested interface `Policy`.
+- `host=NestRelationsDemo`: `InnerMember` belongs to the nest whose host is the top-level class.
+- `staticNestmate=true`: `StaticMember` and `InnerMember` are nestmates, even though the first is static and the second is an inner class.
+- `policyNestmate=true`, `policyMemberNestmate=true`: the nested interface and the class inside it belong to the same nest as the other members.
+- `interfaceStatic=true`: `Policy.Member` inside the interface is implicitly static.
+- `innerNonStatic=true`: `InnerMember` is a non-static member class.
+- `staticEnclosingClassOuter=true`: the static nested class is still **declared inside** the outer type. This line does **not** mean it carries an outer instance.
+- `differentTopLevelNestmate=false`: `OtherTopLevel` is a different top-level class, even though declared **in the same source file**.
+- `subclassNestmate=false`: `SubclassOutside extends NestRelationsDemo`, yet **inheritance alone** does not create a nestmate.
+- `nestedDeclaringOuter=true`: member class `InnerMember` has `NestRelationsDemo` as its immediate declaring class.
+- `membersContainPolicy=true`: `getNestMembers()` on the host includes the nested interface `Policy`.
 
-### 8.3. Giải thích local/anonymous
+### 8.3. Explanation of local/anonymous
 
-- `localResult=outer:7`: local class đọc private members của enclosing class.
-- `anonymousResult=interface:outer`: anonymous implementation gọi private helper của nested interface và private method outer.
-- `localNestmate=true`, `anonymousNestmate=true`: hai class file do `javac --release 11` sinh ra có cùng nest host.
-- `localDeclaringNull=true`: local class không phải member class nên `getDeclaringClass()` là null.
-- `localEnclosingOuter=true`: vẫn nhận diện được enclosing class của local type.
+- `localResult=outer:7`: the local class reads private members of the enclosing class.
+- `anonymousResult=interface:outer`: the anonymous implementation calls the nested interface's private helper and the outer's private method.
+- `localNestmate=true`, `anonymousNestmate=true`: the two class files generated by `javac --release 11` share the same nest host.
+- `localDeclaringNull=true`: a local class is not a member class, so `getDeclaringClass()` is null.
+- `localEnclosingOuter=true`: the enclosing class of the local type is still identified.
 
-**Lưu ý:** việc test chỉ dựa vào các kết quả boolean ổn định, **không dựa vào tên class file tự sinh** của local/anonymous class.
+**Note:** the tests rely only on stable boolean results, **not on the auto-generated class-file names** of local/anonymous classes.
 
-## 9. Dùng javap để kiểm tra nest metadata trong class file
+## 9. Using javap to inspect nest metadata in class files
 
-Sau khi biên dịch chương trình ở mục 8, chạy:
+After compiling the program in section 8, run:
 
 ```bash
 javap -v -p NestRelationsDemo
@@ -611,36 +611,36 @@ javap -v -p 'NestRelationsDemo$InnerMember'
 javap -v -p 'NestRelationsDemo$Policy$Member'
 ```
 
-Nếu dùng PowerShell/Bash, dấu nháy đơn quanh tên có `$` giúp shell không diễn giải ký tự đặc biệt. Lệnh `javap -v` hiển thị rất nhiều metadata, nên tập trung các phần:
+In PowerShell/Bash, single quotes around names with `$` prevent the shell from interpreting special characters. The `javap -v` command displays a lot of metadata, so focus on these parts:
 
-- `major version: 55` của class file khi biên dịch `--release 11`.
-- `NestMembers` trên `NestRelationsDemo.class`.
-- `NestHost` trên `NestRelationsDemo$InnerMember.class` và `NestRelationsDemo$Policy$Member.class`.
-- Các private methods/fields/constructors vẫn là `private` trong class file.
+- `major version: 55` of the class file when compiled with `--release 11`.
+- `NestMembers` on `NestRelationsDemo.class`.
+- `NestHost` on `NestRelationsDemo$InnerMember.class` and `NestRelationsDemo$Policy$Member.class`.
+- The private methods/fields/constructors remain `private` in the class file.
 
-**Kiểm chứng đã thực hiện:** ví dụ biên dịch bằng `javac -encoding UTF-8 --release 11`; kiểm tra `javap -v -p` xác nhận class file major 55, `NestMembers` trên host, `NestHost` trên inner và nested interface member. Không tìm thấy synthetic accessor tên dạng `access$...` trong các class được kiểm tra của ví dụ này.
+**Verification performed:** the example was compiled with `javac -encoding UTF-8 --release 11`; checking `javap -v -p` confirmed class file major 55, `NestMembers` on the host, and `NestHost` on the inner class and nested interface member. No synthetic accessors named `access$...` were found in the inspected classes of this example.
 
-**Đừng so sánh toàn bộ output của `javap -v` từng ký tự** giữa các JDK, vì constant-pool indexes, thứ tự/member metadata và cách compiler mô tả dữ liệu có thể khác nhau.
+**Do not compare the entire output of `javap -v` character-for-character** across JDKs, because constant-pool indices, member/metadata order, and how the compiler formats information can differ.
 
-### 9.1. Nest metadata khác InnerClasses và EnclosingMethod
+### 9.1. Nest metadata differs from InnerClasses and EnclosingMethod
 
-Class file có thể chứa cả:
+A class file can contain all of these:
 
-| Thuộc tính / API | Phục vụ điều gì? |
+| Attribute / API | What is it for? |
 | --- | --- |
-| `InnerClasses` | Thông tin khai báo class/interface lồng; hỗ trợ mô tả quan hệ source/member. |
-| `EnclosingMethod` | Thông tin enclosing method/constructor của local/anonymous class khi phù hợp. |
-| `NestHost` | Class/interface này tuyên bố thuộc nest nào. |
-| `NestMembers` | Host cho phép những member nào nằm trong nest của nó. |
-| `Class.getDeclaringClass()` | Quan hệ khai báo **member type** trực tiếp. |
-| `Class.getEnclosingClass()` | Enclosing class của kiểu lồng/local/anonymous. |
-| `Class.getNestHost()` | Host của nhóm kiểm tra **private access**. |
+| `InnerClasses` | Declaration info for nested/member classes/interfaces; helps describe source/member relationships. |
+| `EnclosingMethod` | Enclosing method/constructor info for local/anonymous classes when applicable. |
+| `NestHost` | Which nest this class/interface declares itself to belong to. |
+| `NestMembers` | Which members the host authorizes to be in its nest. |
+| `Class.getDeclaringClass()` | Immediate **member type** declaration relationship. |
+| `Class.getEnclosingClass()` | Enclosing class of a nested/local/anonymous type. |
+| `Class.getNestHost()` | Host of the **private access** checking group. |
 
-**Không suy luận `getNestHost()==getDeclaringClass()`**: với kiểu lồng nhiều tầng như `Top.A.B`, declaring class trực tiếp là `A` nhưng nest host thường là `Top`.
+**Do not infer `getNestHost() == getDeclaringClass()`**: for multi-level nested types like `Top.A.B`, the immediate declaring class is `A` while the nest host is normally `Top`.
 
-## 10. Reflection API Java 11: kiểm tra nest một cách đúng đắn
+## 10. Java 11 Reflection APIs: inspecting nests properly
 
-`java.lang.Class` có ba API từ Java 11:
+`java.lang.Class` has three APIs since Java 11:
 
 ### 10.1. getNestHost()
 
@@ -648,9 +648,9 @@ Class file có thể chứa cả:
 Class<?> host = SomeNestedType.class.getNestHost();
 ```
 
-Trả về nest host của class/interface đó. Nếu loại không có thông tin nest hợp lệ, nó có thể thuộc nest đơn phần tử của **chính nó**. `getNestHost()` cũng có hành vi riêng với primitive/array type — thường trả chính `Class` tương ứng.
+Returns the nest host of that class/interface. If the type lacks valid nest information, it may belong to a single-element nest of **itself**. `getNestHost()` also has specific behavior for primitive/array types — usually returning the corresponding `Class` itself.
 
-**Không dùng `getEnclosingClass()` thay thế**, vì đó là quan hệ khai báo/source chứ không phải nhóm quyền private access.
+**Do not use `getEnclosingClass()` as a substitute**, because that is a declaration/source relationship rather than the private-access permission group.
 
 ### 10.2. getNestMembers()
 
@@ -658,7 +658,7 @@ Trả về nest host của class/interface đó. Nếu loại không có thông 
 Class<?>[] members = NestRelationsDemo.class.getNestMembers();
 ```
 
-Trả danh sách các member của nest chứa class đó. Phần tử đầu là **nest host**; các phần tử sau **không được bảo đảm thứ tự ổn định**. Khi cần kiểm tra có member nhất định:
+Returns the list of members of the nest containing that class. The first element is the **nest host**; subsequent elements have **no guaranteed stable order**. When you need to check for a specific member:
 
 ```java
 boolean contains = Arrays.asList(
@@ -666,7 +666,7 @@ boolean contains = Arrays.asList(
 ).contains(NestRelationsDemo.InnerMember.class);
 ```
 
-Đây là mảnh mã minh họa với các class như trong chương trình mục 8. Không hardcode index như `members[2]` để đại diện một nested type. Khi metadata bị lỗi, việc kiểm tra/tải member có thể phát sinh `LinkageError`; đừng che mọi lỗi liên kết bằng cách tự tin giả tạo rằng “không có nest”.
+This is an illustrative snippet using classes like those in the section 8 program. Do not hardcode an index such as `members[2]` to represent a nested type. When metadata is broken, checking/loading members may throw `LinkageError`; do not mask linkage errors by falsely pretending "there is no nest."
 
 ### 10.3. isNestmateOf(Class<?>)
 
@@ -676,17 +676,17 @@ boolean sameNest =
                 NestRelationsDemo.StaticMember.class);
 ```
 
-Trong ví dụ, kết quả `true`. `isNestmateOf` cho biết **hai class/interface có cùng nest host**. Nó không kiểm tra:
-- Hai **đối tượng** có cùng outer instance hay không.
-- Có cùng superclass hoặc implement cùng một interface không.
-- Hai class nằm trong cùng source file/package/module không.
-- Một caller cụ thể có quyền truy cập một API `public`/`private` theo mọi luật Java source hay không.
+In the example, the result is `true`. `isNestmateOf` indicates whether **two classes/interfaces have the same nest host**. It does not check:
+- Whether two **objects** share the same outer instance.
+- Whether they share the same superclass or implement the same interface.
+- Whether two classes reside in the same source file/package/module.
+- Whether a specific caller has permission to access a `public`/`private` API under all Java source rules.
 
-Một class luôn cùng nest với **chính nó**. Một top-level class không có thành viên lồng có thể là nest đơn phần tử.
+A class is always in the same nest as **itself**. A top-level class with no nested members can be a single-element nest.
 
-## 11. Nestmate không xóa ranh giới đóng gói và module
+## 11. Nestmates do not erase encapsulation and module boundaries
 
-### 11.1. Cùng tệp không có nghĩa cùng nest
+### 11.1. Same file does not mean same nest
 
 ```java
 class First {
@@ -695,14 +695,14 @@ class First {
 
 class Second {
     int read(First first) {
-        return first.value; // Không biên dịch: value là private.
+        return first.value; // Does not compile: value is private.
     }
 }
 ```
 
-Đây là **mã cố ý sai**, dù `First` và `Second` có thể ở cùng package và cùng file. Hai **top-level classes độc lập** không tự chia sẻ nest host.
+This is **intentionally invalid code**, even though `First` and `Second` may be in the same package and the same file. Two **independent top-level classes** do not automatically share a nest host.
 
-### 11.2. Kế thừa không tạo nestmate
+### 11.2. Inheritance does not create nestmates
 
 ```java
 class Parent {
@@ -711,33 +711,33 @@ class Parent {
 
 class Child extends Parent {
     int read() {
-        return secret; // Không hợp lệ: private của Parent không được kế thừa theo cách này.
+        return secret; // Invalid: Parent's private is not inherited this way.
     }
 }
 ```
 
-Đây cũng là **mã cố ý không biên dịch**. Một subclass bên ngoài nest không được đọc private của superclass chỉ vì `extends`. Ngược lại, một nested subclass được khai báo **bên trong cùng nest** có thể có một số quyền private access nhờ **nest membership**, chứ không phải do kế thừa tự mang lại.
+This is also **intentionally non-compiling code**. A subclass outside the nest cannot read its superclass's private members merely via `extends`. Conversely, a nested subclass declared **inside the same nest** can have certain private access rights thanks to **nest membership**, not because inheritance grants them automatically.
 
-### 11.3. Cùng module hoặc package cũng chưa đủ
+### 11.3. Same module or package is also not enough
 
-Nest là nhóm do JVM công nhận với host/member hợp lệ. Không thể đặt hai class độc lập vào cùng package rồi mong Java tự cấp quyền private. Với bytecode tự sinh, metadata phải nhất quán và thỏa yêu cầu runtime package; việc thay đổi class loader, đóng gói hoặc thiếu class file có thể ảnh hưởng xác nhận nest membership và dẫn đến lỗi truy cập/liên kết.
+A nest is a JVM-recognized group with valid host/members. You cannot place two independent classes into the same package and expect Java to automatically grant private access. With custom-generated bytecode, metadata must be consistent and satisfy runtime package requirements; changing class loaders, packaging, or missing class files can affect nest membership validation and lead to access/linkage errors.
 
-**Đừng dùng nest metadata để phá ranh giới module hay tạo bypass cho code không tin cậy.** Class loader, module accessibility và runtime package vẫn là những khái niệm có ý nghĩa; nest không biến các type tùy ý thành một đối tượng có mọi quyền.
+**Do not use nest metadata to break module boundaries or create a bypass for untrusted code.** Class loaders, module accessibility, and runtime packages remain meaningful concepts; nests do not turn arbitrary types into an object with unrestricted permissions.
 
-### 11.4. Nestmates và reflection
+### 11.4. Nestmates and reflection
 
-JVM Java 11 cũng sử dụng nest membership trong một số kiểm tra access của core reflection và method handles. Tuy nhiên:
+The Java 11 JVM also uses nest membership in certain access checks of core reflection and method handles. However:
 
-- `Class.isNestmateOf` chỉ **hỏi về mối quan hệ nest**, không phải phép bật quyền reflection `setAccessible(true)` toàn cục.
-- Không suy luận mọi lớp cùng module đều có thể truy cập private qua reflection.
-- Nếu dùng `MethodHandles.Lookup`, phải phân biệt lookup context và các mức quyền được cấp; đừng coi nestmate là quyền reflection không giới hạn với mọi type.
-- Tránh dùng deep reflection chỉ để đọc private members của thư viện bên thứ ba; giữ API rõ ràng và tuân thủ module encapsulation.
+- `Class.isNestmateOf` only **queries the nest relationship**; it is not a switch enabling global `setAccessible(true)` reflection.
+- Do not infer that every class in the same module can access private members via reflection.
+- When using `MethodHandles.Lookup`, distinguish the lookup context and granted access modes; do not treat nestmates as unrestricted reflection over arbitrary types.
+- Avoid using deep reflection solely to read private members of third-party libraries; keep APIs clear and respect module encapsulation.
 
-## 12. Ảnh hưởng đến thiết kế code thực tế
+## 12. Impact on practical code design
 
-### 12.1. Khi nào dùng static nested class?
+### 12.1. When to use a static nested class?
 
-Dùng nếu class là chi tiết triển khai gắn với một loại outer nhưng **không cần tự động giữ enclosing instance**. Ví dụ: builder, DTO chỉ dùng nội bộ, validator/helper.
+Use one if the class is an implementation detail tied to an outer type yet **does not need to automatically hold an enclosing instance**. Examples: builders, internal-only DTOs, validators/helpers.
 
 ```java
 class Config {
@@ -749,140 +749,140 @@ class Config {
 
     static class View {
         String read(Config config) {
-            return config.name; // Dùng outer instance tường minh.
+            return config.name; // Uses an explicit outer instance.
         }
     }
 }
 ```
 
-Dù `name` private, `View` có thể đọc qua `config` vì cùng nest trong mô hình javac Java 11. Điều này **không** phải lý do để phơi private key hoặc secrets ra API công cộng.
+Even though `name` is private, `View` can read it through `config` because they are in the same nest in the Java 11 `javac` model. This is **not** a reason to expose private keys or secrets to public APIs.
 
-### 12.2. Khi nào dùng inner class?
+### 12.2. When to use an inner class?
 
-Dùng nếu class thật sự cần **state của một outer instance** và quan hệ sống/chết được quản lý rõ. Trong các callback/cache sống lâu, cân nhắc inner class có thể giữ outer instance không cần thiết; static nested class với dependency truyền tường minh thường dễ kiểm soát bộ nhớ hơn.
+Use one if the class truly needs the **state of an outer instance** and the lifecycle relationship is clearly managed. In long-lived callbacks/caches, consider that an inner class can retain an outer instance unnecessarily; a static nested class with an explicitly passed dependency is usually easier to reason about for memory management.
 
-### 12.3. Khi nào dùng nested interface?
+### 12.3. When to use a nested interface?
 
-Dùng khi contract nhỏ chỉ thuộc một thành phần, có thể đặt interface trong class/interface bao ngoài để làm rõ phạm vi tên. **Nested interface implicitly static**; không kỳ vọng nó đọc trực tiếp một trường instance outer qua `Outer.this`.
+Use one when a small contract belongs exclusively to a component; you can place the interface inside the enclosing class/interface to clarify namespace scope. **Nested interfaces are implicitly static**; do not expect them to directly read an outer instance field via `Outer.this`.
 
-Private static helper trong interface có thể dùng để chia sẻ logic trong phạm vi interface/nest hợp lệ. Nhưng implementing class bên ngoài **không có quyền** gọi helper private chỉ vì triển khai contract.
+Private static helpers in an interface can be used to share logic within the valid interface/nest scope. However, an external implementing class **has no permission** to call private helpers merely by implementing the contract.
 
-### 12.4. Khi nào dùng local/anonymous class?
+### 12.4. When to use local/anonymous classes?
 
-Dùng cho logic nhỏ, gắn trực tiếp với một method và không cần type name bên ngoài. Phải để ý capture biến local final/effectively final và việc giữ enclosing instance khi cần. Nếu code tăng kích thước hoặc có vòng đời độc lập, cân nhắc tách thành class/interface có tên.
+Use them for small logic tied directly to a single method that does not need an external type name. Pay attention to capturing final/effectively final local variables and holding an enclosing instance when applicable. If the code grows in size or develops an independent lifecycle, consider extracting it into a named class/interface.
 
-### 12.5. Nest access không thay thế thiết kế API
+### 12.5. Nest access does not replace API design
 
-Dù compiler/JVM có thể truy cập private giữa nested types, nên giữ:
-- Public API nhỏ và có hợp đồng rõ.
-- Private data thực sự chỉ được dùng trong thành phần tin cậy.
-- Không dùng `static nested` chỉ để “lách” ranh giới bảo mật của lớp lớn.
-- Không tự chỉnh class files để kết nối những class không liên quan.
-- Test dựa trên hành vi, không phụ thuộc compiler-generated names hay giả định “không bao giờ có synthetic fields”.
+Even though the compiler/JVM supports private access among nested types, you should maintain:
+- Small public APIs with clear contracts.
+- Private data used only within trusted components.
+- Not using `static nested` merely to "circumvent" security boundaries of a large class.
+- Not manually modifying class files to link unrelated classes.
+- Behavior-based tests, not relying on compiler-generated names or assuming "there are never any synthetic fields."
 
-## 13. Những lỗi hiểu nhầm thường gặp
+## 13. Common misconceptions
 
-| Hiểu nhầm | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| Nest là một từ khóa Java 11. | Không có từ khóa `nest` trong Java source. | Nest là cơ chế JVM/class file. |
-| Nestmates xuất hiện vì cùng tên có `$`. | Tên có `$` không chứng minh metadata hợp lệ. | Kiểm tra `getNestHost`/`isNestmateOf` hoặc `javap`. |
-| Static nested class không đọc được bất cứ private field nào của outer. | Nó có thể dùng **outer object tường minh**. | Phân biệt private access với enclosing instance. |
-| Static nested class luôn có `Outer.this`. | Nó không có enclosing instance. | Truyền `Outer` qua tham số nếu cần. |
-| Inner class và static nested class đều cần `outer.new Inner()`. | Chỉ non-static member inner mới cần outer instance theo cú pháp đó. | Static nested dùng `new Outer.Nested()` khi được phép. |
-| Nestmate có nghĩa luôn cùng object outer. | Nest là quan hệ **cấp class**, không phải object. | Hai inner objects có outer instance khác nhau vẫn thuộc cùng nest. |
-| `extends` hoặc `implements` tự tạo nestmates. | Kế thừa và triển khai interface là quan hệ khác. | Nest dựa trên host/member metadata. |
-| Tất cả top-level classes trong cùng file cùng nest. | Mỗi top-level type thường là host riêng. | Cùng tệp/package không cấp private access. |
-| Nested interface là non-static inner interface. | Nested interfaces implicitly static. | Không có enclosing interface instance. |
-| Class trong interface không thuộc nest vì implicit static. | Staticness không ngăn nest membership. | Member class/interface vẫn có thể cùng nest host. |
-| Implement interface thì đọc được private methods của interface. | Không phải mọi implementation đều là nestmate. | Chỉ những quyền source/runtime hợp lệ mới được cấp. |
-| `getDeclaringClass` luôn bằng `getNestHost`. | Deep nested member có declaring trực tiếp khác host. | Dùng đúng API cho mục đích. |
-| `getEnclosingClass` có nghĩa object giữ enclosing instance. | Static nested type vẫn có enclosing class. | Phân biệt declaration và instance. |
-| `getNestMembers` có thứ tự ổn định. | Các member sau host không bảo đảm thứ tự. | Kiểm tra bằng tập hợp/contains. |
-| Java 11 làm private thành public trong bytecode. | Nestmates được JVM cho private access trực tiếp. | Private vẫn private với code ngoài nest. |
-| Java 11 đã xóa mọi synthetic members. | Cơ chế synthetic còn có những mục đích khác. | JEP 181 loại nhu cầu bridge accessor cho private nestmate access. |
-| Cùng module là đủ để đọc private. | Module không đồng nghĩa nest. | Module access và nest access có chức năng khác nhau. |
+| Nest is a Java 11 keyword. | There is no `nest` keyword in Java source. | A nest is a JVM/class-file mechanism. |
+| Nestmates exist because names share `$`. | A name with `$` does not prove valid metadata. | Check `getNestHost`/`isNestmateOf` or `javap`. |
+| Static nested classes cannot read any outer private fields. | They can use an **explicit outer object**. | Distinguish private access from an enclosing instance. |
+| Static nested classes always have `Outer.this`. | They have no enclosing instance. | Pass `Outer` as a parameter if needed. |
+| Both inner classes and static nested classes need `outer.new Inner()`. | Only non-static member inner classes require an outer instance with that syntax. | Static nested classes use `new Outer.Nested()` when permitted. |
+| Being nestmates means always sharing the same outer object. | A nest is a **class-level** relationship, not object-level. | Two inner objects with different outer instances are still in the same nest. |
+| `extends` or `implements` automatically creates nestmates. | Inheritance and interface implementation are different relationships. | Nests are based on host/member metadata. |
+| All top-level classes in the same file are in the same nest. | Each top-level type is normally its own host. | Same file/package does not grant private access. |
+| A nested interface is a non-static inner interface. | Nested interfaces are implicitly static. | There is no enclosing interface instance. |
+| Classes inside an interface do not belong to a nest because they are implicitly static. | Staticness does not prevent nest membership. | Member classes/interfaces can still share a nest host. |
+| Implementing an interface lets you read the interface's private methods. | Not every implementation is a nestmate. | Only valid source/runtime permissions are granted. |
+| `getDeclaringClass` always equals `getNestHost`. | A deeply nested member has a different immediate declaring class than the host. | Use the right API for the purpose. |
+| `getEnclosingClass` means an object holds an enclosing instance. | Static nested types still have an enclosing class. | Distinguish declaration from instance. |
+| `getNestMembers` has a stable order. | Members after the host have no guaranteed order. | Check using a set/`contains`. |
+| Java 11 turns private into public in bytecode. | Nestmates are granted direct private access by the JVM. | Private remains private to code outside the nest. |
+| Java 11 removed all synthetic members. | Synthetic mechanisms still serve other purposes. | JEP 181 removes the need for bridge accessors for private nestmate access. |
+| Being in the same module is enough to read private members. | Module is not synonymous with nest. | Module access and nest access serve different functions. |
 
-## 14. Bài tập tự kiểm tra (có đáp án)
+## 14. Self-check exercises (with answers)
 
-**Câu 1.** Nest-based access trong Java 11 là tính năng của Java source hay JVM?
+**Question 1.** Is nest-based access in Java 11 a feature of Java source or the JVM?
 
-**Đáp án:** Chủ yếu là **JVM/class file mechanism** (JEP 181). Ngữ nghĩa Java source đối với truy cập private trong các kiểu lồng đã tồn tại; Java 11 cho phép JVM thực hiện kiểm tra trực tiếp theo nest metadata.
+**Answer:** Primarily a **JVM/class-file mechanism** (JEP 181). Java source semantics for private access within nested types already existed; Java 11 enables the JVM to perform the check directly via nest metadata.
 
-**Câu 2.** Static nested class có thể đọc private instance field của outer không?
+**Question 2.** Can a static nested class read an outer class's private instance field?
 
-**Đáp án:** Có, **nếu có tham chiếu outer instance tường minh** và quyền source hợp lệ. Nó không tự có `Outer.this`.
+**Answer:** Yes, **if it has an explicit outer instance reference** and source rules permit. It does not automatically have `Outer.this`.
 
-**Câu 3.** Một non-static member inner class có bắt buộc cùng object outer với mọi instance khác của nó không?
+**Question 3.** Must a non-static member inner class share the same outer object as every other instance of itself?
 
-**Đáp án:** Không. Các instance inner có thể gắn với các outer objects khác nhau. Nest membership của **kiểu class** không phụ thuộc object cụ thể.
+**Answer:** No. Inner instances can be bound to different outer objects. Nest membership of the **class type** does not depend on a specific object.
 
-**Câu 4.** Hai member `Outer.A` và `Outer.B` có thể là nestmates nếu A là static nested, B là inner class không?
+**Question 4.** Can two members `Outer.A` and `Outer.B` be nestmates if A is a static nested class and B is an inner class?
 
-**Đáp án:** Có. `static`/non-static không phải tiêu chí xác định nest host.
+**Answer:** Yes. `static`/non-static is not a criterion for determining the nest host.
 
-**Câu 5.** Một local class có `getDeclaringClass()==null`. Điều đó có nghĩa không thể là nestmate của outer không?
+**Question 5.** A local class has `getDeclaringClass() == null`. Does that mean it cannot be a nestmate of outer?
 
-**Đáp án:** Không. Local class không phải member class nên declaring class null, nhưng có enclosing class và có thể cùng nest host.
+**Answer:** No. A local class is not a member class so its declaring class is null, yet it has an enclosing class and can share the nest host.
 
-**Câu 6.** Tại sao `Policy.Member` trong ví dụ được báo `interfaceStatic=true`?
+**Question 6.** Why did `Policy.Member` in the example report `interfaceStatic=true`?
 
-**Đáp án:** Class là member của interface, nên **implicitly public static** theo JLS Java 11; không cần một instance interface bao ngoài.
+**Answer:** A class that is a member of an interface is **implicitly public static** per the Java 11 JLS; no enclosing interface instance is needed.
 
-**Câu 7.** Class bên ngoài `implements Policy` có tự được đọc `Policy.privateRule()` không?
+**Question 7.** Does an external class that `implements Policy` automatically gain permission to read `Policy.privateRule()`?
 
-**Đáp án:** Không. `implements` không tạo nestmate; private method cũng không là API công khai cho implementing class.
+**Answer:** No. `implements` does not create a nestmate; nor is a private method a public API for implementing classes.
 
-**Câu 8.** Hai top-level classes ở cùng source file có tự là nestmates không?
+**Question 8.** Are two top-level classes in the same source file automatically nestmates?
 
-**Đáp án:** Không. Trong mô hình biên dịch Java thông thường, chúng thuộc các nests riêng, trừ trường hợp bytecode đặc biệt được cấu trúc hợp lệ theo các ràng buộc JVMS.
+**Answer:** No. In the normal Java compilation model, they belong to separate nests, unless special bytecode is validly structured under JVMS constraints.
 
-**Câu 9.** `Class.getNestMembers()` có phải luôn trả các member theo thứ tự chúng xuất hiện trong source không?
+**Question 9.** Must `Class.getNestMembers()` always return members in the order they appear in source?
 
-**Đáp án:** Không. Host đứng đầu; thứ tự còn lại không được bảo đảm. Không dựa vào index.
+**Answer:** No. The host comes first; the remaining order is unspecified. Do not rely on indices.
 
-**Câu 10.** Hai type có cùng superclass thì `isNestmateOf` có luôn true không?
+**Question 10.** If two types share the same superclass, is `isNestmateOf` always true?
 
-**Đáp án:** Không. Quan hệ subclass/superclass không tự tạo nestmates.
+**Answer:** No. Subclass/superclass relationships do not automatically create nestmates.
 
-**Câu 11.** Trong Java 11, hai thuộc tính class file chính để ghi nest là gì?
+**Question 11.** In Java 11, what are the two main class-file attributes for recording a nest?
 
-**Đáp án:** **`NestHost`** (ghi host trên member) và **`NestMembers`** (ghi các member được host công nhận).
+**Answer:** **`NestHost`** (recording the host on a member) and **`NestMembers`** (recording members recognized by the host).
 
-**Câu 12.** `Class.getEnclosingClass()` trả outer cho static nested class. Có nghĩa nó giữ một outer instance không?
+**Question 12.** `Class.getEnclosingClass()` returns outer for a static nested class. Does that mean it holds an outer instance?
 
-**Đáp án:** Không. Nó chỉ mô tả **kiểu bao ngoài ở cấp khai báo**, không phải state của một object.
+**Answer:** No. It only describes the **enclosing type at the declaration level**, not the state of an object.
 
-**Câu 13.** Nếu chưa thấy synthetic accessor trong `javap` Java 11, có thể suy ra mọi synthetic member đều không tồn tại nữa không?
+**Question 13.** If no synthetic accessor is seen in Java 11 `javap`, can we infer that all synthetic members no longer exist?
 
-**Đáp án:** Không. JVM nest-based access giúp không cần bridge accessor cho private nestmate access; các synthetic structures khác vẫn có thể tồn tại.
+**Answer:** No. JVM nest-based access removes the need for bridge accessors for private nestmate access; other synthetic structures can still exist.
 
-**Câu 14.** Tại sao bytecode tự sửa `NestHost` không tự động có mọi quyền private?
+**Question 14.** Why does bytecode that manually edits `NestHost` not automatically gain all private permissions?
 
-**Đáp án:** JVMS yêu cầu host/member đồng thuận, cùng runtime package và các điều kiện liên kết/truy cập khác. Không thể giả mạo mối quan hệ bằng cách viết tên host bất kỳ.
+**Answer:** The JVMS requires host/member agreement, the same runtime package, and other linking/access conditions. You cannot forge the relationship merely by writing an arbitrary host name.
 
-**Câu 15.** Khi lựa chọn giữa static nested class và inner class, câu hỏi thực dụng nhất là gì?
+**Question 15.** When choosing between a static nested class and an inner class, what is the most practical question?
 
-**Đáp án:** Class mới có thật sự cần **enclosing instance** không? Nếu không, static nested class/dependency tường minh thường dễ kiểm soát vòng đời hơn. Nestmate private access không quyết định câu hỏi này.
+**Answer:** Does the new class truly need an **enclosing instance**? If not, a static nested class / explicit dependency is usually easier to manage for lifecycle. Nestmate private access does not decide this question.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and references
 
-- Java 11 (JEP 181) cho phép JVM nhận biết **nest host + nest members** để xử lý private access trực tiếp giữa class/interface cùng nest. Quy tắc Java source về nested types **không bị nới rộng**.
-- **Static nested class** và **inner member class** đều có thể là nestmates; khác biệt cốt lõi là **enclosing instance**, không phải quyền private do nest.
-- **Local/anonymous classes** có thể được `javac --release 11` đưa vào nest của top-level host, dù `getDeclaringClass()` của local/anonymous không như member class.
-- **Nested interface** và class/interface bên trong interface **implicitly static** theo JLS. Chúng vẫn có thể là thành viên của cùng nest, và Java 11 hỗ trợ private methods trong interface.
-- `extends`, `implements`, cùng package/tệp/module **không tự tạo** nestmates.
-- Class file Java 11 (major version 55) có thể dùng **`NestHost`** trên member và **`NestMembers`** trên host. Các thuộc tính này khác `InnerClasses`/`EnclosingMethod`.
-- Dùng `Class.getNestHost()`, `getNestMembers()` và `isNestmateOf()` để kiểm tra ở runtime; không suy luận qua tên class chứa `$`.
-- Không giả định `getEnclosingClass` nói lên quan hệ object, hoặc `getNestHost` luôn trùng `getDeclaringClass`.
-- Nest-based access giúp **giữ private thực sự ở JVM** mà không cần mở rộng quyền bằng bridge accessor cho trường hợp nested private access. Nó không thay thế API design, validation và module encapsulation.
+- Java 11 (JEP 181) allows the JVM to recognize **nest host + nest members** to handle private access directly between classes/interfaces in the same nest. Java source rules for nested types **were not broadened**.
+- **Static nested classes** and **inner member classes** can both be nestmates; the core difference is the **enclosing instance**, not private access from the nest.
+- **Local/anonymous classes** can be placed by `javac --release 11` into the top-level host's nest, even though `getDeclaringClass()` on local/anonymous classes differs from member classes.
+- **Nested interfaces** and classes/interfaces inside interfaces are **implicitly static** per the JLS. They can still be members of the same nest, and Java 11 supports private methods in interfaces.
+- `extends`, `implements`, and sharing a package/file/module **do not automatically create** nestmates.
+- Java 11 class files (major version 55) can use **`NestHost`** on members and **`NestMembers`** on the host. These attributes differ from `InnerClasses`/`EnclosingMethod`.
+- Use `Class.getNestHost()`, `getNestMembers()`, and `isNestmateOf()` to inspect at runtime; do not infer from class names containing `$`.
+- Do not assume `getEnclosingClass` implies an object relationship, or that `getNestHost` always matches `getDeclaringClass`.
+- Nest-based access helps **keep private truly private in the JVM** without widening permissions via bridge accessors for nested private access. It does not replace API design, validation, and module encapsulation.
 
-**Tài liệu chính thức, còn áp dụng:**
+**Official, still-applicable documentation:**
 
 - [JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181).
 - [Oracle Java SE 11 — Class.getNestHost/getNestMembers/isNestmateOf](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html).
-- [Java SE 11 — Java Language Specification, `8.1.3 Inner Classes](https://docs.oracle.com/javase/specs/jls/se11/html/jls-8.html#jls-8.1.3).
-- [Java SE 11 — JLS `8.5 Member Type Declarations](https://docs.oracle.com/javase/specs/jls/se11/html/jls-8.html#jls-8.5).
-- [Java SE 11 — JLS `9.5 Member Type Declarations in Interfaces](https://docs.oracle.com/javase/specs/jls/se11/html/jls-9.html#jls-9.5).
-- [Java SE 11 — JVM Specification `4.7.28 NestHost](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.28).
-- [Java SE 11 — JVM Specification `4.7.29 NestMembers](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.29).
+- [Java SE 11 — Java Language Specification, §8.1.3 Inner Classes](https://docs.oracle.com/javase/specs/jls/se11/html/jls-8.html#jls-8.1.3).
+- [Java SE 11 — JLS §8.5 Member Type Declarations](https://docs.oracle.com/javase/specs/jls/se11/html/jls-8.html#jls-8.5).
+- [Java SE 11 — JLS §9.5 Member Type Declarations in Interfaces](https://docs.oracle.com/javase/specs/jls/se11/html/jls-9.html#jls-9.5).
+- [Java SE 11 — JVM Specification §4.7.28 NestHost](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.28).
+- [Java SE 11 — JVM Specification §4.7.29 NestMembers](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.29).
 - [Oracle JDK 11 Release Notes — JEP 181](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html).

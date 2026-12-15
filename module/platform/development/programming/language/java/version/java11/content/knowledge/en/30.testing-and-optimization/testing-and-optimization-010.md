@@ -1,64 +1,64 @@
-# Dựa vào nhiều nguồn bằng chứng trước khi xác định nguyên nhân — Kiểm thử và tối ưu Java 11+
+# Cross-Checking Multiple Sources of Evidence Before Concluding Root Cause — Java 11+ Testing and Optimization
 
-## 1. Triệu chứng, giả thuyết và nguyên nhân được kiểm chứng
+## 1. Symptoms, Hypotheses, and Verified Causes
 
-Trong quá trình tối ưu ứng dụng Java 11, một request chậm có thể liên quan **GC pause**, CPU thiếu, queue chờ executor, database connection pool, lock contention, network retry, truy vấn SQL hoặc một thay đổi deployment. Chỉ dựa vào **một biểu đồ latency**, một dòng log hoặc một thread dump rất dễ dẫn đến cách sửa sai.
+When optimizing a Java 11 application, a slow request might involve **GC pauses**, CPU starvation, executor queues, database connection pools, lock contention, network retries, SQL queries, or a recent deployment. Relying on **a single latency chart**, a single log line, or a single thread dump easily leads to the wrong fix.
 
-Ví dụ, p99 HTTP latency tăng cùng lúc heap usage tăng. Điều đó **không đủ** để kết luận GC làm chậm ứng dụng: traffic spike có thể khiến hàng đợi dài hơn, trong khi backlog giữ nhiều object sống, làm cả heap usage **và** latency cùng tăng. Hai hiện tượng có thể cùng do **nguyên nhân thứ ba**, chứ không nhất thiết hiện tượng này gây ra hiện tượng kia.
+For example, HTTP p99 latency rises at the same time heap usage rises. That **is not enough** to conclude GC is slowing down the app: a traffic spike can lengthen queues, and the backlog keeps more live objects in memory, driving both heap usage **and** latency up together. Two symptoms can share a **third root cause** rather than one causing the other.
 
-**Nguyên tắc:** đối chiếu **nhiều nguồn bằng chứng** (triangulation) trong **cùng cửa sổ thời gian, cùng instance, cùng workload** trước khi xác định nguyên nhân; từ quan sát đến giả thuyết, từ giả thuyết đến phép kiểm chứng có khả năng bác bỏ.
+**Principle:** cross-check **multiple sources of evidence** (triangulation) across **the same time window, same instance, and same workload** before concluding root cause; move from observations to hypotheses, and from hypotheses to falsifiable experiments.
 
-| Cấp độ | Phát biểu | Tính chất |
+| Level | Statement | Nature |
 | --- | --- | --- |
-| **Triệu chứng** | “p95 latency tăng từ 20 lên 90 ms” | Số đo đã quan sát |
-| **Tương quan** | “queue wait cũng tăng trong cùng cửa sổ” | Gợi ý hướng điều tra, chưa là nhân quả |
-| **Giả thuyết** | “Executor queueing đang đóng góp vào tail latency” | Có thể đúng hoặc sai; cần test |
-| **Nguyên nhân đã được xác nhận trong phạm vi thử nghiệm** | “Ở cùng tải, khi xử lý đúng bottleneck và đo lại, queue wait/latency giảm lặp lại, errors/CPU/DB không xấu đi” | Có bằng chứng can thiệp, phạm vi và giới hạn rõ |
-| **Điều chưa biết** | “Chưa có dữ liệu CPU throttling của node B” | Phải ghi rõ, không giả làm đã đo |
+| **Symptom** | "p95 latency rose from 20 to 90 ms" | Observed measurement |
+| **Correlation** | "queue wait also rose in the same window" | Suggests where to investigate, not causation |
+| **Hypothesis** | "Executor queueing is contributing to tail latency" | May be right or wrong; needs testing |
+| **Cause confirmed within test scope** | "At identical load, after fixing the bottleneck and re-measuring, queue wait/latency dropped repeatably without hurting errors/CPU/DB" | Intervention evidence with explicit scope and limits |
+| **Unknowns** | "No CPU throttling data available yet for node B" | Must be stated explicitly, never assumed measured |
 
-**Correlation ≠ causation.** Dữ liệu bổ trợ nhau không có nghĩa luôn độc lập: hai dashboard có thể lấy từ **cùng một counter**. Một giả thuyết tốt cần xác định trước **dữ liệu nào sẽ làm nó kém tin cậy**, không chỉ gom số liệu ủng hộ.
+**Correlation ≠ causation.** Corroborating signals are not always independent: two dashboards may read from **the very same counter**. A strong hypothesis defines upfront **what evidence would weaken or falsify it**, rather than cherry-picking supportive data.
 
-## 2. Những nguồn bằng chứng quan trọng
+## 2. Key Sources of Evidence
 
-| Nguồn | Câu hỏi trả lời tốt | Hạn chế cần nhớ |
+| Source | Questions It Answers Well | Limitations to Remember |
 | --- | --- | --- |
-| **Service metrics** | Khi nào chậm, endpoint nào, p95/p99 latency, throughput, error rate, queue depth | Tổng hợp có thể che request hiếm; không tự cho biết method chậm |
-| **Distributed traces** | Request đi qua bước nào, mỗi span mất bao lâu, nằm trên critical path không | Bị sampling; spans có thể thiếu hoặc chồng lấn |
-| **Structured logs** | Lỗi gì, retry, timeout, deployment ID, request/trace ID nào | Log thiếu context, bị drop hoặc logging tạo overhead |
-| **Java Flight Recorder (JFR)** | GC, monitor contention, thread park, socket/file I/O, allocation, method profiling | Event disabled/threshold/sampling; không phải mọi event đều có |
-| **GC và safepoint logs** | JVM dừng ứng dụng trong khoảng nào, pause duration, heap behavior | GC cùng lúc không nhất thiết là nguyên nhân |
-| **Thread dumps/ThreadMXBean** | Thread đang đợi/chạy gì, monitor owner, deadlock candidate | Snapshot đơn lẻ không là timeline |
-| **OS/container metrics** | CPU throttling, RSS, I/O wait, page faults, network retransmissions, CPU quota | Không tự chỉ ra business method nào chịu trách nhiệm |
-| **DB/HTTP downstream telemetry** | Query execution, connection acquire wait, remote response, retry/429/5xx | DB client span có thể chứa phần không ở DB engine |
-| **Deployment/config history** | Phiên bản, feature flag, JDK patch, pool size, traffic changes | Thay đổi gần sự cố chưa chắc là nguyên nhân |
+| **Service metrics** | When it slowed down, which endpoint, p95/p99 latency, throughput, error rate, queue depth | Aggregation can hide rare requests; does not name the slow method |
+| **Distributed traces** | Which steps a request took, span durations, whether on the critical path | Subject to sampling; spans can be missing or overlapping |
+| **Structured logs** | Specific errors, retries, timeouts, deployment IDs, request/trace IDs | Missing context, dropped logs, or logging overhead |
+| **Java Flight Recorder (JFR)** | GC, monitor contention, thread parks, socket/file I/O, allocations, method profiling | Disabled/thresholded/sampled events; not every event is captured |
+| **GC and safepoint logs** | When the JVM paused app threads, pause durations, heap behavior | Concurrent GC timing does not automatically prove causation |
+| **Thread dumps / `ThreadMXBean`** | What threads are waiting on/running, monitor owners, deadlock candidates | A single snapshot is not a timeline |
+| **OS/container metrics** | CPU throttling, RSS, I/O wait, page faults, network retransmissions, CPU quotas | Does not pinpoint which business method is responsible |
+| **DB/HTTP downstream telemetry** | Query execution, connection acquire wait, remote responses, retries/429/5xx | DB client spans may include time outside the DB engine |
+| **Deployment/config history** | Version, feature flags, JDK patches, pool sizes, traffic shifts | Timing near an incident does not prove causation |
 
-Dùng **RED** (*Rate, Errors, Duration*) để xác định vấn đề người dùng thấy và **USE** (*Utilization, Saturation, Errors*) để xem tài nguyên có nghẽn. Ví dụ: request p95 tăng; thread pool có 8/8 workers bận; queue depth=42; database query p95 ổn định. Đó là **dấu hiệu cần điều tra queue**, chưa đủ kết luận vì workers có thể đang chờ một dependency khác.
+Use **RED** (*Rate, Errors, Duration*) to quantify user-facing impact and **USE** (*Utilization, Saturation, Errors*) to spot resource bottlenecks. Example: request p95 climbs; thread pool has 8/8 workers busy; queue depth=42; database query p95 is flat. That is **a reason to inspect the queue**, not proof yet—the workers could be stalled on another dependency.
 
-**Không có một nguồn “phản ánh toàn bộ sự thật”.** Metrics có độ phân giải lấy mẫu; tracing có sampling; logs có thể thiếu request ID; JFR có event thresholds; thread dumps là lát cắt; OS telemetry có scope container/host khác JVM. Đối chiếu có giá trị vì các nguồn bù cho những hạn chế đó.
+**No single source "tells the whole truth".** Metrics have scrape resolution; tracing samples; logs may lack request IDs; JFR uses event thresholds; thread dumps are point-in-time; OS telemetry operates at container/host scope outside the JVM. Triangulation is valuable precisely because sources cover each other's blind spots.
 
-## 3. Định nghĩa chính xác câu hỏi trước khi thu thập
+## 3. Define the Exact Question Before Collecting Data
 
-Trước khi bật profiler hay chỉnh JVM flags, viết một câu hỏi đo được:
+Before attaching a profiler or tweaking JVM flags, write a measurable question:
 
-> Trong 15 phút sau khi deploy, p95 latency của một API tăng từ 45 lên 220 ms ở ba pods, với request rate gần như không đổi. Thời gian tăng nằm ở queue, database, GC hay network, và có liên quan phiên bản deploy mới không?
+> For 15 minutes after deployment, p95 latency on an API rose from 45 to 220 ms across three pods at roughly constant request rate. Is the extra time spent in queueing, database, GC, or network, and is it tied to the new release?
 
-Một bản khai báo sự cố tốt gồm:
+A solid incident statement captures:
 
-- **Impact/SLO:** endpoint, job type, tỷ lệ request ảnh hưởng, p95/p99, error/timeout rate, throughput, user-facing consequences.
-- **Phạm vi:** application version, region/AZ, pod/host, JDK vendor/build, container image digest, CPU/memory quota, GC và heap flags.
-- **Thời điểm:** bắt đầu, kéo dài, kết thúc, timezone/UTC, các mốc deploy/scale/restart/feature flag.
-- **Baseline:** dữ liệu cùng endpoint và **workload tương đương**, trước thay đổi; phân biệt traffic mix, payload sizes, cache warm-up.
-- **Control group:** requests/pods bình thường trong cùng điều kiện để so sánh với nhóm lỗi.
-- **Data quality:** sample counts, scrape interval, sampling rate, số spans/logs bị drop, request timeouts bị loại khỏi histogram hay không.
+- **Impact/SLO:** endpoint, job type, share of affected requests, p95/p99, error/timeout rate, throughput, user impact.
+- **Scope:** application version, region/AZ, pod/host, JDK vendor/build, container image digest, CPU/memory quotas, GC and heap flags.
+- **Timing:** start, duration, end, UTC timezone, deploy/scale/restart/feature-flag timestamps.
+- **Baseline:** data for the same endpoint and **equivalent workload** prior to change; distinguish traffic mix, payload sizes, and cache warm-up.
+- **Control group:** healthy requests/pods under matching conditions to compare against affected ones.
+- **Data quality:** sample counts, scrape intervals, sampling rates, dropped spans/logs, and whether timed-out requests were excluded from histograms.
 
-Không so sánh p99 của 100 req/s hôm qua với p99 của 10.000 req/s hôm nay rồi quy toàn bộ khác biệt cho JDK upgrade. Cũng không loại các requests timeout khỏi báo cáo để p95 nhìn đẹp hơn: **error rate và latency phải được xem cùng nhau**.
+Never compare yesterday's p99 at 100 req/s against today's p99 at 10,000 req/s and blame the whole delta on a JDK upgrade. Equally, never exclude timed-out requests to make p95 look nicer: **error rates and latency must be read together**.
 
-## 4. Đồng bộ nguồn bằng chứng theo thời gian và ID
+## 4. Aligning Evidence by Time and IDs
 
-Dữ liệu phải được ghép trên **cùng bản triển khai, cùng pod, cùng time window và cùng request** nếu truy nguyên một request cụ thể.
+Data must align on **the same deployment, pod, time window, and request** when tracing an individual call.
 
 ```text
-Cửa sổ          bình thường          chậm          phục hồi
+Window              normal           slow          recovered
 -----------------------------------------------------------------
 HTTP p95            22ms              92ms            24ms
 Executor queue p95   4ms              75ms             5ms
@@ -66,20 +66,20 @@ DB query p95        13ms              13ms            12ms
 GC pause p99         4ms               4ms             4ms
 Active workers      3/8               8/8             4/8
 Queue depth          0                42               2
-Trace chậm: request -> enqueue -> [chờ] -> worker -> DB -> response
+Slow trace: request -> enqueue -> [wait] -> worker -> DB -> response
 ```
 
-**Đây là bảng minh họa, không phải dữ liệu production.** Nó gợi ý nhìn vào executor queue. Tuy nhiên queue cũng có thể tăng **do** workers mắc kẹt ở DB/network, nên phải xác minh nội dung work trên workers.
+**This is an illustrative table, not production data.** It points toward the executor queue. Yet queues can also back up **because** workers are stuck on DB/network calls, so you must verify what workers are actually doing.
 
-### Timestamp vs duration
+### Timestamp vs. Duration
 
-- **UTC wall-clock timestamp** để ghép metrics/logs/traces/JFR giữa hệ thống; kiểm tra clock skew/NTP.
-- **`System.nanoTime()`** để lấy **hiệu hai mốc** trong một JVM, phù hợp đo duration ngắn. Không dùng `System.currentTimeMillis()` làm timer vì clock có thể bị chỉnh.
-- Timestamp khi exporter **ingest** log khác timestamp event xảy ra. Scrape interval và buffering có thể làm lệch biểu đồ vài giây.
-- Không suy thứ tự thực giữa hai services từ wall clock khi host clocks lệch; dùng trace parent/child, protocol events, request IDs và clock corrections.
-- Correlation ID/trace context phải **được truyền qua async boundaries và downstream**. ThreadLocal/MDC ở thread nhận request không tự động chuyển sang thread pool.
+- **UTC wall-clock timestamps** align metrics/logs/traces/JFR across systems; watch for clock skew/NTP drift.
+- **`System.nanoTime()`** takes the **difference of two instants** inside one JVM to time short durations. Never use `System.currentTimeMillis()` as a timer since wall clocks can jump.
+- Exporter **ingest** timestamps differ from event occurrence timestamps. Scrape intervals and buffering can shift charts by seconds.
+- Never infer causal ordering across two services from wall clocks when host clocks skew; rely on trace parent/child links, protocol events, request IDs, and skew checks.
+- Correlation IDs/trace context must **propagate across async boundaries and downstream calls**. `ThreadLocal`/MDC on the ingress thread does not automatically follow tasks into a thread pool.
 
-Ví dụ đo enqueue-to-start và worker execution time trên Java 11 (**mã minh họa** cần biến `executor`, `task`, metrics recorder):
+Example measuring enqueue-to-start and worker execution time in Java 11 (**illustrative code** requiring `executor`, `task`, and metrics recorder):
 
 ```java
 long submittedAt = System.nanoTime();
@@ -97,32 +97,32 @@ executor.execute(() -> {
 });
 ```
 
-`enqueueToStartNs` đo cả **queue delay và scheduling delay**, không chính xác thời gian chỉ “nằm trong queue” nếu chưa instrument enqueue/dequeue riêng. Tên metric phải phản ánh điều đã đo. Khi truyền context qua executor, cần dùng thư viện/instrumentation **còn được hỗ trợ hiện nay** hoặc task wrapper có kiểm soát; không copy context có dữ liệu nhạy cảm vào log.
+`enqueueToStartNs` captures both **queue delay and scheduling delay**, not strictly "time sitting in the queue" unless enqueue/dequeue are instrumented separately. Metric names should reflect what was measured. When propagating context across executors, use **currently supported** libraries/instrumentation or controlled task wrappers; never leak sensitive context data into logs.
 
-## 5. Dùng metrics đúng: percentiles, histograms, counters và saturation
+## 5. Using Metrics Properly: Percentiles, Histograms, Counters, and Saturation
 
-### Metrics phải trả lời câu hỏi về phân phối
+### Metrics Must Answer Distribution Questions
 
-Hãy theo dõi **request duration histogram**, error/timeout count, request rate, p95/p99 latency; ngoài ra, instrument **enqueue-to-start**, work duration, DB connection acquisition, query execution, remote HTTP time, retry count.
+Track **request duration histograms**, error/timeout counts, request rates, and p95/p99 latency; additionally instrument **enqueue-to-start**, work duration, DB connection acquisition, query execution, remote HTTP time, and retry counts.
 
-**Không cộng percentiles của nhiều span để được percentile tổng.** Ví dụ `p95(total)=100ms`, `p95(DB)=40ms` và `p95(queue)=60ms` không chứng minh request ở percentile 95 đã chờ đúng 60 ms rồi chạy DB đúng 40 ms. Các sample có thứ tự và độ tương quan khác nhau. Với async/parallel calls, các spans còn **overlap**, khiến việc cộng durations đếm trùng.
+**Do not sum percentiles across spans to estimate total percentiles.** For instance, `p95(total)=100ms`, `p95(DB)=40ms`, and `p95(queue)=60ms` does not mean the 95th-percentile request waited 60 ms and then ran DB for 40 ms. Samples sit at different ranks and correlate differently. With async/parallel calls, spans also **overlap**, making simple sums double-count durations.
 
-**Không lấy trung bình p95 giữa pods để ra p95 toàn hệ thống**. Percentiles không tổng hợp tuyến tính; dùng histogram buckets/raw observations thích hợp, hoặc một bộ công cụ biết cách gộp phân phối đúng. Cần ghi rõ định nghĩa percentile (nearest-rank, interpolation...) và số lượng mẫu. p99.9 từ vài chục request không đáng tin cậy.
+**Do not average p95 across pods to get system-wide p95.** Percentiles do not aggregate linearly; merge histogram buckets/raw observations properly using tools built for accurate quantile aggregation. Document the percentile definition (nearest-rank, interpolation, etc.) and sample counts. A p99.9 from a few dozen requests is unreliable.
 
-### Counters và gauges khác nhau
+### Counters and Gauges Differ
 
-- `request_total`, retry/rejection counts thường là **monotonic counters**, có thể **reset khi process restart**. Tính rate phải xử lý reset và scrape gaps.
-- `executor.queueDepth` hay connection pool active count là **gauge**, thay đổi tức thời; một sample không đại diện toàn bộ cửa sổ.
-- CPU percent trong container phải đặt cạnh **CPU quota, throttled time** và workloads; “host CPU còn rảnh” không có nghĩa pod được cấp đủ CPU.
-- Label cardinality: không dùng raw `userId`, `requestId`, SQL statement hoặc token làm metric labels; explosion về storage và privacy có thể gây thêm sự cố.
+- `request_total`, retry/rejection counts are typically **monotonic counters** that **reset on process restarts**. Rate calculations must handle resets and scrape gaps.
+- `executor.queueDepth` or active pool connections are **gauges**, changing instantaneously; one sample does not represent the entire window.
+- Container CPU percentage must sit beside **CPU quotas, throttled time**, and workload; "host CPU has headroom" does not mean the pod has spare CPU quota.
+- Label cardinality: never put raw `userId`, `requestId`, SQL statements, or tokens into metric labels; storage explosions and privacy leaks can trigger secondary outages.
 
-### RED + USE trong cùng cửa sổ
+### RED + USE in the Same Window
 
-Nếu latency tăng mà queue depth/active workers cũng tăng, có dấu hiệu saturation. Nhưng **saturation là biểu hiện**, chưa chắc là nguyên nhân sâu nhất. Phải kiểm tra workers bị CPU-bound, block lock, I/O, connection pool hay GC.
+Rising latency paired with rising queue depth and active workers signals saturation. Yet **saturation is a symptom**, not necessarily the root cause. Check whether workers are CPU-bound, lock-blocked, I/O-waiting, pool-starved, or GC-paused.
 
-## 6. Traces: phân rã request vào đúng giai đoạn
+## 6. Traces: Decomposing Requests into the Right Stages
 
-Giả sử một request mất 100 ms:
+Suppose a request takes 100 ms:
 
 ```text
 HTTP server span (100 ms)
@@ -133,15 +133,15 @@ HTTP server span (100 ms)
       └── encoding/response       13 ms
 ```
 
-Sơ đồ là **trường hợp minh họa tuần tự**. Trong chương trình thật, spans có thể lồng nhau hoặc chạy song song; **end-to-end latency** phụ thuộc **critical path**, không phải tổng mọi span durations.
+This diagram shows an **illustrative sequential case**. In real programs, spans nest or run in parallel; **end-to-end latency** follows the **critical path**, not the sum of all span durations.
 
-Phân biệt **DB client span** và **DB server execution**: một DB span 200 ms có thể bao gồm 188 ms **chờ connection** và chỉ 12 ms query. Tối ưu index SQL trong trường hợp đó có thể không tác động đáng kể.
+Distinguish **DB client span** from **DB server execution**: a 200 ms DB span can hide 188 ms **waiting for a connection** and only 12 ms executing SQL. Tuning SQL indexes in that case will yield minimal impact.
 
-Traces bị sampling, context propagation errors và không phủ mọi thư viện. Không thấy span **không chứng minh hoạt động không diễn ra**. OpenTelemetry Java hiện cung cấp hệ sinh thái traces/metrics/logs; context propagation và exemplars hỗ trợ liên kết telemetry, nhưng phải xác minh setup của runtime. Dùng traceId/requestId để nối request chậm với error logs, retry attempts và các events liên quan.
+Traces are subject to sampling, context-propagation gaps, and incomplete library coverage. Not seeing a span **does not prove the operation never happened**. OpenTelemetry Java provides an active ecosystem for traces/metrics/logs; context propagation and exemplars help link telemetry, though runtime setup must be verified. Use `traceId`/`requestId` to connect slow requests with error logs, retries, and related events.
 
-## 7. Logs: tìm lỗi, retry và thay đổi — không dùng làm histogram
+## 7. Logs: Finding Errors, Retries, and Changes — Not Building Histograms
 
-Structured logs hữu ích nhất khi có:
+Structured logs are most useful when they include:
 
 ```text
 timestamp=UTC  service=orders  instance=pod-a
@@ -150,59 +150,59 @@ operation=place-order  attempt=2  outcome=timeout
 durationMs=185  deployVersion=<version>
 ```
 
-Đây là **dạng log minh họa**, không phải thông tin request thật. Không ghi raw access tokens, passwords, session cookies, payment details hoặc PII vào logs/traces. Có chính sách retention, redaction và quyền đọc. Log framework cũng có thể gây lock contention/IO pressure; bật debug logging mọi request trong production có thể **làm sai lệch phép đo**.
+This is an **illustrative log format**, not real request data. Never write raw access tokens, passwords, session cookies, payment details, or PII into logs/traces. Enforce retention, redaction, and access control. Logging frameworks can also cause lock contention or I/O pressure; enabling debug logging on every production request can **distort the very measurements you are taking**.
 
-Đừng kết luận một request lỗi chỉ bằng việc thấy log cùng millisecond nếu thiếu IDs: khi concurrency cao, nhiều request trùng timestamp. Ngoài ra, async logging exporter có thể drop events hoặc ingest trễ, nên “không thấy exception trong log” chưa đủ chứng minh không có lỗi.
+Never tie a failed request to a log entry merely by matching millisecond timestamps without IDs: under high concurrency, many requests share the same timestamp. Furthermore, async logging exporters can drop or delay events, so "no exception in logs" does not prove no errors occurred.
 
-## 8. JFR trên Java 11: kiểm tra JVM thay vì đoán
+## 8. JFR on Java 11: Inspecting the JVM Instead of Guessing
 
-**Java Flight Recorder (JFR)** đã có API chính thức trong OpenJDK Java 11. JFR cung cấp nhiều nguồn bằng chứng có timestamp:
+**Java Flight Recorder (JFR)** became an official OpenJDK API in Java 11. JFR captures timestamped evidence from multiple subsystems:
 
-| Event / nhóm dữ liệu | Nên dùng cho câu hỏi nào? |
+| Event / Data Group | Questions It Helps Answer |
 | --- | --- |
-| `jdk.GarbageCollection` và `jdk.GCHeapSummary` | GC cycles, trạng thái heap và tác động tới pauses |
-| `jdk.JavaMonitorEnter` | Chờ vào `synchronized` monitor/lock contention |
-| `jdk.ThreadPark` | Thread đợi tại `LockSupport.park`, có thể là idle hoặc contention |
-| `jdk.SocketRead` / `jdk.SocketWrite` | Socket I/O duration/endpoint và slow downstream candidates |
-| `jdk.FileRead` / `jdk.FileWrite` | File I/O chậm hoặc nhiều |
-| `jdk.ExecutionSample` | Method execution stack samples, hot paths tương đối |
-| `jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB` | Allocation-related evidence trong Java 11 |
+| `jdk.GarbageCollection` and `jdk.GCHeapSummary` | GC cycles, heap state, and pause impact |
+| `jdk.JavaMonitorEnter` | Waiting on `synchronized` monitors / lock contention |
+| `jdk.ThreadPark` | Threads waiting in `LockSupport.park` (idle or contention) |
+| `jdk.SocketRead` / `jdk.SocketWrite` | Socket I/O durations/endpoints and slow downstream candidates |
+| `jdk.FileRead` / `jdk.FileWrite` | Slow or heavy file I/O |
+| `jdk.ExecutionSample` | Method execution stack samples, relative hot paths |
+| `jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB` | Allocation-related evidence in Java 11 |
 | `jdk.CPULoad` | CPU usage context |
 
-**Không tự động tin rằng mọi event luôn được ghi.** `default`/`profile` khác nhau, một số events có threshold, một số loại sampling cần bật; stack traces cũng có thể thiếu. Không thấy `jdk.SocketRead` không chứng minh socket nhanh nếu thời gian đọc dưới threshold hoặc event tắt.
+**Do not assume every event is always recorded.** `default` and `profile` differ, several events use thresholds, and sampling events must be enabled; stack traces may also be missing. Not seeing `jdk.SocketRead` does not prove sockets are fast if reads fell below threshold or the event was off.
 
-Trên JVM có quyền diagnostic attach, ví dụ:
+On a JVM allowing diagnostic attach, for example:
 
 ```bash
 jcmd <PID> JFR.start name=Incident settings=profile duration=120s filename=incident.jfr
 jcmd <PID> JFR.check
 ```
 
-Thay `<PID>` bằng PID thực, và dùng path đủ quyền/quyền riêng tư cho output. Sau khi recording đã kết thúc:
+Replace `<PID>` with the actual PID and write output to a path with proper permissions and privacy. Once the recording ends:
 
 ```bash
 jfr summary incident.jfr
 jfr print --events jdk.JavaMonitorEnter,jdk.ThreadPark,jdk.SocketRead incident.jfr
 ```
 
-Các lệnh này **minh họa cách chẩn đoán**, output phụ thuộc JVM/JFR settings. Có thể dùng **JDK Mission Control (JMC)** để xem Threads, Lock Instances, Socket/File I/O, GC pauses, method profiling. Oracle Java SE 11 khuyến cáo chú ý **profiling overhead**, đặc biệt khi bật heap statistics, root paths hoặc thresholds rất thấp.
+These commands **illustrate diagnostic usage**; output depends on JVM/JFR settings. **JDK Mission Control (JMC)** visualizes threads, lock instances, socket/file I/O, GC pauses, and method profiling. Oracle Java SE 11 recommends watching **profiling overhead**, especially when enabling heap statistics, root paths, or very low thresholds.
 
-### GC logs và safepoints
+### GC Logs and Safepoints
 
-Java 11 hỗ trợ **Unified Logging**:
+Java 11 supports **Unified Logging**:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags:filecount=5,filesize=10m \
      -jar service.jar
 ```
 
-Cú pháp trên phù hợp shell Unix, `service.jar` là ứng dụng giả định. Ở Windows PowerShell, dùng cú pháp xuống dòng tương ứng. `safepoint` **không phải mọi lúc đều do GC**. Để xác định GC gây slow requests, ghép **pause intervals** với các slow traces, xem độ lớn pause và độ bao phủ samples.
+This syntax fits Unix shells, with `service.jar` as a placeholder app. On Windows PowerShell, adapt line continuation accordingly. A `safepoint` is **not always caused by GC**. To establish whether GC slowed requests, align **pause intervals** against slow traces, inspecting pause magnitudes and sample coverage.
 
-GC thường chạy nhưng pause p99 ổn định **làm giả thuyết GC trực tiếp gây tất cả tail latency kém thuyết phục hơn**; vẫn phải xét tác động gián tiếp của concurrent GC CPU, allocation stalls hoặc thiếu heap headroom.
+Frequent GC with flat p99 pause durations **weakens the hypothesis that GC pauses directly cause all tail latency**; still examine indirect effects such as concurrent GC CPU usage, allocation stalls, or insufficient heap headroom.
 
-## 9. Thread dumps và thread-pool metrics: hiểu trạng thái thay vì gán nhãn
+## 9. Thread Dumps and Thread-Pool Metrics: Read States Without Mislabeling
 
-Ví dụ với HotSpot:
+HotSpot examples:
 
 ```bash
 jcmd <PID> Thread.print
@@ -210,17 +210,17 @@ jcmd <PID> VM.flags
 jcmd <PID> GC.heap_info
 ```
 
-Thread dump là **snapshot**. Một `WAITING` thread có thể **đang idle hợp lệ** trong pool; `RUNNABLE` có thể đang ở native I/O, không phải đang sử dụng CPU liên tục; `BLOCKED` thường liên quan monitor entry nhưng một snapshot không đủ mô tả lịch sử. Để tìm deadlock/lock contention, xem monitor owner, nhiều dumps cách nhau, tiến độ công việc, JFR events và `ThreadMXBean.findDeadlockedThreads()` nếu hỗ trợ.
+A thread dump is a **snapshot**. A `WAITING` thread may be **legitimately idle** in a pool; `RUNNABLE` may be blocked in native I/O rather than burning CPU; `BLOCKED` typically reflects monitor entry, yet a single snapshot reveals no timeline. To diagnose deadlocks or lock contention, inspect monitor owners, capture multiple spaced dumps, check task progress, inspect JFR lock events, and use `ThreadMXBean.findDeadlockedThreads()` if supported.
 
-Với `ThreadPoolExecutor`, có thể theo dõi `getActiveCount()`, `getQueue().size()`, `getCompletedTaskCount()`, rejections, enqueue-to-start duration và worker execution duration. Các methods có thể trả **ước lượng tức thời**, không phải transactionally consistent snapshot.
+For `ThreadPoolExecutor`, monitor `getActiveCount()`, `getQueue().size()`, `getCompletedTaskCount()`, rejections, enqueue-to-start duration, and worker execution duration. Those methods return **instantaneous estimates**, not transactionally consistent snapshots.
 
-Nếu active=8/8 và queue=42, chưa nên chỉ tăng worker size. Worker có thể đang chờ DB connections (capacity 8), HTTP downstream hoặc lock; tăng từ 8 lên 64 có thể chuyển áp lực xuống DB, tăng memory và làm latency xấu hơn. **Cần biết các workers đang làm gì**.
+If `active=8/8` and `queue=42`, do not blindly raise pool size. Workers may be waiting on DB connections (capacity 8), downstream HTTP calls, or a lock; bumping threads from 8 to 64 can shift pressure onto the DB, increase memory usage, and worsen latency. **First understand what workers are doing.**
 
-## 10. Ví dụ Java 11 chạy được: đối chiếu nhiều tín hiệu trên dữ liệu synthetic
+## 10. Runnable Java 11 Example: Correlating Multiple Signals on Synthetic Data
 
-Demo đầu tiên tạo **fixture giả lập trong bộ nhớ**, 100 requests mỗi cửa sổ baseline và peak, tính p95 bằng **nearest-rank**. Nó cố ý giữ phân phối thời gian DB ổn định, tăng queue delay của 20% requests ở peak, và thêm một vài giá trị CPU/GC/pool **được gán làm minh họa**, không phải đo thật trong production.
+The first demo builds an **in-memory synthetic fixture** of 100 requests per baseline and peak window, computing p95 via **nearest-rank**. It intentionally holds DB timing steady, increases queue delay on 20% of peak requests, and prints a few **illustrative hardcoded** CPU/GC/pool values rather than real production measurements.
 
-**Lưu file `MultiEvidenceDiagnosisDemo.java`:**
+**Save file `MultiEvidenceDiagnosisDemo.java`:**
 
 ```java
 import java.util.ArrayList;
@@ -297,14 +297,14 @@ public class MultiEvidenceDiagnosisDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 11 MultiEvidenceDiagnosisDemo.java
 java MultiEvidenceDiagnosisDemo
 ```
 
-**Stdout chính xác trên OpenJDK 24 đã kiểm thử:**
+**Verified exact stdout on OpenJDK 24:**
 
 ```text
 samples.perWindow=100
@@ -323,24 +323,24 @@ candidate=executor queueing
 conclusion=hypothesis, not proof
 ```
 
-Đã biên dịch với `javac --release 11` và chạy trên **OpenJDK 24**, đúng cả **14 dòng stdout**. Dữ liệu hoàn toàn **synthetic**: chương trình không thu GC logs thật, không có DB thật hay executor 8 workers. Các dòng `gc.pause.*` và `executor.*` được **in từ fixture**, không phải phép đo.
+Compiled with `javac --release 11` and run on **OpenJDK 24**, matching all **14 stdout lines**. The data is completely **synthetic**: the program collects no real GC logs, has no real DB, and has no 8-worker executor. The `gc.pause.*` and `executor.*` lines are **fixture prints**, not measurements.
 
-### Đọc kết quả theo từng bước
+### Reading the Results Step by Step
 
-1. **Triệu chứng:** `total.p95` tăng từ 22 lên 92 ms.
-2. **Thành phần đáng nghi:** `queue.p95` tăng từ 4 lên 75 ms; 20/100 requests peak chờ trên 50 ms.
-3. **DB execution:** `database.p95` cùng 13 ms trong fixture; không ủng hộ giả thuyết DB **query execution** tự tăng. Nhưng chưa loại được DB **connection acquire wait** nếu nó không nằm trong field được đo.
-4. **GC:** `gc.pause.p99` giả lập không tăng; chưa có bằng chứng GC pause là nguyên nhân chính trong ví dụ.
-5. **Saturation:** `executor.active.peak=8/8` và queue depth 42 giả lập phù hợp với hướng điều tra queue bottleneck.
-6. **Kết luận phải giữ là giả thuyết**: cần phân tích lý do workers bị giữ, kiểm tra từng request và thử can thiệp trong hệ thống thực.
+1. **Symptom:** `total.p95` jumped from 22 to 92 ms.
+2. **Suspect component:** `queue.p95` jumped from 4 to 75 ms; 20/100 peak requests waited over 50 ms.
+3. **DB execution:** `database.p95` stayed at 13 ms in the fixture, weakening the hypothesis that DB **query execution** slowed down. Yet this does not rule out DB **connection acquire wait** if that was not inside the measured field.
+4. **GC:** simulated `gc.pause.p99` did not increase; no evidence yet that GC pauses are the primary cause here.
+5. **Saturation:** simulated `executor.active.peak=8/8` and queue depth 42 align with investigating a queue bottleneck.
+6. **Keep the conclusion as a hypothesis:** investigate why workers are held, inspect individual requests, and test an intervention on the real system.
 
-Không suy từ `92-75=17` rằng p95 work=17 ms: percentile tổng và percentile từng giai đoạn được tính trên **những vị trí sample có thể khác nhau**. 100 samples chỉ phù hợp minh họa tính p95; không đủ để tuyên bố p99.9 production.
+Never infer from `92-75=17` that work p95 is 17 ms: total percentiles and per-stage percentiles can come from **different sample positions**. 100 samples suffices to demonstrate p95 calculation, never to claim production p99.9.
 
-## 11. Ví dụ Java 11 chạy được: quan sát queue thật bằng latch
+## 11. Runnable Java 11 Example: Observing a Real Queue with Latches
 
-Ví dụ thứ hai dùng **`ThreadPoolExecutor` thật**. Hai workers bị giữ bởi `CountDownLatch`, sau đó 4 tasks được enqueue. Khi hai workers chờ release, queue depth là 4. Đây là phép thử **trạng thái queue** có kiểm soát, không phải benchmark request latency.
+The second example uses a **real `ThreadPoolExecutor`**. Two workers are held by a `CountDownLatch`, then 4 tasks are enqueued. While the two workers await release, queue depth is 4. This is a controlled **queue-state test**, not a request-latency benchmark.
 
-**Lưu file `ExecutorQueueEvidenceDemo.java`:**
+**Save file `ExecutorQueueEvidenceDemo.java`:**
 
 ```java
 import java.util.ArrayList;
@@ -405,14 +405,14 @@ public class ExecutorQueueEvidenceDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 11 ExecutorQueueEvidenceDemo.java
 java ExecutorQueueEvidenceDemo
 ```
 
-**Stdout thực tế trên OpenJDK 24:**
+**Actual stdout on OpenJDK 24:**
 
 ```text
 activeWorkers=2
@@ -421,187 +421,187 @@ completedTasks=6
 remainingQueue=0
 ```
 
-Hai workers chờ `release` trong khi bốn tasks xếp hàng; `finally` gọi `release.countDown()`, shutdown và awaitTermination, bảo đảm demo không giữ các threads vô hạn trong điều kiện bình thường.
+Two workers wait on `release` while four tasks queue up; `finally` calls `release.countDown()`, `shutdown`, and `awaitTermination`, ensuring the demo never leaves threads hanging under normal execution.
 
-**Giới hạn:** `getActiveCount`/`queue.size` là snapshots/ước lượng trong concurrent runtime. Demo dùng latch để tạo trạng thái kiểm soát. Trong production, cần trend nhiều mẫu; unbounded `LinkedBlockingQueue` trong ví dụ không phải cấu hình khuyến nghị — phải chọn capacity, backpressure và rejection policy phù hợp.
+**Limitations:** `getActiveCount`/`queue.size` are snapshots/estimates in a concurrent runtime. The demo uses latches for deterministic state. In production, inspect trends across multiple samples; an unbounded `LinkedBlockingQueue` as used here is not a recommended default—choose bounded capacity, backpressure, and rejection policies deliberately.
 
-**Hai demo không phải cùng một thí nghiệm:** demo 1 synthetic latency/GC/DB metrics; demo 2 là queue thực, không đo request latency. Để xác nhận nguyên nhân trong production, **phải instrument queue wait thực tế trên cùng requests** rồi đối chiếu traces, logs, JFR, OS và downstream.
+**The two demos are not the same experiment:** Demo 1 uses synthetic latency/GC/DB metrics; Demo 2 tests a real queue without timing request latency. To confirm root cause in production, **instrument actual queue wait on the same requests** and correlate traces, logs, JFR, OS, and downstream telemetry.
 
-## 12. Bảng giả thuyết cạnh tranh
+## 12. Competing Hypotheses Matrix
 
-| Giả thuyết | Dấu hiệu ủng hộ | Phản chứng hoặc thiếu sót cần xem | Phép thử tiếp |
+| Hypothesis | Supporting Signals | Counter-Evidence or Gaps to Check | Next Test |
 | --- | --- | --- | --- |
-| **Executor queueing** | Enqueue-to-start p95 tăng, pool active max, queue depth tăng | Queue wait bình thường, workers idle | Per-task timing, worker stacks, canary/backpressure theo capacity |
-| **DB query chậm** | Query execution time tăng, DB locks/slow query stats tăng | Query time giữ nguyên cùng workload | DB query plan, lock waits, tracing tới query thực |
-| **DB connection pool cạn** | Connection acquire wait cao, pool max active, waiting threads | Acquire time ổn định | Tách acquire vs execute, kiểm tra idle/active/leak |
-| **GC pauses trực tiếp** | Slow requests overlap long GC pauses và safepoints | Pauses nhỏ, không overlap với tail | JFR+GC logs trên cùng pod/time |
-| **CPU starvation/throttling** | cgroup throttled time, runnable backlog, CPU quota hết | CPU còn headroom và tasks blocked vì I/O | OS/container CPU samples, profiles |
-| **Lock contention** | `jdk.JavaMonitorEnter`/thread dumps cùng monitor, lock wait cao | Threads tiến triển và wait không tăng | Rút critical section trong canary |
-| **Remote/network** | SocketRead dài, 429/5xx, retry, RTT tăng | Remote latency/requests đều ổn định | Trace downstream, check network errors |
-| **Deployment/config** | Chỉ version mới chậm sau deploy | Old/new chậm giống nhau cùng tải | Canary/control, rollback, diff flags/config |
+| **Executor queueing** | Enqueue-to-start p95 up, pool active at max, queue depth up | Queue wait normal, workers idle | Per-task timing, worker stacks, capacity-aligned canary/backpressure |
+| **Slow DB query** | Query execution time up, DB locks/slow-query stats up | Query time flat at equal workload | DB query plans, lock waits, trace down to specific query |
+| **DB connection pool exhaustion** | Connection acquire wait high, pool max active, waiting threads | Acquire time steady | Separate acquire vs. execute; inspect idle/active/leaks |
+| **Direct GC pauses** | Slow requests overlap long GC pauses and safepoints | Small pauses, no overlap with tail | JFR + GC logs on the same pod and time window |
+| **CPU starvation/throttling** | cgroup throttled time, runnable backlog, CPU quota exhausted | CPU headroom remains and tasks blocked on I/O | OS/container CPU samples, profiles |
+| **Lock contention** | `jdk.JavaMonitorEnter`/thread dumps on same monitor, high lock wait | Threads progressing and wait not rising | Shrink critical section in a canary |
+| **Remote/network** | Long `SocketRead`, 429/5xx, retries, RTT up | Remote latency/requests steady | Trace downstream, inspect network errors |
+| **Deployment/config** | Only new version slow post-deploy | Old and new equally slow under same load | Canary/control comparison, rollback, diff flags/config |
 
-**Phải hỏi dữ liệu đang đo chính xác gì.** `DB p95 không tăng` không bác bỏ việc **connection pool** chờ nếu DB p95 chỉ đo SQL execution. `CPU=95%` không chứng minh CPU của application work là bottleneck nếu phần lớn là GC threads hay container bị throttled.
+**Always ask what the metric actually measures.** "DB p95 did not rise" does not rule out **connection pool** waiting if DB p95 measures only SQL execution. "CPU=95%" does not prove application work is CPU-bound if most CPU is GC threads or the container is throttled.
 
-## 13. Quy trình điều tra từ nhiều nguồn, 8 bước
+## 13. 8-Step Multi-Source Investigation Workflow
 
-### Bước 1. Xác định hiện tượng và phạm vi
+### Step 1. Define the Symptom and Scope
 
-Ghi endpoint, affected pods, khoảng thời gian, SLO, request volume, p95/p99, errors/timeouts, version/JDK/OS. So sánh cả requests thành công và thất bại; không bỏ timeouts.
+Record endpoint, affected pods, time window, SLO, request volume, p95/p99, errors/timeouts, and version/JDK/OS. Compare both successful and failed requests; never drop timeouts.
 
-### Bước 2. Xác lập baseline hợp lệ
+### Step 2. Establish a Valid Baseline
 
-So sánh **cùng route/traffic mix/concurrency/size**, chưa có hay đã có canary, caches warm, DB load tương đương. Nếu traffic thay đổi mạnh, tách nhóm để tránh confounding.
+Compare **the same route, traffic mix, concurrency, and payload size**, pre- vs. post-canary, with warm caches and comparable DB load. If traffic shifted sharply, segment cohorts to avoid confounding.
 
-### Bước 3. Quan sát RED/USE và thay đổi
+### Step 3. Inspect RED/USE and Changes
 
-Nhìn throughput, error rates, histogram latency; queue/pool depth, CPU quota/RSS, GC, DB waits, downstream retries. Overlay thời điểm deploy, scale, restart, JDK patch, feature flag và remote incidents.
+Inspect throughput, error rates, latency histograms; queue/pool depth, CPU quota/RSS, GC, DB waits, downstream retries. Overlay deploy, scale, restart, JDK patch, feature flag, and remote incident timestamps.
 
-### Bước 4. Truy ngược một số slow traces và fast controls
+### Step 4. Trace Specific Slow Requests and Fast Controls
 
-Dùng traceId/requestId để nối logs, spans và counters; xem critical path, enqueued-to-start, connection acquire, query execution, retry, timeout. Kiểm tra sampling và missing spans; không lấy một outlier làm đại diện toàn bộ.
+Use `traceId`/`requestId` to join logs, spans, and counters; check critical path, enqueue-to-start, connection acquire, query execution, retries, and timeouts. Check sampling and missing spans; never generalize from a single outlier.
 
-### Bước 5. Thu JVM/OS evidence liên quan
+### Step 5. Collect Relevant JVM/OS Evidence
 
-Nghi GC → JFR GC + GC/safepoint logs + heap/allocation + CPU. Nghi locks → thread dumps ở nhiều mốc + monitor JFR events. Nghi CPU → execution sampling + per-thread/container CPU. Nghi network → socket JFR/remote traces + RTT/errors. Thu ở mức overhead chấp nhận được.
+Suspect GC → JFR GC + GC/safepoint logs + heap/allocation + CPU. Suspect locks → spaced thread dumps + monitor JFR events. Suspect CPU → execution sampling + per-thread/container CPU. Suspect network → socket JFR + remote traces + RTT/errors. Collect within acceptable overhead budgets.
 
-### Bước 6. Viết ít nhất hai giả thuyết **có thể bác bỏ**
+### Step 6. Formulate at Least Two **Falsifiable** Hypotheses
 
-Ví dụ:
+Example:
 
 ```text
-H1 - Queueing gây phần lớn tail:
-  + queue p95, active/max và traces enqueue->start đều tăng
-  ? worker bận làm gì: CPU, DB pool, lock hay remote?
-  Test: tách worker execution, DB acquire, network timing
+H1 - Queueing causes most of the tail:
+  + queue p95, active/max, and enqueue->start traces all rose
+  ? what are workers busy doing: CPU, DB pool, lock, or remote?
+  Test: split worker execution, DB acquire, and network timings
 
-H2 - DB engine chậm:
-  + có slow query logs gần đó
-  - query execution p95 cùng endpoint/tenant vẫn ổn định
-  ? slow queries có liên quan trace IDs bị ảnh hưởng?
-  Test: nối DB logs với traces và đối chiếu execution/locks
+H2 - DB engine slowed down:
+  + slow query logs appeared nearby
+  - query execution p95 for the same endpoint/tenant stayed flat
+  ? do those slow queries match the affected trace IDs?
+  Test: join DB logs with traces and compare execution/locks
 
-H3 - GC pause làm chậm:
-  - GC pause p99 ổn định và không overlap các slow requests
-  ? JFR sample/clock skew có đầy đủ?
-  Test: đồng bộ timestamps theo pod, GC logs và JFR
+H3 - GC pauses caused the slowdown:
+  - GC pause p99 is steady and does not overlap slow requests
+  ? are JFR samples/clock skew aligned properly?
+  Test: align pod timestamps, GC logs, and JFR
 ```
 
-Đây là **mẫu phân tích**, không phải chứng cứ thật. Ghi rõ tín hiệu thiếu và confidence; không gọi một giả thuyết thành fact.
+This is **an analytical template**, not real evidence. Note missing signals and confidence levels; never state a hypothesis as fact.
 
-### Bước 7. Thử nghiệm can thiệp được kiểm soát
+### Step 7. Run a Controlled Intervention Experiment
 
-Trong canary hoặc staging, thay **một biến quan trọng**, giữ workload, JDK, heap, CPU quota gần tương đương. Khi nghi executor, thay bounded queue/backpressure/worker concurrency **sau khi hiểu downstream capacity**. So sánh p95 queue wait, throughput, 5xx, DB load và CPU, không chỉ latency. Nếu bottleneck chuyển sang DB, không coi đó là thành công.
+In canary or staging, vary **one primary variable** while keeping workload, JDK, heap, and CPU quota equivalent. When suspecting the executor, adjust bounded queue/backpressure/worker concurrency **only after understanding downstream capacity**. Compare queue wait p95, throughput, 5xx, DB load, and CPU—not latency alone. If the bottleneck merely shifts into the DB, that is not a fix.
 
-### Bước 8. Xác minh lại và viết RCA có giới hạn
+### Step 8. Re-Verify and Write a Bounded RCA
 
-RCA cần ghi: triệu chứng, bằng chứng từ ít nhất các lớp thích hợp, alternative hypotheses, control/intervention, before/after, rủi ro/trade-off, rollback và phần còn chưa biết. **Nếu chưa làm thử nghiệm, ghi “khả năng cao/đang nghi ngờ”** thay vì “confirmed root cause”.
+An RCA should state: symptom, evidence across the relevant layers, competing hypotheses, control/intervention, before/after results, risks/trade-offs, rollback plan, and remaining unknowns. **Without an intervention test, write "likely / suspected"** rather than "confirmed root cause".
 
-## 14. Các trường hợp dễ kết luận nhầm
+## 14. Classic Misconceptions
 
-### A. Heap tăng cùng latency
+### A. Heap Rises Alongside Latency
 
-Queue backlog giữ request objects làm heap tăng trong khi requests chờ lâu. **Heap và latency là hai hậu quả**, không nhất thiết GC là nguyên nhân. Kiểm tra root owners, queue age, GC pauses, traces và CPU/heap limits trước khi tăng `-Xmx`.
+Queue backlogs hold request objects in memory while requests wait longer. **Heap and latency are both consequences**, without GC necessarily being the cause. Check root owners, queue age, GC pauses, traces, and CPU/heap limits before bumping `-Xmx`.
 
-### B. DB client span chậm
+### B. Slow DB Client Span
 
-`DB span=200ms` có thể gồm 188 ms chờ lấy connection và 12 ms SQL thực thi. Đọc pool acquire wait, active/idle connections, DB server query time, lock waits; **không tối ưu SQL bừa bãi** hoặc tăng pool vượt DB capacity.
+`DB span=200ms` can consist of 188 ms waiting for a connection and 12 ms executing SQL. Inspect pool acquire wait, active/idle connections, DB server query time, and lock waits; **do not blindly tune SQL** or expand the pool past DB capacity.
 
-### C. Thread dump có nhiều `WAITING`
+### C. Many `WAITING` Threads in a Thread Dump
 
-Nhiều workers chờ `BlockingQueue.take()` có thể là **idle đúng thiết kế**. Chỉ nghi deadlock/lock contention sau khi xem monitor owners, các dump tiếp theo, JFR lock events và progress. `RUNNABLE` cũng có thể bao gồm native I/O; không tự đồng nhất với CPU-bound.
+Workers waiting on `BlockingQueue.take()` can be **normal idle pool behavior**. Suspect deadlocks/lock contention only after checking monitor owners, consecutive dumps, JFR lock events, and forward progress. `RUNNABLE` can also mean native I/O rather than CPU-bound execution.
 
-### D. CPU cao và latency cao
+### D. High CPU and High Latency
 
-Container chỉ có quota 1 vCPU có thể bị throttled dù host còn nhiều CPU. Concurrent GC cũng dùng CPU. Cần phân biệt CPU quota/throttling, per-thread CPU, GC activity và blocked time trước khi tối ưu một method xuất hiện trong sample.
+A container with a 1 vCPU quota can be throttled even while the host has idle CPU. Concurrent GC also consumes CPU. Separate CPU quota/throttling, per-thread CPU, GC activity, and blocked time before optimizing whichever method appeared in a sample.
 
-### E. Tương quan với deploy
+### E. Correlation with a Deploy
 
-Thời điểm sự cố sau deploy là hướng điều tra mạnh, nhưng cũng có thể trùng traffic surge hoặc downstream outage. Cần control pods/rollback có kiểm soát và cùng workload; đổi cả JDK, pool size và feature flag cùng lúc không xác định được biến nào giải thích kết quả.
+Timing right after a deploy is a strong lead, yet can coincide with a traffic surge or downstream outage. Use control pods or controlled rollbacks under matched workloads; changing JDK, pool size, and feature flags simultaneously makes it impossible to isolate which variable drove the change.
 
-## 15. Sai lầm phổ biến
+## 15. Common Pitfalls
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Thấy GC và HTTP p99 tăng cùng lúc rồi quy lỗi GC | Cùng tăng do traffic spike | Đối chiếu GC pause overlap với slow traces/queue/CPU |
-| Lấy trung bình p95 giữa pods | Percentiles không cộng/average trực tiếp | Gộp histogram/raw observations đúng |
-| Chỉ đo latency requests thành công | Bỏ timeouts làm metric “đẹp giả” | Theo dõi error, timeout, rejection và volume |
-| DB client span dài = SQL query dài | Có connection acquisition, retry, network | Tách từng giai đoạn |
-| Một thread dump `WAITING` nghĩa deadlock | Idle thread wait là bình thường | Nhiều snapshots, lock owners, progress |
-| Không thấy JFR event nghĩa không xảy ra | Sampling, threshold, event disabled | Kiểm tra JFR settings và time window |
-| CPU 100% nghĩa method X tốn CPU | Có cgroup throttling/GC/native | Kết hợp OS CPU, profiles và JFR |
-| Queue tăng nên tăng gấp 10 worker | Có thể đẩy nghẽn xuống DB | Phân tích worker tasks, capacity, backpressure |
-| Dùng `System.currentTimeMillis` để đo latency ngắn | Wall clock có thể thay đổi | Dùng `System.nanoTime` cho duration |
-| Ghép logs chỉ theo timestamp | Clock skew/concurrency tạo nhầm | Dùng traceId/requestId + host/time context |
-| Chỉ dùng p99.9 từ 20 requests | Thiếu mẫu, sai độ tin cậy | Tăng observation count và ghi phương pháp |
-| Bật mọi JFR event/profiling nặng | Instrumentation thay đổi workload | Thu có mục tiêu, đo overhead |
-| Gắn raw user IDs vào metric labels | Cardinality/PII tăng | Labels hữu hạn; trace/log có kiểm soát |
-| Canary đổi nhiều flags cùng lúc | Không tách được biến | Thử từng biến/thiết kế experiment có control |
-| Gọi dữ liệu synthetic là production | Mất khả năng kiểm chứng | Ghi rõ fixture và nguồn |
-| Chỉ tối ưu response p95 mà bỏ lỗi/throughput | “Nhanh” nhờ từ chối requests | So sánh error rate, successful throughput, CPU/RSS |
+| Seeing GC and HTTP p99 rise together and blaming GC | Both can be driven by a traffic spike | Align GC pause intervals against slow traces/queues/CPU |
+| Averaging p95 across pods | Percentiles cannot be added/averaged linearly | Aggregate histograms or raw observations properly |
+| Measuring only successful request latency | Drops timeouts, creating artificially rosy metrics | Track errors, timeouts, rejections, and volume together |
+| Long DB client span = slow SQL query | Includes connection acquisition, retries, network | Break down each sub-phase |
+| One thread dump showing `WAITING` = deadlock | Idle pool waiting is normal | Multiple snapshots, lock owners, forward progress |
+| No JFR event seen = never happened | Sampling, thresholds, disabled events | Inspect JFR settings and time windows |
+| 100% CPU = method X is burning CPU | Could be cgroup throttling, GC, or native | Combine OS CPU, profiles, and JFR |
+| Queue grows so multiply workers by 10× | Can push saturation straight onto the DB | Analyze worker tasks, capacity, and backpressure |
+| Using `System.currentTimeMillis` for short latencies | Wall clock can jump | Use `System.nanoTime` for elapsed durations |
+| Joining logs solely by timestamp | Clock skew/concurrency causes mismatches | Use `traceId`/`requestId` + host/time context |
+| Reporting p99.9 from 20 requests | Insufficient sample size, unreliable | Increase sample count and document method |
+| Enabling every heavy JFR event/profiler | Instrumentation perturbs the workload | Collect targeted events and measure overhead |
+| Putting raw user IDs in metric labels | Cardinality explosion and PII risk | Bounded labels; keep IDs in controlled traces/logs |
+| Canary changes multiple flags at once | Cannot isolate variables | Change one variable / run controlled experiments |
+| Calling synthetic data production evidence | Loses verifiability | Label fixtures and data sources clearly |
+| Optimizing p95 while ignoring errors/throughput | "Faster" by rejecting requests | Compare error rate, goodput, and CPU/RSS |
 
-## 16. Checklist trước khi chốt nguyên nhân
+## 16. Pre-Conclusion Checklist
 
 ```text
-[ ] Triệu chứng, impacted users, route và SLO có định nghĩa đo được
-[ ] Baseline cùng workload, version/region/pod được phân nhóm
-[ ] Có sample counts, success/error/timeout và traffic volume
-[ ] Metrics/traces/logs ghép UTC + traceId/requestId chính xác
-[ ] Hiểu histogram aggregation, sampling và dropped telemetry
-[ ] So request critical path với queue, DB acquire và query durations
-[ ] JFR/GC/thread dump có đúng pod, time window và event settings
-[ ] OS/container CPU quota, throttling, RSS/network được kiểm khi cần
-[ ] Đã đặt ít nhất hai hypotheses, có tín hiệu phản chứng
-[ ] Đã thử thay đổi có kiểm soát hoặc ghi lý do chưa thể thử
-[ ] Đo lại p95/p99, errors, throughput, CPU, memory, downstream load
-[ ] Không dùng synthetic data hoặc một snapshot làm bằng chứng đủ
-[ ] Báo cáo phân biệt CONFIRMED / LIKELY / UNKNOWN
-[ ] Có quyền truy cập phù hợp, redaction, retention và rollback plan
+[ ] Symptom, impacted users, route, and SLO have measurable definitions
+[ ] Baseline matched on workload, version/region/pod cohorts
+[ ] Sample counts, success/error/timeout counts, and traffic volume captured
+[ ] Metrics/traces/logs aligned via UTC + exact traceId/requestId
+[ ] Histogram aggregation, sampling, and dropped telemetry accounted for
+[ ] Request critical path compared with queue, DB acquire, and query durations
+[ ] JFR/GC/thread dumps come from the right pod, window, and event settings
+[ ] OS/container CPU quotas, throttling, RSS/network checked where relevant
+[ ] At least two hypotheses formed, with falsifying signals defined
+[ ] Controlled intervention run, or reasons why not documented
+[ ] Re-measured p95/p99, errors, throughput, CPU, memory, downstream load
+[ ] Neither synthetic data nor a single snapshot used as sole proof
+[ ] Report distinguishes CONFIRMED / LIKELY / UNKNOWN
+[ ] Access controls, redaction, retention, and rollback plan in place
 ```
 
-**Kết quả “done”** là một kết luận có căn cứ, có thể lặp lại trong điều kiện tương đương, không tạo regressions mới và mô tả những điều còn chưa biết. **Không có một biểu đồ, một dòng log hoặc một thread dump nào tự nó đủ để khẳng định nguyên nhân gốc**.
+**"Done"** means an evidence-backed conclusion repeatable under equivalent conditions, causing no new regressions and stating remaining unknowns. **No single chart, single log line, or single thread dump can prove root cause on its own.**
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1:** HTTP p99 tăng cùng heap used. Đã chứng minh GC gây chậm chưa?
+**Question 1:** HTTP p99 rose alongside heap used. Does that prove GC caused the slowdown?
 
-**Đáp án:** Chưa. Cần GC pause overlap, traces, queue depth, CPU/OS metrics và workload context. Cả hai có thể cùng là hậu quả của backlog.
+**Answer:** No. You need GC pause overlap, traces, queue depth, CPU/OS metrics, and workload context. Both could be effects of a backlog.
 
-**Câu 2:** Tại sao không cộng p95 queue + p95 DB rồi suy thành p95 request?
+**Question 2:** Why not add queue p95 + DB p95 to estimate total request p95?
 
-**Đáp án:** Percentiles ở các vị trí samples khác nhau và spans có thể overlap. Phải xem per-request durations hoặc histogram aggregation đúng.
+**Answer:** Percentiles come from different sample ranks and spans can overlap. Inspect per-request durations or proper histogram aggregation.
 
-**Câu 3:** Nếu DB query duration không đổi nhưng DB client span tăng, nên đo thêm gì?
+**Question 3:** If DB query duration stayed flat while the DB client span grew, what else should be measured?
 
-**Đáp án:** DB pool acquisition wait, retries, connection/transaction wait, network và remote service behavior.
+**Answer:** DB pool acquisition wait, retries, connection/transaction wait, network, and remote service behavior.
 
-**Câu 4:** Không thấy `jdk.JavaMonitorEnter` trong JFR có chứng minh không có monitor contention không?
+**Question 4:** Does the absence of `jdk.JavaMonitorEnter` in JFR prove there is no monitor contention?
 
-**Đáp án:** Không. Event có thể chưa bật, dưới threshold, recording thiếu thời gian hoặc sampling không bắt được.
+**Answer:** No. The event may be disabled, below threshold, outside the recording window, or missed by sampling.
 
-**Câu 5:** Tại sao `pool.getActiveCount()==maxPoolSize` chưa đủ kết luận pool bottleneck?
+**Question 5:** Why is `pool.getActiveCount()==maxPoolSize` insufficient to conclude a pool bottleneck?
 
-**Đáp án:** Nó là snapshot; nếu queue wait thấp và throughput đủ, pool bận có thể bình thường. Cần trend, queue wait, worker stacks và downstream capacity.
+**Answer:** It is a snapshot; if queue wait is low and throughput meets demand, a busy pool can be healthy. Inspect trends, queue wait, worker stacks, and downstream capacity.
 
-**Câu 6:** Vì sao không dùng `System.currentTimeMillis` để đo thời gian thao tác trong JVM?
+**Question 6:** Why not use `System.currentTimeMillis` to time operations inside the JVM?
 
-**Đáp án:** Wall-clock có thể chỉnh; `System.nanoTime` thích hợp để lấy hiệu thời gian tương đối trong cùng JVM.
+**Answer:** Wall-clock time can be adjusted; `System.nanoTime` is suited for relative elapsed durations within the same JVM.
 
-**Câu 7:** Tại sao p99.9 từ 30 requests là con số thiếu sức thuyết phục?
+**Question 7:** Why is a p99.9 from 30 requests unconvincing?
 
-**Đáp án:** Số mẫu quá ít để đặc trưng tail cực hiếm. Cần đủ request volume và định nghĩa percentile/aggregation.
+**Answer:** Too few samples to characterize extreme tails. Gather adequate request volume and state percentile/aggregation methods.
 
-**Câu 8:** Canaries cùng lúc đổi JDK, executor size và cache TTL rồi latency giảm. Đã biết thành phần nào sửa lỗi chưa?
+**Question 8:** Canaries changed JDK, executor size, and cache TTL simultaneously and latency dropped. Do we know which change fixed it?
 
-**Đáp án:** Chưa; thay quá nhiều biến. Cần experiment với control hoặc tách các biến để tìm tác động riêng.
+**Answer:** No; too many variables changed at once. Run controlled experiments or isolate variables to measure individual effects.
 
-**Câu 9:** Nếu p95 giảm nhưng 5xx tăng, đã tối ưu thành công chưa?
+**Question 9:** If p95 dropped while 5xx rose, was the optimization a success?
 
-**Đáp án:** Không mặc nhiên. Có thể hệ thống từ chối các request chậm; phải xem errors/timeouts/successful throughput và SLO tổng thể.
+**Answer:** Not automatically. The system may simply be failing slow requests early; inspect errors/timeouts/successful throughput and overall SLOs.
 
-**Câu 10:** Khi chưa có phép thử phản chứng, nên viết RCA thế nào?
+**Question 10:** When no falsification test has been run yet, how should the RCA be phrased?
 
-**Đáp án:** Ghi **giả thuyết**, mức tin cậy, nguồn bằng chứng, những điều chưa biết và thử nghiệm tiếp theo; không gọi là nguyên nhân đã được xác nhận.
+**Answer:** Record it as a **hypothesis**, stating confidence level, evidence sources, unknowns, and next tests—never as a confirmed root cause.
 
-**Ghi nhớ:** Trong **kiểm thử và tối ưu Java 11+**, hãy đi theo chuỗi **triệu chứng → nhiều nguồn bằng chứng → giả thuyết cạnh tranh → phép thử có thể bác bỏ → kết luận được xác minh**. Metrics cho thấy xu hướng và phân phối; traces cho đường đi request; logs cho lỗi và bối cảnh; JFR, GC logs, thread dumps cho JVM; OS/container, DB và network telemetry cho điều kiện bên ngoài. So sánh đúng time window, workload, instance và IDs; phân biệt **tương quan** với **nguyên nhân**, đặc biệt trước khi chỉnh GC, tăng thread count hay thay đổi database.
+**Remember:** In **Java 11+ testing and optimization**, follow the chain **symptoms → multiple sources of evidence → competing hypotheses → falsifiable experiments → verified conclusion**. Metrics show trends and distributions; traces show request paths; logs show errors and context; JFR, GC logs, and thread dumps illuminate the JVM; OS/container, DB, and network telemetry reveal external conditions. Align time windows, workloads, instances, and IDs; distinguish **correlation** from **causation**, especially before tuning GC, increasing thread counts, or changing databases.
 
-**Tài liệu chính thức còn áp dụng:** [Oracle Java SE 11 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshoot-performance-issues-using-jfr.html); [Oracle Java SE 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html); [Oracle Java SE 11 — Unified Logging / java](https://docs.oracle.com/en/java/javase/11/tools/java.html); [Oracle Java SE 11 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html); [Oracle Java SE 11 — ThreadMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ThreadMXBean.html); [Oracle Java SE 11 — System.nanoTime](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/System.html#nanoTime()); [OpenTelemetry Java — Instrumentation and Context Propagation](https://opentelemetry.io/docs/languages/java/instrumentation/); [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/); [OpenTelemetry — Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/).
+**Official, currently applicable references:** [Oracle Java SE 11 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshoot-performance-issues-using-jfr.html); [Oracle Java SE 11 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html); [Oracle Java SE 11 — Unified Logging / java](https://docs.oracle.com/en/java/javase/11/tools/java.html); [Oracle Java SE 11 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html); [Oracle Java SE 11 — ThreadMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/ThreadMXBean.html); [Oracle Java SE 11 — System.nanoTime](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/System.html#nanoTime()); [OpenTelemetry Java — Instrumentation and Context Propagation](https://opentelemetry.io/docs/languages/java/instrumentation/); [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/); [OpenTelemetry — Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/).

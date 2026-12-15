@@ -1,31 +1,31 @@
-# So sánh mảng số nguyên không dấu bằng Arrays.compareUnsigned
+# Comparing Unsigned Integer Arrays with Arrays.compareUnsigned
 
-## Mục tiêu
+## Objectives
 
-Java 9 bổ sung các phương thức `Arrays.compareUnsigned(...)` để so sánh hai mảng số nguyên theo thứ tự từ điển, trong đó mỗi phần tử được diễn giải như một giá trị **không dấu (unsigned)**.
+Java 9 added the `Arrays.compareUnsigned(...)` methods to compare two integer arrays in lexicographical order, where each element is interpreted as an **unsigned** value.
 
-API này hữu ích khi xử lý byte của giao thức mạng, dữ liệu nhị phân, khóa dạng byte, bộ đếm hoặc các giá trị được lưu dưới dạng bit nhưng cần so sánh theo miền không dấu. Nó giúp tránh việc tự chuyển từng phần tử sang kiểu rộng hơn rồi viết vòng lặp so sánh.
+This API is useful when handling network protocol bytes, binary data, byte keys, counters, or values stored as bit patterns that need to be compared in an unsigned range. It avoids manually converting each element to a wider type and writing a comparison loop.
 
-Cần nhớ hai điều: phương thức so sánh từng phần tử theo thứ tự từ điển, không coi toàn bộ mảng là một số nguyên duy nhất; và nó không thay đổi kiểu dữ liệu hay bit bên trong mảng.
+Keep two things in mind: the method compares element by element in lexicographical order rather than treating the entire array as a single integer, and it does not modify the data types or bits inside the arrays.
 
-## 1. Signed và unsigned trong Java
+## 1. Signed and Unsigned in Java
 
-Các kiểu số nguyên primitive `byte`, `short`, `int` và `long` được Java diễn giải theo dạng có dấu khi dùng các phép so sánh thông thường.
+The primitive integer types `byte`, `short`, `int`, and `long` are interpreted by Java as signed when using standard comparison operations.
 
-| Kiểu | Miền có dấu | Miền không dấu tương ứng |
+| Type | Signed range | Corresponding unsigned range |
 |---|---:|---:|
-| `byte` | -128 đến 127 | 0 đến 255 |
-| `short` | -32.768 đến 32.767 | 0 đến 65.535 |
-| `int` | -2³¹ đến 2³¹ - 1 | 0 đến 2³² - 1 |
-| `long` | -2⁶³ đến 2⁶³ - 1 | 0 đến 2⁶⁴ - 1 |
+| `byte` | -128 to 127 | 0 to 255 |
+| `short` | -32,768 to 32,767 | 0 to 65,535 |
+| `int` | -2³¹ to 2³¹ - 1 | 0 to 2³² - 1 |
+| `long` | -2⁶³ to 2⁶³ - 1 | 0 to 2⁶⁴ - 1 |
 
-Java không có kiểu primitive `uint` hoặc `ulong`. Các phương thức unsigned diễn giải cùng một mẫu bit theo miền không dấu mà không cần thay đổi cách lưu trữ.
+Java has no `uint` or `ulong` primitive types. The unsigned methods interpret the same bit pattern in an unsigned range without changing how the data is stored.
 
-Ví dụ, một byte có mẫu bit `11111111` được biểu diễn là `-1` khi đọc theo kiểu `byte`, nhưng giá trị không dấu tương ứng là `255`. Tương tự, mẫu bit toàn số 1 của một `int` có giá trị có dấu là `-1`, còn cách diễn giải không dấu là `4294967295`.
+For example, a byte with bit pattern `11111111` represents `-1` when read as a `byte`, whereas its corresponding unsigned value is `255`. Similarly, an all-1s bit pattern for an `int` has a signed value of `-1`, while its unsigned interpretation is `4294967295`.
 
-## 2. Arrays.compareUnsigned là gì?
+## 2. What Is Arrays.compareUnsigned?
 
-Lớp `java.util.Arrays` cung cấp các overload để so sánh hai mảng:
+The `java.util.Arrays` class provides overloads to compare two arrays:
 
 ~~~java
 Arrays.compareUnsigned(byte[] a, byte[] b)
@@ -34,19 +34,19 @@ Arrays.compareUnsigned(int[] a, int[] b)
 Arrays.compareUnsigned(long[] a, long[] b)
 ~~~
 
-Các overload này có từ Java 9. Chúng so sánh các phần tử theo thứ tự từ điển (lexicographical order), giống cách so sánh chuỗi ký tự nhưng dùng giá trị số không dấu của từng phần tử.
+These overloads were introduced in Java 9. They compare elements in lexicographical order, similar to string comparison, but using the unsigned numeric value of each element.
 
-Quy tắc so sánh:
+Comparison rules:
 
-1. So sánh phần tử thứ nhất của hai mảng theo unsigned.
-2. Nếu hai phần tử bằng nhau, tiếp tục so sánh phần tử kế tiếp.
-3. Phần tử khác nhau đầu tiên quyết định kết quả.
-4. Nếu toàn bộ phần tử trong phần chung đều bằng nhau, mảng ngắn hơn được xem là nhỏ hơn.
-5. Nếu hai mảng có cùng độ dài và mọi phần tử đều bằng nhau, kết quả bằng 0.
+1. Compare the first element of both arrays as unsigned values.
+2. If the two elements are equal, continue to the next element.
+3. The first differing element determines the result.
+4. If all elements in the common part are equal, the shorter array is considered less.
+5. If both arrays have the same length and all elements are equal, the result is 0.
 
-Giá trị trả về là một số nguyên âm, bằng 0 hoặc dương tương ứng với mảng thứ nhất nhỏ hơn, bằng hoặc lớn hơn mảng thứ hai. Chỉ nên dựa vào dấu của kết quả; không phụ thuộc vào độ lớn chính xác của số được trả về.
+The return value is a negative integer, 0, or a positive integer indicating that the first array is less than, equal to, or greater than the second array. Rely only on the sign of the result; do not depend on the exact magnitude of the returned number.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] first = {(byte) 0xFF};
@@ -55,13 +55,13 @@ byte[] second = {0x01};
 int result = Arrays.compareUnsigned(first, second);
 ~~~
 
-Theo cách diễn giải không dấu, phần tử đầu tiên là 255 và phần tử thứ hai là 1. Vì vậy kết quả dương, dù giá trị `byte` đầu tiên khi in theo kiểu có dấu là `-1`.
+Under unsigned interpretation, the first element is 255 and the second element is 1. Therefore, the result is positive even though the first `byte` value prints as `-1` when viewed as signed.
 
-## 3. So sánh từng loại mảng
+## 3. Comparing Each Array Type
 
 ### byte[]
 
-Đây là trường hợp thường gặp khi xử lý dữ liệu nhị phân. `byte` là kiểu có dấu, vì vậy byte có bit cao nhất bằng 1 thường có giá trị âm nếu in trực tiếp. `compareUnsigned` diễn giải byte trong miền 0 đến 255.
+This is a common case when processing binary data. `byte` is a signed type, so a byte with its highest bit set to 1 typically has a negative value when printed directly. `compareUnsigned` interprets bytes in the range 0 to 255.
 
 ~~~java
 byte[] a = {(byte) 0x80};
@@ -71,18 +71,18 @@ System.out.println(Integer.signum(Arrays.compare(a, b)));
 System.out.println(Integer.signum(Arrays.compareUnsigned(a, b)));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -1
 1
 ~~~
 
-Theo signed, -128 nhỏ hơn 127. Theo unsigned, 128 lớn hơn 127.
+As signed values, -128 is less than 127. As unsigned values, 128 is greater than 127.
 
 ### short[]
 
-Với `short[]`, mỗi phần tử được diễn giải trong miền 0 đến 65.535:
+For `short[]`, each element is interpreted in the range 0 to 65,535:
 
 ~~~java
 short[] a = {(short) 0xFFFF};
@@ -91,11 +91,11 @@ short[] b = {1};
 int result = Arrays.compareUnsigned(a, b);
 ~~~
 
-Phần tử đầu tiên có giá trị signed là -1, nhưng giá trị unsigned là 65.535. Do đó mảng `a` lớn hơn mảng `b` theo unsigned.
+The first element has a signed value of -1, but an unsigned value of 65,535. Thus array `a` is greater than array `b` in unsigned order.
 
 ### int[]
 
-Với `int[]`, mỗi phần tử được diễn giải trong miền 0 đến 2³² - 1:
+For `int[]`, each element is interpreted in the range 0 to 2³² - 1:
 
 ~~~java
 int[] a = {0xFFFF_FFFF};
@@ -105,18 +105,18 @@ System.out.println(Integer.signum(Arrays.compare(a, b)));
 System.out.println(Integer.signum(Arrays.compareUnsigned(a, b)));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -1
 1
 ~~~
 
-Mẫu bit `0xFFFF_FFFF` có giá trị signed là -1 và unsigned là 4.294.967.295. Phương thức unsigned so sánh theo giá trị thứ hai.
+The bit pattern `0xFFFF_FFFF` has a signed value of -1 and an unsigned value of 4,294,967,295. The unsigned method compares using the latter value.
 
 ### long[]
 
-Với `long[]`, mỗi phần tử được diễn giải trong miền 0 đến 2⁶⁴ - 1. Một giá trị unsigned lớn hơn `Long.MAX_VALUE` vẫn được lưu bằng cùng 64 bit trong kiểu `long`, vì vậy khi hiển thị cần dùng `Long.toUnsignedString` nếu muốn thấy giá trị không dấu.
+For `long[]`, each element is interpreted in the range 0 to 2⁶⁴ - 1. An unsigned value greater than `Long.MAX_VALUE` is still stored using the same 64 bits in a `long`, so when displaying it, use `Long.toUnsignedString` if you want to see the unsigned value.
 
 ~~~java
 long[] a = {0xFFFF_FFFF_FFFF_FFFFL};
@@ -126,18 +126,18 @@ System.out.println(Long.toUnsignedString(a[0]));
 System.out.println(Integer.signum(Arrays.compareUnsigned(a, b)));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 18446744073709551615
 1
 ~~~
 
-## 4. So sánh từ điển và quy tắc độ dài
+## 4. Lexicographical Comparison and the Length Rule
 
-`Arrays.compareUnsigned` không so sánh tổng giá trị của tất cả phần tử. Nó so sánh tuần tự từ trái sang phải, phần tử khác nhau đầu tiên quyết định thứ tự.
+`Arrays.compareUnsigned` does not compare the sum of all elements. It compares sequentially from left to right, and the first differing element determines the order.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] a = {1, 9, 100};
@@ -146,15 +146,15 @@ int[] b = {1, 10, 0};
 System.out.println(Integer.signum(Arrays.compareUnsigned(a, b)));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -1
 ~~~
 
-Phần tử đầu tiên bằng nhau. Ở vị trí thứ hai, 9 nhỏ hơn 10, nên mảng `a` nhỏ hơn; phần tử thứ ba không còn ảnh hưởng.
+The first elements are equal. At the second position, 9 is less than 10, so array `a` is smaller; the third element has no effect.
 
-Nếu một mảng là tiền tố của mảng kia, mảng ngắn hơn nhỏ hơn:
+If one array is a prefix of the other, the shorter array is smaller:
 
 ~~~java
 int[] prefix = {1, 2};
@@ -164,23 +164,23 @@ System.out.println(Integer.signum(
         Arrays.compareUnsigned(prefix, longer)));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -1
 ~~~
 
-Quy tắc này cũng áp dụng cho các đoạn mảng khi dùng overload có chỉ số bắt đầu và kết thúc.
+This rule also applies to array slices when using overloads with start and end indices.
 
-### Khi nào thứ tự từ điển tương ứng với thứ tự số?
+### When Does Lexicographical Order Match Numeric Order?
 
-Với các byte biểu diễn một số nguyên không dấu theo thứ tự byte big-endian và có cùng độ dài, so sánh từ điển unsigned cho cùng thứ tự với so sánh giá trị số. Byte quan trọng nhất nằm trước nên phần tử khác nhau đầu tiên quyết định giá trị lớn nhỏ.
+For bytes representing an unsigned integer in big-endian byte order and of equal length, unsigned lexicographical comparison gives the same order as numeric comparison. Because the most significant byte comes first, the first differing element determines which numeric value is larger or smaller.
 
-Không nên mặc định điều đó cho mọi định dạng dữ liệu. Với biểu diễn little-endian, thứ tự byte khác nhau; với dữ liệu có quy tắc mã hóa riêng hoặc độ dài không cố định, cần kiểm tra định dạng trước khi dùng kết quả so sánh như thứ tự số học.
+Do not assume this holds for every data format. With little-endian representation, byte order differs; with custom encodings or variable-length data, check the format before using the comparison result as arithmetic order.
 
-## 5. So sánh toàn bộ mảng và so sánh một đoạn
+## 5. Comparing Whole Arrays vs. Comparing a Range
 
-Java 9 cũng cung cấp overload để so sánh hai đoạn mảng mà không cần tạo mảng con:
+Java 9 also provides overloads to compare two array slices without creating subarrays:
 
 ~~~java
 Arrays.compareUnsigned(
@@ -188,9 +188,9 @@ Arrays.compareUnsigned(
         b, bFromIndex, bToIndex)
 ~~~
 
-Các chỉ số dùng quy ước nửa mở: bắt đầu tại `fromIndex` và kết thúc ngay trước `toIndex`. Vì vậy số phần tử được so sánh là `toIndex - fromIndex`.
+The indices follow the half-open convention: starting at `fromIndex` and ending right before `toIndex`. Therefore, the number of elements compared is `toIndex - fromIndex`.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] left = {99, 0xFFFF_FFFF, 7, 99};
@@ -204,26 +204,26 @@ int result = Arrays.compareUnsigned(
 System.out.println(Integer.signum(result));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 1
 ~~~
 
-Chỉ hai đoạn `left[1..3)` và `right[1..3)` được so sánh. Phần tử đầu tiên của đoạn trái có mẫu bit `0xFFFF_FFFF`, tương ứng unsigned 4.294.967.295, lớn hơn 1 ở đoạn phải.
+Only the two slices `left[1..3)` and `right[1..3)` are compared. The first element of the left slice has bit pattern `0xFFFF_FFFF`, corresponding to unsigned 4,294,967,295, which is greater than 1 in the right slice.
 
-Các overload theo đoạn cũng có cho `byte[]`, `short[]` và `long[]`.
+Range overloads are also available for `byte[]`, `short[]`, and `long[]`.
 
-Khi chỉ cần so sánh một vùng dữ liệu, overload theo đoạn giúp tránh tạo bản sao bằng `Arrays.copyOfRange`. Dữ liệu gốc không bị thay đổi.
+When you only need to compare a region of data, range overloads avoid creating copies with `Arrays.copyOfRange`. The original data is not modified.
 
-## 6. Phân biệt Arrays.compare và Arrays.compareUnsigned
+## 6. Difference Between Arrays.compare and Arrays.compareUnsigned
 
-Hai API đều so sánh mảng theo thứ tự từ điển, nhưng khác cách diễn giải từng phần tử:
+Both APIs compare arrays in lexicographical order, but they differ in how each element is interpreted:
 
-- `Arrays.compare(...)` so sánh theo giá trị có dấu thông thường của kiểu primitive.
-- `Arrays.compareUnsigned(...)` so sánh theo giá trị không dấu của các kiểu số nguyên được hỗ trợ.
+- `Arrays.compare(...)` compares using the standard signed values of the primitive types.
+- `Arrays.compareUnsigned(...)` compares using the unsigned values of the supported integer types.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] highBit = {0x8000_0000};
@@ -236,39 +236,39 @@ System.out.println(Integer.signum(
         Arrays.compareUnsigned(highBit, positive)));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 -1
 1
 ~~~
 
-Mẫu bit `0x8000_0000` là -2.147.483.648 khi diễn giải signed, nhưng là 2.147.483.648 khi diễn giải unsigned.
+The bit pattern `0x8000_0000` is -2,147,483,648 when interpreted as signed, but 2,147,483,648 when interpreted as unsigned.
 
-Không nhầm hai API này với `Arrays.equals`: equals chỉ kiểm tra hai mảng có nội dung bằng nhau hay không, còn compare trả về thứ tự tương đối giữa hai mảng.
+Do not confuse these two APIs with `Arrays.equals`: `equals` only checks whether two arrays have equal contents, whereas `compare` returns the relative order between two arrays.
 
-## 7. Liên hệ với các phương thức compareUnsigned trên từng giá trị
+## 7. Relation to Single-Value compareUnsigned Methods
 
-Java còn có các phương thức so sánh unsigned cho từng giá trị nguyên, ví dụ:
+Java also provides unsigned comparison methods for individual integer values, for example:
 
 ~~~java
 Integer.compareUnsigned(left, right)
 Long.compareUnsigned(left, right)
 ~~~
 
-Các phương thức này so sánh hai giá trị đơn lẻ. `Arrays.compareUnsigned` áp dụng quy tắc tương tự cho từng cặp phần tử trong mảng và dừng tại phần tử khác nhau đầu tiên.
+These methods compare two single values. `Arrays.compareUnsigned` applies the same rule to each pair of elements in the arrays and stops at the first differing element.
 
-Có thể hình dung:
+You can think of it as:
 
-- So sánh một cặp `int`: dùng `Integer.compareUnsigned`.
-- So sánh một cặp `long`: dùng `Long.compareUnsigned`.
-- So sánh hai mảng `int[]` hoặc `long[]`: dùng `Arrays.compareUnsigned`.
+- Compare a pair of `int`s: use `Integer.compareUnsigned`.
+- Compare a pair of `long`s: use `Long.compareUnsigned`.
+- Compare two `int[]` or `long[]` arrays: use `Arrays.compareUnsigned`.
 
-Không cần tự viết vòng lặp chỉ để thực hiện phép so sánh từ điển unsigned trên các kiểu mảng được hỗ trợ.
+There is no need to write a manual loop just to perform unsigned lexicographical comparison on supported array types.
 
-## 8. Sắp xếp các mảng theo thứ tự unsigned
+## 8. Sorting Arrays in Unsigned Order
 
-Vì `Arrays.compareUnsigned` trả về thứ tự từ điển, có thể dùng nó làm Comparator để sắp xếp một mảng chứa các mảng byte:
+Because `Arrays.compareUnsigned` returns lexicographical order, it can be used as a `Comparator` to sort an array of byte arrays:
 
 ~~~java
 byte[][] keys = {
@@ -280,13 +280,13 @@ byte[][] keys = {
 Arrays.sort(keys, Arrays::compareUnsigned);
 ~~~
 
-Thứ tự sau khi sắp xếp là byte unsigned 1, 128, 255. Khi dùng `Arrays.toString` để in từng mảng, byte vẫn hiển thị theo kiểu signed là 1, -128, -1; điều đó không có nghĩa thứ tự unsigned bị sai.
+The order after sorting is unsigned bytes 1, 128, 255. When printing each array with `Arrays.toString`, bytes still display as signed 1, -128, -1; that does not mean the unsigned order is wrong.
 
-Cách sắp xếp này hữu ích khi cần thứ tự từ điển cho các khóa nhị phân. Hãy xác định rõ định dạng byte và thứ tự mong muốn trước khi dùng nó làm thứ tự nghiệp vụ.
+This sorting approach is useful when you need lexicographical order for binary keys. Clearly establish the byte format and desired ordering before using it as business ordering.
 
-## 9. Ví dụ hoàn chỉnh có thể chạy
+## 9. Complete Runnable Example
 
-Tệp `CompareUnsignedDemo.java`:
+File `CompareUnsignedDemo.java`:
 
 ~~~java
 import java.util.Arrays;
@@ -333,14 +333,14 @@ public class CompareUnsignedDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 9 trở lên:
+Compile and run with JDK 9 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all CompareUnsignedDemo.java
 java CompareUnsignedDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 byte unsigned: 1
@@ -353,32 +353,32 @@ shorter prefix: -1
 unsigned range: 1
 ~~~
 
-Chương trình kiểm tra bốn overload cho các kiểu mảng số nguyên, so sánh signed và unsigned trên cùng một dữ liệu, quy tắc mảng tiền tố và overload so sánh hai đoạn.
+The program tests the four overloads for integer array types, signed versus unsigned comparison on the same data, the prefix array rule, and the two-range comparison overload.
 
-## 10. Ngoại lệ và lỗi thường gặp
+## 10. Exceptions and Common Pitfalls
 
-| Tình huống | Hành vi hoặc nguyên nhân | Cách xử lý |
+| Situation | Behavior or cause | How to handle |
 |---|---|---|
-| Một trong hai mảng là null | Phát sinh NullPointerException | Kiểm tra hợp đồng đầu vào hoặc xử lý null trước khi so sánh |
-| Chỉ số đoạn âm hoặc vượt độ dài mảng | Phát sinh lỗi chỉ số mảng | Xác minh fromIndex và toIndex nằm trong giới hạn |
-| fromIndex lớn hơn toIndex | Phát sinh IllegalArgumentException | Bảo đảm đoạn có thứ tự chỉ số hợp lệ |
-| Dùng Arrays.compare khi cần unsigned | Các phần tử âm được xem là nhỏ hơn số dương | Dùng Arrays.compareUnsigned |
-| Nghĩ kết quả trả về luôn là -1, 0 hoặc 1 | API chỉ cam kết âm, 0 hoặc dương | Dùng Integer.signum nếu cần chuẩn hóa dấu |
-| Dùng == để so sánh nội dung hai mảng | == kiểm tra hai biến có tham chiếu cùng một mảng hay không | Dùng Arrays.compareUnsigned hoặc Arrays.equals theo mục đích |
-| Coi toàn bộ byte[] là một số nguyên | API so sánh từ điển từng byte | Xác định định dạng số và thứ tự byte trước khi diễn giải kết quả số học |
-| In byte âm rồi kết luận phép so sánh sai | byte được in theo kiểu signed | Dùng Byte.toUnsignedInt hoặc định dạng hex khi cần xem giá trị unsigned |
+| One of the two arrays is null | Throws `NullPointerException` | Check input contracts or handle null before comparing |
+| Range index is negative or exceeds array length | Throws an array index error | Verify `fromIndex` and `toIndex` are within bounds |
+| `fromIndex` is greater than `toIndex` | Throws `IllegalArgumentException` | Ensure the range has valid index ordering |
+| Using `Arrays.compare` when unsigned is needed | Negative elements are treated as less than positive numbers | Use `Arrays.compareUnsigned` |
+| Assuming return value is always -1, 0, or 1 | The API only guarantees negative, 0, or positive | Use `Integer.signum` if normalized sign values are needed |
+| Using `==` to compare contents of two arrays | `==` checks whether two variables reference the same array | Use `Arrays.compareUnsigned` or `Arrays.equals` depending on purpose |
+| Treating the whole `byte[]` as a single integer | The API compares byte by byte lexicographically | Determine numeric format and byte order before interpreting arithmetic results |
+| Printing negative bytes and concluding the comparison is wrong | `byte` is printed as signed | Use `Byte.toUnsignedInt` or hex formatting when inspecting unsigned values |
 
-## 11. Checklist khi áp dụng
+## 11. Application Checklist
 
-- Xác định dữ liệu cần so sánh theo signed hay unsigned.
-- Chọn đúng overload cho `byte[]`, `short[]`, `int[]` hoặc `long[]`.
-- Nhớ rằng phần tử khác nhau đầu tiên quyết định thứ tự.
-- Nếu phần chung bằng nhau, mảng ngắn hơn được xem là nhỏ hơn.
-- Dùng overload theo đoạn khi chỉ cần so sánh một vùng.
-- Không phụ thuộc vào độ lớn chính xác của giá trị trả về; chỉ xét âm, 0 hoặc dương.
-- Không nhầm thứ tự từ điển với giá trị số học của toàn bộ mảng.
-- Xử lý null và chỉ số đoạn theo hợp đồng đầu vào.
-- Kiểm tra định dạng big-endian/little-endian nếu mảng biểu diễn số nhị phân.
-- Nhớ rằng `Arrays.compareUnsigned` là API hiện hành từ Java 9.
+- Determine whether the data must be compared as signed or unsigned.
+- Choose the correct overload for `byte[]`, `short[]`, `int[]`, or `long[]`.
+- Remember that the first differing element determines the order.
+- If the common part is equal, the shorter array is considered less.
+- Use range overloads when only a region needs to be compared.
+- Do not rely on the exact magnitude of the return value; check only negative, 0, or positive.
+- Do not confuse lexicographical order with the arithmetic value of the whole array.
+- Handle nulls and range indices according to input contracts.
+- Check big-endian/little-endian format if the array represents binary numbers.
+- Remember that `Arrays.compareUnsigned` has been the standard API since Java 9.
 
-`Arrays.compareUnsigned` cung cấp phép so sánh từ điển unsigned nhất quán cho các mảng số nguyên. Khi hiểu rõ signedness, thứ tự phần tử và quy tắc độ dài, có thể dùng API này để so sánh dữ liệu nhị phân và các giá trị nguyên không dấu một cách rõ ràng, an toàn và dễ kiểm thử.
+`Arrays.compareUnsigned` provides a consistent unsigned lexicographical comparison for integer arrays. Once you understand signedness, element ordering, and the length rule, you can use this API to compare binary data and unsigned integer values clearly, safely, and testably.

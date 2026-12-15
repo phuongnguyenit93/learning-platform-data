@@ -1,36 +1,36 @@
-# StandardProtocolFamily.INET và INET6: chọn họ giao thức IPv4/IPv6 trong Java 15+
+# StandardProtocolFamily.INET and INET6: Choosing IPv4/IPv6 Protocol Families in Java 15+
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi lập trình mạng, câu hỏi **“socket này dùng IPv4 hay IPv6?”** khác với câu hỏi **“socket này dùng TCP hay UDP?”**. TCP và UDP là các giao thức vận chuyển, còn IPv4/IPv6 là những họ giao thức IP quyết định kiểu địa chỉ và cách hệ điều hành tạo socket nền.
+In network programming, the question **“does this socket use IPv4 or IPv6?”** is distinct from **“does this socket use TCP or UDP?”**. TCP and UDP are transport protocols, whereas IPv4/IPv6 are IP protocol families that determine the address type and how the operating system creates the underlying socket.
 
-Java biểu diễn họ giao thức bằng interface `java.net.ProtocolFamily` và các hằng trong enum **`java.net.StandardProtocolFamily`**:
+Java represents protocol families via the `java.net.ProtocolFamily` interface and the constants in the **`java.net.StandardProtocolFamily`** enum:
 
 ~~~java
 StandardProtocolFamily.INET  // Internet Protocol version 4 (IPv4)
 StandardProtocolFamily.INET6 // Internet Protocol version 6 (IPv6)
 ~~~
 
-Những hằng này dùng để chọn họ IP khi tạo các **NIO network channel**. Chủ đề thuộc nhóm **Protocol family** của **Java 15**, bởi Java 15 bổ sung những overload chọn `ProtocolFamily` cho `SocketChannel` và `ServerSocketChannel`, giúp code TCP chủ động chọn IPv4/IPv6. `DatagramChannel.open(ProtocolFamily)` đã tồn tại từ Java 7; không nên nói Java 15 mới phát minh `StandardProtocolFamily` hoặc IPv6 trong Java.
+These constants are used to select the IP family when creating **NIO network channels**. This topic belongs to **Java 15's Protocol family** group because Java 15 added overloads for selecting `ProtocolFamily` to `SocketChannel` and `ServerSocketChannel`, allowing TCP code to proactively choose IPv4/IPv6. `DatagramChannel.open(ProtocolFamily)` has existed since Java 7; one should not claim Java 15 invented `StandardProtocolFamily` or IPv6 in Java.
 
-Các API này vẫn được hỗ trợ trên JDK hiện đại. Bài học giải thích khái niệm, cách dùng với **UDP/TCP**, DNS và dual-stack, các trường hợp lỗi, rồi cung cấp ví dụ Java 17+ đã biên dịch/chạy thử trên IPv4 và IPv6 loopback.
+These APIs remain supported on modern JDKs. This lesson explains the concepts, usage with **UDP/TCP**, DNS and dual-stack, error cases, and provides a Java 17+ example compiled and tested on IPv4 and IPv6 loopbacks.
 
-**Kết luận nhanh:** `INET` chọn socket họ **IPv4**; `INET6` chọn socket họ **IPv6**. Nhưng **`INET6` không tự hứa “IPv6-only”** trên mọi hệ điều hành: khả năng dual-stack và phạm vi chấp nhận địa chỉ IPv4 còn phụ thuộc nền tảng, cấu hình mạng và cách bind.
+**Quick takeaway:** `INET` selects an **IPv4** socket family; `INET6` selects an **IPv6** socket family. However, **`INET6` does not promise “IPv6-only”** on all operating systems: dual-stack capability and the scope of accepted IPv4 addresses still depend on the platform, network configuration, and how the socket is bound.
 
-## 2. ProtocolFamily, địa chỉ IP, và transport protocol
+## 2. ProtocolFamily, IP Addresses, and Transport Protocols
 
-### 2.1. ProtocolFamily là hợp đồng chọn họ socket
+### 2.1. ProtocolFamily Is a Contract for Choosing the Socket Family
 
-`ProtocolFamily` là một interface có phương thức `name()`, còn `StandardProtocolFamily` là enum chứa các họ chuẩn do Java hỗ trợ. Hai hằng dùng trong bài là:
+`ProtocolFamily` is an interface with a `name()` method, and `StandardProtocolFamily` is an enum containing standard families supported by Java. The two constants covered here are:
 
-| Hằng | Họ IP | Ví dụ địa chỉ loopback | Độ dài địa chỉ | Lớp địa chỉ tương ứng |
+| Constant | IP family | Example loopback address | Address length | Corresponding address class |
 | --- | --- | --- | --- | --- |
-| `StandardProtocolFamily.INET` | IPv4 | `127.0.0.1` | 32 bit | `Inet4Address` |
-| `StandardProtocolFamily.INET6` | IPv6 | `::1` | 128 bit | `Inet6Address` |
+| `StandardProtocolFamily.INET` | IPv4 | `127.0.0.1` | 32 bits | `Inet4Address` |
+| `StandardProtocolFamily.INET6` | IPv6 | `::1` | 128 bits | `Inet6Address` |
 
-`InetAddress` là kiểu cha biểu diễn địa chỉ; hai subtype `Inet4Address` và `Inet6Address` phân biệt hai phiên bản IP. `InetSocketAddress` kết hợp **địa chỉ IP và số cổng** để sử dụng trong `bind`/`connect`/`send`.
+`InetAddress` is the parent type representing an address; its two subtypes `Inet4Address` and `Inet6Address` distinguish the two IP versions. `InetSocketAddress` combines an **IP address and port number** for use in `bind`/`connect`/`send`.
 
-Ví dụ nhận diện literal IP không cần DNS hostname:
+Example of recognizing literal IPs without DNS hostname lookup:
 
 ~~~java
 InetAddress ipv4 = InetAddress.getByName("127.0.0.1");
@@ -40,30 +40,30 @@ System.out.println(ipv4 instanceof Inet4Address); // true
 System.out.println(ipv6 instanceof Inet6Address); // true
 ~~~
 
-Đoạn trên chỉ phân tích địa chỉ literal thành đối tượng địa chỉ; **việc lấy được một `Inet6Address` không chứng minh máy có thể mở/bind IPv6 socket**. Khả năng sử dụng socket phụ thuộc hệ điều hành và cấu hình JVM.
+The snippet above only parses literal addresses into address objects; **obtaining an `Inet6Address` does not prove the machine can open or bind an IPv6 socket**. Socket usability depends on the operating system and JVM configuration.
 
-### 2.2. INET và INET6 không có nghĩa là TCP và UDP
+### 2.2. INET and INET6 Do Not Mean TCP and UDP
 
-| Thao tác | Transport | Chọn IPv4 | Chọn IPv6 |
+| Operation | Transport | Selecting IPv4 | Selecting IPv6 |
 | --- | --- | --- | --- |
 | `DatagramChannel.open(family)` | UDP datagrams | `DatagramChannel.open(INET)` | `DatagramChannel.open(INET6)` |
 | `SocketChannel.open(family)` | TCP client | `SocketChannel.open(INET)` | `SocketChannel.open(INET6)` |
 | `ServerSocketChannel.open(family)` | TCP server | `ServerSocketChannel.open(INET)` | `ServerSocketChannel.open(INET6)` |
 
-Đây là ba **API khác nhau**. Tạo `DatagramChannel.open(INET6)` vẫn là **UDP qua IPv6**, không phải TCP. Tạo `SocketChannel.open(INET)` vẫn là **TCP qua IPv4**, không phải UDP.
+These are three **different APIs**. Calling `DatagramChannel.open(INET6)` is still **UDP over IPv6**, not TCP. Calling `SocketChannel.open(INET)` is still **TCP over IPv4**, not UDP.
 
-`StandardProtocolFamily` còn có `UNIX` trên các Java hiện đại hỗ trợ Unix-domain sockets, nhưng đó là **họ khác**, không phải IPv4/IPv6; `DatagramChannel` không hỗ trợ Unix-domain sockets qua `open(UNIX)` theo API chính thức. Bài này tập trung chỉ vào `INET` và `INET6`.
+`StandardProtocolFamily` also has `UNIX` on modern Java supporting Unix-domain sockets, but that is a **different family**, not IPv4/IPv6; `DatagramChannel` does not support Unix-domain sockets via `open(UNIX)` per the official API. This lesson focuses strictly on `INET` and `INET6`.
 
-## 3. Mốc phiên bản Java: kiến thức nào còn áp dụng?
+## 3. Java Version Milestones: Which Knowledge Still Applies?
 
-- **Java 7:** `DatagramChannel.open(ProtocolFamily)` đã được cung cấp để chủ động chọn họ giao thức cho datagram channel; `StandardProtocolFamily.INET` và `INET6` cũng có từ giai đoạn này.
-- **Java 15:** `SocketChannel.open(ProtocolFamily)` và `ServerSocketChannel.open(ProtocolFamily)` được bổ sung, cho phép chọn họ giao thức rõ ràng khi tạo TCP channel. Đây là phần trực tiếp đáng chú ý trong một module Java 15.
-- **Java 15 / JEP 373:** phần triển khai bên trong `DatagramSocket`/`MulticastSocket` được thay đổi để đơn giản hóa bảo trì, nhưng **không thay đổi ý nghĩa cơ bản** của `INET`/`INET6` và cũng không yêu cầu di trú toàn bộ ứng dụng sang NIO.
-- **Java 17 và các bản hiện hành:** các phương thức trên vẫn tồn tại. Ví dụ chạy độc lập bên dưới dùng `javac --release 17` để bảo đảm cú pháp/API tương thích Java 17+.
+- **Java 7:** `DatagramChannel.open(ProtocolFamily)` was provided to explicitly select a protocol family for datagram channels; `StandardProtocolFamily.INET` and `INET6` also date back to this era.
+- **Java 15:** `SocketChannel.open(ProtocolFamily)` and `ServerSocketChannel.open(ProtocolFamily)` were added, allowing explicit protocol family selection when creating TCP channels. This is the part most directly relevant in a Java 15 module.
+- **Java 15 / JEP 373:** the internal implementation of `DatagramSocket`/`MulticastSocket` was reimplemented for easier maintenance, but it **did not change the fundamental meaning** of `INET`/`INET6` and did not require migrating all applications to NIO.
+- **Java 17 and current releases:** these methods still exist. The standalone example below uses `javac --release 17` to ensure Java 17+ syntax/API compatibility.
 
-Không thay các API tiêu chuẩn này bằng thư viện lỗi thời hay API socket nội bộ của JDK. `ProtocolFamily`, `StandardProtocolFamily` và các overload `open(family)` là lựa chọn chính thức khi yêu cầu **chọn họ IP một cách tường minh**.
+Do not replace these standard APIs with outdated libraries or JDK internal socket APIs. `ProtocolFamily`, `StandardProtocolFamily`, and the `open(family)` overloads are the official choices when **explicit IP family selection** is required.
 
-## 4. Chọn family khi mở UDP DatagramChannel
+## 4. Choosing a Family When Opening a UDP DatagramChannel
 
 ### 4.1. UDP/IPv4
 
@@ -77,11 +77,11 @@ try (DatagramChannel receiver =
         DatagramChannel.open(StandardProtocolFamily.INET)) {
     InetAddress v4 = InetAddress.getByName("127.0.0.1");
     receiver.bind(new InetSocketAddress(v4, 0));
-    // Có thể gọi receive(ByteBuffer) để đọc datagram.
+    // You can call receive(ByteBuffer) to read a datagram.
 }
 ~~~
 
-Đây là một đoạn minh họa **không có `main`**. Chọn `INET` yêu cầu channel thuộc họ IPv4. `bind(new InetSocketAddress(v4, 0))` bind trên **IPv4 loopback** với cổng động (port `0` để hệ điều hành tự cấp). Dùng `receiver.getLocalAddress()` để xem địa chỉ/cổng thực tế sau khi bind.
+This is an illustrative snippet **without `main`**. Selecting `INET` requests an IPv4-family channel. `bind(new InetSocketAddress(v4, 0))` binds on the **IPv4 loopback** with a dynamic port (port `0` lets the OS assign one). Use `receiver.getLocalAddress()` to inspect the actual address/port after binding.
 
 ### 4.2. UDP/IPv6
 
@@ -90,27 +90,27 @@ InetAddress v6 = InetAddress.getByName("::1");
 try (DatagramChannel receiver =
         DatagramChannel.open(StandardProtocolFamily.INET6)) {
     receiver.bind(new InetSocketAddress(v6, 0));
-    // Có thể nhận datagram trên IPv6 loopback.
+    // Can receive datagrams on IPv6 loopback.
 }
 ~~~
 
-Đoạn minh họa này giả sử đã import `InetAddress`, `InetSocketAddress`, `StandardProtocolFamily` và `DatagramChannel` như trên. `::1` là **IPv6 loopback**, không phải địa chỉ Internet công cộng.
+This illustrative snippet assumes `InetAddress`, `InetSocketAddress`, `StandardProtocolFamily`, and `DatagramChannel` are imported as above. `::1` is the **IPv6 loopback**, not a public Internet address.
 
-Tạo `INET6` có thể bị từ chối khi nền tảng không hỗ trợ IPv6; `DatagramChannel.open(INET6)` có thể ném `UnsupportedOperationException`. Nếu family tạo được nhưng bind/connect/send vẫn lỗi do mạng hoặc quyền của hệ điều hành, có thể nhận `IOException` hoặc subtype phù hợp.
+Creating `INET6` may be rejected when the platform does not support IPv6; `DatagramChannel.open(INET6)` may throw `UnsupportedOperationException`. If the family can be created but bind/connect/send fails due to network or OS permissions, you may receive an `IOException` or an appropriate subtype.
 
-### 4.3. DatagramChannel.open() không chỉ rõ family
+### 4.3. Parameterless DatagramChannel.open()
 
 ~~~java
 DatagramChannel defaultChannel = DatagramChannel.open();
 ~~~
 
-Với factory không tham số, **family của socket nền là lựa chọn phụ thuộc nền tảng/cấu hình**, không nên coi mặc định là IPv4 hoặc IPv6-only. Trong ứng dụng cần kiểm soát chắc chắn **họ socket** hoặc dùng IP multicast, dùng `open(family)` và kiểm tra môi trường chạy.
+With the parameterless factory, **the underlying socket's family is a platform/configuration-dependent choice**, and should not be assumed to be IPv4 or IPv6-only by default. In applications needing strict control over the **socket family** or using IP multicast, use `open(family)` and verify the runtime environment.
 
-Các thao tác `receive(ByteBuffer)` và `send(ByteBuffer, SocketAddress)` làm việc với **datagram**, không phải một stream TCP. Một `receive` có thể nhận ít bytes hơn datagram gốc nếu buffer không đủ; phần vượt quá bị **loại bỏ**, không được đọc tiếp ở lần sau. Phân biệt điều này với TCP `read(ByteBuffer)` có thể đọc từng phần từ một stream.
+`receive(ByteBuffer)` and `send(ByteBuffer, SocketAddress)` operate on **datagrams**, not a TCP stream. A `receive` may receive fewer bytes than the original datagram if the buffer is too small; excess bytes are **discarded**, not left for the next read. Contrast this with TCP `read(ByteBuffer)`, which can read piecemeal from a stream.
 
-## 5. Chọn family khi mở TCP SocketChannel và ServerSocketChannel
+## 5. Choosing a Family When Opening TCP SocketChannel and ServerSocketChannel
 
-### 5.1. TCP server và client chỉ dùng IPv4
+### 5.1. IPv4-Only TCP Server and Client
 
 ~~~java
 InetAddress v4 = InetAddress.getByName("127.0.0.1");
@@ -123,15 +123,15 @@ try (ServerSocketChannel server =
     client.connect(server.getLocalAddress());
 
     try (SocketChannel accepted = server.accept()) {
-        // accepted là kết nối TCP từ client.
-        // Có thể dùng read(ByteBuffer), write(ByteBuffer).
+        // accepted is the TCP connection from the client.
+        // You can use read(ByteBuffer) and write(ByteBuffer).
     }
 }
 ~~~
 
-Đây là đoạn minh họa cần các `import` tương ứng. Vì các channel mới mặc định **blocking**, `connect` và `accept` chờ theo ngữ nghĩa blocking. `accept` trả về `SocketChannel` phía server; nên đóng bằng `try-with-resources`. Cần có cơ chế timeout/non-blocking hoặc điều phối thread phù hợp nếu ứng dụng không được phép chờ vô hạn.
+This is an illustrative snippet requiring the appropriate `import` statements. Because new channels default to **blocking**, `connect` and `accept` wait according to blocking semantics. `accept` returns the server-side `SocketChannel`, which should be closed with `try-with-resources`. Proper timeout/non-blocking mechanisms or thread coordination are needed if the application cannot block indefinitely.
 
-### 5.2. TCP chỉ định IPv6
+### 5.2. Specifying IPv6 for TCP
 
 ~~~java
 InetAddress v6 = InetAddress.getByName("::1");
@@ -143,41 +143,41 @@ try (ServerSocketChannel server =
     server.bind(new InetSocketAddress(v6, 0));
     client.connect(server.getLocalAddress());
     try (SocketChannel accepted = server.accept()) {
-        // Kết nối TCP chạy qua IPv6 loopback.
+        // TCP connection running over IPv6 loopback.
     }
 }
 ~~~
 
-Khác với constructor `SocketChannel.open(remoteAddress)`, overload `open(family)` **chưa tự kết nối**; cần gọi `connect(remote)`. Với `ServerSocketChannel.open(family)`, cần `bind(...)` trước khi `accept()`.
+Unlike the `SocketChannel.open(remoteAddress)` factory, the `open(family)` overload **does not auto-connect**; you must call `connect(remote)`. With `ServerSocketChannel.open(family)`, you must call `bind(...)` before `accept()`.
 
-Cả hai overload `open(ProtocolFamily)` của TCP channel là **API từ Java 15**, không phải extension không chính thức. Việc chọn family không làm các socket tự hỗ trợ TLS hoặc tự xác thực peer; bảo mật và giao thức ứng dụng vẫn phải được thiết kế riêng.
+Both `open(ProtocolFamily)` overloads on TCP channels are **APIs from Java 15**, not unofficial extensions. Selecting a family does not enable TLS or authenticate peers; security and application protocols must still be designed separately.
 
-## 6. INET6 có đồng nghĩa IPv6-only không?
+## 6. Does INET6 Mean IPv6-Only?
 
-**Không thể kết luận chỉ từ tên `INET6`.** Nó chọn **họ socket IPv6**, nhưng các hệ điều hành và JDK có thể cấu hình **dual-stack** để IPv6 socket cũng tiếp nhận hoặc gửi qua địa chỉ IPv4-mapped trong điều kiện thích hợp.
+**You cannot conclude that from the name `INET6` alone.** It selects the **IPv6 socket family**, but operating systems and JDKs may configure **dual-stack** mode so that an IPv6 socket also accepts or sends via IPv4-mapped addresses under suitable conditions.
 
-Các trường hợp thường gặp:
+Common cases:
 
-1. **INET/IPv4:** socket thuộc họ IPv4; không thể bind trực tiếp vào địa chỉ `::1` kiểu `Inet6Address`.
-2. **INET6/IPv6:** hỗ trợ địa chỉ IPv6 như `::1` khi IPv6 khả dụng.
-3. **INET6 dual-stack:** trên một số cấu hình, một IPv6 socket có thể giao tiếp với peer IPv4; điều này **không được bảo đảm chỉ bởi enum `INET6`**.
-4. **INET6 chỉ IPv6:** có thể do cấu hình hệ điều hành, đặc tính nền tảng hoặc cách bind; không nên suy diễn từ kết quả trên một máy sang mọi máy.
+1. **INET/IPv4:** the socket belongs to the IPv4 family; it cannot directly bind to an `Inet6Address` such as `::1`.
+2. **INET6/IPv6:** supports IPv6 addresses like `::1` when IPv6 is available.
+3. **INET6 dual-stack:** on some configurations, an IPv6 socket can communicate with IPv4 peers; this is **not guaranteed solely by the `INET6` enum constant**.
+4. **INET6 IPv6-only:** this can result from OS configuration, platform characteristics, or bind address; do not extrapolate one machine's behavior to every machine.
 
-**Bind vào `::1` và bind vào wildcard IPv6 `::` là hai thao tác khác nhau.** `::1` chỉ là loopback IPv6; wildcard dùng cho các giao diện được phép theo cấu hình mạng và có các hệ quả dual-stack khác nhau. Tương tự, `127.0.0.1` và `0.0.0.0` khác nhau: loopback và wildcard không thể dùng thay nhau khi suy luận phạm vi lắng nghe.
+**Binding to `::1` and binding to the IPv6 wildcard `::` are two different operations.** `::1` is solely the IPv6 loopback; the wildcard applies to permitted interfaces per network configuration and has different dual-stack implications. Likewise, `127.0.0.1` and `0.0.0.0` differ: loopback and wildcard cannot be used interchangeably when reasoning about listening scope.
 
-Nếu ứng dụng có yêu cầu bảo mật **bắt buộc chỉ chấp nhận IPv6**, cần kiểm tra chính sách bind/firewall/OS và xác minh thực tế rằng kết nối IPv4 không lọt qua; đừng giả định chỉ cần `open(INET6)` là đã đạt yêu cầu. Các socket option có thể phụ thuộc provider/nền tảng; **không giả định Java `StandardSocketOptions` cung cấp một công tắc `IPV6_V6ONLY` di động trên mọi JDK**.
+If an application has a security requirement **to accept only IPv6**, check bind/firewall/OS policies and verify empirically that IPv4 connections cannot get through; do not assume `open(INET6)` alone fulfills the requirement. Socket options can depend on provider/platform; **do not assume Java's `StandardSocketOptions` provides a portable `IPV6_V6ONLY` switch across all JDKs**.
 
-## 7. Ví dụ chạy độc lập: UDP và TCP trên cả hai họ IP
+## 7. Standalone Example: UDP and TCP Across Both IP Families
 
-Ví dụ thực hành:
+Hands-on example:
 
-- Xác nhận hai địa chỉ literal tạo đúng `Inet4Address` và `Inet6Address`.
-- Kiểm thử UDP `DatagramChannel.open(INET)` trên `127.0.0.1` và TCP `ServerSocketChannel`/`SocketChannel` với `INET`.
-- Cố tình bind địa chỉ IPv6 vào `DatagramChannel.open(INET)` để xác minh trường hợp **mismatch family**.
-- Nếu IPv6 có thể mở/bind, thử cả UDP và TCP với `INET6` trên `::1`.
-- Nếu IPv6 không khả dụng, in **`SKIP(...)`** cho hai phép IPv6 thay vì tuyên bố chương trình hỏng hoặc khẳng định đã kiểm thử IPv6 thành công.
+- Verify two literal addresses create `Inet4Address` and `Inet6Address` properly.
+- Test UDP `DatagramChannel.open(INET)` on `127.0.0.1` and TCP `ServerSocketChannel`/`SocketChannel` with `INET`.
+- Intentionally bind an IPv6 address to `DatagramChannel.open(INET)` to verify the **family mismatch** case.
+- If IPv6 can be opened/bound, test both UDP and TCP with `INET6` on `::1`.
+- If IPv6 is unavailable, print **`SKIP(...)`** for the two IPv6 checks instead of claiming the program is broken or claiming IPv6 was tested successfully.
 
-Tạo file **`ProtocolFamilyDemo.java`** (lưu bằng UTF-8):
+Create the file **`ProtocolFamilyDemo.java`** (saved as UTF-8):
 
 ~~~java
 import java.io.IOException;
@@ -281,14 +281,14 @@ public class ProtocolFamilyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ProtocolFamilyDemo.java
 java ProtocolFamilyDemo
 ~~~
 
-**Stdout chính xác trên môi trường kiểm thử có IPv6 hoạt động**, đã biên dịch với `--release 17` và chạy trên JDK 24:
+**Exact stdout on a test environment with working IPv6**, compiled with `--release 17` and run on JDK 24:
 
 ~~~text
 ipv4LiteralType=PASS
@@ -301,135 +301,135 @@ tcpInet6=PASS
 TOTAL_PASS=7
 ~~~
 
-Nếu máy không hỗ trợ IPv6, ví dụ có thể in:
+If the machine does not support IPv6, the example may instead print:
 
 ~~~text
 udpInet6=SKIP(UnsupportedOperationException)
 tcpInet6=SKIP(UnsupportedOperationException)
 ~~~
 
-hoặc in một loại `IOException` tương ứng cho mỗi phép IPv6. Các dòng này là **nhánh thay thế**, không phải stdout bắt buộc trong mọi môi trường. Khi cả hai nhánh IPv6 bị bỏ qua, tổng `TOTAL_PASS` bằng **5** chứ không phải 7. **`SKIP` không được tính là phép thử IPv6 thành công.**
+or print a corresponding `IOException` class name for each IPv6 check. These lines are **fallback branches**, not mandatory stdout across all environments. When both IPv6 branches are skipped, `TOTAL_PASS` equals **5** rather than 7. **`SKIP` does not count as a successful IPv6 test.**
 
-### Các chi tiết kỹ thuật trong chương trình
+### Technical Details in the Program
 
 **UDP:**
 
-- `DatagramChannel.open(family)` tạo hai datagram channel cùng họ IP, bind vào đúng loại loopback.
-- `port 0` cấp cổng trống động, nên không cần hard-code port cố định.
-- Receiver chuyển sang **non-blocking** bằng `configureBlocking(false)`; khi chưa có gói, `receive(dst)` có thể trả `null`.
-- Vòng lặp có **deadline 3 giây** để tránh chờ vô hạn trong thử nghiệm. Sau khi nhận, `ByteBuffer.flip()` chuyển buffer sang chế độ đọc.
-- `send(ByteBuffer, SocketAddress)` gửi một datagram. Nếu buffer UDP quá nhỏ, dữ liệu vượt quá bị cắt chứ không tạo một phần stream để `receive` lần sau đọc tiếp.
+- `DatagramChannel.open(family)` creates two datagram channels of the same IP family, bound to the matching loopback type.
+- `port 0` assigns a free dynamic port, avoiding hardcoded fixed ports.
+- The receiver is switched to **non-blocking** via `configureBlocking(false)`; when no packet is available, `receive(dst)` can return `null`.
+- The loop uses a **3-second deadline** to prevent hanging indefinitely during testing. After receiving, `ByteBuffer.flip()` prepares the buffer for reading.
+- `send(ByteBuffer, SocketAddress)` sends a single datagram. If the UDP buffer is too small, excess data is truncated rather than remaining as part of a stream for a subsequent `receive`.
 
 **TCP:**
 
-- `ServerSocketChannel.open(family)` và `SocketChannel.open(family)` tạo socket server/client thuộc họ đã chọn; `bind` gắn server với loopback/cổng động.
-- `connect` rồi `accept` tạo hai đầu TCP. Chương trình gửi hai byte `'O'`/`'K'`.
-- `SocketChannel.write`/`read` làm việc với **byte stream**, vì vậy các vòng lặp `while (hasRemaining())` xử lý trường hợp đọc/ghi một phần thay vì giả định một lời gọi luôn đủ.
-- Cả server, client và accepted channel đều được đóng bằng `try-with-resources`.
+- `ServerSocketChannel.open(family)` and `SocketChannel.open(family)` create server/client sockets of the chosen family; `bind` attaches the server to loopback/ephemeral port.
+- `connect` followed by `accept` forms the two TCP endpoints. The program sends the two bytes `'O'`/`'K'`.
+- `SocketChannel.write`/`read` operate on a **byte stream**, so `while (hasRemaining())` loops handle partial reads/writes instead of assuming one call always suffices.
+- Server, client, and accepted channel are all closed via `try-with-resources`.
 
-**Thử không tương thích địa chỉ:**
+**Testing address incompatibility:**
 
-- `DatagramChannel.open(INET)` cố bind `InetSocketAddress(::1, 0)`.
-- Trong runtime được kiểm thử, thao tác bị từ chối bằng **`UnsupportedAddressTypeException`**.
-- Ở môi trường/provider khác, lỗi liên quan thao tác mạng có thể khác về chi tiết, nhưng **không được thiết kế chương trình trông chờ IPv4 socket bind thành công vào IPv6 loopback**.
+- `DatagramChannel.open(INET)` attempts to bind `InetSocketAddress(::1, 0)`.
+- In the tested runtime, the operation is rejected with **`UnsupportedAddressTypeException`**.
+- In other environments/providers, the networking error details might differ, but **do not design a program expecting an IPv4 socket to bind successfully to the IPv6 loopback**.
 
-**Thử IPv6 tùy khả năng máy:**
+**Testing IPv6 conditionally based on machine capability:**
 
-- `UnsupportedOperationException` ở `open(INET6)` là dấu hiệu family không được hỗ trợ trên hệ thống.
-- `IOException` trong bind/connect/send/receive còn có thể phản ánh chính sách mạng, quyền hoặc trục trặc I/O.
-- Chương trình in `SKIP` để minh họa cách không giả định IPv6 luôn khả dụng. Trong CI production, nên **ghi lý do và quy định chính sách rõ**: nếu chức năng IPv6 là bắt buộc, `SKIP` phải được xem là không đạt điều kiện triển khai, không được chấp nhận im lặng.
+- `UnsupportedOperationException` on `open(INET6)` signals that the family is not supported on the system.
+- `IOException` during bind/connect/send/receive can reflect network policy, permissions, or I/O issues.
+- The program prints `SKIP` to demonstrate not assuming IPv6 is always available. In production CI, **log the reason and define a clear policy**: if IPv6 functionality is mandatory, `SKIP` must be treated as failing deployment readiness rather than accepted silently.
 
-## 8. DNS, localhost và các system property ảnh hưởng IPv4/IPv6
+## 8. DNS, localhost, and System Properties Affecting IPv4/IPv6
 
-Khi xử lý một hostname thay vì địa chỉ số, DNS có thể cung cấp bản ghi **A (IPv4)** và **AAAA (IPv6)**. Cấu hình JVM có thể ảnh hưởng thứ tự địa chỉ được ưu tiên:
+When handling a hostname rather than a numeric address, DNS may return both **A (IPv4)** and **AAAA (IPv6)** records. JVM configuration can affect the preferred address order:
 
-- **`java.net.preferIPv4Stack`:** mặc định là `false`. Nếu đặt `true` từ khi khởi động JVM, Java ưu tiên dùng socket chỉ IPv4 theo tài liệu Networking Properties; ứng dụng sẽ không giao tiếp được với **IPv6-only** hosts.
-- **`java.net.preferIPv6Addresses`:** điều chỉnh ưu tiên/độ giữ thứ tự của địa chỉ khi tên máy có cả IPv4 và IPv6; **không tự biến một `INET` socket thành `INET6`** và không khắc phục việc OS chưa hỗ trợ IPv6.
+- **`java.net.preferIPv4Stack`:** defaults to `false`. If set to `true` at JVM startup, Java prefers IPv4-only sockets per the Networking Properties documentation; the application will not be able to communicate with **IPv6-only** hosts.
+- **`java.net.preferIPv6Addresses`:** adjusts address preference/ordering when a hostname has both IPv4 and IPv6 records; it **does not automatically convert an `INET` socket to `INET6`** and does not fix lack of OS IPv6 support.
 
-Ví dụ cú pháp cấu hình từ command line:
+Example command-line configuration syntax:
 
 ~~~bash
 java -Djava.net.preferIPv4Stack=true ProtocolFamilyDemo
 ~~~
 
-Trong **Windows PowerShell**, có thể đặt đối số JVM trong dấu nháy để bảo toàn nguyên chuỗi:
+In **Windows PowerShell**, you can quote the JVM argument to preserve the entire string:
 
 ~~~powershell
 java '-Djava.net.preferIPv4Stack=true' ProtocolFamilyDemo
 ~~~
 
-Không xem `java.net.preferIPv4Stack` là công tắc có thể đổi lại sau khi đã mở socket: các thuộc tính mạng loại này được JVM xét khi khởi động. Chạy trên một process mới khi muốn thử các cấu hình khác nhau.
+Do not treat `java.net.preferIPv4Stack` as a toggle that can be switched back and forth after sockets have been opened: networking properties of this kind are evaluated by the JVM at startup. Launch a new process when testing different configurations.
 
-**Đừng dùng `InetAddress.getByName("localhost")` để ngầm khẳng định sẽ nhận `127.0.0.1` hay `::1` trên mọi máy.** Thứ tự và loại địa chỉ có thể do hosts file, resolver, DNS và thuộc tính JVM quyết định. Ví dụ trong bài dùng **literal `"127.0.0.1"` và `"::1"`** để đặt mục tiêu kiểm thử rõ ràng, không phụ thuộc DNS.
+**Do not use `InetAddress.getByName("localhost")` to implicitly assume you will get `127.0.0.1` or `::1` on every machine.** The order and address type can be governed by hosts files, resolvers, DNS, and JVM properties. Examples in this lesson use **literals `"127.0.0.1"` and `"::1"`** to establish clear test targets independent of DNS.
 
-Nếu bạn cần kết nối tới một dịch vụ có cả A và AAAA, cách tiếp cận robust là lấy danh sách địa chỉ phù hợp rồi thử các kết nối được phép theo chính sách/timeouts; **không chỉ thử một địa chỉ ngẫu nhiên** và không giả định OS sẽ chuyển giao thức tự động khi socket đã bị khóa family.
+If you need to connect to a service having both A and AAAA records, a robust approach is to retrieve the candidate address list and try permitted connections per policy/timeouts; **do not just try one arbitrary address** and do not assume the OS will switch protocols automatically once a socket's family is locked.
 
-## 9. Multicast UDP: family phải phù hợp nhóm địa chỉ
+## 9. UDP Multicast: Family Must Match the Group Address
 
-`DatagramChannel.open(family)` đặc biệt hữu ích khi làm **IP multicast**. Javadoc yêu cầu chọn family phù hợp với địa chỉ multicast group mà channel sẽ join.
+`DatagramChannel.open(family)` is especially useful when working with **IP multicast**. The Javadoc recommends selecting a family matching the multicast group address the channel will join.
 
-| Multicast group | Họ multicast IP | Channel dùng |
+| Multicast group | IP multicast family | Channel to use |
 | --- | --- | --- |
-| IPv4 group (thuộc `224.0.0.0/4`) | IPv4 multicast | `DatagramChannel.open(StandardProtocolFamily.INET)` |
-| IPv6 group (thuộc `ff00::/8`) | IPv6 multicast | `DatagramChannel.open(StandardProtocolFamily.INET6)` |
+| IPv4 group (within `224.0.0.0/4`) | IPv4 multicast | `DatagramChannel.open(StandardProtocolFamily.INET)` |
+| IPv6 group (within `ff00::/8`) | IPv6 multicast | `DatagramChannel.open(StandardProtocolFamily.INET6)` |
 
-Để join multicast thật, còn cần một `NetworkInterface` tương thích và cấu hình membership bằng `MulticastChannel.join(...)`; chỉ mở channel bằng `INET`/`INET6` **chưa tham gia nhóm multicast nào**. Các vấn đề về giao diện mạng, multicast scope, firewall và router vẫn phải được xử lý.
+Actually joining multicast also requires a compatible `NetworkInterface` and membership configuration via `MulticastChannel.join(...)`; merely opening a channel with `INET`/`INET6` **does not join any multicast group**. Network interface, multicast scope, firewall, and router concerns must still be handled.
 
-Vì multicast phụ thuộc cấu hình mạng và quyền của host, bài kiểm thử runnable **không** yêu cầu multicast hoạt động. Tính di động của kiểm thử được cải thiện nhờ dùng hai địa chỉ **unicast loopback** để chứng minh riêng việc chọn IPv4/IPv6 family.
+Because multicast depends on host network configuration and permissions, the runnable test **does not** require multicast to work. Test portability is improved by using two **unicast loopback** addresses to independently demonstrate IPv4/IPv6 family selection.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| `DatagramChannel.open(INET6)` ném `UnsupportedOperationException` | IPv6 không được nền tảng/JVM hỗ trợ hoặc bị vô hiệu hóa | Kiểm tra hỗ trợ IPv6 và cấu hình JVM/OS; nếu IPv6 bắt buộc, không âm thầm fallback sang IPv4. |
-| `INET` socket không bind được `::1` | Family IPv4 không tương thích `Inet6Address` | Dùng `INET6` cho IPv6, hoặc địa chỉ IPv4 phù hợp cho `INET`. |
-| Tạo `INET6` thành công nhưng kết nối vẫn lỗi | IPv6 route/firewall/peer/listener không phù hợp, dù family có sẵn | Kiểm tra bind thực tế, địa chỉ/port, OS network và exception cụ thể. |
-| `INET6` socket nhận được một số kết nối IPv4 | Nền tảng có thể dùng dual-stack/IPv4-mapped | Đừng suy diễn IPv6-only; kiểm tra chính sách bảo mật và thực nghiệm dual-stack. |
-| `localhost` được phân giải khác kỳ vọng | Resolver/hosts/JVM ưu tiên IPv4 hoặc IPv6 khác nhau | Dùng địa chỉ literal trong test; với host thật, xử lý danh sách A/AAAA có chủ đích. |
-| `getByName("::1")` thành công nhưng `open(INET6)` thất bại | Phân tích literal không chứng minh hỗ trợ IPv6 socket | Tách kiểm tra địa chỉ với kiểm tra mạng thực. |
-| `BindException: Address already in use` | Cổng cố định đã bị tiến trình khác bind, hoặc chính sách reuse | Dùng cổng `0` trong test; với server thật, quản lý port/reuse rõ ràng. |
-| TCP `SocketChannel.open(INET6)` không kết nối được server IPv4-only | Family/địa chỉ không phù hợp, dual-stack khác nhau giữa OS | Dùng family/địa chỉ khớp peer hoặc thiết kế listener tương thích cho từng family. |
-| UDP `receive` trả `null` trong test | `DatagramChannel` đặt non-blocking và chưa có datagram | Dùng `Selector`/vòng chờ có deadline hoặc blocking theo yêu cầu. |
-| TCP đọc ít byte hơn đã gửi | TCP là stream và `read` có thể trả một phần | Lặp tới khi đủ bytes theo framing/length của giao thức. |
-| UDP nhận thiếu bytes | Buffer quá nhỏ khiến phần dư datagram bị loại bỏ | Chọn kích thước buffer và giới hạn payload của giao thức; không coi UDP như TCP stream. |
-| Dùng `Inet6Address` để xác định số cổng | `Inet6Address` chỉ chứa địa chỉ IP, không có port | Sử dụng `InetSocketAddress(ip, port)`. |
-| Chọn `INET6` nhưng không join được multicast IPv4 group | Family/group không phù hợp | Chọn `INET` cho IPv4 multicast, `INET6` cho IPv6 multicast. |
+| `DatagramChannel.open(INET6)` throws `UnsupportedOperationException` | IPv6 is unsupported or disabled on the platform/JVM | Check IPv6 support and JVM/OS config; if IPv6 is mandatory, do not silently fall back to IPv4. |
+| `INET` socket cannot bind `::1` | IPv4 family is incompatible with `Inet6Address` | Use `INET6` for IPv6, or a suitable IPv4 address for `INET`. |
+| Creating `INET6` succeeds but connecting still fails | IPv6 route/firewall/peer/listener is incompatible despite family availability | Check actual bind, address/port, OS networking, and the specific exception. |
+| `INET6` socket receives some IPv4 connections | Platform may use dual-stack/IPv4-mapped addresses | Do not infer IPv6-only; check security policy and test dual-stack behavior empirically. |
+| `localhost` resolves differently than expected | Resolver/hosts/JVM prioritize IPv4 or IPv6 differently | Use literal addresses in tests; for real hosts, handle A/AAAA lists intentionally. |
+| `getByName("::1")` succeeds but `open(INET6)` fails | Parsing a literal does not prove IPv6 socket support | Separate address parsing checks from real network checks. |
+| `BindException: Address already in use` | Fixed port is already bound by another process, or reuse policy | Use port `0` in tests; for real servers, manage ports/reuse explicitly. |
+| TCP `SocketChannel.open(INET6)` cannot connect to IPv4-only server | Incompatible family/address; dual-stack differs across OSes | Use a family/address matching the peer or design compatible listeners for each family. |
+| UDP `receive` returns `null` in tests | `DatagramChannel` is non-blocking and no datagram has arrived yet | Use `Selector`/deadline polling loop or blocking mode as required. |
+| TCP reads fewer bytes than sent | TCP is a stream and `read` can return partial data | Loop until enough bytes arrive per protocol framing/length. |
+| UDP receives truncated bytes | Buffer too small, causing excess datagram bytes to be discarded | Choose buffer size and protocol payload limits appropriately; do not treat UDP like a TCP stream. |
+| Using `Inet6Address` to specify a port number | `Inet6Address` holds only an IP address, no port | Use `InetSocketAddress(ip, port)`. |
+| Choosing `INET6` but unable to join IPv4 multicast group | Family/group mismatch | Choose `INET` for IPv4 multicast, `INET6` for IPv6 multicast. |
 
-### Những giả định không nên đưa vào mã production
+### Assumptions You Should Not Put into Production Code
 
-- “Nếu `INET6` mở thành công thì socket chỉ nhận IPv6” — **không đủ căn cứ**.
-- “`INET` là TCP và `INET6` là UDP” — **sai lớp khái niệm**.
-- “Java 15 mới có `DatagramChannel.open(ProtocolFamily)`” — **sai mốc phiên bản**.
-- “`DatagramChannel.open()` không tham số luôn dùng IPv4” — **không được API bảo đảm**.
-- “Địa chỉ IPv6 là hai IPv4 nối vào nhau” — **không đúng mô hình biểu diễn**.
-- “Thử trên loopback chứng minh mọi router/firewall đều hỗ trợ IPv6” — **không đúng phạm vi kiểm thử**.
-- “Chỉ đổi `java.net.preferIPv6Addresses` trong code thì socket `INET` chuyển sang IPv6” — **không đúng**.
-- “Java `StandardSocketOptions` luôn có option `IPV6_V6ONLY` để bật/tắt dual-stack” — **không có hợp đồng di động như vậy trong bộ StandardSocketOptions được dùng ở ví dụ**.
+- “If `INET6` opens successfully, the socket only accepts IPv6” — **insufficient grounds**.
+- “`INET` is TCP and `INET6` is UDP” — **wrong conceptual layer**.
+- “Java 15 introduced `DatagramChannel.open(ProtocolFamily)`” — **wrong version milestone**.
+- “Parameterless `DatagramChannel.open()` always uses IPv4” — **not guaranteed by the API**.
+- “An IPv6 address is two IPv4 addresses concatenated” — **incorrect representation model**.
+- “Passing on loopback proves every router/firewall supports IPv6” — **outside test scope**.
+- “Just changing `java.net.preferIPv6Addresses` in code turns an `INET` socket into IPv6” — **incorrect**.
+- “Java `StandardSocketOptions` always has an `IPV6_V6ONLY` option to toggle dual-stack” — **no such portable contract exists in the StandardSocketOptions set used in the examples**.
 
-## 11. Checklist để đưa vào kiểm thử dự án
+## 11. Checklist for Project Testing
 
-1. **Xác định mục tiêu:** ứng dụng cần IPv4-only, IPv6-only hay dual-stack? Cần UDP hay TCP?
-2. **Chọn family rõ ràng:** dùng `DatagramChannel.open(INET/INET6)` hoặc TCP `SocketChannel`/`ServerSocketChannel.open(family)` khi family có ý nghĩa hợp đồng.
-3. **Bind đúng địa chỉ:** `Inet4Address` với IPv4 loopback/wildcard tương ứng; `Inet6Address` với IPv6 loopback/wildcard tương ứng.
-4. **Không phụ thuộc resolver trong unit test:** dùng `127.0.0.1` và `::1`; tách bài test DNS/hostname thành nhóm khác.
-5. **Có xử lý IPv6 unavailable:** `UnsupportedOperationException`/`IOException` phải được phân loại; phân biệt SKIP cho môi trường tùy chọn với FAIL khi IPv6 bắt buộc.
-6. **Kiểm thử ít nhất hai hướng UDP/TCP nếu chương trình dùng cả hai:** đừng lấy thành công UDP để kết luận TCP listener chắc chắn hoạt động.
-7. **Kiểm thử mismatch:** thử gia đình địa chỉ không tương thích và kiểm tra chương trình từ chối thay vì im lặng thay đổi family.
-8. **Đối chiếu dual-stack thực tế:** với listener `INET6`, cần kiểm chứng riêng khả năng nhận IPv4 theo chính sách, bind và OS.
-9. **Quản lý tài nguyên:** luôn đóng channel bằng `try-with-resources`; dùng cổng `0` cho test; timeout/deadline để tránh treo CI.
-10. **Xác minh giao thức ứng dụng:** TCP cần framing, UDP cần thiết kế loss/retry nếu cần; việc chọn IP family không tạo tính tin cậy hay bảo mật.
-11. **Theo dõi môi trường triển khai:** phiên bản JDK, OS, IPv6 enabled, thuộc tính `java.net.preferIPv4Stack` và `java.net.preferIPv6Addresses`, cấu hình container/firewall.
-12. **Giới hạn phạm vi kết luận:** chạy loopback thành công là bằng chứng local, không chứng minh endpoint Internet bên ngoài có DNS/routing/ACL đúng.
+1. **Define the goal:** does the app need IPv4-only, IPv6-only, or dual-stack? Does it need UDP or TCP?
+2. **Choose the family explicitly:** use `DatagramChannel.open(INET/INET6)` or TCP `SocketChannel`/`ServerSocketChannel.open(family)` when the family is contractually significant.
+3. **Bind the right address:** `Inet4Address` with the corresponding IPv4 loopback/wildcard; `Inet6Address` with the corresponding IPv6 loopback/wildcard.
+4. **Avoid resolver dependencies in unit tests:** use `127.0.0.1` and `::1`; keep DNS/hostname tests in a separate group.
+5. **Handle IPv6 unavailability:** classify `UnsupportedOperationException`/`IOException`; distinguish SKIP for optional environments from FAIL when IPv6 is mandatory.
+6. **Test both UDP and TCP if the program uses both:** do not take UDP success as proof that a TCP listener definitely works.
+7. **Test mismatches:** try an incompatible address family and verify the program rejects it rather than silently changing families.
+8. **Verify actual dual-stack behavior:** for an `INET6` listener, separately verify whether it accepts IPv4 according to policy, bind, and OS.
+9. **Manage resources:** always close channels via `try-with-resources`; use port `0` for tests; use timeouts/deadlines to prevent CI hangs.
+10. **Verify application protocol:** TCP needs framing; UDP needs loss/retry design if required; choosing an IP family does not provide reliability or security.
+11. **Track deployment environment:** JDK version, OS, IPv6 enabled, `java.net.preferIPv4Stack` and `java.net.preferIPv6Addresses` properties, container/firewall configuration.
+12. **Bound your conclusions:** succeeding on loopback is local evidence and does not prove external Internet endpoints have working DNS/routing/ACLs.
 
-## 12. Tài liệu chính thức còn áp dụng
+## 12. Current Official Documentation
 
-- [Java SE 26 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET`, `INET6` và các họ giao thức chuẩn.
-- [Java SE 26 — ProtocolFamily](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/ProtocolFamily.html): hợp đồng tên của protocol family.
-- [Java SE 26 — DatagramChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open(ProtocolFamily)` (từ Java 7), family mặc định, multicast, `receive` và `send`.
-- [Java SE 26 — SocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html): `open(ProtocolFamily)` (từ Java 15), `connect`, `read`, `write`.
-- [Java SE 26 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): `open(ProtocolFamily)` (từ Java 15), `bind`, `accept`.
-- [Java SE 26 — Inet4Address / Inet6Address](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): địa chỉ IP và các dạng literal/hostname.
+- [Java SE 26 — StandardProtocolFamily](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html): `INET`, `INET6`, and standard protocol families.
+- [Java SE 26 — ProtocolFamily](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/ProtocolFamily.html): naming contract of protocol families.
+- [Java SE 26 — DatagramChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/DatagramChannel.html): `open(ProtocolFamily)` (since Java 7), default family, multicast, `receive`, and `send`.
+- [Java SE 26 — SocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html): `open(ProtocolFamily)` (since Java 15), `connect`, `read`, `write`.
+- [Java SE 26 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html): `open(ProtocolFamily)` (since Java 15), `bind`, `accept`.
+- [Java SE 26 — Inet4Address / Inet6Address](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html): IP addresses and literal/hostname forms.
 - [Java SE 26 — Networking Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv4Stack`, `java.net.preferIPv6Addresses`.
-- [JEP 373 — Reimplement the Legacy Datagram Socket API](https://openjdk.org/jeps/373): mốc Java 15 với triển khai UDP socket bên trong; không phải thay đổi ý nghĩa của enum family.
+- [JEP 373 — Reimplement the Legacy Datagram Socket API](https://openjdk.org/jeps/373): Java 15 milestone for internal UDP socket implementation; not a change to the meaning of family enums.
 
-**Kết luận:** `StandardProtocolFamily.INET` biểu thị **IPv4**, `INET6` biểu thị **IPv6**. Chúng chọn họ địa chỉ khi tạo **TCP hoặc UDP channel**, còn kiểu transport do `SocketChannel`/`ServerSocketChannel` hay `DatagramChannel` xác định. Kiểm thử đúng family phải bao gồm loại địa chỉ, thao tác bind/connect/send/receive, khả năng IPv6 của môi trường và chính sách dual-stack — không chỉ so sánh tên enum.
+**Conclusion:** `StandardProtocolFamily.INET` represents **IPv4**, and `INET6` represents **IPv6**. They select the address family when creating **TCP or UDP channels**, while the transport type is determined by `SocketChannel`/`ServerSocketChannel` or `DatagramChannel`. Testing a family properly must cover address type, bind/connect/send/receive operations, environment IPv6 capability, and dual-stack policy — not merely comparing enum names.

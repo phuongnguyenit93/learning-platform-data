@@ -1,45 +1,45 @@
-# Vòng đời hidden class: phân biệt Java heap và HotSpot Metaspace
+# Hidden Class Lifecycle: Distinguishing the Java Heap and HotSpot Metaspace
 
-> **Ngữ cảnh:** Java 15 chuẩn hóa hidden classes qua JEP 371 và `MethodHandles.Lookup.defineHiddenClass`. Chúng vẫn là API chính thức trên các JDK hiện đại. Bài này giải thích **dữ liệu nào nằm trên heap, dữ liệu nào thuộc Metaspace**, vì sao tạo nhiều hidden classes có thể làm tăng sử dụng bộ nhớ theo **hai cơ chế khác nhau**, và khi nào một hidden class có thể được JVM unload. **Metaspace là thuật ngữ/thiết kế của HotSpot**, còn Java Virtual Machine Specification không bắt buộc mọi JVM dùng đúng một vùng native memory có tên như vậy.
+> **Context:** Java 15 standardized hidden classes via JEP 371 and `MethodHandles.Lookup.defineHiddenClass`. They remain an official API on modern JDKs. This lesson explains **which data resides on the heap and which belongs to Metaspace**, why creating many hidden classes can increase memory consumption via **two different mechanisms**, and when a hidden class can be unloaded by the JVM. **Metaspace is a HotSpot term/design**, whereas the Java Virtual Machine Specification does not require every JVM to use a native memory region with that exact name.
 
-## 1. Trả lời ngắn: heap chứa object, Metaspace chứa class metadata
+## 1. Short answer: heap holds objects, Metaspace holds class metadata
 
-Một hidden class là một **class thực sự ở runtime**. Khi định nghĩa nó, JVM cần lưu **thông tin mô tả class**. Nếu tạo instance của hidden class, JVM còn phải cấp phát **các object**. Hai nhóm này thường thuộc hai vùng khác nhau trên **HotSpot**.
+A hidden class is a **real class at runtime**. When defining it, the JVM must store **information describing the class**. If instances of the hidden class are created, the JVM must also allocate **objects**. These two groups typically belong to two different regions in **HotSpot**.
 
-| Góc nhìn | Java heap | HotSpot Metaspace |
+| Perspective | Java heap | HotSpot Metaspace |
 | --- | --- | --- |
-| Mục đích | Chứa **Java objects và arrays** | Chứa **class metadata** do HotSpot quản lý |
-| Ví dụ liên quan hidden class | Instance của hidden class; mảng là field của instance; `byte[]` chứa class-file bytes; `Class<?>` mirror trong HotSpot; object `Lookup`/`MethodHandle` | Cấu trúc metadata mô tả class, method, runtime constant pool và thông tin liên kết do VM quản lý |
-| Kiểu cấp phát | Vùng bộ nhớ của Java object được garbage collector quản lý | Bộ nhớ **native/off-heap** do bộ cấp phát Metaspace của HotSpot quản lý |
-| Tác nhân thu hồi | GC xác định object không còn reachable | **Class unloading** cho phép VM giải phóng/recycle metadata; GC và chính sách VM ảnh hưởng thời điểm |
-| Giới hạn phổ biến | `-Xmx` (kích thước heap tối đa) | `-XX:MaxMetaspaceSize` (giới hạn Metaspace của HotSpot nếu được cấu hình) |
-| Lỗi thường gặp | `OutOfMemoryError: Java heap space` | `OutOfMemoryError: Metaspace` hoặc lỗi liên quan vùng class metadata |
-| Công cụ quan sát | Heap histogram/dump, `GC.heap_info`, JFR/JMX | `VM.metaspace`, `VM.classloader_stats`, NMT, class load/unload logs |
-| Điều không suy ra được | Heap giảm không chứng minh class đã unload | Metaspace giảm không chứng minh toàn bộ object liên quan trên heap đã hết |
+| Purpose | Holds **Java objects and arrays** | Holds **class metadata** managed by HotSpot |
+| Examples related to hidden classes | Instances of the hidden class; arrays that are fields of instances; `byte[]` holding class-file bytes; `Class<?>` mirror in HotSpot; `Lookup`/`MethodHandle` objects | Metadata structures describing classes, methods, runtime constant pools, and linkage info managed by the VM |
+| Allocation style | Java object memory region managed by the garbage collector | **Native/off-heap** memory managed by HotSpot's Metaspace allocator |
+| Reclamation trigger | GC determines objects are no longer reachable | **Class unloading** allows the VM to free/recycle metadata; GC and VM policies affect timing |
+| Common limit | `-Xmx` (maximum heap size) | `-XX:MaxMetaspaceSize` (HotSpot Metaspace limit if configured) |
+| Common error | `OutOfMemoryError: Java heap space` | `OutOfMemoryError: Metaspace` or errors related to class metadata space |
+| Observation tools | Heap histogram/dump, `GC.heap_info`, JFR/JMX | `VM.metaspace`, `VM.classloader_stats`, NMT, class load/unload logs |
+| What cannot be inferred | Heap shrinking does not prove classes were unloaded | Metaspace shrinking does not prove all related objects on the heap are gone |
 
-**Điểm quan trọng:** class metadata không phải là các instance của class. Một class chỉ định nghĩa **một lần** nhưng có thể tạo **nhiều triệu instance**. Ngược lại, một chương trình có thể sinh **rất nhiều class khác nhau** mà mỗi class chỉ có một instance hoặc không có instance nào. Hai kiểu tăng trưởng này tạo ra các mẫu tiêu thụ bộ nhớ khác nhau.
+**Key point:** class metadata is not the instances of a class. A class is defined **once**, yet can have **millions of instances**. Conversely, a program can generate **many different classes** where each class has only one instance or none at all. These two growth patterns produce different memory consumption profiles.
 
-Không dùng công thức “một class = một object trên heap” hoặc “một instance = một phần Metaspace mới”. Class metadata và instance có vòng đời liên quan nhưng không đồng nhất.
+Do not use formulas like "one class = one heap object" or "one instance = a new chunk of Metaspace." Class metadata and instances have related but non-identical lifecycles.
 
-## 2. Bốn thực thể khi gọi `defineHiddenClass`
+## 2. Four entities when calling `defineHiddenClass`
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
-byte[] classFileBytes = ...; // class file đã biên dịch
+byte[] classFileBytes = ...; // compiled class file
 MethodHandles.Lookup hiddenLookup =
         MethodHandles.lookup().defineHiddenClass(classFileBytes, false);
 Class<?> hiddenType = hiddenLookup.lookupClass();
 ~~~
 
-Đây là **đoạn mã minh họa**, không phải file tự chạy. Trong HotSpot hiện đại, nên nhận diện:
+This is an **illustrative snippet**, not a self-running file. In modern HotSpot, recognize:
 
-1. **`byte[] classFileBytes`:** một Java byte array trên **heap**. Nó là **đầu vào** cho API, không phải toàn bộ bộ nhớ runtime mà class sau đó dùng. Sau khi class đã được định nghĩa, giữ lại một bản sao `byte[]` lớn trong cache có thể tiếp tục tốn **heap** độc lập với class metadata.
-2. **Metadata của hidden class:** VM tạo cấu trúc runtime cần để xác định methods, fields, interfaces, constant pool và quá trình liên kết. Trên HotSpot, phần metadata thuộc **Metaspace/native memory**; kích thước không phải chỉ bằng số byte của file `.class`.
-3. **`Class<?> hiddenType`:** một **Java object** đại diện cho class ở runtime; trên HotSpot, Java mirror này là object trên **heap** và kết nối với metadata VM. Không được hiểu rằng vì `Class<?>` nằm trên heap nên toàn bộ metadata cũng nằm trên heap.
-4. **`hiddenLookup`, method handle và instance:** các đối tượng Java mà chương trình giữ reference tới đều tiêu thụ **heap**; một số tài nguyên runtime bổ sung có thể nằm ở những vùng khác của VM. Chúng còn có thể **giữ hidden class sống** thông qua chuỗi reference.
+1. **`byte[] classFileBytes`:** a Java byte array on the **heap**. It is the **input** to the API, not the entire runtime memory the class later uses. After the class is defined, keeping a copy of a large `byte[]` in a cache can continue consuming **heap** independently of class metadata.
+2. **Metadata of the hidden class:** the VM builds runtime structures needed to define methods, fields, interfaces, constant pools, and linkage. On HotSpot, this metadata resides in **Metaspace/native memory**; its size does not simply equal the byte count of the `.class` file.
+3. **`Class<?> hiddenType`:** a **Java object** representing the class at runtime; on HotSpot, this Java mirror is an object on the **heap** connected to VM metadata. Do not assume that because `Class<?>` lives on the heap, all metadata also lives on the heap.
+4. **`hiddenLookup`, method handles, and instances:** the Java objects to which the program holds references consume **heap**; some additional runtime resources may live in other VM regions. They can also **keep the hidden class alive** through reference chains.
 
-Nếu tiếp tục:
+Continuing further:
 
 ~~~java
 MethodHandle constructor =
@@ -48,65 +48,65 @@ MethodHandle constructor =
 Object instance = constructor.invoke();
 ~~~
 
-`instance` là Java object. Những field object của nó, chẳng hạn `byte[] payload`, cũng sống trên heap. Trong khi đó **metadata định nghĩa class của instance** vẫn thuộc vùng quản lý class metadata.
+`instance` is a Java object. Its object fields, such as `byte[] payload`, also live on the heap. Meanwhile, the **metadata defining the instance's class** still belongs to the class metadata region.
 
-### Sơ đồ khái niệm
+### Conceptual diagram
 
 ~~~text
 Java HEAP                              HOTSPOT METASPACE / NATIVE
 ┌────────────────────────────────┐     ┌────────────────────────────┐
-│ byte[] classFileBytes           │     │ metadata hidden class      │
+│ byte[] classFileBytes           │     │ hidden class metadata      │
 │ Class<?> hiddenType ─────────────┼────>│ method/field descriptors   │
-│ Lookup hiddenLookup             │     │ runtime constant pool...  │
+│ Lookup hiddenLookup             │     │ runtime constant pool...   │
 │ MethodHandle constructor        │     └────────────────────────────┘
 │ instance ──> byte[] payload      │
-│ các object/cache khác           │     Vùng khác, ví dụ Code Cache:
-└────────────────────────────────┘     │ mã máy do JIT biên dịch    │
+│ other objects/caches            │     Other regions, e.g. Code Cache:
+└────────────────────────────────┘     │ JIT-compiled machine code  │
                                        └────────────────────────────┘
 ~~~
 
-Sơ đồ chỉ thể hiện **vai trò**, không phải bản đồ địa chỉ thực của JVM. Ví dụ **Code Cache** dành cho mã máy JIT trên HotSpot là một vùng khác, không nên gộp vô điều kiện vào heap hay class metadata Metaspace.
+The diagram only shows **roles**, not an actual JVM address map. For instance, the **Code Cache** for JIT-compiled machine code on HotSpot is a separate region and should not be unconditionally lumped into either the heap or Metaspace class metadata.
 
-## 3. Tại sao cần phân biệt `Class<?>` với class metadata?
+## 3. Why distinguish `Class<?>` from class metadata?
 
-Java code nhìn thấy `Class<?>` qua `hiddenLookup.lookupClass()`, `object.getClass()` hoặc các API reflection. Từ đó dễ tưởng rằng chỉ có một object và GC sẽ tự thu hồi tất cả giống object khác.
+Java code sees `Class<?>` through `hiddenLookup.lookupClass()`, `object.getClass()`, or reflection APIs. It is easy to assume there is just one object and GC will reclaim everything like any other object.
 
-Thực tế trên HotSpot:
+In reality on HotSpot:
 
-- `Class<?>` là **đối tượng phản chiếu lớp** mà Java code có thể nắm giữ.
-- JVM có metadata cấp VM để mô tả cấu trúc class, phục vụ verification/linking, dispatch và quản lý vòng đời.
-- Một Java object `Class<?>` **còn reachable** có thể ngăn class tương ứng bị unload, dù Java application không còn instance nào.
-- Một method handle, `Lookup`, call site hoặc cache khác có thể nắm giữ thông tin lớp theo cách **gián tiếp**, khiến class vẫn có lý do tiếp tục tồn tại.
-- Ngay cả khi ứng dụng không còn nắm giữ trực tiếp `Class<?>`, một instance đang sống hoặc một chuỗi reference khác vẫn có thể khiến class cần được giữ.
+- `Class<?>` is the **class reflection mirror object** that Java code can hold.
+- The JVM maintains VM-level metadata describing class structure for verification/linking, dispatch, and lifecycle management.
+- A **reachable** `Class<?>` Java object can prevent the corresponding class from unloading, even when the Java application has no instances left.
+- A method handle, `Lookup`, call site, or another cache can retain class information **indirectly**, giving the class a reason to stay alive.
+- Even if the application no longer holds `Class<?>` directly, a live instance or another reference chain can still require the class to be kept.
 
-Vì vậy, đừng chỉ hỏi “có bao nhiêu instance hidden class?” khi điều tra class metadata. Một cache chứa hàng nghìn `Class<?>`/`MethodHandle` có thể khiến nhiều class sống lâu dù không có object nghiệp vụ nào đang sử dụng.
+Therefore, do not ask only "how many hidden class instances exist?" when investigating class metadata. A cache holding thousands of `Class<?>`/`MethodHandle` entries can keep many classes alive even with zero active business objects.
 
-**Không nhầm `String.getClass()` với việc lấy một bản sao metadata.** Những API này trả về class mirror/reference; không tạo thêm một class runtime mới.
+**Do not confuse `String.getClass()` with obtaining a copy of metadata.** Those APIs return the class mirror/reference; they do not create a new runtime class.
 
-## 4. Hidden class thông thường và named class khác nhau về unloading
+## 4. How default hidden classes and named classes differ in unloading
 
-### 4.1. Named class: gắn chặt hơn với defining class loader
+### 4.1. Named classes: more tightly bound to the defining class loader
 
-Một named class được định nghĩa qua class loader thông thường có quan hệ vòng đời mạnh với **defining loader**. Theo mô hình class unloading, nó chỉ có thể được unload khi loader định nghĩa có thể trở nên reclaimable, cùng các điều kiện liên quan. Với **application class loader** tồn tại gần như suốt phiên chạy, nhiều named classes được giữ lâu dài.
+A named class defined through a normal class loader has a strong lifecycle relationship with its **defining loader**. Under the class unloading model, it can only be unloaded when its defining loader becomes reclaimable, along with related conditions. With an **application class loader** that lives for almost the entire run, many named classes are kept long-term.
 
-Điều này không có nghĩa Java không bao giờ unload named class: một hệ thống plugin dùng các **class loaders có vòng đời ngắn** có thể unload một tập class cùng loader khi không còn reference ngăn việc thu hồi.
+This does not mean Java never unloads named classes: a plugin system using **short-lived class loaders** can unload a group of classes together with their loader when no references prevent reclamation.
 
-### 4.2. Hidden class mặc định: có thể unload dù loader còn sống
+### 4.2. Default hidden classes: can unload even while the loader is alive
 
-Theo Javadoc của `Lookup.defineHiddenClass`, **mặc định** một hidden class có thể được unload **ngay cả khi class loader được đánh dấu là defining loader vẫn còn reachable**.
+According to the Javadoc for `Lookup.defineHiddenClass`, **by default** a hidden class can be unloaded **even when the class loader recorded as its defining loader remains reachable**.
 
-Đây là lý do hidden class hữu ích trong runtime tạo **rất nhiều class có thời gian sử dụng ngắn**, chẳng hạn một số chiến lược code generation. VM có thể giải phóng metadata của các hidden classes không còn cần tới mà không bắt buộc chờ dỡ bỏ toàn bộ loader.
+This is why hidden classes are useful in runtimes that generate **many short-lived classes**, such as certain code-generation strategies. The VM can free metadata of unneeded hidden classes without having to discard the entire loader.
 
-**Nhưng “có thể unload” không phải “sẽ unload ngay”:**
+**However, "can be unloaded" is not "will be unloaded immediately":**
 
-- Nếu vẫn có instance, `Class<?>` mirror, `Lookup`, method handle hoặc reference giữ class sống, class chưa đủ điều kiện thu hồi.
-- Sau khi mất references liên quan, VM/GC **vẫn quyết định khi nào** tiến hành unloading.
-- Không có bảo đảm rằng lời gọi `System.gc()` sẽ lập tức unload class.
-- Mất reference tới biến `Class<?>` trong **một phương thức** chưa chứng minh mọi cache, call site hoặc tài nguyên nội bộ khác đã thả class.
+- If instances, the `Class<?>` mirror, `Lookup`, method handles, or retaining references remain, the class is not yet eligible for reclamation.
+- Once relevant references are gone, the VM/GC **still decides when** to perform unloading.
+- There is no guarantee that calling `System.gc()` will immediately unload the class.
+- Losing a reference to a `Class<?>` variable in **one method** does not prove all caches, call sites, or internal resources have released the class.
 
-### 4.3. `ClassOption.STRONG`: vòng đời giống quan hệ của named class với loader
+### 4.3. `ClassOption.STRONG`: lifecycle like a named class's relationship with its loader
 
-Cách tạo:
+Creation:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -117,20 +117,20 @@ MethodHandles.Lookup hiddenLookup =
         );
 ~~~
 
-`STRONG` được mô tả trong `MethodHandles.Lookup.ClassOption`: hidden class có **quan hệ mạnh** với defining class loader, giống class thường. Nó chỉ có thể được unload khi defining loader không còn reachable và có thể được GC reclaim.
+`STRONG` is described in `MethodHandles.Lookup.ClassOption`: the hidden class has a **strong relationship** with its defining class loader, like an ordinary class. It can only be unloaded when the defining loader becomes unreachable and can be reclaimed by GC.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Dùng `STRONG` với một loader sống lâu có thể khiến metadata của các hidden classes **tồn tại lâu hơn**.
-- Nếu sinh hàng chục nghìn hidden classes với `STRONG` trong một loader sống suốt tiến trình, áp lực lên Metaspace có thể giống tạo rất nhiều named classes.
-- Bỏ option `STRONG` **không** có nghĩa class sẽ biến mất ngay khi một instance chết. Điều kiện reachability và chính sách GC vẫn áp dụng.
-- Quan hệ unloading được xác lập **lúc định nghĩa class**, không phải cờ có thể đổi sau khi tạo.
+- Using `STRONG` with a long-lived loader can cause hidden class metadata to **live much longer**.
+- Generating tens of thousands of `STRONG` hidden classes under a process-long loader can put pressure on Metaspace similar to generating many named classes.
+- Omitting `STRONG` does **not** mean the class vanishes immediately when an instance dies. Reachability rules and GC policy still apply.
+- The unloading relationship is established **at class definition time**, not as a flag that can be changed after creation.
 
-### 4.4. `NESTMATE` không phải cờ quản lý bộ nhớ
+### 4.4. `NESTMATE` is not a memory-management flag
 
-Một option khác là `ClassOption.NESTMATE`, dùng để đưa hidden class vào quan hệ **nestmate/private access** phù hợp. Nó **không phải** `STRONG`, không tự đảm bảo unload nhanh hơn hoặc chậm hơn.
+Another option is `ClassOption.NESTMATE`, used to place the hidden class into an appropriate **nestmate/private access** relationship. It is **not** `STRONG` and does not by itself guarantee faster or slower unloading.
 
-Các option có thể phối hợp khi API cho phép:
+Options can be combined where the API allows:
 
 ~~~java
 lookup.defineHiddenClass(
@@ -141,28 +141,28 @@ lookup.defineHiddenClass(
 );
 ~~~
 
-Đây là **mảnh mã minh họa** bên trong phương thức; người đọc cần hiểu mỗi option có nhiệm vụ khác nhau: quyền truy cập theo nest và quan hệ vòng đời với loader.
+This is an **illustrative code fragment** inside a method; readers must understand that each option has a distinct responsibility: nest-based access privileges and loader lifecycle relationship.
 
-## 5. Một bảng các trường hợp cần suy luận đúng
+## 5. A table of scenarios for sound reasoning
 
-| Trường hợp | Heap | Metaspace / class unloading |
+| Scenario | Heap | Metaspace / class unloading |
 | --- | --- | --- |
-| Giữ `byte[]` của 10.000 class files trong cache | Heap có thể tăng mạnh vì giữ nhiều arrays | **Chưa đủ bằng chứng** Metaspace tăng: các bytes có thể chưa từng được định nghĩa thành class |
-| Tạo một hidden class rồi tạo nhiều instance có `byte[] payload` lớn | Heap tăng theo instance/payload | Metadata của một class không tăng theo số instance một cách tuyến tính |
-| Gọi `defineHiddenClass` hàng nghìn lần với cùng class-file bytes | Có `Class<?>` mirrors và object runtime liên quan | Mỗi lần tạo **một class runtime mới**, metadata có thể tăng |
-| Giữ `Class<?>` của mỗi hidden class trong `List` mạnh | Heap giữ list và class mirrors | Các class được giữ reachable; khả năng unload bị hạn chế |
-| Giữ mọi `MethodHandle` được trả về trong static cache | Heap giữ handles/cache | Handles có thể giữ class/target metadata sống |
-| Bỏ tất cả references đến hidden class mặc định | Object không còn reachable có thể được GC thu hồi | Class **có thể** unload ngay cả khi loader còn reachable; không có deadline |
-| Dùng `STRONG` với loader dài hạn | Heap có thể ít object nghiệp vụ | Metaspace có thể vẫn giữ metadata cho đến khi loader có thể thu hồi |
-| Gỡ một plugin và để class loader không còn reachable | Các Java objects liên quan có thể được GC thu hồi | Named/strong hidden classes của loader có thể unload; phụ thuộc references và GC |
-| `-Xmx` tăng lên nhưng lỗi `Metaspace` vẫn xảy ra | Heap được phép lớn hơn | Không trực tiếp tăng hạn mức metadata native Metaspace |
-| `-XX:MaxMetaspaceSize` tăng nhưng Java heap đang đầy | Metaspace được phép lớn hơn | Không xử lý object leak trên heap |
+| Caching `byte[]` of 10,000 class files | Heap can grow sharply from holding many arrays | **Insufficient evidence** that Metaspace grows: the bytes may never have been defined as classes |
+| Creating one hidden class and many instances each holding a large `byte[] payload` | Heap grows with instances/payloads | Metadata for one class does not scale linearly with instance count |
+| Calling `defineHiddenClass` thousands of times with identical class-file bytes | `Class<?>` mirrors and related runtime objects exist | Each call creates **a new runtime class**; metadata can grow |
+| Keeping `Class<?>` of every hidden class in a strong `List` | Heap holds the list and class mirrors | Classes stay reachable; unloading eligibility is restricted |
+| Keeping every returned `MethodHandle` in a static cache | Heap holds handles/cache | Handles can keep class/target metadata alive |
+| Dropping all references to a default hidden class | Unreachable objects can be reclaimed by GC | The class **can** unload even while the loader stays reachable; no deadline |
+| Using `STRONG` with a long-lived loader | Heap may have few business objects | Metaspace may retain metadata until the loader becomes reclaimable |
+| Unloading a plugin and making its class loader unreachable | Related Java objects can be reclaimed by GC | Named/strong hidden classes of the loader can unload; depends on references and GC |
+| Increasing `-Xmx` while `Metaspace` errors still occur | Heap is allowed to grow larger | Does not directly raise the native Metaspace metadata limit |
+| Increasing `-XX:MaxMetaspaceSize` while Java heap is full | Metaspace is allowed to grow larger | Does not fix object leaks on the heap |
 
-Hai câu cần nhớ: **heap pressure** và **metadata pressure** có thể xuất hiện đồng thời nhưng không phải một hiện tượng; **class unloading** có quan hệ với GC nhưng không đồng nghĩa với thu hồi một instance thông thường.
+Two points to remember: **heap pressure** and **metadata pressure** can occur together, yet they are not the same phenomenon; **class unloading** relates to GC, yet is not identical to reclaiming an ordinary instance.
 
-## 6. Ví dụ Java 17+ chạy được: class metadata và instance là hai thực thể
+## 6. Runnable Java 17+ example: class metadata and instances are two distinct entities
 
-Ví dụ dùng **hai file** trong cùng thư mục và package mặc định. Nó tạo cùng lúc hai hidden classes từ cùng bytes, một bản mặc định và một bản có `STRONG`, rồi tạo một instance có mảng payload trên heap.
+The example uses **two files** in the same directory and default package. It defines two hidden classes at the same time from the same bytes—one default and one with `STRONG`—and then instantiates an object with a payload array on the heap.
 
 ### File `TaskTemplate.java`
 
@@ -180,7 +180,7 @@ public class TaskTemplate implements Runnable {
 }
 ~~~
 
-Class này là **named template** để `javac` tạo `TaskTemplate.class`. Mục tiêu của chương trình sau không phải là biến named class thành hidden class; mỗi lời gọi `defineHiddenClass` tạo **một class runtime mới** từ bytes của template.
+This class is a **named template** for `javac` to produce `TaskTemplate.class`. The goal of the program below is not to convert the named class into a hidden class; each `defineHiddenClass` call creates **a new runtime class** from the template's bytes.
 
 ### File `HiddenMemoryDemo.java`
 
@@ -238,16 +238,16 @@ public class HiddenMemoryDemo {
 }
 ~~~
 
-Cả `TaskTemplate` và `HiddenMemoryDemo` thuộc unnamed package, đáp ứng yêu cầu same package và full privilege của `defineHiddenClass` trong ví dụ.
+Both `TaskTemplate` and `HiddenMemoryDemo` belong to the unnamed package, satisfying the same-package and full-privilege requirements of `defineHiddenClass` in the example.
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ~~~bash
 javac TaskTemplate.java HiddenMemoryDemo.java
 java HiddenMemoryDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 ordinary hidden: true
@@ -259,126 +259,126 @@ instance is Runnable: true
 payload bytes: 32
 ~~~
 
-Giải thích từng điểm:
+Point-by-point explanation:
 
-1. Cả hai class do `defineHiddenClass` tạo đều là hidden: **`isHidden() == true`**.
-2. Hai lời gọi `defineHiddenClass` cùng bytes tạo **hai class runtime riêng**; không phải hai tên khác nhau của cùng class.
-3. `task` là một instance của hidden class mặc định. Instance và mảng `payload` trong đó là **Java objects trên heap**.
-4. Metadata để VM thực thi instance thuộc về hidden class đã được định nghĩa; trên HotSpot, đó là vùng class metadata ở **Metaspace**, không phải `payload`.
-5. `TaskTemplate.class` trỏ đến **named class** được biên dịch và tìm theo classpath; nó khác hai bản hidden đã tạo.
-6. Bản `STRONG` vẫn là **hidden class**. Option ảnh hưởng quan hệ **unloading**, không thay đổi kết quả của `Class.isHidden()` và không làm nó trở thành named class.
+1. Both classes created by `defineHiddenClass` are hidden: **`isHidden() == true`**.
+2. Two `defineHiddenClass` calls with identical bytes create **two separate runtime classes**, not two different names for the same class.
+3. `task` is an instance of the default hidden class. The instance and its `payload` array are **Java objects on the heap**.
+4. The metadata enabling the VM to execute the instance belongs to the defined hidden class; on HotSpot, that is the class metadata region in **Metaspace**, not `payload`.
+5. `TaskTemplate.class` refers to the **named class** compiled and loaded from the classpath; it differs from the two hidden variants created.
+6. The `STRONG` variant is still a **hidden class**. The option affects the **unloading** relationship, does not change `Class.isHidden()`, and does not make it a named class.
 
-**Tính quyết định của demo:** chương trình không giả định GC sẽ xảy ra và **không đo thời gian unload**. Không in các địa chỉ bộ nhớ, kích thước Metaspace hoặc tên hidden class có hậu tố runtime không ổn định, nên stdout trên là kết quả ổn định khi điều kiện chạy được đáp ứng.
+**Determinism of the demo:** the program does not assume GC will occur and **does not measure unloading time**. It prints no memory addresses, Metaspace sizes, or hidden class names with unstable runtime suffixes, so the stdout above is stable when execution conditions are met.
 
-Để kiểm tra khả năng biên dịch với Java 15 trên compiler hỗ trợ target:
+To check compilation compatibility with Java 15 on a compiler supporting that target:
 
 ~~~bash
 javac --release 15 TaskTemplate.java HiddenMemoryDemo.java
 ~~~
 
-Không dùng `--enable-preview`. API hidden class đã chính thức có từ Java 15.
+No `--enable-preview` is needed. The hidden class API has been official since Java 15.
 
-## 7. Vì sao không dùng `System.gc()` để chứng minh metadata đã giải phóng?
+## 7. Why not use `System.gc()` to prove metadata was freed?
 
-Một phép thử thường thấy:
+A common test attempt:
 
 ~~~java
-// Mảnh minh họa, KHÔNG phải test unloading đáng tin:
+// Illustrative snippet, NOT a reliable unloading test:
 hiddenType = null;
 System.gc();
 System.out.println("unloaded");
 ~~~
 
-Đoạn trên **không chứng minh** hidden class đã unload:
+This snippet **does not prove** the hidden class unloaded:
 
-- Gán một biến cục bộ thành `null` không loại mọi reference khác như `Lookup`, instance, method handle, static cache và call site.
-- `System.gc()` chỉ là **yêu cầu/gợi ý**; JVM không cam kết chạy GC hay class unloading ngay lập tức.
-- Compiler JIT, liveness của biến cục bộ và điểm safepoint ảnh hưởng việc giữ/chấm dứt references trong test.
-- Metaspace **used**, **committed** và **reserved** là ba đại lượng khác nhau; sau unloading, bộ nhớ có thể được VM giữ lại để tái sử dụng thay vì trả ngay cho hệ điều hành.
-- Một phép đo snapshot đơn lẻ không đủ kết luận class leak. Cần theo dõi **xu hướng qua nhiều chu kỳ hoạt động/GC**.
+- Setting a local variable to `null` does not remove other references such as `Lookup`, instances, method handles, static caches, and call sites.
+- `System.gc()` is only a **request/hint**; the JVM does not promise to run GC or class unloading immediately.
+- The JIT compiler, local-variable liveness, and safepoints affect reference retention/termination in tests.
+- Metaspace **used**, **committed**, and **reserved** are three distinct metrics; after unloading, memory may be retained by the VM for reuse instead of being returned immediately to the OS.
+- A single snapshot measurement is insufficient to conclude a class leak. You must track **trends over multiple operational/GC cycles**.
 
-Nếu muốn kiểm tra weak reachability bằng `WeakReference<Class<?>>`, hãy coi đó là **thí nghiệm GC không quyết định**, không phải assertion bắt buộc phải pass sau thời hạn cố định. Thậm chí khi weak reference được xóa, hãy dùng dữ liệu class-unloading/Metaspace phù hợp để đánh giá vòng đời metadata, không đánh đồng hai sự kiện ở cùng một thời điểm tuyệt đối.
+If you want to observe weak reachability using `WeakReference<Class<?>>`, treat it as a **non-deterministic GC experiment**, not an assertion required to pass after a fixed timeout. Even when a weak reference is cleared, use proper class-unloading/Metaspace data to evaluate metadata lifecycle rather than equating the two events at the exact same instant.
 
-## 8. Metaspace trên HotSpot: used, committed, reserved
+## 8. Metaspace on HotSpot: used, committed, reserved
 
-Phân biệt ba thông số trước khi đưa ra kết luận:
+Distinguish three metrics before drawing conclusions:
 
-| Chỉ số | Ý nghĩa khái quát | Cách đọc đúng |
+| Metric | General meaning | Proper interpretation |
 | --- | --- | --- |
-| **Used** | Phần bộ nhớ VM thực sự dùng cho metadata theo thước đo công cụ | Có thể thấp hơn committed; không đồng nghĩa với RSS toàn process |
-| **Committed** | Trang bộ nhớ native mà VM đã commit để sử dụng trong vùng đó | Có thể vẫn lớn sau unloading do chính sách quản lý/reuse |
-| **Reserved** | Khoảng không gian địa chỉ ảo VM giữ để có thể cấp phát khi cần | Không đồng nghĩa đã dùng từng đó RAM vật lý |
+| **Used** | Memory the VM actually uses for metadata as measured by tools | Can be lower than committed; not equal to total process RSS |
+| **Committed** | Native memory pages the VM has committed for use in that region | Can remain large after unloading due to management/reuse policies |
+| **Reserved** | Virtual address space range reserved by the VM for potential allocation | Does not mean that much physical RAM is being consumed |
 
-Với compressed class pointers trên một số cấu hình HotSpot 64-bit, báo cáo có thể tách **class space** khỏi phần **Metaspace** còn lại. Không kết luận reserved lớn tức là đang tiêu thụ cùng lượng RAM; phân biệt reserved với committed.
+With compressed class pointers in certain 64-bit HotSpot configurations, reports may separate **class space** from the rest of **Metaspace**. Do not conclude that a large reserved size means consuming the same amount of RAM; distinguish reserved from committed.
 
-Trong một JDK hiện đại, câu chuyện thực tế thường là:
+In a modern JDK, the practical flow is typically:
 
 ~~~text
-Định nghĩa nhiều class -> metadata allocated trong Metaspace
+Define many classes -> metadata allocated in Metaspace
         |
         v
-Classes còn sống? ---- Có ----> metadata vẫn cần thiết
+Classes still alive? ---- Yes ----> metadata still needed
         |
-       Không
+        No
         v
-GC/class unloading có thể thu hồi metadata
+GC/class unloading can reclaim metadata
         |
         v
-HotSpot có thể tái sử dụng hoặc trả bớt committed memory cho OS
-        (mức độ tùy bản JDK, collector và reclaim policy)
+HotSpot may reuse or return some committed memory to the OS
+        (degree depends on JDK version, collector, and reclaim policy)
 ~~~
 
-**JEP 387 — Elastic Metaspace** được đưa vào **Java 16**, sau Java 15. Những JDK hiện đại kế thừa cơ chế quản lý Metaspace cải tiến, giúp trả lại bộ nhớ không còn dùng hiệu quả hơn trong những tình huống phù hợp. Đừng gán JEP 387 cho Java 15; cũng đừng khẳng định mọi lần class unloading làm committed/RSS giảm tức thì.
+**JEP 387 — Elastic Metaspace** was introduced in **Java 16**, after Java 15. Modern JDKs inherit improved Metaspace management, helping return unused memory more effectively in appropriate situations. Do not attribute JEP 387 to Java 15; and do not claim that every class unloading event reduces committed memory or RSS immediately.
 
-## 9. Chẩn đoán lỗi bộ nhớ: heap và metaspace cần công cụ khác nhau
+## 9. Diagnosing memory errors: heap and metaspace require different tools
 
-### 9.1. Hai triệu chứng phổ biến
+### 9.1. Two common symptoms
 
-**Trường hợp A — `OutOfMemoryError: Java heap space`**
+**Case A — `OutOfMemoryError: Java heap space`**
 
-Cần xem object/array đang chiếm heap:
+Inspect objects/arrays occupying the heap:
 
-- Mảng payload của instance, cache dữ liệu, collection và buffer giữ lại lâu.
-- Nhiều bản `byte[]` class-file bytes được giữ trong `List`/`Map`.
-- `Class<?>` mirrors, lookup/method-handle objects và object khác vẫn reachable.
-- Có thể cần heap dump, heap histogram, allocation profiling và xem đường giữ reference (retaining path).
+- Instance payload arrays, data caches, collections, and buffers retained long-term.
+- Many `byte[]` class-file byte arrays retained in `List`/`Map`.
+- `Class<?>` mirrors, lookup/method-handle objects, and other objects remaining reachable.
+- May require heap dumps, heap histograms, allocation profiling, and inspecting retaining reference paths.
 
-**Trường hợp B — `OutOfMemoryError: Metaspace`**
+**Case B — `OutOfMemoryError: Metaspace`**
 
-Cần xem vì sao **class metadata** không ngừng tăng:
+Inspect why **class metadata** keeps growing:
 
-- Framework tạo hàng loạt hidden classes mới thay vì tái sử dụng.
-- Tạo `STRONG` hidden classes với defining loader sống quá lâu.
-- Cache giữ `Class<?>`/`Lookup`/`MethodHandle` khiến hidden classes mặc định vẫn reachable.
-- Nhiều class loaders hoặc plugin loaders không thể được thu hồi do threads, static caches hoặc callback.
-- VM bị giới hạn `-XX:MaxMetaspaceSize` quá thấp so với workload hợp lệ.
+- Framework creating swarms of new hidden classes instead of reusing them.
+- Creating `STRONG` hidden classes with an overly long-lived defining loader.
+- Caches holding `Class<?>`/`Lookup`/`MethodHandle` keeping default hidden classes reachable.
+- Many class loaders or plugin loaders unable to be reclaimed due to threads, static caches, or callbacks.
+- VM configured with `-XX:MaxMetaspaceSize` too low for a legitimate workload.
 
-Không mặc định kết luận `Metaspace` báo lỗi là “memory leak”: cũng có thể là lượng class hợp lệ lớn hoặc giới hạn không phù hợp. Cần xác định **số class, loader, lifecycle, used/committed và xu hướng**.
+Do not assume by default that a `Metaspace` error means a "memory leak": it may also be a legitimately large class count or an undersized limit. Determine **class counts, loaders, lifecycles, used/committed, and trends**.
 
-### 9.2. Các cờ có ý nghĩa khác nhau
+### 9.2. Flags with different meanings
 
-| Cờ / công cụ | Tác động / vai trò | Đừng hiểu sai |
+| Flag / tool | Effect / role | Do not misunderstand |
 | --- | --- | --- |
-| `-Xmx256m` | Giới hạn tối đa Java heap là 256 MiB | Không cấp một giới hạn tương ứng cho Metaspace |
-| `-Xms64m` | Thiết lập kích thước heap ban đầu | Không nói Metaspace có 64 MiB |
-| `-XX:MaxMetaspaceSize=256m` | Đặt trần Metaspace trên HotSpot | Không tự sửa class leak hoặc heap leak |
-| `-XX:MetaspaceSize=...` | Ngưỡng ban đầu liên quan triggering GC do áp lực metadata trên HotSpot | Không phải “kích thước tối đa của Metaspace” |
-| `-XX:NativeMemoryTracking=summary` | Bật NMT để theo dõi các hạng mục native memory của HotSpot | NMT không phải heap profiler hay công cụ phân tích mọi thư viện native |
-| `-Xlog:class+load=info,class+unload=info` | Quan sát sự kiện class load/unload trên HotSpot phù hợp | Log không chứng minh object heap đã được thu hồi |
+| `-Xmx256m` | Caps Java heap maximum at 256 MiB | Does not grant a corresponding limit to Metaspace |
+| `-Xms64m` | Sets initial heap size | Does not mean Metaspace has 64 MiB |
+| `-XX:MaxMetaspaceSize=256m` | Caps Metaspace on HotSpot | Does not fix class leaks or heap leaks |
+| `-XX:MetaspaceSize=...` | Initial threshold involved in triggering GC due to metadata pressure on HotSpot | Not "the maximum size of Metaspace" |
+| `-XX:NativeMemoryTracking=summary` | Enables NMT to track HotSpot native memory categories | NMT is not a heap profiler or a tool tracking every native library |
+| `-Xlog:class+load=info,class+unload=info` | Observes class load/unload events on compatible HotSpot | Logs do not prove heap objects were reclaimed |
 
-**Không khắc phục sai mục tiêu:** tăng `-Xmx` để giải quyết lớp sinh động giữ metadata có thể không có tác dụng; tăng `MaxMetaspaceSize` để xử lý những mảng object khổng lồ trên heap cũng không phù hợp. Có thể cần điều chỉnh cả hai sau khi phân tích thật, nhưng tuning không thay thế sửa lifecycle/reference retention.
+**Do not tune the wrong target:** raising `-Xmx` to solve dynamically generated classes retaining metadata may have no effect; raising `MaxMetaspaceSize` to address huge object arrays on the heap is also inappropriate. Both may need adjustment after proper analysis, but tuning does not replace fixing lifecycle/reference retention.
 
-## 10. Công cụ JDK kiểm tra thực tế
+## 10. JDK tools for practical inspection
 
-Các lệnh sau áp dụng cho **tiến trình HotSpot/JDK đang chạy đủ lâu** để gắn công cụ. Demo ở phần 6 kết thúc rất nhanh, nên muốn quan sát, hãy dùng một ứng dụng thử dài hạn hoặc server thực tế có quyền truy cập.
+The following commands apply to a **HotSpot/JDK process running long enough** to attach tools. The demo in section 6 finishes very quickly, so to observe, use a long-running test application or a real server you are permitted to inspect.
 
-### 10.1. `jcmd`: xem danh sách tiến trình và số liệu
+### 10.1. `jcmd`: listing processes and metrics
 
 ~~~bash
 jcmd -l
 ~~~
 
-Sau khi biết process id (ví dụ minh họa `12345`), gọi:
+Once you know the process ID (e.g., illustrative `12345`), run:
 
 ~~~bash
 jcmd 12345 GC.heap_info
@@ -387,31 +387,31 @@ jcmd 12345 VM.classloader_stats
 jcmd 12345 GC.class_histogram
 ~~~
 
-Vai trò của các lệnh:
+Roles of the commands:
 
-- `GC.heap_info`: thông tin Java heap do collector cung cấp; các bản JDK có thể thay đổi format.
-- `VM.metaspace`: thông tin Metaspace và class-space của HotSpot (nếu phiên bản hỗ trợ), giúp phân biệt used/committed/reserved và mức dùng theo loader/chunk tùy option.
-- `VM.classloader_stats`: số liệu liên quan loader và class; hữu ích để phát hiện class-loader retention.
-- `GC.class_histogram`: histogram các **Java objects trên heap**; lệnh này có thể có overhead đáng kể và không thay thế số liệu metadata.
+- `GC.heap_info`: Java heap information provided by the collector; JDK versions may vary output formats.
+- `VM.metaspace`: HotSpot Metaspace and class-space details (if supported by the version), helping distinguish used/committed/reserved and per-loader/chunk usage depending on options.
+- `VM.classloader_stats`: loader and class statistics; useful for detecting class-loader retention.
+- `GC.class_histogram`: histogram of **Java objects on the heap**; this command can have noticeable overhead and does not replace metadata metrics.
 
-Không dựa vào một format output cố định qua mọi JDK. Kiểm tra lệnh hỗ trợ thực tế:
+Do not rely on a fixed output format across all JDKs. Check actual supported commands:
 
 ~~~bash
 jcmd 12345 help
 jcmd 12345 help VM.metaspace
 ~~~
 
-Nếu không thấy `VM.metaspace`, xem vendor/JDK và công cụ sẵn có; API/diagnostic commands là chi tiết triển khai.
+If `VM.metaspace` is absent, check your vendor/JDK and available tooling; diagnostic commands/APIs are implementation details.
 
 ### 10.2. Native Memory Tracking (NMT)
 
-Khởi động ứng dụng **có chủ đích** với:
+Launch the application **deliberately** with:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -Xmx256m YourMainClass
 ~~~
 
-`YourMainClass` ở đây đại diện cho lớp khởi động thật của ứng dụng cần quan sát, không phải class JDK. Sau đó:
+Here `YourMainClass` represents the actual entry class of the application under observation, not a JDK class. Then:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary
@@ -419,28 +419,28 @@ jcmd 12345 VM.native_memory baseline
 jcmd 12345 VM.native_memory summary.diff
 ~~~
 
-NMT cho phép quan sát hạng mục native memory như Class/Metaspace và theo dõi biến động. **Phải bật lúc khởi động JVM** để có thống kê theo cách này; baseline/diff chỉ có ý nghĩa khi đã có khoảng đo và workload rõ ràng. NMT có chi phí quan sát; nên dùng phù hợp môi trường test hoặc điều tra được phép.
+NMT lets you observe native memory categories such as Class/Metaspace and track changes. **It must be enabled at JVM startup** to gather statistics this way; baseline/diff are only meaningful across a clear measurement interval and workload. NMT carries observation overhead; use it appropriately in permitted test or investigation environments.
 
-Một số phiên bản HotSpot báo Metaspace riêng trong `VM.metaspace`, và cách đặt tên mục Class/Metaspace ở NMT có thể khác. Đừng lấy `VM.native_memory` làm một phép cộng trực tiếp “heap + metaspace = toàn bộ RAM process”: còn thread stacks, code cache, GC, JNI và nhiều native allocations khác.
+Some HotSpot versions report Metaspace separately in `VM.metaspace`, and NMT category naming for Class/Metaspace may differ. Do not treat `VM.native_memory` as a simple sum "heap + metaspace = total process RAM": thread stacks, code cache, GC, JNI, and many other native allocations also exist.
 
-### 10.3. Log sự kiện class loading và unloading
+### 10.3. Logging class loading and unloading events
 
-Có thể dùng unified logging của HotSpot:
+HotSpot unified logging can be used:
 
 ~~~bash
 java -Xlog:class+load=info,class+unload=info YourMainClass
 ~~~
 
-Log này phục vụ theo dõi **sự kiện** class được định nghĩa/unload. Với workload sinh class liên tục, output có thể rất lớn và tốn chi phí; chỉ bật ở môi trường và mức log phù hợp.
+This log tracks class definition/unloading **events**. On workloads that continuously generate classes, output can be huge and costly; enable it only in suitable environments and log levels.
 
-Nếu không có dòng unload trong một lần chạy ngắn, **không kết luận** JVM không hỗ trợ hidden-class unloading. GC có thể chưa quyết định unload hoặc class vẫn reachable.
+If no unload lines appear in a short run, **do not conclude** the JVM lacks hidden-class unloading support. GC may not have decided to unload yet, or the classes may still be reachable.
 
-### 10.4. JMX/MemoryPoolMXBean
+### 10.4. JMX/`MemoryPoolMXBean`
 
-Java SE cho phép truy vấn memory pools qua `ManagementFactory.getMemoryPoolMXBeans()`. Trong HotSpot, thường có pool tên **`Metaspace`** và một pool class-space tùy cấu hình.
+Java SE allows querying memory pools via `ManagementFactory.getMemoryPoolMXBeans()`. In HotSpot, there is typically a pool named **`Metaspace`** and a class-space pool depending on configuration.
 
 ~~~java
-// Đoạn minh họa bên trong một phương thức:
+// Illustrative snippet inside a method:
 for (java.lang.management.MemoryPoolMXBean pool
         : java.lang.management.ManagementFactory
                 .getMemoryPoolMXBeans()) {
@@ -450,120 +450,120 @@ for (java.lang.management.MemoryPoolMXBean pool
 }
 ~~~
 
-Output là **số đo thời điểm chạy**, không cố định. Không bắt buộc mọi JVM hoặc mọi phiên bản phải có pool đúng tên này. Một pool có `MemoryType.NON_HEAP` **không** đồng nghĩa tất cả non-heap memory đều thuộc Metaspace; code cache cũng là một vùng khác.
+Output consists of **runtime point-in-time measurements**, not fixed values. Not every JVM or version is required to have a pool with that exact name. A pool with `MemoryType.NON_HEAP` does **not** mean all non-heap memory belongs to Metaspace; code cache is another region as well.
 
-## 11. Chẩn đoán hai lỗi dễ nhầm bằng tình huống
+## 11. Diagnosing two easily confused errors by scenario
 
-### Tình huống A — tăng instance, không tăng số class
+### Scenario A — instances grow, class count does not
 
-Một service tạo một hidden class `PayloadTask` duy nhất, rồi tạo một triệu instance, mỗi instance sở hữu một `byte[1024]`.
+A service creates a single `PayloadTask` hidden class, then creates one million instances, each owning a `byte[1024]`.
 
-**Dự kiến phân tích:** phần lớn áp lực bộ nhớ mới liên quan đến **Java heap** vì mảng payload được cấp phát cho từng object. Metadata của một class không nhân lên một triệu lần. Nếu các instances không còn reachable, GC có thể thu hồi object heap mà class vẫn tồn tại (ví dụ cache giữ `Class<?>`).
+**Expected analysis:** most of the new memory pressure concerns the **Java heap** because payload arrays are allocated per object. Metadata for a single class does not multiply by a million. If the instances become unreachable, GC can reclaim the heap objects while the class itself remains alive (for example, cached via `Class<?>`).
 
-**Điều cần sửa:** kiểm tra số instances đang sống, payload size, cache, vòng đời request và sự cần thiết của mỗi buffer.
+**What to fix:** inspect live instance counts, payload sizes, caches, request lifecycles, and whether each buffer is necessary.
 
-### Tình huống B — tăng số hidden class, ít instance
+### Scenario B — hidden class count grows, few instances
 
-Một engine liên tục gọi `defineHiddenClass` cho mỗi request với cùng bytes, chỉ tạo một instance rất nhỏ, nhưng cất tất cả `Lookup` vào `static Map`.
+An engine repeatedly calls `defineHiddenClass` per request with the same bytes, creates only one tiny instance, yet stores every `Lookup` in a `static Map`.
 
-**Dự kiến phân tích:** Metaspace có thể tăng vì **mỗi lần định nghĩa sinh một class runtime mới**; heap cũng tăng do lookup objects và cache. Hidden classes mặc định có thể đủ điều kiện unload sớm hơn named class, **nhưng cache mạnh** đang ngăn điều đó.
+**Expected analysis:** Metaspace can grow because **each definition produces a new runtime class**; heap also grows due to lookup objects and the cache. Default hidden classes could qualify for unloading earlier than named classes, **yet the strong cache** prevents that.
 
-**Điều cần sửa:** kiểm tra có thể **tái sử dụng class/handle** thay vì định nghĩa lại, thu gọn cache khi kết thúc vòng đời, không giữ references quá lâu.
+**What to fix:** check whether **classes/handles can be reused** instead of redefined, shrink caches at lifecycle boundaries, and avoid retaining references too long.
 
-### Tình huống C — dùng `STRONG` với class loader sống suốt tiến trình
+### Scenario C — using `STRONG` with a process-long class loader
 
-Engine sinh hàng nghìn STRONG hidden classes bằng application loader.
+The engine generates thousands of STRONG hidden classes using the application loader.
 
-**Dự kiến phân tích:** dù có xóa các references Java tạm thời, quan hệ mạnh với loader khiến những classes này chỉ có thể unload khi loader không còn reachable; application loader thường tồn tại lâu, nên metadata có thể tích lũy.
+**Expected analysis:** even if temporary Java references are cleared, the strong relationship with the loader allows those classes to unload only when the loader becomes unreachable; the application loader typically lives long, so metadata can accumulate.
 
-**Điều cần sửa:** cân nhắc hidden class mặc định nếu semantics cho phép, quản lý class-loader lifecycle hoặc giới hạn số class được sinh, thay vì mặc định dùng `STRONG`.
+**What to fix:** consider default hidden classes if semantics permit, manage class-loader lifecycles, or cap generated class counts instead of defaulting to `STRONG`.
 
-### Tình huống D — heap đã ổn nhưng RSS vẫn cao
+### Scenario D — heap looks healthy yet RSS remains high
 
-Sau một đợt GC, heap used giảm rõ rệt, nhưng **process RSS** không giảm tương ứng.
+After a GC cycle, heap used drops noticeably, yet **process RSS** does not drop proportionally.
 
-**Giải thích có thể:** Metaspace, compressed class space, code cache, stacks và các vùng native khác vẫn đang committed hoặc được OS/VM giữ để tái sử dụng. Ngoài ra, ngay cả heap committed cũng có thể chưa trả lại OS. Cần dữ liệu từ các công cụ tương ứng mới biết nguyên nhân.
+**Possible explanation:** Metaspace, compressed class space, code cache, stacks, and other native regions remain committed or held by the OS/VM for reuse. Additionally, even committed heap might not yet be returned to the OS. Data from the respective tools is needed to know the cause.
 
-**Điều không nên làm:** khẳng định bộ nhớ đã rò rỉ chỉ vì RSS khác heap used, hoặc coi việc tăng `-Xmx` là câu trả lời mặc định.
+**What not to do:** declare a memory leak solely because RSS differs from heap used, or treat raising `-Xmx` as the default answer.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Nhầm lẫn | Vì sao không đúng | Cách nghĩ đúng |
+| Misconception | Why it is wrong | Correct mental model |
 | --- | --- | --- |
-| “Hidden class nằm hoàn toàn trong Metaspace” | Instance, `Class<?>` mirror và nhiều objects liên quan nằm trên heap | Phân biệt **runtime metadata** với **Java objects** |
-| “`Class<?>` nằm trên heap thì metadata cũng nằm trên heap” | Heap mirror tham chiếu cấu trúc metadata native của HotSpot | Hai loại lưu trữ khác nhau có thể liên kết qua references |
-| “Tạo thêm 1.000 instance nghĩa là có 1.000 class definitions” | Instance dùng chung class runtime | Đếm class definitions và instance riêng |
-| “Giữ `byte[]` class file là giữ Metaspace” | Byte array trên heap; có thể chưa từng định nghĩa class | Xác định bytes, metadata, runtime handles riêng |
-| “Bỏ tham chiếu cuối cùng và gọi `System.gc()` chắc chắn unload” | GC/unloading không có bảo đảm tức thời | Theo dõi xu hướng và reachability thật |
-| “Hidden class mặc định luôn unload trước named class” | Không bảo đảm thứ tự hay thời điểm GC | Chỉ nói **có thể unload độc lập loader** |
-| “`STRONG` không liên quan bộ nhớ” | Nó thay đổi điều kiện unloading với defining loader | Đánh giá vòng đời loader trước khi chọn STRONG |
-| “`NESTMATE` khiến lớp bất tử” | NESTMATE nói về access/nest, không định nghĩa quan hệ STRONG | Không nhầm mục đích options |
-| “`-Xmx` là trần tổng RAM JVM” | JVM còn native memory ngoài heap | Phân tích Metaspace và các vùng native khác |
-| “`-XX:MetaspaceSize` là giới hạn cứng Metaspace” | Đây là ngưỡng quản lý GC/metaspace, không phải max size | Dùng `MaxMetaspaceSize` nếu cần trần và có phân tích |
-| “Metaspace reserved 1 GiB là đã chiếm 1 GiB RAM” | Reserved là **virtual address space** | Nhìn used và committed trước |
-| “Heap dump không thấy nhiều class metadata thì không có class leak” | Heap dump tập trung vào Java objects | Kết hợp `VM.metaspace`, class-loader stats, JFR/NMT |
-| “`OutOfMemoryError: Metaspace` bắt buộc do leak” | Có thể do workload hợp lệ hoặc limit quá thấp | Phân tích trends, cache, class lifecycle và sizing |
-| “Không có log unload là VM không unload hidden class” | Có thể class vẫn reachable hoặc chưa có GC phù hợp | Tạo thí nghiệm dài hạn và đối chiếu nhiều chỉ số |
+| "Hidden classes reside entirely in Metaspace" | Instances, `Class<?>` mirrors, and many related objects live on the heap | Distinguish **runtime metadata** from **Java objects** |
+| "If `Class<?>` is on the heap, metadata is on the heap too" | The heap mirror references HotSpot's native metadata structures | Two distinct storage areas can be linked by references |
+| "Creating 1,000 more instances means 1,000 class definitions" | Instances share the runtime class | Count class definitions and instances separately |
+| "Holding `byte[]` class file bytes consumes Metaspace" | The byte array is on the heap; it may never even have defined a class | Identify bytes, metadata, and runtime handles separately |
+| "Dropping the last reference and calling `System.gc()` guarantees unloading" | GC/unloading has no immediacy guarantee | Track trends and actual reachability |
+| "Default hidden classes always unload before named classes" | No guaranteed GC order or timing | State only that they **can unload independently of the loader** |
+| "`STRONG` has nothing to do with memory" | It changes unloading eligibility with the defining loader | Evaluate loader lifecycle before choosing STRONG |
+| "`NESTMATE` makes a class immortal" | NESTMATE governs access/nest, not a STRONG relationship | Do not confuse option purposes |
+| "`-Xmx` is the total JVM RAM ceiling" | The JVM also uses off-heap native memory | Analyze Metaspace and other native regions |
+| "`-XX:MetaspaceSize` is the hard Metaspace cap" | It is a GC/metaspace management threshold, not a max size | Use `MaxMetaspaceSize` if a cap is needed after analysis |
+| "Metaspace reserved 1 GiB means 1 GiB of RAM is occupied" | Reserved is **virtual address space** | Check used and committed first |
+| "Heap dump doesn't show lots of class metadata so there's no class leak" | Heap dumps focus on Java objects | Combine `VM.metaspace`, class-loader stats, JFR/NMT |
+| "`OutOfMemoryError: Metaspace` must be a leak" | Can be caused by legitimate workload or too low a limit | Analyze trends, caches, class lifecycles, and sizing |
+| "No unload logs means the VM never unloads hidden classes" | Classes might still be reachable or no suitable GC ran | Run long-lived experiments and cross-check multiple metrics |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Bài 1.** Một hidden class có 2.000 instance; mỗi instance giữ mảng `byte[4096]`. Những bytes của các mảng nằm trên heap hay Metaspace?
+**Exercise 1.** A hidden class has 2,000 instances; each instance holds a `byte[4096]` array. Do those array bytes reside on the heap or in Metaspace?
 
-**Đáp án:** **heap**, vì `byte[]` là Java array object. Metadata mô tả hidden class thuộc Metaspace trên HotSpot; số mảng không nhân số class metadata.
+**Answer:** **heap**, because `byte[]` is a Java array object. The metadata describing the hidden class belongs to Metaspace on HotSpot; the number of arrays does not multiply class metadata.
 
-**Bài 2.** Một framework định nghĩa 10.000 hidden classes cùng từ bytes của một template. Nó chỉ có một named class `Template` thôi phải không?
+**Exercise 2.** A framework defines 10,000 hidden classes all from the bytes of one template. Does it have only one named class `Template`?
 
-**Đáp án:** **Không**. Mỗi lần `defineHiddenClass` thành công tạo một **class runtime mới**. Dù dùng cùng đầu vào bytes, số định nghĩa class/metadata có thể tăng theo số lần gọi.
+**Answer:** **No**. Each successful `defineHiddenClass` creates a **new runtime class**. Even with identical input bytes, the number of class definitions/metadata grows with the number of calls.
 
-**Bài 3.** Default hidden class và STRONG hidden class đều có `isHidden()==true`. Vậy khác biệt là gì?
+**Exercise 3.** Both default hidden classes and STRONG hidden classes have `isHidden()==true`. So what is the difference?
 
-**Đáp án:** chúng đều hidden về mặt tên/runtime identity; **mặc định** có thể unload dù defining loader còn reachable, còn **STRONG** có quan hệ mạnh với loader và chỉ có thể unload khi loader có thể được reclaim. Không khác nhau ở việc `isHidden`.
+**Answer:** both are hidden in terms of naming/runtime identity; **default** can unload even while its defining loader remains reachable, whereas **STRONG** has a strong relationship with the loader and can only unload when the loader can be reclaimed. They do not differ in `isHidden`.
 
-**Bài 4.** `System.gc()` đã được gọi nhưng Metaspace committed chưa giảm. Có kết luận chắc class không unload được không?
+**Exercise 4.** `System.gc()` was called yet committed Metaspace did not shrink. Can we conclude for sure that the class cannot unload?
 
-**Đáp án:** **Không**. GC không được bảo đảm tức thì; class có thể còn reachable; Metaspace chunks có thể được VM giữ để tái dùng. Cần theo dõi số class, used/committed, GC/unload events và references.
+**Answer:** **No**. GC is not guaranteed to be immediate; the class might still be reachable; Metaspace chunks may be retained by the VM for reuse. You must monitor class counts, used/committed, GC/unload events, and references.
 
-**Bài 5.** Tại sao heap dump có thể hữu ích trong sự cố Metaspace?
+**Exercise 5.** Why can a heap dump be helpful during a Metaspace incident?
 
-**Đáp án:** heap dump có thể giúp tìm **Java-side retainers** như cache giữ `Class<?>`, `Lookup`, method handles hoặc class loaders, dù phần metadata bị giữ nằm ở vùng native Metaspace. Heap dump và Metaspace stats cung cấp **hai góc nhìn bổ sung**.
+**Answer:** a heap dump can help find **Java-side retainers** such as caches holding `Class<?>`, `Lookup`, method handles, or class loaders, even though the retained metadata itself resides in native Metaspace. Heap dumps and Metaspace stats provide **two complementary perspectives**.
 
-**Bài 6.** Có nên dùng `-XX:MaxMetaspaceSize` thay `-Xmx` để sửa lỗi `OutOfMemoryError: Java heap space`?
+**Exercise 6.** Should `-XX:MaxMetaspaceSize` be used instead of `-Xmx` to fix `OutOfMemoryError: Java heap space`?
 
-**Đáp án:** **Không**. `MaxMetaspaceSize` không phải heap limit. Hãy xác định loại OOME rồi kiểm tra vùng, số liệu và lifecycle tương ứng.
+**Answer:** **No**. `MaxMetaspaceSize` is not a heap limit. Identify the type of OOME and inspect the corresponding region, metrics, and lifecycle.
 
-**Bài 7.** Đối với named class với loader dài hạn, có thể làm nó unload đơn lẻ chỉ bằng cách đặt biến `Class<?>` thành `null` không?
+**Exercise 7.** For a named class under a long-lived loader, can it be unloaded individually simply by setting the `Class<?>` variable to `null`?
 
-**Đáp án:** Không nên kỳ vọng. Named class có quan hệ class unloading với defining loader; nếu loader còn reachable, named class thường không thể unload độc lập như default hidden class.
+**Answer:** Do not expect that. A named class's class unloading is tied to its defining loader; if the loader remains reachable, a named class generally cannot unload independently like a default hidden class.
 
-**Bài 8.** Một `MethodHandle` được giữ trong cache dài hạn tham chiếu member của hidden class mặc định. Class đó có chắc sẽ unload khi không còn instance không?
+**Exercise 8.** A `MethodHandle` held in a long-term cache references a member of a default hidden class. Is that class guaranteed to unload once no instances remain?
 
-**Đáp án:** **Không**. Method handle/reference có thể giữ class sống; cần phân tích toàn bộ graph of references, không chỉ đếm instances.
+**Answer:** **No**. The method handle/reference can keep the class alive; the entire graph of references must be analyzed, not just instance counts.
 
-## 14. Checklist triển khai và vận hành
+## 14. Implementation and operations checklist
 
-Trước khi dùng hidden class để giảm áp lực bộ nhớ, xác nhận:
+Before using hidden classes to reduce memory pressure, confirm:
 
-1. **Mục tiêu rõ:** ứng dụng cần tạo class runtime động vì lý do kiến trúc, không chỉ thay thế một class Java thông thường.
-2. **Đo hai vùng:** theo dõi heap và Metaspace riêng, và phân biệt used/committed/reserved trên HotSpot.
-3. **Đếm số class được tạo:** một class cho mỗi request có thực sự cần hay có thể tái sử dụng?
-4. **Không cache vô hạn:** rà soát `Class<?>`, `Lookup`, `MethodHandle`, `CallSite`, instance và class-loader references.
-5. **Chọn `STRONG` có chủ đích:** chỉ khi muốn vòng đời class gắn với loader. Đừng dùng chỉ vì nghe “mạnh hơn thì tốt hơn”.
-6. **Không đánh đồng `NESTMATE`:** nó giải quyết access control, không phải GC policy.
-7. **Kiểm tra collector và workload:** class unloading tùy hoạt động GC, options và điều kiện reachability.
-8. **Thu thập số liệu trước/sau cùng một workload:** class counts, loader counts, Metaspace used/committed, heap histogram và GC logs.
-9. **Đặt giới hạn bộ nhớ có căn cứ:** `-Xmx`/`MaxMetaspaceSize`, hạn container và tổng process native memory phải được đánh giá riêng.
-10. **Đừng kết luận từ một snapshot:** đánh giá xu hướng qua vòng lặp tạo/xóa class, cũng như khả năng khôi phục bộ nhớ qua thời gian.
-11. **Thử trên JDK mục tiêu:** tên công cụ, format output và chính sách HotSpot có thể thay đổi; chọn JDK đang được bảo trì.
-12. **Ưu tiên sửa giữ reference sai:** tăng memory limit có thể chỉ trì hoãn vấn đề nếu framework vẫn giữ mọi class/handle mãi mãi.
+1. **Clear goal:** the application needs dynamic runtime class generation for architectural reasons, not merely to replace an ordinary Java class.
+2. **Measure both regions:** track heap and Metaspace separately, and distinguish used/committed/reserved on HotSpot.
+3. **Count created classes:** is one class per request truly required, or can classes be reused?
+4. **No unbounded caches:** audit `Class<?>`, `Lookup`, `MethodHandle`, `CallSite`, instance, and class-loader references.
+5. **Choose `STRONG` deliberately:** only when you want the class's lifecycle bound to the loader. Do not use it merely thinking "stronger is better."
+6. **Do not conflate `NESTMATE`:** it addresses access control, not GC policy.
+7. **Check collector and workload:** class unloading depends on GC behavior, options, and reachability conditions.
+8. **Collect metrics before/after the same workload:** class counts, loader counts, Metaspace used/committed, heap histograms, and GC logs.
+9. **Set memory limits with evidence:** `-Xmx`/`MaxMetaspaceSize`, container limits, and total process native memory must be evaluated separately.
+10. **Do not conclude from one snapshot:** evaluate trends across loops of creating/clearing classes as well as memory recovery over time.
+11. **Test on target JDK:** tool names, output formats, and HotSpot policies can change; pick a maintained JDK.
+12. **Prioritize fixing improper reference retention:** raising memory limits may only delay the issue if the framework retains all classes/handles forever.
 
-## 15. Tài liệu chuẩn còn áp dụng
+## 15. Official documentation still applicable
 
-- **JEP 371 — Hidden Classes (giới thiệu Java 15):** https://openjdk.org/jeps/371
-- **Java SE 17 — `Lookup.defineHiddenClass` (mặc định/`STRONG`, class unloading):** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)
+- **JEP 371 — Hidden Classes (introduced in Java 15):** https://openjdk.org/jeps/371
+- **Java SE 17 — `Lookup.defineHiddenClass` (default/`STRONG`, class unloading):** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)
 - **Java SE 17 — `MethodHandles.Lookup.ClassOption`:** https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html
-- **JEP 387 — Elastic Metaspace (Java 16, cải tiến còn áp dụng trên JDK hiện đại):** https://openjdk.org/jeps/387
+- **JEP 387 — Elastic Metaspace (Java 16, improvements still applicable on modern JDKs):** https://openjdk.org/jeps/387
 - **Oracle — Java HotSpot GC Tuning, Class Metadata:** https://docs.oracle.com/en/java/javase/25/gctuning/other-considerations.html
 - **Oracle — `jcmd` (VM.metaspace, VM.classloader_stats, VM.native_memory):** https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html
 - **Oracle — Troubleshooting, Native Memory Tracking:** https://docs.oracle.com/en/java/javase/17/troubleshoot/diagnostic-tools.html
 
-**Tóm lại:** trong HotSpot, **heap** chủ yếu chứa Java objects như instances, arrays, `Class<?>` mirrors và method handles, còn **Metaspace** chứa **class metadata**. Hidden class mặc định có thể unload **độc lập defining loader** khi không còn live references thích hợp; `STRONG` buộc quan hệ vòng đời giống named class với loader. Khi điều tra sự cố, phải đo **đúng vùng bộ nhớ** và tìm **tham chiếu giữ class sống**, thay vì nhìn mỗi `-Xmx` hoặc chỉ đếm instances.
+**In summary:** in HotSpot, the **heap** primarily holds Java objects such as instances, arrays, `Class<?>` mirrors, and method handles, while **Metaspace** holds **class metadata**. Default hidden classes can unload **independently of the defining loader** when no suitable live references remain; `STRONG` enforces a loader lifecycle relationship like a named class. When investigating issues, measure the **right memory region** and find the **references keeping classes alive**, rather than looking only at `-Xmx` or counting instances alone.

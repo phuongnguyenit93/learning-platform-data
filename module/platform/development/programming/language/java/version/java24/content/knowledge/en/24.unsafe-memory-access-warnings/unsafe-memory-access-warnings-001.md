@@ -1,104 +1,104 @@
-# JEP 498: Cảnh báo khi dùng memory-access method của sun.misc.Unsafe
+# JEP 498: Warnings When Using Memory-Access Methods of sun.misc.Unsafe
 
-> **Chương:** Cảnh báo `sun.misc.Unsafe` — thuộc module **JAVA_VERSION_JAVA24**. Bài học giải thích vì sao JDK 24 bắt đầu cảnh báo khi chương trình **thực thi** các phương thức truy cập bộ nhớ không được hỗ trợ trong `sun.misc.Unsafe`, cách tìm nguồn gọi trong mã ứng dụng/thư viện, và cách thay bằng các API Java hiện đại, được hỗ trợ lâu dài. Nội dung phục vụ lựa chọn, kiểm thử và nâng cấp JDK an toàn cùng các chủ đề khác của Java 24 như Stream Gatherers, Class-File API, virtual threads, AOT và mật mã hậu lượng tử.
+> **Chapter:** `sun.misc.Unsafe` Warnings — part of module **JAVA_VERSION_JAVA24**. This lesson explains why JDK 24 starts warning when a program **executes** unsupported memory-access methods in `sun.misc.Unsafe`, how to find call sources in application/library code, and how to replace them with modern, long-term supported Java APIs. The content supports selecting, testing, and upgrading the JDK safely alongside other Java 24 topics such as Stream Gatherers, the Class-File API, virtual threads, AOT, and post-quantum cryptography.
 
-**Trạng thái cập nhật — tháng 11/2026:** **JEP 471 (JDK 23)** đã đánh dấu các phương thức truy cập bộ nhớ của `sun.misc.Unsafe` là **deprecated for removal**. **JEP 498 (JDK 24)** bắt đầu phát **runtime warning** khi các phương thức này được gọi. **Đến JDK 27**, các phương thức vẫn còn nhưng **không được bảo đảm tồn tại lâu dài**; tài liệu `java` JDK 27 vẫn công bố `--sun-misc-unsafe-memory-access=allow|warn|debug|deny` với **mặc định `warn`**. Không trình bày chúng như API đã bị xóa trong Java 24 hoặc như một tính năng preview; mục tiêu là **di chuyển khỏi Unsafe trước khi JDK tương lai hạn chế/loại bỏ**.
+**Update status — November 2026:** **JEP 471 (JDK 23)** marked the memory-access methods of `sun.misc.Unsafe` as **deprecated for removal**. **JEP 498 (JDK 24)** began emitting a **runtime warning** when these methods are called. **As of JDK 27**, the methods still exist but are **not guaranteed to remain long-term**; the JDK 27 `java` documentation still documents `--sun-misc-unsafe-memory-access=allow|warn|debug|deny` with **default `warn`**. Do not present them as APIs already removed in Java 24 or as a preview feature; the goal is to **migrate off Unsafe before future JDK releases restrict/remove them**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **API nội bộ không được hỗ trợ**, **deprecated for removal**, **cảnh báo tại compile time** và **cảnh báo tại runtime**.
-2. Giải thích phạm vi JEP 498 và nhận biết lỗi khi gọi các phương thức memory-access của `sun.misc.Unsafe`.
-3. Sử dụng đúng `--sun-misc-unsafe-memory-access=warn`, `debug`, `allow` và `deny` trên JDK 24–27.
-4. Hiểu rằng **`warn` chỉ phát một cảnh báo cho cả JVM**, còn `debug` cho phép tìm nhiều vị trí gọi với stack trace; `deny` dùng `UnsupportedOperationException`.
-5. Dò mã trực tiếp và thư viện bằng `jdeps --jdk-internals`, `jdeprscan --for-removal` và thử nghiệm runtime có kiểm soát.
-6. Chuyển truy cập trường/array và atomic/volatile sang **`VarHandle`**, `AtomicInteger` hoặc công cụ concurrency phù hợp.
-7. Chuyển cấp phát/đọc/ghi bộ nhớ ngoài heap sang **Foreign Function & Memory API**, dùng `Arena` và `MemorySegment` có quản lý vòng đời.
-8. Phân biệt cảnh báo này với **JNI/FFM native-access restrictions** của JEP 472 và với `--add-opens`/`--illegal-access`.
-9. Thiết kế lộ trình migration cho ứng dụng có nhiều dependencies, kiểm thử correctness, concurrency, hiệu năng và khả năng nâng JDK.
-10. Nhận diện giới hạn của từng phương án thay thế thay vì giả định có bản dịch **1:1** cho mọi thao tác `Unsafe`.
+1. Distinguish **unsupported internal APIs**, **deprecated for removal**, **compile-time warnings**, and **runtime warnings**.
+2. Explain the scope of JEP 498 and recognize errors when calling the memory-access methods of `sun.misc.Unsafe`.
+3. Correctly use `--sun-misc-unsafe-memory-access=warn`, `debug`, `allow`, and `deny` on JDK 24–27.
+4. Understand that **`warn` emits only one warning for the entire JVM**, whereas `debug` lets you locate multiple call sites with stack traces; `deny` throws `UnsupportedOperationException`.
+5. Scan direct code and libraries with `jdeps --jdk-internals`, `jdeprscan --for-removal`, and controlled runtime testing.
+6. Migrate field/array access and atomic/volatile operations to **`VarHandle`**, `AtomicInteger`, or appropriate concurrency utilities.
+7. Migrate off-heap memory allocation/read/write to the **Foreign Function & Memory API**, using `Arena` and `MemorySegment` with lifecycle management.
+8. Distinguish these warnings from the **JNI/FFM native-access restrictions** of JEP 472 and from `--add-opens`/`--illegal-access`.
+9. Design a migration roadmap for applications with many dependencies, testing correctness, concurrency, performance, and JDK upgradability.
+10. Identify the limitations of each replacement option instead of assuming a **1:1** translation for every `Unsafe` operation.
 
-**Điều kiện thực hành:** JDK 24 hoặc mới hơn, `javac`, `java`, `jdeps` và `jdeprscan`. Một ví dụ **legacy chẩn đoán** cố ý gọi `sun.misc.Unsafe`: chỉ chạy trong JVM test riêng. Các ví dụ mã mới không yêu cầu preview hoặc thư viện bên thứ ba.
+**Practice prerequisites:** JDK 24 or newer, `javac`, `java`, `jdeps`, and `jdeprscan`. One **legacy diagnostic** example intentionally calls `sun.misc.Unsafe`: run it only in an isolated test JVM. New code examples require no preview features or third-party libraries.
 
-## 2. sun.misc.Unsafe là gì và vì sao bị hạn chế?
+## 2. What is sun.misc.Unsafe and Why Is It Restricted?
 
-`sun.misc.Unsafe` là một API nội bộ của JDK, nằm trong module `jdk.unsupported`. Trong nhiều năm, một số framework, serializer, thư viện concurrent và bộ quản lý bộ nhớ cấp thấp đã dùng nó để:
+`sun.misc.Unsafe` is an internal JDK API located in the `jdk.unsupported` module. For many years, some frameworks, serializers, concurrent libraries, and low-level memory managers used it to:
 
-- Đọc/ghi field tại các **offset** do JVM nội bộ xác định.
-- Truy cập dữ liệu với các loại **memory ordering** như volatile, ordered/release.
-- Thực hiện các phép **compare-and-swap** và cập nhật nguyên tử.
-- Cấp phát, truy cập và giải phóng vùng nhớ **off-heap** bằng địa chỉ thô.
-- Sao chép/khởi tạo vùng nhớ bằng các lệnh có thể bỏ qua kiểm tra an toàn thông thường.
+- Read/write fields at **offsets** determined internally by the JVM.
+- Access data with **memory ordering** modes such as volatile and ordered/release.
+- Perform **compare-and-swap** operations and atomic updates.
+- Allocate, access, and free **off-heap** memory using raw addresses.
+- Copy/initialize memory regions using operations that can bypass standard safety checks.
 
-Những thao tác này có thể hữu ích khi chưa có API công khai thích hợp; nhưng chúng tạo ra rủi ro:
+These operations could be useful before suitable public APIs existed; however, they introduce risks:
 
-| Rủi ro | Biểu hiện |
+| Risk | Manifestation |
 |---|---|
-| **Không có hợp đồng tương thích Java SE** | Offset/bố cục VM có thể thay đổi sau khi nâng JDK hoặc đổi kiến trúc. |
-| **Memory safety** | Đọc sai địa chỉ, use-after-free hoặc giải phóng sai vùng nhớ có thể dẫn tới **JVM crash**, corruption hoặc vấn đề bảo mật. |
-| **Đồng thời** | Nhầm volatile/acquire/release/CAS gây data race rất khó tái hiện. |
-| **Bảo trì** | Thư viện phải phụ thuộc API unsupported; tiến trình nâng cấp JDK có thể bị chặn. |
-| **Khó chẩn đoán** | Lỗi xuất hiện trong transitive dependency, generated bytecode hoặc mã native thay vì source trực tiếp. |
+| **No Java SE compatibility contract** | VM offsets/layouts can change after upgrading the JDK or changing architecture. |
+| **Memory safety** | Reading the wrong address, use-after-free, or freeing the wrong memory region can lead to **JVM crashes**, corruption, or security issues. |
+| **Concurrency** | Confusing volatile/acquire/release/CAS causes data races that are very hard to reproduce. |
+| **Maintainability** | Libraries must depend on an unsupported API; JDK upgrade progress can be blocked. |
+| **Hard to diagnose** | Issues appear in transitive dependencies, generated bytecode, or native code rather than direct source. |
 
-Hai API chuẩn chủ yếu thay thế nhóm thao tác này:
+Two primary standard APIs replace this group of operations:
 
-- **`VarHandle`**, đã có từ **JDK 9 (JEP 193)**, dùng cho truy cập biến/trường/phần tử mảng với memory ordering và phép nguyên tử rõ ràng.
-- **Foreign Function & Memory API (FFM)**, đã **chuẩn từ JDK 22 (JEP 454)**, dùng `MemorySegment`/`Arena` để quản lý bộ nhớ ngoài heap với bound/lifetime/thread-access checks.
+- **`VarHandle`**, available since **JDK 9 (JEP 193)**, used for accessing variables/fields/array elements with explicit memory ordering and atomic operations.
+- **Foreign Function & Memory API (FFM)**, **final since JDK 22 (JEP 454)**, using `MemorySegment`/`Arena` to manage off-heap memory with bounds, lifetime, and thread-access checks.
 
-**Không phải mọi chức năng của `sun.misc.Unsafe` đều nằm trong phạm vi cảnh báo JEP 498.** JEP tập trung vào các **memory-access methods** đã bị đánh dấu for-removal; không được suy ra rằng chỉ cần nạp class `Unsafe`, dùng reflection hoặc sử dụng mọi phương thức mang tên `Unsafe` thì chắc chắn sinh một warning như nhau.
+**Not every feature of `sun.misc.Unsafe` is within the scope of the JEP 498 warning.** The JEP focuses on the **memory-access methods** marked for removal; do not infer that merely loading the `Unsafe` class, using reflection, or calling any method named `Unsafe` will necessarily emit the same warning.
 
-## 3. Dòng thời gian: deprecated, warning, tương lai
+## 3. Timeline: Deprecated, Warning, Future
 
-| JDK | Thay đổi | Hệ quả đối với ứng dụng |
+| JDK | Change | Impact on Applications |
 |---|---|---|
-| **JDK 9** | JEP 193: `VarHandle` chuẩn | Có cách thay thế cho nhiều thao tác trên Java fields/arrays. |
-| **JDK 22** | JEP 454: FFM API chuẩn | Có cách quản lý off-heap memory được hỗ trợ, không cần `Unsafe.allocateMemory`. |
-| **JDK 23** | **JEP 471:** memory-access methods của `sun.misc.Unsafe` **deprecated for removal** | Compiler và công cụ phân tích có thể báo source/bytecode đang dùng API chuẩn bị bị loại. |
-| **JDK 24** | **JEP 498:** phát cảnh báo **tại runtime** cho việc sử dụng | Mặc định `warn`; bổ sung launcher flag để chọn policy phát hiện/hạn chế. |
-| **JDK 25–26** | Tiếp tục tiến trình migration | Không nên giữ Unsafe chỉ vì mã vẫn chạy; kiểm tra release/build cụ thể. |
-| **JDK 27** | Các memory-access methods **chưa bị loại bỏ**, mặc định vẫn `warn` | `allow/warn/debug/deny` vẫn có; việc loại bỏ thực tế thuộc **bản tương lai chưa xác định trong bài**. |
+| **JDK 9** | JEP 193: `VarHandle` standardized | Provides an alternative for many operations on Java fields/arrays. |
+| **JDK 22** | JEP 454: FFM API standardized | Provides supported off-heap memory management without `Unsafe.allocateMemory`. |
+| **JDK 23** | **JEP 471:** `sun.misc.Unsafe` memory-access methods **deprecated for removal** | Compilers and analysis tools can report source/bytecode using APIs slated for removal. |
+| **JDK 24** | **JEP 498:** emits **runtime warning** on use | Defaults to `warn`; adds a launcher flag to select detection/restriction policy. |
+| **JDK 25–26** | Migration continues | Do not keep Unsafe just because code still runs; verify specific release/build. |
+| **JDK 27** | Memory-access methods **not yet removed**, default still `warn` | `allow/warn/debug/deny` remain available; actual removal belongs to an **unspecified future release in this lesson**. |
 
-**Hai sự thật song song:** Một phương thức đã được đánh dấu **for removal** là dấu hiệu phải lên kế hoạch bỏ phụ thuộc; nhưng từ đó **không thể khẳng định** nó đã bị xóa ở JDK 24–27. Tài liệu migration hiện hành của Oracle vẫn gọi chúng là các phương thức **deprecated for removal**, không phải “removed APIs”.
+**Two parallel facts:** A method marked **for removal** is a signal to plan removing the dependency; however, from that **one cannot claim** it has already been deleted in JDK 24–27. Oracle's current migration documentation still refers to them as **deprecated for removal** methods, not "removed APIs."
 
-**Không nhầm `sun.misc.Unsafe` với `jdk.internal.misc.Unsafe`:** `jdk.internal.misc` là khu vực internals mạnh hơn và có giới hạn module khác. Giải pháp migration **không phải đổi import** sang một class nội bộ khác rồi thêm `--add-exports`.
+**Do not confuse `sun.misc.Unsafe` with `jdk.internal.misc.Unsafe`:** `jdk.internal.misc` is a more powerful internal area with different module restrictions. The migration solution is **not changing imports** to another internal class and adding `--add-exports`.
 
-## 4. JEP 498 cảnh báo khi nào?
+## 4. When Does JEP 498 Warn?
 
-JEP 498 **phát hiện việc thực thi** phương thức memory-access bị ảnh hưởng. Nó không phải scanner chạy khi class vừa được load, cũng không phải lệnh tự động sửa source.
+JEP 498 **detects the execution** of an affected memory-access method. It is neither a scanner that runs as soon as a class is loaded nor an automated source-rewriting command.
 
 ~~~mermaid
 flowchart TD
-    A["Chương trình / thư viện bắt đầu chạy"] --> B{"Có gọi memory-access method<br/>sun.misc.Unsafe bị ảnh hưởng?"}
-    B -->|"Không"| C["Không có cảnh báo JEP 498<br/>từ đường đi này"]
-    B -->|"Có"| D{"--sun-misc-unsafe-memory-access"}
-    D -->|"warn (mặc định)"| E["Cho phép; cảnh báo lần đầu<br/>trong cả JVM"]
-    D -->|"debug"| F["Cho phép; cảnh báo và stack trace<br/>mỗi lần gọi"]
-    D -->|"allow"| G["Cho phép, không cảnh báo"]
-    D -->|"deny"| H["Ném UnsupportedOperationException"]
+    A["Program / library starts running"] --> B{"Calls affected sun.misc.Unsafe<br/>memory-access method?"}
+    B -->|"No"| C["No JEP 498 warning<br/>from this code path"]
+    B -->|"Yes"| D{"--sun-misc-unsafe-memory-access"}
+    D -->|"warn (default)"| E["Allow; warn on first use<br/>across entire JVM"]
+    D -->|"debug"| F["Allow; warn and stack trace<br/>on every call"]
+    D -->|"allow"| G["Allow, no warning"]
+    D -->|"deny"| H["Throw UnsupportedOperationException"]
 ~~~
 
-### 4.1. Cảnh báo lúc biên dịch khác lúc chạy
+### 4.1. Compile-Time Warnings Differ from Runtime Warnings
 
-| Thời điểm | Nguyên nhân | Đặc điểm |
+| Phase | Cause | Characteristics |
 |---|---|---|
-| **Compile time** | Source import `sun.misc.Unsafe` hoặc gọi phương thức được `@Deprecated(forRemoval = true)` | `javac` có thể báo “internal proprietary API”, “marked for removal” và cảnh báo tương tự. |
-| **Runtime** | JVM **thực sự gọi** một memory-access method thuộc phạm vi JEP 498 | Tùy chính sách `allow/warn/debug/deny`. |
-| **Static analysis** | `jdeps`/`jdeprscan` kiểm tra class/JAR | Có thể tìm những tham chiếu **chưa hề chạy** trong workload thử nghiệm. |
+| **Compile time** | Source imports `sun.misc.Unsafe` or calls a `@Deprecated(forRemoval = true)` method | `javac` may report "internal proprietary API", "marked for removal", and similar warnings. |
+| **Runtime** | JVM **actually calls** a memory-access method within JEP 498 scope | Depends on the `allow/warn/debug/deny` policy. |
+| **Static analysis** | `jdeps`/`jdeprscan` inspects class/JAR | Can find references **never executed** in test workloads. |
 
-Ví dụ: chương trình có một nhánh sử dụng `Unsafe.allocateMemory` nhưng nhánh đó không chạy trong test. Compiler hoặc scanner có thể báo, nhưng lần chạy có thể **không phát warning JEP 498**. Do đó cần kết hợp **static scan + runtime test coverage**.
+For example: a program has a branch using `Unsafe.allocateMemory` that does not execute during tests. The compiler or scanner may report it, yet the run may **not emit a JEP 498 warning**. Therefore, you need to combine **static scanning + runtime test coverage**.
 
-### 4.2. Runtime warning không nhất thiết làm ứng dụng hỏng ngay
+### 4.2. A Runtime Warning Does Not Necessarily Break the Application Immediately
 
-Với `warn` hoặc `debug`, thao tác vẫn **được phép chạy** và chương trình có thể cho kết quả như trước. Đây là **giai đoạn cảnh báo để chuẩn bị migration**, không phải bằng chứng memory safety đã được cải thiện.
+With `warn` or `debug`, the operation is still **allowed to run** and the program may produce the same result as before. This is a **warning phase to prepare for migration**, not proof that memory safety has improved.
 
-Với `deny`, thao tác bị từ chối bằng **`UnsupportedOperationException`**. Điều này đặc biệt hữu ích trong CI/staging để tìm đường phụ thuộc nguy hiểm trước khi JDK tương lai loại bỏ API.
+With `deny`, the operation is rejected with **`UnsupportedOperationException`**. This is especially useful in CI/staging to uncover risky dependency paths before future JDKs remove the API.
 
-**Lưu ý:** Không dựa vào toàn bộ **text cảnh báo** như một API ổn định. Bản JDK có thể thay đổi định dạng và mức chi tiết của thông báo; dựa vào policy, loại phương thức, stack trace và kết quả thử nghiệm.
+**Note:** Do not rely on the exact **warning text** as a stable API. JDK builds may change the formatting and verbosity of the message; rely on policy, method category, stack traces, and test outcomes.
 
-## 5. Bốn chế độ của --sun-misc-unsafe-memory-access
+## 5. The Four Modes of --sun-misc-unsafe-memory-access
 
-Cú pháp launcher (bắt đầu được hỗ trợ từ JDK 24):
+Launcher syntax (supported starting in JDK 24):
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=warn  -jar app.jar
@@ -107,26 +107,26 @@ java --sun-misc-unsafe-memory-access=deny  -jar app.jar
 java --sun-misc-unsafe-memory-access=allow -jar app.jar
 ~~~
 
-| Mode | Thao tác bị ảnh hưởng có được thực hiện? | Cảnh báo | Nên dùng |
+| Mode | Affected operation executed? | Warning | Recommended use |
 |---|---|---|---|
-| **`warn`** | Có | **Một warning tối đa cho cả JVM** khi gọi lần đầu | **Mặc định trên JDK 24–27**, vận hành giai đoạn nhận diện |
-| **`debug`** | Có | **Mỗi lần gọi:** thông báo + **stack trace** | Khoanh vùng nhiều callers trong staging/test |
-| **`deny`** | **Không** | Thay bằng **`UnsupportedOperationException`** khi gọi | Kiểm tra tính sẵn sàng sau migration, CI/pre-release |
-| **`allow`** | Có | **Không** | Giải pháp tạm để giảm log khi chưa thể sửa; **không chữa nợ kỹ thuật** |
+| **`warn`** | Yes | **At most one warning per JVM** on first call | **Default on JDK 24–27**, operating discovery phase |
+| **`debug`** | Yes | **On every call:** message + **stack trace** | Isolating multiple callers in staging/test |
+| **`deny`** | **No** | Replaced by **`UnsupportedOperationException`** on call | Post-migration readiness checks, CI/pre-release |
+| **`allow`** | Yes | **No** | Temporary workaround to reduce log noise while unable to fix; **does not eliminate technical debt** |
 
-### Ba lưu ý rất quan trọng
+### Three Very Important Notes
 
-1. `warn` chỉ in **tối đa một cảnh báo cho JVM**, không phải một lần mỗi class, mỗi caller hoặc mỗi thư viện. **Thấy một cảnh báo không đồng nghĩa chỉ có một chỗ dùng Unsafe.**
-2. `debug` có thể in **rất nhiều stack traces** trong hot path, gây overhead/khối lượng log lớn. Chỉ bật với một bộ test và thời gian giới hạn; tránh lưu stack trace chứa dữ liệu nhạy cảm ra log công khai.
-3. `deny` không phải cơ chế cấp quyền module: **không có `--enable-sun-misc-unsafe-memory-access=...` để miễn trừ từng thư viện**. Đây là chính sách do launcher áp dụng cho những phương thức bị ảnh hưởng; muốn hết phụ thuộc phải sửa code/thư viện.
+1. `warn` prints **at most one warning per JVM**, not once per class, per caller, or per library. **Seeing one warning does not mean there is only one place using Unsafe.**
+2. `debug` can print **a huge number of stack traces** in hot paths, causing high overhead/log volume. Enable it only for a bounded test suite and duration; avoid exposing stack traces containing sensitive data to public logs.
+3. `deny` is not a module-grant mechanism: **there is no `--enable-sun-misc-unsafe-memory-access=...` to exempt individual libraries**. It is a launcher-applied policy for affected methods; to remove the dependency, you must update code/libraries.
 
-**Không dùng chế độ `allow` làm giải pháp cuối cùng.** Nó chỉ làm im thông báo trong khi phương thức vẫn deprecated for removal, và do đó vẫn có thể biến mất ở phiên bản tương lai.
+**Do not use `allow` mode as a final solution.** It only silences the message while the methods remain deprecated for removal, and thus they can still disappear in a future release.
 
-## 6. Ví dụ chẩn đoán legacy: cố ý gọi Unsafe
+## 6. Legacy Diagnostic Example: Intentionally Calling Unsafe
 
-> **CẢNH BÁO THỰC HÀNH:** Đoạn mã này chỉ dùng để **minh họa runtime warning**, **không dùng làm ví dụ code mới**. `sun.misc.Unsafe` là API unsupported; truy cập raw address sai có thể gây sự cố tiến trình JVM. Chạy trong JVM thử nghiệm, không dùng với memory address hoặc dữ liệu production.
+> **PRACTICE WARNING:** This snippet is strictly to **illustrate the runtime warning**, **do not use it as a template for new code**. `sun.misc.Unsafe` is an unsupported API; invalid raw address access can crash the JVM process. Run in an isolated test JVM, never against production memory addresses or data.
 
-Tạo tệp **`UnsafeWarningDemo.java`**:
+Create **`UnsafeWarningDemo.java`**:
 
 ~~~java
 import java.lang.reflect.Field;
@@ -134,113 +134,113 @@ import sun.misc.Unsafe;
 
 public final class UnsafeWarningDemo {
     public static void main(String[] args) throws Exception {
-        // Chỉ để demo: Unsafe.getUnsafe() không cấp quyền cho app thường.
+        // Demo only: Unsafe.getUnsafe() does not grant access to ordinary apps.
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         Unsafe unsafe = (Unsafe) field.get(null);
 
-        // Những phương thức dưới đây bị deprecated for removal.
+        // The methods below are deprecated for removal.
         long address = unsafe.allocateMemory(Integer.BYTES);
 
         try {
             unsafe.putInt(address, 2024);
             int value = unsafe.getInt(address);
-            System.out.println("Đọc lại: " + value);
+            System.out.println("Read back: " + value);
         } finally {
-            // Không được bỏ qua cleanup, kể cả khi read/write gặp lỗi.
+            // Cleanup must not be skipped, even if read/write fails.
             unsafe.freeMemory(address);
         }
     }
 }
 ~~~
 
-**Vì sao dùng reflection ở đây?** `Unsafe.getUnsafe()` thường ném `SecurityException` khi gọi trực tiếp từ code ứng dụng. Đoạn demo cố ý tái hiện cách các thư viện legacy từng lấy instance, **không phải lời khuyên sử dụng reflection trong sản phẩm**.
+**Why use reflection here?** `Unsafe.getUnsafe()` normally throws `SecurityException` when called directly from application code. The demo intentionally reproduces how legacy libraries used to obtain the instance, **not a recommendation to use reflection in production**.
 
-Biên dịch bằng JDK 24+:
+Compile with JDK 24+:
 
 ~~~shell
 javac UnsafeWarningDemo.java
 ~~~
 
-`javac` có thể phát **nhiều compile warnings** về internal API và deprecated-for-removal. Đây là **cảnh báo source**, tách biệt với runtime warning.
+`javac` may emit **multiple compile warnings** about internal APIs and deprecated-for-removal methods. These are **source warnings**, separate from runtime warnings.
 
-### 6.1. Chế độ mặc định: warn
+### 6.1. Default Mode: warn
 
 ~~~shell
 java UnsafeWarningDemo
 ~~~
 
-Bạn sẽ thấy kết quả nghiệp vụ:
+You will see the business output:
 
 ~~~text
-Đọc lại: 2024
+Read back: 2024
 ~~~
 
-Và **có thể thấy thêm một thông báo cảnh báo JVM ở stderr** chỉ ra việc sử dụng phương thức memory-access trong `sun.misc.Unsafe`. Đây là hành vi mặc định của `warn`, dù code gọi `allocateMemory`, `putInt`, `getInt` và `freeMemory` nhiều lần.
+And **you may see an additional JVM warning message on stderr** indicating usage of a memory-access method in `sun.misc.Unsafe`. This is the default `warn` behavior, even though the code calls `allocateMemory`, `putInt`, `getInt`, and `freeMemory` multiple times.
 
-**Không mô phỏng nguyên văn dòng WARNING** trong bài: format phụ thuộc JDK build và có thể thay đổi.
+**Do not reproduce a verbatim WARNING line** in notes: the format depends on the JDK build and may change.
 
-### 6.2. Debug: lấy nhiều call stacks
+### 6.2. Debug: Capturing Multiple Call Stacks
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=debug UnsafeWarningDemo
 ~~~
 
-Với `debug`, JVM có thể hiển thị stack trace cho từng lần gọi phương thức bị ảnh hưởng; trong ví dụ, các call sites gồm `allocateMemory`, `putInt`, `getInt` và `freeMemory`. Đây là cách tìm một **caller trong thư viện** đang âm thầm dùng Unsafe.
+With `debug`, the JVM can display a stack trace for each call to an affected method; in this example, the call sites include `allocateMemory`, `putInt`, `getInt`, and `freeMemory`. This is how you locate a **caller inside a library** that is silently using Unsafe.
 
-### 6.3. Deny: mô phỏng môi trường không chấp nhận Unsafe
+### 6.3. Deny: Simulating an Environment That Rejects Unsafe
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=deny UnsafeWarningDemo
 ~~~
 
-Ngay lần đầu gọi `unsafe.allocateMemory(...)`, chương trình có thể ném:
+On the very first call to `unsafe.allocateMemory(...)`, the program may throw:
 
 ~~~text
 java.lang.UnsupportedOperationException
 ~~~
 
-Vì cấp phát bị chặn trước khi có địa chỉ để giải phóng, chương trình dừng trước khi chạy `try/finally`. **Không** coi lỗi này là “JVM thiếu quyền cấp phát native memory”; đó là hành vi cố ý của `deny`.
+Because the allocation is blocked before an address is obtained to free, the program stops before entering `try/finally`. **Do not** mistake this error for "the JVM lacks permission to allocate native memory"; it is the intentional behavior of `deny`.
 
-### 6.4. Allow: chỉ tắt cảnh báo, không làm API an toàn
+### 6.4. Allow: Silences Only the Warning, Does Not Make the API Safe
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=allow UnsafeWarningDemo
 ~~~
 
-Kết quả vẫn là `Đọc lại: 2024` nhưng không có warning JEP 498. Lệnh này **không sửa** các rủi ro raw pointer, data race hoặc khả năng bị loại bỏ trong JDK tương lai.
+The output is still `Read back: 2024` without a JEP 498 warning. This command **does not fix** raw pointer risks, data races, or potential removal in future JDKs.
 
-## 7. Các nhóm API memory-access cần rà soát
+## 7. Memory-Access API Groups to Audit
 
-`sun.misc.Unsafe` có nhiều phương thức khác nhau. Khi migration, hãy rà soát **theo mục đích**, không chỉ tìm chuỗi `Unsafe` rồi thay đồng loạt.
+`sun.misc.Unsafe` contains many different methods. During migration, audit **by intent**, rather than merely searching for the string `Unsafe` and replacing everything uniformly.
 
-| Nhu cầu trong code cũ | Ví dụ phương thức/kiểu sử dụng Unsafe | API chuẩn thích hợp |
+| Need in legacy code | Example Unsafe methods/patterns | Appropriate standard API |
 |---|---|---|
-| Truy cập field của object theo offset | `getInt(Object, long)`, `putObject(...)`, đọc/ghi volatile | **`VarHandle`** từ `MethodHandles.Lookup` |
-| CAS / atomic update | `compareAndSwapInt`, `getAndAddInt`, `getAndSetObject` | **`VarHandle.compareAndSet`**, `getAndAdd`; hoặc `AtomicInteger`/`AtomicReference` |
-| Truy cập phần tử mảng với base+scale | Tính `arrayBaseOffset` và địa chỉ lane | **`MethodHandles.arrayElementVarHandle`** hoặc truy cập mảng bình thường |
-| Đọc/ghi bộ nhớ ngoài heap theo địa chỉ | `allocateMemory`, `getInt(long)`, `putLong(long, ...)` | **`Arena` + `MemorySegment` + `ValueLayout`** |
-| Sao chép/điền byte ở buffer | `copyMemory`, `setMemory` | **`MemorySegment.copy`**, `fill` hoặc `ByteBuffer` tùy bài toán |
-| Memory ordering | Phân biệt plain/volatile/ordered/fences | `VarHandle.getAcquire`, `setRelease`, `getVolatile`, `fullFence` theo Java Memory Model |
-| Đọc địa chỉ object/VM layout | Dựa vào raw offset, compressed references, header internals | **Thiết kế lại**; không có API công khai tương đương cho mọi thao tác VM nội bộ |
+| Accessing an object field by offset | `getInt(Object, long)`, `putObject(...)`, volatile read/write | **`VarHandle`** from `MethodHandles.Lookup` |
+| CAS / atomic update | `compareAndSwapInt`, `getAndAddInt`, `getAndSetObject` | **`VarHandle.compareAndSet`**, `getAndAdd`; or `AtomicInteger`/`AtomicReference` |
+| Array element access via base+scale | Computing `arrayBaseOffset` and lane address | **`MethodHandles.arrayElementVarHandle`** or normal array access |
+| Off-heap memory read/write by address | `allocateMemory`, `getInt(long)`, `putLong(long, ...)` | **`Arena` + `MemorySegment` + `ValueLayout`** |
+| Copying/filling bytes in a buffer | `copyMemory`, `setMemory` | **`MemorySegment.copy`**, `fill`, or `ByteBuffer` depending on the problem |
+| Memory ordering | Distinguishing plain/volatile/ordered/fences | `VarHandle.getAcquire`, `setRelease`, `getVolatile`, `fullFence` per Java Memory Model |
+| Reading object addresses/VM layout | Relying on raw offsets, compressed references, header internals | **Redesign**; no public API equivalent exists for every internal VM operation |
 
-**Không phải ánh xạ 1:1:** `VarHandle` hoạt động trên **các biến Java đã được định nghĩa**, không cho phép truy cập **tùy ý raw heap address**. `MemorySegment` đại diện vùng nhớ có bounds/lifetime, chứ không bảo đảm tương đương với cách thao tác trực tiếp object layout hay GC references bằng Unsafe. Một số mã phải **đổi data structure/ownership/lifecycle**, không chỉ đổi tên method.
+**Not a 1:1 mapping:** `VarHandle` operates on **defined Java variables**, and does not allow accessing **arbitrary raw heap addresses**. `MemorySegment` represents a memory region with bounds/lifetime, rather than guaranteeing equivalence to directly manipulating object layouts or GC references with Unsafe. Some code must **change its data structure/ownership/lifecycle**, not just rename methods.
 
-## 8. Thay thế on-heap: VarHandle cho field và atomic access
+## 8. On-Heap Replacement: VarHandle for Field and Atomic Access
 
-`VarHandle` là API **chuẩn từ Java 9** trong `java.lang.invoke`. Nó có các **access modes** thể hiện rõ memory ordering:
+`VarHandle` is a **standard API since Java 9** in `java.lang.invoke`. It provides **access modes** that explicitly express memory ordering:
 
-| Nhóm | Các phương thức phổ biến | Ý nghĩa |
+| Group | Common methods | Meaning |
 |---|---|---|
-| Plain | `get`, `set` | Tương tự truy cập biến bình thường theo hợp đồng mode. |
-| Opaque | `getOpaque`, `setOpaque` | Coherence cho cùng biến, ordering hạn chế. |
-| Acquire/release | `getAcquire`, `setRelease` | Tạo chiều ordering giữa producer/consumer khi ghép đúng. |
-| Volatile | `getVolatile`, `setVolatile` | Ngữ nghĩa tương tự biến `volatile`. |
-| Atomic | `compareAndSet`, `getAndAdd`, `getAndSet` | Cập nhật nguyên tử khi mode được loại biến hỗ trợ. |
+| Plain | `get`, `set` | Similar to normal variable access per mode contract. |
+| Opaque | `getOpaque`, `setOpaque` | Coherence for the same variable, limited ordering. |
+| Acquire/release | `getAcquire`, `setRelease` | Establishes ordering between producer/consumer when paired properly. |
+| Volatile | `getVolatile`, `setVolatile` | Semantics equivalent to a `volatile` variable. |
+| Atomic | `compareAndSet`, `getAndAdd`, `getAndSet` | Atomic updates when the mode is supported by the variable type. |
 
-### 8.1. Ví dụ chạy được: counter nguyên tử với VarHandle
+### 8.1. Runnable Example: Atomic Counter with VarHandle
 
-Tạo **`SafeCounter.java`**:
+Create **`SafeCounter.java`**:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -290,22 +290,22 @@ public final class SafeCounter {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 24+ **không cần cờ đặc biệt**:
+Compile/run on JDK 24+ **with no special flags**:
 
 ~~~shell
 javac SafeCounter.java
 java SafeCounter
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 count=20000
 ~~~
 
-**Giải thích:** `getAndAdd` cập nhật nguyên tử ngay cả khi hai virtual threads chạy xen kẽ, trả về **giá trị cũ**. `COUNT.getVolatile(this)` đọc giá trị cuối với volatile semantics. `VarHandle` không yêu cầu offset của object field hoặc biết layout HotSpot, nên ít phụ thuộc triển khai VM.
+**Explanation:** `getAndAdd` updates atomically even when two virtual threads execute interleaved, returning the **previous value**. `COUNT.getVolatile(this)` reads the final value with volatile semantics. `VarHandle` does not require object field offsets or knowledge of HotSpot layout, making it less dependent on VM implementation.
 
-**Nếu chỉ cần counter đơn giản**, `AtomicInteger` thường còn dễ hiểu hơn:
+**If you only need a simple counter**, `AtomicInteger` is often even easier to understand:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -315,9 +315,9 @@ int first = value.incrementAndGet();  // 1
 int second = value.incrementAndGet(); // 2
 ~~~
 
-Mẫu `VarHandle` hữu ích hơn khi bạn cần atomic field trong một cấu trúc đã có hoặc cần điều khiển các **memory access modes** rõ ràng. Không tự viết lại `ConcurrentHashMap` hay một lock-free queue nếu thư viện chuẩn đáp ứng nhu cầu.
+The `VarHandle` pattern is more useful when you need atomic fields inside an existing structure or need explicit control over **memory access modes**. Do not reimplement `ConcurrentHashMap` or a lock-free queue if the standard library already meets your needs.
 
-### 8.2. Array element access bằng VarHandle
+### 8.2. Array Element Access with VarHandle
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -339,38 +339,38 @@ public class SafeArrayAccess {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 CAS=true
 value=25
 ~~~
 
-`VarHandle` dùng **chỉ số array** thay vì `arrayBaseOffset + index × arrayIndexScale`. Điều này tránh phụ thuộc cấu trúc bộ nhớ của JVM.
+`VarHandle` uses **array indices** instead of `arrayBaseOffset + index × arrayIndexScale`. This avoids relying on the JVM's memory layout.
 
-**Lưu ý:** `MethodHandles.lookup().findVarHandle` chỉ làm được khi có **quyền truy cập Java hợp lệ** đối với field; không có nghĩa bạn được phép bỏ qua encapsulation module. Nếu code cũ dùng Unsafe để lén sửa private field của thư viện khác, hướng thay thế đúng là API được công khai, dependency update hoặc thay đổi hợp đồng module — **không tìm cách phá encapsulation bằng một API nội bộ khác**.
+**Note:** `MethodHandles.lookup().findVarHandle` only works when you have **valid Java access rights** to the field; it does not grant permission to bypass module encapsulation. If legacy code used Unsafe to sneakily modify private fields of another library, the right replacement is a public API, a dependency update, or a module contract change — **do not try to break encapsulation using another internal API**.
 
-## 9. Thay thế off-heap: Foreign Function & Memory API
+## 9. Off-Heap Replacement: Foreign Function & Memory API
 
-FFM API trong `java.lang.foreign` đã chuẩn hóa từ **JDK 22 (JEP 454)**, tiếp tục hoạt động trên Java 24–27. Mô hình cơ bản:
+The FFM API in `java.lang.foreign` has been standard since **JDK 22 (JEP 454)** and continues to work on Java 24–27. The core model:
 
-- `Arena` quản lý **vòng đời cấp phát** và cách một thread hay nhiều thread truy cập vùng nhớ.
-- `MemorySegment` mô tả vùng nhớ có **kích thước**, **scope/lifetime** và các kiểm tra truy cập.
-- `ValueLayout` diễn đạt kiểu dữ liệu, kích thước/alignment và thứ tự byte phù hợp.
-- `segment.get/set(layout, offset)` đọc/ghi dựa vào layout thay vì địa chỉ thô.
+- `Arena` manages the **allocation lifecycle** and how one or multiple threads access the memory region.
+- `MemorySegment` describes a memory region with **size**, **scope/lifetime**, and access checks.
+- `ValueLayout` expresses the data type, size/alignment, and appropriate byte order.
+- `segment.get/set(layout, offset)` reads/writes based on layout rather than raw addresses.
 
 ~~~mermaid
 flowchart LR
     A["Arena.ofConfined()"] --> B["arena.allocate(...)"]
-    B --> C["MemorySegment<br/>có bounds + scope"]
-    C --> D["segment.set/get<br/>theo ValueLayout"]
-    D --> E["Tự đóng arena<br/>khi hết try-with-resources"]
-    E --> F["Segment không thể tiếp tục<br/>truy cập hợp lệ"]
+    B --> C["MemorySegment<br/>with bounds + scope"]
+    C --> D["segment.set/get<br/>by ValueLayout"]
+    D --> E["Arena auto-closes<br/>at end of try-with-resources"]
+    E --> F["Segment can no longer<br/>be validly accessed"]
 ~~~
 
-### 9.1. Ví dụ chạy được: cấp phát và ghi một int
+### 9.1. Runnable Example: Allocating and Writing an int
 
-Tạo **`SafeNativeMemory.java`**:
+Create **`SafeNativeMemory.java`**:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -385,304 +385,304 @@ public class SafeNativeMemory {
             segment.set(ValueLayout.JAVA_INT, 0, 2024);
             int actual = segment.get(ValueLayout.JAVA_INT, 0);
 
-            System.out.println("Đọc lại: " + actual);
-        } // Arena.close() giải phóng vùng nhớ thuộc arena.
+            System.out.println("Read back: " + actual);
+        } // Arena.close() frees memory belonging to the arena.
     }
 }
 ~~~
 
-Biên dịch/chạy với JDK 24 trở lên:
+Compile/run with JDK 24 or later:
 
 ~~~shell
 javac SafeNativeMemory.java
 java SafeNativeMemory
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
-Đọc lại: 2024
+Read back: 2024
 ~~~
 
-Đây là một **thay thế hợp lệ** cho ví dụ `Unsafe.allocateMemory/getInt/putInt/freeMemory` về mục đích cấp phát/đọc/ghi một giá trị, nhưng có **hợp đồng khác**: FFM kiểm tra bounds, alignment, liveness và thread ownership.
+This is a **valid replacement** for the `Unsafe.allocateMemory/getInt/putInt/freeMemory` example in terms of allocating/reading/writing a value, but it has a **different contract**: FFM checks bounds, alignment, liveness, and thread ownership.
 
-### 9.2. Vì sao an toàn hơn raw address?
+### 9.2. Why Is It Safer Than Raw Addresses?
 
-| Trường hợp | Unsafe raw address | FFM `MemorySegment` |
+| Case | Unsafe raw address | FFM `MemorySegment` |
 |---|---|---|
-| Truy cập vượt vùng nhớ cấp phát | Có thể đọc/ghi sai bộ nhớ, crash/corrupt | Kiểm tra bounds, có ngoại lệ Java phù hợp |
-| Đọc sau khi giải phóng | Rủi ro use-after-free | Segment bị đóng scope; truy cập ném `IllegalStateException` |
-| Thời gian sống | Ứng dụng phải tự gọi `freeMemory` chính xác | `try (Arena arena = ...)` quản lý close |
-| Truy cập sai thread | Dễ rơi vào lỗi đồng thời | `Arena.ofConfined()` giới hạn theo thread; `ofShared()` khi thật sự cần |
-| Kiểu dữ liệu và alignment | Offset/memory layout do người gọi tự chịu trách nhiệm | `ValueLayout` biểu diễn kiểu, alignment và byte order |
-| Giao diện chính thức | Unsupported và bị deprecate for removal | **FFM chuẩn** từ JDK 22 |
+| Out-of-bounds access | Can read/write wrong memory, crash/corrupt | Bounds checked, throws appropriate Java exception |
+| Read after free | Risk of use-after-free | Segment scope is closed; access throws `IllegalStateException` |
+| Lifetime | Application must call `freeMemory` accurately | `try (Arena arena = ...)` manages close |
+| Wrong-thread access | Easy to hit concurrency bugs | `Arena.ofConfined()` restricts by thread; `ofShared()` when truly needed |
+| Data type and alignment | Caller is responsible for offsets/memory layout | `ValueLayout` represents type, alignment, and byte order |
+| Official interface | Unsupported and deprecated for removal | **Standard FFM** since JDK 22 |
 
-**Không coi FFM “an toàn tuyệt đối”:** Bạn vẫn phải đóng Arena đúng, không dùng segment sau khi close, tuân thủ dữ liệu chia sẻ giữa threads, chọn đúng layout, thứ tự byte và giao thức truy cập native. Nếu ứng dụng đi tới **downcall native** qua `Linker`, còn có chính sách **native-access restrictions** riêng (JEP 472) — không phải chính sách của JEP 498.
+**Do not treat FFM as "absolutely safe":** You still must close the Arena properly, avoid using segments after close, respect shared-data rules across threads, and pick the right layout, byte order, and native access protocol. If an application proceeds to **native downcalls** via `Linker`, separate **native-access restrictions** apply (JEP 472) — not the JEP 498 policy.
 
-### 9.3. Byte order, alignment và layout
+### 9.3. Byte Order, Alignment, and Layout
 
 ~~~java
 import java.nio.ByteOrder;
 import java.lang.foreign.ValueLayout;
 
-// Lựa chọn byte order rõ nếu đang đọc một định dạng binary cụ thể.
+// Choose an explicit byte order if reading a specific binary format.
 ValueLayout.OfInt NETWORK_INT =
         ValueLayout.JAVA_INT.withOrder(ByteOrder.BIG_ENDIAN);
 ~~~
 
-Đoạn này chỉ biểu diễn layout; đặt nó trong class/method Java khi dùng. Với vùng nhớ đọc dữ liệu mạng, không được mặc định mọi CPU sử dụng cùng thứ tự byte. Với cấu trúc C, phải tính **padding/alignment** theo ABI và dùng `MemoryLayout` thích hợp — không chỉ gọi `segment.get` với offsets cố định không kiểm chứng.
+This snippet only represents a layout; place it inside a Java class/method when using it. For memory reading network data, never assume every CPU uses the same byte order. For C structs, you must account for **padding/alignment** per the ABI and use an appropriate `MemoryLayout` — do not just call `segment.get` with unverified fixed offsets.
 
-### 9.4. Khi không cần FFM
+### 9.4. When You Do Not Need FFM
 
-Nếu bạn chỉ cần một buffer byte và I/O thông thường, `ByteBuffer` (đặc biệt `ByteBuffer.allocateDirect`) hoặc API collection/stream chuẩn có thể đủ. Nếu bạn cần một trường `int` được nhiều threads cập nhật, `AtomicInteger`/`VarHandle` thường phù hợp hơn quản lý một `MemorySegment`. Chọn đúng công cụ theo **ownership và ngữ nghĩa**, không chuyển mọi thao tác Unsafe sang FFM.
+If you only need a byte buffer and regular I/O, `ByteBuffer` (especially `ByteBuffer.allocateDirect`) or standard collection/stream APIs may suffice. If you need an `int` field updated by multiple threads, `AtomicInteger`/`VarHandle` is usually a better fit than managing a `MemorySegment`. Choose the right tool based on **ownership and semantics**, rather than moving every Unsafe operation to FFM.
 
-## 10. Phân biệt JEP 498 với JNI/FFM restricted native access
+## 10. Distinguishing JEP 498 from JNI/FFM Restricted Native Access
 
-Một ứng dụng nâng cấp lên JDK 24 có thể nhận **nhiều loại warning khác nhau**. Hai nhóm quan trọng:
+An application upgrading to JDK 24 may receive **several different kinds of warnings**. Two important groups:
 
-| Nhóm cảnh báo | JEP / tùy chọn | Hành vi |
+| Warning group | JEP / option | Behavior |
 |---|---|---|
-| **`sun.misc.Unsafe` memory-access** | **JEP 498**, `--sun-misc-unsafe-memory-access=...` | Cảnh báo hoặc từ chối các phương thức Unsafe bị ảnh hưởng. |
-| **JNI/FFM restricted operation** | **JEP 472**, `--illegal-native-access=...` và `--enable-native-access=...` | Cảnh báo việc dùng JNI/downcall/upcall/thao tác native bị giới hạn khi module chưa được bật native access. |
-| **Reflective access tới JDK internals** | Strong encapsulation và module access rules | Có thể gặp `InaccessibleObjectException`, xử lý qua public API/module rules; khác Unsafe warning. |
+| **`sun.misc.Unsafe` memory-access** | **JEP 498**, `--sun-misc-unsafe-memory-access=...` | Warns on or denies affected Unsafe methods. |
+| **JNI/FFM restricted operation** | **JEP 472**, `--illegal-native-access=...` and `--enable-native-access=...` | Warns on restricted JNI/downcall/upcall/native operations when a module has not been granted native access. |
+| **Reflective access to JDK internals** | Strong encapsulation and module access rules | Can hit `InaccessibleObjectException`, handled via public APIs/module rules; distinct from Unsafe warnings. |
 
-**Không dùng** `--enable-native-access=ALL-UNNAMED` để “sửa” warning do `sun.misc.Unsafe.allocateMemory`; đó là **hai chính sách khác nhau**. Ngược lại, đặt `--sun-misc-unsafe-memory-access=allow` cũng **không** cấp phép JNI/FFM native-access.
+**Do not use** `--enable-native-access=ALL-UNNAMED` to "fix" warnings caused by `sun.misc.Unsafe.allocateMemory`; those are **two different policies**. Conversely, setting `--sun-misc-unsafe-memory-access=allow` does **not** grant JNI/FFM native-access permissions.
 
-Các cờ `--add-opens`/`--add-exports` có thể ảnh hưởng tới **quyền truy cập module**, **không** tự giải quyết vấn đề các phương thức Unsafe sẽ bị loại bỏ. Cờ `--illegal-access` từ những hướng dẫn JDK 9–16 cũng **không phải** phương án hiện hành cho JDK 24+.
+Flags such as `--add-opens`/`--add-exports` may affect **module access rights**, **not** solve the impending removal of Unsafe methods. The `--illegal-access` flag from JDK 9–16 guides is also **not** a current option for JDK 24+.
 
-## 11. Dò tìm phụ thuộc trong ứng dụng và thư viện
+## 11. Detecting Dependencies in Applications and Libraries
 
-### 11.1. Bắt đầu bằng công cụ static analysis
+### 11.1. Start with Static Analysis Tools
 
-Giả sử ứng dụng đã đóng gói thành `app.jar`:
+Suppose the application is packaged as `app.jar`:
 
 ~~~shell
 jdeps --jdk-internals app.jar
 ~~~
 
-Công cụ `jdeps` sẽ chỉ ra **phụ thuộc từ bytecode tới internal JDK APIs**. Nó giúp nhận diện những class/JAR đáng ưu tiên nâng cấp.
+The `jdeps` tool will point out **bytecode dependencies on internal JDK APIs**. It helps identify which classes/JARs should be prioritized for upgrading.
 
-Kiểm tra các API đã bị đánh dấu **deprecated for removal**:
+Check APIs marked **deprecated for removal**:
 
 ~~~shell
 jdeprscan --for-removal app.jar
 ~~~
 
-Khi cần scan một class cụ thể:
+When you need to scan a specific class:
 
 ~~~shell
 jdeps --jdk-internals LegacyClass.class
 jdeprscan --for-removal LegacyClass.class
 ~~~
 
-**Giới hạn của static tools:**
+**Limitations of static tools:**
 
-- `jdeps` nhìn **class-level dependencies**; nó không bảo đảm tìm mọi cách gọi bằng reflection, MethodHandle, generated bytecode, class được tải động hoặc logic native.
-- `jdeprscan` quét các tham chiếu deprecation đã ghi nhận; không đảm bảo mọi đường gọi trong runtime đều xuất hiện ở kết quả.
-- Nếu một “fat JAR” hoặc executable JAR chứa **nested JARs**, phải bảo đảm quét được các dependency bên trong; `jdeps app.jar` không mặc nhiên chứng minh đã quét mọi thư viện lồng.
-- Cần chạy cả source/application JAR lẫn những dependency JAR có khả năng chứa Unsafe. Không nên dựa vào một lần static scan là xong.
+- `jdeps` inspects **class-level dependencies**; it is not guaranteed to find all invocations via reflection, MethodHandles, generated bytecode, dynamically loaded classes, or native logic.
+- `jdeprscan` scans recorded deprecation references; it does not guarantee every runtime call path appears in the output.
+- If a "fat JAR" or executable JAR contains **nested JARs**, ensure the inner dependencies are scanned; `jdeps app.jar` does not automatically prove all nested libraries were scanned.
+- You should run against both source/application JARs and any dependency JARs likely to contain Unsafe. Do not rely on a single static scan as sufficient.
 
-### 11.2. Chạy staging với debug
+### 11.2. Run Staging with debug
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=debug -jar app.jar
 ~~~
 
-Kích hoạt các đường code quan trọng: application startup, serialization/deserialization, hoạt động bộ nhớ, request/response, concurrency, caching, shutdown. Thu thập **stack traces của những lời gọi Unsafe**, sau đó nhóm theo:
+Exercise key code paths: application startup, serialization/deserialization, memory operations, request/response, concurrency, caching, shutdown. Collect **stack traces of Unsafe calls**, then categorize them by:
 
-- **Đoạn mã do nhóm sở hữu** → sửa trực tiếp.
-- **Dependency trực tiếp** → cập nhật lên phiên bản không dùng Unsafe hoặc mở issue với vendor.
-- **Dependency bắc cầu (transitive)** → tìm version được kéo vào, nâng upstream hoặc thay thư viện.
-- **Bytecode/code generation** → kiểm tra generated classes và runtime-specific instrumentation.
+- **Code owned by the team** → fix directly.
+- **Direct dependency** → update to a version that does not use Unsafe or file an issue with the vendor.
+- **Transitive dependency** → trace which version is pulled in, upgrade upstream, or replace the library.
+- **Bytecode/code generation** → inspect generated classes and runtime-specific instrumentation.
 
-Cùng một warning có thể xuất hiện tại nhiều call stacks; **thứ tự lời gọi không đồng nghĩa độ nghiêm trọng**. Ưu tiên code có nguy cơ memory corruption, khối lượng gọi cao hoặc phụ thuộc vào JVM internals sâu.
+The same warning may appear across multiple call stacks; **call order does not imply severity**. Prioritize code with memory corruption risk, high call volume, or deep reliance on JVM internals.
 
-### 11.3. Chạy deny để xác nhận phạm vi sửa
+### 11.3. Run deny to Verify Fix Scope
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=deny -jar app.jar
 ~~~
 
-Nếu test suite và workload đã chọn chạy thành công, đây là **bằng chứng tốt** rằng các đường code được kiểm thử **không còn phải thực thi** các memory-access methods bị chặn. Tuy nhiên, nó **không chứng minh toàn bộ hệ thống** hoàn toàn không có tham chiếu Unsafe trong một nhánh chưa chạy hoặc một plugin tùy chọn.
+If the test suite and selected workloads pass, this is **good evidence** that the tested code paths **no longer need to execute** the blocked memory-access methods. However, it **does not prove the entire system** is completely free of Unsafe references in an unexecuted branch or optional plugin.
 
-Không bật deny ở production trước khi biết mức độ phụ thuộc: các thư viện hoặc framework chưa nâng cấp có thể gây `UnsupportedOperationException` ngay tại startup hoặc khi xuất hiện tải đặc biệt.
+Do not enable `deny` in production before understanding dependency exposure: un-upgraded libraries or frameworks can throw `UnsupportedOperationException` right at startup or under specific load conditions.
 
-## 12. Quy trình migration có thể kiểm chứng trong CI/CD
+## 12. Verifiable Migration Workflow in CI/CD
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê JDK, app và dependency versions"] --> B["jdeps --jdk-internals<br/>jdeprscan --for-removal"]
-    B --> C["Chạy JDK 24–27 với mode debug"]
-    C --> D["Phân loại owner/caller<br/>Unsafe memory-access"]
-    D --> E{"Có bản thư viện mới<br/>hoặc public API thay thế?"}
-    E -->|"Có"| F["Nâng dependency / refactor<br/>VarHandle, FFM, Atomic*"]
-    E -->|"Chưa"| G["Ghi nhận blocker + thời hạn<br/>giải pháp tạm có kiểm soát"]
+    A["Inventory JDK, app, and dependency versions"] --> B["jdeps --jdk-internals<br/>jdeprscan --for-removal"]
+    B --> C["Run JDK 24–27 in debug mode"]
+    C --> D["Classify owner/caller of<br/>Unsafe memory-access"]
+    D --> E{"New library version<br/>or public API replacement exists?"}
+    E -->|"Yes"| F["Upgrade dependency / refactor<br/>VarHandle, FFM, Atomic*"]
+    E -->|"Not yet"| G["Record blocker + deadline<br/>controlled temporary workaround"]
     F --> H["Unit/integration/concurrency<br/>stress tests"]
-    H --> I["Chạy deny trong CI"]
-    I --> J{"Kết quả đạt?"}
-    J -->|"Không"| D
-    J -->|"Có"| K["Load test, memory safety,<br/>performance, staging"]
-    K --> L["Phát hành + theo dõi runtime"]
+    H --> I["Run deny in CI"]
+    I --> J{"Checks pass?"}
+    J -->|"No"| D
+    J -->|"Yes"| K["Load test, memory safety,<br/>performance, staging"]
+    K --> L["Release + runtime monitoring"]
 ~~~
 
-### Bước 1 — Kiểm kê và phân quyền sở hữu
+### Step 1 — Inventory and Assign Ownership
 
-Ghi lại:
+Record:
 
-- Java vendor/build/OS/CPU architecture và tất cả launcher flags.
-- Danh sách dependencies, phiên bản, source build, JARs/agents/plug-ins.
-- Mã đang gọi Unsafe trực tiếp hay thông qua thư viện.
-- Các use cases: **off-heap**, **field offsets**, **atomics**, **serialization**, **GC/VM internal state**.
+- Java vendor/build/OS/CPU architecture and all launcher flags.
+- Dependency list, versions, build sources, JARs/agents/plug-ins.
+- Whether code calls Unsafe directly or through a library.
+- Use cases: **off-heap**, **field offsets**, **atomics**, **serialization**, **GC/VM internal state**.
 
-Nếu lỗi nằm trong thư viện thứ ba, ưu tiên **nâng cấp phiên bản có hỗ trợ JDK hiện hành**, đừng sao chép source của vendor rồi tự sửa thủ công nếu chưa tính đến bảo trì.
+If the issue lies in a third-party library, prioritize **upgrading to a version supporting the current JDK**; do not copy vendor source and patch it manually without accounting for maintenance.
 
-### Bước 2 — Map từng call site sang API được hỗ trợ
+### Step 2 — Map Each Call Site to a Supported API
 
-| Mã cũ | Phương án |
+| Legacy code | Option |
 |---|---|
-| `Unsafe.getInt(object, offset)` | `VarHandle.get(...)` hoặc accessor chuẩn |
+| `Unsafe.getInt(object, offset)` | `VarHandle.get(...)` or standard accessor |
 | `Unsafe.putIntVolatile(object, offset, v)` | `VarHandle.setVolatile(...)` |
-| `Unsafe.compareAndSwapInt(...)` | `VarHandle.compareAndSet(...)` hoặc `AtomicInteger` |
+| `Unsafe.compareAndSwapInt(...)` | `VarHandle.compareAndSet(...)` or `AtomicInteger` |
 | `Unsafe.getAndAddInt(...)` | `VarHandle.getAndAdd(...)` |
-| `Unsafe.allocateMemory(n)`/`freeMemory(address)` | `Arena.allocate(n)` trong `try-with-resources` |
+| `Unsafe.allocateMemory(n)`/`freeMemory(address)` | `Arena.allocate(n)` inside `try-with-resources` |
 | `Unsafe.getInt(address)`/`putInt(address, v)` | `MemorySegment.get/set(ValueLayout.JAVA_INT, offset)` |
-| `Unsafe.setMemory(...)` | `MemorySegment.fill(...)` khi cấu trúc/range phù hợp |
-| `Unsafe.copyMemory(...)` | `MemorySegment.copy(...)` hoặc API buffer chuẩn |
+| `Unsafe.setMemory(...)` | `MemorySegment.fill(...)` when structure/range fits |
+| `Unsafe.copyMemory(...)` | `MemorySegment.copy(...)` or standard buffer API |
 
-**Không thay đổi cơ học mà bỏ qua semantics**: `Unsafe.putOrderedInt` thường được dùng với release-like semantics, còn `VarHandle.setRelease` phải được ghép với cách đọc/ghi đúng theo Java Memory Model. Với off-heap access, xác định alignment, endianness, lifetime, overflow và concurrency trước khi thay.
+**Do not swap mechanically while ignoring semantics**: `Unsafe.putOrderedInt` was often used with release-like semantics, while `VarHandle.setRelease` must be paired with matching reads/writes per the Java Memory Model. For off-heap access, determine alignment, endianness, lifetime, overflow, and concurrency before replacing.
 
-### Bước 3 — Kiểm thử correctness và concurrency
+### Step 3 — Test Correctness and Concurrency
 
-- Chạy unit tests với input nhỏ và các trường hợp biên (index âm, vượt bounds, buffer trống).
-- Chạy concurrency tests để phát hiện mất cập nhật, visibility bugs và ordering regressions.
-- Nếu mã cũ quản lý native memory, dùng tests cho **double close**, **use-after-close**, truy cập từ thread khác và allocation failure.
-- Chạy stress/load test với bộ dữ liệu thực tế để đo GC/RSS/native memory, latency, throughput.
-- Xem tác động của `VarHandle`/FFM tới hiệu năng; không kết luận public API luôn nhanh/chậm hơn trước khi benchmark.
+- Run unit tests with small inputs and edge cases (negative index, out of bounds, empty buffer).
+- Run concurrency tests to catch lost updates, visibility bugs, and ordering regressions.
+- If legacy code managed native memory, include tests for **double close**, **use-after-close**, cross-thread access, and allocation failure.
+- Run stress/load tests with realistic datasets to measure GC/RSS/native memory, latency, and throughput.
+- Check the impact of `VarHandle`/FFM on performance; do not assume public APIs are always faster or slower before benchmarking.
 
-### Bước 4 — Gate bằng deny
+### Step 4 — Gate with deny
 
-Trong CI, bật:
+In CI, enable:
 
 ~~~shell
 java --sun-misc-unsafe-memory-access=deny -jar app.jar
 ~~~
 
-Cần bảo đảm test suite có đủ coverage những chỗ trước đó gọi Unsafe. Nếu có nhiều launcher/services, áp dụng mode cho **đúng mọi JVM process**; flag không tự lan sang process con hoặc container khác.
+Ensure the test suite has sufficient coverage of places that previously called Unsafe. If there are multiple launchers/services, apply the mode to **every JVM process**; the flag does not propagate automatically to child processes or other containers.
 
-**Đề xuất chính sách:** Không đưa trở lại dependency dùng memory-access Unsafe trong code mới. Trong build pipeline, theo dõi `jdeps`/`jdeprscan` và runtime deny theo bản JDK mục tiêu.
+**Policy recommendation:** Do not reintroduce dependencies using Unsafe memory-access in new code. In the build pipeline, monitor `jdeps`/`jdeprscan` and runtime `deny` against the target JDK release.
 
-### Bước 5 — Vận hành tạm khi không thể sửa ngay
+### Step 5 — Temporary Operation When Immediate Fixes Are Not Possible
 
-Trong một giai đoạn ngắn, nếu chưa có bản dependency tương thích, có thể giữ **`warn`** mặc định hoặc dùng **`allow`** để giảm nhiễu log, nhưng phải:
+For a short period, if a compatible dependency release is unavailable, you may keep the default **`warn`** or use **`allow`** to reduce log noise, provided you:
 
-- Có **owner** và deadline nâng cấp rõ ràng.
-- Duy trì bảng theo dõi library/call sites còn phụ thuộc Unsafe.
-- Đo và giảm rủi ro memory safety/concurrency.
-- Có kế hoạch rollback JDK hoặc đổi thư viện khi phiên bản tương lai thay đổi hành vi.
-- Không mô tả **`allow` là giải pháp kỹ thuật dài hạn** hay bảo đảm tương thích với mọi JDK sau này.
+- Have a clear **owner** and upgrade deadline.
+- Maintain a tracking table of libraries/call sites still depending on Unsafe.
+- Measure and mitigate memory safety/concurrency risks.
+- Have a JDK rollback plan or library replacement plan when future versions change behavior.
+- Never describe **`allow` as a long-term engineering solution** or a guarantee of compatibility with all future JDKs.
 
-## 13. Kiểm thử với thư viện bên thứ ba và generated code
+## 13. Testing with Third-Party Libraries and Generated Code
 
-Một số framework từng dùng Unsafe để tạo object không qua constructor, truy cập field trực tiếp hoặc xây dựng cấu trúc lock-free. Khi nâng cấp:
+Some frameworks used Unsafe to instantiate objects without constructors, access fields directly, or build lock-free structures. When upgrading:
 
-1. Đọc **release notes** của thư viện và danh sách JDK hỗ trợ.
-2. Kiểm tra cùng thư viện có dùng **Unsafe memory access** hay chỉ dùng các phương thức khác không nằm trong JEP 498.
-3. Đảm bảo có phiên bản hỗ trợ **Java 24+**, gồm tương tác với module system.
-4. Chạy cả **build-time scanners** và **runtime workloads** vì reflection/generated code khó phát hiện tĩnh.
-5. Nếu công cụ tạo bytecode, xác minh các class mới không phát sinh `sun/misc/Unsafe` ở runtime.
-6. Test khi tải cao và khi kích hoạt error paths, vì memory allocator/fallback có thể chỉ chạy lúc thiếu bộ nhớ.
-7. Không che cảnh báo bằng `--add-opens` hoặc quay về `jdk.internal.misc.Unsafe`.
+1. Read the library's **release notes** and list of supported JDKs.
+2. Check whether the same library uses **Unsafe memory access** or only other methods outside JEP 498.
+3. Ensure there is a version supporting **Java 24+**, including module system interactions.
+4. Run both **build-time scanners** and **runtime workloads** because reflection/generated code is hard to detect statically.
+5. If tools generate bytecode, verify new classes do not emit `sun/misc/Unsafe` at runtime.
+6. Test under high load and when triggering error paths, since fallback memory allocators may only run under memory pressure.
+7. Do not suppress warnings with `--add-opens` or fall back to `jdk.internal.misc.Unsafe`.
 
-**Điểm nhấn:** Một thư viện đã “hỗ trợ Java 24” có thể vẫn chạy với **`warn`** mặc định nhưng **thất bại dưới `deny`**. Cần đánh giá **lộ trình bỏ Unsafe**, không chỉ smoke test startup thành công.
+**Key takeaway:** A library that "supports Java 24" might still run under the default **`warn`** yet **fail under `deny`**. Evaluate the **roadmap for removing Unsafe**, not just a successful startup smoke test.
 
-## 14. Các lỗi và cách hiểu sai thường gặp
+## 14. Common Errors and Misconceptions
 
-| Triệu chứng/nhận định | Cách hiểu và xử lý |
+| Symptom / Claim | Correct understanding and handling |
 |---|---|
-| “JDK 24 đã xóa `sun.misc.Unsafe`.” | Sai. JEP 498 cảnh báo **khi sử dụng** các memory-access methods; JDK 27 vẫn còn các phương thức này nhưng deprecated for removal. |
-| “Không thấy warning → không còn Unsafe.” | Sai. `warn` chỉ hiện một lần, test có thể bỏ sót nhánh gọi, hoặc đang dùng `allow`. |
-| “Một warning nghĩa là một call site.” | Sai. `warn` giới hạn **một warning/JVM**. Dùng `debug` để có các stack traces. |
-| “Deny khiến JVM không tải class có import Unsafe.” | Không mặc định. Nó từ chối **lúc gọi phương thức bị chặn**, không phải chỉ khi nạp class. |
-| “Deny ném SecurityException.” | **Sai:** tài liệu `java` dùng **`UnsupportedOperationException`** cho memory-access Unsafe. |
-| “Deny là chính sách của `--illegal-native-access`.” | Sai. Hai cờ và hai phạm vi tác động khác nhau. |
-| “Thêm `--enable-native-access` sẽ hết cảnh báo JEP 498.” | Không. JNI/FFM restricted access không phải Unsafe memory-access. |
-| “`--add-opens` giải quyết cảnh báo.” | Không. Cờ này ảnh hưởng module reflection, không tạo hợp đồng hỗ trợ cho Unsafe. |
-| “`allow` khiến code an toàn.” | Không. Nó chỉ ẩn cảnh báo, không loại memory corruption/compatibility risk. |
-| “Thay toàn bộ Unsafe bằng MemorySegment là xong.” | Không. Truy cập field Java và CAS phù hợp hơn với VarHandle/Atomic*, raw VM internals có thể phải thiết kế lại. |
-| “VarHandle cho phép đọc bất kỳ địa chỉ heap.” | Không. Nó dùng tọa độ biến hợp lệ và access modes có kiểu. |
-| “FFM giải phóng native memory giống freeMemory ở mọi nơi.” | Không. FFM yêu cầu ownership/lifetime và cleanup theo Arena; không trộn tự do raw address và scope. |
-| “Java 24 FFM vẫn preview.” | Sai. FFM API chuẩn từ Java 22; một số **native downcalls** có chính sách quyền truy cập riêng. |
-| “`jdeps` luôn tìm hết mọi Unsafe call.” | Không. Reflection, generated code, plugins, native và nested JARs có thể vượt phạm vi một lần scan. |
-| “Library chạy được trên 27 thì không cần migration.” | Không. `warn` hiện vẫn là mặc định; lộ trình removal chưa hoàn tất. |
+| "JDK 24 removed `sun.misc.Unsafe`." | False. JEP 498 warns **upon use** of the memory-access methods; JDK 27 still retains these methods as deprecated for removal. |
+| "No warning seen → no Unsafe left." | False. `warn` appears only once, tests may miss the calling branch, or `allow` may be active. |
+| "One warning means one call site." | False. `warn` is capped at **one warning/JVM**. Use `debug` to get stack traces. |
+| "Deny prevents the JVM from loading classes that import Unsafe." | Not by default. It denies **when the blocked method is called**, not merely upon class loading. |
+| "Deny throws SecurityException." | **False:** the `java` documentation specifies **`UnsupportedOperationException`** for Unsafe memory-access. |
+| "Deny is the `--illegal-native-access` policy." | False. These are two different flags with two different scopes of impact. |
+| "Adding `--enable-native-access` stops JEP 498 warnings." | No. JNI/FFM restricted access is not Unsafe memory-access. |
+| "`--add-opens` resolves the warning." | No. That flag affects module reflection; it does not create a support contract for Unsafe. |
+| "`allow` makes code safe." | No. It only hides the warning; it does not remove memory corruption or compatibility risks. |
+| "Replacing all Unsafe with MemorySegment is enough." | No. Java field access and CAS are better suited to VarHandle/Atomic*, while raw VM internals may require redesign. |
+| "VarHandle lets you read any heap address." | No. It uses valid variable coordinates and typed access modes. |
+| "FFM frees native memory just like freeMemory everywhere." | No. FFM requires ownership/lifetime and Arena-based cleanup; do not freely mix raw addresses and scopes. |
+| "Java 24 FFM is still preview." | False. The FFM API has been standard since Java 22; certain **native downcalls** have separate access policies. |
+| "`jdeps` always finds every Unsafe call." | No. Reflection, generated code, plugins, native code, and nested JARs can fall outside a single scan's scope. |
+| "If a library runs on 27, no migration is needed." | No. `warn` is currently still the default; the removal roadmap is not complete. |
 
-## 15. Bộ kiểm thử chấp nhận khi nâng cấp JDK
+## 15. Acceptance Test Suite for JDK Upgrades
 
-### 15.1. Kiểm tra lệnh và hành vi
+### 15.1. Command and Behavior Checks
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| `UnsafeWarningDemo` chạy mặc định trên JDK 24–27 | Có output nghiệp vụ và tối đa một runtime warning JEP 498. |
-| `UnsafeWarningDemo` với `debug` | Có call stacks tương ứng các phương thức memory-access bị gọi. |
-| `UnsafeWarningDemo` với `deny` | `UnsupportedOperationException` khi gọi `allocateMemory`. |
-| `UnsafeWarningDemo` với `allow` | Đọc được giá trị, không có warning JEP 498. |
-| `SafeCounter` | `count=20000` và không sử dụng Unsafe. |
+| `UnsafeWarningDemo` run by default on JDK 24–27 | Produces business output and at most one JEP 498 runtime warning. |
+| `UnsafeWarningDemo` with `debug` | Produces call stacks corresponding to the invoked memory-access methods. |
+| `UnsafeWarningDemo` with `deny` | `UnsupportedOperationException` when calling `allocateMemory`. |
+| `UnsafeWarningDemo` with `allow` | Reads value back with no JEP 498 warning. |
+| `SafeCounter` | `count=20000` and does not use Unsafe. |
 | `SafeArrayAccess` | `CAS=true`, `value=25`. |
-| `SafeNativeMemory` | `Đọc lại: 2024`, không có cảnh báo Unsafe. |
-| `jdeps --jdk-internals`/`jdeprscan --for-removal` | Tìm những phụ thuộc trực tiếp được scanner hỗ trợ; ghi lại giới hạn công cụ. |
+| `SafeNativeMemory` | `Read back: 2024`, no Unsafe warning. |
+| `jdeps --jdk-internals`/`jdeprscan --for-removal` | Finds direct dependencies supported by the scanners; document tool limitations. |
 
-### 15.2. Kiểm tra concurrency và memory safety
+### 15.2. Concurrency and Memory Safety Checks
 
-- Atomic increments không làm mất cập nhật khi nhiều virtual/platform threads cùng chạy.
-- Phối hợp acquire/release hoặc volatile theo ngữ nghĩa chính xác của thuật toán; không đổi tùy ý sang plain `get/set`.
-- Array operations đúng index và xử lý biên; không dựa vào `arrayBaseOffset`.
-- Native segments từ `Arena.ofConfined()` không được truy cập từ thread khác; sau close không được dùng lại.
-- Chạy với dữ liệu/kích thước lớn và đo throughput, heap/native memory footprint, allocation pressure.
-- Bật `deny` trong CI cho đầy đủ service startup, hot paths, unusual/error paths và shutdown; ghi tỷ lệ test coverage.
+- Atomic increments do not lose updates when multiple virtual/platform threads run concurrently.
+- Coordinate acquire/release or volatile per the exact semantics of the algorithm; do not arbitrarily downgrade to plain `get/set`.
+- Array operations use valid indices and bounds handling; do not rely on `arrayBaseOffset`.
+- Native segments from `Arena.ofConfined()` are not accessed from other threads; never reused after close.
+- Run with large datasets/sizes and measure throughput, heap/native memory footprint, and allocation pressure.
+- Enable `deny` in CI covering service startup, hot paths, unusual/error paths, and shutdown; record test coverage percentage.
 
-### 15.3. Khi nào đủ điều kiện phát hành?
+### 15.3. When Is a Release Ready?
 
-Một đợt migration đạt mục tiêu khi:
+A migration effort meets its goal when:
 
-1. Những dependencies sử dụng các memory-access methods đã có bản thay thế hoặc đường code không còn chạy chúng.
-2. Static analysis không còn phát hiện **các phụ thuộc không mong muốn** trong code/JAR đã được quét.
-3. Integration/stress tests trên JDK đích chạy **`--sun-misc-unsafe-memory-access=deny`** thành công.
-4. Không phát sinh regression chức năng, memory ordering, memory safety hoặc hiệu năng vượt ngưỡng SLO.
-5. Kết quả ghi rõ **JDK vendor/build**, phiên bản dependency, launcher flags và workload đã thử.
-6. Nếu còn ngoại lệ, nó có chủ sở hữu, thời hạn và phương án rollback rõ ràng; không tuyên bố toàn hệ thống đã bỏ Unsafe.
+1. Dependencies using memory-access methods have replacements or code paths no longer execute them.
+2. Static analysis detects no **unwanted dependencies** in the scanned code/JARs.
+3. Integration/stress tests on the target JDK pass with **`--sun-misc-unsafe-memory-access=deny`**.
+4. No functional, memory ordering, memory safety, or performance regressions exceeding SLO thresholds occur.
+5. Results clearly record the **JDK vendor/build**, dependency versions, launcher flags, and tested workloads.
+6. Any remaining exception has a clear owner, deadline, and rollback plan; do not claim the entire system is free of Unsafe.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. **Phân biệt cảnh báo:** Giải thích sự khác nhau giữa thông báo `javac` về proprietary API và runtime warning của JEP 498.
-2. **Bốn mode:** Chạy `UnsafeWarningDemo` ở `warn/debug/allow/deny` và ghi lại output + exit code. Vì sao `deny` không đồng nghĩa JDK đã xóa class Unsafe?
-3. **Tìm call stack:** Bật `debug` cho một ứng dụng có thư viện legacy, tìm class/method gọi `Unsafe.allocateMemory` và xác định dependency owner.
-4. **Thay counter:** Viết `SafeCounter` bằng `AtomicInteger` rồi bằng `VarHandle.getAndAdd`; kiểm tra hai virtual threads vẫn cho 20.000.
-5. **Array:** Thay code có base offset bằng `arrayElementVarHandle(int[].class)`, thử cả index hợp lệ và index vượt mảng.
-6. **FFM:** Đổi ví dụ off-heap sang `Arena.ofConfined()`; cố truy cập segment sau khi `close` trong một bài test và mô tả ngoại lệ.
-7. **Memory ordering:** So sánh `get`/`set`, `getAcquire`/`setRelease` và `getVolatile`/`setVolatile`. Vì sao không tùy ý dùng mode yếu hơn?
-8. **Phân tích dependency:** Chạy `jdeps --jdk-internals` trên app và một JAR bên thứ ba; kết hợp `jdeprscan --for-removal` để tìm thêm các dấu hiệu.
-9. **Test gate:** Lập CI job chạy integration tests với `deny` và ghi rõ khi nào phải fail pipeline, khi nào chỉ báo thiếu coverage.
-10. **Phân biệt flag:** Một team thấy warning JNI và warning Unsafe cùng lúc. Vì sao `--enable-native-access=ALL-UNNAMED` không sửa vấn đề JEP 498?
-11. **Giới hạn scan:** Một plugin tạo bytecode tại runtime. Vì sao `jdeps` không thể xác nhận hoàn toàn không có Unsafe usage?
-12. **Nâng JDK:** Trình bày trạng thái JEP 471/JEP 498 từ JDK 23 tới 27 và giải thích vì sao không được mô tả việc removal tương lai như đã xảy ra.
+1. **Distinguishing warnings:** Explain the difference between `javac`'s message about proprietary APIs and JEP 498's runtime warning.
+2. **Four modes:** Run `UnsafeWarningDemo` under `warn/debug/allow/deny` and record output + exit code. Why does `deny` not mean the JDK has removed the Unsafe class?
+3. **Finding call stacks:** Enable `debug` for an application with a legacy library, locate the class/method calling `Unsafe.allocateMemory`, and identify the dependency owner.
+4. **Replacing a counter:** Implement `SafeCounter` using `AtomicInteger` and then `VarHandle.getAndAdd`; verify two virtual threads still yield 20,000.
+5. **Arrays:** Replace base-offset code with `arrayElementVarHandle(int[].class)`, testing both valid and out-of-bounds indices.
+6. **FFM:** Convert the off-heap example to `Arena.ofConfined()`; attempt to access the segment after `close` in a separate test and describe the exception.
+7. **Memory ordering:** Compare `get`/`set`, `getAcquire`/`setRelease`, and `getVolatile`/`setVolatile`. Why can't you arbitrarily use a weaker mode?
+8. **Dependency analysis:** Run `jdeps --jdk-internals` on the app and a third-party JAR; combine with `jdeprscan --for-removal` to find additional indicators.
+9. **Test gate:** Create a CI job running integration tests with `deny` and specify when the pipeline must fail versus when it only indicates insufficient coverage.
+10. **Distinguishing flags:** A team sees JNI warnings and Unsafe warnings at the same time. Why does `--enable-native-access=ALL-UNNAMED` not fix the JEP 498 issue?
+11. **Scan limits:** A plugin generates bytecode at runtime. Why can `jdeps` not fully confirm the absence of Unsafe usage?
+12. **JDK upgrade:** Present the JEP 471/JEP 498 status from JDK 23 to 27 and explain why future removal must not be described as already having occurred.
 
-**Tiêu chí hoàn thành:** Bạn xác định được **cảnh báo runtime đầu tiên** của JEP 498, sử dụng `debug/deny` đúng mục đích, chuyển được ít nhất một truy cập Java field/array sang `VarHandle` và một vùng off-heap sang **`Arena + MemorySegment`**, đồng thời có bộ kiểm tra khả năng nâng cấp mà không phải dựa vào `allow`.
+**Completion criteria:** You can identify the **first runtime warning** of JEP 498, use `debug/deny` appropriately, migrate at least one Java field/array access to `VarHandle` and one off-heap region to **`Arena + MemorySegment`**, and maintain an upgradability test suite without relying on `allow`.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. OpenJDK, [JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — chính sách runtime warnings và công cụ kiểm soát JDK 24.
-2. OpenJDK, [JEP 471: Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471) — nguồn gốc deprecation từ JDK 23, mục tiêu thay bằng API chuẩn.
-3. Oracle, [Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — xác nhận JEP 498 phát warning khi thực thi lần đầu.
-4. Oracle, [`java` Command — Java 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `--sun-misc-unsafe-memory-access` và bốn giá trị.
-5. Oracle, [`java` Command — Java 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — tiếp tục hỗ trợ `allow/warn/debug/deny`, mặc định `warn` và `UnsupportedOperationException` ở `deny`.
-6. Oracle, [Removed Tools and Components — JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — memory-access Unsafe vẫn ở danh sách **deprecated for removal**, chưa bị loại.
-7. Oracle, [Migrating from JDK 8 to Later Releases — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html) — lộ trình thay `sun.misc.Unsafe`, strong encapsulation và native-access warnings khác biệt.
-8. OpenJDK, [JEP 193: Variable Handles](https://openjdk.org/jeps/193) — VarHandle chuẩn từ JDK 9.
-9. Oracle, [`VarHandle` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, CAS và memory ordering.
-10. OpenJDK, [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM được chuẩn hóa từ JDK 22.
-11. Oracle, [`Arena` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/Arena.html) — vòng đời, ownership và giải phóng native memory.
-12. Oracle, [`MemorySegment` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/MemorySegment.html) — bounds, access checks, get/set và copy.
-13. Oracle, [`jdeps` — Java 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html) — `--jdk-internals` kiểm tra internal JDK APIs.
-14. Oracle, [`jdeprscan` — Java 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html) — `--for-removal` tìm APIs đã bị deprecate for removal.
-15. OpenJDK, [JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) — phân biệt chính sách JNI/native access với JEP 498.
+1. OpenJDK, [JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — runtime warnings policy and JDK 24 control flags.
+2. OpenJDK, [JEP 471: Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471) — origin of deprecation in JDK 23 and goal to replace with standard APIs.
+3. Oracle, [Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — confirms JEP 498 warns on first execution.
+4. Oracle, [`java` Command — Java 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — `--sun-misc-unsafe-memory-access` and its four values.
+5. Oracle, [`java` Command — Java 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — continues supporting `allow/warn/debug/deny`, default `warn`, and `UnsupportedOperationException` on `deny`.
+6. Oracle, [Removed Tools and Components — JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — memory-access Unsafe remains on the **deprecated for removal** list, not yet removed.
+7. Oracle, [Migrating from JDK 8 to Later Releases — JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html) — roadmap to replace `sun.misc.Unsafe`, strong encapsulation, and distinct native-access warnings.
+8. OpenJDK, [JEP 193: Variable Handles](https://openjdk.org/jeps/193) — standard VarHandle since JDK 9.
+9. Oracle, [`VarHandle` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, CAS, and memory ordering.
+10. OpenJDK, [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM standardized in JDK 22.
+11. Oracle, [`Arena` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/Arena.html) — lifecycle, ownership, and freeing native memory.
+12. Oracle, [`MemorySegment` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/foreign/MemorySegment.html) — bounds, access checks, get/set, and copy.
+13. Oracle, [`jdeps` — Java 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html) — `--jdk-internals` for checking internal JDK APIs.
+14. Oracle, [`jdeprscan` — Java 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeprscan.html) — `--for-removal` for finding APIs deprecated for removal.
+15. OpenJDK, [JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) — distinguishes JNI/native access policy from JEP 498.
 
-> **Ghi nhớ:** **JDK 23 deprecate → JDK 24 bắt đầu cảnh báo → JDK 27 vẫn cảnh báo, chưa xóa.** `warn` cho một cảnh báo/JVM; `debug` giúp tìm stack; `deny` giúp kiểm tra khả năng tương thích; `allow` chỉ tạm im log. **VarHandle** là lựa chọn cho biến và atomic access trên Java heap; **FFM MemorySegment/Arena** dành cho vùng nhớ off-heap có quản lý vòng đời. Ưu tiên loại phụ thuộc `sun.misc.Unsafe` sớm thay vì chờ đến một bản JDK loại bỏ thực sự.
+> **Remember:** **JDK 23 deprecated → JDK 24 started warning → JDK 27 still warns, not yet removed.** `warn` emits one warning per JVM; `debug` helps find stacks; `deny` tests compatibility; `allow` only temporarily silences logs. **VarHandle** is the choice for variables and atomic access on the Java heap; **FFM MemorySegment/Arena** is for off-heap memory with lifecycle management. Prioritize removing `sun.misc.Unsafe` dependencies early instead of waiting for a release that actually removes them.

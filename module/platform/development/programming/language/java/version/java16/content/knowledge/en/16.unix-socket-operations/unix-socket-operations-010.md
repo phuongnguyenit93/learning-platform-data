@@ -1,47 +1,47 @@
-# Graceful shutdown và đóng tài nguyên khi tiến trình nhận tín hiệu dừng
+# Graceful Shutdown and Closing Resources When a Process Receives a Stop Signal
 
-Một server dùng Unix-domain socket cần dừng theo thứ tự để không nhận thêm kết nối mới, cho các request đang xử lý cơ hội hoàn tất và đóng channel cùng socket path an toàn. Trong Java, cách portable để phản ứng khi JVM bắt đầu shutdown là đăng ký `Runtime.addShutdownHook()`. Hook phối hợp việc dừng server; nó không thay thế việc quản lý vòng đời kết nối trong ứng dụng.
+A server using Unix-domain sockets must shut down in order so it stops accepting new connections, gives in-flight requests a chance to complete, and safely closes channels along with the socket path. In Java, the portable way to react when the JVM begins shutting down is to register `Runtime.addShutdownHook()`. The hook coordinates stopping the server; it does not replace managing connection lifecycles within the application.
 
-Với `ServerSocketChannel` và `SocketChannel` dùng `StandardProtocolFamily.UNIX`, một quy trình graceful shutdown thường gồm: đánh dấu server đang dừng, đóng server channel để giải phóng `accept()` đang block, ngừng nhận task mới, chờ worker hoàn tất trong một khoảng thời gian hữu hạn, rồi đóng các client còn hoạt động và giải phóng tài nguyên. Socket path chỉ được xóa nếu tiến trình đã bind và sở hữu path đó.
+For `ServerSocketChannel` and `SocketChannel` using `StandardProtocolFamily.UNIX`, a graceful shutdown procedure typically consists of: marking the server as stopping, closing the server channel to unblock `accept()`, stopping submission of new tasks, waiting for workers to finish within a finite duration, and then closing still-active clients and releasing resources. The socket path is deleted only if the process bound and owns that path.
 
-Bài học thuộc chương **Vận hành socket** của module **JAVA_VERSION_JAVA16**. Unix-domain socket channels là API chính thức từ Java 16 và vẫn áp dụng trong Java hiện đại. Nội dung sử dụng shutdown hook chuẩn của JVM, executor và NIO channels; không dựa vào signal handler nội bộ hoặc API thử nghiệm.
+This lesson belongs to the **Socket Operations** chapter of the **JAVA_VERSION_JAVA16** module. Unix-domain socket channels have been an official API since Java 16 and continue to apply in modern Java. The content uses standard JVM shutdown hooks, executors, and NIO channels; it does not rely on internal signal handlers or experimental APIs.
 
-## 1. Graceful shutdown là gì?
+## 1. What is graceful shutdown?
 
-Graceful shutdown là quá trình kết thúc dịch vụ có kiểm soát. Server ngừng nhận công việc mới, xử lý hoặc hoàn tất công việc đang chạy trong giới hạn thời gian, sau đó đóng tài nguyên.
+Graceful shutdown is the controlled termination of a service. The server stops accepting new work, finishes or drains in-progress work within a time limit, and then closes resources.
 
-Với Unix-domain socket server, các bước chính là:
+For a Unix-domain socket server, the main steps are:
 
-1. Chuyển trạng thái sang `stopping` để vòng lặp accept không nhận thêm kết nối.
-2. Đóng `ServerSocketChannel`; thao tác này làm `accept()` đang block kết thúc.
-3. Ngừng nhận task mới trong `ExecutorService`.
-4. Chờ các kết nối đang xử lý hoàn tất trong thời gian grace period.
-5. Nếu hết thời gian, đóng client channel còn mở và yêu cầu worker dừng.
-6. Xóa socket path do chính tiến trình bind tạo ra sau khi server channel đã đóng.
+1. Transition state to `stopping` so the accept loop stops taking new connections.
+2. Close `ServerSocketChannel`; this operation causes a blocking `accept()` to terminate.
+3. Stop accepting new tasks in `ExecutorService`.
+4. Wait for in-flight connections to finish during the grace period.
+5. If time expires, close open client channels and request workers to stop.
+6. Delete the socket path created by this process's bind after the server channel has closed.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["JVM nhận yêu cầu shutdown"] --> B["Shutdown hook chạy"]
-    B --> C["Đặt stopping = true"]
-    C --> D["Đóng ServerSocketChannel"]
-    D --> E["Ngừng nhận task mới"]
-    E --> F["Chờ worker trong grace period"]
-    F --> G{"Worker đã kết thúc?"}
-    G -->|Có| H["Đóng các channel còn lại"]
-    G -->|Không| I["Đóng client channel"]
-    I --> J["shutdownNow và chờ giới hạn"]
+    A["JVM receives shutdown request"] --> B["Shutdown hook runs"]
+    B --> C["Set stopping = true"]
+    C --> D["Close ServerSocketChannel"]
+    D --> E["Stop accepting new tasks"]
+    E --> F["Wait for workers during grace period"]
+    F --> G{"Workers finished?"}
+    G -->|Yes| H["Close remaining channels"]
+    G -->|No| I["Close client channels"]
+    I --> J["shutdownNow and bounded wait"]
     J --> H
-    H --> K["Xóa socket path do tiến trình sở hữu"]
-    K --> L["Hoàn tất shutdown"]
+    H --> K["Delete socket path owned by process"]
+    K --> L["Shutdown complete"]
 ```
 
-Graceful shutdown không bảo đảm mọi request đều thành công. Nó cung cấp một khoảng thời gian hữu hạn để hoàn tất công việc và một đường kết thúc có kiểm soát nếu peer hoặc worker không phản hồi.
+Graceful shutdown does not guarantee every request succeeds. It provides a finite window to complete work and a controlled termination path if a peer or worker is unresponsive.
 
-## 2. JVM shutdown hook và tín hiệu dừng
+## 2. JVM shutdown hooks and stop signals
 
-Đăng ký hook bằng API chuẩn:
+Register a hook using the standard API:
 
 ```java
 Thread hook = new Thread(() -> {
@@ -51,21 +51,21 @@ Thread hook = new Thread(() -> {
 Runtime.getRuntime().addShutdownHook(hook);
 ```
 
-JVM chạy shutdown hooks khi bắt đầu quá trình shutdown bình thường, ví dụ khi tiến trình nhận yêu cầu kết thúc như `SIGTERM`, người dùng nhấn Ctrl+C trong terminal hoặc ứng dụng gọi `System.exit()`.
+The JVM runs shutdown hooks when beginning a normal shutdown sequence, such as when the process receives a termination request like `SIGTERM`, a user presses Ctrl+C in a terminal, or the application calls `System.exit()`.
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- `SIGKILL` không thể được bắt hoặc xử lý bằng shutdown hook.
-- `Runtime.halt()` bỏ qua shutdown hooks.
-- JVM crash, mất điện hoặc hệ điều hành bị dừng đột ngột không bảo đảm hook chạy.
-- Nhiều shutdown hook có thể chạy đồng thời; không dựa vào thứ tự giữa các hook.
-- Hook nên có thời gian chờ hữu hạn và không chờ vô thời hạn vào một dịch vụ bên ngoài.
+- `SIGKILL` cannot be caught or handled by a shutdown hook.
+- `Runtime.halt()` bypasses shutdown hooks.
+- JVM crashes, power loss, or sudden OS halts do not guarantee hooks run.
+- Multiple shutdown hooks can run concurrently; do not rely on ordering between hooks.
+- Hooks should have a finite wait duration and never wait indefinitely on an external service.
 
-Không dùng `sun.misc.Signal` hoặc API nội bộ để cài signal handler riêng cho `SIGTERM`. Những cách đó không phải giao diện portable được Java SE bảo đảm. Hãy để JVM xử lý yêu cầu shutdown của hệ điều hành rồi dùng `Runtime.addShutdownHook()` để dọn tài nguyên.
+Do not use `sun.misc.Signal` or internal APIs to install custom signal handlers for `SIGTERM`. Those are not portable interfaces guaranteed by Java SE. Let the JVM handle OS shutdown requests and use `Runtime.addShutdownHook()` to clean up resources.
 
-## 3. Vì sao cần đóng ServerSocketChannel khi shutdown?
+## 3. Why close ServerSocketChannel on shutdown?
 
-Server thường chờ kết nối mới tại:
+A server typically waits for new connections at:
 
 ```java
 try (SocketChannel client = server.accept()) {
@@ -73,17 +73,17 @@ try (SocketChannel client = server.accept()) {
 }
 ```
 
-Ở blocking mode, `accept()` có thể chờ vô thời hạn nếu chưa có client mới. Chỉ đặt biến `running = false` không đánh thức thread đang chờ trong `accept()`.
+In blocking mode, `accept()` can wait indefinitely if no new client arrives. Merely setting a `running = false` flag does not wake the thread waiting inside `accept()`.
 
-Đóng `ServerSocketChannel` từ shutdown hook làm thao tác I/O đang block trên channel đó kết thúc bằng exception đóng channel. Server cần nhận biết trường hợp này là shutdown bình thường để thoát vòng lặp, thay vì ghi nhận như một lỗi dịch vụ.
+Closing `ServerSocketChannel` from the shutdown hook terminates the blocking I/O operation on that channel with a channel-closed exception. The server must recognize this case as normal shutdown to exit the loop, rather than logging it as a service failure.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```java
 while (!stopping.get()) {
     try {
         SocketChannel client = server.accept();
-        // Đưa client vào xử lý nếu server chưa dừng.
+        // Dispatch client for processing if server is not stopping.
     } catch (ClosedChannelException e) {
         if (stopping.get()) {
             break;
@@ -93,11 +93,11 @@ while (!stopping.get()) {
 }
 ```
 
-`ClosedChannelException` trong lúc server đang dừng là đường thoát dự kiến. Nếu channel đóng khi server chưa có trạng thái stopping, lỗi cần được xử lý như một sự cố I/O.
+`ClosedChannelException` while the server is stopping is the expected exit path. If the channel closes when the server is not in the stopping state, the error should be handled as an I/O failure.
 
-## 4. Mẫu server có shutdown hook và worker pool
+## 4. Server pattern with a shutdown hook and worker pool
 
-Ví dụ sau dùng blocking Unix-domain socket server, một worker pool cố định và tập hợp client channel đang hoạt động. Các worker minh họa giao thức echo đơn giản; trong ứng dụng thực tế, thay phần xử lý byte bằng parser/frame protocol của dịch vụ.
+The following example uses a blocking Unix-domain socket server, a fixed worker pool, and a set of active client channels. The workers demonstrate a simple echo protocol; in a real application, replace the byte-handling logic with your service's parser/frame protocol.
 
 ```java
 import java.io.IOException;
@@ -148,7 +148,7 @@ public final class UnixSocketServer {
 
             app.serve();
         } finally {
-            // Cũng dọn tài nguyên nếu serve kết thúc do lỗi.
+            // Also clean up resources if serve exits due to an error.
             app.shutdown();
         }
     }
@@ -165,7 +165,7 @@ public final class UnixSocketServer {
                 throw e;
             }
 
-            // Shutdown có thể bắt đầu ngay sau khi accept trả về.
+            // Shutdown may begin immediately after accept returns.
             if (stopping.get()) {
                 client.close();
                 break;
@@ -218,11 +218,11 @@ public final class UnixSocketServer {
 
     private void shutdown() {
         if (!stopping.compareAndSet(false, true)) {
-            return; // Idempotent: hook và finally có thể cùng gọi.
+            return; // Idempotent: hook and finally may both invoke this.
         }
 
-        closeQuietly(server); // Đánh thức accept() đang block.
-        workers.shutdown();   // Không nhận thêm task mới.
+        closeQuietly(server); // Wake up blocking accept().
+        workers.shutdown();   // Do not accept new tasks.
 
         boolean interrupted = false;
         try {
@@ -276,146 +276,146 @@ public final class UnixSocketServer {
 }
 ```
 
-Các điểm chính trong ví dụ:
+Key points in the example:
 
-- `stopping` là cờ dùng chung, được cập nhật nguyên tử và giúp shutdown có tính idempotent.
-- Đóng server channel trước để giải phóng thread đang chờ `accept()`.
-- `workers.shutdown()` ngăn nhận task mới nhưng cho task đã nhận cơ hội hoàn tất.
-- `awaitTermination()` giới hạn thời gian drain worker.
-- Nếu hết grace period, đóng client channel để giải phóng các worker đang chờ I/O, sau đó gọi `shutdownNow()`.
-- `clients` là concurrent set vì accept thread, worker và shutdown hook cùng truy cập.
-- `bound` chỉ được đặt sau khi bind thành công; chỉ khi đó mới xóa socket path.
+- `stopping` is a shared flag updated atomically, making shutdown idempotent.
+- Closing the server channel first unblocks the thread waiting on `accept()`.
+- `workers.shutdown()` prevents submitting new tasks while giving already-accepted tasks a chance to complete.
+- `awaitTermination()` bounds the time spent draining workers.
+- If the grace period expires, closing client channels unblocks workers waiting on I/O, followed by calling `shutdownNow()`.
+- `clients` is a concurrent set because the accept thread, workers, and shutdown hook all access it.
+- `bound` is set only after bind succeeds; only then is the socket path deleted.
 
-## 5. Vì sao cần grace period hữu hạn?
+## 5. Why is a finite grace period needed?
 
-Nếu chỉ gọi `workers.shutdown()` rồi chờ vô thời hạn, một client không gửi EOF hoặc một handler bị kẹt có thể giữ tiến trình sống mãi. Grace period đặt giới hạn cho việc hoàn tất request đang chạy.
+If you only call `workers.shutdown()` and wait indefinitely, a client that never sends EOF or a stuck handler can keep the process alive forever. A grace period sets a limit for completing in-flight requests.
 
-Ví dụ dùng hai mốc:
+Example using two milestones:
 
-| Giai đoạn | Thời gian ví dụ | Hành động |
+| Phase | Example duration | Action |
 | --- | ---: | --- |
-| Drain bình thường | 10 giây | Chờ các worker đang xử lý hoàn tất |
-| Dừng cưỡng bức có kiểm soát | 2 giây | Đóng client channel, gọi `shutdownNow()` và chờ thêm |
+| Normal drain | 10 seconds | Wait for active workers to finish |
+| Controlled forced stop | 2 seconds | Close client channels, call `shutdownNow()`, and wait briefly |
 
-Các con số chỉ là ví dụ. Chọn thời gian phù hợp với SLA, thời gian xử lý request và thời hạn shutdown của service manager. Nếu service manager chỉ cho tiến trình vài giây trước khi gửi `SIGKILL`, grace period của ứng dụng phải ngắn hơn thời hạn đó.
+These numbers are only examples. Choose durations aligned with SLAs, request processing times, and the service manager's shutdown timeout. If the service manager gives the process only a few seconds before sending `SIGKILL`, the application's grace period must be shorter than that deadline.
 
-Đóng client channel đang hoạt động là tín hiệu rõ ràng để các thao tác I/O bị chặn kết thúc. `shutdownNow()` gửi interrupt tới worker; tuy nhiên, code xử lý vẫn cần phản ứng đúng với interrupt và exception đóng channel.
+Closing active client channels is a clear signal to terminate blocked I/O operations. `shutdownNow()` sends interrupts to workers; however, handler code must still respond properly to interrupts and channel-closed exceptions.
 
-`shutdownNow()` chỉ yêu cầu thread dừng bằng interrupt; Java không cưỡng bức kết thúc một thread đang chạy. Handler cần tôn trọng interrupt, đặt timeout cho thao tác tới database hoặc dịch vụ bên ngoài và đóng resource trong `finally`. Nếu `awaitTermination()` vẫn trả `false`, ghi log để vận hành biết worker chưa kết thúc; service manager có thể áp dụng thời hạn dừng cuối cùng của nó.
+`shutdownNow()` only requests threads to stop via interrupt; Java does not forcibly terminate a running thread. Handlers must respect interrupts, set timeouts on operations to databases or external services, and close resources in `finally`. If `awaitTermination()` still returns `false`, log it so operations knows workers did not terminate; the service manager may then enforce its final stop timeout.
 
-## 6. Ngăn nhận task mới và xử lý race condition
+## 6. Prevent new task submissions and handle race conditions
 
-Shutdown có thể bắt đầu đúng lúc server vừa nhận một client. Chỉ kiểm tra cờ một lần trước `accept()` là chưa đủ:
+Shutdown can begin at the exact moment the server accepts a client. Checking the flag once before `accept()` is not enough:
 
-1. Thread server gọi `accept()`.
-2. Một client kết nối và `accept()` trả channel.
-3. Shutdown hook đặt `stopping = true` và đóng executor.
-4. Thread server cố submit client vào executor đã shutdown.
+1. The server thread calls `accept()`.
+2. A client connects and `accept()` returns the channel.
+3. The shutdown hook sets `stopping = true` and shuts down the executor.
+4. The server thread tries to submit the client to the already-shut-down executor.
 
-Ví dụ xử lý race này bằng hai lớp bảo vệ:
+The example handles this race with two layers of protection:
 
-- Kiểm tra `stopping` ngay sau `accept()`; nếu đang dừng, đóng client vừa nhận.
-- Bắt `RejectedExecutionException` khi submit; loại client khỏi set và đóng channel.
+- Check `stopping` right after `accept()`; if stopping, close the newly accepted client.
+- Catch `RejectedExecutionException` on submit; remove the client from the set and close the channel.
 
-Không để client bị bỏ quên khi executor từ chối task. Nếu không đóng channel trong nhánh này, server có thể rò rỉ file descriptor dù đã ngừng nhận kết nối.
+Do not leave a client orphaned when the executor rejects a task. Failing to close the channel in this branch can leak file descriptors even after the server has stopped accepting connections.
 
-## 7. Phân biệt đóng server, đóng client và shutdown output
+## 7. Distinguish server close, client close, and shutdown output
 
-Các thao tác có phạm vi khác nhau:
+These operations have different scopes:
 
-| Thao tác | Tác động |
+| Operation | Effect |
 | --- | --- |
-| `ServerSocketChannel.close()` | Ngừng nhận kết nối mới và giải phóng server channel |
-| `SocketChannel.close()` | Đóng cả channel client và hai chiều I/O của kết nối đó |
-| `SocketChannel.shutdownOutput()` | Kết thúc chiều gửi của channel nhưng vẫn có thể đọc phản hồi |
-| `SocketChannel.shutdownInput()` | Ngừng nhận dữ liệu ở chiều vào |
+| `ServerSocketChannel.close()` | Stops accepting new connections and releases the server channel |
+| `SocketChannel.close()` | Closes the client channel and both I/O directions of that connection |
+| `SocketChannel.shutdownOutput()` | Ends the sending direction of the channel while still allowing responses to be read |
+| `SocketChannel.shutdownInput()` | Stops receiving data on the input direction |
 
-Khi server graceful shutdown, thường cần đóng server channel trước, sau đó cho client channel đang xử lý hoàn tất. Không đóng tất cả client ngay lập tức nếu muốn drain request. Khi hết grace period, đóng client còn mở để bảo đảm tiến trình không chờ vô hạn.
+During a server graceful shutdown, you normally close the server channel first and then let in-flight client channels finish. Do not close all clients immediately if you want to drain requests. Once the grace period expires, close remaining open clients to ensure the process does not wait forever.
 
-Nếu giao thức yêu cầu client báo đã gửi xong request nhưng vẫn chờ response, client có thể dùng `shutdownOutput()` rồi tiếp tục đọc. Server không nên hiểu EOF ở chiều nhận request là yêu cầu đóng ngay chiều gửi response.
+If a protocol requires the client to signal it has finished sending the request while still awaiting a response, the client can call `shutdownOutput()` and keep reading. The server should not interpret EOF on the request-receiving direction as an instruction to immediately close the response-sending direction.
 
-## 8. Xóa Unix socket path an toàn
+## 8. Deleting the Unix socket path safely
 
-Khi bind server vào địa chỉ dạng pathname, hệ điều hành tạo socket entry trong filesystem. Sau khi server đóng, ứng dụng cần quản lý entry này theo vòng đời triển khai. Chỉ xóa path nếu tiến trình đã bind thành công và biết đó là path mình sở hữu.
+When binding a server to a pathname address, the operating system creates a socket entry in the filesystem. After the server closes, the application must manage this entry according to its deployment lifecycle. Only delete the path if this process bound successfully and knows it owns that path.
 
-Không làm như sau khi startup:
+Do not do this at startup:
 
 ```java
-Files.deleteIfExists(socketPath); // Không xóa mù path trước khi bind.
+Files.deleteIfExists(socketPath); // Do not blindly delete path before binding.
 server.bind(UnixDomainSocketAddress.of(socketPath));
 ```
 
-Path có thể thuộc về instance khác hoặc thậm chí là file thường. Nếu bind thất bại vì path đã tồn tại, hãy xác minh server cũ còn hoạt động hay không và áp dụng quy trình recovery có kiểm soát.
+The path might belong to another instance or even be a regular file. If binding fails because the path already exists, verify whether an old server is still running and apply a controlled recovery procedure.
 
-Nên đặt socket trong thư mục riêng có quyền truy cập phù hợp thay vì dùng trực tiếp một thư mục chia sẻ rộng như `/tmp`. Nếu dùng thư mục tạm, tạo thư mục riêng cho service và giới hạn quyền truy cập. Việc này giảm nguy cơ tiến trình khác thay thế hoặc xóa socket path.
+Place the socket in a dedicated directory with appropriate access permissions instead of directly inside a broadly shared directory such as `/tmp`. If using a temporary directory, create a service-specific subdirectory and restrict access permissions. This reduces the risk of other processes replacing or deleting the socket path.
 
-Nếu tiến trình bị `SIGKILL` hoặc crash, shutdown hook không chạy và socket path có thể còn lại. Khi khởi động lại, xử lý stale socket path như một bước recovery riêng; không mặc định xóa bất kỳ file nào cùng tên.
+If the process receives `SIGKILL` or crashes, shutdown hooks do not run and the socket path may remain. On restart, handle the stale socket path as a separate recovery step; do not assume any file with the same name can be deleted.
 
-## 9. Xử lý shutdown hook đúng cách
+## 9. Handling shutdown hooks properly
 
-Shutdown hook nên thực hiện các thao tác cần thiết để giải phóng tài nguyên và có giới hạn thời gian. Tránh các hành vi sau:
+A shutdown hook should perform only the actions needed to release resources and have a bounded duration. Avoid the following behaviors:
 
-- Gọi `System.exit()` bên trong shutdown hook.
-- Chờ vô hạn một client, thread hoặc service bên ngoài.
-- Bắt đầu thêm tác vụ nền mới trong lúc executor đã dừng.
-- Dựa vào thứ tự chạy giữa nhiều shutdown hook.
-- Giữ lock mà một thread khác cần để kết thúc shutdown.
-- Ghi dữ liệu quan trọng lần đầu tiên vào hook mà không có cơ chế lưu định kỳ.
+- Calling `System.exit()` inside a shutdown hook.
+- Waiting indefinitely on a client, thread, or external service.
+- Starting new background tasks while the executor is already stopping.
+- Depending on execution order between multiple shutdown hooks.
+- Holding a lock that another thread needs to finish shutting down.
+- Persisting critical data for the first time inside a hook without a periodic saving mechanism.
 
-Đăng ký hook sau khi tài nguyên cốt lõi đã được tạo và bind thành công, trước khi bước vào vòng lặp phục vụ dài hạn. Đồng thời gọi cùng phương thức shutdown trong `finally` để xử lý trường hợp server kết thúc do exception hoặc luồng điều khiển bình thường. Cờ nguyên tử giúp hai đường gọi không cleanup lặp.
+Register the hook after core resources have been created and bound successfully, before entering the long-running serve loop. Also call the same shutdown method in `finally` to handle cases where the server exits due to an exception or normal control flow. An atomic flag keeps the two call paths from cleaning up twice.
 
-## 10. Kiểm thử graceful shutdown
+## 10. Testing graceful shutdown
 
-Không nên chỉ kiểm tra rằng tiến trình đã thoát. Hãy kiểm tra các hành vi trong lúc dừng:
+Do not just check that the process exited. Verify behavior during shutdown:
 
-1. Khởi động server và xác nhận socket path được tạo.
-2. Kết nối một hoặc nhiều client.
-3. Giữ một client đang gửi request hoặc đang chờ phản hồi.
-4. Gửi yêu cầu dừng bình thường, ví dụ `SIGTERM`.
-5. Xác nhận server không nhận thêm client mới.
-6. Xác nhận request đang chạy được hoàn tất trong grace period nếu có thể.
-7. Xác nhận kết nối còn treo bị đóng sau khi hết thời gian.
-8. Xác nhận worker pool kết thúc và socket path do server sở hữu được cleanup.
-9. Khởi động lại server và xác nhận bind được path.
+1. Start the server and verify the socket path is created.
+2. Connect one or more clients.
+3. Keep a client actively sending a request or waiting for a response.
+4. Send a normal stop request, such as `SIGTERM`.
+5. Verify the server stops accepting new clients.
+6. Verify in-flight requests complete within the grace period when possible.
+7. Verify lingering connections are closed after the timeout expires.
+8. Verify the worker pool terminates and the server-owned socket path is cleaned up.
+9. Restart the server and verify it can bind the path again.
 
-Trên Linux có thể gửi tín hiệu bằng:
+On Linux, you can send the signal with:
 
 ```bash
 kill -TERM <pid>
 ```
 
-Không dùng `kill -9` để kiểm tra shutdown hook: `SIGKILL` được thiết kế để kết thúc tiến trình mà không chạy cleanup code.
+Do not use `kill -9` to test shutdown hooks: `SIGKILL` is designed to terminate a process without running cleanup code.
 
-Các trường hợp kiểm thử bổ sung:
+Additional test cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Dừng khi không có client | `accept()` được giải phóng, server thoát gọn |
-| Dừng khi client đang idle | Worker được chờ trong grace period rồi channel được đóng nếu quá hạn |
-| Dừng khi request đang xử lý | Request có cơ hội hoàn tất trước deadline |
-| Hai đường gọi shutdown cùng lúc | Cleanup chỉ chạy một lần |
-| Bind thất bại | Không xóa path không thuộc tiến trình |
-| Bị kill cưỡng bức | Không kỳ vọng hook chạy; startup cần xử lý stale path an toàn |
+| Stop with no clients | `accept()` is unblocked, server exits cleanly |
+| Stop with an idle client | Workers are awaited during the grace period, then the channel is closed on timeout |
+| Stop with an in-flight request | Request has an opportunity to finish before the deadline |
+| Two shutdown invocations concurrently | Cleanup runs only once |
+| Bind fails | Path not owned by the process is not deleted |
+| Forcibly killed | Hook is not expected to run; startup must handle stale path safely |
 
-## 11. Checklist vận hành
+## 11. Operational checklist
 
-- [ ] Đăng ký một shutdown hook chuẩn bằng `Runtime.addShutdownHook()`.
-- [ ] Dùng cờ nguyên tử để biểu diễn trạng thái stopping.
-- [ ] Đóng `ServerSocketChannel` để giải phóng `accept()` đang block.
-- [ ] Ngăn submit task mới và xử lý `RejectedExecutionException`.
-- [ ] Cho worker đang chạy một grace period hữu hạn.
-- [ ] Đóng client channel còn hoạt động nếu hết thời gian.
-- [ ] Gọi `shutdownNow()` sau khi đã yêu cầu dừng mềm.
-- [ ] Đóng channel bằng `try-with-resources` và cleanup idempotent.
-- [ ] Chỉ xóa socket path nếu bind thành công và tiến trình sở hữu path.
-- [ ] Không dựa vào shutdown hook cho `SIGKILL`, crash hoặc mất điện.
-- [ ] Kiểm thử shutdown khi không có client, có client idle và có request đang chạy.
+- [ ] Register a standard shutdown hook with `Runtime.addShutdownHook()`.
+- [ ] Use an atomic flag to represent the stopping state.
+- [ ] Close `ServerSocketChannel` to unblock a blocking `accept()`.
+- [ ] Prevent submitting new tasks and handle `RejectedExecutionException`.
+- [ ] Give active workers a finite grace period.
+- [ ] Close still-active client channels if the timeout expires.
+- [ ] Call `shutdownNow()` after requesting a soft stop.
+- [ ] Close channels with `try-with-resources` and idempotent cleanup.
+- [ ] Delete the socket path only if binding succeeded and the process owns the path.
+- [ ] Do not rely on shutdown hooks for `SIGKILL`, crashes, or power loss.
+- [ ] Test shutdown with no clients, idle clients, and in-flight requests.
 
-## Ghi nhớ
+## Key takeaway
 
-**Graceful shutdown của Unix-domain socket server bắt đầu bằng việc ngừng nhận kết nối mới, đóng server channel để đánh thức `accept()`, rồi drain worker trong một khoảng thời gian hữu hạn.** Nếu worker không hoàn tất, đóng các client channel còn mở và dừng executor; dùng shutdown hook chuẩn của JVM để phản ứng với yêu cầu kết thúc bình thường, đồng thời gọi cùng logic trong `finally`. Chỉ xóa socket path do tiến trình đã bind sở hữu. Shutdown hook không chạy khi nhận `SIGKILL`, JVM crash hoặc máy mất điện.
+**Graceful shutdown of a Unix-domain socket server begins by stopping new connections, closing the server channel to wake `accept()`, and draining workers for a finite duration.** If workers do not finish, close open client channels and stop the executor; use a standard JVM shutdown hook to react to normal termination requests, while invoking the same logic in `finally`. Only delete the socket path owned by the process's successful bind. Shutdown hooks do not run on `SIGKILL`, JVM crashes, or machine power loss.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Runtime.addShutdownHook](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.html#addShutdownHook(java.lang.Thread))
 - [Oracle Java SE 26 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html)

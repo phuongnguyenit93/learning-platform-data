@@ -1,137 +1,137 @@
-# Chọn chế độ generational và xác minh bộ thu gom đang hoạt động
+# Selecting Generational Mode and Verifying the Active Collector
 
-## 1. Mục tiêu: bật đúng chế độ và chứng minh JVM đang dùng nó
+## 1. Goal: Enable the Right Mode and Prove the JVM Is Using It
 
-Shenandoah là bộ thu gom rác (Garbage Collector, GC) đồng thời của HotSpot, được thiết kế cho ứng dụng cần thời gian tạm dừng ngắn. Trong Java 25, Shenandoah có thêm chế độ generational đã được chuẩn hóa thành tính năng product theo **JEP 521**. Chế độ này chia heap thành thế hệ trẻ (*young generation*) và thế hệ già (*old generation*), dựa trên quan sát rằng phần lớn object thường chết sớm sau khi được cấp phát.
+Shenandoah is HotSpot's concurrent Garbage Collector (GC), designed for applications requiring short pause times. In Java 25, Shenandoah adds a generational mode standardized as a product feature under **JEP 521**. This mode divides the heap into a *young generation* and an *old generation*, based on the observation that most objects tend to die shortly after allocation.
 
-Khi dùng generational mode, JVM có thể thu gom vùng young thường xuyên hơn và xử lý old theo nhịp phù hợp với lượng object sống lâu. Mục tiêu là giảm công việc phải lặp lại trên những object đã tồn tại lâu, cải thiện throughput và khả năng xử lý workload có tỷ lệ cấp phát object cao, đồng thời giữ thiết kế low-pause của Shenandoah.
+When using generational mode, the JVM can collect the young region more frequently and process the old region at a cadence suited to the volume of long-lived objects. The goal is to reduce repeated work on long-lived objects, improve throughput, and better handle workloads with high object allocation rates, while preserving Shenandoah's low-pause design.
 
-Có hai lựa chọn phải được phân biệt:
+Two options must be distinguished:
 
-- **Chọn collector:** `-XX:+UseShenandoahGC` yêu cầu HotSpot dùng Shenandoah.
-- **Chọn mode:** `-XX:ShenandoahGCMode=generational` yêu cầu Shenandoah chạy theo mô hình generational.
+- **Selecting the collector:** `-XX:+UseShenandoahGC` instructs HotSpot to use Shenandoah.
+- **Selecting the mode:** `-XX:ShenandoahGCMode=generational` instructs Shenandoah to run in the generational model.
 
-JDK 25 không tự chuyển Shenandoah sang generational mode chỉ vì JEP 521 đã final. Nếu chỉ bật collector mà không chỉ định mode, mode mặc định vẫn là `satb` (single-generation). Generational mode phải được chọn tường minh. Đây là điểm quan trọng nhất của bài.
+JDK 25 does not automatically switch Shenandoah to generational mode merely because JEP 521 is final. If you only enable the collector without specifying the mode, the default mode remains `satb` (single-generation). Generational mode must be selected explicitly. This is the single most important point in this lesson.
 
-Bài **Chọn chế độ generational và xác minh bộ thu gom đang hoạt động** thuộc chương **Generational Shenandoah** của module **JAVA_VERSION_JAVA25**. Nội dung hướng dẫn kiểm tra khả năng hỗ trợ của bản phân phối JDK, cấu hình JVM, xác minh collector/mode qua log và diagnostic command, đọc dữ liệu GC, rồi so sánh với workload đại diện.
+The lesson **Selecting Generational Mode and Verifying the Active Collector** belongs to the **Generational Shenandoah** chapter of the **JAVA_VERSION_JAVA25** module. It walks through checking JDK distribution support, configuring the JVM, verifying the collector/mode via logs and diagnostic commands, reading GC data, and comparing on a representative workload.
 
-### Sau bài này, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Giải thích vì sao generational GC tách object mới cấp phát và object sống lâu.
-2. Phân biệt Shenandoah với generational Shenandoah, và phân biệt collector với mode.
-3. Nhận biết trạng thái JEP 404 trong JDK 24 và JEP 521 trong JDK 25.
-4. Bật Shenandoah generational bằng đúng hai JVM options cần thiết.
-5. Xác định bản JDK/vendor/platform có đóng gói Shenandoah hay không.
-6. Xác minh JVM thực sự khởi động với collector và mode đã chọn.
-7. Thu thập GC logs, JFR và metrics để đánh giá hành vi runtime.
-8. Thiết kế benchmark so sánh `satb` và `generational` mà không dựa vào con số quảng cáo.
-9. Nhận biết các giới hạn về heuristics, heap sizing, container và cấu hình production.
+1. Explain why generational GC separates newly allocated objects from long-lived objects.
+2. Distinguish between Shenandoah and generational Shenandoah, and between collector and mode.
+3. Recognize the status of JEP 404 in JDK 24 and JEP 521 in JDK 25.
+4. Enable generational Shenandoah using the exact two required JVM options.
+5. Determine whether a JDK/vendor/platform build packages Shenandoah.
+6. Verify that the JVM actually starts with the chosen collector and mode.
+7. Collect GC logs, JFR, and metrics to evaluate runtime behavior.
+8. Design benchmarks comparing `satb` and `generational` without relying on advertised numbers.
+9. Identify limitations regarding heuristics, heap sizing, containers, and production configurations.
 
-> **Phạm vi phiên bản:** Generational Shenandoah là product feature trong JDK 25 theo JEP 521. Không cần `-XX:+UnlockExperimentalVMOptions` để bật mode này trên JDK 25. Không dùng hướng dẫn preview/experimental của JDK 24 như cấu hình hiện hành. Shenandoah không có trong mọi JDK distribution hoặc mọi platform build; luôn xác minh đúng runtime sẽ triển khai.
+> **Version scope:** Generational Shenandoah is a product feature in JDK 25 under JEP 521. `-XX:+UnlockExperimentalVMOptions` is not needed to enable this mode on JDK 25. Do not use preview/experimental guides from JDK 24 as current configuration. Shenandoah is not present in every JDK distribution or platform build; always verify the exact runtime to be deployed.
 
-## 2. Vì sao cần generational garbage collection?
+## 2. Why Do We Need Generational Garbage Collection?
 
-Một ứng dụng Java liên tục tạo object: request DTO, chuỗi, collection, buffer, kết quả truy vấn, message và object trung gian. Các object này có vòng đời khác nhau:
+A Java application continuously creates objects: request DTOs, strings, collections, buffers, query results, messages, and intermediate objects. These objects have different lifecycles:
 
-- Nhiều object chỉ tồn tại trong thời gian ngắn, ví dụ object phục vụ một request.
-- Một phần object sống qua nhiều lần thu gom, ví dụ cache, cấu hình, session hoặc dữ liệu dùng chung.
-- Một số object có vòng đời dài gần bằng thời gian sống của ứng dụng.
+- Many objects exist only briefly, such as objects serving a single request.
+- A subset of objects survive multiple collections, such as caches, configuration, sessions, or shared data.
+- Some objects have lifetimes nearly as long as the application's uptime.
 
-Đây là đặc điểm thường được mô tả bằng giả thuyết **most objects die young**: phần lớn object được tạo ra không tồn tại lâu. Generational GC khai thác đặc điểm này bằng cách chia heap thành các thế hệ.
+This characteristic is commonly described by the **most objects die young** hypothesis: most created objects do not live long. A generational GC exploits this characteristic by splitting the heap into generations.
 
 ~~~mermaid
 flowchart TD
-    A[Object được cấp phát] --> B[Young generation]
-    B -->|Object chết trước lần thu gom| C[Reclaim vùng young]
-    B -->|Object còn sống qua các chu kỳ| D[Promote / chuyển sang old]
+    A[Object allocated] --> B[Young generation]
+    B -->|Object dies before collection| C[Reclaim young region]
+    B -->|Object survives across cycles| D[Promote / move to old]
     D --> E[Old generation]
-    E -->|Object còn được tham chiếu| F[Tiếp tục tồn tại]
-    E -->|Object không còn được tham chiếu| G[Thu hồi trong chu kỳ old phù hợp]
+    E -->|Object still referenced| F[Continues to exist]
+    E -->|Object no longer referenced| G[Reclaimed in appropriate old cycle]
 ~~~
 
-Ý tưởng chính:
+Key idea:
 
-1. Object mới đi vào young generation.
-2. Young generation được thu gom thường xuyên hơn.
-3. Object sống sót qua các chu kỳ có thể được promote sang old generation.
-4. Old generation được xử lý ít thường xuyên hơn, tùy tình trạng heap và chính sách GC.
-5. Việc thu gom một thế hệ cần tính đến reference từ thế hệ còn lại để không giải phóng nhầm object vẫn còn được sử dụng.
+1. New objects enter the young generation.
+2. The young generation is collected more frequently.
+3. Objects surviving across cycles can be promoted to the old generation.
+4. The old generation is processed less frequently, depending on heap state and GC policy.
+5. Collecting one generation must account for references from the other generation so objects still in use are not mistakenly freed.
 
-Không nên hiểu rằng tất cả object đều chắc chắn đi qua cùng một số lần young GC trước khi được promote. Chính sách tuổi, phân vùng heap và chi tiết implementation do collector quản lý; ứng dụng không nên dựa vào một ngưỡng promotion cố định nếu tài liệu JDK không cam kết.
+Do not assume every object definitely passes through the exact same number of young GCs before promotion. Age policies, heap partitioning, and implementation details are managed by the collector; applications should not rely on a fixed promotion threshold unless committed by JDK documentation.
 
-### 2.1. Vì sao phân thế hệ có thể giảm công việc?
+### 2.1. Why Can Generational Separation Reduce Work?
 
-Với collector không phân thế hệ, collector phải quản lý toàn bộ heap theo chiến lược single-generation. Những object sống lâu vẫn có thể được xét lại trong các chu kỳ dù chúng ít thay đổi.
+With a non-generational collector, the collector must manage the entire heap under a single-generation strategy. Long-lived objects can still be re-examined across cycles even though they rarely change.
 
-Với mô hình generational:
+With the generational model:
 
-- Young collection tập trung vào vùng chứa nhiều object mới, trong đó thường có nhiều object đã chết.
-- Old generation không nhất thiết phải được xử lý trong mọi young collection.
-- Collector cần duy trì thông tin về tham chiếu giữa các vùng/thế hệ để vẫn tìm được object sống.
-- Những chu kỳ xử lý old có thể được thực hiện theo nhịp riêng, dựa trên trạng thái heap.
+- Young collections focus on regions containing many new objects, which often contain a lot of dead objects.
+- The old generation does not necessarily need to be processed in every young collection.
+- The collector must maintain information about cross-region/cross-generation references so it can still locate live objects.
+- Cycles processing old can be executed on their own cadence based on heap state.
 
-Đổi lại, generational GC cần thêm cơ chế theo dõi quan hệ giữa các thế hệ và các quy tắc barrier phù hợp. Vì vậy, không thể kết luận generational luôn nhanh hơn cho mọi workload.
+In return, generational GC requires additional mechanisms to track inter-generational relationships and appropriate barrier rules. Therefore, you cannot conclude generational is always faster for every workload.
 
-## 3. Shenandoah là collector nào?
+## 3. What Kind of Collector Is Shenandoah?
 
-Shenandoah là collector đồng thời, dựa trên region và tập trung giảm thời gian tạm dừng của application thread. Trong quá trình GC, nhiều công việc như marking, evacuation và cập nhật tham chiếu được thực hiện đồng thời với ứng dụng; vẫn có các pha pause ngắn để phối hợp trạng thái cần thiết.
+Shenandoah is a concurrent, region-based collector focused on reducing application thread pause times. During GC, much work such as marking, evacuation, and reference updating runs concurrently with the application; brief pause phases remain to coordinate required state.
 
-Một chu kỳ Shenandoah ở mức khái niệm:
+A Shenandoah cycle conceptually:
 
 ~~~mermaid
 flowchart TD
-    A[Application tiếp tục cấp phát] --> B[Concurrent marking]
-    B --> C[Chọn vùng cần thu gom]
+    A[Application continues allocating] --> B[Concurrent marking]
+    B --> C[Select regions to collect]
     C --> D[Concurrent evacuation]
-    D --> E[Cập nhật tham chiếu]
-    E --> F[Hoàn tất chu kỳ và giải phóng vùng]
+    D --> E[Update references]
+    E --> F[Finish cycle and free regions]
     F --> A
 ~~~
 
-Đây là sơ đồ đơn giản hóa. Pha thực tế, tên log và thứ tự chi tiết phụ thuộc mode và phiên bản HotSpot. Khi điều tra production, hãy đọc GC log của chính build đang chạy.
+This is a simplified diagram. Actual phases, log names, and detailed ordering depend on the mode and HotSpot version. When investigating production, read the GC logs of the exact running build.
 
-### 3.1. Low-pause không có nghĩa zero-pause
+### 3.1. Low-Pause Does Not Mean Zero-Pause
 
-Shenandoah hướng tới các pause ngắn và thực hiện nhiều công việc đồng thời. Điều đó không có nghĩa:
+Shenandoah aims for short pauses and performs substantial work concurrently. That does not mean:
 
-- Không bao giờ có Stop-The-World pause.
-- Mọi pause đều có độ dài cố định.
-- Latency của ứng dụng luôn thấp bất kể tải CPU.
-- GC không cần thêm CPU hoặc memory headroom.
-- Một cấu hình heap bất kỳ đều đáp ứng SLA.
+- There is never a Stop-The-World pause.
+- Every pause has a fixed duration.
+- Application latency is always low regardless of CPU load.
+- GC needs no extra CPU or memory headroom.
+- Any arbitrary heap configuration will meet SLAs.
 
-Khi concurrent GC chạy, nó sử dụng CPU và memory bandwidth cùng ứng dụng. Nếu container bị giới hạn CPU hoặc heap quá sát mức cần thiết, collector có thể thiếu thời gian để hoàn tất công việc trước khi áp lực cấp phát tăng cao.
+When concurrent GC runs, it uses CPU and memory bandwidth alongside the application. If a container is CPU-constrained or the heap is too close to the required capacity, the collector may lack time to finish its work before allocation pressure spikes.
 
-### 3.2. Region-based heap
+### 3.2. Region-Based Heap
 
-Shenandoah chia heap thành các region. Region là đơn vị quản lý heap của collector, phục vụ allocation, marking, evacuation và reclaim. Trong generational mode, region còn được quản lý theo thế hệ.
+Shenandoah divides the heap into regions. A region is the collector's unit of heap management, serving allocation, marking, evacuation, and reclamation. In generational mode, regions are also managed by generation.
 
-Không nên tự suy ra kích thước region, số region young/old hay cách bố trí cụ thể chỉ từ kích thước `-Xmx`. Những chi tiết này phụ thuộc implementation và ergonomics của JVM.
+Do not deduce region size, number of young/old regions, or specific layout solely from `-Xmx`. These details depend on JVM implementation and ergonomics.
 
-## 4. Trạng thái tính năng trong Java 24 và Java 25
+## 4. Feature Status in Java 24 and Java 25
 
-| Phiên bản | Trạng thái Generational Shenandoah | Ý nghĩa khi cấu hình |
+| Version | Generational Shenandoah Status | Configuration Meaning |
 | --- | --- | --- |
-| JDK 24 | Experimental theo JEP 404 | Cần mở khóa experimental VM options để thử mode |
-| JDK 25 | Product feature theo JEP 521 | Có thể bật bằng mode flag mà không cần unlock experimental |
-| JDK 25, chỉ bật Shenandoah | Single-generation mode mặc định là `satb` | Collector có thể chạy nhưng chưa phải generational |
-| JDK 25, bật collector và mode | Generational mode được chọn rõ ràng | Đây là cấu hình thực hành của bài |
+| JDK 24 | Experimental under JEP 404 | Needed to unlock experimental VM options to try the mode |
+| JDK 25 | Product feature under JEP 521 | Can be enabled with the mode flag without experimental unlock |
+| JDK 25, Shenandoah only | Default single-generation mode is `satb` | Collector may run, but not yet generational |
+| JDK 25, collector and mode enabled | Generational mode explicitly selected | This is the practical configuration of this lesson |
 
-JEP 521 chuyển generational mode từ experimental sang product feature sau giai đoạn phát triển và ổn định. Điều này xác định trạng thái của tính năng trong HotSpot JDK 25; nó không có nghĩa mọi vendor build đều phải đóng gói Shenandoah trên mọi hệ điều hành.
+JEP 521 transitioned generational mode from experimental to product feature following development and stabilization. This defines the feature's status in HotSpot JDK 25; it does not mean every vendor build must package Shenandoah on every operating system.
 
-### 4.1. Ba khái niệm không được nhầm
+### 4.1. Three Concepts Not to Confuse
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| JVM distribution | OpenJDK build từ một vendor | Quyết định binary và collector nào được đóng gói |
-| GC selection | `-XX:+UseShenandoahGC` | Chọn Shenandoah làm collector |
-| GC mode | `-XX:ShenandoahGCMode=generational` | Chọn thuật toán/mode generational của Shenandoah |
+| JVM distribution | OpenJDK build from a vendor | Determines which binary and collectors are packaged |
+| GC selection | `-XX:+UseShenandoahGC` | Selects Shenandoah as the collector |
+| GC mode | `-XX:ShenandoahGCMode=generational` | Selects Shenandoah's generational algorithm/mode |
 
-JEP 521 final hóa **mode generational**. Nó không thay đổi mặc định collector của JVM và cũng không tự biến mode mặc định của Shenandoah thành generational.
+JEP 521 finalized the **generational mode**. It did not change the JVM's default collector, nor did it make Shenandoah's default mode generational.
 
-## 5. Cấu hình Generational Shenandoah trên JDK 25
+## 5. Configuring Generational Shenandoah on JDK 25
 
-Cấu hình cốt lõi:
+Core configuration:
 
 ~~~bash
 java \
@@ -140,22 +140,22 @@ java \
   -jar app.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 java '-XX:+UseShenandoahGC' '-XX:ShenandoahGCMode=generational' -jar app.jar
 ~~~
 
-Hai option có vai trò riêng:
+The two options serve distinct roles:
 
-- `-XX:+UseShenandoahGC`: bật collector Shenandoah.
-- `-XX:ShenandoahGCMode=generational`: chọn chế độ generational.
+- `-XX:+UseShenandoahGC`: enables the Shenandoah collector.
+- `-XX:ShenandoahGCMode=generational`: selects generational mode.
 
-**Không cần** thêm `-XX:+UnlockExperimentalVMOptions` cho generational mode trong JDK 25. Flag đó thuộc hướng dẫn khi mode còn experimental ở JDK 24.
+**There is no need** to add `-XX:+UnlockExperimentalVMOptions` for generational mode in JDK 25. That flag belonged to guides when the mode was experimental in JDK 24.
 
-### 5.1. Chỉ định heap và GC log trong lúc thử nghiệm
+### 5.1. Specifying Heap and GC Logs During Testing
 
-Ví dụ một service chạy với heap cố định để phép so sánh dễ lặp lại:
+Example of a service running with a fixed heap to make comparisons repeatable:
 
 ~~~bash
 java \
@@ -167,29 +167,29 @@ java \
   -jar app.jar
 ~~~
 
-`-Xms` và `-Xmx` ở đây chỉ là ví dụ cho môi trường có đủ memory. Chọn heap theo live set, allocation rate, container limit và headroom của hệ thống. Không sao chép giá trị 4 GB vào production nếu chưa đo.
+`-Xms` and `-Xmx` here are only examples for an environment with sufficient memory. Size the heap based on live set, allocation rate, container limits, and system headroom. Do not copy 4 GB into production without measuring.
 
-### 5.2. Không port nguyên cấu hình young generation từ GC khác
+### 5.2. Do Not Port Young-Generation Configs Verbatim from Other GCs
 
-Generational Shenandoah có cơ chế quản lý thế hệ riêng. Không lấy các giá trị `-Xmn`, `-XX:NewSize`, `-XX:MaxNewSize`, `-XX:NewRatio` hoặc tuning của G1/ZGC rồi áp dụng máy móc. Các option đó có semantics và mức hỗ trợ khác nhau giữa collector; một cấu hình không được tài liệu JDK 25 xác nhận có thể bị bỏ qua, xung đột hoặc không đem lại hiệu quả mong đợi.
+Generational Shenandoah has its own generational management mechanism. Do not take `-Xmn`, `-XX:NewSize`, `-XX:MaxNewSize`, `-XX:NewRatio`, or G1/ZGC tuning values and apply them mechanically. Those options have different semantics and support levels across collectors; a configuration not confirmed by JDK 25 documentation may be ignored, conflict, or fail to yield expected results.
 
-Bắt đầu với ergonomics mặc định của Shenandoah, đo workload rồi chỉ thay đổi option được tài liệu cho đúng mode hỗ trợ.
+Start with Shenandoah's default ergonomics, measure the workload, and only change options documented as supported for the exact mode.
 
-## 6. Xác minh bản JDK có hỗ trợ Shenandoah
+## 6. Verifying the JDK Supports Shenandoah
 
-Không phải mọi JDK distribution đều chứa cùng tập collector. Custom runtime image cũng có thể khác full JDK. Trước khi chỉnh cấu hình ứng dụng, hãy kiểm tra đúng binary sẽ chạy trong production.
+Not all JDK distributions include the same collector set. Custom runtime images can also differ from a full JDK. Before modifying application configuration, verify the exact binary that will run in production.
 
-### 6.1. Xác nhận version và vendor
+### 6.1. Confirm Version and Vendor
 
 ~~~bash
 java -version
 ~~~
 
-Ghi lại vendor, version đầy đủ và build number. Không chỉ ghi “Java 25”, vì các distribution và patch release có thể khác nhau.
+Record the vendor, full version, and build number. Do not just write “Java 25,” because distributions and patch releases can differ.
 
-### 6.2. Kiểm tra option trên đúng runtime
+### 6.2. Test Options on the Exact Runtime
 
-Thử khởi động JVM ngắn với cấu hình cần dùng:
+Try starting a short-lived JVM with the target configuration:
 
 ~~~bash
 java \
@@ -199,33 +199,33 @@ java \
   -version
 ~~~
 
-Nếu runtime không hỗ trợ option/collector, JVM sẽ báo lỗi khi khởi động. Nếu lệnh thành công, đó là bước xác nhận cấu hình được chấp nhận; tiếp tục kiểm tra log để xác nhận collector và mode đã chọn.
+If the runtime does not support the option/collector, the JVM will fail at startup. If the command succeeds, that confirms the configuration is accepted; proceed to inspect logs to confirm the selected collector and mode.
 
-### 6.3. Kiểm tra option sau khi ứng dụng đang chạy
+### 6.3. Check Options After the Application Is Running
 
-Lấy PID của đúng process:
+Get the PID of the target process:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Xem flags:
+Inspect flags:
 
 ~~~bash
 jcmd <pid> VM.flags -all
 ~~~
 
-Tìm các giá trị liên quan:
+Look for the relevant values:
 
 - `UseShenandoahGC`
 - `ShenandoahGCMode`
 - `ShenandoahGCHeuristics`
 
-Kết quả mong đợi là Shenandoah được bật và mode được đặt thành `generational`. Cú pháp/định dạng output của `VM.flags` có thể khác theo build; kiểm tra đúng process và đúng runtime.
+The expected result is Shenandoah enabled and mode set to `generational`. `VM.flags` output syntax/formatting can vary by build; verify the right process and runtime.
 
-### 6.4. Đối chiếu GC log lúc khởi tạo
+### 6.4. Cross-Check Initialization GC Logs
 
-Bật log khởi tạo:
+Enable initialization logging:
 
 ~~~bash
 java \
@@ -235,23 +235,23 @@ java \
   -version
 ~~~
 
-GC initialization log là bằng chứng hữu ích về collector/mode được HotSpot khởi tạo. Định dạng thông điệp có thể khác giữa vendor/build. Đọc log của chính binary đang triển khai thay vì phụ thuộc một chuỗi output cố định trong script.
+The GC initialization log is useful evidence of the collector/mode initialized by HotSpot. Message formats can vary across vendors/builds. Read the logs of the exact deployed binary rather than relying on a fixed output string in scripts.
 
-### 6.5. Kiểm tra heap của process
+### 6.5. Inspect the Process Heap
 
 ~~~bash
 jcmd <pid> GC.heap_info
 ~~~
 
-Lệnh này cung cấp thông tin heap mà JVM expose tại thời điểm truy vấn. Dùng nó cùng `VM.flags`, GC initialization log và GC log; một dòng heap summary riêng lẻ không đủ để chứng minh mode đang hoạt động.
+This command provides heap information exposed by the JVM at query time. Use it alongside `VM.flags`, GC initialization logs, and GC logs; a standalone heap summary line is insufficient to prove the active mode.
 
-## 7. Đọc GC log để xác nhận hoạt động thực tế
+## 7. Reading GC Logs to Verify Actual Activity
 
-Chỉ thấy JVM khởi động thành công chưa chứng minh workload đã chạy qua một chu kỳ GC. Hãy giữ GC log trong lúc tái hiện workload và đối chiếu với thời gian chạy.
+Simply seeing the JVM start successfully does not prove the workload has run through a GC cycle. Retain GC logs while replaying the workload and align them with runtime duration.
 
-### 7.1. Bật unified logging
+### 7.1. Enabling Unified Logging
 
-Ví dụ:
+Example:
 
 ~~~bash
 java \
@@ -261,48 +261,48 @@ java \
   -jar app.jar
 ~~~
 
-Các thành phần:
+Components:
 
-- `gc*`: thu thập nhóm log tag GC.
-- `gc+heap=debug`: bổ sung thông tin heap ở mức debug.
-- `file=...`: ghi log ra file.
-- `time,uptime,level,tags`: thêm thời gian, uptime, level và tag vào mỗi dòng.
+- `gc*`: collects the GC log tag group.
+- `gc+heap=debug`: adds heap information at debug level.
+- `file=...`: writes logs to a file.
+- `time,uptime,level,tags`: prepends wall-clock time, uptime, level, and tags to each line.
 
-Nếu log quá lớn, giảm mức chi tiết hoặc chỉ bật trong cửa sổ đo. Không mặc định `debug` phù hợp để bật liên tục trên production.
+If logs grow too large, lower the detail level or enable them only during the measurement window. Do not assume `debug` is suitable to leave on continuously in production.
 
-### 7.2. Những điều cần quan sát
+### 7.2. What to Observe
 
-| Nhóm dữ liệu | Câu hỏi |
+| Data Group | Question |
 | --- | --- |
-| GC initialization | Collector nào và mode nào được khởi tạo? |
-| Young collection | Young generation có được thu gom theo workload không? |
-| Old collection | Old generation được xử lý với nhịp nào? |
-| Pause duration | Các pha pause có nằm trong mục tiêu latency không? |
-| Concurrent phases | GC tiêu thụ bao nhiêu thời gian/CPU khi chạy đồng thời? |
-| Heap occupancy | Heap sau GC có xu hướng tăng, ổn định hay giảm? |
-| Allocation pressure | Application có bị chậm cấp phát khi GC không theo kịp không? |
-| Full GC | Có xuất hiện full collection hoặc tình huống fallback bất thường không? |
+| GC initialization | Which collector and mode were initialized? |
+| Young collection | Is the young generation collected according to the workload? |
+| Old collection | At what cadence is the old generation processed? |
+| Pause duration | Do pause phases fall within latency targets? |
+| Concurrent phases | How much time/CPU does GC consume while running concurrently? |
+| Heap occupancy | Does post-GC heap trend upward, remain stable, or drop? |
+| Allocation pressure | Is the application slowed in allocation when GC cannot keep up? |
+| Full GC | Do full collections or abnormal fallback conditions occur? |
 
-Tên pha và chi tiết log phụ thuộc JDK build. Dùng log để trả lời câu hỏi về hành vi, không phụ thuộc vào một tên phase không được cam kết ổn định.
+Phase names and log details depend on the JDK build. Use logs to answer behavioral questions, not depending on an unguaranteed stable phase name.
 
-### 7.3. Không diễn giải pause riêng lẻ
+### 7.3. Do Not Interpret Pauses in Isolation
 
-Một pause ngắn không chứng minh GC tốt hơn. Cần xem:
+A single short pause does not prove better GC performance. Examine:
 
-- Số lần pause trong một đơn vị thời gian.
-- Phân phối pause (p50, p95, p99 và max nếu công cụ cung cấp).
+- Number of pauses per unit of time.
+- Pause distribution (p50, p95, p99, and max if provided by tooling).
 - Concurrent CPU time.
-- Throughput của ứng dụng.
-- Allocation stall hoặc pacing.
-- Heap occupancy và memory headroom.
+- Application throughput.
+- Allocation stalls or pacing.
+- Heap occupancy and memory headroom.
 
-Nếu pause giảm nhưng GC tiêu thụ nhiều CPU hơn, throughput có thể giảm hoặc latency của application thread vẫn tăng do cạnh tranh tài nguyên.
+If pauses shrink while GC consumes more CPU, throughput can drop or application thread latency can still rise due to resource contention.
 
-## 8. Thu thập JFR và metrics bổ trợ
+## 8. Collecting JFR and Supporting Metrics
 
-GC log cho biết các pha và thời điểm của GC. JFR bổ sung event có timestamp và dữ liệu runtime để đối chiếu với request, thread, allocation và pause.
+GC logs reveal GC phases and timing. JFR adds timestamped events and runtime data to correlate with requests, threads, allocations, and pauses.
 
-Bắt một recording giới hạn thời gian:
+Capture a time-bounded recording:
 
 ~~~bash
 java \
@@ -312,7 +312,7 @@ java \
   -jar app.jar
 ~~~
 
-Nếu service đã chạy, có thể dùng `jcmd`:
+If the service is already running, you can use `jcmd`:
 
 ~~~bash
 jcmd <pid> JFR.start name=shenandoah-lab settings=profile duration=180s filename=shenandoah.jfr
@@ -320,38 +320,38 @@ jcmd <pid> JFR.check
 jcmd <pid> JFR.stop name=shenandoah-lab filename=shenandoah-final.jfr
 ~~~
 
-Đọc recording:
+Inspect the recording:
 
 ~~~bash
 jfr summary shenandoah-final.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.GCHeapSummary shenandoah-final.jfr
 ~~~
 
-Các event có sẵn và field cụ thể cần được kiểm tra bằng metadata của recording/JDK đang chạy. Dùng JDK Mission Control để xem event timeline và đối chiếu với application metrics.
+Available events and specific fields should be checked using the metadata of the running recording/JDK. Use JDK Mission Control to inspect the event timeline and correlate with application metrics.
 
-### 8.1. Metrics nên lưu cùng recording
+### 8.1. Metrics to Save Alongside the Recording
 
-- Process CPU usage và container CPU throttling.
+- Process CPU usage and container CPU throttling.
 - Heap used/committed/max.
 - Allocation rate.
-- Live set sau GC.
-- GC count, duration và pause distribution.
+- Live set after GC.
+- GC count, duration, and pause distribution.
 - Application throughput.
 - Request latency p50/p95/p99.
-- Error rate, timeout và queue depth.
-- Container memory usage và memory limit.
+- Error rate, timeouts, and queue depth.
+- Container memory usage and memory limit.
 
-Một GC recording không đủ để kết luận hiệu năng service nếu thiếu tải ứng dụng và tài nguyên máy tại cùng thời điểm.
+A GC recording alone is insufficient to judge service performance without application load and machine resources from the same timeframe.
 
-## 9. Generational mode và heuristic
+## 9. Generational Mode and Heuristics
 
-Shenandoah dùng heuristic để quyết định thời điểm bắt đầu GC cycle và lượng công việc xử lý trong chu kỳ. Với generational mode trong JDK 25, heuristic được hỗ trợ là **`adaptive`**, cũng là mặc định.
+Shenandoah uses heuristics to decide when to start a GC cycle and how much work to process within the cycle. For generational mode in JDK 25, the supported heuristic is **`adaptive`**, which is also the default.
 
-`adaptive` hướng tới việc duy trì lượng free heap cần thiết trong quá trình GC. Mode generational không hỗ trợ tùy ý các heuristic như `static` hoặc `compact`; không chuyển tuning từ single-generation sang generational nếu chưa xác minh tài liệu cho mode này.
+`adaptive` aims to maintain the required amount of free heap during GC. Generational mode does not arbitrarily support heuristics such as `static` or `compact`; do not migrate single-generation tuning to generational without verifying documentation for this mode.
 
-### 9.1. Có cần chỉ định adaptive?
+### 9.1. Do You Need to Specify adaptive?
 
-Thông thường không cần. Ví dụ sau tương đương với việc giữ mặc định:
+Usually not. The following example is equivalent to keeping the default:
 
 ~~~bash
 java \
@@ -361,89 +361,89 @@ java \
   -jar app.jar
 ~~~
 
-Chỉ ghi flag này khi muốn làm rõ cấu hình trong một profile triển khai hoặc cần audit giá trị. Nếu không có yêu cầu đặc biệt, giữ mặc định giúp giảm số biến tuning.
+Specify this flag only when clarifying configuration in a deployment profile or needing an explicit audit value. Without a special requirement, keeping the default reduces the number of tuning variables.
 
-### 9.2. Tránh ép heuristic không được hỗ trợ
+### 9.2. Avoid Forcing Unsupported Heuristics
 
-Không dùng cấu hình như sau cho generational mode:
+Do not use configurations like the following for generational mode:
 
 ~~~bash
-# Không dùng làm cấu hình Generational Shenandoah
+# Do not use as a Generational Shenandoah configuration
 -XX:ShenandoahGCHeuristics=static
 -XX:ShenandoahGCHeuristics=compact
 ~~~
 
-Hãy để JVM dùng `adaptive`, sau đó đánh giá bằng GC log và workload. Không tìm cách mở khóa experimental/diagnostic options để ép mode vào một cấu hình không được hỗ trợ.
+Let the JVM use `adaptive`, then evaluate via GC logs and workload. Do not attempt to unlock experimental/diagnostic options to force the mode into an unsupported configuration.
 
-## 10. Khi nào nên thử Generational Shenandoah?
+## 10. When Should You Try Generational Shenandoah?
 
-Ứng viên đáng thử là ứng dụng có các đặc điểm:
+Worthwhile candidates are applications with these traits:
 
-- Allocation rate cao.
-- Nhiều object request/operation có vòng đời ngắn.
-- Heap tương đối lớn và cần kiểm soát pause.
-- Có đủ CPU headroom cho concurrent GC.
-- Có thể tái hiện workload và đo throughput/latency ổn định.
-- JDK distribution đang dùng có hỗ trợ Shenandoah trên platform mục tiêu.
+- High allocation rate.
+- Many request/operation objects have short lifecycles.
+- Relatively large heap needing pause control.
+- Sufficient CPU headroom for concurrent GC.
+- Reproducible workload and stable throughput/latency measurements.
+- The active JDK distribution supports Shenandoah on the target platform.
 
-Không nên chọn chỉ dựa trên việc ứng dụng có heap lớn. Nếu live set chiếm gần hết heap, workload giữ object lâu hoặc container thiếu CPU, lợi ích có thể khác kỳ vọng.
+Do not select it solely because an application has a large heap. If the live set fills nearly the entire heap, the workload retains objects long-term, or the container lacks CPU, benefits may differ from expectations.
 
-### 10.1. Những tình huống cần đánh giá kỹ
+### 10.1. Scenarios Requiring Careful Evaluation
 
-| Đặc điểm workload | Điều cần kiểm tra |
+| Workload Characteristic | What to Check |
 | --- | --- |
-| Allocation rate rất cao | Young GC frequency, allocation stall, concurrent CPU |
-| Live set lớn | Old generation occupancy, memory headroom, old collection |
-| Nhiều object sống lâu | Chi phí xử lý old generation và reference tracking |
-| CPU quota thấp | Cạnh tranh CPU giữa ứng dụng và concurrent GC |
-| Heap/container sát giới hạn | Committed heap, native memory và container RSS |
-| Latency rất nhạy | Pause distribution và application p99 trong tải đỉnh |
-| Service khởi động ngắn | Chi phí khởi tạo GC và thời gian warm-up |
+| Very high allocation rate | Young GC frequency, allocation stalls, concurrent CPU |
+| Large live set | Old generation occupancy, memory headroom, old collections |
+| Many long-lived objects | Cost of processing old generation and reference tracking |
+| Low CPU quota | CPU contention between application and concurrent GC |
+| Heap/container near limit | Committed heap, native memory, and container RSS |
+| Highly latency-sensitive | Pause distribution and application p99 during peak load |
+| Short-lived service startup | GC initialization cost and warm-up time |
 
-## 11. So sánh `satb` và `generational`
+## 11. Comparing `satb` and `generational`
 
-JDK 25 có thể chạy Shenandoah ở hai mode liên quan trong bài:
+JDK 25 can run Shenandoah in two modes relevant to this lesson:
 
-| Tiêu chí | `satb` | `generational` |
+| Criterion | `satb` | `generational` |
 | --- | --- | --- |
-| Mô hình heap | Single-generation | Young và old generations |
-| Ý tưởng | Xử lý heap theo một thế hệ | Thu gom vùng young thường xuyên hơn, old theo chu kỳ riêng |
-| Cấu hình | Mode mặc định của Shenandoah | Phải chọn bằng `-XX:ShenandoahGCMode=generational` |
-| JDK 25 status | Product mode | Product feature theo JEP 521 |
-| Heuristic | Tùy mode và build hỗ trợ | `adaptive` là heuristic được hỗ trợ |
-| Kỳ vọng | Baseline single-generation | Có thể cải thiện throughput/hiệu quả với workload phù hợp |
-| Rủi ro | Có thể tốn công xử lý object sống lâu trong các chu kỳ | Có thêm chi phí quản lý thế hệ và cần kiểm chứng workload |
+| Heap model | Single-generation | Young and old generations |
+| Concept | Processes heap as one generation | Collects young region more frequently, old on its own cadence |
+| Configuration | Default mode of Shenandoah | Must be selected with `-XX:ShenandoahGCMode=generational` |
+| JDK 25 status | Product mode | Product feature under JEP 521 |
+| Heuristic | Depends on mode and build support | `adaptive` is the supported heuristic |
+| Expectation | Single-generation baseline | Can improve throughput/efficiency on suitable workloads |
+| Risk | Can spend effort processing long-lived objects in cycles | Adds generational management overhead and requires workload verification |
 
-Không có phần trăm cải thiện chung cho mọi ứng dụng. Kết quả phụ thuộc object lifetime distribution, allocation rate, live set, CPU quota, heap size và build JDK. Hãy xem `satb` là baseline để so sánh, không coi một mode luôn thắng mode còn lại.
+There is no universal percentage improvement across all applications. Results depend on object lifetime distribution, allocation rate, live set, CPU quota, heap size, and JDK build. Treat `satb` as a comparison baseline rather than assuming one mode always beats the other.
 
-## 12. So sánh với G1 và ZGC
+## 12. Comparing Against G1 and ZGC
 
-Chọn GC theo mục tiêu của service và kết quả đo:
+Choose a GC based on service goals and measured results:
 
-| Collector | Định hướng | Khi nên đánh giá |
+| Collector | Orientation | When to Evaluate |
 | --- | --- | --- |
-| G1 | Cân bằng throughput, latency và memory footprint | Lựa chọn tổng quát cho nhiều ứng dụng server |
-| ZGC | Low-latency, hướng tới pause rất ngắn và heap lớn | Khi yêu cầu latency chặt và build hỗ trợ |
-| Shenandoah | Concurrent, low-pause và region-based | Khi cần low-pause và muốn đánh giá hành vi trên workload thực |
-| Generational Shenandoah | Bổ sung quản lý young/old cho Shenandoah | Khi allocation nhiều và object thường chết trẻ |
+| G1 | Balances throughput, latency, and memory footprint | General-purpose choice for many server applications |
+| ZGC | Low-latency, aiming for very short pauses and large heaps | When latency requirements are strict and the build supports it |
+| Shenandoah | Concurrent, low-pause, and region-based | When low pauses are needed and you want to evaluate behavior on real workloads |
+| Generational Shenandoah | Adds young/old management to Shenandoah | When allocation is heavy and objects typically die young |
 
-Không dùng bảng này để suy ra GC nào nhanh nhất. Chạy cùng workload trên cùng phần cứng và JDK build để so sánh. Cũng không đồng nhất low-pause của collector với end-to-end latency của ứng dụng; queueing, lock, network và CPU scheduling vẫn ảnh hưởng mạnh.
+Do not use this table to infer which GC is fastest. Run the same workload on the same hardware and JDK build to compare. Also do not equate a collector's low pauses with end-to-end application latency; queueing, locks, network, and CPU scheduling still exert strong influence.
 
-## 13. Thiết kế benchmark có thể lặp lại
+## 13. Designing Repeatable Benchmarks
 
-Một benchmark tốt phải kiểm soát các biến ngoài GC. Khi so sánh `satb` với `generational`, giữ nguyên:
+A good benchmark must control non-GC variables. When comparing `satb` against `generational`, hold constant:
 
-1. JDK vendor, version và build.
-2. Máy, CPU, NUMA, container limit và CPU quota.
-3. `-Xms`, `-Xmx` và các tham số heap khác.
-4. Ứng dụng, dependencies và build artifact.
-5. Dataset, request mix và concurrency.
-6. Warm-up và thời lượng đo.
-7. Số lần chạy và cách tổng hợp kết quả.
+1. JDK vendor, version, and build.
+2. Machine, CPU, NUMA, container limits, and CPU quota.
+3. `-Xms`, `-Xmx`, and other heap parameters.
+4. Application, dependencies, and build artifact.
+5. Dataset, request mix, and concurrency.
+6. Warm-up and measurement duration.
+7. Number of runs and aggregation method.
 
-Chỉ thay đổi mode:
+Change only the mode:
 
-**Baseline single-generation:**
+**Single-generation baseline:**
 
 ~~~bash
 java -Xms4g -Xmx4g \
@@ -461,43 +461,43 @@ java -Xms4g -Xmx4g \
   -jar app.jar
 ~~~
 
-Cả hai lệnh dùng cùng heap size và workload. `satb` là mode single-generation để làm baseline; `generational` là mode cần đánh giá.
+Both commands use the same heap size and workload. `satb` is the single-generation mode serving as baseline; `generational` is the mode under evaluation.
 
-### 13.1. Metrics để so sánh
+### 13.1. Metrics for Comparison
 
-| Nhóm | Metrics |
+| Group | Metrics |
 | --- | --- |
 | Application | Throughput, request latency p50/p95/p99, error rate |
 | GC pauses | Count, total duration, p50/p95/p99/max |
-| GC work | Concurrent CPU time, cycle frequency, allocation stall |
+| GC work | Concurrent CPU time, cycle frequency, allocation stalls |
 | Memory | Heap used/committed, live set, RSS, peak container memory |
 | Runtime | CPU utilization, CPU throttling, thread count |
-| Stability | Timeout, OOM, full GC, pause outlier |
+| Stability | Timeouts, OOM, full GC, pause outliers |
 
-### 13.2. Tránh các sai lệch benchmark
+### 13.2. Avoiding Benchmark Bias
 
-- Không so sánh một lần chạy `satb` với một lần chạy `generational`.
-- Không chạy đồng thời hai benchmark tranh chấp cùng CPU hoặc disk.
-- Không thay đổi heap size giữa hai mode.
-- Không dùng workload synthetic quá nhỏ rồi suy ra hành vi production.
-- Không bỏ qua warm-up và JIT compilation.
-- Không chỉ so sánh average pause; latency tail mới thường quan trọng với service.
-- Không bỏ qua GC CPU time và throughput khi pause giảm.
+- Do not compare a single run of `satb` with a single run of `generational`.
+- Do not run two benchmarks simultaneously competing for the same CPU or disk.
+- Do not change heap size between modes.
+- Do not use tiny synthetic workloads and extrapolate to production behavior.
+- Do not skip warm-up and JIT compilation.
+- Do not compare only average pauses; tail latency usually matters more for services.
+- Do not ignore GC CPU time and throughput when pauses drop.
 
-### 13.3. Tiêu chí quyết định
+### 13.3. Decision Criteria
 
-Chỉ đưa generational mode vào rollout nếu:
+Proceed to roll out generational mode only if:
 
-- Workload đại diện cho thấy throughput hoặc latency cải thiện theo mục tiêu.
-- Pause distribution phù hợp SLA.
-- CPU và memory headroom vẫn đủ ở tải đỉnh.
-- Không xuất hiện OOM, full GC hoặc allocation stall bất thường.
-- Kết quả lặp lại được trên nhiều lần chạy.
-- Logging, monitoring và rollback path đã sẵn sàng.
+- The representative workload shows throughput or latency improvements matching goals.
+- Pause distribution meets SLAs.
+- CPU and memory headroom remain adequate at peak load.
+- No OOMs, full GCs, or abnormal allocation stalls occur.
+- Results are reproducible across multiple runs.
+- Logging, monitoring, and rollback paths are ready.
 
-## 14. Thực hành tạo workload cấp phát object
+## 14. Practice Creating an Object-Allocating Workload
 
-Ví dụ sau tạo nhiều object ngắn hạn và giữ lại một phần nhỏ để mô phỏng workload có nhiều object chết trẻ. Đây là workload minh họa để quan sát GC, không phải benchmark chuẩn.
+The following example creates many short-lived objects and retains a small subset to simulate a workload where most objects die young. This is an illustrative workload to observe GC, not a standard benchmark.
 
 ~~~java
 import java.util.ArrayList;
@@ -537,13 +537,13 @@ public class AllocationWorkload {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 25 AllocationWorkload.java
 ~~~
 
-Chạy single-generation:
+Run single-generation:
 
 ~~~bash
 java -Xms2g -Xmx2g \
@@ -553,7 +553,7 @@ java -Xms2g -Xmx2g \
   AllocationWorkload
 ~~~
 
-Chạy generational:
+Run generational:
 
 ~~~bash
 java -Xms2g -Xmx2g \
@@ -563,152 +563,152 @@ java -Xms2g -Xmx2g \
   AllocationWorkload
 ~~~
 
-Chương trình tạo một mẫu allocation có kiểm soát tương đối đơn giản. Số object sống sót chỉ được giữ qua batch hiện tại; nó không mô phỏng đầy đủ cache, graph object hoặc dữ liệu sống lâu của một service thật. Hãy tăng độ phức tạp và dùng workload production-like khi đánh giá.
+This program produces a relatively simple controlled allocation pattern. Surviving objects are retained only across the current batch; it does not fully simulate caches, object graphs, or long-lived data of a real service. Increase complexity and use production-like workloads when evaluating.
 
-## 15. Triển khai trong container và môi trường production
+## 15. Deploying in Containers and Production Environments
 
-### 15.1. Kiểm tra đúng JDK trong image
+### 15.1. Check the Exact JDK in the Image
 
-Container có thể dùng một JRE/custom runtime khác với JDK ở máy build. Chạy kiểm tra trong chính image:
+A container may use a different JRE/custom runtime than the JDK on the build machine. Run checks inside the exact image:
 
 ~~~bash
 java -version
 java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -Xlog:gc+init=info -version
 ~~~
 
-Nếu custom runtime image hoặc vendor build không có Shenandoah, JVM có thể từ chối option. Không suy ra collector có mặt chỉ vì image có tên “OpenJDK 25”.
+If a custom runtime image or vendor build lacks Shenandoah, the JVM may reject the option. Do not assume the collector is present just because an image is named “OpenJDK 25”.
 
-### 15.2. Cấp CPU và memory phù hợp
+### 15.2. Provision Appropriate CPU and Memory
 
-Concurrent GC cần CPU để hoàn tất công việc khi application tiếp tục chạy. Nếu container bị throttling mạnh, GC có thể không theo kịp tốc độ cấp phát. Khi thử nghiệm, ghi lại:
+Concurrent GC needs CPU to complete work while the application continues running. If a container is heavily throttled, GC may fall behind the allocation rate. During testing, record:
 
 - CPU request/limit.
 - Memory request/limit.
-- Heap max (`-Xmx`).
-- RSS và native memory.
+- Max heap (`-Xmx`).
+- RSS and native memory.
 - CPU throttling.
-- Số lượng instance và request concurrency.
+- Instance count and request concurrency.
 
-Không đặt `-Xmx` sát container memory limit mà quên metaspace, thread stacks, code cache, direct buffers và native memory. Generational mode không loại bỏ nhu cầu có headroom.
+Do not set `-Xmx` right up against the container memory limit while forgetting metaspace, thread stacks, code cache, direct buffers, and native memory. Generational mode does not eliminate the need for headroom.
 
-### 15.3. Canary trước khi mở rộng
+### 15.3. Canary Before Expanding
 
-Một quy trình rollout an toàn:
+A safe rollout process:
 
-1. Chọn một instance hoặc nhóm nhỏ.
-2. Giữ nguyên build và heap sizing, chỉ thay GC mode.
-3. Ghi GC log và application metrics.
-4. So sánh với instance baseline ở cùng tải.
-5. Theo dõi pause tail, throughput, CPU và memory.
-6. Mở rộng dần khi kết quả ổn định.
-7. Giữ cấu hình `satb` làm phương án rollback.
+1. Select a single instance or small group.
+2. Keep the build and heap sizing identical, changing only the GC mode.
+3. Record GC logs and application metrics.
+4. Compare against baseline instances under the same load.
+5. Monitor tail pauses, throughput, CPU, and memory.
+6. Expand gradually when results are stable.
+7. Retain the `satb` configuration as a rollback option.
 
-Đây là quy trình thay đổi cấu hình runtime; không cần sửa code nghiệp vụ chỉ để bật generational mode.
+This is a runtime configuration change; no business code changes are required just to enable generational mode.
 
 ## 16. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `Unrecognized VM option 'UseShenandoahGC'` | Distribution/build không đóng gói Shenandoah hoặc option không có trên runtime | Xác minh vendor/build và thử trên JDK có Shenandoah |
-| JVM báo mode không hợp lệ | Sai chính tả hoặc build không hỗ trợ mode | Kiểm tra `ShenandoahGCMode` và version |
-| Cấu hình chạy nhưng không thấy GC log | Log selector/output path không đúng hoặc workload chưa kích hoạt GC | Kiểm tra `-Xlog`, quyền ghi file và thời gian chạy |
-| Chỉ thấy `satb` | Chưa đặt mode generational hoặc option bị cấu hình khác ghi đè | Kiểm tra command line và `jcmd VM.flags -all` |
-| Pause thấp nhưng throughput giảm | Concurrent GC cạnh tranh CPU/memory bandwidth | Đối chiếu CPU, allocation rate và throughput |
-| Old generation tăng liên tục | Live set tăng, workload giữ object hoặc old collection chưa giải phóng đủ | Kiểm tra retention, heap summary và GC cycles |
-| Allocation stall | GC không theo kịp allocation hoặc heap headroom thấp | Kiểm tra CPU quota, heap size, allocation rate |
-| OOM trong container | Heap cộng native memory vượt giới hạn | Đối chiếu `-Xmx`, RSS, direct memory và container limit |
-| Benchmark không ổn định | Warm-up/tải/CPU contention khác nhau | Chuẩn hóa môi trường và chạy lặp lại |
+| `Unrecognized VM option 'UseShenandoahGC'` | Distribution/build does not package Shenandoah or option unavailable on runtime | Verify vendor/build and test on a JDK with Shenandoah |
+| JVM reports invalid mode | Typo or build does not support mode | Check `ShenandoahGCMode` and version |
+| Configuration runs but no GC logs appear | Incorrect log selector/output path or workload has not triggered GC | Check `-Xlog`, file write permissions, and runtime duration |
+| Only `satb` seen | Generational mode not set or option overridden by another configuration | Check command line and `jcmd VM.flags -all` |
+| Low pauses but throughput drops | Concurrent GC competing for CPU/memory bandwidth | Cross-check CPU, allocation rate, and throughput |
+| Old generation grows continuously | Live set growing, workload retaining objects, or old collection not reclaiming enough | Inspect retention, heap summary, and GC cycles |
+| Allocation stall | GC not keeping up with allocation or low heap headroom | Check CPU quota, heap size, allocation rate |
+| OOM in container | Heap plus native memory exceeds limit | Cross-check `-Xmx`, RSS, direct memory, and container limit |
+| Unstable benchmark | Different warm-up/load/CPU contention | Standardize environment and repeat runs |
 
-### 16.1. JVM không nhận option
+### 16.1. JVM Does Not Recognize the Option
 
-Nếu lệnh báo không nhận `UseShenandoahGC`, đừng thêm `UnlockExperimentalVMOptions` để thử chữa. JEP 521 không thể bổ sung collector vào một binary đã build mà không có Shenandoah. Hãy đổi sang JDK distribution/platform có hỗ trợ hoặc chọn collector sẵn có.
+If the command reports `UseShenandoahGC` is unrecognized, do not add `UnlockExperimentalVMOptions` as a workaround. JEP 521 cannot add a collector to a binary built without Shenandoah. Switch to a supported JDK distribution/platform or choose an available collector.
 
-### 16.2. JVM khởi động nhưng mode chưa đúng
+### 16.2. JVM Starts but Mode Is Wrong
 
-Kiểm tra command line thực tế, biến môi trường `JDK_JAVA_OPTIONS`, script entrypoint, manifest/container args và các cấu hình JVM do framework thêm vào. Sau đó đối chiếu `jcmd <pid> VM.flags -all` với GC initialization log.
+Check the actual command line, `JDK_JAVA_OPTIONS` environment variable, entrypoint scripts, manifest/container args, and JVM configurations injected by frameworks. Then cross-check `jcmd <pid> VM.flags -all` with the GC initialization log.
 
-### 16.3. Generational không cải thiện
+### 16.3. Generational Does Not Improve Performance
 
-Điều đó không nhất thiết là lỗi. Workload có ít allocation, nhiều object sống lâu, CPU hạn chế hoặc heap sizing khác có thể không hưởng lợi. So sánh với baseline và chọn collector đáp ứng SLA tổng thể.
+That is not necessarily a bug. Workloads with low allocation, many long-lived objects, constrained CPU, or different heap sizing may not benefit. Compare against the baseline and select the collector that meets overall SLAs.
 
-## 17. Những điều không nên cấu hình theo thói quen cũ
+## 17. Habits to Avoid When Configuring
 
-Để giữ bài học đúng với Java 25 hiện hành:
+To keep this lesson aligned with current Java 25:
 
-- Không thêm `-XX:+UnlockExperimentalVMOptions` cho Generational Shenandoah JDK 25.
-- Không giả định Shenandoah tự động được chọn làm collector mặc định.
-- Không giả định mode mặc định của Shenandoah là generational; mặc định vẫn là `satb`.
-- Không áp dụng `static` hoặc `compact` heuristic cho generational mode; mode này hỗ trợ heuristic mặc định `adaptive`.
-- Không port nguyên các tham số young generation của G1 hoặc collector khác.
-- Không đặt mục tiêu pause cố định rồi coi đó là cam kết của Shenandoah.
-- Không dùng số benchmark từ máy khác để dự đoán phần trăm cải thiện cho service của mình.
-- Không coi `java -version` thành công là bằng chứng collector đã được chọn; cần xem flags và GC initialization log.
+- Do not add `-XX:+UnlockExperimentalVMOptions` for JDK 25 Generational Shenandoah.
+- Do not assume Shenandoah is automatically chosen as the default collector.
+- Do not assume Shenandoah's default mode is generational; the default remains `satb`.
+- Do not apply `static` or `compact` heuristics to generational mode; this mode supports the default `adaptive` heuristic.
+- Do not port young-generation parameters verbatim from G1 or other collectors.
+- Do not set a fixed pause target and treat it as a Shenandoah guarantee.
+- Do not use benchmark numbers from another machine to predict percentage gains for your service.
+- Do not treat `java -version` succeeding as proof the collector is selected; inspect flags and GC initialization logs.
 
-## 18. Bài tập thực hành
+## 18. Practical Exercises
 
-### Bài tập A — kiểm tra trạng thái JDK 25
+### Exercise A — Check JDK 25 Status
 
-Chạy `java -version`, sau đó thử `-XX:+UseShenandoahGC` cùng `-XX:ShenandoahGCMode=generational` và `-Xlog:gc+init=info`.
+Run `java -version`, then try `-XX:+UseShenandoahGC` with `-XX:ShenandoahGCMode=generational` and `-Xlog:gc+init=info`.
 
-**Đạt khi:** xác định được binary có hỗ trợ Shenandoah và log cho thấy mode generational đã khởi tạo.
+**Pass when:** you confirm the binary supports Shenandoah and logs show generational mode initialized.
 
-### Bài tập B — phân biệt collector và mode
+### Exercise B — Distinguish Collector and Mode
 
-Chạy lần lượt:
-1. Không có Shenandoah flags.
-2. Chỉ `-XX:+UseShenandoahGC`.
-3. Cả `-XX:+UseShenandoahGC` và `-XX:ShenandoahGCMode=generational`.
+Run in sequence:
+1. Without Shenandoah flags.
+2. Only `-XX:+UseShenandoahGC`.
+3. Both `-XX:+UseShenandoahGC` and `-XX:ShenandoahGCMode=generational`.
 
-**Đạt khi:** giải thích được vì sao chỉ chọn Shenandoah chưa có nghĩa đã chọn generational mode.
+**Pass when:** you can explain why selecting Shenandoah alone does not mean generational mode is selected.
 
-### Bài tập C — đọc GC log
+### Exercise C — Read GC Logs
 
-Dùng `AllocationWorkload` để tạo allocation. Ghi log cho cả `satb` và `generational`, đọc số chu kỳ, pause và heap occupancy.
+Use `AllocationWorkload` to generate allocations. Record logs for both `satb` and `generational`, reading cycle counts, pauses, and heap occupancy.
 
-**Đạt khi:** nhận diện được các hoạt động GC và không kết luận từ một pause đơn lẻ.
+**Pass when:** you identify GC activities and do not draw conclusions from a single pause.
 
-### Bài tập D — so sánh hiệu năng
+### Exercise D — Compare Performance
 
-Chạy workload giống nhau với hai mode, cùng heap, CPU limit, warm-up và thời gian đo. Ghi throughput, p99, GC pause, CPU và RSS.
+Run the identical workload in both modes with the same heap, CPU limit, warm-up, and measurement window. Record throughput, p99, GC pauses, CPU, and RSS.
 
-**Đạt khi:** có bảng kết quả lặp lại và giải thích được trade-off.
+**Pass when:** you produce a repeatable results table and explain the trade-offs.
 
-### Bài tập E — thử container
+### Exercise E — Container Test
 
-Tạo một image dùng đúng JDK 25 runtime, xác minh Shenandoah có sẵn, rồi chạy canary với mode generational.
+Build an image using the target JDK 25 runtime, verify Shenandoah availability, and run a canary with generational mode.
 
-**Đạt khi:** xác minh đúng runtime trong container, không dựa vào JDK ở máy host.
+**Pass when:** you verify the runtime inside the container rather than relying on the host machine's JDK.
 
-### Bài tập F — viết rollback plan
+### Exercise F — Write a Rollback Plan
 
-Chuẩn bị hai cấu hình khởi chạy `satb` và `generational`. Mô tả điều kiện quay lại baseline nếu throughput, latency hoặc memory xấu đi.
+Prepare two launch configurations for `satb` and `generational`. Describe the conditions to revert to the baseline if throughput, latency, or memory degrades.
 
-**Đạt khi:** có thể rollback bằng thay đổi JVM option và deploy lại, không cần thay code nghiệp vụ.
+**Pass when:** rollback can be performed by changing a JVM option and redeploying without touching business code.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Hiểu vai trò young và old generation.
-- [ ] Biết Shenandoah là concurrent low-pause collector và vẫn có pause.
-- [ ] Biết JEP 521 đưa Generational Shenandoah thành product feature trong JDK 25.
-- [ ] Phân biệt JEP 404 experimental của JDK 24 với trạng thái JDK 25.
-- [ ] Dùng đúng `-XX:+UseShenandoahGC`.
-- [ ] Dùng đúng `-XX:ShenandoahGCMode=generational`.
-- [ ] Không thêm `-XX:+UnlockExperimentalVMOptions` cho JDK 25.
-- [ ] Biết `satb` vẫn là mode mặc định nếu không chọn generational.
-- [ ] Xác minh collector/mode qua GC initialization log và `jcmd VM.flags`.
-- [ ] Biết không phải mọi JDK distribution đều đóng gói Shenandoah.
-- [ ] Giữ heuristic mặc định `adaptive` cho generational mode.
-- [ ] So sánh bằng workload, heap, CPU và tải giống nhau.
-- [ ] Đánh giá throughput, pause tail, CPU, heap và allocation stalls.
-- [ ] Có canary, GC logging, monitoring và rollback plan.
+- [ ] Understand the roles of young and old generations.
+- [ ] Know Shenandoah is a concurrent low-pause collector and still has pauses.
+- [ ] Know JEP 521 makes Generational Shenandoah a product feature in JDK 25.
+- [ ] Distinguish JDK 24's experimental JEP 404 from JDK 25 status.
+- [ ] Use `-XX:+UseShenandoahGC` properly.
+- [ ] Use `-XX:ShenandoahGCMode=generational` properly.
+- [ ] Do not add `-XX:+UnlockExperimentalVMOptions` for JDK 25.
+- [ ] Know `satb` remains the default mode unless generational is selected.
+- [ ] Verify collector/mode via GC initialization logs and `jcmd VM.flags`.
+- [ ] Know not every JDK distribution packages Shenandoah.
+- [ ] Keep the default `adaptive` heuristic for generational mode.
+- [ ] Compare using identical workloads, heap, CPU, and load.
+- [ ] Evaluate throughput, pause tail, CPU, heap, and allocation stalls.
+- [ ] Have canary, GC logging, monitoring, and rollback plan ready.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): đưa generational mode từ experimental thành product feature trong JDK 25.
-2. [JEP 404 — Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404): bối cảnh ban đầu của generational mode trong JDK 24.
-3. [OpenJDK — The java Command](https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md): mô tả `-XX:+UseShenandoahGC`, `-XX:ShenandoahGCMode`, mode `satb`/`generational` và heuristic được hỗ trợ.
-4. [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cú pháp launcher và unified logging options; kiểm tra hỗ trợ collector theo JDK distribution cụ thể.
-5. [OpenJDK — Shenandoah GC Wiki](https://wiki.openjdk.org/display/shenandoah/Main): kiến trúc, modes, heuristics và cách vận hành Shenandoah.
-6. [Inside Java — What's New in JDK 25](https://inside.java/2025/10/17/new-in-jdk-25-2-mins/): xác nhận JEP 521 là tính năng final trong JDK 25.
+1. [JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): promotes generational mode from experimental to product feature in JDK 25.
+2. [JEP 404 — Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404): early context of generational mode in JDK 24.
+3. [OpenJDK — The java Command](https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md): describes `-XX:+UseShenandoahGC`, `-XX:ShenandoahGCMode`, `satb`/`generational` modes, and supported heuristics.
+4. [Oracle Java SE 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): launcher syntax and unified logging options; check collector support per specific JDK distribution.
+5. [OpenJDK — Shenandoah GC Wiki](https://wiki.openjdk.org/display/shenandoah/Main): architecture, modes, heuristics, and operating Shenandoah.
+6. [Inside Java — What's New in JDK 25](https://inside.java/2025/10/17/new-in-jdk-25-2-mins/): confirms JEP 521 is a final feature in JDK 25.
 
-**Kết quả mong đợi:** người học có thể chọn đúng generational mode trên một JDK 25 có hỗ trợ Shenandoah, chứng minh mode thực sự được khởi tạo bằng flags và GC log, rồi đánh giá lợi ích bằng workload đại diện. Cần nhớ rằng JEP 521 final hóa tính năng nhưng không thay đổi mặc định: Shenandoah phải được chọn tường minh và mode `generational` cũng phải được yêu cầu tường minh.
+**Expected outcome:** learners can properly select generational mode on a JDK 25 build supporting Shenandoah, prove the mode actually initialized via flags and GC logs, and evaluate benefits using representative workloads. Remember that JEP 521 finalized the feature without changing defaults: Shenandoah must be explicitly selected, and `generational` mode must also be explicitly requested.

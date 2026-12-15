@@ -1,8 +1,8 @@
-# LocaleServiceProvider và bổ sung dữ liệu bản địa hóa trong Java 17+
+# LocaleServiceProvider and Adding Localization Data in Java 17+
 
-## 1. Locale SPI là gì?
+## 1. What Is Locale SPI?
 
-Java có nhiều API **nhạy theo locale** như định dạng số, tiền tệ, ngày giờ, tên ngôn ngữ, tên vùng, múi giờ và thứ tự so sánh chuỗi. Mặc định, JDK hiện đại dùng phần lớn dữ liệu bản địa hóa từ **Unicode CLDR**. Ví dụ:
+Java provides many **locale-sensitive** APIs, such as formatting numbers, currencies, dates and times, language names, region names, time zones, and string collation order. By default, modern JDKs draw most localization data from **Unicode CLDR**. For example:
 
 ```java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -10,24 +10,24 @@ NumberFormat numberFormat = NumberFormat.getNumberInstance(locale);
 String display = numberFormat.format(12345.67);
 ```
 
-Đây là **snippet** trong method có import `java.util.Locale` và `java.text.NumberFormat`; không cố định chuỗi output vì dữ liệu CLDR có thể thay đổi theo JDK version.
+This is a **snippet** inside a method that imports `java.util.Locale` and `java.text.NumberFormat`; the output string is not fixed because CLDR data can change across JDK versions.
 
-Nếu một sản phẩm cần **bổ sung locale chưa có dữ liệu phù hợp** hoặc dùng quy tắc định dạng riêng, Java cung cấp **Locale Service Provider Interface (Locale SPI)**. Các providers có thể tham gia vào đường chọn của những factory chuẩn, chẳng hạn `NumberFormat.getNumberInstance(locale)`. Code application không cần trực tiếp khởi tạo một class provider cụ thể.
+If a product needs to **add a locale that lacks suitable data** or apply custom formatting rules, Java provides the **Locale Service Provider Interface (Locale SPI)**. Providers can participate in the selection path of standard factories, such as `NumberFormat.getNumberInstance(locale)`. Application code does not need to instantiate a concrete provider class directly.
 
-**`java.util.spi.LocaleServiceProvider`** là lớp cơ sở abstract. Ứng dụng phải triển khai một **concrete service type**, ví dụ `java.text.spi.NumberFormatProvider` hoặc `java.util.spi.LocaleNameProvider`; không đăng ký abstract superclass làm một service chung.
+**`java.util.spi.LocaleServiceProvider`** is the abstract base class. An application must implement a **concrete service type**, such as `java.text.spi.NumberFormatProvider` or `java.util.spi.LocaleNameProvider`; do not register the abstract superclass as a generic service.
 
-Bài này hướng dẫn:
-- Phân biệt `Locale`, dữ liệu CLDR, `LocaleServiceProvider`, `ServiceLoader` và `ResourceBundle`.
-- Hiểu `getAvailableLocales`, `isSupportedLocale` và locale extensions.
-- Đăng ký provider bằng `META-INF/services` hoặc `provides` trong JPMS.
-- Ưu tiên provider thông qua `-Djava.locale.providers=SPI,CLDR`.
-- Chạy ví dụ Java 17+ có provider tùy chỉnh và stdout đã kiểm tra.
-- Tránh phụ thuộc `COMPAT/JRE`, vì dữ liệu đó đã bị loại từ JDK 23.
+This guide covers:
+- Distinguishing `Locale`, CLDR data, `LocaleServiceProvider`, `ServiceLoader`, and `ResourceBundle`.
+- Understanding `getAvailableLocales`, `isSupportedLocale`, and locale extensions.
+- Registering a provider using `META-INF/services` or `provides` in JPMS.
+- Prioritizing a provider via `-Djava.locale.providers=SPI,CLDR`.
+- Running a Java 17+ example with a custom provider and verified stdout.
+- Avoiding reliance on `COMPAT/JRE`, as that data was removed starting in JDK 23.
 
-## 2. Kiến trúc chọn dữ liệu bản địa hóa
+## 2. Localization Data Selection Architecture
 
 ```text
-Ứng dụng
+Application
    |
    +-- NumberFormat.getNumberInstance(Locale)
                        |
@@ -37,7 +37,7 @@ Bài này hướng dẫn:
                 /                 \
              SPI                  CLDR
               |                    |
-     NumberFormatProvider     Dữ liệu JDK
+     NumberFormatProvider      JDK data
               |                    |
               +---------+----------+
                         |
@@ -46,54 +46,54 @@ Bài này hướng dẫn:
                     format(...)
 ```
 
-| Thành phần | Có chức năng | Không có chức năng |
+| Component | What it does | What it does not do |
 | --- | --- | --- |
-| `Locale` | Định danh ngôn ngữ/script/region/variant/extensions. | Không chứa bản dịch hoặc formatter. |
-| CLDR | Dữ liệu bản địa hóa chuẩn của JDK. | Không giải quyết mọi quy tắc đặc thù của sản phẩm. |
-| `LocaleServiceProvider` | Hợp đồng nền cho providers locale-sensitive. | Không tự cung cấp mọi loại dịch vụ. |
-| `NumberFormatProvider` | Tạo number/integer/currency/percent formatters. | Không dịch tất cả message của ứng dụng. |
-| `ServiceLoader` | Tìm concrete providers đã đăng ký. | Không bảo đảm JDK factory sẽ ưu tiên SPI. |
-| `java.locale.providers` | Đặt thứ tự `SPI`, `CLDR` và các nguồn thích hợp. | Không tạo provider khi chưa có implementation. |
-| `ResourceBundle` | Tra cứu key/value theo locale. | Không tự tùy biến `NumberFormat`. |
+| `Locale` | Identifies language/script/region/variant/extensions. | Does not contain translations or formatters. |
+| CLDR | Standard localization data built into the JDK. | Does not handle every product-specific rule. |
+| `LocaleServiceProvider` | Base contract for locale-sensitive providers. | Does not provide all service types by itself. |
+| `NumberFormatProvider` | Creates number/integer/currency/percent formatters. | Does not translate all application messages. |
+| `ServiceLoader` | Discovers registered concrete providers. | Does not guarantee that a JDK factory will prioritize SPI. |
+| `java.locale.providers` | Sets the search order of `SPI`, `CLDR`, and applicable sources. | Does not create a provider when no implementation exists. |
+| `ResourceBundle` | Looks up key/value pairs by locale. | Does not customize `NumberFormat` on its own. |
 
-**Tìm thấy implementation ≠ chọn implementation.** Trong một dự án, `ServiceLoader` có thể thấy provider nhưng factory vẫn sử dụng CLDR do cấu hình `java.locale.providers` hoặc locale không được cung cấp.
+**Discovering an implementation ≠ selecting that implementation.** In a project, `ServiceLoader` may find the provider while the factory still uses CLDR due to the `java.locale.providers` configuration or because the locale is not provided.
 
-## 3. Các concrete Locale SPI được hỗ trợ
+## 3. Supported Concrete Locale SPIs
 
-Các subclass phổ biến của `LocaleServiceProvider`:
+Common subclasses of `LocaleServiceProvider`:
 
-| Service type | Package | Vai trò |
+| Service type | Package | Role |
 | --- | --- | --- |
-| `NumberFormatProvider` | `java.text.spi` | Số thường, số nguyên, tiền tệ, phần trăm, compact number. |
-| `DecimalFormatSymbolsProvider` | `java.text.spi` | Ký hiệu chữ số, nhóm số, dấu thập phân, currency symbols. |
-| `DateFormatProvider` | `java.text.spi` | Date/time formats theo locale. |
-| `DateFormatSymbolsProvider` | `java.text.spi` | Tên tháng/ngày/era và date symbols. |
-| `BreakIteratorProvider` | `java.text.spi` | Phân đoạn từ, câu, ký tự. |
-| `CollatorProvider` | `java.text.spi` | So sánh/sắp xếp chuỗi theo locale. |
-| `CalendarDataProvider` | `java.util.spi` | Ngày bắt đầu tuần, số ngày tối thiểu của tuần đầu. |
-| `CalendarNameProvider` | `java.util.spi` | Tên đơn vị lịch. |
-| `CurrencyNameProvider` | `java.util.spi` | Tên và ký hiệu tiền tệ theo ngôn ngữ. |
-| `LocaleNameProvider` | `java.util.spi` | Tên ngôn ngữ, quốc gia, script/variant. |
-| `TimeZoneNameProvider` | `java.util.spi` | Tên múi giờ bản địa hóa. |
+| `NumberFormatProvider` | `java.text.spi` | Standard numbers, integers, currencies, percentages, compact numbers. |
+| `DecimalFormatSymbolsProvider` | `java.text.spi` | Digit symbols, grouping separators, decimal separators, currency symbols. |
+| `DateFormatProvider` | `java.text.spi` | Date/time formats by locale. |
+| `DateFormatSymbolsProvider` | `java.text.spi` | Month/day/era names and date symbols. |
+| `BreakIteratorProvider` | `java.text.spi` | Word, sentence, and character boundary segmentation. |
+| `CollatorProvider` | `java.text.spi` | Locale-sensitive string comparison/sorting. |
+| `CalendarDataProvider` | `java.util.spi` | First day of week, minimal days in first week. |
+| `CalendarNameProvider` | `java.util.spi` | Calendar field names. |
+| `CurrencyNameProvider` | `java.util.spi` | Currency names and symbols by language. |
+| `LocaleNameProvider` | `java.util.spi` | Language, country, script/variant names. |
+| `TimeZoneNameProvider` | `java.util.spi` | Localized time-zone names. |
 
-Mỗi service có hợp đồng riêng. Nếu muốn `NumberFormat.getNumberInstance` dùng implementation của bạn thì cần tạo subclass **`NumberFormatProvider`** và đăng ký **`java.text.spi.NumberFormatProvider`**. File service của `LocaleNameProvider` không cung cấp number formatter và ngược lại.
+Each service has its own contract. If you want `NumberFormat.getNumberInstance` to use your implementation, you must create a **`NumberFormatProvider`** subclass and register **`java.text.spi.NumberFormatProvider`**. A service file for `LocaleNameProvider` does not provide a number formatter and vice versa.
 
-**Không lẫn với `java.util.spi.ResourceBundleProvider`:** đây là SPI phục vụ ResourceBundle trong JPMS, không phải concrete subclass của `LocaleServiceProvider`.
+**Do not confuse with `java.util.spi.ResourceBundleProvider`:** that is an SPI for `ResourceBundle` in JPMS, not a concrete subclass of `LocaleServiceProvider`.
 
-## 4. Hợp đồng getAvailableLocales và isSupportedLocale
+## 4. The getAvailableLocales and isSupportedLocale Contracts
 
-`LocaleServiceProvider` có hai API quan trọng:
+`LocaleServiceProvider` has two important APIs:
 
 ```java
 public abstract Locale[] getAvailableLocales();
 public boolean isSupportedLocale(Locale locale);
 ```
 
-Đây là **chữ ký minh họa**, không phải class standalone. Method `isSupportedLocale` có implementation mặc định.
+These are **illustrative signatures**, not a standalone class. The `isSupportedLocale` method has a default implementation.
 
 ### 4.1. getAvailableLocales
 
-Provider công bố **chỉ những locale mà nó thực sự phục vụ**. Ví dụ:
+A provider advertises **only the locales it actually serves**. For example:
 
 ```java
 private static final Locale CUSTOM =
@@ -105,13 +105,13 @@ public Locale[] getAvailableLocales() {
 }
 ```
 
-Đây là snippet trong subclass `NumberFormatProvider`. Việc trả array mới tránh caller sửa internal state. Theo hợp đồng API, danh sách không nên chứa nhiều locale chỉ khác Unicode extensions.
+This is a snippet inside a `NumberFormatProvider` subclass. Returning a new array prevents callers from mutating internal state. According to the API contract, the list should not contain multiple locales that differ only by Unicode extensions.
 
-`qaa-QZ` là **locale tổng hợp dùng để kiểm thử**, không phải một bộ quy tắc tài chính/văn hóa chuẩn của quốc gia thật. Chọn tag này giúp phân biệt custom output với dữ liệu CLDR có sẵn.
+`qaa-QZ` is a **synthetic locale used for testing**, not a real country's standard financial/cultural rule set. Choosing this tag helps distinguish custom output from built-in CLDR data.
 
 ### 4.2. isSupportedLocale
 
-Mặc định, `isSupportedLocale` so requested locale với `getAvailableLocales()` nhưng **bỏ qua extensions**. Với extension yêu cầu numbering system khác, provider có thể cần xét riêng:
+By default, `isSupportedLocale` compares the requested locale against `getAvailableLocales()` while **ignoring extensions**. For an extension requesting a different numbering system, the provider may need to inspect it explicitly:
 
 ```java
 @Override
@@ -125,61 +125,61 @@ public boolean isSupportedLocale(Locale locale) {
 }
 ```
 
-Đây là snippet **tùy chọn**, không nằm trong bản runnable phía dưới. Nó minh họa một policy chỉ nhận numbering system mặc định/Latin. Nếu provider tuyên bố hỗ trợ extension, formatter trả về phải phản ánh đúng extension đó; nếu không, nên từ chối bằng `isSupportedLocale`.
+This is an **optional** snippet and is not in the runnable version below. It illustrates a policy that accepts only the default/Latin numbering system. If a provider claims to support an extension, the returned formatter must accurately reflect that extension; otherwise, it should reject it via `isSupportedLocale`.
 
 ### 4.3. Fallback
 
-JDK có cơ chế thử locale candidates nếu requested locale không được phục vụ, tương tự một số nguyên tắc tra cứu của `ResourceBundle`. Với provider trả localized names như `LocaleNameProvider`, một request tên cụ thể có thể trả `null` để lookup thử tiếp. Với provider tạo đối tượng như `NumberFormatProvider`, phải tuân theo contract trả formatter và ngoại lệ phù hợp; không trả null tùy tiện.
+The JDK has a mechanism to try candidate locales if the requested locale is not served, similar to some lookup rules of `ResourceBundle`. For providers that return localized names such as `LocaleNameProvider`, a specific name request may return `null` so lookup can continue trying. For providers that create objects such as `NumberFormatProvider`, you must follow the contract by returning a formatter and throwing appropriate exceptions; do not return `null` arbitrarily.
 
-## 5. Đăng ký SPI trên classpath
+## 5. Registering an SPI on the Classpath
 
-Khi chạy classpath/unnamed module, có file text **UTF-8**:
+When running on the classpath/unnamed module, provide a **UTF-8** text file:
 
 ```text
 META-INF/services/java.text.spi.NumberFormatProvider
 ```
 
-Nội dung:
+Contents:
 
 ```text
 demo.spi.CustomNumberFormatProvider
 ```
 
-**Filename là tên service type**, content là fully qualified class implementation. Provider class phải load được, dependencies có mặt, constructor hợp lệ và resource file phải được đóng gói vào **runtime classpath root**.
+**The filename is the service type name**, and the content is the fully qualified implementation class name. The provider class must be loadable, its dependencies must be present, its constructor must be valid, and the resource file must be packaged at the **runtime classpath root**.
 
-Vị trí thường dùng trong Gradle/Maven: `src/main/resources/META-INF/services/java.text.spi.NumberFormatProvider`. Nếu đóng fat/shadow JAR có nhiều service files, cần **merge** thay vì ghi đè để không làm mất providers.
+The standard location in Gradle/Maven is `src/main/resources/META-INF/services/java.text.spi.NumberFormatProvider`. When building a fat/shadow JAR containing multiple service files, you must **merge** them instead of overwriting so that providers are not lost.
 
-**Chỉ đóng provider JAR vào classpath không đủ** để nó được factory ưu tiên. Với Java hiện đại, phải khai báo `SPI` trong provider ordering khi startup JVM.
+**Placing the provider JAR on the classpath alone is not enough** for factories to prioritize it. In modern Java, you must declare `SPI` in the provider ordering at JVM startup.
 
-## 6. java.locale.providers và thay đổi JDK 23+
+## 6. java.locale.providers and JDK 23+ Changes
 
-Khởi động JVM:
+Launching the JVM:
 
 ```bash
 java -Djava.locale.providers=SPI,CLDR -cp out demo.app.Main
 ```
 
-- `SPI`: tìm locale providers do application cài trước.
-- `CLDR`: dùng dữ liệu locale chuẩn của JDK nếu provider không đáp ứng.
-- `HOST`: provider phản ánh một số cài đặt OS, chỉ tồn tại khi JDK/OS hỗ trợ.
-- `COMPAT` và `JRE`: bộ dữ liệu legacy đã **bị loại từ JDK 23**. Trên JDK 25 không nên dựa vào hai giá trị này.
+- `SPI`: checks application-installed locale providers first.
+- `CLDR`: uses standard JDK locale data if no provider handles the request.
+- `HOST`: provider reflecting certain OS settings, available only when supported by the JDK/OS.
+- `COMPAT` and `JRE`: legacy data sets that were **removed starting in JDK 23**. On JDK 25, you should not rely on these two values.
 
-**Property cần được truyền ngay lúc khởi động.** Runtime đọc/cached cấu hình provider order trong quá trình khởi tạo. Gọi `System.setProperty("java.locale.providers", "...")` sau khi subsystem locale đã chạy có thể không thay đổi thứ tự.
+**The property must be passed at startup.** The runtime reads and caches the provider order configuration during initialization. Calling `System.setProperty("java.locale.providers", "...")` after the locale subsystem has already run may not change the order.
 
-CLDR có thể thay đổi giữa các JDK releases, nên nếu format/parse là contract dữ liệu, cần regression-test trên những JDK thực mà production chạy. Locale SPI không tự pin Unicode/CLDR data version.
+CLDR can change between JDK releases, so if formatting/parsing is part of a data contract, regression-test on the actual JDKs running in production. Locale SPI does not automatically pin the Unicode/CLDR data version.
 
-## 7. Ví dụ Java 17+ đầy đủ: custom NumberFormatProvider
+## 7. Complete Java 17+ Example: Custom NumberFormatProvider
 
-Demo sử dụng locale `qaa-QZ` với ký hiệu nhân tạo:
-- `_` dùng cho phân nhóm hàng nghìn.
-- `:` dùng làm dấu thập phân.
-- Dấu nhóm/thập phân của tiền tệ cũng lần lượt `_` và `:`.
-- Ký hiệu tiền tệ thử nghiệm `USD`.
-- Kiểu format cho number, integer, currency và percent.
+The demo uses locale `qaa-QZ` with artificial symbols:
+- `_` for the thousands grouping separator.
+- `:` for the decimal separator.
+- Monetary grouping/decimal separators are also `_` and `:`, respectively.
+- Test currency symbol `USD`.
+- Formatting styles for number, integer, currency, and percent.
 
-Đây là **định dạng thử nghiệm có thể nhận ra**, không phải khuyến nghị hiển thị tiền thật ở bất kỳ quốc gia nào.
+This is a **recognizable test format**, not a recommendation for displaying real currency in any country.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
 ```text
 locale-spi-demo/
@@ -195,7 +195,7 @@ locale-spi-demo/
         java.text.spi.NumberFormatProvider
 ```
 
-Không cần `module-info.java` cho ví dụ classpath này.
+No `module-info.java` is needed for this classpath example.
 
 ### 7.2. File src/demo/spi/CustomNumberFormatProvider.java
 
@@ -270,14 +270,14 @@ public final class CustomNumberFormatProvider
 }
 ```
 
-Giải thích:
-- `NumberFormatProvider` kế thừa `LocaleServiceProvider` và có bốn abstract methods nêu trên.
-- `getAvailableLocales` công bố một locale mà implementation phục vụ.
-- `DecimalFormatSymbols` điều chỉnh normal separators **và** monetary separators; monetary API hiện có ở Java 17+.
-- `\u00A4` trong Java pattern là ký tự placeholder tiền tệ, ở đây hiển thị `USD`.
-- Mỗi lần tạo formatter mới, tránh chia sẻ `DecimalFormat` mutable giữa threads.
-- `getIntegerInstance` đặt `setParseIntegerOnly(true)` và rounding `HALF_EVEN`.
-- Không gọi `NumberFormat.getNumberInstance(CUSTOM)` ngay trong chính provider, tránh recursion qua factory SPI.
+Explanation:
+- `NumberFormatProvider` extends `LocaleServiceProvider` and has the four abstract methods shown above.
+- `getAvailableLocales` advertises the single locale served by this implementation.
+- `DecimalFormatSymbols` configures normal separators **and** monetary separators; the monetary APIs are available in Java 17+.
+- `\u00A4` in a Java pattern is the currency placeholder character, which renders `USD` here.
+- A new formatter is created each time to avoid sharing a mutable `DecimalFormat` across threads.
+- `getIntegerInstance` sets `setParseIntegerOnly(true)` and `HALF_EVEN` rounding.
+- Do not call `NumberFormat.getNumberInstance(CUSTOM)` inside the provider itself, to avoid recursion through the SPI factory.
 
 ### 7.3. File resources/META-INF/services/java.text.spi.NumberFormatProvider
 
@@ -285,7 +285,7 @@ Giải thích:
 demo.spi.CustomNumberFormatProvider
 ```
 
-Đây là file UTF-8 với **một dòng** tên concrete provider, không phải Java source.
+This is a UTF-8 file with a **single line** containing the concrete provider name, not Java source code.
 
 ### 7.4. File src/demo/app/Main.java
 
@@ -333,11 +333,11 @@ public final class Main {
 }
 ```
 
-`Main` không import concrete `CustomNumberFormatProvider`; nó gọi JDK factory. `ServiceLoader` chỉ dùng để xác nhận registration, không phải thay cho factory.
+`Main` does not import the concrete `CustomNumberFormatProvider`; it calls the JDK factory. `ServiceLoader` is only used to verify registration, not as a replacement for the factory.
 
-### 7.5. Biên dịch và chạy trên Linux/macOS
+### 7.5. Compiling and Running on Linux/macOS
 
-Từ thư mục `locale-spi-demo`:
+From the `locale-spi-demo` directory:
 
 ```bash
 mkdir -p out/META-INF/services
@@ -346,9 +346,9 @@ cp resources/META-INF/services/java.text.spi.NumberFormatProvider out/META-INF/s
 java -Djava.locale.providers=SPI,CLDR -cp out demo.app.Main
 ```
 
-`javac -d out` chỉ tạo class files, không tự copy service resource. Do đó bước `cp` đảm bảo service descriptor nằm đúng classpath root.
+`javac -d out` only produces class files; it does not automatically copy the service resource. Therefore, the `cp` step ensures the service descriptor sits at the classpath root.
 
-### 7.6. Lệnh PowerShell
+### 7.6. PowerShell Commands
 
 ```powershell
 New-Item -ItemType Directory -Force out/META-INF/services | Out-Null
@@ -357,9 +357,9 @@ Copy-Item resources/META-INF/services/java.text.spi.NumberFormatProvider out/MET
 java '-Djava.locale.providers=SPI,CLDR' -cp out demo.app.Main
 ```
 
-Đây là cú pháp PowerShell. Với cmd.exe, sử dụng quy tắc tham số riêng của Command Prompt.
+This is PowerShell syntax. For `cmd.exe`, use Command Prompt's argument quoting rules.
 
-### 7.7. Stdout chính xác đã kiểm tra bằng JDK
+### 7.7. Exact Stdout Verified with JDK
 
 ```text
 spiDiscovered=true
@@ -371,44 +371,44 @@ currency=USD 12_345:67
 percent=25%
 ```
 
-Kết quả đã được kiểm tra bằng cách biên dịch Java, đặt đúng `META-INF/services` và khởi động với `SPI,CLDR`. Các dòng cho thấy:
-1. `spiDiscovered=true`: ServiceLoader nhìn thấy implementation.
-2. `locale=qaa-QZ`: JVM nhận tag thử nghiệm.
-3. `supported=true`: JDK công bố locale này ở `NumberFormat.getAvailableLocales()` khi SPI được tích hợp.
-4. `number=12_345:67`: dùng custom grouping/decimal separators.
-5. `integer=12_346`: format integer với HALF_EVEN rounding.
-6. `currency=USD 12_345:67`: monetary separators và symbol riêng của ví dụ.
-7. `percent=25%`: format tỷ lệ 0.25 thành phần trăm.
+The output was verified by compiling the Java code, placing `META-INF/services` in the proper location, and launching with `SPI,CLDR`. The lines show:
+1. `spiDiscovered=true`: `ServiceLoader` sees the implementation.
+2. `locale=qaa-QZ`: the JVM recognizes the test tag.
+3. `supported=true`: the JDK advertises this locale in `NumberFormat.getAvailableLocales()` when SPI is integrated.
+4. `number=12_345:67`: custom grouping/decimal separators are used.
+5. `integer=12_346`: integer formatting with `HALF_EVEN` rounding.
+6. `currency=USD 12_345:67`: monetary separators and symbol specific to the example.
+7. `percent=25%`: formats the ratio `0.25` as a percentage.
 
-Để nhận biết lỗi, hãy chạy lại **không có startup property `SPI,CLDR`**. `ServiceLoader` có thể vẫn tìm được provider nhưng factory có thể dùng CLDR, thể hiện ở output không còn ký hiệu riêng.
+To observe failure behavior, run again **without the `SPI,CLDR` startup property**. `ServiceLoader` may still find the provider, but the factory may use CLDR, shown by output no longer having the custom symbols.
 
-## 8. Vì sao provider được phát hiện mà không được chọn?
+## 8. Why Is a Provider Discovered but Not Selected?
 
-| Kiểm tra | Chứng minh | Không chứng minh |
+| Check | Proves | Does not prove |
 | --- | --- | --- |
-| `ServiceLoader.load(NumberFormatProvider.class)` tìm thấy class | Descriptor và class có thể load được. | JDK factory ưu tiên class đó. |
-| `getAvailableLocales` có `qaa-QZ` | Provider công bố locale. | Mọi locale-sensitive service đều được hỗ trợ. |
-| `-Djava.locale.providers=SPI,CLDR` | SPI được yêu cầu xét trước CLDR. | Provider class/JAR thực sự đã được đóng gói. |
-| `NumberFormat.getNumberInstance` cho `12_345:67` | Custom formatting được chọn. | Currency/compact/date/timezone đều đúng nếu chưa test. |
+| `ServiceLoader.load(NumberFormatProvider.class)` finds class | Descriptor and class are loadable. | JDK factory prioritizes that class. |
+| `getAvailableLocales` contains `qaa-QZ` | Provider advertises the locale. | Every locale-sensitive service is supported. |
+| `-Djava.locale.providers=SPI,CLDR` | SPI is requested to be checked before CLDR. | Provider class/JAR is actually packaged. |
+| `NumberFormat.getNumberInstance` returns `12_345:67` | Custom formatting is selected. | Currency/compact/date/timezone are correct if untested. |
 
-Cần kiểm tra **cả registration lẫn factory output**. Nếu một locale đã có trong CLDR (`en-US`, `vi-VN`), muốn custom override phải chọn thứ tự provider rõ ràng và regression-test. Không đặt SPI toàn cục nếu chỉ một màn hình cần pattern đặc biệt; trong trường hợp hẹp, một `DecimalFormat` cục bộ có thể đơn giản hơn.
+You must verify **both registration and factory output**. If a locale already exists in CLDR (`en-US`, `vi-VN`), overriding it requires choosing an explicit provider order and regression-testing. Do not install a global SPI if only a single screen needs a special pattern; in narrow cases, a local `DecimalFormat` can be simpler.
 
-## 9. NumberFormatProvider và compact number format
+## 9. NumberFormatProvider and Compact Number Format
 
-Bốn abstract methods của `NumberFormatProvider`: `getNumberInstance`, `getIntegerInstance`, `getCurrencyInstance`, `getPercentInstance`.
+The four abstract methods of `NumberFormatProvider` are `getNumberInstance`, `getIntegerInstance`, `getCurrencyInstance`, and `getPercentInstance`.
 
-JDK 12+ còn có:
+JDK 12+ also provides:
 
 ```java
 NumberFormat compact = NumberFormat.getCompactNumberInstance(
         Locale.US, NumberFormat.Style.SHORT);
 ```
 
-Provider tương ứng có `getCompactNumberInstance(Locale, NumberFormat.Style)`, nhưng **default implementation có thể ném `UnsupportedOperationException`**. Bản demo không gọi compact. Nếu sản phẩm thật cần compact, cần override method này và trả formatter rút gọn đúng nghĩa (SHORT/LONG), kiểm tra số lớn/nhỏ, số âm, rounding và locale data. Trả `DecimalFormat` thông thường rồi gọi là compact là không đủ.
+The corresponding provider has `getCompactNumberInstance(Locale, NumberFormat.Style)`, but **the default implementation can throw `UnsupportedOperationException`**. The demo does not call compact formatting. If a real product needs compact numbers, you must override this method and return a true compact formatter (`SHORT`/`LONG`), testing large/small numbers, negative numbers, rounding, and locale data. Returning a regular `DecimalFormat` and calling it compact is not sufficient.
 
-## 10. JPMS: provider trong named module
+## 10. JPMS: Provider in a Named Module
 
-Đối với module path, dùng `provides` trong `module-info.java`:
+For the module path, use `provides` in `module-info.java`:
 
 ```java
 module demo.locale.provider {
@@ -417,9 +417,9 @@ module demo.locale.provider {
 }
 ```
 
-Đây là **module descriptor snippet**, không phải project đầy đủ runnable. `java.base` được đọc ngầm định. Provider module phải được resolve/visible, đôi khi cần `--add-modules demo.locale.provider` theo cách launch.
+This is a **module descriptor snippet**, not a complete runnable project. `java.base` is read implicitly. The provider module must be resolved/visible, sometimes requiring `--add-modules demo.locale.provider` depending on how the application is launched.
 
-Nếu application module **trực tiếp gọi `ServiceLoader.load(NumberFormatProvider.class)`** như demo, application module cũng khai báo:
+If an application module **directly calls `ServiceLoader.load(NumberFormatProvider.class)`** like the demo, the application module also declares:
 
 ```java
 module demo.locale.app {
@@ -427,13 +427,13 @@ module demo.locale.app {
 }
 ```
 
-Để chạy thật, còn cần cấu trúc source module, module path, provider class và runtime configuration đầy đủ. JDK documentation nhấn mạnh locale-sensitive providers phải visible với **system class loader**. Không tin rằng nạp JAR bằng classloader plugin biệt lập bất kỳ sẽ tự động đổi factory của JVM.
+To run this for real, you still need a complete modular source layout, module path, provider class, and runtime configuration. JDK documentation emphasizes that locale-sensitive providers must be visible to the **system class loader**. Do not assume that loading a JAR in an arbitrary isolated plugin classloader will automatically change JVM factories.
 
-Trong named module, `provides` là cách công bố chuẩn; file `META-INF/services` chủ yếu dành cho classpath. Không trộn classpath/module path tùy tiện.
+In a named module, `provides` is the standard way to declare a service; `META-INF/services` files are primarily for the classpath. Do not mix classpath and module path arbitrarily.
 
-## 11. Gradle/Maven: cài provider lúc runtime
+## 11. Gradle/Maven: Installing a Provider at Runtime
 
-Trong Gradle Groovy DSL, nếu app không import concrete class:
+In Gradle Groovy DSL, if the app does not import the concrete class:
 
 ```groovy
 dependencies {
@@ -447,115 +447,115 @@ application {
 }
 ```
 
-Đây là **snippet**, giả định settings.gradle đã khai báo modules, plugins và toolchain phù hợp. Provider project cần đặt service descriptor tại `src/main/resources/META-INF/services/java.text.spi.NumberFormatProvider` để được đóng JAR.
+This is a **snippet**, assuming `settings.gradle` already declares the modules, plugins, and toolchain appropriately. The provider project must place its service descriptor at `src/main/resources/META-INF/services/java.text.spi.NumberFormatProvider` so it is packaged into the JAR.
 
-Với Maven cũng phải bảo đảm JAR nằm trên **runtime classpath**, service file có mặt và property được truyền ở launcher/container. Nếu build fat/shadow JAR, **merge các service files** khi đóng nhiều providers; ghi đè file có thể làm mất implementation.
+With Maven as well, ensure the JAR is on the **runtime classpath**, the service file is present, and the property is passed in the launcher/container. When building a fat/shadow JAR, **merge service files** when packaging multiple providers; overwriting files can drop implementations.
 
-**Không nhầm `annotationProcessor` trong Gradle với Locale SPI:** annotation processing chạy trong lúc compile, còn locale providers được JDK sử dụng **ở runtime**.
+**Do not confuse `annotationProcessor` in Gradle with Locale SPI:** annotation processing runs at compile time, whereas locale providers are used by the JDK **at runtime**.
 
-## 12. LocaleServiceProvider khác ResourceBundle
+## 12. LocaleServiceProvider vs. ResourceBundle
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 | --- | --- |
-| `LocaleServiceProvider` và subclasses | Thêm dịch vụ như `NumberFormat`, tên locale/múi giờ, Collator, DateFormat. |
-| `ResourceBundle` | Dịch thông điệp/tên nhãn của sản phẩm bằng key và locale. |
-| `ResourceBundle.Control` | Tùy biến nguồn/candidate locale/cache của ResourceBundle trên unnamed module. |
-| `java.util.spi.ResourceBundleProvider` | SPI cung cấp bundles trong kiến trúc JPMS. |
-| CLDR trong JDK | Dữ liệu locale chuẩn cho phần lớn APIs. |
+| `LocaleServiceProvider` and subclasses | Adds services such as `NumberFormat`, locale/time-zone names, `Collator`, `DateFormat`. |
+| `ResourceBundle` | Translates product messages/labels by key and locale. |
+| `ResourceBundle.Control` | Customizes ResourceBundle sources/candidate locales/cache on unnamed modules. |
+| `java.util.spi.ResourceBundleProvider` | SPI for providing bundles in JPMS architecture. |
+| CLDR in the JDK | Standard locale data for most APIs. |
 
-`NumberFormatProvider` **không tự tạo** `bundle.getString("welcome")`, và file `Messages_vi.properties` **không tự đổi** formatter tiền tệ của `NumberFormat`. Hãy dùng đúng API theo loại dữ liệu cần mở rộng.
+`NumberFormatProvider` **does not automatically produce** `bundle.getString("welcome")`, and a `Messages_vi.properties` file **does not automatically change** the currency formatter of `NumberFormat`. Use the right API for the type of data you need to extend.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách giải quyết |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `spiDiscovered=false` | Thiếu service file hoặc sai path/FQCN, JAR bị thiếu resource. | Kiểm tra `META-INF/services` trong classpath/JAR. |
-| `ServiceConfigurationError` | Provider không load được hoặc constructor/dependency lỗi. | Xem root cause, classpath, constructor. |
-| `spiDiscovered=true` nhưng factory không dùng SPI | Provider order thiếu `SPI` hoặc locale khác. | Truyền `-Djava.locale.providers=SPI,CLDR` khi JVM launch. |
-| `getAvailableLocales` không có tag | Implementation công bố sai hoặc runtime không xét provider. | Kiểm tra return array, descriptor và provider order. |
-| Currency separator khác number separator | API tiền tệ có monetary separators riêng. | Cấu hình `setMonetaryGroupingSeparator` và `setMonetaryDecimalSeparator`. |
-| `isSupportedLocale` trả false | Base locale/script/region/extensions khác. | Kiểm tra `Locale.toLanguageTag`, extension policy. |
-| Compact format lỗi | Provider chưa hỗ trợ compact method. | Override đúng nếu sản phẩm cần compact. |
-| `System.setProperty` không tác dụng | Provider order đã được cached. | Đặt system property ở JVM startup. |
-| `COMPAT` không tác dụng ở JDK25 | Dữ liệu legacy đã bị loại từ JDK 23. | Dùng CLDR/SPI. |
-| App chạy classpath nhưng lỗi module path | Thiếu `provides`, `uses` hoặc module chưa resolve. | Cấu hình module graph và service visibility. |
-| Fat JAR mất provider | Merge resource sai, service file bị ghi đè. | Merge `META-INF/services` có kiểm chứng. |
-| Format sai khi nhiều threads | Dùng chung formatter mutable. | Tạo formatter mới mỗi lần hoặc đồng bộ đúng. |
+| `spiDiscovered=false` | Missing service file or wrong path/FQCN; JAR missing resource. | Check `META-INF/services` in classpath/JAR. |
+| `ServiceConfigurationError` | Provider cannot be loaded or constructor/dependency error. | Check root cause, classpath, constructor. |
+| `spiDiscovered=true` but factory does not use SPI | Provider order missing `SPI` or different locale. | Pass `-Djava.locale.providers=SPI,CLDR` at JVM launch. |
+| `getAvailableLocales` missing tag | Implementation advertises wrong locales or runtime ignores provider. | Check returned array, descriptor, and provider order. |
+| Currency separator differs from number separator | Currency API has separate monetary separators. | Configure `setMonetaryGroupingSeparator` and `setMonetaryDecimalSeparator`. |
+| `isSupportedLocale` returns false | Base locale/script/region/extensions differ. | Check `Locale.toLanguageTag` and extension policy. |
+| Compact format fails | Provider does not support compact method. | Override properly if product needs compact formatting. |
+| `System.setProperty` has no effect | Provider order is already cached. | Set system property at JVM startup. |
+| `COMPAT` has no effect on JDK 25 | Legacy data was removed in JDK 23. | Use CLDR/SPI. |
+| App works on classpath but fails on module path | Missing `provides`, `uses`, or unresolved module. | Configure module graph and service visibility. |
+| Fat JAR loses provider | Incorrect resource merging; service file overwritten. | Merge `META-INF/services` with verification. |
+| Wrong format under multiple threads | Shared mutable formatter. | Create a new formatter each time or synchronize properly. |
 
-## 14. Bảo mật, hiệu năng và chất lượng
+## 14. Security, Performance, and Quality
 
-- **Provider là Java code thực thi:** chỉ cài từ nguồn tin cậy, review dependencies và quyền chạy.
-- **Đừng đổi global locale data nếu không cần:** một provider có thể ảnh hưởng nhiều modules/formatters của ứng dụng.
-- **`DecimalFormat` có mutable state**, không tự thread-safe. Demo trả formatter mới mỗi factory call.
-- **Tiền tệ cần dữ liệu đúng và kiểu số chính xác:** `BigDecimal` và `Currency` phù hợp hơn chuỗi đã format cho phép tính tiền.
-- **Tôn trọng extensions:** không tuyên bố locale support khi không đáp ứng numbering system hoặc script cần thiết.
-- **Không đưa thông tin nhạy cảm vào logs** khi debug formatter/provider.
-- **Locale text vẫn cần escaping theo output context** nếu dùng trong HTML, XML hoặc SQL; SPI không thay thế bảo vệ injection.
-- **Test JDK/CLDR phiên bản mục tiêu:** cùng API không bảo đảm mọi dữ liệu hiển thị giống nhau ở mọi release.
-- **Kiểm tra artifact:** compile thành công nhưng thiếu service resource có thể làm SPI vô dụng.
-- **Cân nhắc bảo toàn behavior:** khi đổi provider order trên dữ liệu đã lưu, regression-test parsing/formatting và các quy tắc nghiệp vụ.
+- **A provider is executable Java code:** install only from trusted sources, review dependencies and execution permissions.
+- **Do not alter global locale data unnecessarily:** a provider can affect multiple modules/formatters in the application.
+- **`DecimalFormat` has mutable state** and is not inherently thread-safe. The demo returns a new formatter per factory call.
+- **Currency requires accurate data and precise numeric types:** `BigDecimal` and `Currency` are better suited than formatted strings for monetary calculations.
+- **Respect extensions:** do not claim locale support when the requested numbering system or script cannot be fulfilled.
+- **Do not put sensitive information in logs** when debugging formatters/providers.
+- **Locale text still needs output-context escaping** when used in HTML, XML, or SQL; SPI does not replace injection protection.
+- **Test on target JDK/CLDR versions:** the same API does not guarantee identical display data across all releases.
+- **Verify the built artifact:** successful compilation without the service resource can render an SPI ineffective.
+- **Consider behavior preservation:** when changing provider order over persisted data, regression-test parsing/formatting and business rules.
 
-## 15. Bài tập và câu hỏi ôn tập
+## 15. Exercises and Review Questions
 
-**Bài tập 1.** Chạy demo với `SPI,CLDR` rồi chạy không có option. Kiểm tra `spiDiscovered` và định dạng số; giải thích sự khác nhau giữa discovery và factory selection.
+**Exercise 1.** Run the demo with `SPI,CLDR` and then without the option. Check `spiDiscovered` and the number formatting; explain the difference between discovery and factory selection.
 
-**Bài tập 2.** Override `isSupportedLocale` để hỗ trợ một Unicode numbering extension cụ thể; viết test cho trường hợp không hỗ trợ.
+**Exercise 2.** Override `isSupportedLocale` to support a specific Unicode numbering extension; write a test for an unsupported case.
 
-**Bài tập 3.** Đóng provider JAR bằng Gradle, bảo đảm file `META-INF/services` nằm trong JAR; chạy qua dependency runtimeOnly.
+**Exercise 3.** Package the provider JAR with Gradle, ensuring the `META-INF/services` file is inside the JAR; run it via a `runtimeOnly` dependency.
 
-**Bài tập 4.** Viết `LocaleNameProvider` cho một locale tổng hợp, so sánh cách trả localized names với formatter objects.
+**Exercise 4.** Write a `LocaleNameProvider` for a synthetic locale, comparing how localized names are returned versus formatter objects.
 
-**Bài tập 5.** Chuyển provider sang JPMS named module có `provides`, thêm `uses` nếu app gọi `ServiceLoader` trực tiếp và test trên module path.
+**Exercise 5.** Migrate the provider to a JPMS named module with `provides`, add `uses` if the app calls `ServiceLoader` directly, and test on the module path.
 
-**Câu 1:** `LocaleServiceProvider` và `NumberFormatProvider` khác nhau thế nào?
+**Question 1:** How do `LocaleServiceProvider` and `NumberFormatProvider` differ?
 
-**Đáp án:** Cái đầu là abstract superclass; cái sau là concrete service type cho number formats và có các methods bắt buộc.
+**Answer:** The former is the abstract superclass; the latter is the concrete service type for number formats and defines the required methods.
 
-**Câu 2:** Có nên đăng ký `java.util.spi.LocaleServiceProvider` trong service filename khi cần NumberFormat không?
+**Question 2:** Should you register `java.util.spi.LocaleServiceProvider` as the service filename when you need `NumberFormat`?
 
-**Đáp án:** Không. Phải dùng `java.text.spi.NumberFormatProvider` làm tên service và implementation phù hợp.
+**Answer:** No. You must use `java.text.spi.NumberFormatProvider` as the service name with an appropriate implementation.
 
-**Câu 3:** `getAvailableLocales` có thể liệt kê mọi locale dù chỉ hỗ trợ một không?
+**Question 3:** Can `getAvailableLocales` list every locale even if it only supports one?
 
-**Đáp án:** Không nên. Chỉ trả các locale provider có dữ liệu/behavior đúng.
+**Answer:** It should not. Only return locales for which the provider has accurate data and behavior.
 
-**Câu 4:** Vì sao `ServiceLoader` tìm thấy provider chưa chứng minh factory JDK dùng nó?
+**Question 4:** Why does `ServiceLoader` finding a provider not prove that a JDK factory uses it?
 
-**Đáp án:** JDK còn chọn provider theo cấu hình `java.locale.providers` và locale/service support.
+**Answer:** The JDK also selects providers based on `java.locale.providers` configuration and locale/service support.
 
-**Câu 5:** Vì sao không dùng `COMPAT/JRE` trên JDK25?
+**Question 5:** Why not use `COMPAT/JRE` on JDK 25?
 
-**Đáp án:** Legacy locale data đã bị loại từ JDK 23, nên phải dùng CLDR và/hoặc SPI hiện hành.
+**Answer:** Legacy locale data was removed starting in JDK 23, so current CLDR and/or SPI must be used.
 
-**Câu 6:** Locale SPI có dịch messages của `ResourceBundle` không?
+**Question 6:** Does Locale SPI translate `ResourceBundle` messages?
 
-**Đáp án:** Không. Đây là hai cơ chế khác nhau.
+**Answer:** No. They are two different mechanisms.
 
-**Câu 7:** `NumberFormatProvider` tự hỗ trợ compact number format không?
+**Question 7:** Does `NumberFormatProvider` support compact number formatting by default?
 
-**Đáp án:** Không mặc định. Compact method có contract riêng; default có thể ném `UnsupportedOperationException`.
+**Answer:** Not by default. The compact method has its own contract; the default implementation can throw `UnsupportedOperationException`.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-1. Chọn **đúng service type**, không đăng ký abstract superclass.
-2. `getAvailableLocales` chỉ liệt kê locale thực sự hỗ trợ.
-3. `isSupportedLocale` xử lý extensions nếu cần.
-4. Đăng ký `META-INF/services` cho classpath hoặc `provides` cho named module.
-5. Đặt `-Djava.locale.providers=SPI,CLDR` ở JVM launch khi muốn SPI trước CLDR.
-6. Không dựa vào `COMPAT/JRE` đã lỗi thời/bị loại.
-7. Kiểm tra cả `ServiceLoader` discovery và public factory output.
-8. Đóng gói service file trong runtime artifact, merge đúng ở fat JAR.
-9. Không chia sẻ `DecimalFormat` mutable thiếu đồng bộ.
-10. Regression-test trên JDK/CLDR version triển khai.
-11. Không nhầm Locale SPI với ResourceBundle/ResourceBundleProvider.
-12. Nếu chỉ cần format cục bộ, cân nhắc `DecimalFormat` trực tiếp thay global SPI.
+1. Choose the **right service type**; do not register the abstract superclass.
+2. `getAvailableLocales` lists only locales actually supported.
+3. `isSupportedLocale` handles extensions if needed.
+4. Register `META-INF/services` for the classpath or `provides` for a named module.
+5. Set `-Djava.locale.providers=SPI,CLDR` at JVM launch when prioritizing SPI before CLDR.
+6. Do not rely on deprecated/removed `COMPAT/JRE`.
+7. Verify both `ServiceLoader` discovery and public factory output.
+8. Package the service file in the runtime artifact and merge properly in fat JARs.
+9. Do not share mutable `DecimalFormat` instances without synchronization.
+10. Regression-test on the deployed JDK/CLDR version.
+11. Do not confuse Locale SPI with `ResourceBundle`/`ResourceBundleProvider`.
+12. If only local formatting is needed, consider using `DecimalFormat` directly instead of a global SPI.
 
-## 17. Nguồn tài liệu chính thức
+## 17. Official Documentation Sources
 
-- [Java SE 17 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): class cơ sở, locale support, classpath SPI registration.
+- [Java SE 17 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): base class, locale support, classpath SPI registration.
 - [Java SE 25 — LocaleServiceProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): provider order, CLDR/SPI/HOST, modules.
-- [Java SE 17 — NumberFormatProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/spi/NumberFormatProvider.html): các methods và compact formatting.
-- [Java SE 17 — NumberFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/NumberFormat.html): factory/parse/format và thread safety.
+- [Java SE 17 — NumberFormatProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/spi/NumberFormatProvider.html): methods and compact formatting.
+- [Java SE 17 — NumberFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/NumberFormat.html): factory/parse/format and thread safety.
 - [Java SE 17 — DecimalFormatSymbols](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/DecimalFormatSymbols.html): normal/monetary separators.
 - [Java SE 17 — ServiceLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): classpath/module service discovery.
-- [JDK 23 Release Notes — Legacy Locale Data Removal](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): COMPAT/JRE removed.
+- [JDK 23 Release Notes — Legacy Locale Data Removal](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): `COMPAT/JRE` removed.

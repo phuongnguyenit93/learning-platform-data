@@ -1,16 +1,16 @@
-# Khai báo phương thức, trường và kiểu thành viên trong tệp nguồn gọn
+# Declaring Methods, Fields, and Member Types in Compact Source Files
 
-**Compact source files** (tệp nguồn gọn) là một tính năng ngôn ngữ **chính thức của Java 25**, được hoàn thiện theo **JEP 512 – Compact Source Files and Instance Main Methods**. Nhờ đó, một chương trình nhỏ có thể khai báo **phương thức**, **trường dữ liệu** và **kiểu thành viên** ngay trong file `.java` mà không cần viết lớp bao ngoài bằng cú pháp `class Program { ... }`. Java vẫn biên dịch chương trình thành **một lớp ngầm định** (*implicitly declared class*): mã không trở thành script tách khỏi mô hình đối tượng của Java.
+**Compact source files** are an **official language feature of Java 25**, finalized by **JEP 512 – Compact Source Files and Instance Main Methods**. With it, a small program can declare **methods**, **data fields**, and **member types** directly inside a `.java` file without writing an enclosing class via `class Program { ... }`. Java still compiles the program into **an implicitly declared class**: the code does not become a script detached from Java's object model.
 
-Bài học thuộc chương **Tệp nguồn gọn** của lộ trình **Java 25**. Mục tiêu là biết khai báo đúng các thành viên của lớp ngầm định, phân biệt thành viên instance và `static`, hiểu phạm vi truy cập, dùng được record/enum/interface/lớp thành viên và nhận biết lúc nào nên chuyển sang lớp có tên. Nội dung ưu tiên kiến thức **còn áp dụng được trong Java hiện đại**, không xây dựng ví dụ trên các bản preview cũ hoặc cơ chế đã lỗi thời.
+This lesson belongs to the **Compact Source Files** chapter of the **Java 25** learning path. The goal is to properly declare members of the implicit class, distinguish instance and `static` members, understand access scope, use member records/enums/interfaces/classes, and recognize when to transition to a named class. Content prioritizes knowledge **that remains applicable in modern Java**, avoiding examples built on older previews or obsolete mechanisms.
 
-## 1. Bản chất: các khai báo ở cấp file là thành viên của lớp ngầm định
+## 1. Nature: file-level declarations are members of an implicit class
 
-Xét tệp `Greeting.java`:
+Consider `Greeting.java`:
 
 ```java
 // Greeting.java — Java 25
-String greeting = "Xin chào";
+String greeting = "Hello";
 
 String message(String name) {
     return greeting + ", " + name + "!";
@@ -21,27 +21,27 @@ void main() {
 }
 ```
 
-Chạy bằng **JDK 25**:
+Run with **JDK 25**:
 
 ```bash
 java --version
 java Greeting.java
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Xin chào, Mai!
+Hello, Mai!
 ```
 
-Ta không viết `class Greeting` nhưng về ngữ nghĩa, `greeting`, `message(...)` và `main()` vẫn là **thành viên của một lớp** do trình biên dịch ngầm khai báo. Ở đây, cả ba là thành viên **instance** vì không có `static`. Java launcher tạo một instance của lớp ngầm định rồi gọi `main()` trên instance đó.
+We do not write `class Greeting`, yet semantically `greeting`, `message(...)`, and `main()` are still **members of a class** implicitly declared by the compiler. Here, all three are **instance** members because there is no `static` modifier. The Java launcher creates an instance of the implicit class and invokes `main()` on that instance.
 
-Sơ đồ tư duy:
+Mental diagram:
 
 ```mermaid
 flowchart TD
     F["Greeting.java (compact source file)"]
-    F --> C["Lớp top-level ngầm định, final"]
+    F --> C["Implicit top-level class, final"]
     C --> A["field: greeting"]
     C --> B["method: message(String)"]
     C --> M["instance method: void main()"]
@@ -49,47 +49,47 @@ flowchart TD
     B --> A
 ```
 
-**Không nên hiểu sơ đồ là một phép biến đổi source-to-source bắt buộc.** Tên và cách biểu diễn lớp ngầm định do công cụ triển khai quyết định; người viết mã **không thể gọi tên lớp này trực tiếp trong mã nguồn**.
+**Do not interpret the diagram as a mandatory source-to-source transformation.** The name and representation of the implicit class are determined by the implementation tool; the programmer **cannot call this class's name directly in source code**.
 
-### Các thuộc tính quan trọng của lớp ngầm định
+### Key properties of the implicit class
 
-Theo Java Language Specification của Java 25, một lớp được khai báo ngầm qua compact source file:
+According to the Java 25 Java Language Specification, a class implicitly declared via a compact source file:
 
-| Đặc điểm | Hệ quả thực tế |
+| Property | Practical consequence |
 | --- | --- |
-| Là một lớp top-level, `final` | Không thể thiết kế lớp ngầm định làm base class để kế thừa |
-| Thuộc **unnamed package** và **unnamed module** | Không có package name để import dùng như API của ứng dụng khác |
-| Kế thừa `java.lang.Object`, không khai báo superinterface | Không dùng `extends`/`implements` cho lớp bao ngoài ngầm định |
-| Có constructor mặc định không tham số | Launcher có thể tạo instance cho instance `main` |
-| Không thể khai báo constructor tường minh | Không định nghĩa `Greeting(...) { ... }` như ở lớp có tên |
-| Phải có ít nhất một phương thức `main` phù hợp giao thức chạy chương trình | Tệp chỉ chứa field hoặc kiểu phụ trợ mà không có `main` là không hợp lệ |
-| Có thể khai báo fields, methods, member classes và member interfaces | Vẫn dùng mô hình thành viên quen thuộc của Java |
+| Is a `final` top-level class | Cannot use the implicit class as a base class for inheritance |
+| Belongs to the **unnamed package** and **unnamed module** | Has no package name to import as an API from another application |
+| Extends `java.lang.Object`, declares no superinterfaces | Cannot use `extends`/`implements` on the implicit enclosing class |
+| Has a no-argument default constructor | Launcher can create an instance for instance `main` |
+| Cannot declare an explicit constructor | Cannot define `Greeting(...) { ... }` as in a named class |
+| Must have at least one `main` method matching launch rules | A file containing only fields or helper types without `main` is invalid |
+| Can declare fields, methods, member classes, and member interfaces | Still uses Java's familiar member model |
 
-Điểm này phân biệt compact source file với **source file thông thường trong unnamed package**. Một file `class Hello { ... }` vẫn là khai báo lớp có tên, dù không có `package`; nó **không tự động trở thành compact source file**.
+This distinguishes a compact source file from an **ordinary source file in the unnamed package**. A `class Hello { ... }` file is still a named class declaration, even without `package`; it **does not automatically become a compact source file**.
 
-## 2. Cú pháp và những gì được phép đặt ở cấp file
+## 2. Syntax and what is allowed at file level
 
-Một compact source file có thể chứa các `import` ở đầu, sau đó là các **class member declarations**. Trong số đó phải có ít nhất một khai báo phương thức, và lớp ngầm định phải có `main` đủ điều kiện chạy.
+A compact source file can contain `import` statements at the top, followed by **class member declarations**. Among them there must be at least one method declaration, and the implicit class must have an eligible launchable `main`.
 
-| Khai báo bên ngoài dấu ngoặc lớp tường minh | Hợp lệ? | Ví dụ |
+| Declaration outside explicit class braces | Valid? | Example |
 | --- | --- | --- |
-| Phương thức instance | Có | `int doubleOf(int x) { return x * 2; }` |
-| Phương thức `static` | Có | `static int triple(int x) { return x * 3; }` |
-| Trường instance | Có | `private int total = 0;` |
-| Trường `static` | Có | `private static final int LIMIT = 10;` |
-| Lớp thành viên | Có | `class Counter { ... }` |
-| Interface thành viên | Có | `interface Formatter { ... }` |
-| Record/enum thành viên | Có | `record Item(String name) {}` |
-| Import trước các khai báo | Có | `import java.time.LocalDate;` |
-| `package com.example;` | **Không** | Lớp ngầm định thuộc unnamed package |
-| Constructor của lớp ngầm định | **Không** | `Greeting() { ... }` |
-| Initializer block độc lập | **Không** | `{ total++; }` hoặc `static { ... }` |
+| Instance method | Yes | `int doubleOf(int x) { return x * 2; }` |
+| `static` method | Yes | `static int triple(int x) { return x * 3; }` |
+| Instance field | Yes | `private int total = 0;` |
+| `static` field | Yes | `private static final int LIMIT = 10;` |
+| Member class | Yes | `class Counter { ... }` |
+| Member interface | Yes | `interface Formatter { ... }` |
+| Member record/enum | Yes | `record Item(String name) {}` |
+| Imports before declarations | Yes | `import java.time.LocalDate;` |
+| `package com.example;` | **No** | The implicit class belongs to the unnamed package |
+| Constructor of the implicit class | **No** | `Greeting() { ... }` |
+| Standalone initializer block | **No** | `{ total++; }` or `static { ... }` |
 
-**Phân biệt initializer block với field initializer:** viết `int total = 5;` là hợp lệ; viết một block `{ total = 5; }` ở cấp file để làm initializer của lớp ngầm định thì không. Các lớp thành viên **có tên** ở bên trong file vẫn áp dụng những quy tắc constructor và initializer thông thường của chính chúng.
+**Distinguish initializer blocks from field initializers:** writing `int total = 5;` is valid; writing a block `{ total = 5; }` at file level as an initializer for the implicit class is not. **Named** member classes inside the file still follow their own ordinary constructor and initializer rules.
 
-### Thứ tự khai báo
+### Declaration order
 
-Fields, methods và member types có thể đặt ở các vị trí khác nhau trong phần khai báo thành viên (sau `import`). Ví dụ vẫn hợp lệ:
+Fields, methods, and member types can be placed in various positions within the member declaration section (after `import`). The following example is still valid:
 
 ```java
 // OrderIndependent.java
@@ -100,15 +100,15 @@ void main() {
 record Customer(String name) {}
 
 String buildMessage() {
-    return "Khách hàng: " + new Customer("Lan").name();
+    return "Customer: " + new Customer("Lan").name();
 }
 ```
 
-Tuy nhiên, **thứ tự khởi tạo field** và quy tắc *illegal forward reference* vẫn giống class Java thông thường. Việc được đặt phương thức trước trường **không** có nghĩa mọi biểu thức khởi tạo đều được tham chiếu tự do tới các trường khai báo sau.
+However, **field initialization order** and *illegal forward reference* rules remain the same as in ordinary Java classes. Being able to place a method before a field **does not** mean arbitrary initializer expressions can freely reference fields declared later.
 
-## 3. Khai báo nhiều phương thức và tổ chức logic nhỏ
+## 3. Declaring multiple methods and organizing small logic
 
-Một compact source file không giới hạn ở `void main()`. Có thể chia xử lý thành các phương thức giúp dễ kiểm thử, đọc và tái sử dụng nội bộ.
+A compact source file is not limited to `void main()`. Processing can be split into methods to make it easier to test, read, and reuse internally.
 
 ```java
 // PriceTool.java
@@ -116,14 +116,14 @@ import java.math.BigDecimal;
 
 BigDecimal subtotal(BigDecimal price, int quantity) {
     if (quantity < 0) {
-        throw new IllegalArgumentException("Số lượng phải không âm");
+        throw new IllegalArgumentException("Quantity must be non-negative");
     }
     return price.multiply(BigDecimal.valueOf(quantity));
 }
 
 BigDecimal applyDiscount(BigDecimal amount, int percent) {
     if (percent < 0 || percent > 100) {
-        throw new IllegalArgumentException("Phần trăm không hợp lệ");
+        throw new IllegalArgumentException("Invalid percentage");
     }
     return amount.multiply(
         BigDecimal.valueOf(100 - percent)
@@ -131,7 +131,7 @@ BigDecimal applyDiscount(BigDecimal amount, int percent) {
 }
 
 void printResult(BigDecimal amount) {
-    IO.println("Thành tiền: " + amount.toPlainString());
+    IO.println("Total amount: " + amount.toPlainString());
 }
 
 void main() {
@@ -140,37 +140,37 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java PriceTool.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Thành tiền: 225000.00
+Total amount: 225000.00
 ```
 
-Những phương thức `subtotal`, `applyDiscount`, `printResult` là **instance methods** có thể gọi trực tiếp từ instance `main()`. Không cần thêm `static` hàng loạt chỉ để “gọi được từ main”.
+The methods `subtotal`, `applyDiscount`, and `printResult` are **instance methods** that can be called directly from instance `main()`. There is no need to add `static` everywhere just to "be callable from main."
 
-Lưu ý về tổ chức mã:
+Code organization notes:
 
-- Nếu nghiệp vụ dùng `BigDecimal`, ưu tiên constructor từ **chuỗi** hoặc API được thiết kế rõ về độ chính xác; tránh chuyển từ `double` bất cẩn khi tính tiền.
-- Việc tách helper methods trong cùng file giúp một chương trình nhỏ dễ đọc hơn, nhưng **không tự tạo API tái sử dụng** giữa các package.
-- Khi logic cần nhiều nhóm trách nhiệm, test framework, quản lý dependency hoặc versioning API, chuyển sang các lớp/record có tên trong cấu trúc dự án bình thường.
+- If business logic uses `BigDecimal`, prefer constructing from a **string** or APIs designed clearly for precision; avoid careless conversion from `double` when calculating money.
+- Splitting helper methods within the same file makes a small program easier to read, but **does not automatically create a reusable API** across packages.
+- When logic requires multiple responsibility groups, a test framework, dependency management, or API versioning, transition to named classes/records in a standard project structure.
 
-### Phương thức nhận tham số dòng lệnh
+### Methods receiving command-line arguments
 
-Trong Java 25, instance `main` có thể nhận `String[]`:
+In Java 25, instance `main` can accept `String[]`:
 
 ```java
 // Echo.java
-String prefix = "Đối số";
+String prefix = "Argument";
 
 void main(String[] args) {
     if (args.length == 0) {
-        IO.println("Hãy truyền ít nhất một đối số.");
+        IO.println("Please pass at least one argument.");
         return;
     }
     for (int i = 0; i < args.length; i++) {
@@ -183,18 +183,18 @@ void main(String[] args) {
 java Echo.java alpha beta
 ```
 
-**Không bắt buộc** khai báo `public static void main(String[] args)` cho chương trình chạy bằng Java 25. `void main()` và `void main(String[] args)` là hai dạng thường dùng; các dạng `static` vẫn hợp lệ. Một phương thức `private void main()` **không đủ điều kiện** làm điểm vào của chương trình.
+Declaring `public static void main(String[] args)` is **not required** for programs run with Java 25. `void main()` and `void main(String[] args)` are two common forms; `static` forms remain valid. A `private void main()` method is **not eligible** as a program entry point.
 
-Nếu có cả `main(String[])` và `main()` đều đủ điều kiện, launcher ưu tiên dạng **có tham số `String[]`**. Không nên cố ý định nghĩa nhiều `main` trong bài nhỏ nếu điều đó làm người đọc không rõ đường chạy thực sự.
+If both `main(String[])` and `main()` are eligible, the launcher prioritizes the form **with the `String[]` parameter**. Avoid intentionally defining multiple `main` methods in a small lesson if doing so makes the actual execution path unclear to readers.
 
-## 4. Trường instance và `static`: tránh nhầm trạng thái
+## 4. Instance and `static` fields: avoiding state confusion
 
-Một trường khai báo ở cấp file cũng là trường của lớp ngầm định. Không thêm `static` thì đó là **instance field**:
+A field declared at file level is also a field of the implicit class. Without `static`, it is an **instance field**:
 
 ```java
 // CounterDemo.java
 private int count = 0;
-private final String label = "Đã xử lý";
+private final String label = "Processed";
 
 void increment() {
     count++;
@@ -211,15 +211,15 @@ void main() {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Đã xử lý: 2
+Processed: 2
 ```
 
-Khi launcher tạo instance, các field được khởi tạo theo quy tắc thông thường trước khi instance `main()` chạy. Chúng **không phải biến toàn cục** và không tự lưu giá trị giữa hai lần chạy process khác nhau.
+When the launcher creates the instance, fields are initialized according to normal Java rules before instance `main()` executes. They **are not global variables** and do not persist values across separate process runs.
 
-### Trường hằng số và helper `static`
+### Constant fields and `static` helpers
 
 ```java
 // Scale.java
@@ -239,42 +239,42 @@ void main() {
 }
 ```
 
-Ở đây, `scale` là static method nên **không được truy cập trực tiếp** `base` (instance field) nếu không có một object. Ngược lại, instance method `result()` được phép gọi static method.
+Here, `scale` is a static method so it **cannot directly access** `base` (an instance field) without an object. Conversely, the instance method `result()` is allowed to call the static method.
 
-Ví dụ **sai**:
+**Invalid** example:
 
 ```java
-// InvalidStaticAccess.java — cố ý sai để học, không chạy trực tiếp.
+// InvalidStaticAccess.java — intentionally invalid for learning, do not run directly.
 int number = 5;
 
 static void main() {
-    IO.println(number); // LỖI: static context không được tham chiếu instance field.
+    IO.println(number); // ERROR: static context cannot reference an instance field.
 }
 ```
 
-**Cách sửa** là đổi thành `void main()` hoặc thiết kế lại `number` thật sự là static state nếu cần. Không cố tạo `new InvalidStaticAccess()` trong compact source file: **tên của lớp ngầm định không thể được tham chiếu bằng source code**, ngay cả khi công cụ biên dịch sử dụng tên file trong bytecode.
+**The fix** is to change it to `void main()` or redesign `number` to genuinely be static state if needed. Do not try to write `new InvalidStaticAccess()` in a compact source file: **the implicit class's name cannot be referenced in source code**, even when the compilation tool uses the filename in bytecode.
 
-### Trạng thái mutable có thật sự cần?
+### Is mutable state really needed?
 
-Với chương trình CLI xử lý danh sách, biến cục bộ trong `main` thường an toàn và dễ hiểu hơn trường mutable. Dùng field khi nhiều method thực sự cần chia sẻ **trạng thái của cùng một instance**. Đừng dùng `static` như một nơi cất dữ liệu tùy ý nếu điều đó gây khó kiểm thử hoặc tạo race khi về sau ứng dụng chạy đa luồng.
+For a CLI program processing lists, local variables inside `main` are usually safer and easier to understand than mutable fields. Use fields when multiple methods genuinely need to share **state of the same instance**. Do not use `static` as an arbitrary data store if doing so hurts testability or introduces race conditions later when the application runs concurrently.
 
-## 5. Khai báo kiểu thành viên: lớp, record, enum và interface
+## 5. Declaring member types: classes, records, enums, and interfaces
 
-Một tính năng dễ bị bỏ sót của compact source files là ngoài field và method, ta còn có thể khai báo **member types**. Chúng là **kiểu lồng trong lớp ngầm định**, không phải các kiểu top-level độc lập chỉ vì nhìn thấy ở cấp file.
+An easily overlooked feature of compact source files is that in addition to fields and methods, you can declare **member types**. They are **types nested inside the implicit class**, not independent top-level types just because they appear at the file level.
 
-Ví dụ sau khai báo:
+The following example declares:
 
-- `record Product`: dữ liệu bất biến của một mặt hàng.
-- `enum StockStatus`: trạng thái tồn kho hữu hạn.
-- `interface StockPolicy`: hợp đồng phân loại.
-- `class ThresholdPolicy`: implementation của interface.
+- `record Product`: immutable data of an item.
+- `enum StockStatus`: finite inventory states.
+- `interface StockPolicy`: classification contract.
+- `class ThresholdPolicy`: implementation of the interface.
 
 ```java
 // StockReport.java
 record Product(String sku, int stock) {
     Product {
         if (sku == null || sku.isBlank() || stock < 0) {
-            throw new IllegalArgumentException("Dữ liệu hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid product data");
         }
     }
 }
@@ -314,7 +314,7 @@ void main() {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 A01 => OUT_OF_STOCK
@@ -322,17 +322,17 @@ B02 => LOW
 C03 => AVAILABLE
 ```
 
-**Vì sao các kiểu này hợp lệ?** Chúng là các khai báo *member class* hoặc *member interface* trong lớp bao ngầm định. Record và enum là những dạng class của Java, dùng được làm kiểu thành viên. Quy tắc `static`/instance của nested types **vẫn giống class Java thông thường**:
+**Why are these types valid?** They are *member class* or *member interface* declarations inside the enclosing implicit class. Records and enums are specialized kinds of Java classes and can be used as member types. The `static`/instance rules of nested types **remain identical to those in ordinary Java classes**:
 
-| Loại | Đặc điểm khi khai báo làm thành viên |
+| Kind | Behavior when declared as a member |
 | --- | --- |
-| `record Product(...)` | Record thành viên **ngầm `static`**, không giữ reference tới instance lớp bao |
-| `enum StockStatus` | Enum thành viên **ngầm `static`** |
-| `interface StockPolicy` | Member interface **ngầm `static`** |
-| `class ThresholdPolicy` | Member class thông thường, mặc định là **inner class** nếu không ghi `static` |
-| `static class Calculator` | Static nested class, không cần instance lớp bao |
+| `record Product(...)` | Member record is **implicitly `static`**, holds no reference to enclosing instance |
+| `enum StockStatus` | Member enum is **implicitly `static`** |
+| `interface StockPolicy` | Member interface is **implicitly `static`** |
+| `class ThresholdPolicy` | Ordinary member class, defaults to an **inner class** unless marked `static` |
+| `static class Calculator` | Static nested class, needs no enclosing class instance |
 
-Trong ví dụ, `new ThresholdPolicy()` hợp lệ bên trong instance `main()` vì có instance bao hiện hành. Một member class có thể đọc trường instance của lớp ngầm định nếu thiết kế yêu cầu:
+In the example, `new ThresholdPolicy()` is valid inside instance `main()` because a current enclosing instance exists. A member class can read instance fields of the implicit class if the design requires it:
 
 ```java
 // InnerClassDemo.java
@@ -347,17 +347,17 @@ class Messenger {
 
 void main() {
     var messenger = new Messenger();
-    messenger.send("Lần 1");
-    messenger.send("Lần 2");
-    IO.println("Số thông điệp: " + messagesSent);
+    messenger.send("First");
+    messenger.send("Second");
+    IO.println("Message count: " + messagesSent);
 }
 ```
 
-Nếu không cần truy cập state của lớp bao, có thể dùng `static class` hoặc record; thiết kế như vậy giảm coupling không cần thiết. **Tránh cố truy cập kiểu lồng bằng tên lớp ngầm định** (ví dụ `StockReport.Product` trong mã nguồn khác): lớp ngầm định không dùng làm namespace/API công khai được như một class có tên.
+If access to the enclosing class's state is not needed, a `static class` or record can be used; this reduces unnecessary coupling. **Avoid trying to access nested types via the implicit class's name** (such as `StockReport.Product` in other source code): the implicit class cannot serve as a public namespace/API like a named class.
 
-### Khai báo `private` cho kiểu thành viên có được không?
+### Can member types be declared `private`?
 
-Có. Kiểu thành viên được áp dụng các modifier theo quy tắc nested types Java thông thường. Ví dụ sau hợp lệ trong compact source file:
+Yes. Member types accept modifiers according to standard Java nested-type rules. The following example is valid in a compact source file:
 
 ```java
 // InternalType.java
@@ -372,20 +372,20 @@ void main() {
 }
 ```
 
-Tuy nhiên, dù một kiểu thành viên có modifier `public`, lớp bao ngầm định **không có tên tham chiếu được trong source code**. Vì vậy **không dùng compact source file để xuất bản API thư viện**. Khi các kiểu cần được import, tái sử dụng hoặc version độc lập, chuyển chúng sang lớp/record/interface top-level có tên và package phù hợp.
+However, even if a member type has the `public` modifier, the enclosing implicit class **has no name referenceable in source code**. Therefore **do not use compact source files to publish library APIs**. When types need to be imported, reused, or versioned independently, move them into top-level named classes/records/interfaces in an appropriate package.
 
-## 6. Phạm vi truy cập và giới hạn của lớp ngầm định
+## 6. Access scope and limitations of the implicit class
 
-Một số quy tắc vẫn là quy tắc Java bình thường:
+Several rules remain ordinary Java rules:
 
-1. **Fields và methods** mặc định mang quyền truy cập package-private nếu không có modifier; có thể đặt `private`, `protected`, `public` theo quy tắc thành viên.
-2. **Methods** mặc định là instance methods, trừ khi khai báo `static`.
-3. **Fields** mặc định là instance fields; có thể khai báo `static final` cho hằng số.
-4. **Member types** tuân thủ quy tắc nested types: inner class khác với static nested class, record, enum hoặc interface.
-5. **`this`** có thể dùng trong instance method để chỉ instance của lớp ngầm định, nhưng **không thể viết tên lớp ngầm định** trong source.
-6. **Import** phải được đặt trước các khai báo thành viên; không có cú pháp package declaration cho compact compilation unit.
+1. **Fields and methods** default to package-private access if no modifier is given; `private`, `protected`, and `public` may be used per member rules.
+2. **Methods** default to instance methods unless declared `static`.
+3. **Fields** default to instance fields; `static final` can be declared for constants.
+4. **Member types** follow nested-type rules: inner classes differ from static nested classes, records, enums, or interfaces.
+5. **`this`** can be used inside instance methods to refer to the implicit class's instance, but **the implicit class's name cannot be written** in source code.
+6. **Imports** must appear before member declarations; there is no package declaration syntax for compact compilation units.
 
-Ví dụ dùng `this` và method reference:
+Example using `this` and a method reference:
 
 ```java
 // Printer.java
@@ -401,21 +401,21 @@ void main() {
 }
 ```
 
-Đây là **method reference tới một instance method**, hoàn toàn hợp lệ. Ngược lại, `Printer::decorate` không phải cách hợp lệ để nói đến phương thức của lớp ngầm định trong source code.
+This is a **method reference to an instance method**, completely valid. Conversely, `Printer::decorate` is not a valid way to refer to the implicit class's method in source code.
 
-### Không khai báo constructor hoặc initializer block của lớp bao
+### Do not declare constructors or initializer blocks on the enclosing class
 
-Ví dụ **cố ý sai**:
+**Intentionally invalid** example:
 
 ```java
-// InvalidInitialization.java — không hợp lệ.
+// InvalidInitialization.java — invalid.
 int count;
 
-{                       // LỖI: instance initializer của lớp ngầm định.
+{                       // ERROR: instance initializer of the implicit class.
     count = 10;
 }
 
-static {                // LỖI: static initializer của lớp ngầm định.
+static {                // ERROR: static initializer of the implicit class.
     IO.println("Start");
 }
 
@@ -424,7 +424,7 @@ void main() {
 }
 ```
 
-Sửa thành **field initializer** hoặc phương thức khởi tạo rõ nghĩa:
+Fix using a **field initializer** or a clearly named initialization method:
 
 ```java
 // ValidInitialization.java
@@ -439,11 +439,11 @@ void main() {
 }
 ```
 
-Nếu cần constructor tùy biến, quản lý nhiều kiểu object hoặc injection, đây là tín hiệu nên **dùng class có tên** thay vì kéo compact source file tới giới hạn khó hiểu.
+If custom constructors, managing multiple object types, or dependency injection are required, that is a signal to **use a named class** rather than pushing a compact source file to awkward limits.
 
-## 7. Tự động import từ `java.base` và import tường minh
+## 7. Automatic imports from `java.base` and explicit imports
 
-Trong compact source file, trình biên dịch tự động import-on-demand **các kiểu top-level public được export từ những package của module `java.base`**. Có thể dùng `List`, `Map`, `Stream`, `LocalDate`, `BigDecimal`... mà không phải khai báo import tương ứng, tương tự ý tưởng của `import module java.base;`.
+In a compact source file, the compiler automatically imports on demand **public top-level types exported from packages of the `java.base` module**. You can use `List`, `Map`, `Stream`, `LocalDate`, `BigDecimal`, etc., without declaring corresponding imports, matching the idea of `import module java.base;`.
 
 ```java
 // DailySummary.java
@@ -456,34 +456,34 @@ void main() {
                   .stream()
                   .mapToInt(Integer::intValue)
                   .sum();
-    IO.println(data.day() + " — tổng = " + sum);
+    IO.println(data.day() + " — sum = " + sum);
 }
 ```
 
-**Tự import `java.base` không có nghĩa tự import toàn bộ Java SE.** Chẳng hạn, `javax.swing.JFrame` thuộc `java.desktop` chứ không thuộc `java.base`; cần import đúng module/package và cấu hình dependency phù hợp. Các thư viện bên ngoài Java SE vẫn phải có trên classpath/module-path.
+**Auto-importing `java.base` does not mean auto-importing all of Java SE.** For example, `javax.swing.JFrame` belongs to `java.desktop`, not `java.base`; you must import the appropriate module/package and configure dependencies properly. Libraries outside Java SE must still be on the classpath/module-path.
 
-Ngoài ra, **các static methods của `java.lang.IO` không được auto-static-import**. Viết `IO.println("...")` là đúng; viết `println("...")` chỉ hợp lệ khi đã có `import static java.lang.IO.println;` hoặc định nghĩa một method tên `println` thích hợp.
+Additionally, **the static methods of `java.lang.IO` are not auto-static-imported**. Writing `IO.println("...")` is valid; writing `println("...")` is only valid when `import static java.lang.IO.println;` is present or an appropriate `println` method is defined.
 
-Nếu tự thêm nhiều module import hoặc các import-on-demand có **hai kiểu trùng simple name**, trình biên dịch có thể báo lỗi ambiguous type. Khi đó sử dụng explicit single-type import hoặc tên đầy đủ để làm rõ. Sự tiện lợi của compact source files **không loại bỏ** các quy tắc resolution và accessibility của Java.
+If you manually add multiple module imports or on-demand imports that contain **two types with the same simple name**, the compiler may report an ambiguous type error. In that case, use an explicit single-type import or a fully qualified name to disambiguate. The convenience of compact source files **does not eliminate** Java's resolution and accessibility rules.
 
-## 8. Một ví dụ thực hành gộp: báo cáo tồn kho một file
+## 8. A combined practical example: single-file inventory report
 
-Tạo `InventoryCli.java` với các thành phần:
+Create `InventoryCli.java` with these components:
 
-- **Field instance** `private final List<Item> items` giữ dữ liệu của lần chạy.
-- **Member record** `Item` để mô hình hóa thông tin.
-- **Member enum** `Risk` để phân loại số lượng.
-- **Instance methods** `add`, `risk`, `printReport` để tách nghiệp vụ.
-- **Instance `main(String[] args)`** lấy dữ liệu dòng lệnh hoặc sử dụng dữ liệu ví dụ.
+- **Instance field** `private final List<Item> items` holding run data.
+- **Member record** `Item` modeling item details.
+- **Member enum** `Risk` classifying stock levels.
+- **Instance methods** `add`, `risk`, `printReport` separating business logic.
+- **Instance `main(String[] args)`** reading command-line data or using sample data.
 
 ```java
-// InventoryCli.java — Java 25, không cần --enable-preview
+// InventoryCli.java — Java 25, no --enable-preview required
 private final List<Item> items = new ArrayList<>();
 
 private record Item(String name, int stock) {
     Item {
         if (name == null || name.isBlank() || stock < 0) {
-            throw new IllegalArgumentException("Item không hợp lệ");
+            throw new IllegalArgumentException("Invalid item");
         }
     }
 }
@@ -500,31 +500,31 @@ private void add(String name, int stock) {
 }
 
 private void printReport() {
-    IO.println("=== BÁO CÁO TỒN KHO ===");
+    IO.println("=== INVENTORY REPORT ===");
     for (Item item : items) {
         IO.println(item.name() + ": " + item.stock()
             + " (" + risk(item) + ")");
     }
     int total = items.stream().mapToInt(Item::stock).sum();
-    IO.println("Tổng tồn kho: " + total);
+    IO.println("Total stock: " + total);
 }
 
 void main(String[] args) {
     if (args.length == 0) {
-        add("Bút", 10);
-        add("Vở", 4);
-        add("Thước", 0);
+        add("Pen", 10);
+        add("Notebook", 4);
+        add("Ruler", 0);
     } else {
         for (String arg : args) {
             String[] parts = arg.split(":", 2);
             if (parts.length != 2) {
-                IO.println("Cú pháp: ten:so-luong");
+                IO.println("Syntax: name:quantity");
                 return;
             }
             try {
                 add(parts[0], Integer.parseInt(parts[1]));
             } catch (IllegalArgumentException ex) {
-                IO.println("Dữ liệu không hợp lệ: " + arg);
+                IO.println("Invalid data: " + arg);
                 return;
             }
         }
@@ -533,33 +533,33 @@ void main(String[] args) {
 }
 ```
 
-**Vì sao chỉ bắt một loại exception?** `NumberFormatException` kế thừa `IllegalArgumentException`, vì vậy `catch (NumberFormatException | IllegalArgumentException ex)` là một multi-catch **không hợp lệ**. Bắt `IllegalArgumentException` ở đây xử lý cả số nhập sai và validation trong `Item`. Với ứng dụng thật, có thể tách lỗi cú pháp và lỗi nghiệp vụ thành thông báo riêng để người dùng dễ sửa.
+**Why catch only one exception type?** `NumberFormatException` extends `IllegalArgumentException`, so `catch (NumberFormatException | IllegalArgumentException ex)` is an **invalid** multi-catch. Catching `IllegalArgumentException` here handles both malformed numbers and validation failures in `Item`. In a real application, syntax errors and business validation errors can be separated into distinct messages so users can fix them more easily.
 
-Chạy:
+Run:
 
 ```bash
 java InventoryCli.java
-java InventoryCli.java "Táo:8" "Cam:2" "Ổi:0"
+java InventoryCli.java "Apple:8" "Orange:2" "Guava:0"
 ```
 
-Ví dụ này minh họa khai báo đầy đủ **method + field + member types** trong một compact source file. Không cần `public class InventoryCli`, cũng không cần bật preview. Tuy nhiên, với chương trình lớn hơn, nên tách `Item`, nghiệp vụ báo cáo và lớp `main` thành các kiểu/tệp riêng theo package rõ ràng.
+This example demonstrates declaring **methods + fields + member types** together in a compact source file. Neither `public class InventoryCli` nor preview flags are needed. However, for larger programs, `Item`, reporting logic, and the `main` class should be separated into distinct types/files with clear packages.
 
-## 9. Đánh giá khi nào cần chuyển thành class có tên
+## 9. Assessing when to switch to a named class
 
-Compact source files là một lựa chọn **đang áp dụng được** trong Java 25 cho chương trình nhỏ. Nhưng không phải mọi thành viên của ứng dụng đều phù hợp để đặt vào cùng một file ngầm định.
+Compact source files are an **applicable** choice in Java 25 for small programs. However, not every application component belongs in the same implicit file.
 
-| Tình huống | Tiếp tục compact source file | Chuyển sang class/package thông thường |
+| Scenario | Keep compact source file | Move to ordinary class/package |
 | --- | --- | --- |
-| Demo cơ chế Java hoặc tập hợp vài phép tính | Thường phù hợp | Không cần nếu không tăng phức tạp |
-| CLI xử lý dữ liệu nhỏ, chạy độc lập | Phù hợp | Khi cần nhiều lệnh, config hoặc persistence |
-| Dữ liệu có 1–2 record và enum nhỏ | Có thể hợp lý | Khi nhiều nơi cần import/tái sử dụng |
-| Có nhiều service, dependency injection hoặc test unit | Thường không còn lợi thế | Nên chọn cấu trúc rõ trách nhiệm |
-| API thư viện public | Không phù hợp | Dùng kiểu top-level có tên và package |
-| Spring Boot hoặc ứng dụng mô-đun hóa lớn | Chỉ cân nhắc cho demo/utility | Dùng tổ chức chuẩn, build/test/versioning |
+| Demonstrating Java mechanisms or small calculations | Usually suitable | Not needed unless complexity increases |
+| Small data-processing CLI running standalone | Suitable | When needing multiple commands, config, or persistence |
+| Data with 1–2 small records and enums | Can be reasonable | When multiple places need to import/reuse them |
+| Multiple services, dependency injection, or unit tests | Usually no longer advantageous | Choose a structure with clear responsibilities |
+| Public library API | Not suitable | Use named top-level types and packages |
+| Spring Boot or large modularized application | Consider only for demos/utilities | Use standard organization, build/test/versioning |
 
-### Chuyển đổi từng bước
+### Step-by-step conversion
 
-Mã nguồn gọn:
+Compact source:
 
 ```java
 // SimpleTool.java (compact)
@@ -572,7 +572,7 @@ void main() {
 }
 ```
 
-Chuyển sang class tường minh:
+Converted to an explicit class:
 
 ```java
 // SimpleTool.java (ordinary source file)
@@ -587,33 +587,33 @@ public class SimpleTool {
 }
 ```
 
-Ở **Java 25**, instance `main()` không chỉ dành cho compact source files: class có tên với một candidate `main` hợp lệ cũng có thể được launcher chạy. Khi chuyển sang project cần hỗ trợ JDK thấp hơn, hãy điều chỉnh entry point theo khả năng **của JDK đích**, không mặc định cú pháp Java 25 chạy trên Java 17/21.
+In **Java 25**, instance `main()` is not restricted to compact source files: a named class with a valid `main` candidate can also be launched directly. When moving to a project that must support older JDKs, adjust the entry point according to the **target JDK's** capabilities rather than assuming Java 25 syntax runs on Java 17/21.
 
-Muốn các kiểu hỗ trợ được import từ package khác, tạo những **top-level classes/records/interfaces** riêng có package name, thay vì kỳ vọng member types của lớp ngầm định là một API exportable.
+To allow helper types to be imported from other packages, create separate **top-level classes/records/interfaces** with package names, rather than expecting member types of an implicit class to form an exportable API.
 
-## 10. Lỗi biên dịch và hiểu nhầm thường gặp
+## 10. Common compilation errors and misconceptions
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| “Có `void main()` mà javac không hiểu” | Toolchain/JDK thấp hơn 25, hoặc biên dịch bằng `--release` cũ | Chọn toolchain Java 25, cấu hình `--release 25` nếu build cần |
-| “Không tìm thấy `main`” | File không có candidate main hợp lệ | Thêm `void main()` hoặc `void main(String[] args)` |
-| “Không nhận `List` dù không import” | File đã chuyển thành ordinary class, hoặc toolchain không phải JDK 25 | Thêm import rõ ràng hoặc sử dụng compact source file đúng ngữ pháp |
-| “Không thể tham chiếu lớp theo tên file” | Lớp bao là lớp **ngầm định**, không có tên dùng được trong source | Dùng `this`/instance method; cần API thì chuyển sang class có tên |
-| “Illegal static reference” | Static method truy cập instance field/method | Sửa thành instance method hoặc thiết kế static state hợp lý |
-| “Illegal modifier/initializer” | Đặt constructor hoặc initializer block ở cấp file | Dùng field initializer/method hoặc class tường minh |
-| “Ambiguous type” | Hai kiểu trùng simple name do import-on-demand | Dùng import tường minh hoặc fully qualified name |
-| “Không import được helper record từ dự án khác” | Helper là **member** của lớp ngầm định | Tách thành top-level record trong package có tên |
-| “Chạy file thì được, test/library không tái sử dụng được” | Compact source file không được thiết kế làm API của module/library | Chuyển sang project Java có class và package rõ ràng |
+| "`void main()` is not understood by javac" | Toolchain/JDK older than 25, or compiling with older `--release` | Select Java 25 toolchain, configure `--release 25` if required by build |
+| "`main` not found" | File lacks a valid `main` candidate | Add `void main()` or `void main(String[] args)` |
+| "`List` not recognized without import" | File was converted to an ordinary class, or toolchain is not JDK 25 | Add explicit import or use valid compact source file syntax |
+| "Cannot reference class by filename" | Enclosing class is **implicit**, has no usable name in source | Use `this`/instance methods; switch to a named class if an API is needed |
+| "Illegal static reference" | Static method accesses an instance field/method | Make it an instance method or design appropriate static state |
+| "Illegal modifier/initializer" | Placed constructor or initializer block at file level | Use field initializers/methods or an explicit class |
+| "Ambiguous type" | Two types share a simple name from on-demand imports | Use an explicit import or fully qualified name |
+| "Cannot import helper record from another project" | Helper is a **member** of the implicit class | Extract into a top-level record in a named package |
+| "File runs, but tests/libraries cannot reuse it" | Compact source files are not designed as module/library APIs | Transition to a Java project with explicit classes and packages |
 
-### Một file sai vì chỉ khai báo kiểu
+### An invalid file declaring only types
 
 ```java
-// JustTypes.java — không phải một compact program có main.
+// JustTypes.java — not a compact program with main.
 record Item(String code) {}
 enum State { NEW, DONE }
 ```
 
-Một file chỉ có các khai báo **top-level record/enum** được phân tích như ordinary compilation unit, không phải chương trình compact hợp lệ có thể tự chạy. Nếu muốn các kiểu ấy là **member types** của lớp ngầm định, hãy thêm một phương thức cấp file:
+A file containing only **top-level record/enum** declarations is parsed as an ordinary compilation unit, not a valid self-running compact program. If you want those types to be **member types** of the implicit class, add a file-level method:
 
 ```java
 // WithMain.java
@@ -625,12 +625,12 @@ void main() {
 }
 ```
 
-Khi có `void main()` ở cấp file, các kiểu là **member types của lớp ngầm định**, không còn là các lớp top-level độc lập.
+Once `void main()` exists at the file level, those types become **member types of the implicit class**, no longer independent top-level classes.
 
-### Một file sai do `package` trong compact compilation unit
+### An invalid file due to `package` in a compact compilation unit
 
 ```java
-// InvalidPackage.java — sai theo cú pháp compact source files.
+// InvalidPackage.java — invalid under compact source file syntax.
 package com.example;
 
 void main() {
@@ -638,48 +638,48 @@ void main() {
 }
 ```
 
-Nếu cần `package com.example;`, hãy khai báo một **class có tên** và đặt `main` bên trong, thay vì trộn `package declaration` với các thành viên cấp file của lớp ngầm định.
+If `package com.example;` is needed, declare a **named class** and place `main` inside it, instead of mixing a `package declaration` with file-level members of an implicit class.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-check practice exercises
 
-### Bài 1 — Phương thức instance và trường dữ liệu
+### Exercise 1 — Instance methods and data fields
 
-Tạo `Wallet.java` chỉ với `private int balance = 0;`, phương thức `deposit(int)`, `withdraw(int)` và `void main()`. Chạy lần lượt các giao dịch hợp lệ và bất hợp lệ. Yêu cầu: validation rõ ràng, balance không âm và không dùng `static` chỉ để gọi helper.
+Create `Wallet.java` using only `private int balance = 0;`, methods `deposit(int)`, `withdraw(int)`, and `void main()`. Run a sequence of valid and invalid transactions. Requirements: clear validation, non-negative balance, and do not use `static` just to call helpers.
 
-**Câu hỏi cần trả lời:** Các lần gọi `deposit`/`withdraw` trong một `main()` có cùng instance state không? Điều gì xảy ra khi chạy lại `java Wallet.java` từ đầu?
+**Questions to answer:** Do `deposit`/`withdraw` calls inside one `main()` share the same instance state? What happens when running `java Wallet.java` again from scratch?
 
-### Bài 2 — Record và enum là thành viên
+### Exercise 2 — Member records and enums
 
-Tạo `GradeReport.java` với member record `Student(String name, int score)` và enum `Level { PASS, FAIL }`. Viết `Level classify(Student)`, duyệt một `List<Student>` và in kết quả. Sau đó thêm inner class đếm số học sinh đạt.
+Create `GradeReport.java` with member record `Student(String name, int score)` and enum `Level { PASS, FAIL }`. Write `Level classify(Student)`, iterate over a `List<Student>`, and print the results. Then add an inner class that counts passing students.
 
-**Câu hỏi cần trả lời:** Vì sao record và enum thành viên không cần instance của lớp ngầm định để tham chiếu kiểu, còn inner class không `static` lại có quan hệ với instance bao?
+**Questions to answer:** Why do member records and enums not need an instance of the implicit class to reference the type, whereas a non-`static` inner class is tied to the enclosing instance?
 
-### Bài 3 — Tách file khi phạm vi trách nhiệm tăng
+### Exercise 3 — Splitting files as responsibilities grow
 
-Lấy `InventoryCli.java`, tách `Item` thành record top-level có package rõ ràng và chuyển phần báo cáo sang một service class. Giữ điểm vào Java 25 đơn giản, thêm một unit test cho validation và một test cho tổng tồn kho.
+Take `InventoryCli.java`, extract `Item` into a top-level record with an explicit package, and move reporting into a service class. Keep the Java 25 entry point simple, and add one unit test for validation and one test for total inventory.
 
-**Câu hỏi cần trả lời:** Ở thời điểm nào tệp nguồn gọn không còn làm chương trình **dễ hiểu hơn**? Những lợi ích của top-level named types, package/import và testability xuất hiện ở đâu?
+**Questions to answer:** At what point do compact source files stop making a program **easier to understand**? Where do the benefits of top-level named types, packages/imports, and testability emerge?
 
-### Checklist đánh giá
+### Assessment checklist
 
-| Tiêu chí | Cách chứng minh |
+| Criterion | How to demonstrate |
 | --- | --- |
-| Chạy trên Java 25 mà không bật preview | `java --version` và chạy file trực tiếp |
-| Phân biệt instance/static | Giải thích field và helper nào cần instance |
-| Khai báo được member types | Ví dụ record, enum, interface hoặc inner class chạy đúng |
-| Hiểu ràng buộc syntax | Không khai báo constructor/initializer block của lớp ngầm định |
-| Hiểu giới hạn package/API | Không cố dùng implicit class name từ source khác |
-| Xử lý dữ liệu đầu vào | Validation và thông báo lỗi có nghĩa |
-| Biết chuyển sang class thường | Chuyển đổi không làm thay đổi ý nghĩa chương trình |
+| Runs on Java 25 without preview flags | `java --version` and running the file directly |
+| Distinguishes instance/static | Explains which fields and helpers require an instance |
+| Declares member types | Working examples of record, enum, interface, or inner class |
+| Understands syntax constraints | Does not declare constructors or initializer blocks on the implicit class |
+| Understands package/API limits | Does not attempt to reference the implicit class name from other source files |
+| Validates input data | Meaningful validation and error messages |
+| Knows how to move to ordinary classes | Conversion preserves program semantics |
 
-## 12. Tài liệu chuẩn để đối chiếu
+## 12. Standard references
 
-Các tài liệu sau mô tả hành vi **chính thức của Java 25**:
+The following documents describe the **official Java 25 behavior**:
 
-- [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): mục tiêu, giới hạn và tiến trình hoàn thiện.
-- [Oracle Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): hướng dẫn tạo/chạy compact source files, thành viên, auto-import và `IO`.
-- [Java Language Specification SE 25 — §7.3 Compilation Units](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3): quy tắc compact compilation unit và vị trí member declarations.
-- [Java Language Specification SE 25 — §8.1.8 Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8): class ngầm định, member types, cấm constructor/initializer block.
-- [Java Language Specification SE 25 — §12.1.4 Invoke the Main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): những dạng `main` đủ điều kiện và thứ tự ưu tiên.
+- [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): goals, limitations, and finalization process.
+- [Oracle Java 25 — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): guide to creating/running compact source files, members, auto-imports, and `IO`.
+- [Java Language Specification SE 25 — §7.3 Compilation Units](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3): rules for compact compilation units and placement of member declarations.
+- [Java Language Specification SE 25 — §8.1.8 Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8): implicit classes, member types, prohibition of constructors/initializer blocks.
+- [Java Language Specification SE 25 — §12.1.4 Invoke the Main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): eligible `main` forms and selection priority.
 
-**Kết luận:** Java 25 cho phép khai báo **phương thức, trường và kiểu thành viên** ngay trong một tệp nguồn gọn, nhưng các khai báo đó vẫn là **thành viên của một lớp ngầm định**, tuân thủ quy tắc `static`, instance, access modifier và nested types của Java. Tính năng này giúp ví dụ, công cụ nhỏ và CLI ít nghi thức hơn; khi cần API công khai, package rõ ràng hay dependency/test phức tạp, chuyển sang named classes và cấu trúc Java thông thường. Đó là cách sử dụng Java 25 hiện đại mà không nhầm sự gọn nhẹ với việc bỏ qua thiết kế phần mềm.
+**Conclusion:** Java 25 allows declaring **methods, fields, and member types** directly inside a compact source file, yet those declarations remain **members of an implicitly declared class**, obeying Java's rules for `static`, instance, access modifiers, and nested types. This feature reduces ceremony for examples, small tools, and CLIs; when public APIs, explicit packages, or complex dependencies/tests are needed, switch to named classes and ordinary Java structure. That is how to use modern Java 25 without mistaking conciseness for skipping software design.

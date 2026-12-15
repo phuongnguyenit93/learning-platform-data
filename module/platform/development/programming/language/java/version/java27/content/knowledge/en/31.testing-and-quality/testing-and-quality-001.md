@@ -1,116 +1,116 @@
-# Thiết kế unit test cho hợp đồng và hành vi quan sát được
+# Designing Unit Tests for Contracts and Observable Behavior
 
-Một unit test tốt không cố chứng minh rằng mã nguồn có đúng số lượng vòng lặp, gọi chính xác một helper private hay sử dụng một cấu trúc dữ liệu cụ thể. Thay vào đó, nó kiểm tra: **khi đưa vào điều kiện đầu vào đã xác định, đơn vị được kiểm thử có thực hiện đúng hợp đồng mà người sử dụng có thể quan sát hay không?**
+A good unit test does not try to prove that the source code has an exact number of loops, calls a specific private helper, or uses a particular data structure. Instead, it checks: **given defined input conditions, does the unit under test fulfill the contract observable by its callers?**
 
-Trong Java 27, cách tiếp cận này giúp bạn tự tin sửa thuật toán, thay cấu trúc nội bộ, tối ưu hiệu năng hoặc tách lớp mà không phải viết lại toàn bộ test khi **hành vi công khai vẫn giữ nguyên**. Bài học thuộc chương **Kiểm thử và chất lượng**, module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung tập trung vào ngôn ngữ và API Java hiện hành, sử dụng **JUnit Jupiter** làm framework minh họa. Tại thời điểm biên soạn, **JUnit 6.1.3** là bản ổn định đã phát hành; JUnit là thư viện kiểm thử bổ sung, **không phải một phần của JDK 27**. Các ví dụ không phụ thuộc API Java preview, JUnit Vintage hay các kỹ thuật kiểm thử đã lỗi thời.
+In Java 27, this approach gives you the confidence to modify algorithms, swap internal data structures, optimize performance, or split classes without having to rewrite the entire test suite when the **public behavior remains unchanged**. This lesson belongs to the **Testing and Quality** chapter of the **JAVA_VERSION_JAVA27 — Java 27 and Related Knowledge** module. The content focuses on current Java language features and APIs, using **JUnit Jupiter** as the illustrative framework. At the time of writing, **JUnit 6.1.3** is the released stable version; JUnit is an external testing library, **not part of JDK 27**. The examples do not rely on Java preview APIs, JUnit Vintage, or obsolete testing techniques.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Diễn đạt hợp đồng bằng **đầu vào, kết quả, lỗi, trạng thái và tác dụng phụ có thể quan sát**.
-- Chia miền đầu vào thành lớp tương đương, giá trị biên và trường hợp không hợp lệ.
-- Viết unit test rõ ràng với `@Test`, `@ParameterizedTest`, `assertEquals`, `assertThrows` và các assertions phù hợp.
-- Phân biệt kiểm thử **hợp đồng công khai** với kiểm thử **chi tiết cài đặt** dễ vỡ.
-- Thiết kế dependency injection, fake/stub và thời gian cố định để test nhanh, độc lập, lặp lại được.
-- Đánh giá test bằng khả năng bắt lỗi thực tế, không chỉ dựa vào tỷ lệ coverage hoặc số lượng assertions.
+- Express a contract in terms of **inputs, outputs, errors, state, and observable side effects**.
+- Partition input domains into equivalence classes, boundary values, and invalid cases.
+- Write clear unit tests with `@Test`, `@ParameterizedTest`, `assertEquals`, `assertThrows`, and appropriate assertions.
+- Distinguish testing **public contracts** from testing fragile **implementation details**.
+- Design dependency injection, fakes/stubs, and fixed time so tests are fast, independent, and repeatable.
+- Evaluate tests by their ability to catch real defects, not merely by coverage percentage or assertion count.
 
-## 1. Hợp đồng của một đơn vị là gì?
+## 1. What Is a Unit's Contract?
 
-Một **hợp đồng hành vi** mô tả điều mà code gọi đơn vị được phép dựa vào. Nó bao gồm nhiều hơn kiểu trả về trong chữ ký Java.
+A **behavioral contract** describes what code calling the unit is allowed to rely on. It encompasses more than just the return type in a Java signature.
 
-| Thành phần hợp đồng | Câu hỏi cần trả lời | Ví dụ |
+| Contract Component | Question to Answer | Example |
 |---|---|---|
-| **Điều kiện đầu vào** | Input nào hợp lệ, input nào bị từ chối? | Trọng lượng phải từ 1 đến 20.000 gram |
-| **Kết quả** | Đầu ra được tính như thế nào? | Phí trong đơn vị đồng Việt Nam |
-| **Giá trị biên** | Ranh giới tính phí hoặc trạng thái nằm ở đâu? | 1.000 g và 1.001 g có mức phí khác |
-| **Ngoại lệ** | Khi sai đầu vào, lỗi thuộc loại nào? | `IllegalArgumentException` |
-| **Tác dụng phụ** | Có gửi thông điệp, ghi tệp, thay đổi trạng thái không? | Không gửi email nếu chưa đến hạn |
-| **Bất biến** | Tính chất nào phải đúng với mọi đầu vào hợp lệ? | Phí không giảm khi trọng lượng tăng |
-| **Thời gian và thứ tự** | Điều kiện nào phải xảy ra trước/sau? | Chỉ gửi sau khi xác nhận đã đến hạn |
+| **Input conditions** | Which inputs are valid, and which are rejected? | Weight must be from 1 to 20,000 grams |
+| **Output** | How is the output computed? | Fee in Vietnamese dong (VND) |
+| **Boundary values** | Where do fee tiers or state transitions change? | 1,000 g and 1,001 g have different fee tiers |
+| **Exceptions** | On invalid input, what type of error is thrown? | `IllegalArgumentException` |
+| **Side effects** | Does it send messages, write files, or mutate state? | Do not send email if not yet due |
+| **Invariants** | Which properties must hold for every valid input? | Fee never decreases as weight increases |
+| **Timing and ordering** | Which conditions must happen before/after? | Only send after confirming expiration |
 
-**Hành vi quan sát được** có thể là giá trị trả về, ngoại lệ, trạng thái của đối tượng sau lời gọi, một thông điệp được gửi qua cổng giao tiếp hoặc nội dung tệp được tạo ra. Nó **không nhất thiết chỉ là một return value**.
+**Observable behavior** can be a return value, an exception, the object's state after a call, a message sent through a communication port, or the contents of a generated file. It is **not necessarily just a return value**.
 
-Ngược lại, những điều thường **không nên** trở thành hợp đồng nếu người dùng API không cần phụ thuộc vào chúng:
+Conversely, things that usually **should not** become part of the contract if API callers do not need to depend on them include:
 
-- Tên hoặc số lần gọi một phương thức `private`.
-- Chọn `for` hay `Stream` để tính tổng.
-- Thứ tự các bước nội bộ không có ảnh hưởng bên ngoài.
-- Việc dùng `HashMap` hay `ArrayList` khi hợp đồng không quy định kiểu/cách sắp thứ tự.
-- Cấu trúc class nội bộ sau một lần refactor.
+- The name or invocation count of a `private` method.
+- Choosing `for` vs `Stream` to compute a sum.
+- The order of internal steps that have no external impact.
+- Using `HashMap` vs `ArrayList` when the contract does not specify a concrete type or ordering.
+- Internal class structure after refactoring.
 
-Một test quá gắn với các chi tiết này sẽ bị vỡ khi code đổi cách triển khai, dù sản phẩm vẫn hoạt động đúng.
+A test overly coupled to these details will break when the implementation changes, even if the product still works correctly.
 
-## 2. Unit test, component test và integration test
+## 2. Unit Tests, Component Tests, and Integration Tests
 
-Ranh giới giữa các loại test phụ thuộc cách tổ chức hệ thống, nhưng mục đích phải rõ.
+Boundaries between test types depend on how the system is organized, but their purposes must remain clear.
 
-| Loại kiểm thử | Ranh giới thường thấy | Nguồn phụ thuộc |
+| Test Type | Typical Boundary | Dependency Source |
 |---|---|---|
-| **Unit test** | Một hàm/lớp hoặc một nhóm rất nhỏ cộng tác chặt chẽ | Dependency được kiểm soát; tránh mạng, DB và đồng hồ thật |
-| **Component test** | Một thành phần với vài lớp cộng tác thật | Có thể dùng storage in-memory hoặc cấu hình thành phần riêng |
-| **Integration test** | Ranh giới với DB, tệp, mạng, messaging, framework hoặc service thật | Có tài nguyên bên ngoài hoặc hạ tầng test |
-| **Consumer/provider contract test** | Hợp đồng giao tiếp giữa những hệ thống độc lập | Mẫu request/response, schema, protocol |
-| **End-to-end test** | Một luồng nghiệp vụ từ đầu đến cuối | Nhiều thành phần thật, chi phí và tính bất định lớn hơn |
+| **Unit test** | A single function/class or a very small group of tightly collaborating classes | Controlled dependencies; avoids real network, DB, and clock |
+| **Component test** | A component with several real collaborating classes | May use in-memory storage or dedicated component configuration |
+| **Integration test** | Boundary with a real DB, filesystem, network, messaging, framework, or external service | Involves external resources or test infrastructure |
+| **Consumer/provider contract test** | Communication contract between independent systems | Request/response samples, schemas, protocols |
+| **End-to-end test** | A full business flow from start to finish | Multiple real components, higher cost and nondeterminism |
 
-Một unit test có thể kiểm tra **hợp đồng của class Java**, nhưng không nên nhầm nó với một *contract test* giữa hai microservices. Hai kỹ thuật đều tập trung vào lời hứa với phía sử dụng nhưng hoạt động ở **hai ranh giới khác nhau**.
+A unit test can verify **a Java class's contract**, but it should not be confused with a *contract test* between two microservices. Both techniques focus on promises made to consumers, but operate at **two different boundaries**.
 
-Không cần ép mọi bài toán thành unit test. Ví dụ, kiểm tra SQL transaction thật hoặc mapping ORM của nhà cung cấp cần integration test thích hợp. Unit test chỉ xác minh logic bạn đã tách khỏi hạ tầng.
+Do not force every problem into a unit test. For example, verifying real SQL transactions or a provider's ORM mapping requires an appropriate integration test. Unit tests only verify logic you have decoupled from infrastructure.
 
-## 3. Thiết kế test bắt đầu từ đặc tả, không phải từ mã nguồn
+## 3. Test Design Starts from the Specification, Not the Source Code
 
-Trước khi viết production code, hãy viết **bảng hành vi mong đợi**. Ví dụ: một dịch vụ tính phí vận chuyển.
+Before writing production code, write an **expected behavior table**. Example: a shipping fee calculation service.
 
-**Hợp đồng nghiệp vụ của ví dụ trong bài:**
+**Business contract for the example in this lesson:**
 
-1. Trọng lượng `weightGrams` phải thuộc đoạn **1–20.000 gram**, tính cả hai đầu mút.
-2. Phí cơ bản cho 1–1.000 g là **25.000 VND**.
-3. Mỗi **1.000 g tiếp theo hoặc phần lẻ của nó** cộng thêm **8.000 VND**. Vì vậy 1.001 g và 2.000 g cùng một bậc phí.
-4. Nếu giao tới khu vực xa (`remote == true`), cộng thêm **10.000 VND**.
-5. Giá trị trả về là `long`, tính bằng **VND**, không có phần thập phân.
-6. Trọng lượng ngoài giới hạn phải ném `IllegalArgumentException`, **không** trả mức phí mặc định.
-7. Hàm không gửi request mạng, không ghi trạng thái dùng chung và không phụ thuộc vào thời điểm gọi.
+1. Weight `weightGrams` must be within **1–20,000 grams**, inclusive.
+2. Base fee for 1–1,000 g is **25,000 VND**.
+3. Each **additional 1,000 g or fraction thereof** adds **8,000 VND**. Thus 1,001 g and 2,000 g fall into the same fee tier.
+4. If delivering to a remote area (`remote == true`), add **10,000 VND**.
+5. The return value is `long`, denominated in **VND**, with no fractional part.
+6. Out-of-range weights must throw `IllegalArgumentException`, **not** return a default fee.
+7. The function sends no network requests, writes no shared state, and does not depend on when it is called.
 
-Bảng test lấy trực tiếp từ hợp đồng:
+Test table derived directly from the contract:
 
-| Input: gram | Vùng xa? | Kết quả mong đợi | Lý do |
+| Input: grams | Remote? | Expected Result | Reason |
 |---:|:---:|---:|---|
-| 1 | Không | 25.000 | Nhỏ nhất hợp lệ |
-| 999 | Không | 25.000 | Trong bậc đầu |
-| 1.000 | Không | 25.000 | Ngay tại ranh giới |
-| 1.001 | Không | 33.000 | Vượt ranh giới 1 gram |
-| 2.000 | Không | 33.000 | Cuối bậc thứ hai |
-| 2.001 | Không | 41.000 | Bắt đầu bậc thứ ba |
-| 20.000 | Không | 177.000 | Lớn nhất hợp lệ |
-| 1.000 | Có | 35.000 | Phụ phí vùng xa |
-| 1.001 | Có | 43.000 | Bậc thứ hai + vùng xa |
-| 0; -1; 20.001 | Bất kỳ | `IllegalArgumentException` | Input không hợp lệ |
+| 1 | No | 25,000 | Minimum valid |
+| 999 | No | 25,000 | Inside first tier |
+| 1,000 | No | 25,000 | Right at boundary |
+| 1,001 | No | 33,000 | 1 gram past boundary |
+| 2,000 | No | 33,000 | End of second tier |
+| 2,001 | No | 41,000 | Start of third tier |
+| 20,000 | No | 177,000 | Maximum valid |
+| 1,000 | Yes | 35,000 | Remote area surcharge |
+| 1,001 | Yes | 43,000 | Second tier + remote area |
+| 0; -1; 20,001 | Any | `IllegalArgumentException` | Invalid input |
 
-**Test oracle** là nguồn xác định điều gì đúng. Trong ví dụ, nguồn đó là **quy tắc phí và các số đã tính độc lập**, không phải chép lại công thức triển khai rồi so sánh với chính nó. Một test lặp lại nguyên thuật toán production có thể cùng mắc một lỗi tính bậc và vẫn xanh.
+A **test oracle** is the source that determines what is correct. In this example, that source is the **fee rules and independently calculated numbers**, not copying the implementation formula and comparing it against itself. A test that repeats the production algorithm could share the exact same tier-calculation bug and still pass.
 
-## 4. Phân lớp tương đương và kiểm thử giá trị biên
+## 4. Equivalence Partitioning and Boundary Value Testing
 
-Không cần liệt kê vô hạn input để có một tập test hữu ích. Hãy chia input thành các **equivalence classes** và chọn đại diện, đặc biệt là gần điểm đổi hành vi.
+You do not need to enumerate infinite inputs to build a useful test suite. Divide inputs into **equivalence classes** and choose representatives, especially near points where behavior changes.
 
 ```mermaid
 flowchart LR
-    A["weight <= 0: lỗi"] --> B["1..1000: 25.000"]
-    B --> C["1001..2000: 33.000"]
-    C --> D["2001..3000: 41.000"]
-    D --> E["... các bậc tiếp ..."]
-    E --> F["19001..20000: 177.000"]
-    F --> G["weight > 20000: lỗi"]
+    A["weight <= 0: error"] --> B["1..1000: 25,000"]
+    B --> C["1001..2000: 33,000"]
+    C --> D["2001..3000: 41,000"]
+    D --> E["... next tiers ..."]
+    E --> F["19001..20000: 177,000"]
+    F --> G["weight > 20000: error"]
 ```
 
-Với mỗi ranh giới `b`, thử tối thiểu **`b - 1`, `b` và `b + 1`** khi các giá trị đó nằm trong miền hợp lệ. Những bộ như `999, 1000, 1001` rất dễ tìm lỗi **off-by-one** hơn là chỉ thử các số đẹp như `1000` và `2000`.
+For each boundary `b`, test at least **`b - 1`, `b`, and `b + 1`** when those values are within the valid domain. Sets such as `999, 1000, 1001` are far better at catching **off-by-one** bugs than testing only round numbers like `1000` and `2000`.
 
-Đừng chỉ xét miền giá trị thông thường. Với đầu vào `int`, thử `Integer.MIN_VALUE` và `Integer.MAX_VALUE` khi cần bảo đảm mã từ chối rõ ràng, không xảy ra overflow trước bước validation.
+Do not examine only typical value ranges. For `int` inputs, test `Integer.MIN_VALUE` and `Integer.MAX_VALUE` when you need to ensure the code rejects them cleanly without overflowing before validation.
 
-Với kiểu tham chiếu, cần quy định `null`: từ chối bằng `NullPointerException`/`IllegalArgumentException`, hay biểu diễn một trạng thái không có giá trị? Quyết định phải đến từ **hợp đồng**, không phải sở thích ngẫu nhiên của test.
+For reference types, specify `null` handling: should it be rejected with `NullPointerException`/`IllegalArgumentException`, or represent an absent value? The decision must come from the **contract**, not from an arbitrary test preference.
 
-## 5. Công cụ minh họa: JUnit Jupiter 6.1.3 với Java 27
+## 5. Illustrative Tooling: JUnit Jupiter 6.1.3 with Java 27
 
-**JUnit Jupiter** là API và engine kiểm thử hiện đại của JUnit. Với Java 27, có thể sử dụng bản JUnit ổn định 6.1.3 (yêu cầu Java 17 trở lên). JUnit Vintage dành cho tương thích/migration mã JUnit 4 cũ; **không cần** đưa vào dự án mới.
+**JUnit Jupiter** is the modern JUnit API and test engine. With Java 27, you can use the stable JUnit 6.1.3 release (which requires Java 17 or later). JUnit Vintage exists for compatibility/migration of legacy JUnit 4 code; you **do not need** to include it in new projects.
 
-Một cấu hình **Gradle Kotlin DSL** minh họa cho dự án Java thông thường:
+An illustrative **Gradle Kotlin DSL** configuration for a typical Java project:
 
 ```kotlin
 // build.gradle.kts
@@ -139,9 +139,9 @@ tasks.test {
 }
 ```
 
-Chỉ áp dụng cấu hình này khi Gradle hiện có của dự án hỗ trợ **Java 27 toolchain**; với các dự án được quản lý bằng framework/BOM riêng, phải tuân theo chính sách dependency của chúng. Tài liệu JUnit khuyến nghị dùng **JUnit BOM** để đồng bộ phiên bản Platform/Jupiter/Launcher.
+Apply this configuration only when the project's existing Gradle version supports the **Java 27 toolchain**; for projects managed by their own framework/BOM, follow their dependency policy. JUnit documentation recommends using the **JUnit BOM** to align Platform/Jupiter/Launcher versions.
 
-Cấu trúc thư mục cho ví dụ:
+Directory layout for the example:
 
 ```text
 src/
@@ -152,24 +152,24 @@ src/
 build.gradle.kts
 ```
 
-Khi đã có cấu hình và JDK phù hợp, lệnh chạy test ở máy người học là:
+Once the configuration and matching JDK are in place, the command for learners to run tests locally is:
 
 ```bash
 ./gradlew test
 ```
 
-Trên Windows, có thể chạy `gradlew.bat test`. **Bài học này chỉ cung cấp mã và lệnh tham khảo; không thực thi build, test hoặc Gradle trên dự án đang được biên soạn.**
+On Windows, you can run `gradlew.bat test`. **This lesson provides reference code and commands only; do not execute builds, tests, or Gradle on the project currently being authored.**
 
-## 6. Production code: đơn vị tính phí có hợp đồng rõ ràng
+## 6. Production Code: A Fee Calculation Unit with a Clear Contract
 
-Tệp `src/main/java/example/shipping/ShippingFeeCalculator.java`:
+File `src/main/java/example/shipping/ShippingFeeCalculator.java`:
 
 ```java
 package example.shipping;
 
 /**
- * Phí vận chuyển trong VND.
- * Trọng lượng hợp lệ: 1..20_000 g (bao gồm hai đầu).
+ * Shipping fee in VND.
+ * Valid weight: 1..20_000 g (inclusive).
  */
 public final class ShippingFeeCalculator {
     public static final int MAX_GRAMS = 20_000;
@@ -180,8 +180,8 @@ public final class ShippingFeeCalculator {
                     "weightGrams must be in 1..20000");
         }
 
-        // 1..1000 g: không phụ phí khối lượng.
-        // 1001..2000 g: 1 bậc thêm, v.v.
+        // 1..1000 g: no weight surcharge.
+        // 1001..2000 g: 1 extra tier, etc.
         int extraKilograms = (weightGrams - 1) / 1_000;
         long total = 25_000L + extraKilograms * 8_000L;
 
@@ -190,13 +190,13 @@ public final class ShippingFeeCalculator {
 }
 ```
 
-Vì hàm dùng `int` đã được kiểm tra trong đoạn 1–20.000, phép tính trên không tràn `long`. Nó thuần túy với input, không giữ trạng thái và không phụ thuộc vào đồng hồ hoặc hệ thống bên ngoài.
+Because the method uses an `int` validated within 1–20,000, the calculation above cannot overflow `long`. It is pure with respect to its inputs, holds no state, and does not depend on the system clock or external systems.
 
-**Quan trọng:** test không được khẳng định rằng phương thức buộc phải dùng `extraKilograms`, phép chia nguyên hoặc toán tử điều kiện. Một implementation khác tính cùng phí, ví dụ dùng bảng bậc, **vẫn phải vượt qua đúng bộ test**.
+**Important:** tests must not assert that the method has to use `extraKilograms`, integer division, or the conditional operator. Another implementation that computes the same fees—for example, using a lookup table of tiers—**must still pass the exact same test suite**.
 
-## 7. Bộ unit test hoàn chỉnh với `@Test` và `@ParameterizedTest`
+## 7. Complete Unit Test Suite with `@Test` and `@ParameterizedTest`
 
-Tệp `src/test/java/example/shipping/ShippingFeeCalculatorTest.java`:
+File `src/test/java/example/shipping/ShippingFeeCalculatorTest.java`:
 
 ```java
 package example.shipping;
@@ -257,45 +257,45 @@ class ShippingFeeCalculatorTest {
                 grams++) {
             long current = calculator.quote(grams, false);
             assertTrue(current >= previous,
-                    "Phí giảm tại trọng lượng " + grams);
+                    "Fee decreased at weight " + grams);
             previous = current;
         }
     }
 }
 ```
 
-Đây là những test **hành vi công khai**:
+These are **public-behavior** tests:
 
-- `@CsvSource` kiểm tra các điểm ranh giới và phụ phí với các giá trị **đã tính từ đặc tả**.
-- `@ValueSource` kiểm tra nhóm input ngoài miền hợp lệ.
-- Test về vùng xa xác minh **mối quan hệ giữa hai đầu ra**, không chỉ một con số cố định.
-- Test monotonicity kiểm tra một **bất biến** trên toàn miền 1–20.000 g cho thiết kế ví dụ; test này không đụng tới biến private hay thuật toán chia bậc.
+- `@CsvSource` verifies boundary points and surcharges using values **calculated from the specification**.
+- `@ValueSource` verifies inputs outside the valid domain.
+- The remote-area test verifies the **relationship between two outputs**, not just a fixed number.
+- The monotonicity test verifies an **invariant** across the entire 1–20,000 g domain for the example design; it does not touch private variables or the tier-division algorithm.
 
-Không suy luận bộ test có nhiều assertions thì tất yếu không có bug. Ví dụ, nếu đặc tả đổi sang “trọng lượng tối đa 30.000 g”, chính **hợp đồng** và test oracle phải được cập nhật trước khi sửa production code.
+Do not conclude that a test suite with many assertions is necessarily bug-free. For example, if the specification changes to "maximum weight 30,000 g", the **contract** itself and the test oracle must be updated before changing production code.
 
-## 8. Arrange – Act – Assert: một cấu trúc dễ đọc
+## 8. Arrange – Act – Assert: A Readable Structure
 
-Test nên kể một câu chuyện ngắn:
+A test should tell a short story:
 
 ```java
 @Test
 void quoteForWeightJustOverOneKilogramAddsOneStep() {
-    // Arrange: đầu vào và kết quả mong đợi từ quy tắc nghiệp vụ.
+    // Arrange: inputs and expected outcome from business rules.
     ShippingFeeCalculator calculator = new ShippingFeeCalculator();
 
-    // Act: chỉ thực hiện hành vi cần kiểm tra.
+    // Act: perform only the behavior under test.
     long fee = calculator.quote(1_001, false);
 
-    // Assert: kiểm tra đầu ra có thể quan sát.
+    // Assert: verify observable output.
     assertEquals(33_000L, fee);
 }
 ```
 
-Tên test nên trả lời **khi nào** và **điều gì xảy ra**, chẳng hạn `rejectsWeightOutsideContract` hoặc `doesNotSendReminderBeforeExpiry`, thay vì `test1`, `testCalculator` hay `testPrivateHelper`.
+Test names should answer **when** and **what happens**, such as `rejectsWeightOutsideContract` or `doesNotSendReminderBeforeExpiry`, rather than `test1`, `testCalculator`, or `testPrivateHelper`.
 
-Một test có thể chứa nhiều assertion nếu chúng thuộc **cùng một hành vi thống nhất**. Ngược lại, nếu một test kiểm tra mười chức năng không liên quan, lỗi đầu tiên có thể che khuất những lỗi phía sau. Ưu tiên một **ý định hành vi rõ ràng** cho mỗi test, không đặt luật cứng “mỗi test chỉ được có một assert”.
+A test may contain multiple assertions if they belong to the **same cohesive behavior**. Conversely, if a single test verifies ten unrelated features, the first failure can mask subsequent failures. Prefer one **clear behavioral intent** per test rather than a rigid "only one assert per test" rule.
 
-### 8.1. `assertAll` dùng khi muốn thấy nhiều vi phạm của cùng một kết quả
+### 8.1. Using `assertAll` When You Want to See Multiple Violations of the Same Result
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -307,18 +307,18 @@ void localAndRemoteQuotesFollowSameContract() {
     long local = calculator.quote(1_001, false);
     long remote = calculator.quote(1_001, true);
 
-    assertAll("Bảng phí cho 1001 g",
+    assertAll("Fee schedule for 1001 g",
             () -> assertEquals(33_000L, local),
             () -> assertEquals(43_000L, remote),
             () -> assertEquals(10_000L, remote - local));
 }
 ```
 
-`assertAll` chạy các executable assertions và có thể báo nhiều thất bại trong cùng nhóm. Không dùng nó để bỏ qua việc tổ chức test hợp lý.
+`assertAll` executes the executable assertions and can report multiple failures within the same group. Do not use it as an excuse to skip proper test organization.
 
-## 9. Kiểm tra ngoại lệ theo hợp đồng
+## 9. Testing Exceptions According to Contract
 
-Một ngoại lệ cũng là **đầu ra quan sát được**. Nếu API hứa từ chối giá trị không hợp lệ, phải có test:
+An exception is also an **observable output**. If an API promises to reject invalid values, there must be a test for it:
 
 ```java
 @Test
@@ -330,31 +330,31 @@ void negativeWeightIsRejected() {
 }
 ```
 
-`assertThrows(Expected.class, executable)` chấp nhận ngoại lệ thuộc **đúng lớp hoặc lớp con** của kiểu mong đợi. Nếu hợp đồng yêu cầu **chính xác kiểu** ngoại lệ, có thể dùng `assertThrowsExactly`:
+`assertThrows(Expected.class, executable)` accepts exceptions of the **exact class or a subclass** of the expected type. If the contract requires the **exact** exception type, you can use `assertThrowsExactly`:
 
 ```java
 assertThrowsExactly(IllegalArgumentException.class,
         () -> new ShippingFeeCalculator().quote(0, true));
 ```
 
-Chỉ kiểm tra **message** nếu message là một phần hợp đồng ổn định mà phía gọi dựa vào. Thông điệp như `"weightGrams must be in 1..20000"` thường phù hợp để chẩn đoán; test ghim toàn bộ nội dung này có thể bị vỡ khi cải thiện wording hoặc bản địa hóa mà hành vi lỗi vẫn đúng.
+Only assert on the **message** if the message is a stable part of the contract that callers rely on. Messages such as `"weightGrams must be in 1..20000"` are generally meant for diagnostics; a test pinning the entire string can break when wording is improved or localized even though error behavior remains correct.
 
-**Tránh lỗi:** `assertThrows(IllegalArgumentException.class, () -> {...})` không nên bọc quá nhiều lời gọi không liên quan trong lambda; nếu một lời gọi đầu khác ném cùng ngoại lệ, test có thể xanh dù lời gọi cần kiểm tra không được thực hiện.
+**Avoid this bug:** `assertThrows(IllegalArgumentException.class, () -> {...})` should not wrap too many unrelated calls inside the lambda; if an earlier call throws the same exception type, the test could pass even though the call under test was never executed.
 
-## 10. Assert đúng ý nghĩa kiểu dữ liệu
+## 10. Asserting According to Data Type Semantics
 
-| Kiểu kết quả | Cách assert thường phù hợp | Điều cần tránh |
+| Result Type | Usually Appropriate Assertion | What to Avoid |
 |---|---|---|
-| Primitive `int`, `long`, `boolean` | `assertEquals`, `assertTrue`, `assertFalse` | Dựa vào chuỗi `toString()` nếu không cần |
-| Record/DTO có hợp đồng equality | `assertEquals(expectedRecord, actualRecord)` | So sánh object identity bằng `assertSame` nếu không yêu cầu |
-| Mảng | `assertArrayEquals` | Dùng `assertEquals` rồi vô tình so tham chiếu |
-| Collection có yêu cầu thứ tự | `assertIterableEquals` hoặc `assertEquals(List, List)` | Bỏ qua thứ tự trong khi hợp đồng có yêu cầu |
-| Collection không quy định thứ tự | So tập phần tử hoặc matcher phù hợp | Ghim iteration order của `HashSet`/`HashMap` |
-| `BigDecimal` | Xác định hợp đồng là **giá trị** hay **giá trị và scale** | Quên rằng `equals` khác `compareTo` |
-| Số thực `double` | Sai số/ULP thích hợp hoặc so theo quy tắc số học được định nghĩa | `==` khi kết quả chịu sai số tính toán |
-| `Optional<T>` | Kiểm tra empty/present và value | Gọi `get()` không kiểm tra và chỉ nhìn exception |
+| Primitive `int`, `long`, `boolean` | `assertEquals`, `assertTrue`, `assertFalse` | Relying on `toString()` unnecessarily |
+| Record/DTO with equality contract | `assertEquals(expectedRecord, actualRecord)` | Comparing object identity with `assertSame` if not required |
+| Arrays | `assertArrayEquals` | Using `assertEquals` and accidentally comparing references |
+| Ordered collections | `assertIterableEquals` or `assertEquals(List, List)` | Ignoring order when the contract requires it |
+| Unordered collections | Compare element sets or use an appropriate matcher | Pinning `HashSet`/`HashMap` iteration order |
+| `BigDecimal` | Determine whether the contract is **value** or **value and scale** | Forgetting that `equals` differs from `compareTo` |
+| Floating-point `double` | Appropriate delta/ULP or defined arithmetic comparison | `==` when results are subject to rounding error |
+| `Optional<T>` | Check empty/present and value | Calling `get()` unchecked and only looking at exceptions |
 
-### 10.1. `BigDecimal.equals` và `compareTo`
+### 10.1. `BigDecimal.equals` and `compareTo`
 
 ```java
 import java.math.BigDecimal;
@@ -362,27 +362,27 @@ import java.math.BigDecimal;
 BigDecimal a = new BigDecimal("2.0");
 BigDecimal b = new BigDecimal("2.00");
 
-System.out.println(a.equals(b));          // false: scale khác.
-System.out.println(a.compareTo(b) == 0);  // true: số học bằng nhau.
+System.out.println(a.equals(b));          // false: different scale.
+System.out.println(a.compareTo(b) == 0);  // true: numerically equal.
 ```
 
-Nếu hợp đồng là **tiền với scale đúng hai chữ số**, test có thể cần kiểm tra `equals(new BigDecimal("2.00"))`. Nếu chỉ hứa **giá trị số học**, hãy assert bằng `compareTo(...) == 0` hoặc một matcher tương ứng. Không thay đổi assertion chỉ để làm test xanh khi chưa quyết định ý nghĩa của scale.
+If the contract is **money with an exact two-digit scale**, a test may need to check `equals(new BigDecimal("2.00"))`. If it only promises **numeric value**, assert using `compareTo(...) == 0` or an equivalent matcher. Do not change the assertion merely to make the test pass without deciding what scale means.
 
-### 10.2. Không lấy giá trị bất định làm oracle
+### 10.2. Do Not Use Nondeterministic Values as an Oracle
 
-Nếu API không cam kết iteration order, thread scheduling order hoặc định dạng ngày mặc định, test không được phụ thuộc vào một thứ tự xuất hiện do môi trường. Dùng `Locale.ROOT`, `ZoneOffset.UTC`, charset rõ ràng hoặc so kết quả theo quan hệ tập hợp **khi hợp đồng yêu cầu**.
+If an API does not guarantee iteration order, thread scheduling order, or default date formatting, tests must not depend on an order produced by the environment. Use `Locale.ROOT`, `ZoneOffset.UTC`, explicit charsets, or compare results by set semantics **when required by the contract**.
 
-## 11. Kiểm thử quan hệ và bất biến thay vì chỉ một bảng ví dụ
+## 11. Testing Relations and Invariants Instead of Only an Example Table
 
-Test ví dụ rất quan trọng nhưng không thể liệt kê mọi input. Các **property** có thể bắt lỗi rộng hơn:
+Example-based tests are essential, but they cannot enumerate every input. **Properties** can catch bugs more broadly:
 
-- **Monotonicity:** trọng lượng tăng, phí không giảm.
-- **Ràng buộc cận:** mọi input hợp lệ trả phí dương.
-- **Độc lập thứ tự gọi:** gọi `quote(1000, false)` trước hay sau lời gọi khác vẫn trả 25.000.
-- **Quan hệ biến đổi (metamorphic relation):** với cùng trọng lượng, vùng xa tăng đúng 10.000 VND.
-- **Idempotency (nếu được đặc tả):** xử lý lại cùng ID không gây tác dụng phụ lần hai. Không được tự gán thuộc tính này cho một service chưa hứa nó.
+- **Monotonicity:** as weight increases, fee never decreases.
+- **Bounds:** every valid input returns a positive fee.
+- **Call-order independence:** calling `quote(1000, false)` before or after another call still returns 25,000.
+- **Metamorphic relation:** for the same weight, remote delivery adds exactly 10,000 VND.
+- **Idempotency (if specified):** reprocessing the same ID causes no second side effect. Do not assume this property for a service that has not promised it.
 
-Một ví dụ property test về phí vùng xa:
+An example property test for the remote surcharge:
 
 ```java
 @Test
@@ -393,42 +393,42 @@ void remoteSurchargeIsIndependentOfWeight() {
         long local = calculator.quote(grams, false);
         long remote = calculator.quote(grams, true);
         assertEquals(10_000L, remote - local,
-                "Sai phụ phí ở " + grams + " g");
+                "Wrong surcharge at " + grams + " g");
     }
 }
 ```
 
-Đây là kiểm tra **hữu hạn trên toàn bộ 20.000 giá trị** của ví dụ, không phải chứng minh toán học cho mọi số nguyên hoặc mọi phiên bản quy tắc phí. Trong domain lớn hơn có thể dùng property-based testing với dữ liệu ngẫu nhiên **có seed được ghi lại** và cơ chế *shrinking* đáng tin cậy; khi tìm ra bug, bổ sung một regression test cho input nhỏ nhất dễ hiểu.
+This is an **exhaustive finite check across all 20,000 values** in the example, not a mathematical proof for all integers or every version of the fee rules. In larger domains, you can use property-based testing with **recorded-seed** random data and reliable *shrinking*; when a bug is found, add a regression test for the smallest easily understandable input.
 
-**Chú ý test oracle:** property về phụ phí phải đến từ đặc tả “cộng đúng 10.000 VND”, không suy ra từ code. Một property quá chung chung như “phí luôn không âm” có thể xanh với implementation luôn trả `0`, dù sai gần hết nghiệp vụ.
+**Test oracle note:** the surcharge property must come from the specification "adds exactly 10,000 VND", not be inferred from the code. An overly weak property such as "fee is always non-negative" would pass for an implementation that always returns `0`, even though almost all business logic is wrong.
 
-## 12. Hành vi quan sát được gồm cả tác dụng phụ
+## 12. Observable Behavior Includes Side Effects
 
-Hàm thuần dễ test vì chỉ có input → output. Nhưng service thường gửi email, phát sự kiện hoặc ghi repository; những tác dụng phụ này **cũng thuộc hợp đồng bên ngoài**.
+Pure functions are easy to test because they only map input → output. However, services often send emails, emit events, or write to repositories; those side effects **are also part of the external contract**.
 
-Ví dụ một dịch vụ gửi nhắc nhở khi thời hạn đã tới:
+Consider a service that sends a reminder when an expiration time is reached:
 
-- Nếu `expiresAt` còn sau thời điểm hiện tại: trả `false` và **không gửi**.
-- Nếu `expiresAt` bằng hoặc trước thời điểm hiện tại: gửi **một** thông điệp với nội dung `"EXPIRED"`, rồi trả `true`.
-- Nếu email rỗng hoặc ngày hết hạn không hợp lệ theo quy tắc input: từ chối **trước** khi gửi.
-- Clock và cổng gửi thông điệp là dependency cần kiểm soát được trong unit test.
+- If `expiresAt` is still after the current time: return `false` and **do not send**.
+- If `expiresAt` is at or before the current time: send **one** message with content `"EXPIRED"`, then return `true`.
+- If the email is blank or the expiration date is invalid per input rules: reject **before** sending.
+- Both the clock and the message-sending port are dependencies that must be controllable in unit tests.
 
-Ranh giới:
+Boundary:
 
 ```mermaid
 flowchart LR
     A["Unit test"] --> B["ExpiryNotifier"]
     C["Clock.fixed"] --> B
     B --> D["MessageSender interface"]
-    D --> E["RecordingSender fake trong test"]
-    F["Hệ thống gửi thật"] -.->|"Chỉ dùng ở integration tests"| D
+    D --> E["RecordingSender fake in test"]
+    F["Real delivery system"] -.->|"Used only in integration tests"| D
 ```
 
-Đừng test method private “đã gọi hay chưa”. Test có thể quan sát **thông điệp đã được yêu cầu gửi qua cổng** và kết quả mà method public trả về.
+Do not test whether a private method "was called or not." Tests can observe **messages requested to be sent through the port** and the result returned by the public method.
 
-## 13. Production code dễ kiểm thử nhờ dependency injection
+## 13. Testable Production Code via Dependency Injection
 
-Tệp `src/main/java/example/reminders/ExpiryNotifier.java`:
+File `src/main/java/example/reminders/ExpiryNotifier.java`:
 
 ```java
 package example.reminders;
@@ -457,7 +457,7 @@ public final class ExpiryNotifier {
             throw new IllegalArgumentException("recipient must not be blank");
         }
 
-        // Không dùng Instant.now() trực tiếp: lấy thời gian từ dependency.
+        // Do not call Instant.now() directly: obtain time from dependency.
         if (expiresAt.isAfter(clock.instant())) {
             return false;
         }
@@ -468,13 +468,13 @@ public final class ExpiryNotifier {
 }
 ```
 
-`Clock` là API ổn định thuộc `java.time`. Inject `Clock` cho phép production dùng `Clock.systemUTC()`, còn test dùng `Clock.fixed(...)` để xác định thời điểm chính xác.
+`Clock` is a stable API in `java.time`. Injecting `Clock` lets production use `Clock.systemUTC()`, while tests use `Clock.fixed(...)` to pin exact instants.
 
-Phương thức không biết email hay message queue cụ thể: nó chỉ biết **`MessageSender`**, tức cổng giao tiếp của ứng dụng. Đây là ranh giới phù hợp để kiểm thử **ý định gửi**, trong khi việc giao hàng thật (SMTP, HTTP, queue, timeout, retry) thuộc bài kiểm thử tích hợp riêng.
+The method knows nothing about concrete email or message queue implementations: it only knows **`MessageSender`**, the application's communication port. This is the right boundary for testing **sending intent**, while actual delivery (SMTP, HTTP, queues, timeouts, retries) belongs to separate integration tests.
 
-## 14. Unit test dùng fake để xác minh sự kiện gửi
+## 14. Unit Tests Using a Fake to Verify Sent Events
 
-Tệp `src/test/java/example/reminders/ExpiryNotifierTest.java`:
+File `src/test/java/example/reminders/ExpiryNotifierTest.java`:
 
 ```java
 package example.reminders;
@@ -556,24 +556,24 @@ class ExpiryNotifierTest {
 }
 ```
 
-Test không gửi dữ liệu qua mạng thật, không đọc đồng hồ hệ thống và không chờ `Thread.sleep(...)`. Nó quan sát những sự kiện đã phát vào `RecordingSender`.
+The tests send nothing over a real network, never read the system clock, and never call `Thread.sleep(...)`. They observe the events emitted to `RecordingSender`.
 
-Lưu ý: service này **chưa có hợp đồng idempotency**. Nếu hai lần gọi đến hạn, nó sẽ gửi hai lần. Đừng thêm test “chỉ gửi duy nhất một lần cho mỗi người” mà chưa thiết kế idempotency store, bởi đó là **hợp đồng nghiệp vụ mới**, không phải tính chất đã có.
+Note: this service **does not yet have an idempotency contract**. If called twice once expired, it will send twice. Do not add a test claiming "sends only once per recipient" without designing an idempotency store, because that is a **new business contract**, not an existing property.
 
-## 15. Fake, stub, spy và mock: chọn theo câu hỏi kiểm thử
+## 15. Fake, Stub, Spy, and Mock: Choosing by the Test Question
 
-Test double là thành phần thay thế một dependency thật trong lúc test.
+A test double is a component that replaces a real dependency during a test.
 
-| Loại double | Vai trò | Ví dụ |
+| Double Type | Role | Example |
 |---|---|---|
-| **Stub** | Trả về dữ liệu đã thiết lập | Gateway giả trả trạng thái “còn hàng” |
-| **Fake** | Có triển khai đơn giản, thường in-memory | Repository bằng `Map` cho unit/component test |
-| **Spy / recording fake** | Ghi nhận tương tác hoặc sự kiện để test quan sát | `RecordingSender.messages` |
-| **Mock** | Có kỳ vọng tương tác được framework hoặc code test kiểm tra | Xác nhận một event đã được publish với payload cụ thể |
+| **Stub** | Returns preconfigured data | Fake gateway returning "in stock" status |
+| **Fake** | Working simplified implementation, usually in-memory | `Map`-backed repository for unit/component tests |
+| **Spy / recording fake** | Records interactions or events for test observation | `RecordingSender.messages` |
+| **Mock** | Has interaction expectations checked by framework or test code | Asserting an event was published with a specific payload |
 
-Sử dụng test double tại **ranh giới ra bên ngoài** (gửi message, gọi cổng lưu trữ, tính giờ...), không mock toàn bộ class phụ thuộc của hệ thống chỉ vì có thể.
+Use test doubles at **external boundaries** (sending messages, calling storage ports, reading time, etc.); do not mock every collaborating class in the system just because you can.
 
-**Test dễ vỡ do mock quá chi tiết:**
+**Fragile test caused by overly detailed mocking:**
 
 ```text
 verify(helper).normalize();
@@ -582,47 +582,47 @@ verify(helper).calculateFee();
 verify(helper).buildReceipt();
 ```
 
-Nếu cả bốn lời gọi đều là **chi tiết nội bộ**, thay một thuật toán bằng thuật toán khác sẽ làm test vỡ dù kết quả trả về và các tác dụng phụ đúng. Thay vào đó, hãy kiểm tra **receipt được tạo với nội dung nào, có bị gửi sai hay không, và lỗi nào được trả về**.
+If all four calls are **internal details**, swapping one algorithm for another breaks the test even when the return value and side effects are right. Instead, verify **what receipt was produced, whether anything was sent erroneously, and what error was returned**.
 
-Tuy nhiên, có những **tương tác thật sự thuộc hợp đồng**: không được gửi email trước khi đến hạn, chỉ gọi cổng thanh toán sau khi input đã hợp lệ, hoặc chỉ ghi một event sau khi transaction hoàn tất. Khi đó test interaction ở đúng ranh giới là hợp lý.
+However, there are **interactions that genuinely belong to the contract**: do not send email before expiration, only call the payment gateway after input validation succeeds, or only emit an event after a transaction completes. In those cases, testing the interaction at the right boundary is appropriate.
 
-## 16. Tách môi trường bất định để unit test lặp lại được
+## 16. Isolating Nondeterministic Environments for Repeatable Unit Tests
 
-| Phụ thuộc | Vì sao gây flakiness | Cách kiểm soát |
+| Dependency | Why It Causes Flakiness | How to Control |
 |---|---|---|
-| Đồng hồ thật `Instant.now()` | Test gần nửa đêm/ranh giới có thể sai theo thời gian | Inject `Clock.fixed` |
-| Randomness | Không thể biết kết quả chính xác | Inject nguồn random có seed khi **thích hợp** hoặc assert thuộc tính thay vì byte cụ thể |
-| Network/HTTP | Timeout, DNS, firewall, rate limit | Fake HTTP client hoặc test adapter bằng integration test riêng |
-| DB thật dùng chung | Dữ liệu thay đổi, thứ tự chạy ảnh hưởng | Repository fake cho unit; DB riêng cho integration |
-| File path cố định | Đụng trạng thái từ test trước hoặc máy khác | Temp directory, cleanup có kiểm soát |
-| Locale/timezone mặc định | Parse/format khác theo môi trường | Truyền `Locale`, `ZoneId` rõ ràng |
-| Thread scheduling | Một lần ngủ không bảo đảm tác vụ hoàn thành | `Future.get`, latch, timeout có giới hạn |
-| Shared mutable static state | Test chạy riêng xanh, chạy cả suite đỏ | Không chia sẻ hoặc reset tường minh và an toàn |
+| Real clock `Instant.now()` | Tests near midnight/boundaries can fail over time | Inject `Clock.fixed` |
+| Randomness | Exact output cannot be known | Inject seeded random source when **appropriate**, or assert properties rather than specific bytes |
+| Network/HTTP | Timeouts, DNS, firewalls, rate limits | Fake HTTP client or test adapter via separate integration tests |
+| Shared real DB | Mutating data, execution order interference | Fake repository for unit; isolated DB for integration |
+| Fixed file path | Collides with state from prior tests or other machines | Temp directory, controlled cleanup |
+| Default locale/timezone | Parsing/formatting varies by environment | Pass explicit `Locale`, `ZoneId` |
+| Thread scheduling | A sleep does not guarantee task completion | `Future.get`, latches, bounded timeouts |
+| Shared mutable static state | Passes in isolation, fails in full suite | Avoid sharing, or reset explicitly and safely |
 
-Với bảo mật, **không** thay `SecureRandom` của production bằng generator dễ đoán chỉ vì test tiện hơn. Tách phần tạo token thành dependency được test bằng hợp đồng định dạng/độ dài/quyền truy cập; test logic nghiệp vụ bằng fake thích hợp, còn tính an toàn cryptographic do API đáng tin và kiểm thử chuyên biệt đảm nhiệm.
+For security, **do not** replace production `SecureRandom` with a predictable generator merely for test convenience. Extract token generation into a dependency tested by format/length/access contracts; test business logic with an appropriate fake, while cryptographic safety is handled by trusted APIs and specialized testing.
 
-Đừng chỉnh `user.timezone` hoặc `Locale.setDefault(...)` trên toàn process trong một unit test chạy song song nếu code khác cũng đọc global setting. Ưu tiên explicit inputs.
+Do not alter `user.timezone` or `Locale.setDefault(...)` process-wide in a unit test running in parallel if other code reads global settings. Prefer explicit inputs.
 
-## 17. Khi unit test cần đối tượng mutable hoặc state machine
+## 17. When Unit Tests Need Mutable Objects or State Machines
 
-Không phải mọi đối tượng chỉ có một lần gọi. Với **stateful object**, hợp đồng có thể mô tả một **chuỗi thao tác**:
+Not every object has only a single method call. For a **stateful object**, the contract may describe a **sequence of operations**:
 
 ```text
-Mới tạo → Có thể thêm hàng → Đã chốt → Không được sửa nữa
+Created → Items can be added → Checked out → No further edits allowed
 ```
 
-Các trường hợp cần kiểm tra:
+Cases to verify:
 
-- Sau khi tạo, state công khai ban đầu có đúng không?
-- Thêm hàng làm tổng tăng thế nào?
-- Chốt thành công có làm chuyển trạng thái không?
-- Thử sửa khi đã chốt có bị từ chối không?
-- Hai thao tác liên tiếp có giữ bất biến (số lượng không âm, tổng nhất quán) không?
+- After creation, is the initial public state correct?
+- How does adding items increase the total?
+- Does checking out successfully transition the state?
+- Are modifications rejected once checked out?
+- Do consecutive operations preserve invariants (non-negative quantities, consistent total)?
 
-Một unit test có thể chạy nhiều bước **cần thiết để tạo trạng thái**, nhưng assertions phải tập trung vào hành vi được hứa:
+A unit test may execute multiple steps **needed to reach a state**, while assertions focus on the promised behavior:
 
 ```java
-// Pseudocode minh họa một API giỏ hàng khác, không thuộc demo ShippingFee:
+// Pseudocode illustrating a different cart API, not part of the ShippingFee demo:
 Cart cart = new Cart();
 cart.add("SKU-1", 2);
 cart.checkout();
@@ -632,15 +632,15 @@ assertThrows(IllegalStateException.class,
         () -> cart.add("SKU-2", 1));
 ```
 
-Đây là **pseudocode**, vì `Cart`/`CartStatus` được giả định là API nghiệp vụ của hệ thống khác. Không sao chép đoạn này như một chương trình chạy độc lập nếu chưa định nghĩa các class.
+This is **pseudocode**, as `Cart`/`CartStatus` are assumed to be domain APIs of another system. Do not copy this snippet as a standalone runnable program without defining those classes.
 
-**Không nhất thiết kiểm tra** số lần một setter nội bộ được gọi. Hãy kiểm tra state mà API công khai cho phép quan sát hoặc một event mà đơn vị được yêu cầu phát ra.
+**You do not need to verify** how many times an internal setter was invoked. Verify state exposed through the public API or events the unit is required to emit.
 
-## 18. Tệp, mạng và database: biết khi nào cần nâng cấp lên integration test
+## 18. Files, Network, and Databases: Knowing When to Escalate to Integration Tests
 
-Test ghi tệp thực, chạy database hoặc gọi HTTP thật có thể rất giá trị, nhưng nó không còn là **unit test hoàn toàn cô lập**.
+Tests that write real files, hit a database, or make real HTTP calls can be very valuable, but they are no longer **fully isolated unit tests**.
 
-Với tệp, JUnit Jupiter hỗ trợ `@TempDir` để tạo thư mục tạm cho mỗi test hoặc lifecycle phù hợp:
+For files, JUnit Jupiter supports `@TempDir` to create a temporary directory per test or appropriate lifecycle:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -654,7 +654,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @Test
 void writesReportInTemporaryDirectory(@TempDir Path tempDir)
         throws Exception {
-    // ReceiptFileWriter là adapter thật cần được định nghĩa trong dự án.
+    // ReceiptFileWriter is a real adapter that must be defined in the project.
     Path result = new ReceiptFileWriter()
             .write(tempDir, "OK");
 
@@ -664,26 +664,26 @@ void writesReportInTemporaryDirectory(@TempDir Path tempDir)
 }
 ```
 
-Đây là **ví dụ component/integration test minh họa** cho một adapter `ReceiptFileWriter` giả định, không phải đoạn mã độc lập chạy cùng demo tính phí. Khi kiểm thử adapter tệp thật, không viết đường dẫn tuyệt đối vào source và không sửa/xóa tệp người dùng.
+This is an **illustrative component/integration test example** for a hypothetical `ReceiptFileWriter` adapter, not standalone code running alongside the fee calculator demo. When testing real file adapters, do not hardcode absolute paths in source and never modify or delete user files.
 
-Với database, unit test của service có thể dùng một repository fake; cần **integration test riêng** kiểm tra transaction, unique constraint, SQL mapping và behavior của driver. Với HTTP, unit test có thể fake một client interface, nhưng vẫn cần integration/contract test xác minh schema và status codes với endpoint phù hợp.
+For databases, service unit tests can use a fake repository; **separate integration tests** are needed to verify transactions, unique constraints, SQL mapping, and driver behavior. For HTTP, unit tests can fake a client interface, while integration/contract tests verify schemas and status codes against an appropriate endpoint.
 
-Mục tiêu không phải “mọi test phải chạy trong 1 ms”, mà là **mỗi test biết rõ ranh giới của mình**, có mức cô lập và chi phí tương ứng.
+The goal is not "every test must run in 1 ms," but rather **each test knows its own boundary**, with matching isolation and cost.
 
-## 19. Test chạy song song và vấn đề chia sẻ trạng thái
+## 19. Parallel Test Execution and Shared State Issues
 
-JUnit Jupiter mặc định sử dụng **một instance test class cho mỗi test method** theo lifecycle thông thường, nhưng điều này không cứu được dữ liệu **static mutable** hoặc tài nguyên ngoài process. Khi bật parallel execution, các test dùng chung biến global, port cố định hoặc cùng file path có thể gây lỗi không ổn định.
+By default, JUnit Jupiter uses **one test class instance per test method** under the standard lifecycle, but this does not protect **static mutable** data or out-of-process resources. When parallel execution is enabled, tests sharing global variables, fixed ports, or the same file paths can cause intermittent failures.
 
-Các nguyên tắc:
+Principles:
 
-1. Ưu tiên tạo mới fixture bên trong mỗi test hoặc trong `@BeforeEach`.
-2. Tránh test phụ thuộc một test khác chạy trước.
-3. Không ghim giá trị PID, port, thời gian hiện tại hoặc thứ tự lặp của `HashMap` nếu hợp đồng không yêu cầu.
-4. Không dùng `Thread.sleep(100)` để hy vọng một worker đã hoàn tất.
-5. Với nhiệm vụ đồng thời, dùng `CountDownLatch` hoặc `Future.get(timeout)` để phối hợp có thời hạn; phân biệt timeout với kết quả hoàn tất.
-6. Nếu một test thật sự đụng global resource khó cô lập, đánh dấu và cấu hình chạy phù hợp, nhưng cần cân nhắc sửa thiết kế thay vì khóa toàn bộ test suite.
+1. Prefer creating fresh fixtures inside each test or in `@BeforeEach`.
+2. Avoid tests depending on another test running beforehand.
+3. Do not pin PIDs, ports, current time, or `HashMap` iteration order unless required by the contract.
+4. Do not use `Thread.sleep(100)` hoping a worker has finished.
+5. For concurrent tasks, use `CountDownLatch` or `Future.get(timeout)` for bounded coordination; distinguish timeouts from task completion.
+6. If a test truly touches a hard-to-isolate global resource, tag and configure its execution appropriately, while considering fixing the design instead of serializing the entire test suite.
 
-Ví dụ có giới hạn thời gian chờ:
+Example with a bounded wait:
 
 ```java
 import java.util.concurrent.*;
@@ -696,19 +696,19 @@ try (ExecutorService executor =
 }
 ```
 
-Đoạn trên minh họa **cách chờ kết quả**, không phải bằng chứng đúng đắn của một thuật toán đồng thời khó. Virtual threads không tự giải quyết data race. Timeout phải tính tới môi trường CI; nếu `get(...)` ném `TimeoutException`, test phải **thất bại hoặc hủy theo chính sách**, không coi như thành công.
+The snippet above illustrates **how to wait for a result**, not a correctness proof for a hard concurrent algorithm. Virtual threads do not eliminate data races on their own. Timeouts must account for CI environments; if `get(...)` throws `TimeoutException`, the test must **fail or abort according to policy**, not treat it as success.
 
-### 19.1. Tránh test dựa trên thời gian tuyệt đối
+### 19.1. Avoid Tests Based on Absolute Timing
 
-`assertTimeout(...)` và `@Timeout` có ích để ngăn test treo hoặc kiểm soát độ trễ ở mức phù hợp. Nhưng **đừng gắn test tính đúng nghiệp vụ** vào một ngưỡng 1 ms trên CI đang chịu tải. Performance benchmark hoặc latency SLO cần môi trường và phương pháp đo riêng.
+`assertTimeout(...)` and `@Timeout` are useful for preventing hung tests or enforcing reasonable latency bounds. However, **do not tie functional correctness tests** to a 1 ms threshold on a loaded CI runner. Performance benchmarks or latency SLOs require dedicated environments and measurement methods.
 
-Với timeout **preemptive**, test có thể chạy ở thread khác và ảnh hưởng tới ngữ cảnh theo thread, transaction hoặc cleanup; chỉ dùng khi hiểu hệ quả và có nhu cầu thật sự.
+With **preemptive** timeouts, tests may execute on another thread and affect thread-bound contexts, transactions, or cleanup; use them only when you understand the implications and genuinely need them.
 
-## 20. Coverage, mutation testing và chất lượng test
+## 20. Coverage, Mutation Testing, and Test Quality
 
-**Line coverage** cho biết phần mã đã được chạy; **branch coverage** cho biết những nhánh nào đã được thực thi. Chúng có ích để phát hiện lỗ hổng lớn, nhưng không trả lời trực tiếp “test đã xác minh đúng hành vi chưa?”.
+**Line coverage** tells you which parts of code ran; **branch coverage** tells you which branches executed. They help spot major gaps, but do not directly answer "did the test verify the right behavior?"
 
-Ví dụ rất kém:
+A very poor example:
 
 ```java
 @Test
@@ -717,106 +717,106 @@ void methodDoesNotCrash() {
 }
 ```
 
-Test này có thể làm dòng tính phí được đánh dấu covered, nhưng nếu hàm trả `999_999` thay vì `25_000`, nó vẫn xanh. Cần assertion kiểm tra **đầu ra mong đợi**.
+This test causes the fee-calculation lines to be marked covered, yet if the method returned `999_999` instead of `25_000`, it would still pass. You need assertions checking the **expected output**.
 
-### 20.1. Mutation testing hỏi câu hỏi mạnh hơn
+### 20.1. Mutation Testing Asks a Stronger Question
 
-Một công cụ mutation testing có thể cố ý thay đổi mã như:
+A mutation testing tool can deliberately modify code such as:
 
-- `weightGrams < 1` thành `weightGrams <= 1`.
-- `(weightGrams - 1) / 1000` thành `weightGrams / 1000`.
-- `remote ? total + 10_000L : total` thành `remote ? total : total`.
+- `weightGrams < 1` to `weightGrams <= 1`.
+- `(weightGrams - 1) / 1000` to `weightGrams / 1000`.
+- `remote ? total + 10_000L : total` to `remote ? total : total`.
 
-Bộ test tốt nên **fail** khi những thay đổi này vi phạm hợp đồng. Các mutation *equivalent* (đổi code nhưng hành vi không đổi trong miền hợp lệ) cần được đánh giá riêng; mutation score cũng không phải thước đo tuyệt đối.
+A good test suite should **fail** when these changes violate the contract. *Equivalent* mutations (code changes whose behavior is identical across the valid domain) must be evaluated separately; mutation score is not an absolute metric either.
 
-Các công cụ như JaCoCo cho coverage và PIT cho mutation testing có thể bổ sung vào build khi dự án cần, nhưng **mục tiêu là phát hiện lỗi quan trọng**. Không đặt KPI chỉ về phần trăm khiến team viết test vô nghĩa để đạt số.
+Tools like JaCoCo for coverage and PIT for mutation testing can be added to the build when the project needs them, but the **goal is catching important defects**. Do not set percentage-only KPIs that push teams into writing meaningless tests just to hit numbers.
 
-## 21. Khi yêu cầu thay đổi, test nên phản ứng thế nào?
+## 21. When Requirements Change, How Should Tests React?
 
-Nếu sửa code nhưng **hợp đồng không đổi**, unit test hành vi nên tiếp tục xanh. Ví dụ thay công thức tính bậc phí bằng bảng lookup nhưng vẫn trả đúng các số trong mục 3.
+If code changes while the **contract stays the same**, behavioral unit tests should remain green. For instance, replacing the tier-calculation formula with a lookup table while returning the exact same numbers from section 3.
 
-Nếu **hợp đồng đổi**, test phải được cập nhật có chủ đích. Ví dụ:
+If the **contract changes**, tests must be updated intentionally. Examples:
 
-- Chính sách tăng trọng lượng tối đa từ 20.000 lên 25.000 g.
-- Phụ phí vùng xa đổi từ 10.000 lên 12.000 VND.
-- Điều kiện hết hạn đổi từ `expiresAt <= now` sang `expiresAt < now`.
+- Policy raises maximum weight from 20,000 to 25,000 g.
+- Remote surcharge changes from 10,000 to 12,000 VND.
+- Expiration condition changes from `expiresAt <= now` to `expiresAt < now`.
 
-Quy trình hợp lý:
+Sensible workflow:
 
-1. Xác nhận thay đổi nghiệp vụ được chấp thuận; cập nhật đặc tả và ví dụ hành vi.
-2. Viết hoặc cập nhật test để thể hiện **hợp đồng mới**; thấy test đỏ là dự kiến nếu production chưa đổi.
-3. Sửa implementation; chạy test liên quan và test hồi quy.
-4. Xem xét adapter, integration và contract tests bị ảnh hưởng.
-5. Review xem thay đổi test có thực sự phản ánh yêu cầu, hay chỉ “nới assertion” để che bug.
+1. Confirm the business change is approved; update the specification and behavioral examples.
+2. Write or update tests to express the **new contract**; seeing tests fail is expected before production code changes.
+3. Update the implementation; run relevant tests and regression tests.
+4. Review affected adapters, integration tests, and contract tests.
+5. Review whether test changes truly reflect the requirement rather than "loosening assertions" to hide a bug.
 
-Đây là nền tảng của **regression testing** và có thể dùng trong vòng **red → green → refactor** của test-driven development (TDD). TDD là một cách tổ chức công việc, không phải điều kiện bắt buộc để có unit test tốt. Điều cốt lõi là test được rút ra từ **điều được hứa**, không chỉ từ behavior tình cờ của phiên bản code hiện tại.
+This is the foundation of **regression testing** and can be used within the **red → green → refactor** cycle of test-driven development (TDD). TDD is a workflow organization technique, not a prerequisite for good unit tests. What matters is that tests are derived from **what is promised**, not merely from accidental behavior of the current code version.
 
-## 22. Những lỗi thường gặp khi thiết kế unit test
+## 22. Common Mistakes in Unit Test Design
 
-| Sai lầm | Hệ quả | Cách làm phù hợp |
+| Mistake | Consequence | Appropriate Practice |
 |---|---|---|
-| Test gọi method nhưng không assert | Coverage tăng mà kết quả sai vẫn xanh | Assert giá trị, ngoại lệ hoặc tác dụng phụ thực |
-| Copy nguyên công thức production vào expected | Code và test có thể cùng một lỗi | Tính expected từ rule/bảng ví dụ độc lập |
-| Test private method qua reflection | Refactor đổi cấu trúc làm test vỡ | Test public contract; tách domain logic nếu cần |
-| Mock mọi đối tượng, kể cả value object | Test kiểm tra cách code chạy thay vì hành vi | Dùng object thật cho logic thuần và fake ở boundary |
-| Ghim số lần gọi helper nội bộ | Thay thuật toán làm test vỡ dù kết quả đúng | Chỉ xác minh tương tác là một phần hợp đồng |
-| Không thử giá trị sát ranh giới | Bỏ sót off-by-one | Dùng b−1, b, b+1 và invalid cases |
-| Gọi `Instant.now()` trong assert của test | Flaky khi qua ranh giới thời gian | `Clock.fixed` và expected time rõ ràng |
-| Dựa vào locale/timezone mặc định | Test khác nhau theo máy | Dùng locale, zone và charset tường minh |
-| Dùng một database/tệp thật dùng chung cho mọi unit test | Test phụ thuộc thứ tự và môi trường | Fake cho unit; tài nguyên cô lập cho integration |
-| Bắt exception chung rồi bỏ qua | Lỗi xảy ra ở lời gọi khác vẫn xanh | `assertThrows` quanh đúng operation |
-| So sánh số thực/BigDecimal sai semantics | Test fail vô nghĩa hoặc bỏ sót bug | Chọn assertion theo hợp đồng giá trị và scale |
-| Giả định thứ tự collection không được hứa | Flaky khi thay Java version/implementation | Chỉ assert ordering khi hợp đồng quy định |
-| Tự retry test thất bại nhiều lần rồi coi xanh | Che giấu race/flaky defects | Điều tra nguyên nhân; kiểm soát dependency |
-| Chỉ nhìn tỷ lệ line coverage | Không biết test có bắt lỗi hay không | Review oracle, boundaries, mutation và rủi ro |
-| Dùng `Thread.sleep` để đợi hệ thống | Không có bảo đảm đồng bộ | Dùng latch/future/clock và timeout phù hợp |
-| Không tách unit với integration | Suite chậm và khó biết vì sao thất bại | Phân tầng, đặt tên, cấu hình thực thi riêng |
+| Test calls a method without asserting | Coverage rises while wrong results still pass | Assert real values, exceptions, or side effects |
+| Copying the production formula into expected | Code and test can share the exact same bug | Compute expected from independent rules/tables |
+| Testing private methods via reflection | Refactoring structure breaks tests | Test public contracts; extract domain logic if needed |
+| Mocking every object, including value objects | Test verifies how code runs instead of behavior | Use real objects for pure logic and fakes at boundaries |
+| Pinning call counts on internal helpers | Changing algorithms breaks tests despite right results | Only verify interactions that are part of the contract |
+| Skipping values near boundaries | Misses off-by-one bugs | Use b−1, b, b+1 and invalid cases |
+| Calling `Instant.now()` inside test assertions | Flaky across time boundaries | `Clock.fixed` and explicit expected times |
+| Relying on default locale/timezone | Tests vary across machines | Use explicit locale, zone, and charset |
+| Sharing one real database/file across all unit tests | Tests depend on order and environment | Fakes for unit tests; isolated resources for integration |
+| Catching broad exceptions and ignoring them | Errors on another call still pass | Tight `assertThrows` around the exact operation |
+| Comparing floats/`BigDecimal` with wrong semantics | Meaningless failures or missed bugs | Choose assertions matching value and scale contracts |
+| Assuming unpromised collection order | Flaky across Java versions/implementations | Assert ordering only when required by the contract |
+| Retrying failing tests repeatedly until green | Masks races/flaky defects | Investigate root cause; control dependencies |
+| Looking only at line coverage | Cannot tell whether tests actually catch bugs | Review oracles, boundaries, mutations, and risk |
+| Using `Thread.sleep` to wait for the system | No synchronization guarantee | Use latches/futures/clocks and appropriate timeouts |
+| Failing to separate unit from integration tests | Slow suite and unclear failure causes | Separate tiers, naming, and execution configuration |
 
-## 23. Bài tập tự luyện
+## 23. Practice Exercises
 
-**Bài 1 — Viết test từ contract.** Có hàm tính chiết khấu: đơn dưới 1.000.000 VND không giảm; từ 1.000.000 VND trở lên giảm 5%, làm tròn theo chính sách được định nghĩa. Trước khi viết code, hãy tạo bảng đầu vào gồm 999.999, 1.000.000 và 1.000.001 VND; xác định rõ kiểu số tiền, rounding và exception cho giá trị âm.
+**Exercise 1 — Writing tests from a contract.** Consider a discount function: orders under 1,000,000 VND receive no discount; orders of 1,000,000 VND or more receive 5% off, rounded per a defined policy. Before writing code, create an input table containing 999,999, 1,000,000, and 1,000,001 VND; explicitly define the monetary type, rounding mode, and exception for negative values.
 
-**Bài 2 — Tìm test phụ thuộc implementation.** Một test kiểm tra lớp `OrderService` gọi `privateCalculator.compute()` đúng ba lần. Nếu thay cách tính bằng một phép tổng hợp duy nhất, test đỏ dù tổng tiền đúng. Hãy viết lại test để xác minh kết quả tiền và event công khai thay vì số lần gọi helper.
+**Exercise 2 — Spotting implementation-coupled tests.** A test checks that `OrderService` calls `privateCalculator.compute()` exactly three times. If the calculation is replaced by a single aggregated operation, the test fails even though the total amount is right. Rewrite the test to verify the monetary output and public events instead of helper call counts.
 
-**Bài 3 — Thêm contract cases.** Với `ShippingFeeCalculator`, viết thêm test cho 19.000, 19.001 và 20.000 g ở cả hai vùng. Tính expected từ quy tắc biểu phí trước khi chạy.
+**Exercise 3 — Adding contract cases.** For `ShippingFeeCalculator`, add tests for 19,000, 19,001, and 20,000 g in both regions. Calculate expected values from the fee schedule before running.
 
-**Bài 4 — Thay môi trường bằng dependency.** Một method dùng `LocalDate.now()` và gửi email khi đến hạn. Hãy refactor nhận `Clock`, inject `Clock.fixed` và dùng recording fake như `ExpiryNotifierTest` để test trước hạn, đúng hạn và sau hạn.
+**Exercise 4 — Replacing environment dependencies.** A method uses `LocalDate.now()` and sends an email when due. Refactor it to accept a `Clock`, inject `Clock.fixed`, and use a recording fake like `ExpiryNotifierTest` to test before due, at due, and past due.
 
-**Bài 5 — Chọn test boundary.** Một repository JDBC thực thi SQL, còn service chỉ quyết định có gọi `save` khi dữ liệu hợp lệ không. Đề xuất unit test cho service bằng fake, và integration test riêng để xác minh mapping SQL/transaction trên database test.
+**Exercise 5 — Choosing test boundaries.** A JDBC repository executes SQL, while a service only decides whether to call `save` when data is valid. Propose unit tests for the service using a fake, and separate integration tests to verify SQL mapping/transactions on a test database.
 
-**Bài 6 — Viết invariant.** Với một giỏ hàng, xác định ba bất biến thật sự thuộc API: tổng không âm, không được sửa sau khi chốt, và số lượng mặt hàng bằng tổng chi tiết. Thiết kế test không phụ thuộc vào cách lưu giỏ hàng trong `Map` hay `List`.
+**Exercise 6 — Writing invariants.** For a shopping cart, identify three true API invariants: non-negative total, no modifications after checkout, and item count equals the sum of line-item quantities. Design tests that do not depend on whether the cart stores items in a `Map` or a `List`.
 
-**Bài 7 — Mutation review.** Nếu ai đó vô tình đổi `(weightGrams - 1) / 1_000` thành `weightGrams / 1_000`, test nào trong bộ hiện tại phát hiện lỗi? Tạo một trường hợp biên mới nếu bộ test chưa đủ.
+**Exercise 7 — Mutation review.** If someone accidentally changes `(weightGrams - 1) / 1_000` to `weightGrams / 1_000`, which test in the current suite catches the defect? Create a new boundary case if the existing suite is insufficient.
 
-## 24. Checklist review unit test trước khi merge
+## 24. Unit Test Review Checklist Before Merge
 
-1. Test đang xác minh **hành vi nào của hợp đồng**? Có thể mô tả bằng một câu từ góc nhìn người gọi không?
-2. Expected value xuất phát từ **đặc tả/ví dụ độc lập**, hay chỉ lặp lại logic implementation?
-3. Đã thử happy path, invalid input, giá trị biên và hành vi không được phép chưa?
-4. Ngoại lệ được kiểm tra đúng operation và đúng loại theo hợp đồng chưa?
-5. Có tác dụng phụ nào phải kiểm tra (gửi, ghi, thay đổi state), kể cả **không được thực hiện** khi đầu vào không hợp lệ?
-6. Test có dùng clock/randomness/network/DB/file cố định khiến kết quả phụ thuộc môi trường không?
-7. Test double có đặt ở **boundary** cần thay thế hay chỉ đang mock chi tiết nội bộ?
-8. Có dependency nào dùng chung giữa các test khiến thứ tự chạy ảnh hưởng kết quả không?
-9. Assertions đã phù hợp với `BigDecimal`, `double`, collection order, optional và equality semantics chưa?
-10. Test có chịu được **refactor không đổi hợp đồng** không?
-11. Nếu đổi contract, có test hồi quy nào chứng minh chính xác yêu cầu mới không?
-12. Có phân biệt unit, component, integration và consumer/provider contract tests?
-13. Test suite có chạy tin cậy trong CI với phiên bản JDK/JUnit và dependency đã được kiểm soát không?
-14. Khi một assertion fail, tên test và thông báo có đủ giúp tìm điều kiện nghiệp vụ bị vi phạm không?
-15. Coverage và mutation results có được dùng để **chỉ ra lỗ hổng** chứ không phải mục tiêu hình thức?
+1. **Which contract behavior** does the test verify? Can it be described in one sentence from the caller's perspective?
+2. Do expected values come from an **independent specification/example**, or do they merely repeat the implementation logic?
+3. Have happy paths, invalid inputs, boundary values, and disallowed behaviors been tested?
+4. Are exceptions tested on the exact operation and with the exact type specified by the contract?
+5. Are required side effects verified (sending, writing, mutating state), including **not occurring** on invalid inputs?
+6. Does the test hardcode clock/randomness/network/DB/files that make results environment-dependent?
+7. Are test doubles placed at the **boundaries** that need replacing rather than mocking internal details?
+8. Is any dependency shared across tests in a way that makes execution order affect outcomes?
+9. Do assertions match `BigDecimal`, `double`, collection ordering, `Optional`, and equality semantics?
+10. Can the tests withstand **contract-preserving refactors**?
+11. If the contract changed, is there a regression test proving the new requirement accurately?
+12. Are unit, component, integration, and consumer/provider contract tests clearly distinguished?
+13. Does the test suite run reliably in CI with controlled JDK/JUnit versions and dependencies?
+14. When an assertion fails, do the test name and message give enough context to locate the violated business rule?
+15. Are coverage and mutation results used to **identify gaps** rather than as formalistic targets?
 
-**Kết luận:** unit test có giá trị khi nó biến **hợp đồng quan sát được** thành một tập ví dụ, trường hợp biên và bất biến có thể kiểm chứng tự động. Với Java 27, dùng JUnit Jupiter, các giá trị bất biến, dependency injection, `Clock.fixed` và fake ở ranh giới giúp test nhanh, ổn định và dễ đọc. Một bộ test tốt cho phép đội ngũ **thay đổi cách thực hiện mà không sợ phá lời hứa với người dùng API**, đồng thời báo đỏ rõ ràng khi chính lời hứa ấy bị vi phạm.
+**Conclusion:** unit tests are valuable when they turn an **observable contract** into an automatically verifiable set of examples, boundary cases, and invariants. With Java 27, using JUnit Jupiter, immutable values, dependency injection, `Clock.fixed`, and fakes at boundaries keeps tests fast, stable, and readable. A good test suite lets a team **change how things are implemented without fear of breaking promises to API callers**, while failing loudly whenever those promises themselves are violated.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-- [JUnit 6.1.3 — User Guide](https://docs.junit.org/6.1.3/overview.html): JUnit Platform/Jupiter, yêu cầu Java 17+ và định hướng viết test hiện hành.
-- [JUnit 6.1.3 — Writing Tests](https://docs.junit.org/6.1.3/writing-tests/intro.html): tổ chức `@Test`, assertions và các tính năng Jupiter.
-- [JUnit 6.1.3 — Assertions](https://docs.junit.org/6.1.3/writing-tests/assertions.html): `assertEquals`, `assertAll`, `assertThrows`, `assertThrowsExactly` và các kiểu assertion.
-- [JUnit 6.1.3 — Parameterized Tests](https://docs.junit.org/6.1.3/writing-tests/parameterized-tests.html): `@ParameterizedTest`, `@CsvSource`, `@ValueSource` và các nguồn test data.
-- [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html): Gradle, Maven, JUnit BOM và launcher/engine.
-- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): `Clock.fixed` và việc thay thế thời gian hệ thống trong test.
-- [Java SE 27 — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): khác biệt giữa `equals`, `compareTo` và scale.
-- [Java SE 27 — Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): validation, `requireNonNull` và các phương thức utility.
-- [Java SE 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): thao tác tệp khi viết integration test với thư mục tạm.
-- [Java SE 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): cách quản lý vòng đời task và chờ completion khi kiểm thử đồng thời.
+- [JUnit 6.1.3 — User Guide](https://docs.junit.org/6.1.3/overview.html): JUnit Platform/Jupiter, Java 17+ requirement, and modern testing guidance.
+- [JUnit 6.1.3 — Writing Tests](https://docs.junit.org/6.1.3/writing-tests/intro.html): organizing `@Test`, assertions, and Jupiter features.
+- [JUnit 6.1.3 — Assertions](https://docs.junit.org/6.1.3/writing-tests/assertions.html): `assertEquals`, `assertAll`, `assertThrows`, `assertThrowsExactly`, and assertion forms.
+- [JUnit 6.1.3 — Parameterized Tests](https://docs.junit.org/6.1.3/writing-tests/parameterized-tests.html): `@ParameterizedTest`, `@CsvSource`, `@ValueSource`, and test data sources.
+- [JUnit 6.1.3 — Build Support](https://docs.junit.org/6.1.3/running-tests/build-support.html): Gradle, Maven, JUnit BOM, and launcher/engine.
+- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): `Clock.fixed` and replacing system time in tests.
+- [Java SE 27 — BigDecimal](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): differences between `equals`, `compareTo`, and scale.
+- [Java SE 27 — Objects](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): validation, `requireNonNull`, and utility methods.
+- [Java SE 27 — Files](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): file operations when writing integration tests with temporary directories.
+- [Java SE 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): managing task lifecycles and awaiting completion when testing concurrency.

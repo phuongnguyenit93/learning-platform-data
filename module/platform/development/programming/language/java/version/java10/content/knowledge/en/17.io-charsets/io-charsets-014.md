@@ -1,39 +1,39 @@
-# Kiểm thử dữ liệu tiếng Việt với bộ mã đầu vào và đầu ra khác nhau (Java 10+)
+# Testing Vietnamese Data with Different Input and Output Charsets (Java 10+)
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Một ứng dụng Java có thể nhận tệp văn bản từ hệ thống A bằng **UTF-8** nhưng phải xuất sang hệ thống B bằng **UTF-16LE**; hoặc đọc nội dung tiếng Việt từ mạng, kiểm tra rồi ghi một tệp UTF-8 mới. Chỉ nhìn thấy chữ “Tiếng Việt” hiển thị đúng trên màn hình **chưa đủ** để kết luận việc chuyển mã đã chính xác.
+A Java application may receive text files from system A in **UTF-8** yet need to output to system B in **UTF-16LE**; or read Vietnamese content over the network, validate it, and write a new UTF-8 file. Merely seeing "Tiếng Việt" display nicely on screen **is not enough** to conclude transcoding succeeded.
 
-Dữ liệu tiếng Việt là bộ kiểm thử hữu ích vì có các ký tự như `ă, â, ê, ô, ơ, ư, đ` và nhiều dấu thanh. Nếu chương trình đọc byte bằng charset không đúng, chuỗi có thể bị biến thành *mojibake* (chữ bị loạn mã), bị thay bằng dấu hỏi, hoặc ném lỗi giải mã. Ngược lại, khi writer dùng charset không biểu diễn được ký tự đích, dữ liệu cũng có thể bị mất.
+Vietnamese data makes a valuable test suite because it includes letters like `ă, â, ê, ô, ơ, ư, đ` and multiple tone marks. If a program reads bytes using the wrong charset, strings can turn into *mojibake* (garbled text), question marks, or throw decoding errors. Conversely, when a writer uses a charset unable to represent target characters, data can also be lost.
 
-Từ Java 10, chúng ta có thể dùng `Reader.transferTo(Writer)` để chuyển dữ liệu ở **tầng ký tự** từ một Reader sang một Writer; các API `Charset`, `Files.newBufferedReader`, `Files.newBufferedWriter` và `CharsetDecoder/CharsetEncoder` vẫn là cách xử lý đúng trong Java hiện đại.
+Since Java 10, we can use `Reader.transferTo(Writer)` to transfer data at the **character layer** from a Reader to a Writer; `Charset`, `Files.newBufferedReader`, `Files.newBufferedWriter`, and `CharsetDecoder/CharsetEncoder` remain the right tools in modern Java.
 
-**Mục tiêu của bài:** thực hiện và kiểm thử một đường đi cụ thể:
+**Goal of this lesson:** execute and verify a concrete pipeline:
 
-`Tệp UTF-8 → giải mã đúng → String/ký tự Java → mã hóa UTF-16LE → tệp mới → giải mã UTF-16LE → xác nhận nội dung → mã hóa lại UTF-8 → kiểm tra byte.`
+`UTF-8 file → decode properly → Java String/characters → encode UTF-16LE → new file → decode UTF-16LE → verify content → re-encode UTF-8 → verify bytes.`
 
-Bài còn bao gồm các test lỗi có chủ đích: chọn sai charset đầu vào, dữ liệu byte không hợp lệ, charset đầu ra không chứa tiếng Việt, khác chuẩn hóa Unicode và các tình huống BOM.
+The lesson also covers deliberate negative tests: wrong input charset, malformed byte data, output charset lacking Vietnamese support, Unicode normalization differences, and BOM scenarios.
 
-Sau bài này, bạn cần phân biệt được **text equality**, **byte equality**, **charset conversion**, **Unicode normalization** và **mất dữ liệu do lỗi encoding**; viết test độc lập môi trường và không dựa vào charset mặc định của máy chạy.
+After this lesson, you should be able to distinguish **text equality**, **byte equality**, **charset conversion**, **Unicode normalization**, and **encoding-error data loss**, and write environment-independent tests without relying on the host machine's default charset.
 
-## 2. Charset là hợp đồng chuyển đổi byte ↔ ký tự
+## 2. Charset Is the Byte ↔ Character Conversion Contract
 
-`Charset` quy định cách diễn dịch các byte thành ký tự khi **đọc** và cách biến ký tự thành byte khi **ghi**:
+`Charset` defines how bytes are interpreted into characters when **reading** and how characters become bytes when **writing**:
 
 ```text
 INPUT BYTES --[CharsetDecoder: inputCharset]--> Java characters
 Java characters --[CharsetEncoder: outputCharset]--> OUTPUT BYTES
 ```
 
-Một số điểm mấu chốt:
+Key takeaways:
 
-1. Byte không tự mang thông tin chắc chắn về charset. Hệ thống gửi phải định nghĩa charset trong protocol, metadata hoặc tài liệu định dạng.
-2. `String` trong Java đại diện cho chuỗi ký tự ở mức Unicode, không phải mảng byte UTF-8 hay UTF-16LE của file. `String.length()` đếm **UTF-16 code units**, không đếm byte hoặc luôn là số ký tự con người nhìn thấy.
-3. Hai tệp có thể dùng **bộ byte khác nhau** nhưng giải mã thành **cùng một String**. Đó chính là mục đích của việc chuyển mã.
-4. Nếu cùng một dãy byte bị đọc bằng charset sai, `String` tạo ra có thể khác ngay từ đầu. Đổi charset **khi ghi** không sửa được dữ liệu đã bị diễn dịch sai một cách đáng tin cậy.
-5. Charset không tự chuẩn hóa Unicode về NFC/NFD; **giải mã đúng byte** và **chuẩn hóa các code point** là hai thao tác khác nhau.
+1. Bytes do not carry guaranteed encoding information themselves. The sender must define the charset in protocol, metadata, or format specifications.
+2. `String` in Java represents a sequence of Unicode characters, not the file's UTF-8 or UTF-16LE byte array. `String.length()` counts **UTF-16 code units**, not bytes or necessarily user-perceived characters.
+3. Two files can use **different byte sequences** yet decode into **the exact same String**. That is the whole point of transcoding.
+4. If a byte sequence is read using the wrong charset, the resulting `String` is already wrong upfront. Changing the charset **when writing** cannot reliably repair mis-interpreted data.
+5. Charset does not normalize Unicode to NFC/NFD; **decoding bytes accurately** and **normalizing code points** are two separate operations.
 
-Ví dụ:
+Example:
 
 ```java
 var text = "Tiếng Việt";
@@ -44,57 +44,57 @@ String restored = new String(bytes,
 System.out.println(text.equals(restored)); // true
 ```
 
-Đây là ví dụ trong thân một phương thức. Dùng **cùng charset** ở hai chiều của một đường truyền byte là điều kiện thông thường để khôi phục text không mất mát.
+This example sits inside a method body. Using **the same charset** on both sides of a byte pipeline is the normal requirement for lossless text recovery.
 
-## 3. Chọn bộ ký tự: đầu vào và đầu ra có thể khác nhau
+## 3. Choosing Charsets: Input and Output Can Differ
 
-Các charset chuẩn luôn được Java SE hỗ trợ và còn hữu ích hiện nay:
+Standard charsets guaranteed by Java SE and useful today:
 
-| Charset | Khi nào nên dùng | Lưu ý khi test |
+| Charset | When to Use | Testing Notes |
 | --- | --- | --- |
-| `StandardCharsets.UTF_8` | Mặc định khuyến nghị cho trao đổi văn bản hiện đại | Hỗ trợ đầy đủ Unicode, số byte không bằng số `char` |
-| `StandardCharsets.UTF_16LE` | Khi định dạng đầu ra quy định UTF-16 little-endian | Hai byte mỗi UTF-16 code unit; encoder không tự ghi BOM |
-| `StandardCharsets.UTF_16BE` | Khi định dạng quy định UTF-16 big-endian | Khác thứ tự byte so với UTF-16LE; không tự ghi BOM |
-| `StandardCharsets.UTF_16` | Khi giao thức quy định UTF-16 với chính sách BOM | Cần hiểu quy tắc BOM của charset này |
-| `StandardCharsets.ISO_8859_1` | **Chỉ dùng làm negative test ở bài này** | Không biểu diễn đầy đủ tiếng Việt; không nên dùng làm output cho dữ liệu Unicode tiếng Việt |
+| `StandardCharsets.UTF_8` | Recommended default for modern text exchange | Full Unicode support; byte count does not equal `char` count |
+| `StandardCharsets.UTF_16LE` | When output format specifies little-endian UTF-16 | Two bytes per UTF-16 code unit; encoder does not emit BOM automatically |
+| `StandardCharsets.UTF_16BE` | When format specifies big-endian UTF-16 | Opposite byte order from UTF-16LE; does not emit BOM automatically |
+| `StandardCharsets.UTF_16` | When protocol specifies UTF-16 with BOM policy | Requires understanding this charset's BOM rules |
+| `StandardCharsets.ISO_8859_1` | **Used only for negative tests in this lesson** | Cannot represent full Vietnamese; unsuitable as output for Vietnamese Unicode |
 
-**Không có quy tắc đầu vào và đầu ra phải cùng charset.** Chuyển mã UTF-8 → UTF-16LE là hợp lệ nếu cả hai charset biểu diễn được toàn bộ dữ liệu và chương trình dùng đúng charset ở hai biên.
+**There is no rule requiring input and output to share the same charset.** Transcoding UTF-8 → UTF-16LE is valid whenever both charsets can represent all data and the program uses the right charset at both boundaries.
 
-Chọn charset theo **định dạng được thỏa thuận**, không chọn vì tên hệ điều hành, vùng địa lý hoặc file có đuôi `.txt`. Nếu phía nhận cần UTF-8, xuất UTF-8; nếu đặc tả bắt buộc UTF-16LE, xuất UTF-16LE. Một file có thể mở được trên editor không phải bằng chứng encoder được chọn đúng.
+Choose charsets by **the agreed format**, not by OS name, geographic region, or a `.txt` extension. If the receiver wants UTF-8, output UTF-8; if the spec mandates UTF-16LE, output UTF-16LE. A file opening nicely in an editor is not proof the right encoder was chosen.
 
-### Charset mặc định và các phiên bản Java
+### Default Charset and Java Versions
 
-Java 18 đưa UTF-8 thành charset mặc định của nhiều API Java SE theo **JEP 400**; ở Java 17 trở xuống, charset mặc định của JVM có thể phụ thuộc môi trường. Một số cấu hình/runtime vẫn cho phép điều chỉnh theo cơ chế được hỗ trợ. Do đó, kể cả trên JDK hiện đại, **đoạn code xử lý dữ liệu trao đổi giữa hệ thống nên chọn charset tường minh**.
+Java 18 made UTF-8 the default charset for many Java SE APIs under **JEP 400**; in Java 17 and earlier, the JVM's default charset can depend on the environment. Some runtime configurations still allow tuning via supported flags. Thus, even on modern JDKs, **code exchanging data between systems should choose charsets explicitly**.
 
 ```java
 import java.nio.charset.StandardCharsets;
 
-// ĐỌC có charset:
+// READ with charset:
 var reader = java.nio.file.Files.newBufferedReader(
         inputPath, StandardCharsets.UTF_8);
 
-// GHI có charset:
+// WRITE with charset:
 var writer = java.nio.file.Files.newBufferedWriter(
         outputPath, StandardCharsets.UTF_16LE);
 ```
 
-Đây là mã minh họa cần `inputPath/outputPath` trong một phương thức có xử lý `IOException` và đóng resource. Bản đầy đủ ở mục 11 dùng `try-with-resources`.
+This illustrates code needing `inputPath/outputPath` inside a method handling `IOException` and closing resources. The full version in Section 11 uses `try-with-resources`.
 
-**Lưu ý chính xác:** overload `Files.newBufferedReader(path)` và `Files.newBufferedWriter(path)` không truyền charset đã dùng **UTF-8** từ Java 8, nên không nên nói tất cả API không truyền charset luôn dùng default. Các API Java khác có chính sách riêng. Để bài test dễ đọc và tránh nhầm lẫn, vẫn truyền `StandardCharsets.UTF_8` rõ ràng ở mọi điểm quan trọng.
+**Exact note:** the no-charset overloads `Files.newBufferedReader(path)` and `Files.newBufferedWriter(path)` have used **UTF-8** since Java 8, so never claim all no-charset APIs follow the platform default. Other Java APIs have their own rules. For clarity in tests and avoidance of confusion, still pass `StandardCharsets.UTF_8` explicitly at every important boundary.
 
-## 4. Thiết kế dữ liệu kiểm thử tiếng Việt có tính phân biệt cao
+## 4. Designing Highly Discriminating Vietnamese Test Data
 
-Một test chỉ chứa `"Hello"` hoặc chữ không dấu gần như **không thể phát hiện** việc chọn nhầm một số charset tương thích ASCII. Dữ liệu test cần bao gồm nhiều nhóm:
+A test containing only `"Hello"` or unaccented text almost **cannot detect** choosing among ASCII-compatible charsets wrongly. Test data should cover several groups:
 
-- Dấu thanh và nguyên âm: `á, à, ả, ã, ạ; ă, â, ê, ô, ơ, ư`.
-- Chữ `đ/Đ`: dễ phát hiện lỗi chuyển mã trong nguồn tiếng Việt.
-- Từ/cụm có dấu phức tạp: `Tiếng Việt`, `Trường học`, `Hà Nội`, `Cần Thơ`, `đậm đà`, `Ước mơ`.
-- Dấu câu và ký hiệu ngoài ASCII: ví dụ dấu gạch dài `–`.
-- Ký tự ngoài BMP: emoji `😀` để xác nhận xử lý surrogate pair và đếm ký tự.
-- Dấu xuống dòng và khoảng trắng: xác nhận định dạng và phép chuyển mã không vô tình làm thay đổi nội dung.
-- Khi cần: cả dạng Unicode **NFC/NFD** để phát hiện các giả định sai về cách biểu diễn dấu.
+- Tone marks and vowels: `á, à, ả, ã, ạ; ă, â, ê, ô, ơ, ư`.
+- Letter `đ/Đ`: quickly exposes transcoding bugs in Vietnamese sources.
+- Complex accented words/phrases: `Tiếng Việt`, `Trường học`, `Hà Nội`, `Cần Thơ`, `đậm đà`, `Ước mơ`.
+- Non-ASCII punctuation and symbols: e.g., en-dash `–`.
+- Non-BMP characters: emoji `😀` to verify surrogate pair handling and character counting.
+- Line breaks and whitespace: verify formatting and transcoding do not accidentally alter content.
+- When relevant: both Unicode **NFC/NFD** forms to catch false assumptions about combining marks.
 
-Đoạn dữ liệu ở ví dụ chạy đầy đủ:
+Test payload in the full runnable example:
 
 ```java
 private static final String SAMPLE =
@@ -102,13 +102,13 @@ private static final String SAMPLE =
         "Dòng hai: Ước mơ và tiếng nói.";
 ```
 
-Trong Java source, hai chuỗi `\uD83D\uDE00` biểu diễn một cặp surrogate của emoji, `\n` là newline. Đừng đoán số ký tự bằng cách nhìn độ dài hiển thị của dòng.
+In Java source, `\uD83D\uDE00` represents the surrogate pair of the emoji, and `\n` is newline. Never guess character counts by eyeballing line display width.
 
-**Bộ mẫu dùng để test phải được kiểm soát.** Lưu tệp mã nguồn mẫu bằng UTF-8 và khi biên dịch trên môi trường có charset mặc định không chắc chắn, truyền `javac -encoding UTF-8`. Nếu dữ liệu mẫu ban đầu đã bị ghi sai ngay trong source code, mọi bước round-trip về sau có thể chỉ xác minh một chuỗi đã hỏng.
+**Test fixtures must be controlled.** Save test source files in UTF-8 and, when compiling in uncertain default environments, pass `javac -encoding UTF-8`. If the sample fixture is corrupted right inside source code, later round-trip checks merely validate an already broken string.
 
-## 5. Chuyển mã đúng: giải mã đầu vào, mã hóa đầu ra
+## 5. Proper Transcoding: Decode Input, Encode Output
 
-Mẫu cơ bản của việc chuyển UTF-8 → UTF-16LE:
+Basic pattern for converting UTF-8 → UTF-16LE:
 
 ```java
 static long convert(
@@ -125,16 +125,16 @@ static long convert(
 }
 ```
 
-Các đặc tính:
+Key properties:
 
-1. `newBufferedReader(source, UTF_8)` diễn dịch **byte UTF-8 của tệp nguồn** thành ký tự Java.
-2. `Reader.transferTo(writer)` truyền **các ký tự**, không “copy raw bytes”. Điều này cho phép charset đích **khác** charset nguồn.
-3. `newBufferedWriter(target, UTF_16LE)` mã hóa ký tự nhận được thành byte UTF-16 little-endian.
-4. `try-with-resources` đóng cả Reader và Writer kể cả khi có exception. Đặc biệt, đóng Writer giúp hoàn tất việc xả buffer theo hợp đồng của tài nguyên.
-5. `transferTo` trả **số ký tự đã chuyển** (các đơn vị `char` Java), không phải số byte trong input/output.
-6. Nếu I/O hoặc việc giải/mã hóa thất bại, thao tác có thể đã ghi **một phần tệp đích**; không nên xuất bản tệp đó như dữ liệu đã chuyển thành công.
+1. `newBufferedReader(source, UTF_8)` interprets **the source file's UTF-8 bytes** into Java characters.
+2. `Reader.transferTo(writer)` transfers **characters**, not "copy raw bytes". That lets the target charset **differ** from the source charset.
+3. `newBufferedWriter(target, UTF_16LE)` encodes received characters into little-endian UTF-16 bytes.
+4. `try-with-resources` closes both Reader and Writer even on exceptions. Notably, closing Writer flushes buffers per resource contract.
+5. `transferTo` returns **the number of characters transferred** (Java `char` units), not byte counts in input or output.
+6. If I/O or encode/decode fails, the operation may have written **a partial target file**; never publish that file as a successful conversion.
 
-Cùng nguyên tắc để chuyển ngược UTF-16LE → UTF-8:
+Same principle in reverse, UTF-16LE → UTF-8:
 
 ```java
 try (var reader = java.nio.file.Files.newBufferedReader(
@@ -145,13 +145,13 @@ try (var reader = java.nio.file.Files.newBufferedReader(
 }
 ```
 
-Đoạn trên giả định các đường dẫn được khai báo hợp lệ. Không đọc file UTF-16LE bằng `UTF_8` rồi mong Writer UTF-8 tự “sửa” nó. Charset **đầu vào phải đúng** trước khi bất kỳ logic nghiệp vụ nào sử dụng text.
+This assumes paths are validly declared. Never read a UTF-16LE file as `UTF_8` expecting a UTF-8 Writer to "fix" it. **Input charset must be right** before any business logic touches the text.
 
-## 6. Chọn phép xác minh phù hợp: String bằng nhau hay byte bằng nhau?
+## 6. Choosing the Right Verification: String Equality or Byte Equality?
 
-Có **hai câu hỏi kiểm thử** khác nhau:
+There are **two distinct test questions**:
 
-**A. Chuyển mã khác charset có làm thay đổi nội dung Unicode không?**
+**A. Did transcoding to another charset alter Unicode content?**
 
 ```java
 String sourceText = readText(utf8Source, StandardCharsets.UTF_8);
@@ -160,9 +160,9 @@ String convertedText = readText(utf16Target, StandardCharsets.UTF_16LE);
 boolean contentPreserved = sourceText.equals(convertedText);
 ```
 
-Đối với phép chuyển mã không có chuyển đổi nội dung, `contentPreserved` phải là `true`.
+For a transcoding pass without content transformation, `contentPreserved` must be `true`.
 
-**B. Chuyển ngược về charset ban đầu có khôi phục byte không?**
+**B. Does converting back to the original charset restore the exact bytes?**
 
 ```java
 byte[] before = java.nio.file.Files.readAllBytes(utf8Source);
@@ -171,17 +171,17 @@ byte[] after = java.nio.file.Files.readAllBytes(backToUtf8);
 boolean bytesPreserved = java.util.Arrays.equals(before, after);
 ```
 
-Nếu input và output dùng cùng quy tắc UTF-8, nguồn không có metadata/BOM được xử lý khác, nội dung không bị normalize/thay newline và byte đầu vào hợp lệ, ta có thể kỳ vọng byte sau round-trip **khớp chính xác**. Đây là phép thử mạnh.
+If input and output use the same UTF-8 rules, the source has no differently handled metadata/BOM, content is not normalized/newline-rewritten, and input bytes are valid, we can expect round-trip bytes to **match identically**. This is a strong test.
 
-**Không so byte trực tiếp giữa tệp UTF-8 và UTF-16LE** rồi kết luận “lỗi” vì chúng khác nhau: khác biệt byte **là mục đích** của chuyển mã. Ở đây:
+**Never compare bytes directly between a UTF-8 file and a UTF-16LE file** and report a "bug" because they differ: different bytes **are the point** of transcoding. Here:
 
-- UTF-8 input và UTF-16LE output: **text equality**.
-- UTF-8 input và UTF-8 được chuyển ngược: **byte equality** trong điều kiện kiểm thử được kiểm soát.
-- Kết quả đúng về *ký tự* không đồng nghĩa mọi metadata hoặc byte representation của file có giá trị tương đương. Tệp có thể khác BOM, newline, normalization hoặc định dạng bao ngoài nếu có bước xử lý bổ sung.
+- UTF-8 input vs. UTF-16LE output: **text equality**.
+- UTF-8 input vs. round-tripped UTF-8: **byte equality** under controlled test conditions.
+- Character equality does not mean all file metadata or byte representations are identical. Files can differ in BOM, newlines, normalization, or outer framing if extra processing occurred.
 
-## 7. Vì sao “đúng charset output” chưa đủ nếu input đã giải mã sai?
+## 7. Why "Right Output Charset" Is Not Enough If Input Was Mis-Decoded
 
-Ví dụ lấy byte UTF-8 của chữ `"Tiếng Việt"` rồi giải mã thành ISO-8859-1:
+Suppose we take UTF-8 bytes of `"Tiếng Việt"` and decode them as ISO-8859-1:
 
 ```java
 var original = "Tiếng Việt";
@@ -194,26 +194,26 @@ var incorrect = new String(utf8Bytes,
 System.out.println(original.equals(incorrect)); // false
 ```
 
-Đây là **negative test** cố tình dùng sai charset. ISO-8859-1 có thể giải mã mọi giá trị byte nhưng không thể tự hiểu rằng dữ liệu đầu vào là UTF-8. Kết quả thường được gọi là *mojibake*.
+This is a **negative test** intentionally using the wrong charset. ISO-8859-1 can decode any byte value yet cannot detect that input was UTF-8. The outcome is called *mojibake*.
 
-Sau khi có `incorrect`, ghi nó bằng UTF-8 sẽ tạo ra **byte UTF-8 hợp lệ của text đã sai**, chứ không đảm bảo trở lại tiếng Việt gốc. Vì vậy:
+Writing `incorrect` out as UTF-8 creates **valid UTF-8 bytes of the corrupted text**, without restoring the original Vietnamese. Therefore:
 
-1. Chọn đúng charset tại **điểm đi từ byte vào ký tự**.
-2. So sánh text với **mẫu chuẩn đáng tin** sau bước giải mã.
-3. Không coi một lần decode không ném exception là bằng chứng charset đúng.
-4. Không chạy một chuỗi “encode/decode khác charset” tùy tiện để cứu dữ liệu đã hỏng.
-5. Khi tích hợp thực tế, yêu cầu đối tác công bố charset chính xác của input trong specification hoặc metadata có thể tin cậy.
+1. Pick the right charset at **the bytes-to-characters entry boundary**.
+2. Compare text against a **trusted reference sample** after decoding.
+3. Never treat an exception-free decode as proof the charset is right.
+4. Never run arbitrary chains of "encode/decode with other charsets" to rescue corrupted data.
+5. In real integrations, require partners to state the exact input charset in specifications or trusted metadata.
 
-Nếu một byte stream không có thông tin charset, thuật toán “đoán encoding” chỉ là heuristic và có thể mơ hồ. Với API yêu cầu tính toàn vẹn, cần chính sách khai báo hoặc từ chối không xác định, thay vì đoán rồi âm thầm mất dấu tiếng Việt.
+When a byte stream lacks charset metadata, "encoding guessing" algorithms are merely heuristics and can be ambiguous. For APIs demanding integrity, enforce an explicit-declaration or reject-unknown policy rather than guessing and silently losing Vietnamese diacritics.
 
-## 8. Kiểm tra dữ liệu byte bị lỗi: decoder strict thay vì thay thế âm thầm
+## 8. Checking Bad Byte Data: Strict Decoder Instead of Silent Replacement
 
-Có hai nhóm sai sót:
+Two error categories exist:
 
-- **Malformed input:** chuỗi byte không hợp lệ theo quy tắc charset được chọn. Ví dụ `C3 28` không hợp lệ như UTF-8 vì `C3` cần một continuation byte đúng định dạng.
-- **Unmappable character:** một ký tự không thể được biểu diễn trong charset đích, chẳng hạn nhiều ký tự tiếng Việt khi cố ghi thành ISO-8859-1.
+- **Malformed input:** byte sequence invalid under the selected charset's rules. For example, `C3 28` is invalid UTF-8 because `C3` requires a properly formed continuation byte.
+- **Unmappable character:** a character cannot be represented in the destination charset, such as many Vietnamese letters when writing to ISO-8859-1.
 
-Các API convenience và các đường đi qua decoder có thể có chính sách xử lý lỗi khác nhau. Ví dụ constructor `new String(bytes, charset)` có thể **thay thế** chuỗi không hợp lệ; nếu cần đảm bảo không mất dữ liệu, dùng decoder/encoder với:
+Convenience APIs and decoder pipelines can apply differing error policies. For instance, `new String(bytes, charset)` **replaces** invalid sequences; when zero data loss is required, configure a decoder/encoder with:
 
 ```java
 import java.nio.charset.CodingErrorAction;
@@ -223,7 +223,7 @@ var decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
         .onUnmappableCharacter(CodingErrorAction.REPORT);
 ```
 
-Khi có byte không hợp lệ:
+When invalid bytes occur:
 
 ```java
 byte[] invalidUtf8 = {(byte) 0xC3, (byte) 0x28};
@@ -232,23 +232,23 @@ try {
     decoder.decode(java.nio.ByteBuffer.wrap(invalidUtf8));
 } catch (java.nio.charset.CharacterCodingException ex) {
     System.out.println(ex.getClass().getSimpleName());
-    // MalformedInputException với mẫu byte này.
+    // MalformedInputException for this byte sample.
 }
 ```
 
-Nếu cần Reader trên stream có chính sách strict, dùng `InputStreamReader(InputStream, CharsetDecoder)` với decoder đã cấu hình. Bản chạy đầy đủ có phương thức `decodeStrict(...)` dùng đúng cách đó.
+If you need a strict stream Reader, use `InputStreamReader(InputStream, CharsetDecoder)` with the configured decoder. The full runnable program has `decodeStrict(...)` demonstrating exactly that.
 
-**Lưu ý:** `Files.newBufferedReader(path, charset)` cũng quy định việc đọc ném `IOException` nếu gặp byte sequence malformed/unmappable; `Files.newBufferedWriter(path, charset)` báo `IOException` khi ký tự không thể mã hóa bằng charset. Vì có buffering, lỗi ghi có thể xuất hiện lúc `write`, `flush` **hoặc `close`**. Không bắt lỗi tại riêng một lệnh `write` rồi coi file đã hoàn chỉnh.
+**Note:** `Files.newBufferedReader(path, charset)` also specifies throwing `IOException` on malformed/unmappable byte sequences; `Files.newBufferedWriter(path, charset)` reports `IOException` when a character cannot be encoded in the charset. Due to buffering, write errors can surface at `write`, `flush`, **or `close`**. Never catch errors around a single `write` call and assume the file is complete.
 
-### Khi nào nên dùng `REPORT` thay vì `REPLACE`?
+### When to Use `REPORT` Instead of `REPLACE`?
 
-- Dữ liệu hồ sơ, thông tin định danh, tên riêng hoặc nội dung tiếng Việt cần giữ chính xác: **REPORT** và dừng/đánh dấu lỗi là lựa chọn an toàn.
-- Tài liệu hiển thị không quan trọng bằng việc tiếp tục xử lý có thể cho phép replacement theo chính sách cụ thể, nhưng phải công bố **mất dữ liệu** và có test chấp nhận.
-- Không dùng ký tự `?` hoặc `�` làm “cách khắc phục” âm thầm nếu một phép chuyển mã được yêu cầu bảo toàn nội dung.
+- Records, identifiers, proper names, or Vietnamese content needing exact preservation: **REPORT** and halting/flagging the error is the safe choice.
+- Display documents where continuing matters more than exactness may allow replacement under explicit policy, while disclosing **data loss** and testing acceptance criteria.
+- Never use `?` or `` as a silent "workaround" when transcoding is expected to preserve content.
 
-## 9. Kiểm thử charset đầu ra không thể biểu diễn tiếng Việt
+## 9. Testing Output Charsets Unable to Represent Vietnamese
 
-`CharsetEncoder` có thể được cấu hình kiểm soát trường hợp ký tự không được hỗ trợ:
+`CharsetEncoder` can be configured to catch unsupported characters:
 
 ```java
 var encoder = java.nio.charset.StandardCharsets.ISO_8859_1
@@ -265,18 +265,18 @@ try {
 }
 ```
 
-ISO-8859-1 chỉ đóng vai trò **ví dụ âm tính nhằm chứng minh giới hạn của bảng mã**, không phải charset được khuyến nghị cho việc lưu tiếng Việt. Với dữ liệu đa ngôn ngữ, ưu tiên UTF-8 trừ khi giao thức có yêu cầu khác.
+ISO-8859-1 serves strictly as a **negative example demonstrating encoding limits**, not a recommended charset for storing Vietnamese. For multilingual data, prefer UTF-8 unless a protocol dictates otherwise.
 
-Một negative test tốt phải **kỳ vọng lỗi**: nếu tự động thay ký tự không thể biểu diễn bằng `?`, file có thể trông hợp lệ nhưng đã mất nội dung. Với thông tin không thể mất dấu, hãy test bằng cách xác minh encoder báo lỗi hoặc text round-trip không bằng text gốc theo chính sách dự án.
+A good negative test **expects failure**: if unrepresentable characters silently turn into `?`, the file looks valid while losing content. For data that must not lose accents, test by verifying the encoder reports an error or text round-trip mismatches the original per project policy.
 
-## 10. Unicode normalization: khác nhau ở code point dù nhìn giống nhau
+## 10. Unicode Normalization: Differing in Code Points Despite Looking Identical
 
-Tiếng Việt có dấu có thể được biểu diễn bằng:
+Accented Vietnamese can be represented in:
 
-- **NFC:** dùng ký tự ghép sẵn khi có thể, ví dụ nhiều dạng chữ có dấu.
-- **NFD:** phân rã thành ký tự cơ sở và các dấu kết hợp (*combining marks*).
+- **NFC:** precomposed characters wherever possible, e.g., composed accented letters.
+- **NFD:** decomposed into base characters plus *combining marks*.
 
-Hai chuỗi đôi khi **nhìn giống nhau** khi hiển thị nhưng có dãy code point khác, nên `String.equals()` trả `false`. Ví dụ:
+Two strings can **look identical** on screen yet have different code point sequences, causing `String.equals()` to return `false`. Example:
 
 ```java
 import java.text.Normalizer;
@@ -284,25 +284,25 @@ import java.text.Normalizer;
 String nfc = "Tiếng Việt";
 String nfd = Normalizer.normalize(nfc, Normalizer.Form.NFD);
 
-System.out.println(nfc.equals(nfd)); // false với mẫu này
+System.out.println(nfc.equals(nfd)); // false for this sample
 System.out.println(nfc.equals(
         Normalizer.normalize(nfd, Normalizer.Form.NFC))); // true
 ```
 
-**Không nhầm normalization với charset conversion.** UTF-8 có thể mã hóa cả NFC và NFD một cách hợp lệ. Chuyển UTF-8 → UTF-16LE **không tự đổi** dạng chuẩn hóa. Nếu ứng dụng có yêu cầu so sánh/search/dedup tên tiếng Việt theo cách thống nhất, phải lựa chọn normalization policy một cách **độc lập**.
+**Do not confuse normalization with charset conversion.** UTF-8 validly encodes both NFC and NFD. Converting UTF-8 → UTF-16LE **does not automatically change** normalization form. If an app needs consistent Vietnamese searching, matching, or deduplication, choose a normalization policy **independently**.
 
-Mẫu kiểm thử:
+Testing pattern:
 
-1. Chuẩn hóa input và output cùng một dạng (thường NFC) **chỉ khi nghiệp vụ cho phép**.
-2. So sánh text sau normalization để kiểm tra tương đương ở mức biểu diễn Unicode.
-3. Nếu yêu cầu **bảo toàn nguyên bản**, vẫn giữ test `String.equals()` hoặc byte round-trip để phát hiện thay đổi normalization ngoài ý muốn.
-4. Khi xử lý định danh, ký số, hashing hoặc file phải giống nguyên văn, **không normalize tùy tiện** vì điều đó thay đổi chuỗi byte và có thể thay đổi ý nghĩa của hợp đồng dữ liệu.
+1. Normalize input and output to the same form (usually NFC) **only when business rules permit**.
+2. Compare text after normalization to verify canonical equivalence.
+3. If **verbatim preservation** is required, keep `String.equals()` or byte round-trip tests to catch unintended normalization changes.
+4. When handling identifiers, digital signatures, hashing, or verbatim files, **do not normalize arbitrarily**, because doing so alters byte sequences and can invalidate data contracts.
 
-Case negative sai charset và case negative NFC/NFD phải được phân loại riêng; áp dụng `Normalizer` không phải cách sửa *mojibake*.
+Wrong-charset negative cases and NFC/NFD negative cases must be categorized separately; applying `Normalizer` is not a fix for *mojibake*.
 
-## 11. Chương trình Java 10+ hoàn chỉnh đã kiểm chứng
+## 11. Complete Verified Java 10+ Program
 
-Tạo tệp **`VietnameseCharsetIoDemo.java`** và lưu bằng **UTF-8**:
+Create **`VietnameseCharsetIoDemo.java`** and save as **UTF-8**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -438,16 +438,16 @@ public final class VietnameseCharsetIoDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK có hỗ trợ `--release 10`:
+Compile and run on a JDK supporting `--release 10`:
 
 ```bash
 javac -encoding UTF-8 --release 10 VietnameseCharsetIoDemo.java
 java VietnameseCharsetIoDemo
 ```
 
-`-encoding UTF-8` ở đây buộc **mã hóa của file mã nguồn Java**, khác với các charset tệp dữ liệu được chọn tường minh trong chương trình. Ví dụ đã được kiểm tra về khả năng biên dịch/chạy với mức ngôn ngữ Java 10.
+`-encoding UTF-8` here enforces **the Java source file's encoding**, distinct from the data file charsets chosen explicitly inside the program. The example has been verified to compile and run at Java 10 language level.
 
-**Stdout chính xác đã đối chiếu:**
+**Verified exact stdout:**
 
 ```text
 utf8ToUtf16le=true
@@ -464,59 +464,59 @@ utf16leStartsWithTAndNull=true
 strictUtf8Valid=true
 ```
 
-Ý nghĩa của các dòng:
+Meaning of each line:
 
-1. `utf8ToUtf16le=true` chứng minh text giải mã từ tệp UTF-16LE giống **chính xác** mẫu Unicode ban đầu.
-2. `charsMoved=83, codePoints=82` cho thấy Java đếm một emoji thành **hai `char` surrogate**, nhưng là **một code point**. `Reader.transferTo` trả số UTF-16 code units đã chuyển trong ca này.
-3. `utf8Bytes=116, utf16leBytes=166` xác nhận hai cách mã hóa lưu cùng text bằng **số byte khác nhau**, không phải lỗi.
-4. `roundTripUtf8Bytes=true` và `reverseCharsMoved=83` chứng minh chuyển ngược và kiểm tra byte chính xác với mẫu đã kiểm soát.
-5. `wrongInputCharsetSameText=false` là negative test: giải mã các byte UTF-8 bằng charset khác làm thay đổi text, dù có thể không ném lỗi.
-6. `malformedUtf8=MalformedInputException` chứng minh decoder strict từ chối byte không hợp lệ.
-7. `unmappableOutput=UnmappableCharacterException` chứng minh charset đầu ra thiếu khả năng biểu diễn dấu tiếng Việt được báo lỗi.
-8. `sameTextNfdByEquals=false`, `sameAfterNfc=true` phân biệt **Unicode normalization** với lựa chọn charset.
-9. `utf16leStartsWithTAndNull=true` xác nhận hai byte đầu của UTF-16LE chứa `T` là `54 00` theo hệ hex, không tự có BOM.
-10. `strictUtf8Valid=true` là đối chứng tích cực: cùng decoder strict vẫn chấp nhận byte UTF-8 hợp lệ.
+1. `utf8ToUtf16le=true` proves text decoded from the UTF-16LE file matches **exactly** the original Unicode sample.
+2. `charsMoved=83, codePoints=82` shows Java counts an emoji as **two surrogate `char`s**, yet **one code point**. `Reader.transferTo` returns the number of UTF-16 code units transferred here.
+3. `utf8Bytes=116, utf16leBytes=166` confirms two encodings store the same text using **different byte counts**, which is not an error.
+4. `roundTripUtf8Bytes=true` and `reverseCharsMoved=83` prove reverse transcoding and exact byte preservation on a controlled sample.
+5. `wrongInputCharsetSameText=false` is a negative test: decoding UTF-8 bytes with another charset alters text without necessarily throwing.
+6. `malformedUtf8=MalformedInputException` proves the strict decoder rejects invalid bytes.
+7. `unmappableOutput=UnmappableCharacterException` proves an output charset unable to represent Vietnamese diacritics reports an error.
+8. `sameTextNfdByEquals=false`, `sameAfterNfc=true` separates **Unicode normalization** from charset choice.
+9. `utf16leStartsWithTAndNull=true` confirms the first two bytes of UTF-16LE starting with `T` are `54 00` in hex, with no automatic BOM.
+10. `strictUtf8Valid=true` is a positive control: the same strict decoder accepts valid UTF-8 bytes.
 
-Test tạo tệp trong thư mục tạm, đọc/ghi bằng charset tường minh, kiểm tra và xóa các tệp trong `finally`. Nó không cần kết nối mạng hoặc thư viện ngoài Java SE. Kết quả chỉ khẳng định đúng các phép thử trên **bộ mẫu đã nêu**, không tự thay thế cho kiểm thử tích hợp với dữ liệu thực của đối tác.
+The test creates files in a temporary directory, reads/writes with explicit charsets, checks assertions, and deletes them in `finally`. It needs no network access or libraries outside Java SE. Results only validate checks on **the stated sample fixture**, not replacing integration testing on real partner data.
 
-## 12. Mẹo tách nguyên nhân sai khi thấy chữ tiếng Việt bị lỗi
+## 12. Tips for Isolating Root Causes When Vietnamese Text Looks Corrupted
 
-Khi xuất hiện `"Tiáº¿ng"`, dấu hỏi hoặc ký tự thay thế, cần kiểm tra từng bước theo thứ tự:
+When `"Tiáº¿ng"`, question marks, or replacement characters appear, inspect step by step in order:
 
-**Bước 1 — Xác nhận byte gốc.** Thu thập kích thước, một mẫu hex không chứa dữ liệu nhạy cảm, file hash và metadata charset từ phía gửi. Không mở file bằng editor rồi ghi lại ngay vì editor có thể tự đổi charset/BOM/newline.
+**Step 1 — Verify original bytes.** Collect byte size, a non-sensitive hex sample, file hash, and sender-declared charset metadata. Never open and immediately re-save the file in an editor, as editors may silently rewrite charset/BOM/newlines.
 
-**Bước 2 — Xác nhận input charset.** Charset do giao thức quy định là gì? UTF-8, UTF-16LE hay UTF-16BE? Nếu file có BOM, đã xử lý đúng theo chính sách định dạng chưa? Không suy luận từ hệ điều hành.
+**Step 2 — Verify input charset.** What charset does the protocol specify? UTF-8, UTF-16LE, or UTF-16BE? If the file has a BOM, was it handled per format policy? Never guess from the OS.
 
-**Bước 3 — Decode strict.** Với UTF-8, thử decoder cấu hình `REPORT` hoặc `Files.newBufferedReader(path, UTF_8)` để phát hiện chuỗi byte không hợp lệ. Nếu decode thành công mà text sai, có thể là **sai charset nhưng byte vẫn hợp lệ**, hoặc dữ liệu đã bị lỗi ở nguồn.
+**Step 3 — Decode strictly.** For UTF-8, test with a `REPORT`-configured decoder or `Files.newBufferedReader(path, UTF_8)` to catch invalid byte sequences. If strict decode succeeds yet text is wrong, it may be **the wrong charset whose bytes happen to be valid**, or already corrupted at the source.
 
-**Bước 4 — Kiểm tra text trước khi ghi.** So sánh `String` với mẫu chuẩn bằng `equals()`, kiểm tra code points ở vị trí nghi ngờ, và thử NFC/NFD **chỉ để phân loại** nếu khác biệt do dạng dấu kết hợp.
+**Step 4 — Check text before writing.** Compare `String` against a reference sample with `equals()`, inspect code points at suspect offsets, and test NFC/NFD **only to classify** differences from combining marks.
 
-**Bước 5 — Xác nhận output charset.** Writer có được tạo với đúng charset mà phía nhận yêu cầu? Charset có biểu diễn được mọi ký tự không? Khi cần toàn vẹn, phải báo lỗi nếu unmappable, không tự thay ký tự.
+**Step 5 — Verify output charset.** Was the Writer created with the exact charset the receiver requires? Can that charset represent every character? When integrity matters, report unmappable errors rather than substituting characters.
 
-**Bước 6 — Đọc ngược tệp xuất.** Mở tệp bằng chính charset đã xuất, so sánh text. Nếu công việc có thể đảo ngược và dữ liệu được kiểm soát, chuyển lại encoding ban đầu và so byte.
+**Step 6 — Read back the output file.** Open the file with the same output charset and compare text. If transcoding is reversible and data is controlled, convert back to the original encoding and compare bytes.
 
-**Bước 7 — Kiểm tra các lớp ngoài charset.** Editor/terminal, HTTP Content-Type, database client, CSV parser, newline converter hoặc hệ thống nhận có thể diễn dịch text khác. Java chương trình xử lý đúng UTF-8 không bảo đảm màn hình console cũng đang hiển thị UTF-8; không dựa duy nhất vào screenshot terminal để chứng minh dữ liệu file đúng.
+**Step 7 — Check layers outside charset.** Editors/terminals, HTTP Content-Type, database clients, CSV parsers, newline converters, or downstream systems may interpret text differently. A Java program processing UTF-8 cleanly does not guarantee a console screen renders UTF-8; never rely solely on a terminal screenshot to prove file data is right.
 
-## 13. BOM: UTF-16 khác UTF-16LE và UTF-16BE
+## 13. BOM: UTF-16 Differs from UTF-16LE and UTF-16BE
 
-**Byte-order mark (BOM)** là thông tin có thể xuất hiện ở đầu một số luồng dữ liệu Unicode để chỉ thứ tự byte hoặc báo nhận dạng encoding.
+A **Byte-Order Mark (BOM)** is a marker that can appear at the start of certain Unicode streams to indicate byte order or signal encoding identity.
 
-Theo đặc tả `StandardCharsets`:
+Per `StandardCharsets` specifications:
 
-- `UTF_16LE`: mã hóa little-endian; encoder **không tự ghi BOM**.
-- `UTF_16BE`: mã hóa big-endian; encoder **không tự ghi BOM**.
-- `UTF_16`: encoder dùng big-endian và ghi BOM, decoder có thể dùng BOM đầu luồng để xác định byte order; khi không có BOM, quy tắc mặc định của decoder có thể là big-endian theo charset.
-- `UTF_8`: không cần BOM để phân biệt byte order; xử lý BOM nếu đầu vào có phụ thuộc hợp đồng dữ liệu/parser cụ thể, không tự thêm hoặc xóa tùy ý.
+- `UTF_16LE`: little-endian encoding; encoder **does not emit a BOM automatically**.
+- `UTF_16BE`: big-endian encoding; encoder **does not emit a BOM automatically**.
+- `UTF_16`: encoder uses big-endian and writes a BOM; decoder can use a leading BOM to determine byte order, and without a BOM, the decoder's default is typically big-endian per the charset.
+- `UTF_8`: needs no BOM to distinguish byte order; handle BOM only if input relies on a specific data/parser contract—never add or strip it arbitrarily.
 
-Ví dụ test của mục 11 xuất UTF-16LE, với ký tự đầu tiên là `T`, hai byte đầu là `54 00` (hex). Đây là kết quả được xác minh; không nên giả định mọi tệp UTF-16 được tạo bởi một nguồn khác đều không có BOM.
+The test in Section 11 writes UTF-16LE; starting with `T`, the first two bytes are `54 00` (hex). This is verified behavior; never assume every UTF-16 file from another producer lacks a BOM.
 
-Nếu phía nhận yêu cầu **UTF-16LE không BOM**, chọn `UTF_16LE` và test byte đầu. Nếu phía nhận yêu cầu **UTF-16 kèm BOM**, hãy chọn và kiểm tra chế độ phù hợp theo spec của họ. Mismatch BOM có thể làm một file hiển thị khác hoặc có ký tự `U+FEFF` ngoài mong đợi.
+If the receiver requires **UTF-16LE without BOM**, choose `UTF_16LE` and test leading bytes. If the receiver requires **UTF-16 with BOM**, pick and test the mode matching their spec. BOM mismatches can cause files to display oddly or carry an unexpected `U+FEFF` character.
 
-Không coi một byte BOM là “ký tự tiếng Việt bị hỏng”; cần xác định nó thuộc **metadata encoding** hay đã được đưa vào nội dung text.
+Do not mistake a BOM byte sequence for "corrupted Vietnamese characters"; distinguish whether it belongs to **encoding metadata** or entered text content.
 
-## 14. Java String, char, code point và số byte: ba số đo khác nhau
+## 14. Java String, char, Code Point, and Byte Count: Three Distinct Measures
 
-Chuỗi ví dụ chứa một emoji ngoài BMP. Java biểu diễn nó bằng **cặp surrogate UTF-16**:
+The sample string includes a non-BMP emoji. Java represents it with a **UTF-16 surrogate pair**:
 
 ```java
 String text = "Hi \uD83D\uDE00";
@@ -529,75 +529,75 @@ int utf16leBytes = text.getBytes(
         java.nio.charset.StandardCharsets.UTF_16LE).length; // 10
 ```
 
-Với `text`:
+For `text`:
 
 - 5 `char`/UTF-16 code units.
 - 4 Unicode code points.
-- 7 byte UTF-8.
-- 10 byte UTF-16LE.
+- 7 UTF-8 bytes.
+- 10 UTF-16LE bytes.
 
-Với toàn bộ `SAMPLE` trong chương trình, số liệu thực tế là `83 char`, `82 code point`, `116 byte UTF-8` và `166 byte UTF-16LE`. Đây là dữ liệu chuẩn cho **mẫu cụ thể**, không phải công thức tổng quát “mỗi ký tự tiếng Việt chiếm đúng N byte UTF-8”.
+For the full `SAMPLE` in the program, actual counts are `83 chars`, `82 code points`, `116 UTF-8 bytes`, and `166 UTF-16LE bytes`. These are exact measurements for **this specific sample**, not a universal formula like "every Vietnamese character takes N UTF-8 bytes".
 
-Nếu nghiệp vụ yêu cầu **độ dài tối đa tính theo byte**, phải đo sau khi mã hóa bằng charset đích. Nếu yêu cầu **độ dài theo ký tự hiển thị**, Unicode grapheme cluster còn phức tạp hơn cả code point; không dùng `String.length()` như số chữ con người nhìn thấy. Chọn đơn vị đo rõ trong API, DB column, quota và test.
+When business logic enforces **maximum byte length**, measure after encoding with the target charset. When enforcing **visual character length**, Unicode grapheme clusters are even subtler than code points; never treat `String.length()` as human-perceived letter count. Choose explicit units in APIs, DB columns, quotas, and tests.
 
-## 15. Newline, khoảng trắng và dữ liệu văn bản nhiều dòng
+## 15. Newlines, Whitespace, and Multi-Line Text Data
 
-`Reader/Writer` khi đọc/ghi ký tự không tự chuyển toàn bộ newline thành dạng của hệ điều hành; nhưng một số API xử lý theo dòng hoặc các bước ứng dụng có thể thay đổi dấu xuống dòng.
+`Reader/Writer` when reading/writing characters does not automatically rewrite all newlines into OS format; however, some line-oriented APIs or application steps can alter line endings.
 
-Ví dụ:
+Example:
 
 ```java
-String text = "Dòng một\nDòng hai";
+String text = "Line one\nLine two";
 ```
 
-Nếu kiểm thử yêu cầu **byte equality** sau round-trip, tránh thay `\n` thành `\r\n` hoặc ngược lại ngoài ý muốn. Cũng cần bảo toàn khoảng trắng cuối dòng, tab, các dấu kết hợp Unicode và ký tự phân tách trường.
+When tests require **byte equality** after round-trip, avoid inadvertently rewriting `\n` to `\r\n` or vice versa. Also preserve trailing spaces, tabs, Unicode combining marks, and field delimiters.
 
-Các cách test:
+Testing strategies:
 
-- Test cả `\n` và `\r\n` nếu hệ thống thực tế hỗ trợ hai biến thể.
-- Nếu phần mềm **có yêu cầu chuẩn hóa newline**, tách test này khỏi **charset conversion** và không đòi byte equality khi đã cố ý thay newline.
-- Nếu dùng `BufferedReader.readLine()` rồi `Writer.write(line)`, nhớ rằng `readLine()` bỏ dấu kết thúc dòng; phải định nghĩa cách ghi lại newline. Với mục tiêu giữ nguyên các ký tự của nguồn, `Reader.transferTo` hoặc vòng đọc/ghi theo buffer thường thích hợp hơn.
-- Với CSV/JSON/XML, xác định charset tại lớp byte và để parser xử lý cấu trúc; không dùng thao tác thay chuỗi thủ công để “sửa mã tiếng Việt” khi chưa xác định dữ liệu thực sự lỗi ở đâu.
+- Test both `\n` and `\r\n` if the real system supports both variants.
+- If the software **intentionally normalizes newlines**, separate that test from **charset conversion** and do not demand byte equality when newlines were deliberately changed.
+- When calling `BufferedReader.readLine()` followed by `Writer.write(line)`, remember `readLine()` strips line terminators; define how newlines are written back. When the goal is preserving source characters verbatim, `Reader.transferTo` or buffered char loops are usually better.
+- For CSV/JSON/XML, specify the charset at the byte layer and let parsers handle structure; never use manual string replacements to "fix Vietnamese encoding" before diagnosing where corruption actually happened.
 
-## 16. Thiết kế test matrix cho tích hợp thực tế
+## 16. Designing a Test Matrix for Real-World Integration
 
-Một bộ test có ý nghĩa nên bao gồm cả đường thành công và đường lỗi.
+A meaningful test suite should cover both success and failure paths.
 
-| Ca thử | Input | Output dự kiến | Điều kiểm tra |
+| Test Case | Input | Expected Output | Verification |
 | --- | --- | --- | --- |
-| T1 — cùng charset | UTF-8 hợp lệ | UTF-8 | Text và byte round-trip khớp |
-| T2 — khác charset | UTF-8 hợp lệ | UTF-16LE | Text giải mã từ output khớp input |
-| T3 — đảo chiều | UTF-16LE hợp lệ | UTF-8 | Text khớp, và byte gốc UTF-8 được khôi phục với fixture kiểm soát |
-| T4 — sai input charset | Byte UTF-8 nhưng decode ISO-8859-1 | String sai | Negative test phát hiện mismatch text, không nhất thiết ném lỗi |
-| T5 — malformed bytes | Byte `C3 28` đọc như UTF-8 strict | Lỗi | `MalformedInputException` hoặc lỗi decoding thích hợp |
-| T6 — output không đủ ký tự | Unicode tiếng Việt → ISO-8859-1 strict | Lỗi | `UnmappableCharacterException`, không âm thầm thay thế |
-| T7 — NFC/NFD | Hai chuỗi nhìn giống nhưng khác code point | Theo policy | Phân biệt exact equality với canonical equivalence |
-| T8 — emoji/non-BMP | Có emoji | Bảo toàn | Không cắt hỏng surrogate pair |
-| T9 — newline/whitespace | Nhiều dòng và khoảng trắng | Theo yêu cầu | Không đổi nội dung ngoài ý muốn |
-| T10 — BOM | Input/output có/không BOM theo spec | Theo spec | Kiểm tra byte đầu và quy tắc decoder |
-| T11 — nguồn lớn | Nhiều ký tự tiếng Việt và emoji | Bảo toàn | Streaming và tài nguyên phù hợp |
-| T12 — lỗi I/O | Reader/Writer ném IOException | Không công bố kết quả dở dang | Cleanup và xử lý phần file đã ghi |
+| T1 — same charset | Valid UTF-8 | UTF-8 | Both text and byte round-trip match |
+| T2 — different charset | Valid UTF-8 | UTF-16LE | Text decoded from output matches input |
+| T3 — reverse direction | Valid UTF-16LE | UTF-8 | Text matches, and original UTF-8 bytes are restored on controlled fixtures |
+| T4 — wrong input charset | UTF-8 bytes decoded as ISO-8859-1 | Wrong string | Negative test detects text mismatch without necessarily throwing |
+| T5 — malformed bytes | Bytes `C3 28` read as strict UTF-8 | Error | `MalformedInputException` or suitable decoding error |
+| T6 — insufficient output charset | Vietnamese Unicode → strict ISO-8859-1 | Error | `UnmappableCharacterException`, no silent replacement |
+| T7 — NFC/NFD | Two visually identical strings with differing code points | Per policy | Distinguish exact equality from canonical equivalence |
+| T8 — emoji/non-BMP | Contains emoji | Preserved | Does not slice or corrupt surrogate pairs |
+| T9 — newline/whitespace | Multiple lines and whitespace | Per spec | No unintended content modifications |
+| T10 — BOM | Input/output with/without BOM per spec | Per spec | Check leading bytes and decoder rules |
+| T11 — large source | Many Vietnamese characters and emojis | Preserved | Streaming and proper resource bounds |
+| T12 — I/O failure | Reader/Writer throws IOException | No partial result published | Cleanup and handling of partially written files |
 
-Một số lưu ý khi xây dựng automation:
+Notes when building test automation:
 
-- Test tên/chuỗi/ký tự phải có **expected value từ nguồn độc lập đáng tin**, không tự tạo expected bằng đúng hàm đang được kiểm thử nếu muốn phát hiện lỗi của chính hàm đó.
-- Không dùng `System.out.println(text)` làm assertion duy nhất; console hoặc font có thể hiển thị sai dù chuỗi trong bộ nhớ đúng.
-- Kiểm tra **byte thực** bằng `Files.readAllBytes`/hex/hash khi cần bảo toàn tệp, và **String thực** khi cần bảo toàn nội dung.
-- Khi test `IOException`, phải xác nhận file xuất **không được xuất bản** nếu chưa hoàn thành chuyển mã.
-- Với hệ thống trao đổi qua HTTP, kiểm tra header charset, dạng payload thật và byte body; đừng suy luận từ việc browser hiển thị ổn.
-- Với database, kiểm tra charset/collation ở tầng lưu trữ và driver theo giao thức được hỗ trợ; Java Unicode đúng ở một tầng không khắc phục encoding sai ở tầng khác.
+- Name/string/character tests must have **expected values from a trusted independent source**, not generated by calling the very function under test if you want to catch bugs in that function.
+- Never use `System.out.println(text)` as the sole assertion; consoles or fonts can display wrongly even when the in-memory string is right.
+- Verify **actual bytes** with `Files.readAllBytes`/hex/hash when file preservation matters, and **actual Strings** when content preservation matters.
+- When testing `IOException`, confirm the output file **is not published** if transcoding did not finish.
+- For HTTP systems, inspect charset headers, actual payload format, and body bytes; do not infer correctness from browser rendering.
+- For databases, verify charset/collation at the storage layer and driver per supported protocol; valid Java Unicode in one layer does not fix wrong encoding in another layer.
 
-## 17. Tránh những cách làm gây lỗi dữ liệu
+## 17. Practices That Cause Data Corruption to Avoid
 
-### 17.1. Dùng default charset không kiểm soát
+### 17.1. Uncontrolled Default Charset Usage
 
 ```java
-// Không nên làm khi đặc tả nguồn ghi UTF-8 nhưng máy chạy có thể khác:
+// Avoid when source spec specifies UTF-8 while host machines may vary:
 // new InputStreamReader(inputStream);
 // text.getBytes();
 ```
 
-Hãy viết:
+Write instead:
 
 ```java
 new java.io.InputStreamReader(
@@ -606,123 +606,123 @@ new java.io.InputStreamReader(
 text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Đây là các expression minh họa cần được đặt trong ngữ cảnh hợp lệ. Điều quan trọng là charset **được nêu trực tiếp**.
+These illustrative expressions belong in a valid context. The key is that the charset **is stated directly**.
 
-### 17.2. Chọn UTF-8 cho đầu ra nhưng đọc nguồn bằng sai encoding
+### 17.2. Choosing UTF-8 for Output While Reading Input with the Wrong Encoding
 
-Sai ở bước giải mã rồi ghi đúng ở bước mã hóa sẽ khiến dữ liệu bị hỏng theo cách hợp lệ về mặt byte. Điều cần sửa là xác định đúng charset input; nếu không biết, hãy báo không chắc chắn thay vì “đoán đại”.
+Decoding wrongly and then writing properly produces byte-valid corrupted data. Fix it by determining the right input charset; if unknown, report uncertainty instead of "guessing".
 
-### 17.3. So sánh byte của hai charset khác nhau
+### 17.3. Comparing Bytes Across Two Different Charsets
 
-UTF-8 và UTF-16LE cho dãy byte khác nhau dù cùng nội dung. Trong test chuyển mã, so sánh **text** sau decode, không so trực tiếp input bytes với output bytes.
+UTF-8 and UTF-16LE produce different byte sequences for the same content. In transcoding tests, compare **text** after decoding, not input bytes directly against output bytes.
 
-### 17.4. Cho phép replacement mà không có yêu cầu
+### 17.4. Allowing Unrequested Replacement
 
-Khi một ký tự tiếng Việt không có trong charset đích, một số API có thể chèn ký tự thay thế. Với tên riêng hoặc dữ liệu nghiệp vụ, đây là mất mát không thể phục hồi đáng tin. Dùng encoder strict và test ngoại lệ.
+When a Vietnamese character is absent from the target charset, some APIs insert a replacement character. For proper names or business data, that is unrecoverable data loss. Use a strict encoder and test the exception.
 
-### 17.5. Nghĩ tất cả ký tự tiếng Việt đều chiếm một byte hoặc một char
+### 17.5. Assuming Every Vietnamese Character Takes One Byte or One char
 
-Không đúng. UTF-8 có độ dài biến đổi; Java String dùng UTF-16 code units; dấu kết hợp và emoji làm việc đếm phức tạp hơn.
+False. UTF-8 is variable-length; Java Strings use UTF-16 code units; combining marks and emojis complicate counting further.
 
-### 17.6. Nghĩ BOM ở UTF-16LE và UTF-16 là như nhau
+### 17.6. Assuming BOM in UTF-16LE and UTF-16 Are Identical
 
-Không đúng: UTF-16LE/BE và UTF-16 có quy tắc BOM/byte order khác nhau. Chọn charset và kiểm tra byte theo spec.
+False: UTF-16LE/BE and UTF-16 have different BOM/byte-order rules. Pick the charset and verify bytes per spec.
 
-### 17.7. Dùng Normalizer để “chữa mojibake”
+### 17.7. Using Normalizer to "Cure Mojibake"
 
-Normalizer thay dạng Unicode, không tự suy ra charset gốc của dữ liệu đã giải mã sai. Chỉ normalize khi chính sách canonical equivalence đòi hỏi.
+Normalizer changes Unicode forms; it cannot recover the original charset of mis-decoded data. Normalize only when canonical equivalence policies require it.
 
-### 17.8. Ghi trực tiếp file đích sản xuất trước khi xác minh
+### 17.8. Writing Directly to Production Target Files Before Verification
 
-Nếu writer bị lỗi sau khi ghi một phần, file có thể bị bỏ dở hoặc đã bị truncate. Với dữ liệu quan trọng, ghi vào **tệp tạm trong cùng khu vực lưu trữ**, xác minh kết quả rồi mới publish bằng cơ chế thay thế file thích hợp; tính atomic của bước move phải được kiểm chứng cho filesystem/provider đang dùng.
+If a writer fails mid-write, the file can be left incomplete or truncated. For critical data, write to a **temporary file in the same storage area**, verify the output, and only then publish using an appropriate file-replacement mechanism; verify atomicity of the move on the actual filesystem/provider.
 
-### 17.9. Quên đóng Reader/Writer hoặc không xử lý lỗi close
+### 17.9. Forgetting to Close Reader/Writer or Ignoring Close Errors
 
-Nếu output có buffering, lỗi encoding có thể chỉ xuất hiện khi flush/close. Dùng `try-with-resources` và để exception lan theo hợp đồng, thay vì bỏ qua thất bại ở cuối luồng.
+When output is buffered, encoding errors may surface only at flush/close. Use `try-with-resources` and let exceptions propagate per contract instead of swallowing end-of-stream failures.
 
-### 17.10. Chạy test chỉ với chuỗi ASCII
+### 17.10. Testing Only with ASCII Strings
 
-Một testcase như `"Hello World"` không kiểm tra đủ lớp ký tự tạo nên tiếng Việt. Cần fixture với dấu, `đ`, ký tự ngoài BMP, newline và dạng normalization.
+A test case like `"Hello World"` does not exercise the character classes forming Vietnamese. Use fixtures with tone marks, `đ`, non-BMP characters, newlines, and normalization forms.
 
-## 18. Checklist dành cho code review và QA
+## 18. Checklist for Code Review and QA
 
-- [ ] Xác định **input charset** từ hợp đồng nguồn, không đoán bằng file extension.
-- [ ] Xác định **output charset** từ hợp đồng đích; có cần BOM không?
-- [ ] Dùng `StandardCharsets` hoặc Charset tường minh trong mọi biên đọc/ghi quan trọng.
-- [ ] Test chứa đủ dấu tiếng Việt, `đ/Đ`, chữ hoa/chữ thường, newline và ký tự ngoài BMP nếu hệ thống cho phép.
-- [ ] Có **positive test** UTF-8 → UTF-16LE → decode UTF-16LE với `String.equals()`.
-- [ ] Có **round-trip test** về UTF-8 với so byte khi kỳ vọng bảo toàn nguyên dạng.
-- [ ] Có negative test sai input charset ngay cả khi decoder không ném lỗi.
-- [ ] Có test malformed UTF-8 và output unmappable trong chế độ strict.
-- [ ] Không nhầm khác byte do charset với lỗi Unicode normalization.
-- [ ] Chính sách NFC/NFD rõ ràng, nhất là dữ liệu tìm kiếm/so sánh và định danh.
-- [ ] Đếm đúng đơn vị: bytes, UTF-16 code units, code points hoặc grapheme clusters.
-- [ ] Với file tạm và Writer buffered, xử lý close/IOException và không publish file dở dang.
-- [ ] Test không phụ thuộc charset mặc định, locale, editor hay console font.
-- [ ] Có test tài liệu, metadata/BOM và parser ở cả hai đầu tích hợp.
-- [ ] Tất cả biến thể expected/actual được kiểm tra bằng assertion hoặc logic phát hiện lỗi, không chỉ nhìn console.
+- [ ] Determine **input charset** from the source contract, never guessing from file extension.
+- [ ] Determine **output charset** from the target contract; is a BOM required?
+- [ ] Use `StandardCharsets` or an explicit Charset at every critical read/write boundary.
+- [ ] Tests cover full Vietnamese accents, `đ/Đ`, uppercase/lowercase, newlines, and non-BMP characters where supported.
+- [ ] Include a **positive test** UTF-8 → UTF-16LE → decode UTF-16LE using `String.equals()`.
+- [ ] Include a **round-trip test** back to UTF-8 with byte comparison when verbatim preservation is expected.
+- [ ] Include negative tests for wrong input charset even when the decoder throws no error.
+- [ ] Include tests for malformed UTF-8 and unmappable output in strict mode.
+- [ ] Do not confuse byte differences due to charset with Unicode normalization differences.
+- [ ] Clear NFC/NFD policy, especially for search/comparison and identifiers.
+- [ ] Count in the right units: bytes, UTF-16 code units, code points, or grapheme clusters.
+- [ ] With temporary files and buffered Writers, handle close/`IOException` and never publish partial files.
+- [ ] Tests are independent of default charset, locale, editors, or console fonts.
+- [ ] Verify documentation, metadata/BOM, and parsers at both integration ends.
+- [ ] All expected/actual variants are verified via assertions or error-detection logic, never merely eyeballing the console.
 
-## 19. Câu hỏi tự kiểm tra và đáp án
+## 19. Self-Check Questions and Answers
 
-**Câu 1.** Một tệp UTF-8 chứa `"Tiếng Việt"`; chương trình đọc bằng UTF-16LE rồi ghi UTF-8. Có bảo đảm text đích đúng không?
+**Question 1.** A UTF-8 file contains `"Tiếng Việt"`; a program reads it as UTF-16LE and writes UTF-8. Is the target text guaranteed to be right?
 
-**Đáp án:** Không. Giải mã sai đầu vào có thể gây lỗi hoặc tạo text sai. Cần giải mã bằng UTF-8 trước khi ghi ở charset đích.
+**Answer:** No. Mis-decoding input causes errors or garbled text. You must decode using UTF-8 before writing in the target charset.
 
-**Câu 2.** Khi chuyển UTF-8 → UTF-16LE, so sánh byte hai tệp thấy khác. Có phải lỗi?
+**Question 2.** When converting UTF-8 → UTF-16LE, comparing the two files' bytes shows differences. Is that a bug?
 
-**Đáp án:** Không. Hai charset biểu diễn cùng ký tự thành dãy byte khác. Kiểm tra text sau khi decode output bằng UTF-16LE.
+**Answer:** No. The two charsets encode the same characters into different byte sequences. Check text equality after decoding the output as UTF-16LE.
 
-**Câu 3.** UTF-8 → UTF-16LE → UTF-8, dưới fixture kiểm soát, bạn nên kiểm tra gì?
+**Question 3.** For UTF-8 → UTF-16LE → UTF-8 on controlled fixtures, what should you verify?
 
-**Đáp án:** Text equality sau mỗi bước giải mã và byte equality giữa file UTF-8 ban đầu và file UTF-8 cuối cùng, với điều kiện không normalize, thêm BOM hoặc đổi newline.
+**Answer:** Text equality after each decoding step and byte equality between the original UTF-8 file and final UTF-8 file, assuming no normalization, added BOM, or newline changes.
 
-**Câu 4.** Vì sao `new String(utf8Bytes, ISO_8859_1)` có thể trả chuỗi mà không ném lỗi nhưng vẫn sai tiếng Việt?
+**Question 4.** Why can `new String(utf8Bytes, ISO_8859_1)` return a string without throwing yet corrupt Vietnamese text?
 
-**Đáp án:** Charset đó có thể giải mã mọi byte thành một ký tự nhưng diễn dịch byte UTF-8 sai. Một lần decode thành công không đủ chứng minh input charset đúng.
+**Answer:** That charset can decode every byte into a character yet misinterprets UTF-8 bytes. One error-free decode is insufficient to prove the input charset is right.
 
-**Câu 5.** `CodingErrorAction.REPORT` giúp gì?
+**Question 5.** What does `CodingErrorAction.REPORT` help with?
 
-**Đáp án:** Cho phép decoder/encoder báo lỗi malformed hoặc unmappable thay vì âm thầm thay thế ký tự. Đây là lựa chọn phù hợp khi bảo toàn dữ liệu là yêu cầu.
+**Answer:** It makes the decoder/encoder report malformed or unmappable errors instead of silently substituting characters. That is the right choice when data preservation is mandatory.
 
-**Câu 6.** ISO-8859-1 có phải charset nên dùng để ghi toàn bộ tiếng Việt hiện đại không?
+**Question 6.** Is ISO-8859-1 a charset you should use to write all modern Vietnamese text?
 
-**Đáp án:** Không. Nó không biểu diễn đầy đủ ký tự tiếng Việt; bài dùng nó làm negative test. Ưu tiên UTF-8 nếu giao thức không quy định khác.
+**Answer:** No. It cannot represent all Vietnamese characters; the lesson uses it as a negative test. Prefer UTF-8 unless a protocol specifies otherwise.
 
-**Câu 7.** Chuỗi `"Hi 😀"` có bao nhiêu `char` Java, Unicode code point và byte UTF-8?
+**Question 7.** How many Java `char` units, Unicode code points, and UTF-8 bytes are in `"Hi 😀"`?
 
-**Đáp án:** Lần lượt **5**, **4**, **7**. Emoji là một code point nhưng gồm một cặp surrogate UTF-16.
+**Answer:** **5**, **4**, and **7**, respectively. The emoji is one code point yet consists of a UTF-16 surrogate pair.
 
-**Câu 8.** Hai chuỗi nhìn như `"Tiếng Việt"` nhưng một NFC, một NFD, có thể `equals()` khác nhau không?
+**Question 8.** Can two strings looking like `"Tiếng Việt"`, one NFC and one NFD, differ under `equals()`?
 
-**Đáp án:** Có. Dãy code point khác nhau. Nếu nghiệp vụ cho phép canonical equivalence, normalize cùng dạng trước khi so sánh; không dùng normalization tùy tiện khi phải giữ bytes gốc.
+**Answer:** Yes. Their code point sequences differ. If business rules allow canonical equivalence, normalize both to the same form before comparing; never normalize arbitrarily when original bytes must stay untouched.
 
-**Câu 9.** `UTF_16LE` có mặc định ghi BOM giống `UTF_16` không?
+**Question 9.** Does `UTF_16LE` emit a BOM by default like `UTF_16`?
 
-**Đáp án:** Không. Encoder UTF-16LE không tự thêm BOM; chế độ UTF-16 có quy tắc khác. Kiểm tra theo spec của hệ thống nhận.
+**Answer:** No. The UTF-16LE encoder does not prepend a BOM; UTF-16 mode follows different rules. Verify against the receiving system's spec.
 
-**Câu 10.** Vì sao nên lưu file Java test bằng UTF-8 và truyền `javac -encoding UTF-8`?
+**Question 10.** Why save Java test files in UTF-8 and pass `javac -encoding UTF-8`?
 
-**Đáp án:** Để các ký tự tiếng Việt trực tiếp trong literal nguồn được compiler diễn dịch đúng bất kể charset mặc định của môi trường biên dịch.
+**Answer:** So Vietnamese characters directly inside source literals are interpreted properly by the compiler regardless of the build environment's default charset.
 
-**Câu 11.** Nếu Writer đang dùng charset không hỗ trợ một ký tự tiếng Việt, khi nào lỗi có thể được phát hiện?
+**Question 11.** If a Writer uses a charset not supporting a Vietnamese character, when might the failure be detected?
 
-**Đáp án:** Với `Files.newBufferedWriter`, ngoại lệ I/O do lỗi encoding có thể xuất hiện khi ghi, flush hoặc close vì buffering. Phải xử lý toàn bộ lifecycle.
+**Answer:** With `Files.newBufferedWriter`, the encoding `IOException` can appear during write, flush, or close due to buffering. Handle the entire lifecycle.
 
-**Câu 12.** Có thể kết luận byte output đúng chỉ vì terminal in ra câu tiếng Việt nhìn bình thường không?
+**Question 12.** Can you conclude output bytes are correct just because the terminal prints a Vietnamese sentence that looks normal?
 
-**Đáp án:** Không. Terminal, console charset và font là một lớp khác. Phải kiểm tra byte file, charset được khai báo và text giải mã lại.
+**Answer:** No. Terminal, console charset, and fonts are a separate layer. Inspect file bytes, declared charset, and re-decoded text.
 
-## 20. Tài liệu tham khảo chính thức đang áp dụng
+## 20. Official Documentation Still Applicable
 
-- [Java SE — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8, UTF-16, UTF-16BE, UTF-16LE và các charset chuẩn được bảo đảm.
-- [Java SE — `Charset` và quy tắc BOM](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): charset, decoder/encoder và hành vi UTF-16.
-- [Java SE — `Files.newBufferedReader/newBufferedWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): chọn charset đọc/ghi, cách báo lỗi malformed/unmappable, tính buffering.
-- [Java SE — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): giải mã byte thành ký tự, chính sách xử lý lỗi.
-- [Java SE — `CharsetEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): kiểm soát ký tự không thể mã hóa.
+- [Java SE — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8, UTF-16, UTF-16BE, UTF-16LE, and guaranteed standard charsets.
+- [Java SE — `Charset` and BOM rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): charset, decoder/encoder, and UTF-16 behavior.
+- [Java SE — `Files.newBufferedReader/newBufferedWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): choosing read/write charset, malformed/unmappable error reporting, and buffering.
+- [Java SE — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): decoding bytes to characters and error-handling policies.
+- [Java SE — `CharsetEncoder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): controlling unencodable characters.
 - [Java SE — `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE`, `IGNORE`.
-- [Java SE — `Reader.transferTo`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): chuyển các ký tự còn lại từ Reader sang Writer từ Java 10.
-- [Java SE — `Normalizer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): các dạng chuẩn hóa Unicode NFC/NFD.
-- [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi charset mặc định từ Java 18.
-- [Oracle — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): tác động của charset mặc định giữa các thế hệ Java.
+- [Java SE — `Reader.transferTo`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): transfers remaining characters from Reader to Writer since Java 10.
+- [Java SE — `Normalizer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): Unicode normalization forms NFC/NFD.
+- [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400): default charset change since Java 18.
+- [Oracle — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/25/migrate/migrating-jdk-8-later-jdk-releases.html): impact of default charsets across Java generations.
 
-**Kết luận:** Khi đọc và ghi tiếng Việt với **charset khác nhau**, hãy nêu rõ charset ở **cả hai biên**, kiểm tra **String sau khi decode** và thực hiện **byte round-trip** khi điều kiện cho phép. Thêm strict decoding/encoding, dữ liệu có dấu và emoji, NFC/NFD, BOM và chính sách lỗi file để bảo đảm chuyển mã thực sự giữ nguyên nội dung — thay vì chỉ trông có vẻ đúng trên màn hình.
+**Conclusion:** When reading and writing Vietnamese across **different charsets**, specify charsets explicitly at **both boundaries**, verify **Strings after decoding**, and perform **byte round-trips** where conditions allow. Add strict decoding/encoding, accented and emoji fixtures, NFC/NFD, BOM, and file error policies to ensure transcoding genuinely preserves content—rather than merely looking right on screen.

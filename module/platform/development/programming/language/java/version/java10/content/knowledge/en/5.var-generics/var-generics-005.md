@@ -1,59 +1,59 @@
-# Chỉ định đối số kiểu tường minh khi ngữ cảnh không đủ (`var` và generics trong Java)
+# Specifying Explicit Type Arguments When Context Is Insufficient (`var` and Generics in Java)
 
-## Mục tiêu
+## Objectives
 
-Java có thể tự suy luận kiểu của **đối số kiểu generic** trong nhiều lời gọi phương thức hoặc constructor. Tuy nhiên, khi khai báo biến cục bộ bằng `var`, biểu thức khởi tạo không có **kiểu đích từ phía khai báo** để hỗ trợ suy luận. Nếu lời gọi không có tham số hoặc các tham số chưa đủ thông tin, trình biên dịch có thể suy luận kiểu rộng như `Object`, hoặc không thể xác định kiểu cần thiết cho lambda.
+Java can automatically infer the types of **generic type arguments** in many method or constructor calls. However, when declaring a local variable with `var`, the initializer expression does not have a **target type from the declaration side** to assist inference. If the call takes no parameters or the parameters do not provide enough information, the compiler may infer a broad type such as `Object`, or fail to determine the type needed for a lambda.
 
-Trong bài này, bạn sẽ biết:
+In this lesson, you will learn:
 
-- Vì sao `List<String> names = List.of();` và `var names = List.of();` có kết quả suy luận khác nhau.
-- Cú pháp **type witness** như `List.<String>of()`, `Collections.<String>emptyList()` và `Map.<String, Integer>of()`.
-- Cách dùng đối số kiểu tường minh để làm rõ generic method, lambda và các API trả về giá trị rỗng.
-- Phân biệt type witness của **phương thức generic** với `<>\` (diamond) và đối số kiểu của **lớp generic**.
-- Khi nào nên viết kiểu khai báo tường minh thay cho `var`.
+- Why `List<String> names = List.of();` and `var names = List.of();` produce different inference results.
+- **Type witness** syntax such as `List.<String>of()`, `Collections.<String>emptyList()`, and `Map.<String, Integer>of()`.
+- How to use explicit type arguments to clarify generic methods, lambdas, and APIs returning empty values.
+- How to distinguish a **generic method** type witness from `<>` (diamond) and **generic class** type arguments.
+- When to write an explicit declaration type instead of `var`.
 
-Các ví dụ dành cho Java 17 trở lên và sử dụng những cơ chế vẫn được hỗ trợ trong Java hiện đại.
+The examples target Java 17 and later and use mechanisms still supported in modern Java.
 
-## 1. Hiểu ngữ cảnh suy luận kiểu
+## 1. Understanding Type Inference Context
 
-Xét phương thức generic của Java:
+Consider Java's generic method:
 
 ~~~java
 public static <E> List<E> of()
 ~~~
 
-Ký hiệu `<E>` là **tham số kiểu** do phương thức khai báo. Trình biên dịch cần xác định `E` là kiểu nào trong từng lời gọi. Với phương thức không nhận đối số như `List.of()`, thông tin suy luận chủ yếu đến từ **kiểu đích**, nếu có.
+The notation `<E>` is a **type parameter** declared by the method. The compiler must determine what type `E` is at each call. For a parameterless method like `List.of()`, inference information mainly comes from the **target type**, if present.
 
 ~~~java
 import java.util.List;
 
-// Ví dụ đặt bên trong một phương thức:
-List<String> known = List.of();  // E được suy ra là String nhờ kiểu đích
-var unknown = List.of();         // E được suy ra là Object
+// Example placed inside a method:
+List<String> known = List.of();  // E is inferred as String thanks to target type
+var unknown = List.of();         // E is inferred as Object
 ~~~
 
-Tại khai báo `known`, trình biên dịch biết biểu thức phải phù hợp với `List<String>`. Trong khai báo `unknown`, từ khóa `var` báo rằng kiểu của biến sẽ được quyết định bởi **kiểu của biểu thức khởi tạo**, chứ không cung cấp `List<String>` làm đích. Không có phần tử nào truyền vào `of()` để xác định `E`, nên kiểu được suy luận là `Object`; biến `unknown` có kiểu tĩnh `List<Object>`.
+At the `known` declaration, the compiler knows the expression must conform to `List<String>`. In the `unknown` declaration, the `var` keyword indicates that the variable's type will be determined by **the type of the initializer expression**, rather than supplying `List<String>` as a target. No elements are passed to `of()` to determine `E`, so the inferred type is `Object`; the variable `unknown` has static type `List<Object>`.
 
-Điều này được quy định trong JLS §14.4.1: biểu thức khởi tạo của `var` được xét như một biểu thức độc lập (*standalone expression*) ở vị trí khai báo, không được cấp ngữ cảnh gán từ kiểu của biến.
+This is specified in JLS §14.4.1: the initializer expression of `var` is treated as a *standalone expression* at the declaration site, without receiving an assignment context from the variable's type.
 
-**Hệ quả:** Java generics là bất biến (*invariant*): `List<Object>` không thể dùng ở vị trí yêu cầu `List<String>`, dù danh sách đang rỗng.
+**Consequence:** Java generics are *invariant*: `List<Object>` cannot be used where `List<String>` is required, even when the list is empty.
 
 ~~~java
 static void useStrings(List<String> values) {
     System.out.println(values.size());
 }
 
-// Đặt trong cùng lớp/phương thức thích hợp:
+// Placed inside the same appropriate class/method:
 var unknown = List.of();      // List<Object>
-// useStrings(unknown);       // Lỗi biên dịch: cần List<String>
-useStrings(List.<String>of()); // Hợp lệ
+// useStrings(unknown);       // Compile error: requires List<String>
+useStrings(List.<String>of()); // Valid
 ~~~
 
-Các đoạn tại mục này minh họa cú pháp và cần được đặt vào lớp/phương thức phù hợp; mục 4 chứa chương trình độc lập có thể chạy nguyên vẹn.
+The snippets in this section illustrate syntax and need to be placed in an appropriate class/method; Section 4 contains a standalone runnable program.
 
-## 2. Type witness là gì, viết ở đâu?
+## 2. What Is a Type Witness and Where Is It Written?
 
-**Type witness** là cách bạn viết trực tiếp các đối số kiểu ở **lời gọi phương thức generic** thay vì để trình biên dịch tự đoán:
+A **type witness** is how you write type arguments directly at a **generic method call** instead of letting the compiler guess:
 
 ~~~java
 List.<String>of()
@@ -62,43 +62,43 @@ Optional.<String>empty()
 Map.<String, Integer>of()
 ~~~
 
-Đối với phương thức `static`, vị trí thường gặp là:
+For a `static` method, the typical placement is:
 
 ~~~text
-TenLop.<Kieu1, Kieu2>tenPhuongThuc(thamSo)
+ClassName.<Type1, Type2>methodName(args)
 ~~~
 
-Cụ thể:
+Specifically:
 
-- `List.<String>of()`: chọn `E = String`, kết quả có kiểu `List<String>`.
-- `Collections.<String>emptyList()`: chọn `T = String`, kết quả có kiểu `List<String>`.
-- `Optional.<String>empty()`: chọn `T = String`, kết quả có kiểu `Optional<String>`.
-- `Map.<String, Integer>of()`: chọn `K = String`, `V = Integer`, kết quả có kiểu `Map<String, Integer>`.
+- `List.<String>of()`: selects `E = String`, resulting in type `List<String>`.
+- `Collections.<String>emptyList()`: selects `T = String`, resulting in type `List<String>`.
+- `Optional.<String>empty()`: selects `T = String`, resulting in type `Optional<String>`.
+- `Map.<String, Integer>of()`: selects `K = String`, `V = Integer`, resulting in type `Map<String, Integer>`.
 
-Ký hiệu `<String>` đặt **sau dấu chấm và trước tên phương thức**, không đặt sau tên phương thức. Ví dụ `List.of<String>()` **không phải cú pháp Java** để truyền đối số kiểu cho phương thức; cách đúng là `List.<String>of()`.
+The `<String>` notation is placed **after the dot and before the method name**, not after the method name. For example, `List.of<String>()` **is not valid Java syntax** for passing type arguments to a method; the correct way is `List.<String>of()`.
 
-Đối số kiểu được chỉ định phải phù hợp với số lượng tham số kiểu và các ràng buộc của phương thức. Vì generics dùng kiểu tham chiếu, bạn dùng `<Integer>` thay cho `<int>`; viết `List.<String>of(123)` không hợp lệ vì giá trị `int`/ `Integer` không chuyển thành `String`.
+The specified type arguments must match the number of type parameters and the method's bounds. Because generics use reference types, you use `<Integer>` instead of `<int>`; writing `List.<String>of(123)` is invalid because an `int`/`Integer` value cannot be converted to `String`.
 
-Một số phương thức gọi trên đối tượng cũng có tham số kiểu riêng, với cú pháp `object.<Type>method(...)`. Hãy xem khai báo thực tế của phương thức để biết nó có generic type parameter hay không, thay vì thêm `<Type>` vào một lời gọi bất kỳ.
+Some instance methods called on an object also declare their own type parameters, with syntax `object.<Type>method(...)`. Check the method's actual declaration to know whether it has generic type parameters, rather than adding `<Type>` to an arbitrary call.
 
-## 3. Khi nào cần viết đối số kiểu tường minh?
+## 3. When Do You Need to Write Explicit Type Arguments?
 
-### 3.1. Phương thức không có đối số để suy luận
+### 3.1. Methods without arguments to infer from
 
-Các factory method tạo giá trị rỗng là tình huống thường gặp:
+Factory methods creating empty values are a common case:
 
-| Khai báo | Kiểu tĩnh của biến | Ý nghĩa |
+| Declaration | Static type of variable | Meaning |
 | --- | --- | --- |
-| `var values = List.of();` | `List<Object>` | Không có phần tử hay kiểu đích |
-| `var values = List.<String>of();` | `List<String>` | Chỉ rõ kiểu phần tử |
-| `var values = Collections.emptyList();` | `List<Object>` | Không có thông tin để chọn `T` |
-| `var values = Collections.<String>emptyList();` | `List<String>` | Chọn `T = String` |
-| `var value = Optional.empty();` | `Optional<Object>` | Không có đối số |
-| `var value = Optional.<String>empty();` | `Optional<String>` | Chọn `T = String` |
-| `var index = Map.of();` | `Map<Object, Object>` | Không có khóa/giá trị mẫu |
-| `var index = Map.<String, Integer>of();` | `Map<String, Integer>` | Chọn kiểu khóa và giá trị |
+| `var values = List.of();` | `List<Object>` | No elements or target type |
+| `var values = List.<String>of();` | `List<String>` | Element type specified explicitly |
+| `var values = Collections.emptyList();` | `List<Object>` | No information to choose `T` |
+| `var values = Collections.<String>emptyList();` | `List<String>` | Selects `T = String` |
+| `var value = Optional.empty();` | `Optional<Object>` | No arguments |
+| `var value = Optional.<String>empty();` | `Optional<String>` | Selects `T = String` |
+| `var index = Map.of();` | `Map<Object, Object>` | No sample keys/values |
+| `var index = Map.<String, Integer>of();` | `Map<String, Integer>` | Selects key and value types |
 
-Với các lời gọi không có tham số truyền vào, type witness giúp ràng buộc rõ kiểu trả về **ngay tại nguồn biểu thức**. Một phương án tương đương về hợp đồng kiểu là khai báo biến tường minh:
+For calls with no arguments passed in, a type witness explicitly constrains the return type **right at the expression source**. An equivalent alternative for the type contract is an explicit variable declaration:
 
 ~~~java
 List<String> names = List.of();
@@ -106,34 +106,34 @@ Optional<String> maybeName = Optional.empty();
 Map<String, Integer> scores = Map.of();
 ~~~
 
-Không cần dùng đồng thời type witness và kiểu biến tường minh nếu ngữ cảnh đã đủ rõ.
+There is no need to use both a type witness and an explicit variable type simultaneously if the context is already clear.
 
-### 3.2. Lambda chưa có đủ thông tin về kiểu tham số
+### 3.2. Lambdas lacking sufficient parameter type information
 
-Có những generic method cần biết kiểu `T` để phân tích lambda. Ví dụ `Comparator.comparingInt` nhận hàm trích xuất một số nguyên từ đối tượng kiểu `T`:
+Some generic methods need to know `T` in order to analyze a lambda. For example, `Comparator.comparingInt` takes a function that extracts an integer from an object of type `T`:
 
 ~~~java
-// Cố ý minh họa lỗi biên dịch:
+// Intentionally illustrates a compile error:
 // var invalid = Comparator.comparingInt(s -> s.length());
-// Chưa có kiểu đích để suy luận s là String; length() không có trên Object.
+// No target type yet to infer s as String; length() does not exist on Object.
 ~~~
 
-Bạn có thể chỉ định `T` là `String` để lambda được kiểm tra theo kiểu phù hợp:
+You can specify `T` as `String` so the lambda is checked with the appropriate type:
 
 ~~~java
 var byLength = Comparator.<String>comparingInt(s -> s.length());
-// Kiểu tĩnh: Comparator<String>
+// Static type: Comparator<String>
 ~~~
 
-Hoặc khai báo kiểu đích thay vì dùng `var`:
+Or declare the target type instead of using `var`:
 
 ~~~java
 Comparator<String> byLength = Comparator.comparingInt(s -> s.length());
 ~~~
 
-Cả hai cách đều giúp trình biên dịch biết `s` là `String` và gọi được `String.length()`. **Lưu ý:** lỗi trong ví dụ lambda phụ thuộc vào việc biểu thức bên trong chưa cung cấp đủ ràng buộc kiểu; không nên kết luận rằng mọi lời gọi `Comparator.comparingInt` đều bắt buộc type witness. Chẳng hạn method reference `String::length` có thể cung cấp thêm thông tin suy luận.
+Both approaches let the compiler know `s` is `String` and allow calling `String.length()`. **Note:** the error in the lambda example depends on the inner expression not supplying enough type constraints; do not conclude that every call to `Comparator.comparingInt` requires a type witness. For instance, a method reference like `String::length` can provide additional inference information.
 
-### 3.3. Lời gọi generic đã có thông tin từ đối số thì không cần ép thêm
+### 3.3. Generic calls that already have info from arguments do not need extra forcing
 
 ~~~java
 var names = List.of("An", "Binh");        // List<String>
@@ -141,13 +141,13 @@ var count = Optional.of(42);             // Optional<Integer>
 var lengths = List.of(2, 4, 6);          // List<Integer>
 ~~~
 
-Ở đây các đối số cụ thể đã đủ thông tin để suy luận. Viết `List.<String>of("An", "Binh")` vẫn hợp lệ nhưng thường không cần thiết.
+Here the concrete arguments already supply enough information for inference. Writing `List.<String>of("An", "Binh")` is still valid, though usually unnecessary.
 
-Với `var`, *không có kiểu đích ở chính khai báo biến* không có nghĩa tất cả biểu thức con đều mất ngữ cảnh. Một biểu thức nằm trong đối số gọi phương thức hoặc constructor vẫn có thể nhận ngữ cảnh riêng từ chữ ký của lời gọi bao quanh.
+With `var`, *not having a target type on the variable declaration itself* does not mean all subexpressions lose context. An expression inside a method or constructor argument can still receive its own context from the enclosing call's signature.
 
-## 4. Chương trình Java 17+ hoàn chỉnh
+## 4. Complete Java 17+ Program
 
-Lưu mã sau vào tệp **ExplicitTypeArgumentsDemo.java**:
+Save the following code into **ExplicitTypeArgumentsDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -163,7 +163,7 @@ public class ExplicitTypeArgumentsDemo {
     }
 
     public static void main(String[] args) {
-        List<String> contextual = List.of();        // Được định hướng bởi kiểu đích
+        List<String> contextual = List.of();        // Guided by target type
         var inferredEmpty = List.of();              // List<Object>
         var explicitEmpty = List.<String>of();      // List<String>
         var viaCollections = Collections.<String>emptyList();
@@ -181,7 +181,7 @@ public class ExplicitTypeArgumentsDemo {
         acceptStrings(created);
         acceptStrings(fromElements);
 
-        // acceptStrings(inferredEmpty); // Lỗi biên dịch nếu bỏ comment
+        // acceptStrings(inferredEmpty); // Compile error if uncommented
 
         System.out.println("inferredEmpty size: " + inferredEmpty.size());
         System.out.println("scores size: " + scores.size());
@@ -191,14 +191,14 @@ public class ExplicitTypeArgumentsDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac ExplicitTypeArgumentsDemo.java
 java ExplicitTypeArgumentsDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 List<String>: []
@@ -212,105 +212,105 @@ optional fallback: khong co
 length comparison: -1
 ~~~
 
-Giải thích kết quả:
+Output explanation:
 
-1. `contextual`, `explicitEmpty`, `viaCollections` và `created` đều tương thích với tham số `List<String>` của `acceptStrings`.
-2. `inferredEmpty` vẫn là `List<Object>`. Danh sách rỗng có `size() == 0` nhưng **độ dài bằng nhau không chứng minh kiểu generic giống nhau**. Lời gọi `acceptStrings(inferredEmpty)` bị comment vì không biên dịch.
-3. `fromElements` là `ArrayList<String>`: constructor nhận một `Collection<String>` từ `List.of("An", "Binh")`, nên ngữ cảnh từ đối số constructor đủ để suy luận `String`.
-4. `scores` có kiểu `Map<String, Integer>` và trống nên kích thước 0.
-5. `optional` là `Optional<String>`; vì rỗng, `orElse("khong co")` trả chuỗi dự phòng.
-6. Bộ so sánh tính độ dài của hai chuỗi `"An"` và `"Binh"` lần lượt là 2 và 4; kết quả so sánh là `-1`.
+1. `contextual`, `explicitEmpty`, `viaCollections`, and `created` are all compatible with the `List<String>` parameter of `acceptStrings`.
+2. `inferredEmpty` remains `List<Object>`. An empty list has `size() == 0`, yet **equal length does not prove identical generic types**. The call `acceptStrings(inferredEmpty)` is commented out because it does not compile.
+3. `fromElements` is `ArrayList<String>`: the constructor receives a `Collection<String>` from `List.of("An", "Binh")`, so the context from the constructor argument is enough to infer `String`.
+4. `scores` has type `Map<String, Integer>` and is empty, so its size is 0.
+5. `optional` is `Optional<String>`; because it is empty, `orElse("khong co")` returns the fallback string.
+6. The comparator computes the lengths of `"An"` and `"Binh"`, which are 2 and 4 respectively; the comparison result is `-1`.
 
-Không dùng `getClass()` để chứng minh `List<String>` khác `List<Object>`: **type erasure** khiến thông tin đối số kiểu generic không được giữ nguyên để kiểm tra theo cách đó lúc chạy. Trong bài này, chữ ký phương thức `acceptStrings(List<String>)` cho thấy sự khác biệt **tại thời điểm biên dịch**.
+Do not use `getClass()` to prove `List<String>` differs from `List<Object>`: **type erasure** means generic type argument information is not preserved for inspection that way at runtime. In this lesson, the method signature `acceptStrings(List<String>)` demonstrates the difference **at compile time**.
 
-## 5. Phân biệt type witness với `<>` (diamond) của constructor
+## 5. Distinguishing Type Witnesses from Constructor `<>` (Diamond)
 
-Hai cú pháp cùng dùng dấu ngoặc nhọn góc `< >` nhưng tác dụng khác nhau.
+Both syntaxes use angle brackets `< >`, but they have different effects.
 
-**Type witness của phương thức generic:**
-
-~~~java
-var names = List.<String>of();    // Kiểu trả về phương thức: List<String>
-~~~
-
-**Đối số kiểu của lớp generic khi tạo đối tượng:**
+**Type witness of a generic method:**
 
 ~~~java
-var names = new ArrayList<String>(); // Biến có kiểu ArrayList<String>
+var names = List.<String>of();    // Method return type: List<String>
 ~~~
 
-**Diamond cho phép suy luận đối số kiểu của lớp từ ngữ cảnh:**
+**Type argument of a generic class during object creation:**
 
 ~~~java
-List<String> names = new ArrayList<>();  // Có kiểu đích List<String>
+var names = new ArrayList<String>(); // Variable has type ArrayList<String>
 ~~~
 
-Với `var`, diamond không tự biết kiểu phần tử mong muốn khi constructor không nhận đối số:
+**Diamond allows inferring a class's type arguments from context:**
+
+~~~java
+List<String> names = new ArrayList<>();  // Has target type List<String>
+~~~
+
+With `var`, diamond does not automatically know the desired element type when the constructor takes no arguments:
 
 ~~~java
 var unknown = new ArrayList<>();         // ArrayList<Object>
 var known = new ArrayList<String>();    // ArrayList<String>
 ~~~
 
-Nếu constructor nhận dữ liệu có generic rõ ràng, diamond có thể suy luận từ tham số:
+If the constructor receives data with clear generics, diamond can infer from the parameter:
 
 ~~~java
 var names = new ArrayList<>(List.of("An", "Binh")); // ArrayList<String>
 ~~~
 
-Đừng dùng **raw type** `new ArrayList()` để thay cho diamond hoặc tham số kiểu; raw type mất kiểm tra generic và có thể sinh cảnh báo *unchecked*. Khi cần một danh sách rỗng có thể thêm phần tử `String`, ví dụ `new ArrayList<String>()` phù hợp hơn `List.<String>of()`, vì các danh sách tạo bởi `List.of()` không cho phép sửa.
+Do not use the **raw type** `new ArrayList()` instead of diamond or type parameters; raw types lose generic checking and can generate *unchecked* warnings. When an empty list that allows adding `String` elements is needed, `new ArrayList<String>()` is more appropriate than `List.<String>of()`, because lists created by `List.of()` do not allow modification.
 
-## 6. Khi chỉ định kiểu cụ thể mà vẫn không hợp lệ
+## 6. When Specifying a Concrete Type Is Still Invalid
 
-Type witness giúp làm rõ kiểu mong muốn nhưng **không bỏ qua các ràng buộc của generic method**.
+A type witness clarifies the desired type, yet **does not bypass the constraints of a generic method**.
 
 ~~~java
-// Những dòng sau được comment vì cố ý minh họa lỗi:
+// The following lines are commented out because they intentionally illustrate errors:
  
-// var numbers = List.<int>of();          // int là kiểu nguyên thủy, không dùng làm type argument
-// var strings = List.<String>of(123);    // Integer không tương thích với String
-// var result = List.of<String>();       // Đặt type witness sai vị trí
-// var flag = Boolean.<String>valueOf("true"); // valueOf không khai báo tham số kiểu T
+// var numbers = List.<int>of();          // int is a primitive type, cannot be used as a type argument
+// var strings = List.<String>of(123);    // Integer is not compatible with String
+// var result = List.of<String>();       // Type witness placed in the wrong position
+// var flag = Boolean.<String>valueOf("true"); // valueOf does not declare a type parameter T
 ~~~
 
-Với API có giới hạn kiểu `<T extends Number>`, một type witness như `<String>` cũng sẽ bị từ chối vì `String` không thỏa ràng buộc. Hãy đọc chữ ký generic của phương thức trước khi chỉ định đối số kiểu.
+With an API that has a type bound `<T extends Number>`, a type witness like `<String>` will also be rejected because `String` does not satisfy the bound. Read the generic signature of a method before specifying type arguments.
 
-Lưu ý một số nguyên nhân khác mà type witness không tự giải quyết được:
+Note several other issues that a type witness cannot solve on its own:
 
-- **Dữ liệu đầu vào không phù hợp:** đối số và kiểu được chỉ định vẫn phải tương thích.
-- **Kết quả suy luận không diễn đạt đúng mục đích API:** đôi khi khai báo interface rõ ràng (`List<String>`) sẽ dễ bảo trì hơn để `var` suy luận lớp cài đặt cụ thể.
-- **Nhầm tên kiểu với khả năng thay đổi collection:** `List.<String>of()` trả về danh sách không thể sửa, dù có kiểu `List<String>`.
-- **Ép kiểu không an toàn:** tránh cố chữa việc suy luận quá rộng bằng raw cast hoặc unchecked cast; chỉ định type argument hoặc khai báo kiểu đích ngay từ đầu thường an toàn hơn.
+- **Incompatible input data:** the arguments and the specified type must still be compatible.
+- **Inferred result does not express the API intent:** sometimes an explicit interface declaration (`List<String>`) is easier to maintain than letting `var` infer a concrete implementation class.
+- **Confusing the type name with collection mutability:** `List.<String>of()` returns an unmodifiable list, even though its type is `List<String>`.
+- **Unsafe casts:** avoid trying to patch overly broad inference with raw casts or unchecked casts; specifying type arguments or declaring a target type upfront is usually safer.
 
-## 7. Quy trình chọn cách viết trong mã thực tế
+## 7. Workflow for Choosing How to Write It in Real Code
 
-Khi một khai báo `var` liên quan đến generic, hãy tự hỏi theo thứ tự:
+When a `var` declaration involves generics, ask yourself in order:
 
-1. **Biểu thức khởi tạo đã có thông tin kiểu từ đối số chưa?** `var names = List.of("An", "Binh");` đủ rõ, thường không cần type witness.
-2. **Có kiểu đích mong muốn như `List<String>` hay `Optional<Long>` không?** Nếu kiểu đó là hợp đồng quan trọng cho người đọc, viết trực tiếp `List<String> names = List.of();`.
-3. **Muốn giữ `var` với một generic method thiếu thông tin?** Chỉ định type witness: `var names = List.<String>of();`, `var maybe = Optional.<Long>empty();`.
-4. **Đang gọi constructor của lớp generic?** Với constructor rỗng và `var`, viết rõ `new ArrayList<String>()`. Với constructor có dữ liệu `Collection<String>`, diamond có thể tự suy luận.
-5. **Có lambda không xác định được kiểu tham số?** Xác định xem type witness trên generic method, kiểu biến tường minh hoặc kiểu tham số lambda tường minh có làm rõ được kiểu hay không.
+1. **Does the initializer expression already have type information from arguments?** `var names = List.of("An", "Binh");` is clear enough and usually does not need a type witness.
+2. **Is there a desired target type such as `List<String>` or `Optional<Long>`?** If that type is an important contract for readers, write `List<String> names = List.of();` directly.
+3. **Want to keep `var` with an under-constrained generic method?** Specify a type witness: `var names = List.<String>of();`, `var maybe = Optional.<Long>empty();`.
+4. **Calling a generic class constructor?** With a no-arg constructor and `var`, write `new ArrayList<String>()` explicitly. With a constructor given `Collection<String>` data, diamond can infer on its own.
+5. **Is there a lambda whose parameter type cannot be determined?** Check whether a type witness on the generic method, an explicit variable type, or explicit lambda parameter types make the type clear.
 
-Ví dụ so sánh nhanh:
+Quick comparison examples:
 
 ~~~java
-// Rõ loại đối tượng trả về qua kiểu đích:
+// Return type made clear via target type:
 List<String> emptyNames = List.of();
 
-// Gọn, vẫn rõ loại phần tử nhờ type witness:
+// Concise, element type still clear thanks to type witness:
 var emptyNames2 = List.<String>of();
 
-// Danh sách mutable có generic rõ:
+// Mutable list with clear generic type:
 var writableNames = new ArrayList<String>();
 
-// Đối số đủ để suy luận nên không cần witness:
+// Arguments suffice for inference so no witness is needed:
 var existingNames = List.of("An", "Binh");
 ~~~
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-Hãy dự đoán kiểu tĩnh của các biến bên dưới (mỗi dòng độc lập với nhau):
+Predict the static type of the variables below (each line is independent):
 
 ~~~java
 var a = List.of();
@@ -324,9 +324,9 @@ List<String> h = List.of();
 var i = Comparator.<String>comparingInt(s -> s.length());
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-| Biến | Kiểu tĩnh |
+| Variable | Static Type |
 | --- | --- |
 | `a` | `List<Object>` |
 | `b` | `List<String>` |
@@ -338,13 +338,13 @@ var i = Comparator.<String>comparingInt(s -> s.length());
 | `h` | `List<String>` |
 | `i` | `Comparator<String>` |
 
-Hãy giải thích thêm: tại sao không gọi `acceptStrings(a)` nếu `acceptStrings` nhận `List<String>`? Vì `a` có kiểu `List<Object>`, và generic không cho phép chuyển trực tiếp kiểu này thành `List<String>`. Có thể sửa bằng cách thay khai báo thành `var a = List.<String>of();` hoặc `List<String> a = List.of();`.
+Explain further: why can't you call `acceptStrings(a)` if `acceptStrings` accepts `List<String>`? Because `a` has type `List<Object>`, and generics do not allow directly converting this type to `List<String>`. It can be fixed by changing the declaration to `var a = List.<String>of();` or `List<String> a = List.of();`.
 
-## 9. Tài liệu chuẩn và ghi nhớ
+## 9. Standard References and Takeaways
 
-- [Java Language Specification §14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4.1): biểu thức khởi tạo `var` được xét không có ngữ cảnh gán ở khai báo.
-- [Java Language Specification §15.12.2 — Method Invocation](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12.2): kiểm tra lời gọi phương thức, lựa chọn overload và đối số kiểu generic.
-- [Dev.java — Type Inference](https://dev.java/learn/generics/type-inference/): vai trò của ngữ cảnh kiểu đích và type witness.
-- [Java Tutorials — Type Inference](https://docs.oracle.com/javase/tutorial/java/generics/genTypeInference.html): phân biệt type witness của generic method với diamond của generic class.
+- [Java Language Specification §14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.4.1): the initializer expression of `var` is evaluated without an assignment context at the declaration.
+- [Java Language Specification §15.12.2 — Method Invocation](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12.2): method call checking, overload selection, and generic type arguments.
+- [Dev.java — Type Inference](https://dev.java/learn/generics/type-inference/): the role of target type context and type witnesses.
+- [Java Tutorials — Type Inference](https://docs.oracle.com/javase/tutorial/java/generics/genTypeInference.html): distinguishing generic method type witnesses from generic class diamond syntax.
 
-**Ghi nhớ:** `var` suy luận **kiểu của biểu thức khởi tạo**, không cung cấp một kiểu đích để generic method đoán theo mong muốn của bạn. Khi thiếu dữ liệu đầu vào, hãy dùng **kiểu khai báo tường minh** hoặc **type witness** như `List.<String>of()`. Với constructor generic, dùng đối số kiểu của lớp hoặc diamond khi có đủ ngữ cảnh. Những lựa chọn này vẫn bảo đảm cơ chế kiểm tra kiểu tĩnh của Java.
+**Key takeaway:** `var` infers **the type of the initializer expression**, rather than providing a target type for a generic method to guess according to your wishes. When input data is missing, use an **explicit declaration type** or a **type witness** like `List.<String>of()`. For generic constructors, use class type arguments or diamond when sufficient context is present. These choices still preserve Java's static type checking.

@@ -1,50 +1,50 @@
-# Kiểm thử công cụ phân tích và annotation processor cho type annotation trong Java
+# Testing Analysis Tools and Annotation Processors for Type Annotations in Java
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Java 8 giới thiệu **type-use annotations**: annotation có thể nằm trên một lần dùng kiểu, chẳng hạn `List<@Checked String>`, `String @Checked []` hoặc `(@Checked String) value`. Cú pháp này **vẫn hiện hành** trên các JDK được duy trì. Tuy nhiên, bản thân annotation không làm Java tự hiểu một quy tắc nghiệp vụ. Muốn một annotation có hiệu lực kiểm tra, cần **công cụ phân tích** và **bộ kiểm thử chính công cụ đó**.
+Java 8 introduced **type-use annotations**: annotations can sit on a use of a type, such as `List<@Checked String>`, `String @Checked []`, or `(@Checked String) value`. This syntax **remains current** on maintained JDKs. However, an annotation by itself does not make Java understand a business rule. For an annotation to enforce checks, you need an **analysis tool** and a **test suite for that tool itself**.
 
-Mục tiêu của bài là kiểm thử độ tin cậy của hai nhóm công cụ:
+The goal of this lesson is to test the reliability of two categories of tools:
 
-- **Annotation processor** dùng API `javax.annotation.processing` và `javax.lang.model` (JSR 269) để kiểm tra khai báo, kiểu, annotation metadata, hoặc sinh mã trong các vòng xử lý của compiler.
-- **Static analysis/type checker** theo dõi ràng buộc trên lần dùng kiểu và, khi cần, phân tích expression/control flow, ví dụ cast, gán giá trị hoặc đường đi có thể null. Công cụ có thể được triển khai bằng API compiler, plugin hoặc framework phân tích phù hợp.
+- **Annotation processors** using `javax.annotation.processing` and `javax.lang.model` (JSR 269) to inspect declarations, types, and annotation metadata, or to generate code across compiler processing rounds.
+- **Static analysis/type checkers** that track constraints on type uses and, when needed, analyze expressions/control flow, such as casts, assignments, or potentially null paths. Tools may be implemented via compiler APIs, plugins, or suitable analysis frameworks.
 
-Bạn sẽ học cách dựng **test dương** (đầu vào hợp lệ → compile thành công), **test âm** (đầu vào sai → compiler báo đúng lỗi), và **test tích hợp** (processor thực sự chạy trong build, không bị vô tình bỏ qua). Đồng thời phân biệt **annotation ở declaration, nested generic argument, array dimension và cast**; cách dùng `TypeMirror` và khi nào cần AST thay vì chỉ duyệt `Element`.
+You will learn how to build **positive tests** (valid input → compilation succeeds), **negative tests** (invalid input → compiler reports the right error), and **integration tests** (the processor actually runs in the build rather than being silently skipped). You will also distinguish **annotations on declarations, nested generic arguments, array dimensions, and casts**; how to use `TypeMirror`; and when AST analysis is needed instead of traversing `Element` alone.
 
-Bài chỉ dùng những kiến thức còn áp dụng: `@Target(TYPE_USE)`, `AbstractProcessor`, `RoundEnvironment`, `Messager`, `TypeMirror`, `DeclaredType`, `ArrayType`, compiler diagnostics, và cấu hình processing **tường minh trên JDK hiện đại**. Mã thực hành có thể biên dịch với một JDK 17+ đang được cập nhật; API ví dụ sử dụng đặc tính Java 8 để dễ đối chiếu.
+This lesson uses only knowledge that still applies: `@Target(TYPE_USE)`, `AbstractProcessor`, `RoundEnvironment`, `Messager`, `TypeMirror`, `DeclaredType`, `ArrayType`, compiler diagnostics, and **explicit processing configuration on modern JDKs**. Hands-on code can be compiled with a currently updated JDK 17+; example APIs use Java 8 features for easy cross-reference.
 
-## 2. Vì sao kiểm thử processor cũng quan trọng như kiểm thử ứng dụng?
+## 2. Why Testing the Processor Matters as Much as Testing the Application
 
-Giả sử một nhóm định nghĩa `@Verified` để đánh dấu kiểu phải được công cụ kiểm tra. Mã:
+Suppose a team defines `@Verified` to mark types that tooling must check. The code:
 
 ~~~java
 java.util.List<@Verified String> names;
 ~~~
 
-chỉ có ý nghĩa cưỡng chế nếu compiler/plugin/processor biết **`@Verified` nghĩa là gì**, tìm thấy đúng annotation trong cây kiểu và phát diagnostic khi quy tắc bị vi phạm. Có nhiều tình huống nguy hiểm mà một build vẫn **xanh**:
+only carries enforcement meaning if the compiler/plugin/processor knows **what `@Verified` means**, locates the annotation in the type tree, and emits a diagnostic when the rule is violated. There are many dangerous scenarios where a build still stays **green**:
 
-- Processor không được bật trong compiler invocation.
-- `@Target` cho phép vị trí dùng, nhưng processor chỉ quét annotation trên khai báo class/field mà bỏ qua generic type argument.
-- Processor nhìn thấy `String[]` mà không phân biệt annotation trên **array reference** hay **element type**.
-- Công cụ chỉ xem `Element`, trong khi annotation nằm trên **cast expression** bên trong method body.
-- Processor được compile đúng nhưng không được đăng ký với `-processor` hoặc service loader; build không thực thi kiểm tra.
-- Compiler/plugin nâng phiên bản, diagnostic mất hoặc biến thành warning không làm CI fail.
-- Build incremental dùng kết quả cũ, che lỗi hiện tại; clean build lại không khớp.
+- The processor is not enabled in the compiler invocation.
+- `@Target` permits the placement, yet the processor only scans annotations on class/field declarations while ignoring generic type arguments.
+- The processor sees `String[]` without distinguishing annotations on the **array reference** vs. the **element type**.
+- The tool inspects only `Element`, while the annotation sits on a **cast expression** inside a method body.
+- The processor compiles properly yet is not registered via `-processor` or service loader; the build runs no checks.
+- Upgrading the compiler/plugin causes diagnostics to disappear or downgrade to warnings that do not fail CI.
+- Incremental builds reuse stale results, hiding current errors; a clean build fails to match.
 
-**Kết luận:** “Mã có annotation” và “mã được kiểm đúng” là hai mệnh đề khác nhau. Bộ test phải chứng minh **công cụ chạy thật**, phân tích **đúng vị trí**, và trả về **kết quả kiểm chứng được**.
+**Conclusion:** "Code has annotations" and "code is properly checked" are two different statements. The test suite must prove **the tool actually runs**, analyzes **the right positions**, and returns **verifiable results**.
 
-## 3. Phân biệt bốn tầng kiểm tra
+## 3. Distinguishing Four Verification Layers
 
-| Tầng | Câu hỏi | Ví dụ bằng chứng |
+| Layer | Question | Example evidence |
 | --- | --- | --- |
-| **Cú pháp Java** | Annotation có target hợp lệ tại vị trí dùng kiểu? | `javac` cho phép `List<@Mark String>` khi `@Mark` có `TYPE_USE` |
-| **Metadata/processor** | Công cụ tìm được annotation **đúng tầng kiểu**? | `TypeMirror.getAnnotationMirrors()` ở type argument/array type |
-| **Phân tích ngữ nghĩa** | Công cụ có thật sự kiểm luật riêng của project? | Test âm khiến compiler báo `Diagnostic.Kind.ERROR` |
-| **Tích hợp build** | CI bật processor/checker với đúng classpath/version? | Test dương và âm chạy trong build thật, kết quả không phụ thuộc cache |
+| **Java syntax** | Does the annotation have a valid target at the type-use site? | `javac` accepts `List<@Mark String>` when `@Mark` has `TYPE_USE` |
+| **Metadata/processor** | Does the tool find the annotation at the **right type level**? | `TypeMirror.getAnnotationMirrors()` on a type argument/array type |
+| **Semantic analysis** | Does the tool genuinely enforce the project's custom rule? | Negative test causes the compiler to report `Diagnostic.Kind.ERROR` |
+| **Build integration** | Does CI enable the processor/checker with the right classpath/version? | Positive and negative tests run in a real build without cache dependence |
 
-Một annotation bất kỳ tên `@NonNull` **không** khiến Java SE tự chặn `null` hoặc tự chặn cast không hợp lệ. Annotation processor đơn giản cũng **không tự động trở thành flow-sensitive nullness checker**. Nếu muốn bảo đảm nullness qua các nhánh `if`, method calls, generics, casts và override, cần một phân tích ngữ nghĩa có mô hình dữ liệu và quy tắc rõ ràng, thường mạnh hơn việc duyệt `Element`.
+An arbitrary annotation named `@NonNull` does **not** make Java SE automatically block `null` or invalid casts. A simple annotation processor also **does not automatically become a flow-sensitive nullness checker**. Guaranteeing nullness across `if` branches, method calls, generics, casts, and overrides requires semantic analysis with a clear data model and rules, usually going beyond traversing `Element`.
 
-### Chọn retention phù hợp
+### Choosing the right retention
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -58,17 +58,17 @@ public @interface Mark {
 }
 ~~~
 
-- `TYPE_USE` cho phép annotation trên generic argument, array dimension, cast, type bound và các type uses khác.
-- `CLASS` giữ metadata tương ứng trong class file nhưng **core reflection không bảo đảm truy xuất nó như runtime-visible annotation**. Đây là lựa chọn hữu ích nếu processor/bytecode tool cần metadata mà ứng dụng không cần phản chiếu annotation lúc chạy.
-- `RUNTIME` chỉ dùng khi một thành phần runtime thực sự đọc annotation qua reflection hoặc metadata.
-- `SOURCE` phù hợp khi thông tin chỉ dùng khi xử lý mã nguồn.
-- `@Target(FIELD)` đơn thuần **không thay thế** `TYPE_USE` cho `List<@Mark String>` hay `(@Mark String) input`.
+- `TYPE_USE` allows annotations on generic arguments, array dimensions, casts, type bounds, and other type uses.
+- `CLASS` keeps corresponding metadata in class files while **core reflection does not guarantee exposing it as a runtime-visible annotation**. This is useful when processors/bytecode tools need metadata without the application needing to reflect annotations at runtime.
+- `RUNTIME` is used only when a runtime component actually reads annotations via reflection or metadata.
+- `SOURCE` suits information used solely during source processing.
+- `@Target(FIELD)` alone **does not substitute** for `TYPE_USE` on `List<@Mark String>` or `(@Mark String) input`.
 
-Không mặc định tất cả annotation đều phải dùng `RUNTIME`. Lựa chọn đúng dựa trên **người tiêu thụ annotation** và kiểm thử thực tế ở từng tầng.
+Do not default every annotation to `RUNTIME`. Base the choice on the **annotation consumer** and real testing at each layer.
 
-## 4. Type-use annotation nằm ở đâu trong compiler model?
+## 4. Where Do Type-Use Annotations Reside in the Compiler Model?
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -86,38 +86,38 @@ class Inputs {
 }
 ~~~
 
-Đây là trích đoạn minh họa, cần `@Mark` từ mục trước.
+This is an illustrative excerpt requiring `@Mark` from the previous section.
 
-- `names`: annotation ở **type argument `String`**, không phải annotation declaration trên field `names`.
-- `counts`: annotation ở **type argument lồng sâu `Integer`**, phải đi qua hai mức `DeclaredType`.
-- `references`: annotation trên **mảng ngoài `String[]`**.
-- `elements`: annotation trước `String` nhắm vào **kiểu phần tử**, không phải mảng ngoài.
-- `cast`: annotation ở **kiểu đích của expression cast** trong method body, không phải field hoặc signature của method.
+- `names`: annotation on the **type argument `String`**, not a declaration annotation on field `names`.
+- `counts`: annotation on the **deeply nested type argument `Integer`**, requiring traversal through two levels of `DeclaredType`.
+- `references`: annotation on the **outer array `String[]`**.
+- `elements`: annotation before `String` targets the **element type**, not the outer array.
+- `cast`: annotation on the **target type of a cast expression** inside a method body, not a field or method signature.
 
-Vì vậy, một processor chỉ dùng:
+Therefore, a processor calling only:
 
 ~~~java
 roundEnv.getElementsAnnotatedWith(Mark.class);
 ~~~
 
-**không phải** lời giải đầy đủ để tìm mọi `@Mark` ở type-use. API này trả về các **elements có annotation tương ứng theo hợp đồng xử lý**, không duyệt tự động mọi node trong cây generic, mảng và expression.
+is **not** a complete solution for finding every `@Mark` at type uses. This API returns **elements carrying matching annotations per processing rules**, without automatically traversing every node in generic trees, arrays, and expressions.
 
-Đối với annotation trên kiểu, điểm bắt đầu hữu ích là:
+For annotations on types, a useful starting point is:
 
 ~~~java
-// Trong processor, với VariableElement field:
+// Inside a processor, given VariableElement field:
 javax.lang.model.type.TypeMirror type = field.asType();
 java.util.List<? extends javax.lang.model.element.AnnotationMirror> mirrors =
     type.getAnnotationMirrors();
 ~~~
 
-Nhưng `type.getAnnotationMirrors()` trả annotation **trực tiếp trên chính TypeMirror đang xét**. Với `List<@Mark String>`, root `List` thường không có `@Mark`: cần lấy `DeclaredType.getTypeArguments().get(0)` trước. Với `String @Mark []`, annotation ở `ArrayType`; với `@Mark String[]`, cần đi vào `ArrayType.getComponentType()`.
+However, `type.getAnnotationMirrors()` returns annotations **directly on the `TypeMirror` under inspection**. For `List<@Mark String>`, the root `List` usually has no `@Mark`: you must take `DeclaredType.getTypeArguments().get(0)` first. For `String @Mark []`, the annotation is on `ArrayType`; for `@Mark String[]`, you must step into `ArrayType.getComponentType()`.
 
-## 5. Test tối thiểu có thể chạy: annotation + processor + hai fixture
+## 5. Minimal Runnable Test: Annotation + Processor + Two Fixtures
 
-Bài thực hành xây một processor nhỏ để **xác nhận vị trí** annotation trên generic argument và array type. Test này **không khẳng định** chứng minh null-safety; nó cố tình chỉ thực thi hợp đồng có thể quan sát được: một số field phải được đánh dấu `@Mark` ở đúng tầng.
+This hands-on exercise builds a small processor to **verify annotation placement** on a generic argument and an array type. This test **does not claim** to prove null safety; it intentionally enforces only an observable contract: specific fields must carry `@Mark` at the right level.
 
-Tạo **bốn file** chung một thư mục, đúng tên:
+Create **four files** in the same directory, named exactly:
 
 ~~~text
 Mark.java
@@ -126,7 +126,7 @@ GoodSample.java
 BadSample.java
 ~~~
 
-Chạy trên JDK hiện đại có `javac`; tạo hai thư mục output `processor-out` và `classes` trước khi biên dịch. Các ví dụ không yêu cầu Maven, Gradle hay dependency bên ngoài.
+Run on a modern JDK with `javac`; create two output directories `processor-out` and `classes` before compiling. The examples require no Maven, Gradle, or external dependencies.
 
 ### 5.1. File Mark.java
 
@@ -142,7 +142,7 @@ public @interface Mark {
 }
 ~~~
 
-Annotation này có runtime/classfile policy xác định, và Java compiler chấp nhận nó trong generic argument, array và cast.
+This annotation has a defined runtime/classfile policy, and the Java compiler accepts it in generic arguments, arrays, and casts.
 
 ### 5.2. File TypeUseProcessor.java
 
@@ -166,7 +166,7 @@ import javax.tools.Diagnostic;
 public final class TypeUseProcessor extends AbstractProcessor {
     @Override
     public SourceVersion getSupportedSourceVersion() {
-        // Không giới hạn công cụ vào RELEASE_8 nếu dùng compiler mới.
+        // Do not restrict the tool to RELEASE_8 when running on newer compilers.
         return SourceVersion.latestSupported();
     }
 
@@ -194,7 +194,7 @@ public final class TypeUseProcessor extends AbstractProcessor {
         }
 
         for (Element root : roundEnv.getRootElements()) {
-            // Fixture cố ý chỉ dùng các class kết thúc bằng "Sample".
+            // Fixtures intentionally use only classes ending with "Sample".
             if (!root.getSimpleName().toString().endsWith("Sample")) {
                 continue;
             }
@@ -226,7 +226,7 @@ public final class TypeUseProcessor extends AbstractProcessor {
 
                 if (member.getSimpleName().contentEquals("names")) {
                     sawNames = true;
-                    // ArrayType root = chính kiểu mảng ngoài.
+                    // ArrayType root = the outer array type itself.
                     if (!hasMark(member.asType())) {
                         report(member,
                             "names: missing @Mark on outer array type");
@@ -242,25 +242,25 @@ public final class TypeUseProcessor extends AbstractProcessor {
             }
         }
 
-        // Không claim mọi annotation của toàn bộ compilation.
+        // Do not claim every annotation across the entire compilation.
         return false;
     }
 }
 ~~~
 
-**Cơ chế:**
+**Mechanism:**
 
-- `@SupportedAnnotationTypes("*")` là lựa chọn minh họa cho processor **kiểm tra các root elements** kể cả khi annotation chỉ nằm trên các type uses. Nó không đồng nghĩa mọi annotation đã được xét đúng; phải tự duyệt cấu trúc.
-- `RoundEnvironment.getRootElements()` cung cấp các root trong vòng processing. Mã chỉ kiểm class tên kết thúc `Sample` để bài thực hành có kết quả rõ ràng; **không nên dùng quy tắc tên này làm thiết kế production**.
-- Với `values`, processor yêu cầu `List` có **đúng một** type argument và annotation `@Mark` trực tiếp trên argument. Ví dụ `List<@Mark String>` đạt; `@Mark List<String>` **không** đạt vì nhãn ở root list chứ không ở argument.
-- Với `names`, processor yêu cầu annotation trực tiếp trên **root array type**. `String @Mark []` đạt; `@Mark String[]` không đạt vì nhãn nằm ở element type.
-- `Messager.printMessage(ERROR, ..., field)` làm compile thất bại và có vị trí nguồn tương ứng; số dòng và cách hiển thị diagnostic do compiler quyết định.
-- `getSupportedSourceVersion()` dùng `SourceVersion.latestSupported()` để tránh warning rằng processor hỗ trợ source version quá cũ khi chạy trên JDK mới.
-- `return false` phù hợp cho checker hỗ trợ `"*"` vì không giành quyền claim toàn bộ annotation, cho phép processor khác tiếp tục xử lý theo hợp đồng.
+- `@SupportedAnnotationTypes("*")` is an illustrative choice for a processor **inspecting root elements** even when annotations reside solely on type uses. It does not mean every annotation is automatically examined properly; you must traverse structures explicitly.
+- `RoundEnvironment.getRootElements()` provides the roots in the processing round. The code checks only classes ending with `Sample` so the exercise produces clear output; **do not use this naming convention as a production design**.
+- For `values`, the processor requires `List` to have **exactly one** type argument and annotation `@Mark` directly on that argument. For instance, `List<@Mark String>` passes; `@Mark List<String>` does **not** pass because the label is on the root list rather than on the argument.
+- For `names`, the processor requires the annotation directly on the **root array type**. `String @Mark []` passes; `@Mark String[]` fails because the label sits on the element type.
+- `Messager.printMessage(ERROR, ..., field)` fails compilation and points to the corresponding source position; line numbers and diagnostic formatting are chosen by the compiler.
+- `getSupportedSourceVersion()` uses `SourceVersion.latestSupported()` to avoid warnings that the processor supports too old a source version on newer JDKs.
+- `return false` suits a checker supporting `"*"` because it does not claim ownership of all annotations, allowing other processors to continue running per contract.
 
-Processor này không làm dataflow analysis và **không kiểm cast expression**. Đó là ranh giới có chủ đích được kiểm thử riêng ở mục 8.
+This processor performs no dataflow analysis and **does not check cast expressions**. That is an intentional boundary tested separately in Section 8.
 
-### 5.3. GoodSample.java — test dương
+### 5.3. GoodSample.java — positive test
 
 ~~~java
 import java.util.List;
@@ -275,9 +275,9 @@ public final class GoodSample {
 }
 ~~~
 
-`GoodSample` hợp lệ đối với hợp đồng của `TypeUseProcessor`: `values` có tag trên generic argument; `names` có tag trên outer array. Cast được javac kiểm về cú pháp/kiểu Java, nhưng processor này **không cố diễn giải** nó.
+`GoodSample` is valid under `TypeUseProcessor`'s contract: `values` has the tag on the generic argument; `names` has the tag on the outer array. The cast is checked by `javac` for Java syntax/types, yet this processor **does not attempt to interpret** it.
 
-### 5.4. BadSample.java — test âm
+### 5.4. BadSample.java — negative test
 
 ~~~java
 import java.util.List;
@@ -288,11 +288,11 @@ public final class BadSample {
 }
 ~~~
 
-Mã Java về mặt ngôn ngữ vẫn hợp lệ, nhưng vi phạm **quy tắc riêng mà processor đặt ra**. Khi processor được bật, compile phải **trả exit code khác 0** và có diagnostics tương ứng `values`, `names`. Đây là bằng chứng khác với test cú pháp `@Target` không hợp lệ.
+The Java code is syntactically valid at the language level, yet violates the **custom rule enforced by the processor**. When the processor is enabled, compilation must **exit with a non-zero status** and emit diagnostics corresponding to `values` and `names`. This provides different evidence from an invalid `@Target` syntax test.
 
-## 6. Lệnh chạy, kiểm tra kết quả và kiểm tra processor có thực sự được bật
+## 6. Commands to Run, Verifying Output, and Verifying the Processor Actually Ran
 
-Trong thư mục chứa bốn file, tạo thư mục output bằng lệnh phù hợp với shell đang sử dụng (mỗi lệnh dưới đây dùng tên đường dẫn tương đối; trên Windows dấu phân tách là `\\`, nhưng các đường dẫn không chứa classpath delimiter `:` nên có thể giữ dạng đơn giản).
+In the directory containing the four files, create the output directories using commands appropriate for your shell (each command below uses relative paths; on Windows the path separator is `\\`, though these paths contain no classpath delimiter `:` so they can stay simple).
 
 ~~~text
 mkdir processor-out
@@ -303,68 +303,68 @@ javac -encoding UTF-8 -d processor-out Mark.java TypeUseProcessor.java
 javac -encoding UTF-8 -cp processor-out -processorpath processor-out -processor TypeUseProcessor -d classes GoodSample.java
 ~~~
 
-**Kỳ vọng:** Lệnh cuối **thành công (exit code 0)**. Nếu compiler không in gì, đó vẫn là kết quả hợp lệ; processor của ví dụ không cố phát thông điệp NOTE khi pass.
+**Expected:** The last command **succeeds (exit code 0)**. If the compiler prints nothing, that is still a valid outcome; the example processor intentionally emits no NOTE message on pass.
 
-Sau đó chạy test âm **riêng biệt**:
+Then run the negative test **separately**:
 
 ~~~text
 javac -encoding UTF-8 -cp processor-out -processorpath processor-out -processor TypeUseProcessor -d classes BadSample.java
 ~~~
 
-**Kỳ vọng:** Exit code **khác 0**, có hai diagnostic ERROR do `TypeUseProcessor` đưa ra:
+**Expected:** Exit code **non-zero**, with two ERROR diagnostics emitted by `TypeUseProcessor`:
 
 ~~~text
 values: missing @Mark on generic argument
 names: missing @Mark on outer array type
 ~~~
 
-Hai dòng trên là **phần nội dung thông điệp** cần tìm, **không phải stdout/stderr đầy đủ**. `javac` còn có thể thêm tên file, số dòng, con trỏ vị trí, tổng số lỗi, hoặc thông tin được định dạng khác nhau theo môi trường. Đừng viết test phụ thuộc số cột/câu chữ trang trí của compiler.
+These two lines are the **message text substrings** to look for, **not full stdout/stderr**. `javac` may also add filenames, line numbers, caret pointers, total error counts, or environment-specific formatting. Do not write tests coupled to column numbers or compiler decorative wording.
 
-**Bước đối chứng bắt buộc:** chạy cùng `BadSample.java` nhưng tắt processing:
+**Mandatory control step:** run the same `BadSample.java` with processing disabled:
 
 ~~~text
 javac -proc:none -encoding UTF-8 -cp processor-out -d classes BadSample.java
 ~~~
 
-Lần này Java compiler thông thường có thể **biên dịch thành công**, vì `List<String>` và `String[]` đều là kiểu Java hợp lệ. Đó chính là minh chứng rằng việc phát hiện vi phạm đến từ **processor**, không tự có trong ngôn ngữ Java.
+This time the standard Java compiler can **compile successfully**, because `List<String>` and `String[]` are valid Java types. That proves violation detection comes from the **processor**, not automatically from the Java language.
 
-### JDK 23+ thay đổi mặc định annotation processing
+### JDK 23+ changes default annotation processing
 
-Từ **JDK 23**, `javac` không còn tự bật annotation processing chỉ vì một processor xuất hiện tình cờ trong classpath. Cần cấu hình tường minh như `-processor`, `-processorpath`/`--processor-path`, `--processor-module-path`, `-proc:only` hoặc `-proc:full` theo nhu cầu. Bộ lệnh trên cố ý dùng **`-processor TypeUseProcessor`**, tránh phụ thuộc implicit discovery; đây là cách kiểm thử còn phù hợp trên các JDK mới.
+Starting in **JDK 23**, `javac` no longer automatically enables annotation processing solely because a processor happens to be on the classpath. Explicit configuration such as `-processor`, `-processorpath`/`--processor-path`, `--processor-module-path`, `-proc:only`, or `-proc:full` is required as needed. The command sequence above intentionally uses **`-processor TypeUseProcessor`**, avoiding reliance on implicit discovery; this testing style remains valid on newer JDKs.
 
-**Đừng hiểu nhầm:** `-proc:only` chạy processing nhưng không sinh class như một lần compile đầy đủ; `-proc:full` chạy processing và compilation. Với test cần class đầu ra, dùng cấu hình chạy đầy đủ; với test chỉ kỳ vọng diagnostic, `-proc:only` có thể phù hợp. `-proc:none` là công cụ đối chứng rõ ràng để chứng minh test âm thực sự phụ thuộc processor.
+**Do not misunderstand:** `-proc:only` runs processing without emitting classes as in a full compile; `-proc:full` runs both processing and compilation. For tests needing output class files, use a full compile configuration; for tests checking only diagnostics, `-proc:only` can work. `-proc:none` is a clear control tool proving the negative test genuinely depends on the processor.
 
-Khi dùng Maven/Gradle, hãy cấu hình annotation processor **explicitly** qua cơ chế của phiên bản build tool đang được hỗ trợ. Phải kiểm output thực tế của compile task; đừng chỉ thấy dependency processor trên classpath là khẳng định nó đã chạy.
+When using Maven/Gradle, configure annotation processors **explicitly** through the supported build tool mechanism. Inspect actual compile task output; do not claim a processor ran merely because its dependency sits on the classpath.
 
-## 7. Mở rộng test cho nested generic và array nhiều chiều
+## 7. Extending Tests to Nested Generics and Multidimensional Arrays
 
-### Nested generic argument
+### Nested generic arguments
 
-Với:
+With:
 
 ~~~java
 java.util.Map<String, java.util.List<@Mark Integer>> table;
 ~~~
 
-`Map` là root `DeclaredType`. Để đọc `@Mark` trên `Integer`:
+`Map` is the root `DeclaredType`. To read `@Mark` on `Integer`:
 
-1. Lấy type arguments của `Map` qua `((DeclaredType) type).getTypeArguments()`.
-2. Chọn argument thứ hai (kiểu `List<@Mark Integer>`).
-3. Cast argument đó sang `DeclaredType` nếu `getKind()==DECLARED`.
-4. Chọn argument thứ nhất của `List` (kiểu `@Mark Integer`).
-5. Gọi `TypeMirror.getAnnotationMirrors()` **tại node `Integer`**.
+1. Retrieve type arguments of `Map` via `((DeclaredType) type).getTypeArguments()`.
+2. Select the second argument (typed `List<@Mark Integer>`).
+3. Cast that argument to `DeclaredType` if `getKind()==DECLARED`.
+4. Select the first argument of `List` (typed `@Mark Integer`).
+5. Call `TypeMirror.getAnnotationMirrors()` **at the `Integer` node**.
 
-Không gọi `getAnnotationMirrors()` ở root `Map` rồi kết luận không có type annotations. Một checker tổng quát nên duyệt cây bằng `TypeVisitor` hoặc nhánh `TypeKind` rõ ràng để không bỏ sót array, wildcard bounds, type variable và nested types.
+Do not call `getAnnotationMirrors()` on the root `Map` and conclude there are no type annotations. A general checker should walk the tree with `TypeVisitor` or explicit `TypeKind` branches so arrays, wildcard bounds, type variables, and nested types are not missed.
 
-### Array nhiều chiều
+### Multidimensional arrays
 
-Với:
+With:
 
 ~~~java
 @Mark String @Mark [] @Mark [] matrix;
 ~~~
 
-Ta có ba vị trí type-use: **outer array**, **component array**, **String element**. Công cụ phải đi qua:
+There are three type-use positions: **outer array**, **component array**, and **`String` element**. Tooling must walk through:
 
 ~~~text
 ArrayType String[][]  → hasMark(root array)
@@ -372,31 +372,31 @@ ArrayType String[][]  → hasMark(root array)
     DeclaredType String → hasMark(element type)
 ~~~
 
-Trong processor Java, dùng `ArrayType.getComponentType()` để đi từ outer array sang component array rồi đến element type. **`String @Mark []` khác `@Mark String[]`**, dù cả hai có thể compile. Một unit test nên chủ động đổi tag giữa các vị trí và xác nhận kết quả analyzer đổi tương ứng.
+In a Java processor, use `ArrayType.getComponentType()` to step from outer array to component array and then to the element type. **`String @Mark []` differs from `@Mark String[]`**, even though both compile. A unit test should deliberately move the tag between positions and verify that the analyzer's result changes accordingly.
 
-Để bao quát type variables và wildcard bounds, thêm fixtures như `List<? extends @Mark Number>`, rồi dùng `WildcardType.getExtendsBound()`. Với generic type parameter declaration, annotation `TYPE_PARAMETER` khác với annotation trên actual type argument; không so sánh chúng bằng một phương thức “find annotations” duy nhất.
+To cover type variables and wildcard bounds, add fixtures like `List<? extends @Mark Number>`, then use `WildcardType.getExtendsBound()`. For generic type parameter declarations, `TYPE_PARAMETER` annotations differ from annotations on actual type arguments; do not conflate them with a single "find annotations" method.
 
-### Test nên so sánh cấu trúc, không so sánh chuỗi tùy tiện
+### Tests should compare structure, not arbitrary strings
 
-Tránh phân tích `TypeMirror.toString()` bằng regex để quyết định annotation đang ở cấp nào; chuỗi đó phục vụ hiển thị, không phải cấu trúc ổn định cho mọi compiler. Thay vào đó, kiểm `TypeKind`, `DeclaredType`, `ArrayType`, `WildcardType` và `AnnotationMirror` của **đúng node**.
+Avoid regex-parsing `TypeMirror.toString()` to decide which level holds an annotation; that string is for display, not a stable structure across compilers. Instead, inspect `TypeKind`, `DeclaredType`, `ArrayType`, `WildcardType`, and `AnnotationMirror` on the **exact node**.
 
-## 8. Cast expression cần AST/bytecode analysis, không chỉ Element/TypeMirror của field
+## 8. Cast Expressions Require AST/Bytecode Analysis, Not Just Field Element/TypeMirror
 
-Đây là chỗ nhiều processor bỏ sót khi thử `TYPE_USE`. Với:
+This is where many processors miss `TYPE_USE`. With:
 
 ~~~java
 Object input = "OK";
 String result = (@Mark String) input;
 ~~~
 
-Annotation nằm ở **kiểu đích của cast expression**, bên trong thân method. `RoundEnvironment.getElementsAnnotatedWith(Mark.class)` không phải API duyệt tất cả cast expressions. `VariableElement.asType()` của một field cũng không chứa toàn bộ AST của method có cast.
+The annotation sits on the **target type of a cast expression**, inside a method body. `RoundEnvironment.getElementsAnnotatedWith(Mark.class)` is not an API that traverses all cast expressions. `VariableElement.asType()` on a field also does not contain the entire AST of a method containing casts.
 
-Khi cần xác minh annotation trên cast trong source với `javac`, công cụ có thể sử dụng **JDK Compiler Tree API**: `com.sun.source.util.Trees`, `TreePathScanner`, `com.sun.source.tree.TypeCastTree` và `AnnotatedTypeTree`. Đoạn sau là **minh họa tích hợp trong một processor/plugin chạy với javac**, không phải file độc lập:
+When needing to verify annotations on casts in source with `javac`, tools can use the **JDK Compiler Tree API**: `com.sun.source.util.Trees`, `TreePathScanner`, `com.sun.source.tree.TypeCastTree`, and `AnnotatedTypeTree`. The following is an **illustration integrated inside a processor/plugin running with `javac`**, not a standalone file:
 
 ~~~java
-// Có: Trees trees = Trees.instance(processingEnv);
-// Có: TreePath path = trees.getPath(rootElement);
-// Và các import com.sun.source.tree.*, com.sun.source.util.*;
+// Given: Trees trees = Trees.instance(processingEnv);
+// Given: TreePath path = trees.getPath(rootElement);
+// And imports com.sun.source.tree.*, com.sun.source.util.*;
 
 new TreePathScanner<Void, Void>() {
     @Override
@@ -405,7 +405,7 @@ new TreePathScanner<Void, Void>() {
         if (castType instanceof AnnotatedTypeTree) {
             AnnotatedTypeTree annotated = (AnnotatedTypeTree) castType;
             if (!annotated.getAnnotations().isEmpty()) {
-                // Kiểm tra tên/loại annotation và quy tắc của project.
+                // Check annotation name/type and project rules.
             }
         }
         return super.visitTypeCast(node, unused);
@@ -413,162 +413,162 @@ new TreePathScanner<Void, Void>() {
 }.scan(path, null);
 ~~~
 
-Giải thích:
+Explanation:
 
-- `TypeCastTree` biểu diễn cú pháp phép cast; `AnnotatedTypeTree` biểu diễn type có annotation trong AST.
-- Đây là API **gắn với compiler có hỗ trợ Tree API**, không phải API `javax.lang.model` dùng được ở mọi implementation annotation processor. Kiểm tương thích toolchain cụ thể.
-- Chỉ đếm có annotation là chưa đủ: nếu có nhiều annotation type, phải xác minh **đúng loại** và semantics; có thể dùng `Trees` và `TreePath`/element/type resolution để liên kết AST với model.
-- Nếu công cụ kiểm sau compilation, có thể đọc metadata type annotation trong classfile, bao gồm target dạng cast khi retention và compiler output phù hợp. `javap -v` hữu ích để kiểm tra `RuntimeInvisibleTypeAnnotations` hoặc `RuntimeVisibleTypeAnnotations`, nhưng không thay thế checker chuyên dụng.
-- Core reflection như `Field.getAnnotatedType()` đọc metadata của khai báo field/kiểu field; **không có API chung để liệt kê mọi cast expression** trong method body bằng cách gọi reflection lên `Field`.
+- `TypeCastTree` represents cast syntax; `AnnotatedTypeTree` represents a type with annotations in the AST.
+- This API is **tied to compilers supporting the Tree API**, not a portable `javax.lang.model` API available in every annotation processor implementation. Verify specific toolchain compatibility.
+- Counting whether annotations exist is not enough: when multiple annotation types exist, verify the **exact type** and semantics; you can use `Trees` and `TreePath`/element/type resolution to link the AST to the model.
+- If a tool checks post-compilation, it can read type annotation metadata in classfiles, including cast targets when retention and compiler output apply. `javap -v` helps inspect `RuntimeInvisibleTypeAnnotations` or `RuntimeVisibleTypeAnnotations`, though it does not replace a dedicated checker.
+- Core reflection such as `Field.getAnnotatedType()` reads metadata of field declarations/field types; **there is no general API to list every cast expression** in a method body by calling reflection on `Field`.
 
-**Test cast tối thiểu:** một fixture có `(@Mark String) source`, một fixture không có annotation, và một fixture cast thật sự sai kiểu gây `ClassCastException` ở runtime. Compiler/checker nên phân biệt vị trí annotation; JVM cast vẫn hoạt động theo type rules thông thường, annotation không khiến cast an toàn hơn.
+**Minimal cast test:** one fixture with `(@Mark String) source`, one fixture without an annotation, and one fixture with an actually invalid type cast causing `ClassCastException` at runtime. The compiler/checker should distinguish annotation placement; JVM casts still obey normal type rules, and annotations do not make casts safer.
 
-## 9. Test processor tạo mã, nhiều processing rounds và generated sources
+## 9. Testing Code-Generating Processors, Multiple Processing Rounds, and Generated Sources
 
-Một annotation processor có thể **sinh file nguồn** bằng `Filer`. Khi đó javac có thể mở **round xử lý mới** cho các source vừa sinh. Một bài test đúng không chỉ hỏi “có file output chưa?” mà còn kiểm:
+An annotation processor can **generate source files** using `Filer`. When it does, `javac` can open a **new processing round** for newly generated sources. A proper test does not just ask "was an output file created?" — it also checks:
 
-1. Processor nhận đúng annotated elements trong round đầu.
-2. Generated source có **tên package/class hợp lệ**, compile được và không tạo duplicate types.
-3. Không viết cùng file bằng `Filer.createSourceFile` lặp lại trong nhiều rounds, dễ gây `FilerException`.
-4. `roundEnv.processingOver()` được tôn trọng; processor không tiếp tục tạo source ở round cuối.
-5. Một file generated không chứa marker không hợp lệ, placeholder hoặc code phụ thuộc vào thứ tự duyệt elements không bảo đảm.
-6. Cấu hình output `-s` (generated sources) và `-d` (classes) được kiểm tra ở build tool; không lẫn generated output cũ khi clean build.
-7. Với incremental builds, một thay đổi input phải khiến generated output liên quan được cập nhật đúng; không để file cũ ẩn lỗi.
-8. Error diagnostics được attach vào đúng `Element` hoặc annotation value khi có thể để người dùng tìm vị trí lỗi.
+1. The processor receives the right annotated elements in the first round.
+2. Generated sources have **valid package/class names**, compile cleanly, and do not create duplicate types.
+3. The same file is not written repeatedly via `Filer.createSourceFile` across rounds, which easily throws `FilerException`.
+4. `roundEnv.processingOver()` is respected; the processor stops generating sources in the final round.
+5. Generated files contain no invalid markers, placeholders, or code sensitive to unguaranteed element iteration order.
+6. Output flags `-s` (generated sources) and `-d` (classes) are checked in the build tool; stale generated outputs do not leak during clean builds.
+7. In incremental builds, changing an input properly updates corresponding generated outputs; stale files do not hide errors.
+8. Error diagnostics attach to the right `Element` or annotation value when possible so users can find the error site.
 
-Một thiết kế test tốt có fixture sinh đúng một class định danh, sau đó clean build và xác nhận class đó compile. Một fixture khác gây trùng tên hoặc input thiếu bắt buộc phải **fail có chủ đích** với diagnostic dễ hiểu. Các test này thuộc **processor behavior**, khác với kiểm thử application code dùng class generated.
+A good test design has one fixture generating a uniquely named class, followed by a clean build verifying that class compiles. Another fixture causing a duplicate name or missing input must **intentionally fail** with an understandable diagnostic. These tests verify **processor behavior**, separate from testing application code that uses generated classes.
 
-**Không phụ thuộc processor order** nếu nhiều processors cùng tham gia: nếu có dependency giữa các processors, mô tả cơ chế và kiểm thử compiler rounds thay vì giả định service discovery trả đúng thứ tự như filesystem.
+**Do not depend on processor order** when multiple processors participate: if dependencies exist between processors, specify the mechanism and test compiler rounds rather than assuming service discovery yields a filesystem-like order.
 
-## 10. Kiểm thử tự động bằng JavaCompiler API hoặc JUnit
+## 10. Automated Testing with the JavaCompiler API or JUnit
 
-Trong dự án thật, không cần chỉ dựa vào đọc log. Có thể tạo test harness bằng `javax.tools.JavaCompiler` và `DiagnosticCollector<JavaFileObject>`:
+In real projects, you need not rely solely on reading logs. You can build a test harness with `javax.tools.JavaCompiler` and `DiagnosticCollector<JavaFileObject>`:
 
 ~~~java
-// Ý tưởng trong một test method, không phải chương trình độc lập:
+// Idea inside a test method, not a standalone program:
 javax.tools.JavaCompiler compiler =
     javax.tools.ToolProvider.getSystemJavaCompiler();
 
 javax.tools.DiagnosticCollector<javax.tools.JavaFileObject> diagnostics =
     new javax.tools.DiagnosticCollector<javax.tools.JavaFileObject>();
 
-// Dùng compiler.getTask(...) với các source fixtures,
-// options có -processor TypeUseProcessor và -processorpath,
-// sau đó task.call() để lấy boolean compile result.
+// Call compiler.getTask(...) with source fixtures,
+// options including -processor TypeUseProcessor and -processorpath,
+// then call task.call() to get the boolean compile result.
 ~~~
 
-Dùng JDK thay vì môi trường chỉ có runtime thiếu compiler tooling khi test. Với harness, phải cấu hình file manager, classpath, processor path và output directory đúng. Test nên kiểm:
+Run tests on a JDK rather than a runtime-only environment lacking compiler tooling. With the harness, configure the file manager, classpath, processor path, and output directory properly. Tests should verify:
 
-- **GoodSample:** compilation success, không có `Diagnostic.Kind.ERROR` thuộc quy tắc của processor.
-- **BadSample:** compilation failure, chứa diagnostics về `values` và `names`; đừng match nguyên văn path/số dòng nếu không cần.
-- **Disabled processor:** `-proc:none` tạo kết quả khác như dự kiến; đây là **canary** chống việc processor bị tắt trong CI.
-- **Version matrix:** compiler/toolchain được hỗ trợ vẫn nhận type annotations đúng.
-- **Determinism:** cùng input, cấu hình và dependency cho cùng tập diagnostics và generated outputs (bỏ những metadata không ổn định nếu có).
+- **GoodSample:** compilation succeeds with no `Diagnostic.Kind.ERROR` from the processor's rules.
+- **BadSample:** compilation fails containing diagnostics about `values` and `names`; avoid matching exact paths/line numbers needlessly.
+- **Disabled processor:** `-proc:none` yields a different outcome as expected; this is a **canary** against the processor being turned off in CI.
+- **Version matrix:** supported compilers/toolchains still recognize type annotations properly.
+- **Determinism:** identical inputs, configuration, and dependencies yield identical diagnostics and generated outputs (excluding unstable metadata if any).
 
-JUnit có thể tổ chức test thành các ca rõ tên, nhưng framework test không tự bật processor hay chặn cache. Phần quan trọng là harness **thực sự gọi compiler** và kiểm exit status/diagnostics/generated files.
+JUnit can organize tests into clearly named cases, though the test framework does not automatically enable processors or defeat caches. What matters is that the harness **actually invokes the compiler** and asserts exit status/diagnostics/generated files.
 
-## 11. Tổ chức CI: một “canary” không được bỏ qua
+## 11. Organizing CI: An Unskippable "Canary"
 
-Gợi ý phân tách pipeline:
+Suggested pipeline split:
 
 ~~~text
 1. compile-processor
-   - build annotation API + annotation processor bằng JDK được hỗ trợ
-   - bảo đảm processor thực sự nằm trên processor path
+   - build annotation API + annotation processor with a supported JDK
+   - ensure the processor genuinely sits on the processor path
 
 2. positive-type-use
-   - compile GoodSample với -processor tường minh
-   - kiểm exit code bằng 0 và output classes phù hợp
+   - compile GoodSample with explicit -processor
+   - verify exit code 0 and expected output classes
 
 3. negative-type-use
-   - compile BadSample với -processor tường minh
-   - kiểm exit code khác 0 và có hai diagnostic có ý nghĩa
+   - compile BadSample with explicit -processor
+   - verify non-zero exit code and two meaningful diagnostics
 
 4. disabled-processing-canary
-   - compile BadSample với -proc:none
-   - xác nhận hành vi khác với negative-type-use
+   - compile BadSample with -proc:none
+   - confirm behavior differs from negative-type-use
 
 5. nested-and-cast
-   - fixture generic lồng, wildcard, array nhiều chiều
-   - AST/bytecode test riêng cho cast annotation nếu analyzer hỗ trợ
+   - fixtures for nested generics, wildcards, multidimensional arrays
+   - separate AST/bytecode tests for cast annotations if the analyzer supports them
 
 6. clean-and-incremental
-   - xóa outputs trong môi trường test và compile sạch
-   - test cập nhật generated files khi sửa input
-   - so sánh với kết quả incremental ở công cụ build đang dùng
+   - clear outputs in test workspace and run a clean compile
+   - test generated file updates when modifying inputs
+   - compare against incremental results in the project's build tool
 
 7. supported-jdk-matrix
-   - chạy trên các toolchain thực sự được dự án hỗ trợ
-   - kiểm build tool, JDK compiler API và processor dependencies
+   - run on toolchains actually supported by the project
+   - verify build tool, JDK compiler API, and processor dependencies
 ~~~
 
-**Một nguyên tắc cực kỳ hữu ích:** Trong CI phải có ít nhất **một test cố ý sai nhưng chỉ sai khi processor chạy**. Nếu compile vẫn pass khi test này được kỳ vọng fail, đó là dấu hiệu processor/checker không được bật hoặc không quét đúng vị trí. Test này giúp tránh lỗi “processor bị bỏ qua nhưng cả pipeline vẫn xanh”.
+**An extremely useful rule:** CI must include at least **one intentionally broken test that only fails when the processor runs**. If compilation passes when this test is expected to fail, that indicates the processor/checker was not enabled or is scanning the wrong positions. This test prevents the failure mode where "the processor is skipped yet the entire pipeline stays green".
 
-### Kết quả nào phải báo cáo?
+### Which outcomes should be reported?
 
-| Tình trạng | Kết luận hợp lý |
+| Status | Sound conclusion |
 | --- | --- |
-| Good pass, Bad fail với diagnostic mong đợi | Processor hoạt động cho các fixture đã kiểm |
-| Good pass, Bad pass khi không có `-proc:none` | Có thể processor chưa chạy/không quét đúng vị trí; **không** kết luận pass |
-| Good fail | Tooling/compiler config hoặc rule có vấn đề; điều tra diagnostic |
-| Bad fail chỉ vì lỗi syntax khác | Chưa chứng minh processor phát hiện vi phạm chủ đích |
-| Test cast pass nhưng chỉ biên dịch cú pháp | Chưa chứng minh analyzer thực sự đọc cast annotation |
-| Clean pass, incremental fail | Nguy cơ stale cache/generated sources hoặc invalidation không đúng |
+| Good passes, Bad fails with expected diagnostics | Processor works for the tested fixtures |
+| Good passes, Bad passes without `-proc:none` | Processor may not have run or is scanning the wrong positions; **do not** report as passing |
+| Good fails | Tooling/compiler config or rule has a bug; investigate diagnostics |
+| Bad fails only due to another syntax error | Has not proven the processor catches the intended violation |
+| Cast test passes by compiling syntax alone | Has not proven the analyzer actually reads cast annotations |
+| Clean passes, incremental fails | Risk of stale cache/generated sources or broken invalidation |
 
-Không dùng một số liệu tổng hợp như “100% test pass” để che thiếu **negative fixtures** hoặc compiler invocation sai.
+Do not use an aggregate metric like "100% tests passed" to mask missing **negative fixtures** or wrong compiler invocations.
 
-## 12. Lưu ý về module, build tools và độ an toàn
+## 12. Notes on Modules, Build Tools, and Safety
 
-**Processor path khác application classpath.** Processor là code chạy **trong quá trình build**, không nhất thiết là dependency lúc ứng dụng chạy. Nếu dùng modules, kiểm riêng cơ chế tìm processor qua `--processor-module-path` (khi phù hợp) so với classpath `-processorpath`. Đừng vô tình đưa processor code vào runtime deployment chỉ vì muốn compiler nhìn thấy nó.
+**Processor path differs from application classpath.** A processor is code executing **during the build**, not necessarily a runtime application dependency. If using modules, verify processor discovery separately via `--processor-module-path` (when applicable) versus classpath `-processorpath`. Do not accidentally ship processor code in runtime deployments just so the compiler can see it.
 
-**Processor có thể chạy code tùy ý trong build process.** Chỉ dùng processor và plugin đã được tin cậy/đánh giá, pin version theo quy tắc dự án và kiểm provenance/dependency trong pipeline. Đây cũng là lý do việc bỏ implicit processor discovery từ JDK 23 đáng lưu ý.
+**Processors can execute arbitrary code during the build.** Only use trusted/vetted processors and plugins, pin versions per project policy, and verify provenance/dependencies in the pipeline. This is also why removing implicit processor discovery in JDK 23 is noteworthy.
 
-**Không tắt warning/lỗi để “build xanh”.** Nếu processor báo diagnostics lỗi, điều tra fixture hoặc annotation contract. Dùng `Diagnostic.Kind.ERROR` cho vi phạm bắt buộc; warning chỉ phù hợp cho quy tắc mang tính khuyến nghị và cần CI policy rõ ràng.
+**Do not silence warnings/errors to get a "green build".** If a processor emits error diagnostics, investigate the fixture or annotation contract. Use `Diagnostic.Kind.ERROR` for mandatory violations; warnings suit advisory rules only and require clear CI policy.
 
-**Đừng lạm dụng annotation processor để phân tích mọi thứ.** JSR 269 tốt để duyệt declarations/type model và sinh mã. Các phân tích đòi control flow, dataflow, path sensitivity, alias tracking, AST hoặc bytecode nên dùng công cụ tương ứng và có bộ test sâu hơn. Không trình bày processor ví dụ này như nullness analyzer hoàn chỉnh.
+**Do not overuse annotation processors to analyze everything.** JSR 269 excels at traversing declarations/type models and generating code. Analyses requiring control flow, dataflow, path sensitivity, alias tracking, ASTs, or bytecode should use matching tools with deeper test suites. Do not present this example processor as a complete nullness analyzer.
 
-**Java 8 và hiện đại:** Package `javax.annotation.processing` là API Java compiler chuẩn còn sử dụng, **không phải** một thư viện Jakarta cần đổi package namespace. Những API như `com.sun.mirror.apt` (hệ xử lý chú thích Java rất cũ) không được dùng ở đây. Hãy tra đúng JDK/compiler version mà dự án hỗ trợ và tránh các cách cấu hình xử lý chú thích đã lỗi thời.
+**Java 8 and modern Java:** Package `javax.annotation.processing` is a standard Java compiler API still in use, **not** a Jakarta library requiring package namespace migration. APIs like `com.sun.mirror.apt` (a very old Java annotation processing system) are not used here. Check the exact JDK/compiler version your project supports and avoid obsolete annotation-processing configurations.
 
-## 13. Lỗi hay gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Lỗi | Nguyên nhân | Cách kiểm/sửa |
+| Error | Cause | How to check/fix |
 | --- | --- | --- |
-| `@Mark` không phát lỗi ở BadSample | Processor chưa chạy hoặc chỉ quét declaration | Ép `-processor` và kiểm canary âm |
-| Processor thấy field nhưng không thấy annotation | Nhãn ở nested type argument hoặc component | Duyệt `DeclaredType.getTypeArguments()`/`ArrayType.getComponentType()` |
-| Cast annotation bị bỏ qua | Cast thuộc expression AST, không phải field element | Dùng Tree API hoặc bytecode analysis, có fixture riêng |
-| Type annotation bị đọc như field declaration | Gọi `Element.getAnnotationMirrors()` ở sai node | Dùng `TypeMirror.getAnnotationMirrors()` tại đúng tầng |
-| Processor chạy trên JDK cũ nhưng không chạy trên JDK mới | Trông chờ implicit discovery | Cấu hình processing explicit; kiểm JDK 23+ |
-| Code processor báo warning source version | `@SupportedSourceVersion(RELEASE_8)` cứng khi chạy compiler mới | Chọn chính sách source version phù hợp toolchain |
-| Diagnostic khó kiểm do locale/JDK | Match toàn bộ stderr | Kiểm exit code, `Kind.ERROR` và phần thông điệp ổn định |
-| Build pass nhưng generated file cũ | Cache/incremental state không sạch | Bổ sung clean/incremental parity tests |
-| Retention CLASS không đọc được qua reflection | Metadata không runtime-visible | Kiểm bytecode/processor hoặc dùng RUNTIME khi thực sự cần |
-| Processor làm hỏng build khác | Claim `"*"` hoặc sinh file ngoài ý muốn | Không claim mọi annotation tùy tiện; giới hạn phạm vi và kiểm rounds |
+| `@Mark` emits no error on BadSample | Processor did not run or only scans declarations | Force `-processor` and check negative canary |
+| Processor sees field but misses annotation | Label sits on nested type argument or component | Traverse `DeclaredType.getTypeArguments()`/`ArrayType.getComponentType()` |
+| Cast annotation is ignored | Cast belongs to expression AST, not field element | Use Tree API or bytecode analysis with dedicated fixtures |
+| Type annotation read as field declaration | Calling `Element.getAnnotationMirrors()` on wrong node | Use `TypeMirror.getAnnotationMirrors()` at the right level |
+| Processor runs on older JDK but not newer JDK | Relying on implicit discovery | Configure processing explicitly; test JDK 23+ |
+| Processor code warns on source version | Hardcoding `@SupportedSourceVersion(RELEASE_8)` on newer compilers | Choose a source-version policy matching the toolchain |
+| Diagnostics hard to assert across locales/JDKs | Matching entire stderr verbatim | Assert exit code, `Kind.ERROR`, and stable message substrings |
+| Build passes with stale generated files | Unclean cache/incremental state | Add clean/incremental parity tests |
+| CLASS retention unreadable via reflection | Metadata is not runtime-visible | Inspect bytecode/processor or use RUNTIME when truly needed |
+| Processor breaks other parts of build | Claiming `"*"` or generating unwanted files | Do not claim all annotations arbitrarily; scope narrowly and check rounds |
 
-## 14. Bài tập thực hành và đáp án định hướng
+## 14. Practice Exercises and Guided Answers
 
-**Bài 1 — Canary processor.** Chạy lần lượt `GoodSample`, `BadSample` và `BadSample` với `-proc:none`. Kỳ vọng **pass / fail / pass**. Giải thích vì sao lần ba là chứng cứ việc kiểm tra đến từ processor.
+**Exercise 1 — Processor canary.** Run `GoodSample`, `BadSample`, and `BadSample` with `-proc:none` in sequence. Expect **pass / fail / pass**. Explain why the third run proves enforcement comes from the processor.
 
-**Bài 2 — Generic argument sai cấp.** Đổi `List<@Mark String>` thành `@Mark List<String>`. `javac` vẫn có thể cho phép cú pháp, nhưng processor ở mục 5 phải báo lỗi vì annotation không nằm trên **argument**. Giải thích bằng `DeclaredType.getTypeArguments()`.
+**Exercise 2 — Wrong generic argument level.** Change `List<@Mark String>` to `@Mark List<String>`. `javac` still accepts the syntax, yet the processor in Section 5 must report an error because the annotation is not on the **argument**. Explain via `DeclaredType.getTypeArguments()`.
 
-**Bài 3 — Array sai cấp.** Đổi `String @Mark [] names;` thành `@Mark String[] names;`. Processor phải báo thiếu tag ở **outer array**, dù element type có tag. Kiểm lại bằng `ArrayType.getComponentType()`.
+**Exercise 3 — Wrong array level.** Change `String @Mark [] names;` to `@Mark String[] names;`. The processor must report a missing tag on the **outer array**, even though the element type has a tag. Re-check with `ArrayType.getComponentType()`.
 
-**Bài 4 — Nested generics.** Tạo `Map<String,List<@Mark Integer>>`. Viết một helper duyệt hai tầng `DeclaredType` và xác minh tìm được `@Mark` trên `Integer`.
+**Exercise 4 — Nested generics.** Create `Map<String,List<@Mark Integer>>`. Write a helper traversing two `DeclaredType` levels and verify it finds `@Mark` on `Integer`.
 
-**Bài 5 — Cast AST.** Tạo một fixture có `(@Mark String) raw` và một fixture không có tag. Dùng JDK Tree API, kiểm `TypeCastTree.getType()` và `AnnotatedTypeTree`. Giải thích vì sao `Field.getAnnotatedType()` không thể thay thế.
+**Exercise 5 — Cast AST.** Create one fixture with `(@Mark String) raw` and one without the tag. Using the JDK Tree API, inspect `TypeCastTree.getType()` and `AnnotatedTypeTree`. Explain why `Field.getAnnotatedType()` cannot substitute.
 
-**Bài 6 — Retention.** Đổi `@Retention(CLASS)` thành `@Retention(RUNTIME)`. Đọc annotation ở field declaration/type qua reflection khi phù hợp, so sánh với thông tin processor. Vì sao đổi retention không khiến checker tự động chạy?
+**Exercise 6 — Retention.** Change `@Retention(CLASS)` to `@Retention(RUNTIME)`. Read annotations on field declarations/types via reflection where appropriate and compare with processor info. Why does changing retention not make the checker run automatically?
 
-**Bài 7 — Two-round generation.** Thiết kế processor tạo một class Java trong round đầu bằng `Filer`. Kiểm round sau thấy class mới và round cuối không tạo file mới; kiểm không phát sinh `FilerException`.
+**Exercise 7 — Two-round generation.** Design a processor generating a Java class in the first round via `Filer`. Verify the next round sees the new class and the final round creates no new files; verify no `FilerException` occurs.
 
-**Bài 8 — Multi-processor.** Thêm processor khác chạy cùng build. Bảo đảm processor `"*"` không claim mọi annotation bằng `return true` và không phụ thuộc thứ tự discovery.
+**Exercise 8 — Multi-processor.** Add another processor running in the same build. Ensure the `"*"` processor does not claim all annotations with `return true` and does not depend on discovery order.
 
-**Bài 9 — Build matrix.** Dùng JDK/toolchain được dự án hỗ trợ để chạy 4 test: positive, negative, disabled, clean. Giải thích tại sao processor ở classpath nhưng không có cấu hình processing explicit là một rủi ro ở JDK 23+.
+**Exercise 9 — Build matrix.** Use JDKs/toolchains supported by your project to run 4 tests: positive, negative, disabled, clean. Explain why a processor on the classpath without explicit processing configuration is a risk on JDK 23+.
 
-**Bài 10 — Reviewer checklist.** Viết checklist có đủ target, retention, compiler/toolchain, processor activation, correct nested type path, cast AST, diagnostic kind, generated files, cache và negative tests. Định nghĩa evidence mà CI phải lưu khi có regression.
+**Exercise 10 — Reviewer checklist.** Write a checklist covering target, retention, compiler/toolchain, processor activation, correct nested type path, cast AST, diagnostic kind, generated files, cache, and negative tests. Define the evidence CI must archive when regressions occur.
 
-**Đạt yêu cầu khi:** bạn thực hiện được test dương/âm, biết vì sao `RoundEnvironment` không tự bao phủ mọi type-use, duyệt đúng `TypeMirror` trong generic/array, giải thích được cast cần AST/bytecode analysis, và không đánh đồng “annotation đã có” với “kiểm tra đã chạy”.
+**Pass criteria:** you can run positive/negative tests, know why `RoundEnvironment` does not automatically cover all type-uses, traverse `TypeMirror` properly in generics/arrays, explain why casts need AST/bytecode analysis, and never equate "annotation present" with "check executed".
 
-## 15. Tài liệu kỹ thuật chính thức đang còn áp dụng
+## 15. Official Technical References Still Applicable
 
 - **Oracle Java SE 25 — javac:** https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html
 - **Oracle Java SE 25 — javax.annotation.processing.Processor:** https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Processor.html
@@ -577,7 +577,7 @@ Không dùng một số liệu tổng hợp như “100% test pass” để che 
 - **Oracle Java SE 25 — javax.lang.model.type.DeclaredType:** https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/lang/model/type/DeclaredType.html
 - **Oracle Java SE 25 — com.sun.source.util.Trees:** https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/Trees.html
 - **Oracle Java SE 25 — com.sun.source.tree.TypeCastTree:** https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/TypeCastTree.html
-- **OpenJDK/JDK 23 — thông báo đổi chính sách annotation processing mặc định:** https://inside.java/2024/06/18/quality-heads-up/
+- **OpenJDK/JDK 23 — announcement of default annotation processing policy change:** https://inside.java/2024/06/18/quality-heads-up/
 - **Java Language Specification — annotation locations, `9.7.4:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7.4
 
-**Ghi nhớ:** Một bộ kiểm thử annotation processor đạt yêu cầu không chỉ “compile đúng source”. Nó phải chứng minh công cụ **được bật thật**, đọc **đúng vị trí TYPE_USE**, phát **diagnostic âm** ở fixture sai, và vận hành ổn định trong clean/incremental builds trên JDK còn được hỗ trợ.
+**Remember:** A satisfactory annotation processor test suite does more than "compile valid source". It must prove the tool is **actually enabled**, reads **the right `TYPE_USE` positions**, emits **negative diagnostics** on invalid fixtures, and behaves reliably in clean/incremental builds on still-supported JDKs.

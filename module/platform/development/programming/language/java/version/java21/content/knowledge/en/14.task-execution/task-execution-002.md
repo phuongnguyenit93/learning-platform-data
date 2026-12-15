@@ -1,12 +1,12 @@
-# Executors.newThreadPerTaskExecutor với ThreadFactory
+# Executors.newThreadPerTaskExecutor with ThreadFactory
 
-`Executors.newThreadPerTaskExecutor(ThreadFactory)` tạo một `ExecutorService` khởi chạy một thread mới cho mỗi task được gửi vào. Điểm khác biệt của API này là ứng dụng cung cấp `ThreadFactory` để quyết định loại thread và cấu hình thread được tạo. Factory có thể tạo platform thread hoặc virtual thread, tùy nhu cầu của workload.
+`Executors.newThreadPerTaskExecutor(ThreadFactory)` creates an `ExecutorService` that starts a new thread for each submitted task. The distinguishing feature of this API is that the application supplies a `ThreadFactory` to determine the type and configuration of threads created. The factory can create platform threads or virtual threads, depending on workload needs.
 
-Trong Java 21, API này hữu ích khi muốn giữ mô hình thread-per-task nhưng cần tùy chỉnh cách tạo thread, chẳng hạn đặt tên thread hoặc chọn virtual thread. Nếu muốn dùng virtual thread với cấu hình mặc định, có thể dùng trực tiếp `Executors.newVirtualThreadPerTaskExecutor()`. Hai API đều tạo thread mới cho từng task; chúng không tạo một pool worker để tái sử dụng thread.
+In Java 21, this API is useful when you want to keep the thread-per-task model while customizing thread creation, such as naming threads or choosing virtual threads. If you want virtual threads with default configuration, you can directly use `Executors.newVirtualThreadPerTaskExecutor()`. Both APIs create a new thread for each task; they do not create a worker pool to reuse threads.
 
-## 1. API và cách hoạt động
+## 1. API and How It Works
 
-Cú pháp:
+Syntax:
 
 ```java
 ThreadFactory factory = ...;
@@ -15,21 +15,21 @@ ExecutorService executor =
         Executors.newThreadPerTaskExecutor(factory);
 ```
 
-Phương thức nhận một đối tượng `ThreadFactory`. Mỗi khi executor nhận task, nó yêu cầu factory tạo một thread để thực thi task đó. Executor chịu trách nhiệm khởi chạy thread và quản lý vòng đời thực thi.
+The method takes a `ThreadFactory` object. Each time the executor receives a task, it asks the factory to create a thread to execute that task. The executor is responsible for starting the thread and managing its execution lifecycle.
 
-Các điểm chính:
+Key points:
 
-- Mỗi task được thực thi trên một thread mới do factory cung cấp.
-- Số thread mà executor tạo ra không bị giới hạn bởi một pool size cố định.
-- Loại thread phụ thuộc vào `ThreadFactory`: platform thread hoặc virtual thread.
-- Executor không tái sử dụng thread đã chạy xong cho task tiếp theo.
-- Việc giới hạn tài nguyên hoặc số task đang được tiếp nhận là trách nhiệm riêng của ứng dụng.
+- Each task is executed on a new thread provided by the factory.
+- The number of threads the executor creates is not bounded by a fixed pool size.
+- The thread type depends on the `ThreadFactory`: platform thread or virtual thread.
+- The executor does not reuse a completed thread for the next task.
+- Limiting resources or the number of accepted tasks is the application's separate responsibility.
 
-`ThreadFactory` thuộc package `java.util.concurrent`. Đây là một interface dùng để tạo thread cho task. Java cung cấp factory thông qua các builder của `Thread`, vì vậy thường không cần tự cài đặt interface này.
+`ThreadFactory` belongs to the `java.util.concurrent` package. It is an interface used to create threads for tasks. Java provides factories through the `Thread` builders, so you usually do not need to implement this interface yourself.
 
-## 2. Tạo executor với virtual thread factory
+## 2. Creating an Executor with a Virtual Thread Factory
 
-Trong Java 21, có thể tạo virtual thread factory bằng `Thread.ofVirtual().factory()`:
+In Java 21, you can create a virtual thread factory with `Thread.ofVirtual().factory()`:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -58,13 +58,13 @@ class Main {
 }
 ```
 
-Mỗi lần gọi `submit` tạo một virtual thread mới. Trong ví dụ, `Thread.currentThread().isVirtual()` trả về `true` khi task chạy trên virtual thread.
+Each call to `submit` creates a new virtual thread. In the example, `Thread.currentThread().isVirtual()` returns `true` when the task runs on a virtual thread.
 
-Factory chỉ tạo thread theo cấu hình đã chọn; executor vẫn đảm nhiệm việc khởi chạy thread cho từng task. Không gọi `start()` bên trong factory. Hãy trả về thread mới ở trạng thái chưa chạy để executor quản lý quá trình thực thi.
+The factory only creates a thread with the chosen configuration; the executor still handles starting the thread for each task. Do not call `start()` inside the factory. Return a new unstarted thread so the executor manages execution.
 
-## 3. Đặt tên virtual thread bằng ThreadFactory
+## 3. Naming Virtual Threads with ThreadFactory
 
-Một lý do phổ biến để truyền factory riêng là đặt tên thread giúp quan sát log, thread dump và công cụ chẩn đoán dễ hơn.
+A common reason to pass a custom factory is to name threads so that logs, thread dumps, and diagnostic tools are easier to inspect.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -89,13 +89,13 @@ class Main {
 }
 ```
 
-Với prefix `request-` và bộ đếm bắt đầu từ 0, các thread được tạo có tên như `request-0`, `request-1`, `request-2`. Mỗi task vẫn có một virtual thread riêng.
+With the prefix `request-` and counter starting at 0, the created threads are named `request-0`, `request-1`, `request-2`. Each task still gets its own virtual thread.
 
-Đặt tên thread hữu ích cho quan sát và chẩn đoán, nhưng tên thread không phải cơ chế định danh nghiệp vụ. Nếu cần theo dõi request hoặc job xuyên qua nhiều thành phần, hãy dùng request ID hoặc job ID riêng trong logging/tracing context.
+Thread naming is useful for observability and diagnostics, but thread names are not a business identification mechanism. If you need to trace a request or job across multiple components, use a dedicated request ID or job ID in the logging/tracing context.
 
-## 4. Dùng platform thread factory
+## 4. Using a Platform Thread Factory
 
-`ThreadFactory` không bắt buộc phải tạo virtual thread. Có thể dùng `Thread.ofPlatform().factory()` để tạo platform thread cho mỗi task:
+`ThreadFactory` does not have to create virtual threads. You can use `Thread.ofPlatform().factory()` to create a platform thread for each task:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -118,15 +118,15 @@ class Main {
 }
 ```
 
-Trong trường hợp này, executor tạo một platform thread mới cho từng task. Cách làm có thể hữu ích khi cần hành vi của platform thread hoặc khi tích hợp với thành phần phụ thuộc vào platform thread. Tuy nhiên, tạo platform thread không giới hạn cho mỗi task có thể tiêu thụ nhiều tài nguyên hệ điều hành khi tải tăng cao.
+In this case, the executor creates a new platform thread for each task. This approach can be useful when platform thread behavior is required or when integrating with components that depend on platform threads. However, creating unbounded platform threads per task can consume significant OS resources as load increases.
 
-Không nên chọn platform thread-per-task như một cách thay thế thread pool cho workload có số lượng task lớn. Nếu mục tiêu là xử lý đồng thời nhiều tác vụ blocking, virtual thread thường phù hợp hơn. Nếu mục tiêu là giới hạn mức song song CPU-bound, một executor có số platform worker được giới hạn thường phù hợp hơn.
+Do not choose platform thread-per-task as a replacement for a thread pool in workloads with large task counts. If the goal is handling many concurrent blocking tasks, virtual threads are usually more appropriate. If the goal is limiting CPU-bound parallelism, an executor with a bounded number of platform workers is usually more appropriate.
 
-## 5. So sánh với newVirtualThreadPerTaskExecutor
+## 5. Comparison with newVirtualThreadPerTaskExecutor
 
-Java 21 cũng cung cấp `Executors.newVirtualThreadPerTaskExecutor()`. API này là cách thuận tiện để tạo executor chạy một virtual thread cho mỗi task mà không cần tự truyền factory.
+Java 21 also provides `Executors.newVirtualThreadPerTaskExecutor()`. This API is a convenient way to create an executor that runs one virtual thread per task without passing a factory yourself.
 
-Về cấu hình, nó tương đương với:
+In terms of configuration, it is equivalent to:
 
 ```java
 Executors.newThreadPerTaskExecutor(
@@ -134,21 +134,21 @@ Executors.newThreadPerTaskExecutor(
 );
 ```
 
-| API | Thread được tạo | Khi nên dùng |
+| API | Thread created | When to use |
 |---|---|---|
-| `newThreadPerTaskExecutor(factory)` | Theo loại thread do factory tạo | Cần chọn platform/virtual thread hoặc cấu hình factory |
-| `newVirtualThreadPerTaskExecutor()` | Virtual thread | Muốn mô hình virtual thread-per-task mặc định |
-| `newFixedThreadPool(n)` | Một số platform worker thread cố định theo mặc định | Cần giới hạn số worker chạy song song |
+| `newThreadPerTaskExecutor(factory)` | Based on the thread type created by the factory | Need to choose platform/virtual threads or configure the factory |
+| `newVirtualThreadPerTaskExecutor()` | Virtual thread | Want the default virtual-thread-per-task model |
+| `newFixedThreadPool(n)` | A fixed number of platform worker threads by default | Need to limit the number of workers running in parallel |
 
-Nếu không cần tùy chỉnh factory, `newVirtualThreadPerTaskExecutor()` thường diễn đạt ý định rõ ràng hơn. Nếu cần đặt tên virtual thread hoặc cung cấp cấu hình factory riêng, `newThreadPerTaskExecutor(factory)` cho phép thực hiện điều đó.
+If you do not need to customize the factory, `newVirtualThreadPerTaskExecutor()` generally expresses intent more clearly. If you need to name virtual threads or provide a custom factory configuration, `newThreadPerTaskExecutor(factory)` enables that.
 
-Cả hai executor thread-per-task đều không giới hạn số thread theo một pool size. Không nên nhầm việc dùng `ExecutorService` với việc đang dùng thread pool: `ExecutorService` là abstraction quản lý việc thực thi task, còn chiến lược tạo và quản lý thread phụ thuộc implementation.
+Neither thread-per-task executor limits the number of threads by a pool size. Do not confuse using `ExecutorService` with using a thread pool: `ExecutorService` is an abstraction for managing task execution, while the thread creation and management strategy depends on the implementation.
 
-## 6. ThreadFactory có trách nhiệm gì?
+## 6. What Are the Responsibilities of ThreadFactory?
 
-`ThreadFactory` quyết định thread được tạo ra như thế nào. Factory có thể chọn loại thread và thiết lập một số thuộc tính trước khi thread được khởi chạy.
+`ThreadFactory` determines how a thread is created. A factory can choose the thread type and set certain attributes before the thread is started.
 
-Ví dụ, factory tạo virtual thread có tên:
+For example, a factory creating named virtual threads:
 
 ```java
 ThreadFactory factory = Thread.ofVirtual()
@@ -156,24 +156,24 @@ ThreadFactory factory = Thread.ofVirtual()
         .factory();
 ```
 
-Một số thuộc tính có thể cấu hình thông qua `Thread.Builder` trước khi gọi `factory()`:
+Some attributes configurable through `Thread.Builder` before calling `factory()`:
 
-- Loại thread: `ofVirtual()` hoặc `ofPlatform()`.
-- Tên thread: `name(prefix, start)` hoặc `name(name)`.
+- Thread type: `ofVirtual()` or `ofPlatform()`.
+- Thread name: `name(prefix, start)` or `name(name)`.
 - Uncaught exception handler: `uncaughtExceptionHandler(...)`.
-- Một số thuộc tính phù hợp khác được cung cấp bởi builder tương ứng.
+- Other applicable attributes provided by the respective builder.
 
-Factory không phải nơi gửi task, chờ kết quả hay giới hạn concurrency. Những trách nhiệm đó thuộc executor hoặc cơ chế điều phối tải của ứng dụng.
+A factory is not the place to submit tasks, wait for results, or limit concurrency. Those responsibilities belong to the executor or the application's load coordination mechanism.
 
-Khi tự triển khai `ThreadFactory`, cần tuân thủ các nguyên tắc:
+When implementing `ThreadFactory` yourself, follow these rules:
 
-1. Tạo một đối tượng Thread mới cho mỗi lần được gọi.
-2. Gắn đúng Runnable nhận được vào thread vừa tạo.
-3. Trả về thread chưa được khởi chạy để executor gọi `start()`.
-4. Không trả về cùng một thread cho nhiều task.
-5. Không tự chạy task bên trong `newThread`; factory chỉ tạo thread.
+1. Create a new `Thread` object on each invocation.
+2. Attach the received `Runnable` to the newly created thread.
+3. Return an unstarted thread so the executor calls `start()`.
+4. Do not return the same thread for multiple tasks.
+5. Do not execute the task directly inside `newThread`; the factory only creates the thread.
 
-Ví dụ factory tùy chỉnh đơn giản:
+A simple custom factory example:
 
 ```java
 import java.util.concurrent.ThreadFactory;
@@ -191,7 +191,7 @@ class NamedPlatformThreadFactory implements ThreadFactory {
 }
 ```
 
-Có thể truyền factory này cho `newThreadPerTaskExecutor`:
+You can pass this factory to `newThreadPerTaskExecutor`:
 
 ```java
 try (var executor = Executors.newThreadPerTaskExecutor(
@@ -200,13 +200,13 @@ try (var executor = Executors.newThreadPerTaskExecutor(
 }
 ```
 
-Ví dụ trên cố ý dùng platform thread để minh họa factory tự triển khai. Trong ứng dụng có nhiều tác vụ blocking, hãy cân nhắc factory virtual thread để tránh tạo số lượng lớn platform thread.
+The example above intentionally uses platform threads to demonstrate a custom-implemented factory. In applications with many blocking tasks, consider a virtual thread factory to avoid creating large numbers of platform threads.
 
-## 7. Quản lý vòng đời executor
+## 7. Managing the Executor Lifecycle
 
-Executor được tạo bằng `newThreadPerTaskExecutor` vẫn là `ExecutorService`, vì vậy có thể gửi task bằng `execute` hoặc `submit`, lấy kết quả qua `Future`, và quản lý shutdown theo API chuẩn.
+An executor created with `newThreadPerTaskExecutor` is still an `ExecutorService`, so you can submit tasks using `execute` or `submit`, obtain results via `Future`, and manage shutdown using standard APIs.
 
-Với Java 21, có thể dùng try-with-resources:
+With Java 21, you can use `try-with-resources`:
 
 ```java
 try (var executor = Executors.newThreadPerTaskExecutor(
@@ -217,19 +217,19 @@ try (var executor = Executors.newThreadPerTaskExecutor(
 }
 ```
 
-Khi thoát khỏi khối try, `close()` đóng executor: ngừng nhận task mới và chờ các task đã gửi hoàn thành. Điều này giúp tránh để executor tiếp tục sống ngoài phạm vi công việc dự kiến.
+Upon exiting the `try` block, `close()` closes the executor: it stops accepting new tasks and waits for submitted tasks to complete. This prevents the executor from outliving its intended scope of work.
 
-Nếu cần quản lý shutdown tường minh, có thể dùng `shutdown()`, `awaitTermination(...)` và `shutdownNow()` theo chính sách dừng của ứng dụng. Việc hủy task qua `Future.cancel(true)` gửi interrupt tới thread thực thi; code task cần phản hồi interruption phù hợp.
+If explicit shutdown management is required, you can use `shutdown()`, `awaitTermination(...)`, and `shutdownNow()` according to the application's stop policy. Cancelling a task via `Future.cancel(true)` sends an interrupt to the executing thread; task code must respond to interruption appropriately.
 
-Không nên tạo executor mới cho từng request nhỏ rồi bỏ quên không đóng. Hãy xác định phạm vi vòng đời hợp lý cho nhóm task và đóng executor khi nhóm công việc hoàn tất.
+Do not create a new executor for each small request and forget to close it. Define an appropriate lifecycle scope for the task group and close the executor when that group of work finishes.
 
-## 8. Thread-per-task không tự giới hạn tài nguyên
+## 8. Thread-Per-Task Does Not Automatically Limit Resources
 
-Executor này tạo một thread cho mỗi task, vì vậy số thread có thể tăng theo số task được gửi. ThreadFactory chỉ quyết định loại và cấu hình thread; nó không giới hạn số task đồng thời và không tạo backpressure.
+This executor creates one thread per task, so the thread count can grow with the number of submitted tasks. `ThreadFactory` only decides the thread type and configuration; it does not bound concurrent tasks and does not create backpressure.
 
-Với virtual thread, chi phí mỗi thread thấp nhưng mỗi task vẫn có thể giữ bộ nhớ, socket, request body hoặc chờ tài nguyên bên ngoài. Với platform thread, việc tạo số lượng lớn thread còn tạo áp lực đáng kể hơn lên hệ điều hành.
+With virtual threads, per-thread overhead is low, yet each task may still hold memory, sockets, request bodies, or wait on external resources. With platform threads, creating large numbers of threads places even heavier pressure on the operating system.
 
-Nếu cần giới hạn số thao tác truy cập database, dùng semaphore hoặc connection pool:
+If you need to limit concurrent database accesses, use a semaphore or connection pool:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -252,72 +252,72 @@ class DatabaseGateway {
 }
 ```
 
-Khi dùng executor thread-per-task, mỗi task vẫn có thể được thực thi trên thread riêng; semaphore giới hạn số task đi vào đoạn truy cập database cùng lúc. Nếu cần giới hạn cả số task được tiếp nhận, hãy thiết kế admission control hoặc bounded queue ở tầng nhận công việc.
+When using a thread-per-task executor, each task can still execute on its own thread; the semaphore limits how many tasks enter the database access section concurrently. If you also need to limit how many tasks are accepted overall, design admission control or a bounded queue at the work intake layer.
 
-Không nên tạo một fixed pool gồm một số virtual thread worker chỉ để thay thế semaphore. Làm như vậy giới hạn tất cả task theo số worker, kể cả task không sử dụng tài nguyên đang cần bảo vệ.
+Do not create a fixed pool of virtual thread workers just to replace a semaphore. Doing so throttles all tasks to that worker count, including tasks that do not use the resource being protected.
 
-## 9. Xử lý exception và theo dõi task
+## 9. Exception Handling and Task Tracking
 
-Khi dùng `submit`, executor trả về `Future`. Exception phát sinh trong task được lưu trong Future và được quan sát khi gọi `get()`:
+When using `submit`, the executor returns a `Future`. Exceptions thrown inside the task are stored in the `Future` and observed when `get()` is called:
 
 ```java
 try (var executor = Executors.newThreadPerTaskExecutor(
         Thread.ofVirtual().factory())) {
 
     var result = executor.submit(() -> {
-        throw new IllegalStateException("Không thể tải dữ liệu");
+        throw new IllegalStateException("Unable to load data");
     });
 
     try {
         result.get();
     } catch (java.util.concurrent.ExecutionException ex) {
-        System.err.println("Task thất bại: " + ex.getCause());
+        System.err.println("Task failed: " + ex.getCause());
     }
 }
 ```
 
-Nếu dùng `execute(Runnable)`, task không có Future để lấy kết quả. Với thread factory có cấu hình uncaught exception handler, handler có thể nhận exception không được xử lý thoát ra khỏi task thread. Hãy chọn `submit` khi cần lấy kết quả hoặc quan sát exception thông qua Future.
+If using `execute(Runnable)`, the task has no `Future` to retrieve results. With a thread factory configured with an uncaught exception handler, the handler can receive unhandled exceptions that escape the task thread. Choose `submit` when you need to retrieve results or observe exceptions via `Future`.
 
-ThreadFactory có thể cấu hình handler, nhưng handler không thay thế xử lý lỗi nghiệp vụ. Với `submit`, exception đã được giữ trong Future nên không nên kỳ vọng uncaught exception handler nhận exception đó. Ứng dụng cần đọc Future hoặc dùng cơ chế thu thập kết quả phù hợp để không bỏ sót lỗi.
+`ThreadFactory` can configure a handler, but a handler does not replace business error handling. With `submit`, the exception is captured inside the `Future`, so do not expect the uncaught exception handler to receive that exception. The application must read the `Future` or use an appropriate result-collection mechanism to avoid missing errors.
 
-## 10. Khi nào nên dùng newThreadPerTaskExecutor?
+## 10. When to Use newThreadPerTaskExecutor?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Một task cần một virtual thread riêng và không cần cấu hình thêm | `newVirtualThreadPerTaskExecutor()` |
-| Một task cần một virtual thread riêng, có tên hoặc handler tùy chỉnh | `newThreadPerTaskExecutor(Thread.ofVirtual()...factory())` |
-| Một task cần platform thread riêng với cấu hình riêng | `newThreadPerTaskExecutor(Thread.ofPlatform()...factory())`, chỉ khi tải và tài nguyên cho phép |
-| Cần giới hạn số platform worker cho CPU-bound task | Executor có số worker giới hạn |
-| Cần giới hạn số truy cập database/API đồng thời | Thread-per-task kết hợp Semaphore, connection pool hoặc rate limiter |
-| Cần giới hạn lượng task chờ được nhận | Admission control hoặc bounded queue |
+| One virtual thread per task with no extra configuration | `newVirtualThreadPerTaskExecutor()` |
+| One virtual thread per task with custom name or handler | `newThreadPerTaskExecutor(Thread.ofVirtual()...factory())` |
+| One platform thread per task with custom configuration | `newThreadPerTaskExecutor(Thread.ofPlatform()...factory())`, only when load and resources allow |
+| Need to bound the number of platform workers for CPU-bound tasks | Executor with a bounded number of workers |
+| Need to limit concurrent database/API accesses | Thread-per-task combined with Semaphore, connection pool, or rate limiter |
+| Need to limit the number of queued tasks accepted | Admission control or bounded queue |
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Remedy |
 |---|---|---|
-| Nghĩ `newThreadPerTaskExecutor` là thread pool | Nhầm ExecutorService với chiến lược worker pool | Nhớ rằng mỗi task nhận một thread mới |
-| Factory tạo platform thread cho workload I/O rất lớn | Platform thread tiêu tốn tài nguyên hệ điều hành | Cân nhắc virtual thread factory |
-| Factory trả lại cùng một Thread cho nhiều task | Một Thread không thể được khởi chạy lại sau khi kết thúc | Tạo thread mới cho mỗi lần gọi factory |
-| Gọi `start()` bên trong factory | Executor cũng chịu trách nhiệm khởi chạy thread | Trả về thread chưa chạy |
-| Nghĩ ThreadFactory giới hạn concurrency | Factory chỉ tạo và cấu hình thread | Dùng semaphore, admission control hoặc bounded queue |
-| Không đóng executor | Task và thread có thể tồn tại ngoài phạm vi mong muốn | Dùng try-with-resources hoặc shutdown rõ ràng |
-| Dùng uncaught exception handler để nhận lỗi từ mọi task submit | `submit` lưu exception trong Future | Kiểm tra Future hoặc thu thập kết quả task |
+| Thinking `newThreadPerTaskExecutor` is a thread pool | Confusing `ExecutorService` with a worker pool strategy | Remember that each task receives a new thread |
+| Factory creates platform threads for a very large I/O workload | Platform threads consume substantial OS resources | Consider a virtual thread factory |
+| Factory returns the same `Thread` for multiple tasks | A `Thread` cannot be restarted after it finishes | Create a new thread for each factory call |
+| Calling `start()` inside the factory | The executor is also responsible for starting the thread | Return an unstarted thread |
+| Thinking `ThreadFactory` limits concurrency | The factory only creates and configures threads | Use a semaphore, admission control, or bounded queue |
+| Not closing the executor | Tasks and threads may persist outside the intended scope | Use `try-with-resources` or explicit shutdown |
+| Relying on an uncaught exception handler to receive errors from every submitted task | `submit` stores exceptions in the `Future` | Inspect the `Future` or collect task results |
 
-## 12. Quy tắc sử dụng trong Java 21
+## 12. Usage Rules in Java 21
 
-Khi sử dụng `Executors.newThreadPerTaskExecutor(ThreadFactory)`, hãy xác định trước loại thread cần dùng:
+When using `Executors.newThreadPerTaskExecutor(ThreadFactory)`, determine the thread type to use up front:
 
-1. Chọn `Thread.ofVirtual().factory()` cho workload có nhiều task blocking và cần concurrency cao.
-2. Chọn `Thread.ofPlatform().factory()` khi thực sự cần platform thread riêng cho mỗi task và đã tính đến giới hạn tài nguyên.
-3. Dùng `Thread.Builder` để đặt tên hoặc cấu hình thread trước khi tạo factory.
-4. Bảo đảm factory trả về một thread mới, chưa được khởi chạy cho mỗi task.
-5. Dùng `newVirtualThreadPerTaskExecutor()` nếu không cần tùy chỉnh factory.
-6. Giới hạn tài nguyên ở đúng điểm sử dụng bằng semaphore, connection pool hoặc rate limiter.
-7. Quản lý vòng đời executor, Future và interruption rõ ràng.
+1. Choose `Thread.ofVirtual().factory()` for workloads with many blocking tasks and high concurrency needs.
+2. Choose `Thread.ofPlatform().factory()` when a dedicated platform thread per task is genuinely needed and resource limits are accounted for.
+3. Use `Thread.Builder` to name or configure threads before creating the factory.
+4. Ensure the factory returns a new, unstarted thread for every task.
+5. Use `newVirtualThreadPerTaskExecutor()` if factory customization is not needed.
+6. Limit resources at the exact point of use with a semaphore, connection pool, or rate limiter.
+7. Manage the executor lifecycle, `Future` instances, and interruption explicitly.
 
-`newThreadPerTaskExecutor(ThreadFactory)` tách biệt chính sách tạo thread khỏi logic thực thi task. Nhờ đó, cùng một mô hình executor có thể sử dụng platform thread hoặc virtual thread theo cấu hình factory. Trong Java 21, kết hợp API này với virtual thread factory là cách linh hoạt để áp dụng thread-per-task và vẫn giữ quyền kiểm soát tên cũng như một số thuộc tính của thread.
+`newThreadPerTaskExecutor(ThreadFactory)` decouples the thread creation policy from task execution logic. As a result, the same executor model can use platform threads or virtual threads depending on the factory configuration. In Java 21, combining this API with a virtual thread factory is a flexible way to apply thread-per-task while retaining control over thread names and selected thread attributes.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 API — Executors.newThreadPerTaskExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html#newThreadPerTaskExecutor(java.util.concurrent.ThreadFactory))
 - [Oracle Java SE 21 API — ThreadFactory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadFactory.html)

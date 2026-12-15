@@ -1,53 +1,53 @@
-# parse, parseBest và truy vấn kết quả trong Java DateTimeFormatter
+# `parse`, `parseBest`, and Querying Results in Java `DateTimeFormatter`
 
-Trong Java 8 và các bản Java hiện hành, `java.time.format.DateTimeFormatter` cung cấp API để **định dạng** và **phân tích chuỗi ngày-giờ**. Ba thao tác thường bị nhầm là:
+In Java 8 and current Java releases, `java.time.format.DateTimeFormatter` provides APIs for **formatting** and **parsing date-time strings**. Three operations that are frequently confused are:
 
-- `formatter.parse(text)`: phân tích chuỗi thành `TemporalAccessor` đã được resolve, chưa phải một `LocalDate`, `LocalDateTime` hay `ZonedDateTime` cụ thể.
-- `formatter.parse(text, query)`: phân tích và dùng `TemporalQuery<T>` để nhận kết quả đúng kiểu `T`; ví dụ `LocalDate::from`, `LocalDateTime::from`, `YearMonth::from`.
-- `formatter.parseBest(text, q1, q2, ...)`: phân tích một định dạng có thể có **trường tùy chọn**, thử các query **theo thứ tự được truyền vào**, rồi trả đối tượng tương thích đầu tiên; kiểu trả về của phương thức là `TemporalAccessor`.
+- `formatter.parse(text)`: parses a string into a resolved `TemporalAccessor`, not yet a concrete `LocalDate`, `LocalDateTime`, or `ZonedDateTime`.
+- `formatter.parse(text, query)`: parses and applies a `TemporalQuery<T>` to obtain a result of exact type `T`; for example, `LocalDate::from`, `LocalDateTime::from`, `YearMonth::from`.
+- `formatter.parseBest(text, q1, q2, ...)`: parses a format that may contain **optional fields**, tries the queries **in the order passed**, and returns the first compatible object; the method's return type is `TemporalAccessor`.
 
-Sau parse, `TemporalQueries` giúp hỏi ngày, giờ, offset, vùng hoặc chronology. Query có thể trả `null` nếu không có dữ liệu cần hỏi; điều đó **không đồng nghĩa chuỗi vừa parse bị lỗi**.
+After parsing, `TemporalQueries` lets you query date, time, offset, zone, or chronology. A query can return `null` if the queried data is absent; that **does not mean the parsed string had an error**.
 
-Bài học giải thích chính xác ba cách parse, các query và kiểu trả về, optional sections trong pattern, thứ tự ưu tiên của `parseBest`, sự khác nhau giữa `ZoneId` với `ZoneOffset`, `ResolverStyle`, lỗi dữ liệu và những cách kiểm thử thực tế. Mọi API được dùng đều còn hiệu lực hiện nay.
+This lesson explains all three parsing approaches, queries and return types, optional sections in patterns, `parseBest` precedence order, the difference between `ZoneId` and `ZoneOffset`, `ResolverStyle`, data errors, and practical testing techniques. Every API used remains current today.
 
-## 1. Luồng xử lý từ text tới kết quả
+## 1. Processing flow from text to result
 
-`DateTimeFormatter` về bản chất thực hiện **hai giai đoạn**:
+`DateTimeFormatter` essentially performs **two phases**:
 
-1. **Parse theo cấu trúc:** đọc các chữ và số theo pattern/formatter, lấy trường như `YEAR`, `MONTH_OF_YEAR`, `DAY_OF_MONTH`, `HOUR_OF_DAY`, `OFFSET_SECONDS`, vùng.
-2. **Resolve các trường:** kiểm và ghép các giá trị thành ngày/giờ hợp lệ theo chronology và `ResolverStyle`. Chẳng hạn 29/02/2024 hợp lệ, nhưng 30/02/2024 không tồn tại nếu kiểm STRICT.
+1. **Structural parse:** reads letters and digits according to the pattern/formatter, extracting fields like `YEAR`, `MONTH_OF_YEAR`, `DAY_OF_MONTH`, `HOUR_OF_DAY`, `OFFSET_SECONDS`, and zone.
+2. **Field resolution:** validates and combines values into a valid date/time per chronology and `ResolverStyle`. For example, 2024-02-29 is valid, whereas 2024-02-30 does not exist under `STRICT` checking.
 
-Ví dụ:
+Example:
 
 ~~~text
-Input:     2024-02-29 10:15
-Pattern:   uuuu-MM-dd HH:mm
+Input:      2024-02-29 10:15
+Pattern:    uuuu-MM-dd HH:mm
 Raw fields: year=2024, month=2, day=29, hour=10, minute=15
-Resolve:   ngày nhuận hợp lệ, giờ 10:15
-Có được:   LocalDate và LocalTime
-Chưa có:   ZoneId/UTC offset/Instant
+Resolve:    valid leap date, time 10:15
+Obtained:   LocalDate and LocalTime
+Absent:     ZoneId/UTC offset/Instant
 ~~~
 
-**Phân tích cú pháp thành công không đảm bảo kết quả đủ dữ liệu cho mọi kiểu đích.** Chuỗi `2024-02` có thể hợp lệ với pattern `uuuu-MM` để tạo `YearMonth`, nhưng chưa đủ thông tin làm `LocalDate`. Chuỗi có giờ địa phương nhưng thiếu offset hoặc vùng thì chưa tự xác định một `Instant` duy nhất.
+**Successful parsing does not guarantee the result has enough data for every target type.** The string `2024-02` can validly match pattern `uuuu-MM` to form a `YearMonth`, yet lacks enough data for a `LocalDate`. A string with local time but missing offset or zone does not by itself identify a unique `Instant`.
 
-### 1.1. Kiểu đầu ra cần gì?
+### 1.1. What does each output type require?
 
-| Kiểu mong muốn | Thông tin cần có | Tình huống sử dụng |
+| Desired type | Required information | Use case |
 |---|---|---|
-| `YearMonth` | Năm và tháng | Tháng kế toán, kỳ thanh toán |
-| `LocalDate` | Ngày đầy đủ | Ngày sinh hoặc ngày sự kiện |
-| `LocalTime` | Giờ/phút và các trường thời gian đủ resolve | Giờ mở cửa |
-| `LocalDateTime` | Ngày và giờ không bắt buộc có zone | Lịch theo đồng hồ |
-| `OffsetDateTime` | Ngày-giờ và offset | Timestamp có `+07:00` |
-| `ZonedDateTime` | Ngày-giờ cùng ZoneId/offset thích hợp | Hiển thị và lập lịch theo vùng |
-| `Instant` | Một thời điểm xác định trên timeline UTC | Event timestamp, log |
-| `TemporalAccessor` | Những trường sau parse/resolve | Kiểm tra trường, truy vấn linh hoạt |
+| `YearMonth` | Year and month | Accounting month, billing cycle |
+| `LocalDate` | Complete date | Birth date or event date |
+| `LocalTime` | Hour/minute and time fields sufficient to resolve | Opening hours |
+| `LocalDateTime` | Date and time without requiring a zone | Wall-clock schedule |
+| `OffsetDateTime` | Date-time and offset | Timestamp with `+07:00` |
+| `ZonedDateTime` | Date-time with appropriate `ZoneId`/offset | Regional display and scheduling |
+| `Instant` | A defined point on the UTC timeline | Event timestamp, logs |
+| `TemporalAccessor` | Fields after parse/resolve | Field inspection, flexible querying |
 
-Một `TemporalAccessor` không phải dạng “giá trị ngày giờ đầy đủ nhất”; nó là **giao diện truy cập thông tin thời gian**. Hãy xác định output contract trước khi chọn overload parse.
+A `TemporalAccessor` is not a "most complete date-time value"; it is an **interface for accessing temporal information**. Define the output contract before selecting a `parse` overload.
 
-## 2. parse(CharSequence): nhận TemporalAccessor
+## 2. `parse(CharSequence)`: obtaining a `TemporalAccessor`
 
-Ví dụ:
+Example:
 
 ~~~java
 DateTimeFormatter fmt = DateTimeFormatter
@@ -57,9 +57,9 @@ DateTimeFormatter fmt = DateTimeFormatter
 TemporalAccessor parsed = fmt.parse("2024-02-29 10:15");
 ~~~
 
-Mảnh code nằm trong phương thức, cần `java.time.format.*` và `java.time.temporal.*`.
+This snippet is inside a method and requires `java.time.format.*` and `java.time.temporal.*`.
 
-`fmt.parse(text)` yêu cầu **toàn bộ text** khớp định dạng, trả `TemporalAccessor` đã resolve. Nó **không** hứa trả một đối tượng class cụ thể như `LocalDateTime`. Nếu cần một đối tượng đích, hãy dùng query.
+`fmt.parse(text)` requires the **entire text** to match the format, returning a resolved `TemporalAccessor`. It **does not** promise to return a concrete class such as `LocalDateTime`. If you need a target object, use a query.
 
 ~~~java
 LocalDate date = parsed.query(TemporalQueries.localDate());
@@ -71,9 +71,9 @@ ZoneOffset offset = parsed.query(TemporalQueries.offset());
 // offset = null
 ~~~
 
-Nhận `null` ở offset trong ví dụ này là **đúng hợp đồng** vì pattern và input không cung cấp offset. Nó không phải lỗi parse. Đừng dùng `null` để tự cho là UTC, trừ khi ứng dụng có chính sách rõ ràng.
+Receiving `null` for `offset` in this example **conforms to the contract** because neither the pattern nor the input supplied an offset. It is not a parse failure. Never treat `null` as UTC unless the application has an explicit policy stating so.
 
-### 2.1. Đọc một ChronoField
+### 2.1. Reading a `ChronoField`
 
 ~~~java
 int day = parsed.get(ChronoField.DAY_OF_MONTH); // 29
@@ -81,30 +81,30 @@ boolean hasOffset = parsed.isSupported(
         ChronoField.OFFSET_SECONDS); // false
 ~~~
 
-`get(field)` lấy giá trị int nếu field được hỗ trợ. Nếu không hỗ trợ, Java có thể ném `UnsupportedTemporalTypeException`. `getLong(field)` phù hợp các field có miền long, còn `isSupported(field)` kiểm trước.
+`get(field)` retrieves an `int` value if the field is supported. If unsupported, Java throws `UnsupportedTemporalTypeException`. `getLong(field)` suits fields with a `long` range, and `isSupported(field)` checks support beforehand.
 
-Khi cần **một ngày hoàn chỉnh**, nên dùng `TemporalQueries.localDate()` hoặc `LocalDate.from(parsed)` thay vì tự ráp ngày/tháng/năm từ field, vì quá trình resolve/chronology có thể quyết định ý nghĩa cuối cùng.
+When you need **a complete date**, prefer `TemporalQueries.localDate()` or `LocalDate.from(parsed)` instead of manually assembling day/month/year from individual fields, since resolution/chronology can determine the final meaning.
 
-### 2.2. Text còn ký tự thừa
+### 2.2. Text with trailing characters
 
 ~~~java
-fmt.parse("2024-02-29 10:15");       // Đúng.
+fmt.parse("2024-02-29 10:15");       // Valid.
 fmt.parse("2024-02-29 10:15 extra"); // DateTimeParseException.
 ~~~
 
-Dòng thứ hai là **phản ví dụ**, không phải chương trình chạy liên tục với dòng trên. `parse(text)` không tự bỏ đi phần đuôi không khớp. Điều này rất quan trọng khi nhận ngày giờ từ API, tệp cấu hình hoặc biểu mẫu người dùng.
+The second line is a **counter-example**, not a program running sequentially with the line above. `parse(text)` does not silently drop unmatched trailing text. This is critical when accepting date-times from APIs, config files, or user forms.
 
-Các overload nhận `ParsePosition` có thể parse một phần nhưng yêu cầu tự kiểm index, khác với parse toàn văn thông thường.
+Overloads accepting `ParsePosition` can perform partial parsing, but require manually checking the index, unlike standard full-string parsing.
 
-## 3. parse(text, query): kết quả đúng kiểu
+## 3. `parse(text, query)`: typed result
 
-Overload generic là:
+The generic overload is:
 
 ~~~java
 T value = formatter.parse(text, temporalQuery);
 ~~~
 
-Query thông thường là method reference tới `from(TemporalAccessor)` của kiểu đích.
+Typical queries are method references to `from(TemporalAccessor)` on the target type.
 
 ~~~java
 LocalDateTime value = fmt.parse(
@@ -113,7 +113,7 @@ LocalDateTime value = fmt.parse(
 // 2024-02-29T10:15
 ~~~
 
-Hai cách parse ngày sau cho cùng kết quả:
+These two ways of parsing a date yield the same result:
 
 ~~~java
 LocalDate a = LocalDate.parse(
@@ -123,42 +123,42 @@ LocalDate b = DateTimeFormatter.ISO_LOCAL_DATE.parse(
         "2024-02-29", LocalDate::from);
 ~~~
 
-Nếu mục tiêu **chắc chắn** là LocalDate, `LocalDate.parse` thường rõ ràng hơn. Nếu cần chọn giữa nhiều kiểu hoặc đọc các field query phức tạp, dùng DateTimeFormatter.
+If the target is **definitely** `LocalDate`, `LocalDate.parse` is usually clearer. If selecting among multiple types or reading complex query fields, use `DateTimeFormatter`.
 
-### 3.1. Khác nhau giữa query tùy chọn và từ kiểu bắt buộc
+### 3.1. Difference between optional query and mandatory `from` type
 
-Hai cách hỏi ngày có mục tiêu khác nhau:
+Two ways to ask for a date serve different goals:
 
 ~~~java
 LocalDate optional = parsed.query(TemporalQueries.localDate());
 LocalDate required = LocalDate.from(parsed);
 ~~~
 
-`TemporalQueries.localDate()` **trả null** khi không có đủ ngày; `LocalDate.from(parsed)` **ném DateTimeException** nếu không tạo được ngày. Chọn cách bắt buộc khi schema yêu cầu ngày đầy đủ; chọn query null-tolerant nếu ngày là trường tùy chọn.
+`TemporalQueries.localDate()` **returns `null`** when there is not a complete date; `LocalDate.from(parsed)` **throws `DateTimeException`** if a date cannot be created. Choose the mandatory form when the schema requires a full date; choose the null-tolerant query when the date is an optional field.
 
-Ví dụ `uuuu-MM`:
+Example `uuuu-MM`:
 
 ~~~java
 DateTimeFormatter ym = DateTimeFormatter.ofPattern("uuuu-MM");
 YearMonth month = ym.parse("2024-02", YearMonth::from);
 // 2024-02
 
-// ym.parse("2024-02", LocalDate::from); // Không đủ ngày.
+// ym.parse("2024-02", LocalDate::from); // Missing day.
 ~~~
 
-Không thể “sửa” lỗi bằng cách tự đưa ngày 1 vào nếu ứng dụng cần biết người dùng có thực sự gửi ngày hay không.
+Do not "fix" the failure by injecting day 1 if the application needs to know whether the user actually supplied a day.
 
-### 3.2. Query không thay thế validation nghiệp vụ
+### 3.2. Queries do not replace business validation
 
-Ngay cả khi parse thành công và tạo được `LocalDate`, ngày đó có thể nằm ngoài khoảng sản phẩm hỗ trợ. Khi parse được `LocalDateTime`, nó có thể là giờ không tồn tại hoặc lặp đôi ở vùng có DST. Khi parse được `OffsetDateTime`, hệ thống chưa chắc biết tên vùng địa lý cần dùng cho lịch tương lai.
+Even after parsing succeeds and produces a `LocalDate`, that date might fall outside the product's supported range. After parsing a `LocalDateTime`, it might be a nonexistent or repeated hour in a DST zone. After parsing an `OffsetDateTime`, the system still might not know the geographic region name needed for future schedules.
 
-Nên tách **đúng cú pháp và lịch** với **đúng chính sách nghiệp vụ**; đừng xem parse thành công là đáp ứng toàn bộ điều kiện.
+Separate **syntactic and calendar validity** from **business-policy compliance**; never equate successful parsing with satisfying every requirement.
 
-## 4. parseBest: định dạng tùy chọn, nhiều kiểu đầu ra
+## 4. `parseBest`: optional formats, multiple output types
 
-`DateTimeFormatter.parseBest(text, query1, query2, ...)` thử các query **theo thứ tự**. Query thành công đầu tiên sẽ quyết định đối tượng kết quả. Tài liệu chính thức khuyến nghị **kiểu đầy đủ hơn đứng trước kiểu tối thiểu hơn**.
+`DateTimeFormatter.parseBest(text, query1, query2, ...)` tries the queries **in order**. The first query that succeeds determines the result object. Official documentation recommends placing **more complete types before minimal types**.
 
-Pattern cho phép chỉ ngày hoặc ngày kèm giờ:
+A pattern permitting date-only or date with time:
 
 ~~~java
 DateTimeFormatter flexible = DateTimeFormatter
@@ -174,73 +174,73 @@ TemporalAccessor withTime = flexible.parseBest(
         LocalDateTime::from, LocalDate::from);
 ~~~
 
-Kết quả:
+Results:
 
 ~~~text
 dayOnly -> LocalDate: 2024-02-29
 withTime -> LocalDateTime: 2024-02-29T10:15
 ~~~
 
-Tại sao?
+Why?
 
-- Với chuỗi chỉ có ngày, `LocalDateTime::from` thất bại vì thiếu giờ; `LocalDate::from` thành công.
-- Với chuỗi ngày và giờ, `LocalDateTime::from` thành công ngay nên Java không dùng query thứ hai.
-- Nếu viết `LocalDate::from` trước, nó có thể **thành công trước và bỏ thông tin giờ trong kết quả** mặc dù text có cả giờ.
+- For a date-only string, `LocalDateTime::from` fails due to missing time; `LocalDate::from` succeeds.
+- For a date-and-time string, `LocalDateTime::from` succeeds immediately, so Java does not try the second query.
+- If you wrote `LocalDate::from` first, it would **succeed first and discard the time information** even when the text contained a time.
 
-### 4.1. Bảng về thứ tự query
+### 4.1. Query ordering table
 
-| Đầu vào | Thứ tự query | Kết quả |
+| Input | Query order | Result |
 |---|---|---|
-| `2024-02-29` | `LocalDateTime::from` rồi `LocalDate::from` | LocalDate |
-| `2024-02-29T10:15` | `LocalDateTime::from` rồi `LocalDate::from` | LocalDateTime |
-| `2024-02-29T10:15` | `LocalDate::from` rồi `LocalDateTime::from` | LocalDate, không giữ giờ |
-| Ngày giờ và zone ID | `ZonedDateTime::from` rồi `LocalDateTime::from` | ZonedDateTime khi đủ zone |
-| Ngày giờ không có zone | `ZonedDateTime::from` rồi `LocalDateTime::from` | LocalDateTime khi không có zone override |
+| `2024-02-29` | `LocalDateTime::from` then `LocalDate::from` | `LocalDate` |
+| `2024-02-29T10:15` | `LocalDateTime::from` then `LocalDate::from` | `LocalDateTime` |
+| `2024-02-29T10:15` | `LocalDate::from` then `LocalDateTime::from` | `LocalDate`, time lost |
+| Date-time and zone ID | `ZonedDateTime::from` then `LocalDateTime::from` | `ZonedDateTime` when zone sufficient |
+| Date-time without zone | `ZonedDateTime::from` then `LocalDateTime::from` | `LocalDateTime` when no zone override |
 
-**Hạn chế:** `parseBest` yêu cầu ít nhất **hai query**. Với một query đơn lẻ, dùng `parse(text, query)`, không dùng `parseBest`. Những query cho `parseBest` phải tạo kết quả kiểu triển khai `TemporalAccessor`.
+**Constraint:** `parseBest` requires at least **two queries**. For a single query, use `parse(text, query)`, not `parseBest`. Queries passed to `parseBest` must return types implementing `TemporalAccessor`.
 
-### 4.2. Kết quả cần kiểm kiểu
+### 4.2. Checking the type of the result
 
 ~~~java
 TemporalAccessor best = flexible.parseBest(
         input, LocalDateTime::from, LocalDate::from);
 
 if (best instanceof LocalDateTime dateTime) {
-    // Có cả ngày và giờ.
+    // Has both date and time.
 } else if (best instanceof LocalDate date) {
-    // Có ngày, chưa có giờ.
+    // Has date, no time yet.
 } else {
     throw new IllegalStateException("Unexpected parse result");
 }
 ~~~
 
-Đây là **mảnh code Java 17+**; `flexible` và `input` phải được khai báo trước. Java 8 cũng hỗ trợ `instanceof`, nhưng chưa có pattern matching trong điều kiện, nên phải cast trong nhánh sau khi kiểm kiểu.
+This is a **Java 17+ snippet**; `flexible` and `input` must be declared earlier. Java 8 also supports `instanceof`, though without pattern matching in the condition, requiring a cast inside the branch after the type check.
 
-Không cast mù `(ZonedDateTime) best` khi input có thể chỉ là LocalDateTime. `parseBest` trả `TemporalAccessor` vì bản chất nó có **nhiều khả năng kết quả**.
+Do not blindly cast `(ZonedDateTime) best` when input might only be `LocalDateTime`. `parseBest` returns `TemporalAccessor` precisely because it has **multiple possible result types**.
 
-### 4.3. parseBest không bỏ qua text sai
+### 4.3. `parseBest` does not ignore invalid text
 
-Nếu formatter không khớp text hoặc không query nào tạo được temporal có thể dùng, `parseBest` sẽ thất bại theo hợp đồng, thường dưới `DateTimeParseException`. Nó không lấy một đoạn khớp ở đầu rồi tự bỏ ký tự dư; không dùng nó làm parser “nhắm mắt nhận mọi thứ”.
+If the formatter does not match the text or no query can construct a usable temporal, `parseBest` fails per contract, typically throwing `DateTimeParseException`. It does not match a leading prefix and drop leftover characters; never treat it as a "blindly accept anything" parser.
 
-## 5. Optional section trong DateTimeFormatter pattern
+## 5. Optional sections in `DateTimeFormatter` patterns
 
-Pattern `[ ... ]` dùng để đánh dấu một đoạn **tùy chọn**:
+The `[ ... ]` pattern marks an **optional** segment:
 
 ~~~java
 DateTimeFormatter flexible =
         DateTimeFormatter.ofPattern("uuuu-MM-dd['T'HH:mm]");
 ~~~
 
-Trong đó:
+Where:
 
-- `uuuu-MM-dd` là ngày bắt buộc.
-- `[ ... ]` là đoạn có hoặc không.
-- `'T'` được đặt trong nháy đơn vì đây là **ký tự literal**, không phải trường pattern.
-- Dữ liệu có thể là `2024-02-29` hoặc `2024-02-29T10:15`.
+- `uuuu-MM-dd` is the mandatory date.
+- `[ ... ]` is the optional segment.
+- `'T'` is enclosed in single quotes because it is a **literal character**, not a pattern field.
+- Data can be `2024-02-29` or `2024-02-29T10:15`.
 
-Không nhầm **optional** với **default**. Nếu không có HH:mm, formatter **không tự tạo 00:00** cho LocalDateTime. Để tạo mặc định, `DateTimeFormatterBuilder.parseDefaulting` có thể được dùng có chủ đích, nhưng không nên tự điền giá trị mà nghiệp vụ chưa phê duyệt.
+Do not confuse **optional** with **default**. When `HH:mm` is absent, the formatter **does not invent `00:00`** for `LocalDateTime`. To supply defaults, `DateTimeFormatterBuilder.parseDefaulting` can be used intentionally, yet unapproved defaults should not be filled in silently.
 
-### 5.1. Tùy chọn ZoneId
+### 5.1. Optional `ZoneId`
 
 ~~~java
 DateTimeFormatter optionalZone = DateTimeFormatter
@@ -256,43 +256,43 @@ TemporalAccessor zoned = optionalZone.parseBest(
         ZonedDateTime::from, LocalDateTime::from);
 ~~~
 
-`VV` là pattern của **zone ID**. Dấu cách nằm trong đoạn tùy chọn nên chuỗi không có zone không cần dấu cách cuối.
+`VV` is the pattern for **zone ID**. The space sits inside the optional section so a zoneless string does not require a trailing space.
 
-Trong ví dụ đầu, `local` là `LocalDateTime`; trong ví dụ thứ hai, `zoned` là `ZonedDateTime` mang ID `Asia/Ho_Chi_Minh`. Không suy ra timezone của người dùng từ vị trí máy chủ khi chuỗi đầu vào không có zone.
+In the first case, `local` is `LocalDateTime`; in the second, `zoned` is `ZonedDateTime` carrying `Asia/Ho_Chi_Minh`. Do not infer the user's time zone from the server's location when the input string lacks a zone.
 
-### 5.2. Chú ý chữ trong pattern
+### 5.2. Notes on pattern letters
 
-| Mã pattern | Ý nghĩa | Ví dụ |
+| Pattern code | Meaning | Example |
 |---|---|---|
-| `u` / `uuuu` | Proleptic year | 2024 |
-| `y` / `yyyy` | Year-of-era | 2024 thuộc một era |
-| `M` / `MM` | Tháng bằng số | 02 |
-| `d` / `dd` | Ngày trong tháng | 29 |
-| `H` / `HH` | Giờ 0–23 | 10 |
-| `m` / `mm` | Phút | 15 |
-| `s` / `ss` | Giây | 30 |
-| `VV` | Zone ID | Asia/Ho_Chi_Minh |
-| `XXX` | Offset dạng ISO | +07:00 hoặc Z |
-| `[ ... ]` | Đoạn tùy chọn | Có hoặc không có thời gian |
-| `'T'` | Ký tự literal T | Phân cách ngày và giờ |
+| `u` / `uuuu` | Proleptic year | `2024` |
+| `y` / `yyyy` | Year-of-era | `2024` in an era |
+| `M` / `MM` | Numeric month | `02` |
+| `d` / `dd` | Day of month | `29` |
+| `H` / `HH` | Hour 0–23 | `10` |
+| `m` / `mm` | Minute | `15` |
+| `s` / `ss` | Second | `30` |
+| `VV` | Zone ID | `Asia/Ho_Chi_Minh` |
+| `XXX` | ISO-style offset | `+07:00` or `Z` |
+| `[ ... ]` | Optional section | With or without time |
+| `'T'` | Literal `T` character | Separates date and time |
 
-Với `ResolverStyle.STRICT`, thường dùng `uuuu` thay `yyyy` cho năm ISO thông thường: `yyyy` là **year-of-era** và có thể cần thông tin era để resolve thành LocalDate. Đừng tùy tiện coi `u` và `y` tương đương hoàn toàn.
+With `ResolverStyle.STRICT`, typically use `uuuu` instead of `yyyy` for ordinary ISO years: `yyyy` is **year-of-era** and may need era information to resolve into `LocalDate`. Do not casually treat `u` and `y` as completely interchangeable.
 
-## 6. TemporalQueries: truy vấn thuộc tính đã parse
+## 6. `TemporalQueries`: querying parsed attributes
 
-`TemporalAccessor.query(TemporalQuery<R>)` trả một giá trị thuộc kiểu `R`. `TemporalQueries` cung cấp các query phổ biến:
+`TemporalAccessor.query(TemporalQuery<R>)` returns a value of type `R`. `TemporalQueries` provides common queries:
 
-| Query | Kiểu trả về | Ý nghĩa |
+| Query | Return type | Meaning |
 |---|---|---|
-| `localDate()` | LocalDate hoặc null | Có ngày hoàn chỉnh không? |
-| `localTime()` | LocalTime hoặc null | Có giờ đã resolve không? |
-| `offset()` | ZoneOffset hoặc null | Có UTC offset không? |
-| `zoneId()` | ZoneId hoặc null | Có ZoneId theo nghĩa nghiêm ngặt không? |
-| `zone()` | ZoneId hoặc null | Có zone; nếu không thì fallback offset |
-| `chronology()` | Chronology hoặc null | Hệ lịch đang dùng |
-| `precision()` | TemporalUnit hoặc null | Đơn vị chính xác nhỏ nhất khi xác định |
+| `localDate()` | `LocalDate` or `null` | Is there a complete date? |
+| `localTime()` | `LocalTime` or `null` | Is there a resolved time? |
+| `offset()` | `ZoneOffset` or `null` | Is there a UTC offset? |
+| `zoneId()` | `ZoneId` or `null` | Is there a `ZoneId` in the strict sense? |
+| `zone()` | `ZoneId` or `null` | Is there a zone; if not, falls back to offset |
+| `chronology()` | `Chronology` or `null` | Calendar system in use |
+| `precision()` | `TemporalUnit` or `null` | Smallest determined unit of precision |
 
-Ví dụ:
+Example:
 
 ~~~java
 TemporalAccessor parsed = DateTimeFormatter
@@ -306,11 +306,11 @@ ZoneOffset offset = parsed.query(TemporalQueries.offset());
 // day = 2024-02-29; time = 10:15; offset = null.
 ~~~
 
-`null` là khả năng bình thường cho query tùy chọn. Nếu input phải chứa offset, **validate** `offset != null` và trả lỗi khi thiếu; không âm thầm biến thành +00:00.
+`null` is a normal outcome for optional queries. If an input must contain an offset, **validate** `offset != null` and return an error when missing; do not silently default it to `+00:00`.
 
-### 6.1. zoneId khác zone
+### 6.1. `zoneId` differs from `zone`
 
-Với chuỗi chỉ có offset:
+For an offset-only string:
 
 ~~~java
 TemporalAccessor value = DateTimeFormatter
@@ -327,13 +327,13 @@ ZoneOffset offset = value.query(
         TemporalQueries.offset()); // +07:00
 ~~~
 
-- `zoneId()` nghiêm ngặt: yêu cầu một ZoneId ở mức ngữ nghĩa của temporal; nó **không xem riêng offset** như một region được cung cấp.
-- `zone()` linh hoạt hơn: nếu không có zone ID, lấy offset làm ZoneId.
-- `offset()` lấy đúng số chênh lệch UTC nếu có.
+- `zoneId()` is strict: asks for a `ZoneId` at the temporal's semantic level; it **does not treat a standalone offset** as a supplied region.
+- `zone()` is more flexible: if no zone ID exists, it uses the offset as a `ZoneId`.
+- `offset()` retrieves the exact UTC offset if present.
 
-**Offset không phải region ID.** Một `+07:00` có thể đúng cho nhiều địa điểm, không đủ mô tả lịch sử hay quy tắc giờ tương lai của `Asia/Ho_Chi_Minh`.
+**An offset is not a region ID.** `+07:00` can apply to many locations and is insufficient to describe the history or future time rules of `Asia/Ho_Chi_Minh`.
 
-### 6.2. Query typed và đọc ChronoField không thay thế nhau
+### 6.2. Typed queries and reading `ChronoField` do not replace each other
 
 ~~~java
 boolean hasDay = parsed.isSupported(
@@ -341,9 +341,9 @@ boolean hasDay = parsed.isSupported(
 int day = parsed.get(ChronoField.DAY_OF_MONTH);
 ~~~
 
-`isSupported` cho biết field có thể đọc; `get` có thể ném `UnsupportedTemporalTypeException` nếu field thiếu. Dùng query typed `localDate()` khi muốn **ngày hoàn chỉnh**, vì ngày được tạo từ các field đã qua xử lý lịch; chỉ dùng `get` để lấy thành phần riêng khi phù hợp.
+`isSupported` tells whether the field can be read; `get` throws `UnsupportedTemporalTypeException` if the field is absent. Use the typed query `localDate()` when wanting **a complete date**, as the date is assembled from calendar-resolved fields; use `get` only to read individual components where appropriate.
 
-### 6.3. TemporalQuery tự định nghĩa
+### 6.3. Custom `TemporalQuery`
 
 ~~~java
 TemporalQuery<Boolean> hasCompleteDateTime = temporal ->
@@ -354,11 +354,11 @@ Boolean complete = formatter.parse(
         "2024-02-29 10:15", hasCompleteDateTime);
 ~~~
 
-Đây là mảnh code minh họa, cần `formatter` với pattern phù hợp và import `java.time.temporal.*`. Khi cần quy tắc phức tạp, query tự viết cho phép suy luận từ nhiều trường, nhưng không nên có side effect hoặc bí mật thay dữ liệu đã parse.
+This is an illustrative snippet requiring `formatter` with an appropriate pattern and importing `java.time.temporal.*`. When complex rules are needed, a custom query lets you derive results from multiple fields, yet it should have no side effects and never secretly mutate parsed data.
 
-## 7. Bẫy parseBest với OffsetDateTime và ZonedDateTime
+## 7. `parseBest` pitfall with `OffsetDateTime` and `ZonedDateTime`
 
-Trường hợp rất quan trọng:
+A very important case:
 
 ~~~java
 String value = "2024-02-29T10:15+07:00";
@@ -376,24 +376,24 @@ TemporalAccessor offsetFirst = DateTimeFormatter.ISO_DATE_TIME
                 LocalDateTime::from);
 ~~~
 
-Cùng input, nhưng đầu ra có thể là:
+Same input, yet the outputs are:
 
 ~~~text
 zonedFirst: ZonedDateTime
 offsetFirst: OffsetDateTime
 ~~~
 
-**Giải thích:** `ZonedDateTime::from` có thể tạo một `ZonedDateTime` sử dụng chính `ZoneOffset` làm zone, **ngay cả khi không có tên vùng IANA**. Vì vậy nó có thể thành công trước `OffsetDateTime::from`. `parseBest` chọn **query đầu tiên thành công**, không nhận biết một sự “ưu tiên tự động” theo chữ trong input.
+**Explanation:** `ZonedDateTime::from` can construct a `ZonedDateTime` using the `ZoneOffset` itself as the zone, **even when no IANA region name is present**. Hence it can succeed before `OffsetDateTime::from`. `parseBest` picks **the first query that succeeds**, without inferring any "automatic preference" from the input text.
 
-Muốn biết text có thực sự chứa **region ZoneId** thì cần schema/pattern và kiểm tra rõ. Chỉ thấy `ZonedDateTime` **không chứng minh** người dùng đã nhập `America/New_York` hay một vùng khác.
+To know whether text actually contained a **region `ZoneId`**, use an explicit schema/pattern and check explicitly. Seeing `ZonedDateTime` **does not prove** the user entered `America/New_York` or another region.
 
-### 7.1. Chuỗi có cả offset và region
+### 7.1. Strings containing both offset and region
 
 ~~~text
 2024-02-29T10:15+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Có thể parse:
+Can be parsed:
 
 ~~~java
 ZonedDateTime result = DateTimeFormatter
@@ -403,19 +403,19 @@ ZonedDateTime result = DateTimeFormatter
             ZonedDateTime::from);
 ~~~
 
-Offset và ZoneId không nhất thiết chứa cùng mức thông tin. Nếu input có cả hai mà không nhất quán với rules của vùng ở ngày đang xét, việc parse được thành instant theo offset không nên thay thế **kiểm tra tính nhất quán nghiệp vụ**. Đối với lịch hẹn tương lai, một region đầy đủ là thông tin rất quan trọng vì DST có thể thay đổi offset theo ngày.
+Offset and `ZoneId` do not necessarily carry the same level of information. If input contains both yet they disagree with the region's rules on that date, successfully parsing into an instant via the offset should not replace **business consistency checks**. For future appointments, a full region is crucial because DST can change offsets across dates.
 
-## 8. STRICT, SMART và LENIENT khi resolve
+## 8. `STRICT`, `SMART`, and `LENIENT` when resolving
 
-`ResolverStyle` quyết định cách các trường đã đọc được biến thành giá trị ngày giờ.
+`ResolverStyle` determines how parsed fields are converted into a date-time value.
 
-| Chế độ | Quy tắc | Khi nào dùng |
+| Mode | Rule | When to use |
 |---|---|---|
-| `STRICT` | Ngày/tháng/giờ sai bị từ chối theo quy tắc nghiêm ngặt | API validation, dữ liệu lịch pháp lý |
-| `SMART` | Một số trường có thể được điều chỉnh hợp lý | UI chấp nhận sửa nhẹ có công bố |
-| `LENIENT` | Cho phép nhiều trường vượt giới hạn rồi chuẩn hóa | Trường hợp nhập linh hoạt có chủ đích |
+| `STRICT` | Invalid date/month/hour is rejected strictly | API validation, legal calendar data |
+| `SMART` | Certain fields may be adjusted reasonably | UI accepting minor documented adjustments |
+| `LENIENT` | Allows out-of-range fields and normalizes them | Intentionally flexible entry |
 
-Ví dụ:
+Example:
 
 ~~~java
 DateTimeFormatter strict = DateTimeFormatter
@@ -426,54 +426,54 @@ DateTimeFormatter smart = DateTimeFormatter
         .ofPattern("uuuu-MM-dd")
         .withResolverStyle(ResolverStyle.SMART);
 
-// strict.parse("2024-02-30", LocalDate::from); // Lỗi.
+// strict.parse("2024-02-30", LocalDate::from); // Error.
 LocalDate corrected = smart.parse(
         "2024-02-30", LocalDate::from);
 // 2024-02-29
 ~~~
 
-Ngày 30/02 không tồn tại. SMART có thể điều chỉnh về ngày cuối tháng, còn STRICT từ chối. Nếu nghiệp vụ yêu cầu người dùng **thực sự nhập một ngày tồn tại**, nên dùng STRICT, tránh âm thầm đổi ngày sinh/ngày ký hợp đồng.
+February 30 does not exist. `SMART` clamps it to month-end, whereas `STRICT` rejects it. If business rules require users to **actually enter an existing date**, use `STRICT` to avoid silently altering birth dates or contract signing dates.
 
-`DateTimeFormatter.ofPattern(...)` mặc định resolver SMART; `DateTimeFormatter.ISO_LOCAL_DATE` là formatter định sẵn dùng STRICT. Không mặc định mọi formatter có cùng chính sách.
+`DateTimeFormatter.ofPattern(...)` defaults to `SMART`; `DateTimeFormatter.ISO_LOCAL_DATE` is a built-in formatter using `STRICT`. Do not assume every formatter shares the same policy.
 
-### 8.1. Vì sao uuuu thường phù hợp hơn yyyy với STRICT?
+### 8.1. Why is `uuuu` usually better than `yyyy` with `STRICT`?
 
-`uuuu` mô tả **proleptic year**, còn `yyyy` là **year-of-era**. Một pattern STRICT chỉ có `yyyy-MM-dd` có thể thiếu thông tin era để resolve thành LocalDate như mong đợi. Dùng `uuuu-MM-dd` nếu dữ liệu là năm ISO thông thường và muốn strict parse.
+`uuuu` describes **proleptic year**, whereas `yyyy` is **year-of-era**. A `STRICT` pattern with only `yyyy-MM-dd` can lack era information to resolve into `LocalDate` as expected. Use `uuuu-MM-dd` if data uses ordinary ISO years and needs strict parsing.
 
-### 8.2. Parse không tự làm validation theo nghiệp vụ
+### 8.2. Parsing does not perform business validation automatically
 
-Ngoài ngày-giờ hợp lệ, ứng dụng còn phải kiểm:
-- Khoảng ngày được chấp nhận;
-- ID vùng hợp lệ và chính sách offset;
-- Giờ địa phương rơi vào DST gap/overlap hay không;
-- Người dùng có được phép bỏ trống giờ/offset không;
-- Truy vấn kết quả có đủ kiểu dữ liệu yêu cầu không.
+Beyond valid date-times, applications must still check:
+- Allowed date ranges;
+- Valid region IDs and offset policies;
+- Whether local time falls in a DST gap/overlap;
+- Whether users are allowed to omit time/offset;
+- Whether the queried result matches the required data type.
 
-`STRICT` chỉ giúp đảm bảo **giải quyết các trường theo quy tắc chặt chẽ**, không thay thế toàn bộ hợp đồng API và lịch làm việc.
+`STRICT` only ensures **fields resolve strictly per calendar rules**; it does not replace the full API contract or operating calendar.
 
-## 9. parseUnresolved và ParsePosition: chỉ dành cho xử lý nâng cao
+## 9. `parseUnresolved` and `ParsePosition`: advanced use only
 
-`DateTimeFormatter.parseUnresolved(text, ParsePosition)` mới thực hiện giai đoạn **đọc field thô**, chưa resolve thành ngày giờ hợp lệ. Ví dụ chuỗi có tháng 0 hoặc ngày 65 vẫn có thể xuất hiện trong các field chưa resolve nếu cấu trúc ký tự phù hợp.
+`DateTimeFormatter.parseUnresolved(text, ParsePosition)` performs only the **raw field parsing** phase, without resolving into a valid date-time. For example, month 0 or day 65 can still appear in unresolved fields if the character structure matches.
 
-Không dùng nó để chấp nhận ngày sinh hoặc timestamp thông thường, bởi:
-- Dữ liệu có thể không hợp lệ theo lịch;
-- Caller phải xử lý `ParsePosition` và những bước validation tiếp theo;
-- Kết quả không tương đương với LocalDate được xác minh.
+Never use it to accept birth dates or ordinary timestamps, because:
+- The data may be invalid on the calendar;
+- Callers must manage `ParsePosition` and subsequent validation steps themselves;
+- The result is not equivalent to a verified `LocalDate`.
 
-### 9.1. Đọc một phần chuỗi khác parse toàn bộ
+### 9.1. Partial parsing vs. full-text parsing
 
-Các overload:
+Overloads:
 
 ~~~java
 formatter.parse(text, parsePosition);
 formatter.parseUnresolved(text, parsePosition);
 ~~~
 
-là **mẫu chữ ký**, trong đó `parsePosition` là `java.text.ParsePosition`. Chúng có thể không đọc hết text, nên khi API yêu cầu chuỗi ngày giờ hoàn chỉnh bạn phải kiểm vị trí cuối đã parse và phần văn bản dư.
+are **signature examples**, where `parsePosition` is `java.text.ParsePosition`. They may stop before the end of `text`, so when an API requires a complete date-time string, you must check the final parsed index and any trailing text.
 
-Thông thường nên dùng `parse(text, Type::from)`, `Type.parse(text, formatter)` hoặc `parseBest`, vì chúng kiểm đủ toàn chuỗi và có resolve.
+Normally, use `parse(text, Type::from)`, `Type.parse(text, formatter)`, or `parseBest`, because they verify the entire string and run resolution.
 
-### 9.2. Lỗi parse có thông tin phục vụ validation
+### 9.2. Parse errors carry diagnostic information
 
 ~~~java
 try {
@@ -483,17 +483,17 @@ try {
 } catch (DateTimeParseException e) {
     int index = e.getErrorIndex();
     String input = e.getParsedString();
-    // Hiển thị thông báo phù hợp, tránh log input nhạy cảm.
+    // Display an appropriate message; avoid logging sensitive input.
 }
 ~~~
 
-`getErrorIndex()` có thể là `-1` trong một số trường hợp; đừng giả định mọi lỗi có đúng một ký tự sai. Khi xử lý input đến từ người dùng, giới hạn kích thước và bảo vệ thông tin riêng tư trong log.
+`getErrorIndex()` can be `-1` in some cases; do not assume every error points to a single wrong character. When handling user-supplied input, bound input size and protect privacy in logs.
 
-## 10. Các query chuyên biệt: 24:00 và leap second
+## 10. Specialized queries: `24:00` and leap seconds
 
-`DateTimeFormatter.parsedExcessDays()` trả `Period` cho biết **số ngày dư** khi resolver xử lý những giá trị giờ đặc biệt.
+`DateTimeFormatter.parsedExcessDays()` returns a `Period` indicating **excess days** when the resolver handles special hour values.
 
-Ví dụ SMART xử lý `24:00` khi chỉ có giờ:
+Example of `SMART` handling `24:00` with time-only:
 
 ~~~java
 DateTimeFormatter time = DateTimeFormatter
@@ -509,15 +509,15 @@ Period extra =
         parsed.query(DateTimeFormatter.parsedExcessDays()); // P1D
 ~~~
 
-Đầu vào `24:00` được hiểu là **00:00 của ngày kế tiếp** trong tình huống SMART hỗ trợ. Vì chuỗi không có ngày, query cần giữ `P1D` để caller biết đã vượt qua ranh giới ngày. Nếu văn bản có cả ngày đầy đủ, resolver có thể đã cộng ngày dư vào ngày và query excess trả ZERO.
+Input `24:00` is interpreted as **00:00 of the next day** where `SMART` supports it. Because the string has no date, the query retains `P1D` so callers know a day boundary was crossed. If the text included a full date, the resolver would have added the excess day into the date and `parsedExcessDays` would return `ZERO`.
 
-Đừng chỉ lưu `00:00` rồi làm mất thông tin ngày dư khi nghiệp vụ định nghĩa `24:00` là thời điểm kết thúc ngày hôm trước.
+Do not store `00:00` alone and lose the excess-day information when business logic defines `24:00` as the end of the previous day.
 
-`DateTimeFormatter.parsedLeapSecond()` là query boolean phục vụ trường hợp parser hỗ trợ giây nhuận, đặc biệt qua `DateTimeFormatterBuilder.appendInstant()`. Không phải mọi pattern `HH:mm:ss` đều chấp nhận giây 60. Dùng đúng các formatter được tài liệu hóa nếu hệ thống thật sự có yêu cầu về leap second.
+`DateTimeFormatter.parsedLeapSecond()` is a boolean query for parsers supporting leap seconds, especially via `DateTimeFormatterBuilder.appendInstant()`. Not every `HH:mm:ss` pattern accepts second 60. Use the documented formatters if your system genuinely requires leap-second support.
 
-## 11. Locale và Zone override không chỉ là trang trí
+## 11. `Locale` and zone overrides are not merely decorative
 
-`DateTimeFormatter.withLocale(locale)` cho phép dùng dữ liệu tên tháng/tên ngày theo ngôn ngữ đã xác định. Ví dụ:
+`DateTimeFormatter.withLocale(locale)` applies month/weekday name data in the specified language. Example:
 
 ~~~java
 DateTimeFormatter english = DateTimeFormatter.ofPattern(
@@ -527,9 +527,9 @@ LocalDate date = english.parse(
         "29 Feb 2024", LocalDate::from);
 ~~~
 
-Với pattern có `MMM`, việc phụ thuộc default locale của máy chủ có thể khiến input thất bại khi triển khai ở môi trường khác. Nên đặt locale tường minh nếu giao thức hoặc UX yêu cầu một ngôn ngữ nhất định.
+With patterns containing `MMM`, relying on the server's default locale can cause inputs to fail when deployed to another environment. Set locale explicitly if a protocol or UX requires a specific language.
 
-### 11.1. withZone có thể đưa zone vào kết quả
+### 11.1. `withZone` can inject a zone into the result
 
 ~~~java
 DateTimeFormatter configured = DateTimeFormatter
@@ -537,23 +537,23 @@ DateTimeFormatter configured = DateTimeFormatter
         .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-`withZone` trả một formatter mới có **override zone**. Khi parse chuỗi không có zone, override có thể cung cấp ZoneId cho kết quả. Vì thế `parsed.query(TemporalQueries.zoneId()) != null` **không chứng minh người dùng đã tự nhập zone**. Nếu cần biết zone đến từ text hay cấu hình, phải lưu bối cảnh từ input hoặc dùng formatter/schema tách biệt.
+`withZone` returns a new formatter with an **override zone**. When parsing a zoneless string, the override can supply a `ZoneId` to the result. Consequently, `parsed.query(TemporalQueries.zoneId()) != null` **does not prove the user entered a zone**. To know whether the zone came from text or configuration, retain input context or separate formatters/schemas.
 
-Không tự xem LocalDateTime chưa có zone là Instant. Nếu ứng dụng chấp nhận giờ địa phương mà thiếu vùng, cần chính sách zone rõ ràng và xử lý DST khi xác định mốc thực tế.
+Do not treat a zoneless `LocalDateTime` as an `Instant`. If an application accepts local times without a region, define an explicit zone policy and handle DST when resolving actual moments.
 
-### 11.2. Ưu tiên formatter ISO khi giao tiếp giữa hệ thống
+### 11.2. Prefer ISO formatters for inter-system communication
 
-- `ISO_LOCAL_DATE`: ngày ISO.
-- `ISO_LOCAL_DATE_TIME`: ngày giờ địa phương, không offset.
-- `ISO_OFFSET_DATE_TIME`: ngày giờ có offset.
-- `ISO_ZONED_DATE_TIME`: ngày giờ kèm zone khi có.
-- `ISO_INSTANT`: Instant UTC.
+- `ISO_LOCAL_DATE`: ISO date.
+- `ISO_LOCAL_DATE_TIME`: local date and time, no offset.
+- `ISO_OFFSET_DATE_TIME`: date and time with offset.
+- `ISO_ZONED_DATE_TIME`: date and time with zone when present.
+- `ISO_INSTANT`: UTC `Instant`.
 
-Không tự tách chuỗi bằng `split` rồi tự xử lý năm nhuận, offset hay DST nếu JDK đã có DateTimeFormatter cung cấp hợp đồng rõ.
+Do not manually `split` strings and re-implement leap years, offsets, or DST when the JDK already provides `DateTimeFormatter` with clear contracts.
 
-## 12. Chương trình Java độc lập và stdout đã kiểm chứng
+## 12. Standalone Java program and verified stdout
 
-Lưu file **`ParseQueriesDemo.java`**, biên dịch trên **JDK 17+**; code chỉ dùng các API Java hiện hành. Chương trình minh họa parse thường và typed, truy vấn ngày/giờ/offset, parseBest với ngày/giờ/zone tùy chọn, ảnh hưởng thứ tự query, strict/smart, ký tự dư và 24:00.
+Save **`ParseQueriesDemo.java`**, compile on **JDK 17+**; the code uses only current Java APIs. The program demonstrates plain and typed parsing, querying date/time/offset, `parseBest` with optional date/time/zone, query-order effects, strict/smart, trailing characters, and `24:00`.
 
 ~~~java
 import java.time.*;
@@ -654,14 +654,14 @@ public class ParseQueriesDemo {
 }
 ~~~
 
-Lệnh chạy:
+Run command:
 
 ~~~bash
 javac -encoding UTF-8 ParseQueriesDemo.java
 java ParseQueriesDemo
 ~~~
 
-Stdout đã được đối chiếu bằng chạy Java thực:
+Stdout verified by running Java:
 
 ~~~text
 Typed parse: 2024-02-29T10:15
@@ -686,85 +686,85 @@ Trailing text rejected
 24:00 excess days: P1D
 ~~~
 
-### 12.1. Đọc output
+### 12.1. Reading the output
 
-- `Query offset: null`: ngày giờ đã parse được nhưng input không có offset.
-- `Best date: LocalDate` và `Best date-time: LocalDateTime`: formatter cho phép time tùy chọn, query đầy đủ được thử trước.
-- `Best zoned` in cả region `Asia/Ho_Chi_Minh`, cho thấy trường vùng đã có trong input.
-- `Zone-first type: ZonedDateTime` trong trường hợp offset-only **không có nghĩa input có region IANA**; offset cũng có thể được dùng làm ZoneId.
-- `Strict zoneId query: null` và `Fallback zone query: +07:00` là hai kết quả đúng với cùng một chuỗi có offset.
-- `SMART Feb30: 2024-02-29`: nếu ứng dụng cần từ chối ngày không có thật, chọn STRICT.
-- `Trailing text rejected`: parse toàn văn không cho phép chữ dư.
-- `24:00 resolved time: 00:00` cùng `24:00 excess days: P1D` giữ ý nghĩa vượt sang ngày kế tiếp.
+- `Query offset: null`: date-time parsed cleanly, yet the input lacked an offset.
+- `Best date: LocalDate` and `Best date-time: LocalDateTime`: formatter permits optional time, with the richer query tried first.
+- `Best zoned` prints the region `Asia/Ho_Chi_Minh`, showing the zone field was present in the input.
+- `Zone-first type: ZonedDateTime` in the offset-only case **does not mean the input had an IANA region**; an offset can also serve as `ZoneId`.
+- `Strict zoneId query: null` and `Fallback zone query: +07:00` are both valid results on the same offset-containing string.
+- `SMART Feb30: 2024-02-29`: if an application must reject nonexistent dates, choose `STRICT`.
+- `Trailing text rejected`: full-text parsing rejects extra text.
+- `24:00 resolved time: 00:00` with `24:00 excess days: P1D` preserves the rollover into the next day.
 
-Không đưa giờ hiện tại của máy vào ví dụ để có kết quả lặp lại. Chương trình không phụ thuộc vào việc timezone mặc định của máy đang là UTC hay địa phương nào.
+Current machine time is omitted from the example so results are reproducible. The program does not depend on whether the machine's default time zone is UTC or some local zone.
 
-## 13. Quyết định API theo use case
+## 13. Choosing the API by use case
 
-### 13.1. Ngày sinh/khai báo hợp đồng
+### 13.1. Birth date / contract signing date
 
-Input chỉ có ngày ISO:
+Input has only an ISO date:
 
 ~~~java
 LocalDate birthDate = LocalDate.parse(
         input, DateTimeFormatter.ISO_LOCAL_DATE);
 ~~~
 
-Cần STRICT, không nhận giờ hoặc zone không mong muốn, và có thể kiểm miền tuổi/ngày sau khi parse. `parseBest` không đem lại lợi ích khi schema chỉ chấp nhận một kiểu.
+Requires `STRICT`, rejects unexpected times or zones, and can check age/date ranges after parsing. `parseBest` brings no benefit when the schema accepts only one type.
 
-### 13.2. Bộ lọc ngày hoặc ngày giờ
+### 13.2. Date or date-time filter
 
-Input có thể là:
+Input can be:
 
 ~~~text
 2024-02-29
 2024-02-29T10:15
 ~~~
 
-Dùng optional pattern và `parseBest` với `LocalDateTime::from` trước `LocalDate::from`. Sau đó phân nhánh: một ngày có thể đại diện **cả ngày** theo vùng của khách hàng, còn ngày-giờ là mốc đồng hồ cần được giải thích thêm nếu chưa có zone.
+Use an optional pattern and `parseBest` with `LocalDateTime::from` before `LocalDate::from`. Then branch: a date may represent **the whole day** in the customer's region, whereas date-time is a wall-clock moment needing further interpretation if it lacks a zone.
 
-Không tự lấy đầu ngày UTC để biến cả ngày địa phương thành một instant khi nghiệp vụ chưa xác định.
+Do not automatically take start-of-day UTC to convert a local date into an instant unless business rules specify it.
 
-### 13.3. API timestamp giữa microservices
+### 13.3. Timestamp API between microservices
 
-Nếu giao ước bắt buộc offset:
+If the contract mandates an offset:
 
 ~~~java
 OffsetDateTime timestamp = OffsetDateTime.parse(
         input, DateTimeFormatter.ISO_OFFSET_DATE_TIME);
 ~~~
 
-Nếu cần một instant tuyệt đối, dùng `Instant.parse` với ISO instant hoặc chuyển offset timestamp đã kiểm tra bằng `toInstant()`. Tránh parse qua LocalDateTime rồi bỏ offset.
+If an absolute instant is needed, use `Instant.parse` with `ISO_INSTANT` or convert the validated offset timestamp via `toInstant()`. Avoid parsing as `LocalDateTime` and discarding the offset.
 
-### 13.4. Lịch sự kiện có vùng giờ
+### 13.4. Event schedule with time zones
 
-Input có thể gồm `LocalDateTime` và zone ID như `America/New_York`. Nên lưu ZoneId rõ ràng để quy tắc DST được áp dụng khi tính thời điểm. Nếu input chỉ có offset `-05:00`, nó không đại diện đầy đủ mọi quy tắc New York trong các mùa khác nhau.
+Input may consist of `LocalDateTime` and a zone ID like `America/New_York`. Store the explicit `ZoneId` so DST rules apply when computing instants. If input only contains `-05:00`, it does not fully represent New York rules across seasons.
 
-Nếu thời gian rơi vào DST gap/overlap, cần xác định chính sách chọn hoặc từ chối. Parse thành ZonedDateTime không làm vấn đề này tự động biến mất theo nghiệp vụ.
+If the time falls in a DST gap/overlap, define a selection or rejection policy. Parsing into `ZonedDateTime` does not make that business issue disappear automatically.
 
-## 14. Kiểm thử và tình huống biên
+## 14. Testing and edge cases
 
-| Ca thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Ngày nhuận 29/02/2024 với STRICT | Chấp nhận |
-| Ngày 30/02/2024 với STRICT | DateTimeParseException |
-| Ngày 30/02/2024 với SMART | Có thể điều chỉnh về ngày cuối tháng |
-| Input chỉ có year-month | YearMonth hợp lệ, LocalDate thiếu trường |
-| Input chỉ có ngày | parseBest chọn LocalDate |
-| Input có ngày và giờ | parseBest chọn LocalDateTime khi xếp ưu tiên trước |
-| Đổi thứ tự query | Có thể tạo một kiểu khác dù text giống nhau |
-| parseBest chỉ một query | IllegalArgumentException |
-| Input chỉ offset không region | zoneId() có thể null, zone() fallback offset |
-| Query trường không có | Query tùy chọn null hoặc get(field) ném lỗi |
-| Input có phần văn bản dư | parse(text) báo lỗi |
-| Input có zone override từ formatter | Không suy ra zone có mặt trong text |
-| SMART 24:00 không có ngày | 00:00 và excess P1D |
-| Input tên tháng với locale | Chọn locale tường minh |
-| ParseUnresolved tháng 0/ngày 65 | Không coi là dữ liệu hợp lệ đã resolve |
-| LocalDateTime ở vùng có DST | Cần zone, chính sách gap/overlap |
-| Dữ liệu nhập quá dài hoặc format mơ hồ | Validate độ dài, format và kiểu đích |
+| Leap day 2024-02-29 with `STRICT` | Accepted |
+| Date 2024-02-30 with `STRICT` | `DateTimeParseException` |
+| Date 2024-02-30 with `SMART` | Adjusted to month-end |
+| Input with year-month only | `YearMonth` valid, `LocalDate` missing field |
+| Input with date only | `parseBest` picks `LocalDate` |
+| Input with date and time | `parseBest` picks `LocalDateTime` when prioritized first |
+| Swapping query order | Can produce a different type for identical text |
+| `parseBest` with only one query | `IllegalArgumentException` |
+| Offset-only input without region | `zoneId()` is `null`, `zone()` falls back to offset |
+| Querying an absent field | Optional query returns `null` or `get(field)` throws |
+| Input with trailing text | `parse(text)` fails |
+| Input with zone override on formatter | Do not infer zone was present in text |
+| `SMART` `24:00` without date | `00:00` and excess `P1D` |
+| Input with localized month name | Set `Locale` explicitly |
+| `parseUnresolved` month 0 / day 65 | Do not treat as resolved valid data |
+| `LocalDateTime` in a DST zone | Needs zone and gap/overlap policy |
+| Excessively long or ambiguous input | Validate length, format, and target type |
 
-### 14.1. Test giá trị, không phụ thuộc class nội bộ
+### 14.1. Test values, do not depend on internal classes
 
 ~~~java
 LocalDateTime expected =
@@ -780,86 +780,86 @@ if (!expected.equals(actual)) {
 }
 ~~~
 
-Khi dùng `formatter.parse(text)`, implementation có thể trả một lớp nội bộ không có tên API ổn định; không test `getClass().getName()` của parsed raw. Với `parseBest`, nên kiểm `instanceof` những class công khai đã truyền vào query và so sánh nội dung.
+When using `formatter.parse(text)`, the implementation can return an internal class with no stable public API name; never assert `getClass().getName()` on raw parsed results. With `parseBest`, check `instanceof` against the public classes passed in the queries and compare values.
 
-### 14.2. Test không phụ thuộc môi trường
+### 14.2. Environment-independent tests
 
-- Đặt ngày giờ đầu vào cố định, không dùng `now()` khi kiểm exact output.
-- Với tên tháng, đặt `Locale` rõ ràng.
-- Nếu cần kiểm zone, chọn `ZoneId` tường minh thay vì `systemDefault()`.
-- Với dữ liệu nghiêm ngặt, set `ResolverStyle.STRICT`.
-- Khi parse lỗi, kiểm loại exception và trạng thái được ghi nhận; không khóa test vào thông điệp tiếng Anh nguyên văn của JDK.
+- Fix input dates/times; never use `now()` when asserting exact output.
+- For month names, specify `Locale` explicitly.
+- When testing zones, choose an explicit `ZoneId` instead of `systemDefault()`.
+- For strict data, set `ResolverStyle.STRICT`.
+- When parsing fails, assert the exception type and recorded status; do not lock tests to verbatim English JDK messages.
 
-## 15. Các lỗi phổ biến cần tránh
+## 15. Common mistakes to avoid
 
-**1. Nhầm parse(text) trả LocalDate.** Nó trả TemporalAccessor; dùng parse(text, LocalDate::from) khi cần ngày.
+**1. Assuming `parse(text)` returns `LocalDate`.** It returns `TemporalAccessor`; use `parse(text, LocalDate::from)` when needing a date.
 
-**2. Cast TemporalAccessor thành kiểu mong muốn.** Raw parsed không nhất thiết là kiểu đó, nên dùng query đúng.
+**2. Casting `TemporalAccessor` to the desired type.** Raw parsed objects are not guaranteed to be that type; use the proper query.
 
-**3. Coi parse thành công là đủ dữ liệu.** `2024-02` hợp lệ cho YearMonth nhưng thiếu ngày cho LocalDate.
+**3. Assuming successful parsing means sufficient data.** `2024-02` is valid for `YearMonth` yet lacks day for `LocalDate`.
 
-**4. Đặt query nhỏ trước query lớn trong parseBest.** LocalDate có thể được chọn trước dù văn bản có cả giờ.
+**4. Putting the smaller query before the larger query in `parseBest`.** `LocalDate` can match first even when the text includes time.
 
-**5. Xem parseBest là cơ chế tự chọn kiểu tốt nhất.** Nó chỉ thử tuần tự theo ưu tiên đã khai báo.
+**5. Treating `parseBest` as an intelligent best-type picker.** It merely tries sequentially in the declared order.
 
-**6. Coi ZonedDateTime luôn chứng minh có region trong text.** ZonedDateTime có thể tạo bằng ZoneOffset.
+**6. Assuming `ZonedDateTime` always proves a region was in the text.** `ZonedDateTime` can be built from a `ZoneOffset`.
 
-**7. Nhầm zoneId() và zone().** Query zone có fallback offset, zoneId không làm điều đó.
+**7. Confusing `zoneId()` and `zone()`.** Query `zone` falls back to offset; `zoneId` does not.
 
-**8. Coi null query là parse thất bại.** Null có thể chỉ biểu thị field tùy chọn vắng mặt.
+**8. Treating a `null` query result as a parse failure.** `null` can simply indicate an absent optional field.
 
-**9. Đọc get(field) không kiểm isSupported.** Field thiếu có thể ném lỗi.
+**9. Calling `get(field)` without checking `isSupported`.** A missing field throws an exception.
 
-**10. Dùng SMART cho dữ liệu cần strict.** Ngày không tồn tại có thể bị điều chỉnh.
+**10. Using `SMART` for data requiring `STRICT`.** Nonexistent dates can be adjusted.
 
-**11. Nhầm uuuu và yyyy.** Year-of-era không phải proleptic year, nhất là khi STRICT.
+**11. Confusing `uuuu` and `yyyy`.** Year-of-era is not proleptic year, especially under `STRICT`.
 
-**12. Cho rằng optional section tự tạo default.** Vắng giờ không tự cho LocalDateTime 00:00.
+**12. Assuming optional sections generate defaults.** Missing time does not automatically give `LocalDateTime` `00:00`.
 
-**13. Coi LocalDateTime thiếu zone là instant.** Cần ZoneId hoặc offset theo chính sách rõ.
+**13. Treating a zoneless `LocalDateTime` as an instant.** Needs `ZoneId` or offset per explicit policy.
 
-**14. Dùng parseUnresolved như validation.** Nó chưa xử lý tính đúng của ngày.
+**14. Using `parseUnresolved` as validation.** It has not verified date validity.
 
-**15. Dùng ParsePosition mà bỏ qua phần dư.** Partial parse khác full parse.
+**15. Using `ParsePosition` while ignoring trailing text.** Partial parsing differs from full parsing.
 
-**16. Bỏ qua parsedExcessDays khi chấp nhận 24:00.** 00:00 có thể thuộc ngày tiếp theo.
+**16. Ignoring `parsedExcessDays` when accepting `24:00`.** `00:00` may belong to the following day.
 
-**17. Cho rằng mọi formatter dùng một ResolverStyle mặc định.** ofPattern SMART, ISO_LOCAL_DATE STRICT.
+**17. Assuming all formatters use the same default `ResolverStyle`.** `ofPattern` uses `SMART`; `ISO_LOCAL_DATE` uses `STRICT`.
 
-**18. Không cố định locale.** Input có tên tháng có thể được parse khác giữa môi trường.
+**18. Not pinning `Locale`.** Inputs with month names can parse differently across environments.
 
-**19. Nhầm zone override với zone do user gửi.** withZone có thể thêm zone vào parse result.
+**19. Confusing formatter zone override with user-supplied zone.** `withZone` can attach a zone to the parse result.
 
-**20. Không kiểm chính sách DST/miền nghiệp vụ sau parse.** Ngày giờ hợp lệ về trường vẫn có thể không phù hợp lịch hẹn.
+**20. Omitting DST/business-range validation after parsing.** Field-valid date-times may still violate appointment rules.
 
-## 16. Bài tập tự luyện
+## 16. Self-practice exercises
 
-1. Với formatter `uuuu-MM-dd`, `parse("2024-02-29", LocalDate::from)` trả gì?
-2. Tại sao `YearMonth::from` nhận `2024-02`, còn `LocalDate::from` không?
-3. `parse(text)` trả kiểu khai báo gì?
-4. So sánh `TemporalQueries.localDate()` và `LocalDate::from` khi thiếu ngày.
-5. Vì sao thứ tự query trong `parseBest` quan trọng?
-6. `parseBest` có được cung cấp duy nhất một query không?
-7. Pattern `uuuu-MM-dd['T'HH:mm]` cho phép những dạng text nào?
-8. Chỉ có chuỗi `2024-02-29T10:15+07:00` thì có biết vùng IANA không?
-9. Tại sao `ZonedDateTime::from` vẫn có thể thành công khi đầu vào chỉ có offset?
-10. `zoneId()` và `zone()` khác nhau thế nào?
-11. Dùng ResolverStyle nào để từ chối `2024-02-30`?
-12. Vì sao `uuuu` thường phù hợp hơn `yyyy` khi parse STRICT năm ISO?
-13. Query nào lấy ngày, query nào lấy giờ, query nào lấy offset?
-14. Với SMART, `24:00` không có ngày được giải quyết thế nào?
-15. Vì sao `parseUnresolved` không dùng làm validation cuối cùng?
-16. Khi parse chuỗi có trailing text bằng `parse(text)`, điều gì xảy ra?
-17. Vì sao `withZone(UTC)` làm ta không thể tự khẳng định user nhập UTC dựa trên zone query?
-18. Nêu một ví dụ nghiệp vụ nên dùng parseBest thay vì parse cố định.
+1. With formatter `uuuu-MM-dd`, what does `parse("2024-02-29", LocalDate::from)` return?
+2. Why does `YearMonth::from` accept `2024-02` while `LocalDate::from` does not?
+3. What is the declared return type of `parse(text)`?
+4. Compare `TemporalQueries.localDate()` and `LocalDate::from` when the day is missing.
+5. Why does query order in `parseBest` matter?
+6. Can `parseBest` be called with a single query?
+7. Which text forms does pattern `uuuu-MM-dd['T'HH:mm]` allow?
+8. Given only `2024-02-29T10:15+07:00`, do we know the IANA region?
+9. Why can `ZonedDateTime::from` succeed when the input has only an offset?
+10. How do `zoneId()` and `zone()` differ?
+11. Which `ResolverStyle` rejects `2024-02-30`?
+12. Why is `uuuu` usually better than `yyyy` when strictly parsing ISO years?
+13. Which queries retrieve date, time, and offset?
+14. Under `SMART`, how is dateless `24:00` resolved?
+15. Why shouldn't `parseUnresolved` be used as final validation?
+16. What happens when parsing a string with trailing text via `parse(text)`?
+17. Why does `withZone(UTC)` prevent us from assuming the user entered UTC based on a zone query?
+18. Give a business example where `parseBest` should be used instead of fixed-type parsing.
 
-**Gợi ý đáp án:** (1) LocalDate 2024-02-29. (2) Thiếu DAY_OF_MONTH. (3) TemporalAccessor. (4) Truy vấn tùy chọn trả null, phương thức from có thể ném DateTimeException. (5) Chọn query thành công đầu tiên, có thể mất trường. (6) Không, ít nhất hai query. (7) Ngày thuần và ngày kèm T HH:mm. (8) Không, chỉ có offset. (9) ZoneOffset cũng có thể dùng làm ZoneId. (10) zone có fallback offset, zoneId nghiêm ngặt. (11) STRICT. (12) uuuu là proleptic year. (13) localDate, localTime, offset. (14) LocalTime 00:00 và excess P1D. (15) Field chưa được resolve. (16) DateTimeParseException. (17) Zone có thể đến từ formatter. (18) Một trường cho phép ngày hoặc ngày kèm giờ.
+**Answer hints:** (1) `LocalDate` `2024-02-29`. (2) Missing `DAY_OF_MONTH`. (3) `TemporalAccessor`. (4) Optional query returns `null`; `from` method throws `DateTimeException`. (5) Picks the first succeeding query; fields can be lost. (6) No, at least two queries. (7) Date-only and date with `T HH:mm`. (8) No, only offset is present. (9) `ZoneOffset` can also serve as `ZoneId`. (10) `zone` falls back to offset; `zoneId` is strict. (11) `STRICT`. (12) `uuuu` is proleptic year. (13) `localDate`, `localTime`, `offset`. (14) `LocalTime` `00:00` and excess `P1D`. (15) Fields are not yet resolved. (16) `DateTimeParseException`. (17) The zone may come from the formatter. (18) A field allowing either a date or a date with time.
 
-## Tóm tắt
+## Summary
 
-`parse(text)` trả `TemporalAccessor`; `parse(text, query)` trả đối tượng typed; `parseBest` thử **ít nhất hai query theo thứ tự ưu tiên** và rất hữu ích khi pattern có phần tùy chọn. `TemporalQueries` cho phép hỏi ngày/giờ/offset/zone và có thể trả null khi thiếu. `ResolverStyle` điều khiển cách giải quyết dữ liệu, vì vậy cần chọn STRICT khi đầu vào không được tự sửa. **Không nhầm offset với ZoneId vùng, không nhầm parse thành công với validation nghiệp vụ, và không dùng parser cũ khi bộ `java.time` hiện hành đã đáp ứng yêu cầu.**
+`parse(text)` returns `TemporalAccessor`; `parse(text, query)` returns a typed object; `parseBest` tries **at least two queries in priority order** and is useful when a pattern has optional sections. `TemporalQueries` lets you ask for date/time/offset/zone and can return `null` when absent. `ResolverStyle` governs how data is resolved, so choose `STRICT` when inputs must not be auto-corrected. **Do not confuse offsets with regional `ZoneId`s, do not confuse successful parsing with business validation, and do not use legacy parsers when current `java.time` meets every requirement.**
 
-### Tài liệu chính thức còn áp dụng
+### Current official documentation
 
 - [Oracle Java SE 26 — DateTimeFormatter: parse, parseBest, parsedExcessDays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
 - [Oracle Java SE 26 — DateTimeFormatterBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatterBuilder.html)

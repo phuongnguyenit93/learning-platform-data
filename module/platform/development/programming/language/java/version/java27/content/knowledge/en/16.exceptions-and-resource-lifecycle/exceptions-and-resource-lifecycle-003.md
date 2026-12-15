@@ -1,64 +1,64 @@
-# Try-with-resources và hợp đồng AutoCloseable
+# Try-with-resources and the AutoCloseable Contract
 
-Trong Java 27, một đối tượng có thể quản lý tài nguyên cần được giải phóng khi không còn sử dụng: luồng đọc/ghi tệp, socket, kết nối cơ sở dữ liệu, bộ đọc thư mục, hoặc một tài nguyên ứng dụng có vòng đời hữu hạn. **Garbage collector không thay thế hợp đồng đóng tài nguyên đúng thời điểm**. Bộ nhớ đối tượng có thể được thu hồi sau này, nhưng tệp đang mở, kết nối hoặc các tài nguyên bên ngoài thường phải được giải phóng có chủ đích.
+In Java 27, an object may manage resources that must be released when no longer used: file read/write streams, sockets, database connections, directory readers, or an application resource with a bounded lifecycle. **The garbage collector does not replace a timely resource-closing contract**. Object memory may be reclaimed later, but open files, connections, or external resources usually must be released deliberately.
 
-**Try-with-resources** là cú pháp của Java giúp tự động gọi **close()** trên các tài nguyên được khai báo trong phần đầu câu lệnh **try**, kể cả khi phần thân kết thúc bằng ngoại lệ. Cơ chế này dựa vào interface **java.lang.AutoCloseable** và quy tắc xử lý ngoại lệ phụ (*suppressed exception*) để không làm mất ngoại lệ chính trong quá trình dọn dẹp.
+**Try-with-resources** is Java's syntax for automatically calling **close()** on resources declared in the header of a **try** statement, even when the body exits with an exception. This mechanism builds on the **java.lang.AutoCloseable** interface and secondary exception (*suppressed exception*) rules so the primary exception is not lost during cleanup.
 
-Bài học giải thích cách sử dụng, thứ tự đóng, xử lý lỗi khi nhiều tài nguyên thất bại, thiết kế lớp AutoCloseable và những lưu ý thực tế trong Java 27. Các ví dụ chỉ sử dụng cú pháp và API vẫn còn áp dụng, không dựa vào finalizer hoặc các cơ chế dọn dẹp lỗi thời.
+This lesson explains usage, closing order, error handling when multiple resources fail, designing `AutoCloseable` classes, and practical considerations in Java 27. Examples use only currently valid syntax and APIs, without relying on finalizers or deprecated cleanup mechanisms.
 
-## 1. Vòng đời tài nguyên và quyền sở hữu
+## 1. Resource Lifecycle and Ownership
 
-Một tài nguyên thường trải qua ba giai đoạn:
+A resource typically passes through three phases:
 
-1. **Mở hoặc nhận quyền sở hữu:** tạo kết nối, mở tệp, hoặc nhận một đối tượng có nghĩa vụ đóng.
-2. **Sử dụng:** đọc, ghi hoặc thực hiện công việc với tài nguyên đang hoạt động.
-3. **Đóng:** kết thúc vòng đời sử dụng và giải phóng các tài nguyên mà đối tượng quản lý.
+1. **Open or acquire ownership:** create a connection, open a file, or receive an object with an obligation to close it.
+2. **Use:** read, write, or perform work with the active resource.
+3. **Close:** end the usage lifecycle and release the resources managed by the object.
 
-Ví dụ khái niệm:
+Conceptual illustration:
 
 ~~~text
-Mở tài nguyên
+Open resource
       |
       v
-Sử dụng tài nguyên
+Use resource
       |
-      +---- Thành công ------+
-      |                     |
-      +---- Ném ngoại lệ ----+
-                            |
-                            v
-                       Đóng tài nguyên
+      +---- Success ---------+
+      |                      |
+      +---- Exception thrown +
+                             |
+                             v
+                       Close resource
 ~~~
 
-Cần phân biệt **tham chiếu tới đối tượng** với **quyền sử dụng tài nguyên**. Sau khi gọi **close()**, biến tham chiếu có thể vẫn tồn tại, nhưng đối tượng có thể không còn cho phép thực hiện thao tác như khi đang mở.
+Distinguish between **an object reference** and **permission to use the resource**. After calling **close()**, the reference variable may still exist, but the object may no longer allow operations as when it was open.
 
-Không phải mọi đối tượng đều cần đóng. **String**, **List** thông thường hoặc đối tượng dữ liệu thuần không nhất thiết sở hữu tài nguyên bên ngoài. Đừng thêm **AutoCloseable** cho một lớp chỉ vì muốn cho phép gọi một method tên **close()**.
+Not every object needs closing. A **String**, an ordinary **List**, or a pure data object does not necessarily hold external resources. Do not add **AutoCloseable** to a class solely because you want to expose a method named **close()**.
 
-### Quyền sở hữu quyết định bên nào đóng
+### Ownership Determines Who Closes
 
-Trong thiết kế API, cần xác định rõ bên nào sở hữu tài nguyên:
+In API design, clearly identify which party owns the resource:
 
-- **Tạo và sở hữu:** phương thức hoặc khối lệnh mở tài nguyên, sử dụng rồi đóng.
-- **Nhận tài nguyên mượn:** phương thức chỉ sử dụng tài nguyên do caller sở hữu; không tự ý đóng nếu hợp đồng không chuyển quyền sở hữu.
-- **Chuyển quyền sở hữu:** một thành phần nhận tài nguyên và cam kết đóng vào thời điểm được định nghĩa.
+- **Create and own:** a method or block opens the resource, uses it, and closes it.
+- **Receive a borrowed resource:** a method merely uses a resource owned by the caller; it must not close it unilaterally unless the contract transfers ownership.
+- **Transfer ownership:** a component receives a resource and commits to closing it at a defined point.
 
-Ví dụ, một method nhận **InputStream** do người gọi cung cấp không nên tự động đóng luồng ấy nếu tài liệu API không nói rằng quyền sở hữu được chuyển giao. Đóng **System.in** ở một tiện ích đọc dữ liệu ngắn có thể khiến phần chương trình còn lại không đọc được đầu vào nữa.
+For instance, a method receiving a caller-supplied **InputStream** should not automatically close that stream unless the API documentation states that ownership is transferred. Closing **System.in** inside a small reading utility can prevent the rest of the program from reading input.
 
-Try-with-resources phù hợp nhất ở nơi **quyền sở hữu và phạm vi sống của tài nguyên đã rõ ràng**.
+Try-with-resources fits best where **resource ownership and lifetime scope are clear**.
 
-## 2. Cú pháp try-with-resources cơ bản
+## 2. Basic try-with-resources Syntax
 
-Cú pháp phổ biến:
+Common syntax:
 
 ~~~java
 try (ResourceType resource = openResource()) {
-    // Sử dụng resource.
+    // Use resource.
 }
 ~~~
 
-Điều kiện chính là kiểu tài nguyên phải triển khai **AutoCloseable** (trực tiếp hoặc thông qua một interface con như **Closeable**). Khi phạm vi **try** kết thúc, Java gọi **close()** trên tài nguyên đã được khởi tạo thành công.
+The main requirement is that the resource type must implement **AutoCloseable** (directly or via a sub-interface such as **Closeable**). When the **try** scope ends, Java calls **close()** on each resource that was successfully initialized.
 
-Ví dụ dùng API NIO để đọc tệp với bộ mã hóa xác định:
+Example using the NIO API to read a file with a specified encoding:
 
 ~~~java
 import java.io.BufferedReader;
@@ -82,19 +82,19 @@ public class ReadFirstLine {
 }
 ~~~
 
-Diễn biến:
+Sequence of events:
 
-1. **Files.newBufferedReader(...)** mở một bộ đọc tệp; nếu mở thất bại, ngoại lệ được chuyển tới phần xử lý thích hợp.
-2. Nếu mở thành công, **reader** là tài nguyên thuộc phạm vi try-with-resources.
-3. **reader.readLine()** đọc dữ liệu và có thể ném **IOException**.
-4. Khi ra khỏi phần thân **try**, Java cố gọi **reader.close()** cho dù đọc thành công hay ném ngoại lệ.
-5. Phần **catch** xử lý **IOException** có thể xuất hiện khi mở, đọc hoặc đóng tài nguyên.
+1. **Files.newBufferedReader(...)** opens a file reader; if opening fails, the exception is transferred to the appropriate handler.
+2. If opening succeeds, **reader** becomes a resource belonging to the try-with-resources scope.
+3. **reader.readLine()** reads data and may throw **IOException**.
+4. Upon exiting the **try** body, Java attempts to call **reader.close()** whether reading succeeded or threw an exception.
+5. The **catch** block handles **IOException** that may arise while opening, reading, or closing the resource.
 
-Ví dụ giả định tệp **notes.txt** có thể tồn tại tại thư mục làm việc. Khi tệp không có hoặc không đọc được, chương trình in thông tin lỗi thay vì mặc nhiên thành công.
+The example assumes **notes.txt** may exist in the working directory. When the file is missing or unreadable, the program prints error details instead of silently succeeding.
 
-### Không bắt buộc có catch hoặc finally
+### catch or finally Is Not Required
 
-Try-with-resources **không bắt buộc phải có** mệnh đề **catch** hay **finally** viết tường minh:
+Try-with-resources **does not require** an explicit **catch** or **finally** clause:
 
 ~~~java
 static String readLine(Path path) throws IOException {
@@ -104,11 +104,11 @@ static String readLine(Path path) throws IOException {
 }
 ~~~
 
-Ngay cả khi **return** xảy ra trong khối try, tài nguyên vẫn được đóng trước khi phương thức hoàn tất việc trả kết quả. Nếu **close()** ném ngoại lệ, hành vi kết thúc sẽ tuân theo quy tắc ngoại lệ tương ứng.
+Even when **return** executes inside the try block, the resource is closed before the method finishes returning its result. If **close()** throws an exception, completion behavior follows the corresponding exception rules.
 
-## 3. Hợp đồng java.lang.AutoCloseable
+## 3. The java.lang.AutoCloseable Contract
 
-Interface **AutoCloseable** định nghĩa một phương thức:
+The **AutoCloseable** interface defines one method:
 
 ~~~java
 public interface AutoCloseable {
@@ -116,7 +116,7 @@ public interface AutoCloseable {
 }
 ~~~
 
-Một lớp triển khai **AutoCloseable** tuyên bố rằng nó có thể được đóng và có thể dùng làm resource trong try-with-resources.
+A class implementing **AutoCloseable** declares that it can be closed and used as a resource in try-with-resources.
 
 ~~~java
 class Session implements AutoCloseable {
@@ -137,7 +137,7 @@ class Session implements AutoCloseable {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 try (Session session = new Session()) {
@@ -145,30 +145,30 @@ try (Session session = new Session()) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Executing
 Session closed
 ~~~
 
-**Session.close()** không khai báo checked exception nên caller không phải xử lý thêm ngoại lệ checked chỉ vì close. Điều này được phép: lớp triển khai có thể **thu hẹp danh sách ngoại lệ** so với **AutoCloseable.close() throws Exception**.
+**Session.close()** declares no checked exception, so callers do not have to handle an extra checked exception just for closing. This is permitted: an implementing class may **narrow the exception list** compared to **AutoCloseable.close() throws Exception**.
 
-### AutoCloseable không tự đóng tài nguyên
+### AutoCloseable Does Not Close Resources by Itself
 
-Chỉ triển khai **AutoCloseable** không khiến tài nguyên tự động đóng trong mọi tình huống. Lời gọi **close()** diễn ra khi:
+Merely implementing **AutoCloseable** does not cause a resource to close automatically in all situations. **close()** is called when:
 
-- Mã gọi **close()** tường minh; hoặc
-- Tài nguyên được đưa vào try-with-resources và rời phạm vi sử dụng theo cơ chế ngôn ngữ; hoặc
-- Một thành phần khác thực hiện đóng theo hợp đồng riêng của nó.
+- Code calls **close()** explicitly; or
+- The resource is placed in try-with-resources and exits its usage scope under language rules; or
+- Another component performs closing under its own contract.
 
-Nếu tạo một AutoCloseable bên ngoài try-with-resources nhưng không đóng, interface không thể bảo đảm tài nguyên được giải phóng.
+If you create an `AutoCloseable` outside try-with-resources without closing it, the interface cannot guarantee the resource is released.
 
-### Exception trong hợp đồng close()
+### Exceptions in the close() Contract
 
-Phương thức **AutoCloseable.close()** cho phép khai báo **throws Exception**. Điều đó có nghĩa một try-with-resources sử dụng một biến có kiểu AutoCloseable tổng quát có thể buộc caller bắt hoặc khai báo **Exception**, ngay cả khi implementation cụ thể không ném checked exception.
+The **AutoCloseable.close()** method allows declaring **throws Exception**. That means a try-with-resources statement using a variable of the general `AutoCloseable` type can force the caller to catch or declare **Exception**, even if the concrete implementation throws no checked exceptions.
 
-Ví dụ:
+Example:
 
 ~~~java
 static void run(AutoCloseable resource) throws Exception {
@@ -178,23 +178,23 @@ static void run(AutoCloseable resource) throws Exception {
 }
 ~~~
 
-Kiểu tĩnh của **resource** là **AutoCloseable**, nên compiler nhìn thấy khả năng **close()** ném **Exception**. Hãy chọn kiểu resource và hợp đồng close cụ thể nhất phù hợp, thay vì luôn công khai loại **Exception** rộng trong API.
+The static type of **resource** is **AutoCloseable**, so the compiler sees that **close()** might throw **Exception**. Choose the most specific suitable resource type and close contract rather than always exposing broad **Exception** in an API.
 
-## 4. AutoCloseable khác java.io.Closeable thế nào?
+## 4. How AutoCloseable Differs from java.io.Closeable
 
-**java.io.Closeable** mở rộng **AutoCloseable** và thường được dùng bởi các đối tượng I/O.
+**java.io.Closeable** extends **AutoCloseable** and is typically used by I/O objects.
 
-| Đặc điểm | AutoCloseable | Closeable |
+| Characteristic | AutoCloseable | Closeable |
 |---|---|---|
 | Package | **java.lang** | **java.io** |
-| Kế thừa | Interface gốc cho tài nguyên có thể đóng | **extends AutoCloseable** |
-| Chữ ký close | **void close() throws Exception** | **void close() throws IOException** |
-| Phạm vi dùng phổ biến | Nhiều loại tài nguyên: session, lock guard, transaction scope... | Tài nguyên I/O: stream, reader, writer... |
-| Gọi close nhiều lần | Không mặc định bảo đảm idempotent | Hợp đồng **Closeable** quy định gọi lại khi đã đóng không có tác dụng |
+| Inheritance | Root interface for closeable resources | **extends AutoCloseable** |
+| close signature | **void close() throws Exception** | **void close() throws IOException** |
+| Common usage scope | Many kinds of resources: sessions, lock guards, transaction scopes... | I/O resources: streams, readers, writers... |
+| Calling close multiple times | Not guaranteed idempotent by default | **Closeable** contract specifies calling it again when already closed has no effect |
 
-Với tài nguyên I/O, triển khai **Closeable** có thể phù hợp khi muốn hợp đồng checked exception hẹp là **IOException**. Với tài nguyên không phải I/O, **AutoCloseable** thường đủ.
+For I/O resources, implementing **Closeable** can be suitable when you want the narrower **IOException** checked-exception contract. For non-I/O resources, **AutoCloseable** is usually sufficient.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.Closeable;
@@ -221,43 +221,43 @@ final class InputHandle implements Closeable {
 }
 ~~~
 
-Đây là một triển khai Closeable tự tạo để minh họa. Với việc đọc tệp thật, nên ưu tiên các lớp có sẵn và đúng mục đích như **BufferedReader** hoặc **InputStream**.
+This is a custom `Closeable` implementation for illustration. For actual file reading, prefer built-in purpose-made classes such as **BufferedReader** or **InputStream**.
 
-### Có bắt buộc close() phải idempotent?
+### Must close() Be Idempotent?
 
-**AutoCloseable.close()** không yêu cầu mọi triển khai phải idempotent. Một số tài nguyên có thể phản ứng khác nhau khi đóng lần thứ hai. Tuy vậy, với API sở hữu tài nguyên, việc thiết kế close an toàn khi được gọi lặp lại thường giúp giảm lỗi.
+**AutoCloseable.close()** does not require every implementation to be idempotent. Some resources may react differently when closed a second time. Still, for resource-owning APIs, making `close` safe when called repeatedly generally reduces bugs.
 
-Không nên đánh đồng idempotency với thread safety: một đối tượng cho phép gọi **close()** nhiều lần vẫn có thể **không an toàn khi nhiều thread sử dụng đồng thời**.
+Do not equate idempotency with thread safety: an object that permits repeated **close()** calls may still be **unsafe when used concurrently by multiple threads**.
 
-## 5. Tại sao try-with-resources tốt hơn đóng thủ công?
+## 5. Why Is try-with-resources Better Than Manual Closing?
 
-Nếu đóng tài nguyên thủ công mà không kiểm soát mọi đường thoát, rất dễ bỏ sót khi có ngoại lệ:
+If you close resources manually without covering every exit path, it is very easy to miss closing when an exception occurs:
 
 ~~~java
-// Ví dụ chỉ minh họa lỗi thiết kế: không nên áp dụng.
+// Example illustrating a design flaw only: do not use.
 BufferedReader reader = Files.newBufferedReader(path);
 
-String line = reader.readLine(); // Nếu dòng này ném lỗi...
-reader.close();                  // ...lời gọi close có thể bị bỏ qua.
+String line = reader.readLine(); // If this line throws...
+reader.close();                  // ...the close call may be skipped.
 ~~~
 
-Có thể dùng **finally** để thực hiện dọn dẹp, nhưng tự triển khai quy tắc này thường dài hơn và dễ viết sai khi **close()** cũng có thể ném ngoại lệ.
+You can use **finally** for cleanup, but implementing those rules manually is more verbose and error-prone when **close()** itself can throw an exception.
 
 ~~~java
-// Cách ưu tiên:
+// Preferred approach:
 try (BufferedReader reader = Files.newBufferedReader(path)) {
     String line = reader.readLine();
     System.out.println(line);
 }
 ~~~
 
-Java đảm nhận việc đóng và quy tắc lựa chọn ngoại lệ chính/phụ. Mã ứng dụng tập trung vào nhiệm vụ đang làm, đồng thời thể hiện rõ phạm vi sống của tài nguyên.
+Java handles the closing and the primary/secondary exception selection rules. Application code stays focused on its task while making the resource's lifetime scope explicit.
 
-Try-with-resources **không** bảo đảm rằng mọi lỗi dọn dẹp đều biến mất. Ngoại lệ từ **close()** vẫn có thể được ném ra hoặc được lưu làm **suppressed exception**; chương trình cần có chính sách quan sát và xử lý lỗi phù hợp.
+Try-with-resources does **not** guarantee that cleanup errors disappear. Exceptions from **close()** may still be thrown or recorded as **suppressed exceptions**; the program needs an appropriate policy for observing and handling errors.
 
-## 6. Nhiều tài nguyên: mở từ trái sang phải, đóng theo thứ tự ngược lại
+## 6. Multiple Resources: Opened Left-to-Right, Closed in Reverse Order
 
-Phần đầu try-with-resources có thể khai báo nhiều resource, phân tách bằng dấu chấm phẩy.
+A try-with-resources header can declare multiple resources separated by semicolons.
 
 ~~~java
 try (Resource first = openFirst();
@@ -267,27 +267,27 @@ try (Resource first = openFirst();
 }
 ~~~
 
-Thứ tự thực hiện về mặt khái niệm:
+Conceptual execution order:
 
 ~~~text
-Mở first
+Open first
    |
-Mở second
+Open second
    |
-Mở third
+Open third
    |
-Chạy phần thân try
+Run try body
    |
-Đóng third
+Close third
    |
-Đóng second
+Close second
    |
-Đóng first
+Close first
 ~~~
 
-Java đóng theo thứ tự ngược với thứ tự khởi tạo. Điều này hữu ích khi tài nguyên được mở sau phụ thuộc vào tài nguyên được mở trước.
+Java closes resources in reverse order of initialization. This is useful when a resource opened later depends on a resource opened earlier.
 
-Ví dụ có thể chạy để quan sát:
+Runnable example to observe:
 
 ~~~java
 class TrackedResource implements AutoCloseable {
@@ -314,7 +314,7 @@ class ResourceOrderDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 open A
@@ -324,15 +324,15 @@ close B
 close A
 ~~~
 
-### Một close thất bại không ngăn Java thử đóng các tài nguyên khác
+### One Failing close Does Not Stop Java from Trying to Close Other Resources
 
-Khi một tài nguyên ném ngoại lệ trong **close()**, try-with-resources vẫn cố đóng các tài nguyên đã mở trước đó. Ngoại lệ phụ được quản lý theo quy tắc suppression, thay vì lập tức bỏ qua các lần đóng còn lại.
+When one resource throws an exception in **close()**, try-with-resources still attempts to close the previously opened resources. Additional exceptions are managed under suppression rules instead of immediately skipping the remaining closes.
 
-Tuy nhiên, việc **gọi close()** không phải bảo đảm rằng tài nguyên bên ngoài chắc chắn đã được giải phóng nếu close thất bại. Điều đó tùy thuộc implementation và tính chất lỗi.
+However, **calling close()** is not a guarantee that the underlying external resource was definitely released if closing failed. That depends on the implementation and the nature of the failure.
 
-## 7. Nếu khởi tạo một tài nguyên ở giữa thất bại thì sao?
+## 7. What If Initializing a Resource in the Middle Fails?
 
-Giả sử resource **A** mở thành công, nhưng việc tạo resource **B** ném ngoại lệ.
+Suppose resource **A** opens successfully, but creating resource **B** throws an exception.
 
 ~~~java
 class OpenDemo {
@@ -355,7 +355,7 @@ class OpenDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 open A
@@ -363,22 +363,22 @@ close A
 Cannot open B
 ~~~
 
-Những điều quan trọng:
+Key points:
 
-- **A** đã khởi tạo thành công nên Java tự đóng nó khi bước khởi tạo **B** thất bại.
-- **B** chưa được tạo thành công nên không có tài nguyên **B** để đóng.
-- Phần thân **try** không được thực thi.
-- Nếu **A.close()** cũng ném ngoại lệ, ngoại lệ đóng sẽ bị ghi dưới dạng **suppressed exception** của ngoại lệ khởi tạo **B**, theo quy tắc áp dụng.
+- **A** was already initialized successfully, so Java automatically closes it when initializing **B** fails.
+- **B** was never successfully created, so there is no **B** resource to close.
+- The **try** body is not executed.
+- If **A.close()** also throws an exception, the closing exception is recorded as a **suppressed exception** of **B**'s initialization exception, according to the applicable rules.
 
-Đây là lợi ích lớn của try-with-resources khi khởi tạo nhiều tài nguyên theo từng bước: các tài nguyên **đã mở thành công trước đó** vẫn được xử lý dọn dẹp.
+This is a major benefit of try-with-resources when initializing multiple resources step by step: resources **already opened successfully** are still cleaned up.
 
-## 8. Ngoại lệ chính và suppressed exception
+## 8. Primary Exception and Suppressed Exceptions
 
-Một tình huống khó: phần thân try ném ngoại lệ, rồi **close()** cũng ném một ngoại lệ khác.
+A tricky situation: the `try` body throws an exception, and then **close()** also throws another exception.
 
-Java ưu tiên giữ ngoại lệ từ phần thân làm **ngoại lệ chính (primary exception)**. Ngoại lệ phát sinh khi đóng tài nguyên được gắn vào ngoại lệ chính dưới dạng **suppressed exception**, truy cập qua **Throwable.getSuppressed()**.
+Java prioritizes keeping the body's exception as the **primary exception**. Exceptions raised while closing resources are attached to the primary exception as **suppressed exceptions**, accessed via **Throwable.getSuppressed()**.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ~~~java
 class FailingResource implements AutoCloseable {
@@ -404,33 +404,33 @@ class SuppressedDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 primary: body failed
 suppressed: close failed
 ~~~
 
-Nếu **close()** ném ngoại lệ nhưng phần thân kết thúc bình thường, ngoại lệ từ **close()** có thể trở thành ngoại lệ được ném ra chính.
+If **close()** throws an exception while the body completes normally, the exception from **close()** becomes the primary thrown exception.
 
-### Không nhầm suppressed với cause
+### Do Not Confuse suppressed with cause
 
-- **getCause()** thể hiện một chuỗi nguyên nhân được thiết lập cho ngoại lệ, thường dùng khi một lớp API bọc ngoại lệ từ tầng dưới.
-- **getSuppressed()** chứa những ngoại lệ phụ bị dồn vào một ngoại lệ chính, điển hình khi đóng tài nguyên trong try-with-resources.
+- **getCause()** represents a causal chain set on an exception, commonly used when an API layer wraps an exception from a lower layer.
+- **getSuppressed()** holds secondary exceptions attached to a primary exception, typically when closing resources in try-with-resources.
 
-Hai cơ chế phục vụ mục tiêu khác nhau. Một ngoại lệ có thể vừa có **cause**, vừa có nhiều **suppressed exceptions**.
+The two mechanisms serve different goals. An exception can have both a **cause** and multiple **suppressed exceptions**.
 
-### Vì sao không chỉ ghi log ngoại lệ chính?
+### Why Not Log Only the Primary Exception?
 
-Nếu hệ thống chỉ hiển thị thông điệp của ngoại lệ chính, thông tin về lỗi đóng tài nguyên có thể bị bỏ qua. Trong xử lý lỗi, cần bảo đảm log hoặc cơ chế quan sát thể hiện stack trace và các suppressed exception có ý nghĩa.
+If a system displays only the primary exception's message, information about resource-closing failures can be missed. In error handling, ensure logs or observability tools preserve stack traces and meaningful suppressed exceptions.
 
-Ví dụ, gọi **exception.printStackTrace()** trong một chương trình minh họa thường cho thấy cả ngoại lệ chính và những ngoại lệ bị suppressed. Trong ứng dụng thật, dùng cơ chế logging phù hợp; không nhất thiết tự lặp qua từng suppressed exception nếu công cụ logging đã hỗ trợ.
+For example, calling **exception.printStackTrace()** in a demo program shows both the primary exception and any suppressed exceptions. In a real application, use a proper logging framework; you do not necessarily have to loop over suppressed exceptions manually if your logging tool already renders them.
 
-## 9. Thứ tự ngoại lệ khi nhiều close() cùng thất bại
+## 9. Exception Ordering When Multiple close() Calls Fail
 
-Khi phần thân **không** ném ngoại lệ nhưng nhiều lần đóng đều thất bại, ngoại lệ từ tài nguyên **được đóng đầu tiên** trở thành primary; những lỗi đóng sau đó bị suppressed.
+When the body **does not** throw an exception but multiple closes fail, the exception from the resource **closed first** becomes primary; subsequent close failures are suppressed.
 
-Vì các resource được đóng theo thứ tự ngược, đối với:
+Because resources close in reverse order, for:
 
 ~~~java
 try (Resource a = openA();
@@ -439,24 +439,24 @@ try (Resource a = openA();
 }
 ~~~
 
-nếu **doWork()** hoàn tất bình thường, **b.close()** thất bại rồi **a.close()** cũng thất bại, lỗi của **b.close()** là primary và lỗi **a.close()** là suppressed.
+if **doWork()** completes normally, **b.close()** fails, and then **a.close()** also fails, the error from **b.close()** is primary and the error from **a.close()** is suppressed.
 
-Ngược lại, nếu **doWork()** đã ném ngoại lệ, lỗi từ cả **b.close()** và **a.close()** trở thành suppressed của ngoại lệ phần thân.
+Conversely, if **doWork()** already threw an exception, the errors from both **b.close()** and **a.close()** become suppressed on the body's exception.
 
-| Tình huống | Primary exception | Suppressed exception |
+| Situation | Primary exception | Suppressed exception |
 |---|---|---|
-| Body bình thường, mọi close thành công | Không có | Không có |
-| Body ném lỗi, mọi close thành công | Lỗi body | Không có |
-| Body bình thường, một close ném lỗi | Lỗi close | Không có |
-| Body ném lỗi, close cũng ném lỗi | Lỗi body | Lỗi từ close |
-| Body bình thường, nhiều close ném lỗi | Lỗi đóng đầu tiên theo thứ tự ngược | Các lỗi đóng tiếp theo |
-| Khởi tạo resource sau ném lỗi, đóng resource trước cũng lỗi | Lỗi khởi tạo | Lỗi đóng resource đã khởi tạo |
+| Body normal, all closes succeed | None | None |
+| Body throws error, all closes succeed | Body error | None |
+| Body normal, one close throws error | Close error | None |
+| Body throws error, close also throws error | Body error | Error from close |
+| Body normal, multiple closes throw errors | First close error in reverse order | Subsequent close errors |
+| Later resource initialization throws, earlier resource close also fails | Initialization error | Close error of initialized resource |
 
-Bảng mô tả các trường hợp thông thường với exception. Nó không thay thế việc xử lý các tình huống lỗi nghiêm trọng của môi trường thực thi, chẳng hạn quá trình JVM bị kết thúc đột ngột.
+This table describes normal exception scenarios. It does not replace handling severe execution-environment failures such as abrupt JVM termination.
 
-## 10. catch và finally chạy vào lúc nào?
+## 10. When Do catch and finally Run?
 
-Try-with-resources cũng có thể có **catch** và **finally**:
+Try-with-resources can also include **catch** and **finally**:
 
 ~~~java
 try (TrackedResource resource = new TrackedResource("A")) {
@@ -468,7 +468,7 @@ try (TrackedResource resource = new TrackedResource("A")) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 open A
@@ -477,11 +477,11 @@ close A
 outer finally
 ~~~
 
-Tài nguyên được đóng trong cơ chế **finally ngầm định** của try-with-resources **trước khi** mệnh đề **catch** hoặc **finally** do lập trình viên viết cho câu lệnh đó thực hiện.
+Resources are closed in the **implicit finally** of try-with-resources **before** any programmer-written **catch** or **finally** clauses attached to that statement execute.
 
-Nếu phần thân hoặc quá trình đóng ném một ngoại lệ phù hợp, **catch** nhìn thấy ngoại lệ sau khi các lần đóng cần thiết đã được thử thực hiện.
+If the body or the closing process throws a matching exception, **catch** sees the exception after all required close attempts have been made.
 
-### return cũng không bỏ qua close()
+### return Does Not Skip close()
 
 ~~~java
 static int calculate() {
@@ -491,41 +491,41 @@ static int calculate() {
 }
 ~~~
 
-Khi gọi **calculate()**, Java đóng resource trước khi trả về **27**. Nếu close ném ngoại lệ, phương thức có thể kết thúc bằng ngoại lệ thay vì trả về giá trị dự kiến.
+When **calculate()** is called, Java closes the resource before returning **27**. If closing throws an exception, the method can complete with that exception instead of returning the expected value.
 
-Tương tự, **break** và **continue** đi ra khỏi phạm vi try-with-resources vẫn kích hoạt quá trình đóng khi luồng điều khiển rời phạm vi. Không nên kết luận rằng chỉ có đường thoát tự nhiên mới đóng tài nguyên.
+Likewise, **break** and **continue** exiting a try-with-resources scope still trigger closing as control leaves the scope. Never assume that only natural fall-through closes resources.
 
-## 11. Biến resource trong header và phạm vi sử dụng
+## 11. Header Resource Variables and Scope
 
-Dạng khai báo resource:
-
-~~~java
-try (var reader = Files.newBufferedReader(Path.of("notes.txt"))) {
-    System.out.println(reader.readLine());
-}
-
-// Không thể dùng tên biến reader ở đây.
-~~~
-
-Biến được khai báo trong resource specification chỉ nằm trong phạm vi phù hợp với câu lệnh try-with-resources, không phải một biến có thể sử dụng tự do sau khi khối kết thúc.
-
-### Resource có thể khai báo bằng var
-
-Java hỗ trợ **var** cho biến cục bộ khi compiler có đủ thông tin suy luận kiểu. Vì resource được khởi tạo ngay tại khai báo, **var** thường giúp tránh lặp tên lớp dài:
+Resource declaration form:
 
 ~~~java
 try (var reader = Files.newBufferedReader(Path.of("notes.txt"))) {
     System.out.println(reader.readLine());
 }
+
+// Cannot use the variable name reader here.
 ~~~
 
-Từ khóa **var** không chuyển Java thành ngôn ngữ kiểu động. Compiler vẫn xác định một kiểu tĩnh cụ thể cho biến resource, bao gồm hợp đồng **close()** tương ứng.
+A variable declared in the resource specification is scoped strictly to the try-with-resources statement, not available for free use after the block ends.
 
-Trong những đoạn mã cần làm nổi bật loại tài nguyên, viết rõ **BufferedReader** cũng hoàn toàn phù hợp.
+### Resources Can Be Declared with var
 
-## 12. Dùng lại resource đã khai báo trước try (Java 9 trở đi)
+Java supports **var** for local variables when the compiler has enough information to infer the type. Because a resource is initialized right at declaration, **var** often avoids repeating long class names:
 
-Trong Java hiện hành, try-with-resources có thể nhận một biến resource đã được khai báo trước, miễn là biến đó **final** hoặc **effectively final** và biểu thức sử dụng phù hợp quy tắc resource specification.
+~~~java
+try (var reader = Files.newBufferedReader(Path.of("notes.txt"))) {
+    System.out.println(reader.readLine());
+}
+~~~
+
+The **var** keyword does not turn Java into a dynamically typed language. The compiler still determines a concrete static type for the resource variable, including its corresponding **close()** contract.
+
+In code where highlighting the resource type improves clarity, writing **BufferedReader** explicitly is completely appropriate.
+
+## 12. Reusing a Resource Declared Before try (Java 9 and Later)
+
+In current Java, try-with-resources can accept an already-declared resource variable, provided that variable is **final** or **effectively final** and the expression satisfies resource-specification rules.
 
 ~~~java
 import java.io.BufferedReader;
@@ -542,11 +542,11 @@ static void printFirstLine(Path path) throws IOException {
 }
 ~~~
 
-Với cú pháp **try (reader)**, Java vẫn đóng đối tượng được giữ trong **reader** khi ra khỏi phạm vi. Sau đó biến **reader** vẫn nằm trong phạm vi từ vựng của phương thức, nhưng đối tượng đã được đóng, nên không nên dùng để đọc tiếp.
+With the **try (reader)** syntax, Java still closes the object held in **reader** when leaving scope. Afterward, the variable **reader** remains in the method's lexical scope, but the object is already closed and should not be used for further reading.
 
-### Effectively final là gì?
+### What Is Effectively Final?
 
-Biến **effectively final** là biến không được gán lại sau khi nhận giá trị, dù không có từ khóa **final**.
+An **effectively final** variable is one that is never reassigned after receiving its initial value, even without the **final** keyword.
 
 ~~~java
 BufferedReader reader = Files.newBufferedReader(path);
@@ -556,23 +556,23 @@ try (reader) {
 }
 
 // reader = Files.newBufferedReader(otherPath);
-// Nếu gán lại reader trong cùng phạm vi, biểu thức try (reader)
-// sẽ không còn đáp ứng điều kiện effectively final.
+// If reader is reassigned in the same scope, try (reader)
+// will no longer satisfy the effectively final requirement.
 ~~~
 
-Nếu thực sự cần tạo một tài nguyên mới cho một phạm vi khác, dùng biến mới thay vì cố gán lại cùng biến đã được dùng trong resource specification.
+If you genuinely need a new resource for another scope, declare a new variable instead of trying to reassign one already used in a resource specification.
 
-### Không được khai báo một resource tùy ý
+### Cannot Declare an Arbitrary Resource Expression
 
-Một biểu thức bất kỳ gọi method tạo resource không thể dùng trực tiếp ở dạng:
+An arbitrary method-call expression creating a resource cannot be used directly in this form:
 
 ~~~java
 // try (Files.newBufferedReader(path)) { ... }
-// Không hợp lệ: resource specification không chấp nhận
-// một method invocation trần như vậy.
+// Invalid: resource specification does not accept
+// a bare method invocation like this.
 ~~~
 
-Hãy gán kết quả vào một biến resource:
+Assign the result to a resource variable:
 
 ~~~java
 try (var reader = Files.newBufferedReader(path)) {
@@ -580,11 +580,11 @@ try (var reader = Files.newBufferedReader(path)) {
 }
 ~~~
 
-Điều này thể hiện rõ tài nguyên nào đang được sở hữu và sẽ được đóng khi kết thúc phạm vi.
+This makes clear which resource is owned and will be closed when the scope ends.
 
-## 13. Chuyện gì xảy ra nếu resource là null?
+## 13. What Happens If the Resource Is null?
 
-Ở góc độ cú pháp, một biến resource có thể chứa **null**. Trong trường hợp ấy, try-with-resources **không gọi close()** trên tham chiếu null.
+Syntactically, a resource variable can hold **null**. In that case, try-with-resources **does not call close()** on the null reference.
 
 ~~~java
 static void nullResourceDemo() throws Exception {
@@ -596,9 +596,9 @@ static void nullResourceDemo() throws Exception {
 }
 ~~~
 
-Ví dụ vẫn hợp lệ; không có đối tượng nào để đóng. Phương thức khai báo **throws Exception** vì kiểu tĩnh **AutoCloseable** cho phép **close()** ném checked exception, dù tham chiếu trong lần chạy này là null. Tuy nhiên, điều đó **không** có nghĩa sử dụng null như một tài nguyên là thiết kế tốt. Nếu phần thân gọi một instance method qua tham chiếu null, mã vẫn có thể ném **NullPointerException**.
+This example is valid; there is no object to close. The method declares **throws Exception** because the static type **AutoCloseable** allows **close()** to throw a checked exception, even though the reference happens to be null at runtime. However, that does **not** mean using null as a resource is good design. If the body invokes an instance method on the null reference, the code will still throw **NullPointerException**.
 
-Nếu tài nguyên bắt buộc có mặt, hãy kiểm tra ngay khi tạo hoặc nhận:
+If a resource is required to be present, validate it as soon as it is created or received:
 
 ~~~java
 import java.util.Objects;
@@ -612,21 +612,21 @@ static void use(AutoCloseable resource) throws Exception {
 }
 ~~~
 
-Trong ví dụ này, **Objects.requireNonNull()** cung cấp một hợp đồng rõ rằng null bị từ chối; các lỗi liên quan đến **close()** vẫn được xử lý theo hợp đồng **AutoCloseable**.
+Here, **Objects.requireNonNull()** provides a clear contract rejecting null; errors related to **close()** are still handled according to the **AutoCloseable** contract.
 
-## 14. Thiết kế một AutoCloseable tùy chỉnh
+## 14. Designing a Custom AutoCloseable
 
-Khi tự xây lớp giữ tài nguyên cần đóng, nên làm rõ:
+When building your own class that holds a closeable resource, clarify:
 
-- Tài nguyên được mở khi nào và có thể sử dụng trong trạng thái nào?
-- **close()** có giải phóng đúng những thứ lớp sở hữu không?
-- Sau khi đóng, method nào không còn hợp lệ?
-- Có cho phép gọi **close()** lặp lại không?
-- Khi đóng thất bại, trạng thái của đối tượng và tài nguyên bên dưới được xác định thế nào?
-- Lớp có an toàn khi nhiều thread truy cập hay không?
-- Nếu một phần quá trình mở thất bại, tài nguyên đã mở trước đó được dọn dẹp ở đâu?
+- When is the resource opened, and in what state can it be used?
+- Does **close()** release exactly what the class owns?
+- After closing, which methods are no longer valid?
+- Is repeated calling of **close()** allowed?
+- When closing fails, how are the state of the object and underlying resource defined?
+- Is the class safe for concurrent access by multiple threads?
+- If part of opening fails, where are previously opened resources cleaned up?
 
-Ví dụ một tài nguyên ứng dụng đơn giản:
+Example of a simple application resource:
 
 ~~~java
 import java.util.Objects;
@@ -656,7 +656,7 @@ public final class WorkScope implements AutoCloseable {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 try (WorkScope scope = new WorkScope()) {
@@ -665,7 +665,7 @@ try (WorkScope scope = new WorkScope()) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Submit: Import data
@@ -673,19 +673,19 @@ Submit: Generate report
 Scope closed
 ~~~
 
-Đây là lớp minh họa vòng đời, chưa bao gồm một tài nguyên hệ điều hành thật. Nó chủ động đánh dấu **closed** để tránh sử dụng sau close và làm **close()** an toàn khi bị gọi lặp lại. Việc dùng boolean thông thường **không tạo bảo đảm thread-safety**; ví dụ được thiết kế cho sử dụng tuần tự.
+This is a lifecycle-illustration class and does not wrap an actual OS resource. It explicitly sets **closed** to prevent use-after-close and makes **close()** safe under repeated calls. Using a plain boolean **provides no thread-safety guarantee**; the example is designed for sequential use.
 
-### Không dùng close() làm nơi che lỗi
+### Do Not Use close() to Hide Errors
 
-Nếu thao tác dọn dẹp có thể thất bại, đừng âm thầm bỏ qua mọi ngoại lệ chỉ để câu lệnh **close()** luôn kết thúc. Hợp đồng nên xác định mức độ nghiêm trọng và cách truyền hoặc ghi nhận lỗi dọn dẹp.
+If cleanup can fail, do not silently ignore every exception merely so **close()** always finishes cleanly. The contract should specify error severity and how cleanup errors are propagated or recorded.
 
-Ngược lại, không nên ném **InterruptedException** từ **close()** nếu có thể tránh, vì cơ chế xử lý ngoại lệ và trạng thái ngắt của thread có những tương tác dễ gây hiểu nhầm. Đây cũng là khuyến nghị thận trọng đối với lớp triển khai AutoCloseable.
+Conversely, avoid throwing **InterruptedException** from **close()** whenever possible, because exception handling and thread interrupt status interact in ways that easily cause confusion. This is also a cautious best practice for classes implementing `AutoCloseable`.
 
-## 15. Tài nguyên lồng nhau và wrapper đóng tài nguyên bên dưới
+## 15. Nested Resources and Wrappers Closing Underlying Resources
 
-Nhiều API tạo các lớp bọc (*wrapper*) lên tài nguyên nền. Khi đóng wrapper, nó thường đóng cả tài nguyên bên dưới theo hợp đồng của wrapper tương ứng.
+Many APIs create wrapper classes around an underlying resource. When the wrapper is closed, it usually closes the underlying resource as well according to that wrapper's contract.
 
-Ví dụ, một **BufferedReader** có thể bọc một Reader khác. Nếu đã dùng **Files.newBufferedReader(...)**, không cần mở thêm một InputStream riêng rồi tự quản lý nhiều lớp chỉ để đọc văn bản cơ bản:
+For example, a **BufferedReader** can wrap another `Reader`. If you already use **Files.newBufferedReader(...)**, there is no need to separately open an `InputStream` and manually manage multiple layers just for basic text reading:
 
 ~~~java
 try (var reader = Files.newBufferedReader(
@@ -694,28 +694,28 @@ try (var reader = Files.newBufferedReader(
 }
 ~~~
 
-### Nếu tự xây nhiều lớp bọc
+### If You Construct Multiple Wrapper Layers Yourself
 
-Trong trường hợp cần tự mở nhiều tầng, phải xác định **ai sở hữu và đóng** tài nguyên nền. Đóng cả wrapper và tài nguyên bên dưới trong các resource declarations riêng có thể tạo ra các lần gọi close trùng nhau. Điều đó có thể vô hại với một số Closeable, nhưng không phải luôn đúng với mọi AutoCloseable.
+When you must open multiple layers manually, define **who owns and closes** the underlying resource. Closing both the wrapper and the underlying resource in separate resource declarations can trigger duplicate `close` calls. That may be harmless for some `Closeable` implementations, but is not universally safe for every `AutoCloseable`.
 
-Do đó:
+Therefore:
 
-- Ưu tiên một đối tượng sở hữu rõ ràng tài nguyên cần quản lý.
-- Nếu wrapper có hợp đồng đóng delegate, đóng wrapper ở phạm vi hợp lý thường là đủ.
-- Nếu các tài nguyên độc lập, khai báo riêng trong try-with-resources để mỗi tài nguyên được đóng.
-- Không tự ý đóng resource được mượn từ component khác khi hợp đồng chưa cho phép.
+- Prefer a single clear owner for the managed resource.
+- If a wrapper is contracted to close its delegate, closing the wrapper at the appropriate scope is usually enough.
+- If resources are independent, declare them separately in try-with-resources so each is closed.
+- Do not arbitrarily close a resource borrowed from another component when the contract does not allow it.
 
-### Try-with-resources không đảm bảo atomicity
+### Try-with-resources Does Not Guarantee Atomicity
 
-Nếu một thao tác cần nhiều tài nguyên và có thay đổi trạng thái bên ngoài, việc đóng đầy đủ không có nghĩa toàn bộ thay đổi là **atomic** hoặc **transactional**.
+If an operation needs multiple resources and mutates external state, closing everything properly does not mean the overall changes are **atomic** or **transactional**.
 
-Ví dụ, đóng một JDBC connection không mặc nhiên đồng nghĩa với commit/rollback đúng ý định giao dịch. Việc quản lý giao dịch phụ thuộc vào chế độ auto-commit, hợp đồng driver, pool và abstraction được dùng. Cần thiết kế commit/rollback riêng theo API giao dịch phù hợp.
+For instance, closing a JDBC connection does not automatically mean committing or rolling back as intended by the transaction. Transaction management depends on auto-commit mode, driver contract, pooling, and the abstraction used. Commit/rollback must be designed separately using the appropriate transaction API.
 
-## 16. Những API Java hiện đại cần đóng có chủ đích
+## 16. Modern Java APIs That Require Deliberate Closing
 
-Try-with-resources đặc biệt hữu ích với API I/O của **java.nio.file.Files** và những Stream nắm giữ tài nguyên bên ngoài.
+Try-with-resources is especially useful with **java.nio.file.Files** I/O APIs and `Stream` instances holding external resources.
 
-### BufferedReader và BufferedWriter
+### BufferedReader and BufferedWriter
 
 ~~~java
 import java.io.BufferedReader;
@@ -740,9 +740,9 @@ static void copyFirstLine(Path source, Path target) throws IOException {
 }
 ~~~
 
-Ví dụ minh họa hai resource với thứ tự đóng **writer** trước rồi tới **reader**. Khi mở **writer**, các tùy chọn mặc định của **Files.newBufferedWriter** có thể tạo tệp hoặc cắt ngắn nội dung hiện có; vì vậy mã thực tế cần có chính sách rõ ràng về việc ghi đè dữ liệu trước khi gọi.
+This example demonstrates two resources where **writer** closes first and **reader** closes second. When opening **writer**, the default options of **Files.newBufferedWriter** may create the file or truncate existing content; real code should establish a clear overwrite policy before calling it.
 
-### Files.lines(): Stream gắn với tệp
+### Files.lines(): A Stream Bound to a File
 
 ~~~java
 import java.io.IOException;
@@ -759,11 +759,11 @@ static long countNonBlankLines(Path path) throws IOException {
 }
 ~~~
 
-**Files.lines(...)** trả về Stream mà quá trình duyệt có thể phụ thuộc vào một tệp đang mở. Khi dùng xong, **phải đóng Stream** theo hợp đồng API. Chạy terminal operation như **count()** không tự bảo đảm rằng stream được đóng.
+**Files.lines(...)** returns a `Stream` whose traversal can depend on an open file. When finished, **you must close the Stream** per the API contract. Running a terminal operation such as **count()** does not automatically guarantee that the stream is closed.
 
-Trong một số trường hợp, lỗi I/O xảy ra trong khi tiêu thụ Stream có thể được bao bọc dưới dạng **UncheckedIOException**. Do đó, kiểu ngoại lệ của việc mở Stream và của quá trình duyệt Stream không nhất thiết hoàn toàn giống nhau.
+In some cases, an I/O error occurring while consuming the `Stream` may be wrapped as **UncheckedIOException**. Thus, the exception types thrown when opening the `Stream` and when traversing it are not necessarily identical.
 
-### Files.list() và Files.walk()
+### Files.list() and Files.walk()
 
 ~~~java
 import java.io.IOException;
@@ -778,45 +778,45 @@ static long countEntries(Path directory) throws IOException {
 }
 ~~~
 
-Tương tự, **Files.walk(...)** có thể trả Stream gắn với các thư mục đang được duyệt. Những Stream này cần được đóng sau khi sử dụng.
+Similarly, **Files.walk(...)** can return a `Stream` tied to directories being traversed. These streams must be closed after use.
 
-**Không nên kết luận rằng mọi Stream đều cần đóng thủ công.** Stream tạo từ một danh sách trong bộ nhớ như **List.of(...).stream()** thường không nắm giữ tài nguyên hệ điều hành; thao tác **close()** không có hiệu ứng cần thiết trong ví dụ đó. Hãy dựa vào hợp đồng của nguồn cung cấp Stream.
+**Do not conclude that every Stream requires manual closing.** A `Stream` created from an in-memory collection such as **List.of(...).stream()** normally holds no operating-system resources; calling **close()** has no necessary effect in that case. Rely on the contract of the stream source.
 
-### Một số API khác
+### Other APIs
 
-Các loại tài nguyên có thể phù hợp try-with-resources còn bao gồm:
+Other resource types well suited for try-with-resources include:
 
 - **InputStream**, **OutputStream**, **Reader**, **Writer**.
-- **Socket** hoặc một số channel trong **java.nio.channels**.
-- **Connection**, **Statement**, **ResultSet** của JDBC, tùy cách quản lý và quyền sở hữu từ framework hoặc connection pool.
-- Những resource scope hoặc handle do ứng dụng định nghĩa và triển khai **AutoCloseable**.
+- **Socket** or certain channels in **java.nio.channels**.
+- JDBC **Connection**, **Statement**, and **ResultSet**, depending on management and ownership by a framework or connection pool.
+- Application-defined resource scopes or handles implementing **AutoCloseable**.
 
-Không nên đóng một đối tượng thuộc quyền quản lý của framework nếu framework vẫn cần sử dụng nó; tài liệu và hợp đồng ownership của API cụ thể luôn có ưu tiên.
+Do not close an object managed by a framework if the framework still needs to use it; the specific API's documentation and ownership contract always take precedence.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đóng resource ở cuối đường đi bình thường | Ngoại lệ có thể bỏ qua close | Dùng try-with-resources ở phạm vi sở hữu tài nguyên |
-| Tưởng có AutoCloseable là tự đóng mọi lúc | Resource không được đưa vào phạm vi đóng vẫn có thể bị bỏ quên | Chủ động dùng try-with-resources hoặc quản lý vòng đời rõ ràng |
-| Tưởng close lỗi sẽ luôn thay thế body lỗi | Hiểu sai ngoại lệ chính và suppressed | Dùng **getSuppressed()** khi cần phân tích đầy đủ |
-| Đóng resource do caller cho mượn | Phá vòng đời ở nơi khác | Ghi rõ quyền sở hữu và trách nhiệm close trong API |
-| Tạo nhiều resource rồi chỉ đóng resource cuối cùng | Các tài nguyên trước đó có thể rò rỉ khi lỗi | Khai báo các resource cần sở hữu trong try-with-resources |
-| Trả một resource ra ngoài nhưng đã đóng trong method | Người gọi nhận resource đã hết vòng đời | Để caller quản lý nếu API thực sự chuyển quyền sở hữu |
-| Dùng object sau khi khối try kết thúc | Nhiều API ném ngoại lệ do resource đã đóng | Giới hạn việc dùng resource trong phạm vi sống hợp lệ |
-| Cho rằng close() luôn idempotent và thread-safe | Có thể phát sinh lỗi hoặc race condition | Thiết kế và tài liệu hóa hai thuộc tính này riêng biệt |
-| Quên đóng **Files.lines()**, **Files.list()**, **Files.walk()** | Stream có thể giữ descriptor hoặc tài nguyên I/O | Đặt Stream trong try-with-resources |
-| Cho rằng terminal operation tự đóng Stream I/O | Tài nguyên vẫn có thể mở | Gọi close thông qua try-with-resources |
-| Đóng wrapper và delegate hai lần không xét hợp đồng | Có thể tạo lỗi hoặc tác dụng phụ bất ngờ | Chỉ định một owner rõ ràng |
-| Dùng try-with-resources để thay giao dịch dữ liệu | Giải phóng tài nguyên không tương đương transaction commit | Thiết kế commit/rollback riêng theo API |
-| Bắt và bỏ qua mọi exception từ close | Che mất lỗi tài nguyên | Log hoặc truyền ngoại lệ theo hợp đồng; xem suppressed |
-| Dựa vào GC để đóng tệp/kết nối | Thời điểm giải phóng không xác định | Đóng có chủ đích; không dùng finalization để quản lý resource |
+| Closing resources only at the end of the normal path | Exceptions can bypass close | Use try-with-resources at the resource-owning scope |
+| Assuming implementing AutoCloseable auto-closes everywhere | Resources outside a closing scope can still be leaked | Actively use try-with-resources or explicit lifecycle management |
+| Assuming a close error always replaces a body error | Misunderstanding primary vs. suppressed exceptions | Use **getSuppressed()** when full analysis is needed |
+| Closing a resource borrowed from the caller | Breaks lifecycle elsewhere | Document ownership and close responsibility clearly in the API |
+| Creating multiple resources and closing only the last one | Earlier resources can leak on failure | Declare owned resources in try-with-resources |
+| Returning a resource that was already closed in the method | Caller receives an expired resource | Let the caller manage it if the API truly transfers ownership |
+| Using an object after the try block ends | Many APIs throw an exception because the resource is closed | Confine resource usage to its valid lifetime |
+| Assuming close() is always idempotent and thread-safe | Bugs or race conditions can occur | Design and document these two properties separately |
+| Forgetting to close **Files.lines()**, **Files.list()**, **Files.walk()** | Stream may keep descriptors or I/O resources open | Wrap the Stream in try-with-resources |
+| Assuming a terminal operation auto-closes an I/O Stream | Resources may stay open | Trigger close via try-with-resources |
+| Closing wrapper and delegate twice without checking contract | May cause errors or unexpected side effects | Assign one clear owner |
+| Using try-with-resources as a substitute for data transactions | Resource release is not equivalent to transaction commit | Design commit/rollback separately per API |
+| Catching and ignoring all exceptions from close | Masks resource failures | Log or propagate exceptions per contract; inspect suppressed |
+| Relying on GC to close files/connections | Release timing is non-deterministic | Close deliberately; do not use finalization for resource management |
 
-## 18. Ví dụ tổng hợp: thứ tự close và suppressed exception
+## 18. Comprehensive Example: Close Order and Suppressed Exceptions
 
-Chương trình sau độc lập, không cần tệp ngoài. Nó mở hai resource, tạo lỗi trong phần thân và cố ý làm cả hai lần close thất bại để minh họa đúng cơ chế suppression.
+The following program is self-contained and requires no external files. It opens two resources, raises an error in the body, and intentionally causes both `close` calls to fail to demonstrate the suppression mechanism accurately.
 
-Lưu thành tệp **ResourceLifecycleDemo.java**:
+Save as **ResourceLifecycleDemo.java**:
 
 ~~~java
 public class ResourceLifecycleDemo {
@@ -866,7 +866,7 @@ public class ResourceLifecycleDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 open A
@@ -881,44 +881,44 @@ suppressed: failed to close A
 finished
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **A** được mở trước, **B** được mở sau.
-2. Phần thân thực hiện công việc trên cả hai tài nguyên.
-3. Ngoại lệ **IllegalArgumentException("body failure")** trở thành ngoại lệ chính.
-4. Java gọi **B.close()** trước; ngoại lệ từ B được gắn dưới dạng suppressed.
-5. Java tiếp tục gọi **A.close()**; ngoại lệ từ A cũng được gắn dưới dạng suppressed.
-6. **catch** nhận ngoại lệ chính, đọc hai ngoại lệ bị suppressed theo thứ tự phát sinh.
-7. **finally** được thực hiện sau khi quá trình đóng và xử lý catch kết thúc.
+1. **A** is opened first; **B** is opened second.
+2. The body performs work on both resources.
+3. **IllegalArgumentException("body failure")** becomes the primary exception.
+4. Java calls **B.close()** first; the exception from B is attached as suppressed.
+5. Java proceeds to call **A.close()**; the exception from A is also attached as suppressed.
+6. **catch** receives the primary exception and reads the two suppressed exceptions in the order they occurred.
+7. **finally** executes after closing and `catch` handling finish.
 
-Để khảo sát trường hợp khác, có thể bỏ câu lệnh **throw** trong phần thân. Khi cả hai close vẫn thất bại, ngoại lệ của **B.close()** sẽ là primary, còn lỗi của **A.close()** sẽ bị suppressed.
+To observe another case, remove the **throw** statement from the body. With both closes still failing, the exception from **B.close()** becomes primary, while the error from **A.close()** is suppressed.
 
-Ví dụ cố ý mô phỏng close thất bại; trong một resource thật, phần triển khai **close()** cần có hợp đồng rõ ràng về lỗi và trạng thái tài nguyên sau khi thất bại.
+This example intentionally simulates `close` failures; in a real resource, the **close()** implementation must have a clear contract regarding errors and post-failure resource state.
 
-## 19. Checklist thiết kế vòng đời tài nguyên
+## 19. Resource Lifecycle Design Checklist
 
-Trước khi hoàn tất một đoạn mã sử dụng tài nguyên trong Java 27, hãy xác nhận:
+Before finalizing code that uses resources in Java 27, verify:
 
-- Đối tượng này có thực sự cần giải phóng tài nguyên không, hay chỉ là đối tượng dữ liệu thông thường?
-- Bên nào **sở hữu** resource và chịu trách nhiệm đóng?
-- Resource có triển khai **AutoCloseable** hoặc **Closeable** không?
-- Phạm vi try-with-resources có bao trùm toàn bộ thời gian sử dụng hợp lệ và không dài hơn cần thiết không?
-- Nếu mở nhiều resource, thứ tự khởi tạo và đóng có phù hợp quan hệ phụ thuộc không?
-- Nếu việc khởi tạo resource sau thất bại, các resource trước có được đóng tự động không?
-- Nếu body và close cùng ném ngoại lệ, hệ thống có quan sát được **getSuppressed()** khi cần không?
-- Catch/finally có được đặt đúng nơi để xử lý ngoại lệ sau khi resource được đóng không?
-- Resource khai báo bên ngoài có **final/effectively final** nếu dùng **try (resource)** không?
-- Có nguy cơ dùng tiếp resource sau khi đã close không?
-- Có đang đóng resource được mượn mà caller/framework còn cần không?
-- Với **Closeable**, **AutoCloseable**, có hiểu rõ hợp đồng idempotency và exception của kiểu cụ thể không?
-- Các Stream gắn với I/O như **Files.lines()**, **Files.list()** và **Files.walk()** có được đóng không?
-- Nếu cần transaction, đã xử lý commit/rollback độc lập với việc đóng connection chưa?
-- API có tài liệu rõ về quyền sở hữu, hành vi khi close và khả năng sử dụng đồng thời không?
+- Does this object actually need resource release, or is it just an ordinary data object?
+- Which party **owns** the resource and is responsible for closing it?
+- Does the resource implement **AutoCloseable** or **Closeable**?
+- Does the try-with-resources scope cover the entire valid usage window without staying open longer than needed?
+- If opening multiple resources, do initialization and closing orders match dependencies?
+- If initializing a later resource fails, are earlier resources closed automatically?
+- If both the body and `close` throw exceptions, can the system observe **getSuppressed()** when needed?
+- Are `catch`/`finally` placed properly to handle exceptions after resources are closed?
+- Is an externally declared resource **final/effectively final** if using **try (resource)**?
+- Is there any risk of continuing to use the resource after it has been closed?
+- Are you closing a borrowed resource that the caller/framework still needs?
+- For **Closeable** and **AutoCloseable**, are the idempotency and exception contracts of the concrete type understood?
+- Are I/O-backed streams such as **Files.lines()**, **Files.list()**, and **Files.walk()** closed?
+- If transactions are needed, are commit/rollback handled independently of closing the connection?
+- Does the API clearly document ownership, close behavior, and concurrency capabilities?
 
-## Kết luận
+## Conclusion
 
-**Try-with-resources** là lựa chọn mặc định phù hợp khi một phạm vi mã Java 27 sở hữu tài nguyên có thể đóng. Nó giúp **đóng tự động theo thứ tự ngược**, xử lý cả đường đi bình thường lẫn ngoại lệ, và giữ lỗi dọn dẹp dưới dạng **suppressed exception** để không che mất nguyên nhân chính.
+**Try-with-resources** is the right default choice whenever a Java 27 code scope owns a closeable resource. It provides **automatic closing in reverse order**, handles both normal and exceptional paths, and retains cleanup errors as **suppressed exceptions** so the primary cause is not obscured.
 
-**AutoCloseable** định nghĩa khả năng đóng; **Closeable** bổ sung hợp đồng phù hợp với I/O. Cả hai đều cần một thiết kế vòng đời có chủ đích: phân định ownership, không dùng resource sau close, biết cách xử lý lỗi khi đóng, và không đánh đồng việc giải phóng tài nguyên với giao dịch dữ liệu hoặc tính an toàn khi dùng đồng thời.
+**AutoCloseable** defines closeability; **Closeable** adds a contract tailored to I/O. Both require deliberate lifecycle design: establishing ownership, avoiding use after close, knowing how to handle close errors, and never equating resource release with data transactions or thread safety.
 
-Khi đọc hoặc viết mã xử lý tài nguyên, hãy trả lời ba câu hỏi: **ai mở, ai sử dụng và ai đóng?** Nếu ba trách nhiệm ấy rõ ràng và được thể hiện qua try-with-resources cùng hợp đồng AutoCloseable phù hợp, phần lớn lỗi quản lý vòng đời tài nguyên có thể được tránh từ cấu trúc mã nguồn.
+When reading or writing resource-handling code, answer three questions: **who opens, who uses, and who closes?** When those three responsibilities are clear and expressed through try-with-resources and appropriate `AutoCloseable` contracts, most resource lifecycle bugs can be prevented structurally in the code.

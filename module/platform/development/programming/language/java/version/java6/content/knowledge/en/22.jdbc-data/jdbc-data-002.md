@@ -1,68 +1,68 @@
-# setNString, getNString và dữ liệu Unicode trong JDBC (Java 17+)
+# setNString, getNString, and Unicode Data in JDBC (Java 17+)
 
-## 1. Vấn đề cần hiểu đúng
+## 1. The problem to understand properly
 
-Java dùng `String` để biểu diễn văn bản theo UTF-16. Khi lưu chuỗi tiếng Việt, tiếng Nhật, tên riêng quốc tế, emoji hoặc ký tự toán học vào cơ sở dữ liệu (database), ứng dụng cần đảm bảo **các ký tự được truyền và đọc lại đúng**, không bị thay bằng dấu hỏi, mất dấu, cắt giữa surrogate pair hoặc bị so sánh sai.
+Java uses `String` to represent text in UTF-16. When storing Vietnamese, Japanese, international proper names, emoji, or mathematical characters in a database, an application must ensure **characters are transmitted and read back accurately**, without turning into question marks, losing diacritics, splitting in the middle of a surrogate pair, or comparing incorrectly.
 
-JDBC cung cấp hai nhóm method trông giống nhau:
+JDBC provides two similar-looking method groups:
 
-- `PreparedStatement.setString(int, String)` và `ResultSet.getString(...)`: truyền/đọc giá trị chuỗi qua ánh xạ kiểu chuỗi thông thường của JDBC.
-- **`PreparedStatement.setNString(int, String)` và `ResultSet.getNString(...)`**: các API **national character** dành cho cột/biến tham số dạng **`NCHAR`, `NVARCHAR` hoặc `LONGNVARCHAR`**.
+- `PreparedStatement.setString(int, String)` and `ResultSet.getString(...)`: pass/read string values via JDBC's standard string type mapping.
+- **`PreparedStatement.setNString(int, String)` and `ResultSet.getNString(...)`**: **national character** APIs for **`NCHAR`, `NVARCHAR`, or `LONGNVARCHAR`** columns/parameters.
 
-Chữ **N** ở đây biểu thị **national character type** của JDBC/SQL, **không** phải thao tác thêm dấu tiếng Việt, tự đổi charset thành UTF-8 hay tự chuẩn hóa Unicode. Cả `setString` và `setNString` đều nhận một Java `String`. Sự khác biệt nằm ở **kiểu SQL được yêu cầu và cách JDBC driver chuyển dữ liệu tới cơ sở dữ liệu**.
+The letter **N** here denotes a JDBC/SQL **national character type**, **not** an operation that adds Vietnamese accents, automatically changes the charset to UTF-8, or automatically normalizes Unicode. Both `setString` and `setNString` accept a Java `String`. The difference lies in the **requested SQL type and how the JDBC driver transmits data to the database**.
 
-Bài học phải phân biệt ba lớp:
+This lesson distinguishes three layers:
 
-1. **Java layer:** `String` chứa chuỗi các UTF-16 code units; có thể gồm ký tự ngoài BMP dùng surrogate pair.
-2. **JDBC/driver layer:** `setNString` yêu cầu binding theo national character SQL type; `getNString` yêu cầu đọc cột phù hợp về Java String; tính năng này **có thể không được driver hỗ trợ**.
-3. **Database layer:** schema, encoding/character set, collation, độ dài cột, giới hạn kích thước, SQL dialect và phiên bản server quyết định dữ liệu thực sự được lưu/so sánh thế nào.
+1. **Java layer:** `String` holds a sequence of UTF-16 code units; it may contain characters outside the BMP using surrogate pairs.
+2. **JDBC/driver layer:** `setNString` requests binding using a national character SQL type; `getNString` requests reading an appropriate column into a Java String; this feature **may not be supported by the driver**.
+3. **Database layer:** schema, encoding/character set, collation, column length, size limits, SQL dialect, and server version determine how data is actually stored and compared.
 
-**Nguyên tắc:** Chọn kiểu cột Unicode đúng cho **DBMS cụ thể**, dùng method JDBC đúng contract, sau đó **kiểm thử round-trip trên driver và database thật**. Đừng mặc định gọi `setNString` sẽ chữa mọi lỗi Unicode, và cũng đừng kết luận `setString` luôn làm mất Unicode.
+**Rule of thumb:** Choose the right Unicode column type for the **specific DBMS**, use the JDBC method matching the contract, and then **test the round-trip on the real driver and database**. Do not assume calling `setNString` fixes every Unicode bug, and do not conclude `setString` always loses Unicode.
 
-Nội dung theo API Java SE 17+ vẫn được tài liệu Java SE 25 hỗ trợ; không dùng `setUnicodeStream` đã deprecated như một phương án mới.
+The content follows Java SE 17+ APIs still supported in Java SE 25 documentation; do not use the deprecated `setUnicodeStream` as a new approach.
 
-## 2. Phân biệt các kiểu SQL và ánh xạ JDBC
+## 2. Distinguishing SQL types and JDBC mappings
 
-JDBC xác định các type constants trong `java.sql.Types` và enum trong `java.sql.JDBCType`. Các national character types tiêu biểu:
+JDBC defines type constants in `java.sql.Types` and an enum in `java.sql.JDBCType`. Typical national character types:
 
-| JDBC type | SQL family | Cách hiểu |
+| JDBC type | SQL family | How to interpret |
 | --- | --- | --- |
-| `Types.NCHAR` / `JDBCType.NCHAR` | `NCHAR` | National character kiểu cố định chiều dài |
-| `Types.NVARCHAR` / `JDBCType.NVARCHAR` | `NVARCHAR` | National character kiểu biến thiên chiều dài |
-| `Types.LONGNVARCHAR` / `JDBCType.LONGNVARCHAR` | `LONGNVARCHAR` | Giá trị national character lớn, tùy DBMS |
+| `Types.NCHAR` / `JDBCType.NCHAR` | `NCHAR` | Fixed-length national character |
+| `Types.NVARCHAR` / `JDBCType.NVARCHAR` | `NVARCHAR` | Variable-length national character |
+| `Types.LONGNVARCHAR` / `JDBCType.LONGNVARCHAR` | `LONGNVARCHAR` | Large national character value, DBMS-dependent |
 | `Types.NCLOB` / `JDBCType.NCLOB` | `NCLOB` | National character large object |
-| `Types.CHAR` / `VARCHAR` / `LONGVARCHAR` | Non-national character types | **Vẫn có thể hỗ trợ Unicode đầy đủ** khi charset/collation/DBMS cho phép |
-| `Types.CLOB` | Character large object | Khả năng Unicode phụ thuộc schema/database/driver |
+| `Types.CHAR` / `VARCHAR` / `LONGVARCHAR` | Non-national character types | **Can still fully support Unicode** when charset/collation/DBMS allow |
+| `Types.CLOB` | Character large object | Unicode capability depends on schema/database/driver |
 
-`setNString` thích hợp với ba loại **NCHAR/NVARCHAR/LONGNVARCHAR** và có thể chuyển theo giới hạn kích thước của driver. Với `NCLOB`, các API chuyên dụng hơn là `setNClob`/`getNClob`, hoặc `setNCharacterStream` nếu driver hỗ trợ.
+`setNString` is suitable for the three types **NCHAR/NVARCHAR/LONGNVARCHAR** and can adapt according to the driver's size limits. For `NCLOB`, the more specialized APIs are `setNClob`/`getNClob`, or `setNCharacterStream` if supported by the driver.
 
-**Quan trọng:** không có quy tắc portable rằng mọi DBMS đều có đúng các từ khóa SQL này. Java/JDBC định nghĩa **khả năng ánh xạ**, không buộc PostgreSQL, Oracle, SQL Server và MySQL có cùng kiểu cột hoặc cùng charset nội bộ. Ngay tên cột `NVARCHAR` có thể mang tính vendor-specific. Cần đọc driver documentation và thực hiện phép thử trước khi triển khai production.
+**Important:** there is no portable rule that every DBMS has these exact SQL keywords. Java/JDBC defines **mapping capabilities**, not a requirement that PostgreSQL, Oracle, SQL Server, and MySQL share the same column types or internal charsets. Even the column type name `NVARCHAR` can be vendor-specific. Read the driver documentation and run tests before deploying to production.
 
-### Chữ N không có nghĩa Java String “bắt đầu là UTF-8”
+### The letter N does not mean Java String "starts as UTF-8"
 
-- Java `String` chứa Unicode text bằng **UTF-16 code units**.
-- `setNString` nhận `String`, **không nhận byte array chứa UTF-8**.
-- Driver chuyển Java text thành biểu diễn wire/database cần thiết theo hợp đồng của nó.
-- Database có thể lưu bằng UTF-16, UTF-8 hoặc mã hóa khác tùy sản phẩm, kiểu cột và collation.
-- `getNString` trả lại **Java String**, không trả bytes hoặc charset metadata.
-- Những method này không chuẩn hóa `NFC`/`NFD` hay thực hiện case folding một cách tổng quát.
+- Java `String` holds Unicode text in **UTF-16 code units**.
+- `setNString` takes a `String`, **not a byte array containing UTF-8**.
+- The driver converts Java text to the required wire/database representation according to its contract.
+- The database may store it as UTF-16, UTF-8, or another encoding depending on the product, column type, and collation.
+- `getNString` returns a **Java String**, not bytes or charset metadata.
+- These methods do not perform `NFC`/`NFD` normalization or general case folding.
 
-Không dùng `new String(value.getBytes(...), ...)` để “sửa Unicode” một cách mù quáng trước `setNString`. Khi input Java đã đúng, chuyển qua bytes rồi giải mã sai charset có thể làm dữ liệu hỏng **ngay trong JVM**.
+Do not blindly use `new String(value.getBytes(...), ...)` to "fix Unicode" before `setNString`. When the Java input is already valid, converting to bytes and decoding with the wrong charset can corrupt the data **right inside the JVM**.
 
-## 3. `PreparedStatement.setNString(...)`: binding dữ liệu Unicode đúng kiểu
+## 3. `PreparedStatement.setNString(...)`: binding Unicode data with the right type
 
-Javadoc Java SE 25:
+Java SE 25 Javadoc:
 
 ~~~java
 void setNString(int parameterIndex, String value) throws SQLException;
 ~~~
 
-- `parameterIndex` là **vị trí dấu `?` trong SQL**, **bắt đầu từ 1**, không bắt đầu từ 0.
-- `value` là `String`; driver chuyển thành SQL `NCHAR`/`NVARCHAR`/`LONGNVARCHAR` tùy kích thước và khả năng của driver.
-- Nếu index sai, statement đã đóng, driver không hỗ trợ national character set, không chuyển đổi được dữ liệu hoặc DB lỗi, có thể phát sinh `SQLException`; riêng method không được hỗ trợ có thể ném **`SQLFeatureNotSupportedException`**.
-- `setNString` **chỉ bind parameter**, không tự thực thi SQL; phải gọi `executeUpdate`, `executeQuery` hoặc `execute` tùy câu lệnh.
+- `parameterIndex` is the **position of the `?` placeholder in SQL**, **1-based**, not 0-based.
+- `value` is a `String`; the driver converts it to SQL `NCHAR`/`NVARCHAR`/`LONGNVARCHAR` depending on size and driver capabilities.
+- If the index is wrong, the statement is closed, the driver does not support the national character set, the data cannot be converted, or a DB error occurs, a `SQLException` may be thrown; specifically, an unsupported method may throw **`SQLFeatureNotSupportedException`**.
+- `setNString` **only binds the parameter**; it does not execute SQL on its own; you must call `executeUpdate`, `executeQuery`, or `execute` depending on the statement.
 
-Ví dụ một đoạn JDBC thực tế với cột national character:
+Example of a practical JDBC snippet with a national character column:
 
 ~~~java
 String input = "Xin chào, 東京 😀";
@@ -76,17 +76,17 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Đây là **mã minh họa trong method**, có `dataSource` đã được cung cấp và database chứa bảng `note_text` với cột `body` phù hợp, chẳng hạn `NVARCHAR` trên DBMS hỗ trợ. Cần import `Connection`, `PreparedStatement` và xử lý `SQLException`. **Không có stdout cố định** vì ví dụ phụ thuộc database/driver/schema thật.
+This is **illustrative code inside a method**, assuming a provided `dataSource` and a database containing a `note_text` table with an appropriate `body` column, such as `NVARCHAR` on a supporting DBMS. It requires importing `Connection`, `PreparedStatement`, and handling `SQLException`. **There is no fixed stdout** because the example depends on a real database/driver/schema.
 
-### Tại sao dùng PreparedStatement thay nối chuỗi SQL?
+### Why use PreparedStatement instead of SQL string concatenation?
 
-Sai:
+Wrong:
 
 ~~~java
 String sql = "INSERT INTO note_text (body) VALUES ('" + input + "')";
 ~~~
 
-Đây là **anti-pattern minh họa**. Nối input vào SQL gây **SQL injection**, lỗi escaping và các vấn đề liên quan Unicode string literal theo dialect. Với JDBC parameter:
+This is an **illustrative anti-pattern**. Concatenating input into SQL causes **SQL injection**, escaping bugs, and dialect-dependent Unicode string literal issues. With a JDBC parameter:
 
 ~~~java
 PreparedStatement statement =
@@ -94,49 +94,49 @@ PreparedStatement statement =
 statement.setNString(1, input);
 ~~~
 
-Đây là đoạn minh họa trong method với connection/input đã có; trong code thật hãy đóng statement bằng try-with-resources. Driver chịu trách nhiệm truyền **giá trị parameter**, không tự ghép văn bản của người dùng vào SQL command.
+This is an illustrative snippet inside a method with an existing connection/input; in real code, close the statement with try-with-resources. The driver is responsible for transmitting the **parameter value**, without pasting user text into the SQL command.
 
-**`setString` cũng bảo vệ khỏi SQL injection** nếu được dùng qua `PreparedStatement`. `setNString` không phải “phiên bản bảo mật hơn” của `setString`; nó là **yêu cầu ánh xạ kiểu national character**, và đúng/sai phụ thuộc database schema và driver.
+**`setString` also protects against SQL injection** when used via `PreparedStatement`. `setNString` is not a "more secure version" of `setString`; it is a **national character type mapping request**, and its correctness depends on the database schema and driver.
 
-### SQL NULL khác chuỗi rỗng
+### SQL NULL differs from an empty string
 
 ~~~java
-statement.setNString(1, "");            // Một String rỗng.
-statement.setNull(2, Types.NVARCHAR);    // SQL NULL có kiểu NVARCHAR.
+statement.setNString(1, "");            // An empty String.
+statement.setNull(2, Types.NVARCHAR);    // SQL NULL of type NVARCHAR.
 ~~~
 
-Đây là **đoạn minh họa** với hai parameter trong SQL và có import `java.sql.Types`. Cách cột lưu chuỗi rỗng có thể phụ thuộc DBMS (đặc biệt có khác biệt ở Oracle), nhưng ở API binding phải phân biệt rõ ý định **empty text** và **SQL NULL**.
+This is an **illustrative snippet** with two SQL parameters and importing `java.sql.Types`. How a column stores an empty string can depend on the DBMS (especially differing in Oracle), but at the binding API level you must clearly distinguish the intent of **empty text** vs **SQL NULL**.
 
-Có thể gặp code `statement.setNString(index, null)`; xử lý `null` trong setter còn phụ thuộc mapping và driver. Với nhu cầu diễn đạt SQL NULL có **kiểu xác định**, `setNull(index, Types.NVARCHAR)` rõ ràng và dễ kiểm thử hơn. `Types.NCHAR` hoặc `Types.LONGNVARCHAR` có thể phù hợp nếu cột yêu cầu kiểu đó.
+You may encounter code like `statement.setNString(index, null)`; handling `null` in the setter depends on mapping and driver. When expressing a SQL NULL with a **defined type**, `setNull(index, Types.NVARCHAR)` is clearer and easier to test. `Types.NCHAR` or `Types.LONGNVARCHAR` may fit if the column requires that type.
 
-### Dấu tiếng Việt và emoji được truyền như thế nào?
+### How are Vietnamese diacritics and emoji transmitted?
 
 ~~~java
 String value = "Tiếng Việt 😀";
 statement.setNString(1, value);
 ~~~
 
-`value` có các ký tự tiếng Việt trong BMP cùng **U+1F600 GRINNING FACE** nằm ngoài BMP. Java `String` giữ U+1F600 thành surrogate pair hai `char`/code units. Phương thức nhận nguyên String; bạn không cần tách emoji thành hai giá trị SQL, không truyền hai parameter, và không cần encode UTF-8 thủ công.
+`value` contains Vietnamese characters in the BMP alongside **U+1F600 GRINNING FACE** outside the BMP. Java `String` holds U+1F600 as a surrogate pair of two `char`/code units. The method accepts the String as-is; you do not need to split the emoji into two SQL values, pass two parameters, or manually UTF-8 encode it.
 
-Nếu cột/DBMS không hỗ trợ toàn bộ code points, có thể xảy ra lỗi, mất dữ liệu hoặc thay thế ký tự tùy driver/server/config. **Chỉ một phép thử insert và đọc lại trên DB thật** mới xác nhận deployment của bạn đáp ứng hợp đồng Unicode cần thiết.
+If the column/DBMS does not support all code points, errors, data loss, or character replacement may occur depending on the driver/server/config. **Only an insert and read-back test on the real DB** confirms that your deployment satisfies the required Unicode contract.
 
-## 4. `ResultSet.getNString(...)`: đọc ngược thành Java String
+## 4. `ResultSet.getNString(...)`: reading back into a Java String
 
-Hai overload chuẩn:
+Two standard overloads:
 
 ~~~java
 String getNString(int columnIndex) throws SQLException;
 String getNString(String columnLabel) throws SQLException;
 ~~~
 
-- `columnIndex` là **thứ tự cột trong SELECT, bắt đầu từ 1**, không phải thứ tự property của entity.
-- `columnLabel` là **nhãn cột**, đặc biệt là alias do `AS` trong truy vấn tạo ra; nếu không dùng `AS`, thường là tên cột.
-- Cả hai trả một `String` cho các giá trị kiểu `NCHAR`/`NVARCHAR`/`LONGNVARCHAR`.
-- Nếu giá trị là **SQL NULL**, kết quả là **Java `null`**.
-- Khi method không được JDBC driver hỗ trợ, nó có thể ném **`SQLFeatureNotSupportedException`**; các lỗi khác dùng `SQLException`.
-- Cần gọi `rs.next()` và kiểm tra có row trước khi đọc `getNString`; khi stream hết rows, `next()` trả `false`.
+- `columnIndex` is the **1-based position of the column in SELECT**, not the property order of an entity.
+- `columnLabel` is the **column label**, specifically an alias created by `AS` in the query; if `AS` is not used, it is typically the column name.
+- Both return a `String` for `NCHAR`/`NVARCHAR`/`LONGNVARCHAR` values.
+- If the value is **SQL NULL**, the result is **Java `null`**.
+- When the method is unsupported by the JDBC driver, it may throw **`SQLFeatureNotSupportedException`**; other errors use `SQLException`.
+- You must call `rs.next()` and verify a row exists before reading `getNString`; when rows are exhausted, `next()` returns `false`.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -148,9 +148,9 @@ try (Connection connection = dataSource.getConnection();
         if (rows.next()) {
             String text = rows.getNString("localized_body");
             if (text == null) {
-                System.out.println("Giá trị SQL NULL");
+                System.out.println("SQL NULL value");
             } else {
-                System.out.println("Đã nhận " + text.codePointCount(0, text.length())
+                System.out.println("Received " + text.codePointCount(0, text.length())
                         + " code points");
             }
         }
@@ -158,32 +158,32 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Đây là **mã minh họa trong method** với `dataSource` và schema hợp lệ; không phải file runnable tự đủ vì cần DB thật. `getNString("localized_body")` dùng alias trong SELECT, không phải bắt buộc tên vật lý `body`.
+This is **illustrative code inside a method** with a valid `dataSource` and schema; it is not a self-contained runnable file because it needs a real DB. `getNString("localized_body")` uses the alias in the SELECT, not necessarily the physical name `body`.
 
-### Khi nào dùng `wasNull()`?
+### When to use `wasNull()`?
 
-JDBC `ResultSet.wasNull()` trả `true` nếu giá trị **của lần đọc getter gần nhất** là SQL NULL. Với `getNString` trả object `String`, so sánh `text == null` đã đủ trong nhiều trường hợp. `wasNull()` hữu ích khi cần một cơ chế thống nhất với getter trả kiểu nguyên thủy, chẳng hạn `getInt` trả 0 cho cả SQL NULL và giá trị 0.
+JDBC `ResultSet.wasNull()` returns `true` if the value **of the most recent getter call** was SQL NULL. For `getNString` returning a `String` object, checking `text == null` is sufficient in many cases. `wasNull()` is useful when a uniform mechanism is needed for getters returning primitives, such as `getInt` returning 0 for both SQL NULL and the value 0.
 
 ~~~java
 String value = rows.getNString("optional_text");
-boolean sqlNull = rows.wasNull(); // Gọi ngay sau getter cần kiểm tra.
+boolean sqlNull = rows.wasNull(); // Call immediately after the getter to check.
 
 if (sqlNull) {
-    // Database column là SQL NULL.
+    // Database column is SQL NULL.
 } else if (value.isEmpty()) {
-    // Có String rỗng.
+    // Empty String present.
 }
 ~~~
 
-Đây là đoạn minh họa đặt **sau `rows.next() == true`**. **Đừng gọi một getter khác giữa `getNString` và `wasNull()`**, vì khi đó `wasNull()` mô tả **getter vừa được gọi sau cùng**, không còn mô tả `optional_text`.
+This is an illustrative snippet placed **after `rows.next() == true`**. **Do not call another getter between `getNString` and `wasNull()`**, because `wasNull()` will then describe **the most recently called getter**, no longer describing `optional_text`.
 
-### `getString` có đọc được Unicode không?
+### Can `getString` read Unicode?
 
-Có thể có. **Không được khẳng định `getString` hoặc `setString` là “ASCII-only”**. Trên PostgreSQL dùng UTF-8 hoặc MySQL dùng `utf8mb4` với cột `VARCHAR`/`TEXT` phù hợp, String bình thường có thể lưu/đọc đầy đủ Unicode. SQL Server cũng có lựa chọn `VARCHAR` với UTF-8 collation ở các phiên bản hiện đại.
+Possibly yes. **Do not claim that `getString` or `setString` is "ASCII-only".** On PostgreSQL using UTF-8 or MySQL using `utf8mb4` with an appropriate `VARCHAR`/`TEXT` column, a regular String can store/read full Unicode. SQL Server also offers `VARCHAR` with UTF-8 collation in modern versions.
 
-`getNString` được thiết kế cho JDBC **national character** SQL types. Nếu DBMS/driver không có cơ chế NCHAR/NVARCHAR tương ứng, driver có thể không hỗ trợ hoặc xử lý theo quy tắc riêng. Chọn theo **schema**, không theo cảm giác “có ký tự tiếng Việt thì bắt buộc dùng NString”.
+`getNString` is designed for JDBC **national character** SQL types. If the DBMS/driver lacks a corresponding NCHAR/NVARCHAR mechanism, the driver may not support it or may handle it with specific rules. Choose based on the **schema**, not on a gut feeling that "Vietnamese characters require NString".
 
-## 5. Chuỗi dữ liệu từ Java đến Database và quay về
+## 5. Data pipeline from Java to Database and back
 
 ~~~text
 Java String (UTF-16 code units)
@@ -191,11 +191,11 @@ Java String (UTF-16 code units)
           │ setNString(parameterIndex, value)
           ▼
 PreparedStatement + JDBC Driver
-          │  ánh xạ sang national character parameter SQL
-          │  theo khả năng driver và DBMS
+          │  maps to SQL national character parameter
+          │  per driver and DBMS capabilities
           ▼
-Database column NCHAR/NVARCHAR/LONGNVARCHAR (nếu schema có)
-          │  lưu dạng nội bộ phụ thuộc database/charset/collation
+Database column NCHAR/NVARCHAR/LONGNVARCHAR (if schema has it)
+          │  stored internally depending on database/charset/collation
           │
           │ SELECT ...
           ▼
@@ -203,23 +203,23 @@ JDBC Driver + ResultSet
           │
           │ getNString(columnIndex/columnLabel)
           ▼
-Java String  → so sánh giá trị và code points
+Java String  → compare values and code points
 ~~~
 
-Cả hai phía phải kiểm thử. Nếu input `String` đã hỏng trước JDBC, không có setter nào khôi phục lại ký tự gốc. Nếu driver encode chính xác nhưng schema là một kiểu cột với character set không thể biểu diễn ký tự, hệ thống vẫn có thể mất dữ liệu. Và nếu database lưu đúng mà terminal/font hiển thị ô vuông, **đó có thể chỉ là lỗi hiển thị**, không chứng minh dữ liệu ở DB sai.
+Both sides must be tested. If the input `String` is already corrupted before JDBC, no setter can restore the original characters. If the driver encodes accurately but the schema uses a column type whose character set cannot represent the characters, the system can still lose data. And if the database stores it properly while the terminal/font renders boxes, **that may just be a display issue**, not proof that the data in the DB is wrong.
 
-Hãy kiểm tra theo **code point, byte/encoding phù hợp và equality**, không chỉ quan sát hình dạng chữ trên console.
+Verify by **code points, values, and appropriate bytes/encoding**, not merely by inspecting glyph shapes on a console.
 
-## 6. Chương trình Java 17+ chạy được không cần database: kiểm thử hợp đồng API
+## 6. Runnable Java 17+ program without a database: testing the API contract
 
-Để xác minh cách gọi `setNString`, `setNull`, `getNString`, `wasNull` và cách phân biệt Unicode/SQL NULL/empty string, chương trình sau sử dụng **dynamic proxy giả lập** `PreparedStatement` và `ResultSet`. Nó không mở TCP connection, không dùng PostgreSQL/SQL Server/Oracle/MySQL và **không kiểm chứng mã hóa trong database thật**.
+To verify how `setNString`, `setNull`, `getNString`, `wasNull` are called and how Unicode/SQL NULL/empty string are distinguished, the following program uses a **simulated dynamic proxy** for `PreparedStatement` and `ResultSet`. It opens no TCP connections, uses no PostgreSQL/SQL Server/Oracle/MySQL, and **does not verify encoding in a real database**.
 
-Đây là sự phân chia có chủ đích:
+This separation is intentional:
 
-- **Unit-style contract test:** API được gọi với đúng parameter index, xử lý Java String, SQL NULL, Unicode và code point.
-- **Integration test:** có driver, DB server, schema và collation thật; chỉ nó mới chứng minh dữ liệu Unicode lưu round-trip qua database chính xác.
+- **Unit-style contract test:** the API is called with the right parameter indices, handling Java String, SQL NULL, Unicode, and code points.
+- **Integration test:** uses a real driver, DB server, schema, and collation; only this proves Unicode data round-trips accurately through the database.
 
-Tạo file duy nhất **`NStringContractDemo.java`** với toàn bộ nội dung:
+Create a single file **`NStringContractDemo.java`** with the complete contents:
 
 ~~~java
 import java.lang.reflect.Proxy;
@@ -334,14 +334,14 @@ public final class NStringContractDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+ tại thư mục chứa file:
+Compile and run with JDK 17+ from the directory containing the file:
 
 ~~~bash
 javac --release 17 NStringContractDemo.java
 java NStringContractDemo
 ~~~
 
-**Stdout chính xác**, đã chạy trên OpenJDK **24.0.2** với `--release 17`:
+**Exact stdout**, run on OpenJDK **24.0.2** with `--release 17`:
 
 ~~~text
 affected rows: 1
@@ -355,25 +355,25 @@ decomposed preserved: true
 NFC equivalent: true
 ~~~
 
-### Ý nghĩa của phép kiểm tra
+### Meaning of the checks
 
-1. `setNString(1, input)` và `getNString("body")` trả đúng chuỗi **trong lớp giả lập**, nên `body exact: true`.
-2. Chuỗi `"Tiếng Việt 😀"` có **13 UTF-16 code units** nhưng **12 Unicode code points**, vì emoji U+1F600 chiếm **hai** UTF-16 units. `String.length()` không phải số code points.
-3. `setNull(2, Types.NVARCHAR)` khiến cột `optional` là SQL NULL trong mô phỏng: `getNString(2) == null` và `wasNull()` true.
-4. `setNString(3, "")` là chuỗi rỗng chứ không phải null. Trên một số DBMS, semantics lưu empty string khác nhau; test giả lập không thay thế tích hợp thật.
-5. `"e\u0301"` là **e + COMBINING ACUTE ACCENT**; được giữ nguyên trong fake, chứng minh code không tự gọi Normalizer trước khi đưa vào map. `Normalizer.normalize(..., NFC)` cho `é`, tức **canonical-equivalent** nhưng raw Strings khác nhau.
-6. `executeUpdate() == 1` trong giả lập là một giá trị có chủ ý để minh họa thao tác statement; không chứng minh database thực sự thay đổi một row.
-7. Proxy chỉ implement methods cần test và ném `SQLFeatureNotSupportedException` ở những chỗ còn lại. **Không đưa fake này vào production**, không dùng nó để kiểm thử SQL syntax, networking, charset hay database collation.
+1. `setNString(1, input)` and `getNString("body")` return the exact string **in the simulated layer**, so `body exact: true`.
+2. The string `"Tiếng Việt 😀"` has **13 UTF-16 code units** but **12 Unicode code points**, because the emoji U+1F600 occupies **two** UTF-16 units. `String.length()` is not the code point count.
+3. `setNull(2, Types.NVARCHAR)` makes the `optional` column SQL NULL in the simulation: `getNString(2) == null` and `wasNull()` is true.
+4. `setNString(3, "")` is an empty string, not null. On some DBMSs, empty string storage semantics differ; a simulated test does not replace real integration.
+5. `"e\u0301"` is **e + COMBINING ACUTE ACCENT**; it is preserved intact in the fake, proving the code does not automatically call Normalizer before storing in the map. `Normalizer.normalize(..., NFC)` yields `é`, meaning **canonically equivalent** while the raw Strings differ.
+6. `executeUpdate() == 1` in the simulation is an intentional value illustrating statement execution; it does not prove a database actually modified a row.
+7. The proxy only implements the methods needed for testing and throws `SQLFeatureNotSupportedException` elsewhere. **Do not put this fake into production**, and do not use it to test SQL syntax, networking, charsets, or database collation.
 
-### Vì sao vẫn nên test với DB thật?
+### Why should you still test with a real DB?
 
-Trong fake, không có **wire encoding**, không có database column length, không có JDBC driver vendor và không có server SQL. Vì vậy tất cả các assertions đều có thể pass ngay cả khi driver production sau đó làm hỏng emoji hoặc DB schema cắt chuỗi.
+In the fake, there is no **wire encoding**, no database column length, no vendor JDBC driver, and no SQL server. Consequently, all assertions can pass even if a production driver later corrupts emoji or a DB schema truncates strings.
 
-Unit test giúp kiểm tra **luồng application code**; integration test giúp xác nhận **hợp đồng end-to-end**.
+Unit tests verify **application code flow**; integration tests confirm the **end-to-end contract**.
 
-## 7. Ví dụ CRUD sử dụng database thật: giữ đúng ranh giới nguồn dữ liệu
+## 7. CRUD example using a real database: maintaining data source boundaries
 
-Trên **Microsoft SQL Server** (ví dụ vendor-specific), một schema minh họa:
+On **Microsoft SQL Server** (vendor-specific example), an illustrative schema:
 
 ~~~sql
 CREATE TABLE dbo.note_text (
@@ -383,9 +383,9 @@ CREATE TABLE dbo.note_text (
 );
 ~~~
 
-Đây là **DDL minh họa cho SQL Server**, không phải cú pháp portable cho tất cả DBMS. Khả năng lưu ký tự ngoài BMP như emoji phụ thuộc phiên bản/collation của SQL Server; dùng collation có hỗ trợ supplementary characters theo chính sách hệ thống. Trong SQL Server, thông số `n` của `NVARCHAR(n)` được đo theo **byte-pairs/đơn vị lưu trữ**, không thể mặc nhiên coi là “n Unicode code points” hay “n graphemes”. Đặc biệt một supplementary character cần một surrogate pair, có thể tốn **hai** byte-pairs.
+This is **illustrative DDL for SQL Server**, not portable syntax for all DBMSs. The ability to store characters outside the BMP such as emoji depends on SQL Server version/collation; use a collation supporting supplementary characters per system policy. In SQL Server, the parameter `n` in `NVARCHAR(n)` is measured in **byte-pairs/storage units**, and cannot automatically be treated as "n Unicode code points" or "n graphemes". In particular, a supplementary character needs a surrogate pair, which can take **two** byte-pairs.
 
-Một phương thức dùng **`DataSource` được inject** có thể minh họa cả đường ghi/đọc:
+A method using an **injected `DataSource`** can illustrate both write and read paths:
 
 ~~~java
 import java.sql.Connection;
@@ -419,7 +419,7 @@ public final class NoteWriter {
                 ps.setLong(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
-                        throw new SQLException("Không tìm thấy row vừa ghi");
+                        throw new SQLException("Inserted row not found");
                     }
                     String actual = rs.getNString("body");
                     String optional = rs.getNString("optional_text");
@@ -431,63 +431,63 @@ public final class NoteWriter {
 }
 ~~~
 
-Đây là **class có thể biên dịch với Java 17**, nhưng cần **SQL Server JDBC driver, DataSource, credentials, schema và quyền DB thật** mới chạy thành công. Không có `main` và không có output cố định. Phương thức chỉ minh họa round-trip; một test thật cũng phải setup/cleanup row, không dùng production database.
+This is a **class that compiles with Java 17**, but requires a **real SQL Server JDBC driver, DataSource, credentials, schema, and DB permissions** to run successfully. There is no `main` and no fixed output. The method only illustrates a round-trip; a real test must also set up/clean up rows and not use a production database.
 
-**Lưu ý:** ứng dụng production có transaction manager, retry policy và giới hạn kết nối; đoạn này không thay thế những trách nhiệm đó. `input` phải không null vì method gọi `input.equals(actual)`. Nếu cột có chính sách normalization/collation hoặc DB/driver có chuyển đổi, equality có thể false — đây là dấu hiệu cần điều tra chứ không nên tự normalize và che lỗi.
+**Note:** production applications have a transaction manager, retry policy, and connection limits; this snippet does not replace those responsibilities. `input` must be non-null because the method calls `input.equals(actual)`. If the column has a normalization/collation policy or the DB/driver performs conversion, equality may be false—that is a sign to investigate rather than normalizing automatically and hiding bugs.
 
-### SQL literal `N'...'` khác binding JDBC
+### SQL literal `N'...'` differs from JDBC binding
 
-Trong SQL Server, literal Unicode thường có cú pháp:
+In SQL Server, Unicode literals typically use the syntax:
 
 ~~~sql
 SELECT N'Tiếng Việt';
 ~~~
 
-Nhưng **không ghép literal đó bằng input của người dùng**:
+However, **do not assemble that literal using user input**:
 
 ~~~java
-// Không làm với dữ liệu không tin cậy:
+// Do not do this with untrusted data:
 String unsafe = "SELECT N'" + userText + "'";
 ~~~
 
-Đó là anti-pattern vì SQL injection/escaping. Với `PreparedStatement`, bạn sử dụng `?` và `setNString` cho cột national character; JDBC driver chịu trách nhiệm kiểu tham số, không cần tự thêm tiền tố `N` vào chuỗi đầu vào.
+That is an anti-pattern due to SQL injection/escaping. With `PreparedStatement`, you use `?` and `setNString` for national character columns; the JDBC driver handles the parameter type, without you needing to manually prepend `N` to the input string.
 
-## 8. Khác biệt thực tế theo database/driver
+## 8. Practical differences by database/driver
 
-Không có “một cách dùng NString là chuẩn cho mọi RDBMS”. Hãy xét ít nhất:
+There is no single "universal NString usage for every RDBMS". Consider at least:
 
-| Hệ quản trị | Dạng dữ liệu Unicode nên xem xét | Hệ quả đối với `setNString/getNString` |
+| DBMS | Unicode data types to consider | Implications for `setNString/getNString` |
 | --- | --- | --- |
-| **SQL Server** | `NCHAR`/`NVARCHAR`, hoặc `VARCHAR` với UTF-8 collation ở phiên bản hỗ trợ | Microsoft JDBC Driver hỗ trợ national-character APIs; cần cấu hình kiểu cột/collation, thử supplementary characters |
-| **Oracle Database** | `NCHAR`, `NVARCHAR2`, `NCLOB` và các character types khác theo DB character set | National character types có semantics riêng; chọn JDBC mapping theo Oracle driver/version |
-| **PostgreSQL** | `VARCHAR`/`TEXT` trong database encoding UTF8 | Unicode đầy đủ thường dùng `setString/getString`; không tự giả định driver ánh xạ `NString` giống SQL Server |
-| **MySQL/MariaDB** | `VARCHAR`/`TEXT` với `utf8mb4` và collation phù hợp | `setString/getString` có thể lưu cả emoji khi charset thực sự là utf8mb4; hỗ trợ national API cần xem driver cụ thể |
+| **SQL Server** | `NCHAR`/`NVARCHAR`, or `VARCHAR` with UTF-8 collation in supported versions | Microsoft JDBC Driver supports national-character APIs; configure column type/collation, test supplementary characters |
+| **Oracle Database** | `NCHAR`, `NVARCHAR2`, `NCLOB`, and other character types per DB character set | National character types have specific semantics; choose JDBC mapping per Oracle driver/version |
+| **PostgreSQL** | `VARCHAR`/`TEXT` in UTF8 database encoding | Full Unicode usually uses `setString/getString`; do not assume the driver maps `NString` like SQL Server |
+| **MySQL/MariaDB** | `VARCHAR`/`TEXT` with `utf8mb4` and suitable collation | `setString/getString` can store even emoji when the charset is truly `utf8mb4`; check specific driver for national API support |
 
-### SQL Server: national types và supplementary characters
+### SQL Server: national types and supplementary characters
 
-Microsoft SQL Server có `NVARCHAR`/`NCHAR` và Microsoft JDBC Driver công bố hỗ trợ `setNString`/`getNString`. Nhưng muốn lưu đúng emoji **ngoài BMP**, còn phải xét **supplementary-character-aware collations** và phiên bản SQL Server. Trong SQL Server hiện đại, `VARCHAR` với UTF-8-enabled collation cũng là một lựa chọn lưu Unicode đầy đủ. Vì vậy:
+Microsoft SQL Server has `NVARCHAR`/`NCHAR`, and the Microsoft JDBC Driver documents support for `setNString`/`getNString`. However, to properly store emoji **outside the BMP**, you must also consider **supplementary-character-aware collations** and the SQL Server version. In modern SQL Server, `VARCHAR` with a UTF-8-enabled collation is also an option for storing full Unicode. Therefore:
 
-- Không nói `NVARCHAR` là cách duy nhất có Unicode trên SQL Server.
-- Không nói cứ có `NVARCHAR` là mọi collation/phiên bản đều xử lý supplementary characters tương đương.
-- Không so `NVARCHAR(10)` như thể chứa đúng 10 grapheme clusters hoặc 10 Unicode code points. Kiểm tra byte-pair/storage semantics.
-- Không giả định `getNString` tự sửa chuỗi đã bị cắt, hoặc do DB đang dùng collation không phù hợp.
-- Khi dùng SQL Server national parameter, `setNString` có thể giúp driver truyền giá trị với định danh kiểu national thích hợp thay vì phụ thuộc conversion ngầm của `VARCHAR`.
+- Do not say `NVARCHAR` is the only way to have Unicode on SQL Server.
+- Do not say having `NVARCHAR` means every collation/version handles supplementary characters equivalently.
+- Do not treat `NVARCHAR(10)` as holding exactly 10 grapheme clusters or 10 Unicode code points. Check byte-pair/storage semantics.
+- Do not assume `getNString` fixes an already truncated string, or issues caused by an unsuitable DB collation.
+- When using a SQL Server national parameter, `setNString` can help the driver pass the value with the appropriate national type identifier instead of relying on implicit `VARCHAR` conversion.
 
-### PostgreSQL và MySQL: Unicode không đòi hỏi tên SQL NVARCHAR
+### PostgreSQL and MySQL: Unicode does not require the SQL NVARCHAR name
 
-PostgreSQL database encoding UTF8 cho phép lưu Unicode trong những cột `VARCHAR`/`TEXT` thông thường, và Java `String` có thể được đọc/ghi qua `setString`/`getString` của PostgreSQL JDBC driver. MySQL cần chọn `utf8mb4` thực sự (không dùng character set 3-byte khiến emoji ngoài BMP không biểu diễn được). Đây là vấn đề **schema/connection character set**, không phải yêu cầu rằng mọi code có tiếng Việt/emoji bắt buộc gọi `setNString`.
+A PostgreSQL database with UTF8 encoding allows storing Unicode in regular `VARCHAR`/`TEXT` columns, and Java `String` can be read/written via `setString`/`getString` on the PostgreSQL JDBC driver. MySQL requires selecting true `utf8mb4` (not a 3-byte character set that cannot represent emoji outside the BMP). This is a matter of **schema/connection character set**, not a requirement that every piece of code with Vietnamese/emoji must call `setNString`.
 
-Kiểm tra driver hiện tại: có driver ném `SQLFeatureNotSupportedException` cho national-character methods hoặc có mapping riêng. Khi DB dùng cột `VARCHAR/TEXT` lưu UTF-8 đầy đủ, dùng `setString/getString` đúng driver/schema có thể là **giải pháp hiện đại và chính xác**.
+Check the current driver: some drivers throw `SQLFeatureNotSupportedException` for national-character methods or have dedicated mappings. When the DB uses `VARCHAR/TEXT` columns storing full UTF-8, using `setString/getString` matching the driver/schema can be the **modern and accurate solution**.
 
-### NCHAR có thể có padding
+### NCHAR may have padding
 
-Cột `NCHAR(n)` có thể được DBMS **pad khoảng trắng** tới chiều dài cố định. Nếu đọc lại bằng `getNString` và so sánh chuỗi nguyên bản có thể thấy trailing spaces hoặc semantics khác tùy driver. Không tự dùng `trim()`/`strip()` trên mọi dữ liệu: khoảng trắng cuối có thể có ý nghĩa. Nếu cần text biến thiên, `NVARCHAR`/`VARCHAR` thường là lựa chọn rõ ràng hơn.
+An `NCHAR(n)` column may be **space-padded** by the DBMS to a fixed length. Reading it back with `getNString` and comparing to the original string may reveal trailing spaces or different semantics depending on the driver. Do not blindly use `trim()`/`strip()` on all data: trailing spaces may be significant. If variable text is needed, `NVARCHAR`/`VARCHAR` is usually a clearer choice.
 
-## 9. Unicode không chỉ là tiếng Việt có dấu
+## 9. Unicode is more than Vietnamese diacritics
 
-### UTF-16 code units, code points và grapheme clusters
+### UTF-16 code units, code points, and grapheme clusters
 
-Xét:
+Consider:
 
 ~~~java
 String s = "Tiếng Việt \uD83D\uDE00";
@@ -495,23 +495,23 @@ System.out.println(s.length());                           // 13 UTF-16 units
 System.out.println(s.codePointCount(0, s.length()));       // 12 code points
 ~~~
 
-Đây là đoạn trong method với kết quả cố định về **Java String**, không phụ thuộc database. Một code point ngoài Basic Multilingual Plane như U+1F600 dùng **hai UTF-16 code units**. Một emoji sequence có zero-width joiner hoặc một ký tự có dấu kết hợp có thể bao gồm **nhiều code points nhưng được hiển thị thành một grapheme cluster**.
+This is an in-method snippet with fixed output for **Java String**, independent of any database. A code point outside the Basic Multilingual Plane like U+1F600 uses **two UTF-16 code units**. An emoji sequence with a zero-width joiner or a character with combining marks can consist of **multiple code points while rendering as a single grapheme cluster**.
 
-Hệ quả:
+Consequences:
 
-- `String.length()` không đồng nghĩa số “ký tự nhìn thấy” trên màn hình.
-- `NVARCHAR(n)` của một DBMS không nhất thiết đo bằng code points hoặc grapheme clusters.
-- Trước khi validate độ dài, phải nêu rõ đang giới hạn **bytes lưu trữ, code units, code points hay grapheme clusters**.
-- Không cắt chuỗi Java bằng `substring(0, max)` theo code-unit boundary nếu có nguy cơ chia đôi surrogate pair.
-- Dữ liệu Unicode có thể chứa combining marks, variation selectors, right-to-left marks và emoji sequences; thử cả những tình huống này.
+- `String.length()` is not synonymous with the number of "visible characters" on screen.
+- A DBMS's `NVARCHAR(n)` is not necessarily measured in code points or grapheme clusters.
+- Before validating length, you must state whether you are limiting **storage bytes, code units, code points, or grapheme clusters**.
+- Do not truncate a Java string with `substring(0, max)` at a code-unit boundary if there is a risk of splitting a surrogate pair.
+- Unicode data may contain combining marks, variation selectors, right-to-left marks, and emoji sequences; test these scenarios as well.
 
-### NFC/NFD và nguyên văn dữ liệu
+### NFC/NFD and data fidelity
 
-Hai String sau có thể nhìn giống nhau nhưng **khác chuỗi UTF-16**:
+The following two Strings may look identical yet have **different UTF-16 sequences**:
 
 ~~~java
-String composed = "\u00E9";  // é (một code point).
-String decomposed = "e\u0301"; // e + dấu sắc (hai code points).
+String composed = "\u00E9";  // é (one code point).
+String decomposed = "e\u0301"; // e + acute accent (two code points).
 
 System.out.println(composed.equals(decomposed)); // false
 System.out.println(
@@ -520,17 +520,17 @@ System.out.println(
                         decomposed, Normalizer.Form.NFC))); // true
 ~~~
 
-Đây là đoạn trong method cần import `java.text.Normalizer`. `setNString/getNString` không có hợp đồng tự chạy Unicode Normalization. Database collation có thể coi hai dạng tương đương khi **so sánh SQL**, nhưng điều đó không chứng minh giá trị bytes/Java String sau round-trip phải giống hệt.
+This is an in-method snippet requiring `import java.text.Normalizer`. `setNString/getNString` has no contract to automatically run Unicode Normalization. Database collation may treat both forms as equivalent in **SQL comparisons**, but that does not prove the bytes/Java String after a round-trip must be identical.
 
-**Đừng âm thầm normalize trong lớp persistence** nếu dữ liệu cần giữ nguyên văn, chữ ký số, audit, định danh hoặc tài liệu học thuật. Nếu nghiệp vụ cần canonical matching, định nghĩa policy rõ: lưu original, tạo normalized match key, và áp dụng nhất quán ở input/query.
+**Do not silently normalize in the persistence layer** if data must remain verbatim, such as digital signatures, audits, identifiers, or scholarly documents. If business logic requires canonical matching, define a clear policy: store the original, create a normalized match key, and apply it consistently on input/query.
 
-### Ký tự thay thế `�` không đủ để chẩn đoán
+### The replacement character `` is not enough for diagnosis
 
-U+FFFD REPLACEMENT CHARACTER xuất hiện có thể là dấu hiệu lỗi decoding ở một giai đoạn nào đó, nhưng cũng có thể là **ký tự thật được người dùng nhập**. Khi điều tra, kiểm tra input source, HTTP encoding, driver, DB schema, connection charset và dữ liệu raw tại từng ranh giới; không chỉ tìm dấu `?` hoặc `�` trong screenshot.
+The appearance of U+FFFD REPLACEMENT CHARACTER may indicate a decoding error at some stage, or it may be an **actual character entered by the user**. When investigating, inspect the input source, HTTP encoding, driver, DB schema, connection charset, and raw data at every boundary; do not just look for `?` or `` in screenshots.
 
-## 10. Dữ liệu lớn: `setNCharacterStream`, `getNCharacterStream` và `NClob`
+## 10. Large data: `setNCharacterStream`, `getNCharacterStream`, and `NClob`
 
-Với national character text lớn, thay vì materialize toàn bộ giá trị trong RAM rồi gọi `setNString`, JDBC có:
+For large national character text, instead of materializing the whole value in RAM and calling `setNString`, JDBC provides:
 
 ~~~java
 void setNCharacterStream(int parameterIndex, Reader reader, long length)
@@ -539,9 +539,9 @@ void setNCharacterStream(int parameterIndex, Reader reader)
         throws SQLException;
 ~~~
 
-Đây là chữ ký **minh họa API**. Javadoc nêu `length` là **số ký tự** trong stream, **không phải số byte UTF-8**; `java.io.Reader` đọc Java `char`/UTF-16 code units. Với supplementary characters, cần đếm đúng theo hợp đồng Reader/driver, không dùng `codePointCount` thay cho `String.length()` một cách máy móc.
+These are **API signature illustrations**. Javadoc states `length` is the **number of characters** in the stream, **not the number of UTF-8 bytes**; `java.io.Reader` reads Java `char`/UTF-16 code units. With supplementary characters, count accurately according to the Reader/driver contract rather than mechanically substituting `codePointCount` for `String.length()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "Bản dài có Unicode 😀";
@@ -553,85 +553,85 @@ try (StringReader reader = new StringReader(text);
 }
 ~~~
 
-Đây là đoạn minh họa trong method: cần `java.io.StringReader`, `PreparedStatement`, `connection` và schema thích hợp; đoạn này không phải một file chạy độc lập. `StringReader` chỉ minh họa stream interface, **không tiết kiệm memory** vì `text` đã là String trong RAM. Với dữ liệu lớn thật, dùng reader có nguồn phù hợp. Giữ `Reader` mở cho tới khi statement thực thi xong, vì driver có thể **đọc trễ** trong `executeUpdate`.
+This is an illustrative snippet inside a method: it requires `java.io.StringReader`, `PreparedStatement`, `connection`, and a suitable schema; this snippet is not a standalone runnable file. `StringReader` only illustrates the stream interface and **does not save memory** since `text` is already a String in RAM. For genuinely large data, use a reader backed by an appropriate source. Keep `Reader` open until the statement finishes executing, because the driver may **read lazily** during `executeUpdate`.
 
-Đọc stream:
+Reading a stream:
 
 ~~~java
 try (Reader reader = rows.getNCharacterStream("body")) {
     if (reader == null) {
-        // SQL NULL; xử lý trước khi đọc.
+        // SQL NULL; handle before reading.
     } else {
         char[] buffer = new char[4096];
         int count;
         while ((count = reader.read(buffer)) != -1) {
-            // Xử lý các char với logic có thể đi qua ranh giới buffer.
+            // Process chars with logic capable of crossing buffer boundaries.
         }
     }
 }
 ~~~
 
-Đây là đoạn minh họa trong method, cần `Reader` và xử lý `IOException`/`SQLException` theo môi trường. **Không** giả định một lần `Reader.read` trả về một grapheme hay một code point hoàn chỉnh: surrogate pairs có thể bị chia ở ranh giới buffer. Ngoài ra, với nhiều drivers, gọi getter mới trên cùng ResultSet có thể đóng stream đang mở; đọc/đóng stream trước khi yêu cầu cột tiếp theo.
+This is an illustrative snippet inside a method, requiring `Reader` and `IOException`/`SQLException` handling per environment. **Do not** assume a single `Reader.read` returns a complete grapheme or code point: surrogate pairs can be split across buffer boundaries. Additionally, with many drivers, calling another getter on the same ResultSet can close an open stream; read and close the stream before requesting the next column.
 
-Với `NCLOB`, JDBC có `NClob`, `setNClob`, `getNClob`. Chọn theo **kiểu cột và kích thước thực tế**, không phải vì `String` có Unicode. Dữ liệu thường vài KB không nhất thiết cần NCLOB.
+For `NCLOB`, JDBC has `NClob`, `setNClob`, and `getNClob`. Choose based on **actual column type and size**, not simply because a `String` contains Unicode. Data of a few KB does not necessarily require NCLOB.
 
-## 11. Unicode correctness phải được chứng minh bằng integration test
+## 11. Unicode correctness must be proven by integration tests
 
-Một unit test sử dụng fake `PreparedStatement` như phần 6 chỉ chứng minh code gọi API đúng. Một integration test cần có **driver chính thức, database thật, schema và connection config giống production**.
+A unit test using a fake `PreparedStatement` like in section 6 only proves the code calls the API properly. An integration test requires the **official driver, a real database, and production-like schema and connection config**.
 
-### Ma trận dữ liệu đầu vào
+### Input data matrix
 
-| Nhóm test | Input ví dụ | Muốn phát hiện |
+| Test group | Example input | What to detect |
 | --- | --- | --- |
-| ASCII | `"Hello"` | Trường hợp cơ sở |
-| Tiếng Việt NFC | `"Tiếng Việt có dấu"` | Mất dấu hoặc encoding sai |
-| Dạng decomposed | `"e\u0301"` | Normalization không mong muốn |
-| CJK | `"東京 中文 한국어"` | Character set/collation giới hạn |
-| Emoji ngoài BMP | `"😀"` | Surrogate pair và supplementary support |
-| Emoji sequence | `"👩‍💻"` | ZWJ và nhiều code points |
-| Ký tự RTL | Một chuỗi Arabic/Hebrew | Bảo toàn text, không nhầm giao diện RTL với storage |
-| Chuỗi rỗng | `""` | Khác SQL NULL theo DBMS |
-| SQL NULL | `setNull(i, Types.NVARCHAR)` | `getNString(...) == null` và `wasNull()` |
-| Khoảng trắng | `"  "`, tab/newline | Không tự trim, đúng semantics cột |
-| Dữ liệu nhiều byte | Đoạn dài có emoji/tiếng Việt | Length, truncation và resource behavior |
-| Biên độ cột | Gần và vượt giới hạn NVARCHAR | Driver/server lỗi thay vì cắt âm thầm |
-| Ký tự đặc biệt SQL | `"O'Reilly 😀"` | PreparedStatement binding an toàn |
+| ASCII | `"Hello"` | Baseline case |
+| NFC Vietnamese | `"Tiếng Việt có dấu"` | Lost diacritics or wrong encoding |
+| Decomposed form | `"e\u0301"` | Unwanted normalization |
+| CJK | `"東京 中文 한국어"` | Character set/collation limits |
+| Emoji outside BMP | `"😀"` | Surrogate pair and supplementary support |
+| Emoji sequence | `"👩‍💻"` | ZWJ and multiple code points |
+| RTL characters | An Arabic/Hebrew string | Text preservation, not confusing RTL UI with storage |
+| Empty string | `""` | Distinction from SQL NULL per DBMS |
+| SQL NULL | `setNull(i, Types.NVARCHAR)` | `getNString(...) == null` and `wasNull()` |
+| Whitespace | `"  "`, tab/newline | No automatic trimming, proper column semantics |
+| Multi-byte data | Long text with emoji/Vietnamese | Length, truncation, and resource behavior |
+| Column boundary | Near and exceeding NVARCHAR limit | Driver/server errors instead of silent truncation |
+| SQL special characters | `"O'Reilly 😀"` | Safe PreparedStatement binding |
 
-### Kiểm tra round-trip thật
+### Real round-trip verification
 
-1. Dùng schema phù hợp và một **test database riêng**, không phải production.
-2. Đọc `DatabaseMetaData.getColumns(...)` hoặc schema metadata để biết cột dùng SQL type nào; có thể so `DATA_TYPE` với `Types.NVARCHAR` và `TYPE_NAME` theo vendor. **Không** dựa 100% vào một mapping type name portable vì driver có thể trình bày khác nhau.
-3. Insert input bằng `setNString` nếu national-character type và driver hỗ trợ.
-4. Read bằng `getNString`, so `input.equals(output)` và kiểm tra các `codePoints()`, đặc biệt emoji/combining sequences.
-5. Kiểm tra null/empty và có/không padding ở fixed-length types.
-6. Chạy cùng DBMS version, collation, connection encoding và JDBC driver version production sẽ dùng.
-7. Test upgrade JDBC driver và DB migration để phát hiện thay đổi conversion/collation.
-8. Đảm bảo test cleanup các rows và đóng `ResultSet`, `Statement`, `Connection` bằng try-with-resources.
+1. Use an appropriate schema and a **dedicated test database**, not production.
+2. Read `DatabaseMetaData.getColumns(...)` or schema metadata to see which SQL type the column uses; you can compare `DATA_TYPE` with `Types.NVARCHAR` and `TYPE_NAME` per vendor. **Do not** rely 100% on a single portable type-name mapping because drivers may present them differently.
+3. Insert input using `setNString` if the national-character type and driver support it.
+4. Read using `getNString`, compare `input.equals(output)` and inspect `codePoints()`, especially emoji/combining sequences.
+5. Check null/empty and presence/absence of padding in fixed-length types.
+6. Run against the exact DBMS version, collation, connection encoding, and JDBC driver version that production will use.
+7. Test JDBC driver upgrades and DB migrations to catch conversion/collation changes.
+8. Ensure tests clean up rows and close `ResultSet`, `Statement`, and `Connection` via try-with-resources.
 
-**Không test round-trip chỉ bằng cách in stdout**: terminal hoặc font có thể hiển thị sai dù text đúng. Dùng assertions trên Java String/code points; với yêu cầu byte-perfect, thêm kiểm tra format/encoding ở lớp lưu trữ phù hợp DBMS.
+**Do not verify round-trips merely by printing to stdout**: terminals or fonts can display glyphs incorrectly even when the text is valid. Use assertions on Java Strings/code points; for byte-perfect requirements, add format/encoding checks at the storage layer appropriate to the DBMS.
 
-### Nếu `SQLFeatureNotSupportedException` xuất hiện
+### If `SQLFeatureNotSupportedException` occurs
 
-Đừng catch rồi **lặng lẽ đổi `setNString` thành `setString`** trong mọi trường hợp. Hãy xác định trước:
+Do not catch it and **silently switch `setNString` to `setString`** in every case. Determine beforehand:
 
-- Database có national-character type thật không?
-- Driver có hỗ trợ `setNString/getNString` cho version đang dùng không?
-- Cột có được thiết kế bằng `VARCHAR/TEXT` Unicode theo database encoding thay vì `NVARCHAR` không?
-- Nếu dùng `setString/getString` thay thế, **một integration test có xác nhận Unicode round-trip không?**
+- Does the database actually have a national-character type?
+- Does the driver support `setNString/getNString` for the version in use?
+- Was the column designed as Unicode `VARCHAR/TEXT` per database encoding instead of `NVARCHAR`?
+- If falling back to `setString/getString`, **does an integration test verify the Unicode round-trip?**
 
-**Fallback chỉ an toàn khi được chứng minh với schema/driver cụ thể**; nó không phải một quy tắc JDBC chung.
+**Fallback is only safe when proven against a specific schema/driver**; it is not a universal JDBC rule.
 
-## 12. Hiệu suất, batch, indexing và collation
+## 12. Performance, batching, indexing, and collation
 
-### Parameter type có thể ảnh hưởng execution plan
+### Parameter type can affect execution plans
 
-Trên một số database, parameter bound kiểu `NVARCHAR` được so sánh với cột `VARCHAR` có thể kích hoạt **implicit conversion**. Tùy direction conversion, collation và optimizer, điều này có thể ảnh hưởng cách sử dụng index hoặc execution plan.
+On some databases, comparing a parameter bound as `NVARCHAR` against a `VARCHAR` column can trigger **implicit conversion**. Depending on conversion direction, collation, and optimizer, this can affect index usage or the execution plan.
 
-Ví dụ, nếu schema dùng `VARCHAR` với UTF-8 collation và driver đã hỗ trợ Unicode đúng bằng `setString`, cố dùng `setNString` cho mọi parameter không nhất thiết cải thiện đúng/sai hay hiệu năng. Ngược lại, nếu cột thực sự là `NVARCHAR` trên SQL Server, national binding có thể giúp khớp kiểu tốt hơn.
+For example, if the schema uses `VARCHAR` with a UTF-8 collation and the driver already handles Unicode properly via `setString`, forcing `setNString` on every parameter does not necessarily improve correctness or performance. Conversely, if the column is actually `NVARCHAR` on SQL Server, national binding may provide a better type match.
 
-**Chọn phương thức theo schema và đo với driver/DBMS thật**, không chọn vì tên method có vẻ “mới hơn”.
+**Choose methods based on the schema and measure with the real driver/DBMS**, rather than choosing a method because its name looks "newer".
 
-### Batch nhiều dòng
+### Multi-row batching
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -645,89 +645,89 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Đây là **mã minh họa trong method** có `connection`, `texts`, `firstId` hợp lệ; schema và driver phải hỗ trợ. Thao tác batch không thay yêu cầu kiểm soát transaction, rollback, batch size, parameter count và failure semantics. Với văn bản rất lớn, giới hạn batch size để không gây áp lực bộ nhớ.
+This is **illustrative code inside a method** with valid `connection`, `texts`, and `firstId`; the schema and driver must support it. Batching does not eliminate the need to control transactions, rollbacks, batch size, parameter count, and failure semantics. For very large text, limit batch size to avoid memory pressure.
 
-### Collation ảnh hưởng so sánh, không phải `getNString` tự “dịch nghĩa”
+### Collation affects comparison, not `getNString` "translating" text
 
-Một collation có thể case-insensitive hoặc accent-insensitive, nên SQL `WHERE name = ?` có thể coi hai chuỗi khác nhau là cùng key. Điều đó **không đồng nghĩa** `getNString` trả chuỗi đã lowercase, bỏ dấu hoặc NFC-normalized. Cần tách:
+A collation may be case-insensitive or accent-insensitive, so SQL `WHERE name = ?` may treat two different strings as the same key. That **does not mean** `getNString` returns a lowercased, unaccented, or NFC-normalized string. Keep separate:
 
-- **Storage / Unicode encoding:** dữ liệu nào được giữ nguyên.
-- **Comparison/sort:** database collation định nghĩa equality/order.
-- **Application normalization:** policy riêng nếu muốn chuẩn hóa cho search, uniqueness hoặc authentication.
+- **Storage / Unicode encoding:** what data is preserved verbatim.
+- **Comparison/sort:** database collation defines equality/ordering.
+- **Application normalization:** dedicated policy if normalization is desired for search, uniqueness, or authentication.
 
-Đặc biệt khi lưu định danh người dùng, đừng thay đổi normalization/collation mà không phân tích collision (ví dụ nhiều tên trước đây khác nhau có thể so sánh bằng nhau), index/unique constraints và migration.
+Especially when storing user identifiers, do not alter normalization/collation without analyzing collisions (e.g., previously distinct names becoming equal), index/unique constraints, and migration impact.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Nhận định hoặc code sai | Vì sao sai | Cách làm đúng |
+| Wrong claim or code | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| “Tiếng Việt thì bắt buộc phải `setNString`.” | PostgreSQL UTF8 / MySQL utf8mb4 có thể lưu Unicode qua `VARCHAR/TEXT` và `setString` | Chọn theo schema và driver |
-| “`setString` chỉ hỗ trợ ASCII.” | Java String và driver có thể truyền Unicode đầy đủ | Test DB encoding và mapping thực |
-| “`setNString` đảm bảo không bao giờ mất emoji.” | DB collation/charset/length có thể không hỗ trợ | Test supplementary character round-trip |
-| “JDBC NString = UTF-8.” | Java String UTF-16; N nói về SQL national character types | Phân biệt Java/driver/database |
-| “`getNString` trả byte array.” | Trả Java `String` hoặc null | Dùng `String` và code points |
-| “Parameter bắt đầu từ 0.” | JDBC parameter index bắt đầu từ 1 | `setNString(1, value)` |
-| “Cột SELECT index bắt đầu từ 0.” | JDBC column index bắt đầu từ 1 | `getNString(1)` |
-| “`getNString` null = empty.” | SQL NULL trả null, empty string khác | `setNull` và kiểm tra `wasNull` |
-| “`wasNull()` sau getter khác vẫn nói về cột cũ.” | Nó phản ánh getter gần nhất | Gọi ngay sau getter cần kiểm tra |
-| “`setNString` tự chạy câu INSERT.” | Chỉ bind parameter | Gọi `executeUpdate` |
-| “Đầu vào có dấu phải `getBytes("UTF-8")` rồi bind.” | Dễ double-encode/ghi sai type | Truyền Java `String` trực tiếp |
-| “Dùng `String.length()` để giới hạn code points.” | `length()` đếm UTF-16 code units | Chọn phép đo đúng với schema |
-| “`NVARCHAR(10)` chứa 10 emoji trên mọi DBMS.” | Length units và supplementary handling phụ thuộc sản phẩm | Kiểm tra vendor semantics |
-| “NString tự NFC-normalize.” | Không có hợp đồng normalization | Chính sách normalization riêng |
-| “Mọi driver đều hỗ trợ national character API.” | Có thể ném `SQLFeatureNotSupportedException` | Kiểm tra driver version và integration |
-| “Dùng `setNString` tránh SQL injection, `setString` thì không.” | Cả hai đều bind values qua PreparedStatement | Không nối input vào SQL |
-| “Nếu test với proxy pass thì production DB chắc chắn đúng.” | Proxy không thực hiện transcoding/storage | Test DB thật |
-| “Đổi sang `setUnicodeStream` vì là API Unicode.” | API này đã deprecated, không còn là hướng hiện đại | `setNString`/`setNCharacterStream` theo schema |
-| “`NCHAR` không bao giờ thêm khoảng trắng.” | Fixed-length types có thể pad | Dùng type phù hợp, test exact |
-| “Một câu SQL compare khác nhau chứng minh database đã sửa text.” | Collation equality khác raw String equality | Kiểm tra kết quả và code points |
+| "Vietnamese requires `setNString`." | PostgreSQL UTF8 / MySQL utf8mb4 can store Unicode via `VARCHAR/TEXT` and `setString` | Choose based on schema and driver |
+| "`setString` only supports ASCII." | Java String and drivers can transmit full Unicode | Test DB encoding and real mapping |
+| "`setNString` guarantees emoji are never lost." | DB collation/charset/length may not support them | Test supplementary character round-trips |
+| "JDBC NString = UTF-8." | Java String is UTF-16; N refers to SQL national character types | Distinguish Java/driver/database |
+| "`getNString` returns a byte array." | Returns a Java `String` or null | Use `String` and code points |
+| "Parameters start at 0." | JDBC parameter indices start at 1 | `setNString(1, value)` |
+| "SELECT column indices start at 0." | JDBC column indices start at 1 | `getNString(1)` |
+| "`getNString` null = empty." | SQL NULL returns null; empty string is distinct | `setNull` and check `wasNull` |
+| "`wasNull()` after another getter still refers to the old column." | It reflects the most recent getter | Call immediately after the getter to inspect |
+| "`setNString` executes the INSERT automatically." | It only binds the parameter | Call `executeUpdate` |
+| "Accented input must call `getBytes("UTF-8")` before binding." | Prone to double-encoding / wrong type | Pass Java `String` directly |
+| "Use `String.length()` to limit code points." | `length()` counts UTF-16 code units | Pick the measurement matching the schema |
+| "`NVARCHAR(10)` holds 10 emoji on every DBMS." | Length units and supplementary handling vary by product | Check vendor semantics |
+| "NString automatically NFC-normalizes." | No normalization contract exists | Implement dedicated normalization policy |
+| "Every driver supports national character APIs." | May throw `SQLFeatureNotSupportedException` | Check driver version and integration |
+| "Using `setNString` prevents SQL injection, `setString` does not." | Both bind values via PreparedStatement | Never concatenate input into SQL |
+| "If proxy tests pass, production DB definitely works." | Proxy performs no transcoding/storage | Test on a real DB |
+| "Switch to `setUnicodeStream` because it is a Unicode API." | That API is deprecated and no longer modern | `setNString`/`setNCharacterStream` per schema |
+| "`NCHAR` never adds spaces." | Fixed-length types may pad | Use an appropriate type, test exactness |
+| "A SQL comparison match proves the database altered the text." | Collation equality differs from raw String equality | Inspect output and code points |
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-1. **Thiết kế schema:** biết database đang dùng `NCHAR/NVARCHAR` hay `VARCHAR/TEXT` với Unicode character set, cùng length semantics.
-2. **Chọn API:** national character SQL types → cân nhắc `setNString/getNString`; Unicode column non-national → có thể là `setString/getString` đúng.
-3. **Kiểm tra driver:** JDBC driver version hỗ trợ method và type cụ thể, không dựa vào tên method chung.
-4. **Bảo vệ input:** dùng parameterized `PreparedStatement`, validate length trước/bên trong DB, không encode/escape tự phát.
-5. **Thử emoji/CJK/tiếng Việt:** so input với output bằng `equals`/code points; xác nhận surrogate pairs và grapheme sequences.
-6. **Xử lý SQL NULL:** `setNull(i, Types.NVARCHAR)` và `getNString(...) == null` khi phù hợp; phân biệt empty string theo DBMS.
-7. **Kiểm tra normalization:** có cần giữ bản gốc NFC/NFD hoặc tạo match key riêng? Không tự NFKC mọi text.
-8. **Kiểm tra collation:** case/accent sensitivity, duplicate keys và index behavior.
-9. **Kiểm tra performance:** implicit conversions, batch size, connection usage và streaming large text.
-10. **Cơ chế lỗi:** xử lý `SQLException`/`SQLFeatureNotSupportedException`, không âm thầm fallback có thể mất dữ liệu.
-11. **Quản lý tài nguyên:** `Connection`, `PreparedStatement`, `ResultSet`, `Reader`/`NClob` đều cần lifecycle phù hợp.
-12. **Regression:** chạy cùng driver/DBMS/charset/collation với production khi nâng cấp version.
+1. **Design schema:** know whether the database uses `NCHAR/NVARCHAR` or `VARCHAR/TEXT` with a Unicode character set, plus length semantics.
+2. **Choose API:** national character SQL types → consider `setNString/getNString`; non-national Unicode columns → `setString/getString` may be appropriate.
+3. **Check driver:** verify the JDBC driver version supports the specific method and type, rather than relying on generic method names.
+4. **Protect input:** use parameterized `PreparedStatement`, validate length before/inside the DB, do not encode/escape manually.
+5. **Test emoji/CJK/Vietnamese:** compare input against output with `equals`/code points; verify surrogate pairs and grapheme sequences.
+6. **Handle SQL NULL:** `setNull(i, Types.NVARCHAR)` and `getNString(...) == null` where appropriate; distinguish empty strings per DBMS.
+7. **Check normalization:** determine whether the original NFC/NFD must be kept or a separate match key created; do not blindly NFKC all text.
+8. **Check collation:** case/accent sensitivity, duplicate keys, and index behavior.
+9. **Check performance:** implicit conversions, batch size, connection usage, and streaming large text.
+10. **Error handling:** handle `SQLException`/`SQLFeatureNotSupportedException`, do not silently fall back in ways that could lose data.
+11. **Resource management:** `Connection`, `PreparedStatement`, `ResultSet`, `Reader`/`NClob` all need proper lifecycles.
+12. **Regression:** run with the same driver/DBMS/charset/collation as production when upgrading versions.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. **`setNString` nhận Java bytes hay String?** Nhận `String`; JDBC driver thực hiện conversion tới national character SQL type.
-2. **`getNString` trả kiểu Java nào?** `String` hoặc null cho SQL NULL.
-3. **Hai method NString nhắm những SQL types nào?** `NCHAR`, `NVARCHAR`, `LONGNVARCHAR` theo hợp đồng JDBC.
-4. **Dùng `setNString(0, text)` đúng không?** Không, parameter index bắt đầu từ 1.
-5. **Có nên dùng `setNString` cho mọi cột `VARCHAR` UTF8?** Không mặc nhiên; phụ thuộc database schema và driver.
-6. **SQL NULL khác `""` như thế nào?** SQL NULL biểu thị thiếu/không có giá trị, còn empty là một String có độ dài 0 (semantics DBMS có thể khác).
-7. **Cần `wasNull()` khi nào?** Khi muốn biết getter gần nhất có đọc SQL NULL; gọi ngay sau getter.
-8. **Emoji U+1F600 chiếm bao nhiêu `char` trong Java?** Hai UTF-16 code units, một code point.
-9. **`setNString` có tự chuẩn hóa NFC không?** Không; normalization là policy riêng.
-10. **`SQLFeatureNotSupportedException` cho biết điều gì?** Driver không hỗ trợ method/feature đang dùng; xem lại driver và schema, không fallback mù.
-11. **Vì sao unit test proxy không đủ?** Không có transcoding, DB column, collation hoặc socket thật.
-12. **Dùng `getString` có mất Unicode trên PostgreSQL UTF8 không?** Không phải mặc định; driver/schema đúng có thể trả Unicode nguyên vẹn.
-13. **Vì sao NCHAR fixed length có thể làm round-trip equality thất bại?** Padding spaces hoặc semantics cột.
-14. **`setNCharacterStream` length tính theo bytes UTF8 hay Reader characters?** Theo số ký tự của Reader, không phải UTF8 bytes.
-15. **`setNString` có chống SQL injection không?** Nó bind parameter, nhưng `setString` cũng vậy; mấu chốt là không ghép user text vào SQL.
-16. **Nếu cột NVARCHAR đủ dài mà emoji vẫn sai, cần kiểm tra gì?** DBMS/version/collation supplementary support, driver, input String và pipeline encoding.
+1. **Does `setNString` accept Java bytes or a String?** It accepts a `String`; the JDBC driver performs conversion to the national character SQL type.
+2. **What Java type does `getNString` return?** `String`, or null for SQL NULL.
+3. **Which SQL types do the two NString methods target?** `NCHAR`, `NVARCHAR`, `LONGNVARCHAR` per the JDBC contract.
+4. **Is `setNString(0, text)` valid?** No, parameter indices start at 1.
+5. **Should `setNString` be used for every UTF8 `VARCHAR` column?** Not by default; it depends on the database schema and driver.
+6. **How does SQL NULL differ from `""`?** SQL NULL indicates missing/absent value, whereas empty is a String of length 0 (DBMS semantics may vary).
+7. **When is `wasNull()` needed?** When you need to know whether the most recent getter read SQL NULL; call it immediately after the getter.
+8. **How many `char` values does the emoji U+1F600 occupy in Java?** Two UTF-16 code units, one code point.
+9. **Does `setNString` automatically normalize to NFC?** No; normalization is a separate policy.
+10. **What does `SQLFeatureNotSupportedException` indicate?** The driver does not support the method/feature being used; review the driver and schema rather than falling back blindly.
+11. **Why aren't proxy unit tests sufficient?** There is no real transcoding, DB column, collation, or socket.
+12. **Does using `getString` lose Unicode on PostgreSQL UTF8?** Not by default; a proper driver/schema returns Unicode intact.
+13. **Why can fixed-length NCHAR cause round-trip equality to fail?** Padding spaces or column semantics.
+14. **Is `setNCharacterStream` length measured in UTF8 bytes or Reader characters?** By the number of Reader characters, not UTF8 bytes.
+15. **Does `setNString` prevent SQL injection?** It binds a parameter, as does `setString`; the key is not concatenating user text into SQL.
+16. **If an NVARCHAR column is long enough yet emoji still fail, what should be checked?** DBMS/version/collation supplementary support, driver, input String, and encoding pipeline.
 
-## 16. Tài liệu chuẩn còn áp dụng
+## 16. Authoritative current references
 
-- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): `setString`, `setNString`, `setNull`, `setNCharacterStream`, `setNClob` và các exceptions.
-- [Java SE 25 — ResultSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html): `getNString` theo index/label, SQL NULL, `wasNull`, `getNCharacterStream`, `getNClob`.
-- [Java SE 25 — java.sql.Types](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Types.html): các type constants `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB`.
-- [Java SE 25 — java.sql.JDBCType](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/JDBCType.html): SQLType enum mapping cho JDBC standard types.
-- [Java SE 25 — java.sql.DatabaseMetaData](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getColumns` và metadata cho SQL types thực tế.
-- [Java SE 25 — java.lang.String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `length`, `codePoints`, `codePointCount` và UTF-16.
-- [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/): Unicode Normalization Forms; không phải chức năng tự động của setNString.
-- [Microsoft JDBC Driver for SQL Server — National character set support](https://learn.microsoft.com/en-us/sql/connect/jdbc/national-character-set-support): national character JDBC methods trên Microsoft driver.
-- [Microsoft SQL Server — Collation and Unicode support](https://learn.microsoft.com/en-us/sql/relational-databases/collations/collation-and-unicode-support): supplementary characters, `NVARCHAR`, collation và UTF-8 options của SQL Server.
-- [PostgreSQL — Character Types](https://www.postgresql.org/docs/current/datatype-character.html): `character varying`/`text` theo encoding của database, ví dụ UTF8.
-- [MySQL — utf8mb4 Character Set](https://dev.mysql.com/doc/refman/8.4/en/charset-unicode-utf8mb4.html): Unicode data với utf8mb4, kể cả supplementary characters.
+- [Java SE 25 — PreparedStatement](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/PreparedStatement.html): `setString`, `setNString`, `setNull`, `setNCharacterStream`, `setNClob`, and exceptions.
+- [Java SE 25 — ResultSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/ResultSet.html): `getNString` by index/label, SQL NULL, `wasNull`, `getNCharacterStream`, `getNClob`.
+- [Java SE 25 — java.sql.Types](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/Types.html): type constants `NCHAR`, `NVARCHAR`, `LONGNVARCHAR`, `NCLOB`.
+- [Java SE 25 — java.sql.JDBCType](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/JDBCType.html): SQLType enum mapping for JDBC standard types.
+- [Java SE 25 — java.sql.DatabaseMetaData](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getColumns` and metadata for actual SQL types.
+- [Java SE 25 — java.lang.String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `length`, `codePoints`, `codePointCount`, and UTF-16.
+- [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/): Unicode Normalization Forms; not an automatic feature of setNString.
+- [Microsoft JDBC Driver for SQL Server — National character set support](https://learn.microsoft.com/en-us/sql/connect/jdbc/national-character-set-support): national character JDBC methods on the Microsoft driver.
+- [Microsoft SQL Server — Collation and Unicode support](https://learn.microsoft.com/en-us/sql/relational-databases/collations/collation-and-unicode-support): supplementary characters, `NVARCHAR`, collation, and SQL Server UTF-8 options.
+- [PostgreSQL — Character Types](https://www.postgresql.org/docs/current/datatype-character.html): `character varying`/`text` according to database encoding, such as UTF8.
+- [MySQL — utf8mb4 Character Set](https://dev.mysql.com/doc/refman/8.4/en/charset-unicode-utf8mb4.html): Unicode data with utf8mb4, including supplementary characters.
 
-**Tổng kết:** `setNString` và `getNString` là API JDBC **đúng cho national character SQL types**, không phải “nút bật UTF-8” hay “bảo hiểm chống mất Unicode”. Chất lượng Unicode phụ thuộc **Java String → driver → schema/charset/collation → driver → String**. Chọn method đúng type, xử lý null/empty và supplementary characters chính xác, dùng PreparedStatement an toàn, kiểm thử cả unit lẫn database thật, không áp dụng các API deprecated.
+**Summary:** `setNString` and `getNString` are JDBC APIs **meant for national character SQL types**, not a "UTF-8 switch" or "Unicode loss insurance". Unicode quality depends on **Java String → driver → schema/charset/collation → driver → String**. Choose the method matching the type, handle null/empty and supplementary characters accurately, use PreparedStatement safely, test both unit and real database scenarios, and avoid deprecated APIs.

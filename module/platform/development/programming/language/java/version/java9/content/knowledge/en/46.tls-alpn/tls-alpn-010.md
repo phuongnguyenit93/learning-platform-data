@@ -1,78 +1,78 @@
-# Kiểm thử lỗi bắt tay TLS và xác minh danh tính đầu xa trong Java
+# Testing TLS Handshake Failures and Remote Identity Verification in Java
 
-**Bối cảnh:** Java 9 giới thiệu hỗ trợ ALPN trong JSSE; bài này dùng Java 17+ và các API TLS/ALPN vẫn được hỗ trợ trên JDK hiện hành. Nội dung tập trung vào **kiểm thử thất bại khi bắt tay TLS** (TLS handshake) và **xác minh đúng danh tính máy chủ/đầu xa**, kể cả khi có đàm phán ALPN. Ví dụ chạy trên máy cục bộ, không cần dịch vụ Internet hoặc dependency bên ngoài JDK.
+**Context:** Java 9 introduced ALPN support in JSSE; this lesson uses Java 17+ and the TLS/ALPN APIs remain supported on current JDKs. It focuses on **testing TLS handshake failures** and **verifying exact server/remote identity**, including when ALPN negotiation is involved. Examples run locally without Internet services or dependencies outside the JDK.
 
-> **Nguyên tắc bảo mật:** Một kết nối TLS chỉ nên được ứng dụng chấp nhận khi các điều kiện phù hợp đều đạt: phiên TLS được thương lượng theo chính sách, chuỗi chứng chỉ đáng tin cậy, danh tính trong chứng chỉ khớp **tên máy chủ dự định kết nối**, và giao thức ứng dụng sau ALPN phù hợp. **ALPN không chứng thực máy chủ**; một handshake thành công nhưng bỏ qua kiểm tra hostname vẫn có thể bị tấn công giả mạo.
+> **Security principle:** A TLS connection should be accepted by an application only when all applicable conditions hold: the TLS version is negotiated per policy, the certificate chain is trusted, the identity in the certificate matches the **intended target hostname**, and the post-ALPN application protocol matches. **ALPN does not authenticate the server**; a handshake that succeeds while skipping hostname verification remains vulnerable to impersonation attacks.
 
-## 1. Phân biệt bốn lớp kiểm tra
+## 1. Distinguishing four verification layers
 
-| Cơ chế | Câu hỏi nó trả lời | API/đối tượng Java liên quan |
+| Mechanism | Question it answers | Related Java APIs/objects |
 | --- | --- | --- |
-| **TLS handshake** | Hai đầu có thể thống nhất phiên bản TLS, bộ thuật toán và khóa phiên an toàn không? | `SSLContext`, `SSLSocket.startHandshake()`, `SSLEngine`, `SSLSession` |
-| **Kiểm tra trust/certificate path** | Chứng chỉ của peer có được dẫn đến trust anchor đáng tin, hợp lệ theo chính sách, mục đích sử dụng, thời hạn... không? | `TrustManagerFactory`, `X509TrustManager`/`X509ExtendedTrustManager`, `KeyStore` |
-| **Endpoint identity / hostname verification** | Chứng chỉ đã xác thực có thực sự đại diện cho `api.example.com` (hoặc IP đích) mà ứng dụng muốn gọi không? | `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`, kiểm tra DNS/IP trong SAN |
-| **ALPN** | Trên kênh TLS, hai đầu sẽ nói giao thức ứng dụng nào: ví dụ `h2` hay `http/1.1`? | `SSLParameters.setApplicationProtocols(...)`, `SSLSocket.getApplicationProtocol()`, selector phía server |
+| **TLS handshake** | Can both ends agree on a secure TLS version, algorithm suite, and session keys? | `SSLContext`, `SSLSocket.startHandshake()`, `SSLEngine`, `SSLSession` |
+| **Trust / certificate path check** | Does the peer certificate chain to a trusted anchor and satisfy policy, usage, validity, etc.? | `TrustManagerFactory`, `X509TrustManager`/`X509ExtendedTrustManager`, `KeyStore` |
+| **Endpoint identity / hostname verification** | Does the validated certificate genuinely represent `api.example.com` (or the target IP) the application intends to call? | `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")`, checking DNS/IP in SAN |
+| **ALPN** | Over the TLS channel, which application protocol will both sides speak: e.g., `h2` or `http/1.1`? | `SSLParameters.setApplicationProtocols(...)`, `SSLSocket.getApplicationProtocol()`, server-side selector |
 
-Các lớp này độc lập về mục tiêu:
+These layers are independent in purpose:
 
-- Trust store có chứng chỉ máy chủ **không đủ** nếu client gọi sai hostname.
-- Hostname phù hợp **không đủ** nếu chứng chỉ không được tin cậy hoặc đã hết hạn.
-- ALPN chọn được `h2` **không đủ** nếu danh tính peer sai; ALPN cũng **không triển khai HTTP/2** thay ứng dụng.
-- Đường truyền đã mã hóa **không tự chứng minh** server đúng là đích mong muốn.
-- HTTP status `200` hay `500` xuất hiện **sau** khi đã có kênh TLS và trao đổi HTTP; không thay cho kiểm tra handshake.
+- Having the server certificate in a truststore **is not enough** if the client targets the wrong hostname.
+- A matching hostname **is not enough** if the certificate is untrusted or expired.
+- ALPN selecting `h2` **is not enough** if peer identity is wrong; nor does ALPN **implement HTTP/2** for the application.
+- An encrypted channel **does not itself prove** the server is the intended destination.
+- HTTP statuses like `200` or `500` appear **after** the TLS channel and HTTP exchange exist; they do not substitute for handshake checks.
 
-## 2. Luồng handshake và các điểm có thể thất bại
+## 2. Handshake flow and potential failure points
 
 ```text
-Client muốn kết nối https://service.example.com
+Client wants to connect to https://service.example.com
     |
-    | Tạo TCP connection / khởi động TLS
+    | Establish TCP connection / initiate TLS
     v
 ClientHello: TLS versions, cipher suites, SNI, ALPN offered
     |
     v
-ServerHello: chọn phiên bản TLS và các tham số phù hợp
+ServerHello: select TLS version and matching parameters
     |
-    | Server gửi certificate chain, chứng minh sở hữu private key
+    | Server sends certificate chain, proves private key possession
     v
-Client kiểm tra certificate chain / trust anchor / validity / usage
+Client checks certificate chain / trust anchor / validity / usage
     |
-    | Kiểm tra certificate SAN khớp service.example.com
+    | Verify certificate SAN matches service.example.com
     v
-Hoàn tất TLS handshake, thiết lập khóa phiên
+Complete TLS handshake, establish session keys
     |
-    | Xác nhận ALPN được thương lượng đúng theo yêu cầu ứng dụng
+    | Confirm negotiated ALPN meets application requirements
     v
-Mới gửi dữ liệu ứng dụng qua kênh TLS được chấp nhận
+Only now send application data over the accepted TLS channel
 ```
 
-Đây là **sơ đồ khái niệm**, không mô tả thứ tự mọi thông điệp TLS 1.3/TLS 1.2. Trên TLS 1.3, certificate và thông tin ALPN được trao đổi theo cơ chế của TLS 1.3; việc kiểm tra certificate cũng nằm trong quá trình bắt tay. Nếu client không tin certificate, không nhận dạng được hostname, hoặc không thương lượng được thông số bắt buộc, ứng dụng cần **fail closed**: không gửi dữ liệu nghiệp vụ qua kết nối đó.
+This is a **conceptual diagram**, not depicting the exact message order of every TLS 1.3/TLS 1.2 handshake. On TLS 1.3, certificates and ALPN info are exchanged under TLS 1.3 mechanics; certificate verification also occurs during the handshake. If the client does not trust the certificate, cannot verify the hostname, or cannot negotiate required parameters, the application must **fail closed**: send no business data over that connection.
 
-### Phân biệt SNI, SAN, hostname verification và ALPN
+### Distinguishing SNI, SAN, hostname verification, and ALPN
 
-- **SNI — Server Name Indication:** client thông báo tên máy chủ dự định kết nối trong handshake để server chọn chứng chỉ/virtual host phù hợp. **Gửi SNI không phải là kiểm tra danh tính**.
-- **SAN — Subject Alternative Name:** thông tin DNS name hoặc IP address mà chứng chỉ được phép đại diện. Với chứng chỉ hiện đại, nên dùng SAN phù hợp; không thiết kế hệ thống dựa vào mỗi trường `CN`.
-- **Hostname verification:** client so sánh hostname/IP **mình muốn kết nối** với identity được chứng chỉ tin cậy khai báo. DNS SAN như `localhost` **không** đồng nghĩa với IP SAN `127.0.0.1`.
-- **ALPN — Application-Layer Protocol Negotiation:** client đưa danh sách giao thức ứng dụng; server chọn giao thức tương thích. Nó không thay thế certificate validation, không bảo đảm nội dung ứng dụng sẽ tuân thủ giao thức được chọn.
+- **SNI — Server Name Indication:** the client states the intended server name during the handshake so the server can select the right certificate/virtual host. **Sending SNI is not identity verification**.
+- **SAN — Subject Alternative Name:** DNS names or IP addresses the certificate is authorized to represent. Modern certificates should rely on proper SANs; do not design systems around the `CN` field alone.
+- **Hostname verification:** the client compares the hostname/IP **it intends to reach** against identities declared in the trusted certificate. A DNS SAN like `localhost` is **not** equivalent to IP SAN `127.0.0.1`.
+- **ALPN — Application-Layer Protocol Negotiation:** the client provides a list of application protocols; the server chooses a compatible one. It does not replace certificate validation and does not guarantee application data actually conforms to the chosen protocol.
 
-## 3. API JSSE hiện hành cần biết
+## 3. Current JSSE APIs to know
 
-| API | Công dụng trong bài |
+| API | Role in this lesson |
 | --- | --- |
-| `SSLContext.getInstance("TLS")` | Tạo TLS context theo provider đang dùng; `init(...)` với key managers/trust managers theo vai trò. |
-| `KeyManagerFactory` | Server lấy certificate chain và private key từ keystore để trình bày danh tính. Cũng dùng với client certificate nếu thiết lập mutual TLS. |
-| `TrustManagerFactory` | Tạo trust manager từ truststore để xác thực certificate của peer. |
-| `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` | **Bật kiểm tra identity lúc handshake** khi ứng dụng tự quản raw `SSLSocket`/`SSLEngine`. |
-| `SSLParameters.setApplicationProtocols(...)` | Khai báo giao thức ứng dụng muốn/cho phép đàm phán qua ALPN. |
-| `SSLSocket.startHandshake()` | Chủ động thực hiện handshake, phát hiện lỗi trước khi gửi application data. |
-| `SSLSocket.getApplicationProtocol()` | Lấy ALPN đã thương lượng sau handshake: tên nonempty khi có kết quả; `""` nếu không dùng ALPN; `null` khi chưa xác định. |
-| `SSLSocket.setHandshakeApplicationProtocolSelector(...)` | Phía server chọn ALPN có kiểm soát; có thể từ chối nếu các giao thức do peer đưa ra không phù hợp. |
-| `SSLSession.getProtocol()`, `getCipherSuite()` | Quan sát phiên bản TLS và cipher suite thực tế **sau handshake thành công**. |
-| `SSLSession.getPeerCertificates()` | Lấy certificate chain peer của phiên được xác thực; không thay thế logic trust và hostname verification. |
+| `SSLContext.getInstance("TLS")` | Creates a TLS context from the active provider; `init(...)` with key/trust managers per role. |
+| `KeyManagerFactory` | Server retrieves certificate chain and private key from keystore to present identity. Also used for client certs in mutual TLS. |
+| `TrustManagerFactory` | Builds a trust manager from a truststore to verify peer certificates. |
+| `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` | **Enables identity checking at handshake time** when the application manages raw `SSLSocket`/`SSLEngine` directly. |
+| `SSLParameters.setApplicationProtocols(...)` | Declares application protocols desired/permitted for ALPN negotiation. |
+| `SSLSocket.startHandshake()` | Explicitly executes the handshake, surfacing errors before sending application data. |
+| `SSLSocket.getApplicationProtocol()` | Reads negotiated ALPN post-handshake: non-empty name if negotiated; `""` if ALPN unused; `null` if undetermined. |
+| `SSLSocket.setHandshakeApplicationProtocolSelector(...)` | Server-side controlled ALPN selection; can reject if peer offers are unsuitable. |
+| `SSLSession.getProtocol()`, `getCipherSuite()` | Inspects actual negotiated TLS version and cipher suite **after a successful handshake**. |
+| `SSLSession.getPeerCertificates()` | Retrieves the peer certificate chain of an authenticated session; does not replace trust and hostname logic. |
 
-### Vì sao phải bật hostname verification trên raw socket?
+### Why must hostname verification be enabled on raw sockets?
 
-Với `SSLSocket`/`SSLEngine` dùng trực tiếp, **JSSE không tự động so khớp hostname trong chứng chỉ** nếu ứng dụng không cấu hình endpoint identification. Vì vậy, ở **phía client**, phải thiết lập trước handshake:
+When using `SSLSocket`/`SSLEngine` directly, **JSSE does not automatically match the hostname against the certificate** unless endpoint identification is configured. Therefore, on the **client side**, set it before the handshake:
 
 ```java
 SSLParameters params = socket.getSSLParameters();
@@ -82,58 +82,58 @@ socket.setSSLParameters(params);
 socket.startHandshake();
 ```
 
-Đây là **đoạn minh họa**, giả sử `socket` đã là `SSLSocket` client hợp lệ trỏ đến hostname thực sự mà ứng dụng muốn gọi. Danh sách ALPN trên chỉ đúng khi ứng dụng thật có khả năng triển khai giao thức đã chọn.
+This is an **illustrative snippet**, assuming `socket` is a valid client `SSLSocket` pointing to the actual hostname the app intends to call. The ALPN list above is accurate only if the real application can implement the selected protocol.
 
-Với `java.net.http.HttpClient` và các HTTPS client tiêu chuẩn, hãy ưu tiên **cơ chế xác minh mặc định** của thư viện, giữ trust manager đúng chuẩn, tránh override làm vô hiệu hostname/certificate checking. `HttpClient` có cơ chế nội bộ để xử lý ALPN khi sử dụng HTTP/2; việc tự gán `SSLParameters.setApplicationProtocols` qua builder có thể bị bỏ qua vì danh sách giao thức thuộc quyền quản lý nội bộ của client. Nếu bạn tự quản `SSLEngine`, áp dụng endpoint identification trước handshake và hoàn thành đúng máy trạng thái của engine.
+With `java.net.http.HttpClient` and standard HTTPS clients, prefer the library's **default verification mechanisms**, keep standard trust managers intact, and avoid overrides that disable hostname/certificate checking. `HttpClient` manages ALPN internally when using HTTP/2; manually setting `SSLParameters.setApplicationProtocols` through its builder may be ignored because the protocol list is governed internally by the client. If managing `SSLEngine` yourself, apply endpoint identification before the handshake and drive the engine state machine properly.
 
-## 4. Thiết kế kiểm thử: kết quả tốt và lỗi phải bị từ chối
+## 4. Designing tests: passing cases and errors that must be rejected
 
-Một bộ test đáng tin cậy cần có ít nhất một **ca dương tính** và nhiều **ca âm tính**. Nếu chỉ chạy được HTTPS thành công, chưa biết ứng dụng có thực sự kiểm tra identity hay không.
+A reliable test suite needs at least one **positive case** and multiple **negative cases**. If only successful HTTPS runs are tested, you cannot know whether the application actually enforces identity checks.
 
-| Tình huống | Trust | Tên đích | ALPN | Kết quả mong đợi |
+| Scenario | Trust | Target name | ALPN | Expected outcome |
 | --- | --- | --- | --- | --- |
-| Certificate được tin và `DNS:localhost` khớp | Đúng | `localhost` | Có `demo/1` chung | Handshake thành công, ALPN `demo/1` |
-| Chứng chỉ tự ký không có trong truststore | **Sai** | `localhost` | Có chung | **Từ chối TLS** |
-| Chứng chỉ được tin nhưng chỉ có `DNS:localhost` | Đúng | **`127.0.0.1`** (không có IP SAN) | Có chung | **Từ chối TLS** |
-| Hai đầu không có ALPN chung và server **yêu cầu** ALPN | Đúng | `localhost` | **Không có chung** | **Từ chối TLS** |
-| Certificate hết hạn hoặc chưa hiệu lực | **Sai** theo chính sách certificate | Đúng | Có chung | **Từ chối TLS** |
-| Không có phiên bản TLS/cipher phù hợp | Có thể đúng | Đúng | Không xét được | **Từ chối handshake** |
-| Server bắt buộc mTLS nhưng client không có certificate hợp lệ | Không đủ thông tin client auth | Đúng | Có thể đúng | **Từ chối handshake** |
+| Certificate trusted and `DNS:localhost` matches | Valid | `localhost` | Common `demo/1` | Handshake succeeds, ALPN `demo/1` |
+| Self-signed cert absent from truststore | **Invalid** | `localhost` | Overlap | **TLS rejected** |
+| Trusted cert having only `DNS:localhost` | Valid | **`127.0.0.1`** (no IP SAN) | Overlap | **TLS rejected** |
+| Both sides have no common ALPN and server **requires** ALPN | Valid | `localhost` | **No overlap** | **TLS rejected** |
+| Expired or not-yet-valid certificate | **Invalid** per cert policy | Valid | Overlap | **TLS rejected** |
+| No compatible TLS version/cipher | Potentially valid | Valid | Not reached | **Handshake rejected** |
+| Server requires mTLS yet client lacks valid cert | Insufficient client auth | Valid | Potentially valid | **Handshake rejected** |
 
-**Lưu ý về ALPN:** Khi không có giao thức chung, không phải mọi cấu hình đều tự làm handshake lỗi. Một số kết nối có thể hoàn tất TLS với `getApplicationProtocol()` trả `""`. Nếu ứng dụng **bắt buộc** ALPN (ví dụ giao thức chỉ hoạt động khi hai bên cùng chọn một identifier), cần có chính sách rõ ràng: server selector từ chối hoặc client từ chối kết nối không có kết quả ALPN hợp lệ. Ví dụ thực hành bên dưới cố ý dùng server selector để từ chối.
+**Note on ALPN:** When there is no common protocol, not every configuration fails the handshake automatically. Some connections can complete TLS with `getApplicationProtocol()` returning `""`. If an application **mandates** ALPN (e.g., a protocol that only works when both sides pick an identifier), an explicit policy is required: either the server selector rejects or the client rejects connections lacking a valid ALPN result. The hands-on example below intentionally uses a server selector to reject.
 
-Khi viết assertion cho ca âm tính, kiểm tra rằng **client không có phiên TLS được chấp nhận để gửi dữ liệu ứng dụng**. Có thể thấy `SSLHandshakeException`, các `SSLException` khác hoặc lỗi I/O tùy thời điểm bên nào gửi alert/đóng socket; đừng buộc mọi provider phải có đúng một chuỗi thông báo lỗi.
+When writing assertions for negative cases, verify that **the client has no accepted TLS session to transmit application data**. You may observe `SSLHandshakeException`, other `SSLException`s, or I/O errors depending on which side sends an alert/closes the socket first; do not tie tests to one provider's exact error message string.
 
-## 5. Lab độc lập: tạo certificate và truststore chỉ bằng JDK
+## 5. Standalone lab: creating certificate and truststore with JDK only
 
-**Yêu cầu:** JDK 17+, có `java`, `javac`, `keytool`. Thực hiện trong một thư mục thực hành trống. Lab chỉ nghe trên `127.0.0.1`, không yêu cầu Internet.
+**Requirements:** JDK 17+ with `java`, `javac`, `keytool`. Run in an empty practice directory. The lab listens only on `127.0.0.1` and needs no Internet access.
 
-Trước tiên, tạo **certificate tự ký dùng cho test**, với SAN chứa **chỉ** `DNS:localhost`. `changeit` là mật khẩu ví dụ của keystore cục bộ, **không dùng làm mật khẩu production**.
+First, generate a **self-signed test certificate** whose SAN contains **only** `DNS:localhost`. `changeit` is a local lab keystore password, **never for production use**.
 
 ```bash
 keytool -genkeypair -noprompt -alias localhost -keyalg RSA -keysize 2048 -sigalg SHA256withRSA -validity 7 -keystore server.p12 -storetype PKCS12 -storepass changeit -keypass changeit -dname "CN=localhost,OU=Lab,O=Example,C=US" -ext "SAN=dns:localhost"
 ```
 
-Xuất public certificate, rồi import làm trust anchor **chỉ cho client lab**:
+Export the public certificate, then import it as a trust anchor **for the lab client only**:
 
 ```bash
 keytool -exportcert -rfc -alias localhost -keystore server.p12 -storepass changeit -file server.crt
 keytool -importcert -noprompt -alias localhost -file server.crt -keystore client-trust.p12 -storetype PKCS12 -storepass changeit
 ```
 
-Sau các lệnh này:
+After these commands:
 
-- `server.p12`: có private key và certificate của server lab.
-- `server.crt`: public certificate, **không chứa private key**.
-- `client-trust.p12`: truststore lab chứa certificate của server để client **tin cậy có chủ đích**.
-- `SSLContext.getDefault()`: trong môi trường JDK thông thường **không** tin certificate tự ký mới sinh này, vì nó không có sẵn trong truststore mặc định. Đây là điều ta sẽ kiểm thử.
-- `DNS:localhost` khớp hostname `localhost`; không có SAN kiểu `IP:127.0.0.1`, nên kiểm tra identity với địa chỉ IP sẽ thất bại.
+- `server.p12`: holds the lab server's private key and certificate.
+- `server.crt`: public certificate, **containing no private key**.
+- `client-trust.p12`: lab truststore holding the server certificate so the client **explicitly trusts it**.
+- `SSLContext.getDefault()`: in a standard JDK environment, **does not** trust this newly created self-signed certificate because it is absent from the default truststore. This is what we will test.
+- `DNS:localhost` matches hostname `localhost`; there is no `IP:127.0.0.1` SAN, so identity verification against the IP address will fail.
 
-Lệnh `keytool` tạo chứng chỉ tự ký chỉ nhằm **mô phỏng** trust anchor và tình huống test. Trong hệ thống thực, dùng certificate do hệ thống PKI được quản lý cấp, thực thi chính sách trust, rotation và revocation phù hợp.
+Generating a self-signed cert via `keytool` only **simulates** trust anchors and test cases. In production systems, use certificates issued by a managed PKI with proper trust, rotation, and revocation policies.
 
-## 6. Ví dụ Java hoàn chỉnh: một handshake thành công và ba handshake thất bại
+## 6. Complete Java example: one passing handshake and three failing handshakes
 
-Lưu vào `TlsHandshakeLab.java` **cùng thư mục** với hai tệp `.p12`. Chương trình chạy server TLS loopback trên cổng tự chọn, thử lần lượt bốn client và in kết quả. Không gửi dữ liệu ứng dụng thực tế; tên ALPN `demo/1`, `demo/2` chỉ được dùng làm nhãn trong lab, không giả định chương trình đã triển khai HTTP/2.
+Save into `TlsHandshakeLab.java` **in the same directory** as the two `.p12` files. The program runs a loopback TLS server on an ephemeral port, tries four clients sequentially, and prints results. No real application data is exchanged; ALPN names `demo/1` and `demo/2` serve only as lab labels without assuming HTTP/2 implementation.
 
 ```java
 import java.io.*;
@@ -188,7 +188,7 @@ public class TlsHandshakeLab {
                         peer.startHandshake();
                         return peer.getApplicationProtocol();
                     } catch (IOException e) {
-                        // Khi client từ chối TLS, server cũng có thể nhận socket abort.
+                        // When client rejects TLS, server may also observe socket abort.
                         return "TLS_REJECTED";
                     }
                 });
@@ -203,7 +203,7 @@ public class TlsHandshakeLab {
                     p.setEndpointIdentificationAlgorithm("HTTPS");
                     p.setApplicationProtocols(new String[]{offered});
                     c.setSSLParameters(p);
-                    c.startHandshake();  // Thử trust, identity, TLS, ALPN.
+                    c.startHandshake();  // Exercise trust, identity, TLS, ALPN.
                     ok = true;
                     alpn = c.getApplicationProtocol();
                 } catch (SSLException e) {
@@ -237,14 +237,14 @@ public class TlsHandshakeLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 TlsHandshakeLab.java
 java TlsHandshakeLab
 ```
 
-**Stdout khi chạy với JDK 24 và bộ certificate được tạo theo mục 5:**
+**Stdout when run with JDK 24 and the certificates generated in Section 5:**
 
 ```text
 trusted-name: OK (ALPN=demo/1)
@@ -253,135 +253,135 @@ wrong-hostname: TLS_REJECTED
 alpn-no-overlap: TLS_REJECTED
 ```
 
-### Đọc từng kết quả
+### Reading each result
 
-1. **`trusted-name`**: Client nạp truststore lab, nhận certificate `DNS:localhost`, yêu cầu kiểm tra endpoint theo HTTPS và đưa `demo/1` trong ALPN. Server chấp nhận nhãn này; chỉ trường hợp đó qua được toàn bộ điều kiện.
-2. **`untrusted-cert`**: Client dùng trust configuration mặc định của JDK, không có certificate mới tạo trong trust anchors của lab. Dù hostname phù hợp và ALPN có thể khớp, certificate path không được tin nên handshake bị từ chối.
-3. **`wrong-hostname`**: Client vẫn dùng **đúng truststore lab**, nên certificate **được tin**. Tuy nhiên client đặt identity cần kiểm tra là IP `127.0.0.1`, trong khi SAN chỉ có `DNS:localhost`; `setEndpointIdentificationAlgorithm("HTTPS")` khiến handshake thất bại. Đây là test quan trọng để phát hiện ứng dụng chỉ kiểm tra trust mà bỏ qua hostname.
-4. **`alpn-no-overlap`**: Trust và hostname đều đúng nhưng client chỉ đưa `demo/2`. Server selector chỉ chấp nhận `demo/1`; khi không thấy giao thức thích hợp nó trả `null`, khiến JSSE trong lab từ chối handshake bằng cơ chế ALPN.
+1. **`trusted-name`**: The client loads the lab truststore, receives certificate `DNS:localhost`, requests HTTPS endpoint verification, and offers `demo/1` in ALPN. The server accepts that label; only this case passes every check.
+2. **`untrusted-cert`**: The client uses the JDK default trust configuration, which lacks the newly generated certificate in its trust anchors. Even with matching hostname and potential ALPN match, the certificate path is untrusted so the handshake is rejected.
+3. **`wrong-hostname`**: The client still uses the **exact lab truststore**, so the certificate **is trusted**. However, the client specifies target identity IP `127.0.0.1` while the SAN only contains `DNS:localhost`; `setEndpointIdentificationAlgorithm("HTTPS")` fails the handshake. This is an essential test to catch apps that check trust while skipping hostname checks.
+4. **`alpn-no-overlap`**: Trust and hostname both match, yet the client offers only `demo/2`. The server selector accepts only `demo/1`; finding no suitable protocol, it returns `null`, causing JSSE in the lab to reject the handshake via ALPN.
 
-Hai chi tiết của chương trình cần hiểu:
+Two details of the program to understand:
 
-- `new Socket("127.0.0.1", port)` chỉ dùng để kết nối vật lý tới server cục bộ; đối số `host` truyền vào `SSLSocketFactory.createSocket(tcp, host, port, true)` là **identity mà client chủ động yêu cầu xác minh**. Trong production, giá trị này phải xuất phát từ hostname đích tin cậy trong cấu hình/URL, không lấy từ input do peer tự khai báo.
-- Chương trình dùng `IOException` trên phía server vì khi client từ chối handshake, Windows có thể báo socket abort thay vì một `SSLHandshakeException`. Phía client phân loại các `SSLException` trong test; **không** sử dụng cách catch rồi bỏ qua lỗi này để tiếp tục gửi dữ liệu trong code production.
+- `new Socket("127.0.0.1", port)` only makes the physical connection to the local server; the `host` argument passed to `SSLSocketFactory.createSocket(tcp, host, port, true)` is the **identity the client intentionally asks to verify**. In production, this value must come from the trusted target hostname in config/URL, never from peer-supplied input.
+- The program catches `IOException` on the server side because when the client rejects a handshake, Windows can report a socket abort instead of an `SSLHandshakeException`. The client classifies `SSLException`s in the test; **never** catch and ignore this error to continue sending data in production code.
 
-**Phạm vi kiểm thử:** Chương trình lab sử dụng một server certificate tự ký được import có chủ đích vào truststore để tạo tình huống trust/hostname chính xác. Nó không kiểm thử certificate public CA, OCSP/CRL hoặc mutual TLS. Output trên là của cấu hình JDK/provider được kiểm tra; provider khác có thể biểu hiện lỗi hoặc thông báo khác, nhưng **các kỳ vọng bảo mật** vẫn giữ nguyên.
+**Testing scope:** The lab program uses a self-signed server certificate intentionally imported into a truststore to construct exact trust/hostname scenarios. It does not test public CA certificates, OCSP/CRL, or mutual TLS. The output above reflects the tested JDK/provider configuration; other providers may surface different exceptions or messages, while **security expectations** remain identical.
 
-## 7. Kiểm thử âm tính nâng cao
+## 7. Advanced negative testing
 
-### 7.1 Chứng chỉ không đúng danh tính
+### 7.1 Wrong-identity certificate
 
-Tạo certificate chỉ chứa SAN `DNS:another.local` nhưng kết nối tới `localhost` bằng test client có endpoint identification bật. Kết quả đúng là **từ chối**, kể cả khi certificate đã được đưa vào truststore.
+Create a certificate whose SAN contains only `DNS:another.local` yet connect to `localhost` with a test client enabling endpoint identification. The right outcome is **rejection**, even if the certificate was placed in the truststore.
 
-Nếu ứng dụng vẫn chấp nhận, cần xem có dùng trust manager tin tất cả hoặc đã vô hiệu `HTTPS` endpoint identification không. **Không sửa lỗi hostname bằng cách tắt kiểm tra hostname**. Cách đúng là cấp chứng chỉ đúng SAN và kết nối bằng hostname dự định.
+If the app still accepts it, check whether a trust-all manager is active or `HTTPS` endpoint identification was disabled. **Never fix a hostname error by turning off hostname verification**. The right fix is issuing a certificate with the proper SAN and connecting using the intended hostname.
 
-### 7.2 Chứng chỉ hết hạn, không đúng mục đích, chain hỏng
+### 7.2 Expired certificate, wrong purpose, broken chain
 
-Thử lần lượt với certificate hết hạn/chưa hiệu lực, thiếu intermediate CA, certificate không được cho phép làm server authentication hoặc thuật toán bị chính sách JDK cấm. Bộ kiểm tra certificate cần từ chối khi điều kiện chính sách không đạt. Không sửa bằng cách nhập tùy tiện chứng chỉ của đối tượng lạ vào truststore; phải giải quyết chain/CA/certificate và độ tin cậy thực.
+Test sequentially with an expired/not-yet-valid certificate, missing intermediate CA, certificate disallowed for server authentication, or an algorithm blocked by JDK policy. Certificate validation must reject whenever policy conditions fail. Do not fix by importing random peer certs into the truststore; resolve the chain/CA/certificate and real trust properly.
 
-**Không mặc định revocation luôn được kiểm tra.** Kiểm tra OCSP/CRL phụ thuộc cấu hình provider, PKIX/revocation policy và môi trường. Nếu nghiệp vụ yêu cầu revocation checking, cấu hình và kiểm thử riêng cả tình huống server OCSP/CRL không truy cập được.
+**Do not assume revocation is always checked.** OCSP/CRL checks depend on provider config, PKIX/revocation policy, and environment. If business logic requires revocation checking, configure and separately test scenarios where OCSP/CRL servers are unreachable.
 
-### 7.3 Không tương thích TLS version/cipher
+### 7.3 Incompatible TLS version/cipher
 
-Nếu server chỉ chấp nhận TLS 1.3 còn client chỉ thử TLS 1.2, không có phiên bản chung và handshake phải thất bại. Với hệ thống hiện đại, ưu tiên TLS 1.3 và chỉ cho phép TLS 1.2 khi thực sự cần tương thích và dùng các cipher suites được chấp nhận theo chính sách hiện hành. Không bật lại SSLv3 hoặc TLS 1.0/1.1 để “làm bài test xanh”.
+If the server accepts only TLS 1.3 while the client attempts only TLS 1.2, no version overlaps and the handshake must fail. For modern systems, prefer TLS 1.3 and allow TLS 1.2 only when compatibility is truly needed using currently accepted cipher suites. Never re-enable SSLv3 or TLS 1.0/1.1 just to "make tests green."
 
-Có thể dùng trong **test cô lập** để ép tình huống mismatch (đoạn này không độc lập, giả sử đã tạo hai `SSLSocket` tương ứng):
+In an **isolated test**, you can force a mismatch (snippet is not standalone; assumes two `SSLSocket`s already created):
 
 ```java
 serverSideSocket.setEnabledProtocols(new String[]{"TLSv1.3"});
 clientSideSocket.setEnabledProtocols(new String[]{"TLSv1.2"});
 ```
 
-Thực hiện thiết lập **trước handshake**; các danh sách phải được runtime/provider hỗ trợ. Nếu cần kiểm tra tên cipher suite, dùng `getSupportedCipherSuites()` và chính sách runtime trước khi chỉ định, tránh hard-code bộ mã không được môi trường cho phép.
+Apply settings **before the handshake**; lists must be supported by the runtime/provider. If inspecting cipher suite names, check `getSupportedCipherSuites()` and runtime policy before specifying, avoiding hardcoded suites disallowed by the environment.
 
-### 7.4 ALPN không khớp
+### 7.4 ALPN mismatch
 
-Với ALPN, kiểm thử **hai kiểu chính sách khác nhau**:
+With ALPN, test **two distinct policy styles**:
 
-- **Bắt buộc ALPN:** khi server chỉ hỗ trợ giao thức ứng dụng cố định, chọn selector từ chối nếu client không đề xuất giao thức đó. Đây là trường hợp lab đã kiểm chứng.
-- **ALPN tùy chọn:** nếu không thương lượng protocol ID, handshake có thể thành công với kết quả rỗng. Ứng dụng phải từ chối hoặc dùng fallback **được thiết kế rõ**, không tự suy diễn `""` là `http/1.1` hay `h2`.
+- **Mandatory ALPN:** when the server supports only fixed application protocols, choose a selector that rejects if the client fails to offer them. This is the case verified by the lab.
+- **Optional ALPN:** if no protocol ID is negotiated, the handshake can succeed with an empty result. The app must reject or apply an **explicitly designed** fallback, never silently assuming `""` means `http/1.1` or `h2`.
 
-Giá trị `getApplicationProtocol()` **không tự xác minh** chứng chỉ và không đảm bảo application codec tương ứng thực sự đã được cài đặt.
+The `getApplicationProtocol()` value **does not verify** certificates and does not ensure the matching application codec is actually installed.
 
 ### 7.5 Mutual TLS (mTLS)
 
-Trong mTLS, **cả hai bên** kiểm tra certificate của nhau. Server cần trust material cho client certificate và bật yêu cầu client auth, ví dụ qua `SSLParameters.setNeedClientAuth(true)` hoặc `SSLServerSocket.setNeedClientAuth(true)` **trước handshake**. Kiểm thử client không có chứng chỉ, chứng chỉ hết hạn/không tin cậy, certificate đã bị thu hồi theo chính sách.
+In mTLS, **both sides** verify each other's certificates. The server needs trust material for client certificates and must enable client auth, e.g., via `SSLParameters.setNeedClientAuth(true)` or `SSLServerSocket.setNeedClientAuth(true)` **before the handshake**. Test clients without certificates, expired/untrusted certificates, and certificates revoked per policy.
 
-Ngay cả sau khi client certificate được TLS chấp nhận, ứng dụng vẫn cần **ủy quyền** theo danh tính/các thuộc tính đã xác minh; “client có cert hợp lệ” không có nghĩa “client được gọi mọi API”.
+Even after a client certificate passes TLS acceptance, the application still needs **authorization** based on verified identity/attributes; "client holds a valid cert" does not mean "client may invoke every API."
 
-## 8. Cách chẩn đoán lỗi handshake trên JDK
+## 8. Diagnosing handshake failures on the JDK
 
-Những lỗi điển hình:
+Typical errors:
 
-| Triệu chứng | Giải thích thường gặp | Hướng điều tra |
+| Symptom | Common explanation | Investigation step |
 | --- | --- | --- |
-| `SSLHandshakeException`, nguyên nhân chứa `PKIX path building failed` | Client không dựng được đường tin cậy đến CA/trust anchor | Kiểm tra truststore, certificate chain và CA; không tự viết trust-all |
-| Thông báo dạng `No subject alternative names matching ...` | Không khớp DNS/IP SAN với hostname mong đợi | Kiểm tra SAN và địa chỉ dùng khi kết nối |
-| `handshake_failure` / `protocol_version` | Hai đầu không thống nhất TLS version/cipher hoặc có policy khác bị từ chối | Kiểm tra supported/enabled versions và chính sách hai đầu |
-| `no_application_protocol` | Không thương lượng được ALPN khi phía server yêu cầu | Kiểm tra offered list, selector và giao thức ứng dụng thật |
-| `bad_certificate` / `certificate_unknown` | Certificate bị peer hoặc local policy từ chối | Xác minh chain, usage, thời hạn, mTLS settings |
-| `SSLPeerUnverifiedException` khi đọc peer cert | Chưa thiết lập được identity peer phù hợp với phiên | Kiểm tra handshake và peer authentication |
-| `SocketException: connection reset/aborted` | Peer đóng kết nối trong/quanh handshake | Phối hợp log **hai phía**, xác định alert/nguyên nhân sớm hơn |
+| `SSLHandshakeException`, cause contains `PKIX path building failed` | Client could not build a trust path to a CA/trust anchor | Inspect truststore, certificate chain, and CA; do not write trust-all |
+| Message like `No subject alternative names matching ...` | DNS/IP SAN does not match expected hostname | Check SANs and connection target address |
+| `handshake_failure` / `protocol_version` | Both sides disagree on TLS version/cipher or hit another policy rejection | Inspect supported/enabled versions and policies on both sides |
+| `no_application_protocol` | Failed to negotiate ALPN when server required it | Check offered list, selector, and real application protocol |
+| `bad_certificate` / `certificate_unknown` | Certificate rejected by peer or local policy | Check chain, usage, expiry, mTLS settings |
+| `SSLPeerUnverifiedException` when reading peer cert | Suitable peer identity not established for session | Check handshake and peer authentication |
+| `SocketException: connection reset/aborted` | Peer closed connection during/around handshake | Correlate logs on **both sides** to find earlier alert/cause |
 
-**Không coi bảng lỗi là ánh xạ một-một:** một nguyên nhân có thể tạo nhiều loại exception ở các giai đoạn và provider khác nhau. Khi test, assert “kết nối phải bị từ chối” cộng với điều kiện cấu hình kiểm thử, thay vì chỉ assert substring thông báo lỗi.
+**Do not treat the table as a strict one-to-one mapping:** a single root cause can surface different exception types across stages and providers. In tests, assert "connection must be rejected" alongside the test configuration conditions, rather than asserting only a substring of an error message.
 
-Bật debug JSSE trong **môi trường thử nghiệm có kiểm soát**:
+Enable JSSE debug in a **controlled test environment**:
 
 ```bash
 java -Djavax.net.debug=ssl,handshake,trustmanager TlsHandshakeLab
 ```
 
-Log này thường rất dài và do provider/JDK quyết định. Nó có thể chứa hostname, danh tính, chứng chỉ, thông tin kết nối và nhiều chi tiết nhạy cảm; **không bật đại trà trên production hoặc chia sẻ log thô**. Không dùng `all`, `data`, `plaintext`, `packet` nếu không thực sự cần, vì tăng lượng dữ liệu phơi bày. Khi điều tra, đối chiếu ClientHello/ServerHello, peer certificate và trust decisions; dữ liệu debug không có cấu trúc ổn định để parser ứng dụng phụ thuộc.
+This log is typically verbose and varies by provider/JDK. It may contain hostnames, identities, certificates, connection details, and sensitive data; **never enable broadly in production or share raw logs**. Avoid `all`, `data`, `plaintext`, or `packet` unless truly necessary, as they increase exposed data. When investigating, examine ClientHello/ServerHello, peer certificates, and trust decisions; debug output has no stable structure for application parsers to rely on.
 
-Một checklist điều tra ngắn:
+A short investigation checklist:
 
-1. Ghi **hostname/IP đích dự định**, không chỉ địa chỉ socket; kiểm tra SNI và SAN đúng.
-2. Kiểm tra truststore/client `SSLContext` đang dùng; phân biệt trust lỗi với identity lỗi.
-3. Ghi TLS version và `getApplicationProtocol()` **chỉ sau khi handshake thành công**; với handshake lỗi dùng trace phía client/server.
-4. Kiểm tra yêu cầu ALPN; nếu không có giá trị phù hợp, ứng dụng có chấp nhận fallback hay phải từ chối?
-5. Tránh retry vô hạn lỗi certificate hoặc fallback xuống giao thức/cipher yếu hơn; sửa cấu hình hoặc certificate.
+1. Record the **intended target hostname/IP**, not just socket address; verify SNI and SANs match.
+2. Check the active truststore/client `SSLContext`; distinguish trust errors from identity errors.
+3. Log TLS version and `getApplicationProtocol()` **only after handshake success**; for failed handshakes use client/server traces.
+4. Check ALPN requirements; if no suitable value exists, should the app accept fallback or reject?
+5. Avoid infinite retries on certificate errors or falling back to weaker protocols/ciphers; fix the config or certificate.
 
-## 9. Cách viết test để không tạo cảm giác an toàn giả
+## 9. Writing tests without creating false confidence
 
-Test TLS thường dễ “đỗ” sai nếu mock mất phần bảo mật. Để test có giá trị:
+TLS tests often "pass" falsely when mocks strip out security checks. For meaningful tests:
 
-- Dùng **server TLS thật chạy local** và **trust manager thật** khi muốn kiểm chứng certificate validation. Mock `SSLSocket.startHandshake()` chỉ chứng minh code gọi API, không chứng minh verify peer.
-- Tạo một ca **trusted certificate + matching hostname** làm baseline. Nếu tất cả ca đều lỗi do thiếu file/cổng không mở, bộ test âm tính có thể báo xanh giả.
-- Với ca âm tính, xác nhận server **đã thực sự lắng nghe và cung cấp certificate được dự kiến**; kiểm tra rõ điều kiện gây lỗi, không chỉ thấy `IOException` bất kỳ.
-- Giữ độc lập từng ca: tạo context/connection mới, dùng truststore/test certificate có phạm vi riêng, test hostname mismatch **sau khi** chứng minh trusted-name thành công.
-- Kiểm tra ALPN trên **cả client và server** khi cần, không kết luận chỉ từ danh sách client đề xuất.
-- Không test theo cách sửa global `HostnameVerifier`, global truststore hoặc tắt verify để “kết nối được”; điều đó có thể làm các test khác vô tình kém an toàn.
-- Trong CI, không phụ thuộc public Internet: network chập chờn, CA rotation và proxy có thể khiến test ngẫu nhiên. Cách lab loopback giúp tái lập lỗi và chỉ phụ thuộc JDK.
-- Bài lab không đo hiệu năng, session resumption, certificate revocation hoặc tính đúng application protocol; bổ sung integration test riêng nếu nghiệp vụ cần.
+- Use a **real local TLS server** and **real trust manager** when verifying certificate validation. Mocking `SSLSocket.startHandshake()` only proves code called the API, not peer verification.
+- Include a **trusted certificate + matching hostname** case as a baseline. If every case fails because of a missing file or closed port, negative tests can give false greens.
+- For negative cases, confirm the server **actually listened and presented the expected certificate**; verify the specific failure condition rather than accepting any random `IOException`.
+- Keep cases isolated: create fresh contexts/connections, use scoped truststores/test certificates, and test hostname mismatch **after** proving trusted-name succeeds.
+- Check ALPN on **both client and server** when relevant, rather than concluding solely from the client's offered list.
+- Do not test by mutating global `HostnameVerifier`, global truststore, or disabling verification just to "get connected"; that can silently weaken other tests.
+- In CI, avoid public Internet dependencies: flaky networks, CA rotations, and proxies cause random test failures. The loopback lab pattern keeps failures reproducible and depends only on the JDK.
+- The lab does not measure performance, session resumption, certificate revocation, or application-protocol correctness; add separate integration tests if business logic needs them.
 
-### Những lỗi bảo mật phải tránh
+### Security mistakes to avoid
 
-1. **Trust-all `X509TrustManager`:** chấp nhận certificate bất kỳ, làm vô hiệu cơ sở xác thực peer.
-2. **Tắt hostname verification:** một certificate được tin cậy cho host A có thể bị chấp nhận sai khi truy cập host B.
-3. **Tưởng SNI thay cho verify:** SNI chỉ giúp server chọn certificate, chưa chứng minh nó thuộc server mong muốn.
-4. **Tưởng ALPN thay cho certificate validation:** chỉ chọn codec ứng dụng, không chứng minh danh tính.
-5. **Trả lỗi handshake nhưng tiếp tục gửi request:** phải dừng sử dụng socket/connection không thành công; không “fallback” sang HTTP hoặc TLS yếu một cách im lặng.
-6. **Import bừa certificate lạ vào truststore chính:** làm mở rộng tập trust anchor quá mức; với lab chỉ tạo truststore cô lập.
-7. **Gắn kết quả test vào một exception message:** dễ sai khi JDK hoặc OS đổi thông báo.
+1. **Trust-all `X509TrustManager`:** accepts any certificate, nullifying peer authentication.
+2. **Disabling hostname verification:** a certificate trusted for host A could be wrongly accepted when reaching host B.
+3. **Thinking SNI replaces verification:** SNI only helps the server pick a certificate, not prove it belongs to the intended server.
+4. **Thinking ALPN replaces certificate validation:** it only selects an application codec, not identity.
+5. **Catching a handshake error yet continuing to send requests:** you must stop using the failed socket/connection; never silently "fall back" to plain HTTP or weak TLS.
+6. **Importing unknown certs indiscriminately into the main truststore:** overly widens trust anchors; for labs, create isolated truststores.
+7. **Coupling test assertions to one exception message:** brittle when JDK or OS wording changes.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Vì sao một certificate đã có trong truststore mà handshake vẫn thất bại khi gọi `127.0.0.1` trong khi certificate chỉ khai báo `DNS:localhost`?
-2. Với `SSLSocket` viết tay, dòng lệnh nào khiến JSSE kiểm tra hostname ngay khi handshake? Tại sao chỉ gọi `startHandshake()` chưa đủ?
-3. Client đưa ALPN `["h2", "http/1.1"]` còn server chỉ cho `http/1.1`. Kết quả ALPN có thể là gì, và ai phải có khả năng triển khai giao thức đã chọn?
-4. Tại sao một kết nối TLS có thể thành công nhưng `getApplicationProtocol()` vẫn trả `""`?
-5. Cách khác nhau giữa test `untrusted-cert` và `wrong-hostname` trong lab là gì?
-6. Server mTLS xác minh client certificate thành công. Ứng dụng có thể bỏ qua authorization theo người dùng/role hay không?
+1. Why does a certificate already present in the truststore still fail the handshake when calling `127.0.0.1` if the certificate declares only `DNS:localhost`?
+2. With a handwritten `SSLSocket`, which statement makes JSSE verify hostname during the handshake? Why is merely calling `startHandshake()` insufficient?
+3. The client sends ALPN `["h2", "http/1.1"]` while the server allows only `http/1.1`. What can the ALPN outcome be, and who must implement the selected protocol?
+4. Why can a TLS connection succeed while `getApplicationProtocol()` still returns `""`?
+5. What is the difference between the `untrusted-cert` and `wrong-hostname` tests in the lab?
+6. An mTLS server successfully verifies the client certificate. May the application skip user/role authorization?
 
-**Định hướng đáp án:** Trust path và SAN identity là hai kiểm tra khác nhau; với raw JSSE dùng `setEndpointIdentificationAlgorithm("HTTPS")`; ALPN thương lượng tên giao thức ứng dụng và có thể không dùng; mTLS authentication không thay authorization. Chỉ chấp nhận peer khi tất cả điều kiện bảo mật phù hợp với ứng dụng đều đạt.
+**Answer guidance:** Trust path and SAN identity are two distinct checks; with raw JSSE use `setEndpointIdentificationAlgorithm("HTTPS")`; ALPN negotiates application protocol names and may go unused; mTLS authentication does not replace authorization. Accept a peer only when all security conditions appropriate to the application are met.
 
-## Tài liệu chính thống còn áp dụng
+## Maintained official documentation
 
 - [Java SE 26 — `SSLParameters`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLParameters.html): endpoint identification, ALPN, TLS parameters.
-- [Java SE 26 — `SSLSocket`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): `startHandshake`, `getApplicationProtocol`, server ALPN selector (được bổ sung từ Java 9).
-- [Java SE 26 — `SSLHandshakeException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLHandshakeException.html): lỗi khi hai đầu không thể thương lượng bảo mật.
-- [Java SE 26 — `java.net.http.HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): HTTPS client cấp cao với TLS/ALPN do implementation quản lý.
-- [Oracle JSSE Reference Guide (JDK 25)](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html): hostname verification trên raw `SSLSocket`/`SSLEngine` và cách debug.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) và [RFC 7301 — ALPN](https://www.rfc-editor.org/rfc/rfc7301).
+- [Java SE 26 — `SSLSocket`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLSocket.html): `startHandshake`, `getApplicationProtocol`, server ALPN selector (added in Java 9).
+- [Java SE 26 — `SSLHandshakeException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/net/ssl/SSLHandshakeException.html): exception when both ends fail to negotiate security.
+- [Java SE 26 — `java.net.http.HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): high-level HTTPS client with implementation-managed TLS/ALPN.
+- [Oracle JSSE Reference Guide (JDK 25)](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html): hostname verification on raw `SSLSocket`/`SSLEngine` and debugging.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) and [RFC 7301 — ALPN](https://www.rfc-editor.org/rfc/rfc7301).
 
-**Cần nhớ:** Test thành công chỉ chứng minh kết nối hợp lệ của ca dương tính; để bảo đảm **xác minh danh tính đầu xa**, phải có ca âm tính cho certificate không tin cậy và hostname không khớp. ALPN là điều kiện tương thích ứng dụng, không thay thế trust hay endpoint identity.
+**Remember:** A passing test only proves the positive connection case; to guarantee **remote identity verification**, include negative tests for untrusted certificates and mismatched hostnames. ALPN is an application compatibility condition, never a substitute for trust or endpoint identity.

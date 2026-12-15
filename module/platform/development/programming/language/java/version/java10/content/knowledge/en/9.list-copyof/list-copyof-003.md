@@ -1,13 +1,13 @@
-# List.copyOf: giữ các phần tử trùng trong danh sách
+# `List.copyOf`: Preserving Duplicate Elements in a List
 
-## 1. Kết luận cần nhớ
+## 1. Key Takeaway
 
-`List.copyOf(Collection<? extends E> source)` là phương thức static của `java.util.List`, xuất hiện từ **Java 10** và vẫn được hỗ trợ trên các JDK hiện đại. Phương thức tạo một danh sách **không sửa được** chứa các phần tử của collection đầu vào theo **thứ tự duyệt (iteration order)** tại thời điểm lấy bản sao.
+`List.copyOf(Collection<? extends E> source)` is a static method on `java.util.List`, introduced in **Java 10** and still supported on modern JDKs. The method creates an **unmodifiable** list containing the elements of the input collection in **iteration order** at the time the copy is taken.
 
-**Điểm quan trọng của bài:** nếu nguồn có các phần tử bằng nhau xuất hiện nhiều lần, `List.copyOf` **giữ nguyên tất cả những lần xuất hiện đó**. Nó không gọi `distinct()`, không tự biến list thành set, không gộp phần tử chỉ vì `equals` trả `true`.
+**Core point of this lesson:** if the source has equal elements appearing multiple times, `List.copyOf` **preserves all of those occurrences**. It does not call `distinct()`, does not turn a list into a set, and does not merge elements simply because `equals` returns `true`.
 
 ~~~java
-// Đoạn minh họa bên trong phương thức; cần import java.util.List.
+// Illustrative snippet inside a method; requires importing java.util.List.
 var original = List.of("A", "B", "A", "A");
 var copy = List.copyOf(original);
 
@@ -15,42 +15,42 @@ System.out.println(copy);       // [A, B, A, A]
 System.out.println(copy.size()); // 4
 ~~~
 
-Với ví dụ này, chuỗi `"A"` xuất hiện **3 lần** trong cả nguồn và bản sao. Nếu sử dụng `Set.copyOf(original)` thay vì `List.copyOf(original)`, tập kết quả chỉ có **2 giá trị phân biệt** (`"A"` và `"B"`), vì `Set` có hợp đồng không chứa phần tử trùng.
+In this example, the string `"A"` appears **3 times** in both the source and the copy. If `Set.copyOf(original)` were used instead of `List.copyOf(original)`, the resulting set would have only **2 distinct values** (`"A"` and `"B"`), because `Set` has a contract of containing no duplicate elements.
 
-Hai khái niệm **“không sửa được”** và **“không có phần tử trùng”** hoàn toàn độc lập:
+The two concepts **"unmodifiable"** and **"no duplicate elements"** are completely independent:
 
-- **Không sửa được:** không thể thêm, xóa, thay thế phần tử qua list kết quả.
-- **Cho phép trùng:** có thể lưu nhiều vị trí có giá trị bằng nhau; `size()` đếm tất cả vị trí.
-- **Có thứ tự:** vị trí `0`, `1`, ... của kết quả tương ứng thứ tự duyệt phần tử khi sao chép.
+- **Unmodifiable:** cannot add, remove, or replace elements through the resulting list.
+- **Duplicates allowed:** multiple positions can hold equal values; `size()` counts all positions.
+- **Ordered:** positions `0`, `1`, ... of the result correspond to the element iteration order when copying.
 
-Không nên dùng `Set.copyOf` chỉ để “làm collection chỉ đọc” nếu yêu cầu nghiệp vụ bắt buộc giữ số lần xuất hiện của từng mục.
+Do not use `Set.copyOf` merely to "make a read-only collection" if business requirements mandate preserving the occurrence count of each item.
 
-## 2. Vì sao List giữ phần tử trùng còn Set không?
+## 2. Why Does `List` Keep Duplicate Elements While `Set` Does Not?
 
-Theo hợp đồng Collections Framework:
+Under the Collections Framework contracts:
 
-- Một `List<E>` là **dãy có thứ tự**. Các vị trí khác nhau được phép chứa những phần tử có `equals` bằng nhau. Các phương thức `get(index)`, `indexOf` và `lastIndexOf` phản ánh vị trí, không phải phép toán hợp nhất giá trị.
-- Một `Set<E>` mô tả một **tập phần tử duy nhất** theo hợp đồng bình đẳng (thông thường dựa vào `equals`). Tập không biểu diễn “một giá trị đã xuất hiện 3 lần” bằng 3 slot.
-- Một `Map<K,V>` mô tả ánh xạ khóa–giá trị. Nó không chứa hai khóa bằng nhau dưới dạng hai entry độc lập, nên bản sao map không phải công cụ đếm số lần một giá trị xuất hiện.
+- A `List<E>` is an **ordered sequence**. Different positions are allowed to contain elements that are equal under `equals`. Methods such as `get(index)`, `indexOf`, and `lastIndexOf` reflect position, not value-merging operations.
+- A `Set<E>` models a **set of unique elements** under its equality contract (typically based on `equals`). A set does not represent "one value appeared 3 times" using 3 slots.
+- A `Map<K,V>` models a key–value mapping. It does not hold two equal keys as two independent entries, so a map copy is not a tool for counting how many times a value appeared.
 
-Vì thế, mặc dù `List.copyOf` và `Set.copyOf` cùng được giới thiệu từ Java 10 để tạo collection không sửa được, **chúng có hợp đồng về phần tử trùng khác nhau**.
+Therefore, even though `List.copyOf` and `Set.copyOf` were both introduced in Java 10 to create unmodifiable collections, **they have different contracts regarding duplicate elements**.
 
-| Biểu thức | Kết quả về phần tử trùng | Ghi chú |
+| Expression | Duplicate-element outcome | Notes |
 | --- | --- | --- |
-| `List.copyOf(List.of("A", "A", "B"))` | Giữ `["A", "A", "B"]` | Giữ cả ba vị trí và thứ tự |
-| `List.of("A", "A", "B")` | Giữ `["A", "A", "B"]` | Factory list trực tiếp, có từ Java 9 |
-| `Set.copyOf(List.of("A", "A", "B"))` | Còn 2 phần tử phân biệt | Không bảo đảm thứ tự duyệt kết quả |
-| `Set.of("A", "A", "B")` | Ném `IllegalArgumentException` | Factory set trực tiếp không chấp nhận đối số trùng |
-| `List.copyOf(Set.of("A", "B"))` | Có 2 phần tử | Set nguồn đã không chứa trùng; thứ tự tùy iterator của Set nguồn |
+| `List.copyOf(List.of("A", "A", "B"))` | Keeps `["A", "A", "B"]` | Preserves all three positions and order |
+| `List.of("A", "A", "B")` | Keeps `["A", "A", "B"]` | Direct list factory, since Java 9 |
+| `Set.copyOf(List.of("A", "A", "B"))` | Leaves 2 distinct elements | Resulting iteration order not guaranteed |
+| `Set.of("A", "A", "B")` | Throws `IllegalArgumentException` | Direct set factory rejects duplicate arguments |
+| `List.copyOf(Set.of("A", "B"))` | Has 2 elements | Source set already contained no duplicates; order depends on source Set iterator |
 
-**Đặc biệt:** `Set.copyOf` **không** ném `IllegalArgumentException` khi được truyền một collection chứa giá trị trùng nhau. Nó giữ một phần tử đại diện trong mỗi nhóm trùng. Ngược lại, `Set.of("A", "A")` từ chối lời gọi vì có đối số trùng. Đây là hai API có hợp đồng khác nhau, không nên suy luận hành vi API này từ API kia.
+**Note:** `Set.copyOf` does **not** throw `IllegalArgumentException` when passed a collection containing duplicate values. It keeps one representative element from each duplicate group. By contrast, `Set.of("A", "A")` rejects the call due to duplicate arguments. These are two APIs with different contracts; do not infer one API's behavior from the other.
 
-## 3. “Giữ trùng” cụ thể có nghĩa là gì?
+## 3. What Does "Preserving Duplicates" Mean Specifically?
 
-### 3.1. Giữ đúng số lần xuất hiện
+### 3.1. Preserving Exact Occurrence Counts
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 var events = List.of("LOGIN", "LOGIN", "LOGOUT", "LOGIN");
 var snapshot = List.copyOf(events);
 
@@ -58,14 +58,14 @@ System.out.println(snapshot.size()); // 4
 System.out.println(java.util.Collections.frequency(snapshot, "LOGIN")); // 3
 ~~~
 
-`snapshot.size()` là số **phần tử/vị trí**: `4`. `Collections.frequency(snapshot, "LOGIN")` là số lần phần tử bằng `"LOGIN"` xuất hiện: `3`. Vì `List.copyOf` giữ nguyên duplicate, hai thông số phản ánh chính xác nguồn ở thời điểm sao chép.
+`snapshot.size()` is the number of **elements/positions**: `4`. `Collections.frequency(snapshot, "LOGIN")` is the number of times an element equal to `"LOGIN"` appears: `3`. Because `List.copyOf` preserves duplicates, both figures accurately reflect the source at copy time.
 
-Nếu mỗi bản ghi đại diện cho một lần phát sinh sự kiện, tự động gộp duplicate sẽ làm sai tổng số sự kiện. Dùng list là hợp đồng phù hợp khi các lần xuất hiện đều có ý nghĩa.
+If each record represents one event occurrence, automatically merging duplicates would produce the wrong total event count. Using a list is the right contract when repeated occurrences are meaningful.
 
-### 3.2. Giữ vị trí và thứ tự duyệt
+### 3.2. Preserving Positions and Iteration Order
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 var copied = List.copyOf(List.of("A", "B", "A", "C", "A"));
 
 System.out.println(copied.get(0));      // A
@@ -74,21 +74,21 @@ System.out.println(copied.indexOf("A"));     // 0
 System.out.println(copied.lastIndexOf("A")); // 4
 ~~~
 
-Có ba phần tử bằng `"A"` tại các index `0`, `2`, `4`. Phương thức `get` trả phần tử theo index; `indexOf` trả vị trí đầu tiên, `lastIndexOf` trả vị trí cuối. Không có bước “chọn một phần tử đại diện” như với tập hợp.
+There are three elements equal to `"A"` at indices `0`, `2`, and `4`. `get` returns the element at an index; `indexOf` returns the first position, and `lastIndexOf` returns the last position. There is no step that "picks one representative element" as with a set.
 
-### 3.3. Bình đẳng giá trị không đồng nghĩa cùng tham chiếu object
+### 3.3. Value Equality Does Not Mean Same Object Reference
 
-Đối với `String`, hai phần tử cùng nội dung `"A"` được coi là bằng nhau theo `equals`. Với kiểu đối tượng tự định nghĩa, hai instance **khác nhau** có thể có `equals` bằng nhau nếu lớp cài đặt bình đẳng dựa trên giá trị.
+For `String`, two elements with the same content `"A"` are considered equal by `equals`. With custom object types, two **distinct** instances can still be equal under `equals` if the class implements value-based equality.
 
-`List.copyOf` vẫn giữ **cả hai lần xuất hiện** trong danh sách, không phụ thuộc việc hai vị trí trỏ tới cùng instance hay tới hai object có giá trị bằng nhau. Bản sao **không sao chép sâu** các object phần tử; điều này được làm rõ ở mục 7.
+`List.copyOf` still keeps **both occurrences** in the list, regardless of whether the two positions point to the same instance or to two objects with equal values. The copy **does not deep-copy** element objects; this is clarified in section 7.
 
-Ví dụ nguồn chứa hai object khác nhau được coi là bằng nhau:
+Example of a source containing two distinct objects considered equal:
 
 ~~~java
-// Java 17+, record tự động cung cấp equals dựa trên thành phần.
+// Java 17+, record automatically provides equals based on components.
 record Tag(String value) {}
 
-// Trong phương thức:
+// Inside a method:
 var first = new Tag("A");
 var second = new Tag("A");
 
@@ -100,14 +100,14 @@ System.out.println(first == second);      // false
 System.out.println(copy.size());          // 2
 ~~~
 
-Đây là **các đoạn minh họa riêng**, không phải một file độc lập; cần đặt `record Tag` và mã gọi vào phạm vi Java thích hợp. Kết quả `size() == 2` thể hiện duplicate theo nghĩa bình đẳng giá trị vẫn được giữ.
+These are **separate illustrative snippets**, not a standalone file; `record Tag` and the calling code must be placed in appropriate Java scopes. The result `size() == 2` shows that duplicates in the sense of value equality are still preserved.
 
-## 4. Giữ phần tử trùng khi sao chép từ nguồn mutable
+## 4. Preserving Duplicate Elements When Copying from a Mutable Source
 
-Khi nguồn là `ArrayList`, bạn có thể thay đổi nguồn trước/sau thời điểm tạo snapshot. `List.copyOf` chụp cấu trúc ở thời điểm gọi; **thay đổi cấu trúc nguồn sau đó không làm đổi bản sao**.
+When the source is an `ArrayList`, you can modify the source before or after taking the snapshot. `List.copyOf` captures the structure at call time; **subsequent structural changes to the source do not change the copy**.
 
 ~~~java
-// Cần import java.util.ArrayList và java.util.List.
+// Requires importing java.util.ArrayList and java.util.List.
 var source = new ArrayList<>(List.of("A", "B", "A"));
 var snapshot = List.copyOf(source);
 
@@ -119,17 +119,17 @@ System.out.println(source);   // [X, A, A, A]
 System.out.println(snapshot); // [A, B, A]
 ~~~
 
-Giải thích:
-1. Snapshot ghi lại ba vị trí `A, B, A` (trong đó `A` xuất hiện 2 lần).
-2. `source.set(0, "X")` thay thế phần tử đầu **trong nguồn**.
-3. `source.add("A")` thêm một lần xuất hiện `A` mới vào nguồn.
-4. `source.remove("B")` xóa một phần tử trong nguồn.
-5. Snapshot vẫn có ba phần tử `A, B, A` với số lần trùng và vị trí như lúc tạo.
+Explanation:
+1. Snapshot records the three positions `A, B, A` (in which `A` appears twice).
+2. `source.set(0, "X")` replaces the first element **in the source**.
+3. `source.add("A")` adds a new occurrence of `A` to the source.
+4. `source.remove("B")` removes an element in the source.
+5. Snapshot still has the three elements `A, B, A` with the same duplicate count and positions as when created.
 
-**Không đánh đồng snapshot với live view.** Ví dụ:
+**Do not equate a snapshot with a live view.** Example:
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 var source = new ArrayList<>(List.of("A", "A"));
 var view = java.util.Collections.unmodifiableList(source);
 var snapshot = List.copyOf(source);
@@ -140,45 +140,45 @@ System.out.println(view);     // [A, A, A]
 System.out.println(snapshot); // [A, A]
 ~~~
 
-`Collections.unmodifiableList(source)` bọc collection gốc để cung cấp **khung nhìn không sửa được**. Khi nguồn thay đổi, view có thể phản ánh trạng thái mới. `List.copyOf(source)` tạo bản sao cấu trúc không phản ánh các thay đổi của một nguồn mutable sau thời điểm lấy copy.
+`Collections.unmodifiableList(source)` wraps the original collection to provide an **unmodifiable view**. When the source changes, the view can reflect the new state. `List.copyOf(source)` creates a structural copy that does not reflect changes made to a mutable source after the copy was taken.
 
-Vì vậy, muốn “giữ số lần xuất hiện tại thời điểm chốt kết quả”, hãy chọn snapshot; muốn “đọc danh sách hiện tại mà không cho sửa qua API đọc”, live view có thể phù hợp nếu đó là chủ đích rõ ràng.
+Therefore, to "preserve occurrence counts at the time of finalizing the result," choose a snapshot; to "read the current list without allowing modifications through the read API," a live view may be suitable if that is the clear intent.
 
-## 5. “Unmodifiable” không đồng nghĩa “tự lọc duplicate”
+## 5. "Unmodifiable" Does Not Mean "Automatically Deduplicating"
 
-`List.copyOf` từ chối các thao tác làm đổi cấu trúc danh sách kết quả, bao gồm `add`, `remove`, `set`, `clear`. Điều đó **không hề đặt thêm ràng buộc** rằng dữ liệu trong list chỉ có các giá trị duy nhất.
+`List.copyOf` rejects operations that alter the structure of the resulting list, including `add`, `remove`, `set`, and `clear`. That **places no constraint whatsoever** that data inside the list must contain only unique values.
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 var copy = List.copyOf(List.of("A", "A"));
 
 System.out.println(copy.size()); // 2
 
-// Nếu thực thi, lời gọi dưới đây ném UnsupportedOperationException:
+// If executed, the call below throws UnsupportedOperationException:
 // copy.add("B");
 ~~~
 
-Phương thức `copyOf` trả danh sách **không sửa được**, nhưng dữ liệu nó chứa có thể trùng từ trước. Hai lần xuất hiện được giữ nguyên, không phải là tác dụng phụ của việc copy mutable hay immutable.
+`copyOf` returns an **unmodifiable** list, but the data it contains can already have duplicates. Both occurrences are preserved, regardless of whether the copy was taken from a mutable or immutable source.
 
-Một nhầm lẫn khác là dùng `distinct()` trong stream rồi mới gọi `List.copyOf`:
+Another confusion is using `distinct()` in a stream before calling `List.copyOf`:
 
 ~~~java
-// Đoạn minh họa, Java 17+.
+// Illustrative snippet, Java 17+.
 var data = List.of("A", "B", "A", "A");
 var unique = data.stream().distinct().toList();
 
 System.out.println(unique); // [A, B]
 ~~~
 
-`Stream.distinct()` **chủ động loại trùng** dựa trên `equals`. Với ordered stream như stream của `List`, kết quả của `distinct()` ổn định theo encounter order: giữ phần tử xuất hiện đầu tiên của mỗi nhóm bằng nhau. `Stream.toList()` (Java 16+) thu kết quả thành một danh sách không sửa được. Chính `distinct()` làm mất các lần xuất hiện trùng, **không phải `List.copyOf`**.
+`Stream.distinct()` **explicitly removes duplicates** based on `equals`. With an ordered stream such as a stream from a `List`, the result of `distinct()` is stable in encounter order: it keeps the first occurrence of each equal group. `Stream.toList()` (Java 16+) collects the result into an unmodifiable list. It is `distinct()` that drops the duplicate occurrences, **not `List.copyOf`**.
 
-Nếu dữ liệu cần tính tần suất, thứ tự hoặc phục vụ audit, đừng đưa `distinct()` vào pipeline trước khi tạo bản sao chỉ vì muốn kết quả unmodifiable.
+If the data is needed for frequency counting, ordering, or auditing, do not put `distinct()` into the pipeline before copying merely because you want an unmodifiable result.
 
-## 6. Chương trình Java 17+ hoàn chỉnh
+## 6. Complete Java 17+ Program
 
-Ví dụ sau minh họa trực tiếp việc giữ phần tử trùng, chỉ số, tần suất, sự độc lập cấu trúc, so sánh `Set.copyOf`, xử lý null và sao chép nông với object mutable. Chương trình chỉ dùng các API công khai còn hỗ trợ.
+The following example directly demonstrates preserving duplicates, indices, frequency, structural independence, comparison with `Set.copyOf`, null handling, and shallow copying with mutable objects. The program uses only public, currently supported APIs.
 
-Lưu file đúng tên **`ListCopyOfDuplicatesDemo.java`**:
+Save the file with the exact name **`ListCopyOfDuplicatesDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -258,14 +258,14 @@ public class ListCopyOfDuplicatesDemo {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên với ngôn ngữ Java 17 và chạy:
+Compile with JDK 17 or later targeting Java 17 and run:
 
 ~~~bash
 javac --release 17 ListCopyOfDuplicatesDemo.java
 java ListCopyOfDuplicatesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 snapshot=[A, B, A, A]
@@ -284,30 +284,30 @@ mutationRejected=true
 nullRejected=true
 ~~~
 
-### Giải thích vì sao đầu ra như vậy
+### Explaining Why the Output Looks Like This
 
-1. `source` ban đầu có `[A, B, A, A]`. `List.copyOf` giữ **4 vị trí**, trong đó ba vị trí bằng `"A"`.
-2. `Collections.frequency(snapshot, "A")` trả `3`; `indexOf` trả `0` và `lastIndexOf` trả `3`.
-3. Nguồn bị `set(0, "X")` rồi `add("C")`: tạm thời thành `[X, B, A, A, C]`. `remove(2)` xóa một lần xuất hiện `A` tại index `2` nên nguồn cuối là `[X, B, A, C]`; snapshot vẫn `[A, B, A, A]`.
-4. `Set.copyOf(snapshot)` chỉ còn 2 phần tử phân biệt. Chương trình in `size()` thay vì in toàn bộ set, vì thứ tự duyệt set kết quả không được bảo đảm.
-5. `snapshot.stream().distinct().toList()` tạo `[A, B]` vì stream có encounter order từ list và `distinct` giữ lần xuất hiện đầu tiên của mỗi giá trị.
-6. `boxSource` đưa **cùng một Box** vào list hai lần. `List.copyOf` giữ cả hai vị trí. Sau `boxSource.clear()`, snapshot vẫn có 2 phần tử; sau `box.rename("new")`, cả hai vị trí hiển thị `new` và so sánh `==` cho `true`. Điều này minh họa sao chép **nông**, không phải deep copy.
-7. `snapshot.add("Z")` ném `UnsupportedOperationException` nên in `mutationRejected=true`.
-8. `List.copyOf(Arrays.asList("A", null))` ném `NullPointerException`: không chấp nhận phần tử null. Bắt ngoại lệ giúp chương trình vẫn chạy đến hết.
+1. `source` starts with `[A, B, A, A]`. `List.copyOf` keeps **4 positions**, three of which equal `"A"`.
+2. `Collections.frequency(snapshot, "A")` returns `3`; `indexOf` returns `0` and `lastIndexOf` returns `3`.
+3. The source undergoes `set(0, "X")` then `add("C")`: temporarily becoming `[X, B, A, A, C]`. `remove(2)` removes an occurrence of `A` at index `2`, leaving the final source as `[X, B, A, C]`; the snapshot remains `[A, B, A, A]`.
+4. `Set.copyOf(snapshot)` has only 2 distinct elements left. The program prints `size()` rather than the whole set, because the iteration order of the resulting set is not guaranteed.
+5. `snapshot.stream().distinct().toList()` produces `[A, B]` because the stream has an encounter order from the list and `distinct` keeps the first occurrence of each value.
+6. `boxSource` inserts **the same `Box`** into the list twice. `List.copyOf` keeps both positions. After `boxSource.clear()`, the snapshot still has 2 elements; after `box.rename("new")`, both positions show `new` and `==` returns `true`. This demonstrates **shallow** copying, not deep copying.
+7. `snapshot.add("Z")` throws `UnsupportedOperationException`, so it prints `mutationRejected=true`.
+8. `List.copyOf(Arrays.asList("A", null))` throws `NullPointerException`: null elements are not accepted. Catching the exception lets the program run to completion.
 
-Không có các đoạn mã lỗi không được comment bên trong chương trình hoàn chỉnh. Kết quả in ra không phụ thuộc thứ tự duyệt ngẫu nhiên của set hay map.
+There are no uncommented failing snippets inside the complete program. The printed output does not depend on arbitrary iteration order of a set or map.
 
-## 7. Giữ duplicate không có nghĩa tự tạo bản sao sâu
+## 7. Keeping Duplicates Does Not Mean Automatic Deep Copying
 
-`List.copyOf` sao chép **các vị trí chứa tham chiếu phần tử**, không có hợp đồng tạo bản sao mới của từng object. Với object có thể sửa, hai vấn đề khác nhau:
+`List.copyOf` copies **the slots holding element references**; it has no contract to create a new copy of each object. With mutable objects, two issues are separate:
 
-- **Số vị trí không đổi**: sau khi tạo list copy, thêm/xóa phần tử trong list nguồn không thay đổi `copy.size()` và thứ tự vị trí của copy.
-- **Trạng thái object vẫn có thể đổi**: nếu `copy.get(i)` trỏ tới cùng object mà mã khác đang giữ, việc sửa object đó có thể làm giá trị quan sát được qua copy thay đổi, dù không ai thêm/xóa/thay vị trí trong list copy.
+- **Slot count does not change:** after creating the copied list, adding/removing elements in the source list does not change `copy.size()` or the copy's slot order.
+- **Object state can still change:** if `copy.get(i)` points to the same object held by other code, mutating that object can change the values observed through the copy, even though nobody added, removed, or replaced slots in the copy.
 
-Ví dụ một object được lặp **hai lần theo identity**:
+Example of one object repeated **twice by identity**:
 
 ~~~java
-// Giả sử lớp Box và phương thức value() đã được định nghĩa.
+// Assuming the Box class and value() method are already defined.
 var box = new Box("A");
 var source = new ArrayList<Box>();
 source.add(box);
@@ -321,16 +321,16 @@ System.out.println(copy.get(0).value());  // B
 System.out.println(copy.get(1).value());  // B
 ~~~
 
-**Điểm mấu chốt:** `List.copyOf` không gộp duplicate vì hai vị trí tham chiếu cùng object. Nó giữ cả hai vị trí. Nhưng sửa một object làm cả hai vị trí quan sát cùng trạng thái mới.
+**Bottom line:** `List.copyOf` does not collapse duplicates just because two positions reference the same object. It keeps both positions. However, mutating one object causes both positions to observe the same new state.
 
-Với object có `equals` theo giá trị, hai instance khác nhau nhưng bằng nhau cũng vẫn có hai vị trí trong list. Nếu cần danh sách hoàn toàn ổn định để lưu trữ lâu dài, nên dùng các value object bất biến, hoặc chủ động sao chép sâu dữ liệu phần tử theo yêu cầu. `record` hữu ích cho mô hình dữ liệu bất biến nông nhưng **không tự làm mọi thành phần tham chiếu bên trong bất biến**.
+With objects implementing value-based `equals`, two distinct yet equal instances also occupy two positions in the list. If a completely stable list is needed for long-term storage, use immutable value objects, or explicitly deep-copy element data as required. `record` is useful for shallowly immutable data models, but **does not automatically make every referenced component inside it immutable**.
 
-## 8. Các giới hạn không liên quan đến duplicate nhưng cần biết
+## 8. Limitations Unrelated to Duplicates That You Should Know
 
-### 8.1. Nguồn hoặc phần tử null bị từ chối
+### 8.1. A `null` Source or `null` Element Is Rejected
 
 ~~~java
-// Các lời gọi sau gây NullPointerException (chỉ là ví dụ lỗi).
+// The following calls cause NullPointerException (illustrative error examples only).
 List.copyOf(null);
 
 var withNull = new java.util.ArrayList<String>();
@@ -339,12 +339,12 @@ withNull.add(null);
 List.copyOf(withNull);
 ~~~
 
-List mutable như `ArrayList` có thể chứa null, nhưng `List.copyOf` không chấp nhận null. **Cho phép duplicate không đồng nghĩa cho phép null**. Một chuỗi xuất hiện hai, ba hay nhiều lần thì hợp lệ; một phần tử null thì không.
+Mutable lists like `ArrayList` can contain null, whereas `List.copyOf` does not accept null. **Allowing duplicates does not mean allowing null**. A string appearing two, three, or more times is valid; a null element is not.
 
-Muốn giữ nguyên null mà vẫn tạo list không sửa được từ một nguồn mutable, có thể dùng một wrapper trên bản sao:
+To preserve nulls while still creating an unmodifiable list from a mutable source, you can use a wrapper over a copy:
 
 ~~~java
-// Đoạn minh họa trong phương thức.
+// Illustrative snippet inside a method.
 var source = new java.util.ArrayList<String>();
 source.add("A");
 source.add(null);
@@ -356,58 +356,58 @@ var result = java.util.Collections.unmodifiableList(
 System.out.println(result); // [A, null, A]
 ~~~
 
-Trong ví dụ này, `new ArrayList<>(source)` tạo cấu trúc riêng (có thể chứa null), còn `Collections.unmodifiableList(...)` bọc bản sao mới để từ chối sửa qua kết quả. Đây vẫn là sao chép nông, không deep copy. Không dùng `List.copyOf` nếu yêu cầu hợp đồng bắt buộc giữ các phần tử null.
+In this example, `new ArrayList<>(source)` creates a separate structure (which can hold null), and `Collections.unmodifiableList(...)` wraps the new copy to reject modifications through the result. This is still a shallow copy, not a deep copy. Do not use `List.copyOf` if the contract strictly requires preserving null elements.
 
-### 8.2. Đầu vào không nhất thiết là List
+### 8.2. Input Does Not Have to Be a `List`
 
-Chữ ký `List.copyOf(Collection<? extends E>)` chấp nhận một `Collection` phù hợp, không chỉ `List`:
+The signature `List.copyOf(Collection<? extends E>)` accepts any suitable `Collection`, not just `List`:
 
 ~~~java
-// HỢP LỆ, ví dụ độc lập bên trong phương thức.
+// VALID, standalone example inside a method.
 var source = new java.util.LinkedHashSet<>(List.of("A", "B"));
 var copy = List.copyOf(source);
 System.out.println(copy); // [A, B]
 ~~~
 
-`LinkedHashSet` có thứ tự duyệt theo thứ tự chèn, nên kết quả minh họa có `[A, B]`. Tuy nhiên vì `Set` nguồn không chứa duplicate, `List.copyOf` không thể “khôi phục” những lần xuất hiện trùng đã mất trước đó. Nếu đầu vào là `HashSet` với thứ tự duyệt không cam kết, đừng dựa vào thứ tự in kết quả `List.copyOf`.
+`LinkedHashSet` iterates in insertion order, so the illustrative result is `[A, B]`. However, because the source `Set` contains no duplicates, `List.copyOf` cannot "restore" duplicate occurrences that were already lost earlier. If the input is a `HashSet` with an unspecified iteration order, do not rely on the printed order of `List.copyOf`.
 
-**Quy tắc chính xác:** `List.copyOf` giữ nguyên các lần xuất hiện **theo iterator của collection đầu vào**. Nó không tự phục hồi dữ liệu nguồn đã bị loại trùng từ trước và cũng không tự sắp xếp phần tử.
+**Exact rule:** `List.copyOf` preserves occurrences **according to the input collection's iterator**. It does not recover source data that was already deduplicated beforehand, nor does it sort elements on its own.
 
-### 8.3. Không bắt buộc cấp phát instance mới
+### 8.3. Not Required to Allocate a New Instance
 
 ~~~java
-// Đoạn minh họa.
+// Illustrative snippet.
 var fixed = List.of("A", "A");
 var copy = List.copyOf(fixed);
 System.out.println(fixed.equals(copy)); // true
 ~~~
 
-Nếu nguồn đã là một unmodifiable list thích hợp, `List.copyOf` **có thể trả lại chính instance** hoặc một instance tương đương. Không được đặt logic trên giả định `copy != fixed`, cũng không dựa vào `copy == fixed` để suy luận thành phần trùng hay không.
+If the source is already a suitable unmodifiable list, `List.copyOf` **may return the same instance** or an equivalent one. Do not base logic on assuming `copy != fixed`, nor rely on `copy == fixed` to infer whether duplicates exist or not.
 
-Những danh sách từ factory `List.of` và `List.copyOf` là **value-based**; hãy xem các giá trị bằng nhau là có thể thay thế, tránh dùng identity làm khóa logic hoặc khóa đồng bộ. Hợp đồng của `copyOf` là dữ liệu và tính không sửa được, không phải luôn tạo một object mới.
+Lists from the `List.of` and `List.copyOf` factories are **value-based**; treat equal values as interchangeable, and avoid using identity as a logic key or synchronization lock. The contract of `copyOf` concerns data and unmodifiability, not always creating a new object.
 
-### 8.4. Thay đổi nguồn đồng thời khi tạo copy
+### 8.4. Concurrent Modification of the Source While Copying
 
-Ví dụ về snapshot và số lượng duplicate phía trên giả định nguồn không bị sửa đồng thời khi `List.copyOf` đang đọc phần tử. Đây **không** phải một thao tác snapshot giao dịch, nguyên tử cho mọi loại mutable collection.
+The snapshot and duplicate-count examples above assume the source is not concurrently modified while `List.copyOf` is reading elements. This is **not** a transactional, atomic snapshot operation for arbitrary mutable collections.
 
-Nếu luồng khác thay đổi nguồn trong lúc copy mà không có cơ chế đồng bộ thích hợp, không thể khẳng định số lượng/phần tử bản sao khớp một thời điểm nhất quán, và có thể có ngoại lệ hoặc hành vi theo implementation. Khi cần chốt đúng số lần mỗi sự kiện, hãy áp dụng đồng bộ/kiểm soát vòng đời nguồn hoặc dữ liệu phù hợp với concurrency.
+If another thread modifies the source during copying without proper synchronization, you cannot guarantee that the copy's counts or elements match a consistent point in time, and exceptions or implementation-dependent behavior may occur. When exact counts of each event must be captured, apply synchronization or lifecycle/concurrency control appropriate for the source data.
 
-### 8.5. Kiểu generic và `var` không thay đổi duplicate
+### 8.5. Generic Types and `var` Do Not Change Duplicates
 
 ~~~java
-// Đoạn minh họa:
+// Illustrative snippet:
 List<String> explicit = List.copyOf(List.of("A", "A"));
 var inferred = List.copyOf(List.of("A", "A"));
 ~~~
 
-Cả `explicit` và `inferred` có kiểu tĩnh `List<String>`; cả hai giữ hai lần xuất hiện `"A"`. `var` (Java 10+) chỉ suy luận kiểu biến cục bộ từ biểu thức khởi tạo, không thay đổi semantics của `List.copyOf`. Số lần trùng là thuộc tính dữ liệu + hợp đồng list.
+Both `explicit` and `inferred` have static type `List<String>`; both retain two occurrences of `"A"`. `var` (Java 10+) only infers the local variable type from the initializer expression and does not change the semantics of `List.copyOf`. Duplicate count is a property of the data and the list contract.
 
-## 9. Khi nghiệp vụ thực sự cần gộp duplicate
+## 9. When Business Logic Genuinely Needs to Merge Duplicates
 
-Đôi khi yêu cầu là **danh sách giá trị duy nhất**, không phải snapshot giữ nguyên các lần xuất hiện. Hãy áp dụng phép loại trùng **tường minh** trước khi xây dựng kết quả:
+Sometimes the requirement is a **list of unique values**, rather than a snapshot preserving every occurrence. Apply deduplication **explicitly** before building the result:
 
 ~~~java
-// Có ordered stream từ List, Java 17+.
+// Ordered stream from a List, Java 17+.
 var source = List.of("A", "B", "A", "C", "B");
 
 var keepAll = List.copyOf(source);
@@ -417,16 +417,16 @@ System.out.println(keepAll); // [A, B, A, C, B]
 System.out.println(unique);  // [A, B, C]
 ~~~
 
-`distinct()` là lựa chọn khi cần giữ thứ tự xuất hiện đầu tiên của mỗi giá trị trên một **ordered stream**. Với những nguồn không có encounter order bảo đảm, không nên suy đoán thứ tự phần tử sau distinct.
+`distinct()` is the right choice when you need to preserve the first-appearance order on an **ordered stream**. For sources with no guaranteed encounter order, do not guess element order after `distinct`.
 
-Nếu chỉ quan tâm membership (có/không) và không quan tâm thứ tự hoặc số lần xuất hiện, có thể dùng `Set.copyOf(source)`. Không dùng Set khi bạn vẫn cần index, thứ tự hay số lần lặp. Với nguồn duplicate chứa nhiều instance khác nhau mà `equals` bằng nhau, `Set.copyOf` có thể giữ **một đại diện bất kỳ**; nếu cần ưu tiên instance đầu tiên theo một quy tắc rõ ràng, phải tự chọn quy tắc xử lý thích hợp.
+If you only care about membership (present/absent) and not order or occurrence counts, you can use `Set.copyOf(source)`. Do not use a `Set` when you still need indices, ordering, or repetition counts. With a source containing multiple distinct instances that are equal under `equals`, `Set.copyOf` may keep **an arbitrary representative**; if you need to prefer the first instance under an explicit rule, you must choose an appropriate processing rule yourself.
 
-### Dữ liệu cần đếm số lần
+### Data Needing Occurrence Counts
 
-Nếu bài toán là “mỗi giá trị xuất hiện bao nhiêu lần?”, không nên loại trùng rồi mất số liệu. Sử dụng danh sách đầy đủ, hoặc tổng hợp vào map tần suất trước khi công bố kết quả:
+If the problem is "how many times did each value appear?", do not deduplicate and lose the counts. Keep the full list to count, or aggregate into a frequency map before publishing the result:
 
 ~~~java
-// Minh họa trong phương thức.
+// Illustration inside a method.
 var logs = List.of("A", "B", "A", "A");
 var counts = new java.util.LinkedHashMap<String, Integer>();
 
@@ -437,94 +437,94 @@ for (var log : logs) {
 System.out.println(counts); // {A=3, B=1}
 ~~~
 
-`LinkedHashMap` được dùng để kết quả in theo thứ tự chèn trong ví dụ. Đây là **phép tổng hợp có chủ đích**, không phải hành vi của `List.copyOf`. Có thể công bố snapshot của map bằng `Map.copyOf(counts)` nếu cần, nhưng lưu ý Map copy không bảo đảm giữ iteration order trong khi Map giữ thông tin tần suất.
+`LinkedHashMap` is used so the example prints in insertion order. This is an **intentional aggregation**, not a behavior of `List.copyOf`. You can publish a snapshot of the map via `Map.copyOf(counts)` if needed, bearing in mind that a copied Map does not guarantee preserving iteration order while the Map holds the frequency information.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Mistakes and Fixes
 
-| Nhận định hoặc cách dùng sai | Vì sao sai? | Cách đúng |
+| Incorrect claim or usage | Why is it wrong? | Correct approach |
 | --- | --- | --- |
-| “`List.copyOf` tự xóa các phần tử trùng” | List cho phép duplicate và `copyOf` giữ các phần tử theo thứ tự duyệt. | Kiểm tra `size`/`frequency` sau sao chép; dùng `distinct` chỉ khi muốn loại trùng. |
-| “Dùng `List.copyOf` thì số lần xuất hiện của `A` luôn là 1” | Nó không có quy tắc unique-key hay unique-element. | Nếu nguồn có 3 `A`, list copy cũng có 3 vị trí `A`. |
-| “`Set.copyOf` và `List.copyOf` giữ cùng số lượng” | Set gộp các phần tử bằng nhau; List không gộp. | Chọn cấu trúc đúng hợp đồng. |
-| “`Set.copyOf(list)` ném lỗi nếu list chứa duplicate” | Với `Set.copyOf`, duplicate được loại theo quy tắc giữ đại diện; `Set.of` mới từ chối đối số trùng. | Phân biệt `copyOf` và `of` của Set. |
-| “Snapshot giữ nguyên trùng nên có thể sửa copy” | `copyOf` trả về list không sửa được. | Sửa nguồn mutable trước khi chốt, hoặc dùng một bản sao mutable riêng. |
-| “Nguồn thêm phần tử trùng thì snapshot đã tạo cũng thêm theo” | `List.copyOf` không phải live view. | Muốn dữ liệu mới hãy tạo snapshot mới. |
-| “Hai vị trí bằng nhau chứng tỏ chỉ có một object hoặc chỉ có hai object” | Bình đẳng giá trị (`equals`) và nhận dạng (`==`) là hai khái niệm khác nhau. | Dùng hợp đồng equals/identity phù hợp; `copyOf` không deep copy phần tử. |
-| “`List.copyOf` có thể chứa `null` nếu nguồn chứa nhiều null” | `List.copyOf` từ chối mọi phần tử null. | Làm sạch null theo hợp đồng hoặc dùng kiểu snapshot khác cho phép null. |
-| “`copyOf` luôn tạo một instance khác” | Có thể tái sử dụng unmodifiable input. | Không dựa vào identity của kết quả. |
-| “Dùng `var` khiến list deduplicate” | `var` chỉ là suy luận kiểu của biến cục bộ. | Hiểu semantics của biểu thức `List.copyOf(...)`, không suy từ từ khóa khai báo. |
+| "`List.copyOf` automatically removes duplicate elements" | Lists allow duplicates and `copyOf` keeps elements in iteration order. | Check `size`/`frequency` after copying; use `distinct` only when deduplication is desired. |
+| "With `List.copyOf`, the count of `A` is always 1" | It has no unique-key or unique-element rule. | If the source has 3 `A`s, the copied list also has 3 `A` slots. |
+| "`Set.copyOf` and `List.copyOf` keep the same count" | Set merges equal elements; List does not. | Choose the structure matching the contract. |
+| "`Set.copyOf(list)` throws an error if the list has duplicates" | For `Set.copyOf`, duplicates are collapsed by keeping a representative; `Set.of` is what rejects duplicate arguments. | Distinguish `copyOf` and `of` on Set. |
+| "Since the snapshot keeps duplicates, the copy can be modified" | `copyOf` returns an unmodifiable list. | Edit the mutable source before finalizing, or use a separate mutable copy. |
+| "Adding a duplicate to the source adds it to an existing snapshot" | `List.copyOf` is not a live view. | Take a new snapshot when fresh data is needed. |
+| "Two equal positions prove there is one object or two objects" | Value equality (`equals`) and identity (`==`) are separate concepts. | Use the appropriate equals/identity contract; `copyOf` does not deep-copy elements. |
+| "`List.copyOf` can hold `null` if the source has multiple nulls" | `List.copyOf` rejects every null element. | Clean up nulls per contract or use another snapshot style that allows null. |
+| "`copyOf` always creates a different instance" | It may reuse an unmodifiable input. | Do not rely on the identity of the result. |
+| "Using `var` makes the list deduplicate" | `var` is only local variable type inference. | Understand the semantics of `List.copyOf(...)`, not the declaration keyword. |
 
-## 11. Cách chọn trong dự án thực tế
+## 11. Choosing in Real-World Projects
 
-**Chọn `List.copyOf(source)` khi:**
+**Choose `List.copyOf(source)` when:**
 
-1. Mọi lần xuất hiện đều là dữ liệu có ý nghĩa: sự kiện, lịch sử thao tác, dòng hóa đơn, item của một batch hoặc chuỗi ưu tiên.
-2. Cần giữ **thứ tự duyệt** và vị trí của từng phần tử, kể cả khi các phần tử bằng nhau.
-3. Muốn công bố kết quả không sửa được và độc lập về **cấu trúc** trước các thay đổi nguồn xảy ra sau khi chốt.
-4. Nguồn và các phần tử không null, hoặc đã có chính sách xử lý null trước khi gọi.
-5. Nắm rõ giới hạn shallow copy nếu phần tử là object có trạng thái mutable.
+1. Every occurrence is meaningful data: events, operation history, invoice line items, batch items, or priority sequences.
+2. You need to preserve **iteration order** and each element's position, even when elements are equal.
+3. You want to publish an unmodifiable result that is **structurally** independent of source changes happening after finalizing.
+4. The source and elements are non-null, or a null-handling policy has already been applied before calling.
+5. You understand the shallow-copy limitation if elements are objects with mutable state.
 
-**Chọn cách khác khi:**
+**Choose another approach when:**
 
-- Yêu cầu là giá trị **duy nhất**: `stream().distinct()` khi cần duy trì thứ tự của ordered stream, hoặc `Set.copyOf` khi cần membership, không cần index/tần suất.
-- Yêu cầu là đếm số lần: giữ nguyên list để đếm, hoặc tổng hợp thành một map tần suất.
-- Yêu cầu là live view quan sát sửa đổi nguồn: `Collections.unmodifiableList(source)` có ý nghĩa khác với bản sao.
-- Yêu cầu là bản sao nhưng **vẫn sửa được**: `new ArrayList<>(source)` là lựa chọn hợp lý nếu muốn mutable copy.
-- Yêu cầu là dữ liệu **bất biến sâu**: xây dựng immutable value objects/sao chép phần tử theo nhu cầu trước khi tạo snapshot.
-- Yêu cầu cho phép `null` như một phần tử có ý nghĩa: cân nhắc một bản sao mutable có hỗ trợ null rồi bọc bằng `Collections.unmodifiableList`, nếu phù hợp hợp đồng.
+- The requirement is **unique** values: `stream().distinct()` when maintaining ordered-stream order is needed, or `Set.copyOf` when only membership matters without indices/counts.
+- The requirement is counting occurrences: keep the full list to count, or aggregate into a frequency map.
+- The requirement is a live view observing source edits: `Collections.unmodifiableList(source)` has a different meaning from a copy.
+- The requirement is a copy that **can still be modified**: `new ArrayList<>(source)` is a sensible choice for a mutable copy.
+- The requirement is **deeply immutable** data: build immutable value objects or copy elements as needed before creating the snapshot.
+- The requirement allows `null` as a meaningful element: consider a mutable copy supporting null wrapped in `Collections.unmodifiableList`, if consistent with the contract.
 
-### Checklist code review
+### Code Review Checklist
 
-- [ ] Số lần xuất hiện của mỗi giá trị có ý nghĩa không?
-- [ ] Kết quả có cần giữ nguyên thứ tự/vị trí không?
-- [ ] Nguồn là list có duplicate hay một set đã loại duplicate trước đó?
-- [ ] Có `distinct()`, `Set.copyOf` hoặc bước tổng hợp nào vô tình làm mất dữ liệu không?
-- [ ] Collection nguồn hoặc phần tử nào có thể là null không?
-- [ ] Nguồn có thể bị sửa sau lúc copy, hoặc bị sửa đồng thời trong lúc copy không?
-- [ ] Phần tử có mutable state cần xử lý snapshot sâu hơn không?
-- [ ] Có test xác nhận duplicate, thứ tự, unmodifiable và snapshot độc lập cấu trúc không?
+- [ ] Is the occurrence count of each value meaningful?
+- [ ] Does the result need to preserve original order/positions?
+- [ ] Is the source a list with duplicates or a set that already deduplicated beforehand?
+- [ ] Is there any `distinct()`, `Set.copyOf`, or aggregation step accidentally dropping data?
+- [ ] Can the source collection or any element be null?
+- [ ] Can the source be modified after copying, or modified concurrently during copying?
+- [ ] Do elements have mutable state requiring deeper snapshot handling?
+- [ ] Are there tests confirming duplicates, order, unmodifiability, and structural snapshot independence?
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Kết quả của `List.copyOf(List.of("A", "B", "A"))` có bao nhiêu phần tử?
+**Question 1.** How many elements does `List.copyOf(List.of("A", "B", "A"))` have?
 
-**Đáp án:** 3, theo thứ tự `[A, B, A]`; `"A"` có hai lần xuất hiện.
+**Answer:** 3, in the order `[A, B, A]`; `"A"` appears twice.
 
-**Câu 2.** `Set.copyOf(List.of("A", "B", "A"))` có bao nhiêu phần tử? Có lỗi không?
+**Question 2.** How many elements does `Set.copyOf(List.of("A", "B", "A"))` have? Does it throw an error?
 
-**Đáp án:** 2 phần tử phân biệt, không lỗi chỉ vì duplicate; không nên dựa vào thứ tự in set.
+**Answer:** 2 distinct elements, no error merely for duplicates; do not rely on the set's printed order.
 
-**Câu 3.** `Set.of("A", "A")` thì sao?
+**Question 3.** What about `Set.of("A", "A")`?
 
-**Đáp án:** Ném `IllegalArgumentException` vì các đối số bằng nhau.
+**Answer:** Throws `IllegalArgumentException` due to equal arguments.
 
-**Câu 4.** Nếu `source = new ArrayList<>(List.of("A", "A")); copy = List.copyOf(source); source.add("A");` thì `copy` có bao nhiêu phần tử?
+**Question 4.** If `source = new ArrayList<>(List.of("A", "A")); copy = List.copyOf(source); source.add("A");`, how many elements does `copy` have?
 
-**Đáp án:** 2. `copy` không phản ánh thêm một phần tử trùng trong nguồn sau khi chụp.
+**Answer:** 2. `copy` does not reflect adding a duplicate element to the source after the snapshot was taken.
 
-**Câu 5.** Nguồn chứa hai vị trí cùng tham chiếu tới một object `Box`. `List.copyOf` còn bao nhiêu vị trí? Nếu sửa object, copy có thấy thay đổi không?
+**Question 5.** A source has two positions referencing the same `Box` object. How many positions remain after `List.copyOf`? If the object is modified, does the copy see the change?
 
-**Đáp án:** Vẫn 2 vị trí; cả hai có thể thấy trạng thái object mới, do sao chép nông, mặc dù cấu trúc copy không thay đổi.
+**Answer:** Still 2 positions; both can observe the object's new state due to shallow copying, even though the copy's structure does not change.
 
-**Câu 6.** `List.copyOf(Arrays.asList("A", null, "A"))` có giữ hai `"A"` và một `null` không?
+**Question 6.** Does `List.copyOf(Arrays.asList("A", null, "A"))` keep two `"A"`s and one `null`?
 
-**Đáp án:** Không tạo kết quả; ném `NullPointerException` vì có phần tử `null`. Duplicate `"A"` tự nó không gây lỗi.
+**Answer:** It produces no result; it throws `NullPointerException` because of the `null` element. Duplicate `"A"` itself causes no error.
 
-**Câu 7.** `var x = List.copyOf(List.of("A", "A"));` có làm khác hành vi giữ trùng so với `List<String> x = ...` không?
+**Question 7.** Does `var x = List.copyOf(List.of("A", "A"));` behave differently regarding duplicates compared to `List<String> x = ...`?
 
-**Đáp án:** Không. Cả hai có kiểu tĩnh `List<String>` và dữ liệu `[A, A]`. `var` không liên quan đến việc unique hay không.
+**Answer:** No. Both have static type `List<String>` and data `[A, A]`. `var` has nothing to do with uniqueness.
 
-**Câu 8.** Từ một list sự kiện `[LOGIN, LOGIN, LOGOUT]`, có nên dùng `Set.copyOf` chỉ để trả kết quả chỉ đọc không?
+**Question 8.** From an event list `[LOGIN, LOGIN, LOGOUT]`, should you use `Set.copyOf` just to return a read-only result?
 
-**Đáp án:** Không nếu cần giữ hai lần sự kiện `LOGIN`. Dùng `List.copyOf` để duy trì số lần xuất hiện và thứ tự.
+**Answer:** No, if you need to preserve both `LOGIN` events. Use `List.copyOf` to maintain occurrence counts and order.
 
-## 13. Nguồn chính thức còn hiệu lực
+## 13. Authoritative Official Sources
 
-- [Java SE 21 API — List.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): nêu rõ trả list không sửa được chứa các phần tử theo iteration order, không phản ánh sửa đổi nguồn và không nhận null; `Since: 10`.
-- [Java SE 26 API — List](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): hợp đồng List hiện đại vẫn cho phép phần tử trùng và `List.copyOf` vẫn được hỗ trợ.
-- [Java SE 21 API — Set.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): quy tắc xử lý duplicate, null và dữ liệu đầu vào từ Collection.
-- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html): giải thích sự khác nhau giữa `List` và `Set`, factory `of` và `copyOf`, và snapshot không sửa được.
-- [Dev.java — Creating and Processing Data with Collection Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): minh họa collection factory hiện hành, đặc biệt `copyOf` trên Java 10+.
-- [Java SE 17 API — Collections.frequency](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#frequency(java.util.Collection,java.lang.Object)): cách đếm số lần phần tử xuất hiện mà không loại trùng.
+- [Java SE 21 API — List.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): explicitly states returning an unmodifiable list containing elements in iteration order, not reflecting source modifications, and rejecting null; `Since: 10`.
+- [Java SE 26 API — List](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): the modern List contract still allows duplicate elements and `List.copyOf` remains supported.
+- [Java SE 21 API — Set.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): rules for handling duplicates, null, and Collection input data.
+- [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html): explains differences between `List` and `Set`, `of` and `copyOf` factories, and unmodifiable snapshots.
+- [Dev.java — Creating and Processing Data with Collection Factory Methods](https://dev.java/learn/api/collections-and-streams/collections-framework/factory-methods/): demonstrates current collection factories, especially `copyOf` on Java 10+.
+- [Java SE 17 API — Collections.frequency](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#frequency(java.util.Collection,java.lang.Object)): how to count element occurrences without deduplicating.
 
-**Ghi nhớ một câu:** `List.copyOf` tạo một **danh sách không sửa được nhưng vẫn cho phép các phần tử trùng**, giữ nguyên số lần và thứ tự của chúng theo iterator nguồn; chỉ những thao tác có chủ đích như `distinct()` hoặc chuyển sang `Set` mới loại trùng.
+**One-sentence takeaway:** `List.copyOf` creates an **unmodifiable list that still allows duplicate elements**, preserving their counts and order from the source iterator; only intentional operations like `distinct()` or converting to a `Set` remove duplicates.

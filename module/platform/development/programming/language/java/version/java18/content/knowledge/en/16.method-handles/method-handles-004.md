@@ -1,13 +1,13 @@
-# MethodHandles.lookup() và findStatic(): tạo handle đến method static có chữ ký xác định
+# MethodHandles.lookup() and findStatic(): Creating a Handle to a Static Method with a Specific Signature
 
-> **Chương:** MethodHandle  
-> **Áp dụng:** Java 18 trở lên và các JDK hiện đại hỗ trợ `java.lang.invoke.MethodHandles`, `MethodHandle`, `MethodType`. Các API này đã tồn tại trước Java 18 và tiếp tục hữu ích; bài học không coi chúng là tính năng mới xuất hiện ở Java 18.
+> **Chapter:** MethodHandle  
+> **Applies to:** Java 18 and later, and modern JDKs supporting `java.lang.invoke.MethodHandles`, `MethodHandle`, `MethodType`. These APIs existed prior to Java 18 and remain useful; this lesson does not treat them as new features introduced in Java 18.
 
-## 1. Bài toán: gọi method static khi chỉ biết thông tin ở runtime
+## 1. The Problem: Invoking a Static Method Known Only at Runtime
 
-Giả sử một thư viện cần gọi method `twice(long)` của một lớp được cấu hình trước. Thư viện biết **lớp sở hữu, tên method, kiểu trả về và kiểu tham số**, nhưng muốn tạo đối tượng đại diện cho lời gọi để sử dụng lại.
+Suppose a library needs to invoke the `twice(long)` method of a configured class. The library knows the **owning class, method name, return type, and parameter types**, and wants to create a reusable object representing that call.
 
-API `java.lang.invoke` cho phép biểu diễn lời gọi đó bằng một `MethodHandle`. Một handle chứa khả năng gọi đích đã được liên kết, trong khi `MethodType` mô tả chính xác chữ ký lời gọi. Để tìm **method static**, điểm vào cơ bản là:
+The `java.lang.invoke` API lets you represent that invocation as a `MethodHandle`. A handle holds the bound target invocation capability, while `MethodType` describes the exact call signature. To locate a **static method**, the basic entry point is:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -16,17 +16,17 @@ MethodHandle handle = lookup.findStatic(
         Calculator.class, "twice", type);
 ```
 
-Điều này trả lời ba câu hỏi độc lập:
+This answers three independent questions:
 
-1. **Ai được phép tìm?** Đối tượng `Lookup` mang quyền truy cập gắn với lớp nơi `MethodHandles.lookup()` được gọi.
-2. **Tìm method nào?** `findStatic` nhận lớp khai báo/được tra cứu, tên method và một `MethodType`.
-3. **Gọi bằng chữ ký nào?** `MethodHandle.type()` cho biết kiểu phương thức của handle; `invokeExact` yêu cầu chữ ký tại vị trí gọi khớp chính xác.
+1. **Who is allowed to look it up?** The `Lookup` object carries access privileges tied to the class where `MethodHandles.lookup()` is called.
+2. **Which method is looked up?** `findStatic` takes the declaring/target class, method name, and a `MethodType`.
+3. **With what signature is it invoked?** `MethodHandle.type()` tells you the handle's method type; `invokeExact` requires the call-site signature to match exactly.
 
-Bài này tập trung vào lời gọi tĩnh. Với instance method, constructor hoặc field, dùng API tìm kiếm khác, chẳng hạn `findVirtual`, `findConstructor`, `findGetter` hoặc `findStaticGetter` tùy loại thành viên. Không dùng `findStatic` để tìm constructor hoặc field.
+This lesson focuses on static invocations. For instance methods, constructors, or fields, use other lookup APIs such as `findVirtual`, `findConstructor`, `findGetter`, or `findStaticGetter` depending on the member kind. Do not use `findStatic` to look up constructors or fields.
 
-## 2. Từ khai báo Java sang `MethodType`
+## 2. From Java Declarations to `MethodType`
 
-Xét các khai báo:
+Consider these declarations:
 
 ```java
 public static long twice(long value) {
@@ -42,9 +42,9 @@ public static String label(String value) {
 }
 ```
 
-Chữ ký phải được mô tả theo **thứ tự: kiểu trả về trước, các kiểu tham số sau**:
+Signatures must be specified in the **order: return type first, parameter types after**:
 
-| Method nguồn | `MethodType` chính xác |
+| Source Method | Exact `MethodType` |
 | --- | --- |
 | `static long twice(long)` | `MethodType.methodType(long.class, long.class)` |
 | `static String label(int)` | `MethodType.methodType(String.class, int.class)` |
@@ -53,47 +53,47 @@ Chữ ký phải được mô tả theo **thứ tự: kiểu trả về trước
 | `static int sum(int, int)` | `MethodType.methodType(int.class, int.class, int.class)` |
 | `static String join(String...)` | `MethodType.methodType(String.class, String[].class)` |
 
-`MethodType.methodType(returnType, parameterTypes...)` **không nhận tên method**, chỉ biểu diễn kiểu lời gọi. `void.class` mô tả kiểu trả về `void`. Kiểu nguyên thủy như `int.class` khác lớp bọc `Integer.class`; `String...` được khai báo trong bytecode dưới dạng một tham số mảng `String[]`.
+`MethodType.methodType(returnType, parameterTypes...)` **does not take a method name**; it represents only the invocation type. `void.class` describes a `void` return type. Primitive types like `int.class` differ from wrapper classes like `Integer.class`; `String...` is declared in bytecode as a single `String[]` array parameter.
 
-**`findStatic` yêu cầu kiểu trả về và các kiểu tham số khớp chữ ký method cần tìm.** Không thể tìm `twice(long)` bằng `MethodType.methodType(long.class, int.class)` với kỳ vọng bước tra cứu tự chuyển `int` sang `long`. Chuyển đổi kiểu khi gọi qua `invoke` là câu chuyện khác với phân giải method ở bước lookup.
+**`findStatic` requires the return type and parameter types to match the target method's signature.** You cannot look up `twice(long)` using `MethodType.methodType(long.class, int.class)` expecting the lookup step to convert `int` to `long`. Type conversion when calling via `invoke` is separate from method resolution at lookup time.
 
-## 3. Vai trò của `MethodHandles.lookup()`
+## 3. The Role of `MethodHandles.lookup()`
 
-`MethodHandles.lookup()` tạo một `MethodHandles.Lookup` gắn với **lớp gọi thực sự của `lookup()`**. Lookup kiểm tra quyền Java và quy tắc truy cập module khi tạo handle. Ví dụ:
+`MethodHandles.lookup()` creates a `MethodHandles.Lookup` bound to the **actual caller class of `lookup()`**. Lookup enforces Java and module access rules when creating handles. For example:
 
-- Một method `public static` trong lớp mà lookup có quyền truy cập có thể được tìm bằng `findStatic` với đúng chữ ký.
-- Method `private static` của **chính lớp tạo `Lookup`** có thể được tìm bằng lookup có quyền private tương ứng.
-- `Lookup` tạo ở lớp A không tự có quyền gọi method private của lớp top-level B chỉ vì hai lớp được lưu trong cùng tệp `.java` hoặc cùng package.
-- Với named module, `public` không đồng nghĩa mọi module đều gọi được: việc lớp/package có được truy cập còn phụ thuộc quan hệ module, `exports` và quyền của lookup.
+- A `public static` method in a class accessible to the lookup can be found with `findStatic` using the exact signature.
+- A `private static` method of **the same class that created `Lookup`** can be found by a lookup with corresponding private access.
+- A `Lookup` created in class A does not automatically gain access to private methods of top-level class B simply because both classes reside in the same `.java` file or the same package.
+- With named modules, `public` does not mean every module can call it: whether a class/package is accessible also depends on module relationships, `exports`, and the lookup's privileges.
 
-Đừng coi `Lookup` là một công cụ bỏ qua encapsulation. Nếu hệ thống cần quyền truy cập sâu có kiểm soát giữa các module, hãy thiết kế API và khai báo module rõ ràng; `MethodHandles.privateLookupIn(...)` là API công khai cho một số trường hợp phù hợp nhưng vẫn chịu kiểm tra quyền/module, không phải cơ chế vượt qua giới hạn.
+Do not treat `Lookup` as a tool to bypass encapsulation. If a system needs controlled deep access across modules, design clear public APIs and module declarations; `MethodHandles.privateLookupIn(...)` is a public API for appropriate scenarios, yet it remains subject to access and module checks rather than bypassing boundaries.
 
 ```text
-Nơi gọi MethodHandles.lookup()
+Where MethodHandles.lookup() is called
             |
             v
-     Lookup (quyền của caller)
+     Lookup (caller's privileges)
             |
             v
 findStatic(owner, name, MethodType)
             |
-        kiểm tra
-    - method có tồn tại?
-    - là static và đúng chữ ký?
-    - caller có quyền truy cập?
+          checks
+    - does method exist?
+    - is it static with matching signature?
+    - does caller have access?
             |
             v
-   MethodHandle đã liên kết
+   Bound MethodHandle
             |
             v
   invokeExact(...) / invoke(...)
 ```
 
-Điểm cần nhớ về bảo mật: handle được tạo thành công đại diện cho khả năng gọi method tương ứng; vì vậy không nên vô tình cung cấp `Lookup` có quyền cao hoặc handle nhạy cảm cho mã không đáng tin cậy. Quy tắc kiểm tra quyền lúc tạo handle khác với việc kiểm tra kiểu lời gọi khi thực thi.
+Security note: a successfully created handle represents the capability to invoke the corresponding method; therefore avoid inadvertently exposing high-privilege `Lookup` objects or sensitive handles to untrusted code. Access checking during handle creation is distinct from call-site type checking during execution.
 
-## 4. Ví dụ hoàn chỉnh: tìm method static và kiểm chứng chữ ký
+## 4. Complete Example: Static Method Lookup and Signature Verification
 
-Tạo một tệp duy nhất `StaticHandleDemo.java` dưới đây. Ví dụ dùng lớp chính và một lớp top-level khác để kiểm tra quyền private mà không bị nhầm bởi quyền truy cập giữa các lớp cùng nest.
+Create a single file `StaticHandleDemo.java` below. The example uses a main class and a separate top-level class to test private access without confusion from nestmate access privileges.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -154,7 +154,7 @@ public final class StaticHandleDemo {
     public static void main(String[] args) throws Throwable {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // 1. Tìm method static với kiểu (long)long chính xác.
+        // 1. Find static method with exact (long)long type.
         MethodType twiceType = MethodType.methodType(
                 long.class, long.class);
         MethodHandle twiceHandle = lookup.findStatic(
@@ -165,7 +165,7 @@ public final class StaticHandleDemo {
         long result = (long) twiceHandle.invokeExact(21L);
         check(result == 42L, "twice result");
 
-        // 2. Phân biệt hai overload bằng MethodType.
+        // 2. Distinguish two overloads using MethodType.
         MethodHandle labelInt = lookup.findStatic(
                 StaticHandleDemo.class, "label",
                 MethodType.methodType(String.class, int.class));
@@ -178,21 +178,21 @@ public final class StaticHandleDemo {
         check(fromInt.equals("number=7"), "int overload");
         check(fromString.equals("text=hi"), "String overload");
 
-        // 3. Lookup tạo ở lớp này có thể tìm private static của nó.
+        // 3. Lookup created in this class can find its private static method.
         MethodHandle privateHandle = lookup.findStatic(
                 StaticHandleDemo.class, "privateTag",
                 MethodType.methodType(String.class, int.class));
         String tag = (String) privateHandle.invokeExact(5);
         check(tag.equals("tag-5"), "own private static method");
 
-        // 4. Public static của một lớp top-level khác trong package.
+        // 4. Public static method of another top-level class in the package.
         MethodHandle ping = lookup.findStatic(
                 HelperMethods.class, "ping",
                 MethodType.methodType(String.class));
         String pong = (String) ping.invokeExact();
         check(pong.equals("pong"), "helper method");
 
-        // 5. invoke có thể thích nghi int -> long; invokeExact thì không.
+        // 5. invoke can adapt int -> long; invokeExact cannot.
         long adapted = (long) twiceHandle.invoke(21);
         check(adapted == 42L, "adapted invocation");
 
@@ -223,7 +223,7 @@ public final class StaticHandleDemo {
     }
 }
 
-// Đây là một lớp top-level riêng biệt, không cùng nest với lớp chính.
+// This is a separate top-level class, not a nestmate of the main class.
 class HelperMethods {
     public static String ping() {
         return "pong";
@@ -235,90 +235,90 @@ class HelperMethods {
 }
 ```
 
-### 4.1. Biên dịch và chạy
+### 4.1. Compiling and Running
 
-Chạy từ thư mục chứa `StaticHandleDemo.java` với JDK 18 trở lên:
+Run from the directory containing `StaticHandleDemo.java` with JDK 18 or later:
 
 ```bash
 javac StaticHandleDemo.java
 java StaticHandleDemo
 ```
 
-Trong ví dụ này, hai lớp cùng ở **unnamed package/module**, nhưng vẫn là hai lớp top-level khác nhau. `lookup()` được gọi bên trong `StaticHandleDemo.main`, nên có quyền truy cập `privateTag` của `StaticHandleDemo`, không có quyền truy cập `hidden` của `HelperMethods`.
+In this example, both classes are in the **unnamed package/module**, yet they are still two distinct top-level classes. `lookup()` is called inside `StaticHandleDemo.main`, so it has access to `StaticHandleDemo.privateTag`, but does not have access to `HelperMethods.hidden`.
 
-Đầu ra **dự kiến** nếu các ca kiểm chứng đều đạt (phiên bản Java thực tế sẽ khác):
+**Expected** output if all verification cases pass (actual Java version will differ):
 
 ```text
 PASS: lookup, findStatic, invokeExact, invoke
 PASS: wrong signature, access, call-site type, target exception
-java=<phien-ban-JDK-thuc-te>
+java=<actual-JDK-version>
 ```
 
-Đây là kết quả mẫu để đối chiếu, không phải log biên dịch/chạy đã được thu trong tài liệu. Nếu bất kỳ điều kiện nào sai, chương trình ném `AssertionError` thay vì in đủ ba dòng `PASS`.
+This is sample reference output, not a compile/run log captured in this document. If any condition fails, the program throws `AssertionError` instead of printing all three `PASS` lines.
 
-### 4.2. Vì sao `invokeExact` cần phép ép kiểu ở vị trí trả về?
+### 4.2. Why Does `invokeExact` Require a Return-Type Cast?
 
-`invokeExact` là phương thức có *signature polymorphism*: chữ ký tại vị trí gọi được hình thành từ **kiểu biên dịch** của các đối số và kiểu kết quả mà biểu thức yêu cầu. Trong ví dụ:
+`invokeExact` is a *signature-polymorphic* method: the call-site signature is formed from the **compile-time types** of the arguments and the result type required by the expression. In the example:
 
 ```java
 long value = (long) twiceHandle.invokeExact(21L);
 ```
 
-Vị trí gọi có kiểu `(long)long`, khớp với `twiceHandle.type()`. Nếu vô tình truyền `21` (kiểu `int`) thay cho `21L` (kiểu `long`), vị trí gọi trở thành `(int)long` và `invokeExact` không tự chuyển sang `(long)long`: `WrongMethodTypeException` được phát sinh.
+The call site has type `(long)long`, matching `twiceHandle.type()`. If you accidentally pass `21` (type `int`) instead of `21L` (type `long`), the call site becomes `(int)long`, and `invokeExact` does not automatically convert it to `(long)long`: `WrongMethodTypeException` is thrown.
 
-Ngay cả khi các đối số đúng, **kiểu kết quả của vị trí gọi** cũng phải khớp. Ví dụ, viết `twiceHandle.invokeExact(21L);` như một biểu thức độc lập khiến vị trí gọi có kết quả `void`; nó không khớp handle trả `long`. Vì vậy nên khai báo biến kết quả hoặc ép kiểu trả về tường minh, đặc biệt khi đọc một handle từ cấu hình động.
+Even when the arguments are right, the **call-site result type** must also match. For example, writing `twiceHandle.invokeExact(21L);` as a standalone expression statement gives the call site a `void` result; it does not match a handle returning `long`. Therefore declare a result variable or cast the return explicitly, especially when reading a handle from dynamic configuration.
 
-Ngược lại:
+Conversely:
 
 ```java
 long value = (long) twiceHandle.invoke(21);
 ```
 
-`invoke` có thể thực hiện một số chuyển đổi kiểu được phép theo quy tắc `MethodHandle.asType` (ở đây `int` sang `long`). Khả năng thích nghi không có nghĩa mọi kiểu đều hợp lệ: chuyển đổi thiếu tương thích hoặc không đáp ứng chữ ký vẫn gây lỗi. Khi muốn phát hiện sai chữ ký thật sớm và tránh chuyển đổi ngầm, dùng `invokeExact` là lựa chọn dễ kiểm soát.
+`invoke` can perform certain permitted type conversions according to `MethodHandle.asType` rules (here `int` to `long`). Adaptation capability does not mean every type is valid: incompatible conversions or unsatisfied signatures still fail. When you want to catch signature mismatches early and avoid implicit conversions, `invokeExact` is the more controllable choice.
 
-## 5. Ba nhóm lỗi phải phân biệt
+## 5. Three Error Categories to Distinguish
 
-| Giai đoạn | Ví dụ | Kiểu lỗi cần nhận diện | Ý nghĩa |
+| Stage | Example | Error Type to Recognize | Meaning |
 | --- | --- | --- | --- |
-| **Lookup** | `findStatic` với tên không tồn tại hoặc sai `MethodType` | `NoSuchMethodException` | Không tìm thấy static method khớp mô tả |
-| **Kiểm tra quyền** | Lookup ở lớp A tìm private method của lớp top-level B | `IllegalAccessException` | Thành viên có thể tồn tại nhưng lookup không có quyền |
-| **Gọi handle** | Handle `(long)long`, `invokeExact` tại vị trí `(int)long` | `WrongMethodTypeException` | Chữ ký call site không tương thích với handle |
-| **Thân method đích** | Method đã được gọi và ném `IllegalArgumentException` | Ngoại lệ đích được truyền trực tiếp | Lỗi xuất phát từ nghiệp vụ của method |
+| **Lookup** | `findStatic` with nonexistent name or wrong `MethodType` | `NoSuchMethodException` | No static method matching the descriptor was found |
+| **Access check** | Lookup in class A looking up private method of top-level class B | `IllegalAccessException` | Member may exist, but the lookup lacks permission |
+| **Handle invocation** | `(long)long` handle, `invokeExact` at `(int)long` call site | `WrongMethodTypeException` | Call-site signature is incompatible with the handle |
+| **Target method body** | Method was invoked and threw `IllegalArgumentException` | Target exception propagated directly | Error originates from the method's own logic |
 
-Trong lời gọi qua `MethodHandle`, ngoại lệ mà method đích ném được truyền theo hợp đồng của method handles; **không tự bọc thành `InvocationTargetException` như `Method.invoke`**. Vì vậy, cách phân loại lỗi khi chuyển từ reflection sang method handles phải được cập nhật có chủ đích.
+In `MethodHandle` invocations, exceptions thrown by the target method are propagated under the method handles contract; **they are not wrapped in `InvocationTargetException` like `Method.invoke`**. Consequently, error classification logic must be updated intentionally when migrating from reflection to method handles.
 
-Trường hợp `findStatic` được yêu cầu đối với một instance method cũng không tạo ra một lời gọi instance hợp lệ. Muốn gọi instance method, cần `findVirtual` (hoặc một API phù hợp khác) và xử lý receiver trong `MethodType`/chữ ký handle theo quy tắc tương ứng.
+Calling `findStatic` on an instance method will likewise not produce a valid instance invocation. To invoke an instance method, use `findVirtual` (or another appropriate API) and handle the receiver in `MethodType`/handle signature according to the corresponding rules.
 
-## 6. `findStatic` khác `findVirtual` và `findConstructor` thế nào?
+## 6. How `findStatic` Differs from `findVirtual` and `findConstructor`
 
-| Phương thức tìm | Đích cần tìm | Đặc điểm của handle trả về |
+| Lookup Method | Target to Find | Characteristics of Returned Handle |
 | --- | --- | --- |
-| `lookup.findStatic(C.class, "m", type)` | Static method `C.m` | Không có tham số receiver |
-| `lookup.findVirtual(C.class, "m", type)` | Instance method ảo | Thường có receiver kiểu `C` đứng đầu danh sách tham số của handle |
-| `lookup.findConstructor(C.class, constructorType)` | Constructor của `C` | Kết quả handle là đối tượng `C`; kiểu tìm constructor quy định return `void` |
-| `lookup.findStaticGetter(C.class, "f", FieldType.class)` | Static field | Handle đọc một field, không phải gọi method |
+| `lookup.findStatic(C.class, "m", type)` | Static method `C.m` | No receiver parameter |
+| `lookup.findVirtual(C.class, "m", type)` | Virtual instance method | Typically has a receiver of type `C` at the front of the handle's parameter list |
+| `lookup.findConstructor(C.class, constructorType)` | Constructor of `C` | Handle result is an instance of `C`; constructor lookup type specifies `void` return |
+| `lookup.findStaticGetter(C.class, "f", FieldType.class)` | Static field | Handle reads a field, not a method invocation |
 
-Ví dụ minh họa sự khác biệt về hình dạng type:
+Example illustrating differences in type shape:
 
 ```java
 // Static: public static int plus(int a, int b)
 MethodType staticType = MethodType.methodType(
         int.class, int.class, int.class);
-// findStatic(...).type() thường là (int,int)int.
+// findStatic(...).type() is typically (int,int)int.
 
 // Instance: public int plus(int value)
 MethodType virtualType = MethodType.methodType(int.class, int.class);
-// findVirtual(C.class, "plus", virtualType).type() có
-// tham số receiver đứng đầu, dạng (C,int)int.
+// findVirtual(C.class, "plus", virtualType).type() has
+// the receiver parameter first, of the form (C,int)int.
 ```
 
-Ở đây `C` là ký hiệu cho lớp ví dụ, không phải khai báo Java hoàn chỉnh. Mục đích là thấy **kiểu của method đích khi tra cứu** và **kiểu handle sau khi tìm** có thể khác nhau đối với instance method vì receiver; với `findStatic` không có receiver được thêm.
+Here `C` stands for an example class, not a complete Java declaration. The point is to see that the **target method's lookup type** and the **handle's type after lookup** can differ for instance methods due to the receiver; with `findStatic`, no receiver is added.
 
-## 7. Quyền module và cách thiết kế API
+## 7. Module Privileges and API Design
 
-Với ứng dụng JPMS, lookup ở module A chỉ có thể tìm member của module B khi các quy tắc truy cập Java và module cho phép. Public method của public class trong một package mà module B `exports` cho A là trường hợp thường gặp.
+In JPMS applications, a lookup in module A can only find members of module B when Java and module access rules permit it. A public method of a public class in a package that module B `exports` to A is a typical case.
 
-Ví dụ module cung cấp public API:
+Example module providing a public API:
 
 ```java
 module example.provider {
@@ -326,7 +326,7 @@ module example.provider {
 }
 ```
 
-Module gọi API có thể khai báo quan hệ đọc:
+The calling module can declare a read relationship:
 
 ```java
 module example.client {
@@ -334,15 +334,15 @@ module example.client {
 }
 ```
 
-Khi triển khai thực tế, `example.provider.api` cần chứa class và method public mà client tìm bằng `findStatic`, đồng thời client cần nhận diện đúng `MethodType`. Những khai báo trên chỉ là ví dụ về module path; nội dung thực tế của class và module phải có mặt khi biên dịch.
+In a real implementation, `example.provider.api` must contain the public class and method that the client looks up with `findStatic`, and the client must recognize the exact `MethodType`. These declarations are module-path examples; the actual class and module contents must be present at compile time.
 
-Đối với private member của module khác, **không** trông chờ `lookup()` của client tự có quyền truy cập. Có thể cần thiết kế API public, factory được cung cấp bởi module sở hữu, hoặc cơ chế `privateLookupIn` với điều kiện module/package cho phép; `opens` không đồng nghĩa bỏ qua mọi kiểm tra quyền. Khi phân phối handle cho bên khác, cân nhắc vì handle đó đại diện cho quyền gọi member đã liên kết.
+For private members of another module, **do not** expect the client's `lookup()` to automatically have access. You may need to design a public API, a factory provided by the owning module, or `privateLookupIn` where module/package conditions permit; `opens` does not mean bypassing all access checks. When distributing handles to external parties, exercise caution because a handle represents the privilege to invoke the bound member.
 
-## 8. Sử dụng handle an toàn và hiệu quả
+## 8. Using Handles Safely and Effectively
 
-### 8.1. Lưu handle sau khi tìm
+### 8.1. Caching a handle after lookup
 
-Nếu nhiều lần gọi cùng một static method với cùng chữ ký, việc lưu `MethodHandle` đã tìm thường giảm nhu cầu lặp lại lookup:
+If the same static method is invoked repeatedly with the same signature, storing the resolved `MethodHandle` usually avoids repeated lookups:
 
 ```java
 private static final MethodHandle TWICE;
@@ -358,41 +358,41 @@ static {
 }
 ```
 
-Đoạn này minh họa cách lưu metadata **trong lớp có phương thức phù hợp**; khi sao chép sang lớp khác, cần thay lớp sở hữu và đối chiếu quyền truy cập. Không suy ra rằng `static final` luôn giúp mọi kiểu workload chạy nhanh hơn một mức cố định. JIT, cách giữ metadata và phân bố đích gọi quyết định hiệu năng thực tế; dùng benchmark phù hợp để đánh giá.
+This snippet illustrates caching metadata **in a class with the appropriate method access**; when copying it to another class, update the owning class and verify access privileges. Do not infer that `static final` always speeds up every workload by a fixed amount. The JIT, metadata storage, and call-target distribution determine real-world performance; use proper benchmarks to evaluate.
 
-### 8.2. Không làm sai hợp đồng vì thay API
+### 8.2. Do not break contracts when switching APIs
 
-- Định nghĩa chữ ký ở một vị trí rõ ràng; kiểm tra `handle.type()` khi ánh xạ thông tin động sang handle.
-- Với overload, dùng đúng `MethodType` thay vì đoán từ tên method. Sai kiểu trả về cũng là sai chữ ký khi tìm handle.
-- Chỉ chia sẻ `Lookup`/handle cho thành phần được phép sử dụng chức năng đó; handle là một năng lực gọi, không chỉ là tên method.
-- Phân biệt ngoại lệ tra cứu, truy cập, sai kiểu tại vị trí gọi và ngoại lệ do method đích ném.
-- Nếu chuyển từ `Method.invoke` sang handle, kiểm tra lại hành vi boxing, widening, varargs, giá trị trả về và cách truyền ngoại lệ. Hai API không tương đương hoàn toàn.
-- Tránh API nội bộ `jdk.internal.*`, `sun.*` hoặc các thủ thuật mở package của JDK; tập trung vào `java.lang.invoke` công khai còn được hỗ trợ.
+- Define signatures in one clear place; verify `handle.type()` when mapping dynamic metadata to handles.
+- For overloads, use the exact `MethodType` rather than guessing from the method name. A wrong return type is also a wrong signature during lookup.
+- Share `Lookup`/handles only with components authorized to use that capability; a handle is an invocation capability, not just a method name.
+- Distinguish lookup exceptions, access failures, call-site type mismatches, and exceptions thrown by the target method.
+- When migrating from `Method.invoke` to handles, re-verify boxing, widening, varargs, return values, and exception propagation behavior. The two APIs are not drop-in equivalents.
+- Avoid internal `jdk.internal.*` or `sun.*` APIs or tricks to open JDK packages; focus on supported public `java.lang.invoke` APIs.
 
-## 9. Bảng kiểm chứng để áp dụng trong dự án
+## 9. Verification Matrix for Project Adoption
 
-| ID | Đầu vào | Kết quả mong đợi |
+| ID | Input | Expected Outcome |
 | --- | --- | --- |
-| H01 | `findStatic` đúng lớp, tên, `(long)long` | Có handle, `handle.type()` bằng type đã khai báo |
-| H02 | `invokeExact(21L)` với kết quả ép `long` | Trả `42L` |
-| H03 | Hai overload `label(int)` và `label(String)` | Hai handle có kiểu khác nhau, gọi ra giá trị đúng |
-| H04 | `findStatic` với tham số `int` trong khi method nhận `long` | `NoSuchMethodException` |
-| H05 | Tìm private static của chính lớp tạo lookup | Thành công nếu lookup có quyền tương ứng |
-| H06 | Tìm private static của lớp top-level khác bằng lookup không đủ quyền | `IllegalAccessException` |
-| H07 | `invokeExact(21)` (kiểu `int`) với handle `(long)long` | `WrongMethodTypeException` |
-| H08 | `invoke(21)` với handle `(long)long` | Kết quả `42L` nhờ chuyển đổi được phép |
-| H09 | Static method đích ném `IllegalArgumentException` | Ngoại lệ này truyền trực tiếp, không bị bọc bằng `InvocationTargetException` |
+| H01 | `findStatic` with exact class, name, `(long)long` | Returns handle whose `handle.type()` equals the declared type |
+| H02 | `invokeExact(21L)` with result cast to `long` | Returns `42L` |
+| H03 | Two overloads `label(int)` and `label(String)` | Two handles with distinct types, each producing the right result |
+| H04 | `findStatic` with `int` parameter when method takes `long` | `NoSuchMethodException` |
+| H05 | Looking up private static of the class that created the lookup | Succeeds if the lookup has corresponding privileges |
+| H06 | Looking up private static of another top-level class with insufficient lookup | `IllegalAccessException` |
+| H07 | `invokeExact(21)` (`int` type) on a `(long)long` handle | `WrongMethodTypeException` |
+| H08 | `invoke(21)` on a `(long)long` handle | Returns `42L` via permitted adaptation |
+| H09 | Target static method throws `IllegalArgumentException` | Exception propagates directly, not wrapped in `InvocationTargetException` |
 
-Khi chạy trên JDK đích, ghi rõ phiên bản JDK, câu lệnh, module/classpath, trạng thái PASS/FAIL và exception type của mỗi ca. Không dựa trên chuỗi thông báo lỗi hoặc stack trace nội bộ làm tiêu chí ổn định, vì chúng có thể thay đổi theo runtime.
+When running on the target JDK, record the JDK version, commands, module/classpath, PASS/FAIL status, and exception type for each case. Do not rely on error message strings or internal stack traces as stable assertions, as they can vary across runtimes.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao `MethodType.methodType(long.class, int.class)` không tìm được `static long twice(long)` dù `int` có thể được mở rộng sang `long` khi gọi?
-2. Quyền của `MethodHandles.lookup()` được xác định bởi lớp nào? Điều gì xảy ra nếu helper library gọi `lookup()` thay cho mã ứng dụng?
-3. `findStatic` với hai overload cùng tên sẽ phân biệt bằng tham số nào?
-4. Vì sao `long result = (long) handle.invokeExact(21L)` khác với `handle.invokeExact(21L);`?
-5. Vì sao lời gọi `handle.invoke(21)` có thể thành công trong trường hợp `handle.invokeExact(21)` thất bại?
-6. Khi method đích ném `IllegalArgumentException`, cách ngoại lệ xuất hiện qua `MethodHandle` khác `Method.invoke` ra sao?
-7. Nếu phải gọi private static method ở một named module khác, cần xem xét quyền truy cập và thiết kế module nào?
+1. Why can `MethodType.methodType(long.class, int.class)` not find `static long twice(long)` even though `int` can widen to `long` upon invocation?
+2. Which class determines the privileges of `MethodHandles.lookup()`? What happens if a helper library calls `lookup()` on behalf of application code?
+3. Given two overloads with the same name, which parameter distinguishes them in `findStatic`?
+4. Why does `long result = (long) handle.invokeExact(21L)` differ from `handle.invokeExact(21L);`?
+5. Why can `handle.invoke(21)` succeed in a case where `handle.invokeExact(21)` fails?
+6. When a target method throws `IllegalArgumentException`, how does the exception surfaced via `MethodHandle` differ from `Method.invoke`?
+7. If you must call a private static method in another named module, what access privileges and module design must be considered?
 
-**Ghi nhớ:** Với `findStatic`, bộ ba **lớp sở hữu + tên method + `MethodType` chính xác** xác định mục tiêu tra cứu; `MethodHandles.lookup()` quyết định quyền tìm; `invokeExact` kiểm tra kiểu tại vị trí gọi. Đây là các hợp đồng công khai còn có giá trị trên JDK hiện đại. Tham khảo Javadoc của `MethodHandles.Lookup.findStatic`, `MethodType`, `MethodHandle.invokeExact`/`invoke` trên đúng bản JDK đang sử dụng.
+**Takeaway:** With `findStatic`, the triple **owning class + method name + exact `MethodType`** identifies the lookup target; `MethodHandles.lookup()` determines lookup access privileges; `invokeExact` checks types at the call site. These are public contracts that remain valid on modern JDKs. Consult the Javadoc for `MethodHandles.Lookup.findStatic`, `MethodType`, and `MethodHandle.invokeExact`/`invoke` for the exact JDK version you use.

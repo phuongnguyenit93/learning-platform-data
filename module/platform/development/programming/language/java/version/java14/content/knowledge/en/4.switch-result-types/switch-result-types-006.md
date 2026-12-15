@@ -1,38 +1,38 @@
-# `var` với kết quả `switch` và giới hạn thông tin kiểu (Java 14+)
+# `var` with `switch` Results and Type Information Limits (Java 14+)
 
-## 1. Hiểu đúng vai trò của `var` và `switch` biểu thức
+## 1. Understanding the exact roles of `var` and `switch` expressions
 
-Từ Java 14, `switch` biểu thức (*switch expression*) là tính năng chính thức: mỗi nhánh cung cấp một giá trị (hoặc ném ngoại lệ), và toàn bộ `switch` có thể đứng bên phải phép gán. Cú pháp `var` dành cho **suy luận kiểu biến cục bộ** đã có từ Java 10 và vẫn được sử dụng trong Java hiện đại. Hai tính năng này có thể kết hợp:
+Since Java 14, the `switch` expression has been a standard feature: each branch produces a value (or throws an exception), and the entire `switch` can appear on the right-hand side of an assignment. The `var` syntax for **local variable type inference** has existed since Java 10 and remains standard in modern Java. These two features can be combined:
 
 ```java
 int code = 1;
 var status = switch (code) {
-    case 0 -> "Chờ";
-    case 1 -> "Đang xử lý";
-    default -> "Không xác định";
+    case 0 -> "Pending";
+    case 1 -> "Processing";
+    default -> "Unknown";
 };
 ```
 
-Đây là **đoạn mã đặt trong một phương thức**, không phải chương trình độc lập. Vì tất cả các nhánh đều tạo ra `String`, trình biên dịch suy luận rằng biến cục bộ `status` có **kiểu tĩnh `String`**. Có thể gọi `status.length()`, `status.toUpperCase()`, ... như mọi biến `String` khác.
+This is a **code snippet placed inside a method**, not a standalone program. Because all branches produce `String`, the compiler infers that the local variable `status` has **static type `String`**. You can call `status.length()`, `status.toUpperCase()`, and so on like any other `String` variable.
 
-**`var` không có nghĩa là "kiểu bất kỳ", "kiểu động" hay "giữ nguyên mọi kiểu có thể xảy ra".** Khi biên dịch, Java xác định **một kiểu tĩnh cụ thể** cho biến dựa trên biểu thức khởi tạo; sau đó kiểu này bị cố định. Ví dụ:
+**`var` does not mean "any type," "dynamic type," or "preserving every possible branch type."** At compile time, Java determines **one concrete static type** for the variable from its initializer expression; after that, the type is fixed. For example:
 
 ```java
 var status = switch (1) {
-    case 0 -> "Chờ";
-    default -> "Sẵn sàng";
+    case 0 -> "Pending";
+    default -> "Ready";
 };
-status = "Đã xong";  // Đúng: vẫn là String
-// status = 123;      // Sai: không thể gán int cho String
+status = "Done";     // Valid: still String
+// status = 123;     // Invalid: cannot assign int to String
 ```
 
-`var` chỉ thay thế việc viết tên kiểu **khi khai báo biến cục bộ có giá trị khởi tạo**. Nó không phải cú pháp khai báo kiểu trả về của phương thức hay trường thành viên.
+`var` only replaces writing the type name **when declaring a local variable with an initializer**. It is not syntax for declaring method return types or member fields.
 
-## 2. Vì sao `var` với `switch` có thể suy luận kiểu khác điều ta tưởng?
+## 2. Why `var` with `switch` can infer a different type than expected
 
-Có hai tình huống quan trọng theo quy tắc kiểu của Java:
+There are two important situations under Java's typing rules:
 
-**Trường hợp A — có kiểu đích rõ ràng (*target type*)**
+**Case A — explicit target type**
 
 ```java
 Number value = switch (code) {
@@ -41,9 +41,9 @@ Number value = switch (code) {
 };
 ```
 
-Trong ngữ cảnh gán cho biến `Number`, `switch` có thể được kiểm tra theo **kiểu đích `Number`**. Mỗi nhánh cung cấp một giá trị tương thích với `Number`; biến `value` có kiểu tĩnh `Number` và có thể chứa đối tượng `Integer` hoặc `Double` tùy nhánh. `value.doubleValue()` hợp lệ vì đó là phương thức của `Number`.
+In an assignment to a `Number` variable, `switch` is checked against the **target type `Number`**. Each branch provides a value compatible with `Number`; `value` has static type `Number` and can hold an `Integer` or `Double` object depending on the branch. `value.doubleValue()` is valid because it is a method on `Number`.
 
-**Trường hợp B — khởi tạo bằng `var`**
+**Case B — initialization with `var`**
 
 ```java
 var value = switch (code) {
@@ -52,28 +52,28 @@ var value = switch (code) {
 };
 ```
 
-Ở đây, không có tên kiểu đích do người lập trình khai báo. `switch` được xét như **biểu thức độc lập (*standalone expression*)** để suy luận kiểu. Vì cả hai biểu thức kết quả có thể chuyển thành kiểu số, Java thực hiện **numeric promotion**: `Integer` và `Double` được chuyển sang giá trị số phù hợp, kết quả có kiểu **`double`**. Vì vậy `var value` tương đương về kiểu tĩnh với `double value`, chứ **không** suy ra `Number`.
+Here, no programmer-declared target type exists. `switch` is evaluated as a **standalone expression** for type inference. Because both result expressions are convertible to numeric types, Java performs **numeric promotion**: `Integer` and `Double` are converted to appropriate numeric values, yielding **`double`**. Thus `var value` has the same static type as `double value`, and does **not** infer `Number`.
 
-Ví dụ, khi `code = 0`, trường hợp A có thể giữ một đối tượng `Integer(7)`, còn trường hợp B cho ra `double` có giá trị `7.0`. Khác biệt này do **ngữ cảnh xác định kiểu ở thời điểm biên dịch**, không do `var` tự đổi kiểu khi chạy.
+For example, when `code = 0`, Case A holds an `Integer(7)` object, while Case B yields a `double` with value `7.0`. This difference comes from **the compile-time typing context**, not from `var` dynamically changing types at runtime.
 
-> Ghi nhớ: biến khai báo tường minh như `Number value = switch (...) { ... };` cung cấp kiểu đích. Còn `var value = switch (...) { ... };` cần suy ra kiểu từ tất cả **biểu thức kết quả** của các nhánh, kể cả nhánh không được chọn ở một lần chạy cụ thể.
+> Remember: an explicitly typed declaration like `Number value = switch (...) { ... };` supplies a target type. By contrast, `var value = switch (...) { ... };` must infer a type from all **result expressions** across the branches, including branches not taken in a particular run.
 
-## 3. Quy tắc suy luận kiểu khi `switch` là biểu thức độc lập
+## 3. Type inference rules when `switch` is a standalone expression
 
-Khi dùng `var` trực tiếp với `switch`, có thể vận dụng các trường hợp sau:
+When using `var` directly with `switch`, the following cases apply:
 
-| Kết quả của các nhánh | Kiểu suy luận điển hình | Ví dụ |
+| Branch results | Typical inferred type | Example |
 | --- | --- | --- |
-| Tất cả cùng kiểu `String` | `String` | `"A"` và `"B"` |
-| Tất cả cùng kiểu `int` | `int` | `1` và `2` |
-| Kết quả `boolean` / `Boolean` | `boolean` khi trộn hai kiểu này | `true` và `Boolean.FALSE` |
-| Kết quả số khác kiểu | Kiểu số sau **numeric promotion** | `10` và `2.5` ⇒ `double` |
-| Kết quả kiểu tham chiếu khác nhau và không thuộc nhóm số | Kiểu chung do quy tắc **least upper bound** xác định, có thể gồm nhiều interface | `String` và `StringBuilder` |
-| Một nhánh `throw`, các nhánh khác cho giá trị | Kiểu được xác định từ **các nhánh cho giá trị** | `String` hoặc ném ngoại lệ |
+| All have type `String` | `String` | `"A"` and `"B"` |
+| All have type `int` | `int` | `1` and `2` |
+| `boolean` / `Boolean` results | `boolean` when mixing both | `true` and `Boolean.FALSE` |
+| Numeric results of different types | Numeric type after **numeric promotion** | `10` and `2.5` ⇒ `double` |
+| Different non-numeric reference types | Common type determined by **least upper bound**, possibly including multiple interfaces | `String` and `StringBuilder` |
+| One `throw` branch, others returning values | Type determined from the **value-producing branches** | `String` or throws an exception |
 
-Đối với kiểu tham chiếu, quy tắc thực tế có thêm *boxing*, *least upper bound* và *capture conversion*. Không nên kết luận rằng `var` luôn chọn `Object` hoặc luôn chọn "kiểu của nhánh đầu tiên". Trình biên dịch xét **toàn bộ các biểu thức kết quả có thể dùng**, không dựa trên nhánh thực thi.
+For reference types, the actual rules also involve *boxing*, *least upper bound*, and *capture conversion*. Do not conclude that `var` always picks `Object` or always picks "the type of the first branch." The compiler inspects **all usable result expressions**, not just the branch executed at runtime.
 
-Ví dụ khác của numeric promotion:
+Another example of numeric promotion:
 
 ```java
 int level = 0;
@@ -84,11 +84,11 @@ var score = switch (level) {
 System.out.println(score); // 10.0
 ```
 
-Mặc dù nhánh được chọn trả literal `10` (kiểu `int`), `score` có kiểu `double` vì nhánh khác cho `2.5`. Khi chạy, Java chuyển `10` thành `10.0` phù hợp với kiểu kết quả đã xác định.
+Even though the selected branch returns the literal `10` (`int`), `score` has type `double` because the other branch yields `2.5`. At runtime, Java converts `10` to `10.0` to match the determined result type.
 
-## 4. Ví dụ hoàn chỉnh trên JDK 17+
+## 4. Complete example on JDK 17+
 
-Lưu toàn bộ chương trình vào **`Main.java`**:
+Save the entire program to **`Main.java`**:
 
 ```java
 import java.util.List;
@@ -97,14 +97,14 @@ public class Main {
     public static void main(String[] args) {
         int mode = 0;
 
-        // Tất cả nhánh trả String -> var suy luận String.
+        // All branches return String -> var infers String.
         var label = switch (mode) {
-            case 0 -> "Chờ";
-            case 1 -> "Đang làm";
-            default -> "Khác";
+            case 0 -> "Pending";
+            case 1 -> "In progress";
+            default -> "Other";
         };
 
-        // Tất cả nhánh trả int -> var suy luận int.
+        // All branches return int -> var infers int.
         var count = switch (mode) {
             case 0 -> 10;
             default -> 20;
@@ -116,31 +116,31 @@ public class Main {
             default -> 2.5;
         };
 
-        // Có kiểu đích Number: giữ đối tượng Integer hoặc Double.
+        // With target type Number: retains Integer or Double object.
         Number boxedNumber = switch (mode) {
             case 0 -> Integer.valueOf(7);
             default -> Double.valueOf(3.5);
         };
 
-        // Không có kiểu đích: Integer + Double -> double.
+        // Without target type: Integer + Double -> double.
         var promotedNumber = switch (mode) {
             case 0 -> Integer.valueOf(7);
             default -> Double.valueOf(3.5);
         };
 
-        // Kiểu đích tường minh giúp thể hiện ý định của API.
+        // Explicit target type communicates the API intent.
         List<String> names = switch (mode) {
             case 0 -> List.of("Java", "Switch");
-            default -> List.of("Khác");
+            default -> List.of("Other");
         };
 
-        // yield cũng là một biểu thức kết quả của switch.
+        // yield is also a switch result expression.
         var note = switch (mode) {
             case 0 -> {
-                String prefix = "Mức";
-                yield prefix + " cơ bản";
+                String prefix = "Level";
+                yield prefix + " basic";
             }
-            default -> "Mức khác";
+            default -> "Other level";
         };
 
         System.out.println(label);
@@ -154,32 +154,32 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-**Kết quả chính xác:**
+**Exact output:**
 
 ```text
-Chờ
+Pending
 15
 10.0
 Integer
 7.0
 Java
-Mức cơ bản
+Level basic
 ```
 
-**Diễn giải:** `label` là `String`; `count` là `int`; `rate` là `double` nên in `10.0`. Cùng một nhánh `mode = 0`, `boxedNumber` vẫn chứa đối tượng `Integer` vì khai báo có kiểu đích `Number`, trong khi `promotedNumber` có kiểu nguyên thủy `double` và in `7.0`. `names` được khai báo rõ là `List<String>`. Khối có `yield` tạo giá trị `String` cho `note` như nhánh mũi tên trả chuỗi trực tiếp.
+**Explanation:** `label` is `String`; `count` is `int`; `rate` is `double`, so it prints `10.0`. On the same branch `mode = 0`, `boxedNumber` still holds an `Integer` object because the declaration has target type `Number`, whereas `promotedNumber` has primitive type `double` and prints `7.0`. `names` is explicitly declared as `List<String>`. The block with `yield` produces a `String` value for `note` just like a direct arrow branch returning a string.
 
-Đoạn trên chỉ dùng cú pháp đã ổn định; không cần cờ `--enable-preview`.
+The code above uses only stabilized syntax; no `--enable-preview` flag is needed.
 
-## 5. Giới hạn thông tin kiểu: kiểu chung không đồng nghĩa với kiểu cụ thể từng nhánh
+## 5. Type information limits: a common type is not each branch's specific type
 
-Giả sử một nhánh trả `String`, nhánh khác trả `StringBuilder`:
+Suppose one branch returns `String` and another returns `StringBuilder`:
 
 ```java
 int mode = 1;
@@ -189,43 +189,43 @@ var text = switch (mode) {
 };
 
 System.out.println(text.length()); // 4
-// text.substring(0, 2);           // Không dùng được trực tiếp theo kiểu chung suy luận
+// text.substring(0, 2);           // Cannot be used directly via inferred common type
 ```
 
-Đoạn mã đặt trong một phương thức. `String` và `StringBuilder` đều thực hiện interface `CharSequence`, có phương thức `length()`. Tuy nhiên biến `text` không được bảo đảm mang **kiểu tĩnh `String`** hoặc **`StringBuilder`** riêng; trình biên dịch suy ra kiểu chung theo luật Java (có thể là một kiểu giao của nhiều interface). Do đó không thể mặc định dùng mọi API đặc thù của từng lớp, như `String.substring(...)`, thông qua `text`.
+This snippet is placed inside a method. Both `String` and `StringBuilder` implement the `CharSequence` interface, which defines `length()`. However, the variable `text` is not guaranteed to have **static type `String`** or **`StringBuilder`** individually; the compiler infers a common type under Java's rules (which may be an intersection type of multiple interfaces). Consequently, you cannot assume all class-specific APIs, such as `String.substring(...)`, are accessible via `text`.
 
-Nếu muốn hợp đồng kiểu rõ ràng, khai báo:
+If you want a clear type contract, declare:
 
 ```java
 CharSequence text = switch (mode) {
     case 0 -> "Ready";
     default -> new StringBuilder("Wait");
 };
-System.out.println(text.length()); // Được khai báo trong CharSequence
+System.out.println(text.length()); // Declared on CharSequence
 ```
 
-Nếu mọi nhánh **phải** cho một `String`, hãy chuẩn hóa kết quả tại từng nhánh:
+If every branch **must** yield a `String`, normalize the result in each branch:
 
 ```java
 String text = switch (mode) {
     case 0 -> "Ready";
     default -> new StringBuilder("Wait").toString();
 };
-System.out.println(text.substring(0, 2)); // Có API String
+System.out.println(text.substring(0, 2)); // String API available
 ```
 
-Cả hai cách đều minh bạch ý định: dùng kiểu chung nếu cần các cách biểu diễn chuỗi khác nhau, hoặc dùng `String` nếu người gọi cần API `String`. Ép kiểu thủ công từ kiểu chung sang `String` khi không chắc nhánh nào được chọn có thể gây `ClassCastException`.
+Both approaches make intent transparent: use a common type when different string representations are needed, or use `String` when callers need the `String` API. Manually casting from the common type to `String` when unsure which branch ran can cause `ClassCastException`.
 
-## 6. Generic và bộ sưu tập: `var` không tự cung cấp hợp đồng API
+## 6. Generics and collections: `var` does not supply an API contract
 
-Khi các nhánh trả những lớp bộ sưu tập khác nhau, kiểu tự suy luận có thể rộng hơn hoặc phức tạp hơn kiểu bạn muốn công bố:
+When branches return different collection classes, the inferred type can be broader or more complex than the contract you intend to expose:
 
 ```java
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
 
-// Đoạn mã bên trong một phương thức:
+// Code snippet inside a method:
 int mode = 0;
 var list = switch (mode) {
     case 0 -> new ArrayList<String>(List.of("A"));
@@ -234,9 +234,9 @@ var list = switch (mode) {
 System.out.println(list.get(0)); // A
 ```
 
-Cả hai nhánh đều có phần tử `String`, nhưng chúng là hai lớp cụ thể khác nhau. Suy luận kiểu tham chiếu có thể cho ra kiểu chung của các lớp, bao gồm interface hoặc kiểu giao; không nên đọc chữ `var` và mặc định đó là đúng `ArrayList<String>`, `LinkedList<String>` hay chính xác `List<String>`.
+Both branches have `String` elements, yet they are two distinct concrete classes. Reference type inference can produce a common supertype of the classes, including interfaces or intersection types; you should not read `var` and assume it is specifically `ArrayList<String>`, `LinkedList<String>`, or strictly `List<String>`.
 
-Nếu yêu cầu nghiệp vụ là "một danh sách chuỗi", nên viết kiểu đích rõ ràng:
+If the domain requirement is "a list of strings," write the target type explicitly:
 
 ```java
 List<String> list = switch (mode) {
@@ -245,9 +245,9 @@ List<String> list = switch (mode) {
 };
 ```
 
-Khai báo này làm hợp đồng kiểu `List<String>` hiển thị ngay cho người đọc và cho trình biên dịch biết kiểu đích khi kiểm tra các nhánh, hữu ích với generic, toán tử kim cương `<>` và lời gọi phương thức generic như `List.of(...)`.
+This declaration makes the `List<String>` type contract immediately visible to readers and tells the compiler the target type when checking branches, which helps with generics, the diamond operator `<>`, and generic method calls such as `List.of(...)`.
 
-Ví dụ cần chú ý về generic:
+Example to watch closely with generics:
 
 ```java
 List<? extends Number> numbers = switch (mode) {
@@ -257,13 +257,13 @@ List<? extends Number> numbers = switch (mode) {
 System.out.println(numbers.get(0).doubleValue());
 ```
 
-Kiểu đích `List<? extends Number>` cho phép các nhánh trả danh sách các kiểu số cụ thể khác nhau. Nếu đổi khai báo này thành `var numbers = ...`, suy luận generic phụ thuộc vào cả hai nhánh và có thể xuất hiện wildcard/kiểu chung phức tạp; **đừng giả định** kết quả là `List<Number>`.
+Target type `List<? extends Number>` lets the branches return lists of different concrete numeric types. If you change this declaration to `var numbers = ...`, generic inference depends on both branches and can involve wildcards or complex common types; **do not assume** the result is `List<Number>`.
 
-## 7. `var` không thay thế kiểm tra kiểu ở thời điểm biên dịch
+## 7. `var` does not bypass compile-time type checking
 
-Trong `switch` biểu thức, một kiểu kết quả phải được xác định từ toàn bộ các nhánh cho giá trị; `var` không cho phép một biến tự thay đổi kiểu theo từng nhánh.
+In a `switch` expression, a single result type must be determined across all value-producing branches; `var` does not allow a variable to change its type per branch.
 
-**Sai: chỉ nhìn nhánh được chọn tại runtime để giả định biến có kiểu đó.**
+**Wrong: looking only at the branch selected at runtime and assuming the variable has that type.**
 
 ```java
 int code = 0;
@@ -271,12 +271,12 @@ var item = switch (code) {
     case 0 -> "READY";
     default -> 500;
 };
-// item.toUpperCase(); // Không hợp lệ: kiểu suy luận không được bảo đảm là String
+// item.toUpperCase(); // Invalid: inferred type is not guaranteed to be String
 ```
 
-`String` và `int` không cùng kiểu. Java sẽ xét các nhánh theo quy tắc boxing và kiểu chung; tại thời điểm biên dịch không được coi `item` là `String` chỉ vì `code = 0`. Chẳng hạn `item.toString()` vẫn có ý nghĩa thông qua kiểu tham chiếu chung, nhưng `item.toUpperCase()` không được đảm bảo tồn tại.
+`String` and `int` are not the same type. Java evaluates the branches using boxing and common-type rules; at compile time `item` cannot be treated as `String` merely because `code = 0`. For example, `item.toString()` is valid via the common reference type, whereas `item.toUpperCase()` is not guaranteed to exist.
 
-**Đúng: chọn kiểu đích rõ ràng khi kết quả thực sự dị loại.**
+**Right: pick an explicit target type when results are genuinely heterogeneous.**
 
 ```java
 Object item = switch (code) {
@@ -286,35 +286,35 @@ Object item = switch (code) {
 System.out.println(item); // READY
 ```
 
-Dùng `Object` chỉ khi hợp đồng thực sự cho phép nhiều loại giá trị. Trong thiết kế API thông thường, nên chọn một kiểu chung có ý nghĩa hơn (`Number`, `CharSequence`, interface nghiệp vụ, kiểu kết quả riêng), hoặc chuẩn hóa các nhánh sang cùng một kiểu.
+Use `Object` only when the contract truly permits multiple value kinds. In typical API design, prefer a more meaningful common type (`Number`, `CharSequence`, a domain interface, or a dedicated result type), or normalize branches to the same type.
 
-**Sai: khai báo lại `var` mà không có khởi tạo hoặc gán kiểu không phù hợp.**
+**Wrong: declaring `var` without an initializer or assigning an incompatible type.**
 
 ```java
-// var result; // Lỗi: var phải có biểu thức khởi tạo
+// var result; // Error: var requires an initializer expression
 
 var result = switch (code) {
     case 0 -> "OK";
     default -> "FAIL";
 };
-// result = 42; // Lỗi: result đã có kiểu String
+// result = 42; // Error: result already has type String
 ```
 
-`var` không làm giảm việc kiểm tra kiểu. Nó chỉ giảm phần tên kiểu viết ở khai báo.
+`var` does not weaken type checking. It only omits writing the type name in the declaration.
 
-## 8. Trường hợp `null`, `throw` và `yield`
+## 8. Cases with `null`, `throw`, and `yield`
 
-**Chỉ có `null`:** Kiểu của literal `null` không đủ để suy luận kiểu biến `var`.
+**Only `null`:** The type of the `null` literal is not enough to infer a type for `var`.
 
 ```java
-// Cố ý sai: toàn bộ kết quả đều là null
+// Intentionally invalid: all results are null
 // var missing = switch (code) {
 //     case 0 -> null;
 //     default -> null;
 // };
 ```
 
-Nếu về mặt nghiệp vụ thật sự cần một kết quả nullable, có thể khai báo rõ kiểu:
+If business logic genuinely requires a nullable result, declare the type explicitly:
 
 ```java
 String missing = switch (code) {
@@ -323,23 +323,23 @@ String missing = switch (code) {
 };
 ```
 
-Đoạn trên là Java hợp lệ, nhưng một biến luôn `null` thường không mang giá trị nghiệp vụ; ví dụ dùng để phân biệt cơ chế xác định kiểu, không phải khuyến nghị thiết kế. Khi có các nhánh khác trả `String`, bạn vẫn nên xem xét cách kiểm soát `null` phù hợp trước khi gọi phương thức trên kết quả.
+This is valid Java, though a variable that is always `null` rarely has business value; the example serves to distinguish typing mechanisms, not as a design recommendation. When other branches return `String`, you should still enforce appropriate `null` checks before invoking methods on the result.
 
-**Nhánh `throw`:** Một nhánh chỉ ném ngoại lệ không có biểu thức kết quả để xác định kiểu.
+**`throw` branches:** A branch that only throws an exception has no result expression for type determination.
 
 ```java
 static String commandName(int code) {
     return switch (code) {
         case 1 -> "START";
         case 2 -> "STOP";
-        default -> throw new IllegalArgumentException("Mã không hợp lệ");
+        default -> throw new IllegalArgumentException("Invalid code");
     };
 }
 ```
 
-Ở đây hai nhánh sinh `String`; nhánh `default` kết thúc bằng ngoại lệ. Nếu **mọi** nhánh đều chỉ `throw` thì `switch` biểu thức không có biểu thức kết quả nào; đó là lỗi biên dịch, kể cả khi khai báo biến với kiểu tường minh.
+Here two branches produce `String`; the `default` branch completes by throwing an exception. If **every** branch only executes `throw`, the `switch` expression has no result expressions at all; that is a compile error, even when assigned to a variable with an explicit type.
 
-**Nhánh khối `yield`:** Kiểu kết quả được xét từ biểu thức **sau `yield`**, không phải từ các biến trung gian trong khối.
+**`yield` block branches:** The result type is taken from the expression **after `yield`**, not from intermediate variables inside the block.
 
 ```java
 var description = switch (code) {
@@ -347,18 +347,18 @@ var description = switch (code) {
         int id = 100;
         yield "ID-" + id;
     }
-    default -> "Không có";
+    default -> "None";
 };
-// description có kiểu String.
+// description has type String.
 ```
 
-`id` là `int` nhưng giá trị `yield` là chuỗi `"ID-100"`, nên `description` là `String`. Không dùng `break` hoặc `return` thay cho `yield` để tạo kết quả của khối `switch` biểu thức.
+`id` is `int`, yet the `yield` value is the string `"ID-100"`, so `description` is `String`. Do not use `break` or `return` instead of `yield` to produce a value from a `switch` expression block.
 
-**Giá trị selector và giá trị trả về là hai vấn đề khác nhau:** `var` xác định kiểu **kết quả** của `switch`, không thay đổi kiểu selector bên trong `switch (selector)`. Khi selector là `String` hoặc `enum`, cần xử lý `null` theo cú pháp và phiên bản Java được sử dụng; `var` không bổ sung cơ chế xử lý `null`.
+**Selector value and return value are separate concerns:** `var` affects the **result** type of `switch`, not the selector type inside `switch (selector)`. When the selector is `String` or `enum`, handle `null` according to the syntax and Java version in use; `var` adds no `null` handling of its own.
 
-## 9. Tính đầy đủ của `switch` vẫn bắt buộc khi dùng `var`
+## 9. Exhaustiveness of `switch` is still mandatory when using `var`
 
-Một `switch` biểu thức phải bảo đảm có kết quả ở mọi trường hợp hợp lệ (hoặc ném ngoại lệ). Với selector `int` hoặc `String` và chỉ một số hằng, thường cần `default`.
+A `switch` expression must guarantee a result for every valid case (or throw an exception). With an `int` or `String` selector and a finite set of constants, `default` is typically required.
 
 ```java
 int month = 4;
@@ -367,28 +367,28 @@ var quarter = switch (month) {
     case 4, 5, 6 -> "Q2";
     case 7, 8, 9 -> "Q3";
     case 10, 11, 12 -> "Q4";
-    default -> throw new IllegalArgumentException("Tháng không hợp lệ");
+    default -> throw new IllegalArgumentException("Invalid month");
 };
 ```
 
-`quarter` có kiểu `String`; nếu `month` là `4`, giá trị là `"Q2"`. Dùng `var` **không làm** một `switch` thiếu nhánh trở thành đầy đủ. Với selector kiểu `enum`, có thể bỏ `default` khi các nhãn đã bao phủ mọi hằng enum ở thời điểm biên dịch.
+`quarter` has type `String`; if `month` is `4`, the value is `"Q2"`. Using `var` **does not make** an incomplete `switch` exhaustive. With an `enum` selector, `default` can be omitted when the labels cover all enum constants at compile time.
 
-## 10. Khi nào chọn `var`, khi nào ghi kiểu tường minh?
+## 10. When to choose `var` versus an explicit type
 
-| Hoàn cảnh | Cách viết nên cân nhắc | Lý do |
+| Situation | Style to consider | Reason |
 | --- | --- | --- |
-| Mọi nhánh trả cùng một kiểu rõ ràng | `var label = switch (...) { ... };` | Ngắn, ít lặp tên kiểu, dễ suy luận. |
-| Các nhánh trả các kiểu số khác nhau | `double total = switch (...) { ... };` nếu cần `double` | Cho thấy rõ quy tắc numeric promotion và kiểu mong đợi. |
-| Các nhánh trả nhiều lớp con của cùng API | `Number number = ...` hoặc `List<String> values = ...` | Hợp đồng kiểu dễ hiểu, ít bất ngờ khi sửa nhánh. |
-| Generic/phương thức generic phụ thuộc kiểu đích | Khai báo kiểu đích tường minh | Hỗ trợ kiểm tra nhánh và suy luận generic theo ý định. |
-| Một nhánh có thể trả kiểu khác trong tương lai | Kiểu tường minh của hợp đồng API | Thay đổi kiểu nhánh sẽ được phát hiện rõ tại nơi gán. |
-| Muốn dùng phương thức chỉ có ở một lớp cụ thể | Chuẩn hóa mọi nhánh sang lớp đó hoặc dùng interface thích hợp | `var` không tự phục hồi API chỉ có ở một nhánh. |
+| All branches return the same obvious type | `var label = switch (...) { ... };` | Concise, avoids repeating type names, easy to infer. |
+| Branches return different numeric types | `double total = switch (...) { ... };` if `double` is needed | Makes numeric promotion rules and expected type explicit. |
+| Branches return multiple subclasses of the same API | `Number number = ...` or `List<String> values = ...` | Clear type contract, fewer surprises when editing branches. |
+| Generics or generic methods depend on target type | Declare explicit target type | Supports branch checking and intended generic inference. |
+| A branch might return a different type in the future | Explicit type for the API contract | Type changes in branches are caught clearly at the assignment site. |
+| Need methods specific to one concrete class | Normalize all branches to that class or use a suitable interface | `var` does not recover an API present on only one branch. |
 
-Nguyên tắc thực tế: **Dùng `var` khi kiểu kết quả suy luận ngay được và đáp ứng đúng cách sử dụng của biến. Dùng kiểu tường minh khi muốn người đọc và trình biên dịch thấy rõ hợp đồng kết quả, đặc biệt với số hỗn hợp, generic hoặc nhiều lớp triển khai.**
+Practical rule: **Use `var` when the result type is immediately obvious and matches how the variable is used. Use an explicit type when readers and the compiler benefit from seeing the result contract clearly—especially with mixed numbers, generics, or multiple implementing classes.**
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-Xét đoạn mã trong một phương thức:
+Consider the snippet inside a method:
 
 ```java
 int choice = 1;
@@ -400,14 +400,14 @@ var response = switch (choice) {
 System.out.println(response);
 ```
 
-1. `response` có kiểu gì? **`long`**, vì `int` và `long` áp dụng numeric promotion.
-2. Giá trị in ra? **`20`**, vì `choice = 1` chọn nhánh `20L`.
-3. Nếu `case 1 -> "20";` thì `response` có còn là `long`? **Không**. Có nhánh chuỗi khiến Java áp dụng quy tắc kiểu tham chiếu/boxing cho biểu thức độc lập; kết quả không còn một kiểu số `long` duy nhất.
-4. Muốn biến luôn là `Number`? **Khai báo `Number response = switch (...)`** và bảo đảm mọi nhánh trả kết quả tương thích `Number`, không trả chuỗi.
+1. What is the type of `response`? **`long`**, because `int` and `long` undergo numeric promotion.
+2. What value is printed? **`20`**, because `choice = 1` selects the `20L` branch.
+3. If `case 1 -> "20";`, is `response` still `long`? **No**. Having a string branch causes Java to apply reference/boxing rules for the standalone expression; the result is no longer a single numeric `long` type.
+4. How do you ensure the variable is always `Number`? **Declare `Number response = switch (...)`** and ensure every branch returns a value compatible with `Number`, not a string.
 
-**Kiến thức cần nhớ:** `var` suy luận một **kiểu tĩnh duy nhất** từ toàn bộ `switch` biểu thức ở thời điểm biên dịch. Kết quả của `switch` có thể được suy ra khác khi có kiểu đích tường minh. Hãy chú ý numeric promotion, kiểu chung của các nhánh tham chiếu, generic, `null` và `yield`; chọn kiểu tường minh khi nó diễn đạt rõ hơn ý định thiết kế.
+**Key takeaway:** `var` infers a **single static type** from the entire `switch` expression at compile time. The `switch` result may be inferred differently when an explicit target type is present. Pay attention to numeric promotion, common reference types, generics, `null`, and `yield`; choose an explicit type when it expresses design intent more clearly.
 
-### Tham khảo chính thức
+### Official references
 
-- [Java Language Specification — `15.28: switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28).
-- [Java Language Specification — `14.4.1: Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4.1).
+- [Java Language Specification — §15.28: switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28).
+- [Java Language Specification — §14.4.1: Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4.1).

@@ -1,40 +1,40 @@
-# So sánh skip list với map đồng thời không cần thứ tự khóa
+# Comparing skip lists with concurrent maps that do not require key ordering
 
-## 1. Bắt đầu từ truy vấn mà ứng dụng thật sự cần
+## 1. Start from the query the application actually needs
 
-Khi dùng chung map giữa nhiều luồng, hai lựa chọn thường gặp trong JDK là:
+When sharing a map across multiple threads, two common choices in the JDK are:
 
-- `ConcurrentHashMap<K,V>`: map đồng thời dựa trên bảng băm, không cam kết thứ tự khóa.
-- `ConcurrentSkipListMap<K,V>`: map đồng thời duy trì thứ tự khóa và hỗ trợ điều hướng.
+- `ConcurrentHashMap<K,V>`: hash-table-based concurrent map, with no key-ordering commitment.
+- `ConcurrentSkipListMap<K,V>`: concurrent map maintaining key order and supporting navigation.
 
-Cả hai đều hữu ích, nhưng chúng phục vụ các kiểu truy vấn khác nhau. Điểm lựa chọn không chỉ là “nhiều luồng thì dùng lớp nào?”, mà còn là **ứng dụng có thực sự cần thứ tự đang được duy trì trong lúc cập nhật không?**
+Both are useful, but they serve different query styles. The choice is not only "which class to use for multiple threads?", but also **does the application truly need ordering maintained during updates?**
 
-Tra cứu phiên làm việc bằng mã định danh thường chỉ cần đúng khóa. Tra cứu sự kiện gần nhất trước một thời điểm hoặc lấy các mốc trong khoảng lại cần một quan hệ thứ tự. Đây là sự khác biệt về hợp đồng dữ liệu, trước khi đo tốc độ.
+Looking up a session by identifier usually needs only exact-key access. Looking up the closest event before a timestamp or retrieving milestones within a range requires an ordering relation. That is a difference in data contract, before measuring speed.
 
-Các so sánh trong bài dựa trên API hiện hành: [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) và [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+Comparisons in this lesson are based on current APIs: [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) and [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-## 2. Bảng so sánh khả năng
+## 2. Capability comparison table
 
-| Tiêu chí | ConcurrentHashMap | ConcurrentSkipListMap |
+| Criterion | ConcurrentHashMap | ConcurrentSkipListMap |
 | --- | --- | --- |
-| Giao diện đồng thời chính | `ConcurrentMap` | `ConcurrentNavigableMap` |
-| Tổ chức dữ liệu | Bảng băm | Skip list có thứ tự |
-| Thứ tự duyệt khóa | Không có cam kết sắp xếp | Theo thứ tự tự nhiên hoặc comparator |
-| Tra cứu đúng khóa | Có | Có |
-| `putIfAbsent/replace/remove` có điều kiện | Có | Có |
-| `floorKey/ceilingKey/lowerKey/higherKey` | Không có API điều hướng đó | Có |
-| `subMap/headMap/tailMap` theo phạm vi khóa | Không có khung nhìn theo thứ tự đó | Có |
-| Khung nhìn chiều ngược | Không có ý nghĩa thứ tự khóa được bảo đảm | Có `descendingMap` |
-| Lưu khóa hoặc giá trị null | Không | Không |
-| Duyệt trong khi có cập nhật | Có, không phải ảnh chụp cố định | Có, không phải ảnh chụp cố định |
+| Primary concurrent interface | `ConcurrentMap` | `ConcurrentNavigableMap` |
+| Data organization | Hash table | Ordered skip list |
+| Key traversal order | No sorting guarantee | Natural order or comparator |
+| Exact-key lookup | Yes | Yes |
+| Conditional `putIfAbsent/replace/remove` | Yes | Yes |
+| `floorKey/ceilingKey/lowerKey/higherKey` | No such navigation API | Yes |
+| `subMap/headMap/tailMap` by key range | No such ordered views | Yes |
+| Reverse-order view | No guaranteed key-order meaning | Has `descendingMap` |
+| Store null keys or values | No | No |
+| Traverse during updates | Yes, not a fixed snapshot | Yes, not a fixed snapshot |
 
-`ConcurrentNavigableMap` kết hợp hợp đồng `ConcurrentMap` và `NavigableMap`, kể cả với các khung nhìn khoảng. Xem [ConcurrentNavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
+`ConcurrentNavigableMap` combines the `ConcurrentMap` and `NavigableMap` contracts, including for range views. See [ConcurrentNavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
 
-Đừng hiểu “không có thứ tự” là “luôn in ra ngẫu nhiên”. Một lần chạy `ConcurrentHashMap` có thể tình cờ cho các khóa theo thứ tự tăng. Không có cam kết nghĩa là chương trình không được dựa vào thứ tự quan sát được ấy.
+Do not interpret "unordered" as "always prints randomly". A single run of `ConcurrentHashMap` may happen to yield keys in ascending order. Having no guarantee means the program must not rely on that observed order.
 
-## 3. Điểm chung: cập nhật ánh xạ theo hợp đồng đồng thời
+## 3. Common ground: mapping updates under the concurrency contract
 
-Hai lớp cùng cung cấp các thao tác cập nhật có điều kiện:
+Both classes provide conditional update operations:
 
 ```java
 map.putIfAbsent(key, candidate);
@@ -42,17 +42,17 @@ map.replace(key, expectedValue, replacement);
 map.remove(key, expectedValue);
 ```
 
-Đoạn trên chỉ minh họa lời gọi. Cần xử lý đúng kết quả trả về của từng phương thức.
+The snippet above only illustrates the calls. You must properly handle the return value of each method.
 
-Các thao tác này giúp tránh tách kiểm tra–cập nhật bằng nhiều lời gọi thường. Tuy nhiên, một chuỗi cập nhật nhiều khóa vẫn không tự trở thành giao dịch. Xem [ConcurrentMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
+These operations help avoid splitting check-and-update across multiple ordinary calls. However, a sequence updating multiple keys still does not automatically become a transaction. See [ConcurrentMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
 
-Ví dụ đếm bằng `get` rồi `put(old + 1)` vẫn có thể mất cập nhật trên cả hai map. Chọn lớp đồng thời là một phần; chọn đúng thao tác cho quy tắc cần nguyên tử là phần khác.
+For example, counting with `get` then `put(old + 1)` can still lose updates on both maps. Choosing a concurrent class is one part; choosing the right operation for the rule that needs atomicity is another.
 
-Trong chương trình dưới đây, hai luồng dùng `merge` để tăng một bộ đếm. Hàm `Integer::sum` chỉ tính tổng, không có tác động phụ nên phù hợp với việc một triển khai có thể phải tính lại khi tranh chấp.
+In the program below, two threads use `merge` to increment a counter. The `Integer::sum` function only computes a sum with no side effects, so it fits an implementation that may have to recompute under contention.
 
-## 4. Ví dụ đầy đủ chạy trên Java 17+
+## 4. Complete example running on Java 17+
 
-Tệp `ConcurrentMapComparison.java`:
+File `ConcurrentMapComparison.java`:
 
 ```java
 import java.util.Objects;
@@ -119,14 +119,14 @@ public class ConcurrentMapComparison {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 ConcurrentMapComparison.java
 java ConcurrentMapComparison
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 hash count=4000
@@ -140,131 +140,131 @@ skip range [10,30)={10=1, 20=4000}
 hash filtered and sorted keys=[10, 20]
 ```
 
-## 5. Ví dụ chứng minh điều gì?
+## 5. What does the example demonstrate?
 
-### Cả hai cùng đáp ứng thao tác đếm được chọn
+### Both satisfy the chosen counting operation
 
-Mỗi luồng tăng khóa 20 đúng 2.000 lần. Sau khi chờ cả hai kết thúc bằng `join()`, kết quả là 4.000 trên mỗi map.
+Each thread increments key 20 exactly 2,000 times. After waiting for both to finish via `join()`, the result is 4,000 on each map.
 
-Chương trình kiểm tra trực tiếp giá trị cuối bằng `AssertionError` nếu sai. Đây là kiểm tra tính đúng đắn của thao tác trong tình huống cụ thể; không phải bằng chứng mọi chuỗi thao tác đều nguyên tử.
+The program checks the final value directly with `AssertionError` if wrong. This tests correctness of the operation in a specific scenario; it is not proof that every operation sequence is atomic.
 
-### normalized chỉ là cách in ổn định
+### normalized is only a way to print stably
 
-Chương trình in:
+The program prints:
 
 ```java
 new TreeMap<>(map)
 ```
 
-để chuẩn hóa thứ tự hiển thị sau khi các luồng ghi đã kết thúc. Dòng `hash normalized=...` không có nghĩa `ConcurrentHashMap` tự duy trì thứ tự.
+to normalize the display order after the writer threads have finished. The line `hash normalized=...` does not mean `ConcurrentHashMap` maintains ordering itself.
 
-Bản sao được tạo trong ví dụ trên nguồn đã ổn định. Nếu tạo bản sao trong lúc các luồng vẫn cập nhật, không mặc định nó là ảnh chụp toàn map tại cùng một thời điểm.
+The copy in the example is made on a stabilized source. If copied while threads are still updating, do not assume it is a snapshot of the whole map at the same point in time.
 
-### ordered có khả năng mà hash không cung cấp trực tiếp
+### ordered has capabilities that hash does not provide directly
 
-`ordered.floorKey(25)` trả 20. `ordered.subMap(10, true, 30, false)` biểu diễn các ánh xạ trong khoảng `[10,30)`.
+`ordered.floorKey(25)` returns 20. `ordered.subMap(10, true, 30, false)` represents mappings in the range `[10,30)`.
 
-Với map băm, ví dụ phải duyệt các khóa, lọc theo điều kiện số học rồi sắp xếp kết quả. Đoạn stream chạy sau khi các luồng ghi đã kết thúc và trả một danh sách, không phải một khung nhìn khoảng đang hoạt động của map gốc.
+With the hash map, the example must traverse the keys, filter by an arithmetic condition, and sort the result. The stream runs after the writer threads finish and returns a list, not a live range view of the original map.
 
-Hai kết quả nhìn giống nhau trong dữ liệu nhỏ nhưng được tạo bởi hai mô hình khác nhau.
+The two outputs look similar on small data but are produced by two different models.
 
-## 6. Duy trì thứ tự khác với sắp xếp khi cần hiển thị
+## 6. Maintaining order vs. sorting when display is needed
 
-### Khi truy vấn khoảng là một phần thường xuyên của nghiệp vụ
+### When range queries are a frequent part of business logic
 
-Giả sử một chỉ mục sự kiện phải thường xuyên trả các mốc giữa hai thời điểm. Skip list duy trì thứ tự trong quá trình cập nhật, nên API phạm vi và điều hướng là một phần trực tiếp của cấu trúc.
+Suppose an event index must frequently return milestones between two timestamps. The skip list maintains order during updates, so range and navigation APIs are a direct part of the structure.
 
-Khung nhìn `subMap` dùng chung dữ liệu và có giới hạn phạm vi; cập nhật trong khoảng có thể phản ánh qua nguồn và view. Nó không phải kết quả lọc cũ cần tự làm mới.
+The `subMap` view shares underlying data and enforces range bounds; updates within the range are reflected across both source and view. It is not a stale filtered result that must be manually refreshed.
 
-### Khi chỉ thỉnh thoảng cần một báo cáo đã sắp xếp
+### When a sorted report is only needed occasionally
 
-Một map băm có thể vẫn phù hợp nếu truy cập chính là đúng khóa, còn yêu cầu thứ tự chỉ xuất hiện khi tạo báo cáo hoặc hiển thị. Khi đó có thể lấy dữ liệu theo một cơ chế nhất quán thích hợp rồi sắp xếp bản xuất.
+A hash map may still be suitable if primary access is exact-key, while ordering is only required when generating reports or displays. In that case, data can be extracted under an appropriate consistency mechanism and the export sorted.
 
-Không cần trả chi phí duy trì một thứ tự thường trực nếu ứng dụng không dùng nó. Ngược lại, không nên quét toàn bộ map và sắp xếp lặp lại cho một luồng truy vấn phạm vi dày đặc mà chưa đánh giá cấu trúc phù hợp hơn.
+There is no need to pay the cost of maintaining permanent ordering if the application does not use it. Conversely, you should not scan the entire map and re-sort repeatedly for a heavy stream of range queries without evaluating a more suitable structure.
 
-Nếu cần vừa một map băm vừa một chỉ mục có thứ tự riêng cho cùng dữ liệu, vấn đề mới là giữ hai cấu trúc nhất quán. Không mặc định cập nhật cả hai trở thành nguyên tử chỉ vì từng cấu trúc an toàn luồng.
+If you need both a hash map and a separate ordered index for the same data, a new challenge is keeping the two structures consistent. Do not assume updating both becomes atomic just because each structure is thread-safe.
 
-## 7. Mô hình khóa cũng khác nhau
+## 7. Key models also differ
 
-### Map băm dựa trên equals và hashCode
+### Hash maps rely on equals and hashCode
 
-Với `ConcurrentHashMap`, khóa cần hợp đồng `equals/hashCode` đúng và ổn định khi đang nằm trong map. Hàm băm phân tán kém hoặc nhiều khóa trùng hash có thể làm ảnh hưởng hiệu năng.
+For `ConcurrentHashMap`, keys need a correct and stable `equals/hashCode` contract while inside the map. Poorly distributed hash functions or many colliding hashes can impact performance.
 
-Một số chi tiết nội bộ có thể dùng phép so sánh để xử lý va chạm, nhưng điều đó không tạo cam kết rằng `keySet` được duyệt theo thứ tự khóa.
+Some internal details may use comparison to handle collisions, but that creates no guarantee that `keySet` is traversed in key order.
 
-### Skip list dựa trên phép so sánh
+### Skip lists rely on comparison
 
-Với `ConcurrentSkipListMap`, các khóa phải so sánh được theo thứ tự tự nhiên hoặc comparator. Kết quả so sánh bằng 0 quyết định hai khóa được xem là cùng một vị trí thứ tự.
+For `ConcurrentSkipListMap`, keys must be comparable via natural ordering or a comparator. A comparison result of 0 determines that two keys are considered the same ordering position.
 
-Nếu comparator xem hai khóa khác nhau theo equals là bằng nhau, map có thứ tự có thể giữ hoặc cập nhật một ánh xạ trong khi map băm giữ hai khóa riêng. Khi so sánh hai lựa chọn, phải bảo đảm mô hình danh tính khóa nhất quán với yêu cầu, không chỉ thay constructor.
+If the comparator treats two keys that differ under equals as equal, an ordered map may retain or update a single mapping while a hash map keeps two separate keys. When comparing the two options, ensure the key identity model matches requirements, not just swapping constructors.
 
-Các ví dụ dùng `Integer`, có thứ tự tự nhiên nhất quán với equals, nên phép so sánh ánh xạ cuối cùng có ý nghĩa rõ ràng.
+The examples use `Integer`, whose natural ordering is consistent with equals, so comparing final mappings has a clear meaning.
 
-Không sửa các thuộc tính quyết định hash, equals hoặc thứ tự của một khóa khi nó còn trong cấu trúc. Khả năng truy cập đồng thời không tự sửa được dữ liệu khóa bị thay đổi như vậy.
+Do not modify attributes that determine hash, equals, or ordering of a key while it remains in the structure. Concurrent access capability cannot fix key data mutated in that manner.
 
-## 8. Không mặc định hợp đồng callback giống nhau
+## 8. Do not assume callback contracts are identical
 
-Hai lớp cùng có `computeIfAbsent`, nhưng không nên suy rằng mọi chi tiết về lời gọi hàm đều giống nhau.
+Both classes have `computeIfAbsent`, but you should not infer that all function-invocation details are identical.
 
-- Với `ConcurrentHashMap`, lời gọi phương thức được thực hiện nguyên tử; hợp đồng nêu hàm được gọi đúng một lần cho mỗi lời gọi phương thức khi khóa vắng, và không gọi nếu khóa có. Hàm nên ngắn, đơn giản và không sửa map trong quá trình tính.
-- Với `ConcurrentSkipListMap`, không có bảo đảm tương ứng rằng hàm được áp dụng đúng một lần một cách nguyên tử chỉ khi vắng mặt.
+- For `ConcurrentHashMap`, the method invocation is performed atomically; the contract states the function is invoked at most once per call when the key is absent, and not invoked if present. The function should be short, simple, and must not modify the map during computation.
+- For `ConcurrentSkipListMap`, there is no corresponding guarantee that the function is applied atomically exactly once only when absent.
 
-Xem [ConcurrentHashMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) và [ConcurrentSkipListMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+See [ConcurrentHashMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) and [ConcurrentSkipListMap.computeIfAbsent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-Ngay cả bảo đảm của `ConcurrentHashMap` cũng không có nghĩa một khóa chỉ có thể kích hoạt khởi tạo đúng một lần trong toàn bộ vòng đời ứng dụng: giá trị có thể bị xóa, hàm có thể trả null hoặc thất bại, rồi lời gọi sau lại cần tính.
+Even `ConcurrentHashMap`'s guarantee does not mean a key can only trigger initialization once over the entire application lifecycle: a value may be removed, the function may return null or fail, and a subsequent call will need to compute again.
 
-Khi di chuyển giữa hai triển khai, hãy kiểm tra các callback có tác động phụ, có giữ tài nguyên hoặc dựa vào giả định số lần gọi không. Tính đúng đắn của ví dụ đếm chỉ phụ thuộc cập nhật merge và hàm cộng thuần, không phụ thuộc số lần callback được thử.
+When migrating between the two implementations, check whether callbacks have side effects, hold resources, or rely on invocation-count assumptions. The correctness of the counting example depends only on the merge update and a pure addition function, not on how many times the callback is retried.
 
-## 9. Duyệt đồng thời không phải chụp trạng thái toàn cục
+## 9. Concurrent traversal is not capturing global state
 
-Cả hai map đều cho phép quan sát trong lúc có cập nhật mà không dựa trên cơ chế fail-fast của collection thường. Nhưng điều đó không biến vòng duyệt thành ảnh chụp nhất quán.
+Both maps allow observation during updates without relying on the fail-fast mechanism of ordinary collections. But that does not turn a traversal loop into a consistent snapshot.
 
-Một vòng lặp có thể quan sát dữ liệu phản ánh những thời điểm khác nhau trong quá trình cập nhật. Các quan sát tổng hợp như kích thước hoặc kiểm tra toàn map cần được diễn giải thận trọng khi nguồn chưa đứng yên. Xem [hợp đồng quan sát đồng thời của ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) và [quy tắc iterator của ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
+A loop may observe data reflecting different points in time during updates. Aggregate observations like size or whole-map checks must be interpreted cautiously when the source is not idle. See [ConcurrentHashMap concurrent observation contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) and [ConcurrentSkipListMap iterator rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html).
 
-Thứ tự khóa trong skip list vẫn có ý nghĩa, nhưng không đảm bảo rằng mọi ánh xạ trong một dãy kết quả từng cùng tồn tại với nhau tại một thời điểm duy nhất.
+Key ordering in a skip list remains meaningful, yet does not guarantee that every mapping in a result sequence coexisted at a single point in time.
 
-Nếu nghiệp vụ cần báo cáo nhất quán trên nhiều khóa, cần cơ chế ảnh chụp hoặc giao thức phối hợp phù hợp. Đổi từ map băm sang skip list không tự giải quyết yêu cầu ấy.
+If business logic needs a consistent report across multiple keys, an appropriate snapshot mechanism or coordination protocol is required. Switching from a hash map to a skip list does not solve that requirement automatically.
 
-Giá trị có thể thay đổi bên trong cũng cần thiết kế riêng. Ví dụ một `ArrayList` được lưu làm giá trị không tự trở nên an toàn khi hai luồng cùng sửa danh sách chỉ vì map chứa nó là concurrent.
+Internally mutable values also need separate design. For instance, an `ArrayList` stored as a value does not automatically become safe when two threads concurrently modify the list merely because the containing map is concurrent.
 
-## 10. So sánh hiệu năng theo đúng câu hỏi
+## 10. Comparing performance by asking the right question
 
-Tài liệu `ConcurrentSkipListMap` nêu chi phí trung bình kỳ vọng `O(log n)` cho các thao tác chính. `ConcurrentHashMap` được thiết kế cho tra cứu và cập nhật đồng thời qua bảng băm, nhưng thời gian thực tế phụ thuộc phân bố khóa, va chạm, mở rộng và tranh chấp.
+`ConcurrentSkipListMap` documentation states expected average `O(log n)` cost for primary operations. `ConcurrentHashMap` is designed for concurrent lookups and updates via a hash table, though real-world timing depends on key distribution, collisions, resizing, and contention.
 
-Không kết luận “một lớp luôn nhanh hơn lớp kia” từ một vòng lặp nhỏ hoặc chỉ từ tên cấu trúc. Cần đo đúng loại tải:
+Do not conclude "one class is always faster than the other" from a small loop or solely from the structure's name. You must measure the actual workload:
 
-- Tra cứu khóa có sẵn và khóa vắng.
-- Tỷ lệ đọc, thêm, thay và xóa.
-- Khóa phân tán hay nhiều luồng tranh cùng vài khóa.
-- Tần suất truy vấn khoảng và số phần tử phải trả về.
-- Chi phí comparator hoặc hashCode.
-- Kích thước dữ liệu, cấp phát và đặc điểm bộ nhớ.
-- Độ trễ cùng thông lượng, không chỉ tổng thời gian một lần chạy.
+- Lookups of present vs. absent keys.
+- Ratio of reads, inserts, replacements, and deletions.
+- Widely spread keys vs. many threads contending on a few keys.
+- Frequency of range queries and number of elements returned.
+- Cost of comparator or hashCode.
+- Dataset size, allocations, and memory characteristics.
+- Latency alongside throughput, not just total time of one run.
 
-Đoạn chương trình trong bài chạy hai thử nghiệm nối tiếp, có chốt và tạo luồng. Nó không phải benchmark, không dùng để xếp hạng tốc độ.
+The program in this lesson runs two sequential experiments with a latch and thread creation. It is not a benchmark and must not be used to rank speed.
 
-Khi yêu cầu bắt buộc có `floorKey/subMap`, hãy đánh giá cả chi phí tự quét/sắp xếp mà map băm sẽ cần để trả cùng kết quả. So sánh hai lời gọi get đơn lẻ không đại diện cho toàn bộ nghiệp vụ đó.
+When requirements mandate `floorKey/subMap`, also evaluate the cost of scanning/sorting that a hash map would need to return the same result. Comparing two single get calls does not represent that entire workload.
 
-## 11. Cách chọn trong một số tình huống
+## 11. How to choose in some scenarios
 
-| Tình huống | Hướng chọn ban đầu |
+| Scenario | Initial selection direction |
 | --- | --- |
-| Cache tra theo ID; không cần thứ tự ID | `ConcurrentHashMap` |
-| Bộ đếm theo tên/mã; không dùng truy vấn khoảng | `ConcurrentHashMap` |
-| Chỉ mục mốc thời gian cần mốc trước/sau và khoảng | `ConcurrentSkipListMap` |
-| Bảng ngưỡng cần floor/ceiling trong khi cập nhật đồng thời | `ConcurrentSkipListMap` |
-| Chỉ cần sắp xếp một bản báo cáo hiếm khi chạy | Xem xét map băm và bản xuất được sắp xếp |
-| Cần giao dịch nhiều khóa hoặc ảnh chụp toàn cục | Thiết kế cơ chế nhất quán bổ sung |
+| Cache looked up by ID; no ID ordering needed | `ConcurrentHashMap` |
+| Counters by name/code; no range queries used | `ConcurrentHashMap` |
+| Timestamp index needing before/after milestones and ranges | `ConcurrentSkipListMap` |
+| Threshold table needing floor/ceiling during concurrent updates | `ConcurrentSkipListMap` |
+| Only need to sort a rarely run report | Consider hash map plus sorted export |
+| Need multi-key transactions or global snapshots | Design an additional consistency mechanism |
 
-Đây là điểm khởi đầu dựa trên khả năng cần dùng, không phải kết luận thay cho đo đạc và quy tắc nghiệp vụ.
+This is a starting point based on required capabilities, not a conclusion replacing measurement and business rules.
 
-Ở ranh giới thành phần, có thể dùng kiểu `ConcurrentMap` nếu chỉ cần tra cứu/cập nhật đồng thời. Nếu nơi gọi thật sự cần điều hướng và khoảng, thể hiện yêu cầu ấy qua `ConcurrentNavigableMap` để tránh giấu khả năng bắt buộc sau một kiểu quá hẹp.
+At component boundaries, you can use the `ConcurrentMap` type if only concurrent lookup/update is needed. If the caller genuinely needs navigation and ranges, express that requirement via `ConcurrentNavigableMap` to avoid hiding mandatory capabilities behind an overly narrow type.
 
-## 12. Thực hành
+## 12. Practice
 
-1. Bỏ phần truy vấn khoảng khỏi ví dụ; chỉ giữ bộ đếm. Xác định hợp đồng chung nào còn đủ để viết hàm xử lý.
-2. Thêm truy vấn “khóa lớn nhất không vượt 27”. Thực hiện trực tiếp trên skip list và bằng một phép quét rõ ràng trên map băm, sau khi các luồng ghi kết thúc.
-3. Tạo bộ dữ liệu mà thứ tự duyệt map băm tình cờ tăng dần. Giải thích vì sao chương trình vẫn không được dựa vào điều đó.
-4. Dùng comparator không nhất quán với equals trong một bản thử riêng, quan sát số khóa của hai loại map và giải thích khác biệt.
-5. Thiết kế một phép đo cho tải thật gồm nhiều truy vấn khoảng. Liệt kê cả chi phí chuẩn bị/sắp xếp kết quả, thay vì chỉ đo get.
-6. Phân tích yêu cầu báo cáo nhất quán trong lúc có cập nhật. Chỉ ra vì sao thứ tự và an toàn từng thao tác vẫn chưa đủ.
+1. Remove the range query part from the example; keep only the counter. Identify which common contract remains sufficient to write the processing method.
+2. Add the query "greatest key not exceeding 27". Implement it directly on the skip list and via an explicit scan on the hash map, after the writer threads finish.
+3. Construct a dataset where the hash map's traversal order happens to be ascending. Explain why the program still must not rely on that.
+4. Use a comparator inconsistent with equals in a separate test copy, observe the key count of both map types, and explain the difference.
+5. Design a measurement for a real workload involving many range queries. Include the cost of preparing/sorting results, instead of measuring only get.
+6. Analyze the requirement for a consistent report during updates. Explain why ordering and per-operation safety are still insufficient.

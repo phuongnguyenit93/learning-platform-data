@@ -1,87 +1,87 @@
-# Lập báo cáo tương thích nguồn, runtime, nền tảng và hiệu năng sau nâng JDK
+# Writing a Source, Runtime, Platform, and Performance Compatibility Report After a JDK Upgrade
 
-## 1. Mục tiêu của báo cáo nâng JDK
+## 1. Purpose of a JDK Upgrade Report
 
-Nâng JDK là thay đổi nền tảng chạy của ứng dụng, không chỉ là thay một đường dẫn cài Java. Một bản nâng cấp có thể ảnh hưởng tới cú pháp biên dịch, API có sẵn, module encapsulation, thư viện bên thứ ba, native library, hành vi bảo mật, dữ liệu locale/timezone, GC và hiệu năng.
+Upgrading a JDK changes the application's execution platform, not just a Java installation path. An upgrade can impact compilation syntax, available APIs, module encapsulation, third-party libraries, native libraries, security defaults, locale/timezone data, GC, and performance.
 
-Một báo cáo tương thích tốt phải trả lời được bốn nhóm câu hỏi:
+A solid compatibility report must answer four categories of questions:
 
-1. **Source compatibility:** mã nguồn và dependency có biên dịch được với JDK/compiler đích không? Ứng dụng cần hỗ trợ runtime tối thiểu nào?
-2. **Runtime compatibility:** bytecode và thư viện có chạy đúng trên JVM đích không? Có thay đổi API, module access, security default hoặc JVM flag không?
-3. **Platform compatibility:** ứng dụng có chạy đúng trên các OS, CPU, ABI, container và native dependency được hỗ trợ không?
-4. **Performance compatibility:** latency, throughput, CPU, heap, GC pause, native memory, startup và footprint có nằm trong ngưỡng chấp nhận không?
+1. **Source compatibility:** Do the source code and dependencies compile with the target JDK/compiler? What minimum runtime must the application support?
+2. **Runtime compatibility:** Do the bytecode and libraries run properly on the target JVM? Are there API, module access, security default, or JVM flag changes?
+3. **Platform compatibility:** Does the application run properly on all supported OSes, CPUs, ABIs, containers, and native dependencies?
+4. **Performance compatibility:** Are latency, throughput, CPU, heap, GC pauses, native memory, startup, and footprint within acceptable thresholds?
 
-Báo cáo phải dựa trên bằng chứng có thể lặp lại: build log, test result, dependency inventory, runtime log, benchmark và môi trường đã ghi nhận. Một lần chạy thành công trên máy phát triển chưa đủ để kết luận tương thích.
+The report must rely on repeatable evidence: build logs, test results, dependency inventories, runtime logs, benchmarks, and recorded environments. A single successful run on a developer machine is not sufficient to declare compatibility.
 
-Phạm vi module Java 16 tập trung vào các cải tiến vẫn hữu ích trong Java hiện đại như record, pattern matching cho `instanceof`, Stream API, đóng gói runtime/application và thay đổi JVM. Java 16 không phải bản LTS; vì vậy, khi lập kế hoạch, hãy chọn JDK đích còn được tổ chức hoặc nhà cung cấp hỗ trợ. Có thể giữ Java 16 làm mốc kiểm tra tính năng/nguồn khi sản phẩm thực sự cần, nhưng không mặc định chọn nó làm runtime triển khai dài hạn.
+The Java 16 module focuses on improvements that remain useful in modern Java, such as records, pattern matching for `instanceof`, Stream API additions, runtime/application packaging, and JVM changes. Java 16 is not an LTS release; therefore, when planning an upgrade, choose a target JDK still supported by your organization or vendor. You may keep Java 16 as a feature/source checkpoint when the product genuinely needs it, but do not default to it as a long-term deployment runtime.
 
-## 2. Xác định baseline và JDK đích
+## 2. Defining Baseline and Target JDK
 
-Trước khi chạy kiểm thử, phải ghi rõ:
+Before running tests, explicitly document:
 
-- JDK hiện tại của production, ví dụ JDK 16.
-- JDK đích và bản phân phối/vendor dự kiến.
-- Phiên bản runtime tối thiểu mà sản phẩm cam kết hỗ trợ.
-- Hệ điều hành, kiến trúc CPU, container base image và ABI được hỗ trợ.
-- Thời hạn hỗ trợ, chính sách cập nhật bảo mật và cách rollback.
-- Các thành phần nằm ngoài ứng dụng: application server, agent APM, profiler, native library, script triển khai và công cụ vận hành.
+- Current production JDK, for example JDK 16.
+- Target JDK and planned distribution/vendor.
+- Minimum runtime version the product commits to support.
+- Supported OSes, CPU architectures, container base images, and ABIs.
+- Support lifecycle, security update policy, and rollback procedure.
+- External components: application servers, APM agents, profilers, native libraries, deployment scripts, and operations tooling.
 
-Không nhầm ba khái niệm:
+Do not confuse three concepts:
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 | --- | --- |
-| JDK build/compiler | Dùng compiler nào để biên dịch source và annotation processor? |
-| Java release target | Bytecode và API thấp nhất mà ứng dụng cần tương thích là release nào? |
-| Runtime production | JVM nào thực sự chạy ứng dụng sau khi triển khai? |
+| JDK build/compiler | Which compiler compiles the source and annotation processors? |
+| Java release target | What is the lowest bytecode and API release the app must stay compatible with? |
+| Production runtime | Which JVM actually runs the application after deployment? |
 
-Ví dụ: nhóm phát triển có thể dùng JDK mới để build, đặt `--release 17` nếu sản phẩm vẫn hỗ trợ Java 17, rồi chạy kiểm thử trên cả runtime tối thiểu và runtime production. Việc build bằng JDK mới không tự động có nghĩa ứng dụng yêu cầu đúng phiên bản JDK đó để chạy.
+For example, a team can build with a newer JDK, set `--release 17` if the product still supports Java 17, and run tests on both the minimum runtime and the production runtime. Building with a newer JDK does not automatically require running on that exact JDK version.
 
-Nên ghi ma trận mục tiêu trước khi sửa code:
+Record a target matrix before editing code:
 
-| Hạng mục | Baseline | Target |
+| Item | Baseline | Target |
 | --- | --- | --- |
-| JDK/compiler | Phiên bản production hiện tại | JDK được phê duyệt |
-| Java release tối thiểu | Release đang cam kết | Giữ nguyên hoặc nâng có chủ đích |
-| OS/CPU | Các target hiện tại | Các target sẽ tiếp tục hỗ trợ |
-| Container | Base image hiện tại | Image mới, libc và CA certificates đã xác minh |
-| Collector/JVM flags | Cấu hình production hiện tại | Defaults/flags đã kiểm thử trên JDK đích |
+| JDK/compiler | Current production version | Approved target JDK |
+| Minimum Java release | Currently committed release | Preserved or intentionally raised |
+| OS/CPU | Current targets | Targets continuing to be supported |
+| Container | Current base image | New image, libc, and verified CA certificates |
+| Collector/JVM flags | Current production config | Defaults/flags tested on target JDK |
 
-## 3. Kiểm kê ứng dụng trước khi nâng
+## 3. Inventorying the Application Before Upgrading
 
-Tạo inventory có phiên bản cụ thể cho:
+Build a versioned inventory for:
 
-- Module/source code, module descriptor và multi-release JAR.
-- Build tool, compiler plugin, wrapper, annotation processor và code generator.
-- Dependency trực tiếp, dependency bắc cầu, framework, agent và thư viện logging.
-- API nội bộ của JDK, reflection sâu, JNI/FFM và native library.
-- JVM flags, system properties, environment variables, startup script và service definition.
-- Resource bên ngoài: truststore, keystore, font, timezone/locale data, file cấu hình và template.
-- Công cụ build/deploy: CI image, Dockerfile, installer, `jlink`, `jpackage` và script vận hành.
+- Modules/source code, module descriptors, and multi-release JARs.
+- Build tools, compiler plugins, wrappers, annotation processors, and code generators.
+- Direct dependencies, transitive dependencies, frameworks, agents, and logging libraries.
+- JDK internal APIs, deep reflection, JNI/FFM, and native libraries.
+- JVM flags, system properties, environment variables, startup scripts, and service definitions.
+- External resources: truststores, keystores, fonts, timezone/locale data, config files, and templates.
+- Build/deploy tooling: CI images, Dockerfiles, installers, `jlink`, `jpackage`, and operations scripts.
 
-Giữ lại baseline để so sánh:
+Preserve the baseline for comparison:
 
-1. Commit/tag source đang chạy production.
-2. Build artifact và checksum.
-3. JVM command line và environment.
-4. Dependency tree và SBOM nếu dự án có tạo.
-5. Test report, GC log, JFR hoặc APM metrics.
-6. Workload, dữ liệu thử nghiệm và cách tạo tải.
+1. Source commit/tag currently running in production.
+2. Build artifacts and checksums.
+3. JVM command line and environment.
+4. Dependency tree and SBOM if generated by the project.
+5. Test reports, GC logs, JFR, or APM metrics.
+6. Workload, test data, and load generation setup.
 
-Nếu không có baseline, rất khó xác định thay đổi nào do JDK, thay đổi nào do code, dependency, cấu hình hoặc hạ tầng.
+Without a baseline, it is very hard to tell which changes came from the JDK versus code, dependencies, configuration, or infrastructure.
 
-## 4. Kiểm tra source compatibility bằng javac --release
+## 4. Checking Source Compatibility with javac --release
 
-`javac --release N` là cách phù hợp để biên dịch trên JDK mới nhưng giới hạn ngôn ngữ, bytecode và Java SE API theo release đích. Ví dụ nếu sản phẩm cam kết chạy từ Java 17:
+`javac --release N` is the proper way to compile on a newer JDK while constraining language features, bytecode, and Java SE APIs to the target release. For example, if the product commits to running on Java 17 and above:
 
 ~~~powershell
 javac --release 17 -d out src\com\example\Main.java
 ~~~
 
-Không nên chỉ dùng cặp `-source` và `-target` khi cần bảo đảm API tương thích. Hai tùy chọn này điều khiển cú pháp và bytecode, nhưng không tự giới hạn toàn bộ API JDK mà compiler mới nhìn thấy. `--release` kết hợp các ràng buộc cần thiết cho release được chọn.
+Do not rely solely on `-source` and `-target` when API compatibility must be guaranteed. Those two options control syntax and bytecode, but do not restrict all JDK APIs visible to the newer compiler. `--release` combines the constraints needed for the chosen release.
 
-Nếu sản phẩm đã nâng baseline và chỉ chạy trên JDK mới, đặt release tương ứng với chính sách hỗ trợ. Không giữ `--release 16` chỉ vì một số feature được giới thiệu ở Java 16; hãy chọn mức thấp nhất mà sản phẩm thực sự cần hỗ trợ.
+If the product has raised its baseline and runs only on newer JDKs, set the release matching your support policy. Do not hold `--release 16` merely because certain features debuted in Java 16; pick the lowest release the product actually needs to support.
 
-Kiểm tra build tool:
+Check build tools:
 
 **Maven Compiler Plugin**
 
@@ -101,21 +101,21 @@ java {
 }
 ~~~
 
-Ví dụ dùng release 17 chỉ minh họa sản phẩm có runtime tối thiểu là Java 17. Hãy thay bằng release được phê duyệt của dự án và khóa phiên bản build tool/plugin để build có thể tái lập.
+The release 17 examples merely illustrate a product whose minimum runtime is Java 17. Substitute your project's approved release and pin build tool/plugin versions for reproducible builds.
 
-## 5. Rà soát các tính năng Java 16 trong source
+## 5. Auditing Java 16 Features in Source Code
 
-Khi nâng từ Java 16, hãy xác nhận các feature được dùng đúng theo semantics hiện hành:
+When upgrading from Java 16, verify features are used according to current semantics:
 
-| Feature | Kiểm tra source và test |
+| Feature | Source and Test Checks |
 | --- | --- |
-| Record | Constructor compact/canonical, validation, equals/hashCode/toString, immutability nông và serialization |
-| Pattern matching cho `instanceof` | Nhánh true/false, flow scoping của pattern variable, null và logic điều kiện phức hợp |
-| `Stream.toList()` | Kết quả là list không sửa đổi được; kiểm tra nơi gọi có đang cố add/remove/sort hay không |
-| `Stream.mapMulti()` | Xác minh hành vi flatten, thứ tự phần tử, số phần tử phát ra và xử lý stream lớn |
-| `jpackage`/`jlink` | Kiểm tra runtime image, module cần thiết, launcher, resource và installer trên target OS |
+| Records | Compact/canonical constructors, validation, equals/hashCode/toString, shallow immutability, and serialization |
+| Pattern matching for `instanceof` | True/false branches, flow scoping of pattern variables, nulls, and compound boolean logic |
+| `Stream.toList()` | Result is an unmodifiable list; verify callers do not try to add/remove/sort |
+| `Stream.mapMulti()` | Verify flattening behavior, element order, emitted counts, and large-stream handling |
+| `jpackage`/`jlink` | Verify runtime image, required modules, launcher, resources, and installers on target OS |
 
-Ví dụ record:
+Record example:
 
 ~~~java
 public record CustomerId(String value) {
@@ -127,9 +127,9 @@ public record CustomerId(String value) {
 }
 ~~~
 
-Record là carrier cho dữ liệu với state component cố định, nhưng tính bất biến chỉ là nông. Nếu component chứa một collection có thể sửa đổi, caller vẫn có thể thay đổi nội dung collection trừ khi constructor tạo defensive copy.
+A record is a carrier for fixed-component state, but its immutability is only shallow. If a component holds a mutable collection, callers can still mutate the collection's contents unless the constructor performs a defensive copy.
 
-Ví dụ pattern matching:
+Pattern matching example:
 
 ~~~java
 if (value instanceof String text && !text.isBlank()) {
@@ -137,9 +137,9 @@ if (value instanceof String text && !text.isBlank()) {
 }
 ~~~
 
-Kiểm thử cả trường hợp `null`, kiểu không khớp và nhánh logic ngắn mạch. Pattern variable chỉ có scope ở nơi compiler xác định nó chắc chắn đã được match.
+Test `null`, mismatched types, and short-circuiting logic branches. A pattern variable is only in scope where the compiler proves it has definitely matched.
 
-Ví dụ Stream:
+Stream example:
 
 ~~~java
 List<String> names = customers.stream()
@@ -148,65 +148,65 @@ List<String> names = customers.stream()
         .toList();
 ~~~
 
-`Stream.toList()` trả về list không sửa đổi được. Nếu logic cần collection mutable, hãy dùng collector phù hợp, ví dụ `Collectors.toCollection(ArrayList::new)`. Đừng thay thế máy móc giữa `toList()` và `Collectors.toList()` mà không kiểm tra contract mutability và downstream caller.
+`Stream.toList()` returns an unmodifiable list. If logic needs a mutable collection, use an appropriate collector such as `Collectors.toCollection(ArrayList::new)`. Never swap mechanically between `toList()` and `Collectors.toList()` without verifying mutability contracts and downstream callers.
 
-## 6. Kiểm tra API nội bộ, deprecated API và dependency
+## 6. Checking Internal APIs, Deprecated APIs, and Dependencies
 
-Một ứng dụng có thể biên dịch thành công nhưng vẫn phụ thuộc API nội bộ hoặc API đã deprecated. Dùng các công cụ JDK để tìm rủi ro tĩnh:
+An application can compile cleanly yet still depend on internal or deprecated APIs. Use JDK tools to surface static risks:
 
-Tìm dependency tới JDK internal API:
+Find dependencies on JDK internal APIs:
 
 ~~~powershell
 jdeps --jdk-internals --recursive --class-path "lib\*" app.jar
 ~~~
 
-Kiểm tra API đã deprecated tại release mục tiêu:
+Check APIs deprecated as of the target release:
 
 ~~~powershell
 jdeprscan --release 17 --class-path "lib\*" app.jar
 ~~~
 
-Kiểm tra dependency tree bằng build tool, ví dụ:
+Inspect the dependency tree via build tools, for example:
 
 ~~~powershell
 mvn dependency:tree
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 gradlew dependencies
 ~~~
 
-Kết quả cần đưa vào báo cáo:
+Findings to include in the report:
 
-- Thư viện nào tham chiếu JDK internal API?
-- API nào đã deprecated hoặc bị loại bỏ ở release đích?
-- Dependency nào chưa có bản hỗ trợ JDK đích?
-- Có dependency bắc cầu trùng phiên bản hoặc kéo theo native binary cũ không?
-- Có agent, framework hoặc annotation processor chỉ hỗ trợ một số JDK nhất định không?
+- Which libraries reference JDK internal APIs?
+- Which APIs are deprecated or removed in the target release?
+- Which dependencies lack a release supporting the target JDK?
+- Are there conflicting transitive dependency versions or outdated native binaries?
+- Are there agents, frameworks, or annotation processors restricted to specific JDKs?
 
-`jdeps` và `jdeprscan` phân tích bytecode tĩnh. Chúng không phát hiện đầy đủ tên class được ghép động, reflection theo cấu hình, class sinh lúc runtime, JNI call, service provider được nạp động hoặc code chỉ chạy ở production. Vì vậy, kết quả sạch không thay thế integration test và kiểm tra source/config.
+`jdeps` and `jdeprscan` analyze static bytecode. They do not fully detect dynamically constructed class names, config-driven reflection, runtime-generated classes, JNI calls, dynamically loaded service providers, or production-only code paths. Therefore, clean tool output does not replace integration tests and source/config audits.
 
-## 7. Kiểm tra module encapsulation và reflection
+## 7. Checking Module Encapsulation and Reflection
 
-Từ JDK 16, strong encapsulation đối với phần lớn JDK internals được áp dụng mặc định; JDK 17 tiếp tục đóng gói mạnh các thành phần nội bộ. Thư viện cũ dùng reflection sâu vào private member của JDK có thể gặp `InaccessibleObjectException` khi chạy trên runtime mới.
+Since JDK 16, strong encapsulation applies by default to most JDK internals; JDK 17 continues strongly encapsulating internal components. Legacy libraries using deep reflection on private JDK members may throw `InaccessibleObjectException` on newer runtimes.
 
-Quy trình:
+Workflow:
 
-1. Tìm stack trace đầu tiên chỉ ra thư viện thực hiện reflection.
-2. Xác định module/package nguồn và module gọi.
-3. Nâng cấp framework hoặc thay cách truy cập bằng API công khai.
-4. Nếu cần ngoại lệ tạm thời, mở đúng package cho đúng named module bằng `--add-opens` hoặc qualified `opens` trong `module-info.java`.
-5. Chỉ dùng `ALL-UNNAMED` khi consumer thực sự nằm trên classpath và đã đánh giá phạm vi mọi unnamed module.
+1. Locate the first stack trace showing which library performs the reflection.
+2. Identify the source module/package and the calling module.
+3. Upgrade the framework or switch to public APIs.
+4. If a temporary exception is needed, open the specific package to the specific named module via `--add-opens` or qualified `opens` in `module-info.java`.
+5. Use `ALL-UNNAMED` only when the consumer genuinely runs on the classpath and the scope across all unnamed modules has been evaluated.
 
-Không dùng `--illegal-access` như giải pháp. Tùy chọn chuyển tiếp này không khôi phục quyền truy cập từ JDK 17. Không thêm hàng loạt `--add-opens=...=ALL-UNNAMED` vào production để che lỗi dependency.
+Do not use `--illegal-access` as a solution. That transitional option does not restore access in JDK 17 or later. Do not scatter `--add-opens=...=ALL-UNNAMED` flags into production just to mask dependency issues.
 
-Ghi từng ngoại lệ vào báo cáo với package, module được mở, thư viện phụ thuộc, lý do và kế hoạch loại bỏ. Đây là một tiêu chí chấp nhận có thời hạn, không phải cấu hình mặc định lâu dài.
+Document every exception in the report with the package, opened module, dependent library, rationale, and removal plan. These are time-boxed acceptance exceptions, not long-term default configurations.
 
-## 8. Kiểm tra runtime flags và hành vi JVM
+## 8. Checking Runtime Flags and JVM Behavior
 
-Flag JVM có thể đổi mặc định, bị deprecated/obsolete hoặc bị loại bỏ qua các release. Trước khi triển khai:
+JVM flags can change defaults, become deprecated/obsolete, or be removed across releases. Before deploying:
 
 ~~~powershell
 java -version
@@ -215,7 +215,7 @@ java -XX:+PrintFlagsFinal -version
 java -Xlog:help
 ~~~
 
-Với tiến trình đang chạy:
+On a running process:
 
 ~~~powershell
 jcmd 12345 VM.command_line
@@ -223,77 +223,77 @@ jcmd 12345 VM.flags -all
 jcmd 12345 VM.version
 ~~~
 
-Thay PID bằng PID thật. So sánh flag đang có với tài liệu của JDK đích, không chỉ so sánh startup script.
+Replace PID with the actual PID. Compare active flags against the target JDK documentation, not just startup scripts.
 
-Các điểm cần rà soát:
+Areas to review:
 
-- GC collector và các flag gắn với collector cũ.
-- GC logging: chuyển sang Unified Logging `-Xlog` thay cho nhóm flag legacy như `PrintGCDetails`.
-- Heap sizing, metaspace, compressed class space và container memory.
-- Thread stack, direct memory, code cache và native memory.
-- Agent APM/profiler, JMX, JDWP và service wrapper.
-- Flag thử nghiệm hoặc internal flag không có cam kết tương thích.
+- GC collectors and flags tied to older collectors.
+- GC logging: migrate to Unified Logging `-Xlog` instead of legacy flags such as `PrintGCDetails`.
+- Heap sizing, metaspace, compressed class space, and container memory.
+- Thread stacks, direct memory, code cache, and native memory.
+- APM/profiler agents, JMX, JDWP, and service wrappers.
+- Experimental or internal flags with no compatibility guarantees.
 
-Không sao chép toàn bộ JVM options của runtime cũ sang JDK mới. Bắt đầu với defaults của JDK đích, chỉ thêm flag có lý do đo được, rồi benchmark lại.
+Do not copy all JVM options wholesale from the old runtime to the new JDK. Start with the target JDK's defaults, add only flags backed by measurable justification, and re-benchmark.
 
-## 9. Kiểm tra thay đổi API, charset, security và dữ liệu môi trường
+## 9. Checking API, Charset, Security, and Environment Data Changes
 
-Kiểm thử runtime phải bao gồm cả hành vi mặc định, không chỉ khả năng khởi động:
+Runtime testing must cover default behaviors, not just startup:
 
-**Charset và file**
+**Charsets and files**
 
-Từ JDK 18, UTF-8 trở thành default charset trên các nền tảng được hỗ trợ theo JEP 400. Nếu ứng dụng dựa vào charset mặc định cũ, dữ liệu đọc/ghi có thể thay đổi. Khai báo charset rõ ràng trong giao thức và file format, ví dụ `StandardCharsets.UTF_8`, thay vì dựa vào default.
+Starting in JDK 18, UTF-8 became the default charset across supported platforms under JEP 400. If the application relied on an older platform default charset, read/write behavior may change. Declare charsets explicitly in protocols and file formats, such as `StandardCharsets.UTF_8`, rather than relying on defaults.
 
-**TLS và security**
+**TLS and security**
 
-- Kiểm tra TLS protocol, cipher suite và thuật toán bị disabled theo security policy mới.
-- Kiểm tra truststore/keystore, CA certificates, client certificate và hostname verification.
-- Kiểm tra provider JCA/JSSE, chữ ký số, key size và thuật toán ứng dụng đang dùng.
-- Không hạ security level chỉ để làm một server cũ kết nối được; ghi nhận tương thích và phương án nâng server.
+- Check TLS protocols, cipher suites, and algorithms disabled by newer security policies.
+- Check truststores/keystores, CA certificates, client certificates, and hostname verification.
+- Check JCA/JSSE providers, digital signatures, key sizes, and algorithms in use.
+- Do not weaken security levels merely to let an old server connect; document the compatibility issue and plan to upgrade that server.
 
-**Locale và timezone**
+**Locales and timezones**
 
-- Kiểm tra định dạng ngày/giờ, số, tiền tệ và ngôn ngữ.
-- Kiểm tra timezone database và các thay đổi quy tắc DST.
-- Dùng dữ liệu timezone/locale của runtime đích và test các mốc biên quan trọng.
+- Verify date/time, number, currency, and language formatting.
+- Verify timezone databases and DST rule updates.
+- Use the target runtime's timezone/locale data and test key boundary timestamps.
 
-**Reflection, serialization và API**
+**Reflection, serialization, and APIs**
 
-- Kiểm tra serializer/ORM/proxy, record và constructor semantics.
-- Kiểm tra định dạng serialized data nếu ứng dụng lưu object qua phiên bản.
-- Kiểm tra API bị deprecated/removed, security manager assumptions và JDK internal dependencies.
+- Test serializers/ORMs/proxies, records, and constructor semantics.
+- Verify serialized data formats if the app persists objects across versions.
+- Audit deprecated/removed APIs, security manager assumptions, and JDK internal dependencies.
 
-Ghi rõ dữ liệu kiểm thử và expected result. Ví dụ file UTF-8 có dấu tiếng Việt, chứng thư TLS của môi trường staging, timestamp quanh thời điểm đổi DST và dữ liệu locale đại diện.
+Specify test inputs and expected outputs explicitly, such as UTF-8 files with accented Vietnamese text, staging TLS certificates, timestamps around DST transitions, and representative locale inputs.
 
-## 10. Kiểm tra tương thích OS, CPU, ABI và native library
+## 10. Checking OS, CPU, ABI, and Native Library Compatibility
 
-Ứng dụng Java thuần thường dễ di chuyển hơn ứng dụng có JNI/FFM, native database driver, compression, cryptography hoặc codec. Với mỗi target, lập ma trận:
+Pure Java applications are usually easier to migrate than apps with JNI/FFM, native database drivers, compression, cryptography, or codecs. Build a matrix for each target:
 
-| OS | CPU/JVM | Native dependency | Kiểm tra |
+| OS | CPU/JVM | Native Dependency | Checks |
 | --- | --- | --- | --- |
-| Windows | x86_64/ARM64 | DLL và C/C++ runtime | PE architecture, dependency DLL, quyền file và installer |
-| Linux | x86_64/AArch64 | ELF shared object | glibc/musl, SONAME, RPATH/RUNPATH và base image |
-| macOS | Intel/Apple Silicon | Mach-O dylib | architecture slice, deployment target, code signing/notarization |
+| Windows | x86_64/ARM64 | DLL and C/C++ runtime | PE architecture, dependent DLLs, file permissions, and installer |
+| Linux | x86_64/AArch64 | ELF shared object | glibc/musl, SONAME, RPATH/RUNPATH, and base image |
+| macOS | Intel/Apple Silicon | Mach-O dylib | architecture slices, deployment target, code signing/notarization |
 
-`System.loadLibrary()` tìm thư viện theo tên logic và cơ chế native library path; `System.load()` nhận đường dẫn tuyệt đối. Tìm được file native chính chưa chắc đã tìm được dependency bậc hai của hệ điều hành.
+`System.loadLibrary()` locates libraries by logical name and the native library path mechanism; `System.load()` accepts an absolute path. Finding the primary native file does not guarantee its secondary OS dependencies are present.
 
-Nếu dùng FFM API, nhớ rằng API này không biến native binary thành portable. Vẫn phải phân phối đúng OS/CPU/ABI và kiểm tra native access policy của JDK đích. Với dự án mới cần gọi C function, FFM API đã ổn định từ JDK 22; JNI vẫn phù hợp khi hệ sinh thái hoặc binding hiện có phụ thuộc JNI.
+If using the FFM API, remember that this API does not make native binaries portable. You still must distribute binaries for the right OS/CPU/ABI and verify the target JDK's native access policy. For new projects calling C functions, FFM API stabilized in JDK 22; JNI remains appropriate when existing ecosystems or bindings rely on JNI.
 
-Kiểm thử native dependency trên máy sạch hoặc container đúng base image. Không chỉ test trên máy build vì máy đó có thể đã cài sẵn DLL/SO/DYLIB mà gói phát hành quên mang theo.
+Test native dependencies on a clean machine or matching container base image. Do not test only on the build host, which may already have DLL/SO/DYLIBs installed that the release package forgot to bundle.
 
-## 11. Kiểm tra jlink và jpackage sau nâng JDK
+## 11. Checking jlink and jpackage After a JDK Upgrade
 
-`jlink` tạo runtime image tùy biến từ các module JDK. `jpackage` đóng gói ứng dụng thành application image hoặc installer theo nền tảng. Khi nâng JDK, cần tạo lại runtime image và installer bằng toolchain tương ứng; không mặc định runtime image cũ dùng được với JDK mới.
+`jlink` builds a custom runtime image from JDK modules. `jpackage` packages the app into a platform-specific application image or installer. When upgrading the JDK, rebuild both the runtime image and installer using the matching toolchain; do not assume an old runtime image works with a new JDK.
 
-Xác định module phụ thuộc tĩnh:
+Determine static module dependencies:
 
 ~~~powershell
 jdeps --print-module-deps --recursive app.jar
 ~~~
 
-Kết quả là điểm bắt đầu. Reflection, JNI, service loading, resource bundle và module được nạp động có thể cần bổ sung module bằng kiểm tra thực tế. Nếu ứng dụng dùng service provider, đánh giá `jlink --bind-services` theo yêu cầu của provider và module graph.
+That output is a starting point. Reflection, JNI, service loading, resource bundles, and dynamically loaded modules may require adding modules based on real testing. If the app uses service providers, evaluate `jlink --bind-services` according to provider and module graph needs.
 
-Ví dụ tạo runtime image:
+Example creating a runtime image:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" `
@@ -301,7 +301,7 @@ jlink --module-path "$env:JAVA_HOME\jmods;mods" `
       --output runtime-image
 ~~~
 
-Đóng gói application image:
+Packaging an application image:
 
 ~~~powershell
 jpackage --type app-image `
@@ -312,38 +312,38 @@ jpackage --type app-image `
          --dest dist
 ~~~
 
-Ví dụ cần điều chỉnh module path, main class, resource và native library của dự án. `jpackage` tạo installer cho nền tảng đang build; cần pipeline riêng hoặc build host phù hợp cho Windows, Linux và macOS.
+Examples must be adjusted for your project's module path, main class, resources, and native libraries. `jpackage` builds installers for the host platform; separate pipelines or matching build hosts are needed for Windows, Linux, and macOS.
 
-Kiểm tra launcher, JVM options, resource path, user config directory, native library, file permissions, shortcut/service và uninstall/upgrade behavior. Không lưu config/data người dùng trong application image hoặc thư mục cài đặt.
+Verify the launcher, JVM options, resource paths, user config directories, native libraries, file permissions, shortcuts/services, and uninstall/upgrade behavior. Never store user configs/data inside the application image or installation directory.
 
-## 12. Thiết kế benchmark so sánh hiệu năng công bằng
+## 12. Designing a Fair Performance Comparison Benchmark
 
-Không kết luận JDK mới nhanh hơn/chậm hơn từ một lần chạy. So sánh phải giữ các điều kiện càng giống nhau càng tốt:
+Do not declare a new JDK faster or slower from a single run. Keep comparison conditions as identical as possible:
 
-- Cùng source commit và dependency version, trừ thay đổi bắt buộc đã ghi nhận.
-- Cùng phần cứng/VM, CPU quota, memory limit, OS và container base image nếu mục tiêu là đo tác động JDK.
-- Cùng dữ liệu, request mix, concurrency, warm-up và thời lượng đo.
-- Cùng cấu hình ứng dụng; riêng JVM flags phải được ghi rõ và kiểm tra có còn hợp lệ.
-- Chạy lặp nhiều lần, có thứ tự hoặc cách phân bổ baseline/candidate giảm ảnh hưởng tải nền.
+- Same source commit and dependency versions, except documented mandatory changes.
+- Same hardware/VM, CPU quota, memory limit, OS, and container base image if measuring JDK impact.
+- Same dataset, request mix, concurrency, warm-up, and measurement duration.
+- Same application config; JVM flags must be explicitly recorded and verified valid.
+- Multiple repeated runs, ordered or interleaved between baseline and candidate to reduce background noise.
 
-Đo ít nhất:
+Measure at least:
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 | --- | --- |
-| Latency | p50, p95, p99, maximum và timeout/error rate |
-| Throughput | Request/transaction mỗi giây, công việc hoàn thành mỗi phút |
-| CPU | CPU utilization, throttling, CPU time/request |
-| Heap/allocation | Heap occupancy, allocation rate, live set sau GC |
-| GC | Pause count, p95/p99/max pause, tổng pause, Full GC/concurrent cycle |
-| Native memory | RSS, committed heap, Metaspace, direct memory và NMT category |
-| Startup | Thời gian khởi động, thời gian ready, thời gian warm-up |
-| Footprint | Kích thước runtime image, installer và mức dùng disk |
+| Latency | p50, p95, p99, maximum, and timeout/error rate |
+| Throughput | Requests/transactions per second, jobs completed per minute |
+| CPU | CPU utilization, throttling, CPU time per request |
+| Heap/allocation | Heap occupancy, allocation rate, live set after GC |
+| GC | Pause count, p95/p99/max pause, total pause, Full GC/concurrent cycles |
+| Native memory | RSS, committed heap, Metaspace, direct memory, and NMT categories |
+| Startup | Startup time, time to ready, warm-up time |
+| Footprint | Runtime image size, installer size, and disk usage |
 
-Đặt ngưỡng chấp nhận trước khi chạy. Ví dụ p99 không được tăng quá 5%, throughput không giảm quá 3%, error rate không tăng và memory peak phải nằm trong giới hạn container. Các con số phải do chủ sản phẩm/SLO quyết định, không dùng như ngưỡng chung cho mọi ứng dụng.
+Define acceptance criteria before running. For example, p99 must not regress by more than 5%, throughput must not drop by more than 3%, error rate must not increase, and peak memory must stay within container limits. Thresholds must be set by product owners/SLOs, not treated as universal numbers for every app.
 
-## 13. Dùng JFR và GC log để giải thích chênh lệch
+## 13. Using JFR and GC Logs to Explain Differences
 
-Khi benchmark cho thấy khác biệt, cần thu thập dữ liệu giải thích:
+When benchmarks show differences, gather diagnostic data to explain why:
 
 **Unified GC logging**
 
@@ -351,7 +351,7 @@ Khi benchmark cho thấy khác biệt, cần thu thập dữ liệu giải thíc
 java "-Xlog:gc*:file=logs/gc-%p-%t.log:time,uptime,level,tags:filecount=5,filesize=20M" -jar app.jar
 ~~~
 
-So sánh pause frequency, pause duration, heap before/after, Full GC, concurrent cycle và phase breakdown. Khi cần, bật `gc*=debug`, `gc+phases=debug`, `gc+cpu=info` hoặc `safepoint=info` có chọn lọc.
+Compare pause frequency, pause duration, heap before/after, Full GC, concurrent cycles, and phase breakdowns. When needed, selectively enable `gc*=debug`, `gc+phases=debug`, `gc+cpu=info`, or `safepoint=info`.
 
 **Java Flight Recorder**
 
@@ -359,49 +359,49 @@ So sánh pause frequency, pause duration, heap before/after, Full GC, concurrent
 java -XX:StartFlightRecording=filename=recording.jfr,settings=profile,dumponexit=true -jar app.jar
 ~~~
 
-Hoặc bắt đầu recording trên tiến trình đang chạy:
+Or start a recording on a running process:
 
 ~~~powershell
 jcmd 12345 JFR.start name=upgrade settings=profile duration=5m filename=upgrade.jfr
 ~~~
 
-Đọc tổng quan recording:
+Inspect recording summary:
 
 ~~~powershell
 jfr summary upgrade.jfr
 ~~~
 
-JFR giúp kiểm tra CPU hot methods, allocation, lock contention, thread activity, GC và các sự kiện runtime. Recording profile có overhead; dùng cùng settings và thời gian đo cho baseline/candidate, hoặc chọn settings phù hợp với production policy.
+JFR helps inspect CPU hot methods, allocations, lock contention, thread activity, GC, and runtime events. Profile recordings add overhead; use identical settings and durations for baseline and candidate, or pick settings consistent with production policy.
 
-Không chỉ nhìn GC log để giải thích mọi chênh lệch. Nếu p99 tăng nhưng GC pause không tăng, hãy xem CPU hot methods, lock, I/O, network, thread scheduling và downstream dependency.
+Do not look solely at GC logs to explain every difference. If p99 rises while GC pauses do not, examine CPU hot methods, locks, I/O, networking, thread scheduling, and downstream dependencies.
 
-## 14. Lập test matrix và tiêu chí chấp nhận
+## 14. Building a Test Matrix and Acceptance Criteria
 
-Một ma trận thực tế có thể gồm:
+A practical matrix may include:
 
-| Lớp kiểm thử | Nội dung | Bằng chứng cần lưu |
+| Test Layer | Scope | Evidence to Archive |
 | --- | --- | --- |
-| Compile | Build bằng JDK đích, `--release`, annotation processor | Build log, compiler version, warnings |
-| Unit | Logic record, pattern matching, Stream semantics | Test report, coverage liên quan |
-| Integration | Database, messaging, HTTP/TLS, serialization, reflection | Test report, server/client log |
-| Runtime | Startup, shutdown, flags, JMX/JFR, GC | JVM command line, GC/JFR recording |
-| Platform | OS/CPU, container, native library, installer | Matrix result, binary metadata, install log |
-| Security | Truststore, TLS, provider, permissions, dependency scan | Security test report |
-| Performance | Load/stress/soak test cùng workload | Raw result, percentile, resource metrics |
-| Operations | Deploy, rollback, upgrade, backup/restore | Runbook và rehearsal report |
+| Compile | Build on target JDK, `--release`, annotation processors | Build log, compiler version, warnings |
+| Unit | Record logic, pattern matching, Stream semantics | Test report, relevant coverage |
+| Integration | Database, messaging, HTTP/TLS, serialization, reflection | Test report, server/client logs |
+| Runtime | Startup, shutdown, flags, JMX/JFR, GC | JVM command line, GC/JFR recordings |
+| Platform | OS/CPU, containers, native libraries, installers | Matrix results, binary metadata, install logs |
+| Security | Truststores, TLS, providers, permissions, dependency scans | Security test reports |
+| Performance | Load/stress/soak tests on identical workloads | Raw results, percentiles, resource metrics |
+| Operations | Deploy, rollback, upgrade, backup/restore | Runbooks and rehearsal reports |
 
-Định nghĩa rõ trạng thái:
+Define statuses clearly:
 
-- **PASS:** đã chạy trên môi trường xác định và đạt tiêu chí.
-- **FAIL:** có lỗi tái hiện hoặc vượt ngưỡng chấp nhận.
-- **BLOCKED:** chưa kiểm thử được do thiếu môi trường, license, native binary hoặc dependency.
-- **NOT TESTED:** chưa có bằng chứng; không được ghi thành PASS.
+- **PASS:** executed in a defined environment and met acceptance criteria.
+- **FAIL:** reproducible error or threshold violation.
+- **BLOCKED:** could not be tested due to missing environment, license, native binary, or dependency.
+- **NOT TESTED:** no evidence; must never be marked as PASS.
 
-Một release chỉ được chấp nhận khi mọi hạng mục bắt buộc đạt PASS hoặc có ngoại lệ được chủ sở hữu phê duyệt, có phạm vi và thời hạn xử lý. BLOCKED/NOT TESTED phải hiển thị trong báo cáo.
+A release is accepted only when every required item is PASS or has an owner-approved exception with scope and expiration. BLOCKED/NOT TESTED items must remain visible in the report.
 
-## 15. Mẫu báo cáo tương thích sau nâng JDK
+## 15. Post-JDK-Upgrade Compatibility Report Template
 
-Có thể dùng cấu trúc sau làm báo cáo cho từng dự án:
+Use the following structure as a per-project report template:
 
 ~~~text
 PROJECT:
@@ -472,42 +472,42 @@ DECISION
 - Final decision: GO / NO-GO
 ~~~
 
-Không để trường báo cáo trống mà không có trạng thái. Ghi rõ phiên bản JDK/vendor, commit, OS/CPU và ngày đo để người khác có thể tái lập kết quả.
+Do not leave report fields blank without a status. Record the exact JDK version/vendor, commit, OS/CPU, and test date so others can reproduce the findings.
 
-## 16. Ví dụ cách ghi nhận một kết quả
+## 16. Example of Recording Results
 
-Ví dụ giả định cho ứng dụng web nâng từ JDK 16 lên JDK 25:
+Hypothetical example for a web app upgrading from JDK 16 to JDK 25:
 
-| Hạng mục | Kết quả kiểm thử giả định | Trạng thái |
+| Item | Hypothetical Test Result | Status |
 | --- | --- | --- |
-| Source | Build bằng JDK 25 với `--release 17`; dependency tree không còn JDK internal API đã xác định | PASS |
-| Runtime | Framework ORM cũ cần reflection; nâng framework đã loại bỏ cấu hình `--add-opens` | PASS |
-| TLS/charset | HTTPS staging đạt; file CSV tiếng Việt đọc/ghi UTF-8 ổn định | PASS |
-| Platform | Linux x86_64 container đạt; Windows ARM64 chưa có native driver để kiểm thử | BLOCKED |
-| Performance | Throughput tăng 4%; p99 tăng 2%; GC pause p99 giảm 8% trong cùng workload | PASS theo ngưỡng giả định |
-| Operations | App image chạy bằng tài khoản thường; config nằm ở user data directory; rollback đã diễn tập | PASS |
+| Source | Built with JDK 25 using `--release 17`; dependency tree free of identified JDK internal APIs | PASS |
+| Runtime | Legacy ORM required reflection; upgrading the framework eliminated `--add-opens` config | PASS |
+| TLS/charset | Staging HTTPS passed; Vietnamese UTF-8 CSV read/write stable | PASS |
+| Platform | Linux x86_64 container passed; Windows ARM64 lacks native driver for testing | BLOCKED |
+| Performance | Throughput up 4%; p99 up 2%; GC pause p99 down 8% on identical workload | PASS within hypothetical thresholds |
+| Operations | App image runs under standard user; config stored in user data directory; rollback rehearsed | PASS |
 
-Quyết định trong ví dụ này chưa thể là GO nếu Windows ARM64 là nền tảng bắt buộc. Nếu nền tảng đó không thuộc phạm vi sản phẩm, cần ghi rõ quyết định loại khỏi support matrix và được chủ sở hữu chấp thuận trước khi phát hành.
+The decision in this example cannot be GO if Windows ARM64 is a mandatory platform. If that platform is out of product scope, document its removal from the support matrix with owner sign-off before releasing.
 
-Số liệu trên chỉ minh họa cách trình bày; không phải benchmark Java 16 so với Java 25 đã được thực thi.
+The figures above illustrate report presentation only; they are not an executed Java 16 vs. Java 25 benchmark.
 
-## 17. Checklist cuối cùng trước khi phát hành
+## 17. Final Pre-Release Checklist
 
-- Đã chọn JDK đích còn được hỗ trợ và ghi rõ runtime tối thiểu.
-- Đã khóa build toolchain và dùng `--release` theo baseline sản phẩm.
-- Đã rà soát record, pattern matching, Stream API và các semantics liên quan.
-- Đã chạy `jdeps`, `jdeprscan`, dependency scan và kiểm tra dynamic/reflection path.
-- Đã xử lý module encapsulation, JVM flags và security defaults.
-- Đã kiểm tra UTF-8, TLS, truststore, locale, timezone và serialization.
-- Đã kiểm thử từng OS/CPU/ABI và native dependency được hỗ trợ.
-- Đã tạo lại runtime image/installer bằng JDK đích và thử trên máy sạch.
-- Đã so sánh throughput, p95/p99, GC, CPU, native memory và startup với baseline.
-- Đã có rollback plan, monitoring và người chịu trách nhiệm cho ngoại lệ.
-- Không đánh dấu PASS cho hạng mục chưa chạy.
+- Selected a supported target JDK and documented the minimum runtime.
+- Pinned the build toolchain and applied `--release` matching the product baseline.
+- Audited records, pattern matching, Stream APIs, and related semantics.
+- Ran `jdeps`, `jdeprscan`, dependency scans, and audited dynamic/reflection paths.
+- Resolved module encapsulation, JVM flags, and security defaults.
+- Tested UTF-8, TLS, truststores, locales, timezones, and serialization.
+- Tested every supported OS/CPU/ABI and native dependency.
+- Rebuilt runtime images/installers with the target JDK and tested on a clean machine.
+- Compared throughput, p95/p99, GC, CPU, native memory, and startup against baseline.
+- Prepared a rollback plan, monitoring, and owners for exceptions.
+- Never marked unexecuted items as PASS.
 
-**Ghi nhớ:** Báo cáo nâng JDK phải chứng minh bốn lớp tương thích: source, runtime, platform và performance. Dùng `--release` để khóa API/language target, công cụ phân tích dependency để tìm rủi ro tĩnh, integration test để phát hiện hành vi runtime, ma trận OS/CPU để xác nhận native/package, và benchmark/JFR/GC log để so sánh hiệu năng. Chỉ quyết định GO khi mọi target bắt buộc có bằng chứng đạt tiêu chí và có phương án rollback.
+**Key Takeaways:** A JDK upgrade report must prove four layers of compatibility: source, runtime, platform, and performance. Use `--release` to lock the API/language target, dependency analysis tools to uncover static risks, integration tests to catch runtime behavior, an OS/CPU matrix to verify natives/packages, and benchmarks/JFR/GC logs to compare performance. Issue a GO decision only when every mandatory target has passing evidence and a rollback plan is in place.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [The javac Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html)
 - [The jdeps Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)

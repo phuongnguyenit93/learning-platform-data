@@ -1,26 +1,26 @@
-# Quy tắc cân bằng dấu ngoặc nhọn trong nội dung inline snippet
+# Curly Brace Balancing Rules in Inline Snippet Content
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**JEP 413 – Code Snippets in Java API Documentation** bổ sung thẻ `{@snippet ...}` cho Javadoc từ **JDK 18**. Tính năng này tiếp tục được hỗ trợ trên các JDK hiện đại và giúp trình bày ví dụ mã trong tài liệu API. Khi dùng dạng inline, nội dung snippet nằm ngay trong chú thích `/** ... */` của mã nguồn. Vì vậy, Javadoc phải xác định được đâu là dấu ngoặc của đoạn mã và đâu là dấu ngoặc kết thúc thẻ inline.
+**JEP 413 – Code Snippets in Java API Documentation** adds the `{@snippet ...}` tag to Javadoc starting in **JDK 18**. This feature continues to be supported in modern JDKs and helps display code examples in API documentation. When using the inline form, snippet content resides directly inside the source file's `/** ... */` comment. Consequently, Javadoc must determine which braces belong to the code example and which brace closes the inline tag.
 
-Bài học tập trung vào quy tắc **các dấu ngoặc nhọn `{` và `}` phải cân bằng và lồng đúng thứ tự** trong nội dung inline snippet. Sau bài học, bạn có thể:
+This lesson focuses on the rule that **curly braces `{` and `}` must be balanced and properly nested** inside inline snippet content. After this lesson, you will be able to:
 
-- Giải thích cách Javadoc xác định dấu `}` đóng thẻ `{@snippet ...}`.
-- Nhận diện dấu ngoặc trong block Java, chuỗi, ký tự, comment và text block.
-- Hiểu vì sao dấu ngoặc trong string literal vẫn được tính, dù Java coi chúng là ký tự dữ liệu.
-- Sửa ví dụ có ngoặc mất cân bằng hoặc chuyển sang external snippet khi cần giữ nguyên nội dung.
-- Kiểm tra cú pháp tài liệu và kiểm chứng riêng hành vi của mã ví dụ.
+- Explain how Javadoc determines the `}` that closes a `{@snippet ...}` tag.
+- Recognize curly braces inside Java blocks, strings, characters, comments, and text blocks.
+- Understand why braces in string literals are still counted, even though Java treats them as data characters.
+- Fix examples with unbalanced braces or switch to external snippets when content must be preserved verbatim.
+- Validate documentation syntax and separately verify the behavior of example code.
 
-Đây là quy tắc phân tích **inline tag trong chú thích tài liệu**, không phải quy tắc biên dịch Java. Javadoc không phân tích ngữ nghĩa Java để nhận biết một dấu ngoặc nằm trong chuỗi hay comment; nó cần đếm các dấu ngoặc theo cú pháp inline tag.
+This is a parsing rule for **inline tags in documentation comments**, not a Java compilation rule. Javadoc does not perform Java semantic analysis to tell whether a brace is inside a string or comment; it counts braces according to inline tag syntax.
 
-## 2. Cách Javadoc tìm dấu đóng của inline snippet
+## 2. How Javadoc Finds the Closing Brace of an Inline Snippet
 
-Một inline snippet có cấu trúc:
+An inline snippet has the structure:
 
 ~~~java
 /**
- * Ví dụ:
+ * Example:
  *
  * {@snippet :
  * if (ready) {
@@ -30,27 +30,27 @@ Một inline snippet có cấu trúc:
  */
 ~~~
 
-Có hai lớp cú pháp cùng xuất hiện:
+Two syntactic layers appear together:
 
-1. **Inline tag Javadoc** mở bằng `{@snippet` và đóng bằng dấu `}` tương ứng.
-2. **Mã Java bên trong** có thể có các block riêng, mỗi block mở bằng `{` và đóng bằng `}`.
+1. **The Javadoc inline tag** opens with `{@snippet` and closes with its matching `}`.
+2. **The Java code inside** may have its own blocks, each opening with `{` and closing with `}`.
 
-Dấu `}` đầu tiên mà Javadoc xác định là khớp với dấu `{` mở inline tag sẽ kết thúc snippet. Các dấu ngoặc của block Java nằm bên trong phải được cân bằng trước khi đến dấu đóng thẻ.
+The first `}` that Javadoc determines matches the `{` opening the inline tag terminates the snippet. Braces of inner Java blocks must balance before reaching the tag's closing brace.
 
-Quy tắc tổng quát của inline tag yêu cầu các dấu ngoặc nhọn xuất hiện trong nội dung tự do phải có **số lượng bằng nhau và được lồng đúng thứ tự**. Javadoc không thực hiện phân tích từ vựng như trình biên dịch Java để bỏ qua dấu ngoặc trong dấu nháy đơn, dấu nháy kép hoặc sau dấu gạch chéo ngược. Vì vậy, parser vẫn nhìn thấy dấu ngoặc trong string literal, character literal, comment và text block.
+The general inline tag rule requires curly braces appearing in free-form content to have **equal counts and proper nesting**. Javadoc does not perform Java lexical analysis like a compiler to ignore braces inside single quotes, double quotes, or after backslashes. Therefore, the parser still sees braces inside string literals, character literals, comments, and text blocks.
 
-Có thể mô phỏng cách đếm để hiểu:
+You can model the counting process as:
 
-- Bắt đầu ở dấu `{` mở thẻ `{@snippet`.
-- Gặp một dấu `{` trong phần thân thì có thêm một mức lồng.
-- Gặp dấu `}` thì đóng mức lồng gần nhất.
-- Khi dấu `}` khớp với dấu mở thẻ ngoài cùng, inline snippet kết thúc.
+- Start at the `{` that opens the `{@snippet` tag.
+- Each `{` encountered in the body adds one nesting level.
+- Each `}` encountered closes the innermost open level.
+- When a `}` matches the outermost tag opener, the inline snippet ends.
 
-Đây là mô hình giải thích cú pháp, không phải đoạn mã Java mà người học cần chạy. Điều quan trọng là **parser chỉ quan tâm ký tự ngoặc và thứ tự lồng nhau**, không quan tâm ý nghĩa Java của chúng.
+This is a syntax-explanation model, not Java code for the learner to execute. The key point is that **the parser only cares about brace characters and nesting order**, not their Java meaning.
 
-## 3. Các block Java thông thường: trường hợp dễ nhất
+## 3. Ordinary Java Blocks: The Simplest Case
 
-Các cấu trúc Java có block thường đã tự tạo ra cặp ngoặc cân bằng. Ví dụ:
+Java constructs with blocks normally produce balanced brace pairs naturally. For example:
 
 ~~~java
 /**
@@ -62,13 +62,13 @@ Các cấu trúc Java có block thường đã tự tạo ra cặp ngoặc cân 
  */
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `if (...) {` mở block điều kiện.
-- Dấu `}` ngay sau lệnh in đóng block `if`.
-- Dấu `}` cuối cùng đóng thẻ snippet.
+- `if (...) {` opens the conditional block.
+- The `}` right after the print statement closes the `if` block.
+- The final `}` closes the snippet tag.
 
-Với nhiều block lồng nhau, mỗi block cần được đóng theo thứ tự ngược lại với lúc mở:
+With multiple nested blocks, each block must close in the reverse order it was opened:
 
 ~~~java
 /**
@@ -84,22 +84,22 @@ Với nhiều block lồng nhau, mỗi block cần được đóng theo thứ t�
  */
 ~~~
 
-Hãy đọc các dấu ngoặc từ trong ra ngoài:
+Read the braces from inside out:
 
-1. Block `if (item.isAvailable())` được đóng trước.
-2. Tiếp theo là block `for`.
-3. Sau đó là block `if (order != null)`.
-4. Cuối cùng mới là dấu `}` đóng snippet.
+1. The `if (item.isAvailable())` block closes first.
+2. Next is the `for` block.
+3. Then the `if (order != null)` block.
+4. Finally comes the `}` closing the snippet.
 
-Cách viết này có thể kiểm tra bằng cách ghép từng dấu mở với dấu đóng tương ứng. Nếu bỏ một dấu đóng ở bên trong, dấu `}` cuối cùng có thể bị dùng để đóng block Java thay vì đóng inline tag, khiến Javadoc báo lỗi hoặc phân tích sai phần còn lại của chú thích.
+You can check this by pairing each opening brace with its corresponding closing brace. If an inner closing brace is omitted, the final `}` may be consumed to close a Java block instead of the inline tag, causing Javadoc to report an error or misparse the rest of the comment.
 
-## 4. Dấu ngoặc trong string literal và character literal vẫn được tính
+## 4. Braces in String Literals and Character Literals Are Still Counted
 
-Đây là điểm dễ gây nhầm lẫn nhất. Trình biên dịch Java hiểu nội dung nằm trong dấu nháy là dữ liệu. Parser inline tag của Javadoc **không có quy tắc đặc biệt cho dấu nháy**. Nó không biết `}` là ký tự của chuỗi và không bỏ qua nó.
+This is the most common source of confusion. The Java compiler treats content inside quotes as data. Javadoc's inline tag parser **has no special rules for quotes**. It does not know `}` is a character inside a string and does not skip it.
 
-### 4.1. Một dấu ngoặc đóng trong chuỗi
+### 4.1. A Closing Brace Inside a String
 
-Ví dụ sau không an toàn:
+The following example is unsafe:
 
 ~~~java
 /**
@@ -110,11 +110,11 @@ Ví dụ sau không an toàn:
  */
 ~~~
 
-Trong Java, `"}"` là một string literal hợp lệ. Nhưng khi phân tích inline tag, dấu `}` bên trong chuỗi vẫn là một dấu ngoặc đóng. Nó có thể được xem là dấu kết thúc snippet trước khi Javadoc đọc đến dòng cuối. Kết quả là thẻ bị đóng sớm và phần còn lại không còn thuộc snippet như tác giả dự định.
+In Java, `"}"` is a valid string literal. However, when parsing the inline tag, the `}` inside the string is still a closing brace. It can be treated as ending the snippet before Javadoc reaches the last line. As a result, the tag closes prematurely and the remainder is no longer part of the snippet as intended.
 
-### 4.2. Một dấu ngoặc mở trong chuỗi
+### 4.2. An Opening Brace Inside a String
 
-Trường hợp ngược lại cũng có vấn đề:
+The reverse case is also problematic:
 
 ~~~java
 /**
@@ -125,11 +125,11 @@ Trường hợp ngược lại cũng có vấn đề:
  */
 ~~~
 
-Dấu `{` trong chuỗi tạo thêm một mức lồng theo cách đếm của inline tag. Dấu `}` cuối cùng mà tác giả định dùng để đóng snippet có thể chỉ đóng dấu `{` trong chuỗi; dấu mở thẻ ngoài cùng vẫn chưa được đóng. Javadoc vì vậy không xác định được điểm kết thúc như mong muốn.
+The `{` inside the string adds an extra nesting level according to inline tag counting. The final `}` that the author intended to close the snippet may only close the `{` inside the string, leaving the outermost tag opener unclosed. Javadoc therefore fails to find the expected end of the tag.
 
-### 4.3. Hai dấu ngoặc cân bằng trong cùng một chuỗi
+### 4.3. Two Balanced Braces in the Same String
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -140,11 +140,11 @@ Ví dụ:
  */
 ~~~
 
-Hai ký tự ngoặc trong chuỗi tạo thành một cặp cân bằng khi xét theo ký tự. Parser vẫn tính chúng, dù Java coi cả hai là nội dung chuỗi. Trường hợp này có thể thỏa điều kiện cân bằng về mặt ký tự, nhưng làm người đọc khó phân biệt ngoặc của mã với ngoặc dữ liệu. Với ví dụ cần minh họa dữ liệu có ngoặc, **external snippet thường rõ ràng và dễ bảo trì hơn**.
+The two brace characters in the string form a balanced pair character-wise. The parser still counts them, even though Java treats both as string data. This case satisfies character-level balance, yet makes it harder for readers to tell code braces from data braces. For examples illustrating brace-containing data, **external snippets are usually clearer and easier to maintain**.
 
-### 4.4. Character literal cũng có cùng quy tắc
+### 4.4. Character Literals Follow the Same Rule
 
-Không có ngoại lệ cho dấu nháy đơn:
+There is no exception for single quotes:
 
 ~~~java
 /**
@@ -154,41 +154,41 @@ Không có ngoại lệ cho dấu nháy đơn:
  */
 ~~~
 
-Dấu `}` trong character literal vẫn tham gia vào việc xác định dấu kết thúc inline tag. Tương tự, `'{'` tạo thêm dấu mở. Đừng dựa vào quy tắc escape của Java để nghĩ rằng parser Javadoc sẽ bỏ qua những ký tự này.
+The `}` inside the character literal still participates in determining where the inline tag ends. Likewise, `'{'` adds an opening brace. Do not rely on Java escaping rules thinking Javadoc's parser will ignore these characters.
 
-## 5. Dấu ngoặc trong comment, text block và markup comment
+## 5. Braces in Comments, Text Blocks, and Markup Comments
 
-Parser inline tag không phân tích cú pháp Java. Do đó, dấu ngoặc nhọn xuất hiện ở bất cứ vị trí nào trong nội dung đều cần được tính.
+The inline tag parser does not parse Java syntax. Therefore, curly braces appearing anywhere in the content must be counted.
 
-### 5.1. Comment một dòng
+### 5.1. Single-Line Comments
 
 ~~~java
 /**
  * {@snippet :
- * // Giá trị ví dụ: }
+ * // Example value: }
  * System.out.println("done");
  * }
  */
 ~~~
 
-Dù dấu `}` đầu tiên chỉ nằm trong comment Java, parser inline tag vẫn nhìn thấy nó. Comment một dòng không làm dấu ngoặc trở nên vô hình.
+Even though the first `}` is only inside a Java comment, the inline tag parser still sees it. Single-line comments do not make braces invisible.
 
-### 5.2. Comment nhiều dòng
+### 5.2. Multi-Line Comments
 
 ~~~java
 /**
  * {@snippet :
  * /*
- *  * Mẫu dữ liệu có dấu {
+ *  * Sample data with brace {
  *  */
  * System.out.println("done");
  * }
  */
 ~~~
 
-Dấu `{` trong comment vẫn được tính. Ngoài ra, nội dung inline snippet có giới hạn riêng: **không được chứa chuỗi ký tự `*/`** vì chuỗi này kết thúc chú thích tài liệu Java bên ngoài. Vì vậy, block comment như ví dụ trên không thể được nhúng nguyên vẹn trong inline snippet.
+The `{` in the comment is still counted. Moreover, inline snippet content has an additional restriction: **it must not contain the character sequence `*/`** because that terminates the outer Java documentation comment. Thus, a block comment like the one above cannot be embedded verbatim in an inline snippet.
 
-### 5.3. Text block
+### 5.3. Text Blocks
 
 ~~~java
 /**
@@ -203,17 +203,17 @@ Dấu `{` trong comment vẫn được tính. Ngoài ra, nội dung inline snipp
  */
 ~~~
 
-Text block là một dạng string literal trong Java, nhưng các dấu `{` và `}` bên trong vẫn là ký tự thô đối với parser inline tag. Ở ví dụ JSON, hai dấu ngoặc tạo thành cặp cân bằng; tuy nhiên, cấu trúc dữ liệu phức tạp có thể chứa ngoặc mất cân bằng theo từng mảnh, làm việc nhúng inline trở nên khó kiểm soát.
+A text block is a form of string literal in Java, yet `{` and `}` inside it remain raw characters to the inline tag parser. In the JSON example, the two braces form a balanced pair; however, complex data structures or partial fragments may contain unbalanced braces, making inline embedding hard to manage.
 
-### 5.4. Markup comment của snippet
+### 5.4. Snippet Markup Comments
 
-Các chỉ thị như `// @highlight`, `// @start region=...` và `// @end region=...` cũng nằm trong nội dung snippet. Nếu comment chứa dấu ngoặc nhọn thì các ký tự đó vẫn được tính khi Javadoc phân tích inline tag. Đừng cho rằng vì đó là markup comment nên dấu ngoặc sẽ bị bỏ qua trước khi tìm dấu đóng thẻ.
+Directives such as `// @highlight`, `// @start region=...`, and `// @end region=...` are also inside the snippet content. If a comment contains curly braces, those characters are still counted when Javadoc parses the inline tag. Do not assume that because it is a markup comment, its braces will be stripped before locating the tag's closing brace.
 
-## 6. Dấu gạch chéo ngược không escape được ngoặc nhọn
+## 6. Backslashes Cannot Escape Curly Braces
 
-Trong Java string literal, dấu gạch chéo ngược có thể tạo escape sequence. Ví dụ `"\\}"` có thể được dùng để biểu diễn dấu `}` trong dữ liệu chuỗi. Tuy nhiên, **parser inline tag không phân tích escape sequence Java**. Nó không coi `\\}` là một dấu ngoặc đóng đã được escape.
+In Java string literals, backslashes can form escape sequences. For instance, `"\\}"` might be used to represent a `}` in string data. However, **the inline tag parser does not interpret Java escape sequences**. It does not treat `\\}` as an escaped closing brace.
 
-Ví dụ không nên dựa vào:
+Example not to rely on:
 
 ~~~java
 /**
@@ -223,24 +223,24 @@ Ví dụ không nên dựa vào:
  */
 ~~~
 
-Khi đọc nội dung inline tag, Javadoc vẫn thấy ký tự `}` sau dấu gạch chéo ngược. Dấu gạch chéo ngược không làm thay đổi quy tắc ghép ngoặc của inline tag.
+When reading the inline tag content, Javadoc still sees the `}` character after the backslash. The backslash does not change inline tag brace-matching rules.
 
-Unicode escape cũng cần cẩn trọng. Unicode escape trong mã nguồn được xử lý trong quá trình phân tích source trước khi Javadoc xử lý comment. Vì vậy, viết dạng `\u007d` để mong dấu đóng không được nhận diện không phải là cách escape an toàn; sau bước xử lý Unicode, nó có thể trở thành chính ký tự `}`.
+Unicode escapes also require caution. Unicode escapes in source code are processed during source translation before Javadoc reads comments. Thus, writing `\u007d` hoping the closing brace will go unrecognized is not a safe escape; after Unicode translation, it can become the `}` character itself.
 
-**Không có escape sequence riêng để cho phép đặt tùy ý một dấu ngoặc nhọn không cân bằng trong nội dung inline snippet.** Khi cần thể hiện đúng một đoạn mã như vậy, hãy chuyển sang external snippet.
+**There is no special escape sequence allowing arbitrary unbalanced curly braces inside inline snippet content.** When you need to present such code verbatim, switch to an external snippet.
 
-## 7. Cách xử lý khi ví dụ không thể cân bằng
+## 7. How to Handle Examples That Cannot Be Balanced
 
-Nếu nội dung minh họa có dấu ngoặc nhọn không cân bằng theo cách đếm ký tự, có hai lựa chọn thực tế:
+If the illustrative content has unbalanced curly braces under character counting, there are two practical options:
 
-1. **Chỉnh ví dụ nếu nội dung cho phép:** viết lại ví dụ để không còn ký tự gây nhầm lẫn, nhưng chỉ khi cách viết mới vẫn trung thực với điều cần giải thích.
-2. **Dùng external snippet:** đặt mã vào một tệp riêng rồi tham chiếu bằng thuộc tính `file` hoặc `class`. Đây là cách phù hợp khi cần giữ nguyên string literal, character literal, regex, JSON, comment hoặc text block có ký tự đặc biệt.
+1. **Adjust the example if content permits:** rewrite the example to avoid the confusing character, but only when the new version remains faithful to what needs explaining.
+2. **Use an external snippet:** place the code in a separate file and reference it using the `file` or `class` attribute. This is appropriate when preserving string literals, character literals, regexes, JSON, comments, or text blocks containing special characters.
 
-Không nên tự thêm một dấu ngoặc vào ví dụ chỉ để thỏa parser nếu điều đó làm thay đổi dữ liệu hoặc ý nghĩa của mã. Tài liệu API phải thể hiện đúng hành vi mà người dùng cần học.
+Do not insert a dummy brace into an example just to satisfy the parser if doing so alters the data or meaning of the code. API documentation must accurately show the behavior users need to learn.
 
-### Ví dụ external snippet có thể giữ nguyên dấu ngoặc
+### External Snippet Example Preserving Curly Braces
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/main/java/
@@ -250,7 +250,7 @@ src/main/java/
         └── BraceDataExamples.java
 ~~~
 
-Tệp `src/main/java/example/snippet-files/BraceDataExamples.java`:
+File `src/main/java/example/snippet-files/BraceDataExamples.java`:
 
 ~~~java
 package example;
@@ -276,11 +276,11 @@ public final class BraceDataExamples {
 }
 ~~~
 
-Trong Javadoc của lớp `BraceExamples`, tham chiếu vùng cần trình bày:
+In the Javadoc of class `BraceExamples`, reference the region to display:
 
 ~~~java
 /**
- * Ví dụ dữ liệu chứa dấu ngoặc nhọn:
+ * Example data containing curly braces:
  *
  * {@snippet file="BraceDataExamples.java" region=brace-data}
  */
@@ -288,41 +288,41 @@ public class BraceExamples {
 }
 ~~~
 
-External snippet lấy nội dung từ tệp riêng nên không bị giới hạn cân bằng ngoặc của inline tag. Tệp ngoài cũng có thể chứa block comment `/* ... */` mà không kết thúc chú thích Javadoc đang chứa thẻ tham chiếu.
+Because external snippets read content from a separate file, they are not bound by the brace-balancing constraint of inline tags. External files can also contain `/* ... */` block comments without closing the Javadoc comment holding the reference tag.
 
-Tệp ví dụ vẫn là mã nguồn Java thông thường: có thể biên dịch và chạy bằng công cụ JDK. Tuy nhiên, **Javadoc chỉ trích và trình bày nội dung**; cần thực hiện bước biên dịch/chạy hoặc kiểm thử riêng nếu muốn xác nhận ví dụ đúng.
+The example file remains normal Java source code: it can be compiled and run with JDK tools. However, **Javadoc only extracts and displays the content**; perform a separate compile/run step or unit test if you want to verify the example is correct.
 
-## 8. Cách tự kiểm tra cặp ngoặc trước khi tạo tài liệu
+## 8. How to Check Brace Pairing Before Generating Documentation
 
-Với một inline snippet, có thể rà soát theo trình tự:
+For an inline snippet, you can review it in sequence:
 
-1. Tìm dấu `{@snippet` mở thẻ và xác định dòng có dấu `:`.
-2. Bắt đầu đọc từ dòng mới đầu tiên sau dấu `:`.
-3. Duyệt từng ký tự `{` và `}` trong toàn bộ nội dung. **Không bỏ qua** dấu ngoặc chỉ vì nó nằm trong chuỗi, comment, text block hoặc sau dấu gạch chéo ngược.
-4. Mỗi dấu `{` phải được ghép với một dấu `}` phía sau theo đúng thứ tự lồng nhau.
-5. Đảm bảo không có dấu `}` nào đóng thẻ ngoài cùng trước khi hết nội dung dự định hiển thị.
-6. Đảm bảo dấu `}` cuối cùng là dấu đóng thẻ inline snippet.
-7. Kiểm tra thêm rằng nội dung không có chuỗi `*/`; đây là giới hạn của chú thích tài liệu truyền thống, độc lập với quy tắc ngoặc.
-8. Sinh Javadoc để xác nhận parser chấp nhận thẻ và xem HTML kết quả có chứa đúng phần mã hay không.
+1. Locate the `{@snippet` tag opener and identify the line with `:`.
+2. Start reading from the first newline after `:`.
+3. Scan every `{` and `}` character throughout the entire content. **Do not skip** braces just because they are inside strings, comments, text blocks, or after backslashes.
+4. Every `{` must pair with a subsequent `}` in proper nesting order.
+5. Ensure no `}` closes the outermost tag before the end of the content meant to be displayed.
+6. Ensure the final `}` is the closing brace of the inline snippet tag.
+7. Also check that the content contains no `*/` sequence; this is a traditional documentation comment limit independent of brace rules.
+8. Generate Javadoc to confirm the parser accepts the tag and inspect the resulting HTML to make sure the exact intended code appears.
 
-Một mẹo hữu ích là ghi chú cặp mở/đóng tạm thời bên cạnh ví dụ trong lúc rà soát. Không giữ các ghi chú đó trong mã nguồn nếu chúng làm ví dụ khó đọc.
+A helpful tip is to temporarily annotate open/close pairs next to the example while reviewing. Do not leave such annotations in source code if they make the example harder to read.
 
-### Bảng lỗi thường gặp
+### Common Errors Table
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Snippet kết thúc ngay giữa string literal. | Dấu `}` trong chuỗi bị tính như dấu đóng thẻ. | Dùng external snippet hoặc viết lại dữ liệu minh họa khi không đổi ý nghĩa. |
-| Javadoc báo thiếu dấu đóng inline tag. | Dấu `{` trong string/comment tạo thêm mức lồng, nhưng không có dấu `}` ghép tương ứng. | Kiểm tra toàn bộ nội dung, kể cả chuỗi và comment; chuyển sang external nếu cần. |
-| Đoạn có block Java lồng nhau bị lỗi. | Thiếu dấu `}` đóng một block hoặc sai thứ tự đóng. | Ghép từng cặp từ block trong cùng ra block ngoài. |
-| Thêm `\\` trước `}` nhưng vẫn lỗi. | Backslash không phải escape cho parser inline tag. | Không dùng escape Java để điều khiển cú pháp Javadoc. |
-| Mã có `*/` làm chú thích kết thúc bất ngờ. | Ký tự này kết thúc comment Java bên ngoài. | Đưa ví dụ vào tệp external. |
-| Tài liệu sinh được nhưng ví dụ sai kết quả. | Javadoc trình bày snippet, không tự chạy logic Java. | Biên dịch và chạy ví dụ hoặc thêm unit test. |
+| Snippet ends right in the middle of a string literal. | A `}` inside the string was counted as the tag's closing brace. | Use an external snippet or rewrite illustrative data if meaning stays unchanged. |
+| Javadoc reports a missing inline tag closing brace. | A `{` in a string/comment added a nesting level without a matching `}`. | Check all content, including strings and comments; switch to external if needed. |
+| Snippet with nested Java blocks fails. | Missing a closing `}` for a block or wrong closing order. | Pair braces from the innermost block outward. |
+| Adding `\\` before `}` still fails. | Backslash is not an escape for the inline tag parser. | Do not use Java escapes to control Javadoc syntax. |
+| Code with `*/` terminates the comment unexpectedly. | That sequence ends the outer Java comment. | Move the example to an external file. |
+| Documentation builds, but the example produces wrong output. | Javadoc renders snippets; it does not execute Java logic. | Compile and run the example or add a unit test. |
 
-## 9. Bài tập thực hành
+## 9. Hands-On Practice
 
-### Bài tập 1: Đếm dấu ngoặc trong block lồng nhau
+### Exercise 1: Count Braces in Nested Blocks
 
-Xét nội dung:
+Consider:
 
 ~~~java
 {@snippet :
@@ -336,11 +336,11 @@ Xét nội dung:
 }
 ~~~
 
-Hãy xác định dấu `}` nào đóng từng block và dấu `}` nào đóng snippet. Sau đó thử xóa dấu đóng của `for`, dự đoán parser sẽ ghép các dấu còn lại như thế nào.
+Identify which `}` closes each block and which `}` closes the snippet. Then try removing the closing brace of `for` and predict how the parser will pair the remaining braces.
 
-### Bài tập 2: String literal có ngoặc
+### Exercise 2: String Literals with Braces
 
-Xét ba dòng riêng:
+Consider three separate lines:
 
 ~~~java
 String a = "}";
@@ -348,37 +348,36 @@ String b = "{";
 String c = "{}";
 ~~~
 
-- Dòng nào tạo một dấu ngoặc đóng không có dấu mở tương ứng?
-- Dòng nào tạo dấu mở không có dấu đóng tương ứng?
-- Dòng nào có cặp ngoặc cân bằng theo ký tự?
-- Vì sao parser vẫn đếm dấu ngoặc dù chúng nằm trong string literal?
+- Which line creates a closing brace with no matching opening brace?
+- Which line creates an opening brace with no matching closing brace?
+- Which line has a character-balanced pair of braces?
+- Why does the parser still count the braces even though they are inside string literals?
 
-Đáp án: dòng `a` có dấu đóng lẻ; dòng `b` có dấu mở lẻ; dòng `c` có cặp cân bằng. Parser không phân tích ngữ nghĩa string literal và không loại bỏ ký tự nằm trong dấu nháy.
+Answer: line `a` has an unmatched closing brace; line `b` has an unmatched opening brace; line `c` has a balanced pair. The parser does not analyze string literal semantics and does not ignore characters inside quotes.
 
-### Bài tập 3: Chuyển ví dụ sang external snippet
+### Exercise 3: Move an Example to an External Snippet
 
-Tạo một tệp `BraceDataExamples.java` có các dữ liệu:
+Create a file `BraceDataExamples.java` containing:
 
-- Chuỗi chứa ký tự `}`.
-- Character literal chứa ký tự `{`.
-- Một text block chứa object JSON với các cặp ngoặc.
-- Một comment giải thích định dạng dữ liệu.
+- A string containing the character `}`.
+- A character literal containing the character `{`.
+- A text block containing a JSON object with brace pairs.
+- A comment explaining the data format.
 
-Đánh dấu vùng `region=brace-data`, sau đó tham chiếu từ Javadoc bằng `{@snippet file="BraceDataExamples.java" region=brace-data}`. Biên dịch tệp ví dụ bằng `javac` và tạo tài liệu bằng `javadoc` để kiểm tra đường dẫn và vùng được trích.
+Mark `region=brace-data`, then reference it from Javadoc with `{@snippet file="BraceDataExamples.java" region=brace-data}`. Compile the example file with `javac` and generate documentation with `javadoc` to verify the path and extracted region.
 
-**Tự kiểm:** không có nội dung inline mất cân bằng; hiểu rõ dấu ngoặc trong chuỗi/comment vẫn được tính; ví dụ external giữ nguyên dữ liệu; mô tả API không bị thay đổi để chiều theo parser.
+**Self-check:** no unbalanced inline content; clear understanding that braces in strings/comments are still counted; external example preserves data intact; API descriptions are not altered just to appease the parser.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Inline snippet yêu cầu ngoặc nhọn cân bằng và lồng đúng thứ tự.** Dấu đóng đầu tiên khớp với dấu mở của thẻ sẽ kết thúc inline snippet.
-- **Javadoc không bỏ qua ngoặc trong string, character literal, comment hoặc text block.** Parser không thực hiện phân tích từ vựng Java cho nội dung tự do của inline tag.
-- **Backslash không escape ngoặc nhọn** trong inline tag; Unicode escape cũng có thể được xử lý trước khi Javadoc đọc comment.
-- **Chuỗi `*/` không thể xuất hiện trong nội dung inline** vì nó kết thúc chú thích tài liệu bên ngoài.
-- **External snippet là lựa chọn phù hợp khi cần giữ nguyên dữ liệu hoặc cú pháp không thể biểu diễn an toàn inline.** Mã external có thể được biên dịch/chạy riêng để kiểm chứng.
+- **Inline snippets require balanced and properly nested curly braces.** The first closing brace matching the tag's opening brace ends the inline snippet.
+- **Javadoc does not ignore braces in strings, character literals, comments, or text blocks.** The parser does not perform Java lexical analysis on free-form inline tag content.
+- **Backslashes do not escape curly braces** in inline tags; Unicode escapes may also be translated before Javadoc reads the comment.
+- **The sequence `*/` cannot appear in inline content** because it closes the outer documentation comment.
+- **External snippets are the right choice when preserving data or syntax that cannot be safely represented inline.** External code can be compiled/run separately for verification.
 
-## Tài liệu chính thống
+## Official References
 
 - [OpenJDK – JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
 - [Oracle – JDK 26 Javadoc Snippets Guide](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
-- [Oracle – JDK 26 Documentation Comment Specification, mục Inline Tags và snippet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-
+- [Oracle – JDK 26 Documentation Comment Specification, Inline Tags and snippet sections](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).

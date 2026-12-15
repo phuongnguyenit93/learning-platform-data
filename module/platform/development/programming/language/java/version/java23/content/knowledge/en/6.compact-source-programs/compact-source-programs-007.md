@@ -1,24 +1,24 @@
-# Chạy tệp nguồn trực tiếp và biên dịch thành class file
+# Running Source Files Directly and Compiling to Class Files
 
-> **Chuyên đề “Chương trình gọn” · Java 23 — cập nhật ngày 29/11/2026.** Hướng viết chương trình Java không cần khai báo lớp tường minh được thử nghiệm tại **Java 23 (JEP 477, third preview)**, tiếp tục ở **Java 24 (JEP 495, fourth preview)** và trở thành **Compact Source Files and Instance Main Methods — tính năng chính thức trong Java 25 (JEP 512)**. Bài học thực hành bằng **JDK 25 LTS hoặc JDK 27**, không yêu cầu `--enable-preview`. Cần phân biệt rõ hai thao tác: **`java Hello.java` biên dịch trong bộ nhớ rồi chạy ngay**, còn **`javac Hello.java` sinh `Hello.class` có thể chạy lại bằng `java Hello`**. Đây là hai chế độ sử dụng cùng một source Java chứ không phải hai ngôn ngữ khác nhau.
+> **Topic “Compact Source Programs” · Java 23 — updated 29/11/2026.** Writing Java programs without an explicit class declaration was prototyped in **Java 23 (JEP 477, third preview)**, continued in **Java 24 (JEP 495, fourth preview)**, and became **Compact Source Files and Instance Main Methods — an official feature in Java 25 (JEP 512)**. This lesson uses **JDK 25 LTS or JDK 27**, requiring no `--enable-preview`. Distinguish two operations clearly: **`java Hello.java` compiles in memory and runs immediately**, whereas **`javac Hello.java` produces `Hello.class` which can be run repeatedly with `java Hello`**. These are two ways of using the same Java source, not two different languages.
 
-## 1. Mục tiêu, tiền đề và kết quả cần đạt
+## 1. Objectives, Prerequisites, and Target Outcomes
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Tạo một **compact source file** với `void main()`, sử dụng `IO.println` chuẩn của **`java.lang.IO`** và chạy trực tiếp bằng `java Hello.java`.
-2. Biên dịch chính tệp đó bằng `javac --release 25`; xác nhận **`Hello.class`** được tạo và chạy lại bằng `java Hello` hoặc `java -cp out Hello`.
-3. Phân biệt **source-file mode** của launcher với **class-file mode**, kể cả khi trong thư mục có **`Hello.java` và `Hello.class` cùng lúc**.
-4. Hiểu **implicit class** do compiler tạo (tên thực thi dựa trên tên tệp theo implementation, không phải tên type để tham chiếu trong Java source).
-5. Dùng `void main(String[] args)` nhận command-line arguments, kiểm tra input và nhận biết cách launcher chọn `main` khi có nhiều overload.
-6. Biết vì sao compact source mặc định import public types trong các packages do **`java.base` export**, nhưng **không import static methods của `IO`**.
-7. Dùng `-d` để tách output `.class` khỏi source, xem class-file metadata qua `javap`, hiểu target Java 25 tương ứng **major version 69**.
-8. Phân loại lỗi phiên bản JDK, vị trí file, cú pháp, thiếu `main`, argument lỗi, classpath và binary không tương thích.
-9. Chọn **chạy trực tiếp** khi thử ý tưởng nhanh và **biên dịch artifact** khi cần kiểm thử lặp lại, phân phối, CI hoặc vận hành.
+1. Create a **compact source file** with `void main()`, use standard `IO.println` from **`java.lang.IO`**, and run it directly with `java Hello.java`.
+2. Compile that exact file using `javac --release 25`; confirm **`Hello.class`** is created and run it again with `java Hello` or `java -cp out Hello`.
+3. Distinguish the launcher's **source-file mode** from **class-file mode**, even when both **`Hello.java` and `Hello.class`** exist in the same directory.
+4. Understand the compiler-generated **implicit class** (execution name derived from filename as an implementation detail, not a type name referenceable in Java source).
+5. Use `void main(String[] args)` to receive command-line arguments, validate input, and recognize how the launcher chooses `main` when overloads exist.
+6. Know why compact source automatically imports public types in packages exported by **`java.base`**, yet **does not import static methods of `IO`**.
+7. Use `-d` to separate `.class` output from source, inspect class-file metadata via `javap`, and understand target Java 25 corresponds to **major version 69**.
+8. Categorize errors across JDK version, file location, syntax, missing `main`, invalid arguments, classpath, and binary incompatibility.
+9. Choose **direct execution** when quickly testing ideas and **compiling artifacts** for repeated testing, distribution, CI, or operations.
 
-### Chuẩn bị môi trường
+### Environment Preparation
 
-Dùng một **JDK 25 trở lên** (không chỉ Java Runtime), xác nhận công cụ `java`, `javac` và `javap` thuộc toolchain đúng:
+Use **JDK 25 or later** (not just a Java Runtime), confirming `java`, `javac`, and `javap` belong to the right toolchain:
 
 ```bash
 java -version
@@ -26,21 +26,21 @@ javac -version
 javap -version
 ```
 
-**Lưu ý:** `javap -version` hiển thị thông tin release của công cụ. Dùng `java -version` cùng cấu hình toolchain để đối chiếu JDK thực sự đang chạy. **Không** chạy `javac --release 25` bằng JDK 21; compiler cũ không nhận source level mới.
+**Note:** `javap -version` displays the tool's release info. Use `java -version` along with toolchain config to cross-check the actual JDK running. **Do not** run `javac --release 25` with JDK 21; older compilers do not accept newer source levels.
 
-| Mốc | Trạng thái compact source / instance main | Cách học phù hợp năm 2026 |
+| Milestone | Status of Compact Source / Instance Main | Recommended Learning Approach in 2026 |
 |---|---|---|
-| JDK 21/22 | Những bước preview trước Java 23, API/console I/O có thể khác. | Chỉ tham khảo lịch sử; không lấy code preview cũ làm ví dụ hiện hành. |
-| **JDK 23** | **JEP 477 — third preview**, tên thời điểm đó là *Implicitly Declared Classes and Instance Main Methods*. | Hiểu nguồn gốc ý tưởng; không hướng dẫn chạy production Java 23. |
-| **JDK 24** | **JEP 495 — fourth preview**, tên *Simple Source Files and Instance Main Methods*. | Giai đoạn thiết kế tiếp theo; không trộn `--enable-preview` của 24 vào JDK 25. |
-| **JDK 25 LTS** | **JEP 512 — final**, tên *Compact Source Files and Instance Main Methods*. | **Baseline thực hành khuyến nghị**: biên dịch/chạy không cần preview. |
-| **JDK 26/27** | Kế thừa cú pháp **chính thức** của JDK 25. | Có thể dùng `--release 25` để build classfile target 25 khi công cụ hỗ trợ. |
+| JDK 21/22 | Preview steps prior to Java 23; console I/O APIs differed. | Historical reference only; do not use old preview code as current examples. |
+| **JDK 23** | **JEP 477 — third preview**, named *Implicitly Declared Classes and Instance Main Methods* at the time. | Understand origin of the idea; do not instruct running Java 23 in production. |
+| **JDK 24** | **JEP 495 — fourth preview**, named *Simple Source Files and Instance Main Methods*. | Next design stage; do not mix 24's `--enable-preview` into JDK 25. |
+| **JDK 25 LTS** | **JEP 512 — final**, named *Compact Source Files and Instance Main Methods*. | **Recommended practice baseline**: compile/run without preview. |
+| **JDK 26/27** | Inherits JDK 25's **official** syntax. | Can use `--release 25` to build target-25 classfiles when tools support it. |
 
-### Phạm vi bài tập
+### Exercise Scope
 
-Toàn bộ lệnh bên dưới được người học thực hiện trong **thư mục thí nghiệm riêng** có các file như `Hello.java`, `ArgsDemo.java` và `ReportCli.java`. **Không phải lệnh Worker chạy trên repository của nền tảng học**. Các chương trình là source độc lập, trừ chỗ được ghi rõ là trích đoạn/cố ý lỗi. Với Windows, dùng **PowerShell**; với Linux/macOS, dùng shell tương thích Bash.
+All commands below are run by the learner in a **dedicated lab directory** containing files like `Hello.java`, `ArgsDemo.java`, and `ReportCli.java`. **They are not commands the Worker runs on the learning platform repository**. Programs are standalone sources unless explicitly noted as snippets/intentionally broken. On Windows, use **PowerShell**; on Linux/macOS, use a Bash-compatible shell.
 
-## 2. Mô hình tư duy: một source, hai con đường thực thi
+## 2. Mental Model: One Source, Two Execution Paths
 
 ```text
                        Hello.java
@@ -52,40 +52,40 @@ Toàn bộ lệnh bên dưới được người học thực hiện trong **th�
     java Hello.java                 javac --release 25
      SOURCE-FILE MODE                     Hello.java
             |                              |
-       javac nội bộ                        v
-       trong bộ nhớ                    Hello.class
-            |                         (lưu trên đĩa)
+      internal javac                       v
+        in memory                      Hello.class
+            |                         (saved on disk)
             v                              |
-        JVM chạy                           v
-     chương trình ngay                 java Hello
+        JVM runs                           v
+      program right away               java Hello
             |                         CLASS-FILE MODE
             v                              |
-      In output, kết thúc                  v
-      KHÔNG xuất .class                  JVM nạp class
-                                      từ classpath
+      Prints output, exits                 v
+      DOES NOT emit .class             JVM loads class
+                                      from classpath
 ```
 
-Đừng gộp hai đường đi này vào một mô tả mơ hồ “`java` chạy mã nguồn nên Java không biên dịch”. **Java vẫn cần biên dịch thành dạng executable cho JVM**. Trong **source-file mode**, `java` tổ chức việc biên dịch **trong bộ nhớ**, sau đó chạy kết quả; trong đường **`javac` tường minh**, sản phẩm `.class` tồn tại trên đĩa và có thể được đóng gói/kiểm tra/chạy lại.
+Do not conflate these two paths into a vague description like “`java` runs source code so Java doesn't compile”. **Java still needs compilation into an executable form for the JVM**. In **source-file mode**, `java` orchestrates compilation **in memory** and runs the result; in the **explicit `javac` path**, the `.class` artifact exists on disk and can be packaged/inspected/re-run.
 
-### So sánh trực tiếp
+### Direct Comparison
 
-| Tiêu chí | `java Hello.java` | `javac Hello.java` rồi `java Hello` |
+| Criterion | `java Hello.java` | `javac Hello.java` then `java Hello` |
 |---|---|---|
-| Mục đích | Thử/ chạy nhanh một source-file program. | Build bytecode reusable cho chạy/kiểm thử/đóng gói. |
-| Biên dịch ở đâu? | `java` kích hoạt compiler **trong bộ nhớ**. | `javac` biên dịch tường minh. |
-| Tệp `Hello.class` tồn tại sau lệnh? | **Không do source-file mode tạo ra**. | **Có** khi compile thành công. |
-| Đầu vào launcher | **Đường dẫn `.java`**. | **Tên class launchable** trong classpath/module path. |
-| Khi sửa source | Lần `java Hello.java` tiếp theo dùng source mới. | **Phải chạy lại `javac`** nếu muốn `.class` chứa thay đổi. |
-| Khi source lỗi | Compiler báo lỗi ngay trong bước launch. | `javac` báo lỗi; class cũ có thể còn tồn tại nếu không dọn build. |
-| Phụ thuộc JDK | JDK phải hiểu cú pháp/API source. | JDK compiler hiểu source; runtime cần hiểu classfile và APIs của bản build. |
-| Có thể xem bytecode file? | Không có output `.class` mặc định để xem. | Có, dùng `javap`, `jar` và công cụ phân tích class file. |
-| Có cần preview ở Java 25+? | **Không.** | **Không.** |
+| Purpose | Quickly test/run a source-file program. | Build reusable bytecode for running/testing/packaging. |
+| Where does compilation happen? | `java` triggers compiler **in memory**. | `javac` compiles explicitly. |
+| Does `Hello.class` exist afterwards? | **Not created by source-file mode**. | **Yes** when compilation succeeds. |
+| Launcher input | **Path to `.java`**. | **Launchable class name** on classpath/module path. |
+| After editing source | Next `java Hello.java` uses new source. | **Must re-run `javac`** for `.class` to include changes. |
+| When source has errors | Compiler reports errors during launch step. | `javac` reports errors; old class may linger if build isn't cleaned. |
+| JDK dependency | JDK must understand source syntax/APIs. | Compiler JDK understands source; runtime must understand classfile and build APIs. |
+| Can inspect bytecode file? | No default `.class` output to inspect. | Yes, using `javap`, `jar`, and class-file analyzers. |
+| Needs preview in Java 25+? | **No.** | **No.** |
 
-**Điểm dễ bỏ sót:** nếu trong thư mục đã có `Hello.class` từ lần build trước, chạy `java Hello.java` vẫn **ưu tiên chế độ source-file** vì argument là file `.java`; chạy `java Hello` sẽ tìm **class đã biên dịch**, có thể là **phiên bản cũ**. Đây là cách tạo lỗi “sửa code mà output không đổi” phổ biến.
+**Easy-to-miss detail:** if `Hello.class` already exists in the directory from an earlier build, running `java Hello.java` still **prioritizes source-file mode** because the argument is a `.java` file; running `java Hello` finds the **compiled class**, which may be an **older version**. This is a common cause of “I edited the code but output didn't change” bugs.
 
-## 3. Ví dụ tối giản: chạy trực tiếp `Hello.java`
+## 3. Minimal Example: Running `Hello.java` Directly
 
-Tạo file tên đúng **`Hello.java`**, encoding UTF-8, với nội dung:
+Create a file named **`Hello.java`**, UTF-8 encoded, with:
 
 ```java
 void main() {
@@ -93,68 +93,68 @@ void main() {
 }
 ```
 
-**Không** có `package`, không có `class Hello` tường minh, không có `public static`. Đây vẫn là **một chương trình Java hợp lệ** trên JDK 25+. Compiler tạo một **implicitly declared class** để chứa `main`.
+**No** `package`, no explicit `class Hello`, no `public static`. This is still a **valid Java program** on JDK 25+. The compiler generates an **implicitly declared class** to house `main`.
 
-Đứng tại thư mục đang chứa file, chạy:
+From the directory containing the file, run:
 
 ```bash
 java Hello.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào từ compact source Java 25!
 ```
 
-### 3.1. Các bước JVM/launcher thực hiện
+### 3.1. Steps Performed by the JVM / Launcher
 
-1. Launcher nhận đối số đầu tiên (không phải option) là **`Hello.java`**.
-2. Vì đó là file có đuôi `.java` tồn tại, launcher vào **source-file mode**.
-3. Java compiler hiểu `void main()` ở **compact compilation unit** và lớp được khai báo ngầm.
-4. Compiler tạo representation class **trong bộ nhớ**, không ghi `Hello.class` vào source directory như một output của lần gọi này.
-5. Launcher chọn `void main()` có thể khởi chạy, tạo instance của implicit class và gọi method.
-6. JVM thực thi `IO.println` và kết thúc tiến trình.
+1. The launcher receives the first non-option argument **`Hello.java`**.
+2. Because it is an existing file ending in `.java`, the launcher enters **source-file mode**.
+3. The Java compiler interprets `void main()` in a **compact compilation unit** and the implicitly declared class.
+4. The compiler generates the class representation **in memory**, without writing `Hello.class` to the source directory as an output of this invocation.
+5. The launcher selects the launchable `void main()`, creates an instance of the implicit class, and invokes the method.
+6. The JVM executes `IO.println` and terminates the process.
 
-**Quan trọng:** `IO` trong ví dụ là **`java.lang.IO` được chính thức hóa ở JDK 25**, không phải một helper tùy ý và không nên dùng đường dẫn `java.io.IO` từ một số tài liệu preview Java 23. `IO.println(Object)` là static method gọi qua **tên class `IO`**; JDK 25 **không tự import static methods của `IO`**. Viết `println("...");` không có static import tương ứng có thể khiến compiler báo `cannot find symbol`.
+**Important:** `IO` in the example is **`java.lang.IO` finalized in JDK 25**, not an arbitrary helper, and you should not use the `java.io.IO` path from certain Java 23 preview materials. `IO.println(Object)` is a static method called via **the `IO` class name**; JDK 25 **does not auto-import static methods of `IO`**. Writing `println("...");` without a matching static import can make the compiler report `cannot find symbol`.
 
-### 3.2. Thử cố định phiên bản source khi đang dùng JDK 27
+### 3.2. Pinning the Source Version While Using JDK 27
 
-Nếu máy đang chạy **JDK 27** nhưng project muốn dùng hợp đồng Java 25:
+If the machine runs **JDK 27** while a project wants the Java 25 contract:
 
 ```bash
 java --source 25 Hello.java
 ```
 
-`--source 25` trong **source-file mode** yêu cầu compiler dùng nguồn/API tương ứng **Java 25** (về thực chất áp dụng ràng buộc tương đương `--release 25` cho compile của launcher). Nó **không buộc JVM đang chạy trở thành JDK 25**: bạn vẫn đang thực thi trên JDK 27. Để kiểm chứng runtime Java 25 thực sự, hãy chạy trong **JDK 25** hoặc CI job có runtime đó.
+`--source 25` in **source-file mode** instructs the compiler to apply source/APIs corresponding to **Java 25** (effectively imposing constraints equivalent to `--release 25` on the launcher's compilation). It **does not force the running JVM to become JDK 25**: you are still executing on JDK 27. To verify a real Java 25 runtime, run on **JDK 25** or a CI job using that runtime.
 
-**Không dùng `java --release 25 Hello.java`**: `--release` là lựa chọn của **`javac`**, còn `java` source-file launcher nhận **`--source 25`**.
+**Do not run `java --release 25 Hello.java`**: `--release` is a **`javac`** option, whereas the `java` source-file launcher takes **`--source 25`**.
 
-### 3.3. Hai kiểu chạy đều không cần preview
+### 3.3. Both Ways to Run Need No Preview
 
 ```bash
-# Đúng với JDK 25/27:
+# Valid with JDK 25/27:
 java Hello.java
 java --source 25 Hello.java
 
-# Không cần bật chỉ cho compact source:
+# No need to enable for compact source alone:
 # java --enable-preview Hello.java
 ```
 
-Nếu tài liệu cũ yêu cầu `java --enable-preview Hello.java` vì cú pháp đang preview trong Java 23/24, hãy cập nhật bài thực hành sang **JDK 25+**, thay vì tiếp tục phát hành một preview-dependent example.
+If old documentation requires `java --enable-preview Hello.java` because the syntax was preview in Java 23/24, update the practice lesson to **JDK 25+**, rather than continuing to publish a preview-dependent example.
 
-## 4. Biên dịch tường minh thành `Hello.class` và chạy lại
+## 4. Explicitly Compiling to `Hello.class` and Re-Running
 
-Dùng **chính file `Hello.java`** ở mục 3, không cần thêm `class`.
+Use the **exact same `Hello.java`** from Section 3, without adding `class`.
 
-### 4.1. Cách đơn giản nhất: xuất class cạnh source
+### 4.1. Simplest Way: Emit Class Beside Source
 
 ```bash
 javac --release 25 Hello.java
 java Hello
 ```
 
-Sau lệnh `javac` thành công, trong implementation JDK 25/27 thường có:
+After `javac` succeeds, standard JDK 25/27 implementations typically produce:
 
 ```text
 practice/
@@ -162,17 +162,17 @@ practice/
   Hello.class
 ```
 
-Đầu ra của `java Hello`:
+Output of `java Hello`:
 
 ```text
 Xin chào từ compact source Java 25!
 ```
 
-**Đừng chạy `java Hello.class`.** Ở **class-file mode**, tham số chính là **binary name của class**, không phải đường dẫn filename `.class`. Còn `java Hello.java` lại chọn source-file mode, biên dịch source ngay trước khi chạy. Đuôi file trong command có ý nghĩa.
+**Do not run `java Hello.class`.** In **class-file mode**, the main argument is the **binary name of the class**, not a `.class` filename path. Meanwhile `java Hello.java` selects source-file mode, compiling the source right before running. The file extension in the command matters.
 
-### 4.2. Cách khuyến nghị cho bài tập có nhiều file: tách `out/`
+### 4.2. Recommended Approach for Multi-File Exercises: Separate `out/`
 
-Tạo thư mục output **bằng lệnh phù hợp hệ điều hành**:
+Create the output directory **using the command suited to your OS**:
 
 **Bash (Linux/macOS):**
 
@@ -192,7 +192,7 @@ java -cp out Hello
 if ($LASTEXITCODE -ne 0) { throw "java failed" }
 ```
 
-Kiểm tra:
+Verify:
 
 ```text
 practice/
@@ -201,42 +201,42 @@ practice/
     Hello.class
 ```
 
-`-d out` yêu cầu `javac` xuất file đã biên dịch vào thư mục đã chuẩn bị. `-cp out` bảo JVM tìm binary trong **out**; nếu file ở thư mục khác, chọn classpath phù hợp. Dùng `-d` giúp **không trộn `.class` với `.java`** và giảm nguy cơ chạy nhầm bản binary cũ.
+`-d out` instructs `javac` to output compiled files into the prepared directory. `-cp out` tells the JVM to search for binaries in **out**; if files are in another directory, pick the matching classpath. Using `-d` avoids **mixing `.class` with `.java`** and reduces the risk of accidentally running stale binaries.
 
-### 4.3. Tên `Hello.class` là chi tiết thực thi, không phải API type dùng tùy ý
+### 4.3. The Name `Hello.class` Is an Implementation Detail, Not an Arbitrary API Type
 
-Oracle mô tả compiler thường chọn **`Hello`** từ tên file `Hello.java` làm **tên implicit class để chạy**, nhưng quyết định đặt tên của implicitly declared class do **host system/implementation** xác định. Vì vậy:
+Oracle documents that compilers typically pick **`Hello`** from the `Hello.java` filename as the **implicit class name for execution**, but naming of an implicitly declared class is determined by the **host system/implementation**. Therefore:
 
-- Trong hướng dẫn dùng javac/JDK 25, **`Hello.class`** và lệnh **`java Hello`** là **hành vi thông dụng, được Oracle mô tả và hỗ trợ**.
-- Trong **Java source**, bạn **không thể dùng `new Hello()`, `Hello.class` hay khai báo `Hello x;` để tham chiếu implicit class theo tên** như một class bạn tự định nghĩa; JLS không cho tên implicit class là tham chiếu tường minh của source.
-- Đừng biến cái tên binary do compiler chọn thành **public library API** hoặc thiết kế package/module architecture dựa trên đó.
-- Khi muốn viết API reuse từ các source khác, dùng **explicit named classes, packages, tests** theo kiến trúc Java thông thường.
+- In instructions using javac/JDK 25, **`Hello.class`** and **`java Hello`** represent **common behavior documented and supported by Oracle**.
+- In **Java source**, you **cannot use `new Hello()`, `Hello.class`, or declare `Hello x;` to reference the implicit class by name** like a user-defined class; the JLS does not expose the implicit class name as an explicit source reference.
+- Do not turn the compiler-chosen binary name into a **public library API** or design package/module architecture around it.
+- When needing APIs reusable from other sources, use ordinary **explicit named classes, packages, and tests** following standard Java architecture.
 
-### 4.4. Nhận diện output đã bị cũ
+### 4.4. Spotting Stale Output
 
-Thử trong môi trường riêng:
+Try in an isolated environment:
 
-1. Biên dịch `javac --release 25 Hello.java`.
-2. Sửa literal từ `"Java 25!"` thành `"Java mới!"` và **lưu file**.
-3. Chạy **`java Hello.java`**: thấy câu mới vì compiler xử lý source mới.
-4. Chạy **`java Hello`**: vẫn có thể thấy câu cũ vì `Hello.class` chưa được biên dịch lại.
-5. Chạy lại `javac --release 25 Hello.java`, rồi `java Hello`: giờ cả hai khớp.
+1. Compile `javac --release 25 Hello.java`.
+2. Edit the literal from `"Java 25!"` to `"Java mới!"` and **save the file**.
+3. Run **`java Hello.java`**: sees the new text because the compiler processes the updated source.
+4. Run **`java Hello`**: may still show the old text because `Hello.class` has not been recompiled.
+5. Re-run `javac --release 25 Hello.java`, then `java Hello`: now both match.
 
-Đây là thí nghiệm về **tính mới của artifact**, không phải Java caches “tự sai”. Dùng build tool/CI có quy trình biên dịch rõ để không phân phối output đã stale.
+This is an experiment in **artifact freshness**, not Java caches “going wrong”. Use a build tool/CI with an explicit compilation step so stale outputs are never distributed.
 
-## 5. Dùng `javap` xem class file được sinh ra
+## 5. Using `javap` to Inspect the Generated Class File
 
-Khi `javac` biên dịch compact source, kết quả vẫn là **class file tuân theo JVM class-file format**. Bạn có thể kiểm tra điều đó thay vì tin vào suy đoán rằng compact source được JVM thông dịch trực tiếp.
+When `javac` compiles compact source, the output is still a **class file conforming to the JVM class-file format**. You can verify that directly instead of guessing that compact source is interpreted directly by the JVM.
 
-### 5.1. Biên dịch trước khi soi
+### 5.1. Compile Before Inspecting
 
 ```bash
-# Chạy trong thư mục đã có Hello.java.
+# Run in the directory containing Hello.java.
 javac --release 25 Hello.java
 javap -p -c Hello
 ```
 
-Tùy compiler, output có thể bao gồm:
+Depending on the compiler, output may include:
 
 ```text
 final class Hello {
@@ -246,69 +246,69 @@ final class Hello {
 }
 ```
 
-**Đây là trích xuất minh họa**, không chép nguyên toàn bộ bytecode instruction: tên, flags, thứ tự method và hướng tối ưu của compiler có thể khác theo JDK. Thông tin quan trọng:
+**This is an illustrative excerpt**, not reproducing all bytecode instructions: names, flags, method order, and compiler optimizations can differ across JDKs. Key facts:
 
-- Có một **class thực** được sinh ra, thường là **`Hello`** trên JDK đang dùng.
-- Class có **default zero-argument constructor** do compiler cung cấp.
-- `main` có thể là **instance method**; JVM launcher có cơ chế chọn và gọi nó.
-- `javap` phân tích file đã biên dịch, **không tự sửa** source hay class.
+- A **real class** is generated, typically **`Hello`** on the current JDK.
+- The class has a **default zero-argument constructor** provided by the compiler.
+- `main` can be an **instance method**; the JVM launcher has the mechanism to select and invoke it.
+- `javap` analyzes the compiled file and **does not modify** source or class.
 
-### 5.2. Xem class-file version
+### 5.2. Viewing Class-File Version
 
 ```bash
 javap -verbose Hello
 ```
 
-Trong output verbose, tìm:
+In the verbose output, locate:
 
 ```text
 major version: 69
 ```
 
-**69** là **major version tương ứng Java 25**. Nếu biên dịch lại bằng **JDK 27** với `javac --release 25` thì target vẫn là Java 25, nên classfile major vẫn là **69** (nếu compiler hỗ trợ). Nếu biên dịch target Java 27 bằng `javac --release 27`, classfile major là **71**. Các số này giúp nhận diện lỗi binary/runtime mismatch, không phải “mức độ hiện đại” của thuật toán bên trong.
+**69** is the **major version corresponding to Java 25**. If recompiled with **JDK 27** using `javac --release 25`, the target remains Java 25, so classfile major remains **69** (if the compiler supports it). If compiled targeting Java 27 via `javac --release 27`, classfile major is **71**. These numbers help identify binary/runtime mismatch errors, not the “modernity” of the algorithm inside.
 
-| Target | Lệnh compiler | Major class file | Runtime yêu cầu |
+| Target | Compiler Command | Class File Major | Required Runtime |
 |---|---|---|---|
-| JDK 25 | `javac --release 25 Hello.java` | **69** | Java 25+ tương thích. |
-| JDK 27 | `javac --release 27 Hello.java` | **71** | Java 27+ tương thích. |
-| Build target 25 trên JDK 27 | `javac --release 25 Hello.java` | **69** | Java 25+ tương thích, vẫn cần runtime tests. |
+| JDK 25 | `javac --release 25 Hello.java` | **69** | Compatible Java 25+. |
+| JDK 27 | `javac --release 27 Hello.java` | **71** | Compatible Java 27+. |
+| Target 25 build on JDK 27 | `javac --release 25 Hello.java` | **69** | Compatible Java 25+; still requires runtime tests. |
 
-**Không dùng `javac --release 23`** cho chương trình compact source **final** ở đây. Ở Java 23, loại source này còn preview, và một compiler JDK 25/27 **không bật lại cú pháp preview của bản quá khứ** bằng `--release 23`.
+**Do not use `javac --release 23`** for the **final** compact source program here. In Java 23, this source form was still preview, and a JDK 25/27 compiler **does not re-enable past release preview syntax** via `--release 23`.
 
-### 5.3. Kiểm tra file nằm ở đâu khi có `-d out`
+### 5.3. Checking Where Files Live When Using `-d out`
 
 ```bash
-# Sau khi đã tạo thư mục out và biên dịch:
+# After creating the out directory and compiling:
 javap -classpath out -p -c Hello
 javap -classpath out -verbose Hello
 ```
 
-`javap -classpath out` đọc `Hello.class` từ thư mục output, không từ source. Nếu để quên `-classpath out`, công cụ có thể:
+`javap -classpath out` reads `Hello.class` from the output directory, not from source. Omitting `-classpath out` may cause the tool to:
 
-- Không tìm được class nếu thư mục hiện tại không chứa output.
-- Đọc **một `Hello.class` cũ khác** ở classpath mặc định, cho kết quả sai kỳ vọng.
+- Fail to find the class if the current directory contains no output.
+- Read **a different old `Hello.class`** on the default classpath, yielding unexpected results.
 
-Vì vậy hãy **cấp đúng classpath** cho công cụ inspection, giống như khi dùng `java -cp out Hello`.
+Therefore, **supply the right classpath** to inspection tools, just as with `java -cp out Hello`.
 
-### 5.4. Không nhầm binary name với Java source-level name
+### 5.4. Do Not Confuse Binary Name With Java Source-Level Name
 
-Người học đôi khi nghĩ:
+Learners sometimes assume:
 
 ```java
-// CỐ Ý SAI trong source Java khác:
+// INTENTIONALLY INVALID in other Java source:
 // Hello demo = new Hello();
 // System.out.println(Hello.class);
 ```
 
-Implicitly declared class không cho người viết **tham chiếu trực tiếp tới nó bằng tên trong source**, dù `javap` có thể hiển thị tên binary `Hello`. Nó sinh ra để có một chương trình chạy được, **không trở thành public API mà các class khác có thể import**. Khi muốn một class reuse, hãy tạo explicit named class.
+An implicitly declared class does not allow programmers to **reference it directly by name in source**, even though `javap` may display the binary name `Hello`. It exists to yield a runnable program, **not to become a public API that other classes can import**. When needing a reusable class, create an explicit named class.
 
-## 6. Nhận tham số dòng lệnh với `void main(String[] args)`
+## 6. Receiving Command-Line Arguments With `void main(String[] args)`
 
-Compact source files không giới hạn ở `void main()`. **Instance main method có tham số `String[]`** cũng là một entry point hợp lệ trên JDK 25+.
+Compact source files are not limited to `void main()`. An **instance `main` method with a `String[]` parameter** is also a valid entry point on JDK 25+.
 
-### 6.1. Mã hoàn chỉnh: `ArgsDemo.java`
+### 6.1. Complete Code: `ArgsDemo.java`
 
-Tạo file:
+Create file:
 
 ```java
 void main(String[] args) {
@@ -341,7 +341,7 @@ void main(String[] args) {
 }
 ```
 
-**Chạy trực tiếp:**
+**Run directly:**
 
 ```bash
 java ArgsDemo.java Java 3
@@ -355,40 +355,40 @@ Output:
 3: Java
 ```
 
-**Biên dịch tường minh rồi chạy cùng args:**
+**Explicitly compile then run with same args:**
 
 ```bash
 javac --release 25 ArgsDemo.java
 java ArgsDemo Java 3
 ```
 
-Output vẫn là ba dòng phía trên. Ở class-file mode, tên `ArgsDemo` là **binary launch target**; hai chuỗi `Java` và `3` vẫn được truyền vào `String[] args` của instance `main`.
+Output remains the three lines above. In class-file mode, `ArgsDemo` is the **binary launch target**; the two strings `Java` and `3` are still passed into `String[] args` of instance `main`.
 
-### 6.2. Đặt arguments phía sau tên source file
+### 6.2. Placing Arguments After the Source Filename
 
 ```bash
 java ArgsDemo.java "Hello World" 2
 java --source 25 ArgsDemo.java "Hello World" 2
 ```
 
-Hai lệnh chuyển cho chương trình **hai arguments**: `"Hello World"` và `"2"`. Dấu quote là của shell, không phải ký tự nằm trong `args[0]`. Output:
+Both commands pass **two arguments** to the program: `"Hello World"` and `"2"`. The quotes belong to the shell, not characters inside `args[0]`. Output:
 
 ```text
 1: Hello World
 2: Hello World
 ```
 
-**Đặt options JVM trước source file**:
+**Place JVM options before the source file**:
 
 ```bash
 java -Xmx256m ArgsDemo.java Java 2
 ```
 
-`-Xmx256m` là **JVM option**; sau `ArgsDemo.java`, phần `Java 2` được coi là **program arguments**. Nếu bạn viết `java ArgsDemo.java -Xmx256m` thì `-Xmx256m` là **argument của chương trình**, không còn là cấu hình heap JVM.
+`-Xmx256m` is a **JVM option**; after `ArgsDemo.java`, `Java 2` is treated as **program arguments**. If you write `java ArgsDemo.java -Xmx256m`, then `-Xmx256m` becomes a **program argument**, no longer configuring the JVM heap.
 
-### 6.3. Input validation vẫn cần thiết
+### 6.3. Input Validation Remains Necessary
 
-Thử các lệnh:
+Try these commands:
 
 ```bash
 java ArgsDemo.java
@@ -397,21 +397,21 @@ java ArgsDemo.java Java 1000000000
 java ArgsDemo.java "" 1
 ```
 
-Đây là **negative tests**: ví dụ xử lý input lỗi có chủ đích, in thông báo vào **stderr** và thoát với **exit code 2**. Trong Bash, có thể kiểm tra `echo $?` ngay sau lệnh; trong PowerShell, kiểm tra `$LASTEXITCODE`. Không copy các lệnh có dữ liệu nhạy cảm vào console logs; trong sản phẩm thật cần sanitize arguments và log policy.
+These are **negative tests**: examples intentionally handling invalid input, printing messages to **stderr**, and exiting with **exit code 2**. In Bash, check `echo $?` right after the command; in PowerShell, check `$LASTEXITCODE`. Do not copy commands containing sensitive data into console logs; real products require argument sanitization and logging policies.
 
-**Cẩn trọng:** `Integer.parseInt` có thể ném `NumberFormatException` khi input không phải số hoặc nằm ngoài range `int`. Bài đã bắt lỗi đó. Không tự xem command-line args là đáng tin cậy chỉ vì source ngắn.
+**Caution:** `Integer.parseInt` can throw `NumberFormatException` when input is non-numeric or outside `int` range. The code catches that error. Never treat command-line args as trustworthy just because the source is short.
 
-### 6.4. Vì sao không chọn `void main()` khi cần `args`?
+### 6.4. Why Not Pick `void main()` When Needing `args`?
 
-Với `void main()`, method **không có tham số**, nên không nhận `String[] args` từ launcher. Nếu chương trình cần input từ CLI, khai báo **`void main(String[] args)`** là đường trực tiếp, rõ ràng. Đừng dựa vào API nội bộ hoặc biến toàn cục để lấy những arguments mà launcher vốn đã có khả năng truyền.
+With `void main()`, the method **has no parameters**, so it receives no `String[] args` from the launcher. If the program needs CLI input, declaring **`void main(String[] args)`** is the direct, explicit path. Do not rely on internal APIs or global state to retrieve arguments the launcher can already supply directly.
 
-## 7. Quy tắc chọn `main` của Java 25+: tránh lỗi tưởng là chạy nhầm class
+## 7. Java 25+ `main` Selection Rules: Avoiding “Wrong Class Ran” Mistakes
 
-Java 25 mở rộng **launch protocol**. `main` không buộc phải viết `public static void main(String[] args)` như tutorial Java cũ. Một method **có thể khởi chạy** khi có tên `main`, trả `void`, visibility phù hợp và nhận **một `String[]`** hoặc **không tham số**; có thể là **static hoặc instance**.
+Java 25 expands the **launch protocol**. `main` no longer has to be written `public static void main(String[] args)` as in old Java tutorials. A method is **launchable** when named `main`, returning `void`, with suitable visibility, accepting **one `String[]`** or **no parameters**; it can be **static or instance**.
 
-### 7.1. Nếu có cả hai `main`, bản có `String[]` được chọn
+### 7.1. If Both `main`s Exist, the `String[]` Version Is Selected
 
-Tạo file **`MainChoice.java`**:
+Create **`MainChoice.java`**:
 
 ```java
 void main() {
@@ -423,7 +423,7 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java MainChoice.java
@@ -437,12 +437,12 @@ MAIN with String[]: 0
 MAIN with String[]: 2
 ```
 
-**Giải thích:** Nếu tồn tại một `main(String[] args)` **có thể khởi chạy**, launcher **ưu tiên nó**, ngay cả khi số arguments thực tế bằng 0. `void main()` chỉ được chọn khi **không có `main(String[])` phù hợp**.
+**Explanation:** If a launchable `main(String[] args)` exists, the launcher **prioritizes it**, even when the actual argument count is 0. `void main()` is selected only when **no suitable `main(String[])` exists**.
 
-### 7.2. Instance hay static?
+### 7.2. Instance or Static?
 
 ```java
-// Hai cách đều có thể launch trong các source/class phù hợp:
+// Both styles can launch in appropriate sources/classes:
 void main() {
     IO.println("instance");
 }
@@ -454,30 +454,30 @@ static void main() {
 }
 ```
 
-Hai đoạn là **hai ví dụ riêng**, không ghép vào cùng một file vì sẽ trùng chữ ký `main()`. Với instance method, launcher tạo instance hợp lệ rồi gọi method; với static method, không cần instance để gọi method.
+The two blocks are **two separate examples**; do not merge them into one file because their `main()` signatures would collide. With an instance method, the launcher creates a suitable instance and invokes the method; with a static method, no instance is needed to invoke the method.
 
-**Không nên dùng `private void main()` như entry point.** Quy tắc Java 25 cho các phương thức launchable yêu cầu visibility **public/protected/package access**, không phải `private`. Đừng suy từ khả năng class tự gọi method private rằng launcher cũng được phép.
+**Do not use `private void main()` as an entry point.** Java 25 rules for launchable methods require **public/protected/package** visibility, not `private`. Do not infer from a class being able to call its own private methods that the launcher is allowed to as well.
 
-### 7.3. Các chữ ký cần tránh trong chương trình gọn
+### 7.3. Signatures to Avoid in Compact Programs
 
-| Khai báo | Launchable? | Vì sao |
+| Declaration | Launchable? | Why |
 |---|---|---|
-| `void main()` | **Có** | Instance main không tham số, chuẩn JDK 25+. |
-| `void main(String[] args)` | **Có** | Instance main nhận arguments. |
-| `static void main(String[] args)` | **Có** | Static main nhận arguments. |
-| `public static void main(String... args)` | **Có** | Varargs tương đương array parameter về chữ ký. |
-| `int main()` | **Không** | Kết quả phải `void`. |
-| `void main(int value)` | **Không** | Chỉ chấp nhận no-args hoặc `String[]`. |
-| `private void main()` | **Không** | Visibility không phù hợp launch protocol. |
-| `void start()` | **Không** | Tên entry method phải là `main`. |
+| `void main()` | **Yes** | Parameterless instance main, standard JDK 25+. |
+| `void main(String[] args)` | **Yes** | Instance main receiving arguments. |
+| `static void main(String[] args)` | **Yes** | Static main receiving arguments. |
+| `public static void main(String... args)` | **Yes** | Varargs equivalent in signature to array parameter. |
+| `int main()` | **No** | Return type must be `void`. |
+| `void main(int value)` | **No** | Accepts only no-args or `String[]`. |
+| `private void main()` | **No** | Visibility unsuitable for launch protocol. |
+| `void start()` | **No** | Entry method name must be `main`. |
 
-**Mẹo kiểm tra:** với lỗi “no main method” hoặc compiler từ chối compact source, đối chiếu **signature và visibility** trước khi tìm lỗi classpath hoặc JVM.
+**Checking tip:** for “no main method” errors or compiler rejection of compact source, verify **signature and visibility** before debugging classpath or JVM issues.
 
-## 8. Imports ngầm, phương thức phụ và trạng thái instance
+## 8. Implicit Imports, Helper Methods, and Instance State
 
-Compact source của Java 25 cho phép khai báo **fields, methods, nested classes và interfaces** trực tiếp ngoài một explicit top-level class; compiler xem chúng là **members của implicit class**. Điều này rất phù hợp cho bài script/CLI ngắn mà không cần mọi helper method đều `static`.
+Java 25 compact source allows declaring **fields, methods, nested classes, and interfaces** directly outside an explicit top-level class; the compiler treats them as **members of the implicit class**. This works nicely for short scripts/CLIs without making every helper method `static`.
 
-### 8.1. File hoàn chỉnh `WordsReport.java` — không có dòng `import`
+### 8.1. Complete File `WordsReport.java` — Zero `import` Lines
 
 ```java
 String title = "Thống kê từ";
@@ -502,7 +502,7 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java WordsReport.java
@@ -515,18 +515,18 @@ Thống kê từ
 {compact=1, java=2}
 ```
 
-**Vì sao `List`, `Map`, `TreeMap`, `Function` và `Collectors` không cần import?** JDK 25 áp dụng **implicit module import `import module java.base;`** cho mỗi **compact compilation unit**; những public types được export từ các packages của `java.base` được đưa vào on-demand import scope. Ordinary class **không tự nhận toàn bộ implicit module import đó**.
+**Why do `List`, `Map`, `TreeMap`, `Function`, and `Collectors` need no imports?** JDK 25 applies an **implicit module import `import module java.base;`** to every **compact compilation unit**; public types exported from `java.base` packages are brought into on-demand import scope. Ordinary classes **do not automatically receive that whole implicit module import**.
 
-### 8.2. `java.lang.IO` là class chuẩn, không phải static import
+### 8.2. `java.lang.IO` Is a Standard Class, Not a Static Import
 
 ```java
 void main() {
     IO.println("Đúng cú pháp JDK 25+");
-    // println("Không có implicit static import"); // CỐ Ý SAI.
+    // println("Không có implicit static import"); // INTENTIONALLY INVALID.
 }
 ```
 
-Đặt tên `IO.` rõ ràng là lựa chọn hiện hành. Nếu người dùng muốn gọi `println(...)` không qualifier, có thể **tự viết**:
+Writing `IO.` explicitly is the current standard. If preferring to call unqualified `println(...)`, you can **write explicitly**:
 
 ```java
 import static java.lang.IO.println;
@@ -536,11 +536,11 @@ void main() {
 }
 ```
 
-**Không coi `println(...)` tự được import là đặc tính final của compact source.** Các bản preview trước đây có thể có cơ chế console I/O khác, nhưng hướng dẫn Java 25/27 hiện hành dùng **`java.lang.IO`**; source-file mode chỉ là cách launch, **không tự bật một static import tùy tiện**.
+**Do not treat auto-imported `println(...)` as a final feature of compact source.** Earlier preview versions had different console I/O mechanisms, whereas current Java 25/27 guides use **`java.lang.IO`**; source-file mode is solely a launch mode, **not automatically enabling arbitrary static imports**.
 
-### 8.3. Muốn truy cập API ngoài `java.base` vẫn phải import/configure
+### 8.3. Accessing APIs Outside `java.base` Still Requires Imports/Configuration
 
-`java.sql.Date` thuộc **module `java.sql`**, không thuộc `java.base`. Ví dụ:
+`java.sql.Date` belongs to **module `java.sql`**, not `java.base`. Example:
 
 ```java
 import java.sql.Date;
@@ -551,40 +551,40 @@ void main() {
 }
 ```
 
-Chạy trực tiếp với JDK 25 đầy đủ:
+Run directly with full JDK 25:
 
 ```bash
 java SqlDateDemo.java
 ```
 
-**Điều kiện:** nguồn trên được lưu dưới tên `SqlDateDemo.java`. `import java.sql.Date;` là **single-type import**, giúp chọn `java.sql.Date` rõ ràng và tránh trùng với `java.util.Date` được implicit module import từ `java.base`. Nếu dùng thư viện/module không nằm trong default module roots hoặc runtime image bị tối giản, phải cấu hình classpath/module path và module resolution tương ứng; `import` không tự thêm module vào runtime image.
+**Prerequisite:** the source above is saved as `SqlDateDemo.java`. `import java.sql.Date;` is a **single-type import**, cleanly selecting `java.sql.Date` and avoiding collision with `java.util.Date` implicitly module-imported from `java.base`. When using libraries/modules not in default module roots or a stripped-down runtime image, configure classpath/module path and module resolution accordingly; `import` does not add missing modules to a runtime image.
 
-### 8.4. Giới hạn của implicit class
+### 8.4. Limitations of the Implicit Class
 
-Theo JEP 512 và Java Language Specification, implicitly declared class:
+Under JEP 512 and the Java Language Specification, an implicitly declared class:
 
-- Là một **final top-level class** trong **unnamed package**, thuộc **unnamed module**, với access không public.
-- **Extends `Object`**, không khai báo interfaces bổ sung cho chính implicit class.
-- Có **default zero-parameter constructor** được sinh ngầm; bạn **không được khai báo constructor riêng** cho implicit class.
-- Có thể chứa **fields, methods, nested declarations** theo quy tắc class-member hợp lệ; **không** cho bạn viết một package declaration để gán implicit class vào named package.
-- Phải có **ít nhất một launchable `main`**.
-- Không thể được tham chiếu trực tiếp bằng source-level type name, cho nên thích hợp làm **program entry point**, không phải shared public type.
+- Is a **final top-level class** in the **unnamed package**, belonging to the **unnamed module**, with non-public access.
+- **Extends `Object`**, declaring no additional interfaces on the implicit class itself.
+- Has an implicitly generated **default zero-parameter constructor**; you **cannot declare custom constructors** for the implicit class.
+- Can contain **fields, methods, and nested declarations** per valid class-member rules; **does not** allow writing a package declaration to put the implicit class into a named package.
+- Must have **at least one launchable `main`**.
+- Cannot be referenced directly by a source-level type name, making it suited as a **program entry point**, not a shared public type.
 
-**Lưu ý về side effects:** instance field initialization vẫn chạy khi launcher tạo instance để gọi `main`. Đừng đặt network calls, ghi file hoặc truy cập secrets bất ngờ vào initializer chỉ vì chương trình ngắn. Các hàm helper cần rõ side effects, testable và sử dụng permission model phù hợp.
+**Note on side effects:** instance field initialization still executes when the launcher creates an instance to invoke `main`. Avoid putting unexpected network calls, file writes, or secret accesses into initializers merely because the program is short. Helpers should have clear side effects, be testable, and follow proper permission models.
 
-## 9. Đọc dữ liệu nhập bằng `java.lang.IO` và xử lý EOF
+## 9. Reading Input With `java.lang.IO` and Handling EOF
 
-Trong những bài nhập môn, đôi khi input đến từ **bàn phím/standard input** thay vì command-line args. JDK 25 bổ sung class chuẩn **`java.lang.IO`** với các static methods:
+In introductory exercises, input sometimes comes from **keyboard/standard input** rather than command-line args. JDK 25 adds the standard **`java.lang.IO`** class with static methods:
 
-| Method | Tác dụng | Chú ý |
+| Method | Effect | Notes |
 |---|---|---|
-| `IO.print(Object)` | In giá trị không tự xuống dòng. | Chỉ phục vụ console output đơn giản. |
-| `IO.println(Object)` | In giá trị rồi xuống dòng. | Không thay hệ thống structured logging. |
-| `IO.println()` | In dòng trống. | Tương tự thao tác console. |
-| `IO.readln()` | Đọc một dòng từ `System.in`. | Trả `null` khi EOF đến mà không có dữ liệu. |
-| `IO.readln(String prompt)` | In prompt rồi đọc một dòng. | Không tự xác thực input; có thể chờ vô hạn nếu người dùng không nhập. |
+| `IO.print(Object)` | Prints value without trailing newline. | For simple console output only. |
+| `IO.println(Object)` | Prints value followed by newline. | Does not replace structured logging systems. |
+| `IO.println()` | Prints an empty line. | Similar console operation. |
+| `IO.readln()` | Reads one line from `System.in`. | Returns `null` when EOF is reached with no data. |
+| `IO.readln(String prompt)` | Prints prompt then reads one line. | Does not validate input; may block indefinitely if user enters nothing. |
 
-### 9.1. File hoàn chỉnh `AskName.java`
+### 9.1. Complete File `AskName.java`
 
 ```java
 void main() {
@@ -605,67 +605,67 @@ void main() {
 }
 ```
 
-**Chạy tương tác:**
+**Run interactively:**
 
 ```bash
 java AskName.java
 ```
 
-Khi chương trình yêu cầu, nhập ví dụ `An` rồi nhấn Enter:
+When prompted, enter e.g. `An` and press Enter:
 
 ```text
 Tên của bạn: An
 Xin chào, An!
 ```
 
-**Chạy không tương tác** (chuỗi ASCII nên an toàn với shell demo):
+**Run non-interactively** (ASCII string, safe for shell demos):
 
 ```bash
 echo An | java AskName.java
 ```
 
-Với input chuẩn, output có thể khác về cách terminal hiển thị prompt và dòng gõ, nhưng kết quả xử lý tên vẫn là `Xin chào, An!`. Lệnh `echo` hoạt động trên Bash và PowerShell cho ví dụ ASCII đơn giản; với dữ liệu Unicode/phức tạp trong CI, cần kiểm tra encoding của shell và nguồn dữ liệu.
+With standard input piped in, display may differ regarding how the terminal echoes the prompt and typed line, while the processed greeting remains `Xin chào, An!`. `echo` works in Bash and PowerShell for simple ASCII examples; for Unicode/complex data in CI, check shell and input-source encodings.
 
-### 9.2. Không trộn nhiều cơ chế đọc cùng `System.in`
+### 9.2. Do Not Mix Multiple Mechanisms Reading the Same `System.in`
 
-Javadoc `java.lang.IO` cảnh báo: các method `readln` có thể **buffer nhiều bytes hơn mức cần cho dòng hiện tại**. Sau khi gọi `IO.readln`, việc tiếp tục dùng những cơ chế đọc khác trên `System.in` có **hành vi không được xác định rõ** theo contract này.
+The `java.lang.IO` Javadoc warns: `readln` methods may **buffer more bytes than needed for the current line**. After calling `IO.readln`, continuing to use other readers on `System.in` has **unspecified behavior** under this contract.
 
-**Không viết:**
+**Do not write:**
 
 ```java
-// Không khuyến nghị trộn các readers trên cùng System.in:
+// Not recommended to mix readers on the same System.in:
 // String first = IO.readln();
 // Scanner scanner = new Scanner(System.in);
 // String second = scanner.nextLine();
 ```
 
-**Nên chọn một cơ chế đọc** và sử dụng nhất quán cho suốt vòng đời chương trình. Với parser phức tạp/cần stream dữ liệu, có thể dùng `BufferedReader` hoặc API thích hợp thay cho `IO`, nhưng đừng trộn với `IO.readln` trên cùng input source.
+**Choose one reading mechanism** and use it consistently throughout the program's lifecycle. For complex parsers or data streams, use `BufferedReader` or another suitable API instead of `IO`, but never mix it with `IO.readln` on the same input source.
 
-### 9.3. Chú ý đến EOF và đầu vào nhạy cảm
+### 9.3. Watch Out for EOF and Sensitive Inputs
 
-`IO.readln` có thể trả **`null`**, không phải luôn trả chuỗi rỗng. Chương trình cần kiểm tra `null` **trước khi gọi `strip()`/`isBlank()`**. Không dùng `IO.readln("Mật khẩu: ")` để thu mật khẩu thật rồi xem đó là input an toàn: terminal có thể hiển thị ký tự, logs có thể ghi lại, và dữ liệu vẫn cần được bảo vệ. Nếu nhập secrets tương tác, dùng cơ chế console phù hợp, quản lý retention và tránh hiển thị/echo thông tin.
+`IO.readln` can return **`null`**, not always an empty string. Programs must check `null` **before calling `strip()`/`isBlank()`**. Do not use `IO.readln("Mật khẩu: ")` to collect real passwords assuming it is safe input: the terminal may echo characters, logs may capture them, and data still requires protection. When capturing secrets interactively, use an appropriate console mechanism, manage retention, and avoid echoing/displaying sensitive data.
 
-## 10. Bài tập tổng hợp: `ReportCli.java` chạy được bằng cả hai chế độ
+## 10. Capstone Exercise: `ReportCli.java` Runnable in Both Modes
 
-**Mục đích:** có một ví dụ lớn hơn `Hello` nhưng vẫn phù hợp compact source: đọc command-line arguments, kiểm tra dữ liệu, tính toán chính xác bằng `BigDecimal`, in kết quả deterministic và xác nhận compiled class chạy giống source-file mode. Đây là **bài tính tiền minh họa**, không phải hệ thống hóa đơn/tài chính production.
+**Purpose:** provide an example larger than `Hello` yet still suited to compact source: reads command-line arguments, validates input, calculates accurately with `BigDecimal`, prints deterministic output, and verifies the compiled class matches source-file mode. This is an **illustrative billing exercise**, not a production invoicing/financial system.
 
-### 10.1. Đề bài
+### 10.1. Problem Statement
 
-CLI nhận ba tham số:
+The CLI takes three arguments:
 
 ```text
 <sku> <quantity> <unit-price>
 ```
 
-Ví dụ: `ITEM-1 3 19.50`. Business rule:
+Example: `ITEM-1 3 19.50`. Business rules:
 
-- `sku` không rỗng hoặc toàn khoảng trắng.
-- `quantity` là integer từ **1 đến 1000**.
-- `unit-price` là số thập phân **không âm**, tối đa hai chữ số sau dấu thập phân.
-- `total = quantity × unit-price`, in hai chữ số thập phân.
-- Khi input sai: in thông báo vào **stderr**, trả về **exit code 2**.
+- `sku` is not empty or whitespace-only.
+- `quantity` is an integer from **1 to 1000**.
+- `unit-price` is a **nonnegative** decimal with at most two decimal places.
+- `total = quantity × unit-price`, printed with two decimal places.
+- On invalid input: print message to **stderr**, return **exit code 2**.
 
-### 10.2. Mã nguồn hoàn chỉnh `ReportCli.java`
+### 10.2. Complete Source `ReportCli.java`
 
 ```java
 record Receipt(
@@ -719,17 +719,17 @@ void main(String[] args) {
 }
 ```
 
-**Chú ý:** `NumberFormatException` **kế thừa `IllegalArgumentException`**, nên đoạn `catch (IllegalArgumentException error)` trong chương trình đầy đủ đã bắt được **cả lỗi chuyển chuỗi thành số lẫn lỗi validation nghiệp vụ**. Không viết `catch (NumberFormatException | IllegalArgumentException)` vì multi-catch không được chứa hai alternatives có quan hệ cha–con. **Source ở trên đã dùng `catch` hợp lệ và có thể copy trực tiếp.**
+**Note:** `NumberFormatException` **extends `IllegalArgumentException`**, so `catch (IllegalArgumentException error)` in the full program already catches **both number-parsing errors and business-validation errors**. Do not write `catch (NumberFormatException | IllegalArgumentException)` because multi-catch cannot contain two alternatives in a parent–child relationship. **The source above already uses a valid `catch` and can be copied directly.**
 
-### 10.3. Chạy trực tiếp (source-file mode)
+### 10.3. Run Directly (Source-File Mode)
 
-Đứng trong thư mục chứa `ReportCli.java`:
+From the directory containing `ReportCli.java`:
 
 ```bash
 java ReportCli.java ITEM-1 3 19.50
 ```
 
-Đầu ra:
+Output:
 
 ```text
 SKU: ITEM-1
@@ -738,7 +738,7 @@ Unit price: 19.50
 Total: 58.50
 ```
 
-### 10.4. Biên dịch tường minh và chạy classfile
+### 10.4. Compile Explicitly and Run Classfile
 
 **Bash:**
 
@@ -758,7 +758,7 @@ java -cp out ReportCli ITEM-1 3 19.50
 if ($LASTEXITCODE -ne 0) { throw "java failed" }
 ```
 
-Đầu ra giống mục 10.3, vì **cùng một source và business logic**. Output `out/` thường gồm:
+The output matches Section 10.3, because it uses **the exact same source and business logic**. The `out/` output typically contains:
 
 ```text
 out/
@@ -766,9 +766,9 @@ out/
   ReportCli$Receipt.class
 ```
 
-Vì sao có **hai class files**? `Receipt` là một **nested record declaration** ở cấp member của implicitly declared class; nó cũng cần representation JVM riêng. Compiler có thể tạo các file hỗ trợ khác tùy implementation; điều cần hiểu là **một source không nhất thiết chỉ tạo một `.class`**, nhất là khi có nested types.
+Why are there **two class files**? `Receipt` is a **nested record declaration** at member level inside the implicitly declared class; it also needs its own JVM representation. Compilers may emit additional helper files depending on implementation; the takeaway is that **one source does not necessarily emit just one `.class`**, especially with nested types.
 
-### 10.5. So sánh âm tính: input không hợp lệ
+### 10.5. Negative Comparison: Invalid Input
 
 ```bash
 java ReportCli.java ITEM-1 0 19.50
@@ -778,29 +778,29 @@ java ReportCli.java ITEM-1 not-int 19.50
 java ReportCli.java "" 3 19.50
 ```
 
-Mỗi dòng là **negative test** và nên nhận **exit code 2** cùng thông báo phù hợp. Đổi sang class-file mode bằng:
+Each line is a **negative test** and should yield **exit code 2** with an appropriate message. Switch to class-file mode via:
 
 ```bash
 java -cp out ReportCli ITEM-1 0 19.50
 ```
 
-và kiểm tra lỗi **tương đương**. Đừng so byte-for-byte toàn bộ stderr của từng JDK nếu error message phụ thuộc version/JVM; hãy assert **exit code, error category và business response**.
+and verify **equivalent** errors. Do not compare entire stderr byte-for-byte across JDKs if error messages vary by version/JVM; assert **exit code, error category, and business response**.
 
-### 10.6. Kiến thức rút ra
+### 10.6. Key Takeaways
 
-- Dù không khai báo top-level class, source vẫn có **helper method `calculate`**, record `Receipt` và input validation đầy đủ.
-- `BigDecimal` và `List`/`String` đến từ `java.base` nên usable nhờ implicit module import.
-- Số tiền được tạo từ **chuỗi `"19.50"`**, không đi qua `double` gây sai số nhị phân không cần thiết.
-- Chỉ nhận số thập phân có scale tối đa hai chữ số; nghiệp vụ tiền tệ thật còn cần **currency, rounding, tax, overflow/range, authorization và audit**.
-- Chạy source mode và compiled mode **phải cho cùng kết quả ứng dụng**, nhưng artifact/lifecycle khác nhau.
+- Even without a top-level class declaration, the source still has a **helper method `calculate`**, record `Receipt`, and full input validation.
+- `BigDecimal` and `List`/`String` come from `java.base`, so they are usable via implicit module import.
+- Monetary values are constructed from the **string `"19.50"`**, avoiding `double` binary rounding inaccuracies.
+- Only decimals with scale at most 2 are accepted; real financial logic also requires **currency, rounding, tax, overflow/range, authorization, and audit**.
+- Running source mode and compiled mode **must yield identical application results**, though their artifacts and lifecycles differ.
 
-## 11. Từ một file script tới ứng dụng có cấu trúc
+## 11. From a Single Script File to a Structured Application
 
-Compact source files hỗ trợ **learning/programming in the small**: một entry point ngắn, helper methods, fields và nested types, không cần khai báo class ở dòng đầu tiên. Khi nhu cầu phát triển, việc dùng **explicit named classes/packages/modules** thường giúp quản lý code và testing tốt hơn.
+Compact source files support **learning/programming in the small**: a short entry point, helper methods, fields, and nested types, without declaring a class on line one. As requirements grow, using **explicit named classes/packages/modules** generally improves code management and testing.
 
-### 11.1. Viết lại `Hello.java` thành ordinary class
+### 11.1. Rewriting `Hello.java` Into an Ordinary Class
 
-**Bản compact:**
+**Compact version:**
 
 ```java
 String greeting() {
@@ -812,7 +812,7 @@ void main() {
 }
 ```
 
-**Bản ordinary class `HelloApp.java`:**
+**Ordinary class version `HelloApp.java`:**
 
 ```java
 public final class HelloApp {
@@ -826,18 +826,18 @@ public final class HelloApp {
 }
 ```
 
-Từ JDK 25, **instance main method** vẫn có thể là entry point của **ordinary class**, không riêng compact source. Chạy:
+Starting in JDK 25, an **instance `main` method** can still serve as the entry point of an **ordinary class**, not just compact source. Run:
 
 ```bash
 javac --release 25 HelloApp.java
 java HelloApp
 ```
 
-Điều thay đổi là bạn **có explicit type `HelloApp`** để tổ chức source, thêm package, tests hoặc các hợp đồng khác. Mã không trở thành “một ngôn ngữ Java khác” khi chuyển từ compact sang ordinary.
+What changed is that you **have the explicit type `HelloApp`** to organize sources, add packages, tests, or other contracts. Code does not become “a different Java language” when moving from compact to ordinary.
 
-### 11.2. Biên dịch class thành thư mục theo package
+### 11.2. Compiling a Class Into a Package Directory
 
-Khi cần package:
+When a package is needed:
 
 ```java
 package example.app;
@@ -849,7 +849,7 @@ public final class HelloApp {
 }
 ```
 
-Lưu dưới **`src/example/app/HelloApp.java`** và chạy:
+Save under **`src/example/app/HelloApp.java`** and run:
 
 ```bash
 mkdir -p out
@@ -857,48 +857,48 @@ javac --release 25 -d out src/example/app/HelloApp.java
 java -cp out example.app.HelloApp
 ```
 
-Đây là **ordinary source** có named package; dùng **fully qualified class name** `example.app.HelloApp` khi launch compiled binary. Khác với implicitly declared class của compact source, kiểu `HelloApp` trong package `example.app` giờ có **source-level name dùng được** bởi mã khác có quyền truy cập.
+This is an **ordinary source** with a named package; use the **fully qualified class name** `example.app.HelloApp` when launching the compiled binary. Unlike an implicitly declared class in compact source, the `HelloApp` type in package `example.app` now has a **source-level name usable** by other accessible code.
 
-**Đừng thêm dòng `package example.app;` vào chính compact file `Hello.java` rồi mong nó vẫn là implicit-class compact compilation unit.** Compact compilation units thuộc unnamed package theo JLS; khi cần package, viết ordinary class.
+**Do not add `package example.app;` to the compact file `Hello.java` expecting it to remain an implicit-class compact compilation unit.** Compact compilation units belong to the unnamed package per the JLS; when needing a package, write an ordinary class.
 
-### 11.3. Khi nào nên chuyển cấu trúc?
+### 11.3. When Should You Upgrade Structure?
 
-| Tình huống | Compact source | Ordinary class/package/module |
+| Scenario | Compact Source | Ordinary Class / Package / Module |
 |---|---|---|
-| Demo 10–100 dòng, ví dụ sách học, thử API | **Rất phù hợp**. | Có thể quá nhiều boilerplate. |
-| CLI cá nhân dùng vài helpers | **Phù hợp** nếu hiểu args, I/O và lỗi. | Dùng nếu cần nhiều file và tests rộng. |
-| Thư viện public/API có `javadoc` và binary compatibility | **Không phù hợp làm public type**. | **Ưu tiên** explicit types/packages và API contract. |
-| Service có DI, bảo mật, build multi-module, deployments | Chỉ hợp cho prototype/một số entry point rất nhỏ. | **Ưu tiên** kiến trúc rõ và lifecycle tests. |
-| Artifact cần main class stable trong manifest/package | Dùng được khi đã kiểm thử toolchain, nhưng implicit class name là implementation detail. | **Ưu tiên** explicit class để giảm mơ hồ. |
-| Bài Java 25 giới thiệu `List` mà chưa cần packages | **Có**, implicit module import `java.base`. | Ordinary source phải import `List` tường minh/module import. |
+| 10–100 line demos, textbook examples, API trials | **Very suitable**. | May feel like too much boilerplate. |
+| Personal CLI using a few helpers | **Suitable** if handling args, I/O, and errors properly. | Use if needing multiple files and broad tests. |
+| Public library/API with `javadoc` and binary compatibility | **Not suitable as a public type**. | **Prefer** explicit types/packages and API contracts. |
+| Service with DI, security, multi-module builds, deployments | Only suits prototypes or tiny entry points. | **Prefer** clear architecture and lifecycle tests. |
+| Artifact needing stable main class in manifest/package | Works once toolchain-tested, though implicit class name is an implementation detail. | **Prefer** explicit class to avoid ambiguity. |
+| Java 25 lesson introducing `List` without packages yet | **Yes**, implicit module import `java.base`. | Ordinary source must explicitly/module-import `List`. |
 
-**Nguyên tắc:** chuyển từ compact source sang ordinary class khi **mức phức tạp của hệ thống** đòi hỏi, không vì compact source là “đồ chơi” hay vì class syntax luôn tốt hơn. Đối tượng được chia sẻ, cấu hình module, bảo mật/authorization và testability mới là lý do thực sự.
+**Principle:** transition from compact source to ordinary class when **system complexity** demands it, not because compact source is a “toy” or because class syntax is universally superior. Shared objects, module configuration, security/authorization, and testability are the real drivers.
 
-## 12. Bảng lỗi thường gặp khi chạy source và classfile
+## 12. Common Errors When Running Source and Classfiles
 
-| Triệu chứng / lệnh | Nguyên nhân | Cách sửa |
+| Symptom / Command | Cause | Fix |
 |---|---|---|
-| `java Hello.java` báo file không tồn tại | CWD sai, file đặt ở thư mục khác hoặc đuôi thực là `.txt`. | `cd` tới đúng thư mục, dùng đúng path và `.java`. |
-| `javac --release 25` báo invalid/unsupported source release | `javac` thuộc JDK cũ. | Nâng đúng **JDK 25+**, kiểm tra `javac -version`. |
-| `void main()` ở JDK 21 bị từ chối | Cú pháp compact source chưa final/không được hỗ trợ ở baseline cũ. | Học bằng JDK 25+, hoặc dùng ordinary `public static void main` nếu phải giữ Java 21. |
-| `IO.println` không tìm được `IO` | Runtime/compiler quá cũ hoặc source target cũ hơn Java 25. | Dùng `java.lang.IO` của JDK 25+, hoặc `System.out.println` ở Java cũ. |
-| Gọi `println(...)` không có `IO.` bị lỗi | Static methods của `IO` **không** được implicit static-import. | `IO.println(...)` hoặc `import static java.lang.IO.println;`. |
-| `javac` thành công nhưng `java Hello` báo không tìm được class | File `Hello.class` không nằm trong classpath. | Dùng `java -cp out Hello` nếu build với `-d out`. |
-| `java Hello.class` báo lỗi | Launcher cần **class name**, không phải file `.class`. | Viết `java Hello` hoặc `java -cp out Hello`. |
-| `java Hello` in output cũ sau khi sửa `Hello.java` | `Hello.class` **chưa biên dịch lại**. | Chạy `javac` mới hoặc `java Hello.java` cho source mới. |
-| `java Hello.java` không tạo file `Hello.class` | Source-file mode biên dịch **trong memory**, không xuất classfile mặc định. | Dùng `javac Hello.java` nếu cần file artifact. |
-| `java -cp out Hello` thất bại dù `Hello.java` tồn tại | `out/` không có compiled class hoặc không đúng tên. | Biên dịch `javac --release 25 -d out Hello.java`, kiểm tra output. |
-| `java --release 25 Hello.java` báo unknown option | `java` launcher dùng `--source`, `javac` dùng `--release`. | `java --source 25 Hello.java` hoặc `javac --release 25`. |
-| Chạy `ArgsDemo.java` thiếu tham số | Code index `args` nhưng CLI không truyền đủ. | Kiểm tra `args.length` và usage message trước khi truy cập. |
-| `Integer.parseInt` ném lỗi | Input không phải integer hoặc out of range. | Bắt `NumberFormatException` và trả exit code phù hợp. |
-| `IO.readln()` trả `null` | Standard input đến EOF. | Kiểm tra `null` trước khi thao tác chuỗi. |
-| Classfile target Java 25 không chạy trên JDK 21 | Classfile major **69** không được JVM cũ hỗ trợ. | Chọn runtime tối thiểu 25 hoặc giữ source/API tương thích JDK 21. |
-| Thêm `package` vào compact source rồi bị lỗi | Compact compilation unit thuộc unnamed package. | Dùng ordinary named class nếu cần package. |
-| Tham chiếu `new Hello()` từ Java source khác thất bại | Implicitly declared class không có source-level name có thể tham chiếu. | Tạo explicit named class để chia sẻ. |
-| `javadoc` không xuất public docs cho implicit class | Implicit class không định nghĩa public reusable API. | Dùng ordinary explicit class khi cần public API docs. |
-| `java Hello.java` không chạy annotation processor như build Gradle | Source-file mode **không thay đầy đủ build pipeline**, annotation processing bị vô hiệu theo launcher contract. | Build thông qua `javac`/Maven/Gradle nếu cần processors và generated sources. |
+| `java Hello.java` says file not found | Wrong CWD, file in another directory, or actual extension is `.txt`. | `cd` to right directory; use exact path and `.java`. |
+| `javac --release 25` reports invalid/unsupported source release | `javac` belongs to an older JDK. | Upgrade to **JDK 25+**, verify `javac -version`. |
+| `void main()` rejected on JDK 21 | Compact source syntax was not final/supported on older baselines. | Learn with JDK 25+, or use ordinary `public static void main` if Java 21 is required. |
+| `IO.println` cannot find `IO` | Runtime/compiler too old or source target older than Java 25. | Use `java.lang.IO` of JDK 25+, or `System.out.println` on older Java. |
+| Calling `println(...)` without `IO.` errors | Static methods of `IO` are **not** implicitly static-imported. | `IO.println(...)` or `import static java.lang.IO.println;`. |
+| `javac` succeeds yet `java Hello` cannot find class | `Hello.class` is not on the classpath. | Use `java -cp out Hello` if built with `-d out`. |
+| `java Hello.class` errors | Launcher expects **class name**, not `.class` file. | Write `java Hello` or `java -cp out Hello`. |
+| `java Hello` prints old output after editing `Hello.java` | `Hello.class` **was not recompiled**. | Re-run `javac` or run `java Hello.java` for updated source. |
+| `java Hello.java` does not create `Hello.class` | Source-file mode compiles **in memory**, emitting no classfile by default. | Use `javac Hello.java` if needing an on-disk artifact. |
+| `java -cp out Hello` fails though `Hello.java` exists | `out/` lacks compiled class or wrong name. | Compile `javac --release 25 -d out Hello.java`, check output. |
+| `java --release 25 Hello.java` reports unknown option | `java` launcher uses `--source`, `javac` uses `--release`. | `java --source 25 Hello.java` or `javac --release 25`. |
+| Running `ArgsDemo.java` missing arguments | Code indexes `args` yet CLI did not supply enough. | Check `args.length` and print usage before accessing. |
+| `Integer.parseInt` throws error | Input is non-integer or out of range. | Catch `NumberFormatException` and return proper exit code. |
+| `IO.readln()` returns `null` | Standard input reached EOF. | Check `null` before string operations. |
+| Java 25 target classfile fails on JDK 21 | Classfile major **69** is unsupported by older JVM. | Choose minimum runtime 25 or keep source/APIs JDK 21 compatible. |
+| Adding `package` to compact source errors | Compact compilation unit belongs to unnamed package. | Use an ordinary named class if needing a package. |
+| Referencing `new Hello()` from other Java source fails | Implicitly declared class has no referenceable source-level name. | Create an explicit named class to share. |
+| `javadoc` emits no public docs for implicit class | Implicit class does not define a public reusable API. | Use an ordinary explicit class when public API docs are needed. |
+| `java Hello.java` does not run annotation processors like Gradle build | Source-file mode **does not replace full build pipelines**; annotation processing is disabled per launcher contract. | Build via `javac`/Maven/Gradle if processors and generated sources are needed. |
 
-### Phân biệt lỗi theo giai đoạn
+### Distinguishing Errors by Stage
 
 ```text
 java Hello.java                 javac Hello.java && java Hello
@@ -916,38 +916,38 @@ Source-file mode                      Compile step
  runtime exceptions              classpath/version/errors
 ```
 
-Với bất kỳ lỗi nào, ghi lại **command đầy đủ**, `java -version`/`javac -version`, thư mục làm việc, nội dung args đã được **ẩn secrets**, output path và stderr. Không tắt kiểm tra JDK/loại bỏ lỗi bằng cờ “magic” rồi bỏ qua nguyên nhân.
+For any error, record the **full command**, `java -version`/`javac -version`, working directory, args with **secrets redacted**, output path, and stderr. Do not bypass JDK checks or suppress errors with “magic” flags while ignoring root causes.
 
-## 13. Tích hợp kiểm thử source-file mode và compiled mode
+## 13. Integrating Source-File Mode and Compiled Mode Testing
 
-Một dự án dùng compact source trong CI không nên chỉ kiểm tra “file `Hello.java` in ra đúng”. Cần kiểm tra **mỗi bước của pipeline**: cú pháp/API, input/output, binary target, phiên bản runtime và khả năng chạy lại artifact mà không cần source.
+A project using compact source in CI should not merely check “`Hello.java` prints right”. It should verify **each pipeline stage**: syntax/APIs, input/output, binary target, runtime version, and re-running the artifact without source.
 
-### 13.1. Ma trận nghiệm thu
+### 13.1. Acceptance Matrix
 
-| Test | Lệnh trọng tâm | Điều kiện đạt |
+| Test | Key Command | Passing Condition |
 |---|---|---|
-| **S1: chạy source** | `java Hello.java` | In đúng câu chào; không cần bước `javac` tường minh. |
-| **S2: không xuất class** | Chạy S1 trong thư mục **mới, sạch** rồi kiểm tra filesystem. | Source-file mode không tạo `Hello.class` ở đĩa như sản phẩm `javac`. |
-| **C1: build bytecode** | `javac --release 25 Hello.java` | Có `Hello.class` và exit code 0. |
-| **C2: chạy binary** | `java Hello` | Cùng behavior với source-file mode. |
-| **C3: tách build output** | `javac --release 25 -d out Hello.java`, `java -cp out Hello` | Chạy đúng khi classpath trỏ vào `out`. |
-| **C4: class-file major** | `javap -classpath out -verbose Hello` | Target 25 tạo major **69**. |
-| **A1: CLI arguments** | `java ArgsDemo.java Java 3` và `java ArgsDemo Java 3` | Ba dòng output giống nhau; binary đã được biên dịch trước. |
-| **A2: CLI invalid input** | `java ArgsDemo.java Java xxx` | Stderr rõ và **exit code 2**. |
-| **M1: overload `main`** | `java MainChoice.java a b` và không args | Launcher ưu tiên `main(String[])` ở cả hai trường hợp. |
-| **I1: implicit imports** | `java WordsReport.java` | `List/Map/Collectors` dùng được từ `java.base` mà không explicit import. |
-| **I2: `IO` class** | `java AskName.java` | Đọc input line, xử lý EOF và blank name đúng. |
-| **R1: báo cáo** | `java ReportCli.java ITEM-1 3 19.50` | Tổng **58.50**, in đúng SKU/quantity/price. |
-| **R2: binary báo cáo** | `javac --release 25 -d out ReportCli.java` rồi `java -cp out ReportCli ...` | Cùng kết quả với R1; nested record có classfile riêng. |
-| **V1: JDK 27 target 25** | Dùng `javac` JDK 27 với `--release 25` | Source hợp lệ, bytecode major **69**. |
-| **V2: runtime 25** | Chạy classfile target 25 trên JDK 25 thật | Không phụ thuộc vô tình vào API JDK 27. |
-| **N1: no main** | File compact thiếu launchable `main` | Compiler từ chối hoặc launcher báo lỗi phù hợp. |
-| **N2: wrong classpath** | Chạy `java -cp missing Hello` | Lỗi class loading rõ, phân biệt với compiler. |
-| **N3: stale class** | Sửa source rồi chỉ chạy `java Hello` | Xác định artifact chưa được build lại; `java Hello.java` dùng nội dung mới. |
+| **S1: run source** | `java Hello.java` | Prints greeting; no explicit `javac` step needed. |
+| **S2: no class emitted** | Run S1 in a **fresh, clean** directory then inspect filesystem. | Source-file mode does not emit `Hello.class` onto disk like `javac`. |
+| **C1: build bytecode** | `javac --release 25 Hello.java` | `Hello.class` exists and exit code 0. |
+| **C2: run binary** | `java Hello` | Identical behavior to source-file mode. |
+| **C3: separate build output** | `javac --release 25 -d out Hello.java`, `java -cp out Hello` | Runs properly when classpath points to `out`. |
+| **C4: class-file major** | `javap -classpath out -verbose Hello` | Target 25 yields major **69**. |
+| **A1: CLI arguments** | `java ArgsDemo.java Java 3` and `java ArgsDemo Java 3` | Identical three output lines; binary precompiled. |
+| **A2: CLI invalid input** | `java ArgsDemo.java Java xxx` | Clear stderr and **exit code 2**. |
+| **M1: `main` overload** | `java MainChoice.java a b` and no args | Launcher prioritizes `main(String[])` in both cases. |
+| **I1: implicit imports** | `java WordsReport.java` | `List/Map/Collectors` work from `java.base` without explicit import. |
+| **I2: `IO` class** | `java AskName.java` | Reads input line, handles EOF and blank names properly. |
+| **R1: report** | `java ReportCli.java ITEM-1 3 19.50` | Total **58.50**, prints exact SKU/quantity/price. |
+| **R2: report binary** | `javac --release 25 -d out ReportCli.java` then `java -cp out ReportCli ...` | Matches R1; nested record gets its own classfile. |
+| **V1: JDK 27 target 25** | Run JDK 27 `javac` with `--release 25` | Valid source, bytecode major **69**. |
+| **V2: runtime 25** | Run target-25 classfile on real JDK 25 | No accidental reliance on JDK 27 APIs. |
+| **N1: no main** | Compact file missing launchable `main` | Compiler rejects or launcher reports proper error. |
+| **N2: wrong classpath** | Run `java -cp missing Hello` | Clear class-loading error, distinct from compiler. |
+| **N3: stale class** | Edit source then run only `java Hello` | Confirms artifact wasn't rebuilt; `java Hello.java` uses new content. |
 
-### 13.2. So sánh output giữa hai đường thực thi
+### 13.2. Comparing Output Between the Two Execution Paths
 
-**Bash**, sau khi có `Hello.java`:
+**Bash**, once `Hello.java` exists:
 
 ```bash
 mkdir -p out
@@ -957,7 +957,7 @@ java -cp out Hello > compiled.txt
 diff -u direct.txt compiled.txt
 ```
 
-Nếu `diff` không có khác biệt, stdout hai đường đi là giống nhau. Trong **CI thực**, kiểm tra exit codes của từng lệnh, không chỉ diff. Các file `direct.txt` và `compiled.txt` là **artifacts mà người học tạo trong thư mục thực hành**, không phải tệp Worker lưu vào module Knowledge.
+If `diff` shows no differences, stdout from both paths matches. In **real CI**, check exit codes of each command, not only the diff. `direct.txt` and `compiled.txt` are **artifacts learners create in their practice directory**, not files the Worker saves into the Knowledge module.
 
 **PowerShell**:
 
@@ -979,11 +979,11 @@ if (($direct -join [Environment]::NewLine) -ne
 Write-Output "PASS: direct output equals compiled output"
 ```
 
-**Lưu ý:** `Hello` chỉ in một dòng nên phép so sánh trên đủ đơn giản. Với CLI lớn, cần kiểm tra stderr, exit codes, locale/encoding, dòng trống và nhiều arguments. Không so timestamp, random UUID hoặc các kết quả không xác định bằng string equality nếu hai lần chạy độc lập.
+**Note:** `Hello` only prints one line, keeping this comparison simple. For larger CLIs, check stderr, exit codes, locale/encoding, blank lines, and multiple arguments. Do not compare timestamps, random UUIDs, or non-deterministic outputs by string equality across independent runs.
 
-### 13.3. Positive và negative tests phải tách nhau
+### 13.3. Positive and Negative Tests Must Be Kept Separate
 
-Không đưa `BadMain.java`, `MissingMain.java` hoặc các file cố ý lỗi vào glob `javac *.java` của build chính, nếu không mọi bài thực hành đúng đều bị chặn. Có thể tách:
+Do not put `BadMain.java`, `MissingMain.java`, or intentionally broken files into the main build's `javac *.java` glob, or all valid exercises will be blocked. Separate them:
 
 ```text
 practice/
@@ -998,139 +998,139 @@ practice/
   out/
 ```
 
-Đây là cấu trúc gợi ý. **Negative compiler tests** đạt khi compiler từ chối **đúng nguyên nhân**, không phải chỉ vì lệnh shell không tìm thấy file.
+This is a suggested layout. **Negative compiler tests** pass when the compiler rejects **for the intended reason**, not simply because the shell command failed to find the file.
 
-### 13.4. Source-file mode không thay thế toàn bộ build tool
+### 13.4. Source-File Mode Does Not Replace a Full Build Tool
 
-Theo tài liệu launcher JDK 27, source-file mode:
+Per JDK 27 launcher docs, source-file mode:
 
-- Biên dịch source **trong bộ nhớ**, thuận tiện để chạy trực tiếp.
-- Xử lý lựa chọn environment như classpath/module path từ command trước tên file.
-- **Không vận hành đầy đủ annotation processing** như bước build với `javac`/Maven/Gradle; quy trình source-file mode **tắt annotation processing** theo launcher contract.
-- Không thay thế **unit/integration tests, resource packaging, code generation, dependency locking, SBOM, signing, vulnerability scanning**.
+- Compiles source **in memory**, convenient for direct execution.
+- Processes environment options like classpath/module path placed before the filename.
+- **Does not run full annotation processing** like builds via `javac`/Maven/Gradle; source-file mode **disables annotation processing** per launcher contract.
+- Does not replace **unit/integration tests, resource packaging, code generation, dependency locking, SBOM, signing, or vulnerability scanning**.
 
-Với dự án cần artifacts chạy lại trên máy khác, **biên dịch tường minh**, kiểm tra runtime version và đóng gói bằng công cụ có thể tái lập. `java Hello.java` là công cụ nhanh và đúng về mặt ngôn ngữ, nhưng không tự là hệ thống phân phối production.
+For projects needing artifacts runnable on other machines, **compile explicitly**, verify runtime versions, and package with reproducible tooling. `java Hello.java` is a fast, language-compliant tool, not a production distribution system.
 
-## 14. Bảo mật, hiệu năng và vận hành
+## 14. Security, Performance, and Operations
 
-### 14.1. Chạy source là thực thi code, không phải sandbox
+### 14.1. Running Source Is Executing Code, Not a Sandbox
 
-Một file `.java` có thể **đọc file, gọi network, chạy process, truy cập biến môi trường**, tùy quyền của tiến trình Java. Lệnh `java unknown.java` **không cô lập nội dung không tin cậy** chỉ vì compiler chạy trong memory:
+A `.java` file can **read files, make network calls, spawn processes, and read environment variables**, according to the Java process privileges. Running `java unknown.java` **does not isolate untrusted content** just because compilation happens in memory:
 
-- Không chạy `.java` từ website/email/gist chưa kiểm chứng.
-- Không chạy demo không tin cậy với quyền administrator/root hoặc môi trường chứa secrets.
-- Dùng môi trường cô lập với filesystem/network/tài nguyên bị giới hạn theo chính sách tổ chức.
-- Kiểm tra third-party dependencies và native libraries nếu app dùng classpath/module path bên ngoài.
+- Do not run `.java` files from unverified websites/emails/gists.
+- Do not run untrusted demos with administrator/root privileges or in environments holding secrets.
+- Use isolated environments with restricted filesystem/network/resources per organizational policy.
+- Vet third-party dependencies and native libraries if the app uses external classpath/module path entries.
 
-**Compact source giảm boilerplate, không làm code tự an toàn hơn.**
+**Compact source reduces boilerplate; it does not make code inherently safer.**
 
-### 14.2. CLI arguments và thông tin nhạy cảm
+### 14.2. CLI Arguments and Sensitive Information
 
-Arguments có thể lộ trong **process listings, shell history hoặc CI logs** tùy OS/công cụ. Không đặt mật khẩu, API token hoặc private key trực tiếp trong command-line args; dùng secret management phù hợp và không in secrets vào stdout/stderr. `ReportCli.java` chỉ nhận dữ liệu giả lập.
+Arguments can be exposed in **process listings, shell history, or CI logs** depending on OS/tooling. Do not place passwords, API tokens, or private keys directly in command-line args; use proper secret management and never print secrets to stdout/stderr. `ReportCli.java` uses mock data only.
 
-### 14.3. Không suy hiệu năng từ hình thức chạy
+### 14.3. Do Not Infer Performance From Execution Mode
 
-| Nhận định | Đúng/sai? | Lý do |
+| Claim | True / False? | Reason |
 |---|---|---|
-| “`java Hello.java` không biên dịch.” | **Sai.** | Compiler chạy trong source-file mode. |
-| “`javac` trước thì mọi lần chạy đều nhanh hơn đáng kể.” | **Không đủ căn cứ.** | Loại compile lúc launch, nhưng startup/JIT/workload vẫn chi phối. |
-| “Compact source làm thuật toán chạy nhanh hơn.” | **Sai.** | Chủ yếu giảm boilerplate trong source. |
-| “`-d out` làm chương trình nhanh hơn.” | **Sai về nguyên nhân.** | Chỉ thay thư mục xuất class files. |
-| “Một lần đo `Hello` đủ kết luận tốc độ hai chế độ.” | **Không.** | Cần nhiều mẫu, tách compile, startup và thời gian chạy. |
+| “`java Hello.java` does not compile.” | **False.** | Compiler runs in source-file mode. |
+| “Running `javac` first makes every run much faster.” | **Insufficient basis.** | Eliminates launch-time compile, yet startup/JIT/workload still dominate. |
+| “Compact source makes algorithms run faster.” | **False.** | Primarily reduces source boilerplate. |
+| “`-d out` makes the program faster.” | **False causality.** | Only changes class file output directory. |
+| “A single timing of `Hello` suffices to compare both modes.” | **No.** | Need multiple samples, separating compile, startup, and execution time. |
 
-Nếu CLI được chạy nhiều lần liên tục, biên dịch một lần thành `.class` có thể tránh chi phí compile lặp lại. Tuy nhiên không công bố hệ số tăng tốc cố định nếu chưa đo trong điều kiện đại diện.
+If a CLI is invoked repeatedly in succession, compiling once to `.class` avoids repeated compile overhead. Still, never cite fixed speedup factors without benchmarking under representative conditions.
 
-### 14.4. Encoding, locale và tài nguyên
+### 14.4. Encoding, Locale, and Resources
 
-Với source chứa tiếng Việt, nên lưu UTF-8 và có thể compile:
+For sources containing Vietnamese text, save as UTF-8 and optionally compile with:
 
 ```bash
 javac -encoding UTF-8 --release 25 Hello.java
 ```
 
-Terminal/font/OS code page cũng có thể ảnh hưởng output Unicode, kể cả khi source đúng. Nếu hiển thị ký tự lạ, kiểm tra encoding ở cả input, output và console.
+Terminal/font/OS code pages can also affect Unicode output even when the source is valid. If garbled characters appear, inspect encoding across input, output, and console.
 
-Với CLI có file/network I/O, vẫn cần **timeouts, size limits, input validation, try-with-resources, exit codes, observability và resource cleanup**. Một file ngắn có thể gây leaks/side effects như chương trình lớn.
+For CLIs performing file/network I/O, still apply **timeouts, size limits, input validation, try-with-resources, exit codes, observability, and resource cleanup**. A short file can cause leaks/side effects just like a large program.
 
-### 14.5. API public nên có explicit named types
+### 14.5. Public APIs Should Have Explicit Named Types
 
-Implicit class **không được đặt tên trong Java source** và không phù hợp để export như public reusable API. Javadoc JDK 25 cũng nêu rằng implicit class không định nghĩa API công khai như explicit classes. Khi cần library/SDK, dùng named packages/classes, public contracts và binary compatibility tests, thay vì phát hành tên binary của compact source như một cam kết lâu dài.
+An implicit class **cannot be named in Java source** and is unsuitable for export as a public reusable API. JDK 25 Javadoc also states that implicit classes do not define public APIs like explicit classes. When building a library/SDK, use named packages/classes, public contracts, and binary compatibility tests, rather than publishing a compact source's binary name as a long-term promise.
 
-## 15. Bài tập luyện tay, ma trận chấm điểm và câu hỏi ôn tập
+## 15. Hands-On Labs, Grading Rubric, and Review Questions
 
-### 15.1. Bài A — Chạy file source rồi tạo classfile
+### 15.1. Lab A — Run Source File Then Generate Classfile
 
-Tạo `Hello.java` như mục 3. Ghi lại kết quả từng bước:
+Create `Hello.java` as in Section 3. Record results step by step:
 
-1. Kiểm tra thư mục thực hành **chưa có `Hello.class`**.
-2. Chạy `java Hello.java`, xác minh đúng dòng xin chào.
-3. Kiểm tra **chưa có classfile do lần chạy source-file mode tạo**.
-4. Chạy `javac --release 25 Hello.java`.
-5. Xác minh có `Hello.class`.
-6. Chạy `java Hello`, so sánh output với bước 2.
-7. Chạy `javap -verbose Hello`, tìm **major version 69**.
+1. Verify practice directory **has no `Hello.class` yet**.
+2. Run `java Hello.java`, confirm the greeting line.
+3. Verify **no classfile was created by source-file mode**.
+4. Run `javac --release 25 Hello.java`.
+5. Confirm `Hello.class` exists.
+6. Run `java Hello`, compare output with step 2.
+7. Run `javap -verbose Hello`, locate **major version 69**.
 
-**Đạt:** giải thích được vì sao **`java Hello.java` và `java Hello` không đồng nghĩa**, dù ban đầu output giống nhau.
+**Pass:** explain why **`java Hello.java` and `java Hello` are not equivalent**, even when their initial outputs match.
 
-### 15.2. Bài B — Chạy từ output directory
+### 15.2. Lab B — Running From an Output Directory
 
-Biên dịch:
+Compile:
 
 ```bash
-# Tạo out trước khi chạy -d.
+# Create out before running -d.
 javac --release 25 -d out Hello.java
 java -cp out Hello
 ```
 
-**Yêu cầu:** thử bỏ `-cp out` trong một thư mục **không có `Hello.class` cũ**, rồi giải thích lỗi. Thêm lại `-cp out`, dùng `javap -classpath out -p -c Hello` và mô tả **default constructor** cùng instance `main`.
+**Task:** try omitting `-cp out` in a directory **with no old `Hello.class`**, and explain the error. Restore `-cp out`, run `javap -classpath out -p -c Hello`, and describe the **default constructor** and instance `main`.
 
-**Đạt:** biết classpath là một input của launcher/`javap`, không phải “JVM tự biết thư mục output”.
+**Pass:** know that classpath is an explicit input to the launcher/`javap`, not the JVM “automatically knowing the output directory”.
 
-### 15.3. Bài C — Dự đoán khi thay đổi source
+### 15.3. Lab C — Predicting Behavior After Source Changes
 
-Sau khi biên dịch `Hello.java`, sửa chuỗi output trong `Hello.java` thành nội dung mới **nhưng chưa biên dịch lại**.
+After compiling `Hello.java`, edit the output string in `Hello.java` to new content **without recompiling**.
 
-| Lệnh | Nội dung chạy? |
+| Command | Which Content Runs? |
 |---|---|
-| `java Hello.java` | **Source vừa sửa**. |
-| `java Hello` | **Binary từ lần biên dịch trước**. |
-| `javac --release 25 Hello.java` rồi `java Hello` | **Binary mới**, phản ánh source vừa sửa. |
+| `java Hello.java` | **Newly edited source**. |
+| `java Hello` | **Binary from previous compilation**. |
+| `javac --release 25 Hello.java` then `java Hello` | **New binary**, reflecting edited source. |
 
-**Đạt:** không nhầm vấn đề stale artifacts với cache JVM hay lỗi JDK.
+**Pass:** do not confuse stale artifacts with JVM caching or a JDK bug.
 
-### 15.4. Bài D — Dùng tham số dòng lệnh
+### 15.4. Lab D — Using Command-Line Arguments
 
-Từ `ArgsDemo.java` ở mục 6:
+From `ArgsDemo.java` in Section 6:
 
-1. Chạy `java ArgsDemo.java Java 3`, phải có ba dòng.
-2. Chạy `java ArgsDemo.java "Hello World" 2`, phải có hai dòng.
-3. Chạy `java ArgsDemo.java Java 0` và `java ArgsDemo.java Java x`, phải lỗi có kiểm soát.
-4. Biên dịch `javac --release 25 ArgsDemo.java` và chạy lại với `java ArgsDemo ...`.
-5. Kiểm tra exit code và stderr; không chỉ nhìn stdout.
+1. Run `java ArgsDemo.java Java 3`; must print three lines.
+2. Run `java ArgsDemo.java "Hello World" 2`; must print two lines.
+3. Run `java ArgsDemo.java Java 0` and `java ArgsDemo.java Java x`; must fail cleanly.
+4. Compile `javac --release 25 ArgsDemo.java` and re-run with `java ArgsDemo ...`.
+5. Inspect exit codes and stderr; do not look only at stdout.
 
-**Đạt:** giải thích được arguments đặt **sau** tên file/tên class, còn JVM options đặt **trước** target.
+**Pass:** explain arguments go **after** filename/class name, while JVM options go **before** target.
 
-### 15.5. Bài E — Chọn `main` theo chữ ký
+### 15.5. Lab E — Choosing `main` by Signature
 
-Tạo `MainChoice.java` trong mục 7. Giải thích vì sao **`void main(String[] args)` được chọn** ngay cả khi không truyền tham số. Thay cả hai `main` bằng **chỉ `void main()`**, chạy lại và so sánh. Sau đó thử thay `void main()` bằng `int main()` trong một file thí nghiệm riêng và dự đoán compiler/launcher báo lỗi gì.
+Create `MainChoice.java` from Section 7. Explain why **`void main(String[] args)` is chosen** even when zero arguments are passed. Replace both `main`s with **only `void main()`**, re-run, and compare. Then try replacing `void main()` with `int main()` in a separate test file and predict what the compiler/launcher reports.
 
-**Đạt:** biết quy tắc **ưu tiên `main(String[])`**, không nhầm “có zero command-line arguments” với “chọn zero-parameter main”.
+**Pass:** know the rule **prioritizing `main(String[])`**, never confusing “zero command-line arguments” with “picking zero-parameter main”.
 
-### 15.6. Bài F — Input line và EOF
+### 15.6. Lab F — Line Input and EOF
 
-Từ `AskName.java`:
+From `AskName.java`:
 
-1. Chạy tương tác, nhập tên hợp lệ.
-2. Thử một dòng trống.
-3. Chuyển EOF (trong shell phù hợp) và xem code xử lý `null`.
-4. Giải thích vì sao không nên mở thêm `Scanner(System.in)` sau lần gọi `IO.readln`.
-5. Viết một phiên bản dùng chỉ `BufferedReader` thay cho `IO` và so semantics.
+1. Run interactively, enter a valid name.
+2. Try an empty line.
+3. Send EOF (in an appropriate shell) and observe how the code handles `null`.
+4. Explain why you must not open `Scanner(System.in)` after calling `IO.readln`.
+5. Write a version using only `BufferedReader` instead of `IO` and compare semantics.
 
-**Đạt:** không gây `NullPointerException` khi EOF, không trộn hai readers trên một nguồn input.
+**Pass:** no `NullPointerException` on EOF, never mixing two readers on one input source.
 
-### 15.7. Bài G — Tính tiền và kiểm tra dữ liệu
+### 15.7. Lab G — Price Calculation and Data Validation
 
-Chạy `ReportCli.java` ở mục 10 với:
+Run `ReportCli.java` from Section 10 with:
 
 ```text
 ITEM-1 3 19.50     -> Total: 58.50
@@ -1141,13 +1141,13 @@ ITEM-5 2 19.999    -> Error, exit code 2
 ITEM-6 x 19.50     -> Error, exit code 2
 ```
 
-Hãy so sánh kết quả **source mode** với **compiled mode**, rồi dùng `javap` kiểm tra các file `ReportCli.class` và `ReportCli$Receipt.class` nếu compiler JDK hiện tại sinh theo tên đó.
+Compare **source mode** and **compiled mode** results, then use `javap` to inspect `ReportCli.class` and `ReportCli$Receipt.class` if emitted under those names by your JDK compiler.
 
-**Đạt:** hiểu một compact source có thể tạo **nhiều class files** khi khai báo nested record; kiểm thử exit code và dữ liệu thay vì chỉ kiểm tra có text output.
+**Pass:** understand a single compact source can emit **multiple class files** when declaring nested records; test exit codes and data rather than merely checking text output exists.
 
-### 15.8. Bài H — Chuyển chương trình gọn thành ordinary class
+### 15.8. Lab H — Migrating a Compact Program to an Ordinary Class
 
-Chuyển `WordsReport.java` thành:
+Convert `WordsReport.java` into:
 
 ```java
 import java.util.List;
@@ -1157,106 +1157,106 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public final class WordsReportApp {
-    // Đưa field, helper và main từ compact source vào đây.
-    // Có thể giữ instance main trên JDK 25+.
+    // Move field, helper, and main from compact source here.
+    // Instance main can be retained on JDK 25+.
 }
 ```
 
-Đây là **khung bài tập**, không phải source chạy độc lập. Mục tiêu:
+This is an **exercise skeleton**, not standalone runnable source. Goals:
 
-- Ghi imports rõ ràng vì ordinary class không được implicit module import toàn `java.base`.
-- Giữ phép kiểm tra count map và output như cũ.
-- Biên dịch `javac --release 25 WordsReportApp.java`, chạy `java WordsReportApp`.
-- Nếu cần package, chuyển sang `src/example/app/WordsReportApp.java` và launch bằng **fully qualified name**.
+- Write explicit imports since ordinary classes lack implicit module import of all `java.base`.
+- Keep the count map check and output as before.
+- Compile `javac --release 25 WordsReportApp.java`, run `java WordsReportApp`.
+- If needing a package, move to `src/example/app/WordsReportApp.java` and launch by **fully qualified name**.
 
-**Đạt:** không phụ thuộc tên implicit class khi bắt đầu phát triển API/phân phối lớn hơn.
+**Pass:** do not depend on implicit class names when moving toward larger APIs/distribution.
 
-### 15.9. Câu hỏi tự đánh giá
+### 15.9. Self-Check Questions
 
-1. `java Hello.java` vào **source-file mode** hay class-file mode?
-2. Source-file mode có biên dịch Java không? Output classfile có được ghi ra đĩa mặc định không?
-3. `javac --release 25 Hello.java` có tạo artifact nào?
-4. Vì sao `java Hello.class` không tương đương `java Hello`?
-5. Sau `javac --release 25 -d out Hello.java`, launcher nào đúng để chạy?
-6. Sửa `Hello.java` rồi chạy `java Hello` mà thấy output cũ thì nguyên nhân thường là gì?
-7. Compact source ở Java 23 là final hay preview? Khi nào trở thành final?
-8. Có cần `--enable-preview` để chạy `void main()` trong compact source ở JDK 25/27 không?
-9. `IO.println` thuộc package nào trên JDK 25? Có thể viết `println(...)` không qualifier mặc định không?
-10. Vì sao trong compact source dùng `List`/`Map` mà không khai báo imports?
-11. Ordinary class ở JDK 25 có tự import toàn module `java.base` như compact source không?
-12. `void main(String[] args)` có phải `static` hoặc `public` không?
-13. Nếu tồn tại cả `main()` và `main(String[])`, method nào được ưu tiên?
-14. Tại sao launcher có thể chạy instance method `main`?
-15. Tên `Hello` trong `Hello.class` có phải Java source-level name hợp lệ để class khác `new Hello()` không?
-16. Một file compact có nested `record Receipt` sẽ tạo một hay nhiều `.class`?
-17. `javap -verbose` giúp phân biệt major **69** và **71** ra sao?
-18. Vì sao `java --source 25 Hello.java` trên JDK 27 vẫn không có nghĩa “chạy bằng JVM 25”?
-19. `java --release 25 Hello.java` có phải đúng launcher syntax không?
-20. `IO.readln` có thể trả `null` trong trường hợp nào?
-21. Vì sao không nên dùng `IO.readln` rồi đọc tiếp `System.in` qua một reader khác?
-22. Vì sao chạy source không được xem là sandbox cho code tải từ Internet?
-23. Chạy file `.java` trực tiếp có thay Maven/Gradle annotation processing và dependency management không?
-24. Khi cần public reusable library API, nên dùng compact implicit class hay ordinary named class?
+1. Does `java Hello.java` enter **source-file mode** or class-file mode?
+2. Does source-file mode compile Java? Are classfile outputs written to disk by default?
+3. What artifact does `javac --release 25 Hello.java` produce?
+4. Why is `java Hello.class` not equivalent to `java Hello`?
+5. After `javac --release 25 -d out Hello.java`, what is the right launcher command to run?
+6. If you edit `Hello.java` and run `java Hello` yet see old output, what is the usual cause?
+7. Was compact source in Java 23 final or preview? When did it become final?
+8. Is `--enable-preview` needed to run `void main()` in compact source on JDK 25/27?
+9. Which package does `IO.println` belong to in JDK 25? Can bare `println(...)` be written by default?
+10. Why can `List`/`Map` be used in compact source without declaring imports?
+11. Does an ordinary class in JDK 25 auto-import the entire `java.base` module like compact source?
+12. Must `void main(String[] args)` be `static` or `public`?
+13. If both `main()` and `main(String[])` exist, which method takes precedence?
+14. Why can the launcher run an instance `main` method?
+15. Is `Hello` in `Hello.class` a valid Java source-level name for another class to write `new Hello()`?
+16. Will a compact file with a nested `record Receipt` produce one or multiple `.class` files?
+17. How does `javap -verbose` help distinguish major **69** and **71**?
+18. Why does `java --source 25 Hello.java` on JDK 27 still not mean “running on JVM 25”?
+19. Is `java --release 25 Hello.java` valid launcher syntax?
+20. Under what circumstance can `IO.readln` return `null`?
+21. Why should you not use `IO.readln` and then continue reading `System.in` via another reader?
+22. Why is running source not considered a sandbox for code downloaded from the Internet?
+23. Does running a `.java` file directly replace Maven/Gradle annotation processing and dependency management?
+24. When needing a public reusable library API, should you use a compact implicit class or an ordinary named class?
 
-### 15.10. Đáp án định hướng
+### 15.10. Guided Answers
 
-| Câu | Trả lời trọng tâm |
+| Question | Key Answer |
 |---|---|
-| **1–3** | Source-file mode biên dịch **trong bộ nhớ**; `javac` tạo `.class` persistent. |
-| **4–6** | Launcher class mode nhận **binary class name**; `-cp out` khi build với `-d out`; stale class cần compile lại. |
-| **7–9** | Java 23 preview JEP 477, final JDK 25 JEP 512; không preview flag; `java.lang.IO`, static methods không implicit static-import. |
-| **10–11** | Compact source implicit `import module java.base;`; ordinary class không tự có module import đó. |
-| **12–14** | Instance main được hỗ trợ; nếu có cả hai, chọn `main(String[])`, launcher tạo instance cho nonstatic method. |
-| **15–16** | Implicit class name do host/compiler quyết định, không là source-level type để tham chiếu; nested record có classfile riêng. |
-| **17–19** | 69 = Java 25, 71 = Java 27; `--source` thuộc launcher, `--release` thuộc `javac`; target source không đổi JVM. |
-| **20–21** | EOF → `null`; reader có thể buffer nhiều bytes, không trộn cùng `System.in`. |
-| **22–24** | Source execution có quyền tiến trình, không sandbox/build pipeline; public API nên dùng explicit named classes. |
+| **1–3** | Source-file mode compiles **in memory**; `javac` produces persistent `.class`. |
+| **4–6** | Launcher class mode takes a **binary class name**; `-cp out` when building with `-d out`; stale classes need recompiling. |
+| **7–9** | Java 23 preview JEP 477, final JDK 25 JEP 512; no preview flag; `java.lang.IO`, static methods are not implicitly static-imported. |
+| **10–11** | Compact source has implicit `import module java.base;`; ordinary classes do not automatically have that module import. |
+| **12–14** | Instance main is supported; if both exist, picks `main(String[])`, launcher instantiates an object for non-static methods. |
+| **15–16** | Implicit class name is chosen by host/compiler, not a referenceable source-level type; nested record gets its own classfile. |
+| **17–19** | 69 = Java 25, 71 = Java 27; `--source` belongs to launcher, `--release` belongs to `javac`; target source does not swap the JVM. |
+| **20–21** | EOF → `null`; reader may buffer extra bytes, do not mix on `System.in`. |
+| **22–24** | Source execution carries process privileges, not a sandbox/build pipeline; public APIs should use explicit named classes. |
 
-### 15.11. Tiêu chí đánh giá bài học
+### 15.11. Lesson Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Tốt |
+| Criterion | Needs Improvement | Proficient | Advanced |
 |---|---|---|---|
-| **Hai chế độ chạy** | Không phân biệt `java Hello.java`/`java Hello`. | Chạy cả hai và giải thích khác output artifact. | Chỉ ra lỗi stale class và classpath. |
-| **Class file** | Không biết vị trí `.class`. | Dùng `javac -d` và `javap`. | Giải thích major version/implicit name/nested record. |
-| **Input** | Không kiểm tra args/EOF. | Có error path, exit code, validation. | Tách stdout/stderr, không log secrets, có negative tests. |
-| **Phiên bản JDK** | Dùng preview cũ ở JDK 25. | Biết JEP 512 final, không cần preview. | Build `--release 25` trên JDK 27 và test runtime 25 thật. |
-| **Thiết kế** | Dùng implicit class như public API. | Chọn compact cho chương trình nhỏ. | Biết thời điểm chuyển sang named packages/modules. |
+| **Two execution modes** | Cannot distinguish `java Hello.java`/`java Hello`. | Runs both and explains output artifact differences. | Identifies stale-class and classpath bugs. |
+| **Class files** | Unaware of `.class` location. | Uses `javac -d` and `javap`. | Explains major version/implicit name/nested record. |
+| **Input** | Does not validate args/EOF. | Has error paths, exit codes, validation. | Separates stdout/stderr, logs no secrets, writes negative tests. |
+| **JDK versions** | Uses legacy preview on JDK 25. | Knows JEP 512 is final, no preview needed. | Builds `--release 25` on JDK 27 and tests on real 25 runtime. |
+| **Design** | Uses implicit class as public API. | Picks compact for small programs. | Knows when to move to named packages/modules. |
 
-## 16. Nguồn chính thức và tổng kết
+## 16. Official Sources and Summary
 
-### 16.1. Lộ trình phát triển tính năng
+### 16.1. Feature Evolution Roadmap
 
-- [OpenJDK — JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477): **JDK 23**, nguồn gốc những ví dụ compact/implicit class.
-- [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495): **JDK 24**, tiếp tục thử nghiệm ngôn ngữ.
-- [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): **JDK 25**, chính thức hóa cú pháp và quy tắc launchable main.
-- [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511): **JDK 25**, căn cứ cho implicit module import `java.base` trong compact source files.
+- [OpenJDK — JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477): **JDK 23**, origin of compact/implicit class examples.
+- [OpenJDK — JEP 495: Simple Source Files and Instance Main Methods (Fourth Preview)](https://openjdk.org/jeps/495): **JDK 24**, continued language prototyping.
+- [OpenJDK — JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): **JDK 25**, finalizes syntax and launchable `main` rules.
+- [OpenJDK — JEP 511: Module Import Declarations](https://openjdk.org/jeps/511): **JDK 25**, basis for implicit `java.base` module import in compact source files.
 
-### 16.2. Hướng dẫn Java và đặc tả ngôn ngữ
+### 16.2. Java Guides and Language Specifications
 
-- [Oracle — Compact Source Files and Instance Main Methods, JDK 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): ví dụ **`java HelloWorld.java`**, **`javac HelloWorld.java; java HelloWorld`**, quy tắc chọn main, implicit class và `IO`.
-- [Oracle — Compact Source Files and Instance Main Methods, JDK 27](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html): xác nhận tính năng final tiếp tục được hỗ trợ trong JDK hiện hành.
-- [JLS Java SE 25 — `7.3 Compilation Units`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3): compact compilation unit và implicit import `java.base`.
-- [JLS Java SE 25 — `8.1.8 Implicitly Declared Classes`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8): final class, unnamed package, implicit constructor, source naming restrictions.
-- [JLS Java SE 25 — `12.1.4 Invoke a main Method`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): lựa chọn launchable instance/static `main`, ưu tiên `String[]`.
-- [Oracle — `java.lang.IO` API, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): `print`, `println`, `readln`, EOF và cảnh báo không trộn `System.in` readers.
+- [Oracle — Compact Source Files and Instance Main Methods, JDK 25](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): **`java HelloWorld.java`**, **`javac HelloWorld.java; java HelloWorld`** examples, main selection rules, implicit class, and `IO`.
+- [Oracle — Compact Source Files and Instance Main Methods, JDK 27](https://docs.oracle.com/en/java/javase/27/language/compact-source-files-instance-main-methods.html): confirms final feature continues to be supported in current JDK.
+- [JLS Java SE 25 — §7.3 Compilation Units](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.3): compact compilation unit and implicit `java.base` import.
+- [JLS Java SE 25 — §8.1.8 Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8): final class, unnamed package, implicit constructor, source naming restrictions.
+- [JLS Java SE 25 — §12.1.4 Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): launchable instance/static `main` selection, `String[]` priority.
+- [Oracle — `java.lang.IO` API, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/IO.html): `print`, `println`, `readln`, EOF, and warning against mixing `System.in` readers.
 
-### 16.3. Các công cụ biên dịch và quan sát
+### 16.3. Compilation and Inspection Tools
 
-- [Oracle — `java` Launcher, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `java Hello.java` chọn **source-file mode**, `--source`, arguments và compiler in-memory.
-- [Oracle — `java` Launcher, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): source-file mode hiện hành, classpath/module path options, annotations processing và launcher behavior.
-- [Oracle — `javac` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `-encoding`, `-d` và class-file outputs.
-- [Oracle — `javap` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): `-p`, `-c`, `-verbose` và `-classpath` để inspect compiled classes.
-- [Oracle — JVM Class File Format, Java SE 25](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): cấu trúc `.class` và major/minor versions.
-- [Oracle — Java Language Changes JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): mốc compact source files/instance main không còn preview.
+- [Oracle — `java` Launcher, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `java Hello.java` selects **source-file mode**, `--source`, arguments, and in-memory compiler.
+- [Oracle — `java` Launcher, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): current source-file mode, classpath/module path options, annotation processing, and launcher behavior.
+- [Oracle — `javac` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--release`, `-encoding`, `-d`, and class-file outputs.
+- [Oracle — `javap` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): `-p`, `-c`, `-verbose`, and `-classpath` to inspect compiled classes.
+- [Oracle — JVM Class File Format, Java SE 25](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html): `.class` structure and major/minor versions.
+- [Oracle — Java Language Changes JDK 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): milestone where compact source files/instance main left preview.
 
-### 16.4. Bốn nguyên tắc cần ghi nhớ
+### 16.4. Four Principles to Remember
 
-**Một — Java vẫn biên dịch:** `java Hello.java` sử dụng compiler **trong bộ nhớ** rồi chạy; `javac Hello.java` sinh **`Hello.class` trên đĩa**. Hai cách có thể cho cùng output, nhưng **artifact và quy trình build** khác nhau.
+**One — Java still compiles:** `java Hello.java` uses the compiler **in memory** and runs; `javac Hello.java` produces **`Hello.class` on disk**. Both can yield the same output, yet **artifacts and build workflows** differ.
 
-**Hai — Tên launch không phải public type:** JDK thường chọn `Hello` từ tên file làm implicit binary name, nhưng **Java source không được tham chiếu implicit class bằng tên đó**. Khi xây thư viện/API công khai, chuyển sang explicit named class.
+**Two — Launch name is not a public type:** JDKs typically choose `Hello` from the filename as an implicit binary name, yet **Java source cannot reference the implicit class by that name**. When building public libraries/APIs, switch to explicit named classes.
 
-**Ba — Tính năng hiện hành đã final:** compact source files, instance main methods và `java.lang.IO` chính thức từ **JDK 25**. Không sao chép tutorial preview JDK 23/24, không thêm `--enable-preview` vô cớ và không dùng cú pháp `java.io.IO`/`println` không qualifier kiểu preview cũ.
+**Three — Current features are final:** compact source files, instance main methods, and `java.lang.IO` became official in **JDK 25**. Do not copy JDK 23/24 preview tutorials, do not add `--enable-preview` unnecessarily, and do not use old preview `java.io.IO`/unqualified `println` syntax.
 
-**Bốn — Kiểm chứng cả hai đường:** dùng **source-file mode** cho thử nghiệm nhanh, **`javac --release 25` + classpath** cho artifact có thể tái sử dụng; kiểm tra **`javap`, arguments, EOF, exit code, binary version và stale build** trước khi chuyển lên CI/production.
+**Four — Verify both paths:** use **source-file mode** for quick experiments, **`javac --release 25` + classpath** for reusable artifacts; verify **`javap`, arguments, EOF, exit codes, binary versions, and stale builds** before promoting to CI/production.
 
-**Kết luận:** Chương trình gọn cho phép học và viết Java hiện đại với ít ceremony hơn, nhưng **không làm mất cơ chế classfile/JVM của Java**. Biết chính xác khi nào launcher biên dịch ngầm, khi nào compiler ghi `.class` và làm sao chạy đúng artifact là nền tảng để chuyển từ demo nhỏ sang ứng dụng có thể kiểm thử, bảo trì và triển khai tin cậy.
+**Conclusion:** Compact programs let you learn and write modern Java with less ceremony, yet **do not eliminate Java's classfile/JVM mechanics**. Knowing precisely when the launcher compiles implicitly, when the compiler writes `.class`, and how to run the right artifact is the foundation for growing small demos into testable, maintainable, and reliably deployable applications.

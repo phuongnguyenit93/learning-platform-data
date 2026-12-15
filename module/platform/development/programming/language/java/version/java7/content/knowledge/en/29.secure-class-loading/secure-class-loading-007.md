@@ -1,30 +1,30 @@
-# Tránh khóa chéo khi ủy quyền giữa nhiều ClassLoader
+# Avoiding Deadlocks When Delegating Across Multiple ClassLoaders
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Trong Java, một `ClassLoader` có thể **ủy quyền** cho loader khác tìm và nạp một lớp. Khi nhiều luồng đồng thời yêu cầu những lớp khác nhau qua nhiều loader, các lời gọi lồng nhau có thể giữ khóa của loader này rồi chờ khóa của loader kia, tạo ra **deadlock (khóa chéo)**.
+In Java, one `ClassLoader` can **delegate** to another loader to locate and load a class. When multiple threads concurrently request different classes across multiple loaders, nested calls can hold one loader's lock and wait on another loader's lock, creating a **deadlock (cross-locking)**.
 
-Bài này tập trung vào cách nhận diện, phòng tránh và chẩn đoán deadlock khi class loading có **nhiều loader**:
+This lesson focuses on how to identify, prevent, and diagnose deadlocks when class loading involves **multiple loaders**:
 
-- Hiểu quan hệ giữa `ClassLoader.loadClass`, ủy quyền và khóa trong lúc nạp lớp.
-- Thấy vì sao luồng T1 giữ khóa của L1 rồi chờ L2, còn T2 giữ L2 rồi chờ L1 có thể làm chương trình đứng mãi.
-- Ưu tiên sơ đồ ủy quyền **không có chu trình**, và dùng cơ chế **parallel-capable class loader** khi thực sự cần mô hình ủy quyền phi phân cấp.
-- Sử dụng đúng `registerAsParallelCapable()`, `getClassLoadingLock(String)` và quy tắc override `findClass`/`loadClass` của Java 17+.
-- Kiểm tra bằng một chương trình Java 17+ chạy được, nạp lớp đồng thời qua chuỗi nhiều loader, có timeout và output xác định.
-- Phân biệt loại deadlock được khóa theo tên lớp giúp tránh với các vòng phụ thuộc vẫn có thể deadlock ngay cả khi loader đã đăng ký parallel-capable.
+- Understand the relationship between `ClassLoader.loadClass`, delegation, and locks during class loading.
+- See why thread T1 holding L1's lock and waiting on L2, while T2 holds L2 and waits on L1, can hang the program forever.
+- Prefer **acyclic** delegation topologies, and use the **parallel-capable class loader** mechanism when non-hierarchical delegation models are genuinely needed.
+- Properly use Java 17+'s `registerAsParallelCapable()`, `getClassLoadingLock(String)`, and rules for overriding `findClass`/`loadClass`.
+- Verify with a runnable Java 17+ program loading classes concurrently across a multi-loader chain, with timeouts and deterministic output.
+- Distinguish deadlocks that per-class-name locking helps avoid from dependency cycles that can still deadlock even when loaders are registered as parallel-capable.
 
-`registerAsParallelCapable` và `getClassLoadingLock` được đưa vào từ Java 7 và **vẫn là API chính thức trong Java 17+**. Kiến thức ở đây áp dụng cho class loader tùy chỉnh đang được sử dụng, không dựa vào cơ chế hoặc cờ tương thích đã lỗi thời.
+`registerAsParallelCapable` and `getClassLoadingLock` were introduced in Java 7 and **remain official APIs in Java 17+**. The knowledge here applies to custom class loaders currently in use, without relying on obsolete compatibility flags or mechanisms.
 
-## 2. Ủy quyền giữa loader là gì?
+## 2. What Is Delegation Between Loaders?
 
-Khi có yêu cầu `loader.loadClass("com.example.Widget")`, mặc định `ClassLoader.loadClass(String, boolean)`:
+Upon a `loader.loadClass("com.example.Widget")` request, default `ClassLoader.loadClass(String, boolean)`:
 
-1. Kiểm tra lớp có được loader này nạp trước đó chưa (`findLoadedClass`).
-2. Thử ủy quyền cho **parent loader**; nếu không có parent, thử bootstrap loader.
-3. Nếu chưa tìm thấy, gọi `findClass(name)` của loader hiện tại.
-4. Nếu yêu cầu liên kết lớp, thực hiện `resolveClass` khi thích hợp.
+1. Checks whether the class was previously loaded by this loader (`findLoadedClass`).
+2. Attempts to delegate to the **parent loader**; if there is no parent, tries the bootstrap loader.
+3. If not yet found, calls the current loader's `findClass(name)`.
+4. If class linking is requested, performs `resolveClass` when appropriate.
 
-Những bước này thể hiện **mô hình parent-first** mặc định. Khi mọi loader chỉ ủy quyền lên một cây cha cố định, đồ thị phụ thuộc thường không có vòng.
+These steps represent the default **parent-first model**. When all loaders delegate upward along a fixed parent tree, the dependency graph is typically acyclic.
 
 ~~~text
               Bootstrap
@@ -36,52 +36,52 @@ Những bước này thể hiện **mô hình parent-first** mặc định. Khi 
          Plugin-A    Plugin-B
 ~~~
 
-Mũi tên “↑” biểu thị “hỏi loader cha trước”. Plugin-A và Plugin-B cùng đi lên cha, không cần gọi ngược nhau để tìm lớp.
+The “↑” arrow denotes “ask the parent loader first.” Plugin-A and Plugin-B both go upward to the parent and do not need to call back into each other to find classes.
 
-Trong hệ thống plugin, module động hoặc bộ nạp thư viện riêng, có thể có cơ chế **ủy quyền ngang**: L1 hỏi L2 về một nhóm class, L2 hỏi L3 cho nhóm khác. Đó là trường hợp cần thiết kế cẩn thận. Việc một loader biết một loader khác không tự gây deadlock; rủi ro nằm ở **đường gọi đang giữ khóa và yêu cầu khóa khác**.
+In plugin systems, dynamic modules, or isolated library loaders, **horizontal delegation** can exist: L1 asks L2 for one group of classes, and L2 asks L3 for another group. That case requires careful design. One loader knowing another loader does not cause deadlock by itself; the risk lies in **a call path holding a lock and requesting another lock**.
 
-### Tên lớp và loader định nghĩa lớp
+### Class Name and Defining Loader
 
-Tên binary như `com.example.Widget` chưa đủ để xác định một kiểu ở runtime. **Defining class loader** cũng ảnh hưởng danh tính class. Một yêu cầu `loadClass` có thể trả về `Class<?>` thực sự do **loader được ủy quyền** định nghĩa. Vì vậy đừng nhầm “loader được gọi để tìm lớp” với “loader đã `defineClass` cho lớp đó”.
+A binary name such as `com.example.Widget` is not enough to identify a type at runtime. The **defining class loader** also determines class identity. A `loadClass` call can return a `Class<?>` actually defined by a **delegated loader**. Thus do not confuse “the loader called to locate the class” with “the loader that called `defineClass` for that class.”
 
-## 3. Deadlock phát sinh như thế nào?
+## 3. How Does Deadlock Arise?
 
-Giả sử hai custom loader **không parallel-capable**, mỗi loader sử dụng một khóa chung cho mọi class nó nạp. Hai luồng chạy đồng thời:
+Suppose two **non-parallel-capable** custom loaders each use one shared lock for all classes they load. Two threads run concurrently:
 
 ~~~text
 Thread T1                                 Thread T2
 ----------------------------------        ---------------------------------
 L1.loadClass("pkg.A")                     L2.loadClass("pkg.C")
-  giữ khóa monitor L1                      giữ khóa monitor L2
-  cần nạp pkg.B qua L2                     cần nạp pkg.D qua L1
-  đợi khóa L2  ───────────────┐          ┌── đợi khóa L1
-                             │          │
-                             └── VÒNG CHỜ ┘
+  holds L1 monitor lock                     holds L2 monitor lock
+  needs L2 to load pkg.B                    needs L1 to load pkg.D
+  waits for L2 lock ───────────┐          ┌── waits for L1 lock
+                               │          │
+                               └── CYCLE ─┘
 ~~~
 
-Thứ tự chờ:
+Wait sequence:
 
-1. T1 đang nạp `pkg.A` bằng L1, giữ khóa L1.
-2. T2 đang nạp `pkg.C` bằng L2, giữ khóa L2.
-3. Trong quá trình định nghĩa/liên kết lớp hoặc quy tắc delegate, T1 cần L2 nạp `pkg.B` nên phải lấy khóa L2, nhưng T2 đang giữ.
-4. T2 đồng thời cần L1 nạp `pkg.D` nên phải lấy khóa L1, nhưng T1 đang giữ.
-5. Không luồng nào nhả khóa cho đến khi lời gọi `loadClass` lồng bên trong kết thúc. T1 đợi T2, T2 đợi T1 → **deadlock**.
+1. T1 is loading `pkg.A` with L1, holding lock L1.
+2. T2 is loading `pkg.C` with L2, holding lock L2.
+3. During class definition/linking or delegation rules, T1 needs L2 to load `pkg.B` and must acquire lock L2, which T2 holds.
+4. Simultaneously T2 needs L1 to load `pkg.D` and must acquire lock L1, which T1 holds.
+5. Neither thread releases its lock until the nested `loadClass` call completes. T1 waits on T2, T2 waits on T1 → **deadlock**.
 
-Điểm mấu chốt: `A`, `B`, `C`, `D` **có thể là các lớp hoàn toàn khác tên**. Nếu khóa duy nhất là cả đối tượng loader, yêu cầu nạp lớp không liên quan cũng bị chặn, làm tăng khả năng hình thành vòng chờ giữa các loader.
+Key point: `A`, `B`, `C`, `D` **can be completely differently named classes**. If the sole lock is the entire loader object, unrelated class load requests also get blocked, increasing the likelihood of wait cycles between loaders.
 
-**Deadlock không giống `ClassNotFoundException`:** lỗi “không tìm thấy lớp” thường làm lời gọi thất bại; deadlock khiến các luồng đợi nhau và không nhận được kết quả. `ClassCircularityError` nói về vòng trong quan hệ class/interface theo JVM và không đồng nghĩa với mọi deadlock ủy quyền.
+**Deadlock is not `ClassNotFoundException`:** a “class not found” error causes the call to fail; deadlock makes threads wait on each other and yield no result. `ClassCircularityError` refers to cycles in JVM class/interface relationships and is not synonymous with every delegation deadlock.
 
-## 4. Khóa theo từng tên lớp: parallel-capable class loader
+## 4. Per-Class-Name Locking: Parallel-Capable Class Loaders
 
-API `ClassLoader` có hai cơ chế khóa quan trọng:
+The `ClassLoader` API has two key locking modes:
 
-- **Loader không đăng ký parallel-capable:** `getClassLoadingLock(name)` mặc định trả về chính **đối tượng loader (`this`)**. Các yêu cầu nạp tên lớp khác nhau qua loader đó có thể bị tuần tự hóa trên cùng monitor.
-- **Loader đăng ký parallel-capable:** `getClassLoadingLock(name)` mặc định trả về một đối tượng khóa riêng gắn với **tên binary của lớp trong loader đó**. Các yêu cầu nạp tên khác nhau có thể thực hiện đồng thời.
+- **Loader not registered as parallel-capable:** `getClassLoadingLock(name)` defaults to returning **the loader object itself (`this`)**. Requests loading different class names through that loader can be serialized on the same monitor.
+- **Loader registered as parallel-capable:** `getClassLoadingLock(name)` defaults to returning a dedicated lock object tied to the **class's binary name within that loader**. Requests loading different names can proceed concurrently.
 
 ~~~text
-Không parallel-capable:
+Not parallel-capable:
   L1 + "pkg.A"  ---> [LOCK: L1]
-  L1 + "pkg.D"  ---> [LOCK: L1]    // cùng khóa
+  L1 + "pkg.D"  ---> [LOCK: L1]    // same lock
   L2 + "pkg.B"  ---> [LOCK: L2]
   L2 + "pkg.C"  ---> [LOCK: L2]
 
@@ -92,26 +92,26 @@ Parallel-capable:
   L2 + "pkg.C"  ---> [LOCK: (L2,C)]
 ~~~
 
-Với ví dụ T1/T2 ở mục 3, T1 giữ `(L1,A)` rồi yêu cầu `(L2,B)`; T2 giữ `(L2,C)` rồi yêu cầu `(L1,D)`. Những khóa khác nhau này cho phép hai chuỗi tiếp tục thay vì chờ khóa **toàn bộ** L1 hoặc L2.
+With the T1/T2 example from section 3, T1 holds `(L1,A)` and requests `(L2,B)`; T2 holds `(L2,C)` and requests `(L1,D)`. These distinct locks allow both chains to proceed instead of waiting on **the entirety** of L1 or L2.
 
-Đây là cơ chế **giảm xung đột khóa**, không phải phép bảo đảm mọi sơ đồ ủy quyền đều an toàn:
+This is a **lock-contention reduction mechanism**, not a guarantee that every delegation topology is safe:
 
-- Nếu T1 giữ `(L1,A)` rồi chờ `(L2,B)`, T2 lại giữ `(L2,B)` rồi chờ **chính `(L1,A)`**, vòng chờ vẫn có thể tồn tại.
-- Một phương thức `synchronized` trên toàn bộ loader, một `synchronized(this)`, khóa cache chung hoặc khóa của subsystem khác có thể khiến per-name lock mất tác dụng.
-- Class initialization và các callback lồng nhau có thể có khóa và vòng phụ thuộc riêng, không được giải quyết chỉ bằng đăng ký parallel-capable.
+- If T1 holds `(L1,A)` and waits on `(L2,B)`, while T2 holds `(L2,B)` and waits on **the exact `(L1,A)`**, a wait cycle can still exist.
+- A `synchronized` method on the entire loader, a `synchronized(this)`, a shared cache lock, or another subsystem's lock can nullify per-name locking.
+- Class initialization and nested callbacks can have their own locks and dependency cycles not solved merely by parallel-capable registration.
 
-Vì vậy, cách phòng ngừa mạnh nhất vẫn là **thiết kế đồ thị ủy quyền không có vòng và quản lý khóa nhất quán**.
+Therefore, the strongest prevention remains **designing an acyclic delegation graph and consistent lock management**.
 
-## 5. Đăng ký parallel-capable đúng cách
+## 5. Registering Parallel-Capable Properly
 
-`ClassLoader.registerAsParallelCapable()` là phương thức `protected static`. Một subclass tự xây cần gọi nó từ **khối khởi tạo static** của chính subclass, trước khi tạo bất kỳ instance nào của class đó:
+`ClassLoader.registerAsParallelCapable()` is a `protected static` method. A custom subclass must call it from the **static initialization block** of the subclass itself, before any instance of that class is created:
 
 ~~~java
 public final class SafePluginLoader extends ClassLoader {
     static {
         if (!registerAsParallelCapable()) {
             throw new ExceptionInInitializerError(
-                    "Không thể đăng ký parallel-capable");
+                    "Unable to register parallel-capable");
         }
     }
 
@@ -119,40 +119,40 @@ public final class SafePluginLoader extends ClassLoader {
         super(parent);
     }
 
-    // Khi cần đọc bytecode riêng, ưu tiên override findClass(String).
+    // When custom bytecode reading is needed, prefer overriding findClass(String).
 }
 ~~~
 
-Đây là **đoạn minh họa class**, chưa có `main` và chưa có logic định nghĩa lớp. Dấu mốc quan trọng:
+This is an **illustrative class snippet**, lacking `main` and class-definition logic. Key milestones:
 
-1. `ClassLoader` của JDK đã được đăng ký parallel-capable, nhưng **mỗi subclass cần tự đăng ký** nếu muốn cùng khả năng; đừng suy ra subclass tự động được đăng ký.
-2. Tất cả superclass trong chuỗi (ngoại trừ `Object`) phải được đăng ký. Nếu bạn kế thừa một custom loader **không** parallel-capable, subclass mới không thể tự sửa vấn đề chỉ bằng gọi registration.
-3. Việc đăng ký phải xảy ra **trước khi có instance** của subclass. Đăng ký thành công là trạng thái của class và không thể gỡ lại.
-4. Kiểm tra kết quả `registerAsParallelCapable()`. Khi trả `false`, đừng im lặng coi loader đã hỗ trợ nạp song song.
-5. Việc đăng ký là lời cam kết rằng **cài đặt custom loader thực sự thread-safe khi nạp các tên lớp khác nhau cùng lúc**. Nó không tự sửa code giữ khóa sai.
+1. JDK's `ClassLoader` is already registered as parallel-capable, yet **every subclass must register itself** if it wants the same capability; do not infer a subclass is automatically registered.
+2. All superclasses in the chain (except `Object`) must be registered. If you extend a custom loader that is **not** parallel-capable, the new subclass cannot fix the issue by merely calling registration itself.
+3. Registration must occur **before any instance** of the subclass exists. Successful registration is class-level state and cannot be undone.
+4. Check the result of `registerAsParallelCapable()`. When it returns `false`, do not silently assume the loader supports parallel loading.
+5. Registration is a commitment that **the custom loader implementation is genuinely thread-safe when loading different class names concurrently**. It does not automatically fix improperly locked code.
 
-Có thể kiểm tra một instance bằng API công khai:
+You can check an instance using the public API:
 
 ~~~java
 System.out.println(loader.isRegisteredAsParallelCapable());
 ~~~
 
-Đây là fragment sử dụng biến `loader` có sẵn. Trên instance của class đã đăng ký thành công, kết quả là `true`; trên loader subclass chưa đăng ký, có thể là `false`.
+This is a fragment using an existing `loader` variable. On an instance of a successfully registered class, the result is `true`; on an unregistered loader subclass, it can be `false`.
 
 ### `getClassLoadingLock(String)`
 
 ~~~java
-// Bên trong subclass của ClassLoader:
+// Inside a ClassLoader subclass:
 Object lock = getClassLoadingLock(name);
 ~~~
 
-Method này là `protected`, cho phép subclass dùng khóa theo tên của `loadClass`. Với loader parallel-capable, nhiều yêu cầu cho **cùng một tên** lấy cùng khóa, còn các tên khác có thể có khóa riêng. Việc expose khóa qua một phương thức công khai trong ví dụ bên dưới chỉ để quan sát bài học, không phải cách thiết kế API bình thường.
+This method is `protected`, allowing subclasses to use `loadClass`'s per-name locking. On a parallel-capable loader, multiple requests for **the same name** acquire the same lock, while different names can have separate locks. Exposing the lock via a public method in the example below is solely for lesson observation, not normal API design.
 
-## 6. Sáu nguyên tắc để tránh khóa chéo
+## 6. Six Principles to Avoid Deadlocks
 
-### 6.1. Giữ đồ thị ủy quyền không có chu trình
+### 6.1. Keep the Delegation Graph Acyclic
 
-Ưu tiên:
+Prefer:
 
 ~~~text
                      ApplicationLoader
@@ -162,7 +162,7 @@ Method này là `protected`, cho phép subclass dùng khóa theo tên của `loa
                      PluginA   PluginB
 ~~~
 
-Hoặc nếu phải dùng ủy quyền ngang, hãy xây **đồ thị có hướng không chu trình (DAG)**:
+Or if horizontal delegation must be used, build a **directed acyclic graph (DAG)**:
 
 ~~~text
 PluginA  ──>  SharedServices  ──>  ApplicationLoader
@@ -170,7 +170,7 @@ PluginB  ──>  SharedServices
 PluginC  ──>  PluginB
 ~~~
 
-Không thiết kế các đường gọi kiểu:
+Do not design call paths like:
 
 ~~~text
 Loader A ──> Loader B
@@ -178,78 +178,78 @@ Loader A ──> Loader B
    └────────────┘
 ~~~
 
-Trong hệ thống thực tế, quan hệ có thể phụ thuộc **tên lớp và gói**; vì vậy cần xem cả **đồ thị lời gọi có thể xảy ra**, không chỉ sơ đồ các trường `parent`.
+In real systems, relationships can depend on **class and package names**; thus inspect the **graph of possible calls**, not only the `parent` fields diagram.
 
-### 6.2. Ưu tiên override `findClass`
+### 6.2. Prefer Overriding `findClass`
 
-Nếu chỉ muốn định nghĩa lớp từ nguồn bytecode riêng sau khi parent không tìm thấy, **override `findClass(String)`** để tận dụng phần kiểm tra cache, parent-first delegation và đồng bộ của `ClassLoader.loadClass` mặc định.
+If you only want to define classes from a custom bytecode source after the parent fails to find them, **override `findClass(String)`** to leverage cache checks, parent-first delegation, and synchronization of the default `ClassLoader.loadClass`.
 
 ~~~java
 @Override
 protected Class<?> findClass(String name) throws ClassNotFoundException {
-    // Tìm bytecode được phép cho đúng binary name.
-    // Khi tìm thấy, defineClass(name, bytes, 0, bytes.length).
-    // Nếu không tìm thấy, throw new ClassNotFoundException(name).
+    // Locate allowed bytecode for the exact binary name.
+    // When found, defineClass(name, bytes, 0, bytes.length).
+    // If not found, throw new ClassNotFoundException(name).
     throw new ClassNotFoundException(name);
 }
 ~~~
 
-Đây chỉ là **khung minh họa**, cần cung cấp logic bytecode thật khi triển khai. Không copy nguyên phương thức này vào một loader với kỳ vọng nó sẽ nạp lớp mới. Chỉ override `loadClass` khi chính sách ủy quyền khác parent-first là yêu cầu có chủ đích.
+This is merely an **illustrative skeleton**; real bytecode logic must be supplied when implementing. Do not copy this method verbatim into a loader expecting it to load new classes. Only override `loadClass` when a delegation policy other than parent-first is an intentional requirement.
 
-### 6.3. Nếu override `loadClass`, giữ đúng quy tắc khóa và cache
+### 6.3. If Overriding `loadClass`, Preserve Locking and Cache Rules
 
-Loader có custom delegation cần xử lý:
+A loader with custom delegation must handle:
 
-- Kiểm tra `findLoadedClass(name)` trước khi tìm/định nghĩa.
-- Dùng `synchronized (getClassLoadingLock(name))` **khi cần thực hiện thuật toán nạp có khóa theo từng tên**; đừng thay bằng `synchronized(this)` cho toàn bộ nạp lớp.
-- Chỉ một luồng định nghĩa **mỗi cặp (defining loader, class name)**; hai luồng đua nhau `defineClass` cùng tên có thể phát sinh `LinkageError`.
-- Tôn trọng `resolve` và `resolveClass` khi override biến thể có đối số `boolean resolve`.
-- Giữ giới hạn quyền truy cập và chính sách class/package hợp lệ; không tùy ý làm mất khả năng nạp lớp nền tảng.
+- Checking `findLoadedClass(name)` before searching/defining.
+- Using `synchronized (getClassLoadingLock(name))` **when implementing a per-name locked loading algorithm**; do not substitute `synchronized(this)` for all class loading.
+- Only one thread defines **each pair (defining loader, class name)**; two threads racing `defineClass` on the same name can throw `LinkageError`.
+- Honoring `resolve` and `resolveClass` when overriding the variant with the `boolean resolve` argument.
+- Maintaining access boundaries and valid class/package policies; do not arbitrarily break the ability to load platform classes.
 
-Chỉ thêm cờ parallel-capable không đủ nếu bản override của bạn vẫn `synchronized` trên toàn bộ object hoặc dùng một khóa chung ngoài ý muốn. Nếu phải có nhiều khóa, xác định **thứ tự cấp phát khóa nhất quán** và tránh giữ chúng trong lúc gọi một loader bên ngoài khi có thể.
+Simply adding the parallel-capable flag is insufficient if your override remains `synchronized` on the entire object or uses an unintended shared lock. If multiple locks are unavoidable, establish a **consistent lock acquisition order** and avoid holding them while calling an external loader whenever possible.
 
-### 6.4. Không gọi ngược loader khác trong khi đang giữ khóa chung
+### 6.4. Do Not Call Back into Another Loader While Holding a Shared Lock
 
-Ví dụ thiết kế rủi ro:
+Risky design example:
 
 ~~~java
-// Pseudocode: không dùng triển khai như sau.
+// Pseudocode: do not use an implementation like this.
 synchronized (loaderWideLock) {
-    return peerLoader.loadClass(name);  // lời gọi sang loader khác
+    return peerLoader.loadClass(name);  // call into another loader
 }
 ~~~
 
-Nếu peerLoader đồng thời giữ khóa của nó và gọi ngược về loader hiện tại, vòng chờ hình thành. Hãy thu thập metadata và quyết định nơi ủy quyền bằng cấu trúc an toàn, tránh khóa quá rộng; với `loadClass` mặc định, vẫn nhớ loader có thể đang giữ **khóa theo tên lớp** trong suốt `findClass`.
+If `peerLoader` simultaneously holds its own lock and calls back into the current loader, a wait cycle forms. Gather metadata and decide where to delegate using safe structures, avoiding overly broad locks; with default `loadClass`, still remember the loader may be holding **the per-class-name lock** throughout `findClass`.
 
-### 6.5. Giới hạn trạng thái mutable và callback trong lúc nạp
+### 6.5. Limit Mutable State and Callbacks During Loading
 
-Tài nguyên như cache tên lớp, map lookup, cấu hình plugin hoặc registry chia sẻ phải thread-safe khi nhiều luồng nạp lớp khác tên. Dùng collection đồng thời hoặc đồng bộ hẹp phù hợp; không đặt toàn bộ quy trình nạp bên trong một `synchronized` lớn.
+Resources such as class-name caches, lookup maps, plugin configs, or shared registries must be thread-safe when multiple threads load different class names. Use concurrent collections or appropriately narrow synchronization; do not put the entire loading workflow inside one huge `synchronized`.
 
-Tránh thực hiện I/O kéo dài hoặc gọi callback tùy ý của plugin khi vẫn đang giữ khóa class loading. Nếu bắt buộc cần nạp lại một lớp khác, xem nó có tạo cạnh ủy quyền ngược đang chờ khóa hay không.
+Avoid performing long I/O or calling arbitrary plugin callbacks while still holding class loading locks. If loading another class is unavoidable, inspect whether it creates a backward delegation edge waiting on a lock.
 
-### 6.6. Kiểm thử deadlock và class initialization riêng
+### 6.6. Test Deadlocks and Class Initialization Separately
 
-Đăng ký parallel-capable giúp xử lý **một loại** xung đột khóa khi nạp class. Nếu static initializer của class X chờ class Y, còn Y chờ X, đó là một nguồn kẹt khác. Cần xem cả:
+Parallel-capable registration handles **one kind** of lock contention during class loading. If class X's static initializer waits on class Y while Y waits on X, that is a separate source of hangs. Inspect all of:
 
-- Khóa loading của các `ClassLoader`.
-- Khóa do ứng dụng/framework tự thêm.
-- Vòng phụ thuộc trong static initialization và luồng callback.
-- Thread context class loader (`Thread.currentThread().getContextClassLoader()`) khi thư viện dùng loader của bên gọi để nạp lớp.
+- Loading locks of `ClassLoader`s.
+- Application/framework-added locks.
+- Dependency cycles in static initialization and callback flows.
+- Thread context class loader (`Thread.currentThread().getContextClassLoader()`) when libraries use the caller's loader to load classes.
 
-Không coi một lần chạy thành công là chứng minh mọi lịch interleaving đều không deadlock.
+Do not treat a single successful run as proof that all thread interleavings are deadlock-free.
 
-## 7. Ví dụ Java 17+: nạp đồng thời qua chuỗi nhiều loader an toàn
+## 7. Java 17+ Example: Safe Concurrent Loading Across a Multi-Loader Chain
 
-Chương trình dưới đây minh họa:
+The program below illustrates:
 
-- Loader `first` ủy quyền khi không tìm thấy lớp cho `second`; `second` tiếp tục ủy quyền cho class loader ứng dụng.
-- Cả `first` và `second` đều là instance của subclass đã đăng ký parallel-capable.
-- Khóa cho cùng tên ổn định; khóa cho hai tên khác nhau và hai loader khác nhau là các object khác nhau.
-- Hai tác vụ nạp hai class song song; gọi `Future.get` có timeout để không chờ vô hạn nếu có lỗi.
+- Loader `first` delegates when a class is not found to `second`; `second` further delegates to the application class loader.
+- Both `first` and `second` are instances of a subclass registered as parallel-capable.
+- Locks for the same name are stable; locks for two different names and two different loaders are distinct objects.
+- Two tasks load two classes concurrently; `Future.get` has a timeout so it does not wait forever if an error occurs.
 
-**Giới hạn minh họa:** mỗi loader custom không tự định nghĩa bytecode; chúng **ủy quyền** tới loader ứng dụng, là nơi thật sự định nghĩa `Alpha`/`Beta`. Đây là cách nhìn tập trung vào **đường ủy quyền và khóa**, không phải ví dụ đọc file `.class` hoặc tự viết bytecode loader.
+**Illustration limitation:** the custom loaders do not define bytecode themselves; they **delegate** to the application loader, which actually defines `Alpha`/`Beta`. This view focuses on **delegation paths and locks**, rather than reading `.class` files or writing a custom bytecode loader.
 
-Tạo file **`SafeLoaderDemo.java`**:
+Create **`SafeLoaderDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -265,8 +265,8 @@ public class SafeLoaderDemo {
 
     public static final class PeerLoader extends ClassLoader {
         static {
-            // ClassLoader đã parallel-capable,
-            // nhưng subclass phải đăng ký riêng.
+            // ClassLoader is already parallel-capable,
+            // yet subclasses must register separately.
             if (!registerAsParallelCapable()) {
                 throw new ExceptionInInitializerError(
                         "parallel registration failed");
@@ -277,8 +277,8 @@ public class SafeLoaderDemo {
         private final AtomicInteger delegates = new AtomicInteger();
 
         public PeerLoader(ClassLoader delegate) {
-            // Không dùng parent ứng dụng; bootstrap vẫn khả dụng.
-            // Các lớp ứng dụng sẽ được chuyển qua findClass -> delegate.
+            // Do not use application parent; bootstrap remains available.
+            // Application classes will be forwarded via findClass -> delegate.
             super(null);
             this.delegate = delegate;
         }
@@ -290,7 +290,7 @@ public class SafeLoaderDemo {
             return delegate.loadClass(name);
         }
 
-        // Chỉ để minh họa khóa protected trong bài học.
+        // Only to illustrate the protected lock in this lesson.
         public Object lock(String name) {
             return getClassLoadingLock(name);
         }
@@ -330,7 +330,7 @@ public class SafeLoaderDemo {
                 return first.loadClass(betaName);
             });
 
-            // Cho hai tác vụ bắt đầu gần nhau.
+            // Start both tasks nearly together.
             gate.countDown();
 
             Class<?> aClass = a.get(5, TimeUnit.SECONDS);
@@ -347,14 +347,14 @@ public class SafeLoaderDemo {
 }
 ~~~
 
-Chạy với **JDK 17+**, không cần thư viện ngoài:
+Run with **JDK 17+**, needing no external libraries:
 
 ~~~bash
 javac --release 17 SafeLoaderDemo.java
 java SafeLoaderDemo
 ~~~
 
-`stdout` khi chạy thành công:
+`stdout` on a successful run:
 
 ~~~text
 parallel: true
@@ -365,37 +365,37 @@ classes resolved: true
 peer delegation: true
 ~~~
 
-Giải thích vì sao kết quả có thể kiểm tra:
+Explanation of why the output is verifiable:
 
-1. `PeerLoader` tự đăng ký trong static initializer; superclass `ClassLoader` đã parallel-capable. Vì vậy `isRegisteredAsParallelCapable()` trả `true`.
-2. `getClassLoadingLock(alphaName)` trả cùng object khi hỏi hai lần trên **cùng loader/tên**; khóa của `betaName` và khóa từ `second` là những object khác.
-3. `super(null)` không đặt application loader làm parent. Với hai class `Alpha`/`Beta` không phải class bootstrap, quá trình nạp đi vào `findClass`: `first → second → application loader`.
-4. `Alpha.class` và `Beta.class` thực sự được application loader định nghĩa; hai lời gọi `first.loadClass(...)` trả đúng hai `Class<?>` đó.
-5. Hai tên lớp khác nhau khiến `first` và `second` sử dụng các khóa riêng. `AtomicInteger` chứng minh `findClass` được gọi một lần mỗi tên tại mỗi loader: `first.delegates()==2` và `second.delegates()==2`.
-6. `CountDownLatch` giúp tạo yêu cầu đồng thời. `Future.get(5, TimeUnit.SECONDS)` tránh để main đợi vô hạn trong tình huống kiểm thử gặp kẹt. Kết quả in theo **thứ tự của main**, không phụ thuộc thứ tự scheduler chạy hai tác vụ.
+1. `PeerLoader` registers itself in its static initializer; superclass `ClassLoader` is already parallel-capable. Thus `isRegisteredAsParallelCapable()` returns `true`.
+2. `getClassLoadingLock(alphaName)` returns the same object when queried twice on **the same loader/name**; the lock for `betaName` and the lock from `second` are distinct objects.
+3. `super(null)` does not set the application loader as parent. For the two non-bootstrap classes `Alpha`/`Beta`, loading enters `findClass`: `first → second → application loader`.
+4. `Alpha.class` and `Beta.class` are actually defined by the application loader; both `first.loadClass(...)` calls return those exact two `Class<?>` objects.
+5. Different class names make `first` and `second` use separate locks. `AtomicInteger` proves `findClass` was called once per name at each loader: `first.delegates()==2` and `second.delegates()==2`.
+6. `CountDownLatch` helps generate concurrent requests. `Future.get(5, TimeUnit.SECONDS)` avoids letting main wait forever if a test hangs. Results print in **main's order**, independent of scheduler execution order for the two tasks.
 
-**Giới hạn của timeout:** `Future.get` ném `TimeoutException` khi quá hạn; nó không tự sửa deadlock bên trong các thread. `shutdownNow()` cố gắng ngắt thread, nhưng code đang chờ monitor có thể không bị giải phóng nhờ interrupt. Trong kiểm thử kịch bản deadlock có chủ ý, hãy chạy trong **quy trình/JVM riêng** có giới hạn thời gian bên ngoài.
+**Timeout limitation:** `Future.get` throws `TimeoutException` on expiry; it does not automatically break deadlocks inside threads. `shutdownNow()` attempts to interrupt threads, yet code waiting on monitors may not be freed by interrupts. When testing intentional deadlock scenarios, run in a **separate process/JVM** with an external time limit.
 
-Không nên dùng riêng chương trình này làm bằng chứng “mọi cấu trúc ủy quyền đều an toàn”: nó chứng minh **một** chuỗi có hướng không vòng và kiểm tra khóa theo tên lớp của API.
+Do not use this program alone as proof that “all delegation structures are safe”: it demonstrates **one** directed acyclic chain and tests the API's per-class-name locking.
 
-## 8. Những trường hợp parallel-capable vẫn không đủ
+## 8. Cases Where Parallel-Capable Is Still Not Enough
 
-### Vòng trên đúng khóa (loader, tên lớp)
+### Cycle on the Exact `(loader, class name)` Locks
 
 ~~~text
-T1 giữ (L1, A)
-    muốn lấy (L2, B)
+T1 holds (L1, A)
+    wants (L2, B)
 
-T2 giữ (L2, B)
-    muốn lấy (L1, A)
+T2 holds (L2, B)
+    wants (L1, A)
 ~~~
 
-Hai thread vẫn đợi nhau trên **chính hai khóa** dù loader đã parallel-capable. Cần phá vòng phụ thuộc, không chỉ thay cơ chế khóa. Với mô hình ủy quyền có điều kiện, hãy kiểm tra từng đường phụ thuộc có thể có cho đúng class name.
+Both threads still wait on each other over **the exact same two locks** even though the loaders are parallel-capable. The dependency cycle must be broken, not merely the locking mechanism swapped. With conditional delegation models, check every possible dependency path for the specific class name.
 
-### Override `loadClass` nhưng giữ một khóa trên toàn bộ loader
+### Overriding `loadClass` While Holding a Loader-Wide Lock
 
 ~~~java
-// Anti-pattern minh họa: không dùng trong triển khai thực tế.
+// Illustrative anti-pattern: do not use in real implementations.
 @Override
 public synchronized Class<?> loadClass(String name)
         throws ClassNotFoundException {
@@ -403,86 +403,86 @@ public synchronized Class<?> loadClass(String name)
 }
 ~~~
 
-Override này giữ monitor `this` xuyên suốt lời gọi. Vì thế, dù subclass đã đăng ký parallel-capable và `super.loadClass` dùng khóa theo tên, lời gọi phía ngoài **vẫn tuần tự hóa theo cả loader**. Tệ hơn, khi cùng lúc hai loader ủy quyền ngược nhau, cơ chế khóa toàn cục này tái tạo rủi ro deadlock.
+This override holds the `this` monitor throughout the call. Thus, even if the subclass registered as parallel-capable and `super.loadClass` uses per-name locking, the outer call **still serializes across the entire loader**. Worse, when two loaders delegate back into each other concurrently, this global locking mechanism recreates deadlock risk.
 
-### Vòng của class initialization
+### Class Initialization Cycles
 
-Ví dụ lớp `A` có `static` initialization đợi một hành động của `B`, còn `B` đợi `A`. Đây là vấn đề của **class initialization và phối hợp giữa các luồng**, không thể giải quyết bằng cách đặt `registerAsParallelCapable()`. Tránh lấy các khóa ứng dụng phức tạp hoặc chờ callback trong static initializer.
+For example, class `A` has `static` initialization waiting on an action by `B`, while `B` waits on `A`. This is an issue of **class initialization and inter-thread coordination**, unsolvable by adding `registerAsParallelCapable()`. Avoid acquiring complex application locks or waiting on callbacks inside static initializers.
 
-### Cache không thread-safe
+### Un-Thread-Safe Caches
 
-Khi loader hỗ trợ nạp các tên khác nhau song song, shared map/cache mutable có thể bị truy cập đồng thời. Nếu override `loadClass` hoặc `findClass` và tự `defineClass`, hãy bảo đảm không định nghĩa hai lần cùng tên ở cùng defining loader và không có race làm rò class khác version.
+When a loader supports loading different names concurrently, mutable shared maps/caches can be accessed concurrently. If overriding `loadClass` or `findClass` and calling `defineClass` yourself, ensure the same name is never defined twice in the same defining loader and no race leaks a class of another version.
 
-## 9. Chẩn đoán khi ứng dụng bị kẹt lúc nạp lớp
+## 9. Diagnosing When the Application Hangs During Class Loading
 
-### 9.1. Quan sát thread dump
+### 9.1. Inspecting Thread Dumps
 
-Nếu biết PID của JVM, JDK có công cụ:
+If the JVM's PID is known, the JDK provides a tool:
 
 ~~~bash
 jcmd <PID> Thread.print -l
 ~~~
 
-Tìm thread đang trong `ClassLoader.loadClass`, `findClass`, `defineClass` hoặc code ủy quyền custom. Đối chiếu các thông tin:
+Look for threads inside `ClassLoader.loadClass`, `findClass`, `defineClass`, or custom delegation code. Cross-reference:
 
-- Thread đang chờ (`BLOCKED`, `WAITING`...) và monitor/lock được giữ.
-- Class đang yêu cầu nạp, loader đang được gọi, loader delegate tiếp theo.
-- Hai hay nhiều thread có đường chờ khép kín không.
-- Có `synchronized(this)`, một `loaderWideLock` hoặc lock của plugin registry chen vào giữa hay không.
+- Thread state (`BLOCKED`, `WAITING`...) and held monitors/locks.
+- Class requested for loading, loader called, and next delegated loader.
+- Whether two or more threads form a closed wait cycle.
+- Whether `synchronized(this)`, a `loaderWideLock`, or a plugin registry lock sits in between.
 
-Đừng kết luận mọi thread đang `BLOCKED` trong loader đều là deadlock; nạp cùng class đồng thời thường phải chờ một luồng hoàn tất và sau đó tiếp tục. Deadlock cần một **vòng chờ không thể tự giải phóng**.
+Do not conclude every `BLOCKED` thread inside a loader is a deadlock; concurrently loading the same class normally makes one thread wait for the other to finish and then proceed. A deadlock requires an **unbreakable wait cycle**.
 
-### 9.2. Ghi log nạp lớp ở JDK hiện hành
+### 9.2. Class-Loading Logging in Modern JDKs
 
-Có thể bật unified logging (ví dụ Java 17):
+Unified logging can be enabled (e.g., Java 17):
 
 ~~~bash
 java -Xlog:class+load=info SafeLoaderDemo
 ~~~
 
-Log của JVM sẽ bổ sung sự kiện nạp class ngoài stdout chương trình. Tùy JDK, mức log và classpath, nội dung log khác nhau; vì thế không trình bày output log như kết quả cố định. Log cho biết lịch nạp class nhưng không thay thế thread dump để xác định monitor nào đang bị giữ.
+JVM logs will supplement class loading events alongside program stdout. Depending on the JDK, log level, and classpath, log output varies; hence do not treat log output as fixed output. Logs show the class loading timeline, yet do not replace thread dumps for identifying which monitors are held.
 
-### 9.3. Instrument custom loader có kiểm soát
+### 9.3. Controlled Instrumentation of Custom Loaders
 
-Khi sở hữu code `ClassLoader`, có thể log **tên class, danh tính loader và delegate được chọn** (ví dụ `System.identityHashCode(loader)`), thread name, thời điểm bắt đầu/kết thúc. Không log dữ liệu bí mật hoặc in quá nhiều event trên đường nóng. Đếm và giám sát thời gian nạp, timeout của test và số tác vụ còn chờ giúp tái hiện lỗi khó gặp.
+When owning the `ClassLoader` code, you can log **class name, loader identity, and chosen delegate** (e.g., `System.identityHashCode(loader)`), thread name, and start/end timestamps. Do not log secret data or print excessive events on hot paths. Counting and monitoring load times, test timeouts, and pending task counts help reproduce elusive bugs.
 
-Nếu hệ thống dùng plugin framework/OSGi/app server, cần xem tài liệu riêng của framework cho cơ chế delegation, loader namespaces và reload. Không giả định mọi framework dùng parent-first.
+If the system uses a plugin framework/OSGi/app server, consult the framework's documentation for delegation mechanisms, loader namespaces, and reloads. Do not assume every framework uses parent-first.
 
-## 10. Bảng lỗi phổ biến
+## 10. Common Errors Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| T1 chờ khóa L2, T2 chờ L1 | Ủy quyền chéo dưới monitor toàn loader | Bỏ vòng phụ thuộc, tránh khóa global; cân nhắc parallel-capable |
-| Đã đăng ký parallel-capable mà vẫn kẹt | Vòng trên đúng khóa `(loader,name)`, khóa ngoài hoặc class initialization | Lập wait-for graph, sửa quy tắc delegate và thứ tự khóa |
-| `registerAsParallelCapable()` trả `false` | Superclass chưa parallel-capable hoặc class đã có instance | Rà lại chuỗi kế thừa và thời điểm đăng ký |
-| `isRegisteredAsParallelCapable()` là `false` | Subclass chưa tự đăng ký thành công | Gọi registration trong static initializer và kiểm tra |
-| Nạp đồng thời báo `LinkageError` | `defineClass` trùng tên/class tại cùng loader hoặc vi phạm ràng buộc liên kết | Kiểm tra cache, lock theo tên, không define hai lần |
-| Gọi `findClass` từ code ứng dụng thay vì `loadClass` | Bỏ qua thuật toán loader/cơ chế mặc định | Gọi `loadClass`; chỉ override `findClass` để thực thi nguồn riêng |
-| Method `loadClass` được đánh dấu `synchronized` | Khóa toàn bộ object dù loader parallel-capable | Thiết kế lại override theo `getClassLoadingLock(name)` hoặc dùng mặc định |
-| Thread dump có nhiều thread `BLOCKED` | Có thể là cạnh tranh khóa bình thường, chưa chắc deadlock | Xác định vòng chờ thực sự, xem nhiều lần lấy dump |
-| Chỉ xảy ra khi chạy đồng thời | Race trên cache hoặc vòng delegate hiếm gặp | Tạo test đồng thời có timeout, log theo class name/loader |
-| Đổi sang parallel-capable gây lỗi dữ liệu | Shared mutable state trong loader vốn giả định chỉ một thread | Củng cố thread-safety trước khi đăng ký |
-| Vòng gọi khi class static initializer chạy | Phụ thuộc initialization, callback hoặc monitor riêng | Giảm phụ thuộc static, tránh chờ chéo trong initializer |
+| T1 waits on L2 lock, T2 waits on L1 | Cross-delegation under loader-wide monitors | Remove dependency cycles, avoid global locks; consider parallel-capable |
+| Still hangs despite parallel-capable registration | Cycle on exact `(loader,name)` locks, external locks, or class initialization | Build wait-for graph, fix delegation rules and lock ordering |
+| `registerAsParallelCapable()` returns `false` | Superclass not parallel-capable or class already has instances | Audit inheritance chain and registration timing |
+| `isRegisteredAsParallelCapable()` is `false` | Subclass did not register itself successfully | Call registration in static initializer and verify |
+| Concurrent loading reports `LinkageError` | Duplicate `defineClass` on name/class at same loader or linkage constraint violation | Check cache, per-name lock, do not define twice |
+| Calling `findClass` from app code instead of `loadClass` | Bypasses default loader algorithm/mechanism | Call `loadClass`; only override `findClass` to implement custom source |
+| `loadClass` method marked `synchronized` | Locks entire object despite parallel-capable loader | Redesign override using `getClassLoadingLock(name)` or use default |
+| Thread dump shows many `BLOCKED` threads | May be normal lock contention, not necessarily deadlock | Identify actual wait cycle, take multiple dumps |
+| Occurs only under concurrency | Race on cache or rare delegation cycle | Create concurrent tests with timeouts, log class name/loader |
+| Switching to parallel-capable causes data corruption | Shared mutable state in loader previously assumed single-threaded | Harden thread safety before registering |
+| Call cycle during class static initializer execution | Initialization dependencies, callbacks, or custom monitors | Reduce static dependencies, avoid cross-waiting in initializers |
 
-## 11. Checklist thiết kế loader an toàn
+## 11. Safe Loader Design Checklist
 
-1. Ưu tiên mô hình parent-first và **đồ thị ủy quyền không vòng**.
-2. Nếu cần custom loader, ưu tiên override `findClass(String)`; chỉ override `loadClass` nếu cần chính sách ủy quyền riêng.
-3. Nếu nhiều luồng có thể nạp các tên khác nhau, kiểm tra thread-safety của toàn bộ custom loader và trạng thái mutable dùng chung.
-4. Khi phù hợp, đăng ký `registerAsParallelCapable()` **trong static initializer của từng subclass**, bảo đảm superclass cũng đã đăng ký.
-5. Tránh `synchronized(this)` hoặc `public synchronized loadClass` kéo dài sang việc gọi delegate; dùng khóa đúng tên lớp và thứ tự lock nhất quán.
-6. Trước mỗi `defineClass`, bảo đảm chỉ một đường tạo định nghĩa cho cùng **(loader, binary name)**.
-7. Xem xét mọi cạnh loader-to-loader, kể cả delegate gián tiếp qua framework, callback và thread context class loader.
-8. Không coi khóa theo tên lớp là bảo đảm tránh mọi deadlock; vòng chờ trên đúng cặp khóa vẫn xảy ra.
-9. Dùng thread dump và log class loading để điều tra; phân biệt chờ bình thường với wait-for cycle.
-10. Chạy test cạnh tranh có timeout trên JDK mục tiêu; nếu cần thử kịch bản deadlock chủ ý, dùng tiến trình test cách ly để không treo quy trình chính.
+1. Prefer the parent-first model and **acyclic delegation graphs**.
+2. If a custom loader is needed, prefer overriding `findClass(String)`; only override `loadClass` if a custom delegation policy is required.
+3. If multiple threads can load different names, verify thread safety of the entire custom loader and shared mutable state.
+4. When appropriate, register `registerAsParallelCapable()` **in the static initializer of each subclass**, ensuring superclasses are also registered.
+5. Avoid `synchronized(this)` or `public synchronized loadClass` held across delegate calls; use per-class-name locks and consistent lock ordering.
+6. Before every `defineClass`, ensure only one path creates a definition for the same **(loader, binary name)**.
+7. Inspect all loader-to-loader edges, including indirect delegation through frameworks, callbacks, and thread context class loaders.
+8. Do not treat per-class-name locking as a guarantee against all deadlocks; wait cycles on exact lock pairs still happen.
+9. Use thread dumps and class loading logs to investigate; distinguish normal waiting from wait-for cycles.
+10. Run concurrency tests with timeouts on the target JDK; if testing intentional deadlock scenarios, use an isolated test process so the main runner does not hang.
 
-**Ghi nhớ:** nạp lớp an toàn = **ủy quyền có hướng rõ ràng, hạn chế chu trình, khóa đủ hẹp và code loader thread-safe**. Parallel-capable giúp các tên lớp khác nhau được nạp đồng thời; nó **không chữa được** mọi vòng ủy quyền hoặc khóa do ứng dụng tự thêm.
+**Remember:** safe class loading = **clear directed delegation, cycle avoidance, narrow locks, and thread-safe loader code**. Parallel-capable lets differently named classes load concurrently; it **cannot fix** arbitrary delegation cycles or application-added locks.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Java SE 17 — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): thuật toán `loadClass`, `getClassLoadingLock`, `registerAsParallelCapable`, `isRegisteredAsParallelCapable`.
-- [Java SE 17 — Class](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): định danh/đặc điểm đối tượng `Class<?>` được nạp.
-- [Oracle — Multithreaded Custom Class Loaders in Java](https://docs.oracle.com/javase/8/docs/technotes/guides/lang/cl-mt.html): phân tích hình thành deadlock và cơ chế parallel capable; nội dung cốt lõi vẫn phù hợp với `ClassLoader` hiện hành.
-- [Java SE 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `Thread.print` để chẩn đoán luồng và khóa.
+- [Java SE 17 — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): `loadClass` algorithm, `getClassLoadingLock`, `registerAsParallelCapable`, `isRegisteredAsParallelCapable`.
+- [Java SE 17 — Class](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): identity/characteristics of loaded `Class<?>` objects.
+- [Oracle — Multithreaded Custom Class Loaders in Java](https://docs.oracle.com/javase/8/docs/technotes/guides/lang/cl-mt.html): analysis of deadlock formation and parallel-capable mechanisms; core content remains applicable to current `ClassLoader`.
+- [Java SE 17 — jcmd](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `Thread.print` for diagnosing threads and locks.
 - [Java SE 17 — java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): unified logging `-Xlog`.

@@ -1,24 +1,24 @@
-# Cấu hình --add-modules cho runtime của ứng dụng
+# Configuring --add-modules for an Application's Runtime
 
-## 1. Vai trò của --add-modules
+## 1. Role of --add-modules
 
-Khi tạo runtime image bằng `jlink` hoặc để `jpackage` tạo runtime đi kèm ứng dụng, cần xác định những module nào phải có mặt trong runtime. Thông thường, module chính và các dependency được khai báo bằng `requires` đã tạo thành một module graph đủ dùng. Tuy nhiên, ứng dụng có thể còn cần module được chọn theo cấu hình, nạp bằng reflection hoặc dùng như plugin nên không xuất hiện trong quan hệ phụ thuộc tĩnh.
+When creating a runtime image with `jlink` or letting `jpackage` create the bundled runtime for an application, you must determine which modules must be present in the runtime. Normally, the main module and dependencies declared via `requires` already form a sufficient module graph. However, an application may also need modules selected by configuration, loaded via reflection, or used as plugins that do not appear in static dependency relationships.
 
-Tùy chọn `--add-modules` dùng để thêm những module được chỉ định vào tập module gốc (*root modules*) của quá trình tạo runtime image. Công cụ liên kết các module gốc đó cùng các dependency bắc cầu của chúng.
+The `--add-modules` option is used to add the specified modules to the set of root modules (*root modules*) during runtime image creation. The tool links those root modules together with their transitive dependencies.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.shop --output build\runtime
 ~~~
 
-Lệnh trên chọn `com.example.shop` làm module root. Nếu module này khai báo `requires java.sql`, `jlink` tự giải quyết `java.sql` và các dependency bắc cầu của nó; không cần thêm lại `java.sql` vào danh sách.
+This command selects `com.example.shop` as a root module. If this module declares `requires java.sql`, `jlink` automatically resolves `java.sql` and its transitive dependencies; there is no need to add `java.sql` to the list again.
 
-`--add-modules` không phải tùy chọn để thêm một file JAR bất kỳ vào classpath, cũng không cấp quyền truy cập package hoặc member private. Nó chọn module roots cho bước liên kết runtime.
+`--add-modules` is not an option for adding an arbitrary JAR file to the classpath, nor does it grant access to packages or private members. It selects root modules for the runtime linking step.
 
-## 2. Khi nào cần thêm module tường minh?
+## 2. When Do You Need to Add Modules Explicitly?
 
-Nếu module chính khai báo dependency tĩnh:
+If the main module declares static dependencies:
 
 ~~~java
 module com.example.shop.spi {
@@ -26,7 +26,7 @@ module com.example.shop.spi {
 }
 ~~~
 
-Trong module descriptor của ứng dụng:
+In the application's module descriptor:
 
 ~~~java
 module com.example.shop {
@@ -35,17 +35,17 @@ module com.example.shop {
 }
 ~~~
 
-thì khi tạo image từ module `com.example.shop`, `jlink` tự giải quyết `java.sql` và các dependency bắc cầu. Không cần liệt kê lại mọi module phụ thuộc đã được khai báo.
+then when creating an image from module `com.example.shop`, `jlink` automatically resolves `java.sql` and transitive dependencies. There is no need to repeat every already-declared dependent module.
 
-Module bổ sung thường cần được chỉ định khi ứng dụng sử dụng chúng theo cách phân tích tĩnh không thể suy ra, ví dụ:
+Additional modules typically need to be specified when the application uses them in ways static analysis cannot infer, for example:
 
-- Lớp implementation được chọn từ tên lớp trong file cấu hình và nạp bằng `Class.forName`.
-- Plugin là named module được chọn theo profile triển khai.
-- Driver hoặc adapter được phát hiện khi chạy.
-- Ứng dụng cần một API JDK tùy chọn nhưng không có tham chiếu tĩnh đến module chứa API đó.
-- Module cần được đưa vào runtime dù module chính không khai báo `requires` trực tiếp hoặc gián tiếp.
+- An implementation class is selected from a class name in a configuration file and loaded with `Class.forName`.
+- A plugin is a named module chosen by deployment profile.
+- A driver or adapter is discovered at runtime.
+- The application needs an optional JDK API without having a static reference to the module containing that API.
+- A module must be included in the runtime even though the main module does not declare `requires` directly or indirectly.
 
-Ví dụ module plugin:
+Example plugin module:
 
 ~~~java
 module com.example.shop.plugin.csv {
@@ -55,104 +55,104 @@ module com.example.shop.plugin.csv {
 }
 ~~~
 
-Ứng dụng đọc tên implementation từ cấu hình:
+The application reads the implementation name from configuration:
 
 ~~~properties
 exporter.class=com.example.shop.plugin.csv.CsvExporter
 ~~~
 
-Vì tên lớp chỉ xuất hiện trong chuỗi cấu hình, module plugin có thể không nằm trong tập dependency tĩnh mà công cụ suy ra. Khi đó, hãy xác định module thật sự chứa lớp và thêm module đó vào runtime roots.
+Because the class name appears only in a configuration string, the plugin module might not be included in the static dependency set inferred by tooling. In that case, identify the actual module containing the class and add that module to the runtime roots.
 
-## 3. Dùng --add-modules trực tiếp với jlink
+## 3. Using --add-modules Directly with jlink
 
-Giả sử module chính là `com.example.shop`, còn plugin CSV là `com.example.shop.plugin.csv`. Các module đã được biên dịch vào `mods` và `plugins`.
+Suppose the main module is `com.example.shop`, and the CSV plugin is `com.example.shop.plugin.csv`. The modules have been compiled into `mods` and `plugins`.
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;plugins" --add-modules com.example.shop,com.example.shop.plugin.csv --strip-debug --no-header-files --no-man-pages --output build\runtime
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `--module-path` cung cấp các module JDK, module ứng dụng và module plugin.
-- `--add-modules` chọn module chính cùng module plugin làm module roots.
-- `jlink` đưa các module roots và dependency bắc cầu của chúng vào runtime image.
-- `--output` xác định thư mục runtime image.
+- `--module-path` provides the JDK modules, application modules, and plugin modules.
+- `--add-modules` selects the main module together with the plugin module as root modules.
+- `jlink` includes the root modules and their transitive dependencies in the runtime image.
+- `--output` specifies the runtime image directory.
 
-Danh sách module được phân cách bằng dấu phẩy. Tên phải là tên module, không phải tên package hay tên lớp. Tên module cần được xác nhận từ `module-info.java`, `module-info.class` hoặc metadata của module.
+The module list is comma-separated. Entries must be module names, not package names or class names. Module names should be confirmed from `module-info.java`, `module-info.class`, or module metadata.
 
-Nếu một module không có trên module path, `jlink` không thể thêm nó. Khi gặp lỗi không tìm thấy module, hãy kiểm tra tên module và đường dẫn chứa module trước khi sửa danh sách.
+If a module is not on the module path, `jlink` cannot add it. When encountering a module-not-found error, check the module name and the path containing the module before editing the list.
 
-## 4. jpackage dùng --add-modules khi tự tạo runtime
+## 4. jpackage Uses --add-modules When Creating the Runtime Automatically
 
-`jpackage` có tùy chọn `--add-modules` riêng. Danh sách này được chuyển cho `jlink` khi `jpackage` tạo runtime image.
+`jpackage` has its own `--add-modules` option. This list is passed to `jlink` when `jpackage` creates the runtime image.
 
-Với ứng dụng modular:
+For a modular application:
 
 ~~~powershell
 jpackage --type app-image --name ShopApp --module-path "$env:JAVA_HOME\jmods;mods;plugins" --module com.example.shop/com.example.shop.Main --add-modules com.example.shop.plugin.csv --dest dist
 ~~~
 
-Khi chỉ định `--module`, `jpackage` đưa module chính và dependency bắc cầu của nó vào runtime. `--add-modules` bổ sung các module roots khác, chẳng hạn plugin được nạp theo cấu hình.
+When `--module` is specified, `jpackage` includes the main module and its transitive dependencies in the runtime. `--add-modules` adds extra root modules, such as plugins loaded from configuration.
 
-Với ứng dụng không modular, dùng JAR chính và chỉ rõ các module JDK mà ứng dụng cần:
+For a non-modular application, specify the main JAR and explicitly list the JDK modules the application needs:
 
 ~~~powershell
 jpackage --type app-image --name LegacyTool --input input --main-jar tool.jar --main-class com.example.tool.Main --module-path "$env:JAVA_HOME\jmods" --add-modules java.sql,java.naming --dest dist
 ~~~
 
-Ở đây `--input` trỏ tới thư mục chứa JAR và tài nguyên ứng dụng; `--main-jar` là đường dẫn JAR tương đối với thư mục input. `--add-modules` yêu cầu runtime image có thêm `java.sql` và `java.naming`.
+Here `--input` points to the directory containing JARs and application resources; `--main-jar` is the JAR path relative to the input directory. `--add-modules` requests that the runtime image include `java.sql` and `java.naming`.
 
-## 5. Phân biệt module có trong image và module được resolve lúc chạy
+## 5. Distinguishing Modules Present in the Image from Modules Resolved at Runtime
 
-Đây là hai bước khác nhau:
+These are two separate steps:
 
-1. **Đưa module vào runtime image:** `jlink --add-modules` hoặc `jpackage --add-modules` bảo đảm module có mặt trong runtime được đóng gói.
-2. **Resolve module vào module layer lúc khởi chạy:** Java launcher dùng tập root modules để tạo cấu hình module cho lần chạy đó. Với một module bổ sung được nạp động, có thể cần truyền `--add-modules` cho chính Java runtime.
+1. **Including the module in the runtime image:** `jlink --add-modules` or `jpackage --add-modules` ensures the module is present in the packaged runtime.
+2. **Resolving the module into the module layer at launch:** the Java launcher uses the set of root modules to build the module configuration for that run. For an additional dynamically loaded module, you may need to pass `--add-modules` to the Java runtime itself.
 
-Vì vậy, khi plugin là named module và ứng dụng cần nạp nó bằng reflection, cấu hình launcher của `jpackage` có thể cần thêm Java option:
+Therefore, when a plugin is a named module and the application needs to load it via reflection, `jpackage`'s launcher configuration may need an extra Java option:
 
 ~~~powershell
 jpackage --type app-image --name ShopApp --module-path "$env:JAVA_HOME\jmods;mods;plugins" --module com.example.shop/com.example.shop.Main --add-modules com.example.shop.plugin.csv --java-options "--add-modules=com.example.shop.plugin.csv" --dest dist
 ~~~
 
-Trong lệnh này:
+In this command:
 
-- `--add-modules com.example.shop.plugin.csv` thuộc nhóm tùy chọn tạo runtime image; nó được chuyển cho `jlink`.
-- `--java-options "--add-modules=com.example.shop.plugin.csv"` là tùy chọn truyền cho Java launcher của ứng dụng; nó yêu cầu module system resolve plugin như một root module khi chạy.
+- `--add-modules com.example.shop.plugin.csv` belongs to the runtime image creation options; it is forwarded to `jlink`.
+- `--java-options "--add-modules=com.example.shop.plugin.csv"` is an option passed to the application's Java launcher; it tells the module system to resolve the plugin as a root module at runtime.
 
-Nếu chỉ cần module cho dependency tĩnh, không cần thêm launcher option riêng: module chính và dependency đã được resolve qua module graph. Chỉ thêm runtime `--add-modules` khi module cần được resolve độc lập, chẳng hạn plugin được tìm bằng tên cấu hình.
+If the module is only needed for static dependencies, no separate launcher option is needed: the main module and its dependencies are already resolved through the module graph. Only add runtime `--add-modules` when a module must be resolved independently, such as a plugin looked up by configured name.
 
-Với runtime image dựng sẵn bằng `jlink`, thêm module ở bước `jlink`; sau đó cấu hình launcher để resolve module khi cần:
+With a runtime image pre-built by `jlink`, add the module in the `jlink` step; then configure the launcher to resolve the module when needed:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;plugins" --add-modules com.example.shop,com.example.shop.plugin.csv --output build\runtime
 jpackage --type app-image --name ShopApp --module-path "$env:JAVA_HOME\jmods;mods;plugins" --module com.example.shop/com.example.shop.Main --runtime-image build\runtime --java-options "--add-modules=com.example.shop.plugin.csv" --dest dist
 ~~~
 
-Khi đã truyền `--runtime-image`, `jpackage` sử dụng image được tạo trước. Hãy hoàn tất việc chọn module trong lệnh `jlink`; không trông đợi `jpackage --add-modules` bổ sung module vào một runtime image đã tồn tại.
+Once `--runtime-image` is passed, `jpackage` uses the pre-created image. Finalize module selection in the `jlink` command; do not expect `jpackage --add-modules` to add modules to an existing runtime image.
 
-## 6. --add-modules không thay thế requires, exports hoặc opens
+## 6. --add-modules Does Not Replace requires, exports, or opens
 
-Các tùy chọn và khai báo module có mục đích khác nhau:
+Module options and directives serve different purposes:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| `requires` | Khai báo dependency module trong module descriptor |
-| `jlink --add-modules` | Chọn module roots để liên kết vào runtime image |
-| `jpackage --add-modules` | Chuyển thêm module roots cho `jlink` khi `jpackage` tự tạo runtime |
-| Java launcher `--add-modules` | Thêm root modules cần resolve khi ứng dụng khởi chạy |
-| `exports` | Cho phép module khác truy cập các kiểu public trong package được export |
-| `opens` | Cho phép reflection sâu vào package được mở |
+| `requires` | Declares a module dependency in a module descriptor |
+| `jlink --add-modules` | Selects root modules to link into the runtime image |
+| `jpackage --add-modules` | Passes additional root modules to `jlink` when `jpackage` creates the runtime itself |
+| Java launcher `--add-modules` | Adds root modules to resolve when the application launches |
+| `exports` | Allows other modules to access public types in the exported package |
+| `opens` | Allows deep reflection into the opened package |
 
-Đưa module vào runtime image không tự làm package của module đó trở nên accessible. Nếu framework cần gọi API public, hãy kiểm tra quan hệ readability và `exports`. Nếu framework cần truy cập field hoặc constructor private, hãy mở đúng package cho đúng module bằng `opens` khi thiết kế cho phép.
+Including a module in the runtime image does not automatically make its packages accessible. If a framework needs to call public APIs, check readability and `exports`. If a framework needs to access private fields or constructors, open the exact package to the right module with `opens` when the design allows.
 
-Không dùng `--add-modules` để xử lý lỗi `IllegalAccessException` hoặc `InaccessibleObjectException`; đó là vấn đề quyền truy cập, không phải vấn đề module có mặt trong image.
+Do not use `--add-modules` to address `IllegalAccessException` or `InaccessibleObjectException`; those are access permission issues, not issues of whether the module is present in the image.
 
-## 7. Phân biệt --add-modules với --bind-services
+## 7. Distinguishing --add-modules from --bind-services
 
-Khi ứng dụng sử dụng SPI và `ServiceLoader`, có thể chọn module provider theo cơ chế service binding thay vì liệt kê từng provider thủ công, miễn là module khai báo `uses` và provider khai báo `provides` phù hợp.
+When an application uses SPI and `ServiceLoader`, provider modules can be selected via service binding instead of listing every provider manually, provided the module declares `uses` and providers declare `provides` appropriately.
 
-Ví dụ module ứng dụng:
+Example application module:
 
 ~~~java
 module com.example.shop {
@@ -161,7 +161,7 @@ module com.example.shop {
 }
 ~~~
 
-Module provider:
+Provider module:
 
 ~~~java
 module com.example.shop.exporter.csv {
@@ -172,48 +172,48 @@ module com.example.shop.exporter.csv {
 }
 ~~~
 
-Hai cơ chế khác nhau:
+The two mechanisms differ:
 
-- `--add-modules` thêm module roots mà bạn chỉ định rõ.
-- `--bind-services` yêu cầu `jlink` liên kết các module cung cấp service và dependency của chúng theo service graph.
+- `--add-modules` adds the root modules you explicitly specify.
+- `--bind-services` instructs `jlink` to link service-provider modules and their dependencies according to the service graph.
 
-Trong các JDK hiện hành từ JDK 25, `jpackage` không còn tự thêm service bindings vào runtime image mà nó tạo. Nếu ứng dụng dựa vào provider được phát hiện qua service binding, truyền `--bind-services` qua `--jlink-options`:
+In modern JDKs starting from JDK 25, `jpackage` no longer automatically includes service bindings in the runtime image it creates. If an application relies on providers discovered through service binding, pass `--bind-services` via `--jlink-options`:
 
 ~~~powershell
 jpackage --type app-image --name ShopApp --module-path "$env:JAVA_HOME\jmods;mods;plugins" --module com.example.shop/com.example.shop.Main --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services" --dest dist
 ~~~
 
-Khi tự đặt `--jlink-options`, hãy giữ lại các tùy chọn tối ưu mặc định mà bạn vẫn cần. Nếu đã tạo runtime bằng `jlink` riêng, dùng `jlink --bind-services` ở bước đó rồi truyền image cho `jpackage --runtime-image`.
+When specifying `--jlink-options` yourself, retain the default optimization options you still need. If you already created the runtime separately with `jlink`, use `jlink --bind-services` in that step and then pass the image to `jpackage --runtime-image`.
 
-Nếu provider được nạp bằng tên lớp trong cấu hình và không được khai báo qua SPI, `--bind-services` không thay thế việc thêm module cụ thể bằng `--add-modules`.
+If a provider is loaded by class name from configuration and is not declared via SPI, `--bind-services` does not replace adding the specific module with `--add-modules`.
 
-## 8. Chọn module path và loại dependency phù hợp
+## 8. Choosing the Appropriate Module Path and Dependency Type
 
-`jlink` chỉ liên kết các module có thể quan sát trên module path, chẳng hạn JMOD, modular JAR hoặc exploded module. Không thể thêm một JAR classpath bất kỳ vào runtime image bằng cách ghi tên file JAR trong `--add-modules`.
+`jlink` only links modules observable on the module path, such as JMODs, modular JARs, or exploded modules. You cannot add an arbitrary classpath JAR to the runtime image by writing the JAR filename in `--add-modules`.
 
-| Dependency | Cách xử lý |
+| Dependency | How to handle |
 | --- | --- |
-| Named module có trên module path | Thêm tên module vào `--add-modules` nếu không được kéo vào qua dependency graph |
-| Module JDK | Dùng tên module, ví dụ `java.sql`, `java.naming` |
-| JAR chỉ dùng trên classpath | Đóng gói JAR cùng ứng dụng và cấu hình classpath/launcher |
-| Plugin ngoài runtime image | Thiết kế cơ chế phân phối và nạp plugin riêng; bảo đảm module path và module layer được cấu hình khi chạy |
-| Service provider khai báo `provides` | Cân nhắc `--bind-services` và kiểm thử `ServiceLoader` |
+| Named module on module path | Add the module name to `--add-modules` if not pulled in through the dependency graph |
+| JDK module | Use the module name, e.g., `java.sql`, `java.naming` |
+| Classpath-only JAR | Package the JAR with the application and configure the classpath/launcher |
+| Plugin outside the runtime image | Design a separate plugin distribution and loading mechanism; ensure module path and module layers are configured at runtime |
+| Service provider declaring `provides` | Consider `--bind-services` and test `ServiceLoader` |
 
-Trên Windows, các mục trong module path được phân cách bằng dấu chấm phẩy (`;`); Linux và macOS thường dùng dấu hai chấm (`:`). Danh sách tên module trong `--add-modules` được phân cách bằng dấu phẩy, không dùng dấu phân cách đường dẫn.
+On Windows, module path entries are separated by semicolons (`;`); Linux and macOS typically use colons (`:`). Module names in `--add-modules` are separated by commas, not path separators.
 
-Không chọn toàn bộ module hệ thống hoặc toàn bộ module trên module path chỉ để né lỗi thiếu module nếu mục tiêu là runtime gọn. Hãy xác định module thực sự cần thiết và kiểm thử các tính năng sử dụng chúng.
+Do not select all system modules or all modules on the module path just to dodge missing-module errors if the goal is a lean runtime. Identify the actually required modules and test the features that use them.
 
-## 9. Kiểm tra module đã được đóng gói và resolve
+## 9. Verifying Packaged and Resolved Modules
 
-Sau khi tạo runtime image, xem các module có thể quan sát:
+After creating the runtime image, view the observable modules:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --list-modules
 ~~~
 
-Đầu ra giúp xác nhận module như `com.example.shop.plugin.csv` có mặt trong image. Tuy nhiên, `--list-modules` không chứng minh module đã được resolve vào boot layer của một lần chạy ứng dụng cụ thể.
+The output helps confirm that a module such as `com.example.shop.plugin.csv` is present in the image. However, `--list-modules` does not prove that the module was resolved into the boot layer of a specific application run.
 
-Có thể kiểm tra module layer trong ứng dụng:
+You can check the module layer inside the application:
 
 ~~~java
 boolean pluginResolved = ModuleLayer.boot()
@@ -223,28 +223,28 @@ boolean pluginResolved = ModuleLayer.boot()
 System.out.println("Plugin resolved: " + pluginResolved);
 ~~~
 
-Sau đó chạy test cho chính chức năng nạp plugin hoặc reflection. Kiểm tra cả cấu hình chọn provider, constructor, dependency của provider và quyền truy cập package nếu framework cần reflection sâu.
+Then run tests for the plugin loading or reflection feature itself. Check provider selection configuration, constructors, provider dependencies, and package access rights if a framework needs deep reflection.
 
-## 10. Lỗi thường gặp khi cấu hình --add-modules
+## 10. Common Errors When Configuring --add-modules
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| `Module ... not found` khi chạy `jlink` | Module không có trên module path hoặc sai tên | Kiểm tra module descriptor và `--module-path` |
-| Runtime image thiếu module plugin | Quên thêm module root, hoặc dependency chỉ xuất hiện trong cấu hình | Kiểm tra kết quả `--list-modules` và danh sách cấu hình |
-| `ClassNotFoundException` khi nạp lớp | JAR/module không có trong image hoặc classpath | Xác định nơi chứa lớp và cơ chế class loader |
-| Module có trong image nhưng không tìm thấy trong boot layer | Module chưa được resolve lúc khởi chạy | Thêm Java launcher `--add-modules` khi phù hợp |
-| `ServiceLoader` không tìm thấy provider | Provider không có trong module graph hoặc service binding chưa được cấu hình | Kiểm tra `uses`/`provides`, module path và `--bind-services` |
-| `InaccessibleObjectException` | Package chưa mở cho deep reflection | Xem lại `opens` hoặc `--add-opens` có phạm vi phù hợp |
-| Runtime image quá lớn | Thêm quá nhiều module roots | Loại module không cần sau khi kiểm thử đầy đủ |
+| `Module ... not found` when running `jlink` | Module is not on module path or name is misspelled | Check module descriptor and `--module-path` |
+| Runtime image lacks plugin module | Forgot to add root module, or dependency appears only in config | Check `--list-modules` output and config list |
+| `ClassNotFoundException` when loading class | JAR/module missing from image or classpath | Locate where the class resides and check class loader mechanism |
+| Module is in image but not found in boot layer | Module was not resolved at launch time | Add Java launcher `--add-modules` when appropriate |
+| `ServiceLoader` does not find provider | Provider not in module graph or service binding not configured | Check `uses`/`provides`, module path, and `--bind-services` |
+| `InaccessibleObjectException` | Package not opened for deep reflection | Review `opens` or `--add-opens` with an appropriate scope |
+| Runtime image is too large | Too many root modules added | Remove unneeded modules after thorough testing |
 
-## 11. Quy trình chọn module roots
+## 11. Workflow for Selecting Root Modules
 
-1. Xác định module chính và các dependency tĩnh từ `module-info.java`.
-2. Phân tích dependency tĩnh bằng `jdeps` để lập danh sách ban đầu.
-3. Rà cấu hình, reflection, plugin và service để tìm module không được tham chiếu tĩnh.
-4. Thêm named module bị bỏ sót vào `jlink --add-modules` hoặc `jpackage --add-modules` khi công cụ tự tạo runtime.
-5. Nếu module động cần được resolve lúc ứng dụng khởi chạy, truyền thêm Java launcher `--add-modules` qua cấu hình launcher, chẳng hạn `jpackage --java-options`.
-6. Nếu dùng service provider, xác định rõ `uses`/`provides` và cấu hình `--bind-services` khi cần.
-7. Kiểm tra module trong runtime image, xác nhận module layer và chạy test trên đúng gói sẽ phát hành.
+1. Identify the main module and static dependencies from `module-info.java`.
+2. Analyze static dependencies with `jdeps` to produce an initial list.
+3. Review configuration, reflection, plugins, and services to locate modules not statically referenced.
+4. Add missed named modules to `jlink --add-modules`, or `jpackage --add-modules` when the tool creates the runtime itself.
+5. If a dynamic module must be resolved at application startup, also pass Java launcher `--add-modules` via launcher configuration, such as `jpackage --java-options`.
+6. If using service providers, define `uses`/`provides` clearly and configure `--bind-services` when needed.
+7. Inspect modules in the runtime image, verify the module layer, and run tests on the exact package to be released.
 
-**Ghi nhớ:** `--add-modules` chọn module roots để tạo runtime image; các dependency `requires` được giải quyết tự động. Với module được nạp động, còn phải xem module có cần được resolve ở thời điểm khởi chạy hay không và cấu hình launcher tương ứng. `--bind-services` phục vụ service provider, còn `exports`/`opens` kiểm soát quyền truy cập. Chọn đúng cơ chế cho từng mục tiêu giúp runtime đủ module mà vẫn gọn và dễ kiểm thử.
+**Remember:** `--add-modules` selects root modules for creating a runtime image; `requires` dependencies are resolved automatically. For dynamically loaded modules, also check whether the module needs to be resolved at startup and configure the launcher accordingly. `--bind-services` serves service providers, while `exports`/`opens` control access rights. Choosing the right mechanism for each goal keeps the runtime complete yet lean and easy to test.

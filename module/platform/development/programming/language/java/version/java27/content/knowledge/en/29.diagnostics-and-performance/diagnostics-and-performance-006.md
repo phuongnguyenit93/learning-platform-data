@@ -1,46 +1,46 @@
-# Thiết kế benchmark bằng JMH và tránh kết quả đo sai trong Java 27
+# Designing Benchmarks with JMH and Avoiding Flawed Measurements in Java 27
 
-**Benchmark** là một thí nghiệm có kiểm soát để đo đặc tính hiệu năng của một thao tác hoặc hệ thống. Đối với ứng dụng chạy trên JVM, một phép đo tưởng như đơn giản có thể bị sai vì JIT compiler tối ưu mất công việc, dữ liệu đầu vào quá dễ đoán, chưa warmup, garbage collector, thread contention, CPU frequency, cache hoặc cách tính số operations.
+A **benchmark** is a controlled experiment to measure the performance characteristics of an operation or system. For applications running on the JVM, a seemingly simple measurement can be skewed because the JIT compiler optimizes away the work, inputs are overly predictable, warm-up is missing, or because of garbage collection, thread contention, CPU frequency, caching, or how operations are counted.
 
-**Java Microbenchmark Harness (JMH)** là bộ công cụ do dự án OpenJDK phát triển để xây dựng và chạy benchmark Java/JVM theo phương pháp có cấu trúc. JMH giúp tổ chức warmup, measurement, fork JVM, thông số thử nghiệm, kiểm soát lifecycle và báo cáo kết quả. Tuy nhiên, **JMH không tự biến một thí nghiệm thiết kế sai thành kết quả đúng**.
+**Java Microbenchmark Harness (JMH)** is a toolkit developed by the OpenJDK project for writing and running Java/JVM benchmarks in a structured manner. JMH handles warm-up, measurement, JVM forking, experiment parameters, lifecycle management, and result reporting. However, **JMH cannot turn a poorly designed experiment into valid results**.
 
-Bài thuộc chương **Chẩn đoán và hiệu năng** của lộ trình **Java 27 và các kiến thức liên quan**. Nội dung sử dụng JMH và API Java đang được áp dụng, phân tích cách thiết kế thí nghiệm có ý nghĩa, cung cấp ví dụ thực hành và chỉ ra những ngộ nhận dễ dẫn đến quyết định tối ưu sai.
+This lesson belongs to the **Diagnostics and Performance** chapter of the **Java 27 and Related Knowledge** track. It uses JMH and active Java APIs, explains how to design meaningful experiments, provides hands-on examples, and highlights misconceptions that lead to wrong optimization decisions.
 
-## 1. Đo thứ gì trước khi hỏi "nhanh hơn bao nhiêu?"
+## 1. What Are You Measuring Before Asking "How Much Faster?"
 
-Một benchmark chỉ có ý nghĩa khi trả lời được một câu hỏi cụ thể:
+A benchmark is meaningful only when it answers a specific question:
 
-- **Tác vụ:** Ví dụ, tính tổng một mảng 4.096 số nguyên hay thực hiện một request HTTP hoàn chỉnh?
-- **Đại lượng:** Thời gian một phép gọi, throughput, phân phối độ trễ, lượng cấp phát, hay tổng CPU?
-- **Phạm vi:** Chỉ thân phương thức, cả bước chuẩn bị dữ liệu, hay toàn bộ pipeline?
-- **Điều kiện:** Kích thước dữ liệu, số thread, tỷ lệ đọc/ghi, kiểu input, CPU và JVM nào?
-- **Tiêu chí đúng:** Hai phương án có tạo **cùng kết quả và đáp ứng cùng hợp đồng nghiệp vụ** không?
+- **Task:** for example, summing an array of 4,096 integers or executing a full HTTP request?
+- **Quantity:** time per invocation, throughput, latency distribution, allocation volume, or total CPU?
+- **Scope:** only the method body, including data preparation, or the entire pipeline?
+- **Conditions:** dataset size, thread count, read/write ratio, input distribution, which CPU and JVM?
+- **Correctness criteria:** do both alternatives produce **the same result and satisfy the same business contract**?
 
-Ví dụ câu hỏi tốt:
+Example of a good question:
 
-> Trên Java 27, với một mảng int có 4.096 phần tử được chuẩn bị sẵn, phép tính tổng bằng vòng for khác bao nhiêu về thời gian mỗi phép tính so với IntStream.sum sau warmup, ở một thread?
+> On Java 27, given a pre-built `int` array of 4,096 elements, how does summing with a `for` loop differ in time per operation compared to `IntStream.sum` after warm-up on a single thread?
 
-Ví dụ câu hỏi quá mơ hồ:
+Example of an overly vague question:
 
-> Stream có nhanh hơn for không?
+> Are streams faster than `for` loops?
 
-Vì câu thứ hai không cố định kích thước, kiểu dữ liệu, operation, số thread hay tính chất input, kết luận có thể hoàn toàn khác giữa các workload.
+Because the second question fixes neither size, data type, operation, thread count, nor input shape, conclusions can invert completely across workloads.
 
-### 1.1. Các tầng cần phân biệt
+### 1.1. Layers to distinguish
 
-| Loại kiểm tra | Tìm hiểu | Công cụ phù hợp |
+| Test type | Investigates | Suitable tool |
 |---|---|---|
-| Unit test | Hàm có đúng không? | JUnit hoặc test phù hợp |
-| Microbenchmark | Một đoạn xử lý có chi phí bao nhiêu trong điều kiện xác định? | JMH |
-| Component benchmark | Một module, parser, cache, truy vấn hoàn chỉnh hoạt động ra sao? | JMH khi workload đo hợp lý; công cụ profiling/benchmark bổ trợ |
-| Load test | Hệ thống đáp ứng thế nào dưới tải từ client? | Công cụ tạo tải và đo dịch vụ |
-| Production profiling | Thời gian CPU, allocation hoặc chờ ở đâu trong hệ thống thực? | JFR, JDK Mission Control, async-profiler và công cụ tương ứng |
+| Unit test | Is the function correct? | JUnit or suitable test framework |
+| Microbenchmark | How costly is a small piece of processing under defined conditions? | JMH |
+| Component benchmark | How does a module, parser, cache, or complete query behave? | JMH when workload fits; complementary profiling/benchmark tools |
+| Load test | How does the system respond under client load? | Load generators and service metrics |
+| Production profiling | Where do CPU, allocations, or waits go in the live system? | JFR, JDK Mission Control, async-profiler, and similar tools |
 
-**Không dùng điểm số microbenchmark để tuyên bố một dịch vụ production sẽ cải thiện cùng tỷ lệ.** Trong hệ thống thực tế, I/O, queue, GC, network và database có thể áp đảo chi phí của một hàm nhỏ.
+**Never use microbenchmark scores to claim a production service will improve by the same percentage.** In real systems, I/O, queues, GC, network, and databases can dwarf the cost of a small function.
 
-## 2. Vì sao System.nanoTime và vòng lặp tự viết dễ đánh lừa?
+## 2. Why `System.nanoTime` and Hand-Rolled Loops Mislead
 
-Đoạn mã sau **không phải benchmark đủ tin cậy**:
+The following code **is not a reliable benchmark**:
 
 ~~~java
 long start = System.nanoTime();
@@ -53,37 +53,37 @@ long elapsed = System.nanoTime() - start;
 System.out.println(elapsed);
 ~~~
 
-Ngay cả khi `compute` được định nghĩa và code chạy được, có ít nhất tám câu hỏi:
+Even if `compute` is defined and the code runs, there are at least eight open questions:
 
-1. Kết quả `compute(42)` có được sử dụng không, hay JIT loại bỏ vì không có tác dụng quan sát được?
-2. Giá trị 42 cố định có cho phép **constant folding** không?
-3. JIT đã biên dịch code tối ưu hay đang ở giai đoạn interpreter/C1/C2?
-4. Compiler có đưa phép tính ra ngoài vòng lặp (**loop-invariant code motion**) không?
-5. Một phép chạy có bị ảnh hưởng bởi GC, OS scheduler hoặc CPU frequency không?
-6. Kết quả đo có gộp cả khởi tạo dữ liệu hay log/đồng bộ không?
-7. Tác vụ lặp triệu lần có giống workload thực tế hay tối ưu hóa khác hẳn một lời gọi?
-8. Kích thước dữ liệu có vừa hết trong L1/L2 cache, trong khi production thường đọc dữ liệu lớn hơn không?
+1. Is the result of `compute(42)` used, or did the JIT eliminate it because it has no observable effect?
+2. Does the constant `42` allow **constant folding**?
+3. Did the JIT compile optimized machine code, or was it running in the interpreter/C1/C2?
+4. Did the compiler hoist computation out of the loop (**loop-invariant code motion**)?
+5. Was the run skewed by GC, OS scheduling, or CPU frequency scaling?
+6. Did the timing include data initialization, logging, or synchronization?
+7. Does repeating an operation a million times match real workloads, or enable optimizations absent on single calls?
+8. Does the dataset fit completely in L1/L2 cache while production reads far larger data?
 
-`System.nanoTime()` là API hợp lệ để đo **khoảng thời gian** trong ứng dụng. Vấn đề không nằm ở bản thân đồng hồ, mà ở việc **thiếu một quy trình kiểm soát phép đo**.
+`System.nanoTime()` is a valid API for measuring **elapsed intervals** in applications. The issue is not the clock itself, but **the lack of a controlled measurement harness**.
 
-JMH giải quyết phần lớn vấn đề về harness, nhưng người viết vẫn phải đảm bảo workload và input có ý nghĩa.
+JMH solves most harness concerns, yet the author must still ensure meaningful workloads and inputs.
 
-## 3. JMH là gì và vị trí của nó trong Java 27
+## 3. What Is JMH and Its Role in Java 27?
 
-JMH là một **thư viện/công cụ riêng của dự án OpenJDK**, không phải API trong `java.base` và cũng không tự đi kèm mọi bộ cài JDK. Một dự án JMH thường sử dụng:
+JMH is a **separate library/tool from the OpenJDK project**, not an API inside `java.base`, nor is it bundled with standard JDK installations. A JMH project typically uses:
 
-- `org.openjdk.jmh:jmh-core`: API và runtime thực thi benchmark.
-- `org.openjdk.jmh:jmh-generator-annprocess`: annotation processor sinh mã harness.
-- Maven archetype `jmh-java-benchmark-archetype`: tạo dự án với cấu hình sinh mã và đóng gói phù hợp.
+- `org.openjdk.jmh:jmh-core`: benchmark API and execution runtime.
+- `org.openjdk.jmh:jmh-generator-annprocess`: annotation processor that generates harness code.
+- Maven archetype `jmh-java-benchmark-archetype`: creates a project configured for code generation and packaging.
 
-Ví dụ chọn **JMH 1.37**, phiên bản hiện được công bố trên Maven Central tại thời điểm tài liệu được biên soạn. Khi sử dụng trong dự án thật, kiểm tra lại phiên bản phù hợp và cố định version trong build để đảm bảo tái lập.
+For instance, **JMH 1.37** is the version published on Maven Central at the time of writing. In real projects, check the appropriate release and pin the version in your build for reproducibility.
 
-**Không chỉ thêm mỗi dependency `jmh-core` rồi hy vọng mọi benchmark hoạt động**: JMH cần generated harness từ annotation processing hoặc cơ chế sinh bytecode phù hợp. README chính thức của OpenJDK khuyến nghị bắt đầu bằng Maven archetype.
+**Do not simply add `jmh-core` alone and expect benchmarks to run**: JMH requires a generated harness from annotation processing or an equivalent bytecode generation step. The official OpenJDK README recommends starting from the Maven archetype.
 
-### 3.1. Luồng chạy JMH
+### 3.1. JMH execution flow
 
 ~~~text
-                   Mã nguồn @Benchmark
+                   @Benchmark source code
                             |
                      annotation processor
                             |
@@ -96,22 +96,22 @@ Ví dụ chọn **JMH 1.37**, phiên bản hiện được công bố trên Mave
                 +-----------+-----------+
                 |                       |
            Warmup phase            Measurement phase
-        (không tính điểm số)     (lấy các mẫu số liệu)
+        (excluded from score)     (collects metric samples)
                 |                       |
                 +-----------+-----------+
                             |
-                   Các fork JVM riêng
+                   Separate JVM forks
                             |
                      Score + Error
 ~~~
 
-JMH có thể chạy nhiều benchmark, nhiều giá trị tham số, nhiều thread và nhiều fork. Mỗi combination là một **trường hợp thí nghiệm**, không phải bằng chứng chung cho toàn bộ workload khác.
+JMH can run multiple benchmarks, multiple parameter combinations, multiple threads, and multiple forks. Each combination is one **experimental condition**, not general proof for unrelated workloads.
 
-## 4. Tạo dự án JMH độc lập bằng Maven
+## 4. Creating a Standalone JMH Project with Maven
 
-Cách tổ chức ổn định là một project hoặc submodule benchmark riêng, phụ thuộc vào JAR chứa mã đang cần đo. Cách này hạn chế tác động của IDE, plugin tùy chỉnh hoặc class path tình cờ.
+A reliable setup is a dedicated benchmark project or submodule depending on the JAR containing the code under test. This limits interference from IDEs, extra plugins, or accidental classpath entries.
 
-Chuẩn bị JDK 27 và Maven phù hợp trên máy thực hiện phép đo:
+Ensure compatible JDK 27 and Maven on the measurement machine:
 
 ~~~shell
 java --version
@@ -119,19 +119,19 @@ javac --version
 mvn --version
 ~~~
 
-Tạo project bằng **archetype chính thức**:
+Generate the project with the **official archetype**:
 
 ~~~shell
 mvn archetype:generate -DinteractiveMode=false -DarchetypeGroupId=org.openjdk.jmh -DarchetypeArtifactId=jmh-java-benchmark-archetype -DarchetypeVersion=1.37 -DgroupId=dev.example -DartifactId=jmh-lab -Dversion=1.0-SNAPSHOT
 ~~~
 
-Chuyển vào dự án được tạo:
+Enter the generated project:
 
 ~~~shell
 cd jmh-lab
 ~~~
 
-Cấu trúc điển hình:
+Typical layout:
 
 ~~~text
 jmh-lab/
@@ -144,11 +144,11 @@ jmh-lab/
                     └── MyBenchmark.java
 ~~~
 
-Đường dẫn và tên class mẫu của archetype có thể khác tùy phiên bản. Khi thêm ví dụ trong bài, đặt mã nguồn tại package riêng, chẳng hạn `dev.example.bench`, và đảm bảo Maven biên dịch được.
+Generated paths and sample class names may differ across archetype versions. When adding examples from this lesson, place sources in a dedicated package such as `dev.example.bench` and verify Maven compiles cleanly.
 
-### 4.1. Java release trong dự án benchmark
+### 4.1. Java release version in the benchmark project
 
-Khi nghiên cứu **Java 27**, cần sử dụng đúng JDK 27 cho Maven và cả JVM thực sự chạy benchmark. Nếu muốn benchmark bytecode mục tiêu Java 27, đảm bảo Maven compiler configuration dùng `--release 27` hoặc thiết lập tương đương:
+When studying **Java 27**, use the actual JDK 27 for both Maven and the JVM executing the benchmark. If targeting Java 27 bytecode, configure Maven compiler `--release 27` or equivalent:
 
 ~~~xml
 <properties>
@@ -156,132 +156,132 @@ Khi nghiên cứu **Java 27**, cần sử dụng đúng JDK 27 cho Maven và c�
 </properties>
 ~~~
 
-Đây là đoạn cấu hình để đưa vào `pom.xml` theo plugin Maven Compiler tương thích, **không phải một file POM hoàn chỉnh**. Trong dự án thật, xác minh JDK, phiên bản plugin compiler và cấu hình archetype đã tạo.
+This snippet goes inside `pom.xml` for a compatible Maven Compiler plugin; it is **not a complete POM file**. In real projects, verify the JDK, compiler plugin version, and generated archetype settings.
 
-**Build bằng JDK 27 và chạy bằng JDK khác có thể làm kết quả khác**. Hãy ghi lại cả hai nếu chúng không trùng nhau.
+**Building with JDK 27 and running on a different JDK can change results.** Record both if they differ.
 
-### 4.2. Build và chạy
+### 4.2. Building and running
 
 ~~~shell
 mvn clean verify
 java -jar target/benchmarks.jar
 ~~~
 
-JAR do archetype tạo thường chứa phần hạ tầng cần thiết để chạy benchmark. Trước khi chạy mọi benchmark, xem danh sách:
+The JAR produced by the archetype bundles the infrastructure needed to execute benchmarks. Before running all benchmarks, inspect the list:
 
 ~~~shell
 java -jar target/benchmarks.jar -l
 java -jar target/benchmarks.jar -h
 ~~~
 
-Các lệnh trên là hướng dẫn cho người học **tại dự án JMH của họ**; bài viết này không tự chạy Maven hoặc tác động vào các file ngoài bài học được giao.
+These commands are instructions for learners **in their own JMH project**; authoring this lesson does not run Maven or modify external files.
 
-### 4.3. Vì sao không chỉ bấm Run trên IDE?
+### 4.3. Why not just click Run in an IDE?
 
-IDE có thể đưa vào:
+An IDE can introduce:
 
-- Các agent hỗ trợ debugger/profiler.
-- Class path và JVM options không giống production.
-- Cơ chế build chưa chạy đúng annotation processor.
-- Process khác tiêu thụ CPU/bộ nhớ.
-- Điều kiện warmup khác.
+- Debugger or profiler agents.
+- Classpaths and JVM options differing from production.
+- Build steps that skip or misconfigure annotation processing.
+- Background IDE processes competing for CPU/memory.
+- Different warm-up conditions.
 
-JMH có thể được gọi từ code Java qua `org.openjdk.jmh.runner.Runner`, nhưng **chạy JAR benchmark từ command line** thường rõ ràng, dễ tái lập và dễ ghi nhận môi trường hơn.
+JMH can be invoked programmatically via `org.openjdk.jmh.runner.Runner`, yet **running the benchmark JAR from the command line** is usually clearer, more reproducible, and easier to document.
 
-## 5. Những annotation quan trọng trong JMH
+## 5. Key JMH Annotations
 
-| Annotation | Chức năng |
+| Annotation | Function |
 |---|---|
-| `@Benchmark` | Đánh dấu phương thức được harness gọi để đo |
-| `@BenchmarkMode` | Chọn đại lượng đo: throughput, average time, sample time, single shot |
-| `@OutputTimeUnit` | Chọn đơn vị biểu diễn kết quả |
-| `@State` | Khai báo trạng thái và phạm vi chia sẻ giữa các thread |
-| `@Param` | Tạo nhiều bộ input thử nghiệm |
-| `@Setup` | Chuẩn bị trạng thái theo trial/iteration/invocation |
-| `@TearDown` | Dọn dẹp hoặc kiểm tra sau các pha |
-| `@Warmup` | Số và thời lượng các iteration chuẩn bị |
-| `@Measurement` | Số và thời lượng iteration được tính điểm |
-| `@Fork` | Số JVM process riêng được chạy cho benchmark |
-| `@Threads` | Số worker threads để thực hiện benchmark |
-| `@Group`, `@GroupThreads` | Mô hình các tác vụ reader/writer chạy đồng thời theo nhóm |
-| `@OperationsPerInvocation` | Khai báo số logical operations trong một lần invocation nếu thật sự cần |
-| `@AuxCounters` | Báo thêm metric dạng counter theo hợp đồng JMH |
+| `@Benchmark` | Marks a method invoked by the harness for measurement |
+| `@BenchmarkMode` | Selects metric mode: throughput, average time, sample time, single shot |
+| `@OutputTimeUnit` | Selects the time unit used to report results |
+| `@State` | Declares state objects and thread-sharing scope |
+| `@Param` | Defines multiple input parameter sets |
+| `@Setup` | Prepares state per trial, iteration, or invocation |
+| `@TearDown` | Cleans up or validates after phases |
+| `@Warmup` | Number and duration of warm-up iterations |
+| `@Measurement` | Number and duration of scored iterations |
+| `@Fork` | Number of separate JVM processes run for the benchmark |
+| `@Threads` | Number of worker threads executing the benchmark |
+| `@Group`, `@GroupThreads` | Models concurrent reader/writer roles in a group |
+| `@OperationsPerInvocation` | Declares logical operations per invocation when genuinely appropriate |
+| `@AuxCounters` | Reports auxiliary counter metrics per JMH contract |
 
-Không cần sử dụng mọi annotation trên một benchmark. Càng nhiều tham số chạy và vòng đời khác nhau, càng phải cân nhắc khả năng diễn giải đúng kết quả.
+You do not need every annotation on every benchmark. The more execution parameters and lifecycles you combine, the more carefully you must interpret results.
 
-## 6. Chọn đúng chế độ đo
+## 6. Choosing the Right Benchmark Mode
 
-JMH có nhiều `Mode`; cách hiểu số đo là một phần của thiết kế thí nghiệm.
+JMH supports multiple `Mode` options; understanding what each measures is part of experimental design.
 
-| Mode | Ý nghĩa | Đơn vị ví dụ | Phù hợp |
+| Mode | Meaning | Example unit | Best suited for |
 |---|---|---|---|
-| `Mode.Throughput` | Số operation hoàn thành mỗi đơn vị thời gian | ops/s | Khả năng xử lý |
-| `Mode.AverageTime` | Thời gian trung bình mỗi operation | us/op hoặc ns/op | Chi phí mỗi lượt gọi |
-| `Mode.SampleTime` | Phân phối thời gian của các operation được lấy mẫu | ns/op và percentile | Quan sát sự khác nhau giữa các lần |
-| `Mode.SingleShotTime` | Thời gian chạy một invocation/batch đơn lẻ | ms/op | Cold-start hoặc operation dài, có cấu hình cẩn thận |
-| `Mode.All` | Chạy nhiều mode được hỗ trợ | Nhiều loại | Khám phá, không phải một metric duy nhất |
+| `Mode.Throughput` | Operations completed per unit time | ops/s | Processing capacity |
+| `Mode.AverageTime` | Average time per operation | us/op or ns/op | Per-call cost |
+| `Mode.SampleTime` | Distribution of sampled operation times | ns/op and percentiles | Inspecting per-call variance |
+| `Mode.SingleShotTime` | Time for a single invocation/batch | ms/op | Cold starts or long operations, carefully configured |
+| `Mode.All` | Runs all supported modes | Multiple | Exploration, not a single headline metric |
 
-### 6.1. Throughput và AverageTime không luôn nghịch đảo trực tiếp
+### 6.1. `Throughput` and `AverageTime` are not always direct reciprocals
 
-Với **một thread thực hiện một operation tuần tự**, throughput và average time có thể gợi ra quan hệ gần nghịch đảo. Nhưng khi chạy N thread, các thread cùng tạo công việc đồng thời và có thể tranh chấp tài nguyên.
+With **a single thread executing sequentially**, throughput and average time approximate reciprocals. With N threads, workers run concurrently and may contend on shared resources.
 
-Không suy ra `1 / throughput` chính là latency trung bình của một client request trong hệ thống nhiều thread. Throughput, service time và end-to-end latency khác nhau, nhất là khi có queue.
+Never compute `1 / throughput` and call it average client request latency in a multi-threaded system. Throughput, service time, and end-to-end latency differ, especially when queuing exists.
 
-### 6.2. SampleTime không đảm bảo mô tả toàn hệ thống production
+### 6.2. `SampleTime` does not describe the entire production system
 
-`SampleTime` giúp xem phân phối các invocation được lấy mẫu. Nó không tự đo queue time, network hop hoặc tail latency của request ngoài ứng dụng. Không lấy percentile của một phương thức nhỏ rồi gọi đó là **p99 API latency**.
+`SampleTime` shows the distribution of sampled invocations. It does not measure external queue wait, network hops, or end-to-end request tail latency. Never take a small method's percentile and call it **API p99 latency**.
 
-### 6.3. SingleShot cần nêu rõ trạng thái "cold"
+### 6.3. `SingleShotTime` must define what "cold" means
 
-Một benchmark `SingleShotTime` vẫn chịu ảnh hưởng của JVM startup, class loading, page cache và state setup tùy cách cấu hình. Nếu thực sự muốn đo **startup toàn tiến trình**, chỉ đo một method bên trong JMH không tương đương thời gian từ lúc OS tạo process đến lúc ứng dụng sẵn sàng phục vụ.
+A `SingleShotTime` benchmark is still influenced by JVM startup, class loading, page cache, and state setup depending on configuration. If you truly want to measure **full process startup**, timing a single method inside JMH is not equivalent to OS process launch through application readiness.
 
-## 7. Warmup, Measurement và Fork
+## 7. Warmup, Measurement, and Fork
 
-Ba khái niệm này thường bị trộn lẫn.
+These three concepts are often confused.
 
-### 7.1. Warmup: chạy trước khi thu điểm
+### 7.1. Warmup: running before scoring
 
 ~~~java
 @Warmup(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
 ~~~
 
-Trong ví dụ, JMH chạy 5 warmup iterations, mỗi iteration mục tiêu 1 giây. Warmup giúp JVM hình thành profile, tải class, biên dịch JIT, khởi tạo đường đi nóng và ổn định một phần dữ liệu/cache.
+Here, JMH runs 5 warm-up iterations, each targeting 1 second. Warm-up lets the JVM build profiles, load classes, JIT-compile hot paths, and stabilize parts of data/caches.
 
-Warmup **không bảo đảm** mọi code đã đạt trạng thái ổn định. Một bài toán có tiered compilation, kích thước dataset lớn hoặc thay đổi profile muộn có thể cần theo dõi đồ thị iteration và điều chỉnh warmup.
+Warm-up **does not guarantee** all code has reached steady state. Tiered compilation, large datasets, or late profile shifts may require inspecting per-iteration output and adjusting warm-up.
 
-### 7.2. Measurement: thời gian tính kết quả
+### 7.2. Measurement: the scored interval
 
 ~~~java
 @Measurement(iterations = 7, time = 2, timeUnit = TimeUnit.SECONDS)
 ~~~
 
-Bảy iteration được đo, mỗi iteration mục tiêu 2 giây. JMH tính các chỉ số theo mode và tổng hợp những kết quả này. Không đánh đồng **7 iterations** với **7 lần gọi method**: trong mode throughput/average time, method có thể được gọi hàng triệu lần trong một iteration.
+Seven iterations are measured, each targeting 2 seconds. JMH computes scores per mode and aggregates these results. Do not confuse **7 iterations** with **7 method calls**: in throughput or average-time modes, a method may be called millions of times per iteration.
 
-### 7.3. Fork: JVM process độc lập
+### 7.3. Fork: independent JVM processes
 
 ~~~java
 @Fork(3)
 ~~~
 
-JMH chạy benchmark trong ba JVM process tách biệt, hữu ích để giảm phụ thuộc vào JIT profile, class loading, GC history hoặc trạng thái ngẫu nhiên còn lại từ một lần chạy.
+JMH executes the benchmark across three separate JVM processes, reducing sensitivity to JIT profiles, class-loading order, GC history, or random layout artifacts from a single run.
 
-Forks không thay thế việc lặp lại trên nhiều máy, nhiều thời điểm hoặc một cấu hình môi trường có kiểm soát.
+Forks do not replace repeating runs across different machines, times, or controlled environments.
 
-**Tránh `@Fork(0)` trong phép đo cần độ tin cậy cao**, vì benchmark chạy cùng JVM với harness, dễ nhiễm các yếu tố profile và cấu hình không độc lập.
+**Avoid `@Fork(0)` in measurements requiring high reliability**, because the benchmark shares the harness JVM and can pick up cross-test profile pollution and non-isolated flags.
 
-### 7.4. Thời gian dự kiến của phép đo
+### 7.4. Expected benchmark runtime
 
-Nếu một benchmark có 5 warmup iterations × 1 giây và 7 measurement iterations × 2 giây, mỗi fork mất ít nhất xấp xỉ 19 giây cho phần iteration, chưa tính khởi động JVM, setup, cleanup và các overhead khác. Ba forks và nhiều `@Param` có thể khiến tổng thời gian tăng mạnh.
+If a benchmark specifies 5 warm-up iterations × 1 second and 7 measurement iterations × 2 seconds, each fork takes at least ~19 seconds for iterations alone, excluding JVM startup, setup, cleanup, and overhead. Three forks combined with many `@Param` values can multiply total runtime dramatically.
 
-Đây là lý do không nên bật mọi combination một cách thiếu kiểm soát; trước khi đo toàn bộ, chọn các tình huống đại diện.
+Avoid enabling every parameter combination blindly; start with representative cases.
 
-## 8. Ví dụ hoàn chỉnh: tính tổng mảng bằng vòng for và IntStream
+## 8. Complete Example: Summing an Array with a `for` Loop vs. `IntStream`
 
-**Câu hỏi:** Trong Java 27, một invocation tính tổng toàn bộ mảng có kích thước xác định bằng vòng `for` khác gì với cách dùng `Arrays.stream(...).asLongStream().sum()`?
+**Question:** In Java 27, how does a single invocation summing a fixed-size array with a `for` loop compare to `Arrays.stream(...).asLongStream().sum()`?
 
-Mã dưới đây dùng cùng input cho hai phương án, không cấp phát dữ liệu ở trong timed method, và trả kết quả để JMH có thể quan sát.
+The code below feeds identical inputs to both variants, performs no allocation inside the timed methods, and returns the sum so JMH consumes it.
 
-Tạo file `src/main/java/dev/example/bench/ArraySumBenchmark.java` trong dự án JMH.
+Create `src/main/java/dev/example/bench/ArraySumBenchmark.java` in your JMH project.
 
 ~~~java
 package dev.example.bench;
@@ -344,50 +344,50 @@ public class ArraySumBenchmark {
 }
 ~~~
 
-### 8.1. Những đặc tính tốt của ví dụ
+### 8.1. Good properties of this example
 
-1. **Cùng phép toán**: cả hai tính tổng toàn bộ phần tử và dùng kết quả `long`.
-2. **Input được tạo trước vòng đo**: `@Setup(Level.Trial)` tạo mảng một lần mỗi trial.
-3. **Dữ liệu không phải hằng số compile-time**: giá trị mảng được sinh từ `Random` trong setup và đọc từ field.
-4. **Không có I/O trong timed method**: không in log, không đọc disk hay gọi service.
-5. **Kết quả được sử dụng**: phương thức trả `long`, JMH tiêu thụ kết quả để hạn chế dead-code elimination.
-6. **Một logical operation là tính tổng một mảng hoàn chỉnh**, không phải cộng một phần tử.
-7. **Thay đổi kích thước với `@Param`**: biết liệu kết quả thay đổi khi mảng vượt các mức cache.
-8. **`Scope.Thread`**: mỗi worker benchmark có trạng thái riêng, tránh tình cờ thêm tranh chấp dữ liệu.
+1. **Same computation:** both sum all elements and return a `long`.
+2. **Inputs prepared outside the timed path:** `@Setup(Level.Trial)` builds the array once per trial.
+3. **Not a compile-time constant:** array elements are generated with `Random` during setup and read from a field.
+4. **No I/O inside timed methods:** no logging, disk reads, or service calls.
+5. **Result is consumed:** returning `long` lets JMH consume the value, guarding against dead-code elimination.
+6. **One logical operation is summing a complete array**, not adding a single element.
+7. **Sweeping sizes with `@Param`:** shows whether behavior shifts as arrays cross cache boundaries.
+8. **`Scope.Thread`:** each worker gets private state, avoiding accidental contention.
 
-Ví dụ **không chứng minh Stream nhanh/chậm hơn for trong mọi chương trình**. Cả hai phương án có thể được JIT tối ưu hóa theo hình dạng input và runtime cụ thể. Người đo phải quan sát số liệu thực tế.
+This example **does not prove streams are faster or slower than `for` loops in every program**. The JIT may optimize either variant differently depending on input shapes and runtime versions. Measure on your actual environment.
 
-### 8.2. Chạy riêng benchmark
+### 8.2. Running a specific benchmark
 
-Build project đã tạo bằng archetype:
+Build the project created from the archetype:
 
 ~~~shell
 mvn clean verify
 ~~~
 
-Xem benchmark nào được biên dịch:
+List compiled benchmarks:
 
 ~~~shell
 java -jar target/benchmarks.jar -l
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java -jar target/benchmarks.jar ArraySumBenchmark -wi 5 -i 7 -f 3 -t 1
 ~~~
 
-`-wi` là số warmup iterations, `-i` là số measurement iterations, `-f` là số forks, `-t` là số benchmark threads. Các option command line có thể ghi đè cấu hình annotation tương ứng. Để tái lập thí nghiệm, lưu lại cả command line.
+`-wi` sets warm-up iterations, `-i` measurement iterations, `-f` forks, and `-t` benchmark threads. Command-line flags override annotation defaults. Always record the full command line for reproducibility.
 
-### 8.3. Đo cùng work, nhưng không luôn cùng "chi phí"
+### 8.3. Same work does not always mean identical "cost"
 
-Hai implementation có thể có profile cấp phát, inlining, vectorization và truy cập cache khác nhau. Nếu muốn đánh giá production workload, phải mô phỏng tần suất gọi, kích thước array và độ biến thiên input của workload đó.
+Two implementations can differ in allocation profiles, inlining, vectorization, and cache access patterns. To evaluate a production workload, match its invocation frequency, array sizes, and input variability.
 
-Nếu phiên bản khác dùng `Stream.parallel()`, đây là **một thí nghiệm khác**: cần định nghĩa số core, pool và chi phí chia tác vụ; không so sánh nó với một phép for-loop đơn luồng mà bỏ qua việc sử dụng CPU nhiều hơn.
+Switching one variant to `Stream.parallel()` creates **a different experiment**: you must account for core counts, pool contention, and splitting overhead rather than comparing against a single-threaded loop while ignoring extra CPU consumption.
 
-## 9. Đọc kết quả JMH: Score, Error, Units và parameters
+## 9. Reading JMH Output: Score, Error, Units, and Parameters
 
-Ví dụ **số liệu giả định để học cách đọc**, không phải kết quả đo trên phần cứng cụ thể:
+**Hypothetical numbers for learning how to read output**, not measurements from specific hardware:
 
 ~~~text
 Benchmark                     (size)  Mode  Cnt   Score    Error   Units
@@ -397,45 +397,45 @@ ArraySumBenchmark.sumForLoop     4096  avgt   21   1.100 ± 0.150  us/op
 ArraySumBenchmark.sumIntStream   4096  avgt   21   1.250 ± 0.180  us/op
 ~~~
 
-Lưu ý cấu trúc bảng trên mang tính minh họa; output thực tế phụ thuộc mode và format của JMH.
+Note that the table layout above is illustrative; exact formatting depends on JMH mode and version.
 
-- **Benchmark**: phương thức được đo.
-- **(size)**: tham số `@Param`.
+- **Benchmark**: measured method.
+- **(size)**: `@Param` value.
 - **Mode = avgt**: `AverageTime`.
-- **Cnt**: số kết quả iteration được tổng hợp trong báo cáo (phụ thuộc cấu hình).
-- **Score**: điểm ước lượng theo mode.
-- **Error**: biên sai số mà JMH tính theo cấu hình thống kê của báo cáo.
-- **Units = us/op**: microsecond mỗi invocation.
+- **Cnt**: number of iteration results aggregated in the report (configuration-dependent).
+- **Score**: estimated metric value per mode.
+- **Error**: margin of error computed by JMH per its statistical reporting method.
+- **Units = us/op**: microseconds per invocation.
 
-Điểm thấp hơn thường tốt hơn với **AverageTime**; điểm cao hơn thường tốt hơn với **Throughput**. Không trộn `ops/s` với `us/op` trong một phép so sánh trực tiếp.
+Lower is better for **AverageTime**; higher is better for **Throughput**. Never mix `ops/s` and `us/op` in a direct comparison.
 
-**Không được kết luận từ các con số minh họa rằng `for` nhanh hơn `IntStream` trên Java 27.** Hãy đo với JDK, dữ liệu và môi trường thực tế.
+**Do not conclude from these illustrative numbers that `for` is faster than `IntStream` on Java 27.** Measure with your real JDK, data, and environment.
 
-### 9.1. Error không phải phần trăm sai số của đồng hồ
+### 9.1. `Error` is not a percentage error of the clock
 
-Biên `Error` phản ánh độ biến thiên của các số đo được tổng hợp theo phương pháp thống kê mà JMH sử dụng, **không phải cam kết rằng thời gian thực lúc production sẽ nằm trong khoảng đó**.
+The `Error` margin reflects variability across aggregated measurements under JMH's statistical model, **not a guarantee that production timings will stay inside that band**.
 
-Hai khoảng error chồng nhau không tự chứng minh hai cách tương đương; hai khoảng không chồng nhau cũng không tự chứng minh một thay đổi có lợi trong production. Hãy xem phân phối qua forks/iterations, hiệu ứng kích thước, và mức độ quan trọng nghiệp vụ.
+Overlapping error bounds do not prove two implementations are identical; non-overlapping bounds do not prove a change will matter in production. Inspect per-fork/iteration distributions, input-size scaling, and business significance.
 
-### 9.2. Không so kết quả giữa những phép đo không cùng điều kiện
+### 9.2. Do not compare measurements taken under different conditions
 
-Ví dụ đo trên JDK 27 với GC mặc định không nên gộp thành một đồ thị mà không ghi chú cùng kết quả trên một JDK khác dùng bộ thu gom rác hay CPU khác. Điều kiện môi trường là **một phần dữ liệu thí nghiệm**.
+Measurements on JDK 27 with its default GC should not be plotted as an apples-to-apples chart alongside results from a different JDK, GC, or CPU without clear annotations. Environmental conditions are **part of the experimental data**.
 
-## 10. Dead-code elimination (DCE): JIT có thể xóa việc không ai dùng
+## 10. Dead-Code Elimination (DCE): The JIT Can Remove Unused Work
 
-Một lỗi điển hình:
+A classic bug:
 
 ~~~java
 @Benchmark
 public void wrong(StateData state) {
     expensivePureComputation(state.value);
-    // Không dùng kết quả.
+    // Result is unused.
 }
 ~~~
 
-Nếu compiler xác định lời gọi thuần và kết quả không được quan sát, nó có thể loại bỏ toàn bộ hoặc một phần công việc. Benchmark khi đó không còn đo chi phí mong muốn.
+If the compiler proves the call is pure and its result is never observed, it can eliminate part or all of the computation. The benchmark no longer measures the intended cost.
 
-Hai cách phổ biến để bảo vệ kết quả:
+Two standard ways to preserve the result:
 
 ~~~java
 @Benchmark
@@ -444,7 +444,7 @@ public long returnResult(StateData state) {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @Benchmark
@@ -455,19 +455,19 @@ public void consumeResult(StateData state, Blackhole blackhole) {
 }
 ~~~
 
-Các đoạn trên là ví dụ khái niệm: `StateData` và `expensivePureComputation` cần được định nghĩa; `Blackhole` là `org.openjdk.jmh.infra.Blackhole`.
+These snippets are conceptual examples: `StateData` and `expensivePureComputation` must be defined; `Blackhole` is `org.openjdk.jmh.infra.Blackhole`.
 
-### 10.1. Chọn return hay Blackhole?
+### 10.1. Choosing `return` vs. `Blackhole`
 
-- **Return** rất phù hợp khi benchmark tạo ra một kết quả cần kiểm tra/tiêu thụ; JMH có thể dùng nó để hạn chế DCE.
-- **`Blackhole.consume(...)`** phù hợp khi một invocation sinh nhiều giá trị hoặc muốn làm rõ đầu ra của công việc.
-- Không thêm `Blackhole` tùy tiện vào mọi dòng code: việc tiêu thụ có overhead và có thể thay đổi cấu trúc tối ưu hóa đang muốn đo.
+- **`return`** works best when the benchmark produces a single result; JMH consumes it to prevent DCE.
+- **`Blackhole.consume(...)`** is useful when one invocation produces multiple outputs or you want explicit consumption.
+- Do not sprinkle `Blackhole` calls onto every line of code: consuming values has overhead and can alter the optimization behavior you wanted to measure.
 
-**JMH không thể bảo vệ một phép tính mà bạn đã vô tình xóa khỏi workload**. Nếu mã trả về giá trị không liên quan hoặc dữ liệu bị coi như hằng, kết quả vẫn có thể sai bản chất.
+**JMH cannot rescue a computation you accidentally eliminated from the workload.** If a method returns an unrelated value or inputs collapse to constants, measurements remain fundamentally invalid.
 
-## 11. Constant folding: dữ liệu đầu vào quá dễ dự đoán
+## 11. Constant Folding: Overly Predictable Inputs
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 @Benchmark
@@ -476,9 +476,9 @@ public int suspicious() {
 }
 ~~~
 
-JIT có thể thay phép nhân bằng hằng số 200. Kết quả rất nhanh nhưng không phản ánh chi phí nhân hai biến đầu vào thực tế.
+The JIT can replace the multiplication with the constant `200`. The score looks blazingly fast while measuring zero multiplication work on variable inputs.
 
-Trường hợp tinh vi hơn:
+A subtler case:
 
 ~~~java
 private static final int CONSTANT = 42;
@@ -489,20 +489,21 @@ public int suspiciousWithMethod() {
 }
 ~~~
 
-Nếu `transform` được inline và là hàm thuần, compiler có thể tính trước hoặc đơn giản hóa mạnh.
+If `transform` is inlined and pure, the compiler can precompute or heavily simplify it.
 
-### 11.1. Cách tránh
+### 11.1. How to avoid constant folding
 
-- Sử dụng `@State` chứa dữ liệu được tạo trước thời gian đo.
-- Chọn input có độ biến thiên phù hợp, không làm bài toán vô nghĩa.
-- Nếu cần kiểm tra nhiều cỡ dữ liệu, dùng `@Param`.
-- Bảo đảm phép toán thực sự được gọi trong timed path.
-- Kiểm tra kết quả logic bằng test riêng.
+- Keep inputs inside a `@State` object prepared before measurement.
+- Choose inputs with realistic variation without distorting the problem.
+- Use `@Param` to sweep multiple dataset sizes.
+- Ensure the operation actually executes on the timed path.
+- Verify logical correctness with separate tests.
 
-Dữ liệu cố định có seed xác định giúp tái lập, nhưng **không đồng nghĩa mọi hình dạng input đều đại diện cho thực tế**. Với parser, cần thêm input phổ biến, input hiếm, input có lỗi và kích thước lớn; với thuật toán sort, cần random, sorted, reverse, nhiều duplicate, v.v.
-## 12. Đừng tự lặp micro-operation trong một vòng lặp khổng lồ
+Fixed-seed deterministic data aids reproducibility, yet **one input shape does not represent all of production**. For parsers, test common inputs, rare inputs, malformed inputs, and large payloads; for sorting, test random, sorted, reverse-sorted, and duplicate-heavy arrays.
 
-Một cách đo dễ sai là nhân một phép toán rất nhỏ thành hàng triệu lần rồi lấy tổng thời gian chia cho số lần:
+## 12. Do Not Hand-Loop a Micro-Operation Millions of Times
+
+A common mistake is repeating a tiny operation millions of times inside a `@Benchmark` and dividing total time by the count:
 
 ~~~java
 @Benchmark
@@ -515,9 +516,9 @@ public long misleadingLoop() {
 }
 ~~~
 
-Đoạn trên có thể **đúng** nếu toàn bộ vòng lặp là workload cần nghiên cứu. Nhưng nếu muốn biết chi phí của **một lời gọi độc lập**, JIT có thể inline, unroll, vectorize, gộp phép tính qua các vòng hoặc biến đổi thuật toán theo cách không xảy ra khi một lần gọi được thực hiện riêng.
+This is **valid** only if the entire loop is the actual workload under study. If you want the cost of **a single standalone call**, the JIT can inline, unroll, vectorize, fuse iterations, or transform the loop in ways that never happen on isolated calls.
 
-Mẫu cần ưu tiên khi đo từng lời gọi:
+Preferred pattern for timing individual calls:
 
 ~~~java
 @Benchmark
@@ -526,25 +527,25 @@ public long oneOperation(InputState state) {
 }
 ~~~
 
-`InputState` và `smallOperation` chỉ là thành phần minh họa. Khi muốn đo phép cộng cực nhỏ, để **JMH lặp những invocation** theo harness, thay vì cố tự khử overhead bằng một vòng lặp không kiểm soát.
+`InputState` and `smallOperation` are placeholders. When measuring tiny operations, let **JMH's harness invoke the method repeatedly** instead of trying to amortize overhead with an uncontrolled loop.
 
-### 12.1. @OperationsPerInvocation không bảo vệ khỏi tối ưu hóa
+### 12.1. `@OperationsPerInvocation` does not guard against optimization
 
-`@OperationsPerInvocation(N)` thông báo rằng một invocation làm N logical operations để JMH chuẩn hóa kết quả. Nó **không** bảo đảm JIT thật sự thực thi N lần như người viết tưởng. Nếu vòng lặp bị hoist hoặc constant folded, chia cho N chỉ tạo ra một con số sai với vẻ ngoài hợp lý.
+`@OperationsPerInvocation(N)` tells JMH that one invocation performs N logical operations so JMH scales the reported score. It **does not** force the JIT to execute N iterations literally. If a loop is hoisted or constant-folded, dividing by N just produces a plausible-looking wrong number.
 
-Khi cả tác vụ thực tế là “tính tổng một mảng”, một invocation xử lý hết mảng là hợp lệ. Nhưng nếu bạn muốn so chi phí **mỗi phép cộng**, đó là câu hỏi khác và cần thiết kế khác.
+When the real unit of work is "sum an array," timing the whole array per invocation is right. When comparing the cost **per addition**, that is a different question requiring a different design.
 
-## 13. @State và phạm vi chia sẻ
+## 13. `@State` and Sharing Scopes
 
-`@State` không chỉ giúp JMH cấp phát input. Nó còn quyết định **thread nào dùng chung dữ liệu**, từ đó có thể thay đổi kết quả do contention và cache.
+`@State` does more than hold inputs—it determines **which threads share data**, directly affecting contention and CPU caches.
 
-| Scope | Ý nghĩa | Khi thích hợp |
+| Scope | Meaning | Appropriate when |
 |---|---|---|
-| `Scope.Thread` | Mỗi JMH worker có state riêng | Benchmark đơn luồng không chủ ý chia sẻ dữ liệu |
-| `Scope.Benchmark` | Các worker của cùng benchmark chia sẻ state | Counter/lock/cache có tranh chấp |
-| `Scope.Group` | Những worker trong cùng một group chia sẻ state | Reader/writer hoặc producer/consumer |
+| `Scope.Thread` | Each JMH worker owns a separate instance | Single-threaded or contention-free benchmarks |
+| `Scope.Benchmark` | All workers of the benchmark share one instance | Measuring contended counters, locks, or caches |
+| `Scope.Group` | Workers in the same `@Group` share one instance | Asymmetric reader/writer or producer/consumer benchmarks |
 
-Ví dụ:
+Example:
 
 ~~~java
 @State(Scope.Thread)
@@ -558,29 +559,29 @@ public static class SharedState {
 }
 ~~~
 
-Với `PrivateState`, mỗi worker có `value` riêng. Với `SharedState`, nhiều worker có thể cùng chạm một field. `@State` **không** làm phép `state.value++` tự trở thành atomic: nếu cùng sửa `SharedState` mà thiếu đồng bộ, vẫn là data race.
+With `PrivateState`, each worker gets its own `value`. With `SharedState`, multiple workers access the same field. `@State` **does not** make `state.value++` atomic: mutating `SharedState` concurrently without synchronization is still a data race.
 
-Để đo thuật toán thuần, thường bắt đầu bằng `Scope.Thread`. Để đo contention, cố ý chọn phạm vi chia sẻ và cấu trúc thread-safe.
+To measure raw algorithmic cost, start with `Scope.Thread`. To measure contention, intentionally share state with proper thread-safe structures.
 
-## 14. @Param và sự phân bố dữ liệu
+## 14. `@Param` and Input Distributions
 
-Một tham số không đủ để kết luận một thuật toán nhanh/chậm nói chung.
+One parameter value cannot prove an algorithm is fast or slow in general.
 
 ~~~java
 @Param({"64", "1024", "16384"})
 public int size;
 ~~~
 
-Mỗi size trở thành một trường hợp thí nghiệm. Có thể thêm một tham số nữa:
+Each size becomes a separate experimental case. You can add another dimension:
 
 ~~~java
 @Param({"RANDOM", "SORTED"})
 public String distribution;
 ~~~
 
-Khi có nhiều `@Param`, JMH tạo ma trận combination phù hợp. Nhưng ma trận 5 kích thước × 4 kiểu dữ liệu × 4 số thread × 3 forks có thể tốn thời gian lớn; hãy chọn trường hợp đại diện trước.
+With multiple `@Param` fields, JMH runs their combinations. However, 5 sizes × 4 distributions × 4 thread counts × 3 forks quickly explodes runtime; pick representative combinations first.
 
-### 14.1. Dữ liệu tái lập được nhưng không giả tạo
+### 14.1. Reproducible yet realistic data
 
 ~~~java
 @Setup(Level.Trial)
@@ -593,27 +594,27 @@ public void setup() {
 }
 ~~~
 
-Seed cố định giúp trial tái lập, nhưng một seed và một distribution có thể không đại diện production. Với sort, cần thử dữ liệu random, đã sắp xếp, đảo ngược, nhiều giá trị trùng; với parser, cần cả chuỗi phổ biến và trường hợp khó.
+A fixed seed makes trials repeatable, yet one seed and distribution may not match production. For sorting, test random, sorted, reverse-sorted, and many duplicates; for parsers, test typical strings and edge cases.
 
-Không đặt `random.nextInt()` trong timed method nếu mục tiêu chỉ là đo thuật toán nhận input, vì khi đó benchmark còn đo cả random generation.
+Avoid calling `random.nextInt()` inside the timed method if your goal is only measuring the algorithm, because you would measure RNG cost too.
 
-### 14.2. Kiểm soát dữ liệu lớn/cold cache
+### 14.2. Large datasets and cold-cache effects
 
-Một mảng nhỏ được duyệt liên tục có thể nằm gần như hoàn toàn trong CPU cache. Trong production, hệ thống có thể đọc nhiều tập dữ liệu không lặp lại. Nên khảo sát các kích thước vượt qua mức cache, hoặc thiết kế dataset/working set phản ánh thực tế thay vì chỉ đo cùng 128 phần tử.
+A small array scanned repeatedly stays hot in CPU caches. In production, systems often stream across diverse non-cached data. Test sizes that exceed cache levels, or design working sets matching real memory footprints rather than benchmarking only 128 elements.
 
-## 15. Tính đúng trước, tốc độ sau
+## 15. Correctness First, Speed Second
 
-Trước khi đo A so với B, phải xác nhận hai phương án thực hiện **hợp đồng tương đương**:
+Before comparing A against B, confirm both satisfy **equivalent contracts**:
 
-- Cùng đầu vào hợp lệ và bất thường.
-- Cùng kiểu kết quả (kể cả overflow, NaN, độ chính xác).
-- Cùng chính sách lỗi và validation.
-- Cùng phạm vi công việc được tính thời gian.
-- Trạng thái ban đầu tương đương cho mỗi iteration/invocation.
+- Same valid and edge-case inputs.
+- Same output semantics (including overflow, `NaN`, and precision).
+- Same error handling and validation policies.
+- Same scope of work included in timing.
+- Equivalent starting state before each iteration/invocation.
 
-Nếu một parser bỏ qua xác thực mà parser khác kiểm tra schema đầy đủ, một kết quả `ns/op` tốt hơn không chứng minh phương án đầu phù hợp hơn.
+If parser B skips validation while parser A enforces the full schema, a lower `ns/op` score does not mean B is a valid replacement.
 
-### 15.1. State bị thay đổi sau mỗi lần gọi
+### 15.1. State mutated across invocations
 
 ~~~java
 @Benchmark
@@ -622,19 +623,19 @@ public int removeFirst(MyState state) {
 }
 ~~~
 
-Nếu list cạn dần trong quá trình đo, mỗi invocation có đầu vào khác và cuối cùng có thể lỗi. `MyState` phải được định nghĩa và chiến lược reset cần phù hợp. Có thể dùng trạng thái vòng lặp ổn định, `@Setup(Level.Iteration)` hoặc `@Setup(Level.Invocation)` nếu thực sự cần, nhưng phải biết việc reset ảnh hưởng cache/GC thế nào.
+If the list drains during measurement, subsequent invocations see different sizes and eventually fail. `MyState` must be designed with a proper reset strategy—such as circular indexing, `@Setup(Level.Iteration)`, or `@Setup(Level.Invocation)` when truly needed—keeping in mind how resetting alters cache locality and GC.
 
-**Không đặt `System.gc()` trong setup mỗi invocation** với ý định làm sạch phép đo. Đây có thể là nguồn nhiễu lớn, không phải cách khôi phục trạng thái chuẩn.
+**Never call `System.gc()` in per-invocation setup** to "clean up" measurements. That adds massive noise rather than creating a clean baseline.
 
-## 16. @Setup và @TearDown ở các cấp khác nhau
+## 16. `@Setup` and `@TearDown` Levels
 
-| Level | Thời điểm | Phù hợp |
+| Level | When it runs | Appropriate for |
 |---|---|---|
-| `Level.Trial` | Trước/sau toàn bộ trial | Tạo dataset hoặc tài nguyên dài hạn |
-| `Level.Iteration` | Trước/sau từng iteration | Đặt lại dữ liệu giữa các khoảng đo |
-| `Level.Invocation` | Trước/sau từng lời gọi timed method | Reset state không tái sử dụng được; cần cực kỳ cẩn thận |
+| `Level.Trial` | Before/after the entire trial | Building datasets or long-lived resources |
+| `Level.Iteration` | Before/after each iteration | Resetting data between measurement windows |
+| `Level.Invocation` | Before/after every timed method call | Resetting non-reusable state; use with extreme caution |
 
-Ví dụ một benchmark sort cần mảng chưa được sắp xếp trước mỗi invocation:
+Example sorting benchmark needing an unsorted array before each invocation:
 
 ~~~java
 @State(Scope.Thread)
@@ -661,15 +662,15 @@ public static class SortState {
 }
 ~~~
 
-Code trên có ý nghĩa minh họa; cần các import JMH và Java thích hợp. Clone nằm trong setup, nhưng vẫn **thay đổi locality, cache và áp lực GC**. Nếu production phải copy rồi sort, phải tính cả copy trong timed method thay vì loại bỏ khỏi số đo.
+This snippet is illustrative and needs standard JMH/Java imports. Cloning in setup still **alters cache locality and GC pressure**. If production must copy before sorting, include the copy inside the timed method rather than hiding it in setup.
 
-JMH hỗ trợ `Level.Invocation`, nhưng overhead và tính tương tác giữa setup/measurement có thể đáng kể. Đừng chọn nó chỉ vì muốn benchmark “trông công bằng”; hãy mô tả chính xác công việc cần đo.
+JMH supports `Level.Invocation`, yet its overhead and interaction with measurement timing can be substantial. Do not pick it casually just to make a benchmark "look fair"; model the real unit of work accurately.
 
-## 17. Benchmark đa luồng cần thiết kế contention có chủ đích
+## 17. Multi-Threaded Benchmarks Must Model Contention Intentionally
 
-Benchmark CPU với một thread không đại diện cho lock/counter trong ứng dụng nhiều thread.
+Single-threaded CPU benchmarks tell you nothing about lock/counter contention under multiple threads.
 
-Ví dụ hoàn chỉnh so sánh **chỉ thao tác cập nhật counter** trong tình huống nhiều JMH worker cùng sửa một đối tượng dùng chung:
+Complete example comparing **only counter increments** when multiple JMH workers update a shared counter:
 
 ~~~java
 package dev.example.bench;
@@ -719,7 +720,7 @@ public class CounterContentionBenchmark {
 }
 ~~~
 
-Chạy riêng với các cấu hình thread:
+Run separately with different thread counts:
 
 ~~~shell
 java -jar target/benchmarks.jar CounterContentionBenchmark -t 1 -f 3
@@ -727,15 +728,15 @@ java -jar target/benchmarks.jar CounterContentionBenchmark -t 4 -f 3
 java -jar target/benchmarks.jar CounterContentionBenchmark -t 8 -f 3
 ~~~
 
-Các benchmark method có side effect lên state dùng chung; không cần tạo return giả chỉ để hiển thị. Nhưng **AtomicLong và LongAdder không có cùng hợp đồng đọc**: `LongAdder.sum()` không là snapshot nguyên tử dưới cập nhật đồng thời. Số `ops/s` cho riêng phép tăng không chứng minh chúng thay thế nhau trong mọi tác vụ nghiệp vụ.
+These methods mutate shared state, so no dummy return value is needed. However, **`AtomicLong` and `LongAdder` do not share the same read contract**: `LongAdder.sum()` is not an atomic snapshot under concurrent updates. Higher `ops/s` on increments alone does not prove they are interchangeable for every business requirement.
 
-### 17.1. Chọn Scope.Benchmark thay vì Scope.Thread khi đo contention
+### 17.1. Use `Scope.Benchmark` instead of `Scope.Thread` for contention
 
-Nếu mỗi worker có một counter riêng, bạn đang đo cập nhật **không tranh chấp**. Để đo một counter bị nhiều thread sửa, cần sử dụng cùng một `@State(Scope.Benchmark)` hoặc nhóm worker phù hợp.
+If each worker gets its own counter, you are measuring **uncontended** updates. To measure contention on a shared counter, use `@State(Scope.Benchmark)` or an appropriate `@State(Scope.Group)`.
 
-### 17.2. @Group cho reader/writer
+### 17.2. `@Group` for readers and writers
 
-JMH hỗ trợ `@Group` và `@GroupThreads` để định nghĩa một tập tác vụ hoạt động cùng lúc, chẳng hạn ba reader và một writer:
+JMH supports `@Group` and `@GroupThreads` to coordinate asymmetric roles running together, such as three readers and one writer:
 
 ~~~java
 @Benchmark
@@ -753,68 +754,68 @@ public void write(GroupState state) {
 }
 ~~~
 
-Đây là mẫu minh họa; `GroupState` phải được định nghĩa có `@State(Scope.Group)` và `AtomicLong counter`. Kết quả của từng role cần được diễn giải trong bối cảnh tổng nhóm, không so kiểu cộng đơn thuần các score.
+This is an illustrative pattern; `GroupState` must be defined with `@State(Scope.Group)` and an `AtomicLong counter`. Interpret each role's throughput in the context of the combined group rather than simply adding individual scores.
 
 ### 17.3. False sharing
 
-Hai thread ghi các biến khác nhau vẫn có thể chậm nếu các biến nằm trên cùng cache line, gây **false sharing**. Đây không nhất thiết là data race. Khi kết quả đa luồng bất thường, xem cả layout dữ liệu, worker placement, CPU topology và contention. OpenJDK JMH có sample riêng cho hiện tượng này.
+Two threads writing to different variables can still slow each other down if those variables sit on the same CPU cache line, causing **false sharing**. This is not a data race. When multi-threaded scores look anomalous, inspect memory layout, worker placement, CPU topology, and contention. OpenJDK JMH includes dedicated samples for this phenomenon.
 
-## 18. JIT có thể thay đổi đúng code đang được đo
+## 18. How the JIT Transforms the Very Code Being Measured
 
-Một số tối ưu JVM quan trọng:
+Important JVM optimizations:
 
-| Hiện tượng | Tác động đến benchmark |
+| Optimization | Impact on benchmarks |
 |---|---|
-| Inlining | Loại bỏ overhead lời gọi và mở đường tối ưu khác |
-| Escape analysis | Một allocation có thể không cần thực hiện như code nguồn gợi ý |
-| Scalar replacement | Trạng thái object được biểu diễn như các giá trị riêng |
-| Loop unrolling/vectorization | Lặp nhiều thao tác khác biệt một invocation độc lập |
-| Loop-invariant code motion | Hoist phép toán không đổi ra khỏi vòng lặp |
-| Tiered compilation | Thay đổi code máy trong quá trình warmup/measurement |
-| Deoptimization | JVM loại bỏ giả định tối ưu không còn đúng |
-| Profile pollution | Những lần chạy khác tác động đến cách JIT tối ưu |
+| Inlining | Removes call overhead and unlocks further optimizations |
+| Escape analysis | An allocation may be eliminated rather than executed as written |
+| Scalar replacement | Object fields are broken into scalar variables/registers |
+| Loop unrolling/vectorization | Processes multiple elements differently from a standalone call |
+| Loop-invariant code motion | Hoists constant computations outside loops |
+| Tiered compilation | Machine code changes during warm-up/measurement |
+| Deoptimization | JVM discards speculative optimizations when assumptions break |
+| Profile pollution | Earlier executions affect how the JIT compiles later ones |
 
-Fork giúp tách lịch sử JIT và trạng thái JVM giữa trial nhưng **không xóa nhiễu ở cấp hệ điều hành**.
+Forking isolates JIT histories and JVM state across trials, yet **does not eliminate OS-level noise**.
 
-### 18.1. Không tắt JIT làm giải pháp chung
+### 18.1. Do not disable the JIT as a general fix
 
-`-Xint` hoặc các flag điều khiển compiler có thể hữu ích để kiểm chứng một giả thuyết nghiên cứu. Nhưng chạy interpreter-only thường không phản ánh ứng dụng production sử dụng JIT.
+`-Xint` or compiler flags can help test specific research hypotheses, but running purely interpreted does not represent JIT-compiled production workloads.
 
-Nếu benchmark có điểm số khó tin, sửa input và kết quả được quan sát trước; không mặc định tắt compiler để “ngăn tối ưu hóa”.
+If a benchmark yields suspicious scores, fix inputs and result consumption first rather than disabling the compiler to "prevent optimizations."
 
-### 18.2. @CompilerControl chỉ dùng cho câu hỏi hẹp
+### 18.2. Use `@CompilerControl` only for narrow questions
 
-JMH cung cấp `@CompilerControl` để chủ động thay đổi một số quyết định compilation. Cấm inline có thể giúp đo overhead lời gọi không inline, nhưng **không** còn là measurement cho đường đi đã được JVM tối ưu như production. Dùng có chủ đích và ghi rõ điều kiện.
+JMH provides `@CompilerControl` to override specific compilation decisions (such as forbidding inlining). Disabling inlining can isolate call-site overhead, yet it **no longer reflects** JIT-optimized production code. Use it deliberately and document the constraint.
 
-## 19. GC, allocation và bộ nhớ được giữ lại là các đại lượng khác nhau
+## 19. GC, Allocations, and Retained Memory Are Distinct Quantities
 
-Hai phương án có `us/op` gần nhau nhưng profile allocation khác nhau. Trên service chạy dài, allocation cao có thể tăng GC overhead và ảnh hưởng tail latency.
+Two implementations can show similar `us/op` while having very different allocation profiles. On long-running services, high allocation can raise GC overhead and worsen tail latency.
 
-JMH hỗ trợ GC profiler:
+JMH includes a GC profiler:
 
 ~~~shell
 java -jar target/benchmarks.jar ArraySumBenchmark -prof gc -f 3
 ~~~
 
-Trong những cấu hình được hỗ trợ, profiler có thể bổ sung:
+On supported setups, this profiler reports metrics such as:
 
-- `gc.alloc.rate`: tốc độ cấp phát được quan sát.
-- `gc.alloc.rate.norm`: byte cấp phát chuẩn hóa theo operation, thường hiển thị B/op.
-- `gc.count`, `gc.time`: GC activity trong phần đo.
+- `gc.alloc.rate`: observed allocation rate.
+- `gc.alloc.rate.norm`: bytes allocated per operation, typically shown in B/op.
+- `gc.count`, `gc.time`: GC activity during measurement.
 
-Danh sách profiler và một số metric tùy thuộc phiên bản JMH/JVM/OS:
+Available profilers and metrics vary by JMH, JVM, and OS version:
 
 ~~~shell
 java -jar target/benchmarks.jar -lprof
 ~~~
 
-### 19.1. B/op không phải retained memory
+### 19.1. `B/op` is not retained memory
 
-Một operation có thể cấp phát hàng nghìn byte rồi giải phóng nhanh, hoặc không cấp phát trong timed method nhưng giữ một cache lớn ở `@Setup`.
+An operation can allocate thousands of bytes that die immediately, or allocate nothing inside the timed method while holding a huge cache in `@Setup`.
 
-Phân biệt **allocation rate**, **live/retained heap**, **off-heap memory** và **tổng RSS của process**. Để đánh giá memory leak cần đo theo thời gian và kiểm tra heap/native memory, không chỉ dựa vào `gc.alloc.rate.norm`.
+Distinguish **allocation rate**, **live/retained heap**, **off-heap memory**, and **total process RSS**. Diagnosing memory leaks requires tracking memory over time and checking heap/native usage, not just `gc.alloc.rate.norm`.
 
-### 19.2. Không ép System.gc() để “ổn định”
+### 19.2. Do not force `System.gc()` to "stabilize" measurements
 
 ~~~java
 System.gc();
@@ -822,55 +823,55 @@ long start = System.nanoTime();
 operation();
 ~~~
 
-Không có bảo đảm `System.gc()` sẽ tạo một trạng thái đo cố định; lời gọi có thể bị bỏ qua hoặc tác động mạnh đến cache/heap. Đây không phải phương pháp mặc định cho benchmark ổn định.
+There is no guarantee `System.gc()` establishes a deterministic state; it may be ignored or heavily perturb caches and heap layout. It is not a standard method for stabilizing benchmarks.
 
-## 20. Môi trường hệ thống tạo nhiễu như thế nào?
+## 20. How the System Environment Introduces Noise
 
-| Yếu tố | Rủi ro |
+| Factor | Risk |
 |---|---|
-| JDK vendor/build | Khác biệt JIT, GC hoặc class library |
-| CPU model/architecture | Cache, memory bandwidth, instruction set |
-| Turbo boost/governor | Tần số CPU biến thiên giữa các runs |
-| Thermal throttling | CPU nóng làm kết quả run sau bất lợi |
-| Hyperthreading/SMT | Các worker tranh chấp execution resources |
-| NUMA | Truy cập bộ nhớ của NUMA node khác chậm hơn |
-| Background load | CPU scheduler/IO/cache bị cạnh tranh |
-| Container quotas/cpuset | “8 threads” không tương đương 8 core độc quyền |
-| Heap/GC flags | GC behavior và allocation latency |
-| Disk page cache | Warm cache vs cold storage |
-| OS/kernel | Scheduling, page fault, timer |
-| IDE/debugger/profiler | Thêm instrumentation và overhead |
+| JDK vendor/build | Differences in JIT, GC, or class libraries |
+| CPU model/architecture | Cache sizes, memory bandwidth, instruction sets |
+| Turbo boost/governor | CPU frequency varies between runs |
+| Thermal throttling | Hot CPU slows down later runs |
+| Hyperthreading/SMT | Workers compete for shared execution units |
+| NUMA | Accessing memory on a remote NUMA node is slower |
+| Background load | Competing CPU scheduling, I/O, or cache pressure |
+| Container quotas/cpuset | "8 threads" may not equal 8 dedicated cores |
+| Heap/GC flags | Alters GC behavior and allocation latency |
+| Disk page cache | Warm cache vs. cold storage |
+| OS/kernel | Scheduling, page faults, timers |
+| IDE/debugger/profiler | Adds instrumentation and overhead |
 
-Một phép đo đáng tin cậy cần **điều kiện ổn định và được ghi lại**. Laptop đang mở IDE/trình duyệt phù hợp để khám phá, nhưng không phải bằng chứng cuối cho workload server trên phần cứng khác.
+Reliable measurements require **stable, documented conditions**. A laptop running an IDE and browser is fine for exploration, not final proof for server hardware.
 
-### 20.1. Thứ tự A rồi B có thể gây thiên lệch
+### 20.1. Always running A then B can bias results
 
-Nếu đo A trước rồi B khi CPU đã nóng hoặc power mode đổi, B có thể chậm chỉ vì điều kiện môi trường. Hãy chạy nhiều fork, thử lại vào thời điểm khác và có thể xen kẽ thứ tự trong chiến dịch đo dài; nếu theo dõi nhiệt độ/tần số, ghi vào metadata.
+If A runs on a cool CPU and B runs after the CPU warms up or changes power states, B can look slower purely from environmental drift. Run multiple forks, re-test at different times, and interleave order in long campaigns; record temperature/frequency metadata if tracked.
 
-## 21. Đọc Score, Error và ý nghĩa thống kê
+## 21. Interpreting Score, Error, and Statistical Meaning
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 Method A: 1.01 us/op, Error ± 0.10 us/op
 Method B: 0.98 us/op, Error ± 0.11 us/op
 ~~~
 
-Đây **không phải số đo thực trên Java 27**. Chênh lệch trung bình nhỏ so với độ biến thiên, nên không đủ cơ sở để quảng bá B tốt hơn.
+These are **not real Java 27 measurements**. The difference between means is tiny relative to the variability, giving no basis to claim B is superior.
 
-- `Score` phải được đọc cùng **Mode, Unit, @Param, thread count**.
-- `Error` là biên bất định thống kê theo cách JMH tổng hợp số đo, không phải sai số tuyệt đối của `System.nanoTime`.
-- Nhiều invocation trong cùng iteration **không phải** nhiều mẫu độc lập hoàn toàn.
-- Kết quả ở nhiều forks đáng quan tâm hơn một điểm số duy nhất.
-- Một sai lầm trong workload vẫn có thể cho `Error` cực nhỏ nếu JIT đã tối ưu bỏ công việc.
+- Always read `Score` alongside **Mode, Unit, `@Param`, and thread count**.
+- `Error` is a statistical uncertainty margin across JMH samples, not the absolute clock error of `System.nanoTime`.
+- Many invocations within one iteration are **not** completely independent samples.
+- Consistency across multiple forks matters more than a single run's score.
+- A broken benchmark where the JIT eliminated the work can still report an impressively tiny `Error`.
 
 ### 21.1. Practical significance
 
-Ngay cả khi khác biệt ổn định, việc tăng tốc một method nhỏ có thể không ảnh hưởng toàn bộ hệ thống. Xác định trước một ngưỡng cải thiện có ý nghĩa, ví dụ giảm CPU cost đủ lớn để thay đổi số core cần triển khai hoặc giảm tail latency được đo bằng load test.
+Even when a difference is statistically consistent, speeding up a minor method may barely affect the overall system. Define a meaningful improvement threshold upfront—for example, saving enough CPU to reduce core count or cutting tail latency in an end-to-end load test.
 
-### 21.2. Amdahl's law
+### 21.2. Amdahl's Law
 
-Nếu `parse()` chỉ chiếm 20% thời gian request và được tăng tốc gấp đôi, tốc độ tối đa toàn request trong mô hình lý tưởng:
+If `parse()` accounts for 20% of request time and you make it twice as fast, the ideal maximum speedup for the whole request is:
 
 \[
 S = \frac{1}{(1-p)+p/s}
@@ -878,52 +879,53 @@ S = \frac{1}{(1-p)+p/s}
   \approx 1.11
 \]
 
-Nghĩa là khoảng **11%** tăng tốc toàn request, không phải 100%. Trong production, tranh chấp, queue, GC và I/O có thể làm kết quả khác. Dùng profiler để biết tối ưu hóa đang nhắm đúng điểm nóng không.
+That is roughly an **11%** total speedup, not 100%. In production, contention, queues, GC, and I/O can alter the outcome further. Use a profiler to verify you are optimizing an actual hot spot.
 
-## 22. Xuất kết quả và lưu metadata thí nghiệm
+## 22. Exporting Results and Saving Experiment Metadata
 
-JMH hỗ trợ xuất JSON:
+JMH supports JSON output:
 
 ~~~shell
 java -jar target/benchmarks.jar ArraySumBenchmark -wi 5 -i 7 -f 3 -t 1 -rf json -rff result-array-sum.json
 ~~~
 
-Ngoài file JSON, hãy lưu:
+Alongside the JSON file, record:
 
-| Trường | Vì sao quan trọng |
+| Field | Why it matters |
 |---|---|
-| Source revision / commit | Biết chính xác mã đã đo |
-| JMH version | Reproduce harness behavior |
-| Java runtime và JVM flags | JIT/GC/heap/runtime options |
-| CPU, số core, SMT, NUMA | Giải thích contention và cache |
-| OS và container quota | Scheduling, resource limits |
+| Source revision / commit | Identifies exact code measured |
+| JMH version | Reproduces harness behavior |
+| Java runtime and JVM flags | JIT/GC/heap/runtime settings |
+| CPU, core count, SMT, NUMA | Explains contention and cache behavior |
+| OS and container quotas | Scheduling and resource limits |
 | Benchmark command line | Forks, iterations, mode, threads |
-| Input size/distribution/seed | Biết phép thử dùng dữ liệu nào |
-| Profiler đang bật | Overhead và chỉ số phụ |
-| Raw result files | Kiểm tra phân phối/thử nghiệm sau |
-| Ngày giờ và môi trường tải | Giải thích biến động giữa runs |
+| Input size/distribution/seed | Documents exact dataset |
+| Enabled profilers | Overhead and auxiliary metrics |
+| Raw result files | Enables distribution inspection later |
+| Date/time and host load | Explains run-to-run variance |
 
-Không coi file JSON của JMH là kho metadata đầy đủ tự động. Cần lưu riêng thông tin thí nghiệm và log tương ứng.
-## 23. Phương pháp A/B: biến benchmark thành một thí nghiệm có thể phản biện
+Do not assume JMH's JSON file automatically captures all environment metadata. Store experiment logs and environment details alongside it.
 
-Thay vì chỉ đo “phương án mới nhanh hơn”, hãy mô tả thí nghiệm theo cấu trúc:
+## 23. A/B Methodology: Turning Benchmarks into Falsifiable Experiments
 
-| Thành phần | Ví dụ |
+Instead of vaguely testing "is the new way faster," structure the experiment:
+
+| Element | Example |
 |---|---|
-| Giả thuyết | Cách B giảm chi phí parse với input 4 KiB |
-| Biến độc lập | Implementation A hoặc B |
-| Biến kiểm soát | Cùng dataset, JDK, JMH, heap, threads, máy |
-| Đại lượng chính | Thời gian trung bình mỗi parse |
-| Đại lượng phụ | B/op, GC activity |
-| Điều kiện đại diện | Dữ liệu phân bố theo traffic production |
-| Tiêu chí chấp nhận | Kết quả đúng và cải thiện đủ lớn, ổn định qua nhiều fork |
-| Kế hoạch xác nhận | Chạy load test trên service thật |
+| Hypothesis | Approach B reduces parsing CPU cost for 4 KiB inputs |
+| Independent variable | Implementation A vs. B |
+| Controlled variables | Same dataset, JDK, JMH, heap, threads, machine |
+| Primary metric | Average time per parse |
+| Secondary metrics | B/op, GC activity |
+| Representative conditions | Distribution matching production traffic |
+| Acceptance criteria | Correct results and substantial, consistent gain across forks |
+| Validation plan | Run load test on the real service |
 
-Một thí nghiệm tốt có **control**, baseline và câu hỏi định sẵn trước khi nhìn số liệu. Tránh thay đổi input, GC flags hoặc kích thước heap sau khi thấy kết quả không như mong muốn mà vẫn gộp tất cả vào một kết luận duy nhất.
+Good experiments define **controls**, baselines, and hypotheses before looking at numbers. Do not tweak inputs, GC flags, or heap sizes after seeing unfavorable scores and lump everything into one conclusion.
 
-### 23.1. Đo cả baseline và treatment
+### 23.1. Measure both baseline and treatment
 
-Giả sử có hai cách parse cùng một format:
+Suppose two approaches parse the same format:
 
 ~~~java
 @Benchmark
@@ -937,236 +939,236 @@ public ParsedRecord treatment(ParseState state) {
 }
 ~~~
 
-Đoạn code minh họa; `ParsedRecord`, `ParseState` và hai hàm parser cần được định nghĩa. Phải kiểm tra output và lỗi của hai parser có tương đương cho các input đã chọn. Việc benchmark trả `ParsedRecord` giúp JMH quan sát đầu ra nhưng **không thay thế unit test correctness**.
+This snippet is illustrative; `ParsedRecord`, `ParseState`, and both parsers must be defined. Verify both parsers produce identical outputs and error handling on test inputs. Returning `ParsedRecord` lets JMH consume the result, yet **never replaces unit tests for correctness**.
 
-### 23.2. Tránh thay đổi nhiều thứ cùng lúc
+### 23.2. Avoid changing multiple variables at once
 
-Nếu phương án B vừa đổi algorithm, thay cache, thêm thread và đổi GC, kết quả dù tốt cũng khó quy cho nguyên nhân nào. Tách các thay đổi khi có thể:
+If option B changes the algorithm, swaps caches, adds threads, and switches GCs simultaneously, even a positive score cannot tell you which change helped. Isolate changes when feasible:
 
-1. Đo baseline.
-2. Đổi thuật toán, giữ nguyên môi trường.
-3. Đổi chính sách allocation, giữ nguyên thuật toán.
-4. Thử cấu hình thread riêng.
-5. Cuối cùng đánh giá combination trong workload thực.
+1. Measure the baseline.
+2. Change the algorithm while keeping the environment fixed.
+3. Change allocation strategy while keeping the algorithm fixed.
+4. Test thread configurations separately.
+5. Finally evaluate the combined result under a realistic workload.
 
-Trong các hệ thống phức tạp, interaction effects có thể tồn tại. Việc tách bước không đảm bảo tổng hiệu quả của các thay đổi bằng phép cộng đơn giản; cần một phép đo tích hợp cuối.
+In complex systems, interaction effects occur. Isolating steps does not guarantee improvements add linearly, so always run a final integrated test.
 
-## 24. Chọn workload và đơn vị đo đúng cho từng bài toán
+## 24. Choosing Right Workloads and Units by Problem Type
 
-### 24.1. Parser và serializer
+### 24.1. Parsers and serializers
 
-Một operation nên là parse/serialize một tài liệu có kích thước và hình dạng xác định. Ghi rõ:
+One operation should parse/serialize a document of defined size and structure. Specify:
 
-- Tài liệu có hợp lệ hay không.
-- Kích thước tính bằng byte hay ký tự.
-- Cấu trúc nông/sâu và số trường.
-- Có tạo object output không.
-- Có validation hay caching không.
+- Valid vs. invalid documents.
+- Size in bytes vs. characters.
+- Nesting depth and field count.
+- Whether output objects are materialized.
+- Whether validation or caching is active.
 
-Không chỉ dùng chuỗi ASCII cực ngắn nếu production xử lý JSON nhiều tầng với Unicode.
+Do not benchmark solely short ASCII strings if production parses deeply nested Unicode JSON.
 
-### 24.2. Collection và thuật toán
+### 24.2. Collections and algorithms
 
-Với `HashMap` hoặc `TreeMap`, input nên gồm các tình huống hit/miss và phân bố khóa có ý nghĩa. Benchmark chỉ lookup một khóa cố định trên một map nhỏ có thể phản ánh CPU cache hơn là sản phẩm.
+For `HashMap` or `TreeMap`, inputs should include hit/miss cases and realistic key distributions. Repeatedly looking up one fixed key in a tiny map mostly tests L1 CPU cache rather than production behavior.
 
-Với sort, phải kiểm soát trạng thái input giữa các invocation. Nếu sort đi sort lại chính mảng đã sắp xếp, bạn đang đo workload khác.
+For sorting, reset input state across invocations. Repeatedly sorting an already-sorted array measures a completely different workload.
 
-### 24.3. I/O và network
+### 24.3. I/O and networking
 
-Benchmark method có network hay file I/O thật **có thể dùng JMH**, nhưng kết quả lúc đó có thể bị chi phối bởi network, server, file cache, đồng bộ storage và shared resources.
+Benchmarking methods with real network or file I/O **is possible in JMH**, though results become dominated by networks, servers, OS file caches, storage synchronization, and shared resources.
 
-Để đo end-to-end latency, thường cần một công cụ load test/metrics hệ thống phù hợp, với controlled arrival rate, concurrency và queueing. JMH tự động gọi phương thức càng nhanh càng tốt trong nhiều mode; điều đó không mô phỏng mọi **mô hình yêu cầu đến từ bên ngoài**.
+To measure end-to-end latency, use dedicated load-testing and service metrics tools controlling arrival rate, concurrency, and queuing. JMH calls methods as fast as possible in most modes, which does not model **open-loop external arrival patterns**.
 
-### 24.4. Virtual threads và executor
+### 24.4. Virtual threads and executors
 
-So sánh `Executors.newVirtualThreadPerTaskExecutor()` với fixed platform-thread pool chỉ có ý nghĩa khi xác định:
+Comparing `Executors.newVirtualThreadPerTaskExecutor()` against a fixed platform-thread pool is meaningful only when specifying:
 
-- Số tác vụ đồng thời, tỷ lệ I/O vs CPU.
-- Giới hạn connection hoặc tài nguyên ngoài.
-- Có blocking I/O hay không.
-- Có tạo executor trong mỗi timed invocation hay tái sử dụng.
-- Có đo toàn thời gian tạo/đóng executor theo workload thực không.
-- Có chờ tất cả task hoàn thành trước khi trả kết quả không.
+- Concurrent task count and I/O vs. CPU ratio.
+- Connection or external resource limits.
+- Whether blocking I/O occurs.
+- Whether the executor is created per timed invocation or reused.
+- Whether executor creation/shutdown is part of the timed scope.
+- Whether all tasks are awaited before returning.
 
-Không dùng `Thread.sleep` để đại diện cho CPU work; `sleep` chủ yếu mô phỏng chờ. Một microbenchmark cho 10.000 virtual threads ngủ không chứng minh 10.000 tác vụ CPU cùng xử lý sẽ nhanh hơn.
+Never use `Thread.sleep` to represent CPU work; `sleep` simulates waiting. Microbenchmarking 10,000 sleeping virtual threads does not prove 10,000 CPU-bound tasks will run faster.
 
-## 25. Profiler bổ sung: tìm nguyên nhân thay vì chỉ nhìn điểm số
+## 25. Additional Profilers: Finding Why, Not Just Reading Scores
 
-JMH trả lời “bao nhiêu” ở workload đã thiết kế. Khi muốn biết “vì sao”, hãy sử dụng profiler với ý thức về overhead.
+JMH answers "how much" for a designed workload. When you need "why," attach profilers mindfully of their overhead.
 
-### 25.1. JMH profiler
+### 25.1. JMH profilers
 
-Liệt kê profiler khả dụng:
+List available profilers:
 
 ~~~shell
 java -jar target/benchmarks.jar -lprof
 ~~~
 
-GC profiler phổ biến:
+Common GC profiler:
 
 ~~~shell
 java -jar target/benchmarks.jar ArraySumBenchmark -prof gc -f 3
 ~~~
 
-Trên những môi trường có hỗ trợ, JMH có thể cung cấp profiler cho stack, compiler hoặc hardware events. **Danh sách và khả năng dùng thay đổi theo OS/JVM/quyền**, vì vậy không ghi sẵn một tên profiler không kiểm tra như thể chạy được ở mọi máy.
+On supported platforms, JMH offers profilers for stacks, compiler activity, or hardware counters. **Availability and behavior depend on OS, JVM, and permissions**, so never assume an unverified profiler name works everywhere.
 
-Profiler có thể làm thay đổi tải CPU, code layout và kết quả. Khi đưa ra kết luận so sánh latency, thường chạy thêm **benchmark không bật profiler**.
+Profilers can alter CPU load, code layout, and timings. When publishing latency comparisons, run **an unprofiled benchmark pass** as well.
 
 ### 25.2. Java Flight Recorder (JFR)
 
-JFR là cơ chế profiling/observability hiện hành của JDK, có thể hỗ trợ xem:
+JFR is the current built-in JDK profiling/observability mechanism, supporting inspection of:
 
-- Allocation và GC.
-- CPU samples và method activity.
-- Thread events, blocking và synchronization.
-- I/O hoặc sự kiện runtime được hỗ trợ.
+- Allocations and GC.
+- CPU samples and method activity.
+- Thread events, blocking, and synchronization.
+- Supported I/O and runtime events.
 
-Một ứng dụng Java thông thường có thể khởi động với recording phù hợp:
+A standard Java application can launch with a recording enabled:
 
 ~~~shell
 java -XX:StartFlightRecording=filename=recording.jfr,dumponexit=true -jar app.jar
 ~~~
 
-Đây là **ví dụ chẩn đoán một ứng dụng thực tế**, không phải lệnh thay thế trực tiếp cho việc chạy `target/benchmarks.jar` ở mọi tình huống. Khi phân tích benchmark JMH, nên hiểu vòng đời forks (các JVM con) và dùng cấu hình profiler phù hợp từng fork nếu cần.
+This is **an example of diagnosing a regular application**, not a drop-in substitute for running `target/benchmarks.jar` in all cases. When profiling JMH benchmarks, understand fork lifecycles (child JVMs) and configure per-fork profiler options as needed.
 
-### 25.3. Dùng profiler để kiểm tra giả thuyết
+### 25.3. Using profilers to test hypotheses
 
-Ví dụ:
+Example:
 
-> B giảm AverageTime nhưng tăng `gc.alloc.rate.norm` và tạo nhiều GC hơn.
+> B reduced `AverageTime` yet raised `gc.alloc.rate.norm` and triggered more GC.
 
-Khi đó nên xem:
+Investigate:
 
-- B có cấp phát đối tượng tạm mới không?
-- Escape analysis có bị vô hiệu hóa bởi cấu trúc code B không?
-- Input size nào làm B chậm đi?
-- B có tăng dữ liệu giữ sống trong heap không?
-- Những lần chạy cùng GC/heap có lặp lại xu hướng không?
+- Did B introduce new temporary object allocations?
+- Did B's code shape defeat escape analysis?
+- At which input sizes does B slow down?
+- Did B increase live retained heap?
+- Do repeated runs with matching GC/heap settings show the same trend?
 
-Benchmark và profiler nên hỗ trợ nhau; **không diễn giải một chỉ số phụ thành nguyên nhân duy nhất khi chưa có bằng chứng**.
+Benchmarks and profilers should reinforce each other; **never treat a secondary metric as the sole root cause without evidence**.
 
-## 26. Bảng những lỗi benchmark phổ biến
+## 26. Table of Common Benchmark Mistakes
 
-| Lỗi | Triệu chứng | Hướng xử lý |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Không tiêu thụ kết quả | `ns/op` phi lý hoặc gần bằng baseline trống | Trả kết quả hoặc dùng `Blackhole` |
-| Input toàn hằng số | JIT constant folding | `@State` và input có ý nghĩa |
-| Tự lặp hàng triệu lần | Điểm giảm mạnh khi tăng số vòng | Cho JMH quản lý số invocation |
-| Chỉ chạy một lần | Kết quả biến động rất lớn | Warmup, nhiều iteration/fork |
-| Chỉ một fork với môi trường nhiễu | Phụ thuộc JIT/OS | Tăng số fork, chạy lại |
-| Chạy trực tiếp trong IDE/debugger | Instrumentation và môi trường khó kiểm soát | JMH JAR từ CLI |
-| State dùng chung ngoài ý muốn | Contention làm chậm thuật toán vốn độc lập | `Scope.Thread` khi phù hợp |
-| Muốn đo contention nhưng dùng state riêng | Không có sharing | `Scope.Benchmark` hoặc `Scope.Group` |
-| State bị cạn/thay đổi | Invocation sau khác đầu | Thiết kế reset/lifecycle |
-| Reset input không kiểm soát | Cache và allocation bị méo | Định nghĩa rõ phạm vi công việc |
-| Đo cả log hoặc console | I/O che lấp CPU cost | Đưa log ra ngoài timed method |
-| Đo cả random generation ngoài ý muốn | Kết quả không chỉ phản ánh thuật toán | Sinh input trước |
-| So thuật toán đúng với thuật toán bỏ validation | Đối chiếu không tương đương | Unit tests và cùng contract |
-| Không kiểm tra GC | Thời gian tốt nhưng allocation quá cao | `-prof gc` và memory profile |
-| Thay JVM flags giữa A và B | Sai phép đối chứng | Giữ môi trường cố định |
-| CPU nóng trong run B | B chậm vì throttling | Nhiều lượt, xen kẽ, theo dõi nhiệt độ |
-| Chạy song song nhiều benchmark CPU | Cạnh tranh CPU/cache | Cách ly benchmark process |
-| Một size rất nhỏ | Kết luận sai cho dữ liệu lớn | `@Param` theo working set |
-| Dùng throughput thay latency production | Bỏ qua queue và network | Load test end-to-end |
-| Lấy Error nhỏ làm bằng chứng đúng | Benchmark sai nhưng ổn định | Review workload, correctness, DCE |
-| Lưu mỗi Score | Không tái lập được | Lưu raw output và metadata |
-| Không xem số core/quota container | Thread count không đại diện | Ghi CPU topology và limits |
-| Quên rằng JMH là thư viện riêng | Build lỗi do thiếu generator | Dùng official archetype |
-| Cố ép `System.gc()` | Nhiễu GC/cache lớn | Thiết kế workload và kiểm soát heap |
+| Not consuming the result | Absurdly low `ns/op` near an empty baseline | Return the value or use `Blackhole` |
+| Constant inputs | JIT constant folding | Use `@State` and meaningful inputs |
+| Hand-looping millions of times | Score drops sharply as loop count grows | Let JMH manage invocations |
+| Running only once | Huge run-to-run variance | Use warm-up, multiple iterations/forks |
+| Single fork on noisy host | Sensitive to JIT/OS state | Increase forks and repeat runs |
+| Running inside IDE/debugger | Uncontrolled instrumentation and host load | Run JMH JAR from the CLI |
+| Unintentionally shared state | Contention slows independent algorithms | Use `Scope.Thread` when appropriate |
+| Measuring contention with private state | Zero actual sharing | Use `Scope.Benchmark` or `Scope.Group` |
+| State drains or mutates | Later invocations differ from early ones | Design proper reset/lifecycle |
+| Uncontrolled input resets | Distorted caches and allocations | Define work scope explicitly |
+| Logging or console printing in timed path | I/O masks CPU cost | Move logging outside timed methods |
+| Measuring RNG unintentionally | Score mixes RNG with algorithm | Pre-generate inputs in setup |
+| Comparing validated vs. unvalidated code | Apples-to-oranges comparison | Unit tests and identical contracts |
+| Ignoring GC | Fast timing hides huge allocations | Check `-prof gc` and memory profiles |
+| Changing JVM flags between A and B | Invalid control comparison | Hold environment constant |
+| CPU heats up before run B | B throttles thermally | Multiple runs, interleave, monitor thermals |
+| Running multiple CPU benchmarks in parallel | Shared CPU/cache contention | Isolate benchmark processes |
+| Testing only one tiny input size | Wrong conclusions for large data | Use `@Param` across working sets |
+| Treating throughput as production latency | Ignores queues and networking | Run end-to-end load tests |
+| Treating small `Error` as proof of validity | Consistently wrong benchmark | Review workload, correctness, DCE |
+| Saving only `Score` | Non-reproducible | Save raw output and metadata |
+| Ignoring core counts/container quotas | Thread count misrepresents concurrency | Record CPU topology and limits |
+| Forgetting JMH is an external library | Build fails without generator | Use the official archetype |
+| Forcing `System.gc()` | Heavy GC/cache perturbation | Design proper workloads and heap bounds |
 
-Không có một cấu hình JMH thần kỳ tránh được mọi lỗi. Các bẫy tương tác với nhau; một thí nghiệm cần được review như code production.
+No magical JMH setting prevents every mistake. Pitfalls compound each other; review benchmark experiments as rigorously as production code.
 
-## 27. Quy trình thực tế từ ý tưởng đến quyết định
+## 27. Practical Workflow from Idea to Decision
 
-**Bước 1 — Xác định vấn đề.** Dựa vào production profiling, metrics hoặc một giả thuyết kỹ thuật cụ thể. Không tối ưu theo cảm giác.
+**Step 1 — Define the problem.** Ground it in production profiling, metrics, or a concrete technical hypothesis—not guesswork.
 
-**Bước 2 — Viết hợp đồng.** Xác định input, output, tính đúng, latency/throughput, số thread và số thao tác được đo.
+**Step 2 — Write the contract.** Specify inputs, outputs, correctness checks, latency/throughput goals, thread count, and logical operation boundaries.
 
-**Bước 3 — Chuẩn bị code.** Tách benchmark vào module riêng, dùng JMH archetype, unit test correctness, không đặt log trong timed method.
+**Step 3 — Prepare code.** Isolate benchmarks in a dedicated module using the JMH archetype, unit test correctness, and keep logging out of timed paths.
 
-**Bước 4 — Thiết lập state.** Chọn `@State`, `@Param`, seed, `@Setup` và giới hạn bộ nhớ. Tránh dataset bị biến đổi không chủ đích qua các invocation.
+**Step 4 — Configure state.** Choose `@State`, `@Param`, seeds, `@Setup`, and memory bounds. Prevent unintended state mutation across invocations.
 
-**Bước 5 — Chạy thử.** Chạy một số combination nhỏ, xác nhận harness hoạt động và phép toán trả kết quả có ý nghĩa.
+**Step 5 — Smoke test.** Run a small subset of combinations to confirm the harness runs cleanly and computations return meaningful outputs.
 
-**Bước 6 — Thu thập chính thức.** Thiết lập warmup, measurement, forks, mode và threads; kiểm soát môi trường, xuất JSON.
+**Step 6 — Formal collection.** Set warm-up, measurement, forks, mode, and threads; stabilize the environment and export JSON.
 
-**Bước 7 — Kiểm tra tính hợp lệ.** Xem outliers, log lỗi, GC activity, JIT-related pitfalls và sự ổn định của các forks.
+**Step 7 — Validate results.** Check outliers, error logs, GC activity, JIT pitfalls, and cross-fork stability.
 
-**Bước 8 — Rút kết luận hẹp.** Viết rõ “Trong điều kiện X, với input Y và metric Z, A có kết quả…” thay vì “A luôn nhanh hơn B”.
+**Step 8 — Draw narrow conclusions.** State "Under conditions X, with input Y and metric Z, A scored..." rather than "A is always faster than B."
 
-**Bước 9 — Xác nhận trên workload lớn hơn.** Chạy component/load tests, profiler và đánh giá memory/GC/production risk.
+**Step 9 — Validate on larger workloads.** Run component/load tests, profilers, and assess memory/GC/production risks.
 
-**Bước 10 — Lưu artifact.** Commit benchmark, kết quả thô, command line và metadata; làm cho một người khác có thể tái hiện.
+**Step 10 — Archive artifacts.** Commit benchmark sources, raw results, command lines, and metadata so someone else can reproduce them.
 
-## 28. Case study: benchmark lựa chọn cách parse bản ghi
+## 28. Case Study: Benchmarking Record-Parsing Choices
 
-Giả sử một service nhận hàng triệu dòng CSV ngắn. Bạn đang cân nhắc thay parser A bằng parser B.
+Suppose a service ingests millions of short CSV lines and you consider replacing parser A with parser B.
 
-### 28.1. Thiết kế sai
+### 28.1. Flawed design
 
-- Benchmark một chuỗi cố định `"a,b,c"`.
-- Parser B bỏ qua xử lý escaped quote mà parser A có hỗ trợ.
-- Mỗi invocation in kết quả ra console.
-- Chạy đúng một lần trên laptop đang chạy IDE.
-- Kết luận B nhanh gấp 3 từ một điểm số.
+- Benchmarking a single hardcoded string `"a,b,c"`.
+- Parser B skips escaped-quote handling that parser A supports.
+- Printing results to the console on every invocation.
+- Running once on a laptop with an IDE open.
+- Concluding B is 3× faster from one score.
 
-Tất cả yếu tố trên đều có thể khiến kết luận không có ý nghĩa production.
+Every item above invalidates production conclusions.
 
-### 28.2. Thiết kế phù hợp hơn
+### 28.2. Better design
 
-1. Phân loại input: 3, 20, 100 cột; có/không có quoted field; ASCII/Unicode; dòng hợp lệ và lỗi.
-2. Đảm bảo A/B xử lý cùng schema và lỗi theo hợp đồng.
-3. `@Param` chọn loại input và số cột.
-4. Tạo dữ liệu ở `@Setup(Level.Trial)` với seed xác định.
-5. Đo một logical operation là parse một record.
-6. Dùng `@BenchmarkMode(Mode.AverageTime)` cho service time, thêm `-prof gc` để xem allocation.
-7. Chạy nhiều forks và lưu raw results.
-8. Kiểm tra thay đổi độ lớn của lợi ích qua input shapes.
-9. Đo lại trong pipeline thực với queue, I/O và GC.
+1. Categorize inputs: 3, 20, and 100 columns; with/without quoted fields; ASCII/Unicode; valid and malformed rows.
+2. Verify A and B satisfy identical schemas and error contracts.
+3. Use `@Param` for input categories and column counts.
+4. Generate datasets in `@Setup(Level.Trial)` with a deterministic seed.
+5. Define one logical operation as parsing one record.
+6. Use `@BenchmarkMode(Mode.AverageTime)` for service time, plus `-prof gc` to inspect allocations.
+7. Run multiple forks and archive raw results.
+8. Inspect how gains scale across input shapes.
+9. Re-measure inside the real pipeline with queues, I/O, and GC.
 
-### 28.3. Báo cáo mẫu không chứa số đo giả
+### 28.3. Sample report template without fabricated scores
 
-Một báo cáo nên có định dạng:
+A report should follow a format like:
 
 ~~~text
-Giả thuyết: Parser B giảm chi phí CPU cho bản ghi có quoted fields.
-JDK: [vendor/build Java 27 thực tế]
+Hypothesis: Parser B reduces CPU cost on records containing quoted fields.
+JDK: [actual Java 27 vendor/build]
 JMH: [version]
-CPU/OS/heap/GC: [thông số máy đo]
+CPU/OS/heap/GC: [measurement host specs]
 Benchmark: [class/method]
-Input: [format, kích thước, seed, phân bố]
+Input: [format, sizes, seed, distribution]
 Mode: AverageTime
-Warmup: [số iteration, thời lượng]
-Measurement: [số iteration, thời lượng]
-Forks: [số forks]
-Raw result: [đường dẫn JSON]
-Kết quả: [score/error A và B sau đo]
-Correctness: [các test đã chạy]
-Kết luận: [chỉ phạm vi có bằng chứng]
-Giới hạn: [những workload chưa thử]
+Warmup: [iteration count, duration]
+Measurement: [iteration count, duration]
+Forks: [fork count]
+Raw result: [path to JSON]
+Results: [observed score/error for A and B]
+Correctness: [tests executed]
+Conclusion: [strictly scoped to observed evidence]
+Limitations: [untested workloads]
 ~~~
 
-**Không điền trước một điểm số tùy ý để làm “kết quả Java 27”**. Ví dụ kết quả ở mục 9 và 21 chỉ để minh họa cách đọc, không được dùng làm kết quả thực nghiệm.
+**Never pre-fill arbitrary numbers as "Java 27 results."** The scores in sections 9 and 21 only illustrate how to read output and must not be cited as empirical measurements.
 
-## 29. CI benchmark và ngưỡng regression
+## 29. CI Benchmarks and Regression Thresholds
 
-Có thể đưa benchmark vào CI để phát hiện thay đổi hiệu năng đáng kể, nhưng môi trường shared CI thường biến động:
+Benchmarks can run in CI to catch major regressions, though shared CI runners are noisy:
 
-- CPU chia sẻ với runner khác.
-- Cache và frequency không đồng nhất.
-- JVM startup noise.
-- Container quota thay đổi.
-- Số mẫu quá ít để CI chạy nhanh.
+- CPU shared with neighboring runners.
+- Inconsistent caches and clock frequencies.
+- JVM startup jitter.
+- Variable container quotas.
+- Too few samples to keep CI fast.
 
-Một pipeline hợp lý có thể tách:
+A sensible pipeline separates:
 
-- **Smoke benchmark:** kiểm tra code biên dịch, chạy được và không ném lỗi; thời lượng ngắn.
-- **Đo chính thức:** máy đo chuyên dụng hoặc hạ tầng ổn định, nhiều iterations/forks.
-- **Regression investigation:** chỉ cảnh báo khi khác biệt vượt ngưỡng đủ lớn và được lặp lại.
+- **Smoke benchmark:** verifies compilation, execution, and absence of errors; very short runtime.
+- **Formal measurement:** dedicated hardware or stable runners, full iterations/forks.
+- **Regression investigation:** alerts only when deltas exceed meaningful noise thresholds repeatedly.
 
-Tránh đặt gate cứng `"ns/op phải chính xác dưới X"` trên shared runner khi môi trường không đủ ổn định. Kết quả CI nên đi kèm metadata và đường dẫn raw results.
+Avoid hard build-failing gates like "`ns/op` must stay strictly below X" on unstable shared runners. Pair CI results with metadata and links to raw results.
 
-### 29.1. Nên lưu artifact theo từng lần chạy
+### 29.1. Store artifacts per run
 
 ~~~text
 bench-results/
@@ -1178,125 +1180,125 @@ bench-results/
     └── analysis.md
 ~~~
 
-Cấu trúc trên chỉ minh họa artifact đầu ra của **một workflow benchmark**; bài học hiện tại không tạo hoặc thay đổi những file đó.
+This tree merely illustrates output artifacts of **a benchmark workflow**; this lesson does not create or alter those files.
 
-## 30. Những câu hỏi thường gặp
+## 30. Frequently Asked Questions
 
-### 30.1. Có cần đặt @Fork trên từng method không?
+### 30.1. Do I need `@Fork` on every method?
 
-Không bắt buộc. Có thể đặt annotation ở class để áp dụng cấu hình chung, và chỉ override khi một method có yêu cầu riêng. Điều quan trọng là báo cáo và CLI ghi rõ số fork cuối cùng.
+Not required. You can annotate the class for shared defaults and override individual methods only when necessary. What matters is recording the final effective fork count in commands and reports.
 
-### 30.2. @Warmup 10 lần có luôn tốt hơn 5 lần?
+### 30.2. Is `@Warmup` of 10 iterations always better than 5?
 
-Không. Thời lượng warmup đủ hay không phụ thuộc workload và JVM profile. Quan sát kết quả iteration, allocation và tình trạng JIT thay đổi; tăng thời gian nếu cần, không chọn theo con số cố định.
+No. Whether warm-up is sufficient depends on workload and JVM profiling. Inspect per-iteration convergence, allocations, and JIT stabilization; adjust duration if needed rather than relying on a magic number.
 
-### 30.3. Có nên luôn dùng Mode.Throughput?
+### 30.3. Should I always use `Mode.Throughput`?
 
-Không. Chọn metric theo câu hỏi: throughput cho số công việc hoàn tất, AverageTime cho service time, SampleTime cho phân phối, SingleShotTime cho trường hợp non-steady-state phù hợp.
+No. Match the mode to your question: `Throughput` for completion rate, `AverageTime` for service time, `SampleTime` for distribution, and `SingleShotTime` for appropriate non-steady-state cases.
 
-### 30.4. @Benchmark có thể dùng synchronized không?
+### 30.4. Can a `@Benchmark` use `synchronized`?
 
-Có. Nếu việc dùng lock là một phần workload thật, đo nó cùng trạng thái chia sẻ và số thread thích hợp. Không loại bỏ `synchronized` chỉ để “làm benchmark nhanh hơn”.
+Yes. If locking is part of the real workload, benchmark it with shared state and realistic thread counts. Never strip out `synchronized` just to "make the benchmark faster."
 
-### 30.5. Dùng virtual threads trong JMH có hợp lệ?
+### 30.5. Is using virtual threads inside JMH valid?
 
-Có, nếu câu hỏi nghiên cứu phù hợp và phương thức benchmark hoàn thành công việc theo cách đo rõ ràng. Nhưng JMH worker threads và task virtual threads mà benchmark tạo ra là hai tầng khác nhau. Phải đo cả lifecycle/task completion theo phạm vi cần thiết.
+Yes, when it matches the research question and the benchmark method properly awaits work completion. Keep in mind that JMH worker threads and virtual threads spawned by the benchmark belong to different layers; measure task lifecycles and completion within the right scope.
 
-### 30.6. Vì sao benchmark mới rất nhanh nhưng sản phẩm không nhanh lên?
+### 30.6. Why was the new benchmark fast while production didn't speed up?
 
-Có thể do Amdahl's law, cache behavior, allocation, queue, I/O, GC, khác input hoặc thậm chí benchmark bị JIT loại bỏ công việc. Cần xem production profile và đối chiếu workload.
+Amdahl's Law, cache behavior, allocations, queues, I/O, GC, mismatched inputs, or even a benchmark where the JIT eliminated work can explain it. Inspect production profiles and compare workloads.
 
-### 30.7. Vì sao cùng source nhưng hai lần chạy ra điểm khác nhau?
+### 30.7. Why do two runs of the exact same source produce different scores?
 
-JIT, GC, scheduler, CPU frequency, thermal, OS page cache, runtime flags hoặc nhiễu môi trường đều có thể gây ra khác biệt. Dùng nhiều forks, lưu môi trường và điều tra nếu biến động lớn.
+JIT compilation choices, GC timing, OS scheduling, CPU frequency, thermals, OS page cache, runtime flags, and host noise all vary. Use multiple forks, record environment state, and investigate large swings.
 
-## 31. Bài tập thực hành
+## 31. Hands-On Exercises
 
-### Bài tập 1: Bắt lỗi dead-code elimination
+### Exercise 1: Catching dead-code elimination
 
-Tạo hai benchmark gọi một hàm tính toán thuần: một cái bỏ kết quả, một cái trả kết quả. Chạy nhiều forks và xem số đo thay đổi.
+Write two benchmarks calling a pure computation: one discards the result, the other returns it. Run multiple forks and compare scores.
 
-**Câu hỏi:** Vì sao giá trị `ns/op` nhỏ không tự chứng minh thuật toán tốt?
+**Question:** Why does a tiny `ns/op` score fail to prove an algorithm is fast?
 
-### Bài tập 2: Khảo sát kích thước mảng
+### Exercise 2: Sweeping array sizes
 
-Mở rộng `ArraySumBenchmark` với `@Param({"16","256","4096","65536","1048576"})`. Giữ input và output tương đương, đo cả for và stream.
+Extend `ArraySumBenchmark` with `@Param({"16","256","4096","65536","1048576"})`. Keep inputs and outputs equivalent, and measure both `for` and `Stream`.
 
-**Câu hỏi:** Những size nào có thể tạo ranh giới cache? Có sự thay đổi xu hướng theo CPU không?
+**Question:** Which sizes show cache-boundary transitions? Do trends shift across CPUs?
 
-### Bài tập 3: So state chia sẻ
+### Exercise 3: Comparing shared state
 
-Chạy `CounterContentionBenchmark` với 1, 2, 4, 8 threads. Ghi thêm thông tin CPU quota và SMT.
+Run `CounterContentionBenchmark` with 1, 2, 4, and 8 threads. Record CPU quotas and SMT settings.
 
-**Câu hỏi:** Sự thay đổi throughput có ý nghĩa gì về contention? `LongAdder` và `AtomicLong` có thể thay thế nhau trong mọi yêu cầu đọc nhất quán không?
+**Question:** What do throughput changes reveal about contention? Are `LongAdder` and `AtomicLong` interchangeable for all consistent-read requirements?
 
-### Bài tập 4: Đo sort có kiểm soát
+### Exercise 4: Controlled sort measurement
 
-Tạo benchmark sort với hai chính sách input: array mới copy ở timed method, hoặc reset ở `@Setup(Level.Invocation)`.
+Create sorting benchmarks using two input policies: copying a fresh array inside the timed method vs. resetting in `@Setup(Level.Invocation)`.
 
-**Câu hỏi:** Hai benchmark đang đo công việc khác nhau ở đâu? Vì sao chuẩn bị input vẫn có thể làm thay đổi cache và GC?
+**Question:** How do the two benchmarks measure different work? Why can preparing inputs still perturb caches and GC?
 
-### Bài tập 5: Bổ sung profiler
+### Exercise 5: Adding a profiler
 
-Chạy một benchmark với và không có `-prof gc`, lưu kết quả cả hai. So sánh latency, B/op và GC activity.
+Run a benchmark with and without `-prof gc`, saving both outputs. Compare latency, `B/op`, and GC activity.
 
-**Câu hỏi:** Vì sao một phương án có B/op thấp hơn chưa chắc giữ ít RAM hơn?
+**Question:** Why might an option with lower `B/op` still not retain less RAM?
 
-### Bài tập 6: Viết báo cáo có thể tái lập
+### Exercise 6: Writing a reproducible report
 
-Lưu raw JSON, JDK version, JMH version, CPU/OS, JVM flags, command line, seed và bản commit. Yêu cầu một người khác chạy lại trên máy khác rồi phân tích giới hạn của việc so sánh.
+Archive raw JSON, JDK version, JMH version, CPU/OS, JVM flags, command line, seed, and commit hash. Have someone else rerun it on a different machine and analyze the limits of comparing across hosts.
 
-## 32. Checklist trước khi tin vào một điểm số JMH
+## 32. Checklist Before Trusting a JMH Score
 
-- [ ] Có một câu hỏi đo cụ thể và đại lượng chính rõ ràng?
-- [ ] Hai phương án đúng cùng hợp đồng nghiệp vụ?
-- [ ] Input đại diện workload và có nhiều `@Param` khi cần?
-- [ ] Kết quả phép toán được return hoặc consume?
-- [ ] Đã kiểm tra nguy cơ DCE/constant folding?
-- [ ] Không tự lặp micro-operation hàng triệu lần để “khử overhead” thiếu kiểm soát?
-- [ ] `@State` đúng phạm vi chia sẻ?
-- [ ] State không tự biến đổi làm workload sai qua các invocation?
-- [ ] `@Setup` có đúng Level và không vô tình che chi phí thực tế?
-- [ ] Warmup đủ để kết quả tương đối ổn định?
-- [ ] Measurement đủ iterations/duration và có nhiều forks?
-- [ ] Chọn Mode/Units phù hợp, không nhầm throughput với latency?
-- [ ] Ghi đúng số threads, group/role và CPU quota?
-- [ ] Không có log, debug, GC cưỡng bức hoặc profiler không kiểm soát trong timed path?
-- [ ] Đã xem allocation/GC khi bài toán có cấp phát?
-- [ ] Đã kiểm soát hoặc ghi lại OS/CPU/JDK/GC/heap?
-- [ ] Có kiểm tra biến động theo fork/iteration?
-- [ ] Không biến Error nhỏ thành bằng chứng benchmark đúng?
-- [ ] Có raw results, benchmark command và source revision?
-- [ ] Đã xác định mức khác biệt có ý nghĩa thực tế?
-- [ ] Có xác nhận bằng load test/profiler khi kết luận ảnh hưởng production?
-- [ ] Mọi số liệu công bố đều là kết quả đo thật, không dùng số minh họa?
+- [ ] Specific measurement question and clear primary metric?
+- [ ] Both implementations satisfy the exact same business contract?
+- [ ] Inputs match the workload and use `@Param` where needed?
+- [ ] Computation results are returned or consumed?
+- [ ] Checked for DCE and constant-folding hazards?
+- [ ] Avoided uncontrolled multi-million-iteration inner loops to "amortize overhead"?
+- [ ] `@State` uses the right sharing scope?
+- [ ] State does not mutate unintentionally across invocations?
+- [ ] `@Setup` uses the proper level without hiding real costs?
+- [ ] Warm-up is long enough for scores to stabilize?
+- [ ] Measurement has enough iterations/duration and multiple forks?
+- [ ] Mode and units match the question without confusing throughput and latency?
+- [ ] Thread count, group roles, and CPU quotas documented?
+- [ ] No logging, debugging, forced GC, or uncontrolled profilers on the timed path?
+- [ ] Allocation/GC checked when allocations occur?
+- [ ] OS/CPU/JDK/GC/heap controlled or recorded?
+- [ ] Checked variance across forks and iterations?
+- [ ] Did not treat a small `Error` as proof of benchmark validity?
+- [ ] Raw results, benchmark command, and source revision archived?
+- [ ] Defined practical significance threshold?
+- [ ] Validated with load tests/profilers before claiming production impact?
+- [ ] All reported numbers are actual measurements, never illustrative figures?
 
-## 33. Tóm tắt
+## 33. Summary
 
-- **JMH** là harness benchmark của OpenJDK, không phải một class có sẵn trong mọi JDK. Dùng archetype chính thức để tạo đúng cấu hình sinh mã và chạy benchmark.
-- **Chọn workload và metric trước**, không chọn annotation ngẫu nhiên rồi suy kết luận.
-- **Warmup, measurement và fork** phục vụ các mục đích khác nhau; đủ nhiều samples giúp kiểm soát nhưng không loại bỏ mọi nhiễu.
-- **Dead-code elimination, constant folding và loop optimizations** có thể làm một benchmark sai trông nhanh đáng kinh ngạc.
-- **Trả kết quả hoặc dùng `Blackhole`** để bảo đảm phép tính có tác dụng quan sát được, nhưng vẫn phải bảo đảm code thực sự đo đúng nghiệp vụ.
-- **`@State`, `@Param` và `@Setup`** quyết định dữ liệu, sharing, lifecycle và tính đại diện của phép đo.
-- **Throughput, AverageTime, SampleTime và SingleShotTime** trả lời các câu hỏi khác nhau; không trộn đơn vị.
-- **GC, CPU/cache, OS scheduling và container quotas** có thể làm thay đổi kết quả, nhất là dưới nhiều threads.
-- **Error thấp không đủ** để chứng minh benchmark hợp lệ; phải kiểm tra correctness, input, compiler optimization và variation.
-- **Microbenchmark không thay thế production profiling hay load test**. Chỉ dùng nó để trả lời câu hỏi nhỏ có thể kiểm soát, rồi xác nhận ở tầng hệ thống.
-- **Lưu metadata và raw results** để việc đánh giá hiệu năng có thể được kiểm chứng và lặp lại.
+- **JMH** is OpenJDK's benchmarking harness, not a class bundled in every JDK. Use the official archetype to configure code generation and packaging cleanly.
+- **Choose workload and metric first**, rather than picking annotations arbitrarily and extrapolating afterward.
+- **Warm-up, measurement, and forks** serve distinct purposes; enough samples tame variance without removing every environmental factor.
+- **Dead-code elimination, constant folding, and loop optimizations** can make a flawed benchmark appear astonishingly fast.
+- **Return results or use `Blackhole`** to ensure observable work while verifying the code measures the true business operation.
+- **`@State`, `@Param`, and `@Setup`** govern inputs, sharing, lifecycles, and representativeness.
+- **Throughput, AverageTime, SampleTime, and SingleShotTime** answer different questions; never mix units.
+- **GC, CPU/caches, OS scheduling, and container quotas** influence results, especially across multiple threads.
+- **Low `Error` is not enough** to prove validity; check correctness, inputs, compiler optimizations, and cross-fork stability.
+- **Microbenchmarks never replace production profiling or load tests.** Use them for narrow, controlled questions, then validate at the system level.
+- **Archive metadata and raw results** so performance claims remain verifiable and reproducible.
 
-## 34. Tài liệu tham khảo chính thức và tài liệu nguồn
+## 34. Official References and Source Materials
 
 - [OpenJDK — Java Microbenchmark Harness (JMH)](https://github.com/openjdk/jmh)
-- [OpenJDK JMH README — hướng dẫn setup, build và chạy](https://github.com/openjdk/jmh/blob/master/README.md)
-- [OpenJDK JMH Samples — ví dụ chính thức](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples)
-- [JMHSample_03_States — phạm vi chia sẻ](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_03_States.java)
-- [JMHSample_08_DeadCode — dead-code elimination](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java)
-- [JMHSample_09_Blackholes — tiêu thụ kết quả](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_09_Blackholes.java)
-- [JMHSample_11_Loops — sai lầm với vòng lặp](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_11_Loops.java)
-- [JMHSample_22_FalseSharing — hiệu năng nhiều luồng](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_22_FalseSharing.java)
+- [OpenJDK JMH README — Setup, Build, and Execution Guide](https://github.com/openjdk/jmh/blob/master/README.md)
+- [OpenJDK JMH Samples — Official Examples](https://github.com/openjdk/jmh/tree/master/jmh-samples/src/main/java/org/openjdk/jmh/samples)
+- [JMHSample_03_States — State Sharing Scopes](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_03_States.java)
+- [JMHSample_08_DeadCode — Dead-Code Elimination](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java)
+- [JMHSample_09_Blackholes — Consuming Results](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_09_Blackholes.java)
+- [JMHSample_11_Loops — Pitfalls with Loops](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_11_Loops.java)
+- [JMHSample_22_FalseSharing — Multi-Threaded Performance](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_22_FalseSharing.java)
 - [Maven Central — JMH Core](https://central.sonatype.com/artifact/org.openjdk.jmh/jmh-core)
 - [Maven Central — JMH Java Archetype](https://central.sonatype.com/artifact/org.openjdk.jmh/jmh-java-benchmark-archetype)
-- [Java SE 27 — System.nanoTime](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime())
+- [Java SE 27 — `System.nanoTime`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime())
 - [Java SE 27 — Java Flight Recorder](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/module-summary.html)
-- [Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
+- [Java SE 27 — The `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)

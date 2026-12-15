@@ -1,397 +1,397 @@
-# Giới hạn nội dung ở API còn áp dụng; nhận diện tài liệu preview, incubator và cơ chế nội bộ cũ để tránh dùng sai
+# Limiting Content to Still-Applicable APIs; Identifying Preview, Incubator, and Legacy Internal Mechanisms to Avoid Misuse
 
-> **Chương:** Phạm vi và nền tảng  
+> **Chapter:** Scope and Foundations  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Phân biệt API ổn định với API/tool đặc thù JDK, preview feature, incubator API, API deprecated và cơ chế nội bộ. Biết cách kiểm tra trạng thái của một tính năng trên JDK mục tiêu, lựa chọn API còn được hỗ trợ và loại bỏ phụ thuộc vào cờ hoặc implementation cũ. Áp dụng vào các thay đổi Java 18 vẫn hữu ích trên JDK hiện đại.
+> **Goal:** Distinguish stable APIs from JDK-specific APIs/tools, preview features, incubator APIs, deprecated APIs, and internal mechanisms. Know how to verify a feature's status on your target JDK, choose supported APIs, and eliminate dependencies on legacy flags or implementations. Apply these practices to the Java 18 changes that remain useful on modern JDKs.
 
-## 1. Vì sao phải kiểm tra trạng thái API trước khi học hoặc sử dụng?
+## 1. Why Check API Status Before Learning or Using It?
 
-Một ví dụ trên Internet có thể biên dịch được với một JDK nhưng vẫn không phù hợp để đưa vào dự án hiện tại. Tính năng đó có thể:
+An example found online may compile on some JDK yet still be unsuitable for a current project. That feature might:
 
-- Đã trở thành API ổn định và tiếp tục được hỗ trợ.
-- Là API công khai của JDK nhưng không thuộc Java SE portable API.
-- Chỉ được cung cấp dưới dạng preview cho một release cụ thể.
-- Nằm trong một incubator module và chưa có cam kết tương thích lâu dài.
-- Được đánh dấu deprecated, có thể đã lên kế hoạch loại bỏ.
-- Là API nội bộ hoặc cơ chế triển khai không có hợp đồng hỗ trợ cho ứng dụng.
+- Have become a stable API that continues to be supported.
+- Be a public JDK API that is not part of the portable Java SE API.
+- Only be shipped as a preview feature for one specific release.
+- Reside in an incubator module with no long-term compatibility promise.
+- Be marked deprecated, potentially scheduled for removal.
+- Be an internal API or implementation mechanism with no support contract for applications.
 
-Những trạng thái này khác nhau. Không thể chỉ nhìn thấy một package trong JDK hoặc thấy code chạy thành công rồi kết luận đó là API nên dùng.
+These statuses are distinct. You cannot merely see a package in a JDK or watch code compile and run successfully and conclude it is a recommended API.
 
-Với module Java 18, cần đặc biệt phân biệt:
+For the Java 18 module, pay special attention to distinguishing:
 
-- UTF-8 mặc định của JEP 400 và `Charset.defaultCharset()` là hành vi nền tảng/API còn áp dụng.
-- Simple Web Server của JEP 408 là công cụ JDK được tài liệu hóa, nằm trong module `jdk.httpserver`.
-- `{@snippet}` của JEP 413 là tính năng của Javadoc standard doclet.
-- `InetAddressResolverProvider` của JEP 418 là API Java SE được đưa vào từ Java 18.
-- JEP 416 thay đổi cách triển khai core reflection bên trong JDK; nó không tạo ra một API reflection mới để ứng dụng phụ thuộc.
+- JEP 400's default UTF-8 and `Charset.defaultCharset()` are still-applicable platform behavior/APIs.
+- JEP 408's Simple Web Server is a documented JDK tool residing in module `jdk.httpserver`.
+- JEP 413's `{@snippet}` is a feature of Javadoc's standard doclet.
+- JEP 418's `InetAddressResolverProvider` is a Java SE API introduced in Java 18.
+- JEP 416 changed how core reflection is implemented inside the JDK; it did not create a new reflection API for applications to depend on.
 
-Mục tiêu của bài không phải ghi nhớ một danh sách lịch sử preview/incubator. Mục tiêu là biết **đọc trạng thái hiện tại của API trên JDK đang dùng**, để chọn đúng hợp đồng và tránh đưa cơ chế thử nghiệm hoặc nội bộ vào mã ứng dụng.
+The goal of this lesson is not to memorize a historical catalog of preview/incubator features. The goal is knowing how to **check an API's current status on the JDK you are using**, so you choose valid contracts and keep experimental or internal mechanisms out of application code.
 
-## 2. Phân biệt các trạng thái thường gặp
+## 2. Distinguishing Common Statuses
 
-### 2.1. API ổn định thuộc Java SE
+### 2.1. Stable Java SE APIs
 
-Java SE API được công bố trong Java SE API Specification. Các implementation Java SE phù hợp phải tuân thủ hợp đồng của API đó.
+Java SE APIs are published in the Java SE API Specification. Conforming Java SE implementations must honor those API contracts.
 
-Ví dụ:
+Examples:
 
 - `java.nio.charset.Charset`
 - `java.net.InetAddress`
-- `java.net.spi.InetAddressResolverProvider` (từ Java 18)
+- `java.net.spi.InetAddressResolverProvider` (since Java 18)
 - `java.lang.reflect.Method`
 - `java.lang.invoke.MethodHandle`
 - `java.lang.invoke.MethodHandles`
 - `java.nio.file.Files`
 
-Đây là nhóm ưu tiên khi xây dựng thư viện hoặc ứng dụng cần khả năng chạy trên nhiều implementation Java tương thích.
+This is the preferred group when building libraries or applications needing portability across compatible Java implementations.
 
-Tuy nhiên, API ổn định không có nghĩa mọi giá trị đầu ra đều cố định. Hợp đồng có thể bảo đảm kiểu kết quả và loại exception, trong khi địa chỉ DNS, trạng thái filesystem hoặc default charset vẫn phụ thuộc điều kiện runtime được tài liệu hóa.
+However, a stable API does not mean every output value is fixed. A contract may guarantee result types and exception kinds while DNS addresses, filesystem state, or the default charset still depend on documented runtime conditions.
 
-### 2.2. API hoặc công cụ công khai nhưng đặc thù JDK
+### 2.2. Public Yet JDK-Specific APIs or Tools
 
-Một số module và công cụ được JDK công bố trong tài liệu chính thức, nhưng không thuộc Java SE API portable.
+Certain modules and tools are published in official JDK documentation yet do not belong to portable Java SE APIs.
 
-Ví dụ:
+Examples:
 
 - Module `jdk.httpserver`.
 - Package `com.sun.net.httpserver`.
 - API `SimpleFileServer`.
-- Công cụ `jwebserver`.
-- Các công cụ `jlink`, `jdeps`, `jdeprscan`, `javadoc`.
+- Tool `jwebserver`.
+- Tools `jlink`, `jdeps`, `jdeprscan`, `javadoc`.
 
-Các thành phần này có thể được dùng khi dự án chủ động nhắm đến JDK cung cấp chúng và chấp nhận phạm vi phụ thuộc tương ứng.
+These components can be used when a project deliberately targets a JDK providing them and accepts the corresponding dependency scope.
 
-**Tên package không đủ để xác định API nội bộ.** `com.sun.net.httpserver` nghe có vẻ là package nội bộ, nhưng đây là API JDK được tài liệu hóa trong module `jdk.httpserver`. Ngược lại, package `jdk.internal.*` là vùng nội bộ và không phải hợp đồng cho ứng dụng.
+**Package names alone do not identify internal APIs.** `com.sun.net.httpserver` sounds like an internal package, yet it is a documented JDK API in module `jdk.httpserver`. Conversely, `jdk.internal.*` packages are internal areas and are not contracts for applications.
 
-Tương tự, không phải mọi package bắt đầu bằng `jdk.` đều là nội bộ. Cần kiểm tra module summary, Javadoc và mức export của package.
+Likewise, not every package starting with `jdk.` is internal. Check the module summary, Javadoc, and package export status.
 
-### 2.3. Preview feature
+### 2.3. Preview Features
 
-Preview feature là tính năng được phát hành để người dùng thử nghiệm trong một release cụ thể trước khi quyết định hoàn thiện, thay đổi hoặc loại bỏ.
+A preview feature is a feature shipped for user evaluation in a specific release before deciding whether to finalize, revise, or remove it.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- Gắn với một Java release cụ thể.
-- Có thể thay đổi ở release kế tiếp.
-- Cần bật preview khi compile và khi chạy nếu tính năng đó yêu cầu.
-- Không phải cam kết tương thích như API ổn định.
-- Class file dùng preview có minor version đặc biệt và bị ràng buộc với release tương ứng.
+- Tied to one specific Java release.
+- May change in the next release.
+- Requires enabling preview at both compile time and runtime where required.
+- Carries no compatibility promise like a stable API.
+- Class files using preview have a special minor version and are bound to that corresponding release.
 
-Preview có thể là ngôn ngữ, JVM hoặc API. Không nên đồng nhất preview feature với incubator module; hai cơ chế có mục đích và cách kích hoạt khác nhau.
+Preview can apply to language, JVM, or API features. Do not conflate preview features with incubator modules; the two mechanisms have different purposes and activation rules.
 
-Ví dụ các tính năng từng trải qua preview rồi trở thành ổn định:
+Examples of features that passed through preview before becoming stable:
 
-| Tính năng | Các release preview tiêu biểu | Trạng thái sau khi hoàn thiện |
+| Feature | Representative preview releases | Status after finalization |
 |---|---|---|
-| Records | Java 14, 15 | Final từ Java 16 |
-| Sealed classes | Java 15, 16 | Final từ Java 17 |
-| Pattern matching for `switch` | Java 17, 18, 19, 20 | Final từ Java 21 |
-| Text blocks | Java 13, 14 | Final từ Java 15 |
+| Records | Java 14, 15 | Final since Java 16 |
+| Sealed classes | Java 15, 16 | Final since Java 17 |
+| Pattern matching for `switch` | Java 17, 18, 19, 20 | Final since Java 21 |
+| Text blocks | Java 13, 14 | Final since Java 15 |
 
-Đây là ví dụ lịch sử để hiểu vòng đời. Khi dùng trên JDK hiện đại, hãy kiểm tra release mà tính năng được hoàn thiện; không bật preview chỉ vì bài viết cũ từng yêu cầu nó.
+These are historical examples to illustrate the lifecycle. When using a modern JDK, check the release in which a feature became final; do not enable preview flags just because an older article once required them.
 
-### 2.4. Incubator API/module
+### 2.4. Incubator APIs/Modules
 
-Incubator API là API đang được thử nghiệm trong một module có tên thường bắt đầu bằng `jdk.incubator.`.
+An incubator API is an experimental API placed in a module whose name typically begins with `jdk.incubator.`.
 
-Đặc điểm:
+Characteristics:
 
-- API chưa có cam kết tương thích như Java SE API đã hoàn thiện.
-- Có thể thay đổi chữ ký, cấu trúc hoặc hành vi giữa các release.
-- Có thể được chuyển thành API ổn định, tiếp tục incubate hoặc bị loại bỏ.
-- Thường cần thêm module tường minh khi compile/chạy.
-- Việc module có mặt trong JDK không làm API tự động trở thành stable.
+- The API lacks compatibility guarantees of finalized Java SE APIs.
+- Signatures, structure, or behavior may change across releases.
+- It may graduate to a stable API, continue incubating, or be removed.
+- Normally requires adding the module explicitly when compiling/running.
+- The module being present in a JDK does not make the API stable.
 
-Ví dụ có thể gặp là `jdk.incubator.vector`. Hãy xác minh module và tài liệu của đúng JDK mục tiêu trước khi dùng; không suy ra trạng thái của nó ở một release mới chỉ từ bài viết cũ.
+A common example is `jdk.incubator.vector`. Verify the module and docs of your exact target JDK before use; do not infer its status in a newer release from an older blog post.
 
-Incubator không đồng nghĩa với preview:
+Incubator does not mean preview:
 
-| Tiêu chí | Preview | Incubator |
+| Criterion | Preview | Incubator |
 |---|---|---|
-| Phạm vi | Có thể là language, JVM hoặc API feature | API/module đang incubate |
-| Nhận diện | Tài liệu/JEP đánh dấu Preview | Thường có module `jdk.incubator.*` và ghi chú Incubator |
-| Bật tính năng | Dùng `--enable-preview` theo release áp dụng | Thường cần resolve module bằng `--add-modules` |
-| Cam kết tương thích | Không ổn định giữa các release preview | Không có cam kết tương thích như API final |
-| Điều kiện chạy | Preview compile/run phải theo đúng release | Phụ thuộc module/API có trong JDK và cách module được resolve |
+| Scope | Can be language, JVM, or API feature | Incubating API/module |
+| Identification | Docs/JEP marked Preview | Usually module `jdk.incubator.*` and Incubator notes |
+| Enabling | Use `--enable-preview` for the applicable release | Usually resolve module with `--add-modules` |
+| Compatibility promise | Unstable across preview releases | No compatibility promise like final APIs |
+| Runtime requirement | Compile/run preview must match the exact release | Depends on module/API presence in JDK and module resolution |
 
-Một dự án có thể gặp cả hai loại trong cùng JDK, nhưng không được dùng một cơ chế bật thay cho cơ chế còn lại.
+A project can encounter both mechanisms in the same JDK, yet must never substitute one activation flag for the other.
 
-### 2.5. API deprecated và API deprecated for removal
+### 2.5. Deprecated APIs and APIs Deprecated for Removal
 
-`@Deprecated` có nghĩa API không còn được khuyến nghị cho mã mới. API vẫn có thể còn tồn tại và vẫn có hợp đồng ở release hiện tại.
+`@Deprecated` means an API is no longer recommended for new code. The API may still exist and carry a contract in the current release.
 
-Cần phân biệt:
+Distinguish:
 
-- `@Deprecated`: API đã bị đánh dấu không khuyến nghị.
-- `@Deprecated(since = "...")`: cho biết release bắt đầu deprecated.
-- `@Deprecated(forRemoval = true)`: API đã được đánh dấu có kế hoạch loại bỏ trong tương lai.
-- API đã bị loại bỏ: không còn khả dụng trong JDK mục tiêu.
+- `@Deprecated`: API is marked discouraged.
+- `@Deprecated(since = "...")`: states the release when deprecation began.
+- `@Deprecated(forRemoval = true)`: API is marked for planned future removal.
+- Removed API: no longer available in the target JDK.
 
-Deprecated không đồng nghĩa đã bị xóa. Ngược lại, việc một API vẫn biên dịch được cũng không có nghĩa nên tiếp tục dùng nó.
+Deprecated does not mean already deleted. Conversely, that an API still compiles does not mean you should keep using it.
 
-Khi gặp API deprecated:
+When encountering a deprecated API:
 
-1. Đọc Javadoc của đúng JDK mục tiêu.
-2. Xem thuộc tính `since` và `forRemoval`.
-3. Tìm API thay thế được tài liệu khuyến nghị.
-4. Kiểm tra dependency và thư viện bên thứ ba còn gọi API đó không.
-5. Lập kế hoạch chuyển đổi trước khi nâng JDK nếu API được đánh dấu for removal.
+1. Read the Javadoc of your exact target JDK.
+2. Check `since` and `forRemoval` attributes.
+3. Find the replacement API recommended by the documentation.
+4. Check whether third-party libraries and dependencies still call it.
+5. Plan migration before upgrading JDKs if the API is marked for removal.
 
-### 2.6. API nội bộ và implementation detail
+### 2.6. Internal APIs and Implementation Details
 
-API nội bộ là package/class không được công bố như hợp đồng hỗ trợ cho ứng dụng. Một số dấu hiệu thường gặp:
+Internal APIs are packages/classes not published as supported contracts for applications. Common signs:
 
-- Package `jdk.internal.*`.
-- Nhiều package `sun.*`.
-- Class không xuất hiện trong Java SE/JDK public API documentation.
-- Package không được module export cho module ứng dụng.
-- Cơ chế phụ thuộc vào reflection để truy cập field/method private của JDK.
+- Packages `jdk.internal.*`.
+- Many `sun.*` packages.
+- Classes absent from Java SE/JDK public API documentation.
+- Packages not exported to application modules.
+- Mechanisms relying on reflection to access private JDK fields/methods.
 
-Không phải mọi API có tên `com.sun.*` đều nội bộ; cần kiểm tra tài liệu và module. Nhưng với `sun.*` và `jdk.internal.*`, hãy mặc định không dùng cho mã ứng dụng cho tới khi tài liệu chính thức chứng minh ngược lại.
+Not every `com.sun.*` API is internal; check docs and modules. For `sun.*` and `jdk.internal.*`, however, default to not using them in application code unless official documentation proves otherwise.
 
-Implementation detail có thể thay đổi theo vendor, patch hoặc release mà không phải duy trì tương thích cho ứng dụng. Việc dùng reflection để truy cập được một class nội bộ không biến nó thành public API.
+Implementation details may change across vendors, patches, or releases without maintaining application compatibility. Being able to reach an internal class via reflection does not make it a public API.
 
-Một ví dụ cần nhận diện khi nâng JDK là các phương thức truy cập bộ nhớ của `sun.misc.Unsafe`. JEP 471 đánh dấu các phương thức memory-access này deprecated for removal từ JDK 23. Với nhu cầu truy cập biến có kiểm soát, xem `VarHandle`; với tương tác bộ nhớ/native memory ngoài heap, đánh giá Foreign Function & Memory API đã được hoàn thiện trong JDK 22. Chọn thay thế theo đúng semantics cần thiết, không thay bằng một API khác chỉ vì tên có vẻ tương đương.
+An example to watch during JDK upgrades is the memory-access methods of `sun.misc.Unsafe`. JEP 471 marked those memory-access methods deprecated for removal starting in JDK 23. For controlled variable access, look at `VarHandle`; for off-heap/native memory interaction, evaluate the Foreign Function & Memory API finalized in JDK 22. Choose replacements according to required semantics rather than substituting another API merely because its name looks similar.
 
-## 3. Cách xác định trạng thái của API trên JDK mục tiêu
+## 3. How to Check an API's Status on Your Target JDK
 
-### 3.1. Tra cứu Java SE API và JDK API documentation
+### 3.1. Consult Java SE API and JDK API Documentation
 
-Bắt đầu bằng câu hỏi: API có nằm trong tài liệu Java SE API hay chỉ có trong JDK API documentation?
+Start with the question: does the API appear in Java SE API docs or only in JDK API documentation?
 
-Ví dụ:
+For example:
 
-- `InetAddressResolverProvider` nằm trong Java SE API của `java.base`.
-- `Method.invoke` nằm trong Java SE API của `java.base`.
-- `com.sun.net.httpserver.SimpleFileServer` nằm trong JDK API của `jdk.httpserver`.
-- `jwebserver` được mô tả trong JDK tool specification.
+- `InetAddressResolverProvider` is in the Java SE API of `java.base`.
+- `Method.invoke` is in the Java SE API of `java.base`.
+- `com.sun.net.httpserver.SimpleFileServer` is in the JDK API of `jdk.httpserver`.
+- `jwebserver` is documented in the JDK tool specification.
 
-Khi mở Javadoc, kiểm tra:
+When opening Javadoc, check:
 
-- Module chứa API.
-- Package và class summary.
+- Module containing the API.
+- Package and class summaries.
 - `Since`.
 - `Deprecated`.
-- `Preview` hoặc ghi chú incubator nếu có.
-- `Throws`, `Returns`, `Implementation Requirements` và các API note.
-- Trạng thái export của package và module dependency.
+- `Preview` or incubator notices if present.
+- `Throws`, `Returns`, `Implementation Requirements`, and API notes.
+- Package export status and module dependencies.
 
-Không dùng một bài blog hoặc một ví dụ Stack Overflow làm nguồn duy nhất để kết luận API còn được hỗ trợ.
+Do not use a single blog post or Stack Overflow snippet as your sole basis to conclude an API is still supported.
 
-### 3.2. Kiểm tra module hiện có trong JDK
+### 3.2. Check Modules Present in the JDK
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 java --list-modules | grep -E '^(java.base|jdk.httpserver|jdk.incubator)'
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java --list-modules |
     Select-String '^(java\.base|jdk\.httpserver|jdk\.incubator)'
 ~~~
 
-Lệnh này cho biết các module hiện diện trong runtime image đang được gọi. Nếu cần mô tả một module:
+This command shows modules present in the invoked runtime image. To describe a module:
 
 ~~~shell
 java --describe-module jdk.httpserver
 ~~~
 
-Với module incubator, thay tên bằng module cụ thể:
+For an incubator module, substitute its specific name:
 
 ~~~shell
 java --describe-module jdk.incubator.vector
 ~~~
 
-Nếu không tìm thấy module, có thể JDK hoặc custom runtime image đang dùng không chứa module đó. Không tự cài thêm một JAR bất kỳ có cùng tên để thay thế module của JDK.
+If a module is missing, your JDK or custom runtime image may not include it. Do not drop in an arbitrary third-party JAR of the same name to replace a JDK module.
 
-### 3.3. Phân biệt module có mặt với module đã được resolve
+### 3.3. Distinguish Present Modules From Resolved Modules
 
-`java --list-modules` cho biết module quan sát được trong runtime image. Nó không tự chứng minh module đã được resolve vào module graph của một ứng dụng cụ thể.
+`java --list-modules` lists observable modules in the runtime image. It does not prove a module was resolved into a specific application's module graph.
 
-Để quan sát module graph khi chạy ứng dụng:
+To observe the module graph when running an application:
 
 ~~~shell
 java --show-module-resolution -m com.example.app/com.example.app.Main
 ~~~
 
-Thay tên module và main class bằng dự án thực tế. Nếu ứng dụng dùng API từ một module JDK cụ thể, kiểm tra module đó có mặt và được resolve theo cấu hình khởi chạy.
+Replace module and main class names with your actual project. If your application uses an API from a specific JDK module, verify that module is both present and resolved under your launch configuration.
 
-### 3.4. Xác định package được export
+### 3.4. Determine Exported Packages
 
-Dùng:
+Run:
 
 ~~~shell
 java --describe-module java.base
 java --describe-module jdk.httpserver
 ~~~
 
-Output mô tả module, các package export/open, service và dependency. Đây là cách phân biệt một package JDK được công bố với package nội bộ.
+The output describes the module, exported/open packages, services, and dependencies. This is how you distinguish a published JDK package from an internal package.
 
-Ví dụ `com.sun.net.httpserver` được export bởi `jdk.httpserver`. Điều đó cho phép ứng dụng dùng API đã tài liệu hóa của module này khi module được resolve; nó không biến module đó thành Java SE API portable.
+For example, `com.sun.net.httpserver` is exported by `jdk.httpserver`. That allows applications to use the module's documented APIs once resolved; it does not turn that module into a portable Java SE API.
 
-### 3.5. Dùng công cụ rà soát dependency
+### 3.5. Use Dependency Inspection Tools
 
-`jdeps` có thể phát hiện tham chiếu tĩnh tới JDK internal API:
+`jdeps` can detect static references to JDK internal APIs:
 
 ~~~shell
 jdeps --jdk-internals --recursive app.jar
 ~~~
 
-Kết quả giúp xác định class/package nội bộ mà bytecode tham chiếu. Tuy nhiên, phân tích tĩnh có thể bỏ sót truy cập qua reflection, tên class lấy từ cấu hình, JNI hoặc code được tải động. Cần kết hợp tìm kiếm source, cấu hình, dependency và test runtime.
+Output flags internal classes/packages referenced by bytecode. However, static analysis can miss reflective access, class names loaded from config, JNI, or dynamically loaded code. Combine it with source search, config inspection, dependency audits, and runtime tests.
 
-`jdeprscan` giúp rà soát việc sử dụng API deprecated:
+`jdeprscan` scans for deprecated API usage:
 
 ~~~shell
 jdeprscan --release 27 app.jar
 ~~~
 
-Thay `27` bằng release JDK mục tiêu. Công cụ báo các tham chiếu deprecated mà nó nhận diện được; không coi kết quả rỗng là bằng chứng mọi API đều portable hoặc không có truy cập nội bộ qua reflection.
+Replace `27` with your target JDK release. The tool reports deprecated references it can recognize; do not treat an empty report as proof every API is portable or that no internal reflective access exists.
 
-## 4. Sử dụng preview feature đúng release
+## 4. Using Preview Features for the Right Release
 
-### 4.1. Bật preview khi compile
+### 4.1. Enabling Preview at Compile Time
 
-Nếu đang thử một preview feature của chính JDK 27, ví dụ lệnh tổng quát:
+If testing a preview feature of JDK 27 itself, the general command is:
 
 ~~~shell
 javac --enable-preview --release 27 PreviewExample.java
 ~~~
 
-`--enable-preview` yêu cầu compiler cho phép preview feature của release tương ứng. Không dùng `--enable-preview` như một cờ chung để bật tính năng incubator hoặc mở package nội bộ.
+`--enable-preview` instructs the compiler to allow preview features of the matching release. Do not use `--enable-preview` as a catch-all flag to enable incubator features or open internal packages.
 
-Với compiler JDK 27, không thể dùng cờ này để biên dịch preview feature của Java 25 như thể đó là preview feature hiện hành. Hãy dùng JDK tương ứng để thử preview của release đó, hoặc đợi tính năng được hoàn thiện.
+With a JDK 27 compiler, you cannot use this flag to compile a Java 25 preview feature as if it were a current preview feature. Use the matching JDK to test that release's preview, or wait until the feature is finalized.
 
-### 4.2. Bật preview khi chạy
+### 4.2. Enabling Preview at Runtime
 
-Nếu class được biên dịch với preview của Java 27, chạy bằng runtime cùng release và bật preview:
+If a class was compiled with Java 27 preview, run it on the matching release runtime with preview enabled:
 
 ~~~shell
 java --enable-preview PreviewExample
 ~~~
 
-Không giả định một JVM release mới hơn sẽ chạy class file preview của release cũ. Class file preview mang minor version `65535` và bị ràng buộc với release đã tạo ra nó.
+Do not assume a newer JVM release will run preview class files from an older release. Preview class files carry minor version `65535` and are bound to the release that created them.
 
-### 4.3. Không dùng preview làm baseline thư viện ổn định
+### 4.3. Do Not Use Preview as a Stable Library Baseline
 
-Preview phù hợp để:
+Preview is suitable for:
 
-- Thử nghiệm trong dự án có chủ đích.
-- Đánh giá thiết kế trước khi tính năng final.
-- Thử nghiệm nội bộ với toolchain/runtime đã ghim release.
-- Cung cấp feedback trong giai đoạn preview.
+- Intentional experimentation in a project.
+- Evaluating design before a feature is finalized.
+- Internal experiments with a release-pinned toolchain/runtime.
+- Providing feedback during the preview period.
 
-Preview không phù hợp làm baseline mặc định cho thư viện cần tương thích rộng hoặc artefact phát hành dài hạn. Nếu một preview feature đã trở thành final, dùng cú pháp/API final theo release hoàn thiện và bỏ `--enable-preview` nếu không còn preview nào khác.
+Preview is unsuitable as a default baseline for libraries needing broad compatibility or long-lived artifacts. Once a preview feature becomes final, use the finalized syntax/API per that release and drop `--enable-preview` if no other preview features remain.
 
-## 5. Sử dụng incubator module có kiểm soát
+## 5. Using Incubator Modules in a Controlled Manner
 
-### 5.1. Nhận diện module incubator
+### 5.1. Identifying Incubator Modules
 
-Tìm các module có tên `jdk.incubator.*`:
+Look for modules named `jdk.incubator.*`:
 
 ~~~shell
 java --list-modules | grep incubator
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 java --list-modules | Select-String 'incubator'
 ~~~
 
-Sau đó tra module summary và release note của đúng JDK. Tên module chỉ là dấu hiệu ban đầu; tài liệu chính thức mới xác nhận trạng thái và phạm vi API.
+Then consult the module summary and release notes of the exact JDK. The module name is only an initial hint; official documentation confirms status and API scope.
 
-### 5.2. Resolve module khi compile/chạy
+### 5.2. Resolving Modules at Compile/Run Time
 
-Một ví dụ tổng quát khi JDK mục tiêu có module incubator:
+A general example when the target JDK includes an incubator module:
 
 ~~~shell
 javac --add-modules jdk.incubator.vector Example.java
 java --add-modules jdk.incubator.vector Example
 ~~~
 
-Tên module chỉ là ví dụ; hãy dùng tên module thực sự có trong JDK được cài. Một số API có thể yêu cầu module path hoặc dependency khác theo tài liệu.
+The module name is illustrative only; use the module name actually present in your installed JDK. Some APIs may require module paths or other dependencies per documentation.
 
-`--add-modules` chỉ yêu cầu module resolver đưa module vào graph. Nó không biến API incubator thành API final, không bỏ cảnh báo incubator và không tạo cam kết tương thích giữa các release.
+`--add-modules` merely asks the module resolver to add the module to the graph. It does not turn an incubator API into a final API, suppress incubator warnings, or create cross-release compatibility guarantees.
 
-### 5.3. Đánh giá rủi ro trước khi phụ thuộc
+### 5.3. Assessing Risk Before Depending on It
 
-Trước khi đưa incubator API vào ứng dụng:
+Before introducing an incubator API into an application:
 
-1. Xác định tính năng có thực sự cần thiết không.
-2. Đọc module summary và Javadoc của release mục tiêu.
-3. Ghi rõ JDK vendor/version và module dependency.
-4. Đặt abstraction trong ứng dụng để hạn chế phạm vi API thử nghiệm.
-5. Có implementation thay thế nếu dự án cần chạy trên JDK không có module.
-6. Theo dõi release notes/JEP khi nâng JDK.
-7. Chạy test tương thích sau mỗi lần đổi release.
+1. Determine whether the capability is truly needed.
+2. Read the module summary and Javadoc of the target release.
+3. Document the JDK vendor/version and module dependency.
+4. Put an abstraction layer in your app to isolate experimental API scope.
+5. Keep a fallback implementation if the project must run on JDKs lacking the module.
+6. Track release notes/JEPs when upgrading JDKs.
+7. Run compatibility tests after every release change.
 
-Không đưa incubator API vào public library API nếu chưa chấp nhận rằng consumer phải phụ thuộc đúng JDK/module tương ứng.
+Do not expose incubator APIs in a public library's public signature unless you accept that consumers must depend on that matching JDK/module.
 
-## 6. Tránh API nội bộ và cơ chế mở module cũ
+## 6. Avoiding Internal APIs and Legacy Module-Opening Flags
 
-### 6.1. Vì sao internal API gây rủi ro?
+### 6.1. Why Do Internal APIs Create Risk?
 
-Ví dụ một ứng dụng truy cập `jdk.internal.*` hoặc `sun.*` có thể:
+For example, an application accessing `jdk.internal.*` or `sun.*` can:
 
-- Không compile được trên JDK khác.
-- Không chạy được sau khi module encapsulation được tăng cường.
-- Gặp lỗi access check hoặc reflection.
-- Phụ thuộc vào field/method nội bộ bị đổi tên hoặc xóa.
-- Không được hỗ trợ khi đổi vendor hoặc nâng patch.
+- Fail to compile on another JDK.
+- Fail to run under stronger module encapsulation.
+- Hit access-check or reflection errors.
+- Depend on internal fields/methods that get renamed or deleted.
+- Lack support across vendor changes or patch upgrades.
 
-API nội bộ không có cùng cam kết tương thích như API Java SE hoặc JDK public API. Đừng đưa nó vào thiết kế mới chỉ vì một bài benchmark cho thấy nhanh hơn hoặc một thư viện cũ đang dùng.
+Internal APIs lack the compatibility guarantees of Java SE or documented JDK public APIs. Do not adopt them in new designs merely because a benchmark looked faster or an old library used them.
 
-### 6.2. Strong encapsulation và cờ `--illegal-access`
+### 6.2. Strong Encapsulation and `--illegal-access`
 
-Từ Java 9, JPMS kiểm soát package export/open. JDK 16 chuyển sang mặc định strong encapsulation cho nhiều internal package; từ JDK 17, cơ chế nới lỏng hàng loạt qua `--illegal-access` không còn tác dụng.
+Since Java 9, JPMS has governed package exports/opens. JDK 16 enabled strong encapsulation by default for many internal packages; starting in JDK 17, bulk relaxation via `--illegal-access` ceased to work.
 
-Vì vậy:
+Therefore:
 
-- Không hướng dẫn người học thêm `--illegal-access=permit` để sửa ứng dụng trên JDK hiện đại.
-- Không xem việc lệnh Java vẫn nhận một option cũ là bằng chứng option đó còn mở quyền truy cập.
-- Tìm dependency hoặc thư viện cũ đang truy cập internals và nâng cấp/thay thế chúng.
+- Do not tell learners to add `--illegal-access=permit` to fix apps on modern JDKs.
+- Do not treat the `java` command still accepting an old flag as proof the flag still grants access.
+- Locate old dependencies or libraries accessing internals and upgrade/replace them.
 
-### 6.3. Phân biệt `--add-exports` và `--add-opens`
+### 6.3. Distinguishing `--add-exports` and `--add-opens`
 
-Hai cờ này có mục đích khác nhau và chỉ nên dùng như biện pháp chuyển tiếp có chủ đích.
+These two flags serve different purposes and should only be used as deliberate transitional measures.
 
-| Cờ | Mục đích | Phạm vi |
+| Flag | Purpose | Scope |
 |---|---|---|
-| `--add-exports module/package=target` | Cho module đích truy cập public type trong package chưa export | Truy cập kiểu public ở compile/runtime tùy vị trí dùng cờ |
-| `--add-opens module/package=target` | Mở package cho deep reflection vào member không public | Runtime reflection |
+| `--add-exports module/package=target` | Grants the target module access to public types in an unexported package | Public type access at compile/runtime depending on where applied |
+| `--add-opens module/package=target` | Opens a package for deep reflection on non-public members | Runtime reflection |
 
-Ví dụ cú pháp tổng quát:
+General syntax example:
 
 ~~~shell
 java --add-opens java.base/java.lang=ALL-UNNAMED App
 ~~~
 
-Lệnh này mở package `java.lang` của module `java.base` cho code trên classpath (unnamed module) thực hiện deep reflection. Nó không biến private member thành public API và không tạo cam kết rằng tên/cấu trúc member sẽ giữ nguyên ở JDK tiếp theo.
+This opens package `java.lang` of module `java.base` for code on the classpath (unnamed module) to perform deep reflection. It does not make private members public APIs and provides no guarantee that member names/structures will remain unchanged in the next JDK.
 
-Nếu buộc phải dùng cờ:
+If forced to use a flag:
 
-1. Xác định chính xác thư viện nào cần quyền.
-2. Mở đúng package và đúng module đích.
-3. Ghi lý do, phạm vi và release đang hỗ trợ.
-4. Cập nhật dependency để bỏ cờ khi có bản sửa.
-5. Kiểm thử lại khi nâng JDK.
+1. Pinpoint the exact library needing access.
+2. Open only the exact package and target module.
+3. Document the reason, scope, and supported releases.
+4. Upgrade the dependency so the flag can be removed once fixed.
+5. Re-test when upgrading JDKs.
 
-Không thêm `ALL-UNNAMED` cho hàng loạt package chỉ để làm ứng dụng cũ chạy mà không biết dependency nào cần quyền.
+Do not add `ALL-UNNAMED` across dozens of packages just to get an old app running without knowing which dependency needs access.
 
-### 6.4. Không dùng SecurityManager làm sandbox mới
+### 6.4. Do Not Use SecurityManager for New Sandboxes
 
-SecurityManager đã bị deprecated for removal và được vô hiệu hóa vĩnh viễn từ JDK 24. Không thiết kế cơ chế sandbox mới dựa trên SecurityManager hoặc policy file cũ. Với yêu cầu cô lập tiến trình, đánh giá cơ chế ở cấp OS/container, quyền tài khoản, filesystem, network và process boundary phù hợp.
+`SecurityManager` was deprecated for removal and permanently disabled starting in JDK 24. Do not design new sandboxing mechanisms around `SecurityManager` or legacy policy files. For process isolation requirements, evaluate OS/container controls, account privileges, filesystem, network, and process boundaries appropriately.
 
-Đây là ví dụ về cơ chế từng là một phần của nền tảng nhưng không còn là lựa chọn khả dụng trên JDK hiện đại.
+This is an example of a mechanism that was once part of the platform yet is no longer an available option on modern JDKs.
 
-## 7. Phân biệt JEP 416 với API reflection mà ứng dụng được phép dùng
+## 7. Distinguishing JEP 416 From Reflection APIs Applications Should Use
 
-JEP 416 tái triển khai core reflection bằng method handles trong JDK 18. Thay đổi này nằm ở implementation của JDK.
+JEP 416 reimplemented core reflection using method handles in JDK 18. This change lives inside the JDK's implementation.
 
-Các API public vẫn có hợp đồng riêng:
+The public APIs retain their own contracts:
 
 - `java.lang.reflect.Method`.
 - `Method.invoke()`.
@@ -399,7 +399,7 @@ Các API public vẫn có hợp đồng riêng:
 - `MethodHandles.lookup()`.
 - `MethodHandle.invokeExact()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Method method = Service.class.getMethod("execute");
@@ -410,93 +410,93 @@ try {
 }
 ~~~
 
-Ứng dụng có thể dựa vào hợp đồng `InvocationTargetException` và cause. Ứng dụng không được dựa vào việc JDK dùng một class nội bộ cụ thể để lưu `Method`, một object layout nhất định hoặc một call path reflection nhất định.
+Applications can rely on the `InvocationTargetException` and cause contract. Applications must not rely on the JDK using a specific internal class to back `Method`, a specific object layout, or a specific reflection call path.
 
-Không dùng cờ/thuộc tính nội bộ của một JDK cũ để ép runtime hiện đại quay lại implementation reflection cũ. Nếu một framework cần quyền truy cập sâu, xử lý module access theo API được hỗ trợ và nâng framework lên phiên bản tương thích với JDK mục tiêu.
+Do not use an old JDK's internal flag/property to force modern runtimes back to the legacy reflection implementation. If a framework needs deep access, manage module access through supported APIs and upgrade the framework to a version compatible with your target JDK.
 
-## 8. Phân loại trạng thái của các thay đổi Java 18
+## 8. Classifying the Status of Java 18 Changes
 
-Bảng này giúp chọn đúng loại tài liệu và cách kiểm tra:
+This table helps choose the right documentation type and verification method:
 
-| Thay đổi | Thành phần hiện hành | Phân loại | Cách sử dụng |
+| Change | Current component | Classification | How to use |
 |---|---|---|---|
-| JEP 400 — UTF-8 by Default | `Charset.defaultCharset()` và default charset behavior | Java SE API + platform behavior | Dùng API public, ghi runtime options và chỉ định charset explicit cho dữ liệu có định dạng cố định |
-| JEP 408 — Simple Web Server | `jwebserver`, `SimpleFileServer`, `jdk.httpserver` | JDK documented tool/API | Dùng cho static file development/test; ghi JDK/module dependency |
-| JEP 413 — Javadoc snippet | `{@snippet}` và standard doclet | JDK tool/documentation feature | Dùng Javadoc của JDK hỗ trợ; test render riêng với compile/test code |
-| JEP 418 — Resolver SPI | `InetAddressResolverProvider`, `InetAddressResolver` | Java SE API từ Java 18 | Dùng provider SPI public; kiểm soát service registration và DNS test |
-| JEP 416 — Core reflection | `Method`, `MethodHandle` và reflection runtime | Public API ổn định + implementation change | Dựa vào public contract; không truy cập reflection internals |
+| JEP 400 — UTF-8 by Default | `Charset.defaultCharset()` and default charset behavior | Java SE API + platform behavior | Use public APIs, log runtime options, and specify explicit charsets for fixed-format data |
+| JEP 408 — Simple Web Server | `jwebserver`, `SimpleFileServer`, `jdk.httpserver` | JDK documented tool/API | Use for static-file development/testing; document JDK/module dependency |
+| JEP 413 — Javadoc snippets | `{@snippet}` and standard doclet | JDK tool/documentation feature | Use a supporting JDK's Javadoc; test rendering separately from compiling/testing code |
+| JEP 418 — Resolver SPI | `InetAddressResolverProvider`, `InetAddressResolver` | Java SE API since Java 18 | Use public provider SPI; control service registration and DNS tests |
+| JEP 416 — Core reflection | `Method`, `MethodHandle`, and reflection runtime | Stable public API + implementation change | Rely on public contract; do not access reflection internals |
 
-Điểm cần nhớ:
+Key reminders:
 
-- Không phải JEP nào cũng tạo ra API mới.
-- JEP có thể thay đổi implementation mà không đổi public API.
-- Một công cụ JDK được tài liệu hóa không nhất thiết là Java SE API.
-- Một API có mặt trong JDK mới không có nghĩa nó đã tồn tại trong release cũ.
-- `--release N` kiểm tra source/API platform và class file của release N; nó không tự chứng minh một API là Java SE portable thay vì JDK-specific.
+- Not every JEP creates a new API.
+- A JEP can change an implementation without changing public APIs.
+- A documented JDK tool is not necessarily a Java SE API.
+- An API present in a newer JDK did not necessarily exist in older releases.
+- `--release N` checks source/platform APIs and class files of release N; it does not prove an API is portable Java SE rather than JDK-specific.
 
-## 9. Phân biệt `--release` với trạng thái ổn định của API
+## 9. Distinguishing `--release` From API Stability Status
 
-`javac --release N` hữu ích để giữ baseline compile ở release N:
+`javac --release N` is useful for holding a compile baseline at release N:
 
 ~~~shell
 javac --release 18 Example.java
 ~~~
 
-Tùy chọn này kiểm tra source language, class file target và API Java SE cùng các JDK API được export cho release N.
+This checks source language rules, target class file version, and exported Java SE and JDK APIs for release N.
 
-Nhưng `--release` không tự trả lời:
+However, `--release` does not answer:
 
-- API có thuộc Java SE hay chỉ thuộc JDK không?
-- API có bị deprecated không?
-- API có phải incubator/preview không?
-- Ứng dụng có phụ thuộc internal API qua reflection không?
-- Tool đang gọi có đến từ đúng JDK không?
-- Runtime thực tế có module và provider cần thiết không?
+- Does the API belong to Java SE or only to the JDK?
+- Is the API deprecated?
+- Is the API incubator/preview?
+- Does the app rely on internal APIs via reflection?
+- Does the invoked tool come from the right JDK?
+- Does the actual runtime have the required modules and providers?
 
-Vì thế, kiểm tra `--release` phải đi cùng Javadoc/module inspection và rà dependency.
+Therefore, `--release` checks must pair with Javadoc/module inspection and dependency audits.
 
-Ví dụ: `jdk.httpserver` là module JDK được tài liệu hóa. Nếu ứng dụng dùng `com.sun.net.httpserver`, cần ghi rõ đây là dependency JDK-specific dù compiler có thể biên dịch thành công với release phù hợp.
+For example, `jdk.httpserver` is a documented JDK module. If an app uses `com.sun.net.httpserver`, record that it is a JDK-specific dependency even though the compiler accepts it cleanly under the appropriate release.
 
-## 10. Quy trình rà soát dependency trước khi nâng JDK
+## 10. Dependency Audit Workflow Before Upgrading JDKs
 
-Khi nâng từ một JDK cũ lên JDK hiện đại, thực hiện lần lượt:
+When upgrading from an older JDK to a modern JDK, execute in order:
 
-1. **Ghi baseline:** JDK vendor/version hiện tại và JDK đích.
-2. **Compile sạch:** build từ source, không tái sử dụng class file cũ.
-3. **Chọn release:** đặt `--release` theo mức API thấp nhất mà dự án cam kết hỗ trợ.
-4. **Rà internal API:** chạy `jdeps --jdk-internals` trên ứng dụng và dependency.
-5. **Rà deprecated API:** chạy `jdeprscan` theo release đích và kiểm tra `forRemoval`.
-6. **Rà preview/incubator:** tìm `--enable-preview`, `jdk.incubator.*`, module flags và annotation/status trong tài liệu.
-7. **Rà module access:** tìm `--add-exports`, `--add-opens`, `--illegal-access` trong script, IDE, service file và container config.
-8. **Nâng dependency:** cập nhật framework/library có truy cập internals hoặc yêu cầu module mở.
-9. **Kiểm tra runtime:** chạy trên đúng JDK/vendor/OS mục tiêu và xác minh module graph.
-10. **Xóa cờ chuyển tiếp:** chỉ giữ cờ nào còn có lý do cụ thể và đã được kiểm thử.
-11. **Chạy test:** unit, integration, startup, serialization, network, reflection và smoke tests cần thiết.
-12. **Ghi lại quyết định:** API được chọn, API bị loại, lý do và release hỗ trợ.
+1. **Record baseline:** current JDK vendor/version and target JDK.
+2. **Clean compile:** build from source, without reusing old class files.
+3. **Select release:** set `--release` to the lowest API level your project commits to supporting.
+4. **Scan internal APIs:** run `jdeps --jdk-internals` on the application and dependencies.
+5. **Scan deprecated APIs:** run `jdeprscan` against the target release and check `forRemoval`.
+6. **Scan preview/incubator:** look for `--enable-preview`, `jdk.incubator.*`, module flags, and doc annotations/statuses.
+7. **Scan module access:** look for `--add-exports`, `--add-opens`, `--illegal-access` in scripts, IDEs, service files, and container configs.
+8. **Upgrade dependencies:** update frameworks/libraries accessing internals or requiring open modules.
+9. **Verify runtime:** run on the exact target JDK/vendor/OS and inspect the module graph.
+10. **Remove transitional flags:** keep only flags with a concrete justification and test coverage.
+11. **Run tests:** unit, integration, startup, serialization, network, reflection, and required smoke tests.
+12. **Document decisions:** chosen APIs, removed APIs, rationale, and supported releases.
 
-Không chỉ sửa source. Một cờ JVM có thể được khai báo trong `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, Maven/Gradle, service unit, Dockerfile hoặc cấu hình IDE. Cần rà toàn bộ nơi khởi chạy ứng dụng.
+Do not inspect only source code. A JVM flag can hide in `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, Maven/Gradle, service units, Dockerfiles, or IDE run configs. Audit every launch entry point.
 
-## 11. Tìm dấu hiệu cũ trong repository và cấu hình
+## 11. Finding Legacy Signals in Repositories and Configs
 
-Có thể tìm các dấu hiệu thường gặp bằng ripgrep:
+You can search for common signals using ripgrep:
 
 ~~~shell
 rg -n --hidden -g '!target' -g '!build' -g '!out' \
   'jdk\.internal\.|sun\.|--illegal-access|--add-exports|--add-opens|--enable-preview|jdk\.incubator\.' .
 ~~~
 
-Đây là bước sàng lọc, không phải phán quyết:
+This is a screening step, not a verdict:
 
-- Kết quả `sun.` có thể là import nội bộ, nhưng cũng có thể chỉ là chuỗi hoặc tài liệu.
-- `--add-opens` có thể đang phục vụ một thư viện cũ; cần tìm owner và lý do.
-- `--enable-preview` có thể được dùng hợp lệ cho một dự án thử nghiệm được ghim JDK.
-- `jdk.incubator.*` có thể là dependency có chủ đích và cần đánh giá lộ trình thay thế.
+- A `sun.` hit may be an internal import, or merely a string or documentation reference.
+- `--add-opens` may serve an older library; find the owner and rationale.
+- `--enable-preview` may be legitimately used in a JDK-pinned experimental project.
+- `jdk.incubator.*` may be an intentional dependency needing a migration plan.
 
-Tiếp tục kiểm tra từng kết quả trong source/build/runtime configuration. Không xóa hàng loạt cờ hoặc dependency mà không hiểu tác dụng của chúng.
+Follow up on each match in source/build/runtime configurations. Do not blindly delete flags or dependencies without understanding their effect.
 
-### 11.1. Kiểm tra annotation deprecation trong source
+### 11.1. Checking Deprecation Annotations in Source
 
-Tìm `@Deprecated` trong source hoặc đọc Javadoc của API được gọi. Chú ý:
+Search for `@Deprecated` in source code or check Javadoc of called APIs. Watch for:
 
 ~~~java
 @Deprecated(since = "25", forRemoval = true)
@@ -505,105 +505,105 @@ public void oldOperation() {
 }
 ~~~
 
-Đây là ví dụ minh họa annotation, không phải API Java cụ thể. `forRemoval=true` là tín hiệu cần lập kế hoạch chuyển đổi; không đợi đến lúc JDK xóa API mới xử lý.
+This is an illustrative annotation example, not a specific Java API. `forRemoval=true` signals you should plan a migration rather than waiting until the JDK removes the API.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Proper understanding |
 |---|---|
-| Preview và incubator là một | Preview gắn với feature/release; incubator là API/module đang thử nghiệm |
-| Có `--enable-preview` là bật mọi tính năng thử nghiệm | Cờ chỉ áp dụng preview feature của release compiler/runtime tương ứng |
-| Module `jdk.incubator.*` có trong JDK nghĩa là stable | Module hiện diện không tạo cam kết tương thích |
-| Deprecated nghĩa là đã bị xóa | Deprecated API có thể còn tồn tại; xem `forRemoval` và release |
-| Package `com.sun.*` luôn là internal | Kiểm tra tài liệu/module; `com.sun.net.httpserver` là JDK documented API |
-| Package `jdk.*` luôn là internal | Một số module JDK có public API được tài liệu hóa |
-| `--add-opens` biến private API thành public | Nó chỉ mở quyền deep reflection cho target module |
-| `--add-exports` giống `--add-opens` | Một cờ export public type, một cờ mở deep reflection |
-| `--illegal-access=permit` sửa được mọi lỗi trên JDK mới | Cơ chế nới lỏng hàng loạt này không còn tác dụng từ JDK 17 |
-| `--release 18` chứng minh mọi dependency portable | Nó giới hạn compile API của release, không phân loại mọi dependency thành Java SE |
-| JEP 416 yêu cầu ứng dụng gọi MethodHandle thay cho reflection | JEP 416 thay implementation core reflection; chọn public API theo nhu cầu ứng dụng |
+| Preview and incubator are the same | Preview applies to features/releases; incubator refers to experimental APIs/modules |
+| `--enable-preview` enables all experimental features | The flag applies only to preview features of the matching compiler/runtime release |
+| Having `jdk.incubator.*` in the JDK means it is stable | Module presence creates no compatibility guarantee |
+| Deprecated means already removed | Deprecated APIs may still exist; check `forRemoval` and release |
+| `com.sun.*` packages are always internal | Check docs/modules; `com.sun.net.httpserver` is a documented JDK API |
+| `jdk.*` packages are always internal | Several JDK modules expose documented public APIs |
+| `--add-opens` turns private APIs into public ones | It only grants deep reflection access to the target module |
+| `--add-exports` is identical to `--add-opens` | One exports public types; the other opens deep reflection |
+| `--illegal-access=permit` fixes all errors on newer JDKs | That bulk relaxation ceased to work starting in JDK 17 |
+| `--release 18` proves all dependencies are portable | It constrains release compile APIs; it does not classify all dependencies as Java SE |
+| JEP 416 requires apps to call `MethodHandle` instead of reflection | JEP 416 changed core reflection's implementation; pick public APIs based on application needs |
 
-## 13. Thiết kế chính sách API cho dự án
+## 13. Designing an API Policy for a Project
 
-Một dự án nên ghi rõ mức phụ thuộc được chấp nhận:
+A project should clearly document acceptable dependency levels:
 
-| Nhóm | Chính sách gợi ý |
+| Group | Suggested policy |
 |---|---|
-| Java SE API ổn định | Mặc định được dùng |
-| JDK documented API/tool | Được dùng khi đã chấp nhận vendor/JDK dependency và ghi rõ trong kiến trúc |
-| Preview feature | Chỉ dùng trong thử nghiệm hoặc sản phẩm có release/runtime được ghim và kế hoạch nâng cấp |
-| Incubator API | Chỉ dùng khi lợi ích rõ, có abstraction và kế hoạch thay thế |
-| Deprecated API | Không thêm mới; có kế hoạch migrate theo mức rủi ro |
-| Deprecated for removal | Ưu tiên loại bỏ sớm, theo dõi release đích |
-| Internal API | Không dùng trong mã ứng dụng mới; xử lý dependency cũ |
-| Implementation detail | Không dùng làm hợp đồng hoặc assertion portable |
+| Stable Java SE APIs | Allowed by default |
+| Documented JDK APIs/tools | Allowed once vendor/JDK dependency is accepted and documented in architecture |
+| Preview features | Only in experiments or products with pinned release/runtime and an upgrade plan |
+| Incubator APIs | Only when benefits are clear, wrapped behind abstractions, and backed by a replacement plan |
+| Deprecated APIs | Do not add new usages; plan migration by risk level |
+| Deprecated for removal | Prioritize early removal, tracking target releases |
+| Internal APIs | Forbidden in new application code; remediate legacy dependencies |
+| Implementation details | Never use as contracts or portable assertions |
 
-Đối với thư viện public, tiêu chuẩn nên chặt hơn ứng dụng nội bộ: ưu tiên Java SE API và tránh để kiểu dữ liệu incubator/JDK-specific lộ ra public signature nếu consumer cần tương thích rộng.
+For public libraries, standards should be stricter than internal apps: prefer Java SE APIs and avoid leaking incubator/JDK-specific types into public signatures if consumers require broad compatibility.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Phân loại API của Java 18
+### Exercise 1 — Classify Java 18 APIs
 
-Tra cứu `Charset.defaultCharset`, `InetAddressResolverProvider`, `Method.invoke`, `SimpleFileServer` và công cụ `jwebserver`.
+Look up `Charset.defaultCharset`, `InetAddressResolverProvider`, `Method.invoke`, `SimpleFileServer`, and the `jwebserver` tool.
 
-**Tiêu chí đạt:** Xác định được API nào thuộc Java SE, thành phần nào là JDK-specific và JEP nào chỉ thay implementation.
+**Passing criteria:** Identify which APIs belong to Java SE, which components are JDK-specific, and which JEP only changed an implementation.
 
-### Bài 2 — Kiểm tra module incubator
+### Exercise 2 — Inspect Incubator Modules
 
-Chạy `java --list-modules`, tìm `jdk.incubator.*`, mô tả một module đang có bằng `--describe-module` và đọc Javadoc của đúng release.
+Run `java --list-modules`, locate `jdk.incubator.*`, describe a present module with `--describe-module`, and read Javadoc for the matching release.
 
-**Tiêu chí đạt:** Không kết luận module stable chỉ vì nó có mặt; giải thích được khác biệt giữa incubator và preview.
+**Passing criteria:** Do not conclude a module is stable merely because it is present; explain the difference between incubator and preview.
 
-### Bài 3 — Thử preview có kiểm soát
+### Exercise 3 — Try Preview in a Controlled Manner
 
-Chọn một preview feature của JDK hiện hành, compile và chạy với `--enable-preview` theo cùng release. Sau đó tìm một feature từng preview nhưng đã final để so sánh.
+Pick a preview feature of your current JDK, compile and run with `--enable-preview` for the same release. Then compare against a feature that used to be preview and is now final.
 
-**Tiêu chí đạt:** Hiểu release lock của preview và biết bỏ cờ khi dùng feature đã final.
+**Passing criteria:** Understand preview release lock and know to drop the flag for finalized features.
 
-### Bài 4 — Rà internal/deprecated dependency
+### Exercise 4 — Scan Internal/Deprecated Dependencies
 
-Chạy `jdeps --jdk-internals` và `jdeprscan` trên một JAR mẫu. Đối chiếu kết quả với source/Javadoc.
+Run `jdeps --jdk-internals` and `jdeprscan` on a sample JAR. Cross-check results with source/Javadoc.
 
-**Tiêu chí đạt:** Biết giới hạn phân tích tĩnh; phân biệt internal API với deprecated API.
+**Passing criteria:** Understand limits of static analysis; distinguish internal APIs from deprecated APIs.
 
-### Bài 5 — Rà cờ JVM cũ
+### Exercise 5 — Audit Legacy JVM Flags
 
-Tìm `--illegal-access`, `--add-exports`, `--add-opens` và `--enable-preview` trong cấu hình dự án. Xác định cờ nào cần, cờ nào lỗi thời và dependency nào nên nâng cấp.
+Search for `--illegal-access`, `--add-exports`, `--add-opens`, and `--enable-preview` in project configs. Identify which flags are needed, which are obsolete, and which dependencies should be upgraded.
 
-**Tiêu chí đạt:** Không xóa cờ một cách máy móc; đưa ra lý do và kế hoạch bỏ từng cờ.
+**Passing criteria:** Do not strip flags mechanically; provide rationale and a retirement plan for each flag.
 
-## 15. Checklist trước khi chọn một API
+## 15. Checklist Before Adopting an API
 
-- [ ] Đã xác định API thuộc Java SE hay JDK-specific.
-- [ ] Đã kiểm tra module và package export.
-- [ ] Đã đọc Javadoc của đúng JDK release.
-- [ ] Đã kiểm tra preview/incubator status.
-- [ ] Đã xem `@Deprecated`, `since` và `forRemoval`.
-- [ ] Đã rà package `jdk.internal.*` và `sun.*`.
-- [ ] Đã kiểm tra các cờ `--illegal-access`, `--add-exports`, `--add-opens`.
-- [ ] Đã xác định API có cần `--enable-preview` hoặc `--add-modules` không.
-- [ ] Đã kiểm tra API baseline bằng `--release`.
-- [ ] Đã chạy test trên runtime/vendor mục tiêu.
-- [ ] Đã ghi rõ JDK-specific dependency trong kiến trúc.
-- [ ] Không dựa vào implementation detail làm hợp đồng ứng dụng.
+- [ ] Determined whether the API belongs to Java SE or is JDK-specific.
+- [ ] Checked module and package export status.
+- [ ] Read Javadoc for the exact target JDK release.
+- [ ] Checked preview/incubator status.
+- [ ] Checked `@Deprecated`, `since`, and `forRemoval`.
+- [ ] Scanned for `jdk.internal.*` and `sun.*` packages.
+- [ ] Audited `--illegal-access`, `--add-exports`, and `--add-opens` flags.
+- [ ] Determined whether the API requires `--enable-preview` or `--add-modules`.
+- [ ] Verified API baseline with `--release`.
+- [ ] Tested on target runtime/vendor.
+- [ ] Documented JDK-specific dependencies in architecture.
+- [ ] Not relying on implementation details as application contracts.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-1. [Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): phân biệt API thuộc Java SE và module nền tảng.
-2. [JEP 12 — Preview Features](https://openjdk.org/jeps/12): mục đích và vòng đời preview feature.
-3. [JEP 11 — Incubator Modules](https://openjdk.org/jeps/11): mô hình incubator module.
-4. [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--enable-preview`, `--release` và compile options.
-5. [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): runtime preview option, module resolution và launcher.
-6. [The jdeps Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): phát hiện dependency tới JDK internals.
-7. [The jdeprscan Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): rà soát deprecated API.
-8. [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): strong encapsulation và thay đổi `--illegal-access`.
-9. [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): trạng thái SecurityManager từ JDK 24.
-10. [JEP 471 — Deprecate the Memory-Access Methods of sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471): ví dụ về internal/unsupported low-level API cần chuyển đổi.
-11. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): trạng thái default charset.
-12. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): công cụ JDK được tài liệu hóa.
-13. [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippet trong standard doclet.
-14. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): API resolver ổn định từ Java 18.
-15. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): implementation change của core reflection.
-16. [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): API tương tác native memory đã được hoàn thiện trong JDK 22.
+1. [Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): distinguishing Java SE APIs and base modules.
+2. [JEP 12 — Preview Features](https://openjdk.org/jeps/12): purpose and lifecycle of preview features.
+3. [JEP 11 — Incubator Modules](https://openjdk.org/jeps/11): incubator module model.
+4. [The javac Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--enable-preview`, `--release`, and compile options.
+5. [The java Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): runtime preview option, module resolution, and launcher.
+6. [The jdeps Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): detecting dependencies on JDK internals.
+7. [The jdeprscan Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): scanning deprecated APIs.
+8. [JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): strong encapsulation and `--illegal-access` changes.
+9. [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): SecurityManager status as of JDK 24.
+10. [JEP 471 — Deprecate the Memory-Access Methods of sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471): example of an internal/unsupported low-level API requiring migration.
+11. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset status.
+12. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): documented JDK tool.
+13. [JEP 413 — Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): snippets in the standard doclet.
+14. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): stable resolver API since Java 18.
+15. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): core reflection implementation change.
+16. [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): native memory interaction API finalized in JDK 22.
 
-**Kết quả cần đạt:** Khi gặp một ví dụ Java, bạn có thể xác định nó dùng API Java SE ổn định, API/tool đặc thù JDK, preview feature, incubator module, deprecated API hay internal implementation. Bạn biết cách kiểm tra trạng thái trên JDK mục tiêu, hiểu giới hạn của từng cơ chế và chọn API còn được hỗ trợ để xây dựng ứng dụng có thể nâng cấp an toàn.
+**Required outcome:** When encountering any Java example, you can identify whether it uses stable Java SE APIs, JDK-specific APIs/tools, preview features, incubator modules, deprecated APIs, or internal implementations. You know how to check status on your target JDK, understand the limits of each mechanism, and select still-supported APIs to build safely upgradable applications.

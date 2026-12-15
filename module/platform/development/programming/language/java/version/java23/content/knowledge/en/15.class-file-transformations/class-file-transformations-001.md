@@ -1,27 +1,27 @@
-# ClassBuilder, MethodBuilder và CodeBuilder
+# ClassBuilder, MethodBuilder, and CodeBuilder
 
-Bài này trình bày ba builder cốt lõi của Class-File API: **ClassBuilder**, **MethodBuilder** và **CodeBuilder**. Chúng tạo thành một chuỗi từ cấu trúc lớp đến từng lệnh bytecode, giúp sinh mới hoặc tái tạo một file .class bằng API chuẩn của JDK.
+This lesson covers the three core builders of the Class-File API: **ClassBuilder**, **MethodBuilder**, and **CodeBuilder**. They form a chain from the class structure down to individual bytecode instructions, allowing you to generate a new `.class` file or rebuild an existing one using the standard JDK API.
 
-Trong phạm vi module JAVA_VERSION_JAVA23, điểm cần phân biệt là trạng thái phiên bản: Class-File API từng ở giai đoạn preview trong JDK 22 và JDK 23; JEP 484 đã đưa API này thành tính năng chính thức từ JDK 24. Vì vậy, ví dụ trong bài dùng API ổn định của JDK 24 trở lên và đối chiếu theo tài liệu Java SE 26. Mã mới trên JDK 24+ không cần bật preview.
+Within the scope of the JAVA_VERSION_JAVA23 module, the key distinction to note is version status: the Class-File API was in preview in JDK 22 and JDK 23; JEP 484 promoted this API to a standard feature starting in JDK 24. Therefore, the examples in this lesson use the stable API of JDK 24 and later and cross-reference the Java SE 26 documentation. New code on JDK 24+ does not need to enable preview.
 
-## 1. Vị trí của ba builder trong Class-File API
+## 1. The Role of the Three Builders in the Class-File API
 
-Class-File API nằm trong module **java.base**, với các package chính:
+The Class-File API resides in the **java.base** module, with the primary packages:
 
-- **java.lang.classfile**: mô hình lớp, phương thức, builder và các phép biến đổi.
-- **java.lang.classfile.attribute**: mô hình các attribute trong class file.
-- **java.lang.classfile.constantpool**: các entry của constant pool.
-- **java.lang.classfile.instruction**: mô hình các lệnh bytecode.
+- **java.lang.classfile**: class models, method models, builders, and transforms.
+- **java.lang.classfile.attribute**: models for attributes in a class file.
+- **java.lang.classfile.constantpool**: constant pool entries.
+- **java.lang.classfile.instruction**: models for bytecode instructions.
 
-API hỗ trợ ba công việc liên quan trực tiếp đến file .class:
+The API supports three tasks directly related to `.class` files:
 
-1. **Đọc:** **ClassFile.parse(...)** phân tích byte array hoặc đường dẫn thành **ClassModel**.
-2. **Sinh:** **ClassFile.build(...)** hoặc **buildTo(...)** tạo class file mới thông qua các builder.
-3. **Biến đổi:** các transform nhận model hiện có, giữ lại, bỏ hoặc thay thế những thành phần cần xử lý.
+1. **Reading:** **ClassFile.parse(...)** parses a byte array or a path into a **ClassModel**.
+2. **Generating:** **ClassFile.build(...)** or **buildTo(...)** creates a new class file through the builders.
+3. **Transforming:** transforms receive an existing model and keep, drop, or replace the components to be processed.
 
-Các model và element biểu diễn nội dung class file ở phía đọc. Chúng là các cấu trúc bất biến. Các builder nhận element hoặc callback ở phía ghi để tạo cấu trúc mới.
+Models and elements represent class file contents on the read side. They are immutable structures. Builders receive elements or callbacks on the write side to produce a new structure.
 
-### Luồng builder
+### Builder Flow
 
 ~~~mermaid
 flowchart TD
@@ -30,25 +30,25 @@ flowchart TD
     C --> D["MethodBuilder"]
     D --> E["withCode(...)"]
     E --> F["CodeBuilder"]
-    F --> G["Các lệnh JVM và control flow"]
-    G --> H["byte[] của file .class"]
+    F --> G["JVM instructions and control flow"]
+    G --> H["byte[] of the .class file"]
 ~~~
 
-Ba builder có phạm vi khác nhau:
+The three builders have different scopes:
 
-| Builder | Phạm vi chịu trách nhiệm | Cách nhận builder |
+| Builder | Scope of Responsibility | How to Obtain the Builder |
 |---|---|---|
-| **ClassBuilder** | Header của lớp, access flags, superclass, interfaces, fields và methods | Callback truyền vào **ClassFile.build(...)** |
-| **MethodBuilder** | Các thành phần của một method, access flags, attributes và phần code | Callback truyền vào **ClassBuilder.withMethod(...)** |
-| **CodeBuilder** | Nội dung Code attribute: lệnh bytecode, nhãn, nhánh, vùng try/catch và thông tin local variable | Callback truyền vào **MethodBuilder.withCode(...)** |
+| **ClassBuilder** | Class header, access flags, superclass, interfaces, fields, and methods | Callback passed to **ClassFile.build(...)** |
+| **MethodBuilder** | Components of a method, access flags, attributes, and code body | Callback passed to **ClassBuilder.withMethod(...)** |
+| **CodeBuilder** | Contents of the Code attribute: bytecode instructions, labels, branches, try/catch blocks, and local variable information | Callback passed to **MethodBuilder.withCode(...)** |
 
-Không cần và không nên tự tạo các builder bằng constructor. API cung cấp builder trong callback phù hợp với cấp cấu trúc đang được xây dựng. Các lời gọi thường trả lại chính builder để có thể nối chuỗi.
+You do not need to—and should not—instantiate builders yourself via constructors. The API provides the builder inside the callback corresponding to the structural level being built. Calls typically return the builder itself so they can be chained.
 
-## 2. ClassBuilder: xây dựng cấu trúc lớp
+## 2. ClassBuilder: Building the Class Structure
 
-**ClassBuilder** đại diện cho toàn bộ một class file. Nó được cung cấp bởi **ClassFile.build(...)** hoặc **ClassFile.buildTo(...)**.
+**ClassBuilder** represents an entire class file. It is provided by **ClassFile.build(...)** or **ClassFile.buildTo(...)**.
 
-Ví dụ khung tạo lớp:
+Skeleton example for creating a class:
 
 ~~~java
 ClassFile classFile = ClassFile.of();
@@ -61,30 +61,30 @@ byte[] bytes = classFile.build(
 );
 ~~~
 
-Tham số đầu tiên của **build** là **ClassDesc** mô tả tên lớp. Callback nhận **ClassBuilder** để khai báo nội dung của lớp. Kết quả của **build** là byte array chứa class file.
+The first parameter of **build** is a **ClassDesc** describing the class name. The callback receives a **ClassBuilder** to declare the class contents. The result of **build** is a byte array containing the class file.
 
-Các thao tác thường dùng:
+Commonly used operations:
 
-- **withFlags(...)**: đặt access flags của lớp, chẳng hạn **ACC_PUBLIC**, **ACC_FINAL** hoặc **ACC_INTERFACE**.
-- **withSuperclass(...)**: khai báo lớp cha.
-- **withInterfaces(...)** hoặc **withInterfaceSymbols(...)**: khai báo các interface được triển khai.
-- **withField(...)**: thêm field; callback có thể nhận **FieldBuilder** để khai báo thêm attribute.
-- **withMethod(...)**: thêm method và cung cấp **MethodBuilder** để cấu hình method.
-- **withMethodBody(...)**: thêm method khi chỉ cần khai báo flags và phần thân code; callback nhận thẳng **CodeBuilder**.
-- **withVersion(major, minor)**: đặt phiên bản class file nếu cần kiểm soát khả năng tương thích.
-- **transformField(...)** và **transformMethod(...)**: thêm field hoặc method được biến đổi từ model hiện có.
+- **withFlags(...)**: sets the class access flags, such as **ACC_PUBLIC**, **ACC_FINAL**, or **ACC_INTERFACE**.
+- **withSuperclass(...)**: declares the superclass.
+- **withInterfaces(...)** or **withInterfaceSymbols(...)**: declares the implemented interfaces.
+- **withField(...)**: adds a field; the callback can receive a **FieldBuilder** to declare additional attributes.
+- **withMethod(...)**: adds a method and provides a **MethodBuilder** to configure the method.
+- **withMethodBody(...)**: adds a method when only flags and a code body are needed; the callback receives a **CodeBuilder** directly.
+- **withVersion(major, minor)**: sets the class file version when compatibility control is needed.
+- **transformField(...)** and **transformMethod(...)**: adds a field or method transformed from an existing model.
 
-Có hai cách thêm method đáng chú ý:
+There are two notable ways to add a method:
 
-**Dùng withMethod(...)** khi cần cấu hình method ở cấp **MethodBuilder**, ví dụ thêm hoặc biến đổi các attribute ngoài phần thân code.
+**Use withMethod(...)** when you need to configure the method at the **MethodBuilder** level, such as adding or transforming attributes outside the code body.
 
-**Dùng withMethodBody(...)** khi method chỉ cần access flags và code. Cách này rút gọn một tầng callback vì **ClassBuilder** cung cấp trực tiếp **CodeBuilder**.
+**Use withMethodBody(...)** when the method only needs access flags and code. This approach removes one callback nesting level because **ClassBuilder** provides **CodeBuilder** directly.
 
-Nếu không cần kiểm soát constant pool ở mức thấp, overload nhận **ClassDesc** thường là điểm bắt đầu phù hợp. Overload nhận **ClassEntry** và **ConstantPoolBuilder** dành cho trường hợp cần kiểm soát cách tạo hoặc chia sẻ constant pool.
+If low-level control over the constant pool is not needed, the overload taking **ClassDesc** is usually the right starting point. The overload taking **ClassEntry** and **ConstantPoolBuilder** is intended for cases where you need to control how the constant pool is created or shared.
 
-## 3. MethodBuilder: xây dựng một phương thức
+## 3. MethodBuilder: Building a Method
 
-**MethodBuilder** đại diện cho một method trong class file. Thông thường, builder này được nhận từ **ClassBuilder.withMethod(...)**:
+**MethodBuilder** represents a method in a class file. Typically, this builder is obtained from **ClassBuilder.withMethod(...)**:
 
 ~~~java
 classBuilder.withMethod(
@@ -100,70 +100,70 @@ classBuilder.withMethod(
 );
 ~~~
 
-Trong lời gọi trên:
+In the call above:
 
-- Tên method là **calculate**.
-- **MethodTypeDesc** mô tả method nhận hai tham số **int** và trả về **int**.
-- **ACC_PUBLIC | ACC_STATIC** xác định method là public và static.
-- Callback nhận **MethodBuilder**; **withCode(...)** tiếp tục cung cấp **CodeBuilder** để phát sinh lệnh.
+- The method name is **calculate**.
+- **MethodTypeDesc** describes a method taking two **int** parameters and returning **int**.
+- **ACC_PUBLIC | ACC_STATIC** specifies that the method is public and static.
+- The callback receives a **MethodBuilder**; **withCode(...)** in turn provides a **CodeBuilder** to emit instructions.
 
-Tên và descriptor của method được truyền vào **withMethod(...)**. **MethodBuilder** chịu trách nhiệm tích hợp các thành phần của method, chứ không phải nơi đặt lại tên hoặc descriptor.
+The method name and descriptor are passed to **withMethod(...)**. **MethodBuilder** is responsible for assembling the components of the method, not for renaming it or changing its descriptor.
 
-Các thao tác quan trọng:
+Key operations:
 
-- **withCode(...)**: xây dựng phần thân method.
-- **withFlags(...)**: đặt các access flags của method.
-- **transformCode(codeModel, codeTransform)**: tạo phần thân bằng cách áp dụng transform lên code của một method khác.
-- **with(...)** hoặc **transform(...)**: tích hợp element hoặc biến đổi các thành phần method ở mức tổng quát.
+- **withCode(...)**: builds the method body.
+- **withFlags(...)**: sets the method's access flags.
+- **transformCode(codeModel, codeTransform)**: creates the body by applying a transform to the code of another method.
+- **with(...)** or **transform(...)**: integrates elements or transforms method components at a general level.
 
-**Lưu ý về ACC_STATIC:** trạng thái static phải được xác định ngay trong **methodFlags** của **withMethod(...)**. Sau khi builder được tạo, **MethodBuilder.withFlags(...)** không cho phép thay đổi bit **ACC_STATIC**. Vì vậy, hãy quyết định method là static hay instance method trước khi tạo builder.
+**Note on ACC_STATIC:** static status must be specified right in the **methodFlags** argument of **withMethod(...)**. Once the builder has been created, **MethodBuilder.withFlags(...)** does not allow changing the **ACC_STATIC** bit. Therefore, decide whether the method is static or an instance method before creating the builder.
 
-Method abstract hoặc native không có Code attribute. Với các method đó, không gọi **withCode(...)**; chỉ khai báo flags và các thành phần cần thiết.
+Abstract or native methods do not have a Code attribute. For such methods, do not call **withCode(...)**; only declare the flags and required components.
 
-## 4. CodeBuilder: phát sinh bytecode của method
+## 4. CodeBuilder: Generating Method Bytecode
 
-**CodeBuilder** xây dựng Code attribute, tức chuỗi lệnh JVM mà method sẽ thực thi. Đây là tầng thao tác trực tiếp nhất trong ba builder.
+**CodeBuilder** builds the Code attribute—that is, the sequence of JVM instructions that the method will execute. This is the most direct manipulation layer among the three builders.
 
-Các method của **CodeBuilder** thường có tên gần với mnemonic trong JVM Specification. Ví dụ:
+The methods of **CodeBuilder** typically have names close to the mnemonics in the JVM Specification. For example:
 
-| Lời gọi | Ý nghĩa |
+| Call | Meaning |
 |---|---|
-| **aload(0)** | Đưa reference ở local slot 0 lên operand stack |
-| **iload(0)** | Đưa giá trị int ở local slot 0 lên operand stack |
-| **ldc("text")** | Đưa hằng số lên operand stack |
-| **getstatic(owner, name, type)** | Đọc static field |
-| **invokevirtual(owner, name, type)** | Gọi instance method theo cơ chế virtual dispatch |
-| **invokestatic(owner, name, type)** | Gọi static method |
-| **invokespecial(owner, name, type)** | Gọi constructor hoặc method cần cơ chế invokespecial |
-| **iadd()** | Cộng hai giá trị int trên operand stack |
-| **ireturn()** | Trả về một giá trị int |
-| **return_()** | Kết thúc method có kiểu trả về void |
+| **aload(0)** | Pushes the reference in local slot 0 onto the operand stack |
+| **iload(0)** | Pushes the int value in local slot 0 onto the operand stack |
+| **ldc("text")** | Pushes a constant onto the operand stack |
+| **getstatic(owner, name, type)** | Reads a static field |
+| **invokevirtual(owner, name, type)** | Invokes an instance method using virtual dispatch |
+| **invokestatic(owner, name, type)** | Invokes a static method |
+| **invokespecial(owner, name, type)** | Invokes a constructor or a method requiring invokespecial semantics |
+| **iadd()** | Adds two int values on the operand stack |
+| **ireturn()** | Returns an int value |
+| **return_()** | Terminates a method with a void return type |
 
-Các lời gọi nối tiếp nhau theo đúng thứ tự phát sinh bytecode. Thứ tự element trong **CodeBuilder** có ý nghĩa trực tiếp với kết quả cuối cùng; đổi thứ tự có thể làm thay đổi ngữ nghĩa hoặc khiến bytecode không hợp lệ.
+Chained calls follow the exact order in which bytecode is emitted. Element ordering in **CodeBuilder** directly affects the final result; changing the order can alter semantics or produce invalid bytecode.
 
-### Operand stack và local variable
+### Operand Stack and Local Variables
 
-Khi viết bytecode, cần theo dõi hai vùng dữ liệu của mỗi method:
+When writing bytecode, you need to track two data areas for each method:
 
-- **Operand stack:** nơi các lệnh nạp toán hạng, tính toán, gọi method và trả kết quả lấy hoặc đặt giá trị.
-- **Local variable array:** nơi lưu **this** và các tham số hoặc biến cục bộ theo slot.
+- **Operand stack:** where instructions load operands, perform computations, invoke methods, and take or place return values.
+- **Local variable array:** where **this**, parameters, and local variables are stored by slot.
 
-Với instance method, slot 0 thường dành cho **this**; tham số đầu tiên bắt đầu ở slot 1. Với static method, tham số đầu tiên bắt đầu ở slot 0. Giá trị **long** và **double** chiếm hai slot. Không nên giả định chỉ số slot của tham số luôn bằng vị trí tham số.
+For an instance method, slot 0 is normally reserved for **this**; the first parameter starts at slot 1. For a static method, the first parameter starts at slot 0. **long** and **double** values occupy two slots. You should not assume a parameter's slot index always equals its parameter position.
 
-**CodeBuilder.parameterSlot(index)** giúp lấy slot của tham số theo đúng quy tắc có xét receiver và kiểu hai slot. **allocateLocal(TypeKind)** cấp slot mới cho biến cục bộ được thêm vào khi sinh hoặc biến đổi method. Các lệnh **loadLocal(...)** và **storeLocal(...)** hỗ trợ thao tác theo **TypeKind** khi không muốn chọn mnemonic cụ thể.
+**CodeBuilder.parameterSlot(index)** retrieves a parameter's slot according to the rules accounting for the receiver and two-slot types. **allocateLocal(TypeKind)** allocates a new slot for a local variable added when generating or transforming a method. The **loadLocal(...)** and **storeLocal(...)** instructions support operating by **TypeKind** when you do not want to pick a specific mnemonic.
 
-### Nhánh, label và vùng xử lý ngoại lệ
+### Branches, Labels, and Exception Handling Regions
 
-Với control flow, **CodeBuilder** cung cấp các cách diễn đạt ở mức cao hơn việc tự nối từng nhánh:
+For control flow, **CodeBuilder** provides higher-level constructs than wiring every branch manually:
 
-- **ifThen(...)** và **ifThenElse(...)**: tạo cấu trúc rẽ nhánh.
-- **block(...)**: tạo một khối code có label đầu và cuối.
-- **trying(...)**: tạo cấu trúc try/catch và các handler.
-- **branch(opcode, label)** hoặc các lệnh như **goto_(label)**: phát sinh nhánh tới vị trí được đánh dấu.
+- **ifThen(...)** and **ifThenElse(...)**: creates conditional branching structures.
+- **block(...)**: creates a code block with start and end labels.
+- **trying(...)**: creates try/catch structures and handlers.
+- **branch(opcode, label)** or instructions such as **goto_(label)**: emits a branch to a marked position.
 
-**Label** đánh dấu một vị trí trong chuỗi lệnh. Có thể lấy label từ **startLabel()** hoặc **endLabel()**, hoặc tạo bằng **newLabel()** rồi gắn vị trí bằng **labelBinding(...)**. Một label chưa gắn vị trí hoặc bị gắn nhiều lần sẽ làm quá trình xây dựng thất bại. Label được đọc từ model cũ cũng không tự động trở thành label đã gắn trong builder mới.
+A **Label** marks a position in the instruction stream. You can obtain labels from **startLabel()** or **endLabel()**, or create one with **newLabel()** and bind its position with **labelBinding(...)**. An unbound label or a label bound more than once will cause building to fail. Labels read from an old model also do not automatically become bound labels in a new builder.
 
-Với **Opcode** được import từ **java.lang.classfile.Opcode**, ví dụ tạo method kiểm tra một số nguyên có dương hay không:
+With **Opcode** imported from **java.lang.classfile.Opcode**, here is an example of creating a method that checks whether an integer is positive:
 
 ~~~java
 classBuilder.withMethod(
@@ -180,11 +180,11 @@ classBuilder.withMethod(
 );
 ~~~
 
-Lệnh **iload(0)** đưa tham số lên stack. **ifThenElse(Opcode.IFGT, ...)** kiểm tra giá trị đó lớn hơn 0 hay không, sau đó phát sinh một trong hai nhánh. Nhánh đúng trả về 1, nhánh sai trả về 0. Cách này giúp mô tả cấu trúc rẽ nhánh rõ ràng trong khi API chịu trách nhiệm tạo các label và lệnh nhảy cần thiết.
+The **iload(0)** instruction pushes the parameter onto the stack. **ifThenElse(Opcode.IFGT, ...)** checks whether that value is greater than 0, then emits one of the two branches. The true branch returns 1, and the false branch returns 0. This approach expresses branching structure clearly while the API takes responsibility for creating the necessary labels and jump instructions.
 
-## 5. Ví dụ hoàn chỉnh: sinh lớp Greeting
+## 5. Complete Example: Generating the Greeting Class
 
-Ví dụ sau tạo class **demo.Greeting** có constructor mặc định và method **main**. Class file được đặt ở phiên bản Java 24 để có thể chạy trên JDK 24 trở lên.
+The following example generates the class **demo.Greeting** with a default constructor and a **main** method. The class file is set to the Java 24 version so it can run on JDK 24 and later.
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -260,78 +260,78 @@ public class GenerateGreeting {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. **ClassFile.of()** tạo context với các option mặc định.
-2. **build(...)** bắt đầu tạo lớp và cung cấp **ClassBuilder**.
-3. **withVersion(...)**, **withFlags(...)** và **withSuperclass(...)** thiết lập thông tin lớp.
-4. **withMethod(...)** tạo constructor và **main**; mỗi callback nhận một **MethodBuilder**.
-5. **withCode(...)** chuyển sang tầng **CodeBuilder** để phát sinh lệnh.
-6. **verify(...)** kiểm tra class file và trả về danh sách **VerifyError**. Danh sách rỗng nghĩa là không tìm thấy lỗi verification.
-7. **Files.write(...)** lưu byte array vào đường dẫn tương ứng với tên lớp.
+1. **ClassFile.of()** creates a context with the default options.
+2. **build(...)** starts building the class and provides a **ClassBuilder**.
+3. **withVersion(...)**, **withFlags(...)**, and **withSuperclass(...)** configure the class information.
+4. **withMethod(...)** creates the constructor and **main**; each callback receives a **MethodBuilder**.
+5. **withCode(...)** transitions to the **CodeBuilder** layer to emit instructions.
+6. **verify(...)** checks the class file and returns a list of **VerifyError** instances. An empty list means no verification errors were found.
+7. **Files.write(...)** writes the byte array to a path matching the class name.
 
-Sau khi biên dịch và chạy chương trình tạo file, có thể chạy lớp vừa sinh bằng:
+After compiling and running the generator program, you can run the generated class with:
 
 ~~~shell
 java -cp out demo.Greeting
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello from Class-File API
 ~~~
 
-Ví dụ thể hiện rõ vai trò của từng builder: **ClassBuilder** định nghĩa lớp, **MethodBuilder** định nghĩa từng method, còn **CodeBuilder** tạo các lệnh bên trong method.
+The example clearly illustrates the role of each builder: **ClassBuilder** defines the class, **MethodBuilder** defines each method, and **CodeBuilder** creates the instructions inside a method.
 
-## 6. Dùng builder trong quá trình biến đổi class file
+## 6. Using Builders During Class File Transformation
 
-Ba builder cũng là đích nhận kết quả của các phép biến đổi, không chỉ dùng để tạo lớp hoàn toàn mới.
+The three builders also serve as the target sink for transformations, rather than being used solely to create classes from scratch.
 
-Quy trình thường gặp:
+Typical workflow:
 
-1. Dùng **ClassFile.parse(...)** đọc byte array thành **ClassModel**.
-2. Chọn class, method hoặc code model cần thay đổi.
-3. Dùng **ClassFile.transformClass(...)**, **ClassBuilder.transformMethod(...)** hoặc **MethodBuilder.transformCode(...)** để áp dụng transform ở đúng cấp.
-4. Builder tương ứng nhận các element được giữ lại, bỏ đi hoặc thay thế.
-5. Lấy byte array mới, kiểm tra và ghi ra file hoặc chuyển cho bước xử lý tiếp theo.
+1. Use **ClassFile.parse(...)** to read a byte array into a **ClassModel**.
+2. Select the class, method, or code model to modify.
+3. Use **ClassFile.transformClass(...)**, **ClassBuilder.transformMethod(...)**, or **MethodBuilder.transformCode(...)** to apply a transform at the appropriate level.
+4. The corresponding builder receives elements that are kept, dropped, or replaced.
+5. Obtain the resulting byte array, verify it, and write it to a file or pass it to the next processing step.
 
-Các cấp transform tương ứng với cấu trúc cần sửa:
+The transform levels correspond to the structures being modified:
 
-| Phạm vi biến đổi | API liên quan |
+| Transformation Scope | Related API |
 |---|---|
-| Toàn bộ class | **ClassFile.transformClass(...)**, **ClassTransform** |
-| Field hoặc method trong class | **ClassBuilder.transformField(...)**, **ClassBuilder.transformMethod(...)** |
-| Code của một method | **MethodBuilder.transformCode(...)**, **CodeTransform** |
+| Entire class | **ClassFile.transformClass(...)**, **ClassTransform** |
+| Field or method in a class | **ClassBuilder.transformField(...)**, **ClassBuilder.transformMethod(...)** |
+| Code of a method | **MethodBuilder.transformCode(...)**, **CodeTransform** |
 
-Nếu chỉ chèn một vài lệnh vào code hiện có, nên tận dụng **CodeModel** và **CodeTransform** để giữ các instruction hoặc metadata không liên quan. Khi cần thêm local slot, hãy cấp phát slot phù hợp và tránh ghi đè lên slot đang được method gốc sử dụng.
+If you only need to insert a few instructions into existing code, leverage **CodeModel** and **CodeTransform** to preserve unrelated instructions and metadata. When you need an extra local slot, allocate an appropriate slot and avoid overwriting slots already used by the original method.
 
-## 7. Các điểm cần kiểm tra khi sử dụng
+## 7. Checkpoints When Using the Builders
 
-**Descriptor phải khớp với bytecode.** **ClassDesc** mô tả kiểu lớp hoặc kiểu field; **MethodTypeDesc** mô tả kiểu trả về và danh sách tham số của method. Nên ưu tiên các descriptor này thay vì tự ghép chuỗi descriptor JVM. Ví dụ, **ClassDesc.of("java.lang.String")** mô tả String và **CD_String.arrayType()** mô tả mảng String. Descriptor dạng biểu tượng giúp API chọn cách ghi phù hợp vào constant pool và kiểm tra định dạng ngay khi tạo descriptor.
+**Descriptors must match the bytecode.** **ClassDesc** describes a class or field type; **MethodTypeDesc** describes a method's return type and parameter list. Prefer these descriptors instead of manually concatenating JVM descriptor strings. For example, **ClassDesc.of("java.lang.String")** describes String and **CD_String.arrayType()** describes a String array. Symbolic descriptors let the API choose how to write constant pool entries properly and validate formatting as soon as the descriptor is created.
 
-**Access flags phải nhất quán.** Method static cần có **ACC_STATIC** ngay trong lời gọi **withMethod(...)**. Kiểu method, descriptor, access flags và phần code phải tương thích với nhau. Method có kiểu trả về khác void cần lệnh return phù hợp; constructor phải khởi tạo superclass trước khi sử dụng instance theo đúng quy tắc JVM.
+**Access flags must be consistent.** A static method requires **ACC_STATIC** directly in the **withMethod(...)** call. The method kind, descriptor, access flags, and code body must be compatible with one another. A method with a non-void return type needs an appropriate return instruction; a constructor must initialize its superclass before using the instance according to JVM rules.
 
-**Operand stack phải cân bằng theo từng đường thực thi.** Mỗi lệnh tiêu thụ hoặc tạo giá trị trên stack. Các nhánh hợp lệ cần có trạng thái stack tương thích tại điểm hợp nhất. Việc gọi sai lệnh load, invoke hoặc return có thể tạo class file không vượt qua bước verification.
+**The operand stack must be balanced along every execution path.** Each instruction consumes or produces values on the stack. Valid branches must have compatible stack states at merge points. Calling the wrong load, invoke, or return instruction can produce a class file that fails verification.
 
-**Label phải được gắn đúng.** Nhánh, exception handler và một số metadata tham chiếu tới label. Label dùng để phát sinh class file mới phải được gắn vào đúng **CodeBuilder**; không tái sử dụng một label theo cách khiến nó được gắn nhiều lần.
+**Labels must be bound properly.** Branches, exception handlers, and certain metadata reference labels. A label used to emit a new class file must be bound in the right **CodeBuilder**; do not reuse a label in a way that causes it to be bound multiple times.
 
-**Phiên bản class file phải phù hợp với runtime đích.** Nếu tạo class file bằng JDK mới nhưng triển khai trên runtime cũ hơn, hãy đặt major version phù hợp bằng **withVersion(...)**. Chỉ đặt phiên bản thấp hơn khi các cấu trúc và bytecode được sinh thực sự tương thích với phiên bản đó.
+**The class file version must match the target runtime.** If you generate a class file on a newer JDK but deploy on an older runtime, set an appropriate major version with **withVersion(...)**. Only target a lower version when the generated structures and bytecode are actually compatible with that version.
 
-**Stack map frame và class hierarchy cần được xử lý đúng.** Mặc định, **ClassFile.StackMapsOption.STACK_MAPS_WHEN_REQUIRED** cho phép API tái sử dụng stack map tương thích hoặc sinh stack map khi cần. Quá trình sinh có thể thất bại nếu code có cấu trúc không thể xác định trạng thái stack hợp lệ, chẳng hạn code không thể tới được. Với class tham chiếu tới kiểu nằm ngoài class path của system class loader, cần cân nhắc cấu hình **ClassHierarchyResolver** phù hợp thay vì phụ thuộc vào resolver mặc định.
+**Stack map frames and the class hierarchy must be handled properly.** By default, **ClassFile.StackMapsOption.STACK_MAPS_WHEN_REQUIRED** allows the API to reuse compatible stack maps or generate stack maps when needed. Generation can fail if the code has structures where a valid stack state cannot be determined, such as unreachable code. For classes referencing types outside the system class loader's classpath, consider configuring an appropriate **ClassHierarchyResolver** instead of relying on the default resolver.
 
-**Verification không thay thế kiểm thử runtime.** **ClassFile.verify(...)** hữu ích để phát hiện lỗi verification trong class file. Sau đó vẫn cần kiểm thử việc load và thực thi lớp trong đúng class loader, module và môi trường triển khai, bởi các vấn đề liên kết hoặc phụ thuộc runtime có thể chỉ xuất hiện khi lớp được nạp hoặc chạy.
+**Verification does not replace runtime testing.** **ClassFile.verify(...)** is useful for catching verification errors in a class file. You still need to test loading and executing the class in the actual class loader, module, and deployment environment, because linkage or runtime dependency issues may only appear when the class is loaded or executed.
 
-## 8. Khi nào chọn từng builder?
+## 8. When to Choose Each Builder?
 
-- Chọn **ClassBuilder** khi cần tạo lớp mới, thêm field hoặc method, đặt superclass/interface, hoặc ghép các thành phần được biến đổi vào class file.
-- Chọn **MethodBuilder** khi cần tạo một method với descriptor và flags cụ thể, thêm hoặc xử lý attribute của method, hoặc thay code của method hiện có.
-- Chọn **CodeBuilder** khi cần viết instruction, điều khiển operand stack, thao tác local variable, tạo nhánh, label hoặc exception handler.
-- Chọn **withMethodBody(...)** khi method chỉ cần flags và code; chọn **withMethod(...)** khi cần kiểm soát method thông qua **MethodBuilder**.
+- Choose **ClassBuilder** when you need to create a new class, add fields or methods, set the superclass or interfaces, or assemble transformed components into a class file.
+- Choose **MethodBuilder** when you need to create a method with a specific descriptor and flags, add or process method attributes, or replace the code of an existing method.
+- Choose **CodeBuilder** when you need to write instructions, manipulate the operand stack, work with local variables, or create branches, labels, or exception handlers.
+- Choose **withMethodBody(...)** when a method only needs flags and code; choose **withMethod(...)** when you need method-level control via **MethodBuilder**.
 
-Có thể xem ba builder như ba cấp độ của cùng một cấu trúc: lớp chứa các method, method chứa code, và code chứa chuỗi lệnh JVM. Chọn đúng cấp giúp phần sinh hoặc biến đổi class file tập trung vào đúng phạm vi cần thay đổi.
+You can think of the three builders as three levels of the same hierarchy: a class contains methods, a method contains code, and code contains a sequence of JVM instructions. Choosing the right level keeps class file generation or transformation focused on the exact scope that needs to change.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466)
 - [JEP 484 — Class-File API](https://openjdk.org/jeps/484)
@@ -341,4 +341,3 @@ Có thể xem ba builder như ba cấp độ của cùng một cấu trúc: lớ
 - [CodeBuilder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/CodeBuilder.html)
 - [ClassFile — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassFile.html)
 - [ClassFile.StackMapsOption — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassFile.StackMapsOption.html)
-

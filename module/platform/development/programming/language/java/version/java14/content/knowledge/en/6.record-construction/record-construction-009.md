@@ -1,34 +1,34 @@
-# Ngoại lệ khi khởi tạo record và cách giữ bất biến của đối tượng (Java 16+)
+# Exceptions During Record Construction and Preserving Object Immutability (Java 16+)
 
-## 1. Đề bài: record ngắn gọn, nhưng ai bảo đảm dữ liệu hợp lệ?
+## 1. Problem statement: records are concise, but who guarantees valid data?
 
-`record` phù hợp để mô tả một bộ dữ liệu có cấu trúc rõ ràng. Ví dụ:
+`record` is well suited for describing a dataset with a clear structure. For example:
 
 ```java
 public record DateRange(java.time.LocalDate from,
                         java.time.LocalDate to) {}
 ```
 
-Record này đã có canonical constructor, accessor `from()`/`to()`, `equals()`, `hashCode()` và `toString()`. Tuy nhiên, **record không tự kiểm tra các quy tắc nghiệp vụ**: đoạn trên vẫn cho phép `from` hoặc `to` là `null`, hoặc `to` đứng trước `from`. Hơn nữa, các trường component chỉ là **`final` ở mức tham chiếu**: nếu một component trỏ tới danh sách hay đối tượng mutable, dữ liệu có thể vẫn thay đổi.
+This record already has a canonical constructor, `from()`/`to()` accessors, `equals()`, `hashCode()`, and `toString()`. However, **records do not automatically enforce business rules**: the snippet above still allows `from` or `to` to be `null`, or `to` to precede `from`. Furthermore, component fields are only **`final` at the reference level**: if a component points to a mutable list or object, the data can still change.
 
-Để dùng record an toàn, cần xác định và bảo vệ **bất biến (invariant)** của đối tượng: các điều kiện phải đúng với mọi đối tượng *được tạo thành công* và vẫn đúng trong suốt thời gian sử dụng.
+To use records safely, you must identify and protect the object's **invariants**: conditions that must hold true for every object *successfully created* and remain true throughout its lifetime.
 
-Ví dụ, một record biểu diễn kỳ lưu trú có thể có các invariant:
+For example, a record representing a lodging stay might have the following invariants:
 
-1. Mã đặt chỗ `bookingId` phải khác `null` và không rỗng sau khi chuẩn hóa.
-2. `checkIn` và `checkOut` phải khác `null`; ngày trả phòng phải sau ngày nhận phòng.
-3. `guestNames` phải có ít nhất một tên khách, không chứa `null` hoặc tên trống.
-4. Danh sách khách lưu trong record không được thay đổi khi bên gọi sửa danh sách đầu vào hoặc cố sửa danh sách trả về bởi accessor.
+1. Booking code `bookingId` must be non-`null` and non-empty after normalization.
+2. `checkIn` and `checkOut` must be non-`null`; the check-out date must be after the check-in date.
+3. `guestNames` must contain at least one guest name, with no `null` or blank names.
+4. The guest list stored in the record must not change when the caller mutates the input list or attempts to mutate the list returned by the accessor.
 
-**Trách nhiệm bảo vệ invariant đặt trong canonical constructor**. Nếu đầu vào không hợp lệ, constructor **ném ngoại lệ** để `new` không trả về một đối tượng vi phạm invariant. Nếu đầu vào hợp lệ, constructor kiểm tra, có thể chuẩn hóa và tạo bản sao phòng vệ trước khi lưu.
+**Responsibility for protecting invariants belongs in the canonical constructor.** If input is invalid, the constructor **throws an exception** so `new` does not return an object violating invariants. If input is valid, the constructor validates, optionally normalizes, and takes defensive copies before storing.
 
-> **Mốc phiên bản:** Record từng là tính năng preview ở Java 14/15, đã chính thức từ **Java 16** theo [JEP 395](https://openjdk.org/jeps/395). Các ví dụ trong bài dùng **cú pháp record chính thức Java 16+**, vẫn được hỗ trợ trong Java hiện đại; không yêu cầu `--enable-preview`.
+> **Version milestone:** Records were a preview feature in Java 14/15 and became standard in **Java 16** per [JEP 395](https://openjdk.org/jeps/395). Examples in this article use **standard Java 16+ record syntax**, still supported in modern Java; `--enable-preview` is not required.
 
-## 2. Constructor record và cơ chế xử lý ngoại lệ
+## 2. Record constructors and exception-handling mechanics
 
-Một record có **canonical constructor** tương ứng với đầy đủ các component. Với `record DateRange(LocalDate from, LocalDate to)`, tham số constructor chuẩn có kiểu và thứ tự tương ứng là `from` và `to`.
+A record has a **canonical constructor** matching all components. For `record DateRange(LocalDate from, LocalDate to)`, the canonical constructor parameters have corresponding types and order `from` and `to`.
 
-Khi muốn kiểm tra đầu vào, cách viết thường ngắn gọn nhất là **compact canonical constructor**:
+When validating input, the most concise form is usually a **compact canonical constructor**:
 
 ```java
 import java.time.LocalDate;
@@ -40,52 +40,52 @@ public record DateRange(LocalDate from, LocalDate to) {
         Objects.requireNonNull(to, "to");
         if (to.isBefore(from)) {
             throw new IllegalArgumentException(
-                    "to không được trước from");
+                    "to must not be before from");
         }
     }
 }
 ```
 
-Đây là một **tệp độc lập `DateRange.java`**. Constructor có tên `DateRange` nhưng **không viết lại danh sách tham số**. Java hiểu ngầm các tham số `from` và `to` từ header record. Compiler sẽ gán các tham số hợp lệ vào các trường `final` tương ứng **sau khi thân compact constructor kết thúc bình thường**.
+This is a **standalone file `DateRange.java`**. The constructor is named `DateRange` but **does not repeat the parameter list**. Java implicitly infers the `from` and `to` parameters from the record header. The compiler will assign the valid parameters to the corresponding `final` fields **after the compact constructor body finishes normally**.
 
-Quy trình logic:
+Logical flow:
 
 ```text
-Bên gọi tính các đối số của new DateRange(...)
+Caller evaluates arguments for new DateRange(...)
       |
       v
-Compact canonical constructor nhận tham số from/to
+Compact canonical constructor receives from/to parameters
       |
-      +-- Kiểm tra null, quan hệ ngày, điều kiện nghiệp vụ
+      +-- Validate null, date ordering, business rules
       |      |
-      |      +-- Nếu sai: throw -> new không trả về đối tượng
+      |      +-- If invalid: throw -> new does not return an object
       |      |
-      |      +-- Nếu đúng: kết thúc thân constructor
+      |      +-- If valid: constructor body completes
       |
       v
-Compiler tự gán tham số vào component fields
+Compiler auto-assigns parameters to component fields
       |
       v
-Biểu thức new hoàn tất và trả về đối tượng hợp lệ
+The new expression finishes and returns a valid object
 ```
 
-**Không được gán `this.from = from` hoặc `this.to = to` trong compact constructor.** Gán trực tiếp vào component field tại đây gây lỗi biên dịch. Thay vào đó, có thể **gán lại tham số** để chuẩn hóa trước khi compiler tự lưu.
+**You must not assign `this.from = from` or `this.to = to` inside a compact constructor.** Directly assigning a component field there causes a compile-time error. Instead, you can **reassign parameters** to normalize them before the compiler stores them.
 
-### Dùng loại ngoại lệ phù hợp
+### Using the appropriate exception types
 
-| Trường hợp | Ngoại lệ thường dùng | Ý nghĩa |
+| Case | Commonly used exception | Meaning |
 | --- | --- | --- |
-| Bắt buộc có đối số nhưng nhận `null` | `NullPointerException` qua `Objects.requireNonNull(...)` | Báo thiếu một tham chiếu bắt buộc |
-| Có giá trị nhưng vi phạm ràng buộc, chẳng hạn ngày kết thúc trước ngày bắt đầu | `IllegalArgumentException` | Đối số không hợp lệ về mặt nghiệp vụ |
-| Danh sách có phần tử `null` và dùng `List.copyOf(...)` | `NullPointerException` | `List.copyOf` không chấp nhận phần tử `null` |
-| Gọi `add`/`remove` trên danh sách không thể thay đổi do `List.copyOf` cung cấp | `UnsupportedOperationException` | Lỗi của bên **sử dụng** cố chỉnh sửa danh sách sau tạo, không phải lỗi constructor |
-| Lỗi I/O hoặc dịch vụ trong lúc tính dữ liệu bên ngoài record | Ngoại lệ theo API đó | Không đồng nghĩa với việc compiler tự có cơ chế rollback |
+| Argument is required but receives `null` | `NullPointerException` via `Objects.requireNonNull(...)` | Signals a missing required reference |
+| Value is present but violates constraints, e.g., end date before start date | `IllegalArgumentException` | Argument is invalid according to business rules |
+| List contains a `null` element and `List.copyOf(...)` is used | `NullPointerException` | `List.copyOf` does not accept `null` elements |
+| Calling `add`/`remove` on the unmodifiable list supplied by `List.copyOf` | `UnsupportedOperationException` | Error on the **consumer** side trying to mutate the list after creation, not a constructor error |
+| I/O or service failure while computing data outside the record | Exception per that API | Does not imply the compiler has an automatic rollback mechanism |
 
-**Không phải cứ input sai là bắt buộc dùng cùng một loại exception.** Hãy chọn quy ước ổn định cho API, có thông điệp hữu ích, và phân biệt lỗi đầu vào của caller với sự cố hệ thống. Nếu API cần báo lỗi người dùng bằng cấu trúc thay vì ném exception, có thể dùng **factory/service** để trả về kết quả validation; canonical constructor vẫn nên ngăn mọi cách tạo record trái invariant.
+**Invalid input does not require always using the exact same exception type.** Pick a consistent convention for your API with helpful messages, and distinguish caller input errors from system failures. If an API needs to report user errors structurally rather than throwing exceptions, use a **factory/service** returning a validation result; the canonical constructor should still block any construction path that violates invariants.
 
-## 3. Ví dụ hoàn chỉnh: phát hiện lỗi, sao chép dữ liệu và giữ trạng thái
+## 3. Complete example: catching errors, copying data, and preserving state
 
-Tạo tệp **`RecordInvariantDemo.java`**:
+Create the file **`RecordInvariantDemo.java`**:
 
 ```java
 import java.time.LocalDate;
@@ -101,41 +101,41 @@ public class RecordInvariantDemo {
             LocalDate checkOut,
             List<String> guestNames) {
 
-        // Canonical constructor dạng compact:
-        // kiểm tra/chuẩn hóa trước khi các component được gán.
+        // Compact canonical constructor:
+        // validates/normalizes before components are assigned.
         public Stay {
             bookingId = Objects.requireNonNull(bookingId, "bookingId").strip();
             if (bookingId.isEmpty()) {
-                throw new IllegalArgumentException("bookingId rỗng");
+                throw new IllegalArgumentException("bookingId is empty");
             }
 
             Objects.requireNonNull(checkIn, "checkIn");
             Objects.requireNonNull(checkOut, "checkOut");
             if (!checkOut.isAfter(checkIn)) {
-                throw new IllegalArgumentException("checkOut phải sau checkIn");
+                throw new IllegalArgumentException("checkOut must be after checkIn");
             }
 
-            // Chụp bản sao danh sách đầu vào; List.copyOf từ chối null.
+            // Take snapshot copy of input list; List.copyOf rejects null.
             guestNames = List.copyOf(
                     Objects.requireNonNull(guestNames, "guestNames"));
             if (guestNames.isEmpty()) {
-                throw new IllegalArgumentException("phải có khách");
+                throw new IllegalArgumentException("must have guests");
             }
             for (String name : guestNames) {
                 if (name.isBlank()) {
-                    throw new IllegalArgumentException("tên khách rỗng");
+                    throw new IllegalArgumentException("guest name is blank");
                 }
             }
         }
 
-        // Thay đổi dữ liệu bằng một đối tượng mới, vẫn qua validation.
+        // Update data via a new object, still going through validation.
         public Stay withGuestNames(List<String> replacement) {
             return new Stay(bookingId, checkIn, checkOut, replacement);
         }
     }
 
     public static void main(String[] args) {
-        List<String> submitted = new ArrayList<>(List.of("An", "Bình"));
+        List<String> submitted = new ArrayList<>(List.of("An", "Binh"));
         Stay original = new Stay(
                 "  BK-42  ",
                 LocalDate.of(2026, 11, 10),
@@ -147,9 +147,9 @@ public class RecordInvariantDemo {
         System.out.println(original.guestNames());
 
         try {
-            original.guestNames().add("Dũng");
+            original.guestNames().add("Dung");
         } catch (UnsupportedOperationException e) {
-            System.out.println("Không sửa được danh sách của record");
+            System.out.println("Cannot modify the record's list");
         }
 
         Stay updated = original.withGuestNames(List.of("An", "Chi"));
@@ -163,7 +163,7 @@ public class RecordInvariantDemo {
                     LocalDate.of(2026, 11, 15),
                     List.of("An"));
         } catch (IllegalArgumentException e) {
-            System.out.println("Bị từ chối: " + e.getMessage());
+            System.out.println("Rejected: " + e.getMessage());
         }
 
         try {
@@ -173,7 +173,7 @@ public class RecordInvariantDemo {
                     LocalDate.of(2026, 11, 16),
                     List.of("An"));
         } catch (NullPointerException e) {
-            System.out.println("Thiếu dữ liệu: " + e.getMessage());
+            System.out.println("Missing data: " + e.getMessage());
         }
 
         try {
@@ -183,47 +183,47 @@ public class RecordInvariantDemo {
                     LocalDate.of(2026, 11, 16),
                     Arrays.asList("An", null));
         } catch (NullPointerException e) {
-            System.out.println("Danh sách có phần tử null");
+            System.out.println("List contains null element");
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or higher:
 
 ```bash
 javac --release 16 -encoding UTF-8 RecordInvariantDemo.java
 java RecordInvariantDemo
 ```
 
-Cú pháp chạy này **không cần preview flag**. `--release 16` bảo đảm mã được kiểm tra theo ngôn ngữ và API chuẩn tương thích Java 16 khi dùng một `javac` đủ mới.
+This execution syntax **requires no preview flags**. `--release 16` ensures the code is checked against language and standard APIs compatible with Java 16 when using a sufficiently recent `javac`.
 
-**Kết quả chạy chính xác:**
+**Exact runtime output:**
 
 ```text
 BK-42
-[An, Bình]
-Không sửa được danh sách của record
-[An, Bình]
+[An, Binh]
+Cannot modify the record's list
+[An, Binh]
 [An, Chi]
-Bị từ chối: checkOut phải sau checkIn
-Thiếu dữ liệu: bookingId
-Danh sách có phần tử null
+Rejected: checkOut must be after checkIn
+Missing data: bookingId
+List contains null element
 ```
 
-### Diễn giải kết quả
+### Output explanation
 
-1. Chuỗi `"  BK-42  "` được `strip()` thành `"BK-42"` **trong tham số constructor** trước khi compiler gán vào trường. Sau khi tạo thành công, accessor `bookingId()` trả `BK-42`.
-2. `guestNames = List.copyOf(...)` bảo vệ danh sách bên trong. Sau khi gọi constructor, việc thêm `"Chi"` vào danh sách `submitted` của bên gọi **không ảnh hưởng** danh sách record; kết quả vẫn `[An, Bình]`.
-3. `original.guestNames().add("Dũng")` ném `UnsupportedOperationException` vì danh sách trả về không hỗ trợ sửa cấu trúc. Đối tượng `original` vẫn hợp lệ và không bị thay đổi.
-4. `withGuestNames(...)` tạo `Stay` mới qua canonical constructor. `original` giữ `[An, Bình]`, còn `updated` có `[An, Chi]`. Bất biến được **kiểm tra lại** cho trạng thái mới.
-5. Ngày trả phòng bằng ngày nhận phòng làm `!checkOut.isAfter(checkIn)` thành `true`, nên `IllegalArgumentException` được ném và lần gọi `new Stay(...)` đó **không trả về record mới**.
-6. `bookingId` bằng `null` bị `Objects.requireNonNull(..., "bookingId")` từ chối bằng `NullPointerException`; phần thông báo là `bookingId`.
-7. Danh sách chứa một phần tử `null` bị `List.copyOf` từ chối. Ví dụ dùng `Arrays.asList("An", null)` để tạo đầu vào đó, vì bản thân `List.of` cũng không chấp nhận `null`.
+1. `"  BK-42  "` is stripped to `"BK-42"` **in the constructor parameter** before the compiler assigns it to the field. After successful creation, `bookingId()` returns `BK-42`.
+2. `guestNames = List.copyOf(...)` protects the internal list. After calling the constructor, adding `"Chi"` to the caller's `submitted` list **does not affect** the record's list; it remains `[An, Binh]`.
+3. `original.guestNames().add("Dung")` throws `UnsupportedOperationException` because the returned list does not support structural modification. The `original` object remains valid and unchanged.
+4. `withGuestNames(...)` constructs a new `Stay` via the canonical constructor. `original` retains `[An, Binh]`, while `updated` has `[An, Chi]`. Invariants are **re-validated** for the new state.
+5. Check-out date equal to check-in date makes `!checkOut.isAfter(checkIn)` evaluate to `true`, so `IllegalArgumentException` is thrown and that `new Stay(...)` call **does not return a new record**.
+6. A `null` `bookingId` is rejected by `Objects.requireNonNull(..., "bookingId")` with a `NullPointerException`; the message part is `bookingId`.
+7. A list containing a `null` element is rejected by `List.copyOf`. The example uses `Arrays.asList("An", null)` to construct that input, because `List.of` itself also forbids `null`.
 
-## 4. Khi constructor ném ngoại lệ, đối tượng có bị tạo “nửa vời” không?
+## 4. When a constructor throws an exception, is a "half-built" object created?
 
-Với lời gọi:
+With the call:
 
 ```java
 Stay bad = new Stay(
@@ -233,12 +233,12 @@ Stay bad = new Stay(
         List.of("An"));
 ```
 
-Lời gọi constructor ném `IllegalArgumentException`. Khi không bắt ngoại lệ, phép gán cho `bad` **không hoàn tất** và luồng điều khiển dừng hoặc được truyền tới nơi xử lý exception. Không có `Stay` *được tạo thành công* nào với khoảng ngày sai được trả về từ biểu thức `new`.
+The constructor invocation throws `IllegalArgumentException`. When uncaught, the assignment to `bad` **does not complete**, and control stops or propagates to an exception handler. No *successfully constructed* `Stay` with an invalid date range is returned from the `new` expression.
 
-Nếu muốn xử lý ngay tại điểm gọi, dùng `try/catch` với hành động có ý nghĩa:
+If you want to handle it at the call site, use `try/catch` with meaningful action:
 
 ```java
-// Minh họa: đoạn nằm trong một phương thức.
+// Illustrative: snippet placed inside a method.
 try {
     Stay stay = new Stay(
             "BK-99",
@@ -247,44 +247,44 @@ try {
             List.of("An"));
     System.out.println(stay.bookingId());
 } catch (IllegalArgumentException ex) {
-    System.out.println("Dữ liệu đặt chỗ không hợp lệ: " + ex.getMessage());
+    System.out.println("Invalid booking data: " + ex.getMessage());
 }
 ```
 
-Nhánh in `stay.bookingId()` sẽ không chạy khi constructor ném. **Không bắt exception bên trong constructor rồi tiếp tục như thể dữ liệu hợp lệ** nếu chưa sửa được nguyên nhân; làm vậy có thể cho phép trạng thái sai đi qua.
+The branch printing `stay.bookingId()` will not execute when the constructor throws. **Do not catch exceptions inside the constructor and proceed as if the data were valid** unless the cause is genuinely fixed; doing so can let invalid state slip through.
 
-**Phân biệt với rollback giao dịch:** ngoại lệ của constructor **không tự hoàn tác** tác dụng phụ đã xảy ra ở ngoài hoặc trong lúc tính đối số, ví dụ đã ghi file, gửi request, trừ tiền hoặc thay đổi một danh sách bên ngoài. Vì vậy, nên giữ validation/normalization của record **ít tác dụng phụ**, không gọi mạng hay cập nhật database trong constructor và xử lý giao dịch ở service khi có nhiều bước nghiệp vụ.
+**Distinction from transaction rollback:** a constructor exception **does not automatically undo** side effects that already occurred externally or while computing arguments, such as writing a file, sending a request, deducting funds, or mutating an external list. Therefore, keep record validation/normalization **low in side effects**, avoid network calls or database updates inside constructors, and manage transactions in services when multiple business steps exist.
 
-Đừng để tham chiếu tới đối tượng đang khởi tạo **thoát ra ngoài** trước khi constructor hoàn thành, chẳng hạn thông qua callback hoặc đăng ký vào một registry trong constructor. Điều này phá vỡ lý do ta muốn record chỉ được quan sát khi các invariant đã được thiết lập.
+Do not let a reference to the object under construction **escape externally** before the constructor completes, such as via callbacks or registering into a registry inside the constructor. Doing so defeats the guarantee that a record is observable only after its invariants are established.
 
-## 5. Bất biến: `final` không đồng nghĩa bất biến sâu
+## 5. Immutability: `final` does not mean deep immutability
 
-Record tự sinh trường `private final` cho mỗi component. Ví dụ:
+Records automatically generate a `private final` field for each component. For example:
 
 ```java
 record Team(List<String> members) {}
 ```
 
-Trường `members` **không thể trỏ sang một danh sách khác sau khi khởi tạo**, nhưng nếu nó trỏ tới một `ArrayList` được chia sẻ, bên ngoài vẫn có thể thêm/xóa phần tử:
+The `members` field **cannot point to a different list after construction**, yet if it points to a shared `ArrayList`, outsiders can still add or remove elements:
 
 ```java
-// Minh họa lỗi thiết kế: record giữ nguyên tham chiếu đầu vào.
+// Illustrative design flaw: record keeps the raw input reference.
 List<String> external = new ArrayList<>(List.of("An"));
 Team team = new Team(external);
-external.add("Bình");
-System.out.println(team.members());  // [An, Bình]
+external.add("Binh");
+System.out.println(team.members());  // [An, Binh]
 ```
 
-Ở đây có **hai loại bất biến** cần tách biệt:
+There are **two kinds of immutability** to separate here:
 
-- **Bất biến nông (shallow immutability):** tham chiếu trong component field là `final`, không bị gán lại.
-- **Bất biến sâu (deep immutability):** toàn bộ trạng thái có thể quan sát thông qua component, bao gồm các phần tử bên trong cấu trúc dữ liệu, không thể bị thay đổi từ bên ngoài.
+- **Shallow immutability:** the reference in the component field is `final` and cannot be reassigned.
+- **Deep immutability:** all state observable through the component, including elements inside data structures, cannot be mutated from outside.
 
-Record **chỉ bảo đảm phần thứ nhất qua các component field `final`**. Phần thứ hai phụ thuộc vào kiểu component và cách phòng vệ.
+Records **guarantee only the first via `final` component fields**. The second depends on the component types and defensive measures.
 
-### 5.1. Defensive copy ở đầu vào
+### 5.1. Defensive copying on input
 
-Cách thông dụng với `List<String>`:
+Common pattern with `List<String>`:
 
 ```java
 public record SafeTeam(List<String> members) {
@@ -295,15 +295,15 @@ public record SafeTeam(List<String> members) {
 }
 ```
 
-`List.copyOf` trả danh sách **không thể thêm/xóa/thay phần tử**. Bên gọi giữ `ArrayList` ban đầu thì sửa nó cũng không làm danh sách record thay đổi. `List.copyOf` có thể dùng lại một danh sách sẵn có nếu đã không thể sửa; hợp đồng cần dựa vào **tính không sửa được**, không phụ thuộc danh tính đối tượng danh sách trả về.
+`List.copyOf` returns a list whose elements **cannot be added, removed, or replaced**. Even if the caller holds the original `ArrayList`, modifying it will not change the record's list. `List.copyOf` may reuse an existing list if it is already unmodifiable; the contract should rely on **unmodifiability**, not on the object identity of the returned list.
 
-Với `List<String>`, `String` tự nó bất biến, nên tổ hợp này đủ phù hợp để giữ nội dung danh sách ổn định. Nhưng với `List<MutablePerson>`, sao chép danh sách **không sao chép sâu các `MutablePerson`**. Nếu phần tử có setter, người giữ tham chiếu đến phần tử vẫn có thể sửa thuộc tính của nó; khi cần bất biến sâu, ưu tiên kiểu phần tử bất biến hoặc bản sao thích hợp cho từng phần tử.
+With `List<String>`, `String` itself is immutable, so this combination works well to keep list contents stable. With `List<MutablePerson>`, however, copying the list **does not deep-copy the `MutablePerson` instances**. If elements have setters, anyone holding a reference to an element can still mutate its properties; when deep immutability is needed, prefer immutable element types or appropriate copies for each element.
 
-**Lưu ý về `null`:** `List.copyOf` cấm danh sách đầu vào `null` và cấm phần tử `null`. Nếu domain cho phép giá trị thiếu, cần thiết kế mô hình khác thay vì mặc định chấp nhận `null`.
+**Note on `null`:** `List.copyOf` forbids a `null` input list and forbids `null` elements. If the domain permits missing values, design a different model instead of assuming `null` is accepted.
 
-### 5.2. Đặc biệt cẩn thận với mảng và `Date` mutable
+### 5.2. Be extra careful with arrays and mutable `Date`
 
-Chỉ copy ở constructor là **chưa đủ** nếu accessor trả lại tham chiếu tới mảng mutable. Ví dụ đúng ở mức ngăn sửa byte bên trong:
+Copying only in the constructor is **not enough** if the accessor returns a reference to a mutable array. Correct example for protecting internal bytes:
 
 ```java
 public record BytePayload(byte[] data) {
@@ -318,34 +318,34 @@ public record BytePayload(byte[] data) {
 }
 ```
 
-Mẫu trên tạo bản sao **khi nhận** và **khi trả** mảng, bảo vệ trạng thái byte nội bộ của record. **Tuy nhiên**, `equals/hashCode` mà compiler tự sinh cho component kiểu mảng không so sánh nội dung mảng từng phần tử; chúng theo ngữ nghĩa đối tượng mảng. Nếu yêu cầu so sánh theo *nội dung*, cần tự định nghĩa `equals`/`hashCode` nhất quán (chẳng hạn dùng `Arrays.equals` và `Arrays.hashCode`), hoặc chọn kiểu component đã có ngữ nghĩa value phù hợp. Không nhầm “đã copy mảng” với “đã có value equality đúng yêu cầu”.
+This pattern creates a copy **when receiving** and **when returning** the array, protecting the record's internal byte state. **However**, compiler-generated `equals/hashCode` for an array-typed component do not compare array contents element by element; they follow array object identity semantics. If *content-based* comparison is required, define `equals`/`hashCode` consistently yourself (e.g., using `Arrays.equals` and `Arrays.hashCode`), or pick a component type with appropriate value semantics. Do not confuse "copied the array" with "already got the required value equality."
 
-Với kiểu thời gian như `LocalDate` trong ví dụ chính, giá trị được mô hình hóa là bất biến nên không cần defensive copy. Ngược lại, `java.util.Date` có trạng thái có thể sửa và cần xử lý sao chép hoặc đổi sang kiểu thời gian hiện đại như `LocalDate`/`Instant` theo nghiệp vụ.
+For time types like `LocalDate` in the main example, values are modeled as immutable so no defensive copy is needed. By contrast, `java.util.Date` has mutable state and requires copying or migrating to modern time types such as `LocalDate`/`Instant` per business rules.
 
-### 5.3. Không dùng setter hay thay đổi component của chính record
+### 5.3. No setters or mutating the record's own components
 
-Record không tự sinh setter cho component. Các trường component là `final`, nên không thể gán `stay.guestNames = ...` hoặc `this.guestNames = ...` sau khi xây dựng.
+Records do not auto-generate setters for components. Component fields are `final`, so you cannot assign `stay.guestNames = ...` or `this.guestNames = ...` after construction.
 
-Khi cần “cập nhật”, thường **tạo đối tượng mới**:
+When an "update" is needed, you normally **create a new object**:
 
 ```java
-// Đoạn minh họa đặt trong phương thức có biến original kiểu Stay.
+// Illustrative snippet placed in a method having variable original of type Stay.
 Stay updated = original.withGuestNames(List.of("An", "Chi"));
 ```
 
-Không nên biến record thành đối tượng chứa trạng thái ẩn mutable chỉ để mô phỏng setter. Nếu thực sự cần một entity có vòng đời thay đổi liên tục, class bình thường và cơ chế quản lý state riêng có thể phù hợp hơn.
+Do not turn a record into a holder of hidden mutable state merely to simulate setters. If you genuinely need an entity with a continuously mutating lifecycle, an ordinary class with dedicated state management may be more appropriate.
 
-## 6. Canonical constructor dạng đầy đủ và constructor bổ sung
+## 6. Normal explicit canonical constructor and additional constructors
 
-### 6.1. Dạng đầy đủ tự gán các component field
+### 6.1. Normal form manually assigning component fields
 
-Có thể viết constructor chuẩn với đầy đủ danh sách tham số (đây là **tệp độc lập `Range.java`**, thay thế việc dùng compact constructor cho cùng record):
+You can write the canonical constructor with the full parameter list (this is a **standalone file `Range.java`**, replacing a compact constructor for the same record):
 
 ```java
 public record Range(int min, int max) {
     public Range(int min, int max) {
         if (min > max) {
-            throw new IllegalArgumentException("min phải <= max");
+            throw new IllegalArgumentException("min must be <= max");
         }
         this.min = min;
         this.max = max;
@@ -353,49 +353,49 @@ public record Range(int min, int max) {
 }
 ```
 
-**Khác compact constructor:** dạng đầy đủ cho phép và đòi hỏi bạn tự bảo đảm các component field được gán chính xác; không có bước tự gán mặc định giống compact constructor. Không thể viết **đồng thời** cả canonical constructor dạng đầy đủ và compact canonical constructor cho cùng một record.
+**Difference from a compact constructor:** the normal form allows and requires you to ensure component fields are properly assigned yourself; there is no automatic assignment step as in a compact constructor. You cannot write **both** a full canonical constructor and a compact canonical constructor for the same record.
 
-### 6.2. Constructor bổ sung phải đi qua canonical constructor
+### 6.2. Additional constructors must go through the canonical constructor
 
-Giả sử muốn cho phép tạo `Stay` với một danh sách khách mặc định. Có thể **bổ sung bên trong định nghĩa `Stay` ở ví dụ chính**:
+Suppose we want to allow constructing `Stay` with a default guest list. You can **add inside the `Stay` definition in the main example**:
 
 ```java
 public Stay(String bookingId, LocalDate checkIn, LocalDate checkOut) {
-    this(bookingId, checkIn, checkOut, List.of("Khách"));
+    this(bookingId, checkIn, checkOut, List.of("Guest"));
 }
 ```
 
-Đây chỉ là đoạn constructor **minh họa để thêm vào record `Stay`**, không phải chương trình độc lập. Nó **ủy quyền tới canonical constructor** có bốn tham số, nên mọi dữ liệu cuối cùng vẫn phải qua kiểm tra ngày, mã và danh sách khách. Trên Java hiện đại, constructor không chuẩn của record phải gọi constructor khác của cùng record qua `this(...)` để bảo đảm đường khởi tạo hợp lệ.
+This is merely an **illustrative constructor snippet to add to record `Stay`**, not a standalone program. It **delegates to the four-parameter canonical constructor**, so all data still passes through date, ID, and guest-list validation. In modern Java, a non-canonical record constructor must call another constructor of the same record via `this(...)` to ensure a valid construction path.
 
-Không đặt các đường khởi tạo “bỏ qua validation”. Khi cần factory, factory nên tạo record qua constructor đã bảo vệ invariant.
+Do not create construction paths that "bypass validation." When factories are needed, factories should build records via invariant-enforcing constructors.
 
-## 7. Ngoại lệ, chuẩn hóa và hợp đồng của record
+## 7. Exceptions, normalization, and the record contract
 
-### 7.1. Chuẩn hóa trước khi lưu, nhưng thống nhất với bình đẳng giá trị
+### 7.1. Normalize before storing, consistent with value equality
 
-Compact constructor có thể chuẩn hóa tham số:
+A compact constructor can normalize parameters:
 
 ```java
 public record EmailAddress(String value) {
     public EmailAddress {
         value = java.util.Objects.requireNonNull(value, "value").strip();
         if (value.isEmpty()) {
-            throw new IllegalArgumentException("email rỗng");
+            throw new IllegalArgumentException("email is empty");
         }
     }
 }
 ```
 
-Ở đây chỉ chuẩn hóa khoảng trắng hai đầu, **chưa kiểm tra cú pháp email**; nếu domain cần địa chỉ email hợp lệ, phải xác định rõ rule thay vì coi `strip()` là đủ.
+Here only leading/trailing whitespace is normalized, **without validating email syntax**; if the domain requires valid email addresses, define explicit rules rather than treating `strip()` as sufficient.
 
-Hai `EmailAddress` tạo từ `" x@y.example "` và `"x@y.example"` có cùng giá trị component sau chuẩn hóa, nên `equals` tự sinh trả `true`. Cần quyết định chuẩn hóa ngay khi khởi tạo để trạng thái bên trong không thay đổi về sau và `hashCode` giữ ổn định.
+Two `EmailAddress` instances created from `" x@y.example "` and `"x@y.example"` have the same component value after normalization, so generated `equals` returns `true`. Decide on normalization at construction time so internal state does not mutate later and `hashCode` remains stable.
 
-### 7.2. Accessor tùy chỉnh có thể phá hợp đồng thiết kế
+### 7.2. Custom accessors can break the design contract
 
-Có thể tự viết accessor của record, nhưng cần giữ ý nghĩa của component và tránh trả về trực tiếp tham chiếu mutable. Một record bảo toàn dữ liệu tốt thường cho phép “copy từ các accessor rồi xây lại” cho ra đối tượng tương đương:
+You can write custom accessors for a record, but preserve the component's meaning and avoid returning raw mutable references. A well-behaved record typically allows "copying from its accessors and reconstructing" to produce an equivalent object:
 
 ```java
-// Minh họa: các giá trị accessor bảo toàn component đã chuẩn hóa.
+// Illustrative: accessor values preserve normalized components.
 Stay copy = new Stay(
         original.bookingId(),
         original.checkIn(),
@@ -404,44 +404,44 @@ Stay copy = new Stay(
 System.out.println(original.equals(copy)); // true
 ```
 
-Với ví dụ chính, điều này đúng vì các component được chuẩn hóa ổn định, `LocalDate`/`String` là kiểu bất biến và `List<String>` có ngữ nghĩa so sánh theo nội dung. Nếu tự viết accessor trả giá trị không phản ánh component hoặc sửa state bên trong, việc sử dụng record sẽ khó dự đoán.
+In the main example, this holds because components are normalized deterministically, `LocalDate`/`String` are immutable, and `List<String>` has content-based equality semantics. Writing custom accessors that return values unrelated to the components or mutate internal state makes the record unpredictable to use.
 
-### 7.3. Hệ quả khi dùng làm key của `HashMap` hoặc `HashSet`
+### 7.3. Consequences when used as keys in `HashMap` or `HashSet`
 
-Các phương thức `equals`/`hashCode` tự sinh dựa trên component. Nếu component chứa object mutable rồi bị đổi sau khi record được đưa vào `HashMap` làm key, giá trị hash/so sánh có thể thay đổi và thao tác tra cứu gặp lỗi khó hiểu. Vì thế, **defensive copy và kiểu component bất biến** đặc biệt quan trọng khi record biểu diễn khóa hoặc giá trị dùng trong cache.
+Auto-generated `equals`/`hashCode` depend on the components. If a component holds a mutable object that is mutated after the record is inserted into a `HashMap` as a key, hash/equality values can shift and lookups can fail mysteriously. Hence, **defensive copying and immutable component types** are especially important when a record represents keys or cached values.
 
-## 8. Lỗi phổ biến và cách xử lý
+## 8. Common mistakes and how to handle them
 
-| Lỗi hoặc hiểu nhầm | Hệ quả | Cách xử lý |
+| Mistake or misconception | Consequence | Resolution |
 | --- | --- | --- |
-| “`record` tự kiểm tra các ràng buộc nghiệp vụ” | Tạo được khoảng ngày sai, chuỗi rỗng, danh sách không hợp lệ | Kiểm tra trong canonical/compact constructor |
-| “Khi throw, vẫn có record hợp lệ để gán vào biến” | Biểu thức `new` bị ngắt; không trả về đối tượng tạo thành công | Bắt/để lan truyền exception ở nơi phù hợp; không dùng kết quả khi khởi tạo thất bại |
-| “Bắt mọi exception rồi tiếp tục constructor là an toàn” | Invariant bị bỏ qua hoặc dữ liệu sai được che giấu | Sửa dữ liệu hợp lệ hoặc cho exception lan truyền |
-| “`final List` nghĩa là mọi phần tử bất biến” | Bên ngoài vẫn sửa được collection/đối tượng thành phần | Dùng `List.copyOf`, phần tử bất biến hoặc defensive copy sâu |
-| “Compact constructor phải gán `this.component`” | Lỗi biên dịch | Chuẩn hóa **tham số**, để compiler tự gán field |
-| “Copy input list là đủ với mọi loại component” | Mảng/object mutable vẫn có thể lộ qua accessor | Kiểm soát cả lúc nhận và lúc trả; chọn kiểu phù hợp |
-| “`List.copyOf` chấp nhận null” | Ném `NullPointerException` | Xác định chính sách null rõ ràng trước khi copy |
-| “Constructor khác có thể bỏ qua canonical” | Vi phạm quy tắc của record và thiết kế invariant | Ủy quyền qua `this(...)` tới đường khởi tạo hợp lệ |
-| “Record có `final` sẽ tự hoàn tác mọi side effect nếu constructor lỗi” | Database, file, dịch vụ ngoài có thể đã đổi | Tránh side effect trong constructor; đặt giao dịch ở service |
-| “Record luôn phù hợp entity mutable” | Không có setter/instance field tùy ý theo mô hình class thường | Dùng record cho dữ liệu theo component; dùng class khi cần vòng đời mutable |
+| "`record` automatically validates business constraints" | Invalid date ranges, empty strings, invalid lists can be created | Validate in the canonical/compact constructor |
+| "When throwing, a valid record is still assigned to the variable" | The `new` expression aborts; no constructed object is returned | Catch or propagate the exception appropriately; do not use a result when construction fails |
+| "Catching all exceptions and continuing the constructor is safe" | Invariants are bypassed or invalid data is hidden | Fix data to be valid or let the exception propagate |
+| "`final List` means every element is immutable" | Outsiders can still mutate the collection/element objects | Use `List.copyOf`, immutable elements, or deep defensive copying |
+| "Compact constructors must assign `this.component`" | Compile-time error | Normalize **parameters** and let the compiler assign fields |
+| "Copying an input list is enough for all component types" | Mutable arrays/objects can still leak through accessors | Control both input and output; choose appropriate types |
+| "`List.copyOf` accepts null" | Throws `NullPointerException` | Define an explicit null policy before copying |
+| "Other constructors can bypass canonical" | Violates record rules and invariant design | Delegate via `this(...)` to a valid construction path |
+| "Records with `final` automatically undo all side effects if constructor fails" | Database, files, external services may already be altered | Avoid side effects in constructors; manage transactions in services |
+| "Records always fit mutable entities" | No setters or arbitrary instance fields like ordinary classes | Use records for component-based data; use classes when mutable lifecycles are needed |
 
-**Checklist khi thiết kế một record mới:**
+**Checklist when designing a new record:**
 
-1. Viết ra mọi **invariant**: điều kiện null, miền giá trị, quan hệ giữa nhiều component, điều kiện về collection.
-2. Đặt validation tại **canonical constructor** (compact nếu chỉ cần kiểm tra/chuẩn hóa).
-3. Chọn exception có ý nghĩa, thông điệp đủ rõ nhưng không làm lộ dữ liệu nhạy cảm.
-4. Chuẩn hóa **tham số** trước khi lưu; không ghi `this.component` trong compact constructor.
-5. Kiểm tra component mutable: defensive copy ở đầu vào, ở accessor nếu cần, và bất biến của phần tử.
-6. Bảo đảm constructor bổ sung/factory không bỏ qua quy tắc.
-7. Kiểm thử **cả đầu vào hợp lệ lẫn sai** (null, rỗng, quan hệ chéo, mutable list, phần tử null), cùng việc đối tượng đã tạo không đổi sau thao tác bên ngoài.
-8. Nếu muốn cập nhật, tạo **record mới**, giữ validation; tránh mutation ngầm làm thay đổi `equals/hashCode`.
-9. Tránh tác dụng phụ trong constructor và xử lý giao dịch tại tầng nghiệp vụ thích hợp.
+1. Write down every **invariant**: null conditions, value ranges, cross-component relationships, collection rules.
+2. Put validation in the **canonical constructor** (compact if only validation/normalization is needed).
+3. Choose meaningful exceptions with clear messages that do not leak sensitive data.
+4. Normalize **parameters** before storing; never write `this.component` in a compact constructor.
+5. Inspect mutable components: defensive copies on input, on accessors if needed, and element immutability.
+6. Ensure additional constructors and factories do not bypass rules.
+7. Test **both valid and invalid inputs** (null, empty, cross-field constraints, mutable lists, null elements), plus verifying that constructed objects do not change after external mutations.
+8. To update, build a **new record** preserving validation; avoid hidden mutation that alters `equals/hashCode`.
+9. Avoid side effects in constructors and handle transactions at the appropriate business layer.
 
-## 9. Tài liệu chính thức, hiện còn áp dụng
+## 9. Authoritative documentation still applicable
 
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): records được chuẩn hóa từ Java 16, compact/canonical constructors và bất biến.
-- [Java Language Specification — Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.4): quy tắc ngôn ngữ về constructor, gán component và phạm vi hợp lệ.
-- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/using-record-to-model-immutable-data/): validation, defensive copy, compact constructor.
-- [Java SE API — List.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): danh sách không thể sửa và cách xử lý `null`.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): records standardized in Java 16, compact/canonical constructors, and immutability.
+- [Java Language Specification — Record Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10.4): language rules for constructors, component assignment, and valid scopes.
+- [Dev.java — Using Records to Model Immutable Data](https://dev.java/learn/using-record-to-model-immutable-data/): validation, defensive copying, compact constructors.
+- [Java SE API — List.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): unmodifiable lists and `null` handling.
 
-**Ghi nhớ:** *Record chỉ có các component field `final`; invariant và bất biến quan sát được phải được thiết kế và bảo vệ.* Constructor kiểm tra/chuẩn hóa; đầu vào sai thì ném ngoại lệ; dữ liệu mutable thì sao chép phòng vệ; cập nhật có chủ ý thì xây record mới qua cùng cơ chế validation.
+**Takeaway:** *Records only have `final` component fields; invariants and observable immutability must be designed and protected.* Constructors validate/normalize; invalid input throws exceptions; mutable data gets defensively copied; intentional updates construct a new record through the same validation mechanism.

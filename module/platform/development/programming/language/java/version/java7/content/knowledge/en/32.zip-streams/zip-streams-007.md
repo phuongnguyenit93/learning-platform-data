@@ -1,55 +1,55 @@
-# Kiểm tra dữ liệu hỏng và kích thước đầu ra khi đọc luồng ZIP trong Java
+# Checking for Corrupt Data and Output Size When Reading ZIP Streams in Java
 
-## 1. Mục tiêu
+## 1. Objective
 
-Khi xử lý tệp `.zip`, ứng dụng cần kiểm tra **hai vấn đề độc lập**:
+When processing `.zip` files, an application needs to verify **two independent concerns**:
 
-1. **Tính toàn vẹn dữ liệu (integrity):** nội dung mỗi entry có đọc và giải nén được không, có khớp CRC-32 và kích thước mà định dạng ZIP khai báo hay không?
-2. **Kích thước đầu ra sau giải nén (decompressed output size):** số byte thực tế được giải nén có nằm trong ngân sách cho phép hay không, kể cả khi đầu vào nén rất nhỏ?
+1. **Data integrity:** can each entry's content be read and decompressed, and does it match the CRC-32 and size declared by the ZIP format?
+2. **Decompressed output size:** do the actual decompressed bytes stay within the allowed budget, even when the compressed input is very small?
 
-Ví dụ, một tệp ZIP 2 MB có thể mở rộng thành hàng trăm MB hoặc nhiều GB. Kiểm tra `Files.size(archive)` hay `ZipEntry.getCompressedSize()` **không thay thế** việc đếm số byte *sau giải nén*. Ngược lại, đếm byte không tự xác nhận CRC hay tính hợp lệ của toàn bộ cấu trúc ZIP.
+For example, a 2 MB ZIP file can expand to hundreds of MB or many GB. Checking `Files.size(archive)` or `ZipEntry.getCompressedSize()` **does not replace** counting *decompressed* bytes. Conversely, counting bytes alone does not verify CRC or the structural validity of the entire ZIP.
 
-Bài này sử dụng các API vẫn được hỗ trợ trong Java hiện đại: `ZipInputStream`, `ZipOutputStream`, `ZipEntry`, `ZipException`, `ZipFile`, `CRC32`, `InputStream` và try-with-resources. Đây là các khả năng chuẩn của `java.util.zip`, có thể áp dụng cho ứng dụng Java ngày nay.
+This lesson uses APIs still supported in modern Java: `ZipInputStream`, `ZipOutputStream`, `ZipEntry`, `ZipException`, `ZipFile`, `CRC32`, `InputStream`, and try-with-resources. These are standard capabilities of `java.util.zip` applicable to Java applications today.
 
-## 2. Dữ liệu ZIP có thể hỏng ở đâu?
+## 2. Where Can ZIP Data Be Corrupt?
 
-Một entry ZIP thường có dữ liệu và metadata như tên, phương pháp nén, kích thước trước/sau nén và CRC-32. Những trường này có thể nằm trong local file header, data descriptor và central directory tùy cách tạo ZIP.
+A ZIP entry typically carries data and metadata such as name, compression method, uncompressed/compressed sizes, and CRC-32. Depending on how the ZIP was created, these fields may reside in the local file header, data descriptor, or central directory.
 
-| Tín hiệu | Ý nghĩa khi kiểm tra | Giới hạn cần nhớ |
+| Signal | Meaning During Inspection | Limitations to Remember |
 | --- | --- | --- |
-| `ZipEntry.getSize()` | Kích thước **không nén** được khai báo | Có thể là `-1` khi chưa biết; không lấy làm giới hạn đọc |
-| `ZipEntry.getCompressedSize()` | Kích thước dữ liệu **đã nén** được khai báo | Có thể là `-1` khi đọc theo luồng; không phải kích thước đầu ra |
-| `ZipEntry.getCrc()` | CRC-32 của nội dung giải nén được khai báo | Có thể là `-1` trước khi biết; CRC không phải chữ ký hay mã xác thực |
-| `CRC32.update(...)` / `getValue()` | CRC-32 tính trên byte **thực tế đã giải nén** | Phát hiện nhiều lỗi tình cờ, không chống kẻ cố ý sửa dữ liệu và cập nhật CRC |
-| Tổng số byte trả về từ `read(...)` | Kích thước đầu ra đo được | Phải cộng theo **từng entry** và **toàn archive** |
-| `ZipException` / `IOException` | Lỗi cấu trúc, dữ liệu nén, CRC, kết thúc luồng hoặc I/O | Không phải mọi ZIP hỏng đều bị `ZipInputStream` phát hiện |
+| `ZipEntry.getSize()` | Declared **uncompressed** size | May be `-1` if unknown; do not use as a read limit |
+| `ZipEntry.getCompressedSize()` | Declared **compressed** data size | May be `-1` during streaming; not the output size |
+| `ZipEntry.getCrc()` | Declared CRC-32 of decompressed content | May be `-1` before known; CRC is not a signature or authentication code |
+| `CRC32.update(...)` / `getValue()` | CRC-32 computed on **actually decompressed** bytes | Catches many accidental errors; does not prevent someone from intentionally altering data and updating CRC |
+| Total bytes returned by `read(...)` | Measured output size | Must be summed **per entry** and **across the whole archive** |
+| `ZipException` / `IOException` | Structural, compressed-data, CRC, premature-EOF, or I/O error | Not every corrupt ZIP is detected by `ZipInputStream` |
 
-**Điểm mấu chốt:** metadata ZIP là **đầu vào chưa đáng tin**. Hãy đọc từng khối có giới hạn, đếm byte thực tế, rồi đối chiếu thông tin khai báo khi có. Nếu kết quả không đáp ứng quy tắc của ứng dụng, hãy từ chối archive.
+**Key takeaway:** ZIP metadata is **untrusted input**. Read in bounded chunks, count actual bytes, and then compare against declared metadata when available. If results violate application rules, reject the archive.
 
-### CRC-32 giúp được gì?
+### What Does CRC-32 Help With?
 
-CRC-32 là checksum 32-bit của nội dung entry trước khi nén. Trong tình huống lưu trữ/truyền tải thông thường, sai khác CRC thường cho thấy byte hỏng hoặc không khớp với metadata. Với các entry `STORED` và `DEFLATED` do `ZipInputStream` hỗ trợ, Java thực hiện kiểm tra liên quan đến kích thước/CRC khi đọc entry đến kết thúc; lỗi có thể xuất hiện ngay tại lời gọi `read(...)` hoặc khi tiêu thụ nốt entry bằng `closeEntry()`.
+CRC-32 is a 32-bit checksum of an entry's uncompressed content. In ordinary storage/transfer scenarios, a CRC mismatch usually indicates corrupted bytes or metadata mismatch. For `STORED` and `DEFLATED` entries supported by `ZipInputStream`, Java performs size/CRC checks when reading an entry to completion; errors may surface during `read(...)` or when finishing the entry in `closeEntry()`.
 
-Không được coi `CRC32` là cơ chế bảo mật: một người tạo ZIP độc hại có thể thay cả dữ liệu lẫn CRC. Với yêu cầu xác minh nguồn gốc/chống sửa đổi có chủ đích, dùng hash/chữ ký số hoặc cơ chế xác thực từ một kênh tin cậy, ngoài việc kiểm tra ZIP.
+Do not treat `CRC32` as a security mechanism: a malicious ZIP creator can modify both the data and the CRC. For provenance verification or tamper-resistance, use hashes/digital signatures or authentication over a trusted channel outside ZIP checks.
 
-## 3. Quy trình đọc an toàn bằng ZipInputStream
+## 3. Safe Reading Workflow with ZipInputStream
 
-Quy trình thích hợp với ZIP từ tệp hoặc luồng mạng:
+A suitable workflow for ZIPs from files or network streams:
 
-1. **Giới hạn kích thước đầu vào nén** trước khi nhận/lưu archive. Với tệp đã lưu, có thể dùng `Files.size(path)` để chặn đầu vào quá lớn; với network stream, phải đếm cả byte nguồn.
-2. Dùng `ZipInputStream` và lặp `getNextEntry()`; giới hạn **số lượng entry** để tránh archive chứa quá nhiều tệp nhỏ.
-3. Đọc mỗi entry bằng bộ đệm kích thước cố định (ví dụ 8 KiB). Cộng byte thực nhận sau giải nén vào `entryBytes` và `totalBytes`, kiểm tra giới hạn **trước khi tăng bộ đếm**.
-4. Cập nhật `CRC32` trên chính byte vừa đọc. Tiêu thụ entry đến EOF (`read(...) == -1`) để bộ máy ZIP có cơ hội hoàn tất kiểm tra checksum/kích thước.
-5. Đối chiếu `ZipEntry.getSize()` và `getCrc()` khi các giá trị này đã biết (`>= 0`). Gọi `closeEntry()`, rồi chuyển entry tiếp theo.
-6. Từ chối ngay khi gặp lỗi giải nén, CRC, kích thước hoặc ngân sách; đóng luồng bằng try-with-resources. Chỉ dùng kết quả/đầu ra sau khi toàn bộ bước kiểm tra theo chính sách đã hoàn thành.
+1. **Limit compressed input size** before receiving/saving the archive. For stored files, `Files.size(path)` can block oversized inputs; for network streams, also count source bytes.
+2. Use `ZipInputStream` and loop over `getNextEntry()`; cap the **entry count** to avoid archives packed with tiny files.
+3. Read each entry using a fixed-size buffer (e.g., 8 KiB). Add actual decompressed bytes read to `entryBytes` and `totalBytes`, checking limits **before incrementing counters**.
+4. Update `CRC32` on the exact bytes just read. Consume the entry to EOF (`read(...) == -1`) so the ZIP engine can complete checksum/size checks.
+5. Compare against `ZipEntry.getSize()` and `getCrc()` when those values are known (`>= 0`). Call `closeEntry()`, then move to the next entry.
+6. Reject immediately upon decompression, CRC, size, or budget errors; close streams with try-with-resources. Only use results/output after all policy checks complete.
 
-Không dùng `InputStream.available()` để ước tính tổng byte: nó **không** biểu thị kích thước đã giải nén. Không gọi `readAllBytes()` hoặc `transferTo(...)` không giới hạn với ZIP không tin cậy, vì có thể cấp phát bộ nhớ/ghi quá nhiều dữ liệu trước khi biết kích thước.
+Do not use `InputStream.available()` to estimate total bytes: it does **not** represent decompressed size. Never call unbounded `readAllBytes()` or `transferTo(...)` on untrusted ZIPs, as they can allocate or write excessive data before size is known.
 
-## 4. Ví dụ Java độc lập: ZIP hợp lệ, quá giới hạn và hỏng CRC
+## 4. Standalone Java Example: Valid ZIP, Over-Limit, and Corrupt CRC
 
-Ví dụ này chạy không cần tải một tệp ZIP bên ngoài. Chương trình tự tạo entry `STORED` chứa `hello`, đọc kiểm tra, thử giới hạn đầu ra nhỏ hơn nội dung, rồi thay một byte payload để mô phỏng dữ liệu hỏng. Cuối cùng, nếu truyền đường dẫn `.zip` trên dòng lệnh, chương trình quét một archive thật bằng luồng tệp.
+This example runs without needing an external ZIP file. It generates a `STORED` entry containing `hello`, scans it, tests an output limit smaller than the content, and flips one payload byte to simulate data corruption. Finally, if a `.zip` path is supplied on the command line, it scans a real archive via a file stream.
 
-Tạo file **`ZipSafetyDemo.java`**:
+Create **`ZipSafetyDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -83,7 +83,7 @@ public class ZipSafetyDemo {
         long total = 0;
         int entries = 0;
 
-        // Đóng ZipInputStream sẽ đóng luôn compressed.
+        // Closing ZipInputStream also closes compressed.
         try (ZipInputStream zin = new ZipInputStream(compressed)) {
             ZipEntry entry;
             while ((entry = zin.getNextEntry()) != null) {
@@ -96,7 +96,7 @@ public class ZipSafetyDemo {
                 int read;
 
                 while ((read = zin.read(buffer)) != -1) {
-                    // So sánh kiểu trừ để tránh overflow khi cộng.
+                    // Subtract before comparing to avoid addition overflow.
                     if (read > entryLimit - size) {
                         throw new IOException("entry output limit exceeded");
                     }
@@ -109,7 +109,7 @@ public class ZipSafetyDemo {
                     crc.update(buffer, 0, read);
                 }
 
-                // Metadata có thể là -1 nếu chưa/không biết.
+                // Metadata may be -1 if unknown.
                 if (entry.getSize() >= 0 && entry.getSize() != size) {
                     throw new IOException("declared size mismatch");
                 }
@@ -122,7 +122,7 @@ public class ZipSafetyDemo {
             }
         }
 
-        // Chính sách ví dụ: không chấp nhận ZIP không có entry.
+        // Example policy: reject ZIPs with no entries.
         if (entries == 0) {
             throw new IOException("empty or malformed ZIP");
         }
@@ -131,7 +131,7 @@ public class ZipSafetyDemo {
         return total;
     }
 
-    // Tạo ZIP STORED để minh họa byte payload và CRC.
+    // Create a STORED ZIP to illustrate payload bytes and CRC.
     static byte[] makeStoredZip(String text) throws IOException {
         byte[] content = text.getBytes(StandardCharsets.UTF_8);
         CRC32 crc = new CRC32();
@@ -152,7 +152,7 @@ public class ZipSafetyDemo {
         return out.toByteArray();
     }
 
-    // Chỉ dành cho demo STORED; cố ý sửa byte payload.
+    // For STORED demo only; intentionally flips a payload byte.
     static byte[] corruptStoredPayload(byte[] zip, byte[] target) {
         byte[] modified = zip.clone();
         for (int i = 0; i <= modified.length - target.length; i++) {
@@ -175,7 +175,7 @@ public class ZipSafetyDemo {
         if (args.length == 1) {
             Path path = Paths.get(args[0]);
 
-            // Giới hạn byte của archive nén trên đĩa.
+            // Cap compressed archive bytes on disk.
             if (Files.size(path) > MAX_INPUT_BYTES) {
                 throw new IOException("ZIP input limit exceeded");
             }
@@ -213,14 +213,14 @@ public class ZipSafetyDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 ZipSafetyDemo.java
 java ZipSafetyDemo
 ```
 
-**Đầu ra đã kiểm tra:**
+**Verified output:**
 
 ```text
 OK: 1 entries, 5 bytes
@@ -228,93 +228,93 @@ REJECTED limit: entry output limit exceeded
 REJECTED corrupt: ZipException
 ```
 
-- Lần đầu: một entry có 5 byte không nén, cả kích thước lẫn CRC hợp lệ.
-- Lần hai: `entryLimit = 3`, nhưng bộ giải nén trả 5 byte; chương trình từ chối **trước khi cộng vượt giới hạn**.
-- Lần ba: byte dữ liệu đã bị sửa trong khi CRC lưu trong ZIP giữ nguyên; `ZipInputStream` phát hiện lỗi và ném `ZipException` khi đọc hết entry. Tên/thông điệp lỗi cụ thể có thể khác tùy kiểu hỏng dữ liệu và JDK; ví dụ chỉ in ra lớp exception.
+- First run: one entry of 5 uncompressed bytes, with both size and CRC valid.
+- Second run: `entryLimit = 3`, while decompression yields 5 bytes; the program rejects **before overflowing the limit**.
+- Third run: a payload byte was modified while the CRC stored in the ZIP stayed unchanged; `ZipInputStream` detects the error and throws `ZipException` when reading to the end of the entry. The exact exception message/name can vary by corruption mode and JDK; the example prints only the exception class.
 
-Quét tệp thực:
+Scanning a real file:
 
 ```bash
 java ZipSafetyDemo archive.zip
 ```
 
-Đối với tệp bên ngoài, chương trình giới hạn archive nén 10 MiB, mỗi entry đầu ra 20 MiB, tổng đầu ra 100 MiB và tối đa 500 entry. Đây là **giá trị minh họa**, cần điều chỉnh theo nghiệp vụ/tài nguyên thực tế. Kết quả khi quét tệp bên ngoài phụ thuộc nội dung, ví dụ `OK: 3 entries, 1800 bytes` nếu có ba entry hợp lệ với tổng 1.800 byte không nén.
+For external files, the program caps the compressed archive at 10 MiB, each entry's output at 20 MiB, total output at 100 MiB, and at most 500 entries. These are **illustrative values** and must be tuned to real business/resource limits. Output on external files depends on contents, e.g., `OK: 3 entries, 1800 bytes` for three valid entries totaling 1,800 uncompressed bytes.
 
-### Vì sao dùng STORED trong phần mô phỏng hỏng dữ liệu?
+### Why Use STORED to Simulate Corrupt Data?
 
-`STORED` lưu payload nguyên dạng, giúp ta sửa đúng một byte rồi quan sát CRC mismatch một cách xác định. Khi tạo `ZipEntry.STORED` bằng `ZipOutputStream`, phải đặt size, compressed size và CRC trước `putNextEntry()`. Với `DEFLATED`, Java có thể tính metadata trong quá trình ghi; quy trình kiểm tra kích thước đầu ra ở `scan(...)` vẫn áp dụng như nhau.
+`STORED` stores the payload verbatim, letting us flip a single byte and deterministically observe a CRC mismatch. When creating a `ZipEntry.STORED` with `ZipOutputStream`, you must set size, compressed size, and CRC before `putNextEntry()`. With `DEFLATED`, Java can compute metadata while writing; the output-size checking workflow in `scan(...)` applies identically.
 
-## 5. Điều gì có thể và không thể được xác nhận từ ZIP stream?
+## 5. What Can and Cannot Be Verified from a ZIP Stream?
 
-`ZipInputStream` duyệt **local entry headers** theo thứ tự trong luồng. Một entry được đọc thành công có thể có CRC và kích thước đúng mà **central directory** hoặc phần kết thúc archive vẫn thiếu/hỏng. Chẳng hạn, nếu cắt bỏ phần central directory của một ZIP sau khi dữ liệu entry đã hoàn chỉnh, `ZipInputStream` vẫn có thể đọc được entry và kết thúc mà không báo lỗi. Do đó:
+`ZipInputStream` iterates over **local entry headers** in stream order. An entry read cleanly may have a valid CRC and size while the **central directory** or archive end is missing or damaged. For instance, if you truncate a ZIP's central directory after its entry data is complete, `ZipInputStream` can still read the entry and finish without throwing an error. Therefore:
 
-- **Quét toàn bộ byte giải nén qua `ZipInputStream`** phù hợp để phát hiện nhiều lỗi ở payload và kiểm soát số byte đầu ra; không kết luận rằng toàn bộ cấu trúc ZIP hợp lệ chỉ từ kết quả này.
-- **`ZipFile`** đọc archive dựa trên central directory, phù hợp khi cần duyệt ngẫu nhiên các entry và yêu cầu archive có cấu trúc directory đọc được. Tuy nhiên, đừng mặc định việc tạo `ZipFile` hoặc gọi `getInputStream(entry)` đã kiểm tra toàn bộ CRC của tất cả entry.
-- Khi cần kiểm tra nghiêm ngặt, phải thiết kế kiểm tra cả **cấu trúc archive** lẫn **nội dung từng entry**: mở bằng `ZipFile` để xác minh khả năng truy cập central directory, đọc đầy đủ mọi entry, tự đếm output, tự tính CRC/đối chiếu kích thước và áp dụng giới hạn. Việc tồn tại central directory cũng không biến CRC thành xác thực mật mã.
+- **Scanning all decompressed bytes via `ZipInputStream`** is effective for catching many payload errors and bounding output bytes; do not conclude the entire ZIP structure is valid solely from this result.
+- **`ZipFile`** reads archives via the central directory, making it suitable when random entry lookup is needed and a readable directory structure is required. However, do not assume creating a `ZipFile` or calling `getInputStream(entry)` has already verified CRCs across every entry.
+- When strict verification is required, design checks for both **archive structure** and **every entry's contents**: open with `ZipFile` to confirm central directory readability, read every entry completely, count output yourself, compute CRC/compare sizes, and enforce quotas. Having a central directory still does not turn CRC into cryptographic authentication.
 
-**Điểm phân biệt:** một ZIP có nhiều entry không thể được coi là hợp lệ chỉ vì entry đầu tiên đã giải nén thành công. Không bỏ qua exception, không dừng sớm sau vài byte rồi đánh dấu `PASS`, và không dùng thông tin từ một entry để đại diện toàn bộ archive.
+**Key distinction:** a multi-entry ZIP cannot be deemed valid just because its first entry decompressed cleanly. Never ignore exceptions, stop early after a few bytes and mark `PASS`, or let one entry's metadata speak for the whole archive.
 
-## 6. Giới hạn output size và phòng tránh ZIP bomb
+## 6. Bounding Output Size and Preventing ZIP Bombs
 
-Một **ZIP bomb** là archive có tỷ lệ nén lớn hoặc cấu trúc gây chi phí giải nén quá mức. Một số ZIP có rất nhiều entry nhỏ; một số chứa dữ liệu nén thành đầu ra cực lớn; một số chứa ZIP lồng nhau nếu ứng dụng tự giải nén đệ quy.
+A **ZIP bomb** is an archive with an extreme compression ratio or structure that imposes excessive decompression cost. Some ZIPs contain huge numbers of tiny entries; some compress massive outputs; others nest ZIPs inside ZIPs if an application extracts recursively.
 
-Nên thiết lập các giới hạn độc lập:
+Enforce independent limits:
 
-| Giới hạn | Ví dụ bảo vệ | Cách kiểm tra thực tế |
+| Limit | Protection Example | Practical Check |
 | --- | --- | --- |
-| Dung lượng archive nén đầu vào | Chặn upload/network stream quá lớn | Đếm byte nhận hoặc `Files.size` cho tệp ổn định |
-| Byte giải nén của **mỗi entry** | Chặn một tệp quá lớn | Cộng số byte `read(...)` trả về trong entry |
-| Tổng byte giải nén của **toàn ZIP** | Chặn nhiều entry cộng lại quá lớn | Cộng `read(...)` qua mọi entry |
-| **Số lượng entry** | Chặn hàng chục nghìn file cực nhỏ | Đếm mỗi lần `getNextEntry()` trả entry |
-| Thời gian/CPU, độ sâu lồng nhau | Tránh công việc quá lâu hoặc giải nén đệ quy vô hạn | Giới hạn tài nguyên/tác vụ ở tầng ứng dụng và các lần giải nén phụ |
+| Compressed input archive size | Block oversized uploads/network streams | Count received bytes or `Files.size` on a stable file |
+| Decompressed bytes **per entry** | Block a single oversized file | Sum bytes returned by `read(...)` inside the entry |
+| Total decompressed bytes **across ZIP** | Block many entries summing too high | Sum `read(...)` across all entries |
+| **Entry count** | Block tens of thousands of tiny files | Increment each time `getNextEntry()` returns an entry |
+| Time/CPU, nesting depth | Avoid runaway jobs or infinite recursive extraction | Application-layer task/resource limits and recursive-extraction budgets |
 
-Số byte **thực tế** mới là điều kiện quyết định. Không dùng kiểu kiểm tra sau làm chốt duy nhất:
+The **actual** byte count is decisive. Never use checks like this as your only guard:
 
 ```java
-// KHÔNG đủ an toàn cho đầu vào không đáng tin:
+// NOT safe enough for untrusted input:
 if (entry.getSize() <= MAX_ENTRY_BYTES) {
-    // entry.getSize() có thể bằng -1 hoặc là metadata chưa đáng tin.
-    byte[] all = zipInputStream.readAllBytes(); // Có thể cấp phát quá nhiều RAM.
+    // entry.getSize() can be -1 or untrustworthy metadata.
+    byte[] all = zipInputStream.readAllBytes(); // Can allocate excessive RAM.
 }
 ```
 
-Thay vào đó đọc từng chunk có giới hạn như `scan(...)`. Nếu cần **trích xuất ra đĩa**, không ghi quá giới hạn rồi mới xóa: kiểm tra byte trước khi ghi, sử dụng nơi lưu tạm được kiểm soát, dọn phần đã ghi nếu bị từ chối, rồi mới chuyển kết quả đã xác thực vào vị trí sử dụng. Bảo vệ đường dẫn entry để tránh **ZIP Slip** (ví dụ `../`, đường dẫn tuyệt đối), tránh ghi theo symlink hoặc ghi đè tệp ngoài thư mục đích; kiểm tra này riêng với CRC và giới hạn output.
+Instead, read bounded chunks like `scan(...)`. When **extracting to disk**, do not write past the limit and delete later: check byte counts before writing, use a controlled staging area, clean up partial output if rejected, and only then move verified results into active use. Protect entry paths against **ZIP Slip** (e.g., `../`, absolute paths), avoid following symlinks or overwriting files outside the target directory; path checks are separate from CRC and output limits.
 
-Giới hạn byte không thay thế giới hạn CPU/time. Với ZIP nén cực mạnh, phần mềm vẫn cần khoảng thời gian và tài nguyên để giải nén đến ngưỡng byte. Giới hạn thời gian chạy/tài nguyên nên được thi hành ở tầng xử lý tác vụ khi nhận đầu vào không tin cậy. Tỷ lệ nén từ metadata chỉ có thể là **tín hiệu bổ trợ**, vì kích thước nén hoặc không nén có thể chưa biết hoặc không đáng tin lúc đang đọc.
+Byte limits do not replace CPU/time limits. With extremely high-ratio compression, decompressing up to the byte threshold still takes CPU time and resources. Execution time/resource limits should be enforced at the task-processing layer for untrusted inputs. Compression ratios from metadata can only serve as a **secondary signal**, because compressed or uncompressed sizes may be unknown or unreliable during reading.
 
-## 7. Xử lý lỗi và trạng thái kết quả
+## 7. Error Handling and Result States
 
-| Trường hợp | Biểu hiện có thể gặp | Cách phản ứng |
+| Case | Possible Symptom | How to React |
 | --- | --- | --- |
-| Payload bị sửa, CRC không khớp | `ZipException` hoặc kiểm tra CRC thủ công thất bại | Từ chối entry và archive, thông báo lỗi dữ liệu |
-| Dữ liệu nén bị cắt/không thể giải nén | `EOFException`, `ZipException` hoặc `IOException` khi đọc | Từ chối, đóng luồng; không dùng bản trích xuất một phần |
-| Kích thước khai báo khác dữ liệu thực | Exception khi đọc đến cuối hoặc giá trị tự tính khác `getSize()` | Từ chối |
-| Một entry giải nén vượt ngưỡng | `entry output limit exceeded` trong ví dụ | Hủy thao tác, không tiếp tục ghi output |
-| Tổng entry cộng lại vượt ngưỡng | `total output limit exceeded` | Hủy thao tác trên toàn archive |
-| Quá nhiều entry | `entry count limit exceeded` | Hủy thao tác |
-| Thiếu central directory nhưng local entries còn đọc được | `ZipInputStream` có thể không phát hiện | Dùng kiểm tra cấu trúc bổ sung qua `ZipFile` nếu yêu cầu |
-| Archive rỗng | `getNextEntry()` trả `null` ngay | Quyết định chính sách rõ ràng; ví dụ chủ động từ chối |
+| Payload altered, CRC mismatch | `ZipException` or manual CRC check fails | Reject entry and archive; report data error |
+| Truncated/undecompressable data | `EOFException`, `ZipException`, or `IOException` on read | Reject, close stream; discard partial extraction |
+| Declared size differs from actual data | Exception at end of read, or measured count differs from `getSize()` | Reject |
+| Single entry decompression exceeds cap | `entry output limit exceeded` in example | Abort operation; stop writing output |
+| Combined entries exceed cap | `total output limit exceeded` | Abort operation across entire archive |
+| Too many entries | `entry count limit exceeded` | Abort operation |
+| Missing central directory while local entries still read | `ZipInputStream` may not detect it | Add structural check via `ZipFile` if required |
+| Empty archive | `getNextEntry()` returns `null` immediately | Define explicit policy; e.g., reject proactively |
 
-Với hệ thống phục vụ người dùng, phân loại phản hồi lỗi hữu ích hơn việc hiển thị stack trace: chẳng hạn `INVALID_ZIP`, `ZIP_SIZE_LIMIT` và `ZIP_TOO_MANY_ENTRIES`; ghi log kỹ thuật an toàn ở backend, tránh trả về tên tệp/đường dẫn nhạy cảm. Lưu ý là các exception có thể khác theo phương pháp nén và vị trí byte hỏng; không viết logic nghiệp vụ chỉ dựa trên **nội dung thông điệp exception** của JDK.
+For user-facing systems, categorized error codes are far more helpful than exposing stack traces: e.g., `INVALID_ZIP`, `ZIP_SIZE_LIMIT`, and `ZIP_TOO_MANY_ENTRIES`; log technical details safely on the backend without leaking sensitive filenames/paths. Note that exceptions can vary depending on compression method and corruption offset; never build business logic solely on JDK **exception message text**.
 
-## 8. Đảm bảo tệp ZIP được tạo hoàn chỉnh
+## 8. Ensuring Created ZIP Files Are Complete
 
-Ở phía ghi, một entry phải được kết thúc bằng `ZipOutputStream.closeEntry()` sau khi ghi toàn bộ dữ liệu. `ZipOutputStream.close()` hoàn thiện cấu trúc ZIP và đóng tài nguyên (bao gồm central directory); `flush()` **không thay thế** bước hoàn thiện archive. Try-with-resources bảo đảm đóng ngay cả khi có ngoại lệ.
+On the writing side, each entry must end with `ZipOutputStream.closeEntry()` after all data is written. `ZipOutputStream.close()` finalizes the ZIP structure and closes resources (including the central directory); `flush()` **does not replace** archive finalization. Try-with-resources ensures closing even when exceptions occur.
 
-Nếu ghi ZIP ra tệp nhưng gặp lỗi giữa chừng, không công bố tệp đó là một archive thành công. Mẫu xử lý thường là ghi vào tệp tạm, hoàn tất/đóng `ZipOutputStream`, xác nhận tệp tạm, rồi chuyển vào vị trí đích. Dữ liệu chưa hoàn tất có thể chỉ có local entries và thiếu central directory, khiến các cách đọc ZIP khác nhau đưa ra kết quả khác nhau.
+If writing a ZIP to disk fails mid-way, never publish that file as a successful archive. The standard pattern is to write to a temporary file, finalize/close `ZipOutputStream`, validate the temp file, and move it into the target location. Incomplete output may contain local entries without a central directory, causing different ZIP readers to behave inconsistently.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. **ZIP nén 1 MiB, đầu ra 500 MiB; giới hạn đầu ra 50 MiB.** Có được đọc cả 500 MiB rồi mới từ chối không? **Không.** Dừng ngay khi lượng byte trả về từ `read` làm vượt giới hạn, và không cung cấp dữ liệu đã trích xuất một phần.
-2. **`getSize() == -1` trong lúc đọc entry.** Có nên coi đây là lỗi dữ liệu? **Không nhất thiết.** Metadata có thể chưa sẵn có khi đọc theo luồng; đo kích thước thực tế và kiểm tra khi metadata trở nên khả dụng.
-3. **CRC đúng thì tệp chắc chắn an toàn?** **Không.** CRC phát hiện lỗi tình cờ, không ngăn mã độc, ZIP Slip, lạm dụng tài nguyên hoặc sự chỉnh sửa có chủ đích.
-4. **`ZipInputStream` đọc xong một entry mà không lỗi nghĩa là ZIP có central directory hợp lệ?** **Không.** Kiểm tra cấu trúc archive bằng công cụ/API phù hợp nếu nghiệp vụ yêu cầu.
-5. **ZIP chứa 1.000 tệp, mỗi tệp 1 KiB.** Giới hạn từng entry 2 KiB đã đủ chưa? **Chưa.** Phải giới hạn thêm số entry và tổng output; cân nhắc chi phí hệ thống tệp khi trích xuất.
+1. **1 MiB compressed ZIP, 500 MiB output; 50 MiB output limit.** Should you read all 500 MiB before rejecting? **No.** Stop immediately when bytes returned by `read` would exceed the limit, and do not expose partially extracted data.
+2. **`getSize() == -1` while reading an entry.** Should this be treated as a data error? **Not necessarily.** Metadata may be unavailable during streaming reads; measure actual bytes and verify once metadata becomes available.
+3. **Does a valid CRC prove the file is safe?** **No.** CRC detects accidental errors, not malware, ZIP Slip, resource abuse, or intentional tampering.
+4. **If `ZipInputStream` finishes reading an entry without error, does the ZIP have a valid central directory?** **No.** Verify archive structure with an appropriate tool/API if business rules require it.
+5. **ZIP contains 1,000 files, 1 KiB each.** Is a 2 KiB per-entry limit enough? **No.** You must also limit entry count and total output, and consider file system overhead during extraction.
 
-### Tài liệu API chính thức
+### Official API Documentation
 
-- [`ZipInputStream` — đọc entry theo luồng](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipInputStream.html)
-- [`ZipEntry` — size, compressed size và CRC](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipEntry.html)
-- [`ZipFile` — truy cập entry theo central directory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipFile.html)
+- [`ZipInputStream` — streaming entry reads](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipInputStream.html)
+- [`ZipEntry` — size, compressed size, and CRC](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipEntry.html)
+- [`ZipFile` — central-directory entry access](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipFile.html)
 - [`CRC32` — checksum](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/CRC32.html)
-- [`ZipOutputStream` — hoàn tất entry và ZIP](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipOutputStream.html)
+- [`ZipOutputStream` — finalizing entries and ZIPs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/ZipOutputStream.html)

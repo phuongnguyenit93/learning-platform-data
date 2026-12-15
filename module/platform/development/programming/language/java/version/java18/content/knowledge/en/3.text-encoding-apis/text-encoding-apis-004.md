@@ -1,113 +1,113 @@
-# FileReader và FileWriter: khai báo charset, chế độ append và trách nhiệm đóng tài nguyên
+# FileReader and FileWriter: Declaring Charset, Append Mode, and Resource Closing Responsibility
 
-## 1. Bài toán: làm việc với file văn bản mà vẫn bảo toàn dữ liệu
+## 1. The Problem: Working with Text Files While Preserving Data
 
-Trong module **JAVA_VERSION_JAVA18**, một thay đổi quan trọng còn áp dụng trên các JDK hiện đại là **UTF-8 trở thành charset mặc định theo JEP 400 (Java 18)**. Thay đổi này giúp giảm sự khác biệt giữa các hệ điều hành khi đọc và ghi văn bản. Tuy nhiên, code vẫn phải thể hiện đúng **charset của file**, cách **ghi mới hay nối tiếp**, và **ai chịu trách nhiệm đóng luồng**.
+In the **JAVA_VERSION_JAVA18** module, an important change that continues to apply on modern JDKs is that **UTF-8 became the default charset under JEP 400 (Java 18)**. This change reduces differences across operating systems when reading and writing text. However, code must still express the **file's charset**, whether to **overwrite or append**, and **who is responsible for closing the stream**.
 
-Hai lớp thuận tiện của `java.io` là:
+Two convenience classes in `java.io` are:
 
-- `FileReader`: đọc byte từ file rồi giải mã thành các ký tự Java (`char`).
-- `FileWriter`: nhận ký tự Java, mã hóa thành byte rồi ghi ra file.
+- `FileReader`: reads bytes from a file and decodes them into Java characters (`char`).
+- `FileWriter`: accepts Java characters, encodes them into bytes, and writes them to a file.
 
-Chúng lần lượt kế thừa `InputStreamReader` và `OutputStreamWriter`. Vì vậy, dù là API đọc/ghi **ký tự**, kết quả cuối cùng vẫn phụ thuộc vào **quy tắc chuyển đổi ký tự ↔ byte**. Hai lớp này dành cho **file văn bản**; với ảnh, tệp nén và dữ liệu nhị phân, hãy dùng byte stream hoặc API tương ứng.
+They extend `InputStreamReader` and `OutputStreamWriter`, respectively. Therefore, even though they are **character** I/O APIs, the final result still depends on the **character ↔ byte conversion rules**. These two classes are meant for **text files**; for images, archives, and binary data, use byte streams or corresponding APIs.
 
-Sau bài học, bạn có thể chọn đúng constructor, tránh vô ý cắt ngắn file, nối thêm văn bản an toàn về mặt định dạng, đóng tài nguyên nhất quán, và kiểm chứng byte thực tế trên Java 18+.
+After this lesson, you will be able to choose the right constructor, avoid accidentally truncating files, append text in a format-safe manner, close resources consistently, and verify actual bytes on Java 18+.
 
-## 2. Java 18 và vấn đề charset mặc định
+## 2. Java 18 and the Default Charset Issue
 
-Xét hai lời gọi:
+Consider two calls:
 
-```java
+````java
 FileReader reader = new FileReader("input.txt");
 FileWriter writer = new FileWriter("output.txt");
-```
+````
 
-Các constructor trên sử dụng `Charset.defaultCharset()` để giải mã và mã hóa. Trên Java 18+ ở cấu hình thông thường, default charset là **UTF-8** theo **JEP 400 — UTF-8 by Default**. Nhưng có những ngoại lệ cần nhận diện:
+These constructors use `Charset.defaultCharset()` for decoding and encoding. On Java 18+ in standard configurations, the default charset is **UTF-8** under **JEP 400 — UTF-8 by Default**. However, there are exceptions to recognize:
 
-1. Một JVM có thể hỗ trợ cấu hình tương thích `-Dfile.encoding=COMPAT`, khiến default charset theo môi trường hệ điều hành, thay vì UTF-8.
-2. File có thể do một ứng dụng khác tạo bằng ISO-8859-1, Windows-1252 hoặc một charset đã được quy định từ trước. Java 18 không tự chuyển đổi nội dung file cũ sang UTF-8.
-3. Việc một file chứa toàn ASCII không chứng minh nó đang được mã hóa theo UTF-8; nhiều charset có cùng byte đối với các ký tự ASCII thông dụng.
+1. A JVM may support a compatibility setting `-Dfile.encoding=COMPAT`, causing the default charset to follow the operating system environment rather than UTF-8.
+2. The file may have been created by another application using ISO-8859-1, Windows-1252, or a previously specified charset. Java 18 does not automatically convert legacy file contents to UTF-8.
+3. The fact that a file contains only ASCII does not prove it is encoded as UTF-8; many charsets share the same bytes for common ASCII characters.
 
-Với file có hợp đồng UTF-8, cách diễn đạt rõ ràng nhất là:
+For a file with a UTF-8 contract, the clearest way to express it is:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 
 FileReader reader = new FileReader("input.txt", StandardCharsets.UTF_8);
 FileWriter writer = new FileWriter("output.txt", StandardCharsets.UTF_8);
-```
+````
 
-Các constructor có tham số `Charset` của `FileReader`/`FileWriter` xuất hiện từ **Java 11** và tiếp tục được hỗ trợ trên các JDK hiện đại. Vì thế, đây là giải pháp phù hợp với Java 18+ mà không cần phụ thuộc default charset. Nếu file được quy định bằng một charset khác, sử dụng charset đúng của file ấy thay vì mặc định áp UTF-8.
+The `FileReader`/`FileWriter` constructors accepting a `Charset` parameter were introduced in **Java 11** and continue to be supported on modern JDKs. Thus, this is the right solution for Java 18+ without relying on the default charset. If the file is specified in a different charset, use that file's true charset rather than applying UTF-8 by default.
 
-> Lưu ý: tạo `FileWriter` để ghi một file sẵn có có thể **làm rỗng nội dung cũ ngay khi mở** nếu không bật append. Phần tiếp theo phân biệt rõ các trường hợp.
+> Note: creating a `FileWriter` to write to an existing file can **truncate the old content immediately upon opening** if append mode is not enabled. The next section distinguishes these cases clearly.
 
-## 3. So sánh constructor: charset và append
+## 3. Comparing Constructors: Charset and Append
 
-### 3.1. `FileReader` — đọc bằng charset nào?
+### 3.1. `FileReader` — Which Charset Does It Read With?
 
-| Constructor | Cách chọn charset | Hành vi cần biết |
+| Constructor | Charset Selection | Behavior to Know |
 | --- | --- | --- |
-| `new FileReader(String name)` | Default charset của JVM | Mở file để đọc từ đầu; không chỉ rõ encoding |
-| `new FileReader(File file)` | Default charset của JVM | Tương đương về lựa chọn charset với constructor nhận tên |
-| `new FileReader(String name, Charset cs)` | Charset chỉ định | Thích hợp khi file có định dạng đã xác định |
-| `new FileReader(File file, Charset cs)` | Charset chỉ định | Thích hợp khi đã có đối tượng `File` |
-| `new FileReader(FileDescriptor fd)` | Default charset của JVM | Dùng khi đã có descriptor; phải hiểu quyền sở hữu descriptor |
+| `new FileReader(String name)` | JVM default charset | Opens file to read from the start; encoding not specified |
+| `new FileReader(File file)` | JVM default charset | Equivalent charset selection to the constructor taking a name |
+| `new FileReader(String name, Charset cs)` | Specified charset | Suitable when the file has a defined format |
+| `new FileReader(File file, Charset cs)` | Specified charset | Suitable when you already have a `File` object |
+| `new FileReader(FileDescriptor fd)` | JVM default charset | Used when you already have a descriptor; must understand descriptor ownership |
 
-`FileReader` không có chế độ append vì đây là luồng **đọc**. Muốn đọc một file trong khi ứng dụng khác đang tiếp tục ghi, phải xác định riêng yêu cầu đồng bộ, thời điểm quan sát và xử lý file đang thay đổi.
+`FileReader` has no append mode because it is a **read** stream. To read a file while another application continues writing to it, synchronization requirements, observation timing, and handling of changing files must be designed separately.
 
-### 3.2. `FileWriter` — ghi mới hay ghi nối tiếp?
+### 3.2. `FileWriter` — Overwrite or Append?
 
-| Constructor | Charset | Chế độ ghi |
+| Constructor | Charset | Write Mode |
 | --- | --- | --- |
-| `new FileWriter("events.log")` | Default JVM | Ghi từ đầu, làm rỗng file có sẵn |
-| `new FileWriter("events.log", true)` | Default JVM | **Append**: ghi byte thêm ở cuối |
-| `new FileWriter("events.log", StandardCharsets.UTF_8)` | UTF-8 chỉ định | Ghi từ đầu, làm rỗng file có sẵn |
-| `new FileWriter("events.log", StandardCharsets.UTF_8, true)` | UTF-8 chỉ định | Append theo UTF-8 |
-| `new FileWriter(file, charset, false)` | Charset chỉ định | Ghi lại từ đầu |
-| `new FileWriter(file, charset, true)` | Charset chỉ định | Append vào cuối |
+| `new FileWriter("events.log")` | JVM default | Writes from the start, truncates existing file |
+| `new FileWriter("events.log", true)` | JVM default | **Append**: writes additional bytes at the end |
+| `new FileWriter("events.log", StandardCharsets.UTF_8)` | Explicit UTF-8 | Writes from the start, truncates existing file |
+| `new FileWriter("events.log", StandardCharsets.UTF_8, true)` | Explicit UTF-8 | Appends in UTF-8 |
+| `new FileWriter(file, charset, false)` | Specified charset | Overwrites from the start |
+| `new FileWriter(file, charset, true)` | Specified charset | Appends to the end |
 
-`file` có thể là đối tượng `File`. Các biến thể dùng `String` và `File` đều được hỗ trợ; phiên bản nhận charset với append đã có từ Java 11.
+`file` can be a `File` object. Both `String` and `File` variants are supported; the versions taking both charset and append have existed since Java 11.
 
-Khi file chưa tồn tại, các constructor ghi file thông thường cố tạo file; nếu không có quyền, đường dẫn trỏ tới thư mục hoặc không thể mở, chúng ném `IOException`. Khi file đã tồn tại:
+When the file does not exist yet, normal file-writing constructors attempt to create it; if permissions are missing, the path points to a directory, or the file cannot be opened, they throw `IOException`. When the file already exists:
 
-- **`append == false`** (hoặc bỏ tham số append): nội dung cũ bị cắt ngắn trước khi ghi.
-- **`append == true`**: byte mới được ghi ở **cuối file**; dữ liệu cũ vẫn ở phía trước.
+- **`append == false`** (or omitting the append parameter): existing content is truncated before writing.
+- **`append == true`**: new bytes are written at the **end of the file**; existing data remains ahead of them.
 
-Tham số `append` chỉ quyết định vị trí ghi byte. Nó **không tự thêm** khoảng trắng, dấu phẩy, dấu kết thúc dòng, BOM hoặc cấu trúc dữ liệu nào.
+The `append` parameter only controls where bytes are written. It **does not automatically add** spaces, commas, line endings, a BOM, or any data structure.
 
-### 3.3. Mẫu code nên dùng
+### 3.3. Recommended Code Patterns
 
-```java
+````java
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 
-// Đọc file UTF-8:
+// Reading a UTF-8 file:
 try (FileReader reader = new FileReader(
         "config.txt", StandardCharsets.UTF_8)) {
-    // Đọc ký tự qua reader.
+    // Read characters via reader.
 }
 
-// Ghi mới hoặc thay toàn bộ nội dung:
+// Creating new or replacing entire content:
 try (FileWriter writer = new FileWriter(
         "result.txt", StandardCharsets.UTF_8)) {
     writer.write("Kết quả mới\n");
 }
 
-// Ghi nối tiếp vào file:
+// Appending to a file:
 try (FileWriter writer = new FileWriter(
         "events.log", StandardCharsets.UTF_8, true)) {
     writer.write("2026-11-27,đã hoàn thành\n");
 }
-```
+````
 
-Đoạn code khai báo charset ở cả hai chiều và sử dụng **try-with-resources** để đóng luồng. Trước khi triển khai, xác nhận chế độ ghi mới hay append là yêu cầu nghiệp vụ thật sự.
+The code declares the charset in both directions and uses **try-with-resources** to close the streams. Before implementing, confirm whether overwrite or append is the actual business requirement.
 
-## 4. Ví dụ chạy được: ghi mới, append, đọc lại và kiểm tra byte
+## 4. Runnable Example: Overwrite, Append, Read Back, and Verify Bytes
 
-Chương trình dưới đây tự tạo một file tạm, ghi hai dòng UTF-8 rồi đọc lại. File tạm được xóa ở `finally` để không để lại dữ liệu sau khi chạy.
+The program below creates a temporary file, writes two UTF-8 lines, and reads them back. The temporary file is deleted in `finally` so no leftover data remains after running.
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.FileWriter;
@@ -121,19 +121,19 @@ public class FileCharsetDemo {
         Path path = Files.createTempFile("charset-demo-", ".txt");
 
         try {
-            // Lần mở đầu tiên: thay thế nội dung file bằng một dòng UTF-8.
+            // First open: replace file content with a UTF-8 line.
             try (FileWriter writer = new FileWriter(
                     path.toFile(), StandardCharsets.UTF_8)) {
                 writer.write("Cà phê\n");
             }
 
-            // Lần mở thứ hai: nối thêm byte vào cuối file.
+            // Second open: append bytes to the end of the file.
             try (FileWriter writer = new FileWriter(
                     path.toFile(), StandardCharsets.UTF_8, true)) {
                 writer.write("Tiếng Việt 🌍\n");
             }
 
-            // Chỉ đọc sau khi writer đã được đóng.
+            // Only read after the writer has been closed.
             try (BufferedReader reader = new BufferedReader(
                     new FileReader(path.toFile(), StandardCharsets.UTF_8))) {
                 System.out.println(reader.readLine()); // Cà phê
@@ -148,37 +148,37 @@ public class FileCharsetDemo {
         }
     }
 }
-```
+````
 
-Chạy với JDK 18+:
+Run with JDK 18+:
 
-```text
+````text
 javac FileCharsetDemo.java
 java FileCharsetDemo
-```
+````
 
-Kết quả từ `readLine()` gồm hai dòng mong đợi; `readLine()` trả `null` khi hết dữ liệu. Dòng hex giúp xác minh **byte đã thực sự được ghi** theo UTF-8; ví dụ `à` được mã hóa thành `C3 A0`, còn `🌍` thành `F0 9F 8C 8D`.
+The `readLine()` calls output the two expected lines; `readLine()` returns `null` at end-of-file. The hex line verifies that the **bytes actually written** are UTF-8; for example, `à` is encoded as `C3 A0`, and `🌍` as `F0 9F 8C 8D`.
 
-`Files.createTempFile` tạo file rỗng. `new FileWriter(..., UTF_8)` mở file đó ở chế độ ghi mới, và `new FileWriter(..., UTF_8, true)` bổ sung byte. Nếu bỏ `true` ở lần mở thứ hai, dòng đầu sẽ bị mất vì file bị làm rỗng khi mở lại.
+`Files.createTempFile` creates an empty file. `new FileWriter(..., UTF_8)` opens it in overwrite mode, and `new FileWriter(..., UTF_8, true)` appends bytes. If `true` is omitted on the second open, the first line is lost because the file is truncated on reopen.
 
-**Vì sao dùng `BufferedReader`?** `FileReader` đọc từng ký tự hoặc khối ký tự. Khi xử lý theo dòng, `BufferedReader.readLine()` tiện hơn, nhưng nó **không giữ ký tự kết thúc dòng**. Nếu cần giữ nguyên từng byte hoặc đúng loại newline, hãy chọn phương pháp đọc/ghi phù hợp thay vì khôi phục file bằng `readLine()` và `newLine()`.
+**Why use `BufferedReader`?** `FileReader` reads individual characters or character arrays. When processing line by line, `BufferedReader.readLine()` is more convenient, though it **does not retain line-ending characters**. If exact bytes or specific newline types must be preserved, choose an appropriate read/write approach instead of reconstructing the file with `readLine()` and `newLine()`.
 
-## 5. Append: chỉ nối byte, không bảo đảm cấu trúc văn bản
+## 5. Append: Only Appends Bytes, Does Not Guarantee Text Structure
 
-Một sai sót thường gặp:
+A common mistake:
 
-```java
+````java
 try (FileWriter writer = new FileWriter(
         "audit.log", StandardCharsets.UTF_8, true)) {
     writer.write("Bản ghi mới");
 }
-```
+````
 
-Giả sử file hiện tại kết thúc bằng `"Bản ghi cũ"` mà **không có newline**, kết quả sau append sẽ thành `"Bản ghi cũBản ghi mới"`. FileWriter không nhận biết định dạng bản ghi.
+Suppose the existing file ends with `"Bản ghi cũ"` **without a newline**; the result after appending becomes `"Bản ghi cũBản ghi mới"`. `FileWriter` has no awareness of record formatting.
 
-Với định dạng nhật ký mà mỗi record nằm trên một dòng, hãy tự quy định dấu phân cách:
+For a log format where each record sits on one line, specify the separator yourself:
 
-```java
+````java
 import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 
@@ -187,71 +187,71 @@ String record = "INFO|đăng nhập thành công";
 try (FileWriter writer = new FileWriter(
         "audit.log", StandardCharsets.UTF_8, true)) {
     writer.write(record);
-    writer.write('\n'); // Định dạng log quy định LF.
+    writer.write('\n'); // Log format specifies LF.
 }
-```
+````
 
-`'\n'` tạo newline LF nhất quán giữa môi trường. Nếu định dạng file yêu cầu separator theo hệ điều hành, dùng `System.lineSeparator()`. Nếu nối tiếp file hiện có mà không biết nó kết thúc bằng newline hay chưa, cần kiểm tra/chuẩn hóa định dạng trước khi append.
+`'\n'` creates a consistent LF newline across environments. If the file format requires the OS-specific separator, use `System.lineSeparator()`. If appending to an existing file without knowing whether it ends with a newline, check or normalize the format before appending.
 
-Một số giới hạn quan trọng khác:
+Other important limitations:
 
-- **Charset phải nhất quán.** Nếu nội dung cũ là ISO-8859-1 mà phần append mới là UTF-8, file có thể chứa hai cách mã hóa khác nhau; một lần `FileReader` đơn lẻ không thể giải mã đúng toàn bộ theo cùng một charset.
-- **Không tự đồng bộ nhiều người ghi.** Hai tiến trình hoặc hai luồng cùng append không được `FileWriter` bảo đảm mỗi record là một thao tác nguyên tử. Việc append vào vị trí cuối, ranh giới record và thứ tự giữa các writer phụ thuộc cơ chế hệ thống file và cách phối hợp. Khi cần bảo đảm, thiết kế một writer trung tâm hoặc cơ chế đồng bộ/file lock phù hợp.
-- **Không dùng append để giả định định dạng có trạng thái.** Với một số charset có trạng thái hoặc phát byte đánh dấu như BOM, việc khởi tạo một encoder mới cho mỗi lần append có thể khiến file cuối cùng không đúng định dạng mong muốn. UTF-8 thông thường tránh phần lớn vấn đề BOM, nhưng vẫn phải bảo đảm file cũ hoàn chỉnh và cùng charset.
-- **Không dùng append để cập nhật record ở giữa file.** `FileWriter` chỉ hỗ trợ luồng ghi theo thứ tự, không phải công cụ chỉnh sửa ngẫu nhiên theo vị trí.
+- **Charset must be consistent.** If old content is ISO-8859-1 while newly appended data is UTF-8, the file may contain two different encodings; a single `FileReader` cannot decode the entire file correctly with one charset.
+- **No automatic synchronization across multiple writers.** Two processes or threads appending concurrently are not guaranteed atomic records by `FileWriter`. Appending to the end, record boundaries, and ordering across writers depend on filesystem behavior and coordination. When guarantees are needed, design a central writer or appropriate synchronization/file locking.
+- **Do not use append assuming stateful formats.** For certain stateful charsets or encodings that emit markers like a BOM, initializing a new encoder on each append can result in an improperly formatted final file. UTF-8 normally avoids most BOM issues, though you must still ensure the existing file is complete and in the same charset.
+- **Do not use append to update records in the middle of a file.** `FileWriter` only supports sequential stream writing, not random-access positional editing.
 
-Nếu file là nguồn dữ liệu quan trọng, hãy cân nhắc định dạng record có dấu phân cách rõ ràng, chiến lược ghi an toàn và phương án phục hồi khi tiến trình bị ngắt giữa một lần ghi.
+If the file is a critical data source, consider a record format with clear delimiters, a safe writing strategy, and a recovery plan if a process is interrupted mid-write.
 
-## 6. Trách nhiệm đóng tài nguyên: try-with-resources
+## 6. Resource Closing Responsibility: try-with-resources
 
-### 6.1. Vì sao không thể chỉ gọi `write()` rồi bỏ qua `close()`?
+### 6.1. Why Can't You Just Call `write()` and Skip `close()`?
 
-`FileWriter` thừa hưởng cơ chế chuyển mã và đệm byte từ `OutputStreamWriter`. Sau một lệnh `write()`, dữ liệu có thể vẫn nằm trong bộ đệm. Nếu chương trình kết thúc mà không `flush()`/`close()`, dữ liệu có thể thiếu hoặc việc giải phóng file handle bị trì hoãn.
+`FileWriter` inherits transcoding and byte buffering from `OutputStreamWriter`. After a `write()` call, data may still reside in the buffer. If the program exits without `flush()`/`close()`, data may be incomplete or release of the file handle delayed.
 
-Cách nên dùng:
+Recommended approach:
 
-```java
+````java
 try (FileWriter writer = new FileWriter(
         "report.txt", StandardCharsets.UTF_8)) {
     writer.write("Báo cáo hoàn tất\n");
-} // close() tự động, kể cả khi write() phát sinh ngoại lệ.
-```
+} // close() is automatic, even if write() throws an exception.
+````
 
-`try-with-resources` bảo đảm gọi `close()` khi thoát khối, kể cả khi có lỗi trong thân khối. Nếu cả phần xử lý và việc đóng tài nguyên cùng ném ngoại lệ, Java giữ ngoại lệ chính và gắn ngoại lệ phát sinh khi đóng vào danh sách **suppressed exceptions**, giúp chẩn đoán rõ nguyên nhân.
+`try-with-resources` guarantees calling `close()` when exiting the block, even if an error occurs in the body. If both the processing body and resource closing throw exceptions, Java preserves the primary exception and attaches the close exception as a **suppressed exception**, aiding root-cause diagnosis.
 
-Với `FileReader`, `close()` cũng cần thiết để trả handle về hệ thống:
+For `FileReader`, `close()` is also necessary to return the handle to the system:
 
-```java
+````java
 try (FileReader reader = new FileReader(
         "report.txt", StandardCharsets.UTF_8)) {
     char[] buffer = new char[4096];
     int count;
     while ((count = reader.read(buffer)) != -1) {
-        // Xử lý buffer[0..count-1], KHÔNG đọc quá count.
+        // Process buffer[0..count-1], do NOT read past count.
     }
 }
-```
+````
 
-### 6.2. `flush()` khác `close()` như thế nào?
+### 6.2. How Does `flush()` Differ from `close()`?
 
-| Thao tác | Tác dụng | Những gì không bảo đảm |
+| Operation | Effect | What Is Not Guaranteed |
 | --- | --- | --- |
-| `writer.write(...)` | Ghi ký tự vào luồng chuyển mã | Không bảo đảm mọi byte đã ra khỏi bộ đệm |
-| `writer.flush()` | Đẩy dữ liệu đã đệm xuống luồng bên dưới | Không đồng nghĩa dữ liệu đã được ghi bền vững xuống thiết bị lưu trữ |
-| `writer.close()` | Hoàn tất xuất dữ liệu, đóng writer và tài nguyên bên dưới | Không biến thao tác ghi thành transaction nguyên tử |
-| `reader.close()` | Giải phóng tài nguyên đọc | Không thay đổi encoding của file đã đọc |
+| `writer.write(...)` | Writes characters into the transcoding stream | Does not guarantee all bytes have left the buffer |
+| `writer.flush()` | Pushes buffered data to the underlying stream | Not equivalent to durable persistence on storage media |
+| `writer.close()` | Completes output, closes writer and underlying resources | Does not turn the write into an atomic transaction |
+| `reader.close()` | Releases reading resources | Does not change the encoding of the file already read |
 
-Không cần gọi `flush()` trước `close()` khi dùng try-with-resources thông thường; `close()` đã hoàn tất công việc đóng luồng. Chỉ dùng `flush()` giữa chừng khi luồng phải tiếp tục mở mà bên ngoài cần nhìn thấy dữ liệu đã ghi.
+You do not need to call `flush()` before `close()` in normal try-with-resources usage; `close()` completes the stream teardown. Only use `flush()` mid-stream when the stream must remain open while external readers need to see what has been written so far.
 
-**Lưu ý:** `flush()` ở tầng Java I/O không thay thế biện pháp bảo đảm dữ liệu trên ổ đĩa như `FileChannel.force(...)` khi hệ thống yêu cầu độ bền lưu trữ đặc biệt.
+**Note:** `flush()` at the Java I/O layer does not replace disk durability mechanisms such as `FileChannel.force(...)` when the system requires strict storage durability.
 
-### 6.3. Ai sở hữu luồng?
+### 6.3. Who Owns the Stream?
 
-Nếu chính phương thức mở `FileReader` hoặc `FileWriter`, phương thức đó thường **sở hữu** và đóng tài nguyên.
+If the current method opens the `FileReader` or `FileWriter`, that method normally **owns** and closes the resource.
 
-Nếu reader/writer được truyền từ nơi khác, nên thống nhất người gọi hay người nhận chịu trách nhiệm đóng. Đóng một wrapper như `BufferedReader` cũng đóng reader bên dưới; với `BufferedWriter`, việc đóng wrapper đóng cả `FileWriter` bên dưới:
+If a reader/writer is passed in from elsewhere, agree on whether the caller or callee is responsible for closing it. Closing a wrapper like `BufferedReader` also closes the underlying reader; for `BufferedWriter`, closing the wrapper closes the underlying `FileWriter` too:
 
-```java
+````java
 import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
@@ -262,26 +262,26 @@ try (BufferedWriter writer = new BufferedWriter(
     writer.newLine();
     writer.write("Dòng 2");
 }
-```
+````
 
-Trong ví dụ này, chỉ khai báo `BufferedWriter` làm resource là đủ, vì `close()` của nó đóng `FileWriter` bên trong.
+In this example, declaring only `BufferedWriter` as the resource is sufficient, because its `close()` closes the inner `FileWriter`.
 
-## 7. Lựa chọn giữa FileReader/FileWriter và Files API
+## 7. Choosing Between FileReader/FileWriter and the Files API
 
-Trên JDK hiện đại, `java.nio.file.Files` thường thuận tiện hơn khi đã dùng đối tượng `Path`.
+On modern JDKs, `java.nio.file.Files` is often more convenient when working with `Path` objects.
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 | --- | --- |
-| Xử lý ký tự từng khối từ file | `FileReader(file, charset)` |
-| Đọc file văn bản theo dòng | `BufferedReader(new FileReader(file, charset))` hoặc `Files.newBufferedReader(path, charset)` |
-| Ghi một lượng văn bản vừa phải | `FileWriter(file, charset)` hoặc `Files.writeString(path, text, charset)` |
-| Ghi nhiều dòng lớn | `BufferedWriter(new FileWriter(...))` hoặc `Files.newBufferedWriter(path, charset)` |
-| Mở file với lựa chọn `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING` rõ ràng | `Files.newBufferedWriter(path, charset, OpenOption...)` |
-| Xử lý byte nhị phân | `InputStream`, `OutputStream`, `Files` byte APIs |
+| Processing characters from a file in chunks | `FileReader(file, charset)` |
+| Reading a text file line by line | `BufferedReader(new FileReader(file, charset))` or `Files.newBufferedReader(path, charset)` |
+| Writing a moderate amount of text | `FileWriter(file, charset)` or `Files.writeString(path, text, charset)` |
+| Writing many large lines | `BufferedWriter(new FileWriter(...))` or `Files.newBufferedWriter(path, charset)` |
+| Opening a file with explicit `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING` | `Files.newBufferedWriter(path, charset, OpenOption...)` |
+| Handling binary bytes | `InputStream`, `OutputStream`, `Files` byte APIs |
 
-### 7.1. Ghi append với `Files.newBufferedWriter`
+### 7.1. Appending with `Files.newBufferedWriter`
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -297,25 +297,25 @@ try (var writer = Files.newBufferedWriter(
     writer.write("Sự kiện mới");
     writer.newLine();
 }
-```
+````
 
-`CREATE` tạo file khi chưa tồn tại; `APPEND` ghi nối vào cuối. Khi gọi `Files.newBufferedWriter(path, charset)` **không truyền options**, API mặc định tương đương `CREATE`, `TRUNCATE_EXISTING`, `WRITE`: file tồn tại sẽ bị làm rỗng trước khi ghi.
+`CREATE` creates the file if it does not exist; `APPEND` writes at the end. When calling `Files.newBufferedWriter(path, charset)` **without options**, the default behavior is equivalent to `CREATE`, `TRUNCATE_EXISTING`, `WRITE`: an existing file is truncated before writing.
 
-Không kết hợp `APPEND` với `TRUNCATE_EXISTING` cho cùng luồng ghi; đây là yêu cầu mâu thuẫn.
+Do not combine `APPEND` with `TRUNCATE_EXISTING` on the same write stream; those options conflict.
 
-### 7.2. Khác biệt quan trọng về default charset
+### 7.2. Important Difference Regarding Default Charset
 
-`Files.readString(path)`, `Files.writeString(path, text)`, `Files.newBufferedReader(path)` và `Files.newBufferedWriter(path)` **mặc định dùng UTF-8 theo hợp đồng riêng của API**. Chúng không tự suy charset từ `Charset.defaultCharset()` giống constructor `FileReader(file)` và `FileWriter(file)`.
+`Files.readString(path)`, `Files.writeString(path, text)`, `Files.newBufferedReader(path)`, and `Files.newBufferedWriter(path)` **default to UTF-8 by their own API contract**. They do not infer the charset from `Charset.defaultCharset()` like the `FileReader(file)` and `FileWriter(file)` constructors.
 
-Dù vậy, với file có charset khác UTF-8, vẫn phải truyền charset cụ thể. Và `Files.writeString` không tự bảo đảm append: muốn nối tiếp, cần truyền `StandardOpenOption.APPEND` cùng các tùy chọn mở cần thiết.
+Even so, for files with a charset other than UTF-8, you must still pass the specific charset. And `Files.writeString` does not automatically append: to append, pass `StandardOpenOption.APPEND` along with the required open options.
 
-### 7.3. Phân biệt chiến lược xử lý byte lỗi
+### 7.3. Distinguishing Invalid-Byte Handling Strategies
 
-Không nên mặc định cho rằng các API đọc file có chính sách xử lý byte lỗi giống nhau. `Files.newBufferedReader(path, charset)` **ném `IOException`** khi gặp chuỗi byte sai định dạng hoặc không thể ánh xạ, trong khi `FileReader(file, charset)` qua `InputStreamReader` thường **thay thế** byte lỗi bằng ký tự thay thế mặc định.
+Do not assume that all file-reading APIs share the same error-handling policy for invalid bytes. `Files.newBufferedReader(path, charset)` **throws `IOException`** when encountering malformed or unmappable byte sequences, whereas `FileReader(file, charset)` via `InputStreamReader` normally **replaces** invalid bytes with the default replacement character.
 
-Nếu yêu cầu nhập dữ liệu phải bắt lỗi nghiêm ngặt, chọn API báo lỗi hoặc cấu hình `CharsetDecoder` với `CodingErrorAction.REPORT`:
+If strict input validation is required, pick a reporting API or configure `CharsetDecoder` with `CodingErrorAction.REPORT`:
 
-```java
+````java
 import java.io.InputStreamReader;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -331,71 +331,71 @@ try (var reader = new InputStreamReader(
         Files.newInputStream(source), decoder)) {
     char[] buffer = new char[1024];
     while (reader.read(buffer) != -1) {
-        // Xử lý ký tự đã kiểm chứng theo UTF-8.
+        // Process characters validated as UTF-8.
     }
 }
-```
+````
 
-Tương tự, khi việc ghi không được phép làm mất ký tự do charset không biểu diễn được, cân nhắc `Files.newBufferedWriter(path, charset)` vì API này báo lỗi mã hóa không hợp lệ, hoặc chủ động dùng `CharsetEncoder` cấu hình `CodingErrorAction.REPORT`. Trường hợp đọc/ghi dữ liệu quan trọng cần thiết kế quy trình xử lý ngoại lệ và tránh để lại file mới được ghi dở.
+Similarly, when writing must not lose characters due to an unrepresentable charset, consider `Files.newBufferedWriter(path, charset)` since it reports invalid encoding errors, or explicitly use a `CharsetEncoder` configured with `CodingErrorAction.REPORT`. For critical file reads/writes, design exception handling carefully and avoid leaving partially written files behind.
 
-## 8. Lỗi thường gặp và tình huống thực tế
+## 8. Common Errors and Real-World Scenarios
 
-### Tình huống A: file tiếng Việt đọc đúng trên máy này nhưng lỗi ở máy khác
+### Scenario A: Vietnamese file reads properly on this machine but breaks on another
 
-```java
-// Khó dự đoán nếu chương trình chạy với các default charset khác nhau.
+````java
+// Unpredictable if the program runs with different default charsets.
 try (FileReader reader = new FileReader("catalog.txt")) {
     // ...
 }
 
-// Thể hiện rõ hợp đồng của file:
+// Explicitly state the file's contract:
 try (FileReader reader = new FileReader(
         "catalog.txt", StandardCharsets.UTF_8)) {
     // ...
 }
-```
+````
 
-Nếu file thực sự được tạo bằng Windows-1252 hoặc một charset khác, không tự đổi sang UTF-8. Trước hết cần xác minh nguồn tạo file và định dạng được thỏa thuận.
+If the file was actually created in Windows-1252 or another charset, do not blindly switch it to UTF-8. First verify the file's origin and the agreed format.
 
-### Tình huống B: ghi thêm một dòng làm mất mọi dòng cũ
+### Scenario B: Appending a line wipes out all old lines
 
-```java
-// Mở mặc định: cắt ngắn file cũ.
+````java
+// Default open: truncates the old file.
 new FileWriter("audit.log", StandardCharsets.UTF_8);
 
-// Mở append: giữ nội dung file cũ và nối byte ở cuối.
+// Append open: preserves existing file content and appends bytes at the end.
 new FileWriter("audit.log", StandardCharsets.UTF_8, true);
-```
+````
 
-Các dòng trên chỉ minh họa **sự khác biệt constructor**. Trong ứng dụng thực, phải đóng ngay writer bằng try-with-resources thay vì để đối tượng được tạo mà không đóng.
+These lines only illustrate the **constructor difference**. In a real application, always wrap the writer in try-with-resources instead of leaving an object unclosed.
 
-### Tình huống C: append xong nhưng nội dung bị dính dòng hoặc sai charset
+### Scenario C: After appending, lines run together or have the wrong charset
 
-Nguyên nhân có thể là file gốc không kết thúc bằng newline, code không ghi separator hoặc file gốc được mã hóa bằng charset khác. Kiểm tra những byte cuối file và thống nhất định dạng record; thay `append` một cách ngẫu nhiên không giải quyết bản chất lỗi.
+The cause may be that the original file did not end with a newline, the code did not write a separator, or the original file was encoded in another charset. Inspect the trailing bytes of the file and standardize the record format; toggling `append` randomly will not fix the root cause.
 
-### Tình huống D: đọc được ký tự `�` nhưng không báo lỗi
+### Scenario D: `�` appears when reading without any error thrown
 
-Có thể có byte không hợp lệ trong charset được chọn. Khi cần kiểm tra dữ liệu chặt chẽ, dùng `Files.newBufferedReader(path, charset)` hoặc decoder có `CodingErrorAction.REPORT` để nhận lỗi thay vì âm thầm thay thế.
+There may be invalid bytes for the chosen charset. When strict data validation is needed, use `Files.newBufferedReader(path, charset)` or a decoder with `CodingErrorAction.REPORT` to get an error instead of silent replacement.
 
-### Tình huống E: ghi được một phần trước khi phát sinh ngoại lệ
+### Scenario E: Partial write before an exception occurs
 
-Thao tác ghi file thông thường không phải transaction. Nếu đang thay thế một cấu hình quan trọng, có thể cân nhắc **ghi file tạm, kiểm tra/đóng xong rồi thay thế đích** bằng thao tác di chuyển phù hợp hệ thống file; việc di chuyển nguyên tử có điều kiện hỗ trợ riêng. Không coi `FileWriter` hoặc `flush()` là bảo đảm cập nhật toàn bộ hoặc không cập nhật.
+Normal file writing is not transactional. When replacing an important configuration file, consider **writing to a temporary file, verifying/closing it, and then replacing the target** using an appropriate filesystem move; atomic move has platform-specific support conditions. Do not treat `FileWriter` or `flush()` as guaranteeing all-or-nothing updates.
 
-## 9. Danh sách kiểm tra khi rà soát code Java 18+
+## 9. Checklist When Auditing Java 18+ Code
 
-Khi rà soát các vị trí đọc/ghi file văn bản:
+When reviewing text file read/write sites:
 
-1. **Xác định nguồn dữ liệu**: file do ai tạo, charset nào được quy định, có file lịch sử chưa chuyển đổi không?
-2. **Xem constructor**: `FileReader(file)` và `FileWriter(file)` có đang dựa vào JVM default charset không? Nếu có hợp đồng charset, truyền `StandardCharsets.UTF_8` hoặc charset phù hợp.
-3. **Xem chế độ ghi**: có chủ ý thay file cũ hay nối tiếp? Với append, phải xác định ranh giới record và tránh trộn charset.
-4. **Kiểm tra vòng đời**: file writer/reader có được đặt trong try-with-resources không? Có wrapper nào bị đóng sớm hay có handle nào bị rò rỉ không?
-5. **Xử lý lỗi**: khi mở file, chuyển mã, flush hoặc close phát sinh `IOException`, ứng dụng cần ghi nhận/khôi phục thế nào?
-6. **Kiểm tra byte thật**: so sánh kết quả UTF-8 theo hex, không chỉ quan sát terminal. Thử các chuỗi như `café`, `Tiếng Việt`, `🌍`.
-7. **Kiểm tra hành vi đặc biệt**: file trống, file chưa tồn tại, file thiếu newline cuối, file lớn, charset khác UTF-8 và nội dung byte hỏng.
+1. **Identify the data source**: who creates the file, which charset is specified, are there unconverted historical files?
+2. **Check constructors**: do `FileReader(file)` and `FileWriter(file)` rely on the JVM default charset? If there is a charset contract, pass `StandardCharsets.UTF_8` or the appropriate charset.
+3. **Check write mode**: is replacing the old file or appending intended? For append, define record boundaries and avoid mixing charsets.
+4. **Check lifecycle**: are file writers/readers placed inside try-with-resources? Are any wrappers closed prematurely or any handles leaked?
+5. **Error handling**: when opening, transcoding, flushing, or closing throws `IOException`, how should the application log or recover?
+6. **Verify actual bytes**: compare UTF-8 output in hex rather than relying solely on terminal display. Test strings like `café`, `Tiếng Việt`, `🌍`.
+7. **Check edge cases**: empty file, non-existent file, file missing a trailing newline, large files, non-UTF-8 charsets, and corrupted byte content.
 
-### Kiểm thử tối thiểu: append không xóa nội dung cũ
+### Minimal Test: Append Does Not Erase Existing Content
 
-```java
+````java
 import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -413,29 +413,29 @@ try {
     String actual = Files.readString(file, StandardCharsets.UTF_8);
     String expected = "dòng 1\ndòng 2\n";
     if (!expected.equals(actual)) {
-        throw new AssertionError("Append phải giữ nguyên dòng trước");
+        throw new AssertionError("Append must preserve previous lines");
     }
 } finally {
     Files.deleteIfExists(file);
 }
-```
+````
 
-Bài kiểm tra xác nhận cả **chế độ append** lẫn nội dung Unicode đọc lại, và không phụ thuộc default charset của JVM. Với hệ thống thực, bổ sung kiểm tra xử lý exception và cấu trúc log nếu nhiều tiến trình cùng ghi.
+This test verifies both **append mode** and restored Unicode content, and does not depend on the JVM's default charset. In a real system, add tests for exception handling and log integrity if multiple processes write concurrently.
 
-## 10. Một số nhận định dễ nhầm
+## 10. Common Misconceptions
 
-- **“Java 18 dùng UTF-8 mặc định nên không cần tham số `Charset`.”** Chỉ đúng rằng cấu hình thông thường dùng UTF-8; file ngoài hệ thống hoặc cấu hình tương thích có thể khác. Truyền charset theo định dạng file giúp hành vi ổn định.
-- **“`FileWriter(file, true)` đồng nghĩa append UTF-8.”** Sai. Constructor này vẫn dùng charset mặc định của JVM. Muốn append UTF-8 tường minh, dùng `FileWriter(file, StandardCharsets.UTF_8, true)`.
-- **“Không gọi `close()` cũng không sao vì đã gọi `write()`.”** Sai. Có thể còn dữ liệu đệm và file handle chưa được giải phóng.
-- **“`flush()` giống `close()`.”** Sai. `flush()` đẩy dữ liệu đệm nhưng để luồng mở; `close()` đóng tài nguyên.
-- **“Append sẽ tự ghi newline và bảo đảm nguyên tử mỗi record.”** Sai. Phải tự quy định dấu phân cách và phối hợp nhiều writer nếu cần.
-- **“FileReader dùng UTF-8 mà không ném lỗi tức là mọi byte đều đúng.”** Sai. Với chính sách thay thế byte lỗi, nội dung có thể đã bị thay ký tự.
-- **“`Files.readString(path)` giống `FileReader(file)` về charset mặc định.”** Sai. `Files.readString(path)` có hợp đồng UTF-8, trong khi `FileReader(file)` dùng default charset của JVM.
+- **"Java 18 uses UTF-8 by default, so the `Charset` parameter is unnecessary."** It is only true that standard configurations use UTF-8; external files or compatibility configurations may differ. Passing the charset per file format keeps behavior deterministic.
+- **"`FileWriter(file, true)` means UTF-8 append."** False. This constructor still uses the JVM's default charset. For explicit UTF-8 append, use `FileWriter(file, StandardCharsets.UTF_8, true)`.
+- **"Not calling `close()` is fine because `write()` was already called."** False. Buffered data may remain and the file handle may not be released.
+- **"`flush()` is the same as `close()`."** False. `flush()` pushes buffered data while keeping the stream open; `close()` closes the resource.
+- **"Append automatically writes a newline and guarantees atomicity per record."** False. You must handle delimiters yourself and coordinate multiple writers if needed.
+- **"`FileReader` with UTF-8 not throwing an error means all bytes are valid."** False. Under a replacement policy, corrupted bytes may have been silently replaced.
+- **"`Files.readString(path)` is the same as `FileReader(file)` regarding default charset."** False. `Files.readString(path)` has a UTF-8 contract, whereas `FileReader(file)` uses the JVM's default charset.
 
-## 11. Tài liệu chính thức
+## 11. Official Documentation
 
-- [JEP 400 — UTF-8 by Default (OpenJDK)](https://openjdk.org/jeps/400): thay đổi charset mặc định từ Java 18, các điểm tương thích cần lưu ý.
-- [FileReader — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/FileReader.html): các constructor, lựa chọn charset và hành vi đọc.
-- [FileWriter — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/FileWriter.html): các constructor hỗ trợ charset và append, ngoại lệ khi mở file.
-- [Files — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter`, `readString`, `writeString` và các `OpenOption`.
-- [CharsetDecoder — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html) và [CharsetEncoder — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): kiểm soát lỗi trong chuyển đổi byte ↔ ký tự.
+- [JEP 400 — UTF-8 by Default (OpenJDK)](https://openjdk.org/jeps/400): default charset change from Java 18 and compatibility notes.
+- [FileReader — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/FileReader.html): constructors, charset selection, and reading behavior.
+- [FileWriter — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/FileWriter.html): constructors supporting charset and append, exceptions when opening files.
+- [Files — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `newBufferedReader`, `newBufferedWriter`, `readString`, `writeString`, and `OpenOption`s.
+- [CharsetDecoder — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html) and [CharsetEncoder — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): error control in byte ↔ character conversion.

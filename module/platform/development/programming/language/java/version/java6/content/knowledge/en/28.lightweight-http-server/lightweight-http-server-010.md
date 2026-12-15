@@ -1,56 +1,56 @@
-# Ứng dụng máy chủ kiểm thử, webhook cục bộ và công cụ nội bộ bằng HTTP server gọn (Java 17+)
+# Building Test Servers, Local Webhooks, and Internal Tools with Lightweight HTTP Server (Java 17+)
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Không phải mọi HTTP server Java đều cần một hệ framework web hoàn chỉnh. Một chương trình Java nhỏ đôi khi chỉ cần:
-- Mở một **máy chủ HTTP kiểm thử** trên `127.0.0.1` để giả lập dịch vụ phụ thuộc hoặc kiểm tra client.
-- Nhận một **webhook cục bộ** có chữ ký từ một tiến trình/ứng dụng thử nghiệm và kiểm chứng quy tắc bảo mật.
-- Expose vài **công cụ nội bộ** như kiểm tra sức khỏe, echo có giới hạn hoặc chuyển đổi text mà không cho người dùng chạy lệnh hệ điều hành.
-- Chạy các **integration tests tự chứa** với cổng tự chọn, phản hồi nhanh, tự đóng server và executor sau khi kết thúc.
+Not every Java HTTP server needs a full web framework. A small Java program sometimes only needs to:
+- Start an **HTTP test server** on `127.0.0.1` to mock a dependent service or test a client.
+- Receive a signed **local webhook** from a test process/application and verify security rules.
+- Expose a few **internal tools** such as health checks, bounded echo, or text transforms without letting users execute OS commands.
+- Run **self-contained integration tests** with an ephemeral port, fast responses, and automatic server/executor cleanup afterward.
 
-Java 17+ có module **`jdk.httpserver`**, bao gồm `com.sun.net.httpserver.HttpServer`, `HttpHandler`, `HttpExchange` và `Headers`. API này đang được hỗ trợ trên JDK hiện đại. Nó phù hợp cho **test fixture, local debugging, utility endpoint và service nội bộ nhỏ** khi các yêu cầu được kiểm soát. Dùng `java.net.http.HttpClient` (module `java.net.http`) để viết HTTP client kiểm thử, không cần thêm thư viện.
+Java 17+ includes the **`jdk.httpserver` module**, containing `com.sun.net.httpserver.HttpServer`, `HttpHandler`, `HttpExchange`, and `Headers`. This API remains supported on modern JDKs. It fits **test fixtures, local debugging, utility endpoints, and small internal services** when requirements are controlled. Use `java.net.http.HttpClient` (`java.net.http` module) to write the HTTP test client with no extra libraries.
 
-**Phạm vi an toàn:** mục tiêu ở đây là **localhost/lab**. Ví dụ không biến nó thành một internet-facing webhook gateway. Một webhook thực nhận từ bên thứ ba cần endpoint HTTPS, TLS, authentication/signature verification theo **đúng chuẩn riêng của nhà cung cấp**, secrets quản lý tập trung, idempotency bền vững, queue/worker và vận hành production. Không expose internal tools ra Internet chỉ bằng cách đổi `127.0.0.1` thành `0.0.0.0`.
+**Security scope:** the target here is **localhost/lab**. This example does not turn it into an Internet-facing webhook gateway. A real webhook receiving callbacks from third parties needs HTTPS endpoints, TLS, authentication/signature verification matching **the provider's exact specification**, centralized secret management, durable idempotency, queues/workers, and production operations. Never expose internal tools to the Internet simply by changing `127.0.0.1` to `0.0.0.0`.
 
-Sau bài, bạn có thể:
-1. Tạo và dừng một `HttpServer` gọn với port ngẫu nhiên mà không bị xung đột.
-2. Viết handlers cho health, echo và công cụ văn bản, dùng đúng method/path/status/header/body.
-3. Nhận webhook trên loopback, xác minh HMAC-SHA256 của **raw request bytes**, ký kèm timestamp + event ID, chống phát lại cơ bản.
-4. Giới hạn request body, kiểm soát Content-Type, method, token và header values.
-5. Dùng `HttpClient` kiểm thử các ca hợp lệ và giả mạo ngay trong một `main`.
-6. Phân biệt mô hình demo với yêu cầu production: replay cache bền vững, idempotency, secret rotation, TLS, timeouts, monitoring và quyền truy cập.
+After this lesson, you will be able to:
+1. Start and stop a lightweight `HttpServer` on an ephemeral port without conflicts.
+2. Write handlers for health, echo, and text tools using proper methods, paths, statuses, headers, and bodies.
+3. Receive loopback webhooks, verify HMAC-SHA256 over **raw request bytes**, sign timestamp + event ID, and enforce basic replay protection.
+4. Bound request bodies and validate `Content-Type`, methods, tokens, and header values.
+5. Use `HttpClient` to test valid and forged cases right inside a single `main`.
+6. Distinguish the demo model from production requirements: durable replay caches, idempotency, secret rotation, TLS, timeouts, monitoring, and access control.
 
-## 2. Ba kiểu ứng dụng và ranh giới tin cậy
+## 2. Three Application Patterns and Trust Boundaries
 
-| Use case | Mục đích | Người gọi | Yêu cầu tối thiểu |
+| Use case | Purpose | Caller | Minimum Requirements |
 | --- | --- | --- | --- |
-| **Test server/fixture** | Fake một dịch vụ thật, kiểm thử HTTP status/body/errors. | Unit/integration test cùng máy. | Loopback, port 0, deterministic responses, cleanup, giới hạn input. |
-| **Local webhook receiver** | Nhận HTTP callback từ một sender giả lập. | Test client/process trên máy. | POST-only, raw body, chữ ký HMAC, timestamp, event ID, replay check. |
-| **Internal tool HTTP endpoint** | Cung cấp health/echo/formatting cho developer automation. | Người dùng/tiến trình được phép. | Bind loopback, token/OS permission, method/path allowlist, size quota. |
+| **Test server/fixture** | Mock a real service; test HTTP status/body/errors. | Unit/integration tests on the same machine. | Loopback, port 0, deterministic responses, cleanup, input limits. |
+| **Local webhook receiver** | Receive HTTP callbacks from a simulated sender. | Test client/process on the machine. | POST-only, raw body, HMAC signature, timestamp, event ID, replay check. |
+| **Internal tool HTTP endpoint** | Provide health/echo/formatting for developer automation. | Authorized users/processes. | Loopback bind, token/OS permissions, method/path allowlist, size quota. |
 
-Cùng dùng `HttpServer` nhưng **trust model không giống nhau**:
-- `/health` nên là **read-only**, trả thông tin tối thiểu, không lộ secrets.
-- `/echo` hoặc `/tools/upper` có thể tiếp nhận input; phải giới hạn dung lượng, chặn requests không có token, tránh thực thi code/file path tùy ý.
-- `/webhook` chấp nhận yêu cầu từ một sender được nhận diện bằng chữ ký; **đừng tin mọi POST chỉ vì đến từ localhost**.
-- Nếu test server được truy cập qua **tunnel công khai**, nguồn request đã là Internet, mặc dù process cuối cùng bind localhost.
+Although all use `HttpServer`, **trust models differ**:
+- `/health` should be **read-only**, returning minimal information and no secrets.
+- `/echo` or `/tools/upper` accepts input; it must bound size, reject requests lacking a token, and avoid arbitrary code execution or file-path access.
+- `/webhook` accepts requests from a sender identified by signature; **do not trust every POST just because it comes from localhost**.
+- If a test server is exposed via a **public tunnel**, the request origin is the Internet even though the process binds localhost.
 
-**Dữ liệu trước xác thực là không đáng tin**, kể cả khi request có `Content-Type: application/json` hoặc header `X-Webhook-Signature`. Cần xác minh chữ ký trên bytes thực tế, kiểm tra freshness và chỉ sau đó mới chạy business processing.
+**Pre-verification data is untrusted**, even when a request has `Content-Type: application/json` or an `X-Webhook-Signature` header. Verify the signature over actual bytes, check freshness, and only then run business processing.
 
-### 2.1. Những việc HTTP server gọn làm được và chưa tự cung cấp
+### 2.1. What the Lightweight HTTP Server Provides vs. Leaves to You
 
-`HttpServer` hỗ trợ server socket, contexts, exchange và executor; nó **không tự biến endpoints thành an toàn**. Ứng dụng phải thiết kế:
-- Routing chính xác (contexts dùng longest prefix match).
-- Method/Content-Type validation và HTTP status phù hợp.
-- Authentication, authorization, CSRF/Origin policy trong bối cảnh browser.
-- Giới hạn bytes, số connections, timeouts, concurrency và queue.
-- Idempotency khi webhook sender retry.
-- Secret storage/rotation, redacted logging, audit và metrics.
-- HTTPS/TLS/reverse proxy nếu không còn giới hạn ở localhost.
-- Graceful shutdown và xử lý lỗi sau khi HTTP response đã gửi.
+`HttpServer` provides the server socket, contexts, exchanges, and executor; it **does not make endpoints secure automatically**. Applications must implement:
+- Exact routing (contexts use longest prefix matching).
+- Method/`Content-Type` validation and accurate HTTP statuses.
+- Authentication, authorization, and CSRF/Origin policies in browser contexts.
+- Byte caps, connection caps, timeouts, concurrency, and queue bounds.
+- Idempotency when webhook senders retry.
+- Secret storage/rotation, redacted logging, auditing, and metrics.
+- HTTPS/TLS/reverse proxy whenever not confined to localhost.
+- Graceful shutdown and error handling after HTTP responses begin sending.
 
-Một máy chủ nhỏ thường **đơn giản hơn** Spring Boot/Quarkus cho chương trình kiểm thử vài route, nhưng không phải **mặc nhiên tốt hơn** về tính năng, compliance hay bảo mật khi ứng dụng mở rộng.
+A minimal server is often **simpler** than Spring Boot/Quarkus for a test program with a handful of routes, but not **inherently better** in features, compliance, or security as an application grows.
 
-## 3. Kiến trúc một ứng dụng lab có 4 endpoint
+## 3. Architecture of a 4-Endpoint Lab Application
 
 ```text
            Local test client (HttpClient Java 17)
@@ -73,31 +73,31 @@ Một máy chủ nhỏ thường **đơn giản hơn** Spring Boot/Quarkus cho c
                         |
           timestamp + ID + signature format
                         |
-            HMAC-SHA256 trên raw bytes
+            HMAC-SHA256 over raw bytes
                         |
-               freshness +/- 5 phút
+               freshness +/- 5 mins
                         |
-             event ID chưa từng nhận
+             unseen event ID check
                         |
              accepted counter (demo)
                         |
                  202 Accepted
 ```
 
-Đường `/webhook` không thực sự thay đổi đơn hàng hay gửi email: nó chỉ tăng `AtomicInteger` để chứng minh **một sự kiện được chấp nhận đúng một lần trong bài test**. Do đó không nên sử dụng đầu ra `acceptedEvents=1` làm bằng chứng đã có độ bền giao dịch hoặc idempotency production.
+The `/webhook` path does not actually update orders or send emails: it merely increments an `AtomicInteger` to prove **an event was accepted once in the test**. Therefore, never treat `acceptedEvents=1` output as proof of transactional durability or production idempotency.
 
-Máy chủ chạy trên `127.0.0.1` và **cổng số 0**, nghĩa là OS chọn một cổng còn trống. Sau `server.start()`, dùng `server.getAddress().getPort()` để biết cổng thực tế và tạo URL cho client. Không hard-code cổng 8080/3000 trong integration tests nếu có thể tránh, vì tests chạy song song dễ gặp port conflicts.
+The server listens on `127.0.0.1` and **port 0**, meaning the OS picks a free port. After `server.start()`, call `server.getAddress().getPort()` to retrieve the actual port and build client URLs. Never hardcode ports 8080/3000 in integration tests when avoidable, as parallel test runs easily collide.
 
-## 4. Khởi tạo HttpServer và đăng ký routes
+## 4. Initializing HttpServer and Registering Routes
 
-Các class chính:
-- `HttpServer`: tạo server, cấu hình executor, `createContext`, `start`, `stop`.
+Core classes:
+- `HttpServer`: creates server, configures executor, `createContext`, `start`, `stop`.
 - `HttpHandler`: callback `handle(HttpExchange)`.
-- `HttpExchange`: request URI/method/headers/body, response headers/body và status.
-- `Headers`: map header names không phân biệt chữ hoa/thường.
-- `HttpClient`, `HttpRequest`, `HttpResponse`: tạo client integration test ngay trong JDK.
+- `HttpExchange`: request URI/method/headers/body, response headers/body, and status.
+- `Headers`: case-insensitive map of header names.
+- `HttpClient`, `HttpRequest`, `HttpResponse`: JDK integration test client.
 
-Ví dụ khai báo ngắn (chưa độc lập):
+Short declaration example (not standalone):
 
 ```java
 HttpServer server = HttpServer.create(
@@ -109,22 +109,22 @@ server.createContext("/health", this::health);
 server.start();
 
 int chosenPort = server.getAddress().getPort();
-// Client test sẽ gửi http://127.0.0.1:chosenPort/health
+// Test client will call http://127.0.0.1:chosenPort/health
 
-// Khi kết thúc (trong finally thật của chương trình):
+// Upon completion (in real program's finally block):
 server.stop(0);
 pool.shutdownNow();
 ```
 
-**Snippet:** trong ví dụ này, `this::health` cần một instance có method `health(HttpExchange)`, đồng thời cần imports. Mã chạy hoàn chỉnh nằm ở mục 10.
+**Snippet:** here `this::health` requires an instance having a `health(HttpExchange)` method, plus imports. Complete runnable code is in section 10.
 
-**Chọn `127.0.0.1` thay vì `0.0.0.0`:** loopback giảm việc vô tình mở endpoint cho máy khác, nhưng **không phải lớp authentication**. Các tiến trình chạy cùng máy vẫn có thể kết nối. Nếu cần chỉ một user/tiến trình truy cập, cân nhắc quyền OS, token, firewall/network namespace và giao thức local IPC khác phù hợp.
+**Choosing `127.0.0.1` over `0.0.0.0`:** loopback reduces accidental exposure to other machines, yet **is not an authentication layer**. Other processes on the same host can still connect. If only one user/process should access it, combine OS permissions, tokens, firewall/network namespaces, or appropriate local IPC.
 
-**Port 0** giúp test tránh xung đột nhưng không tự đảm bảo test repeatable theo thứ tự thực thi. Để giữ kết quả ổn định, assert HTTP response values chứ không assert cổng tự chọn.
+**Port 0** prevents test port conflicts without guaranteeing deterministic execution order by itself. To keep results stable, assert HTTP response values rather than asserting the ephemeral port number.
 
-### 4.1. Context path là prefix, không phải exact route
+### 4.1. Context Paths Are Prefixes, Not Exact Routes
 
-`createContext("/webhook", handler)` có thể đưa cả `/webhook-extra` vào cùng handler do cơ chế **longest matching prefix**. Trong handler cần kiểm tra:
+`createContext("/webhook", handler)` can send `/webhook-extra` to the same handler due to **longest matching prefix**. Inside the handler, check:
 
 ```java
 if (!"/webhook".equals(exchange.getRequestURI().getPath())) {
@@ -133,20 +133,20 @@ if (!"/webhook".equals(exchange.getRequestURI().getPath())) {
 }
 ```
 
-Đây là snippet; `send` được định nghĩa trong mã đầy đủ. Kiểm tra path và HTTP method độc lập; không giả định `HttpServer` tự xử lý exact matching hay template routes như `/items/{id}`.
+This is a snippet; `send` is defined in the full code. Validate path and HTTP method independently; never assume `HttpServer` performs exact matching or templated routing like `/items/{id}`.
 
-Nếu ứng dụng phân quyền theo URL, cần xử lý percent-encoding, path normalization và proxy/gateway semantics nhất quán. Chỉ kiểm tra `getPath()` là phù hợp trong **demo route đơn giản**, không thay thế một routing/authz layer được kiểm chứng khi có nhiều routes nhạy cảm.
+If the application authorizes by URL, handle percent-encoding, path normalization, and proxy/gateway semantics consistently. Checking `getPath()` alone works for a **simple route demo**, not as a replacement for a hardened routing/authz layer with many sensitive routes.
 
-### 4.2. HTTP server và client nằm ở hai module khác nhau
+### 4.2. HTTP Server and Client Live in Different Modules
 
-| Module | Package | Mục đích |
+| Module | Package | Purpose |
 | --- | --- | --- |
-| `jdk.httpserver` | `com.sun.net.httpserver` | Tạo `HttpServer`, `HttpHandler`, `HttpExchange`, `Headers`. |
-| `java.net.http` | `java.net.http` | Tạo `HttpClient`, `HttpRequest`, `HttpResponse`. |
-| `java.base` | `java.io`, `java.nio.charset`, `java.security`… | Streams, encoding, crypto helper, time, collections. |
-| `java.base` | `javax.crypto` | `Mac`, `SecretKeySpec` cho HMAC-SHA256. |
+| `jdk.httpserver` | `com.sun.net.httpserver` | `HttpServer`, `HttpHandler`, `HttpExchange`, `Headers`. |
+| `java.net.http` | `java.net.http` | `HttpClient`, `HttpRequest`, `HttpResponse`. |
+| `java.base` | `java.io`, `java.nio.charset`, `java.security`... | Streams, encoding, crypto helpers, time, collections. |
+| `java.base` | `javax.crypto` | `Mac`, `SecretKeySpec` for HMAC-SHA256. |
 
-Với một dự án JPMS có `module-info.java`, khai báo:
+In a JPMS project with `module-info.java`, declare:
 
 ```java
 module demo.localwebhook {
@@ -155,21 +155,21 @@ module demo.localwebhook {
 }
 ```
 
-**Đây là snippet `module-info.java`**, không phải một phần thêm vào file classpath demo. Chương trình ở mục 10 được biên dịch bằng `javac --release 17` trên classpath và không cần `module-info.java`.
+**This is a `module-info.java` snippet**, not something added to the classpath demo file. The program in section 10 compiles with `javac --release 17` on the classpath without `module-info.java`.
 
-## 5. Quy tắc handler: request → validate → response
+## 5. Handler Rule: Request → Validate → Response
 
-### 5.1. Đúng thứ tự trả response
+### 5.1. Proper Response Order
 
-Một handler HTTP gọn làm theo thứ tự:
-1. Xác nhận URI/method.
-2. Xác nhận authentication/token/signature khi có.
-3. Đọc request body **với budget** và validate Content-Type.
-4. Xử lý dữ liệu.
-5. Chuẩn bị status, response headers và body bytes.
+A clean lightweight HTTP handler runs in order:
+1. Verify URI and method.
+2. Verify authentication/token/signature when applicable.
+3. Read the request body **within budget** and validate `Content-Type`.
+4. Process data.
+5. Prepare status, response headers, and body bytes.
 6. `exchange.sendResponseHeaders(status, bytes.length)`.
-7. `exchange.getResponseBody()` và ghi đúng N bytes.
-8. Đóng response output stream và exchange.
+7. `exchange.getResponseBody()` and write exact N bytes.
+8. Close the response output stream and exchange.
 
 ```java
 byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
@@ -183,38 +183,38 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ```
 
-**Snippet:** biến `exchange` đã có trong `HttpHandler`; cần imports. Ví dụ luôn dùng body không rỗng trong helper `send`. Với `204`/`HEAD` hoặc response không body, sử dụng `sendResponseHeaders(status,-1)`; với `responseLength=0`, `HttpExchange` chọn chunked transfer cho HTTP/1.1, **không phải Content-Length: 0**.
+**Snippet:** `exchange` comes from `HttpHandler`; requires imports. The example always uses non-empty bodies in `send`. For `204`/`HEAD` or no-body responses, pass `sendResponseHeaders(status, -1)`; passing `responseLength=0` selects HTTP/1.1 chunked transfer, **not `Content-Length: 0`**.
 
-Không đổi status sau `sendResponseHeaders`, không thêm header sau commit rồi giả định client sẽ nhận, không phát body cố định dài hơn/nhỏ hơn `bytes.length` đã khai. Nếu streaming gửi lỗi giữa chừng, không thể gửi lại một response 500 thay thế 200 đã commit.
+Never change status after `sendResponseHeaders`, never add headers post-commit expecting the client to see them, and never write more or fewer bytes than declared in `bytes.length`. If streaming fails mid-way, you cannot send a fresh 500 response to replace an already-committed 200.
 
-### 5.2. Quản lý vòng đời request và response
+### 5.2. Request and Response Lifecycle Management
 
-`HttpExchange` implements `AutoCloseable` trên Java 17, nên `try (exchange)` hợp lệ. Đóng response `OutputStream` sau khi ghi xong, rồi đóng exchange trong scope handler. Đóng exchange mà chưa đọc hết request body có thể khiến underlying TCP connection không được tái sử dụng; điều này còn phụ thuộc implementation và giới hạn số bytes khi drain.
+`HttpExchange` implements `AutoCloseable` on Java 17, so `try (exchange)` is valid. Close the response `OutputStream` after writing, then close the exchange in the handler scope. Closing an exchange without reading the full request body can prevent underlying TCP connection reuse depending on implementation and drain limits.
 
-Không dùng `InputStream.readAllBytes()` trên body từ client chưa giới hạn. Ví dụ chọn `readNBytes(MAX_BODY + 1)`, để đọc một byte vượt ngưỡng làm tín hiệu **413 Content Too Large**. `readNBytes` trả tối đa N bytes; nếu trả đúng N+1 với N là budget, reject. Một request lớn hơn nữa không được toàn bộ materialize, nhưng việc đóng sớm có thể khiến connection reuse bị ảnh hưởng, một trade-off cần chấp nhận/hỗ trợ ở reverse proxy.
+Never call `InputStream.readAllBytes()` on unbounded client bodies. The example uses `readNBytes(MAX_BODY + 1)`, reading one extra byte as a signal for **413 Content Too Large**. `readNBytes` reads at most N bytes; if it returns `MAX_BODY + 1` bytes, reject. Anything larger is never fully materialized, though early closing may affect connection reuse—an acceptable trade-off supported at reverse proxies.
 
-### 5.3. Content-Type, text encoding và response headers
+### 5.3. Content-Type, Text Encoding, and Response Headers
 
-- `Content-Type: text/plain; charset=utf-8` cho echo/tool responses; `application/json` là loại webhook input của demo.
-- Kiểm tra **media type thực** trước dấu `;` (ví dụ `application/json; charset=utf-8` vẫn là JSON), không dùng `startsWith("application/json")` vì sẽ vô tình chấp nhận `application/json-malicious`.
-- HTTP header names case-insensitive, nhưng giá trị phải tuân định dạng riêng; `Headers.get(name)` trả list, demo chỉ chấp nhận **một giá trị** cho các security headers.
-- `Cache-Control: no-store` giảm nguy cơ client/proxy cache response có dữ liệu nhạy cảm.
-- `X-Content-Type-Options: nosniff` giúp browser tránh diễn giải sai MIME.
-- Response body UTF-8 phải tính theo `byte[].length`, không dùng `String.length()` làm Content-Length.
+- `Content-Type: text/plain; charset=utf-8` for echo/tool responses; `application/json` for demo webhook input.
+- Check the **actual media type** before `;` (e.g., `application/json; charset=utf-8` is still JSON); do not use `startsWith("application/json")` because it accidentally accepts `application/json-malicious`.
+- HTTP header names are case-insensitive, while values follow specific formats; `Headers.get(name)` returns a list, and the demo accepts **only a single value** for security-critical headers.
+- `Cache-Control: no-store` reduces risk of clients/proxies caching sensitive responses.
+- `X-Content-Type-Options: nosniff` prevents browsers from MIME sniffing.
+- UTF-8 response bodies must use `byte[].length`, never `String.length()`, for `Content-Length`.
 
-**Không tự chứng minh JSON hợp lệ bằng Content-Type:** một payload có Content-Type JSON vẫn có thể là text không phải JSON. Demo chỉ xác minh chữ ký + đếm event, không parse JSON hay thực thi business logic; production phải parse JSON với thư viện hiện hành, validate schema và event types sau khi xác minh.
+**Do not assume valid JSON from `Content-Type`:** a payload labeled `application/json` may still not be valid JSON. The demo only verifies the signature and increments an event counter without parsing JSON or running business logic; production must parse JSON with a modern library and validate schemas and event types after verification.
 
-## 6. Webhook cục bộ: xác thực HMAC-SHA256 trên raw bytes
+## 6. Local Webhook: Verifying HMAC-SHA256 Over Raw Bytes
 
-### 6.1. Webhook thực chất là HTTP POST có side effects
+### 6.1. A Webhook Is an HTTP POST with Side Effects
 
-Một sender phát hiện sự kiện (order created, payment completed, deployment finished…) sẽ gửi HTTP request đến URL callback. Receiver không biết request đó có thật từ sender hay do kẻ khác tạo nếu không kiểm tra authenticity. **Đừng dựa vào User-Agent, `X-Event-Name`, localhost hay JSON field như `"event":"paid"` làm bằng chứng xác thực.**
+A sender detecting an event (order created, payment completed, deployment finished...) sends an HTTP request to a callback URL. The receiver cannot know whether the request came from the real sender or an attacker without checking authenticity. **Never rely on `User-Agent`, `X-Event-Name`, localhost, or JSON fields like `"event":"paid"` as authentication proof.**
 
-Với protocol có HMAC, sender và receiver biết một shared secret. Sender ký **một chuỗi bytes theo quy tắc của giao thức**; receiver tính lại và so sánh. Một HMAC hợp lệ chứng minh rằng người gửi có secret, **không** tự chứng minh event ID có quyền làm mọi thay đổi nghiệp vụ; vẫn cần authorization/validation.
+In an HMAC protocol, sender and receiver share a secret. The sender signs **a byte sequence defined by the protocol**; the receiver recomputes and compares. A valid HMAC proves the sender possesses the secret, though it **does not automatically authorize** arbitrary business state changes; validation and authorization still apply.
 
-### 6.2. Quy tắc chữ ký của chương trình học tập
+### 6.2. Signature Rules in the Learning Program
 
-Ví dụ tạo một giao thức lab rất nhỏ:
+This lesson defines a minimal lab protocol:
 
 ```text
 X-Webhook-Timestamp: <Unix seconds>
@@ -229,9 +229,9 @@ digestBytes = HMAC-SHA256(secretKey, signedBytes)
 signature   = "sha256=" + lowercaseHex(digestBytes)
 ```
 
-**Đây là format riêng cho bài học, KHÔNG phải chữ ký Stripe, GitHub hoặc Standard Webhooks.** Nhà cung cấp thật thường quy định headers, canonical string, timestamp/secret rotation và signature prefix khác nhau. Phải dùng **SDK/documentation chính thức của sender**, không tự áp dụng format này cho một webhook công khai.
+**This format is solely for this lesson, NOT Stripe, GitHub, or Standard Webhooks signatures.** Real providers specify distinct headers, canonical strings, timestamp/secret rotation, and signature prefixes. Always follow the **sender's official SDK/documentation**, never applying this lab format directly to a public webhook.
 
-Trong Java 17:
+In Java 17:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -242,11 +242,11 @@ mac.update(
 byte[] expectedHmac = mac.doFinal(rawBodyBytes);
 ```
 
-Đây là **snippet**: `keyBytes` là khóa bí mật từ secret manager/nguồn test, `rawBodyBytes` là chính bytes HTTP vừa đọc, không phải JSON đã parse rồi serialize lại. `Mac` không nên share mutable instance giữa threads; ví dụ tạo mới cho mỗi request.
+This is a **snippet**: `keyBytes` is the secret key from a secret manager or test source, and `rawBodyBytes` is the exact HTTP bytes read—not parsed JSON re-serialized. Never share a mutable `Mac` instance across threads; instantiate a fresh one per request.
 
-### 6.3. Vì sao phải ký raw body trước khi parse JSON?
+### 6.3. Why Sign the Raw Body Before Parsing JSON?
 
-Hai JSON strings có thể mang cùng đối tượng nhưng bytes khác nhau:
+Two JSON strings can represent the same object with different bytes:
 
 ```json
 {"event":"paid","amount":19.75}
@@ -256,13 +256,13 @@ Hai JSON strings có thể mang cùng đối tượng nhưng bytes khác nhau:
 { "amount": 19.75, "event": "paid" }
 ```
 
-Nếu sender ký **raw body**, receiver parse JSON rồi serialize lại có thể đổi whitespace, thứ tự properties, Unicode escaping hoặc number formatting → chữ ký khác. Luôn verify trên raw request bytes **đúng trình tự sender đã ký**. Sau khi signature hợp lệ, mới parse/validate JSON, kiểm tra event type, tenant, resource identifiers và authorization.
+If the sender signs the **raw body**, parsing JSON and re-serializing it can change whitespace, property ordering, Unicode escaping, or number formatting—producing a different signature. Always verify over the raw request bytes **exactly as signed by the sender**. Once the signature passes, parse/validate JSON, check event type, tenant, resource IDs, and authorization.
 
-**Giữ nguyên bytes bao gồm newline cuối file.** Không `trim()` body, không tự normalize CRLF, không đổi charset hay convert sang Java String để tính lại signature nếu provider ký bytes gốc.
+**Preserve exact bytes including trailing newlines.** Do not `trim()` the body, normalize CRLF, alter charset, or convert to a Java `String` before verifying if the provider signed the raw bytes.
 
-### 6.4. So sánh signature theo cách giảm rủi ro timing leak
+### 6.4. Comparing Signatures to Reduce Timing-Leak Risk
 
-**Không dùng** `expectedHex.equals(receivedHex)` như so sánh MAC trong một hệ bảo mật mới. Với Java, sau khi kiểm tra format signature, decode hex thành bytes và dùng:
+**Never use** `expectedHex.equals(receivedHex)` for MAC comparisons in a security-sensitive system. In Java, after validating signature format, decode hex to bytes and use:
 
 ```java
 byte[] suppliedHmac = HexFormat.of()
@@ -271,127 +271,127 @@ byte[] suppliedHmac = HexFormat.of()
 boolean valid = MessageDigest.isEqual(expectedHmac, suppliedHmac);
 ```
 
-**Snippet:** cần khai báo đúng `signature` và `expectedHmac`. `MessageDigest.isEqual` có hành vi so sánh phù hợp hơn cho thông tin bí mật; vẫn phải xác định kích thước/format input trước, giới hạn độ dài header, và không log raw signature/secret.
+**Snippet:** requires declared `signature` and `expectedHmac`. `MessageDigest.isEqual` compares secrets appropriately; still validate input size/format upfront, bound header lengths, and never log raw signatures or secrets.
 
-**HMAC key:** demo tạo `32` bytes ngẫu nhiên bằng `SecureRandom` ở mỗi lần chạy, chỉ nằm trong RAM. Production cần secret được cấp phát qua KMS/secret vault, có scope riêng cho từng integration, phân quyền, rotation và cơ chế chấp nhận nhiều active secrets trong giai đoạn chuyển đổi theo giao thức provider.
+**HMAC key:** the demo generates `32` random bytes via `SecureRandom` per run, held in RAM only. Production requires keys provisioned via KMS/secret vault, scoped per integration, with access control, rotation, and support for multiple active keys during rotation windows per provider specs.
 
-## 7. Freshness, replay và idempotency
+## 7. Freshness, Replay, and Idempotency
 
-### 7.1. Timestamp được ký để hạn chế replay
+### 7.1. Signed Timestamp to Limit Replay
 
-Một chữ ký đúng trên body không ngăn kẻ bắt được request gửi lại nguyên vẹn sau đó. Demo ký thêm timestamp và event ID, chỉ nhận timestamp nằm trong khoảng **±300 giây** so với `Instant.now().getEpochSecond()`. Nếu clock hai hệ thống lệch, webhook hợp lệ có thể bị 401; production cần NTP/clock monitoring và tolerance theo tài liệu provider.
+A valid signature on a body does not stop an attacker who intercepts the request from replaying it verbatim later. The demo also signs the timestamp and event ID, accepting timestamps within **±300 seconds** of `Instant.now().getEpochSecond()`. If system clocks drift, valid webhooks can receive 401; production needs NTP/clock monitoring and tolerance aligned with provider docs.
 
-**Timestamp phải nằm trong material được xác thực.** Nếu chỉ đọc `X-Webhook-Timestamp` nhưng HMAC không ký nó, attacker có thể sửa timestamp của request cũ và vượt qua freshness check.
+**The timestamp must be inside the authenticated material.** If you read `X-Webhook-Timestamp` without covering it in the HMAC, an attacker can rewrite an old request's timestamp to pass the freshness check.
 
-### 7.2. Event ID và replay cache
+### 7.2. Event ID and Replay Cache
 
-Ngay cả trong cửa sổ 5 phút, cùng chữ ký vẫn có thể được replay nhiều lần. Demo:
-1. Verify timestamp và HMAC.
-2. Xóa các event IDs khỏi cache nếu đã quá **600 giây** tính từ lúc nhận.
-3. Không cho cache vượt budget minh họa `MAX_IDS=1000`.
-4. Gọi `ConcurrentHashMap.putIfAbsent(eventId, now)` để chỉ chấp nhận một lần event ID trong process.
-5. Nếu đã có ID, trả **409 Duplicate** trong bài kiểm thử để dễ thấy.
+Even within a 5-minute window, the same signed request can be replayed repeatedly. The demo:
+1. Verifies timestamp and HMAC.
+2. Evicts event IDs older than **600 seconds** since receipt.
+3. Enforces an illustrative cache budget `MAX_IDS=1000`.
+4. Calls `ConcurrentHashMap.putIfAbsent(eventId, now)` to accept an event ID only once in-process.
+5. Returns **409 Duplicate** in the test suite if already seen so assertions are clear.
 
-**Tại sao giữ ít nhất 2 lần tolerance?** Một timestamp có thể nằm trước thời gian hiện tại tới 300 giây hoặc nằm **tương lai 300 giây**. Nếu receiver chấp nhận timestamp tương lai và chỉ lưu event ID trong 300 giây, cùng signature có thể còn nằm trong cửa sổ hợp lệ khi cache đã xóa. Dùng 600 giây để bao phủ khoảng thời gian đó trong mô hình đơn giản.
+**Why retain for at least 2× tolerance?** A timestamp can be 300 seconds in the past or **300 seconds in the future**. If the receiver accepts future timestamps and retains event IDs for only 300 seconds, the same signature would still fall inside the valid time window after eviction. Using 600 seconds covers that span in this simple model.
 
-**Giới hạn:** cache trong RAM không chia sẻ giữa các server instances, mất khi restart, check `size()` không phải quota tuyệt đối dưới concurrency cao, và event ID có thể bị tái sử dụng khi TTL kết thúc. Đây là **bài tập**, không phải idempotency storage production.
+**Limitations:** an in-memory cache is not shared across server instances, disappears on restart, checking `size()` is not a strict atomic quota under high concurrency, and IDs can be reused once TTL expires. This is an **exercise**, not production idempotency storage.
 
-### 7.3. Duplicate response và retry policy
+### 7.3. Duplicate Responses and Retry Policy
 
-Bài học trả `409` để assertion `webhookReplayStatus=409` rõ ràng. Với **webhook thực**, nhiều sender retry khi gặp non-2xx; việc trả 409 cho một event đã xử lý thành công có thể khiến họ retry liên tục. Thiết kế production thường:
-- Nhận event đã xác minh.
-- Dùng **unique key/transaction/atomic insert** vào database hoặc queue bền vững.
-- Nếu ID đã xử lý hoặc đã nhận thành công, trả **2xx idempotent** (theo provider contract) và không lặp side effect.
-- Lưu event ID ít nhất trong toàn bộ retry horizon của provider, không chỉ 10 phút.
-- Xử lý out-of-order events, retries với backoff, và tránh giả định exactly-once delivery.
+This lesson returns `409` so `webhookReplayStatus=409` is unambiguous. With **real webhooks**, many senders retry on any non-2xx status; returning 409 for an already-processed event can trigger endless retries. Production designs typically:
+- Accept verified events.
+- Use a **unique key / transaction / atomic insert** into a durable database or queue.
+- If the ID was already processed or durably accepted, return an **idempotent 2xx** (per provider contract) without repeating side effects.
+- Retain event IDs across the provider's entire retry horizon, not just 10 minutes.
+- Handle out-of-order deliveries and backoff retries, without assuming exactly-once network delivery.
 
-**Không tăng số dư, gửi email hay cấp quyền trước khi xác minh và lưu idempotency key bền vững.** `accepted.incrementAndGet()` trong demo chỉ tăng một counter test; không thay transaction hay durable queue.
+**Never increment balances, send emails, or grant permissions before verifying and durably persisting the idempotency key.** `accepted.incrementAndGet()` in the demo just bumps a test counter; it does not replace transactions or durable queues.
 
-### 7.4. Một vài chi tiết khó: headers và signature rotation
+### 7.4. Subtle Details: Headers and Secret Rotation
 
-- Nếu sender gửi nhiều signatures khi rotate secrets, protocol production có thể cho phép **bất kỳ signature từ active key nào** hợp lệ; demo chỉ chấp nhận **một signature header** để có format đơn giản. Đừng sao chép quy tắc này vào provider hỗ trợ multi-signature.
-- Hãy bảo đảm signed material có **định dạng phân định rõ** (demo dùng newline, ID/timestamp chỉ cho ASCII digits/identifier) để không bị ambiguous concatenation.
-- Đừng phân biệt lỗi 401 quá chi tiết cho public clients; log loại lỗi ở phía server không chứa secrets.
-- Không lấy event ID chưa xác thực để quyết định deduplication/trust. Cache chỉ được cập nhật **sau HMAC + freshness pass**.
-- Với secret bị lộ, revoke/rotate ngay và xác minh lại những events có rủi ro.
+- If a sender sends multiple signatures during secret rotation, production protocols may accept **any signature matching an active key**; the demo allows **only one signature header** for simplicity. Do not copy that restriction to providers supporting multi-signature headers.
+- Ensure signed material has **unambiguous delimiters** (the demo uses newlines and restricts ID/timestamp to ASCII digits/identifiers) so concatenation cannot be spoofed.
+- Do not expose detailed 401 failure reasons to public clients; log sanitized failure categories server-side without secrets.
+- Never use an unauthenticated event ID for deduplication or trust decisions. Update the cache **only after HMAC and freshness pass**.
+- If a secret leaks, revoke/rotate immediately and audit potentially forged past events.
 
-## 8. Công cụ nội bộ: xác thực token và giới hạn thao tác
+## 8. Internal Tools: Token Authentication and Operation Limits
 
-Công cụ nội bộ trên HTTP rất tiện cho developer automation, nhưng dễ biến thành một **remote-code-execution service** nếu handler nhận tham số rồi đưa thẳng vào `ProcessBuilder` hoặc shell.
+HTTP internal tools are handy for developer automation, yet easily become a **remote-code-execution service** if a handler feeds request parameters straight into `ProcessBuilder` or a shell.
 
-**Chỉ expose những thao tác đã định nghĩa và an toàn.** Ví dụ:
+**Expose only well-defined, safe operations.** For example:
 - `GET /health` → `ok` (read-only).
-- `POST /echo` → trả text sau khi kiểm tra token và size.
-- `POST /tools/upper` → đổi text thành uppercase với `Locale.ROOT`.
-- Không có endpoint chạy shell, đọc file tùy ý, xóa thư mục, mở URL tùy ý hay thao tác DB production.
+- `POST /echo` → echoes text after checking token and size.
+- `POST /tools/upper` → uppercases text using `Locale.ROOT`.
+- No endpoints running shell commands, reading arbitrary files, deleting directories, fetching arbitrary URLs, or mutating production DBs.
 
-Các POST local tool yêu cầu header `X-Local-Token` chứa một token 16-byte random được encode hex. Server kiểm tra token bằng `MessageDigest.isEqual` trên **hai chuỗi bytes cùng dạng ASCII hex**. Không nhầm so sánh token raw bytes với text hex: chúng khác độ dài/giá trị; test đã kiểm chứng vấn đề này và code cuối dùng cùng representation.
+Tool POST endpoints require header `X-Local-Token` carrying a hex-encoded 16-byte random token. The server verifies it using `MessageDigest.isEqual` on **two byte arrays in the same ASCII hex format**. Never compare raw token bytes against ASCII hex text: their lengths and bytes differ; tests caught this pitfall and the final code uses matching representations.
 
-**Không để token trong query string** vì dễ lọt vào logs/history. Demo tạo token ngẫu nhiên trong cùng process và truyền qua `HttpClient`; không in token vào stdout. Với tool thật, dùng OS user isolation, secret storage, TLS nếu không chỉ loopback, expiry/rotation và audit. Một service cục bộ còn có thể bị các tiến trình không đáng tin trên cùng máy truy cập: loopback không thay auth.
+**Never pass tokens in query strings** because they leak into logs and history. The demo generates a random token in-process and passes it via `HttpClient` without printing it to stdout. Real tools require OS user isolation, secret storage, TLS when not purely loopback, expiry/rotation, and auditing. Local services can still be reached by untrusted processes on the same machine: loopback is not authentication.
 
-### 8.1. Không dựa vào CORS làm authentication
+### 8.1. Do Not Rely on CORS as Authentication
 
-Một website độc hại có thể cố gửi requests từ browser tới `localhost` hoặc nhắm một service qua DNS rebinding/CSRF trong những bối cảnh nhất định. **CORS là cơ chế browser hạn chế việc đọc response, không phải lớp xác thực API**. Không thêm `Access-Control-Allow-Origin: *` cho endpoints có side effects hay secrets, và không xem việc thiếu CORS là đủ để ngăn mọi POST.
+A malicious webpage can attempt requests from a browser to `localhost` or target a local service via DNS rebinding/CSRF in certain contexts. **CORS is a browser mechanism restricting cross-origin response reads, not an API authentication layer.** Never add `Access-Control-Allow-Origin: *` to endpoints with side effects or secrets, and never rely on omitting CORS to block all POST requests.
 
-Trong production:
-- Xác thực token/Origin/CSRF theo đúng threat model.
-- Với local-only tools, dùng token không đoán được và exact method/path allowlist.
-- Không expose secret trong HTML/JS public.
-- Đặt limits và read timeouts, đặc biệt khi dùng GUI/browser.
+In production:
+- Validate tokens, Origin, and CSRF per threat model.
+- For local-only tools, enforce unguessable tokens and exact method/path allowlists.
+- Never embed secrets in public HTML/JS.
+- Enforce limits and read timeouts, especially when browsers/GUIs interact with the service.
 
-### 8.2. Chú ý Unicode khi biến đổi text
+### 8.2. Mind Unicode When Transforming Text
 
-`String.toUpperCase(Locale.ROOT)` là API hiện đại, nhưng uppercase **không phải chuyển đổi một-một code point** trong mọi ngôn ngữ. Một số ký tự có thể nở rộng hoặc thay representation. Demo xác nhận `"Hà Nội 🌏"` thành `"HÀ NỘI 🌏"`. Công cụ thực không nên dùng uppercase làm bảo mật để chuẩn hóa user identifiers/Unicode normalization/locale-dependent account names nếu schema không định nghĩa rõ quy tắc.
+`String.toUpperCase(Locale.ROOT)` is the modern API, though uppercasing is **not a 1:1 code-point mapping** across all languages. Some characters expand or alter representation. The demo confirms `"Hà Nội 🌏"` becomes `"HÀ NỘI 🌏"`. Real tools should not treat uppercasing as a security mechanism for normalizing user identifiers, Unicode forms, or locale-dependent usernames unless the schema defines strict rules.
 
-## 9. Thiết kế integration test tự chứa
+## 9. Designing a Self-Contained Integration Test
 
-Một test server tốt nên:
-1. **Sử dụng port 0 và 127.0.0.1**, không cần quyền administrator hay cấu hình port thủ công.
-2. Đăng ký tất cả contexts trước `start()`.
-3. Tạo executor có giới hạn, không giữ vô hạn threads.
-4. Sử dụng `HttpClient` chuẩn với connect/request timeout.
-5. Gửi requests thật qua TCP loopback, không chỉ gọi handler với mock object.
-6. Assert cả **status code**, response body, headers có liên quan và side effects.
-7. Kiểm thử đường thành công **và** lỗi (403, 401, 409, 413, 415, 405).
-8. Đóng server và executor trong `finally` để test không treo.
-9. Không in secrets/ports random/IDs dùng làm credential vào stdout.
-10. Khi có concurrency, test atomicity của deduplication và idempotency.
+A solid test server should:
+1. **Use port 0 and `127.0.0.1`**, avoiding admin privileges or manual port configuration.
+2. Register all contexts before `start()`.
+3. Configure a bounded executor instead of unbounded threads.
+4. Use standard `HttpClient` with connect and request timeouts.
+5. Send real requests over TCP loopback rather than just calling handlers with mock objects.
+6. Assert **status codes**, response bodies, relevant headers, and side effects.
+7. Test both happy paths **and** failure paths (403, 401, 409, 413, 415, 405).
+8. Shut down server and executor in `finally` so tests never hang.
+9. Never print secrets, random ports, or credential-like IDs to stdout.
+10. Under concurrency, test atomicity of deduplication and idempotency.
 
-**Không cần `Thread.sleep(...)` chờ server “warm-up”** trong trường hợp `server.start()` đã hoàn tất và client có thể gửi request. Nếu test có asynchronous processing thật, đồng bộ bằng latch/future/condition có timeout, không sleep đoán mò.
+**No `Thread.sleep(...)` is needed to wait for server "warm-up"** once `server.start()` has returned and the client can connect. If tests involve genuine asynchronous processing, synchronize with latches/futures/conditions with timeouts instead of guessing sleeps.
 
-### 9.1. Ma trận endpoint và HTTP response
+### 9.1. Endpoint and HTTP Response Matrix
 
-| Endpoint | Method | Điều kiện | Expected |
+| Endpoint | Method | Condition | Expected |
 | --- | --- | --- | --- |
-| `/health` | GET | Không yêu cầu token trong demo. | `200` + `ok`. |
-| `/echo` | POST | Token, text/plain, body ≤2048 bytes. | `200` + echo text. |
-| `/tools/upper` | POST | Token, text/plain, body ≤2048 bytes. | `200` + uppercase text. |
-| `/tools/upper` | POST | Thiếu token. | `403` + `forbidden`. |
-| `/webhook` | POST | Signature đúng, thời gian mới, event ID chưa thấy, JSON media type. | `202` + `accepted`. |
-| `/webhook` | POST | Gửi lại event đã nhận. | `409` trong **demo** (production thường 2xx idempotent). |
-| `/webhook` | POST | Body khác bytes được ký. | `401`. |
-| `/webhook` | POST | Timestamp hợp lệ về cú pháp nhưng quá cũ. | `401`. |
-| `/webhook` | POST | Body lớn hơn 2048 bytes. | `413`. |
-| `/webhook` | POST | Content-Type không phải application/json. | `415`. |
-| `/webhook` | GET | Không phải POST. | `405` + `Allow: POST`. |
-| Route khác | Bất kỳ | Không có context tương ứng. | `404`. |
+| `/health` | GET | No token required in demo. | `200` + `ok`. |
+| `/echo` | POST | Token, `text/plain`, body ≤ 2048 bytes. | `200` + echoed text. |
+| `/tools/upper` | POST | Token, `text/plain`, body ≤ 2048 bytes. | `200` + uppercase text. |
+| `/tools/upper` | POST | Missing token. | `403` + `forbidden`. |
+| `/webhook` | POST | Valid signature, fresh timestamp, unseen event ID, JSON media type. | `202` + `accepted`. |
+| `/webhook` | POST | Replay of already-received event. | `409` in **demo** (production typically idempotent 2xx). |
+| `/webhook` | POST | Body differs from signed bytes. | `401`. |
+| `/webhook` | POST | Syntactically valid but expired timestamp. | `401`. |
+| `/webhook` | POST | Body > 2048 bytes. | `413`. |
+| `/webhook` | POST | `Content-Type` is not `application/json`. | `415`. |
+| `/webhook` | GET | Not POST. | `405` + `Allow: POST`. |
+| Other routes | Any | No matching context. | `404`. |
 
-Một integration test cấp API nên kiểm tra thêm Content-Type response, không cache dữ liệu nhạy cảm, những headers bị lặp, request path có suffix giống context, malformed timestamp, signature không đúng định dạng, client disconnect và concurrency.
+API-level integration tests should additionally verify response `Content-Type`, no caching of sensitive responses, duplicate headers, suffix paths resembling contexts, malformed timestamps, malformed signatures, client disconnects, and concurrency.
 
-## 10. Chương trình Java 17+ đầy đủ: LocalWebhookLab.java
+## 10. Complete Java 17+ Program: LocalWebhookLab.java
 
-Đây là chương trình **runnable độc lập** (không Maven, Gradle, Spring hoặc thư viện ngoài):
-- Tạo server loopback/cổng tự chọn.
-- Định nghĩa health, echo, uppercase tool và webhook.
-- Sinh HMAC key 32 bytes và local token 16 bytes bằng `SecureRandom` chỉ cho session test.
-- Giới hạn body 2048 bytes qua `readNBytes(MAX_BODY+1)`.
-- Xác minh HMAC raw body, timestamp ±5 phút, ID deduplication trong process.
-- Client tự gửi positive và negative HTTP requests, assert expected statuses.
-- Dừng server và pool trong `finally`.
+This is a **standalone runnable program** (no Maven, Gradle, Spring, or external libraries):
+- Starts a loopback server on an OS-assigned port.
+- Defines health, echo, uppercase tool, and webhook endpoints.
+- Generates a 32-byte HMAC key and 16-byte local token via `SecureRandom` for the test session only.
+- Bounds body reads at 2048 bytes via `readNBytes(MAX_BODY + 1)`.
+- Verifies raw-body HMAC, ±5-minute timestamp freshness, and in-process ID deduplication.
+- Client sends positive and negative HTTP requests and asserts expected statuses.
+- Stops the server and thread pool in `finally`.
 
-### 10.1. Toàn bộ mã nguồn
+### 10.1. Complete Source Code
 
-Tạo file **`LocalWebhookLab.java`** lưu UTF-8:
+Create **`LocalWebhookLab.java`** saved in UTF-8:
 
 ```java
 import com.sun.net.httpserver.Headers;
@@ -838,25 +838,25 @@ public final class LocalWebhookLab {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compiling and Running
 
-Lưu file bằng UTF-8, mở terminal ở thư mục chứa file:
+Save the file in UTF-8 and open a terminal in its directory:
 
 ```bash
 javac --release 17 -encoding UTF-8 LocalWebhookLab.java
 java LocalWebhookLab
 ```
 
-- Chạy trên JDK 17+.
-- Không cần `--enable-preview`.
-- `HexFormat`, `record` (không dùng trong demo), `String.repeat`, `HttpClient` và `HttpServer` đều đã có trên Java17.
-- `HttpClient` trên Java17 **chưa phải AutoCloseable** theo API target, vì vậy code không đặt `HttpClient` vào try-with-resources. `HttpExchange` thì implements `AutoCloseable`.
-- Test client và server cùng process, khóa HMAC/token chỉ nằm trong RAM và không in ra ngoài.
-- Port được OS tự chọn; chương trình có `finally` để đóng server và pool.
+- Runs on JDK 17+.
+- Requires no `--enable-preview`.
+- `HexFormat`, `record` (unused in demo), `String.repeat`, `HttpClient`, and `HttpServer` all exist in Java 17.
+- `HttpClient` on Java 17 **is not yet `AutoCloseable`** in that target API, so the code does not wrap `HttpClient` in try-with-resources. `HttpExchange` does implement `AutoCloseable`.
+- Client and server share a process; HMAC key and token live in RAM only and are never printed.
+- Port is OS-chosen; the program uses `finally` to close the server and pool.
 
-### 10.3. Stdout đã thực thi
+### 10.3. Executed Stdout
 
-**Chương trình đã biên dịch thành công bằng `javac --release 17` và chạy trên OpenJDK 24.** Kết quả:
+**Compiled successfully with `javac --release 17` and executed on OpenJDK 24.** Result:
 
 ```text
 healthStatus=200
@@ -875,29 +875,29 @@ webhookMethodStatus=405
 acceptedEvents=1
 ```
 
-Đây là **14 dòng stdout đã kiểm chứng** từ một lượt chạy, không chứa cổng ngẫu nhiên hoặc secret.
+These **14 verified lines of stdout** came from one execution and contain no random ports or secrets.
 
-**Giải thích ý nghĩa:**
-- `healthStatus=200`: GET health endpoint hoạt động.
-- `echoStatus=200`/`echoBody=Hà Nội 🌏`: request đã có token và nội dung Unicode được echo đúng.
-- `toolStatus=200`/`toolBody=HÀ NỘI 🌏`: công cụ uppercase với `Locale.ROOT` hoạt động.
-- `unauthToolStatus=403`: thiếu local token, công cụ nội bộ không chạy.
-- `webhookAcceptedStatus=202`: header format/timestamp/HMAC/raw body hợp lệ, event ID mới.
-- `webhookReplayStatus=409`: gửi lại cùng event ID trong cửa sổ test bị từ chối **theo chính sách demo**.
-- `webhookTamperedStatus=401`: thay body khi vẫn dùng HMAC của body trước đó → signature mismatch.
-- `webhookExpiredStatus=401`: chữ ký đúng nhưng timestamp đã cũ 600 giây, ngoài tolerance 300 giây.
-- `webhookOversizeStatus=413`: body 3000 bytes vượt `MAX_BODY=2048`.
-- `webhookBadTypeStatus=415`: một POST không phải JSON media type bị chặn.
-- `webhookMethodStatus=405`: GET trên route chỉ cho POST bị từ chối.
-- `acceptedEvents=1`: chỉ có một sự kiện tới được nhánh `accepted.incrementAndGet()`; đây **không** phải xử lý giao dịch production.
+**Explanation:**
+- `healthStatus=200`: GET health endpoint works.
+- `echoStatus=200`/`echoBody=Hà Nội 🌏`: request carried the token and Unicode text echoed accurately.
+- `toolStatus=200`/`toolBody=HÀ NỘI 🌏`: uppercase tool with `Locale.ROOT` worked.
+- `unauthToolStatus=403`: missing local token; internal tool did not run.
+- `webhookAcceptedStatus=202`: header formats, timestamp, HMAC, raw body, and unseen event ID all passed.
+- `webhookReplayStatus=409`: replaying the same event ID within the test window was rejected **per demo policy**.
+- `webhookTamperedStatus=401`: altering the body while keeping the prior body's HMAC caused a signature mismatch.
+- `webhookExpiredStatus=401`: valid signature, but timestamp was 600 seconds old, outside the 300-second tolerance.
+- `webhookOversizeStatus=413`: 3000-byte body exceeded `MAX_BODY=2048`.
+- `webhookBadTypeStatus=415`: POST with a non-JSON media type was rejected.
+- `webhookMethodStatus=405`: GET to a POST-only route was rejected.
+- `acceptedEvents=1`: only one event reached `accepted.incrementAndGet()`; this is **not** production transaction processing.
 
-**Lưu ý:** endpoint `/webhook` không thực sự parse JSON, không lưu vào DB, không gọi service thanh toán và không có TLS. Đây là sandbox minh họa cho **phần nhận/xác minh HTTP webhook**, không phải webhook receiver production hoàn chỉnh.
+**Note:** the `/webhook` endpoint does not actually parse JSON, persist to a DB, call a payment service, or use TLS. This is an educational sandbox for **receiving/verifying HTTP webhooks**, not a complete production webhook receiver.
 
-## 11. Vì sao những dòng code này quan trọng?
+## 11. Why Do These Lines of Code Matter?
 
-### 11.1. Đọc đúng bytes và ngăn request quá lớn
+### 11.1. Reading Exact Bytes and Preventing Oversized Requests
 
-`readBounded()` gọi:
+`readBounded()` calls:
 
 ```java
 try (var in = ex.getRequestBody()) {
@@ -905,53 +905,53 @@ try (var in = ex.getRequestBody()) {
 }
 ```
 
-Hàm trả nhiều nhất `2049` bytes. Nếu dài hơn `2048`, handler trả `413` và không tiếp tục parse. Đọc thêm 1 byte là để phân biệt “đúng giới hạn” và “vượt giới hạn”, không cắt âm thầm rồi nhận nội dung sai.
+It returns at most `2049` bytes. If longer than `2048`, the handler returns `413` and stops parsing. Reading one extra byte distinguishes "at the limit" from "over the limit", without silently truncating and accepting corrupted content.
 
-**Không dùng `Content-Length` làm giới hạn duy nhất:** request có thể chunked hoặc không có header, proxy có thể giải nén trước khi chuyển tới ứng dụng. Khi file upload lớn hoặc body compression, cần limit tại reverse proxy, ingress và sau giải nén. Với stream input của JDK, việc đóng sớm có thể làm connection reuse bị ảnh hưởng, không được hiểu rằng server đã đọc sạch mọi bytes còn lại.
+**Do not rely on `Content-Length` as the sole limit:** requests may be chunked or omit the header, and proxies may decompress payloads before forwarding. For large file uploads or body compression, enforce limits at the reverse proxy, ingress, and post-decompression layers. With JDK input streams, early close can affect connection reuse; never assume the server drained every remaining byte.
 
-### 11.2. Header lặp và định dạng
+### 11.2. Repeated Headers and Format Validation
 
-`oneHeader(...)` chỉ cho phép một giá trị với header có ý nghĩa bảo mật. `timestamp` chỉ gồm digits ASCII, event ID chỉ gồm chữ/số/`_`/`-`, chữ ký có prefix `sha256=` và **64 hex lowercase chars**. Điều này hạn chế chuỗi mơ hồ và kích thước signature bất thường.
+`oneHeader(...)` permits only a single value for security-sensitive headers. `timestamp` accepts ASCII digits only, event ID accepts alphanumeric/`_`/`-` only, and the signature must have `sha256=` plus **64 lowercase hex characters**. This curbs ambiguous values and abnormal header sizes.
 
-**Không tự suy đây là header format của mọi provider.** Một số webhook sender có nhiều signature values trong một header trong giai đoạn secret rotation; lúc đó phải parse theo đúng format chính thức và verify tất cả active candidates theo policy.
+**Do not assume this matches every provider's header format.** Some webhook senders emit multiple signature values in one header during secret rotation; in those cases, parse per the official spec and verify against all active candidate keys per policy.
 
-### 11.3. Thứ tự chống giả mạo trước side effect
+### 11.3. Anti-Forgery Ordering Before Side Effects
 
-Webhook handler:
-1. Kiểm tra method/path.
-2. Kiểm tra JSON media type.
-3. Đọc body có giới hạn.
-4. Kiểm tra header formats.
-5. Kiểm tra timestamp khoảng ±300 giây.
-6. HMAC trên timestamp + ID + raw body, so sánh bytes.
-7. Dọn replay cache và từ chối duplicate ID.
-8. Mới tăng accepted counter và gửi 202.
+The webhook handler:
+1. Checks method and path.
+2. Checks JSON media type.
+3. Reads a bounded body.
+4. Validates header formats.
+5. Validates timestamp within ±300 seconds.
+6. Computes HMAC over timestamp + ID + raw body and compares bytes.
+7. Cleans the replay cache and rejects duplicate IDs.
+8. Only then increments `accepted` and sends 202.
 
-**Không đổi thứ tự** theo kiểu cập nhật DB trước rồi mới verify HMAC, hoặc lưu event ID chưa xác thực vào dedup store và làm hết quota. Có thể thực hiện schema validation trước hoặc sau signature tùy threat model và cost, nhưng phải tránh processing side effects trước authentication.
+**Never invert this order** to update a DB first and verify HMAC afterward, or insert an unauthenticated event ID into the dedup store and exhaust quota. Schema validation may happen before or after signature verification depending on threat model and cost, but side effects must wait until after authentication.
 
-### 11.4. Tạo response và đóng exchange
+### 11.4. Building Responses and Closing Exchanges
 
-`send(...)` đặt `Content-Type`, `Cache-Control`, `X-Content-Type-Options` **trước** `sendResponseHeaders`, ghi **đúng UTF-8 byte count**, và đóng output stream. Mỗi handler dùng `try (ex)` để dọn request/response ngay cả khi có exception. Trên connection đứt giữa chừng, có thể không gửi được error status mới; application không được cố gửi 500 sau khi headers đã commit.
+`send(...)` sets `Content-Type`, `Cache-Control`, and `X-Content-Type-Options` **before** `sendResponseHeaders`, writes the **exact UTF-8 byte count**, and closes the output stream. Each handler uses `try (ex)` to clean up request/response resources even on exceptions. On mid-stream disconnects, a new error status may no longer be sendable; never attempt to send 500 after headers commit.
 
-### 11.5. Đóng executor/server
+### 11.5. Closing the Executor and Server
 
-`server.stop(0)` và `pool.shutdownNow()` trong `finally` hợp lý cho một integration test nội bộ đã kết thúc. Với process production, cần `stop(delaySeconds)` theo chính sách, `shutdown()` + await termination có deadline, bảo đảm các event đã được nhận/queued hoàn tất hoặc được retry idempotently. Không dừng đột ngột một webhook processor đang ghi DB.
+`server.stop(0)` and `pool.shutdownNow()` in `finally` fit a finished internal integration test. Production processes need policy-aligned `stop(delaySeconds)` and `shutdown()` + bounded `awaitTermination`, ensuring accepted/queued events complete or retry idempotently. Never kill a webhook processor mid-DB-write.
 
-## 12. Khi nào cần đưa webhook local ra ngoài máy?
+## 12. When You Need to Expose a Local Webhook Externally
 
-**Webhook publisher trên Internet không thể gọi trực tiếp vào `127.0.0.1` của máy developer**, vì `127.0.0.1` trên máy sender là chính máy sender. Để nhận callbacks từ external provider trong quá trình phát triển, các lựa chọn gồm:
-- Dùng staging endpoint HTTPS với xác thực và chính sách network phù hợp.
-- Dùng tunnel HTTPS được tổ chức cho phép; tunnel forward tới loopback listener.
-- Dùng webhook CLI/fixture hoặc chức năng test delivery chính thức của provider.
-- Tạo delivery simulation trong integration tests nội bộ như `LocalWebhookLab`.
+**Internet webhook publishers cannot call `127.0.0.1` on a developer machine directly**, because `127.0.0.1` on the sender resolves to the sender's own host. To receive callbacks from external providers during development, options include:
+- Using an HTTPS staging endpoint with proper authentication and network policies.
+- Using an organization-approved HTTPS tunnel forwarding to your loopback listener.
+- Using the provider's official webhook CLI, fixtures, or test-delivery feature.
+- Running delivery simulations inside internal integration tests like `LocalWebhookLab`.
 
-Khi dùng tunnel, URL public có thể bị dò quét. **Không mang route `/tools/upper`, `/echo` hoặc route admin lên cùng tunnel công khai** nếu không thật sự được ủy quyền và bảo vệ. Một reverse proxy có thể chỉ forward `/webhook`, giới hạn request size, IP/rate limits và đặt TLS; receiver vẫn phải xác minh signature. Không gửi secrets cho chatbot/tài liệu/logs và không cố mở port public chỉ để “test nhanh”.
+When using a tunnel, public URLs can be probed by scanners. **Never expose `/tools/upper`, `/echo`, or admin routes on the same public tunnel** without full authorization and protection. A reverse proxy can forward only `/webhook`, enforce request size caps, IP/rate limits, and TLS; the receiver must still verify signatures. Never paste secrets into chatbots, docs, or logs, and never open public firewall ports just for a "quick test".
 
-Nếu **phát webhook** tới callback URL do người dùng khai, còn có nguy cơ SSRF (ví dụ localhost, private/metadata IP). Cần URL scheme allowlist, DNS/IP resolution checks trên connect, deny internal IP ranges, redirect policy, egress limits và authentication. Mã bài này là **receiver** và **không** nhận arbitrary callback URLs để tự gửi request.
+If **publishing webhooks** to user-supplied callback URLs, you also face SSRF risks (localhost, private/metadata IPs). Enforce URL scheme allowlists, DNS/IP resolution checks on connect, internal IP range blocks, redirect policies, egress limits, and authentication. This lesson's code is a **receiver** and **does not** fetch arbitrary user-supplied callback URLs.
 
-## 13. Nâng từ lab lên công cụ nội bộ có thể vận hành
+## 13. Upgrading from Lab to Operable Internal Tooling
 
-### 13.1. Application architecture
+### 13.1. Application Architecture
 
 ```text
 HTTPS ingress / API gateway (if needed)
@@ -975,249 +975,249 @@ HTTPS ingress / API gateway (if needed)
        Response 2xx when accepted
 ```
 
-Đây là kiến trúc tham khảo, **không phải chức năng đã được ví dụ triển khai**. Nếu cần long-running queue/worker, phải có môi trường vận hành và persistence, không spawn thread vô hạn cho mỗi webhook.
+This is a reference architecture, **not functionality already implemented by the example**. Long-running queues/workers require operational hosting and persistence rather than spawning unbounded threads per webhook.
 
-### 13.2. Secrets và tính minh bạch của tests
+### 13.2. Secrets and Test Hygiene
 
-- Mỗi integration nên có signing secret riêng; không commit vào Git/test fixtures.
-- Khi rotate secret, có key ID/version, khoảng thời gian overlap được duyệt.
-- Nếu secret bị lộ, revoke, xoay khóa và đánh giá event forging trong quá khứ.
-- Không log `Authorization`, `X-Local-Token`, HMAC signature hay raw JSON có PII.
-- Test không dùng production secrets hoặc callbacks tới địa chỉ bên ngoài.
-- Một mock server trong integration tests nên fail/stop nếu có request bất ngờ thay vì chấp nhận mọi path.
+- Give each integration its own signing secret; never commit secrets to Git or test fixtures.
+- When rotating secrets, use key IDs/versions and an approved overlap window.
+- If a secret leaks, revoke, rotate, and audit past events for potential forgery.
+- Never log `Authorization`, `X-Local-Token`, HMAC signatures, or raw JSON containing PII.
+- Tests must never use production secrets or send callbacks to external addresses.
+- A mock server in integration tests should fail/stop on unexpected paths rather than silently accepting everything.
 
-### 13.3. Idempotency, retry và ordering
+### 13.3. Idempotency, Retries, and Ordering
 
-Webhook publishers thường delivery **at least once**:
-- Event có thể đến nhiều lần, đến trễ hoặc đảo thứ tự.
-- Response 5xx/timeout thường làm publisher retry; giao thức của từng provider quy định lịch retry khác nhau.
-- Dùng event ID từ **metadata đã xác thực**, unique constraint trên database/queue và business transaction.
-- Không suy “event A rồi B” từ thứ tự HTTP nhận được.
-- Nếu nghiệp vụ không thể rollback, cân nhắc outbox/saga/compensating action.
-- Handler nên phản hồi sớm sau khi **durably accepted** thay vì chờ xử lý quá lâu rồi timeout.
+Webhook publishers typically deliver **at least once**:
+- Events can arrive multiple times, late, or out of order.
+- 5xx or timeout responses typically trigger publisher retries; each provider specifies its own backoff schedule.
+- Use the event ID from **authenticated metadata** with a unique constraint in the database/queue and business transaction.
+- Never infer "event A preceded B" solely from HTTP arrival order.
+- For non-rollbackable business actions, consider outbox/saga/compensating actions.
+- Handlers should respond promptly once **durably accepted**, rather than blocking long enough to time out.
 
 ### 13.4. Monitoring
 
-Ghi nhận (không rò secrets):
-- Requests/s, 2xx/4xx/5xx, 401 signature failures, 413/415, handler latency.
-- Số duplicate events, cache/database conflict rate, queue depth, retry count.
+Record (without leaking secrets):
+- Requests/s, 2xx/4xx/5xx counts, 401 signature failures, 413/415s, handler latency.
+- Duplicate event counts, cache/database conflict rates, queue depth, retry counts.
 - Body bytes, connection pool saturation, thread/executor utilization.
-- Clock drift/NTP health nếu dùng timestamp freshness.
-- Shutdown và số inflight jobs còn lại.
-- Correlation ID được sanitize/bounded.
+- Clock drift / NTP health when enforcing timestamp freshness.
+- Shutdown progress and remaining in-flight jobs.
+- Sanitized, bounded correlation IDs.
 
-Không gắn raw event ID, payload hay secret vào metrics labels có cardinality vô hạn. Nếu log event IDs phục vụ audit, áp dụng chính sách retention và PII phù hợp.
+Never attach raw event IDs, payloads, or secrets as unbounded-cardinality metric labels. If logging event IDs for auditing, apply retention and PII policies.
 
-### 13.5. Concurrency và shared state
+### 13.5. Concurrency and Shared State
 
-`HttpServer` có thể xử lý nhiều exchanges song song khi dùng executor. Mã bài dùng:
-- `AtomicInteger` để đếm event trong một JVM.
-- `ConcurrentHashMap.putIfAbsent` để tránh hai requests cùng event ID được nhận đồng thời trong một process.
-- `Mac` mới cho mỗi lần verify, tránh share mutable cryptographic state.
+`HttpServer` can process multiple exchanges concurrently with an executor. The lesson uses:
+- `AtomicInteger` to count events inside one JVM.
+- `ConcurrentHashMap.putIfAbsent` to prevent two concurrent requests with the same event ID from both being accepted in one process.
+- A fresh `Mac` per verification to avoid sharing mutable cryptographic state.
 
-Nhưng `ConcurrentHashMap.size()` rồi insert **không phải một quota atomic tuyệt đối** dưới tải song song; demo cache không thể thay thế Redis/DB với TTL/unique key, và không xử lý multiple JVM. Với production, dùng durable store có isolation/atomic uniqueness, bounded resource budgets và load tests.
+However, checking `ConcurrentHashMap.size()` then inserting **is not a strict atomic quota** under concurrent load; the demo cache cannot replace Redis/a DB with TTLs and unique keys, nor does it work across multiple JVMs. Production needs durable stores with atomic uniqueness, bounded resource budgets, and load testing.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| Bind `0.0.0.0` cho lab. | Vô tình expose endpoint ra LAN/Internet. | Bind `127.0.0.1`; khi cần public, qua gateway/TLS và review. |
-| Coi localhost là authentication. | Local processes/browser abuse. | Token/OS isolation + method/path allowlist. |
-| Sử dụng `Content-Length` làm quota duy nhất. | Chunked/mismatched headers và DoS. | Bounded stream read, proxy/app limits. |
-| `readAllBytes()` trên body không giới hạn. | Heap/memory pressure. | `readNBytes(MAX+1)` hoặc bounded InputStream. |
-| Dùng `GET` cho endpoint có side effects. | CSRF/caching/crawler có thể kích hoạt. | Method theo semantics, POST + authz/CSRF policy. |
-| Dùng query string để truyền local token. | Tokens lộ trong logs/history. | Header và secret storage phù hợp. |
-| Tin bất kỳ `X-Webhook-Signature` header. | Attacker tự điền header giả. | Tính lại HMAC bằng secret tin cậy. |
-| Ký JSON re-serialized thay vì raw body. | Chữ ký sai hoặc kiểm tra không đúng provider. | Verify chính xác signed bytes. |
-| Dùng `String.equals` để so sánh HMAC. | Timing side channel không cần thiết. | `MessageDigest.isEqual` trên bytes sau format validation. |
-| Ký timestamp nhưng không ký event ID. | Replay/dedup binding yếu. | Ký cả ID và timestamp nếu tự thiết kế protocol. |
-| Đọc timestamp nhưng không đưa vào signed bytes. | Attacker có thể sửa timestamp. | Authenticated timestamp. |
-| Lưu replay ID chỉ 5 phút khi chấp nhận ±5 phút. | Timestamp tương lai vẫn hợp lệ sau cache expiry. | Giữ ≥2×tolerance và durable processing records. |
-| Lưu event ID trước khi verify. | Attacker làm đầy cache hoặc chặn event thật. | Verify trước dedup insertion. |
-| Trả 409 cho duplicate webhook production. | Provider có thể retry vô hạn. | Idempotent 2xx theo provider contract. |
-| Dùng in-memory cache làm exactly-once guarantee. | Restart/multiple replicas làm mất dedup. | DB/queue unique constraint durable. |
-| Trả 2xx trước khi đã durably accepted. | Nếu crash, mất event mà sender nghĩ đã thành công. | Queue/transaction commit rồi ack. |
-| Parse/chạy business action trước signature. | Forged event kích hoạt side effects. | Verify raw body và auth trước. |
-| Tái dùng format HMAC demo cho Stripe/GitHub. | Verify sai format/headers. | Provider SDK/signing spec chính thức. |
-| Expose endpoint `/exec` chạy lệnh hệ điều hành. | RCE từ request input. | Allowlist các tác vụ thuần dữ liệu; không thực thi shell. |
-| Cho phép CORS `*` rồi coi tool an toàn. | CORS không phải authentication. | Authn/authz + CSRF/Origin policy phù hợp. |
-| Quên đóng `HttpExchange`/executor. | Leak connection/thread. | try-with-resources/finally, graceful shutdown. |
-| Gọi `sendResponseHeaders` hai lần sau lỗi. | Không thể đổi status đã commit. | Lỗi sau commit chỉ log/abort/close. |
-| Dùng `try(HttpClient c = ...)` khi compile Java 17. | Java17 `HttpClient` chưa AutoCloseable. | Client lifecycle theo target JDK. |
-| So sánh token raw bytes với token hex ASCII. | Authentication luôn thất bại. | Cùng định dạng và dùng constant-time byte compare. |
-| Xem demo nhận JSON là đã validate JSON. | Dữ liệu sai schema vẫn đến bước counter. | Sau verify dùng JSON parser/schema validation thật. |
+| Binding `0.0.0.0` in a lab. | Accidentally exposes endpoints on LAN/Internet. | Bind `127.0.0.1`; if public is needed, use gateway/TLS and review. |
+| Treating localhost as authentication. | Vulnerable to local processes/browser abuse. | Token/OS isolation + method/path allowlist. |
+| Using `Content-Length` as the sole quota. | Chunked/mismatched headers and DoS. | Bounded stream read, proxy/app limits. |
+| `readAllBytes()` on unbounded bodies. | Heap/memory pressure. | `readNBytes(MAX + 1)` or bounded `InputStream`. |
+| Using `GET` for endpoints with side effects. | CSRF/caching/crawlers can trigger them. | Follow method semantics: POST + authz/CSRF policy. |
+| Passing local tokens in query strings. | Tokens leak in logs and history. | Use headers and proper secret storage. |
+| Trusting any `X-Webhook-Signature` header. | Attackers supply forged headers. | Recompute HMAC using trusted secret. |
+| Signing re-serialized JSON instead of raw body. | Signature mismatches or broken provider checks. | Verify the exact signed bytes. |
+| Using `String.equals` to compare HMACs. | Unnecessary timing side channels. | `MessageDigest.isEqual` on bytes after format checks. |
+| Signing timestamp without signing event ID. | Weak replay/dedup binding. | Sign both ID and timestamp in custom protocols. |
+| Reading timestamp without including it in signed bytes. | Attackers can rewrite timestamps. | Authenticate the timestamp. |
+| Storing replay IDs for 5 min with ±5 min tolerance. | Future timestamps remain valid after cache expiry. | Retain ≥ 2× tolerance plus durable processing records. |
+| Inserting event IDs before verification. | Attackers fill cache or block legitimate events. | Verify before dedup insertion. |
+| Returning 409 for duplicate production webhooks. | Providers may retry endlessly. | Return idempotent 2xx per provider contract. |
+| Relying on an in-memory cache for exactly-once guarantees. | Restarts/replicas lose dedup state. | Durable DB/queue unique constraints. |
+| Returning 2xx before durably accepting. | Crash loses events the sender considers delivered. | Commit queue/transaction then ack. |
+| Parsing/running business actions before signature checks. | Forged events trigger side effects. | Verify raw body and auth first. |
+| Reusing demo HMAC format for Stripe/GitHub. | Format/header verification fails. | Follow official provider SDK/signing spec. |
+| Exposing `/exec` to run OS commands. | RCE via request input. | Allowlist pure data operations; never run a shell. |
+| Allowing CORS `*` and considering tools safe. | CORS is not authentication. | Proper authn/authz + CSRF/Origin policies. |
+| Forgetting to close `HttpExchange`/executor. | Connection/thread leaks. | try-with-resources/`finally`, graceful shutdown. |
+| Calling `sendResponseHeaders` twice after an error. | Cannot replace already-committed status. | Post-commit errors only log/abort/close. |
+| Wrapping `HttpClient` in `try` when targeting Java 17. | Java 17 `HttpClient` is not `AutoCloseable`. | Manage client lifecycle per target JDK. |
+| Comparing raw token bytes to ASCII hex text. | Authentication always fails. | Match encodings and use constant-time byte compare. |
+| Treating JSON reception in demo as JSON validation. | Invalid schemas reach the counter. | Parse and schema-validate JSON after verification. |
 
-## 15. Bộ kiểm thử mở rộng đáng thực hiện
+## 15. Extended Test Suite Worth Implementing
 
-**Test A — Local binding.** Chỉ có listener trên `127.0.0.1`, không mở unintended interface; chú ý container/network namespace.
+**Test A — Local binding.** Listener exists only on `127.0.0.1` with no unintended interfaces; verify container/network namespaces.
 
-**Test B — Port reuse.** Chạy nhiều instances song song với port 0; không conflict; shutdown giải phóng port/threads.
+**Test B — Port reuse.** Run multiple parallel instances with port 0; no conflicts; shutdown frees ports and threads.
 
-**Test C — Routes.** `/health-extra` hoặc `/webhook-extra` bị 404 theo exact route check; không bị prefix match chấp nhận nhầm.
+**Test C — Routes.** `/health-extra` and `/webhook-extra` get 404 via exact route checks instead of falling through prefix matches.
 
-**Test D — Method.** `GET /webhook` trả 405, `Allow: POST`; POST/method không phù hợp khác cũng bị reject.
+**Test D — Method.** `GET /webhook` returns 405 and `Allow: POST`; other inappropriate methods are also rejected.
 
-**Test E — Authentication.** Thiếu/sai local token trả 403, side effect không chạy. Token không xuất hiện trong stdout/logs.
+**Test E — Authentication.** Missing/wrong local token returns 403 with zero side effects. Tokens never appear in stdout/logs.
 
-**Test F — Unicode.** Echo `Hà Nội 🌏` chính xác, uppercase theo `Locale.ROOT`; xử lý invalid UTF-8 bằng decoder `CodingErrorAction.REPORT` ở môi trường production cần strict text validation (demo `new String(byte[],UTF_8)` có thể thay bytes lỗi bằng replacement characters).
+**Test F — Unicode.** Echoes `Hà Nội 🌏` accurately and uppercases with `Locale.ROOT`; handle invalid UTF-8 with `CharsetDecoder` `CodingErrorAction.REPORT` in production requiring strict validation (demo `new String(byte[], UTF_8)` may substitute replacement characters).
 
-**Test G — Bytes budget.** Body đúng `MAX_BODY` được chấp nhận nếu hợp lệ; body `MAX_BODY+1` trả 413; thử Content-Length absent/chunked và compression.
+**Test G — Byte budget.** Body of exact `MAX_BODY` is accepted if valid; `MAX_BODY + 1` returns 413; test missing `Content-Length`/chunked and compression.
 
-**Test H — Signature positive.** HMAC đúng trên timestamp + ID + raw body trả 202, chỉ một event được đếm.
+**Test H — Positive signature.** Valid HMAC over timestamp + ID + raw body returns 202 and increments once.
 
-**Test I — Body tamper.** Dùng signature của JSON A nhưng gửi JSON B (khác whitespace/bytes cũng vậy) phải 401.
+**Test I — Body tampering.** Using JSON A's signature with JSON B (even differing only in whitespace/bytes) must return 401.
 
-**Test J — Timestamp.** Timestamp quá cũ/tương lai ngoài ±300 giây bị 401; test boundary 300/301 giây có kiểm soát đồng hồ giả.
+**Test J — Timestamp.** Too old or too far in the future beyond ±300 seconds returns 401; test 300/301-second boundaries with a controlled fake clock.
 
-**Test K — Replay.** Gửi lại event ID đã verified, không tăng side effect. Test concurrency hai deliveries cùng ID để chỉ xử lý một lần.
+**Test K — Replay.** Resending a verified event ID does not increment side effects. Test two concurrent deliveries of the same ID to verify single processing.
 
-**Test L — Duplicate handling production.** Với durable DB, duplicate trả 2xx idempotent sau khi state đã được commit, không làm publisher retry vô nghĩa.
+**Test L — Production duplicate handling.** With a durable DB, duplicates return idempotent 2xx after state commit without triggering pointless publisher retries.
 
-**Test M — Header format.** Signature không có prefix, hex không đủ 64 chars, ký tự ngoài hex, duplicate headers, event ID quá dài, timestamp nonnumeric đều bị từ chối.
+**Test M — Header formats.** Signatures lacking prefix, shorter than 64 hex chars, non-hex chars, duplicate headers, overly long event IDs, and non-numeric timestamps are all rejected.
 
-**Test N — Secret rotation.** Trong thời gian overlap, signatures từ active secrets được chấp nhận theo provider spec; revoked secret bị từ chối.
+**Test N — Secret rotation.** During overlap windows, signatures from all active secrets are accepted per provider spec; revoked secrets are rejected.
 
-**Test O — HMAC vector.** Kiểm tra `Mac.getInstance("HmacSHA256")` bằng test vector chuẩn độc lập, không chỉ dùng cùng helper ở client và server để tránh shared-bug false positives.
+**Test O — HMAC vector.** Verify `Mac.getInstance("HmacSHA256")` against an independent standard test vector instead of relying solely on shared client/server helpers that could mask shared bugs.
 
-**Test P — Webhook schema.** Sau verify, malformed JSON/schema sai bị 400 và không kích hoạt business action; dùng JSON parser hiện đại (ví dụ Jackson) nếu ứng dụng đã chọn dependency phù hợp.
+**Test P — Webhook schema.** Post-verification, malformed JSON or invalid schema returns 400 without triggering business actions; use a modern JSON parser (e.g., Jackson) if your app selects that dependency.
 
-**Test Q — Retry/failure.** Sau DB/queue failure, không trả success 2xx giả; test idempotent retry và rollback.
+**Test Q — Retry/failure.** On DB/queue failure, never return fake 2xx success; test idempotent retries and rollbacks.
 
-**Test R — Slow clients.** Đặt read/request timeouts và concurrency quotas ở tầng vận hành; không để một client gửi 1 byte/phút giữ tài nguyên mãi.
+**Test R — Slow clients.** Configure operational read/request timeouts and concurrency quotas so a client sending 1 byte/min cannot hold resources forever.
 
-**Test S — Public exposure.** Nếu có tunnel, chỉ expose webhook receiver với HTTPS/TLS và auth, không forward internal tools.
+**Test S — Public exposure.** If tunneled, expose only the webhook receiver with HTTPS/TLS and auth, never internal tools.
 
-**Test T — SSRF.** Nếu app gửi outbound webhooks tới URL do khách hàng cấu hình, test private/loopback/metadata IP ranges, redirects, DNS rebinding; không liên quan trực tiếp đến local receiver demo.
+**Test T — SSRF.** If sending outbound webhooks to customer-configured URLs, test private/loopback/metadata IP ranges, redirects, and DNS rebinding (not directly part of the local receiver demo).
 
-**Test U — Logs.** Trước mọi error path, bảo đảm không log secret/HMAC/raw body có PII.
+**Test U — Logs.** Across all error paths, ensure secrets, HMACs, and raw PII bodies are never logged.
 
-**Test V — Graceful shutdown.** Đang có accepted jobs, dừng listener và drain queue theo deadline; không mất event đã ack.
+**Test V — Graceful shutdown.** With accepted jobs in flight, stop the listener and drain the queue within a deadline; lose no acked events.
 
-**Test W — Java compatibility.** Chạy trên đúng JDK target 17/21/25, kiểm tra `jdk.httpserver` module, `HttpClient` API và provider crypto.
+**Test W — Java compatibility.** Test on exact target JDKs 17/21/25, verifying `jdk.httpserver`, `HttpClient` APIs, and crypto providers.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. **Mock service:** thêm `GET /product/7` trả JSON nhỏ và `GET /product/999` trả 404, assert Content-Type và body. Cần exact route, không dùng arbitrary file paths.
-2. **Timeout test:** làm client tạo request với `HttpRequest.timeout(Duration...)`, thử server handler chậm và xác nhận timeout/error cleanup. Không chạy timeouts cực dài trong CI.
-3. **Webhook malformed header:** thêm test signature `sha256=abc`, timestamp chữ, event ID không hợp lệ; bảo đảm status 400/401 theo policy và counter giữ nguyên.
-4. **Strict UTF-8:** thay `new String(body, UTF_8)` bằng `CharsetDecoder` có `CodingErrorAction.REPORT`, trả 400 cho bytes không hợp lệ.
-5. **Replay cache test:** dùng clock được inject (thay vì gọi `Instant.now()` trực tiếp) để thử chính xác cửa sổ ±300 giây và TTL ≥600 giây.
-6. **Durable dedup:** dùng in-memory DB trong test hoặc DB thật ở integration environment với unique event ID; xác minh hai workers nhận cùng event không ghi side effect hai lần.
-7. **Secret rotation:** hỗ trợ hai keys có key IDs/versions, accept active signatures đúng format; không lưu secrets trong source code.
-8. **Schema validation:** sau HMAC pass, parse JSON và chỉ cho phép `event` thuộc allowlist; không tin trường `"paid"` tự cấp quyền thanh toán.
-9. **Metrics:** thêm counter cho 2xx/4xx/5xx, HMAC failures và request duration, tránh metric labels từ untrusted values.
-10. **Shutdown:** tạo signal/control path không public để stop server gracefully, đợi inflight requests hoàn thành, không cho endpoint admin không có auth.
-11. **Browser threat model:** viết test một trang cross-origin thử POST vào localhost, xác nhận token/Origin/CSRF policy chặn side effects, không cho CORS permissive.
-12. **Deployment:** so sánh local loopback fixture với staging HTTPS endpoint; ghi rành mạch những layers cần bổ sung khi có public callback.
+1. **Mock service:** add `GET /product/7` returning a small JSON body and `GET /product/999` returning 404, asserting `Content-Type` and body. Enforce exact routes without arbitrary file paths.
+2. **Timeout test:** build a client request with `HttpRequest.timeout(Duration...)`, test a slow server handler, and verify timeout/error cleanup. Avoid overly long timeouts in CI.
+3. **Malformed webhook headers:** add tests for signature `sha256=abc`, alphabetic timestamp, and invalid event ID; ensure 400/401 per policy and counter stays unchanged.
+4. **Strict UTF-8:** replace `new String(body, UTF_8)` with a `CharsetDecoder` configured with `CodingErrorAction.REPORT`, returning 400 on invalid bytes.
+5. **Replay cache test:** inject a `Clock` (instead of calling `Instant.now()` directly) to test the exact ±300s window and ≥600s TTL.
+6. **Durable dedup:** use an in-memory test DB or real integration DB with a unique event ID; verify two workers receiving the same event never record side effects twice.
+7. **Secret rotation:** support two keys with key IDs/versions accepting valid active signatures; never hardcode secrets in source.
+8. **Schema validation:** after HMAC passes, parse JSON and allow only allowlisted `event` values; never trust `"paid"` alone to authorize payment state.
+9. **Metrics:** add counters for 2xx/4xx/5xx, HMAC failures, and request duration without placing untrusted values in metric labels.
+10. **Shutdown:** build a non-public signal/control path to gracefully stop the server and drain in-flight requests, never exposing an unauthenticated admin endpoint.
+11. **Browser threat model:** write a test where a cross-origin page attempts a POST to localhost; confirm token/Origin/CSRF policies block side effects rather than enabling permissive CORS.
+12. **Deployment:** compare the local loopback fixture with a staging HTTPS endpoint; document every additional layer required for public callbacks.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1. Khi nào nên dùng `HttpServer` của JDK?**
+**Question 1. When should you use the JDK's `HttpServer`?**
 
-Khi cần HTTP listener gọn cho integration tests, local utilities hoặc server nội bộ nhỏ có security/operational requirements kiểm soát được. Không mặc định thay thế hạ tầng public gateway.
+When you need a compact HTTP listener for integration tests, local utilities, or small internal services with controlled security and operational requirements. Do not treat it as a default replacement for public gateway infrastructure.
 
-**Câu 2. Vì sao dùng port 0?**
+**Question 2. Why use port 0?**
 
-OS tự chọn port trống để tránh xung đột khi nhiều tests chạy song song; lấy lại bằng `server.getAddress().getPort()`.
+The OS picks an available port to prevent conflicts across parallel tests; retrieve it via `server.getAddress().getPort()`.
 
-**Câu 3. Bind `127.0.0.1` có ngăn mọi người không được phép không?**
+**Question 3. Does binding `127.0.0.1` block all unauthorized callers?**
 
-Không. Các tiến trình trên cùng máy vẫn có thể truy cập; tunnel/proxy có thể expose loopback. Cần auth/token và trust boundary.
+No. Processes on the same machine can still connect, and tunnels/proxies can expose loopback. Tokens, auth, and trust boundaries are still needed.
 
-**Câu 4. `HttpServer.createContext` có exact routing không?**
+**Question 4. Does `HttpServer.createContext` perform exact routing?**
 
-Không mặc định; contexts dùng longest prefix matching. Handler phải kiểm tra URI/method và 404 với đường dẫn sai.
+Not by default; contexts use longest prefix matching. Handlers must check URI/method and return 404 on invalid paths.
 
-**Câu 5. Trình tự trả status, headers và body là gì?**
+**Question 5. What is the sequence for returning status, headers, and body?**
 
-Set response headers → `sendResponseHeaders(status,length)` → `getResponseBody()` → write bytes → close response stream/exchange.
+Set response headers → `sendResponseHeaders(status, length)` → `getResponseBody()` → write bytes → close response stream/exchange.
 
-**Câu 6. HMAC webhook có nên tính trên JSON đã deserialize rồi serialize lại không?**
+**Question 6. Should webhook HMAC be computed over deserialized and re-serialized JSON?**
 
-Không nếu sender ký raw bytes. Phải dùng đúng signed material theo tài liệu provider, tránh thay đổi whitespace/order/encoding.
+Not if the sender signs raw bytes. Always use the exact signed material per provider documentation to avoid whitespace/order/encoding changes.
 
-**Câu 7. `MessageDigest.isEqual` dùng để làm gì?**
+**Question 7. What is `MessageDigest.isEqual` used for?**
 
-Để so sánh bytes của expected và received MAC/token theo cách thích hợp hơn một phép so sánh String thông thường cho thông tin xác thực.
+Comparing expected and received MAC/token bytes in a manner far more appropriate for secrets than ordinary `String` comparison.
 
-**Câu 8. Vì sao ký cả timestamp và event ID?**
+**Question 8. Why sign both the timestamp and event ID?**
 
-Timestamp giới hạn tuổi request, ID hỗ trợ deduplication; nếu chúng không được xác thực cùng body, attacker có thể sửa metadata để replay.
+Timestamp bounds request age and ID supports deduplication; unless authenticated alongside the body, attackers could tamper with metadata to replay requests.
 
-**Câu 9. Chỉ kiểm tra chữ ký hợp lệ có chống replay không?**
+**Question 9. Does checking a valid signature alone prevent replay?**
 
-Không. Một request cũ có chữ ký đúng vẫn có thể gửi lại. Cần freshness + dedup/idempotent processing.
+No. An old request with a valid signature can still be resent. Freshness + deduplication/idempotent processing are required.
 
-**Câu 10. Vì sao replay cache 300 giây có thể thiếu với tolerance ±300 giây?**
+**Question 10. Why might a 300-second replay cache be too short for ±300-second tolerance?**
 
-Một timestamp tương lai được chấp nhận ở thời điểm đầu và vẫn hợp lệ trong 600 giây. Nếu ID cache mất quá sớm, replay vẫn qua freshness check.
+A future timestamp accepted initially remains valid for 600 seconds. If the ID cache expires too early, a replay still passes the freshness check.
 
-**Câu 11. Vì sao production không nên trả 409 cho event đã xử lý?**
+**Question 11. Why shouldn't production return 409 for an already-processed event?**
 
-Một số publishers retry khi non-2xx, gây vòng lặp; thường phản hồi 2xx idempotent cho duplicate đã xử lý theo provider contract.
+Many publishers retry on non-2xx responses, creating infinite loops; typically return an idempotent 2xx for already-handled duplicates per provider contract.
 
-**Câu 12. Có thể dựa vào `Content-Length` để tránh request quá lớn không?**
+**Question 12. Can you rely on `Content-Length` to prevent oversized requests?**
 
-Không. Header có thể thiếu hoặc không phản ánh bytes thực/decoded; bounded reading và ingress limits cần thiết.
+No. The header may be missing or differ from actual/decoded bytes; bounded reading and ingress limits are required.
 
-**Câu 13. Vì sao nên dùng token trên `/tools/upper` dù chỉ bound localhost?**
+**Question 13. Why require a token on `/tools/upper` even when bound to localhost?**
 
-Bởi local process khác và một số browser-origin threats vẫn tồn tại; token chặn callers không được phép trước khi xử lý input.
+Because other local processes and certain browser-origin threats still exist; a token blocks unauthorized callers before processing input.
 
-**Câu 14. Demo có thực sự xác minh JSON schema và cập nhật đơn hàng không?**
+**Question 14. Does the demo actually validate JSON schemas and update orders?**
 
-Không. Nó chỉ verify HTTP/HMAC/freshness, đếm một event và trả 202. Schema/business/DB là bước phát triển tiếp.
+No. It only verifies HTTP/HMAC/freshness, increments a counter, and returns 202. Schema/business/DB logic are subsequent steps.
 
-**Câu 15. Vì sao `AtomicInteger` và `ConcurrentHashMap` không đủ cho event delivery production?**
+**Question 15. Why are `AtomicInteger` and `ConcurrentHashMap` insufficient for production event delivery?**
 
-Chúng chỉ tồn tại trong một process, mất khi restart, không chia sẻ giữa replicas và không thay durable transaction/queue.
+They exist only in one process, vanish on restart, are not shared across replicas, and do not replace durable transactions or queues.
 
-**Câu 16. Khác gì giữa webhook receiver và webhook publisher?**
+**Question 16. What distinguishes a webhook receiver from a webhook publisher?**
 
-Receiver nhận và xác thực callback. Publisher gửi callback tới URL đã đăng ký; publisher phải phòng SSRF khi URL do khách hàng cung cấp.
+A receiver accepts and authenticates callbacks. A publisher dispatches callbacks to registered URLs; publishers must guard against SSRF on customer-supplied URLs.
 
-**Câu 17. API `HttpClient` Java 17 có thể dùng trong try-with-resources không?**
+**Question 17. Can Java 17 `HttpClient` be used in try-with-resources?**
 
-Không theo API target Java 17; `HttpClient` thời điểm đó chưa implements `AutoCloseable`. Chương trình dùng client trong phạm vi try/finally của server, không trực tiếp `try (client)`.
+Not in the Java 17 target API; `HttpClient` did not implement `AutoCloseable` then. The program scopes the client within the server's `try/finally` without `try (client)`.
 
-**Câu 18. Điều gì giúp kiểm thử không phụ thuộc thời gian/port?**
+**Question 18. What keeps tests independent of timing and ports?**
 
-Port 0, assertions trên status/body thay vì port, timestamp tạo ngay trước request; với kiểm thử boundaries chính xác cần inject Clock/fake time.
+Port 0, asserting status/body rather than ports, generating timestamps right before requests, and injecting a `Clock`/fake time when testing exact boundaries.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Xác định rõ server đang phục vụ test fixture, webhook local hay công cụ nội bộ; ghi trust model.
-- [ ] Bind `127.0.0.1` và port 0 cho test, không expose public khi chưa được phê duyệt.
-- [ ] Dùng `HttpServer`/`HttpExchange` Java17+ với exact path + method checks.
-- [ ] Set status/headers trước body, tính `Content-Length` theo UTF-8 bytes và đóng exchange.
-- [ ] Giới hạn request body thực bằng read budget, reject bằng 413; thêm timeouts/concurrency limits.
-- [ ] Đặt đúng Content-Type, 405 + Allow, 401/403/415, no-store và security headers phù hợp.
-- [ ] Bảo vệ internal tools bằng token mạnh, không thực thi shell/file/URL tùy ý từ request.
-- [ ] Verify webhook theo **provider signing spec**; với custom lab, ký timestamp + ID + raw body và so sánh HMAC bằng bytes.
-- [ ] Giới hạn timestamp freshness, replay, retained IDs và event count; không tin in-memory cache như durable idempotency.
-- [ ] Thực hiện side effects chỉ sau authentication + schema validation + idempotency transaction.
-- [ ] Với duplicate đã được xử lý, dùng phản hồi idempotent theo quy định sender để không gây retry vô hạn.
-- [ ] Lưu/rotate secrets ngoài source code, không log payload chứa PII hoặc signature.
-- [ ] Nếu cần Internet delivery, triển khai HTTPS/tunnel được phép, chỉ expose webhook cần thiết; không public hóa local tools.
-- [ ] Chống SSRF nếu hệ thống gửi outbound callback tới user-supplied URL.
-- [ ] Test positive và negative cases: token thiếu, signature sai, replay, stale, oversized, bad Content-Type/method và Unicode.
-- [ ] Dừng server/pool trong finally; production dùng graceful shutdown + durable queue.
-- [ ] Kiểm tra JDK/provider/HTTP proxy nếu nâng cấp môi trường.
-- [ ] Giữ API Java17+ và tài liệu bảo mật hiện hành; không xây dựng listener dựa vào thư viện legacy thiếu security controls.
+- [ ] Identify whether the server is a test fixture, local webhook, or internal tool; document the trust model.
+- [ ] Bind `127.0.0.1` and port 0 for tests; never expose publicly without approval.
+- [ ] Use Java 17+ `HttpServer`/`HttpExchange` with exact path + method checks.
+- [ ] Set status/headers before the body, compute `Content-Length` in UTF-8 bytes, and close the exchange.
+- [ ] Bound actual request body bytes with a read budget, rejecting with 413; add timeouts/concurrency limits.
+- [ ] Set accurate `Content-Type`, 405 + `Allow`, 401/403/415, `no-store`, and appropriate security headers.
+- [ ] Protect internal tools with strong tokens; never execute arbitrary shell/file/URL actions from requests.
+- [ ] Verify webhooks per the **provider signing spec**; for custom labs, sign timestamp + ID + raw body and compare HMACs as bytes.
+- [ ] Bound timestamp freshness, replays, retained IDs, and event counts; do not treat an in-memory cache as durable idempotency.
+- [ ] Perform side effects only after authentication + schema validation + idempotent transaction.
+- [ ] For already-processed duplicates, return the sender-expected idempotent response to prevent infinite retries.
+- [ ] Store/rotate secrets outside source code; never log PII payloads or signatures.
+- [ ] If Internet delivery is required, use approved HTTPS/tunnels exposing only the necessary webhook; keep local tools private.
+- [ ] Prevent SSRF if sending outbound callbacks to user-supplied URLs.
+- [ ] Test positive and negative cases: missing token, bad signature, replay, stale timestamp, oversized body, wrong `Content-Type`/method, and Unicode.
+- [ ] Stop server/pool in `finally`; in production use graceful shutdown + durable queues.
+- [ ] Re-verify JDK/provider/HTTP proxies when upgrading environments.
+- [ ] Use current Java 17+ APIs and security practices; avoid legacy listeners lacking security controls.
 
-## 19. Tham khảo chính thức và bảo mật
+## 19. Official and Security References
 
-- [Java 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tạo listener, context matching, port, executor, start/stop.
-- [Java 17 — HttpExchange](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response streams, sendResponseHeaders, close semantics, status/body ordering.
-- [Java 17 — HttpHandler](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): xử lý một request exchange.
+- [Java 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): creating listener, context matching, port, executor, start/stop.
+- [Java 17 — HttpExchange](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response streams, `sendResponseHeaders`, close semantics, status/body ordering.
+- [Java 17 — HttpHandler](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): handling a request exchange.
 - [Java 17 — Headers](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/Headers.html): set/add/get, case-insensitive header names.
-- [Java 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client dùng trong integration tests.
+- [Java 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client used in integration tests.
 - [Java 17 — HttpRequest](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.html): POST bodies, headers, per-request timeouts.
 - [Java 17 — Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HMAC-SHA256.
-- [Java 17 — MessageDigest](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): `isEqual` cho MAC/token bytes.
-- [Java 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): sinh secrets ngẫu nhiên trong demo.
-- [Java 17 — HexFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html): hex encode/decode signatures và token.
-- [Java 17 — InputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html): `readNBytes`, close và bounded reading.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): status codes, methods, headers và resource semantics.
-- [OWASP — Webhook Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html): HMAC verification raw body, replay, idempotency, timestamp, token/secret rotation, SSRF và payload limits.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF/Origin và hạn chế về CORS đối với tools dùng trong browser.
+- [Java 17 — MessageDigest](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): `isEqual` for MAC/token bytes.
+- [Java 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): generating random secrets in the demo.
+- [Java 17 — HexFormat](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HexFormat.html): hex encoding/decoding for signatures and tokens.
+- [Java 17 — InputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InputStream.html): `readNBytes`, close, and bounded reading.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): status codes, methods, headers, and resource semantics.
+- [OWASP — Webhook Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html): raw-body HMAC verification, replay, idempotency, timestamps, token/secret rotation, SSRF, and payload limits.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF/Origin and CORS limitations for browser-accessible tools.

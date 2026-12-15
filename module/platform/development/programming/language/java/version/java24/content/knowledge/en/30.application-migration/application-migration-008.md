@@ -1,93 +1,93 @@
-# Thiết lập baseline về startup, latency, throughput và footprint trước nâng cấp
+# Establishing Startup, Latency, Throughput, and Footprint Baselines Before Upgrading
 
-## 1. Vì sao phải đo **trước** khi thay JDK?
+## 1. Why Measure **Before** Swapping the JDK?
 
-Khi nâng cấp ứng dụng từ một bản Java đang vận hành (ví dụ JDK 17 hoặc 21) lên **Java 24**, việc ứng dụng **biên dịch được** và **đạt unit tests** mới chỉ chứng minh một phần tính tương thích. JVM, JIT compiler, garbage collector, class loading, AOT/CDS, bảo mật, networking, scheduling và nhiều thư viện chuẩn đều có thể thay đổi. Một service có thể vẫn trả HTTP 200 nhưng **mất thêm 1 giây để sẵn sàng**, **p99 latency tăng**, **throughput giảm** hoặc **vượt hạn mức bộ nhớ container**.
+When upgrading a running Java application (e.g., from JDK 17 or 21) to **Java 24**, verifying that the application **compiles** and **passes unit tests** proves only part of compatibility. The JVM, JIT compiler, garbage collector, class loading, AOT/CDS, security, networking, scheduling, and many standard libraries can all change. A service can keep returning HTTP 200 while **taking an extra second to become ready**, experiencing **higher p99 latency**, **lower throughput**, or **exceeding container memory limits**.
 
-Vì vậy, trước khi đổi JDK, cần thu thập một **baseline (đường chuẩn)**: một bộ số đo, cách đo, dữ liệu đầu vào, môi trường và tiêu chí thành công có thể **tái hiện**. Baseline không phải một con số từ `java -version`, một biểu đồ JVM heap hay một lần chạy benchmark trên máy lập trình viên.
+Therefore, before switching JDKs, capture a **baseline**: a reproducible set of measurements, measurement methodology, input data, environment details, and success criteria. A baseline is not a single number from `java -version`, a JVM heap chart, or one benchmark run on a developer laptop.
 
-Bài học **“Thiết lập baseline về startup, latency, throughput và footprint trước nâng cấp”** nằm trong chương **Nâng cấp ứng dụng lên Java 24**, thuộc module **JAVA_VERSION_JAVA24**. Mục tiêu là biết **đo cái gì, đo ở đâu, đo trong điều kiện nào, lưu những gì và kết luận ra sao** trước khi thử JDK mới.
+The lesson **"Establishing Startup, Latency, Throughput, and Footprint Baselines Before Upgrading"** belongs to the **Upgrading Applications to Java 24** chapter in module **JAVA_VERSION_JAVA24**. Its goal is knowing **what to measure, where to measure, under what conditions, what to record, and how to conclude** before testing the new JDK.
 
-> **Phạm vi cập nhật ngày 29/11/2026:** Java 24 là mốc lịch sử của các thay đổi đáng học trong module, **không phải bản JDK mới nhất**. **JDK 27 đã phát hành** và các công cụ được sử dụng trong bài như **GC unified logging, Java Flight Recorder (JFR), `jcmd` và Native Memory Tracking (NMT)** vẫn phù hợp trên JDK 24–27. Đối với dự án mới, hãy chọn **JDK/bản phân phối còn được vendor hỗ trợ** theo chính sách tổ chức. Không khuyến nghị trì hoãn bản vá bảo mật chỉ để giữ Java 24. Phương pháp ở đây cũng dùng được khi nâng từ JDK 17/21 sang JDK 25/27 hoặc một dòng JDK đang được bảo trì khác.
+> **Currency note as of 29/11/2026:** Java 24 marks the historical milestone of notable changes studied in this module, **not the latest JDK release**. **JDK 27 has already shipped**, and the tools used here — **GC unified logging, Java Flight Recorder (JFR), `jcmd`, and Native Memory Tracking (NMT)** — remain valid on JDK 24–27. For new projects, select a **vendor-supported JDK/distribution** under organizational policy. Delaying security patches merely to stay on Java 24 is not recommended. The methodology here also applies when upgrading from JDK 17/21 to JDK 25/27 or any other maintained JDK line.
 
-**Bốn nhóm bắt buộc phải có:**
+**Four mandatory metric groups:**
 
-1. **Startup** — từ lúc **khởi chạy process** đến lúc dịch vụ **thực sự sẵn sàng** nhận yêu cầu.
-2. **Latency** — phân phối thời gian phản hồi, đặc biệt **p50/p95/p99** và đuôi chậm.
-3. **Throughput** — số thao tác **hoàn thành thành công** trong một giây tại cùng khối lượng và giới hạn tài nguyên.
-4. **Footprint** — dung lượng heap, native memory, **RSS/container working set** và headroom thực tế.
+1. **Startup** — from **process launch** until the service is **genuinely ready** to serve requests.
+2. **Latency** — response-time distribution, especially **p50/p95/p99** and the slow tail.
+3. **Throughput** — operations **completed successfully** per second under identical load and resource limits.
+4. **Footprint** — heap usage, native memory, **RSS/container working set**, and real headroom.
 
-Hai nhóm nên thu thập kèm theo là **tỷ lệ lỗi/timeout** và **CPU/GC/safepoint activity**: chúng giúp giải thích biến động của bốn nhóm chính, đồng thời ngăn việc công bố số liệu “tốt hơn” vì chương trình không hoàn tất công việc.
+Two companion groups to collect alongside them are **error/timeout rates** and **CPU/GC/safepoint activity**: they explain movements in the four primary groups while preventing claims of "better numbers" when the program simply failed to finish its work.
 
-Nguồn nền tảng: [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html), [Oracle JDK 24 `java` manual](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html), [Oracle JDK 24 Diagnostic Tools](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html).
+Foundational sources: [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html), [Oracle JDK 24 `java` manual](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html), [Oracle JDK 24 Diagnostic Tools](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html).
 
-## 2. Định nghĩa chỉ số sao cho hai lần đo **thực sự so sánh được**
+## 2. Defining Metrics So Two Runs Are **Truly Comparable**
 
-Một baseline hữu ích phải có **định nghĩa, đơn vị, cửa sổ quan sát và nguồn số liệu** thống nhất.
+A useful baseline needs consistent **definitions, units, observation windows, and data sources**.
 
-| Nhóm | Chỉ số tối thiểu | Đơn vị | Lưu ý |
+| Group | Minimum metric | Unit | Notes |
 | --- | --- | --- | --- |
-| Startup | **Process launch → readiness** | ms hoặc giây | Đo **từ ngoài JVM**; không dùng riêng thời gian trong `main()` |
-| Startup | Launch → **first successful business request** | ms | Readiness 200 không chứng minh kết nối DB/cache và request thật đã ấm |
-| Startup | **Warmup time** tới steady-state | giây | Khác với readiness: ứng dụng có thể ready khi JIT/class loading còn tiếp diễn |
-| Latency | **p50, p95, p99, max** theo endpoint/transaction | ms | Lấy trên **requests thành công**, báo lỗi/timeout **riêng**, không giấu thất bại |
-| Latency | **Timeout/error rate** | % hoặc count | Timeout cần được tính trong hệ quả SLA, không tự xóa khỏi dashboard |
-| Throughput | **Successful operations per second** | req/s, jobs/s, records/s | “Thành công” phải cùng định nghĩa nghiệp vụ |
-| Throughput | **Sustained throughput at specified load** | req/s | So ở **cùng arrival rate và concurrency/capacity** |
-| Footprint | **Java heap used/committed/max** | MiB | `-Xmx` là giới hạn, **không phải** số RAM JVM đang dùng |
-| Footprint | **RSS / container memory working set** | MiB | Còn có stacks, metaspace, code cache, direct/native memory |
-| Footprint | **Peak memory và OOM count** | MiB, lần | Trung bình RSS thấp nhưng peak vượt cgroup limit vẫn hỏng |
-| Chẩn đoán | GC pauses, GC CPU, safepoints, CPU throttling | ms, %, lần | Chỉ để tìm nguyên nhân, không thay thế chỉ số ứng dụng |
+| Startup | **Process launch → readiness** | ms or seconds | Measure **outside the JVM**; do not rely solely on timers inside `main()` |
+| Startup | Launch → **first successful business request** | ms | Readiness 200 does not prove DB/cache connections and real requests are warm |
+| Startup | **Warmup time** to steady-state | seconds | Distinct from readiness: an app can report ready while JIT/class loading continue |
+| Latency | **p50, p95, p99, max** per endpoint/transaction | ms | Compute over **successful requests**; report errors/timeouts **separately**, never hide failures |
+| Latency | **Timeout/error rate** | % or count | Timeouts must count toward SLA impact, not be stripped from dashboards |
+| Throughput | **Successful operations per second** | req/s, jobs/s, records/s | "Success" must share the same business definition |
+| Throughput | **Sustained throughput at specified load** | req/s | Compare at the **same arrival rate and concurrency/capacity** |
+| Footprint | **Java heap used/committed/max** | MiB | `-Xmx` is a cap, **not** total RAM consumed by the JVM |
+| Footprint | **RSS / container memory working set** | MiB | Also includes stacks, metaspace, code cache, direct/native memory |
+| Footprint | **Peak memory and OOM count** | MiB, count | Low average RSS still fails if peaks breach cgroup limits |
+| Diagnostics | GC pauses, GC CPU, safepoints, CPU throttling | ms, %, count | Explain root causes; never substitute for application metrics |
 
-**Không dùng trung bình thay cho phân vị.** Nếu 99% yêu cầu rất nhanh nhưng 1% chậm hàng trăm mili giây, average có thể vẫn đẹp trong khi SLO p99 thất bại. **P95/P99 tính trên cùng một cửa sổ và cùng tập thao tác** mới có ý nghĩa; đừng so p99 của endpoint tìm kiếm với p99 của toàn API.
+**Never replace percentiles with averages.** If 99% of requests are fast while 1% stall for hundreds of milliseconds, averages look healthy while p99 SLOs fail. **P95/P99 computed over the same window and operation set** are what matter; do not compare search-endpoint p99 against whole-API p99.
 
-### 2.1. Công thức và đơn vị
+### 2.1. Formulas and Units
 
-Với tổng số `N_ok` giao dịch thành công trong khoảng đo **`T_seconds`**:
+Given `N_ok` successful transactions in measurement window **`T_seconds`**:
 
 \[
 \text{Successful throughput} = \frac{N_{\mathrm{ok}}}{T_{\mathrm{seconds}}}
 \]
 
-Với `N_total` giao dịch được phát:
+Given `N_total` issued transactions:
 
 \[
 \text{Error rate} = \frac{N_{\mathrm{failed}}}{N_{\mathrm{total}}} \times 100\%
 \]
 
-Ví dụ minh họa: trong **120 giây** hoàn thành **144.000** requests thành công, throughput là **1.200 req/s**. Nếu có **800 timeout** cùng cửa sổ, **không** được chỉ ghi “1.200 req/s” mà bỏ tỷ lệ thất bại. Một kết quả “nhiều req/s hơn nhưng tỷ lệ lỗi cao” có thể là **hồi quy**, không phải cải tiến.
+Illustrative example: over **120 seconds**, **144,000** successful requests yield **1,200 req/s**. If **800 timeouts** occurred in the same window, **never** report just "1,200 req/s" while omitting failure rate. "Higher req/s with higher error rate" can be a **regression**, not an improvement.
 
-**Latency p99** là mức thời gian sao cho xấp xỉ **99% số quan sát không vượt quá mức đó**. Các thư viện thống kê có quy tắc nội suy/ước lượng khác nhau; ghi rõ phương pháp và dùng **cùng công cụ** cho mọi lần chạy.
+**Latency p99** is the threshold below which approximately **99% of observations fall**. Statistical libraries differ in interpolation/estimation rules; document the method and use the **same tool** across all runs.
 
-## 3. Khóa những biến số nào trước benchmark?
+## 3. Which Variables Must Be Locked Before Benchmarking?
 
-Nếu môi trường khác nhau, kết quả có thể phản ánh **khác biệt cấu hình**, không phải khác biệt của JDK.
+If environments differ, measurements can reflect **configuration differences** rather than JDK differences.
 
-| Biến số | Cần cố định/ghi lại | Tại sao |
+| Variable | Must lock/record | Why |
 | --- | --- | --- |
-| **Artifact** | Git commit, checksum JAR, dependencies, schema DB, configuration version | Thay source/library đồng thời sẽ không thể quy kết hiệu ứng JDK |
-| **JDK** | Vendor, `java --version`, exact build, architecture, VM options | Mỗi build và provider có thể khác nhau |
-| **CPU** | Core count, CPU model, CPU quota/period, cpuset, SMT, throttling | JIT/GC/thread scheduling phụ thuộc tài nguyên |
-| **Memory** | Container limit, `-Xms`/`-Xmx`, direct memory policy, page size | Heap size và native headroom thay latency/RSS |
-| **GC** | Collector thực tế, GC-specific flags và log setup | G1/ZGC/Shenandoah có thuật toán khác nhau |
-| **CDS/AOT** | Cache nào đã tồn tại, còn hợp lệ hay không, train/profile mode | Tác động mạnh lên startup/warmup |
-| **Concurrency** | Số client connections, inflight requests, workers, virtual/platform threads | Chênh lệch contention và queueing |
-| **Dữ liệu** | DB snapshot, tỷ lệ cache hits, payload distribution, key cardinality | Cold/warm cache thay hiệu năng |
-| **Network** | Load generator, RTT, TLS, DNS, proxy/load balancer | p99 thường nằm ngoài JVM |
-| **JVM instrumentation** | JFR, GC logs, NMT, profiler, agents, metrics exporters | Việc đo **cũng** tạo overhead |
-| **OS & runtime** | Kernel, filesystem, container runtime, image digest, cgroups v1/v2 | Thay đổi memory/cpu accounting |
-| **Thời gian** | Time window, background jobs, cron, compaction, deploy events | Nhiễu do công việc ngoài benchmark |
+| **Artifact** | Git commit, JAR checksum, dependencies, DB schema, config version | Changing source/libraries simultaneously makes attributing JDK effects impossible |
+| **JDK** | Vendor, `java --version`, exact build, architecture, VM options | Builds and providers can differ |
+| **CPU** | Core count, CPU model, CPU quota/period, cpuset, SMT, throttling | JIT/GC/thread scheduling depend on CPU resources |
+| **Memory** | Container limit, `-Xms`/`-Xmx`, direct memory policy, page size | Heap size and native headroom alter latency/RSS |
+| **GC** | Actual collector, GC-specific flags, and log setup | G1/ZGC/Shenandoah use different algorithms |
+| **CDS/AOT** | Whether cache exists and is valid, train/profile mode | Strongly affects startup/warmup |
+| **Concurrency** | Client connections, inflight requests, workers, virtual/platform threads | Changes contention and queueing |
+| **Data** | DB snapshot, cache hit rate, payload distribution, key cardinality | Cold/warm caches shift performance |
+| **Network** | Load generator, RTT, TLS, DNS, proxy/load balancer | p99 often originates outside the JVM |
+| **JVM instrumentation** | JFR, GC logs, NMT, profilers, agents, metrics exporters | Observation **itself** adds overhead |
+| **OS & runtime** | Kernel, filesystem, container runtime, image digest, cgroups v1/v2 | Changes memory/CPU accounting |
+| **Time** | Time window, background jobs, cron, compaction, deploy events | Noise from work outside the benchmark |
 
-**Có hai kiểu so sánh khác nhau, phải ghi nhãn rõ:**
+**Two distinct comparison types must be clearly labeled:**
 
-- **Isolation run:** A = JDK cũ, B = JDK mới, cố giữ **artifact, GC selection, heap, CPU, flags tương thích, load** như nhau. Dùng để phát hiện tác động nâng JDK.
-- **Realistic target run:** B = JDK mới **theo cấu hình khuyến nghị sau migration**, có thể dùng defaults/tính năng mới. Dùng để đánh giá triển khai cuối cùng.
+- **Isolation run:** A = old JDK, B = new JDK, holding **artifact, GC selection, heap, CPU, compatible flags, and load** constant. Measures pure JDK upgrade impact.
+- **Realistic target run:** B = new JDK **under recommended post-migration configuration**, potentially using new defaults/features. Evaluates the final deployment posture.
 
-Không suy diễn “một cải tiến do JDK 24” nếu cùng lúc bật AOT cache, đổi G1 sang ZGC, đổi `-Xmx` hoặc thay client HTTP.
+Do not conclude "an improvement from JDK 24" if you simultaneously enabled AOT caching, switched G1 to ZGC, changed `-Xmx`, or swapped HTTP clients.
 
-### 3.1. Tạo manifest để kết quả có thể truy nguyên
+### 3.1. Creating a Traceable Run Manifest
 
-Ví dụ biểu mẫu lưu **cùng** mỗi lượt:
+Example template saved **alongside** every run:
 
 ```yaml
 run_id: baseline-oldjdk-steady-01
@@ -110,179 +110,179 @@ measurement_duration_seconds: 300
 observability: "GC log on, JFR off, NMT off"
 ```
 
-Các giá trị trong biểu mẫu là **placeholder**, không phải số liệu thực nghiệm hay cấu hình bắt buộc. Đừng ghi **password, access token, private key, full JVM system properties chứa secrets** vào manifest. Bảo vệ logs, JFR files và command lines vì chúng có thể chứa đường dẫn, endpoints hoặc tham số nhạy cảm.
+Values in this template are **placeholders**, not empirical measurements or mandatory settings. Never record **passwords, access tokens, private keys, or full JVM system properties containing secrets** in manifests. Protect logs, JFR files, and command lines as they may contain sensitive paths, endpoints, or parameters.
 
-## 4. Startup baseline: đo từ đúng điểm bắt đầu tới đúng điểm kết thúc
+## 4. Startup Baseline: Measure from the Right Start to the Right Finish
 
-### 4.1. Ba định nghĩa startup khác nhau
+### 4.1. Three Distinct Startup Definitions
 
 ```text
 Process launch
   │
   ├── JVM initialization, class loading, dependency injection, services
   │
-  ├── Application logs "started" ──────┐ có thể CHƯA sẵn sàng
-  │                                     │
-  ├── Readiness check thành công <──────┘ T_ready
+  ├── Application logs "started" ──────┐ may NOT be ready yet
+  │                                    │
+  ├── Readiness check succeeds <───────┘ T_ready
   │
-  ├── First business request thành công           T_first_request
+  ├── First business request succeeds             T_first_request
   │
-  └── JIT/cache/connection pools ấm dần ──────── T_steady
+  └── JIT/caches/connection pools warm up ─────── T_steady
 ```
 
-**Ba mốc thường khác nhau:** `time-to-ready`, `time-to-first-request` và `time-to-steady-state`. Một service HTTP có thể báo readiness = 200 nhưng yêu cầu đầu vẫn chậm vì lazy initialization, TLS handshake, DNS, class loading hoặc connection pool chưa ấm.
+**Three milestones normally differ:** `time-to-ready`, `time-to-first-request`, and `time-to-steady-state`. An HTTP service may return readiness = 200 yet stall on the first request due to lazy initialization, TLS handshake, DNS, class loading, or unwarmed connection pools.
 
-Với **batch/CLI programs**, thay readiness bằng **thời gian từ process launch tới khi xuất kết quả hợp lệ hoặc exit code 0**. Không gắn health probe HTTP vào một chương trình không phải server.
+For **batch/CLI programs**, replace readiness with **elapsed time from process launch to valid output or exit code 0**. Do not bolt an HTTP health probe onto a non-server program.
 
-**Đo từ bên ngoài JVM** nếu muốn so startup toàn phần: `System.nanoTime()` được gọi trong `main` **không** tính thời gian JVM khởi tạo trước `main`. Có thể dùng stopwatch trong process để tách các giai đoạn, nhưng không lấy nó thay `process-start-to-ready`.
+**Measure outside the JVM** for full startup comparison: calling `System.nanoTime()` inside `main` **excludes** JVM startup prior to `main`. In-process stopwatches help break down internal phases, yet should not replace `process-start-to-ready`.
 
-### 4.2. Cold start và warm start
+### 4.2. Cold Start and Warm Start
 
-**Cold start** cần quy định rõ cold ở lớp nào:
+**Cold start** must specify which layer is cold:
 
-- **New JVM process**, không giữ application objects — nhưng OS page cache có thể vẫn ấm.
-- **Cold application caches** như connection pools, local cache, DB cache.
-- **Cold OS filesystem/page cache**, khác hoàn toàn với một JVM restart thông thường.
-- **CDS/AOT cache** tồn tại từ lần chạy trước hay được tạo/không sử dụng.
+- **Fresh JVM process**, holding no application objects — though OS page cache may still be warm.
+- **Cold application caches** like connection pools, local caches, DB caches.
+- **Cold OS filesystem/page cache**, very different from a normal JVM restart.
+- **CDS/AOT cache** reused from a prior run vs. freshly built vs. unused.
 
-Trong thực tế, “cold” không nhất thiết là “xóa mọi cache của OS” — việc ép drop caches có thể ảnh hưởng cả máy và làm test xa điều kiện production. Thay vì cố hủy toàn bộ hệ thống cache, **định nghĩa trạng thái cache chính xác** và dùng cùng quy tắc cho cả A/B.
+In practice, "cold" need not mean "drop all OS caches" — forcing cache drops can affect the entire host and skew tests away from production reality. Instead of wiping host caches indiscriminately, **define exact cache states** and apply the same rule to both A and B.
 
-**Thực hành đề xuất:** ít nhất **10–20 lần launch độc lập** theo một quy trình có thể tái lập, ghi median, p95 và từng outlier; chạy cold-like và warm riêng. Đây là **ví dụ về kế hoạch đo**, không phải một chuẩn số lần cố định cho mọi SLA; tăng repetitions nếu biến động lớn.
+**Recommended practice:** at least **10–20 independent launches** following a repeatable procedure, recording median, p95, and individual outliers; run cold-like and warm cases separately. This is an **example measurement plan**, not a fixed sample rule for every SLA; increase repetitions when variance is high.
 
-### 4.3. Cấu hình AOT/CDS là một biến số thực sự
+### 4.3. AOT/CDS Configuration Is a Real Variable
 
-**JDK 24 có AOT cache (JEP 483)** hỗ trợ cải thiện startup/warmup khi training và deployment phù hợp. Cache có thể phụ thuộc **application/classpath, đúng JDK release, OS và CPU architecture**, nên **không mặc định tái sử dụng archive giữa các JDK**. Các bản JDK sau còn phát triển AOT theo các mốc riêng.
+**JDK 24's AOT cache (JEP 483)** helps improve startup/warmup when training and deployment match. Caches can depend on **application/classpath, exact JDK release, OS, and CPU architecture**, so **never assume archives are reusable across JDKs**. Later JDK releases continue evolving AOT along their own milestones.
 
-Nếu baseline JDK cũ không dùng AOT còn target dùng AOT, kết quả là **“JDK mới + AOT rollout”**, không chỉ là thay VM version. Nên đo **bước A/B cô lập** và **bước tối ưu** tách biệt:
+If the old JDK baseline used no AOT while the target uses AOT, the result reflects **"new JDK + AOT rollout"**, not just a VM version swap. Separate the **isolated A/B step** from the **optimization step**:
 
-1. JDK cũ với cấu hình nguồn hiện hành.
-2. JDK mới với flags tương ứng, **chưa thêm cơ chế AOT mới**.
-3. JDK mới với AOT/CDS được cấu hình, training và cache hợp lệ theo docs của release đó.
+1. Old JDK with existing configuration.
+2. New JDK with matching flags, **without adding new AOT mechanisms yet**.
+3. New JDK with configured AOT/CDS, trained and cached per that release's docs.
 
-Không chuyển nguyên bộ flags AOT/CDS của JDK 24 sang JDK 27 mà không kiểm tra `java --help-extra` và release manual, vì default/định dạng cache có thể thay đổi theo phiên bản.
+Do not blindly copy JDK 24 AOT/CDS flags to JDK 27 without checking `java --help-extra` and the release manual, as defaults/cache formats may differ across releases.
 
-Nguồn: [JEP 483](https://openjdk.org/jeps/483), [Oracle `java` JDK 24 — Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html), [Oracle `java` JDK 27 — AOT Cache](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Sources: [JEP 483](https://openjdk.org/jeps/483), [Oracle `java` JDK 24 — Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html), [Oracle `java` JDK 27 — AOT Cache](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-## 5. Latency baseline: phân phối theo **nghiệp vụ** và trạng thái tải
+## 5. Latency Baseline: Distributions by **Business Flow** and Load State
 
-### 5.1. Chọn giao dịch đại diện
+### 5.1. Selecting Representative Transactions
 
-Không gom tất cả requests vào một latency histogram chung rồi dùng một p99. Hãy chọn các nhóm:
+Do not merge all requests into one global latency histogram and watch a single p99. Select distinct groups:
 
-- `GET /catalog/items/{id}` — read path, có cache, nhiều request nhỏ.
-- `POST /orders` — write path, DB transaction, idempotency và contention.
-- `POST /search` — CPU-heavy, serialization và payload lớn.
-- Consumer message/job — thời gian **từ nhận job tới hoàn tất thành công**.
+- `GET /catalog/items/{id}` — read path, cached, many small requests.
+- `POST /orders` — write path, DB transaction, idempotency, and contention.
+- `POST /search` — CPU-heavy, serialization, and large payloads.
+- Message/job consumer — elapsed time **from job receipt to successful completion**.
 
-Với mỗi nhóm, dùng **cùng payload distribution, authentication model, dữ liệu, response validation và phía downstream** giữa hai JDK. Một endpoint chỉ trả response từ cache nóng sẽ bỏ sót tác động lên DB, networking hoặc allocation profile.
+For each group, preserve **identical payload distributions, authentication models, datasets, response validation, and downstream behavior** across both JDKs. An endpoint serving purely from hot cache hides impacts on DB, networking, or allocation profiles.
 
-**Nguồn số liệu lý tưởng:** load generator đo **end-to-end** tại client, kết hợp server-side spans/histograms để phân tách. Dấu mốc server trong `main`/controller không bao gồm network, queue trước JVM hoặc retry ở client.
+**Ideal data source:** a load generator measuring **end-to-end** at the client, paired with server-side spans/histograms for breakdown. Server timestamps inside `main`/controllers miss network transit, pre-JVM queues, and client retries.
 
-### 5.2. Percentiles không thay thế tỷ lệ lỗi
+### 5.2. Percentiles Do Not Replace Error Rates
 
-Một service trả 90% request rất nhanh, còn 10% timeout, có thể hiển thị p99 của **những request thành công** rất thấp. Vì vậy mỗi điểm latency phải đi kèm:
+A service answering 90% of requests quickly while timing out 10% can show an artificially low p99 over **successful requests**. Pair every latency measurement with:
 
-- Requests gửi/hoàn thành/thất bại, timeout, status 4xx/5xx (phân biệt lỗi client có chủ ý và lỗi server).
-- **Response-size và business outcome**: việc bỏ xử lý/không trả payload không phải tối ưu hợp lệ.
-- **Cửa sổ quan sát, arrival rate, inflight concurrency**.
+- Requests sent/completed/failed, timeouts, 4xx/5xx statuses (distinguishing intentional client errors from server errors).
+- **Response size and business outcome**: skipping processing or dropping payloads is not a valid optimization.
+- **Observation window, arrival rate, inflight concurrency**.
 
-Đừng chỉ nhìn p99 trên **tổng toàn thời gian**: có thể chia **warmup, steady, peak, recovery**; một p99 tổng làm mờ regression chỉ xảy ra khi traffic burst.
+Do not look solely at **whole-run total** p99: split **warmup, steady, peak, and recovery**; a single combined p99 hides regressions that surface only during traffic bursts.
 
-### 5.3. Tránh coordinated omission
+### 5.3. Avoiding Coordinated Omission
 
-Nếu load generator dùng mô hình **closed-loop**, nó chỉ gửi request tiếp theo sau khi request trước kết thúc. Khi server chậm, tốc độ gửi tự giảm và latency đã đo có thể **đẹp hơn** so với hệ thống thật vẫn nhận yêu cầu ở arrival rate cố định.
+If a load generator runs **closed-loop**, it sends the next request only after the previous finishes. When the server slows down, the sending rate drops automatically, making measured latency look **better** than a real system receiving requests at a fixed arrival rate.
 
-Trong thử tải nghiêm túc, nếu traffic production theo lịch đến **open-loop**, dùng công cụ/thiết lập mô phỏng **arrival rate cố định** và ghi nhận queueing/timeout trong toàn hệ thống. Một bài thử closed-loop vẫn có ích để tìm capacity nhưng phải ghi nhãn như vậy. **Không** so p99 của open-loop ở JDK cũ với closed-loop ở JDK mới.
+In serious load testing, if production traffic arrives **open-loop**, use a tool/mode enforcing a **fixed arrival rate** and record full-system queueing/timeouts. Closed-loop tests remain useful for finding capacity when labeled accordingly. **Never** compare old-JDK open-loop p99 against new-JDK closed-loop p99.
 
-## 6. Throughput baseline: đo **hoàn tất thành công** ở cùng tải
+## 6. Throughput Baseline: Measuring **Successful Completions** Under Equal Load
 
-Throughput nên được chia thành ít nhất ba chế độ:
+Throughput should be evaluated across at least three regimes:
 
-1. **Steady-state:** tỷ lệ yêu cầu dưới mức bão hòa, ví dụ một service ở 50–70% capacity ước tính.
-2. **At-target-load:** arrival rate và payload đúng peak dự kiến trong SLA.
-3. **Saturation test:** tăng tải có kiểm soát tới khi throughput ngừng tăng hoặc p99/errors vượt ngưỡng — thực hiện trên **môi trường thử nghiệm được phép**, không tự động gây quá tải production.
+1. **Steady-state:** request rate below saturation, e.g., 50–70% of estimated service capacity.
+2. **At-target-load:** arrival rate and payload matching peak SLA expectations.
+3. **Saturation test:** controlled load ramp until throughput plateaus or p99/errors breach thresholds — executed in **authorized test environments**, never overloading production automatically.
 
-Ghi **số request phát**, **số thành công**, **error/timeout**, **retries**, **request size** và **độ dài cửa sổ**; không chỉ ghi raw HTTP RPS từ reverse proxy. Với batch job, đơn vị là **records/s có kết quả đúng**; với ingestion, có thể thêm lag/backlog để phát hiện việc “tăng throughput” do bỏ bước xử lý.
+Record **requests issued**, **successes**, **errors/timeouts**, **retries**, **request size**, and **window duration**; do not rely solely on raw HTTP RPS from a reverse proxy. For batch jobs, use **accurately processed records/s**; for ingestion, add lag/backlog to catch "throughput gains" caused by skipping work.
 
-**Đảm bảo downstream không trở thành nút thắt khác nhau giữa A/B:** DB connection pool, circuit breakers, rate limits, API quota, storage IOPS và cache hit rate phải được ghi nhận. Nếu DB saturation giống nhau ở cả A và B, một cải tiến JVM CPU có thể **không hiện ra** trong throughput, nhưng có thể hiện ra ở CPU/headroom.
+**Ensure downstream systems do not become uneven bottlenecks between A and B:** DB connection pools, circuit breakers, rate limits, API quotas, storage IOPS, and cache hit rates must be recorded. If DB saturation caps both A and B equally, a JVM CPU improvement may **not appear** in throughput, though it can still show up in CPU/headroom.
 
-### 6.1. Cùng CPU quota không có nghĩa cùng CPU thật
+### 6.1. Equal CPU Quotas Do Not Guarantee Equal Real CPU
 
-Trong Kubernetes/container:
+In Kubernetes/containers:
 
-- CPU limits/throttling quyết định lượng CPU JVM thực sự có thể sử dụng.
-- `availableProcessors()`, JVM container ergonomics và số GC/JIT workers có thể phụ thuộc **cgroup settings**.
-- Host noisy neighbors, turbo frequency, NUMA locality và container placement làm kết quả thay đổi.
+- CPU limits/throttling govern how much CPU the JVM actually receives.
+- `availableProcessors()`, JVM container ergonomics, and GC/JIT worker counts can depend on **cgroup settings**.
+- Noisy neighbors, turbo boost frequencies, NUMA locality, and pod placement alter results.
 
-Trong manifest cần ghi **CPU limit, CPU throttled time, CPU saturation và node characteristics**. Lặp các test xen kẽ A/B (ví dụ A-B-B-A), hoặc chạy trên node chuẩn có kiểm soát để giảm ảnh hưởng thay đổi theo thời gian.
+Record **CPU limits, CPU throttled time, CPU saturation, and node specs** in manifests. Interleave A/B runs (e.g., A-B-B-A) or pin to controlled benchmark nodes to reduce time-drift bias.
 
-## 7. Footprint baseline: **heap, native, RSS** không phải một chỉ số
+## 7. Footprint Baseline: **Heap, Native, RSS** Are Not One Number
 
-### 7.1. Các vòng bộ nhớ
+### 7.1. Memory Layers
 
 ```text
 Container / process memory footprint
-  ├── Java heap (đối tượng sống, vùng heap committed)
-  ├── Metaspace, class metadata và code cache
-  ├── JVM/native runtime allocations và GC bookkeeping
-  ├── Thread stacks và bộ đệm runtime
+  ├── Java heap (live objects, committed heap regions)
+  ├── Metaspace, class metadata, and code cache
+  ├── JVM/native runtime allocations and GC bookkeeping
+  ├── Thread stacks and runtime buffers
   ├── DirectByteBuffer, off-heap, malloc/JNI/FFM/native libraries
   ├── Memory-mapped files, shared libraries, pages
-  └── Các vùng memory được OS/container accounting tính theo chính sách
+  └── Regions counted under OS/container accounting policies
 
--Xmx: giới hạn Java heap, KHÔNG phải tổng RSS hay tổng container limit.
+-Xmx: Java heap cap, NOT total RSS or total container limit.
 ```
 
-**Đừng cộng đơn giản `heap used + native committed = RSS`**: cơ chế virtual memory mapping, shared pages, page cache và container accounting không trùng nhau. **NMT** theo dõi phần memory **được HotSpot quản lý**, nhưng **không bao phủ toàn bộ allocations do native third-party/JNI code thực hiện**. Để biết memory limit sẽ OOM hay không, phải đo thêm từ **OS/container**.
+**Never simply add `heap used + native committed = RSS`**: virtual memory mappings, shared pages, page cache, and container accounting do not map 1:1. **NMT** tracks memory **managed by HotSpot**, yet **misses allocations made by third-party native/JNI code**. To know whether memory limits will OOM, measure from the **OS/container** too.
 
-### 7.2. Bốn cách nhìn bổ sung nhau
+### 7.2. Four Complementary Views
 
-| Thước đo | Công cụ | Điều nó thực sự mô tả |
+| Measure | Tool | What it actually describes |
 | --- | --- | --- |
-| `heap used/committed/max` | JFR GCHeapSummary, GC logs, `jcmd GC.heap_info` | Java heap; committed khác với occupied/live set |
-| `NMT reserved/committed` | `-XX:NativeMemoryTracking=summary` + `jcmd VM.native_memory` | Memory/virtual address space do HotSpot theo dõi; **reserved không phải RSS** |
-| `Process RSS` | `ps`/`/proc`/OS metrics/`Get-Process` | Resident pages của process theo OS; có thể tính shared pages khác nhau |
-| `Container memory.current / working set` | cgroup metrics, runtime/container monitoring | Memory theo container/cgroup, gồm những phần không nằm trong Java heap |
+| `heap used/committed/max` | JFR GCHeapSummary, GC logs, `jcmd GC.heap_info` | Java heap; committed differs from occupied/live set |
+| `NMT reserved/committed` | `-XX:NativeMemoryTracking=summary` + `jcmd VM.native_memory` | Virtual/committed memory tracked by HotSpot; **reserved is not RSS** |
+| `Process RSS` | `ps`/`/proc`/OS metrics/`Get-Process` | Resident process pages per OS; shared-page accounting varies |
+| `Container memory.current / working set` | cgroup metrics, runtime/container monitoring | Container/cgroup memory, including non-heap usage |
 
-**Ví dụ giả định:** Một container có memory limit **1.024 MiB**, `-Xmx=768m`. Không nên suy “còn dư 256 MiB cho native chắc đủ”. Metaspace, code cache, thread stacks, direct memory, libc, JIT/GC và workload peaks có thể vượt mức đó. **Headroom** phải dựa trên **peak RSS/container memory và OOM history** của bài test thật, không dựa vào phép trừ cứng.
+**Hypothetical example:** A container has a **1,024 MiB** memory limit and `-Xmx=768m`. Do not assume "256 MiB left for native is plenty". Metaspace, code cache, thread stacks, direct memory, libc, JIT/GC, and workload spikes can exceed that margin. **Headroom** must come from **peak RSS/container memory and OOM behavior** in real tests, not naive subtraction.
 
-### 7.3. Các mốc footprint cần ghi
+### 7.3. Footprint Checkpoints to Record
 
-- **Sau JVM launch** nhưng trước readiness (startup peak).
-- **Ngay sau readiness**.
-- **Sau warmup**, khi JIT/class loading và caches đã ổn.
-- **Steady load**, ví dụ median và p95 of container working set theo chuỗi thời gian.
-- **Peak load**, **peak RSS/container memory** và **khả năng phục hồi sau peak**.
-- **Sau một giai đoạn kéo dài**, để tìm memory growth/leak hoặc tụt headroom.
+- **After JVM launch** before readiness (startup peak).
+- **Immediately after readiness**.
+- **After warmup**, once JIT/class loading and caches stabilize.
+- **Steady load**, e.g., median and p95 container working set over time.
+- **Peak load**, **peak RSS/container memory**, and **post-peak recovery**.
+- **Over an extended soak**, to spot memory growth/leaks or shrinking headroom.
 
-Với **NMT**, nên đo trên **một lượt profiling riêng** vì bật tính năng này có **overhead**; không so thẳng throughput của “JDK cũ không NMT” với “JDK mới có NMT” rồi quy lỗi cho Java mới.
+For **NMT**, capture it in a **dedicated profiling run** because enabling it adds **overhead**; do not compare throughput of "old JDK without NMT" against "new JDK with NMT" and blame the new Java release.
 
-Nguồn: [Oracle JDK 24 Diagnostic Tools — Native Memory Tracking](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html), [Oracle JDK 27 Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html).
+Sources: [Oracle JDK 24 Diagnostic Tools — Native Memory Tracking](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html), [Oracle JDK 27 Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html).
 
-## 8. Thu thập dữ liệu bằng **JDK tools** còn áp dụng trên JDK 24–27
+## 8. Collecting Data with **JDK Tools** Valid on JDK 24–27
 
-### 8.1. Ghi đúng phiên bản và startup flags
+### 8.1. Capturing Exact Versions and Startup Flags
 
 ```bash
-# Lệnh đọc-only, chạy với JDK dùng cho từng lượt benchmark.
+# Read-only commands, run with the JDK used for each benchmark pass.
 java --version
 javac --version
 java -XshowSettings:vm -version
 java -XshowSettings:system -version
 
-# Khi service đang chạy: thay PID bằng process id thật.
+# While the service is running: replace PID with the real process ID.
 jcmd PID VM.command_line
 jcmd PID VM.flags
 jcmd PID GC.heap_info
 ```
 
-**`PID` chỉ là placeholder**, không phải một từ khóa tự động của `jcmd`. Dùng `jcmd -l` hoặc công cụ OS để tìm process ID, lưu ý trong container PID namespace có thể khiến `jcmd -l` ngoài container không thấy JVM. `jcmd` cần chạy với quyền phù hợp, thường **cùng effective user** với target JVM.
+**`PID` is only a placeholder**, not an automatic `jcmd` keyword. Use `jcmd -l` or OS tools to locate the process ID, noting container PID namespaces can hide JVMs from external `jcmd -l`. `jcmd` requires appropriate privileges, typically the **same effective user** as the target JVM.
 
-**Bảo mật:** `VM.command_line` và các system properties có thể lộ endpoint, password, token hoặc credentials nếu được truyền vào JVM args. Không upload nguyên output lên issue tracker công khai hoặc log store không bảo vệ; cần redaction theo chính sách.
+**Security:** `VM.command_line` and system properties can expose endpoints, passwords, tokens, or credentials passed via JVM args. Do not upload raw outputs to public issue trackers or unprotected log stores; redact per policy.
 
-### 8.2. GC logs và safepoints
+### 8.2. GC Logs and Safepoints
 
-Tạo folder `logs` trước, rồi launch cùng flags ở mọi lượt nếu muốn so sánh trực tiếp:
+Create the `logs` folder first, and keep flags consistent across runs for direct comparison:
 
 ```bash
 mkdir -p logs
@@ -291,48 +291,48 @@ java -Xms512m -Xmx512m -XX:+UseG1GC \
      -jar service.jar
 ```
 
-**Lệnh là mẫu cho một service có `service.jar` thật**, không phải JAR được cung cấp trong bài. `-Xms512m`/`-Xmx512m`/`UseG1GC` chỉ là **ví dụ cố định tham số**: **không tự thay collector hoặc heap thực tế của sản phẩm** mà chưa ghi nhận, và chỉ dùng trên môi trường đủ RAM. Trên PowerShell, đặt lệnh trên một dòng hoặc dùng ký tự nối dòng hợp lệ của PowerShell thay dấu `\` cuối dòng của Bash.
+**This command templates a real `service.jar`**, not a JAR provided by this lesson. `-Xms512m`/`-Xmx512m`/`UseG1GC` are **parameter-fixing examples only**: **do not silently alter your product's actual collector or heap** without recording it, and run only where RAM suffices. In PowerShell, put the command on one line or use PowerShell line continuation instead of Bash's trailing `\`.
 
-Thu thập **GC pause duration, Full GC count, concurrent GC CPU, safepoint time, heap after GC, allocation pressure** và correlate với p99. Nhưng một **GC pause 10 ms không đồng nghĩa request p99 = 10 ms** — latency còn chứa queue, DB, IO, CPU scheduling, locks và application logic.
+Collect **GC pause duration, Full GC count, concurrent GC CPU, safepoint time, heap after GC, and allocation pressure**, correlating with p99. Remember that a **10 ms GC pause does not mean request p99 = 10 ms** — latency also includes queueing, DB, IO, CPU scheduling, locks, and application logic.
 
-Oracle mô tả **Unified Logging `-Xlog:gc*`** và ý nghĩa GC log ở [Java 24 GC Tuning Guide](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-collector-implementation.html). Nếu dùng ZGC/Shenandoah ở source/target, log event structure có thể khác; **đừng so “young GC count” trực tiếp như cùng một metric giữa collectors**.
+Oracle documents **Unified Logging `-Xlog:gc*`** and GC log interpretation in the [Java 24 GC Tuning Guide](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-collector-implementation.html). When comparing ZGC/Shenandoah across source/target, event structures differ; **do not compare "young GC count" as an identical metric across collectors**.
 
-### 8.3. JFR cho phần việc trong JVM
+### 8.3. JFR for In-JVM Work
 
-**JFR** cung cấp recording các sự kiện runtime như garbage collection, safepoints, thread scheduling, allocations và CPU, tùy settings/events được bật. Với một JVM đang chạy:
+**JFR** records runtime events including GC, safepoints, thread scheduling, allocations, and CPU depending on enabled events/settings. Against a running JVM:
 
 ```bash
-# Bắt đầu profiling window trên cùng JVM có PID thật.
+# Start profiling window on the target JVM with real PID.
 jcmd PID JFR.start name=upgrade_baseline settings=profile
 
-# Chạy load test / traffic được phép trong cửa sổ đã định.
+# Run authorized load test / traffic during the defined window.
 
-# Xuất file mà không buộc phải restart service.
+# Dump file without restarting the service.
 jcmd PID JFR.dump name=upgrade_baseline filename=logs/steady.jfr
 jcmd PID JFR.stop name=upgrade_baseline
 
-# Kiểm tra recording bằng JDK tool.
+# Inspect recording with JDK tool.
 jfr summary logs/steady.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary,jdk.CPULoad \
     logs/steady.jfr
 ```
 
-Tại startup có thể dùng:
+At startup:
 
 ```bash
 java -XX:StartFlightRecording=filename=logs/startup.jfr,settings=default,dumponexit=true \
      -jar service.jar
 ```
 
-Lưu ý: `dumponexit=true` chỉ viết file khi JVM **kết thúc** nếu recording vẫn chạy và cấu hình cho phép; **không** kỳ vọng file đã tồn tại ngay khi service ready. Nếu cần snapshot giữa lúc chạy, dùng `jcmd JFR.dump`. File `.jfr` có thể chứa tên class/method, host, URL hoặc dữ liệu nhạy cảm; quản lý retention và quyền truy cập.
+Note: `dumponexit=true` writes the file only when the JVM **exits** if the recording is still active and configuration allows; **do not** expect the file to exist right as the service becomes ready. For mid-run snapshots, use `jcmd JFR.dump`. `.jfr` files can contain class/method names, hosts, URLs, or sensitive data; enforce retention and access controls.
 
-**JFR không thay thế request metrics từ phía client.** Nó giải thích nguồn gây latency, không tự biết tất cả các nghiệp vụ/SLO nếu ứng dụng không emit custom JFR events hoặc telemetry của framework.
+**JFR does not replace client-side request metrics.** It explains where latency occurs inside the JVM, without automatically knowing business SLAs unless custom JFR events or framework telemetry are emitted.
 
-Nguồn: [Oracle JDK 24 `jfr` manual](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jfr.html), [Oracle JDK 24 `jcmd` manual](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html).
+Sources: [Oracle JDK 24 `jfr` manual](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jfr.html), [Oracle JDK 24 `jcmd` manual](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html).
 
-### 8.4. Native Memory Tracking để chẩn đoán footprint
+### 8.4. Native Memory Tracking to Diagnose Footprint
 
-**Bật NMT lúc khởi động** một lượt riêng:
+**Enable NMT at startup** in a separate run:
 
 ```bash
 java -XX:NativeMemoryTracking=summary \
@@ -340,38 +340,38 @@ java -XX:NativeMemoryTracking=summary \
      -jar service.jar
 ```
 
-Khi đã warmup xong và có process ID:
+Once warmed up and knowing the PID:
 
 ```bash
 jcmd PID VM.native_memory summary scale=MB
 jcmd PID VM.native_memory baseline
 
-# Sau 5-15 phút ở load cố định:
+# After 5-15 minutes under steady load:
 jcmd PID VM.native_memory summary.diff scale=MB
 ```
 
-Nếu cần call sites, `NativeMemoryTracking=detail` cung cấp dữ liệu sâu hơn nhưng có thể thêm overhead; tránh bật như mặc định production mà chưa đánh giá chi phí. **Không thể bật full NMT tracking hồi tố** trong JVM đã khởi động với mode `off` rồi kỳ vọng có lịch sử allocations đầy đủ. NMT cũng **không** đo toàn bộ native memory của thư viện bên thứ ba.
+When call sites are needed, `NativeMemoryTracking=detail` provides finer attribution at higher overhead; avoid enabling it by default in production without measuring cost. **You cannot enable full NMT retroactively** on a JVM started in `off` mode and expect historical allocations. Nor does NMT measure all third-party native library memory.
 
-**Các mốc số liệu NMT:** `reserved` = vùng địa chỉ ảo được giữ chỗ; `committed` = memory JVM đã cam kết sử dụng, không phải toàn bộ **RSS**. Vì thế báo cáo phải giữ cột NMT và RSS/container measurements **riêng biệt**.
+**NMT metric distinctions:** `reserved` = virtual address space reserved; `committed` = memory the JVM committed to use, not total **RSS**. Keep NMT columns and RSS/container measurements **separate** in reports.
 
-### 8.5. Tránh những lệnh có thể làm méo bài đo
+### 8.5. Avoiding Commands That Distort Benchmarks
 
-`jcmd PID GC.class_histogram` và đặc biệt `GC.heap_dump` có **impact cao**, có thể pause hoặc yêu cầu GC và tạo rất nhiều IO. `jcmd PID GC.heap_info` cũng có impact theo môi trường. Nếu phải dùng, hãy thực hiện trong **lượt điều tra riêng** hoặc ngoài cửa sổ throughput/latency, đánh dấu thời điểm vào biểu đồ. Không kích hoạt `System.gc()` để “chuẩn hóa” trạng thái heap rồi coi nó là workload đại diện.
+`jcmd PID GC.class_histogram` and especially `GC.heap_dump` carry **high impact**, triggering pauses/GCs and heavy IO. `jcmd PID GC.heap_info` also has environment-dependent impact. Run them only in **separate diagnostic passes** or outside throughput/latency windows, annotating timestamps on charts. Never invoke `System.gc()` to "normalize" heap state and treat the run as representative workload.
 
-## 9. Lab startup: đo **process launch → readiness** bằng Bash trên Linux
+## 9. Startup Lab: Measuring **Process Launch → Readiness** with Bash on Linux
 
-Ví dụ sau dùng **GNU `date`** (hỗ trợ `%s%N` để lấy nanoseconds), `curl` và Bash. Nó **chỉ chạy khi bạn đã có một service JAR** với endpoint **`http://127.0.0.1:8080/ready`**, và **chỉ dùng trên môi trường thử nghiệm được phép**. Không chạy script này lặp nhiều lần trên production.
+The example below uses **GNU `date`** (supporting `%s%N` nanoseconds), `curl`, and Bash. It **runs only when you already have a service JAR** exposing **`http://127.0.0.1:8080/ready`**, and **only in authorized test environments**. Do not run this script repeatedly in production.
 
-Tạo file `measure-readiness.sh` ở workspace thử nghiệm:
+Create `measure-readiness.sh` in a test workspace:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
 mkdir -p logs
-start_ns=$(date +%s%N) # GNU date; macOS/BSD cần cách đo khác.
+start_ns=$(date +%s%N) # GNU date; macOS/BSD needs a different timer.
 
-# Chính xác những flags này phải nhất quán cho các lượt so sánh.
+# These exact flags must stay consistent across comparison runs.
 java -Xms512m -Xmx512m -XX:+UseG1GC -jar service.jar \
   > logs/service-startup.log 2>&1 &
 pid=$!
@@ -384,7 +384,7 @@ for attempt in $(seq 1 600); do
     exit 1
   fi
 
-  # Readiness phải chỉ thành công khi dependency/health đã thật sự sẵn sàng.
+  # Readiness should pass only when dependencies/health are genuinely ready.
   if curl --fail --silent --show-error \
       --connect-timeout 1 --max-time 1 \
       --output /dev/null http://127.0.0.1:8080/ready 2>/dev/null; then
@@ -396,30 +396,30 @@ done
 
 if [ "$ready" -ne 1 ]; then
   echo "Readiness did not succeed within probe window" >&2
-  # Không kill production service; ở môi trường lab thì dọn process riêng.
+  # Do not kill production services; clean up isolated lab processes separately.
   exit 1
 fi
 
 end_ns=$(date +%s%N)
 elapsed_ms=$(( (end_ns - start_ns) / 1000000 ))
 printf 'pid=%s ready_ms=%s\n' "$pid" "$elapsed_ms"
-# Service vẫn tiếp tục chạy để bạn đo first request / warmup.
-# Khi kết thúc lab, dừng chính process này qua deployment/test harness.
+# Service stays running so you can measure first request / warmup.
+# When ending the lab, stop this exact process via your test harness.
 ```
 
-**Lưu ý về độ chính xác:** phép đo bao gồm thời gian tạo process và **chu kỳ polling** (tối đa có sai số/độ trễ phụ thuộc khoảng 100 ms và timeout). `curl` kết nối localhost nên có network stack overhead. Muốn so p95 startup ở mức vài chục ms, giảm poll interval và dùng công cụ đo chuyên dụng; **giữ khoảng polling giống nhau** giữa A/B. GNU `date +%s%N` không phổ biến trên macOS mặc định; script này **không được quảng bá là portable POSIX**.
+**Accuracy notes:** measurement includes process creation and the **polling interval** (error/lag up to ~100 ms plus timeouts). `curl` hits localhost so network-stack overhead is included. To compare p95 startup at tens-of-milliseconds resolution, shorten the poll interval and use dedicated tooling; **keep polling intervals identical** across A and B. GNU `date +%s%N` is unavailable on default macOS; this script **is not presented as portable POSIX**.
 
-**Bắt buộc dừng và cô lập:** trước lần launch sau, **dừng instance cũ** và chắc chắn port 8080 được trả lại; nếu không, probe có thể đọc readiness từ **process cũ** rồi cho startup “0 ms”. Ghi process ID, container ID và port của chính lần đo; trên Kubernetes, xác định probe thực sự trỏ tới pod mới chứ không phải service load balancer đang dùng replica cũ.
+**Mandatory cleanup and isolation:** before the next launch, **stop the prior instance** and confirm port 8080 is free; otherwise the probe could hit the **old process** and report "0 ms" startup. Record the process ID, container ID, and port for each run; on Kubernetes, ensure probes target the newly launched pod rather than a service load balancer routing to old replicas.
 
-Trên Windows PowerShell, có thể dùng `[System.Diagnostics.Stopwatch]::StartNew()` để đo monotonic elapsed time, `Start-Process -PassThru` và `Invoke-WebRequest -UseBasicParsing` để polling readiness. Đảm bảo `-ArgumentList`, paths có dấu cách và cổng gắn đúng **process thử nghiệm**. Đây là workflow tương đương, không cần sao chép cú pháp Bash sang PowerShell.
+On Windows PowerShell, use `[System.Diagnostics.Stopwatch]::StartNew()` for monotonic elapsed time, `Start-Process -PassThru`, and `Invoke-WebRequest -UseBasicParsing` for readiness polling. Ensure `-ArgumentList`, quoted paths with spaces, and ports target the exact **test process**. This is an equivalent workflow, not a literal Bash-to-PowerShell syntax port.
 
-## 10. Lab Java 24: đo latency và throughput trên **GET endpoint được phép**
+## 10. Java 24 Lab: Measuring Latency and Throughput Against an **Authorized GET Endpoint**
 
-Chương trình độc lập dưới đây dùng **Java 24 API chuẩn**: `HttpClient`, `ExecutorService`, `System.nanoTime()`, thu thập **số thành công/lỗi**, **p50/p95/p99 của requests thành công** và **successful throughput**.
+The standalone program below uses **standard Java 24 APIs** (`HttpClient`, `ExecutorService`, `System.nanoTime()`) to capture **success/failure counts**, **p50/p95/p99 of successful requests**, and **successful throughput**.
 
-**Quan trọng:** Đây là **closed-loop load generator đơn giản** để học cách thu số. Nó **không** kiểm soát arrival rate theo open-loop, không đo phối hợp nhiều endpoints, không thay thế công cụ thử tải chuyên nghiệp. **Chỉ gọi một HTTP GET idempotent trên endpoint mà bạn sở hữu/được phép thử**; không gửi hàng loạt requests tới site hoặc dịch vụ người khác.
+**Important:** This is a **simple closed-loop load generator** for learning measurement mechanics. It **does not** enforce open-loop arrival rates, coordinate multiple endpoints, or replace dedicated load-testing tools. **Only invoke an idempotent HTTP GET endpoint you own/have permission to test**; never send bursts to external sites or third-party services.
 
-Tạo `HttpBaseline24.java`:
+Create `HttpBaseline24.java`:
 
 ```java
 import java.net.URI;
@@ -527,175 +527,175 @@ public final class HttpBaseline24 {
 }
 ```
 
-Ví dụ sử dụng với **dịch vụ thử nghiệm thuộc quyền kiểm soát của bạn**:
+Example usage against a **test service under your control**:
 
 ```bash
 javac --release 24 HttpBaseline24.java
 
-# Warmup RIÊNG, bỏ số liệu này khỏi steady measurement.
+# SEPARATE warmup, discard these numbers from steady measurement.
 java HttpBaseline24 http://127.0.0.1:8080/api/test-read 500 8
 
-# Steady measurement; thay URL và load theo giới hạn được phê duyệt.
+# Steady measurement; adjust URL and load within approved limits.
 java HttpBaseline24 http://127.0.0.1:8080/api/test-read 5000 8
 ```
 
-**Chỉ số được tạo ra:**
+**Produced metrics:**
 
-- `sent`: tổng requests đã gửi; `ok`: chỉ **HTTP 2xx**; `failed`: HTTP không 2xx hoặc exception/timeout.
-- `success_rps`: requests **thành công** chia tổng thời gian đo.
-- `success_latency_ms`: p50/p95/p99 **chỉ của 2xx** theo phương pháp *nearest-rank*.
+- `sent`: total requests sent; `ok`: **HTTP 2xx only**; `failed`: non-2xx HTTP or exception/timeout.
+- `success_rps`: **successful** requests divided by total elapsed measurement time.
+- `success_latency_ms`: p50/p95/p99 **of 2xx only** using the *nearest-rank* method.
 
-**Không coi latency của 2xx là toàn bộ SLO:** nếu timeout/failed tăng, các requests đó bị loại khỏi percentile. Khi đánh giá release, kết hợp histogram có timeout budget hoặc công cụ open-loop ghi độ trễ của **mọi scheduled arrival**, và đặt **ngưỡng error/timeout riêng**. Chương trình cũng **đặt 5.000 tasks trong queue rồi chờ**, nên latency báo về không bao gồm thời gian **chờ trong queue load generator** — không dùng số này làm một phép đo arrival-to-completion. Với hệ thống thật, đo thêm request correctness, payload, retries, HTTP status và metrics từ gateway.
+**Do not equate 2xx latency with the entire SLO:** if timeouts/failures climb, those requests are excluded from percentiles. For release decisions, pair with timeout-budgeted histograms or open-loop tools recording every **scheduled arrival**, and enforce **separate error/timeout gates**. This program also **queues all 5,000 tasks upfront**, so reported latency excludes **load-generator queue wait time** — do not use it as an arrival-to-completion measurement. In real systems, also check request correctness, payload integrity, retries, HTTP statuses, and gateway metrics.
 
-**Tính an toàn/khả năng tái lập:** Không tự nâng `parallelism`/`requests` để tìm saturation trên production. Dừng test nếu có phản hồi lỗi tăng hoặc endpoint cần authentication không được cấu hình; dùng công cụ/thư viện HTTP được phê duyệt cho giao dịch thật. Mã không xuất dữ liệu nhạy cảm và không gửi POST, nhưng URL có thể bị lưu trong shell history; tránh đưa token vào query string.
+**Safety/reproducibility:** Do not increase `parallelism`/`requests` to hunt for saturation in production. Halt tests if errors spike or an authenticated endpoint isn't configured; use approved HTTP clients/tools for real transactions. The code outputs no sensitive data and sends no POSTs, though URLs may remain in shell history; avoid passing tokens in query strings.
 
-## 11. Quy trình baseline trước và sau nâng cấp
+## 11. Pre- and Post-Upgrade Baseline Procedure
 
-### 11.1. Chọn ba môi trường/kịch bản đo
+### 11.1. Selecting Three Measurement Scenarios
 
-| Kịch bản | JDK / flags | Câu hỏi trả lời |
+| Scenario | JDK / flags | Question answered |
 | --- | --- | --- |
-| **A — Before** | **JDK nguồn** đang vận hành với config thật | Hôm nay startup, p99, RPS, RSS là bao nhiêu? |
-| **B — Isolated JDK change** | **JDK mục tiêu** trên **cùng app artifact, load, quota và GC/heap flags tương thích** | Thay JDK đơn thuần làm thay đổi gì? |
-| **C — Intended deployment** | JDK mục tiêu + các tối ưu/chính sách mới được chọn riêng (ví dụ AOT hợp lệ) | Nếu thực sự triển khai config đích, SLO có đạt không? |
+| **A — Before** | Current **source JDK** with production config | What are startup, p99, RPS, and RSS today? |
+| **B — Isolated JDK change** | **Target JDK** with **same app artifact, load, quotas, and compatible GC/heap flags** | What does changing only the JDK alter? |
+| **C — Intended deployment** | Target JDK + independently chosen new optimizations/policies (e.g., valid AOT) | Does the final intended configuration meet SLOs? |
 
-Khi baseline một hệ thống đang ở JDK 17/21 để **học nâng lên JDK 24**, target B có thể là Java 24. **Trong năm 2026**, nếu sản phẩm muốn nâng lên JDK 27 hoặc một JDK được vendor hỗ trợ dài hạn, dùng **JDK đó làm target** thay vì triển khai Java 24 chỉ vì cấu trúc module học tập.
+When baselining a JDK 17/21 system to **learn upgrading to JDK 24**, target B can be Java 24. **In 2026**, if production targets JDK 27 or another vendor-supported long-term JDK, use **that JDK as target** rather than deploying Java 24 merely because of module naming.
 
-### 11.2. Trình tự một run điển hình
+### 11.2. Typical Run Sequence
 
 ```text
-1. Freeze artifact + data + JVM/OS/container configuration
-2. Khởi động process riêng → đo startup/readiness/first request
-3. Warmup fixed duration hoặc warmup tới steady criteria
-4. Steady load window → thu latency, throughput, errors, CPU, RSS
-5. Peak/burst load window → đo tail latency, peak RSS, throttling
-6. Recovery window → đo GC/memory/backlog quay về bình thường
-7. Export GC logs, JFR (diagnostic runs), metrics và manifest
-8. Tear down instance, ghi lại run result và lặp với run ID khác
+1. Freeze artifact + dataset + JVM/OS/container configuration
+2. Launch fresh process → measure startup/readiness/first request
+3. Fixed-duration warmup or warmup until steady criteria
+4. Steady-load window → collect latency, throughput, errors, CPU, RSS
+5. Peak/burst-load window → measure tail latency, peak RSS, throttling
+6. Recovery window → verify GC/memory/backlog return to normal
+7. Export GC logs, JFR (diagnostic runs), metrics, and manifest
+8. Tear down instance, archive run result, repeat under new run ID
 ```
 
-**Không đo trực tiếp trong lúc mở JFR `profile`, NMT `detail` hoặc heap dump rồi so với lượt không bật chúng.** Có thể thu **GC log, low-overhead metrics** trong tất cả runs; thực hiện **diagnostic runs** có thêm instrumentation để giải thích hồi quy. Nếu tổ chức quyết định JFR luôn-on production, bật cùng một cấu hình JFR ở cả A/B.
+**Never measure directly with JFR `profile`, NMT `detail`, or heap dumps active and compare against a run without them.** Collect **GC logs and low-overhead metrics** on all runs; execute separate **diagnostic runs** with extra instrumentation to explain regressions. If an organization runs continuous always-on JFR in production, enable identical JFR settings on both A and B.
 
-### 11.3. Lặp run và giảm nhiễu
+### 11.3. Repeating Runs and Reducing Noise
 
-- Lặp A/B trên **cùng phần cứng chuẩn** hoặc các node có profile tương đương, không để jobs nền không kiểm soát làm lệch kết quả.
-- Sắp thứ tự **A-B-B-A** hoặc randomize và lưu timestamp/node để giảm hiệu ứng thời gian/cache.
-- Lưu **raw time series và histogram** bên cạnh các percentiles tổng hợp; không chỉ ghi một số trung bình.
-- Với startup, báo **cold-like** và **warm OS cache** riêng; với throughput, báo từng mức arrival rate.
-- Tách **time window warmup** khỏi **measurement** theo điều kiện được định nghĩa trước; không nhìn kết quả rồi tùy ý loại outliers bất lợi.
+- Repeat A/B on the **same reference hardware** or identically profiled nodes without uncontrolled background jobs.
+- Alternate **A-B-B-A** or randomize and record timestamps/nodes to control for time-of-day/cache drift.
+- Persist **raw time series and histograms** alongside aggregate percentiles; never log just a mean.
+- For startup, report **cold-like** and **warm OS cache** separately; for throughput, report per arrival rate.
+- Separate **warmup** from **measurement** windows by pre-defined rules; never inspect results first and selectively drop inconvenient outliers.
 
-## 12. Scorecard minh họa: đặt ngưỡng trước, không chỉnh theo kết quả
+## 12. Illustrative Scorecard: Set Thresholds Upfront, Not After Seeing Results
 
-Một scorecard nên được review **trước khi nâng JDK** bởi đội ứng dụng, SRE và chủ sở hữu SLO. Dữ liệu dưới đây **hoàn toàn giả định**, để thấy cách ra quyết định:
+A scorecard should be reviewed **before upgrading the JDK** by app teams, SREs, and SLO owners. Values below are **purely hypothetical** to illustrate decision-making:
 
-| Chỉ số | A — JDK nguồn | B — JDK mục tiêu | Ngưỡng giả định | Đánh giá |
+| Metric | A — Source JDK | B — Target JDK | Hypothetical threshold | Assessment |
 | --- | ---: | ---: | --- | --- |
-| Startup p95 (process → ready) | 3.0 s | 3.2 s | **≤ 4.0 s** | Đạt |
-| First-request p99 | 110 ms | 118 ms | **≤ 150 ms** | Đạt |
-| Steady request p99 ở 400 req/s | 74 ms | 89 ms | **≤ 80 ms** | **Không đạt** |
-| Successful throughput ở test capacity | 1.200 req/s | 1.260 req/s | **≥ 1.140 req/s** | Đạt |
-| Error/timeout rate ở peak | 0.05% | 0.05% | **≤ 0.10%** | Đạt |
-| Peak container working set | 720 MiB | 805 MiB | **≤ 900 MiB** | Đạt |
-| Full GC hoặc container OOM | 0 | 0 | **0** | Đạt |
+| Startup p95 (process → ready) | 3.0 s | 3.2 s | **≤ 4.0 s** | Pass |
+| First-request p99 | 110 ms | 118 ms | **≤ 150 ms** | Pass |
+| Steady request p99 at 400 req/s | 74 ms | 89 ms | **≤ 80 ms** | **Fail** |
+| Successful throughput at test capacity | 1,200 req/s | 1,260 req/s | **≥ 1,140 req/s** | Pass |
+| Error/timeout rate at peak | 0.05% | 0.05% | **≤ 0.10%** | Pass |
+| Peak container working set | 720 MiB | 805 MiB | **≤ 900 MiB** | Pass |
+| Full GC or container OOM | 0 | 0 | **0** | Pass |
 
-Mặc dù target throughput tăng, một **p99 tại đúng tải SLO** đã vượt 80 ms: **không rollout theo ngưỡng hiện tại**. Cần tìm nguyên nhân và đo lại **cùng workload**, hoặc được chủ sở hữu SLO phê duyệt một thay đổi yêu cầu có căn cứ.
+Even though target throughput rose, **p99 at SLO load** breached 80 ms: **do not roll out under current thresholds**. Investigate the cause and re-measure the **same workload**, or obtain explicit SLO-owner approval for a justified threshold change.
 
-**Phân biệt “đạt ngưỡng tuyệt đối” và “hồi quy so với baseline”:** Một p99 89 ms có thể vẫn thấp hơn một SLO khác, nhưng đã tăng khoảng **20%** từ 74 ms. Nếu tổ chức có *regression budget* (ví dụ không tăng quá 10%), cũng cần so với ngưỡng đó. Ngưỡng là **quyết định kỹ thuật/nghiệp vụ**, không phải giá trị mặc định do JDK cung cấp.
+**Distinguish "absolute threshold" from "regression vs. baseline":** A p99 of 89 ms might still pass another SLO, yet represents roughly a **20%** increase from 74 ms. If an organization enforces a *regression budget* (e.g., max +10%), evaluate against that too. Thresholds are **engineering/business decisions**, not defaults supplied by the JDK.
 
-### 12.1. Baseline thực tế cần kèm uncertainty
+### 12.1. Real Baselines Include Uncertainty
 
-Thay vì ghi “startup = 2.314 s” từ một lần chạy, báo **median + p95 + min/max hoặc confidence interval** qua nhiều lần. Với percentile p99 ở tập chỉ vài chục requests, ước lượng rất không ổn định; cần nhiều quan sát hơn, đặc biệt khi mục tiêu là tail latency. Không áp dụng statistical significance máy móc từ một số ít lượt benchmark có môi trường không độc lập.
+Instead of reporting "startup = 2.314 s" from one run, report **median + p95 + min/max or confidence intervals** across multiple runs. With p99 over only dozens of requests, estimates fluctuate wildly; gather larger sample sizes, especially for tail latency. Avoid mechanical statistical significance tests over a tiny handful of non-independent benchmark runs.
 
-## 13. Khi số liệu xấu đi: ghép triệu chứng với nguyên nhân có thể
+## 13. When Numbers Regress: Mapping Symptoms to Likely Causes
 
-| Hồi quy thấy được | Dữ liệu kiểm tra tiếp | Gợi ý điều tra |
+| Observed regression | Next data to check | Investigation hints |
 | --- | --- | --- |
-| **Startup tăng** | Class loading/JIT/JFR startup, CDS/AOT logs, dependency initialization | AOT/CDS cache không hợp lệ, app cold cache, DNS/TLS/DB lazy init |
-| **First request chậm** | Trace đầu tiên, JIT, connection pool, TLS handshake | Service ready nhưng chưa warmup hoặc downstream cold |
-| **p99 tăng, throughput giữ nguyên** | GC/safepoint logs, CPU throttling, locks, IO spikes | Tail bị chi phối bởi GC, contention hoặc OS/network |
-| **Throughput giảm ở cùng arrival rate** | CPU per request, JFR allocation/compilation, DB saturation | Hot path regression, backpressure, JIT changes hoặc bottleneck downstream |
-| **Throughput tăng nhưng error rate tăng** | HTTP outcomes, retries, queue depth, validation | Không thật sự hoàn thành nghiệp vụ; không công nhận tối ưu |
-| **Heap used tăng nhưng RSS ổn định** | GC logs, object allocations, heap after-GC, NMT | Thay đổi live set/GC; chưa chắc tăng container footprint |
-| **RSS/container memory tăng nhưng heap tương đương** | NMT committed, thread stacks, code cache, direct/JNI native, OS stats | Native/off-heap hoặc memory accounting; không chữa bằng tăng `-Xmx` |
-| **OOM với `-Xmx` dưới limit** | Peak container working set, native memory, cgroup events | Heap không phải phần dùng RAM duy nhất |
-| **Số GC giảm nhưng p99 xấu hơn** | GC pause distributions, concurrent CPU, request latency, scheduling | Đếm GC không phản ánh toàn bộ độ trễ ứng dụng |
-| **Test lúc đầu tốt, càng chạy càng chậm** | Time-series RSS, live heap, GC frequency, queue/backlog | Leak, cache growth, memory pressure hoặc saturation |
+| **Startup increased** | Class loading/JIT/JFR startup, CDS/AOT logs, dependency init | Invalid AOT/CDS cache, cold app caches, lazy DNS/TLS/DB init |
+| **Slow first request** | First trace, JIT, connection pools, TLS handshake | Service ready yet unwarmed or downstream cold |
+| **p99 increased, throughput flat** | GC/safepoint logs, CPU throttling, locks, IO spikes | Tail dominated by GC, contention, or OS/network |
+| **Throughput dropped at same arrival rate** | CPU per request, JFR allocation/compilation, DB saturation | Hot-path regression, backpressure, JIT shifts, or downstream bottleneck |
+| **Throughput rose yet error rate rose** | HTTP outcomes, retries, queue depth, validation | Work not actually completing; reject as invalid optimization |
+| **Heap used rose while RSS stayed flat** | GC logs, allocations, after-GC heap, NMT | Live-set/GC shift; may not raise container footprint |
+| **RSS/container memory rose while heap stayed flat** | NMT committed, thread stacks, code cache, direct/JNI native, OS stats | Native/off-heap or accounting shift; do not "fix" by raising `-Xmx` |
+| **OOM with `-Xmx` below limit** | Peak container working set, native memory, cgroup events | Heap is not the only consumer of RAM |
+| **Fewer GCs yet worse p99** | GC pause distributions, concurrent CPU, request latency, scheduling | GC counts do not capture full application latency |
+| **Starts fast, degrades over time** | Time-series RSS, live heap, GC frequency, queue/backlog | Leak, unbounded cache growth, memory pressure, or saturation |
 
-### 13.1. Những thay đổi JDK 24 có thể làm lệch phép đo
+### 13.1. JDK 24 Changes That Can Shift Measurements
 
-Trong module **JAVA_VERSION_JAVA24**, các chủ đề như **AOT Class Loading & Linking (JEP 483)**, **Stream Gatherers**, **Class-File API**, **virtual threads/pinning (JEP 491)** và các cải tiến GC có thể có tác động tới một ứng dụng **nếu ứng dụng hoặc VM thực sự dùng chúng**.
+In module **JAVA_VERSION_JAVA24**, topics like **AOT Class Loading & Linking (JEP 483)**, **Stream Gatherers**, **Class-File API**, **virtual threads/pinning (JEP 491)**, and GC updates can affect an application **when the app or VM actually exercises them**.
 
-Ví dụ, **JEP 491** thay đổi việc virtual threads tương tác với `synchronized` trong JDK 24; nó có thể cải thiện khả năng mở rộng của một workload có nhiều virtual threads thường bị pin trước đó. Nhưng việc nâng JDK **không tự bảo đảm** ứng dụng sử dụng virtual threads hoặc rằng p99 sẽ giảm. Đo **thread counts, blocking, throughput và p99** dưới cùng tải thay vì trích một phần trăm cải tiến từ tài liệu tính năng.
+For instance, **JEP 491** alters how virtual threads interact with `synchronized` in JDK 24; it can boost scalability for workloads previously pinning many virtual threads. Yet upgrading the JDK **does not guarantee** your app uses virtual threads or that p99 will drop. Measure **thread counts, blocking, throughput, and p99** under identical load instead of quoting percentage gains from feature docs.
 
-Tương tự, nếu đổi sang một collector khác (ZGC/Shenandoah/G1), không kết luận chỉ từ **GC pause trung bình**; collector có overhead CPU/heap khác và có thể ảnh hưởng throughput. Khi benchmark, giữ collector ổn định ở bước cô lập, rồi thử tuning/collector switch riêng.
+Similarly, switching collectors (ZGC/Shenandoah/G1) cannot be judged by **average GC pause** alone; collectors carry different CPU/heap overheads that can shift throughput. Hold the collector constant in isolation runs, then benchmark collector/tuning changes separately.
 
-**JDK release notes là input cho giả thuyết, không phải thay thế baseline thực tế**. Nhiều thay đổi chỉ có hiệu ứng khi code kích hoạt đúng đường chạy; một số thay đổi bảo mật/compatibility có thể phá startup trước cả bước đo.
+**JDK release notes inform hypotheses; they never substitute for real baselines**. Many changes trigger only when code exercises specific paths, while security/compatibility changes can halt startup before benchmarking even begins.
 
-## 14. Khi nào phải dừng rollout và rollback?
+## 14. When Must Rollout Stop and Roll Back?
 
-**Một kế hoạch nâng JDK thành công có điều kiện dừng rõ ràng:**
+**A solid JDK upgrade plan sets explicit stop conditions:**
 
-- **Startup/readiness:** process crash, JVM options bị loại, readiness vượt ngưỡng, first request không đáp ứng chức năng.
-- **Chức năng:** kết quả nghiệp vụ khác baseline, serialization/protocol lỗi, TLS hoặc cryptography provider thay đổi không tương thích.
-- **Latency:** p95/p99 vượt SLO hoặc regression budget ở các workload ưu tiên.
-- **Throughput:** giảm khả năng xử lý sustained load hoặc backlog tăng nhanh.
-- **Memory:** peak container memory tiến sát limit, OOMKill, Full GC lặp lại, native growth không kiểm soát.
-- **Reliability:** tỷ lệ lỗi/timeout tăng, stuck threads, deadlocks, connection saturation.
+- **Startup/readiness:** process crash, removed JVM options, readiness exceeding budget, first request failing functionally.
+- **Functionality:** business outputs differ from baseline, serialization/protocol errors, incompatible TLS or cryptography provider behavior.
+- **Latency:** p95/p99 breaches SLO or regression budget on priority workloads.
+- **Throughput:** reduced sustained-load capacity or growing backlogs.
+- **Memory:** peak container memory approaches limit, OOMKill, repeated Full GCs, unbounded native growth.
+- **Reliability:** rising errors/timeouts, stuck threads, deadlocks, connection saturation.
 
-**Canary rollout** nên đo cùng metrics cho nhóm JDK mới và nhóm baseline **đồng thời**, với cùng tỉ lệ endpoint/payload và điều kiện node; không chỉ so phiên sáng nay với trung bình tuần trước. Định nghĩa rõ ngưỡng và cửa sổ đánh giá, ví dụ **p99 vượt ngưỡng liên tục qua nhiều cửa sổ ở cùng tải** hoặc **OOMKill dù chỉ một lần**. Không kéo dài canary bằng cách loại các data points xấu.
+**Canary rollouts** should compare new-JDK instances against baseline instances **concurrently**, under matching endpoint/payload mixes and node specs — not this morning's release against last week's average. Define clear thresholds and windows, such as **p99 breaching threshold across consecutive windows under identical load** or **even a single OOMKill**. Never extend a canary by discarding bad data points.
 
-Khi rollback, khôi phục **JDK artifact, flags, container image, startup config và release config** của baseline. Nếu đã nâng schema/protocol trước, **không** suy rằng việc đổi lại JVM tự đảo ngược thay đổi dữ liệu.
+When rolling back, restore the baseline's **JDK artifact, flags, container image, startup config, and release config**. If schemas/protocols already advanced, **never** assume reverting the JVM automatically reverses data changes.
 
-## 15. Những lỗi đo lường phổ biến
+## 15. Common Measurement Mistakes
 
-| Cách làm sai | Vì sao sai | Cách sửa |
+| Bad practice | Why it is wrong | How to fix |
 | --- | --- | --- |
-| `time java -version` rồi gọi là startup của service | Không load app/classpath/dependencies/network | Đo process launch → readiness/first transaction |
-| Đo `System.nanoTime()` trong `main` thay startup toàn phần | Bỏ qua thời gian JVM trước `main` | Dùng stopwatch ngoài process và health probe thật |
-| Chỉ chạy một lượt rồi kết luận | Nhiễu OS/JIT/cache lớn | Lặp runs và lưu phân phối kết quả |
-| So JDK 21 + G1 với JDK 24 + ZGC + AOT rồi gọi là “hiệu ứng nâng JDK” | Thay nhiều biến đồng thời | Isolation run và optimization run riêng |
-| So steady load của A với cold start của B | Khác giai đoạn đời sống JVM | Tách startup/warmup/steady/peak/recovery |
-| So p99 mà không xem failures | Timeout có thể bị loại khỏi histogram | Ghi errors/timeouts cùng latency |
-| Dùng closed-loop để khẳng định p99 ở fixed arrival rate | Coordinated omission | Dùng open-loop nếu mô hình traffic yêu cầu |
-| Thay payload nhỏ đi khi dùng JDK mới | Nghiệp vụ xử lý ít việc hơn | Dùng dataset và response correctness giống nhau |
-| Chỉ đo heap used, bỏ RSS/container limit | Native/off-heap có thể làm OOM | Đo heap + NMT + RSS/container working set |
-| Cộng NMT reserved vào RSS | Reserved là địa chỉ ảo, không phải resident RAM | Báo separate reserved/committed/RSS |
-| Bật NMT `detail` riêng ở B | Instrumentation overhead làm sai số | Lượt chẩn đoán riêng hoặc bật giống nhau A/B |
-| Thu heap dump trong steady p99 window | Có thể pause mạnh và gây IO | Đưa sang investigation run |
-| “GC count giảm nên release chắc nhanh” | GC concurrent CPU/latency có thể khác | So throughput, p99, CPU và headroom |
-| Không biết đang dùng JVM flags nào | Env/launcher/agent tự tiêm flags | Lưu effective options đã redact và JDK build |
-| Test readiness trên load balancer cũ | Có thể đang kiểm tra replica cũ | Probe chính instance/pod vừa launch |
-| Reuse AOT cache từ JDK khác | Cache bị ràng buộc với app/release/platform | Xây/retrain cache theo docs bản đích |
+| Running `time java -version` and calling it service startup | Loads no app/classpath/dependencies/network | Measure process launch → readiness/first transaction |
+| Measuring `System.nanoTime()` in `main` as full startup | Omits JVM startup prior to `main` | Use external stopwatch and real health probe |
+| Running once and concluding | High OS/JIT/cache variance | Repeat runs and store distributions |
+| Comparing JDK 21 + G1 vs. JDK 24 + ZGC + AOT as "JDK upgrade effect" | Multiple variables changed at once | Separate isolation run and optimization run |
+| Comparing A's steady load against B's cold start | Different JVM lifecycle stages | Separate startup/warmup/steady/peak/recovery |
+| Checking p99 without failure rates | Timeouts may be dropped from histograms | Report errors/timeouts alongside latency |
+| Using closed-loop to claim p99 at fixed arrival rate | Coordinated omission | Use open-loop when traffic model requires it |
+| Shrinking payloads on the new JDK | Less business work performed | Use identical datasets and response validation |
+| Measuring heap used while ignoring RSS/container limit | Native/off-heap can still trigger OOM | Measure heap + NMT + RSS/container working set |
+| Adding NMT reserved to RSS | Reserved is virtual address space, not resident RAM | Report reserved/committed/RSS separately |
+| Enabling NMT `detail` only on B | Instrumentation overhead skews comparison | Dedicated diagnostic pass or match A/B settings |
+| Taking heap dumps during steady p99 windows | Causes heavy pauses and IO | Move to diagnostic runs |
+| "GC count dropped so the release must be faster" | Concurrent GC CPU/latency may differ | Compare throughput, p99, CPU, and headroom |
+| Not knowing which JVM flags were active | Env/launcher/agents injected flags | Save redacted effective options and JDK build |
+| Probing readiness through an old load balancer | Might hit an old replica | Probe the newly launched instance/pod directly |
+| Reusing AOT caches from a different JDK | Cache is bound to app/release/platform | Build/retrain cache per target release docs |
 
-## 16. Checklist bàn giao baseline và nguồn chính thức
+## 16. Baseline Handover Checklist and Official Sources
 
-### Checklist thực hiện
+### Execution Checklist
 
-1. **Chọn JDK đích có hỗ trợ bảo mật** theo chính sách vendor; giữ Java 24 làm mốc kiến thức khi phù hợp.
-2. **Lưu artifact SHA, configuration, JDK vendor/build, flags, CPU/memory quotas, GC/CDS/AOT state và dữ liệu test** cho mỗi run.
-3. **Định nghĩa readiness và first business transaction**, đo từ **process launch** với cùng polling/harness.
-4. **Tách cold-like, warmup, steady-state, peak và recovery**, không gộp p99 các giai đoạn.
-5. **Lấy p50/p95/p99 và failures/timeouts** theo transaction/endpoint, đo từ client hoặc telemetry end-to-end đúng.
-6. **Đo successful throughput** ở cùng arrival rate, concurrency và correctness, phân biệt closed/open-loop.
-7. **Đo heap, NMT, RSS/container working set và peak/OOM**, không đồng nhất `-Xmx` với RAM toàn JVM.
-8. **Sử dụng GC logs, JFR và `jcmd` đúng impact**, không bật NMT/JFR profiling lệch giữa hai runs.
-9. **Lặp A/B và đổi thứ tự run**, ghi cả kết quả chi tiết, timestamp, nodes và error budgets.
-10. **Tạo scorecard trước khi đo** với absolute SLO và regression budget, không chỉnh thresholds sau khi xem số.
-11. **Chạy isolation run trước, intended-configuration run sau**; thử AOT/CDS, collector/tuning theo các bước riêng.
-12. **Dùng canary và rollback có điều kiện**, theo dõi readiness, p99, RPS, errors, peak memory và OOM.
+1. **Choose a security-supported target JDK** per vendor policy; keep Java 24 as a learning milestone where suitable.
+2. **Record artifact SHA, configuration, JDK vendor/build, flags, CPU/memory quotas, GC/CDS/AOT state, and test dataset** per run.
+3. **Define readiness and first business transaction**, measuring from **process launch** with consistent polling/harnesses.
+4. **Separate cold-like, warmup, steady-state, peak, and recovery**, never pooling p99 across phases.
+5. **Collect p50/p95/p99 and failures/timeouts** per transaction/endpoint from client or true end-to-end telemetry.
+6. **Measure successful throughput** at identical arrival rates, concurrency, and correctness, distinguishing closed vs. open loop.
+7. **Measure heap, NMT, RSS/container working set, and peaks/OOMs**, never equating `-Xmx` with total JVM RAM.
+8. **Use GC logs, JFR, and `jcmd` mindful of overhead**, avoiding asymmetric NMT/JFR profiling across A and B.
+9. **Repeat A/B and alternate run order**, recording detailed results, timestamps, nodes, and error budgets.
+10. **Lock scorecards before measuring** with absolute SLOs and regression budgets; never move thresholds after seeing data.
+11. **Run isolation first, intended-configuration second**; introduce AOT/CDS and collector/tuning changes in separate steps.
+12. **Apply canary and gated rollback**, tracking readiness, p99, RPS, errors, peak memory, and OOMs.
 
-### Các nguồn chính thức còn áp dụng
+### Official Sources Still Applicable
 
-1. [Oracle Java 24 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html): thử ứng dụng trên JDK đích, cập nhật dependencies, kiểm tra flags, APIs và behavior.
-2. [Oracle Java 27 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): xác minh quy trình tương thích và kiểm thử vẫn phù hợp với JDK mới.
-3. [Oracle Java 24 — `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) và [Oracle Java 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xlog`, JFR startup flags, container ergonomics, CDS/AOT và JVM tuning.
-4. [Oracle Java 24 — `jcmd` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html): `VM.command_line`, `VM.flags`, `GC.heap_info`, `JFR.start/dump`, `VM.native_memory` và impact warnings.
-5. [Oracle Java 24 — `jfr` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jfr.html): `summary`, `print`, `view`, `metadata` và việc phân tích recording.
-6. [Oracle Java 24 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html): NMT reserved/committed, `baseline`/`summary.diff`, chi phí công cụ, quản lý heap/threads.
-7. [Oracle Java 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): kiểm chứng NMT/JFR/`jcmd` tiếp tục là công cụ phù hợp.
-8. [Oracle Java 24 — Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-collector-implementation.html): đọc `-Xlog:gc*`, GC durations, young/full cycles và memory before/after GC.
-9. [OpenJDK — JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): cache AOT và tác động tới startup/warmup của **JDK 24**.
-10. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): ví dụ về tác động runtime **chỉ khi workload có virtual threads và locking patterns tương ứng**.
-11. [Oracle Java 24 — Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshooting-memory-leaks.html): GC logs/JFR và giới hạn của các phép đo leak/footprint.
+1. [Oracle Java 24 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html): testing the app on the target JDK, updating dependencies, checking flags, APIs, and behavior.
+2. [Oracle Java 27 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): confirming compatibility and testing steps remain valid on newer JDKs.
+3. [Oracle Java 24 — `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) and [Oracle Java 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-Xlog`, JFR startup flags, container ergonomics, CDS/AOT, and JVM tuning.
+4. [Oracle Java 24 — `jcmd` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html): `VM.command_line`, `VM.flags`, `GC.heap_info`, `JFR.start/dump`, `VM.native_memory`, and impact warnings.
+5. [Oracle Java 24 — `jfr` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jfr.html): `summary`, `print`, `view`, `metadata`, and recording analysis.
+6. [Oracle Java 24 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/24/troubleshoot/diagnostic-tools.html): NMT reserved/committed, `baseline`/`summary.diff`, tool overhead, heap/thread management.
+7. [Oracle Java 27 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): confirming NMT/JFR/`jcmd` remain proper tools.
+8. [Oracle Java 24 — Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-collector-implementation.html): reading `-Xlog:gc*`, GC durations, young/full cycles, and before/after GC memory.
+9. [OpenJDK — JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): AOT cache and its **JDK 24** startup/warmup impact.
+10. [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): example runtime impact **only when workloads have matching virtual threads and locking patterns**.
+11. [Oracle Java 24 — Troubleshoot Memory Leaks](https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshooting-memory-leaks.html): GC logs/JFR and limits of leak/footprint measurements.
 
-**Kết luận:** Một baseline tốt không phải bảng liệt kê `java --version` cùng số p99 lấy một lần, mà là **một phép đo tái lập được**: cùng công việc, cùng điều kiện, đủ bốn nhóm **startup, latency, throughput, footprint**, có **errors/CPU/GC** giải thích, có raw data và **ngưỡng rollout/rollback được xác định trước**. Chỉ khi đó mới có thể phân biệt tác động của việc **nâng JDK** với tác động của **thay đổi ứng dụng hoặc hạ tầng**.
+**Conclusion:** A good baseline is not a table listing `java --version` alongside a one-off p99 number, but a **reproducible measurement**: identical work, identical conditions, covering all four pillars — **startup, latency, throughput, footprint** — explained by **errors/CPU/GC**, backed by raw data and **pre-defined rollout/rollback thresholds**. Only then can you separate the impact of **upgrading the JDK** from **application or infrastructure changes**.

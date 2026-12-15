@@ -1,21 +1,21 @@
-# Giới hạn của virtual thread đối với tác vụ CPU-bound
+# Limitations of virtual threads for CPU-bound tasks
 
-Virtual thread giúp ứng dụng Java xử lý nhiều tác vụ đồng thời khi các tác vụ thường xuyên chờ I/O. Nó không làm một phép tính chạy nhanh hơn và không tạo thêm năng lực xử lý CPU. Với tác vụ CPU-bound, thời gian chạy chủ yếu dùng để thực hiện lệnh tính toán; số lõi CPU và khả năng xử lý song song của máy mới là giới hạn chính.
+Virtual threads help Java applications handle many concurrent tasks when those tasks frequently wait on I/O. They do not make an individual computation run faster and do not create extra CPU processing capacity. For CPU-bound tasks, runtime is spent mainly executing computational instructions; the machine's CPU core count and parallel processing capability remain the primary limit.
 
-Trong Java 21, Virtual Threads đã là tính năng chính thức theo JEP 444. Oracle khuyến nghị dùng chúng cho tác vụ có phần lớn thời gian bị chặn, thường là chờ I/O, và không xem chúng là lựa chọn cho phép tính CPU-intensive kéo dài. Bài học này giải thích nguyên nhân, các giới hạn khi tạo nhiều virtual thread cho công việc tính toán và cách phối hợp virtual thread với executor dành riêng cho CPU.
+In Java 21, Virtual Threads became a finalized feature under JEP 444. Oracle recommends using them for tasks that spend most of their time blocked, typically waiting on I/O, and not treating them as a choice for long-running CPU-intensive calculations. This lesson explains why, the limitations of creating many virtual threads for compute work, and how to combine virtual threads with dedicated CPU executors.
 
-## 1. Phân biệt tác vụ CPU-bound và I/O-bound
+## 1. Distinguishing CPU-bound and I/O-bound tasks
 
-Hai loại tác vụ có đặc điểm chờ đợi khác nhau:
+The two task types have different waiting characteristics:
 
-| Loại tác vụ | Phần lớn thời gian | Ví dụ |
+| Task type | Most time spent | Examples |
 |---|---|---|
-| CPU-bound | CPU đang thực thi phép tính | Mã hóa dữ liệu, nén ảnh, tính toán số học, phân tích dữ liệu lớn, xử lý đồ thị |
-| I/O-bound | Chờ tài nguyên bên ngoài hoặc thao tác I/O hoàn tất | Gọi HTTP, truy vấn cơ sở dữ liệu, đọc socket, chờ message hoặc file |
+| CPU-bound | CPU actively executing computations | Data encryption, image compression, numerical computation, large data analysis, graph processing |
+| I/O-bound | Waiting for external resources or I/O operations to finish | HTTP calls, database queries, socket reads, waiting for messages or files |
 
-Một yêu cầu web có thể gồm cả hai phần: tải dữ liệu từ dịch vụ khác là I/O-bound; giải mã, tính điểm hoặc tạo báo cáo trên dữ liệu nhận được là CPU-bound. Không nhất thiết phải dùng cùng một kiểu executor cho toàn bộ vòng đời yêu cầu.
+A web request can contain both parts: fetching data from another service is I/O-bound; decrypting, scoring, or generating a report on the received data is CPU-bound. You do not have to use the same executor type for the entire request lifecycle.
 
-Ví dụ một tác vụ tính số nguyên tố đến một giới hạn chủ yếu dùng CPU:
+Example of a task counting prime numbers up to a limit that primarily uses the CPU:
 
 ```java
 static long countPrimes(int limit) {
@@ -40,28 +40,28 @@ static long countPrimes(int limit) {
 }
 ```
 
-Trong vòng lặp trên, chương trình liên tục thực hiện phép chia, phép nhân và kiểm tra điều kiện. Nếu không có I/O hoặc thao tác blocking đáng kể, virtual thread không có cơ hội nhường carrier để carrier chạy một tác vụ khác trong lúc chờ.
+In the loop above, the program continuously performs division, multiplication, and conditional checks. Without significant I/O or blocking operations, the virtual thread has no opportunity to yield its carrier so the carrier can run another task while waiting.
 
-## 2. Virtual thread không tăng tốc phép tính
+## 2. Virtual threads do not speed up computations
 
-Virtual thread là một đối tượng `Thread` nhẹ do Java runtime lập lịch. Khi chạy, nó được mount lên một platform thread gọi là *carrier thread*. CPU thực thi mã Java trên carrier đó; virtual thread không sở hữu một lõi CPU riêng.
+A virtual thread is a lightweight `Thread` object scheduled by the Java runtime. When running, it is mounted onto a platform thread called a *carrier thread*. The CPU executes Java code on that carrier; the virtual thread does not own a dedicated CPU core.
 
-Khi virtual thread thực hiện một thao tác blocking được runtime hỗ trợ, nó có thể unmount khỏi carrier. Carrier sau đó có thể chạy virtual thread khác trong khi tác vụ ban đầu chờ I/O. Đây là lý do nhiều tác vụ I/O có thể cùng tồn tại mà không cần một platform thread riêng cho mỗi tác vụ.
+When a virtual thread performs a blocking operation supported by the runtime, it can unmount from its carrier. The carrier can then run another virtual thread while the original task waits on I/O. This is why many I/O tasks can coexist without needing a separate platform thread for each task.
 
-Với phép tính CPU-bound kéo dài, virtual thread tiếp tục chạy trên carrier và sử dụng CPU. Nó không tự unmount chỉ vì đã tiêu thụ một khoảng thời gian CPU. Vì vậy:
+For long-running CPU-bound calculations, the virtual thread keeps running on the carrier and consuming CPU. It does not automatically unmount simply because it has consumed a slice of CPU time. Therefore:
 
-- Một tác vụ tính toán đơn lẻ không chạy nhanh hơn chỉ vì được tạo bằng `Thread.ofVirtual()`.
-- Nhiều virtual thread cùng tính toán vẫn phải chia sẻ số lõi CPU hiện có.
-- Tạo số lượng virtual thread lớn hơn số lõi không làm tổng năng lực tính toán tăng tương ứng.
-- Khi các carrier đều đang chạy tác vụ CPU-bound, những virtual thread khác có thể phải chờ được chạy.
+- A single computational task does not run faster just because it was created with `Thread.ofVirtual()`.
+- Multiple virtual threads computing simultaneously still share the available CPU cores.
+- Creating more virtual threads than CPU cores does not increase total computational capacity proportionally.
+- When all carriers are running CPU-bound tasks, other virtual threads may have to wait to be run.
 
-Trong JDK 21, scheduler của virtual thread không thực hiện time-slicing để cưỡng bức dừng một virtual thread chỉ vì nó đã dùng CPU lâu. Một virtual thread thường rời carrier khi hoàn tất hoặc khi gặp điểm blocking có thể unmount. Do đó, tác vụ tính toán dài có thể chiếm carrier lâu và làm tăng độ trễ của tác vụ khác đang chờ scheduler.
+In JDK 21, the virtual thread scheduler does not perform time-slicing to forcibly preempt a virtual thread just because it has used CPU for a long time. A virtual thread typically leaves its carrier when it finishes or hits an unmount-capable blocking point. Thus, a long compute task can occupy a carrier for a long time and increase latency for other tasks waiting on the scheduler.
 
-Mặc định, target parallelism của scheduler virtual thread dựa trên số processor mà JVM nhìn thấy qua `Runtime.getRuntime().availableProcessors()`. Đây là số platform thread mục tiêu dùng để chạy virtual thread, không phải số CPU mới được tạo ra. Tăng target parallelism không tạo thêm lõi vật lý và thường không giúp một workload CPU-bound đạt throughput cao hơn.
+By default, the virtual thread scheduler's target parallelism is based on the number of processors the JVM sees via `Runtime.getRuntime().availableProcessors()`. This is the target number of platform threads used to run virtual threads, not a number of newly created CPUs. Increasing target parallelism does not add physical cores and generally does not help a CPU-bound workload achieve higher throughput.
 
-## 3. Vì sao tạo thật nhiều virtual thread cho CPU-bound không hiệu quả?
+## 3. Why is creating very many virtual threads for CPU-bound work ineffective?
 
-Có thể tạo một virtual thread cho mỗi tác vụ tính toán:
+You can create a virtual thread for every compute task:
 
 ```java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -72,22 +72,22 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ```
 
-Đoạn code có thể tạo và quản lý rất nhiều virtual thread, nhưng executor này không phải CPU pool có giới hạn. `newVirtualThreadPerTaskExecutor()` tạo một virtual thread mới cho mỗi task và số thread có thể tạo là không giới hạn bởi executor.
+This code can create and manage very many virtual threads, but this executor is not a bounded CPU pool. `newVirtualThreadPerTaskExecutor()` creates a new virtual thread for each task, and the number of threads that can be created is unbounded by the executor.
 
-Khi task chủ yếu tính toán:
+When tasks are primarily computational:
 
-1. Các virtual thread cần được scheduler đưa lên một số lượng carrier hữu hạn.
-2. Một virtual thread đang chạy phép tính dài tiếp tục chiếm carrier.
-3. Các task còn lại phải chờ đến khi carrier sẵn sàng.
-4. Tạo thêm virtual thread làm tăng số task và tài nguyên cần quản lý, nhưng không tăng số phép tính CPU có thể hoàn thành đồng thời vượt quá năng lực phần cứng.
+1. Virtual threads must be placed by the scheduler onto a finite number of carriers.
+2. A virtual thread running a long computation continues occupying its carrier.
+3. The remaining tasks must wait until a carrier becomes available.
+4. Creating more virtual threads increases the number of tasks and resources to manage, without increasing the number of CPU computations that can complete concurrently beyond hardware capacity.
 
-Điều này có thể làm tăng bộ nhớ sử dụng, thời gian chờ trong scheduler và độ trễ hoàn tất toàn bộ batch. Virtual thread nhẹ hơn platform thread, nhưng không miễn phí và cũng không phải cơ chế giới hạn tải.
+This can increase memory usage, scheduler wait times, and total batch completion latency. Virtual threads are lighter than platform threads, but they are not free and are not a load-limiting mechanism.
 
-`newVirtualThreadPerTaskExecutor()` phù hợp khi mỗi task thường xuyên chờ I/O. Nếu dùng nó để nhận một lượng công việc CPU không giới hạn từ bên ngoài, ứng dụng vẫn có nguy cơ tích lũy quá nhiều công việc đang chờ và gây quá tải.
+`newVirtualThreadPerTaskExecutor()` is suitable when each task frequently waits on I/O. If used to accept an unbounded amount of external CPU work, the application still risks accumulating too much queued work and causing overload.
 
-## 4. Dùng executor có số worker phù hợp cho CPU-bound
+## 4. Using an executor with an appropriate worker count for CPU-bound work
 
-Với tập tác vụ tính toán độc lập, một lựa chọn phổ biến là fixed thread pool gồm platform thread. Có thể dùng số processor JVM nhìn thấy làm điểm bắt đầu, sau đó đo đạc và điều chỉnh theo workload thực tế:
+For a set of independent compute tasks, a common choice is a fixed thread pool of platform threads. You can use the processor count seen by the JVM as a starting point, then measure and tune for the actual workload:
 
 ```java
 import java.util.ArrayList;
@@ -138,15 +138,15 @@ public class CpuBoundTasks {
 }
 ```
 
-Ở đây, số tác vụ đang thực thi đồng thời bị giới hạn bởi số worker của executor. Các task còn lại chờ trong hàng đợi. `availableProcessors()` là điểm bắt đầu hợp lý, không phải con số tối ưu cho mọi ứng dụng: hiệu năng còn phụ thuộc thời gian mỗi task, băng thông bộ nhớ, mức sử dụng CPU của phần còn lại trong ứng dụng và giới hạn CPU của container.
+Here, the number of tasks executing concurrently is bounded by the executor's worker count. The remaining tasks wait in a queue. `availableProcessors()` is a reasonable starting point, not an optimal number for every application: performance also depends on per-task duration, memory bandwidth, CPU usage of the rest of the application, and container CPU limits.
 
-Lưu ý rằng `Executors.newFixedThreadPool()` dùng hàng đợi chia sẻ không giới hạn. Nó giới hạn số worker đang chạy nhưng không giới hạn số task đang chờ. Với hệ thống nhận công việc liên tục hoặc từ nguồn không kiểm soát, cần thêm backpressure, giới hạn số task đang chờ, hoặc dùng `ThreadPoolExecutor` với bounded queue và chính sách từ chối phù hợp.
+Note that `Executors.newFixedThreadPool()` uses an unbounded shared queue. It bounds the number of running workers, not the number of waiting tasks. For systems receiving work continuously or from uncontrolled sources, add backpressure, cap waiting tasks, or use `ThreadPoolExecutor` with a bounded queue and an appropriate rejection policy.
 
-Với thuật toán chia để trị hoặc các tác vụ CPU có thể tách thành nhiều nhánh con, `ForkJoinPool` hoặc `Executors.newWorkStealingPool()` cũng là lựa chọn phù hợp. Work-stealing giúp worker rảnh lấy task từ hàng đợi khác; nó vẫn không tạo thêm năng lực CPU vượt quá phần cứng.
+For divide-and-conquer algorithms or CPU tasks that can split into subtasks, `ForkJoinPool` or `Executors.newWorkStealingPool()` are also suitable choices. Work-stealing helps idle workers pick up tasks from other queues; it still does not create CPU capacity beyond the hardware.
 
-## 5. Kết hợp virtual thread cho I/O và CPU executor cho tính toán
+## 5. Combining virtual threads for I/O and a CPU executor for computation
 
-Trong ứng dụng thực tế, một request có thể cần tải dữ liệu rồi mới xử lý tính toán. Có thể dùng virtual thread cho giai đoạn I/O và chuyển giai đoạn CPU sang executor riêng:
+In real applications, a request may need to load data first and then run computational processing. You can use virtual threads for the I/O phase and hand off the CPU phase to a dedicated executor:
 
 ```java
 int cpuWorkers = Runtime.getRuntime().availableProcessors();
@@ -170,76 +170,76 @@ try (ExecutorService ioExecutor =
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `fetchFromRemote` chạy trên virtual thread và có thể block khi chờ network I/O.
-- `thenApplyAsync` chuyển phần `analyze` sang CPU executor có số worker hữu hạn.
-- `CompletableFuture.allOf(...).join()` đợi các pipeline hoàn tất trước khi lấy kết quả.
+- `fetchFromRemote` runs on a virtual thread and can block while waiting for network I/O.
+- `thenApplyAsync` hands off the `analyze` portion to the CPU executor with a finite number of workers.
+- `CompletableFuture.allOf(...).join()` waits for all pipelines to finish before collecting results.
 
-Đây là cách tách hai loại tài nguyên theo đặc điểm công việc. Nếu `requests` có thể chứa lượng phần tử rất lớn, không nên tạo toàn bộ future cùng lúc mà không có giới hạn. Hãy xử lý theo batch hoặc dùng cơ chế backpressure để giới hạn số request đang hoạt động và số tác vụ CPU đang chờ.
+This separates the two resource types according to workload characteristics. If `requests` can contain a very large number of items, do not create all futures at once without a limit. Process in batches or use a backpressure mechanism to limit active requests and queued CPU tasks.
 
-Nếu phần I/O truy cập database hoặc dịch vụ ngoài có giới hạn kết nối, hãy giới hạn concurrency tại đúng tài nguyên đó. Virtual thread không tự giới hạn số kết nối, request hoặc transaction. Connection pool thường đã có giới hạn; nếu không, có thể dùng `Semaphore` để đặt số thao tác đồng thời tối đa. Không cần thêm semaphore nếu connection pool đã thực hiện đúng giới hạn đó.
+If the I/O phase accesses a database or external service with connection limits, limit concurrency right at that resource. Virtual threads do not automatically limit connections, requests, or transactions. Connection pools usually already enforce a limit; if not, a `Semaphore` can set the maximum concurrent operations. Do not add a redundant semaphore if the connection pool already enforces that limit.
 
-## 6. Không dùng virtual thread như một thread pool để giới hạn CPU
+## 6. Do not use virtual threads as a thread pool to bound CPU
 
-Virtual thread được thiết kế theo mô hình một thread cho một task. Không cần tạo một pool virtual thread cố định để tái sử dụng chúng. Nếu cần giới hạn số tác vụ CPU chạy đồng thời, hãy dùng executor có số worker hữu hạn hoặc một cơ chế admission control phù hợp.
+Virtual threads are designed around one thread per task. There is no need to create a fixed virtual thread pool to reuse them. If you need to limit the number of concurrent CPU tasks, use an executor with a finite number of workers or an appropriate admission control mechanism.
 
-| Mục tiêu | Cách tiếp cận |
+| Goal | Approach |
 |---|---|
-| Chạy nhiều request chờ HTTP/JDBC | `Executors.newVirtualThreadPerTaskExecutor()` |
-| Giới hạn số phép tính CPU chạy cùng lúc | Fixed platform-thread executor hoặc `ForkJoinPool` phù hợp |
-| Giới hạn số request truy cập dịch vụ bên ngoài | Connection pool hoặc `Semaphore` |
-| Giới hạn số công việc đang chờ trong hệ thống | Bounded queue, batch hoặc backpressure |
-| Xử lý hỗn hợp I/O rồi tính toán | Virtual thread cho I/O, CPU executor riêng cho compute |
+| Run many HTTP/JDBC waiting requests | `Executors.newVirtualThreadPerTaskExecutor()` |
+| Limit concurrent CPU computations | Fixed platform-thread executor or suitable `ForkJoinPool` |
+| Limit requests accessing an external service | Connection pool or `Semaphore` |
+| Limit queued work in the system | Bounded queue, batching, or backpressure |
+| Mixed I/O then computation | Virtual threads for I/O, separate CPU executor for compute |
 
-Không nên tăng số virtual thread với kỳ vọng tăng tốc CPU. Cũng không nên tăng target parallelism của scheduler như một cách thay thế cho việc chọn thuật toán, giới hạn concurrency và tối ưu số worker. Các tham số scheduler là cấu hình runtime phụ thuộc triển khai, không phải cơ chế tạo thêm tài nguyên xử lý.
+Do not increase virtual thread counts expecting CPU speedups. Likewise, do not increase scheduler target parallelism as a substitute for choosing algorithms, limiting concurrency, and tuning worker counts. Scheduler parameters are implementation-dependent runtime settings, not a mechanism for creating additional compute resources.
 
-## 7. Cách đánh giá hiệu năng CPU-bound
+## 7. How to evaluate CPU-bound performance
 
-Khi quyết định số worker hoặc so sánh executor, cần đo trên workload đại diện thay vì suy luận chỉ từ số lượng thread.
+When deciding worker counts or comparing executors, measure on representative workloads rather than reasoning solely from thread counts.
 
-### Những chỉ số cần quan sát
+### Metrics to observe
 
-- Throughput: số tác vụ hoàn thành trong một đơn vị thời gian.
-- Latency: thời gian một tác vụ hoàn tất, đặc biệt là percentile p95/p99 khi có nhiều request.
-- CPU utilization: mức sử dụng CPU của tiến trình và máy.
-- Queue depth: số tác vụ đang chờ được xử lý.
-- Memory/GC: bộ nhớ dành cho task, object và chi phí thu gom rác.
+- Throughput: number of tasks completed per unit of time.
+- Latency: time for a task to finish, especially p95/p99 percentiles under high request volume.
+- CPU utilization: CPU usage of the process and machine.
+- Queue depth: number of tasks waiting to be processed.
+- Memory/GC: memory allocated to tasks, objects, and garbage collection overhead.
 
-Nếu CPU đã gần bão hòa trong khi queue tiếp tục tăng, tạo thêm virtual thread thường chỉ làm tăng lượng công việc chờ. Khi đó, cần giảm admission rate, giới hạn hàng đợi, tối ưu thuật toán hoặc phân phối workload sang nhiều máy/năng lực xử lý khác.
+If CPU is already near saturation while queues keep growing, creating more virtual threads generally only increases queued work. In that case, reduce the admission rate, bound queues, optimize algorithms, or distribute workload across more machines/compute capacity.
 
-### Thiết kế phép đo có ý nghĩa
+### Designing meaningful measurements
 
-1. Dùng cùng một tập input và cùng thuật toán cho từng phương án.
-2. Tách thời gian khởi động JVM và warm-up khỏi phép đo ổn định.
-3. So sánh số worker quanh số processor mà môi trường triển khai cấp phát.
-4. Đo cả throughput lẫn latency; throughput cao hơn có thể đi kèm tail latency xấu hơn.
-5. Chạy benchmark nhiều lần trong môi trường ít nhiễu; với benchmark vi mô, dùng JMH thay vì chỉ đo một vòng `System.nanoTime()`.
-6. Đo trên đúng môi trường triển khai, vì số processor JVM nhìn thấy có thể khác máy phát triển, đặc biệt trong container.
+1. Use the same input set and the same algorithm for each option.
+2. Separate JVM startup and warm-up time from steady-state measurements.
+3. Compare worker counts around the number of processors allocated by the deployment environment.
+4. Measure both throughput and latency; higher throughput can come with worse tail latency.
+5. Run benchmarks multiple times in a low-noise environment; for microbenchmarks, use JMH rather than measuring a single `System.nanoTime()` loop.
+6. Measure on the actual deployment environment, because the processor count seen by the JVM can differ from a development machine, especially in containers.
 
-Không có một tỷ lệ virtual thread/platform thread cố định nào làm CPU-bound nhanh hơn cho mọi ứng dụng. Tối ưu số worker phải dựa trên đặc điểm thuật toán, phần cứng và tải thực tế.
+There is no fixed virtual-thread-to-platform-thread ratio that makes CPU-bound work faster for every application. Optimizing worker count must be based on algorithm characteristics, hardware, and realistic load.
 
-## 8. Các hiểu nhầm thường gặp
+## 8. Common misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Virtual thread nhẹ nên chạy phép tính nhanh hơn | Nó không tăng tốc lệnh CPU; lợi ích chính là giảm chi phí khi nhiều task chờ blocking I/O |
-| Tạo 100.000 virtual thread đồng nghĩa chạy 100.000 phép tính song song | Số phép tính chạy đồng thời vẫn bị giới hạn bởi CPU và scheduler |
-| `newVirtualThreadPerTaskExecutor()` tự giới hạn số task | Executor tạo một virtual thread cho mỗi task và không đặt giới hạn số thread |
-| Tăng scheduler parallelism sẽ tạo thêm lõi CPU | Nó chỉ thay đổi target số carrier platform thread mà scheduler sử dụng |
-| Fixed thread pool giải quyết cả giới hạn worker và backlog | `newFixedThreadPool` có số worker cố định nhưng dùng hàng đợi không giới hạn |
-| Virtual thread chỉ hữu ích cho I/O và không thể chứa đoạn tính toán | Một virtual thread có thể thực hiện đoạn CPU; vấn đề là không có lợi thế throughput cho CPU-bound và có thể chiếm carrier lâu |
+| Virtual threads are lightweight so they run computations faster | They do not speed up CPU instructions; the main benefit is reducing cost when many tasks wait on blocking I/O |
+| Creating 100,000 virtual threads means running 100,000 computations in parallel | Concurrent computations remain limited by CPU and scheduler |
+| `newVirtualThreadPerTaskExecutor()` automatically limits task count | The executor creates a virtual thread per task and places no limit on thread count |
+| Increasing scheduler parallelism creates more CPU cores | It only changes the target number of carrier platform threads used by the scheduler |
+| Fixed thread pools solve both worker and backlog limits | `newFixedThreadPool` has a fixed worker count but uses an unbounded queue |
+| Virtual threads are only useful for I/O and cannot contain compute sections | A virtual thread can run CPU sections; the issue is there is no throughput advantage for CPU-bound work and it can occupy a carrier for long durations |
 
-## 9. Nguyên tắc áp dụng
+## 9. Adoption guidelines
 
-1. Phân loại từng giai đoạn công việc theo thời gian CPU và thời gian chờ.
-2. Dùng virtual thread cho tác vụ có nhiều blocking I/O và cần concurrency cao.
-3. Dùng executor có số worker hữu hạn cho công việc CPU-bound; bắt đầu gần số processor khả dụng rồi benchmark.
-4. Với workload hỗn hợp, tách giai đoạn I/O và CPU bằng hai executor phù hợp.
-5. Giới hạn backlog và tài nguyên downstream bằng bounded queue, batch, connection pool hoặc semaphore.
-6. Đánh giá throughput, tail latency, CPU và bộ nhớ trên môi trường triển khai thực tế.
+1. Classify each work stage by CPU time and wait time.
+2. Use virtual threads for tasks with heavy blocking I/O and high concurrency requirements.
+3. Use an executor with a bounded worker count for CPU-bound work; start near available processors and benchmark.
+4. For mixed workloads, separate I/O and CPU stages with two appropriate executors.
+5. Bound backlogs and downstream resources using bounded queues, batching, connection pools, or semaphores.
+6. Evaluate throughput, tail latency, CPU, and memory in the actual deployment environment.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Oracle Java SE 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Java SE 21 API — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html)

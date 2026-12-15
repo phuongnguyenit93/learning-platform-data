@@ -1,32 +1,32 @@
-# Kiểm thử khả năng giải phóng hidden class bằng nhiều nguồn quan sát (Java 15+)
+# Testing Hidden Class Reclamation Using Multiple Observation Sources (Java 15+)
 
-> **Chủ đề cha: Vòng đời lớp ẩn.** Java 15 cung cấp `MethodHandles.Lookup.defineHiddenClass()` để định nghĩa *hidden class*. Mặc định, một hidden class **có thể được dỡ (unload) ngay cả khi defining class loader vẫn còn sống**, nếu không còn tham chiếu mạnh giữ class đó. Với tùy chọn `ClassOption.STRONG`, vòng đời dỡ lớp bị ràng buộc với defining loader như lớp thông thường. Tuy nhiên, **“đủ điều kiện để unload” không đồng nghĩa “chắc chắn unload trong thời gian thử nghiệm”**. Bài này xây một phép thử có đối chứng và phối hợp **`WeakReference` + `ReferenceQueue`, log JVM, JFR, và MXBean** để đọc kết quả đúng bản chất.
+> **Parent topic: Hidden class lifecycle.** Java 15 introduced `MethodHandles.Lookup.defineHiddenClass()` to define a *hidden class*. By default, a hidden class **can be unloaded even while its defining class loader remains alive**, if no strong references keep the class alive. With the `ClassOption.STRONG` option, the unloading lifecycle is bound to the defining loader like an ordinary class. However, **"eligible for unloading" does not mean "guaranteed to unload within the test window."** This lesson builds a controlled experiment and combines **`WeakReference` + `ReferenceQueue`, JVM logs, JFR, and MXBeans** to interpret results accurately.
 
-Các API và công cụ trình bày dưới đây vẫn được hỗ trợ trong Java hiện đại. Mã nguồn dùng Java 17+; phần minh họa được biên dịch với `javac --release 17` và chạy thực tế trên JDK 24.
+The APIs and tools presented below remain supported in modern Java. Source code uses Java 17+; the demonstrations were compiled with `javac --release 17` and verified on JDK 24.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **class có thể được unload**, **class trở nên unreachable**, **`Class<?>` mirror bị GC**, và **sự kiện class unload thực sự của JVM**.
-2. Giải thích khác biệt vòng đời giữa hidden class mặc định và hidden class dùng `ClassOption.STRONG`.
-3. Tránh việc phép thử tự giữ hidden class sống bởi `Class<?>`, `Lookup`, `MethodHandle`, instance, cache hoặc biến trên stack.
-4. Tạo **ba nhóm đối chứng**: weak không giữ, weak cố ý giữ, và strong hidden class.
-5. Quan sát tham chiếu bằng `WeakReference<Class<?>>` và `ReferenceQueue<Class<?>>`, rồi đối chiếu với `-Xlog:class+unload=info`.
-6. Bật và đọc sự kiện JFR `jdk.ClassUnload`, biết rằng event này có thể không được bật trong cấu hình ghi mặc định.
-7. Đọc `ClassLoadingMXBean.getUnloadedClassCount()` như **tín hiệu tổng hợp**, không nhầm nó với bằng chứng về một class cụ thể.
-8. Viết kết luận QA có căn cứ, chấp nhận kết quả `NOT_OBSERVED` khi GC chưa xảy ra, thay vì giả định mọi `System.gc()` đều dẫn tới unload.
+1. Distinguish **a class eligible for unloading**, **a class becoming unreachable**, **the `Class<?>` mirror being GC'd**, and **an actual JVM class-unloading event**.
+2. Explain the lifecycle difference between a default hidden class and a hidden class using `ClassOption.STRONG`.
+3. Avoid having the test itself keep a hidden class alive via `Class<?>`, `Lookup`, `MethodHandle`, instances, caches, or stack variables.
+4. Create **three control groups**: unpinned weak, intentionally pinned weak, and strong hidden class.
+5. Observe references with `WeakReference<Class<?>>` and `ReferenceQueue<Class<?>>`, then correlate with `-Xlog:class+unload=info`.
+6. Enable and read the JFR `jdk.ClassUnload` event, knowing it may not be enabled in default recording profiles.
+7. Interpret `ClassLoadingMXBean.getUnloadedClassCount()` as an **aggregate signal**, without mistaking it for proof about a specific class.
+8. Write well-founded QA conclusions that accept `NOT_OBSERVED` when GC has not run yet, instead of assuming every `System.gc()` leads to unloading.
 
-## 1. Mô hình vòng đời hidden class cần hiểu trước khi kiểm thử
+## 1. Hidden class lifecycle model to understand before testing
 
-### 1.1. Hidden class mặc định: quan hệ yếu với defining loader
+### 1.1. Default hidden class: weak relationship with the defining loader
 
-`MethodHandles.Lookup.defineHiddenClass(bytes, initialize)` định nghĩa một hidden class mới. Theo hợp đồng của API, **mặc định hidden class có thể được unload ngay cả khi defining class loader còn reachable**. Điều này khác lớp Java thông thường: một lớp thường có quan hệ mạnh với defining class loader và thông thường không bị unload riêng khi loader còn sống.
+`MethodHandles.Lookup.defineHiddenClass(bytes, initialize)` defines a new hidden class. Under the API contract, **by default a hidden class can be unloaded even while its defining class loader remains reachable**. This differs from an ordinary Java class: an ordinary class has a strong relationship with its defining class loader and normally is not unloaded independently while the loader stays alive.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn minh họa nằm trong một phương thức có quyền phù hợp.
+// Illustrative snippet inside a method with appropriate privileges.
 MethodHandles.Lookup lookup =
     MethodHandles.lookup().defineHiddenClass(classBytes, false);
 Class<?> hiddenType = lookup.lookupClass();
@@ -34,90 +34,90 @@ Class<?> hiddenType = lookup.lookupClass();
 System.out.println(hiddenType.isHidden()); // true
 ~~~
 
-`Lookup` trả về giữ quan hệ với hidden class. Nếu bạn còn giữ `lookup` hoặc `hiddenType` ở một trường static/cache có vòng đời dài, hidden class vẫn có thể reachable **dù không còn instance nào đang được dùng**.
+The returned `Lookup` maintains a relationship with the hidden class. If you retain `lookup` or `hiddenType` in a long-lived static field/cache, the hidden class can remain reachable **even when no instances are in use**.
 
-**Không dùng `Class.forName(hiddenType.getName())` để kiểm tra đã unload chưa.** Hidden class vốn **không discoverable qua binary name**, ngay cả khi còn sống. Thất bại của `Class.forName()` không chứng minh lớp đã unload.
+**Do not use `Class.forName(hiddenType.getName())` to check whether it has unloaded.** A hidden class is inherently **not discoverable by binary name**, even while alive. Failure of `Class.forName()` does not prove the class has unloaded.
 
-### 1.2. `ClassOption.STRONG`: đối chứng kiểm thử
+### 1.2. `ClassOption.STRONG`: test control group
 
 ~~~java
-// Đoạn minh họa; classBytes là class-file bytes hợp lệ
-// thuộc cùng package với lookup class.
+// Illustrative snippet; classBytes are valid class-file bytes
+// belonging to the same package as the lookup class.
 MethodHandles.Lookup lookup =
     MethodHandles.lookup().defineHiddenClass(
         classBytes, false,
         MethodHandles.Lookup.ClassOption.STRONG);
 ~~~
 
-`STRONG` quy định hidden class có **quan hệ mạnh với defining loader**, tương tự một class thông thường. Khi loader còn reachable, class này không unload riêng chỉ vì ứng dụng bỏ biến `Class<?>`.
+`STRONG` specifies that the hidden class has a **strong relationship with the defining loader**, like an ordinary class. While the loader remains reachable, this class does not unload independently merely because the application drops its `Class<?>` variable.
 
-Bởi vậy, một phép thử có chất lượng nên giữ defining loader còn sống, rồi so sánh:
+Therefore, a well-designed test should keep the defining loader alive and compare:
 
-| Nhóm | Cách định nghĩa | Root cố ý giữ? | Kỳ vọng về vòng đời |
+| Group | Definition | Intentionally held root? | Lifecycle expectation |
 | --- | --- | --- | --- |
-| **W — weak/no pin** | `defineHiddenClass(bytes, false)` | Không | Có **khả năng** được unload khi không còn tham chiếu mạnh |
-| **P — weak/pinned** | Giống W | Có: giữ `Lookup` ở biến static | Không được unload chừng nào root còn giữ; sau khi bỏ root thì có thể unload |
-| **S — strong** | Thêm `ClassOption.STRONG` | Không giữ `Class<?>` trực tiếp | Không unload riêng khi defining loader vẫn reachable |
+| **W — weak/no pin** | `defineHiddenClass(bytes, false)` | No | **Capable** of unloading once no strong references remain |
+| **P — weak/pinned** | Same as W | Yes: retains `Lookup` in a static variable | Does not unload while the root holds it; after releasing the root, can unload |
+| **S — strong** | Adds `ClassOption.STRONG` | Does not directly retain `Class<?>` | Does not unload independently while the defining loader remains reachable |
 
-Trong mỗi nhóm, `Class<?>` và các đối tượng liên quan phải được tạo bằng một **phương thức helper trả về chỉ dữ liệu quan sát**, không trả về cả `Lookup`/`Class<?>` của W và S. Nếu vô tình giữ các tham chiếu ấy, thí nghiệm sẽ kiểm tra **cache của bạn**, không phải chính sách unloading của JVM.
+In each group, `Class<?>` and related objects must be created inside a **helper method that returns only observation data**, not the `Lookup`/`Class<?>` of W and S. If you accidentally retain those references, the experiment tests **your cache**, not the JVM's unloading policy.
 
-### 1.3. Điều gì có thể giữ class còn reachable?
+### 1.3. What can keep a class reachable?
 
-Một số đối tượng/vùng nhớ có thể tạo chuỗi tham chiếu mạnh đến hidden class:
+Several objects/memory areas can form a strong reference chain to a hidden class:
 
-- `Class<?>` được lưu trong field static, instance field, map, list hoặc cache.
-- `MethodHandles.Lookup` có lookup class là hidden class.
-- `MethodHandle`, `VarHandle`, `MethodType` hoặc call site chứa tham chiếu tới hidden class.
-- Instance thực của hidden class còn sống; đối tượng đó cần giữ class metadata thích hợp cho hoạt động runtime.
-- Stack frame, local variable còn *live*, thread-local hoặc callback vẫn giữ instance/handle/class.
-- Một framework cache bytecode-generated type qua key/value có vòng đời dài.
-- `ClassOption.STRONG` gắn class với vòng đời của defining loader, ngay cả nếu bạn đã bỏ các biến `Class<?>` trong ứng dụng.
+- `Class<?>` stored in a static field, instance field, map, list, or cache.
+- `MethodHandles.Lookup` whose lookup class is the hidden class.
+- `MethodHandle`, `VarHandle`, `MethodType`, or call site containing a reference to the hidden class.
+- A live instance of the hidden class; that object must keep appropriate class metadata for runtime operation.
+- Stack frames, *live* local variables, thread-locals, or callbacks still holding an instance/handle/class.
+- A framework caching bytecode-generated types via long-lived keys/values.
+- `ClassOption.STRONG` tying the class to the defining loader's lifecycle, even if application `Class<?>` variables have been dropped.
 
-Ngược lại, **chỉ giữ chuỗi runtime name** từ `getName()` không phải là giữ `Class<?>`: tên chỉ là dữ liệu `String`, không bảo đảm có thể tìm lại hidden class. Giữ `byte[]` class-file template cũng không tự giữ **hidden class đã định nghĩa**, dù có thể giữ bộ nhớ heap dành cho bytes.
+Conversely, **retaining only the runtime name string** from `getName()` does not retain `Class<?>`: the name is just `String` data and does not enable finding the hidden class again. Keeping the template class-file `byte[]` also does not by itself retain the **already-defined hidden class**, though it can keep heap memory for those bytes.
 
-**Lưu ý:** Đây là mô hình về *reachability*. Đừng kết luận chỉ từ “tôi đã gán một biến bằng `null`”: JIT, method handles, call sites, biến tạm, test framework và các tham chiếu khác đều có thể ảnh hưởng. Thiết kế helper cô lập đối tượng là cần thiết.
+**Note:** This is a *reachability* model. Do not conclude merely from "I set a variable to `null`": the JIT, method handles, call sites, temporary variables, test frameworks, and other references can all affect liveness. Designing an isolating helper is essential.
 
-## 2. Vì sao phải dùng nhiều nguồn quan sát?
+## 2. Why use multiple observation sources?
 
-Một quan sát riêng lẻ thường không trả lời đủ câu hỏi “hidden class này đã unload chưa?”:
+A single observation usually cannot fully answer "has this hidden class unloaded yet?":
 
-| Nguồn | Điều có thể nhìn thấy | Điều **không** chứng minh được nếu đứng một mình |
+| Source | What it can observe | What it **cannot** prove on its own |
 | --- | --- | --- |
-| `WeakReference<Class<?>>.get() == null` | `Class` mirror không còn reachable qua strong references tại thời điểm kiểm tra | Không mô tả đầy đủ lịch sử sự kiện unload JVM; GC không có hạn chót |
-| `ReferenceQueue.poll()` trả đúng weak reference | GC đã đưa reference tương ứng vào queue | Không có event không đồng nghĩa còn reachable; queue có thể chưa được xử lý/đã bị đọc |
-| Unified logging `-Xlog:class+unload=info` | JVM thông báo unload một class, kèm runtime name và thời điểm | Không thấy log có thể do cấu hình, timing hoặc class chưa unload |
-| JFR `jdk.ClassUnload` | Sự kiện unload do JVM ghi khi **event được bật và recording chạy** | Không thấy event khi chưa bật hoặc recording không bao phủ thời gian |
-| `ClassLoadingMXBean.getUnloadedClassCount()` | Tổng số class unload từ khi JVM khởi động | Không chỉ ra class cụ thể; có thể gồm lớp khác |
-| Dump/summary class-loader từ công cụ chẩn đoán | Bối cảnh loader/một số thống kê | Không thay thế bằng chứng cho một hidden class cụ thể |
+| `WeakReference<Class<?>>.get() == null` | The `Class` mirror is no longer strongly reachable at the time of inspection | Does not describe the full JVM unload event history; GC has no deadline |
+| `ReferenceQueue.poll()` returns the exact weak reference | GC placed the corresponding reference into the queue | No event does not mean still reachable; the queue may not have been processed yet or may have been drained |
+| Unified logging `-Xlog:class+unload=info` | JVM reports unloading a class, along with runtime name and timestamp | Absence of logs may be due to config, timing, or the class not having unloaded yet |
+| JFR `jdk.ClassUnload` | Unload event recorded by the JVM when **the event is enabled and a recording is active** | Absence of events when not enabled or when the recording does not cover the time window |
+| `ClassLoadingMXBean.getUnloadedClassCount()` | Total number of classes unloaded since JVM startup | Does not identify a specific class; may include other classes |
+| Class-loader dump/summary from diagnostic tools | Loader context and some statistics | Cannot substitute for evidence of a specific hidden class |
 
-**Nguyên tắc đối chiếu:** Theo dõi **tên runtime của chính class** (dù suffix do VM sinh), thời gian tạo/GC/unload, trạng thái weak reference và event/log. Không lấy `getUnloadedClassCount()` tăng 1 làm bằng chứng duy nhất rằng *đúng hidden class vừa tạo* đã unload: JVM có thể dỡ nhiều class khác.
+**Correlation principle:** Track **the class's own runtime name** (despite the VM-generated suffix), creation/GC/unload timestamps, weak reference status, and events/logs. Do not treat `getUnloadedClassCount()` incrementing by 1 as sole proof that *the exact hidden class just created* unloaded: the JVM may unload many other classes.
 
-### 2.1. “Được phép unload” khác “đã unload”
+### 2.1. "Eligible to unload" differs from "has unloaded"
 
-- `defineHiddenClass(bytes, false)` **không ra lệnh** JVM unload class ngay khi một method kết thúc.
-- `System.gc()` chỉ là **đề nghị** GC thực hiện thu gom; JVM có thể bỏ qua hoặc hành xử khác tùy collector và cấu hình.
-- Class unloading thường liên quan các GC cycle phù hợp, chính sách collector, áp lực bộ nhớ và các references còn sống.
-- Một thời gian chờ hết mà weak reference chưa bị xóa là **chưa quan sát được unload**, không tự động là lỗi của JDK.
-- `STRONG` không có nghĩa class tồn tại **vĩnh viễn**: nó gắn với defining loader; khi loader không còn reachable, class vẫn có thể được unload theo quy tắc chung.
+- `defineHiddenClass(bytes, false)` **does not command** the JVM to unload the class as soon as a method returns.
+- `System.gc()` is only a **suggestion** for GC to collect; the JVM may ignore it or behave differently depending on collector and flags.
+- Class unloading typically relates to suitable GC cycles, collector policies, memory pressure, and live references.
+- A timeout elapsing without the weak reference being cleared means **unloading was not observed**, not automatically a JDK bug.
+- `STRONG` does not mean the class lives **forever**: it is tied to the defining loader; when the loader becomes unreachable, the class can still unload under general rules.
 
-Trong CI, test mang tính **smoke/observability** có thể báo `OBSERVED`/`NOT_OBSERVED` thay vì fail khi không có unload trong thời hạn ngắn. Nếu sản phẩm phải bảo đảm giới hạn tài nguyên, cần stress/soak testing với điều kiện và bộ đo xác định hơn.
+In CI, tests acting as **smoke/observability** checks can report `OBSERVED`/`NOT_OBSERVED` instead of failing if no unload happens in a short window. If a product must guarantee resource bounds, run stress/soak tests with more deterministic conditions and measurements.
 
-## 3. Thiết kế một thí nghiệm có đối chứng
+## 3. Designing a controlled experiment
 
-Chúng ta tạo **ba hidden classes riêng biệt từ cùng một mẫu `.class`**. Từng lần gọi `defineHiddenClass()` định nghĩa một runtime class khác nhau; vì thế các runtime names nhận suffix khác nhau. Trong chương trình:
+We create **three separate hidden classes from the same `.class` template**. Each call to `defineHiddenClass()` defines a different runtime class; hence the runtime names receive different suffixes. In the program:
 
-1. Đọc class-file bytes của nested class `Template` từ resource do `javac` tạo ra.
-2. Gọi `defineHiddenClass()` trong helper để tạo các biến local `Lookup`/`Class<?>`, nhưng trả về **chỉ** runtime name dạng `String`, cờ `isHidden` và `WeakReference<Class<?>>` với `ReferenceQueue`.
-3. Với nhóm P, chủ động cất `Lookup` vào `static volatile Object pinnedLookup`; với nhóm W và S, **không** cất reference mạnh.
-4. Giữ app class loader sống trong suốt `main`. Điều này tạo đối chứng cho nhóm S.
-5. Đề nghị GC một số lần có giới hạn; sau đó đọc trạng thái references và queue.
-6. Bỏ `pinnedLookup`, đề nghị GC tiếp, đọc lại.
-7. Đọc tổng số class unload từ `ClassLoadingMXBean`.
-8. Chạy với unified logging để có bằng chứng **theo tên class**.
+1. Read the class-file bytes of the nested `Template` class from the resource produced by `javac`.
+2. Call `defineHiddenClass()` inside a helper so local `Lookup`/`Class<?>` variables stay scoped there, returning **only** the runtime name as a `String`, the `isHidden` flag, and a `WeakReference<Class<?>>` with a `ReferenceQueue`.
+3. For group P, actively store `Lookup` in `static volatile Object pinnedLookup`; for groups W and S, store **no** strong reference.
+4. Keep the app class loader alive throughout `main`. This serves as the control for group S.
+5. Suggest GC a bounded number of times; then read reference and queue states.
+6. Clear `pinnedLookup`, suggest GC again, and read again.
+7. Read the total unloaded class count from `ClassLoadingMXBean`.
+8. Run with unified logging for **per-class-name** evidence.
 
-### 3.1. Ví dụ hoàn chỉnh — weak, pinned và STRONG
+### 3.1. Complete example — weak, pinned, and STRONG
 
-**Tệp:** `src/demo/lifecycle/HiddenUnloadingProbe.java`. Chạy được trên Java 17+, chỉ cần JDK.
+**File:** `src/demo/lifecycle/HiddenUnloadingProbe.java`. Runs on Java 17+, JDK only.
 
 ~~~java
 package demo.lifecycle;
@@ -133,10 +133,10 @@ import java.lang.ref.WeakReference;
 public class HiddenUnloadingProbe {
     static class Template {}
 
-    // Root cố ý để chứng minh một Lookup có thể giữ class sống.
+    // Intentional root to prove a Lookup can keep a class alive.
     static volatile Object pinnedLookup;
 
-    // Không chứa Class<?>/Lookup/MethodHandle strong reference.
+    // Contains no Class<?>/Lookup/MethodHandle strong reference.
     record Probe(String name, boolean hidden,
                  WeakReference<Class<?>> ref,
                  ReferenceQueue<Class<?>> queue) {}
@@ -153,7 +153,7 @@ public class HiddenUnloadingProbe {
         Class<?> type = lookup.lookupClass();
 
         if (pin) {
-            pinnedLookup = lookup; // Chỉ nhóm P được giữ mạnh.
+            pinnedLookup = lookup; // Only group P is strongly retained.
         }
 
         ReferenceQueue<Class<?>> queue = new ReferenceQueue<>();
@@ -166,8 +166,8 @@ public class HiddenUnloadingProbe {
 
     static void tryGc(int attempts) throws InterruptedException {
         for (int i = 0; i < attempts; i++) {
-            System.gc();      // Chỉ là hint, không bảo đảm GC.
-            Thread.sleep(50); // Chờ có giới hạn.
+            System.gc();      // Hint only, does not guarantee GC.
+            Thread.sleep(50); // Bounded wait.
         }
     }
 
@@ -195,9 +195,9 @@ public class HiddenUnloadingProbe {
         long unloadedBefore = ManagementFactory
                 .getClassLoadingMXBean().getUnloadedClassCount();
 
-        Probe weak   = define(bytes, false, false); // Nhóm W
-        Probe pinned = define(bytes, false, true);  // Nhóm P
-        Probe strong = define(bytes, true, false);  // Nhóm S
+        Probe weak   = define(bytes, false, false); // Group W
+        Probe pinned = define(bytes, false, true);  // Group P
+        Probe strong = define(bytes, true, false);  // Group S
 
         System.out.println("threeHidden="
                 + (weak.hidden() && pinned.hidden()
@@ -206,7 +206,7 @@ public class HiddenUnloadingProbe {
                 + (!weak.name().equals(pinned.name())
                 && !weak.name().equals(strong.name())));
 
-        // In tên để đối chiếu với file JVM unload log.
+        // Print names to correlate with the JVM unload log file.
         System.out.println("weakRuntimeName=" + weak.name());
         System.out.println("pinnedRuntimeName=" + pinned.name());
         System.out.println("strongRuntimeName=" + strong.name());
@@ -222,7 +222,7 @@ public class HiddenUnloadingProbe {
         System.out.println("weakEnqueuedObserved="
                 + wasEnqueued(weak));
 
-        // Gỡ root do chính test tạo ra.
+        // Release the root created by the test itself.
         pinnedLookup = null;
 
         tryGc(12);
@@ -242,30 +242,30 @@ public class HiddenUnloadingProbe {
 }
 ~~~
 
-**Biên dịch:** Từ thư mục chứa `src`:
+**Compile:** From the directory containing `src`:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out \
   src/demo/lifecycle/HiddenUnloadingProbe.java
 ~~~
 
-Trên Windows PowerShell, hãy dùng một dòng tương đương:
+On Windows PowerShell, use an equivalent single-line command:
 
 ~~~powershell
 javac --release 17 -encoding UTF-8 -d out src/demo/lifecycle/HiddenUnloadingProbe.java
 ~~~
 
-**Chạy kèm log class unloading** (một dòng, JDK 17+):
+**Run with class unloading log** (one line, JDK 17+):
 
 ~~~bash
 java -Xlog:class+unload=info:file=class-unload.log:uptime,level,tags -cp out demo.lifecycle.HiddenUnloadingProbe
 ~~~
 
-`class-unload.log` là tệp được JVM tạo trong thư mục làm việc. Tên file và cú pháp `-Xlog` áp dụng cho HotSpot/OpenJDK hiện đại; nếu JVM khác không hỗ trợ cùng log tags, kiểm tra tài liệu của VM đó thay vì dựa vào một option không được hỗ trợ.
+`class-unload.log` is a file created by the JVM in the working directory. The filename and `-Xlog` syntax apply to modern HotSpot/OpenJDK; if another JVM does not support the same log tags, consult that VM's documentation rather than relying on an unsupported option.
 
-### 3.2. Kết quả của **một lần chạy thực tế** trên JDK 24
+### 3.2. Output from **an actual run** on JDK 24
 
-Kết quả dưới đây là **mẫu quan sát**, không phải bộ giá trị mọi VM đều phải in giống nhau. Hậu tố `0x...` do VM tự sinh sẽ khác, còn các trạng thái đã quan sát được GC có thể khác theo collector/timing.
+The output below is an **observed sample**, not a set of values every VM must print identically. The VM-generated `0x...` suffixes will differ, and observed GC states may vary by collector/timing.
 
 ~~~text
 threeHidden=true
@@ -283,119 +283,119 @@ afterRelease.strongAlive=true
 aggregateUnloadedDelta=2
 ~~~
 
-Trong đúng lần chạy đó, JVM log còn xuất hiện:
+In that exact same run, the JVM log also showed:
 
 ~~~text
 [0.166s][info][class,unload] unloading class demo.lifecycle.HiddenUnloadingProbe$Template/0x00000210fe001800 0x00000210fe001800
 [0.810s][info][class,unload] unloading class demo.lifecycle.HiddenUnloadingProbe$Template/0x00000210fe001c00 0x00000210fe001c00
 ~~~
 
-**Cách đọc:**
+**How to read this:**
 
-- `threeHidden=true` xác nhận cả ba class được định nghĩa là hidden. Đây là mệnh đề ổn định với mẫu class-file hợp lệ.
-- `uniqueRuntimeNames=true` cho biết ba runtime classes độc lập; không dùng địa chỉ hậu tố làm ID dài hạn.
-- `whilePinned.pinnedAlive=true` cho thấy khi `pinnedLookup` còn giữ `Lookup`, class của nhóm P vẫn reachable.
-- `whileLoaderAlive.strongAlive=true` và `afterRelease.strongAlive=true` cho thấy nhóm S chưa được dỡ khi defining loader còn sống. Nó là **đối chứng** về chính sách `STRONG`.
-- `weakClearedObserved=true` + `weakEnqueuedObserved=true` là tín hiệu từ Java references: mirror `Class<?>` của W đã được thu gom/đưa vào queue.
-- Sau khi bỏ `pinnedLookup`, nhóm P cũng được quan sát bị xóa/queued. Đây là dấu hiệu cho thấy chính root của test từng ngăn P được giải phóng.
-- `aggregateUnloadedDelta=2` cho thấy tổng số class unload đã tăng 2 trong cửa sổ quan sát. Con số này **không tự xác nhận** class nào; hai dòng JVM log có **runtime names tương ứng** mới là bằng chứng riêng cho W và P.
+- `threeHidden=true` confirms all three defined classes are hidden. This is a deterministic assertion for a valid class-file template.
+- `uniqueRuntimeNames=true` indicates three independent runtime classes; do not use the address suffix as a long-term ID.
+- `whilePinned.pinnedAlive=true` shows that while `pinnedLookup` still holds the `Lookup`, group P's class remains reachable.
+- `whileLoaderAlive.strongAlive=true` and `afterRelease.strongAlive=true` show group S has not unloaded while the defining loader stays alive. It is the **control** for the `STRONG` policy.
+- `weakClearedObserved=true` + `weakEnqueuedObserved=true` are signals from Java references: W's `Class<?>` mirror was collected/enqueued.
+- After releasing `pinnedLookup`, group P was also observed cleared/queued. This indicates the test's own root had been preventing P from being freed.
+- `aggregateUnloadedDelta=2` indicates total unloaded classes increased by 2 during the observation window. This count **does not by itself identify** which classes; the two JVM log lines with **matching runtime names** provide per-class proof for W and P.
 
-**Nếu kết quả khác:** Hoàn toàn có thể thấy `weakClearedObserved=false`, `weakEnqueuedObserved=false`, `afterRelease.pinnedClearedObserved=false` và `aggregateUnloadedDelta=0` trong khoảng thử ngắn. Đó là **chưa quan sát được unload**, cần xem lại điều kiện GC, root còn giữ, log được bật chưa, chứ không tự tuyên bố API sai.
+**If results differ:** It is completely possible to observe `weakClearedObserved=false`, `weakEnqueuedObserved=false`, `afterRelease.pinnedClearedObserved=false`, and `aggregateUnloadedDelta=0` within a short test interval. That means **unloading has not been observed yet**; recheck GC conditions, remaining roots, and whether logging is enabled rather than declaring the API broken.
 
-### 3.3. Tại sao helper `define(...)` phải trả về `Probe` thay vì `Class<?>`?
+### 3.3. Why must the `define(...)` helper return `Probe` instead of `Class<?>`?
 
-Phép thử sau **không phù hợp** để chứng minh unload khi local vẫn giữ class:
+The following test is **unsuitable** for proving unloading while a local still holds the class:
 
 ~~~java
-// Đoạn minh họa sai mục đích kiểm thử.
+// Illustrative snippet unsuitable for testing unloading.
 Class<?> hidden = lookup.defineHiddenClass(bytes, false).lookupClass();
 WeakReference<Class<?>> ref = new WeakReference<>(hidden);
 System.gc();
 System.out.println(ref.get() == null);
 ~~~
 
-Biến `hidden` (và `lookup` nếu còn sống) có thể tạo strong root ngay trong stack frame của test. Dù JIT được phép xác định biến đã hết live range, không nên phụ thuộc vào tối ưu hóa cụ thể.
+The variable `hidden` (and `lookup` if still live) can form a strong root right inside the test's stack frame. Although the JIT is permitted to determine a variable's live range has ended, you should not rely on a specific optimization.
 
-Ở ví dụ chính, helper tạo `Lookup`/`Class<?>` và chỉ trả về:
-- **Tên String** để đối chiếu log.
-- **Cờ boolean** được tính lúc class còn sống.
-- **Weak reference** và queue không làm tăng strong reachability đến referent.
+In the main example, the helper creates `Lookup`/`Class<?>` and returns only:
+- **String name** for log correlation.
+- **Boolean flag** computed while the class is still alive.
+- **Weak reference** and queue that add no strong reachability to the referent.
 
-Nhóm P cố ý giữ `Lookup` trong static field; nhóm W/S không giữ. Cấu trúc này giúp phân biệt sự cố root với hành vi unloading.
+Group P deliberately keeps `Lookup` in a static field; groups W/S do not. This structure separates root issues from unloading behavior.
 
-### 3.4. Vì sao `ReferenceQueue` là nguồn quan sát riêng?
+### 3.4. Why is `ReferenceQueue` an independent observation source?
 
-Khi tạo:
+When creating:
 
 ~~~java
-// Minh họa, đặt trong một method khi đã có Class<?> type.
+// Illustration, placed inside a method when Class<?> type is available.
 ReferenceQueue<Class<?>> q = new ReferenceQueue<>();
 WeakReference<Class<?>> r = new WeakReference<>(type, q);
 ~~~
 
-`r.get() == null` là trạng thái referent đã bị clear. `q.poll()` giúp quan sát việc reference được đưa vào queue sau khi GC xử lý. Cần giữ **chính đối tượng `WeakReference`** đủ lâu để đọc trạng thái queue, nhưng không giữ referent `type` trong cache.
+`r.get() == null` indicates the referent has been cleared. `q.poll()` lets you observe that the reference was enqueued after GC processed it. You must keep **the `WeakReference` object itself** alive long enough to read the queue state, without retaining the referent `type` in a cache.
 
-**Không đánh đồng**:
-- `r.get() == null`: tham chiếu yếu đã bị clear.
-- `r.isEnqueued()`: API cũ không cần dùng; đọc queue bằng `poll()`/`remove(timeout)` phù hợp hơn.
-- `q.poll() == null`: không có phần tử chờ tại thời điểm poll; không phải chứng minh class vẫn còn sống.
+**Do not equate**:
+- `r.get() == null`: the weak reference has been cleared.
+- `r.isEnqueued()`: legacy API that is unnecessary; reading the queue via `poll()`/`remove(timeout)` is more appropriate.
+- `q.poll() == null`: no element is waiting at the moment of polling; not proof that the class is still alive.
 
-`ReferenceQueue.poll()` lấy phần tử ra khỏi queue. Nếu nhiều thành phần cùng đọc queue, một consumer khác có thể đã lấy mất event. Trong mẫu, một queue riêng cho từng probe và chỉ một nơi đọc giúp kết quả rõ ràng.
+`ReferenceQueue.poll()` removes an element from the queue. If multiple components read the same queue, another consumer might already have drained the event. In the sample, a dedicated queue per probe with a single reader keeps results clear.
 
-### 3.5. Vì sao `ClassLoadingMXBean` chỉ là tín hiệu tổng hợp?
+### 3.5. Why is `ClassLoadingMXBean` only an aggregate signal?
 
-API `ManagementFactory.getClassLoadingMXBean().getUnloadedClassCount()` trả về **tổng số class đã unload** theo báo cáo runtime, không tách theo hidden class W/P/S. Nếu một library, lambda-generated class hay lớp khác unload cùng thời điểm, delta có thể lớn hơn số class mà test tạo.
+`ManagementFactory.getClassLoadingMXBean().getUnloadedClassCount()` returns the **total number of unloaded classes** reported by the runtime, not broken down into hidden classes W/P/S. If a library, lambda-generated class, or other class unloads at the same time, the delta can exceed the number of classes the test created.
 
-Dùng nó để:
-- Nhìn xu hướng trong một khoảng thời gian/so sánh workload.
-- Phát hiện JVM có báo cáo hoạt động class unloading hay không.
-- Đối chiếu **ở mức hệ thống** với log/JFR.
+Use it to:
+- Observe trends over a time interval / compare workloads.
+- Detect whether the JVM reports any class unloading activity.
+- Cross-check **at the system level** with logs/JFR.
 
-Không dùng nó làm điều kiện `assertEquals(2, unloadedDelta)` trong unit test thông thường; dễ flake do runtime và các class khác.
+Do not use it in a condition like `assertEquals(2, unloadedDelta)` in an ordinary unit test; it easily flakes due to the runtime and other classes.
 
-## 4. JVM Unified Logging: bằng chứng trực tiếp theo runtime name
+## 4. JVM Unified Logging: direct evidence by runtime name
 
-`-Xlog:class+unload=info` là lựa chọn logging hiện hành trên HotSpot/OpenJDK. Không cần dùng các tên flag tracing cũ; chúng không phải lựa chọn được khuyến nghị trong JVM hiện đại.
+`-Xlog:class+unload=info` is the current logging option on HotSpot/OpenJDK. Do not use old tracing flag names; they are not the recommended choice in modern JVMs.
 
-### 4.1. Chạy với log ra console
+### 4.1. Running with logs printed to the console
 
 ~~~bash
 java -Xlog:class+unload=info -cp out demo.lifecycle.HiddenUnloadingProbe
 ~~~
 
-JVM có thể in các dòng gắn nhãn `[class,unload]` bên cạnh stdout của ứng dụng. Khi output dài, dùng log file để tránh nhầm lẫn.
+The JVM may print lines tagged `[class,unload]` alongside application stdout. When output is long, log to a file to avoid confusion.
 
-### 4.2. Chạy với file riêng và thời gian
+### 4.2. Running with a dedicated log file and timestamps
 
 ~~~bash
 java -Xlog:class+unload=info:file=class-unload.log:uptime,level,tags -cp out demo.lifecycle.HiddenUnloadingProbe
 ~~~
 
-Một dòng dạng:
+A line like:
 
 ~~~text
 [0.810s][info][class,unload] unloading class demo.lifecycle.HiddenUnloadingProbe$Template/0x00000210fe001c00 0x00000210fe001c00
 ~~~
 
-thể hiện VM đã ghi nhận **class unload event** theo runtime name. Nó quan trọng hơn việc chỉ so tổng số class unload.
+shows the VM recorded a **class unload event** for that runtime name. This matters far more than merely comparing total unloaded class counts.
 
-**Cách đối chiếu đúng:**
+**Proper correlation procedure:**
 
-1. Ghi ra `weakRuntimeName`, `pinnedRuntimeName`, `strongRuntimeName` **trước** đợt GC.
-2. Sau lần chạy, tìm runtime name riêng của W và P trong log.
-3. Kiểm tra thời điểm: P nên chưa unload trong giai đoạn root còn giữ, nếu điều kiện chương trình hoạt động như thiết kế; P có thể unload sau khi gỡ root.
-4. Với S, khi defining loader còn sống, **không kỳ vọng** thấy class này unload riêng trong phép thử.
-5. Không trộn kết quả từ **lần chạy khác**, vì suffix runtime thay đổi.
+1. Print `weakRuntimeName`, `pinnedRuntimeName`, and `strongRuntimeName` **before** GC rounds.
+2. After the run, search the log for the specific runtime names of W and P.
+3. Check timing: P should not have unloaded during the phase while the root was held, assuming the program ran as designed; P can unload after releasing the root.
+4. For S, while the defining loader remains alive, **do not expect** to see this class unload independently in the test.
+5. Do not mix results from **different runs**, because runtime suffixes change.
 
-**Không thấy dòng `class,unload` không phải bằng chứng class vẫn sống** nếu không chắc chắn logging đã bật, VM hỗ trợ tags, có GC phù hợp, và tất cả roots đã được bỏ.
+**Absence of a `class,unload` line is not proof the class is still alive** unless you verify that logging was enabled, the VM supports the tags, an appropriate GC ran, and all roots were dropped.
 
-## 5. JFR: nguồn sự kiện unload độc lập với text log
+## 5. JFR: an unload event source independent of text logs
 
-Java Flight Recorder (JFR) cung cấp event `jdk.ClassUnload`. Đây là nguồn có cấu trúc để lưu sự kiện về class được unload, có thể phân tích cùng thời gian và dữ liệu JVM khác. **Không được giả định event này luôn được bật trong cấu hình recording mặc định.** Mã ví dụ dưới đây gọi `Recording.enable("jdk.ClassUnload")` rõ ràng trước khi bắt đầu.
+Java Flight Recorder (JFR) provides the `jdk.ClassUnload` event. It is a structured source recording class-unloading events that can be analyzed alongside timestamps and other JVM data. **Do not assume this event is always enabled in default recording profiles.** The example code below explicitly calls `Recording.enable("jdk.ClassUnload")` before starting.
 
-### 5.1. Ví dụ JFR hoàn chỉnh
+### 5.1. Complete JFR example
 
-**Tệp:** `src/demo/lifecycle/HiddenJfrProbe.java`. Cần JDK 17+ với module `jdk.jfr` có sẵn (các bản JDK thông dụng cung cấp module này). Chương trình chạy độc lập, không phụ thuộc `HiddenUnloadingProbe`.
+**File:** `src/demo/lifecycle/HiddenJfrProbe.java`. Requires JDK 17+ with the `jdk.jfr` module available (standard JDK distributions include this module). The program runs standalone, independent of `HiddenUnloadingProbe`.
 
 ~~~java
 package demo.lifecycle;
@@ -427,12 +427,12 @@ public class HiddenJfrProbe {
             bytes = in.readAllBytes();
         }
 
-        // Truyền vị trí file .jfr bằng dòng lệnh.
+        // Pass the .jfr file path via command-line argument.
         Path out = Path.of(args[0]);
         boolean reclaimed;
 
         try (Recording recording = new Recording()) {
-            // Phải bật cụ thể event; không dựa vào profile mặc định.
+            // Must enable the event explicitly; do not rely on default profile.
             recording.enable("jdk.ClassUnload");
             recording.start();
 
@@ -443,7 +443,7 @@ public class HiddenJfrProbe {
             }
 
             reclaimed = ref.get() == null;
-            Thread.sleep(400);  // Cho phép event được ghi trong cửa sổ.
+            Thread.sleep(400);  // Allow events to be recorded within the window.
             recording.stop();
             recording.dump(out);
         }
@@ -455,7 +455,7 @@ public class HiddenJfrProbe {
                 all++;
                 String name = event.getClass("unloadedClass").getName();
 
-                // Không dựa vào ký tự phân tách suffix của JFR.
+                // Do not rely on JFR's suffix separator character.
                 if (name.contains("HiddenJfrProbe$Template")) {
                     matches++;
                 }
@@ -469,7 +469,7 @@ public class HiddenJfrProbe {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 -d out src/demo/lifecycle/HiddenJfrProbe.java
@@ -477,7 +477,7 @@ java -cp out demo.lifecycle.HiddenJfrProbe hidden-unload.jfr
 jfr print --events jdk.ClassUnload hidden-unload.jfr
 ~~~
 
-Ví dụ stdout đã quan sát khi chạy trên JDK 24:
+Example stdout observed when running on JDK 24:
 
 ~~~text
 referenceClearedObserved=true
@@ -485,9 +485,9 @@ classUnloadEvents=1
 matchingHiddenEvents=1
 ~~~
 
-Đây chỉ là **một lần quan sát**; nếu JVM chưa unload trong khoảng thử hoặc recording không thể ghi sự kiện, số event có thể bằng 0. Phần kiểm tra dạng `contains("HiddenJfrProbe$Template")` dùng để minh họa việc chọn event liên quan; nếu một ứng dụng phát sinh nhiều lớp tên gần giống, cần phối hợp runtime name, defining loader, thời gian và các trường event khác để tránh ghép nhầm.
+This is only **a single observation**; if the JVM does not unload during the test window or the recording cannot capture the event, event counts can be 0. The `contains("HiddenJfrProbe$Template")` check illustrates selecting relevant events; if an application generates many similarly named classes, combine runtime name, defining loader, timestamp, and other event fields to avoid misattribution.
 
-Một đoạn output từ `jfr print` trên JDK 24 có dạng:
+A snippet of `jfr print` output on JDK 24 looks like:
 
 ~~~text
 jdk.ClassUnload {
@@ -497,35 +497,35 @@ jdk.ClassUnload {
 }
 ~~~
 
-Sự biểu diễn tên của JFR ở ví dụ trên chứa `.0x...`, còn `Class.getName()`/unified log có thể thể hiện `/0x...`. **Không so nguyên văn hai định dạng tên nếu chưa hiểu quy ước hiển thị của từng nguồn**; dùng phần tên nền, suffix và ngữ cảnh thời gian/loader phù hợp.
+JFR's name representation in the example above contains `.0x...`, whereas `Class.getName()`/unified logs may display `/0x...`. **Do not compare the two name formats verbatim without understanding each source's formatting convention**; use the base name, suffix, and time/loader context appropriately.
 
-### 5.2. Cách đọc JFR đúng
+### 5.2. Reading JFR properly
 
-- `jdk.ClassUnload` phải được **enabled** trước khi unload xảy ra.
-- Recording phải còn hoạt động trong đúng cửa sổ quan sát.
-- Event `unloadedClass` chỉ ra class được JVM báo unload, là nguồn đối chiếu ở cấp sự kiện.
-- `RecordedEvent.getClass("unloadedClass")` trả thông tin class **được ghi nhận trong recording**, không nạp lại runtime class đã unload vào ứng dụng.
-- JFR có thể thêm chi phí quan sát và không buộc JVM GC/unload. Nó là **thiết bị quan sát**, không phải cơ chế ép giải phóng.
-- Nếu dùng các tệp cấu hình `.jfc` thay cho `Recording.enable(...)`, kiểm tra cài đặt `jdk.ClassUnload` cụ thể trong profile; không suy đoán từ tên `default` hoặc `profile`.
+- `jdk.ClassUnload` must be **enabled** before unloading occurs.
+- The recording must remain active during the exact observation window.
+- The `unloadedClass` field identifies the class reported unloaded by the JVM, serving as an event-level correlation source.
+- `RecordedEvent.getClass("unloadedClass")` returns class metadata **recorded inside the recording**, without reloading the unloaded runtime class into the application.
+- JFR can add observation overhead and does not force the JVM to GC/unload. It is an **observation instrument**, not a mechanism to force reclamation.
+- If using `.jfc` configuration files instead of `Recording.enable(...)`, inspect the specific `jdk.ClassUnload` setting inside the profile; do not guess from names like `default` or `profile`.
 
-## 6. Kết hợp các nguồn thành một kết luận có căn cứ
+## 6. Combining sources into a well-founded conclusion
 
-### 6.1. Bảng kết luận khuyến nghị
+### 6.1. Recommended conclusion table
 
-| Weak reference / queue | Log/JFR `ClassUnload` của đúng runtime class | Kết luận |
+| Weak reference / queue | `ClassUnload` log/JFR for the exact runtime class | Conclusion |
 | --- | --- | --- |
-| Clear + queue nhận đúng ref | Có event/unload log khớp tên và cửa sổ | **Đã quan sát class unload**; các nguồn củng cố nhau |
-| Clear hoặc queued | Chưa thấy event | Có bằng chứng về **GC/reachability**, nhưng thiếu xác nhận unload từ JVM; kiểm tra config/timing |
-| Chưa clear | Có event khớp tên | **Mâu thuẫn cần điều tra**: nhầm runtime name/lần chạy, reference/loader, ghi log hoặc logic test |
-| Chưa clear | Không có event | **Chưa quan sát được unload**; không kết luận API lỗi |
-| Nhóm P còn pin, hoặc nhóm S với loader còn sống | Không có event | Đúng kỳ vọng của đối chứng, nhưng vẫn cần kiểm tra test thực sự giữ root/loader |
-| Tổng `getUnloadedClassCount()` tăng | Không có thông tin riêng theo class | **Chỉ biết số lượng chung tăng**; không đủ bằng chứng cho class mục tiêu |
+| Cleared + queue received exact ref | Matching unload event/log in name and time window | **Class unloading observed**; sources corroborate each other |
+| Cleared or queued | No event seen yet | Evidence of **GC/reachability**, yet missing JVM unload confirmation; check config/timing |
+| Not cleared | Matching event by name | **Contradiction to investigate**: mixed-up runtime name/run, reference/loader, logging, or test logic |
+| Not cleared | No event | **Unloading not observed**; do not conclude API failure |
+| Group P still pinned, or group S with live loader | No event | Matches control expectation, though verify the test truly retains the root/loader |
+| Total `getUnloadedClassCount()` increased | No per-class details | **Only overall count increased**; insufficient proof for the target class |
 
-`ReferenceQueue` và `WeakReference` thường biến đổi rất gần nhau trong một GC cycle, nhưng đừng coi chúng là hai phép đo hoàn toàn độc lập về nội bộ JVM. Giá trị của việc đối chiếu là nhóm tín hiệu từ **Java reference processing** so với **JVM unload log/JFR event**. MXBean bổ sung số liệu hệ thống.
+`ReferenceQueue` and `WeakReference` typically change very close together during a GC cycle, so do not treat them as two completely independent measurements of JVM internals. The value of correlation lies in comparing signals from **Java reference processing** against **JVM unload logs/JFR events**. The MXBean adds system-level numbers.
 
-### 6.2. Một báo cáo thử nghiệm tốt nên ghi gì?
+### 6.2. What should a good test report record?
 
-Không nên chỉ báo “PASS vì `System.gc()` xong rồi”. Một báo cáo có thể chứa:
+Do not merely report "PASS because `System.gc()` finished." A report might contain:
 
 ~~~text
 JDK: 24 (HotSpot), Java source compatibility: 17
@@ -541,168 +541,168 @@ MXBean unloaded count: increased (aggregate only)
 Conclusion: class unloading observed in this execution
 ~~~
 
-Dòng runtime name trong báo cáo là **mẫu biểu diễn**; thay bằng đúng chuỗi máy của bạn in ra, không sử dụng lại hậu tố từ lần chạy khác.
+The runtime name line in the report is an **illustrative template**; replace it with the exact string printed on your machine, without reusing a suffix from another run.
 
-Đối với phép thử chưa ghi nhận unload, kết luận nên là `NOT_OBSERVED_WITHIN_WINDOW`, kèm collector/JDK/flags, thời lượng, root chính, logging/JFR settings và bước điều tra tiếp. Đừng viết `PASS: JVM never unloads hidden class` dựa trên một lần chạy chưa thấy event.
+For a test where unloading was not recorded, the conclusion should be `NOT_OBSERVED_WITHIN_WINDOW`, along with collector/JDK/flags, duration, primary roots, logging/JFR settings, and next investigation steps. Do not write `PASS: JVM never unloads hidden class` based on a single run where no event was seen.
 
-## 7. Xây test ít flaky hơn
+## 7. Building less flaky tests
 
-### 7.1. Cô lập class được kiểm thử
+### 7.1. Isolate the class under test
 
-- Dùng helper `define(...)` để local `Lookup` và `Class<?>` hết phạm vi rồi mới đề nghị GC; không trả về strong reference cho nhóm W/S.
-- Nếu có method handle đến constructor/phương thức của hidden class, nó có thể giữ class reachable: phải bỏ handle/cache/call site khi đo khả năng unload.
-- Nếu có một instance của hidden class còn sống, đừng mong thấy class đã unload khi instance còn cần đến class.
-- Ghi tên vào `String` để đối chiếu log nhưng không lưu `Class<?>` vào map chỉ vì muốn log.
-- Thận trọng với `ThreadLocal`, worker thread đang chạy, callback, lambda cache và static field trong test harness.
+- Use a `define(...)` helper so local `Lookup` and `Class<?>` go out of scope before suggesting GC; do not return strong references for groups W/S.
+- If a method handle exists to a constructor/method of the hidden class, it can keep the class reachable: drop handles/caches/call sites when measuring unloadability.
+- If an instance of the hidden class remains alive, do not expect the class to unload while the instance still needs it.
+- Record names in a `String` for log correlation, but do not store `Class<?>` in a map just for logging.
+- Watch out for `ThreadLocal`, running worker threads, callbacks, lambda caches, and static fields in the test harness.
 
-### 7.2. Có đối chứng dương và âm
+### 7.2. Include positive and negative controls
 
-**Đối chứng chống thu gom (P):** Giữ `Lookup` trong `static volatile Object pinnedLookup`. Khi root còn giữ, weak ref tới hidden class đó vẫn nên quan sát là alive; sau khi gỡ root, nó có thể được clear.
+**Anti-reclamation control (P):** Retain `Lookup` in `static volatile Object pinnedLookup`. While the root is held, the weak ref to that hidden class should still observe it as alive; after dropping the root, it can be cleared.
 
-**Đối chứng STRONG (S):** Thêm `ClassOption.STRONG`. Khi app loader còn reachable, không mong class này unload riêng. Nhóm này phân biệt chính sách **STRONG** với mặc định, không phải phép đo “class unload nhanh hơn”.
+**STRONG control (S):** Add `ClassOption.STRONG`. While the app loader remains reachable, do not expect this class to unload independently. This group distinguishes the **STRONG** policy from the default, not "faster class unloading."
 
-**Nhóm cần kiểm thử (W):** Không giữ root mạnh theo thiết kế. Nếu JVM thấy class unreachable và thực hiện GC/unload phù hợp, bạn có thể ghi nhận weak ref clear và sự kiện class unload.
+**Group under test (W):** Hold no strong root by design. If the JVM finds the class unreachable and performs appropriate GC/unloading, you can observe weak ref clearing and class unload events.
 
-Nếu P đã bị clear **trước** khi gỡ root, phải điều tra logic test: có thật đang giữ đúng `Lookup` không, có đang so đúng weak reference không, có ghi nhận log giữa các run nhầm lẫn không?
+If P gets cleared **before** dropping the root, investigate the test logic: is the exact `Lookup` actually being retained, is the right weak reference being checked, or were logs mixed across runs?
 
-### 7.3. Bounded wait và GC là gợi ý, không phải contract
+### 7.3. Bounded waits and GC are hints, not contracts
 
-Chương trình sử dụng 12 lần `System.gc()` và mỗi lần ngủ 50 ms để tạo **cửa sổ đo có giới hạn**. Đây là kỹ thuật thí nghiệm, **không phải yêu cầu sản phẩm và không bảo đảm unload**.
+The program uses 12 iterations of `System.gc()` sleeping 50 ms each to create a **bounded measurement window**. This is an experimental technique, **not a production requirement and not a guarantee of unloading**.
 
-Trong môi trường có `-XX:+DisableExplicitGC`, lời gọi `System.gc()` có thể không làm điều bạn nghĩ; một số collector/cấu hình xử lý full GC hoặc class unloading khác nhau. Không viết test unit bắt buộc `weakClearedObserved=true` trên mọi máy/CI, vì nó có thể flaky.
+In environments with `-XX:+DisableExplicitGC`, `System.gc()` calls may not do what you expect; different collectors/configurations handle full GCs or class unloading differently. Do not write unit tests requiring `weakClearedObserved=true` on every machine/CI, as that can be flaky.
 
-Nếu cần nghiên cứu sâu:
-- Chạy workload đủ dài trên một JVM riêng để giảm nhiễu.
-- Sử dụng collector và JVM flags đã ghi lại, không thay đổi giữa các nhóm so sánh.
-- Giữ cùng phiên bản runtime/JDK khi đo hồi quy.
-- Phân biệt **heap** dùng cho object/bytes/weak refs với **native/metaspace** và class metadata.
-- Dùng số liệu theo xu hướng trong nhiều lần và log/JFR để kiểm tra việc unload có thật.
-- Đặt tiêu chí pass/fail theo *mức tài nguyên ổn định của workload* và *không còn reference giữ class* thay vì kỳ vọng thời điểm GC cố định.
+If deeper investigation is needed:
+- Run a sufficiently long workload in a dedicated JVM to reduce noise.
+- Record and keep collector and JVM flags identical across comparison groups.
+- Keep the same runtime/JDK version when measuring regressions.
+- Distinguish **heap** used for objects/bytes/weak refs from **native/metaspace** and class metadata.
+- Use multi-run trend metrics and logs/JFR to confirm real unloading.
+- Base pass/fail criteria on *stable workload resource levels* and *no remaining references retaining the class* rather than expecting fixed GC timing.
 
-### 7.4. Thay đổi lớp được tạo có thể làm sai thí nghiệm
+### 7.4. Altering the created class can invalidate the experiment
 
-- `defineHiddenClass()` yêu cầu lookup có full privilege access; class-file bytes phải mô tả class cùng package của lookup class.
-- Mỗi lần define tạo **runtime class mới**, ngay cả khi bytes giống hệt nhau.
-- Định nghĩa thêm một class **có tên thường** bằng loader mới rồi bỏ loader là thí nghiệm về **class-loader unloading**, không cùng giả thuyết với weak hidden class khi defining loader vẫn sống.
-- Thêm `ClassOption.STRONG` đổi chính sách unload; đừng dùng trong nhóm W.
-- Thêm `NESTMATE` liên quan quyền truy cập nest; không phải cách buộc hidden class unload.
-- Thay đổi việc khởi tạo (`initialize=true/false`) có thể ảnh hưởng timing, static state và reachability, nhưng không đổi bản chất mặc định-vs-STRONG. Khi so sánh, giữ cấu hình nhất quán.
+- `defineHiddenClass()` requires a lookup with full privilege access; class-file bytes must describe a class in the lookup class's package.
+- Each definition creates a **new runtime class**, even when bytes are identical.
+- Defining an **ordinary named class** with a new loader and dropping the loader tests **class-loader unloading**, not the same hypothesis as a weak hidden class while its defining loader stays alive.
+- Adding `ClassOption.STRONG` changes unloading policy; do not use it in group W.
+- Adding `NESTMATE` relates to nest access rights; it is not a way to force a hidden class to unload.
+- Changing initialization (`initialize=true/false`) can affect timing, static state, and reachability, without changing the default-vs-STRONG nature. Keep configuration consistent when comparing.
 
-## 8. Những lỗi thường gặp
+## 8. Common mistakes
 
-### Lỗi 1 — Cho rằng `Class.forName(hidden.getName())` ném lỗi nghĩa là class đã bị unload
+### Mistake 1 — Assuming `Class.forName(hidden.getName())` throwing means the class was unloaded
 
-Không đúng. Hidden class vốn không thể tra cứu theo binary name thông thường ngay khi đang sống. Kiểm tra lifecycle phải dùng reference processing và sự kiện unload.
+Incorrect. A hidden class cannot be looked up by ordinary binary name even while alive. Lifecycle checks must use reference processing and unload events.
 
-### Lỗi 2 — Giữ `Lookup` hoặc `MethodHandle` rồi chờ class unload
+### Mistake 2 — Retaining `Lookup` or `MethodHandle` and waiting for the class to unload
 
-Các đối tượng này có thể giữ class reachable. Đặt quá trình tạo trong helper, xóa/cắt các roots không cần thiết, tránh các static cache giữ lâu.
+These objects can keep the class reachable. Place creation inside a helper, clear/cut unnecessary roots, and avoid long-lived static caches.
 
-### Lỗi 3 — Dùng `STRONG` mà vẫn mong class unload trong khi application loader còn sống
+### Mistake 3 — Using `STRONG` yet expecting the class to unload while the application loader stays alive
 
-`ClassOption.STRONG` ràng buộc class với defining loader. Đây là đối chứng về vòng đời, không phải chế độ thử unload độc lập.
+`ClassOption.STRONG` binds the class to its defining loader. It is a lifecycle control, not an independent-unloading test mode.
 
-### Lỗi 4 — Xem `System.gc()` là mệnh lệnh đồng bộ hoàn tất class unloading
+### Mistake 4 — Treating `System.gc()` as a synchronous command that completes class unloading
 
-`System.gc()` không cung cấp thời hạn hay cam kết class sẽ unload; GC có thể bỏ qua hint. Dùng timeout hợp lý và kết luận “not observed” khi chưa có bằng chứng.
+`System.gc()` provides no deadline or guarantee that a class will unload; GC may ignore the hint. Use a reasonable timeout and conclude "not observed" when evidence is lacking.
 
-### Lỗi 5 — Chỉ đọc `WeakReference.get()` một lần ngay sau khi tạo class
+### Mistake 5 — Reading `WeakReference.get()` only once immediately after creating the class
 
-Đối tượng có thể còn reachable từ stack frame, GC chưa chạy hoặc chưa xử lý refs. Không dùng một phép đọc tức thì làm tiêu chuẩn tuyệt đối.
+The object may still be reachable from a stack frame, GC may not have run, or references may not have been processed yet. Do not use a single immediate read as an absolute criterion.
 
-### Lỗi 6 — Dùng `ReferenceQueue.poll() == null` làm bằng chứng class còn sống
+### Mistake 6 — Treating `ReferenceQueue.poll() == null` as proof the class is still alive
 
-Queue trống có thể do chưa enqueue, đã bị consumer khác đọc, hoặc GC chưa xử lý. Đọc cả weak ref và queue, dùng queue riêng cho probe.
+An empty queue can mean not yet enqueued, already drained by another consumer, or GC has not processed it. Check both the weak ref and the queue, using a dedicated queue per probe.
 
-### Lỗi 7 — Coi `ClassLoadingMXBean` tăng nghĩa là đúng hidden class mục tiêu đã unload
+### Mistake 7 — Treating an increase in `ClassLoadingMXBean` as meaning the exact target hidden class unloaded
 
-MXBean trả số lượng **tổng hợp**. Cần đối chiếu tên runtime trong `class+unload` log hoặc sự kiện JFR.
+The MXBean returns an **aggregate** count. Correlate runtime names in `class+unload` logs or JFR events.
 
-### Lỗi 8 — Bật JFR rồi mặc định nghĩ `jdk.ClassUnload` đang được ghi
+### Mistake 8 — Enabling JFR and assuming `jdk.ClassUnload` is recorded by default
 
-Event cụ thể có thể bị tắt bởi recording settings; hãy `recording.enable("jdk.ClassUnload")` hoặc xác minh cấu hình `.jfc` trước khi kết luận.
+That specific event may be disabled by recording settings; call `recording.enable("jdk.ClassUnload")` or verify `.jfc` settings before concluding.
 
-### Lỗi 9 — So sánh suffix `0x...` giữa các lần JVM chạy
+### Mistake 9 — Comparing `0x...` suffixes across JVM runs
 
-Suffix do VM cấp, không phải persistent ID. Dùng runtime name được in **trong chính lần chạy đó** và đối chiếu time window.
+The suffix is VM-assigned, not a persistent ID. Use the runtime name printed **during that exact run** and correlate within the time window.
 
-### Lỗi 10 — Xem absence of log là proof of survival
+### Mistake 10 — Treating the absence of logs as proof of survival
 
-Không có log có thể do không bật `-Xlog`, class chưa đủ điều kiện, GC chưa chạy hoặc VM không xuất event đúng cửa sổ.
+Missing logs can result from `-Xlog` not being enabled, the class not yet being eligible, GC not having run, or the VM not emitting events in that window.
 
-### Lỗi 11 — Cho rằng một hidden class bị unload thì app loader đã unload
+### Mistake 11 — Assuming that because a hidden class unloaded, the app loader unloaded
 
-Hidden class mặc định có thể unload khi app loader vẫn sống. Đó chính là đặc tính cần kiểm thử; loader unloading là bài toán khác.
+A default hidden class can unload while the app loader stays alive. That is the very property being tested; loader unloading is a separate problem.
 
-### Lỗi 12 — Trộn các tín hiệu “heap giảm”, “metaspace giảm”, “class unload”
+### Mistake 12 — Conflating "heap dropped," "metaspace dropped," and "class unloaded"
 
-Đó là các số đo khác nhau; JVM có thể giữ vùng nhớ dự trữ hoặc chưa trả về OS ngay sau unload. Đừng đòi quá trình dỡ class làm RSS giảm tức thì.
+These are different metrics; the JVM may retain reserved areas or not return memory to the OS immediately after unloading. Do not demand that class unloading reduce RSS instantaneously.
 
-### Lỗi 13 — Dùng `finalize()` hoặc finalize của instance để đo class unloading
+### Mistake 13 — Using `finalize()` or instance finalizers to measure class unloading
 
-Finalization là cơ chế không đáng tin cậy/đã không còn phù hợp để xây test lifecycle hiện đại. Dùng `java.lang.ref`, log JVM và JFR thay vì finalizer.
+Finalization is unreliable and no longer appropriate for building modern lifecycle tests. Use `java.lang.ref`, JVM logs, and JFR instead of finalizers.
 
-## 9. Bài tập thực hành
+## 9. Practice exercises
 
-**Bài 1 — Ý nghĩa của hai nhóm W và S.**  
-Bạn giữ defining loader sống. Nhóm W định nghĩa hidden class mặc định; nhóm S dùng `ClassOption.STRONG`. Sau GC, W có thể unload còn S không. Điều này nói lên điều gì?
+**Exercise 1 — Meaning of groups W and S.**  
+You keep the defining loader alive. Group W defines a default hidden class; group S uses `ClassOption.STRONG`. After GC, W can unload while S does not. What does this demonstrate?
 
-**Đáp án:** Mặc định, hidden class có thể unload độc lập với defining loader nếu không còn strong roots; tùy chọn `STRONG` buộc vòng đời unload theo loader như lớp thông thường.
+**Answer:** By default, a hidden class can unload independently of its defining loader when no strong roots remain; the `STRONG` option ties its unloading lifecycle to the loader like an ordinary class.
 
-**Bài 2 — Lỗi do test tự giữ root.**  
-Bạn lưu `MethodHandles.Lookup` trên hidden class vào static map để debug rồi thấy `weakRef.get() != null`. Bạn nên sửa gì trước khi kết luận JVM không unload?
+**Exercise 2 — Bug from the test itself holding a root.**  
+You store a `MethodHandles.Lookup` on a hidden class in a static map for debugging and then see `weakRef.get() != null`. What should you fix before concluding the JVM does not unload?
 
-**Đáp án:** Bỏ/cắt strong reference đó (và các references qua `Class<?>`/instance/handle khác), đưa hoạt động tạo class vào helper, sau đó quan sát lại với log/JFR.
+**Answer:** Drop/cut that strong reference (and any other references via `Class<?>`/instances/handles), move class creation into a helper, and re-observe using logs/JFR.
 
-**Bài 3 — Tại sao không nên viết `assertTrue(weakRef.get() == null)` ngay sau `System.gc()`?**
+**Exercise 3 — Why shouldn't you write `assertTrue(weakRef.get() == null)` right after `System.gc()`?**
 
-**Đáp án:** GC và class unloading không có cam kết thời gian; tham chiếu có thể còn live, collector không thực hiện class unloading trong lần gọi đó. Trong CI nên phân loại not observed, hoặc có test chuyên dụng có điều kiện runtime được kiểm soát.
+**Answer:** GC and class unloading have no timing guarantees; the reference may still be live, or the collector may not perform class unloading during that invocation. In CI, classify as not observed or use dedicated tests under controlled runtime conditions.
 
-**Bài 4 — `getUnloadedClassCount()` tăng 4 nhưng log không thấy tên hidden class của bạn. Có thể kết luận nó đã unload?**
+**Exercise 4 — `getUnloadedClassCount()` increases by 4, yet the log does not show your hidden class's name. Can you conclude it unloaded?**
 
-**Đáp án:** Không. Số liệu MXBean tổng hợp toàn JVM, có thể đến từ những lớp khác. Cần dữ liệu theo class hoặc kiểm tra instrumentation và time window.
+**Answer:** No. The MXBean count is JVM-wide and could come from other classes. Per-class data or verification of instrumentation and time windows is required.
 
-**Bài 5 — JFR recording đã chạy, nhưng `jfr print --events jdk.ClassUnload` không có event. Bạn kiểm tra gì?**
+**Exercise 5 — A JFR recording ran, yet `jfr print --events jdk.ClassUnload` has no events. What do you check?**
 
-**Đáp án:** Xác minh `jdk.ClassUnload` có được bật trước thời điểm unload hay không; recording có bao phủ đúng khoảng đo không; có class thật sự unload không; JVM/JDK và collector; đối chiếu unified log và weak-ref queue.
+**Answer:** Verify whether `jdk.ClassUnload` was enabled before the unload occurred; whether the recording covered the right measurement window; whether any class actually unloaded; the JVM/JDK and collector; and cross-check unified logs and the weak-ref queue.
 
-**Bài 6 — Bạn thấy `weakClearedObserved=true` và dòng JVM log có đúng runtime name nhóm W. Mức kết luận hợp lý?**
+**Exercise 6 — You see `weakClearedObserved=true` and a JVM log line with group W's exact runtime name. What is a reasonable conclusion?**
 
-**Đáp án:** Có bằng chứng phối hợp từ Java reference processing và JVM rằng **hidden class mục tiêu đã được unload trong lần chạy này**. Không suy ra mọi run đều có timing tương tự.
+**Answer:** There is corroborated evidence from Java reference processing and the JVM that **the target hidden class unloaded in this run**. Do not generalize that every run will have identical timing.
 
-**Bài 7 — Class đã unload nhưng RSS của tiến trình chưa giảm. Có trái với kết quả?**
+**Exercise 7 — A class has unloaded, yet process RSS has not dropped. Does this contradict the result?**
 
-**Đáp án:** Không nhất thiết. JVM có thể giữ committed/reserved memory, cơ chế quản lý metaspace và cấp phát native không bắt buộc trả từng vùng nhớ về hệ điều hành ngay khi một class unload.
+**Answer:** Not necessarily. The JVM may retain committed/reserved memory; metaspace management and native allocators are not required to return every region to the OS the instant a class unloads.
 
-## 10. Checklist trước khi báo cáo kết quả
+## 10. Checklist before reporting results
 
-- [ ] Xác nhận class được tạo là hidden bằng `isHidden()`; mỗi probe có runtime name riêng.
-- [ ] Nhóm W không giữ `Class<?>`, `Lookup`, `MethodHandle` hoặc instance qua strong roots còn live.
-- [ ] Nhóm P có một root chủ động và được gỡ đúng thời điểm.
-- [ ] Nhóm S dùng `ClassOption.STRONG`, defining loader được giữ reachable trong cửa sổ thử.
-- [ ] Có thời lượng chờ giới hạn; ghi JDK version, collector, tùy chọn GC và class unloading.
-- [ ] Đọc weak reference và reference queue của **đúng probe**.
-- [ ] Bật `-Xlog:class+unload=info` và lưu tên runtime của class mục tiêu để đối chiếu.
-- [ ] Nếu dùng JFR, bật rõ event `jdk.ClassUnload` trước khi GC/unload.
-- [ ] Đọc `ClassLoadingMXBean` như thông tin tổng hợp, không dùng thay bằng chứng theo class.
-- [ ] Kết luận phân biệt **OBSERVED**, **NOT_OBSERVED_WITHIN_WINDOW** và **BLOCKED_BY_STRONG_REFERENCE**, không khẳng định GC bảo đảm xảy ra.
-- [ ] Không dùng phép thử này như một security boundary cho bytecode không tin cậy. Hidden class vẫn thực thi mã bytecode trong tiến trình.
+- [ ] Confirmed created classes are hidden via `isHidden()`; each probe has a distinct runtime name.
+- [ ] Group W holds no `Class<?>`, `Lookup`, `MethodHandle`, or instance via live strong roots.
+- [ ] Group P has an active root and releases it at the intended point.
+- [ ] Group S uses `ClassOption.STRONG`, and the defining loader stays reachable during the test window.
+- [ ] A bounded wait duration is used; JDK version, collector, GC options, and class unloading flags are recorded.
+- [ ] Weak reference and reference queue are read for **the exact probe**.
+- [ ] `-Xlog:class+unload=info` is enabled and the target class's runtime name is saved for correlation.
+- [ ] If using JFR, the `jdk.ClassUnload` event is explicitly enabled prior to GC/unloading.
+- [ ] `ClassLoadingMXBean` is interpreted as aggregate data, not substituted for per-class proof.
+- [ ] Conclusions distinguish **OBSERVED**, **NOT_OBSERVED_WITHIN_WINDOW**, and **BLOCKED_BY_STRONG_REFERENCE**, without asserting GC guarantees.
+- [ ] This test is not treated as a security boundary for untrusted bytecode. Hidden classes still execute bytecode inside the process.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Mặc định:** hidden class có thể unload dù defining loader còn sống, nếu không còn strong references.
-- **`STRONG`:** class đi theo vòng đời loader; không unload riêng trong khi loader reachable.
-- **Không có hành động “unload ngay” bảo đảm:** `System.gc()` chỉ là hint, GC và unload phụ thuộc JVM/collector/reachability.
-- **Kiểm thử có đối chứng:** weak không pin, weak có pin và STRONG giúp phát hiện test tự giữ lớp.
-- **Bằng chứng nhiều nguồn:** `WeakReference` + `ReferenceQueue` cho thấy referent bị GC; `-Xlog:class+unload` và `jdk.ClassUnload` cho thấy sự kiện JVM theo class; MXBean cho xu hướng tổng thể.
-- **Kết luận chính xác:** “đã quan sát unload trong lần chạy này” khác hoàn toàn “sẽ unload trong N mili-giây trên mọi máy”.
+- **Default:** a hidden class can unload even while its defining loader remains alive, if no strong references remain.
+- **`STRONG`:** the class follows the loader's lifecycle; it does not unload independently while the loader is reachable.
+- **No guaranteed "immediate unload" action:** `System.gc()` is only a hint; GC and unloading depend on JVM/collector/reachability.
+- **Controlled testing:** unpinned weak, pinned weak, and STRONG groups help catch tests retaining classes themselves.
+- **Multi-source evidence:** `WeakReference` + `ReferenceQueue` show the referent was GC'd; `-Xlog:class+unload` and `jdk.ClassUnload` show per-class JVM events; MXBeans show overall trends.
+- **Accurate conclusions:** "unloading observed in this run" is completely different from "will unload in N milliseconds on every machine."
 
-## Tài liệu tham khảo hiện hành
+## Current official references
 
-- [JDK 25 API — `MethodHandles.Lookup#defineHiddenClass`: unload behavior và `STRONG`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
+- [JDK 25 API — `MethodHandles.Lookup#defineHiddenClass`: unload behavior and `STRONG`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
 - [JDK 25 API — `MethodHandles.Lookup.ClassOption.STRONG`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html)
 - [OpenJDK — JEP 371: Hidden Classes](https://openjdk.org/jeps/371)
-- [JDK 25 — `WeakReference` và `ReferenceQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/package-summary.html)
+- [JDK 25 — `WeakReference` and `ReferenceQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/package-summary.html)
 - [JDK 25 — `ClassLoadingMXBean`](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/ClassLoadingMXBean.html)
 - [JDK 25 — `java` command / Unified Logging (`-Xlog`)](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 - [JDK 25 — JFR `Recording` API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html)

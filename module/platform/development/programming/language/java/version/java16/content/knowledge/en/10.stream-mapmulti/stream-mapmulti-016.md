@@ -1,29 +1,29 @@
-# Giảm boxing khi chọn đúng biến thể primitive
+# Reducing Boxing by Choosing the Right Primitive Variant
 
-Trong Java hiện đại, Stream API cung cấp các kiểu Stream chuyên biệt cho ba kiểu số nguyên thủy thường dùng: `int`, `long` và `double`. Khi mapper phát dữ liệu số, chọn đúng biến thể primitive của `mapMulti` giúp giữ kết quả ở dạng nguyên thủy trong pipeline, tránh việc đóng gói từng giá trị thành `Integer`, `Long` hoặc `Double` ở ranh giới đầu ra.
+In modern Java, the Stream API provides specialized Stream types for the three commonly used primitive numeric types: `int`, `long`, and `double`. When a mapper emits numeric data, choosing the right primitive variant of `mapMulti` keeps results in primitive form within the pipeline, avoiding boxing each value into `Integer`, `Long`, or `Double` at the output boundary.
 
-Có hai trường hợp cần phân biệt:
+Two cases need to be distinguished:
 
-- Nguồn là Stream đối tượng nhưng kết quả là số nguyên thủy: dùng `Stream<T>.mapMultiToInt`, `mapMultiToLong` hoặc `mapMultiToDouble`.
-- Nguồn đã là primitive Stream và kết quả cùng kiểu nguyên thủy: dùng `IntStream.mapMulti`, `LongStream.mapMulti` hoặc `DoubleStream.mapMulti`.
+- The source is an object Stream, but the results are primitive numbers: use `Stream<T>.mapMultiToInt`, `mapMultiToLong`, or `mapMultiToDouble`.
+- The source is already a primitive Stream and the results have the same primitive type: use `IntStream.mapMulti`, `LongStream.mapMulti`, or `DoubleStream.mapMulti`.
 
-Chọn primitive specialization có ích khi các bước tiếp theo tiếp tục tính toán trên số nguyên thủy. Nếu API hoặc mô hình dữ liệu cần object, việc chuyển đổi sang wrapper vẫn có thể cần thiết.
+Choosing primitive specialization is beneficial when subsequent steps continue computing on primitive numbers. If an API or data model requires objects, converting to wrappers may still be necessary.
 
-## 1. Boxing và unboxing trong Stream pipeline
+## 1. Boxing and Unboxing in a Stream Pipeline
 
-Java có các kiểu nguyên thủy như `int`, `long` và `double` cùng các kiểu wrapper tương ứng là `Integer`, `Long` và `Double`.
+Java has primitive types such as `int`, `long`, and `double` along with their corresponding wrapper types `Integer`, `Long`, and `Double`.
 
-- **Boxing** là chuyển giá trị nguyên thủy thành object wrapper, ví dụ `int` thành `Integer`.
-- **Unboxing** là lấy giá trị nguyên thủy từ wrapper, ví dụ `Integer` thành `int`.
+- **Boxing** converts a primitive value into a wrapper object, such as `int` to `Integer`.
+- **Unboxing** extracts a primitive value from a wrapper, such as `Integer` to `int`.
 
-Một ví dụ boxing tường minh:
+An explicit boxing example:
 
 ```java
 int count = 12;
 Integer boxedCount = count;
 ```
 
-Trong Stream API, boxing và unboxing có thể được chèn tự động khi kiểu tham số hoặc kiểu kết quả yêu cầu wrapper:
+In the Stream API, boxing and unboxing can be inserted automatically when parameter or result types require wrappers:
 
 ```java
 import java.util.List;
@@ -35,23 +35,23 @@ List<Integer> doubled = values.stream()
     .toList();
 ```
 
-`Stream<Integer>` chứa phần tử tham chiếu kiểu `Integer`. Biểu thức `value * 2` unbox `value` để thực hiện phép nhân, sau đó kết quả `int` được box thành `Integer` để trở thành phần tử đầu ra của Stream.
+`Stream<Integer>` holds reference elements of type `Integer`. The expression `value * 2` unboxes `value` to perform the multiplication, then the `int` result is boxed into `Integer` to become an output element of the Stream.
 
-Boxing không đồng nghĩa chắc chắn mỗi lần đều tạo một object mới; JVM có thể tối ưu một số trường hợp. Tuy vậy, kiểu dữ liệu của pipeline vẫn là kiểu tham chiếu, và chương trình phải tuân theo hợp đồng `Stream<Integer>`.
+Boxing does not necessarily mean allocating a new object every single time; the JVM may optimize certain cases. Nevertheless, the pipeline's data type remains a reference type, and the program must obey the `Stream<Integer>` contract.
 
-## 2. Primitive Stream giúp giữ kiểu số nguyên thủy
+## 2. Primitive Streams Keep Numeric Types Primitive
 
-Java cung cấp ba primitive Stream chính:
+Java provides three main primitive Streams:
 
-| Primitive Stream | Kiểu phần tử | Wrapper tương ứng |
+| Primitive Stream | Element type | Corresponding wrapper |
 |---|---|---|
 | `IntStream` | `int` | `Integer` |
 | `LongStream` | `long` | `Long` |
 | `DoubleStream` | `double` | `Double` |
 
-Các kiểu này có những phép toán số học chuyên biệt như `sum()`, `average()`, `min()`, `max()` và `summaryStatistics()`. Khi pipeline vẫn làm việc với primitive Stream, mỗi phần tử không cần mang kiểu wrapper ở giao diện Stream.
+These types have specialized arithmetic operations such as `sum()`, `average()`, `min()`, `max()`, and `summaryStatistics()`. While the pipeline stays on a primitive Stream, each element does not need to carry a wrapper type at the Stream interface.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.stream.IntStream;
@@ -61,15 +61,15 @@ int total = IntStream.of(10, 20, 30)
     .sum();
 ```
 
-Nguồn và kết quả đều là `IntStream`. Phép nhân và phép cộng làm việc với `int`; không cần tạo `Stream<Integer>` chỉ để tính tổng.
+Both source and result are `IntStream`. Multiplication and addition work directly with `int`; there is no need to create a `Stream<Integer>` just to compute the sum.
 
-Primitive specialization không phải một bảo đảm rằng toàn bộ pipeline không có bất kỳ allocation nào. Nó xác định kiểu phần tử và các functional interface primitive ở API; việc cấp phát nội bộ và tối ưu hóa phụ thuộc implementation và JVM.
+Primitive specialization is not a guarantee that the entire pipeline has zero allocations. It defines the element type and primitive functional interfaces at the API level; internal allocation and optimization depend on the implementation and the JVM.
 
-## 3. Vì sao mapMulti generic có thể gây boxing?
+## 3. Why Generic mapMulti Can Cause Boxing
 
-`Stream<T>.mapMulti` trả về `Stream<R>` và nhận một `Consumer<R>` để phát kết quả. Khi `R` là wrapper số, giá trị nguyên thủy được phát có thể phải boxing để phù hợp với `Consumer<Integer>`, `Consumer<Long>` hoặc `Consumer<Double>`.
+`Stream<T>.mapMulti` returns `Stream<R>` and accepts a `Consumer<R>` to emit results. When `R` is a numeric wrapper, emitted primitive values may have to be boxed to match `Consumer<Integer>`, `Consumer<Long>`, or `Consumer<Double>`.
 
-Ví dụ tạo `Stream<Integer>`:
+Example producing `Stream<Integer>`:
 
 ```java
 import java.util.List;
@@ -89,15 +89,15 @@ List<Integer> digits = codes.stream()
     .toList();
 ```
 
-`Character.digit` trả về `int`, nhưng `emit` có kiểu `Consumer<Integer>`. Java chuyển giá trị nguyên thủy thành `Integer` để gọi `accept(Integer)`. Kết quả là `Stream<Integer>` và danh sách thu được chứa wrapper.
+`Character.digit` returns `int`, but `emit` has type `Consumer<Integer>`. Java converts the primitive value into `Integer` to call `accept(Integer)`. The result is `Stream<Integer>`, and the collected list contains wrappers.
 
-Nếu bước tiếp theo chỉ cần tính toán trên chữ số, việc tạo các giá trị wrapper không cần thiết cho mục tiêu đó.
+If the next step only needs to compute over the digits, creating wrapper values is unnecessary for that goal.
 
-## 4. Dùng mapMultiToInt khi nguồn là object và kết quả là int
+## 4. Use mapMultiToInt When the Source Is Objects and the Result Is int
 
-`Stream<T>.mapMultiToInt` nhận phần tử nguồn kiểu `T` và một `IntConsumer` để phát giá trị `int`. Kết quả là `IntStream`.
+`Stream<T>.mapMultiToInt` accepts a source element of type `T` and an `IntConsumer` to emit `int` values. The result is an `IntStream`.
 
-Chữ ký tổng quát:
+General signature:
 
 ```java
 IntStream mapMultiToInt(
@@ -105,7 +105,7 @@ IntStream mapMultiToInt(
 )
 ```
 
-Có thể viết lại ví dụ trích chữ số:
+We can rewrite the digit-extraction example:
 
 ```java
 import java.util.List;
@@ -125,26 +125,26 @@ int[] digits = codes.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [1, 2, 3, 0, 5, 9]
 ```
 
-`emit` có kiểu `IntConsumer`, vì vậy `Character.digit` truyền giá trị `int` trực tiếp vào `accept(int)`. Kết quả là `IntStream` và được thu vào `int[]`.
+`emit` has type `IntConsumer`, so `Character.digit` passes the `int` value directly to `accept(int)`. The result is an `IntStream` and is collected into `int[]`.
 
-Nguồn vẫn là `Stream<String>` vì các mã là object. Primitive specialization áp dụng ở đầu ra: các chữ số được phát thành `int` mà không cần chuyển từng chữ số thành `Integer` trong kiểu phần tử của Stream kết quả.
+The source remains `Stream<String>` because the codes are objects. Primitive specialization applies at the output: the digits are emitted as `int` without converting each digit into `Integer` in the resulting Stream's element type.
 
-## 5. So sánh generic mapMulti và mapMultiToInt
+## 5. Comparing Generic mapMulti and mapMultiToInt
 
-Hai cách viết có thể phát cùng dữ liệu, nhưng kiểu đầu ra khác nhau:
+Both styles can emit the same data, yet their output types differ:
 
 ```java
 import java.util.List;
 
 List<String> codes = List.of("A12", "B305", "X9");
 
-// Stream<Integer>: emit nhận Consumer<Integer>
+// Stream<Integer>: emit receives Consumer<Integer>
 List<Integer> boxedDigits = codes.stream()
     .<Integer>mapMulti((code, emit) -> {
         for (int i = 0; i < code.length(); i++) {
@@ -156,7 +156,7 @@ List<Integer> boxedDigits = codes.stream()
     })
     .toList();
 
-// IntStream: emit nhận IntConsumer
+// IntStream: emit receives IntConsumer
 int digitSum = codes.stream()
     .mapMultiToInt((code, emit) -> {
         for (int i = 0; i < code.length(); i++) {
@@ -169,20 +169,20 @@ int digitSum = codes.stream()
     .sum();
 ```
 
-| Tiêu chí | `mapMulti` với `R = Integer` | `mapMultiToInt` |
+| Criterion | `mapMulti` with `R = Integer` | `mapMultiToInt` |
 |---|---|---|
-| Kiểu kết quả | `Stream<Integer>` | `IntStream` |
-| Consumer mapper | `Consumer<Integer>` | `IntConsumer` |
-| Giá trị phát | Wrapper `Integer` | Primitive `int` |
-| Thu thập thành mảng | Cần chuyển đổi hoặc collector phù hợp | `toArray()` trả về `int[]` |
-| Phép tính tổng | Thường unbox qua mapper hoặc collector | Có sẵn `sum()` |
-| Dùng khi | API phía sau cần object `Integer` | Các bước tiếp theo xử lý số nguyên thủy |
+| Result type | `Stream<Integer>` | `IntStream` |
+| Mapper Consumer | `Consumer<Integer>` | `IntConsumer` |
+| Emitted value | `Integer` wrapper | Primitive `int` |
+| Collecting to an array | Requires conversion or suitable collector | `toArray()` returns `int[]` |
+| Summing | Typically unboxes via mapper or collector | Built-in `sum()` |
+| Use when | Downstream APIs require `Integer` objects | Subsequent steps process primitive numbers |
 
-Nếu kết quả cần là danh sách wrapper, `mapMulti` có thể là lựa chọn tự nhiên. Nếu kết quả được cộng, thống kê, lọc hoặc lưu trong mảng primitive, `mapMultiToInt` thường phù hợp hơn.
+If the result needs to be a list of wrappers, `mapMulti` may be the natural choice. If the results are summed, analyzed statistically, filtered, or stored in a primitive array, `mapMultiToInt` is usually more suitable.
 
-## 6. Chọn mapMultiToLong cho dữ liệu long
+## 6. Choose mapMultiToLong for long Data
 
-Khi kết quả là số nguyên dài, dùng `mapMultiToLong`. Mapper nhận `LongConsumer` và Stream kết quả là `LongStream`.
+When results are long integers, use `mapMultiToLong`. The mapper receives a `LongConsumer`, and the resulting Stream is a `LongStream`.
 
 ```java
 LongStream mapMultiToLong(
@@ -190,7 +190,7 @@ LongStream mapMultiToLong(
 )
 ```
 
-Ví dụ, mỗi giao dịch có thể phát số tiền và phí theo đơn vị xu. Dùng `long` để biểu diễn số tiền nguyên theo đơn vị nhỏ nhất:
+For example, each transaction can emit its amount and fee in cents. Use `long` to represent whole amounts in the smallest currency unit:
 
 ```java
 import java.util.List;
@@ -210,13 +210,13 @@ long totalCents = transfers.stream()
     .sum();
 ```
 
-Mỗi giao dịch phát hai giá trị `long`. `LongConsumer.accept(long)` nhận giá trị nguyên thủy và `LongStream.sum()` cộng chúng mà không cần tạo `Long` cho từng giá trị đầu ra.
+Each transaction emits two `long` values. `LongConsumer.accept(long)` receives primitive values, and `LongStream.sum()` adds them without creating a `Long` for each output value.
 
-Ví dụ dùng đơn vị xu để tránh sai số thập phân của `double`. Trong hệ thống tài chính, cần xác định rõ đơn vị tiền, quy tắc làm tròn và miền giá trị; nếu phép tính có thể vượt phạm vi `long`, cần kiểu số lớn hơn như `BigInteger` hoặc mô hình số thập phân phù hợp như `BigDecimal`.
+The example uses cents to avoid `double` decimal rounding errors. In financial systems, clearly specify the currency unit, rounding rules, and value domain; if calculations could exceed the `long` range, a larger numeric type like `BigInteger` or an appropriate decimal model like `BigDecimal` is needed.
 
-## 7. Chọn mapMultiToDouble cho dữ liệu double
+## 7. Choose mapMultiToDouble for double Data
 
-Khi kết quả là số dấu phẩy động, dùng `mapMultiToDouble`. Mapper nhận `DoubleConsumer` và trả về `DoubleStream`.
+When results are floating-point numbers, use `mapMultiToDouble`. The mapper receives a `DoubleConsumer` and returns a `DoubleStream`.
 
 ```java
 DoubleStream mapMultiToDouble(
@@ -224,7 +224,7 @@ DoubleStream mapMultiToDouble(
 )
 ```
 
-Ví dụ, một thiết bị có hai cảm biến dự phòng đo cùng đại lượng nhiệt độ. Ta phát các giá trị hữu hạn để tính trung bình:
+For example, a device has two redundant sensors measuring the same temperature quantity. We emit finite values to compute the average:
 
 ```java
 import java.util.List;
@@ -251,21 +251,21 @@ double average = devices.stream()
     .orElse(0.0);
 ```
 
-Các giá trị được phát dưới dạng `double` qua `DoubleConsumer`. `DoubleStream.average()` trả về `OptionalDouble` vì Stream có thể rỗng; ví dụ dùng `orElse(0.0)` để minh họa cách chọn giá trị thay thế. Trong nghiệp vụ, cần quyết định rõ có nên xem không có phép đo là trung bình bằng không hay phải báo trạng thái thiếu dữ liệu.
+Values are emitted as `double` through `DoubleConsumer`. `DoubleStream.average()` returns `OptionalDouble` because the Stream could be empty; the example uses `orElse(0.0)` to illustrate choosing a fallback value. In business logic, clearly decide whether having no measurements should be treated as a zero average or reported as a missing-data state.
 
-`double` phù hợp với nhiều phép đo và tính toán khoa học, nhưng không biểu diễn chính xác mọi số thập phân. Với tiền tệ hoặc quy tắc thập phân chính xác, dùng `BigDecimal`; primitive specialization không thay đổi đặc tính biểu diễn của kiểu số.
+`double` suits many measurements and scientific calculations, but it does not represent every decimal number exactly. For currency or exact decimal rules, use `BigDecimal`; primitive specialization does not alter the representational behavior of the numeric type.
 
-## 8. Khi nguồn đã là primitive Stream, dùng mapMulti cùng kiểu
+## 8. When the Source Is Already a Primitive Stream, Use Same-Type mapMulti
 
-Nếu dữ liệu nguồn đã là `IntStream`, `LongStream` hoặc `DoubleStream`, không cần chuyển về `Stream<Integer>`, `Stream<Long>` hay `Stream<Double>` chỉ để dùng mapper.
+If the source data is already an `IntStream`, `LongStream`, or `DoubleStream`, there is no need to convert back to `Stream<Integer>`, `Stream<Long>`, or `Stream<Double>` just to use a mapper.
 
-| Kiểu nguồn | Phương thức | Mapper chuyên biệt | Kiểu kết quả |
+| Source type | Method | Specialized mapper | Result type |
 |---|---|---|---|
-| `IntStream` | `IntStream.mapMulti` | `IntMapMultiConsumer` và `IntConsumer` | `IntStream` |
-| `LongStream` | `LongStream.mapMulti` | `LongMapMultiConsumer` và `LongConsumer` | `LongStream` |
-| `DoubleStream` | `DoubleStream.mapMulti` | `DoubleMapMultiConsumer` và `DoubleConsumer` | `DoubleStream` |
+| `IntStream` | `IntStream.mapMulti` | `IntMapMultiConsumer` and `IntConsumer` | `IntStream` |
+| `LongStream` | `LongStream.mapMulti` | `LongMapMultiConsumer` and `LongConsumer` | `LongStream` |
+| `DoubleStream` | `DoubleStream.mapMulti` | `DoubleMapMultiConsumer` and `DoubleConsumer` | `DoubleStream` |
 
-Ví dụ với `IntStream`:
+Example with `IntStream`:
 
 ```java
 import java.util.stream.IntStream;
@@ -278,9 +278,9 @@ int total = IntStream.of(1, 2, 3)
     .sum();
 ```
 
-Mỗi số nguồn phát chính nó và giá trị gấp mười. Toàn bộ pipeline vẫn là `IntStream`.
+Each source number emits itself and ten times its value. The entire pipeline remains an `IntStream`.
 
-Ví dụ với `LongStream`:
+Example with `LongStream`:
 
 ```java
 import java.util.stream.LongStream;
@@ -293,7 +293,7 @@ long total = LongStream.of(1_000_000_000L, 2_000_000_000L)
     .sum();
 ```
 
-Ví dụ với `DoubleStream`:
+Example with `DoubleStream`:
 
 ```java
 import java.util.stream.DoubleStream;
@@ -306,22 +306,22 @@ double total = DoubleStream.of(1.5, 2.5)
     .sum();
 ```
 
-Các ví dụ đều phát trực tiếp primitive cùng kiểu. Không cần wrapper trung gian trong hợp đồng phần tử của Stream.
+All examples emit primitives of the same type directly. No intermediate wrappers are required in the Stream's element contract.
 
-## 9. Bảng chọn biến thể theo kiểu nguồn và kiểu đầu ra
+## 9. Variant Selection Table by Source Type and Output Type
 
-Chọn phương thức dựa trên kiểu phần tử nguồn và kiểu đầu ra mong muốn:
+Choose a method based on the source element type and the desired output type:
 
-| Kiểu nguồn | Kết quả object | Kết quả int | Kết quả long | Kết quả double |
+| Source type | Object result | int result | long result | double result |
 |---|---|---|---|---|
 | `Stream<T>` | `mapMulti` | `mapMultiToInt` | `mapMultiToLong` | `mapMultiToDouble` |
-| `IntStream` | `mapToObj` (sau đó có thể dùng `Stream.mapMulti`) | `mapMulti` | `asLongStream().mapMulti` | `asDoubleStream().mapMulti` |
-| `LongStream` | `mapToObj` (sau đó có thể dùng `Stream.mapMulti`) | `mapToInt(...).mapMulti` | `mapMulti` | `asDoubleStream().mapMulti` |
-| `DoubleStream` | `mapToObj` (sau đó có thể dùng `Stream.mapMulti`) | `mapToInt(...).mapMulti` | `mapToLong(...).mapMulti` | `mapMulti` |
+| `IntStream` | `mapToObj` (then `Stream.mapMulti` can be used) | `mapMulti` | `asLongStream().mapMulti` | `asDoubleStream().mapMulti` |
+| `LongStream` | `mapToObj` (then `Stream.mapMulti` can be used) | `mapToInt(...).mapMulti` | `mapMulti` | `asDoubleStream().mapMulti` |
+| `DoubleStream` | `mapToObj` (then `Stream.mapMulti` can be used) | `mapToInt(...).mapMulti` | `mapToLong(...).mapMulti` | `mapMulti` |
 
-Các phương thức `mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble` thuộc `Stream<T>`. Primitive Stream có phương thức `mapMulti` cho đầu vào và đầu ra cùng primitive type. Khi cần đổi primitive type, hãy dùng phép chuyển đổi tương ứng như `mapToLong`, `asLongStream` hoặc `mapToDouble` trước khi tiếp tục pipeline.
+The methods `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` belong to `Stream<T>`. Primitive Streams have a `mapMulti` method for same-type primitive input and output. When you need to change primitive types, use the corresponding conversion operation such as `mapToLong`, `asLongStream`, or `mapToDouble` before continuing the pipeline.
 
-Ví dụ chuyển `IntStream` thành `LongStream` rồi phát nhiều giá trị `long`:
+Example converting `IntStream` to `LongStream` and then emitting multiple `long` values:
 
 ```java
 import java.util.stream.IntStream;
@@ -335,13 +335,13 @@ long total = IntStream.of(2, 3)
     .sum();
 ```
 
-Không có phương thức `IntStream.mapMultiToLong`. Chuyển kiểu Stream trước, sau đó dùng `LongStream.mapMulti`.
+There is no `IntStream.mapMultiToLong` method. Convert the Stream type first, then use `LongStream.mapMulti`.
 
-## 10. Boxing có thể xuất hiện ở đầu vào
+## 10. Boxing Can Still Occur at the Input
 
-Primitive output không có nghĩa toàn bộ pipeline không boxing. Nếu nguồn là `Stream<Integer>`, phần tử nguồn vẫn là object `Integer`. Khi mapper dùng phép toán số học hoặc truyền phần tử vào `IntConsumer`, Java có thể unbox wrapper thành `int`.
+Primitive output does not mean the entire pipeline is boxing-free. If the source is `Stream<Integer>`, source elements are still `Integer` objects. When the mapper performs arithmetic operations or passes elements to `IntConsumer`, Java may unbox the wrapper into `int`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -356,14 +356,14 @@ int total = values.stream()
     .sum();
 ```
 
-Ở đây:
+Here:
 
-- Nguồn là `Stream<Integer>` nên phần tử đọc từ nguồn là wrapper.
-- Phép tính `value * 2` unbox `value` thành `int`.
-- `IntConsumer.accept(int)` nhận giá trị nguyên thủy.
-- Kết quả là `IntStream` và `sum()` trả về `int`.
+- The source is `Stream<Integer>`, so elements read from the source are wrappers.
+- The calculation `value * 2` unboxes `value` to `int`.
+- `IntConsumer.accept(int)` receives a primitive value.
+- The result is `IntStream`, and `sum()` returns `int`.
 
-Nếu dữ liệu ban đầu là collection wrapper và pipeline thực hiện nhiều phép toán số, có thể chuyển sang primitive Stream sớm:
+If the initial data is a wrapper collection and the pipeline performs many numeric operations, you can convert to a primitive Stream early:
 
 ```java
 import java.util.List;
@@ -379,11 +379,11 @@ int total = values.stream()
     .sum();
 ```
 
-Sau `mapToInt(Integer::intValue)`, pipeline là `IntStream`. Các thao tác phía sau tiếp tục làm việc với `int`. Việc chuyển từ collection wrapper sang primitive vẫn cần đọc và unbox từng phần tử một lần; lợi ích là không tiếp tục mang wrapper qua các bước số học tiếp theo.
+After `mapToInt(Integer::intValue)`, the pipeline is an `IntStream`. Subsequent operations continue working with `int`. Converting from a wrapper collection to primitive still reads and unboxes each element once; the benefit is avoiding carrying wrappers through subsequent numeric steps.
 
-## 11. Xử lý null trước khi unbox
+## 11. Handling null Before Unboxing
 
-Wrapper có thể là `null`, còn primitive không có giá trị null. Nếu nguồn là `Stream<Integer>` hoặc collection chứa `Integer` nullable, phải kiểm tra null trước khi thực hiện unboxing.
+A wrapper can be `null`, whereas a primitive has no null value. If the source is `Stream<Integer>` or a collection containing nullable `Integer` values, check for null before unboxing.
 
 ```java
 import java.util.Arrays;
@@ -400,15 +400,15 @@ int[] validValues = values.stream()
     .toArray();
 ```
 
-Nhánh kiểm tra null bảo đảm không unbox một tham chiếu null. Nếu bỏ kiểm tra rồi gọi `emit.accept(value)` với `value == null`, Java sẽ ném `NullPointerException` trong quá trình unboxing.
+The null-check branch ensures a null reference is not unboxed. If you omit the check and call `emit.accept(value)` with `value == null`, Java will throw a `NullPointerException` during unboxing.
 
-Nếu miền dữ liệu không cho phép null, hãy xác thực ở ranh giới đầu vào. Primitive Stream thích hợp sau khi dữ liệu đã được chuyển thành các giá trị primitive hợp lệ.
+If the data domain does not allow nulls, validate at the input boundary. Primitive Streams are appropriate once data has been converted into valid primitive values.
 
-## 12. Khi nào cần chuyển ngược sang wrapper?
+## 12. When Should You Convert Back to Wrappers?
 
-Primitive Stream không phải lúc nào cũng là kết quả cuối phù hợp. Nếu API nhận `List<Integer>`, `List<Long>` hoặc `List<Double>`, cần chuyển primitive về wrapper bằng `boxed()` hoặc tạo object bằng `mapToObj`.
+A primitive Stream is not always the right final result. If an API expects `List<Integer>`, `List<Long>`, or `List<Double>`, you need to convert primitives back to wrappers using `boxed()` or create objects using `mapToObj`.
 
-Ví dụ thu thành `List<Integer>`:
+Example collecting into `List<Integer>`:
 
 ```java
 import java.util.List;
@@ -423,7 +423,7 @@ List<Integer> values = IntStream.of(1, 2, 3)
     .toList();
 ```
 
-Ví dụ tạo nhãn String mà không cần boxing thành wrapper trước:
+Example creating String labels without boxing to a wrapper first:
 
 ```java
 import java.util.List;
@@ -438,75 +438,74 @@ List<String> labels = IntStream.of(10, 20, 30)
     .toList();
 ```
 
-`mapToObj` chuyển trực tiếp mỗi `int` thành String. Cách này tránh một bước trung gian `Integer` nếu mục tiêu cuối là object kiểu String.
+`mapToObj` converts each `int` directly into a String. This avoids an intermediate `Integer` step when the final goal is a String object.
 
-Nếu hợp đồng API bắt buộc trả về `List<Integer>`, boxing là một phần cần thiết của chuyển đổi. Không nên né wrapper bằng mọi giá rồi làm mã phức tạp hơn.
+If the API contract requires returning `List<Integer>`, boxing is a necessary part of the conversion. Do not avoid wrappers at all costs and make the code harder to understand.
 
-## 13. Không phải mọi kiểu nguyên thủy đều có primitive Stream riêng
+## 13. Not Every Primitive Type Has Its Own Primitive Stream
 
-Java Stream API có primitive specialization cho `int`, `long` và `double`. Không có các kiểu Stream chuyên biệt tương ứng cho `byte`, `short`, `char` hoặc `boolean`.
+The Java Stream API has primitive specializations for `int`, `long`, and `double`. There are no corresponding specialized Stream types for `byte`, `short`, `char`, or `boolean`.
 
-Nếu dữ liệu là byte hoặc short và cần xử lý bằng Stream, thường phải chuyển sang `IntStream` sau khi mở rộng giá trị. Với dữ liệu boolean hoặc kiểu object khác, dùng `Stream<T>` phù hợp.
+If data consists of `byte` or `short` and needs Stream processing, it typically must be widened to `IntStream`. For `boolean` data or other object types, use an appropriate `Stream<T>`.
 
-Không nên ép kiểu dữ liệu sang `int`, `long` hoặc `double` chỉ để tránh boxing nếu phép chuyển đổi làm mất ngữ nghĩa hoặc độ chính xác. Chọn kiểu biểu diễn theo miền dữ liệu trước, rồi mới chọn Stream operation tương ứng.
+Do not cast data to `int`, `long`, or `double` just to avoid boxing if the conversion loses meaning or precision. Choose the data representation according to the domain first, then pick the corresponding Stream operation.
 
-## 14. Primitive specialization không bảo đảm nhanh hơn trong mọi trường hợp
+## 14. Primitive Specialization Does Not Guarantee Faster Execution in Every Case
 
-Dùng `IntStream`, `LongStream` hoặc `DoubleStream` có thể giảm boxing ở các ranh giới kiểu phần tử và cho phép dùng trực tiếp phép toán primitive. Tuy nhiên, không thể kết luận một pipeline luôn nhanh hơn chỉ từ việc đổi `mapMulti` sang biến thể primitive.
+Using `IntStream`, `LongStream`, or `DoubleStream` can reduce boxing at element-type boundaries and allow direct use of primitive operations. However, you cannot conclude a pipeline is always faster merely by changing `mapMulti` to a primitive variant.
 
-Hiệu năng còn phụ thuộc:
+Performance also depends on:
 
-- Nguồn dữ liệu đã là primitive hay wrapper.
-- Số phần tử được phát từ mỗi lần mapper.
-- Chi phí logic trong mapper.
-- Các thao tác phía sau và kiểu kết quả terminal.
-- JDK, JVM, dữ liệu thực tế và khả năng tối ưu của JIT.
+- Whether the data source is already primitive or wrapper-based.
+- How many elements are emitted per mapper invocation.
+- The cost of logic inside the mapper.
+- Downstream operations and the terminal result type.
+- The JDK, JVM, actual data, and JIT optimizations.
 
-Nếu mỗi phần tử phát rất nhiều kết quả, cần cân nhắc liệu `mapMulti` có còn là cách biểu diễn phù hợp hay `flatMapToInt`, `flatMapToLong` hoặc `flatMapToDouble` với primitive Stream con sẽ rõ hơn. Không dựa vào `limit()` phía sau để giả định vòng lặp phát dữ liệu bên trong mapper tự dừng ngay giữa callback.
+If each element emits very many results, consider whether `mapMulti` is still the right expression or whether `flatMapToInt`, `flatMapToLong`, or `flatMapToDouble` with a nested primitive Stream is clearer. Do not rely on a downstream `limit()` assuming a data-emitting loop inside the mapper stops immediately mid-callback.
 
-Khi tối ưu hiệu năng, hãy đo pipeline đại diện với dữ liệu và môi trường triển khai thực tế. Primitive specialization là lựa chọn kiểu dữ liệu rõ ràng; nó không phải cam kết hiệu năng tuyệt đối hay cam kết không cấp phát.
+When optimizing performance, measure a representative pipeline with realistic data and deployment environment. Primitive specialization is a clear data-type choice; it is neither an absolute performance guarantee nor a zero-allocation guarantee.
 
-## 15. Checklist chọn đúng biến thể
+## 15. Checklist for Choosing the Right Variant
 
-Trước khi viết mapper, hãy xác định:
+Before writing the mapper, determine:
 
-1. **Nguồn là gì?** `Stream<T>` hay `IntStream`, `LongStream`, `DoubleStream`?
-2. **Kết quả cần kiểu nào?** Object, `int`, `long` hay `double`?
-3. **Có cần phát nhiều phần tử không?** Nếu chỉ một kết quả, `map` hoặc `mapToInt`, `mapToLong`, `mapToDouble` thường rõ hơn.
-4. **Pipeline phía sau làm gì?** Nếu cần phép toán số học, giữ primitive Stream; nếu API cần object, chuyển đổi ở ranh giới phù hợp.
-5. **Nguồn wrapper có thể null không?** Kiểm tra trước khi unbox.
-6. **Có đổi kiểu primitive không?** Dùng thao tác chuyển kiểu trước khi gọi `mapMulti` trên primitive Stream.
-7. **Fan-out có lớn không?** Nếu mỗi phần tử có thể tạo rất nhiều giá trị, cân nhắc Stream con và `flatMap`.
-8. **Hiệu năng có thực sự là vấn đề không?** Đo workload đại diện thay vì suy luận chỉ từ tên API.
+1. **What is the source?** `Stream<T>` or `IntStream`, `LongStream`, `DoubleStream`?
+2. **What type does the result need?** Object, `int`, `long`, or `double`?
+3. **Do you need to emit multiple elements?** If only one result, `map` or `mapToInt`, `mapToLong`, `mapToDouble` is usually clearer.
+4. **What does the downstream pipeline do?** If arithmetic operations are needed, keep a primitive Stream; if an API needs objects, convert at the appropriate boundary.
+5. **Can a wrapper source be null?** Check before unboxing.
+6. **Is there a primitive type conversion?** Use the conversion operation before calling `mapMulti` on the primitive Stream.
+7. **Is the fan-out large?** If each element can produce very many values, consider a nested Stream and `flatMap`.
+8. **Is performance actually an issue?** Measure a representative workload instead of inferring from API names alone.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-**Dùng `mapMulti` generic để phát Integer trong pipeline số học.** Nếu kết quả cần là `int`, `mapMultiToInt` giúp giữ đầu ra trong `IntStream` và dùng `IntConsumer`.
+**Using generic `mapMulti` to emit Integer in an arithmetic pipeline.** If the result should be `int`, `mapMultiToInt` keeps the output in `IntStream` and uses `IntConsumer`.
 
-**Nghĩ rằng primitive output loại bỏ boxing ở đầu vào.** Với `Stream<Integer>`, phần tử nguồn vẫn là wrapper và có thể cần unbox. Primitive specialization chỉ đảm bảo kiểu đầu ra của phương thức là primitive Stream.
+**Thinking primitive output eliminates boxing at the input.** With `Stream<Integer>`, source elements are still wrappers and may need unboxing. Primitive specialization only guarantees that the method's output type is a primitive Stream.
 
-**Dùng `boxed()` quá sớm.** Chuyển primitive Stream thành `Stream<Integer>`, `Stream<Long>` hoặc `Stream<Double>` sẽ đưa wrapper trở lại pipeline. Chỉ boxing khi bước sau cần object.
+**Calling `boxed()` too early.** Converting a primitive Stream into `Stream<Integer>`, `Stream<Long>`, or `Stream<Double>` brings wrappers back into the pipeline. Box only when the next step requires objects.
 
-**Cố giữ primitive Stream dù API yêu cầu object.** Nếu cần `List<Integer>`, dùng `boxed()` là hợp lý. Mục tiêu là chọn đúng kiểu theo từng giai đoạn, không phải loại bỏ wrapper trong mọi trường hợp.
+**Forcing a primitive Stream when the API requires objects.** If `List<Integer>` is needed, using `boxed()` is reasonable. The goal is choosing the right type at each stage, not eliminating wrappers in every situation.
 
-**Bỏ qua null trong nguồn wrapper.** Unboxing một tham chiếu null gây `NullPointerException`. Kiểm tra null hoặc xác thực dữ liệu trước khi chuyển sang primitive.
+**Ignoring nulls in wrapper sources.** Unboxing a null reference throws `NullPointerException`. Check for null or validate data before converting to primitives.
 
-**Nhầm phương thức chuyển kiểu.** `Stream<T>.mapMultiToInt` nhận nguồn object; `IntStream.mapMulti` nhận nguồn int. Chọn theo kiểu Stream đang có.
+**Confusing type-conversion methods.** `Stream<T>.mapMultiToInt` takes an object source; `IntStream.mapMulti` takes an `int` source. Choose based on the Stream type you have.
 
-**Cho rằng primitive specialization bảo đảm không allocation hoặc luôn nhanh hơn.** API quy định kiểu dữ liệu và functional interface; hiệu năng thực tế phụ thuộc implementation, JVM và workload.
+**Assuming primitive specialization guarantees zero allocation or is always faster.** The API specifies data types and functional interfaces; actual performance depends on implementation, JVM, and workload.
 
-**Dùng double cho giá trị cần độ chính xác thập phân.** Primitive specialization không sửa sai số IEEE 754. Với tiền tệ hoặc số thập phân chính xác, chọn `BigDecimal` hoặc biểu diễn số nguyên theo đơn vị nhỏ nhất khi phù hợp.
+**Using double for values requiring decimal precision.** Primitive specialization does not fix IEEE 754 rounding errors. For currency or exact decimals, choose `BigDecimal` or an integer representation in smallest units when appropriate.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- `Stream<T>.mapMulti` phát object qua `Consumer<R>`; nếu `R` là wrapper số, giá trị primitive có thể phải boxing.
-- `mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble` phát primitive qua `IntConsumer`, `LongConsumer` và `DoubleConsumer`.
-- `IntStream.mapMulti`, `LongStream.mapMulti` và `DoubleStream.mapMulti` nhận primitive nguồn và phát kết quả cùng kiểu.
-- Primitive Stream hỗ trợ phép toán chuyên biệt như `sum()`, `average()`, `min()`, `max()` và `summaryStatistics()`.
-- Nguồn wrapper vẫn có thể cần unbox; kiểm tra null trước khi chuyển wrapper thành primitive.
-- Dùng `boxed()` hoặc `mapToObj` khi bước tiếp theo cần object.
-- Primitive specialization giảm boxing ở các ranh giới thích hợp nhưng không bảo đảm toàn bộ pipeline không cấp phát hoặc luôn nhanh hơn.
-- Chọn biến thể theo kiểu nguồn, kiểu kết quả và các thao tác phía sau.
+- `Stream<T>.mapMulti` emits objects through `Consumer<R>`; if `R` is a numeric wrapper, primitive values may have to be boxed.
+- `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` emit primitives through `IntConsumer`, `LongConsumer`, and `DoubleConsumer`.
+- `IntStream.mapMulti`, `LongStream.mapMulti`, and `DoubleStream.mapMulti` take primitive sources and emit results of the same type.
+- Primitive Streams support specialized operations such as `sum()`, `average()`, `min()`, `max()`, and `summaryStatistics()`.
+- Wrapper sources may still require unboxing; check for null before converting wrappers to primitives.
+- Use `boxed()` or `mapToObj` when the next step requires objects.
+- Primitive specialization reduces boxing at appropriate boundaries but does not guarantee zero allocation or faster execution across the whole pipeline.
+- Choose the variant based on source type, result type, and downstream operations.
 
-Khi dữ liệu đầu ra là số và các bước tiếp theo tiếp tục tính toán số học, chọn đúng biến thể primitive của `mapMulti` giúp pipeline thể hiện rõ kiểu dữ liệu, hạn chế boxing không cần thiết và tận dụng các thao tác chuyên biệt của `IntStream`, `LongStream` hoặc `DoubleStream`.
-
+When output data is numeric and subsequent steps continue arithmetic computation, choosing the right primitive variant of `mapMulti` makes data types explicit in the pipeline, limits unnecessary boxing, and leverages specialized operations of `IntStream`, `LongStream`, or `DoubleStream`.

@@ -1,8 +1,8 @@
-# lowerEntry, floorEntry, ceilingEntry và higherEntry
+# lowerEntry, floorEntry, ceilingEntry, and higherEntry
 
-## 1. Khi cần cả khóa lẫn dữ liệu của phần tử lân cận
+## 1. When You Need Both the Key and Data of a Neighboring Element
 
-Giả sử bảng gói dịch vụ có ba khóa theo mức dung lượng:
+Suppose a service plan table has three keys by capacity tier:
 
 ```text
 10 -> BASIC
@@ -10,89 +10,89 @@ Giả sử bảng gói dịch vụ có ba khóa theo mức dung lượng:
 30 -> PRO
 ```
 
-Khách hàng nhập 25. Tra cứu chính xác bằng `get(25)` không tìm thấy gói có đúng khóa 25. Nhưng nghiệp vụ có thể muốn:
+A customer enters 25. An exact lookup with `get(25)` finds no plan with the exact key 25. Yet the business logic might want:
 
-- Gói lớn nhất không vượt mức 25: khóa 20, giá trị PLUS.
-- Gói nhỏ nhất đáp ứng ít nhất 25: khóa 30, giá trị PRO.
+- The largest plan not exceeding 25: key 20, value PLUS.
+- The smallest plan providing at least 25: key 30, value PRO.
 
-`NavigableMap<K,V>` hỗ trợ các truy vấn lân cận theo thứ tự khóa. Nhóm phương thức kết thúc bằng `Entry` trả về **cặp khóa–giá trị**, giúp biết vừa chọn khóa nào vừa chọn dữ liệu nào.
+`NavigableMap<K,V>` supports neighbor queries ordered by key. The group of methods ending in `Entry` returns a **key–value pair**, letting you know both which key was selected and which data was selected.
 
-Ví dụ khai báo minh họa trong phương thức:
+Illustrative declaration inside a method:
 
 ```java
 NavigableMap<Integer, String> plans = new TreeMap<>();
 Map.Entry<Integer, String> candidate = plans.floorEntry(25);
 ```
 
-Cần import `NavigableMap`, `TreeMap`, `Map` từ `java.util`. Trong đoạn này map còn rỗng nên `candidate` là `null`; chương trình đầy đủ phía dưới sẽ nạp dữ liệu trước khi truy vấn.
+You need to import `NavigableMap`, `TreeMap`, and `Map` from `java.util`. In this snippet the map is still empty, so `candidate` is `null`; the full program below populates data before querying.
 
-Cách học hữu ích là: **định nghĩa phía cần tìm → quyết định có chấp nhận bằng khóa mốc không → nhận Entry hoặc không có kết quả → dùng khóa và giá trị theo nghiệp vụ**. Các API trong bài vẫn áp dụng trong Java hiện đại; ví dụ độc lập dùng Java 17 trở lên.
+A useful way to learn this is: **define the search side → decide whether equality with the target key is accepted → receive an Entry or no result → use the key and value according to business rules**. The APIs in this article still apply in modern Java; the standalone example uses Java 17 or later.
 
-## 2. Bốn phương thức khác nhau ở hai quyết định
+## 2. Four Methods Differ in Two Decisions
 
-Giả sử map dùng thứ tự tự nhiên tăng dần của khóa số nguyên:
+Suppose the map uses the ascending natural order of integer keys:
 
-| Phương thức | Điều kiện khóa kết quả k với mốc x | Chọn ứng viên nào trong các khóa thỏa điều kiện |
+| Method | Condition on result key k with target x | Which candidate to pick among qualifying keys |
 | --- | --- | --- |
-| `lowerEntry(x)` | k < x | Khóa lớn nhất |
-| `floorEntry(x)` | k ≤ x | Khóa lớn nhất |
-| `ceilingEntry(x)` | k ≥ x | Khóa nhỏ nhất |
-| `higherEntry(x)` | k > x | Khóa nhỏ nhất |
+| `lowerEntry(x)` | k < x | Greatest key |
+| `floorEntry(x)` | k ≤ x | Greatest key |
+| `ceilingEntry(x)` | k ≥ x | Least key |
+| `higherEntry(x)` | k > x | Least key |
 
-Nếu không có khóa phù hợp, phương thức trả `null`. Cả bốn chỉ tìm và đọc, không xóa ánh xạ. Hợp đồng này được quy định trong [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+If no key qualifies, the method returns `null`. All four only search and read; they do not remove mappings. This contract is specified in [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Với map ở đầu bài:
+With the map at the beginning of the article:
 
-| Truy vấn | lowerEntry | floorEntry | ceilingEntry | higherEntry |
+| Query | lowerEntry | floorEntry | ceilingEntry | higherEntry |
 | --- | --- | --- | --- | --- |
-| Mốc 20, đã có trong map | 10→BASIC | 20→PLUS | 20→PLUS | 30→PRO |
-| Mốc 25, không có trong map | 20→PLUS | 20→PLUS | 30→PRO | 30→PRO |
-| Mốc 5, trước mọi khóa | null | null | 10→BASIC | 10→BASIC |
-| Mốc 35, sau mọi khóa | 30→PRO | 30→PRO | null | null |
+| Target 20, already in map | 10→BASIC | 20→PLUS | 20→PLUS | 30→PRO |
+| Target 25, not in map | 20→PLUS | 20→PLUS | 30→PRO | 30→PRO |
+| Target 5, before all keys | null | null | 10→BASIC | 10→BASIC |
+| Target 35, after all keys | 30→PRO | 30→PRO | null | null |
 
-Hai cặp cần nhớ:
+Two pairs to remember:
 
-- `lower/higher` bỏ qua khóa bằng mốc.
-- `floor/ceiling` cho phép khóa bằng mốc.
+- `lower/higher` exclude a key equal to the target.
+- `floor/ceiling` allow a key equal to the target.
 
-Nếu chỉ thử mốc 25, có thể tưởng `lowerEntry` giống `floorEntry`. Mốc 20 mới bộc lộ sự khác biệt. Vì vậy bài kiểm tra đúng phải có cả khóa đã tồn tại và mốc nằm giữa hai khóa.
+If you only test target 25, it might look as if `lowerEntry` behaves like `floorEntry`. Target 20 reveals the difference. Therefore, proper test cases must include both existing keys and targets lying between two keys.
 
-## 3. Chọn đúng phương thức từ câu hỏi nghiệp vụ
+## 3. Choosing the Right Method from the Business Question
 
-### Không vượt quá một mức
+### Not Exceeding a Limit
 
-“Chọn gói có khóa cao nhất nhưng không vượt quá ngân sách” tương ứng `floorEntry(limit)`. Nếu khóa bằng ngân sách tồn tại, nó được phép chọn.
+"Choose the plan with the highest key that does not exceed the budget" corresponds to `floorEntry(limit)`. If a key equal to the budget exists, it is eligible to be selected.
 
-Nếu yêu cầu là “phải nhỏ hơn giới hạn”, dùng `lowerEntry(limit)`.
+If the requirement is "must be strictly less than the limit", use `lowerEntry(limit)`.
 
-### Đáp ứng ít nhất một mức
+### Meeting at Least a Level
 
-“Chọn gói nhỏ nhất có dung lượng đủ yêu cầu” tương ứng `ceilingEntry(required)`. Nếu một gói có đúng dung lượng cần, không phải nhảy sang gói lớn hơn.
+"Choose the smallest plan with capacity sufficient for the requirement" corresponds to `ceilingEntry(required)`. If a plan has the exact required capacity, there is no need to jump to a larger plan.
 
-Nếu yêu cầu là “phải cao hơn phiên bản này”, dùng `higherEntry(version)`.
+If the requirement is "must be higher than this version", use `higherEntry(version)`.
 
-### Phiên bản có hiệu lực theo mốc
+### Effective Version by Timestamp
 
-Nếu khóa là thời điểm bắt đầu áp dụng và giá trị là cấu hình, `floorEntry(time)` tìm cấu hình có mốc bắt đầu mới nhất không nằm sau thời điểm cần hỏi.
+If the key is the effective start time and the value is the configuration, `floorEntry(time)` finds the configuration with the latest start time not after the queried time.
 
-Cách suy luận đó chỉ đủ khi mô hình nghiệp vụ quy định cấu hình có hiệu lực đến mốc kế tiếp hoặc vô thời hạn. Nếu còn ngày hết hạn, thời gian gián đoạn hoặc trạng thái thu hồi, phải kiểm tra thêm dữ liệu của Entry; tìm đúng khóa gần phía trước chưa tự chứng minh cấu hình còn hợp lệ.
+That reasoning is only sufficient if the business model specifies that a configuration remains effective until the next threshold or indefinitely. If there are expiration dates, outage windows, or revocation statuses, you must inspect additional fields in the Entry; finding the nearest preceding key alone does not prove the configuration is still valid.
 
-### “Gần nhất” phải có nghĩa rõ ràng
+### "Nearest" Must Have an Explicit Meaning
 
-Bốn phương thức tìm lân cận theo phía và điều kiện bằng, không tự chọn giá trị có khoảng cách số học nhỏ nhất giữa hai phía. Muốn “gần nhất tuyệt đối” phải định nghĩa thêm khoảng cách cùng quy tắc xử lý hòa rồi so các ứng viên phù hợp.
+The four methods find neighbors by side and equality condition; they do not automatically choose the value with the smallest arithmetic distance across both sides. If you want "absolutely nearest", you must additionally define distance and tie-breaking rules and compare the qualifying candidates.
 
-## 4. Đọc Entry an toàn
+## 4. Reading an Entry Safely
 
-`Map.Entry<K,V>` biểu diễn cặp khóa và giá trị. Dùng `getKey()` để đọc khóa, `getValue()` để đọc giá trị. Không nhầm hai trường này chỉ vì chúng có thể cùng kiểu dữ liệu.
+`Map.Entry<K,V>` represents a key and value pair. Use `getKey()` to read the key and `getValue()` to read the value. Do not confuse these two fields just because they may share the same data type.
 
-Có hai trạng thái khác nhau:
+There are two distinct states:
 
-1. `entry == null`: không tìm thấy khóa thỏa yêu cầu.
-2. `entry != null` nhưng `entry.getValue() == null`: tìm thấy khóa, ánh xạ đó đang giữ giá trị null trong một lớp map cho phép null.
+1. `entry == null`: no key satisfies the requirement.
+2. `entry != null` but `entry.getValue() == null`: a key was found, and that mapping currently holds a null value in a map implementation that permits nulls.
 
-`TreeMap` cho phép giá trị null. Vì thế không dùng riêng giá trị để kết luận có tìm thấy ánh xạ hay không. Xem các quy định của [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+`TreeMap` allows null values. Therefore, do not use the value alone to conclude whether a mapping was found. See the specifications of [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-Ví dụ minh họa:
+Illustrative snippet:
 
 ```java
 Map.Entry<Integer, String> result = plans.ceilingEntry(25);
@@ -104,13 +104,13 @@ if (result == null) {
 }
 ```
 
-Đoạn này cần biến `plans` đã khởi tạo; không gọi `getKey/getValue` trước kiểm tra null. Nếu khóa hoặc giá trị dùng kiểu bao như `Integer`, cũng cần chú ý việc tự mở hộp có thể gây lỗi nếu chính giá trị được đọc là null.
+This snippet requires an initialized `plans` variable; do not call `getKey/getValue` before checking for null. If the key or value uses a boxed type such as `Integer`, also watch out for auto-unboxing, which can throw an error if the read value itself is null.
 
-## 5. Chương trình Java đầy đủ
+## 5. Complete Java Program
 
-Ví dụ dùng chuỗi để kết quả xuất ra ổn định. Hàm `show` cố ý hiển thị riêng `none` và một Entry có giá trị null.
+The example uses strings so the printed output is deterministic. The `show` method intentionally distinguishes `none` from an Entry whose value is null.
 
-Lưu tệp `EntryNavigationDemo.java`:
+Save the file as `EntryNavigationDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -188,7 +188,7 @@ public class EntryNavigationDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 EntryNavigationDemo.java
@@ -219,78 +219,78 @@ descending.higher.20=10:BASIC
 empty.floor=none
 ```
 
-Kiểm tra từng nhóm:
+Verify each group:
 
-- Dòng `get.25` cho thấy tra cứu chính xác khác truy vấn lân cận.
-- Với mốc 20, các phương thức có chấp nhận bằng mốc trả chính gói PLUS.
-- `size.after.lookups=3` chứng minh các truy vấn không lấy phần tử khỏi map.
-- `saved` và `fresh` thể hiện khác biệt giữa Entry đã nhận trước đó và một truy vấn mới sau cập nhật.
-- Entry có khóa 40 tồn tại dù giá trị của nó là null.
-- Trong map giảm dần, `lower/higher` phải đọc theo comparator.
+- The `get.25` line shows that exact lookup differs from neighbor queries.
+- For target 20, the inclusive methods return the PLUS plan itself.
+- `size.after.lookups=3` proves that queries do not remove elements from the map.
+- `saved` and `fresh` demonstrate the difference between a previously obtained Entry and a fresh query after an update.
+- The entry with key 40 exists even though its value is null.
+- In a descending map, `lower/higher` must be read according to the comparator.
 
-## 6. Entry trả về là ảnh chụp của ánh xạ
+## 6. Returned Entries Are Snapshots of the Mapping
 
-Các Entry do bốn phương thức này trả về là ảnh chụp ánh xạ tại thời điểm gọi. Chúng không hỗ trợ sửa map qua `setValue`. Đây là quy định của [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html), không phải một cách sử dụng tùy chọn của ví dụ.
+Entries returned by these four methods are snapshots of the mapping at the time of the call. They do not support modifying the map via `setValue`. This is specified by [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html), not an optional usage choice of the example.
 
-Trong chương trình:
+In the program:
 
-1. `saved` nhận cặp `20 -> PLUS`.
-2. Map được cập nhật thành `20 -> PLUS_V2`.
-3. `saved` vẫn giữ cặp đã nhận; truy vấn mới trả giá trị mới.
-4. `saved.setValue(...)` không phải đường cập nhật map.
-5. Muốn thay ánh xạ ở khóa được chọn, thao tác trên map bằng `put`.
+1. `saved` receives the pair `20 -> PLUS`.
+2. The map is updated to `20 -> PLUS_V2`.
+3. `saved` still holds the pair it received; a new query returns the new value.
+4. `saved.setValue(...)` is not a path for updating the map.
+5. To replace the mapping at the selected key, operate on the map using `put`.
 
-Không nên suy luận hành vi chỉ từ kiểu `Map.Entry`. Entry lấy khi duyệt `entrySet()` của một số map có thể có khả năng cập nhật khác; phải xem cách Entry được tạo và hợp đồng tương ứng. Xem [Map.Entry](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html).
+Do not deduce behavior solely from the `Map.Entry` type. Entries obtained while iterating over `entrySet()` of some maps may have different update capabilities; you must check how the Entry was created and its corresponding contract. See [Map.Entry](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.Entry.html).
 
-“Ảnh chụp ánh xạ” cũng không có nghĩa sao chép sâu đối tượng giá trị. Nếu V là một đối tượng có thể thay đổi, Entry và map vẫn có thể tham chiếu cùng đối tượng ấy. Ví dụ dùng `String` giúp tách bạch việc thay ánh xạ khỏi việc sửa trạng thái bên trong một đối tượng.
+"Mapping snapshot" also does not mean deep-copying the value object. If V is a mutable object, the Entry and the map may still reference that same object. Using `String` in the example keeps replacing a mapping distinct from mutating internal state inside an object.
 
-## 7. Mọi quan hệ đều đi theo thứ tự khóa
+## 7. Every Relationship Follows Key Order
 
-Với map tự nhiên tăng dần, “nhỏ hơn” của khóa số nguyên trùng cách hiểu số học. Nhưng nếu dùng `Comparator.reverseOrder()`, thứ tự là:
+In a naturally ascending map, "less than" on integer keys matches arithmetic intuition. However, if `Comparator.reverseOrder()` is used, the order is:
 
 ```text
 40 -> 30 -> 20 -> 10
 ```
 
-Lúc đó:
+Then:
 
-- `lowerEntry(20)` trả khóa 30: nó là phần tử đứng ngay trước 20 theo thứ tự giảm dần.
-- `higherEntry(20)` trả khóa 10: nó đứng ngay sau 20 theo thứ tự ấy.
+- `lowerEntry(20)` returns key 30: it is the element immediately before 20 in descending order.
+- `higherEntry(20)` returns key 10: it comes immediately after 20 in that order.
 
-Comparator xác định quan hệ thứ tự, không phải một phép tính khoảng cách. Với khóa là đối tượng, comparator còn quyết định khi nào hai khóa được coi là tương đương trong map đã sắp xếp. Cần thiết kế nhất quán với ý nghĩa khóa và sự bằng nhau. Xem [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
+A comparator defines an ordering relation, not a distance calculation. When keys are objects, the comparator also decides when two keys are considered equivalent in the sorted map. It must be designed consistently with key semantics and equality. See [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
 
-Không viết hàm trợ giúp với tên “gói nhỏ hơn” rồi âm thầm giả định mọi map truyền vào đều tăng dần. Hoặc ghi rõ tiền điều kiện thứ tự, hoặc thiết kế hàm theo comparator thực tế.
+Do not write a helper method named "smaller plan" that silently assumes every passed-in map is ascending. Either state the ordering precondition explicitly or design the method around the actual comparator.
 
-## 8. Entry hay Key, tra cứu đơn hay duyệt nhiều?
+## 8. Entry or Key, Single Lookup or Multi-Element Traversal?
 
-Nếu chỉ cần khóa, dùng `lowerKey/floorKey/ceilingKey/higherKey`. Nếu cần cả khóa và giá trị, dùng nhóm `Entry` để nhận cặp kết quả trong cùng truy vấn.
+If only the key is needed, use `lowerKey/floorKey/ceilingKey/higherKey`. If both key and value are needed, use the `Entry` group to receive the result pair in the same query.
 
-Tránh một bước tìm khóa rồi lập tức quên khóa đã chọn và gọi `get` bằng chính mốc ban đầu: `floorKey(25)` tìm ra 20 nhưng `get(25)` vẫn không có kết quả.
+Avoid a step that finds a key and then immediately forgets the selected key and calls `get` with the original target: `floorKey(25)` finds 20, whereas `get(25)` still yields nothing.
 
-Các phương thức điều hướng thích hợp cho việc định vị một ánh xạ. Nếu cần xử lý cả một dải nhiều phần tử, nên xem các khung nhìn khoảng và cơ chế duyệt thay vì lặp tìm lại từng phần tử bằng một truy vấn mới cho mỗi bước.
+Navigation methods are suited for locating a single mapping. If you need to process an entire range of many elements, consider range views and iteration mechanisms instead of repeatedly re-querying each element with a new lookup at every step.
 
-Một Entry đã nhận không phải khóa bảo vệ dữ liệu. Nếu dùng map chia sẻ giữa nhiều luồng, việc tìm Entry rồi cập nhật sau đó không tự trở thành một thao tác nguyên tử. `TreeMap` không tự đồng bộ; thiết kế đồng thời cần được xử lý ở mức phù hợp với yêu cầu cập nhật.
+An obtained Entry is not a lock protecting the data. If a map is shared across multiple threads, finding an Entry and updating later does not automatically become an atomic operation. `TreeMap` is not synchronized; concurrency design must be handled at a level matching the update requirements.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-- **Dùng higherEntry khi cho phép bằng:** khóa đúng mốc bị bỏ qua; `ceilingEntry` mới diễn đạt điều kiện đó.
-- **Dùng lowerEntry để lấy cấu hình bắt đầu đúng thời điểm hỏi:** kết quả lùi về cấu hình trước; cần `floorEntry` nếu cho phép bằng.
-- **Đọc getValue trước khi kiểm tra Entry:** không có ứng viên gây `NullPointerException`.
-- **Coi giá trị null là không có Entry:** có thể bỏ sót một khóa thật trong lớp map cho phép giá trị null.
-- **Gọi setValue trên Entry điều hướng:** không phải cách sửa ánh xạ; cập nhật qua map theo đúng hợp đồng.
-- **Cho rằng truy vấn tự loại bỏ kết quả:** bốn phương thức đang học không xóa phần tử.
-- **Mặc định nhỏ hơn là nhỏ hơn số học:** kiểm tra comparator, nhất là với map đảo chiều.
+- **Using higherEntry when equality is allowed:** a key matching the target is skipped; `ceilingEntry` expresses that condition.
+- **Using lowerEntry to get the configuration starting at the exact query time:** the result steps back to the previous configuration; `floorEntry` is needed if equality is allowed.
+- **Reading getValue before checking the Entry:** no candidate causes `NullPointerException`.
+- **Treating a null value as no Entry:** can overlook a real key in a map implementation that permits null values.
+- **Calling setValue on a navigation Entry:** not the way to modify a mapping; update through the map according to its contract.
+- **Assuming queries automatically remove results:** the four methods studied here do not delete elements.
+- **Assuming "less than" means arithmetically smaller:** check the comparator, especially with reversed-order maps.
 
-## 10. Thực hành
+## 10. Practice
 
-Với map tự nhiên tăng dần `{100=A, 200=B, 350=C}`:
+With the naturally ascending map `{100=A, 200=B, 350=C}`:
 
-1. `lowerEntry(200)` và `floorEntry(200)` khác nhau thế nào?
-2. `ceilingEntry(250)` và `higherEntry(250)` có cùng kết quả không?
-3. Truy vấn nào tìm mức cao nhất không vượt quá 250?
-4. `floorEntry(50)` trả gì?
-5. Nếu lấy Entry ở khóa 200 rồi map đổi giá trị thành B2, Entry đã lấy có tự trở thành B2 không?
+1. How do `lowerEntry(200)` and `floorEntry(200)` differ?
+2. Do `ceilingEntry(250)` and `higherEntry(250)` produce the same result?
+3. Which query finds the highest level not exceeding 250?
+4. What does `floorEntry(50)` return?
+5. If you retrieve the Entry at key 200 and then the map changes its value to B2, does the retrieved Entry automatically become B2?
 
-Định hướng: (1) lần lượt 100→A và 200→B; (2) cùng 350→C vì không có đúng khóa 250; (3) `floorEntry(250)`; (4) null; (5) không, cần truy vấn mới để nhận ánh xạ hiện tại.
+Guidance: (1) 100→A and 200→B respectively; (2) both 350→C because exact key 250 does not exist; (3) `floorEntry(250)`; (4) null; (5) no, a new query is needed to get the current mapping.
 
-Khi chọn phương thức, hãy viết điều kiện khóa trước bằng <, ≤, ≥ hoặc >, rồi kiểm tra phía cần tìm và trường hợp không có kết quả.
+When selecting a method, first write out the key condition using <, ≤, ≥, or >, then verify the search side and the case where no result exists.

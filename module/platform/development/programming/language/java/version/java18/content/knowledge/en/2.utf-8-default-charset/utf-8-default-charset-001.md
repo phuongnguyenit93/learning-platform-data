@@ -1,49 +1,49 @@
-# JEP 400 và ý nghĩa của UTF-8 mặc định đối với tính di động của ứng dụng Java
+# JEP 400 and the Meaning of UTF-8 by Default for Java Application Portability
 
-## 1. Vì sao encoding mặc định từng là nguồn lỗi?
+## 1. Why Was the Default Encoding Previously a Source of Bugs?
 
-Một `String` trong Java chứa các ký tự Unicode. Khi lưu xuống tệp, gửi qua mạng hoặc đọc dữ liệu từ byte, chương trình phải **mã hóa** (`String` → byte) hoặc **giải mã** (byte → `String`) bằng một *charset*. UTF-8 là charset phổ biến, biểu diễn ký tự bằng 1–4 byte và tương thích với ASCII trong phạm vi ký tự ASCII.
+A `String` in Java holds Unicode characters. When saving to a file, sending over a network, or reading data from bytes, a program must **encode** (`String` → bytes) or **decode** (bytes → `String`) using a *charset*. UTF-8 is a widely used charset that represents characters in 1–4 bytes and is compatible with ASCII within the ASCII character range.
 
-Trước JDK 18, `Charset.defaultCharset()` thường phụ thuộc hệ điều hành, locale hoặc cấu hình môi trường khi tiến trình Java khởi động. Ví dụ, một máy có thể dùng UTF-8, trong khi môi trường Windows khác dùng `windows-1252` hoặc `windows-31j`. Vì thế, đoạn mã không nêu charset có thể ghi và đọc các byte theo hai quy tắc khác nhau:
+Prior to JDK 18, `Charset.defaultCharset()` often depended on the operating system, locale, or environment configuration when the Java process started. For example, one machine might use UTF-8, while another Windows environment might use `windows-1252` or `windows-31j`. Because of this, code that did not specify a charset could write and read bytes using two different rules:
 
 ```java
-// Có phụ thuộc vào charset mặc định của JVM.
+// Depends on the JVM's default charset.
 byte[] bytes = "cà phê".getBytes();
 String value = new String(bytes);
 ```
 
-Trong UTF-8, chuỗi `"cà"` có các byte `63 C3 A0` (ở dạng hex). Nếu một chương trình giải mã cùng dãy byte đó bằng `windows-1252`, kết quả có thể thành `"cÃ "`. Đây là lỗi *mojibake*: dữ liệu byte vẫn tồn tại, nhưng ký tự hiển thị sai vì chọn nhầm charset.
+In UTF-8, the string `"cà"` has the bytes `63 C3 A0` (in hex). If a program decodes that same byte sequence using `windows-1252`, the result can become `"cÃ "`. This is a *mojibake* bug: the byte data still exists, but the characters display incorrectly because the wrong charset was chosen.
 
-Các tình huống thường gặp gồm file CSV trao đổi giữa máy phát triển và máy chủ, log được đọc bởi công cụ bên ngoài, dữ liệu nhập từ ứng dụng cũ hoặc tệp văn bản được tạo bằng công cụ không dùng UTF-8.
+Common scenarios include CSV files exchanged between developer machines and servers, logs read by external tools, input data from legacy applications, or text files created by tools that do not use UTF-8.
 
-## 2. JEP 400 thay đổi điều gì từ Java 18?
+## 2. What Does JEP 400 Change Starting in Java 18?
 
-**JEP 400 (UTF-8 by Default)** được đưa vào JDK 18 và tiếp tục áp dụng trên các JDK hiện đại. Trong cấu hình mặc định thông thường, `Charset.defaultCharset()` trả về `UTF-8` bất kể hệ điều hành và locale. Các API Java SE vốn dùng *default charset* vì người lập trình không chỉ định charset sẽ sử dụng UTF-8 theo mặc định.
+**JEP 400 (UTF-8 by Default)** was introduced in JDK 18 and continues to apply on modern JDKs. In standard default configurations, `Charset.defaultCharset()` returns `UTF-8` regardless of the operating system and locale. Java SE APIs that use the *default charset* because the programmer did not specify a charset will use UTF-8 by default.
 
-Sự thay đổi này làm hành vi của những thao tác chuyển đổi văn bản sang byte nhất quán hơn giữa môi trường phát triển, CI và triển khai:
+This change makes the behavior of text-to-byte conversion operations more consistent across development, CI, and deployment environments:
 
-- **Trước JDK 18:** cách diễn giải byte của API phụ thuộc default charset có thể khác nhau giữa các máy.
-- **Từ JDK 18:** default charset thông thường là UTF-8. Vẫn có cấu hình khởi động `-Dfile.encoding=COMPAT` để phục vụ việc kiểm tra tương thích với môi trường cũ.
-- **Về thiết kế ứng dụng:** nếu format dữ liệu hoặc giao thức đã xác định charset, vẫn nên khai báo charset **tường minh** để hợp đồng dữ liệu rõ ràng và không bị ảnh hưởng bởi tùy chọn khởi động.
+- **Before JDK 18:** how APIs that rely on the default charset interpreted bytes could differ between machines.
+- **From JDK 18 onward:** the typical default charset is UTF-8. The startup option `-Dfile.encoding=COMPAT` remains available for testing compatibility with legacy environments.
+- **Regarding application design:** if a data format or protocol already specifies a charset, you should still declare the charset **explicitly** so that the data contract is clear and unaffected by startup options.
 
-JEP 400 **không tự chuyển mã** các tệp đã tồn tại trên đĩa; cũng không bảo đảm mọi công cụ ngoài JVM, thiết bị đầu cuối hay hệ thống khác đều dùng UTF-8. Khả năng di động được cải thiện vì quy tắc mặc định thống nhất, chứ không phải vì Java tự đoán chính xác encoding của mọi dữ liệu.
+JEP 400 **does not automatically transcode** files that already exist on disk; nor does it guarantee that all tools outside the JVM, terminals, or other systems use UTF-8. Portability improves because the default rule is uniform, not because Java automatically guesses the encoding of all data accurately.
 
-### API nào chịu ảnh hưởng?
+### Which APIs Are Affected?
 
-| API hoặc thao tác | Khi không truyền charset | Ý nghĩa thực tế |
+| API or operation | When no charset is passed | Practical implication |
 | --- | --- | --- |
-| `String#getBytes()` và `new String(byte[])` | Dùng `Charset.defaultCharset()` | Mã hóa/giải mã byte với UTF-8 trong cấu hình JDK 18+ mặc định. |
-| `new FileReader(file)`, `new FileWriter(file)` | Dùng default charset | Đọc/ghi văn bản UTF-8 trong cấu hình mặc định. |
-| `new InputStreamReader(stream)`, `new OutputStreamWriter(stream)` | Dùng default charset | Cầu nối byte–ký tự mặc định chuyển sang UTF-8. |
-| Một số constructor của `Scanner`, `Formatter`, `PrintStream` không truyền charset | Theo hợp đồng riêng của constructor, có thể dùng default charset | Cần kiểm tra overload đang gọi; riêng các luồng chuẩn có quy tắc khác được giải thích bên dưới. |
-| `Files.readString(path)`, `Files.writeString(path, text)` và `Files.newBufferedReader(path)` | **Đã mặc định UTF-8 trước JDK 18** | Không phải hành vi mới do JEP 400; có thể truyền charset rõ ràng để thể hiện yêu cầu của định dạng dữ liệu. |
-| `javac` khi đọc mã nguồn `.java`, nếu không có `-encoding` | Dùng default charset của môi trường biên dịch | Nguồn không phải UTF-8 có thể phát sinh lỗi hoặc sai ký tự khi đổi JDK; nên xác định encoding nguồn rõ ràng. |
+| `String#getBytes()` and `new String(byte[])` | Uses `Charset.defaultCharset()` | Encodes/decodes bytes with UTF-8 in the default JDK 18+ configuration. |
+| `new FileReader(file)`, `new FileWriter(file)` | Uses the default charset | Reads/writes UTF-8 text in the default configuration. |
+| `new InputStreamReader(stream)`, `new OutputStreamWriter(stream)` | Uses the default charset | The default byte–character bridge switches to UTF-8. |
+| Certain constructors of `Scanner`, `Formatter`, `PrintStream` without a charset | Per the constructor's own contract, may use the default charset | Check the specific overload being called; standard streams have separate rules explained below. |
+| `Files.readString(path)`, `Files.writeString(path, text)`, and `Files.newBufferedReader(path)` | **Already defaulted to UTF-8 before JDK 18** | Not new behavior from JEP 400; you can pass a charset explicitly to express the data format's requirement. |
+| `javac` when reading `.java` source code without `-encoding` | Uses the compilation environment's default charset | Non-UTF-8 source files may cause errors or corrupted characters when switching JDKs; specify source encoding explicitly. |
 
-**Phân biệt hai khái niệm:** *default charset của JVM* (`Charset.defaultCharset()`) không đồng nghĩa với charset mà mọi API Java đều sử dụng. Nhiều API có charset cố định từ trước hoặc nhận charset riêng qua đối số.
+**Distinguish two concepts:** the *JVM default charset* (`Charset.defaultCharset()`) is not synonymous with the charset used by every Java API. Many APIs have a previously fixed charset or accept their own charset via arguments.
 
-## 3. Thử nghiệm thực tế trên JDK 18 trở lên
+## 3. Practical Testing on JDK 18 and Later
 
-Ví dụ sau ghi một tệp theo UTF-8, đọc lại bằng `FileReader` không chỉ định charset để minh họa quy tắc mặc định, sau đó so với cách đọc có charset tường minh. Ví dụ tương thích Java 18 và các JDK hiện đại.
+The following example writes a file in UTF-8, reads it back using `FileReader` without specifying a charset to illustrate the default rule, and then compares it with reading using an explicit charset. The example is compatible with Java 18 and modern JDKs.
 
 ```java
 import java.io.FileReader;
@@ -58,12 +58,12 @@ public class Utf8DefaultDemo {
         String original = "Tiếng Việt: cà phê";
         Path file = Path.of("demo-utf8.txt");
 
-        // Mã hóa tường minh để dữ liệu trên đĩa luôn là UTF-8.
+        // Encode explicitly so the data on disk is always UTF-8.
         Files.write(file, original.getBytes(StandardCharsets.UTF_8));
 
         System.out.println("Default charset: " + Charset.defaultCharset());
 
-        // Minh họa API chịu ảnh hưởng bởi JEP 400.
+        // Demonstrates an API affected by JEP 400.
         try (FileReader reader = new FileReader(file.toFile())) {
             StringWriter buffer = new StringWriter();
             reader.transferTo(buffer);
@@ -71,7 +71,7 @@ public class Utf8DefaultDemo {
                     + original.equals(buffer.toString()));
         }
 
-        // Cách nên dùng khi tệp được quy định rõ là UTF-8.
+        // Recommended approach when the file is explicitly defined as UTF-8.
         String explicit = Files.readString(file, StandardCharsets.UTF_8);
         System.out.println("Explicit UTF-8 matches: "
                 + original.equals(explicit));
@@ -79,14 +79,14 @@ public class Utf8DefaultDemo {
 }
 ```
 
-Lưu nguồn với encoding UTF-8, sau đó chạy:
+Save the source with UTF-8 encoding, then run:
 
 ```bash
 javac -encoding UTF-8 Utf8DefaultDemo.java
 java Utf8DefaultDemo
 ```
 
-Trong cấu hình mặc định trên JDK 18+, ba dòng kết quả dự kiến là:
+In the default configuration on JDK 18+, the three expected lines of output are:
 
 ```text
 Default charset: UTF-8
@@ -94,31 +94,31 @@ Default decode matches: true
 Explicit UTF-8 matches: true
 ```
 
-Điểm đáng chú ý: thao tác `Files.readString(file, StandardCharsets.UTF_8)` luôn giải mã bằng UTF-8 theo yêu cầu của chương trình, kể cả khi JVM được cấu hình dùng một default charset khác. Phép so sánh `true` kiểm tra nội dung ký tự sau khi đọc; việc hiển thị ký tự có dấu lên terminal còn tùy encoding của terminal.
+A notable point: `Files.readString(file, StandardCharsets.UTF_8)` always decodes using UTF-8 as requested by the program, even when the JVM is configured to use a different default charset. The `true` comparison verifies the character content after reading; whether accented characters display properly on the terminal also depends on the terminal's encoding.
 
-### Kiểm tra định dạng byte
+### Inspecting the Byte Format
 
 ```java
 byte[] utf8 = "cà".getBytes(StandardCharsets.UTF_8);
 for (byte b : utf8) {
     System.out.printf("%02X ", Byte.toUnsignedInt(b));
 }
-// Dãy byte: 63 C3 A0
+// Byte sequence: 63 C3 A0
 ```
 
-Vì UTF-8 dùng nhiều byte cho một số ký tự, **số ký tự không nhất thiết bằng số byte**. Chẳng hạn `"cà"` có hai ký tự nhưng ba byte UTF-8. Đây là khác biệt cần chú ý khi giới hạn dung lượng payload, tính độ dài bản ghi hoặc kết nối với hệ thống dùng encoding khác.
+Because UTF-8 uses multiple bytes for some characters, **the number of characters does not necessarily equal the number of bytes**. For instance, `"cà"` has two characters but three UTF-8 bytes. This is an important distinction when limiting payload size, calculating record lengths, or interfacing with systems that use another encoding.
 
-## 4. Những giới hạn phải hiểu đúng
+## 4. Limitations That Must Be Understood Accurately
 
-### 4.1. Console và các luồng chuẩn có encoding riêng
+### 4.1. The Console and Standard Streams Have Their Own Encodings
 
-`System.in`, `System.out` và `System.err` liên quan đến môi trường terminal và có thể dùng các charset được xác định riêng qua `stdin.encoding`, `stdout.encoding`, `stderr.encoding`. Những giá trị này **có thể khác** `Charset.defaultCharset()` và `file.encoding`.
+`System.in`, `System.out`, and `System.err` are tied to the terminal environment and may use charsets determined separately via `stdin.encoding`, `stdout.encoding`, and `stderr.encoding`. These values **may differ** from `Charset.defaultCharset()` and `file.encoding`.
 
-Vì vậy, ngay cả khi `Charset.defaultCharset()` là UTF-8, không nên kết luận mọi dòng `System.out.println("Tiếng Việt")` sẽ hiển thị chính xác trên mọi terminal. Tùy nền tảng, cần kiểm tra terminal, công cụ bắt log và charset của luồng chuẩn. Khi xử lý dữ liệu nhập tương tác, tránh mặc định rằng `new InputStreamReader(System.in)` luôn dùng đúng encoding thực tế của terminal; có thể sử dụng `System.console()` khi phù hợp hoặc chọn charset tương thích với nguồn nhập đã biết.
+Therefore, even when `Charset.defaultCharset()` is UTF-8, you should not conclude that every `System.out.println("Tiếng Việt")` line will display correctly on every terminal. Depending on the platform, check the terminal, log capture tools, and standard stream charsets. When handling interactive input, avoid assuming `new InputStreamReader(System.in)` always uses the terminal's actual encoding; use `System.console()` when appropriate or choose a charset compatible with the known input source.
 
-### 4.2. Dữ liệu cũ không tự biến thành UTF-8
+### 4.2. Legacy Data Does Not Automatically Turn into UTF-8
 
-Ví dụ một tệp cũ được ghi theo ISO-8859-1, đọc nó bằng UTF-8 sẽ không khôi phục đúng dữ liệu. Khi đã **biết chắc** charset của dữ liệu nguồn, phải giải mã bằng charset đó, rồi mới mã hóa sang UTF-8 nếu cần chuyển đổi:
+For example, if an old file was written in ISO-8859-1, reading it as UTF-8 will not restore the data correctly. Once you **know for certain** the source data's charset, you must decode it with that charset first, and only then encode it to UTF-8 if conversion is needed:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -128,37 +128,37 @@ import java.nio.file.Path;
 Path legacyFile = Path.of("old-latin1.txt");
 Path utf8File = Path.of("converted-utf8.txt");
 
-// Chỉ dùng ISO-8859-1 khi đó thật sự là encoding của tệp nguồn.
+// Only use ISO-8859-1 when that is genuinely the source file's encoding.
 String content = Files.readString(legacyFile, StandardCharsets.ISO_8859_1);
 Files.writeString(utf8File, content, StandardCharsets.UTF_8);
 ```
 
-Một chuỗi đã bị giải mã sai rồi ghi lại vẫn có thể chứa ký tự sai. Cần xác định encoding gốc từ đặc tả, metadata hoặc hệ thống tạo ra file; **không thể dựa vào JEP 400 để tự nhận diện mọi encoding**.
+A string that was decoded incorrectly and then written back can still contain corrupted characters. Determine the original encoding from the specification, metadata, or the system that produced the file; **you cannot rely on JEP 400 to automatically detect all encodings**.
 
-### 4.3. Charset không giải quyết tất cả khác biệt nền tảng
+### 4.3. Charset Does Not Resolve All Platform Differences
 
-UTF-8 mặc định không thống nhất ký tự xuống dòng (`\n` hay `\r\n`), cách chuẩn hóa Unicode, encoding bắt buộc trong giao thức bên ngoài hoặc quy tắc hiển thị của font/terminal. Muốn dữ liệu có thể trao đổi ổn định, ứng dụng phải xác định thêm các quy tắc đó theo yêu cầu định dạng.
+UTF-8 by default does not unify line endings (`\n` vs `\r\n`), Unicode normalization forms, mandatory encodings in external protocols, or font/terminal rendering rules. To exchange data reliably, an application must also specify those rules according to the format requirements.
 
-## 5. Cấu hình `file.encoding` và kiểm tra khi nâng cấp JDK
+## 5. `file.encoding` Configuration and Checks During JDK Upgrades
 
-Trên JDK 18 trở lên, giá trị `file.encoding` được hỗ trợ khi **khởi động JVM** là:
+On JDK 18 and later, the supported values for `file.encoding` at **JVM startup** are:
 
-| Tùy chọn | Hiệu quả | Khi nào dùng |
+| Option | Effect | When to use |
 | --- | --- | --- |
-| `-Dfile.encoding=UTF-8` | Chọn UTF-8 làm default charset. | Làm rõ cấu hình chạy hoặc kiểm chứng hành vi mã hóa. |
-| `-Dfile.encoding=COMPAT` | Chọn encoding theo cách phụ thuộc môi trường giống JDK 17 trở về trước, thông qua `native.encoding`. | Điều tra ứng dụng trước khi chuyển đổi, xác định phần đang phụ thuộc encoding cũ. |
-| Giá trị khác, ví dụ `-Dfile.encoding=windows-1252` | **Không được đặc tả là giá trị hỗ trợ**. | Không dùng làm cách cấu hình portable. |
+| `-Dfile.encoding=UTF-8` | Selects UTF-8 as the default charset. | Clarifying runtime configuration or verifying encoding behavior. |
+| `-Dfile.encoding=COMPAT` | Selects the encoding in an environment-dependent way like JDK 17 and earlier, via `native.encoding`. | Investigating an application prior to migration to identify parts that depend on legacy encoding. |
+| Other values, e.g., `-Dfile.encoding=windows-1252` | **Not specified as supported values**. | Do not use as a portable configuration approach. |
 
-Có thể chạy ví dụ theo hai cấu hình để phát hiện phụ thuộc encoding:
+You can run the demo under both configurations to detect encoding dependencies:
 
 ```bash
 java -Dfile.encoding=UTF-8 Utf8DefaultDemo
 java -Dfile.encoding=COMPAT Utf8DefaultDemo
 ```
 
-Nếu `native.encoding` của máy không phải UTF-8, kết quả `Default decode matches` có thể khác nhau giữa hai lần chạy. Nếu cả hai đều giống nhau, điều đó **không đủ** để khẳng định ứng dụng không có rủi ro encoding; có thể môi trường đang dùng UTF-8 hoặc dữ liệu thử chỉ chứa ASCII.
+If the machine's `native.encoding` is not UTF-8, the `Default decode matches` result may differ between the two runs. If both produce the same result, that alone is **not enough** to claim the application has no encoding risks; the environment might already use UTF-8 or the test data might contain only ASCII.
 
-Kiểm tra trực tiếp trên máy chạy chương trình:
+Check directly on the machine running the program:
 
 ```java
 import java.nio.charset.Charset;
@@ -172,13 +172,13 @@ System.out.println("stdout.encoding = "
         + System.getProperty("stdout.encoding"));
 ```
 
-`native.encoding` cho biết encoding do môi trường gốc cung cấp và có thể khác UTF-8. Nó không phải cờ để ứng dụng tùy ý ghi đè. Không dựa vào việc gọi `System.setProperty("file.encoding", "...")` giữa lúc JVM đang chạy để thay đổi cách giải mã của API; cấu hình được xác lập khi JVM khởi động.
+`native.encoding` indicates the encoding provided by the host environment and may differ from UTF-8. It is not a flag for applications to arbitrarily override. Do not rely on calling `System.setProperty("file.encoding", "...")` while the JVM is already running to change how APIs decode; configuration is established at JVM startup.
 
-`COMPAT` hữu ích cho việc **chẩn đoán quá trình chuyển đổi**, nhưng không nên trở thành hợp đồng lâu dài để các ứng dụng trao đổi tệp với nhau. Định dạng dữ liệu nên xác định rõ charset ngay tại điểm đọc/ghi.
+`COMPAT` is useful for **diagnosing migrations**, but it should not become a permanent contract for applications exchanging files with each other. Data formats should explicitly specify the charset at the point of reading and writing.
 
-## 6. Cách viết ứng dụng di động và dễ bảo trì
+## 6. Writing Portable and Maintainable Applications
 
-Trong code ứng dụng, ràng buộc charset vào **hợp đồng dữ liệu**, không để phụ thuộc vào cài đặt máy:
+In application code, bind the charset to the **data contract** rather than letting it depend on machine settings:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -188,40 +188,40 @@ import java.nio.file.Path;
 Path report = Path.of("report.txt");
 String text = "Báo cáo: hoàn thành";
 
-// Tệp được xác định là UTF-8, nhất quán trên mọi máy.
+// The file is defined as UTF-8, consistent across all machines.
 Files.writeString(report, text, StandardCharsets.UTF_8);
 String loaded = Files.readString(report, StandardCharsets.UTF_8);
 
 if (!text.equals(loaded)) {
-    throw new IllegalStateException("Nội dung không khớp");
+    throw new IllegalStateException("Content mismatch");
 }
 
-// Chuyển đổi byte cho các giao thức yêu cầu UTF-8.
+// Convert bytes for protocols requiring UTF-8.
 byte[] payload = loaded.getBytes(StandardCharsets.UTF_8);
 String reconstructed = new String(payload, StandardCharsets.UTF_8);
 ```
 
-Những lựa chọn thực hành quan trọng:
+Key practical choices:
 
-1. **Khẳng định charset tại ranh giới I/O.** Với file, HTTP payload, message queue, CSV hoặc giao thức nội bộ, khai báo UTF-8 rõ ràng nếu đó là quy ước. Nếu chuẩn yêu cầu encoding khác, dùng đúng encoding của chuẩn.
-2. **Ghi thống nhất encoding của mã nguồn.** Lưu `.java` bằng UTF-8; có thể dùng `javac -encoding UTF-8` hoặc cấu hình encoding tương đương trong build tool.
-3. **Rà soát nơi không truyền charset.** Tìm `new String(bytes)`, `getBytes()`, `FileReader`, `FileWriter`, `InputStreamReader` và các constructor tương tự. Quyết định theo định dạng dữ liệu, thay vì thay thế máy móc mọi lời gọi.
-4. **Kiểm thử dữ liệu thật có dấu và ký tự ngoài ASCII.** Dùng tiếng Việt, tên người, ký hiệu tiền tệ, emoji nếu ứng dụng có thể gặp. Kiểm tra cả nội dung byte sau khi ghi và ký tự sau khi đọc.
-5. **Chuyển đổi hệ thống cũ có chủ đích.** Biết charset nguồn trước khi đọc, chuyển đổi dữ liệu có kiểm thử và thống nhất charset cho các hệ thống phụ thuộc.
+1. **Declare the charset at I/O boundaries.** For files, HTTP payloads, message queues, CSVs, or internal protocols, explicitly declare UTF-8 if that is the convention. If a standard requires a different encoding, use that standard's exact encoding.
+2. **Keep source code encoding consistent.** Save `.java` files in UTF-8; you can use `javac -encoding UTF-8` or the equivalent encoding setting in your build tool.
+3. **Audit places where no charset is passed.** Search for `new String(bytes)`, `getBytes()`, `FileReader`, `FileWriter`, `InputStreamReader`, and similar constructors. Decide based on the data format rather than mechanically replacing every call.
+4. **Test with real data containing accents and non-ASCII characters.** Use Vietnamese text, personal names, currency symbols, and emojis if the application may encounter them. Verify both the bytes after writing and the characters after reading.
+5. **Migrate legacy systems intentionally.** Know the source charset before reading, convert data with tests, and align charsets across dependent systems.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercise
 
-Một dịch vụ Java ghi CSV với `new FileWriter("orders.csv")` trên JDK 17 chạy ở máy có default charset `windows-1252`. Sau khi nâng lên JDK 18+, dịch vụ dùng cùng mã nguồn để ghi CSV, còn một chương trình bên ngoài vẫn giải mã CSV theo `windows-1252`.
+A Java service writes CSV using `new FileWriter("orders.csv")` on JDK 17 running on a machine whose default charset is `windows-1252`. After upgrading to JDK 18+, the service uses the same source code to write the CSV, while an external program still decodes the CSV as `windows-1252`.
 
-- **Điều gì có thể thay đổi?** `FileWriter` chuyển sang UTF-8 theo mặc định của JDK 18+, nhưng chương trình đọc ngoài JVM vẫn dùng encoding cũ; ký tự ngoài ASCII có thể hiển thị sai.
-- **Khắc phục ở đâu?** Thống nhất encoding với bên nhận: ưu tiên hợp đồng file UTF-8, thay đổi chương trình đọc theo UTF-8, hoặc chỉ định charset khác tại điểm ghi nếu giao thức hiện hành bắt buộc.
-- **Có nên bật `COMPAT` vĩnh viễn?** Không nên lấy encoding phụ thuộc máy làm hợp đồng dữ liệu. `COMPAT` phù hợp để tái hiện hành vi cũ trong lúc chẩn đoán và chuyển đổi.
+- **What can change?** `FileWriter` switches to UTF-8 under the JDK 18+ default, while the external reader outside the JVM still uses the legacy encoding; non-ASCII characters may display incorrectly.
+- **Where should this be fixed?** Align the encoding with the receiver: prefer a UTF-8 file contract and update the reader to UTF-8, or specify the other charset at the write site if the existing protocol requires it.
+- **Should `COMPAT` be enabled permanently?** You should not treat a machine-dependent encoding as a data contract. `COMPAT` is appropriate for reproducing legacy behavior during diagnosis and migration.
 
-## 7. Ghi nhớ
+## 7. Key Takeaways
 
-JEP 400 đưa UTF-8 thành **default charset nhất quán** cho các Java SE API phụ thuộc default charset từ JDK 18. Đây là nền tảng quan trọng giúp ứng dụng di động hơn giữa các hệ điều hành, đặc biệt khi làm việc với văn bản đa ngôn ngữ. Tuy nhiên, dữ liệu cũ, giao thức riêng và terminal vẫn có thể sử dụng encoding khác; ứng dụng bền vững luôn xác định charset theo định dạng dữ liệu của mình.
+JEP 400 makes UTF-8 the **consistent default charset** for Java SE APIs that depend on the default charset starting in JDK 18. This is an important foundation that makes applications more portable across operating systems, especially when working with multilingual text. However, legacy data, custom protocols, and terminals may still use other encodings; resilient applications always specify the charset according to their data format.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [OpenJDK — JEP 400: UTF-8 by Default](https://openjdk.org/jeps/400).
 - [Oracle Java SE 27 — Migration Guide, Be Aware of the Default Charset](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html).

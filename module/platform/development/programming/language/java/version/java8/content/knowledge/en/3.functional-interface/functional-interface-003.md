@@ -1,47 +1,47 @@
-# Functional interface: phương thức default, static và các phương thức của Object
+# Functional Interfaces: default, static, and Object Methods
 
-Functional interface là interface mô tả **một hợp đồng hành vi trừu tượng duy nhất** để Java có thể sử dụng lambda hoặc method reference làm phần triển khai. Một điều dễ gây nhầm lẫn là functional interface **vẫn được khai báo nhiều phương thức**: có thể chứa các phương thức `default`, `static` và những khai báo khớp với các phương thức `public` của `Object` mà vẫn là functional interface.
+A functional interface is an interface that describes **a single abstract behavioral contract** so that Java can use a lambda or method reference as its implementation. A common source of confusion is that a functional interface **can still declare multiple methods**: it may contain `default` methods, `static` methods, and declarations matching `public` methods of `Object` and still remain a functional interface.
 
-Điểm quyết định không phải tổng số dòng khai báo phương thức, mà là **có đúng một hợp đồng phương thức trừu tượng sau khi áp dụng các quy tắc của Java Language Specification (JLS)**. Nội dung dưới đây tập trung vào cách Java xác định hợp đồng đó và cách thiết kế interface đúng trên các JDK hiện đại.
+What matters is not the total number of method declaration lines, but whether there is **exactly one abstract method contract after applying the rules of the Java Language Specification (JLS)**. The sections below focus on how Java determines that contract and how to design interfaces properly on modern JDKs.
 
-## 1. Quy tắc nhận diện một functional interface
+## 1. Rules for identifying a functional interface
 
-Một interface hợp lệ làm target của lambda nếu nó có **một phương thức trừu tượng chức năng** (*single abstract method*, thường gọi là SAM). Theo JLS, các phương thức có chữ ký tương ứng với phương thức **instance public** của `java.lang.Object` được loại khỏi tập phương thức trừu tượng dùng để xác định SAM. Ngoài ra, các phương thức `default` và `static` đã có phần triển khai nên không trở thành những hợp đồng trừu tượng mới.
+An interface is a valid target for a lambda if it has **one functional abstract method** (*single abstract method*, commonly called SAM). According to the JLS, methods whose signatures correspond to **`public` instance methods** of `java.lang.Object` are excluded from the set of abstract methods used to determine the SAM. In addition, `default` and `static` methods already have implementations, so they do not become new abstract contracts.
 
-Trong thực tế, hãy phân loại từng khai báo:
+In practice, classify each declaration:
 
-| Dạng phương thức | Có tính là phương thức trừu tượng mới của SAM? | Ghi chú |
+| Method form | Counts as a new abstract SAM method? | Notes |
 | --- | --- | --- |
-| `void execute();` | **Có** | Trừ khi nó tương đương một khai báo trừu tượng khác theo quy tắc override |
-| `default void log() { ... }` | Không | Là phương thức instance có phần triển khai |
-| `static Handler noop() { ... }` | Không | Là phương thức thuộc chính interface |
-| `boolean equals(Object other);` | Không | Trùng chữ ký phương thức instance `public` của `Object` |
-| `int hashCode();`, `String toString();` | Không | Cũng là những chữ ký `Object` tương ứng |
-| `void extra();`, cùng với `void execute();` | **Có thêm** | Hai phương thức trừu tượng độc lập thường làm interface không còn functional |
+| `void execute();` | **Yes** | Unless it is equivalent to another abstract declaration under overriding rules |
+| `default void log() { ... }` | No | Instance method with an implementation |
+| `static Handler noop() { ... }` | No | Method belonging to the interface itself |
+| `boolean equals(Object other);` | No | Matches the signature of a `public` instance method of `Object` |
+| `int hashCode();`, `String toString();` | No | Also corresponding `Object` signatures |
+| `void extra();`, alongside `void execute();` | **Yes (additional)** | Two independent abstract methods usually make the interface non-functional |
 
-Các quy tắc chính xác có ngoại lệ về kế thừa những phương thức trừu tượng *override-equivalent* và khả năng thay thế kiểu kết quả. Tuy nhiên, mô hình đơn giản nhất để thiết kế mới là **một phương thức trừu tượng có tên rõ ràng**, các khả năng bổ trợ ở phương thức `default` hoặc `static`, và tránh khai báo lại `Object` nếu không có nhu cầu diễn đạt hợp đồng.
+The exact rules have exceptions regarding inheriting *override-equivalent* abstract methods and return-type substitutability. However, the simplest model for new designs is **one clearly named abstract method**, supporting capabilities in `default` or `static` methods, and avoiding redeclaring `Object` methods unless there is a specific reason to express a contract.
 
 ```java
 @FunctionalInterface
 interface TextRule {
-    boolean test(String text);                  // SAM duy nhất
-    default boolean reject(String text) {       // Không tính vào SAM
+    boolean test(String text);                  // Single SAM
+    default boolean reject(String text) {       // Does not count toward SAM
         return !test(text);
     }
-    static TextRule nonEmpty() {                // Không tính vào SAM
+    static TextRule nonEmpty() {                // Does not count toward SAM
         return text -> text != null && !text.isEmpty();
     }
-    boolean equals(Object other);              // Không tính vào SAM
+    boolean equals(Object other);              // Does not count toward SAM
 }
 ```
 
-Đây là **định nghĩa interface minh họa**, có thể đặt trong tệp Java phù hợp; chưa có phương thức `main` để chạy độc lập. Lambda `TextRule rule = s -> s.length() >= 3;` có thể dùng làm phần triển khai của `test`. `@FunctionalInterface` yêu cầu trình biên dịch kiểm tra rằng interface vẫn thỏa điều kiện; annotation không phải điều kiện bắt buộc để một interface được sử dụng với lambda.
+This is an **illustrative interface definition**, which can be placed in an appropriate Java file; it does not yet have a `main` method to run standalone. The lambda `TextRule rule = s -> s.length() >= 3;` can serve as the implementation of `test`. `@FunctionalInterface` asks the compiler to check that the interface still satisfies the condition; the annotation is not a mandatory prerequisite for an interface to be used with a lambda.
 
-**Phân biệt:** một interface chỉ có `default`, `static` hoặc khai báo các phương thức `Object` nhưng **không có SAM thực sự** thì không phải functional interface. Không thể gắn `@FunctionalInterface` lên một interface như vậy.
+**Distinction:** an interface that has only `default` methods, `static` methods, or declarations of `Object` methods without **an actual SAM** is not a functional interface. You cannot place `@FunctionalInterface` on such an interface.
 
-## 2. Phương thức default: hành vi bổ trợ của từng instance
+## 2. `default` methods: supplementary behavior on each instance
 
-Từ khóa `default` cho phép interface định nghĩa phương thức **instance có body**. Lớp triển khai hoặc đối tượng lambda có thể sử dụng hành vi đó mà không phải tự cung cấp phần triển khai; lớp có thể override khi cần.
+The `default` keyword lets an interface define an **instance method with a body**. Implementing classes or lambda objects can use that behavior without providing an implementation themselves; a class can override it when needed.
 
 ```java
 @FunctionalInterface
@@ -54,7 +54,7 @@ interface Normalizer {
 }
 ```
 
-Đây là **đoạn định nghĩa minh họa**. `normalize` là SAM. `normalizeOrEmpty` là phương thức `default`, gọi lại SAM và xác định xử lý trường hợp `null`. Ví dụ nơi dùng:
+This is an **illustrative definition**. `normalize` is the SAM. `normalizeOrEmpty` is a `default` method that calls back into the SAM and defines handling for the `null` case. Usage example:
 
 ```java
 Normalizer trim = String::trim;
@@ -62,11 +62,11 @@ System.out.println(trim.normalizeOrEmpty("  Java  ")); // "Java"
 System.out.println(trim.normalizeOrEmpty(null));       // ""
 ```
 
-Đoạn gọi này cần có định nghĩa `Normalizer` ở trên; kết quả bình luận biểu diễn chuỗi trả về, còn màn hình in ra lần lượt `Java` và một dòng trống. Phương thức `default` **không** làm tăng số lượng abstract method.
+This calling snippet requires the `Normalizer` definition above; the comments represent the returned strings, while the console prints `Java` followed by a blank line. The `default` method **does not** increase the number of abstract methods.
 
-### Default method rất hợp với phép kết hợp hành vi
+### `default` methods are well suited for behavior composition
 
-Một ví dụ thường gặp trong thư viện chuẩn là `Predicate.and`, `Predicate.or`, `Predicate.negate`: chúng tạo ra hành vi kết hợp từ phương thức SAM `test`. Một interface tự định nghĩa cũng có thể cung cấp thao tác kết hợp:
+A familiar example in the standard library is `Predicate.and`, `Predicate.or`, and `Predicate.negate`: they construct composed behavior from the SAM `test`. A custom interface can also provide composition operations:
 
 ```java
 @FunctionalInterface
@@ -80,21 +80,21 @@ interface Rule<T> {
 }
 ```
 
-Đây là **định nghĩa minh họa**. `and` trả về một `Rule<T>` mới dựa trên hai phép kiểm tra; toán tử `&&` có short-circuit, nên `other.matches` không chạy khi điều kiện đầu `false`. Nhờ `default`, người gọi có thể viết `adult.and(active)` trong khi chỉ cần cung cấp triển khai `matches`. Chỉ nên thêm default method khi nó phù hợp với ý nghĩa của hợp đồng và không gây nhập nhằng cho người sử dụng.
+This is an **illustrative definition**. `and` returns a new `Rule<T>` built from two checks; the `&&` operator short-circuits, so `other.matches` does not run when the first condition is `false`. Thanks to `default`, callers can write `adult.and(active)` while only needing to supply the implementation of `matches`. Only add a default method when it fits the semantics of the contract and does not create ambiguity for users.
 
-### Điều cần ghi nhớ khi kế thừa và override
+### Points to remember about inheritance and overriding
 
-- Một lớp có thể override phương thức `default` bằng phương thức instance tương ứng.
-- Nếu một phương thức của superclass có chữ ký phù hợp thì **phương thức của lớp được ưu tiên hơn default method của interface**.
-- Nếu nhiều interface cung cấp các default method xung đột mà không có phương thức ưu tiên giải quyết, lớp triển khai phải override và chọn hành vi.
-- Trong lớp triển khai, có thể gọi một default method cụ thể qua `InterfaceName.super.method()` khi ngữ cảnh cho phép.
-- Một interface con có thể override default method của interface cha hoặc làm nó trở lại abstract theo quy tắc khai báo hợp lệ.
+- A class can override a `default` method with a matching instance method.
+- If a superclass method has a matching signature, **the class method takes precedence over the interface's default method**.
+- If multiple interfaces provide conflicting default methods with no higher-priority resolution, the implementing class must override and choose the behavior.
+- Inside an implementing class, you can invoke a specific default method via `InterfaceName.super.method()` when the context permits.
+- A subinterface can override a parent interface's default method or make it abstract again according to valid declaration rules.
 
-Đừng dùng default method chỉ để đẩy logic nghiệp vụ phức tạp vào interface. Nó phù hợp với hành vi chung, nhỏ, ổn định và có thể giải thích từ hợp đồng của SAM. Thêm default method vào API công khai giúp giảm số lớp phải triển khai phương thức mới, nhưng vẫn cần xem xét xung đột kế thừa ở những hệ phân cấp interface đang tồn tại.
+Do not use default methods simply to push complex business logic into an interface. They fit common, small, stable behaviors that can be explained in terms of the SAM's contract. Adding a default method to a public API reduces the number of classes forced to implement a new method, yet you must still evaluate inheritance conflicts in existing interface hierarchies.
 
-## 3. Phương thức static: factory và tiện ích thuộc về interface
+## 3. `static` methods: factories and utilities belonging to the interface
 
-Phương thức `static` trong interface là thành viên của **kiểu interface**, không gắn với một đối tượng lambda cụ thể. Gọi bằng `InterfaceName.method()`.
+A `static` method in an interface is a member of the **interface type**, not bound to a specific lambda instance. Call it with `InterfaceName.method()`.
 
 ```java
 @FunctionalInterface
@@ -112,7 +112,7 @@ interface Filter {
 }
 ```
 
-Đây là **định nghĩa minh họa**. Trong ví dụ:
+This is an **illustrative definition**. In usage:
 
 ```java
 Filter javaNames = Filter.startsWith("Java");
@@ -120,23 +120,23 @@ System.out.println(javaNames.test("Java 17"));       // true
 System.out.println(javaNames.negate().test("Kotlin")); // true
 ```
 
-Phương thức `startsWith` là factory tạo ra một thực thể `Filter` bằng lambda; `negate` là default method dùng SAM của instance nhận được. Cặp `static`/`default` cho phép API dễ khám phá mà **SAM vẫn chỉ có `test`**.
+The `startsWith` method is a factory creating a `Filter` instance via a lambda; `negate` is a default method using the SAM of the resulting instance. The `static`/`default` pair makes the API easy to discover while **keeping `test` as the only SAM**.
 
-**Quy tắc gọi quan trọng:** `Filter.startsWith("J")` đúng; `javaNames.startsWith("J")` không đúng vì `startsWith` là static method của interface. Static method trong interface **không được kế thừa** như instance default method; không gọi nó thông qua lớp triển khai hoặc interface con như một phương thức được kế thừa. Tham chiếu tĩnh nên được đặt rõ theo tên interface khai báo để tránh nhầm với method của đối tượng.
+**Important calling rule:** `Filter.startsWith("J")` is valid; `javaNames.startsWith("J")` is invalid because `startsWith` is a static method of the interface. Static methods in an interface **are not inherited** like instance default methods; do not call them through an implementing class or subinterface as an inherited method. Static references should be qualified explicitly with the declaring interface name to avoid confusion with instance methods.
 
-Phương thức static không truy cập `this` hoặc trực tiếp sử dụng trạng thái instance không được truyền vào; nó có thể nhận tham số, trả đối tượng hoặc lambda, thực hiện tính toán và xử lý dữ liệu như static method thông thường. Factory tạo sẵn lambda là một use case rõ ràng; ví dụ tiêu chuẩn `Comparator.comparing`, `Comparator.naturalOrder` là các phương thức static của `Comparator`.
+A static method cannot access `this` or directly use instance state that is not passed in; it can accept parameters, return objects or lambdas, and perform computations and data processing just like a regular static method. Factories that return prebuilt lambdas are a clear use case; standard examples `Comparator.comparing` and `Comparator.naturalOrder` are static methods on `Comparator`.
 
-## 4. Các phương thức public của Object có gì đặc biệt?
+## 4. What is special about `public` methods of `Object`?
 
-Các phương thức như:
+Methods such as:
 
 - `boolean equals(Object obj)`
 - `int hashCode()`
 - `String toString()`
 
-là những phương thức **public instance** của `Object`. Khi interface khai báo lại chính xác những chữ ký này theo quy tắc hợp lệ, chúng **không trở thành SAM bổ sung**. Mọi lớp Java đều kế thừa cơ sở các phương thức từ `Object`, vì vậy việc khai báo chúng lại không tạo thêm một hành vi trừu tượng hoàn toàn mới mà lambda phải thực hiện.
+are **`public` instance** methods of `Object`. When an interface redeclares these exact signatures according to valid rules, they **do not become additional SAMs**. Every Java class inherits a base implementation of these methods from `Object`, so redeclaring them does not introduce an entirely new abstract behavior that a lambda must implement.
 
-Ví dụ:
+Example:
 
 ```java
 @FunctionalInterface
@@ -149,34 +149,34 @@ interface KeySelector<T> {
 }
 ```
 
-Đây là **định nghĩa minh họa**. Functional method vẫn là `key(T)`. Một lambda như `KeySelector<String> selector = s -> s.trim();` là hợp lệ: các phương thức `equals`/`hashCode`/`toString` không bắt lambda phải viết thêm ba body.
+This is an **illustrative definition**. The functional method remains `key(T)`. A lambda such as `KeySelector<String> selector = s -> s.trim();` is valid: the `equals`/`hashCode`/`toString` methods do not force the lambda to write three extra bodies.
 
-**Không suy diễn quá rộng từ “phương thức của Object”:** JLS loại khỏi phép đếm SAM các chữ ký tương ứng với **public instance methods** của `Object`, không phải mọi phương thức có tên nghe giống `Object`. Chẳng hạn `clone()` trong `Object` là `protected`, nên khai báo `public Object clone();` trong interface không được loại khỏi bộ đếm theo cùng quy tắc; nó còn kéo theo yêu cầu hiện thực khác. Không dùng `clone` như mẹo thiết kế functional interface.
+**Do not overgeneralize from "methods of Object":** the JLS excludes from the SAM count signatures corresponding to **`public` instance methods** of `Object`, not every method whose name sounds like one on `Object`. For example, `clone()` in `Object` is `protected`, so declaring `public Object clone();` in an interface is not excluded under the same rule; it also brings other implementation requirements. Do not use `clone` as a trick when designing functional interfaces.
 
-### Không được viết default equals/hashCode/toString
+### You cannot write `default` `equals`/`hashCode`/`toString`
 
-Các khai báo sau là **SAI** và không được đưa vào chương trình chạy:
+The following declarations are **INVALID** and must not be placed in a runnable program:
 
 ```java
 interface Invalid {
-    default String toString() { return "Invalid"; }  // SAI
-    default int hashCode() { return 1; }              // SAI
-    default boolean equals(Object o) { return true; } // SAI
+    default String toString() { return "Invalid"; }  // INVALID
+    default int hashCode() { return 1; }              // INVALID
+    default boolean equals(Object o) { return true; } // INVALID
 }
 ```
 
-JLS cấm một interface khai báo default method có chữ ký *override-equivalent* với phương thức không private của `Object`. Nếu muốn chính sách so sánh, hash hoặc hiển thị, hãy định nghĩa phương thức **có tên riêng** (ví dụ `displayText()`) hoặc triển khai `equals`/`hashCode`/`toString` trực tiếp trên **class** phù hợp.
+The JLS forbids an interface from declaring a default method whose signature is *override-equivalent* to a non-private method of `Object`. If you want a policy for comparison, hashing, or display, define a method **with its own name** (such as `displayText()`) or implement `equals`/`hashCode`/`toString` directly on an appropriate **class**.
 
-Không được giả định hai lambda khác nhau bằng nhau vì chúng có cùng body. So sánh identity hoặc triển khai `Object` của đối tượng lambda không phải một phần “hành vi tính toán” mà SAM mô tả. Nếu cần key có equality xác định, hãy tạo kiểu dữ liệu/domain object có hợp đồng `equals`/`hashCode` rõ ràng.
+Do not assume two distinct lambdas are equal because they have the same body. Identity comparison or the `Object` implementation of a lambda object is not part of the "computational behavior" described by the SAM. If you need keys with well-defined equality, create a data type/domain object with an explicit `equals`/`hashCode` contract.
 
-## 5. Comparator là ví dụ thực tế có equals nhưng vẫn functional
+## 5. `Comparator` is a real-world example that has `equals` yet remains functional
 
-`java.util.Comparator<T>` là ví dụ quan trọng của JDK:
+`java.util.Comparator<T>` is an important JDK example:
 
-- `int compare(T a, T b)` là phương thức trừu tượng chức năng.
-- `boolean equals(Object other)` là khai báo tương ứng với `Object.equals`, nên không làm tăng số SAM.
-- `reversed()`, `thenComparing(...)` là ví dụ về các default method kết hợp hành vi.
-- `comparing(...)`, `comparingInt(...)`, `naturalOrder()` là các static factory/helper method.
+- `int compare(T a, T b)` is the functional abstract method.
+- `boolean equals(Object other)` is a declaration corresponding to `Object.equals`, so it does not increase the SAM count.
+- `reversed()` and `thenComparing(...)` are examples of default methods that compose behavior.
+- `comparing(...)`, `comparingInt(...)`, and `naturalOrder()` are static factory/helper methods.
 
 ```java
 Comparator<String> byLength = (a, b) ->
@@ -186,15 +186,15 @@ Comparator<String> byLengthThenName =
         byLength.thenComparing(Comparator.naturalOrder());
 ```
 
-Đây là **đoạn minh họa**, cần `import java.util.Comparator;`. `byLength` được tạo bằng lambda dù `Comparator` có nhiều phương thức công khai; `thenComparing` dùng default behavior để tạo một comparator mới khi có phần tử cùng độ dài. Nếu cần so sánh theo thuộc tính, `Comparator.comparingInt(String::length)` thường diễn đạt ý định ngắn hơn là tự viết phép trừ giữa hai độ dài.
+This is an **illustrative snippet**, requiring `import java.util.Comparator;`. `byLength` is created with a lambda even though `Comparator` has many public methods; `thenComparing` uses default behavior to produce a new comparator when elements have equal length. When comparing by an attribute, `Comparator.comparingInt(String::length)` usually expresses intent more concisely than subtracting two lengths manually.
 
-Không nên dùng `a.length() - b.length()` cho mọi phép so sánh số nguyên vì phép trừ có thể overflow với dữ liệu số lớn; các utility như `Integer.compare` hoặc `Comparator.comparingInt` diễn đạt đúng mục đích. Đồng thời, comparator phải có quan hệ thứ tự nhất quán theo hợp đồng của nó để collection sắp xếp đúng.
+Do not use `a.length() - b.length()` for general integer comparisons because subtraction can overflow for large numbers; utilities like `Integer.compare` or `Comparator.comparingInt` express the intent safely. Likewise, a comparator must establish a consistent ordering relation per its contract so collections sort properly.
 
-## 6. Khi default methods xung đột: quy tắc giải quyết
+## 6. When `default` methods conflict: resolution rules
 
-Một chức năng phổ biến của default method là mở rộng hợp đồng khi không bắt buộc mọi lớp hiện có tự viết method mới. Tuy nhiên, Java không tùy ý “chọn đại” giữa hai default methods trùng chữ ký.
+A common purpose of default methods is extending a contract without forcing every existing class to write a new method. However, Java does not arbitrarily "pick one at random" between two default methods with identical signatures.
 
-Giả sử:
+Suppose:
 
 ```java
 interface EnglishLabel {
@@ -204,7 +204,7 @@ interface VietnameseLabel {
     default String label() { return "VI"; }
 }
 
-// ĐÚNG: lớp chủ động giải quyết xung đột.
+// VALID: the class actively resolves the conflict.
 class LabelService implements EnglishLabel, VietnameseLabel {
     @Override
     public String label() {
@@ -214,15 +214,15 @@ class LabelService implements EnglishLabel, VietnameseLabel {
 }
 ```
 
-Đây là **đoạn minh họa** có thể biên dịch khi đặt trong tệp Java hợp lệ; chưa có `main`. Nếu bỏ phần override của `LabelService`, lớp sẽ bị lỗi vì nhận hai default methods xung đột. Một phương thức instance cụ thể tương ứng được kế thừa từ superclass, nếu có, có thể giải quyết tình huống theo quy tắc “class wins”; interface chuyên biệt hơn cũng có thể được ưu tiên trong phân cấp interface. Khi có xung đột khó hiểu, override tường minh thường là cách dễ bảo trì nhất.
+This is an **illustrative snippet** that compiles when placed in a valid Java file; it has no `main`. If you omit the override in `LabelService`, the class fails to compile because it inherits two conflicting default methods. A matching concrete instance method inherited from a superclass, if present, can resolve the situation under the "class wins" rule; a more specific interface can also take precedence in an interface hierarchy. When conflicts are subtle, an explicit override is usually the most maintainable approach.
 
-Không nên thêm default method vào public API mà bỏ qua việc nó có thể tạo xung đột với những interface khác trong các lớp triển khai. Đánh giá tương thích nguồn và hợp đồng khi mở rộng thư viện.
+Do not add a default method to a public API while ignoring that it could conflict with other interfaces in implementing classes. Evaluate source and contract compatibility when extending a library.
 
-## 7. Ví dụ tổng hợp chạy được với Java 17+
+## 7. Combined example runnable on Java 17+
 
-Ví dụ sau minh họa cùng lúc: một SAM, default method có thể ghép hành vi, static factory tạo lambda, khai báo ba phương thức `Object` không phá functional status, và giải quyết xung đột của hai default methods từ hai interface.
+The following example simultaneously demonstrates: one SAM, a default method that composes behavior, a static factory creating a lambda, declaring three `Object` methods without breaking functional status, and resolving a conflict between two default methods from two interfaces.
 
-Lưu toàn bộ thành tệp **FunctionalInterfaceMethodsDemo.java**:
+Save the entire code as **`FunctionalInterfaceMethodsDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -243,7 +243,7 @@ public class FunctionalInterfaceMethodsDemo {
             return String::trim;
         }
 
-        // Khớp với các public instance methods của Object.
+        // Matches public instance methods of Object.
         boolean equals(Object other);
         int hashCode();
         String toString();
@@ -284,14 +284,14 @@ public class FunctionalInterfaceMethodsDemo {
 }
 ```
 
-Chạy trên JDK 17 trở lên:
+Run on JDK 17 or newer:
 
 ```bash
 javac FunctionalInterfaceMethodsDemo.java
 java FunctionalInterfaceMethodsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 JAVA
@@ -299,19 +299,19 @@ true
 EN/VI
 ```
 
-Giải thích:
+Explanation:
 
-1. `@FunctionalInterface` trên `TextTransform` hợp lệ vì chỉ `apply` là SAM. `andThen` là instance default method, `trim` là static factory; ba chữ ký `Object` được loại khỏi phép đếm.
-2. `TextTransform.trim()` trả một lambda dùng method reference `String::trim`. `andThen(uppercase)` trả lambda mới thực hiện cắt khoảng trắng rồi chuyển thành chữ hoa với `Locale.ROOT`. Vì thế `"  java  "` thành `"JAVA"`.
-3. `pipeline.equals(pipeline)` là `true` vì một đối tượng bằng chính nó theo hợp đồng phản xạ của `equals`; điều đó **không** cho phép suy ra equality cho hai lambda được tạo riêng.
-4. `LabelService` phải override `label()` do có hai default methods xung đột. `EnglishLabel.super.label()` và `VietnameseLabel.super.label()` gọi từng triển khai được chỉ định, nên tạo `"EN/VI"`.
+1. `@FunctionalInterface` on `TextTransform` is valid because only `apply` is a SAM. `andThen` is an instance default method, `trim` is a static factory; the three `Object` signatures are excluded from the count.
+2. `TextTransform.trim()` returns a lambda using the method reference `String::trim`. `andThen(uppercase)` returns a new lambda that trims whitespace and then converts to uppercase using `Locale.ROOT`. Hence `"  java  "` becomes `"JAVA"`.
+3. `pipeline.equals(pipeline)` is `true` because an object equals itself under the reflexive contract of `equals`; this **does not** imply equality between two separately created lambdas.
+4. `LabelService` must override `label()` due to two conflicting default methods. `EnglishLabel.super.label()` and `VietnameseLabel.super.label()` call each specified implementation, producing `"EN/VI"`.
 
-## 8. Lỗi thường gặp
+## 8. Common mistakes
 
-### Lỗi 1: Tưởng default/static làm mất SAM
+### Mistake 1: Thinking `default`/`static` removes the SAM
 
 ```java
-// HỢP LỆ: chỉ có một abstract method.
+// VALID: only one abstract method.
 @FunctionalInterface
 interface Operation {
     int apply(int n);
@@ -320,12 +320,12 @@ interface Operation {
 }
 ```
 
-Đây là **định nghĩa minh họa**. `default` và `static` có phần triển khai riêng, không bổ sung abstract method. `Operation op = n -> n + 1;` vẫn biên dịch.
+This is an **illustrative definition**. `default` and `static` have their own implementations and add no abstract method. `Operation op = n -> n + 1;` still compiles.
 
-### Lỗi 2: Hai abstract methods độc lập
+### Mistake 2: Two independent abstract methods
 
 ```java
-// SAI: không thể dùng @FunctionalInterface, không làm target lambda.
+// INVALID: cannot use @FunctionalInterface, cannot be a lambda target.
 @FunctionalInterface
 interface InvalidOperation {
     int calculate(int n);
@@ -333,12 +333,12 @@ interface InvalidOperation {
 }
 ```
 
-Bỏ annotation cũng không biến interface này thành functional interface; chỉ bỏ đi bước kiểm tra tĩnh của annotation. Cần thiết kế lại thành một SAM hoặc dùng một lớp triển khai hai phương thức nếu cả hai đều cần.
+Removing the annotation does not turn this interface into a functional interface; it only removes the annotation's static check. You must redesign it to have one SAM or use a class implementing both methods if both are needed.
 
-### Lỗi 3: Interface chỉ có Object methods
+### Mistake 3: Interface with only `Object` methods
 
 ```java
-// SAI: không có abstract method chức năng ngoài Object.
+// INVALID: no functional abstract method beyond Object.
 @FunctionalInterface
 interface ObjectOnly {
     boolean equals(Object other);
@@ -346,12 +346,12 @@ interface ObjectOnly {
 }
 ```
 
-Các chữ ký `Object` không trở thành SAM; interface thiếu phương thức trừu tượng mới cần thiết cho lambda.
+`Object` signatures do not become SAMs; the interface lacks a new abstract method needed for a lambda.
 
-### Lỗi 4: Đặt default lên phương thức Object
+### Mistake 4: Putting `default` on an `Object` method
 
 ```java
-// SAI: không được default override Object.toString().
+// INVALID: cannot default-override Object.toString().
 interface InvalidToString {
     default String toString() {
         return "label";
@@ -359,51 +359,51 @@ interface InvalidToString {
 }
 ```
 
-Hãy override `toString` trên class nếu đó là trách nhiệm của class, hoặc đặt một default method có tên riêng như `displayLabel()`.
+Override `toString` on a class if that is the class's responsibility, or give the default method its own name such as `displayLabel()`.
 
-### Lỗi 5: Gọi static method qua instance hoặc lớp triển khai
+### Mistake 5: Calling a `static` method through an instance or implementing class
 
 ```java
-// Giả sử TextTransform là interface trong ví dụ tổng hợp.
-// ĐÚNG:
+// Assume TextTransform is the interface from the combined example.
+// VALID:
 TextTransform trim = TextTransform.trim();
 
-// SAI: static method của interface không gọi qua object.
+// INVALID: an interface static method cannot be called via an object.
 // trim.trim();
 ```
 
-Đây là minh họa về cú pháp gọi; `TextTransform` trong ví dụ tổng hợp là nested interface, nên câu lệnh phải đặt trong ngữ cảnh có thể truy cập đúng kiểu.
+This illustrates call syntax; `TextTransform` in the combined example is a nested interface, so the statement must be placed in a context that can access the type properly.
 
-### Lỗi 6: Giả định default method luôn được ưu tiên
+### Mistake 6: Assuming a `default` method always takes priority
 
-Nếu superclass có method instance cụ thể phù hợp, method đó có thể được chọn thay cho default method của interface. Nếu nhận hai default methods xung đột từ các interface ngang hàng, cần override trong lớp để giải quyết. Đừng phụ thuộc vào thứ tự viết `implements A, B` để quyết định chọn method nào; thứ tự này không phải quy tắc phân giải xung đột.
+If a superclass has a matching concrete instance method, that method can be chosen instead of the interface's default method. If two conflicting default methods are inherited from peer interfaces, you must override in the class to resolve it. Do not rely on the order of `implements A, B` to decide which method is picked; declaration order is not a conflict-resolution rule.
 
-### Lỗi 7: Khai báo lại Object methods mà không có chủ đích
+### Mistake 7: Redeclaring `Object` methods without intent
 
-Việc khai báo `equals`, `hashCode`, `toString` trên functional interface **có thể hợp lệ**, nhưng thường không cần thiết. Nó dễ khiến người đọc tưởng rằng SAM phải xử lý cả logic so sánh, hoặc rằng những lambda khác nhau sẽ được so sánh theo nội dung code. Nếu cần equality theo dữ liệu nghiệp vụ, hãy thiết kế domain class/record phù hợp, không trông chờ vào danh tính đối tượng lambda.
+Declaring `equals`, `hashCode`, or `toString` on a functional interface **can be valid**, but is usually unnecessary. It easily misleads readers into thinking the SAM must also handle comparison logic, or that different lambdas will be compared by their code body. If you need equality by business data, design an appropriate domain class/record rather than relying on lambda object identity.
 
-## 9. Checklist thiết kế và review API
+## 9. API design and review checklist
 
-- **SAM rõ ràng:** Có đúng một hành vi trừu tượng mà người dùng sẽ cung cấp bằng lambda hoặc method reference không?
-- **Annotation:** Gắn `@FunctionalInterface` để trình biên dịch bảo vệ ý định nếu interface được thiết kế làm SAM.
-- **Default methods:** Mỗi method có giá trị bổ sung trực tiếp từ SAM, hành vi dễ hiểu và không làm rối trách nhiệm interface không?
-- **Static methods:** Dùng tên interface để cung cấp factory/helper; đừng kỳ vọng method static được kế thừa hoặc có thể gọi qua instance.
-- **Object methods:** Chỉ những khai báo tương ứng với phương thức instance `public` của `Object` mới được bỏ qua khi đếm SAM. Không tạo default `equals`/`hashCode`/`toString`.
-- **Xung đột kế thừa:** Nếu mở rộng API với default method, đã xem xét việc lớp triển khai còn implement những interface nào có method cùng chữ ký chưa?
-- **Thiết kế hành vi:** Lambda chỉ cần hiện thực SAM; helper default có thể tái sử dụng hành vi đó, còn static factory có thể trả về lambda dựng sẵn.
-- **Kiểm chứng:** Có bài test cho kết quả từ SAM, default method, factory và nhánh override khi xung đột không?
+- **Clear SAM:** Is there exactly one abstract behavior that users will supply with a lambda or method reference?
+- **Annotation:** Add `@FunctionalInterface` so the compiler protects the intent if the interface is designed as a SAM.
+- **Default methods:** Does each method add direct value derived from the SAM, have clear behavior, and avoid muddying the interface's responsibility?
+- **Static methods:** Use the interface name to provide factories/helpers; do not expect static methods to be inherited or callable through an instance.
+- **Object methods:** Only declarations corresponding to `public` instance methods of `Object` are excluded when counting SAMs. Never create default `equals`/`hashCode`/`toString`.
+- **Inheritance conflicts:** When extending an API with a default method, have you checked whether implementing classes also implement other interfaces with same-signature methods?
+- **Behavioral design:** Lambdas only need to implement the SAM; default helpers can reuse that behavior, and static factories can return prebuilt lambdas.
+- **Verification:** Are there tests covering results from the SAM, default methods, factories, and override branches for conflicts?
 
-### Bài tập tự luyện
+### Practice exercises
 
-1. Viết `@FunctionalInterface interface PriceRule` có SAM `boolean accept(int amount)`, default method `negate()` và static factory `atLeast(int minimum)`. Tạo lambda kiểm tra số tiền từ 100 trở lên. Xác định vì sao interface vẫn functional.
-2. Bổ sung `boolean equals(Object other);` vào `PriceRule`. Giải thích tại sao nó không làm tăng SAM và vì sao không được thay bằng `default boolean equals(Object other) { ... }`.
-3. Tạo hai interface `Printable` và `Loggable` cùng có `default String label()`. Viết một class implements cả hai và override `label()` để phân giải xung đột. Kiểm tra lớp có thể gọi từng `InterfaceName.super.label()` không.
-4. Thử thêm `void audit();` vào `PriceRule` mà không có triển khai. Giải thích vì sao annotation `@FunctionalInterface` và biểu thức lambda hiện có không còn hợp lệ, rồi thiết kế cách bổ sung tác vụ audit phù hợp hơn.
+1. Write `@FunctionalInterface interface PriceRule` with SAM `boolean accept(int amount)`, a `default` method `negate()`, and a `static` factory `atLeast(int minimum)`. Create a lambda checking amounts of 100 or more. Explain why the interface remains functional.
+2. Add `boolean equals(Object other);` to `PriceRule`. Explain why it does not increase the SAM count and why it cannot be replaced with `default boolean equals(Object other) { ... }`.
+3. Create two interfaces `Printable` and `Loggable` both having `default String label()`. Write a class implementing both and overriding `label()` to resolve the conflict. Verify whether the class can call each `InterfaceName.super.label()`.
+4. Try adding `void audit();` to `PriceRule` with no implementation. Explain why the `@FunctionalInterface` annotation and existing lambda expressions become invalid, then design a better way to add the audit operation.
 
-### Tài liệu chính thức
+### Official documentation
 
-- [JLS `9.8 — Functional Interfaces](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.8)
-- [JLS `9.2 — Interface Members](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.2)
-- [JLS `9.4 — Interface Method Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.4)
+- [JLS §9.8 — Functional Interfaces](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.8)
+- [JLS §9.2 — Interface Members](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.2)
+- [JLS §9.4 — Interface Method Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.4)
 - [Java SE 26 — Comparator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
 - [Java SE 26 — FunctionalInterface](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/FunctionalInterface.html)

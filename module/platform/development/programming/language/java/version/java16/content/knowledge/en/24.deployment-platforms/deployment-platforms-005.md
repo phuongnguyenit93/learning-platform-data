@@ -1,80 +1,80 @@
-# Phân biệt kiến trúc JVM, bytecode ứng dụng và native library
+# Distinguishing JVM Architecture, Application Bytecode, and Native Libraries
 
-Khi triển khai Java trên nhiều hệ điều hành hoặc kiến trúc CPU, cần phân biệt ba thành phần: kiến trúc của JVM, bytecode trong ứng dụng và mã native mà ứng dụng nạp. Một JAR chứa bytecode Java thuần thường có thể dùng trên nhiều nền tảng, nhưng bản thân JVM là chương trình native được xây dựng cho hệ điều hành và CPU cụ thể. JNI/JNA, Java agent có mã native và các thư viện `.so`, `.dll`, `.dylib` phải tương thích với kiến trúc của tiến trình JVM cùng ABI của hệ điều hành.
+When deploying Java across multiple operating systems or CPU architectures, you must distinguish three components: the JVM architecture, the bytecode inside the application, and the native code the application loads. A JAR containing pure Java bytecode can usually be used across multiple platforms, but the JVM itself is a native program built for a specific OS and CPU. JNI/JNA, Java agents with native code, and `.so`, `.dll`, or `.dylib` libraries must be compatible with the architecture of the JVM process and the operating system's ABI.
 
-Hiểu ba lớp này giúp xác định thành phần nào có thể dùng chung, thành phần nào phải build hoặc tải riêng theo target. Đây là nguyên tắc vẫn áp dụng trên các JDK hiện đại, từ Java 16 đến những bản LTS mới hơn.
+Understanding these three layers helps determine which components can be shared and which must be built or downloaded separately per target. This principle still applies on modern JDKs, from Java 16 through newer LTS releases.
 
-## 1. Ba lớp cần phân biệt
+## 1. Three layers to distinguish
 
-| Thành phần | Nội dung | Phụ thuộc CPU/OS? | Cách phân phối thường gặp |
+| Component | Contents | Dependent on CPU/OS? | Typical distribution method |
 |---|---|---|---|
-| Bytecode ứng dụng | File `.class`, JAR, WAR chứa mã JVM và tài nguyên | Bản thân bytecode không gắn với một CPU cụ thể; vẫn phụ thuộc phiên bản class-file và API của JDK | Thường dùng chung giữa các nền tảng có JDK tương thích |
-| JVM | HotSpot hoặc một JVM implementation khác, gồm interpreter, JIT và runtime | Có. Mỗi tổ hợp OS/CPU cần bản dựng phù hợp | JDK/JRE riêng cho Windows x64, Windows ARM64, Linux x64, Linux ARM64, macOS ARM64... |
-| Native library | JNI/JNA, agent native, shared library hoặc executable phụ trợ | Có. Cần đúng định dạng binary, kiến trúc, ABI và dependency hệ thống | Binary riêng theo OS/CPU/libc hoặc artifact chứa nhiều biến thể native |
+| Application bytecode | `.class` files, JAR, WAR containing JVM code and resources | Bytecode itself is not tied to a specific CPU; still depends on class-file version and JDK APIs | Usually shared across platforms with a compatible JDK |
+| JVM | HotSpot or another JVM implementation, including interpreter, JIT, and runtime | Yes. Each OS/CPU combination needs a suitable build | Separate JDK/JRE for Windows x64, Windows ARM64, Linux x64, Linux ARM64, macOS ARM64... |
+| Native library | JNI/JNA, native agents, shared libraries, or helper executables | Yes. Needs the right binary format, architecture, ABI, and system dependencies | Separate binaries per OS/CPU/libc or artifacts containing multiple native variants |
 
-Ví dụ, cùng một file `orders-service.jar` có thể chạy trên Windows x64 và Linux ARM64 nếu cả hai môi trường có JDK tương thích và ứng dụng không phụ thuộc native binary không phù hợp. Nhưng không thể lấy `java.exe` Windows x64 hoặc `libjvm.so` Linux x64 rồi dùng trực tiếp trên Linux ARM64.
+For example, the same `orders-service.jar` file can run on both Windows x64 and Linux ARM64 if both environments have a compatible JDK and the application does not rely on incompatible native binaries. However, you cannot take a Windows x64 `java.exe` or Linux x64 `libjvm.so` and use it directly on Linux ARM64.
 
-## 2. Bytecode Java độc lập kiến trúc như thế nào?
+## 2. How is Java bytecode architecture-independent?
 
-Compiler `javac` chuyển mã nguồn Java thành bytecode trong file `.class`. Bytecode là tập lệnh của máy ảo Java, không phải tập lệnh CPU như x86-64 hay AArch64. JVM đọc và thực thi bytecode bằng interpreter, hoặc biên dịch các đoạn mã thường chạy thành mã máy bằng JIT.
+The `javac` compiler translates Java source code into bytecode in `.class` files. Bytecode is the instruction set of the Java Virtual Machine, not a CPU instruction set such as x86-64 or AArch64. The JVM reads and executes bytecode using an interpreter, or compiles frequently executed code into machine code via the JIT.
 
-Vì vậy, một JAR thuần Java thường không cần build lại chỉ vì chuyển từ Windows x64 sang Linux ARM64. Điều kiện là JDK đích phải hiểu phiên bản class-file của ứng dụng và cung cấp các API mà ứng dụng sử dụng.
+Therefore, a pure Java JAR typically does not need to be rebuilt simply because it moves from Windows x64 to Linux ARM64. The condition is that the target JDK understands the application's class-file version and provides the APIs the application uses.
 
-Ví dụ, có thể biên dịch ứng dụng với một mức API Java xác định:
+For example, an application can be compiled targeting a defined Java API level:
 
 ```sh
 javac --release 21 -d out src/com/example/Main.java
 jar --create --file app.jar --main-class com.example.Main -C out .
 ```
 
-`--release 21` xác định mức ngôn ngữ, phiên bản bytecode và tập API Java được phép sử dụng theo release 21. Tùy chọn này không tạo bytecode x64 hay ARM64. Cùng `app.jar` có thể chạy trên JDK 21 tương thích ở nhiều hệ điều hành và kiến trúc.
+`--release 21` determines the language level, bytecode version, and set of Java APIs permitted for use according to release 21. This option does not produce x64 or ARM64 bytecode. The same `app.jar` can run on compatible JDK 21 installations across many operating systems and architectures.
 
-Nếu chạy ứng dụng trên JDK quá cũ so với class-file, JVM có thể ném `UnsupportedClassVersionError`. Nếu bytecode tương thích nhưng ứng dụng gọi API không có trong JDK đích, lỗi có thể xuất hiện khi biên dịch, liên kết hoặc thực thi tùy cách sử dụng API.
+If the application runs on a JDK too old for its class-file version, the JVM may throw `UnsupportedClassVersionError`. If bytecode is compatible but the application calls an API missing from the target JDK, errors may surface at compile time, link time, or runtime depending on how the API is used.
 
-### Multi-release JAR không phải cơ chế chọn kiến trúc CPU
+### Multi-release JARs are not a mechanism for selecting CPU architecture
 
-Multi-release JAR có thể chứa nhiều phiên bản class cho các mức Java khác nhau, được đặt dưới `META-INF/versions/`. JVM chọn class phù hợp với phiên bản Java đang chạy. Cơ chế này giải quyết khác biệt phiên bản JDK, không tự chọn binary x64 hay ARM64.
+A multi-release JAR can contain multiple versions of classes for different Java levels, placed under `META-INF/versions/`. The JVM selects the class matching the running Java version. This mechanism addresses JDK version differences; it does not automatically select x64 or ARM64 binaries.
 
-Nếu một thư viện cần cả biến thể Java khác nhau và native library theo CPU, hai cơ chế cần được xử lý riêng: multi-release JAR cho class Java, còn native loader hoặc dependency packaging phải chọn đúng binary theo nền tảng.
+If a library needs both different Java variants and CPU-specific native libraries, the two mechanisms must be handled separately: multi-release JAR for Java classes, while a native loader or dependency packaging selects the right binary per platform.
 
-## 3. JVM là chương trình native theo từng nền tảng
+## 3. The JVM is a platform-specific native program
 
-JVM được biên dịch thành mã máy cho hệ điều hành và kiến trúc cụ thể. Ví dụ:
+The JVM is compiled into machine code for a specific operating system and architecture. For example:
 
-- Windows x64 dùng executable và DLL của Windows x64.
-- Windows ARM64 dùng executable và DLL ARM64.
-- Linux x86-64 dùng binary ELF x86-64.
-- Linux AArch64 dùng binary ELF AArch64.
-- macOS Apple Silicon dùng binary ARM64 hoặc universal binary phù hợp.
+- Windows x64 uses Windows x64 executables and DLLs.
+- Windows ARM64 uses ARM64 executables and DLLs.
+- Linux x86-64 uses ELF x86-64 binaries.
+- Linux AArch64 uses ELF AArch64 binaries.
+- macOS Apple Silicon uses ARM64 binaries or suitable universal binaries.
 
-Khi JVM chạy, interpreter đọc bytecode và JIT biên dịch mã nóng thành mã máy của kiến trúc tiến trình. Vì vậy, cùng một JAR có thể được JIT thành mã x64 trên một máy và mã ARM64 trên máy khác mà không cần thay đổi bytecode ban đầu.
+When the JVM runs, the interpreter reads bytecode and the JIT compiles hot code into machine code for the process architecture. Consequently, the same JAR can be JIT-compiled into x64 code on one machine and ARM64 code on another without modifying the original bytecode.
 
-Điều này cũng có nghĩa JDK/JRE là artifact theo nền tảng. Một runtime image tạo cho Linux ARM64 không thể mặc nhiên được copy sang Windows x64 hoặc macOS ARM64. Khi dùng `jlink`, hãy tạo runtime từ JDK và các module thuộc đúng nền tảng đích. Khi đóng gói installer bằng `jpackage`, cần tuân theo yêu cầu nền tảng và kiến trúc của định dạng gói muốn tạo.
+This also means the JDK/JRE is a platform-specific artifact. A runtime image created for Linux ARM64 cannot simply be copied to Windows x64 or macOS ARM64. When using `jlink`, build the runtime from a JDK and modules belonging to the exact target platform. When packaging installers with `jpackage`, follow the platform and architecture requirements of the package format being created.
 
-## 4. Native library phải khớp kiến trúc của tiến trình JVM
+## 4. Native libraries must match the JVM process architecture
 
-Native library là mã máy được nạp vào cùng tiến trình với JVM. Do đó, kiến trúc của nó phải tương thích với kiến trúc tiến trình JVM, không chỉ với CPU vật lý của máy.
+A native library is machine code loaded into the same process as the JVM. Therefore, its architecture must be compatible with the JVM process architecture, not just the physical CPU of the machine.
 
-Ví dụ trên Windows ARM64:
+For example, on Windows ARM64:
 
-- Nếu chạy JDK ARM64 native, JNI DLL phải là ARM64.
-- Nếu chạy JDK x64 thông qua Windows x64 emulation, JNI DLL phải là x64.
+- If running a native ARM64 JDK, JNI DLLs must be ARM64.
+- If running an x64 JDK via Windows x64 emulation, JNI DLLs must be x64.
 
-Windows không thể nạp một DLL ARM64 vào tiến trình x64 hoặc một DLL x64 thông thường vào tiến trình ARM64. Cùng nguyên tắc áp dụng cho Linux `.so` và macOS `.dylib`.
+Windows cannot load an ARM64 DLL into an x64 process or a standard x64 DLL into an ARM64 process. The same principle applies to Linux `.so` and macOS `.dylib` files.
 
-Ngoài CPU, native library còn phải phù hợp với:
+Beyond CPU, native libraries must also match:
 
-- Định dạng binary và ABI của hệ điều hành: PE/COFF trên Windows, ELF trên Linux, Mach-O trên macOS.
-- C library trên Linux, chẳng hạn glibc hoặc musl.
-- Các shared library hoặc runtime mà binary phụ thuộc.
-- Phiên bản API hệ điều hành và mức triển khai tối thiểu mà binary yêu cầu.
-- Quyền truy cập, vị trí tìm kiếm và chính sách bảo mật của tiến trình.
+- Binary format and OS ABI: PE/COFF on Windows, ELF on Linux, Mach-O on macOS.
+- The C library on Linux, such as glibc or musl.
+- Shared libraries or runtimes the binary depends on.
+- OS API versions and minimum deployment level required by the binary.
+- Permissions, search locations, and process security policies.
 
-Một `.so` đúng kiến trúc AArch64 vẫn có thể không nạp được trên Alpine nếu nó được build cho glibc và phụ thuộc loader/symbol của glibc. Tương tự, một DLL ARM64 vẫn có thể thất bại nếu thiếu DLL phụ thuộc hoặc yêu cầu API Windows không có trên phiên bản hệ điều hành đang chạy.
+An AArch64 `.so` with the right architecture can still fail to load on Alpine if it was built for glibc and depends on glibc's loader/symbols. Similarly, an ARM64 DLL can still fail if dependent DLLs are missing or if it requires Windows APIs unavailable on the running OS version.
 
-## 5. JNI, JNA và thư viện native được đóng gói trong JAR
+## 5. JNI, JNA, and native libraries packaged inside JARs
 
-JNI cho phép mã Java gọi hàm native trong thư viện được nạp bằng `System.load` hoặc `System.loadLibrary`:
+JNI allows Java code to call native functions in libraries loaded via `System.load` or `System.loadLibrary`:
 
 ```java
 public final class ImageCodec {
@@ -89,15 +89,15 @@ public final class ImageCodec {
 }
 ```
 
-File `imagecodec` phải được build cho đúng OS/CPU/ABI của JVM. Với Linux, file thường là `libimagecodec.so`; Windows dùng `imagecodec.dll`; macOS dùng `libimagecodec.dylib`.
+The `imagecodec` file must be built for the JVM's exact OS/CPU/ABI. On Linux, the file is typically `libimagecodec.so`; Windows uses `imagecodec.dll`; macOS uses `libimagecodec.dylib`.
 
-JNA cung cấp cách gọi native function qua Java mà không cần tự viết JNI wrapper cho từng hàm, nhưng thư viện native mà JNA tải vẫn phải đúng nền tảng. Dùng JNA không làm binary x64 trở thành ARM64 hoặc binary glibc trở thành musl.
+JNA provides a way to invoke native functions from Java without writing JNI wrappers for each function, yet the native library JNA loads must still match the platform. Using JNA does not turn an x64 binary into ARM64 or a glibc binary into musl.
 
-Một số thư viện đóng gói nhiều native binary bên trong JAR và chọn một file khi chạy dựa trên OS/architecture. Một số thư viện khác phát hành artifact riêng qua classifier hoặc module riêng. Cần đọc tài liệu đúng version để biết dependency nào phải khai báo và cách thư viện chọn binary.
+Some libraries bundle multiple native binaries inside a JAR and choose one at runtime based on OS/architecture. Others publish separate artifacts via classifiers or separate modules. Read the documentation for your exact version to know which dependencies to declare and how the library selects binaries.
 
-Ví dụ về cách tổ chức artifact theo target (tên classifier chỉ mang tính minh họa; dùng đúng tọa độ do nhà cung cấp công bố):
+Example of organizing artifacts by target (classifier names are illustrative only; use the exact coordinates published by the vendor):
 
-| Target | Native artifact cần chọn |
+| Target | Native artifact to select |
 |---|---|
 | Windows x64 | `windows-x86_64` |
 | Windows ARM64 | `windows-aarch64` |
@@ -105,11 +105,11 @@ Ví dụ về cách tổ chức artifact theo target (tên classifier chỉ mang
 | Linux ARM64 musl | `linux-aarch64-musl` |
 | macOS ARM64 | `osx-aarch64` |
 
-Không phải mọi thư viện đều dùng các tên classifier này. Hãy kiểm tra nội dung artifact, checksum, kiến trúc và ABI của binary thật.
+Not all libraries use these exact classifier names. Check artifact contents, checksums, architecture, and ABI of the actual binary.
 
-## 6. Ví dụ kiểm tra nền tảng của JVM đang chạy
+## 6. Example of checking the platform of the running JVM
 
-Có thể đọc các system property để ghi nhận hệ điều hành, kiến trúc mà JVM nhìn thấy và vị trí JDK:
+You can read system properties to record the operating system, the architecture seen by the JVM, and the JDK location:
 
 ```java
 public class RuntimePlatformInfo {
@@ -124,36 +124,36 @@ public class RuntimePlatformInfo {
 }
 ```
 
-`os.arch` phản ánh kiến trúc mà runtime báo cáo. Giá trị thường gặp gồm `amd64` hoặc `x86_64` cho x64 và `aarch64` cho ARM64, nhưng tên có thể khác giữa nhà cung cấp và nền tảng. Nếu viết logic chọn native artifact, nên chuẩn hóa các alias đã xác nhận và xử lý trường hợp không nhận diện được thay vì giả định một chuỗi duy nhất.
+`os.arch` reflects the architecture reported by the runtime. Common values include `amd64` or `x86_64` for x64 and `aarch64` for ARM64, though names may vary across vendors and platforms. When writing logic to select native artifacts, normalize verified aliases and handle unrecognized cases instead of assuming a single string.
 
-Để xác định JDK được gọi từ shell:
+To check which JDK is invoked from the shell:
 
 ```sh
 java -version
 java -XshowSettings:properties -version
 ```
 
-Kiểm tra `java.home`, `os.name`, `os.arch` và `java.version`. Trên máy có nhiều JDK, cũng cần kiểm tra `JAVA_HOME`, `PATH`, cấu hình service, IDE và tiến trình Maven/Gradle vì mỗi tiến trình có thể sử dụng một JDK khác.
+Inspect `java.home`, `os.name`, `os.arch`, and `java.version`. On machines with multiple JDKs, also inspect `JAVA_HOME`, `PATH`, service configurations, IDEs, and Maven/Gradle processes because each process may use a different JDK.
 
-Không nên chỉ dựa vào kiến trúc CPU của máy chủ. Một tiến trình x64 chạy qua emulation trên máy ARM64 vẫn cần binary native x64. Điều cần khớp là kiến trúc tiến trình JVM thực tế.
+Do not rely solely on the host's CPU architecture. An x64 process running via emulation on an ARM64 machine still requires x64 native binaries. What must match is the actual JVM process architecture.
 
-## 7. Phân biệt JVM native, Java bytecode và Native Image
+## 7. Distinguishing native JVM, Java bytecode, and Native Image
 
-Ba khái niệm thường bị nhầm:
+Three concepts are often confused:
 
-| Khái niệm | Cách chạy | Yêu cầu triển khai |
+| Concept | Execution model | Deployment requirements |
 |---|---|---|
-| Java bytecode trên JVM | JVM diễn giải hoặc JIT biên dịch bytecode khi chạy | Cần JDK/JRE đúng OS/CPU; JAR thuần Java thường dùng chung |
-| JVM native ARM64 | Bản thân JVM được build cho ARM64 | Cần JDK ARM64 và native dependency ARM64 |
-| GraalVM Native Image | Biên dịch ứng dụng và phần runtime cần thiết thành executable native trước khi chạy | Tạo executable riêng theo OS/CPU; kiểm tra hỗ trợ dynamic features và native dependency |
+| Java bytecode on JVM | JVM interprets or JIT-compiles bytecode at runtime | Requires a JDK/JRE matching OS/CPU; pure Java JARs are usually shared |
+| Native ARM64 JVM | The JVM itself is built for ARM64 | Requires an ARM64 JDK and ARM64 native dependencies |
+| GraalVM Native Image | Ahead-of-time compiles the application and required runtime parts into a native executable | Builds separate executables per OS/CPU; requires checking dynamic features and native dependencies |
 
-Khi nói “chạy Java native trên ARM64” trong ngữ cảnh port JVM, thường đang nói về JVM ARM64. Điều này không đồng nghĩa ứng dụng đã được chuyển thành executable Native Image.
+When people say "running native Java on ARM64" in the context of JVM ports, they usually mean an ARM64 JVM. This does not mean the application has been converted into a Native Image executable.
 
-Native Image là một cách đóng gói và thực thi khác. Executable tạo ra không phải file JAR bytecode portable; cần build cho target OS/architecture và quản lý native dependency theo nền tảng. Việc chọn Native Image phải xét thêm reflection, resource, dynamic proxy, serialization, JNI và các tính năng cần cấu hình khi build.
+Native Image is a different packaging and execution model. The produced executable is not a portable bytecode JAR; it must be built for the target OS/architecture and manage native dependencies per platform. Choosing Native Image also requires addressing reflection, resources, dynamic proxies, serialization, JNI, and features requiring build-time configuration.
 
-## 8. ProcessBuilder và executable phụ trợ
+## 8. ProcessBuilder and helper executables
 
-Một ứng dụng Java có thể gọi chương trình bên ngoài qua `ProcessBuilder`. Executable đó chạy thành tiến trình riêng, không được nạp vào cùng tiến trình JVM như JNI library.
+A Java application can invoke external programs via `ProcessBuilder`. That executable runs as a separate process, rather than being loaded into the same JVM process like a JNI library.
 
 ```java
 import java.io.IOException;
@@ -170,35 +170,35 @@ public class ExternalCommandDemo {
 }
 ```
 
-Executable phụ trợ phải được hệ điều hành đích chạy được. Nó có thể là binary theo kiến trúc khác nếu hệ điều hành hỗ trợ emulation cho loại tiến trình đó, nhưng không thể giả định điều này trên mọi nền tảng. Ngoài kiến trúc, cần kiểm tra đường dẫn, quyền thực thi, DLL/shared library phụ thuộc và cách xử lý stdout/stderr.
+The helper executable must be executable by the target operating system. It may be a binary for a different architecture if the OS supports emulation for that process type, though this cannot be assumed on all platforms. Beyond architecture, check the path, execute permissions, dependent DLLs/shared libraries, and stdout/stderr handling.
 
-Điểm khác biệt quan trọng: JNI DLL hoặc `.so` phải tương thích với kiến trúc của JVM process; executable do `ProcessBuilder` khởi chạy là process riêng và tuân theo khả năng chạy binary của hệ điều hành.
+Key distinction: a JNI DLL or `.so` must be compatible with the JVM process architecture; an executable launched by `ProcessBuilder` is a separate process and follows the OS's ability to run binaries.
 
-## 9. Ma trận build và triển khai đa nền tảng
+## 9. Multi-platform build and deployment matrix
 
-Với một ứng dụng có native dependency, nên xác định target ngay trong pipeline build/release:
+For an application with native dependencies, define targets early in the build/release pipeline:
 
-| Target triển khai | Bytecode ứng dụng | JVM/runtime | Native dependency |
+| Deployment target | Application bytecode | JVM/runtime | Native dependency |
 |---|---|---|---|
-| Windows x64 | JAR dùng chung nếu JDK/API tương thích | Windows x64 JDK/JRE | DLL x64 |
-| Windows ARM64 | JAR dùng chung nếu JDK/API tương thích | Windows ARM64 JDK/JRE | DLL ARM64 nếu JVM native ARM64 |
-| Linux x64 glibc | JAR dùng chung nếu JDK/API tương thích | Linux x64 glibc JDK/JRE | `.so` x64 build cho ABI phù hợp |
-| Linux ARM64 musl | JAR dùng chung nếu JDK/API tương thích | Linux ARM64 musl JDK/JRE | `.so` ARM64 musl |
-| macOS ARM64 | JAR dùng chung nếu JDK/API tương thích | macOS ARM64 JDK/JRE | `.dylib` ARM64 |
+| Windows x64 | Shared JAR if JDK/APIs match | Windows x64 JDK/JRE | x64 DLL |
+| Windows ARM64 | Shared JAR if JDK/APIs match | Windows ARM64 JDK/JRE | ARM64 DLL if running native ARM64 JVM |
+| Linux x64 glibc | Shared JAR if JDK/APIs match | Linux x64 glibc JDK/JRE | x64 `.so` built for appropriate ABI |
+| Linux ARM64 musl | Shared JAR if JDK/APIs match | Linux ARM64 musl JDK/JRE | ARM64 musl `.so` |
+| macOS ARM64 | Shared JAR if JDK/APIs match | macOS ARM64 JDK/JRE | ARM64 `.dylib` |
 
-Nếu ứng dụng không có native dependency và chỉ phát hành JAR, pipeline có thể build artifact một lần rồi kiểm thử trên nhiều target. Nếu có native code, có thể vẫn dùng chung JAR nhưng cần build, tải hoặc đóng gói native artifact riêng theo target.
+If an application has no native dependencies and only publishes a JAR, the pipeline can build the artifact once and test it across multiple targets. If native code exists, the JAR may still be shared, while native artifacts must be built, downloaded, or packaged per target.
 
-Một pipeline CI đa nền tảng nên:
+A multi-platform CI pipeline should:
 
-1. Build bytecode với `--release` phù hợp và tạo JAR ứng dụng.
-2. Xác định target OS, CPU, libc/ABI và JDK vendor/version.
-3. Lấy native dependency đúng target hoặc build từ source bằng toolchain tương ứng.
-4. Tạo runtime image bằng JDK đúng nền tảng nếu dùng `jlink`.
-5. Đóng gói installer bằng công cụ và môi trường phù hợp target nếu dùng `jpackage`.
-6. Chạy unit/integration test trên runner hoặc máy ảo đúng kiến trúc và OS.
-7. Lưu artifact theo tên target rõ ràng và checksum/digest để phát hành, rollback.
+1. Build bytecode with an appropriate `--release` and create the application JAR.
+2. Identify target OS, CPU, libc/ABI, and JDK vendor/version.
+3. Fetch target-matched native dependencies or build from source using the appropriate toolchain.
+4. Create runtime images with a platform-matched JDK if using `jlink`.
+5. Package installers with tools and environments matching the target if using `jpackage`.
+6. Run unit/integration tests on runners or VMs matching the target architecture and OS.
+7. Store artifacts with clear target names and checksums/digests for release and rollback.
 
-Ví dụ cách đặt tên artifact:
+Example artifact naming:
 
 ```text
 orders-service-2.4.0.jar
@@ -208,40 +208,40 @@ orders-service-2.4.0-linux-x64-glibc.tar.gz
 orders-service-2.4.0-linux-arm64-musl.tar.gz
 ```
 
-Nếu các gói nền tảng chỉ khác runtime và native library, có thể giữ chung phiên bản JAR rồi đóng gói các thành phần nền tảng bên ngoài. Cách tổ chức cụ thể phụ thuộc yêu cầu cài đặt và cập nhật của ứng dụng.
+If platform packages only differ in runtime and native libraries, you can keep a shared JAR version and package platform-specific components externally. Specific organization depends on the application's installation and update requirements.
 
-## 10. Lỗi thường gặp khi trộn sai kiến trúc
+## 10. Common errors when mixing incompatible architectures
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng điều tra |
+| Symptom | Common cause | Investigation steps |
 |---|---|---|
-| `UnsupportedClassVersionError` | JDK chạy ứng dụng quá cũ so với class-file version | Kiểm tra `java -version`, build JDK và `--release` |
-| `UnsatisfiedLinkError` | Không tìm thấy native library, sai kiến trúc, sai ABI hoặc thiếu dependency | Kiểm tra đường dẫn nạp, kiến trúc và dependency của `.so`/DLL |
-| Windows báo `Bad Image` hoặc không thể nạp DLL | DLL sai kiến trúc, thiếu dependency hoặc binary không hợp lệ | Kiểm tra PE machine type và danh sách DLL phụ thuộc |
-| Linux báo `wrong ELF class` hoặc `Exec format error` | Binary sai word size/CPU hoặc executable không đúng kiến trúc | Dùng `file`, `readelf -h` và xác nhận target |
-| `Error loading shared library` hoặc symbol không tìm thấy | Sai libc/ABI hoặc thiếu shared library | Kiểm tra loader, `NEEDED`, glibc/musl và phiên bản dependency |
-| Chỉ một chức năng mới lỗi | Native library chỉ được nạp khi chức năng đó chạy | Tạo integration test bao phủ đường chức năng và kiểm tra runtime load |
+| `UnsupportedClassVersionError` | JDK running the application is too old for the class-file version | Check `java -version`, build JDK, and `--release` |
+| `UnsatisfiedLinkError` | Native library not found, wrong architecture, wrong ABI, or missing dependency | Check load path, architecture, and dependencies of `.so`/DLL |
+| Windows reports `Bad Image` or fails to load DLL | Wrong DLL architecture, missing dependency, or invalid binary | Check PE machine type and list of dependent DLLs |
+| Linux reports `wrong ELF class` or `Exec format error` | Binary has wrong word size/CPU or executable architecture mismatch | Use `file`, `readelf -h`, and verify target |
+| `Error loading shared library` or symbol not found | Wrong libc/ABI or missing shared library | Check loader, `NEEDED`, glibc/musl, and dependency versions |
+| Only one feature fails | Native library is only loaded when that feature runs | Create integration tests covering that feature path and check runtime loading |
 
-Không phải lỗi nào khi chạy trên ARM64 cũng do bytecode. Nếu ứng dụng khởi động được nhưng lỗi khi nạp một `.dll` hoặc `.so`, hãy kiểm tra native dependency trước khi biên dịch lại mã Java.
+Not every error when running on ARM64 is caused by bytecode. If an application starts up but fails when loading a `.dll` or `.so`, check native dependencies before recompiling Java code.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-release checklist
 
-- [ ] Xác nhận JDK vendor, version, OS và kiến trúc của tiến trình thực tế.
-- [ ] Xác nhận class-file version và API Java mà ứng dụng yêu cầu.
-- [ ] Lập danh sách JNI/JNA, Java agent native và native library bắc cầu.
-- [ ] Kiểm tra định dạng binary, CPU architecture, ABI/libc và shared-library dependencies.
-- [ ] Xác nhận executable phụ trợ tương thích với hệ điều hành đích.
-- [ ] Tạo runtime image và installer đúng target nếu ứng dụng đóng gói JVM.
-- [ ] Chạy integration test trên từng target OS/CPU/libc được hỗ trợ.
-- [ ] Ghi rõ target trong artifact name, release metadata và tài liệu vận hành.
+- [ ] Verify JDK vendor, version, OS, and architecture of the actual running process.
+- [ ] Verify class-file version and Java APIs required by the application.
+- [ ] Inventory JNI/JNA, native Java agents, and transitive native libraries.
+- [ ] Inspect binary format, CPU architecture, ABI/libc, and shared-library dependencies.
+- [ ] Confirm helper executables are compatible with the target OS.
+- [ ] Build target-specific runtime images and installers if the app bundles a JVM.
+- [ ] Run integration tests on each supported OS/CPU/libc target.
+- [ ] Record targets clearly in artifact names, release metadata, and operational docs.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- Bytecode Java không gắn với x64 hay ARM64; nó phụ thuộc class-file version và API của JDK.
-- JVM là chương trình native, cần JDK/JRE phù hợp OS và CPU.
-- JIT sinh mã máy theo kiến trúc của JVM đang chạy.
-- JNI/JNA library được nạp vào JVM phải khớp kiến trúc tiến trình và ABI hệ điều hành.
-- Executable gọi qua `ProcessBuilder` là process riêng, tuân theo khả năng chạy binary của OS.
-- JAR thuần Java thường dùng chung; runtime image, installer và native artifact có thể cần gói riêng.
-- Native Image là mô hình biên dịch/đóng gói khác với chạy bytecode trên JVM.
+- Java bytecode is not tied to x64 or ARM64; it depends on class-file version and JDK APIs.
+- The JVM is a native program requiring an OS- and CPU-matched JDK/JRE.
+- JIT generates machine code for the architecture of the running JVM.
+- JNI/JNA libraries loaded into the JVM must match the process architecture and OS ABI.
+- Executables invoked via `ProcessBuilder` are separate processes and follow the OS's binary execution rules.
+- Pure Java JARs can usually be shared; runtime images, installers, and native artifacts may require separate packages.
+- Native Image is a different compilation/packaging model from running bytecode on the JVM.
 
-Khi tách rõ bytecode, JVM và native dependency, việc triển khai Java đa nền tảng trở nên dễ dự đoán hơn. Hãy dùng chung JAR khi có thể, tạo runtime và native artifact đúng target, rồi xác nhận bằng kiểm thử trên chính môi trường triển khai.
+Separating bytecode, the JVM, and native dependencies makes multi-platform Java deployment much more predictable. Share JARs when possible, produce target-specific runtime and native artifacts, and verify by testing directly in the deployment environment.

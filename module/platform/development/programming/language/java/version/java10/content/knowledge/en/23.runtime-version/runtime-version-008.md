@@ -1,15 +1,15 @@
-# Runtime.Version: `equals`, `equalsIgnoreOptional` và `hashCode` trong Java 10+
+# Runtime.Version: `equals`, `equalsIgnoreOptional`, and `hashCode` in Java 10+
 
-## 1. Mục tiêu và nguyên tắc cốt lõi
+## 1. Objectives and Core Principles
 
-Khi Java cần xác định **hai phiên bản runtime có phải cùng một phiên bản hay không**, `java.lang.Runtime.Version` cung cấp hai định nghĩa “bằng nhau” khác nhau:
+When Java needs to determine **whether two runtime versions are the same version**, `java.lang.Runtime.Version` provides two different definitions of "equality":
 
-1. **`equals(Object)`**: hai phiên bản bằng nhau khi chúng đại diện **cùng phiên bản đầy đủ**, bao gồm **thông tin tùy chọn `OPT`**.
-2. **`equalsIgnoreOptional(Object)`**: so sánh phiên bản **bỏ qua duy nhất phần thông tin nhận diện build tùy chọn `OPT`**; các phần khác vẫn phải tương đương.
+1. **`equals(Object)`**: two versions are equal when they represent the **same full version**, including the **optional information `OPT`**.
+2. **`equalsIgnoreOptional(Object)`**: compares versions **ignoring only the optional build identification info `OPT`**; all other parts must still be equivalent.
 
-`hashCode()` là **hàm băm chuẩn của đối tượng**, tương ứng với hợp đồng `equals(Object)`. **Không có `hashCodeIgnoreOptional()` trong API `Runtime.Version`**. Điều này đặc biệt quan trọng khi dùng phiên bản làm khóa `HashMap` hoặc phần tử `HashSet`.
+`hashCode()` is the **standard hash function of the object**, matching the `equals(Object)` contract. **There is no `hashCodeIgnoreOptional()` in the `Runtime.Version` API**. This is especially important when using versions as keys in a `HashMap` or elements in a `HashSet`.
 
-Ví dụ trực quan:
+Intuitive example:
 
 ~~~java
 Runtime.Version a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -19,7 +19,7 @@ System.out.println(a.equals(b));               // false
 System.out.println(a.equalsIgnoreOptional(b)); // true
 ~~~
 
-`a` và `b` có cùng các thành phần phần số `21.0.2` và BUILD `13`, nhưng `OPT` lần lượt là `LTS` và `vendor`:
+`a` and `b` share the same numeric components `21.0.2` and BUILD `13`, yet their `OPT` values are `LTS` and `vendor` respectively:
 
 ~~~text
 21.0.2+13-LTS
@@ -33,13 +33,13 @@ System.out.println(a.equalsIgnoreOptional(b)); // true
 └───────────── VNUM = 21.0.2
 ~~~
 
-**Kết luận:** `equalsIgnoreOptional` **không phải** phép so sánh lỏng lẻo “chỉ so số Java chính”. Nó **vẫn xét các thành phần số phiên bản, PRE và BUILD**. Chỉ OPT bị bỏ qua.
+**Conclusion:** `equalsIgnoreOptional` is **not** a loose comparison that "only compares the main Java number." It **still evaluates numeric version components, PRE, and BUILD**. Only OPT is ignored.
 
-`Runtime.Version` được đưa vào Java 9, còn mô hình phiên bản phát hành theo thời gian và các tên thành phần `FEATURE/INTERIM/UPDATE/PATCH` được xác lập trong Java 10 theo **JEP 322**. Những phương thức `equals`, `equalsIgnoreOptional`, `hashCode` và các phương thức so sánh tương ứng **vẫn là API hiện hành**.
+`Runtime.Version` was introduced in Java 9, while the time-based release versioning model and component names `FEATURE/INTERIM/UPDATE/PATCH` were established in Java 10 under **JEP 322**. The `equals`, `equalsIgnoreOptional`, `hashCode`, and corresponding comparison methods **remain current APIs**.
 
-## 2. Nhắc nhanh cấu trúc phiên bản — đặc biệt là `OPT`
+## 2. Quick Recap of Version Structure — Especially `OPT`
 
-Một version string chuẩn được `Runtime.Version.parse` chấp nhận có phần số `VNUM`, sau đó tùy chọn thêm `PRE`, `BUILD` và `OPT`. Cú pháp có những dạng sau:
+A standard version string accepted by `Runtime.Version.parse` has numeric part `VNUM`, optionally followed by `PRE`, `BUILD`, and `OPT`. The syntax takes these forms:
 
 ~~~text
 $VNUM(-$PRE)?+$BUILD(-$OPT)?
@@ -47,24 +47,24 @@ $VNUM-$PRE(-$OPT)?
 $VNUM(+-$OPT)?
 ~~~
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `VNUM` | `21.0.2` | Các thành phần số của phiên bản |
-| `PRE` | `ea` trong `21-ea+13` | Nhãn tiền phát hành |
-| `BUILD` | `13` trong `21+13` | Số bản dựng |
-| `OPT` | `LTS` trong `21+13-LTS` | Thông tin nhận diện build bổ sung |
+| `VNUM` | `21.0.2` | Numeric version components |
+| `PRE` | `ea` in `21-ea+13` | Pre-release label |
+| `BUILD` | `13` in `21+13` | Build number |
+| `OPT` | `LTS` in `21+13-LTS` | Additional build identifying info |
 
-Một số trường hợp phân biệt cần thuộc:
+Distinctions to memorize:
 
 ~~~text
-21-ea        → PRE=ea, BUILD vắng mặt, OPT vắng mặt
-21+-ea       → PRE vắng mặt, BUILD vắng mặt, OPT=ea
-21+13        → PRE vắng mặt, BUILD=13, OPT vắng mặt
-21+13-LTS    → PRE vắng mặt, BUILD=13, OPT=LTS
-21-ea+13     → PRE=ea, BUILD=13, OPT vắng mặt
+21-ea        → PRE=ea, BUILD absent, OPT absent
+21+-ea       → PRE absent, BUILD absent, OPT=ea
+21+13        → PRE absent, BUILD=13, OPT absent
+21+13-LTS    → PRE absent, BUILD=13, OPT=LTS
+21-ea+13     → PRE=ea, BUILD=13, OPT absent
 ~~~
 
-Không thể chỉ tách chuỗi theo dấu `-` rồi kết luận nhãn phía sau là PRE, vì `-LTS` sau BUILD lại là OPT. API đã có các getter chuẩn:
+You cannot simply split the string on `-` and assume the trailing label is PRE, because `-LTS` after BUILD is OPT. The API provides standard getters:
 
 ~~~java
 Runtime.Version version =
@@ -76,19 +76,19 @@ System.out.println(version.build().orElse(-1));      // 13
 System.out.println(version.optional().orElse("?"));  // LTS
 ~~~
 
-`pre()` và `optional()` trả `Optional<String>`; `build()` trả `Optional<Integer>`; `version()` trả `List<Integer>` không sửa được. Nếu không có thành phần, `Optional` rỗng — **khác với việc có BUILD=0**.
+`pre()` and `optional()` return `Optional<String>`; `build()` returns `Optional<Integer>`; `version()` returns an unmodifiable `List<Integer>`. Absence yields an empty `Optional` — **distinct from having BUILD=0**.
 
-Bản thân nhãn OPT như `LTS` là **metadata của chuỗi phiên bản**; `equalsIgnoreOptional` bỏ qua nhãn này cho mục đích so sánh, nhưng không chứng minh hai nhà cung cấp JDK có bản vá, giấy phép, cam kết hỗ trợ hay chất lượng tương đương.
+An OPT label like `LTS` itself is **version-string metadata**; `equalsIgnoreOptional` ignores this label for comparison purposes, but does not prove two JDK vendors have equivalent patches, licenses, support commitments, or quality.
 
-## 3. `equals(Object)` — tính bằng nhau đầy đủ
+## 3. `equals(Object)` — Full Equality
 
-Chữ ký:
+Signature:
 
 ~~~java
 public boolean equals(Object obj)
 ~~~
 
-Hai `Runtime.Version` bằng nhau theo `equals` khi đại diện **cùng version string theo mô hình của `Runtime.Version`**. Điều đó bao gồm những thành phần đã được parser nhận diện, **kể cả `OPT`**.
+Two `Runtime.Version` instances are equal under `equals` when they represent the **same version string under the `Runtime.Version` model**. That includes all components recognized by the parser, **including `OPT`**.
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -99,11 +99,11 @@ System.out.println(a.equals(same));          // true
 System.out.println(a.equals(otherOptional)); // false
 ~~~
 
-**Không phải so tham chiếu:** `a` và `same` được tạo bằng hai lời gọi `parse` riêng, nhưng vẫn **bằng nhau về giá trị**.
+**Not reference comparison:** `a` and `same` were created by two separate `parse` calls, yet they are **equal by value**.
 
-Không viết `a == same` để xác định chúng cùng phiên bản. `Runtime.Version` là **value-based class**; dùng reference equality `==`, `System.identityHashCode(...)` hoặc monitor synchronization dựa trên identity là cách làm nên tránh. Giá trị được so bằng `equals`.
+Do not write `a == same` to determine whether they are the same version. `Runtime.Version` is a **value-based class**; using reference equality `==`, `System.identityHashCode(...)`, or identity-based monitor synchronization should be avoided. Values are compared with `equals`.
 
-### `equals(null)` và đối tượng sai kiểu
+### `equals(null)` and Wrong-Type Objects
 
 ~~~java
 var v = Runtime.Version.parse("21+13-LTS");
@@ -112,23 +112,23 @@ System.out.println(v.equals(null));          // false
 System.out.println(v.equals("21+13-LTS"));   // false
 ~~~
 
-`String` chứa cùng chữ không phải một `Runtime.Version`. Hãy gọi `Runtime.Version.parse(...)` khi muốn chuyển **chuỗi phiên bản hợp lệ** thành đối tượng, rồi mới so sánh với một `Runtime.Version` khác.
+A `String` with the same text is not a `Runtime.Version`. Call `Runtime.Version.parse(...)` when converting a **valid version string** into an object before comparing it with another `Runtime.Version`.
 
-### Không nhầm với `toString()` hoặc chuẩn hóa một tên sản phẩm
+### Do Not Confuse with `toString()` or Normalizing a Product Name
 
-`Runtime.Version.toString()` trả chuỗi phiên bản được đại diện. Nó **không** chứa tất cả metadata về nhà cung cấp, tên JVM, tên OS, đường dẫn cài đặt, chính sách patch hoặc thông tin bản phân phối.
+`Runtime.Version.toString()` returns the represented version string. It does **not** include all metadata about vendor, JVM name, OS name, installation path, patch policy, or distribution details.
 
-Nếu hai chuỗi có OPT khác nhau, `equals` phân biệt chúng theo thông tin version string. Nhưng **`equals` không phải phép kiểm tra hai runtime có cùng binary hay cùng bảo mật**; muốn xác minh các điều kiện đó cần thông tin khác ngoài phiên bản.
+If two strings have different OPT, `equals` distinguishes them according to version-string info. Yet **`equals` is not a check that two runtimes share the same binary or security status**; verifying those requires info outside the version string.
 
-## 4. `equalsIgnoreOptional(Object)` — chỉ bỏ qua `OPT`
+## 4. `equalsIgnoreOptional(Object)` — Ignoring Only `OPT`
 
-Chữ ký:
+Signature:
 
 ~~~java
 public boolean equalsIgnoreOptional(Object obj)
 ~~~
 
-Phương thức giữ nguyên kiểm tra kiểu đối tượng và so sánh các thành phần phiên bản, nhưng **bỏ qua thông tin build tùy chọn `OPT`**.
+This method preserves type checking and version component comparison while **ignoring the optional build information `OPT`**.
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -139,11 +139,11 @@ System.out.println(a.equalsIgnoreOptional(b));          // true
 System.out.println(a.equalsIgnoreOptional(noOptional)); // true
 ~~~
 
-Trong cả hai phép so sánh trên, **VNUM, PRE và BUILD đều giống nhau**; chỉ OPT thay đổi hoặc bị bỏ hẳn.
+In both comparisons above, **VNUM, PRE, and BUILD are identical**; only OPT changed or was omitted entirely.
 
-### Những gì `equalsIgnoreOptional` KHÔNG bỏ qua
+### What `equalsIgnoreOptional` Does NOT Ignore
 
-**1. Không bỏ qua BUILD**
+**1. Does not ignore BUILD**
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -152,9 +152,9 @@ var b = Runtime.Version.parse("21.0.2+14-vendor");
 System.out.println(a.equalsIgnoreOptional(b)); // false
 ~~~
 
-`13` và `14` là hai BUILD khác nhau. `IgnoreOptional` không biến thành “ignore build”.
+`13` and `14` are two different BUILDs. `IgnoreOptional` does not mean "ignore build."
 
-**2. Không bỏ qua PRE**
+**2. Does not ignore PRE**
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -163,9 +163,9 @@ var b = Runtime.Version.parse("21.0.2-ea+13-LTS");
 System.out.println(a.equalsIgnoreOptional(b)); // false
 ~~~
 
-`b` có PRE `ea`, còn `a` không có PRE, nên chúng không tương đương theo cách bỏ OPT.
+`b` has PRE `ea`, while `a` has no PRE, so they are not equivalent even when ignoring OPT.
 
-**3. Không bỏ qua phần số VNUM**
+**3. Does not ignore VNUM numeric parts**
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -174,9 +174,9 @@ var b = Runtime.Version.parse("21.0.3+13-vendor");
 System.out.println(a.equalsIgnoreOptional(b)); // false
 ~~~
 
-`UPDATE` khác nhau giữa `21.0.2` và `21.0.3`, nên bỏ OPT cũng không giúp hai phiên bản bằng nhau.
+`UPDATE` differs between `21.0.2` and `21.0.3`, so ignoring OPT does not make the two versions equal.
 
-**4. Không biến input `null` hoặc sai kiểu thành phiên bản hợp lệ**
+**4. Does not turn `null` or wrong-type input into a valid version**
 
 ~~~java
 var v = Runtime.Version.parse("21.0.2+13-LTS");
@@ -186,60 +186,60 @@ System.out.println(
         v.equalsIgnoreOptional("21.0.2+13-LTS"));  // false
 ~~~
 
-Giống `equals`, phương thức yêu cầu đối tượng còn lại là `Runtime.Version` để so. Khi đối số là kiểu khác, không có quá trình parse chuỗi tự động.
+Like `equals`, the method requires the other object to be a `Runtime.Version`. When the argument is another type, no automatic string parsing occurs.
 
-### Khi nào nên bỏ OPT?
+### When Should OPT Be Ignored?
 
-Hữu ích khi hỏi: “Hai build có **cùng số phiên bản, PRE và BUILD**, nhưng nhãn bổ sung có khác không quan trọng đối với bài toán này?”
+Useful when asking: "Do two builds have the **same version numbers, PRE, and BUILD**, while differing extra labels do not matter for this task?"
 
-Ví dụ:
+Examples:
 
-- Gộp những dòng log có cùng `21.0.2+13` nhưng nhãn build `LTS`, `vendor` khác nhau, **nếu ứng dụng chủ động chọn bỏ qua OPT**.
-- So bản runtime ở mức VNUM/PRE/BUILD khi chính sách chỉ yêu cầu những thành phần này.
-- Tổ chức báo cáo tương đương theo một “version core”, không tính chuỗi nhận diện tùy chọn.
+- Grouping log lines sharing `21.0.2+13` despite different build labels like `LTS` or `vendor`, **if the application deliberately chooses to ignore OPT**.
+- Comparing runtimes at the VNUM/PRE/BUILD level when policy only specifies those components.
+- Organizing equivalence reports around a "version core," excluding optional identifying strings.
 
-Không nên bỏ OPT khi chính thông tin nhận diện nhà phân phối là tiêu chí bắt buộc để phân biệt gói hoặc điều tra lỗi. Và **không nên kết luận hai bản build thực sự giống byte-for-byte** chỉ từ kết quả `equalsIgnoreOptional=true`.
+Do not ignore OPT when distributor identification itself is required to distinguish packages or debug issues. And **do not conclude two builds are byte-for-byte identical** solely from `equalsIgnoreOptional=true`.
 
-## 5. Bảng so sánh các trường hợp
+## 5. Comparison Table of Cases
 
-Giả sử `a` là `21.0.2+13-LTS`:
+Assume `a` is `21.0.2+13-LTS`:
 
-| Đối tượng `b` | `a.equals(b)` | `a.equalsIgnoreOptional(b)` | Lý do |
+| Object `b` | `a.equals(b)` | `a.equalsIgnoreOptional(b)` | Reason |
 | --- | --- | --- | --- |
-| `21.0.2+13-LTS` | `true` | `true` | Mọi thành phần trùng |
-| `21.0.2+13-vendor` | `false` | `true` | Chỉ khác OPT |
-| `21.0.2+13` | `false` | `true` | Chỉ thiếu OPT |
-| `21.0.2+14-LTS` | `false` | `false` | BUILD khác |
-| `21.0.2-ea+13-LTS` | `false` | `false` | PRE khác |
-| `21.0.3+13-LTS` | `false` | `false` | VNUM khác |
-| `null` | `false` | `false` | Không phải Version |
-| `"21.0.2+13-LTS"` kiểu String | `false` | `false` | Sai kiểu đối tượng |
+| `21.0.2+13-LTS` | `true` | `true` | All components match |
+| `21.0.2+13-vendor` | `false` | `true` | Differs only in OPT |
+| `21.0.2+13` | `false` | `true` | Only missing OPT |
+| `21.0.2+14-LTS` | `false` | `false` | BUILD differs |
+| `21.0.2-ea+13-LTS` | `false` | `false` | PRE differs |
+| `21.0.3+13-LTS` | `false` | `false` | VNUM differs |
+| `null` | `false` | `false` | Not a Version |
+| `"21.0.2+13-LTS"` of type String | `false` | `false` | Wrong object type |
 
-Bảng cho thấy rõ quan hệ: **`a.equals(b) == true` luôn kéo theo `a.equalsIgnoreOptional(b) == true`**. Chiều ngược lại **không đúng**, vì hai chuỗi có thể khác OPT.
+The table clearly shows the relationship: **`a.equals(b) == true` always implies `a.equalsIgnoreOptional(b) == true`**. The converse is **false**, because two strings can differ in OPT.
 
-Khi ứng dụng chuyển từ so sánh đầy đủ sang bỏ OPT, nó **nới nhóm tương đương** bằng cách gộp các nhãn tùy chọn; không được tự gộp các phiên bản khác BUILD/PRE/VNUM.
+When an application switches from full comparison to ignoring OPT, it **broadens the equivalence group** by merging optional labels; it must never merge versions differing in BUILD/PRE/VNUM.
 
-## 6. `hashCode()` — hợp đồng của `equals`, KHÔNG phải `equalsIgnoreOptional`
+## 6. `hashCode()` — Contract of `equals`, NOT `equalsIgnoreOptional`
 
-Chữ ký:
+Signature:
 
 ~~~java
 public int hashCode()
 ~~~
 
-`Runtime.Version.hashCode()` trả về một giá trị băm phục vụ các cấu trúc như `HashMap` và `HashSet`. Hợp đồng Java `Object.hashCode` quy định:
+`Runtime.Version.hashCode()` returns a hash value serving structures like `HashMap` and `HashSet`. Java's `Object.hashCode` contract specifies:
 
-> Nếu hai đối tượng bằng nhau theo `equals(Object)`, chúng phải có cùng hash code trong cùng lần thực thi.
+> If two objects are equal according to `equals(Object)`, they must have the same hash code within the same execution.
 
-Các điều **không** được suy luận:
+Things that **must not** be inferred:
 
-- Hai phiên bản **khác nhau theo `equals`** không bắt buộc phải có hash code khác nhau; **hash collision** là điều có thể xảy ra.
-- Hai phiên bản **bằng nhau theo `equalsIgnoreOptional`** không được bảo đảm có hash code bằng nhau từ hợp đồng `equalsIgnoreOptional`.
-- Không có phương thức `Runtime.Version.hashCodeIgnoreOptional()` trong API hiện hành.
-- Giá trị số cụ thể của `hashCode()` không phải một mã phiên bản, không nên lưu để trao đổi giữa hệ thống hoặc cố định trong test xuyên JDK.
-- `hashCode()` **không phải** hàm băm mật mã; không dùng để xác thực tính toàn vẹn của file JDK, chữ ký số hay bản build.
+- Two versions **unequal under `equals`** are not required to have distinct hash codes; **hash collisions** can happen.
+- Two versions **equal under `equalsIgnoreOptional`** are not guaranteed to have equal hash codes by the `equalsIgnoreOptional` contract.
+- There is no `Runtime.Version.hashCodeIgnoreOptional()` method in the current API.
+- The specific numeric value of `hashCode()` is not a version code; do not persist it for cross-system exchange or hardcode it in cross-JDK tests.
+- `hashCode()` is **not** a cryptographic hash; do not use it to verify JDK file integrity, digital signatures, or builds.
 
-### Kiểm tra hợp đồng đúng cách
+### Testing the Contract Properly
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -250,9 +250,9 @@ System.out.println(
         a.hashCode() == same.hashCode()); // true
 ~~~
 
-Hai lời gọi `parse` có thể tạo hai đối tượng, nhưng `equals` là `true` nên hash code **phải** giống nhau. Đó là bất biến đáng dùng để kiểm thử.
+Two `parse` calls can create two objects, yet `equals` is `true` so their hash codes **must** match. That is an invariant worth testing.
 
-### Trường hợp bỏ OPT
+### The Ignore-OPT Case
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -262,23 +262,23 @@ System.out.println(a.equalsIgnoreOptional(b)); // true
 System.out.println(a.equals(b));               // false
 ~~~
 
-Ở đây **không được** khẳng định:
+Here you **must not** assert:
 
 ~~~java
-// Không có hợp đồng nào bảo đảm:
+// No contract guarantees:
 // a.hashCode() == b.hashCode()
-// Chỉ vì a.equalsIgnoreOptional(b) == true.
+// Merely because a.equalsIgnoreOptional(b) == true.
 ~~~
 
-Khi dùng băm, `HashMap` và `HashSet` áp dụng hợp đồng **`equals`**, không áp dụng một phương thức so sánh thay thế như `equalsIgnoreOptional`. Nếu muốn băm theo “bỏ OPT”, phải tạo **khóa chuẩn hóa có `equals/hashCode` riêng** hoặc chọn cấu trúc dữ liệu hỗ trợ một chiến lược so sánh phù hợp.
+When hashing, `HashMap` and `HashSet` apply the **`equals`** contract, not an alternative comparison method like `equalsIgnoreOptional`. If you want to hash by "ignoring OPT," create a **normalized key with its own `equals/hashCode`** or pick a data structure supporting an appropriate comparison strategy.
 
-### Không đồng nhất hash với identity
+### Do Not Equate Hash with Identity
 
-`Runtime.Version` là **value-based**. `System.identityHashCode(v)` hay `v == other` phản ánh khía cạnh identity mà người dùng lớp này được khuyên không dựa vào. `v.hashCode()` là hàm băm của **giá trị theo `equals`**, không phải công cụ xác định hai biến tham chiếu cùng một instance.
+`Runtime.Version` is **value-based**. `System.identityHashCode(v)` or `v == other` reflects object identity, which callers of this class are advised not to rely on. `v.hashCode()` is a hash of the **value under `equals`**, not a tool for determining whether two variables reference the same instance.
 
-## 7. Hệ quả với `HashSet` và `HashMap`
+## 7. Implications for `HashSet` and `HashMap`
 
-### `HashSet<Runtime.Version>` giữ hai phiên bản chỉ khác OPT thành hai phần tử
+### `HashSet<Runtime.Version>` Keeps Two Versions Differing Only in OPT as Two Elements
 
 ~~~java
 import java.util.HashSet;
@@ -294,13 +294,13 @@ versions.add(b);
 System.out.println(versions.size()); // 2
 ~~~
 
-Tại sao bằng 2?
+Why is it 2?
 
-`HashSet` dùng `hashCode` và `equals` để xác định phần tử trùng. Do `a.equals(b)` là `false`, chúng là **hai giá trị khác nhau** với `HashSet`, dù `a.equalsIgnoreOptional(b)` là `true`.
+`HashSet` uses `hashCode` and `equals` to determine duplicate elements. Because `a.equals(b)` is `false`, they are **two distinct values** to `HashSet`, even though `a.equalsIgnoreOptional(b)` is `true`.
 
-Không có việc `HashSet` tự “nhìn thấy” phương thức `equalsIgnoreOptional` rồi chọn dùng nó.
+`HashSet` does not somehow "discover" `equalsIgnoreOptional` and choose to use it.
 
-### `contains` vẫn kiểm tra theo `equals`
+### `contains` Also Checks Using `equals`
 
 ~~~java
 Set<Runtime.Version> set = new HashSet<>();
@@ -309,9 +309,9 @@ set.add(a);
 System.out.println(set.contains(b)); // false
 ~~~
 
-Nếu ứng dụng cần một quan hệ bằng nhau không tính OPT, câu lệnh trên **không thực hiện** ý định đó.
+If the application needs an equality relation that disregards OPT, that statement **does not fulfill** that intent.
 
-### `HashMap<Runtime.Version, Value>` cũng phân biệt OPT
+### `HashMap<Runtime.Version, Value>` Also Distinguishes OPT
 
 ~~~java
 import java.util.HashMap;
@@ -323,25 +323,25 @@ notes.put(a, "first");
 System.out.println(notes.get(b)); // null
 ~~~
 
-`notes.get(b)` là `null` vì `b` không bằng `a` theo `equals`, và chỉ có một mục với khóa `a`. Không phải do `HashMap` “chưa hỗ trợ Java 10”; đó là hợp đồng chung của `Map` dựa trên khóa.
+`notes.get(b)` is `null` because `b` does not equal `a` under `equals`, and only key `a` exists in the map. This is not because `HashMap` "lacks Java 10 support"; it is the general `Map` key contract.
 
-**Đừng chọn cách cố ép hai đối tượng phiên bản có hash code giống nhau** bằng thủ thuật. Hash code trùng không khiến `equals` thành true; map vẫn có thể giữ hai khóa khác nhau trong cùng bucket.
+**Do not try to force two version objects to have identical hash codes** with workarounds. Colliding hash codes do not make `equals` true; the map will still store two distinct keys in the same bucket.
 
-## 8. So sánh tự nhiên và so sánh bỏ `OPT`
+## 8. Natural Comparison and Ignoring `OPT`
 
-`Runtime.Version` triển khai `Comparable<Runtime.Version>`. Nó có hai cách sắp xếp:
+`Runtime.Version` implements `Comparable<Runtime.Version>`. It has two ways to sort:
 
 ~~~java
 int full = a.compareTo(b);
 int ignoringOpt = a.compareToIgnoreOptional(b);
 ~~~
 
-Theo tài liệu:
+According to documentation:
 
-- `compareTo` xét lần lượt **VNUM → PRE → BUILD → OPT**.
-- `compareToIgnoreOptional` xét tương tự nhưng **bỏ OPT**.
+- `compareTo` checks **VNUM → PRE → BUILD → OPT** in sequence.
+- `compareToIgnoreOptional` checks similarly while **omitting OPT**.
 
-Tính nhất quán rất quan trọng:
+Consistency is vital:
 
 ~~~text
 a.compareTo(b) == 0
@@ -351,9 +351,9 @@ a.compareToIgnoreOptional(b) == 0
      ↔ a.equalsIgnoreOptional(b)
 ~~~
 
-Đây là lý do Javadoc khuyên **dùng phương thức so sánh đúng cặp với phương thức bằng nhau tương ứng**.
+This is why the Javadoc advises **pairing the comparison method with its matching equality method**.
 
-Ví dụ:
+Example:
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -363,11 +363,11 @@ System.out.println(a.compareTo(b) != 0);              // true
 System.out.println(a.compareToIgnoreOptional(b) == 0); // true
 ~~~
 
-Không nên trộn một phép kiểm tra “đã bằng nhau” theo `equalsIgnoreOptional` với một thuật toán sắp xếp theo `compareTo` rồi kỳ vọng cùng quy tắc chia nhóm.
+Do not mix an "already equal" check under `equalsIgnoreOptional` with a sorting algorithm using `compareTo` and expect the same grouping behavior.
 
-### Không nhầm `compareToIgnoreOptional` với chỉ so FEATURE
+### Do Not Confuse `compareToIgnoreOptional` with Comparing FEATURE Only
 
-Hai phiên bản có FEATURE giống nhau, nhưng khác BUILD, vẫn khác theo `compareToIgnoreOptional`:
+Two versions with the same FEATURE, yet different BUILDs, still differ under `compareToIgnoreOptional`:
 
 ~~~java
 var b13 = Runtime.Version.parse("21.0.2+13-LTS");
@@ -377,11 +377,11 @@ System.out.println(
         b13.compareToIgnoreOptional(b14) < 0); // true
 ~~~
 
-Nếu nghiệp vụ chỉ quan tâm tính tương thích **theo FEATURE**, hãy dùng `feature()` hoặc chính sách phù hợp. Đừng diễn đạt “bỏ OPT” như “bỏ hết metadata build”.
+If business logic only cares about compatibility **by FEATURE**, use `feature()` or an appropriate policy. Do not describe "ignore OPT" as "ignore all build metadata."
 
-## 9. `TreeSet` với Comparator bỏ `OPT`: tiện nhưng phải biết giới hạn
+## 9. `TreeSet` with an `OPT`-Ignoring Comparator: Convenient, but Know the Limits
 
-`TreeSet` dùng thứ tự của comparator để quyết định **hai phần tử có cùng khóa sắp xếp** hay không. Có thể truyền:
+`TreeSet` uses its comparator's ordering to decide whether **two elements share the same sort key**. You can pass:
 
 ~~~java
 import java.util.TreeSet;
@@ -399,21 +399,21 @@ System.out.println(versions.size()); // 1
 System.out.println(versions.contains(b)); // true
 ~~~
 
-`compareToIgnoreOptional(a,b) == 0`, nên TreeSet coi hai giá trị là cùng một vị trí trong cấu trúc sắp xếp và chỉ giữ một đại diện. **Không có nghĩa `a.equals(b)` đổi thành true**, và cũng không làm thay đổi `hashCode`.
+`compareToIgnoreOptional(a,b) == 0`, so `TreeSet` treats the two values as occupying the same position in the sorted structure and keeps only one representative. **It does not turn `a.equals(b)` into true**, nor does it alter `hashCode`.
 
-**Cảnh báo về hợp đồng `Set`:** Java Collections Framework khuyến nghị comparator dùng cho sorted sets **nhất quán với `equals`**. Comparator bỏ OPT **không nhất quán** với `Runtime.Version.equals`, nên `TreeSet` này có thể hoạt động theo thứ tự sắp xếp được mong muốn nhưng không còn tuân thủ đầy đủ hợp đồng `Set` dựa trên `equals`. Những thao tác khi tương tác với collections khác, kiểm tra equality hoặc chuyển đổi cấu trúc có thể gây bất ngờ.
+**Warning regarding the `Set` contract:** The Java Collections Framework recommends that comparators used for sorted sets be **consistent with `equals`**. The ignore-OPT comparator is **inconsistent** with `Runtime.Version.equals`, so this `TreeSet` may sort as desired while no longer obeying the full `equals`-based `Set` contract. Operations interacting with other collections, equality checks, or conversions can produce surprises.
 
-Vì thế, nếu ứng dụng thực sự cần **một nhóm bản build bỏ OPT** và muốn dùng `HashSet`/`HashMap` chuẩn, tốt hơn là tạo **kiểu khóa chuẩn hóa** riêng như phần tiếp theo. Dùng comparator bỏ OPT chủ yếu khi đã hiểu rõ và chấp nhận ngữ nghĩa nhất quán theo comparator, không coi nó như thay thế tổng quát cho `equals`.
+Therefore, if an application genuinely needs **a set of builds ignoring OPT** and wants to use standard `HashSet`/`HashMap`, it is better to create a custom **normalized key type** as shown next. Use the ignore-OPT comparator primarily when you fully understand and accept comparator-consistent semantics, not as a general substitute for `equals`.
 
-### `TreeMap` tương tự
+### `TreeMap` Is Similar
 
-`TreeMap` cũng phân biệt các khóa dựa trên comparator. Với comparator bỏ OPT, `put(a, value1)` rồi `put(b, value2)` có thể cập nhật giá trị tại cùng một vị trí so sánh, thay vì tạo hai mục. Nếu cần vừa giữ cả hai phiên bản chính xác vừa biết chúng cùng “version core”, hãy lưu cấu trúc dữ liệu phản ánh cả hai lớp định danh.
+`TreeMap` also distinguishes keys via its comparator. With the ignore-OPT comparator, `put(a, value1)` followed by `put(b, value2)` will update the value at the same comparison slot rather than creating two entries. If you need both to retain exact versions and know they share a "version core," store a data structure reflecting both layers of identity.
 
-## 10. Giải pháp cho HashMap/HashSet khi cần bỏ OPT: kiểu khóa chuẩn hóa
+## 10. Solution for HashMap/HashSet When OPT Must Be Ignored: A Normalized Key Type
 
-Nếu nghiệp vụ muốn các phiên bản bằng nhau khi **VNUM, PRE và BUILD giống nhau** bất kể OPT, hãy xác định một kiểu **key** mà `equals/hashCode` của nó cũng bỏ OPT.
+If business logic wants versions to be equal when **VNUM, PRE, and BUILD match** regardless of OPT, define a **key** type whose own `equals/hashCode` also ignores OPT.
 
-Với Java 17+ có thể dùng `record` để có `equals` và `hashCode` tự động, bao gồm chính xác những field được khai báo:
+With Java 17+, you can use a `record` to get `equals` and `hashCode` automatically covering exactly the declared fields:
 
 ~~~java
 import java.util.List;
@@ -432,15 +432,15 @@ record CoreVersion(
 }
 ~~~
 
-**Đây là một khai báo `record` minh họa**, không có `main` độc lập. `record` là tính năng chuẩn được đưa vào Java 16, nên ví dụ yêu cầu **JDK 17+**; các phương thức `Runtime.Version` đang học vẫn thuộc API Java 10+.
+**This is an illustrative `record` declaration**, without a standalone `main`. `record` became a standard feature in Java 16, so the example requires **JDK 17+**; the `Runtime.Version` methods being learned still belong to the Java 10+ API.
 
-Các trường khóa:
+Key fields:
 
-1. `numbers`: danh sách `VNUM` gồm các thành phần số.
-2. `pre`: nhãn PRE hoặc `null` nếu không có.
-3. `build`: BUILD hoặc `null` nếu không có — **phân biệt với BUILD=0**.
+1. `numbers`: `VNUM` list of numeric components.
+2. `pre`: PRE label or `null` if absent.
+3. `build`: BUILD or `null` if absent — **distinct from BUILD=0**.
 
-**Không khai báo OPT**, nên record tự động so sánh/băm trên các thành phần **không bao gồm OPT**. `List.copyOf(v.version())` tạo danh sách số không sửa được; `version()` cũng trả danh sách unmodifiable, nhưng copy phòng vệ làm ý định của khóa rõ ràng.
+**OPT is not declared**, so the record automatically compares/hashes on the components **excluding OPT**. `List.copyOf(v.version())` yields an unmodifiable numeric list; `version()` already returns an unmodifiable list, yet defensive copying makes the key's intent clear.
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -450,7 +450,7 @@ System.out.println(CoreVersion.of(a).equals(CoreVersion.of(b)));
 // true
 ~~~
 
-### HashSet dùng CoreVersion
+### HashSet Using CoreVersion
 
 ~~~java
 var keys = new java.util.HashSet<CoreVersion>();
@@ -461,11 +461,11 @@ keys.add(CoreVersion.of(b));
 System.out.println(keys.size()); // 1
 ~~~
 
-Lúc này `HashSet` dùng `CoreVersion.equals` và `CoreVersion.hashCode` sinh từ các trường record. Cả hai đều **cùng bỏ qua OPT** vì kiểu khóa không có trường này, nên hợp đồng băm và bằng nhau **nhất quán**.
+Now `HashSet` uses `CoreVersion.equals` and `CoreVersion.hashCode` generated from the record fields. Both **simultaneously ignore OPT** because the key type omits that field, keeping the hashing and equality contracts **consistent**.
 
-Đây là sự khác biệt quan trọng so với việc dùng trực tiếp `Runtime.Version` làm khóa rồi cố xử lý bằng `equalsIgnoreOptional` bên ngoài.
+This is a key difference from using `Runtime.Version` directly as a key and trying to work around it externally with `equalsIgnoreOptional`.
 
-### Trường hợp không có BUILD và BUILD=0
+### Case of Absent BUILD vs. BUILD=0
 
 ~~~java
 var absent = CoreVersion.of(Runtime.Version.parse("21"));
@@ -474,15 +474,15 @@ var zero = CoreVersion.of(Runtime.Version.parse("21+0"));
 System.out.println(absent.equals(zero)); // false
 ~~~
 
-Ở đây `build=null` và `build=0` khác nhau. Điều đó phù hợp với ý định “bỏ OPT nhưng giữ BUILD”. Nếu dùng `v.build().orElse(0)` khi tạo khóa thì sẽ **vô tình gộp** hai trường hợp khác nhau.
+Here `build=null` and `build=0` differ. That aligns with the intent "ignore OPT while preserving BUILD." Calling `v.build().orElse(0)` when constructing the key would **accidentally merge** two distinct cases.
 
-### Cẩn thận với record mutable component
+### Be Careful with Mutable Record Components
 
-Trong `CoreVersion`, các trường là `List<Integer>` không sửa được, `String` và `Integer` bất biến. Nó phù hợp làm khóa băm. Với những record khác có component kiểu mutable như `ArrayList`, chỉ vì là record chưa đủ để bảo đảm trạng thái không đổi; cần copy phòng vệ và thiết kế hợp đồng `equals/hashCode` đúng.
+In `CoreVersion`, the fields are an unmodifiable `List<Integer>`, immutable `String`, and `Integer`. It is suitable as a hash key. For other records having mutable components like `ArrayList`, simply being a `record` does not guarantee immutability; defensive copying and proper `equals/hashCode` design remain necessary.
 
-## 11. Chương trình Java hoàn chỉnh, runnable và có stdout xác định
+## 11. Complete, Runnable Java Program with Deterministic Stdout
 
-Lưu tệp **`VersionEqualityDemo.java`** và biên dịch bằng **JDK 17+**. Chương trình dùng `record` để minh họa khóa chuẩn hóa; toàn bộ API `Runtime.Version` được sử dụng đã có trong Java 10 hoặc trước đó.
+Save the file **`VersionEqualityDemo.java`** and compile with **JDK 17+**. The program uses `record` to illustrate a normalized key; all `Runtime.Version` APIs used have been present since Java 10 or earlier.
 
 ~~~java
 import java.util.HashMap;
@@ -603,14 +603,14 @@ public class VersionEqualityDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac VersionEqualityDemo.java
 java VersionEqualityDemo
 ~~~
 
-**`stdout` đã được đối chiếu trên JDK 24:**
+**`stdout` verified on JDK 24:**
 
 ~~~text
 a=21.0.2+13-LTS
@@ -640,80 +640,80 @@ coreKeySetSize=1
 coreDiffBuild=true
 ~~~
 
-Cách diễn giải kết quả:
+How to interpret the results:
 
-1. `aEqualsB=false` nhưng `aIgnoreOptB=true` — hai bản chỉ khác OPT.
-2. `aEqualsSame=true`, `sameHashForEqual=true` — cặp bằng nhau theo `equals` bắt buộc có cùng hash code.
-3. `stableHash=true` — bản thử nghiệm không thay đổi thông tin giá trị trong cùng lần chạy; kiểm thử **không phụ thuộc giá trị số hash**.
-4. `aEqualsNull=false` và `ignoreOptNull=false` — truyền null cho hai phương thức equality đều cho false, không tự ném NPE như một thao tác so sánh thứ tự với null.
-5. `aEqualsString=false` và `ignoreOptString=false` — chuỗi String chưa parse không phải Runtime.Version.
-6. `strictCompareNonZero=true` và `ignoreOptCompareZero=true` — hai phương thức so sánh thứ tự khớp hai định nghĩa equality.
-7. `ignoreOptNoOpt=true` — chỉ OPT vắng mặt là được bỏ qua; `ignoreOptOtherBuild=false` và `ignoreOptEarly=false` — BUILD và PRE khác vẫn khiến không bằng.
-8. `hashSetSize=2`, `hashSetLookupOtherOpt=false` và `mapLookupOtherOpt=null` — các collections băm chuẩn dùng `equals/hashCode`, không dùng `equalsIgnoreOptional`.
-9. `treeSetStrictSize=2`, `treeSetIgnoreSize=1` — comparator thay đổi quan hệ “cùng vị trí sắp xếp”; lưu ý cảnh báo về comparator không nhất quán với `equals`.
-10. `coreKeysEqual=true` và `coreKeySetSize=1` — kiểu khóa `record Core` bỏ OPT **trong cả equality lẫn hashCode**, nên phù hợp hơn khi muốn băm theo version core.
+1. `aEqualsB=false` while `aIgnoreOptB=true` — the two builds differ only in OPT.
+2. `aEqualsSame=true`, `sameHashForEqual=true` — pairs equal under `equals` must share the same hash code.
+3. `stableHash=true` — the test instance does not change its value within the same run; tests **do not depend on a specific numeric hash value**.
+4. `aEqualsNull=false` and `ignoreOptNull=false` — passing null to either equality method returns false, rather than throwing NPE as ordering comparison with null does.
+5. `aEqualsString=false` and `ignoreOptString=false` — an unparsed String is not a `Runtime.Version`.
+6. `strictCompareNonZero=true` and `ignoreOptCompareZero=true` — the two ordering methods match the two equality definitions.
+7. `ignoreOptNoOpt=true` — only absent OPT is ignored; `ignoreOptOtherBuild=false` and `ignoreOptEarly=false` — differing BUILD and PRE still make them unequal.
+8. `hashSetSize=2`, `hashSetLookupOtherOpt=false`, and `mapLookupOtherOpt=null` — standard hash collections use `equals/hashCode`, not `equalsIgnoreOptional`.
+9. `treeSetStrictSize=2`, `treeSetIgnoreSize=1` — the comparator alters the "same sort slot" relationship; keep in mind the warning about comparators inconsistent with `equals`.
+10. `coreKeysEqual=true` and `coreKeySetSize=1` — the `record Core` key ignores OPT **in both equality and hashCode**, making it much better suited when hashing by version core.
 
-Chương trình chỉ phân tích những chuỗi phiên bản cố định, vì vậy output không phụ thuộc vào số Java feature của runtime đang chạy. Không in giá trị hash nguyên dạng hay ký hiệu build của runtime cài đặt để tránh phụ thuộc chi tiết triển khai.
+The program only parses fixed version strings, so the output does not depend on the running runtime's Java feature number. It avoids printing raw hash values or the installed runtime's build string to avoid depending on implementation details.
 
-## 12. Xử lý Null, phiên bản không hợp lệ và ngoại lệ
+## 12. Handling Null, Invalid Versions, and Exceptions
 
-### `equals` / `equalsIgnoreOptional` nhận `Object`
+### `equals` / `equalsIgnoreOptional` Accept `Object`
 
-Hai phương thức đều nhận `Object`:
+Both methods accept `Object`:
 
 ~~~java
 boolean e1 = a.equals(null);               // false
 boolean e2 = a.equalsIgnoreOptional(null); // false
 ~~~
 
-Đừng nhầm với hai phương thức so sánh thứ tự:
+Do not confuse them with the two ordering comparison methods:
 
 ~~~java
-// Các lời gọi sau có thể ném NullPointerException:
+// The following calls can throw NullPointerException:
 a.compareTo(null);
 a.compareToIgnoreOptional(null);
 ~~~
 
-Hãy xử lý null sớm khi xây dựng chính sách so sánh:
+Handle null early when building comparison policies:
 
 ~~~java
 if (candidate == null) {
-    // Từ chối, bỏ qua hoặc xử lý theo hợp đồng nghiệp vụ.
+    // Reject, skip, or handle according to business contract.
 }
 ~~~
 
-### `Runtime.Version.parse` nhận chuỗi hợp lệ
+### `Runtime.Version.parse` Accepts Valid Strings
 
 ~~~java
 Runtime.Version good = Runtime.Version.parse(
         "21.0.2+13-LTS");
 ~~~
 
-Khi input không hợp lệ, `Runtime.Version.parse` có thể ném `IllegalArgumentException` (và một số subclass như `NumberFormatException` khi số vượt giới hạn). Đối số parse null ném `NullPointerException`.
+When input is invalid, `Runtime.Version.parse` throws `IllegalArgumentException` (and subclasses like `NumberFormatException` on numeric overflow). A null argument to `parse` throws `NullPointerException`.
 
 ~~~java
 try {
     Runtime.Version parsed =
             Runtime.Version.parse(userInput);
-    // Chỉ so sánh sau khi đã parse thành công.
+    // Only compare after parsing succeeds.
 } catch (IllegalArgumentException ex) {
-    // Dữ liệu phiên bản không hợp lệ: xử lý theo nghiệp vụ.
+    // Invalid version data: handle per business logic.
 }
 ~~~
 
-Đây là **đoạn mã minh họa trong một phương thức**, với `userInput` là chuỗi đầu vào do ứng dụng cung cấp. Nếu `userInput` có thể null, cần kiểm tra hoặc xử lý `NullPointerException` riêng.
+This is **an illustrative snippet inside a method**, where `userInput` is an application-supplied input string. If `userInput` can be null, check for or handle `NullPointerException` separately.
 
-**Không tự parse một dòng dài của lệnh `java --version`** bằng `Runtime.Version.parse`: dòng thông báo có thể chứa tên JVM, nhà sản xuất, số build và nhiều chữ khác không thuộc ngữ pháp version string. Khi cần phiên bản của runtime đang chạy, dùng `Runtime.version()`.
+**Do not try to parse an entire line of `java --version` output** with `Runtime.Version.parse`: the message line may contain JVM name, vendor, build string, and other text outside the version-string grammar. When you need the version of the running runtime, use `Runtime.version()`.
 
-### Không nhầm hiện hành với cách đặt tên cũ
+### Do Not Confuse Current Names with Legacy Naming
 
-Từ Java 10, nên dùng `feature()`, `interim()`, `update()` và `patch()` cho các thành phần số. Tránh các accessor `major()`, `minor()`, `security()` đã được đánh dấu deprecated từ Java 10. Việc chọn `equalsIgnoreOptional` **không** thay thế các kiểm tra tương thích hoặc mức cập nhật bảo mật.
+From Java 10 onward, use `feature()`, `interim()`, `update()`, and `patch()` for numeric components. Avoid `major()`, `minor()`, and `security()`, which were marked deprecated in Java 10. Choosing `equalsIgnoreOptional` **does not** replace compatibility checks or security patch verification.
 
-## 13. Hợp đồng bằng nhau và những kiểm thử nên viết
+## 13. Equality Contracts and Tests Worth Writing
 
-Một bài kiểm thử tốt phải phân biệt **hai định nghĩa equality** và không dùng hash code như mã định danh chính xác.
+A good test suite should distinguish **the two equality definitions** and avoid treating hash codes as exact identifiers.
 
-### Kiểm thử giá trị bằng nhau đầy đủ
+### Testing Full Value Equality
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -724,9 +724,9 @@ assert a.hashCode() == same.hashCode();
 assert a.compareTo(same) == 0;
 ~~~
 
-Lệnh `assert` trong Java chỉ được đánh giá khi bật assertion (`java -ea`); trong hệ thống test thực tế, dùng assertion của JUnit hoặc framework kiểm thử để luôn chạy.
+The Java `assert` statement is only evaluated when assertions are enabled (`java -ea`); in real test suites, use JUnit or your testing framework's assertions so they always run.
 
-### Kiểm thử bỏ OPT
+### Testing Ignoring OPT
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -737,16 +737,16 @@ assert a.equalsIgnoreOptional(b);
 assert a.compareToIgnoreOptional(b) == 0;
 ~~~
 
-**Không thêm** vào test:
+**Do not add** this to tests:
 
 ~~~java
-// Không hợp lệ như một invariant API:
+// Invalid as an API invariant:
 // assert a.hashCode() == b.hashCode();
 ~~~
 
-Việc các giá trị bằng nhau theo **một phương thức tùy chọn** không bắt buộc băm giống nhau theo **hợp đồng `equals` chuẩn**.
+Being equal under an **optional method** does not require hashing identically under the standard **`equals` contract**.
 
-### Kiểm thử BUILD, PRE và VNUM vẫn quan trọng
+### Testing That BUILD, PRE, and VNUM Still Matter
 
 ~~~java
 var a = Runtime.Version.parse("21.0.2+13-LTS");
@@ -761,19 +761,19 @@ assert !a.equalsIgnoreOptional(
         Runtime.Version.parse("21.0.3+13-vendor"));
 ~~~
 
-Những test này bảo đảm code không vô tình triển khai một “ignore-build” hay “ignore-pre-release” rộng hơn yêu cầu.
+These tests ensure the code does not accidentally implement an "ignore-build" or "ignore-pre-release" broader than intended.
 
-### Kiểm thử collections đúng với nghĩa của khóa
+### Testing Collections According to Key Semantics
 
-Khi dùng `HashSet<Runtime.Version>`, kỳ vọng hai phiên bản chỉ khác OPT **là hai phần tử khác nhau**. Khi dùng `HashSet<CoreVersion>`, kỳ vọng chúng được gộp nhờ `CoreVersion.equals/hashCode`. Đừng trộn kỳ vọng của hai lớp.
+With `HashSet<Runtime.Version>`, expect two versions differing only in OPT **to be two distinct elements**. With `HashSet<CoreVersion>`, expect them to be merged via `CoreVersion.equals/hashCode`. Do not mix expectations across the two classes.
 
-## 14. Kịch bản thiết kế thực tế
+## 14. Real-World Design Scenarios
 
-### Kịch bản A — kho thông tin runtime chính xác
+### Scenario A — Exact Runtime Inventory
 
-Bài toán: muốn phân biệt **hai version string đầy đủ** nhằm ghi log, thống kê chi tiết các bản build, debug sai khác giữa các nhãn OPT.
+Problem: you want to distinguish **two full version strings** for logging, detailed build statistics, and debugging differences across OPT labels.
 
-**Giải pháp:**
+**Solution:**
 
 ~~~java
 Map<Runtime.Version, String> buildNotes = new HashMap<>();
@@ -781,166 +781,166 @@ buildNotes.put(Runtime.Version.parse("21.0.2+13-LTS"), "A");
 buildNotes.put(Runtime.Version.parse("21.0.2+13-vendor"), "B");
 ~~~
 
-`Map` giữ hai khóa khác nhau. Đây là điều đúng khi OPT cần được phân biệt.
+The `Map` preserves two distinct keys. This is right when OPT must be distinguished.
 
-### Kịch bản B — nhóm phiên bản theo VNUM/PRE/BUILD
+### Scenario B — Grouping Versions by VNUM/PRE/BUILD
 
-Bài toán: báo cáo cho rằng **không cần phân biệt OPT**, nhưng vẫn phải tách build 13 và 14.
+Problem: reporting dictates **no need to distinguish OPT**, yet builds 13 and 14 must remain separate.
 
-**Giải pháp:** dùng `CoreVersion.of(v)` làm khóa HashMap/HashSet, như ở phần 10. `equals/hashCode` của record tự nhất quán. Khi nhóm, nên có chính sách lưu **tất cả các chuỗi phiên bản gốc** làm giá trị nếu cần truy dấu, không tự xóa mất dấu vết nhãn vendor.
+**Solution:** use `CoreVersion.of(v)` as the HashMap/HashSet key, as in section 10. The record's `equals/hashCode` are self-consistent. When grouping, maintain a policy to retain **all original version strings** as values if traceability is needed, rather than discarding vendor label traces.
 
-### Kịch bản C — quyết định một tính năng API có được hỗ trợ không
+### Scenario C — Deciding Whether an API Feature Is Supported
 
-Bài toán: chương trình cần API có từ Java 17 và chỉ cần kiểm tra **feature release**.
+Problem: the program needs an API introduced in Java 17 and only needs to check the **feature release**.
 
-**Giải pháp:**
+**Solution:**
 
 ~~~java
 boolean supported = Runtime.version().feature() >= 17;
 ~~~
 
-`equalsIgnoreOptional` không phù hợp ở đây vì nó vẫn đòi các thành phần khác giống nhau, chẳng hạn BUILD và UPDATE. Việc dùng runtime Java 17+ cũng không tự đảm bảo môi trường có đầy đủ module, quyền truy cập hay bản cập nhật bảo mật cần thiết.
+`equalsIgnoreOptional` is unsuitable here because it still requires all other components, such as BUILD and UPDATE, to match. Running on Java 17+ also does not by itself guarantee the environment has every required module, permission, or security update.
 
-### Kịch bản D — lọc bỏ bản tiền phát hành
+### Scenario D — Filtering Out Pre-Release Builds
 
-Bài toán: chính sách chỉ nhận runtime có chuỗi version **không mang PRE**.
+Problem: policy only accepts runtimes whose version string **carries no PRE**.
 
 ~~~java
 boolean noPreLabel = Runtime.version().pre().isEmpty();
 ~~~
 
-Đây là một kiểm tra được xác định theo chuỗi phiên bản, không phải chứng chỉ độc lập về chất lượng hoặc trạng thái hỗ trợ của nhà phát hành. `equalsIgnoreOptional` không bỏ PRE và cũng không thay được logic chính sách phát hành này.
+This is a check defined on the version string, not an independent certificate of vendor quality or support status. `equalsIgnoreOptional` does not ignore PRE and cannot replace this release-policy logic.
 
-### Kịch bản E — sắp xếp danh sách vẫn phải giữ tất cả bản chính xác
+### Scenario E — Sorting a List While Retaining All Exact Builds
 
-Bài toán: muốn nhóm các bản cùng core nhưng vẫn giữ cả hai nhãn OPT.
+Problem: you want to group builds sharing the same core while still keeping both OPT labels.
 
-**Giải pháp:** có thể dùng `List<Runtime.Version>` rồi sắp xếp với comparator phù hợp; comparator bằng nhau không tự loại phần tử khi sắp xếp list.
+**Solution:** use a `List<Runtime.Version>` and sort with the appropriate comparator; equal comparator results do not drop elements when sorting a list.
 
 ~~~java
 var versions = new java.util.ArrayList<Runtime.Version>(
         java.util.List.of(a, b));
 
 versions.sort(Runtime.Version::compareToIgnoreOptional);
-// List vẫn chứa 2 phần tử dù comparator trả về 0.
+// The List still holds 2 elements even though the comparator returns 0.
 ~~~
 
-Nếu sắp xếp trong `TreeSet`, comparator trả 0 có thể khiến một bản không được thêm. **Sắp xếp** và **khử trùng** là hai mục tiêu khác nhau, cần chọn cấu trúc dữ liệu theo từng mục tiêu.
+If sorting inside a `TreeSet`, a comparator returning 0 prevents one element from being added. **Sorting** and **deduplication** are two separate goals; choose the data structure matching each goal.
 
-## 15. Các lỗi phổ biến cần tránh
+## 15. Common Errors to Avoid
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “`equalsIgnoreOptional` bỏ cả BUILD.” | Chỉ OPT được bỏ. | Đối chiếu VNUM/PRE/BUILD. |
-| “`equalsIgnoreOptional` luôn giống `equals`.” | Khác khi OPT khác/vắng mặt. | Chọn định nghĩa bình đẳng theo bài toán. |
-| “`hashCode` cũng tự bỏ OPT vì có phương thức IgnoreOptional.” | `hashCode` gắn hợp đồng `equals` chuẩn. | Muốn bỏ OPT khi băm thì dùng khóa chuẩn hóa. |
-| “Hai hash khác nhau nghĩa là hai Runtime.Version khác nhau theo core.” | Hash dùng chuẩn equals; core có thể trùng dù OPT khác. | Dùng `equalsIgnoreOptional`/`CoreVersion`. |
-| “Hai hash giống nhau chắc chắn equals true.” | Có thể có hash collision. | Kiểm tra `equals`. |
-| “HashSet tự chọn equalsIgnoreOptional.” | HashSet dùng `equals`. | Thay kiểu key hoặc chọn cấu trúc phù hợp. |
-| “Đưa comparator IgnoreOptional vào TreeSet là tương đương HashSet.” | Comparator có thể không nhất quán với equals chuẩn. | Hiểu SortedSet contract; dùng core key nếu cần. |
-| “`compareToIgnoreOptional` bỏ qua hết metadata.” | Vẫn so PRE/BUILD. | Đọc đúng Javadoc. |
-| “`==` so đúng hai Version.” | Runtime.Version là value-based. | Dùng `equals`. |
-| “Hash code là số build hoặc fingerprint gói JDK.” | Hash code không có ngữ nghĩa định danh bảo mật. | Dùng mã version và metadata chính xác. |
-| “Bỏ OPT là đủ để kết luận cùng nhà cung cấp/cùng security patch.” | OPT chỉ là thông tin thêm trong chuỗi; nhiều dữ liệu khác tồn tại. | Xác minh nhà phân phối và release notes. |
-| “Hai Version chỉ cần cùng feature là bằng nhau.” | UPDATE/PATCH/PRE/BUILD/OPT có thể khác. | Dùng `feature()` riêng nếu đó là tiêu chí thật. |
-| “Đối số String được equalsIgnoreOptional tự parse.” | Phương thức nhận Object, chỉ so Version. | Parse thành Runtime.Version trước. |
-| “Dùng Version làm khóa synchronized an toàn.” | Lớp value-based không phù hợp identity-sensitive locking. | Dùng lock object riêng. |
+| "`equalsIgnoreOptional` also ignores BUILD." | Only OPT is ignored. | Check VNUM/PRE/BUILD. |
+| "`equalsIgnoreOptional` is always the same as `equals`." | Differs when OPT differs/is absent. | Choose the equality definition matching the problem. |
+| "`hashCode` also ignores OPT because an IgnoreOptional method exists." | `hashCode` follows standard `equals` contract. | Use a normalized key if hashing without OPT. |
+| "Different hashes mean two Runtime.Versions differ in core." | Hash uses standard equals; core can match despite differing OPT. | Use `equalsIgnoreOptional`/`CoreVersion`. |
+| "Equal hashes guarantee equals is true." | Hash collisions can occur. | Check `equals`. |
+| "HashSet automatically picks equalsIgnoreOptional." | HashSet uses `equals`. | Change key type or pick an appropriate structure. |
+| "Passing an IgnoreOptional comparator to TreeSet is equivalent to HashSet." | Comparator may be inconsistent with standard equals. | Understand SortedSet contract; use a core key if needed. |
+| "`compareToIgnoreOptional` ignores all metadata." | Still compares PRE/BUILD. | Read the Javadoc carefully. |
+| "`==` compares two Versions accurately." | `Runtime.Version` is value-based. | Use `equals`. |
+| "Hash code is a build number or JDK package fingerprint." | Hash code has no security-identifying semantics. | Use exact version codes and metadata. |
+| "Ignoring OPT is enough to conclude same vendor/security patch." | OPT is just extra string info; much other data exists. | Verify distributor and release notes. |
+| "Two Versions only need the same feature to be equal." | UPDATE/PATCH/PRE/BUILD/OPT may differ. | Use `feature()` separately if that is the real criterion. |
+| "String arguments are auto-parsed by equalsIgnoreOptional." | The method takes Object and only compares Versions. | Parse into `Runtime.Version` first. |
+| "Using Version as a synchronized lock is safe." | Value-based classes are unsuitable for identity-sensitive locking. | Use a dedicated lock object. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-### Câu 1 — chỉ khác OPT
+### Question 1 — Differing Only in OPT
 
-Cho:
+Given:
 
 ~~~text
 a = 21.0.2+13-LTS
 b = 21.0.2+13-vendor
 ~~~
 
-**Hỏi:** `a.equals(b)` và `a.equalsIgnoreOptional(b)` là gì?
+**Question:** What are `a.equals(b)` and `a.equalsIgnoreOptional(b)`?
 
-**Đáp án:** `false` và `true`. VNUM, PRE (cùng không có), BUILD đều giống; OPT khác.
+**Answer:** `false` and `true`. VNUM, PRE (both absent), and BUILD all match; OPT differs.
 
-### Câu 2 — BUILD khác
+### Question 2 — Different BUILD
 
 ~~~text
 a = 21.0.2+13-LTS
 b = 21.0.2+14-LTS
 ~~~
 
-**Hỏi:** `equalsIgnoreOptional` trả true không?
+**Question:** Does `equalsIgnoreOptional` return true?
 
-**Đáp án:** **Không**, vì BUILD khác nhau. Nó không có chức năng bỏ BUILD.
+**Answer:** **No**, because BUILD differs. It does not ignore BUILD.
 
-### Câu 3 — PRE khác
+### Question 3 — Different PRE
 
 ~~~text
 a = 21.0.2+13-LTS
 b = 21.0.2-ea+13-LTS
 ~~~
 
-**Đáp án:** `equalsIgnoreOptional` trả `false` vì một bên có `PRE=ea`.
+**Answer:** `equalsIgnoreOptional` returns `false` because one side has `PRE=ea`.
 
-### Câu 4 — hợp đồng hash
+### Question 4 — Hash Contract
 
-Hai `Runtime.Version` đều parse từ `"21+13-LTS"` và `equals` trả true. Chúng có bắt buộc cùng `hashCode` không?
+Two `Runtime.Version` objects are both parsed from `"21+13-LTS"` and `equals` returns true. Must they have the same `hashCode`?
 
-**Đáp án:** **Có**. Hợp đồng `Object.hashCode` yêu cầu đối tượng bằng nhau theo `equals` có cùng giá trị băm.
+**Answer:** **Yes**. The `Object.hashCode` contract requires objects equal under `equals` to have the same hash value.
 
-### Câu 5 — bỏ OPT và băm
+### Question 5 — Ignoring OPT and Hashing
 
-Hai phiên bản chỉ khác OPT có `equalsIgnoreOptional=true`. Có được suy ra `hashCode` của hai phiên bản bằng nhau không?
+Two versions differing only in OPT have `equalsIgnoreOptional=true`. May we infer their `hashCode` values are equal?
 
-**Đáp án:** **Không**. Không có hợp đồng `hashCodeIgnoreOptional`, nên muốn băm theo lõi phiên bản phải dùng khóa chuẩn hóa có `equals/hashCode` thống nhất.
+**Answer:** **No**. There is no `hashCodeIgnoreOptional` contract, so hashing by version core requires a normalized key with consistent `equals/hashCode`.
 
-### Câu 6 — HashSet
+### Question 6 — HashSet
 
-Cho `HashSet<Runtime.Version>`, thêm `a=21+13-LTS` và `b=21+13-vendor`. Kích thước là bao nhiêu?
+Given `HashSet<Runtime.Version>`, add `a=21+13-LTS` and `b=21+13-vendor`. What is its size?
 
-**Đáp án:** **2**, vì `equals` chuẩn phân biệt OPT.
+**Answer:** **2**, because standard `equals` distinguishes OPT.
 
-### Câu 7 — TreeSet
+### Question 7 — TreeSet
 
-Dùng `new TreeSet<>(Runtime.Version::compareToIgnoreOptional)` rồi thêm hai bản chỉ khác OPT. Kích thước có thể là bao nhiêu theo comparator?
+Create `new TreeSet<>(Runtime.Version::compareToIgnoreOptional)` and add two builds differing only in OPT. What size can it have under the comparator?
 
-**Đáp án:** **1**, vì comparator trả 0; tuy nhiên comparator không nhất quán với `equals` chuẩn của `Runtime.Version` nên cần hiểu giới hạn về hợp đồng `Set`.
+**Answer:** **1**, because the comparator returns 0; however, the comparator is inconsistent with `Runtime.Version`'s standard `equals`, so understand the `Set` contract limitations.
 
-### Câu 8 — khóa băm đúng
+### Question 8 — Proper Hash Key
 
-Một ứng dụng muốn coi các bản chỉ khác OPT là cùng khóa HashMap. Có nên chỉ gọi `equalsIgnoreOptional` trong code xử lý khi vẫn lưu khóa `Runtime.Version` không?
+An application wants builds differing only in OPT to be the same HashMap key. Is it sufficient to just call `equalsIgnoreOptional` in processing code while still storing `Runtime.Version` keys?
 
-**Đáp án:** **Không đủ**. HashMap không dùng phép so sánh tùy chọn đó. Hãy dùng một kiểu khóa với các trường VNUM, PRE, BUILD và `equals/hashCode` phù hợp, hoặc mô hình nhóm dữ liệu khác.
+**Answer:** **Not sufficient**. HashMap does not use that optional comparison method. Use a key type with VNUM, PRE, BUILD fields and matching `equals/hashCode`, or another data-grouping model.
 
-### Câu 9 — không có OPT so với có OPT
+### Question 9 — Without OPT vs. With OPT
 
 ~~~java
 var a = Runtime.Version.parse("21+13");
 var b = Runtime.Version.parse("21+13-LTS");
 ~~~
 
-**Đáp án:** `a.equals(b) == false`, `a.equalsIgnoreOptional(b) == true`.
+**Answer:** `a.equals(b) == false`, `a.equalsIgnoreOptional(b) == true`.
 
-### Câu 10 — phân biệt giá trị và identity
+### Question 10 — Distinguishing Value from Identity
 
-Nếu `a` và `b` đều parse từ cùng chuỗi, có nên kiểm tra `a == b` không?
+If `a` and `b` are parsed from the same string, should you check `a == b`?
 
-**Đáp án:** Không. `Runtime.Version` là value-based class; dùng `equals` để đánh giá giá trị, không dựa vào identity.
+**Answer:** No. `Runtime.Version` is a value-based class; use `equals` to evaluate value, rather than relying on identity.
 
-## 17. Kết luận và nguồn tham khảo
+## 17. Conclusion and Reference Sources
 
-- `Runtime.Version.equals(Object)` so sánh **đầy đủ version string**, bao gồm OPT.
-- `Runtime.Version.equalsIgnoreOptional(Object)` bỏ qua **duy nhất OPT**; VNUM, PRE và BUILD vẫn phải tương đương.
-- `Runtime.Version.hashCode()` phục vụ hợp đồng **`equals(Object)`**, không phải một phiên bản băm bỏ OPT. **Cùng equals ⇒ cùng hash**, nhưng **cùng hash ⇏ cùng equals**.
-- Với `HashSet` và `HashMap`, dùng `Runtime.Version` làm key thì **các phiên bản chỉ khác OPT vẫn được phân biệt**.
-- `compareTo` nhất quán với `equals`; `compareToIgnoreOptional` nhất quán với `equalsIgnoreOptional`. `TreeSet` dùng comparator bỏ OPT sẽ gộp khóa so sánh, nhưng comparator đó không nhất quán với `Runtime.Version.equals` theo hợp đồng Set.
-- Khi thực sự cần **hash theo lõi phiên bản không tính OPT**, dùng **kiểu khóa chuẩn hóa** có `equals/hashCode` nhất quán (ví dụ record Java 17+ với VNUM, PRE, BUILD).
-- Tránh so sánh identity `==` hoặc đồng bộ trên `Runtime.Version` vì đây là **value-based class**.
-- Việc hai phiên bản bằng nhau/bỏ OPT khi so sánh **không phải** chứng minh chúng cùng bản vá, binary hoặc chính sách hỗ trợ.
+- `Runtime.Version.equals(Object)` compares the **full version string**, including OPT.
+- `Runtime.Version.equalsIgnoreOptional(Object)` ignores **only OPT**; VNUM, PRE, and BUILD must still match.
+- `Runtime.Version.hashCode()` serves the **`equals(Object)`** contract, not an OPT-ignoring hash variant. **Same equals ⇒ same hash**, whereas **same hash ⇏ same equals**.
+- With `HashSet` and `HashMap`, using `Runtime.Version` as a key **keeps versions differing only in OPT distinct**.
+- `compareTo` is consistent with `equals`; `compareToIgnoreOptional` is consistent with `equalsIgnoreOptional`. A `TreeSet` using the ignore-OPT comparator merges comparison keys, yet that comparator is inconsistent with `Runtime.Version.equals` under the Set contract.
+- When you genuinely need to **hash by version core excluding OPT**, use a **normalized key type** with consistent `equals/hashCode` (such as a Java 17+ record with VNUM, PRE, BUILD).
+- Avoid `==` identity comparisons or synchronization on `Runtime.Version` because it is a **value-based class**.
+- Two versions comparing equal/ignore-OPT equal **does not** prove they share the same patches, binary, or support policy.
 
-### Nguồn chính thức (còn hiệu lực)
+### Official Sources (Still Applicable)
 
-1. [Java SE 26 — `Runtime.Version`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html): `equals`, `equalsIgnoreOptional`, `hashCode`, `compareTo`, `compareToIgnoreOptional` và định nghĩa thành phần phiên bản.
-2. [Java SE 26 — `Object.hashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#hashCode()): hợp đồng bằng nhau/băm và hash collision.
-3. [Java SE 26 — `HashSet` và `HashMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/HashSet.html): collection băm dùng `equals`/`hashCode` chuẩn.
-4. [Java SE 26 — `TreeSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html): comparator, điều kiện nhất quán với equals và SortedSet contract.
-5. [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322): mô hình phiên bản từ Java 10 và thành phần BUILD/OPT.
+1. [Java SE 26 — `Runtime.Version`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Runtime.Version.html): `equals`, `equalsIgnoreOptional`, `hashCode`, `compareTo`, `compareToIgnoreOptional`, and version component definitions.
+2. [Java SE 26 — `Object.hashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#hashCode()): equality/hashing contract and hash collisions.
+3. [Java SE 26 — `HashSet` and `HashMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/HashSet.html): hash collections using standard `equals`/`hashCode`.
+4. [Java SE 26 — `TreeSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html): comparators, consistency with equals condition, and `SortedSet` contract.
+5. [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322): versioning model from Java 10 and BUILD/OPT components.

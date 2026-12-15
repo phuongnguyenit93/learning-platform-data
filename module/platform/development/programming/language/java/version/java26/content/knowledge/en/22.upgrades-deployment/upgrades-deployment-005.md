@@ -1,109 +1,109 @@
-# Đối chiếu hợp đồng preview trước khi chuyển từ Java 26 sang 27
+# Reviewing Preview Contracts Before Moving from Java 26 to 27
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt API ổn định, preview API và incubator module khi nâng JDK.
-- Kiểm kê các preview feature đang dùng ở Java 26 và đối chiếu với Java 27.
-- Nhận diện thay đổi source, binary và hành vi runtime trong các API preview.
-- Biên dịch và chạy preview code đúng JDK release.
-- Hiểu vì sao class file phụ thuộc preview của Java 26 không thể chạy trên Java 27.
-- Tổ chức build, test và phát hành riêng cho preview code.
-- Kiểm tra thay đổi mặc định của JVM trong Java 27 ngoài phạm vi preview.
-- Quyết định tính năng nào nên tiếp tục thử nghiệm, thay thế hoặc loại bỏ trước khi nâng cấp.
+- Distinguish stable APIs, preview APIs, and incubator modules during a JDK upgrade.
+- Inventory preview features used in Java 26 and compare them against Java 27.
+- Identify source, binary, and runtime behavioral changes across preview APIs.
+- Compile and run preview code on the exact matching JDK release.
+- Understand why class files depending on Java 26 previews cannot run on Java 27.
+- Organize separate builds, tests, and releases for preview code.
+- Check JVM default changes in Java 27 beyond preview features.
+- Decide which features to keep experimenting with, replace, or remove before upgrading.
 
-## 1. Vì sao phải kiểm tra lại hợp đồng preview?
+## 1. Why re-verify preview contracts?
 
-Một preview feature được cung cấp để lập trình viên dùng thử và phản hồi. Nó đã được mô tả và triển khai trong một JDK cụ thể, nhưng chưa trở thành hợp đồng ổn định của Java SE. Sang release tiếp theo, feature có thể:
+A preview feature is provided for developers to try out and give feedback. It is specified and implemented in a specific JDK, yet has not become a permanent Java SE contract. In the next release, the feature may:
 
-- Giữ nguyên và được preview lần nữa.
-- Thay đổi tên lớp, method, generic type, exception hoặc semantics.
-- Được hoàn thiện thành API ổn định.
-- Bị rút lại hoặc loại bỏ.
+- Remain unchanged and undergo another preview round.
+- Change class names, method signatures, generic types, exceptions, or semantics.
+- Be finalized into a stable API.
+- Be withdrawn or removed.
 
-Vì vậy, nâng từ JDK 26 lên JDK 27 không phải chỉ đổi version trong build file. Cần biên dịch lại và kiểm tra mọi nơi phụ thuộc vào preview API hoặc incubator API. Code có thể biên dịch ở JDK 26 nhưng không biên dịch ở JDK 27 dù tính năng vẫn mang cùng tên và tiếp tục ở trạng thái preview.
+Therefore, upgrading from JDK 26 to JDK 27 is not merely bumping a version in the build file. You must recompile and inspect every place depending on preview or incubator APIs. Code that compiles on JDK 26 may fail to compile on JDK 27 even when the feature keeps the same name and remains in preview.
 
-Java 27 phát hành GA ngày 15-09-2026. Tại ngày 27-11-2026, Oracle đã phát hành bản cập nhật JDK 27.0.1.1 ngày 17-11-2026. Khi thử nghiệm hoặc triển khai, dùng bản cập nhật mới nhất được vendor hỗ trợ và kiểm tra security baseline; không lấy bản GA ban đầu làm mặc định lâu dài. Java 25 vẫn là bản LTS mới nhất tại thời điểm này, còn Java 27 là feature release. Hãy tính cả vòng đời hỗ trợ khi chọn phiên bản production.
+Java 27 reached GA on 15-09-2026. As of 27-11-2026, Oracle released update JDK 27.0.1.1 on 17-11-2026. When testing or deploying, use the latest vendor-supported update and check the security baseline; do not treat the initial GA build as a long-term default. Java 25 remains the latest LTS release at this time, whereas Java 27 is a feature release. Factor in the support lifecycle when selecting a production version.
 
-## 2. Bản đồ preview và incubator từ Java 26 sang 27
+## 2. Map of preview and incubator features from Java 26 to 27
 
-| Chủ đề | Java 26 | Java 27 | Trạng thái ở Java 27 |
+| Topic | Java 26 | Java 27 | Status in Java 27 |
 |---|---|---|---|
-| Primitive types in patterns, instanceof, switch | JEP 530, preview lần 4 | JEP 532, preview lần 5 | Preview ngôn ngữ |
-| Lazy Constants | JEP 526, preview lần 2 | JEP 531, preview lần 3 | Preview API |
-| Structured Concurrency | JEP 525, preview lần 6 | JEP 533, preview lần 7 | Preview API |
-| PEM Encodings | JEP 524, preview lần 2 | JEP 538, preview lần 3 | Preview API |
-| Vector API | JEP 529, incubator lần 11 | JEP 537, incubator lần 12 | Incubator module |
+| Primitive types in patterns, `instanceof`, `switch` | JEP 530, 4th preview | JEP 532, 5th preview | Preview language feature |
+| Lazy Constants | JEP 526, 2nd preview | JEP 531, 3rd preview | Preview API |
+| Structured Concurrency | JEP 525, 6th preview | JEP 533, 7th preview | Preview API |
+| PEM Encodings | JEP 524, 2nd preview | JEP 538, 3rd preview | Preview API |
+| Vector API | JEP 529, 11th incubator | JEP 537, 12th incubator | Incubator module |
 
-Java 27 có một preview language feature và ba nhóm preview API nêu trên. Vector API tiếp tục là incubator. Không có tính năng nào trong các nhóm này trở thành API ổn định chỉ vì đã trải qua nhiều vòng preview.
+Java 27 includes the single preview language feature and three preview API groups listed above. The Vector API remains an incubator. None of these features became a stable API merely by undergoing multiple preview rounds.
 
-Có thể xem danh sách preview API chính thức của release trong Java SE 27 API Specification, và đối chiếu JEP của từng feature. Không suy ra trạng thái từ tên package hoặc từ việc code đã chạy được ở release trước.
+You can check the official preview API list for the release in the Java SE 27 API Specification and cross-check each feature's JEP. Do not infer status from package names or from the fact that code ran on an earlier release.
 
-## 3. Preview feature khác incubator module thế nào?
+## 3. How do preview features differ from incubator modules?
 
-**Preview feature** là tính năng của ngôn ngữ, JVM hoặc API Java được cung cấp trong một release nhưng chưa vĩnh viễn. Ví dụ LazyConstant, StructuredTaskScope và PEM API. Để dùng preview feature, phải bật preview khi biên dịch và khi chạy bằng đúng release.
+A **preview feature** is a Java language, JVM, or API feature delivered in a release that is not yet permanent. Examples include `LazyConstant`, `StructuredTaskScope`, and the PEM API. To use a preview feature, preview mode must be enabled at both compile time and runtime on the exact matching release.
 
-**Incubator module** là module thử nghiệm được cung cấp ngoài tập API chuẩn ổn định. Vector API thuộc module jdk.incubator.vector. Ứng dụng phải yêu cầu module này khi biên dịch và chạy. Incubator API cũng có thể đổi hoặc bị bỏ trong release sau.
+An **incubator module** is an experimental module delivered outside the standard stable API set. The Vector API lives in module `jdk.incubator.vector`. Applications must request this module at compile time and runtime. Incubator APIs can also change or be dropped in subsequent releases.
 
-Không nhầm hai cơ chế:
+Do not confuse the two mechanisms:
 
-- Preview: dùng --enable-preview.
-- Incubator: dùng --add-modules với tên module.
-- Một ứng dụng có thể cần cả hai nếu đồng thời dùng preview API và incubator module.
+- Preview: use `--enable-preview`.
+- Incubator: use `--add-modules` with the module name.
+- An application may need both if it uses both preview APIs and an incubator module.
 
-Không dùng --enable-preview như một cách bật mọi incubator module. Cũng không thêm --add-modules để bật preview API.
+Do not use `--enable-preview` as a way to enable incubator modules. Likewise, do not pass `--add-modules` to enable preview APIs.
 
-## 4. Ràng buộc phiên bản của class file preview
+## 4. Version constraints on preview class files
 
-Class file Java có cặp version major.minor. Java 26 dùng major version 70; Java 27 dùng major version 71. Khi class file phụ thuộc preview feature của release, minor version là 65535.
+Java class files carry a `major.minor` version pair. Java 26 uses major version 70; Java 27 uses major version 71. When a class file depends on a release's preview features, its minor version is 65535.
 
-| Release | Class file major | Class file preview |
+| Release | Class file major | Preview class file |
 |---|---:|---|
 | Java 26 | 70 | 70.65535 |
 | Java 27 | 71 | 71.65535 |
 
-JVM Java 27 không được phép nạp class file 70.65535 phụ thuộc preview Java 26, kể cả khi bật --enable-preview. Class file preview bị gắn với release đã định nghĩa feature vì phiên bản sau có thể đã đổi hoặc bỏ feature.
+A Java 27 JVM is not permitted to load a `70.65535` class file that depends on Java 26 previews, even with `--enable-preview` enabled. Preview class files are bound to the release that defined the feature because later versions may alter or remove it.
 
-Class file không dùng preview, được biên dịch với target phù hợp, thường có minor version 0 và có thể chạy trên JDK mới hơn nếu không phụ thuộc API đã bị loại bỏ. Điều này không làm cho preview class tương thích chéo release.
+Non-preview class files compiled with an appropriate target typically have minor version 0 and can run on newer JDKs if they do not depend on removed APIs. This does not make preview classes cross-release compatible.
 
-Có thể kiểm tra version của class file:
+You can inspect a class file's version:
 
 ~~~bash
 javap -verbose -classpath out com.example.Main
 ~~~
 
-Tìm hai dòng major version và minor version trong kết quả. Khi dùng preview Java 27, class file có thể hiện major version 71 và minor version 65535.
+Look for the `major version` and `minor version` lines in the output. When using Java 27 previews, the class file shows `major version: 71` and `minor version: 65535`.
 
-## 5. Biên dịch và chạy preview đúng release
+## 5. Compiling and running preview code on the exact release
 
-Muốn dùng preview feature của Java 27, dùng compiler JDK 27 với --enable-preview và --release 27:
+To use Java 27 preview features, invoke the JDK 27 compiler with `--enable-preview` and `--release 27`:
 
 ~~~bash
 javac --enable-preview --release 27 -Xlint:preview -d out src/com/example/Main.java
 java --enable-preview -cp out com.example.Main
 ~~~
 
-Không dùng compiler JDK 27 với --enable-preview --release 26 để cố tạo class file preview Java 26. Compiler chỉ bật preview cho release hiện tại của chính nó. Nếu cần giữ một artifact preview Java 26 để chạy trên JDK 26, phải dùng toolchain JDK 26 và pipeline riêng.
+Do not pass `--enable-preview --release 26` to the JDK 27 compiler to try generating Java 26 preview class files. A compiler only enables previews for its own current release. If you must maintain a Java 26 preview artifact for JDK 26, use a JDK 26 toolchain and separate pipeline.
 
-Đối với Java 26, lệnh tương ứng là:
+For Java 26, the corresponding commands are:
 
 ~~~bash
 javac --enable-preview --release 26 -Xlint:preview -d out26 src/com/example/Main.java
 java --enable-preview -cp out26 com.example.Main
 ~~~
 
-Khi chuyển sang 27, phải biên dịch lại source bằng JDK 27, xử lý các lỗi do API thay đổi, rồi chạy test trên JDK 27. Không copy class file preview Java 26 sang image runtime Java 27.
+When moving to 27, recompile sources with JDK 27, resolve errors caused by API changes, and run tests on JDK 27. Never copy Java 26 preview class files into a Java 27 runtime image.
 
-Với ứng dụng nhiều module hoặc build tool, bảo đảm compiler task, test JVM, integration test, công cụ chạy migration và runtime container đều nhận đúng tùy chọn. Chỉ thêm cờ vào task compile mà quên test/runtime sẽ tạo ra lỗi khi chạy.
+For multi-module applications or build tools, ensure compiler tasks, test JVMs, integration tests, migration runners, and runtime containers all receive the right options. Adding flags only to the compile task while forgetting tests/runtime causes failures at execution time.
 
-## 6. Primitive patterns: preview lần 4 sang lần 5
+## 6. Primitive patterns: fourth preview to fifth preview
 
-Java 26 dùng JEP 530; Java 27 dùng JEP 532. Cả hai vẫn là preview language feature. JLS Java 27 ghi nhận lần preview thứ năm không có thay đổi chuẩn tắc đối với định nghĩa ngôn ngữ so với lần preview Java 26. Tuy vậy, code vẫn phải được biên dịch lại bằng JDK 27 và class file preview Java 26 không thể được dùng trực tiếp.
+Java 26 uses JEP 530; Java 27 uses JEP 532. Both remain a preview language feature. The Java 27 JLS notes no normative changes to the language definition in the fifth preview compared to the Java 26 preview. Nevertheless, code must still be recompiled with JDK 27 because Java 26 preview class files cannot be used directly.
 
-Feature này mở rộng pattern matching để làm việc với primitive types trong các pattern context, instanceof và switch. Phần quan trọng của thiết kế là exact numeric conversion: phép kiểm tra chỉ khớp khi chuyển đổi không làm mất thông tin và không ném exception.
+This feature extends pattern matching to work with primitive types across pattern contexts, `instanceof`, and `switch`. A core part of the design is exact numeric conversion: a check matches only when the conversion loses no information and throws no exception.
 
-Ví dụ minh họa dạng pattern:
+Illustrative pattern example:
 
 ~~~java
 static String describe(Object value) {
@@ -115,34 +115,34 @@ static String describe(Object value) {
 }
 ~~~
 
-Đây là cú pháp preview của JDK 27; không dùng nó trong source cần biên dịch bằng JDK 25 hoặc release không hỗ trợ feature.
+This is JDK 27 preview syntax; do not use it in sources compiled with JDK 25 or any release lacking the feature.
 
-**Rủi ro vòng đời cần biết:** ngày 09-11-2026, nhóm đặc tả Amber thông báo ngừng phát triển Primitive Types in Patterns và sẽ loại bỏ feature khỏi JDK 28. JDK 27 vẫn có JEP 532 preview lần 5, nhưng đây là phiên bản cuối cùng dự kiến có feature này. Không chọn primitive patterns làm nền tảng cho code dài hạn hoặc API thư viện công khai; nếu đang thử nghiệm, cô lập code để có thể thay thế.
+**Lifecycle risk to note:** on 09-11-2026, the Amber specification group announced the discontinuation of Primitive Types in Patterns and its removal from JDK 28. JDK 27 still includes JEP 532 fifth preview, but it is expected to be the final release carrying this feature. Do not build long-term code or public library APIs on primitive patterns; if experimenting with it, isolate the code so it can be replaced.
 
-## 7. Lazy Constants: API và hành vi lỗi đã thay đổi
+## 7. Lazy Constants: changed API and error behavior
 
-JDK 26 dùng JEP 526, preview lần 2; JDK 27 dùng JEP 531, preview lần 3. Đây là một trong những thay đổi cần rà soát kỹ vì có cả thay đổi chữ ký API lẫn semantics runtime.
+JDK 26 uses JEP 526, second preview; JDK 27 uses JEP 531, third preview. This is an important change to audit closely because both API signatures and runtime semantics changed.
 
-### Method đã có ở Java 26 nhưng không còn ở Java 27
+### Methods present in Java 26 but removed in Java 27
 
-Trong JDK 26, LazyConstant có:
+In JDK 26, `LazyConstant` offered:
 
-- isInitialized(): kiểm tra constant đã được khởi tạo hay chưa.
-- orElse(other): đọc giá trị nếu đã khởi tạo, nếu chưa thì trả về giá trị thay thế mà không khởi tạo.
+- `isInitialized()`: checks whether the constant has been initialized.
+- `orElse(other)`: reads the value if initialized, otherwise returns the fallback without triggering initialization.
 
-Hai method này không còn trong API LazyConstant của JDK 27. Source gọi chúng sẽ không biên dịch khi chuyển sang JDK 27. Không thay chúng bằng get() một cách máy móc vì get() kích hoạt tính toán.
+These two methods are no longer in the JDK 27 `LazyConstant` API. Sources calling them will fail to compile when moving to JDK 27. Do not mechanically replace them with `get()` because `get()` triggers computation.
 
-Nếu ứng dụng cần quan sát trạng thái khởi tạo, hãy xem lại mục tiêu thiết kế. Trạng thái lazy constant không nên được dùng như một cờ nghiệp vụ có thể thay đổi. Nếu cần một trạng thái công khai, hãy mô hình hóa bằng kiểu ứng dụng riêng thay vì phụ thuộc vào method preview đã bị bỏ.
+If the application needs to observe initialization state, revisit the design intent. Lazy constant state should not act as a mutable business flag. If public state tracking is required, model it with an explicit application type instead of relying on removed preview methods.
 
-### Semantics khi computing function thất bại
+### Semantics when the computing function fails
 
-Trong Java 26, nếu computing function ném exception, exception được truyền về caller và constant vẫn chưa khởi tạo; lần gọi get() sau có thể thử tính toán lại.
+In Java 26, if the computing function threw an exception, the exception propagated to the caller and the constant remained uninitialized; a subsequent `get()` call could retry computation.
 
-Trong Java 27, nếu computing function ném unchecked exception hoặc trả về null, LazyConstant chuyển sang trạng thái lỗi. Lần truy cập đầu nhận NoSuchElementException với nguyên nhân; các lần get() tiếp theo tiếp tục nhận NoSuchElementException và không gọi lại computing function. Trường hợp đệ quy cũng chuyển thành trạng thái lỗi, với IllegalStateException là nguyên nhân.
+In Java 27, if the computing function throws an unchecked exception or returns `null`, `LazyConstant` transitions into a failed state. The first access receives `NoSuchElementException` wrapping the cause; subsequent `get()` calls continue throwing `NoSuchElementException` without re-invoking the computing function. Recursive access also transitions into a failed state, with `IllegalStateException` as the cause.
 
-Đây là thay đổi hành vi quan trọng. Nếu supplier phụ thuộc vào dịch vụ có thể tạm thời lỗi, code Java 26 có thể thử lại ở lần get() sau, trong khi Java 27 giữ constant ở trạng thái lỗi. Không dùng LazyConstant cho thao tác cần retry tự động. Nếu cần retry, hãy đặt cơ chế retry bên trong supplier trước khi supplier hoàn tất hoặc dùng một abstraction retry có trạng thái rõ ràng.
+This is a critical behavioral change. If a supplier depends on a transiently failing service, Java 26 code might retry on the next `get()`, whereas Java 27 pins the constant in a failed state. Do not use `LazyConstant` for operations requiring automatic retries. If retries are needed, place retry logic inside the supplier before completion or use an explicit stateful retry abstraction.
 
-Ví dụ:
+Example:
 
 ~~~java
 static final LazyConstant<Settings> SETTINGS =
@@ -151,29 +151,29 @@ static final LazyConstant<Settings> SETTINGS =
 Settings settings = SETTINGS.get();
 ~~~
 
-Supplier nên có kết quả ổn định, chỉ khởi tạo một lần và có chính sách lỗi phù hợp. LazyConstant không cung cấp timeout hoặc cancellation; nếu supplier chặn vô hạn, các thread khác chờ cùng constant cũng có thể bị chặn.
+The supplier should yield a stable result, initialize once, and enforce an appropriate error policy. `LazyConstant` offers no timeout or cancellation; if the supplier blocks indefinitely, other threads waiting on the same constant may block too.
 
-### Set.ofLazy được thêm trong Java 27
+### Set.ofLazy added in Java 27
 
-Java 26 đã có List.ofLazy và Map.ofLazy. Java 27 bổ sung Set.ofLazy(Set, Predicate), tạo một tập không sửa đổi với membership được tính khi cần. List.ofLazy, Map.ofLazy và Set.ofLazy đều cần preview flag.
+Java 26 already had `List.ofLazy` and `Map.ofLazy`. Java 27 adds `Set.ofLazy(Set, Predicate)`, creating an unmodifiable set whose membership is computed on demand. `List.ofLazy`, `Map.ofLazy`, and `Set.ofLazy` all require the preview flag.
 
-Các lazy collection này có thể giữ computing function trong thời gian còn phần tử chưa tính. Những thao tác như contains, get, values, entrySet, equals, hashCode hoặc toString có thể kích hoạt tính toán tùy loại collection. Không giả định một phép debug/log đơn giản sẽ không kích hoạt supplier.
+These lazy collections may retain the computing function as long as uncomputed elements remain. Operations such as `contains`, `get`, `values`, `entrySet`, `equals`, `hashCode`, or `toString` can trigger computation depending on the collection type. Do not assume a simple debug/logging call avoids triggering the supplier.
 
-## 8. Structured Concurrency: thay đổi generic và exception contract
+## 8. Structured Concurrency: generic and exception contract changes
 
-JDK 26 dùng JEP 525, preview lần 6; JDK 27 dùng JEP 533, preview lần 7. API đã thay đổi đáng kể về kiểu generic và cách biểu diễn lỗi của join.
+JDK 26 uses JEP 525, sixth preview; JDK 27 uses JEP 533, seventh preview. The API changed significantly in its generic parameters and how `join()` represents failures.
 
-| Thành phần | Java 26 | Java 27 |
+| Component | Java 26 | Java 27 |
 |---|---|---|
-| StructuredTaskScope | StructuredTaskScope<T,R> | StructuredTaskScope<T,R,R_X extends Throwable> |
-| Joiner | Joiner<T,R> | Joiner<T,R,R_X extends Throwable> |
-| Exception mặc định khi subtask lỗi | StructuredTaskScope.FailedException | ExecutionException |
-| Timeout exception trong Joiner | onTimeout() | timeout() |
-| Exception nguyên nhân timeout | TimeoutException | CancelledByTimeoutException |
+| `StructuredTaskScope` | `StructuredTaskScope<T,R>` | `StructuredTaskScope<T,R,R_X extends Throwable>` |
+| `Joiner` | `Joiner<T,R>` | `Joiner<T,R,R_X extends Throwable>` |
+| Default exception on subtask failure | `StructuredTaskScope.FailedException` | `ExecutionException` |
+| Timeout method in `Joiner` | `onTimeout()` | `timeout()` |
+| Timeout cause exception | `TimeoutException` | `CancelledByTimeoutException` |
 
-Ở Java 27, generic parameter thứ ba mô tả kiểu exception mà join() có thể ném. Khi dùng Joiner tự triển khai, phải cập nhật type parameter, chữ ký method và chính sách lỗi. Không chỉ sửa import để đổi FailedException thành ExecutionException; hãy kiểm tra kiểu R_X và exception mà Joiner thực sự trả về.
+In Java 27, the third generic parameter describes the exception type `join()` may throw. When implementing a custom `Joiner`, update type parameters, method signatures, and error policies. Do not merely swap imports from `FailedException` to `ExecutionException`; verify the `R_X` type and what exceptions the `Joiner` actually throws.
 
-Ví dụ xử lý mặc định ở Java 27:
+Default handling example in Java 27:
 
 ~~~java
 try (var scope = StructuredTaskScope.open()) {
@@ -185,36 +185,36 @@ try (var scope = StructuredTaskScope.open()) {
     return combine(first.get(), second.get());
 } catch (ExecutionException e) {
     Throwable cause = e.getCause();
-    // Ánh xạ lỗi nghiệp vụ theo cause.
+    // Map business error based on cause.
 }
 ~~~
 
-Nếu dùng timeout, Java 27 có thể ném ExecutionException với CancelledByTimeoutException làm cause. Joiner tùy chỉnh có thể chọn kiểu kết quả và exception khác; không giả định mọi join() đều chỉ ném ExecutionException.
+With timeouts, Java 27 can throw `ExecutionException` with `CancelledByTimeoutException` as its cause. Custom `Joiner`s can choose different result and exception types; do not assume every `join()` throws only `ExecutionException`.
 
-Trong Java 26, code thường bắt StructuredTaskScope.FailedException và Joiner có onTimeout(). Khi nâng lên Java 27, cập nhật catch block, generic declaration và implementation Joiner. Test các trường hợp subtask thành công, một subtask lỗi, nhiều subtask lỗi, timeout, cancellation và thread interruption.
+In Java 26, code commonly caught `StructuredTaskScope.FailedException` and `Joiner` defined `onTimeout()`. When upgrading to Java 27, update catch blocks, generic declarations, and `Joiner` implementations. Test subtask success, single subtask failure, multiple subtask failures, timeouts, cancellation, and thread interruption.
 
-Subtask phải phản hồi interrupt để close() có thể kết thúc đúng lúc. Structured concurrency không tự bảo đảm task dừng nhanh nếu code bên trong chặn ở thao tác không interruptible.
+Subtasks must respond to interrupts so `close()` can complete promptly. Structured concurrency cannot guarantee fast shutdown if inner code blocks on an uninterruptible operation.
 
-## 9. PEM API: đổi DEREncodable thành BinaryEncodable
+## 9. PEM API: renaming DEREncodable to BinaryEncodable
 
-JDK 26 dùng JEP 524, preview lần 2; JDK 27 dùng JEP 538, preview lần 3. API được mở rộng và đổi tên để phản ánh rằng đối tượng có thể cung cấp dạng nhị phân, không chỉ DER.
+JDK 26 uses JEP 524, second preview; JDK 27 uses JEP 538, third preview. The API was broadened and renamed to reflect that objects can provide binary forms, not strictly DER.
 
-Các thay đổi source cần rà soát:
+Source changes to audit:
 
 | Java 26 | Java 27 |
 |---|---|
-| DEREncodable | BinaryEncodable |
-| PEM là record | PEM là final class |
-| PEM.content() trả String | PEM.content() trả byte[] Base64 |
-| PEMDecoder.withFactory(provider) | PEMDecoder.withFactoriesOf(provider) |
-| PEMDecoder trả DEREncodable | PEMDecoder trả BinaryEncodable |
-| Dữ liệu leadingData có thể bị thay đổi qua mảng gốc | PEM class bảo vệ mảng bằng defensive copy |
+| `DEREncodable` | `BinaryEncodable` |
+| `PEM` is a record | `PEM` is a `final class` |
+| `PEM.content()` returns `String` | `PEM.content()` returns Base64 `byte[]` |
+| `PEMDecoder.withFactory(provider)` | `PEMDecoder.withFactoriesOf(provider)` |
+| `PEMDecoder` returns `DEREncodable` | `PEMDecoder` returns `BinaryEncodable` |
+| `leadingData` could be mutated via the original array | `PEM` class protects arrays with defensive copies |
 
-Do PEM không còn là record, code dùng record pattern, record component hoặc giả định semantics equals/hashCode của record phải được viết lại. Method content() đổi kiểu trả về từ String sang byte[] nên code gọi content() sẽ cần kiểm tra và cập nhật.
+Because `PEM` is no longer a record, code using record patterns, record components, or assuming record `equals`/`hashCode` semantics must be rewritten. The `content()` method changed its return type from `String` to `byte[]`, so callers of `content()` must be checked and updated.
 
-Trong JDK 27, PEM cung cấp content() để lấy Base64 bytes và decode() để lấy nội dung binary đã giải mã Base64. leadingData() trả bản sao. Constructor có tham số mảng cũng sao chép dữ liệu đầu vào; các tham số bắt buộc không được null. Đây là thay đổi quan trọng về ownership của byte array.
+In JDK 27, `PEM` provides `content()` for Base64 bytes and `decode()` for the Base64-decoded binary payload. `leadingData()` returns a copy. Constructors accepting array arguments also copy inputs; required arguments must be non-null. This is an important change in byte-array ownership.
 
-Ví dụ đọc PEM không được hỗ trợ thành lớp khóa/certificate cụ thể:
+Example reading a PEM not mapped to a specific key/certificate class:
 
 ~~~java
 PEMDecoder decoder = PEMDecoder.of();
@@ -226,22 +226,22 @@ if (decoded instanceof PEM pem) {
 }
 ~~~
 
-Đối với Provider, đổi withFactory() thành withFactoriesOf(). API Java 27 cũng bổ sung CryptoException cho một số lỗi mã hóa/giải mã, thêm các overload encrypt nhận BinaryEncodable và getKey(Key)/getKeyPair(Key). Hãy cập nhật catch block và test password decryption, provider selection, key pair và dữ liệu PEM không có class tương ứng.
+For `Provider` configuration, change `withFactory()` to `withFactoriesOf()`. The Java 27 API also introduces `CryptoException` for certain encryption/decryption failures, adds `encrypt` overloads taking `BinaryEncodable`, and adds `getKey(Key)`/`getKeyPair(Key)`. Update catch blocks and test password decryption, provider selection, key pairs, and PEM data lacking a dedicated class.
 
-Không dùng preview PEM API để lưu trữ khóa production nếu chưa chấp nhận rủi ro thay đổi ở release kế tiếp. Nếu cần dùng, hãy giữ lớp adapter ở ranh giới bảo mật và test với certificate, private key, CRL, encrypted private key cùng các loại PEM khác mà hệ thống nhận.
+Do not use the preview PEM API for long-term production key storage unless you accept breaking changes in subsequent releases. If used, keep an adapter layer at the security boundary and test certificates, private keys, CRLs, encrypted private keys, and any other PEM types the system accepts.
 
-## 10. Vector API vẫn là incubator
+## 10. Vector API remains an incubator
 
-Java 26 dùng JEP 529, incubator lần 11; Java 27 dùng JEP 537, incubator lần 12. API tiếp tục nằm trong module jdk.incubator.vector. Đây không phải preview API và chưa phải Java SE API ổn định.
+Java 26 uses JEP 529, eleventh incubator; Java 27 uses JEP 537, twelfth incubator. The API continues residing in module `jdk.incubator.vector`. It is not a preview API and is not yet a stable Java SE API.
 
-Với classpath, thêm module khi biên dịch và chạy:
+On the classpath, add the module at compile time and runtime:
 
 ~~~bash
 javac --release 27 --add-modules jdk.incubator.vector -d out src/com/example/VectorDemo.java
 java --add-modules jdk.incubator.vector -cp out com.example.VectorDemo
 ~~~
 
-Với named module, khai báo:
+With named modules, declare:
 
 ~~~java
 module com.example.app {
@@ -249,128 +249,128 @@ module com.example.app {
 }
 ~~~
 
-Không cần --enable-preview chỉ để dùng Vector API. Nếu source đồng thời dùng preview language/API thì vẫn cần bật preview riêng.
+You do not need `--enable-preview` merely to use the Vector API. If the source simultaneously uses preview language/API features, enable preview separately.
 
-Vector API phụ thuộc kiến trúc CPU, vector species, lane count và khả năng SIMD của máy chạy. Không giả định mọi CPU có cùng độ rộng vector hoặc đều tăng tốc. Dùng VectorSpecies.PREFERRED, kiểm thử phần đuôi mảng, mask, alignment, overflow semantics và so sánh với scalar implementation bằng benchmark trên phần cứng đích.
+The Vector API depends on CPU architecture, vector species, lane count, and hardware SIMD capabilities. Do not assume all CPUs have identical vector widths or achieve speedups. Use `VectorSpecies.PREFERRED`, test array tails, masks, alignment, overflow semantics, and compare against scalar implementations via benchmarks on target hardware.
 
-Vì đây là incubator module, giữ code Vector API trong adapter hoặc module riêng. Không để public API ổn định của thư viện phụ thuộc trực tiếp vào type incubator nếu người dùng thư viện không kiểm soát JDK runtime.
+Because it is an incubator module, confine Vector API code to an adapter or isolated module. Do not expose incubator types in the stable public API of a library if library consumers do not control the JDK runtime.
 
-## 11. Những thay đổi JVM mặc định cần kiểm tra dù không phải preview
+## 11. Default JVM changes to check beyond previews
 
-Nâng cấp từ Java 26 lên 27 còn thay đổi mặc định runtime. Những thay đổi này không yêu cầu preview flag nhưng có thể ảnh hưởng vận hành:
+Upgrading from Java 26 to 27 also alters runtime defaults. These changes require no preview flags yet can impact operations:
 
-| Thay đổi | Java 27 | Kiểm tra khi nâng cấp |
+| Change | Java 27 | Checks during upgrade |
 |---|---|---|
-| G1 trở thành GC mặc định trong mọi môi trường | JEP 523 | Đo pause, throughput, heap và CPU nếu ứng dụng không chỉ định GC |
-| Compact Object Headers mặc định bật | JEP 534 | Kiểm tra native agent, JNI, công cụ instrumentation và thư viện phụ thuộc layout object; đo footprint và hiệu năng |
-| Hybrid post-quantum key exchange cho TLS 1.3 | JEP 527 | Kiểm tra handshake với proxy, load balancer, firewall và peer cũ |
-| JFR in-process data redaction | JEP 536 | Kiểm tra dashboard/automation không còn phụ thuộc command-line args hoặc giá trị ban đầu của environment/system properties đã bị redacted |
-| Cảnh báo deep reflection sửa final field | JEP 500 | Chạy test serialization, DI, ORM và thư viện có dùng reflection; lập kế hoạch loại bỏ mutation trái phép |
+| G1 becomes the default GC in all environments | JEP 523 | Measure pauses, throughput, heap, and CPU if the app does not specify a GC |
+| Compact Object Headers enabled by default | JEP 534 | Check native agents, JNI, instrumentation tools, and libraries relying on object layout; measure footprint and performance |
+| Hybrid post-quantum key exchange for TLS 1.3 | JEP 527 | Test handshakes against proxies, load balancers, firewalls, and legacy peers |
+| JFR in-process data redaction | JEP 536 | Verify dashboards/automation no longer depend on redacted command-line args or initial environment/system property values |
+| Deep reflection warnings on final-field mutation | JEP 500 | Test serialization, DI, ORM, and reflection libraries; plan removal of unauthorized mutations |
 
-Nếu ứng dụng đã chỉ định rõ GC, thay đổi default G1 không nhất thiết tác động đến ứng dụng đó. Với TLS, các ứng dụng dùng javax.net.ssl có thể nhận hybrid key exchange mặc định, nhưng cần kiểm tra khả năng tương thích của các thiết bị mạng và peer bên ngoài. Với JFR, redaction giúp giảm rò rỉ secret nhưng có thể làm một số trường chẩn đoán không còn xuất hiện trong recording.
+If the application already specifies a GC explicitly, the G1 default change may not affect it. For TLS, applications using `javax.net.ssl` may receive hybrid key exchange by default, requiring compatibility verification with network appliances and external peers. For JFR, redaction reduces secret leakage but may omit certain diagnostic fields from recordings.
 
-## 12. Lập inventory trước khi thay JDK
+## 12. Inventorying before switching JDKs
 
-Trước khi đổi toolchain, tìm mọi nơi sử dụng preview hoặc incubator:
+Before switching toolchains, locate all preview or incubator usage:
 
-- Source code có import java.util.concurrent.StructuredTaskScope, java.lang.LazyConstant, java.security.PEM, java.security.PEMEncoder/Decoder.
-- Code có gọi LazyConstant.isInitialized(), LazyConstant.orElse(), Joiner.onTimeout(), PEMDecoder.withFactory().
-- Code có tham chiếu DEREncodable, PEM.content() theo kiểu String hoặc record pattern với PEM.
-- Module descriptor hoặc build option có jdk.incubator.vector.
-- Compiler flags và runtime flags có --enable-preview.
-- Dependency bên thứ ba có class file preview hoặc module incubator.
-- Plugin, annotation processor, test fixture, code generator và công cụ phân tích có phụ thuộc API preview.
-- Docker image, launch script, systemd service, CI agent và môi trường developer có JDK version khác nhau.
+- Source code importing `java.util.concurrent.StructuredTaskScope`, `java.lang.LazyConstant`, `java.security.PEM`, or `java.security.PEMEncoder/Decoder`.
+- Code calling `LazyConstant.isInitialized()`, `LazyConstant.orElse()`, `Joiner.onTimeout()`, or `PEMDecoder.withFactory()`.
+- Code referencing `DEREncodable`, `PEM.content()` as `String`, or record patterns over `PEM`.
+- Module descriptors or build options mentioning `jdk.incubator.vector`.
+- Compiler and runtime flags containing `--enable-preview`.
+- Third-party dependencies containing preview class files or incubator modules.
+- Plugins, annotation processors, test fixtures, code generators, and analysis tools depending on preview APIs.
+- Docker images, launch scripts, systemd services, CI agents, and developer environments with differing JDK versions.
 
-Dùng tìm kiếm source và build configuration để xác định nơi cần cập nhật. Kiểm tra Javadoc Preview List của JDK 26 và 27; đọc JEP history để biết thay đổi theo từng vòng preview. Không chỉ tìm tên JEP vì một API có thể đổi tên hoặc method trước đây biến mất.
+Search source code and build configurations to find update points. Consult the Javadoc Preview Lists for JDK 26 and 27 and read JEP histories for changes across preview rounds. Do not search only by JEP title, as APIs may be renamed or older methods removed.
 
-Có thể dùng javac với -Xlint:preview để phát hiện nơi source dùng preview feature. Đọc cảnh báo khi compile, không tắt lint chỉ để build sạch. Với binary phụ thuộc preview, dùng javap -verbose để kiểm tra major/minor version.
+You can pass `-Xlint:preview` to `javac` to detect where source uses preview features. Read compiler warnings rather than silencing lint just to get a green build. For binaries depending on previews, run `javap -verbose` to inspect major/minor versions.
 
-## 13. Chiến lược chuyển đổi theo từng nhóm
+## 13. Migration strategy by category
 
-| Nhóm | Chiến lược |
+| Category | Strategy |
 |---|---|
-| API ổn định Java SE | Biên dịch lại, chạy regression test và kiểm tra API/deprecation |
-| Primitive patterns preview | Recompile bằng JDK 27; chỉ dùng trong thử nghiệm có thể thay thế; lưu ý sẽ bị bỏ ở JDK 28 |
-| Lazy Constants preview | Xóa isInitialized/orElse; cập nhật error handling và test supplier failure |
-| Structured Concurrency preview | Sửa generic arity, Joiner, catch exception và timeout |
-| PEM preview | Đổi BinaryEncodable, cập nhật PEM accessor, decoder/provider và exception |
-| Vector incubator | Cập nhật module resolution, benchmark trên CPU đích và cô lập adapter |
+| Stable Java SE APIs | Recompile, run regression tests, and check API/deprecation notes |
+| Primitive patterns preview | Recompile with JDK 27; keep strictly to replaceable experiments; note removal in JDK 28 |
+| Lazy Constants preview | Remove `isInitialized`/`orElse`; update error handling and test supplier failures |
+| Structured Concurrency preview | Update generic arity, `Joiner`, catch exceptions, and timeout handling |
+| PEM preview | Switch to `BinaryEncodable`, update `PEM` accessors, decoder/provider calls, and exceptions |
+| Vector incubator | Update module resolution, benchmark on target CPUs, and isolate adapters |
 
-Không nâng cùng lúc JDK, framework, ORM, JDBC driver, GC flags và thuật toán ứng dụng nếu không cần thiết. Giữ một biến thay đổi chính trong mỗi vòng benchmark để biết lỗi hoặc chênh lệch đến từ đâu.
+Avoid upgrading JDK, frameworks, ORM, JDBC drivers, GC flags, and application algorithms all at once when unnecessary. Isolate one primary variable per benchmark round so failures or deltas are attributable.
 
-## 14. Build pipeline cho preview code
+## 14. Build pipeline for preview code
 
-Tách preview code khỏi phần production ổn định bằng source set hoặc module riêng. Ví dụ:
+Separate preview code from stable production code using dedicated source sets or modules. For example:
 
 ~~~text
 application/
-  src/main/                 # API ổn định
+  src/main/                 # Stable APIs
   src/preview27/            # Java 27 preview
   src/vector27/             # Vector incubator
   test/
   build/
 ~~~
 
-Phần main không dùng preview API. Preview source set biên dịch bằng JDK 27 với --enable-preview --release 27; test JVM cũng phải chạy bằng JDK 27 với --enable-preview. Vector source set cần --add-modules jdk.incubator.vector ở compile và runtime.
+`src/main/` uses no preview APIs. The preview source set compiles under JDK 27 with `--enable-preview --release 27`; its test JVM must also launch with JDK 27 and `--enable-preview`. The vector source set requires `--add-modules jdk.incubator.vector` at compile time and runtime.
 
-Đặt JDK toolchain rõ ràng trong Maven/Gradle/CI. Không dựa vào JAVA_HOME ngẫu nhiên trên máy developer. Ghi lại vendor, version, build và flags trong build metadata để tái tạo được artifact.
+Configure explicit JDK toolchains in Maven/Gradle/CI instead of relying on arbitrary `JAVA_HOME` settings on developer machines. Record vendor, version, build, and flags in build metadata so artifacts remain reproducible.
 
-Nếu phát hành binary dùng preview feature, giới hạn rõ runtime tương thích và đánh dấu artifact là thử nghiệm. Không đưa preview API vào public API của SDK hoặc thư viện dùng chung cho nhiều JDK release.
+If publishing binaries that use preview features, strictly scope compatible runtimes and mark artifacts experimental. Never expose preview APIs in the public API of SDKs or shared libraries targeting multiple JDK releases.
 
-## 15. Ma trận kiểm thử sau khi chuyển lên JDK 27
+## 15. Post-migration test matrix for JDK 27
 
-Chạy các nhóm kiểm thử sau:
+Run the following test suites:
 
-1. **Compile:** biên dịch toàn bộ module bằng JDK 27; bật -Xlint:preview; xác nhận không còn method hoặc type preview cũ.
-2. **Runtime:** chạy với và không có --enable-preview theo đúng loại artifact; bảo đảm class preview chỉ chạy trên JDK 27.
-3. **Structured concurrency:** test success, subtask exception, cancellation, timeout, interrupt và close.
-4. **Lazy constants:** test khởi tạo đồng thời, supplier trả null, supplier ném exception, đệ quy và truy cập sau trạng thái lỗi.
-5. **PEM:** test key/certificate/CRL, PEM lạ, leading data, byte array defensive copy, encrypted private key và Provider.
-6. **Vector:** test scalar fallback, preferred species, mask, tail elements, overflow và CPU architectures hỗ trợ.
-7. **GC/runtime:** đo startup, allocation, heap, pause, throughput với G1 và Compact Object Headers.
-8. **TLS:** test handshake TLS 1.3 với peer, proxy và thiết bị mạng thực tế.
-9. **Observability:** kiểm tra JFR redaction và các dashboard dựa trên command line/environment properties.
-10. **Native integration:** kiểm thử JNI, JVMTI agent và thư viện thao tác trực tiếp với object layout.
+1. **Compile:** compile all modules with JDK 27; enable `-Xlint:preview`; verify no stale preview methods or types remain.
+2. **Runtime:** run with and without `--enable-preview` matching the artifact type; ensure preview classes run exclusively on JDK 27.
+3. **Structured concurrency:** test success, subtask exceptions, cancellation, timeouts, interrupts, and `close()`.
+4. **Lazy constants:** test concurrent initialization, supplier returning `null`, supplier throwing exceptions, recursion, and access after failed states.
+5. **PEM:** test keys/certificates/CRLs, unrecognized PEMs, leading data, byte array defensive copies, encrypted private keys, and `Provider`s.
+6. **Vector:** test scalar fallback, preferred species, masks, tail elements, overflow, and supported CPU architectures.
+7. **GC/runtime:** measure startup, allocation, heap, pauses, and throughput with G1 and Compact Object Headers.
+8. **TLS:** test TLS 1.3 handshakes with peers, proxies, and real network appliances.
+9. **Observability:** verify JFR redaction and dashboards relying on command-line/environment properties.
+10. **Native integration:** test JNI, JVMTI agents, and libraries directly inspecting object layouts.
 
-Không chỉ chạy unit test. Các thay đổi concurrency, TLS, GC và native integration cần integration test trên môi trường production-like.
+Do not stop at unit tests. Concurrency, TLS, GC, and native integration changes require integration testing in a production-like environment.
 
-## 16. Ví dụ checklist go/no-go
+## 16. Sample go/no-go checklist
 
-Có thể dùng các điều kiện sau trong release gate:
+Use the following conditions in release gates:
 
-- Không còn class file preview Java 26 trong artifact Java 27.
-- Mọi preview source đã compile bằng JDK 27 và chạy trên JDK 27.
-- Mọi incubator module được khai báo rõ ràng trong compile/runtime/module descriptor.
-- Không còn lời gọi API đã bị xóa hoặc đổi kiểu trả về.
-- Exception handling của LazyConstant và StructuredTaskScope đã được cập nhật.
-- PEM adapter xử lý BinaryEncodable và byte[] đúng ownership.
-- TLS 1.3 hybrid handshake được kiểm tra với hệ thống bên ngoài.
-- GC và Compact Object Headers có baseline hiệu năng mới.
-- JFR dashboards chấp nhận các trường đã redacted.
-- Runtime production dùng đúng bản cập nhật JDK được tổ chức phê duyệt.
-- Có rollback artifact và runtime image về phiên bản đã kiểm thử trước đó.
+- No Java 26 preview class files remain in Java 27 artifacts.
+- All preview sources compile with JDK 27 and run on JDK 27.
+- All incubator modules are declared explicitly in compile/runtime/module descriptors.
+- No calls to removed or return-type-changed APIs remain.
+- Exception handling for `LazyConstant` and `StructuredTaskScope` is updated.
+- PEM adapters handle `BinaryEncodable` and `byte[]` ownership properly.
+- TLS 1.3 hybrid handshakes are tested against external systems.
+- New performance baselines exist for GC and Compact Object Headers.
+- JFR dashboards tolerate redacted fields.
+- Production runtimes run an organization-approved JDK update build.
+- Rollback artifacts and runtime images for the previously tested version are ready.
 
-Nếu một preview feature là bắt buộc nhưng chưa ổn định, release gate phải ghi rõ owner, phạm vi sử dụng, JDK version và kế hoạch thay thế. Không coi việc build thành công là bằng chứng feature đã sẵn sàng cho production.
+If a preview feature is mandatory yet unstable, the release gate must name an owner, usage scope, JDK version, and replacement plan. Never treat a passing build as proof that a preview feature is production-ready.
 
-## 17. Trạng thái phiên bản và tài liệu chuẩn
+## 17. Version status and authoritative references
 
-Tại ngày 27-11-2026:
+As of 27-11-2026:
 
-- JDK 27 đã GA từ ngày 15-09-2026.
-- JDK 27.0.1.1 phát hành ngày 17-11-2026 là bản cập nhật mới nhất được Oracle công bố tại thời điểm này.
-- JDK 25 là release LTS mới nhất.
-- Primitive Patterns vẫn là preview trong JDK 27 nhưng đã có thông báo sẽ bị loại khỏi JDK 28.
-- Lazy Constants, Structured Concurrency và PEM vẫn là preview API.
-- Vector API vẫn là incubator module.
+- JDK 27 reached GA on 15-09-2026.
+- JDK 27.0.1.1 released on 17-11-2026 is the latest Oracle-published update at this time.
+- JDK 25 is the latest LTS release.
+- Primitive Patterns remains preview in JDK 27, with withdrawal announced for JDK 28.
+- Lazy Constants, Structured Concurrency, and PEM remain preview APIs.
+- Vector API remains an incubator module.
 
-Các trạng thái này có thể thay đổi ở release tiếp theo. Luôn đọc preview-list và release notes của đúng JDK build sẽ chạy ở production.
+These statuses can change in subsequent releases. Always consult the `preview-list` and release notes for the exact JDK build running in production.
 
-## Kết luận
+## Conclusion
 
-Trước khi chuyển Java 26 sang 27, hãy kiểm tra từng preview contract chứ không chỉ kiểm tra JEP còn tồn tại. Primitive patterns vẫn preview nhưng sẽ bị bỏ ở JDK 28; Lazy Constants đã bỏ isInitialized/orElse và đổi cách xử lý supplier failure; Structured Concurrency đổi generic, Joiner và exception; PEM đổi DEREncodable thành BinaryEncodable và đổi PEM từ record thành class; Vector API tiếp tục là incubator. Preview class file bị gắn với release nên class preview Java 26 không chạy trên Java 27. Biên dịch lại bằng JDK 27, cập nhật API, chạy test hành vi và kiểm tra các thay đổi runtime như G1, Compact Object Headers, TLS hybrid key exchange và JFR redaction. Chỉ phát hành khi build, runtime, module flags và JDK patch version đã được xác định rõ.
+Before moving from Java 26 to 27, audit each preview contract rather than merely checking whether the JEP still exists. Primitive patterns remain in preview yet will be removed in JDK 28; Lazy Constants dropped `isInitialized`/`orElse` and changed supplier failure handling; Structured Concurrency changed generics, `Joiner`, and exceptions; PEM renamed `DEREncodable` to `BinaryEncodable` and changed `PEM` from a record to a class; and the Vector API remains an incubator. Because preview class files are bound to a release, Java 26 preview classes will not run on Java 27. Recompile with JDK 27, update APIs, run behavioral tests, and verify runtime shifts such as G1, Compact Object Headers, TLS hybrid key exchange, and JFR redaction. Release only once build, runtime, module flags, and JDK patch versions are explicitly pinned.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 27 – Significant Changes in JDK 27 Release](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html)
 - [Oracle JDK 27 – Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html)

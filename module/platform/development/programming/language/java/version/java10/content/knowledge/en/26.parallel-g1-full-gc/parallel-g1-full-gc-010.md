@@ -1,235 +1,235 @@
-# Phân tích tốc độ cấp phát, dữ liệu sống và áp lực bộ nhớ trong G1 GC (Java 10+)
+# Analyzing Allocation Rate, Live Data, and Memory Pressure in G1 GC (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**G1 (Garbage-First Garbage Collector)** chia heap thành các **region**, ưu tiên thu hồi vùng chứa nhiều rác và cố cân bằng throughput với mục tiêu độ dài tạm dừng. Ở **Java 10**, **JEP 307 — Parallel Full GC for G1** làm đường **Full GC** của G1 thực thi **song song** thay vì chỉ một luồng như phiên bản trước, giúp giảm worst-case pause trong một số trường hợp phải thu gom toàn heap. Cơ chế này tiếp tục hiện diện trong các JDK hiện hành.
+**G1 (Garbage-First Garbage Collector)** divides the heap into **regions**, prioritizing reclaiming regions containing lots of garbage and seeking to balance throughput with pause-time goals. In **Java 10**, **JEP 307 — Parallel Full GC for G1** made G1's **Full GC** path execute **in parallel** rather than on a single thread as in prior releases, helping trim worst-case pauses in scenarios requiring whole-heap collection. This mechanism remains present in current JDKs.
 
-Nhưng một thay đổi về **thuật toán Full GC** không thể giải quyết nguyên nhân ứng dụng thiếu bộ nhớ:
+However, a change to the **Full GC algorithm** cannot solve why an application runs out of memory:
 
-- Full GC vẫn là **stop-the-world**, không phải concurrent GC.
-- GC không thu hồi được đối tượng **còn reachable**.
-- Nếu ứng dụng cấp phát quá nhanh, giữ nhiều đối tượng lâu hoặc tạo các mảng rất lớn, G1 vẫn có thể thiếu nơi chuyển đối tượng và bị buộc phải Full GC.
-- Mục tiêu vận hành là **hạn chế cần Full GC**, không chỉ tăng số luồng khi Full GC đã xuất hiện.
+- Full GC is still **stop-the-world**, not a concurrent GC.
+- GC cannot reclaim objects **still reachable**.
+- If an application allocates too fast, keeps many objects alive long-term, or creates very large arrays, G1 can still run out of space to evacuate objects and be forced into Full GC.
+- The operational objective is **reducing the need for Full GC**, not merely adding threads after Full GC starts appearing.
 
-Để chẩn đoán, phải phân tích ba góc nhìn:
+To diagnose, analyze three perspectives:
 
-1. **Allocation rate** — số byte đối tượng mới được cấp phát mỗi giây.
-2. **Live data/live set** — những đối tượng vẫn còn sống và phải được giữ/di chuyển khi GC.
-3. **Memory pressure** — áp lực thực lên young, old, vùng dự phòng để evacuate, thời gian concurrent marking và giới hạn heap/container.
+1. **Allocation rate** — bytes of new objects allocated per second.
+2. **Live data/live set** — objects still alive that must be retained/moved during GC.
+3. **Memory pressure** — real strain on young, old, evacuation reserve, concurrent marking time, and heap/container limits.
 
-Bài học dùng **Java 17+** để chạy code và các công cụ **Unified GC Logging, JFR, jcmd, jstat, MXBeans** đang được hỗ trợ. Những kiến thức về G1 ở Java 10 chỉ là bối cảnh phiên bản; không sử dụng các cờ logging cũ đã được thay thế.
+This lesson uses **Java 17+** to run code along with supported **Unified GC Logging, JFR, jcmd, jstat, MXBeans** tools. References to G1 in Java 10 provide version context; do not use legacy logging flags that have been replaced.
 
-Sau bài này, bạn sẽ biết phân biệt churn với retention, đọc dòng `Pause Full (G1 Compaction Pause)`, xem eden/survivor/old/humongous regions, phân tích evacuation failure, đánh giá khi nào tăng heap/giảm allocation có ích, và kiểm chứng bằng chương trình Java có đầu ra xác định.
+After this lesson, you will know how to distinguish churn from retention, read `Pause Full (G1 Compaction Pause)`, inspect eden/survivor/old/humongous regions, analyze evacuation failures, judge when increasing heap or reducing allocations helps, and verify with a deterministic Java program.
 
-## 2. G1 làm gì với một đối tượng mới?
+## 2. What Does G1 Do with a New Object?
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
-Ứng dụng tạo object
+Application creates object
     |
-    +--- object thường --------> Eden regions (young)
+    +--- regular object -------> Eden regions (young)
     |                                  |
     |                         Young GC (stop-the-world)
     |                           /                 \
-    |                   Không còn sống          Còn sống
-    |                      thu hồi             evacuate/copy
+    |                   No longer live           Still live
+    |                     reclaimed            evacuate/copy
     |                                               |
-    |                                      Survivor hoặc Old
+    |                                      Survivor or Old
     |
-    +--- object humongous ---> Old/Humongous regions
+    +--- humongous object ---> Old/Humongous regions
                                            |
                                   Concurrent marking
                                            |
                                       Mixed GC
                                            |
-                              Thu hồi old regions phù hợp
+                              Reclaim suitable old regions
                                            |
-                           Nếu thiếu chỗ để tiếp tục cấp phát
+                          If lacking room to continue allocating
                                            |
                                    Full GC (fallback)
 ~~~
 
-Các đối tượng thường được cấp phát tại **eden**. Ở young GC, G1 xử lý những region trẻ, copy các object còn sống vào survivor/old rồi có thể tái sử dụng các region nguồn. Những object chết không cần copy.
+Regular objects are allocated in **eden**. During young GC, G1 processes young regions, copies live objects to survivor/old, and can then reuse the source regions. Dead objects do not need copying.
 
-Khi lượng dữ liệu ở old tăng đủ nhiều, G1 bắt đầu **concurrent marking** để xác định các region già có tỷ lệ rác phù hợp; sau đó **mixed collections** có thể thu hồi old region từng bước thay vì đợi đến khi heap hết chỗ.
+When old data grows sufficiently, G1 starts **concurrent marking** to identify old regions with suitable garbage ratios; then **mixed collections** can reclaim old regions incrementally instead of waiting until the heap runs completely out of space.
 
-**Humongous object** là đối tượng có kích thước **lớn hơn hoặc bằng một nửa G1 region** theo định nghĩa JDK hiện hành. Chúng thường được cấp phát trực tiếp vào một chuỗi region liên tục trong old generation, không đi theo đường eden/survivor thông thường.
+A **humongous object** is an object whose size is **at least half a G1 region** per current JDK definitions. They are normally allocated directly into a contiguous sequence of regions in the old generation, bypassing the regular eden/survivor path.
 
-### Loại GC nào đang được nói đến?
+### Which Type of GC Are We Talking About?
 
-| Loại / pha | Công việc chính | Có tạm dừng ứng dụng? |
+| Type / Phase | Main Work | Pauses Application? |
 | --- | --- | --- |
-| **Young GC** | Evacuate young regions | Có, stop-the-world |
-| **Concurrent marking** | Phân tích liveness của heap/old | Chủ yếu đồng thời; có các pha ngắn dừng ứng dụng |
-| **Mixed GC** | Evacuate young cộng một số old region đã chọn | Có, stop-the-world theo từng bước |
-| **Full GC** | Thu gom/nén toàn heap khi cần cứu vãn | Có, thường là pause nặng |
+| **Young GC** | Evacuates young regions | Yes, stop-the-world |
+| **Concurrent marking** | Analyzes heap/old liveness | Mostly concurrent; has short app-stopping phases |
+| **Mixed GC** | Evacuates young plus selected old regions | Yes, stop-the-world incrementally |
+| **Full GC** | Whole-heap collection/compaction as last resort | Yes, typically a heavy pause |
 
-Đừng gộp **mixed** và **Full** chỉ vì cả hai có đụng tới old generation. Khi đo latency, hãy phân loại theo tên sự kiện trên log thay vì dùng từ “major GC” không có hợp đồng thống nhất giữa collector và công cụ.
+Do not lump **mixed** and **Full** together just because both touch the old generation. When measuring latency, classify by log event name instead of using the term "major GC," which lacks a uniform contract across collectors and tools.
 
-## 3. G1 Full GC song song từ Java 10: đúng và sai
+## 3. Parallel G1 Full GC Since Java 10: Right and Wrong
 
-**JEP 307** song song hóa các công việc thích hợp trong đường Full GC của G1, làm giảm thời gian pause xấu nhất so với thuật toán Full GC đơn luồng trước đó. Khi dùng G1 trên Java hiện đại, các pha song song có thể sử dụng worker do JVM lựa chọn; `-XX:ParallelGCThreads` là một trong các cờ liên quan.
+**JEP 307** parallelized eligible tasks in G1's Full GC path, reducing worst-case pause times compared to the earlier single-threaded Full GC algorithm. When using G1 on modern Java, parallel phases can use JVM-chosen workers; `-XX:ParallelGCThreads` is one of the related flags.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:+UseG1GC -Xms128m -Xmx128m -XX:ParallelGCThreads=4 -Xlog:gc* -cp classes G1PressureDemo retain
 ~~~
 
-- `-XX:+UseG1GC`: chọn G1 rõ ràng.
-- `-Xms`/`-Xmx`: giới hạn heap; đây là số byte **heap**, không phải toàn bộ bộ nhớ tiến trình.
-- `-XX:ParallelGCThreads`: số worker cho những công việc GC song song, **không riêng** Full GC.
-- `-Xlog:gc*`: quan sát các sự kiện GC hiện hành.
+- `-XX:+UseG1GC`: explicitly selects G1.
+- `-Xms`/`-Xmx`: heap bounds; these are **heap** bytes, not total process memory.
+- `-XX:ParallelGCThreads`: workers for parallel GC tasks, **not exclusive** to Full GC.
+- `-Xlog:gc*`: observes current GC events.
 
-**Không được suy ra rằng câu lệnh trên chắc chắn tạo Full GC.** G1 có thể hoàn tất chương trình chỉ với young GC hoặc không có GC đáng kể tùy runtime/workload.
+**Do not infer that the command above definitely produces a Full GC.** G1 may finish the program with only young GCs or negligible GC depending on runtime/workload.
 
-Song song hóa **không**:
+Parallelization **does not**:
 
-- Biến Full GC thành concurrent process.
-- Tạo thêm heap vượt `-Xmx`.
-- Giải phóng đối tượng còn được giữ bởi cache, queue, static map.
-- Bảo đảm pause dưới một thời hạn cứng.
-- Làm toàn bộ GC khác trở thành “chạy bao nhiêu thread cũng nhanh”.
+- Turn Full GC into a concurrent process.
+- Create extra heap beyond `-Xmx`.
+- Free objects still retained by caches, queues, or static maps.
+- Guarantee pauses under a hard deadline.
+- Make all other GCs "fast no matter how many threads run."
 
-Mục tiêu đúng: hiểu vì sao G1 phải dừng để compact **toàn bộ heap** và làm giảm nhu cầu đó.
+The right goal: understand why G1 has to stop to compact the **whole heap** and reduce that need.
 
-## 4. Allocation rate — đo tốc độ tạo object, không đo tăng heap used
+## 4. Allocation Rate — Measuring Object Creation Speed, Not Heap-Used Growth
 
-**Tốc độ cấp phát** được định nghĩa:
+**Allocation rate** is defined as:
 
 ~~~text
 allocationRate = allocatedBytesInWindow / elapsedSeconds
 ~~~
 
-Ví dụ ứng dụng tạo **2 GiB đối tượng trong 10 giây**:
+For example, an application allocates **2 GiB of objects in 10 seconds**:
 
 ~~~text
 2 × 1024 MiB / 10 s = 204.8 MiB/s
 ~~~
 
-Đây là **tổng byte đã cấp phát** trong cửa sổ, kể cả những đối tượng bị thu hồi ngay sau đó. Không lấy chênh lệch hai ảnh chụp `heap used` thay cho tổng cấp phát.
+This is the **total bytes allocated** in the window, including objects reclaimed immediately afterward. Do not use the difference between two `heap used` snapshots in place of total allocation.
 
-Một trường hợp giả định:
+A hypothetical scenario:
 
 ~~~text
-Tại t=0: heap used = 200 MiB
-Trong 10 s: tạo 2048 MiB đối tượng
-Trong 10 s: nhiều đợt GC thu hồi 1950 MiB
-Tại t=10: heap used ≈ 298 MiB
+At t=0: heap used = 200 MiB
+Over 10 s: allocates 2048 MiB of objects
+Over 10 s: multiple GCs reclaim 1950 MiB
+At t=10: heap used ≈ 298 MiB
 ~~~
 
-Dù used tăng khoảng 98 MiB, tổng allocation vẫn là khoảng 2048 MiB. Những con số trên chỉ minh họa, chưa tính các tương tác khác.
+Although used rose by ~98 MiB, total allocation was still ~2048 MiB. These numbers are illustrative only, omitting other interactions.
 
-### Thread-local allocation buffers (TLAB)
+### Thread-Local Allocation Buffers (TLAB)
 
-Đa số các object nhỏ được cấp phát qua **TLAB** để hạn chế đồng bộ. Object lớn hoặc trường hợp đặc thù có thể nằm ngoài TLAB. Khi đo per-thread allocation, cần hiểu:
+Most small objects are allocated via **TLABs** to curb synchronization. Large objects or special cases may fall outside TLABs. When measuring per-thread allocation, understand:
 
-- Số byte **cấp phát** không đồng nghĩa số byte **còn sống**.
-- Kết quả allocation từ một thread thường cần tính chênh lệch theo thời gian.
-- Event JFR `jdk.ObjectAllocationSample` lấy mẫu, không phải ghi lại từng allocation.
-- Một số event JFR theo TLAB cũng có chính sách lấy mẫu/gắn sự kiện đặc thù, không được đếm trực tiếp thành toàn bộ byte thực một cách ngây thơ.
+- Bytes **allocated** do not equal bytes **still live**.
+- Allocation results from a thread usually require computing deltas over time.
+- JFR event `jdk.ObjectAllocationSample` samples rather than recording every allocation.
+- Certain TLAB-related JFR events also have specific sampling/emission rules and must not be naively summed as exact total bytes.
 
-Cách tìm **class/stack gây allocation cao** là dùng JFR/JDK Mission Control. Nếu cần tổng byte theo thread, xem `jdk.ThreadAllocationStatistics` hoặc `com.sun.management.ThreadMXBean` trong môi trường HotSpot có hỗ trợ; bảo đảm đối chiếu rõ thời gian và phạm vi đo.
+To find **classes/stacks causing high allocation**, use JFR/JDK Mission Control. For per-thread byte totals, inspect `jdk.ThreadAllocationStatistics` or `com.sun.management.ThreadMXBean` in supporting HotSpot environments; be sure to reconcile time windows and measurement scope clearly.
 
-## 5. Live set — điều gì thực sự còn sống?
+## 5. Live Set — What Is Actually Alive?
 
-**Live object** là đối tượng mà GC đánh giá vẫn reachable từ **GC roots** (thread stacks, static fields, JNI roots và những nguồn tham chiếu liên quan). Chúng không được thu hồi khi vẫn còn được dùng theo reachability semantics.
+A **live object** is an object GC evaluates as still reachable from **GC roots** (thread stacks, static fields, JNI roots, and related reference sources). They cannot be reclaimed while still active under reachability semantics.
 
-Ví dụ trong một phương thức:
+Example inside a method:
 
 ~~~java
 byte[] payload = new byte[4096];
 cache.put("request", payload);
 ~~~
 
-Nếu `cache` giữ tham chiếu lâu dài, mảng có thể còn sống qua nhiều GC. Nếu cache loại bỏ entry và không còn root nào giữ nó, mảng có thể đủ điều kiện thu hồi.
+If `cache` holds the reference long-term, the array can survive across many GCs. If the cache evicts the entry and no other root holds it, the array becomes eligible for reclamation.
 
-Phân biệt bốn thuật ngữ:
+Distinguish four terms:
 
-| Thuật ngữ | Nghĩa | Lưu ý |
+| Term | Meaning | Note |
 | --- | --- | --- |
-| **Allocated bytes** | Tổng số byte được cấp phát trong một khoảng thời gian | Có thể lớn hơn nhiều so với heap size |
-| **Live set** | Những dữ liệu cần giữ vì còn reachable | Không đọc trực tiếp từ một mẫu young-GC log |
-| **Occupied/used heap** | Byte đang chiếm dụng theo phép đo JVM tại một thời điểm | Có thể chứa rác ở old chưa được thu hồi |
-| **Retained size** | Dung lượng bị giữ lại qua tham chiếu tới một object/root cụ thể | Dùng khi phân tích leak với heap dump/dominator tree |
+| **Allocated bytes** | Total bytes allocated over a time window | Can far exceed heap size |
+| **Live set** | Data that must be kept because it remains reachable | Cannot be read directly from one young-GC log sample |
+| **Occupied/used heap** | Bytes currently occupied per JVM accounting at a point in time | May include unreclaimed garbage in old |
+| **Retained size** | Capacity kept alive via references to a specific object/root | Used in leak analysis with heap dumps/dominator trees |
 
-Một số liệu `heap used after Young GC` **không phải live set chính xác của toàn heap**: old generation có thể vẫn chứa object không còn reachable nhưng chưa được mixed/full GC thu hồi.
+A `heap used after Young GC` number **is not the exact whole-heap live set**: the old generation may still hold unreachable objects not yet reclaimed by mixed/full GC.
 
-### Sự khác nhau giữa leak và cache warm-up
+### Difference Between a Leak and Cache Warm-Up
 
-- **Cache warm-up:** live baseline tăng một thời gian rồi đạt giới hạn ổn định đúng thiết kế.
-- **Memory leak/retention bất thường:** số object còn giữ tăng không cần thiết hoặc không quay về mức mong muốn, kể cả khi workload đã ổn định.
-- **Temporary backlog:** queue tăng trong một burst rồi giảm khi consumer xử lý xong; nếu backlog không giảm có thể trở thành áp lực lâu dài.
+- **Cache warm-up:** live baseline climbs for a while and then plateaus at its designed cap.
+- **Memory leak/abnormal retention:** retained object count grows needlessly or fails to drop back as expected even under steady workload.
+- **Temporary backlog:** queues grow during a burst and shrink once consumers catch up; if backlogs never drain, they can become persistent pressure.
 
-Một lần Full GC **không đủ** để khẳng định leak. Cần theo dõi **xu hướng qua nhiều chu kỳ**, cộng với heap dump/GC roots và hành vi ứng dụng.
+One Full GC **is not enough** to confirm a leak. Track **trends across multiple cycles**, combined with heap dumps/GC roots and application behavior.
 
-## 6. Memory pressure không chỉ bằng phần trăm heap used
+## 6. Memory Pressure Is Not Simply Percent Heap Used
 
-Áp lực bộ nhớ của G1 đến từ **kết hợp nhiều yếu tố**:
+G1 memory pressure comes from a **combination of factors**:
 
-1. **Live-set floor:** bao nhiêu object thật sự phải giữ.
-2. **Allocation rate:** young regions lấp đầy nhanh đến mức nào.
-3. **Promotion/old allocation rate:** old regions bị dùng nhanh bao nhiêu.
-4. **Free regions để evacuation:** có đủ chỗ copy live objects ra khỏi region nguồn?
-5. **Marking duration:** concurrent marking có xong trước lúc old quá chật?
-6. **Humongous fragmentation:** có đủ các region **liên tiếp** cho object lớn?
-7. **Tài nguyên CPU:** marking/evacuation có đủ CPU, hay bị throttling?
-8. **Heap size và container limit:** `-Xmx` cùng các vùng native/metadata còn nằm trong ngân sách thực tế không?
+1. **Live-set floor:** how many objects truly must stay.
+2. **Allocation rate:** how quickly young regions fill up.
+3. **Promotion/old allocation rate:** how fast old regions are consumed.
+4. **Free regions for evacuation:** is there room to copy live objects out of source regions?
+5. **Marking duration:** does concurrent marking finish before old gets too crowded?
+6. **Humongous fragmentation:** are there enough **contiguous** regions for large objects?
+7. **CPU resources:** do marking/evacuation have enough CPU, or are they throttled?
+8. **Heap size and container limits:** do `-Xmx` plus native/metadata areas fit within the actual budget?
 
-Một heap 80% đã ổn định có thể chưa khẩn cấp bằng heap 65% đang tăng nhanh với eviction/backpressure thất bại. Luôn đọc **đường xu hướng**, không dựa vào một con số “used 80%” để tự kết luận.
+A steady 80% heap can be less urgent than a 65% heap climbing rapidly with failing evictions/backpressure. Always read the **trend line**, not a single "80% used" figure in isolation.
 
-### Heap tối đa, committed và RSS khác nhau
+### Max Heap, Committed, and RSS Differ
 
 ~~~text
-max heap       giới hạn Java heap do -Xmx
-committed heap bộ nhớ heap được JVM yêu cầu/commit
-used heap      bộ nhớ chiếm dụng tại thời điểm đo
-process RSS    bộ nhớ resident của toàn tiến trình, kể cả phần ngoài heap
+max heap       Java heap limit set by -Xmx
+committed heap heap memory requested/committed by the JVM
+used heap      memory occupied at the time of measurement
+process RSS    resident memory of the entire process, including off-heap areas
 ~~~
 
-Tăng `-Xmx` có thể giúp GC có nhiều chỗ hơn, nhưng nếu container memory quá nhỏ, JVM có thể bị hệ điều hành giết vì **native/total RSS**, ngay cả khi chưa ném `java.lang.OutOfMemoryError: Java heap space`.
+Raising `-Xmx` can give GC more breathing room, yet if container memory is too small, the OS may kill the JVM for **native/total RSS** even before throwing `java.lang.OutOfMemoryError: Java heap space`.
 
-## 7. Survival và promotion: tại sao dữ liệu sống mới gây áp lực old
+## 7. Survival and Promotion: Why New Live Data Pressures Old
 
-Sau young GC:
+After a young GC:
 
-- Object chết trong eden → region có thể tái sử dụng.
-- Object sống → copy sang survivor, hoặc **promote** sang old tùy tuổi/kích cỡ/quyết định của G1.
-- Object humongous → thường cấp phát trực tiếp qua old/humongous regions.
+- Dead objects in eden → region can be reused.
+- Live objects → copied to survivor, or **promoted** to old depending on age/size/G1 decisions.
+- Humongous objects → usually allocated directly via old/humongous regions.
 
-Hai đại lượng khái niệm:
+Two conceptual metrics:
 
 ~~~text
 survivalRatio ≈ survivingBytesYoung / relevantYoungBytes
 promotionRate ≈ promotedBytes / elapsedSeconds
 ~~~
 
-**Đây không phải công thức luôn có thể điền thẳng từ một dòng GC log.** G1 có adaptive sizing và những lần GC/region với tập collection khác nhau. Muốn nói “promotion X MiB/s” cần quan sát dữ liệu có semantics phù hợp hoặc profiler đo đúng.
+**These are not formulas you can always fill straight from a single GC log line.** G1 uses adaptive sizing and collects differing region sets across GCs. Claiming "promotion X MiB/s" requires observing metrics with matching semantics or properly instrumented profilers.
 
-Ví dụ hai workload có cùng allocation 200 MiB/s:
+Consider two workloads with the exact same 200 MiB/s allocation:
 
-| Đặc trưng | A: dữ liệu ngắn hạn | B: nhiều retention |
+| Trait | A: Short-Lived Data | B: Heavy Retention |
 | --- | --- | --- |
 | Allocation rate | 200 MiB/s | 200 MiB/s |
-| Đối tượng chết ở young | Nhiều | Ít hơn |
-| Survival/promotion | Thường thấp | Có thể cao |
-| Old occupancy | Có thể ổn định | Có thể tăng dần |
-| Rủi ro Full GC | Không tự phát sinh chỉ vì allocation cao | Tăng nếu reclaim không theo kịp |
+| Objects dying in young | Many | Fewer |
+| Survival/promotion | Usually low | Can be high |
+| Old occupancy | Likely stable | May climb steadily |
+| Full GC risk | Does not arise solely from high allocation | Increases if reclamation cannot keep up |
 
-**High allocation ≠ memory leak.** Nhưng allocation lớn có thể tạo nhiều young pauses, tăng CPU GC, ảnh hưởng throughput dù old ổn định. Cần đánh giá **latency và throughput** cùng memory pressure.
+**High allocation ≠ memory leak.** Still, heavy allocation can cause frequent young pauses, raise GC CPU, and hurt throughput even when old is stable. Assess **latency and throughput** alongside memory pressure.
 
-## 8. G1 marking, mixed GC và thời gian chờ
+## 8. G1 Marking, Mixed GC, and Lead Time
 
-G1 không nhất thiết thu hồi old ngay khi object old trở thành rác. Nó thực hiện **concurrent marking** để xác định old regions nào đáng thu hồi, rồi thu gom chúng trong các **mixed GC**.
+G1 does not necessarily reclaim old immediately when an old object becomes garbage. It runs **concurrent marking** to identify which old regions are worth reclaiming, then collects them in **mixed GCs**.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ~~~text
-Old occupancy tăng
+Old occupancy rises
        |
        v
-Đạt ngưỡng khởi động marking (IHOP)
+Reaches marking initiation threshold (IHOP)
        |
        v
 Concurrent Start → Concurrent Marking → Remark/Cleanup
@@ -238,41 +238,41 @@ Concurrent Start → Concurrent Marking → Remark/Cleanup
 Space-Reclamation phase (mixed collections)
        |
        v
-Old regions có nhiều rác được thu hồi
+Old regions with lots of garbage are reclaimed
 ~~~
 
-**IHOP (Initiating Heap Occupancy Percent)** có cơ chế điều chỉnh **adaptive** theo hành vi workload trong JDK hiện hành. Nếu app chuyển đột ngột sang lưu dữ liệu lâu hơn hoặc tạo humongous objects, ngưỡng dự đoán có thể không theo kịp.
+**IHOP (Initiating Heap Occupancy Percent)** has an **adaptive** adjustment mechanism based on workload behavior in current JDKs. If the app abruptly switches to holding data longer or allocating humongous objects, predicted thresholds may lag behind.
 
-Nếu lượng object đi vào old tăng nhanh khi marking chưa xong, G1 có thể thiếu chỗ để evacuate và rơi vào Full GC.
+If object flow into old accelerates while marking is unfinished, G1 can run short on evacuation space and fall into Full GC.
 
-**Không nên phản xạ tắt adaptive IHOP hoặc giảm ngưỡng thủ công** chỉ sau một lần GC bất thường. Hãy xác nhận timeline: marking bắt đầu khi nào, chạy bao lâu, tăng old/humongous ở đâu, có bị thiếu CPU không.
+**Do not reflexively disable adaptive IHOP or lower thresholds manually** after one unusual GC. Confirm the timeline: when marking started, how long it ran, where old/humongous grew, and whether CPU was scarce.
 
-## 9. Humongous objects và fragmentation
+## 9. Humongous Objects and Fragmentation
 
-Trong G1 hiện hành, object có kích thước **ít nhất một nửa G1 region** được coi là **humongous**.
+In current G1, an object sized **at least half a G1 region** is considered **humongous**.
 
-Ví dụ region size 2 MiB: object thực kích thước khoảng 1 MiB trở lên có thể thuộc nhóm humongous. Kích thước object thật gồm header và alignment, không chỉ `byte[].length`.
+For example, with a 2 MiB region size: objects around 1 MiB or larger in actual size can fall into the humongous group. Actual object size includes headers and alignment, not just `byte[].length`.
 
-Đặc điểm cần nhớ:
+Points to remember:
 
-- Humongous object thường nằm trong **một chuỗi region liên tiếp** của old.
-- Phần trống ở region cuối có thể bị lãng phí trong lúc object còn sống.
-- Trong các pha thu gom bình thường, G1 thường không di chuyển chúng như object nhỏ; có các cơ chế reclaim đặc biệt.
-- Cấp phát humongous có thể kích hoạt GC sớm khi vượt các ngưỡng quan sát.
-- Thậm chí còn free heap tổng thể vẫn có thể không đủ **region liên tiếp** cho allocation mới.
+- Humongous objects usually reside in **a contiguous sequence of regions** in old.
+- Leftover tail space in the last region can go wasted while the object remains live.
+- In normal collection phases, G1 usually does not move them like small objects; special reclamation mechanisms apply.
+- Humongous allocations can trigger GC early when crossing observed thresholds.
+- Even with overall free heap remaining, **contiguous regions** may still run short for new allocations.
 
-Vì vậy khi gặp Full GC + `Humongous regions` tăng cao, hãy tìm những nơi cấp phát:
+Therefore, when encountering Full GC + rising `Humongous regions`, search for places allocating:
 
-- `byte[]`/char buffer rất lớn.
-- Đọc toàn bộ file/image/JSON payload khổng lồ thay vì streaming.
-- Nén/giải nén tạo một buffer nguyên khối.
-- Gom toàn bộ kết quả truy vấn thành một mảng lớn.
+- very large `byte[]`/char buffers;
+- reading entire huge files/images/JSON payloads instead of streaming;
+- compression/decompression producing a monolithic buffer;
+- gathering entire query results into one giant array.
 
-`-XX:G1HeapRegionSize` là một lựa chọn tuning cần cân nhắc **sau khi có dữ liệu**. Region lớn hơn có thể giảm số object được xếp humongous, nhưng thay đổi nhiều chi phí GC khác; không phải giải pháp mặc định thay cho sửa allocation.
+`-XX:G1HeapRegionSize` is a tuning option to consider **after gathering data**. Larger regions can cut the count of objects classed as humongous, yet alter other GC costs; it is not a default substitute for fixing allocations.
 
-## 10. Evacuation failure và Full GC
+## 10. Evacuation Failure and Full GC
 
-Trong young/mixed GC, G1 phải di chuyển **live objects** sang region đích. Khi không thể hoàn thành việc di chuyển, có thể thấy log dạng:
+During young/mixed GC, G1 must move **live objects** to destination regions. When relocation cannot complete, logs may show lines like:
 
 ~~~text
 Evacuation Failure: Allocation
@@ -280,24 +280,24 @@ Evacuation Failure: Pinned
 Evacuation Failure: Allocation/Pinned
 ~~~
 
-Trong tài liệu G1 hiện đại:
+In modern G1 documentation:
 
-- **Allocation:** không có đủ vùng nhớ đích phù hợp để move object.
-- **Pinned:** một số object bị cố định, chẳng hạn do native/JNI, không thể di chuyển tại thời điểm đó.
+- **Allocation:** insufficient suitable destination memory to move objects.
+- **Pinned:** some objects are pinned, e.g., due to native/JNI, and cannot move at that time.
 
-Đây là mô tả **trên JDK hiện hành**; không suy ngược rằng mọi chi tiết về `Pinned` đã có ở Java 10. Đối với chủ đề **G1 Full GC song song Java 10**, điều cần phân tích là liệu ứng dụng và G1 có đủ chỗ và tốc độ để thu hồi bộ nhớ **trước khi cần Full GC** không.
+This describes **current JDKs**; do not back-project every `Pinned` detail onto Java 10. For **Java 10 Parallel G1 Full GC**, what matters is whether the application and G1 have enough space and speed to reclaim memory **before needing Full GC**.
 
-Một dòng Full GC thường có dấu:
+A Full GC line typically features:
 
 ~~~text
 Pause Full (G1 Compaction Pause)
 ~~~
 
-Full GC có thể xuất hiện sau evacuation failure, nhưng **không phải lúc nào cũng do allocation failure**: `System.gc()` hoặc công cụ ngoài có thể yêu cầu collection. Cần xem **GC cause và chuỗi sự kiện trước đó**, không kết luận từ một dòng đơn lẻ.
+Full GC can follow evacuation failure, yet **is not always caused by allocation failure**: `System.gc()` or external tools can request a collection. Inspect **GC cause and preceding event sequences**, rather than concluding from a single line.
 
-## 11. Đọc GC log: không nhầm occupancy với allocation
+## 11. Reading GC Logs: Do Not Confuse Occupancy with Allocation
 
-Một tập dòng **minh họa format**, không phải log của chương trình bên dưới:
+A set of **format-illustrating** lines, not logs from the program below:
 
 ~~~text
 [3.50s][info][gc] GC(12) Pause Young (Normal) (G1 Evacuation Pause) 220M->90M(512M) 14.2ms
@@ -305,18 +305,18 @@ Một tập dòng **minh họa format**, không phải log của chương trình
 [9.20s][info][gc] GC(18) Pause Young (Mixed) (G1 Evacuation Pause) 360M->190M(512M) 28.3ms
 ~~~
 
-Cụm `220M->90M(512M)` chỉ **heap used trước → sau GC**, cùng kích thước heap mà log hiển thị; nó **không** đồng nghĩa:
+`220M->90M(512M)` only shows **heap used before → after GC**, plus the heap size logged; it **does not** mean:
 
-- Tổng byte app đã cấp phát kể từ lần GC trước là 130 MiB.
-- Dữ liệu sống toàn heap chính xác bằng 90 MiB.
-- 130 MiB đều đã là object không còn reachable từ lâu.
-- Full GC đã diễn ra (dòng trên thực ra là young GC).
+- Total bytes the app allocated since the last GC equal 130 MiB.
+- Whole-heap live data is exactly 90 MiB.
+- All 130 MiB were objects unreachable long ago.
+- Full GC ran (those lines are actually young/mixed GCs).
 
-Nếu muốn hiểu hiệu quả young/mixed GC, xem loại GC, mục tiêu, before/after, collection set, survivor/old/humongous regions và xu hướng nhiều lần GC.
+To understand young/mixed GC efficiency, check GC type, goal, before/after, collection set, survivor/old/humongous regions, and multi-GC trends.
 
-### Các region trước/sau GC
+### Regions Before/After GC
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Eden regions:       35->0(40)
@@ -325,76 +325,76 @@ Old regions:       110->112
 Humongous regions:  8->8
 ~~~
 
-- Eden vùng nguồn có thể được giải phóng sau young GC.
-- Survivor/old có thể thay đổi do đối tượng được copy/promote.
-- Humongous regions cho biết **số vùng được dùng cho đối tượng rất lớn**.
+- Source Eden regions can be freed after young GC.
+- Survivor/old can change as objects are copied/promoted.
+- Humongous regions show **regions used for very large objects**.
 
-**Không lấy `Old regions: 110->112` để suy ra đúng hai region byte promotion.** Region count không phải một bộ đếm promotion bytes thuần túy; tác động của reclaim/chuyển vai trò và thời gian GC cần được xét.
+**Do not read `Old regions: 110->112` as exactly two region-bytes promoted.** Region count is not a pure promoted-bytes counter; effects of reclamation/role changes and GC timing must be considered.
 
-## 12. Bộ công cụ chẩn đoán Java 17+
+## 12. Java 17+ Diagnostic Toolkit
 
 ### 12.1. Unified GC Logging
 
-Bật log có thông tin GC và heap:
+Enable logging with GC and heap details:
 
 ~~~bash
 java -XX:+UseG1GC -Xms128m -Xmx128m -Xlog:gc*,gc+heap=debug:file=gc.log:time,uptime,level,tags -cp classes G1PressureDemo churn
 ~~~
 
-`-Xlog:gc*` ghi những sự kiện GC hiện hành. `gc+heap=debug` cung cấp thông tin region/heap chi tiết hơn trong phạm vi JVM hỗ trợ.
+`-Xlog:gc*` records current GC events. `gc+heap=debug` provides finer region/heap details as supported by the JVM.
 
-Nếu cần điều tra chuyên sâu hơn, dùng `-Xlog:gc*=debug` **tạm thời**, thu thập đúng cửa sổ lỗi rồi hạ mức log. Debug/trace GC có thể tạo file lớn và làm tăng overhead.
+For deeper investigation, use `-Xlog:gc*=debug` **temporarily**, capture the failure window, and then lower the log level. Debug/trace GC can create large files and add overhead.
 
-Không sử dụng các cờ legacy như `-XX:+PrintGCDetails` hoặc `-Xloggc:` như hướng dẫn mới; Unified Logging `-Xlog` là cách phù hợp.
+Do not use legacy flags like `-XX:+PrintGCDetails` or `-Xloggc:` as modern guidance; Unified Logging `-Xlog` is the proper approach.
 
-### 12.2. jcmd và jstat
+### 12.2. jcmd and jstat
 
-Với PID của JVM đang chạy:
+With the PID of a running JVM:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 jstat -gcutil <pid> 1000 10
 ~~~
 
-- `GC.heap_info` phản ánh trạng thái heap tại thời điểm đọc, không phải live-set chính xác.
-- `jstat -gcutil` lấy **10 mẫu cách nhau 1000 ms** để xem utilization/counter.
-- Nếu chạy trong container, quyền attach, PID namespace và security configuration có thể hạn chế kết nối.
+- `GC.heap_info` reflects heap state at the moment of capture, not the exact live set.
+- `jstat -gcutil` takes **10 samples 1000 ms apart** to inspect utilization/counters.
+- Inside containers, attach permissions, PID namespaces, and security configs may restrict access.
 
-Không ép `jcmd <pid> GC.run` trên production chỉ để tạo một Full GC cho dễ đo — có thể gây pause lớn, thay đổi chính workload đang điều tra.
+Do not force `jcmd <pid> GC.run` in production just to trigger a Full GC for measurement — it can cause a major pause, altering the very workload under investigation.
 
 ### 12.3. Java Flight Recorder (JFR)
 
-Trên JVM đang chạy:
+On a running JVM:
 
 ~~~bash
 jcmd <pid> JFR.start name=allocation-profile settings=profile duration=60s filename=allocation.jfr
 ~~~
 
-Sau khi có file `allocation.jfr`, phân tích bằng **JDK Mission Control**. Một số event hữu ích:
+Once `allocation.jfr` is captured, analyze it with **JDK Mission Control**. Useful events:
 
-- `jdk.ThreadAllocationStatistics`: lượng allocation của các thread theo thời gian.
-- `jdk.ObjectAllocationSample`: mẫu object allocation để tìm class/stack.
-- `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB`: tín hiệu allocation trong/ngoài TLAB theo recording settings.
-- `jdk.GarbageCollection` và `jdk.GCHeapSummary`: kết nối events GC với trạng thái heap.
+- `jdk.ThreadAllocationStatistics`: per-thread allocation volume over time.
+- `jdk.ObjectAllocationSample`: object allocation samples to find classes/stacks.
+- `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB`: inside/outside TLAB allocation signals depending on recording settings.
+- `jdk.GarbageCollection` and `jdk.GCHeapSummary`: correlate GC events with heap states.
 
-**Lưu ý:** không phải mọi event đều bật trong mọi `.jfc` profile, và có event **sampling**. Đếm số event hay cộng kích thước của một mẫu chưa chắc bằng tổng allocation bytes thực. Với câu hỏi “đo chính xác bao nhiêu byte/giây”, phải chọn đúng metric có hợp đồng phù hợp.
+**Note:** not every event is enabled in every `.jfc` profile, and some events are **sampled**. Counting events or summing sample sizes does not necessarily equal exact total allocated bytes. For answering "how many exact bytes/second," pick a metric with the right contract.
 
-### 12.4. MXBeans và heap dump
+### 12.4. MXBeans and Heap Dumps
 
-`MemoryMXBean` cung cấp used/committed/max của heap tại một thời điểm, `GarbageCollectorMXBean` cung cấp collection counts/times khi được hỗ trợ. Chúng không thay cho per-thread allocation counters.
+`MemoryMXBean` provides heap used/committed/max at a point in time; `GarbageCollectorMXBean` provides collection counts/times where supported. They do not replace per-thread allocation counters.
 
-Heap dump + **dominator tree** giúp xác định retained size và đường giữ tham chiếu từ GC roots; cần bảo vệ file dump vì nó có thể chứa **dữ liệu nhạy cảm** và tạo overhead đáng kể.
+Heap dumps + **dominator trees** pinpoint retained sizes and reference chains from GC roots; protect dump files carefully as they can hold **sensitive data** and incur notable overhead.
 
-## 13. Chương trình Java 17+ phân biệt churn với retention
+## 13. Java 17+ Program Distinguishing Churn from Retention
 
-Chương trình sau chủ động tạo **cùng số byte payload** ở cả hai chế độ, nhưng chỉ một chế độ giữ một phần mảng trong một `List`:
+The program below intentionally allocates the **same payload bytes** in both modes, yet only one mode retains part of the arrays in a `List`:
 
-- **churn**: tạo nhiều mảng, không đưa vào danh sách giữ lâu.
-- **retain**: giữ 1/8 mảng mỗi batch, nên có thêm nhiều mảng vẫn reachable ở cuối phương thức.
+- **churn**: creates many arrays without storing them in a long-lived list.
+- **retain**: keeps 1/8 of the arrays per batch, leaving many more arrays reachable at method end.
 
-Một trường `volatile` giữ ít nhất một mảng và giúp tránh tối ưu hóa loại bỏ các allocation không dùng.
+A `volatile` field holds at least one array and helps prevent optimizations from eliminating unused allocations.
 
-Lưu file **G1PressureDemo.java**:
+Save file **G1PressureDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -452,21 +452,21 @@ public class G1PressureDemo {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 mkdir classes
 javac -d classes G1PressureDemo.java
 ~~~
 
-Chạy trên JDK 17+:
+Run on JDK 17+:
 
 ~~~bash
 java -XX:+UseG1GC -Xms64m -Xmx64m -cp classes G1PressureDemo churn
 java -XX:+UseG1GC -Xms64m -Xmx64m -cp classes G1PressureDemo retain
 ~~~
 
-**Stdout chế độ churn:**
+**Stdout in churn mode:**
 
 ~~~text
 scenario: churn
@@ -476,7 +476,7 @@ retained payload: 0 MiB
 last array bytes: 4096
 ~~~
 
-**Stdout chế độ retain:**
+**Stdout in retain mode:**
 
 ~~~text
 scenario: retain
@@ -486,268 +486,268 @@ retained payload: 6 MiB
 last array bytes: 4096
 ~~~
 
-Đầu ra logic đã được kiểm chứng bằng JDK. Nó **không** bao gồm dòng GC log; số sự kiện GC tùy runtime.
+Logic output was verified on the JDK. It does **not** include GC log lines; GC event counts depend on the runtime.
 
-### Giải thích chi tiết
+### Detailed Explanation
 
-1. **6 × 2048 × 4096 byte = 48 MiB payload** là lượng mảng mà chương trình chủ động yêu cầu, bằng nhau ở hai chế độ.
-2. `churn`: không giữ mảng trong `List`, nhưng `last` vẫn giữ một mảng. Vì vậy `retained arrays: 0` **không** có nghĩa toàn heap có 0 object sống.
-3. `retain`: mỗi batch giữ 256 mảng → **1536 mảng**, tổng payload **6 MiB**.
-4. `requested payload` **không phải số byte cấp phát JVM tuyệt đối**: object headers, alignment, backing array của `List` và các object runtime cũng chiếm bộ nhớ.
-5. `retained payload` **không phải live set toàn heap**, chỉ là payload của các mảng được `held` giữ ở thời điểm in.
-6. Thí nghiệm không chủ ý tạo Full GC; điều quan trọng là **cùng allocation khác retention**.
+1. **6 × 2048 × 4096 bytes = 48 MiB payload** is the array capacity requested by the program, identical in both modes.
+2. `churn`: does not store arrays in the `List`, though `last` still holds one array. Thus `retained arrays: 0` **does not** mean the whole heap has 0 live objects.
+3. `retain`: each batch retains 256 arrays → **1536 arrays**, total payload **6 MiB**.
+4. `requested payload` **is not absolute JVM allocated bytes**: object headers, alignment, `List` backing array, and runtime objects also consume memory.
+5. `retained payload` **is not the whole-heap live set**, only the payload of arrays held by `held` at print time.
+6. The experiment does not deliberately force Full GC; the key point is **identical allocation, different retention**.
 
-### Ghi log khi chạy hai chế độ
+### Logging Both Modes
 
 ~~~bash
 java -XX:+UseG1GC -Xms64m -Xmx64m -Xlog:gc*,gc+heap=debug:file=churn-gc.log:time,uptime,level,tags -cp classes G1PressureDemo churn
 java -XX:+UseG1GC -Xms64m -Xmx64m -Xlog:gc*,gc+heap=debug:file=retain-gc.log:time,uptime,level,tags -cp classes G1PressureDemo retain
 ~~~
 
-So sánh loại GC, used heap trước/sau, old/humongous regions và pause. Vì chương trình nhỏ/chạy nhanh, log có thể không thể hiện đầy đủ áp lực old hoặc thậm chí không có Full GC. **Không cố tạo memory exhaustion bằng cách tăng vô hạn loop**; bài toán sản xuất cần workload đại diện, dài hơn và có giới hạn tài nguyên kiểm soát.
+Compare GC types, heap used before/after, old/humongous regions, and pauses. Because the program is small/fast, logs may not show full old pressure or even any Full GC. **Do not try to cause memory exhaustion by looping endlessly**; production issues require longer, representative workloads with controlled resource limits.
 
-## 14. Một ví dụ định lượng: cùng allocation, old tăng khác nhau
+## 14. A Quantitative Example: Same Allocation, Different Old Growth
 
-Giả sử hai ứng dụng xử lý cùng số lượng request và đều tạo **6 GiB object trong 30 giây**.
+Suppose two applications process the same request volume and both create **6 GiB of objects in 30 seconds**.
 
 ~~~text
 Allocation rate = 6 × 1024 MiB / 30 s = 204.8 MiB/s
 ~~~
 
-Thông tin thu sau các chu kỳ GC **tương đương về trạng thái**:
+Data gathered after **state-comparable** GC cycles:
 
-| Chỉ số | Churn | Retention |
+| Metric | Churn | Retention |
 | --- | --- | --- |
 | Allocation rate | 204.8 MiB/s | 204.8 MiB/s |
-| Live baseline đầu cửa sổ (ước lượng) | 400 MiB | 400 MiB |
-| Live baseline cuối cửa sổ (ước lượng) | 410 MiB | 700 MiB |
-| Thay đổi live baseline | +10 MiB | +300 MiB |
-| Diễn giải | Có thể gần ổn định | Phải điều tra retention |
+| Live baseline at window start (est.) | 400 MiB | 400 MiB |
+| Live baseline at window end (est.) | 410 MiB | 700 MiB |
+| Live baseline change | +10 MiB | +300 MiB |
+| Interpretation | Likely near-steady | Must investigate retention |
 
-Con số minh họa chỉ giúp suy luận. Live baseline **không** được phép ước lượng bằng một chênh lệch ngẫu nhiên giữa hai lần young GC khi old garbage chưa được thu hồi.
+Illustrative numbers only aid reasoning. Live baseline **must not** be estimated from an arbitrary difference between two young GCs when old garbage has not been reclaimed.
 
-**Kết luận:** cùng byte cấp phát nhưng nếu nhiều object còn sống thì chi phí copy, promotion và old pressure có thể lớn hơn. Đó là lý do phải đo **live set và allocation rate cùng nhau**.
+**Conclusion:** given the same allocated bytes, if more objects remain alive, copying cost, promotion, and old pressure can be far greater. That is why **live set and allocation rate must be measured together**.
 
-### Ước lượng thời gian còn chỗ — chỉ dùng như heuristic
+### Estimating Remaining Runway — Use Only as a Heuristic
 
 ~~~text
 netGrowthRate ≈ (comparableLiveBaseline2 - comparableLiveBaseline1) / Δt
 headroom ≈ Xmx - relevantOccupiedBytes - reserve
-runway ≈ headroom / netGrowthRate, nếu netGrowthRate > 0
+runway ≈ headroom / netGrowthRate, if netGrowthRate > 0
 ~~~
 
-Đừng trình bày runway là số giây chắc chắn trước OOM: marking, reclamation, thay đổi tải, fragmentation/humongous, committed vs max, container limits và khả năng cấp phát có thể làm mô hình sai. Dùng như một **tín hiệu cảnh báo sớm** khi kết hợp thêm xu hướng khác.
+Do not present runway as an exact countdown in seconds to OOM: marking, reclamation, load shifts, fragmentation/humongous, committed vs. max, container limits, and allocation feasibility can break the model. Use it as an **early warning signal** combined with other trends.
 
-## 15. Quy trình phân tích Full GC từng bước
+## 15. Step-by-Step Full GC Analysis Workflow
 
-**Bước 1 — xác nhận môi trường.** Thu JDK/vendor build, GC collector, heap flags, số CPU, memory limits, request throughput, thời gian lỗi.
+**Step 1 — confirm the environment.** Collect JDK/vendor build, GC collector, heap flags, CPU count, memory limits, request throughput, and failure timestamp.
 
-**Bước 2 — bật log vừa đủ.** `-Xlog:gc*` và `gc+heap` là điểm bắt đầu tốt. Lưu timestamp để nối với request latency.
+**Step 2 — enable adequate logging.** `-Xlog:gc*` and `gc+heap` are good starting points. Keep timestamps to correlate with request latency.
 
-**Bước 3 — đo allocation rate.** Ưu tiên JFR/per-thread allocation counters. Ghi rõ đơn vị byte/s và cửa sổ đo.
+**Step 3 — measure allocation rate.** Prefer JFR/per-thread allocation counters. Record exact units (bytes/s) and measurement window.
 
-**Bước 4 — xem post-GC occupancy.** Quan sát old regions và used heap sau **nhiều chu kỳ mixed/concurrent reclaim**; không gọi đó là live set chính xác nếu thiếu bằng chứng.
+**Step 4 — inspect post-GC occupancy.** Observe old regions and used heap after **multiple mixed/concurrent reclaim cycles**; do not call it exact live set without supporting evidence.
 
-**Bước 5 — đo survival/promotion.** Xem log age/survivor, nguồn giữ object và old pressure. Phân biệt cache warm-up, backlog và leak.
+**Step 5 — measure survival/promotion.** Check age/survivor logs, object retention sources, and old pressure. Distinguish cache warm-up, backlog, and leaks.
 
-**Bước 6 — kiểm tra humongous.** Tìm `Humongous regions: X->Y`, mảng lớn, big buffers và nhu cầu region liên tiếp.
+**Step 6 — check humongous allocations.** Look for `Humongous regions: X->Y`, large arrays, big buffers, and contiguous-region needs.
 
-**Bước 7 — kiểm tra Full GC cause.** Có `Evacuation Failure: Allocation`, `Pinned`, marking chưa kịp, hay `System.gc()`?
+**Step 7 — check Full GC cause.** Is it `Evacuation Failure: Allocation`, `Pinned`, marking falling behind, or `System.gc()`?
 
-**Bước 8 — chỉnh một yếu tố rồi đo lại.** Ưu tiên thay đổi code, hạn chế cache/queue, tránh buffer quá lớn, xem lại heap budget. Chỉ thử cờ GC nâng cao nếu có giả thuyết đo được.
+**Step 8 — change one factor and re-measure.** Prioritize code fixes, bounding caches/queues, avoiding oversized buffers, and reviewing heap budgets. Try advanced GC flags only with a measurable hypothesis.
 
-Nếu vấn đề là **stop-the-world pause kéo dài**, điều tra cả CPU throttling, hoạt động I/O log, safepoint và các pha xử lý reference thay vì chỉ tăng GC thread count.
+If the issue is **prolonged stop-the-world pauses**, also investigate CPU throttling, log I/O activity, safepoints, and reference-processing phases instead of merely raising GC thread counts.
 
-## 16. Dấu hiệu tình huống và cách điều tra
+## 16. Situational Symptoms and Investigation Paths
 
-| Hiện tượng quan sát | Giả thuyết | Kiểm tra tiếp |
+| Observed Symptom | Hypothesis | Next Check |
 | --- | --- | --- |
-| Allocation cao, old ổn định | Nhiều object sống ngắn | JFR allocation hotspots, young pause cost |
-| Old tăng rồi ổn định | Cache warm-up hợp lệ | TTL/eviction/maximum size, thời gian quan sát |
-| Old tăng mãi qua nhiều mixed cycles | Retention/leak | Heap dump, dominator tree, GC roots |
-| Old tăng cùng queue depth | Producer nhanh hơn consumer | Backpressure và queue metrics |
-| `Humongous regions` tăng cao | Các mảng/buffer quá lớn | JFR class/stack, kích thước payload |
-| Evacuation failure Allocation | Thiếu region đích | Live set, reserve, heap, promotion |
-| Evacuation failure Pinned | Có object bị pin trong tương tác native | JNI/GC cause, runtime support |
-| Full GC vì `System.gc()` | Có tác nhân yêu cầu GC | Truy vết code/tool/agent |
-| Heap used thấp nhưng process RSS cao | Native/off-heap memory pressure | NMT, direct buffers, metaspace, threads |
-| Pause dài nhưng old không tăng | CPU, phase cost, live copying, OS/I/O | `gc+phases`, `gc+cpu`, CPU quota |
+| High allocation, stable old | Many short-lived objects | JFR allocation hotspots, young pause cost |
+| Old grows then stabilizes | Valid cache warm-up | TTL/eviction/max size, observation duration |
+| Old keeps climbing across mixed cycles | Retention/leak | Heap dump, dominator tree, GC roots |
+| Old rises alongside queue depth | Producer faster than consumer | Backpressure and queue metrics |
+| `Humongous regions` climbs high | Oversized arrays/buffers | JFR class/stack, payload sizes |
+| Evacuation failure Allocation | Insufficient destination regions | Live set, reserve, heap, promotion |
+| Evacuation failure Pinned | Pinned objects in native calls | JNI/GC cause, runtime support |
+| Full GC due to `System.gc()` | An actor requesting GC | Trace code/tool/agent |
+| Low heap used yet high process RSS | Native/off-heap memory pressure | NMT, direct buffers, metaspace, threads |
+| Long pauses yet old not growing | CPU, phase cost, live copying, OS/I/O | `gc+phases`, `gc+cpu`, CPU quota |
 
-Một **heap dump đơn lẻ** không chứng minh leak. Nên so retained size qua thời gian, sau các cửa sổ tải tương đương, và xác định **đường tham chiếu** từ GC roots tới các object đáng nghi.
+A **single heap dump** does not prove a leak. Compare retained sizes over time after comparable load windows and trace **reference paths** from GC roots to suspect objects.
 
-## 17. Vì sao GC tuning không phải bước đầu tiên?
+## 17. Why Isn't GC Tuning the First Step?
 
-Theo hướng dẫn G1 của Oracle JDK 25, thường nên bắt đầu với **mặc định**, chỉ điều chỉnh heap size và pause target khi cần. G1 có cơ chế tự điều chỉnh **young generation size** để đáp ứng mục tiêu pause; cố định `-Xmn`/young quá chặt có thể làm mất sự linh hoạt đó.
+According to Oracle JDK 25's G1 guide, you should generally start with **defaults**, tuning only heap size and pause target when needed. G1 has an automatic mechanism to size the **young generation** to meet pause targets; locking `-Xmn`/young too tightly can strip away that flexibility.
 
-Một số cờ có thể hữu ích **khi có bằng chứng**:
+Flags that can be useful **when backed by evidence**:
 
 ~~~text
--Xmx                        Giới hạn Java heap
--XX:MaxGCPauseMillis        Soft goal cho thời gian pause
--XX:G1ReservePercent        Dự phòng region để giảm thiếu chỗ
--XX:ConcGCThreads           Tài nguyên concurrent marking
--XX:G1HeapRegionSize        Kích cỡ region/ảnh hưởng humongous
--XX:ParallelGCThreads       Worker cho pha GC song song
+-Xmx                        Java heap limit
+-XX:MaxGCPauseMillis        Soft goal for pause duration
+-XX:G1ReservePercent        Region reserve to reduce out-of-space risk
+-XX:ConcGCThreads           Concurrent marking resources
+-XX:G1HeapRegionSize        Region size / humongous threshold impact
+-XX:ParallelGCThreads       Workers for parallel GC phases
 ~~~
 
-### Ví dụ lựa chọn dựa trên triệu chứng
+### Symptom-Based Choice Examples
 
-- **Allocation cao nhưng hầu hết chết sớm:** giảm object churn, boxing, copy buffer, không vội tăng heap chỉ vì allocation rate.
-- **Old live set hợp lệ gần đầy:** xem tăng heap trong giới hạn host, giảm retention, chia tải; thêm GC workers **không tạo được free heap**.
-- **Concurrent marking bị trễ:** kiểm tra CPU/time, tốc độ vào old, reserved regions; mới cân nhắc `ConcGCThreads`, `G1ReservePercent` hoặc IHOP.
-- **Humongous fragmentation:** giảm mảng lớn/chuyển streaming; có thể đánh giá region size bằng benchmark.
-- **Full GC do explicit GC:** tìm và loại bỏ nguồn gọi nếu phù hợp, không đổ mọi lỗi cho allocation.
+- **High allocation yet most die early:** reduce object churn, boxing, buffer copies; do not rush to raise heap solely for allocation rate.
+- **Legitimate old live set nearly full:** evaluate raising heap within host limits, trimming retention, or sharding load; adding GC workers **does not create free heap**.
+- **Concurrent marking delayed:** check CPU/time, flow into old, reserved regions; only then consider `ConcGCThreads`, `G1ReservePercent`, or IHOP.
+- **Humongous fragmentation:** shrink large arrays / switch to streaming; evaluate region size via benchmarks.
+- **Full GC from explicit GC:** locate and remove caller where appropriate; do not blame every failure on allocation.
 
-**Không** bật tất cả các cờ ở trên cùng lúc: bạn sẽ khó biết thay đổi nào có ích hoặc gây tác dụng phụ. Tham số `MaxGCPauseMillis` là **mục tiêu** chứ không phải SLA hard guarantee; đặt quá thấp có thể tăng tần suất thu gom, làm giảm throughput.
+**Do not** flip all the flags above at once: you will struggle to tell which change helped or caused side effects. `MaxGCPauseMillis` is a **goal**, not a hard SLA guarantee; setting it too low can raise collection frequency and hurt throughput.
 
-## 18. Java heap và bộ nhớ native trong container
+## 18. Java Heap and Native Memory in Containers
 
-Một tiến trình còn dùng memory ngoài heap:
+A process also consumes memory outside the heap:
 
 - Metaspace/class metadata.
 - Thread stacks.
 - Direct buffers, memory-mapped files.
-- Code cache và JIT/compiler data.
+- Code cache and JIT/compiler data.
 - GC bookkeeping, JNI/native libraries.
 
-Nếu container OOM-kill mà heap used vẫn không cao, hãy xem **RSS, cgroup memory limit và native allocations**. Đừng tăng `-Xmx` vì nó có thể làm ít chỗ hơn cho native memory.
+If a container gets OOM-killed while heap used is not high, inspect **RSS, cgroup memory limits, and native allocations**. Do not raise `-Xmx` because that can leave even less room for native memory.
 
-Native Memory Tracking có thể giúp:
+Native Memory Tracking can help:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -XX:+UseG1GC -Xmx128m -cp classes G1PressureDemo churn
 ~~~
 
-Trong tiến trình đang chạy với NMT được bật:
+In a running process with NMT enabled:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
 ~~~
 
-NMT có overhead và không theo dõi toàn bộ native allocations của mọi thư viện. Bật có kiểm soát, chú ý bảo vệ thông tin diagnostics.
+NMT incurs overhead and does not track every native allocation from all libraries. Enable selectively and protect diagnostic output.
 
-## 19. Cách xây dashboard/cảnh báo G1 hữu ích
+## 19. Building Useful G1 Dashboards/Alerts
 
-Theo dõi ít nhất:
+Track at least:
 
 1. **Heap used/committed/max**, Old/Humongous regions.
-2. Allocation rate và nguồn allocation theo thread/class.
-3. Promotion hoặc dữ liệu survival phù hợp với collector.
-4. Số young/mixed/full GC và pause p95/p99.
-5. Tổng thời gian GC/GC overhead và CPU GC.
-6. Concurrent marking, evacuation failures và các nguyên nhân.
+2. Allocation rate and allocation sources by thread/class.
+3. Promotion or survival data appropriate for the collector.
+4. Young/mixed/full GC counts and p95/p99 pauses.
+5. Total GC time/GC overhead and GC CPU.
+6. Concurrent marking, evacuation failures, and causes.
 7. Request rate, p95/p99 latency, queue length, cache size.
-8. Container RSS/limit, CPU throttling và JDK build.
+8. Container RSS/limit, CPU throttling, and JDK build.
 
-Cảnh báo nên xét **nhiều chỉ số đồng thời**: old baseline tăng liên tục + humongous tăng + evacuation failures có ý nghĩa hơn một mẫu heap 80% đơn lẻ.
+Alerts should combine **multiple metrics at once**: steadily rising old baseline + rising humongous + evacuation failures is far more meaningful than a lone 80% heap sample.
 
-**Đặt tên metric đúng semantics**: `heapUsedAfterYoungGc` không được dán nhãn `liveSetExact`. Khi đổi collector hoặc JDK, cần kiểm tra lại ý nghĩa/định dạng telemetry.
+**Name metrics accurately per semantics**: `heapUsedAfterYoungGc` must not be labeled `liveSetExact`. When upgrading JDKs or changing collectors, re-verify telemetry meanings/formats.
 
-## 20. Lỗi suy luận thường gặp
+## 20. Common Reasoning Errors
 
-| Hiểu nhầm | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | Correction |
 | --- | --- | --- |
-| “Full GC song song thì không còn pause.” | Vẫn stop-the-world. | Phân tích nguồn pressure; đo pause. |
-| “Allocation cao là leak.” | Nhiều object có thể chết sớm. | Đo survival/old/live baseline. |
-| “Heap used tăng 50 MiB là đã cấp phát đúng 50 MiB.” | Có GC trong cửa sổ đo. | Dùng JFR/per-thread allocation stats. |
-| “Sau young GC, used heap là live set chính xác.” | Old có thể chứa rác chưa thu hồi. | Quan sát marking/mixed và heap dumps phù hợp. |
-| “Full GC luôn do G1 thiếu worker.” | Có thể thiếu vùng đích, humongous hoặc explicit GC. | Đọc GC cause. |
-| “Old regions tăng 2 nghĩa promote đúng 2 region byte.” | Region count không phải metric promoted bytes. | Kết hợp nhiều nguồn. |
-| “Còn free heap nghĩa chắc còn chỗ cho mảng rất lớn.” | Humongous cần region liên tiếp. | Xem fragmentation/region layout. |
-| “`-Xmx` bằng toàn memory process.” | Còn native memory. | Đo RSS/NMT/cgroup. |
-| “Dùng `-Xmn` cố định giúp G1 tự tối ưu.” | Có thể cản adaptive young sizing. | Ưu tiên ergonomics. |
-| “JFR allocation sample đếm được mọi object.” | Có sampling và cấu hình khác nhau. | Đọc event semantics. |
-| “Một lần Full GC chứng minh leak.” | Có nhiều nguyên nhân, gồm `System.gc()`. | Xem chuỗi thời gian và GC roots. |
-| “Gọi `System.gc()` thêm sẽ giải quyết Full GC.” | Tăng pause, không sửa retention. | Tìm và sửa nguồn gốc. |
-| “Tăng `ParallelGCThreads` luôn cải thiện.” | CPU contention và overhead. | Benchmark một thay đổi tại một thời điểm. |
+| "Parallel Full GC means no more pauses." | Still stop-the-world. | Analyze pressure sources; measure pauses. |
+| "High allocation means a leak." | Many objects may die young. | Measure survival/old/live baseline. |
+| "Heap used grew 50 MiB so exactly 50 MiB was allocated." | GCs ran during the window. | Use JFR/per-thread allocation stats. |
+| "After young GC, used heap is the exact live set." | Old may hold unreclaimed garbage. | Inspect marking/mixed and suitable heap dumps. |
+| "Full GC always means G1 lacked workers." | Could be missing destination regions, humongous, or explicit GC. | Read the GC cause. |
+| "Old regions grew by 2 means 2 region-bytes promoted." | Region count is not a promoted-bytes metric. | Combine multiple sources. |
+| "Free heap remaining guarantees room for a huge array." | Humongous needs contiguous regions. | Check fragmentation/region layout. |
+| "`-Xmx` equals total process memory." | Native memory also exists. | Measure RSS/NMT/cgroup. |
+| "Fixing `-Xmn` helps G1 self-optimize." | Can block adaptive young sizing. | Prefer ergonomics. |
+| "JFR allocation samples count every object." | Sampling and settings vary. | Read event semantics. |
+| "One Full GC proves a leak." | Many causes exist, including `System.gc()`. | Check time series and GC roots. |
+| "Calling `System.gc()` more will solve Full GC." | Adds pauses, does not fix retention. | Find and fix root cause. |
+| "Raising `ParallelGCThreads` always improves things." | CPU contention and overhead. | Benchmark one change at a time. |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-### Câu 1 — tính năng Java 10
+### Q1 — Java 10 Feature
 
-**Hỏi:** JEP 307 biến Full GC của G1 thành concurrent hay song song?
+**Question:** Did JEP 307 make G1 Full GC concurrent or parallel?
 
-**Đáp án:** **Song song hóa Full GC**; ứng dụng vẫn bị dừng trong Full GC.
+**Answer:** **Parallelized Full GC**; the application still pauses during Full GC.
 
-### Câu 2 — allocation rate
+### Q2 — Allocation Rate
 
-Ứng dụng tạo 2 GiB object trong 10 giây, nhưng heap used chỉ tăng 100 MiB. Allocation rate ước tính từ dữ liệu cấp phát là bao nhiêu?
+An app creates 2 GiB of objects in 10 seconds, yet heap used only grows by 100 MiB. What is the estimated allocation rate from allocation data?
 
-**Đáp án:** **204.8 MiB/s**, không phải 10 MiB/s. Used heap là số net occupancy sau GC.
+**Answer:** **204.8 MiB/s**, not 10 MiB/s. Used heap is net occupancy after GC.
 
-### Câu 3 — cùng allocation, khác dữ liệu sống
+### Q3 — Same Allocation, Different Live Data
 
-Hai workload đều tạo 48 MiB payload; một workload giữ 6 MiB payload trong list, workload còn lại không giữ trong list. Có thể kết luận cùng old pressure không?
+Two workloads both allocate 48 MiB payload; one keeps 6 MiB payload in a list, the other keeps none in a list. Can you conclude identical old pressure?
 
-**Đáp án:** **Không.** Survival/promotion phụ thuộc các tham chiếu và thời điểm GC; lượng giữ khác nhau có thể tạo áp lực old khác nhau.
+**Answer:** **No.** Survival/promotion depend on references and GC timing; differing retention can produce very different old pressure.
 
-### Câu 4 — đọc heap log
+### Q4 — Reading Heap Logs
 
-Log `Pause Young ... 300M->110M(512M)`. Có thể khẳng định live set toàn heap chính xác bằng 110 MiB không?
+Log `Pause Young ... 300M->110M(512M)`. Can you assert the whole-heap live set is exactly 110 MiB?
 
-**Đáp án:** **Không.** Old regions có thể còn rác chưa được reclaim.
+**Answer:** **No.** Old regions may still hold unreclaimed garbage.
 
-### Câu 5 — humongous
+### Q5 — Humongous
 
-Nếu region size là 2 MiB, object thực kích thước 1 MiB thuộc loại gì?
+If region size is 2 MiB, what category does an object of actual size 1 MiB fall into?
 
-**Đáp án:** Theo ngưỡng hiện hành **≥ nửa region**, là humongous (tùy kích thước object gồm header/alignment).
+**Answer:** Under the current **≥ half-region** rule, it is humongous (depending on actual object size including header/alignment).
 
-### Câu 6 — Full GC cause
+### Q6 — Full GC Cause
 
-Thấy `Pause Full (G1 Compaction Pause)` sau `Evacuation Failure: Allocation`. Nên làm gì trước?
+Seeing `Pause Full (G1 Compaction Pause)` after `Evacuation Failure: Allocation`. What should you do first?
 
-**Đáp án:** Kiểm tra old/humongous, live set, allocation/promotion, dự phòng evacuation và concurrent marking; không chỉ tăng GC workers.
+**Answer:** Check old/humongous, live set, allocation/promotion, evacuation reserve, and concurrent marking; do not merely add GC workers.
 
-### Câu 7 — cache
+### Q7 — Cache
 
-Cache tăng occupancy trong giai đoạn warm-up rồi ổn định. Có chứng minh leak không?
+A cache's occupancy climbs during warm-up and then stabilizes. Does that prove a leak?
 
-**Đáp án:** Không. Cần quan sát khi tải ổn định, TTL/eviction và retained references.
+**Answer:** No. Observe under steady load, TTL/eviction, and retained references.
 
-### Câu 8 — JFR
+### Q8 — JFR
 
-`jdk.ObjectAllocationSample` có 100 event của `byte[]`. Có thể khẳng định chỉ có 100 mảng được cấp phát không?
+`jdk.ObjectAllocationSample` has 100 `byte[]` events. Can you assert only 100 arrays were allocated?
 
-**Đáp án:** Không. Event mẫu không phải toàn bộ allocation.
+**Answer:** No. Sampled events do not represent all allocations.
 
-### Câu 9 — đầu ra Java
+### Q9 — Java Output
 
-Chương trình `G1PressureDemo retain` in bao nhiêu mảng giữ lại và MiB payload?
+How many retained arrays and MiB payload does `G1PressureDemo retain` print?
 
-**Đáp án:** **1536 mảng, 6 MiB payload**; số này chưa tính headers và object ngoài List.
+**Answer:** **1536 arrays, 6 MiB payload**; this excludes headers and objects outside the List.
 
-### Câu 10 — tăng GC workers
+### Q10 — Increasing GC Workers
 
-Nếu old live set gần bằng `-Xmx` và thật sự cần giữ lâu, tăng `ParallelGCThreads` có làm sống sót ít byte hơn không?
+If the old live set is near `-Xmx` and genuinely needs to stay alive, will raising `ParallelGCThreads` make fewer bytes survive?
 
-**Đáp án:** **Không.** GC không thể thu hồi những object còn reachable; phải thay ngân sách heap hoặc retention policy của ứng dụng.
+**Answer:** **No.** GC cannot reclaim reachable objects; adjust the heap budget or the application's retention policy.
 
-## 22. Checklist điều tra production
+## 22. Production Investigation Checklist
 
-- [ ] Xác minh **G1**, JDK version, `-Xms`, `-Xmx`, CPU và container memory limit.
-- [ ] Có GC log đủ dài, phân biệt young/mixed/Full và cause.
-- [ ] Có allocation rate hoặc JFR allocation profile với semantics rõ ràng.
-- [ ] Theo dõi old/humongous và post-GC baseline qua nhiều chu kỳ phù hợp.
-- [ ] Xem survival/promotion, thời gian marking, evacuation failures.
-- [ ] Kiểm tra cache, queues, TTL, backlog và các tham chiếu giữ object.
-- [ ] Phân biệt heap pressure với native/off-heap/container memory.
-- [ ] Đánh giá ứng dụng có phát sinh `System.gc()` hay tác vụ ngoài yêu cầu GC.
-- [ ] Không force Full GC chỉ để quan sát ở production.
-- [ ] Có số đo latency/throughput trước và sau mỗi thay đổi.
-- [ ] Không bật nhiều cờ tuning cùng lúc khi chưa hiểu nguyên nhân.
+- [ ] Verify **G1**, JDK version, `-Xms`, `-Xmx`, CPU, and container memory limit.
+- [ ] Have sufficiently long GC logs separating young/mixed/Full and causes.
+- [ ] Have allocation rate or JFR allocation profile with clear semantics.
+- [ ] Track old/humongous and post-GC baselines across suitable cycles.
+- [ ] Check survival/promotion, marking duration, and evacuation failures.
+- [ ] Check caches, queues, TTLs, backlogs, and object-retaining references.
+- [ ] Distinguish heap pressure from native/off-heap/container memory.
+- [ ] Evaluate whether the app or external tools issue `System.gc()`.
+- [ ] Do not force Full GC just to observe in production.
+- [ ] Have before/after latency/throughput measurements for each change.
+- [ ] Do not toggle multiple tuning flags together without understanding the cause.
 
-## 23. Tóm tắt và tài liệu tham khảo
+## 23. Summary and References
 
-- **JDK 10 — JEP 307:** Full GC của G1 được **song song hóa** để giảm worst-case pause, nhưng vẫn **stop-the-world**.
-- **Allocation rate** phản ánh byte được tạo trong thời gian; **không thể đo bằng chênh lệch heap used**.
-- **Live data** là object còn reachable; heap used sau young GC có thể còn old garbage.
-- **Promotion rate**, **old occupancy**, **humongous regions** và **marking progress** quyết định rủi ro Full GC nhiều hơn chỉ allocation rate.
-- Khi thiếu chỗ evacuation hoặc concurrent mark/mixed không theo kịp, G1 có thể fallback về Full GC.
-- **GC log + JFR + tiến triển live/old + workload** cho góc nhìn đáng tin hơn một flag tuning hoặc snapshot.
-- Ưu tiên giảm retention không cần thiết, tối ưu allocation hotspots và heap budget trước khi chỉnh các cờ G1 nâng cao.
+- **JDK 10 — JEP 307:** G1 Full GC was **parallelized** to cut worst-case pauses, yet remains **stop-the-world**.
+- **Allocation rate** reflects bytes created over time; **it cannot be measured by heap-used delta**.
+- **Live data** means reachable objects; heap used after young GC may still hold old garbage.
+- **Promotion rate**, **old occupancy**, **humongous regions**, and **marking progress** govern Full GC risk far more than allocation rate alone.
+- When evacuation space runs out or concurrent mark/mixed cannot keep pace, G1 may fall back to Full GC.
+- **GC logs + JFR + live/old progression + workload** give a far more reliable view than one tuning flag or snapshot.
+- Prioritize cutting unnecessary retention, optimizing allocation hotspots, and sizing the heap budget before touching advanced G1 flags.
 
-Tài liệu chính thức vẫn áp dụng:
+Official references still applicable:
 
 1. [OpenJDK — JEP 307: Parallel Full GC for G1](https://openjdk.org/jeps/307).
 2. [Oracle JDK 25 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html).
@@ -756,6 +756,6 @@ Tài liệu chính thức vẫn áp dụng:
 5. [Oracle JDK 25 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html).
 6. [Oracle JDK 25 — Diagnostic Tools](https://docs.oracle.com/en/java/javase/25/troubleshoot/diagnostic-tools.html).
 7. [Oracle JDK 25 — `java` launcher / Unified Logging](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
-8. [Oracle JDK 26 — G1 và evacuation failure](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html).
+8. [Oracle JDK 26 — G1 and evacuation failure](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html).
 
-**Kết luận:** Muốn tìm nguyên nhân Full GC, hãy trả lời **ba câu hỏi cùng lúc**: app tạo đối tượng **nhanh đến đâu**, giữ lại **bao nhiêu dữ liệu sống**, và G1 còn **đủ thời gian cùng region đích** để reclaim/evacuate hay không. Full GC song song từ Java 10 chỉ giúp xử lý tình huống cuối tốt hơn; giảm nguyên nhân gây áp lực mới là tối ưu bền vững.
+**Conclusion:** To find Full GC causes, answer **three questions together**: **how fast** the app creates objects, **how much live data** it retains, and whether G1 still has **enough time and destination regions** to reclaim/evacuate. Parallel Full GC since Java 10 only handles the final fallback better; reducing pressure sources is the sustainable optimization.

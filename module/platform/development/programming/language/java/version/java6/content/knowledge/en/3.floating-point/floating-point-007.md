@@ -1,88 +1,88 @@
-# Math, StrictMath và nhu cầu kết quả tái lập
+# Math, StrictMath, and the Need for Reproducible Results
 
-## 1. Cùng công thức chưa đủ để có cùng kết quả
+## 1. The Same Formula Is Not Enough to Yield the Same Result
 
-Một chương trình mô phỏng có thể cần chạy lại để tìm lỗi. Một bộ kiểm thử có thể cần so sánh kết quả giữa máy phát triển và máy CI. Trong những trường hợp đó, “hai số rất gần nhau” và “hai kết quả có cùng biểu diễn” là hai yêu cầu khác nhau.
+A simulation program may need to be rerun to track down a bug. A test suite may need to compare results between a developer machine and a CI machine. In such situations, "two numbers are very close" and "two results have the exact same representation" are different requirements.
 
-Với số thực dấu phẩy động, cần tách ba câu hỏi:
+With floating-point numbers, separate three questions:
 
-| Mục tiêu | Câu hỏi cần trả lời |
+| Goal | Question to answer |
 |---|---|
-| Độ chính xác | Kết quả gần giá trị toán học đúng đến mức nào? |
-| Tính ổn định của thuật toán | Sai số đầu vào và sai số làm tròn có bị khuếch đại mạnh không? |
-| Khả năng tái lập | Với dữ liệu và quy trình đã xác định, lần chạy khác có cho cùng kết quả theo tiêu chí đã chọn không? |
+| Accuracy | How close is the result to the true mathematical value? |
+| Algorithm stability | Are input errors and rounding errors amplified strongly? |
+| Reproducibility | Given fixed data and process, does another run produce the same result under the chosen criterion? |
 
-Một thuật toán có thể lặp lại chính xác cùng một kết quả sai. Một thuật toán khác có thể cho các kết quả lệch vài bit cuối nhưng đều đạt sai số nghiệp vụ. Vì vậy, hãy xác định yêu cầu trước khi chọn `Math`, `StrictMath` và cách kiểm thử.
+An algorithm can reproduce the exact same wrong result every time. Another algorithm may produce results differing in a few low-order bits while still meeting business tolerance. Therefore, define requirements before choosing `Math`, `StrictMath`, and how to test.
 
-Bài này dùng Java 17 trở lên. Tên nhóm kiến thức “Java 6” không có nghĩa là phải cài JDK 6 hay học lại cách xử lý dấu phẩy động của JVM cũ.
+This lesson uses Java 17 or later. The topic group name "Java 6" does not mean you must install JDK 6 or relearn how older JVMs handled floating-point evaluation.
 
-## 2. Hai lớp có vai trò gì?
+## 2. What Roles Do the Two Classes Play?
 
-`java.lang.Math` và `java.lang.StrictMath` cung cấp các phương thức tĩnh như `sqrt`, `sin`, `cos`, `log`, `exp`. Chúng được dùng trực tiếp, không cần tạo đối tượng hoặc thêm thư viện.
+`java.lang.Math` and `java.lang.StrictMath` provide static methods such as `sqrt`, `sin`, `cos`, `log`, and `exp`. They are used directly without instantiating objects or adding libraries.
 
-Điểm phân biệt chính nằm ở **hợp đồng kết quả của từng phương thức**, không nằm ở việc một lớp dùng `double` “tốt hơn” lớp kia.
+The main distinction lies in **the result contract of each method**, not in one class using a "better" `double` than the other.
 
-### Math: tuân thủ hợp đồng, có dư địa tối ưu
+### `Math`: Adheres to Its Contract with Room for Optimization
 
-Một số hàm của `Math` cho phép các triển khai hợp lệ trả về kết quả khác nhau ở bit cuối. Triển khai có thể tận dụng lệnh phần cứng hoặc thư viện của nền tảng, nhưng vẫn phải đáp ứng giới hạn sai số và các điều kiện trong đặc tả phương thức. Vì thế, `Math` phù hợp khi ứng dụng chấp nhận sai số đã quy định và cần đánh giá hiệu năng trên tải thực tế. [Hợp đồng lớp Math](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html).
+Some `Math` functions allow valid implementations to return results differing in the last bit(s). Implementations may leverage hardware instructions or platform libraries, while still meeting error bounds and conditions in the method specification. Thus, `Math` is suitable when an application accepts the specified tolerance and needs performance evaluated under real workloads. [Math class contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html).
 
-Điều này không có nghĩa mỗi lần gọi `Math.sin(x)` sẽ cho một số ngẫu nhiên, hoặc hai máy chắc chắn cho hai kết quả khác nhau. Một ví dụ chạy trên một máy thường không bộc lộ khác biệt; việc không quan sát thấy khác biệt không tạo thêm bảo đảm ngoài hợp đồng API.
+This does not mean every call to `Math.sin(x)` returns a random number, or that two machines are guaranteed to return different results. An example run on one machine often reveals no difference; not observing a difference adds no guarantee beyond the API contract.
 
-### StrictMath: cố định ngữ nghĩa thuật toán cho các hàm được chỉ định
+### `StrictMath`: Fixes Algorithmic Semantics for Designated Functions
 
-`StrictMath` ràng buộc một nhóm hàm phải cho kết quả theo các thuật toán được công bố của fdlibm 5.3, nhằm hỗ trợ tính khả chuyển và tái lập. Nhóm này gồm `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log10`, `cbrt`, `pow`, `sinh`, `cosh`, `tanh`, `hypot`, `expm1` và `log1p`. [Hợp đồng lớp StrictMath](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html).
+`StrictMath` requires a designated group of functions to return results matching the published algorithms of fdlibm 5.3, supporting portability and reproducibility. This group includes `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `log10`, `cbrt`, `pow`, `sinh`, `cosh`, `tanh`, `hypot`, `expm1`, and `log1p`. [StrictMath class contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html).
 
-Với đầu vào hữu hạn xác định và cùng chuỗi phép tính, đây là lựa chọn thích hợp khi quy trình cần kết quả của các hàm đó theo cùng một ngữ nghĩa đã quy định. Tuy nhiên, đổi tên lớp không tự cố định đầu vào, thứ tự cộng, lịch thực thi đồng thời hoặc cách lưu kết quả.
+With deterministic finite inputs and the same sequence of operations, this is the appropriate choice when a pipeline needs those functions' results under the same specified semantics. However, switching the class name does not automatically lock down inputs, addition order, concurrent execution schedules, or how results are stored.
 
-Không nên suy ra rằng mọi phương thức trong `StrictMath` đều là một thuật toán fdlibm, hay mọi phương thức trong `Math` đều được phép khác nhau. Ví dụ, `sqrt` của cả hai lớp yêu cầu căn bậc hai được làm tròn đúng; với `2.0`, chúng phải trả về cùng giá trị `double`. [Math.sqrt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#sqrt(double)), [StrictMath.sqrt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html#sqrt(double)).
+Do not infer that every method in `StrictMath` is an fdlibm algorithm, or that every method in `Math` is permitted to vary. For example, `sqrt` in both classes requires a correctly rounded square root; for `2.0`, both must return the exact same `double` value. [Math.sqrt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#sqrt(double)), [StrictMath.sqrt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StrictMath.html#sqrt(double)).
 
-### Chọn theo yêu cầu
+### Choosing by Requirement
 
-| Tình huống | Hướng lựa chọn |
+| Situation | Selection guidance |
 |---|---|
-| Tính toán thông thường, kiểm thử bằng sai số được chấp nhận | Bắt đầu với Math và hợp đồng của phương thức cụ thể |
-| Mô phỏng hoặc quy trình cần đối chiếu kết quả các hàm siêu việt giữa các nền tảng Java | Dùng StrictMath cho phần cần tái lập, đồng thời cố định toàn bộ quy trình |
-| Cần số thập phân chính xác theo quy tắc nghiệp vụ | Đánh giá mô hình số khác, chẳng hạn BigDecimal với quy tắc làm tròn rõ ràng |
-| Thuật toán bị mất chữ số có nghĩa hoặc tràn số | Sửa thuật toán và miền dữ liệu; đổi Math thành StrictMath chưa giải quyết nguyên nhân |
+| General calculations tested with an acceptable tolerance | Start with `Math` and the specific method's contract |
+| Simulations or workflows needing cross-platform consistency for transcendental functions | Use `StrictMath` for the reproducible part while also fixing the entire workflow |
+| Exact decimal numbers required by business rules | Evaluate another numeric model, such as `BigDecimal` with an explicit rounding rule |
+| Algorithm suffers from loss of significant digits or overflow | Fix the algorithm and data domain; switching `Math` to `StrictMath` will not fix the root cause |
 
-Không mặc định `StrictMath` luôn chính xác hơn hoặc luôn chậm hơn. Tái lập và sai số là hai tiêu chí khác nhau; hiệu năng phải được đo với phương thức, JVM và tải sử dụng thực tế.
+Do not assume `StrictMath` is always more accurate or always slower. Reproducibility and error bounds are separate criteria; performance must be measured for the actual method, JVM, and workload.
 
-## 3. Java 17+ đã luôn đánh giá biểu thức dấu phẩy động theo chế độ strict
+## 3. Java 17+ Always Evaluates Floating-Point Expressions in Strict Mode
 
-Từ Java 17, mọi biểu thức dấu phẩy động Java đều được đánh giá theo ngữ nghĩa strict. Thêm `strictfp` không làm thay đổi cách đánh giá biểu thức trên các phiên bản này. Vì vậy, mã mới không cần thêm từ khóa đó để “bật tính tái lập”. [JLS §15.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.4).
+Since Java 17, all Java floating-point expressions are evaluated with strict semantics. Adding `strictfp` does not change expression evaluation on these versions. Therefore, new code does not need that keyword to "enable reproducibility". [JLS §15.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.4).
 
-Hai tầng cần phân biệt:
+Distinguish two layers:
 
-- `a + b`, `a * b`: phép toán của ngôn ngữ, chịu quy tắc đánh giá và làm tròn của Java.
-- `Math.sin(a)`, `StrictMath.sin(a)`: lời gọi thư viện, chịu thêm hợp đồng của phương thức được gọi.
+- `a + b`, `a * b`: language operators governed by Java's evaluation and rounding rules.
+- `Math.sin(a)`, `StrictMath.sin(a)`: library calls additionally governed by the called method's contract.
 
-Always-strict không làm `Math.sin` tự trở thành `StrictMath.sin`. Nó cũng không làm số thực dấu phẩy động có tính kết hợp. Java bảo toàn cách đánh giá mà chương trình đã chỉ định; nếu lập trình viên đổi cấu trúc phép tính, kết quả có thể đổi. [JLS §15.7.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.7.3).
+Always-strict evaluation does not turn `Math.sin` into `StrictMath.sin`. Nor does it make floating-point numbers associative. Java preserves the evaluation structure specified by the program; if a programmer alters the structure of operations, the result can change. [JLS §15.7.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.7.3).
 
-## 4. Những yếu tố StrictMath không tự giải quyết
+## 4. Factors `StrictMath` Does Not Solve on Its Own
 
-### 4.1. Thứ tự cộng vẫn quan trọng
+### 4.1. Addition Order Still Matters
 
-Xét hai dãy:
+Consider two sequences:
 
 ```text
 A: 10^16, 1, -10^16
 B: 10^16, -10^16, 1
 ```
 
-Khi cộng tuần tự bằng `double` từ tổng ban đầu `0.0`:
+When summing sequentially in `double` starting from `0.0`:
 
-- A cho `0.0`: ở độ lớn `10^16`, bước cộng `1.0` bị làm tròn mất.
-- B cho `1.0`: hai số lớn triệt tiêu trước, sau đó mới cộng `1.0`.
+- A yields `0.0`: at scale `10^16`, adding `1.0` is lost to rounding.
+- B yields `1.0`: the two large numbers cancel first, and then `1.0` is added.
 
-Đây là hệ quả của các bước làm tròn, không phải dấu hiệu JVM chạy sai. Dùng `StrictMath` ở một hàm khác trong chương trình không sửa được thứ tự cộng này.
+This is a consequence of rounding steps, not a sign of a buggy JVM. Using `StrictMath` in another method of the program does not fix this addition order.
 
-Với tính toán song song, nếu yêu cầu tái lập chặt, cần xác định cách chia nhóm và cây gộp kết quả. Việc nguồn dữ liệu có thứ tự không tự chứng minh rằng mọi cách rút gọn song song đều có cùng cấu trúc phép cộng. Khi chưa có hợp đồng đó, một vòng lặp tuần tự với dữ liệu cố định dễ kiểm soát hơn.
+For parallel computation, if strict reproducibility is required, specify the partitioning and reduction tree. Having an ordered data source does not prove that every parallel reduction uses the same addition structure. Without that contract, a sequential loop over fixed data is easier to control.
 
-### 4.2. Nhân rồi cộng khác phép FMA
+### 4.2. Multiply-Then-Add Differs from FMA
 
-`Math.fma(a, b, c)` và `StrictMath.fma(a, b, c)` biểu diễn phép nhân cộng hợp nhất (fused multiply-add): tính tích và tổng chính xác về mặt toán học rồi làm tròn một lần sang kiểu kết quả. Biểu thức thông thường `a * b + c` có bước làm tròn ở phép nhân và ở phép cộng. [Math.fma](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#fma(double,double,double)).
+`Math.fma(a, b, c)` and `StrictMath.fma(a, b, c)` represent fused multiply-add: compute the product and sum mathematically exact, then round once to the result type. The ordinary expression `a * b + c` has a rounding step at multiplication and another at addition. [Math.fma](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#fma(double,double,double)).
 
-Chọn:
+Choose:
 
 ```text
 d = 2^-27
@@ -91,25 +91,25 @@ b = 1 - d
 c = -1
 ```
 
-Theo đại số, `a*b+c = -2^-54`. Trong biểu thức rời, tích `a*b` được làm tròn thành `1.0`, rồi trừ `1.0` cho `+0.0`. FMA giữ thông tin của tích đến bước cộng và trả về `-2^-54`.
+Algebraically, `a*b+c = -2^-54`. In the separate expression, the product `a*b` rounds to `1.0`, and subtracting `1.0` yields `+0.0`. FMA preserves the product's precision through the addition step and returns `-2^-54`.
 
-Do đó, thay biểu thức rời bằng FMA là một thay đổi thuật toán có thể đổi kết quả. Dùng FMA khi nó phù hợp với mục tiêu sai số; nếu đã có kết quả chuẩn dùng để đối chiếu từng bit, cần đánh giá lại kết quả chuẩn khi thay đổi này được thực hiện.
+Therefore, replacing separate expressions with FMA is an algorithmic change that can change results. Use FMA when it aligns with error goals; if bitwise reference outputs already exist, re-evaluate those reference outputs when making this change.
 
-### 4.3. Dữ liệu và cấu hình cũng thuộc quy trình
+### 4.3. Data and Configuration Are Also Part of the Pipeline
 
-Để một phép tính hữu hạn có thể đối chiếu giữa các lần chạy, cần xác định ít nhất:
+For a finite calculation to be comparable across runs, specify at least:
 
-1. Dữ liệu đầu vào và biểu diễn của chúng, bao gồm cách chuyển đổi từ tệp hoặc chuỗi.
-2. Thuật toán, thứ tự phép tính, kiểu `float`/`double` và các vị trí ép kiểu.
-3. Những phương thức thư viện được chọn, kể cả có dùng FMA hay không.
-4. Cách chia nhóm, gộp tổng và quản lý dữ liệu dùng chung nếu có chạy đồng thời.
-5. Tiêu chí so sánh, cách lưu kết quả và phiên bản của thuật toán.
+1. Input data and its representation, including how it is parsed from files or strings.
+2. Algorithm, operation order, `float`/`double` types, and cast locations.
+3. Selected library methods, including whether FMA is used.
+4. Partitioning, sum reduction, and shared-data management if running concurrently.
+5. Comparison criteria, result storage format, and algorithm version.
 
-Nếu có số giả ngẫu nhiên, cần quy định bộ sinh, hạt giống và thứ tự lấy mẫu. Chỉ cố định hạt giống nhưng đổi số lần gọi hoặc thứ tự gọi vẫn có thể thay đổi toàn bộ dữ liệu tiếp theo. Tên `StrictMath` cũng không khiến `StrictMath.random()` trở thành nguồn đầu vào cố định.
+If pseudorandom numbers are involved, specify the generator, seed, and sampling order. Fixing the seed alone while changing call counts or call order can still change all subsequent data. Likewise, `StrictMath` in the class name does not make `StrictMath.random()` a fixed input source.
 
-## 5. Chương trình chạy đầy đủ
+## 5. Complete Runnable Program
 
-Lưu thành `ReproducibleMathLab.java`. Chương trình dùng Java 17+, không có thư viện ngoài.
+Save as `ReproducibleMathLab.java`. The program uses Java 17+ with no external libraries.
 
 ```java
 public final class ReproducibleMathLab {
@@ -164,7 +164,7 @@ public final class ReproducibleMathLab {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```shell
 javac -Xlint:all -Werror ReproducibleMathLab.java
@@ -186,73 +186,73 @@ score=0x1.52264649747f3p0
 repeatBits=true
 ```
 
-Cách đọc kết quả:
+How to read the output:
 
-- `Double.toHexString` hiển thị giá trị nhị phân dưới dạng hệ mười sáu: `p-54` nghĩa là nhân với `2^-54`. Cách hiển thị này giúp nhìn rõ giá trị `double` thực tế.
-- `sqrtBits=true` minh họa rằng hai lớp có thể có cùng hợp đồng xác định kết quả cho một phương thức.
-- `sumA`/`sumB` chứng minh thay đổi thứ tự cộng có thể thay đổi kết quả ngay trong cùng một lần chạy.
-- `plain`/`fma` thể hiện hai mô hình làm tròn khác nhau.
-- `score` dùng `StrictMath.sin`, cộng theo thứ tự cố định, với một mảng đầu vào không bị thay đổi trong lúc tính.
-- `repeatBits=true` xác nhận hai lần chạy hàm trong chương trình này cho cùng biểu diễn. Riêng phép thử cục bộ đó không phải là bằng chứng cho mọi JVM; bảo đảm khả chuyển phải dựa vào đặc tả của các phép toán đã dùng.
+- `Double.toHexString` displays the binary value in hexadecimal: `p-54` means multiplied by `2^-54`. This display makes the actual `double` value clear.
+- `sqrtBits=true` illustrates that both classes can share the same deterministic contract for a method.
+- `sumA`/`sumB` demonstrate that changing addition order can alter the result even within the same run.
+- `plain`/`fma` show two different rounding models.
+- `score` uses `StrictMath.sin`, sums in a fixed order, and uses an input array that is not mutated during computation.
+- `repeatBits=true` confirms that two runs of the method in this program produce the same representation. This local check alone is not proof across all JVMs; portability guarantees must rest on the specifications of the operations used.
 
-`score` chủ động từ chối đầu vào NaN/vô cực để ví dụ có miền dữ liệu rõ ràng. Đây là chính sách của hàm ví dụ, không phải quy tắc bắt buộc cho mọi ứng dụng.
+`score` intentionally rejects NaN/infinity inputs so the example has a clear data domain. That is a policy of the example method, not a mandatory rule for every application.
 
-## 6. So sánh kết quả theo tiêu chí nào?
+## 6. Which Criterion Should Be Used to Compare Results?
 
-### So sánh giá trị bằng ==
+### Comparing Values with `==`
 
-`+0.0 == -0.0` là `true`, nhưng `NaN == NaN` là `false`. Vì vậy, `==` không phải phép kiểm tra “mọi bit đều giống nhau”. Dấu của zero còn có thể ảnh hưởng phép tính tiếp theo, chẳng hạn `1.0 / -0.0` cho âm vô cực. [Hợp đồng so sánh Double](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html).
+`+0.0 == -0.0` is `true`, whereas `NaN == NaN` is `false`. Therefore, `==` is not an "all bits match" check. Zero's sign can also affect subsequent operations, such as `1.0 / -0.0` yielding negative infinity. [Double comparison contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html).
 
-### So sánh biểu diễn đã quy chuẩn NaN
+### Comparing Canonicalized-NaN Representations
 
-Hàm `sameRepresentation` trong chương trình dùng `Double.doubleToLongBits`: phân biệt hai dấu zero và quy các NaN về một biểu diễn chuẩn. Nó phù hợp khi tiêu chí coi mọi NaN là một nhóm nhưng vẫn quan tâm dấu zero.
+The `sameRepresentation` method in the program uses `Double.doubleToLongBits`: it distinguishes the two zero signs and collapses all NaNs to a canonical representation. It fits criteria that treat all NaNs as one group while still caring about zero's sign.
 
-Nếu cần phân biệt các mẫu bit NaN, `Double.doubleToRawLongBits` giữ khác biệt mà phép chuyển đổi có thể quan sát được. Tuy nhiên, không được suy ra rằng phép tính với NaN sẽ bảo toàn mọi thông tin payload trên mọi nền tảng. Bài toán cần tái lập chính xác các mẫu bit đặc biệt phải có chính sách riêng. [Double.doubleToLongBits](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#doubleToLongBits(double)), [Double.doubleToRawLongBits](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#doubleToRawLongBits(double)).
+If you need to distinguish NaN bit patterns, `Double.doubleToRawLongBits` preserves differences observable by the conversion. However, do not infer that operations with NaN will preserve all payload information across all platforms. Problems requiring exact reproducibility of special bit patterns need their own policy. [Double.doubleToLongBits](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#doubleToLongBits(double)), [Double.doubleToRawLongBits](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html#doubleToRawLongBits(double)).
 
-### So sánh gần đúng theo yêu cầu của miền bài toán
+### Approximate Comparison Based on Problem Domain Requirements
 
-Nếu mục tiêu là sai số nghiệp vụ hoặc sai số số học, có thể dùng sai số tuyệt đối, sai số tương đối hoặc khoảng cách theo ulp, tùy miền dữ liệu. ULP là đơn vị liên quan khoảng cách giữa các giá trị dấu phẩy động lân cận ở độ lớn đang xét. Đừng dùng một ngưỡng tùy ý cho mọi đại lượng.
+If the goal is business tolerance or numerical error tolerance, you can use absolute error, relative error, or distance in ulps, depending on the data domain. ULP is a unit related to the spacing between adjacent floating-point values at the scale under consideration. Do not apply a single arbitrary threshold to every quantity.
 
-Ví dụ về **ý tưởng** kiểm tra kết quả hữu hạn:
+Example of the **concept** for checking finite results:
 
 ```text
 |actual - expected| <= absoluteTolerance
-hoặc
+or
 |actual - expected| <= relativeTolerance * max(|actual|, |expected|)
 ```
 
-Đây là công thức định hướng, chưa phải mã kiểm thử tổng quát. Khi hiện thực, phải kiểm soát tràn ở phép trừ/nhân, xử lý NaN/vô cực, quy định đơn vị và chọn ngưỡng dựa trên yêu cầu. Gần zero, sai số tuyệt đối thường có vai trò rõ hơn; với đại lượng lớn, sai số tương đối có thể phù hợp hơn.
+This is a guiding formula, not general-purpose test code. When implementing it, control overflow in subtraction/multiplication, handle NaN/infinity, define units, and choose thresholds based on requirements. Near zero, absolute error typically plays a clearer role; for large quantities, relative error may be more appropriate.
 
-Hai kết quả đều nằm trong dung sai không có nghĩa chúng giống từng bit. Ngược lại, hai kết quả giống từng bit không chứng minh chúng gần đáp án toán học đúng. Cũng không nên mặc định dùng `StrictMath` làm “đáp án chính xác tuyệt đối” để chấm mọi thuật toán khác.
+Two results falling within tolerance does not mean they are bitwise identical. Conversely, two bitwise identical results do not prove they are close to the true mathematical answer. Nor should you assume `StrictMath` is the "absolute ground truth" for grading every other algorithm.
 
-## 7. Áp dụng vào một quy trình cần tái lập
+## 7. Applying This to a Workflow Requiring Reproducibility
 
-Giả sử một mô phỏng cần đối chiếu kết quả giữa máy phát triển và CI:
+Suppose a simulation needs to compare results between a developer machine and CI:
 
-1. Chốt dữ liệu kiểm thử bằng tệp có phiên bản; không lấy dữ liệu thay đổi theo thời điểm chạy.
-2. Chốt miền hợp lệ và chính sách với NaN, vô cực, dấu zero.
-3. Dùng `StrictMath` cho các hàm có hợp đồng thuật toán tái lập cần thiết.
-4. Chốt thứ tự tính; nếu chạy song song, chốt cấu trúc gộp thay vì chỉ chốt số luồng.
-5. Lưu cả thông tin thuật toán, đầu vào và môi trường để có thể điều tra sai khác.
-6. Chạy cùng bộ dữ liệu trên các môi trường đích; kiểm tra kết quả theo tiêu chí đã công bố.
+1. Lock down test data in versioned files; do not pull data that changes with run time.
+2. Lock down the valid domain and policies for NaN, infinity, and signed zero.
+3. Use `StrictMath` for functions whose reproducible algorithmic contract is required.
+4. Lock down calculation order; if running in parallel, lock down the reduction structure rather than only the thread count.
+5. Record algorithm, input, and environment details so discrepancies can be investigated.
+6. Run the same dataset on target environments and verify results against published criteria.
 
-Nếu đổi thuật toán tổng, chuyển sang FMA hoặc đổi cách chia nhóm, hãy coi đó là thay đổi có thể ảnh hưởng kết quả. Có thể cần cập nhật kết quả chuẩn sau khi đánh giá chất lượng số học; đừng sửa giá trị kỳ vọng chỉ để kiểm thử chuyển xanh.
+If you change the summation algorithm, switch to FMA, or change partitioning, treat that as a change capable of altering results. You may need to update reference outputs after evaluating numerical quality; do not tweak expected values just to make tests turn green.
 
-## 8. Lỗi thường gặp và bài tập tự kiểm chứng
+## 8. Common Mistakes and Self-Check Exercises
 
-| Nhận định dễ nhầm | Cách kiểm tra lại |
+| Easy-to-make misconception | How to double-check |
 |---|---|
-| Thêm strictfp sẽ làm Math.sin tái lập trên Java 17+ | Tách quy tắc biểu thức khỏi hợp đồng hàm thư viện; strictfp không còn đổi cách đánh giá |
-| StrictMath loại bỏ mọi sai số | double vẫn hữu hạn; xem ví dụ thứ tự cộng |
-| Math luôn khác StrictMath | Không có bảo đảm khác nhau; sqrt có hợp đồng làm tròn đúng |
-| StrictMath luôn chậm hơn | Đo đúng hàm, JVM và tải trước khi kết luận |
-| Cùng tập số thì cộng thế nào cũng ra cùng tổng | Kiểm tra thứ tự và cây gộp kết quả |
-| Hai chuỗi số thập phân in ra giống nhau là đủ | Xác định độ chính xác hiển thị và tiêu chí so sánh giá trị |
-| strict trong tên lớp nghĩa là toàn bộ chương trình xác định | Kiểm tra cả đầu vào, số ngẫu nhiên, thứ tự xử lý và dữ liệu dùng chung |
+| Adding `strictfp` makes `Math.sin` reproducible on Java 17+ | Separate expression rules from library method contracts; `strictfp` no longer changes evaluation |
+| `StrictMath` eliminates all error | `double` is still finite; see the addition-order example |
+| `Math` always differs from `StrictMath` | No guarantee of difference; `sqrt` has a correctly rounded contract |
+| `StrictMath` is always slower | Benchmark the exact method, JVM, and workload before concluding |
+| Adding the same set of numbers always yields the same sum | Check addition order and reduction tree |
+| Matching printed decimal strings is enough | Specify display precision and value comparison criteria |
+| `strict` in the class name means the entire program is deterministic | Check inputs, random numbers, processing order, and shared data as well |
 
-Thực hành:
+Practice:
 
-1. Đổi thứ tự phần tử của `input` trong ví dụ và so sánh `score` bằng dạng hex. Không yêu cầu mọi phép hoán vị đều phải tạo khác biệt; điều cần kiểm tra là chương trình có còn cam kết cùng thứ tự tính hay không.
-2. Thay `StrictMath.sin` bằng `Math.sin` và chạy trên các môi trường đang dùng. Ghi lại kết quả quan sát được, rồi đối chiếu với hợp đồng API; phân biệt quan sát thực nghiệm với bảo đảm của đặc tả.
-3. Thêm `Double.NaN` vào đầu vào và giải thích vì sao hàm `score` từ chối dữ liệu đó.
-4. Trước khi lưu kết quả cho một ứng dụng cụ thể, viết một câu rõ ràng: “chấp nhận sai số bao nhiêu” hoặc “so sánh biểu diễn theo quy tắc nào”, kèm miền dữ liệu. Câu này quyết định cách kiểm thử và mức tái lập thực sự cần thiết.
+1. Change the element order of `input` in the example and compare `score` in hex format. Not every permutation is required to produce a difference; what needs checking is whether the program still commits to the same calculation order.
+2. Replace `StrictMath.sin` with `Math.sin` and run on your target environments. Record the observed results, then compare against the API contract; distinguish empirical observation from specification guarantees.
+3. Add `Double.NaN` to the input and explain why `score` rejects that data.
+4. Before storing results for a specific application, write one clear sentence: "how much error is acceptable" or "which rule governs representation comparison", along with the data domain. This sentence determines how to test and what level of reproducibility is genuinely needed.

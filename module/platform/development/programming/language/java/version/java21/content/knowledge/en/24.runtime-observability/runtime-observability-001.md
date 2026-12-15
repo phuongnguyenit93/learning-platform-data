@@ -1,182 +1,182 @@
-# Thu thập Java Flight Recorder cho ứng dụng Java 21
+# Collecting Java Flight Recorder for Java 21 Applications
 
-Java Flight Recorder (JFR) là cơ chế ghi nhận sự kiện runtime được tích hợp trong JDK. JFR thu thập dữ liệu có dấu thời gian về JVM và ứng dụng, chẳng hạn CPU sampling, garbage collection, cấp phát bộ nhớ, thread, lock và I/O. Dữ liệu được lưu thành file `.jfr` để phân tích sau khi sự cố xảy ra hoặc để khảo sát một khoảng thời gian chạy cụ thể.
+Java Flight Recorder (JFR) is a runtime event recording mechanism built into the JDK. JFR collects timestamped data about the JVM and the application, such as CPU sampling, garbage collection, memory allocation, threads, locks, and I/O. The data is saved to a `.jfr` file for analysis after an incident occurs or to inspect a specific runtime window.
 
-Với Java 21, có thể bắt đầu recording ngay khi JVM khởi động, yêu cầu một JVM đang chạy ghi recording bằng `jcmd`, hoặc điều khiển recording từ Java code qua `jdk.jfr.Recording`. Cách chọn phụ thuộc mục tiêu: theo dõi nền liên tục, bắt một sự cố đang diễn ra hay chủ động ghi một giai đoạn trong ứng dụng.
+With Java 21, you can start a recording at JVM startup, instruct a running JVM to record using `jcmd`, or control recordings from Java code via `jdk.jfr.Recording`. The choice depends on the goal: continuous background monitoring, capturing an ongoing incident, or actively recording a specific phase in the application.
 
-## 1. JFR thu thập loại dữ liệu nào?
+## 1. What data does JFR collect?
 
-JFR ghi các event xảy ra trong JVM và ứng dụng. Mỗi event có timestamp; một số event có duration, stack trace hoặc các trường mô tả bổ sung.
+JFR records events that occur in the JVM and the application. Every event has a timestamp; some events have a duration, a stack trace, or additional descriptive fields.
 
-| Nhóm | Ví dụ thông tin | Câu hỏi có thể điều tra |
+| Category | Example information | Questions that can be investigated |
 |---|---|---|
-| CPU và execution | Thread samples, method stack, CPU load | Thread nào đang tiêu thụ CPU? |
-| Garbage collection | GC event, pause, heap summary | Vì sao có pause dài hoặc GC thường xuyên? |
-| Allocation và object | Allocation samples, class, stack trace | Object nào được tạo nhiều? |
-| Thread và synchronization | Thread state, monitor enter, park | Thread đang chờ lock hoặc chờ tài nguyên ở đâu? |
-| I/O | File read/write, socket read/write | Thời gian chờ đến từ filesystem hay mạng? |
-| Class loading và compiler | Class load, compilation | Startup hoặc warm-up bị ảnh hưởng bởi điều gì? |
-| Application event | Event do ứng dụng tự định nghĩa | Một bước nghiệp vụ cụ thể mất bao lâu? |
+| CPU and execution | Thread samples, method stack, CPU load | Which thread is consuming CPU? |
+| Garbage collection | GC events, pauses, heap summary | Why are there long pauses or frequent GCs? |
+| Allocation and objects | Allocation samples, class, stack trace | Which objects are being created frequently? |
+| Thread and synchronization | Thread state, monitor enter, park | Where are threads waiting on locks or resources? |
+| I/O | File read/write, socket read/write | Does waiting time come from the filesystem or the network? |
+| Class loading and compiler | Class load, compilation | What is affecting startup or warm-up? |
+| Application events | Custom application-defined events | How long does a specific business step take? |
 
-JFR là dữ liệu chẩn đoán có cấu trúc, không thay thế log nghiệp vụ, metrics hoặc distributed tracing. Ví dụ, CPU sample là dữ liệu lấy mẫu theo thời điểm, không phải trace đầy đủ của mọi lệnh đã chạy. Nếu cần liên kết một thao tác nghiệp vụ với event runtime, ứng dụng có thể bổ sung custom JFR event hoặc dùng trace/correlation ID phù hợp.
+JFR provides structured diagnostic data and does not replace business logs, metrics, or distributed tracing. For example, CPU samples are point-in-time sampled data, not a complete trace of every instruction executed. If you need to correlate a business operation with runtime events, the application can add custom JFR events or use an appropriate trace/correlation ID.
 
-## 2. Chọn cấu hình recording
+## 2. Choosing a recording configuration
 
-JDK 21 cung cấp hai cấu hình JFC dựng sẵn trong thư mục `<JAVA_HOME>/lib/jfr`:
+JDK 21 provides two prebuilt JFC configurations in `<JAVA_HOME>/lib/jfr`:
 
-| Cấu hình | Mục đích | Đặc điểm |
+| Configuration | Purpose | Characteristics |
 |---|---|---|
-| `default.jfc` hoặc `default` | Theo dõi liên tục, vận hành nền | Thu thập tập event cân bằng với overhead thấp |
-| `profile.jfc` hoặc `profile` | Điều tra có mục tiêu trong thời gian ngắn | Thu thập nhiều dữ liệu hơn, có thể ảnh hưởng hiệu năng nhiều hơn |
+| `default.jfc` or `default` | Continuous monitoring, background operation | Collects a balanced set of events with low overhead |
+| `profile.jfc` or `profile` | Targeted investigation over a short period | Collects more data, may have higher performance impact |
 
-`default.jfc` là lựa chọn khởi đầu phù hợp cho continuous recording. `profile.jfc` phù hợp khi cần thêm thông tin về CPU, allocation hoặc lock để khoanh vùng vấn đề. Không nên bật profile ở thời gian dài mà không theo dõi dung lượng và tác động lên workload.
+`default.jfc` is a suitable starting choice for continuous recording. `profile.jfc` is suitable when more information about CPU, allocation, or locks is needed to isolate a problem. You should not enable `profile` for long periods without monitoring disk usage and workload impact.
 
-Lưu ý: continuous recording dùng `default.jfc` không thu thập heap statistics hoặc allocation profiling. Nếu đang điều tra mức tăng heap hay nơi cấp phát object, cần chọn `profile.jfc` hoặc tạo cấu hình riêng bật đúng event cần thiết; đồng thời theo dõi overhead và dung lượng tăng thêm.
+Note: continuous recording using `default.jfc` does not collect heap statistics or allocation profiling. If you are investigating heap growth or object allocation sites, you need to choose `profile.jfc` or create a custom configuration enabling the required events, while monitoring overhead and additional storage usage.
 
-Cấu hình chỉ định event nào được bật và các setting tương ứng, ví dụ:
+A configuration specifies which events are enabled and their corresponding settings, for example:
 
-- `enabled`: có ghi event hay không.
-- `threshold`: chỉ ghi duration event khi thời gian vượt ngưỡng.
-- `period`: chu kỳ của event dạng sampling hoặc periodic.
-- `stackTrace`: có đính kèm stack trace hay không.
+- `enabled`: whether to record the event.
+- `threshold`: only record duration events when the duration exceeds the threshold.
+- `period`: interval for sampling or periodic events.
+- `stackTrace`: whether to attach a stack trace.
 
-Có thể tạo file cấu hình riêng từ cấu hình chuẩn bằng `jfr configure` hoặc JDK Mission Control (JMC). Hãy giữ nguyên file cấu hình có sẵn của JDK và tạo bản tùy chỉnh riêng để dễ kiểm soát thay đổi.
+You can create a custom configuration file from a standard configuration using `jfr configure` or JDK Mission Control (JMC). Keep the JDK's built-in configuration files intact and create your own customized copy to make changes easier to control.
 
-Ví dụ tạo một cấu hình riêng với ngưỡng ghi monitor contention:
+For example, creating a custom configuration with a monitor contention recording threshold:
 
 ~~~bash
 jfr configure --input profile.jfc --output app-profile.jfc jdk.JavaMonitorEnter#threshold=5ms
 ~~~
 
-Sau đó dùng file `app-profile.jfc` làm settings cho recording. Đường dẫn phải trỏ tới file cấu hình có thể đọc được bởi JVM.
+Then use the `app-profile.jfc` file as the settings for the recording. The path must point to a configuration file readable by the JVM.
 
-## 3. Bắt đầu recording ngay khi ứng dụng khởi động
+## 3. Starting a recording at application startup
 
-Dùng `-XX:StartFlightRecording` khi muốn thu thập dữ liệu từ lúc JVM bắt đầu chạy. Cách này hữu ích khi điều tra startup, warm-up hoặc lỗi xảy ra rất sớm.
+Use `-XX:StartFlightRecording` when you want to collect data from the moment the JVM starts running. This is useful when investigating startup, warm-up, or errors occurring very early.
 
-Ví dụ ghi một profile trong 5 phút:
+Example of recording a profile for 5 minutes:
 
 ~~~bash
 java -XX:StartFlightRecording=name=startup-profile,settings=profile,duration=5m,filename=recordings/startup.jfr -jar app.jar
 ~~~
 
-Các tham số quan trọng:
+Important parameters:
 
-- `name`: tên recording để nhận diện trong các lệnh điều khiển.
-- `settings`: cấu hình event, ví dụ `default` hoặc `profile`.
-- `duration`: thời lượng recording; khi hết thời lượng, recording dừng.
-- `filename`: file JFR được ghi khi recording dừng.
-- `dumponexit`: yêu cầu ghi recording ra file khi JVM shutdown.
-- `maxage` và `maxsize`: giới hạn lượng dữ liệu giữ lại khi recording ghi ra disk.
+- `name`: recording name to identify it in control commands.
+- `settings`: event configuration, for example `default` or `profile`.
+- `duration`: recording duration; when the duration expires, the recording stops.
+- `filename`: JFR file written when the recording stops.
+- `dumponexit`: requests writing the recording to a file when the JVM shuts down.
+- `maxage` and `maxsize`: limits the amount of data retained when the recording writes to disk.
 
-Nếu cần giữ dữ liệu nền trong 6 giờ gần nhất và dump khi JVM shutdown:
+If you need to retain background data for the last 6 hours and dump on JVM shutdown:
 
 ~~~bash
 java -XX:StartFlightRecording=name=continuous,settings=default,disk=true,maxage=6h,maxsize=512m,dumponexit=true,filename=recordings/continuous.jfr -jar app.jar
 ~~~
 
-`maxage` và `maxsize` giúp giới hạn dữ liệu giữ lại. Khi đạt giới hạn, JFR loại bỏ các chunk cũ để dành chỗ cho dữ liệu mới. Đây là cách duy trì cửa sổ dữ liệu gần nhất thay vì để file tăng vô hạn.
+`maxage` and `maxsize` help limit the retained data. When the limit is reached, JFR discards older chunks to make room for new data. This is a way to maintain a recent data window instead of letting the file grow indefinitely.
 
-`dumponexit` hữu ích khi JVM kết thúc bình thường. Không nên coi nó là bảo đảm rằng file cuối cùng luôn được ghi đầy đủ khi process bị kill cưỡng bức, máy chủ mất điện hoặc storage gặp lỗi.
+`dumponexit` is useful when the JVM terminates normally. It should not be treated as a guarantee that the final file will always be completely written if the process is forcefully killed, the host loses power, or storage fails.
 
-## 4. Bắt đầu recording trên JVM đang chạy bằng jcmd
+## 4. Starting a recording on a running JVM with jcmd
 
-Khi ứng dụng đã chạy, không cần khởi động lại chỉ để bắt đầu JFR. Dùng `jcmd` đi kèm JDK 21.
+When an application is already running, there is no need to restart it just to start JFR. Use `jcmd` included with JDK 21.
 
-Trước hết, tìm process Java:
+First, find the Java process:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Sau đó dùng PID của ứng dụng để bắt đầu recording:
+Then use the application's PID to start a recording:
 
 ~~~bash
 jcmd <PID> JFR.start name=incident settings=profile
 ~~~
 
-Ví dụ này để recording chạy cho đến khi chủ động dump hoặc stop. Nếu muốn tự dừng sau một khoảng thời gian và ghi file khi kết thúc, có thể thêm `duration=5m filename=/tmp/incident.jfr`.
+This example leaves the recording running until explicitly dumped or stopped. If you want it to stop automatically after a period of time and write a file upon completion, you can add `duration=5m filename=/tmp/incident.jfr`.
 
-Kiểm tra recording đang chạy:
+Check running recordings:
 
 ~~~bash
 jcmd <PID> JFR.check name=incident verbose=true
 ~~~
 
-Nếu muốn recording tiếp tục chạy nhưng cần lấy ngay một snapshot dữ liệu gần đây, dùng `JFR.dump`:
+If you want the recording to continue running but need to take an immediate snapshot of recent data, use `JFR.dump`:
 
 ~~~bash
 jcmd <PID> JFR.dump name=incident filename=/tmp/incident-snapshot.jfr maxage=10m
 ~~~
 
-`JFR.dump` ghi dữ liệu ra file và recording vẫn tiếp tục. Điều này hữu ích khi muốn chụp dữ liệu trong lúc sự cố đang xảy ra rồi tiếp tục theo dõi.
+`JFR.dump` writes data to a file while the recording keeps running. This is useful when you want to capture data during an ongoing incident and then continue monitoring.
 
-Khi muốn dừng recording và ghi file cuối cùng:
+When you want to stop the recording and write the final file:
 
 ~~~bash
 jcmd <PID> JFR.stop name=incident filename=/tmp/incident-final.jfr
 ~~~
 
-Các lệnh `JFR.start`, `JFR.check`, `JFR.dump` và `JFR.stop` có tác động thấp theo phân loại của tài liệu `jcmd`. Dù vậy, hãy chọn thời lượng, cấu hình và nơi lưu phù hợp với tải thực tế.
+The `JFR.start`, `JFR.check`, `JFR.dump`, and `JFR.stop` commands have low impact according to the `jcmd` documentation classification. Even so, choose a duration, configuration, and storage location appropriate for the actual load.
 
-`jcmd` cần chạy trên cùng máy với JVM và thông thường phải dùng cùng effective user/group đã khởi chạy JVM. Với ứng dụng trong container, hãy chạy công cụ trong môi trường container/PID namespace phù hợp và bảo đảm user có quyền attach tới process.
+`jcmd` must be run on the same machine as the JVM and typically must use the same effective user/group that launched the JVM. For applications in containers, run the tool in the appropriate container/PID namespace and ensure the user has permission to attach to the process.
 
-Nếu không chắc cú pháp của một lệnh trên bản JDK đang chạy, hỏi chính JVM:
+If you are unsure of the syntax of a command on the running JDK version, ask the JVM itself:
 
 ~~~bash
 jcmd <PID> help JFR.start
 jcmd <PID> help JFR.dump
 ~~~
 
-## 5. Phân biệt JFR.start, JFR.dump và JFR.stop
+## 5. Distinguishing JFR.start, JFR.dump, and JFR.stop
 
-Ba lệnh này có vòng đời khác nhau:
+These three commands have different lifecycles:
 
-| Lệnh | Tác dụng | Recording sau lệnh |
+| Command | Effect | Recording state after command |
 |---|---|---|
-| `JFR.start` | Bắt đầu một recording mới | Đang chạy |
-| `JFR.dump` | Ghi dữ liệu hiện có ra file | Vẫn tiếp tục chạy |
-| `JFR.stop` | Dừng recording và có thể ghi ra file | Đã dừng |
+| `JFR.start` | Starts a new recording | Running |
+| `JFR.dump` | Writes existing data to a file | Still running |
+| `JFR.stop` | Stops the recording and can write to a file | Stopped |
 
-Nếu `JFR.stop` không có đích file trong lệnh hoặc cấu hình recording, dữ liệu có thể bị loại bỏ khi recording đóng. Vì vậy, trong quy trình điều tra, hãy chỉ rõ `filename` khi muốn lưu file.
+If `JFR.stop` has no file destination in the command or recording configuration, data may be discarded when the recording closes. Therefore, in investigation procedures, explicitly specify `filename` when you want to save the file.
 
-Có thể kiểm tra toàn bộ recording đang hoạt động bằng:
+You can check all active recordings with:
 
 ~~~bash
 jcmd <PID> JFR.check
 ~~~
 
-Đặt tên recording rõ ràng như `startup`, `incident-2026-11-16` hoặc `baseline` giúp phân biệt nhiều recording cùng JVM.
+Giving recordings clear names such as `startup`, `incident-2026-11-16`, or `baseline` helps distinguish multiple recordings on the same JVM.
 
-## 6. Continuous recording và cửa sổ dữ liệu gần nhất
+## 6. Continuous recording and the recent data window
 
-Continuous recording thường chạy với `default.jfc`, ghi dữ liệu ra disk repository và giới hạn lịch sử bằng tuổi dữ liệu hoặc dung lượng.
+Continuous recording usually runs with `default.jfc`, writes data to a disk repository, and limits history by data age or size.
 
-Ví dụ khởi động ứng dụng với cửa sổ dữ liệu 6 giờ:
+Example of starting an application with a 6-hour data window:
 
 ~~~bash
 java -XX:StartFlightRecording=name=runtime-history,settings=default,disk=true,maxage=6h,maxsize=512m -jar app.jar
 ~~~
 
-Khi phát hiện latency tăng, dump một khoảng dữ liệu gần thời điểm hiện tại:
+When a latency spike is detected, dump a window of data near the current time:
 
 ~~~bash
 jcmd <PID> JFR.dump name=runtime-history filename=/var/log/app/incident.jfr maxage=30m
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-- Disk repository là vùng JFR dùng để lưu các chunk trong khi recording hoạt động.
-- File JFR là bản recording được dump ra để lưu trữ hoặc phân tích.
-- `maxage`/`maxsize` giới hạn dữ liệu còn được giữ trong recording; chúng không tự tạo một file archive vĩnh viễn cho mọi lần dump.
+- The disk repository is the area JFR uses to store chunks while the recording is active.
+- The JFR file is the dumped recording saved for archiving or analysis.
+- `maxage`/`maxsize` limit the data still retained in the recording; they do not automatically create a permanent archive file for every dump.
 
-Nếu muốn thay đổi thư mục repository, có thể cấu hình `-XX:FlightRecorderOptions` khi khởi động JVM. Chọn filesystem có dung lượng và quyền truy cập phù hợp; tránh để repository chiếm đầy volume chứa dữ liệu ứng dụng.
+If you want to change the repository directory, you can configure `-XX:FlightRecorderOptions` at JVM startup. Choose a filesystem with sufficient capacity and appropriate access permissions; avoid letting the repository fill up the volume containing application data.
 
-## 7. Điều khiển recording từ Java code
+## 7. Controlling recordings from Java code
 
-Khi ứng dụng cần tự bắt đầu hoặc dừng recording theo một mốc nghiệp vụ, có thể dùng API `jdk.jfr`.
+When the application needs to start or stop a recording itself based on a business milestone, you can use the `jdk.jfr` API.
 
-Ví dụ ghi một khoảng ngắn bằng cấu hình `default`:
+Example of recording a short interval using the `default` configuration:
 
 ~~~java
 import jdk.jfr.Configuration;
@@ -202,7 +202,7 @@ static Path captureRecording() throws IOException {
 
         recording.start();
 
-        // Thực hiện hoặc chờ phần workload cần quan sát.
+        // Execute or wait for the workload segment to observe.
         runWorkloadToObserve();
 
         recording.stop();
@@ -213,196 +213,196 @@ static Path captureRecording() throws IOException {
 }
 ~~~
 
-`Recording` hỗ trợ cấu hình, bắt đầu, dừng và dump dữ liệu. Ví dụ trên dừng recording trước khi ghi file. API cũng cho phép dump khi recording đang chạy; nếu muốn lấy snapshot mà không dừng recording, cần thiết kế vòng đời recording phù hợp và giới hạn dung lượng dữ liệu.
+`Recording` supports configuring, starting, stopping, and dumping data. The example above stops the recording before writing the file. The API also allows dumping while a recording is running; if you want to take a snapshot without stopping the recording, you need to design an appropriate recording lifecycle and limit data size.
 
-Không nên để mọi request tự tạo một recording riêng. Recording tạo thêm dữ liệu và chi phí quản lý; nên điều khiển bằng một cơ chế vận hành có quyền truy cập hạn chế, theo khoảng thời gian hoặc điều kiện rõ ràng.
+Do not let every request create its own recording. Recordings generate additional data and management overhead; they should be controlled by an operational mechanism with restricted access, according to clear time intervals or conditions.
 
-## 8. Phân tích file JFR bằng công cụ đi kèm JDK
+## 8. Analyzing JFR files with JDK tools
 
-JDK 21 có công cụ dòng lệnh `jfr` trong thư mục `<JAVA_HOME>/bin`. Một số lệnh hữu ích:
+JDK 21 includes the `jfr` command-line tool in `<JAVA_HOME>/bin`. Some useful commands:
 
-Xem thống kê tổng quan:
+View overview statistics:
 
 ~~~bash
 jfr summary incident.jfr
 ~~~
 
-Xem danh sách view có sẵn:
+List available views:
 
 ~~~bash
 jfr view all-views incident.jfr
 ~~~
 
-Xem các event theo view:
+View events by view:
 
 ~~~bash
 jfr view <view-name> incident.jfr
 ~~~
 
-In một số event cụ thể:
+Print specific events:
 
 ~~~bash
 jfr print --events jdk.GarbageCollection,jdk.ExecutionSample incident.jfr
 ~~~
 
-In event liên quan đến virtual thread:
+Print events related to virtual threads:
 
 ~~~bash
 jfr print --events jdk.VirtualThreadPinned incident.jfr
 ~~~
 
-In metadata của các event trong recording:
+Print metadata of events in the recording:
 
 ~~~bash
 jfr metadata incident.jfr
 ~~~
 
-`jfr summary` giúp kiểm tra recording có dữ liệu hay không, số lượng event và dung lượng từng nhóm. `jfr print` hữu ích khi cần lọc event cụ thể hoặc xuất JSON/XML để xử lý tiếp. Với recording lớn, tránh in toàn bộ event ra terminal vì output có thể rất lớn; hãy lọc theo event hoặc category.
+`jfr summary` helps check whether the recording contains data, the number of events, and the size of each group. `jfr print` is useful when filtering specific events or exporting JSON/XML for further processing. For large recordings, avoid printing all events to the terminal because the output can be huge; filter by event or category.
 
-## 9. Phân tích bằng JDK Mission Control
+## 9. Analyzing with JDK Mission Control
 
-JDK Mission Control (JMC) cung cấp giao diện trực quan cho file JFR. JMC không nằm trong cài đặt JDK thông thường; cài đặt riêng phiên bản tương thích với môi trường cần phân tích.
+JDK Mission Control (JMC) provides a visual interface for JFR files. JMC is not included in a standard JDK installation; install a compatible version separately for the environment being analyzed.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Mở JMC.
-2. Mở file recording JFR.
-3. Xem Automated Analysis Results để nhận gợi ý ban đầu.
-4. Chọn vùng thời gian có vấn đề.
-5. Kiểm tra các trang Code, Memory, Garbage Collections, Threads, Locks và I/O.
-6. Đi từ biểu đồ tổng quan tới event và stack trace cụ thể.
-7. Đối chiếu thời điểm event với log, metrics và trace của ứng dụng.
+1. Open JMC.
+2. Open the JFR recording file.
+3. Review Automated Analysis Results for initial suggestions.
+4. Select the problematic time range.
+5. Inspect the Code, Memory, Garbage Collections, Threads, Locks, and I/O pages.
+6. Drill down from overview charts to specific events and stack traces.
+7. Correlate event timestamps with application logs, metrics, and traces.
 
-Ví dụ cách định hướng:
+Example navigation guide:
 
-| Triệu chứng | Khu vực JMC nên xem |
+| Symptom | JMC area to inspect |
 |---|---|
-| CPU tăng nhưng throughput không tăng | CPU usage, Execution Samples, Code |
-| GC pause dài | Garbage Collections, Heap, Allocation |
-| Request chậm và nhiều thread chờ | Threads, Locks, I/O |
+| CPU increases without throughput increasing | CPU usage, Execution Samples, Code |
+| Long GC pauses | Garbage Collections, Heap, Allocation |
+| Slow requests and many waiting threads | Threads, Locks, I/O |
 | Monitor contention | Locks, Java Monitor Enter |
-| Nhiều virtual thread bị pin | Virtual thread events, Threads và stack trace |
-| Startup chậm | Class Loading, Compilation, Code |
+| Many virtual threads pinned | Virtual thread events, Threads, and stack traces |
+| Slow startup | Class Loading, Compilation, Code |
 
-Không kết luận chỉ từ một biểu đồ. Ví dụ CPU load thấp có thể đi cùng latency cao nếu request đang chờ database hoặc network. Cần kết hợp event, stack trace, thời gian chờ và metrics của hệ thống phụ thuộc.
+Do not draw conclusions from a single chart alone. For example, low CPU load can accompany high latency if requests are waiting on a database or network. Combine events, stack traces, wait times, and metrics from dependent systems.
 
-## 10. JFR event liên quan đến virtual thread trong Java 21
+## 10. JFR events related to virtual threads in Java 21
 
-JFR có các event để quan sát vòng đời và trạng thái pinning của virtual thread:
+JFR provides events to observe the lifecycle and pinning state of virtual threads:
 
-| Event | Ý nghĩa | Mặc định |
+| Event | Meaning | Default |
 |---|---|---|
-| `jdk.VirtualThreadStart` | Virtual thread bắt đầu | Disabled |
-| `jdk.VirtualThreadEnd` | Virtual thread kết thúc | Disabled |
-| `jdk.VirtualThreadPinned` | Virtual thread bị pin lâu hơn threshold | Enabled, threshold mặc định 20 ms |
-| `jdk.VirtualThreadSubmitFailed` | Không thể submit hoặc unpark virtual thread | Enabled |
+| `jdk.VirtualThreadStart` | Virtual thread starts | Disabled |
+| `jdk.VirtualThreadEnd` | Virtual thread ends | Disabled |
+| `jdk.VirtualThreadPinned` | Virtual thread is pinned longer than threshold | Enabled, default threshold 20 ms |
+| `jdk.VirtualThreadSubmitFailed` | Unable to submit or unpark virtual thread | Enabled |
 
-Ví dụ in các event này nếu recording đã bật chúng:
+Example of printing these events if the recording has them enabled:
 
 ~~~bash
 jfr print --events jdk.VirtualThreadStart,jdk.VirtualThreadEnd,jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed incident.jfr
 ~~~
 
-`jdk.VirtualThreadStart` và `jdk.VirtualThreadEnd` bị tắt mặc định vì số lượng event có thể rất lớn trong workload tạo nhiều virtual thread. Chỉ bật chúng khi cần phân tích vòng đời hoặc số lượng task; hãy theo dõi kích thước recording.
+`jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd` are disabled by default because the volume of events can be very large in workloads creating many virtual threads. Enable them only when lifecycle or task count analysis is needed, and monitor recording size.
 
-`jdk.VirtualThreadPinned` hữu ích khi điều tra blocking xảy ra trong vùng `synchronized` hoặc native/foreign call trên Java 21. Event chỉ được ghi khi thời gian pin vượt threshold. Không thấy event không đồng nghĩa không có pinning ngắn hơn threshold.
+`jdk.VirtualThreadPinned` is useful when investigating blocking occurring inside `synchronized` blocks or native/foreign calls on Java 21. The event is recorded only when the pin duration exceeds the threshold. Not seeing the event does not mean there is no pinning shorter than the threshold.
 
-## 11. Tạo cấu hình riêng và kiểm soát độ chi tiết
+## 11. Creating custom configurations and controlling granularity
 
-Nếu cấu hình mặc định không thu thập event cần thiết, hãy tạo JFC riêng. Không sửa trực tiếp `default.jfc` hoặc `profile.jfc` trong thư mục JDK vì cập nhật JDK hoặc thay môi trường có thể làm mất thay đổi.
+If the default configuration does not collect the needed events, create a custom JFC. Do not directly modify `default.jfc` or `profile.jfc` in the JDK directory, as JDK updates or environment changes may overwrite your changes.
 
-Ví dụ, bắt đầu từ `profile.jfc` rồi giảm threshold của monitor contention:
+For example, starting from `profile.jfc` and lowering the monitor contention threshold:
 
 ~~~bash
 jfr configure --input profile.jfc --output app-profile.jfc jdk.JavaMonitorEnter#threshold=5ms
 ~~~
 
-Dùng cấu hình mới:
+Use the new configuration:
 
 ~~~bash
 jcmd <PID> JFR.start name=lock-investigation settings=/opt/app/jfr/app-profile.jfc duration=3m filename=/var/log/app/locks.jfr
 ~~~
 
-Cấu hình event cần cân bằng giữa độ chi tiết và chi phí:
+Event configuration must balance detail and overhead:
 
-- Threshold thấp hơn sẽ ghi nhiều duration event hơn.
-- Bật stack trace có thể làm recording lớn hơn và tăng chi phí thu thập.
-- Period sampling ngắn hơn tạo nhiều mẫu hơn.
-- Bật các event tần suất cao có thể làm file tăng nhanh.
+- A lower threshold records more duration events.
+- Enabling stack traces can make the recording larger and increase collection cost.
+- Shorter sampling periods generate more samples.
+- Enabling high-frequency events can cause the file to grow rapidly.
 
-Một recording chỉ có giá trị khi biết cấu hình nào đã tạo ra nó. Hãy lưu tên settings, phiên bản JDK, thời điểm capture và workload đang chạy cùng metadata của incident.
+A recording is only valuable when you know which configuration produced it. Record the settings name, JDK version, capture timestamp, and running workload along with the incident metadata.
 
-## 12. Overhead, dung lượng và tác động vận hành
+## 12. Overhead, storage, and operational impact
 
-JFR được thiết kế để thu thập dữ liệu với overhead thấp, nhưng không có cấu hình nào đảm bảo không ảnh hưởng tới ứng dụng trong mọi workload.
+JFR is designed to collect data with low overhead, but no configuration guarantees zero impact on the application under every workload.
 
-Các yếu tố làm tăng chi phí:
+Factors that increase overhead:
 
-- Dùng `profile.jfc` trong thời gian dài.
-- Bật event tần suất cao hoặc giảm threshold quá thấp.
-- Thu stack trace cho nhiều event.
-- Giữ recording quá lâu hoặc không giới hạn `maxage`/`maxsize`.
-- Dump recording lớn vào filesystem chậm hoặc đang gần đầy.
-- Thu thập thêm thông tin nặng, ví dụ path to GC roots khi điều tra memory leak.
+- Using `profile.jfc` for extended periods.
+- Enabling high-frequency events or setting thresholds too low.
+- Collecting stack traces for many events.
+- Keeping recordings too long or without `maxage`/`maxsize` limits.
+- Dumping large recordings to a slow or nearly full filesystem.
+- Collecting heavy additional information, such as path to GC roots when investigating memory leaks.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Bắt đầu với `default.jfc` cho continuous recording.
-2. Dùng `profile.jfc` trong khoảng thời gian ngắn để điều tra.
-3. Đặt giới hạn tuổi và dung lượng dữ liệu.
-4. Kiểm tra dung lượng repository và nơi lưu file dump.
-5. So sánh latency/throughput trước và trong thời gian capture.
-6. Tắt hoặc dừng recording chuyên sâu khi đã có đủ dữ liệu.
+1. Start with `default.jfc` for continuous recording.
+2. Use `profile.jfc` for short periods to investigate.
+3. Set age and size limits on the data.
+4. Check the available space of the repository and dump destination.
+5. Compare latency/throughput before and during capture.
+6. Disable or stop intensive recordings once sufficient data is collected.
 
-Tùy chọn `path-to-gc-root` có thể giúp điều tra object bị giữ lại, nhưng việc thu thập đường dẫn tới GC root có thể làm JVM pause trong một khoảng thời gian. Chỉ bật khi có nghi ngờ memory leak và đã cân nhắc tác động.
+The `path-to-gc-root` option can help investigate retained objects, but collecting paths to GC roots can pause the JVM for a period of time. Only enable it when a memory leak is suspected and the impact has been weighed.
 
-## 13. Bảo vệ dữ liệu trong file recording
+## 13. Protecting data in recording files
 
-File JFR có thể chứa thông tin nhạy cảm tùy event được bật và dữ liệu ứng dụng tự ghi vào custom event. Ví dụ: tên thread, class/method, stack trace, hostname, đường dẫn file, thông tin môi trường hoặc dữ liệu do ứng dụng gắn vào event.
+JFR files may contain sensitive information depending on enabled events and data written by the application into custom events. Examples include thread names, classes/methods, stack traces, hostnames, file paths, environment information, or application-attached event data.
 
-Áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-- Lưu recording ở thư mục chỉ người vận hành được phân quyền mới đọc.
-- Dùng quyền truy cập và mã hóa storage phù hợp với dữ liệu production.
-- Không gửi file JFR lên nơi công khai hoặc đính kèm vào ticket mà chưa xem xét nội dung.
-- Tránh đưa token, password, session ID hoặc payload nhạy cảm vào custom event.
-- Xác định thời gian lưu trữ và xóa file sau khi hoàn thành điều tra.
-- Nếu cần lọc event trước khi chia sẻ, có thể dùng `jfr scrub`, sau đó kiểm tra file đã lọc; không coi thao tác scrub là bảo đảm ẩn danh mọi dữ liệu.
+- Store recordings in a directory readable only by authorized operators.
+- Use access permissions and storage encryption appropriate for production data.
+- Do not send JFR files to public places or attach them to tickets without reviewing the contents.
+- Avoid putting tokens, passwords, session IDs, or sensitive payloads into custom events.
+- Define a retention period and delete files after the investigation is complete.
+- If events need to be filtered before sharing, you can use `jfr scrub`, then inspect the scrubbed file; do not treat scrubbing as a guarantee that all data is anonymized.
 
-JFR hữu ích cho điều tra sự cố, nhưng file recording cần được xử lý như một artifact vận hành có thể chứa dữ liệu nội bộ.
+JFR is useful for incident investigation, but recording files must be handled as operational artifacts that may contain internal data.
 
-## 14. Quy trình capture khi có incident
+## 14. Incident capture workflow
 
-Một quy trình ngắn có thể áp dụng khi production có CPU, latency hoặc GC bất thường:
+A short workflow that can be applied when production experiences abnormal CPU, latency, or GC:
 
-1. Ghi nhận thời điểm bắt đầu và kết thúc hiện tượng theo timezone rõ ràng.
-2. Xác định đúng PID và JVM đang phục vụ request lỗi.
-3. Kiểm tra recording hiện có bằng `JFR.check`.
-4. Nếu đã có continuous recording, dump cửa sổ dữ liệu bao quanh thời điểm incident.
-5. Nếu chưa có recording, bắt đầu `JFR.start` với `profile` trong thời gian ngắn nếu vấn đề còn tái diễn.
-6. Ghi lại tên file, settings, phiên bản JDK, replica và request/correlation ID liên quan.
-7. Dùng `jfr summary` kiểm tra file, sau đó mở bằng JMC hoặc lọc bằng `jfr print`.
-8. Đối chiếu findings với metrics, log và trace trước khi thay đổi cấu hình.
-9. Dừng recording chuyên sâu và lưu artifact ở nơi được kiểm soát.
+1. Record the start and end times of the symptom with a clear timezone.
+2. Identify the exact PID and JVM serving the failing requests.
+3. Check existing recordings with `JFR.check`.
+4. If a continuous recording is already active, dump the data window surrounding the incident timestamp.
+5. If no recording exists, start `JFR.start` with `profile` for a short duration if the issue is still recurring.
+6. Record the filename, settings, JDK version, replica, and relevant request/correlation IDs.
+7. Use `jfr summary` to inspect the file, then open it in JMC or filter with `jfr print`.
+8. Correlate findings with metrics, logs, and traces before changing configuration.
+9. Stop intensive recordings and store artifacts in a controlled location.
 
-Nếu incident đã kết thúc và không có continuous recording, recording bắt đầu sau đó chỉ phản ánh trạng thái mới. Nó không thể khôi phục event đã xảy ra trước thời điểm capture.
+If the incident has already ended and there was no continuous recording, a recording started afterward only reflects the new state. It cannot recover events that occurred before the capture time.
 
-## 15. Checklist thu thập JFR cho Java 21
+## 15. JFR collection checklist for Java 21
 
-- [ ] Chọn `default.jfc` cho continuous recording và `profile.jfc` cho profiling ngắn hạn.
-- [ ] Quyết định bắt đầu recording lúc JVM startup hay khi process đang chạy.
-- [ ] Đặt tên recording rõ ràng và lưu file vào vị trí có đủ dung lượng.
-- [ ] Dùng `maxage`/`maxsize` để giới hạn lịch sử của continuous recording.
-- [ ] Dùng `jcmd JFR.check` để xác minh recording đang hoạt động.
-- [ ] Dùng `JFR.dump` nếu muốn lấy snapshot nhưng tiếp tục recording.
-- [ ] Dùng `JFR.stop` khi muốn kết thúc recording và ghi file cuối.
-- [ ] Dùng `jfr summary`, `jfr view`, `jfr print` hoặc JMC để phân tích.
-- [ ] Chỉ bật event chi tiết, stack trace hoặc GC-root path khi có mục tiêu điều tra cụ thể.
-- [ ] Theo dõi overhead, disk usage và quyền truy cập file JFR.
-- [ ] Đối chiếu kết quả với metrics, logs và traces của cùng khoảng thời gian.
-- [ ] Dừng recording chuyên sâu và xóa artifact khi hết thời hạn lưu trữ.
+- [ ] Choose `default.jfc` for continuous recording and `profile.jfc` for short-term profiling.
+- [ ] Decide whether to start the recording at JVM startup or on a running process.
+- [ ] Give the recording a clear name and save the file to a location with sufficient space.
+- [ ] Use `maxage`/`maxsize` to limit the history of a continuous recording.
+- [ ] Use `jcmd JFR.check` to verify the recording is active.
+- [ ] Use `JFR.dump` if you want to take a snapshot while keeping the recording running.
+- [ ] Use `JFR.stop` when you want to end the recording and write the final file.
+- [ ] Use `jfr summary`, `jfr view`, `jfr print`, or JMC for analysis.
+- [ ] Enable detailed events, stack traces, or GC-root paths only when there is a specific investigation goal.
+- [ ] Monitor overhead, disk usage, and JFR file access permissions.
+- [ ] Correlate results with metrics, logs, and traces from the same time window.
+- [ ] Stop intensive recordings and delete artifacts when the retention period expires.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 Troubleshooting Guide — Flight Recorder](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html)
 - [Java SE 21 Tool Specifications — jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)
@@ -412,4 +412,3 @@ Nếu incident đã kết thúc và không có continuous recording, recording b
 - [Java SE 21 API — jdk.jfr.Configuration](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Configuration.html)
 - [Java SE 21 Flight Recorder API Programmer's Guide — Configurations](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-configurations.html)
 - [Oracle Java 21 Core Libraries — Virtual Threads and JFR Events](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
-

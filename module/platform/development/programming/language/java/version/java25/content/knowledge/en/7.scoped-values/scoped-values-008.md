@@ -1,25 +1,25 @@
-# ScopedValue trong Java 25: Lan truyền lỗi, ngoại lệ và bảo toàn ngữ cảnh khi thực thi kết thúc
+# ScopedValue in Java 25: Error Propagation, Exceptions, and Preserving Context on Termination
 
-Trong một ứng dụng Java hiện đại, nhiều phương thức cần biết **request ID**, người gọi, tenant hoặc thông tin chẩn đoán, dù các phương thức trung gian không cần khai báo thêm tham số. `ScopedValue` cho phép gắn một giá trị vào **phạm vi thực thi có giới hạn**, để những phương thức gọi sâu hơn có thể đọc. Khi tác vụ kết thúc, binding của `ScopedValue` tự được **tháo hoặc khôi phục về binding bên ngoài**, kể cả khi tác vụ ném ngoại lệ.
+In a modern Java application, many methods need access to a **request ID**, caller, tenant, or diagnostic metadata, even though intermediate methods should not declare extra parameters. `ScopedValue` lets you bind a value to a **bounded execution scope** so deeper methods can read it. When the task finishes, the `ScopedValue` binding is automatically **removed or restored to the enclosing binding**, even when the task throws an exception.
 
-Điều này đặc biệt quan trọng ở đường đi có lỗi: bạn không muốn request thứ hai vô tình đọc request ID của request thứ nhất sau khi thread được tái sử dụng; cũng không muốn bắt ngoại lệ rồi phát hiện ngữ cảnh chẩn đoán đã biến mất một cách bất ngờ. Bài học thuộc chương **ScopedValue** của module `JAVA_VERSION_JAVA25`, tập trung vào **thứ tự thực thi, lan truyền ngoại lệ, phạm vi của ngữ cảnh và thiết kế điểm xử lý lỗi**.
+This is especially important on failure paths: you do not want a second request to accidentally read the first request's ID after a thread is reused, nor do you want to catch an exception only to find diagnostic context unexpectedly gone. This lesson belongs to the **ScopedValue** chapter of the `JAVA_VERSION_JAVA25` module and focuses on **execution order, exception propagation, context scope, and designing error-handling boundaries**.
 
-**Phạm vi hiện hành:** `java.lang.ScopedValue` đã là API chính thức từ **Java 25** theo **JEP 506 — Scoped Values**, không cần `--enable-preview`. Các ví dụ chỉ dùng API ổn định của Java 25; `StructuredTaskScope` vẫn là API **preview trong Java 25** nên chỉ được nhắc đến như một khả năng tích hợp có điều kiện, không phải thành phần bắt buộc của bài lab. Không sử dụng cú pháp `ScopedValue.where(...).runWhere(...)` hoặc những mẫu mã từ các phiên bản preview cũ khi viết ứng dụng Java 25.
+**Current scope:** `java.lang.ScopedValue` became an official API in **Java 25** under **JEP 506 — Scoped Values**, requiring no `--enable-preview`. Examples use only stable Java 25 APIs; `StructuredTaskScope` remains a **preview API in Java 25** and is mentioned only as a conditional integration capability, not a mandatory lab component. Do not use `ScopedValue.where(...).runWhere(...)` or patterns from older preview versions when writing Java 25 applications.
 
-## 1. Mục tiêu và mô hình tư duy
+## 1. Objectives and Mental Model
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `ScopedValue.where(KEY, value).run(...)` và `.call(...)` bắt đầu/kết thúc một **dynamic scope** như thế nào.
-2. Phân biệt **lan truyền exception** với **lan truyền binding**: exception đi ngược lên caller, còn binding chỉ còn hiệu lực trong phạm vi đã định.
-3. Viết `try/catch/finally` đúng chỗ để ghi log có ngữ cảnh mà không làm rò rỉ context sau khi tác vụ kết thúc.
-4. Chứng minh binding được **khôi phục** khi có scope lồng nhau, kể cả khi scope con ném ngoại lệ.
-5. Dùng `isBound()`, `get()`, `orElse(...)` và `orElseThrow(...)` một cách có chủ đích.
-6. Phân biệt checked exception, unchecked exception và exception do executor/future bọc lại.
-7. Hiểu rằng binding là **theo thread**; không mặc nhiên truyền qua thread mới, `ExecutorService`, callback bất đồng bộ hoặc message broker.
-8. Kiểm thử rằng một lỗi không làm rò rỉ ngữ cảnh sang tác vụ kế tiếp, đồng thời không sử dụng preview API trong bộ ví dụ bắt buộc.
+1. Explain how `ScopedValue.where(KEY, value).run(...)` and `.call(...)` begin and end a **dynamic scope**.
+2. Distinguish **exception propagation** from **binding scope**: exceptions travel up to the caller, whereas bindings stay active only within the defined scope.
+3. Place `try/catch/finally` properly to log with context without leaking context after the task completes.
+4. Prove bindings are **restored** across nested scopes, even when an inner scope throws an exception.
+5. Deliberately choose among `isBound()`, `get()`, `orElse(...)`, and `orElseThrow(...)`.
+6. Distinguish checked exceptions, unchecked exceptions, and exceptions wrapped by executors/futures.
+7. Understand that bindings are **per-thread** and do not implicitly cross new threads, `ExecutorService`, asynchronous callbacks, or message brokers.
+8. Test that failures do not leak context into subsequent tasks, without relying on preview APIs in mandatory examples.
 
-### Một hình dung ngắn
+### Quick Visualization
 
 ```mermaid
 sequenceDiagram
@@ -27,43 +27,43 @@ sequenceDiagram
     participant S as ScopedValue binding
     participant B as Business operation
     C->>S: where(REQUEST, ctx).run(...)
-    S->>B: Thực thi với REQUEST=ctx
-    B--xS: Ném IllegalStateException
-    Note over S: Binding được phục hồi/tháo
-    S--xC: Lan truyền chính exception đó
-    Note over C: Ngoài scope: REQUEST không còn ctx
+    S->>B: Executes with REQUEST=ctx
+    B--xS: Throws IllegalStateException
+    Note over S: Binding is restored/removed
+    S--xC: Propagates that same exception
+    Note over C: Outside scope: REQUEST no longer holds ctx
 ```
 
-**Hai sự thật đồng thời đúng:** ngoại lệ vẫn truyền ra ngoài theo cơ chế Java bình thường; ngữ cảnh trong `ScopedValue` **không** sống thêm chỉ vì có ngoại lệ. Nếu cần gắn request ID vào báo lỗi ở bên ngoài scope, phải lưu thông tin đó có chủ đích hoặc xử lý/log trong scope.
+**Two things are simultaneously true:** exceptions propagate outward according to normal Java rules; context in `ScopedValue` does **not** outlive the scope simply because an exception occurred. If you need the request ID for error reporting outside the scope, preserve it explicitly or handle/log inside the scope.
 
-## 2. Bắt đầu với API chính thức của Java 25
+## 2. Starting with the Official Java 25 API
 
-Tạo key dùng lại nhiều lần:
+Create a reusable key:
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
     ScopedValue.newInstance();
 ```
 
-`ScopedValue.newInstance()` trả một **key** có kiểu dữ liệu rõ ràng, ban đầu **chưa bound** trong tất cả thread. Phương thức `ScopedValue.where(REQUEST_ID, "req-123")` tạo một `Carrier` chứa mapping; **chỉ khi gọi `run(...)` hoặc `call(...)` thì mapping mới được thiết lập cho thời gian thực thi tác vụ ở thread hiện tại**.
+`ScopedValue.newInstance()` returns a strongly typed **key**, initially **unbound** on all threads. Calling `ScopedValue.where(REQUEST_ID, "req-123")` creates a `Carrier` containing the mapping; **only when `run(...)` or `call(...)` is invoked is the mapping established for the task's execution on the current thread**.
 
-| API Java 25 | Hành vi |
+| Java 25 API | Behavior |
 |---|---|
-| `ScopedValue.newInstance()` | Tạo key mới, ban đầu unbound. |
-| `ScopedValue.where(key, value)` | Tạo `Carrier` với một mapping; chưa thực thi tác vụ. |
-| `carrier.where(otherKey, value)` | Trả `Carrier` mới bổ sung/thay mapping; không sửa carrier cũ. |
-| `carrier.run(Runnable)` | Chạy tác vụ `void` trong scope, phục hồi binding khi kết thúc hoặc ném exception. |
-| `carrier.call(ScopedValue.CallableOp)` | Chạy tác vụ trả giá trị, có thể lan truyền **checked exception** từ tác vụ. |
-| `key.get()` | Đọc binding của thread hiện tại; nếu unbound, ném `NoSuchElementException`. |
-| `key.isBound()` | Trả `true` nếu key có binding ở thread hiện tại. |
-| `key.orElse(fallback)` | Dùng fallback khi **unbound**, không phải khi đã bound tới `null`. |
-| `key.orElseThrow(supplier)` | Ném exception theo quy ước ứng dụng khi unbound. |
+| `ScopedValue.newInstance()` | Creates a new key, initially unbound. |
+| `ScopedValue.where(key, value)` | Creates a `Carrier` with one mapping; does not run any task yet. |
+| `carrier.where(otherKey, value)` | Returns a new `Carrier` adding/replacing a mapping; leaves the old carrier unchanged. |
+| `carrier.run(Runnable)` | Runs a `void` task inside the scope, restoring bindings on completion or exception. |
+| `carrier.call(ScopedValue.CallableOp)` | Runs a value-returning task; can propagate **checked exceptions** from the task. |
+| `key.get()` | Reads the current thread's binding; throws `NoSuchElementException` if unbound. |
+| `key.isBound()` | Returns `true` if the key has a binding on the current thread. |
+| `key.orElse(fallback)` | Uses fallback only when **unbound**, not when bound to `null`. |
+| `key.orElseThrow(supplier)` | Throws an application-defined exception when unbound. |
 
-Đây là API chính thức của Java SE 25. Một số bài hướng dẫn từ giai đoạn preview có tên method khác; đừng sử dụng chúng khi code target Java 25.
+These are the official Java SE 25 APIs. Some preview-era tutorials used different method names; avoid them when targeting Java 25.
 
-### 2.1. Ví dụ tối giản: kết thúc bình thường
+### 2.1. Minimal Example: Normal Completion
 
-Tạo file `NormalScopeDemo.java`:
+Create `NormalScopeDemo.java`:
 
 ```java
 public class NormalScopeDemo {
@@ -72,47 +72,47 @@ public class NormalScopeDemo {
         ScopedValue.newInstance();
 
     public static void main(String[] args) {
-        System.out.println("Trước: " + REQUEST_ID.isBound());
+        System.out.println("Before: " + REQUEST_ID.isBound());
 
         ScopedValue.where(REQUEST_ID, "req-101").run(() -> {
-            System.out.println("Trong: " + REQUEST_ID.get());
+            System.out.println("Inside: " + REQUEST_ID.get());
             performBusinessOperation();
         });
 
-        System.out.println("Sau: " + REQUEST_ID.isBound());
+        System.out.println("After: " + REQUEST_ID.isBound());
     }
 
     private static void performBusinessOperation() {
-        System.out.println("Service thấy: " + REQUEST_ID.get());
+        System.out.println("Service sees: " + REQUEST_ID.get());
     }
 }
 ```
 
-Chạy bằng Java 25:
+Run with Java 25:
 
 ```bash
 java --version
 java NormalScopeDemo.java
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
-Trước: false
-Trong: req-101
-Service thấy: req-101
-Sau: false
+Before: false
+Inside: req-101
+Service sees: req-101
+After: false
 ```
 
-`REQUEST_ID` được khai báo `static final` để cùng một key có thể được các phương thức trong lớp sử dụng. **Giá trị** `req-101` không phải biến global: nó chỉ bound trong thời gian chạy lambda. Dùng `static final ScopedValue<...>` không đồng nghĩa dữ liệu của mọi request được chia sẻ với nhau.
+`REQUEST_ID` is declared `static final` so methods in the class can share the same key. The **value** `req-101` is not a global variable: it is bound only while the lambda runs. Using `static final ScopedValue<...>` does not mean data is shared across all requests.
 
-## 3. Khi tác vụ ném exception: điều gì xảy ra?
+## 3. When a Task Throws an Exception: What Happens?
 
-Theo Java SE 25 API, `Carrier.run(...)` và `Carrier.call(...)` bảo đảm: khi tác vụ kết thúc, **bình thường hoặc ngoại lệ**, mọi binding trong carrier được phục hồi về trạng thái trước scope. Nếu key trước đó chưa bound, nó trở thành **unbound**. Nếu key đã bound bởi một scope bao ngoài, binding của scope bao ngoài được khôi phục.
+Per the Java SE 25 API, `Carrier.run(...)` and `Carrier.call(...)` guarantee that when the task finishes—**normally or via an exception**—every binding in the carrier is restored to its pre-scope state. If the key was previously unbound, it becomes **unbound**. If an enclosing scope had bound the key, the enclosing scope's binding is restored.
 
-### 3.1. Ngoại lệ runtime đi ra ngoài, binding không đi theo
+### 3.1. Runtime Exceptions Escape, Bindings Do Not
 
-Tạo `ExceptionScopeDemo.java`:
+Create `ExceptionScopeDemo.java`:
 
 ```java
 public class ExceptionScopeDemo {
@@ -123,37 +123,37 @@ public class ExceptionScopeDemo {
     public static void main(String[] args) {
         try {
             ScopedValue.where(REQUEST_ID, "req-failed").run(() -> {
-                System.out.println("Trước khi lỗi: " + REQUEST_ID.get());
-                throw new IllegalStateException("Thanh toán thất bại");
+                System.out.println("Before error: " + REQUEST_ID.get());
+                throw new IllegalStateException("Payment failed");
             });
         } catch (IllegalStateException ex) {
-            System.out.println("Caller nhận lỗi: " + ex.getMessage());
+            System.out.println("Caller caught error: " + ex.getMessage());
             System.out.println(
-                "Trong catch ngoài scope, bound? "
+                "In catch outside scope, bound? "
                     + REQUEST_ID.isBound());
         }
 
-        System.out.println("Sau catch: " + REQUEST_ID.isBound());
+        System.out.println("After catch: " + REQUEST_ID.isBound());
     }
 }
 ```
 
-Output kỳ vọng:
+Expected output:
 
 ```text
-Trước khi lỗi: req-failed
-Caller nhận lỗi: Thanh toán thất bại
-Trong catch ngoài scope, bound? false
-Sau catch: false
+Before error: req-failed
+Caller caught error: Payment failed
+In catch outside scope, bound? false
+After catch: false
 ```
 
-**Thứ tự quan trọng:** lỗi được ném trong operation → operation bị thoát → binding được tháo hoặc khôi phục → exception tiếp tục được ném ra caller → `catch` **bên ngoài** `run` chạy. Vì vậy, `catch` bên ngoài không được giả định `REQUEST_ID.get()` còn hợp lệ.
+**Order matters:** error is thrown inside the operation → operation exits → binding is removed or restored → exception continues propagating to the caller → `catch` **outside** `run` executes. Thus, an outer `catch` must never assume `REQUEST_ID.get()` is still valid.
 
-`ScopedValue` không tự nuốt, đổi loại hay bọc `IllegalStateException` thành một loại exception khác. Nếu có wrapper như `ExecutionException`, hãy xác định nó được tạo bởi lớp điều phối khác, ví dụ `Future.get()`, chứ không phải mặc định do `ScopedValue.Carrier.run`.
+`ScopedValue` does not swallow, alter, or wrap `IllegalStateException` into another exception type. If you see a wrapper such as `ExecutionException`, recognize it was produced by another coordination layer like `Future.get()`, not by `ScopedValue.Carrier.run`.
 
-### 3.2. Catch nằm **trong** scope vẫn thấy context
+### 3.2. A `catch` **Inside** the Scope Still Sees Context
 
-Bạn có thể bắt lỗi ngay trong lambda của `run`:
+You can catch errors right inside the `run` lambda:
 
 ```java
 ScopedValue.where(REQUEST_ID, "req-102").run(() -> {
@@ -162,23 +162,23 @@ ScopedValue.where(REQUEST_ID, "req-102").run(() -> {
     } catch (IllegalArgumentException ex) {
         System.err.println(
             "Request " + REQUEST_ID.get()
-                + " bị từ chối: " + ex.getMessage());
+                + " rejected: " + ex.getMessage());
         throw ex;
     }
 });
 
 private static void doWorkThatMayFail() {
-    throw new IllegalArgumentException("Mã hàng không hợp lệ");
+    throw new IllegalArgumentException("Invalid item code");
 }
 ```
 
-Đây là các đoạn được đặt **bên trong một class** có khai báo `REQUEST_ID`; nếu viết thử độc lập, đặt method trợ giúp trong class và gọi `ScopedValue.where(...)` từ một method khác.
+These snippets belong **inside a class** declaring `REQUEST_ID`; when testing standalone, place the helper method in that class and call `ScopedValue.where(...)` from another method.
 
-Khối `catch` bên trong có thể đọc `REQUEST_ID.get()` vì nó vẫn thuộc dynamic scope. Sau `throw ex`, binding được phục hồi trước khi exception tới `catch` ở bên ngoài. **Quyết định xử lý lỗi ở biên nào sẽ quyết định nơi còn đọc được context**.
+The inner `catch` block can read `REQUEST_ID.get()` because it is still inside the dynamic scope. After `throw ex`, the binding is restored before the exception reaches any outer `catch`. **Which boundary catches the error determines where context is still readable.**
 
-### 3.3. Nếu operation có `finally` thì sao?
+### 3.3. What If the Operation Has a `finally` Block?
 
-`finally` trong thân lambda vẫn chạy khi binding còn hiệu lực:
+A `finally` block inside the lambda body still runs while the binding is active:
 
 ```java
 ScopedValue.where(REQUEST_ID, "req-103").run(() -> {
@@ -186,18 +186,18 @@ ScopedValue.where(REQUEST_ID, "req-103").run(() -> {
         process();
     } finally {
         System.out.println(
-            "Cleanup log với context: " + REQUEST_ID.get());
+            "Cleanup log with context: " + REQUEST_ID.get());
     }
 });
 ```
 
-`finally` chạy khi stack đang rời khỏi thân tác vụ; sau đó `run` hoàn tất việc phục hồi binding. Đừng hiểu rằng ScopedValue tự đóng `InputStream`, rollback transaction hoặc giải phóng socket: nó chỉ bảo đảm **vòng đời binding**, còn tài nguyên thực vẫn cần `try-with-resources`, transaction manager hoặc cleanup riêng.
+`finally` executes while unwinding out of the task body; afterward, `run` finishes restoring the binding. Never think `ScopedValue` automatically closes `InputStream`s, rolls back transactions, or releases sockets: it only guarantees **binding lifetime**, whereas real resources still need `try-with-resources`, transaction managers, or dedicated cleanup.
 
-## 4. Checked exception với Carrier.call(...)
+## 4. Checked Exceptions with `Carrier.call(...)`
 
-`Carrier.run(...)` nhận `Runnable` nên lambda không thể trực tiếp khai báo ném **checked exception** như `IOException`, trừ khi tự xử lý hoặc chuyển đổi. Đối với thao tác trả về kết quả và có thể ném checked exception, Java 25 cung cấp `Carrier.call(ScopedValue.CallableOp<...>)`, với tham số kiểu ngoại lệ.
+`Carrier.run(...)` takes a `Runnable`, so the lambda cannot directly throw **checked exceptions** like `IOException` unless handled or wrapped. For operations that return a result and may throw checked exceptions, Java 25 provides `Carrier.call(ScopedValue.CallableOp<...>)`, parameterized by the exception type.
 
-Tạo `CheckedFailureDemo.java`:
+Create `CheckedFailureDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -213,38 +213,38 @@ public class CheckedFailureDemo {
                 .call(() -> loadReport());
             System.out.println(result);
         } catch (IOException ex) {
-            System.err.println("Đọc báo cáo thất bại: " + ex.getMessage());
+            System.err.println("Failed to read report: " + ex.getMessage());
             System.out.println(
-                "Request context còn bound? " + REQUEST_ID.isBound());
+                "Request context still bound? " + REQUEST_ID.isBound());
         }
     }
 
     private static String loadReport() throws IOException {
         String requestId = REQUEST_ID.get();
-        throw new IOException("Không đọc được dữ liệu cho " + requestId);
+        throw new IOException("Cannot read data for " + requestId);
     }
 }
 ```
 
-Kỳ vọng: thông báo `IOException` đến `catch` đúng loại và `REQUEST_ID.isBound() == false` sau khi `call` thoát. **`call` không mặc nhiên đổi `IOException` thành `RuntimeException`**. Phương thức `loadReport()` ở đây cố ý tạo lỗi, không đọc file thật; dùng để kiểm tra cơ chế exception propagation.
+Expected: the `IOException` reaches the matching `catch` block and `REQUEST_ID.isBound() == false` once `call` exits. **`call` does not convert `IOException` into `RuntimeException`**. Here `loadReport()` deliberately raises an error without reading a real file to verify exception propagation.
 
-### 4.1. So sánh run và call
+### 4.1. Comparing `run` and `call`
 
-| Tình huống | Dùng API | Điểm cần nhớ |
+| Scenario | API to Use | Key Points |
 |---|---|---|
-| Chạy công việc không trả giá trị | `where(...).run(() -> ...)` | Lambda theo `Runnable`; unchecked exception vẫn lan truyền. |
-| Tính giá trị, trả kết quả | `where(...).call(() -> value)` | Có giá trị trả về sau khi scope kết thúc. |
-| Công việc có checked exception | `where(...).call(() -> methodThrowsIOException())` | Loại exception được suy luận/truyền tiếp qua generics. |
-| Muốn xử lý checked exception ngay trong lambda | `run` với `try/catch` nội bộ | Cần chính sách xử lý rõ, không nuốt lỗi tùy tiện. |
-| Kết thúc tác vụ trong mọi trường hợp | Cả `run` và `call` | Tự phục hồi binding khi return hoặc exception. |
+| Run work without a return value | `where(...).run(() -> ...)` | Lambda matches `Runnable`; unchecked exceptions still propagate. |
+| Compute and return a result | `where(...).call(() -> value)` | Returns value after scope ends. |
+| Work throwing checked exceptions | `where(...).call(() -> methodThrowsIOException())` | Exception type is inferred/propagated via generics. |
+| Handle checked exceptions inside lambda | `run` with internal `try/catch` | Needs a clear handling policy; never swallow errors arbitrarily. |
+| Task termination under all outcomes | Both `run` and `call` | Automatically restores bindings on return or exception. |
 
-**Cẩn thận với `finally`:** nếu code cleanup trong `finally` tự ném exception mới, Java có thể để exception đó thay thế exception ban đầu theo quy tắc thông thường. Dùng `try-with-resources` và kiểm tra suppressed exceptions khi quản lý tài nguyên. Đây là hành vi exception của Java, không phải chức năng đặc biệt của ScopedValue.
+**Be careful with `finally`:** if cleanup code in `finally` throws a new exception, Java lets that exception replace the original exception per standard rules. Use `try-with-resources` and check suppressed exceptions when managing resources. That is standard Java exception behavior, not a special `ScopedValue` feature.
 
-## 5. Phục hồi binding khi có scope lồng nhau
+## 5. Restoring Bindings Across Nested Scopes
 
-ScopedValue cho phép **rebinding**: một scope trong cùng thread tạm thời gắn key vào giá trị mới. Khi scope trong kết thúc, binding bên ngoài quay trở lại, kể cả khi scope trong ném ngoại lệ.
+`ScopedValue` supports **rebinding**: an inner scope on the same thread temporarily binds a key to a new value. When the inner scope ends, the outer binding returns, even if the inner scope throws an exception.
 
-Tạo `NestedFailureDemo.java`:
+Create `NestedFailureDemo.java`:
 
 ```java
 public class NestedFailureDemo {
@@ -285,29 +285,29 @@ Output:
 5. false
 ```
 
-Điều này cho thấy **restoration theo cấu trúc lồng nhau**, không phải “xóa key toàn cục”. Ngoại lệ được bắt trong scope ngoài nên chương trình có thể tiếp tục với `outer-301`. Khi scope ngoài kết thúc, key trở về unbound.
+This demonstrates **structured nested restoration**, not “clearing the key globally”. Because the exception is caught in the outer scope, execution can proceed with `outer-301`. When the outer scope finishes, the key becomes unbound.
 
-### 5.1. Nếu scope trong không bắt lỗi thì sao?
+### 5.1. What If the Outer Scope Does Not Catch the Error Either?
 
-Ngoại lệ sẽ tiếp tục đi qua scope ngoài. Khi unwind, **mỗi** scope phục hồi binding của chính mình:
+The exception continues unwinding past the outer scope. As it unwinds, **each** scope restores its own binding:
 
 ```java
 try {
     ScopedValue.where(REQUEST_ID, "outer").run(() -> {
         ScopedValue.where(REQUEST_ID, "inner").run(() -> {
-            throw new IllegalArgumentException("Bị lỗi sâu");
+            throw new IllegalArgumentException("Deep failure");
         });
     });
 } catch (IllegalArgumentException ex) {
-    System.out.println("Sau cả hai scope: " + REQUEST_ID.isBound());
+    System.out.println("After both scopes: " + REQUEST_ID.isBound());
 }
 ```
 
-Kỳ vọng in `false`. Không cần gọi `REQUEST_ID.remove()` vì **ScopedValue không có cơ chế `set/remove` như ThreadLocal**. Việc đóng scope bằng hoàn tất method là một phần hợp đồng API.
+Expected output is `false`. You never need `REQUEST_ID.remove()` because **`ScopedValue` has no `set/remove` mechanism like `ThreadLocal`**. Closing the scope on method exit is part of the API contract.
 
-### 5.2. Đừng giữ Carrier rồi nghĩ nó là binding vĩnh viễn
+### 5.2. Do Not Hold a `Carrier` Thinking It Is a Permanent Binding
 
-`ScopedValue.where(KEY, value)` tạo một **Carrier immutable**, không phải đặt giá trị ngay:
+`ScopedValue.where(KEY, value)` creates an **immutable `Carrier`**, rather than setting a value right away:
 
 ```java
 var carrier = ScopedValue.where(REQUEST_ID, "later");
@@ -320,13 +320,13 @@ carrier.run(() -> {
 System.out.println(REQUEST_ID.isBound()); // false
 ```
 
-`Carrier.where(...)` tạo carrier mới, không mutate carrier ban đầu. Bạn có thể dùng carrier cho các tác vụ đồng bộ được kiểm soát, nhưng không dùng nó để giả định binding tự lan qua thread hoặc kéo dài mãi.
+`Carrier.where(...)` returns a new carrier without mutating the original one. You can reuse a carrier across controlled synchronous operations, but do not rely on it to propagate bindings across threads or persist indefinitely.
 
-## 6. Unbound context và lỗi đọc ngữ cảnh
+## 6. Unbound Context and Context-Reading Errors
 
-`ScopedValue.get()` là phương thức **đòi hỏi phải có binding**. Nếu gọi ngoài scope, nó ném `java.util.NoSuchElementException`. Với lớp service có hợp đồng “bắt buộc có context”, đây có thể là lỗi lập trình cần được phát hiện rõ; với thao tác tùy chọn, nên dùng `isBound` hoặc `orElse`.
+`ScopedValue.get()` **requires an active binding**. Calling it outside a scope throws `java.util.NoSuchElementException`. For a service layer whose contract mandates context, this signals a programming error to catch early; for optional operations, use `isBound` or `orElse`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.NoSuchElementException;
@@ -343,7 +343,7 @@ public class MissingContextDemo {
         try {
             REQUEST_ID.get();
         } catch (NoSuchElementException ex) {
-            System.out.println("Không có request context");
+            System.out.println("No request context");
         }
 
         try {
@@ -356,16 +356,16 @@ public class MissingContextDemo {
 }
 ```
 
-| API | Khi bound `"req-1"` | Khi unbound |
+| API | When bound to `"req-1"` | When unbound |
 |---|---|---|
 | `isBound()` | `true` | `false` |
-| `get()` | `"req-1"` | Ném `NoSuchElementException` |
+| `get()` | `"req-1"` | Throws `NoSuchElementException` |
 | `orElse("default")` | `"req-1"` | `"default"` |
-| `orElseThrow(() -> error)` | `"req-1"` | Ném exception được cung cấp |
+| `orElseThrow(() -> error)` | `"req-1"` | Throws provided exception |
 
-### 6.1. Binding `null` khác unbound
+### 6.1. Binding `null` Is Different from Unbound
 
-API Java 25 **cho phép** `ScopedValue.where(KEY, null)` nếu `KEY` là kiểu tham chiếu thích hợp. Khi đó:
+The Java 25 API **allows** `ScopedValue.where(KEY, null)` when `KEY` has a reference type. In that case:
 
 ```java
 ScopedValue.where(REQUEST_ID, (String) null).run(() -> {
@@ -375,36 +375,36 @@ ScopedValue.where(REQUEST_ID, (String) null).run(() -> {
 });
 ```
 
-`orElse("fallback")` chỉ dùng fallback khi **unbound**; nó không coi binding tới null là “không có”. Đối với request context phục vụ quan sát hoặc phân quyền, thường **nên từ chối null tại biên** bằng `Objects.requireNonNull` để tránh code sâu hơn xử lý mơ hồ.
+`orElse("fallback")` returns the fallback only when **unbound**; it does not treat a `null` binding as “absent”. For request context used in observability or authorization, **reject `null` at the boundary** with `Objects.requireNonNull` so deeper code does not face ambiguity.
 
-## 7. Lỗi và ngữ cảnh chẩn đoán: chọn nơi bắt exception
+## 7. Errors and Diagnostic Context: Choosing Where to Catch Exceptions
 
-Một hệ thống production thường có ít nhất ba vị trí xử lý lỗi:
+A production system typically has at least three places where errors are handled:
 
-1. **Lớp sâu** nơi lỗi phát sinh: có nghiệp vụ cụ thể, nhưng không nhất thiết cần biết HTTP hay request ID.
-2. **Lớp biên bên trong `ScopedValue.where(...).run/call`**: còn có request context, thích hợp gắn metadata an toàn vào log hoặc exception.
-3. **Lớp gọi bên ngoài `run/call`**: nhận exception sau khi binding đã được phục hồi; không nên giả định có thể đọc lại request context từ `ScopedValue.get()`.
+1. **Deep layer** where the error originates: knows business specifics, without necessarily knowing HTTP or request IDs.
+2. **Boundary layer inside `ScopedValue.where(...).run/call`**: still has request context, making it ideal for attaching safe metadata to logs or exceptions.
+3. **Caller outside `run/call`**: receives the exception after the binding has already been restored; should not expect to read request context via `ScopedValue.get()`.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["HTTP/CLI handler: tạo RequestContext"]
+    A["HTTP/CLI handler: creates RequestContext"]
     B["where(REQUEST, context).call(...)"]
     C["Service / repository"]
-    D{"Tác vụ ném lỗi?"}
-    E["Catch/log bên trong scope còn đọc REQUEST"]
-    F["Carrier phục hồi binding sau khi tác vụ thoát"]
-    G["Catch bên ngoài nhận exception nhưng không có binding"]
-    H["Response/log sử dụng context đã capture tường minh"]
+    D{"Operation throws error?"}
+    E["Catch/log inside scope still reads REQUEST"]
+    F["Carrier restores binding when task exits"]
+    G["Outer catch receives exception without binding"]
+    H["Response/log uses explicitly captured context"]
     A --> B --> C --> D
-    D -->|"Có"| E --> F --> G --> H
-    D -->|"Không"| F
+    D -->|"Yes"| E --> F --> G --> H
+    D -->|"No"| F
 ```
 
-### 7.1. Ví dụ lớp biên bảo toàn context để phản hồi lỗi
+### 7.1. Boundary Layer Example Preserving Context for Error Responses
 
-Tạo `RequestBoundaryDemo.java`:
+Create `RequestBoundaryDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -429,7 +429,7 @@ public class RequestBoundaryDemo {
                 try {
                     processOrder();
                 } catch (IllegalStateException ex) {
-                    // Vẫn trong dynamic scope: có thể đọc CURRENT.
+                    // Still inside dynamic scope: CURRENT is readable.
                     System.err.println(
                         "Error requestId=" + CURRENT.get().requestId()
                             + " code=ORDER_FAILED");
@@ -437,42 +437,42 @@ public class RequestBoundaryDemo {
                 }
             });
         } catch (IllegalStateException ex) {
-            // Ngoài dynamic scope: CURRENT đã unbound.
+            // Outside dynamic scope: CURRENT is now unbound.
             System.err.println(
                 "Response error requestId=" + context.requestId());
         }
 
-        System.out.println("Context sau request: " + CURRENT.isBound());
+        System.out.println("Context after request: " + CURRENT.isBound());
     }
 
     private static void processOrder() {
         if (!"tenant-a".equals(CURRENT.get().tenant())) {
-            throw new IllegalStateException("Tenant không hợp lệ");
+            throw new IllegalStateException("Invalid tenant");
         }
 
-        throw new IllegalStateException("Không thể xử lý đơn");
+        throw new IllegalStateException("Unable to process order");
     }
 }
 ```
 
-Trong ví dụ, caller giữ biến `context` **tường minh** để tạo response khi scope đã kết thúc. Đó không phải “leak” của ScopedValue: object `RequestContext` vẫn là dữ liệu Java bình thường mà caller đã có; chỉ **binding theo thread** tự biến mất.
+In this example, the caller holds the `context` variable **explicitly** to build the response after the scope ends. That is not a `ScopedValue` “leak”: the `RequestContext` object is simply normal Java data already held by the caller; only the **per-thread binding** disappeared.
 
-**Điểm thiết kế:** nếu caller cần request ID bên ngoài scope, hãy giữ thông tin đó như tham số hoặc return value rõ ràng, hoặc dùng kiểu exception chứa mã chẩn đoán an toàn. Không cố để binding sống lâu hơn để thuận tiện ghi log.
+**Design point:** if the caller needs the request ID outside the scope, pass it as an explicit variable, return value, or via an exception holding a safe diagnostic code. Never try to keep a binding alive longer just for logging convenience.
 
-### 7.2. Có nên ném exception có request ID?
+### 7.2. Should Exceptions Carry a Request ID?
 
-Có thể định nghĩa exception nghiệp vụ nhận mã lỗi và correlation ID kỹ thuật, nhưng tránh nhúng token, tài khoản, thông tin cá nhân hoặc quyền truy cập. Trong hệ thống lớn, hãy phân biệt:
+Business exceptions may carry an error code and technical correlation ID, but avoid embedding tokens, credentials, personal data, or access rights. In large systems, distinguish:
 
-- **Thông báo cho người dùng**: ngắn gọn, không chứa chi tiết nội bộ.
-- **Log dành cho vận hành**: thông tin kỹ thuật đã cho phép, mức lỗi, request ID.
-- **Exception cause**: giữ nguyên chuỗi nguyên nhân để điều tra, không che lỗi hệ thống.
-- **Tracing span**: đánh dấu lỗi theo API instrumentation; `ScopedValue` tự nó **không tự tạo span**.
+- **User-facing message**: concise, free of internal details.
+- **Operations log**: permitted technical info, severity, request ID.
+- **Exception cause**: preserve the underlying cause chain for investigation without masking system faults.
+- **Tracing span**: record errors via instrumentation APIs; `ScopedValue` **does not create spans on its own**.
 
-Nếu log một lỗi ở nhiều tầng, cân nhắc tránh ghi trùng stack trace; chọn một điểm log chính, các tầng khác chỉ thêm metadata cần thiết.
+When logging across layers, avoid logging duplicate stack traces; pick one primary logging boundary while other layers add only necessary metadata.
 
-## 8. ScopedValue không tự đóng resource hay rollback transaction
+## 8. ScopedValue Does Not Auto-Close Resources or Roll Back Transactions
 
-Tự phục hồi binding **không đồng nghĩa** trạng thái bên ngoài được hoàn nguyên. Đoạn mã sau mở file stream và có thao tác nghiệp vụ: nếu ném lỗi, bạn vẫn cần cơ chế đóng file/rollback phù hợp.
+Automatic binding restoration **does not mean** external state is reverted. In the code below, a file stream is opened alongside business operations: if an error is thrown, you still need proper file-closing and rollback mechanisms.
 
 ```java
 import java.io.IOException;
@@ -495,28 +495,28 @@ public class ResourceDemo {
 }
 ```
 
-`try-with-resources` đóng `input` ngay cả khi `transferTo(...)` ném `IOException`. `ScopedValue.Carrier.call` khôi phục binding sau khi lambda thoát, bất kể nó trả `long` hay ném lỗi. **Hai trách nhiệm độc lập**:
+`try-with-resources` closes `input` even if `transferTo(...)` throws `IOException`. `ScopedValue.Carrier.call` restores the binding after the lambda exits, whether it returns a `long` or throws. **These are two independent responsibilities**:
 
-| Thành phần | Điều được bảo đảm |
+| Component | What It Guarantees |
 |---|---|
-| `try-with-resources` | Đóng `AutoCloseable` theo quy tắc Java; xử lý suppressed exceptions. |
-| Transaction manager | Commit hoặc rollback dữ liệu theo ranh giới giao dịch và chính sách đã cấu hình. |
-| `ScopedValue.Carrier.run/call` | Khôi phục/tháo scoped bindings ở thread hiện tại. |
-| Tracing/logging library | Quản lý span/MDC theo scope/cấu hình riêng, **không phải** do ScopedValue tự động. |
+| `try-with-resources` | Closes `AutoCloseable` per Java rules; tracks suppressed exceptions. |
+| Transaction manager | Commits or rolls back data per transaction boundaries and configured policies. |
+| `ScopedValue.Carrier.run/call` | Restores/removes scoped bindings on the current thread. |
+| Tracing/logging library | Manages spans/MDC per its own scopes/configuration, **not** automatically via `ScopedValue`. |
 
-**Không** dùng `ScopedValue` làm công cụ thay thế database transaction, mutex, secret manager hoặc distributed context propagation.
+**Never** use `ScopedValue` as a replacement for database transactions, mutexes, secret managers, or distributed context propagation.
 
-### 8.1. Thứ tự cleanup, suppression và binding
+### 8.1. Cleanup Order, Suppression, and Bindings
 
-Khi exception xảy ra trong `try-with-resources`, Java có thể gắn ngoại lệ từ `close()` vào `getSuppressed()` của exception chính. Khi lỗi được truyền qua `Carrier.call`, binding vẫn được phục hồi. Trong catch **bên ngoài** call, bạn có thể kiểm tra `ex.getSuppressed()` nhưng không đọc được `REQUEST_ID.get()` nếu không có scope bao ngoài.
+When an exception occurs in `try-with-resources`, Java may attach exceptions from `close()` to the primary exception's `getSuppressed()`. As the error propagates out of `Carrier.call`, the binding is still restored. In a `catch` **outside** `call`, you can inspect `ex.getSuppressed()`, yet you cannot read `REQUEST_ID.get()` unless an enclosing scope exists.
 
-Nếu cần ghi log với scoped context khi resource đang đóng, đặt `try/catch` **bên trong lambda** sau khi `try-with-resources` đã giải quyết việc đóng tài nguyên, rồi rethrow exception.
+To log with scoped context after resource closing finishes, place a `try/catch` **inside the lambda** wrapping the `try-with-resources` block, log, and rethrow the exception.
 
-## 9. Nhiều ngữ cảnh và immutable Carrier
+## 9. Multiple Contexts and Immutable Carriers
 
-Một request có thể cần cả ID và môi trường nghiệp vụ. Bạn có thể dùng hai ScopedValue, nhưng JDK khuyến nghị giữ **số key nhỏ**; thông thường một `record` bất biến chứa nhiều trường sẽ đơn giản và hiệu quả hơn.
+A request may need both an ID and a business environment. You can declare two `ScopedValue` instances, though the JDK recommends keeping the **number of keys small**; typically a single immutable `record` holding multiple fields is simpler and more efficient.
 
-Ví dụ nhiều key:
+Multi-key example:
 
 ```java
 private static final ScopedValue<String> REQUEST_ID =
@@ -525,7 +525,7 @@ private static final ScopedValue<String> REQUEST_ID =
 private static final ScopedValue<String> TENANT =
     ScopedValue.newInstance();
 
-// Đoạn này chạy trong method của cùng class:
+// This snippet runs inside a method of the same class:
 ScopedValue.where(REQUEST_ID, "req-601")
     .where(TENANT, "tenant-a")
     .run(() -> {
@@ -534,9 +534,9 @@ ScopedValue.where(REQUEST_ID, "req-601")
     });
 ```
 
-Cả hai binding được khôi phục cùng ranh giới `run`, kể cả khi operation ném lỗi. `Carrier.where(...)` trả một carrier mới bất biến, **không thay đổi carrier cũ**.
+Both bindings are restored at the `run` boundary, even if the operation throws. `Carrier.where(...)` returns a new immutable carrier, **without altering the old carrier**.
 
-Trong ứng dụng thật, ưu tiên gom các trường nhất quán vào một record:
+In real applications, prefer grouping cohesive fields into a record:
 
 ```java
 record RequestContext(
@@ -554,19 +554,19 @@ record RequestContext(
 private static final ScopedValue<RequestContext> CURRENT =
     ScopedValue.newInstance();
 
-// Đoạn sau đặt trong method:
+// Placed inside a method:
 var context = new RequestContext("req-602", "tenant-a", "checkout");
 ScopedValue.where(CURRENT, context)
     .run(() -> serviceLayer());
 ```
 
-Record không tự động deep-immutable nếu chứa list/map mutable. Nếu cần truyền qua nhiều lời gọi hoặc nhiều thread, dùng các thành phần bất biến hoặc snapshot sao chép an toàn. Đừng gắn `ArrayList` mutable chia sẻ và xem ScopedValue đã giải quyết race condition.
+Records are not automatically deeply immutable if they hold mutable lists or maps. When passing across calls or threads, use immutable components or safe defensive copies. Never attach a shared mutable `ArrayList` assuming `ScopedValue` eliminates race conditions.
 
-## 10. Bảo toàn context khi xử lý nhiều request trên cùng thread
+## 10. Preserving Context Isolation Across Sequential Requests on the Same Thread
 
-Với thread pool, một thread có thể lần lượt xử lý request A rồi request B. Binding có thời hạn giúp không để lại request A sau khi `run/call` kết thúc.
+In a thread pool, one thread may handle request A and then request B. Time-bounded bindings ensure request A is not left behind once `run/call` exits.
 
-Tạo `SequentialRequestsDemo.java`:
+Create `SequentialRequestsDemo.java`:
 
 ```java
 import java.util.List;
@@ -597,7 +597,7 @@ public class SequentialRequestsDemo {
 }
 ```
 
-Output kỳ vọng:
+Expected output:
 
 ```text
 Start req-A
@@ -608,27 +608,27 @@ Success req-B
 Unbound after req-B: true
 ```
 
-Điểm quan trọng là mỗi request **tự tạo scope mới**. Dù A thất bại, B không đọc ID của A.
+The crucial point is that each request **opens its own scope**. Even when A fails, B never reads A's ID.
 
-### 10.1. So với ThreadLocal, trách nhiệm cleanup khác nhau
+### 10.1. Cleanup Responsibility Compared with `ThreadLocal`
 
-| Thuộc tính | `ScopedValue` Java 25 | `ThreadLocal` |
+| Property | `ScopedValue` Java 25 | `ThreadLocal` |
 |---|---|---|
-| Thời hạn binding | Giới hạn bởi `run/call` và các scope lồng nhau | Có thể tồn tại cho đến khi `remove()` hoặc thread kết thúc |
-| Cập nhật giữa scope | Rebind trong scope con; không có `set` trực tiếp | `set` trên thread hiện tại |
-| Cleanup sau exception | API tự phục hồi binding khi operation thoát | Người viết code phải `remove` trong `finally` khi cần |
-| Truyền sang task async tự do | Không tự động cho `ExecutorService` tùy ý | `ThreadLocal` thường cũng không tự truyền; `InheritableThreadLocal` có quy tắc riêng |
-| Mục tiêu sử dụng | Ngữ cảnh đọc một chiều, vòng đời có cấu trúc | State gắn với thread cần thay đổi/lifetime riêng |
+| Binding duration | Bounded by `run/call` and nested scopes | Persists until `remove()` or thread ends |
+| Mid-scope update | Rebind in an inner scope; no direct `set` | `set` on the current thread |
+| Cleanup after exception | API restores bindings when operation exits | Programmer must `remove` in `finally` as needed |
+| Propagation to arbitrary async tasks | Not automatic for arbitrary `ExecutorService` | `ThreadLocal` also does not auto-propagate; `InheritableThreadLocal` has separate rules |
+| Intended use | Unidirectional read context, structured lifetime | Thread-bound state requiring mutation/custom lifetime |
 
-`ThreadLocal` vẫn có trường hợp sử dụng hợp lệ; mục tiêu không phải xóa nó khỏi mọi ứng dụng. Với mô hình đọc ngữ cảnh từ caller xuống callee và phạm vi rõ ràng, `ScopedValue` giúp giảm rủi ro quên cleanup. Ngược lại, `ScopedValue` không phải biến có thể cập nhật tự do giữa request.
+`ThreadLocal` still has valid use cases; the goal is not removing it from every application. For caller-to-callee read-only context with clear scope boundaries, `ScopedValue` reduces the risk of forgotten cleanup. Conversely, `ScopedValue` is not a variable to be freely updated mid-request.
 
-## 11. Khi có thread mới hoặc executor, ngữ cảnh không tự động đi theo
+## 11. Across New Threads or Executors, Context Does Not Follow Automatically
 
-Theo API Java 25, binding được thiết lập **theo thread hiện tại**. Nó không tự trở thành biến global cho mọi thread hoặc được truyền tới mọi `CompletableFuture`/`ExecutorService`. Điều quan trọng khi xử lý ngoại lệ bất đồng bộ là biết **ngữ cảnh nằm ở task nào**, và exception được chuyển về caller như thế nào.
+Per the Java 25 API, bindings are established **for the current thread**. They do not become global variables across threads or automatically flow into every `CompletableFuture`/`ExecutorService`. When handling asynchronous exceptions, it is essential to know **which task holds the context** and how exceptions are delivered back to the caller.
 
-### 11.1. Dùng executor: truyền context tường minh rồi tạo scope trong task
+### 11.1. Using an Executor: Pass Context Explicitly and Open a Scope Inside the Task
 
-Tạo `ExecutorFailureDemo.java`:
+Create `ExecutorFailureDemo.java`:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -660,14 +660,14 @@ public class ExecutorFailureDemo {
                     "Cause type: " + ex.getCause().getClass().getSimpleName());
             }
 
-            // Binding không có ở thread gọi main.
+            // Binding does not exist on the calling main thread.
             System.out.println("Main bound? " + REQUEST_ID.isBound());
         }
     }
 }
 ```
 
-Output kỳ vọng:
+Expected output:
 
 ```text
 Worker sees: req-701
@@ -675,27 +675,27 @@ Cause type: IllegalStateException
 Main bound? false
 ```
 
-**Không nhầm lớp bọc lỗi:** `ExecutionException` được tạo bởi `Future.get()` khi task hoàn thành thất bại; `ScopedValue.Carrier.call` đã lan truyền `IllegalStateException` ra khỏi task và phục hồi binding ở worker. Với `CompletableFuture.join()`, lỗi tác vụ có thể được quan sát dưới dạng `CompletionException`. Đó là semantics của concurrency API, không phải ScopedValue.
+**Do not confuse exception wrappers:** `ExecutionException` is thrown by `Future.get()` when a task completes exceptionally; `ScopedValue.Carrier.call` propagated `IllegalStateException` out of the task and restored the binding on the worker. With `CompletableFuture.join()`, task failures appear wrapped in `CompletionException`. That is concurrency API semantics, not `ScopedValue`.
 
-**Nếu thread gọi `future.get()` bị ngắt:** Java ném `InterruptedException`; trong ứng dụng thực, cân nhắc khôi phục interruption flag sau khi xử lý hoặc truyền tiếp ngoại lệ theo hợp đồng. Không nuốt interrupt và để công việc nền chạy không kiểm soát.
+**If the thread calling `future.get()` is interrupted:** Java throws `InterruptedException`; in production code, restore the interruption flag after handling or propagate the exception per contract. Never swallow interrupts leaving background work unmonitored.
 
-### 11.2. Structured concurrency: chỉ là phần mở rộng tùy chọn ở Java 25
+### 11.2. Structured Concurrency: Optional Extension in Java 25
 
-Java 25 có `StructuredTaskScope` ở trạng thái **preview**. Khi dùng đúng API này, các task con được `fork` trong scope có thể **kế thừa scoped bindings** được capture khi mở task scope, và scope cha không đóng trước khi task con hoàn tất. Đây là một đặc tính có cấu trúc, không phải quy tắc mặc định của mọi executor.
+Java 25 includes `StructuredTaskScope` in **preview**. When using that API properly, subtasks forked inside the scope can **inherit scoped bindings** captured when opening the scope, and the parent scope does not close before subtasks finish. This is a structured property, not a default rule for arbitrary executors.
 
-Vì **SPECIAL_NOTE yêu cầu chỉ sử dụng kiến thức còn áp dụng**, bài lab chính **không phụ thuộc** `StructuredTaskScope` preview, không yêu cầu `--enable-preview` và không đưa mã preview vào ví dụ production. Đối với ứng dụng phải dùng Java 25 ổn định, truyền context tường minh vào task (như mục 11.1) hoặc sử dụng hạ tầng propagation đã kiểm chứng của framework.
+Because **SPECIAL_NOTE requires using only currently applicable knowledge**, the main lab **does not depend on** preview `StructuredTaskScope`, does not require `--enable-preview`, and omits preview code from production examples. For applications requiring stable Java 25, pass context explicitly into tasks (as in section 11.1) or use verified framework propagation infrastructure.
 
-### 11.3. Qua HTTP/message broker
+### 11.3. Over HTTP / Message Brokers
 
-Khi công việc rời JVM, binding không tự được serializable qua network. Nếu cần nối các thao tác, hãy thiết kế header hoặc event metadata như `correlationId`/`traceparent` theo chuẩn và chính sách bảo mật; phía nhận tạo **scope mới** sau khi xác thực, chuẩn hóa thông tin đó.
+When work leaves the JVM, bindings are not serialized across the network. To correlate operations across services, design headers or event metadata such as `correlationId`/`traceparent` according to standards and security policies; the receiving side opens a **new scope** after validating and normalizing that metadata.
 
-Không dùng `ScopedValue` như một transport protocol. Tracing context, MDC logging và distributed baggage có vòng đời riêng; cần mapping rõ ràng nếu muốn liên kết chúng với request context của ứng dụng.
+Do not treat `ScopedValue` as a transport protocol. Tracing contexts, MDC logging, and distributed baggage have separate lifecycles; build explicit mappings if connecting them to application request context.
 
-## 12. Khi một callback chạy sau khi scope đã kết thúc
+## 12. When a Callback Executes After the Scope Has Ended
 
-Một lỗi thường gặp là tạo callback trong `run` nhưng chỉ gọi nó **sau khi `run` đã trả về**. ScopedValue có **dynamic scope**, không phải lexical closure tự “đóng băng” binding.
+A common mistake is creating a callback inside `run` and invoking it **after `run` has already returned**. `ScopedValue` has **dynamic scope**, not lexical closures that “freeze” bindings.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.NoSuchElementException;
@@ -713,17 +713,17 @@ public class EscapedCallbackDemo {
             );
 
         try {
-            callback.run(); // Đã ở ngoài scope gốc.
+            callback.run(); // Now outside the original scope.
         } catch (NoSuchElementException ex) {
-            System.out.println("Callback không còn binding");
+            System.out.println("Callback no longer has binding");
         }
     }
 }
 ```
 
-**Tại sao lỗi?** Closure giữ **key** `REQUEST_ID`, không giữ binding của dynamic scope đã kết thúc. Dù callback được tạo khi key bound, nó vẫn phải chạy **bên trong một scope có binding** mới đọc được `get()`.
+**Why does it fail?** The closure captures the `REQUEST_ID` **key**, not the binding from the ended dynamic scope. Even though the callback was constructed while bound, it must run **inside an active binding scope** to read `get()`.
 
-Cách sửa khi callback cần ID sau đó:
+How to fix when a callback needs the ID later:
 
 ```java
 String capturedId =
@@ -736,11 +736,11 @@ Runnable callback = () ->
 callback.run();
 ```
 
-Ở đây, ta **capture giá trị bất biến** khi scope còn hiệu lực rồi **tạo scope mới** tại lúc chạy callback. Cần kiểm soát lifetime, quyền sử dụng và việc lưu trữ giá trị đã capture; nếu là dữ liệu nhạy cảm, không mặc nhiên cho callback giữ vô hạn.
+Here we **capture an immutable value** while the scope is active and **create a new scope** when the callback runs. Manage lifetime, access permissions, and storage of captured values; if sensitive, do not let callbacks retain them indefinitely.
 
-## 13. Kiểm thử hồi quy: thành công, ngoại lệ, lồng nhau và executor
+## 13. Regression Testing: Success, Exceptions, Nesting, and Executors
 
-Bộ kiểm thử JUnit 5 sau bảo vệ hành vi quan trọng nhất: **đã thoát scope thì binding phải được phục hồi, bất kể operation thành công hay thất bại**. Tạo file `ScopedValueFailureTest.java`:
+The JUnit 5 test suite below guards the most critical invariant: **once a scope exits, bindings must be restored whether the operation succeeds or fails**. Create `ScopedValueFailureTest.java`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -829,130 +829,130 @@ class ScopedValueFailureTest {
 }
 ```
 
-Chạy bằng công cụ build đã cấu hình JUnit 5 và JDK 25. Những test này minh họa; STEP 4 chỉ viết tài liệu nên **chưa biên dịch/chạy test trong workspace người học**.
+Run using a build tool configured with JUnit 5 and JDK 25. These tests are illustrative; STEP 4 only authors documentation, so **they have not been compiled/run in the learner's workspace yet**.
 
-### 13.1. Test bắt lỗi ngoài scope và trong scope
+### 13.1. Testing `catch` Inside vs. Outside Scope
 
-Khi viết thêm test, lưu ý hai vị trí:
+When adding more tests, note the two positions:
 
 ```java
 ScopedValue.where(REQUEST, "D").run(() -> {
     try {
         throw new IllegalArgumentException("fail");
     } catch (IllegalArgumentException ex) {
-        assertEquals("D", REQUEST.get()); // Catch bên trong scope.
+        assertEquals("D", REQUEST.get()); // Catch inside the scope.
     }
 });
 
-assertFalse(REQUEST.isBound()); // Sau khi scope kết thúc.
+assertFalse(REQUEST.isBound()); // After scope ends.
 ```
 
-Nếu đặt `assertEquals("D", REQUEST.get())` ở `catch` bên ngoài `run`, test **nên thất bại** do unbound. Đó là chủ ý ngữ nghĩa, không phải bug của API.
+If `assertEquals("D", REQUEST.get())` were placed in a `catch` outside `run`, the test **should fail** due to being unbound. That is intended semantics, not an API bug.
 
-### 13.2. Test tránh rò rỉ sang request kế tiếp
+### 13.2. Testing Against Leaks to Subsequent Requests
 
-Chạy hai `ScopedValue.where(...)` liên tiếp **trong cùng thread**: request A ném lỗi, request B đọc binding của B. Sau mỗi scope, assert key unbound. Nếu callback bất đồng bộ thực tế được xử lý qua worker pool, thêm integration test xác nhận task đã bind context tường minh, sau đó chạy một task khác không bind và kiểm tra nó không thể thấy context trước.
+Execute two consecutive `ScopedValue.where(...)` calls **on the same thread**: request A throws an error, and request B reads B's binding. Assert the key is unbound after each scope. If async callbacks run through a worker pool, add an integration test verifying a task binds context explicitly, followed by another unbound task confirming it cannot see the previous context.
 
-## 14. Bảng lỗi thường gặp và hướng khắc phục
+## 14. Common Errors and Remedies Table
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `NoSuchElementException` từ `KEY.get()` | Key đang **unbound** trong thread hiện tại. | Đảm bảo gọi trong `where(...).run/call` hoặc dùng `orElseThrow` với thông báo rõ. |
-| Mất request ID trong `catch` bên ngoài | Operation đã thoát, binding được phục hồi đúng thiết kế. | Bắt/log trong scope hoặc giữ bản sao ID tường minh ở boundary. |
-| Scope trong ném lỗi rồi scope ngoài đọc sai ID | Đọc sai thời điểm hoặc code dùng state bên ngoài, không phải ScopedValue. | Test nested rebinding; dùng `KEY.get()` đúng dynamic scope. |
-| `Future.get()` ném `ExecutionException` | Exception của task được future bọc. | Đọc `getCause()`; không nhầm wrapper với ScopedValue. |
-| Callback chạy muộn không thấy context | Callback thực thi sau khi `run/call` kết thúc. | Capture giá trị cần thiết rồi tạo binding mới trong callback. |
-| Async worker không thấy binding | `ExecutorService` tùy ý không tự kế thừa. | Bind tường minh trong task hoặc dùng propagation của framework đã kiểm chứng. |
-| Context có `null` dù `isBound()==true` | `where(key, null)` tạo binding null hợp lệ. | Validate non-null tại ingress khi contract yêu cầu. |
-| `orElse(...)` không trả fallback | Key đang bound (kể cả bound null). | Dùng `isBound` và xác định semantics của null. |
-| Log sau khi thoát scope thiếu correlation ID | ScopedValue không tự lưu vào MDC hay log. | Ghi log trong scope hoặc truyền explicit metadata. |
-| Tài nguyên bị rò rỉ khi exception | Tưởng restoration của binding tự đóng resource. | Dùng `try-with-resources`, transaction management riêng. |
-| `Carrier.where(...)` không “cập nhật” key | Carrier là immutable mapping và chưa thực thi. | Gọi `run/call` trên carrier mới; không coi where là set toàn cục. |
-| Mã ví dụ preview không compile trên Java 25 GA | Dùng API ScopedValue từ JDK 21–24 hoặc `StructuredTaskScope` preview không bật. | Dùng `where(...).run/call` của Java 25; giữ preview ở bài riêng. |
-| Nhiều ScopedValue keys khiến code khó theo dõi | Context bị chia nhỏ tùy tiện. | Gom dữ liệu liên quan vào record bất biến khi phù hợp. |
-| Lỗi business không có request ID ở hệ thống ngoài | Binding JVM không đi qua mạng. | Đưa correlation metadata lên giao thức; tạo scope mới ở receiver. |
+| `NoSuchElementException` from `KEY.get()` | Key is **unbound** on the current thread. | Ensure the call is inside `where(...).run/call` or use `orElseThrow` with a clear message. |
+| Missing request ID inside outer `catch` | Operation has exited; binding was restored by design. | Catch/log inside the scope or retain an explicit ID copy at the boundary. |
+| Inner scope throws, then outer scope reads wrong ID | Read at wrong point or code uses external state rather than `ScopedValue`. | Test nested rebinding; use `KEY.get()` in the proper dynamic scope. |
+| `Future.get()` throws `ExecutionException` | Task exception wrapped by the future. | Inspect `getCause()`; do not blame `ScopedValue` for the wrapper. |
+| Delayed callback sees no context | Callback runs after `run/call` finished. | Capture required values and create a new binding inside the callback. |
+| Async worker lacks binding | Arbitrary `ExecutorService` does not auto-inherit. | Bind explicitly inside the task or use verified framework propagation. |
+| Context is `null` even though `isBound()==true` | `where(key, null)` creates a valid null binding. | Validate non-null at ingress when required by contract. |
+| `orElse(...)` does not return fallback | Key is bound (including bound to null). | Check `isBound` and clarify null semantics. |
+| Logs after exiting scope lack correlation ID | `ScopedValue` does not automatically write to MDC or logs. | Log inside the scope or pass explicit metadata. |
+| Resource leaked on exception | Mistakenly assuming binding restoration closes resources. | Use `try-with-resources` and proper transaction management. |
+| `Carrier.where(...)` does not “update” key | Carrier is an immutable mapping and hasn't run yet. | Invoke `run/call` on the new carrier; do not treat `where` as global set. |
+| Preview example fails to compile on Java 25 GA | Used JDK 21–24 preview `ScopedValue` APIs or disabled preview `StructuredTaskScope`. | Use Java 25 `where(...).run/call`; keep preview topics separate. |
+| Many `ScopedValue` keys make code hard to follow | Context split arbitrarily across too many keys. | Group related data into an immutable record where suitable. |
+| External system errors lack request ID | JVM bindings do not cross the network. | Place correlation metadata in protocol headers; open a new scope on the receiver. |
 
-**Không khắc phục mất context bằng cách tăng lifetime vô hạn.** Mục tiêu của ScopedValue là định nghĩa rõ thời gian dữ liệu được phép nhìn thấy. Nếu một tác vụ thực sự cần context sau khi request kết thúc, nên xác định hợp đồng truyền dữ liệu và vòng đời độc lập của tác vụ đó.
+**Do not fix missing context by extending lifetimes indefinitely.** The purpose of `ScopedValue` is clearly bounding when data may be observed. If a task genuinely needs context after the request finishes, define an explicit data transfer contract and independent task lifecycle.
 
-## 15. Bài tập thực hành tổng hợp
+## 15. Capstone Practice Exercises
 
-### Bài A — Thất bại không làm rò rỉ binding
+### Exercise A — Failure Without Leaking Bindings
 
-Viết một `ScopedValue<String> REQUEST_ID` và cho một tác vụ A ném `IllegalArgumentException` trong `run`, sau đó tác vụ B thực thi ở **cùng thread**. Đo `isBound()` trước, trong và sau hai lần chạy; minh họa việc B không thể đọc A.
+Create a `ScopedValue<String> REQUEST_ID`, have task A throw `IllegalArgumentException` inside `run`, and then run task B on the **same thread**. Measure `isBound()` before, during, and after both runs, demonstrating B cannot read A.
 
-**Tiêu chí:** A vẫn ném lỗi tới caller; khi rời `run`, key unbound; B chỉ nhìn thấy binding của B khi được tạo scope mới.
+**Criteria:** A still propagates the exception to caller; on exiting `run`, key is unbound; B sees only B's binding once its new scope starts.
 
-### Bài B — Checked exception trong call
+### Exercise B — Checked Exceptions in `call`
 
-Tạo `readConfig() throws IOException`. Dùng `ScopedValue.where(...).call(...)` để gọi. Trong helper, đọc `REQUEST_ID.get()` rồi chủ động ném `IOException`; bên ngoài catch đúng loại, kiểm tra key đã unbound. Giải thích vì sao `run` với lambda ném checked exception trực tiếp không phù hợp.
+Create `readConfig() throws IOException`. Invoke it via `ScopedValue.where(...).call(...)`. Inside the helper, read `REQUEST_ID.get()` and throw `IOException`; catch the exact exception outside and confirm the key is unbound. Explain why `run` with a lambda directly throwing a checked exception does not work.
 
-### Bài C — Scope lồng nhau và rebind
+### Exercise C — Nested Scopes and Rebinding
 
-Tạo scope ngoài `tenant-a`, scope trong `tenant-b`, ném exception ở scope trong rồi bắt ở scope ngoài. Ghi thứ tự các giá trị nhìn thấy và khẳng định scope ngoài vẫn có `tenant-a` trước khi kết thúc.
+Create an outer scope `tenant-a` and an inner scope `tenant-b`, throw an exception inside the inner scope, and catch it in the outer scope. Record the sequence of observed values and confirm the outer scope still holds `tenant-a` before completing.
 
-### Bài D — Callback chạy muộn
+### Exercise D — Delayed Callback
 
-Tạo `Runnable` ở trong scope, gọi nó ở ngoài scope và kiểm tra `NoSuchElementException`. Sửa bằng cách capture ID bất biến rồi `where(...).run(...)` khi callback thực thi. Giải thích nguy cơ lưu dữ liệu nhạy cảm quá lâu trong callback.
+Create a `Runnable` inside a scope, invoke it outside the scope, and observe `NoSuchElementException`. Fix it by capturing the immutable ID and calling `where(...).run(...)` when the callback executes. Explain the risk of retaining sensitive data inside callbacks for too long.
 
-### Bài E — Executor và exception wrapper
+### Exercise E — Executor and Exception Wrapper
 
-Gửi một task qua `Executors.newVirtualThreadPerTaskExecutor()`; bind `REQUEST_ID` **bên trong task**. Chủ động ném lỗi; ở thread gọi, kiểm tra `ExecutionException.getCause()`. Chạy thêm một task không bind và xác minh không có context từ task trước.
+Submit a task via `Executors.newVirtualThreadPerTaskExecutor()`, binding `REQUEST_ID` **inside the task**. Intentionally throw an error; on the calling thread, inspect `ExecutionException.getCause()`. Run a second unbound task and verify it sees no context from the first task.
 
-### Bài F — Mô hình xử lý lỗi production
+### Exercise F — Production Error-Handling Model
 
-Đặt `RequestContext` trong một record immutable và bind ở entrypoint. Service sâu ném lỗi nghiệp vụ. Thiết kế boundary bắt/log trong scope, rồi trả lỗi/response bên ngoài bằng ID đã có tường minh. Không in secret, không nhầm ScopedValue với span/MDC/transaction.
+Place `RequestContext` in an immutable record and bind it at the entry point. Have a deep service throw a business exception. Design the boundary to catch/log inside the scope, then return an outer error/response using the explicitly retained ID. Do not print secrets, and do not confuse `ScopedValue` with spans, MDC, or transactions.
 
-## 16. Ma trận nghiệm thu
+## 16. Acceptance Matrix
 
-| Mã | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| SV-01 | `where(KEY, "A").run(...)` thành công | Trong scope thấy A; sau scope unbound. |
-| SV-02 | `run` ném `IllegalStateException` | Caller nhận lỗi cùng loại; sau scope unbound. |
-| SV-03 | `call` ném `IOException` | Checked exception được truyền tiếp; binding phục hồi. |
-| SV-04 | Catch ở bên trong `run` | Vẫn đọc được context hiện hành. |
-| SV-05 | Catch ngoài `run` | Không còn binding của scope vừa thoát. |
-| SV-06 | Scope trong rebind rồi ném lỗi | Scope ngoài nhìn lại giá trị cũ. |
-| SV-07 | Hai scope lồng nhau đều thoát do lỗi | Key trở về trạng thái ban đầu. |
-| SV-08 | `get()` khi unbound | Ném `NoSuchElementException`. |
-| SV-09 | `orElse("fallback")` khi unbound | Trả fallback. |
+| SV-01 | `where(KEY, "A").run(...)` succeeds | Sees A in scope; unbound after scope. |
+| SV-02 | `run` throws `IllegalStateException` | Caller catches same exception type; unbound after scope. |
+| SV-03 | `call` throws `IOException` | Checked exception propagates; binding is restored. |
+| SV-04 | `catch` inside `run` | Active context is still readable. |
+| SV-05 | `catch` outside `run` | Binding from exited scope is gone. |
+| SV-06 | Inner scope rebinds and throws | Outer scope sees its previous value again. |
+| SV-07 | Both nested scopes exit via error | Key reverts to its initial state. |
+| SV-08 | `get()` when unbound | Throws `NoSuchElementException`. |
+| SV-09 | `orElse("fallback")` when unbound | Returns fallback. |
 | SV-10 | `where(KEY, null)` | `isBound()==true`; `get()==null`. |
-| SV-11 | `try-with-resources` trong `call` ném lỗi | Resource đóng, binding phục hồi. |
-| SV-12 | Request A lỗi, request B chạy tiếp | B không nhìn thấy A khi chưa tạo scope mới. |
-| SV-13 | `Future.get()` trên task thất bại | Nhận `ExecutionException`; cause là lỗi task. |
-| SV-14 | Callback tạo trong scope, gọi sau scope | Không còn binding cũ; cần capture/bind mới. |
-| SV-15 | Task trong executor không bind | Không giả định kế thừa context. |
-| SV-16 | Task executor bind tường minh | Worker đọc đúng context của chính task đó. |
-| SV-17 | Chạy trên JDK 25 GA, không bật preview | Tất cả ví dụ ổn định compile/run theo dự án lab. |
-| SV-18 | Kiểm tra log/trace và dữ liệu lỗi | Không lộ token, secret hoặc ID vào metric label động. |
+| SV-11 | `try-with-resources` in `call` throws | Resource closes, binding restores. |
+| SV-12 | Request A fails, request B runs next | B cannot see A before opening a new scope. |
+| SV-13 | `Future.get()` on failed task | Throws `ExecutionException`; cause is the task's error. |
+| SV-14 | Callback created in scope, called after scope | Old binding is gone; needs capture/new bind. |
+| SV-15 | Task in executor without bind | Does not assume inherited context. |
+| SV-16 | Executor task binds explicitly | Worker reads that task's exact context. |
+| SV-17 | Runs on JDK 25 GA without preview | All stable examples compile/run per lab project. |
+| SV-18 | Inspect logs/traces and error payloads | No leaked tokens, secrets, or dynamic IDs in metric labels. |
 
-**Bằng chứng cần nộp:** `NormalScopeDemo`, `ExceptionScopeDemo`, `CheckedFailureDemo`, `NestedFailureDemo`, `ExecutorFailureDemo`, mã test `ScopedValueFailureTest`, output chạy thực tế trên JDK 25 và bảng kết quả SV-01..SV-18. Đối với các bài có file và executor, ghi rõ điều kiện test và tách lỗi môi trường khỏi lỗi ngữ nghĩa ScopedValue.
+**Deliverables:** `NormalScopeDemo`, `ExceptionScopeDemo`, `CheckedFailureDemo`, `NestedFailureDemo`, `ExecutorFailureDemo`, test code `ScopedValueFailureTest`, actual JDK 25 execution output, and result table SV-01..SV-18. For file and executor exercises, record test conditions and separate environment errors from `ScopedValue` semantic errors.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Điều gì xảy ra với binding nếu `Carrier.run` ném `IllegalStateException`?
-2. Tại sao `catch` bên ngoài `run` không thể dựa vào `KEY.get()` để lấy request ID cũ?
-3. Nếu `catch` nằm trong lambda, context còn không? Vì sao?
-4. `Carrier.call` khác `run` ở giá trị trả về và checked exception như thế nào?
-5. Nếu scope trong bind `"inner"` rồi ném lỗi, scope ngoài sẽ đọc được giá trị nào?
-6. Tại sao gọi `where(...)` riêng lẻ chưa tạo binding đang hoạt động?
-7. `get()` ném ngoại lệ nào khi unbound? `orElseThrow` dùng khi nào?
-8. Khác biệt giữa binding `null` và unbound là gì?
-9. ScopedValue có tự đóng file, rollback transaction hoặc hoàn tất trace span không?
-10. Khi task chạy qua `ExecutorService`, điều kiện nào bảo đảm đọc được context?
-11. Tại sao một `Future.get()` có thể ném `ExecutionException` trong khi operation gốc ném `IllegalStateException`?
-12. Một callback được tạo trong scope có tự giữ binding khi chạy sau đó không?
-13. Vì sao nên dùng record immutable để gộp nhiều trường ngữ cảnh?
-14. Vì sao `StructuredTaskScope` của Java 25 không phải phần bắt buộc của bài lab ổn định này?
+1. What happens to the binding if `Carrier.run` throws `IllegalStateException`?
+2. Why can't a `catch` outside `run` rely on `KEY.get()` to retrieve the old request ID?
+3. If `catch` is inside the lambda, is context still present? Why?
+4. How does `Carrier.call` differ from `run` regarding return values and checked exceptions?
+5. If an inner scope binds `"inner"` and throws an error, what value will the outer scope read?
+6. Why doesn't calling `where(...)` alone establish an active binding?
+7. Which exception does `get()` throw when unbound? When should you use `orElseThrow`?
+8. What is the difference between a `null` binding and being unbound?
+9. Does `ScopedValue` automatically close files, roll back transactions, or finish trace spans?
+10. When a task runs on an `ExecutorService`, what guarantees it can read context?
+11. Why can `Future.get()` throw `ExecutionException` when the underlying operation threw `IllegalStateException`?
+12. Does a callback created inside a scope retain the binding when invoked later?
+13. Why prefer an immutable record to group multiple context fields?
+14. Why is Java 25 `StructuredTaskScope` not a required part of this stable lab?
 
-**Tiêu chí hoàn thành:** Bạn giải thích và chứng minh được **ngoại lệ vẫn lan truyền bình thường nhưng ScopedValue binding được phục hồi khi dynamic scope kết thúc**, bao gồm scope lồng nhau; viết được boundary xử lý lỗi không rò rỉ request context, và xử lý executor/callback một cách tường minh thay vì giả định ngữ cảnh tự đi theo mọi task.
+**Completion criteria:** you can explain and prove that **exceptions propagate normally while `ScopedValue` bindings restore when a dynamic scope ends**, including nested scopes; write error-handling boundaries without leaking request context; and handle executors/callbacks explicitly instead of assuming context automatically follows every task.
 
-## 17. Tham khảo chính thức
+## 17. Official References
 
 - [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html)
 - [Java SE 25 API — ScopedValue.Carrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.Carrier.html)
 - [Java SE 25 API — ScopedValue.CallableOp](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.CallableOp.html)
-- [OpenJDK JEP 506 — Scoped Values (tính năng hoàn thiện Java 25)](https://openjdk.org/jeps/506)
-- [Java SE 25 API — StructuredTaskScope (preview, chỉ tham khảo để phân biệt)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html)
+- [OpenJDK JEP 506 — Scoped Values (finalized feature in Java 25)](https://openjdk.org/jeps/506)
+- [Java SE 25 API — StructuredTaskScope (preview, reference only for contrast)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html)
 - [Oracle Java Language Guide — Java 25 language changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html)
 
-**Điểm cần nhớ:** `ScopedValue` quản lý **vòng đời của binding**, không quản lý vòng đời mọi tài nguyên liên quan. `Carrier.run/call` tự khôi phục binding cả khi thành công lẫn thất bại; exception vẫn được truyền theo cơ chế Java. Thiết kế tốt là **log khi còn trong scope, mang dữ liệu chẩn đoán ra ngoài một cách tường minh, tạo scope mới tại biên bất đồng bộ, và không để context sống lâu hơn công việc sở hữu nó**.
+**Key takeaway:** `ScopedValue` manages **binding lifetime**, not the lifetime of every related resource. `Carrier.run/call` automatically restores bindings on both success and failure; exceptions still propagate per Java rules. Good design **logs while still inside the scope, carries diagnostic data outward explicitly, opens a fresh scope at async boundaries, and never lets context outlive the work that owns it**.

@@ -1,45 +1,45 @@
-# Giới hạn của record với proxy kế thừa và mô hình entity có vòng đời mutable
+# Limitations of Records with Inheritance Proxies and Mutable-Lifecycle Entity Models
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record được chuẩn hóa từ Java 16 và vẫn phù hợp để biểu diễn DTO, value object, snapshot và dữ liệu truyền giữa các tầng ứng dụng. Tuy nhiên, record có những giới hạn có chủ đích: record luôn final, không thể kế thừa class nghiệp vụ khác và không thể được proxy bằng cách tạo subclass. Những đặc điểm này cần được cân nhắc khi làm việc với AOP, lazy loading và ORM. Bài học tập trung vào cách chọn đúng vai trò giữa record, interface, proxy và entity có vòng đời mutable trong Java hiện đại.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records were standardized in Java 16 and remain well-suited for representing DTOs, value objects, snapshots, and data transferred across application layers. However, records have intentional constraints: a record is always `final`, cannot extend another business class, and cannot be proxied by generating a subclass. These traits matter when working with AOP, lazy loading, and ORMs. This lesson focuses on choosing the right roles among records, interfaces, proxies, and mutable-lifecycle entities in modern Java.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao record không thể làm superclass hoặc bị subclass.
-- Phân biệt proxy dựa trên kế thừa với proxy dựa trên interface.
-- Nhận biết giới hạn của CGLIB và cách Spring AOP chọn proxy.
-- Hiểu vì sao record không phù hợp làm JPA entity có identity và lifecycle được quản lý.
-- Dùng record đúng vai trò làm DTO, value object, snapshot, embeddable hoặc composite key.
-- Thiết kế entity class phù hợp với persistence context, dirty checking và lazy loading.
-- Chọn composition, interface hoặc adapter thay cho kế thừa khi cần tích hợp record với hệ thống khác.
+- Explain why a record cannot serve as a superclass or be subclassed.
+- Distinguish inheritance-based proxies from interface-based proxies.
+- Recognize CGLIB limitations and how Spring AOP selects proxies.
+- Understand why records are unsuitable as JPA entities with managed identity and lifecycle.
+- Use records in their proper roles as DTOs, value objects, snapshots, embeddables, or composite keys.
+- Design entity classes compatible with persistence contexts, dirty checking, and lazy loading.
+- Choose composition, interfaces, or adapters instead of inheritance when integrating records with other systems.
 
-## 1. Record có giới hạn kế thừa theo thiết kế
+## 1. Records Have Inheritance Constraints by Design
 
-Record là một dạng class đặc biệt dùng để biểu diễn một tập hợp giá trị. Theo Java Language Specification, một record class được ngầm định là `final`. Nó có superclass trực tiếp là `java.lang.Record` và cú pháp khai báo record không có mệnh đề `extends`.
+A record is a specialized class intended to represent a set of values. According to the Java Language Specification, a record class is implicitly `final`. Its direct superclass is `java.lang.Record`, and record declarations have no `extends` clause.
 
-Ví dụ:
+Example:
 
 ```java
 public record CustomerId(String value) {}
 ```
 
-Record trên không thể có class khác kế thừa từ nó. Các khai báo sau không hợp lệ:
+Another class cannot inherit from this record. The following declarations are invalid:
 
 ```java
-// Không hợp lệ: record không thể được mở rộng.
+// Invalid: a record cannot be extended.
 class PremiumCustomerId extends CustomerId {}
 
-// Không hợp lệ: record không có extends clause.
+// Invalid: records cannot have an extends clause.
 public record CustomerId(String value) extends SomeBaseClass {}
 ```
 
-Quy tắc này có hai chiều:
+This rule works in both directions:
 
-- Một class thông thường không thể kế thừa từ record.
-- Một record không thể kế thừa từ class nghiệp vụ do ứng dụng định nghĩa.
+- A normal class cannot extend a record.
+- A record cannot extend an application-defined business class.
 
-Record vẫn có thể triển khai một hoặc nhiều interface. Đây là cơ chế mở rộng hành vi và hợp đồng kiểu phù hợp với record.
+A record can still implement one or more interfaces. This is the appropriate mechanism for extending behavior and type contracts with records.
 
 ```java
 interface Identified {
@@ -54,23 +54,23 @@ record CustomerId(String value) implements Identified {
 }
 ```
 
-Trong ví dụ, `CustomerId` không kế thừa một base class. Nó đáp ứng hợp đồng `Identified` bằng cách triển khai phương thức `id()`.
+In this example, `CustomerId` does not extend a base class. It fulfills the `Identified` contract by implementing `id()`.
 
-### 1.1. Vì sao record không mở rộng được?
+### 1.1. Why Cannot Records Be Extended?
 
-Record hướng đến mô hình dữ liệu theo giá trị:
+Records target a value-based data model:
 
-- Danh sách component được xác định ngay trong header.
-- Component được lưu trong các trường final.
-- Canonical constructor tạo trạng thái ban đầu của instance.
-- `equals()` và `hashCode()` mặc định dựa trên component.
-- Record class final, nên không có subclass bổ sung trạng thái hoặc thay đổi equality theo kiểu kế thừa.
+- Component lists are fixed in the header.
+- Components are stored in final fields.
+- The canonical constructor establishes initial instance state.
+- Default `equals()` and `hashCode()` depend on components.
+- Record classes are `final`, so no subclass can add extra state or alter equality via inheritance.
 
-Nếu record có thể được mở rộng tùy ý, subclass có thể thêm state mới hoặc thay đổi ý nghĩa của equality, làm hợp đồng value-based khó dự đoán. Tính final giữ cấu trúc dữ liệu và semantics của record ổn định.
+If records could be arbitrarily extended, subclasses could add new state or change equality semantics, making value-based contracts unpredictable. Being `final` keeps record data layout and semantics stable.
 
-### 1.2. Dùng interface khi cần nhiều kiểu triển khai
+### 1.2. Use Interfaces When Multiple Implementations Are Needed
 
-Nếu nhiều loại dữ liệu cần chia sẻ một hợp đồng, hãy định nghĩa interface:
+If multiple data types must share a contract, define an interface:
 
 ```java
 interface PaymentReference {
@@ -84,7 +84,7 @@ record BankTransferReference(String reference)
         implements PaymentReference {}
 ```
 
-Caller có thể làm việc với `PaymentReference` mà không cần biết kiểu record cụ thể:
+Callers can work with `PaymentReference` without knowing the concrete record type:
 
 ```java
 final class PaymentPrinter {
@@ -94,17 +94,17 @@ final class PaymentPrinter {
 }
 ```
 
-Cách này giữ record nhỏ và rõ nghĩa, đồng thời cho phép các class hoặc record khác nhau triển khai cùng một hợp đồng. Interface không cung cấp state dùng chung như abstract class, nhưng có thể khai báo phương thức và default method khi cần hành vi chung.
+This keeps records small and focused while allowing different classes or records to implement the same contract. Interfaces do not provide shared state like abstract classes, yet can declare methods and default methods when shared behavior is needed.
 
-## 2. Proxy dựa trên kế thừa không thể subclass record
+## 2. Inheritance-Based Proxies Cannot Subclass Records
 
-Một số framework tạo proxy bằng cách sinh class mới kế thừa class mục tiêu. Proxy override phương thức để thêm logging, transaction, security, retry hoặc lazy loading rồi ủy quyền lời gọi tới object thật.
+Some frameworks create proxies by generating a new subclass extending the target class. The proxy overrides methods to add logging, transactions, security, retries, or lazy loading, then delegates calls to the real object.
 
-Mô hình đó cần class mục tiêu có thể được kế thừa và các phương thức cần intercept có thể override. Record final không đáp ứng điều kiện này.
+That model requires the target class to be subclassable and intercepted methods to be overridable. Final records do not satisfy these conditions.
 
-### 2.1. Proxy subclass hoạt động như thế nào?
+### 2.1. How Does a Subclass Proxy Work?
 
-Về mặt khái niệm, proxy dựa trên subclass có cấu trúc như sau:
+Conceptually, a subclass-based proxy has this structure:
 
 ```text
 Client
@@ -117,26 +117,26 @@ GeneratedSubclass extends TargetClass
   +-- delegate to target behavior
 ```
 
-Nếu `TargetClass` là final, khai báo `extends TargetClass` không hợp lệ. Record luôn final, vì vậy công cụ proxy không thể tạo subclass của record theo cách này.
+If `TargetClass` is `final`, `extends TargetClass` is illegal. Because records are always `final`, proxy tools cannot generate a subclass of a record in this way.
 
-Không có cấu hình CGLIB nào có thể làm một class final trở thành class có thể kế thừa. Nếu framework buộc dùng proxy class-based, record không thể đóng vai trò target class cho cơ chế đó.
+No CGLIB configuration can make a `final` class subclassable. If a framework forces class-based proxying, a record cannot serve as the target class for that mechanism.
 
-### 2.2. Spring AOP và CGLIB
+### 2.2. Spring AOP and CGLIB
 
-Spring AOP sử dụng hai cơ chế proxy phổ biến:
+Spring AOP uses two common proxying mechanisms:
 
-- **JDK dynamic proxy:** tạo object triển khai các interface được chỉ định và chuyển lời gọi qua `InvocationHandler`.
-- **CGLIB proxy:** tạo subclass của target class tại runtime và override các phương thức có thể override.
+- **JDK dynamic proxy:** generates an object implementing specified interfaces and forwards calls through an `InvocationHandler`.
+- **CGLIB proxy:** generates a subclass of the target class at runtime and overrides overridable methods.
 
-CGLIB không thể proxy class final vì không thể kế thừa class đó. Phương thức final cũng không thể được override để gắn advice. Spring cho phép cấu hình kiểu proxy, vì vậy cần kiểm tra chiến lược thực tế trong ứng dụng thay vì chỉ nhìn vào annotation.
+CGLIB cannot proxy a `final` class because it cannot subclass it. Final methods also cannot be overridden to attach advice. Spring lets you configure proxy modes, so inspect the actual proxy strategy in your application rather than relying solely on annotations.
 
-Nếu một record triển khai interface và Spring dùng JDK dynamic proxy, proxy có thể bọc target record thông qua interface. Nếu cấu hình ép dùng CGLIB, target record vẫn không thể được subclass.
+If a record implements an interface and Spring uses a JDK dynamic proxy, the proxy can wrap the record target through that interface. If configuration forces CGLIB, the record target still cannot be subclassed.
 
-### 2.3. JDK dynamic proxy có thể bọc một record qua interface
+### 2.3. JDK Dynamic Proxies Can Wrap a Record via an Interface
 
-JDK dynamic proxy không tạo subclass của record. Nó tạo một class proxy riêng triển khai interface, rồi ủy quyền lời gọi tới target.
+A JDK dynamic proxy does not subclass the record. It creates a separate proxy class implementing the interface, then delegates calls to the target.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -167,64 +167,64 @@ public final class PriceProxyDemo {
     }
 }
 ```
-Lời gọi `proxy.price()` được chuyển tới invocation handler, sau đó handler gọi phương thức trên target `FixedPrice`. Object proxy triển khai `PriceSource` nhưng không phải instance của `FixedPrice`.
+The call `proxy.price()` is routed to the invocation handler, which then invokes the method on the `FixedPrice` target. The proxy object implements `PriceSource`, yet is not an instance of `FixedPrice`.
 
-Đây là điểm quan trọng: interface-based proxy bọc một record mà không thay đổi bản chất final của record. Caller phải tham chiếu qua interface. Nếu code yêu cầu ép proxy về kiểu record cụ thể, nó sẽ thất bại.
+This is a key point: an interface-based proxy wraps a record without altering the record's `final` nature. Callers must reference it through the interface. If code attempts to cast the proxy to the concrete record type, it will fail.
 
-### 2.4. Khi nào interface proxy không đủ?
+### 2.4. When Is an Interface Proxy Not Enough?
 
-Interface proxy chỉ hiển thị các phương thức nằm trong interface. Nếu một phương thức của record không có trong interface, caller không thể gọi phương thức đó thông qua proxy.
+An interface proxy only exposes methods declared in the interface. If a record has methods not present on the interface, callers cannot invoke those methods through the proxy.
 
-Nếu API yêu cầu truyền object bằng kiểu concrete record, kiểm tra trực tiếp `instanceof FixedPrice` hoặc gọi phương thức cụ thể ngoài interface, interface proxy không còn trong suốt với caller.
+If an API requires passing objects by concrete record type, checks `instanceof FixedPrice` directly, or calls non-interface methods, an interface proxy is no longer transparent to callers.
 
-Khi cần interception cho một service, thường nên đặt interface ở ranh giới service và giữ record làm dữ liệu đầu vào/đầu ra. Không nên biến mọi record thành service chỉ để có thể áp dụng AOP.
+When service interception is needed, put interfaces at service boundaries and keep records as input/output data. Avoid turning every record into a service merely to apply AOP.
 
-## 3. Phân biệt proxy object với target object
+## 3. Distinguishing the Proxy Object from the Target Object
 
-Proxy và target là hai object có vai trò khác nhau:
+The proxy and the target are two objects with different roles:
 
-| Đặc điểm | Target record | Interface proxy |
+| Characteristic | Target record | Interface proxy |
 |---|---|---|
-| Kiểu runtime | Record class | Class proxy do JDK tạo |
-| Kế thừa record | Không có subclass | Không kế thừa record |
-| Triển khai interface | Có thể | Có triển khai interface được chỉ định |
-| Gọi accessor | Trực tiếp trên record | Qua invocation handler rồi ủy quyền |
-| `instanceof RecordType` | true | Thông thường false |
-| Dùng như value object | Có | Không nên thay thế target trong equality/value semantics |
+| Runtime type | Record class | JDK-generated proxy class |
+| Subclassing the record | Cannot be subclassed | Does not subclass the record |
+| Interface implementation | Possible | Implements specified interfaces |
+| Calling accessors | Directly on the record | Through invocation handler then delegated |
+| `instanceof RecordType` | `true` | Typically `false` |
+| Usable as value object | Yes | Should not replace target in equality/value semantics |
 
-Không nên đưa proxy vào nơi yêu cầu value object thật, chẳng hạn làm khóa Map dựa trên record type hoặc serialize một kiểu record cụ thể. Proxy có thể không giữ cùng class, identity, annotation hoặc metadata như target.
+Do not pass a proxy where a genuine value object is expected, such as a `Map` key relying on record type or when serializing a specific record class. Proxies may not preserve the same class, identity, annotations, or metadata as the target.
 
-Nếu cần log, đo thời gian hoặc kiểm tra quyền khi gọi service, đặt proxy ở ranh giới interface service. Dữ liệu record đi qua service dưới dạng tham số hoặc kết quả.
+If logging, timing, or authorization checks are needed on service calls, place the proxy at the service interface boundary. Record data flows through the service as arguments or return values.
 
-## 4. Record và mô hình entity có vòng đời mutable
+## 4. Records and Mutable-Lifecycle Entity Models
 
-Record thường mô tả giá trị. Entity trong ORM thường mô tả một đối tượng có identity và được persistence context quản lý qua nhiều trạng thái.
+Records typically model values. ORM entities typically model objects with identity managed by a persistence context across multiple states.
 
-Một entity có thể:
+An entity may be:
 
-- Được tạo mới và chưa được quản lý.
-- Được đưa vào persistence context.
-- Được thay đổi trong transaction.
-- Được đồng bộ xuống database khi flush.
-- Trở thành detached khi persistence context kết thúc hoặc entity bị detach.
-- Bị đánh dấu xóa và được xóa khi đồng bộ transaction.
+- Newly created and not yet managed.
+- Attached to a persistence context.
+- Mutated inside a transaction.
+- Synchronized to the database on flush.
+- Detached when the persistence context closes or the entity is detached.
+- Marked for removal and deleted when the transaction syncs.
 
-Với JPA/Hibernate, framework cần theo dõi entity, ánh xạ identity, quản lý quan hệ và có thể tạo proxy để lazy loading. Mô hình này khác với record là snapshot dữ liệu được tạo đầy đủ qua constructor.
+In JPA/Hibernate, the framework must track entities, map identities, manage associations, and potentially create proxies for lazy loading. This model contrasts with records, which are data snapshots fully constructed via canonical constructors.
 
-### 4.1. Entity thường cần khả năng được framework quản lý
+### 4.1. Entities Typically Need Framework-Manageable Capabilities
 
-Jakarta Persistence quy định entity class phải đáp ứng một số điều kiện:
+Jakarta Persistence specifies several requirements for entity classes:
 
-- Entity không được là record.
-- Entity phải là class không final.
-- Entity cần public hoặc protected constructor không tham số.
-- Các phương thức và persistent instance variable của entity không được final theo yêu cầu portable của specification.
+- An entity must not be a record.
+- An entity must be a non-`final` class.
+- An entity needs a `public` or `protected` no-argument constructor.
+- Entity methods and persistent instance variables must not be `final` per specification portability requirements.
 
-Những điều kiện này hỗ trợ persistence provider khởi tạo và quản lý entity, cũng như tạo proxy khi cần. Java sinh canonical constructor cho record chứ không sinh no-args constructor theo quy ước entity. Dù có thể tự khai báo constructor overload, record vẫn final và Jakarta Persistence 3.2 không cho chỉ định record làm entity.
+These rules enable persistence providers to instantiate and manage entities as well as generate proxies when needed. Java generates a canonical constructor for records rather than a no-arg entity constructor. Even if an overloaded constructor is written manually, records remain `final`, and Jakarta Persistence 3.2 prohibits designating records as entities.
 
-### 4.2. Ví dụ entity class có identity và trạng thái
+### 4.2. Example Entity Class with Identity and State
 
-Một entity đơn giản có thể được khai báo:
+A simple entity can be declared as:
 
 ```java
 import jakarta.persistence.Entity;
@@ -246,7 +246,7 @@ public class CustomerEntity {
     private String name;
 
     protected CustomerEntity() {
-        // Dành cho persistence provider.
+        // For the persistence provider.
     }
 
     public CustomerEntity(String name) {
@@ -274,39 +274,39 @@ public class CustomerEntity {
 }
 ```
 
-Class này không final và có protected no-args constructor. Phương thức `rename` thay đổi trạng thái entity có kiểm soát. `@Version` hỗ trợ optimistic locking để phát hiện cập nhật xung đột theo cơ chế của persistence provider.
+This class is non-`final` and has a `protected` no-args constructor. `rename` mutates entity state in a controlled manner. `@Version` supports optimistic locking to detect conflicting updates according to the persistence provider's mechanism.
 
-Ví dụ dùng field access vì annotation `@Id` nằm trên field. Trong ứng dụng thật, có thể chọn property access hoặc field access theo quy tắc mapping nhất quán.
+The example uses field access because `@Id` is placed on the field. In real applications, pick property access or field access consistently according to your mapping conventions.
 
-### 4.3. Entity được quản lý khác với một bản sao record
+### 4.3. Managed Entities Differ from Record Copies
 
-Ví dụ trong transaction:
+Example inside a transaction:
 
 ```java
 CustomerEntity customer = entityManager.find(CustomerEntity.class, customerId);
 
 customer.rename("Nguyen An");
 
-// Không cần tạo một CustomerEntity mới rồi gọi update.
-// Persistence context theo dõi entity đang managed.
+// No need to construct a new CustomerEntity and call update.
+// The persistence context tracks the managed entity.
 entityManager.flush();
 ```
 
-Khi entity đang managed, thay đổi trạng thái được persistence provider phát hiện và đồng bộ theo cơ chế dirty checking. Việc chính xác khi nào SQL được phát ra phụ thuộc flush mode, transaction và provider.
+While an entity is managed, state changes are detected and synchronized by the persistence provider via dirty checking. Exact timing of SQL emission depends on flush mode, transaction, and provider.
 
-Với record, cách cập nhật thường là tạo instance mới và truyền nó qua các tầng ứng dụng. Record không có persistence identity hoặc persistence context tự động theo dõi như entity.
+With records, updates normally create a new instance and pass it through application layers. Records have neither persistence identity nor automatic persistence-context tracking like entities.
 
-### 4.4. Entity không đồng nghĩa mọi field đều phải public setter
+### 4.4. Entities Do Not Mean Every Field Needs a Public Setter
 
-Entity có thể giữ field private và chỉ cung cấp phương thức nghiệp vụ để thay đổi trạng thái. Ví dụ `rename` kiểm tra tên trước khi gán. Không cần công khai setter cho mọi field nếu nghiệp vụ không cho phép cập nhật tùy ý.
+An entity can keep fields `private` and expose only business methods to change state. For instance, `rename` validates the name before assignment. There is no need to expose setters for every field when business rules disallow arbitrary updates.
 
-Tính mutable của entity có thể được kiểm soát qua phương thức nghiệp vụ, transaction và persistence context. Điểm khác biệt là object có identity và trạng thái sống qua một vòng đời persistence, không phải mọi code đều được phép sửa tự do.
+Entity mutability can be controlled through business methods, transactions, and the persistence context. The distinction is that the object has identity and state spanning a persistence lifecycle, not that arbitrary code is free to mutate it directly.
 
-## 5. Vì sao record không phải JPA entity portable?
+## 5. Why Are Records Not Portable JPA Entities?
 
-Jakarta Persistence 3.2 ghi rõ enum, record và interface không thể được chỉ định làm entity. Entity class phải không final và có constructor không tham số public hoặc protected.
+Jakarta Persistence 3.2 explicitly states that enums, records, and interfaces must not be designated as entities. Entity classes must be non-`final` and have a `public` or `protected` no-arg constructor.
 
-Vì vậy, khai báo sau không phải entity portable theo Jakarta Persistence:
+Therefore, the following declaration is not a portable entity under Jakarta Persistence:
 
 ```java
 import jakarta.persistence.Entity;
@@ -316,20 +316,20 @@ import jakarta.persistence.Id;
 public record CustomerEntity(Long id, String name) {}
 ```
 
-Không nên suy luận rằng một provider có thể đọc được record bằng reflection hoặc constructor thì record sẽ trở thành entity hợp lệ theo specification. Việc mapping có thể phụ thuộc provider-specific extension, phiên bản và giới hạn proxy/lifecycle; ứng dụng portable cần tuân theo hợp đồng chuẩn.
+Do not conclude that because a provider can inspect a record via reflection or constructor, the record becomes a valid entity under the specification. Mapping may rely on provider-specific extensions, versions, and proxy/lifecycle limitations; portable applications must follow the standard contract.
 
-Hibernate có tài liệu riêng về việc persist một số class final trong chế độ provider-specific, nhưng class final sẽ hạn chế proxy-based lazy loading. Điều đó không thay đổi quy tắc portable của Jakarta Persistence rằng record không được chỉ định làm entity. Hãy phân biệt khả năng riêng của provider với hợp đồng chuẩn khi thiết kế ứng dụng cần di chuyển giữa các persistence provider.
+Hibernate documents persisting certain `final` classes in provider-specific modes, yet `final` classes restrict proxy-based lazy loading. That does not alter Jakarta Persistence's portable rule prohibiting records from being designated as entities. Distinguish provider-specific capabilities from standard contracts when designing applications that may move across persistence providers.
 
-### 5.1. Record vẫn có vị trí trong Jakarta Persistence
+### 5.1. Records Still Have a Place in Jakarta Persistence
 
-Không dùng record làm entity không có nghĩa record không thể tham gia persistence model.
+Not using records as entities does not mean records cannot participate in the persistence model.
 
-Jakarta Persistence 3.2 cho phép record làm:
+Jakarta Persistence 3.2 allows records as:
 
-- **Embeddable value:** một giá trị nhúng trong entity, không có persistent identity riêng.
-- **Composite primary key class:** kiểu biểu diễn khóa chính gồm nhiều component.
+- **Embeddable values:** a value embedded in an entity, with no separate persistent identity.
+- **Composite primary key classes:** types representing multi-component primary keys.
 
-Ví dụ embeddable:
+Embeddable example:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -357,7 +357,7 @@ public record Address(
 }
 ```
 
-Entity có thể chứa Address như một giá trị:
+An entity can hold `Address` as a value:
 
 ```java
 import jakarta.persistence.Embedded;
@@ -394,13 +394,13 @@ public class SupplierEntity {
 }
 ```
 
-`Address` là value object bất biến theo giá trị; `SupplierEntity` vẫn là entity có identity và lifecycle do persistence context quản lý. Khi địa chỉ thay đổi, entity thay component Address bằng một giá trị mới.
+`Address` is an immutable value object compared by value; `SupplierEntity` remains an entity with identity and a lifecycle managed by the persistence context. When the address changes, the entity replaces its `Address` component with a new value.
 
-Lưu ý: hỗ trợ record làm embeddable được bổ sung trong Jakarta Persistence 3.2. Kiểm tra phiên bản API và persistence provider của ứng dụng trước khi sử dụng; không giả định các phiên bản cũ có cùng khả năng.
+Note: support for records as embeddables was added in Jakarta Persistence 3.2. Verify your application's API version and persistence provider before using it; do not assume older versions offer the same support.
 
-### 5.2. Record làm composite primary key
+### 5.2. Records as Composite Primary Keys
 
-Record cũng phù hợp để biểu diễn khóa ghép vì các component được đặt tên và equality được sinh theo giá trị:
+Records also suit composite keys because components are named and equality is generated by value:
 
 ```java
 import java.io.Serializable;
@@ -409,27 +409,27 @@ public record OrderId(String tenantCode, long orderNumber)
         implements Serializable {}
 ```
 
-Trong Jakarta Persistence 3.2, record có thể được dùng làm primary key class. Ví dụ trên minh họa kiểu khóa; mapping cụ thể với `@EmbeddedId` hoặc `@IdClass` cần tuân theo quy tắc của persistence version và provider đang dùng.
+In Jakarta Persistence 3.2, records can be used as primary key classes. This example illustrates the key type; exact mapping with `@EmbeddedId` or `@IdClass` must follow the rules of your persistence version and provider.
 
-Không nhầm composite key record với entity record. Khóa là value object dùng định danh entity; bản thân entity vẫn là class theo yêu cầu persistence.
+Do not confuse a composite key record with an entity record. The key is a value object identifying an entity; the entity itself remains a class meeting persistence requirements.
 
-## 6. Record phù hợp với value object, DTO và snapshot
+## 6. Records Fit Value Objects, DTOs, and Snapshots
 
-Record phù hợp khi dữ liệu:
+Records fit well when data:
 
-- Được tạo đầy đủ tại thời điểm khởi tạo.
-- Được so sánh theo giá trị component.
-- Không cần subclass để mở rộng trạng thái.
-- Không cần ORM quản lý identity và lifecycle trực tiếp.
-- Được truyền giữa các tầng hoặc lưu như một snapshot.
+- Is completely constructed at initialization time.
+- Is compared by component values.
+- Does not require subclassing to extend state.
+- Does not require ORM-managed identity and direct lifecycle tracking.
+- Is passed between layers or stored as a snapshot.
 
-Ví dụ response DTO:
+Example response DTO:
 
 ```java
 public record SupplierView(Long id, Address address) {}
 ```
 
-Chuyển entity sang DTO tại ranh giới:
+Converting entity to DTO at the boundary:
 
 ```java
 public final class SupplierMapper {
@@ -441,32 +441,32 @@ public final class SupplierMapper {
 }
 ```
 
-Đoạn mapper minh họa cách chuyển entity sang snapshot. DTO không cần giữ persistence proxy hoặc persistence context; nó mang dữ liệu cần thiết cho response.
+This mapper illustrates converting an entity into a snapshot. The DTO does not retain a persistence proxy or persistence context; it carries only the data needed for the response.
 
-Record cũng có thể biểu diễn kết quả truy vấn, message/event payload, cấu hình đã validate hoặc giá trị miền như Money, Address, DateRange.
+Records can also represent query results, message/event payloads, validated configurations, or domain values like `Money`, `Address`, and `DateRange`.
 
-## 7. Chọn kiểu dữ liệu theo vai trò
+## 7. Choosing Data Types by Role
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable choice | Reason |
 |---|---|---|
-| Dữ liệu request/response | Record DTO | Cấu trúc rõ, constructor validation, value equality |
-| Giá trị miền không có identity riêng | Record value object | Equality theo component, dễ tạo snapshot |
-| Entity được JPA quản lý | Class entity không final | Đáp ứng lifecycle, identity, proxy và persistence rules |
-| Giá trị nhúng trong entity | Record embeddable nếu Jakarta Persistence 3.2/provider hỗ trợ | Value không có identity riêng |
-| Khóa chính ghép | Record key class theo persistence version hỗ trợ | Component có tên và equality theo giá trị |
-| Service cần AOP | Service class triển khai interface | Có thể dùng JDK dynamic proxy |
-| Hợp đồng nhiều implementation | Interface | Cho phép record và class cùng triển khai |
-| Hành vi dùng chung có state | Composition hoặc class cơ sở phù hợp | Record không thể kế thừa class nghiệp vụ |
+| Request/response data | Record DTO | Clear structure, constructor validation, value equality |
+| Domain value without separate identity | Record value object | Component-based equality, easy snapshots |
+| JPA-managed entity | Non-final entity class | Satisfies lifecycle, identity, proxy, and persistence rules |
+| Value embedded in an entity | Record embeddable if Jakarta Persistence 3.2/provider supports it | Value without separate identity |
+| Composite primary key | Record key class per supported persistence version | Named components and value equality |
+| Service needing AOP | Service class implementing an interface | Can use JDK dynamic proxies |
+| Multi-implementation contract | Interface | Lets both records and classes implement it |
+| Shared behavior with state | Composition or appropriate base class | Records cannot extend business classes |
 
-Không chọn record chỉ vì nó ngắn hơn class. Hãy chọn theo semantics: value hay identity, snapshot hay lifecycle, constructor hoàn chỉnh hay object được framework quản lý.
+Do not pick a record simply because it is shorter than a class. Choose by semantics: value vs. identity, snapshot vs. lifecycle, complete construction vs. framework-managed object.
 
-## 8. Thiết kế thay thế cho kế thừa và class proxy
+## 8. Alternatives to Inheritance and Class Proxies
 
-Khi một hệ thống yêu cầu kế thừa hoặc proxy subclass, có một số cách thiết kế có thể dùng.
+When a system requires inheritance or subclass proxies, several design alternatives are available.
 
-### 8.1. Dùng interface cho hợp đồng
+### 8.1. Use Interfaces for Contracts
 
-Nếu cần nhiều implementation hoặc interface proxy:
+If multiple implementations or interface proxies are needed:
 
 ```java
 public interface SupplierReader {
@@ -474,11 +474,11 @@ public interface SupplierReader {
 }
 ```
 
-Một implementation service có thể đọc `SupplierEntity` rồi chuyển thành `SupplierView`. Framework có thể tạo JDK dynamic proxy triển khai `SupplierReader`. Record DTO là giá trị trả về, không cần bị proxy hoặc subclass.
+A service implementation can read `SupplierEntity` and convert it into `SupplierView`. The framework can create a JDK dynamic proxy implementing `SupplierReader`. The DTO record is the return value and needs neither proxying nor subclassing.
 
-### 8.2. Dùng composition thay cho base class
+### 8.2. Use Composition Instead of a Base Class
 
-Nếu record cần mang dữ liệu chung với một kiểu khác, đặt kiểu đó thành component:
+If a record must carry common fields shared with another type, include that type as a component:
 
 ```java
 import java.time.Instant;
@@ -492,11 +492,11 @@ public record DocumentSnapshot(
 ) {}
 ```
 
-Composition thể hiện rõ dữ liệu nào thuộc snapshot. Nó tránh việc cố đưa record vào một class hierarchy mà record không thể tham gia.
+Composition makes explicit which data belongs to the snapshot. It avoids trying to force records into class hierarchies they cannot join.
 
-### 8.3. Dùng decorator ở interface boundary
+### 8.3. Use Decorators at the Interface Boundary
 
-Nếu muốn thêm logging hoặc metrics cho một dịch vụ, có thể tạo decorator triển khai cùng interface:
+To add logging or metrics around a service, create a decorator implementing the same interface:
 
 ```java
 import java.util.Objects;
@@ -516,60 +516,60 @@ public final class LoggingSupplierReader implements SupplierReader {
 }
 ```
 
-Decorator không cần kế thừa class target. Nó giữ tham chiếu tới delegate và bổ sung hành vi ở ranh giới interface. Đây là cách rõ ràng khi không cần framework AOP.
+A decorator does not need to extend the target class. It holds a reference to a delegate and adds behavior at the interface boundary. This is a clean approach when an AOP framework is unnecessary.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu lầm | Thực tế | Cách xử lý |
+| Misconception | Reality | Fix |
 |---|---|---|
-| Record có thể kế thừa abstract class | Record luôn final và không có extends clause | Dùng interface hoặc composition |
-| Record không thể triển khai interface | Record có thể implements nhiều interface | Khai báo hợp đồng qua interface |
-| Mọi proxy đều cần subclass | JDK dynamic proxy triển khai interface | Dùng interface proxy nếu hợp đồng phù hợp |
-| CGLIB có thể proxy record nếu cấu hình đặc biệt | CGLIB cần subclass, record final | Chọn interface proxy hoặc decorator |
-| JDK proxy vẫn là instance của record target | Proxy là object khác triển khai interface | Dùng kiểu interface ở caller |
-| Record là JPA entity vì có constructor đầy đủ | Jakarta Persistence 3.2 cấm record làm entity | Dùng class entity và record làm DTO/value |
-| Record không dùng được với ORM | JPA 3.2 cho phép record làm embeddable và composite key class | Kiểm tra provider/version |
-| Entity phải có public setter cho mọi field | Có thể dùng field private và phương thức nghiệp vụ | Giữ mutation có kiểm soát |
-| Entity mutable và record bất biến có thể thay thế nhau trực tiếp | Identity/lifecycle khác value/snapshot | Chuyển đổi tại ranh giới |
+| Records can extend abstract classes | Records are always `final` and have no `extends` clause | Use interfaces or composition |
+| Records cannot implement interfaces | Records can implement multiple interfaces | Declare contracts via interfaces |
+| Every proxy requires subclassing | JDK dynamic proxies implement interfaces | Use interface proxies when the contract fits |
+| CGLIB can proxy records with special config | CGLIB needs subclassing; records are `final` | Choose interface proxies or decorators |
+| A JDK proxy is still an instance of the target record | The proxy is a separate object implementing the interface | Reference via the interface type at call sites |
+| Records work as JPA entities because they have full constructors | Jakarta Persistence 3.2 forbids records as entities | Use entity classes, and records as DTOs/values |
+| Records cannot be used with ORMs at all | JPA 3.2 allows records as embeddables and composite key classes | Check provider and version |
+| Entities must have public setters for all fields | Can use private fields and business methods | Keep mutation controlled |
+| Mutable entities and immutable records are directly interchangeable | Identity/lifecycle differs from value/snapshot | Convert at boundaries |
 
-## 10. Checklist chọn record, proxy và entity
+## 10. Checklist for Choosing Records, Proxies, and Entities
 
-Trước khi chọn kiểu dữ liệu, hãy kiểm tra:
+Before selecting a type, verify:
 
-1. Kiểu này đại diện giá trị hay entity có identity?
-2. Nó có cần kế thừa một class nghiệp vụ không?
-3. Framework proxy dùng JDK interface proxy hay subclass proxy?
-4. Có cần proxy được cast về concrete type không?
-5. Nếu dùng ORM, persistence specification và provider có hỗ trợ đúng vai trò của record không?
-6. Có cần lazy loading, dirty checking hoặc lifecycle callbacks không?
-7. Component record có phải snapshot đầy đủ và hợp lệ ngay khi tạo không?
-8. Có thể dùng interface hoặc composition để biểu đạt hợp đồng không?
-9. DTO có đang giữ proxy/entity thay vì dữ liệu đã tách khỏi persistence context không?
-10. Phiên bản Jakarta Persistence/provider có hỗ trợ record embeddable hoặc composite key cần dùng không?
+1. Does this type represent a value or an entity with identity?
+2. Does it need to extend a business class?
+3. Does the proxy framework use JDK interface proxies or subclass proxies?
+4. Does anything need to cast a proxy to a concrete type?
+5. If using an ORM, do the persistence specification and provider support the record's intended role?
+6. Are lazy loading, dirty checking, or lifecycle callbacks required?
+7. Are record components a complete, valid snapshot immediately on construction?
+8. Can interfaces or composition express the contract?
+9. Are DTOs holding proxies/entities instead of data detached from the persistence context?
+10. Does your Jakarta Persistence/provider version support record embeddables or composite keys if used?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Giới hạn kế thừa:** Tạo record `CustomerId` và thử viết class kế thừa nó. Quan sát lỗi biên dịch. Sau đó định nghĩa interface `Identified` và cho record triển khai interface.
+**Exercise 1 — Inheritance constraints:** Create `CustomerId` as a record and try writing a class that extends it. Observe the compiler error. Then define an `Identified` interface and have the record implement it.
 
-**Bài 2 — JDK dynamic proxy:** Tạo interface `PriceSource` và record `FixedPrice`. Dùng `Proxy.newProxyInstance` để bọc target record. Kiểm tra `instanceof PriceSource` và `instanceof FixedPrice`, giải thích kết quả.
+**Exercise 2 — JDK dynamic proxy:** Create a `PriceSource` interface and a `FixedPrice` record. Use `Proxy.newProxyInstance` to wrap the target record. Test `instanceof PriceSource` and `instanceof FixedPrice`, and explain the results.
 
-**Bài 3 — Spring AOP:** Tạo một service interface và một implementation. So sánh interface-based proxy với class-based proxy. Giải thích tại sao record không thể là target cho CGLIB subclass proxy.
+**Exercise 3 — Spring AOP:** Create a service interface and an implementation. Compare interface-based proxies with class-based proxies. Explain why a record cannot serve as a target for CGLIB subclass proxies.
 
-**Bài 4 — Entity và value object:** Tạo `SupplierEntity` có ID và phương thức thay đổi địa chỉ. Tạo `SupplierView` record để trả dữ liệu ra API. Viết mapper và giải thích vòng đời của hai object.
+**Exercise 4 — Entities and value objects:** Create `SupplierEntity` with an ID and a method to change its address. Create a `SupplierView` record to return data from an API. Write a mapper and explain the lifecycles of both objects.
 
-**Bài 5 — Persistence record:** Dựa trên Jakarta Persistence 3.2, tạo record `Address` làm embeddable hoặc record khóa ghép. Phân biệt kiểu đó với entity class có identity và persistence lifecycle.
-
----
-
-## Tài liệu tham khảo
-
-- [Java Language Specification, Java SE 16 — Record Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html): record class là final và có superclass trực tiếp là `java.lang.Record`.
-- [Java SE API — java.lang.reflect.Proxy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Proxy.html): dynamic proxy triển khai các interface được chỉ định.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): record không được chỉ định làm entity; entity class cần non-final và no-args constructor, đồng thời record có thể làm embeddable.
-- [Jakarta Persistence 3.2 Specification — Embeddable Classes](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#embeddable-classes): record có thể làm embeddable.
-- [Spring Framework Reference — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html): Spring AOP sử dụng JDK dynamic proxy hoặc CGLIB; CGLIB không thể proxy class final.
-- [Hibernate ORM User Guide — Prefer non-final classes](https://docs.hibernate.org/stable/orm/userguide/html_single/): class final làm hạn chế proxy cho lazy loading; hướng dẫn về entity và embeddable.
+**Exercise 5 — Persistence records:** Based on Jakarta Persistence 3.2, create an `Address` record as an embeddable or a composite key record. Contrast that type with an entity class having identity and a persistence lifecycle.
 
 ---
 
-**Ghi nhớ:** Record là value-oriented và final; entity ORM thường cần identity, persistence lifecycle và khả năng được provider quản lý. Proxy subclass không thể kế thừa record, nhưng interface proxy có thể bọc target record nếu record triển khai interface. Hãy dùng record cho DTO, value object, snapshot, embeddable hoặc composite key theo phiên bản persistence hỗ trợ; dùng class entity riêng cho đối tượng có lifecycle được ORM quản lý.
+## References
+
+- [Java Language Specification, Java SE 16 — Record Classes](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html): record classes are `final` and have `java.lang.Record` as their direct superclass.
+- [Java SE API — java.lang.reflect.Proxy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Proxy.html): dynamic proxies implement specified interfaces.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): records must not be designated as entities; entity classes require non-`final` and no-args constructor, while records can be embeddables.
+- [Jakarta Persistence 3.2 Specification — Embeddable Classes](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#embeddable-classes): records can serve as embeddables.
+- [Spring Framework Reference — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html): Spring AOP uses JDK dynamic proxies or CGLIB; CGLIB cannot proxy `final` classes.
+- [Hibernate ORM User Guide — Prefer non-final classes](https://docs.hibernate.org/stable/orm/userguide/html_single/): `final` classes restrict proxies for lazy loading; guidance on entities and embeddables.
+
+---
+
+**Remember:** Records are value-oriented and `final`; ORM entities typically require identity, a persistence lifecycle, and provider manageability. Subclass proxies cannot extend records, though interface proxies can wrap record targets if the record implements an interface. Use records for DTOs, value objects, snapshots, embeddables, or composite keys as supported by your persistence version; use dedicated entity classes for objects with ORM-managed lifecycles.

@@ -1,93 +1,93 @@
-# Chọn bản phân phối JDK hỗ trợ musl còn được bảo trì
+# Choosing a Maintained musl-Supported JDK Distribution
 
-Khi chạy Java trên Alpine Linux, cần chọn một bản phân phối JDK có binary được xây dựng và kiểm thử cho `musl libc`. Một JDK chỉ ghi chung là hỗ trợ Linux hoặc có thể chạy trên container không đủ để chứng minh nó tương thích với Alpine. Hãy kiểm tra ma trận nền tảng, lịch cập nhật bảo mật, thời hạn hỗ trợ của phiên bản Java, kiến trúc CPU và các image tag do chính nhà cung cấp duy trì.
+When running Java on Alpine Linux, you need to select a JDK distribution with binaries built and tested for `musl libc`. A JDK that merely states general Linux support or container compatibility is not sufficient proof of Alpine compatibility. Check the platform matrix, security update schedule, support end dates for the Java version, CPU architecture, and image tags maintained directly by the vendor.
 
-Tại thời điểm cập nhật bài học (tháng 11/2026), các lựa chọn thực tế cho ứng dụng mới gồm Eclipse Temurin, Amazon Corretto và BellSoft Liberica. Java 25 là LTS mới nhất; Java 21 vẫn là LTS phù hợp nếu ứng dụng hoặc thư viện chưa sẵn sàng nâng lên Java 25. Java 16 là feature release đã kết thúc hỗ trợ thông thường, vì vậy không nên chọn JDK 16 cho triển khai production mới chỉ để giữ đúng phiên bản của bài học.
+As of this lesson update (November 2026), practical options for new applications include Eclipse Temurin, Amazon Corretto, and BellSoft Liberica. Java 25 is the latest LTS; Java 21 remains a suitable LTS if the application or its libraries are not yet ready to upgrade to Java 25. Java 16 is a feature release that has reached the end of regular support, so do not choose JDK 16 for new production deployments merely to match the version of this lesson.
 
-## 1. Tiêu chí chọn một JDK musl được duy trì
+## 1. Criteria for choosing a maintained musl JDK
 
-Một bản phân phối phù hợp cần đáp ứng đồng thời các tiêu chí sau:
+A suitable distribution should simultaneously meet the following criteria:
 
-1. **Có bản dựng musl được công bố rõ ràng:** tài liệu phải chỉ rõ Alpine/musl hoặc Linux musl, không suy ra từ một tag Linux chung.
-2. **Còn nhận bản vá:** nhà cung cấp vẫn phát hành CPU/security update cho major version đang chọn và cho image/base OS tương ứng.
-3. **Có thời hạn hỗ trợ phù hợp:** ưu tiên LTS cho dịch vụ cần vận hành lâu dài; kiểm tra ngày kết thúc hỗ trợ của chính nhà cung cấp.
-4. **Đúng kiến trúc:** xác nhận image có `linux/amd64`, `linux/arm64` hoặc kiến trúc mà cụm máy thực tế sử dụng.
-5. **Phụ thuộc native tương thích:** JNI, JNA, agent, thư viện `.so` và executable phụ trợ phải hoạt động với musl.
-6. **Mức hỗ trợ phù hợp:** phân biệt hỗ trợ cộng đồng với hỗ trợ thương mại có SLA hoặc hợp đồng xử lý sự cố.
-7. **Image có thể cập nhật và kiểm soát:** dùng tag cụ thể, theo dõi digest, quét lỗ hổng và có lịch nâng bản vá.
+1. **Clearly published musl builds:** documentation must explicitly specify Alpine/musl or Linux musl, rather than inferring from a generic Linux tag.
+2. **Still receiving patches:** the vendor still publishes CPU/security updates for the selected major version and corresponding image/base OS.
+3. **Appropriate support window:** prefer LTS for services requiring long-term operation; verify the vendor's exact end-of-support date.
+4. **Right architecture:** confirm the image provides `linux/amd64`, `linux/arm64`, or whatever architecture your actual cluster uses.
+5. **Compatible native dependencies:** JNI, JNA, agents, `.so` libraries, and helper executables must work with musl.
+6. **Appropriate support level:** distinguish between community support and commercial support with SLAs or incident-handling contracts.
+7. **Updatable and controllable image:** use specific tags, track digests, scan for vulnerabilities, and follow a patch upgrade schedule.
 
-Không nên chỉ nhìn vào kích thước image hoặc tên thương hiệu. Một image nhỏ nhưng không có bản vá phù hợp, thiếu kiến trúc cần triển khai hoặc không chạy được native dependency sẽ làm tăng chi phí vận hành.
+Do not judge solely by image size or brand name. A small image without proper patches, missing the target deployment architecture, or unable to run native dependencies will increase operational costs.
 
-## 2. Những lựa chọn đang có bản dựng Alpine/musl
+## 2. Current options with Alpine/musl builds
 
 ### Eclipse Temurin
 
-Eclipse Temurin do Adoptium phát hành. Docker Official Images hiện có các tag Alpine cho Java 17, 21 và 25, với cả biến thể JDK và JRE. Ví dụ tag Java 25 gồm:
+Eclipse Temurin is published by Adoptium. Docker Official Images currently provide Alpine tags for Java 17, 21, and 25, with both JDK and JRE variants. Example Java 25 tags include:
 
 ```text
 eclipse-temurin:25-jdk-alpine-3.24
 eclipse-temurin:25-jre-alpine-3.24
 ```
 
-Có thể ghim patch release cụ thể, ví dụ `25.0.5.1_2-jdk-alpine-3.24`, thay vì chỉ dùng tag major `25-jdk-alpine`. Adoptium công bố lịch cập nhật theo chu kỳ OpenJDK và cam kết hỗ trợ các bản LTS ít nhất bốn năm. Hỗ trợ trực tiếp của Adoptium là hỗ trợ cộng đồng; nếu cần SLA thương mại, cần chọn nhà cung cấp dịch vụ hỗ trợ Temurin được Adoptium liệt kê.
+You can pin a specific patch release, such as `25.0.5.1_2-jdk-alpine-3.24`, instead of only using a major tag like `25-jdk-alpine`. Adoptium publishes its update schedule following the OpenJDK cycle and commits to supporting LTS releases for at least four years. Direct support from Adoptium is community support; if a commercial SLA is needed, choose a Temurin support provider listed by Adoptium.
 
-Temurin phù hợp khi đội phát triển muốn một bản OpenJDK phổ biến, quy trình phát hành minh bạch và image JDK/JRE Alpine có sẵn. Nên kiểm tra lại tag theo kiến trúc và phiên bản Alpine đích trước mỗi lần nâng cấp.
+Temurin fits well when a development team wants a widely used OpenJDK build, a transparent release process, and ready-made Alpine JDK/JRE images. Check tags by target architecture and Alpine version before each upgrade.
 
 ### Amazon Corretto
 
-Amazon Corretto là bản phân phối OpenJDK miễn phí, có lịch LTS do AWS công bố. AWS xác nhận các bản Corretto 17, 21 và 25 hỗ trợ Linux dùng musl trên Alpine Linux 3.21 trở lên. Docker Official Images có tag JDK theo từng phiên bản Alpine, ví dụ:
+Amazon Corretto is a no-cost OpenJDK distribution with an LTS schedule published by AWS. AWS confirms that Corretto 17, 21, and 25 support Linux using musl on Alpine Linux 3.21 and later. Docker Official Images provide JDK tags per Alpine version, for example:
 
 ```text
 amazoncorretto:25-alpine3.24-jdk
 amazoncorretto:21-alpine3.24-jdk
 ```
 
-Theo lịch hỗ trợ Corretto được AWS công bố tại thời điểm cập nhật bài học, Corretto 25 LTS dự kiến nhận bản cập nhật đến tháng 7/2032 và kết thúc hỗ trợ vào tháng 10/2032; Corretto 21 LTS dự kiến kết thúc hỗ trợ vào tháng 10/2030. AWS lên kế hoạch cập nhật định kỳ hàng quý và có thể phát hành bản sửa lỗi khẩn cấp ngoài chu kỳ này.
+According to the Corretto support calendar published by AWS at the time of this lesson update, Corretto 25 LTS is scheduled to receive updates until July 2032 and reach end of support in October 2032; Corretto 21 LTS is scheduled to reach end of support in October 2030. AWS plans quarterly scheduled updates and may issue out-of-band emergency fixes.
 
-Corretto là lựa chọn đáng cân nhắc khi cần LTS miễn phí có lịch hỗ trợ dài, đặc biệt với workload chạy trên AWS. Tuy vậy, vẫn phải kiểm tra đúng tag Alpine và phiên bản Alpine được hỗ trợ; một image Corretto dựa trên Amazon Linux hoặc Debian không phải là image musl.
+Corretto is worth considering when you need a free LTS with a long support window, especially for workloads running on AWS. Even so, verify the exact Alpine tag and supported Alpine version; a Corretto image based on Amazon Linux or Debian is not a musl image.
 
 ### BellSoft Liberica JDK
 
-BellSoft cung cấp image Liberica JDK và JRE cho Alpine, trong đó có repository nêu rõ biến thể musl:
+BellSoft provides Liberica JDK and JRE images for Alpine, including a repository that explicitly specifies the musl variant:
 
 ```text
 bellsoft/liberica-openjdk-alpine-musl:25
 bellsoft/liberica-openjre-alpine-musl:25
 ```
 
-BellSoft công bố image cho x86_64 và AArch64/arm64. Danh sách tag có các dòng LTS như Java 17, 21 và 25; repository Alpine musl được cập nhật thường xuyên. BellSoft cũng cung cấp các lựa chọn hỗ trợ Liberica thương mại. Nếu cần hợp đồng hỗ trợ, hãy xác nhận phiên bản Java, hệ điều hành, kiến trúc và thời gian phản hồi được bao gồm trong gói hỗ trợ cụ thể.
+BellSoft publishes images for x86_64 and AArch64/arm64. Tag lists include LTS lines such as Java 17, 21, and 25; the Alpine musl repository is updated regularly. BellSoft also offers commercial Liberica support options. If a support contract is needed, confirm the Java version, operating system, architecture, and response times covered by the specific support plan.
 
-Liberica phù hợp khi cần lựa chọn image musl rõ ràng, cần nhiều tùy chọn registry hoặc muốn đánh giá hỗ trợ từ nhà cung cấp JDK. Khi sử dụng, nên kiểm tra tag và digest của đúng repository `alpine-musl`, tránh nhầm với repository Alpine hoặc Linux có cấu hình libc khác.
+Liberica is suitable when you need an explicit musl image option, multiple registry options, or want to evaluate direct JDK vendor support. When using it, verify the tag and digest of the exact `alpine-musl` repository to avoid confusing it with Alpine or Linux repositories configured with a different libc.
 
-## 3. So sánh theo nhu cầu vận hành
+## 3. Comparison by operational needs
 
-| Bản phân phối | Ví dụ tag Alpine/musl | Chính sách hỗ trợ đáng chú ý | Phù hợp khi |
+| Distribution | Example Alpine/musl tag | Notable support policy | Suitable when |
 |---|---|---|---|
-| Eclipse Temurin | `eclipse-temurin:25-jdk-alpine-3.24` | LTS được Adoptium hỗ trợ ít nhất 4 năm; hỗ trợ cộng đồng, SLA qua đối tác | Muốn bản OpenJDK phổ biến, image JDK/JRE rõ ràng và cộng đồng rộng |
-| Amazon Corretto | `amazoncorretto:25-alpine3.24-jdk` | Corretto 25 LTS dự kiến cập nhật đến 2032; cập nhật định kỳ miễn phí | Cần thời hạn LTS dài, đặc biệt trong môi trường AWS |
-| BellSoft Liberica | `bellsoft/liberica-openjdk-alpine-musl:25` | Có image musl cho x86_64/arm64 và tùy chọn hỗ trợ thương mại | Cần repository musl chuyên biệt hoặc muốn đánh giá hỗ trợ trực tiếp từ nhà cung cấp |
+| Eclipse Temurin | `eclipse-temurin:25-jdk-alpine-3.24` | LTS supported by Adoptium for at least 4 years; community support, SLAs via partners | Want a popular OpenJDK build, clear JDK/JRE images, and a broad community |
+| Amazon Corretto | `amazoncorretto:25-alpine3.24-jdk` | Corretto 25 LTS scheduled for updates until 2032; free regular updates | Need a long LTS timeframe, especially in AWS environments |
+| BellSoft Liberica | `bellsoft/liberica-openjdk-alpine-musl:25` | Has musl images for x86_64/arm64 and commercial support options | Need a dedicated musl repository or want to evaluate direct vendor support |
 
-Các tag trong bảng là ví dụ có thật trong danh sách image tại thời điểm viết, không phải lời cam kết tag sẽ tồn tại vĩnh viễn. Tag major như `25` có thể trỏ đến patch mới sau này. Với build production có yêu cầu tái lập, hãy ghim patch release và digest sau khi kiểm thử.
+The tags in the table are real examples from image listings at the time of writing, not a guarantee that those tags will exist forever. Major tags like `25` may point to newer patches later. For production builds requiring reproducibility, pin the patch release and digest after testing.
 
-## 4. Nên chọn Java 25 LTS hay Java 21 LTS?
+## 4. Should you choose Java 25 LTS or Java 21 LTS?
 
-Java 25 là LTS hiện hành và là điểm bắt đầu hợp lý cho hệ thống mới nếu framework, thư viện, agent và công cụ build đều hỗ trợ. Java 21 vẫn là lựa chọn LTS tốt khi ứng dụng đang chạy ổn định trên 21 hoặc một dependency chưa tương thích với 25.
+Java 25 is the current LTS and is a sensible starting point for new systems if frameworks, libraries, agents, and build tools all support it. Java 21 remains a solid LTS choice when an application is already running stably on 21 or a dependency is not yet compatible with 25.
 
-| Phiên bản | Tình trạng | Hướng sử dụng |
+| Version | Status | Usage guidance |
 |---|---|---|
-| Java 25 | LTS hiện hành | Ưu tiên cho dự án mới sau khi kiểm tra tương thích |
-| Java 21 | LTS đang được duy trì | Dùng cho hệ thống cần giữ nền tảng 21 hoặc cần lộ trình nâng cấp từng bước |
-| Java 17 | LTS cũ hơn, vẫn có nhà cung cấp duy trì | Dùng khi framework hoặc sản phẩm còn yêu cầu 17; lập kế hoạch nâng cấp |
-| Java 27 | Feature release, không phải LTS | Chỉ chọn khi có lý do dùng feature mới và chấp nhận chu kỳ nâng cấp ngắn |
-| Java 16 | Đã hết vòng đời hỗ trợ thông thường | Không dùng làm runtime production mới |
+| Java 25 | Current LTS | Prefer for new projects after verifying compatibility |
+| Java 21 | Maintained LTS | Use for systems that need to stay on 21 or require a staged upgrade path |
+| Java 17 | Older LTS, still vendor-maintained | Use when a framework or product still requires 17; plan an upgrade |
+| Java 27 | Feature release, non-LTS | Choose only when there is a specific reason to use new features and a short upgrade cycle is acceptable |
+| Java 16 | End of regular support lifecycle | Do not use as a new production runtime |
 
-Đừng suy ra lịch hỗ trợ của một JDK từ lịch upstream chung. Mỗi nhà cung cấp có thể cam kết thời gian cập nhật khác nhau. Ví dụ, Adoptium công bố thời gian hỗ trợ LTS tối thiểu bốn năm, trong khi AWS công bố lịch riêng cho từng bản Corretto. Hãy ghi rõ nhà cung cấp và ngày kết thúc hỗ trợ trong hồ sơ vận hành của ứng dụng.
+Do not infer a JDK's support schedule from the general upstream schedule. Different vendors may commit to different update windows. For example, Adoptium publishes a minimum four-year LTS support window, whereas AWS publishes separate schedules for each Corretto release. Document the vendor and end-of-support date in the application's operational records.
 
-## 5. Chọn JDK hay JRE image?
+## 5. Choosing a JDK or JRE image?
 
-JDK cần thiết ở giai đoạn biên dịch và khi ứng dụng cần các công cụ như `javac`, `jlink`, `jcmd` hoặc `jstack`. Runtime production chỉ cần chạy ứng dụng thường có thể dùng JRE image hoặc runtime tùy chỉnh để giảm các công cụ không cần thiết.
+A JDK is required during compilation and when the application needs tools such as `javac`, `jlink`, `jcmd`, or `jstack`. A production runtime that only needs to run the application can typically use a JRE image or a custom runtime to reduce unnecessary tooling.
 
-Với Temurin, có tag JDK và JRE Alpine riêng. Ví dụ Dockerfile multi-stage:
+With Temurin, separate Alpine JDK and JRE tags are available. Multi-stage Dockerfile example:
 
 ```dockerfile
 FROM eclipse-temurin:25.0.5.1_2-jdk-alpine-3.24 AS build
@@ -102,15 +102,15 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Hai stage dùng cùng dòng Java và cùng phiên bản Alpine, giúp tránh khác biệt môi trường libc giữa lúc build và lúc chạy. Nếu ứng dụng có JNI, thư viện native hoặc agent, cần xác nhận các file native được build cho đúng kiến trúc và musl của runtime stage.
+Both stages use the same Java line and the same Alpine version, avoiding libc environment differences between build time and runtime. If the application uses JNI, native libraries, or agents, confirm that the native files are built for the exact architecture and musl of the runtime stage.
 
-Không phải nhà cung cấp nào cũng công bố cùng một bộ tag JDK/JRE cho mọi major version và kiến trúc. Trước khi dùng JRE tag, hãy kiểm tra tag đó thực sự tồn tại. Nếu cần tự tạo runtime bằng `jlink`, dùng JDK đúng target musl để tạo runtime image.
+Not every vendor publishes the same set of JDK/JRE tags for every major version and architecture. Before using a JRE tag, verify that the tag actually exists. If you need to create a custom runtime with `jlink`, use a JDK targeting musl to build the runtime image.
 
-## 6. Kiểm tra tag, kiến trúc và libc trước khi chốt
+## 6. Verifying tag, architecture, and libc before finalizing
 
-Không nên chọn tag chỉ vì tên có chữ `alpine`. Hãy xác nhận image thuộc đúng nhà cung cấp, phiên bản Java, phiên bản Alpine và kiến trúc cần dùng.
+Do not choose a tag merely because its name contains `alpine`. Confirm that the image belongs to the right vendor, Java version, Alpine version, and target architecture.
 
-Ví dụ với Temurin:
+Example with Temurin:
 
 ```sh
 docker pull eclipse-temurin:25-jdk-alpine-3.24
@@ -118,86 +118,86 @@ docker run --rm eclipse-temurin:25-jdk-alpine-3.24 java -version
 docker run --rm eclipse-temurin:25-jdk-alpine-3.24 sh -c "ldd --version; apk info musl; uname -m"
 ```
 
-Kiểm tra manifest nhiều kiến trúc:
+Inspect multi-architecture manifest:
 
 ```sh
 docker buildx imagetools inspect eclipse-temurin:25-jdk-alpine-3.24
 ```
 
-Với Corretto, có thể kiểm tra tag cụ thể trong Docker Official Images và chạy tương tự:
+With Corretto, you can inspect the specific tag in Docker Official Images and run similarly:
 
 ```sh
 docker pull amazoncorretto:25-alpine3.24-jdk
 docker run --rm amazoncorretto:25-alpine3.24-jdk java -version
 ```
 
-Với Liberica, chọn đúng repository musl:
+With Liberica, select the right musl repository:
 
 ```sh
 docker pull bellsoft/liberica-openjdk-alpine-musl:25
 docker run --rm bellsoft/liberica-openjdk-alpine-musl:25 java -version
 ```
 
-Các lệnh này xác nhận image tải được và JVM khởi động. Chúng chưa chứng minh toàn bộ ứng dụng tương thích; vẫn cần chạy integration test với thư viện native thực tế.
+These commands confirm that the image pulls and the JVM starts. They do not prove the entire application is compatible; you still need to run integration tests with actual native libraries.
 
-## 7. Kiểm tra lịch bảo trì và quy trình cập nhật
+## 7. Checking maintenance schedules and update processes
 
-Một image có tag mới không tự động có nghĩa mọi thành phần bên trong đều được vá. Hãy theo dõi cả JDK, base Alpine, package hệ thống và native dependency.
+An image with a new tag does not automatically mean every component inside is patched. Track the JDK, Alpine base, system packages, and native dependencies.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Ghi lại vendor, major version, tag đầy đủ, digest, kiến trúc và base Alpine.
-2. Đăng ký lịch theo dõi CPU/security release của nhà cung cấp JDK.
-3. Theo dõi bản vá của Alpine và cập nhật package hệ thống khi cần.
-4. Quét image bằng công cụ bảo mật của tổ chức, sau đó phân loại CVE theo package thực tế và khả năng khai thác.
-5. Build lại image từ tag/digest mới, chạy unit test và integration test trong đúng container musl.
-6. Triển khai canary hoặc theo từng nhóm workload, theo dõi lỗi khởi động, nạp thư viện native, TLS, DNS và hiệu năng.
-7. Lưu digest đã triển khai để có thể tái lập hoặc rollback.
+1. Record the vendor, major version, full tag, digest, architecture, and Alpine base.
+2. Subscribe to the JDK vendor's CPU/security release schedule.
+3. Track Alpine patches and update system packages when needed.
+4. Scan images with your organization's security tooling, then triage CVEs by actual package and exploitability.
+5. Rebuild the image from the new tag/digest, and run unit and integration tests inside the exact musl container.
+6. Deploy via canary or workload groups, monitoring startup errors, native library loading, TLS, DNS, and performance.
+7. Store the deployed digest for reproducibility or rollback.
 
-Ví dụ, tag `25-jdk-alpine-3.24` có thể được cập nhật sang patch JDK mới trong khi tên tag giữ nguyên. Vì vậy, chỉ ghim major tag là chưa đủ để tái lập chính xác một bản build. Có thể dùng tag patch cụ thể kết hợp digest; vẫn cần cập nhật digest theo chu kỳ vá bảo mật.
+For example, the tag `25-jdk-alpine-3.24` can be updated to a new JDK patch while the tag name remains unchanged. Therefore, pinning only a major tag is not enough to accurately reproduce a build. Use a specific patch tag combined with a digest; still update the digest on your security patch cycle.
 
-## 8. Những trường hợp nên chọn image glibc
+## 8. When to choose a glibc image
 
-Nếu một thư viện native thiết yếu chỉ phát hành binary glibc, hoặc nhà cung cấp không hỗ trợ musl cho kiến trúc cần dùng, hãy chọn bản phân phối JDK trên image glibc như Debian, Ubuntu hoặc UBI. Không nên cố giữ Alpine bằng cách chép thư viện glibc vào image musl hay cài lớp tương thích mà chưa có xác nhận từ nhà cung cấp.
+If an essential native library only publishes glibc binaries, or if the vendor does not support musl for the required architecture, choose a JDK distribution on a glibc image such as Debian, Ubuntu, or UBI. Do not try to stick with Alpine by copying glibc libraries into a musl image or installing compatibility layers without vendor confirmation.
 
-Trước khi quyết định, lập danh sách các thành phần native:
+Before deciding, list all native components:
 
-- JNI/JNA do ứng dụng hoặc thư viện bên thứ ba cung cấp.
-- Java agent, profiler và APM agent.
-- Native transport, thư viện nén, ảnh, mật mã hoặc database client.
-- Executable được gọi qua `ProcessBuilder`.
-- Công cụ giám sát và chẩn đoán có binary native.
+- JNI/JNA provided by the application or third-party libraries.
+- Java agents, profilers, and APM agents.
+- Native transports, compression, imaging, cryptography, or database client libraries.
+- Executables invoked via `ProcessBuilder`.
+- Monitoring and diagnostic tools with native binaries.
 
-Nếu bất kỳ thành phần bắt buộc nào không có bản musl được duy trì, image glibc thường là lựa chọn dễ vận hành và hỗ trợ hơn.
+If any required component lacks a maintained musl build, a glibc image is usually easier to operate and support.
 
-## 9. Quyết định mẫu
+## 9. Sample decision rules
 
-Với một dịch vụ mới, có thể áp dụng quy tắc sau:
+For a new service, the following rules can be applied:
 
-- Chọn Java 25 LTS nếu framework và các dependency đã xác nhận tương thích.
-- Chọn Corretto 25 nếu ưu tiên lịch LTS dài, cập nhật miễn phí và hệ sinh thái AWS.
-- Chọn Temurin 25 nếu muốn bản OpenJDK cộng đồng phổ biến và image Alpine JDK/JRE rõ ràng.
-- Chọn Liberica 25 nếu cần repository musl chuyên biệt hoặc cần đánh giá lựa chọn hỗ trợ thương mại của BellSoft.
-- Chọn Java 21 LTS nếu chưa thể nâng ứng dụng lên 25.
-- Chọn image glibc nếu native stack không hỗ trợ musl.
+- Choose Java 25 LTS if frameworks and dependencies have confirmed compatibility.
+- Choose Corretto 25 if a long LTS schedule, no-cost updates, and the AWS ecosystem are priorities.
+- Choose Temurin 25 if you want a popular community OpenJDK build and clear Alpine JDK/JRE images.
+- Choose Liberica 25 if you need a dedicated musl repository or want to evaluate BellSoft's commercial support options.
+- Choose Java 21 LTS if the application cannot yet upgrade to 25.
+- Choose a glibc image if the native stack does not support musl.
 
-Đây là điểm khởi đầu để đánh giá, không thay thế việc kiểm thử ứng dụng và xác nhận điều khoản hỗ trợ của nhà cung cấp. Kết quả lựa chọn cần ghi rõ phiên bản Java, vendor, tag/digest, Alpine version, kiến trúc, thời hạn hỗ trợ và người chịu trách nhiệm cập nhật.
+This is a starting point for evaluation, not a substitute for testing the application and verifying vendor support terms. The final decision should record the Java version, vendor, tag/digest, Alpine version, architecture, support window, and the owner responsible for updates.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Hãy chọn JDK có bản dựng musl được nhà cung cấp công bố rõ ràng.
-- Temurin, Corretto và Liberica hiện có các image hoặc binary phù hợp với Alpine/musl cho các dòng LTS mới.
-- Java 25 LTS là lựa chọn mặc định hợp lý cho dự án mới; Java 21 LTS vẫn phù hợp khi cần tương thích.
-- Phân biệt hỗ trợ cộng đồng, lịch cập nhật miễn phí và hỗ trợ thương mại có SLA.
-- Xác nhận đúng Alpine version, CPU architecture, tag JDK/JRE và native dependencies.
-- Pin tag/digest, theo dõi security release và kiểm thử trong image production.
-- Nếu native stack chỉ hỗ trợ glibc, hãy chọn image glibc được duy trì.
+- Choose a JDK with musl builds explicitly published by the vendor.
+- Temurin, Corretto, and Liberica currently offer images or binaries suited for Alpine/musl on recent LTS releases.
+- Java 25 LTS is a sensible default for new projects; Java 21 LTS remains appropriate when compatibility requires it.
+- Distinguish between community support, no-cost update schedules, and commercial support with SLAs.
+- Verify the exact Alpine version, CPU architecture, JDK/JRE tag, and native dependencies.
+- Pin tags/digests, follow security releases, and test in the production image.
+- If the native stack only supports glibc, choose a maintained glibc image.
 
-## Tài liệu tham khảo
+## References
 
-- [Eclipse Temurin Docker Official Images](https://github.com/docker-library/docs/blob/master/eclipse-temurin/README.md) — tag Alpine cho JDK/JRE và biến thể image.
-- [Temurin Support and Release Roadmap](https://adoptium.net/support) — hỗ trợ cộng đồng, hỗ trợ LTS và lịch phát hành.
-- [Amazon Corretto Docker Official Image](https://hub.docker.com/_/amazoncorretto) — tag Alpine, biến thể JDK và kiến trúc được hỗ trợ.
-- [Amazon Corretto FAQs and Support Calendar](https://aws.amazon.com/corretto/faqs/) — hỗ trợ musl trên Alpine và thời hạn LTS.
-- [BellSoft Liberica JDK Containers](https://bell-sw.com/libericajdk-containers) — image Alpine/musl, registry và kiến trúc.
-- [Liberica Alpine musl Docker tags](https://hub.docker.com/r/bellsoft/liberica-openjdk-alpine-musl/tags) — tag và bản cập nhật thực tế của repository musl.
+- [Eclipse Temurin Docker Official Images](https://github.com/docker-library/docs/blob/master/eclipse-temurin/README.md) — Alpine tags for JDK/JRE and image variants.
+- [Temurin Support and Release Roadmap](https://adoptium.net/support) — community support, LTS support, and release schedule.
+- [Amazon Corretto Docker Official Image](https://hub.docker.com/_/amazoncorretto) — Alpine tags, JDK variants, and supported architectures.
+- [Amazon Corretto FAQs and Support Calendar](https://aws.amazon.com/corretto/faqs/) — musl support on Alpine and LTS timelines.
+- [BellSoft Liberica JDK Containers](https://bell-sw.com/libericajdk-containers) — Alpine/musl images, registries, and architectures.
+- [Liberica Alpine musl Docker tags](https://hub.docker.com/r/bellsoft/liberica-openjdk-alpine-musl/tags) — actual tags and updates of the musl repository.

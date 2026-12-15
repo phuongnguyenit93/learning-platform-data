@@ -1,53 +1,53 @@
-# `ClassFile.of()`, `parse()` và `ClassModel`
+# `ClassFile.of()`, `parse()`, and `ClassModel`
 
-Class file là định dạng nhị phân mà JVM sử dụng để mô tả class, interface, field, method, bytecode và metadata. Khi cần xây dựng công cụ kiểm tra dependency, phân tích bytecode hoặc đọc metadata mà không nạp class vào ứng dụng, có thể dùng **Class-File API** trong package `java.lang.classfile`.
+A class file is the binary format used by the JVM to describe classes, interfaces, fields, methods, bytecode, and metadata. When you need to build dependency checkers, bytecode analyzers, or metadata readers without loading classes into the application, you can use the **Class-File API** in the `java.lang.classfile` package.
 
-Điểm bắt đầu của API là `ClassFile.of()`. Từ context này, gọi `parse(...)` để đọc file `.class` thành một `ClassModel`. Mô hình sau đó cho phép truy cập thông tin tổng thể của class, danh sách field, method, interface, version và các thành phần con.
+The starting point of the API is `ClassFile.of()`. From this context, call `parse(...)` to read a `.class` file into a `ClassModel`. The model then lets you access overall class information, lists of fields, methods, interfaces, version numbers, and child components.
 
-## 1. Trạng thái và vị trí của Class-File API
+## 1. Status and Location of the Class-File API
 
-Class-File API được phát triển qua các giai đoạn sau:
+The Class-File API progressed through the following stages:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 | --- | --- | --- |
-| JDK 22 | JEP 457 | Preview lần đầu |
-| JDK 23 | JEP 466 | Preview lần thứ hai |
-| **JDK 24** | **JEP 484** | **Ổn định, không còn preview** |
-| JDK 25–27 | — | API ổn định tiếp tục được duy trì và mở rộng |
+| JDK 22 | JEP 457 | First preview |
+| JDK 23 | JEP 466 | Second preview |
+| **JDK 24** | **JEP 484** | **Stable, no longer in preview** |
+| JDK 25–27 | — | Stable API maintained and extended |
 
-Trong JDK 27, API nằm trong module `java.base`, package `java.lang.classfile`. Không cần thêm dependency, `--add-modules` hoặc `--enable-preview` để sử dụng các API đọc class file cơ bản.
+In JDK 27, the API resides in the `java.base` module, package `java.lang.classfile`. No additional dependencies, `--add-modules`, or `--enable-preview` flags are required to use the core class-file reading APIs.
 
-Không nhầm Class-File API với các thư viện nội bộ hoặc công cụ cũ. `java.lang.classfile` là API công khai được chuẩn hóa từ JDK 24. Các ví dụ trong bài dùng API JDK 27; mã nguồn tương tự có thể biên dịch bằng JDK 24 trở lên nếu chỉ sử dụng những phương thức đã có trong release tương ứng.
+Do not confuse the Class-File API with internal libraries or legacy tools. `java.lang.classfile` is a public API standardized since JDK 24. The examples in this lesson use JDK 27 APIs; similar code can be compiled with JDK 24 or later as long as it uses only methods present in that release.
 
-## 2. Vai trò của `ClassFile`, `parse()` và `ClassModel`
+## 2. Roles of `ClassFile`, `parse()`, and `ClassModel`
 
-Ba thành phần có quan hệ như sau:
+The three components relate as follows:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ClassFile` | Context cung cấp các thao tác parse, build, transform và verify class file; có thể cấu hình bằng options |
-| `ClassFile.of()` | Tạo context với các options mặc định |
-| `ClassFile.parse(...)` | Đọc dữ liệu class file từ `Path` hoặc `byte[]` và tạo mô hình |
-| `ClassModel` | Mô tả một class file đã parse; cung cấp accessor để đọc metadata và các thành phần bên trong |
+| `ClassFile` | Context providing parse, build, transform, and verify operations for class files; configurable via options |
+| `ClassFile.of()` | Creates a context with default options |
+| `ClassFile.parse(...)` | Reads class-file data from a `Path` or `byte[]` and constructs a model |
+| `ClassModel` | Represents a parsed class file; provides accessors to read metadata and internal components |
 
-Luồng xử lý thông thường:
+Typical processing flow:
 
 ```mermaid
 flowchart TD
-    A[File .class hoặc byte array] --> B[ClassFile.of]
+    A[.class file or byte array] --> B[ClassFile.of]
     B --> C[ClassFile context]
-    C --> D[parse Path hoặc byte[]]
+    C --> D[parse Path or byte array]
     D --> E[ClassModel]
-    E --> F[Metadata và version]
-    E --> G[Fields và Methods]
-    G --> H[CodeModel và CodeElement]
+    E --> F[Metadata and version]
+    E --> G[Fields and Methods]
+    G --> H[CodeModel and CodeElement]
 ```
 
-`ClassFile.of()` không đọc một class cụ thể. Nó tạo context để thực hiện các thao tác. Việc đọc xảy ra khi gọi `parse(...)`.
+`ClassFile.of()` does not read any specific class. It creates a context for performing operations. Reading occurs when `parse(...)` is called.
 
-## 3. Tạo context bằng `ClassFile.of()`
+## 3. Creating a Context with `ClassFile.of()`
 
-Để dùng options mặc định:
+To use default options:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -55,13 +55,13 @@ import java.lang.classfile.ClassFile;
 ClassFile classFile = ClassFile.of();
 ```
 
-`ClassFile` là context có thể tái sử dụng cho nhiều lần parse. API cũng có overload `ClassFile.of(ClassFile.Option... options)`. Mỗi option là một giá trị triển khai `ClassFile.Option`. Có thể thay đổi options của một context hiện có bằng `withOptions(...)`, phương thức này trả về một context khác với cấu hình đã chọn.
+`ClassFile` is a context that can be reused across multiple `parse` calls. The API also provides the overload `ClassFile.of(ClassFile.Option... options)`. Each option implements `ClassFile.Option`. You can change the options of an existing context with `withOptions(...)`, which returns another context with the selected configuration.
 
-Options hữu ích khi công cụ cần kiểm soát cách xử lý attribute, constant pool, stack map hoặc các chi tiết parse/transform khác. Với nhu cầu đọc metadata thông thường, `ClassFile.of()` là điểm bắt đầu phù hợp. Không cần tự cấu hình mọi option nếu chưa có yêu cầu cụ thể.
+Options are useful when a tool needs to control how attributes, the constant pool, stack maps, or other parse/transform details are handled. For ordinary metadata inspection, `ClassFile.of()` is the right starting point. There is no need to configure every option unless you have specific requirements.
 
-## 4. Đọc class file bằng `parse(Path)`
+## 4. Reading a Class File with `parse(Path)`
 
-Nếu class file đã nằm trên filesystem, overload nhận `Path` là cách ngắn gọn nhất:
+If the class file is already on the filesystem, the overload taking `Path` is the most concise:
 
 ```java
 import java.io.IOException;
@@ -81,13 +81,13 @@ public class ReadClassFile {
 }
 ```
 
-`parse(Path)` đọc file tại đường dẫn được cung cấp và trả về `ClassModel`. Phương thức có thể ném `IOException` nếu không đọc được file. Nếu nội dung không phải class file hợp lệ hoặc version không được runtime hiện tại hỗ trợ, API có thể ném `IllegalArgumentException`.
+`parse(Path)` reads the file at the given path and returns a `ClassModel`. It can throw `IOException` if the file cannot be read. If the contents are not a valid class file or the version is unsupported by the current runtime, the API may throw `IllegalArgumentException`.
 
-Đường dẫn thường trỏ đến file `.class` trong thư mục output, thư mục giải nén từ JAR hoặc thư mục build của dự án. Class-File API không yêu cầu file phải nằm trên classpath vì nó đọc trực tiếp dữ liệu từ `Path`.
+The path typically points to a `.class` file in an output directory, an extracted JAR folder, or a project's build directory. The Class-File API does not require the file to be on the classpath because it reads data directly from `Path`.
 
-## 5. Đọc từ `byte[]` bằng `parse(byte[])`
+## 5. Reading from `byte[]` with `parse(byte[])`
 
-Khi dữ liệu đã có trong bộ nhớ, có thể dùng overload nhận `byte[]`:
+When the data is already in memory, you can use the overload taking `byte[]`:
 
 ```java
 import java.io.IOException;
@@ -103,23 +103,23 @@ ClassModel model = ClassFile.of().parse(bytes);
 System.out.println(model.thisClass().asInternalName());
 ```
 
-Hai overload có cùng mục đích nhưng đầu vào khác nhau:
+Both overloads serve the same purpose with different inputs:
 
-| Overload | Khi nên dùng | Lỗi đáng chú ý |
+| Overload | When to Use | Notable Errors |
 | --- | --- | --- |
-| `parse(Path)` | Đọc trực tiếp file trên filesystem | `IOException`, `IllegalArgumentException` |
-| `parse(byte[])` | Dữ liệu đã nằm trong bộ nhớ, đến từ network, archive hoặc nguồn khác | `IllegalArgumentException` |
+| `parse(Path)` | Reading a file directly from the filesystem | `IOException`, `IllegalArgumentException` |
+| `parse(byte[])` | Data is already in memory from a network, archive, or other source | `IllegalArgumentException` |
 
-Với file rất lớn hoặc dữ liệu không đáng tin cậy, cần kiểm soát kích thước trước khi đọc toàn bộ thành `byte[]` để tránh tiêu thụ bộ nhớ quá mức. Nếu chỉ cần đọc một file có sẵn, `parse(Path)` giúp tránh bước tự đọc byte array trong mã ứng dụng.
+For very large files or untrusted data, check the size before reading the whole input into a `byte[]` to avoid excessive memory consumption. If you only need to read an existing file, `parse(Path)` avoids manually reading a byte array in application code.
 
-## 6. `ClassModel` biểu diễn điều gì?
+## 6. What Does `ClassModel` Represent?
 
-`ClassModel` là mô hình bất biến (*immutable*) của một class file. Nó cung cấp hai cách tiếp cận:
+`ClassModel` is an immutable model of a class file. It provides two access styles:
 
-- **Random access:** gọi accessor để lấy đúng thông tin cần thiết, ví dụ `thisClass()`, `fields()` hoặc `methods()`.
-- **Traversal:** duyệt các `ClassElement` theo thứ tự cấu trúc của class file.
+- **Random access:** calling accessors to retrieve exactly the needed information, such as `thisClass()`, `fields()`, or `methods()`.
+- **Traversal:** iterating over `ClassElement`s in the structural order of the class file.
 
-Một class file có thể được nhìn theo cấu trúc:
+A class file can be viewed structurally as:
 
 ```text
 ClassModel
@@ -128,27 +128,27 @@ ClassModel
 │   └── Field attributes
 └── MethodModel[]
     ├── Method metadata and attributes
-    └── CodeModel (nếu method có Code attribute)
-        └── CodeElement[] (instructions và pseudo-instructions)
+    └── CodeModel (if the method has a Code attribute)
+        └── CodeElement[] (instructions and pseudo-instructions)
 ```
 
-`ClassModel` không phải đối tượng Java đã được JVM nạp. Nó là mô hình dữ liệu mô tả nội dung class file, phù hợp để đọc hoặc phân tích mà không thực thi class.
+`ClassModel` is not a Java object loaded into the JVM. It is a data model describing the contents of a class file, suited for reading or analyzing without executing the class.
 
-## 7. Đọc tên class, superclass, interface và version
+## 7. Reading Class Name, Superclass, Interfaces, and Version
 
-Một số accessor thường dùng:
+Commonly used accessors:
 
-| Accessor | Thông tin |
+| Accessor | Information |
 | --- | --- |
-| `thisClass()` | Constant-pool entry mô tả class hiện tại |
-| `superclass()` | `Optional<ClassEntry>` mô tả superclass |
-| `interfaces()` | Danh sách interface được class triển khai |
-| `flags()` | Các access flag của class |
-| `majorVersion()` | Major version của class file |
-| `minorVersion()` | Minor version của class file |
-| `isModuleInfo()` | Cho biết file có phải module descriptor hay không |
+| `thisClass()` | Constant-pool entry describing the current class |
+| `superclass()` | `Optional<ClassEntry>` describing the superclass |
+| `interfaces()` | List of interfaces implemented by the class |
+| `flags()` | Access flags of the class |
+| `majorVersion()` | Major version of the class file |
+| `minorVersion()` | Minor version of the class file |
+| `isModuleInfo()` | Indicates whether the file is a module descriptor |
 
-Ví dụ:
+Example:
 
 ```java
 static void printClassInfo(ClassModel model) {
@@ -169,15 +169,15 @@ static void printClassInfo(ClassModel model) {
 }
 ```
 
-`ClassEntry.asInternalName()` trả tên ở dạng internal name của JVM, trong đó dấu chấm được thay bằng dấu gạch chéo, ví dụ `com/example/OrderService`. Đây là cách biểu diễn trong class file; nếu cần tên hiển thị theo Java source, có thể thay `/` bằng `.`.
+`ClassEntry.asInternalName()` returns the JVM internal name, in which dots are replaced with forward slashes, such as `com/example/OrderService`. This is how names are represented in class files; if you need the Java source display name, replace `/` with `.`.
 
-`superclass()` trả về `Optional` vì một số class file không có superclass, chẳng hạn `java.lang.Object` hoặc module descriptor. Không nên gọi `get()` một cách mù quáng; hãy dùng `ifPresent`, `orElse` hoặc kiểm tra sự hiện diện.
+`superclass()` returns an `Optional` because some class files have no superclass, such as `java.lang.Object` or a module descriptor. Do not call `get()` blindly; use `ifPresent`, `orElse`, or check presence.
 
-`majorVersion()` và `minorVersion()` là các giá trị unsigned 16-bit được biểu diễn bằng `int`. JDK 27 hỗ trợ class-file major version đến 71; có thể truy vấn giới hạn của runtime đang chạy bằng `ClassFile.latestMajorVersion()`. Với class file dùng preview feature từ Java 12 trở đi, minor version đặc biệt là `ClassFile.PREVIEW_MINOR_VERSION` (`65535`).
+`majorVersion()` and `minorVersion()` are unsigned 16-bit values represented as `int`. JDK 27 supports class-file major versions up to 71; you can query the current runtime's limit with `ClassFile.latestMajorVersion()`. For class files using preview features from Java 12 onward, the special minor version is `ClassFile.PREVIEW_MINOR_VERSION` (`65535`).
 
-## 8. Đọc field bằng `FieldModel`
+## 8. Reading Fields with `FieldModel`
 
-`ClassModel.fields()` trả về danh sách `FieldModel`. Mỗi field model cho phép đọc tên, descriptor kiểu và access flags:
+`ClassModel.fields()` returns a list of `FieldModel`s. Each field model exposes its name, type descriptor, and access flags:
 
 ```java
 import java.lang.classfile.FieldModel;
@@ -193,9 +193,9 @@ static void printFields(ClassModel model) {
 }
 ```
 
-`fieldName()` và `fieldType()` trả về `Utf8Entry` trong constant pool. `stringValue()` chuyển entry thành `String`. Field descriptor là định dạng JVM, không phải lúc nào cũng giống cú pháp Java source. Ví dụ:
+`fieldName()` and `fieldType()` return `Utf8Entry` values from the constant pool. `stringValue()` converts the entry to a `String`. A field descriptor uses JVM format, which does not always match Java source syntax. For example:
 
-| Java type | Field descriptor |
+| Java Type | Field Descriptor |
 | --- | --- |
 | `int` | `I` |
 | `long` | `J` |
@@ -203,11 +203,11 @@ static void printFields(ClassModel model) {
 | `java.lang.String` | `Ljava/lang/String;` |
 | `int[]` | `[I` |
 
-Nếu cần biểu diễn kiểu thành dạng symbolic, `fieldTypeSymbol()` trả về `ClassDesc`. Đây là lựa chọn phù hợp khi xây dựng công cụ phân tích type thay vì tự phân tích chuỗi descriptor.
+If you need a symbolic type representation, `fieldTypeSymbol()` returns a `ClassDesc`. This is a good choice when building type-analysis tools instead of parsing descriptor strings manually.
 
-## 9. Đọc method bằng `MethodModel`
+## 9. Reading Methods with `MethodModel`
 
-`ClassModel.methods()` trả về danh sách `MethodModel`. Có thể đọc tên method, descriptor tham số/kiểu trả về và kiểm tra method có thân bytecode hay không:
+`ClassModel.methods()` returns a list of `MethodModel`s. You can read the method name, parameter/return descriptor, and check whether the method has a bytecode body:
 
 ```java
 import java.lang.classfile.MethodModel;
@@ -224,18 +224,18 @@ static void printMethods(ClassModel model) {
 }
 ```
 
-`methodType()` trả descriptor JVM của method. Ví dụ `(Ljava/lang/String;I)Z` biểu diễn method nhận `String` và `int`, trả về `boolean`. Có thể dùng `methodTypeSymbol()` để lấy `MethodTypeDesc` thay vì xử lý descriptor dạng chuỗi.
+`methodType()` returns the JVM descriptor of the method. For example, `(Ljava/lang/String;I)Z` represents a method taking a `String` and an `int`, returning `boolean`. You can use `methodTypeSymbol()` to obtain a `MethodTypeDesc` instead of working with raw descriptor strings.
 
-`code()` trả về `Optional<CodeModel>`:
+`code()` returns `Optional<CodeModel>`:
 
-- Method thông thường có phần thân bytecode nên thường có `CodeModel`.
-- Method `abstract` hoặc `native` không có `Code` attribute, do đó `code()` rỗng.
+- Regular methods have a bytecode body and therefore typically have a `CodeModel`.
+- `abstract` or `native` methods have no `Code` attribute, so `code()` is empty.
 
-Không giả định mọi method đều có bytecode. Constructor và static initializer `<clinit>` là method đặc biệt trong class file; chúng cũng được biểu diễn trong danh sách method.
+Do not assume every method has bytecode. Constructors and the static initializer `<clinit>` are special methods in the class file; they also appear in the methods list.
 
-## 10. Từ `MethodModel` đến `CodeModel`
+## 10. From `MethodModel` to `CodeModel`
 
-Khi cần đọc bytecode của một method, lấy `CodeModel` từ `MethodModel.code()`:
+When you need to inspect a method's bytecode, obtain `CodeModel` from `MethodModel.code()`:
 
 ```java
 static void inspectMethodCode(MethodModel method) {
@@ -250,13 +250,13 @@ static void inspectMethodCode(MethodModel method) {
 }
 ```
 
-`CodeModel` mô tả `Code` attribute của method. Nó là một `CompoundElement<CodeElement>` có thể duyệt theo thứ tự; thứ tự element có ý nghĩa vì bytecode là chuỗi instruction và metadata liên quan. Instructions được đọc qua các `CodeElement` và có thể phân loại bằng pattern matching hoặc `instanceof` theo các interface instruction cụ thể.
+`CodeModel` models a method's `Code` attribute. It is a `CompoundElement<CodeElement>` that can be traversed in order; element order matters because bytecode is a sequence of instructions and related metadata. Instructions are read as `CodeElement`s and can be classified using pattern matching or `instanceof` against specific instruction interfaces.
 
-Việc parse class file có tính lazy. Nội dung instruction có thể chỉ được giải mã khi người dùng truy cập element tương ứng. Điều này giúp tránh xử lý toàn bộ bytecode khi công cụ chỉ cần tên class, field hoặc method.
+Class-file parsing is lazy. Instruction contents may only be decoded when the caller accesses the corresponding elements. This avoids processing all bytecode when a tool only needs class names, fields, or method names.
 
-## 11. Ví dụ hoàn chỉnh: đọc một class file
+## 11. Complete Example: Reading a Class File
 
-Ví dụ sau nhận đường dẫn file `.class`, đọc metadata, field và method bằng các accessor của `ClassModel`:
+The following example takes the path to a `.class` file and reads its metadata, fields, and methods using `ClassModel` accessors:
 
 ```java
 import java.io.IOException;
@@ -317,78 +317,78 @@ public final class ClassFileInspector {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```bash
 javac ClassFileInspector.java
 java ClassFileInspector out/com/example/OrderService.class
 ```
 
-Class-File API thuộc `java.base`, vì vậy không cần `--add-modules`. Cũng không cần `--enable-preview` vì API đã ổn định từ JDK 24.
+The Class-File API belongs to `java.base`, so `--add-modules` is not required. Nor is `--enable-preview`, since the API has been stable since JDK 24.
 
-## 12. Parsing là lazy: xử lý lỗi đúng cách
+## 12. Parsing Is Lazy: Handling Errors Properly
 
-Class-File API đọc nội dung theo nhu cầu (*on-demand parsing*). Một lần gọi `parse(...)` có thể tạo được `ClassModel`, nhưng một accessor được gọi sau đó vẫn có thể phát hiện dữ liệu hỏng và ném `IllegalArgumentException`.
+The Class-File API reads content on demand (*on-demand parsing*). A call to `parse(...)` may succeed in creating a `ClassModel`, yet an accessor called later may still encounter corrupted data and throw `IllegalArgumentException`.
 
-Các lỗi thường gặp:
+Common exceptions:
 
-| Lỗi | Nguyên nhân |
+| Error | Cause |
 | --- | --- |
-| `IOException` | Không đọc được file, đường dẫn không tồn tại hoặc lỗi filesystem khi dùng `parse(Path)` |
-| `IllegalArgumentException` | File không hợp lệ, cấu trúc bị hỏng hoặc class-file version không được runtime hỗ trợ; có thể xuất hiện lúc parse hoặc lúc truy cập model |
-| `NoSuchFileException` | File đầu vào không tồn tại; đây là một dạng `IOException` |
+| `IOException` | Unable to read file, path does not exist, or filesystem error when using `parse(Path)` |
+| `IllegalArgumentException` | Invalid file, corrupted structure, or class-file version unsupported by the runtime; may occur during parsing or when accessing the model |
+| `NoSuchFileException` | Input file does not exist; this is a subtype of `IOException` |
 
-Với dữ liệu từ nguồn bên ngoài, không nên giả định parse thành công nghĩa là mọi cấu trúc con đều hợp lệ. Hãy xử lý lỗi quanh cả bước parse và bước truy cập các model/elements, đồng thời giới hạn kích thước đầu vào và kiểm soát nguồn file.
+For data from external sources, do not assume a successful `parse` means all nested structures are valid. Wrap both the parse step and model/element access in error handling, and enforce input size limits and source validation.
 
-## 13. `ClassModel` không phải class đã được nạp vào JVM
+## 13. `ClassModel` Is Not a Class Loaded into the JVM
 
-Đọc class file và nạp class là hai thao tác khác nhau:
+Reading a class file and loading a class are two distinct operations:
 
-| Class-File API | Class loading |
+| Class-File API | Class Loading |
 | --- | --- |
-| Đọc cấu trúc nhị phân thành `ClassModel` | JVM định nghĩa class trong một `ClassLoader` |
-| Không chạy static initializer của class được đọc | Class initialization có thể chạy `<clinit>` khi điều kiện khởi tạo được thỏa mãn |
-| Không tạo instance của class được đọc | Có thể tạo instance sau khi class được nạp và khởi tạo |
-| Phù hợp phân tích bytecode, metadata và tooling | Phù hợp thực thi chương trình |
+| Reads binary structure into a `ClassModel` | JVM defines the class inside a `ClassLoader` |
+| Does not execute the inspected class's static initializer | Class initialization may run `<clinit>` when initialization conditions are met |
+| Does not create instances of the inspected class | Instances can be created after the class is loaded and initialized |
+| Suited for bytecode analysis, metadata inspection, and tooling | Suited for program execution |
 
-Không dùng `Class.forName(...)` chỉ để đọc metadata nếu không cần nạp class. Class loading có thể kích hoạt resolution và initialization theo cách mà một công cụ phân tích class file không mong muốn. Với mục tiêu đọc cấu trúc, `ClassFile.of().parse(...)` là cách trực tiếp.
+Do not use `Class.forName(...)` just to inspect metadata if you do not need to load the class. Class loading can trigger resolution and initialization in ways that a class-file analysis tool does not intend. For reading structure, `ClassFile.of().parse(...)` is the direct approach.
 
-Parse cũng không đồng nghĩa với xác minh bytecode đầy đủ như JVM verifier. Class-File API có các phương thức `verify(...)` riêng khi cần kiểm tra class file theo khả năng verifier của API; việc đọc metadata đơn thuần không nên được coi là bằng chứng rằng class sẽ chạy thành công trên mọi JVM.
+Parsing is also not equivalent to full bytecode verification as performed by the JVM verifier. The Class-File API provides dedicated `verify(...)` methods when you need to check a class file using the API's verifier; merely reading metadata should not be treated as proof that the class will execute successfully on every JVM.
 
-## 14. Khi nào nên dùng `ClassFile.of()` và `ClassModel`?
+## 14. When Should You Use `ClassFile.of()` and `ClassModel`?
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-- Kiểm tra class file được tạo bởi compiler hoặc bytecode generator.
-- Đọc tên class, superclass, interface, field, method và version.
-- Xây dựng báo cáo dependency hoặc công cụ kiểm tra tương thích.
-- Phân tích method có `Code` attribute và duyệt bytecode khi cần.
-- Viết static analysis, instrumentation hoặc tooling làm việc trực tiếp với cấu trúc class file.
+- Inspecting class files generated by a compiler or bytecode generator.
+- Reading class names, superclasses, interfaces, fields, methods, and versions.
+- Building dependency reports or compatibility-checking tools.
+- Analyzing methods with a `Code` attribute and traversing bytecode as needed.
+- Writing static analysis, instrumentation, or tooling that works directly with class-file structures.
 
-Nếu chỉ cần xem nhanh bytecode trên terminal, `javap -verbose` vẫn tiện lợi. Nếu cần xử lý có cấu trúc trong chương trình Java, Class-File API cung cấp model và accessor có kiểu, không phải tự parse constant pool hoặc byte offset bằng tay.
+If you only need a quick terminal view of bytecode, `javap -verbose` remains convenient. If you need structured programmatic processing in Java, the Class-File API provides typed models and accessors without requiring manual constant-pool or byte-offset parsing.
 
-## 15. Quy trình đọc class file
+## 15. Class-File Reading Workflow
 
-1. Xác định file `.class` cần phân tích và kiểm tra nguồn dữ liệu.
-2. Tạo context bằng `ClassFile.of()`; chỉ thêm options khi có nhu cầu cụ thể.
-3. Gọi `parse(Path)` cho file trên filesystem hoặc `parse(byte[])` khi đã có dữ liệu trong bộ nhớ.
-4. Dùng `ClassModel` để đọc tên class, superclass, interfaces, flags và version.
-5. Duyệt `fields()` và `methods()` khi cần thông tin thành viên.
-6. Với method có bytecode, kiểm tra `code()` trước khi đọc `CodeModel`.
-7. Chỉ duyệt instructions khi bài toán cần phân tích thân method; tận dụng lazy parsing để tránh xử lý không cần thiết.
-8. Xử lý `IOException` và `IllegalArgumentException` ở cả parse lẫn accessor vì dữ liệu có thể được giải mã theo nhu cầu.
-9. Nếu cần xác minh bytecode, dùng chức năng verify riêng; không coi việc tạo được `ClassModel` là kiểm chứng đầy đủ khả năng thực thi.
+1. Identify the `.class` file to analyze and verify the data source.
+2. Create a context with `ClassFile.of()`; add options only when you have specific needs.
+3. Call `parse(Path)` for files on the filesystem or `parse(byte[])` when data is already in memory.
+4. Use `ClassModel` to read the class name, superclass, interfaces, flags, and version.
+5. Traverse `fields()` and `methods()` when member information is needed.
+6. For methods with bytecode, check `code()` before reading `CodeModel`.
+7. Traverse instructions only when the task requires method-body analysis; leverage lazy parsing to avoid unnecessary work.
+8. Handle `IOException` and `IllegalArgumentException` across both parsing and accessor calls because data may be decoded on demand.
+9. If bytecode verification is required, use the dedicated `verify` functionality; do not treat obtaining a `ClassModel` as full proof of executability.
 
-`ClassFile.of()` tạo context để làm việc với class file, `parse(...)` chuyển dữ liệu nhị phân thành `ClassModel`, và `ClassModel` cung cấp cách đọc có cấu trúc đối với class, field, method và bytecode. Đây là API chuẩn, ổn định từ JDK 24 và có sẵn trong JDK 27; phù hợp cho tooling và phân tích bytecode mà không cần nạp hay chạy class được kiểm tra.
+`ClassFile.of()` creates the context for working with class files, `parse(...)` converts binary data into a `ClassModel`, and `ClassModel` provides structured access to classes, fields, methods, and bytecode. This is a standard API, stable since JDK 24 and built into JDK 27, well suited for tooling and bytecode analysis without loading or running the inspected class.
 
-## Tài liệu tham khảo
+## References
 
-- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — `of()`, `parse(Path)`, `parse(byte[])`, options, version và lỗi parse.
-- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — mô hình class, metadata, version, fields, methods, superclass và interfaces.
-- [FieldModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) — tên field, descriptor, flags và attributes.
-- [MethodModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — tên method, descriptor, flags và `code()`.
-- [CodeModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — mô hình `Code` attribute và thứ tự `CodeElement`.
-- [ClassEntry — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/ClassEntry.html) — tên internal, symbolic descriptor và constant-pool entry.
-- [Utf8Entry — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/Utf8Entry.html) — chuỗi trong constant pool và `stringValue()`.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — đưa Class-File API thành API chuẩn trong JDK 24.
-- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — lịch sử preview trong JDK 23.
+- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — `of()`, `parse(Path)`, `parse(byte[])`, options, versions, and parse errors.
+- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — class model, metadata, version, fields, methods, superclass, and interfaces.
+- [FieldModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/FieldModel.html) — field name, descriptor, flags, and attributes.
+- [MethodModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/MethodModel.html) — method name, descriptor, flags, and `code()`.
+- [CodeModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html) — model of the `Code` attribute and `CodeElement` order.
+- [ClassEntry — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/ClassEntry.html) — internal name, symbolic descriptor, and constant-pool entry.
+- [Utf8Entry — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/constantpool/Utf8Entry.html) — constant-pool strings and `stringValue()`.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — made the Class-File API standard in JDK 24.
+- [JEP 466: Class-File API (Second Preview)](https://openjdk.org/jeps/466) — preview history in JDK 23.

@@ -1,35 +1,35 @@
-# Kiểm thử đóng ClassLoader và thay đổi tài nguyên một cách an toàn
+# Safely Testing ClassLoader Closing and Resource Changes
 
-## 1. Bài toán: khi nạp plugin/JAR động, đóng loader có ý nghĩa gì?
+## 1. The Problem: When Dynamically Loading Plugins/JARs, What Does Closing a Loader Mean?
 
-Giả sử một ứng dụng Java mở một plugin từ file **plugin.jar**. Plugin chứa một lớp **sample.extension.Greeting** và một tài nguyên **config/version.txt**. Ban đầu lớp trả về **v1**, nội dung tài nguyên cũng là **v1**. Khi triển khai phiên bản **v2**, chúng ta muốn bảo đảm rằng:
+Suppose a Java application opens a plugin from **plugin.jar**. The plugin contains a class **sample.extension.Greeting** and a resource **config/version.txt**. Initially the class returns **v1**, and the resource content is also **v1**. When deploying version **v2**, we want to ensure that:
 
-1. Loader cũ đã được đóng để không tiếp tục mở thêm class/resource riêng từ JAR cũ.
-2. Những luồng đọc tài nguyên và file JAR do loader mở được quản lý đúng, tránh khóa file hay rò rỉ file descriptor.
-3. Loader mới có thể đọc **v2**; không nhầm với lớp hoặc resource **v1** đã được cache/nạp bởi loader cũ.
-4. Hệ thống không dựa vào một giả định sai như “gọi close sẽ hủy mọi đối tượng và unload toàn bộ lớp”.
-5. Không có thread nào còn sử dụng loader trong lúc thay thế; quy trình đóng và chuyển phiên bản có điểm đồng bộ rõ ràng.
+1. The old loader is closed so it stops opening further private classes/resources from the old JAR.
+2. Resource read streams and JAR files opened by the loader are managed properly, avoiding file locks or file descriptor leaks.
+3. The new loader can read **v2**; without confusing it with **v1** classes or resources already cached/loaded by the old loader.
+4. The system does not rely on false assumptions such as “calling close destroys all objects and unloads all classes.”
+5. No thread is still using the loader during replacement; the closing and version-transition workflow has a clear synchronization point.
 
-Trọng tâm là **kiểm thử vòng đời loader và sự thay đổi tài nguyên**. API phù hợp nhất để minh họa là **java.net.URLClassLoader**, vì nó triển khai **Closeable/AutoCloseable** và có phương thức **close()**. Đừng áp dụng mù quáng hợp đồng đóng này cho mọi lớp kế thừa **ClassLoader**: bản thân **ClassLoader** không có một phương thức close() chung.
+The focus is **testing loader lifecycles and resource changes**. The best-suited API for illustration is **java.net.URLClassLoader**, because it implements **Closeable/AutoCloseable** and has a **close()** method. Do not blindly apply this closing contract to every subclass of **ClassLoader**: **ClassLoader** itself has no general close() method.
 
-### Kỳ vọng đúng và kỳ vọng sai
+### Right Expectations and Wrong Expectations
 
-| Sự kiện | Điều có thể kỳ vọng theo hợp đồng URLClassLoader |
+| Event | What Can Be Expected per URLClassLoader Contract |
 | --- | --- |
-| Trước close | Có thể nạp class/resource từ các URL mà loader quản lý, nếu tồn tại và quyền truy cập hợp lệ |
-| Sau close | Loader không còn nạp được class/resource **mới do chính loader định nghĩa/tìm trong URL của nó** |
-| Sau close, lớp đã được nạp | Đối tượng **Class** và instance đã có **vẫn dùng được**; close không hủy chúng |
-| Sau close, class/resource do parent cung cấp | Vẫn có thể truy cập thông qua cơ chế delegation |
-| Sau close, JAR/file đã được loader mở | **URLClassLoader.close()** cố gắng đóng các file do loader mở; có thể ném **IOException** |
-| Mở loader mới trỏ tới artifact đã cập nhật | Có thể tải class/resource phiên bản mới, nếu cha không chặn bằng delegation và không có cache/file handle bên ngoài gây nhiễu |
-| Gọi close | **Không** bảo đảm GC chạy, **không** ép unload lớp, **không** tự dừng thread, **không** đóng mọi resource do code plugin tự tạo |
-| Đóng trong lúc thread khác đang load | Kết quả của thao tác nạp đồng thời **không được bảo đảm**; phải tự đồng bộ vòng đời |
+| Before close | Can load classes/resources from URLs managed by the loader, if they exist and access permissions are valid |
+| After close | The loader can no longer load **new classes/resources defined/found by itself within its URLs** |
+| After close, already-loaded classes | Existing **Class** objects and instances **remain usable**; close does not destroy them |
+| After close, classes/resources provided by parent | Still accessible through delegation |
+| After close, JAR/files opened by loader | **URLClassLoader.close()** attempts to close files opened by the loader; may throw **IOException** |
+| Opening a new loader pointing to updated artifact | Can load the new version's classes/resources, provided the parent does not block via delegation and no external cache/file handle interferes |
+| Calling close | Does **not** guarantee GC runs, does **not** force class unloading, does **not** automatically stop threads, does **not** close all resources created by plugin code itself |
+| Closing while another thread is loading | The outcome of the concurrent load operation is **not guaranteed**; lifecycle must be synchronized explicitly |
 
-Vì vậy, một test chỉ kiểm tra **loader.close() không ném exception** là **chưa đủ**. Cần kiểm chứng **hành vi sau close**, **nội dung resource trước/sau khi thay artifact**, **định danh lớp** và **giải phóng các tài nguyên liên quan**.
+Therefore, a test that merely checks **loader.close() does not throw an exception** is **insufficient**. You must verify **post-close behavior**, **resource contents before/after replacing the artifact**, **class identity**, and **release of related resources**.
 
-## 2. Hợp đồng của URLClassLoader.close()
+## 2. The Contract of URLClassLoader.close()
 
-Một cách dùng chuẩn:
+A standard usage pattern:
 
 ~~~java
 URL jarUrl = jarPath.toUri().toURL();
@@ -48,31 +48,31 @@ try (URLClassLoader loader = new URLClassLoader(
                 stream.readAllBytes(), StandardCharsets.UTF_8);
         System.out.println(text);
     }
-} // Tự gọi loader.close() và stream.close() ở đúng phạm vi.
+} // Automatically calls loader.close() and stream.close() at the proper scope.
 ~~~
 
-Đây là **đoạn minh họa**: cần import **URL, URLClassLoader, InputStream, FileNotFoundException, StandardCharsets**; cần khai báo **jarPath** và xử lý ngoại lệ I/O. Nó không phải chương trình tự chạy độc lập. Chương trình hoàn chỉnh nằm ở phần 6.
+This is an **illustrative snippet**: it needs imports for **URL, URLClassLoader, InputStream, FileNotFoundException, StandardCharsets**; **jarPath** must be declared and I/O exceptions handled. It is not a standalone runnable program. The complete program is in section 6.
 
-Các điểm chính:
+Key points:
 
-- **try-with-resources** bảo đảm gọi **close()** cho loader khi rời phạm vi, kể cả khi khối lệnh ném exception. Nếu thao tác bên trong và close đều lỗi, Java giữ lỗi chính và có thể đưa lỗi đóng vào danh sách **suppressed exceptions**.
-- **close()** của URLClassLoader có thể ném **IOException**. Không nên âm thầm bỏ qua vì lỗi này có thể báo file không được giải phóng hoàn toàn.
-- Gọi close lần nữa lên loader đã đóng **không có hiệu ứng bổ sung** theo API.
-- Khi đang có các tác vụ dùng loader, không thể coi close như phép hủy nguyên tử an toàn cho mọi thread. Hãy ngừng nhận công việc mới, đợi các tác vụ dùng plugin hoàn tất rồi đóng.
-- API **getResourceAsStream(name)** trả **InputStream** hoặc **null** nếu không tìm thấy. Hãy đóng stream bằng try-with-resources dù loader sẽ xử lý các stream nó trực tiếp mở khi đóng.
-- **ClassLoader.getResourceAsStream** và **URLClassLoader.getResourceAsStream** dùng cơ chế tìm resource có delegation. Không thể kết luận một resource chắc chắn được lấy từ plugin chỉ vì đã gọi qua đối tượng plugin loader.
+- **try-with-resources** ensures **close()** is called for the loader when leaving scope, even if the block throws an exception. If both an inner operation and close fail, Java keeps the primary error and may add the close error to the list of **suppressed exceptions**.
+- URLClassLoader's **close()** can throw **IOException**. Do not silently ignore it, as this error may indicate a file was not completely released.
+- Calling close again on an already-closed loader **has no additional effect** per the API.
+- While tasks are actively using the loader, close cannot be treated as an atomic cancellation safe for all threads. Stop accepting new work, wait for tasks using the plugin to finish, then close.
+- The **getResourceAsStream(name)** API returns an **InputStream** or **null** if not found. Close the stream with try-with-resources even though the loader handles streams it opened directly upon closing.
+- **ClassLoader.getResourceAsStream** and **URLClassLoader.getResourceAsStream** use delegating resource lookup. You cannot conclude a resource definitely came from the plugin merely because it was called via the plugin loader object.
 
-**Lưu ý về stream:** Theo đặc tả URLClassLoader, các resource stream được mở **bằng chính phương thức getResourceAsStream của URLClassLoader** sẽ được đóng khi loader đóng. Tuy nhiên các stream, socket, JarFile, file watcher hoặc thread mà mã plugin tự mở không tự động thuộc quyền sở hữu của loader. Luôn đóng từng resource theo đúng nơi tạo ra nó. Một **URL** đã nhận từ getResource() rồi được bên ngoài mở bằng **URL.openStream()** cũng không nên được giả định là nằm trong cùng cơ chế tracking của loader; hãy tự quản lý stream đó.
+**Stream note:** Per the URLClassLoader specification, resource streams opened **via URLClassLoader's own getResourceAsStream method** will be closed when the loader closes. However, streams, sockets, JarFiles, file watchers, or threads opened by plugin code itself do not automatically fall under the loader's ownership. Always close each resource where it was created. A **URL** obtained from getResource() and subsequently opened externally with **URL.openStream()** should likewise not be assumed to fall under the loader's tracking mechanism; manage that stream yourself.
 
-## 3. Tách ba khái niệm: close, reload, unload
+## 3. Separating Three Concepts: Close, Reload, Unload
 
-### Close: đóng khả năng truy cập mới của URLClassLoader
+### Close: Closing New Access Capability of URLClassLoader
 
-**close()** chuyển loader sang trạng thái không còn cung cấp class/resource **mới từ các URL riêng của nó**, đồng thời đóng những file đã mở mà nó quản lý. Nó **không xóa bytecode đã được định nghĩa trong JVM**.
+**close()** transitions the loader to a state where it no longer supplies **new classes/resources from its own URLs**, while closing opened files it manages. It **does not erase already-defined bytecode in the JVM**.
 
-### Reload: muốn lớp mới, thông thường cần loader mới
+### Reload: For New Classes, a New Loader Is Normally Required
 
-Một lớp Java được xác định bởi **tên nhị phân + class loader định nghĩa nó**, chứ không chỉ tên package/class. Nếu hai URLClassLoader khác nhau tự định nghĩa **sample.extension.Greeting**, JVM coi đó là **hai Class khác nhau** dù tên giống hệt. Vì vậy:
+A Java class is identified by **binary name + defining class loader**, not only package/class name. If two different URLClassLoaders define **sample.extension.Greeting** themselves, the JVM treats them as **two distinct Classes** despite identical names. Thus:
 
 ~~~java
 Class<?> oldClass = oldLoader.loadClass(
@@ -83,48 +83,48 @@ Class<?> newClass = newLoader.loadClass(
 boolean differentIdentity = oldClass != newClass;
 ~~~
 
-Đây là minh họa: hai loader phải thật sự định nghĩa lớp này, không cùng được parent trả về. **differentIdentity** là **true** trong điều kiện đó. Nếu cả hai đều được parent nạp cùng một class, kết quả có thể là **false**. Một loader không thông thường “định nghĩa lại” cùng một binary name chỉ vì file JAR trên đĩa thay đổi.
+This is illustrative: both loaders must actually define this class themselves rather than both receiving it from a parent. **differentIdentity** is **true** under that condition. If both receive the same class loaded by a parent, the result can be **false**. A loader does not normally “redefine” the same binary name just because a JAR file on disk changed.
 
-### Unload: phụ thuộc tính còn sống của ClassLoader và GC
+### Unload: Depends on ClassLoader Liveness and GC
 
-**Class unloading** chỉ có thể diễn ra khi JVM xác định lớp và loader tương ứng không còn được giữ sống bởi những root cần thiết. Giữ lại bất kỳ **Class**, instance, MethodHandle, stack frame, thread, context class loader, static cache hoặc tham chiếu khác có thể tiếp tục giữ loader/lớp sống. **close() không phải System.gc() và không bảo đảm unload**.
+**Class unloading** can occur only when the JVM determines the class and corresponding loader are no longer kept alive by required roots. Retaining any **Class**, instance, MethodHandle, stack frame, thread, context class loader, static cache, or other reference can keep the loader/class alive. **close() is not System.gc() and does not guarantee unloading**.
 
-Tránh viết test kiểu **assert weakReference.get() == null** ngay sau **System.gc()**: GC không bảo đảm thu gom tại thời điểm cụ thể. Thay vào đó, kiểm tra các điều kiện tất định như:
+Avoid writing tests like **assert weakReference.get() == null** right after **System.gc()**: GC does not guarantee collection at a specific time. Instead, verify deterministic conditions such as:
 
-- Tất cả tác vụ sử dụng loader đã kết thúc.
-- Mọi stream, JarFile và handle thuộc quyền quản lý đã đóng.
-- Loader cũ không nạp thêm lớp riêng mới.
-- Loader mới đọc phiên bản cập nhật.
-- Không còn cache/registration rõ ràng giữ loader cũ; dùng profiling/heap dump nếu nghi leak, không bắt test nghiệp vụ phụ thuộc thời điểm GC.
+- All tasks using the loader have finished.
+- All owned streams, JarFiles, and handles are closed.
+- The old loader no longer loads new private classes.
+- The new loader reads the updated version.
+- No obvious cache/registration retains the old loader; use profiling/heap dumps if a leak is suspected, rather than making functional tests depend on GC timing.
 
-## 4. Thiết kế kiểm thử các tình huống có ý nghĩa
+## 4. Designing Meaningful Test Scenarios
 
-Một bộ kiểm thử thực tế nên có các kịch bản sau.
+A practical test suite should cover the following scenarios.
 
-| Kịch bản | Chuẩn bị | Kết quả cần xác minh |
+| Scenario | Setup | Result to Verify |
 | --- | --- | --- |
-| Nạp lần đầu | JAR v1 chứa class Greeting và resource version.txt v1 | Class trả v1, resource trả v1 |
-| Đọc resource | Mở stream bằng getResourceAsStream | Đọc đúng UTF-8 và đóng stream |
-| Đóng loader | Dùng try-with-resources hoặc close rõ ràng | Không xuất hiện IOException trong môi trường test thông thường |
-| Nạp **class chưa từng nạp** sau close | JAR v1 có class Late nhưng trước close không yêu cầu loadClass(Late) | Với resource riêng và không có class trùng ở parent, loadClass(Late) ném ClassNotFoundException |
-| Tìm **resource chưa sử dụng** sau close | JAR có config/late.txt không có ở parent | Không tìm được từ URL của loader đã đóng |
-| Dùng class **đã nạp** sau close | Giữ lại tham chiếu tới Class Greeting | Vẫn có thể tạo đối tượng/gọi code của lớp đã nạp |
-| Đổi artifact rồi tạo loader mới | Đóng loader v1, tạo JAR v2 cùng đường dẫn, tạo URLClassLoader mới | Class mới và resource mới trả v2 |
-| So sánh class identity | Giữ Class v1, lấy Class v2 từ loader mới | Hai Class khác nhau nếu được hai loader định nghĩa |
-| Đóng lặp lại | Gọi close lần hai | Không có hành động bổ sung |
-| Resource không tồn tại | Dùng tên sai | getResourceAsStream trả null; test xử lý rõ |
-| Parent chứa tài nguyên trùng tên | Parent và child đều có cùng resource | Cơ chế parent-first có thể trả bản của parent; không dùng kết quả này để chứng minh reload |
-| Đọc JAR khi cập nhật | Stream cũ chưa đóng hoặc task còn hoạt động | Không được xem việc ghi đè an toàn; chuyển phiên bản khi tất cả công việc cũ đã dừng |
+| Initial load | JAR v1 containing class Greeting and resource version.txt v1 | Class returns v1, resource returns v1 |
+| Reading resource | Open stream via getResourceAsStream | Read proper UTF-8 and close stream |
+| Closing loader | Use try-with-resources or explicit close | No IOException in normal test environment |
+| Loading **never-loaded class** after close | JAR v1 has class Late, yet before close never called loadClass(Late) | With private resource and no duplicate class in parent, loadClass(Late) throws ClassNotFoundException |
+| Finding **unused resource** after close | JAR has config/late.txt absent from parent | Cannot be found from the closed loader's URLs |
+| Using **already-loaded** class after close | Retain reference to Class Greeting | Can still instantiate/invoke code of the loaded class |
+| Swapping artifact then creating new loader | Close loader v1, create JAR v2 at same path, create new URLClassLoader | New class and new resource return v2 |
+| Comparing class identity | Retain Class v1, get Class v2 from new loader | Two Classes differ if defined by two loaders |
+| Repeated close | Call close a second time | No additional action |
+| Non-existent resource | Use wrong name | getResourceAsStream returns null; test handles explicitly |
+| Parent contains duplicate resource name | Both parent and child have the same resource | Parent-first may return parent's copy; do not use this result to prove reload |
+| Reading JAR during update | Old stream unclosed or tasks still active | Overwriting must not be considered safe; switch versions after all old work stops |
 
-Để test đáng tin, dùng **tên package/resource duy nhất** không có ở classpath của ứng dụng thử nghiệm; đừng dùng **java.lang.String** hoặc resource quá phổ biến. Dùng **thư mục tạm** cho dữ liệu, không chỉnh classpath/JAR thật đang chạy. Dọn dữ liệu trong **finally** để không làm ô nhiễm môi trường kiểm thử.
+For reliable tests, use **unique package/resource names** absent from the test application's classpath; do not use **java.lang.String** or overly common resources. Use a **temporary directory** for data, without modifying the live running classpath/JAR. Clean up data in **finally** so the test environment is not polluted.
 
-## 5. Chọn parent loader và quản lý resource path
+## 5. Choosing a Parent Loader and Managing Resource Paths
 
-### Parent delegation có thể làm nhiễu kết quả
+### Parent Delegation Can Skew Results
 
-Trong Java, ClassLoader thường **ủy quyền tìm class/resource cho parent trước**. Ví dụ loader plugin trỏ tới JAR v2 nhưng application loader đã nạp một lớp có cùng tên từ JAR v1. **loadClass** qua loader mới có thể vẫn nhận class do parent định nghĩa. Khi đó, việc tạo **URLClassLoader mới** chưa đủ để quan sát v2.
+In Java, a ClassLoader usually **delegates class/resource lookup to its parent first**. For example, a plugin loader points to JAR v2 yet the application loader already loaded a class with the same name from JAR v1. **loadClass** through the new loader may still receive the class defined by the parent. In that case, creating a **new URLClassLoader** is not enough to observe v2.
 
-Chương trình demo dùng:
+The demo program uses:
 
 ~~~java
 new URLClassLoader(
@@ -132,41 +132,41 @@ new URLClassLoader(
         ClassLoader.getPlatformClassLoader());
 ~~~
 
-**ClassLoader.getPlatformClassLoader()** làm parent trong test. Với class plugin tự sinh chỉ dựa trên Java SE chuẩn, parent này không chứa **sample.extension.Greeting**. Nhờ vậy kiểm thử thật sự quan sát định nghĩa lớp của từng plugin loader. Đây là **cấu hình test**, không phải lời khuyên mọi plugin production đều nên dùng platform loader: plugin production thường cần thấy những API chung của host ở application loader để implement đúng interface.
+**ClassLoader.getPlatformClassLoader()** serves as parent in the test. For generated plugin classes relying only on standard Java SE, this parent does not contain **sample.extension.Greeting**. Thus the test genuinely observes class definitions per plugin loader. This is a **test configuration**, not advice that all production plugins should use the platform loader: production plugins typically need to see the host's shared APIs on the application loader to implement the right interfaces.
 
-Một thiết kế plugin thực tế nên để **API chung của host** trong parent loader ổn định, còn **implementation** trong plugin loader riêng. Cần tránh tạo hai phiên bản khác class loader của cùng một interface dự kiến dùng chung: khi đó có thể gặp **ClassCastException** dù tên lớp trông giống nhau.
+A practical plugin design should place **the host's shared API** in a stable parent loader, and **implementations** in separate plugin loaders. Avoid creating two differently class-loaded copies of the same interface meant to be shared: doing so can trigger **ClassCastException** even though class names look identical.
 
-### Tên tài nguyên không phải đường dẫn file hệ điều hành
+### Resource Names Are Not OS File Paths
 
-Với **ClassLoader.getResourceAsStream** dùng tên resource **tương đối từ gốc classpath/JAR**, dùng dấu **/** bất kể hệ điều hành:
+With **ClassLoader.getResourceAsStream**, use resource names **relative to the classpath/JAR root**, using **/** regardless of OS:
 
 ~~~java
 loader.getResourceAsStream("config/version.txt");
 ~~~
 
-Không thêm đường dẫn tuyệt đối của file trong JAR; tên thường **không bắt đầu bằng /**. API **Class.getResourceAsStream** có thêm quy tắc tương đối theo package của Class, khác cách dùng ClassLoader; hãy chọn API và tên nhất quán.
+Do not prepend an OS absolute path inside the JAR; names normally **do not start with /**. The **Class.getResourceAsStream** API adds package-relative rules based on the Class, differing from ClassLoader usage; pick APIs and names consistently.
 
-Resource có thể nằm trong directory hoặc JAR. Cần test **cả đường đọc chính** mà ứng dụng thực sự dùng: **ClassLoader.getResourceAsStream**, **Class.getResourceAsStream**, **Module.getResourceAsStream**, hoặc URL stream có semantics riêng. Trong **named modules**, quy tắc module encapsulation và mở package có thể ảnh hưởng việc tìm resource.
+Resources can reside in a directory or a JAR. Test **the primary read path** the application actually uses: **ClassLoader.getResourceAsStream**, **Class.getResourceAsStream**, **Module.getResourceAsStream**, or URL streams with their own semantics. In **named modules**, module encapsulation and open-package rules can affect resource lookup.
 
-### Thay đổi resource không có nghĩa tự làm mới class đã load
+### Changing a Resource Does Not Automatically Refresh Loaded Classes
 
-Hai thao tác khác nhau:
+Two distinct operations:
 
-- **Sửa file cấu hình ngoài JAR**: nếu code **mỗi lần đọc bằng Files.readString** trên Path thực tế, nó có thể thấy nội dung mới mà không thay ClassLoader. Nếu code cache nội dung trong một field, cần chính sách refresh cache riêng.
-- **Sửa resource bên trong JAR và kỳ vọng loader cũ đọc bản mới**: không phải hợp đồng reload đáng tin cậy. JAR connection, file handles và class/resource lookup có thể cache; class đã định nghĩa càng không tự đổi bytecode. Hãy đóng luồng/loader, dựng artifact phiên bản mới và tạo loader mới khi cần reload.
+- **Editing an external config file outside the JAR**: if code **reads via Files.readString each time** on an actual Path, it can see new contents without replacing the ClassLoader. If code caches contents in a field, a separate cache refresh policy is needed.
+- **Editing a resource inside a JAR and expecting the old loader to read the new copy**: not a reliable reload contract. JAR connections, file handles, and class/resource lookups can cache; already-defined classes certainly do not swap bytecode themselves. Close streams/loaders, build a new versioned artifact, and create a new loader when reloading is needed.
 
-Nếu cần hot reload trong production, ưu tiên artifact **được đánh version** (ví dụ plugin-v1.jar, plugin-v2.jar), chuẩn bị loader mới riêng, kiểm tra sức khỏe, chuyển routing rồi đóng loader cũ khi không còn công việc. **Không** ghi đè một JAR đang được sử dụng từ nhiều thread.
+If hot reload is needed in production, prefer **versioned** artifacts (e.g., plugin-v1.jar, plugin-v2.jar), prepare a separate new loader, run health checks, switch routing, and then close the old loader when no work remains. **Do not** overwrite a JAR actively used by multiple threads.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: đóng URLClassLoader, cập nhật JAR và kiểm thử v1/v2
+## 6. Complete Java 17+ Program: Closing URLClassLoader, Updating JAR, and Testing v1/v2
 
-Ví dụ tự dựng một JAR trong thư mục tạm. Nó tạo hai lớp:
+The example builds a JAR itself inside a temporary directory. It creates two classes:
 
-- **sample.extension.Greeting** với phương thức **version()** trả chuỗi v1 hoặc v2.
-- **sample.extension.Late**: được đóng gói nhưng **không nạp trước khi đóng loader**.
+- **sample.extension.Greeting** with a **version()** method returning string v1 or v2.
+- **sample.extension.Late**: packaged yet **not loaded before closing the loader**.
 
-JAR cũng chứa **config/version.txt** và **config/late.txt**. Chương trình kiểm tra việc đọc **class + resource trước close**, không thể nạp thành viên mới **sau close**, lớp cũ vẫn dùng được và loader mới đọc **v2**. Demo sử dụng **JavaCompiler** của JDK, nên phải chạy bằng **JDK 17+ đầy đủ** (không chỉ runtime thiếu compiler module). Mọi file tạm được dọn trong **finally**.
+The JAR also contains **config/version.txt** and **config/late.txt**. The program tests reading **class + resource before close**, inability to load new members **after close**, the old class remaining usable, and the new loader reading **v2**. The demo uses the JDK's **JavaCompiler**, so it must be run with a **full JDK 17+** (not just a runtime missing the compiler module). All temporary files are cleaned up in **finally**.
 
-Lưu mã bên dưới vào **LoaderLifecycleDemo.java**:
+Save the code below into **LoaderLifecycleDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -215,7 +215,7 @@ public class LoaderLifecycleDemo {
 
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
-            throw new IllegalStateException("Cần JDK có javac");
+            throw new IllegalStateException("Requires a JDK with javac");
         }
         int exit = compiler.run(null, null, null,
                 "-encoding", "UTF-8",
@@ -307,14 +307,14 @@ public class LoaderLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng terminal có **JDK 17+**:
+Compile and run using a terminal with **JDK 17+**:
 
 ~~~bash
 javac LoaderLifecycleDemo.java
 java LoaderLifecycleDemo
 ~~~
 
-Kết quả kỳ vọng (đã biên dịch/chạy kiểm chứng với JDK 24 trên Windows):
+Expected output (compiled/run and verified with JDK 24 on Windows):
 
 ~~~text
 firstClass=v1
@@ -327,96 +327,96 @@ newResource=v2
 differentClassIdentity=true
 ~~~
 
-**Vì sao mỗi dòng có ý nghĩa?**
+**Why is each line meaningful?**
 
-1. **firstClass/firstResource=v1**: loader đầu tìm đúng class và resource được đóng gói trong JAR v1. Resource stream được đóng ngay khi đọc xong.
-2. **afterCloseNewClass=unavailable**: class **Late** nằm trong JAR nhưng không được load trước close. Sau close, loader đầu không thể lấy class mới từ JAR. Parent ở đây không chứa Late.
-3. **afterCloseNewResource=unavailable**: tên **config/late.txt** chỉ nằm trong JAR v1 và chưa được lấy trước close. Sau close, kết quả **getResource** là null trong môi trường test này.
-4. **oldClassAfterClose=v1**: giữ Class đã nạp nên vẫn tạo instance và gọi code v1 được; **close không unload** class ngay.
-5. **newClass/newResource=v2**: sau khi đóng loader đầu và ghi JAR v2, loader thứ hai đọc được phiên bản mới.
-6. **differentClassIdentity=true**: hai loader riêng đã định nghĩa hai class có cùng tên **sample.extension.Greeting**, nên danh tính runtime khác nhau.
-7. Khối **finally** dùng **Files.walk** theo thứ tự đảo ngược để xóa file con trước thư mục cha. Một lỗi dọn file sẽ được truyền qua **UncheckedIOException**, không âm thầm báo test thành công.
+1. **firstClass/firstResource=v1**: the first loader locates the exact class and resource packaged in JAR v1. The resource stream is closed immediately after reading.
+2. **afterCloseNewClass=unavailable**: class **Late** is in the JAR yet was not loaded before close. After close, the first loader cannot fetch the new class from the JAR. The parent here does not contain Late.
+3. **afterCloseNewResource=unavailable**: name **config/late.txt** resides only in JAR v1 and was not fetched before close. After close, **getResource** returns null in this test environment.
+4. **oldClassAfterClose=v1**: retaining the loaded Class still allows instantiating and calling v1 code; **close does not immediately unload** classes.
+5. **newClass/newResource=v2**: after closing the first loader and writing JAR v2, the second loader reads the new version.
+6. **differentClassIdentity=true**: two separate loaders defined two classes with the same name **sample.extension.Greeting**, so their runtime identities differ.
+7. The **finally** block uses **Files.walk** in reverse order to delete child files before parent directories. Any cleanup failure is propagated via **UncheckedIOException**, rather than silently reporting test success.
 
-**Phạm vi của demo:** ví dụ ghi lại **cùng đường dẫn plugin.jar** trong môi trường test tuần tự đã đóng loader v1, không phải chiến lược phát hành hot-reload cho production. Trong hệ thống thật, dùng **JAR mới có tên/version mới**, không sửa JAR đang được sử dụng. Demo cũng giữ lại tham chiếu **oldClass** có chủ đích để chứng minh close **không phải unload**; trong một bài test khả năng GC, phải loại bỏ mọi tham chiếu mạnh trước khi thảo luận chuyện class unloading.
+**Demo scope:** the example overwrites **the same plugin.jar path** in a sequential test environment after closing loader v1, which is not a hot-reload release strategy for production. In real systems, use **a new JAR with a new name/version**, without modifying a JAR currently in use. The demo also intentionally retains the **oldClass** reference to prove close **is not unload**; in a GC-eligibility test, all strong references must be dropped before discussing class unloading.
 
-### Kiểm chứng ngoài stdout
+### Verifying Beyond Stdout
 
-Để biến ví dụ thành integration test, thay một số **System.out.println** bằng assertions:
+To turn the example into an integration test, replace some **System.out.println** calls with assertions:
 
 ~~~java
-// Phần minh họa, sử dụng các biến first/second từ ví dụ.
+// Illustrative fragment, using first/second variables from the example.
 if (!"v1".equals(readResource(first))) {
-    throw new AssertionError("Sai tài nguyên v1");
+    throw new AssertionError("Wrong v1 resource");
 }
 ~~~
 
-Tuy nhiên, hãy đặt assert **trước khi first bị close**. **Không sao chép đoạn này vào sau close** vì nó sẽ cố lấy lại resource từ loader đã đóng. Trong chương trình hoàn chỉnh, các dòng stdout và phép so sánh danh tính đã minh họa chính xác vị trí kiểm tra.
+However, place the assertion **before first is closed**. **Do not copy this snippet after close** because it would attempt to read the resource again from a closed loader. In the complete program, the stdout lines and identity comparisons illustrate the exact verification points.
 
-Có thể dùng **JUnit 5** cho integration test thực tế: **@TempDir** để tạo thư mục tạm; **assertThrows(ClassNotFoundException.class, ...)** cho lớp chưa load sau close; **assertEquals("v2", ...)** sau khi tạo loader mới; **assertNotSame(oldClass, newClass)** khi parent không định nghĩa class đó. Chú ý test chỉ kiểm chứng những hành vi được bảo đảm, không ép GC/unload theo thời gian cố định.
+**JUnit 5** can be used for real integration tests: **@TempDir** to create temporary directories; **assertThrows(ClassNotFoundException.class, ...)** for an unloaded class after close; **assertEquals("v2", ...)** after creating the new loader; **assertNotSame(oldClass, newClass)** when the parent does not define that class. Ensure tests only assert guaranteed behaviors, without demanding GC/unloading within fixed times.
 
-## 7. Quy trình an toàn để thay đổi resource hoặc plugin
+## 7. Safe Procedure for Changing Resources or Plugins
 
-Trong ứng dụng đang phục vụ yêu cầu người dùng, **đóng loader ngay khi có JAR mới** là cách dễ gây race condition. Một trình tự an toàn hơn:
+In an application serving user requests, **closing the loader immediately when a new JAR arrives** easily causes race conditions. A safer sequence:
 
 ~~~text
-Nhận plugin-v2.jar (một artifact mới, bất biến)
+Receive plugin-v2.jar (a new, immutable artifact)
         |
         v
-Kiểm tra đường dẫn, metadata, checksum/chữ ký theo chính sách
+Verify path, metadata, checksum/signature per policy
         |
         v
-Tạo URLClassLoader mới, nạp class và resource v2
+Create new URLClassLoader, load v2 classes and resources
         |
         v
-Chạy health check, kiểm tra API/compatibility
+Run health checks, verify API/compatibility
         |
         v
-Chuyển hướng công việc mới sang plugin v2
+Route new work to plugin v2
         |
         v
-Chờ công việc đang dùng plugin v1 hoàn tất
+Wait for in-flight work using plugin v1 to finish
         |
         v
-Dừng thread, scheduler, stream, file watcher thuộc v1
+Stop threads, schedulers, streams, file watchers belonging to v1
         |
         v
-Xóa đăng ký/caches/TCCL tham chiếu v1
+Clear registrations/caches/TCCL referencing v1
         |
         v
-Đóng loader v1 và kiểm tra lỗi close
+Close loader v1 and check close errors
         |
         v
-Cho phép dọn artifact cũ khi không còn ai dùng
+Allow cleaning up old artifact once nobody uses it
 ~~~
 
-Điều kiện quan trọng:
+Important conditions:
 
-- **Quản lý ownership**: lớp nào tạo **URLClassLoader** thường là lớp chịu trách nhiệm đóng nó. Không để một request nhỏ đóng loader đang được nhiều request khác dùng chung.
-- **Dùng versioned artifacts**: đường dẫn riêng cho từng version giúp tránh ghi đè file đang mở và hỗ trợ rollback.
-- **Chặn việc nạp mới qua loader cũ** trước khi đóng. **close()** không được bảo đảm an toàn khi thread khác đang load; cần một điểm chuyển trạng thái/đồng bộ ở phía quản lý.
-- **Không để lại thread/plugin task**: một thread với **contextClassLoader** trỏ đến loader cũ, hoặc singleton/cache giữ instance plugin, có thể khiến loader không đủ điều kiện GC.
-- **Không thay đổi một file JAR đang được đọc**. Trên Windows nó có thể bị khóa; trên những hệ điều hành khác ghi đè có thể dẫn đến hành vi khó đoán. Không xây dựng tính đúng đắn dựa vào một hệ điều hành cụ thể.
-- **Nếu close ném IOException**, log thông tin phù hợp và quyết định chính sách lỗi dọn dẹp; không giả định mọi file đã giải phóng.
-- **Dữ liệu cần di chuyển giữa v1/v2** nên dùng DTO/API có lớp được định nghĩa bởi parent loader chung; đừng cast trực tiếp instance của cùng-named class v1 sang class v2.
+- **Manage ownership**: whichever component creates **URLClassLoader** is normally responsible for closing it. Do not let a small request close a loader shared by multiple other requests.
+- **Use versioned artifacts**: separate paths per version avoid overwriting open files and support rollback.
+- **Block new loads through the old loader** before closing. **close()** is not guaranteed safe while another thread is loading; a management-side state-transition/synchronization point is required.
+- **Leave no threads/plugin tasks behind**: a thread with **contextClassLoader** pointing to the old loader, or a singleton/cache holding a plugin instance, can keep the loader ineligible for GC.
+- **Do not modify a JAR file currently being read**. On Windows it may be locked; on other OSes overwriting can lead to unpredictable behavior. Do not build correctness on a specific OS quirk.
+- **If close throws IOException**, log appropriate details and decide a cleanup failure policy; do not assume all files were released.
+- **Data needing migration between v1/v2** should use DTO/API classes defined by the shared parent loader; do not cast instances of a same-named v1 class directly to v2's class.
 
-### Kiểm thử hot swap có nhiều thread
+### Testing Multi-Threaded Hot Swap
 
-Một integration test riêng nên chạy **nhiều tác vụ đang dùng loader v1**, chuẩn bị v2 và kiểm tra rằng:
+A separate integration test should run **multiple tasks using loader v1**, prepare v2, and verify that:
 
-1. Tác vụ v1 đang chạy hoàn tất hoặc được dừng theo giao thức đã định.
-2. Công việc mới sau điểm chuyển tiếp luôn đi qua v2.
-3. Không có thread vừa **loadClass** trong loader v1 vừa bị gọi close bởi thread quản lý.
-4. Các request không nhận pha trộn class của v1 và resource của v2.
-5. Không còn resource stream/scheduler/watch service thuộc v1 sau khi shutdown.
-6. Khởi động lại hoặc rollback sang một artifact riêng hoạt động dựa trên chính loader mới, không “mở lại” loader đã close.
+1. Running v1 tasks finish or are stopped per the defined protocol.
+2. New work after the switch point always routes through v2.
+3. No thread is calling **loadClass** on loader v1 while the management thread calls close.
+4. Requests do not receive a mix of v1 classes and v2 resources.
+5. No resource streams/schedulers/watch services belonging to v1 remain after shutdown.
+6. Restarting or rolling back to a separate artifact runs on a brand-new loader, without “reopening” a closed loader.
 
-Đối với **Thread Context ClassLoader (TCCL)**, code thực thi plugin có thể tạm đặt TCCL để tìm service/resource. Phải **khôi phục TCCL cũ trong finally**, nhất là khi chạy trên thread pool. Không đặt TCCL vĩnh viễn của worker threads sang loader plugin rồi kỳ vọng close sẽ tự dọn tham chiếu.
+For **Thread Context ClassLoader (TCCL)**, plugin-executing code may temporarily set TCCL to locate services/resources. You must **restore the old TCCL in finally**, especially when running on a thread pool. Do not leave worker threads' TCCL set permanently to a plugin loader expecting close to clear the reference automatically.
 
-## 8. Những giới hạn dễ bị bỏ qua khi kiểm thử file và resource
+## 8. Limitations Easily Overlooked When Testing Files and Resources
 
-### Stream đã mở không tự biến thành nội dung mới
+### Opened Streams Do Not Automatically Turn into New Content
 
-Ví dụ:
+Example:
 
 ~~~java
 try (InputStream in = loader.getResourceAsStream(
@@ -428,109 +428,109 @@ try (InputStream in = loader.getResourceAsStream(
 }
 ~~~
 
-Đoạn này chỉ là minh họa trong một phương thức khai báo/handle **IOException**, với biến **loader** còn mở. **snapshot** là dữ liệu byte đã đọc ở thời điểm đó. Nếu file trên đĩa thay đổi sau đó, mảng byte cũ **không tự cập nhật**. Nếu một thư viện lưu cache bản parse của resource, cần cơ chế invalidation riêng; URLClassLoader mới không tự xóa mọi cache ứng dụng.
+This snippet is only illustrative inside a method declaring/handling **IOException**, with **loader** still open. **snapshot** is the byte data read at that point in time. If the file on disk changes afterward, the old byte array **does not update automatically**. If a library caches the parsed copy of the resource, a separate invalidation mechanism is needed; a new URLClassLoader does not clear all application caches.
 
-**Resource path** có thể bị shadow bởi parent hoặc classpath khác; tên resource không đủ để chứng minh nó đến từ JAR nào. Khi chẩn đoán, trong lúc loader còn mở có thể ghi lại:
+**Resource paths** can be shadowed by a parent or another classpath entry; resource name alone is insufficient to prove which JAR it came from. When diagnosing, while the loader is still open you can log:
 
 ~~~java
 URL resourceUrl = loader.getResource("config/version.txt");
 System.out.println(resourceUrl);
 ~~~
 
-Đây là đoạn minh họa; URL thu được giúp kiểm tra vị trí nguồn, nhưng không phải lời hứa rằng sau khi loader đóng, **URL.openStream()** vẫn đọc được dữ liệu cũ. Một URL có thể mở kết nối mới hoặc chịu cơ chế caching và lifetime khác. Đừng dùng việc đọc URL sau close để thay cho kiểm thử hợp đồng **loader.getResource...**.
+This is an illustrative snippet; the obtained URL helps inspect the source location, yet is no promise that after the loader closes, **URL.openStream()** will still read the old data. A URL may open a new connection or undergo different caching and lifetimes. Do not use post-close URL reading in place of testing the **loader.getResource...** contract.
 
-### Khóa file trên Windows và Unix
+### File Locking on Windows and Unix
 
-Khi một JAR đang được **JarFile/URLClassLoader** mở, thao tác **ghi đè/xóa/đổi tên** có thể bị hạn chế trên Windows do file handle còn giữ. Trên Unix, việc xóa một đường dẫn không nhất thiết đóng file descriptor còn đang mở, nên “xóa thành công” cũng không chứng minh không rò rỉ. Kiểm tra theo **ownership + close + trạng thái tác vụ**, không chỉ theo kết quả Files.delete.
+While a JAR is held open by **JarFile/URLClassLoader**, **overwrite/delete/rename** operations can be restricted on Windows due to held file handles. On Unix, deleting a path does not necessarily close an open file descriptor, so “successful deletion” does not prove no leak exists. Verify via **ownership + close + task state**, not solely by `Files.delete` results.
 
-### JarURLConnection và cache
+### JarURLConnection and Caching
 
-**URLConnection** có chính sách **useCaches** và JAR URL connection có thể dùng cache riêng. Nếu ứng dụng mở resource URL bằng các API ngoài vòng đời loader, nó có thể giữ file JAR hoặc bản nội dung không mong muốn. Đóng **URLClassLoader** không thay thế việc quản lý toàn bộ các connection/stream được tạo bên ngoài. Với hệ thống cần thay nóng thường xuyên, hãy test việc mở và đóng resource theo đúng API sản xuất và tránh coi một cache implementation-specific là hợp đồng portable.
+**URLConnection** has a **useCaches** policy and JAR URL connections can maintain separate caches. If the application opens resource URLs via APIs outside the loader's lifecycle, it can pin the JAR file or stale content. Closing **URLClassLoader** does not replace managing all externally created connections/streams. For systems requiring frequent hot swaps, test opening and closing resources using exact production APIs and avoid treating an implementation-specific cache as a portable contract.
 
-### Resource bị thiếu và lỗi I/O không cùng nghĩa
+### Missing Resource and I/O Error Do Not Mean the Same Thing
 
-- **getResourceAsStream** trả **null** khi không tìm được resource (cũng có thể do quy tắc module visibility), chứ không phải tự tạo file rỗng.
-- Trong khi **đọc một InputStream đã mở**, I/O có thể lỗi; phải phân biệt **resource absent** và **read failure**.
-- **close()** có thể ném IOException; không đánh đồng với ClassNotFoundException.
-- **ClassNotFoundException** khi thử nạp lớp chưa có sau close là một hành vi có thể kiểm chứng trong test cô lập, nhưng nếu parent có class cùng tên, **loadClass** vẫn có thể trả class parent.
-- **NoClassDefFoundError** cũng có thể phát sinh do phụ thuộc cần resolve/khởi tạo không còn sẵn, không được dùng như tín hiệu chung rằng close đã thành công.
+- **getResourceAsStream** returns **null** when a resource cannot be found (which can also result from module visibility rules), rather than creating an empty file.
+- While **reading an opened InputStream**, I/O can fail; distinguish **resource absent** from **read failure**.
+- **close()** can throw IOException; do not equate with ClassNotFoundException.
+- **ClassNotFoundException** when trying to load an absent class after close is testable in an isolated test, yet if the parent has a class with the same name, **loadClass** can still return the parent class.
+- **NoClassDefFoundError** can also arise because a dependency needed for resolution/initialization is no longer available; do not use it as a generic signal that close succeeded.
 
-## 9. Không nhầm ClassLoader với ranh giới bảo mật
+## 9. Do Not Confuse ClassLoader with a Security Boundary
 
-ClassLoader giúp **tách không gian tên class và cách tra cứu resource**, nhưng **không phải sandbox bảo mật** cho code Java không đáng tin. Đóng loader cũng không “thu hồi” khả năng thực thi của instance đã chạy hoặc ngăn code plugin mở file/socket qua những API mà ứng dụng cho phép.
+ClassLoader **separates class namespaces and resource lookup**, yet **is not a security sandbox** for untrusted Java code. Closing a loader also does not “revoke” execution capabilities of already-running instances or stop plugin code from opening files/sockets via APIs permitted by the application.
 
-Với plugin bên thứ ba hoặc resource từ nguồn bên ngoài:
+For third-party plugins or resources from external sources:
 
-- Chỉ chấp nhận artifact từ **nguồn tin cậy**, kiểm tra checksum/chữ ký theo mô hình triển khai.
-- Kiểm soát đường dẫn đầu vào, **symlink**, traversal, quyền ghi thư mục và artifact thay đổi trong thời gian kiểm tra; dùng cấu trúc versioned immutable.
-- Dùng API/module boundary rõ ràng, ưu tiên chỉ công khai những hợp đồng cần thiết.
-- Không kỳ vọng ClassLoader hoặc **SecurityManager** kiểu cũ bảo vệ quy trình khỏi bytecode ác ý; SecurityManager đã bị loại bỏ khỏi các phiên bản JDK mới, không phù hợp làm nền tảng sandbox.
-- Nếu phải chạy code không tin cậy, sử dụng **process/container isolation**, hệ thống quyền OS, tài nguyên giới hạn và giao thức giao tiếp rõ ràng.
+- Accept artifacts only from **trusted sources**, checking checksums/signatures per deployment model.
+- Validate input paths, **symlinks**, traversal, directory write permissions, and artifact changes during inspection; use immutable versioned structures.
+- Use clear API/module boundaries, preferring to expose only necessary contracts.
+- Do not expect ClassLoader or legacy **SecurityManager** to protect the process from malicious bytecode; SecurityManager has been removed from newer JDKs and is unsuitable as a sandbox foundation.
+- If untrusted code must be run, use **process/container isolation**, OS privilege systems, resource limits, and explicit communication protocols.
 
-Bài test vòng đời loader xác minh **quản lý tài nguyên và versioning**; nó **không chứng minh plugin an toàn để chạy** chỉ vì class/resource được nạp đúng và loader đóng thành công.
+Loader lifecycle tests verify **resource management and versioning**; they **do not prove a plugin is safe to run** merely because classes/resources loaded properly and the loader closed cleanly.
 
-## 10. Ma trận lỗi, nguyên nhân và cách khắc phục
+## 10. Failure, Cause, and Remediation Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Phép kiểm chứng / cách sửa |
+| Symptom | Possible Cause | Verification / Fix |
 | --- | --- | --- |
-| Close xong nhưng vẫn gọi được code v1 | Class đã nạp và instance vẫn sống | Đây là hành vi bình thường; đừng coi close là unload |
-| Close xong vẫn tìm thấy một class/resource | Parent delegation hoặc class đã nạp trước | Kiểm tra defining loader và tên resource/class có trong parent |
-| Sau cập nhật JAR vẫn thấy v1 | Dùng loader cũ, parent shadow, cache ứng dụng hoặc connection cache | Tạo loader mới, dùng artifact versioned và test class identity |
-| Không ghi đè/xóa JAR được trên Windows | Còn stream, JarFile, loader, hoặc URLConnection giữ file | Đóng toàn bộ tài nguyên và dùng JAR versioned |
-| Reload v2 gây ClassCastException khi ép sang type v1 | Cùng tên nhưng được hai loader khác nhau định nghĩa | Giao tiếp qua interface/DTO của parent chung, không cast v1 sang v2 |
-| getResourceAsStream trả null | Sai tên, resource thiếu, parent/module visibility hoặc loader đã đóng | Kiểm tra path với dấu /, đóng/mở đúng loader, log resource URL lúc còn mở |
-| IOException khi close | Có lỗi khi đóng file/stream do loader quản lý | Log và báo lỗi lifecycle, không bỏ qua |
-| Sau đóng vẫn thấy thread/counter plugin hoạt động | Thread/scheduler/instance vẫn giữ loader sống | Shutdown task, TCCL và cache trước close |
-| Test unload thất bại không ổn định | Dựa vào System.gc và timing | Dùng heap profiler/WeakReference cho quan sát, không assertion GC tức thời |
-| Resource v2 tải được nhưng class vẫn v1 | Resource được đọc lại, class cũ đã load hoặc parent cung cấp class | Test lớp do loader nào định nghĩa, dùng loader mới và versioned JAR |
-| Một thread đang nạp class khi thread khác close | Thiếu giao thức shutdown và đồng bộ | Ngừng nhiệm vụ mới, đợi in-flight load xong rồi close |
-| File temp còn sót sau test | Thiếu finally/close stream hoặc cleanup theo thứ tự sai | Dọn file trong finally, đóng stream và xóa con trước cha |
+| Still able to call v1 code after close | Loaded class and instance remain alive | Normal behavior; do not treat close as unload |
+| Still finding a class/resource after close | Parent delegation or previously loaded class | Check defining loader and whether resource/class exists in parent |
+| Still seeing v1 after JAR update | Using old loader, parent shadowing, app cache, or connection cache | Create new loader, use versioned artifacts, test class identity |
+| Cannot overwrite/delete JAR on Windows | Stream, JarFile, loader, or URLConnection still holds file | Close all resources and use versioned JARs |
+| Reloading v2 causes ClassCastException casting to v1 type | Same name defined by two different loaders | Communicate via shared parent interface/DTO; do not cast v1 to v2 |
+| getResourceAsStream returns null | Wrong name, missing resource, parent/module visibility, or loader closed | Check path with `/`, close/open proper loader, log resource URL while open |
+| IOException on close | Error closing files/streams managed by loader | Log and report lifecycle error, do not ignore |
+| Plugin threads/counters still active after close | Threads/schedulers/instances still pin loader | Shut down tasks, TCCL, and caches before close |
+| Unload test fails intermittently | Relies on System.gc and timing | Use heap profiler/WeakReference for observation, not instant GC assertions |
+| Resource v2 loads yet class remains v1 | Resource re-read, old class already loaded, or parent supplies class | Test which loader defined the class; use new loader and versioned JAR |
+| One thread loading class while another closes | Missing shutdown protocol and synchronization | Stop new tasks, wait for in-flight loads to finish, then close |
+| Temp files left behind after test | Missing finally/stream close or wrong cleanup order | Clean files in finally, close streams, delete children before parents |
 
-## 11. Checklist áp dụng cho ứng dụng thực tế
+## 11. Practical Application Checklist
 
-**Trước khi chạy test:**
+**Before running tests:**
 
-1. Xác nhận loại loader có **close()** và rõ ownership; không tự giả định ClassLoader nói chung đều closeable.
-2. Chọn tên class/resource duy nhất để loại trừ parent shadowing, hoặc kiểm tra rõ định danh defining loader.
-3. Chuẩn bị artifact v1/v2 cố định và đường dẫn tạm độc lập, không sửa JAR production.
-4. Thiết lập charset chuẩn (UTF-8), resource path dùng dấu **/** và các assertions rõ ràng.
+1. Confirm the loader type has **close()** and clear ownership; do not assume ClassLoader in general is closeable.
+2. Pick unique class/resource names to eliminate parent shadowing, or explicitly verify the defining loader's identity.
+3. Prepare fixed v1/v2 artifacts and independent temporary paths without modifying production JARs.
+4. Establish a standard charset (UTF-8), resource paths using **/**, and clear assertions.
 
-**Trong test:**
+**During tests:**
 
-1. Mở loader v1, load một class, đọc một resource có stream đóng đúng.
-2. Chụp Class và giá trị v1, sau đó đóng loader v1.
-3. Test class/resource **chưa được load/tìm** không còn được loader cũ cung cấp; đồng thời xác nhận class đã nạp vẫn dùng được.
-4. Tạo artifact v2 và **loader mới**, kiểm tra nội dung class + resource v2 và **Class identity**.
-5. Kiểm tra mọi thread/stream/file handle được đóng, kể cả khi test ném exception.
-6. Dọn thư mục tạm trong finally; với kiểm thử riêng cho Windows, quan sát việc file không còn bị khóa sau shutdown.
+1. Open loader v1, load a class, read a resource with a properly closed stream.
+2. Capture Class and v1 values, then close loader v1.
+3. Test that **never-loaded/searched** classes/resources are no longer provided by the old loader; simultaneously confirm already-loaded classes still work.
+4. Create artifact v2 and a **new loader**, verify v2 class + resource contents and **Class identity**.
+5. Verify all threads/streams/file handles are closed, even when tests throw exceptions.
+6. Clean up temporary directories in finally; for Windows-specific tests, observe that files are no longer locked after shutdown.
 
-**Trong production:**
+**In production:**
 
-1. Dùng **versioned immutable artifact**, chuyển lưu lượng sau health check.
-2. Ngừng công việc mới vào v1, chờ công việc cũ kết thúc trước khi đóng loader.
-3. Giải phóng stream, scheduler, thread, TCCL, cache và references của plugin cũ.
-4. Đừng kết luận class unloading thành công từ **close** hoặc lần gọi GC riêng.
-5. Nếu cần reload config liên tục, chọn chiến lược cache/refresh riêng thay vì mong classpath tự cập nhật.
-6. Ghi log theo **plugin version + loader identity + resource origin** để điều tra nhầm phiên bản.
+1. Use **versioned immutable artifacts**, shifting traffic after health checks.
+2. Stop new work to v1, wait for old work to finish before closing the loader.
+3. Release streams, schedulers, threads, TCCL, caches, and references of the old plugin.
+4. Do not conclude class unloading succeeded from **close** or an isolated GC call.
+5. If config needs continuous reloading, choose a dedicated cache/refresh strategy instead of expecting the classpath to self-update.
+6. Log **plugin version + loader identity + resource origin** to investigate version mix-ups.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **URLClassLoader.close() có xóa mọi lớp đã nạp không?** Không. Class đã nạp vẫn dùng được nếu còn tham chiếu.
-2. **Vì sao thử class Late chưa nạp sau close?** Để kiểm chứng loader không thể nạp class mới từ JAR của nó; nếu chỉ thử class đã nạp thì không chứng minh được điều này.
-3. **Vì sao loader mới có thể trả Class khác dù binary name giống?** Định danh class JVM phụ thuộc cả defining loader.
-4. **getResourceAsStream("config/version.txt") sau close có thể trả từ parent không?** Có, nếu parent cung cấp resource đó; test cần cách ly nguồn.
-5. **Xóa thành công JAR có chứng minh không rò rỉ file handle?** Không, đặc biệt trên hệ điều hành cho phép unlink khi descriptor vẫn mở.
-6. **Nếu sửa JAR trong lúc loader vẫn chạy, kết quả reload có được bảo đảm không?** Không. Hãy dùng artifact mới và quy trình chuyển phiên bản.
-7. **close có tự dừng các thread plugin không?** Không. Phải dừng và dọn chúng theo lifecycle.
-8. **Kiểm thử có nên bắt buộc System.gc() làm oldClass biến mất ngay?** Không. Class unloading không có deadline bảo đảm.
-9. **Trong module system, vì sao resource có thể không tìm thấy dù file tồn tại?** Vì quy tắc visibility/encapsulation của named modules và cách lookup resource.
-10. **ClassLoader có đủ để sandbox mã không tin cậy không?** Không. Cần cách ly process/container và chính sách bảo mật phù hợp.
+1. **Does `URLClassLoader.close()` delete all loaded classes?** No. Already-loaded classes remain usable while referenced.
+2. **Why test an unloaded Late class after close?** To verify the loader cannot load new classes from its JAR; testing only already-loaded classes does not prove this.
+3. **Why can a new loader return a different Class even with the same binary name?** JVM class identity depends on the defining loader as well.
+4. **Can `getResourceAsStream("config/version.txt")` still return from the parent after close?** Yes, if the parent provides that resource; tests must isolate sources.
+5. **Does successful JAR deletion prove no file handle leaks?** No, especially on OSes that allow unlinking while descriptors remain open.
+6. **If a JAR is modified while the loader is still running, is the reload result guaranteed?** No. Use new artifacts and a version-transition workflow.
+7. **Does close automatically stop plugin threads?** No. They must be stopped and cleaned up per lifecycle.
+8. **Should tests force `System.gc()` to make oldClass disappear immediately?** No. Class unloading has no guaranteed deadline.
+9. **In the module system, why might a resource not be found even though the file exists?** Because of named-module visibility/encapsulation rules and resource lookup mechanics.
+10. **Is ClassLoader enough to sandbox untrusted code?** No. Process/container isolation and proper security policies are required.
 
-**Ghi nhớ:** Để kiểm thử an toàn việc đóng loader và thay đổi tài nguyên, cần xác minh **v1 trước close → giới hạn nạp mới sau close → v2 qua loader mới**, đồng thời phân biệt rõ **close, reload và class unloading**. Kết hợp try-with-resources, tên resource chính xác, parent delegation được kiểm soát, artifact versioned và quy trình shutdown không race condition.
+**Remember:** To safely test loader closing and resource changes, verify **v1 before close → restricted new loads after close → v2 via new loader**, while clearly distinguishing **close, reload, and class unloading**. Combine try-with-resources, accurate resource names, controlled parent delegation, versioned artifacts, and a race-free shutdown workflow.
 
-**Tài liệu tham khảo đang còn áp dụng:**
+**Still-current references:**
 
-- [Oracle Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): close(), getResourceAsStream(), hành vi với JAR/file đã mở.
-- [Oracle Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, loadClass và resource lookup.
-- [Oracle Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): compile source trong ví dụ JDK.
-- [Oracle Java SE 25 — JarOutputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/jar/JarOutputStream.html): xây dựng JAR trong test.
+- [Oracle Java SE 25 — URLClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLClassLoader.html): `close()`, `getResourceAsStream()`, behavior with open JARs/files.
+- [Oracle Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, `loadClass`, and resource lookup.
+- [Oracle Java SE 25 — JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): compiling sources in JDK examples.
+- [Oracle Java SE 25 — JarOutputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/jar/JarOutputStream.html): building JARs in tests.

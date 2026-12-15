@@ -1,84 +1,84 @@
-# Độ chính xác khi truyền và lưu dữ liệu thời gian: Instant, offset và Java
+# Precision When Transferring and Storing Temporal Data: Instant, Offsets, and Java
 
-> **Module:** Java 8 — Instant và offset. **Trọng tâm:** Bảo toàn **thời điểm thực**, **phần giây**, **offset** và **ngữ nghĩa dữ liệu** khi gửi giữa dịch vụ, chuyển thành JSON/epoch, lưu bằng SQL/JDBC rồi đọc ngược. Những API `java.time` cốt lõi trong bài có từ Java 8 và vẫn còn áp dụng cho Java hiện nay.
+> **Module:** Java 8 — Instants and offsets. **Focus:** Preserving the **actual point in time**, **fractional seconds**, **offset**, and **data semantics** when sending across services, encoding as JSON/epoch, storing via SQL/JDBC, and reading back. The core `java.time` APIs in this lesson date from Java 8 and remain applicable in Java today.
 
-## 1. Vấn đề thực tế: timestamp đi qua nhiều hệ thống
+## 1. The Practical Problem: Timestamps Crossing Multiple Systems
 
-Xem một hệ thống ghi nhận giao dịch. Dịch vụ Java tạo:
+Consider a system recording transactions. A Java service creates:
 
 ~~~java
 Instant eventTime =
         Instant.parse("2025-01-02T03:04:05.123456789Z");
 ~~~
 
-Đây là **đoạn minh họa**; cần `import java.time.Instant;`. Giá trị này chứa thời điểm UTC và phần giây có **chín chữ số**, tức 123.456.789 nanosecond sau giây thứ 05.
+This is an **illustrative snippet**; it requires `import java.time.Instant;`. This value contains a UTC point in time and a fractional second with **nine digits**, i.e., 123,456,789 nanoseconds past second 05.
 
-Dữ liệu có thể đi qua:
+The data may flow through:
 
 ~~~text
 Java Instant
     |
-    +--> JSON/API (chuỗi ISO-8601 hay số epoch)
+    +--> JSON/API (ISO-8601 string or epoch number)
     |
     +--> Kafka/queue/event payload
     |
-    +--> JavaScript hoặc dịch vụ ngôn ngữ khác
+    +--> JavaScript or a service in another language
     |
-    +--> JDBC/SQL (TIMESTAMP với precision riêng)
+    +--> JDBC/SQL (TIMESTAMP with its own precision)
     |
-    +--> Đọc lại thành java.time object
+    +--> Read back into a java.time object
     |
-    +--> So sánh với giá trị ban đầu
+    +--> Compared against the original value
 ~~~
 
-Nếu một bước chỉ giữ **milliseconds**, `.123456789` có thể trở thành `.123`. Nếu một bước chuẩn hóa từ `+07:00` về `Z`, **Instant có thể không đổi** nhưng **offset gốc không còn**. Nếu một bước bỏ cả offset và lưu thành timestamp không có timezone, thông tin xác định thời điểm thực có thể bị mất.
+If one step keeps only **milliseconds**, `.123456789` can become `.123`. If one step normalizes from `+07:00` to `Z`, **the Instant may stay unchanged** while **the original offset is gone**. If one step strips the offset altogether and stores a timezone-less timestamp, the information needed to identify the actual point in time can be lost.
 
-**Không có một khái niệm “giữ nguyên timestamp” duy nhất.** Phải phân biệt ít nhất ba điều:
+**There is no single notion of "preserving a timestamp".** At least three aspects must be distinguished:
 
-1. **Giữ đúng thời điểm trên timeline:** hai biểu diễn quy ra cùng `Instant`.
-2. **Giữ đúng độ phân giải/phần lẻ của giây:** ví dụ từ nanosecond sang microsecond có mất sáu? **Không:** từ 9 chữ số xuống 6 chữ số sẽ bỏ **3 chữ số** thấp nhất của phần nano.
-3. **Giữ đúng dữ liệu người gửi đã biểu diễn:** chuỗi `+07:00` có thể cần giữ nguyên offset, format hoặc `ZoneId` tùy hợp đồng nghiệp vụ.
+1. **Preserving the exact point on the timeline:** two representations resolve to the same `Instant`.
+2. **Preserving resolution / fractional seconds:** for example, does going from nanoseconds to microseconds lose six digits? **No:** going from 9 digits down to 6 digits drops the **3** lowest nanosecond digits.
+3. **Preserving what the sender originally expressed:** a `+07:00` string may need its original offset, format, or `ZoneId` retained depending on the business contract.
 
-Ba tiêu chí này có thể độc lập. Một dữ liệu được đọc lại đúng *thời điểm* mà vẫn không giống hệt dữ liệu đầu vào ở mức offset hoặc text.
+These three criteria can be independent. Data read back can match the exact *point in time* yet still differ from the input in offset or text.
 
-## 2. Phân biệt độ phân giải, độ chính xác và tính toàn vẹn
+## 2. Distinguishing Resolution, Accuracy, and Integrity
 
-Trong hệ thống thời gian, các khái niệm sau thường bị gộp làm một:
+In temporal systems, the following concepts are frequently lumped together:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Resolution / độ phân giải** | Kiểu dữ liệu có thể biểu diễn bước nhỏ tới đâu? | `Instant` lưu phần giây tới nanosecond, 9 chữ số |
-| **Actual clock resolution** | Đồng hồ hệ thống thực sự thay đổi theo bước nhỏ nào? | Có thể chỉ đến micro/millisecond tùy OS/JVM/hardware |
-| **Accuracy / độ đúng so với thực tế** | Clock lệch bao nhiêu so với thời gian chuẩn? | Clock sai 200 ms dù biểu diễn 9 chữ số |
-| **Precision khi truyền** | Wire format mang được bao nhiêu chữ số? | Timestamp ISO có 9 chữ số so với số epoch millis |
-| **Precision khi lưu** | Column/driver/database giữ bao nhiêu chữ số? | `TIMESTAMP(6)` có thể chỉ lưu microsecond |
-| **Fidelity / toàn vẹn ngữ nghĩa** | Sau một vòng ghi/đọc, dữ liệu có giữ ý nghĩa gốc không? | Giữ Instant nhưng đánh mất offset ban đầu |
+| **Resolution** | What is the smallest step the data type can represent? | `Instant` stores fractional seconds down to nanoseconds, 9 digits |
+| **Actual clock resolution** | What smallest step does the system clock actually advance by? | May only be micro/milliseconds depending on OS/JVM/hardware |
+| **Accuracy** | How far does the clock deviate from true reference time? | Clock is off by 200 ms even when displaying 9 digits |
+| **Wire precision** | How many digits does the transport format carry? | ISO timestamp with 9 digits vs. epoch millis |
+| **Storage precision** | How many digits does the column/driver/database retain? | `TIMESTAMP(6)` may store only microseconds |
+| **Semantic fidelity** | After a write/read cycle, does the data keep its original meaning? | Preserving Instant while losing the original offset |
 
-Một đối tượng `Instant` có trường nanosecond **không chứng minh đồng hồ đã đo chính xác tới 1 ns**. Ví dụ, lấy `Instant.now()` rồi in chín chữ số không xác nhận độ chính xác của phần cứng hay đồng bộ NTP.
+An `Instant` object having a nanosecond field **does not prove the clock measured accurately to 1 ns**. For instance, calling `Instant.now()` and printing nine digits does not verify hardware precision or NTP synchronization.
 
-**Nguyên tắc:** xác định rõ yêu cầu thực tế về giây, mili giây, micro giây hay nano giây; cách đồng bộ đồng hồ; khả năng của mỗi endpoint; và chính sách khi một phía không hỗ trợ đủ độ hạt.
+**Principle:** explicitly define actual requirements for seconds, milliseconds, microseconds, or nanoseconds; clock synchronization strategy; each endpoint's capabilities; and the policy when one side does not support full granularity.
 
-### 2.1. Một bảng đổi đơn vị cần nhớ
+### 2.1. A Unit Conversion Table Worth Remembering
 
-| Đơn vị | Số đơn vị trong một giây | Chữ số thập phân |
+| Unit | Units per Second | Decimal Digits |
 | --- | ---: | ---: |
-| Giây | 1 | 0 |
-| Millisecond (ms) | 1.000 | 3 |
-| Microsecond (µs) | 1.000.000 | 6 |
-| Nanosecond (ns) | 1.000.000.000 | 9 |
+| Second | 1 | 0 |
+| Millisecond (ms) | 1,000 | 3 |
+| Microsecond (µs) | 1,000,000 | 6 |
+| Nanosecond (ns) | 1,000,000,000 | 9 |
 
-Ví dụ `05.123456789` gồm `123` ms + `456` µs + `789` ns. Khi chỉ giữ 3 chữ số sau dấu chấm, thông tin `456789` nanosecond nằm dưới mức millisecond sẽ không còn trong bản biểu diễn đã làm giảm độ phân giải.
+For example, `05.123456789` consists of `123` ms + `456` µs + `789` ns. When keeping only 3 digits after the decimal point, the `456789` sub-millisecond nanoseconds are no longer present in the reduced-resolution representation.
 
-Không coi số lượng chữ số sau dấu chấm **được hiển thị** là đo lường độ chính xác nguồn. Một formatter có thể in dấu chấm và nhiều số 0, nhưng số 0 không tạo thêm độ chính xác vật lý.
+Do not treat the number of **displayed** fractional digits as a measure of source accuracy. A formatter can print a dot and trailing zeros, yet trailing zeros add no physical accuracy.
 
-## 3. Instant: một thời điểm, giây epoch và nano-of-second
+## 3. Instant: A Point in Time, Epoch Seconds, and Nano-of-Second
 
-`java.time.Instant` biểu diễn một thời điểm trên timeline. Về mô hình giá trị, nó có:
+`java.time.Instant` represents a point on the timeline. In its value model, it holds:
 
-- Một `long` số giây tính từ epoch `1970-01-01T00:00:00Z`.
-- Một `int` nanosecond **trong giây**, từ `0` đến `999_999_999`.
+- A `long` count of whole seconds from epoch `1970-01-01T00:00:00Z`.
+- An `int` nanosecond **within the second**, from `0` to `999_999_999`.
 
-Các phương thức chính:
+Key methods:
 
 ~~~java
 Instant instant =
@@ -91,11 +91,11 @@ Instant restored = Instant.ofEpochSecond(seconds, nanos);
 boolean preserved = restored.equals(instant); // true
 ~~~
 
-Đây là **đoạn minh họa**, sử dụng `Instant` của Java 8.
+This is an **illustrative snippet**, using Java 8's `Instant`.
 
-**Điểm rất quan trọng:** `getNano()` không phải “tổng số nano giây kể từ 1970”. Nó chỉ là phần dư nano **bên trong giây**. Nếu muốn giao thức chính xác và ít rủi ro tràn số, cặp `(epochSecond, nanoOfSecond)` là một biểu diễn tốt khi cả hai phía thống nhất hợp đồng.
+**Crucial point:** `getNano()` is not "total nanoseconds since 1970". It is only the nanosecond remainder **within the second**. For a precise protocol with low overflow risk, the `(epochSecond, nanoOfSecond)` pair is a strong representation when both sides agree on the contract.
 
-### 3.1. Thời điểm trước epoch và phần nano dương
+### 3.1. Pre-Epoch Points and Positive Nanosecond Parts
 
 ~~~java
 Instant beforeEpoch =
@@ -105,18 +105,18 @@ System.out.println(beforeEpoch.getEpochSecond()); // -1
 System.out.println(beforeEpoch.getNano());        // 999999999
 ~~~
 
-Không sai khi `getEpochSecond()` âm mà `getNano()` dương. Đối với một thời điểm **một nanosecond trước epoch**:
+It is completely valid for `getEpochSecond()` to be negative while `getNano()` is positive. For a point **one nanosecond before the epoch**:
 
 ~~~text
 epochSecond = -1
 nanoOfSecond = 999999999
 
--1 giây + 0.999999999 giây = -0.000000001 giây
+-1 second + 0.999999999 seconds = -0.000000001 seconds
 ~~~
 
-Nếu tự xây quy tắc “giây = cắt phần nguyên về 0” rồi gán phần dư âm, có thể tạo lỗi ở các mốc trước năm 1970. Luôn xác định convention rõ ràng, hoặc dùng trực tiếp `Instant.ofEpochSecond`/`getEpochSecond`/`getNano`.
+If you invent a rule like "seconds = integer truncation toward 0" and assign a negative remainder, bugs can occur on pre-1970 points. Always define an explicit convention, or directly use `Instant.ofEpochSecond`/`getEpochSecond`/`getNano`.
 
-### 3.2. Chuyển từ epoch millis là phép **giảm độ phân giải**
+### 3.2. Converting via Epoch Millis Is a **Precision-Reducing** Operation
 
 ~~~java
 Instant original =
@@ -129,26 +129,26 @@ Instant fromMillis = Instant.ofEpochMilli(millis);
 boolean exact = original.equals(fromMillis); // false
 ~~~
 
-`Instant.toEpochMilli()` trả số millisecond tính từ epoch. Nếu giá trị có chi tiết nhỏ hơn millisecond, phép đổi **loại bỏ thông tin** đó. `Instant.ofEpochMilli(...)` không thể khôi phục các chữ số đã mất.
+`Instant.toEpochMilli()` returns milliseconds since the epoch. If the value contains sub-millisecond detail, the conversion **discards** that information. `Instant.ofEpochMilli(...)` cannot restore the lost digits.
 
-Trong ví dụ, chênh lệch giữa thời điểm gốc và bản millisecond là **456.789 ns**. Sau một vòng encode/decode bằng millis, so sánh `equals` không còn true.
+In this example, the difference between the original point and the millisecond version is **456,789 ns**. After an encode/decode cycle through millis, `equals` is no longer true.
 
-### 3.3. Tràn số ở timestamp cực xa
+### 3.3. Numeric Overflow at Extreme Timestamps
 
-`Instant` có miền giá trị rất rộng, nhưng không phải mọi `Instant` đều đổi được thành **một long milliseconds**, và càng không thể gói mọi timestamp thành **một long nanoseconds** kể từ epoch. `toEpochMilli()` có thể ném `ArithmeticException` nếu số milli vượt giới hạn `long`.
+`Instant` has a very broad domain, yet not every `Instant` can convert to **a single `long` of milliseconds**, and even fewer can be packed into **a single `long` of nanoseconds** since the epoch. `toEpochMilli()` can throw `ArithmeticException` if the millisecond count exceeds `long` bounds.
 
-Không xây API giả định “`long epochNanos` luôn đủ cho mọi ngày có thể biểu diễn bằng Instant”. Một long nanoseconds kể từ epoch chỉ có miền thời gian hữu hạn quanh năm 1970, nhỏ hơn miền của `Instant`.
+Do not build APIs assuming "`long epochNanos` suffices for every date representable by Instant". A `long` of nanoseconds since the epoch covers only a finite span around 1970, much smaller than `Instant`'s domain.
 
-## 4. Instant và OffsetDateTime: bảo toàn thời điểm khác bảo toàn offset
+## 4. Instant and OffsetDateTime: Preserving the Instant vs. Preserving the Offset
 
-`OffsetDateTime` lưu **ngày/giờ local + UTC offset**, ví dụ:
+`OffsetDateTime` stores **local date/time + UTC offset**, e.g.:
 
 ~~~text
 2025-01-02T10:04:05.123456789+07:00
 2025-01-02T03:04:05.123456789Z
 ~~~
 
-Hai chuỗi trên biểu diễn **cùng một thời điểm**, nhưng khác mặt đồng hồ và offset.
+These two strings represent **the same point in time**, yet differ in wall clock and offset.
 
 ~~~java
 Instant instant =
@@ -164,15 +164,15 @@ System.out.println(inPlusSeven.toInstant().equals(inUtc.toInstant()));
 // true
 ~~~
 
-Đây là **đoạn minh họa**, cần import `Instant`, `OffsetDateTime`, `ZoneOffset`.
+This is an **illustrative snippet** requiring imports `Instant`, `OffsetDateTime`, and `ZoneOffset`.
 
-Khi truyền dữ liệu:
+When transferring data:
 
-- Nếu chỉ cần biết **sự kiện diễn ra lúc nào**, truyền/lưu dạng chuẩn UTC `Instant` thường đơn giản.
-- Nếu cần thể hiện **offset mà nguồn đã khai báo**, phải giữ `OffsetDateTime` hoặc gửi thêm trường offset gốc.
-- Nếu cần lịch tương lai theo **múi giờ địa phương có quy tắc DST**, `ZoneId` (ví dụ `Europe/Paris`) khác một `ZoneOffset` cố định. Cần thiết kế thêm thông tin vùng khi lịch nghiệp vụ đòi hỏi.
+- If you only need to know **when the event occurred**, passing/storing canonical UTC `Instant` is usually simplest.
+- If you need to preserve **the offset declared by the source**, keep `OffsetDateTime` or send an additional original-offset field.
+- If you need future scheduling in a **local time zone with DST rules**, a `ZoneId` (like `Europe/Paris`) differs from a fixed `ZoneOffset`. Designate regional zone metadata when business schedules require it.
 
-### 4.1. equals() và isEqual() không giống nhau
+### 4.1. equals() and isEqual() Are Not the Same
 
 ~~~java
 OffsetDateTime a =
@@ -185,11 +185,11 @@ boolean sameInstant = a.isEqual(b); // true
 boolean sameRepresentation = a.equals(b); // false
 ~~~
 
-Đây là **đoạn minh họa**. `OffsetDateTime.isEqual` hỏi **cùng instant không**. `OffsetDateTime.equals` còn so cùng ngày giờ local và offset. Khi kiểm tra round-trip, phải xác định mục tiêu **ngữ nghĩa** trước khi chọn phép assertion.
+This is an **illustrative snippet**. `OffsetDateTime.isEqual` asks **whether it is the same instant**. `OffsetDateTime.equals` additionally checks matching local date-time and offset. When verifying round-trips, define the **semantic** target before picking the assertion.
 
-### 4.2. withOffsetSameInstant và withOffsetSameLocal
+### 4.2. withOffsetSameInstant and withOffsetSameLocal
 
-Đừng nhầm:
+Do not confuse:
 
 ~~~java
 OffsetDateTime localView =
@@ -204,19 +204,19 @@ OffsetDateTime sameWallClock =
 // 2025-01-02T10:04:05Z
 ~~~
 
-`withOffsetSameInstant` giữ thời điểm thực, đổi đồng hồ local phù hợp offset mới. `withOffsetSameLocal` giữ các trường local, đổi offset nên **đổi thời điểm thực**. Nếu máy chủ đang chuẩn hóa dữ liệu vào UTC, thường muốn **same instant**, không phải same local.
+`withOffsetSameInstant` preserves the actual point in time and adjusts the local clock to fit the new offset. `withOffsetSameLocal` keeps the local fields and swaps the offset, thereby **changing the actual point in time**. When a server normalizes incoming data to UTC, it usually wants **same instant**, not same local.
 
-### 4.3. Offset không phải ZoneId
+### 4.3. Offset Is Not ZoneId
 
-Một giá trị `+07:00` nói offset cụ thể. `Asia/Ho_Chi_Minh` là ID vùng với các quy tắc được quản lý qua dữ liệu thời gian và có thể khác nhau theo thời điểm lịch sử. Một offset **không có đủ thông tin** để lên lịch nhắc việc địa phương dài hạn khi vùng có DST/thay đổi quy tắc.
+A value `+07:00` states a specific offset. `Asia/Ho_Chi_Minh` is a regional ID with rules managed through time-zone data that can vary by historical era. An offset **lacks enough information** for long-term local reminder scheduling when a region has DST or rule changes.
 
-Không tự mặc định `+07:00` luôn tương đương mọi thời điểm ở một vùng cụ thể; khi cần định nghĩa lịch hẹn theo vùng, phải lưu **region ZoneId** ngoài giá trị local hoặc lưu representation phù hợp.
+Do not assume `+07:00` is permanently equivalent to every point in time for a specific region; when defining regional appointments, store the **regional `ZoneId`** alongside local values or store an appropriate representation.
 
-## 5. Chọn wire format để truyền dữ liệu
+## 5. Choosing a Wire Format for Data Transmission
 
-### 5.1. Chuỗi ISO-8601/RFC 3339 rõ ràng về UTC/offset
+### 5.1. Explicit ISO-8601/RFC 3339 Strings with UTC/Offset
 
-Thường nên chọn một format văn bản có offset tường minh:
+It is usually best to choose a text format with an explicit offset:
 
 ~~~json
 {
@@ -225,7 +225,7 @@ Thường nên chọn một format văn bản có offset tường minh:
 }
 ~~~
 
-Khi người gửi cần giữ offset gốc:
+When the sender needs to preserve the original offset:
 
 ~~~json
 {
@@ -234,7 +234,7 @@ Khi người gửi cần giữ offset gốc:
 }
 ~~~
 
-Đây là **JSON minh họa**. Hai payload có thể chỉ cùng instant. Bên nhận phải parse theo đúng kiểu:
+This is **illustrative JSON**. Both payloads can denote the same instant. The receiver must parse into the proper type:
 
 ~~~java
 Instant eventTime =
@@ -247,13 +247,13 @@ OffsetDateTime sourceTime =
 Instant normalized = sourceTime.toInstant();
 ~~~
 
-Đây là **đoạn minh họa**. Bên phát không nên tự loại bỏ `Z` hay `+07:00` rồi giả định phần còn lại là UTC. Chuỗi `2025-01-02T10:04:05.123456789` **không offset** không đủ để xác định instant.
+This is an **illustrative snippet**. The producer should not strip `Z` or `+07:00` and assume the remainder is UTC. The offset-less string `2025-01-02T10:04:05.123456789` is insufficient to determine an instant.
 
-**Về đặc tả:** ISO-8601 có nhiều biểu diễn; RFC 3339 là profile thường dùng cho trao đổi timestamp trên API. Hợp đồng cần ghi rõ format chấp nhận, timezone/offset bắt buộc hay không, tối đa mấy chữ số thập phân và cách xử lý lỗi.
+**On specifications:** ISO-8601 has many variants; RFC 3339 is a commonly used profile for timestamp exchange on APIs. Contracts should specify accepted formats, whether timezone/offset is mandatory, maximum fractional digits, and error handling.
 
-### 5.2. ISO_INSTANT và ISO_OFFSET_DATE_TIME
+### 5.2. ISO_INSTANT and ISO_OFFSET_DATE_TIME
 
-Java 8 có các formatter phù hợp:
+Java 8 provides suitable formatters:
 
 ~~~java
 Instant instant =
@@ -269,16 +269,16 @@ String offsetText =
         DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(offset);
 ~~~
 
-Đây là **đoạn minh họa**, cần `DateTimeFormatter` và các class liên quan. Với dữ liệu trên:
+This is an **illustrative snippet** requiring `DateTimeFormatter` and related classes. With the data above:
 
 ~~~text
 utcText    = 2025-01-02T03:04:05.123456789Z
 offsetText = 2025-01-02T10:04:05.123456789+07:00
 ~~~
 
-Khi sử dụng các formatter ISO chuẩn, đối tượng có thông tin phù hợp có thể round-trip cả giá trị nano. Tuy nhiên, nếu API bên kia **chỉ hỗ trợ 3 hoặc 6 chữ số**, hãy định nghĩa chính sách làm giảm độ phân giải thay vì âm thầm cắt dữ liệu.
+When using standard ISO formatters, objects carrying the right data can round-trip full nanosecond values. However, if the peer API **only supports 3 or 6 digits**, define a precision-reduction policy rather than silently truncating data.
 
-### 5.3. toString() không hứa luôn đúng 9 chữ số
+### 5.3. toString() Does Not Promise Always Exactly 9 Digits
 
 ~~~java
 Instant a = Instant.parse("2025-01-02T03:04:05Z");
@@ -287,13 +287,13 @@ Instant c = Instant.parse("2025-01-02T03:04:05.123456Z");
 Instant d = Instant.parse("2025-01-02T03:04:05.123456789Z");
 ~~~
 
-`Instant.toString()` dùng dạng ISO, nhưng **số chữ số phần giây có thể khác** tùy giá trị. Các chuỗi không bắt buộc phải có độ dài cố định. Vì vậy, **đừng kiểm tra timestamp bằng số ký tự hoặc cắt chuỗi ở vị trí cố định**. Dùng parser/formatter có hợp đồng rõ ràng.
+`Instant.toString()` uses ISO format, yet **the number of fractional second digits varies** depending on the value. Strings are not required to have fixed length. Therefore, **never validate timestamps by character count or slice strings at fixed indices**. Use parsers/formatters with explicit contracts.
 
-Tương tự, một giá trị có nano giây bằng 0 không trở nên “kém chính xác hơn” theo nghĩa độ tin cậy vật lý chỉ vì formatter không in `.000000000`. Giá trị số 0 ở phần lẻ có thể biểu diễn chính xác theo mọi độ phân giải.
+Likewise, a value with zero nanoseconds does not become "less physically reliable" simply because the formatter omits `.000000000`. Zero in the fractional part can be accurately represented at any resolution.
 
-### 5.4. Mẫu tùy biến có thể làm mất phần giây
+### 5.4. Custom Patterns Can Drop Fractional Seconds
 
-Ví dụ:
+Example:
 
 ~~~java
 DateTimeFormatter millisOnly =
@@ -306,15 +306,15 @@ String text = OffsetDateTime.parse(
 // 2025-01-02T10:04:05.123+07:00
 ~~~
 
-Đây là **đoạn minh họa**, dùng `OffsetDateTime` và `DateTimeFormatter`. Pattern `SSS` chỉ in **3 chữ số phần giây**. Nếu parse lại từ `text`, không thể suy lại `456789` nanosecond đã bỏ.
+This is an **illustrative snippet** using `OffsetDateTime` and `DateTimeFormatter`. The `SSS` pattern prints only **3 fractional second digits**. Parsing back from `text` cannot recover the dropped `456789` nanoseconds.
 
-Không “bổ sung số 0” rồi gọi đó là độ chính xác gốc. Nếu cần làm tròn ở mức millisecond, hãy thực hiện bằng một quy tắc có kiểm thử; một formatter chỉ là lớp hiển thị.
+Do not "pad trailing zeros" and call that original precision. If rounding to milliseconds is required, apply a tested rule; a formatter is solely a presentation layer.
 
-## 6. Dùng epoch time: làm rõ đơn vị và miền giá trị
+## 6. Using Epoch Time: Clarify Units and Value Ranges
 
-Các field API như `timestamp`, `createdAt` hay `time` thường bị gửi dưới dạng số mà **không nói đơn vị**. Đây là nguyên nhân phổ biến khiến mốc thực bị lệch từ vài thập kỷ đến hàng chục nghìn năm.
+API fields like `timestamp`, `createdAt`, or `time` are often sent as numbers **without stating the unit**. This is a common cause of actual points in time shifting by decades to tens of thousands of years.
 
-### 6.1. Epoch seconds và epoch milliseconds
+### 6.1. Epoch Seconds and Epoch Milliseconds
 
 ~~~java
 Instant instant =
@@ -325,11 +325,11 @@ long millis = instant.toEpochMilli();
 int nanos = instant.getNano();
 ~~~
 
-- `seconds` là **giây nguyên** từ epoch, bỏ phần fractional nếu đứng một mình.
-- `millis` là **millisecond** từ epoch; không giữ độ phân giải nano.
-- `nanos` là **phần nano giây trong giây**, phải ghép với seconds nếu cần toàn giá trị.
+- `seconds` is **whole seconds** since the epoch, omitting the fractional part if used alone.
+- `millis` is **milliseconds** since the epoch; does not preserve nanosecond resolution.
+- `nanos` is **nanoseconds within the second**, which must be paired with `seconds` for the full value.
 
-API số nên đặt tên rõ:
+Numeric APIs should use unambiguous field names:
 
 ~~~json
 {
@@ -338,46 +338,46 @@ API số nên đặt tên rõ:
 }
 ~~~
 
-Đây là một **timestamp ví dụ** biểu diễn `1970-01-01T00:00:00.123456789Z`. Cặp số này dễ round-trip khi client dùng integer chính xác và thực hiện đúng phép tạo `Instant.ofEpochSecond(epochSecond, nanoOfSecond)`.
+This is an **example timestamp** representing `1970-01-01T00:00:00.123456789Z`. This numeric pair round-trips cleanly when clients use exact integers and construct via `Instant.ofEpochSecond(epochSecond, nanoOfSecond)`.
 
-### 6.2. Nếu dùng một field numeric, ghi rõ suffix
+### 6.2. If Using a Single Numeric Field, Put the Unit in the Suffix
 
-Ví dụ các tên tự mô tả:
+Self-describing name examples:
 
-- `occurredAtEpochSeconds` — giây từ 1970 UTC.
-- `occurredAtEpochMillis` — millisecond từ 1970 UTC.
-- `occurredAtEpochMicros` — microsecond từ 1970 UTC nếu giao thức thực sự hỗ trợ.
-- `occurredAtEpochNanos` — nanosecond từ 1970 UTC nếu kiểu số và miền thời gian được định nghĩa có kiểm soát.
+- `occurredAtEpochSeconds` — seconds since 1970 UTC.
+- `occurredAtEpochMillis` — milliseconds since 1970 UTC.
+- `occurredAtEpochMicros` — microseconds since 1970 UTC if the protocol truly supports it.
+- `occurredAtEpochNanos` — nanoseconds since 1970 UTC if numeric types and time ranges are strictly controlled.
 
-**Không tự đổi tên field mà không versioning contract.** Một client đọc số millisecond như giây có thể nhận timestamp vô lý hoặc vượt miền thời gian.
+**Do not rename fields or change units without versioning the contract.** A client reading milliseconds as seconds can produce absurd timestamps or exceed time-domain limits.
 
-### 6.3. JavaScript và độ chính xác số nguyên
+### 6.3. JavaScript and Integer Precision
 
-JavaScript `Number` là IEEE-754 double, **không biểu diễn chính xác mọi số nguyên** lớn hơn `Number.MAX_SAFE_INTEGER = 2^53 - 1`. Một epoch timestamp tính bằng **nanosecond** quanh thời điểm hiện đại có độ lớn xấp xỉ `10^18`, vượt vùng integer an toàn đó.
+JavaScript `Number` is an IEEE-754 double, which **cannot accurately represent all integers** larger than `Number.MAX_SAFE_INTEGER = 2^53 - 1`. Modern epoch timestamps measured in **nanoseconds** have a magnitude around `10^18`, exceeding that safe integer zone.
 
-Vì vậy, nếu truyền epoch nanoseconds sang JavaScript:
+Therefore, if passing epoch nanoseconds to JavaScript:
 
-- Không mặc định một JSON numeric literal sẽ round-trip toàn bộ bit giá trị nanosecond.
-- Cân nhắc chuỗi timestamp ISO-8601 có offset; hoặc gửi cặp giây + nano với quy ước kiểu số, hoặc decimal string.
-- Nếu dùng `BigInt` ở client, cần chú ý JSON serialization mặc định không hỗ trợ trực tiếp BigInt như một Number. Cần schema và encode/decode rõ ràng.
-- Các epoch **milliseconds** ở thời điểm thông thường gần hiện tại vẫn nằm dưới giới hạn số nguyên an toàn của JavaScript, nhưng điều này **không khôi phục nano giây** đã mất.
+- Do not assume a JSON numeric literal will round-trip all bits of a nanosecond value.
+- Consider ISO-8601 timestamp strings with offsets; or send a `seconds + nanos` pair with safe numeric contracts, or decimal strings.
+- If using `BigInt` on the client, note that standard JSON serialization does not directly handle `BigInt` as a JSON Number. Clear schema and encode/decode rules are required.
+- Current-era epoch **milliseconds** remain below JavaScript's safe integer limit, though that **does not restore lost nanoseconds**.
 
-### 6.4. Số giây thập phân và floating-point
+### 6.4. Decimal Seconds and Floating-Point
 
-Tránh kiểu:
+Avoid patterns like:
 
 ~~~java
 double timestamp = instant.getEpochSecond()
         + instant.getNano() / 1_000_000_000.0;
 ~~~
 
-Đây là **đoạn minh họa phản ví dụ** nếu yêu cầu bảo toàn nano tuyệt đối: `double` có số bit hữu hạn, nên cộng một epoch seconds lớn với phần nano bé có thể làm tròn, không giữ đủ 9 chữ số sau dấu chấm.
+This is an **anti-example snippet** if strict nanosecond preservation is required: `double` has finite bits, so adding a large epoch second count to a tiny nanosecond fraction can round away precision, failing to retain all 9 digits after the decimal point.
 
-Nếu giao thức yêu cầu số giây thập phân với 9 chữ số cố định, cân nhắc biểu diễn dưới dạng **string decimal** và dùng `BigDecimal` ở hai phía để thao tác chính xác, kèm quy tắc cho giá trị âm và giới hạn. Thường đơn giản hơn là dùng ISO text hoặc cặp seconds + nanos.
+If a protocol mandates decimal seconds with 9 fixed fractional digits, consider representing them as **decimal strings** and using `BigDecimal` on both sides for exact arithmetic, with explicit rules for negative values and bounds. Usually it is simpler to use ISO text or a `seconds + nanos` pair.
 
-### 6.5. Trường hợp trước epoch dễ sai dấu
+### 6.5. Pre-Epoch Cases Are Prone to Sign Errors
 
-Xem:
+Consider:
 
 ~~~java
 Instant negative =
@@ -386,73 +386,73 @@ Instant negative =
 long ms = negative.toEpochMilli(); // -1
 ~~~
 
-Giá trị chỉ trước epoch **1 ns** có timestamp milli là `-1` theo biểu diễn millisecond mà Java sử dụng, chứ không phải `0`. Những phép làm tròn tự viết theo kiểu truncate-towards-zero có thể tạo sự khác biệt quanh mốc âm. Bài kiểm thử round-trip nên có **ít nhất một timestamp trước epoch**, không chỉ thời gian hiện đại dương.
+A point just **1 ns** before the epoch has a millisecond timestamp of `-1` in Java's millisecond representation, not `0`. Hand-rolled rounding using truncate-towards-zero can diverge around negative boundaries. Round-trip test suites should include **at least one pre-epoch timestamp**, not just positive modern dates.
 
-## 7. Lưu vào SQL: precision và timezone không thống nhất giữa các hệ quản trị
+## 7. Storing in SQL: Precision and Timezone Handling Differ Across DBMSs
 
-Không có quy tắc “cột TIMESTAMP ở mọi database giữ chính xác 9 chữ số nano giây”. Một số database/column type chỉ giữ millisecond hoặc microsecond; một số có precision khai báo; thao tác gán có thể **round** hoặc **truncate** tùy hệ quản trị, driver và kiểu cột.
+There is no rule that "a `TIMESTAMP` column in every database preserves exactly 9 nanosecond digits". Some databases/column types only retain milliseconds or microseconds; some have declared precision; assignment may **round** or **truncate** depending on the DBMS, driver, and column type.
 
-Ví dụ minh họa cách mô tả precision trong schema:
+Conceptual illustration of declaring precision in a schema:
 
 ~~~sql
--- CHỈ LÀ MẪU KHÁI NIỆM: phải kiểm tra cú pháp/hợp đồng DB đang dùng.
+-- CONCEPTUAL SAMPLE ONLY: verify syntax/contract of your actual DB.
 CREATE TABLE events (
     id BIGINT PRIMARY KEY,
     occurred_at TIMESTAMP(6) NOT NULL
 );
 ~~~
 
-`TIMESTAMP(6)` thông thường thể hiện mục tiêu **6 chữ số phần giây (microsecond)** trong hệ thống có hỗ trợ tham số precision này. Nhưng **ngữ nghĩa timezone** của `TIMESTAMP`, precision thực tế và cách database xử lý phần nano phải được xác nhận trên công nghệ cụ thể.
+`TIMESTAMP(6)` commonly indicates a target of **6 fractional second digits (microseconds)** in systems supporting this precision parameter. However, the **timezone semantics** of `TIMESTAMP`, actual precision, and how the database handles nanosecond inputs must be confirmed against the specific technology.
 
-### 7.1. TIMESTAMP WITHOUT TIME ZONE và TIMESTAMP WITH TIME ZONE
+### 7.1. TIMESTAMP WITHOUT TIME ZONE and TIMESTAMP WITH TIME ZONE
 
-Hai cụm tên xuất hiện trong nhiều hệ quản trị:
+Two type phrases appear across many DBMSs:
 
-| Cách lưu/kiểu dữ liệu | Có thể biểu diễn | Cần kiểm tra |
+| Storage / Type | Can Represent | Must Verify |
 | --- | --- | --- |
-| SQL timestamp **không timezone** | Ngày giờ local, không có thông tin zone/offset | Ứng dụng/driver có tự quy đổi timezone không? |
-| SQL timestamp **with timezone** | Thường dùng cho thời điểm có offset/timeline | Database có giữ nguyên offset gốc hay chuẩn hóa? |
-| Epoch millis dưới kiểu `BIGINT` | Một số milli nguyên từ epoch | Mất phần dưới milli; cách dùng số âm; miền long |
-| Epoch seconds + nanos ở hai cột | Một cặp biểu diễn `Instant` tới nano nếu kiểu/cột đủ | Constraint nano 0–999999999, quy tắc âm |
-| ISO timestamp dạng text | Có thể giữ chính xác chuỗi đã nhận nếu đủ độ dài | Validation, canonical format, index/query/timezone |
+| SQL timestamp **without time zone** | Local date-time, no zone/offset info | Does app/driver implicitly convert timezones? |
+| SQL timestamp **with time zone** | Typically used for timeline/offset points | Does the DB retain the original offset or normalize it? |
+| Epoch millis as `BIGINT` | Integer milliseconds from epoch | Drops sub-millis; negative handling; `long` range |
+| Epoch seconds + nanos in two columns | Pair representing `Instant` to nanos if column types suffice | Nano constraint `0–999999999`, negative rules |
+| ISO timestamp as text | Can preserve exact received string if long enough | Validation, canonical format, indexing/querying/timezone |
 
-**Quan trọng:** tên cột chứa chữ “with time zone” **không tự bảo đảm giữ nguyên offset văn bản mà người gửi đã truyền**. Một số hệ quản trị chuẩn hóa dữ liệu về mốc UTC/timeline và không lưu lại offset ban đầu; đọc ngược có thể nhận `Z` dù đầu vào là `+07:00`.
+**Important:** a column type containing the words "with time zone" **does not automatically guarantee preserving the textual offset sent by the client**. Several DBMSs normalize data to UTC/timeline points and do not store the original offset; reading back may yield `Z` even when `+07:00` was written.
 
-Nếu ứng dụng cần biết offset gốc để hiển thị chứng từ như lúc gửi, hãy **lưu offset/zone metadata ở field riêng** hoặc chọn schema phù hợp và xác minh bằng thử nghiệm thực tế.
+If the application needs to know the original offset to display a receipt exactly as submitted, **store offset/zone metadata in a separate field** or pick a fitting schema and verify via real integration testing.
 
-### 7.2. Ví dụ tình huống microsecond
+### 7.2. Microsecond Scenario Example
 
-Một Java Instant:
+A Java Instant:
 
 ~~~text
 2025-01-02T03:04:05.123456789Z
 ~~~
 
-Một hệ thống lưu tối đa 6 chữ số có thể trả một trong những dạng tùy quy tắc:
+A system storing at most 6 digits may return one of these forms depending on its rules:
 
 ~~~text
-2025-01-02T03:04:05.123456Z  (truncate xuống microsecond)
-2025-01-02T03:04:05.123457Z  (round sang microsecond gần nhất)
+2025-01-02T03:04:05.123456Z  (truncate down to microsecond)
+2025-01-02T03:04:05.123457Z  (round to nearest microsecond)
 ~~~
 
-**Đừng khẳng định database nào cũng làm giống nhau.** Cần kiểm tra cách lưu và đọc ngược trên chính môi trường triển khai, đặc biệt khi transaction có precision nhỏ hơn API Java.
+**Do not assert that all databases behave identically.** Verify write and read-back behavior in your actual deployment environment, especially when transactions have finer precision than the database.
 
-Nếu business yêu cầu so timestamp không sai lệch nanosecond, một cột chỉ giữ microsecond **không đáp ứng được**. Nếu business cho phép microsecond, cần **chuẩn hóa ngay tại boundary** theo quy tắc thống nhất hoặc ghi rõ mất mát cho bên gọi.
+If business logic requires comparing timestamps without nanosecond discrepancy, a microsecond-only column **cannot satisfy the requirement**. If business logic permits microseconds, **normalize right at the boundary** under a consistent rule or clearly document the precision loss to callers.
 
-### 7.3. JDBC 4.2 và java.time
+### 7.3. JDBC 4.2 and java.time
 
-JDBC 4.2 (trong hệ sinh thái Java 8) giới thiệu mapping cho nhiều kiểu `java.time`, nhưng **khả năng hỗ trợ cụ thể vẫn phụ thuộc driver/database**. Thường gặp:
+JDBC 4.2 (in the Java 8 ecosystem) introduced mappings for several `java.time` types, yet **specific support still depends on the driver/database**. Commonly:
 
-- `LocalDateTime` tương ứng dữ liệu timestamp **không có offset**.
-- `OffsetDateTime` tương ứng dữ liệu timestamp **có timezone/offset** ở những driver hỗ trợ.
-- `Instant` có thể cần mapping rõ ràng; **không mặc định driver nào cũng nhận `setObject(..., Instant)`**.
-- `java.sql.Timestamp` có trường nano trong Java, nhưng đi qua driver/cột vẫn có thể bị giới hạn precision hoặc thay đổi ngữ nghĩa timezone.
+- `LocalDateTime` corresponds to timestamp data **without an offset**.
+- `OffsetDateTime` corresponds to timestamp data **with timezone/offset** on supporting drivers.
+- `Instant` may require explicit mapping; **do not assume every driver accepts `setObject(..., Instant)`**.
+- `java.sql.Timestamp` holds a nanosecond field in Java, yet passing through a driver/column can still limit precision or alter timezone semantics.
 
-Đoạn minh họa dưới đây giả định connection và column hỗ trợ mapping `OffsetDateTime` của JDBC:
+The snippet below assumes the connection and column support JDBC's `OffsetDateTime` mapping:
 
 ~~~java
-// Minh họa, giả định đã có Connection conn,
-// bảng events có cột occurred_at tương thích với offset timestamp.
+// Illustrative, assumes existing Connection conn,
+// and events table with occurred_at compatible with offset timestamps.
 OffsetDateTime utcValue = instant.atOffset(ZoneOffset.UTC);
 
 try (PreparedStatement ps = conn.prepareStatement(
@@ -463,9 +463,9 @@ try (PreparedStatement ps = conn.prepareStatement(
 }
 ~~~
 
-Đây **không phải chương trình độc lập**: cần `conn`, `eventId`, `instant`, import JDBC và schema hợp lệ. Phần quan trọng không phải mẫu INSERT, mà là chọn **kiểu Java + kiểu SQL + quy tắc chuyển đổi** nhất quán và kiểm tra kết quả thực tế.
+This is **not a standalone program**: it requires `conn`, `eventId`, `instant`, JDBC imports, and a valid schema. The key takeaway is not the INSERT syntax, but choosing a consistent **Java type + SQL type + conversion rule** and verifying actual results.
 
-Khi đọc, nếu driver hỗ trợ:
+When reading, if supported by the driver:
 
 ~~~java
 OffsetDateTime read =
@@ -473,30 +473,30 @@ OffsetDateTime read =
 Instant stored = read.toInstant();
 ~~~
 
-Đây là đoạn minh họa, giả định `resultSet` hợp lệ. `stored` chỉ bảo đảm bằng giá trị ban đầu nếu **đường truyền và lưu** thực sự không làm mất precision hay diễn giải sai timezone.
+This is an illustrative snippet assuming a valid `resultSet`. `stored` is only guaranteed to equal the original value if **the transport and storage path** truly avoids losing precision or misinterpreting timezones.
 
-### 7.4. Ví dụ thực tế về driver PostgreSQL
+### 7.4. Real-World Example of the PostgreSQL Driver
 
-Tài liệu pgJDBC mô tả mapping thường dùng: SQL `TIMESTAMP WITHOUT TIME ZONE` ↔ `LocalDateTime` và `TIMESTAMP WITH TIME ZONE` ↔ `OffsetDateTime`. Tài liệu cũng nói driver trả `OffsetDateTime` của loại có timezone theo **UTC offset 0**, do phía database lưu mốc UTC; **không giữ offset đầu vào như metadata**. pgJDBC không hỗ trợ trực tiếp `Instant` qua các mapping `getObject/setObject` java.time được liệt kê ở đó.
+The pgJDBC documentation describes common mappings: SQL `TIMESTAMP WITHOUT TIME ZONE` ↔ `LocalDateTime` and `TIMESTAMP WITH TIME ZONE` ↔ `OffsetDateTime`. The docs also note that the driver returns `OffsetDateTime` for the timezone-aware type at **UTC offset 0**, because the database stores a UTC point in time; it **does not retain the input offset as metadata**. pgJDBC does not directly support `Instant` among the listed `java.time` `getObject/setObject` mappings there.
 
-Điều này là **ví dụ của một driver cụ thể**, không suy rộng máy móc sang Oracle Database, SQL Server, MySQL, SQLite hay tất cả bản JDBC. Khi dùng hệ khác, phải đọc tài liệu cho driver/kiểu cột đang chạy.
+This is an **example of one specific driver**, not a rule to extrapolate mechanically to Oracle Database, SQL Server, MySQL, SQLite, or every JDBC version. When using other engines, read the documentation for your running driver and column types.
 
-### 7.5. Khi cần bảo toàn đầy đủ 9 chữ số
+### 7.5. When All 9 Digits Must Be Preserved
 
-Cân nhắc các chiến lược có hợp đồng rõ:
+Consider strategies with explicit contracts:
 
-1. Chọn **kiểu cột hỗ trợ nanosecond** nếu database/driver có chứng cứ round-trip.
-2. Lưu **epochSecond** ở `BIGINT` và **nanoOfSecond** ở integer có ràng buộc `0..999999999`; dựng lại bằng `Instant.ofEpochSecond`.
-3. Lưu **chuỗi ISO timestamp** nếu cần giữ cả format/offset ban đầu, và bảo đảm validation/index/query hợp lý.
-4. Nếu chỉ cần precision nhỏ hơn, **chủ động hạ độ phân giải** theo đơn vị và quy tắc làm tròn/cắt đã thống nhất; không gọi đó là “lossless”.
+1. Pick a **column type supporting nanoseconds** if the database/driver has proven round-trip fidelity.
+2. Store **`epochSecond` in `BIGINT`** and **`nanoOfSecond` in an integer** constrained to `0..999999999`; reconstruct via `Instant.ofEpochSecond`.
+3. Store an **ISO timestamp string** if original format/offset must also be kept, ensuring proper validation, indexing, and querying.
+4. If finer precision is unneeded, **intentionally downgrade resolution** using an agreed unit and rounding/truncation rule; do not label it "lossless".
 
-Mọi chiến lược đều có trade-off: truy vấn thời gian, index, range, storage, tương thích API, và cách nâng cấp dữ liệu cũ. Không chọn hai cột seconds+nanos chỉ vì số 9 xuất hiện trong source code; làm vậy khi yêu cầu nghiệp vụ thật sự cần fidelity đến nano.
+Every strategy has trade-offs: range queries, indexing, storage footprint, API compatibility, and legacy data migration. Do not choose two `seconds+nanos` columns merely because the digit 9 appears in source code; do so when business requirements genuinely demand nanosecond fidelity.
 
-## 8. Chính sách hạ precision: truncate hay round?
+## 8. Precision-Reduction Policy: Truncate or Round?
 
-### 8.1. truncateTo theo ChronoUnit
+### 8.1. truncatedTo by ChronoUnit
 
-Java 8 cung cấp `Instant.truncatedTo(TemporalUnit)`:
+Java 8 provides `Instant.truncatedTo(TemporalUnit)`:
 
 ~~~java
 Instant value =
@@ -507,7 +507,7 @@ Instant millis = value.truncatedTo(ChronoUnit.MILLIS);
 Instant seconds = value.truncatedTo(ChronoUnit.SECONDS);
 ~~~
 
-Đây là **đoạn minh họa**, cần `java.time.temporal.ChronoUnit`. Kết quả:
+This is an **illustrative snippet**, requiring `java.time.temporal.ChronoUnit`. Results:
 
 ~~~text
 micros  = 2025-01-02T03:04:05.123456Z
@@ -515,9 +515,9 @@ millis  = 2025-01-02T03:04:05.123Z
 seconds = 2025-01-02T03:04:05Z
 ~~~
 
-Phương thức `truncatedTo` loại bỏ phần nhỏ hơn đơn vị chỉ định, không phải một API làm tròn theo quy tắc `HALF_UP` hoặc `HALF_EVEN`. Nếu một DB **làm tròn** khi lưu còn ứng dụng **cắt** trước khi lưu, round-trip kỳ vọng có thể vẫn khác nếu hợp đồng không nhất quán.
+`truncatedTo` strips units smaller than the specified unit; it is not a rounding API using `HALF_UP` or `HALF_EVEN`. If a DB **rounds** on write while the application **truncates** before writing, expected round-trips can still diverge if the contract is inconsistent.
 
-### 8.2. Thời điểm âm cần kiểm thử riêng
+### 8.2. Negative Points Need Dedicated Testing
 
 ~~~java
 Instant negative =
@@ -527,36 +527,36 @@ Instant byMillis = Instant.ofEpochMilli(negative.toEpochMilli());
 // 1969-12-31T23:59:59.999Z
 ~~~
 
-Đoạn minh họa cho thấy phần trước epoch 1 ns trở thành mốc **trước epoch 1 ms** khi quy về milliseconds. Đừng nhầm với Java integer division cắt về 0 ở một công thức tự viết trên tổng nano âm. Test cả trước/sau epoch nếu dữ liệu lịch sử được hỗ trợ.
+This snippet shows that a point 1 ns before the epoch becomes **1 ms before the epoch** when converted to milliseconds. Do not confuse this with Java integer division truncating toward 0 in a hand-written formula on negative total nanos. Test both pre- and post-epoch if historical data is supported.
 
-### 8.3. Rounding có quy tắc business
+### 8.3. Business-Rule Rounding
 
-Nếu yêu cầu là **round to nearest microsecond**, trước hết xác định:
+If the requirement is **round to nearest microsecond**, first specify:
 
-- Nếu đúng nửa đơn vị thì làm tròn lên, xuống, về chẵn hay ra xa 0?
-- Với thời điểm âm, quy tắc được áp trên timeline như thế nào?
-- Giá trị sát ranh giới giây có được carry sang giây tiếp theo không?
-- Các API và database có dùng đúng cùng chính sách?
-- Có ảnh hưởng đến sắp xếp log, sự kiện sát nhau, phân trang cursor hay khóa uniqueness không?
+- On an exact half-unit tie, round up, down, to even, or away from zero?
+- For negative points in time, how is the rule applied along the timeline?
+- Do values near a second boundary carry over into the next second?
+- Do APIs and databases apply the exact same policy?
+- Does it affect log ordering, closely spaced events, cursor pagination, or uniqueness keys?
 
-Không tùy ý viết `+500_000 nanos` rồi truncate mà bỏ qua overflow/biên thời gian/giá trị âm nếu phần mềm yêu cầu nghiêm ngặt. Dùng phép tính integer hoặc `BigDecimal` với chính sách rõ và test các mốc biên; hoặc dựa vào quy tắc hạ precision mà hệ thống chủ đích chấp nhận.
+Do not casually write `+500_000 nanos` followed by truncate while ignoring overflow, range limits, or negative values when software requires strictness. Use integer or `BigDecimal` arithmetic with explicit policies and boundary tests; or rely on a precision-reduction rule intentionally accepted by the system.
 
-## 9. Timestamp trong JSON, message bus và hệ thống nhiều ngôn ngữ
+## 9. Timestamps in JSON, Message Buses, and Polyglot Systems
 
-### 9.1. Quy ước contract nên có từ đầu
+### 9.1. Contract Conventions to Establish Up Front
 
-Một schema tốt cần định nghĩa:
+A solid schema should define:
 
-1. **Loại ngữ nghĩa:** thời điểm tuyệt đối hay ngày giờ theo lịch?
-2. **Kiểu truyền:** chuỗi offset timestamp, epoch milliseconds, hay cặp seconds+nanos?
-3. **Đơn vị:** seconds/millis/micros/nanos — đừng để người đọc đoán bằng độ dài số.
-4. **Precision:** hỗ trợ tối đa bao nhiêu chữ số, có bắt buộc giữ phần lẻ không?
-5. **Normalization:** có bắt buộc gửi UTC `Z` không, hay nhận offset tùy ý?
-6. **Offset/Zone:** cần giữ offset gốc? cần cả region ZoneId?
-7. **Validation:** xử lý chuỗi thiếu offset, timestamp ngoài range, số thập phân sai định dạng thế nào?
-8. **Compatibility:** client cũ đọc bản payload mới có sai đơn vị hay không?
+1. **Semantic kind:** absolute point in time or calendar date/time?
+2. **Wire type:** offset timestamp string, epoch milliseconds, or `seconds+nanos` pair?
+3. **Unit:** seconds/millis/micros/nanos — never force readers to guess from digit count.
+4. **Precision:** maximum supported digits, and whether fractional digits are mandatory.
+5. **Normalization:** is UTC `Z` mandatory, or are arbitrary offsets accepted?
+6. **Offset/Zone:** must the original offset be retained? Is regional `ZoneId` also needed?
+7. **Validation:** how to handle missing offsets, out-of-range timestamps, or malformed decimals?
+8. **Compatibility:** could older clients misread a new payload's unit?
 
-Nếu chỉ cần timestamp của sự kiện, một trường chuỗi UTC chuẩn thường dễ tương tác:
+When only an event timestamp is needed, a canonical UTC string field usually interoperates well:
 
 ~~~json
 {
@@ -565,7 +565,7 @@ Nếu chỉ cần timestamp của sự kiện, một trường chuỗi UTC chu�
 }
 ~~~
 
-Với dữ liệu cần giữ thêm cách nhìn địa phương, nên tách:
+When local context must also be preserved, separate the fields:
 
 ~~~json
 {
@@ -575,31 +575,31 @@ Với dữ liệu cần giữ thêm cách nhìn địa phương, nên tách:
 }
 ~~~
 
-Đây là **JSON minh họa**: dữ liệu `sourceZoneId` chỉ đúng nếu hệ thống thực sự biết vùng gốc, không nên suy đoán region ZoneId chỉ từ `+07:00`.
+This is **illustrative JSON**: `sourceZoneId` is only accurate if the system actually knows the origin region; never guess a regional `ZoneId` from `+07:00` alone.
 
-### 9.2. Protobuf, Avro, Kafka và serialization framework
+### 9.2. Protobuf, Avro, Kafka, and Serialization Frameworks
 
-Một message framework không tự bảo đảm precision chỉ vì Java sử dụng `Instant`. Wire schema mới là thứ quyết định lượng thông tin có thể mang:
+A messaging framework does not automatically guarantee precision just because Java uses `Instant`. The wire schema dictates how much information can be carried:
 
-- Schema có **seconds + nanos** có thể giữ subsecond precision nếu serializer và các consumer thực thi đúng.
-- Schema chỉ có **epoch millis** mất phần nhỏ hơn 1 ms.
-- Schema dùng **double seconds** có thể làm tròn dưới mức nanosecond do giới hạn binary floating point.
-- Schema dùng **ISO string** có thể giữ đủ chữ số nếu không bị formatter/adapter cắt bớt.
-- Trên cùng một queue, hai phiên bản client có thể áp serializer khác nhau: cần compatibility test và versioned contract.
+- A schema with **seconds + nanos** can preserve subsecond precision if serializers and consumers implement it properly.
+- A schema with only **epoch millis** loses sub-1 ms data.
+- A schema using **double seconds** can round at sub-nanosecond levels due to binary floating-point limits.
+- A schema using **ISO strings** can preserve full digits if not truncated by a formatter/adapter.
+- On the same queue, two client versions may use different serializers: compatibility tests and versioned contracts are essential.
 
-Không suy ra hành vi của mọi serializer từ tên công nghệ. Với JSON library, ORM, Avro/protobuf adapter và message schema, hãy xác minh cấu hình **phiên bản đang dùng** và kết quả encode/decode chính xác trên môi trường thật.
+Do not infer the behavior of every serializer from its technology name. For JSON libraries, ORMs, Avro/Protobuf adapters, and message schemas, verify the configuration of **the exact version in use** and test encode/decode outputs in a real environment.
 
-### 9.3. Timezone mặc định không được quyết định ngầm
+### 9.3. Default Timezones Must Not Be Decided Implicitly
 
-Khi server nhận `"2025-01-02T03:04:05"` **không offset**, không tự coi đó là UTC chỉ vì JVM chạy ở UTC; cũng không tự coi là giờ Việt Nam chỉ vì user hiện đang ở Việt Nam. Cần nghiệp vụ chỉ rõ timezone hoặc từ chối payload không đủ thông tin.
+When a server receives `"2025-01-02T03:04:05"` **without an offset**, do not assume it is UTC just because the JVM runs in UTC; nor assume it is Vietnam time just because the user is in Vietnam. Business logic must specify the timezone or reject under-specified payloads.
 
-Tương tự, nếu cột DB lưu local timestamp, việc đọc ra rồi gọi `atZone(ZoneId.systemDefault())` có thể làm thay đổi ý nghĩa khi triển khai sang container ở vùng khác.
+Similarly, if a DB column stores a local timestamp, reading it and calling `atZone(ZoneId.systemDefault())` can alter its meaning when deployed to a container in another region.
 
-## 10. Kiểm tra round-trip: biết chính xác cái gì được bảo toàn
+## 10. Round-Trip Verification: Know Exactly What Is Preserved
 
-**Round-trip** là hành trình encode → gửi/lưu → decode. Test không nên chỉ kiểm tra “parser không ném lỗi”; phải kiểm tra bất biến của dữ liệu theo hợp đồng.
+A **round-trip** is the journey encode → send/store → decode. Tests should not merely assert "the parser did not throw"; they must verify data invariants per contract.
 
-### 10.1. Trường hợp yêu cầu không mất nanosecond
+### 10.1. Case Requiring Zero Nanosecond Loss
 
 ~~~java
 Instant before =
@@ -611,9 +611,9 @@ Instant after = Instant.parse(text);
 boolean lossless = before.equals(after); // true
 ~~~
 
-Đây là **đoạn minh họa**. Với cùng API ISO trong Java, không có bước hạ precision nên kết quả giữ nguyên. Trong thử nghiệm API/DB thực, phải kiểm tra ngay kết quả **sau bước thực tế** chứ không chỉ tự round-trip trong JVM.
+This is an **illustrative snippet**. With the same ISO API inside Java, no precision-reduction step occurs so the value stays intact. In real API/DB tests, verify the output **immediately after the real integration step**, not just an in-JVM round-trip.
 
-### 10.2. Trường hợp chủ đích chỉ giữ microsecond
+### 10.2. Case Intentionally Preserving Only Microseconds
 
 ~~~java
 Instant before =
@@ -622,13 +622,13 @@ Instant before =
 Instant normalized =
         before.truncatedTo(ChronoUnit.MICROS);
 
-// Giả sử một kênh truyền đã được chứng minh là giữ đúng microsecond.
-// Thì so sánh đầu ra với normalized, không phải tùy tiện so với before.
+// Suppose a transport channel has been proven to retain exact microseconds.
+// Then compare the output against normalized, not arbitrarily against before.
 ~~~
 
-Đây là **đoạn minh họa**, không giả định mọi database/driver sẽ tự truncate. Nếu database round thay vì truncate, bản expected phải theo **quy tắc thực tế đã xác nhận**. Nhất thiết không chấp nhận một độ lệch lớn rồi gọi là "vẫn đủ chính xác" nếu yêu cầu nghiệp vụ là thứ tự giao dịch nanosecond.
+This is an **illustrative snippet**, without assuming every database/driver truncates automatically. If the database rounds instead of truncates, expected values must follow the **verified actual rule**. Never accept a large discrepancy and call it "accurate enough" if business logic requires nanosecond transaction ordering.
 
-### 10.3. Trường hợp giữ instant nhưng offset bị chuẩn hóa
+### 10.3. Case Preserving Instant While Normalizing Offset
 
 ~~~java
 OffsetDateTime before =
@@ -642,30 +642,30 @@ boolean sameEvent = before.isEqual(normalized); // true
 boolean sameValue = before.equals(normalized);  // false
 ~~~
 
-Nếu contract chỉ giữ **mốc thực**, test `before.toInstant().equals(normalized.toInstant())` hoặc `isEqual` là phù hợp. Nếu contract yêu cầu **offset nguyên bản**, test như vậy **chưa đủ**; phải kiểm tra trường offset được giữ.
+If the contract only preserves **the actual point in time**, testing `before.toInstant().equals(normalized.toInstant())` or `isEqual` is appropriate. If the contract requires **the original offset**, such a test is **insufficient**; you must verify the offset field is retained.
 
-### 10.4. Bộ test cases tối thiểu
+### 10.4. Minimum Test Case Matrix
 
-| Test case | Mục đích |
+| Test Case | Purpose |
 | --- | --- |
-| Không có phần giây: `...:05Z` | Trường có zero nanos |
-| `.100Z` | Giữ zero ở phần thập phân/biểu diễn đúng |
+| No fractional seconds: `...:05Z` | Zero-nanosecond case |
+| `.100Z` | Preserves trailing zero in fractional representation properly |
 | `.123Z` | Millisecond |
 | `.123456Z` | Microsecond |
 | `.123456789Z` | Nanosecond |
-| `.999999999Z` | Ranh giới đổi giây |
-| `1969-12-31T23:59:59.999999999Z` | Epoch âm, phép chia/round |
-| `+07:00` và `Z` cùng instant | Offset preservation |
-| Local string không offset | Reject hoặc có quy tắc nhận rõ ràng |
-| Timestamp nằm ngoài miền DB | Báo lỗi, không silent wrap |
-| DB column precision nhỏ hơn input | Chính sách truncate/round được xác nhận |
-| Ghi/đọc qua **driver thật** | Phát hiện hành vi mapping khác in-memory |
+| `.999999999Z` | Second-rollover boundary |
+| `1969-12-31T23:59:59.999999999Z` | Negative epoch, division/rounding rules |
+| `+07:00` and `Z` for same instant | Offset preservation |
+| Local string without offset | Rejected or handled by explicit ingestion rule |
+| Timestamp outside DB range | Fails cleanly, no silent wrap |
+| DB column precision smaller than input | Verified truncate/round policy |
+| Write/read via **real driver** | Detects mapping behavior differing from in-memory |
 
-Nên chạy cùng bộ dữ liệu trên đường **Java → API → service khác → DB → Java** và kiểm tra quy tắc ở từng boundary.
+Run the same test dataset across **Java → API → peer service → DB → Java** and verify rules at each boundary.
 
-## 11. Chương trình Java 8 hoàn chỉnh: bảo toàn và mất precision
+## 11. Complete Java 8 Program: Preserving and Losing Precision
 
-Lưu thành **TimestampPrecisionDemo.java**. Chương trình không kết nối DB hay mạng; nó mô phỏng những phép chuyển thường xảy ra khi truyền/lưu. Sử dụng dữ liệu cố định nên stdout không phụ thuộc timezone mặc định, thời điểm thực hoặc môi trường.
+Save as **TimestampPrecisionDemo.java**. The program makes no DB or network calls; it simulates conversions commonly encountered during transport and storage. Using fixed inputs ensures stdout does not depend on default timezone, wall-clock time, or environment.
 
 ~~~java
 import java.time.Clock;
@@ -751,14 +751,14 @@ public class TimestampPrecisionDemo {
 }
 ~~~
 
-Lệnh biên dịch với JDK 17+ nhưng khóa API và ngôn ngữ ở mức **Java 8**:
+Compile with JDK 17+ while locking API and language level to **Java 8**:
 
 ~~~bash
 javac --release 8 TimestampPrecisionDemo.java
 java TimestampPrecisionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 instant = 2025-01-02T03:04:05.123456789Z
@@ -784,150 +784,150 @@ negative epoch millis = -1
 fixed clock matches = true
 ~~~
 
-### 11.1. Đối chiếu các nhóm kết quả
+### 11.1. Reconciling Result Groups
 
-1. `Instant` ban đầu có `.123456789`; chuyển sang `+07:00` đổi giờ từ `03:04` thành `10:04` mà vẫn bảo toàn instant.
-2. Chuẩn hóa về UTC bằng `withOffsetSameInstant` giữ `Instant` nhưng thay offset, nên `OffsetDateTime.equals` là false còn `isEqual` là true.
-3. `truncatedTo(MICROS)` giữ `.123456`, bỏ `789 ns`. `truncatedTo(MILLIS)` giữ `.123`, bỏ `456789 ns`.
-4. `toEpochMilli` rồi `ofEpochMilli` cũng trở về `.123`, không thể tái tạo `.123456789`. Đó là **mất precision**, không phải chỉ thay đổi định dạng.
-5. Cặp `getEpochSecond` + `getNano` tái tạo đúng giá trị bằng `ofEpochSecond`, nên lossless.
-6. Chuỗi ISO của Instant và OffsetDateTime bảo toàn giá trị trong vòng encode/decode của ví dụ.
-7. `withOffsetSameLocal(UTC)` giữ 10:04 đồng hồ nhưng gắn offset UTC, làm mốc thực lệch 7 giờ, vì vậy dòng `same local changes instant` là true.
-8. Thời điểm âm `-1 ns` được biểu diễn bằng epochSecond `-1` + nano `999999999`; quy về milliseconds trả `-1`.
-9. `Clock.fixed` dùng chính Instant đầu vào, nên `Instant.now(fixed)` bằng giá trị đã định, bất kể máy đang chạy ở timezone nào.
+1. The initial `Instant` has `.123456789`; converting to `+07:00` shifts `03:04` to `10:04` while preserving the instant.
+2. Normalizing to UTC via `withOffsetSameInstant` preserves `Instant` yet changes the offset, so `OffsetDateTime.equals` is false while `isEqual` is true.
+3. `truncatedTo(MICROS)` retains `.123456`, dropping `789 ns`. `truncatedTo(MILLIS)` retains `.123`, dropping `456789 ns`.
+4. `toEpochMilli` followed by `ofEpochMilli` likewise degrades to `.123` and cannot recreate `.123456789`. That is **precision loss**, not just formatting change.
+5. The `getEpochSecond` + `getNano` pair reconstructs the exact value via `ofEpochSecond`, hence lossless.
+6. ISO strings of `Instant` and `OffsetDateTime` preserve values across the example's encode/decode cycle.
+7. `withOffsetSameLocal(UTC)` keeps the `10:04` clock while attaching UTC offset, shifting the actual point by 7 hours, so `same local changes instant` is true.
+8. Negative time `-1 ns` is represented by epochSecond `-1` + nano `999999999`; converting to milliseconds returns `-1`.
+9. `Clock.fixed` uses the input Instant directly, so `Instant.now(fixed)` equals the specified value regardless of host timezone.
 
-**Lưu ý phạm vi kiểm chứng:** chương trình chứng minh API Java và những phép chuyển in-memory. Nó **không thay thế test integration** trên database thực, driver thực và JSON serializer thực. Bài học quan trọng là phải kiểm chứng fidelity ở chính boundary hệ thống.
+**Verification scope note:** the program proves Java APIs and in-memory conversions. It **does not replace integration tests** against a real database, real driver, and real JSON serializer. The key lesson is to verify fidelity at actual system boundaries.
 
-## 12. Kiến trúc lưu trữ: khi nào dùng UTC, khi nào giữ offset?
+## 12. Storage Architecture: When to Use UTC vs. Keeping the Offset?
 
-### 12.1. Event log, audit log, thanh toán
+### 12.1. Event Logs, Audit Logs, and Payments
 
-Thông thường điều nghiệp vụ quan tâm là **sự kiện đã xảy ra ở thời điểm nào** để sắp xếp hoặc đối chiếu trên timeline. Thiết kế hữu ích:
+Usually, business logic cares about **when an event occurred** for sorting or reconciling on the timeline. Useful design:
 
-- Dùng `Instant` làm mô hình domain hoặc timestamp chuẩn UTC.
-- Chọn wire format rõ, ví dụ ISO text `Z` hoặc cặp seconds+nanos.
-- Chọn cột DB và precision theo yêu cầu thực tế; bảo đảm serializer/driver không làm đổi instant ngoài chính sách.
-- Nếu cần hiển thị cho user, chuyển từ Instant sang `ZonedDateTime` tại một zone được chọn.
+- Use `Instant` as the domain model or canonical UTC timestamp.
+- Choose a clear wire format, such as ISO `Z` text or a `seconds+nanos` pair.
+- Choose DB column type and precision matching real requirements; ensure serializers/drivers do not alter instants outside policy.
+- When displaying to users, convert from `Instant` to `ZonedDateTime` in a chosen zone.
 
-Không cần giữ mọi offset của từng request nếu offset đó không mang ý nghĩa nghiệp vụ. Nhưng nếu audit cần chứng minh dữ liệu gốc mà hệ thống nhận, có thể cần giữ cả raw payload hoặc offset gốc như metadata riêng.
+There is no need to store every request's offset if the offset carries no business meaning. However, if auditing must prove the raw data received by the system, you may need to store the raw payload or original offset as separate metadata.
 
-### 12.2. Lịch hẹn theo địa phương
+### 12.2. Local Appointments
 
-“Thứ Hai tới lúc 09:00 tại Paris” không giống “một Instant cố định đã chốt”. Nếu lịch có thể diễn ra ở vùng có DST:
+"Next Monday at 09:00 in Paris" is not the same as "a single finalized fixed Instant". If a schedule can occur in a DST region:
 
-- Lưu ngày và giờ local có nghĩa nghiệp vụ.
-- Lưu **ZoneId** của địa điểm.
-- Quy định cách xử lý DST gap/overlap và thay đổi quy tắc timezone.
-- Chỉ chuyển sang Instant khi cần tạo lệnh thực thi/nhắc lịch, theo chính sách rõ.
+- Store the business-meaningful local date and time.
+- Store the location's **`ZoneId`**.
+- Define handling for DST gaps/overlaps and time-zone rule changes.
+- Convert to an `Instant` only when generating execution/reminder tasks, per explicit policy.
 
-Một `OffsetDateTime` đơn thuần lưu offset hiện có, **không** đủ làm quy tắc cho lịch lặp mỗi tuần qua các mùa nếu offset của vùng thay đổi.
+A standalone `OffsetDateTime` storing today's offset is **not** enough as a rule for weekly schedules across seasons when the region's offset changes.
 
-### 12.3. Lịch sử nhập khẩu dữ liệu thiếu offset
+### 12.3. Importing Legacy Data Missing Offsets
 
-Với dữ liệu cũ kiểu `2025-01-02 10:04:05.123` không có zone, đừng tự gắn `UTC` chỉ để làm schema đẹp. Phải biết cách hệ thống cũ đã định nghĩa timestamp và timezone môi trường lúc tạo. Nếu không biết, đánh dấu là dữ liệu không đủ thông tin hoặc đặt chính sách migration có kiểm toán.
+For legacy data like `2025-01-02 10:04:05.123` lacking a zone, do not blindly attach `UTC` just to make the schema look clean. You must determine how the legacy system defined timestamps and its host timezone at creation time. If unknown, mark the data as under-specified or establish an audited migration policy.
 
-Không thể khôi phục một offset đã mất chỉ từ `LocalDateTime`. Một ngày/giờ local có thể tương ứng nhiều Instant, hoặc không có Instant hợp lệ tại một zone có DST.
+A lost offset cannot be recovered from `LocalDateTime` alone. A local date/time can correspond to multiple Instants, or no valid Instant in a DST-observing zone.
 
-## 13. Những lỗi phổ biến và cách phòng tránh
+## 13. Common Mistakes and How to Avoid Them
 
-### Lỗi 1 — Thấy Instant hỗ trợ 9 chữ số và kết luận clock đo đúng 1 ns
+### Mistake 1 — Seeing Instant Support 9 Digits and Concluding the Clock Measures 1 ns
 
-Không. Dung lượng biểu diễn khác độ chính xác nguồn vật lý. **Sửa:** tách yêu cầu nguồn clock, đồng bộ thời gian, dữ liệu và precision lưu.
+No. Representational capacity differs from physical source accuracy. **Fix:** separate clock-source, time-sync, data, and storage-precision requirements.
 
-### Lỗi 2 — Đổi Instant qua epochMillis rồi đòi equals nguyên bản
+### Mistake 2 — Converting Instant Through epochMillis and Expecting Original Equality
 
-`toEpochMilli` mất phần nhỏ hơn ms. **Sửa:** chọn ISO text/cặp seconds+nanos hoặc chấp nhận, chuẩn hóa precision một cách tường minh.
+`toEpochMilli` drops sub-millisecond parts. **Fix:** choose ISO text/`seconds+nanos` pairs, or explicitly accept and normalize precision.
 
-### Lỗi 3 — Quên đơn vị timestamp numeric
+### Mistake 3 — Forgetting Numeric Timestamp Units
 
-Một API gửi seconds nhưng consumer coi là millis; cả hai đều dùng `long` nên compiler không phát hiện. **Sửa:** đặt tên field có đơn vị và thêm contract/schema validation.
+One API sends seconds while the consumer treats it as millis; both use `long`, so the compiler catches nothing. **Fix:** include units in field names and add contract/schema validation.
 
-### Lỗi 4 — Dùng epoch nanoseconds dưới dạng JavaScript Number
+### Mistake 4 — Using Epoch Nanoseconds as a JavaScript Number
 
-Số nano hiện đại vượt vùng integer an toàn. **Sửa:** dùng ISO string, cặp giây+nano hoặc chuỗi decimal với parser có kiểm soát.
+Modern nanosecond counts exceed the safe integer range. **Fix:** use ISO strings, `seconds+nanos` pairs, or decimal strings with controlled parsers.
 
-### Lỗi 5 — Dùng double để ghép giây và nano
+### Mistake 5 — Using double to Combine Seconds and Nanos
 
-IEEE-754 không bảo toàn mọi phần nano khi giá trị giây lớn. **Sửa:** dùng integer pair, `BigDecimal` hoặc ISO text.
+IEEE-754 cannot preserve all nanosecond parts when seconds are large. **Fix:** use an integer pair, `BigDecimal`, or ISO text.
 
-### Lỗi 6 — Cho rằng TIMESTAMP(6) lưu đủ nanosecond
+### Mistake 6 — Assuming TIMESTAMP(6) Stores Full Nanoseconds
 
-Sáu chữ số phần giây thường chỉ tới microsecond. **Sửa:** xác minh kiểu cột và test round-trip với `.123456789`.
+Six fractional second digits usually reach only microseconds. **Fix:** verify column types and run round-trip tests with `.123456789`.
 
-### Lỗi 7 — Nghĩ TIMESTAMP WITH TIME ZONE luôn giữ offset gốc
+### Mistake 7 — Thinking TIMESTAMP WITH TIME ZONE Always Retains the Original Offset
 
-Một số DB chuẩn hóa về UTC. **Sửa:** nếu cần offset gốc, lưu field riêng và đối chiếu trên driver đang dùng.
+Some DBs normalize to UTC. **Fix:** if the original offset is needed, store a separate field and verify on the driver in use.
 
-### Lỗi 8 — Tự parse timestamp không offset như UTC
+### Mistake 8 — Parsing Offset-Less Timestamps as UTC
 
-Một chuỗi local không đủ xác định Instant. **Sửa:** yêu cầu offset/zone, hoặc có quy tắc diễn giải được định nghĩa chính thức cho kênh dữ liệu.
+A local string is insufficient to identify an Instant. **Fix:** require an offset/zone, or have a formally defined interpretation rule for that data channel.
 
-### Lỗi 9 — Dùng format .SSSXXX rồi tưởng round-trip giữ nano
+### Mistake 9 — Using .SSSXXX Format and Expecting Round-Trips to Retain Nanos
 
-Formatter 3 chữ số không còn giữ `.123456789`. **Sửa:** dùng formatter ISO thích hợp hoặc contract precision rõ.
+A 3-digit formatter no longer holds `.123456789`. **Fix:** use appropriate ISO formatters or explicit precision contracts.
 
-### Lỗi 10 — Dùng equals để so OffsetDateTime khi chỉ cần cùng Instant
+### Mistake 10 — Using equals to Compare OffsetDateTimes When Only Same Instant Matters
 
-Hai timestamp mang offset khác nhau nhưng cùng thời điểm có thể `equals == false`. **Sửa:** `toInstant().equals(...)` hoặc `isEqual(...)` để so mốc timeline.
+Two timestamps carrying different offsets for the same point in time can have `equals == false`. **Fix:** `toInstant().equals(...)` or `isEqual(...)` for timeline comparisons.
 
-### Lỗi 11 — Dùng withOffsetSameLocal để chuẩn hóa UTC
+### Mistake 11 — Using withOffsetSameLocal to Normalize to UTC
 
-Đổi offset mà giữ đồng hồ local sẽ **đổi instant**. **Sửa:** `withOffsetSameInstant(ZoneOffset.UTC)`.
+Changing the offset while keeping the local clock **changes the instant**. **Fix:** `withOffsetSameInstant(ZoneOffset.UTC)`.
 
-### Lỗi 12 — Kỳ vọng JSON serialization mặc định giống nhau ở mọi service
+### Mistake 12 — Expecting Default JSON Serialization to Match Across All Services
 
-Cùng kiểu Java nhưng serializer/config khác có thể encode dưới dạng millis, chuỗi hoặc array. **Sửa:** chốt wire schema và integration tests giữa các phiên bản thật.
+The same Java type with different serializers/configs can encode as millis, strings, or arrays. **Fix:** lock down wire schemas and run integration tests across real versions.
 
-### Lỗi 13 — Không test năm trước 1970
+### Mistake 13 — Failing to Test Pre-1970 Years
 
-Quy tắc cắt chia số âm có thể tạo sai lệch một millisecond hoặc một giây. **Sửa:** test `1969-12-31T23:59:59.999999999Z` và các mốc biên âm.
+Negative division truncation rules can cause off-by-one-millisecond or off-by-one-second bugs. **Fix:** test `1969-12-31T23:59:59.999999999Z` and negative boundary points.
 
-### Lỗi 14 — Tạo ID duy nhất chỉ từ timestamp
+### Mistake 14 — Generating Unique IDs Solely from Timestamps
 
-Ngay cả Instant có nano precision, đồng hồ không bảo đảm không trùng giữa nhiều sự kiện/thread/máy. **Sửa:** dùng ID chuyên dụng (UUID/sequence) và chỉ dùng timestamp như một thuộc tính thời gian.
+Even with nanosecond precision in `Instant`, clocks do not guarantee uniqueness across events/threads/machines. **Fix:** use dedicated IDs (UUID/sequence) and treat timestamps purely as temporal attributes.
 
-### Lỗi 15 — Dùng đồng hồ tường (wall clock) để đo latency
+### Mistake 15 — Using Wall Clocks to Measure Latency
 
-Clock hệ thống có thể bị chỉnh hoặc đồng bộ lại. **Sửa:** khi đo **khoảng thời gian trôi qua trong một tiến trình**, dùng nguồn monotonic như `System.nanoTime()` để tính hiệu số; nó **không phải epoch timestamp**.
+System clocks can be adjusted or resynchronized. **Fix:** when measuring **elapsed time within a process**, use a monotonic source like `System.nanoTime()` for deltas; it is **not an epoch timestamp**.
 
-### Lỗi 16 — Trộn trường “đã xảy ra lúc” với “giờ hẹn địa phương”
+### Mistake 16 — Mixing "Occurred At" Fields with "Local Appointment Time" Fields
 
-`Instant` thích hợp cho sự kiện đã xảy ra; lịch trong một vùng có thể cần `LocalDateTime + ZoneId`. **Sửa:** mô hình hóa theo semantics, không tự chuyển mọi trường thành `Instant` rồi mất ngữ nghĩa lịch.
+`Instant` fits past events; regional schedules may require `LocalDateTime + ZoneId`. **Fix:** model by semantics instead of converting every field to `Instant` and losing calendar meaning.
 
-### Lỗi 17 — Rounding/truncation không nhất quán giữa service và DB
+### Mistake 17 — Inconsistent Rounding/Truncation Between Service and DB
 
-Một bên truncate `.123456789` thành `.123456`, bên khác round thành `.123457`. **Sửa:** xác định policy tại boundary, kiểm thử cả hai chiều và ví dụ sát biên.
+One side truncates `.123456789` to `.123456`, while the other rounds to `.123457`. **Fix:** define boundary policies and test both directions and boundary cases.
 
-### Lỗi 18 — Dựa vào thứ tự chuỗi format tùy ý để so thời gian
+### Mistake 18 — Relying on Arbitrary Formatted String Order to Compare Times
 
-Chuỗi có offset khác nhau có thể sắp theo text không tương ứng thứ tự Instant thực. **Sửa:** parse rồi so `Instant`; nếu cần lexicographic order, chuẩn hóa cùng một format UTC và precision trước, đồng thời xác minh contract của định dạng.
+Strings with different offsets may sort in text order that does not match actual Instant order. **Fix:** parse and compare `Instant`; if lexicographical ordering is needed, normalize to a single UTC format and precision first, and verify the format contract.
 
-## 14. Checklist thiết kế API/database cho timestamp
+## 14. API/Database Design Checklist for Timestamps
 
-Trước khi phát hành, trả lời lần lượt:
+Before release, answer in order:
 
-1. Timestamp là **Instant thực** hay ngày/giờ local theo lịch?
-2. Có cần **offset đã gửi**, region `ZoneId`, cả hai, hay chỉ cần Instant?
-3. Đơn vị thời gian khi truyền là gì?
-4. Số chữ số phần giây tối đa, tối thiểu và có cho phép thiếu fraction không?
-5. Hệ thống nào quyết định nguồn thời gian? Clock có được đồng bộ không?
-6. Khi format ra text, có dùng ISO-8601/RFC 3339 với offset rõ không?
-7. Nếu truyền numeric, client có giữ chính xác số nguyên trong miền không?
-8. Database column có hỗ trợ precision yêu cầu không?
-9. Driver có hỗ trợ `java.time` type/SQL mapping dự kiến không?
-10. Có bước ORM/JDBC/serializer nào đổi precision hoặc timezone tự động không?
-11. Nếu precision không đủ, **round hay truncate**, tại boundary nào?
-12. Dữ liệu âm trước epoch và ranh giới giây có được test không?
-13. Round-trip **Instant** có bằng nhau không, và **offset gốc** có cần bằng nhau không?
-14. Integration tests có chạy trên phiên bản DB/driver/serializer thật không?
-15. Có bảo đảm backward compatibility khi đổi đơn vị/format timestamp không?
-16. Có ghi rõ timezone mặc định không được tự suy diễn nếu payload thiếu offset không?
-17. Có cần quy tắc cho sự kiện gần đồng thời, ordering, deduplication hay unique ID không?
-18. Việc audit dữ liệu gốc có yêu cầu giữ raw string/source offset ngoài timestamp chuẩn không?
+1. Is the timestamp an **actual Instant** or a local calendar date/time?
+2. Do you need the **submitted offset**, regional `ZoneId`, both, or just the Instant?
+3. What is the time unit on the wire?
+4. What are the maximum/minimum fractional digits, and is omitting the fraction allowed?
+5. Which system is the authoritative time source? Are clocks synchronized?
+6. When formatting as text, is ISO-8601/RFC 3339 with explicit offset used?
+7. When sending numbers, can clients retain integer precision within the range?
+8. Does the database column support the required precision?
+9. Does the driver support the intended `java.time` type / SQL mapping?
+10. Does any ORM/JDBC/serializer step alter precision or timezone automatically?
+11. If precision is insufficient, do we **round or truncate**, and at which boundary?
+12. Are negative pre-epoch data and second boundaries tested?
+13. Does round-trip **Instant** match, and does the **original offset** need to match?
+14. Do integration tests run against real DB/driver/serializer versions?
+15. Is backward compatibility guaranteed when changing timestamp units/formats?
+16. Is it clearly documented that default timezones must not be inferred if a payload lacks an offset?
+17. Are rules needed for near-simultaneous events, ordering, deduplication, or unique IDs?
+18. Does source data auditing require keeping raw strings/source offsets alongside canonical timestamps?
 
-### 14.1. Ví dụ hợp đồng API ngắn gọn, có thể triển khai
+### 14.1. Concise, Implementable API Contract Example
 
-**Đề xuất cho sự kiện có timeline tuyệt đối và cần tới microsecond:**
+**Proposal for an absolute-timeline event requiring microsecond precision:**
 
 ~~~text
 Field: occurredAt
@@ -941,82 +941,82 @@ Round-trip assertion: decoded == original.truncatedTo(MICROS)
 Original offset: not retained unless supplied separately
 ~~~
 
-Đây là **một hợp đồng minh họa**, không phải quy định bắt buộc cho mọi hệ thống. Nếu cần nanosecond, thay đổi wire/storage/verification tương ứng và chứng minh tất cả thành phần đi qua giữ được 9 chữ số.
+This is an **illustrative contract**, not a mandate for all systems. If nanoseconds are required, adjust wire/storage/verification accordingly and prove every hop in the pipeline retains 9 digits.
 
-### 14.2. Khi có dữ liệu ngoài ngưỡng đã hứa
+### 14.2. Handling Data Beyond Promised Bounds
 
-Nếu API hứa tối đa 6 chữ số nhưng nhận chuỗi 9 chữ số, có ba chính sách hợp lệ tùy sản phẩm:
+If an API promises at most 6 digits yet receives a 9-digit string, there are three valid product policies:
 
-- **Reject** và giải thích precision không được hỗ trợ.
-- **Normalize** theo quy tắc đã công bố, rồi trả lại giá trị chuẩn hóa.
-- **Giữ nguyên chính xác** nếu thực sự nâng cấp toàn bộ pipeline và version hóa contract.
+- **Reject** and explain that the precision is unsupported.
+- **Normalize** per a published rule, then return the normalized value.
+- **Preserve exactly** if actually upgrading the entire pipeline and versioning the contract.
 
-Không âm thầm mất dữ liệu trong khi API mô tả “timestamp được bảo toàn chính xác”.
+Never silently lose data while the API claims "timestamps are preserved exactly".
 
-## 15. Bài tập tự kiểm tra và đáp án
+## 15. Self-Check Exercises and Answers
 
-**Câu 1.** `Instant.parse("2025-01-02T03:04:05.123456789Z")` lưu bao nhiêu chữ số phần giây?  
-**Đáp án:** Chín chữ số, tương đương nanosecond của giây; không chứng minh clock vật lý đo được 1 ns.
+**Question 1.** How many fractional second digits does `Instant.parse("2025-01-02T03:04:05.123456789Z")` store?  
+**Answer:** Nine digits, corresponding to nanoseconds within the second; does not prove the physical clock measured to 1 ns.
 
-**Câu 2.** `.123456789` khi truncate về microsecond trở thành gì?  
-**Đáp án:** `.123456`; mất `789 ns`.
+**Question 2.** What does `.123456789` become when truncated to microseconds?  
+**Answer:** `.123456`; `789 ns` are lost.
 
-**Câu 3.** Cùng giá trị khi truncate về millisecond?  
-**Đáp án:** `.123`; mất `456789 ns`.
+**Question 3.** What about the same value truncated to milliseconds?  
+**Answer:** `.123`; `456789 ns` are lost.
 
-**Câu 4.** Vì sao `Instant.ofEpochMilli(instant.toEpochMilli())` có thể khác `instant`?  
-**Đáp án:** Vì epoch millis chỉ giữ tới 1/1000 giây, bỏ phần nano nhỏ hơn milli.
+**Question 4.** Why can `Instant.ofEpochMilli(instant.toEpochMilli())` differ from `instant`?  
+**Answer:** Because epoch millis only preserve down to 1/1000 of a second, dropping sub-millisecond nanoseconds.
 
-**Câu 5.** Muốn lossless tới nano, có thể dùng cặp số nào?  
-**Đáp án:** `getEpochSecond()` cùng `getNano()` với schema và miền giá trị rõ; dựng lại bằng `Instant.ofEpochSecond(...)`.
+**Question 5.** To be lossless down to nanoseconds, which pair of numbers can be used?  
+**Answer:** `getEpochSecond()` together with `getNano()` under an explicit schema and range; reconstruct with `Instant.ofEpochSecond(...)`.
 
-**Câu 6.** Hai `OffsetDateTime` có cùng Instant nhưng khác offset thì `equals` có luôn true không?  
-**Đáp án:** Không. Dùng `isEqual` hoặc so `toInstant()` nếu chỉ cần cùng mốc thời gian thực.
+**Question 6.** If two `OffsetDateTime` values share the same Instant but have different offsets, is `equals` always true?  
+**Answer:** No. Use `isEqual` or compare `toInstant()` if only the actual point in time matters.
 
-**Câu 7.** Một timestamp `2025-01-02T10:04:05` không offset có đủ làm timestamp UTC không?  
-**Đáp án:** Không. Phải biết zone/offset hoặc có quy tắc nhận được định nghĩa chính thức.
+**Question 7.** Is an offset-less timestamp `2025-01-02T10:04:05` sufficient to act as a UTC timestamp?  
+**Answer:** No. You must know the zone/offset or have a formally defined ingestion rule.
 
-**Câu 8.** `TIMESTAMP WITH TIME ZONE` có chắc giữ `+07:00` sau round-trip không?  
-**Đáp án:** Không. Một số hệ quản trị/driver chuẩn hóa về UTC; phải xác minh và lưu metadata riêng nếu cần.
+**Question 8.** Does `TIMESTAMP WITH TIME ZONE` guarantee preserving `+07:00` after a round-trip?  
+**Answer:** No. Some DBMSs/drivers normalize to UTC; verify and store separate metadata if needed.
 
-**Câu 9.** `long epochNanos` có thể biểu diễn mọi `Instant` không?  
-**Đáp án:** Không, miền `long` khi đo bằng nanosecond nhỏ hơn miền mà `Instant` hỗ trợ.
+**Question 9.** Can `long epochNanos` represent every `Instant`?  
+**Answer:** No, the `long` range measured in nanoseconds is smaller than the range supported by `Instant`.
 
-**Câu 10.** Epoch timestamp tính bằng nanosecond quanh hiện tại truyền dưới dạng JavaScript Number có chắc chính xác không?  
-**Đáp án:** Không. Giá trị thường vượt `2^53-1`; dùng string, cặp số hoặc cấu trúc integer có chủ đích.
+**Question 10.** Is a current-era nanosecond epoch timestamp passed as a JavaScript Number guaranteed accurate?  
+**Answer:** No. Values typically exceed `2^53-1`; use strings, pairs of numbers, or deliberate integer structures.
 
-**Câu 11.** Một timestamp `-1 ns` từ epoch có `getEpochSecond()` và `getNano()` là gì?  
-**Đáp án:** `-1` và `999999999`, không phải `0` và `-1`.
+**Question 11.** What are `getEpochSecond()` and `getNano()` for a timestamp `-1 ns` from the epoch?  
+**Answer:** `-1` and `999999999`, not `0` and `-1`.
 
-**Câu 12.** Tại sao cần test trên database thật dù unit test ISO parser trong Java đã pass?  
-**Đáp án:** Vì cột SQL, driver hoặc ORM có thể làm giảm precision, round/truncate hoặc chuẩn hóa timezone.
+**Question 12.** Why test against a real database even when Java ISO parser unit tests already pass?  
+**Answer:** Because SQL columns, drivers, or ORMs can reduce precision, round/truncate, or normalize timezones.
 
-**Câu 13.** Mẫu `SSS` trong formatter có bảo toàn `123456789` nano không?  
-**Đáp án:** Không. Mẫu đó chỉ ghi ba chữ số phần giây; để giữ đủ nano nên chọn format/schema phù hợp.
+**Question 13.** Does the `SSS` formatter pattern preserve `123456789` nanos?  
+**Answer:** No. That pattern outputs only three fractional second digits; to keep full nanos, choose an appropriate format/schema.
 
-**Câu 14.** Với sự kiện audit cần cùng instant, nên lưu bằng Java `LocalDateTime` hay `Instant`?  
-**Đáp án:** `Instant` thường hợp nghĩa hơn vì nó xác định một thời điểm thực, không phụ thuộc múi giờ được suy đoán ở nơi đọc.
+**Question 14.** For an audit event needing the exact instant, is it better to store Java `LocalDateTime` or `Instant`?  
+**Answer:** `Instant` makes more sense because it pinpoints an actual moment, independent of timezones guessed at read time.
 
-**Câu 15.** Nếu hẹn lịch “09:00 thứ Hai tại Paris” lặp hằng tuần thì một `Instant` hoặc `+01:00` cố định đã đủ chưa?  
-**Đáp án:** Không nhất thiết; cần ngày giờ local và region `ZoneId` để xét quy tắc mùa/đổi giờ ở từng tuần.
+**Question 15.** For a weekly recurring schedule "09:00 Monday in Paris", is a single `Instant` or fixed `+01:00` sufficient?  
+**Answer:** Not necessarily; you need local date-time and regional `ZoneId` to apply seasonal/clock-change rules each week.
 
-**Câu 16.** Dùng `System.nanoTime()` để tạo timestamp gửi API được không?  
-**Đáp án:** Không. Nó là nguồn thời gian monotonic/relative để đo chênh lệch trong tiến trình, không biểu diễn thời điểm UTC theo epoch.
+**Question 16.** Can `System.nanoTime()` be used to generate timestamps sent over an API?  
+**Answer:** No. It is a monotonic/relative time source for measuring differences within a process, not a UTC point relative to the epoch.
 
-## 16. Tổng kết
+## 16. Summary
 
-- **`Instant` lưu giây epoch + nanosecond-of-second**, biểu diễn thời điểm đến độ phân giải nanosecond; đừng nhầm với độ đúng của đồng hồ thật.
-- **`OffsetDateTime` lưu ngày/giờ và offset**, có thể diễn giải thành cùng Instant với một OffsetDateTime khác. Giữ Instant **không đồng nghĩa giữ offset gốc**.
-- **`toEpochMilli` làm mất precision dưới millisecond.** Một `long epoch nanoseconds` không đủ cho toàn miền `Instant`; numeric JSON trên JavaScript cũng cần chú ý độ chính xác số nguyên.
-- **ISO-8601 timestamp có offset** là lựa chọn wire rõ nghĩa; số chữ số phần giây cần được ghi thành hợp đồng thay vì suy đoán từ format.
-- **SQL/JDBC không có precision hay timezone behavior thống nhất trên mọi database.** Kiểm tra driver, column type và round-trip tại đúng boundary.
-- **Truncate và round khác nhau**; với microsecond/millisecond phải công khai và kiểm thử chính sách, nhất là trước epoch và sát ranh giới giây.
-- **`OffsetDateTime.isEqual` so cùng Instant**, còn `equals` xét cả local time và offset.
-- **Tách thời điểm thực khỏi lịch địa phương.** Lịch hẹn lâu dài cần `LocalDateTime` và `ZoneId`/quy tắc tương ứng khi dùng múi giờ vùng.
-- **Round-trip test** phải xác định rõ bảo toàn instant, precision và offset nào, thay vì chỉ kiểm tra chuỗi parse thành công.
-- Kiến thức chính trong bài dựa trên `java.time`/JDBC hiện hành, không dựa vào các API ngày giờ cũ đã lỗi thời.
+- **`Instant` stores epoch seconds + nanosecond-of-second**, representing points down to nanosecond resolution; do not confuse this with real clock accuracy.
+- **`OffsetDateTime` stores date/time and offset**, which can resolve to the same Instant as another `OffsetDateTime`. Preserving the Instant **does not imply preserving the original offset**.
+- **`toEpochMilli` drops sub-millisecond precision.** A `long epoch nanoseconds` cannot span the entire `Instant` domain; numeric JSON in JavaScript also requires safe-integer awareness.
+- **ISO-8601 timestamps with offsets** are unambiguous wire choices; fractional digit counts should be contracted rather than guessed from formatting.
+- **SQL/JDBC does not have uniform precision or timezone behavior across all databases.** Verify the driver, column type, and round-trips at actual boundaries.
+- **Truncate and round differ**; for microseconds/milliseconds, document and test the policy, especially before the epoch and near second boundaries.
+- **`OffsetDateTime.isEqual` compares same Instant**, whereas `equals` compares both local time and offset.
+- **Separate actual points in time from local calendars.** Long-term schedules require `LocalDateTime` and `ZoneId`/rules when using regional timezones.
+- **Round-trip tests** must specify exactly which instant, precision, and offset invariants are preserved, rather than only checking that parsing succeeds.
+- Core knowledge in this lesson relies on current `java.time`/JDBC, not legacy date-time APIs.
 
-### Tài liệu chính thức và hướng dẫn triển khai
+### Official Documentation and Implementation Guides
 
 - [Oracle Java SE 8 — Instant](https://docs.oracle.com/javase/8/docs/api/java/time/Instant.html)
 - [Oracle Java SE 26 — Instant: epoch-second, nanos, toEpochMilli](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)

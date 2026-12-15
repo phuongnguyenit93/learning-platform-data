@@ -1,33 +1,33 @@
-# Quy tắc phương thức bổ sung của lớp ẩn danh dùng diamond
+# Rules for Additional Methods in Anonymous Classes Using Diamond
 
-## 1. Bối cảnh
+## 1. Context
 
-Toán tử kim cương (diamond operator) dùng cặp dấu nhọn rỗng <> trong lệnh tạo đối tượng generic. Trình biên dịch suy luận tham số kiểu thay vì buộc người viết lặp lại chúng. Từ Java 9, cú pháp này có thể được dùng cùng phần thân lớp ẩn danh:
+The diamond operator uses empty angle brackets <> in generic object creation statements. The compiler infers type parameters instead of forcing the author to repeat them. Starting from Java 9, this syntax can be used together with an anonymous class body:
 
 ~~~java
 List<String> names = new ArrayList<>() {
-    // phần thân của lớp ẩn danh
+    // anonymous class body
 };
 ~~~
 
-Trong ví dụ, kiểu đích List<String> giúp trình biên dịch suy luận tham số kiểu String cho ArrayList. Cú pháp này hữu ích khi cần tùy chỉnh một vài hành vi của đối tượng ngay tại chỗ mà không tạo lớp có tên riêng.
+In the example, the target type List<String> helps the compiler infer the type parameter String for ArrayList. This syntax is useful when you need to customize a few behaviors of an object inline without creating a separate named class.
 
-Khi kết hợp diamond với lớp ẩn danh, Java áp dụng một quy tắc riêng cho các phương thức được khai báo trong phần thân lớp. Quy tắc này giúp kiểu được suy luận vẫn có thể biểu diễn qua kiểu cha hoặc interface đã khai báo.
+When combining diamond with an anonymous class, Java applies a specific rule to methods declared in the class body. This rule ensures that the inferred type can still be expressed through the declared superclass or interface.
 
-## 2. Quy tắc bắt buộc với phương thức
+## 2. Mandatory rule for methods
 
-Nếu biểu thức tạo đối tượng dùng diamond và có phần thân lớp ẩn danh, mọi phương thức được khai báo trong lớp ẩn danh phải thuộc một trong hai nhóm:
+If an object creation expression uses diamond and has an anonymous class body, every method declared in the anonymous class must belong to one of two categories:
 
-1. Phương thức không private phải override một phương thức của lớp cha hoặc implement một phương thức của interface.
-2. Phương thức bổ sung không override phương thức nào chỉ được khai báo với quyền truy cập private.
+1. A non-private method must override a method of the superclass or implement a method of the interface.
+2. An additional method that does not override any method may only be declared with private access.
 
-Vì vậy, các phương thức public, protected và package-private trong lớp ẩn danh dùng diamond đều phải override hoặc implement phương thức có sẵn. Một phương thức mới không có trong supertype sẽ gây lỗi biên dịch nếu nó không private.
+Therefore, public, protected, and package-private methods in an anonymous class using diamond must all override or implement an existing method. A new method not present in the supertype will cause a compile-time error if it is not private.
 
-Quy tắc áp dụng cho phương thức được khai báo trong phần thân lớp ẩn danh. Nó không có nghĩa là mọi phương thức phải viết lại: lớp ẩn danh vẫn kế thừa và sử dụng bình thường các phương thức có sẵn từ lớp cha hoặc interface.
+The rule applies to methods declared inside the anonymous class body. It does not mean every method must be rewritten: the anonymous class still inherits and normally uses existing methods from the superclass or interface.
 
-### Phương thức override được phép
+### Permitted overriding methods
 
-Các phương thức override có thể giữ mức truy cập hợp lệ theo quy tắc kế thừa. Ví dụ sau override add của ArrayList và thêm một helper private để chuẩn hóa chuỗi:
+Overriding methods may keep valid access levels according to inheritance rules. The following example overrides add of ArrayList and adds a private helper to normalize strings:
 
 ~~~java
 import java.util.ArrayList;
@@ -52,28 +52,28 @@ public class DiamondAnonymousDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 9 trở lên:
+Compile and run with Java 9 or later:
 
 ~~~bash
 javac --release 9 DiamondAnonymousDemo.java
 java DiamondAnonymousDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Java 9
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- add(String) là phương thức override từ ArrayList nên được phép khai báo public.
-- normalize(String) là helper bổ sung, không override phương thức nào nên được khai báo private.
-- Biến names có kiểu khai báo List<String>; vì vậy mã bên ngoài chỉ gọi được các phương thức thuộc List, chẳng hạn add và get.
+- add(String) overrides a method from ArrayList, so it is allowed to be declared public.
+- normalize(String) is an additional helper that overrides no method, so it is declared private.
+- The variable names has declared type List<String>; therefore external code can only call methods belonging to List, such as add and get.
 
-### Phương thức bổ sung không private bị từ chối
+### Non-private additional methods are rejected
 
-Ví dụ sau không biên dịch:
+The following example does not compile:
 
 ~~~java
 List<String> names = new ArrayList<>() {
@@ -83,7 +83,7 @@ List<String> names = new ArrayList<>() {
 };
 ~~~
 
-resetNames() là phương thức public mới, không override hay implement phương thức nào của ArrayList hoặc List. Trình biên dịch báo lỗi tương tự:
+resetNames() is a new public method that neither overrides nor implements any method of ArrayList or List. The compiler reports an error similar to:
 
 ~~~text
 method does not override or implement a method from a supertype
@@ -91,11 +91,11 @@ method does not override or implement a method from a supertype
 must override or implement a method from a supertype)
 ~~~
 
-Đổi public thành protected hoặc bỏ modifier để thành package-private cũng không giải quyết được lỗi, vì cả ba mức truy cập đó đều không phải private.
+Changing public to protected or omitting the modifier to make it package-private does not resolve the error either, because all three access levels are non-private.
 
-### Cách sửa khi chỉ cần helper nội bộ
+### How to fix when you only need an internal helper
 
-Nếu phương thức chỉ phục vụ các phương thức khác bên trong lớp ẩn danh, khai báo nó là private:
+If the method only serves other methods inside the anonymous class, declare it as private:
 
 ~~~java
 List<String> names = new ArrayList<>() {
@@ -110,11 +110,11 @@ List<String> names = new ArrayList<>() {
 };
 ~~~
 
-Đây là cách phù hợp khi muốn giữ diamond và chỉ cần logic hỗ trợ nội bộ. Phương thức private không trở thành một phần API có thể gọi qua biến kiểu List<String>.
+This is the appropriate approach when you want to keep diamond and only need internal supporting logic. A private method does not become part of the API callable through a variable of type List<String>.
 
-## 3. Khi thật sự cần phương thức bổ sung public
+## 3. When a public additional method is genuinely needed
 
-Nếu lớp ẩn danh cần khai báo một phương thức public mới, hãy bỏ diamond và ghi rõ tham số kiểu:
+If the anonymous class needs to declare a new public method, drop diamond and write the type parameters explicitly:
 
 ~~~java
 new ArrayList<String>() {
@@ -124,11 +124,11 @@ new ArrayList<String>() {
 };
 ~~~
 
-Khi không dùng diamond, giới hạn đặc biệt nêu trên không áp dụng. Các quy tắc Java thông thường về override, quyền truy cập và kiểu tham chiếu vẫn được áp dụng.
+When diamond is not used, the special restriction above does not apply. Normal Java rules on overriding, access control, and reference types still apply.
 
-Tuy nhiên, nếu đối tượng được gán cho một biến có kiểu khai báo là List<String> hoặc ArrayList<String>, mã bên ngoài vẫn không thể gọi addNormalized qua biến đó. Kiểu tham chiếu quyết định những thành viên nào có thể được gọi.
+However, if the object is assigned to a variable whose declared type is List<String> or ArrayList<String>, external code still cannot call addNormalized through that variable. The reference type determines which members can be invoked.
 
-Từ Java 10, var có thể giữ lại kiểu của lớp ẩn danh trong biến cục bộ. Kết hợp var với tham số kiểu viết tường minh cho phép gọi phương thức bổ sung:
+Since Java 10, var can preserve the anonymous class type in a local variable. Combining var with explicitly written type arguments allows calling the additional method:
 
 ~~~java
 import java.util.ArrayList;
@@ -147,54 +147,54 @@ public class ExplicitTypeAnonymousDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [Java 9]
 ~~~
 
-Đây là ví dụ Java 10 trở lên vì sử dụng var. Việc dùng var không loại bỏ giới hạn của diamond: nếu đổi phần tạo đối tượng thành new ArrayList<>() và vẫn khai báo addNormalized() là public, trình biên dịch vẫn từ chối.
+This is a Java 10+ example because it uses var. Using var does not remove the diamond restriction: if you change the object creation to new ArrayList<>() while keeping addNormalized() public, the compiler still rejects it.
 
-Nếu phương thức bổ sung là một phần API mà nhiều nơi cần sử dụng, một lớp có tên riêng thường rõ ràng và dễ bảo trì hơn lớp ẩn danh.
+If the additional method is part of an API needed in multiple places, a separate named class is usually clearer and easier to maintain than an anonymous class.
 
-## 4. Cách xác định một phương thức có hợp lệ hay không
+## 4. How to determine whether a method is valid
 
-Khi đọc phần thân của lớp ẩn danh dùng diamond, hãy kiểm tra từng phương thức:
+When reading the body of an anonymous class using diamond, check each method:
 
-- Phương thức có thực sự override phương thức của lớp cha hoặc implement phương thức của interface không? Nếu có, có thể khai báo với mức truy cập hợp lệ.
-- Nếu không override, phương thức có được khai báo private không? Nếu có, đây là helper nội bộ hợp lệ.
-- Nếu phương thức mới cần public, protected hoặc package-private, hãy bỏ diamond và ghi rõ tham số kiểu, hoặc cân nhắc tạo lớp có tên riêng.
+- Does the method actually override a superclass method or implement an interface method? If yes, it can be declared with a valid access level.
+- If it does not override, is the method declared private? If yes, this is a valid internal helper.
+- If the new method needs to be public, protected, or package-private, drop diamond and write the type arguments explicitly, or consider creating a separate named class.
 
-Annotation @Override nên được dùng cho các phương thức dự định override. Annotation giúp trình biên dịch phát hiện lỗi sai tên hoặc sai chữ ký; nó không biến một phương thức mới thành phương thức override.
+The @Override annotation should be used for methods intended to override. The annotation helps the compiler catch misspelled names or mismatched signatures; it does not turn a new method into an overriding method.
 
-Một phương thức overload cũng không tự động được xem là override. Ví dụ, nếu lớp cha có add(String), một phương thức add(Object) không override chữ ký đó chỉ vì trùng tên. Nếu khai báo nó là non-private trong lớp ẩn danh dùng diamond, nó vẫn có thể bị từ chối.
+An overloaded method is not automatically treated as an override either. For example, if the superclass has add(String), an add(Object) method does not override that signature merely by sharing the name. If declared non-private in an anonymous class using diamond, it can still be rejected.
 
-Các phương thức override từ Object như toString(), equals(Object) và hashCode() vẫn là phương thức override hợp lệ. Phần thân lớp ẩn danh cũng có thể sử dụng các phương thức kế thừa mà không cần khai báo lại chúng.
+Methods overridden from Object such as toString(), equals(Object), and hashCode() remain valid overriding methods. The anonymous class body can also use inherited methods without redeclaring them.
 
-## 5. Lỗi thường gặp
+## 5. Common errors
 
-| Cách viết | Kết quả | Lý do |
+| Syntax | Result | Reason |
 |---|---|---|
-| Diamond và phương thức override public | Hợp lệ | Phương thức thuộc supertype |
-| Diamond và helper private | Hợp lệ | Phương thức bổ sung chỉ dùng nội bộ |
-| Diamond và phương thức mới public | Lỗi biên dịch | Phương thức non-private không override |
-| Diamond và phương thức mới protected | Lỗi biên dịch | protected vẫn là non-private |
-| Diamond và phương thức mới package-private | Lỗi biên dịch | Không phải private |
-| Ghi rõ tham số kiểu và thêm phương thức public | Hợp lệ | Không sử dụng diamond |
-| Dùng var nhưng vẫn giữ diamond và thêm phương thức public | Lỗi biên dịch | var không thay đổi quy tắc của diamond |
+| Diamond and public overriding method | Valid | Method belongs to the supertype |
+| Diamond and private helper | Valid | Additional method used only internally |
+| Diamond and new public method | Compile error | Non-private method does not override |
+| Diamond and new protected method | Compile error | protected is still non-private |
+| Diamond and new package-private method | Compile error | Not private |
+| Explicit type argument and added public method | Valid | Diamond is not used |
+| Using var while keeping diamond and adding a public method | Compile error | var does not change the diamond rule |
 
-Một lỗi khác là khai báo helper private rồi cố gọi nó qua biến có kiểu interface hoặc lớp cha. Điều này không hợp lệ vì helper private không thuộc API của kiểu tham chiếu bên ngoài. Hãy gọi helper từ chính phương thức override trong lớp ẩn danh, hoặc thiết kế một lớp có tên riêng nếu cần gọi từ bên ngoài.
+Another mistake is declaring a private helper and then trying to call it through a variable of an interface or superclass type. This is invalid because a private helper is not part of the external reference type's API. Call the helper from within an overriding method inside the anonymous class itself, or design a named class if it needs to be called from outside.
 
-## 6. Thực hành tốt
+## 6. Best practices
 
-- Dùng diamond với lớp ẩn danh khi kiểu generic có thể suy luận rõ ràng từ kiểu đích hoặc đối số constructor.
-- Chỉ khai báo phương thức non-private khi chúng thực sự override hoặc implement phương thức của supertype.
-- Đặt helper bổ sung ở mức private và đặt tên mô tả đúng nhiệm vụ.
-- Dùng @Override cho phương thức dự định override để nhận lỗi sớm khi chữ ký không khớp.
-- Chọn kiểu tham chiếu phù hợp. Biến kiểu interface chỉ cung cấp API của interface, dù đối tượng thực tế là một lớp ẩn danh có phần thân riêng.
-- Khi cần nhiều phương thức public bổ sung hoặc cần API ổn định, cân nhắc tạo lớp có tên riêng.
-- Phân biệt phiên bản ngôn ngữ: diamond với lớp ẩn danh có từ Java 9; var cho biến cục bộ có từ Java 10. Không dùng var trong ví dụ yêu cầu biên dịch bằng Java 9.
+- Use diamond with an anonymous class when the generic type can be inferred clearly from the target type or constructor arguments.
+- Only declare non-private methods when they actually override or implement a supertype method.
+- Make additional helpers private and give them descriptive names matching their responsibility.
+- Use @Override on methods intended to override to get early errors when signatures do not match.
+- Choose an appropriate reference type. An interface-typed variable only exposes the interface API, even if the actual object is an anonymous class with its own body.
+- When multiple additional public methods or a stable API are needed, consider creating a separate named class.
+- Distinguish language versions: diamond with anonymous classes is from Java 9; var for local variables is from Java 10. Do not use var in examples that require compiling with Java 9.
 
-## 7. Ghi nhớ
+## 7. Key takeaways
 
-Với lớp ẩn danh dùng diamond, phương thức được khai báo phải override hoặc implement phương thức của supertype, trừ helper bổ sung được khai báo private. Nếu cần một phương thức public mới, hãy bỏ diamond bằng cách ghi rõ tham số kiểu hoặc dùng một lớp có tên riêng. Kiểu của biến tham chiếu vẫn quyết định những phương thức nào có thể được gọi từ bên ngoài.
+In an anonymous class using diamond, declared methods must override or implement a supertype method, except for additional helpers declared as private. If you need a new public method, drop diamond by writing the type arguments explicitly or use a separate named class. The type of the reference variable still determines which methods can be called from outside.

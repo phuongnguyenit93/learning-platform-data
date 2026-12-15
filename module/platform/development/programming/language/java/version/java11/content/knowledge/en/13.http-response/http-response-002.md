@@ -1,10 +1,10 @@
-# statusCode, headers, uri, request và version trong HTTP Response (Java 11+)
+# statusCode, headers, uri, request, and version in HTTP Response (Java 11+)
 
-## 1. HttpResponse cho biết những gì ngoài nội dung trả về?
+## 1. What does HttpResponse tell us besides the returned body?
 
-Khi gọi một HTTP API, ứng dụng cần biết nhiều hơn chuỗi JSON hoặc nội dung tệp mà server trả về. Một phản hồi HTTP có **mã trạng thái**, **header**, **URI cuối cùng**, **request gắn với phản hồi**, **phiên bản giao thức HTTP thực tế** và **body**.
+When calling an HTTP API, an application needs to know more than the JSON string or file content returned by the server. An HTTP response has a **status code**, **headers**, **final URI**, **request associated with the response**, **actual HTTP protocol version**, and **body**.
 
-Từ **Java 11**, HTTP Client chuẩn nằm trong module `java.net.http`. Khi gửi request bằng `HttpClient.send(...)` hoặc `sendAsync(...)`, kết quả là một đối tượng `HttpResponse<T>`:
+Since **Java 11**, the standard HTTP Client resides in module `java.net.http`. When sending a request with `HttpClient.send(...)` or `sendAsync(...)`, the result is an `HttpResponse<T>` object:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -12,58 +12,58 @@ HttpResponse<String> response = client.send(
         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-Đây là **mảnh mã minh họa** đặt trong phương thức đã khai báo/xử lý `IOException` và `InterruptedException`, với `client`, `request` và các import tương ứng đã có. Phương thức `BodyHandlers.ofString(UTF_8)` chọn cách đọc **body** thành `String`. Nó **không** quyết định status, header hoặc version mà server trả về.
+This is an **illustrative code snippet** placed inside a method that declares or handles `IOException` and `InterruptedException`, with `client`, `request`, and the corresponding imports already present. `BodyHandlers.ofString(UTF_8)` chooses how to read the **body** into a `String`. It does **not** determine the status, headers, or version returned by the server.
 
-Năm accessor cần nắm vững:
+Five essential accessors to master:
 
-| API | Kiểu kết quả | Ý nghĩa |
+| API | Return type | Meaning |
 | --- | --- | --- |
-| `response.statusCode()` | `int` | Mã trạng thái HTTP của phản hồi, ví dụ 200, 302, 404 hoặc 500. |
-| `response.headers()` | `HttpHeaders` | Tập header của phản hồi, tra cứu theo tên và nhận giá trị. |
-| `response.uri()` | `URI` | URI của request mà phản hồi này ứng với; **có thể là URI cuối sau redirect**. |
-| `response.request()` | `HttpRequest` | Request liên kết với phản hồi; **có thể khác request đầu tiên** nếu đã redirect. |
-| `response.version()` | `HttpClient.Version` | Phiên bản HTTP được dùng cho phản hồi đó, như `HTTP_1_1` hoặc `HTTP_2`. |
+| `response.statusCode()` | `int` | HTTP status code of the response, e.g., 200, 302, 404, or 500. |
+| `response.headers()` | `HttpHeaders` | Response header collection, supporting lookup by name and retrieving values. |
+| `response.uri()` | `URI` | URI of the request this response corresponds to; **may be the final URI after redirects**. |
+| `response.request()` | `HttpRequest` | Request associated with the response; **may differ from the initial request** if redirected. |
+| `response.version()` | `HttpClient.Version` | HTTP version used for that response, such as `HTTP_1_1` or `HTTP_2`. |
 
-Ngoài năm accessor chính, `body()` trả kiểu `T` theo `BodyHandler`; `previousResponse()` cung cấp metadata của phản hồi trước nếu có chuỗi chuyển hướng; `sslSession()` có thể cung cấp thông tin TLS khi phù hợp.
+Besides the five main accessors, `body()` returns type `T` according to the `BodyHandler`; `previousResponse()` provides metadata of the prior response if there was a redirect chain; `sslSession()` can provide TLS information when applicable.
 
-**Điểm cần nhớ:** `HttpResponse<T>` là kết quả của **giao dịch HTTP đã được nhận**, không phải bảo đảm rằng nghiệp vụ thành công. Status 404/500 vẫn có thể trả `HttpResponse` bình thường. Trong khi đó, lỗi DNS, TLS, timeout hoặc I/O có thể làm `send` ném ngoại lệ thay vì trả một response.
+**Point to remember:** `HttpResponse<T>` is the result of a **received HTTP exchange**, not a guarantee that the business operation succeeded. Status 404/500 can still return a normal `HttpResponse`. Meanwhile, DNS, TLS, timeout, or I/O errors can cause `send` to throw an exception instead of returning a response.
 
-## 2. statusCode(): phân biệt phản hồi HTTP và lỗi truyền tải
+## 2. statusCode(): distinguishing HTTP responses from transport errors
 
-### 2.1. Các nhóm mã trạng thái
+### 2.1. Status code groups
 
-`response.statusCode()` trả về số nguyên mà server dùng để mô tả kết quả giao thức HTTP. Các nhóm thường gặp:
+`response.statusCode()` returns the integer the server uses to describe the HTTP protocol outcome. Common groups:
 
-| Nhóm | Ví dụ | Ý nghĩa và xử lý thông thường |
+| Group | Examples | Meaning and typical handling |
 | --- | --- | --- |
-| `1xx` | 100 Continue | Thông tin tạm thời trong quá trình xử lý HTTP; không xem là kết quả nghiệp vụ hoàn tất. |
-| `2xx` | 200 OK, 201 Created, 204 No Content | Request được xử lý thành công theo ngữ nghĩa mã cụ thể. |
-| `3xx` | 301, 302, 303, 307, 308 | Chuyển hướng hoặc trạng thái liên quan định vị/cache. Có thể được client tự theo tùy cấu hình. |
-| `4xx` | 400, 401, 403, 404, 409, 429 | Có vấn đề ở request/quyền truy cập/tài nguyên/giới hạn tốc độ; cần đọc hợp đồng API. |
-| `5xx` | 500, 502, 503, 504 | Server hoặc thành phần trung gian không hoàn thành yêu cầu theo mong đợi. |
+| `1xx` | 100 Continue | Provisional information during HTTP processing; not treated as a completed business result. |
+| `2xx` | 200 OK, 201 Created, 204 No Content | Request was processed successfully according to the semantics of the specific code. |
+| `3xx` | 301, 302, 303, 307, 308 | Redirection or location/cache-related status. May be followed automatically by the client depending on configuration. |
+| `4xx` | 400, 401, 403, 404, 409, 429 | Issue with the request, permissions, resource, or rate limit; consult the API contract. |
+| `5xx` | 500, 502, 503, 504 | Server or intermediary failed to fulfill the request as expected. |
 
-Không phải mọi `2xx` đều có body: `204 No Content` thường được dùng khi **không có nội dung phản hồi**. `201` có thể biểu thị một tài nguyên vừa tạo và có header `Location`. Đừng giả định cứ mã `200` là JSON hợp lệ hoặc cứ `204` là phải có `String` chứa nội dung.
+Not every `2xx` has a body: `204 No Content` is typically used when there is **no response content**. `201` may indicate a newly created resource and include a `Location` header. Do not assume every `200` is valid JSON or every `204` must have a `String` containing content.
 
-Với API mà thành công được định nghĩa theo nhóm `2xx`:
+For APIs where success is defined by the `2xx` group:
 
 ```java
 int status = response.statusCode();
 if (status >= 200 && status < 300) {
-    // Xử lý các trường hợp thành công phù hợp hợp đồng endpoint.
+    // Handle success cases according to the endpoint contract.
 } else if (status == 404) {
-    // Không tìm thấy tài nguyên.
+    // Resource not found.
 } else if (status == 429) {
-    // Giới hạn tốc độ: áp dụng chính sách retry/backoff của API.
+    // Rate limited: apply the API's retry/backoff policy.
 } else {
-    // Xử lý mã trạng thái còn lại.
+    // Handle remaining status codes.
 }
 ```
 
-Đây là đoạn minh họa trong phương thức đã có `response`. Phân loại theo dải là bước đầu; **ý nghĩa nghiệp vụ** phải dựa trên tài liệu endpoint: 202 có thể là xử lý chưa hoàn tất, 206 là nội dung một phần, 304 không phải response có body đầy đủ.
+This is an illustrative snippet inside a method that already has `response`. Classifying by range is a first step; **business meaning** must come from endpoint documentation: 202 may indicate incomplete processing, 206 is partial content, and 304 is not a response with a full body.
 
-### 2.2. Status 404/500 không tự ném IOException
+### 2.2. Status 404/500 does not automatically throw IOException
 
-Giả sử server phản hồi hợp lệ:
+Suppose the server responds validly:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -72,7 +72,7 @@ Content-Type: text/plain; charset=utf-8
 not found
 ```
 
-Khi `client.send(...)` nhận response này và body handler xử lý được nội dung, lời gọi có thể hoàn tất bình thường:
+When `client.send(...)` receives this response and the body handler processes the content, the call can complete normally:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -82,13 +82,13 @@ System.out.println(response.statusCode()); // 404
 System.out.println(response.body());       // not found
 ```
 
-Ngược lại, mất kết nối, lỗi chứng chỉ TLS, timeout hoặc hủy/gián đoạn thao tác có thể khiến không có `HttpResponse` hoàn chỉnh để kiểm tra status. Vì vậy **không dùng `catch(IOException)` thay cho kiểm tra mã HTTP**.
+Conversely, connection loss, TLS certificate errors, timeouts, or cancellation/interruption can prevent a complete `HttpResponse` from being available to inspect status. Therefore, **do not use `catch(IOException)` as a substitute for checking the HTTP status code**.
 
-Một số framework HTTP khác có thể tự ném exception đối với 4xx/5xx, nhưng đó không phải hành vi mặc định của **`java.net.http.HttpClient`** khi dùng các body handler thông thường.
+Some other HTTP frameworks may automatically throw exceptions for 4xx/5xx, but that is not the default behavior of **`java.net.http.HttpClient`** when using standard body handlers.
 
-### 2.3. Redirect có thể làm status cuối khác status trung gian
+### 2.3. Redirects can make the final status differ from intermediate statuses
 
-Nếu client được cấu hình theo chuyển hướng:
+If the client is configured to follow redirects:
 
 ```text
 GET /start
@@ -103,13 +103,13 @@ GET /final
 HTTP 200
 ```
 
-`response.statusCode()` của lần gửi ban đầu có thể là **200** (phản hồi cuối), không phải 302. Muốn kiểm tra các phản hồi trước do redirect, dùng `response.previousResponse()` và duyệt chuỗi previous-response khi cần.
+`response.statusCode()` for the initial send can be **200** (the final response), not 302. To inspect previous responses caused by redirects, use `response.previousResponse()` and walk the previous-response chain when needed.
 
-Ngược lại, nếu client **không theo redirect** (ví dụ `followRedirects(HttpClient.Redirect.NEVER)`), phản hồi 302 có thể được trả thẳng cho caller. Đây là quyết định cấu hình client, không phải lỗi đọc status.
+Conversely, if the client **does not follow redirects** (for example `followRedirects(HttpClient.Redirect.NEVER)`), the 302 response can be returned directly to the caller. That is a client configuration choice, not a bug in reading status.
 
-## 3. headers(): đọc metadata HTTP đúng cách
+## 3. headers(): reading HTTP metadata properly
 
-`response.headers()` trả về `HttpHeaders`. Đối tượng này hỗ trợ các API phổ biến:
+`response.headers()` returns `HttpHeaders`. This object supports common APIs:
 
 ```java
 HttpHeaders headers = response.headers();
@@ -120,11 +120,11 @@ OptionalLong contentLength = headers.firstValueAsLong("Content-Length");
 Map<String, List<String>> all = headers.map();
 ```
 
-Đây là **mảnh mã minh họa** trong phương thức và cần import `java.net.http.HttpHeaders`, `java.util.Optional`, `OptionalLong`, `List` và `Map`. `HttpHeaders` là một cái nhìn **không cho phép sửa** các header phản hồi; muốn thay đổi hành vi gửi request thì phải cấu hình `HttpRequest`, không chỉnh map từ `response.headers()`.
+This is an **illustrative snippet** inside a method and requires importing `java.net.http.HttpHeaders`, `java.util.Optional`, `OptionalLong`, `List`, and `Map`. `HttpHeaders` is an **unmodifiable** view of response headers; to change outgoing request behavior, configure `HttpRequest`, rather than mutating the map from `response.headers()`.
 
-### 3.1. Tra cứu không phân biệt chữ hoa/thường ở tên header
+### 3.1. Case-insensitive lookup on header names
 
-Tên header HTTP không phân biệt chữ hoa/thường. Vì vậy:
+HTTP header names are case-insensitive. Therefore:
 
 ```java
 response.headers().firstValue("content-type");
@@ -132,13 +132,13 @@ response.headers().firstValue("Content-Type");
 response.headers().firstValue("CONTENT-TYPE");
 ```
 
-đều tra cứu cùng tên header về mặt ngữ nghĩa. Điều này khác với **giá trị** của nhiều header, vốn cần được phân tích theo quy tắc riêng của từng header.
+all look up the same header name semantically. This differs from the **values** of many headers, which must be parsed according to each header's own rules.
 
-Đừng viết code yêu cầu tên được trả về từ `headers.map()` phải giữ đúng kiểu chữ server đã gửi. Khi cần một header cụ thể, `firstValue("...")` hoặc `allValues("...")` rõ ràng hơn việc tự duyệt map và so sánh key bằng `String.equals` có phân biệt hoa/thường.
+Do not write code requiring the names returned by `headers.map()` to preserve the exact casing sent by the server. When you need a specific header, `firstValue("...")` or `allValues("...")` is clearer than manually iterating the map and comparing keys with case-sensitive `String.equals`.
 
-### 3.2. Header có thể vắng mặt hoặc có nhiều giá trị
+### 3.2. Headers can be absent or have multiple values
 
-`firstValue(name)` trả `Optional<String>`; nếu header không có, kết quả là `Optional.empty()`. Sử dụng an toàn:
+`firstValue(name)` returns `Optional<String>`; if the header is absent, the result is `Optional.empty()`. Safe usage:
 
 ```java
 String type = response.headers()
@@ -149,60 +149,60 @@ List<String> values = response.headers()
         .allValues("Set-Cookie");
 ```
 
-Đoạn này minh họa cho `response` đã có. Với các header có nhiều giá trị, **`firstValue` chỉ lấy một giá trị**, không phải phép kiểm tra toàn bộ header. `allValues` trả danh sách những giá trị được API thể hiện; tùy quy tắc header, một giá trị có thể chứa danh sách phân tách bằng dấu phẩy. **Không tách mọi header theo dấu phẩy một cách máy móc**, đặc biệt header như `Set-Cookie` có cú pháp riêng.
+This snippet illustrates usage on an existing `response`. For multi-valued headers, **`firstValue` retrieves only one value**, not an inspection of all headers. `allValues` returns the list of values represented by the API; depending on the header's rules, a single value may contain a comma-separated list. **Do not split every header on commas mechanically**, especially headers like `Set-Cookie` which have their own syntax.
 
-`firstValueAsLong(name)` phù hợp khi giá trị header cần được hiểu là một số nguyên (ví dụ `Content-Length` nếu server thực sự cung cấp). Đừng mặc định `Content-Length` luôn có: HTTP có thể truyền body bằng các cơ chế không khai báo trước chiều dài; với nội dung đã nén, `Content-Length` cũng không tự nói kích thước dữ liệu sau giải nén.
+`firstValueAsLong(name)` is appropriate when a header value should be interpreted as an integer (for example `Content-Length` if the server actually supplies it). Do not assume `Content-Length` is always present: HTTP can transmit bodies via mechanisms that do not declare length upfront; for compressed content, `Content-Length` also does not indicate the decompressed data size.
 
-### 3.3. Headers cần diễn giải theo hợp đồng API
+### 3.3. Headers must be interpreted per the API contract
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-| Header | Ví dụ | Cách hiểu |
+| Header | Example | How to interpret |
 | --- | --- | --- |
-| `Content-Type` | `application/json` | Media type của **body response**; không chứng minh JSON hợp lệ. |
-| `Content-Type` | `text/plain; charset=utf-8` | Văn bản cùng thông tin charset nếu media type định nghĩa tham số đó. |
-| `Location` | `/items/42` | Có thể chỉ vị trí mới/chuyển hướng tùy status (201, 3xx...). |
-| `Retry-After` | `120` | Gợi ý thời gian chờ theo định dạng cho phép; có thể xuất hiện với 429/503. |
-| `ETag` | `"v12"` | Giá trị phục vụ kiểm tra điều kiện/cache; không phải chữ ký bảo mật. |
-| `Content-Length` | `15` | Độ dài representation theo byte trong điều kiện header được sử dụng. |
-| `Cache-Control` | `max-age=60` | Chỉ dẫn về caching, cần giải thích theo hợp đồng HTTP. |
-| `Content-Encoding` | `gzip` | Biểu thị content coding áp dụng cho representation, khác charset. |
+| `Content-Type` | `application/json` | Media type of the **response body**; does not prove valid JSON. |
+| `Content-Type` | `text/plain; charset=utf-8` | Text along with charset info if the media type defines that parameter. |
+| `Location` | `/items/42` | May indicate a new location or redirect target depending on status (201, 3xx, etc.). |
+| `Retry-After` | `120` | Suggests wait duration in an allowed format; may appear with 429/503. |
+| `ETag` | `"v12"` | Value for conditional requests/caching; not a security signature. |
+| `Content-Length` | `15` | Length of representation in bytes when the header is used. |
+| `Cache-Control` | `max-age=60` | Caching directive to be interpreted per HTTP contract. |
+| `Content-Encoding` | `gzip` | Indicates content coding applied to the representation, distinct from charset. |
 
-**Content-Type của response** không đồng nghĩa request đã gửi cùng loại. Ví dụ request có `Content-Type: application/json` nhưng response trả `text/plain` để mô tả lỗi. `Accept` của request nói client mong muốn nhận gì; response vẫn phải được kiểm tra thực tế.
+**The response `Content-Type`** does not mean the request sent the same type. For instance, a request may have `Content-Type: application/json`, while the response returns `text/plain` describing an error. Request `Accept` states what the client prefers to receive; the response must still be checked directly.
 
-Với dữ liệu bí mật như `Set-Cookie` hoặc header chứa thông tin xác thực, **không in/log tùy tiện**; nếu cần quan sát lỗi, ghi tên header và thông tin đã lược bỏ bí mật.
+For sensitive data such as `Set-Cookie` or headers containing authentication info, **do not print or log indiscriminately**; when error observability is needed, record header names and redacted details.
 
-## 4. uri(): URI liên kết với phản hồi, đặc biệt sau redirect
+## 4. uri(): the URI associated with the response, especially after redirects
 
-`response.uri()` trả một đối tượng `java.net.URI`. Trong trường hợp không chuyển hướng, nó thường là URI trong request đã gửi. Nếu client **tự theo chuyển hướng**, URI này phản ánh **URI cuối cùng gắn với phản hồi nhận được**.
+`response.uri()` returns a `java.net.URI` object. When there is no redirect, it is normally the URI from the sent request. If the client **follows redirects automatically**, this URI reflects the **final URI associated with the received response**.
 
-Ví dụ:
+Example:
 
 ```java
 URI original = URI.create("https://example.com/start");
 HttpRequest request = HttpRequest.newBuilder(original).GET().build();
 
-// Nếu server chuyển hướng /start -> /final
-// và chính sách redirect cho phép theo:
+// If the server redirects /start -> /final
+// and the redirect policy permits following:
 HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 
-URI effective = response.uri(); // có thể là https://example.com/final
+URI effective = response.uri(); // may be https://example.com/final
 ```
 
-Đây là **đoạn mã minh họa**, giả định endpoint và redirect thực sự tồn tại; không phải chương trình tự chạy. Không dùng `response.uri()` để kết luận nội dung là an toàn hay URI được phép truy cập: **đích sau redirect có thể khác đích ban đầu**.
+This is an **illustrative snippet** assuming the endpoint and redirect actually exist; it is not a self-contained runnable program. Do not use `response.uri()` to conclude that content is safe or that the URI is authorized: **the destination after a redirect may differ from the initial target**.
 
-Khi cần so sánh:
+When comparing:
 
-- `request.uri()` là URI của **đối tượng request đầu tiên mà code đã tạo**.
-- `response.uri()` là URI của **response đã nhận** (có thể là đích cuối sau chuyển hướng).
-- `response.request().uri()` là URI của **request đi kèm response**, nên có thể giống URI cuối thay vì request ban đầu.
+- `request.uri()` is the URI of the **first request object your code created**.
+- `response.uri()` is the URI of the **received response** (possibly the final target after redirects).
+- `response.request().uri()` is the URI of the **request accompanying the response**, so it may match the final URI rather than the initial request.
 
-URI không phải địa chỉ mạng đã giải DNS, không chứng minh danh tính server và không đồng nhất với tên host trong chứng chỉ TLS. Với môi trường có giới hạn truy cập đích, phải kết hợp kiểm tra URL/redirect và chính sách mạng phù hợp.
+A URI is not a DNS-resolved network address, does not prove server identity, and is not identical to the hostname in a TLS certificate. In environments with restricted destination access, you must combine URL/redirect checks with appropriate network policies.
 
-## 5. request(): request tương ứng với response
+## 5. request(): the request corresponding to the response
 
-`response.request()` trả lại `HttpRequest` liên kết với response; có thể truy cập các thuộc tính:
+`response.request()` returns the `HttpRequest` associated with the response; its properties can be accessed:
 
 ```java
 HttpRequest returnedRequest = response.request();
@@ -212,11 +212,11 @@ Optional<Duration> timeout = returnedRequest.timeout();
 HttpHeaders requestHeaders = returnedRequest.headers();
 ```
 
-Đây là đoạn minh họa trong phương thức; cần import các kiểu tương ứng.
+This is an illustrative snippet inside a method; import the corresponding types.
 
-**Không nhất thiết cùng đối tượng với `request` ban đầu.** Nếu có redirect, HTTP client có thể tạo các request trung gian hoặc cuối; `response.request()` tương ứng với response cuối. Hơn nữa, redirect của những HTTP method như POST có các quy tắc đặc thù theo mã 301/302/303/307/308 và chính sách client; **không mặc định method/body bất biến sau mọi redirect**.
+**Not necessarily the same object as the initial `request`.** If redirects occurred, the HTTP client may create intermediate or final requests; `response.request()` corresponds to the final response. Moreover, redirects for HTTP methods such as POST have specific rules for 301/302/303/307/308 and client policies; **do not assume method/body remain unchanged across every redirect**.
 
-Một ứng dụng muốn kiểm soát redirect chặt có thể tắt theo tự động:
+An application wanting strict control over redirects can disable automatic following:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -224,24 +224,24 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Khi đó caller tự kiểm tra status 3xx và `Location`, đồng thời đánh giá đích mới trước khi phát tiếp request. Với redirect được tự theo, dùng `previousResponse()` khi cần truy nguyên chuỗi chuyển hướng.
+In that mode, the caller inspects 3xx statuses and `Location`, evaluating the new target before issuing the next request. When redirects are followed automatically, use `previousResponse()` if you need to trace the redirect chain.
 
-**Không coi `response.request().headers()` là bản chụp byte HTTP thực tế đi trên mạng.** Các header do thư viện/hạ tầng thêm vào hoặc các chi tiết truyền tải cấp thấp không nhất thiết được thể hiện như trong gói tin. Thuộc tính request dùng để kiểm tra cấu hình/lôgic của request gắn với response.
+**Do not treat `response.request().headers()` as a capture of the exact HTTP bytes sent on the wire.** Headers added by the library/infrastructure or low-level transport details are not necessarily reflected as on-the-wire packets. The request property is for inspecting the configuration/logic of the request tied to the response.
 
-## 6. version(): giao thức thực tế được dùng
+## 6. version(): the actual protocol used
 
-`response.version()` trả giá trị `HttpClient.Version`:
+`response.version()` returns an `HttpClient.Version` value:
 
 - `HttpClient.Version.HTTP_1_1`.
 - `HttpClient.Version.HTTP_2`.
 
-Đọc trực tiếp:
+Read it directly:
 
 ```java
 System.out.println(response.version());
 ```
 
-Điểm hay nhầm:
+Common misconception:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -249,15 +249,15 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-`version(HTTP_2)` là phiên bản **ưu tiên** cho client, không đảm bảo mỗi server, proxy hoặc kết nối sẽ thực sự dùng HTTP/2. Với server chỉ hỗ trợ HTTP/1.1, thư viện có thể dùng HTTP/1.1 tùy điều kiện. Kiểm tra `response.version()` khi cần biết chính xác phản hồi được xử lý bằng giao thức gì.
+`version(HTTP_2)` is the **preferred** version for the client; it does not guarantee every server, proxy, or connection will actually use HTTP/2. With a server that only supports HTTP/1.1, the library may use HTTP/1.1 depending on conditions. Check `response.version()` when you need to know accurately which protocol handled the response.
 
-Phiên bản HTTP thực tế có thể ảnh hưởng đến đặc tính multiplexing, cách đóng khung (framing), header và thông tin quan sát hiệu năng. Nhưng **không được suy ra chất lượng, bảo mật hoặc tính đúng đắn của dữ liệu chỉ từ `HTTP_2`**. HTTPS/TLS, xác thực và ngữ nghĩa response là các vấn đề riêng.
+The actual HTTP version can affect multiplexing behavior, framing, headers, and performance observability. However, **you must not infer data quality, security, or correctness solely from `HTTP_2`**. HTTPS/TLS, authentication, and response semantics are separate concerns.
 
-Khi chạy ví dụ ở mục 8, chương trình cấu hình `HTTP_1_1` để kết quả minh họa **ổn định**, không phụ thuộc việc thương lượng HTTP/2 với các endpoint công khai.
+When running the example in section 8, the program configures `HTTP_1_1` so the demo results are **deterministic** without depending on HTTP/2 negotiation with public endpoints.
 
-## 7. previousResponse(): kiểm tra chuỗi redirect
+## 7. previousResponse(): inspecting the redirect chain
 
-Ngoài năm thành phần chính của đề bài, `previousResponse()` là API bổ trợ quan trọng để hiểu vì sao `statusCode()`, `uri()` và `request()` khác kỳ vọng:
+Beyond the five main items in the topic, `previousResponse()` is an important supporting API for understanding why `statusCode()`, `uri()`, and `request()` differ from expectations:
 
 ```java
 Optional<HttpResponse<String>> previous = response.previousResponse();
@@ -268,25 +268,25 @@ previous.ifPresent(prev -> {
 });
 ```
 
-Đây là đoạn minh họa cho `HttpResponse<String> response` đã có; cần import `java.util.Optional`. Nếu có chuỗi redirect, mỗi previous response có thể có tiếp `previousResponse()` của nó. Nếu không có, `Optional` rỗng.
+This is an illustrative snippet for an existing `HttpResponse<String> response`; import `java.util.Optional`. If there is a redirect chain, each previous response can itself have its own `previousResponse()`. If none exists, the `Optional` is empty.
 
-**Body của previous response trong chuỗi này là `null` theo hợp đồng của `HttpResponse.previousResponse()`.** Đừng dùng `previousResponse().get().body()` để lấy trang HTML/thông điệp của lần redirect trước. Phản hồi cuối dùng `response.body()` được tạo theo body handler của request hiện tại.
+**The body of a previous response in this chain is `null` per the contract of `HttpResponse.previousResponse()`.** Do not call `previousResponse().get().body()` to retrieve the HTML page or message from a prior redirect hop. The final response uses `response.body()` produced by the current request's body handler.
 
-Mọi response trong chuỗi có thể mang status, header, URI, request và version riêng. Tuy nhiên, không mặc định chúng đại diện cho mọi lần thử mạng, lần retry hoặc một trace đầy đủ của proxy: đây là API response HTTP và chuỗi phản hồi trước đó theo Java HTTP Client.
+Every response in the chain can carry its own status, headers, URI, request, and version. However, do not assume they represent every network attempt, retry, or a complete proxy trace: this is the HTTP response API and prior-response chain according to the Java HTTP Client.
 
-## 8. Chương trình Java 11+ đầy đủ: status, header, redirect, request và version
+## 8. Complete Java 11+ program: status, headers, redirect, request, and version
 
-Chương trình dùng **`java.net.http.HttpClient` làm client** và một HTTP server cục bộ tại `127.0.0.1` để tạo dữ liệu kiểm thử xác định. Server fixture dùng `com.sun.net.httpserver.HttpServer` (module `jdk.httpserver` có trong JDK), không phải API client của bài học.
+The program uses **`java.net.http.HttpClient` as the client** and a local HTTP server on `127.0.0.1` to produce deterministic test data. The server fixture uses `com.sun.net.httpserver.HttpServer` (module `jdk.httpserver` included in the JDK), not the client API of this lesson.
 
-Luồng chạy:
+Execution flow:
 
-1. `GET /start` được trả `302 Location: /final`.
-2. `HttpClient` đã cấu hình `Redirect.NORMAL` theo chuyển hướng đến `/final`.
-3. `/final` trả status `200`, hai giá trị header `X-Tag` và body `"Xin chao Java 11"`.
-4. Chương trình in metadata response, request ban đầu, request cuối và previous response `302`.
-5. Gửi thêm `GET /missing` để chứng minh status `404` được nhận bằng `HttpResponse` thay vì tự ném ngoại lệ.
+1. `GET /start` returns `302 Location: /final`.
+2. `HttpClient` configured with `Redirect.NORMAL` follows the redirect to `/final`.
+3. `/final` returns status `200`, two `X-Tag` header values, and body `"Xin chao Java 11"`.
+4. The program prints the response metadata, initial request, final request, and the `302` previous response.
+5. Sends an additional `GET /missing` to demonstrate that status `404` is received as an `HttpResponse` rather than throwing an exception automatically.
 
-Lưu thành tệp **`HttpResponseMetadataDemo.java`**:
+Save as file **`HttpResponseMetadataDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -387,14 +387,14 @@ public class HttpResponseMetadataDemo {
 }
 ```
 
-Biên dịch và chạy với JDK có compiler còn hỗ trợ Java 11:
+Compile and run with a JDK whose compiler still supports Java 11:
 
 ```bash
 javac -encoding UTF-8 --release 11 HttpResponseMetadataDemo.java
 java HttpResponseMetadataDemo
 ```
 
-**Kết quả thực tế đã kiểm chứng khi chạy trên JDK 24, biên dịch bằng `--release 11`:**
+**Actual verified output when run on JDK 24, compiled with `--release 11`:**
 
 ```text
 status=200
@@ -413,23 +413,23 @@ missingStatus=404
 missingBody=not found
 ```
 
-### Diễn giải từng điểm quan trọng
+### Explaining each important point
 
-- `status=200` là mã phản hồi **cuối** sau redirect; `redirectStatus=302` ghi nhận phản hồi trước.
-- `contentType=...` được tìm bằng tên `content-type` viết thường; kết quả vẫn đúng vì tên header không phân biệt chữ hoa/thường.
-- `xDemo=from-final` truy xuất bằng tên `X-DEMO` khác cách viết hoa của server; cùng một tên header về ngữ nghĩa.
-- `tagCount=2` chứng minh `allValues("x-tag")` có thể thu nhiều giá trị cho một header.
-- `initialPath=/start` là request ban đầu; `responsePath=/final` và `requestPath=/final` cho thấy URI/request của **response cuối**.
-- `method=GET` đọc phương thức từ `response.request()`, không phải tự suy đoán từ kiểu body.
-- `version=HTTP_1_1` phản ánh giao thức thực tế của response trong fixture này.
-- `previousBodyNull=true` minh họa hợp đồng previous response: body trước không được lưu trong cây response này.
-- `missingStatus=404` nhưng lệnh `client.send` không tự ném `IOException` cho phản hồi HTTP 404; `missingBody` vẫn đọc được.
+- `status=200` is the **final** response code after the redirect; `redirectStatus=302` records the previous response.
+- `contentType=...` is looked up using lowercase `content-type`; the result still matches because header names are case-insensitive.
+- `xDemo=from-final` is accessed using `X-DEMO`, which differs in casing from what the server set; it is the same header name semantically.
+- `tagCount=2` proves `allValues("x-tag")` can collect multiple values for one header.
+- `initialPath=/start` is the original request; `responsePath=/final` and `requestPath=/final` show the URI/request of the **final response**.
+- `method=GET` reads the method from `response.request()`, rather than guessing from the body type.
+- `version=HTTP_1_1` reflects the actual protocol of the response in this fixture.
+- `previousBodyNull=true` illustrates the previous-response contract: the prior body is not stored in this response tree.
+- `missingStatus=404`, yet `client.send` does not automatically throw `IOException` for an HTTP 404 response; `missingBody` is still readable.
 
-Bởi server chạy trên **loopback** và dùng cổng hệ điều hành cấp tự động, ví dụ không cần kết nối Internet. Nó không phải mẫu server production. Một dự án chỉ làm HTTP client không cần import `com.sun.net.httpserver`; với dự án module hóa, client cần `requires java.net.http;` và fixture này cần thêm `requires jdk.httpserver;`. Ví dụ dùng **classpath**, nên có thể chạy bằng đúng hai lệnh phía trên.
+Because the server runs on **loopback** and uses an OS-assigned ephemeral port, the example needs no Internet connection. It is not a production server template. A project that only acts as an HTTP client does not need to import `com.sun.net.httpserver`; in a modular project, the client needs `requires java.net.http;` and this fixture additionally needs `requires jdk.httpserver;`. The example uses the **classpath**, so it can be run with the exact two commands above.
 
-## 9. Sử dụng cùng metadata khi gửi bất đồng bộ
+## 9. Using the same metadata when sending asynchronously
 
-`HttpClient.sendAsync(...)` trả về `CompletableFuture<HttpResponse<T>>`. Khi request hoàn thành thành công, **cùng những accessor** được dùng:
+`HttpClient.sendAsync(...)` returns `CompletableFuture<HttpResponse<T>>`. When the request succeeds, the **same accessors** are used:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
@@ -445,145 +445,145 @@ future.thenAccept(res -> {
 });
 ```
 
-Đoạn này là **mảnh mã minh họa** trong phương thức, cần import `java.util.concurrent.CompletableFuture` và có `client`, `request`. `sendAsync` không đảm bảo một callback `thenAccept` đã hoàn tất trước khi code tiếp tục; ứng dụng phải điều phối `CompletableFuture` phù hợp với vòng đời tác vụ.
+This is an **illustrative snippet** inside a method; it requires importing `java.util.concurrent.CompletableFuture` and having `client` and `request`. `sendAsync` does not guarantee that a `thenAccept` callback has completed before subsequent code runs; the application must coordinate the `CompletableFuture` appropriately with the task lifecycle.
 
-Lỗi network, timeout hoặc TLS có thể khiến future **hoàn thành thất bại**. Nếu gọi `join()`, ngoại lệ nguyên nhân có thể nằm trong `CompletionException`; nếu gọi `get()`, nó có thể được bao trong `ExecutionException`. **HTTP status 404/500 vẫn có thể là future hoàn thành bình thường**, vì đã nhận response hợp lệ.
+Network, timeout, or TLS errors can cause the future to **complete exceptionally**. If calling `join()`, the underlying exception may be wrapped in `CompletionException`; if calling `get()`, it may be wrapped in `ExecutionException`. **HTTP status 404/500 can still complete the future normally**, because a valid response was received.
 
-Không bắt một exception bất kỳ rồi thay thành status `500` do client tự tạo: điều đó làm mất khả năng phân biệt **server đã gửi response** với **không nhận được response hợp lệ**.
+Do not catch an arbitrary exception and replace it with a client-fabricated status `500`: doing so destroys the ability to distinguish **server sent a response** from **no valid response was received**.
 
-## 10. Kiểm soát timeout, lỗi và tài nguyên khi đọc HTTP response
+## 10. Controlling timeouts, errors, and resources when reading HTTP responses
 
-Một request đồng bộ thường cần phân biệt:
+A synchronous request typically needs to distinguish:
 
 ```java
 try {
     HttpResponse<String> response = client.send(
             request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     int status = response.statusCode();
-    // Phân tích status/headers/body theo hợp đồng ứng dụng.
+    // Analyze status/headers/body per the application contract.
 } catch (java.net.http.HttpConnectTimeoutException e) {
-    // Hết thời gian tạo kết nối mới.
+    // Timed out establishing a new connection.
 } catch (java.net.http.HttpTimeoutException e) {
-    // Hết thời gian chờ phản hồi của request.
+    // Timed out waiting for the request's response.
 } catch (IOException e) {
-    // Các lỗi I/O hoặc TLS/kết nối khác.
+    // Other I/O or TLS/connection errors.
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Dừng hoặc báo lên tầng điều phối.
+    // Stop or propagate to the orchestration layer.
 }
 ```
 
-Đây là **mảnh mã minh họa** trong phương thức có `client` và `request`. `HttpConnectTimeoutException` là subtype của `HttpTimeoutException`, phải catch trước; đồng thời cấu hình `client.connectTimeout(...)` và `request.timeout(...)` khi cần.
+This is an **illustrative snippet** inside a method with `client` and `request`. `HttpConnectTimeoutException` is a subtype of `HttpTimeoutException`, so it must be caught first; also configure `client.connectTimeout(...)` and `request.timeout(...)` as needed.
 
-**Đừng trộn lẫn mã trạng thái với timeout**. `504 Gateway Timeout` là status do một server/proxy trả về, còn `HttpTimeoutException` là lỗi cục bộ trong quá trình thực hiện request.
+**Do not confuse status codes with timeouts.** `504 Gateway Timeout` is a status returned by a server/proxy, whereas `HttpTimeoutException` is a local error during request execution.
 
-Với body lớn, `BodyHandlers.ofString()` hoặc `ofByteArray()` có thể giữ toàn bộ body trong RAM. Nếu ứng dụng chỉ cần metadata, hãy chọn body handler phù hợp:
+For large bodies, `BodyHandlers.ofString()` or `ofByteArray()` can hold the entire body in RAM. If the application only needs metadata, choose an appropriate body handler:
 
-- `BodyHandlers.discarding()` khi muốn **tiêu thụ và bỏ** body.
-- `BodyHandlers.ofInputStream()` khi cần đọc streaming, kiểm tra tổng byte và **đóng stream** sau khi dùng.
-- `BodyHandlers.ofFile(path)` khi tải nội dung xuống file, cần chính sách giới hạn tài nguyên và xử lý file ghi dở.
+- `BodyHandlers.discarding()` when you want to **consume and discard** the body.
+- `BodyHandlers.ofInputStream()` when you need streaming reads, to check total bytes, and to **close the stream** after use.
+- `BodyHandlers.ofFile(path)` when downloading content to a file, needing resource-limit policies and handling partially written files.
 
-Đừng cố đánh giá “file đã tải đầy đủ” chỉ vì response headers đã về. Với `ofInputStream`, body được xử lý tiếp qua stream, và lỗi có thể phát sinh lúc đọc stream. Khi cần an toàn về bộ nhớ, đếm byte trong vòng lặp và giới hạn kích thước trước khi lưu/parse.
+Do not try to judge "the file has finished downloading" merely because response headers arrived. With `ofInputStream`, the body is processed further through the stream, and errors can occur while reading the stream. When memory safety is required, count bytes in the read loop and enforce a size limit before saving/parsing.
 
-## 11. An toàn khi dùng URI, header và redirect
+## 11. Safety when using URIs, headers, and redirects
 
-### 11.1. Không tin URI đầu vào và chuỗi redirect
+### 11.1. Do not trust input URIs and redirect chains
 
-Với ứng dụng server-side nhận URL từ người dùng rồi gọi `HttpClient`, nguy cơ **SSRF** không được giải quyết chỉ bằng `response.uri()`. Cần ràng buộc protocol, host, cổng, địa chỉ IP/DNS và chuyển hướng, bao gồm đích sau mỗi bước. Khi phải giới hạn đích rất chặt, có thể dùng `Redirect.NEVER` và đánh giá `Location` trước khi gửi request kế tiếp.
+For server-side applications that take a URL from a user and call `HttpClient`, **SSRF** risk is not solved merely by `response.uri()`. You must constrain protocol, host, port, IP/DNS address, and redirects, including the target at every hop. When targets must be strictly restricted, you can use `Redirect.NEVER` and evaluate `Location` before sending the next request.
 
-Không coi việc nhận `HTTP_2` hoặc một `Content-Type` có vẻ hợp lệ là chứng chỉ bảo mật. Kiểm tra TLS/hostname, policy mạng và dữ liệu thực tế vẫn cần thiết.
+Do not treat receiving `HTTP_2` or a seemingly valid `Content-Type` as a security guarantee. TLS/hostname verification, network policies, and actual data checks remain necessary.
 
-### 11.2. Không làm lộ header riêng tư
+### 11.2. Do not expose private headers
 
-`headers.map()` có thể chứa `Set-Cookie` và thông tin liên quan phiên đăng nhập. Không in nguyên bộ header/URI query vào log nếu có thể chứa token hoặc dữ liệu cá nhân. `response.request()` cũng có thể chứa các header do ứng dụng gửi; ghi log phải che `Authorization`, cookie và khóa API.
+`headers.map()` may contain `Set-Cookie` and session-related information. Do not log full header maps or URI queries if they might contain tokens or personal data. `response.request()` may also contain headers sent by the application; logging must mask `Authorization`, cookies, and API keys.
 
-### 11.3. Không dựa duy nhất vào Content-Type để xử lý nội dung
+### 11.3. Do not rely solely on Content-Type to process content
 
-Response chứa `Content-Type: application/json` không chứng minh body là JSON hợp lệ. Muốn xử lý đúng phải:
-1. Đọc `statusCode()`.
-2. Xem `headers()` để biết media type, charset/content encoding thực tế.
-3. Giới hạn kích thước và đọc body đúng loại.
-4. Parse/validate nội dung theo schema nghiệp vụ.
-5. Xử lý lỗi rõ ràng, không công bố dữ liệu chưa được kiểm tra.
+A response containing `Content-Type: application/json` does not prove the body is valid JSON. To handle it properly, you must:
+1. Read `statusCode()`.
+2. Inspect `headers()` to determine the actual media type, charset, or content encoding.
+3. Bound the size and read the body using the right type.
+4. Parse/validate the content against the business schema.
+5. Handle errors explicitly without exposing unvalidated data.
 
-Không tự phân tích HTML hoặc file upload dựa trên tên hay header đơn thuần. Đối với JSON và văn bản, hãy chọn charset phù hợp với định dạng/giao thức và tránh giải mã byte nhị phân thành `String` tùy ý.
+Do not parse HTML or file uploads based purely on filename or headers. For JSON and text, choose the charset matching the format/protocol and avoid decoding arbitrary binary bytes into a `String`.
 
-## 12. Lỗi thường gặp và hướng sửa
+## 12. Common mistakes and fixes
 
-| Hiểu nhầm | Hậu quả | Cách dùng đúng |
+| Misconception | Consequence | Correct usage |
 | --- | --- | --- |
-| `statusCode() == 200` nên mọi nghiệp vụ chắc chắn thành công | Body có thể sai schema hoặc thiếu dữ liệu mong đợi. | Kiểm tra status **và** nội dung theo hợp đồng API. |
-| `404` sẽ ném `IOException` | Không vào catch, code coi body lỗi là kết quả thành công. | Kiểm tra `response.statusCode()`. |
-| Luôn dùng `response.headers().firstValue(...).get()` | Header thiếu gây `NoSuchElementException`. | Dùng `orElse`/`ifPresent` hoặc nhánh xử lý Optional rỗng. |
-| Tra header bằng `equals` phân biệt chữ hoa/thường | Có thể bỏ sót header cùng tên. | Dùng accessor của `HttpHeaders`, tên không phân biệt hoa/thường. |
-| Lấy `firstValue("Set-Cookie")` để coi là toàn bộ cookie | Header có thể có nhiều giá trị. | Dùng `allValues`/cơ chế cookie phù hợp. |
-| Mặc định `Content-Length` luôn tồn tại | Request/response có thể dùng framing khác hoặc không gửi header này. | Dùng Optional và đo byte thật khi cần. |
-| `response.uri()` luôn bằng request ban đầu | Redirect có thể đổi URI. | So sánh `initial.uri()` với `response.uri()`, kiểm tra previous response. |
-| `response.request() == initial` luôn đúng | Client có thể tạo request mới khi redirect. | Dùng `response.request()` để lấy request tương ứng phản hồi. |
-| `response.version()` luôn đúng bằng `client.version()` | Phiên bản client chọn chỉ là ưu tiên. | Dùng `response.version()` để biết protocol đã dùng. |
-| `previousResponse().get().body()` đọc được body redirect | Body của previous response là `null` theo hợp đồng API. | Dùng metadata previous response; body cuối qua `response.body()`. |
-| `sendAsync` lỗi mạng sẽ tự trả status 500 | Future có thể hoàn thành thất bại không kèm response. | Phân biệt exception với response.statusCode. |
-| Ghi log `headers.map()` không lọc | Có thể lộ cookie, token, dữ liệu riêng tư. | Chỉ log field được phép và redaction. |
-| Dùng `ofString` cho nội dung không giới hạn | Có thể tiêu tốn RAM. | Streaming, giới hạn byte, timeout và đóng nguồn. |
+| `statusCode() == 200` means all business logic definitely succeeded | Body may violate schema or lack expected data. | Check status **and** content per the API contract. |
+| `404` will throw `IOException` | Catch block is skipped; code treats error body as success. | Check `response.statusCode()`. |
+| Always calling `response.headers().firstValue(...).get()` | Missing header causes `NoSuchElementException`. | Use `orElse`/`ifPresent` or handle empty `Optional`. |
+| Looking up headers with case-sensitive `equals` | May miss headers with different casing. | Use `HttpHeaders` accessors; names are case-insensitive. |
+| Taking `firstValue("Set-Cookie")` as all cookies | Header may have multiple values. | Use `allValues` or a proper cookie mechanism. |
+| Assuming `Content-Length` always exists | Request/response may use other framing or omit this header. | Use `Optional` and measure actual bytes when needed. |
+| `response.uri()` always equals the initial request URI | Redirects can change the URI. | Compare `initial.uri()` with `response.uri()`, check previous responses. |
+| `response.request() == initial` is always true | Client may create new requests on redirects. | Use `response.request()` to get the request tied to the response. |
+| `response.version()` always equals `client.version()` | The version chosen on the client is only a preference. | Use `response.version()` to know the protocol actually used. |
+| `previousResponse().get().body()` reads the redirect body | Previous response body is `null` per the API contract. | Use previous response metadata; final body via `response.body()`. |
+| `sendAsync` network error automatically returns status 500 | Future can complete exceptionally without a response. | Distinguish exceptions from `response.statusCode()`. |
+| Logging `headers.map()` unfiltered | May leak cookies, tokens, private data. | Log only permitted fields with redaction. |
+| Using `ofString` for unbounded content | May exhaust RAM. | Stream, limit bytes, set timeouts, and close resources. |
 
-## 13. Tự luyện có đáp án
+## 13. Self-practice with answers
 
-**Câu 1.** `statusCode()` trả 404, còn `client.send(...)` không ném exception. Có mâu thuẫn không?
+**Question 1.** `statusCode()` returns 404, while `client.send(...)` does not throw an exception. Is there a contradiction?
 
-**Đáp án:** Không. 404 là một phản hồi HTTP hợp lệ mang trạng thái lỗi của tài nguyên. `IOException` mô tả lỗi I/O/transport, không tự đại diện mọi status 4xx/5xx.
+**Answer:** No. 404 is a valid HTTP response carrying a resource error status. `IOException` describes I/O/transport errors and does not automatically represent 4xx/5xx statuses.
 
-**Câu 2.** Trong ví dụ redirect từ `/start` sang `/final`, vì sao `response.uri().getPath()` là `"/final"`?
+**Question 2.** In the redirect example from `/start` to `/final`, why is `response.uri().getPath()` `"/final"`?
 
-**Đáp án:** Vì client đã theo redirect và `response` là phản hồi **cuối**. Request đầu tiên vẫn có `initial.uri().getPath() == "/start"`.
+**Answer:** Because the client followed the redirect and `response` is the **final** response. The initial request still has `initial.uri().getPath() == "/start"`.
 
-**Câu 3.** `response.request()` dùng để làm gì? Có luôn là cùng reference với `initial` không?
+**Question 3.** What is `response.request()` used for? Is it always the same reference as `initial`?
 
-**Đáp án:** Nó trả request liên kết với phản hồi. Khi redirect, client có thể tạo request khác, nên không mặc định hai reference hoặc URI giống nhau.
+**Answer:** It returns the request associated with the response. On redirects, the client can create a different request, so do not assume the two references or URIs are identical.
 
-**Câu 4.** Header `Content-Type` có thể tra bằng `"content-type"` và `"CONTENT-TYPE"` không?
+**Question 4.** Can header `Content-Type` be looked up with `"content-type"` and `"CONTENT-TYPE"`?
 
-**Đáp án:** Có, tra bằng `HttpHeaders` không phân biệt hoa/thường ở **tên header**. Tuy nhiên, giá trị media type cần diễn giải theo cú pháp riêng.
+**Answer:** Yes, lookups with `HttpHeaders` are case-insensitive on **header names**. However, the media type value must be interpreted according to its own syntax.
 
-**Câu 5.** Nếu header `X-Tag` có hai giá trị, `firstValue("X-Tag")` có cung cấp toàn bộ không?
+**Question 5.** If header `X-Tag` has two values, does `firstValue("X-Tag")` provide all of them?
 
-**Đáp án:** Không. Dùng `allValues("X-Tag")` để lấy những giá trị header mà HTTP Client thể hiện.
+**Answer:** No. Use `allValues("X-Tag")` to retrieve the header values represented by the HTTP Client.
 
-**Câu 6.** Cấu hình `client.version(HTTP_2)` đã bảo đảm `response.version() == HTTP_2` chưa?
+**Question 6.** Does configuring `client.version(HTTP_2)` guarantee `response.version() == HTTP_2`?
 
-**Đáp án:** Chưa. Phiên bản thực tế còn phụ thuộc khả năng của server/proxy/kết nối; phải đọc `response.version()`.
+**Answer:** No. The actual version still depends on server/proxy/connection capabilities; you must read `response.version()`.
 
-**Câu 7.** Có thể dùng `previousResponse()` để đọc body của phản hồi 302 trước đó không?
+**Question 7.** Can `previousResponse()` be used to read the body of a prior 302 response?
 
-**Đáp án:** Không. API previous response lưu metadata liên quan, nhưng body của previous response là `null`.
+**Answer:** No. The previous response API stores related metadata, but the body of a previous response is `null`.
 
-**Câu 8.** Khi `BodyHandlers.ofInputStream()` trả stream, đã có response nghĩa là body chắc chắn tải xong chưa?
+**Question 8.** When `BodyHandlers.ofInputStream()` returns a stream, does having the response mean the body has definitely finished downloading?
 
-**Đáp án:** Chưa. Caller phải đọc/giới hạn/đóng stream. Lỗi I/O vẫn có thể xảy ra khi đọc.
+**Answer:** No. The caller must read, bound, and close the stream. I/O errors can still occur while reading.
 
-**Câu 9.** Làm sao phân biệt status 504 và `HttpTimeoutException`?
+**Question 9.** How do you distinguish status 504 from `HttpTimeoutException`?
 
-**Đáp án:** 504 là status trong `HttpResponse` nếu gateway/server trả về; `HttpTimeoutException` xảy ra trong client khi hết thời gian chờ, có thể không nhận được response hoàn chỉnh.
+**Answer:** 504 is a status inside an `HttpResponse` if returned by a gateway/server; `HttpTimeoutException` occurs in the client when the wait timeout expires, possibly without receiving a complete response.
 
-**Câu 10.** Nếu cần bảo vệ hệ thống khỏi redirect tới đích không tin cậy, có nên dựa duy nhất vào `response.uri()` sau khi request đã gửi không?
+**Question 10.** If you need to protect a system from redirecting to untrusted destinations, should you rely solely on `response.uri()` after the request is sent?
 
-**Đáp án:** Không. Khi tự theo redirect, request đến đích mới **đã diễn ra**. Cần kiểm soát địa chỉ và redirect **trước mỗi lần gửi**, ví dụ tắt auto-follow và áp dụng chính sách xác thực đích.
+**Answer:** No. When auto-following redirects, the request to the new destination **has already happened**. You must validate addresses and redirects **before each send**, for example by disabling auto-follow and applying destination validation policies.
 
-## 14. Tổng kết và nguồn tham khảo
+## 14. Summary and references
 
-- **`statusCode()`** cho mã HTTP: 2xx, 3xx, 4xx, 5xx không đồng nghĩa với exception từ HTTP client.
-- **`headers()`** cho `HttpHeaders` để đọc metadata; tên header không phân biệt chữ hoa/thường, header có thể thiếu hoặc có nhiều giá trị.
-- **`uri()`** thể hiện URI ứng với phản hồi; nếu đã redirect, nó có thể là **URI cuối**, không phải URI ban đầu.
-- **`request()`** trả `HttpRequest` liên kết với phản hồi; redirect có thể dẫn đến request cuối khác request gốc.
-- **`version()`** cho phiên bản HTTP thực tế của response, không phải cam kết từ phiên bản ưu tiên của client.
-- **`previousResponse()`** giúp lần theo phản hồi redirect trước đó; body previous response là `null` theo hợp đồng.
-- **`body()`** trả nội dung theo `BodyHandler`; xử lý status, media type, kích thước và tính hợp lệ dữ liệu là những bước riêng.
-- Dùng đúng các API **`java.net.http` của Java 11+**, kiểm thử với server cục bộ và tránh giả định những tính năng chỉ được thêm vào JDK sau.
+- **`statusCode()`** provides the HTTP code: 2xx, 3xx, 4xx, 5xx are not equivalent to exceptions from the HTTP client.
+- **`headers()`** returns `HttpHeaders` for reading metadata; header names are case-insensitive, and headers can be missing or multi-valued.
+- **`uri()`** represents the URI associated with the response; after redirects, it may be the **final URI**, not the initial URI.
+- **`request()`** returns the `HttpRequest` associated with the response; redirects may cause the final request to differ from the original request.
+- **`version()`** gives the actual HTTP version of the response, not a guarantee from the client's preferred version.
+- **`previousResponse()`** lets you trace prior redirect responses; previous response bodies are `null` per the contract.
+- **`body()`** returns content per the `BodyHandler`; checking status, media type, size, and data validity are separate steps.
+- Use the **`java.net.http` APIs of Java 11+** properly, test with a local server, and avoid assuming features added only in later JDKs.
 
-Tài liệu API chính thức, vẫn áp dụng:
+Official API documentation, still applicable:
 
 - [Java SE 11 — HttpResponse](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.html).
 - [Java SE 11 — HttpHeaders](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html).
 - [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
-- [Java SE 11 — HttpClient và phiên bản giao thức](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
+- [Java SE 11 — HttpClient and protocol version](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
 - [Java SE 11 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html).
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110).

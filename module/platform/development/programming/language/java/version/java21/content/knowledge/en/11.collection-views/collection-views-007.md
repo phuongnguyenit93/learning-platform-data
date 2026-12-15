@@ -1,21 +1,21 @@
-# Quy tắc equals, hashCode và thứ tự của List, Set, Map
+# Rules for `equals`, `hashCode`, and Ordering of `List`, `Set`, and `Map`
 
-Trong Java, List, Set và Map có quy tắc bằng nhau khác nhau. List xem xét thứ tự phần tử; Set xem xét tập phần tử; Map xem xét các cặp key-value. Thứ tự duyệt của một collection có thể quan sát được trong lúc chạy, nhưng không phải lúc nào cũng tham gia vào equals() hoặc hashCode().
+In Java, `List`, `Set`, and `Map` have different equality rules. `List` considers element order; `Set` considers the set of elements; `Map` considers key-value pairs. A collection's iteration order can be observed at runtime, yet does not always participate in `equals()` or `hashCode()`.
 
-Hiểu rõ ba quy tắc này giúp tránh lỗi khi so sánh collection, dùng collection làm key của HashMap, lưu phần tử trong HashSet hoặc làm việc với các view có thể thay đổi theo collection nền.
+Understanding these three rules helps avoid bugs when comparing collections, using collections as keys in a `HashMap`, storing elements in a `HashSet`, or working with views that can change with the underlying collection.
 
-## 1. Hợp đồng chung của equals() và hashCode()
+## 1. General Contract of `equals()` and `hashCode()`
 
-Phương thức equals() xác định hai đối tượng có được xem là bằng nhau theo ý nghĩa của kiểu dữ liệu hay không. hashCode() trả về một giá trị int dùng trong các cấu trúc dựa trên bảng băm.
+The `equals()` method determines whether two objects are considered equal according to the meaning of their data type. `hashCode()` returns an `int` value used in hash-table-based structures.
 
-Hợp đồng quan trọng của Object:
+Key `Object` contract rules:
 
-- Nếu hai đối tượng bằng nhau theo equals(), chúng bắt buộc phải có cùng hashCode().
-- Nếu hai đối tượng có cùng hashCode(), chúng không nhất thiết bằng nhau theo equals(); va chạm hash là hợp lệ.
-- Khi thông tin được dùng trong equals() không thay đổi, kết quả hashCode() phải nhất quán trong cùng một lần thực thi chương trình.
-- equals() phải có tính phản xạ, đối xứng, bắc cầu, nhất quán và trả về false khi so sánh với null.
+- If two objects are equal according to `equals()`, they must have the same `hashCode()`.
+- If two objects have the same `hashCode()`, they are not necessarily equal according to `equals()`; hash collisions are valid.
+- When the information used in `equals()` does not change, the `hashCode()` result must remain consistent within the same execution of a program.
+- `equals()` must be reflexive, symmetric, transitive, consistent, and return `false` when compared with `null`.
 
-Có thể ghi nhớ quan hệ bắt buộc như sau:
+You can remember the required relationship as follows:
 
 ~~~text
 a.equals(b) == true
@@ -24,14 +24,14 @@ a.equals(b) == true
 
 a.hashCode() == b.hashCode()
         |
-        +----> Không suy ra a.equals(b)
+        +----> Does not imply a.equals(b)
 ~~~
 
-Khi tự viết một class có equality theo giá trị, phải ghi đè equals() và hashCode() nhất quán. Chỉ ghi đè một trong hai có thể làm HashSet, HashMap hoặc các API collection hoạt động sai so với ý định.
+When writing a custom class with value equality, you must override `equals()` and `hashCode()` consistently. Overriding only one of the two can make `HashSet`, `HashMap`, or collection APIs behave contrary to intent.
 
-## 2. List: thứ tự là một phần của equality
+## 2. `List`: Ordering Is Part of Equality
 
-Hai List bằng nhau khi chúng có cùng số phần tử và các phần tử ở từng vị trí tương ứng bằng nhau theo equals(). Thứ tự vì vậy có ý nghĩa:
+Two `List` instances are equal when they have the same number of elements and the elements at each corresponding position are equal according to `equals()`. Ordering therefore matters:
 
 ~~~java
 import java.util.List;
@@ -44,9 +44,9 @@ System.out.println(first.equals(second));   // true
 System.out.println(first.equals(reversed)); // false
 ~~~
 
-Hai list đầu bằng nhau vì các phần tử tương ứng giống nhau theo thứ tự. List thứ ba chứa cùng các giá trị nhưng thứ tự khác, nên không bằng nhau.
+The first two lists are equal because their corresponding elements match in order. The third list contains the same values but in a different order, so it is not equal.
 
-Theo hợp đồng List, hashCode() được tính tuần tự từ đầu đến cuối. Công thức tương đương:
+Under the `List` contract, `hashCode()` is computed sequentially from start to finish. The equivalent formula is:
 
 ~~~java
 int hash = 1;
@@ -55,13 +55,13 @@ for (E element : list) {
 }
 ~~~
 
-Do công thức có xét thứ tự, hai list bằng nhau sẽ có cùng hash code. Đổi thứ tự phần tử thường làm thay đổi hash code, nhưng không được dùng hash code để kết luận hai list khác nhau vì vẫn có thể xảy ra va chạm.
+Because the formula accounts for order, two equal lists have the same hash code. Changing element order usually changes the hash code, though hash codes must not be used to conclude that two lists differ because collisions can still occur.
 
-List cho phép phần tử trùng và, tùy implementation, có thể cho phép null. Những đặc điểm này không thay đổi quy tắc equality theo vị trí.
+`List` allows duplicate elements and, depending on the implementation, may allow `null`. These characteristics do not change the positional equality rule.
 
-## 3. Set: equality không phụ thuộc encounter order
+## 3. `Set`: Equality Is Independent of Encounter Order
 
-Hai Set bằng nhau khi chúng có cùng kích thước và chứa cùng các phần tử theo equality của phần tử. Thứ tự duyệt không tham gia vào phép so sánh:
+Two `Set` instances are equal when they have the same size and contain the same elements according to element equality. Iteration order does not participate in the comparison:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -74,9 +74,9 @@ Set<String> second = new LinkedHashSet<>(List.of("blue", "red", "green"));
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai set có thể duyệt theo thứ tự khác nhau nhưng vẫn bằng nhau vì chúng chứa cùng tập phần tử.
+Two sets may iterate in different orders yet still be equal because they contain the same set of elements.
 
-Set tính hash code bằng tổng hash code của các phần tử; thứ tự cộng không ảnh hưởng kết quả:
+A `Set` computes its hash code as the sum of the hash codes of its elements; addition order does not affect the result:
 
 ~~~java
 int hash = 0;
@@ -85,11 +85,11 @@ for (E element : set) {
 }
 ~~~
 
-Vì vậy, các Set bằng nhau theo equals() sẽ có cùng hash code dù encounter order khác nhau. Set không cho phép hai phần tử bằng nhau cùng tồn tại theo hợp đồng của nó.
+Therefore, sets that are equal according to `equals()` will have the same hash code even when their encounter orders differ. A `Set` does not permit two equal elements to coexist under its contract.
 
-## 4. Map: equality dựa trên ánh xạ key-value
+## 4. `Map`: Equality Is Based on Key-Value Mappings
 
-Hai Map bằng nhau khi chúng có cùng tập key và mỗi key ánh xạ tới value bằng nhau theo equals(). Thứ tự duyệt entry không ảnh hưởng đến equality:
+Two `Map` instances are equal when they have the same set of keys and each key maps to an equal value according to `equals()`. Entry iteration order does not affect equality:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -106,9 +106,9 @@ second.put("An", 9);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai map có thứ tự duyệt khác nhau nhưng vẫn bằng nhau vì các ánh xạ giống nhau.
+The two maps have different iteration orders yet are still equal because their mappings are identical.
 
-hashCode() của Map bằng tổng hash code của các entry. Hash code của một entry được xác định bằng phép XOR giữa hash code của key và value:
+`Map.hashCode()` equals the sum of the hash codes of its entries. An entry's hash code is defined by the XOR of its key's and value's hash codes:
 
 ~~~java
 int entryHash = Objects.hashCode(key) ^ Objects.hashCode(value);
@@ -118,43 +118,43 @@ for (Map.Entry<K, V> entry : map.entrySet()) {
 }
 ~~~
 
-Phép tính này không phụ thuộc thứ tự entry. Do đó, hai map bằng nhau theo equals() phải có cùng hash code dù được tạo theo thứ tự put khác nhau.
+This calculation does not depend on entry order. Thus, two maps that are equal according to `equals()` must have the same hash code even if constructed with different `put` orders.
 
-## 5. So sánh ba quy tắc
+## 5. Comparing the Three Rules
 
-| Kiểu | Điều kiện equals() | hashCode() | Thứ tự có ảnh hưởng? |
+| Type | `equals()` condition | `hashCode()` | Does order affect it? |
 |---|---|---|---|
-| List | Cùng kích thước và phần tử tương ứng bằng nhau tại từng vị trí | Tính tuần tự từ phần tử đầu đến cuối | Có |
-| Set | Cùng kích thước và cùng các phần tử | Tổng hash code của các phần tử | Không |
-| Map | Cùng key và value tương ứng | Tổng hash code của các entry | Không |
+| `List` | Same size and corresponding elements equal at every position | Computed sequentially from first to last element | Yes |
+| `Set` | Same size and same elements | Sum of hash codes of the elements | No |
+| `Map` | Same keys and corresponding values | Sum of hash codes of the entries | No |
 
-Không nên nhầm equality với encounter order. Một LinkedHashSet có thể duyệt theo thứ tự chèn, một TreeSet có thể duyệt theo comparator, nhưng hai Set vẫn bằng nhau nếu chứa cùng phần tử. Tương tự, LinkedHashMap và TreeMap có thể có thứ tự entry khác nhau nhưng bằng nhau nếu có cùng ánh xạ.
+Do not confuse equality with encounter order. A `LinkedHashSet` may iterate in insertion order and a `TreeSet` may iterate by comparator, yet two `Set` instances are still equal if they contain the same elements. Similarly, `LinkedHashMap` and `TreeMap` may have different entry orders yet be equal if they have the same mappings.
 
-## 6. Encounter order phụ thuộc kiểu collection
+## 6. Encounter Order Depends on the Collection Type
 
-Interface cơ sở không phải lúc nào cũng cam kết thứ tự duyệt:
+Base interfaces do not always promise an iteration order:
 
-| Kiểu | Cam kết về thứ tự |
+| Type | Ordering guarantee |
 |---|---|
-| List | Thứ tự phần tử là một phần của hợp đồng List |
-| HashSet | Không bảo đảm thứ tự duyệt |
-| LinkedHashSet | Duy trì encounter order, mặc định là thứ tự chèn |
-| TreeSet | Duyệt theo thứ tự comparator |
-| HashMap | Không bảo đảm thứ tự duyệt |
-| LinkedHashMap | Duy trì thứ tự chèn hoặc thứ tự truy cập tùy cấu hình |
-| TreeMap | Duyệt theo thứ tự comparator của key |
+| `List` | Element order is part of the `List` contract |
+| `HashSet` | No iteration order guaranteed |
+| `LinkedHashSet` | Maintains encounter order, insertion order by default |
+| `TreeSet` | Iterates according to comparator order |
+| `HashMap` | No iteration order guaranteed |
+| `LinkedHashMap` | Maintains insertion order or access order depending on configuration |
+| `TreeMap` | Iterates according to key comparator order |
 
-HashSet và HashMap có thể tình cờ hiển thị cùng một thứ tự trong một lần chạy, nhưng chương trình không được dựa vào thứ tự đó. Thứ tự có thể thay đổi theo dữ liệu, kích thước bảng, implementation hoặc phiên bản runtime.
+`HashSet` and `HashMap` might happen to display a consistent order during one run, yet a program must not rely on that order. The order can change depending on data, table size, implementation, or runtime version.
 
-Từ Java 21, các kiểu có encounter order xác định còn có thể được sử dụng qua SequencedCollection, SequencedSet và SequencedMap. Những interface này chuẩn hóa thao tác đầu/cuối và view đảo thứ tự; chúng không thay đổi quy tắc equals() và hashCode() của List, Set hoặc Map.
+Since Java 21, types with a well-defined encounter order can also be used via `SequencedCollection`, `SequencedSet`, and `SequencedMap`. These interfaces standardize front/back operations and reversed views; they do not alter the `equals()` and `hashCode()` rules of `List`, `Set`, or `Map`.
 
-## 7. SortedSet và SortedMap: comparator cần nhất quán với equals
+## 7. `SortedSet` and `SortedMap`: Comparator Must Be Consistent with `equals`
 
-TreeSet và TreeMap dùng natural ordering hoặc Comparator để xác định vị trí và nhận diện phần tử/key tương đương trong cấu trúc sắp xếp. Với các kiểu này, comparator nên nhất quán với equals(): biểu thức compare(a, b) == 0 nên tương đương với a.equals(b).
+`TreeSet` and `TreeMap` use natural ordering or a `Comparator` to determine positions and identify equivalent elements/keys in the sorted structure. For these types, the comparator should be consistent with `equals()`: the expression `compare(a, b) == 0` should be equivalent to `a.equals(b)`.
 
-Nếu comparator xem hai đối tượng là tương đương trong khi equals() xem chúng khác nhau, sorted collection vẫn có thể thực hiện các thao tác theo comparator, nhưng nó không còn tuân thủ đầy đủ hợp đồng chung của Set hoặc Map. Điều này có thể gây bất ngờ khi so sánh với HashSet hoặc HashMap, thậm chí làm mất tính đối xứng của equals().
+If a comparator treats two objects as equivalent while `equals()` treats them as different, the sorted collection can still perform operations according to the comparator, yet it no longer fully obeys the general `Set` or `Map` contract. This can cause surprises when comparing with `HashSet` or `HashMap`, and can even break the symmetry of `equals()`.
 
-Ví dụ, comparator không phân biệt chữ hoa/chữ thường xem "java" và "JAVA" là cùng vị trí:
+For example, a case-insensitive comparator treats `"java"` and `"JAVA"` as the same position:
 
 ~~~java
 import java.util.HashSet;
@@ -168,39 +168,39 @@ Set<String> hashed = new HashSet<>();
 hashed.add("JAVA");
 
 System.out.println(sorted.contains("JAVA")); // true
-System.out.println(sorted.equals(hashed));   // true trong ví dụ này
+System.out.println(sorted.equals(hashed));   // true in this example
 System.out.println(hashed.equals(sorted));   // false
 ~~~
 
-Ví dụ này minh họa comparator không nhất quán với String.equals(). Không nên dùng cấu hình như vậy nếu collection cần tuân thủ đầy đủ hợp đồng Set. Hãy chọn comparator nhất quán với equals(), hoặc chuẩn hóa dữ liệu trước khi đưa vào collection.
+This example illustrates a comparator that is inconsistent with `String.equals()`. Avoid such a configuration if the collection must fully obey the `Set` contract. Choose a comparator consistent with `equals()`, or normalize data before placing it into the collection.
 
-## 8. Vì sao hashCode quan trọng với HashSet và HashMap?
+## 8. Why Does `hashCode` Matter for `HashSet` and `HashMap`?
 
-Các collection dựa trên bảng băm dùng hashCode() để xác định vùng tìm kiếm, sau đó dùng equals() để phân biệt các đối tượng trong vùng đó. Có thể hình dung quá trình tra cứu như sau:
+Hash-table-based collections use `hashCode()` to locate the search region, and then use `equals()` to distinguish objects within that region. You can visualize the lookup process as follows:
 
 ~~~text
-Đối tượng cần tìm
+Object to look up
        |
        v
    hashCode()
        |
        v
-Chọn vùng/bucket
+Select region/bucket
        |
        v
-So sánh equals() với phần tử hoặc key trong bucket
+Compare equals() with element or key in bucket
        |
        v
-Tìm thấy hoặc không tìm thấy
+Found or not found
 ~~~
 
-Nếu hai đối tượng bằng nhau nhưng có hash code khác nhau, chúng có thể được đặt vào các bucket khác nhau và HashSet/HashMap không tìm thấy đối tượng theo cách mong đợi. Đây là lý do equals() và hashCode() phải được ghi đè cùng nhau.
+If two objects are equal yet have different hash codes, they can be placed into different buckets and `HashSet`/`HashMap` will fail to find the object as expected. This is why `equals()` and `hashCode()` must be overridden together.
 
-Một hash code tốt giúp phân bố dữ liệu đều hơn, giảm va chạm và cải thiện hiệu năng trung bình. Tuy nhiên, không có yêu cầu mọi đối tượng khác nhau phải có hash code khác nhau.
+A good hash code distributes data more evenly, reducing collisions and improving average performance. However, there is no requirement that every distinct object must have a distinct hash code.
 
-## 9. Không thay đổi trạng thái equality khi phần tử đang nằm trong hash collection
+## 9. Do Not Mutate Equality State While an Element Is in a Hash Collection
 
-Không nên thay đổi các trường được dùng trong equals() hoặc hashCode() của một đối tượng sau khi đưa nó vào HashSet hoặc dùng làm key trong HashMap:
+Do not modify fields used in `equals()` or `hashCode()` of an object after inserting it into a `HashSet` or using it as a key in a `HashMap`:
 
 ~~~java
 import java.util.HashMap;
@@ -234,22 +234,22 @@ UserKey key = new UserKey("a@example.com");
 sessions.put(key, "active");
 
 key.setEmail("b@example.com");
-// Tra cứu bằng key sau khi thay đổi có thể không tìm thấy entry đã lưu.
+// Looking up by key after mutation may fail to find the stored entry.
 ~~~
 
-Sau khi email thay đổi, hash code của key cũng thay đổi. Entry vẫn nằm ở vị trí bucket được xác định bằng hash code cũ, trong khi thao tác tra cứu sử dụng hash code mới. Kết quả là get() hoặc remove() có thể không tìm thấy entry.
+After `email` changes, the key's hash code also changes. The entry still sits in the bucket determined by the old hash code, whereas lookups use the new hash code. As a result, `get()` or `remove()` may fail to find the entry.
 
-Giải pháp tốt là dùng key bất biến: các trường tham gia equals() và hashCode() không thay đổi trong suốt vòng đời key. Record thường phù hợp cho key theo giá trị:
+A good solution is to use immutable keys: fields participating in `equals()` and `hashCode()` never change during the key's lifetime. Records are often well suited for value-based keys:
 
 ~~~java
 record UserKey(String email) {}
 ~~~
 
-Record tự sinh equals() và hashCode() dựa trên các component. Tuy nhiên, tính bất biến của record chỉ là bất biến nông: nếu component tham chiếu tới một đối tượng mutable, trạng thái bên trong đối tượng đó vẫn có thể thay đổi.
+A record automatically generates `equals()` and `hashCode()` based on its components. However, a record's immutability is shallow immutability: if a component references a mutable object, the internal state of that object can still change.
 
-## 10. Cẩn thận với array và component mutable
+## 10. Be Careful with Arrays and Mutable Components
 
-Array trong Java dùng equality theo identity: hai array có cùng nội dung vẫn không bằng nhau qua equals() mặc định của array. Vì vậy, record có component là array cũng không tự động so sánh nội dung sâu của array:
+Arrays in Java use identity-based equality: two arrays with the same contents are still not equal via the default array `equals()`. Therefore, a record with an array component also does not automatically compare array contents deeply:
 
 ~~~java
 record Payload(byte[] data) {}
@@ -260,11 +260,11 @@ Payload second = new Payload(new byte[] {1, 2});
 System.out.println(first.equals(second)); // false
 ~~~
 
-Nếu equality phải dựa trên nội dung array, hãy định nghĩa rõ equals() và hashCode() bằng Arrays.equals() và Arrays.hashCode(), đồng thời cân nhắc sao chép phòng vệ array khi nhận hoặc trả dữ liệu. Nếu component mutable tham gia equality, việc thay đổi nó cũng có thể làm hash code của record thay đổi.
+If equality must be based on array contents, explicitly define `equals()` and `hashCode()` using `Arrays.equals()` and `Arrays.hashCode()`, and consider defensively copying the array when receiving or returning data. If a mutable component participates in equality, mutating it can also cause the record's hash code to change.
 
-## 11. View, wrapper không sửa đổi và bản sao
+## 11. Views, Unmodifiable Wrappers, and Copies
 
-Một collection view có thể dùng chính equals() và hashCode() theo interface mà nó triển khai, nhưng nội dung của view có thể thay đổi khi collection nền thay đổi. Ví dụ, một key set của Map là Set; equality và hash code của nó dựa trên các key hiện có.
+A collection view can implement `equals()` and `hashCode()` according to the interface it implements, yet the contents of the view can change when the underlying collection changes. For example, a `Map`'s key set is a `Set`; its equality and hash code are based on the currently present keys.
 
 ~~~java
 Map<String, Integer> scores = new LinkedHashMap<>();
@@ -278,25 +278,25 @@ scores.put("Chi", 10);
 int newHash = keys.hashCode();
 ~~~
 
-Sau khi map thay đổi, key set phản ánh key mới và hash code có thể thay đổi. Vì vậy, không dùng một view mutable hoặc backed view làm key trong HashMap hay phần tử trong HashSet nếu nội dung nền có thể thay đổi.
+After the map changes, the key set reflects the new key and its hash code can change. Therefore, do not use a mutable view or backed view as a key in a `HashMap` or an element in a `HashSet` if the underlying contents can change.
 
-Phân biệt hai cách tạo collection không sửa đổi thường gặp:
+Distinguish two common ways of creating unmodifiable collections:
 
-- Collections.unmodifiableList(list) tạo wrapper chỉ đọc trên list nền; thay đổi trực tiếp list nền vẫn được phản ánh qua wrapper.
-- List.copyOf(list) tạo một list không sửa đổi chứa các phần tử tại thời điểm gọi; các thay đổi cấu trúc về sau của list nguồn không được phản ánh vào bản copy.
+- `Collections.unmodifiableList(list)` creates a read-only wrapper over the underlying list; direct modifications to the underlying list are still reflected through the wrapper.
+- `List.copyOf(list)` creates an unmodifiable list containing the elements at call time; subsequent structural changes to the source list are not reflected in the copy.
 
-Set.copyOf() và Map.copyOf() cung cấp cách tạo bản sao không sửa đổi tương ứng cho Set và Map. Đây đều là bản sao nông: đối tượng phần tử, key hoặc value mutable vẫn có thể thay đổi trạng thái nội tại. Không sửa đổi collection không tự động làm cho các phần tử trở nên bất biến.
+`Set.copyOf()` and `Map.copyOf()` provide corresponding ways to create unmodifiable copies for `Set` and `Map`. These are all shallow copies: mutable element, key, or value objects can still mutate their internal state. Not modifying the collection does not automatically make its elements immutable.
 
-## 12. Checklist khi triển khai equals() và hashCode()
+## 12. Checklist When Implementing `equals()` and `hashCode()`
 
-- [ ] Xác định equality theo đúng ý nghĩa kiểu dữ liệu: theo vị trí cho List, theo thành viên cho Set, theo ánh xạ cho Map.
-- [ ] Nếu ghi đè equals(), luôn ghi đè hashCode() tương ứng.
-- [ ] Bảo đảm hai đối tượng bằng nhau luôn có cùng hash code.
-- [ ] Không giả định hash code duy nhất hoặc dùng nó thay cho ID.
-- [ ] Giữ ổn định các trường tham gia equality khi đối tượng được dùng làm phần tử của Set hoặc key của Map.
-- [ ] Với TreeSet và TreeMap, chọn comparator nhất quán với equals().
-- [ ] Không dựa vào thứ tự duyệt của HashSet hoặc HashMap.
-- [ ] Kiểm tra cách xử lý array và component mutable trong record hoặc class theo giá trị.
-- [ ] Không dùng backed view có thể thay đổi làm key hoặc phần tử trong hash collection.
+- [ ] Define equality according to the data type's meaning: positional for `List`, membership for `Set`, mappings for `Map`.
+- [ ] Whenever overriding `equals()`, always override `hashCode()` correspondingly.
+- [ ] Ensure two equal objects always have the same hash code.
+- [ ] Do not assume hash codes are unique or use them as a substitute for an ID.
+- [ ] Keep fields participating in equality stable when the object is used as a `Set` element or `Map` key.
+- [ ] For `TreeSet` and `TreeMap`, choose a comparator consistent with `equals()`.
+- [ ] Do not rely on iteration order of `HashSet` or `HashMap`.
+- [ ] Check how arrays and mutable components are handled in records or value classes.
+- [ ] Do not use a modifiable backed view as a key or element in a hash collection.
 
-Các quy tắc này giúp equality, hash-based lookup và encounter order được hiểu như ba khía cạnh liên quan nhưng riêng biệt. Khi thiết kế collection hoặc view, hãy xác định rõ dữ liệu nào quyết định equality, dữ liệu nào quyết định thứ tự và trạng thái nào có thể thay đổi trong thời gian đối tượng được lưu trữ.
+These rules help treat equality, hash-based lookup, and encounter order as three related yet distinct aspects. When designing collections or views, clearly determine what data governs equality, what data governs ordering, and what state may change while objects are stored.

@@ -1,254 +1,254 @@
-# Shenandoah: Dấu hiệu collector không theo kịp ứng dụng trong Java 15+
+# Shenandoah: Signs the Collector Is Falling Behind the Application in Java 15+
 
-## 1. Mục tiêu và vấn đề cần nhận diện
+## 1. Goal and problem to identify
 
-**Shenandoah GC** là bộ thu gom rác có mục tiêu giảm độ dài các lần tạm dừng Java application threads bằng cách làm phần lớn công việc GC **đồng thời** với ứng dụng. Tuy nhiên, “pause ngắn” **không** có nghĩa GC luôn giải phóng bộ nhớ kịp tốc độ ứng dụng cấp phát, hay tất cả request đều phản hồi nhanh.
+**Shenandoah GC** is a garbage collector aimed at shortening pauses of Java application threads by doing most GC work **concurrently** with the application. However, “short pauses” **does not** mean GC always frees memory as fast as the application allocates, nor that every request responds quickly.
 
-Khi ứng dụng tạo objects nhanh, giữ quá nhiều objects sống hoặc bị giới hạn CPU/heap, Shenandoah có thể **không hoàn tất chu kỳ concurrent đúng lúc để tạo đủ không gian cấp phát**. Triệu chứng có thể là tăng độ trễ do **allocation pacing**, áp lực heap, quá nhiều GC cycles, **Degenerated GC**, **Full GC**, giảm throughput hoặc cuối cùng là `OutOfMemoryError`. Mức độ và cơ chế cụ thể phụ thuộc vào JDK, chế độ Shenandoah và workload.
+When an application allocates objects rapidly, retains too many live objects, or faces tight CPU/heap limits, Shenandoah may **fail to finish a concurrent cycle in time to supply enough allocation space**. Symptoms can include increased latency from **allocation pacing**, heap pressure, excessive GC cycles, **Degenerated GC**, **Full GC**, falling throughput, or eventually `OutOfMemoryError`. Exact severity and behavior depend on the JDK, Shenandoah mode, and workload.
 
-Bài tập trung trả lời **đề bài “Dấu hiệu collector không theo kịp ứng dụng”**, không phải bảng so sánh chung tất cả GC. Sau khi học, bạn có thể:
+This lesson focuses directly on **“Signs the collector is falling behind the application”**, not a general comparison table of all GCs. After studying it, you will be able to:
 
-1. Nhận diện **tín hiệu cảnh báo sớm**: tốc độ cấp phát, heap headroom, live set, GC activity, CPU pressure, application p99.
-2. Phân biệt **pacing** của mutators, **Degenerated GC** và **Full GC**; không đánh đồng chúng với một GC cycle bình thường.
-3. Biết khi nào heap thật sự thiếu chỗ vì objects vẫn còn sống và khi nào concurrent GC chỉ thiếu thời gian/CPU.
-4. Dùng logging `-Xlog`, JFR, JMX, heap và container metrics để **xác nhận bằng dữ liệu**, không suy từ một con số.
-5. Chạy ví dụ Java biên dịch bằng `javac --release 15`, có bài toán tính xác định và hai workload cùng tổng cấp phát nhưng khác mức retention.
-6. Hiểu **tình trạng hiện hành** của Shenandoah: Java 15 production; JDK 25 đưa **Generational Shenandoah** ra khỏi trạng thái experimental, nhưng không vì vậy mặc định chọn chế độ generational ở mọi JDK.
-7. Chọn biện pháp phù hợp: giảm allocations/retention, tạo heap/CPU headroom, xử lý burst và thử tuning từng bước, tránh cờ legacy hay mẹo làm mất an toàn.
+1. Spot **early warning signals**: allocation rate, heap headroom, live set, GC activity, CPU pressure, and application p99.
+2. Distinguish mutator **pacing**, **Degenerated GC**, and **Full GC**, without equating them with a normal GC cycle.
+3. Tell when the heap genuinely lacks room due to live objects versus when concurrent GC simply lacks time or CPU.
+4. Use `-Xlog` logging, JFR, JMX, heap, and container metrics to **verify with data** rather than guessing from a single number.
+5. Run a Java example compiled with `javac --release 15`, featuring a deterministic model and two workloads with identical total allocation yet different retention.
+6. Understand Shenandoah's **current status**: production in Java 15; JDK 25 moved **Generational Shenandoah** out of experimental status, yet that does not make generational the default across all JDKs.
+7. Choose suitable remedies: cut allocations/retention, provision heap/CPU headroom, handle bursts, and tune step by step without legacy flags or unsafe tricks.
 
-**Phạm vi:** Ví dụ có mục đích học/đọc GC logs, **không** cố ép hệ thống vào `Full GC` hoặc OOM và **không** thay thế load test đại diện production.
+**Scope:** Examples are intended for learning and reading GC logs; they do **not** deliberately force `Full GC` or OOM and do **not** replace production-representative load tests.
 
-## 2. “GC không theo kịp” nghĩa chính xác là gì?
+## 2. What does “GC is falling behind” mean precisely?
 
-Một ứng dụng tạo objects (*mutators allocate*) trong khi Shenandoah đánh dấu, di chuyển hoặc giải phóng các đối tượng không còn được tham chiếu. Trong một khoảng thời gian:
+An application allocates objects (*mutators allocate*) while Shenandoah marks, relocates, or frees unreferenced objects. Over a time interval:
 
-- **Allocation rate** `A(t)`: bytes Java heap được cấp phát mỗi giây.
-- **Live/retained set** `L(t)`: bytes của objects vẫn reachable; GC **không thể** thu hồi chúng.
-- **Reclaim/reusable capacity**: khoảng trống thật sự được phục hồi để allocator tiếp tục dùng; **không** đồng nghĩa số bytes GC đã quét.
-- **Headroom**: dung lượng cấp phát hữu dụng còn lại, có tính đến heap occupancy, reserve/generation và các giới hạn của collector.
-- **Concurrent cycle duration**: thời gian GC cần để đi qua các pha và trả lại đủ vùng có thể dùng, trong lúc mutators tiếp tục cấp phát.
-- **CPU supply**: số core và quota thực tế dành cho ứng dụng và các GC threads; chúng có thể cạnh tranh tài nguyên.
+- **Allocation rate** `A(t)`: Java heap bytes allocated per second.
+- **Live/retained set** `L(t)`: bytes of still-reachable objects; GC **cannot** reclaim them.
+- **Reclaim/reusable capacity**: space genuinely recovered for allocators to keep using; **not** synonymous with total bytes scanned by GC.
+- **Headroom**: remaining usable allocation capacity, accounting for heap occupancy, reserves/generations, and collector limits.
+- **Concurrent cycle duration**: time GC needs to complete its phases and return enough usable regions while mutators continue allocating.
+- **CPU supply**: actual cores and quotas available to application and GC threads; they can contend for resources.
 
-“**Không theo kịp**” là khi **mức cấp phát cần không gian mới trong cửa sổ thời gian đó nhanh hơn khả năng collector cung cấp các vùng dùng được**, khiến khoảng trống hữu dụng giảm sát ngưỡng. Nếu kéo dài, JVM phải điều chỉnh: hạn chế tốc độ cấp phát, thực hiện cơ chế cứu hộ hoặc không đáp ứng được yêu cầu cấp phát.
+“**Falling behind**” means **allocation demand needing new space during that window outpaces the collector's ability to supply usable regions**, driving usable free space close to the threshold. If sustained, the JVM must intervene: throttle allocation speed, trigger recovery mechanisms, or fail allocation requests.
 
-Đây là kết quả của **tương quan nhiều biến**, không thể rút từ riêng `GC count`. Một chương trình có hàng chục chu kỳ GC ngắn, live set ổn định và p99 request tốt vẫn có thể hoàn toàn bình thường. Ngược lại, chu kỳ GC không quá nhiều nhưng heap-after-GC cứ cao lên và requests bị chờ mới đáng lo.
+This arises from the **interaction of multiple variables**, and cannot be deduced from `GC count` alone. A program with dozens of brief GC cycles, a stable live set, and good request p99 can be completely healthy. Conversely, fewer GC cycles with steadily rising heap-after-GC and stalled requests is cause for concern.
 
-### Minh họa tiến trình
+### Process illustration
 
 ```text
-Ứng dụng:     alloc ---> alloc ---> alloc ---> alloc
+Application:  alloc ---> alloc ---> alloc ---> alloc
                            |         |          |
-GC Shenandoah:      concurrent mark/evac/reclaim ------->
+Shenandoah GC:      concurrent mark/evac/reclaim ------->
                     ^                            ^
                     |                            |
-                  bắt đầu                      có vùng được
-                  cycle                        trả lại
+                  cycle                        regions
+                  starts                       returned
 
-Heap headroom:  [nhiều] --> [ít hơn] --> [rất ít] --> [hồi phục?]
-                                                       |
-  nếu hồi phục kịp   -> xử lý bình thường              |
-  nếu không kịp      -> pacing / failure fallback / OOM
+Heap headroom:  [ample] --> [less] --> [very low] --> [recovers?]
+                                                          |
+  if recovers in time -> normal execution                 |
+  if falls behind     -> pacing / failure fallback / OOM
 ```
 
-**Concurrent không có nghĩa GC không bao giờ pause.** Shenandoah vẫn có các đồng bộ ngắn, và khi không theo kịp trong những trường hợp nhất định, các bước fallback có thể tạo STW dài hơn đáng kể.
+**Concurrent does not mean GC never pauses.** Shenandoah still has brief synchronization points, and when falling behind in certain situations, fallback steps can produce much longer STW pauses.
 
-## 3. Bảng nhận diện các dấu hiệu — mức độ và cách xác minh
+## 3. Symptom identification table — severity and verification
 
-| Quan sát | Mức cảnh báo | Vì sao có thể xảy ra | Bằng chứng cần đối chiếu |
-| --- | --- | --- | --- |
-| Allocation rate (MiB/s) tăng mạnh trong burst | **Sớm**, chưa đủ kết luận | Mutators đòi vùng cấp phát mới nhanh hơn | JFR allocation sampling, app traffic, bytes/request |
-| Heap free/headroom giảm nhanh trong lúc GC đang chạy | **Sớm** | Chu kỳ thu gom chưa trả lại đủ vùng | GC log heap states, heap used/after-GC, max/committed |
-| GC cycles bắt đầu dồn dập / diễn ra gần như liên tục | **Cảnh báo** nếu kèm áp lực | Heuristics cố làm việc thường xuyên để giữ trống | `-Xlog:gc` và `gc+ergo`, CPU/throttle |
-| Mutator **allocation pacing** tăng / request chậm nhưng STW ngắn | **Cảnh báo rõ** | Collector cố hạn chế allocation để tạo thời gian thu gom | Shenandoah logs/stats nếu có, latency traces, CPU |
-| Log có **Allocation Failure / cancelled cycle** | **Nghiêm trọng** trong ngữ cảnh liên quan | Một số allocations không đủ chỗ ở giai đoạn hiện tại | GC cause, thời điểm, heap, workload, JDK mode |
-| **Degenerated GC** do allocation failure | **Nghiêm trọng** | Concurrent cycle chuyển sang xử lý STW | GC logs với cause; các pause và app p99 |
-| **Full GC** do thiếu khả năng thu hồi | **Rất nghiêm trọng** | Collector phải dùng fallback toàn heap hoặc không còn tiến triển | GC logs + nguyên nhân Full; heap-after, live set |
-| Allocation stalls, timeout ứng dụng, giảm throughput | **Ảnh hưởng thực tế** | Threads chờ bộ nhớ/CPU hoặc request queueing | Request latency, timeouts, JFR, GC+OS metrics |
-| Heap-after-GC tăng đều dù collection chạy | **Nghi vấn retained data** | Objects còn reachable, cache/backlog/leak | Heap profiling, dominator tree, old/retained occupancy |
-| `OutOfMemoryError` hoặc container OOM kill | **Sự cố** | Heap/native/cgroup vượt giới hạn | JVM error logs, heap dump nếu có, RSS/cgroup peak |
+| Observation | Alert level | Why it can happen | Evidence to cross-check |
+|---|---|---|---|
+| Allocation rate (MiB/s) spikes sharply in bursts | **Early**, inconclusive alone | Mutators demand new allocation regions faster | JFR allocation sampling, app traffic, bytes/request |
+| Free heap/headroom drops fast while GC runs | **Early** | Collection cycle hasn't returned enough regions yet | GC log heap states, heap used/after-GC, max/committed |
+| GC cycles start back-to-back / run almost continuously | **Warning** if paired with pressure | Heuristics work aggressively to keep free space | `-Xlog:gc` and `gc+ergo`, CPU/throttling |
+| Mutator **allocation pacing** rises / slow requests yet short STW | **Clear warning** | Collector throttles allocations to buy collection time | Shenandoah logs/stats if present, latency traces, CPU |
+| Logs show **Allocation Failure / cancelled cycle** | **Severe** in relevant context | Some allocations lacked space at the current stage | GC cause, timestamp, heap, workload, JDK mode |
+| **Degenerated GC** due to allocation failure | **Severe** | Concurrent cycle switched to STW handling | GC logs with cause; pauses and app p99 |
+| **Full GC** due to inability to reclaim | **Critical** | Collector resorted to whole-heap fallback or stalled progress | GC logs + Full cause; heap-after, live set |
+| Allocation stalls, app timeouts, throughput drop | **Real impact** | Threads waiting on memory/CPU or request queueing | Request latency, timeouts, JFR, GC+OS metrics |
+| Heap-after-GC rises steadily despite collections | **Suspect retained data** | Reachable objects, cache/backlog/leak | Heap profiling, dominator tree, old/retained occupancy |
+| `OutOfMemoryError` or container OOM kill | **Incident** | Heap/native/cgroup limits exceeded | JVM error logs, heap dump if any, RSS/cgroup peak |
 
-**Quan trọng:** Không xem mọi “Full GC” đều chứng minh “Shenandoah không theo kịp allocation”. Full GC còn có thể có **nguyên nhân khác** tùy chế độ/JDK/các yêu cầu từ ứng dụng. Phải xem **GC cause** và trạng thái trước/sau. Ngược lại, nếu log không có Full GC cũng **chưa** chứng minh ứng dụng không bị pacing latency.
+**Important:** Do not treat every “Full GC” as proof “Shenandoah couldn't keep up with allocation.” Full GC can have **other triggers** depending on mode, JDK, or application calls. Inspect the **GC cause** and before/after state. Conversely, the absence of Full GC in logs **does not** prove the application is free of pacing latency.
 
-## 4. Dấu hiệu 1: tốc độ cấp phát và headroom mất cân bằng
+## 4. Sign 1: allocation rate and headroom imbalance
 
-Đơn giản hóa bài toán bằng:
+Simplify the problem as:
 
 ```text
 Hmax       = heap max (MiB)
-U          = heap occupancy ước lượng tại một thời điểm (MiB)
+U          = estimated heap occupancy at a point in time (MiB)
 F_simple   = Hmax - U  (MiB)
-A          = tốc độ cấp phát trung bình trong cửa sổ (MiB/s)
-T_cycle    = thời gian đến khi có đủ vùng được thu hồi (s)
+A          = average allocation rate in window (MiB/s)
+T_cycle    = time until enough reclaimed regions return (s)
 
-D_simple   = A × T_cycle  (MiB cấp phát khi đang chờ)
-Nếu D_simple > F_simple: có cảnh báo về thiếu headroom.
+D_simple   = A × T_cycle  (MiB allocated while waiting)
+If D_simple > F_simple: warning of insufficient headroom.
 ```
 
-**Đây chỉ là mô hình kiểm tra sức ép, KHÔNG phải điều kiện đủ/cần cho allocation failure trong Shenandoah.** Tại thời điểm chạy thực tế, heap used có thể bao gồm garbage có thể thu hồi, collector cấp phát vào generation/region nhất định, có reserve, fragmentation, refill và công việc thu gom không đều. Một phần vùng có thể được trả lại trong khi cycle còn diễn ra. Còn `T_cycle` dài không có nghĩa toàn bộ app bị pause lâu như vậy.
+**This is purely a stress-check model, NOT a necessary or sufficient condition for allocation failure in Shenandoah.** At runtime, heap used includes reclaimable garbage, the collector allocates into specific generations/regions, and reserves, fragmentation, refills, and uneven collection progress apply. Some regions may return mid-cycle. Also, a long `T_cycle` does not mean the application paused for that duration.
 
-### Ví dụ tính có thể tái tạo
+### Reproducible numerical example
 
-Giả sử:
+Suppose:
 - Heap maximum **512 MiB**;
-- Heap occupancy ước lượng **430 MiB**;
-- Còn `512 − 430 = 82 MiB` theo phép trừ đơn giản;
-- Tốc độ cấp phát khi burst **120 MiB/s**;
-- Một khoảng chờ GC tạo thêm chỗ dài **1 giây**.
+- Estimated heap occupancy **430 MiB**;
+- Remaining by simple subtraction: `512 − 430 = 82 MiB`;
+- Burst allocation rate **120 MiB/s**;
+- Wait time for GC to free space: **1 second**.
 
-Lượng cấp phát dự kiến: **120 MiB**. Mức thiếu so với headroom thô: `120 − 82 = 38 MiB`. Mô hình gắn **risk=true**.
+Expected allocation demand: **120 MiB**. Deficit against raw headroom: `120 − 82 = 38 MiB`. The model flags **risk=true**.
 
-Nếu giảm retention/occupancy còn **300 MiB** và giảm allocation còn **60 MiB/s** trong 1 giây:
-- Headroom thô = `512 − 300 = 212 MiB`;
+If retention/occupancy drops to **300 MiB** and allocation drops to **60 MiB/s** over 1 second:
+- Raw headroom = `512 − 300 = 212 MiB`;
 - Demand = **60 MiB**;
-- Risk theo mô hình = **false**.
+- Risk per model = **false**.
 
-**Không được diễn giải** “rủi ro 38 MiB” là sẽ thiếu đúng 38 MiB RAM trong JVM, hoặc collector nhất định phải làm Full GC sau 1 giây. Giá trị được chọn để minh họa mối quan hệ **capacity × time**, không phải phép mô phỏng các heuristics thực của Shenandoah.
+**Do not interpret** “38 MiB risk” as meaning the JVM will run short by exactly 38 MiB of RAM, or that the collector is guaranteed to trigger a Full GC after 1 second. These numbers illustrate the **capacity × time** relationship, not a simulation of real Shenandoah heuristics.
 
-### Vì sao peak quan trọng hơn average?
+### Why does peak rate matter more than average?
 
-Một service bình quân cấp phát 200 MiB/s nhưng trong 500 ms cao điểm có thể đạt 1,5 GiB/s. Trong thời gian đó, các yêu cầu khác cũng có thể làm CPU quá tải; collector concurrent có **ít CPU còn rảnh** hơn và mất thời gian hoàn thành cycle. Do vậy phải quan sát allocation **theo các khoảng ngắn phù hợp** với GC cycle và request SLO, không chỉ thống kê trung bình 24 giờ.
+A service averaging 200 MiB/s can hit 1.5 GiB/s during a 500 ms peak. During that window, other requests may also saturate CPU; concurrent GC has **less spare CPU** and takes longer to finish a cycle. Therefore observe allocations **over short windows aligned** with GC cycles and request SLOs, not merely 24-hour averages.
 
-## 5. Dấu hiệu 2: pacing bắt đầu làm chậm application threads
+## 5. Sign 2: pacing begins slowing application threads
 
-**Allocation pacing** là cơ chế để Shenandoah **giảm tốc độ cấp phát của mutators** khi cần, cho collector thêm cơ hội bắt kịp. Đây là một trade-off có chủ đích: ứng dụng có thể chờ ở điểm cấp phát để tránh rơi vào fallback nặng hơn.
+**Allocation pacing** is Shenandoah's mechanism to **slow mutator allocation rates** when needed, giving the collector extra chance to catch up. This is an intentional trade-off: the application waits briefly at allocation sites to avoid heavier fallbacks.
 
-Một tình huống dễ nhầm:
+An easily misread scenario:
 
 ```text
-GC STW pause:       p99 = vài ms
-HTTP response p99:  tăng từ 30 ms lên 180 ms
-Allocation rate:    tăng mạnh
-Heap headroom:      giảm
-Pacing delays:      xuất hiện/tăng
+GC STW pause:       p99 = a few ms
+HTTP response p99:  jumps from 30 ms to 180 ms
+Allocation rate:    spikes sharply
+Heap headroom:      shrinks
+Pacing delays:      appear/increase
 ```
 
-Các số ở đây **chỉ là ví dụ giả định**. Khi pacing ảnh hưởng nhiều threads, bạn có thể thấy end-to-end latency tăng dù các GC pause events trong log vẫn ngắn. **Không đưa pacing delay vào GC STW pause** để tuyên bố “toàn bộ app bị GC dừng” — bản chất của hai khoảng thời gian khác nhau.
+These numbers **are purely hypothetical examples**. When pacing affects many threads, end-to-end latency can jump even while logged GC pause events stay short. **Do not add pacing delay into GC STW pause** to claim “the entire app was stopped by GC”—the two durations have different natures.
 
-Những kiểm tra hữu ích:
-- Có quan sát **pacing activity/delay** trong logs hoặc Shenandoah stats của **JDK/build đang chạy** không?
-- Application traces có time spent/blocked trong vùng allocation hoặc request queueing liên quan không?
-- CPU utilization của GC và mutators có tăng đồng thời? Cgroup CPU quota có bị throttle?
-- Heap occupancy có hồi phục sau cycle, hay cứ tăng ngay cả khi allocator bị giảm tốc?
-- Sau khi giảm burst/retention, pacing có giảm và app p99 có phục hồi không?
+Useful checks:
+- Do logs or Shenandoah stats on the **running JDK/build** show **pacing activity/delays**?
+- Do application traces show time spent/blocked around allocations or correlated request queueing?
+- Do GC and mutator CPU utilizations rise together? Is the cgroup CPU quota throttled?
+- Does heap occupancy recover after cycles, or keep climbing even with throttled allocators?
+- After reducing bursts/retention, does pacing drop and app p99 recover?
 
-**Không chữa bằng cách vô hiệu hóa pacing mù quáng.** Việc loại bỏ/giảm cơ chế điều tiết có thể biến hiện tượng request chậm vừa phải thành allocation failure, Degenerated hoặc Full GC. Ngược lại, tăng mức pacing cũng có thể làm user latency xấu hơn. Phải đánh giá theo SLO **end-to-end** và chính sách throughput/footprint.
+**Do not “fix” this by blindly disabling pacing.** Removing or weakening throttling can turn moderate request slowdowns into allocation failures, Degenerated GC, or Full GC. Conversely, overly aggressive pacing can worsen user latency. Evaluate against **end-to-end SLOs** and throughput/footprint policies.
 
-## 6. Dấu hiệu 3: Degenerated GC hoặc Full GC
+## 6. Sign 3: Degenerated GC or Full GC
 
-### 6.1. Degenerated GC là fallback gì?
+### 6.1. What fallback is Degenerated GC?
 
-Ở những chế độ/bản triển khai Shenandoah hỗ trợ, khi **concurrent collection không hoàn thành hữu ích trước một allocation failure**, collector có thể **chuyển phần chu kỳ đang làm sang stop-the-world** để hoàn tất tiến trình thu gom nhanh hơn mà không tranh CPU với mutators.
+In supporting Shenandoah modes/implementations, when a **concurrent collection fails to finish usefully before an allocation failure**, the collector can **shift the remaining work of the in-progress cycle to stop-the-world** to finish faster without competing with mutators for CPU.
 
-Dòng log thường có ý nghĩa như:
+Log lines typically indicate something like:
 
 ```text
 ... Allocation Failure ...
 ... Pause Degenerated GC (...) ...
 ```
 
-Đây là **mẫu để tìm ý nghĩa**, không phải bản ghi đầu ra được đảm bảo chữ nào cũng giống nhau trên mọi JDK. Cần xem log thực của runtime, GC phase, trigger và cause. Việc có Degenerated GC do allocation failure thường là **tín hiệu mạnh collector bị đẩy sát giới hạn** bởi allocation, heap headroom hoặc CPU supply trong khoảng đó.
+This is a **pattern to look for in meaning**, not a verbatim output contract guaranteed across every JDK. Inspect your runtime's actual logs, GC phases, triggers, and causes. Seeing Degenerated GC caused by allocation failure is usually a **strong signal the collector was pushed to its limit** by allocation, heap headroom, or CPU supply during that interval.
 
-**Không coi Degenerated GC là cơ chế vận hành thường xuyên nên chấp nhận** cho dịch vụ low-latency. Nó có thể tạo pauses dài, ảnh hưởng p99/p99.9. Tuy nhiên **một occurrence đơn lẻ** sau một burst cực đoan cần được đánh giá trong ngữ cảnh, không mặc định kết luận memory leak.
+**Do not treat Degenerated GC as normal, acceptable steady-state behavior** for a low-latency service. It can introduce long pauses hurting p99/p99.9. Yet **an isolated occurrence** after an extreme spike should be judged in context rather than assuming a memory leak.
 
 ### 6.2. Full GC
 
-Khi các biện pháp khác không đủ, Shenandoah có thể phải dùng **Full GC** theo cơ chế của phiên bản/chế độ cụ thể. Đây thường là một **stop-the-world event tốn kém** và có khả năng phá vỡ latency SLO.
+When other measures fall short, Shenandoah may resort to **Full GC** per the specific version/mode's design. This is typically an **expensive stop-the-world event** capable of breaking latency SLOs.
 
 ```text
-Concurrent cycle không theo kịp
+Concurrent cycle falls behind
              |
              v
    allocation failure / emergency
              |
              v
-    Degenerated GC (nếu áp dụng)
+    Degenerated GC (if applicable)
              |
-         tiến triển?
-        /          \
-       có          không
-       |             |
-  quay lại      Full GC / các
-  bình thường   đường fallback khác
+         progress?
+        /         \
+      yes          no
+       |            |
+   return to     Full GC / other
+    normal       fallback paths
 ```
 
-Sơ đồ là **mô hình trực quan**, không phải state machine ràng buộc mọi JDK. Trong Generational Shenandoah, các global/young/old cycles và đường fallback có khác biệt; xem JEP 521 cùng logs của build thực tế.
+This diagram is a **visual model**, not a strict state machine across every JDK. In Generational Shenandoah, global/young/old cycles and fallback paths differ; check JEP 521 and logs from your actual build.
 
-Phân tích Full GC cần ghi:
-- Event có đúng loại **Shenandoah Full** và nguyên nhân `Allocation Failure` không?
-- Heap used trước/sau Full có giảm đáng kể hay live set vẫn rất lớn?
-- Có large objects, long-lived cache, queue backlog, fragmentation hoặc thiếu CPU headroom?
-- Full GC có lặp lại và spacing giữa các lần giảm dần không?
-- Request timeout, GC pause p99, throughput và CPU/cgroup có đồng thời xấu đi không?
+When analyzing a Full GC, record:
+- Is the event specifically **Shenandoah Full** caused by `Allocation Failure`?
+- Did heap used before/after Full drop noticeably, or is the live set still huge?
+- Are there large objects, long-lived caches, queue backlogs, fragmentation, or insufficient CPU headroom?
+- Does Full GC repeat with shrinking intervals between occurrences?
+- Did request timeouts, GC pause p99, throughput, and CPU/cgroup degrade simultaneously?
 
-Nếu Full GC không giải phóng đủ bytes vì quá nhiều objects còn sống, chạy thêm Full GC **không thể tự chữa**. Cần thay đổi lượng giữ dữ liệu, nâng capacity hợp lý hoặc sửa memory leak.
+If Full GC frees few bytes because too many objects remain live, running more Full GCs **cannot cure it**. Reduce data retention, increase capacity appropriately, or fix memory leaks.
 
-## 7. Dấu hiệu 4: hiệu suất giảm dù không có Full GC
+## 7. Sign 4: performance degrades even without Full GC
 
-Một hệ thống có thể “không theo kịp” **trước** khi đi tới Full GC. Dấu hiệu tại tầng ứng dụng:
-- Throughput hoàn thành **request/s** giảm ở cùng mức tải.
-- p95/p99/p99.9 response latency và timeouts tăng.
-- Mức CPU concurrent GC tăng; CPU dành cho business logic giảm.
-- Độ trễ tăng quanh những burst allocations, hoặc sau các thay đổi cache/retention.
-- Pending requests/hàng đợi tăng dù các pausing events ngắn.
-- Container CPU throttling khiến cả concurrent GC lẫn mutators chậm.
-- Heap occupancy gần trần và các cycles bắt đầu sát nhau.
+A system can “fall behind” **before** ever reaching Full GC. Application-tier symptoms include:
+- Completed throughput (**requests/s**) drops at the same offered load.
+- p95/p99/p99.9 response latency and timeouts climb.
+- Concurrent GC CPU rises while CPU available for business logic falls.
+- Latency rises around allocation bursts or after cache/retention changes.
+- Pending requests/queues grow despite short pause events.
+- Container CPU throttling slows both concurrent GC and mutators.
+- Heap occupancy stays near ceiling and cycles run back-to-back.
 
-**Đừng gán nguyên nhân cho Shenandoah ngay.** Một request p99 cao cũng có thể do database, network, lock contention, disk I/O, CPU scheduling, JIT, thread pool hoặc backpressure. Cách đúng là dùng timestamp để đối chiếu **GC events + allocation + CPU + request traces**, rồi thay đổi có kiểm soát để xem độ trễ có phục hồi.
+**Do not immediately blame Shenandoah.** High request p99 can also come from databases, networking, lock contention, disk I/O, CPU scheduling, JIT, thread pools, or backpressure. The right approach is timestamp correlation across **GC events + allocations + CPU + request traces**, followed by controlled changes to confirm whether latency recovers.
 
-### GC pause p99 không phải application p99
+### GC pause p99 is not application p99
 
-| Metric | Đo cái gì? | Không suy ra được |
-| --- | --- | --- |
-| GC pause p99 | Phân vị của **các pause events** | Không phải phân vị **request durations** |
-| Total concurrent GC time | Các pha chạy trong lúc app có thể tiếp tục | Không đồng nghĩa application đã bị dừng suốt thời gian đó |
-| Request p99 | Tốc độ hoàn thành ở đuôi phân phối request | Không xác định GC là nguyên nhân nếu thiếu tracing |
-| GC bean collection time | Số liệu quản trị theo collector | Không đảm bảo bằng STW pause time với concurrent collector |
-| Allocation pacing | Thời gian/thao tác bị điều tiết tại allocation path | Có thể không xuất hiện trong biểu đồ STW pause |
+| Metric | What does it measure? | What cannot be inferred |
+|---|---|---|
+| GC pause p99 | Percentile of **pause events** | Not the percentile of **request durations** |
+| Total concurrent GC time | Phases running while the app can continue | Does not mean the app was paused that entire time |
+| Request p99 | Completion latency at the tail of requests | Cannot identify GC as root cause without tracing |
+| GC bean collection time | Management metric per collector | Not guaranteed to equal STW pause time on concurrent collectors |
+| Allocation pacing | Time/work throttled on allocation paths | May not show up on STW pause charts |
 
-Các chỉ số có mẫu số khác nhau; không lấy **GC p99 5 ms** để phủ nhận **API p99 500 ms**, hoặc khẳng định GC là nguyên nhân duy nhất.
+These metrics have different denominators; never cite a **5 ms GC p99** to dismiss a **500 ms API p99**, nor assume GC is the sole culprit.
 
-## 8. Dấu hiệu 5: live set hoặc footprint thực tế tăng quá lớn
+## 8. Sign 5: live set or actual footprint grows too large
 
-**Allocation rate cao** và **retention cao** là hai bài toán khác nhau.
+**High allocation rate** and **high retention** are two different problems.
 
-- Workload A tạo 1 GiB objects ngắn hạn, các tham chiếu được thay liên tục → nhiều garbage có thể thu hồi, nhưng tốn công GC/CPU.
-- Workload B tạo 1 GiB objects nhưng vẫn giữ các tham chiếu trong cache/queue → live set tăng, **GC không thể thu hồi objects vẫn reachable**.
-- Một cache không giới hạn, queue backlog, session data giữ quá lâu hoặc `static Map` phát triển mãi có thể làm heap-after-GC tăng đều. Tăng số GC cycles không thay đổi tính reachable.
+- Workload A allocates 1 GiB of short-lived objects whose references are continuously overwritten → lots of reclaimable garbage, costing GC/CPU work.
+- Workload B allocates 1 GiB of objects and keeps references in a cache/queue → live set grows, **GC cannot reclaim still-reachable objects**.
+- An unbounded cache, queue backlog, over-retained session data, or endlessly growing `static Map` makes heap-after-GC climb steadily. Running more GC cycles does not change reachability.
 
-Hãy quan sát:
-1. Heap occupancy **sau các cycles hoàn thành** có quay về mức nền ổn định không?
-2. Old/live objects hoặc cache entries có liên tục tăng cùng request rate không?
-3. Heap profiling cho thấy ai giữ references? Bounded cache có eviction/TTL đúng?
-4. Có queue backlog hoặc retries đẩy retention lên theo thời gian?
-5. `-Xmx` có đủ **live set + headroom** để GC concurrently chạy không?
+Observe:
+1. Does heap occupancy **after completed cycles** return to a stable baseline?
+2. Do old/live objects or cache entries keep rising with request volume?
+3. Does heap profiling reveal who holds references? Do bounded caches have working eviction/TTLs?
+4. Do queue backlogs or retries push retention upward over time?
+5. Does `-Xmx` cover **live set + headroom** for GC to run concurrently?
 
-**Footprint không chỉ Java heap**: metaspace, thread stacks, direct buffers, native GC metadata, code cache và JVM/OS pages vẫn chiếm RAM. `-Xmx256m` **không bảo đảm** process RSS ≤ 256 MiB hoặc container memory limit 256 MiB là đủ.
+**Footprint is not just the Java heap**: metaspace, thread stacks, direct buffers, native GC metadata, code cache, and JVM/OS pages also consume RAM. `-Xmx256m` **does not guarantee** process RSS ≤ 256 MiB or that a 256 MiB container limit is enough.
 
-Một **container OOM kill** có thể xảy ra dù Java heap used còn dưới max. Khi đó kiểm tra RSS/cgroup peak và native memory, không chỉ heap graph.
+A **container OOM kill** can strike even while Java heap used stays below max. When that happens, inspect RSS/cgroup peaks and native memory, not only heap graphs.
 
-## 9. Đọc đúng phiên bản Shenandoah: Java 15 và JDK hiện hành
+## 9. Reading Shenandoah versions accurately: Java 15 and modern JDKs
 
-### 9.1. Các mốc còn cần biết
+### 9.1. Milestones still worth knowing
 
-| Mốc | Tình trạng |
-| --- | --- |
-| **Java 15** | **Shenandoah production** từ OpenJDK **JEP 379**, trong giai đoạn collector chủ yếu single-generation |
-| **JDK 24** | **Generational Shenandoah** được giới thiệu dưới dạng **experimental** (JEP 404); không nên đưa các cờ experimental của mốc này thành mặc định vận hành chung |
-| **JDK 25** | **Generational Shenandoah** trở thành **product feature** (JEP 521), có thể chọn khi build hỗ trợ |
-| **JDK 25+ (dựa trên tài liệu launcher được tra cứu)** | Chế độ `satb` (single-generation) vẫn là **default**; muốn dùng generational phải **chọn rõ** chế độ trên bản JDK có hỗ trợ |
+| Milestone | Status |
+|---|---|
+| **Java 15** | **Production Shenandoah** via OpenJDK **JEP 379**, in an era when the collector was primarily single-generation |
+| **JDK 24** | **Generational Shenandoah** introduced as **experimental** (JEP 404); do not turn this milestone's experimental flags into general operational defaults |
+| **JDK 25** | **Generational Shenandoah** became a **production feature** (JEP 521), selectable when supported by the build |
+| **JDK 25+ (per consulted launcher docs)** | `satb` (single-generation) mode remains the **default**; to use generational, **select it explicitly** on a supporting JDK |
 
-Điều này rất khác câu chuyện của **ZGC**. Không được suy từ việc “JDK 25 đã có Generational Shenandoah production” rằng cờ `-XX:+UseShenandoahGC` chắc chắn **mặc định generational**.
+This differs sharply from **ZGC**. Never infer from “JDK 25 has production Generational Shenandoah” that `-XX:+UseShenandoahGC` **defaults to generational**.
 
-### 9.2. Cờ chạy hợp lệ khi build hỗ trợ
+### 9.2. Valid run flags on supporting builds
 
-Một ví dụ Shenandoah chuẩn:
+Standard Shenandoah example:
 
 ```bash
 java -XX:+UseShenandoahGC -Xms128m -Xmx256m \
   ShenandoahPressureSignsDemo --load 120000 1024
 ```
 
-Trên **JDK 25+ có hỗ trợ Generational Shenandoah**, có thể yêu cầu chế độ generational:
+On **JDK 25+ supporting Generational Shenandoah**, you can request generational mode:
 
 ```bash
 java -XX:+UseShenandoahGC \
@@ -257,15 +257,15 @@ java -XX:+UseShenandoahGC \
   ShenandoahPressureSignsDemo --load 120000 1024
 ```
 
-Lệnh thứ hai là hướng dẫn **theo JEP 521/JDK 25+**, **không phải lệnh đã chạy kiểm chứng trong bài** (môi trường thử hiện tại là OpenJDK 24 và sử dụng mặc định của bản build). Trên JDK 24 generational còn experimental; đừng cố sao chép cờ thử nghiệm chỉ để chuyển chế độ khi production chưa được phê duyệt. Bản build/vendor/OS có thể không hỗ trợ Shenandoah; khi gặp flag không được chấp nhận thì xem tài liệu của chính runtime, **không âm thầm fallback rồi báo đang đo Shenandoah**.
+The second command follows **JEP 521 / JDK 25+ guidance** and is **not a command verified in this lesson's test run** (the test environment used OpenJDK 24 with the build's default mode). On JDK 24 generational was experimental; do not copy experimental flags to switch modes in unapproved production environments. A build/vendor/OS may lack Shenandoah; when a flag is rejected, consult that runtime's docs and **never silently fall back while claiming to measure Shenandoah**.
 
-Trong Generational Shenandoah, chế độ heuristics được hỗ trợ chủ yếu là **adaptive**; điều chỉnh thủ công các tuning options của phiên bản single-generation phải được xem lại theo JDK thực tế. **Ưu tiên heuristics mặc định và đo workload trước khi chỉnh chi tiết.**
+In Generational Shenandoah, the supported heuristic is primarily **adaptive**; manual single-generation tuning options must be re-evaluated against the actual JDK. **Prefer default heuristics and measure the workload before fine-tuning.**
 
-## 10. Quan sát bằng GC Unified Logging, JFR và số liệu ứng dụng
+## 10. Observing via GC Unified Logging, JFR, and application metrics
 
-### 10.1. Bật log để tìm chính xác cause, pacing và fallback
+### 10.1. Enable logging to locate exact causes, pacing, and fallbacks
 
-Với HotSpot/JDK có Shenandoah:
+On HotSpot/JDKs with Shenandoah:
 
 ```bash
 java -XX:+UseShenandoahGC \
@@ -274,35 +274,35 @@ java -XX:+UseShenandoahGC \
   ShenandoahPressureSignsDemo --load 120000 1024
 ```
 
-Lệnh có các chức năng:
-- `gc*`: sự kiện GC/phases, gồm bắt đầu/kết thúc cycles, heap states và pause events tùy bản build.
-- `gc+ergo=debug`: thêm quyết định heuristic khi tương ứng; giúp tìm vì sao GC khởi động sớm/muộn.
-- `gc+stats=info`: thống kê của Shenandoah nếu runtime phát sự kiện tương ứng; những nhóm/tên dòng có thể thay đổi theo phiên bản.
-- `file=shenandoah.log:uptime,level,tags`: ghi vào file với timestamp tương đối, level và tags.
+What each part does:
+- `gc*`: GC events/phases, including cycle starts/ends, heap states, and pause events depending on build.
+- `gc+ergo=debug`: adds heuristic decisions where applicable; helps identify why GC started early/late.
+- `gc+stats=info`: Shenandoah statistics if emitted by the runtime; line groups/names can vary by version.
+- `file=shenandoah.log:uptime,level,tags`: writes to file with relative uptime, level, and tags.
 
-**Lệnh trên đã được thử thực tế với OpenJDK 24 và tạo GC logs.** Trong môi trường PowerShell có thể dùng dấu nháy kép quanh giá trị `-Xlog:...`; trên Unix shell dùng nháy đơn như trên.
+**This command was actually tested on OpenJDK 24 and generated GC logs.** In PowerShell, use double quotes around `-Xlog:...`; in Unix shells, single quotes work as shown.
 
-Sau khi ghi log, tìm các chủ đề (không phụ thuộc chuỗi cứng duy nhất):
-- **Concurrent cycle**: collector có đang liên tục làm việc không?
-- **Allocation Failure** / cancellation: có giai đoạn nào không đủ không gian cấp phát?
-- **Degenerated GC** hoặc **Full GC**: có fallback STW không, và vì cause gì?
-- **Pacing**/stats: mutator có bị giảm tốc?
-- **Before/after heap occupancy**, free regions và những dấu hiệu thiếu headroom.
-- **GC duration/cause** so với thời điểm request p99 tăng.
+After logging, search by theme (without depending on a single rigid string):
+- **Concurrent cycles**: is the collector running continuously?
+- **Allocation Failure** / cancellation: were any stages starved of allocation space?
+- **Degenerated GC** or **Full GC**: were there STW fallbacks, and for what cause?
+- **Pacing**/stats: were mutators throttled?
+- **Before/after heap occupancy**, free regions, and low-headroom signs.
+- **GC duration/cause** aligned with request p99 spikes.
 
-Ví dụ tìm nhanh:
+Quick search example:
 
 ```bash
 grep -Ei 'Degenerated|Full GC|Allocation Failure|Pacing|Concurrent' shenandoah.log
 ```
 
-Đây là lệnh **gợi ý quan sát** trong shell có `grep`, không phải tiêu chí QA “bắt buộc phải tìm thấy” mọi từ khóa. Nếu workload không gây allocation failure thì **đó là kết quả bình thường**, không phải chương trình hoặc log bị lỗi.
+This is an **illustrative search command** in shells with `grep`, not a QA requirement that every keyword must appear. If a workload triggers no allocation failures, **that is normal**, not a broken program or log.
 
-**Không parse cố định tên event của Shenandoah Java 15 rồi áp dụng nguyên xi cho Generational Shenandoah JDK 25+.** Đọc tài liệu và logs tương ứng phiên bản; xem cả `-Xlog:gc+stats` trên những bản build có hỗ trợ summary.
+**Do not hard-code event names from Java 15 Shenandoah and apply them unchanged to JDK 25+ Generational Shenandoah.** Read version-appropriate docs and logs; check `-Xlog:gc+stats` on builds providing summaries.
 
 ### 10.2. Java Flight Recorder
 
-Có thể dùng JFR để theo dõi allocations, GC phases, thread states và CPU:
+Use JFR to monitor allocations, GC phases, thread states, and CPU:
 
 ```bash
 java -XX:+UseShenandoahGC \
@@ -311,32 +311,32 @@ java -XX:+UseShenandoahGC \
   ShenandoahPressureSignsDemo --load 120000 8192
 ```
 
-Phân tích bằng JDK Mission Control hoặc công cụ `jfr` đi cùng JDK. Tùy version và cấu hình recording, các event có thể gồm `jdk.GarbageCollection`, `jdk.GCPhasePause`, allocation sampling và thread/CPU events. **Không giả định mọi sự kiện pacing hoặc allocation stall đều bật mặc định hay xuất hiện với cùng tên trên tất cả builds**.
+Analyze using JDK Mission Control or the JDK's `jfr` tool. Depending on version and recording settings, events may include `jdk.GarbageCollection`, `jdk.GCPhasePause`, allocation sampling, and thread/CPU events. **Do not assume every pacing or allocation-stall event is enabled by default or shares the same name across all builds.**
 
-Để tìm nguyên nhân:
-- Đối chiếu GC timestamps với request trace và CPU/OS metrics.
-- Dùng allocation profiling để tìm class/call path tạo nhiều bytes.
-- Nếu heap-after-GC tăng, dùng heap profiling/heap dump để thấy dominator/retained references.
-- Tìm CPU throttling hoặc I/O thay vì mặc định mọi request chậm đều do GC.
+To identify root causes:
+- Correlate GC timestamps with request traces and CPU/OS metrics.
+- Use allocation profiling to find classes/call paths allocating the most bytes.
+- If heap-after-GC climbs, use heap profiling/heap dumps to locate dominators/retained references.
+- Check for CPU throttling or I/O instead of assuming all slow requests come from GC.
 
-### 10.3. JMX/MXBeans: hữu ích nhưng không đủ
+### 10.3. JMX/MXBeans: useful but insufficient
 
-Java hỗ trợ `ManagementFactory.getMemoryMXBean().getHeapMemoryUsage()` và `ManagementFactory.getGarbageCollectorMXBeans()` để lấy:
+Java provides `ManagementFactory.getMemoryMXBean().getHeapMemoryUsage()` and `ManagementFactory.getGarbageCollectorMXBeans()` to query:
 - Heap `used`, `committed`, `max`.
 - GC bean `getName()`, `getCollectionCount()`, `getCollectionTime()`.
 
-**Đừng suy:** `getCollectionTime()==0` chứng minh “GC không tốn thời gian”, hoặc sum của collection times luôn bằng tổng STW pause. Với GC concurrent, giá trị có thể đại diện các loại sự kiện khác nhau/độ phân giải mili giây và một số metrics có thể là `-1` khi không hỗ trợ.
+**Do not infer:** `getCollectionTime() == 0` proves “GC spent zero time,” or that summing collection times always equals total STW pauses. With concurrent GCs, values may represent different event types or millisecond rounding, and some metrics may return `-1` if unsupported.
 
-Muốn đánh giá collector “không theo kịp” nên kết hợp **GC cause logs**, **application latency/throughput**, **allocation rate**, **heap headroom**, **CPU quotas**, **RSS/cgroup**.
+To evaluate whether the collector is falling behind, combine **GC cause logs**, **application latency/throughput**, **allocation rate**, **heap headroom**, **CPU quotas**, and **RSS/cgroup**.
 
-## 11. Chương trình Java 15 độc lập: tính toán cảnh báo và thử allocations
+## 11. Standalone Java 15 program: warning model and allocation test
 
-Chương trình có hai mode:
+The program has two modes:
 
-- **`--model`:** tính headroom thô và allocation demand trong một “cycle window” giả định. Output hoàn toàn xác định, **không đo GC thật**.
-- **`--load count slots`:** tạo `count` mảng, mỗi mảng **8192 bytes**, ghi đè vào ring buffer kích thước `slots`. Hai lần chạy với cùng `count` có **cùng tổng payload bytes allocated**, nhưng số bytes còn giữ trong ring khác nhau. In số lượng, tổng payload bytes, dung lượng retained payload, throughput vòng lặp và heap/GC MXBeans. **Không chủ ý ép OOM hay Full GC**.
+- **`--model`:** computes raw headroom and allocation demand over a hypothetical “cycle window.” Output is completely deterministic and **does not measure real GC**.
+- **`--load count slots`:** creates `count` arrays of **8192 bytes** each, overwriting a ring buffer of size `slots`. Two runs with the same `count` allocate **identical total payload bytes**, yet retain different payload amounts in the ring. Prints counts, total payload bytes, retained payload size, loop throughput, and heap/GC MXBeans. **Does not intentionally force OOM or Full GC.**
 
-Lưu tệp đúng tên **`ShenandoahPressureSignsDemo.java`**:
+Save the file as **`ShenandoahPressureSignsDemo.java`**:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -456,16 +456,16 @@ public final class ShenandoahPressureSignsDemo {
 }
 ```
 
-### 11.1. Biên dịch và chạy mode tính toán
+### 11.1. Compiling and running model mode
 
-Với một JDK hỗ trợ mục tiêu Java 15:
+On a JDK supporting Java 15 target:
 
 ```bash
 javac --release 15 ShenandoahPressureSignsDemo.java
 java ShenandoahPressureSignsDemo --model
 ```
 
-**Stdout chính xác của mode này, đã chạy kiểm thử:**
+**Exact stdout of this mode, tested and verified:**
 
 ```text
 model heap maximum (MiB): 512
@@ -478,30 +478,30 @@ improved demand during cycle (MiB): 60
 improved pressure risk: false
 ```
 
-Tám dòng này là kết quả **toán học minh họa**, không phải sự kiện GC/fallback được quan sát. Ví dụ chỉ chuyển các số đã chọn thành dấu hiệu thiếu headroom thô; collector thực tế có heuristics, reserve và phase behavior phức tạp hơn.
+These eight lines are **illustrative arithmetic**, not observed GC/fallback events. The example merely converts chosen numbers into a raw headroom-deficit indicator; real collectors have more complex heuristics, reserves, and phase behaviors.
 
-### 11.2. Chạy hai workload Shenandoah với cùng tổng cấp phát
+### 11.2. Running two Shenandoah workloads with the same total allocation
 
-Sau khi đã biên dịch, chạy với Java runtime có Shenandoah:
+Once compiled, run on a Java runtime with Shenandoah:
 
 ```bash
-# Giu lai 1024 mang, ~8 MiB payload.
+# Retain 1024 arrays, ~8 MiB payload.
 java -XX:+UseShenandoahGC -Xms128m -Xmx256m \
   '-Xlog:gc*,gc+ergo=debug,gc+stats=info:file=shenandoah-1024.log:uptime,level,tags' \
   ShenandoahPressureSignsDemo --load 120000 1024
 
-# Giu lai 8192 mang, ~64 MiB payload.
+# Retain 8192 arrays, ~64 MiB payload.
 java -XX:+UseShenandoahGC -Xms128m -Xmx256m \
   '-Xlog:gc*,gc+ergo=debug,gc+stats=info:file=shenandoah-8192.log:uptime,level,tags' \
   ShenandoahPressureSignsDemo --load 120000 8192
 ```
 
-Trong cả hai lần:
-- `120000 × 8192 / 1048576 = 937,5 MiB` **payload của mảng** được cấp phát.
-- Với `slots=1024`, lượng payload còn tham chiếu khoảng **8,0 MiB**.
-- Với `slots=8192`, lượng payload còn tham chiếu khoảng **64,0 MiB**.
+In both runs:
+- `120000 × 8192 / 1048576 = 937.5 MiB` of **array payload** is allocated.
+- With `slots=1024`, retained payload is about **8.0 MiB**.
+- With `slots=8192`, retained payload is about **64.0 MiB**.
 
-**Các dòng có thể dự đoán/đối chiếu chính xác**:
+**Predictable / exactly verifiable lines**:
 
 ```text
 # --load 120000 1024
@@ -517,219 +517,219 @@ allocated payload (MiB): 937.5
 retained payload (MiB): 64.0
 ```
 
-Đây là **trích các dòng ổn định**, không phải toàn bộ stdout. Các dòng tiếp theo gồm `loop throughput`, `heap used/committed/max` và GC bean names/counters; kết quả thay đổi theo JDK, CPU/JIT, OS và thời điểm đo.
+These are **excerpts of stable lines**, not the complete stdout. Subsequent lines report `loop throughput`, `heap used/committed/max`, and GC bean names/counters; values vary by JDK, CPU/JIT, OS, and timing.
 
-**Đã kiểm thử thực tế:** chương trình biên dịch bằng `javac --release 15` và chạy trên **OpenJDK 24** với `-XX:+UseShenandoahGC`. Cả hai lần chạy thành công, hai file GC logs được tạo. Ở một lượt đo, `slots=1024` cho khoảng 39,2 MiB heap used và 8 GC cycles; `slots=8192` cho khoảng 141,0 MiB heap used và 10 GC cycles. Đây là **số đo một lần duy nhất**, không phải bằng chứng “retention lớn chắc chắn làm collector kém hơn theo số cycles”.
+**Actually tested:** compiled with `javac --release 15` and executed on **OpenJDK 24** with `-XX:+UseShenandoahGC`. Both runs succeeded and wrote two GC log files. In one run, `slots=1024` showed ~39.2 MiB heap used and 8 GC cycles; `slots=8192` showed ~141.0 MiB heap used and 10 GC cycles. That is a **single measurement**, not proof that “higher retention always makes the collector perform worse by cycle count.”
 
-### 11.3. Ranh giới giải thích ví dụ
+### 11.3. Boundaries for interpreting the example
 
-- **`allocated payload`** được tính từ số vòng × `8192`; JVM còn object headers/alignment và allocations khác. Nó không phải số allocation bytes chính xác do JFR đo.
-- **`retained payload`** chỉ là những mảng còn trong ring và vẫn reachable tại cuối vòng; không phải toàn bộ live set JVM.
-- **`heap used`** là snapshot của MemoryMXBean, gồm nhiều thứ ngoài retained payload.
-- **`loop throughput`** là operations/s của vòng cấp phát ngắn, **không** phải request throughput của service production.
-- **`GC bean count/time`** không trực tiếp đo “reclaim MiB/s” hoặc p99 application response latency.
-- **Không có Degenerated/Full trong workload này cũng hoàn toàn bình thường.** Mục tiêu không phải buộc JVM vào trạng thái nguy hiểm để cho ra một dòng log đáng sợ.
+- **`allocated payload`** is calculated from loop count × `8192`; the JVM adds object headers/alignment and other allocations. It is not the exact allocated-bytes counter measured by JFR.
+- **`retained payload`** reflects only the arrays left in the ring and reachable at loop end, not the JVM's entire live set.
+- **`heap used`** is a `MemoryMXBean` snapshot covering much more than retained payload.
+- **`loop throughput`** is operations/s of a tight allocation loop, **not** production service request throughput.
+- **`GC bean count/time`** does not directly measure “reclaimed MiB/s” or application p99 response latency.
+- **Having no Degenerated/Full GC in this workload is completely normal.** The goal is not to push the JVM into a dangerous state just to print an alarming log line.
 
-Chỉ khi kết hợp **load đại diện, đủ thời gian warmup/measurement, nhiều trial, timestamps và GC logs/JFR** mới có thể kết luận collector có thực sự không theo kịp ứng dụng.
+Only by combining **representative load, sufficient warm-up/measurement duration, repeated trials, timestamps, and GC logs/JFR** can you conclude whether the collector is truly falling behind the application.
 
-## 12. Quy trình chẩn đoán khi thấy Shenandoah không theo kịp
+## 12. Diagnostic workflow when Shenandoah appears to fall behind
 
-### Bước 1 — Khoanh đúng loại sự cố
+### Step 1 — Scope the exact incident type
 
-Xác định trong cùng khoảng thời gian:
-- p99 request có tăng không? Throughput/error rate thay đổi thế nào?
-- Heap used/after-GC, free headroom và live set biến động ra sao?
-- Có pacing activity, `Allocation Failure`, `Degenerated GC` hoặc `Full GC` không?
-- Có `OutOfMemoryError` hay container OOM kill không?
+Check within the same time window:
+- Did request p99 increase? How did throughput/error rate change?
+- How did heap used/after-GC, free headroom, and live set behave?
+- Were there pacing activity, `Allocation Failure`, `Degenerated GC`, or `Full GC`?
+- Was there an `OutOfMemoryError` or container OOM kill?
 
-Phân biệt **symptom** với **cause**. Một đợt GC cycles dày nhưng ứng dụng vẫn đạt SLO có thể chưa cần “sửa GC”.
+Separate **symptoms** from **causes**. Frequent GC cycles while the app still meets SLOs may not need a “GC fix.”
 
-### Bước 2 — Đo allocation rate và root của allocation
+### Step 2 — Measure allocation rate and allocation roots
 
-Dùng JFR hoặc allocation profiler để tìm:
-- Class, stack/call path và endpoint tạo nhiều bytes nhất.
+Use JFR or an allocation profiler to find:
+- Classes, stacks/call paths, and endpoints allocating the most bytes.
 - Temporary arrays/strings, serialization/deserialization, copies, boxing, DTO mapping.
-- Bursts theo giờ cao điểm, retry storms, batch concurrency và object size.
-- Allocation rate **per request** và **per second**; không chỉ tổng bytes.
+- Peak-hour bursts, retry storms, batch concurrency, and object sizes.
+- Allocation rate **per request** and **per second**, not merely total bytes.
 
-Nếu allocation rate tăng do một bản cập nhật code, hãy kiểm tra đường code đó trước khi mở rộng heap vô hạn.
+If allocation rate jumped after a code update, inspect that code path before endlessly expanding the heap.
 
-### Bước 3 — Đo retention và live set
+### Step 3 — Measure retention and live set
 
-Tìm những objects **không được thu hồi**:
-- Cache không giới hạn, TTL/eviction lỗi.
-- Hàng đợi xử lý tồn đọng; số inflight requests quá lớn.
+Find objects **not being reclaimed**:
+- Unbounded caches, broken TTL/eviction.
+- Backlogged processing queues; excessive in-flight requests.
 - Session state, global maps, static references, listeners, thread locals.
-- Data buffer lifetime quá dài hoặc các bản sao dư thừa.
-- Request contexts vẫn bị giữ sau khi hoàn tất.
+- Data buffers held too long or redundant copies.
+- Request contexts kept alive after completion.
 
-Dùng heap dump/retained size/dominator tree theo chính sách an toàn dữ liệu để xác định references giữ object. **Không kỳ vọng GC xóa object còn reachable**.
+Use heap dumps/retained size/dominator trees per data-security policy to trace references holding objects. **Do not expect GC to delete still-reachable objects.**
 
-### Bước 4 — Đo CPU headroom thực
+### Step 4 — Measure real CPU headroom
 
-Concurrent GC cần CPU trong lúc mutators đang chạy:
-- CPU quota Kubernetes/container có bị throttling không?
-- Node có bị tranh chấp cores/NUMA/memory bandwidth?
-- Số threads cấp phát có quá nhiều so với CPU budget?
-- Concurrent phases có bị kéo dài khi traffic tăng?
-- GC CPU có chiếm tài nguyên business làm p99/throughput giảm?
+Concurrent GC needs CPU while mutators run:
+- Is the Kubernetes/container CPU quota being throttled?
+- Is the host experiencing core/NUMA/memory-bandwidth contention?
+- Are too many threads allocating relative to the CPU budget?
+- Do concurrent phases stretch out when traffic climbs?
+- Does GC CPU starve business threads, hurting p99/throughput?
 
-Thêm heap có thể **mua thêm thời gian**, nhưng nếu collector bị thiếu CPU nghiêm trọng, tốc độ hoàn thành chu kỳ vẫn có thể không đủ.
+Adding heap can **buy extra time**, yet if the collector is severely CPU-starved, cycle completion speed may still fall short.
 
-### Bước 5 — Kiểm tra heap và memory budget
+### Step 5 — Check heap and memory budgets
 
-Giá trị `-Xmx` phải đủ cho **live set và khoảng trống dùng trong lúc concurrent collection**, nhưng cũng phải nằm trong ngân sách RAM của process/container. Theo dõi:
-- `heap used / committed / max` theo thời gian.
+`-Xmx` must cover **live set plus space needed during concurrent collection**, while staying inside the process/container RAM budget. Track:
+- `heap used / committed / max` over time.
 - Process RSS, native/off-heap, thread stacks, metaspace, code cache.
-- Container/cgroup peak so với limit; khi dùng `-Xms = -Xmx`, footprint committed có thể cao ngay từ đầu.
+- Container/cgroup peak vs limit; with `-Xms = -Xmx`, committed footprint starts high right away.
 
-Không tăng `-Xmx` đến đúng memory limit rồi nghĩ JVM đã có đủ RAM cho mọi thành phần khác.
+Never raise `-Xmx` all the way to the memory limit assuming the JVM still has RAM for everything else.
 
-### Bước 6 — Thử thay đổi **một** nguyên nhân mỗi lượt
+### Step 6 — Change **one** cause per trial
 
-Ví dụ trình tự:
-1. Hạn chế concurrency/burst và giảm duplicated allocations.
-2. Sửa bounded queue/cache/lifetime để giảm live set.
-3. Nếu thiếu heap headroom thật và còn RAM budget, thử tăng heap hợp lý.
-4. Nếu thiếu CPU cho concurrent GC, cân nhắc CPU quota hoặc tuning threads **sau khi** đã đo.
-5. Đối chiếu `gc+ergo`, `gc+stats` và các fallback events với application traces.
+Example sequence:
+1. Cap concurrency/bursts and remove duplicated allocations.
+2. Fix bounded queues/caches/lifetimes to shrink the live set.
+3. If heap headroom is genuinely short and RAM budget permits, raise heap moderately.
+4. If concurrent GC lacks CPU, consider CPU quota or thread tuning **after** measuring.
+5. Correlate `gc+ergo`, `gc+stats`, and fallback events with application traces.
 
-**Không** đồng thời thay JDK, mode generational, heap max, số threads, cache và workload rồi kết luận cách nào có tác dụng.
+**Never** change JDK, generational mode, max heap, thread counts, caches, and workload simultaneously and guess which change helped.
 
-### Bước 7 — Kiểm chứng lại trên load đại diện
+### Step 7 — Re-verify on representative load
 
-Giữ cố định:
-- JDK build/vendor/GC mode và flags;
-- CPU quota, RAM/cgroup, container placement, dataset và request mix;
-- Warmup, measurement time, load generator và instrumentation;
-- Number of trials, peak/burst shape và error-rate threshold.
+Keep constant:
+- JDK build/vendor/GC mode and flags;
+- CPU quota, RAM/cgroup, container placement, dataset, and request mix;
+- Warmup, measurement time, load generator, and instrumentation;
+- Number of trials, peak/burst shape, and error-rate threshold.
 
-Báo cáo đồng thời **application p99/p99.9 + throughput + GC pacing/degenerated/full counts + heap/CPU/RSS**. Một cải thiện chỉ có ý nghĩa khi **đạt SLO** mà không chuyển sự cố sang CPU, RAM hoặc tỷ lệ lỗi.
+Report **application p99/p99.9 + throughput + GC pacing/degenerated/full counts + heap/CPU/RSS** together. An improvement counts only when it **meets SLOs** without shifting failure onto CPU, RAM, or error rates.
 
-## 13. Hướng xử lý theo nguyên nhân — đừng tối ưu mù
+## 13. Cause-driven remediation — avoid blind optimization
 
-| Chẩn đoán có bằng chứng | Điều nên thử | Điều không nên làm |
-| --- | --- | --- |
-| Allocation rate cao vì tạo nhiều objects tạm | Giảm unnecessary copies/allocations, profile hotspot, cân nhắc buffer reuse có quản lý | Pool mọi object nhỏ không đo đạc; pooling có thể tăng live set |
-| Live set tăng vì cache/backlog | Bounded cache, eviction TTL, limit queue/inflight, release references | Gọi `System.gc()` liên tục để “xóa” reachable objects |
-| Burst vượt headroom trong GC cycle | Admission control, backpressure, giảm batch concurrency, tăng heap nếu đủ RAM | Chỉ tăng `-Xmx` mà quên cgroup peak |
-| GC concurrent thiếu CPU | Tăng CPU quota/headroom, kiểm tra throttling, tối ưu mutator, thử GC threads theo dữ liệu | Mặc định “thêm GC threads là tốt” |
-| Pacing kéo dài dù ít Full GC | Đo pacing delay và app tail, xem nguyên nhân pressure | Tắt pacing để che latency mà không xử lý allocation |
-| Degenerated/Full do Allocation Failure lặp lại | Đối chiếu GC cause, start timing, live set, heap/free và CPU; giảm pressure | Bỏ qua vì “Shenandoah low-pause nên Full GC không đáng kể” |
-| Request p99 cao nhưng GC logs ổn | Xem DB/I/O/locks/thread pools/CPU | Gán mọi request chậm cho GC |
-| Java heap ổn mà container OOM | Đo native memory, RSS/cgroup, direct buffers/stacks | Chỉ xem `MemoryMXBean.getHeapMemoryUsage()` |
-| GenShen vs single-gen khác hiệu năng | So cùng build với mode được hỗ trợ và workload đại diện | Tin rằng mode mặc định giống ZGC hoặc dùng cờ experimental cũ |
+| Evidence-backed diagnosis | What to try | What to avoid |
+|---|---|---|
+| High allocation rate from temporary objects | Cut unnecessary copies/allocations, profile hotspots, consider managed buffer reuse | Pooling every tiny object without measurement; pooling can inflate live set |
+| Live set grows due to caches/backlogs | Bounded caches, TTL eviction, queue/in-flight caps, clear references | Calling `System.gc()` repeatedly to “delete” reachable objects |
+| Bursts exhaust headroom mid-GC cycle | Admission control, backpressure, reduce batch concurrency, raise heap if RAM allows | Raising `-Xmx` alone while ignoring cgroup peak |
+| Concurrent GC starved of CPU | Raise CPU quota/headroom, inspect throttling, optimize mutators, adjust GC threads by data | Assuming “more GC threads is always better” |
+| Prolonged pacing despite few Full GCs | Measure pacing delays and app tail, investigate pressure source | Disabling pacing to hide latency without fixing allocations |
+| Repeated Degenerated/Full from Allocation Failure | Correlate GC cause, start timing, live set, heap/free, and CPU; cut pressure | Dismissing it because “Shenandoah is low-pause so Full GC doesn't matter” |
+| High request p99 yet healthy GC logs | Inspect DB/I/O/locks/thread pools/CPU | Blaming every slow request on GC |
+| Java heap fine yet container OOMs | Measure native memory, RSS/cgroup, direct buffers/stacks | Checking only `MemoryMXBean.getHeapMemoryUsage()` |
+| GenShen vs single-gen performance differs | Compare on the same build with supported modes and representative load | Assuming defaults match ZGC or using old experimental flags |
 
-**Cần chú ý trade-off:** tăng heap có thể giảm tần suất GC/pressure nhưng tăng RSS/cost; tăng GC CPU có thể giúp concurrent cycle hoàn tất sớm nhưng làm mutators chậm; giảm pacing có thể cải thiện latency ngắn hạn nhưng tăng nguy cơ fallback. Bởi vậy phải theo mục tiêu **latency + throughput + footprint + reliability**.
+**Watch the trade-offs:** raising heap can cut GC frequency/pressure while raising RSS/cost; giving GC more CPU can finish concurrent cycles sooner while slowing mutators; lowering pacing can cut short-term latency while risking fallbacks. Optimize for **latency + throughput + footprint + reliability** together.
 
-## 14. Gợi ý dashboard và cảnh báo vận hành
+## 14. Operational dashboard and alerting recommendations
 
-Thay vì tạo alert dựa trên một log pattern, hãy đặt **multi-signal**:
+Instead of alerting on a single log pattern, configure **multi-signal** rules:
 
-| Nhóm tín hiệu | Metric gợi ý | Dùng để |
-| --- | --- | --- |
-| Request | p95/p99/p99.9, timeout/error rate, throughput | Đo tác động thật tới người dùng |
-| Allocation | MiB/s, bytes/request, top allocation paths | Xác định áp lực đầu vào |
-| Heap | used/max, after-GC occupancy, headroom, live set | Phân biệt temporary garbage với retention |
-| Shenandoah GC | concurrent cycles, cause, Degenerated/Full, pacing | Xác định cơ chế không theo kịp |
-| CPU | app CPU, GC CPU, cgroup throttled time | Kiểm tra GC có đủ CPU không |
-| OS/container | RSS, native memory, cgroup current/peak/limit | Tránh OOM kill và kiểm soát footprint |
-| Backlog | queue depth, inflight requests, retry rate | Tìm nguồn burst và retention |
+| Signal group | Suggested metrics | Purpose |
+|---|---|---|
+| Request | p95/p99/p99.9, timeout/error rate, throughput | Measure real user impact |
+| Allocation | MiB/s, bytes/request, top allocation paths | Identify incoming allocation pressure |
+| Heap | used/max, after-GC occupancy, headroom, live set | Separate temporary garbage from retention |
+| Shenandoah GC | concurrent cycles, cause, Degenerated/Full, pacing | Identify mechanisms falling behind |
+| CPU | app CPU, GC CPU, cgroup throttled time | Check whether GC gets sufficient CPU |
+| OS/container | RSS, native memory, cgroup current/peak/limit | Prevent OOM kills and track footprint |
+| Backlog | queue depth, in-flight requests, retry rate | Find burst and retention sources |
 
-Một chiến lược alert có thể là: **application p99 tăng vượt SLO + heap headroom giảm + có pacing/fallback events** trong cùng thời gian. Đây là ví dụ điều kiện nhiều tín hiệu, **không phải ngưỡng cảnh báo tuyệt đối**. Mỗi workload cần threshold và cửa sổ quan sát dựa trên baseline, sample volume và capacity thật.
+A practical alert rule might require: **app p99 breaches SLO + heap headroom drops + pacing/fallback events appear** in the same window. This is a multi-signal condition example, **not an absolute universal threshold**. Base thresholds and windows on each workload's baseline, sample volume, and real capacity.
 
-**Các alert hữu ích cần biết hướng xử lý:** báo “Full GC” không nói đủ. Alert nên kèm JDK/GC mode, cause, heap snapshot, allocation rate, CPU quota và liên kết dashboard traces/logs. Tránh alert storm khi nhiều events cùng một nguyên nhân.
+**Actionable alerts need context:** firing “Full GC” alone is insufficient. Include JDK/GC mode, cause, heap snapshot, allocation rate, CPU quota, and links to trace/log dashboards. Avoid alert storms when multiple events stem from one cause.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-1. **“Shenandoah concurrent nên không có stop-the-world.”** Sai. Vẫn có pauses và đôi khi fallback STW.
-2. **“GC pause p99 thấp nghĩa là app không bị GC làm chậm.”** Sai. Mutator pacing/GC CPU có thể tăng end-to-end latency.
-3. **“Cứ có Degenerated GC là JVM bug.”** Không. Đây có thể là phản ứng với allocation failure/pressure; cần cause và heap metrics.
-4. **“Full GC luôn do memory leak.”** Sai. Có thể do pressure, fragmentation, cấu hình hoặc nguyên nhân khác; phải xem GC cause.
-5. **“GC cycle count tăng nghĩa collector không theo kịp.”** Chưa đủ; có thể phục vụ allocation rate cao ổn định.
-6. **“Một concurrent cycle 100 ms là 100 ms STW pause.”** Sai; phần concurrent chạy trong lúc app có thể tiếp tục.
-7. **“Heap used bằng live set.”** Không tại mọi thời điểm; có garbage chưa được thu hồi.
-8. **“GC có thể thu hồi object vẫn nằm trong cache reachable.”** Không; phải sửa retention/eviction.
-9. **“Tăng Xmx luôn chữa allocation stalls.”** Không nếu thiếu CPU, live set tăng vô hạn hoặc container thiếu RAM.
-10. **“Xmx bằng container limit là an toàn.”** Sai vì còn native/off-heap và overhead JVM.
-11. **“Bỏ pacing sẽ khiến Shenandoah nhanh hơn về mọi mặt.”** Không; có thể tăng allocation failure và Full GC.
-12. **“Tăng ConcGCThreads luôn làm API nhanh hơn.”** Không; cạnh tranh CPU có thể làm throughput và p99 xấu đi.
-13. **“Có thể so hai JDK khác version rồi quy mọi thay đổi cho collector.”** Sai; thay đổi compiler, runtime, GC implementation và defaults cùng lúc.
-14. **“JDK 25 mặc định Generational Shenandoah vì nó đã production.”** Sai theo tài liệu launcher hiện hành: cần chọn mode generational rõ ràng khi build hỗ trợ.
-15. **“Tìm thấy từ Pacing trong log là đủ định lượng app latency.”** Không; cần actual delay và request traces, phương pháp đo theo JDK.
-16. **“GC bean collectionTime=0 chứng minh GC không làm gì.”** Sai; độ phân giải/hợp đồng metrics không đủ.
-17. **“Hai workload cấp phát cùng MiB thì phải có GC cycles giống nhau.”** Sai; retention, timing, CPU/JIT và scheduling khác.
-18. **“Chỉ cần GC logs, không cần application metrics.”** Sai; SLO do ứng dụng, không phải GC log, quyết định.
-19. **“Mọi dự án nên ép xảy ra OOM/Full GC để kiểm thử Shenandoah.”** Không cần; có thể phân tích các dấu hiệu bằng load có giới hạn, mô hình và fault injection trong môi trường an toàn.
-20. **“Dùng nhiều cờ tuning bí truyền từ bài viết cũ sẽ tốt hơn default.”** Không có cơ sở; ưu tiên default heuristics và JDK documentation phù hợp.
+1. **“Shenandoah is concurrent so there is no stop-the-world.”** False. Pauses and occasional STW fallbacks still exist.
+2. **“Low GC pause p99 means the app isn't slowed by GC.”** False. Mutator pacing or GC CPU contention can raise end-to-end latency.
+3. **“Seeing Degenerated GC means a JVM bug.”** No. It can be a normal reaction to allocation failure/pressure; inspect cause and heap metrics.
+4. **“Full GC is always caused by a memory leak.”** False. Pressure, fragmentation, sizing, or other causes apply; inspect GC cause.
+5. **“Rising GC cycle count means the collector is falling behind.”** Not necessarily; it may simply be serving a steady high allocation rate.
+6. **“A 100 ms concurrent cycle is a 100 ms STW pause.”** False; concurrent work runs while the app continues.
+7. **“Heap used equals live set.”** Not at arbitrary instants; unreclaimed garbage is included.
+8. **“GC can reclaim objects still reachable in a cache.”** No; fix retention/eviction.
+9. **“Raising Xmx always fixes allocation stalls.”** Not if CPU is lacking, live set grows endlessly, or the container lacks RAM.
+10. **“Setting Xmx equal to the container limit is safe.”** False due to native/off-heap memory and JVM overhead.
+11. **“Disabling pacing makes Shenandoah faster in every way.”** No; it can trigger more allocation failures and Full GCs.
+12. **“Increasing ConcGCThreads always makes APIs faster.”** No; CPU contention can hurt throughput and p99.
+13. **“You can compare two different JDK versions and blame every difference on the collector.”** False; compilers, runtime, GC implementation, and defaults all change together.
+14. **“JDK 25 defaults to Generational Shenandoah because it is production.”** False per current launcher docs: specify generational mode explicitly on supporting builds.
+15. **“Seeing the word Pacing in logs suffices to quantify app latency.”** No; obtain actual delay data and request traces using JDK-appropriate methods.
+16. **“GC bean collectionTime=0 proves GC did nothing.”** False; timer resolution and metric contracts are insufficient for that claim.
+17. **“Two workloads allocating the same MiB must have identical GC cycles.”** False; retention, timing, CPU/JIT, and scheduling differ.
+18. **“GC logs alone are enough; application metrics aren't needed.”** False; SLOs are decided by the application, not GC logs.
+19. **“Every project should force OOM/Full GC to test Shenandoah.”** Unnecessary; analyze signs via bounded load, models, and fault injection in safe environments.
+20. **“Using obscure tuning flags from old blog posts beats defaults.”** Unfounded; prefer default heuristics and matching JDK documentation.
 
-## 16. Bài tập và câu trả lời
+## 16. Exercises and answers
 
-**Câu 1.** Shenandoah báo pause p99 rất ngắn nhưng HTTP p99 tăng 5 lần khi traffic burst. Có thể khẳng định không liên quan tới GC không?
+**Question 1.** Shenandoah reports very short pause p99, yet HTTP p99 jumps 5× during traffic bursts. Can you conclude GC is unrelated?
 
-**Đáp án:** **Không.** Pacing hoặc concurrent GC tranh CPU có thể tăng request latency dù STW pause nhỏ. Cần đối chiếu pacing/activity, allocation rate, heap headroom và traces.
+**Answer:** **No.** Pacing or concurrent GC CPU contention can raise request latency even with tiny STW pauses. Correlate pacing/activity, allocation rate, heap headroom, and traces.
 
-**Câu 2.** Trong log xuất hiện Degenerated GC kèm Allocation Failure. Đây có phải dấu hiệu collector có thể đã không kịp đáp ứng tốc độ cấp phát?
+**Question 2.** Logs show Degenerated GC alongside Allocation Failure. Is this a sign the collector may have failed to keep up with allocation speed?
 
-**Đáp án:** **Có, là dấu hiệu mạnh** trong bối cảnh đó. Nhưng cần kiểm tra workload, cause, heap live/used, GC timing và CPU; một sự kiện đơn lẻ không tự chứng minh leak hoặc lỗi collector.
+**Answer:** **Yes, it is a strong indicator** in that context. Still check workload, cause, live/used heap, GC timing, and CPU; an isolated event alone does not prove a leak or collector bug.
 
-**Câu 3.** Tại sao Full GC không giải phóng nhiều bộ nhớ nếu cache vẫn giữ hàng triệu đối tượng?
+**Question 3.** Why doesn't Full GC free much memory if a cache still holds millions of objects?
 
-**Đáp án:** GC không thu hồi objects còn reachable. Phải điều chỉnh cache eviction/TTL, bỏ references và giới hạn retention.
+**Answer:** GC never reclaims reachable objects. Adjust cache eviction/TTL, drop references, and bound retention.
 
-**Câu 4.** Heap max 512 MiB, used 430 MiB, nhu cầu 120 MiB trong 1 giây. Mô hình đơn giản báo gì?
+**Question 4.** Heap max 512 MiB, used 430 MiB, 1-second demand 120 MiB. What does the simple model report?
 
-**Đáp án:** Headroom thô = **82 MiB**, demand **120 MiB**, thiếu **38 MiB**, nên đặt cờ **pressure risk**. Đây không phải định luật dự đoán chính xác allocation failure của Shenandoah.
+**Answer:** Raw headroom = **82 MiB**, demand **120 MiB**, deficit **38 MiB**, flagging **pressure risk**. This is not a law predicting exact Shenandoah allocation failures.
 
-**Câu 5.** Hai workload cùng cấp phát 937,5 MiB payload nhưng ring giữ 8,0 và 64,0 MiB. Có thể kết luận workload giữ 64,0 MiB là một “memory leak” không?
+**Question 5.** Two workloads both allocate 937.5 MiB payload while the ring holds 8.0 and 64.0 MiB. Is the 64.0 MiB workload a “memory leak”?
 
-**Đáp án:** **Không.** Đây là retention **có chủ đích** trong ví dụ; cần xem vòng đời và yêu cầu nghiệp vụ. Cùng số bytes được tạo không đồng nghĩa cùng live set hoặc GC cost.
+**Answer:** **No.** That is **intentional** retention in the example; inspect lifecycles and business requirements. Identical total allocated bytes do not imply identical live sets or GC costs.
 
-**Câu 6.** Nhìn `GC bean: Shenandoah Pauses timeMs=0` có thể kết luận không có pause nào không?
+**Question 6.** Seeing `GC bean: Shenandoah Pauses timeMs=0`, can you conclude zero pauses occurred?
 
-**Đáp án:** **Không.** Metrics có độ phân giải và định nghĩa của provider; 0 ms có thể là làm tròn hoặc không phản ánh tất cả sự kiện. Xem logs/JFR cho từng pause.
+**Answer:** **No.** Metrics depend on resolution and provider definitions; 0 ms may reflect rounding or omit certain events. Check logs/JFR for individual pauses.
 
-**Câu 7.** Nếu `-Xmx` tăng làm giảm Degenerated GC nhưng container bắt đầu OOM kill, điều gì cần kiểm tra?
+**Question 7.** If raising `-Xmx` reduces Degenerated GC yet the container starts getting OOM killed, what should you inspect?
 
-**Đáp án:** RSS/cgroup peak cùng native/off-heap, thread stacks và memory budget. Heap không được dùng hết toàn bộ hạn mức container.
+**Answer:** Peak RSS/cgroup plus native/off-heap, thread stacks, and the overall memory budget. The heap cannot consume the entire container limit.
 
-**Câu 8.** Tại sao giảm số threads làm allocation có thể giúp collector bắt kịp?
+**Question 8.** Why can reducing the number of allocating threads help the collector catch up?
 
-**Đáp án:** Nó hạ peak allocation pressure, có thể giảm CPU contention và tăng thời gian cho concurrent phases; nhưng cũng có thể giảm throughput. Thử trong giới hạn SLO và đo đủ metrics.
+**Answer:** It lowers peak allocation pressure, can reduce CPU contention, and leaves more time for concurrent phases—though it may lower throughput. Test within SLO bounds and measure full metrics.
 
-**Câu 9.** Generational Shenandoah trên JDK 25 có phải được bật tự động khi dùng `-XX:+UseShenandoahGC`?
+**Question 9.** Is Generational Shenandoah in JDK 25 enabled automatically by `-XX:+UseShenandoahGC`?
 
-**Đáp án:** Theo tài liệu launcher JDK 25, default mode là `satb`; khi build hỗ trợ, dùng `-XX:ShenandoahGCMode=generational` để chọn generational. Chữ “product feature” không đồng nghĩa “default”.
+**Answer:** Per JDK 25 launcher docs, the default mode is `satb`; on supporting builds, pass `-XX:ShenandoahGCMode=generational` to select generational. “Product feature” does not mean “default.”
 
-**Câu 10.** Khi nào có thể dùng `-Xlog:gc+stats` để hỗ trợ chẩn đoán?
+**Question 10.** When can `-Xlog:gc+stats` help diagnostics?
 
-**Đáp án:** Khi bản JDK/build hỗ trợ các thống kê tương ứng, nó có thể cho summary về cycles, fallbacks hoặc pacing. Không coi tên/định dạng dòng output là hợp đồng ổn định xuyên tất cả phiên bản.
+**Answer:** When the JDK/build supports those statistics, it can print summaries of cycles, fallbacks, or pacing. Do not treat output line names or formats as a stable contract across all releases.
 
-**Câu 11.** Có nên xem CPU throttling là nguyên nhân độc lập có thể làm collector không theo kịp không?
+**Question 11.** Should CPU throttling be treated as an independent cause able to make the collector fall behind?
 
-**Đáp án:** **Có.** Concurrent GC cần CPU. Nếu quota thấp hoặc node saturated, một cycle có thể kéo dài, tăng áp lực headroom dù allocation rate không đổi.
+**Answer:** **Yes.** Concurrent GC needs CPU. With a low quota or saturated node, cycles stretch out and increase headroom pressure even if allocation rate stays unchanged.
 
-**Câu 12.** Chỉ một lần chạy demo `--load 120000 8192` có thể kết luận Shenandoah “không theo kịp” trên production workload không?
+**Question 12.** Can a single run of `--load 120000 8192` prove Shenandoah “cannot keep up” with a production workload?
 
-**Đáp án:** **Không.** Đây là workload ngắn để minh họa counters và logs, không có đủ warmup, request mix, nhiều trials hay SLO metrics. Chỉ kết luận từ đo đạc ứng dụng thật và correlation có kiểm soát.
+**Answer:** **No.** That is a brief workload illustrating counters and logs, lacking warm-up, request mix, repeated trials, or SLO metrics. Conclude only from real application measurements and controlled correlation.
 
-**Tiêu chí đạt:** Bạn có thể mô tả và xác minh các dấu hiệu **pacing → allocation failure → Degenerated/Full GC** (khi tương ứng với JDK mode), phân biệt pressure với retention, đọc được log/metrics và chọn biện pháp không làm tệ đi latency, throughput hoặc footprint.
+**Pass criterion:** You can describe and verify the progression **pacing → allocation failure → Degenerated/Full GC** (where applicable to the JDK mode), separate pressure from retention, interpret logs/metrics, and select fixes without degrading latency, throughput, or footprint.
 
-## 17. Nguồn chuẩn còn giá trị hiện nay
+## 17. Reliable sources still valid today
 
-- [OpenJDK JEP 379 – Shenandoah: A Low-Pause-Time Garbage Collector (Production)](https://openjdk.org/jeps/379): mốc production từ Java 15.
-- [OpenJDK JEP 404 – Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404): mốc phát triển generational ở JDK 24, không phải cờ khuyên dùng cho mọi phiên bản.
-- [OpenJDK JEP 521 – Generational Shenandoah](https://openjdk.org/jeps/521): JDK 25 chuyển generational mode thành product feature.
-- [OpenJDK Shenandoah Wiki – Shenandoah GC](https://wiki.openjdk.org/display/shenandoah/Main): khái niệm pacing, Degenerated, Full GC, heap và allocation pressure; đọc cùng tài liệu phiên bản thực tế.
-- [OpenJDK JDK – java launcher manual source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md): `-XX:+UseShenandoahGC`, `ShenandoahGCMode`, `ShenandoahGCHeuristics` và default hiện hành.
-- [Red Hat OpenJDK 25 – Generational Shenandoah](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_red_hat_build_of_openjdk_25.0.1/openjdk25-features): xác nhận JDK 25 cung cấp generational mode.
-- [Red Hat OpenJDK 21 – Shenandoah GC Basic Configuration](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/21/html/using_shenandoah_garbage_collector_with_red_hat_build_of_openjdk_21/shenandoah-gc-basic-configuration): cú pháp `-Xlog:gc`, `-Xlog:gc+ergo`, `-Xlog:gc+stats`; kiểm tra lại trên runtime thực.
-- [OpenJDK JEP 158 – Unified JVM Logging](https://openjdk.org/jeps/158): hệ thống logging với tags/levels/decorators.
-- [Java SE 25 – GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): count/time và giới hạn provider.
-- [Java SE 25 – MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/nonheap metrics qua MXBean.
-- [Java SE 25 – MemoryUsage](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): ý nghĩa used/committed/max.
-- [Java SE 25 – java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): JVM flags, recording và các tùy chọn runtime.
-- [Java Mission Control (OpenJDK)](https://openjdk.org/projects/jmc/): công cụ phân tích JFR/GC events, allocation và CPU.
-- [Java SE 25 – Java Flight Recorder API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/module-summary.html): cơ chế instrumentation còn được hỗ trợ.
+- [OpenJDK JEP 379 – Shenandoah: A Low-Pause-Time Garbage Collector (Production)](https://openjdk.org/jeps/379): Java 15 production milestone.
+- [OpenJDK JEP 404 – Generational Shenandoah (Experimental)](https://openjdk.org/jeps/404): JDK 24 generational milestone, not a recommended flag across releases.
+- [OpenJDK JEP 521 – Generational Shenandoah](https://openjdk.org/jeps/521): JDK 25 promotion of generational mode to a product feature.
+- [OpenJDK Shenandoah Wiki – Shenandoah GC](https://wiki.openjdk.org/display/shenandoah/Main): concepts of pacing, Degenerated, Full GC, heap, and allocation pressure; read alongside target-version docs.
+- [OpenJDK JDK – java launcher manual source](https://github.com/openjdk/jdk/blob/master/src/java.base/share/man/java.md): `-XX:+UseShenandoahGC`, `ShenandoahGCMode`, `ShenandoahGCHeuristics`, and current defaults.
+- [Red Hat OpenJDK 25 – Generational Shenandoah](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/25/html/release_notes_for_red_hat_build_of_openjdk_25.0.1/openjdk25-features): confirms JDK 25 supplies generational mode.
+- [Red Hat OpenJDK 21 – Shenandoah GC Basic Configuration](https://docs.redhat.com/en/documentation/red_hat_build_of_openjdk/21/html/using_shenandoah_garbage_collector_with_red_hat_build_of_openjdk_21/shenandoah-gc-basic-configuration): `-Xlog:gc`, `-Xlog:gc+ergo`, `-Xlog:gc+stats` syntax; re-verify on actual runtime.
+- [OpenJDK JEP 158 – Unified JVM Logging](https://openjdk.org/jeps/158): logging system with tags/levels/decorators.
+- [Java SE 25 – GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): counts/times and provider limitations.
+- [Java SE 25 – MemoryMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap/non-heap metrics via MXBean.
+- [Java SE 25 – MemoryUsage](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/MemoryUsage.html): meaning of used/committed/max.
+- [Java SE 25 – java command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): JVM flags, recordings, and runtime options.
+- [Java Mission Control (OpenJDK)](https://openjdk.org/projects/jmc/): tool for analyzing JFR/GC events, allocations, and CPU.
+- [Java SE 25 – Java Flight Recorder API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/module-summary.html): still-supported instrumentation mechanism.
 
-**Ghi nhớ:** Dấu hiệu Shenandoah không theo kịp không phải đơn thuần “GC chạy nhiều”. Cần nhìn **allocation rate, live set, heap headroom, pacing, allocation failures, Degenerated/Full GC, CPU và request latency** cùng thời gian. Khi collector thực sự bị đẩy sát giới hạn, cách xử lý bền vững thường bắt đầu từ **giảm lượng cấp phát/retention, kiểm soát burst và cung cấp heap/CPU headroom hợp lý**, sau đó mới tuning collector theo phiên bản JDK đã chọn.
+**Key takeaway:** Signs that Shenandoah is falling behind are not merely “GC runs often.” Examine **allocation rate, live set, heap headroom, pacing, allocation failures, Degenerated/Full GC, CPU, and request latency** together over time. When the collector is genuinely pushed to its limits, durable fixes usually start with **reducing allocations/retention, controlling bursts, and provisioning sensible heap/CPU headroom**, followed by tuning the collector for the chosen JDK version.

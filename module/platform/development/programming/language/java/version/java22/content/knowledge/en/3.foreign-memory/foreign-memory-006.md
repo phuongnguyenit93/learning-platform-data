@@ -1,64 +1,64 @@
-# MemoryLayout, StructLayout và SequenceLayout để mô tả cấu trúc dữ liệu native
+# MemoryLayout, StructLayout, and SequenceLayout for Describing Native Data Structures
 
-## Mục tiêu
+## Objectives
 
-Khi làm việc với Foreign Function & Memory API (FFM), Java có thể đọc và ghi dữ liệu nằm ngoài Java heap thông qua `MemorySegment`. Với một vùng nhớ đơn giản, ta có thể truy cập từng giá trị bằng `ValueLayout`. Nhưng khi vùng nhớ chứa cấu trúc phức tạp như một `struct` trong C hoặc một mảng các cấu trúc, việc tự tính từng offset rất dễ sai và khó bảo trì.
+When working with the Foreign Function & Memory API (FFM), Java can read and write data outside the Java heap through `MemorySegment`. For simple memory regions, each value can be accessed with `ValueLayout`. However, when memory contains complex structures such as a C `struct` or an array of structures, manually calculating every offset is error-prone and hard to maintain.
 
-`MemoryLayout` mô tả hình dạng của dữ liệu trong vùng nhớ. Ba khái niệm trọng tâm của bài học là:
+`MemoryLayout` describes the shape of data in memory. The three central concepts of this lesson are:
 
-- `MemoryLayout`: kiểu nền tảng để mô tả kích thước, căn chỉnh và cấu trúc dữ liệu.
-- `StructLayout`: mô tả các thành viên khác kiểu được đặt nối tiếp nhau, tương tự `struct` trong C.
-- `SequenceLayout`: mô tả một phần tử được lặp lại nhiều lần, tương tự mảng native.
+- `MemoryLayout`: the foundational type for describing size, alignment, and data structure.
+- `StructLayout`: describes members of different types placed consecutively, similar to a `struct` in C.
+- `SequenceLayout`: describes a repeated element layout, similar to a native array.
 
-FFM API đã là API chính thức từ JDK 22 theo JEP 454 và tiếp tục là API hiện hành trong Java SE 27. Các ví dụ trong bài sử dụng API ổn định, không cần bật preview.
+The FFM API has been an official API since JDK 22 per JEP 454 and remains the current API in Java SE 27. The examples in this article use the stable API without needing to enable preview features.
 
-## MemoryLayout mô tả điều gì?
+## What Does MemoryLayout Describe?
 
-Một memory layout mô tả cách diễn giải các byte trong một `MemorySegment`. Layout cung cấp thông tin để chương trình biết:
+A memory layout describes how to interpret the bytes in a `MemorySegment`. The layout provides information so the program knows:
 
-- Giá trị có kích thước bao nhiêu byte.
-- Vùng nhớ yêu cầu căn chỉnh ở mức nào.
-- Các trường nằm ở offset nào.
-- Một cấu trúc gồm những thành viên nào.
-- Một phần tử được lặp lại bao nhiêu lần.
+- How many bytes a value occupies.
+- What level of alignment the memory requires.
+- At which offset each field resides.
+- What members a structure contains.
+- How many times an element is repeated.
 
-Các layout là đối tượng bất biến và có thể tái sử dụng. Thông thường, nên khai báo layout dùng chung thành hằng `static final`.
+Layouts are immutable objects and can be reused. Typically, shared layouts should be declared as `static final` constants.
 
-### Các loại layout thường gặp
+### Common Layout Types
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| `ValueLayout` | Mô tả một giá trị đơn như số nguyên, số thực hoặc địa chỉ | `ValueLayout.JAVA_INT` |
-| `PaddingLayout` | Mô tả các byte đệm không mang dữ liệu ứng dụng | `MemoryLayout.paddingLayout(3)` |
-| `StructLayout` | Mô tả các thành viên khác kiểu được đặt nối tiếp | `MemoryLayout.structLayout(...)` |
-| `SequenceLayout` | Mô tả một layout phần tử lặp lại theo số lượng xác định | `MemoryLayout.sequenceLayout(10, elementLayout)` |
-| `UnionLayout` | Mô tả các thành viên dùng chung offset bắt đầu, tương tự `union` trong C | `MemoryLayout.unionLayout(...)` |
+| `ValueLayout` | Describes a single value such as an integer, floating-point number, or address | `ValueLayout.JAVA_INT` |
+| `PaddingLayout` | Describes padding bytes that carry no application data | `MemoryLayout.paddingLayout(3)` |
+| `StructLayout` | Describes members of different types laid out consecutively | `MemoryLayout.structLayout(...)` |
+| `SequenceLayout` | Describes an element layout repeated a fixed number of times | `MemoryLayout.sequenceLayout(10, elementLayout)` |
+| `UnionLayout` | Describes members sharing the same starting offset, similar to a `union` in C | `MemoryLayout.unionLayout(...)` |
 
-`StructLayout` và `SequenceLayout` đều là các dạng `MemoryLayout` phức hợp. Bài này tập trung vào cấu trúc và mảng, nên không đi sâu vào `UnionLayout`.
+Both `StructLayout` and `SequenceLayout` are composite forms of `MemoryLayout`. This article focuses on structs and arrays and does not cover `UnionLayout` in detail.
 
-## Kích thước và căn chỉnh
+## Size and Alignment
 
-Hai thuộc tính cần kiểm tra khi mô tả dữ liệu native là:
+Two properties to check when describing native data are:
 
-- `byteSize()`: tổng kích thước layout, tính bằng byte.
-- `byteAlignment()`: yêu cầu căn chỉnh của layout, tính bằng byte.
+- `byteSize()`: total size of the layout, in bytes.
+- `byteAlignment()`: alignment requirement of the layout, in bytes.
 
-Ví dụ:
+Example:
 
 ~~~java
 long intSize = ValueLayout.JAVA_INT.byteSize();       // 4
 long intAlignment = ValueLayout.JAVA_INT.byteAlignment(); // 4
 ~~~
 
-Với các value layout tiêu chuẩn, kích thước và căn chỉnh tự nhiên thường tương ứng với kiểu Java. Chẳng hạn `JAVA_INT` có kích thước 4 byte và căn chỉnh 4 byte. Kích thước của `ValueLayout.ADDRESS` phụ thuộc nền tảng vì con trỏ có thể có kích thước khác nhau trên các kiến trúc khác nhau.
+With standard value layouts, the size and natural alignment generally correspond to the Java type. For instance, `JAVA_INT` has a 4-byte size and 4-byte alignment. The size of `ValueLayout.ADDRESS` is platform-dependent because pointers can have different sizes across different architectures.
 
-Căn chỉnh là yêu cầu về địa chỉ bắt đầu của dữ liệu. Ví dụ, layout có căn chỉnh 4 byte yêu cầu địa chỉ truy cập là bội số của 4. Căn chỉnh phù hợp có thể ảnh hưởng đến hiệu năng và những kiểu truy cập mà `VarHandle` hỗ trợ.
+Alignment is a requirement on the starting address of data. For example, a layout with 4-byte alignment requires the access address to be a multiple of 4. Proper alignment can affect performance and the access modes supported by `VarHandle`.
 
-## StructLayout: mô tả một cấu trúc gồm nhiều trường
+## StructLayout: Describing a Structure with Multiple Fields
 
-`StructLayout` biểu diễn một nhóm thành viên được đặt nối tiếp nhau. Mỗi thành viên có thể là một `ValueLayout`, một `SequenceLayout`, một `StructLayout` khác hoặc một layout phức hợp khác.
+`StructLayout` represents a group of members laid out consecutively. Each member can be a `ValueLayout`, a `SequenceLayout`, another `StructLayout`, or another composite layout.
 
-Ví dụ, cấu trúc C sau có hai trường số nguyên:
+For example, the following C structure has two integer fields:
 
 ~~~c
 struct Point {
@@ -67,7 +67,7 @@ struct Point {
 };
 ~~~
 
-Có thể mô tả cấu trúc này bằng Java:
+This structure can be described in Java:
 
 ~~~java
 import java.lang.foreign.MemoryLayout;
@@ -80,18 +80,18 @@ static final StructLayout POINT = MemoryLayout.structLayout(
 ).withName("Point");
 ~~~
 
-Hai thành viên được đặt theo thứ tự khai báo:
+The two members are placed in declaration order:
 
-| Thành viên | Offset | Kích thước |
+| Member | Offset | Size |
 |---|---:|---:|
-| `x` | 0 | 4 byte |
-| `y` | 4 | 4 byte |
+| `x` | 0 | 4 bytes |
+| `y` | 4 | 4 bytes |
 
-Vì vậy, `POINT.byteSize()` bằng 8 byte và `POINT.byteAlignment()` bằng 4 byte.
+Therefore, `POINT.byteSize()` is 8 bytes and `POINT.byteAlignment()` is 4 bytes.
 
-### Đặt tên cho thành viên
+### Naming Members
 
-`withName("x")` gắn tên cho layout của một trường. Tên này có thể được dùng trong layout path để chọn trường cần truy cập:
+`withName("x")` attaches a name to a field's layout. This name can be used in a layout path to select the field to access:
 
 ~~~java
 long yOffset = POINT.byteOffset(
@@ -99,13 +99,13 @@ long yOffset = POINT.byteOffset(
 ); // 4
 ~~~
 
-Tên trường giúp code diễn đạt theo cấu trúc dữ liệu thay vì phải nhớ các offset số học. Nếu không cần truy cập theo tên, có thể chọn thành viên bằng chỉ số thông qua `groupElement(long)`.
+Field names allow code to express operations in terms of the data structure rather than remembering numeric offsets. If access by name is not needed, a member can be selected by index using `groupElement(long)`.
 
-### StructLayout không tự chèn padding theo ABI
+### StructLayout Does Not Automatically Insert ABI Padding
 
-Đây là điểm rất quan trọng khi mô tả cấu trúc C. `structLayout(...)` đặt các thành viên nối tiếp và kích thước của struct bằng tổng kích thước các thành viên. API không tự suy luận rồi chèn các khoảng đệm giống quy tắc của một compiler C cụ thể.
+This is a critical point when describing C structures. `structLayout(...)` places members back-to-back and the struct's size equals the sum of its members' sizes. The API does not infer and insert padding gaps according to a specific C compiler's rules.
 
-Ví dụ, xét cấu trúc C:
+For example, consider the C structure:
 
 ~~~c
 #include <stdint.h>
@@ -116,7 +116,7 @@ struct TaggedValue {
 };
 ~~~
 
-Trên ABI phổ biến có căn chỉnh `int8_t` là 1 byte và `int32_t` là 4 byte, compiler thường đặt `value` tại offset 4. Ba byte đệm xuất hiện giữa hai trường. Có thể mô tả khoảng đệm đó tường minh:
+On a common ABI where `int8_t` alignment is 1 byte and `int32_t` alignment is 4 bytes, the compiler typically places `value` at offset 4. Three bytes of padding appear between the two fields. That padding can be described explicitly:
 
 ~~~java
 import java.lang.foreign.MemoryLayout;
@@ -130,17 +130,17 @@ static final StructLayout TAGGED_VALUE = MemoryLayout.structLayout(
 ).withName("TaggedValue");
 ~~~
 
-Layout có các vị trí sau:
+The layout has the following positions:
 
-| Thành phần | Offset bắt đầu | Kích thước |
+| Component | Starting offset | Size |
 |---|---:|---:|
 | `kind` | 0 | 1 byte |
-| padding | 1 | 3 byte |
-| `value` | 4 | 4 byte |
+| padding | 1 | 3 bytes |
+| `value` | 4 | 4 bytes |
 
-Tổng kích thước là 8 byte. Căn chỉnh tự nhiên của struct là 4 byte vì thành viên có yêu cầu căn chỉnh lớn nhất là `JAVA_INT`.
+The total size is 8 bytes. The natural alignment of the struct is 4 bytes because the member with the largest alignment requirement is `JAVA_INT`.
 
-Padding ở cuối struct cũng có thể cần thiết để kích thước mỗi phần tử trong mảng thỏa mãn căn chỉnh của struct. Ví dụ minh họa sau mô tả một cấu trúc có `int8_t tag`, `int32_t count`, `int16_t flags`, theo ABI phổ biến có căn chỉnh tương ứng 1, 4 và 2 byte:
+Trailing padding at the end of a struct may also be necessary so that each element's size in an array satisfies the struct's alignment. The following illustrative example describes a structure with `int8_t tag`, `int32_t count`, `int16_t flags`, under a common ABI with alignments of 1, 4, and 2 bytes respectively:
 
 ~~~java
 static final StructLayout RECORD = MemoryLayout.structLayout(
@@ -152,31 +152,31 @@ static final StructLayout RECORD = MemoryLayout.structLayout(
 ).withName("Record");
 ~~~
 
-Các offset lần lượt là 0, 4 và 8; tổng kích thước là 12 byte. Padding cuối giữ cho kích thước phần tử là bội số của căn chỉnh 4 byte. Đây là ví dụ theo một ABI cụ thể, không phải quy tắc kích thước struct áp dụng cho mọi nền tảng.
+The offsets are 0, 4, and 8 respectively; the total size is 12 bytes. The trailing padding keeps the element size a multiple of the 4-byte alignment. This is an example for a specific ABI, not a struct sizing rule that applies across all platforms.
 
-Khi tích hợp với thư viện native, hãy xác định đúng ABI, compiler, kiến trúc và khai báo C thực tế. Quy tắc padding và căn chỉnh có thể khác giữa các nền tảng hoặc cấu hình compiler. Không nên suy luận layout native chỉ từ tên kiểu Java.
+When integrating with a native library, identify the exact ABI, compiler, architecture, and actual C declarations. Padding and alignment rules can vary across platforms or compiler configurations. Do not infer native layouts solely from Java type names.
 
-Nếu trường C dùng kiểu unsigned như `uint8_t` hoặc `uint16_t`, layout vẫn mô tả đúng số byte bằng `JAVA_BYTE` hoặc `JAVA_SHORT`, nhưng carrier Java tương ứng là kiểu có dấu. Khi cần giá trị số không dấu, hãy chuyển đổi bằng `Byte.toUnsignedInt(...)` hoặc `Short.toUnsignedInt(...)` sau khi đọc.
+If a C field uses an unsigned type such as `uint8_t` or `uint16_t`, the layout still describes the exact byte count using `JAVA_BYTE` or `JAVA_SHORT`, though the corresponding Java carrier is a signed type. When an unsigned numeric value is needed, convert using `Byte.toUnsignedInt(...)` or `Short.toUnsignedInt(...)` after reading.
 
-## SequenceLayout: mô tả mảng các phần tử cùng kiểu
+## SequenceLayout: Describing an Array of Same-Type Elements
 
-`SequenceLayout` mô tả một layout phần tử được lặp lại theo một số lượng xác định. Cách tạo cơ bản:
+`SequenceLayout` describes an element layout repeated a defined number of times. Basic creation:
 
 ~~~java
 SequenceLayout integers =
     MemoryLayout.sequenceLayout(10, ValueLayout.JAVA_INT);
 ~~~
 
-Layout trên mô tả 10 số nguyên liên tiếp. Mỗi phần tử có kích thước 4 byte, nên toàn bộ sequence có kích thước 40 byte.
+The layout above describes 10 consecutive integers. Each element has a size of 4 bytes, so the entire sequence has a size of 40 bytes.
 
-Các phương thức hữu ích:
+Useful methods:
 
-- `elementLayout()`: lấy layout của một phần tử.
-- `elementCount()`: lấy số lượng phần tử.
-- `withElementCount(n)`: tạo layout mới với số lượng phần tử khác.
-- `byteSize()`: lấy tổng kích thước của sequence.
+- `elementLayout()`: gets the layout of a single element.
+- `elementCount()`: gets the number of elements.
+- `withElementCount(n)`: creates a new layout with a different element count.
+- `byteSize()`: gets the total size of the sequence.
 
-Có thể mô tả mảng hai chiều bằng sequence lồng nhau:
+Two-dimensional arrays can be described using nested sequences:
 
 ~~~java
 SequenceLayout matrix = MemoryLayout.sequenceLayout(
@@ -185,20 +185,20 @@ SequenceLayout matrix = MemoryLayout.sequenceLayout(
 );
 ~~~
 
-Đây là mảng gồm 3 hàng, mỗi hàng có 4 giá trị `double`. Tổng kích thước là 3 × 4 × 8 = 96 byte.
+This is an array of 3 rows, each containing 4 `double` values. The total size is 3 × 4 × 8 = 96 bytes.
 
-### Mảng các struct
+### Array of Structs
 
-Khi kết hợp `SequenceLayout` với `StructLayout`, ta có thể mô tả một mảng các cấu trúc native:
+By combining `SequenceLayout` with `StructLayout`, we can describe an array of native structures:
 
 ~~~java
 static final SequenceLayout POINTS =
     MemoryLayout.sequenceLayout(10, POINT).withName("points");
 ~~~
 
-Nếu `POINT` có kích thước 8 byte, `POINTS` có kích thước 80 byte. Mỗi phần tử của sequence là một struct Point gồm hai trường `x` và `y`.
+If `POINT` has a size of 8 bytes, `POINTS` has a size of 80 bytes. Each element of the sequence is a `Point` struct containing two fields `x` and `y`.
 
-Có thể kiểm tra offset của trường `y` trong phần tử thứ ba (chỉ số 2):
+You can check the offset of field `y` in the third element (index 2):
 
 ~~~java
 long offset = POINTS.byteOffset(
@@ -207,17 +207,17 @@ long offset = POINTS.byteOffset(
 ); // 2 * 8 + 4 = 20
 ~~~
 
-Layout path bắt đầu từ sequence, chọn phần tử thứ ba, rồi chọn thành viên có tên `y`. Nhờ đó, code không phải tự tính offset bằng các phép nhân và cộng rải rác.
+The layout path starts from the sequence, selects the third element, and then selects the member named `y`. As a result, the code avoids scattered manual offset arithmetic with multiplications and additions.
 
-## Truy cập trường bằng VarHandle và layout path
+## Accessing Fields with VarHandle and Layout Paths
 
-`MemoryLayout.varHandle(...)` tạo một `VarHandle` để đọc hoặc ghi trường được chọn trong layout. Layout path mô tả đường đi qua cấu trúc:
+`MemoryLayout.varHandle(...)` creates a `VarHandle` to read or write the selected field in a layout. A layout path describes the path through the structure:
 
-- `PathElement.sequenceElement()`: chọn một phần tử bất kỳ trong sequence; chỉ số sẽ được truyền khi gọi VarHandle.
-- `PathElement.sequenceElement(index)`: chọn phần tử tại chỉ số cố định.
-- `PathElement.groupElement("field")`: chọn thành viên trong struct hoặc group theo tên.
+- `PathElement.sequenceElement()`: selects an arbitrary element in a sequence; the index will be passed when invoking the VarHandle.
+- `PathElement.sequenceElement(index)`: selects the element at a fixed index.
+- `PathElement.groupElement("field")`: selects a member in a struct or group by name.
 
-Ví dụ dưới đây tạo các VarHandle để truy cập `x` và `y` của từng phần tử trong mảng Point:
+The example below creates VarHandles to access `x` and `y` of each element in the `Point` array:
 
 ~~~java
 import java.lang.foreign.MemoryLayout;
@@ -238,25 +238,25 @@ static final VarHandle Y_HANDLE = POINTS.varHandle(
 );
 ~~~
 
-Do `sequenceElement()` là path element mở, VarHandle có các tọa độ `MemorySegment`, offset cơ sở và chỉ số phần tử. Có thể dùng nó như sau:
+Because `sequenceElement()` is an open path element, the VarHandle takes the coordinates `MemorySegment`, base offset, and element index. It can be used as follows:
 
 ~~~java
 X_HANDLE.set(segment, 0L, 2L, 100);
 int x = (int) X_HANDLE.get(segment, 0L, 2L);
 ~~~
 
-Trong đó:
+Where:
 
-- `segment` là vùng nhớ chứa mảng Point.
-- `0L` là offset cơ sở trong segment.
-- `2L` là chỉ số phần tử trong sequence.
-- `100` là giá trị cần ghi vào trường `x`.
+- `segment` is the memory region containing the `Point` array.
+- `0L` is the base offset within the segment.
+- `2L` is the element index in the sequence.
+- `100` is the value to write into field `x`.
 
-Có thể khai báo VarHandle thành `static final` để tái sử dụng, thay vì tạo lại handle trong mỗi lần đọc hoặc ghi.
+You can declare VarHandles as `static final` for reuse instead of recreating the handle on every read or write.
 
-## Ví dụ hoàn chỉnh: cấp phát và truy cập mảng Point native
+## Complete Example: Allocating and Accessing a Native Point Array
 
-Ví dụ sau tạo một vùng nhớ ngoài heap cho 10 struct Point, ghi hai tọa độ và đọc chúng lại. Layout được khai báo một lần, còn vòng đời bộ nhớ do `Arena` quản lý.
+The following example creates an off-heap memory region for 10 `Point` structs, writes both coordinates, and reads them back. The layouts are declared once, while memory lifetime is managed by `Arena`.
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -305,7 +305,7 @@ public class PointArrayExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Point(0): x=0, y=0
@@ -320,51 +320,51 @@ Point(8): x=8, y=80
 Point(9): x=9, y=90
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `POINT` mô tả một struct gồm hai số nguyên.
-2. `POINTS` mô tả 10 struct liên tiếp.
-3. Hai VarHandle chọn trường theo layout path, không cần tự tính offset.
-4. `arena.allocate(POINTS)` cấp phát đủ số byte và căn chỉnh theo layout.
-5. Khi thoát khỏi khối `try`, arena đóng và vùng nhớ được giải phóng; không tiếp tục sử dụng segment sau thời điểm đó.
+1. `POINT` describes a struct containing two integers.
+2. `POINTS` describes 10 consecutive structs.
+3. The two VarHandles select fields by layout path, eliminating manual offset calculations.
+4. `arena.allocate(POINTS)` allocates sufficient bytes and alignment according to the layout.
+5. Upon exiting the `try` block, the arena closes and the memory is released; do not continue using the segment after that point.
 
-Ví dụ dùng `Arena.ofConfined()` vì toàn bộ thao tác đọc/ghi diễn ra trên cùng luồng. Nếu cần chia sẻ segment cho nhiều luồng, hãy chọn arena có phạm vi chia sẻ phù hợp và tuân thủ các quy tắc đồng bộ dữ liệu.
+The example uses `Arena.ofConfined()` because all reads and writes occur on the same thread. If you need to share the segment across multiple threads, choose an arena with an appropriate shared scope and follow data synchronization rules.
 
-## Phân biệt StructLayout và SequenceLayout
+## Comparing StructLayout and SequenceLayout
 
-| Tiêu chí | StructLayout | SequenceLayout |
+| Criterion | StructLayout | SequenceLayout |
 |---|---|---|
-| Hình dạng | Nhóm các thành viên có thể khác kiểu | Lặp lại một layout phần tử |
-| Thứ tự | Thành viên nằm nối tiếp nhau | Phần tử nằm liên tiếp theo chỉ số |
-| Kích thước | Tổng kích thước các thành viên, bao gồm padding được khai báo | Kích thước phần tử nhân số lượng |
-| Tương đương thường gặp trong C | `struct` | Mảng |
-| Truy cập theo tên | Có thể dùng `groupElement("field")` | Không có tên trường riêng; chọn phần tử bằng `sequenceElement` |
-| Kết hợp | Có thể chứa sequence hoặc struct khác | Có thể lặp lại struct hoặc sequence khác |
+| Shape | Group of members that may have different types | Repetition of an element layout |
+| Ordering | Members lie consecutively | Elements lie sequentially by index |
+| Size | Sum of member sizes, including declared padding | Element size multiplied by count |
+| Common C equivalent | `struct` | Array |
+| Access by name | Can use `groupElement("field")` | No individual field names; select elements with `sequenceElement` |
+| Composition | Can contain sequences or other structs | Can repeat structs or other sequences |
 
-Trong thực tế, hai loại layout thường được kết hợp: `StructLayout` mô tả một bản ghi, còn `SequenceLayout` mô tả một mảng các bản ghi đó.
+In practice, the two layout types are often combined: `StructLayout` describes a single record, while `SequenceLayout` describes an array of those records.
 
-## Những lưu ý khi mô tả dữ liệu native
+## Important Considerations When Describing Native Data
 
-- **Khớp ABI:** Kích thước kiểu C, căn chỉnh và padding phụ thuộc nền tảng, compiler và ABI. Kiểm tra header, tài liệu thư viện hoặc mã binding được sinh từ header.
-- **Padding tường minh:** Thêm `MemoryLayout.paddingLayout(n)` tại đúng vị trí khi cấu trúc native có khoảng đệm. Đừng giả định `structLayout` tự chèn padding.
-- **Căn chỉnh:** Kiểm tra `byteAlignment()` và offset của các trường. Có thể dùng `withByteAlignment(n)` để mô tả ràng buộc căn chỉnh cần thiết; phương thức này không tự chèn byte đệm.
-- **Kiểu địa chỉ:** `ValueLayout.ADDRESS` có kích thước phụ thuộc nền tảng. Không mặc định mọi con trỏ đều có kích thước cố định trên mọi kiến trúc.
-- **Byte order:** Với dữ liệu native, dùng đúng byte order của ABI. Khi đọc định dạng nhị phân có quy định byte order riêng, có thể tạo value layout bằng `withOrder(ByteOrder.BIG_ENDIAN)` hoặc `withOrder(ByteOrder.LITTLE_ENDIAN)`.
-- **Bounds và lifetime:** Layout mô tả cấu trúc, nhưng không thay thế các kiểm tra phạm vi và vòng đời của `MemorySegment`. Segment vẫn chịu giới hạn kích thước và thời gian sống của arena.
-- **Không nhầm layout với đối tượng Java:** `StructLayout` không tạo ra một object Java hay tự chuyển đổi dữ liệu thành record/class. Nó chỉ mô tả cách diễn giải byte trong segment.
+- **ABI match:** C type sizes, alignment, and padding depend on the platform, compiler, and ABI. Inspect headers, library documentation, or binding code generated from headers.
+- **Explicit padding:** Insert `MemoryLayout.paddingLayout(n)` at the exact positions where the native structure has gaps. Do not assume `structLayout` automatically inserts padding.
+- **Alignment:** Check `byteAlignment()` and field offsets. You can use `withByteAlignment(n)` to specify required alignment constraints; this method does not insert padding bytes automatically.
+- **Address type:** `ValueLayout.ADDRESS` has a platform-dependent size. Do not assume all pointers have a fixed size across all architectures.
+- **Byte order:** For native data, use the ABI's byte order. When reading binary formats with a specified byte order, create a value layout with `withOrder(ByteOrder.BIG_ENDIAN)` or `withOrder(ByteOrder.LITTLE_ENDIAN)`.
+- **Bounds and lifetime:** Layouts describe structure, but they do not replace the bounds and lifetime checks of `MemorySegment`. Segments are still subject to size limits and the arena's lifetime.
+- **Do not confuse layouts with Java objects:** `StructLayout` does not create a Java object or automatically convert data into a record/class. It only describes how to interpret bytes within a segment.
 
-## Chọn layout theo cấu trúc dữ liệu
+## Choosing a Layout by Data Structure
 
-| Dữ liệu cần mô tả | Cách xây dựng |
+| Data to describe | How to construct |
 |---|---|
-| Một số nguyên native | `ValueLayout.JAVA_INT` |
-| Một struct có trường `x`, `y` | `MemoryLayout.structLayout(...)` |
-| Một mảng 100 số nguyên | `MemoryLayout.sequenceLayout(100, ValueLayout.JAVA_INT)` |
-| Một mảng 10 struct Point | `MemoryLayout.sequenceLayout(10, POINT)` |
-| Ma trận 3 × 4 số thực double | Sequence lồng nhau |
-| Struct có khoảng đệm giữa các trường | `structLayout` kết hợp `paddingLayout` |
+| A native integer | `ValueLayout.JAVA_INT` |
+| A struct with fields `x`, `y` | `MemoryLayout.structLayout(...)` |
+| An array of 100 integers | `MemoryLayout.sequenceLayout(100, ValueLayout.JAVA_INT)` |
+| An array of 10 `Point` structs | `MemoryLayout.sequenceLayout(10, POINT)` |
+| A 3 × 4 matrix of `double` values | Nested sequences |
+| A struct with gaps between fields | `structLayout` combined with `paddingLayout` |
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454 – Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [MemoryLayout – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemoryLayout.html)
@@ -373,4 +373,3 @@ Trong thực tế, hai loại layout thường được kết hợp: `StructLayo
 - [ValueLayout – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/ValueLayout.html)
 - [MemorySegment – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html)
 - [Oracle Core Libraries Guide, Java SE 27 – Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/27/core/foreign-function-and-memory-api.html)
-

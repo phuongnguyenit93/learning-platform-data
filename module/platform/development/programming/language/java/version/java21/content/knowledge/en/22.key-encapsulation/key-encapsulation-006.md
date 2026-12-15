@@ -1,60 +1,60 @@
-# Tạo Encapsulator từ public key và sinh encapsulation
+# Creating an Encapsulator from a Public Key and Generating an Encapsulation
 
-Java 21 giới thiệu API Key Encapsulation Mechanism (KEM) qua JEP 452. API này cho phép bên gửi dùng public key của bên nhận để tạo một shared secret key và một gói dữ liệu encapsulation. Bên gửi giữ secret key vừa tạo; bên nhận dùng private key tương ứng cùng gói encapsulation để khôi phục cùng secret key.
+Java 21 introduces the Key Encapsulation Mechanism (KEM) API via JEP 452. This API allows a sender to use the recipient's public key to generate a shared secret key and an encapsulation payload. The sender keeps the newly created secret key; the recipient uses the corresponding private key along with the encapsulation payload to recover the same secret key.
 
-Trong Java, `KEM.Encapsulator` đại diện cho thao tác đóng gói khóa dựa trên public key. Gọi `encapsulate()` để sinh kết quả gồm secret key, encapsulation bytes và tham số thuật toán nếu có. Bài này tập trung vào bước tạo Encapsulator và sinh encapsulation; phần decapsulation được dùng để minh họa cách bên nhận sử dụng dữ liệu được gửi.
+In Java, `KEM.Encapsulator` represents the key encapsulation operation based on a public key. Calling `encapsulate()` generates a result containing the secret key, encapsulation bytes, and algorithm parameters if any. This article focuses on creating the Encapsulator and generating the encapsulation; decapsulation is used to illustrate how the recipient consumes the transmitted data.
 
-## 1. KEM giải quyết việc gì?
+## 1. What Does KEM Solve?
 
-KEM là cơ chế thiết lập khóa bí mật bằng mật mã khóa công khai. Bên nhận tạo một cặp khóa public/private và công bố public key. Bên gửi dùng public key đó để tạo:
+KEM is a mechanism for establishing a secret key using public-key cryptography. The recipient generates a public/private key pair and publishes the public key. The sender uses that public key to produce:
 
-- **Shared secret key:** khóa bí mật mà bên gửi có ngay sau khi encapsulation.
-- **Encapsulation:** dữ liệu công khai cần gửi cho bên nhận để bên nhận có thể khôi phục cùng secret key.
-- **Parameters:** tham số thuật toán đi kèm nếu KEM provider sử dụng chúng.
+- **Shared secret key:** the secret key available to the sender immediately after encapsulation.
+- **Encapsulation:** public data that must be sent to the recipient so the recipient can recover the same secret key.
+- **Parameters:** accompanying algorithm parameters if the KEM provider uses them.
 
-Bên nhận dùng private key tương ứng và encapsulation bytes để decapsulate. Hai bên thu được cùng key material mà không gửi secret key trực tiếp qua mạng.
+The recipient uses the corresponding private key and the encapsulation bytes to decapsulate. Both parties obtain the same key material without sending the secret key directly over the network.
 
 ```text
-Bên nhận                              Bên gửi
----------                             --------
-Tạo key pair
-  public key -----------------------> Nhận public key đã xác thực
-  private key (giữ bí mật)             Tạo KEM.Encapsulator
+Recipient                             Sender
+---------                             ------
+Generate key pair
+  public key -----------------------> Receive authenticated public key
+  private key (kept secret)            Create KEM.Encapsulator
                                              |
                                              | encapsulate()
                                              v
                                       SecretKey + encapsulation
-  Nhận encapsulation <--------------- Gửi encapsulation
-  Tạo KEM.Decapsulator
+  Receive encapsulation <------------ Send encapsulation
+  Create KEM.Decapsulator
   decapsulate(encapsulation)
           |
           v
-     Cùng shared secret key
+     Same shared secret key
 ```
 
-KEM không tự mã hóa nội dung ứng dụng. Nó thiết lập khóa; ứng dụng thường dùng khóa đó với một thuật toán mã hóa đối xứng có xác thực (AEAD) để bảo vệ dữ liệu.
+KEM does not encrypt application content by itself. It establishes a key; the application typically uses that key with an authenticated symmetric encryption algorithm (AEAD) to protect data.
 
-## 2. Các thành phần chính trong Java 21
+## 2. Core Components in Java 21
 
-API nằm trong package `javax.crypto` và có các kiểu quan trọng:
+The API lives in the `javax.crypto` package and includes these key types:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `KEM` | Lấy implementation KEM từ provider và tạo Encapsulator/Decapsulator |
-| `KEM.Encapsulator` | Dùng public key để tạo shared secret key và encapsulation |
-| `KEM.Encapsulated` | Kết quả gồm `key()`, `encapsulation()` và `params()` |
-| `KEM.Decapsulator` | Dùng private key để khôi phục shared secret key từ encapsulation |
+| `KEM` | Obtains a KEM implementation from a provider and creates Encapsulators/Decapsulators |
+| `KEM.Encapsulator` | Uses a public key to generate a shared secret key and encapsulation |
+| `KEM.Encapsulated` | Result containing `key()`, `encapsulation()`, and `params()` |
+| `KEM.Decapsulator` | Uses a private key to recover the shared secret key from an encapsulation |
 
-Các bước ở phía gửi thường là:
+Steps on the sender side are typically:
 
-1. Lấy implementation bằng `KEM.getInstance(algorithm)`.
-2. Tạo Encapsulator bằng `kem.newEncapsulator(recipientPublicKey)`.
-3. Gọi `encapsulator.encapsulate()` để sinh kết quả.
-4. Giữ `result.key()` ở phía gửi và chuyển `result.encapsulation()` đến bên nhận.
+1. Obtain an implementation via `KEM.getInstance(algorithm)`.
+2. Create an Encapsulator via `kem.newEncapsulator(recipientPublicKey)`.
+3. Call `encapsulator.encapsulate()` to generate the result.
+4. Retain `result.key()` on the sender side and send `result.encapsulation()` to the recipient.
 
-## 3. Tạo cặp khóa của bên nhận
+## 3. Generating the Recipient's Key Pair
 
-Ví dụ dưới đây dùng X25519 làm thuật toán khóa công khai của bên nhận. JDK 21 cung cấp KeyPairGenerator cho X25519 và provider SunJCE hỗ trợ KEM `DHKEM` theo RFC 9180.
+The example below uses X25519 as the recipient's public-key algorithm. JDK 21 provides a KeyPairGenerator for X25519, and the SunJCE provider supports the `DHKEM` KEM per RFC 9180.
 
 ```java
 import java.security.KeyPair;
@@ -67,13 +67,13 @@ static KeyPair createRecipientKeyPair() throws Exception {
 }
 ```
 
-Trong hệ thống thật, bên nhận tạo key pair một lần theo vòng đời khóa phù hợp. Private key phải được bảo vệ trong keystore, HSM hoặc cơ chế quản lý khóa phù hợp; public key được phân phối qua một kênh có thể xác thực.
+In a real system, the recipient generates a key pair once according to an appropriate key lifecycle. The private key must be protected in a keystore, HSM, or suitable key management mechanism; the public key is distributed over an authenticatable channel.
 
-Không nhận public key từ một nguồn không đáng tin rồi lập tức encapsulate. Nếu kẻ tấn công thay public key bằng khóa của họ, bên gửi có thể thiết lập secret với kẻ tấn công thay vì bên nhận dự kiến.
+Do not accept a public key from an untrusted source and immediately encapsulate. If an attacker replaces the public key with their own key, the sender may establish a secret with the attacker instead of the intended recipient.
 
-## 4. Lấy implementation KEM
+## 4. Obtaining a KEM Implementation
 
-Dùng `KEM.getInstance("DHKEM")` để yêu cầu provider cung cấp implementation DHKEM:
+Use `KEM.getInstance("DHKEM")` to request a provider that supplies a DHKEM implementation:
 
 ```java
 import javax.crypto.KEM;
@@ -81,13 +81,13 @@ import javax.crypto.KEM;
 KEM kem = KEM.getInstance("DHKEM");
 ```
 
-`getInstance()` dùng cơ chế provider của Java Cryptography Architecture (JCA). Nếu runtime không có provider hỗ trợ tên thuật toán, lời gọi ném `NoSuchAlgorithmException`. Nếu public key không tương thích với KEM hoặc tham số đã chọn, việc tạo Encapsulator có thể thất bại với lỗi khóa hoặc tham số.
+`getInstance()` uses the Java Cryptography Architecture (JCA) provider mechanism. If the runtime has no provider supporting the algorithm name, the call throws `NoSuchAlgorithmException`. If the public key is incompatible with the chosen KEM or parameters, creating the Encapsulator can fail with a key or parameter error.
 
-Với JDK 21 tiêu chuẩn, SunJCE cung cấp `DHKEM` theo RFC 9180 cho các nhóm được provider hỗ trợ, gồm X25519, X448 và các nhóm elliptic-curve tương ứng. Khả năng thực tế vẫn phụ thuộc provider và cấu hình runtime; khi dùng provider bên thứ ba, kiểm tra tài liệu của provider đó.
+With standard JDK 21, SunJCE provides `DHKEM` per RFC 9180 for provider-supported groups, including X25519, X448, and the corresponding elliptic-curve groups. Actual capabilities still depend on the provider and runtime configuration; when using a third-party provider, check that provider's documentation.
 
-## 5. Tạo Encapsulator từ public key
+## 5. Creating an Encapsulator from a Public Key
 
-`KEM.newEncapsulator(PublicKey)` tạo một `KEM.Encapsulator` gắn với public key của bên nhận:
+`KEM.newEncapsulator(PublicKey)` creates a `KEM.Encapsulator` bound to the recipient's public key:
 
 ```java
 import java.security.PublicKey;
@@ -99,9 +99,9 @@ static KEM.Encapsulator createEncapsulator(
 }
 ```
 
-Public key quyết định người nhận có thể decapsulate được kết quả hay không. Bên gửi không cần và không được yêu cầu private key của bên nhận.
+The public key determines who can decapsulate the result. The sender does not need, and must never request, the recipient's private key.
 
-Có thể cung cấp `SecureRandom` tường minh nếu ứng dụng cần kiểm soát nguồn ngẫu nhiên của provider:
+You can provide an explicit `SecureRandom` if the application needs to control the provider's randomness source:
 
 ```java
 import java.security.PublicKey;
@@ -112,11 +112,11 @@ KEM.Encapsulator encapsulator = kem.newEncapsulator(
         recipientPublicKey, new SecureRandom());
 ```
 
-Thông thường, overload không nhận `SecureRandom` là đủ để provider sử dụng nguồn ngẫu nhiên mặc định phù hợp. Chỉ truyền nguồn ngẫu nhiên riêng khi có yêu cầu rõ ràng và đã hiểu cách provider sử dụng nó.
+Normally, the overload without `SecureRandom` is sufficient for the provider to use an appropriate default randomness source. Only pass a custom randomness source when explicitly required and after understanding how the provider uses it.
 
-## 6. Sinh encapsulation bằng encapsulate()
+## 6. Generating an Encapsulation with encapsulate()
 
-Gọi `encapsulate()` để tạo shared secret key và encapsulation message:
+Call `encapsulate()` to produce the shared secret key and encapsulation message:
 
 ```java
 import javax.crypto.KEM;
@@ -129,21 +129,21 @@ byte[] encapsulation = result.encapsulation();
 var parameters = result.params();
 ```
 
-Ba thành phần của kết quả có ý nghĩa khác nhau:
+The three components of the result have different meanings:
 
-- `key()` trả về `SecretKey` chứa shared secret ở phía gửi. Đây là dữ liệu bí mật và phải được bảo vệ.
-- `encapsulation()` trả về byte array có thể gửi cho bên nhận. Bản thân encapsulation không phải shared secret key.
-- `params()` trả về tham số thuật toán được dùng trong lần encapsulation; có thể là `null` nếu thuật toán không cần tham số bổ sung.
+- `key()` returns the `SecretKey` containing the shared secret on the sender side. This is confidential data and must be protected.
+- `encapsulation()` returns a byte array that can be sent to the recipient. The encapsulation itself is not the shared secret key.
+- `params()` returns the algorithm parameters used during encapsulation; it may be `null` if the algorithm needs no additional parameters.
 
-Encapsulation bytes phải được truyền nguyên vẹn đến bên nhận. Nếu lưu hoặc truyền qua JSON, cần mã hóa nhị phân sang định dạng như Base64 và giải mã chính xác trước khi decapsulate.
+The encapsulation bytes must be delivered intact to the recipient. If stored or transmitted via JSON, encode the binary data into a format like Base64 and decode it accurately before decapsulating.
 
-Nếu ứng dụng cần một `SecretKey` có thuật toán và độ dài cụ thể, `Encapsulator` có overload `encapsulate(int from, int to, String algorithm)`. Hai chỉ số xác định đoạn byte của shared secret được dùng để tạo key; `to` là cận không bao gồm. Bên nhận phải gọi overload `decapsulate(encapsulation, from, to, algorithm)` với cùng đoạn và cùng tên thuật toán.
+If the application needs a `SecretKey` with a specific algorithm and length, `Encapsulator` offers the overload `encapsulate(int from, int to, String algorithm)`. The two indices select the slice of bytes from the shared secret used to construct the key; `to` is the exclusive upper bound. The recipient must call the overload `decapsulate(encapsulation, from, to, algorithm)` with the same slice and the same algorithm name.
 
 ```java
-// Với DHKEM/X25519, secretSize() cho biết số byte shared secret.
+// For DHKEM/X25519, secretSize() indicates the number of shared secret bytes.
 int secretSize = encapsulator.secretSize();
 
-// Chọn 16 byte để tạo khóa AES-128.
+// Select 16 bytes to construct an AES-128 key.
 if (secretSize < 16) {
     throw new IllegalStateException("KEM secret is too short");
 }
@@ -152,16 +152,16 @@ SecretKey aesKey = result.key();
 byte[] encapsulation = result.encapsulation();
 ```
 
-Ở phía nhận, dùng đúng `0`, `16` và `AES` khi decapsulate. Không tự cắt hoặc băm `SecretKey.getEncoded()` để tạo khóa; hãy dùng overload của KEM hoặc một KDF được chuẩn hóa cho mục tiêu dẫn xuất khóa.
+On the receiver side, use the exact `0`, `16`, and `AES` when decapsulating. Do not manually slice or hash `SecretKey.getEncoded()` to create keys; use the KEM overloads or a standardized KDF for key derivation.
 
 ```java
 SecretKey receiverAesKey = decapsulator.decapsulate(
         encapsulation, 0, 16, "AES");
 ```
 
-## 7. Ví dụ hoàn chỉnh ở phía gửi
+## 7. Complete Sender-Side Example
 
-Ví dụ tạo key pair X25519 cho bên nhận, tạo Encapsulator từ public key và sinh encapsulation:
+The example generates an X25519 key pair for the recipient, creates an Encapsulator from the public key, and generates an encapsulation:
 
 ```java
 import java.security.KeyPair;
@@ -171,18 +171,18 @@ import javax.crypto.SecretKey;
 
 public class KemSenderDemo {
     public static void main(String[] args) throws Exception {
-        // Mô phỏng public/private key đã được tạo ở phía nhận.
+        // Simulate a public/private key pair generated on the recipient side.
         KeyPairGenerator generator = KeyPairGenerator.getInstance("X25519");
         KeyPair recipientKeys = generator.generateKeyPair();
 
-        // Lấy KEM implementation.
+        // Obtain the KEM implementation.
         KEM kem = KEM.getInstance("DHKEM");
 
-        // Tạo Encapsulator từ public key của bên nhận.
+        // Create an Encapsulator from the recipient's public key.
         KEM.Encapsulator encapsulator =
                 kem.newEncapsulator(recipientKeys.getPublic());
 
-        // Sinh shared secret key và encapsulation bytes.
+        // Generate the shared secret key and encapsulation bytes.
         KEM.Encapsulated result = encapsulator.encapsulate();
         SecretKey senderKey = result.key();
         byte[] encapsulation = result.encapsulation();
@@ -191,17 +191,17 @@ public class KemSenderDemo {
         System.out.println("Encapsulation bytes: " + encapsulation.length);
         System.out.println("Secret key algorithm: " + senderKey.getAlgorithm());
 
-        // Gửi encapsulation đến bên nhận qua giao thức ứng dụng.
-        // senderKey được giữ bí mật ở phía gửi.
+        // Send encapsulation to the recipient via the application protocol.
+        // senderKey is kept secret on the sender side.
     }
 }
 ```
 
-Ví dụ tạo key pair tại cùng chương trình chỉ nhằm minh họa luồng dữ liệu. Trong hệ thống thực tế, bên gửi nhận public key đã được xác thực từ bên nhận; private key ở phía nhận không được gửi cho bên gửi.
+Generating the key pair in the same program is solely to illustrate the data flow. In a real system, the sender obtains an authenticated public key from the recipient; the private key on the recipient side is never sent to the sender.
 
-## 8. Bên nhận sử dụng encapsulation như thế nào?
+## 8. How Does the Recipient Use the Encapsulation?
 
-Bên nhận tạo `KEM.Decapsulator` từ private key tương ứng, sau đó gọi `decapsulate()` với encapsulation bytes nhận được:
+The recipient creates a `KEM.Decapsulator` from the corresponding private key, then calls `decapsulate()` with the received encapsulation bytes:
 
 ```java
 import java.security.PrivateKey;
@@ -218,11 +218,11 @@ static SecretKey recoverSecret(
 }
 ```
 
-Bên gửi và bên nhận sẽ có hai object `SecretKey` riêng, nhưng key material được tạo ra tương ứng với cùng một shared secret. Không so sánh object bằng `==`; đó là hai object khác nhau trong hai phía.
+The sender and recipient will have two separate `SecretKey` objects, but the generated key material corresponds to the same shared secret. Do not compare objects using `==`; they are distinct objects on each side.
 
-Để kiểm thử trong môi trường demo, có thể so sánh encoded key material nếu provider cho phép export. Không log, in ra console hoặc lưu encoded secret key trong ứng dụng thật.
+For testing in a demo environment, you can compare encoded key material if the provider allows exporting. Never log, print to the console, or persist encoded secret keys in real applications.
 
-## 9. Kiểm tra hai phía trong một ví dụ
+## 9. Verifying Both Sides in One Example
 
 ```java
 import java.security.KeyPair;
@@ -249,7 +249,7 @@ public class KemRoundTripDemo {
                 receiverKem.newDecapsulator(recipientKeys.getPrivate());
         SecretKey receiverKey = decapsulator.decapsulate(message);
 
-        // Chỉ dùng phép so sánh encoded key trong ví dụ kiểm thử.
+        // Only compare encoded keys in a test/demo example.
         boolean same = MessageDigest.isEqual(
                 senderKey.getEncoded(), receiverKey.getEncoded());
         System.out.println("Same shared secret: " + same);
@@ -257,70 +257,70 @@ public class KemRoundTripDemo {
 }
 ```
 
-`MessageDigest.isEqual()` so sánh hai byte array theo cách giảm rủi ro timing leak so với tự viết vòng lặp dừng ở byte khác nhau. Trong ứng dụng production, ưu tiên giữ key ở dạng `SecretKey` và dùng trực tiếp với API mật mã; không cần export key chỉ để so sánh.
+`MessageDigest.isEqual()` compares two byte arrays in a way that reduces timing leak risk compared to writing a manual loop that stops at the first differing byte. In production applications, prefer keeping the key as a `SecretKey` and passing it directly to cryptographic APIs; there is no need to export the key merely to compare it.
 
-## 10. Encapsulator và dữ liệu được truyền đi
+## 10. The Encapsulator and Transmitted Data
 
-Bên gửi cần phân biệt rõ dữ liệu nào được giữ bí mật và dữ liệu nào được gửi:
+The sender must clearly distinguish between data kept secret and data transmitted:
 
-| Dữ liệu | Có thể gửi qua kênh công khai? | Xử lý |
+| Data | Can Be Sent Over a Public Channel? | Handling |
 |---|---|---|
-| Recipient public key | Có, nhưng phải xác thực nguồn và tính toàn vẹn | Phân phối qua chứng thư, cấu hình tin cậy hoặc cơ chế xác thực khóa |
-| Encapsulation bytes | Có | Gửi cho đúng bên giữ private key tương ứng |
-| `SecretKey` từ `result.key()` | Không | Giữ trong bộ nhớ an toàn và dùng cho mã hóa/giải mã đối xứng |
-| Recipient private key | Không | Chỉ lưu ở phía nhận trong kho khóa được bảo vệ |
-| `params()` | Tùy thuật toán và giao thức | Truyền cùng metadata cần thiết nếu decapsulator yêu cầu |
+| Recipient public key | Yes, but source and integrity must be authenticated | Distribute via certificates, trusted configuration, or key authentication mechanisms |
+| Encapsulation bytes | Yes | Send to the party holding the corresponding private key |
+| `SecretKey` from `result.key()` | No | Keep in secure memory and use for symmetric encryption/decryption |
+| Recipient private key | No | Store only on the recipient side in a protected keystore |
+| `params()` | Depends on algorithm and protocol | Transmit with required metadata if the decapsulator requires it |
 
-Không gửi secret key qua mạng cùng encapsulation. Nếu làm vậy, mục tiêu của KEM bị phá vỡ.
+Never send the secret key over the network alongside the encapsulation. Doing so defeats the entire purpose of KEM.
 
-## 11. Lựa chọn thuật toán và tham số
+## 11. Selecting Algorithms and Parameters
 
-`KEM.getInstance("DHKEM")` chọn thuật toán KEM do provider cung cấp. Public key và tham số phải tương thích với implementation đó.
+`KEM.getInstance("DHKEM")` selects a KEM algorithm supplied by a provider. The public key and parameters must be compatible with that implementation.
 
-- Với ví dụ Java 21, `X25519` là lựa chọn phổ biến để minh họa DHKEM.
-- Một số provider hỗ trợ các nhóm khác như X448 hoặc NIST elliptic curves; danh sách cụ thể phụ thuộc provider.
-- Không tự chuyển public key của thuật toán này sang một KEM khác nếu provider không hỗ trợ cặp thuật toán đó.
-- Nếu dùng overload `newEncapsulator(publicKey, params)`, tham số phải đúng loại và phù hợp với public key/KEM implementation.
-- Ghi nhận tên KEM, nhóm khóa và các tham số giao thức để bên nhận chọn cách decapsulate tương ứng.
+- For Java 21 examples, `X25519` is a common choice to illustrate DHKEM.
+- Some providers support other groups such as X448 or NIST elliptic curves; the exact list depends on the provider.
+- Do not manually convert a public key from one algorithm to another KEM if the provider does not support that pairing.
+- If using the `newEncapsulator(publicKey, params)` overload, the parameters must be of the right type and compatible with the public key/KEM implementation.
+- Record the KEM name, key group, and protocol parameters so the recipient knows how to decapsulate correspondingly.
 
-Đừng hard-code một thuật toán chỉ vì nó có trong một máy phát triển. Hãy xác minh thuật toán và provider trên runtime triển khai, đặc biệt khi ứng dụng chạy trong môi trường FIPS hoặc dùng provider mật mã được quản lý riêng.
+Do not hard-code an algorithm merely because it exists on a developer's machine. Verify the algorithm and provider on the deployment runtime, especially when the application runs in FIPS environments or uses managed cryptographic providers.
 
-## 12. Lưu ý bảo mật khi tạo Encapsulator
+## 12. Security Notes When Creating an Encapsulator
 
-1. **Xác thực public key:** KEM không tự xác minh public key thuộc về đúng người nhận. Dùng chứng thư, pinning hoặc cơ chế xác thực phù hợp.
-2. **Giữ private key an toàn:** private key chỉ được dùng ở phía decapsulate và phải được bảo vệ khỏi truy cập trái phép.
-3. **Không tiết lộ shared secret:** không ghi `SecretKey.getEncoded()` vào log, exception hoặc telemetry.
-4. **Không nhầm encapsulation với ciphertext:** encapsulation không chứa trực tiếp dữ liệu ứng dụng đã mã hóa.
-5. **Dùng AEAD sau KEM:** dùng shared secret theo thiết kế giao thức để tạo hoặc sử dụng khóa đối xứng cho AES-GCM hoặc ChaCha20-Poly1305.
-6. **Xác thực giao thức:** KEM đơn lẻ không cung cấp xác thực danh tính người gửi, chống replay hoặc quản lý phiên đầy đủ.
-7. **Không tự thiết kế KDF:** khi cần dẫn xuất nhiều khóa hoặc gắn context, dùng KDF và cấu trúc giao thức được chuẩn hóa, chẳng hạn HPKE (RFC 9180), thay vì tự nối byte hoặc hash tùy tiện.
+1. **Authenticate the public key:** KEM does not automatically verify that a public key belongs to the intended recipient. Use certificates, pinning, or appropriate authentication mechanisms.
+2. **Keep the private key safe:** the private key must only be used on the decapsulation side and must be protected from unauthorized access.
+3. **Never expose the shared secret:** do not write `SecretKey.getEncoded()` to logs, exceptions, or telemetry.
+4. **Do not confuse encapsulation with ciphertext:** the encapsulation does not directly contain encrypted application data.
+5. **Use AEAD after KEM:** use the shared secret per protocol design to derive or supply a symmetric key for AES-GCM or ChaCha20-Poly1305.
+6. **Authenticate the protocol:** KEM alone does not provide sender identity authentication, replay protection, or full session management.
+7. **Do not invent a custom KDF:** when deriving multiple keys or binding context, use a standardized KDF and protocol structure, such as HPKE (RFC 9180), rather than concatenating bytes or hashing ad hoc.
 
-KEM là một primitive mật mã. Một giao thức an toàn cần định nghĩa thêm xác thực, dẫn xuất khóa, nonce, AEAD, định dạng thông điệp, chống replay và vòng đời khóa.
+KEM is a cryptographic primitive. A secure protocol must also define authentication, key derivation, nonces, AEAD, message formatting, replay protection, and key lifecycle.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Vấn đề | Nguyên nhân có thể | Hướng xử lý |
+| Issue | Possible Cause | Resolution |
 |---|---|---|
-| `NoSuchAlgorithmException` | Provider không hỗ trợ tên KEM yêu cầu | Kiểm tra provider, tên thuật toán và phiên bản runtime |
-| `InvalidKeyException` | Public key không phù hợp với KEM hoặc nhóm tham số | Dùng key pair đúng loại và đúng thuật toán |
-| `InvalidAlgorithmParameterException` | Tham số truyền vào không tương thích | Kiểm tra `AlgorithmParameterSpec` theo provider |
-| Bên nhận không khôi phục được cùng secret | Sai private key, sai encapsulation hoặc không đồng nhất thuật toán/tham số | Xác minh cặp khóa, dữ liệu truyền và cấu hình KEM |
-| Public key bị thay thế | Không xác thực nguồn public key | Xác thực public key trước khi tạo Encapsulator |
+| `NoSuchAlgorithmException` | Provider does not support the requested KEM name | Check the provider, algorithm name, and runtime version |
+| `InvalidKeyException` | Public key is unsuitable for the KEM or parameter group | Use a key pair of the right type and algorithm |
+| `InvalidAlgorithmParameterException` | Passed parameters are incompatible | Check `AlgorithmParameterSpec` against provider documentation |
+| Recipient cannot recover the same secret | Wrong private key, wrong encapsulation, or mismatched algorithm/parameters | Verify the key pair, transmitted data, and KEM configuration |
+| Public key is substituted | Public key source was not authenticated | Authenticate the public key before creating the Encapsulator |
 
-Không xử lý lỗi bằng cách thử lần lượt các private key không liên quan hoặc hạ xuống thuật toán yếu hơn. Cấu hình sai phải được phát hiện và xử lý rõ ràng.
+Do not handle errors by sequentially trying unrelated private keys or downgrading to a weaker algorithm. Misconfigurations must be detected and handled explicitly.
 
-## 14. Biên dịch với Java 21
+## 14. Compiling with Java 21
 
-KEM API được hoàn thiện trong Java 21 qua JEP 452. Có thể biên dịch ví dụ với release 21 mà không bật Preview:
+The KEM API is finalized in Java 21 via JEP 452. You can compile examples with release 21 without enabling Preview features:
 
 ```bash
 javac --release 21 -d out src/KemRoundTripDemo.java
 java -cp out KemRoundTripDemo
 ```
 
-API nằm trong module `java.base` thuộc package `javax.crypto`, nên không cần thêm module bên ngoài. Runtime phải có provider hỗ trợ thuật toán KEM và nhóm khóa đang dùng.
+The API resides in the `java.base` module under the `javax.crypto` package, so no external modules are required. The runtime must include a provider supporting the KEM algorithm and key group being used.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [JEP 452 — Key Encapsulation Mechanism API](https://openjdk.org/jeps/452)
 - [Java SE 21 API — KEM](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/KEM.html)

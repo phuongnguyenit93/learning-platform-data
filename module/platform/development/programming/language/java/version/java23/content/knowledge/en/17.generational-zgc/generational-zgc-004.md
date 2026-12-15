@@ -1,151 +1,151 @@
-# Thu gom đồng thời và mục tiêu giảm thời gian dừng
+# Concurrent Collection and the Goal of Reducing Pause Times
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ZGC thực hiện phần lớn công việc thu gom khi các luồng ứng dụng vẫn chạy.
-- Nhận biết ba điểm dừng đồng bộ chính: `Pause Mark Start`, `Pause Mark End` và `Pause Relocate Start`.
-- Mô tả các pha concurrent mark, chuẩn bị relocation và concurrent relocate.
-- Hiểu vai trò của load barrier và store barrier trong Generational ZGC.
-- Đọc log để phân biệt thời gian ứng dụng bị dừng với thời gian GC làm việc đồng thời.
-- Hiểu mục tiêu latency của ZGC và giới hạn của tuyên bố về thời gian pause.
-- Phân biệt cơ chế ZGC với chu kỳ thu gom và pause-time goal của G1.
+- Explain why ZGC performs most collection work while application threads continue running.
+- Recognize the three main synchronization pauses: `Pause Mark Start`, `Pause Mark End`, and `Pause Relocate Start`.
+- Describe the concurrent mark, relocation preparation, and concurrent relocate phases.
+- Understand the role of load barriers and store barriers in Generational ZGC.
+- Read logs to distinguish application pause time from concurrent GC work time.
+- Understand ZGC's latency goals and the limits of pause-time claims.
+- Distinguish ZGC's mechanism from G1's collection cycle and pause-time goal.
 
-## Trạng thái ZGC trong JDK hiện hành
+## Status of ZGC in Current JDKs
 
-ZGC là bộ thu gom rác độ trễ thấp của HotSpot. Điểm thiết kế quan trọng là phần lớn công việc tốn kém — đánh dấu đối tượng còn sống, chuẩn bị vùng cần di chuyển và di chuyển đối tượng — được thực hiện đồng thời với các luồng ứng dụng (*mutator threads*). Ứng dụng vẫn có thể tiếp tục thực thi trong phần lớn thời gian GC xử lý heap.
+ZGC is HotSpot's low-latency garbage collector. A key design point is that most of the expensive work—marking live objects, preparing regions to relocate, and relocating objects—is performed concurrently with application threads (*mutator threads*). The application can continue executing during most of the time GC processes the heap.
 
-Từ JDK 21, ZGC có chế độ phân thế hệ qua JEP 439. JDK 23 chuyển chế độ phân thế hệ thành mặc định khi chọn ZGC qua JEP 474; JDK 24 loại bỏ chế độ không phân thế hệ qua JEP 490. Vì vậy, trên JDK 27, ZGC chỉ còn Generational ZGC. Không cần và không nên thêm cờ `-XX:+ZGenerational` vào cấu hình hiện hành.
+Starting in JDK 21, ZGC had a generational mode via JEP 439. JDK 23 made generational mode the default when ZGC is selected via JEP 474; JDK 24 removed non-generational mode via JEP 490. Therefore, on JDK 27, ZGC is strictly Generational ZGC. You should not and need not add the `-XX:+ZGenerational` flag to current configurations.
 
-Tài liệu Java SE 27 mô tả ZGC là collector độ trễ thấp, thực hiện các công việc GC tốn kém đồng thời và có thời gian pause không phụ thuộc vào kích thước heap. Tài liệu lệnh `java` mô tả mục tiêu pause tối đa ở mức vài mili giây, với một chi phí throughput nhất định. Đây là đặc tính thiết kế và mục tiêu hiệu năng; nó không phải cam kết thời gian dừng tối đa cho mọi lần chạy hoặc mọi môi trường.
+Java SE 27 documentation describes ZGC as a low-latency collector that performs expensive GC work concurrently and has pause times independent of heap size. The `java` command documentation describes a maximum pause goal on the order of a few milliseconds, at a certain throughput cost. These are design characteristics and performance goals; they are not guarantees of maximum pause time for every run or every environment.
 
-## Vì sao ZGC cần làm việc đồng thời?
+## Why Does ZGC Need to Work Concurrently?
 
-Với một collector dừng ứng dụng để thực hiện toàn bộ công việc, thời gian ứng dụng không tiến triển có thể tăng theo lượng dữ liệu cần đánh dấu hoặc di chuyển. Điều đó gây rủi ro cho dịch vụ có yêu cầu phản hồi chặt, nhất là khi heap lớn.
+With a collector that stops the application to perform all of its work, the time the application cannot make progress can grow with the volume of data that must be marked or moved. That poses a risk to services with strict responsiveness requirements, especially with large heaps.
 
-ZGC chuyển phần lớn công việc này sang các GC worker chạy song song với ứng dụng. Để việc đó an toàn, ZGC phối hợp với các luồng ứng dụng bằng cơ chế barrier:
+ZGC shifts most of this work to GC workers running in parallel with the application. To make that safe, ZGC coordinates with application threads using barrier mechanisms:
 
-- **Load barrier** kiểm tra tham chiếu khi ứng dụng đọc object reference. Nếu tham chiếu cần được cập nhật sau khi object di chuyển, barrier có thể tìm vị trí mới và tự sửa tham chiếu (*self-healing*).
-- **Store barrier** hỗ trợ theo dõi các thay đổi tham chiếu cần thiết cho quá trình thu gom phân thế hệ, đặc biệt quan hệ tham chiếu giữa old generation và young generation.
+- **Load barrier** checks a reference when the application reads an object reference. If the reference needs updating after an object moves, the barrier can locate the new address and update the reference itself (*self-healing*).
+- **Store barrier** assists in tracking reference changes required for generational collection, especially reference relationships between the old generation and the young generation.
 
-Nhờ barrier, GC có thể tiếp tục đánh dấu và di chuyển object trong khi ứng dụng vẫn đọc, ghi và cấp phát dữ liệu. Đổi lại, barrier có chi phí khi ứng dụng truy cập tham chiếu và GC cạnh tranh CPU với các luồng nghiệp vụ. Vì vậy, pause ngắn không đồng nghĩa tổng chi phí GC bằng không.
+Because of barriers, GC can continue marking and moving objects while the application still reads, writes, and allocates data. In return, barriers incur overhead when the application accesses references, and GC competes for CPU with business threads. Therefore, short pauses do not mean zero total GC cost.
 
-## Các điểm dừng đồng bộ và pha concurrent
+## Synchronization Pauses and Concurrent Phases
 
-Một chu kỳ young collection của Generational ZGC có thể được hiểu qua ba điểm dừng đồng bộ chính xen kẽ với các pha concurrent. Tên pha dưới đây cũng có thể quan sát trong GC log của HotSpot. Đây là sơ đồ khái niệm; chu kỳ old collection có thể có thêm các pha và một số bước có thể lặp lại tùy trạng thái đánh dấu.
+A young collection cycle in Generational ZGC can be understood through three main synchronization pauses interleaved with concurrent phases. The phase names below can also be observed in HotSpot GC logs. This is a conceptual diagram; an old collection cycle may include additional phases, and some steps may repeat depending on marking state.
 
 ```mermaid
 flowchart TD
-    A[Pause Mark Start\nĐiểm đồng bộ] --> B[Concurrent Mark\nĐánh dấu object còn sống]
-    B --> C[Pause Mark End\nHoàn tất đánh dấu]
+    A[Pause Mark Start\nSynchronization point] --> B[Concurrent Mark\nMark live objects]
+    B --> C[Pause Mark End\nComplete marking]
     C --> D[Concurrent Mark Free / Reset Relocation Set]
-    D --> E[Concurrent Select Relocation Set\nChọn vùng cần di chuyển]
-    E --> F[Pause Relocate Start\nChuyển sang pha relocation]
-    F --> G[Concurrent Relocate\nDi chuyển object khi ứng dụng chạy]
-    G --> H[Hoàn tất chu kỳ / tiếp tục chu kỳ kế tiếp]
-    C -. Nếu còn công việc đánh dấu .-> I[Concurrent Mark Continue]
+    D --> E[Concurrent Select Relocation Set\nSelect regions to relocate]
+    E --> F[Pause Relocate Start\nTransition to relocation phase]
+    F --> G[Concurrent Relocate\nMove objects while application runs]
+    G --> H[Complete cycle / continue to next cycle]
+    C -. If marking work remains .-> I[Concurrent Mark Continue]
     I --> C
 ```
 
 ### 1. `Pause Mark Start`
 
-Đây là điểm đồng bộ bắt đầu pha đánh dấu. JVM tạm dừng các luồng ứng dụng tại safepoint để chuyển trạng thái đánh dấu sang chu kỳ mới và chuẩn bị dữ liệu cần thiết cho việc mark. Khi điểm đồng bộ hoàn tất, các luồng ứng dụng được tiếp tục chạy trong lúc GC thực hiện phần đánh dấu chính.
+This is the synchronization point that starts the marking phase. The JVM pauses application threads at a safepoint to transition marking state to the new cycle and prepare data required for marking. Once the synchronization point finishes, application threads resume running while GC performs the main marking work.
 
-Với một số loại collection, log có thể ghi `Pause Mark Start (Major)` khi việc đánh dấu khởi đầu liên quan đến cả young và old generation. Không nên suy ra mọi chu kỳ young và old đều có cùng một chuỗi pause giống hệt nhau.
+For some collection types, the log may record `Pause Mark Start (Major)` when initial marking involves both the young and old generations. Do not assume every young and old cycle has the exact same sequence of pauses.
 
 ### 2. `Concurrent Mark`
 
-GC worker lần theo đồ thị object để xác định object còn reachable. Trong lúc đó, ứng dụng vẫn có thể tiếp tục chạy và thay đổi tham chiếu. Barrier giúp ZGC duy trì tính đúng đắn của quá trình đánh dấu khi mutator và GC cùng làm việc.
+GC workers traverse the object graph to determine which objects remain reachable. Meanwhile, the application can continue running and modifying references. Barriers help ZGC maintain marking correctness while mutators and GC work together.
 
-Nếu đến thời điểm kết thúc mà vẫn còn công việc đánh dấu chưa hoàn tất, ZGC có thể chạy thêm `Concurrent Mark Continue` rồi thử lại điểm đồng bộ kết thúc. Vì vậy, không phải chu kỳ nào cũng có đúng một đoạn concurrent mark duy nhất.
+If by the end point there is still incomplete marking work, ZGC may run `Concurrent Mark Continue` and then retry the end synchronization point. Therefore, not every cycle has exactly a single concurrent mark segment.
 
 ### 3. `Pause Mark End`
 
-Đây là điểm đồng bộ để xác nhận quá trình đánh dấu đã hoàn tất. JVM cần phối hợp với các luồng ứng dụng để xử lý phần công việc đánh dấu còn lại và xác nhận trạng thái nhất quán.
+This is the synchronization point to confirm that marking has completed. The JVM coordinates with application threads to process any remaining marking work and confirm a consistent state.
 
-Nếu việc đánh dấu chưa thể kết thúc, GC tiếp tục xử lý concurrent mark rồi thử lại. Pause này là điểm đồng bộ, không phải một lần dừng để quét và xử lý toàn bộ heap.
+If marking cannot finish yet, GC continues concurrent marking and tries again. This pause is a synchronization point, not a pause to scan and process the entire heap.
 
-### 4. Các pha chuẩn bị relocation chạy đồng thời
+### 4. Concurrent Relocation Preparation Phases
 
-Sau khi đánh dấu hoàn tất, ZGC thực hiện một số công việc chuẩn bị trong khi ứng dụng tiếp tục chạy:
+After marking finishes, ZGC performs several preparation tasks while the application continues running:
 
-- `Concurrent Mark Free` giải phóng dữ liệu phụ trợ của pha marking.
-- `Concurrent Process Non-Strong` có thể xuất hiện trong chu kỳ old collection để xử lý các tham chiếu không mạnh như soft, weak và phantom references.
-- `Concurrent Reset Relocation Set` đặt lại dữ liệu của tập vùng relocation từ chu kỳ trước.
-- `Concurrent Select Relocation Set` chọn các page phù hợp để di chuyển object còn sống và thu hồi vùng có nhiều rác.
-- `Concurrent Remap Roots` có thể xuất hiện trong quá trình old collection để xử lý các root cần remap.
+- `Concurrent Mark Free` frees auxiliary data from the marking phase.
+- `Concurrent Process Non-Strong` may appear in old collection cycles to process non-strong references such as soft, weak, and phantom references.
+- `Concurrent Reset Relocation Set` resets relocation set data from the previous cycle.
+- `Concurrent Select Relocation Set` selects suitable pages from which to relocate live objects and reclaim regions with high garbage density.
+- `Concurrent Remap Roots` may appear during old collections to process roots that require remapping.
 
-Các tên pha cụ thể xuất hiện tùy loại collection và phiên bản HotSpot. Điều quan trọng là công việc chuẩn bị chọn vùng di chuyển được thực hiện đồng thời; không nên coi các pha này là một pause dài duy nhất.
+The exact phase names that appear depend on the collection type and HotSpot version. The key point is that preparation to select relocation regions is done concurrently; do not treat these phases as a single long pause.
 
 ### 5. `Pause Relocate Start`
 
-Đây là điểm đồng bộ chuyển sang pha relocation. JVM cập nhật trạng thái cần thiết để các luồng ứng dụng và GC cùng nhận biết rằng object trong relocation set có thể được di chuyển. Sau khi điểm đồng bộ hoàn tất, ứng dụng tiếp tục chạy trong khi GC di chuyển object.
+This is the synchronization point transitioning to the relocation phase. The JVM updates the necessary state so application threads and GC both recognize that objects in the relocation set can be moved. After the synchronization point finishes, the application continues running while GC moves objects.
 
 ### 6. `Concurrent Relocate`
 
-GC worker di chuyển các object còn sống trong relocation set sang vị trí mới. Các luồng ứng dụng vẫn có thể truy cập object. Khi ứng dụng đọc một tham chiếu cũ, load barrier xác định liệu object đã được di chuyển hay chưa, tìm vị trí mới khi cần và cập nhật tham chiếu đang dùng.
+GC workers move live objects in the relocation set to new locations. Application threads can still access objects. When the application reads an old reference, the load barrier determines whether the object has already been moved, finds the new location when needed, and updates the reference being used.
 
-Cơ chế này cho phép relocation diễn ra đồng thời thay vì yêu cầu ứng dụng dừng trong suốt thời gian sao chép object. Thời gian concurrent relocate có thể dài hơn nhiều so với các pause, nhưng phần thời gian đó không phải toàn bộ thời gian ứng dụng bị dừng.
+This mechanism allows relocation to happen concurrently instead of requiring the application to stop for the entire time objects are being copied. Concurrent relocate duration can be much longer than the pauses, yet that duration is not total application stop time.
 
-## Young collection và old collection có thể khác nhau
+## Young Collections and Old Collections Can Differ
 
-Generational ZGC thu gom young và old generation theo các chu kỳ có quan hệ với nhau. Không nên áp đặt một danh sách pha cố định cho mọi loại collection.
+Generational ZGC collects the young and old generations in interrelated cycles. Do not impose a fixed list of phases on every type of collection.
 
-Young collection thường thể hiện rõ ba pause chính: mark start, mark end và relocate start. Các pha concurrent đi kèm gồm mark, mark free, reset/select relocation set và relocate. Trong một số trường hợp, log có thêm `Concurrent Mark Continue` nếu việc đánh dấu cần tiếp tục.
+Young collections typically show three main pauses clearly: mark start, mark end, and relocate start. Accompanying concurrent phases include mark, mark free, reset/select relocation set, and relocate. In some cases, the log also contains `Concurrent Mark Continue` if marking needs to continue.
 
-Old collection có thể hiển thị các pha như `Concurrent Process Non-Strong`, `Concurrent Remap Roots` và các bước đồng bộ bổ sung. Việc khởi đầu old marking có thể phối hợp với một young collection dạng major. Do đó, khi phân tích log, hãy đọc nhãn generation và tên collection cùng nhau thay vì coi mọi dòng GC đều thuộc cùng một chu kỳ đơn giản.
+Old collections may display phases such as `Concurrent Process Non-Strong`, `Concurrent Remap Roots`, and additional synchronization steps. Starting old marking may coordinate with a major-style young collection. Therefore, when analyzing logs, read the generation tag and collection type together rather than treating every GC line as belonging to the same simple cycle.
 
-Các nhãn `Y` và `O` trong GC log, khi được hiển thị, giúp phân biệt pha liên quan đến young generation và old generation. Chúng là nhãn chẩn đoán; không có nghĩa mỗi lần GC luôn phải chạy tuần tự một chuỗi young rồi một chuỗi old cố định.
+The `Y` and `O` labels in GC logs, when displayed, help distinguish phases related to the young generation and old generation. They are diagnostic labels; they do not mean every GC run must execute a fixed sequence of young followed by old.
 
-## Pause ngắn không có nghĩa toàn bộ GC cycle ngắn
+## Short Pauses Do Not Mean the Entire GC Cycle Is Short
 
-Để đánh giá latency, cần tách ba khái niệm:
+To evaluate latency, separate three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Pause time** | Khoảng thời gian các luồng ứng dụng bị dừng tại một điểm đồng bộ GC. |
-| **Concurrent phase time** | Thời gian GC worker thực hiện công việc trong khi ứng dụng vẫn chạy. |
-| **GC cycle duration** | Khoảng thời gian từ lúc một chu kỳ GC bắt đầu đến khi các pha liên quan kết thúc; bao gồm cả thời gian concurrent. |
+| **Pause time** | The duration for which application threads are stopped at a GC synchronization point. |
+| **Concurrent phase time** | The time GC workers perform work while the application continues running. |
+| **GC cycle duration** | The elapsed time from when a GC cycle begins until the related phases end; includes concurrent time. |
 
-Một chu kỳ có thể cần hàng chục hoặc hàng trăm mili giây cho concurrent mark và concurrent relocate, trong khi các pause riêng lẻ chỉ chiếm một phần nhỏ. Không cộng toàn bộ thời gian concurrent vào pause time, vì ứng dụng vẫn được phép tiến triển trong khoảng đó.
+A cycle can take tens or hundreds of milliseconds for concurrent mark and concurrent relocate, while individual pauses make up only a small fraction. Do not add all concurrent time into pause time, because the application is allowed to make progress during that interval.
 
-Tuy nhiên, concurrent phase vẫn có thể làm tăng độ trễ request gián tiếp do GC sử dụng CPU, băng thông bộ nhớ và các tài nguyên khác. Barrier cũng có thể làm tăng chi phí truy cập object. Vì vậy, khi mục tiêu là p99 latency, cần đo cả pause, CPU contention, allocation stalls và thời gian phản hồi đầu cuối.
+However, concurrent phases can still indirectly increase request latency because GC consumes CPU, memory bandwidth, and other resources. Barriers can also increase object access cost. Therefore, when targeting p99 latency, measure pauses, CPU contention, allocation stalls, and end-to-end response time together.
 
-## Mục tiêu latency là mục tiêu thiết kế, không phải SLA tuyệt đối
+## Latency Goals Are Design Targets, Not Absolute SLAs
 
-Tài liệu JDK 27 mô tả ZGC có pause ở mức vài mili giây và thời gian pause không phụ thuộc kích thước heap. Cách diễn đạt này phản ánh mục tiêu thiết kế và hành vi điển hình của collector. Nó không đảm bảo mọi pause trong mọi hệ thống luôn nhỏ hơn một ngưỡng cố định.
+JDK 27 documentation describes ZGC as having pauses on the order of a few milliseconds and pause times independent of heap size. This phrasing reflects the design goal and typical behavior of the collector. It does not guarantee that every pause in every system is always below a fixed threshold.
 
-Thời gian quan sát được còn phụ thuộc vào:
+Observed time also depends on:
 
-- Thời gian các luồng ứng dụng cần để đến safepoint.
-- Số lượng và trạng thái của thread, JNI critical section hoặc các hoạt động khác có thể trì hoãn safepoint.
-- CPU có sẵn cho GC worker và ứng dụng, đặc biệt trong container bị giới hạn CPU.
-- Tải hệ điều hành, scheduling, page fault, commit/uncommit memory và hoạt động I/O.
-- Tốc độ cấp phát, live set, heap headroom và khả năng GC theo kịp ứng dụng.
-- Chi phí barrier và lượng truy cập tham chiếu trong workload.
+- Time application threads take to reach a safepoint.
+- Number and state of threads, JNI critical sections, or other activities that can delay safepoints.
+- CPU available to GC workers and the application, especially in CPU-limited containers.
+- OS load, scheduling, page faults, memory commit/uncommit, and I/O activity.
+- Allocation rate, live set, heap headroom, and GC's ability to keep up with the application.
+- Barrier overhead and the amount of reference access in the workload.
 
-Pause time không tăng theo kích thước heap theo cách của một số collector phải dừng ứng dụng để xử lý lượng lớn dữ liệu. Nhưng điều đó không có nghĩa thời gian toàn chu kỳ, throughput hoặc request latency đều độc lập với live set và tải hệ thống.
+Pause time does not grow with heap size in the way collectors that must stop the application to process large volumes of data do. That does not mean full cycle duration, throughput, or request latency are independent of live set and system load.
 
-Không dùng con số “dưới 1 ms” hoặc “vài mili giây” như cam kết production nếu chưa đo trên phần cứng, cấu hình JVM và workload thật. Với dịch vụ có SLO, hãy đặt ngưỡng theo dữ liệu p95/p99 thực tế và kiểm tra các spike hiếm.
+Do not use figures like "sub-1 ms" or "a few milliseconds" as a production commitment without measuring on real hardware, JVM configuration, and real workloads. For services with SLOs, set thresholds based on actual p95/p99 data and check rare spikes.
 
-## Đọc GC log để tách pause và concurrent work
+## Reading GC Logs to Separate Pause and Concurrent Work
 
-Trên JDK 27, có thể bật log GC và phase để quan sát tên pha cùng thời lượng:
+On JDK 27, you can enable GC and phase logging to observe phase names along with durations:
 
 ```bash
 java -XX:+UseZGC -Xmx6g -Xlog:gc,gc+phases=debug,safepoint -jar application.jar
 ```
 
-Trong đó:
+Where:
 
-- `-XX:+UseZGC` chọn ZGC; trên JDK 27, đây là Generational ZGC.
-- `-Xmx6g` đặt giới hạn heap tối đa minh họa. Cần đủ chỗ cho live set và các allocation trong lúc GC chạy.
-- `-Xlog:gc` ghi sự kiện và nguyên nhân GC.
-- `-Xlog:gc+phases=debug` ghi chi tiết thời lượng các pha, gồm các pha pause và concurrent.
-- `-Xlog:safepoint` ghi thông tin safepoint, giúp xem thời gian đồng bộ và thời gian dừng liên quan.
+- `-XX:+UseZGC` selects ZGC; on JDK 27, this is Generational ZGC.
+- `-Xmx6g` sets an illustrative maximum heap limit. Enough space is needed for the live set and allocations occurring while GC runs.
+- `-Xlog:gc` logs GC events and causes.
+- `-Xlog:gc+phases=debug` logs detailed durations of phases, including pause and concurrent phases.
+- `-Xlog:safepoint` logs safepoint information, helping inspect synchronization time and related stop times.
 
-Ví dụ dạng tên pha có thể thấy trong log:
+Example phase name patterns that may appear in logs:
 
 ```text
 [info][gc,phases] GC(n) Y: Pause Mark Start       ... ms
@@ -157,74 +157,74 @@ Ví dụ dạng tên pha có thể thấy trong log:
 [info][gc,phases] GC(n) Y: Concurrent Relocate      ... ms
 ```
 
-Đây là mẫu tên pha để nhận diện, không phải một bản ghi thực tế với thời lượng cố định. Old collection có thể có thêm pha và nhãn `O`.
+This is a pattern of phase names for recognition, not an actual log record with fixed durations. Old collections may have additional phases and the `O` label.
 
-Khi phân tích:
+When analyzing:
 
-1. Xác định loại collection và generation từ dòng tổng quan GC.
-2. Cộng thời lượng các dòng `Pause ...` để hiểu phần dừng được ghi nhận trong GC phase log.
-3. Đọc riêng các dòng `Concurrent ...`; không cộng chúng vào tổng pause.
-4. Đối chiếu với log safepoint để xem thời gian đồng bộ và dừng thực tế của JVM.
-5. So sánh với p95/p99 latency, CPU, allocation rate và allocation stalls của ứng dụng.
+1. Identify the collection type and generation from the GC summary line.
+2. Sum the durations of `Pause ...` lines to understand the stop time recorded in the GC phase log.
+3. Read `Concurrent ...` lines separately; do not add them into total pause time.
+4. Cross-reference with safepoint logs to inspect actual JVM synchronization and stop times.
+5. Compare against application p95/p99 latency, CPU, allocation rate, and allocation stalls.
 
-Thời gian của một phase trong GC log không nhất thiết bằng toàn bộ thời gian mà người dùng quan sát được. Ví dụ, thread có thể mất thời gian đi đến safepoint; log safepoint giúp phân biệt phần chờ đồng bộ với phần thực thi operation tại safepoint.
+A phase duration in the GC log does not necessarily equal the total duration observed by users. For example, threads may take time to reach a safepoint; safepoint logs help separate waiting for synchronization from executing the operation at the safepoint.
 
-## Phân biệt ZGC với G1
+## Distinguishing ZGC from G1
 
-ZGC và G1 đều có concurrent work, nhưng cấu trúc chu kỳ và cách quản lý pause khác nhau:
+ZGC and G1 both perform concurrent work, but their cycle structures and pause management differ:
 
-| Tiêu chí | Generational ZGC | G1 |
+| Criterion | Generational ZGC | G1 |
 |---|---|---|
-| Công việc chính | Marking và relocation phần lớn chạy đồng thời; các pause là điểm đồng bộ ngắn. | Evacuation và thu hồi region diễn ra trong stop-the-world pauses; concurrent marking xử lý một phần công việc old generation. |
-| Di chuyển object | Có concurrent relocation; load barrier giúp ứng dụng truy cập object đã di chuyển. | Evacuation copy object trong collection set trong pause. |
-| Điều khiển pause | Tập trung giảm pause; JDK 27 mô tả pause ở mức vài mili giây và ít phụ thuộc heap size. | Có pause-time goal do `-XX:MaxGCPauseMillis` cung cấp làm gợi ý cho heuristic của G1. |
-| Công việc concurrent | Mark, chuẩn bị relocation, xử lý tham chiếu và relocate tùy loại collection. | Chủ yếu concurrent marking và các hoạt động refinement liên quan remembered set. |
+| Primary work | Marking and relocation mostly run concurrently; pauses are short synchronization points. | Region evacuation and reclamation occur during stop-the-world pauses; concurrent marking handles part of old generation work. |
+| Object movement | Uses concurrent relocation; load barriers help the application access moved objects. | Evacuation copies objects in the collection set during pauses. |
+| Pause control | Focused on reducing pauses; JDK 27 describes pauses on the order of a few milliseconds and largely independent of heap size. | Has a pause-time goal provided via `-XX:MaxGCPauseMillis` as a hint to G1's heuristics. |
+| Concurrent work | Marking, relocation preparation, reference processing, and relocation depending on collection type. | Primarily concurrent marking and refinement activities related to remembered sets. |
 
-Không áp dụng `-XX:MaxGCPauseMillis`, `-XX:G1NewSizePercent`, region sizing hoặc các tùy chọn remembered set của G1 để điều khiển ZGC. Đây là các cơ chế gắn với G1, không phải bộ điều khiển pause của ZGC.
+Do not apply `-XX:MaxGCPauseMillis`, `-XX:G1NewSizePercent`, region sizing, or G1 remembered-set options to control ZGC. Those mechanisms belong to G1, not ZGC's pause control.
 
-## Đánh giá hiệu năng và điều chỉnh phù hợp
+## Evaluating Performance and Tuning Appropriately
 
-ZGC được thiết kế để tự thích ứng và cần ít cấu hình thủ công. Với JDK 27, điểm điều chỉnh quan trọng nhất là `-Xmx`: heap cần đủ chứa live set và có headroom để phục vụ allocation trong lúc GC thực hiện công việc concurrent.
+ZGC is designed to be self-adaptive and requires minimal manual configuration. With JDK 27, the most important tuning knob is `-Xmx`: the heap must be large enough to hold the live set and provide headroom to serve allocations while GC performs concurrent work.
 
-Một cấu hình bắt đầu đơn giản:
+A simple starting configuration:
 
 ```bash
 java -XX:+UseZGC -Xms2g -Xmx6g -Xlog:gc -jar application.jar
 ```
 
-Các giá trị `-Xms` và `-Xmx` chỉ là ví dụ. Khi cần latency ổn định hơn, tài liệu JDK 27 đề cập việc cân nhắc đặt `-Xms` bằng `-Xmx` và `-XX:+AlwaysPreTouch` để chuyển công việc commit/page-in bộ nhớ về thời điểm khởi động. Cần cân nhắc footprint bộ nhớ trước khi áp dụng.
+The `-Xms` and `-Xmx` values are examples only. When more consistent latency is needed, JDK 27 documentation mentions considering setting `-Xms` equal to `-Xmx` and `-XX:+AlwaysPreTouch` to shift memory commit/page-in work to startup time. Consider memory footprint before applying this.
 
-Đánh giá theo các chỉ số:
+Evaluate using these metrics:
 
-- p95/p99 và maximum request latency.
-- Thời lượng và tần suất các pause của ZGC.
-- Thời gian concurrent mark/relocate và CPU mà GC sử dụng.
-- Allocation rate, live set, heap committed và allocation stalls.
-- Throughput trong tải bình thường và tải cao điểm.
+- p95/p99 and maximum request latency.
+- Duration and frequency of ZGC pauses.
+- Concurrent mark/relocate durations and CPU used by GC.
+- Allocation rate, live set, committed heap, and allocation stalls.
+- Throughput under normal load and peak load.
 
-Nếu pause đã ngắn nhưng p99 vẫn cao, hãy kiểm tra CPU contention, barrier overhead, I/O, lock contention và safepoint delay trước khi kết luận GC pause là nguyên nhân. Nếu GC không theo kịp allocation, hãy xem lại heap headroom, live set và tốc độ cấp phát.
+If pauses are already short but p99 remains high, investigate CPU contention, barrier overhead, I/O, lock contention, and safepoint delays before concluding GC pauses are the cause. If GC cannot keep up with allocations, review heap headroom, live set, and allocation rate.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Coi concurrent phase là thời gian ứng dụng bị dừng:** các pha concurrent chạy song song với ứng dụng; chỉ các pha pause/safepoint mới dừng các luồng ứng dụng.
-- **Cộng thời gian concurrent vào pause time:** hai loại thời gian mô tả hai trạng thái thực thi khác nhau.
-- **Coi vài mili giây là hard guarantee:** đây là mục tiêu/đặc tính thiết kế, không phải SLA tuyệt đối.
-- **Nghĩ heap càng lớn thì pause càng dài theo tỷ lệ:** pause của ZGC được thiết kế ít phụ thuộc kích thước heap, nhưng heap và live set vẫn ảnh hưởng chu kỳ, CPU và bộ nhớ.
-- **Nghĩ concurrent work miễn phí:** GC vẫn dùng CPU, băng thông bộ nhớ và barrier có chi phí.
-- **Cho rằng mọi collection có cùng danh sách phase:** young và old collection có thể có các pha bổ sung hoặc khác nhau; đọc generation tag và loại collection trong log.
-- **Nhầm ZGC với G1:** không dùng pause target, region evacuation hoặc remembered-set tuning của G1 để giải thích hay cấu hình ZGC.
-- **Dùng cờ generational cũ:** từ JDK 24, ZGC chỉ còn chế độ phân thế hệ; không dùng `-XX:+ZGenerational` hoặc `-XX:-ZGenerational`.
-- **Chỉ nhìn pause time:** cần xem p99 latency, safepoint, concurrent CPU, allocation stalls và throughput.
+- **Treating concurrent phases as application stop time:** concurrent phases run in parallel with the application; only pause/safepoint phases stop application threads.
+- **Adding concurrent duration into pause time:** these two durations describe two different execution states.
+- **Treating a few milliseconds as a hard guarantee:** this is a design goal/characteristic, not an absolute SLA.
+- **Thinking larger heaps lengthen pauses proportionally:** ZGC pauses are designed to have low dependence on heap size, though heap and live set still affect cycles, CPU, and memory.
+- **Thinking concurrent work is free:** GC still consumes CPU and memory bandwidth, and barriers carry overhead.
+- **Assuming every collection has the same list of phases:** young and old collections can have additional or different phases; check generation tags and collection types in logs.
+- **Confusing ZGC with G1:** do not use G1 pause targets, region evacuation, or remembered-set tuning to explain or configure ZGC.
+- **Using old generational flags:** since JDK 24, ZGC only has generational mode; do not use `-XX:+ZGenerational` or `-XX:-ZGenerational`.
+- **Looking only at pause time:** inspect end-to-end latency, safepoints, concurrent CPU, allocation stalls, and throughput.
 
-## Kết luận
+## Conclusion
 
-Generational ZGC giảm thời gian ứng dụng bị dừng bằng cách thực hiện marking, chuẩn bị relocation và di chuyển object phần lớn ở các pha concurrent. Ba điểm đồng bộ thường gặp là `Pause Mark Start`, `Pause Mark End` và `Pause Relocate Start`; một số collection có thêm pha hoặc lặp lại bước marking. Mục tiêu pause ở mức vài mili giây và tính ít phụ thuộc heap size là đặc tính thiết kế, không phải cam kết tuyệt đối cho mọi môi trường. Khi đánh giá, hãy tách thời gian pause khỏi thời gian concurrent, đọc cả GC phase log lẫn safepoint log, và đo latency đầu cuối cùng CPU/throughput. Các khái niệm pause-time goal và region evacuation của G1 không được áp dụng trực tiếp cho ZGC.
+Generational ZGC reduces application stop time by performing marking, relocation preparation, and object relocation mostly in concurrent phases. Three common synchronization points are `Pause Mark Start`, `Pause Mark End`, and `Pause Relocate Start`; some collections add phases or repeat marking steps. The pause goal of a few milliseconds and low dependence on heap size are design characteristics, not absolute guarantees for every environment. When evaluating, separate pause time from concurrent time, read both GC phase logs and safepoint logs, and measure end-to-end latency alongside CPU/throughput. G1's pause-time goal and region evacuation concepts do not apply directly to ZGC.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 27 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) — mục tiêu độ trễ, công việc concurrent, pause độc lập với heap size và yêu cầu heap headroom.
-- [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — mô tả `-XX:+UseZGC`, mức pause vài mili giây và chi phí throughput.
-- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — thiết kế phân thế hệ và các barrier hỗ trợ hoạt động đồng thời.
-- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — thay đổi mặc định trong JDK 23.
-- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — loại bỏ chế độ không phân thế hệ từ JDK 24.
-- [Oracle Java SE 27 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — tài liệu đối chiếu để phân biệt cơ chế pause và evacuation của G1 với ZGC.
+- [Oracle Java SE 27 — The Z Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html) — latency goals, concurrent work, pauses independent of heap size, and heap headroom requirements.
+- [Oracle Java SE 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — description of `-XX:+UseZGC`, pause levels of a few milliseconds, and throughput trade-offs.
+- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — generational design and barriers supporting concurrent operation.
+- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — default change in JDK 23.
+- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — removal of non-generational mode starting in JDK 24.
+- [Oracle Java SE 27 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — reference documentation to distinguish G1's pause and evacuation mechanisms from ZGC.

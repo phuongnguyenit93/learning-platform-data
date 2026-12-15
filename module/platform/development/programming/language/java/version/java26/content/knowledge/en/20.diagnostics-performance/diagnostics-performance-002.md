@@ -1,34 +1,34 @@
-# MemoryMXBean.getTotalGcCpuTime và thời gian CPU dành cho GC
+# MemoryMXBean.getTotalGcCpuTime and GC CPU Time
 
-Garbage collection (GC) tiêu thụ CPU để tìm object không còn được tham chiếu, di chuyển object còn sống, xử lý reference và thực hiện các công việc nền của collector. Trong ứng dụng nhiều luồng, nhiều GC worker có thể chạy song song. Vì vậy, thời gian CPU GC không giống thời gian ứng dụng bị dừng để GC.
+Garbage collection (GC) consumes CPU to find unreferenced objects, move live objects, process references, and perform collector background work. In multithreaded applications, multiple GC workers can run in parallel. Therefore, GC CPU time is not the same as the time the application is paused for GC.
 
-Java 26 bổ sung `MemoryMXBean.getTotalGcCpuTime()`, trả về tổng thời gian CPU ước lượng đã dành cho hoạt động GC, tính bằng nano giây. API này giúp theo dõi chi phí CPU của GC trên toàn JVM và có thể kết hợp với `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` để ước tính phần CPU của tiến trình Java được GC sử dụng.
+Java 26 adds `MemoryMXBean.getTotalGcCpuTime()`, which returns the approximate total CPU time spent on GC activity, in nanoseconds. This API helps track GC CPU cost across the entire JVM and can be combined with `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` to estimate the share of the Java process's CPU used by GC.
 
-`getTotalGcCpuTime()` là API chuẩn, final từ Java SE 26; không phải preview hoặc incubator. Cần phân biệt nó với `GarbageCollectorMXBean.getCollectionTime()`, vốn đo thời gian elapsed tích lũy theo từng collector.
+`getTotalGcCpuTime()` is a standard, final API as of Java SE 26; it is not preview or incubator. It should be distinguished from `GarbageCollectorMXBean.getCollectionTime()`, which measures cumulative elapsed time per collector.
 
-## 1. CPU time của GC là gì?
+## 1. What Is GC CPU Time?
 
-CPU time đo lượng thời gian bộ xử lý thực sự chạy các thread, cộng dồn qua các thread liên quan. Wall-clock time đo thời gian thực trôi qua trên đồng hồ. Hai giá trị có thể khác nhau đáng kể khi GC chạy song song hoặc chạy đồng thời với application thread.
+CPU time measures how long processors actually execute threads, summed across the involved threads. Wall-clock time measures real elapsed time on a clock. These two values can differ significantly when GC runs in parallel or concurrently with application threads.
 
-Ví dụ một GC cycle dùng bốn worker, mỗi worker tiêu thụ khoảng 250 ms CPU trong một khoảng wall-clock 300 ms. Tổng CPU time của các worker xấp xỉ 1 giây, dù người quan sát chỉ thấy khoảng 300 ms trôi qua. Tổng CPU time có thể lớn hơn wall-clock time vì nhiều lõi xử lý đồng thời.
+For example, a GC cycle using four workers, each consuming about 250 ms of CPU within a 300 ms wall-clock interval. Total worker CPU time is roughly 1 second, even though an observer sees only about 300 ms pass. Total CPU time can exceed wall-clock time because multiple cores execute simultaneously.
 
 ```mermaid
 flowchart TB
-    W[Khoảng wall-clock 300 ms] --> T1[GC worker 1: 250 ms CPU]
+    W[300 ms wall-clock interval] --> T1[GC worker 1: 250 ms CPU]
     W --> T2[GC worker 2: 250 ms CPU]
     W --> T3[GC worker 3: 250 ms CPU]
     W --> T4[GC worker 4: 250 ms CPU]
-    T1 --> S[Tổng GC CPU khoảng 1.000 ms]
+    T1 --> S[Total GC CPU approx. 1,000 ms]
     T2 --> S
     T3 --> S
     T4 --> S
 ```
 
-Đây là ví dụ minh họa, không phải cách tính chính xác số worker hoặc thời gian của một collector cụ thể. Nó cho thấy vì sao tổng CPU time không thể được hiểu là thời gian pause của JVM.
+This is an illustrative example, not an exact calculation of worker count or timings for a specific collector. It shows why total CPU time cannot be interpreted as JVM pause time.
 
-## 2. API getTotalGcCpuTime trong Java 26
+## 2. The getTotalGcCpuTime API in Java 26
 
-Lấy `MemoryMXBean` bằng `ManagementFactory.getMemoryMXBean()` và đọc giá trị:
+Obtain `MemoryMXBean` via `ManagementFactory.getMemoryMXBean()` and read the value:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -45,21 +45,21 @@ if (gcCpuNanos >= 0) {
 }
 ```
 
-`getTotalGcCpuTime()` có các đặc điểm quan trọng:
+`getTotalGcCpuTime()` has important characteristics:
 
-- Trả về tổng thời gian CPU tích lũy của hoạt động GC, đơn vị nano giây.
-- Giá trị là ước lượng; độ chính xác thực tế phụ thuộc JVM và hệ điều hành.
-- Trả về `-1` nếu nền tảng không hỗ trợ hoặc dữ liệu không khả dụng.
-- Đây là default method của `MemoryMXBean`; implementation mặc định trả `-1`.
-- Giá trị có thể khác 0 ngay cả khi chưa có một GC collection hoàn chỉnh, vì hoạt động nền và overhead liên quan GC cũng có thể tiêu thụ CPU.
-- Trong HotSpot, cách tính bao gồm các chi tiết triển khai như driver threads, GC workers, VM Operations và string deduplication nếu tính năng đó được bật.
-- Giá trị có thể trở thành `-1` khi phép đo không còn khả dụng, chẳng hạn trong giai đoạn JVM shutdown.
+- Returns the accumulated total CPU time for GC activity, in nanoseconds.
+- The value is an approximation; actual accuracy depends on the JVM and operating system.
+- Returns `-1` if the platform does not support it or data is unavailable.
+- It is a default method on `MemoryMXBean`; the default implementation returns `-1`.
+- The value can be non-zero even before any complete GC collection has occurred, because background activities and GC-related overhead can also consume CPU.
+- In HotSpot, the calculation includes implementation details such as driver threads, GC workers, VM Operations, and string deduplication if that feature is enabled.
+- The value can become `-1` when measurement is no longer available, such as during JVM shutdown.
 
-Không chuyển `-1` thành `0`. `0` có nghĩa bộ đếm đo được không tăng trong phạm vi quan sát; `-1` có nghĩa không có số liệu đáng tin cậy để sử dụng.
+Do not convert `-1` into `0`. `0` means the measured counter did not increase within the observed range; `-1` means no reliable measurement is available to use.
 
-## 3. Lấy CPU time của toàn tiến trình Java
+## 3. Getting Total Java Process CPU Time
 
-API `MemoryMXBean` cho biết CPU time dành cho GC. Để ước tính tỷ lệ GC trong tổng CPU mà tiến trình JVM sử dụng, có thể lấy thêm process CPU time từ `com.sun.management.OperatingSystemMXBean`:
+The `MemoryMXBean` API reports CPU time spent on GC. To estimate the share of GC in total CPU used by the JVM process, you can also obtain process CPU time from `com.sun.management.OperatingSystemMXBean`:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -78,9 +78,9 @@ if (processCpuNanos >= 0) {
 }
 ```
 
-`getProcessCpuTime()` trả về CPU time mà tiến trình chứa JVM đã sử dụng, tính bằng nano giây; trả `-1` nếu hệ điều hành không hỗ trợ. Giá trị có độ phân giải nano giây nhưng không nhất thiết đạt độ chính xác nano giây.
+`getProcessCpuTime()` returns the CPU time used by the process hosting the JVM, in nanoseconds; it returns `-1` if the operating system does not support it. The value has nanosecond resolution but not necessarily nanosecond precision.
 
-`com.sun.management.OperatingSystemMXBean` là extension của JDK trong module `jdk.management`, không phải interface Java SE portable. Phần `MemoryMXBean` nằm trong module `java.management`. Với ứng dụng modular chỉ dùng cả hai API, khai báo:
+`com.sun.management.OperatingSystemMXBean` is a JDK extension in the `jdk.management` module, not a portable Java SE interface. `MemoryMXBean` resides in the `java.management` module. For a modular application using both APIs, declare:
 
 ```java
 module com.example.monitoring {
@@ -89,20 +89,20 @@ module com.example.monitoring {
 }
 ```
 
-Nếu ứng dụng cần chạy trên runtime không có extension này, vẫn có thể đọc `getTotalGcCpuTime()`; chỉ phần tính tỷ lệ trên tổng process CPU cần bỏ qua khi `OperatingSystemMXBean` không hỗ trợ.
+If the application needs to run on a runtime without this extension, it can still read `getTotalGcCpuTime()`; only the ratio calculation against total process CPU should be skipped when `OperatingSystemMXBean` does not support it.
 
-## 4. Tính phần trăm CPU của tiến trình dành cho GC
+## 4. Calculating the Percentage of Process CPU Spent on GC
 
-Hai giá trị `getTotalGcCpuTime()` và `getProcessCpuTime()` là bộ đếm tích lũy. Để đo một khoảng thời gian, lấy hai snapshot rồi tính hiệu số:
+Both `getTotalGcCpuTime()` and `getProcessCpuTime()` are cumulative counters. To measure an interval, take two snapshots and compute the difference:
 
 \[
 \text{GC CPU share (\%)} =
 \frac{\Delta \text{GC CPU time}}{\Delta \text{Process CPU time}} \times 100
 \]
 
-Không chia tổng GC CPU time từ lúc JVM khởi động cho process CPU time của một khoảng ngắn. Cả tử số và mẫu số phải là delta trong cùng cửa sổ đo.
+Do not divide total GC CPU time since JVM startup by process CPU time of a short interval. Both numerator and denominator must be deltas over the same measurement window.
 
-Ví dụ triển khai snapshot và tính delta:
+Example snapshot and delta implementation:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -163,58 +163,58 @@ final class GcCpuMonitor {
 }
 ```
 
-Sử dụng bằng cách gọi `snapshot()` ở hai thời điểm khác nhau trong cùng một JVM:
+Use it by calling `snapshot()` at two different points in time within the same JVM:
 
 ```java
 GcCpuMonitor monitor = new GcCpuMonitor();
 
 CpuSnapshot before = monitor.snapshot();
-// Ứng dụng tiếp tục xử lý workload bình thường trong cửa sổ đo.
+// The application continues processing normal workload during the measurement window.
 CpuSnapshot after = monitor.snapshot();
 
 GcCpuMonitor.report(before, after);
 ```
 
-Trong production, lấy snapshot theo chu kỳ bằng scheduler hoặc metrics collector. Không cần gọi `System.gc()` để tạo dữ liệu đo; thao tác đó làm thay đổi workload và có thể khiến kết quả không còn đại diện cho ứng dụng thật.
+In production, take periodic snapshots with a scheduler or metrics collector. Do not call `System.gc()` to generate measurement data; that alters the workload and can make results unrepresentative of the real application.
 
-### 4.1. Hai tỷ lệ có ý nghĩa khác nhau
+### 4.1. Two Ratios with Different Meanings
 
-Trong code trên có hai chỉ số:
+The code above computes two metrics:
 
-- `GC share of process CPU`: phần trăm CPU time của tiến trình Java được tính cho GC trong cửa sổ đo.
-- `Average CPU cores used by GC`: tổng GC CPU time chia cho wall-clock elapsed time, biểu diễn số lõi CPU trung bình mà hoạt động GC tiêu thụ.
+- `GC share of process CPU`: percentage of the Java process's CPU time attributed to GC within the measurement window.
+- `Average CPU cores used by GC`: total GC CPU time divided by wall-clock elapsed time, representing the average number of CPU cores consumed by GC activity.
 
-Ví dụ trong 10 giây wall-clock, GC dùng tổng cộng 2 giây CPU và tiến trình Java dùng tổng cộng 8 giây CPU:
+For example, in 10 seconds of wall-clock time, GC uses a total of 2 seconds of CPU and the Java process uses a total of 8 seconds of CPU:
 
-| Chỉ số | Cách tính | Kết quả |
+| Metric | Calculation | Result |
 |---|---|---:|
-| GC share của process | 2 / 8 × 100 | 25% |
-| GC CPU cores trung bình | 2 / 10 | 0,2 core |
+| GC share of process | 2 / 8 × 100 | 25% |
+| Average GC CPU cores | 2 / 10 | 0.2 core |
 
-Không nhầm 25% process CPU với 25% tổng công suất máy. Process có thể chỉ được cấp một phần CPU của máy; container CPU quota cũng ảnh hưởng cách diễn giải. Nếu GC chạy song song trên nhiều core, `GC CPU / wall time` có thể lớn hơn 1, tức lớn hơn một core trung bình. Điều đó không có nghĩa thời gian pause vượt thời gian thực.
+Do not confuse 25% of process CPU with 25% of total machine capacity. A process may only be allocated a fraction of the machine's CPUs; container CPU quotas also affect interpretation. If GC runs in parallel across multiple cores, `GC CPU / wall time` can be greater than 1, i.e., more than one core on average. That does not mean pause time exceeded real time.
 
-Các giá trị là số đo xấp xỉ và phụ thuộc implementation. Không nên clamp tỷ lệ về 0–100% hoặc coi một tỷ lệ vượt 100% là bằng chứng chắc chắn API sai; trước hết hãy kiểm tra cửa sổ lấy mẫu, runtime và cách implementation tính GC CPU.
+These values are approximate and implementation-dependent. Do not clamp the ratio to 0–100% or treat a ratio exceeding 100% as proof that the API is broken; first check the sampling window, runtime, and how the implementation counts GC CPU.
 
-## 5. Phân biệt GC CPU time với collection elapsed time
+## 5. Distinguishing GC CPU Time from Collection Elapsed Time
 
-`GarbageCollectorMXBean` cung cấp hai phương thức lâu đời:
+`GarbageCollectorMXBean` provides two long-standing methods:
 
-- `getCollectionCount()`: số lần collection tích lũy của collector đó.
-- `getCollectionTime()`: thời gian elapsed tích lũy trong collection, đơn vị mili giây.
+- `getCollectionCount()`: cumulative number of collections for that collector.
+- `getCollectionTime()`: cumulative elapsed collection time, in milliseconds.
 
-JDK 26 bổ sung `MemoryMXBean.getTotalGcCpuTime()` với một góc nhìn khác:
+JDK 26 adds `MemoryMXBean.getTotalGcCpuTime()` with a different perspective:
 
-| Metric | API | Đơn vị | Phạm vi và ý nghĩa |
+| Metric | API | Unit | Scope and Meaning |
 |---|---|---|---|
-| GC CPU time | `MemoryMXBean.getTotalGcCpuTime()` | Nanosecond | CPU tích lũy cho mọi hoạt động GC theo implementation của JVM |
-| Collection elapsed time | `GarbageCollectorMXBean.getCollectionTime()` | Millisecond | Thời gian elapsed tích lũy của từng collector MXBean |
-| Collection count | `GarbageCollectorMXBean.getCollectionCount()` | Lần | Số collection của từng collector |
-| Process CPU time | `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` | Nanosecond | CPU tích lũy của toàn tiến trình JVM |
-| GC pause duration | GC log/JFR | Thường nanosecond hoặc millisecond tùy nguồn | Thời gian ứng dụng bị dừng ở các pha pause cụ thể |
+| GC CPU time | `MemoryMXBean.getTotalGcCpuTime()` | Nanosecond | Cumulative CPU for all GC activity per the JVM implementation |
+| Collection elapsed time | `GarbageCollectorMXBean.getCollectionTime()` | Millisecond | Cumulative elapsed time per collector MXBean |
+| Collection count | `GarbageCollectorMXBean.getCollectionCount()` | Count | Number of collections per collector |
+| Process CPU time | `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` | Nanosecond | Cumulative CPU of the entire JVM process |
+| GC pause duration | GC log/JFR | Usually nanosecond or millisecond depending on source | Time the application is stopped during specific pause phases |
 
-`getCollectionTime()` không phải tổng CPU time của các GC worker. Nó cũng không phải chỉ số đầy đủ cho thời gian application bị dừng (*stop-the-world pause*), nhất là với collector có công việc concurrent. Khi cần phân tích latency và pause, dùng Unified Logging hoặc Java Flight Recorder; không suy ra pause trực tiếp từ `getTotalGcCpuTime()`.
+`getCollectionTime()` is not the sum of GC worker CPU time. Nor is it a complete metric for the time the application is stopped (*stop-the-world pause*), especially with collectors that perform concurrent work. When analyzing latency and pauses, use Unified Logging or Java Flight Recorder; do not infer pauses directly from `getTotalGcCpuTime()`.
 
-Ví dụ đọc các collector riêng lẻ:
+Example reading individual collectors:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -229,31 +229,31 @@ for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans())
 }
 ```
 
-Giá trị `-1` từ `getCollectionCount()` hoặc `getCollectionTime()` cũng biểu thị collector không cung cấp thông tin tương ứng. Không cộng thời gian của nhiều MXBean rồi xem kết quả là GC CPU time; dùng đúng metric theo mục tiêu đo.
+A `-1` value from `getCollectionCount()` or `getCollectionTime()` also indicates the collector does not provide the corresponding information. Do not sum times across multiple MXBeans and treat the result as GC CPU time; use the right metric for the measurement goal.
 
-## 6. HotSpot tính GC CPU time gồm những gì?
+## 6. What Does HotSpot Include in GC CPU Time?
 
-Java SE chỉ cam kết đây là ước lượng CPU time của hoạt động GC; chi tiết được để cho implementation quyết định. Với HotSpot, tài liệu JDK 26 nêu các thành phần có thể được tính gồm:
+Java SE only guarantees this is an estimate of GC activity CPU time; details are left to the implementation. For HotSpot, JDK 26 documentation lists components that may be included:
 
-- Driver threads được GC dùng để điều phối công việc.
-- Các GC worker thực hiện marking, copying, evacuation, compaction hoặc công việc liên quan collector.
-- VM Operations liên quan đến hoạt động GC.
-- String deduplication khi tính năng này được bật.
-- Các overhead triển khai khác liên quan GC.
+- Driver threads used by GC to coordinate work.
+- GC workers performing marking, copying, evacuation, compaction, or collector-related work.
+- VM Operations related to GC activity.
+- String deduplication when this feature is enabled.
+- Other GC-related implementation overhead.
 
-Vì metric bao gồm overhead, nó có thể tăng trong khi không có một collection event hoàn chỉnh. Một collector có công việc concurrent có thể tiêu thụ CPU nền mà không tạo ra một pause dài tương ứng. Do đó, metric phù hợp để theo dõi chi phí CPU tổng thể của GC hơn là chẩn đoán một pause cụ thể.
+Because the metric includes overhead, it can increase without a complete collection event occurring. A collector with concurrent work can consume background CPU without creating a correspondingly long pause. Consequently, the metric is better suited for tracking overall GC CPU cost than diagnosing a specific pause.
 
-Các JVM vendor khác có thể định nghĩa phạm vi hoạt động được tính khác nhau. Nếu so sánh giữa HotSpot, OpenJ9 hoặc một runtime tùy biến, hãy kiểm tra tài liệu implementation và không mặc định các số đo có cùng semantics tuyệt đối.
+Other JVM vendors may define the scope of counted activity differently. If comparing across HotSpot, OpenJ9, or a custom runtime, check the implementation documentation and do not assume measurements share identical semantics.
 
-## 7. Theo dõi qua JMX
+## 7. Monitoring via JMX
 
-`MemoryMXBean` là MXBean chuẩn của JVM, có ObjectName:
+`MemoryMXBean` is a standard JVM MXBean with the ObjectName:
 
 ```text
 java.lang:type=Memory
 ```
 
-Trong JMX, getter `getTotalGcCpuTime()` được biểu diễn thành thuộc tính `TotalGcCpuTime`. Một client quản lý từ xa có thể đọc attribute này qua `MBeanServerConnection`:
+In JMX, the `getTotalGcCpuTime()` getter is exposed as the `TotalGcCpuTime` attribute. A remote management client can read this attribute via `MBeanServerConnection`:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -266,89 +266,89 @@ long gcCpuNanos = (Long) connection.getAttribute(
         "TotalGcCpuTime");
 ```
 
-`connection` ở đây là `MBeanServerConnection` đã được ứng dụng tạo sau khi kết nối tới MBeanServer cục bộ hoặc remote JMX. Cần kiểm tra `gcCpuNanos >= 0` như khi gọi API trực tiếp. Remote monitoring cũng phải lấy delta giữa các lần đọc; attribute không phải giá trị của riêng khoảng scrape gần nhất.
+Here `connection` is an `MBeanServerConnection` created by the application after connecting to a local MBeanServer or remote JMX. Check `gcCpuNanos >= 0` just as when calling the API directly. Remote monitoring must also take deltas between reads; the attribute is not the value for only the most recent scrape interval.
 
-Nếu bật remote JMX trong production, cấu hình xác thực và mã hóa kết nối theo chính sách vận hành. Không mở cổng JMX không xác thực ra mạng công cộng chỉ để đọc một metric.
+If enabling remote JMX in production, configure authentication and connection encryption per operational policy. Never expose an unauthenticated JMX port to a public network just to read a metric.
 
-## 8. Tích hợp với metrics và dashboard
+## 8. Integrating with Metrics and Dashboards
 
-Một collector metrics có thể xuất các giá trị sau:
+A metrics collector can export the following values:
 
-| Metric đề xuất | Loại | Ghi chú |
+| Suggested Metric | Type | Notes |
 |---|---|---|
-| `jvm_gc_cpu_time_seconds_total` | Counter | `getTotalGcCpuTime() / 1e9`; không xuất giá trị âm |
-| `process_cpu_time_seconds_total` | Counter | `getProcessCpuTime() / 1e9`, nếu extension hỗ trợ |
-| `jvm_gc_cpu_share` | Gauge | Tính từ delta GC CPU / delta process CPU trong một cửa sổ |
+| `jvm_gc_cpu_time_seconds_total` | Counter | `getTotalGcCpuTime() / 1e9`; do not export negative values |
+| `process_cpu_time_seconds_total` | Counter | `getProcessCpuTime() / 1e9`, if supported by extension |
+| `jvm_gc_cpu_share` | Gauge | Computed from delta GC CPU / delta process CPU over a window |
 | `jvm_gc_cpu_cores` | Gauge | Delta GC CPU / delta wall time |
-| `jvm_gc_collection_time_seconds_total` | Counter theo collector | Lấy từ `getCollectionTime()` và đổi ms sang giây |
-| `jvm_gc_collection_count_total` | Counter theo collector | Lấy từ `getCollectionCount()` |
+| `jvm_gc_collection_time_seconds_total` | Counter per collector | From `getCollectionTime()`, converted from ms to seconds |
+| `jvm_gc_collection_count_total` | Counter per collector | From `getCollectionCount()` |
 
-Nếu dùng Prometheus, giữ counter tích lũy làm nguồn dữ liệu và tính rate/delta ở hệ thống metrics. Không phát `-1` như một giá trị counter hợp lệ; đánh dấu metric unsupported/absent hoặc phát trạng thái availability riêng. Khi JVM restart, counter reset; backend cần xử lý reset theo semantics của counter.
+If using Prometheus, keep cumulative counters as the data source and calculate rates/deltas in the metrics system. Do not emit `-1` as a valid counter value; mark the metric unsupported/absent or emit a separate availability status. When the JVM restarts, counters reset; the backend must handle resets according to counter semantics.
 
-Không gắn label có cardinality cao như request ID, user ID hoặc object name tùy ý vào metric GC. Dùng label ổn định như tên collector, service và instance theo quy ước giám sát của hệ thống.
+Do not attach high-cardinality labels such as request ID, user ID, or arbitrary object names to GC metrics. Use stable labels like collector name, service, and instance according to your system's monitoring conventions.
 
-## 9. Diễn giải số liệu khi tối ưu ứng dụng
+## 9. Interpreting Data When Optimizing Applications
 
-GC CPU cao có thể xuất hiện do allocation rate cao, nhiều object ngắn hạn, live set lớn, heap quá nhỏ hoặc collector phải làm nhiều công việc concurrent. Chỉ số này không tự chứng minh memory leak. Một ứng dụng có throughput cao và allocation lớn có thể dùng nhiều CPU cho GC nhưng vẫn đáp ứng latency objective.
+High GC CPU can occur due to a high allocation rate, many short-lived objects, a large live set, a heap that is too small, or a collector doing significant concurrent work. This metric alone does not prove a memory leak. An application with high throughput and high allocation may use substantial CPU for GC while still meeting latency objectives.
 
-Đánh giá cùng các số liệu khác:
+Evaluate alongside other metrics:
 
-- **GC CPU share tăng, throughput giảm:** xem allocation rate, heap sizing, collector configuration và CPU quota.
-- **GC CPU tăng nhưng pause thấp:** có thể collector đang làm nhiều công việc concurrent; xem thêm GC phase và CPU headroom.
-- **GC CPU thấp nhưng pause dài:** có thể có một số pause hiếm nhưng nặng; xem pause distribution, không chỉ trung bình CPU.
-- **Collection count tăng nhanh:** kiểm tra tần suất collection, kích thước heap và allocation pressure.
-- **Heap sau GC tăng liên tục:** kiểm tra live set và khả năng giữ tham chiếu; GC CPU time riêng lẻ không xác định nguyên nhân giữ object.
+- **GC CPU share rises, throughput drops:** inspect allocation rate, heap sizing, collector configuration, and CPU quota.
+- **GC CPU rises while pauses stay low:** the collector may be doing heavy concurrent work; inspect GC phases and CPU headroom.
+- **GC CPU is low while pauses are long:** there may be rare but heavy pauses; inspect the pause distribution, not just average CPU.
+- **Collection count rises rapidly:** check collection frequency, heap size, and allocation pressure.
+- **Post-GC heap grows continuously:** inspect the live set and potential reference retention; GC CPU time alone does not identify what is retaining objects.
 
-Trước khi đổi collector hoặc tăng heap, đo baseline bằng workload đại diện, giữ nguyên CPU/memory limit và so sánh throughput, latency percentile, GC CPU share, pause time, allocation rate và heap after GC. Thay đổi một yếu tố mỗi lần để xác định tác động.
+Before switching collectors or increasing heap size, measure a baseline with a representative workload, keep CPU/memory limits fixed, and compare throughput, latency percentiles, GC CPU share, pause times, allocation rate, and heap after GC. Change one factor at a time to isolate impact.
 
-## 10. Khi cần thời gian pause, dùng GC log và JFR
+## 10. When You Need Pause Times, Use GC Logs and JFR
 
-Để đo thời gian thực mà application bị dừng, bật Unified Logging trong một lần chạy chẩn đoán:
+To measure the actual time the application is stopped, enable Unified Logging during a diagnostic run:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-GC log cung cấp các sự kiện collection, phase và pause; safepoint log giúp thấy thời gian dừng tại safepoint. Có thể dùng JFR để ghi sự kiện GC và phân tích trong JDK Mission Control. Đây là các nguồn phù hợp khi điều tra tail latency, pause dài hoặc pha GC cụ thể.
+GC logs provide collection events, phases, and pauses; safepoint logs show stop times at safepoints. You can use JFR to record GC events and analyze them in JDK Mission Control. These are the right sources when investigating tail latency, long pauses, or specific GC phases.
 
-Không thay thế GC log bằng `getTotalGcCpuTime()`: metric mới trả lời “GC tiêu thụ bao nhiêu CPU tích lũy?”, còn GC log/JFR trả lời “collection và pause diễn ra khi nào, kéo dài bao lâu và ở pha nào?”. Hai loại dữ liệu bổ sung cho nhau.
+Do not replace GC logs with `getTotalGcCpuTime()`: the new metric answers “how much cumulative CPU did GC consume?”, whereas GC logs/JFR answer “when did collections and pauses happen, how long did they last, and in which phases?”. Both data sources complement each other.
 
-## 11. Giới hạn và lỗi triển khai thường gặp
+## 11. Limitations and Common Implementation Pitfalls
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Handle |
 |---|---|---|
-| Xem `-1` là 0 | Không phân biệt unsupported với không tiêu thụ CPU | Kiểm tra `>= 0` và theo dõi trạng thái availability |
-| Chia tổng GC CPU time cho process CPU time của một khoảng | Hai giá trị không cùng cửa sổ đo | Lấy hai snapshot và tính delta cho cả hai |
-| Gọi metric là GC pause time | CPU time có thể cộng nhiều thread chạy song song | Dùng GC log/JFR để đo pause |
-| So sánh trực tiếp với `getCollectionTime()` | Một bên là CPU time, bên kia là elapsed time theo collector | Giữ đơn vị và semantics riêng |
-| Cho rằng GC CPU phải nhỏ hơn wall time | GC worker có thể chạy trên nhiều core | Tính average GC cores bằng delta GC CPU / delta wall |
-| Coi số đo giống nhau trên mọi JVM | Phạm vi GC activity phụ thuộc implementation | Ghi nhận vendor, phiên bản và collector khi phân tích |
-| Dùng số liệu trong lúc shutdown | Measurement có thể unavailable và trả `-1` | Bỏ mẫu không hợp lệ, không biến thành zero |
-| Dùng một giá trị tuyệt đối để kết luận GC đang gây vấn đề | Không có cửa sổ thời gian hoặc workload đối chứng | Theo dõi rate/delta và kết hợp latency, throughput, heap |
+| Treating `-1` as 0 | Confuses unsupported with zero CPU consumption | Check `>= 0` and track availability status |
+| Dividing total GC CPU time by single-interval process CPU time | The two values do not share the same measurement window | Take two snapshots and compute deltas for both |
+| Calling the metric GC pause time | CPU time can sum multiple threads running in parallel | Use GC logs/JFR to measure pauses |
+| Comparing directly with `getCollectionTime()` | One is CPU time, the other is per-collector elapsed time | Keep units and semantics separate |
+| Assuming GC CPU must be less than wall time | GC workers can run across multiple cores | Compute average GC cores as delta GC CPU / delta wall |
+| Assuming measurements are identical across all JVMs | Scope of GC activity depends on implementation | Record vendor, version, and collector during analysis |
+| Using metrics during shutdown | Measurement may become unavailable and return `-1` | Discard invalid samples instead of converting to zero |
+| Concluding GC is a problem from one absolute value | Lacks a time window or control workload | Track rates/deltas alongside latency, throughput, and heap |
 
-## 12. Tương thích và trạng thái API
+## 12. Compatibility and API Status
 
-`MemoryMXBean.getTotalGcCpuTime()` có `Since: 26` trong Java SE API. Source code gọi trực tiếp phương thức cần biên dịch với JDK 26 trở lên. Đây là default method nên implementation MXBean không hỗ trợ có thể tiếp tục tương thích ở mức interface nhưng trả về `-1`.
+`MemoryMXBean.getTotalGcCpuTime()` has `Since: 26` in the Java SE API. Source code calling the method directly must compile with JDK 26 or later. Because it is a default method, unsupported MXBean implementations remain interface-compatible and return `-1`.
 
-Phần lấy process CPU time bằng `com.sun.management.OperatingSystemMXBean` là extension JDK trong module `jdk.management`. Nếu ứng dụng cần tính tỷ lệ GC/process CPU, hãy kiểm tra interface và giá trị trả về trước khi tính. Phần API chuẩn `MemoryMXBean` thuộc `java.management` và có thể được dùng độc lập.
+Reading process CPU time via `com.sun.management.OperatingSystemMXBean` is a JDK extension in the `jdk.management` module. If the application needs to compute the GC/process CPU ratio, check the interface and return value before calculating. The standard `MemoryMXBean` API belongs to `java.management` and can be used independently.
 
-Không cần `--enable-preview`, `--enable-native-access` hoặc incubator module để gọi `getTotalGcCpuTime()`. Khi dùng runtime không phải HotSpot, hãy kiểm tra implementation có hỗ trợ đo GC CPU và phạm vi được tính trước khi so sánh với số liệu HotSpot.
+You do not need `--enable-preview`, `--enable-native-access`, or an incubator module to call `getTotalGcCpuTime()`. When using a non-HotSpot runtime, verify whether the implementation supports GC CPU measurement and what scope is counted before comparing against HotSpot numbers.
 
-## 13. Checklist giám sát GC CPU
+## 13. GC CPU Monitoring Checklist
 
-- [ ] Lấy `MemoryMXBean` qua `ManagementFactory.getMemoryMXBean()`.
-- [ ] Kiểm tra `getTotalGcCpuTime()` không trả `-1` trước khi dùng.
-- [ ] Ghi nhận giá trị tích lũy và tính delta giữa hai snapshot.
-- [ ] Dùng `System.nanoTime()` để đo độ dài cửa sổ lấy mẫu.
-- [ ] Nếu cần tỷ lệ process CPU, kiểm tra `com.sun.management.OperatingSystemMXBean` và `getProcessCpuTime()`.
-- [ ] Tính GC share bằng delta GC CPU / delta process CPU; không trộn counter với giá trị cửa sổ.
-- [ ] Tính average GC cores bằng delta GC CPU / delta wall time nếu cần hiểu mức song song.
-- [ ] Theo dõi riêng `GarbageCollectorMXBean.getCollectionTime()` và `getCollectionCount()`.
-- [ ] Dùng GC log/JFR khi cần phân tích pause, phase hoặc latency.
-- [ ] So sánh trên cùng workload, JDK vendor/version, collector và CPU quota.
-- [ ] Không xem metric này là bằng chứng memory leak hoặc nguyên nhân duy nhất của latency.
+- [ ] Obtain `MemoryMXBean` via `ManagementFactory.getMemoryMXBean()`.
+- [ ] Verify `getTotalGcCpuTime()` does not return `-1` before using it.
+- [ ] Record cumulative values and compute deltas between two snapshots.
+- [ ] Use `System.nanoTime()` to measure sampling window length.
+- [ ] If process CPU ratio is needed, check `com.sun.management.OperatingSystemMXBean` and `getProcessCpuTime()`.
+- [ ] Calculate GC share as delta GC CPU / delta process CPU; do not mix cumulative counters with interval values.
+- [ ] Calculate average GC cores as delta GC CPU / delta wall time when understanding parallelism is needed.
+- [ ] Track `GarbageCollectorMXBean.getCollectionTime()` and `getCollectionCount()` separately.
+- [ ] Use GC logs/JFR when analyzing pauses, phases, or latency.
+- [ ] Compare across the same workload, JDK vendor/version, collector, and CPU quota.
+- [ ] Do not treat this metric as proof of a memory leak or the sole cause of latency.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: MemoryMXBean.getTotalGcCpuTime](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/MemoryMXBean.html#getTotalGcCpuTime())
 - [Java SE 26 API: GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)

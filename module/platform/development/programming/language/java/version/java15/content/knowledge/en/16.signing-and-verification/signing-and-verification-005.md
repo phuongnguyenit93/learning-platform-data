@@ -1,35 +1,35 @@
-# Đảm bảo cùng dãy byte khi ký và xác minh (Java 15+)
+# Ensuring the Same Byte Sequence When Signing and Verifying (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Hiểu và thực hành nguyên tắc cốt lõi khi dùng chữ ký số trong Java: **bên ký và bên xác minh phải đưa cùng một dãy byte của thông điệp vào thuật toán chữ ký**. Hai chuỗi nhìn giống nhau trên màn hình **chưa chắc mã hóa thành cùng các byte**; JSON, Unicode, xuống dòng, khoảng trắng, charset hoặc một bước truyền tải có thể âm thầm làm thay đổi dữ liệu và khiến xác minh thất bại.
+Understand and practice the core principle when using digital signatures in Java: **the signer and the verifier must feed the exact same byte sequence of the message into the signature algorithm**. Two strings that look identical on screen **do not necessarily encode to the same bytes**; JSON, Unicode, line endings, whitespace, charsets, or a transport step can silently alter the data and cause verification to fail.
 
-Bài học sử dụng **Ed25519** qua API chuẩn **java.security.Signature**, **KeyPairGenerator**, **StandardCharsets.UTF_8** và **Normalizer**. Hỗ trợ EdDSA và các giao diện EdEC là tính năng chính thức từ **Java 15**, tiếp tục sử dụng được ở **Java 17 trở lên**; ví dụ biên dịch bằng **--release 17**, không dùng API lỗi thời.
+This lesson uses **Ed25519** through the standard **java.security.Signature**, **KeyPairGenerator**, **StandardCharsets.UTF_8**, and **Normalizer** APIs. EdDSA support and the EdEC interfaces are official features since **Java 15** and remain usable in **Java 17 and later**; examples compile with **--release 17** and use no deprecated APIs.
 
-Bạn sẽ biết cách:
+You will learn how to:
 
-1. Chuyển thông điệp thành **byte[]** bằng một quy tắc xác định và không sửa dãy byte giữa ký và xác minh.
-2. Thực hiện đúng ba bước **initSign → update → sign** và **initVerify → update → verify**.
-3. Phân biệt chữ ký được truyền đi với nội dung được ký, và phân biệt **Base64 của chữ ký** với dữ liệu thông điệp.
-4. Xử lý các nguyên nhân lệch byte thực tế: **UTF-8, NFC/NFD, LF/CRLF, BOM, JSON serialization, khoảng trắng và thay đổi trường dữ liệu**.
-5. Kiểm tra byte-for-byte và thiết kế một hợp đồng biểu diễn thông điệp nhất quán giữa các dịch vụ.
+1. Convert messages into **`byte[]`** using a deterministic rule and avoid altering the byte sequence between signing and verification.
+2. Execute the proper three-step flows **initSign → update → sign** and **initVerify → update → verify**.
+3. Distinguish the transmitted signature from the signed content, and distinguish **Base64 of the signature** from the message data.
+4. Handle real-world causes of byte mismatches: **UTF-8, NFC/NFD, LF/CRLF, BOM, JSON serialization, whitespace, and data field changes**.
+5. Perform byte-for-byte verification and design a consistent message representation contract across services.
 
-## 1. Chữ ký số gắn với byte, không gắn với giao diện hiển thị
+## 1. Digital Signatures Bind to Bytes, Not Visual Display
 
-Trong mô hình chữ ký số:
+In the digital signature model:
 
-- **Bên ký** giữ private key, cung cấp lần lượt các byte của thông điệp **M** cho Signature, rồi tạo chữ ký **S**.
-- **Bên xác minh** dùng public key tương ứng, cung cấp các byte của thông điệp **M'** và chữ ký **S** cho Signature.
-- Với chữ ký hợp lệ và khóa đúng, việc xác minh thành công khi dữ liệu được ký và dữ liệu xác minh **trùng khớp chính xác theo thuật toán đã thống nhất**.
-- Nếu **M' khác M**, chữ ký của M không xác nhận cho M', ngay cả khi một giao diện người dùng hiển thị hai thông điệp gần như giống hệt nhau.
+- **The signer** holds the private key, feeds the bytes of message **M** sequentially to Signature, and produces signature **S**.
+- **The verifier** uses the corresponding public key, feeding the bytes of message **M'** and signature **S** to Signature.
+- Given a valid signature and the right key, verification succeeds when the signed data and verified data **match identically per the agreed algorithm**.
+- If **M' differs from M**, M's signature does not validate M', even when a user interface renders both messages almost identically.
 
-Điều kiện **cùng byte là cần thiết nhưng không đủ**: còn cần **đúng khóa công khai, thuật toán, tham số và chữ ký**, cũng như xác thực public key thực sự thuộc chủ thể được tin cậy. Một kết quả verify = true chỉ chứng minh quan hệ chữ ký–dữ liệu–public key; nó không tự chứng minh danh tính nếu public key chưa được xác thực.
+The **same bytes** condition is necessary but not sufficient: you also need **the right public key, algorithm, parameters, and signature**, as well as authentication that the public key truly belongs to the trusted entity. A `verify = true` result only proves the signature–data–public-key relationship; it does not by itself prove identity if the public key has not been authenticated.
 
-Ed25519 thuộc họ **EdDSA** dùng chữ ký số, không phải mã hóa dữ liệu và không phải X25519 thỏa thuận khóa. Dữ liệu và chữ ký là **hai đối tượng khác nhau**; không ký nhầm Base64 của chữ ký thay vì thông điệp, hoặc đưa bytes của chữ ký vào **Signature.update** rồi mong verify thành công.
+Ed25519 belongs to the **EdDSA** family for digital signatures, not data encryption and not X25519 key agreement. Data and signature are **two different artifacts**; do not mistakenly sign the Base64 of the signature instead of the message, or pass the signature bytes into **Signature.update** expecting verification to succeed.
 
-## 2. Luồng Java Signature đúng
+## 2. Proper Java Signature Flow
 
-### Bên ký
+### Signer Side
 
 ~~~java
 Signature signer = Signature.getInstance("Ed25519");
@@ -38,9 +38,9 @@ signer.update(messageBytes);
 byte[] signatureBytes = signer.sign();
 ~~~
 
-Đây là **đoạn mã minh họa trong một phương thức Java** đã có privateKey kiểu PrivateKey, messageBytes kiểu byte[] và xử lý ngoại lệ bảo mật. Thông điệp thực tế được ký là **toàn bộ byte[]** truyền qua update.
+This is an **illustrative snippet inside a Java method** that already has `privateKey` of type `PrivateKey`, `messageBytes` of type `byte[]`, and security exception handling. The actual message signed is the **entire `byte[]`** passed through `update`.
 
-### Bên xác minh
+### Verifier Side
 
 ~~~java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -49,42 +49,42 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signatureBytes);
 ~~~
 
-Đây cũng là **đoạn minh họa**, với publicKey kiểu PublicKey và đúng messageBytes, signatureBytes.
+This is also an **illustrative snippet**, with `publicKey` of type `PublicKey` and matching `messageBytes`, `signatureBytes`.
 
-**Giải thích ba pha:**
+**Explanation of the three phases:**
 
-| Pha | Bên ký | Bên xác minh |
+| Phase | Signer | Verifier |
 | --- | --- | --- |
-| Khởi tạo | **initSign(privateKey)** | **initVerify(publicKey)** |
-| Cung cấp thông điệp | Một hoặc nhiều **update(byte[])** | Cùng dãy byte, cùng thứ tự qua **update(...)** |
-| Hoàn tất | **sign()** trả byte[] chữ ký | **verify(signatureBytes)** trả boolean hoặc ném exception khi có lỗi |
+| Initialization | **initSign(privateKey)** | **initVerify(publicKey)** |
+| Supplying message | One or more **update(byte[])** calls | Same byte sequence, same order via **update(...)** |
+| Completion | **sign()** returns signature `byte[]` | **verify(signatureBytes)** returns `boolean` or throws exception on error |
 
-**Không nên dùng chung một đối tượng Signature đồng thời từ nhiều thread.** Mỗi yêu cầu hoặc luồng xử lý có thể tạo một Signature riêng, hoặc quản lý vòng đời và trạng thái rõ ràng. Theo hợp đồng Java, **sign()** và **verify()** sau khi hoàn tất sẽ reset trạng thái xử lý thông điệp về trạng thái đã init tương ứng; tuy nhiên, khi xử lý một giao dịch độc lập, tạo/khởi tạo rõ ràng giúp hạn chế nhầm dữ liệu cũ và dùng sai khóa.
+**Do not share a single Signature object concurrently across multiple threads.** Each request or processing thread can create its own Signature, or explicitly manage lifecycle and state. Under the Java contract, **sign()** and **verify()** reset the message-processing state back to the corresponding initialized state upon completion; however, when handling independent transactions, creating/initializing explicitly helps prevent stale data mix-ups and wrong-key usage.
 
-**Chỉ gọi verify() sau khi update đúng thông điệp**; verify() không tự đọc messageBytes từ chữ ký.
+**Only call verify() after calling update with the exact message**; `verify()` does not extract `messageBytes` from the signature.
 
-## 3. Cùng nội dung nhìn thấy không đảm bảo cùng byte UTF-8
+## 3. Identical Visible Text Does Not Guarantee Identical UTF-8 Bytes
 
-Java **String** chứa văn bản ở dạng ký tự Unicode, nhưng **Signature.update** nhận bytes. Nếu người ký và người xác minh tự chuyển String sang bytes theo các cách khác nhau, họ có thể ký hai thông điệp khác nhau.
+Java **String** holds text as Unicode characters, whereas **Signature.update** accepts bytes. If signer and verifier convert a String to bytes in different ways, they may sign two different messages.
 
-### 3.1. Charset phải được quy định
+### 3.1. The Charset Must Be Explicitly Specified
 
 ~~~java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Đoạn code minh họa nằm trong phương thức có String text. **StandardCharsets.UTF_8** là lựa chọn dễ tương tác và rõ ràng cho dữ liệu văn bản hiện đại. Dù Java bản mới mặc định UTF-8 trong nhiều hoàn cảnh, **không dùng charset mặc định như một phần hợp đồng chữ ký giữa các hệ thống**; hãy chỉ định charset ở cả bên ký và bên xác minh.
+This illustrative snippet sits inside a method with `String text`. **StandardCharsets.UTF_8** is the interoperable and explicit choice for modern text data. Although newer Java versions default to UTF-8 in many contexts, **do not rely on the default charset as part of a cross-system signature contract**; specify the charset on both the signing and verifying sides.
 
-Không đồng nhất **ký String** với **ký byte[] của UTF-8**. Định dạng đang ký phải được xác định trước: UTF-8 của văn bản nào, sau những bước chuẩn hóa nào, và những byte đầu/cuối nào được tính vào thông điệp.
+Do not equate **signing a String** with **signing the UTF-8 `byte[]`**. The signed format must be defined upfront: UTF-8 of which text, after which normalization steps, and which leading/trailing bytes count toward the message.
 
-### 3.2. Unicode NFC/NFD và các biểu diễn tương đương
+### 3.2. Unicode NFC/NFD and Canonical Equivalence
 
-Ký tự **é** có thể được biểu diễn thành:
+The character **é** can be represented as:
 
-- Một code point được tạo sẵn **U+00E9**.
-- Hai code point **U+0065** (e) và **U+0301** (combining acute accent).
+- One precomposed code point **U+00E9**.
+- Two code points **U+0065** (e) and **U+0301** (combining acute accent).
 
-Hai cách có thể hiển thị rất giống nhau nhưng có **UTF-8 bytes khác nhau**. Ví dụ:
+Both can render almost identically while having **different UTF-8 bytes**. For example:
 
 ~~~java
 String composed = "Caf\u00E9";
@@ -94,109 +94,109 @@ boolean equal = java.util.Arrays.equals(
         decomposed.getBytes(StandardCharsets.UTF_8)); // false
 ~~~
 
-Đây là đoạn minh họa; dấu **\u00E9** và **\u0301** là Unicode escapes trong Java source. Để hai bên ký/xác minh cùng biểu diễn, **nếu giao thức quy định NFC**, chuẩn hóa **trước khi encode**:
+This is an illustrative snippet; `\u00E9` and `\u0301` are Unicode escapes in Java source code. For both signing and verification sides to share a representation, **if the protocol specifies NFC**, normalize **before encoding**:
 
 ~~~java
 String nfc = Normalizer.normalize(text, Normalizer.Form.NFC);
 byte[] canonicalBytes = nfc.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Cần import **java.text.Normalizer** và có String text trong phương thức. **Không tự động normalize sau khi đã ký** rồi kỳ vọng chữ ký cũ vẫn hợp lệ. Nếu bên ký không normalize, bên xác minh cũng phải dùng **đúng bytes ban đầu**; chỉ áp dụng NFC khi **cả giao thức đã thống nhất**.
+This requires importing **java.text.Normalizer** and having `String text` in the method. **Do not automatically normalize after signing** and expect the old signature to remain valid. If the signer did not normalize, the verifier must also use the **exact original bytes**; only apply NFC when **the entire protocol has agreed upon it**.
 
-**NFC không giống case-folding, loại dấu, trim hoặc thay thế khoảng trắng**. Những thao tác biến đổi mạnh hơn có thể thay đổi ý nghĩa dữ liệu; không thêm nếu giao thức chưa định nghĩa.
+**NFC is not the same as case-folding, accent stripping, trimming, or whitespace replacement.** Stronger transformations alter data semantics; do not add them unless defined by the protocol.
 
-## 4. Ký tự xuống dòng và khoảng trắng là dữ liệu
+## 4. Line Endings and Whitespace Are Data
 
-Các chuỗi sau khác byte:
+The following strings have different bytes:
 
 ~~~text
 A\nB    (LF: 0A)
 A\r\nB  (CRLF: 0D 0A)
 ~~~
 
-Phần trên là **ký hiệu biểu diễn bytes**, không phải hai dòng văn bản tùy ý. Nếu ký bytes của **"A\nB"** mà gửi qua công cụ đổi sang CRLF, phía xác minh đang thấy **thêm byte 0D**, nên chữ ký không còn xác nhận thông điệp ấy.
+The above shows **byte-representation notation**, not two arbitrary lines of text. If you sign the bytes of **"A\nB"** and send them through a tool that converts them to CRLF, the verifier sees an **extra 0D byte**, so the signature no longer validates that message.
 
-Các trường hợp rất thường gặp:
+Very common cases:
 
-- **LF vs CRLF vs CR** trong file văn bản trên hệ điều hành khác nhau.
-- **Dấu xuống dòng cuối file** có hoặc không có.
-- **Space/U+0020**, **tab/U+0009**, space cuối dòng hoặc dòng trắng cuối file.
-- **UTF-8 BOM (EF BB BF)** có hoặc không có ở đầu file.
-- **Ký tự khoảng trắng Unicode**: non-breaking space (U+00A0) khác space thường.
-- **Thêm tiền tố, hậu tố, header hoặc delimiter** trước/sau payload; chỉ một byte thêm cũng tạo thông điệp khác.
+- **LF vs CRLF vs CR** in text files across different operating systems.
+- **Trailing newline at end of file** present vs. absent.
+- **Space/U+0020**, **tab/U+0009**, trailing spaces, or trailing blank lines at EOF.
+- **UTF-8 BOM (EF BB BF)** present vs. absent at the start of a file.
+- **Unicode whitespace characters**: non-breaking space (U+00A0) differs from a regular space.
+- **Adding prefixes, suffixes, headers, or delimiters** before/after the payload; even one extra byte creates a different message.
 
-Với **byte[] đã được ký**, không gọi **trim()**, **strip()**, **stripIndent()**, chuyển newline, đổi tab thành space hoặc định dạng lại rồi đưa vào verify. Chỉ thay đổi dữ liệu **trước khi ký** nếu đó là quy tắc chuẩn hóa đã được cả hai bên thống nhất.
+For **signed `byte[]`**, never call **trim()**, **strip()**, **stripIndent()**, convert newlines, replace tabs with spaces, or reformat before passing to verify. Only alter data **before signing** if it is a normalization rule agreed upon by both sides.
 
-**Đường dẫn đáng tin cậy nhất** cho file hoặc dữ liệu nhị phân là ký **bytes của chính dữ liệu sẽ truyền/lưu**, không đọc thành String rồi encode lại:
+**The most reliable path** for files or binary data is to sign the **bytes of the exact data to be transmitted/stored**, without reading into a String and re-encoding:
 
 ~~~java
 byte[] payload = Files.readAllBytes(path);
 signer.update(payload);
 ~~~
 
-Đây là đoạn minh họa với signer đã initSign, path kiểu Path và import **java.nio.file.Files**; dùng cho file nhỏ/đã kiểm soát kích thước. Với file lớn, xem mục 8 về đọc theo khối.
+This is an illustrative snippet with `signer` already initialized via `initSign`, `path` of type `Path`, and importing **java.nio.file.Files**; suitable for small or size-bounded files. For large files, see Section 8 on reading in chunks.
 
-## 5. Thông điệp có cấu trúc: JSON, CSV, XML và HTTP
+## 5. Structured Messages: JSON, CSV, XML, and HTTP
 
-Đối với JSON, hai chuỗi sau có thể biểu diễn cùng một object về mặt dữ liệu nhưng **không phải cùng bytes**:
+For JSON, two strings may represent the same object logically but **not the same bytes**:
 
 ~~~json
 {"id":7,"status":"ok"}
 ~~~
 
-và:
+and:
 
 ~~~json
 { "status": "ok", "id": 7 }
 ~~~
 
-JSON cho phép whitespace không đáng kể giữa token và không bắt buộc giữ thứ tự các thành viên object. Nếu một dịch vụ **serialize lại** JSON theo thứ tự khóa khác, thay dấu cách, đổi biểu diễn số, hoặc escape Unicode khác cách, byte[] thay đổi.
+JSON allows insignificant whitespace between tokens and does not mandate preserving object member order. If a service **re-serializes** JSON with a different key order, changes spaces, alters number formatting, or escapes Unicode differently, the `byte[]` changes.
 
-Có hai chiến lược đúng, cần **chọn một chiến lược dứt khoát**:
+There are two valid strategies, and you must **choose one decisively**:
 
-1. **Ký raw bytes của payload.** Bên nhận **xác minh đúng raw bytes trước khi parse hoặc serialize lại**. Không để proxy, middleware hoặc thư viện tự sửa payload giữa các bước này.
-2. **Ký biểu diễn chuẩn tắc do giao thức quy định.** Hai bên dùng **cùng thuật toán canonicalization** (ví dụ **JSON Canonicalization Scheme – RFC 8785** nếu phù hợp dữ liệu và yêu cầu liên thông), cùng phiên bản, quy tắc xử lý Unicode/số/trường; bên nhận chuẩn hóa **đúng theo quy tắc đó** trước khi verify.
+1. **Sign the raw payload bytes.** The recipient **verifies the exact raw bytes before parsing or re-serializing**. Do not let proxies, middleware, or libraries modify the payload between these steps.
+2. **Sign a protocol-specified canonical representation.** Both sides use the **exact same canonicalization algorithm** (for example, **JSON Canonicalization Scheme – RFC 8785** if appropriate for the data and interoperability requirements), the same version, and the same Unicode/number/field rules; the recipient canonicalizes **according to that exact rule** before verifying.
 
-**Không tự viết một canonicalizer JSON bằng cách sort vài khóa rồi xóa khoảng trắng** và cho là tương thích tất cả JSON. Dữ liệu JSON có nhiều quy tắc về số thực, ký tự escape, trùng tên khóa, số âm 0 và phân tích Unicode; một giao thức cần định nghĩa và kiểm tra đầy đủ, có test vectors liên thông.
+**Do not hand-roll a JSON canonicalizer by sorting a few keys and stripping whitespace** and assume it handles all JSON. JSON has subtleties regarding floating-point numbers, escape characters, duplicate keys, negative zero, and Unicode parsing; a protocol must fully define and test this, including cross-implementation test vectors.
 
-**CSV/XML** cũng cần cẩn thận với mã hóa, thứ tự trường, quote/escape, namespace, khoảng trắng và định dạng serializer. Nếu ký một đối tượng HTTP ở mức ứng dụng, cần biết chính xác **phạm vi bytes**: body, một phần headers, URL, method, content-encoding, content-type hoặc một canonical request. Đừng giả định chữ ký body xác thực cả header/URL nếu những phần đó không được đưa vào dữ liệu ký.
+**CSV/XML** also require care with encoding, field order, quoting/escaping, namespaces, whitespace, and serializer formatting. When signing an HTTP-level artifact, know the exact **byte scope**: body, a subset of headers, URL, method, content-encoding, content-type, or a canonical request. Never assume a body signature authenticates headers/URLs if those parts were omitted from the signed data.
 
-**Lưu ý an ninh:** Xác minh phải dựa vào **đúng biểu diễn mà hệ thống dùng để thực hiện hành động**. Nếu kiểm tra chữ ký trên một bản canonicalized nhưng xử lý một bản có cách hiểu khác do parser, có thể xuất hiện sai lệch nghiêm trọng. Ràng buộc chính xác phạm vi đã ký và từ chối đầu vào nhập nhằng.
+**Security note:** Verification must operate on the **exact representation that the system acts upon**. Checking a signature on a canonicalized copy while processing a copy interpreted differently by a parser can introduce severe discrepancies. Strictly bind the signed scope and reject ambiguous input.
 
-## 6. Định nghĩa hợp đồng ký rõ ràng
+## 6. Defining a Clear Signing Contract
 
-Một hợp đồng dữ liệu đáng tin cậy cần trả lời:
+A reliable data contract must answer:
 
-| Câu hỏi | Thông tin cần thống nhất |
+| Question | Details to Agree Upon |
 | --- | --- |
-| Thuật toán nào? | Ví dụ **Ed25519**, không tự chuyển thành Ed448 hoặc X25519 |
-| Dùng public key nào? | Key ID, kho khóa tin cậy, chu kỳ luân chuyển và cách xác thực public key |
-| Dữ liệu ký là gì? | Raw body bytes, snapshot nội dung hoặc canonical representation được đặc tả |
-| Charset? | Ví dụ **UTF-8** cho trường text |
-| Unicode normalization? | Raw text, NFC hay quy tắc khác; **không ngầm định** |
-| Xuống dòng/BOM? | LF/CRLF, chính sách BOM, ký tự newline cuối payload |
-| Cấu trúc/serialization? | Thứ tự trường, số, khoảng trắng, escape, bản canonicalization |
-| Trường metadata nào được xác thực? | Version, loại thông điệp, ID, timestamp, nonce, audience… nếu nghiệp vụ cần |
-| Chữ ký truyền bằng gì? | byte[] nhị phân hoặc Base64/base64url theo giao thức, không phải String tùy ý |
-| Chống replay? | Timestamp, nonce, TTL/expiry, audience và kiểm tra server-side nếu cần |
+| Which algorithm? | E.g., **Ed25519**, never silently switching to Ed448 or X25519 |
+| Which public key? | Key ID, trusted key store, rotation schedule, and how public keys are authenticated |
+| What is the signed data? | Raw body bytes, content snapshot, or specified canonical representation |
+| Charset? | E.g., **UTF-8** for text fields |
+| Unicode normalization? | Raw text, NFC, or another rule; **never implicit** |
+| Line endings / BOM? | LF/CRLF, BOM policy, trailing newline character in payload |
+| Structure / serialization? | Field order, numbers, whitespace, escaping, canonicalization spec |
+| Which metadata fields are authenticated? | Version, message type, ID, timestamp, nonce, audience… if required by business logic |
+| How is the signature transmitted? | Binary `byte[]` or Base64/base64url per protocol, never an arbitrary String |
+| Replay protection? | Timestamp, nonce, TTL/expiry, audience, and server-side state tracking if needed |
 
-**Cùng bytes không đủ để phòng replay.** Một thông điệp đã được ký đúng có thể bị phát lại nếu hệ thống không kiểm soát nonce, thời hạn, ID yêu cầu, ngữ cảnh sử dụng và trạng thái xử lý. Những trường bảo vệ đó phải **được bao gồm trong dữ liệu được ký**, không chỉ đặt bên ngoài trong một header có thể sửa.
+**Matching bytes alone are not enough to prevent replay.** A validly signed message can be replayed unless the system checks nonces, expiration, request IDs, usage context, and processing state. Those protective fields must **be included inside the signed data**, not placed only outside in a modifiable header.
 
-Có thể phân tách thông điệp bằng **định dạng độ dài–giá trị (length-prefix)** hoặc một schema có phân định không nhập nhằng. Ví dụ nếu ký hai trường A và B mà chỉ nối String, cặp ("ab","c") và ("a","bc") đều tạo "abc"; vì vậy cần cấu trúc biểu diễn chính xác trước khi ký.
+Messages can be separated using a **length-prefix format** or an unambiguous delimited schema. For example, if signing two fields A and B by naive string concatenation, `("ab","c")` and `("a","bc")` both yield `"abc"`; hence an unambiguous representation structure is required before signing.
 
-## 7. Chương trình Java 17+ hoàn chỉnh
+## 7. Complete Java 17+ Program
 
-Chương trình dùng **KeyPairGenerator Ed25519** tạo cặp khóa ngẫu nhiên; ký UTF-8 của văn bản có ký tự **é** và LF; rồi thử nhiều đường xác minh:
+The program uses **KeyPairGenerator Ed25519** to create a random key pair; signs the UTF-8 bytes of text containing **é** and LF; and tests multiple verification paths:
 
-- Bytes **nguyên gốc**.
-- Cùng bytes nhưng chia thành các chunk **3 byte** để gọi Signature.update nhiều lần.
-- Chuỗi trông tương tự nhưng khác biểu diễn Unicode (**NFD so với NFC**).
-- Chuẩn hóa về **NFC** trước khi encode, tạo lại đúng bytes ban đầu.
-- Đổi **LF** thành **CRLF**.
-- Thay nội dung từ **status=ok** thành **status=no**.
-- Encode/decode **chữ ký** bằng Base64 mà không thay đổi bytes chữ ký.
+- **Original** bytes.
+- Same bytes split into **3-byte** chunks to call `Signature.update` multiple times.
+- A visually similar string with a different Unicode representation (**NFD vs. NFC**).
+- Normalized to **NFC** before encoding, reproducing the exact original bytes.
+- Replacing **LF** with **CRLF**.
+- Changing content from **status=ok** to **status=no**.
+- Base64 encoding/decoding the **signature** without modifying signature bytes.
 
-Lưu vào tệp **SameBytesSignatureDemo.java**:
+Save to **`SameBytesSignatureDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -278,14 +278,14 @@ public class SameBytesSignatureDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SameBytesSignatureDemo.java
 java SameBytesSignatureDemo
 ~~~
 
-**Stdout chính xác**, đã đối chiếu sau khi biên dịch với **--release 17** và chạy trên JDK 24:
+**Exact stdout**, verified after compiling with **--release 17** and running on JDK 24:
 
 ~~~text
 UTF-8 source bytes: 15
@@ -301,23 +301,23 @@ CRLF verify: false
 Changed text verify: false
 ~~~
 
-**Giải thích kết quả:**
+**Explanation of results:**
 
-1. **15 byte** là độ dài của văn bản "Café\nstatus=ok" khi mã hóa UTF-8 (é được mã hóa thành nhiều byte). Không tính số ký tự Java rồi đoán số byte.
-2. **64 byte** là độ dài chữ ký chuẩn của **Ed25519**. Giá trị bytes chữ ký cụ thể phụ thuộc khóa được tạo ngẫu nhiên, nhưng chiều dài vẫn là 64 byte.
-3. **Base64 round-trip: true:** bytes chữ ký không đổi khi encode/decode Base64. Việc encode chữ ký để truyền không thay thế hoặc chuẩn hóa dữ liệu thông điệp được ký.
-4. **Original verify: true:** đúng public key, signature và dữ liệu bytes nguyên gốc.
-5. **Verify chunked: true:** các lần update lần lượt nối **đúng dãy byte**; ranh giới chunk không làm thay đổi thông điệp. Việc tách chunk có thể cắt giữa hai byte của một ký tự UTF-8 mà vẫn hợp lệ vì Signature xử lý **bytes**, không tự giải mã ký tự.
-6. **Unicode unnormalized: false:** hai dạng Unicode trông gần như nhau nhưng có bytes khác. Chữ ký của dạng composed không xác minh được với bytes decomposed.
-7. **NFC verify: true:** sau khi chuyển chuỗi decomposed về NFC và encode UTF-8, bytes khớp lại dữ liệu ký. Đây là **chính sách chuẩn hóa ví dụ**, không phải hành vi mà API Signature tự thực hiện.
-8. **CRLF verify: false:** chỉ cần thay **\n** bằng **\r\n**, dữ liệu ký đã đổi.
-9. **Changed text verify: false:** sửa giá trị nghiệp vụ làm chữ ký không hợp lệ.
+1. **15 bytes** is the length of `"Café\nstatus=ok"` when UTF-8 encoded (`é` encodes to multiple bytes). Do not count Java `char` length and guess the byte count.
+2. **64 bytes** is the standard signature length of **Ed25519**. The exact signature bytes depend on the randomly generated key, but the length remains 64 bytes.
+3. **Base64 round-trip: true:** signature bytes are unchanged through Base64 encoding/decoding. Encoding the signature for transport does not replace or normalize the signed message data.
+4. **Original verify: true:** matching public key, signature, and original raw message bytes.
+5. **Verify chunked: true:** successive `update` calls concatenate the **exact byte sequence**; chunk boundaries do not alter the message. Splitting chunks even in the middle of a multi-byte UTF-8 character remains valid because `Signature` processes **bytes**, not decoded characters.
+6. **Unicode unnormalized: false:** the two Unicode forms look nearly identical but have different bytes. A signature over the composed form does not verify against the decomposed bytes.
+7. **NFC verify: true:** after normalizing the decomposed string to NFC and encoding as UTF-8, the bytes match the signed data again. This is the **example's normalization policy**, not behavior performed automatically by `Signature`.
+8. **CRLF verify: false:** merely replacing **\n** with **\r\n** alters the signed data.
+9. **Changed text verify: false:** modifying a business value invalidates the signature.
 
-**Điểm an toàn:** Ví dụ không in private key hoặc chữ ký Base64 thực tế. Khi triển khai thật, phải **xác thực public key** trước khi dùng để xác minh, và quản lý private key trong keystore/provider thích hợp.
+**Safety note:** The example does not print the private key or actual Base64 signature. In real deployments, you must **authenticate the public key** before using it for verification, and manage private keys in an appropriate keystore/provider.
 
-## 8. Ký file và dữ liệu lớn theo từng chunk
+## 8. Signing Files and Large Data in Chunks
 
-Nếu dữ liệu là một file nhị phân hoặc muốn giữ chính xác bytes gốc, không cần chuyển thành String. Có thể gọi **Signature.update(byte[], offset, length)** nhiều lần theo đúng thứ tự:
+If the data is a binary file or you want to preserve exact raw bytes, there is no need to convert to a `String`. You can call **Signature.update(byte[], offset, length)** multiple times in exact order:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -331,101 +331,101 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Đây là **đoạn minh họa** trong phương thức có biến signature kiểu Signature đã gọi initSign hoặc initVerify, biến path kiểu Path; cần import **java.io.InputStream** và **java.nio.file.Files**, đồng thời xử lý IOException/SignatureException.
+This is an **illustrative snippet** inside a method that has `signature` of type `Signature` (already initialized with `initSign` or `initVerify`) and `path` of type `Path`; it requires importing **java.io.InputStream** and **java.nio.file.Files**, as well as handling `IOException`/`SignatureException`.
 
-Hai bên phải cập nhật **cùng nội dung theo cùng thứ tự byte**. Kích thước chunk 8192 chỉ là cách chia dữ liệu để đọc; chunk **không phải một phần có ý nghĩa mật mã**. Nếu bên ký chia 8192 byte/lần, bên xác minh chia 4096 byte/lần vẫn có thể nhận chữ ký hợp lệ, miễn dãy byte cập nhật là một.
+Both sides must update with the **exact same content in the exact same byte order**. The 8192 chunk size is only how reads are buffered; chunks **have no cryptographic significance**. If the signer reads 8192 bytes at a time and the verifier reads 4096 bytes at a time, verification still succeeds as long as the concatenated byte sequence is identical.
 
-**Cảnh báo về bộ nhớ:** Việc đọc từng chunk tránh tạo một byte[] lớn ở phía ứng dụng, nhưng **không bảo đảm provider EdDSA không lưu nội bộ toàn bộ thông điệp** khi tính chữ ký. Đừng suy ra footprint bộ nhớ có giới hạn 8192 byte chỉ từ việc dùng Signature.update theo khối.
+**Memory warning:** Chunked reading avoids allocating one giant `byte[]` on the application side, but **does not guarantee the EdDSA provider avoids buffering the entire message internally** while computing the signature. Do not infer an 8192-byte memory footprint solely from calling `Signature.update` in chunks.
 
-**Cảnh báo về thay đổi file:** Nếu file được chỉnh trong thời gian ký, hoặc file được truyền rồi biên tập trước khi xác minh, hai phía có thể đọc hai snapshot khác nhau. Với dữ liệu quan trọng, hãy ký **một snapshot bất biến** hoặc kiểm soát phiên bản/khóa truy cập file phù hợp.
+**File modification warning:** If the file is edited during signing, or transmitted and edited before verification, the two sides may read two different snapshots. For critical data, sign **an immutable snapshot** or enforce appropriate versioning/file locking.
 
-### Không tùy tiện tự băm thông điệp trước khi dùng Ed25519
+### Do Not Arbitrarily Pre-Hash Messages Before Using Ed25519
 
 ~~~java
-// Không thay messageBytes bằng SHA-256(messageBytes)
-// nếu giao thức yêu cầu chữ ký Ed25519 trên chính messageBytes.
+// Do not replace messageBytes with SHA-256(messageBytes)
+// if the protocol specifies an Ed25519 signature over messageBytes itself.
 signer.update(messageBytes);
 ~~~
 
-Đây là minh họa. Ed25519 thực hiện các phép băm theo **thuật toán EdDSA được đặc tả**; việc ứng dụng đổi input thành một hash SHA-256 trước khi gọi update làm **đổi thông điệp được ký**, không còn tương thích với chữ ký Ed25519 trên bytes gốc. Các biến thể prehash (nếu giao thức dùng) là **thuật toán/tham số được định nghĩa riêng**, không phải tự hash bất kỳ rồi ghi nhãn "Ed25519".
+This is illustrative. Ed25519 performs hashing according to the **specified EdDSA algorithm**; having the application replace the input with a SHA-256 hash before calling `update` **changes the signed message** and is incompatible with an Ed25519 signature over the raw bytes. Prehash variants (if used by a protocol) are **distinctly defined algorithms/parameters**, not arbitrary manual hashing labeled `"Ed25519"`.
 
-## 9. Xác định nguyên nhân verify thất bại
+## 9. Diagnosing Why Verification Failed
 
-Khi **Signature.verify(signatureBytes)** trả false, không đoán ngay rằng private key hoặc thuật toán lỗi. Kiểm tra có hệ thống:
+When **Signature.verify(signatureBytes)** returns `false`, do not immediately guess that the private key or algorithm is broken. Check systematically:
 
-1. **Đúng public key không?** Khóa công khai phải thuộc cặp khóa của signer và được tin cậy; kiểm tra key ID, curve/algorithm, certificate hoặc nguồn phân phối.
-2. **Đúng chữ ký bytes không?** Nếu truyền bằng Base64, giải mã đúng một lần, không đổi Base64 sang bytes bằng cách đơn thuần gọi String.getBytes().
-3. **Đúng message bytes không?** Kiểm tra độ dài bytes tại hai phía và byte đầu tiên khác nhau. Chỉ làm việc này bằng dữ liệu test hoặc log được phép.
-4. **Dữ liệu có bị parse rồi serialize lại không?** So sánh raw payload trước và sau middleware, HTTP framework hoặc JSON serializer.
-5. **Encoding và normalization có khớp không?** UTF-8, NFC/NFD, escaping, BOM, LF/CRLF, dấu newline cuối file.
-6. **Có thiếu hoặc thừa chunk update không?** Kiểm tra offset, length, thứ tự, xử lý khi read(...) trả 0 và có dùng chung state Signature sai cách không.
-7. **Thuật toán/parameters có khớp không?** Ed25519 khác Ed448 hoặc Ed25519 với dữ liệu đã băm trước; kiểm tra mode cấu hình nếu giao thức có quy định.
-8. **Signature có thuộc đúng phạm vi dữ liệu cần xác thực không?** Chữ ký chỉ trên body không bảo vệ header/URL không nằm trong bytes đã ký.
-9. **Đầu vào chữ ký có đúng định dạng không?** Signature.verify có thể **ném SignatureException** đối với chữ ký sai kiểu/mã hóa không hợp lệ; không mặc định coi mọi lỗi là false.
+1. **Right public key?** The public key must belong to the signer's key pair and be trusted; check key ID, curve/algorithm, certificate, or distribution source.
+2. **Right signature bytes?** If transported via Base64, decode once cleanly, rather than converting Base64 text to bytes by merely calling `String.getBytes()`.
+3. **Right message bytes?** Check byte lengths on both sides and the first differing byte. Only do this with test data or permitted logs.
+4. **Was the data parsed and re-serialized?** Compare the raw payload before and after middleware, HTTP frameworks, or JSON serializers.
+5. **Do encoding and normalization match?** UTF-8, NFC/NFD, escaping, BOM, LF/CRLF, trailing newline at EOF.
+6. **Were any update chunks missing or duplicated?** Check offsets, lengths, order, handling when `read(...)` returns 0, and whether `Signature` state was improperly shared.
+7. **Do algorithm/parameters match?** Ed25519 differs from Ed448 or Ed25519 with prehashed data; verify configured modes if specified by the protocol.
+8. **Does the signature cover the exact scope needing authentication?** A body-only signature does not protect headers/URLs omitted from the signed bytes.
+9. **Is the signature input properly formatted?** `Signature.verify` can **throw `SignatureException`** for wrong signature types or invalid encodings; do not assume every failure returns `false`.
 
-### Debug byte an toàn
+### Safe Byte Debugging
 
-Trong môi trường thử nghiệm, có thể dùng:
+In a test environment, you can use:
 
 ~~~java
 System.out.println(Arrays.equals(sentBytes, receivedBytes));
 System.out.println(sentBytes.length + " / " + receivedBytes.length);
 ~~~
 
-Đây là đoạn minh họa với hai byte[] được phép kiểm thử. Nếu muốn so sánh fingerprint/digest của payload tại hai hệ thống, hãy thỏa thuận cùng thuật toán hash như SHA-256 **chỉ cho việc chẩn đoán**, không nhầm digest đó với **dữ liệu mà Ed25519 đang ký**. Không ghi log nguyên văn dữ liệu nhạy cảm, khóa riêng, token, tài liệu mật, hoặc digest có thể bị lợi dụng để dò dữ liệu ít entropy.
+This is an illustrative snippet with two `byte[]` values permitted for testing. To compare payload fingerprints/digests across two systems, agree on a hash algorithm such as SHA-256 **strictly for diagnostics**, without confusing that digest with **the data Ed25519 signs**. Never log verbatim sensitive data, private keys, tokens, confidential documents, or digests that could be abused to guess low-entropy inputs.
 
-Tốt nhất nên có **test vector cố định**: cùng một byte[] ở dạng hex/base64, expected signature cho khóa test, và những trường hợp âm tính như đổi một byte, đổi newline, đổi Unicode representation. Test vector giúp phát hiện lỗi liên thông giữa Java và ngôn ngữ khác trước khi đưa vào production.
+Best practice is maintaining **fixed test vectors**: a concrete `byte[]` in hex/Base64, expected signature for a test key, and negative cases such as flipping one byte, altering line endings, or changing Unicode representation. Test vectors catch cross-language interoperability bugs between Java and other languages before production.
 
-## 10. Những lỗi phổ biến cần tránh
+## 10. Common Mistakes to Avoid
 
-1. **Dùng getBytes() không chỉ rõ charset.** Luôn thống nhất **UTF-8** hoặc encoding đã được giao thức đặc tả.
-2. **Ký String rồi xác minh String đã được normalize/trim.** Chuẩn hóa thay đổi bytes; quy tắc phải áp dụng như nhau **trước ký và trước xác minh**.
-3. **So sánh văn bản hiển thị thay vì bytes.** Hai chuỗi chứa Unicode tổ hợp và ký tự precomposed có thể nhìn giống nhưng khác dữ liệu ký.
-4. **Đọc và ghi lại file văn bản khiến LF thành CRLF.** Với raw signed payload, không chuyển newline ngoài hợp đồng.
-5. **Nhầm Base64 signature với Base64 payload.** Signature.verify cần chữ ký đã giải mã thành bytes và cùng messageBytes như bên ký.
-6. **Để JSON serializer tự thay thứ tự key, whitespace, escape hoặc biểu diễn số.** Dùng raw bytes nguyên vẹn hoặc canonicalization chuẩn đã thống nhất.
-7. **Ký từng trường bằng cách nối chuỗi không có delimiter an toàn.** Dễ tạo các cặp dữ liệu khác nhau nhưng cùng dãy bytes; dùng framing/schema không nhập nhằng.
-8. **Gọi update thừa/thiếu một lần hoặc sai thứ tự.** Signature ký/verify trên **dãy nối của tất cả byte cập nhật**.
-9. **Ký hash của dữ liệu nhưng bên nhận xác minh raw dữ liệu.** Đó là hai thông điệp khác nhau, cho dù cùng tên thuật toán Signature.
-10. **Nghĩ verify=true xác thực danh tính người gửi mà không xác thực public key.** Cần trust binding giữa key và chủ thể.
-11. **Không đưa timestamp, nonce hoặc scope vào dữ liệu được ký.** Có thể bị replay hoặc sử dụng chữ ký vào ngữ cảnh khác.
-12. **Dùng một Signature object đồng thời từ nhiều thread.** Có thể trộn trạng thái update hoặc thay đổi khóa; quản lý state theo tác vụ riêng.
-13. **Đọc file qua Reader rồi encode lại khi cần ký raw bytes.** Việc giải mã và encode lại có thể đổi BOM, byte lỗi hoặc newline.
-14. **Coi false luôn là hỏng chữ ký, không phân biệt SignatureException.** Sai định dạng chữ ký hoặc thao tác API có thể ném exception.
-15. **Tin rằng chia nhỏ update chắc chắn bảo đảm bộ nhớ cố định cho EdDSA.** Implementation mật mã có thể giữ nội bộ dữ liệu; cần đo và kiểm thử nếu file rất lớn.
+1. **Calling `getBytes()` without specifying a charset.** Always standardize on **UTF-8** or the protocol-specified encoding.
+2. **Signing a String and verifying a normalized/trimmed String.** Normalization changes bytes; the rule must apply identically **before signing and before verifying**.
+3. **Comparing displayed text instead of bytes.** Strings with combining vs. precomposed Unicode characters can look identical yet have different signed bytes.
+4. **Reading and rewriting text files turning LF into CRLF.** For raw signed payloads, never alter line endings outside the contract.
+5. **Confusing Base64 signature with Base64 payload.** `Signature.verify` needs the decoded signature bytes and the exact `messageBytes` used by the signer.
+6. **Letting a JSON serializer change key order, whitespace, escaping, or numbers.** Use intact raw bytes or a standardized canonicalization.
+7. **Signing individual fields by concatenating strings without safe delimiters.** Different field pairs can collide into the same concatenated bytes; use unambiguous framing/schemas.
+8. **Calling `update` too many/too few times or out of order.** `Signature` signs/verifies the **concatenation of all updated bytes**.
+9. **Signing the hash of data while the recipient verifies raw data.** Those are two different messages, even under the same `Signature` algorithm name.
+10. **Thinking `verify=true` authenticates the sender without verifying the public key.** Trust binding between key and subject is required.
+11. **Omitting timestamp, nonce, or scope from the signed data.** Enables replay or cross-context signature reuse.
+12. **Using one `Signature` object concurrently from multiple threads.** Mixes update state or changes keys; scope state per task.
+13. **Reading files through a `Reader` and re-encoding when raw bytes must be signed.** Decoding and re-encoding can alter BOMs, malformed bytes, or newlines.
+14. **Assuming `false` always signals signature mismatch and ignoring `SignatureException`.** Malformed signatures or invalid API state can throw exceptions.
+15. **Believing chunked `update` guarantees constant memory for EdDSA.** Cryptographic implementations may buffer data internally; measure and test for very large files.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1:** Hai chuỗi hiển thị "Café" nhưng một chuỗi dùng U+00E9, chuỗi khác dùng U+0065 U+0301. Chữ ký Ed25519 trên UTF-8 của chuỗi thứ nhất xác minh trực tiếp trên bytes chuỗi thứ hai được không?  
-**Đáp án:** Không. UTF-8 khác byte; cần cùng biểu diễn gốc hoặc quy tắc chuẩn hóa thống nhất như NFC **trước** các bước ký/xác minh.
+**Question 1:** Two strings both render as `"Café"`, but one uses `U+00E9` and the other uses `U+0065 U+0301`. Can an Ed25519 signature over the UTF-8 bytes of the first string verify directly against the bytes of the second string?  
+**Answer:** No. Their UTF-8 bytes differ; both must share the same original representation or an agreed normalization rule such as NFC **before** signing/verifying.
 
-**Câu 2:** Ký với một lần update(byte[]) và xác minh bằng nhiều lần update(byte[], off, len) có được không?  
-**Đáp án:** Có, nếu dãy bytes nối lại **đúng nội dung và đúng thứ tự**.
+**Question 2:** Is it valid to sign with a single `update(byte[])` call and verify with multiple `update(byte[], off, len)` calls?  
+**Answer:** Yes, provided the concatenated byte sequence has the **exact same content and exact same order**.
 
-**Câu 3:** Nếu thông điệp chuyển từ LF sang CRLF nhưng ký không đổi, verify có thành công không?  
-**Đáp án:** Không, vì thêm byte CR và làm đổi thông điệp đã ký.
+**Question 3:** If a message is converted from LF to CRLF without re-signing, will verification succeed?  
+**Answer:** No, because an extra CR byte was added, changing the signed message.
 
-**Câu 4:** Đưa SHA-256(message) vào Signature.update("Ed25519") thay message có giữ nguyên chữ ký Ed25519 trên message không?  
-**Đáp án:** Không; đó là ký một thông điệp khác. Không tự thay giao thức bằng tiền băm.
+**Question 4:** Passing `SHA-256(message)` into `Signature.update("Ed25519")` instead of `message`—does that produce the same Ed25519 signature over `message`?  
+**Answer:** No; that signs a different message. Do not alter the protocol by ad-hoc pre-hashing.
 
-**Câu 5:** Base64.encode(signatureBytes) rồi Base64.decode có làm chữ ký mất hiệu lực không?  
-**Đáp án:** Không, nếu decode trả lại chính xác signatureBytes và dữ liệu message, khóa, thuật toán vẫn đúng.
+**Question 5:** Does `Base64.encode(signatureBytes)` followed by `Base64.decode` invalidate the signature?  
+**Answer:** No, provided decoding restores the exact `signatureBytes` and the message data, key, and algorithm remain correct.
 
-**Câu 6:** Cùng dữ liệu nhưng verify=false; nên kiểm tra gì trước?  
-**Đáp án:** Xác nhận đúng public key/signature/algorithm, so sánh **bytes thực tế** hai bên (có thể theo test fixture), rồi kiểm tra charset, Unicode, newline và serializer.
+**Question 6:** Same data, yet `verify=false`; what should be checked first?  
+**Answer:** Confirm the right public key/signature/algorithm, compare the **actual bytes** on both sides (e.g., against a test fixture), and then inspect charset, Unicode, line endings, and serializer behavior.
 
-**Câu 7:** Ký raw JSON body có mặc định bảo vệ HTTP method và URL không?  
-**Đáp án:** Không. Chỉ các trường/bytes thực sự nằm trong thông điệp ký mới được chữ ký bảo vệ.
+**Question 7:** Does signing the raw JSON body automatically protect the HTTP method and URL?  
+**Answer:** No. Only fields/bytes actually included in the signed message are protected by the signature.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Chữ ký số xác nhận dãy byte, không phải văn bản trông giống nhau.** Với Java Ed25519, cung cấp **cùng byte[]** theo cùng thứ tự vào **Signature.update(...)**, dùng public key và thuật toán chính xác, rồi gọi verify(signatureBytes). Đặt rõ quy tắc UTF-8, chuẩn hóa Unicode, xuống dòng và canonicalization **trước** khi ký. Khi truyền dữ liệu, giữ raw bytes bất biến hoặc canonicalize theo một chuẩn được cả hai bên cùng triển khai và kiểm thử.
+**Digital signatures validate a byte sequence, not visually similar text.** With Java Ed25519, feed the **exact same `byte[]`** in the exact same order into **Signature.update(...)**, use the exact public key and algorithm, and call `verify(signatureBytes)`. Define explicit rules for UTF-8, Unicode normalization, line endings, and canonicalization **before** signing. When transmitting data, keep raw bytes immutable or canonicalize using a standard implemented and tested on both sides.
 
-**Nếu dữ liệu khác một byte, hãy xem đó là một thông điệp khác.**
+**If the data differs by even one byte, treat it as a different message.**
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- Oracle, **Signature API – initSign, initVerify, update, sign và verify**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html
+- Oracle, **Signature API – initSign, initVerify, update, sign, and verify**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Signature.html
 - Oracle, **Java Cryptography Architecture (JCA) Reference Guide**, Java SE 17: https://docs.oracle.com/en/java/javase/17/security/java-cryptography-architecture-jca-reference-guide.html
 - Oracle, **Normalizer**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Normalizer.html
 - Oracle, **StandardCharsets.UTF_8**, Java SE 17: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html

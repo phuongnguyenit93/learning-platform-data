@@ -1,8 +1,8 @@
-# Phạm vi truy cập và khả năng kế thừa của phương thức main
+# Access Modifiers and Inheritance of the main Method
 
-## 1. Vì sao cần học lại quy tắc main ở Java 25?
+## 1. Why Relearn the Rules of main in Java 25?
 
-Trong nhiều năm, hầu hết tài liệu Java bắt đầu bằng:
+For many years, most Java documentation started with:
 
 ~~~java
 public class App {
@@ -12,108 +12,108 @@ public class App {
 }
 ~~~
 
-Cách viết này **vẫn hợp lệ, được hỗ trợ đầy đủ và phù hợp cho dự án hiện đại**. Tuy nhiên, **không còn là hình thức duy nhất** mà Java launcher có thể dùng để khởi động chương trình.
+This style **remains valid, fully supported, and appropriate for modern projects**. However, it is **no longer the only form** that the Java launcher can use to start a program.
 
-Từ **Java 25**, JEP 512 (*Compact Source Files and Instance Main Methods*) đã được hoàn thiện thành tính năng chính thức. Nó cho phép chương trình có phương thức `main` là **instance method** hoặc `static method`, có thể không mang tham số và không bắt buộc `public`. Đồng thời, `main` có thể được **kế thừa** từ lớp cha hoặc thậm chí là một `default method` từ interface.
+Starting in **Java 25**, JEP 512 (*Compact Source Files and Instance Main Methods*) has been finalized as an official feature. It allows a program to have a `main` method that is an **instance method** or a `static method`, optionally without parameters and without requiring `public`. At the same time, `main` can be **inherited** from a superclass or even be a `default method` from an interface.
 
-Bài thuộc chương **Hàm main** trong module **JAVA_VERSION_JAVA25**. Mục tiêu là hiểu **phạm vi truy cập và khả năng kế thừa của `main`** như Java 25 quy định, thay vì dùng một lời giải thích cũ chỉ đúng cho Java trước đó. Những đặc tính khác của Java 25 như compact source files, module import, constructor linh hoạt, `ScopedValue`, KDF API, AOT cache hay JFR vẫn hữu ích trong ứng dụng hiện đại nhưng không phải trọng tâm của bài này.
+This lesson belongs to the **Main Methods** chapter in the **JAVA_VERSION_JAVA25** module. The goal is to understand **the access scope and inheritability of `main`** as specified by Java 25, rather than relying on older explanations that applied only to earlier Java versions. Other Java 25 features such as compact source files, module imports, flexible constructors, `ScopedValue`, the KDF API, AOT cache, or JFR remain useful in modern applications, though they are not the focus of this lesson.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Kết thúc bài, người học có thể:
+By the end of this lesson, learners can:
 
-1. Nhận diện phương thức `main` nào đủ điều kiện để Java 25 khởi chạy.
-2. Phân biệt `public`, `protected`, *package-private* và `private` đối với entry point.
-3. Giải thích sự khác nhau giữa `static main` và **instance main**, đặc biệt việc tạo đối tượng trước khi gọi instance method.
-4. Dự đoán launcher sẽ chọn `main(String[] args)` hay `main()` nếu cả hai tồn tại.
-5. Chạy một lớp con khi `main` được **kế thừa**, bị **override** hoặc bị **hide**.
-6. Phân biệt instance `main` kế thừa từ **lớp cha** và từ **default method của interface**.
-7. Xác định các tình huống compile thành công nhưng launcher thất bại vì thiếu entry point hoặc không tạo được instance.
-8. Viết ví dụ và bộ kiểm tra bằng JDK 25 **không cần** `--enable-preview`.
+1. Identify which `main` methods qualify for Java 25 to launch.
+2. Distinguish `public`, `protected`, *package-private*, and `private` with respect to entry points.
+3. Explain the difference between `static main` and **instance main**, especially object creation before invoking an instance method.
+4. Predict whether the launcher will select `main(String[] args)` or `main()` if both exist.
+5. Run a subclass when `main` is **inherited**, **overridden**, or **hidden**.
+6. Distinguish an instance `main` inherited from a **superclass** versus from an **interface's `default` method**.
+7. Identify situations where compilation succeeds yet the launcher fails due to a missing entry point or inability to instantiate.
+8. Write examples and test suites with JDK 25 **without needing** `--enable-preview`.
 
-> **Giới hạn:** bài sử dụng cú pháp và quy tắc chính thức của **Java SE 25**, đặc biệt JLS `12.1.4 và JEP 512. Những hướng dẫn từ giai đoạn Java 21–24 về *preview* hoặc thứ tự chọn `main` cũ không được dùng làm quy tắc cho Java 25.
+> **Scope:** this lesson uses the official syntax and rules of **Java SE 25**, specifically JLS §12.1.4 and JEP 512. Guides from the Java 21–24 *preview* period or old `main` selection orders are not used as rules for Java 25.
 
-## 2. main là entry point, không phải một loại phương thức đặc biệt về cú pháp
+## 2. main Is an Entry Point, Not a Syntactically Special Kind of Method
 
-Một phương thức tên `main` vẫn tuân theo quy tắc ngôn ngữ Java về:
+A method named `main` still obeys standard Java language rules regarding:
 
-- **Chữ ký (signature):** tên và kiểu tham số quyết định overload.
-- **Kiểu trả về:** entry point phải trả về `void`.
-- **Phạm vi truy cập:** `public`, `protected`, package-private hoặc `private`.
-- **Phân loại:** `static` thuộc lớp; phương thức instance thuộc đối tượng.
-- **Kế thừa, override và hide:** áp dụng theo quy tắc chung của class/interface.
-- **Lỗi biên dịch:** Java không cho hai phương thức cùng chữ ký chỉ khác nhau ở `static` hoặc kiểu trả về.
+- **Signature:** name and parameter types determine overloading.
+- **Return type:** an entry point must return `void`.
+- **Access scope:** `public`, `protected`, package-private, or `private`.
+- **Classification:** `static` belongs to the class; instance methods belong to objects.
+- **Inheritance, overriding, and hiding:** general class/interface rules apply.
+- **Compile errors:** Java does not permit two methods with the same signature differing only in `static` or return type.
 
-Điểm đặc biệt nằm ở **launch protocol**: khi chạy `java TenLop`, launcher cần tìm một phương thức đủ điều kiện và quyết định cách gọi nó.
+What is special lies in the **launch protocol**: when running `java TenLop`, the launcher must find an eligible method and decide how to invoke it.
 
-Hai khái niệm nên tách biệt:
+Two concepts should be kept separate:
 
-| Khái niệm | Nội dung |
+| Concept | Meaning |
 | --- | --- |
-| Phương thức hợp lệ ở mức Java source | Code có thể biên dịch thành công, dù chưa chắc dùng được làm điểm vào |
-| **Candidate/launchable main** | `main` đáp ứng mẫu mà Java 25 launcher tìm và gọi |
-| **Initial class** | Class/interface được chỉ định để launcher bắt đầu, ví dụ `java Runner` |
-| **Inherited main** | Phương thức `main` mà initial class có được qua kế thừa hợp lệ |
-| **Selected main** | Một candidate cụ thể được chọn theo thứ tự ưu tiên Java 25 |
+| Valid method at Java source level | Code compiles cleanly, even if it cannot be used as an entry point |
+| **Candidate/launchable main** | A `main` matching the pattern that the Java 25 launcher searches for and invokes |
+| **Initial class** | The class/interface specified for the launcher to start, e.g., `java Runner` |
+| **Inherited main** | A `main` method that the initial class obtains through valid inheritance |
+| **Selected main** | One specific candidate chosen according to Java 25's priority order |
 
-Do đó, một class chỉ có `private void main()` vẫn có thể là **Java source hợp lệ**, nhưng việc chọn class đó làm chương trình khởi động sẽ thất bại nếu không có candidate `main` nào khác.
+Therefore, a class containing only `private void main()` can still be **valid Java source**, but choosing that class as the startup program will fail if no other candidate `main` exists.
 
-## 3. Quy tắc đầy đủ của candidate main trong Java 25
+## 3. Complete Rules for a Candidate main in Java 25
 
-Theo JLS Java SE 25 `12.1.4, `main` là **candidate** khi đáp ứng **tất cả** yêu cầu:
+According to JLS Java SE 25 §12.1.4, `main` is a **candidate** when it meets **all** requirements:
 
-1. Tên phương thức là `main`.
-2. Kiểu trả về là `void`.
-3. Có **không tham số** hoặc đúng **một tham số `String[]`**; cú pháp `String...` cũng biểu diễn cùng kiểu tham số mảng.
-4. Phạm vi truy cập là `public`, `protected` hoặc **package-private** (không ghi access modifier).
-5. Có thể là **`static` hoặc instance**.
-6. Có thể được khai báo trực tiếp hoặc được **kế thừa hợp lệ** bởi initial class/interface.
+1. The method name is `main`.
+2. The return type is `void`.
+3. It has **no parameters** or exactly **one `String[]` parameter**; the `String...` syntax represents the same array parameter type.
+4. Its access scope is `public`, `protected`, or **package-private** (no access modifier written).
+5. It can be **`static` or instance**.
+6. It can be declared directly or **validly inherited** by the initial class/interface.
 
-Không cần `throws` đặc biệt; một candidate có thể khai báo `throws IOException` hay `throws Exception` theo quy tắc Java thông thường.
+No special `throws` rule applies; a candidate can declare `throws IOException` or `throws Exception` under normal Java rules.
 
-### Bảng 12 dạng main cơ bản
+### Table of 12 Basic main Forms
 
-Lấy ba mức truy cập hợp lệ nhân hai lựa chọn `static/instance` và hai dạng tham số:
+Multiplying the three valid access levels by two `static/instance` choices and two parameter forms:
 
-| Quyền truy cập | Static/instance | Chữ ký ví dụ | Candidate trong Java 25? |
+| Access level | Static/instance | Example signature | Candidate in Java 25? |
 | --- | --- | --- | --- |
-| `public` | static | `public static void main(String[] args)` | Có |
-| `public` | static | `public static void main()` | Có |
-| `public` | instance | `public void main(String[] args)` | Có |
-| `public` | instance | `public void main()` | Có |
-| `protected` | static | `protected static void main(String[] args)` | Có |
-| `protected` | static | `protected static void main()` | Có |
-| `protected` | instance | `protected void main(String[] args)` | Có |
-| `protected` | instance | `protected void main()` | Có |
-| package-private | static | `static void main(String[] args)` | Có |
-| package-private | static | `static void main()` | Có |
-| package-private | instance | `void main(String[] args)` | Có |
-| package-private | instance | `void main()` | Có |
+| `public` | static | `public static void main(String[] args)` | Yes |
+| `public` | static | `public static void main()` | Yes |
+| `public` | instance | `public void main(String[] args)` | Yes |
+| `public` | instance | `public void main()` | Yes |
+| `protected` | static | `protected static void main(String[] args)` | Yes |
+| `protected` | static | `protected static void main()` | Yes |
+| `protected` | instance | `protected void main(String[] args)` | Yes |
+| `protected` | instance | `protected void main()` | Yes |
+| package-private | static | `static void main(String[] args)` | Yes |
+| package-private | static | `static void main()` | Yes |
+| package-private | instance | `void main(String[] args)` | Yes |
+| package-private | instance | `void main()` | Yes |
 
-`String... args` được chấp nhận thay `String[] args` ở những dòng có tham số, nhưng **không tạo thêm một chữ ký overload riêng**.
+`String... args` is accepted in place of `String[] args` on the parameterized rows, but **does not create an additional distinct overload signature**.
 
-### Những dạng không đủ điều kiện
+### Ineligible Forms
 
-| Khai báo | Có thể biên dịch? | Dùng làm entry point? | Lý do |
+| Declaration | Compiles? | Usable as entry point? | Reason |
 | --- | --- | --- | --- |
-| `private static void main(String[] args)` | Có | **Không** | `private` không phải access candidate |
-| `private void main()` | Có trong class tường minh | **Không** | `private` không phải access candidate |
-| `static int main(String[] args)` | Có | **Không** | Trả về `int` thay vì `void` |
-| `void main(String name)` | Có | **Không** | Không phải `String[]` |
-| `void main(String[] args, int code)` | Có | **Không** | Hai tham số |
-| `void Main(String[] args)` | Có | **Không** | Java phân biệt hoa/thường |
-| `void main(Object[] args)` | Có | **Không** | `Object[]` khác `String[]` |
-| `void main(List<String> args)` | Có nếu import đúng | **Không** | Kiểu tham số không đúng |
+| `private static void main(String[] args)` | Yes | **No** | `private` is not a candidate access level |
+| `private void main()` | Yes in an explicit class | **No** | `private` is not a candidate access level |
+| `static int main(String[] args)` | Yes | **No** | Returns `int` instead of `void` |
+| `void main(String name)` | Yes | **No** | Not `String[]` |
+| `void main(String[] args, int code)` | Yes | **No** | Two parameters |
+| `void Main(String[] args)` | Yes | **No** | Java is case-sensitive |
+| `void main(Object[] args)` | Yes | **No** | `Object[]` differs from `String[]` |
+| `void main(List<String> args)` | Yes if properly imported | **No** | Incorrect parameter type |
 
-**Quy tắc ngắn:** `private` bị loại ngay khỏi tập candidate; launcher không tự nâng quyền truy cập của private method thành entry point.
+**Short rule:** `private` is immediately excluded from the candidate set; the launcher does not elevate a private method's access to make it an entry point.
 
-## 4. Thực hành từng mức truy cập
+## 4. Practicing Each Access Level
 
-Các ví dụ sau là **các tệp độc lập**. Tạo từng tệp đúng tên bên dưới rồi chạy với **JDK 25**.
+The following examples are **standalone files**. Create each file with the exact name below and run it with **JDK 25**.
 
 ### 4.1. public main
 
-Tệp `PublicMain.java`:
+File `PublicMain.java`:
 
 ~~~java
 public class PublicMain {
@@ -123,23 +123,23 @@ public class PublicMain {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java PublicMain.java
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 public static main
 ~~~
 
-Đây là hình thức quen thuộc. Nó hữu ích khi cần entry point có tên class rõ ràng, tương thích với nhiều công cụ build, IDE và framework.
+This is the familiar form. It is useful when you need an entry point with a clear class name, compatible with many build tools, IDEs, and frameworks.
 
 ### 4.2. protected instance main
 
-Tệp `ProtectedMain.java`:
+File `ProtectedMain.java`:
 
 ~~~java
 class ProtectedMain {
@@ -149,23 +149,23 @@ class ProtectedMain {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java ProtectedMain.java a b
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 protected instance: 2
 ~~~
 
-Lớp `ProtectedMain` **không phải `public`** và method `main` **không phải `static`**. Java 25 vẫn có thể khởi chạy theo giao thức mới.
+The class `ProtectedMain` is **not `public`**, and `main` is **not `static`**. Java 25 can still launch it under the new protocol.
 
 ### 4.3. package-private main
 
-Tệp `PackageMain.java`:
+File `PackageMain.java`:
 
 ~~~java
 class PackageMain {
@@ -175,23 +175,23 @@ class PackageMain {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java PackageMain.java
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 package-private instance main
 ~~~
 
-Không ghi access modifier nghĩa là **package-private**, không phải `private`. Java launcher có thể nhận candidate này, dù một class khác ở package khác không được phép gọi method theo quy tắc truy cập Java thông thường.
+Omitting an access modifier means **package-private**, not `private`. The Java launcher can accept this candidate, even though another class in a different package would not be allowed to call the method under normal Java access rules.
 
-### 4.4. private main không đủ điều kiện
+### 4.4. private main Is Ineligible
 
-Tệp `PrivateMain.java`:
+File `PrivateMain.java`:
 
 ~~~java
 class PrivateMain {
@@ -201,23 +201,23 @@ class PrivateMain {
 }
 ~~~
 
-Với class tường minh, đoạn trên có thể được biên dịch:
+With an explicit class, the snippet above can be compiled:
 
 ~~~bash
 javac --release 25 PrivateMain.java
 ~~~
 
-Nhưng chạy:
+However, running:
 
 ~~~bash
 java PrivateMain
 ~~~
 
-sẽ thất bại ở **bước khởi chạy** vì không có candidate `main` hợp lệ. Nội dung lỗi cụ thể tùy bản JDK, không nên viết test dựa vào nguyên văn thông báo.
+will fail at the **launch step** because there is no valid `main` candidate. The exact error message depends on the JDK build, so do not write tests asserting on exact message wording.
 
-**Khác biệt cần nhớ:** compiler cho phép một phương thức `private main` như một thành viên bình thường; Java launcher không có nghĩa vụ coi nó là entry point.
+**Key distinction to remember:** the compiler allows a `private main` method as an ordinary class member; the Java launcher is under no obligation to treat it as an entry point.
 
-## 5. Static main và instance main khác nhau thế nào?
+## 5. How Do Static main and Instance main Differ?
 
 ### Static main
 
@@ -229,7 +229,7 @@ class StaticProgram {
 }
 ~~~
 
-`static main` thuộc về class, launcher **không phải tạo instance** để gọi. Điều này có ý nghĩa khi class không có constructor không tham số hoặc không nên được tạo chỉ để chạy ứng dụng.
+`static main` belongs to the class, so the launcher **does not have to create an instance** to invoke it. This makes sense when a class lacks a no-argument constructor or should not be instantiated just to run the application.
 
 ### Instance main
 
@@ -248,31 +248,31 @@ class InstanceProgram {
 }
 ~~~
 
-Chạy `java InstanceProgram.java mot hai`. Trước khi gọi `main`, launcher phải tạo một instance của **initial class** bằng một constructor không tham số có thể sử dụng; các field initializer và constructor chạy như khi tạo đối tượng bình thường.
+Run `java InstanceProgram.java mot hai`. Before calling `main`, the launcher must create an instance of the **initial class** using a usable no-argument constructor; field initializers and the constructor run as in normal object creation.
 
-Đầu ra:
+Output:
 
 ~~~text
 đã chạy constructor
 Số đối số: 2
 ~~~
 
-`InstanceProgram` có thể dùng field và gọi các method instance mà không cần mọi thành viên phải là `static`. Đó là lý do instance main hữu ích cho chương trình nhỏ với trạng thái cục bộ.
+`InstanceProgram` can use fields and call instance methods without making every member `static`. That is why instance `main` is useful for small programs with local state.
 
-### Quy tắc về constructor
+### Constructor Rules
 
-Nếu launcher đã chọn **instance main**, nó phải tạo được một instance của initial class:
+If the launcher has selected an **instance main**, it must be able to create an instance of the initial class:
 
-- Class có constructor không tham số khả dụng: có thể khởi chạy.
-- Class không khai báo constructor: thường có **default constructor** nếu là class tường minh thông thường; kiểm tra accessibility phù hợp.
-- Class chỉ có constructor nhận tham số: launcher không biết cung cấp tham số, nên khởi chạy sẽ thất bại.
-- Class `abstract` không thể được tạo trực tiếp để gọi instance main.
-- Nếu constructor ném exception, chương trình có thể thất bại **trước khi main chạy**.
-- Một non-static inner class có thể cần enclosing instance, vì vậy không phải lựa chọn phù hợp cho entry point instance thông thường.
+- Class has a usable no-argument constructor: can launch.
+- Class declares no constructors: usually has a **default constructor** if it is a normal explicit class; verify appropriate accessibility.
+- Class has only parameterized constructors: the launcher cannot supply arguments, so launching will fail.
+- An `abstract` class cannot be instantiated directly to invoke an instance `main`.
+- If the constructor throws an exception, the program can fail **before `main` runs**.
+- A non-static inner class requires an enclosing instance, so it is not suitable for a standard instance entry point.
 
-Để entry point rõ ràng và dễ di chuyển giữa môi trường, hãy cung cấp constructor không tham số **không private** khi cần instance main. Không dựa vào các chi tiết triển khai hoặc hành vi phản chiếu đặc biệt của một bản JDK đối với private constructor.
+For clear and portable entry points across environments, provide a **non-private** no-argument constructor when using an instance `main`. Do not rely on implementation details or special reflective behavior of a particular JDK for private constructors.
 
-Tệp `NoDefaultConstructor.java` minh họa ca khởi chạy lỗi:
+File `NoDefaultConstructor.java` illustrates a failing launch case:
 
 ~~~java
 class NoDefaultConstructor {
@@ -287,43 +287,43 @@ class NoDefaultConstructor {
 }
 ~~~
 
-Lệnh `javac --release 25 NoDefaultConstructor.java` có thể **biên dịch thành công**. Lệnh `java NoDefaultConstructor` không thể khởi tạo đối tượng theo cách launcher yêu cầu.
+`javac --release 25 NoDefaultConstructor.java` can **compile successfully**. `java NoDefaultConstructor` cannot instantiate the object as required by the launcher.
 
-**Mặt khác:** nếu class chỉ có `static void main()`, việc thiếu zero-argument constructor không cản trở launcher gọi method tĩnh.
+**On the other hand:** if a class only has `static void main()`, the absence of a zero-argument constructor does not prevent the launcher from invoking the static method.
 
-## 6. Cách Java 25 chọn main khi có nhiều overload
+## 6. How Java 25 Selects main When Multiple Overloads Exist
 
-Một class có thể khai báo **cả hai** dạng `main(String[] args)` và `main()`. Java 25 cho phép điều này vì chữ ký khác nhau.
+A class can declare **both** `main(String[] args)` and `main()`. Java 25 allows this because their signatures differ.
 
-**Thứ tự ưu tiên trong Java 25:**
+**Priority order in Java 25:**
 
-1. Tìm candidate `main` có **một tham số `String[]`**.
-2. Nếu không có, tìm candidate `main` **không tham số**.
-3. Nếu chọn method **static**, gọi trực tiếp.
-4. Nếu chọn method **instance**, tạo instance của initial class rồi gọi.
-5. Nếu không tìm được candidate hoặc không thể tạo instance cần thiết, launch thất bại.
+1. Look for a candidate `main` with **one `String[]` parameter**.
+2. If none exists, look for a candidate `main` **with no parameters**.
+3. If the selected method is **static**, invoke it directly.
+4. If the selected method is **instance**, create an instance of the initial class and invoke it.
+5. If no candidate is found or the required instance cannot be created, launching fails.
 
-Điểm rất quan trọng: **ưu tiên theo dạng tham số, không ưu tiên static trước instance**.
+Crucial point: **priority is by parameter form, not static before instance**.
 
 ~~~mermaid
 flowchart TD
-    A[Launch initial class] --> B{Có candidate main với String[]?}
-    B -- Có --> C[Chọn main String[]]
-    B -- Không --> D{Có candidate main không tham số?}
-    D -- Có --> E[Chọn main()]
-    D -- Không --> F[Launch thất bại]
-    C --> G{Method static?}
+    A[Launch initial class] --> B{Candidate main with String[] exists?}
+    B -- Yes --> C[Select main String[]]
+    B -- No --> D{Parameterless candidate main exists?}
+    D -- Yes --> E[Select main()]
+    D -- No --> F[Launch fails]
+    C --> G{Static method?}
     E --> G
-    G -- Có --> H[Gọi main trực tiếp]
-    G -- Không --> I[Tạo instance bằng zero-arg constructor]
-    I --> J{Tạo được instance?}
-    J -- Có --> K[Gọi instance main]
-    J -- Không --> F
+    G -- Yes --> H[Invoke main directly]
+    G -- No --> I[Create instance via zero-arg constructor]
+    I --> J{Instance created?}
+    J -- Yes --> K[Invoke instance main]
+    J -- No --> F
 ~~~
 
-### 6.1. Instance main(String[]) thắng static main()
+### 6.1. Instance main(String[]) Beats static main()
 
-Tệp `Selection.java`:
+File `Selection.java`:
 
 ~~~java
 class Selection {
@@ -338,23 +338,23 @@ class Selection {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java Selection.java A B
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 instance main(String[]): 2
 ~~~
 
-Mặc dù có `static main()`, launcher chọn **instance `main(String[])`** vì có tham số mảng. Constructor mặc định của `Selection` cho phép tạo object.
+Even though `static main()` exists, the launcher selects **instance `main(String[])`** because it has the array parameter. The default constructor of `Selection` allows object creation.
 
-### 6.2. Static main(String[]) thắng instance main()
+### 6.2. Static main(String[]) Beats instance main()
 
-Tệp `Selection2.java`:
+File `Selection2.java`:
 
 ~~~java
 class Selection2 {
@@ -369,15 +369,15 @@ class Selection2 {
 }
 ~~~
 
-Chạy `java Selection2.java x` và nhận:
+Run `java Selection2.java x` and get:
 
 ~~~text
 static main(String[]): 1
 ~~~
 
-### 6.3. Không được phân biệt overload chỉ bằng static/instance
+### 6.3. Overloads Cannot Differ Solely by static/instance
 
-Đoạn sau **không thể biên dịch**:
+The following snippet **cannot compile**:
 
 ~~~java
 class InvalidDuplicate {
@@ -386,21 +386,21 @@ class InvalidDuplicate {
 }
 ~~~
 
-Hai khai báo có **cùng signature**; Java không cho chúng cùng tồn tại dù một cái static, một cái instance. Tương tự, `main(String[] args)` và `main(String... args)` **cũng cùng signature**, không thể dùng làm hai overload độc lập.
+The two declarations have the **same signature**; Java does not allow them to coexist even though one is static and one is instance. Similarly, `main(String[] args)` and `main(String... args)` **also have the same signature**, and cannot serve as two independent overloads.
 
-### 6.4. Hành vi không phải “main có trong source file đầu tiên”
+### 6.4. Behavior Is Not "Whichever main Appears First in the Source File"
 
-Khi chạy `java SomeClass`, đầu vào là **initial class** do launcher chọn. Khi chạy `java SomeFile.java`, Java source-file mode chọn class theo quy tắc của launcher cho tệp nguồn đó. Đừng dùng một tệp chứa nhiều top-level classes để thử inheritance/selection rồi đoán tên class được khởi chạy; trong ví dụ kế thừa bên dưới, ta **biên dịch trước và gọi chính xác lớp con**.
+When running `java SomeClass`, the entry point is the **initial class** chosen by the launcher. When running `java SomeFile.java`, Java's source-file mode selects a class according to launcher rules for that source file. Do not use a single file containing multiple top-level classes to test inheritance/selection and guess which class gets launched; in the inheritance examples below, we **compile first and explicitly invoke the subclass**.
 
-## 7. main có thể được kế thừa từ lớp cha
+## 7. main Can Be Inherited from a Superclass
 
-Java 25 cho phép launcher tìm candidate `main` được khai báo trong **initial class hoặc được kế thừa bởi class đó**.
+Java 25 allows the launcher to find a candidate `main` declared in the **initial class or inherited by that class**.
 
-Để tránh nhầm việc source-file mode chọn class trong tệp chứa nhiều class, các bài thực hành sẽ dùng `javac` và `java Child` riêng biệt.
+To avoid confusion with how source-file mode picks a class in a multi-class file, the exercises use `javac` and `java Child` separately.
 
-### 7.1. Kế thừa instance main(String[])
+### 7.1. Inheriting Instance main(String[])
 
-Tệp `BaseProgram.java`:
+File `BaseProgram.java`:
 
 ~~~java
 class BaseProgram {
@@ -411,40 +411,40 @@ class BaseProgram {
 }
 ~~~
 
-Tệp `ChildProgram.java`:
+File `ChildProgram.java`:
 
 ~~~java
 class ChildProgram extends BaseProgram {
-    // Không khai báo main
+    // Does not declare main
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 25 BaseProgram.java ChildProgram.java
 java ChildProgram a b c
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Base instance main: 3
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Initial class là `ChildProgram`, không phải `BaseProgram`.
-2. `ChildProgram` **kế thừa** `protected void main(String[])` từ superclass.
-3. Launcher chọn inherited candidate với `String[]`.
-4. Launcher tạo **instance của ChildProgram**, không phải tạo BaseProgram thuần túy.
-5. Method body được kế thừa chạy trên đối tượng ChildProgram.
+1. The initial class is `ChildProgram`, not `BaseProgram`.
+2. `ChildProgram` **inherits** `protected void main(String[])` from the superclass.
+3. The launcher selects the inherited candidate with `String[]`.
+4. The launcher creates an **instance of `ChildProgram`**, not a bare `BaseProgram`.
+5. The inherited method body runs on the `ChildProgram` object.
 
-Đây là **kế thừa phương thức bình thường**, không phải một quy tắc đặc biệt chỉ dành cho main.
+This is **ordinary method inheritance**, not a special rule exclusive to `main`.
 
-### 7.2. Override instance main
+### 7.2. Overriding Instance main
 
-Sửa `ChildProgram.java`:
+Modify `ChildProgram.java`:
 
 ~~~java
 class ChildProgram extends BaseProgram {
@@ -456,24 +456,24 @@ class ChildProgram extends BaseProgram {
 }
 ~~~
 
-Chạy lại:
+Run again:
 
 ~~~bash
 javac --release 25 BaseProgram.java ChildProgram.java
 java ChildProgram X
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Child override main: 1
 ~~~
 
-`@Override` giúp compiler kiểm tra rằng method của lớp con thật sự override method phù hợp từ superclass. Vì parent method là `protected`, child có thể nâng thành `public`. Child **không được giảm visibility** từ `protected` xuống package-private hay `private`.
+`@Override` lets the compiler verify that the subclass method truly overrides a matching method from the superclass. Since the parent method is `protected`, the child can widen it to `public`. The child **cannot reduce visibility** from `protected` to package-private or `private`.
 
-### 7.3. Lưu ý khi đặt main cùng tên nhưng khác tham số
+### 7.3. Note When Declaring a Same-Named main with Different Parameters
 
-Giả sử Base có `main(String[])`, Child chỉ khai báo `main()`:
+Suppose Base has `main(String[])`, and Child only declares `main()`:
 
 ~~~java
 class BaseWithArgs {
@@ -489,30 +489,30 @@ class ChildWithNoArgs extends BaseWithArgs {
 }
 ~~~
 
-Biên dịch file `ChildWithNoArgs.java` chứa hai class trên:
+Compile `ChildWithNoArgs.java` containing the two classes above:
 
 ~~~bash
 javac --release 25 ChildWithNoArgs.java
 java ChildWithNoArgs test
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Inherited args main
 ~~~
 
-Child có candidate `main()` của chính nó **và** candidate `main(String[])` kế thừa. Java 25 **ưu tiên dạng có `String[]`**, bất kể method đó có được khai báo trực tiếp trong Child hay không.
+Child has its own `main()` candidate **and** the inherited `main(String[])` candidate. Java 25 **prioritizes the `String[]` form**, regardless of whether that method was declared directly in Child or inherited.
 
-**Không kết luận:** “method main đặt trong subclass luôn thắng method main của superclass.” Lựa chọn còn phụ thuộc chữ ký và override/hide.
+**Do not conclude:** "a `main` method placed in a subclass always beats a `main` method in the superclass." Selection still depends on signature and overriding/hiding.
 
-## 8. Kế thừa static main và khái niệm method hiding
+## 8. Inheriting Static main and the Concept of Method Hiding
 
-`static` method có thể được **kế thừa** từ superclass nếu quy tắc truy cập/kế thừa cho phép, nhưng khi subclass khai báo method tĩnh **cùng signature**, ta gọi đó là **method hiding**, không phải overriding.
+A `static` method can be **inherited** from a superclass if access/inheritance rules allow it, but when a subclass declares a static method with the **same signature**, it is called **method hiding**, not overriding.
 
-### 8.1. Chạy một static main kế thừa
+### 8.1. Running an Inherited Static main
 
-Tệp `StaticParent.java`:
+File `StaticParent.java`:
 
 ~~~java
 class StaticParent {
@@ -523,32 +523,32 @@ class StaticParent {
 }
 ~~~
 
-Tệp `StaticChild.java`:
+File `StaticChild.java`:
 
 ~~~java
 class StaticChild extends StaticParent {
-    // Kế thừa static main
+    // Inherits static main
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 25 StaticParent.java StaticChild.java
 java StaticChild a b
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Static parent: 2
 ~~~
 
-Launcher có thể dùng candidate `static main(String[])` được Child **kế thừa**. Nó gọi static method mà không cần tạo instance của `StaticChild`.
+The launcher can use the `static main(String[])` candidate **inherited** by Child. It invokes the static method without creating an instance of `StaticChild`.
 
-### 8.2. Child hide static main của Parent
+### 8.2. Child Hides Parent's Static main
 
-Sửa `StaticChild.java`:
+Modify `StaticChild.java`:
 
 ~~~java
 class StaticChild extends StaticParent {
@@ -559,26 +559,26 @@ class StaticChild extends StaticParent {
 }
 ~~~
 
-Khi chạy `java StaticChild a`:
+When running `java StaticChild a`:
 
 ~~~text
 Static child: 1
 ~~~
 
-Đó là **hiding**: không có virtual dispatch theo kiểu instance override. Cả parent và child có các static methods riêng, và việc giải quyết method tĩnh dựa theo kiểu tham chiếu ở mức Java.
+That is **hiding**: there is no virtual dispatch like instance overriding. Both parent and child have separate static methods, and static method resolution at the Java level depends on the reference type.
 
-Để thấy khác biệt với override, xem:
+To see the difference from overriding, look at:
 
 ~~~java
 StaticParent parentReference = new StaticChild();
-parentReference.main(new String[]{"x"}); // Cú pháp hợp lệ nhưng không nên dùng
+parentReference.main(new String[]{"x"}); // Valid syntax, but should not be used
 ~~~
 
-Lời gọi static thông qua biến instance **không làm static dispatch thành polymorphism**. Compiler resolve theo kiểu tĩnh của biểu thức `parentReference`, nên gọi `StaticParent.main`; trong code thực tế hãy viết `StaticParent.main(...)` để tránh gây hiểu nhầm.
+Calling a static method through an instance variable **does not turn static dispatch into polymorphism**. The compiler resolves based on the static type of `parentReference`, so it calls `StaticParent.main`; in real code, write `StaticParent.main(...)` to avoid confusion.
 
-### 8.3. Không thể đổi static thành instance để override cùng signature
+### 8.3. Cannot Switch static to instance to Override the Same Signature
 
-Đoạn sau là lỗi biên dịch:
+The following is a compile error:
 
 ~~~java
 class ParentStatic {
@@ -590,26 +590,26 @@ class ChildInstance extends ParentStatic {
 }
 ~~~
 
-Ngược lại, dùng `static` để “hide” một instance method cùng signature cũng bị Java cấm. Khi thiết kế class hierarchy, hãy giữ nguyên phân loại static/instance nếu định nghĩa lại một method cùng signature.
+Conversely, using `static` to "hide" an instance method with the same signature is also forbidden by Java. When designing a class hierarchy, keep the static/instance classification consistent if redefining a method with the same signature.
 
-### So sánh ngắn
+### Quick Comparison
 
-| Đặc tính | Instance main | Static main |
+| Characteristic | Instance main | Static main |
 | --- | --- | --- |
-| Có thể kế thừa từ superclass? | Có, nếu Java inheritance rules cho phép | Có, nếu Java inheritance rules cho phép |
-| Khi subclass định nghĩa lại cùng signature | **Override** | **Hide** |
-| Có virtual dispatch? | Có | Không |
-| Launcher cần tạo instance khi chọn method? | Có | Không |
-| Dùng trạng thái của object qua `this`? | Có | Không |
-| Method có thể là `final`? | Có, không cho override | Có, không cho hide theo quy tắc Java |
+| Can be inherited from superclass? | Yes, if Java inheritance rules allow | Yes, if Java inheritance rules allow |
+| When subclass redefines same signature | **Overrides** | **Hides** |
+| Virtual dispatch? | Yes | No |
+| Launcher must create instance when selected? | Yes | No |
+| Uses object state via `this`? | Yes | No |
+| Can method be `final`? | Yes, prevents overriding | Yes, prevents hiding under Java rules |
 
-## 9. Protected và package-private ảnh hưởng đến kế thừa ra sao?
+## 9. How Do Protected and Package-Private Affect Inheritance?
 
-**Candidate main có quyền package-private không đồng nghĩa với việc method ấy được kế thừa qua mọi package.** Phải áp dụng các quy tắc access/inheritance của Java trước khi xét đến giao thức launcher.
+**A candidate `main` having package-private access does not mean it is inherited across all packages.** Java's access and inheritance rules must be applied before considering the launcher protocol.
 
-### 9.1. Protected main qua hai package
+### 9.1. Protected main Across Two Packages
 
-Cấu trúc:
+Structure:
 
 ~~~text
 src/
@@ -637,28 +637,28 @@ public class Startup {
 package client;
 
 public class Client extends base.Startup {
-    // Không cần khai báo main
+    // No need to declare main
 }
 ~~~
 
-Biên dịch và chạy từ thư mục gốc ví dụ:
+Compile and run from the example root directory:
 
 ~~~bash
 javac --release 25 -d out src/base/Startup.java src/client/Client.java
 java --class-path out client.Client one two
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Protected từ base: 2
 ~~~
 
-`protected` cho phép một subclass ở package khác **kế thừa** method. Launcher vì thế thấy candidate trong initial class `client.Client`.
+`protected` allows a subclass in a different package to **inherit** the method. The launcher therefore sees the candidate in the initial class `client.Client`.
 
-### 9.2. Package-private không tự lan sang package khác
+### 9.2. Package-Private Does Not Automatically Cross Packages
 
-Nếu `Startup.main` được đổi thành:
+If `Startup.main` is changed to:
 
 ~~~java
 void main(String[] args) {
@@ -666,13 +666,13 @@ void main(String[] args) {
 }
 ~~~
 
-và `Client` vẫn nằm trong `package client` thì `Client` **không kế thừa** method package-private đó theo quy tắc inheritance giữa các package khác nhau. Vì không có candidate `main` nào khác trong Client, launch sẽ thất bại.
+and `Client` remains in `package client`, then `Client` **does not inherit** that package-private method under cross-package inheritance rules. With no other `main` candidate in `Client`, launching will fail.
 
-Nếu cả Startup và Client ở **cùng package**, package-private method có thể được kế thừa và trở thành candidate khi các quy tắc còn lại thỏa mãn.
+If both `Startup` and `Client` are in the **same package**, the package-private method can be inherited and become a candidate when the remaining rules are met.
 
-### 9.3. Private không được kế thừa
+### 9.3. Private Is Not Inherited
 
-Khi superclass khai báo:
+When a superclass declares:
 
 ~~~java
 class ParentPrivate {
@@ -682,15 +682,15 @@ class ParentPrivate {
 }
 ~~~
 
-thì một class con không kế thừa `main` này. Nếu class con khai báo một `main` cùng tên/chữ ký, đó không phải override của private parent method: `private` không thuộc API kế thừa.
+a subclass does not inherit this `main`. If the subclass declares a `main` with the same name/signature, it is not overriding the private parent method: `private` is not part of the inherited API.
 
-**Kết luận:** xét thứ tự **inheritance/access rules → candidate main rules → overload selection**. Không áp quy tắc “launcher nhìn thấy mọi method trong superclass” một cách máy móc.
+**Conclusion:** evaluate in the order **inheritance/access rules → candidate main rules → overload selection**. Do not mechanically assume "the launcher sees every method in the superclass."
 
-## 10. main kế thừa từ default method của interface
+## 10. main Inherited from an Interface Default Method
 
-Java 25 cho phép một **instance default method** từ interface trở thành candidate `main` nếu class triển khai interface **kế thừa** method ấy.
+Java 25 allows an **instance default method** from an interface to become a candidate `main` if the implementing class **inherits** that method.
 
-Tệp `Runner.java`:
+File `Runner.java`:
 
 ~~~java
 interface ProgramEntry {
@@ -701,31 +701,31 @@ interface ProgramEntry {
 }
 
 class Runner implements ProgramEntry {
-    // Kế thừa default main(String[])
+    // Inherits default main(String[])
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 25 Runner.java
 java Runner hello
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Interface default main: 1
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. Interface có method mặc định `void main(String[])`, chính là **instance method**.
-2. Class Runner implement interface và không override method, nên kế thừa default method.
-3. Java launcher tìm candidate `main(String[])` ở Runner, tạo một Runner và gọi method mặc định.
-4. Constructor mặc định không tham số của Runner đủ cho việc khởi tạo.
+1. The interface has a default method `void main(String[])`, which is an **instance method**.
+2. Class `Runner` implements the interface without overriding the method, so it inherits the default method.
+3. The Java launcher finds the `main(String[])` candidate on `Runner`, creates a `Runner`, and calls the default method.
+4. `Runner`'s default no-argument constructor suffices for instantiation.
 
-### 10.1. Override default main
+### 10.1. Overriding a Default main
 
 ~~~java
 class Runner implements ProgramEntry {
@@ -737,11 +737,11 @@ class Runner implements ProgramEntry {
 }
 ~~~
 
-Khi đó gọi `java Runner` sẽ thực thi method override của Runner. Vì interface method mặc định là `public`, method override ở class cũng phải là `public`; không được giảm quyền truy cập.
+Then running `java Runner` executes `Runner`'s overriding method. Because interface methods are `public` by default, the overriding method in the class must also be `public`; visibility cannot be reduced.
 
-### 10.2. Static method trong interface không được kế thừa
+### 10.2. Static Methods in Interfaces Are Not Inherited
 
-Một interface cũng có thể khai báo static method:
+An interface can also declare a static method:
 
 ~~~java
 interface StaticInterface {
@@ -754,22 +754,22 @@ class Implementer implements StaticInterface {
 }
 ~~~
 
-`Implementer` **không kế thừa** `StaticInterface.main`, vì static interface methods không được inherited như instance default methods.
+`Implementer` **does not inherit** `StaticInterface.main`, because static interface methods are not inherited the way instance default methods are.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 javac --release 25 Implementer.java
 java Implementer
 ~~~
 
-thì launcher không tìm được main trong Implementer. Việc interface tự có static main không biến nó thành inherited main của class implement.
+the launcher cannot find `main` in `Implementer`. An interface having a static `main` of its own does not turn it into an inherited `main` of the implementing class.
 
-**Đừng nhầm hai kiểu quan hệ:** `implements SomeInterface` có thể mang theo default instance method, nhưng **không mang theo static methods của interface**.
+**Do not confuse the two relationships:** `implements SomeInterface` can bring along default instance methods, but **does not bring along static methods of the interface**.
 
-## 11. main trong compact source file có kế thừa được không?
+## 11. Can main in a Compact Source File Be Inherited?
 
-Một cải tiến nổi bật của Java 25 là **compact source file**: có thể viết thành viên cấp cao nhất mà không cần khai báo class tường minh.
+A prominent enhancement in Java 25 is the **compact source file**: top-level members can be written without an explicit class declaration.
 
 `Hello.java`:
 
@@ -784,33 +784,33 @@ void main(String[] args) {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java Hello.java Minh
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, Minh
 ~~~
 
-Điều gì xảy ra?
+What happens?
 
-- Compiler tạo một **implicitly declared class** chứa các field/method của source.
-- Class ngầm định đó là **final**, thuộc unnamed package và unnamed module.
-- Nó có default zero-argument constructor.
-- Nó không có tên mà mã Java nguồn khác có thể tham chiếu tường minh để kế thừa; nó cũng không tự khai báo superclass tùy chọn hoặc implements interface.
-- Các method cấp cao nhất vẫn có thể mang modifier thông thường; `void main` mặc định là package-private **instance method**.
-- `IO.println` thuộc `java.lang.IO` trong Java 25.
-- **Không cần `--enable-preview`**: compact source files/instance main đã chính thức ở JDK 25.
+- The compiler creates an **implicitly declared class** containing the source's fields and methods.
+- That implicit class is **`final`**, belongs to the unnamed package and unnamed module.
+- It has a default zero-argument constructor.
+- It has no name that other Java source code can explicitly reference for inheritance; nor can it declare an arbitrary superclass or implement interfaces.
+- Top-level methods can still carry normal modifiers; `void main` is a package-private **instance method** by default.
+- `IO.println` belongs to `java.lang.IO` in Java 25.
+- **No `--enable-preview` needed**: compact source files/instance `main` are official in JDK 25.
 
-Vì vậy, dù cơ chế `main` của Java 25 hỗ trợ **kế thừa**, một compact source file **không phải** nơi phù hợp để xây dựng hierarchy entry point. Khi cần `extends` hoặc `implements`, hãy khai báo class tường minh.
+Therefore, although Java 25's `main` mechanism supports **inheritance**, a compact source file is **not** the right place to build an entry-point hierarchy. When `extends` or `implements` is needed, declare an explicit class.
 
-### 11.1. Chuyển compact source thành class tường minh
+### 11.1. Converting a Compact Source into an Explicit Class
 
-Từ `Hello.java` ở trên, chuyển sang:
+From `Hello.java` above, convert to:
 
 ~~~java
 class Hello {
@@ -826,11 +826,11 @@ class Hello {
 }
 ~~~
 
-Class tường minh giờ có thể `extends` hoặc `implements` theo quy tắc Java bình thường. Không còn tự động nhận mọi tiện ích của compact source: ví dụ khi dùng kiểu ở ngoài `java.lang`, cần import rõ hoặc dùng `import module java.base;` nếu phù hợp Java 25.
+The explicit class can now `extends` or `implements` according to standard Java rules. It no longer automatically receives every convenience of a compact source: for example, when using types outside `java.lang`, import them explicitly or use `import module java.base;` if appropriate in Java 25.
 
-### 11.2. Private main trong compact source file
+### 11.2. Private main in a Compact Source File
 
-Nếu chỉ có:
+If there is only:
 
 ~~~java
 private void main() {
@@ -838,11 +838,11 @@ private void main() {
 }
 ~~~
 
-thì compact source file thiếu **launchable main**. Khác với explicit class có thể chứa private helper method cùng tên, compact source file phải có phương thức `main` đủ điều kiện để chạy; compiler có thể từ chối ngay tệp nguồn không có main phù hợp.
+then the compact source file lacks a **launchable main**. Unlike an explicit class, which can contain a private helper method of the same name, a compact source file must have an eligible `main` method to run; the compiler can immediately reject a source file without a suitable `main`.
 
-## 12. Các quy tắc override/hide vẫn là quy tắc Java thông thường
+## 12. Override/Hide Rules Remain Standard Java Rules
 
-### 12.1. Không thể giảm mức truy cập khi override
+### 12.1. Cannot Reduce Access Level When Overriding
 
 ~~~java
 class Parent {
@@ -850,15 +850,15 @@ class Parent {
 }
 
 class Child extends Parent {
-    // Lỗi: giảm visibility từ protected xuống package-private.
+    // Error: reduces visibility from protected to package-private.
     @Override
     void main(String[] args) {}
 }
 ~~~
 
-Đổi method override thành `protected` hoặc `public` mới phù hợp.
+Change the overriding method to `protected` or `public` to make it valid.
 
-### 12.2. final chặn override
+### 12.2. final Prevents Overriding
 
 ~~~java
 class Parent {
@@ -866,13 +866,13 @@ class Parent {
 }
 
 class Child extends Parent {
-    // Không được override main(String[]) vì parent method final.
+    // Cannot override main(String[]) because the parent method is final.
 }
 ~~~
 
-Child vẫn có thể **kế thừa và chạy** phương thức `final main` nếu class có constructor phù hợp. `final` chặn việc thay đổi body ở subclass, chứ không khiến inherited method hết là candidate.
+`Child` can still **inherit and run** the `final main` method if the class has a suitable constructor. `final` prevents changing the body in a subclass; it does not stop an inherited method from being a candidate.
 
-### 12.3. Không thể dùng static như một cách “override nhanh”
+### 12.3. Cannot Use static as a "Quick Override"
 
 ~~~java
 class Parent {
@@ -880,14 +880,14 @@ class Parent {
 }
 
 class Child extends Parent {
-    // Lỗi: static không thể hide instance main cùng signature.
+    // Error: static cannot hide an instance main with the same signature.
     public static void main(String[] args) {}
 }
 ~~~
 
-Đó là lỗi compile-time; launcher không có cơ hội chọn method.
+This is a compile-time error; the launcher never gets a chance to select a method.
 
-### 12.4. Một subclass vẫn có thể cung cấp một overload khác
+### 12.4. A Subclass Can Still Provide Another Overload
 
 ~~~java
 class Parent {
@@ -903,51 +903,51 @@ class Child extends Parent {
 }
 ~~~
 
-Hai methods khác signature nên cùng tồn tại. Khi launch `Child`, dạng `String[]` kế thừa vẫn được ưu tiên. Hãy dùng tên function khác nếu cần làm rõ ý nghĩa nghiệp vụ, tránh tổ hợp overload khiến entry point khó đoán.
+The two methods have different signatures so they coexist. When launching `Child`, the inherited `String[]` form still takes priority. Use a different function name if you need to clarify business intent, avoiding overload combinations that make the entry point hard to predict.
 
-## 13. Cần test những gì khi dùng main trong kiến trúc có kế thừa?
+## 13. What Needs to Be Tested When Using main in an Inheritance Architecture?
 
-Với một dự án có hierarchy hoặc nhiều dạng `main`, nên tách ba loại bài kiểm tra:
+For a project with a class hierarchy or multiple `main` forms, separate three kinds of tests:
 
-1. **Compile test:** class có hợp lệ theo Java source rules?
-2. **Launch test:** Java 25 launcher có chọn được `main` và tạo instance khi cần?
-3. **Behavior test:** method được chọn có xuất ra kết quả/side effect đúng?
+1. **Compile test:** is the class valid under Java source rules?
+2. **Launch test:** does the Java 25 launcher select `main` and instantiate when needed?
+3. **Behavior test:** does the selected method produce the expected output/side effects?
 
-Ví dụ một test thủ công:
+Example of a manual test:
 
 ~~~bash
 javac --release 25 BaseProgram.java ChildProgram.java
 java ChildProgram first second
 ~~~
 
-Không chỉ nhìn compilation thành công: class có thể biên dịch nhưng **không có candidate main**, hoặc candidate instance không thể được khởi chạy.
+Do not look only at compilation succeeding: a class can compile yet have **no `main` candidate**, or have an instance candidate that cannot be launched.
 
-### 13.1. Bảng test matrix
+### 13.1. Test Matrix Table
 
-| Case | Class chứa main | Constructor / inheritance | Dự đoán |
+| Case | Class containing main | Constructor / inheritance | Prediction |
 | --- | --- | --- | --- |
-| `public static void main(String[])` | Declared | Không cần instance | Chạy trực tiếp |
-| `protected static void main()` | Declared | Không cần instance | Chạy trực tiếp |
-| `void main()` | Declared | Có constructor không tham số | Tạo instance, chạy |
-| `protected void main(String[])` | Declared | Có constructor không tham số | Tạo instance, chạy |
-| `private void main()` | Declared | Không có main khác | Launch thất bại |
-| `int main(String[])` | Declared | Không có main khác | Launch thất bại |
-| `main(String[])` + `main()` | Declared | Hai signatures | Chọn `String[]` |
-| Instance `main(String[])` ở superclass | Inherited | Child có zero-arg constructor | Tạo Child, gọi inherited method |
-| Static `main(String[])` ở superclass | Inherited | Không cần constructor Child | Chạy inherited static method |
-| Package-private main khác package | Không inherited | Child không có main khác | Launch thất bại |
-| Protected main khác package | Inherited | Constructor Child hợp lệ | Chạy inherited method |
-| Interface `default main(String[])` | Inherited | Class có zero-arg constructor | Chạy inherited default method |
-| Interface `static main(String[])` | Không inherited vào implementer | Implementer không có main khác | Launch Implementer thất bại |
-| Instance main nhưng chỉ có ctor nhận args | Declared | Không có zero-arg constructor | Compile có thể pass, launch thất bại |
-| Override instance main hợp lệ | Override | Child khởi tạo được | Chạy implementation Child |
-| Hide static main hợp lệ | Hide | Không cần instance | Gọi static theo initial class |
+| `public static void main(String[])` | Declared | No instance needed | Runs directly |
+| `protected static void main()` | Declared | No instance needed | Runs directly |
+| `void main()` | Declared | Has no-arg constructor | Creates instance, runs |
+| `protected void main(String[])` | Declared | Has no-arg constructor | Creates instance, runs |
+| `private void main()` | Declared | No other `main` | Launch fails |
+| `int main(String[])` | Declared | No other `main` | Launch fails |
+| `main(String[])` + `main()` | Declared | Two signatures | Selects `String[]` |
+| Instance `main(String[])` on superclass | Inherited | Child has zero-arg constructor | Creates Child, calls inherited method |
+| Static `main(String[])` on superclass | Inherited | Child constructor not needed | Runs inherited static method |
+| Package-private `main` in another package | Not inherited | Child has no other `main` | Launch fails |
+| Protected `main` in another package | Inherited | Valid Child constructor | Runs inherited method |
+| Interface `default main(String[])` | Inherited | Class has zero-arg constructor | Runs inherited default method |
+| Interface `static main(String[])` | Not inherited into implementer | Implementer has no other `main` | Launching Implementer fails |
+| Instance `main` with only arg-taking ctor | Declared | No zero-arg constructor | Compile may pass, launch fails |
+| Valid instance `main` override | Override | Child instantiable | Runs Child's implementation |
+| Valid static `main` hide | Hide | No instance needed | Calls static method of initial class |
 
-Bảng giả định không có các candidate khác gây thay đổi kết quả lựa chọn; cần kiểm tra đầy đủ class hierarchy trong tình huống thực tế.
+The table assumes no other candidates alter the selection outcome; inspect the full class hierarchy in real situations.
 
-### 13.2. Tạo script kiểm chứng đơn giản
+### 13.2. Creating a Simple Verification Script
 
-Ví dụ Bash chạy những ca thành công đã biên dịch:
+Bash example running the compiled success cases:
 
 ~~~bash
 javac --release 25 BaseProgram.java ChildProgram.java
@@ -960,148 +960,148 @@ javac --release 25 Runner.java
 java Runner gamma
 ~~~
 
-Với Windows PowerShell, các lệnh `javac`/`java` vẫn tương tự, chỉ cần chạy từng lệnh theo thứ tự và kiểm tra `$LASTEXITCODE`. Không chạy script cùng lúc trong thư mục chứa các ví dụ có **class trùng tên** như Parent/Child từ các phần độc lập: hãy tạo thư mục bài tập riêng, hoặc chỉ giữ một cặp ví dụ đang kiểm thử.
+In Windows PowerShell, the `javac`/`java` commands are similar; simply run each command in order and check `$LASTEXITCODE`. Do not run scripts simultaneously in a directory containing **duplicate class names** such as `Parent`/`Child` from independent sections: create separate exercise directories, or keep only one example pair under test at a time.
 
-### 13.3. Test bằng JUnit có thay thế launch test?
+### 13.3. Does a JUnit Test Replace a Launch Test?
 
-Không hoàn toàn. Một JUnit test gọi trực tiếp `new Child().main(args)` chỉ chứng minh behavior của Java method; nó **không chứng minh launcher chọn đúng overload hoặc chấp nhận access của candidate**.
+Not completely. A JUnit test calling `new Child().main(args)` directly only proves the behavior of the Java method; it **does not prove that the launcher picks the right overload or accepts the candidate's access level**.
 
-Khi cần xác minh giao thức thực thi, hãy chạy **một tiến trình `java` riêng** trên artifact đã biên dịch, sau đó kiểm tra exit code và stdout/stderr theo hợp đồng. Điều này càng quan trọng khi nâng cấp build tool/IDE hoặc chuyển giữa nguồn chạy trực tiếp và JAR.
+When you need to verify the launch protocol, run **a separate `java` process** against the compiled artifact, then inspect the exit code and stdout/stderr against the contract. This becomes even more important when upgrading build tools/IDEs or switching between direct source execution and JARs.
 
-## 14. Sai lầm thường gặp
+## 14. Common Misconceptions
 
-### 14.1. “main bắt buộc public static”
+### 14.1. "main must be public static"
 
-Đây từng là quy tắc của giao thức khởi chạy truyền thống; **không còn là mô tả đầy đủ cho Java 25**. `public static void main(String[] args)` vẫn là lựa chọn tốt, nhưng Java 25 cũng chấp nhận `protected`/package-private, instance method và dạng không tham số. Không được kết luận mọi `void main()` là sai.
+That was the rule of the traditional launch protocol; **it is no longer a complete description for Java 25**. `public static void main(String[] args)` remains a good choice, but Java 25 also accepts `protected`/package-private, instance methods, and the parameterless form. Do not conclude that every `void main()` is wrong.
 
-### 14.2. “private main sẽ chạy vì JVM có reflection”
+### 14.2. "private main will run because the JVM has reflection"
 
-**Sai.** `private main` không phải candidate theo JLS 25. Java launcher không coi private method là điểm vào chỉ vì có thể có cơ chế reflection ở nơi khác.
+**False.** `private main` is not a candidate under JLS 25. The Java launcher does not treat private methods as entry points just because reflection mechanisms exist elsewhere.
 
-### 14.3. “static main luôn được ưu tiên”
+### 14.3. "static main is always prioritized"
 
-**Sai.** Java 25 ưu tiên **dạng có `String[]`** trước dạng không tham số; static/instance chỉ quyết định cách gọi method đã được chọn. Ví dụ `instance main(String[])` sẽ thắng `static main()`.
+**False.** Java 25 prioritizes **the `String[]` form** before the parameterless form; static/instance only determines how the selected method is invoked. For instance, `instance main(String[])` beats `static main()`.
 
-### 14.4. “Lớp con sẽ tự chạy main() của nó”
+### 14.4. "A subclass will automatically run its own main()"
 
-**Không chắc.** Nếu lớp con có `main()` nhưng vẫn kế thừa candidate `main(String[])`, launcher chọn dạng `String[]`. Dự đoán phải dựa trên tập candidate và thứ tự ưu tiên thực tế.
+**Not necessarily.** If the subclass has `main()` while still inheriting a candidate `main(String[])`, the launcher picks the `String[]` form. Predictions must be based on the actual candidate set and priority order.
 
-### 14.5. “protected và package-private đều được kế thừa qua package khác”
+### 14.5. "protected and package-private are both inherited across packages"
 
-**Sai.** `protected` có thể được inherited bởi subclass khác package; package-private không được inherited qua ranh giới package như vậy. Visibility là điều kiện ngôn ngữ trước khi xét main.
+**False.** `protected` can be inherited by a subclass in another package; package-private is not inherited across package boundaries like that. Visibility is a language prerequisite before evaluating `main`.
 
-### 14.6. “Static method được override theo runtime type”
+### 14.6. "Static methods are overridden according to runtime type"
 
-**Sai.** Static method trong subclass **hide** method cùng signature của superclass; không có virtual dispatch như instance override. Gọi static qua object reference là cách viết dễ gây hiểu nhầm.
+**False.** A static method in a subclass **hides** a superclass method with the same signature; there is no virtual dispatch like instance overriding. Calling a static method via an object reference is misleading style.
 
-### 14.7. “Interface static main được inherited khi implements”
+### 14.7. "Interface static main is inherited when implementing"
 
-**Sai.** Interface static methods không inherited vào implementing class; interface `default main` có thể inherited và dùng để launch.
+**False.** Interface static methods are not inherited into implementing classes; an interface `default main` can be inherited and used to launch.
 
-### 14.8. “Instance main không cần constructor”
+### 14.8. "Instance main does not need a constructor"
 
-**Sai.** Launcher phải tạo object initial class trước khi gọi. Một class chỉ có constructor nhận tham số có thể compile nhưng không launch qua instance main như mong đợi.
+**False.** The launcher must instantiate the initial class before invoking it. A class with only parameterized constructors may compile yet fail to launch via instance `main` as expected.
 
-### 14.9. “Compact source file là class thường nên có thể extends và override”
+### 14.9. "A compact source file is a normal class so it can be extended and overridden"
 
-**Sai.** Lớp ngầm định của compact source file là final và không thể được tham chiếu tường minh bằng tên trong source Java. Khi cần hierarchy, hãy chuyển sang explicit class declaration.
+**False.** The implicit class of a compact source file is `final` and cannot be explicitly referenced by name in Java source. When a hierarchy is needed, switch to an explicit class declaration.
 
-### 14.10. “Phải bật preview cho Java 25 instance main”
+### 14.10. "Preview must be enabled for Java 25 instance main"
 
-**Không còn đúng.** JEP 512 đã hoàn thiện trong Java 25. Hãy dùng JDK 25 và chạy/biên dịch theo cú pháp chính thức, không sao chép `--enable-preview` từ các hướng dẫn cho bản JDK cũ.
+**No longer true.** JEP 512 is finalized in Java 25. Use JDK 25 and run/compile with the official syntax, without copying `--enable-preview` from guides for older JDKs.
 
-## 15. Cân nhắc thiết kế entry point trong chương trình hiện đại
+## 15. Design Considerations for Entry Points in Modern Programs
 
-Java 25 nới giao thức khởi chạy để đơn giản hóa chương trình nhỏ, nhưng quyền tự do đó không có nghĩa **mọi ứng dụng nên kế thừa main từ superclass**.
+Java 25 relaxes the launch protocol to simplify small programs, but that freedom does not mean **every application should inherit `main` from a superclass**.
 
-### Khi nên dùng instance main
+### When to Use Instance main
 
-- Chương trình ngắn cần truy cập field/helper method instance trực tiếp.
-- Ví dụ giảng dạy Java cơ bản hoặc CLI nhỏ.
-- Một explicit class đơn giản có trạng thái khởi tạo bằng zero-arg constructor.
-- Một chương trình compact source file có `void main()` hoặc `void main(String[])`.
+- Short programs needing direct access to instance fields/helper methods.
+- Basic Java teaching examples or small CLIs.
+- A simple explicit class whose state is initialized by a zero-arg constructor.
+- A compact source file program with `void main()` or `void main(String[])`.
 
-### Khi nên tiếp tục dùng public static main(String[])
+### When to Continue Using public static main(String[])
 
-- Ứng dụng có entry point công khai, dễ nhận diện qua IDE/build tooling.
-- Launcher framework sử dụng convention quen thuộc, ví dụ ứng dụng Spring Boot.
-- Muốn thể hiện rõ việc bootstrap nằm ở class và không phụ thuộc constructor.
-- Cần thuận tiện khi bàn giao artifact JAR hoặc Java module có main class.
+- Applications with a public entry point easily recognized by IDEs and build tooling.
+- Framework launchers using familiar conventions, such as Spring Boot applications.
+- Wanting to make it explicit that bootstrapping lives on the class and does not depend on a constructor.
+- Needing convenience when handing off JAR artifacts or Java modules with a main class.
 
-### Khi nên tránh kế thừa main
+### When to Avoid Inheriting main
 
-- Hierarchy được tạo chỉ nhằm tái sử dụng entry point mà không có ý nghĩa mô hình domain.
-- Code có nhiều inherited/overloaded mains khiến launcher chọn khó đoán.
-- Các module triển khai độc lập cần điểm vào tường minh, dễ bảo trì và debug.
-- Khi muốn có bootstrap logic chung: thường tốt hơn tách thành **một service/helper** rồi gọi từ entry point rõ ràng.
+- Hierarchies created solely to reuse an entry point with no domain-modeling meaning.
+- Code with multiple inherited/overloaded `main` methods making launcher selection hard to predict.
+- Independently deployed modules needing explicit entry points that are easy to maintain and debug.
+- When shared bootstrap logic is desired: it is usually better to extract it into **a service/helper** and call it from an explicit entry point.
 
-**Nguyên tắc:** coi `main` là **điểm bắt đầu vòng đời ứng dụng**. Khả năng override/inherit là tính năng Java hợp lệ, nhưng không nên biến nó thành một kiến trúc thừa kế phức tạp chỉ để tiết kiệm vài dòng code khởi chạy.
+**Principle:** treat `main` as **the start of the application lifecycle**. Overriding/inheritance is valid Java behavior, but do not turn it into a complex inheritance architecture just to save a few lines of startup code.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài tập 1 — ba mức truy cập hợp lệ
+### Exercise 1 — Three Valid Access Levels
 
-Viết ba class độc lập với `public`, `protected` và package-private `main`. Đối với mỗi class, thử một static và một instance version. Chạy bằng JDK 25, ghi lại stdout và giải thích vì sao `private` không được launcher chấp nhận.
+Write three independent classes with `public`, `protected`, and package-private `main`. For each class, try one static and one instance version. Run with JDK 25, record stdout, and explain why `private` is not accepted by the launcher.
 
-**Tiêu chí đạt:** có thể gọi đủ 6 trường hợp và giải thích đúng quyền truy cập.
+**Pass criterion:** successfully invoke all 6 cases and accurately explain the access levels.
 
-### Bài tập 2 — ưu tiên giữa hai overload
+### Exercise 2 — Priority Between Two Overloads
 
-Tạo class có `static void main()` và `void main(String[])`. Chạy với 0 và 2 tham số, xem method nào được chọn. Đổi chỗ source code của hai method và chạy lại.
+Create a class with `static void main()` and `void main(String[])`. Run with 0 and 2 arguments and see which method is chosen. Swap the source-code order of the two methods and run again.
 
-**Tiêu chí đạt:** kết quả không đổi theo vị trí khai báo; dạng `String[]` luôn được ưu tiên nếu đủ điều kiện.
+**Pass criterion:** the result does not change with declaration order; the `String[]` form is always prioritized when eligible.
 
-### Bài tập 3 — kế thừa từ superclass
+### Exercise 3 — Inheriting from a Superclass
 
-Tạo `Base` với `protected void main(String[])`; `Child` không khai báo main. Chạy `Child` rồi override method ở Child. Quan sát kết quả trước/sau khi thêm `@Override`.
+Create `Base` with `protected void main(String[])`; `Child` does not declare `main`. Run `Child`, then override the method in `Child`. Observe the output before and after adding `@Override`.
 
-**Tiêu chí đạt:** giải thích được launcher tạo instance **Child** và virtual dispatch theo method override.
+**Pass criterion:** explain that the launcher creates a **`Child`** instance and performs virtual dispatch to the overriding method.
 
-### Bài tập 4 — static hiding
+### Exercise 4 — Static Hiding
 
-Tạo Parent/Child có inherited static `main(String[])`, sau đó khai báo static main cùng signature ở Child. Giải thích sự khác nhau giữa hiding và overriding.
+Create `Parent`/`Child` with an inherited static `main(String[])`, then declare a static `main` with the same signature in `Child`. Explain the difference between hiding and overriding.
 
-**Tiêu chí đạt:** phân biệt được method theo class, không nhầm với virtual dispatch.
+**Pass criterion:** distinguish methods by class without confusing hiding with virtual dispatch.
 
-### Bài tập 5 — package boundary
+### Exercise 5 — Package Boundaries
 
-Chuyển `Parent` và `Child` sang hai package khác nhau. Thử `protected main` rồi đổi sang package-private.
+Move `Parent` and `Child` into two different packages. Try `protected main` and then switch it to package-private.
 
-**Tiêu chí đạt:** giải thích được vì sao trường hợp protected có thể được inherited còn package-private không qua package khác.
+**Pass criterion:** explain why the `protected` case can be inherited while package-private cannot cross packages.
 
-### Bài tập 6 — interface default main
+### Exercise 6 — Interface Default main
 
-Tạo interface có `default void main(String[])`; class implement không khai báo main. Chạy class rồi override method. Thử thay bằng `static main` trong interface.
+Create an interface with `default void main(String[])`; the implementing class does not declare `main`. Run the class and then override the method. Try replacing it with a `static main` in the interface.
 
-**Tiêu chí đạt:** phân biệt được default instance method inherited với static interface method không inherited.
+**Pass criterion:** distinguish an inherited default instance method from a non-inherited interface static method.
 
-### Bài tập 7 — compact source file
+### Exercise 7 — Compact Source File
 
-Tạo `Hello.java` chỉ có `void main()` và helper method, chạy `java Hello.java`. Chuyển sang class tường minh, thêm `extends`/`implements` và kiểm chứng main ở class con.
+Create `Hello.java` with only `void main()` and a helper method, and run `java Hello.java`. Convert to an explicit class, add `extends`/`implements`, and verify `main` on the subclass.
 
-**Tiêu chí đạt:** biết tại sao class ngầm định không phù hợp cho kế thừa, nhưng instance main vẫn dùng được trong explicit class.
+**Pass criterion:** know why an implicit class is unsuitable for inheritance, while instance `main` remains usable in an explicit class.
 
-### Checklist đánh giá cuối bài
+### End-of-Lesson Assessment Checklist
 
-- [ ] Hiểu candidate main cần `void`, 0 tham số hoặc đúng một `String[]`.
-- [ ] Biết `public`/`protected`/package-private hợp lệ và `private` không hợp lệ cho entry point.
-- [ ] Phân biệt phương thức static với instance và nhu cầu zero-argument constructor.
-- [ ] Dự đoán đúng khi có cả `main(String[])` và `main()`.
-- [ ] Hiểu static main có thể được kế thừa từ superclass và bị hide.
-- [ ] Hiểu instance main có thể được kế thừa và override.
-- [ ] Hiểu `protected`/package-private/private ảnh hưởng đến inheritance qua package.
-- [ ] Biết default main của interface có thể inherited, còn interface static method không.
-- [ ] Biết compact source file của Java 25 không cần preview và không tạo hierarchy riêng.
-- [ ] Có test compile, test launcher và test output cho các case quan trọng.
-- [ ] Chỉ sử dụng JDK 25/Java SE 25 rules, không dựa vào tài liệu preview lỗi thời.
+- [ ] Understand that a candidate `main` requires `void`, 0 parameters, or exactly one `String[]`.
+- [ ] Know that `public`/`protected`/package-private are valid and `private` is invalid for an entry point.
+- [ ] Distinguish static vs. instance methods and the need for a zero-argument constructor.
+- [ ] Predict accurately when both `main(String[])` and `main()` are present.
+- [ ] Understand that static `main` can be inherited from a superclass and hidden.
+- [ ] Understand that instance `main` can be inherited and overridden.
+- [ ] Understand how `protected`/package-private/private affect cross-package inheritance.
+- [ ] Know that an interface's default `main` can be inherited, whereas an interface static method cannot.
+- [ ] Know that Java 25 compact source files require no preview and do not form their own inheritance hierarchy.
+- [ ] Have compile tests, launch tests, and output tests for key cases.
+- [ ] Use only JDK 25/Java SE 25 rules, not outdated preview docs.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [Java Language Specification, Java SE 25 — `12.1.4 Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): định nghĩa candidate, lựa chọn overload và inherited main.
-2. [Java 25 Language Guide — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): instance main, compact source và cách chạy chương trình.
-3. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): thay đổi đã chính thức trong JDK 25.
-4. [Java Language Specification, Java SE 25 — `8.4.8 Inheritance, Overriding, and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8): quy tắc kế thừa, override và hide methods.
-5. [Java Language Specification, Java SE 25 — `9.4 Interface Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4): default/static interface methods.
-6. [Java 25 — java Launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): chạy source file, class và module.
+1. [Java Language Specification, Java SE 25 — §12.1.4 Invoke a main Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): defines candidates, overload selection, and inherited `main`.
+2. [Java 25 Language Guide — Compact Source Files and Instance Main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): instance `main`, compact sources, and running programs.
+3. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): finalized changes in JDK 25.
+4. [Java Language Specification, Java SE 25 — §8.4.8 Inheritance, Overriding, and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8): rules for inheriting, overriding, and hiding methods.
+5. [Java Language Specification, Java SE 25 — §9.4 Interface Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4): default/static interface methods.
+6. [Java 25 — java Launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): running source files, classes, and modules.
 
-**Kết quả mong đợi:** người học có thể xác định một `main` có thực sự là entry point của Java 25 hay không, dự đoán chính xác cách launcher chọn method khi có overload/kế thừa, phân biệt override và static hiding, cũng như lý giải các lỗi chỉ xuất hiện ở thời điểm launch. Đây là nền tảng còn áp dụng cho ứng dụng Java hiện đại khi dùng chương trình nguồn gọn hoặc class tường minh trong dự án lớn.
+**Expected outcome:** learners can determine whether a `main` method is genuinely a Java 25 entry point, accurately predict how the launcher selects a method in the presence of overloads/inheritance, distinguish overriding from static hiding, and explain errors that appear only at launch time. This is a foundation still applicable to modern Java applications whether using compact source programs or explicit classes in large projects.

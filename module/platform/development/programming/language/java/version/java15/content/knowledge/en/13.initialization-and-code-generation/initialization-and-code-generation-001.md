@@ -1,39 +1,39 @@
-# Lookup.ensureInitialized và khởi tạo lớp theo yêu cầu trong Java 15+
+# Lookup.ensureInitialized and On-Demand Class Initialization in Java 15+
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Java Virtual Machine (JVM) phân biệt **tải lớp (loading)**, **liên kết (linking)** và **khởi tạo lớp (initialization)**. Có một đối tượng `Class<?>` không có nghĩa khối `static { ... }` và bộ khởi tạo các trường `static` của lớp đó đã chạy.
+The Java Virtual Machine (JVM) distinguishes **loading**, **linking**, and **class initialization**. Having a `Class<?>` object does not mean that the `static { ... }` block and `static` field initializers of that class have already run.
 
-Từ **Java 15**, `java.lang.invoke.MethodHandles.Lookup` cung cấp phương thức:
+Since **Java 15**, `java.lang.invoke.MethodHandles.Lookup` provides the method:
 
 ```java
 Class<?> ensureInitialized(Class<?> targetClass) throws IllegalAccessException
 ```
 
-Phương thức này bảo đảm lớp đích được khởi tạo theo quy tắc của JVM nếu trước đó chưa khởi tạo, với điều kiện lớp đó **truy cập được** từ đối tượng `Lookup`. Nó vẫn hiện diện trong JDK hiện đại; đây không phải API legacy hay preview. Trong Javadoc mới hơn, chữ ký có thể được trình bày với tham số kiểu generic `<T> Class<T>`, nhưng ý nghĩa và yêu cầu về quyền truy cập là như nhau.
+This method ensures that the target class is initialized according to the JVM rules if it has not been initialized previously, provided that the class is **accessible** from the `Lookup` object. It is still present in modern JDKs; this is neither a legacy nor a preview API. In newer Javadocs, the signature may be presented with a generic type parameter `<T> Class<T>`, but the semantics and access requirements are the same.
 
-Bạn học cách:
+You will learn how to:
 
-- Phân biệt tải, liên kết, khởi tạo và các tình huống có/không kích hoạt `<clinit>`.
-- Gọi `lookup.ensureInitialized(type)` một cách có kiểm soát khi **đã có `Class<?>`**.
-- Nhận biết trường hợp khởi tạo một lần, khởi tạo lại cùng thread, đồng bộ giữa các thread và lớp đã ở trạng thái lỗi.
-- Xử lý `IllegalAccessException`, `IllegalArgumentException`, `ExceptionInInitializerError` và lỗi do trạng thái khởi tạo thất bại.
-- Kết hợp `Lookup.defineHiddenClass(bytes, false)` với `ensureInitialized(...)` để **hoãn khởi tạo hidden class** đến đúng thời điểm.
-- Viết bài kiểm chứng Java 15 chạy độc lập, có stdout xác định và không cần thư viện bên ngoài.
+- Distinguish loading, linking, initialization, and scenarios that do or do not trigger `<clinit>`.
+- Call `lookup.ensureInitialized(type)` in a controlled manner when you **already have a `Class<?>`**.
+- Recognize one-time initialization, same-thread reentrant initialization, synchronization across threads, and classes already in an erroneous state.
+- Handle `IllegalAccessException`, `IllegalArgumentException`, `ExceptionInInitializerError`, and errors caused by a failed initialization state.
+- Combine `Lookup.defineHiddenClass(bytes, false)` with `ensureInitialized(...)` to **defer hidden class initialization** until the right moment.
+- Write standalone Java 15 verification programs with deterministic stdout and no external libraries.
 
-Lưu ý: `ensureInitialized` làm cho **khởi tạo xảy ra**, chứ không phải một API định nghĩa lớp mới, không thay thế dependency injection và không được dùng để vượt quyền truy cập.
+Note: `ensureInitialized` causes **initialization to occur**; it is not an API for defining a new class, does not replace dependency injection, and must not be used to bypass access checks.
 
-## 2. Loading, linking và initialization khác nhau
+## 2. How Loading, Linking, and Initialization Differ
 
-Theo Java Language Specification §12:
+According to Java Language Specification §12:
 
-| Giai đoạn | Việc xảy ra | Có chạy `static { ... }` không? |
+| Phase | What happens | Does `static { ... }` run? |
 | --- | --- | --- |
-| **Loading** | JVM tìm/nhận bytecode và tạo đối tượng `Class` tương ứng | Không tự động chỉ vì loading |
-| **Linking** | Kiểm tra bytecode (*verification*), chuẩn bị trường static (*preparation*), có thể giải quyết tham chiếu (*resolution*) | Không tự động chỉ vì linking |
-| **Initialization** | Thực thi static field initializers và static initializer blocks theo thứ tự quy định | **Có** |
+| **Loading** | The JVM locates/receives bytecode and creates the corresponding `Class` object | Not automatically merely due to loading |
+| **Linking** | Bytecode verification (*verification*), static field preparation (*preparation*), and optional reference resolution (*resolution*) | Not automatically merely due to linking |
+| **Initialization** | Executes static field initializers and static initializer blocks in the specified order | **Yes** |
 
-Ví dụ:
+Example:
 
 ```java
 public final class ServiceConfig {
@@ -45,13 +45,13 @@ public final class ServiceConfig {
 }
 ```
 
-Đây là **một định nghĩa lớp minh họa**, không có `main`. Việc biên dịch hoặc đơn thuần lấy `ServiceConfig.class` không bắt buộc phải chạy khối static. Nhưng dùng `ServiceConfig.port` (trường không phải compile-time constant), khởi tạo instance nếu có constructor phù hợp, gọi static method khai báo bởi lớp, hoặc chủ động gọi `ensureInitialized(ServiceConfig.class)` sẽ yêu cầu JVM khởi tạo lớp theo quy tắc tương ứng.
+This is **an illustrative class definition**, without a `main` method. Compiling or merely obtaining `ServiceConfig.class` does not require the static block to run. However, using `ServiceConfig.port` (a field that is not a compile-time constant), instantiating an instance if a suitable constructor exists, invoking a static method declared by the class, or explicitly calling `ensureInitialized(ServiceConfig.class)` will require the JVM to initialize the class according to the corresponding rules.
 
-Điểm dễ nhầm: **`Class<?>` là metadata/đại diện kiểu, không phải trạng thái “chắc chắn đã khởi tạo”.** JVM không có API công khai đơn giản để hỏi “đã khởi tạo hay chưa?” mà vẫn bảo đảm không ảnh hưởng trạng thái. Thực tế ta quan sát static side effects trong môi trường test, hoặc dùng `ensureInitialized` khi hợp đồng đòi hỏi lớp đã được khởi tạo trước bước tiếp theo.
+Common point of confusion: **`Class<?>` is metadata/a type representation, not a “guaranteed initialized” state.** The JVM has no simple public API to ask “is it initialized yet?” while still guaranteeing no side effect on state. In practice, we observe static side effects in a test environment, or use `ensureInitialized` when a contract requires the class to be initialized before the next step.
 
-## 3. Cú pháp và hợp đồng `Lookup.ensureInitialized`
+## 3. Syntax and Contract of `Lookup.ensureInitialized`
 
-Giả sử bạn có `Class<?> target` và một đối tượng `MethodHandles.Lookup` đủ quyền:
+Suppose you have `Class<?> target` and a `MethodHandles.Lookup` object with sufficient privileges:
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -60,19 +60,19 @@ MethodHandles.Lookup lookup = MethodHandles.lookup();
 Class<?> initializedType = lookup.ensureInitialized(target);
 ```
 
-Đoạn trên thuộc một phương thức đã khai báo hoặc xử lý `IllegalAccessException` và đã có biến `target`; không phải chương trình Java độc lập.
+The snippet above belongs inside a method that declares or handles `IllegalAccessException` and already has a `target` variable; it is not a standalone Java program.
 
-Phương thức có ba điểm cần đọc đúng:
+The method has three points to read carefully:
 
-1. **Mục tiêu là đối tượng `Class`:** truyền `Class<?>` đã nhận; không truyền tên chuỗi và không phải gọi lại `Class.forName(...)`.
-2. **Kiểm tra quyền của `Lookup`:** lớp đích phải **accessible** đối với lookup class và các access modes của `Lookup`. Nếu không, ném `IllegalAccessException`; có một reference `Class<?>` chưa đồng nghĩa có quyền khởi tạo tùy ý.
-3. **Bảo đảm khởi tạo theo JVMS §5.5:** nếu chưa được khởi tạo, JVM thực hiện công việc khởi tạo; nếu đã hoàn tất, không thực thi lại `<clinit>`. Giá trị trả về là **cùng đối tượng `Class` đích**.
+1. **The target is a `Class` object:** pass an already obtained `Class<?>`; do not pass a string name and do not call `Class.forName(...)` again.
+2. **`Lookup` access check:** the target class must be **accessible** to the lookup class and the `Lookup`'s access modes. Otherwise, `IllegalAccessException` is thrown; holding a `Class<?>` reference does not imply permission to initialize arbitrarily.
+3. **Ensures initialization per JVMS §5.5:** if not yet initialized, the JVM performs initialization; if already completed, `<clinit>` is not executed again. The return value is **the same target `Class` object**.
 
-Javadoc hiện hành mô tả một ngoại lệ quan trọng: phương thức trở về khi class **đã khởi tạo đầy đủ** *hoặc đang được chính thread hiện tại khởi tạo*. Trường hợp thứ hai là khởi tạo đệ quy, được JVM xử lý theo quy tắc đồng bộ; vì vậy không nên diễn giải kết quả trong tình huống reentrant là bằng chứng `<clinit>` đã hoàn tất trước khi stack hiện tại trở về.
+Current Javadoc describes an important exception: the method returns when the class is **fully initialized** *or is currently being initialized by the current thread*. The second case is recursive initialization, which the JVM handles according to synchronization rules; therefore, a return in a reentrant situation should not be interpreted as proof that `<clinit>` has finished before the current stack unwinds.
 
-### Những đối số không hợp lệ
+### Invalid Arguments
 
-`ensureInitialized` cần **class/interface thực**, không dùng cho primitive, `void` hoặc array class:
+`ensureInitialized` requires a **proper class/interface**, not a primitive, `void`, or array class:
 
 ```java
 lookup.ensureInitialized(int.class);     // IllegalArgumentException
@@ -80,41 +80,41 @@ lookup.ensureInitialized(void.class);    // IllegalArgumentException
 lookup.ensureInitialized(String[].class); // IllegalArgumentException
 ```
 
-Đây là **các lời gọi cố ý ném ngoại lệ** khi có `Lookup lookup` hợp lệ. Array type không có bộ khởi tạo lớp riêng mà API này cần chạy. Với interface, JVM cũng thực hiện theo quy tắc khởi tạo interface, không mặc định rằng các superinterface đều bị khởi tạo cùng lúc.
+These are **calls intended to throw exceptions** when given a valid `Lookup lookup`. Array types do not have their own class initializer that this API needs to execute. For interfaces, the JVM also follows interface initialization rules and does not assume that all superinterfaces are initialized at the same time.
 
-### So sánh một số thao tác tương tự
+### Comparing Some Similar Operations
 
-| Thao tác | Công dụng | Có chủ động khởi tạo target? |
+| Operation | Purpose | Actively initializes target? |
 | --- | --- | --- |
-| `ServiceConfig.class` | Lấy class literal | Không chỉ vì biểu thức này |
-| `obj.getClass()` | Lấy Class của instance đang tồn tại | Instance đã đòi hỏi các điều kiện khởi tạo liên quan trước đó; `getClass()` không phải API khởi tạo |
-| `Class.forName(name, false, loader)` | Tra cứu lớp thông thường theo binary name nhưng không yêu cầu initialization | **Không** nếu chỉ vì lời gọi này |
-| `Class.forName(name)` | Tra cứu lớp thông thường theo tên và yêu cầu khởi tạo | **Có**, nếu cần và tìm thấy lớp |
-| `lookup.accessClass(type)` | Xác nhận quyền truy cập lớp từ Lookup | Không có mục đích bảo đảm khởi tạo |
-| `lookup.ensureInitialized(type)` | Khởi tạo class/interface **đã có tham chiếu Class** | **Có**, nếu chưa khởi tạo |
-| `lookup.defineHiddenClass(bytes, false)` | Định nghĩa hidden class, hoãn khởi tạo | **Không yêu cầu khởi tạo ngay** |
-| `lookup.defineHiddenClass(bytes, true)` | Định nghĩa và khởi tạo hidden class | **Có**, tại bước định nghĩa |
+| `ServiceConfig.class` | Obtains a class literal | Not merely because of this expression |
+| `obj.getClass()` | Obtains the `Class` of an existing instance | Instantiation already required the relevant initialization conditions beforehand; `getClass()` is not an initialization API |
+| `Class.forName(name, false, loader)` | Looks up a normal class by binary name without requesting initialization | **No** merely because of this call |
+| `Class.forName(name)` | Looks up a normal class by name and requests initialization | **Yes**, if needed and the class is found |
+| `lookup.accessClass(type)` | Verifies class access permission from `Lookup` | Not intended to ensure initialization |
+| `lookup.ensureInitialized(type)` | Initializes a class/interface **for which a `Class` reference is already held** | **Yes**, if not yet initialized |
+| `lookup.defineHiddenClass(bytes, false)` | Defines a hidden class, defers initialization | **Does not request immediate initialization** |
+| `lookup.defineHiddenClass(bytes, true)` | Defines and initializes a hidden class | **Yes**, at the definition step |
 
-Các API trên giải quyết các mục tiêu khác nhau. **`ensureInitialized` đặc biệt hữu ích khi lớp đã có từ một cơ chế sinh mã/runtime, hoặc từ API trả `Class<?>` mà ứng dụng muốn điều khiển thời điểm chạy static initializer.**
+The APIs above solve different goals. **`ensureInitialized` is especially useful when a class already comes from a code-generation/runtime mechanism, or from an API returning `Class<?>`, and the application wants to control when the static initializer runs.**
 
-## 4. Khởi tạo khi nào: những yếu tố kích hoạt thông thường
+## 4. When Initialization Occurs: Typical Triggers
 
-Theo JLS §12.4.1, việc khởi tạo xảy ra ngay trước một số **active uses**, tiêu biểu:
+According to JLS §12.4.1, initialization occurs immediately before certain **active uses**, typically:
 
-- Tạo instance của lớp.
-- Gọi static method được khai báo bởi lớp đó.
-- Gán giá trị cho static field của lớp.
-- Đọc static field không phải compile-time constant, với quy tắc lớp thực sự khai báo field.
-- Một số thao tác reflection và lời gọi API chủ động khởi tạo.
+- Creating an instance of the class.
+- Invoking a static method declared by that class.
+- Assigning a value to a static field of the class.
+- Reading a static field that is not a compile-time constant, following the rule of the class that actually declares the field.
+- Certain reflection operations and API calls that explicitly trigger initialization.
 
-Ngược lại, đoạn này không phải bảo đảm khởi tạo:
+Conversely, this snippet does not guarantee initialization:
 
 ```java
 Class<?> type = ServiceConfig.class;
 String typeName = type.getName();
 ```
 
-Đặc biệt dễ nhầm với **compile-time constants**:
+A particularly easy source of confusion is **compile-time constants**:
 
 ```java
 public final class Constants {
@@ -125,24 +125,24 @@ public final class Constants {
 }
 ```
 
-Nếu mã khác chỉ đọc `Constants.PORT` và compiler đã inline hằng, thao tác đó **không nhất thiết khởi tạo `Constants`**. Nhưng `lookup.ensureInitialized(Constants.class)` thì chủ động yêu cầu khởi tạo. Cần nhớ sự khác nhau giữa static field initializer có biểu thức tính ở runtime và `static final` primitive/String được gán bằng constant expression.
+If other code only reads `Constants.PORT` and the compiler has inlined the constant, that operation **does not necessarily initialize `Constants`**. However, `lookup.ensureInitialized(Constants.class)` explicitly requests initialization. Remember the difference between a static field initializer with a runtime expression and a `static final` primitive/String assigned a constant expression.
 
-### Thứ tự và mối quan hệ với lớp cha
+### Ordering and Relationship with Superclasses
 
-Khi khởi tạo class, JVM phải xử lý các superclass chưa được khởi tạo, và những superinterfaces được quy định cần khởi tạo (ví dụ interface có default method) theo luật JVMS/JLS. Sau đó static initializers và field initializers của chính class được thực thi theo thứ tự văn bản của chúng, trong khuôn khổ quy tắc ngôn ngữ.
+When initializing a class, the JVM must handle uninitialized superclasses, and any superinterfaces required to be initialized (for example, interfaces with default methods) according to JVMS/JLS rules. Then the static initializers and field initializers of the class itself are executed in their textual order, within the rules of the language.
 
-Vì thế `ensureInitialized(Child.class)` không có nghĩa “chỉ chạy đúng một khối static của Child”. Nó có thể dẫn đến khởi tạo các kiểu liên quan theo quy tắc chuẩn. Khi side effect trong static initialization phụ thuộc vào hệ thống ngoài, cần thiết kế rõ thứ tự, khả năng thất bại và tránh vòng phụ thuộc.
+Therefore, `ensureInitialized(Child.class)` does not mean “run only the single static block of `Child`”. It may lead to initializing related types according to standard rules. When side effects in static initialization depend on external systems, you should clearly design ordering, failure handling, and avoid dependency cycles.
 
-## 5. Chương trình Java 15 đầy đủ: khởi tạo theo yêu cầu và hidden class
+## 5. Complete Java 15 Program: On-Demand Initialization and Hidden Classes
 
-Ví dụ này kiểm tra **bốn nhóm tình huống**:
+This example tests **four groups of scenarios**:
 
-1. Lấy `Normal.class` nhưng không khởi tạo; sau đó gọi `ensureInitialized` làm static block chạy **một lần**.
-2. Truyền primitive hoặc dùng lookup không có quyền: nhận ngoại lệ cụ thể.
-3. Định nghĩa một **hidden class** với `initialize=false`; chính `ensureInitialized` của lookup trả về từ `defineHiddenClass` mới kích hoạt static initializer.
-4. Static initializer thất bại: lần đầu có `ExceptionInInitializerError`, lần tiếp theo trên cùng class đã bị đánh dấu lỗi nhận `NoClassDefFoundError`.
+1. Obtaining `Normal.class` without initializing it; then calling `ensureInitialized` runs the static block **once**.
+2. Passing a primitive or using a lookup without permission: receiving specific exceptions.
+3. Defining a **hidden class** with `initialize=false`; calling `ensureInitialized` on the lookup returned from `defineHiddenClass` is what triggers the static initializer.
+4. Static initializer failure: the first attempt raises `ExceptionInInitializerError`, and a subsequent attempt on the same erroneous class raises `NoClassDefFoundError`.
 
-Lưu trọn tệp **`EnsureInitializedDemo.java`**:
+Save the complete file as **`EnsureInitializedDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -242,14 +242,14 @@ public final class EnsureInitializedDemo {
 }
 ```
 
-Dùng JDK hỗ trợ đích Java 15:
+Use a JDK supporting the Java 15 target:
 
 ```bash
 javac --release 15 EnsureInitializedDemo.java
 java EnsureInitializedDemo
 ```
 
-**Stdout chính xác khi không đặt system property `example.delta`:**
+**Exact stdout when the `example.delta` system property is not set:**
 
 ```text
 got Normal.class
@@ -269,76 +269,76 @@ first failure: IllegalStateException
 second failure: NoClassDefFoundError
 ```
 
-Kết quả trên đã được kiểm chứng bằng **biên dịch `javac --release 15` và chạy trên JDK hiện đại**. Không cần JUnit hay cơ sở dữ liệu. Nếu bạn chạy với `-Dexample.delta=5`, giá trị `normal computed` sẽ là `45` thay vì `42`; đó là phần cố ý cho thấy giá trị được tính ở runtime, không phải constant expression.
+The output above has been verified by **compiling with `javac --release 15` and running on a modern JDK**. Neither JUnit nor a database is required. If you run with `-Dexample.delta=5`, the `normal computed` value will be `45` instead of `42`; that is intentional to show that the value is computed at runtime, not as a constant expression.
 
-### 5.1. Vì sao `Normal.class` không in initializer?
+### 5.1. Why Does `Normal.class` Not Print the Initializer?
 
-Dòng:
+The line:
 
 ```java
 Class<Normal> normalClass = Normal.class;
 ```
 
-chỉ lấy đối tượng `Class`. Dòng đầu trong console là `got Normal.class`. Đến lúc thực thi:
+only obtains the `Class` object. The first line in the console is `got Normal.class`. When execution reaches:
 
 ```java
 lookup.ensureInitialized(normalClass)
 ```
 
-JVM mới chạy `Normal.<clinit>`, in `Normal.<clinit>`. Sau đó, phép so sánh `== normalClass` trả `true`, và đọc `Normal.COMPUTED` cho `42` khi system property mặc định.
+the JVM runs `Normal.<clinit>`, printing `Normal.<clinit>`. Then the comparison `== normalClass` returns `true`, and reading `Normal.COMPUTED` yields `42` with the default system property.
 
-Lần gọi `ensureInitialized(normalClass)` tiếp theo **không chạy lại khối static**, nên giữa `normal computed: 42` và `normal ensured again` không có dòng `Normal.<clinit>` nào nữa.
+The subsequent call to `ensureInitialized(normalClass)` **does not run the static block again**, so between `normal computed: 42` and `normal ensured again` there is no further `Normal.<clinit>` line.
 
-### 5.2. Vì sao `publicLookup()` không khởi tạo `Restricted`?
+### 5.2. Why Can `publicLookup()` Not Initialize `Restricted`?
 
-`Restricted` là private nested class. `MethodHandles.publicLookup()` không có quyền cần thiết để truy cập lớp private này, do đó:
+`Restricted` is a private nested class. `MethodHandles.publicLookup()` lacks the necessary privileges to access this private class, so:
 
 ```java
 MethodHandles.publicLookup().ensureInitialized(Restricted.class);
 ```
 
-ném `IllegalAccessException`. Bạn sẽ không thấy dòng `Restricted.<clinit>` trong output, vì lần yêu cầu đó bị từ chối. Một Class reference **không tự biến một public lookup thành lookup có đặc quyền**.
+throws `IllegalAccessException`. You will not see `Restricted.<clinit>` in the output because that request is rejected. Holding a `Class` reference **does not automatically turn a public lookup into a privileged lookup**.
 
-Đoạn ví dụ chạy hoàn chỉnh đã bắt lỗi để minh họa. Trong dự án thật, bạn phải xem Lookup được tạo từ đâu, có những access modes nào, module/package của target có truy cập được không, và nơi nào được phép dùng lookup đó.
+The complete runnable example catches the errors for demonstration. In a real project, you must inspect where the `Lookup` was created, what access modes it carries, whether the target's module/package is accessible, and where that lookup is permitted to be used.
 
-### 5.3. Hidden class: định nghĩa trước, khởi tạo sau
+### 5.3. Hidden Class: Define First, Initialize Later
 
-Khi chương trình chạy:
+When the program executes:
 
 ```java
 MethodHandles.Lookup hiddenLookup = lookup.defineHiddenClass(bytes, false);
 Class<?> hiddenClass = hiddenLookup.lookupClass();
 ```
 
-nó **định nghĩa** hidden class nhưng không yêu cầu chạy static initializer ngay, vì `initialize=false`. Dòng `hidden class defined: true` và `before hidden ensure` được in **trước** `Template.<clinit> (hidden copy)`.
+it **defines** the hidden class without requesting the static initializer to run immediately, because `initialize=false`. The lines `hidden class defined: true` and `before hidden ensure` are printed **before** `Template.<clinit> (hidden copy)`.
 
-Chỉ khi chạy:
+Only when running:
 
 ```java
 hiddenLookup.ensureInitialized(hiddenClass);
 ```
 
-JVM mới chạy static initializer của hidden class. Sau đó, gọi lại lần nữa không lặp static initializer.
+does the JVM run the static initializer of the hidden class. Afterward, calling it again does not repeat the static initializer.
 
-**Chi tiết đáng chú ý:** Bytecode được đọc từ file `EnsureInitializedDemo$Template.class` đã biên dịch, nhưng hidden class được định nghĩa là **kiểu runtime riêng**, không phải chính `EnsureInitializedDemo.Template.class` thông thường. Lời gọi đọc resource classfile không tự khởi tạo bản class thông thường, và static initializer in ở ví dụ này thuộc về **hidden copy**. Nếu chỉ nhìn tên chuỗi được in, bạn dễ nhầm hai class; nên dùng `Class.isHidden()` hoặc so sánh Class identity khi debug.
+**Notable detail:** The bytecode is read from the compiled `EnsureInitializedDemo$Template.class` file, yet the defined hidden class is **a distinct runtime type**, not the ordinary `EnsureInitializedDemo.Template.class` itself. Reading the classfile resource does not initialize the ordinary class, and the static initializer printed in this example belongs to the **hidden copy**. If you only look at the printed string name, it is easy to confuse the two classes; use `Class.isHidden()` or compare `Class` identity when debugging.
 
-Mẫu này phù hợp với công cụ sinh mã cần xây bytecode/class trước, rồi hoãn khởi tạo đến khi toàn bộ dữ liệu và môi trường cần thiết đã sẵn sàng.
+This pattern fits code-generation tools that need to construct bytecode/classes first, then defer initialization until all required data and environment state are ready.
 
-## 6. Quyền truy cập và ngoại lệ: hiểu đúng từng trường hợp
+## 6. Access Rights and Exceptions: Understanding Each Case
 
-| Tình huống | Ngoại lệ / hành vi | Cách xử lý |
+| Scenario | Exception / behavior | How to handle |
 | --- | --- | --- |
-| `targetClass` là primitive, `void` hoặc array | `IllegalArgumentException` | Kiểm tra loại trước khi gọi; không áp dụng API cho các loại đó |
-| Target không accessible từ `Lookup` | `IllegalAccessException` | Tạo/sử dụng Lookup có nguồn và quyền hợp lệ; không bypass module |
-| Static initializer ném runtime exception (như `IllegalStateException` trong demo) | Trong lần khởi tạo đầu có thể được JVM bọc bằng `ExceptionInInitializerError` | Đọc `getCause()`, sửa lỗi root cause; không mặc định retry sẽ cứu được |
-| Class đã ở trạng thái erroneous sau khi initialization thất bại | Lần yêu cầu sau thường gặp `NoClassDefFoundError` | Không xem là lỗi thiếu file class; sửa nguyên nhân và quản lý vòng đời class loader |
-| JVM gặp linkage/verification problem | Có thể có `LinkageError` và các lỗi JVM liên quan | Kiểm tra classfile, version, phụ thuộc, class loader và package |
-| Class đã khởi tạo | Không chạy lại `<clinit>` | Đừng dùng `ensureInitialized` làm “reload config” |
-| Class đang khởi tạo từ thread hiện tại | JVM cho phép tình huống đệ quy theo quy tắc khởi tạo | Tránh suy rằng toàn bộ static state đã được thiết lập xong |
+| `targetClass` is a primitive, `void`, or array | `IllegalArgumentException` | Check the kind before calling; do not apply this API to those types |
+| Target is not accessible from `Lookup` | `IllegalAccessException` | Create/use a `Lookup` with valid origin and privileges; do not bypass modules |
+| Static initializer throws a runtime exception (such as `IllegalStateException` in the demo) | On first initialization, it may be wrapped by the JVM in `ExceptionInInitializerError` | Inspect `getCause()` and fix the root cause; do not assume retrying will recover |
+| Class is already in an erroneous state after failed initialization | Subsequent requests typically encounter `NoClassDefFoundError` | Do not treat it as a missing class file; fix the cause and manage class loader lifecycle |
+| JVM encounters a linkage/verification problem | `LinkageError` and related JVM errors may occur | Check classfile, version, dependencies, class loader, and package |
+| Class is already initialized | `<clinit>` does not run again | Do not use `ensureInitialized` as a “reload config” mechanism |
+| Class is currently being initialized by the current thread | The JVM permits the recursive case according to initialization rules | Avoid assuming that all static state has finished being set up |
 
-### Phân biệt `ExceptionInInitializerError` với `NoClassDefFoundError`
+### Distinguishing `ExceptionInInitializerError` from `NoClassDefFoundError`
 
-Trong demo:
+In the demo:
 
 ```java
 private static int fail() {
@@ -346,147 +346,147 @@ private static int fail() {
 }
 ```
 
-Lần đầu `lookup.ensureInitialized(Broken.class)` làm JVM chạy static initialization, rồi `fail()` ném `IllegalStateException`. JVM bọc ngoại lệ không phải `Error` này trong `ExceptionInInitializerError`. Demo bắt ngoại lệ và in **loại nguyên nhân** `IllegalStateException`.
+The first `lookup.ensureInitialized(Broken.class)` causes the JVM to run static initialization, and `fail()` throws `IllegalStateException`. The JVM wraps this non-`Error` exception inside `ExceptionInInitializerError`. The demo catches the error and prints the **cause type** `IllegalStateException`.
 
-Sau lỗi đó, `Broken` được đánh dấu **erroneous** trong class loader hiện tại. Lần gọi tiếp theo trên cùng `Class<?>` bị lỗi `NoClassDefFoundError` (thường mô tả không thể khởi tạo class), dù bytecode không hề biến mất. **Không nên bắt lỗi này rồi thử `ensureInitialized` trong vòng lặp**: đây không phải thao tác có thể khởi tạo lại `<clinit>` của class lỗi theo ý muốn.
+After that failure, `Broken` is marked **erroneous** in the current class loader. The next call on the same `Class<?>` fails with `NoClassDefFoundError` (typically indicating the class could not be initialized), even though the bytecode has not disappeared. **Do not catch this error and retry `ensureInitialized` in a loop**: this is not an operation that can re-run `<clinit>` on an erroneous class at will.
 
-Nếu một static initializer ném trực tiếp một `Error`, JLS quy định cách lan truyền khác với trường hợp ngoại lệ không phải `Error`. Không nên hứa hẹn rằng mọi kiểu thất bại initialization đều được bọc trong `ExceptionInInitializerError`; quan sát nguyên nhân cụ thể của JVM.
+If a static initializer throws an `Error` directly, the JLS specifies different propagation rules than for non-`Error` exceptions. Do not promise that every initialization failure is wrapped in `ExceptionInInitializerError`; observe the specific JVM cause.
 
-### Có nên bắt `Throwable` để cứu mọi lỗi?
+### Should You Catch `Throwable` to Recover from Every Error?
 
-Thông thường **không**. `LinkageError`, `ExceptionInInitializerError` và `NoClassDefFoundError` phản ánh lỗi triển khai hoặc khởi tạo nghiêm trọng. Việc bắt chúng chỉ để tiếp tục như không có gì xảy ra có thể khiến hệ thống hoạt động trên trạng thái nửa vời. Trong bài demo, bắt riêng các loại lỗi nhằm minh họa; ứng dụng thật nên xác định cách khởi động thất bại, rollback tài nguyên liên quan và quan sát log.
+Usually **no**. `LinkageError`, `ExceptionInInitializerError`, and `NoClassDefFoundError` reflect serious deployment or initialization failures. Catching them merely to proceed as if nothing happened can leave the system operating on half-initialized state. In the demo, specific error types are caught for illustration; a real application should define how startup fails, roll back related resources, and inspect logs.
 
-## 7. Khởi tạo một lần, đồng bộ giữa các thread và vòng đệ quy
+## 7. One-Time Initialization, Thread Synchronization, and Recursion
 
-Theo **JVMS §5.5** và **JLS §12.4.2**, initialization có cơ chế đồng bộ theo từng class/interface:
+According to **JVMS §5.5** and **JLS §12.4.2**, initialization has per-class/interface synchronization:
 
-1. Nếu chưa khởi tạo, thread có quyền thực hiện quy trình khởi tạo.
-2. Nếu **thread khác** đang khởi tạo class đó, caller có thể phải đợi đến khi quy trình kia hoàn tất hoặc thất bại.
-3. Nếu **chính thread hiện tại** đang khởi tạo class đó và đệ quy yêu cầu khởi tạo thêm lần nữa, JVM giải quyết theo quy tắc reentrant mà không chạy lặp vô hạn static initializer.
-4. Nếu class đã khởi tạo, lệnh yêu cầu tiếp theo không chạy lại khối static.
-5. Nếu class đã đánh dấu lỗi do lần khởi tạo trước thất bại, các yêu cầu về sau không tự làm nó sống lại.
+1. If uninitialized, an eligible thread performs the initialization procedure.
+2. If **another thread** is initializing that class, callers may have to wait until that procedure completes or fails.
+3. If **the current thread itself** is initializing that class and recursively requests initialization again, the JVM resolves this under reentrant rules without infinitely re-running the static initializer.
+4. If the class is already initialized, subsequent requests do not re-run the static block.
+5. If the class has been marked erroneous due to a prior failed initialization, later requests do not revive it automatically.
 
-Điểm quan trọng đối với API: Javadoc hiện hành mô tả `ensureInitialized` trả về khi **đã khởi tạo đầy đủ hoặc đang được khởi tạo bởi chính thread hiện tại**. Vì thế, nếu gọi nó từ một đường thực thi phát sinh **ngay trong `<clinit>`**, cần cân nhắc static state còn đang trong quá trình thiết lập.
+An important point for the API: current Javadoc states that `ensureInitialized` returns when **fully initialized or currently being initialized by the current thread**. Therefore, if you call it along an execution path originating **directly inside `<clinit>`**, bear in mind that static state may still be in the middle of setup.
 
-Tránh viết static initializer gọi qua lại phức tạp giữa nhiều class hoặc giữ lock rồi chờ những thao tác có thể kích hoạt khởi tạo class khác; bạn có thể gây vòng phụ thuộc, deadlock hoặc quan sát trạng thái chưa hoàn chỉnh. Với những hệ thống nhiều thread, ưu tiên khởi tạo tường minh ở điểm bắt đầu đã xác định, giữ static initialization nhỏ gọn và không để side effects bất ngờ.
+Avoid writing static initializers that call back and forth across multiple classes, or holding locks while waiting on operations that can trigger initialization of other classes; you can cause dependency cycles, deadlocks, or observe incomplete state. In multithreaded systems, prefer explicit initialization at a well-defined startup point, keep static initialization small, and avoid unexpected side effects.
 
-**Không nhầm “một lần” với “một lần cho mọi ứng dụng”:** cùng tên binary class có thể được định nghĩa bởi những class loaders khác nhau, tạo các Class objects và trạng thái initialization riêng. Các hidden classes được định nghĩa nhiều lần từ cùng bytecode cũng là các class riêng và có lifecycle độc lập. Cơ chế once tính **theo từng class runtime**, không theo chuỗi tên nguồn.
+**Do not confuse “once” with “once across the entire application”:** the same binary class name can be defined by different class loaders, creating separate `Class` objects and separate initialization states. Hidden classes defined multiple times from the same bytecode are also distinct classes with independent lifecycles. The once-only mechanism is **per runtime class**, not per source name string.
 
-## 8. So sánh với cách dùng Class.forName và reflection
+## 8. Comparison with `Class.forName` and Reflection
 
-### 8.1. Khi đã có `Class<?>` thì không cần tìm lại bằng tên
+### 8.1. When You Already Have `Class<?>`, You Do Not Need to Look It Up by Name Again
 
-Đối với class thông thường, code có thể dùng:
+For an ordinary class, code might use:
 
 ```java
 Class<?> type = Class.forName(
         "com.example.Plugin", false, loader);
-// false: không yêu cầu khởi tạo ngay tại lời gọi Class.forName.
+// false: do not request initialization immediately at the Class.forName call.
 lookup.ensureInitialized(type);
 ```
 
-Đây là đoạn minh họa, giả định đã có `ClassLoader loader`, `MethodHandles.Lookup lookup` đủ quyền, và lớp `com.example.Plugin` tồn tại. Cách làm này có thể hữu ích khi cần tách **khám phá** class khỏi **kích hoạt** initializer.
+This is an illustrative snippet assuming you already have `ClassLoader loader`, a sufficiently privileged `MethodHandles.Lookup lookup`, and an existing `com.example.Plugin` class. This approach can be useful when separating class **discovery** from **triggering** the initializer.
 
-Nhưng nếu bạn **đã có** một `Class<?>` do framework trả về, không cần chuyển nó thành tên rồi gọi `Class.forName`. Việc tìm lại theo tên có thể chọn class loader sai, gây `ClassNotFoundException` hoặc mất identity của class. Với hidden class, cách tìm lại đó vốn không hoạt động vì hidden class không có binary name discoverable.
+However, if you **already have** a `Class<?>` returned by a framework, there is no need to convert it to a name and call `Class.forName`. Looking it up again by name can pick the wrong class loader, cause `ClassNotFoundException`, or lose class identity. For hidden classes, looking up by name does not work at all because a hidden class has no discoverable binary name.
 
-### 8.2. Reflection cũng có thể kích hoạt khởi tạo
+### 8.2. Reflection Can Also Trigger Initialization
 
-Một số thao tác phản chiếu như tạo instance qua constructor hay gọi static member có thể yêu cầu khởi tạo class trước khi thực thi. Vì vậy không nên giả định rằng cứ dùng Reflection thì có thể quan sát class trước/đang khởi tạo mà không tạo side effect.
+Certain reflection operations such as creating an instance via a constructor or invoking a static member may require class initialization before execution. Therefore, you should not assume that using Reflection always lets you inspect a class before/during initialization without causing side effects.
 
-Nếu mục tiêu thật sự là bảo đảm `<clinit>` hoàn tất **trước** khi gọi những thành viên đó, `lookup.ensureInitialized(target)` diễn đạt ý định rõ ràng. Ngược lại, nếu chỉ muốn đọc metadata như tên class hoặc danh sách method, việc chủ động khởi tạo có thể không cần thiết và tạo side effects ngoài ý muốn.
+If your real goal is to ensure `<clinit>` completes **before** invoking those members, `lookup.ensureInitialized(target)` expresses that intent clearly. Conversely, if you only want to read metadata such as the class name or method list, actively triggering initialization may be unnecessary and cause unwanted side effects.
 
-### 8.3. Khác `Lookup#defineHiddenClass` ở cờ `initialize`
+### 8.3. Difference from `Lookup#defineHiddenClass` on the `initialize` Flag
 
-`defineHiddenClass(bytes, true)` nghĩa là khởi tạo ngay trong quy trình định nghĩa hidden class. Với `false`, bạn có thể:
+`defineHiddenClass(bytes, true)` means initializing immediately during the hidden class definition procedure. With `false`, you can do:
 
 ```java
 MethodHandles.Lookup classLookup =
         trustedLookup.defineHiddenClass(bytes, false);
 Class<?> generated = classLookup.lookupClass();
 
-// Tiếp tục chuẩn bị registry, metadata và thành phần phụ thuộc phù hợp.
+// Continue preparing registry, metadata, and appropriate dependencies.
 
 classLookup.ensureInitialized(generated);
 ```
 
-Mã minh họa trong phương thức đã có `Lookup trustedLookup` đủ quyền và `byte[] bytes` hợp lệ; **không phải chương trình Java đứng độc lập**. Để hoãn khởi tạo có giá trị thực tế, tránh kích hoạt class bằng thao tác active use khác trước lời gọi `ensureInitialized`.
+This illustrative code is inside a method that already has a sufficiently privileged `Lookup trustedLookup` and a valid `byte[] bytes`; **it is not a standalone Java program**. For deferred initialization to have practical value, avoid triggering the class via another active use before the `ensureInitialized` call.
 
-**Phân biệt khái niệm:** `defineHiddenClass` tạo một loại runtime class mới; `ensureInitialized` chỉ yêu cầu initialize một class **đã tồn tại**. Không phải cứ tạo được hidden class thì mọi lookup khác cũng có thể gọi `ensureInitialized` trên nó: vẫn phải xét quyền truy cập của Lookup.
+**Distinguish the concepts:** `defineHiddenClass` creates a new runtime class; `ensureInitialized` only requests initialization of an **already existing** class. Being able to create a hidden class does not mean every other lookup can call `ensureInitialized` on it: `Lookup` access checks still apply.
 
-## 9. Khi nào nên sử dụng chủ động?
+## 9. When Should You Use It Proactively?
 
-`ensureInitialized` hữu ích nhất trong những tình huống đã sở hữu một `Class<?>` cụ thể và cần **thời điểm khởi tạo có chủ ý**:
+`ensureInitialized` is most useful when you already hold a specific `Class<?>` and need an **intentional initialization point**:
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 | --- | --- |
-| Framework đã nhận `Class<?> pluginType` qua scanning/registry | Chỉ gọi `ensureInitialized` nếu plugin contract thực sự cần static initializer trước bước dùng tiếp |
-| Runtime sinh hidden class từ bytecode và cần đăng ký cấu hình trước khi chạy `<clinit>` | Tạo bằng `defineHiddenClass(bytes, false)`, chuẩn bị trạng thái, rồi dùng lookup hợp lệ để bảo đảm khởi tạo |
-| Đang kiểm tra class bằng tên/metadata nhưng chưa muốn side effect | Chưa gọi `ensureInitialized`; đọc metadata không yêu cầu chủ động initialization |
-| Muốn reset static state mỗi request | **Không dùng** `ensureInitialized`; API này không chạy lại initializer |
-| Muốn mở quyền class private/module đóng | **Không dùng để bypass**; phải thiết kế quyền lookup và module access đúng |
-| Muốn tạo class mới từ bytecode | Dùng API định nghĩa class tương ứng, không dùng `ensureInitialized` |
-| Muốn bắt lỗi initialization sớm ở startup thay vì xảy ra giữa request | Có thể yêu cầu khởi tạo chủ động trong giai đoạn startup và xử lý lỗi startup thích hợp |
+| A framework received `Class<?> pluginType` via scanning/registry | Call `ensureInitialized` only if the plugin contract truly requires the static initializer before subsequent use |
+| A runtime generates a hidden class from bytecode and needs to register configuration before `<clinit>` runs | Create with `defineHiddenClass(bytes, false)`, prepare state, then use a valid lookup to ensure initialization |
+| Inspecting a class by name/metadata without wanting side effects yet | Do not call `ensureInitialized` yet; reading metadata does not require active initialization |
+| Wanting to reset static state on every request | **Do not use** `ensureInitialized`; this API does not re-run initializers |
+| Wanting to open access to a private class or closed module | **Do not use it to bypass checks**; design proper lookup privileges and module access |
+| Wanting to create a new class from bytecode | Use the appropriate class-definition API, not `ensureInitialized` |
+| Wanting to catch initialization errors early at startup instead of mid-request | You can proactively request initialization during startup and handle startup failure appropriately |
 
-Khi cần plugin lifecycle, constructor injection, giao dịch hoặc khởi tạo tài nguyên có thể retry, **đừng lạm dụng static initializer**. Thường một phương thức khởi tạo tường minh ở tầng dịch vụ đem lại kiểm soát tốt hơn. `ensureInitialized` là công cụ để thực hiện quy tắc initialization của JVM, không phải framework điều phối toàn bộ vòng đời ứng dụng.
+When you need a plugin lifecycle, constructor injection, transactions, or retryable resource initialization, **do not overuse static initializers**. Usually an explicit initialization method at the service layer provides better control. `ensureInitialized` is a tool for executing the JVM's initialization rules, not a framework for orchestrating the entire application lifecycle.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-1. **“Có `Class<?>` nghĩa là class đã chạy static initializer.”** Sai: class literal và một số cách lấy class metadata không kích hoạt initialization.
-2. **“`ensureInitialized` sẽ chạy lại `static { ... }` mỗi lần gọi.”** Sai: với class đã khởi tạo thành công, không có lần chạy lại.
-3. **“Bất kỳ Lookup nào cũng khởi tạo mọi class được.”** Sai: target phải accessible từ Lookup; `publicLookup` không có quyền với lớp private trong demo.
-4. **“Dùng nó để khởi tạo `int.class` hay `String[].class` được.”** Sai: primitive, void và array bị từ chối bằng `IllegalArgumentException`.
-5. **“`ensureInitialized` luôn trả về sau khi mọi static field đã thiết lập xong trong mọi tình huống.”** Thiếu điều kiện: Javadoc cho phép trở về khi current thread chính là thread đang khởi tạo class (reentrant).
-6. **“Static initialization lỗi thì gọi lại sẽ thử lại.”** Sai: JVM đánh dấu class erroneous; lần sau thường thấy `NoClassDefFoundError`.
-7. **“`NoClassDefFoundError` chắc chắn do thiếu file `.class`.”** Sai: cũng có thể do class đã bị lỗi khi khởi tạo trước đó.
-8. **“Hidden class không có Class object nên không gọi `ensureInitialized` được.”** Sai: `defineHiddenClass` trả Lookup và `lookupClass()` cho Class object cụ thể.
-9. **“`initialize=false` làm hidden class không bao giờ khởi tạo.”** Sai: nó chỉ không yêu cầu khởi tạo **ở thời điểm định nghĩa**; `ensureInitialized` hoặc active use thích hợp vẫn có thể kích hoạt.
-10. **“`Class.forName(hidden.getName())` lấy lại hidden class.”** Sai: hidden class không thể discover theo binary name như class thông thường.
-11. **“Khởi tạo class là cách thực hiện một tác vụ có thể chạy nhiều lần.”** Sai: JVM initialization là một lần cho class runtime đã khởi tạo thành công, không phải task scheduler.
-12. **“Khởi tạo chính là loading/linking.”** Sai: initialization có ý nghĩa riêng và có thể xảy ra muộn hơn sau khi Class object đã tồn tại.
+1. **“Having `Class<?>` means the class has already run its static initializer.”** False: class literals and several ways of obtaining class metadata do not trigger initialization.
+2. **“`ensureInitialized` will re-run `static { ... }` on every call.”** False: for a class that has already initialized successfully, there is no re-execution.
+3. **“Any `Lookup` can initialize any class.”** False: the target must be accessible from the `Lookup`; `publicLookup` has no access to the private class in the demo.
+4. **“You can use it to initialize `int.class` or `String[].class`.”** False: primitives, `void`, and arrays are rejected with `IllegalArgumentException`.
+5. **“`ensureInitialized` always returns after every static field is set in all cases.”** Missing a condition: Javadoc allows returning when the current thread is the thread currently initializing the class (reentrant).
+6. **“If static initialization fails, calling it again will retry.”** False: the JVM marks the class erroneous; subsequent attempts typically see `NoClassDefFoundError`.
+7. **“`NoClassDefFoundError` definitely means a `.class` file is missing.”** False: it can also occur because the class failed initialization previously.
+8. **“A hidden class has no `Class` object, so `ensureInitialized` cannot be called on it.”** False: `defineHiddenClass` returns a `Lookup` and `lookupClass()` provides the concrete `Class` object.
+9. **“`initialize=false` prevents a hidden class from ever initializing.”** False: it only does not request initialization **at definition time**; `ensureInitialized` or an appropriate active use can still trigger it.
+10. **“`Class.forName(hidden.getName())` retrieves the hidden class again.”** False: a hidden class cannot be discovered by binary name like an ordinary class.
+11. **“Class initialization is a way to run a repeatable task.”** False: JVM initialization is once per successfully initialized runtime class, not a task scheduler.
+12. **“Initialization is the same as loading/linking.”** False: initialization has its own meaning and can happen later after the `Class` object already exists.
 
-## 11. Bài tập tự kiểm tra (có đáp án)
+## 11. Self-Check Exercises (with Answers)
 
-**Câu 1.** Sau `Class<?> c = SomeType.class;`, có thể khẳng định khối static đã chạy chưa?
+**Question 1.** After `Class<?> c = SomeType.class;`, can you assert that the static block has already run?
 
-**Đáp án:** **Chưa thể**. Chỉ lấy class literal không bắt buộc initialization. Nếu class đã được active use trước đó, nó có thể đã khởi tạo vì lý do khác; câu lệnh lấy class literal không phải bằng chứng về thời điểm.
+**Answer:** **Not yet**. Merely obtaining a class literal does not force initialization. If the class had an active use earlier, it may already be initialized for another reason; the class literal statement itself is not proof of timing.
 
-**Câu 2.** Gọi `lookup.ensureInitialized(c)` hai lần trên cùng class và class khởi tạo thành công. Static initializer chạy mấy lần?
+**Question 2.** You call `lookup.ensureInitialized(c)` twice on the same class and the class initializes successfully. How many times does the static initializer run?
 
-**Đáp án:** Chạy **tối đa một lần cho class runtime đó**. Lần gọi sau không tự khởi tạo lại.
+**Answer:** It runs **at most once for that runtime class**. The second call does not re-initialize it.
 
-**Câu 3.** Có thể gọi `lookup.ensureInitialized(String[].class)` không?
+**Question 3.** Can you call `lookup.ensureInitialized(String[].class)`?
 
-**Đáp án:** Không, ném **`IllegalArgumentException`** vì array class không phải target hợp lệ của API.
+**Answer:** No, it throws **`IllegalArgumentException`** because an array class is not a valid target for the API.
 
-**Câu 4.** Vì sao `MethodHandles.publicLookup().ensureInitialized(PrivateNested.class)` có thể ném `IllegalAccessException`?
+**Question 4.** Why can `MethodHandles.publicLookup().ensureInitialized(PrivateNested.class)` throw `IllegalAccessException`?
 
-**Đáp án:** Có Class object chưa đồng nghĩa có quyền từ lookup đang dùng. `publicLookup()` không có quyền truy cập lớp private đó; phương thức tuân theo access checks.
+**Answer:** Having a `Class` object does not mean the lookup being used has permission. `publicLookup()` lacks access rights to that private class; the method enforces access checks.
 
-**Câu 5.** `defineHiddenClass(bytes, false)` có làm `<clinit>` chạy ngay không? Cần gọi gì nếu muốn khởi tạo lúc đã sẵn sàng?
+**Question 5.** Does `defineHiddenClass(bytes, false)` make `<clinit>` run immediately? What should you call if you want to initialize it when ready?
 
-**Đáp án:** Không yêu cầu chạy ngay. Dùng `Lookup` phù hợp và `Class<?>` của hidden class, sau đó gọi **`lookup.ensureInitialized(hiddenClass)`** để chủ động yêu cầu khởi tạo.
+**Answer:** It does not request immediate execution. Use an appropriate `Lookup` and the hidden class's `Class<?>`, then call **`lookup.ensureInitialized(hiddenClass)`** to proactively request initialization.
 
-**Câu 6.** Nếu static initializer ném `IllegalStateException`, lần khởi tạo đầu và lần yêu cầu sau trên cùng class có thể báo lỗi nào?
+**Question 6.** If a static initializer throws `IllegalStateException`, what errors may be reported on the first initialization attempt and on a subsequent request on the same class?
 
-**Đáp án:** Lần đầu **`ExceptionInInitializerError`** bọc nguyên nhân không phải `Error`; class trở nên erroneous, lần sau thường là **`NoClassDefFoundError`**. Không gọi retry vô hạn.
+**Answer:** On the first attempt, **`ExceptionInInitializerError`** wrapping the non-`Error` cause; the class becomes erroneous, and subsequent attempts typically throw **`NoClassDefFoundError`**. Do not retry in an infinite loop.
 
-**Câu 7.** Khi dùng `Class.forName(name, false, loader)` rồi `ensureInitialized(type)`, lợi ích là gì?
+**Question 7.** What is the benefit of calling `Class.forName(name, false, loader)` and then `ensureInitialized(type)`?
 
-**Đáp án:** Tách bước tra cứu một class thông thường **mà không yêu cầu initialize** khỏi thời điểm chủ động khởi tạo sau đó. Tuy nhiên phải có Lookup có quyền và đối với hidden class không thể tìm lại bằng tên.
+**Answer:** It separates looking up an ordinary class **without requesting initialization** from the point where you proactively trigger initialization later. However, you must have a privileged `Lookup`, and hidden classes cannot be looked up again by name.
 
-**Câu 8.** Vì sao API có thể trả về khi target vẫn đang được khởi tạo?
+**Question 8.** Why can the API return while the target is still being initialized?
 
-**Đáp án:** Javadoc cho phép trường hợp **current thread** đang trong quy trình khởi tạo chính class ấy; JVM xử lý đệ quy theo cơ chế initialization mà không chạy lại `<clinit>`.
+**Answer:** Javadoc permits the case where the **current thread** is in the process of initializing that very class; the JVM handles recursion according to initialization rules without re-running `<clinit>`.
 
-**Tiêu chí đạt:** bạn giải thích được loading/linking/initialization, chọn đúng thời điểm gọi `ensureInitialized`, dự đoán stdout của chương trình minh họa, phân biệt lỗi quyền truy cập và lỗi initialization, và chủ động hoãn khởi tạo hidden class khi có nhu cầu thực.
+**Pass criteria:** you can explain loading/linking/initialization, choose the right time to call `ensureInitialized`, predict the stdout of the demonstration program, distinguish access errors from initialization errors, and intentionally defer hidden class initialization when needed.
 
-## 12. Nguồn chuẩn, còn phù hợp với Java hiện nay
+## 12. Authoritative Sources Still Applicable to Modern Java
 
-- [Java SE 15 – `MethodHandles.Lookup` Javadoc](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `ensureInitialized` (**Since 15**), `defineHiddenClass`, `accessClass` và quyền của lookup.
-- [Java SE 25 – `MethodHandles.Lookup` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): hợp đồng hiện đại của `ensureInitialized`, bao gồm trường hợp current-thread initialization.
-- [JLS §12.4 – Initialization of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4): những thao tác gây initialization và quy trình đồng bộ.
-- [JVMS §5.5 – Initialization](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.5): quy tắc kiểm tra trạng thái initialized/being-initialized/erroneous.
-- [Java SE 25 – `Class.forName` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): các overload có/không yêu cầu initialize.
-- [OpenJDK JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): đặc điểm của hidden class và khả năng kiểm soát khởi tạo khi định nghĩa.
+- [Java SE 15 – `MethodHandles.Lookup` Javadoc](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `ensureInitialized` (**Since 15**), `defineHiddenClass`, `accessClass`, and lookup privileges.
+- [Java SE 25 – `MethodHandles.Lookup` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): modern contract of `ensureInitialized`, including the current-thread initialization case.
+- [JLS §12.4 – Initialization of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4): operations that cause initialization and synchronization procedures.
+- [JVMS §5.5 – Initialization](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.5): rules for checking initialized/being-initialized/erroneous states.
+- [Java SE 25 – `Class.forName` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): overloads that do or do not request initialization.
+- [OpenJDK JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): characteristics of hidden classes and the ability to control initialization at definition time.
 
-**Ghi nhớ:** `MethodHandles.Lookup.ensureInitialized(targetClass)` là cách tường minh, **có kiểm tra quyền**, để yêu cầu JVM khởi tạo một class/interface **đã có đối tượng `Class<?>`**. Với hidden class, `defineHiddenClass(bytes, false)` tạo lớp trước; `ensureInitialized(hiddenClass)` cho phép yêu cầu khởi tạo sau, khi hệ thống thật sự cần.
+**Key takeaway:** `MethodHandles.Lookup.ensureInitialized(targetClass)` is an explicit, **access-checked** way to ask the JVM to initialize a class/interface **for which you already have a `Class<?>` object**. For hidden classes, `defineHiddenClass(bytes, false)` creates the class first; `ensureInitialized(hiddenClass)` lets you request initialization later, when the system actually needs it.

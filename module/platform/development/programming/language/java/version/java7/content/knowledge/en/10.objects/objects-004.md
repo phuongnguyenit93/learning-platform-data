@@ -1,28 +1,28 @@
-# Java 7 — Objects: So sánh mảng lồng nhau bằng `deepEquals`
+# Java 7 — Objects: Deep Comparison of Nested Arrays with `deepEquals`
 
-## Mục tiêu
+## Objectives
 
-Khi một giá trị Java là mảng nhiều chiều, mảng chứa các mảng khác, hoặc một `Object[]` trộn các mảng kiểu nguyên thủy với phần tử thông thường, dùng `==` hay `Objects.equals` thường **không** kiểm tra toàn bộ nội dung như mong muốn.
+When a Java value is a multidimensional array, an array containing other arrays, or an `Object[]` mixing primitive arrays with regular elements, using `==` or `Objects.equals` usually **does not** inspect the entire contents as intended.
 
-Java 7 giới thiệu tiện ích `java.util.Objects`, trong đó `Objects.deepEquals(Object a, Object b)` giúp so sánh **cấu trúc mảng lồng nhau theo từng phần tử**, dùng các phép so sánh phù hợp với mảng đối tượng và các loại mảng nguyên thủy. API này **vẫn được hỗ trợ trên Java hiện đại**. Đừng nhầm với `Arrays.deepEquals(Object[], Object[])` hoặc `Objects.equals(Object, Object)`.
+Java 7 introduced the `java.util.Objects` utility, in which `Objects.deepEquals(Object a, Object b)` compares **nested array structures element by element**, using appropriate comparisons for object arrays and primitive array types. This API **is still supported in modern Java**. Do not confuse it with `Arrays.deepEquals(Object[], Object[])` or `Objects.equals(Object, Object)`.
 
-Bài học tập trung vào câu hỏi: **Khi nào `deepEquals` trả `true`, khi nào trả `false`, và những giới hạn quan trọng nào không thể bỏ qua?**
+This lesson focuses on the question: **When does `deepEquals` return `true`, when does it return `false`, and what important limitations cannot be ignored?**
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt so sánh **cùng tham chiếu**, **bằng nhau theo `equals`** và **bằng nhau sâu đối với mảng**.
-2. Viết đúng `Objects.deepEquals` cho `int[]`, `int[][]`, `String[][]` và mảng `Object[]` lồng nhiều kiểu.
-3. Giải thích vì sao `Objects.equals` và `Arrays.equals` cho kết quả khác `Objects.deepEquals` với các mảng con là đối tượng khác nhau.
-4. Nhận ra trường hợp `null`, khác chiều dài/cấu trúc, khác kiểu mảng nguyên thủy và các ngoại lệ của so sánh dấu phẩy động.
-5. Không nhầm `Objects.deepEquals` với so sánh sâu tùy ý của `List`, `Map`, object graph hoặc với deep clone.
-6. Sử dụng `Arrays.deepHashCode`, `Arrays.deepToString` khi phù hợp, đồng thời hiểu giới hạn khi dùng mảng làm key trong hash collection.
-7. Viết test cho dữ liệu lồng nhau, tránh vòng tham chiếu/cyclic arrays và đánh giá ảnh hưởng của mutable arrays.
+1. Distinguish **same reference**, **equality via `equals`**, and **deep equality for arrays**.
+2. Write `Objects.deepEquals` properly for `int[]`, `int[][]`, `String[][]`, and nested mixed-type `Object[]` arrays.
+3. Explain why `Objects.equals` and `Arrays.equals` produce different results from `Objects.deepEquals` when sub-arrays are distinct objects.
+4. Recognize cases of `null`, differing lengths/structures, differing primitive array types, and floating-point comparison exceptions.
+5. Avoid confusing `Objects.deepEquals` with arbitrary deep comparison of `List`, `Map`, object graphs, or deep cloning.
+6. Use `Arrays.deepHashCode` and `Arrays.deepToString` when appropriate, while understanding the limitations of using arrays as keys in hash collections.
+7. Write tests for nested data, avoid reference cycles/cyclic arrays, and evaluate the impact of mutable arrays.
 
-Các chương trình chạy được bằng **JDK 17+** và tương thích cú pháp hiện hành. Mỗi tệp có lệnh `javac --release 17` cùng stdout đã được kiểm tra trực tiếp.
+The programs can be run with **JDK 17+** and are compatible with current syntax. Each file includes a `javac --release 17` command along with directly verified stdout.
 
-## 1. Vì sao `==` và `Objects.equals` chưa đủ?
+## 1. Why aren't `==` and `Objects.equals` enough?
 
-Trong Java, mảng là **đối tượng**. Hai lần gọi `new int[]{1, 2}` tạo ra hai object khác nhau dù phần tử giống hệt. Mảng không override `Object.equals` theo kiểu so sánh từng phần tử, vì vậy:
+In Java, arrays are **objects**. Calling `new int[]{1, 2}` twice creates two distinct objects even if the elements are identical. Arrays do not override `Object.equals` to compare element by element, so:
 
 ```java
 int[] first = {1, 2};
@@ -33,42 +33,42 @@ System.out.println(Objects.equals(first, second)); // false
 System.out.println(Objects.deepEquals(first, second)); // true
 ```
 
-Đây là **mảnh minh họa đặt trong một phương thức**, với `import java.util.Objects;`. Ba kết quả được giải thích như sau:
+This is an **illustrative snippet placed inside a method**, with `import java.util.Objects;`. The three results are explained as follows:
 
-- `first == second` hỏi hai biến có cùng tham chiếu tới **chính một object** không. Hai mảng được tạo riêng, nên `false`.
-- `Objects.equals(first, second)` null-safe, nhưng đối với array riêng biệt nó dựa trên phép `equals` thông thường của mảng, không duyệt các phần tử, nên `false`.
-- `Objects.deepEquals(first, second)` có logic đặc biệt dành cho **mảng**, so sánh `int[]` theo nội dung, nên `true`.
+- `first == second` asks whether both variables reference **the exact same object**. The two arrays were created separately, so `false`.
+- `Objects.equals(first, second)` is null-safe, but for distinct arrays it relies on the array's regular `equals`, which does not traverse elements, so `false`.
+- `Objects.deepEquals(first, second)` has special logic for **arrays**, comparing `int[]` by content, so `true`.
 
-Cần phân biệt **same reference** với **same contents**. Cùng tham chiếu luôn biểu thị cùng object ngay ở thời điểm so sánh; hai object khác nhau vẫn có thể chứa nội dung tương đương.
+You must distinguish **same reference** from **same contents**. Same reference always denotes the same object at the moment of comparison; two different objects can still hold equivalent contents.
 
-### 1.1. Bảng chọn API
+### 1.1. API selection table
 
-| API | Đối số | So sánh gì? | Dùng cho |
+| API | Arguments | What does it compare? | Use for |
 | --- | --- | --- | --- |
-| `a == b` với object | Hai tham chiếu | Cùng object hay không | Kiểm tra identity, singleton, alias |
-| `Objects.equals(a, b)` | Hai `Object` | Null-safe và `equals` thông thường | Object/value có hợp đồng `equals` phù hợp |
-| `Objects.deepEquals(a, b)` | Hai `Object` | Nhận diện mảng và so sánh phần tử đệ quy khi phù hợp; ngoài mảng dùng `equals` | Mảng nguyên thủy, mảng nhiều chiều/hỗn hợp, có thể null |
-| `Arrays.equals(int[], int[])` | Hai mảng nguyên thủy cùng kiểu | Từng phần tử ở một cấp | Mảng một chiều nguyên thủy |
-| `Arrays.equals(Object[], Object[])` | Hai mảng tham chiếu | Từng phần tử theo `equals` thông thường, **không đi sâu** vào array con | Mảng một chiều không lồng mảng cần so sánh sâu |
-| `Arrays.deepEquals(Object[], Object[])` | Hai `Object[]` | So sánh sâu array elements | Mảng lồng nhau có thể nhìn như `Object[]` |
+| `a == b` for objects | Two references | Same object or not | Checking identity, singletons, aliases |
+| `Objects.equals(a, b)` | Two `Object`s | Null-safe and regular `equals` | Objects/values with a proper `equals` contract |
+| `Objects.deepEquals(a, b)` | Two `Object`s | Recognizes arrays and compares elements recursively when appropriate; outside arrays uses `equals` | Primitive arrays, multidimensional/mixed arrays, potentially null |
+| `Arrays.equals(int[], int[])` | Two primitive arrays of the same type | Each element at one level | One-dimensional primitive arrays |
+| `Arrays.equals(Object[], Object[])` | Two reference arrays | Each element using regular `equals`, **does not recurse** into sub-arrays | One-dimensional arrays not containing nested arrays needing deep comparison |
+| `Arrays.deepEquals(Object[], Object[])` | Two `Object[]`s | Deeply compares array elements | Nested arrays viewable as `Object[]` |
 
-`Arrays.equals` có nhiều overload theo loại phần tử. Trong bảng, chỉ xét hai dạng thường gặp. Không được nhầm “mảng chứa mảng nguyên thủy” với “mảng nguyên thủy một chiều”: `int[][]` **là `Object[]`** vì mỗi phần tử là một `int[]`, còn `int[]` **không phải `Object[]`**.
+`Arrays.equals` has multiple overloads by element type. Only two common forms are shown in the table. Do not confuse "an array containing primitive arrays" with "a one-dimensional primitive array": `int[][]` **is an `Object[]`** because each element is an `int[]`, whereas `int[]` **is not an `Object[]`**.
 
-### 1.2. Quy tắc null-safe của `Objects.deepEquals`
+### 1.2. Null-safe rules of `Objects.deepEquals`
 
-`Objects.deepEquals(a, b)` trả:
+`Objects.deepEquals(a, b)` returns:
 
-- `true` nếu `a` và `b` chính là cùng tham chiếu, bao gồm trường hợp **cả hai là `null`**.
-- `false` nếu chỉ một đối số là `null`.
-- Nếu hai đối số khác `null`, dùng logic deep comparison của `Arrays` khi là mảng phù hợp; nếu không phải mảng tương ứng, việc so sánh còn phụ thuộc `equals` thông thường.
+- `true` if `a` and `b` are the exact same reference, including when **both are `null`**.
+- `false` if only one argument is `null`.
+- If both arguments are non-`null`, uses `Arrays` deep comparison logic when they are matching arrays; if they are not corresponding arrays, comparison still depends on regular `equals`.
 
-Không cần viết `if (a == null)` ở caller chỉ để tránh `NullPointerException` của `Objects.deepEquals`. Tuy nhiên, null-safe **không có nghĩa là so sánh đúng mọi object graph** — giới hạn này sẽ được bàn riêng.
+There is no need to write `if (a == null)` in the caller solely to avoid a `NullPointerException` from `Objects.deepEquals`. However, being null-safe **does not mean comparing every arbitrary object graph correctly** — this limitation will be discussed separately.
 
-## 2. Mảng hai chiều: khác tham chiếu nhưng bằng nhau sâu
+## 2. Two-dimensional arrays: different references but deeply equal
 
-Một mảng hai chiều như `int[][]` có thể hiểu là mảng chứa các tham chiếu `int[]`. Nếu sao chép nội dung sang các mảng con mới, `Arrays.equals` cấp ngoài sẽ so sánh các **tham chiếu mảng con** theo `equals` thông thường, nên có thể thất bại dù số nguyên giống nhau.
+A two-dimensional array such as `int[][]` can be understood as an array holding `int[]` references. If contents are copied into new sub-arrays, outer-level `Arrays.equals` compares **sub-array references** via regular `equals`, so it can fail even when the integers are identical.
 
-### Chương trình đầy đủ A — `NestedArraysDemo.java`
+### Complete Program A — `NestedArraysDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -94,14 +94,14 @@ public final class NestedArraysDemo {
 }
 ```
 
-Lưu đúng tên tệp và chạy:
+Save with the exact filename and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 NestedArraysDemo.java
 java NestedArraysDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 sameReference=false
@@ -114,46 +114,46 @@ afterMutation=false
 right=[[1, 2], [3, 5]]
 ```
 
-### 2.1. Đọc kết quả từng bước
+### 2.1. Reading the output step by step
 
-- `sameReference=false`: hai `int[][]` ngoài cùng được tạo tách biệt.
-- `objectsEquals=false`: `Objects.equals` không đi sâu các mảng.
-- `arraysEquals=false`: `Arrays.equals(Object[], Object[])` so sánh từng phần tử cấp ngoài, nhưng hai phần tử tương ứng là các `int[]` khác object, nên không coi bằng nhau.
-- `objectsDeepEquals=true`: `Objects.deepEquals` đi qua các mảng con để so sánh từng số nguyên.
-- `arraysDeepEquals=true`: `int[][]` có thể truyền cho `Arrays.deepEquals(Object[], Object[])`, nên API này cũng đi sâu đến mảng `int[]`.
-- `deepHashEqual=true`: hai cấu trúc bằng nhau sâu tạo cùng giá trị `Arrays.deepHashCode` ở thời điểm đó.
-- Sau `right[1][1] = 5`, một giá trị thay đổi làm `Objects.deepEquals(left, right)` chuyển thành `false`.
-- `Arrays.deepToString(right)` hiển thị nội dung lồng nhau dễ đọc, không phải chuỗi identity dạng `[[I@...` thường thấy khi in mảng trực tiếp.
+- `sameReference=false`: the two outer `int[][]` arrays were created separately.
+- `objectsEquals=false`: `Objects.equals` does not descend into arrays.
+- `arraysEquals=false`: `Arrays.equals(Object[], Object[])` compares each outer-level element, but corresponding elements are distinct `int[]` objects, so they are not considered equal.
+- `objectsDeepEquals=true`: `Objects.deepEquals` descends through sub-arrays to compare each integer.
+- `arraysDeepEquals=true`: `int[][]` can be passed to `Arrays.deepEquals(Object[], Object[])`, so this API also descends into `int[]` arrays.
+- `deepHashEqual=true`: two deeply equal structures produce the same `Arrays.deepHashCode` value at that point in time.
+- After `right[1][1] = 5`, changing one value causes `Objects.deepEquals(left, right)` to become `false`.
+- `Arrays.deepToString(right)` displays readable nested contents instead of the identity string such as `[[I@...` typically seen when printing arrays directly.
 
-**Điểm cốt lõi:** Sự bằng nhau sâu là một **kết quả tại thời điểm so sánh**, không phải trạng thái vĩnh viễn hay quan hệ liên kết giữa hai mảng. Thay đổi một mảng sau đó làm kết quả so sánh có thể đổi ngay.
+**Key takeaway:** Deep equality is a **result at the time of comparison**, not a permanent state or binding relationship between two arrays. Mutating one array afterward can immediately change the comparison result.
 
-### 2.2. Tại sao `int[][]` dùng được với `Arrays.deepEquals` nhưng `int[]` không?
+### 2.2. Why does `int[][]` work with `Arrays.deepEquals` while `int[]` does not?
 
-Về kiểu Java:
+Regarding Java types:
 
 ```java
 int[][] matrix = {{1, 2}, {3, 4}};
-Object[] outer = matrix; // HỢP LỆ: mỗi phần tử là một int[]
+Object[] outer = matrix; // VALID: each element is an int[]
 ```
 
-Nhưng:
+However:
 
 ```java
 int[] numbers = {1, 2};
-// Object[] wrong = numbers; // CỐ Ý SAI về kiểu
+// Object[] wrong = numbers; // INTENTIONALLY INVALID type-wise
 ```
 
-Hai đoạn là **minh họa**, không phải chương trình độc lập. `int[]` là một object nhưng không phải `Object[]`. Ngược lại, `int[][]` là mảng có phần tử `int[]` — một kiểu tham chiếu — nên có thể được nhìn như `Object[]`.
+Both snippets are **illustrative**, not standalone programs. `int[]` is an object, but it is not an `Object[]`. Conversely, `int[][]` is an array whose elements are `int[]` — a reference type — so it can be viewed as an `Object[]`.
 
-Vì `Arrays.deepEquals` chỉ nhận hai `Object[]`, bạn không thể gọi trực tiếp nó với hai `int[]`. Với `int[]`, dùng `Arrays.equals(int[], int[])` hoặc `Objects.deepEquals(Object, Object)` tùy nhu cầu.
+Because `Arrays.deepEquals` only accepts two `Object[]` arguments, you cannot call it directly with two `int[]` arrays. For `int[]`, use `Arrays.equals(int[], int[])` or `Objects.deepEquals(Object, Object)` depending on your needs.
 
-## 3. Mảng hỗn hợp: Object[] chứa int[], long[], Object[] và null
+## 3. Mixed arrays: Object[] containing int[], long[], Object[], and null
 
-Các ứng dụng có thể dùng cấu trúc dữ liệu lồng nhau không đồng nhất: một `Object[]` chứa một `int[]`, rồi một `Object[]` khác chứa cả `String` và `long[]`, sau đó có thể có phần tử `null`.
+Applications may use heterogeneous nested data structures: an `Object[]` containing an `int[]`, then another `Object[]` containing both a `String` and a `long[]`, followed possibly by a `null` element.
 
-`Objects.deepEquals` xử lý được **mảng bên trong mảng** khi mảng con là mảng tham chiếu hoặc mảng nguyên thủy tương ứng. Bạn không cần tự ép từng leaf array ra một mảng cùng kiểu tại caller.
+`Objects.deepEquals` handles **arrays inside arrays** when the sub-arrays are compatible reference arrays or primitive arrays. You do not need to manually unpack every leaf array into a uniform array type at the call site.
 
-### Chương trình đầy đủ B — `MixedAndPrimitiveDemo.java`
+### Complete Program B — `MixedAndPrimitiveDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -190,14 +190,14 @@ public final class MixedAndPrimitiveDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MixedAndPrimitiveDemo.java
 java MixedAndPrimitiveDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 mixed=true
@@ -211,59 +211,59 @@ differentLength=false
 sameReference=true
 ```
 
-### 3.1. Vì sao `mixed=true`?
+### 3.1. Why is `mixed=true`?
 
-Hai mảng ngoài tương ứng từng vị trí:
+The two outer arrays match at every position:
 
-1. Vị trí 0 là hai `int[]` có nội dung `1,2`; logic deep comparison dùng so sánh từng phần tử của `int[]`.
-2. Vị trí 1 là hai `Object[]`. Chúng chứa chuỗi `"ready"`, được so theo `String.equals`, và hai `long[]`, được so theo nội dung.
-3. Vị trí 2 là `null` ở cả hai bên; phần tử `null` tương ứng được xem là bằng nhau.
-4. Độ dài và cấu trúc phù hợp, nên trả `true`.
+1. Index 0 holds two `int[]` arrays with contents `1,2`; deep comparison logic compares each `int[]` element by element.
+2. Index 1 holds two `Object[]` arrays. They contain the string `"ready"`, compared via `String.equals`, and two `long[]` arrays, compared by content.
+3. Index 2 is `null` on both sides; corresponding `null` elements are considered equal.
+4. Lengths and structures match, so it returns `true`.
 
-Mặc dù `left` và `right` chứa các mảng con mới, chúng không cần là **cùng object** để bằng nhau sâu. Đây là giá trị thực tiễn của `deepEquals` trong kiểm thử matrix, parser output hoặc các cấu trúc array lồng nhau.
+Even though `left` and `right` contain newly allocated sub-arrays, they do not need to be the **same object** to be deeply equal. This is the practical value of `deepEquals` when testing matrices, parser outputs, or nested array structures.
 
-### 3.2. Mảng nguyên thủy không được “tự ép kiểu” khi so sâu
+### 3.2. Primitive arrays are not "auto-cast" during deep comparison
 
-`Objects.deepEquals(new int[]{1,2}, new long[]{1L,2L})` trả `false`, dù các giá trị số trông giống nhau. `int[]` và `long[]` là **hai loại mảng nguyên thủy khác nhau**, và các overload so sánh từng loại không tự chuyển `int` thành `long`.
+`Objects.deepEquals(new int[]{1,2}, new long[]{1L,2L})` returns `false`, even though the numeric values look identical. `int[]` and `long[]` are **two different primitive array types**, and the overloads comparing each type do not automatically widen `int` to `long`.
 
-Tương tự, `byte[]` so với `short[]` không trở thành bằng nhau chỉ vì cùng biểu diễn một danh sách giá trị. Để coi chúng tương đương theo một quy tắc chuyển kiểu nghiệp vụ, bạn phải **chuẩn hóa dữ liệu** trước khi so sánh, không trông chờ `deepEquals` tự diễn dịch semantics.
+Similarly, `byte[]` compared against `short[]` does not become equal merely because they represent the same list of values. To treat them as equivalent under a business conversion rule, you must **normalize the data** before comparing rather than expecting `deepEquals` to interpret domain semantics.
 
-### 3.3. `null` và chiều dài
+### 3.3. `null` and length
 
-- Hai tham chiếu cùng `null` → `true`.
-- Một bên `null`, bên kia là mảng → `false`.
-- Hai mảng có số phần tử khác nhau → `false`.
-- Hai mảng rỗng cùng cấu trúc thích hợp có thể → `true` dù khác object.
-- Hai mảng nhiều chiều có khác shape (ví dụ `{{1,2}}` và `{{1},{2}}`) → `false`.
+- Both references `null` → `true`.
+- One side `null`, the other an array → `false`.
+- Two arrays with different element counts → `false`.
+- Two empty arrays of compatible structures can yield → `true` even if different objects.
+- Two multidimensional arrays with different shapes (e.g., `{{1,2}}` and `{{1},{2}}`) → `false`.
 
-Khi viết test parser, cần kiểm tra cả **shape**, không chỉ tổng số phần tử hoặc một vài giá trị biên.
+When writing parser tests, check **shape** as well, not just total element count or a few boundary values.
 
-## 4. Đường đi so sánh: deep nghĩa là “đi sâu vào mảng”, không phải mọi object
+## 4. Comparison traversal: deep means "descend into arrays", not arbitrary objects
 
-Một mô hình tư duy gần đúng và hữu ích của `Objects.deepEquals(a,b)` là:
+An approximate and useful mental model of `Objects.deepEquals(a,b)` is:
 
 ```text
 objectsDeepEquals(a, b):
-    nếu a và b là cùng một tham chiếu -> true
-    nếu một bên null -> false
-    nếu a, b là các Object[] -> so các phần tử đệ quy
-    nếu a, b là cùng loại mảng nguyên thủy -> Arrays.equals(đúng overload)
-    trường hợp còn lại -> dùng phép equals thông thường của đối tượng
+    if a and b are the same reference -> true
+    if one side is null -> false
+    if a, b are Object[] -> compare elements recursively
+    if a, b are the same primitive array type -> Arrays.equals(matching overload)
+    otherwise -> use the object's regular equals
 ```
 
-Đây là **mô hình giải thích**, không phải mã nguồn sao chép từ JDK. Những phép so sánh chuyên biệt cho mảng nguyên thủy gồm `boolean[]`, `byte[]`, `short[]`, `char[]`, `int[]`, `long[]`, `float[]` và `double[]`.
+This is an **explanatory model**, not source code copied from the JDK. The specialized comparisons for primitive arrays cover `boolean[]`, `byte[]`, `short[]`, `char[]`, `int[]`, `long[]`, `float[]`, and `double[]`.
 
-Có ba giới hạn nổi bật:
+There are three notable limitations:
 
-1. Nếu phần tử **là mảng**, thuật toán có thể đi sâu tiếp.
-2. Nếu phần tử **không phải mảng**, thuật toán dùng `equals` hiện có của object — không tự phản chiếu mọi field bên trong để so sánh.
-3. Nếu cấu trúc chứa **chu trình tham chiếu mảng** (array trỏ trực tiếp/gián tiếp về chính nó), `Arrays.deepEquals` không định nghĩa hành vi hữu ích tổng quát; không dùng `deepEquals` tùy tiện cho object graph có chu trình.
+1. If an element **is an array**, the algorithm can descend further.
+2. If an element **is not an array**, the algorithm uses the object's existing `equals` — it does not reflectively inspect every internal field to compare.
+3. If the structure contains **array reference cycles** (an array pointing directly or indirectly to itself), `Arrays.deepEquals` does not define a general useful behavior; do not casually use `deepEquals` for cyclic object graphs.
 
-**Điểm thường gây nhầm:** Java `List` không phải mảng. Một `List` có thể chứa mảng, nhưng gọi `Objects.deepEquals(listA, listB)` không tự bước vào từng mảng nằm trong list bằng quy tắc `Arrays.deepEquals`. Nó dựa trên `List.equals`, và các mảng làm phần tử vẫn có ngữ nghĩa identity thông thường.
+**Common point of confusion:** a Java `List` is not an array. A `List` can contain arrays, but calling `Objects.deepEquals(listA, listB)` does not automatically step into each array inside the list using `Arrays.deepEquals` rules. It relies on `List.equals`, and array elements retain regular identity semantics.
 
-## 5. Giới hạn với List, Map và mảng làm key
+## 5. Boundaries with List, Map, and arrays as keys
 
-### Chương trình đầy đủ C — `CollectionBoundaryDemo.java`
+### Complete Program C — `CollectionBoundaryDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -297,7 +297,7 @@ public final class CollectionBoundaryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CollectionBoundaryDemo.java
@@ -314,38 +314,38 @@ mapWithArrayValue=false
 arrayAsKeyLookup=null
 ```
 
-### 5.1. Vì sao list chứa mảng không bằng nhau sâu?
+### 5.1. Why aren't lists containing arrays deeply equal?
 
-`List<int[]> left` và `right` là hai list, mỗi list có một mảng `int[]` được tạo riêng. `Objects.deepEquals(left,right)` không thấy đối số top-level là array nên sử dụng `List.equals`. `List.equals` so sánh element theo `equals` của chúng; hai mảng `int[]` khác tham chiếu, nên `false`.
+`List<int[]> left` and `right` are two lists, each holding a separately allocated `int[]` array. `Objects.deepEquals(left,right)` does not see top-level arguments as arrays, so it uses `List.equals`. `List.equals` compares elements by their `equals`; the two `int[]` arrays have different references, so `false`.
 
-Chuyển top-level sang `Object[]{new int[]{...}}` trong thí nghiệm `arrayOfArrays` dẫn đến `true` vì lúc này **ngữ nghĩa deep array** được kích hoạt.
+Switching the top level to `Object[]{new int[]{...}}` in the `arrayOfArrays` experiment yields `true` because **deep array semantics** are now triggered.
 
-**Không kết luận** tất cả list lồng nhau đều so sánh bằng identity. Với `List<List<Integer>>`, list con có `equals` theo phần tử, nên hai list có số nguyên giống nhau trả `true` mà không cần `Objects.deepEquals` đặc biệt. Kết quả phụ thuộc hợp đồng `equals` của **loại phần tử**.
+**Do not conclude** that all nested lists compare by identity. With `List<List<Integer>>`, the inner lists implement `equals` element by element, so two lists with the same integers return `true` without needing special `Objects.deepEquals` handling. The outcome depends on the `equals` contract of the **element type**.
 
-### 5.2. Vì sao Map có giá trị array cho false?
+### 5.2. Why does a Map with array values return false?
 
-Hai `Map<String,int[]>` đều có key `"scores"` nhưng value là hai mảng `int[]` khác nhau. `Map.equals` so sánh cặp key/value theo hợp đồng map; mảng value không tự có content equality, nên `false`. `Objects.deepEquals(mapA,mapB)` không thay đổi điều đó.
+Both `Map<String,int[]>` instances have the key `"scores"`, but their values are two different `int[]` arrays. `Map.equals` compares key/value pairs according to the map contract; array values do not automatically have content equality, so `false`. `Objects.deepEquals(mapA,mapB)` does not change that.
 
-Nếu yêu cầu **deep equality cho Map chứa array**, có thể:
+If **deep equality for a Map containing arrays** is required, you can:
 
-- Chuẩn hóa value thành một value type có `equals`/`hashCode` phù hợp.
-- Chuyển value array thành `List<Integer>` bất biến theo nghiệp vụ **nếu** đổi representation là phù hợp và được thiết kế có chủ đích.
-- Viết một comparator chuyên biệt kiểm tra key set và dùng `Objects.deepEquals` cho **từng value là mảng**.
-- Chọn một mô hình dữ liệu domain có định nghĩa equality nhất quán; không “ép” `Objects.deepEquals` làm một công cụ deep object graph tổng quát.
+- Normalize the value into a value type with proper `equals`/`hashCode`.
+- Convert the array value into an immutable `List<Integer>` per domain rules **if** changing representation is appropriate and intentionally designed.
+- Write a specialized comparator checking the key set and using `Objects.deepEquals` for **each array value**.
+- Choose a domain data model with a consistent equality definition; do not "force" `Objects.deepEquals` to act as a general object-graph comparison tool.
 
-### 5.3. Vì sao dùng array làm HashMap key dễ gây lỗi?
+### 5.3. Why is using an array as a HashMap key error-prone?
 
-`HashMap`/`HashSet` dùng `equals` và `hashCode` của **key object**. Array mặc định dùng identity semantics, nên key tạo bởi `new int[]{1,2}` **không** được tìm thấy chỉ bằng một mảng mới cùng nội dung. Dòng `arrayAsKeyLookup=null` minh họa chính xác.
+`HashMap`/`HashSet` use the **key object's** `equals` and `hashCode`. Arrays default to identity semantics, so a key created with `new int[]{1,2}` **will not** be found simply by passing a new array with identical contents. The line `arrayAsKeyLookup=null` illustrates this exact behavior.
 
-Dù `Objects.deepEquals(new int[]{1,2},new int[]{1,2})` trả `true`, điều đó **không sửa** hợp đồng `equals/hashCode` của array trong `HashMap`. Nếu cần key theo nội dung, dùng value object bất biến có `equals`/`hashCode` đúng, hoặc mô hình key khác do ứng dụng định nghĩa.
+Even though `Objects.deepEquals(new int[]{1,2},new int[]{1,2})` returns `true`, that **does not fix** the array's `equals/hashCode` contract inside a `HashMap`. If content-based keys are needed, use an immutable value object with proper `equals`/`hashCode`, or another application-defined key model.
 
-**Tránh thiết kế** một key mutable mà `hashCode` của nó thay đổi sau khi thêm vào hash collection. Đây là lỗi riêng của tính ổn định hash key và cần được cân nhắc khi chuyển array sang wrapper.
+**Avoid designing** a mutable key whose `hashCode` changes after being inserted into a hash collection. That is a separate hash-key stability bug to consider when wrapping arrays.
 
-## 6. Trường hợp biên: khác shape, null bên trong, kiểu thành phần
+## 6. Edge cases: different shapes, inner nulls, component types
 
-Không phải sự khác nhau nào của hai array cũng làm `deepEquals` trả false. Với **hai object arrays** có phần tử tương ứng bằng nhau, **runtime component class** của hai mảng ngoài có thể khác nhau mà nội dung vẫn bằng nhau sâu, vì việc so sánh tập trung vào phần tử.
+Not every difference between two arrays causes `deepEquals` to return false. For **two object arrays** whose corresponding elements are equal, the **runtime component class** of the two outer arrays can differ while contents remain deeply equal, because comparison focuses on the elements.
 
-### Chương trình đầy đủ D — `DeepEqualsEdgeDemo.java`
+### Complete Program D — `DeepEqualsEdgeDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -372,7 +372,7 @@ public final class DeepEqualsEdgeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DeepEqualsEdgeDemo.java
@@ -390,36 +390,36 @@ self=true
 nestedHash=true
 ```
 
-### 6.1. Giải thích các ca
+### 6.1. Explaining the cases
 
-- `empty=true`: hai mảng đối tượng rỗng khác nhau vẫn bằng nhau sâu vì không có phần tử khác nhau.
-- `nestedNull=true`: vị trí chứa `null` ở cả hai mảng được coi là bằng nhau; phần tử `int[]` còn lại có nội dung tương ứng.
-- `shape=false`: một mảng ngoài dài 1 với hàng `{1,2}` không bằng mảng ngoài dài 2 với hàng `{1}` và `{2}`. Tổng số phần tử là 2 không làm shape bằng nhau.
-- `componentTypes=true`: `new Object[]{"x"}` và `new String[]{"x"}` là hai **mảng tham chiếu**, phần tử tương ứng đều là chuỗi `"x"`; so sánh sâu chấp nhận chúng dù array component type ngoài cùng khác nhau. Vì vậy không nên mô tả `deepEquals` là “so sánh array class chính xác trước rồi mới so phần tử”.
-- `self=true`: cùng một object được so với chính nó. Đây là phép so sánh cùng tham chiếu; không có yêu cầu đi sâu vào từng phần tử để chứng minh điều gì.
-- `nestedHash=true`: cấu trúc chứa một `int[]` với cùng nội dung có giá trị deep hash giống nhau.
+- `empty=true`: two different empty object arrays are still deeply equal because there are no differing elements.
+- `nestedNull=true`: positions containing `null` in both arrays are considered equal; the remaining `int[]` element has matching contents.
+- `shape=false`: an outer array of length 1 with row `{1,2}` is not equal to an outer array of length 2 with rows `{1}` and `{2}`. Having the same total element count of 2 does not make the shapes equal.
+- `componentTypes=true`: `new Object[]{"x"}` and `new String[]{"x"}` are two **reference arrays** whose corresponding elements are both the string `"x"`; deep comparison accepts them even though the outermost array component types differ. Therefore, do not describe `deepEquals` as "comparing exact array classes first and then comparing elements".
+- `self=true`: the same object compared against itself. This is a same-reference check; there is no need to descend into each element to prove anything.
+- `nestedHash=true`: structures containing an `int[]` with identical contents produce identical deep hash values.
 
-### 6.2. So sánh theo shape không phải phép so sánh tập hợp
+### 6.2. Shape comparison is not set comparison
 
-Nếu dữ liệu dạng matrix, hai ma trận có thể có cùng tổng, cùng tập giá trị nhưng thứ tự/shape khác nhau; `deepEquals` vẫn trả `false`. Nó so sánh **vị trí tương ứng**, không tự sắp xếp, chuẩn hóa hoặc coi array là multiset.
+If data is matrix-shaped, two matrices may have the same sum and the same multiset of values yet differ in order/shape; `deepEquals` still returns `false`. It compares **corresponding positions**, without sorting, normalizing, or treating arrays as multisets.
 
-Ví dụ:
+For example:
 
 ```java
 Objects.deepEquals(new int[]{1, 2}, new int[]{2, 1}) // false
 ```
 
-Đây là biểu thức minh họa; nếu nghiệp vụ coi hai tập phần tử không thứ tự là tương đương, cần chọn biểu diễn/thuật toán khác. Không làm thay đổi dữ liệu gốc bằng cách sort in-place nếu caller còn phụ thuộc thứ tự ban đầu.
+This is an illustrative expression; if the domain treats two unordered collections of elements as equivalent, choose a different representation/algorithm. Do not mutate the original data by sorting in place if the caller still depends on the initial ordering.
 
-## 7. Mảng số thực: NaN và dấu của số không
+## 7. Floating-point arrays: NaN and the sign of zero
 
-Khi array chứa `float` hoặc `double`, quy tắc so sánh của `Arrays.equals` đối với primitive floating arrays có một số chi tiết **khác với việc dùng toán tử `==` từng phần tử bằng tay**:
+When an array contains `float` or `double`, the comparison rules of `Arrays.equals` for primitive floating-point arrays have a few details that **differ from manually applying `==` element by element**:
 
-- Các giá trị `NaN` được xem là tương đương theo quy tắc nội dung của mảng floating type, kể cả vì `Double.NaN == Double.NaN` ở mức toán tử số là `false`.
-- `+0.0` và `-0.0` được **phân biệt** trong phép so sánh mảng floating type, dù `+0.0 == -0.0` theo toán tử số là `true`.
-- Quy tắc này gắn với cách `Arrays.equals` xác định equality cho `float[]`/`double[]`. `Objects.deepEquals` khi gặp các mảng nguyên thủy đó đi theo cùng semantics.
+- `NaN` values are considered equivalent according to floating-point array content rules, even though `Double.NaN == Double.NaN` evaluates to `false` at the numeric operator level.
+- `+0.0` and `-0.0` are **distinguished** in floating-point array comparison, even though `+0.0 == -0.0` evaluates to `true` at the numeric operator level.
+- This rule is tied to how `Arrays.equals` defines equality for `float[]`/`double[]`. When `Objects.deepEquals` encounters those primitive arrays, it follows the same semantics.
 
-### Chương trình đầy đủ E — `FloatingAndHashDemo.java`
+### Complete Program E — `FloatingAndHashDemo.java`
 
 ```java
 import java.util.Arrays;
@@ -445,7 +445,7 @@ public final class FloatingAndHashDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FloatingAndHashDemo.java
@@ -463,11 +463,11 @@ shallowEquals=false
 deepToString=[[2, 3], [ok]]
 ```
 
-**Ứng dụng:** Nếu một hệ thống dùng dữ liệu scientific computing hoặc đo lường và có quy tắc nghiệp vụ riêng về tolerance của `double`, `Objects.deepEquals` là phép so **chính xác theo semantics mảng của Java**, không phải phép so xấp xỉ. Muốn chấp nhận hai số sai lệch không quá một ngưỡng thì cần comparator có tolerance, chú ý `NaN`/vô cực và các yêu cầu số học đặc thù.
+**Application:** If a system handles scientific computing or measurement data and has domain-specific rules for `double` tolerance, `Objects.deepEquals` performs an **exact comparison per Java's array semantics**, not an approximate comparison. To accept two numbers differing by at most a threshold, you need a tolerance-aware comparator that explicitly accounts for `NaN`/infinities and specific numerical requirements.
 
-## 8. deep equality và hash code
+## 8. Deep equality and hash codes
 
-Hai khái niệm thường đi cùng nhau trong `equals/hashCode` của Java. Với **hai `Object[]` không chứa chu trình** bằng nhau theo `Arrays.deepEquals`, `Arrays.deepHashCode` cung cấp hàm hash tương thích về nguyên tắc: các cấu trúc bằng nhau sâu sẽ có deep hash bằng nhau.
+These two concepts often go hand in hand in Java's `equals/hashCode`. For **two cycle-free `Object[]` arrays** that are equal under `Arrays.deepEquals`, `Arrays.deepHashCode` provides a compatible hash function in principle: deeply equal structures produce equal deep hash codes.
 
 ```java
 Object[] a = {new int[]{1, 2}, new String[]{"ok"}};
@@ -477,109 +477,109 @@ boolean same = Objects.deepEquals(a, b); // true
 boolean sameHash = Arrays.deepHashCode(a) == Arrays.deepHashCode(b); // true
 ```
 
-Đây là đoạn minh họa cần import `java.util.Arrays` và `java.util.Objects`, được kiểm tra bằng các chương trình ở trên.
+This is an illustrative snippet requiring `import java.util.Arrays` and `java.util.Objects`, verified by the programs above.
 
-### 8.1. Những điều không được suy ra từ hash
+### 8.1. What must not be inferred from hashes
 
-- **Deep hash bằng nhau không chứng minh hai cấu trúc bằng nhau sâu**, vì hash có thể va chạm (collision).
-- `Arrays.deepHashCode(Object[])` chỉ nhận `Object[]` ở cấp ngoài. Với `int[]` một chiều dùng `Arrays.hashCode(int[])`; với `int[][]` có thể dùng `Arrays.deepHashCode(int[][])` vì `int[][]` là `Object[]`.
-- `Objects.hashCode(a)` cho một array không tự chuyển thành deep hash. Nó gọi hợp đồng `hashCode` của object, và mảng mặc định không có content hashing.
-- `Objects.hash(a)` cũng không phải cơ chế deep hash tổng quát cho mọi cấp array; đừng chọn chỉ vì có từ “Objects” trong tên.
-- **HashMap vẫn dùng `key.equals` và `key.hashCode` theo hợp đồng của chính key.** Việc gọi `Objects.deepEquals` ở một nơi khác không làm cho array trở thành content-key.
-- Nếu tự định nghĩa một value wrapper coi array fields bằng nhau sâu, cần định nghĩa cả `equals` và `hashCode` nhất quán, bảo vệ dữ liệu khỏi thay đổi sau khi đưa làm key nếu key có tính mutable.
+- **Equal deep hashes do not prove two structures are deeply equal**, because hash collisions can occur.
+- `Arrays.deepHashCode(Object[])` only accepts `Object[]` at the outer level. For a 1D `int[]` use `Arrays.hashCode(int[])`; for `int[][]`, `Arrays.deepHashCode(int[][])` works because `int[][]` is an `Object[]`.
+- `Objects.hashCode(a)` on an array does not turn into a deep hash. It invokes the object's `hashCode` contract, and arrays do not have content hashing by default.
+- `Objects.hash(a)` is also not a general deep-hash mechanism for every array level; do not pick it simply because "Objects" is in its name.
+- **`HashMap` still uses `key.equals` and `key.hashCode` per the key's own contract.** Calling `Objects.deepEquals` elsewhere does not turn an array into a content-based key.
+- If defining a custom value wrapper that treats array fields as deeply equal, define both `equals` and `hashCode` consistently, and protect data from mutation after using it as a key if the key is mutable.
 
-### 8.2. Khi nào cần `Arrays.deepToString`?
+### 8.2. When is `Arrays.deepToString` needed?
 
-`System.out.println(matrix)` thường in kiểu/tọa độ identity cho array, không hiển thị cấu trúc nội dung. Với mảng lồng nhau là `Object[]` ở cấp ngoài, `Arrays.deepToString(matrix)` cung cấp dạng chuỗi dễ quan sát. Nhưng đây là **công cụ hiển thị/chẩn đoán**, không phải định nghĩa equality và không nên dùng kết quả chuỗi làm phép so nội dung trong production.
+`System.out.println(matrix)` typically prints an identity type/hash string for an array rather than showing its structural contents. For nested arrays whose outer level is `Object[]`, `Arrays.deepToString(matrix)` provides a readable string form. However, this is a **display/diagnostic tool**, not an equality definition, and its string output should not be used for content comparison in production.
 
-Không nên dùng `Arrays.deepToString(a).equals(Arrays.deepToString(b))` để thay `deepEquals`: biểu diễn text là dành cho đọc/log, có thể không duy nhất hoặc bị ảnh hưởng bởi `toString` của object con. So sánh **giá trị/kiểu** bằng API có hợp đồng đúng sẽ rõ hơn.
+Do not use `Arrays.deepToString(a).equals(Arrays.deepToString(b))` in place of `deepEquals`: text representation is meant for reading/logging, may not be unique, or may be affected by sub-objects' `toString`. Comparing **values/types** with an API carrying the right contract is clearer.
 
-## 9. Các giới hạn thiết kế cần nhận diện
+## 9. Design limitations to recognize
 
-### 9.1. Không xử lý mọi đồ thị đối tượng
+### 9.1. Does not handle arbitrary object graphs
 
-Giả sử một `record` hay lớp POJO chứa `int[]`. `Objects.deepEquals(recordA,recordB)` không tự mở field để so mảng: nó dùng hợp đồng `equals` của loại object. Nếu `equals` của loại ấy chỉ so array theo identity, deepEquals ở cấp object vẫn trả `false` khi hai field array được tạo riêng.
+Suppose a `record` or POJO class contains an `int[]`. `Objects.deepEquals(recordA,recordB)` does not automatically open fields to compare arrays: it uses that object type's `equals` contract. If that type's `equals` only compares the array by identity, `deepEquals` at the object level still returns `false` when the two array fields were allocated separately.
 
-Nếu muốn **value equality cho domain object có array field**, hãy định nghĩa rõ cách so trong `equals` và `hashCode` của domain type. Có thể cần dùng `Arrays.equals` hoặc `Objects.deepEquals` ngay ở **field**, chứ không gọi một lần `Objects.deepEquals` cho cả object và mong tự suy luận toàn bộ cây.
+If you want **value equality for a domain object with array fields**, explicitly define how to compare them in the domain type's `equals` and `hashCode`. You may need `Arrays.equals` or `Objects.deepEquals` directly on **the fields**, rather than calling `Objects.deepEquals` once on the whole object and expecting it to infer the entire tree.
 
-### 9.2. Cấu trúc có chu trình (cyclic arrays)
+### 9.2. Cyclic structures (cyclic arrays)
 
-Mảng `Object[]` có thể chứa chính nó hoặc chứa mảng khác trỏ ngược về nó:
+An `Object[]` array can contain itself or contain another array pointing back to it:
 
 ```java
 Object[] cyclic = new Object[1];
 cyclic[0] = cyclic;
 ```
 
-Đây là **mảnh minh họa**, không phải chương trình độc lập. Đặc tả `Arrays.deepEquals` nêu rằng hành vi không được xác định cho array chứa chính nó trực tiếp hoặc gián tiếp thông qua các array khác. So sánh hai cấu trúc cyclic khác nhau có thể gây recursion không kết thúc hữu ích/`StackOverflowError` trên implementation cụ thể.
+This is an **illustrative snippet**, not a standalone program. The `Arrays.deepEquals` specification states that behavior is undefined for an array that contains itself directly or indirectly through other arrays. Comparing two different cyclic structures can cause non-terminating recursion or a `StackOverflowError` on concrete implementations.
 
-**Không dùng `Objects.deepEquals` như một graph-isomorphism algorithm** hoặc tin rằng nó phát hiện và xử lý chu trình trong mọi trường hợp. Nếu dữ liệu có chu trình, thiết kế bộ so sánh có **visited identity pairs** và quy tắc tương đương miền nghiệp vụ riêng.
+**Do not use `Objects.deepEquals` as a graph-isomorphism algorithm** or assume it detects and handles cycles in all cases. If data contains cycles, design a comparator with **visited identity pairs** and domain-specific equivalence rules.
 
-### 9.3. Mảng lớn hoặc lồng quá sâu
+### 9.3. Large or deeply nested arrays
 
-Độ phức tạp phụ thuộc số phần tử phải xét và chi phí `equals` trên các leaf object. Với cấu trúc lớn, chi phí có thể đáng kể; mảng lồng rất sâu cũng gây tải đệ quy. Không mặc định rằng `deepEquals` luôn rẻ vì lời gọi chỉ có một dòng.
+Complexity depends on the number of elements inspected and the cost of `equals` on leaf objects. For large structures, the cost can be substantial; very deeply nested arrays also incur recursion overhead. Do not assume `deepEquals` is always cheap just because the call is a single line.
 
-Đừng dùng microbenchmark không warm-up để kết luận hiệu năng. Khi performance ảnh hưởng thực tế, benchmark trên cấu trúc, kích thước và cách sử dụng của ứng dụng; cân nhắc short-circuit và những đặc điểm của dữ liệu. Thêm caching/hash tùy ý có thể sai nếu mảng mutable.
+Do not draw performance conclusions from un-warmed microbenchmarks. When performance actually matters, benchmark on the application's structures, sizes, and usage patterns; consider short-circuiting and data characteristics. Adding ad-hoc caching/hashing can be wrong if arrays are mutable.
 
-### 9.4. Mutability và concurrent modification
+### 9.4. Mutability and concurrent modification
 
-Mảng là mutable. `Objects.deepEquals` kiểm tra các giá trị đọc được trong quá trình so sánh, **không tạo snapshot nhất quán** và không tự đồng bộ hóa các thread. Nếu thread khác thay đổi phần tử trong khi đang so, kết quả có thể không ổn định hoặc không phản ánh một snapshot nghiệp vụ mong muốn.
+Arrays are mutable. `Objects.deepEquals` inspects values read during the comparison; it **does not take a consistent snapshot** and does not automatically synchronize across threads. If another thread mutates elements mid-comparison, results may be unstable or fail to reflect an intended business snapshot.
 
-Đối với dữ liệu cần so nhất quán, thiết kế ownership, đồng bộ hóa, immutable snapshots hoặc defensive copy phù hợp. **Không** coi `deepEquals` là giải pháp concurrency.
+For data requiring consistent comparison, design appropriate ownership, synchronization, immutable snapshots, or defensive copies. **Do not** treat `deepEquals` as a concurrency solution.
 
-### 9.5. Không phải deep copy
+### 9.5. Not a deep copy
 
-Bằng nhau sâu **không** đồng nghĩa hai cấu trúc độc lập hoàn toàn, và cũng không có tác dụng clone. Hai mảng có thể dùng chung array con hoặc cùng tham chiếu leaf object; `Objects.deepEquals` vẫn chỉ trả một giá trị boolean. Nếu cần copy cấu trúc dữ liệu để ngăn mutation, phải thực hiện clone/copy riêng với độ sâu phù hợp.
+Deep equality **does not** imply two structures are completely independent, nor does it clone anything. Two arrays can share sub-arrays or leaf object references; `Objects.deepEquals` still simply returns a boolean. If you need to copy a data structure to prevent mutation, perform cloning/copying separately at the appropriate depth.
 
-## 10. Lựa chọn hàm theo tình huống
+## 10. Choosing a function by scenario
 
-| Dữ liệu cần so | API thường phù hợp | Lý do |
+| Data to compare | Usually suitable API | Reason |
 | --- | --- | --- |
-| `int[]` một chiều | `Arrays.equals(int[], int[])` hoặc `Objects.deepEquals` | So số nguyên theo phần tử |
-| `int[][]` | `Arrays.deepEquals(int[][], int[][])` hoặc `Objects.deepEquals` | So từng mảng con |
-| `String[]` một chiều | `Arrays.equals(String[], String[])` hoặc `Objects.deepEquals` | So `String.equals` từng vị trí |
-| `Object[]` có `int[]`, `long[]`, `Object[]` lồng nhau | `Objects.deepEquals` hoặc `Arrays.deepEquals` | So cả primitive arrays và object arrays |
-| Hai object có thể `null` hoặc không chắc có phải array | `Objects.deepEquals` khi mong muốn xử lý array đặc biệt | Null-safe, fallback sang `equals` của non-array |
-| Hai `List<Integer>` | `List.equals`/`Objects.equals` | List có value equality theo phần tử |
-| Hai `List<int[]>` | Comparator domain riêng | `List.equals` không deep compare array elements |
-| Hai `Map<String,int[]>` | Comparator domain riêng / value type phù hợp | `Map.equals` không deep compare array values |
-| Array làm `Map` key | Không khuyến nghị khi muốn content-key | Array key mặc định identity semantics |
-| Cấu trúc array có chu trình | Comparator có theo dõi chu trình | `Arrays.deepEquals` không có contract tổng quát cho chu trình |
-| Mảng `double[]` cần tolerance | Bộ so sánh số học riêng | `deepEquals` là so exact theo quy tắc `Arrays.equals` |
+| 1D `int[]` | `Arrays.equals(int[], int[])` or `Objects.deepEquals` | Compares integers element by element |
+| `int[][]` | `Arrays.deepEquals(int[][], int[][])` or `Objects.deepEquals` | Compares each sub-array |
+| 1D `String[]` | `Arrays.equals(String[], String[])` or `Objects.deepEquals` | Compares `String.equals` at each position |
+| `Object[]` with nested `int[]`, `long[]`, `Object[]` | `Objects.deepEquals` or `Arrays.deepEquals` | Compares both primitive arrays and object arrays |
+| Two objects that may be `null` or unsure if arrays | `Objects.deepEquals` when special array handling is desired | Null-safe, falls back to non-array `equals` |
+| Two `List<Integer>` | `List.equals`/`Objects.equals` | Lists have element-wise value equality |
+| Two `List<int[]>` | Custom domain comparator | `List.equals` does not deep-compare array elements |
+| Two `Map<String,int[]>` | Custom domain comparator / proper value type | `Map.equals` does not deep-compare array values |
+| Array as a `Map` key | Not recommended when content-key is wanted | Array keys default to identity semantics |
+| Cyclic array structures | Cycle-tracking comparator | `Arrays.deepEquals` has no general contract for cycles |
+| `double[]` arrays needing tolerance | Dedicated numeric comparator | `deepEquals` is exact per `Arrays.equals` rules |
 
-### 10.1. Quy trình quyết định ngắn
+### 10.1. Short decision workflow
 
-1. **Hai biến có phải array không?** Nếu không, hiểu `equals` của loại object trước.
-2. **Array một chiều hay lồng nhau?** Một chiều nguyên thủy dùng `Arrays.equals` rõ ràng; lồng nhau xem `Objects.deepEquals` hoặc `Arrays.deepEquals` nếu top-level là `Object[]`.
-3. **Có primitive array ở bất kỳ tầng nào không?** Các overload cho primitive được sử dụng trong deep comparison; không tự đổi kiểu phần tử.
-4. **Có array nằm trong List/Map/record không?** Không mặc định recursive equality vượt qua ranh giới non-array object.
-5. **Có chu trình, mutation concurrent hay giới hạn thời gian không?** Xác định thuật toán/ownership riêng.
-6. **Có cần equals/hashCode của domain key không?** Đảm bảo hai hợp đồng nhất quán, không lấy `deepEquals` ngoài object để thay thế chúng.
+1. **Are both variables arrays?** If not, understand the object type's `equals` first.
+2. **1D array or nested?** 1D primitive uses explicit `Arrays.equals`; nested considers `Objects.deepEquals`, or `Arrays.deepEquals` if top-level is `Object[]`.
+3. **Are there primitive arrays at any level?** Primitive overloads are used during deep comparison; element types are not automatically converted.
+4. **Are arrays inside a List/Map/record?** Do not assume recursive equality crosses non-array object boundaries.
+5. **Are there cycles, concurrent mutation, or time limits?** Define dedicated algorithms/ownership.
+6. **Is `equals/hashCode` needed for a domain key?** Keep both contracts consistent rather than using `deepEquals` outside the object as a substitute.
 
-## 11. Bộ kiểm thử tối thiểu nên có
+## 11. Minimum test suite to include
 
-Khi sử dụng `Objects.deepEquals` để đối chiếu output của parser, bảng dữ liệu, ma trận hoặc một API trả về mảng lồng nhau, nên viết test ít nhất cho những ca sau:
+When using `Objects.deepEquals` to verify parser outputs, data tables, matrices, or an API returning nested arrays, write tests for at least these cases:
 
-| Ca | A | B | Kỳ vọng |
+| Case | A | B | Expected |
 | --- | --- | --- | --- |
-| Cùng tham chiếu | `int[][] x` | `x` | `true` |
-| Hai mảng con riêng có cùng dữ liệu | `{{1,2},{3,4}}` | `{{1,2},{3,4}}` | `true` |
-| Thay một phần tử | `{{1,2}}` | `{{1,9}}` | `false` |
-| Khác chiều dài | `{1}` | `{1,2}` | `false` |
-| Khác shape | `{{1,2}}` | `{{1},{2}}` | `false` |
-| Hai null | `null` | `null` | `true` |
-| Một null | `null` | `new int[]{1}` | `false` |
-| Mảng nguyên thủy khác loại | `new int[]{1}` | `new long[]{1L}` | `false` |
-| Mảng hỗn hợp có null | `Object[]{int[], null}` | Có nội dung tương ứng | `true` |
-| List chứa mảng được tạo riêng | `List<int[]>` | `List<int[]>` cùng số | `false` với `Objects.deepEquals` |
+| Same reference | `int[][] x` | `x` | `true` |
+| Two separate sub-arrays with same data | `{{1,2},{3,4}}` | `{{1,2},{3,4}}` | `true` |
+| One element changed | `{{1,2}}` | `{{1,9}}` | `false` |
+| Different lengths | `{1}` | `{1,2}` | `false` |
+| Different shapes | `{{1,2}}` | `{{1},{2}}` | `false` |
+| Both null | `null` | `null` | `true` |
+| One null | `null` | `new int[]{1}` | `false` |
+| Different primitive array types | `new int[]{1}` | `new long[]{1L}` | `false` |
+| Mixed array with null | `Object[]{int[], null}` | Matching contents | `true` |
+| Lists containing separately created arrays | `List<int[]>` | `List<int[]>` same numbers | `false` with `Objects.deepEquals` |
 | Floating NaN | `double[]{NaN}` | `double[]{NaN}` | `true` |
-| Dấu của số không | `double[]{+0.0}` | `double[]{-0.0}` | `false` |
+| Sign of zero | `double[]{+0.0}` | `double[]{-0.0}` | `false` |
 
-Nếu thư viện test tự động không có sẵn, có thể viết helper `require(boolean condition, String label)` ném `AssertionError` khi điều kiện sai. Với JUnit, `assertArrayEquals` cũng có các overload phù hợp cho mảng; nhưng nên đọc chính xác contract của assertion đang dùng và kiểu dữ liệu lồng nhau. Đừng nhầm một assertion chỉ so mảng một chiều với phép so sâu cho mọi cấu trúc.
+If no automated testing library is available, you can write a helper `require(boolean condition, String label)` throwing `AssertionError` when the condition is false. With JUnit, `assertArrayEquals` also has suitable overloads for arrays; however, read the exact contract of the assertion and nested data types carefully. Do not confuse an assertion that only compares 1D arrays with deep comparison for arbitrary structures.
 
-### 11.1. Kiểm thử âm tại compile-time: `Arrays.deepEquals` không nhận `int[]` trực tiếp
+### 11.1. Compile-time negative test: `Arrays.deepEquals` does not accept `int[]` directly
 
-Lưu vào `BadDeepEquals.java` (file **cố ý không biên dịch**):
+Save into `BadDeepEquals.java` (a file **intentionally failing to compile**):
 
 ```java
 import java.util.Arrays;
@@ -593,147 +593,147 @@ public final class BadDeepEquals {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BadDeepEquals.java
 ```
 
-Kỳ vọng: **FAIL**, vì method `Arrays.deepEquals` yêu cầu `Object[]` ở cấp ngoài, không nhận một `int[]` một chiều. Đây là **lỗi compile-time**, không phải kết quả `false` của một phép so runtime. Sửa bằng:
+Expected: **FAIL**, because `Arrays.deepEquals` requires `Object[]` at the outer level and does not accept a 1D `int[]`. This is a **compile-time error**, not a `false` result of a runtime comparison. Fix with:
 
 ```java
 System.out.println(Arrays.equals(a, b));  // true
-// Hoặc:
+// Or:
 System.out.println(Objects.deepEquals(a, b)); // true
 ```
 
-Hai dòng sửa là **mảnh minh họa** cần import `java.util.Arrays` và `java.util.Objects`, đặt trong cùng scope đã khai báo `a`, `b`.
+The two fixed lines are **illustrative snippets** requiring `import java.util.Arrays` and `java.util.Objects`, placed in the same scope where `a` and `b` are declared.
 
-### 11.2. Test về contract khi mảng đã bị thay đổi
+### 11.2. Contract test when an array is mutated
 
-Bắt đầu từ hai ma trận giống nhau, kiểm tra `true`. Thay một phần tử ở một phía, kiểm tra `false`. Thay trở lại giá trị cũ, kiểm tra `true`. Điều này xác nhận so sánh dựa trên **nội dung ở thời điểm chạy**, chứ không tạo snapshot hoặc cache kết quả.
+Start from two identical matrices and verify `true`. Mutate one element on one side and verify `false`. Restore the old value and verify `true`. This confirms the comparison relies on **contents at runtime**, without creating a snapshot or caching the result.
 
-### 11.3. Kiểm tra kết quả hash đúng cách
+### 11.3. Checking hash results properly
 
-Nếu bạn dùng `Arrays.deepHashCode(Object[])` để tạo một giá trị hash ở cấu trúc hợp lệ:
+If you use `Arrays.deepHashCode(Object[])` to generate a hash value on a valid structure:
 
-- Với hai mảng bằng nhau sâu, kiểm tra hash bằng nhau.
-- **Không** dùng việc hash bằng nhau làm điều kiện xác nhận `deepEquals` vì collision có thể xảy ra.
-- Nếu cấu trúc mutable, hash có thể đổi theo nội dung; không sử dụng nó như key hash cố định khi dữ liệu còn được sửa.
-- Không thay `Arrays.deepHashCode` bằng `Objects.hashCode` nếu cần deep hashing của array.
+- For two deeply equal arrays, check that their hashes are equal.
+- **Do not** use equal hashes as confirmation of `deepEquals` because collisions can occur.
+- If the structure is mutable, the hash can change with contents; do not use it as a fixed hash key while data is still being modified.
+- Do not replace `Arrays.deepHashCode` with `Objects.hashCode` when deep hashing of arrays is needed.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common mistakes and fixes
 
-### 12.1. So sánh hai ma trận bằng `Objects.equals`
+### 12.1. Comparing two matrices with `Objects.equals`
 
-Vấn đề: hai `int[][]` mới có cùng nội dung nhưng `Objects.equals` trả `false` vì array identity semantics.
+Problem: two new `int[][]` matrices have identical contents, yet `Objects.equals` returns `false` because of array identity semantics.
 
-Cách sửa: dùng `Objects.deepEquals(a,b)` hoặc `Arrays.deepEquals(a,b)` với kiểu phù hợp.
+Fix: use `Objects.deepEquals(a,b)` or `Arrays.deepEquals(a,b)` with the appropriate types.
 
-### 12.2. Dùng `Arrays.equals` cho ma trận lồng nhau
+### 12.2. Using `Arrays.equals` for nested matrices
 
-Vấn đề: overload `Arrays.equals(Object[],Object[])` so phần tử cấp ngoài bằng `equals` thông thường; hai `int[]` con riêng biệt không bằng nhau.
+Problem: the `Arrays.equals(Object[],Object[])` overload compares outer-level elements with regular `equals`; two separate `int[]` sub-arrays are not equal.
 
-Cách sửa: nếu muốn so nội dung con, dùng `Arrays.deepEquals`/`Objects.deepEquals`.
+Fix: if comparing nested contents, use `Arrays.deepEquals`/`Objects.deepEquals`.
 
-### 12.3. Cố ép `int[]` sang `Object[]`
+### 12.3. Trying to cast `int[]` to `Object[]`
 
-Vấn đề: `int[]` không phải `Object[]`; không giải quyết bằng cast ép buộc.
+Problem: `int[]` is not an `Object[]`; a forced cast cannot solve it.
 
-Cách sửa: gọi overload `Arrays.equals(int[], int[])` hoặc dùng `Objects.deepEquals` trực tiếp.
+Fix: call the `Arrays.equals(int[], int[])` overload or use `Objects.deepEquals` directly.
 
-### 12.4. Nghĩ rằng deepEquals so sâu cả List/Map
+### 12.4. Thinking deepEquals deeply compares List/Map as well
 
-Vấn đề: với non-array object, cơ chế dùng `equals` của loại đó. `List<int[]>` và `Map<String,int[]>` có thể không bằng nhau theo nội dung mảng.
+Problem: for non-array objects, the mechanism uses that type's `equals`. `List<int[]>` and `Map<String,int[]>` may not be equal by array contents.
 
-Cách sửa: thiết kế comparator riêng hoặc chuyển dữ liệu sang value types có equality đúng.
+Fix: design a dedicated comparator or convert data into value types with proper equality.
 
-### 12.5. Dùng array làm HashMap key theo nội dung
+### 12.5. Using an array as a content-based HashMap key
 
-Vấn đề: HashMap không chuyển sang `Objects.deepEquals`; nó dùng `equals/hashCode` mặc định của array.
+Problem: HashMap does not switch to `Objects.deepEquals`; it uses the array's default `equals/hashCode`.
 
-Cách sửa: dùng immutable value key hoặc wrapper có `equals/hashCode` nhất quán.
+Fix: use an immutable value key or a wrapper with consistent `equals/hashCode`.
 
-### 12.6. Dùng hash bằng nhau làm kiểm tra cuối cùng
+### 12.6. Using equal hashes as the final check
 
-Vấn đề: hash collision có thể xảy ra; đây chỉ là dấu hiệu phù hợp, không phải chứng minh equality.
+Problem: hash collisions can happen; matching hashes are only a consistency signal, not proof of equality.
 
-Cách sửa: dùng `Objects.deepEquals` khi cần kết quả so sánh, dùng hash như công cụ hỗ trợ theo đúng contract.
+Fix: use `Objects.deepEquals` when comparison results are needed, and use hashing as a supporting mechanism per contract.
 
-### 12.7. Dùng `deepToString` để so sánh
+### 12.7. Using `deepToString` for comparison
 
-Vấn đề: đây là hàm biểu diễn dành cho chẩn đoán, không mang hợp đồng equality. Chuỗi có thể không đủ phân biệt các object khác nhau.
+Problem: this is a representation helper for diagnostics and carries no equality contract. Strings may fail to distinguish distinct objects.
 
-Cách sửa: dùng hàm equality thích hợp.
+Fix: use an appropriate equality method.
 
-### 12.8. Nghĩ rằng `deepEquals` kiểm tra set/multiset
+### 12.8. Thinking `deepEquals` checks sets/multisets
 
-Vấn đề: array giữ **thứ tự và shape**. `{1,2}` khác `{2,1}`; `{{1,2}}` khác `{{1},{2}}`.
+Problem: arrays preserve **order and shape**. `{1,2}` differs from `{2,1}`; `{{1,2}}` differs from `{{1},{2}}`.
 
-Cách sửa: nếu bài toán không xét thứ tự, định nghĩa quy tắc chuẩn hóa riêng.
+Fix: if the problem is order-independent, define dedicated normalization rules.
 
-### 12.9. Không xét chu trình trong input
+### 12.9. Ignoring cycles in the input
 
-Vấn đề: array có thể trỏ về chính nó. `Arrays.deepEquals` không bảo đảm hành vi xác định cho cấu trúc cyclic.
+Problem: an array can reference itself. `Arrays.deepEquals` does not guarantee deterministic behavior for cyclic structures.
 
-Cách sửa: tránh dùng nó cho cyclic graph; dùng comparator có visited-pair policy khi thật sự cần.
+Fix: avoid using it for cyclic graphs; use a comparator with a visited-pair policy when genuinely needed.
 
-### 12.10. Cho rằng kết quả bằng nhau sẽ không thay đổi
+### 12.10. Assuming an equality result cannot change
 
-Vấn đề: mảng mutable; kết quả `deepEquals` có thể thay sau một phép gán hoặc do thread khác thay đổi trong lúc so.
+Problem: arrays are mutable; the `deepEquals` result can change after an assignment or due to concurrent thread mutation during comparison.
 
-Cách sửa: quản lý ownership/đồng bộ hoặc so trên snapshot immutable khi cần nhất quán.
+Fix: manage ownership/synchronization or compare immutable snapshots when consistency is required.
 
-### 12.11. Dùng `deepEquals` làm phép so xấp xỉ cho `double`
+### 12.11. Using `deepEquals` as an approximate `double` comparison
 
-Vấn đề: API không có tham số epsilon; và có quy tắc riêng về `NaN`, `+0.0` và `-0.0`.
+Problem: the API has no epsilon parameter; and it has specific rules for `NaN`, `+0.0`, and `-0.0`.
 
-Cách sửa: nếu nghiệp vụ cho phép sai số, dùng comparator chuyên biệt đã xác định NaN/infinity/tolerance.
+Fix: if the domain allows tolerance, use a dedicated comparator with clearly defined `NaN`/infinity/tolerance rules.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-**Bài 1 — Phân tích không chạy:** Cho `int[][] a={{1,2},{3,4}}` và `b` có cùng phần tử nhưng được tạo riêng. Dự đoán `a==b`, `Objects.equals(a,b)`, `Arrays.equals(a,b)`, `Objects.deepEquals(a,b)` và giải thích cấp nào được so.
+**Exercise 1 — Trace without running:** Given `int[][] a={{1,2},{3,4}}` and `b` with identical elements allocated separately, predict `a==b`, `Objects.equals(a,b)`, `Arrays.equals(a,b)`, `Objects.deepEquals(a,b)` and explain which level is being compared.
 
-**Bài 2 — Viết test matrix:** Tạo hai ma trận `String[][]` có hàng dài ngắn khác nhau nhưng cùng cấu trúc và nội dung. Kiểm tra `true`; sửa một chuỗi trong một hàng, kiểm tra `false`.
+**Exercise 2 — Write a matrix test:** Create two jagged `String[][]` matrices with differing row lengths but identical structure and contents. Verify `true`; modify one string in a row and verify `false`.
 
-**Bài 3 — Trộn primitive arrays:** Viết hai `Object[]` chứa `byte[]`, `double[]` và một `Object[]` có `null` bên trong. Dùng `deepEquals` và `deepToString`; sau đó đổi một leaf `byte`.
+**Exercise 3 — Mixing primitive arrays:** Write two `Object[]` arrays containing `byte[]`, `double[]`, and an `Object[]` with `null` inside. Use `deepEquals` and `deepToString`; then change one leaf `byte`.
 
-**Bài 4 — Shape:** So sánh `int[][]{{1,2}}` và `int[][]{{1},{2}}`. Hai bên cùng tổng số phần tử, tại sao `deepEquals` trả `false`?
+**Exercise 4 — Shape:** Compare `int[][]{{1,2}}` and `int[][]{{1},{2}}`. Both sides have the same total element count, so why does `deepEquals` return `false`?
 
-**Bài 5 — List chứa array:** Chứng minh `Objects.deepEquals(List.of(new int[]{1}), List.of(new int[]{1}))` cho kết quả khác so sánh `new Object[]{new int[]{1}}` ở hai bên. Đề xuất một comparator phù hợp cho `List<int[]>`.
+**Exercise 5 — Lists containing arrays:** Prove that `Objects.deepEquals(List.of(new int[]{1}), List.of(new int[]{1}))` yields a different result from comparing `new Object[]{new int[]{1}}` on both sides. Propose a suitable comparator for `List<int[]>`.
 
-**Bài 6 — Map key:** Thêm `new int[]{1,2}` vào `HashMap<int[],String>` làm key, tra cứu bằng một mảng mới giống nội dung. Vì sao không tìm thấy? Nếu muốn content-key, hãy đề xuất value object bất biến.
+**Exercise 6 — Map keys:** Insert `new int[]{1,2}` into a `HashMap<int[],String>` as a key, then look it up with a new array having the same contents. Why is it not found? If a content-key is desired, propose an immutable value object.
 
-**Bài 7 — Hash:** Với hai `Object[]` chứa các mảng con giống nhau, kiểm tra `Arrays.deepHashCode` bằng nhau. Vì sao không được dùng `hashA==hashB` thay cho `Objects.deepEquals(a,b)`?
+**Exercise 7 — Hashing:** Given two `Object[]` arrays containing matching sub-arrays, check that `Arrays.deepHashCode` values match. Why must `hashA==hashB` not be used in place of `Objects.deepEquals(a,b)`?
 
-**Bài 8 — Floating edge:** Dự đoán kết quả khi so `double[]{Double.NaN,+0.0}` với bản giống hệt, rồi với `double[]{Double.NaN,-0.0}`. Vì sao dùng `==` với mỗi leaf có thể cho một semantics khác?
+**Exercise 8 — Floating-point edge cases:** Predict the outcome when comparing `double[]{Double.NaN,+0.0}` against an identical copy, and then against `double[]{Double.NaN,-0.0}`. Why can using `==` on each leaf yield different semantics?
 
-**Bài 9 — Chu trình:** Tạo một `Object[]` tự tham chiếu để nhận diện nguy cơ, nhưng **không chạy so sánh sâu hai chu trình khác nhau** trong chương trình production. Viết giả mã comparator có tập cặp tham chiếu đã thăm và xác định tiêu chuẩn tương đương cần thiết.
+**Exercise 9 — Cycles:** Create a self-referencing `Object[]` to observe the hazard, while **not running deep comparison of two different cycles** in a production program. Write pseudocode for a comparator with a visited reference-pair set and define the required equivalence criterion.
 
-**Bài 10 — API review:** Một phương thức public nhận `Object payload` từ người dùng và gọi `Objects.deepEquals(payload, expected)`. Liệt kê câu hỏi về kiểu dữ liệu, mutability, giới hạn kích thước, chu trình và hợp đồng `equals` của non-array leaves trước khi coi so sánh ấy là đủ.
+**Exercise 10 — API review:** A public method accepts `Object payload` from users and calls `Objects.deepEquals(payload, expected)`. List questions about data types, mutability, size limits, cycles, and the `equals` contract of non-array leaves before considering that comparison sufficient.
 
-### Checklist khi sử dụng trong code thật
+### Checklist when using in production code
 
-- [ ] Đã xác định dữ liệu có thật sự là mảng lồng nhau, không phải List/Map hoặc POJO.
-- [ ] Đã chọn `Objects.deepEquals` hay `Arrays.deepEquals` đúng với kiểu top-level.
-- [ ] Đã hiểu `int[][]` là `Object[]` nhưng `int[]` không phải `Object[]`.
-- [ ] Có test cho null, rỗng, khác shape, khác leaf value, khác primitive type.
-- [ ] Có test cho `String[]` và các object leaf có `equals` riêng.
-- [ ] Không mặc định deep comparison tự xử lý các collection chứa array.
-- [ ] Không dùng array làm key theo nội dung nếu chưa có wrapper với equals/hashCode phù hợp.
-- [ ] Không suy rằng hash bằng nhau là bằng nhau sâu.
-- [ ] Không dùng `deepToString` như comparator.
-- [ ] Có chính sách cho dữ liệu cyclic, quá sâu/quá lớn hoặc bị mutate đồng thời.
-- [ ] Không thay thế deep comparison bằng “so string” hay một phép cast không hợp lệ.
-- [ ] Đã chạy ví dụ trên JDK được hỗ trợ và kiểm tra stdout.
+- [ ] Verified that the data is genuinely nested arrays, not List/Map or POJOs.
+- [ ] Selected `Objects.deepEquals` or `Arrays.deepEquals` matching the top-level type.
+- [ ] Understood that `int[][]` is an `Object[]` while `int[]` is not an `Object[]`.
+- [ ] Included tests for null, empty, different shapes, different leaf values, and different primitive types.
+- [ ] Included tests for `String[]` and object leaves with custom `equals`.
+- [ ] Did not assume deep comparison automatically handles collections containing arrays.
+- [ ] Did not use arrays as content keys without a wrapper providing proper equals/hashCode.
+- [ ] Did not infer deep equality from equal hashes.
+- [ ] Did not use `deepToString` as a comparator.
+- [ ] Established policies for cyclic, overly deep/large, or concurrently mutated data.
+- [ ] Did not replace deep comparison with "string comparison" or an invalid cast.
+- [ ] Ran examples on a supported JDK and checked stdout.
 
-## Tài liệu chính thức vẫn áp dụng
+## Official documentation that still applies
 
-- [Java SE 17 — `java.util.Objects` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): `deepEquals(Object,Object)`, `equals` và null semantics.
-- [Java SE 17 — `java.util.Arrays` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Arrays.html): `deepEquals(Object[],Object[])`, các overload `equals`/`hashCode`, `deepHashCode` và `deepToString`; chú ý lưu ý về mảng chứa chu trình.
-- [Java Language Specification 17 — Arrays, Chapter 10](https://docs.oracle.com/javase/specs/jls/se17/html/jls-10.html): loại mảng, mảng nhiều chiều và quan hệ giữa mảng nguyên thủy với mảng tham chiếu.
-- [Java Language Specification 17 — `4.3 Reference Types and Values](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.3): mảng là kiểu tham chiếu, ý nghĩa của giá trị tham chiếu.
-- [Java SE 17 — `java.util.List` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): hợp đồng `List.equals` để hiểu vì sao `List<int[]>` không được deep compare như array.
-- [Java SE 17 — `java.util.Map` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html): `Map.equals` và hợp đồng key/value.
+- [Java SE 17 — `java.util.Objects` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): `deepEquals(Object,Object)`, `equals`, and null semantics.
+- [Java SE 17 — `java.util.Arrays` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Arrays.html): `deepEquals(Object[],Object[])`, `equals`/`hashCode` overloads, `deepHashCode`, and `deepToString`; note the caveat regarding arrays containing cycles.
+- [Java Language Specification 17 — Arrays, Chapter 10](https://docs.oracle.com/javase/specs/jls/se17/html/jls-10.html): array types, multidimensional arrays, and the relationship between primitive arrays and reference arrays.
+- [Java Language Specification 17 — `4.3 Reference Types and Values](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.3): arrays as reference types, meaning of reference values.
+- [Java SE 17 — `java.util.List` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): `List.equals` contract to understand why `List<int[]>` is not deep-compared like arrays.
+- [Java SE 17 — `java.util.Map` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html): `Map.equals` and key/value contracts.
 
-**Tóm lại:** `Objects.deepEquals` là lựa chọn tốt khi bạn muốn **so sánh nội dung của mảng lồng nhau**, kể cả mảng chứa primitive arrays và `null`. Nó không biến Java thành ngôn ngữ có deep equality mặc định cho mọi List, Map hoặc object graph. Luôn xác định ranh giới array, phân biệt equality với hashing và chú ý đến shape, mutation, chu trình cùng hợp đồng kiểu dữ liệu trước khi áp dụng.
+**In summary:** `Objects.deepEquals` is a solid choice when you want to **compare the contents of nested arrays**, including arrays containing primitive arrays and `null`. It does not turn Java into a language with default deep equality for every List, Map, or object graph. Always identify array boundaries, distinguish equality from hashing, and pay attention to shape, mutation, cycles, and data-type contracts before applying it.

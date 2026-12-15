@@ -1,16 +1,16 @@
-# Khả năng chắc chắn khớp sau return hoặc throw — phạm vi biến mẫu instanceof
+# Definite Matching After `return` or `throw` — `instanceof` Pattern Variable Scope
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Java, type pattern của `instanceof` có thể vừa kiểm tra kiểu runtime, vừa ràng buộc một biến có kiểu cụ thể: `value instanceof String text`. Nhưng **khai báo được biến không đồng nghĩa biến đó được sử dụng ở mọi dòng phía sau**. Phạm vi của pattern variable tuân theo **luồng điều khiển** (*flow scoping*): chỉ tại những điểm mà compiler biết chắc pattern đã khớp (*definitely matched*), tên biến mới được phép xuất hiện.
+In Java, an `instanceof` type pattern can both check a runtime type and bind a variable of a specific type: `value instanceof String text`. However, **declaring a variable does not mean that variable can be used on every subsequent line**. Pattern variable scope follows **control flow** (*flow scoping*): only at points where the compiler is certain the pattern has matched (*definitely matched*) is the variable name allowed to appear.
 
-Bài này tập trung vào một trường hợp rất hữu ích: sau câu `if` kiểm tra **điều kiện không khớp**, nếu nhánh này chắc chắn `return` hoặc `throw`, thì các lệnh phía sau `if` chỉ có thể được chạy khi pattern **đã khớp**. Bạn sẽ hiểu cơ chế, áp dụng guard clause, phân biệt nhánh thực sự không thể kết thúc bình thường với nhánh có thể đi tiếp, và nhận diện các lỗi biên dịch liên quan.
+This lesson focuses on a very useful case: after an `if` statement checking a **non-matching condition**, if that branch definitely executes `return` or `throw`, then statements after the `if` can run only when the pattern **has matched**. You will understand the mechanism, apply guard clauses, distinguish branches that truly cannot complete normally from branches that can continue, and recognize related compile errors.
 
-Kiến thức ở đây dựa trên cú pháp **pattern matching for `instanceof` chính thức từ Java 16**, vẫn áp dụng trong Java hiện đại. Mã thực hành dùng **JDK 17 trở lên**, không cần `--enable-preview` hoặc cơ chế preview đã cũ của Java 14.
+This knowledge is based on **pattern matching for `instanceof` finalized in Java 16**, which still applies in modern Java. Hands-on code uses **JDK 17 or newer**, without needing `--enable-preview` or outdated Java 14 preview flags.
 
-## 1. Mẫu instanceof tạo ra bằng chứng khớp kiểu
+## 1. The `instanceof` Pattern Produces Proof of Type Match
 
-Cách viết truyền thống trong một method:
+Traditional style inside a method:
 
 ```java
 Object value = "Java";
@@ -20,7 +20,7 @@ if (value instanceof String) {
 }
 ```
 
-Cách viết dùng type pattern:
+Style using a type pattern:
 
 ```java
 Object value = "Java";
@@ -29,17 +29,17 @@ if (value instanceof String text) {
 }
 ```
 
-Biểu thức `value instanceof String text` làm các việc:
+The expression `value instanceof String text` does the following:
 
-1. Kiểm tra tham chiếu runtime có khớp kiểu `String` hay không.
-2. Khi khớp, ràng buộc tên `text` với chính tham chiếu đã kiểm tra, dưới kiểu `String`.
-3. Cho phép dùng `text` tại những vị trí mà phân tích luồng chắc chắn biết mẫu đã khớp, không cần thêm `(String) value`.
+1. Checks whether the runtime reference matches type `String`.
+2. When matched, binds the name `text` to the tested reference, with type `String`.
+3. Allows using `text` at locations where flow analysis knows for certain the pattern matched, without adding `(String) value`.
 
-Nếu `value` là `null` hoặc một đối tượng không phải `String`, phép thử `instanceof String` trả `false`. Không có biến `text` hợp lệ trên đường sai. Việc pattern khớp **không tự làm sạch chuỗi, kiểm tra chuỗi rỗng, sao chép đối tượng hay chuyển đổi String thành số**; các bước đó là trách nhiệm của code nghiệp vụ.
+If `value` is `null` or an object that is not a `String`, `instanceof String` returns `false`. There is no valid `text` variable on the false path. Matching the pattern **does not automatically trim strings, check for empty strings, copy objects, or parse Strings into numbers**; those steps are the responsibility of business code.
 
-## 2. Vì sao sau if bình thường chưa chắc dùng được biến?
+## 2. Why Isn't the Variable Automatically Usable After a Normal `if`?
 
-Xem đoạn **cố ý sai khi biên dịch**:
+Consider this **intentionally non-compiling snippet**:
 
 ```java
 static int broken(Object input) {
@@ -50,14 +50,14 @@ static int broken(Object input) {
 }
 ```
 
-Có hai đường tới câu `return text.length()`:
+There are two paths reaching `return text.length();`:
 
-- Input là `String`: pattern khớp, nhánh `if` chạy, nhưng sau đó chương trình tiếp tục.
-- Input không phải `String`: nhánh `if` bị bỏ qua và chương trình **vẫn tiếp tục**.
+- Input is a `String`: the pattern matches, the `if` branch runs, and then execution continues.
+- Input is not a `String`: the `if` branch is skipped and execution **still continues**.
 
-Vì tồn tại đường thứ hai, compiler không thể kết luận `text` đã được ràng buộc. Việc `text` “đã được khai báo” ở phần điều kiện không đủ; **vị trí sử dụng phải được bảo đảm bởi mọi đường chạy có thể đến đó**.
+Because the second path exists, the compiler cannot conclude `text` has been bound. Having `text` "declared" in the condition is not enough; **the point of use must be guaranteed by every execution path that can reach it**.
 
-Hình dung bằng luồng:
+Visualized as a flow:
 
 ```text
 input instanceof String text ?
@@ -70,14 +70,14 @@ input instanceof String text ?
         +---+--+
             |
       return text.length()
-      (KHÔNG AN TOÀN)
+      (UNSAFE)
 ```
 
-Giải pháp đơn giản là chỉ dùng `text` trong nhánh đúng, hoặc **loại trừ nhánh sai** trước khi dùng biến ở phần còn lại của method.
+The simple solution is to use `text` only in the true branch, or **eliminate the false branch** before using the variable in the rest of the method.
 
-## 3. Guard clause với return: nhánh sai không thể đi tiếp
+## 3. Guard Clause with `return`: The Unmatched Branch Cannot Continue
 
-Đây là cú pháp **hợp lệ**, vì câu `return` trực tiếp chấm dứt lời gọi method trên đường pattern không khớp:
+This syntax is **valid**, because `return` directly terminates the method call on the path where the pattern does not match:
 
 ```java
 static String trimOrDash(Object input) {
@@ -85,33 +85,33 @@ static String trimOrDash(Object input) {
         return "-";
     }
 
-    // Chỉ đến đây khi input instanceof String text đã đúng.
+    // Reached only when input instanceof String text was true.
     return text.strip();
 }
 ```
 
-Phân tích từng bước:
+Step-by-step analysis:
 
-1. `input instanceof String text` khớp nếu input là `String`.
-2. Toán tử `!` đảo kết quả: `!(...)` **đúng** khi pattern gốc **không khớp**.
-3. Nếu nhánh không khớp được chọn, `return "-"` thoát khỏi method ngay; không có đường nào từ nhánh này tới dòng `text.strip()`.
-4. Nếu điều kiện phủ định sai, tức pattern gốc đúng, chương trình bỏ qua nhánh `if` và đi thẳng tới dòng cuối.
-5. Vì mọi đường có thể đến `return text.strip()` đều đã khớp, compiler cho phép dùng `text` **sau câu `if`**, ngay trong phần còn lại của block chứa nó.
+1. `input instanceof String text` matches if input is a `String`.
+2. The `!` operator flips the result: `!(...)` is **true** when the underlying pattern **does not match**.
+3. If the non-matching branch is taken, `return "-"` exits the method immediately; there is no path from this branch to `text.strip()`.
+4. If the negated condition is false, meaning the underlying pattern is true, the program skips the `if` branch and proceeds straight to the last line.
+5. Because every path able to reach `return text.strip()` has matched, the compiler allows using `text` **after the `if` statement**, throughout the remainder of the enclosing block.
 
-Ví dụ: `trimOrDash("  A  ")` trả `"A"`; `trimOrDash(7)` và `trimOrDash(null)` trả `"-"`. Với chuỗi toàn khoảng trắng, `strip()` trả chuỗi rỗng; ở đây không có quy tắc bổ sung để đổi chuỗi rỗng thành `"-"`.
+For example: `trimOrDash("  A  ")` returns `"A"`; `trimOrDash(7)` and `trimOrDash(null)` return `"-"`. For a whitespace-only string, `strip()` returns an empty string; there is no extra rule here turning an empty string into `"-"`.
 
-### Điều kiện cốt lõi theo JLS
+### Core Condition According to the JLS
 
-Trong trường hợp `if (e) S` **không có `else`**, pattern variable có thể được đưa vào phạm vi sau cả câu `if` khi:
+In the case of `if (e) S` **with no `else`**, a pattern variable can be brought into scope after the entire `if` statement when:
 
-- Biến được biểu thức điều kiện `e` giới thiệu trên **đường điều kiện sai** (ví dụ phủ định `!(input instanceof String text)`); và
-- Câu lệnh/thân nhánh `S` **không thể hoàn thành bình thường** (*cannot complete normally*), chẳng hạn chỉ có `return` hợp lệ hoặc `throw` trực tiếp trên tất cả đường của nhánh.
+- The variable is introduced by condition expression `e` on the **false condition path** (e.g., negated `!(input instanceof String text)`); and
+- The branch statement/body `S` **cannot complete normally**, for example containing only a valid `return` or direct `throw` along every path of the branch.
 
-Sự kết hợp này là chìa khóa: nếu nhánh sai có khả năng đi tiếp, compiler sẽ không công nhận `text` ở đoạn sau `if`. Nếu phủ định bị bỏ đi, `return` chỉ thoát trên đường **khớp**, và đường **không khớp** vẫn đi tiếp — biến cũng không được dùng phía sau.
+This combination is key: if the unmatched branch can continue, the compiler will not recognize `text` after `if`. If negation is omitted, `return` exits only on the **matching** path, and the **non-matching** path still continues — so the variable cannot be used afterward either.
 
-## 4. Guard clause với throw: chỉ giá trị hợp lệ mới đi tiếp
+## 4. Guard Clause with `throw`: Only Valid Values Proceed
 
-`throw` trực tiếp cũng khiến nhánh kiểm tra sai không thể hoàn thành bình thường:
+A direct `throw` also prevents the failed-check branch from completing normally:
 
 ```java
 static int requireTextLength(Object input) {
@@ -122,22 +122,22 @@ static int requireTextLength(Object input) {
 }
 ```
 
-Khi input là `"abc"`, pattern khớp và trả `3`. Khi input là `42` hoặc `null`, nhánh sai ném `IllegalArgumentException`; dòng `return text.length()` không được thực thi.
+When input is `"abc"`, the pattern matches and returns `3`. When input is `42` or `null`, the unmatched branch throws `IllegalArgumentException`; `return text.length()` does not execute.
 
-Khác biệt giữa hai chính sách:
+Difference between the two policies:
 
-| Guard | Khi không khớp | Khi khớp |
+| Guard | When unmatched | When matched |
 | --- | --- | --- |
-| `return defaultValue;` | Method trả giá trị mặc định | Chạy tiếp với pattern variable có kiểu cụ thể |
-| `throw new IllegalArgumentException(...);` | Method thất bại bằng ngoại lệ | Chạy tiếp với pattern variable có kiểu cụ thể |
+| `return defaultValue;` | Method returns a default value | Continues with a specifically typed pattern variable |
+| `throw new IllegalArgumentException(...);` | Method fails with an exception | Continues with a specifically typed pattern variable |
 
-Cả hai cùng bảo đảm **đường không khớp không thể chạy tiếp**. Chọn `return` khi đầu vào sai được coi là trường hợp thông thường có fallback hợp lệ; chọn `throw` khi đầu vào sai vi phạm contract.
+Both guarantee **the unmatched path cannot continue**. Choose `return` when invalid input is treated as a normal case with a valid fallback; choose `throw` when invalid input violates the contract.
 
-Một ngoại lệ runtime chưa được bắt tại đây làm method kết thúc đột ngột. Nếu có `catch` ở nơi gọi method, ngoại lệ có thể được xử lý **ở nơi gọi**; điều đó không khiến dòng phía sau `throw` trong method này được thực thi.
+An uncaught runtime exception here terminates the method abruptly. If there is a `catch` at the call site, the exception may be handled **in the caller**; that does not cause lines after `throw` in this method to execute.
 
-## 5. Sơ đồ so sánh: return/throw đúng và những đường không đủ bảo đảm
+## 5. Comparison Diagram: Valid `return`/`throw` vs. Paths Without Sufficient Guarantee
 
-### 5.1. Đường hợp lệ: phủ định + chấm dứt nhánh sai
+### 5.1. Valid path: negation + terminating the unmatched branch
 
 ```text
  !(input instanceof String text)
@@ -145,19 +145,19 @@ Một ngoại lệ runtime chưa được bắt tại đây làm method kết th
             +---+---+
            true   false
             |       |
-          return    pattern đã khớp
-       hoặc throw     |
+          return    pattern matched
+        or throw      |
             X         v
                    text.strip()
-                   (HỢP LỆ)
+                   (VALID)
 ```
 
-Dấu `X` đánh dấu đường đã kết thúc, không tới lệnh sau `if`.
+`X` marks a terminated path that does not reach statements after `if`.
 
-### 5.2. Sai: return nằm trên đường đã khớp
+### 5.2. Invalid: `return` placed on the matched path
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 static int wrongDirection(Object input) {
     if (input instanceof String text) {
         return text.length();
@@ -166,26 +166,26 @@ static int wrongDirection(Object input) {
 }
 ```
 
-Khi input **không phải String**, `if` sai, method vẫn đi tới dòng thứ hai; `text` chưa được ràng buộc. Việc nhánh khớp `return` không giúp ích cho đường không khớp.
+When input is **not a String**, `if` is false and the method still reaches the second line; `text` is unbound. Having the matched branch `return` does not help the unmatched path.
 
-### 5.3. Sai: nhánh phủ định có thể hoàn thành bình thường
+### 5.3. Invalid: negated branch can complete normally
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 static int maybeContinue(Object input, boolean strict) {
     if (!(input instanceof String text)) {
         if (strict) {
             throw new IllegalArgumentException("expected String");
         }
-        // strict=false: vẫn có đường đi tiếp.
+        // strict=false: a path still continues.
     }
     return text.length(); // ERROR.
 }
 ```
 
-Không đủ khi *một phần* nhánh sai có `throw` hoặc `return`. Compiler phải có bằng chứng **mọi đường** mà nhánh kiểm tra sai thực hiện đều không kết thúc bình thường.
+It is not enough for *part* of the unmatched branch to have `throw` or `return`. The compiler must have proof that **every path** the unmatched branch can take fails to complete normally.
 
-Phiên bản sửa có thể viết:
+A fixed version can be written:
 
 ```java
 static int alwaysReject(Object input) {
@@ -196,25 +196,25 @@ static int alwaysReject(Object input) {
 }
 ```
 
-### 5.4. Sai: gọi phương thức vốn luôn throw nhưng compiler không chứng minh được
+### 5.4. Invalid: calling a method that always throws, which the compiler cannot prove
 
 ```java
-// Ví dụ CỐ Ý SAI:
+// INTENTIONALLY INVALID example:
 static void fail() {
     throw new IllegalArgumentException("rejected");
 }
 
 static int unsafe(Object input) {
     if (!(input instanceof String text)) {
-        fail(); // Chỉ là một lời gọi method có kiểu trả về void.
+        fail(); // Just a method invocation statement with void return type.
     }
-    return text.length(); // ERROR: nhánh if có thể hoàn thành bình thường.
+    return text.length(); // ERROR: the if branch can complete normally.
 }
 ```
 
-Con người đọc thân `fail()` biết nó luôn ném ngoại lệ. Nhưng đối với quy tắc **khả năng hoàn thành bình thường** tại vị trí này, một *method invocation statement* không được xem là không thể hoàn thành bình thường chỉ vì bạn biết hoặc kỳ vọng phương thức được gọi luôn ném. Compiler không sử dụng phân tích toàn chương trình kiểu “hàm này luôn throw” để đưa pattern variable ra ngoài `if`.
+A human reading `fail()`'s body knows it always throws an exception. However, for the **cannot complete normally** rule here, a *method invocation statement* is not treated as unable to complete normally just because you know or expect the called method always throws. The compiler does not perform whole-program analysis like "this function always throws" to bring a pattern variable out of `if`.
 
-Hãy dùng `throw` trực tiếp, dùng `return` thích hợp, hoặc tái cấu trúc điều kiện để phạm vi đúng theo quy tắc ngôn ngữ. Ví dụ nếu muốn tận dụng helper tạo đối tượng ngoại lệ, có thể dùng `throw reject(input);` khi helper **trả về exception**:
+Use `throw` directly, use an appropriate `return`, or restructure the condition so scope obeys language rules. For example, if you want to leverage a helper that constructs the exception object, you can use `throw reject(input);` when the helper **returns the exception**:
 
 ```java
 static IllegalArgumentException reject(Object value) {
@@ -223,41 +223,41 @@ static IllegalArgumentException reject(Object value) {
 
 static int safe(Object input) {
     if (!(input instanceof String text)) {
-        throw reject(input); // Chính statement này là throw.
+        throw reject(input); // This statement itself is throw.
     }
     return text.length();
 }
 ```
 
-Hai method trong đoạn sửa **chỉ là đoạn mã thuộc cùng một class**, không có `main` độc lập. Lưu ý nếu helper `reject` tự ném trước khi trả về, đường sai vẫn kết thúc đột ngột; dù thế quy tắc phạm vi được xác lập bởi câu `throw` tường minh, không phụ thuộc đoán hành vi nội bộ của helper.
+The two methods in the fixed snippet **are just code inside the same class**, without a standalone `main`. Note that if the `reject` helper throws before returning, the error path still terminates abruptly; even so, the scoping rule is established by the explicit `throw` statement, not by guessing the helper's internal behavior.
 
-## 6. Khi không có phủ định nhưng else chắc chắn throw
+## 6. No Negation, Yet `else` Definitely Throws
 
-Cấu trúc `if/else` cũng có thể cho phép sử dụng biến sau câu điều kiện:
+An `if/else` structure can also make a variable usable after the conditional statement:
 
 ```java
 static String lowercaseOrFail(Object input) {
     if (input instanceof String text) {
-        // Đường khớp có thể hoàn thành bình thường.
+        // Matched path can complete normally.
     } else {
         throw new IllegalArgumentException("String required");
     }
 
-    // Đường không khớp đã throw, nên text chắc chắn khớp.
+    // Unmatched path threw, so text definitely matched.
     return text.toLowerCase(java.util.Locale.ROOT);
 }
 ```
 
-Nhánh `then` chạy khi pattern khớp, có thể đi tiếp; nhánh `else` không khớp nhưng **không thể đi tiếp** do `throw`. Sau `if/else`, mọi đường còn sống đều là đường có biến `text` được ràng buộc.
+The `then` branch runs when the pattern matches and can continue; the `else` branch does not match and **cannot continue** due to `throw`. After `if/else`, all live paths are paths where `text` is bound.
 
-Đây là một lựa chọn đúng, nhưng nếu nhánh `then` không cần hành động gì thì dạng phủ định + guard clause ở mục 3–4 thường ngắn và rõ hơn.
+This is a valid option, though if the `then` branch has nothing to do, the negated + guard clause form in sections 3–4 is usually shorter and clearer.
 
-### Nếu else có return thay vì throw?
+### What if `else` has `return` instead of `throw`?
 
 ```java
 static String uppercaseOrDash(Object input) {
     if (input instanceof String text) {
-        // Đường thành công đi tiếp.
+        // Success path continues.
     } else {
         return "-";
     }
@@ -265,15 +265,15 @@ static String uppercaseOrDash(Object input) {
 }
 ```
 
-Cũng hợp lệ: nhánh không khớp `return` ra khỏi method. **Không có giới hạn bắt buộc** rằng phải viết phủ định `!` để có flow scoping sau một câu `if`; điều quyết định là cấu trúc **đường thành công đi tiếp, đường thất bại kết thúc**.
+Also valid: the unmatched branch executes `return` out of the method. **There is no mandatory restriction** that you must write `!` to get flow scoping after an `if` statement; what decides is the structure **success path continues, failure path terminates**.
 
-Lưu ý các đoạn ví dụ nhỏ chỉ độc lập ở mức phương thức: đặt chúng trong một class trước khi biên dịch. Ví dụ đầy đủ có `main` nằm ở mục 8.
+Note that small example snippets are standalone only at the method level: place them inside a class before compiling. A complete example with `main` is in section 8.
 
-## 7. Kết hợp kiểm tra kiểu với validation sau guard
+## 7. Combining Type Checks with Validation After the Guard
 
-Pattern matching xác nhận **kiểu**, không tự xác nhận các điều kiện nghiệp vụ như chuỗi không trắng hoặc có độ dài tối thiểu.
+Pattern matching verifies the **type**, not business rules such as non-blank strings or minimum length.
 
-### 7.1. Dùng hai guard clauses
+### 7.1. Using two guard clauses
 
 ```java
 static String requireCode(Object input) {
@@ -288,11 +288,11 @@ static String requireCode(Object input) {
 }
 ```
 
-- Guard thứ nhất khiến `text` chắc chắn đã ràng buộc ở phần sau.
-- Guard thứ hai kiểm tra nội dung *sau* khi kiểu đã được xác nhận.
-- Đây là cách dễ mở rộng nếu mỗi bước validation cần thông điệp lỗi riêng.
+- The first guard ensures `text` is definitely bound afterward.
+- The second guard checks content *after* the type has been confirmed.
+- This is easy to extend if each validation step needs its own error message.
 
-### 7.2. Dùng && trong type pattern, rồi phủ định cả điều kiện
+### 7.2. Using `&&` in the type pattern, then negating the whole condition
 
 ```java
 static int lengthAtLeastThree(Object input) {
@@ -303,11 +303,11 @@ static int lengthAtLeastThree(Object input) {
 }
 ```
 
-`&&` chỉ gọi `text.length()` khi `input instanceof String text` đúng. Nếu pattern sai hoặc độ dài nhỏ hơn 3, phủ định đúng và guard ném ngoại lệ. Khi chương trình đến dòng cuối, biểu thức `instanceof` đã khớp chắc chắn và điều kiện độ dài cũng đã thỏa.
+`&&` calls `text.length()` only when `input instanceof String text` is true. If the pattern fails or length is less than 3, the negation is true and the guard throws an exception. When execution reaches the final line, `instanceof` has definitely matched and the length requirement is satisfied.
 
-Nếu input là `null` hoặc kiểu khác, vế phải `text.length()` không được đánh giá. Đây là lợi ích của **short-circuit evaluation** và bằng chứng khớp kiểu theo luồng.
+If input is `null` or another type, the RHS `text.length()` is not evaluated. This is a benefit of **short-circuit evaluation** and flow-based match proof.
 
-### 7.3. Cấu trúc || có thể đúng khi biến đã được bảo đảm ở vế phải
+### 7.3. An `||` construct can be valid when the variable is guaranteed on the RHS
 
 ```java
 static String nonBlank(Object input) {
@@ -318,24 +318,24 @@ static String nonBlank(Object input) {
 }
 ```
 
-Điều kiện đầu tiên là `!(input instanceof String text)`. Với `||`, chỉ khi vế trái **sai**, Java mới đánh giá `text.isBlank()`. Điều đó chứng minh pattern gốc **đúng** trước khi gọi phương thức trên `text`.
+The first condition is `!(input instanceof String text)`. With `||`, Java evaluates `text.isBlank()` only when the LHS is **false**. That proves the underlying pattern was **true** before calling a method on `text`.
 
-Nếu cả biểu thức `||` **sai** và nhánh throw bị bỏ qua, `text` đã khớp và không trắng, nên `return text.strip()` hợp lệ.
+If the whole `||` expression is **false** and the throw branch is skipped, `text` matched and is non-blank, so `return text.strip()` is valid.
 
-So sánh với cách viết **cố ý sai**:
+Compare with the **intentionally invalid** style:
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (input instanceof String text || text.isBlank()) {
     System.out.println("ok");
 }
 ```
 
-Ở ví dụ sai, vế phải được đánh giá **khi pattern gốc không khớp**. Không có bằng chứng `text` tồn tại, nên compiler từ chối.
+In the invalid example, the RHS is evaluated **when the underlying pattern did not match**. There is no proof `text` exists, so the compiler rejects it.
 
-## 8. Chương trình Java 17+ hoàn chỉnh
+## 8. Complete Java 17+ Program
 
-Lưu toàn bộ ví dụ sau thành **`PatternGuardFlowDemo.java`**. Chương trình sử dụng `return`, `throw`, `else` và điều kiện ngắn mạch để làm rõ chính xác khi nào pattern variable có phạm vi.
+Save the entire example below as **`PatternGuardFlowDemo.java`**. The program uses `return`, `throw`, `else`, and short-circuit conditions to make clear exactly when a pattern variable is in scope.
 
 ```java
 import java.util.Locale;
@@ -453,16 +453,16 @@ public final class PatternGuardFlowDemo {
 }
 ```
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
-Trong thư mục chứa `PatternGuardFlowDemo.java`, dùng JDK 17 hoặc mới hơn:
+In the directory containing `PatternGuardFlowDemo.java`, use JDK 17 or newer:
 
 ```bash
 javac --release 17 PatternGuardFlowDemo.java
 java PatternGuardFlowDemo
 ```
 
-**Stdout mong đợi chính xác theo thứ tự:**
+**Exact expected stdout in order:**
 
 ```text
 normalize text = TEXT:JAVA
@@ -479,45 +479,45 @@ min length = 4
 bad length = min length 3
 ```
 
-### Giải thích các đường chạy quan trọng
+### Explanation of Key Execution Paths
 
-1. `normalize` dùng **phủ định + return**. Sau guard, `text` chắc chắn là `String`. Với `Integer` hoặc `null`, method đã trả `NOT_TEXT`, không thể chạy vào `strip()`.
-2. `requireLength` dùng **phủ định + throw**. Với `"abc"`, trả `3`; với `7`, ném exception trước khi có thể sử dụng biến chưa khớp.
-3. `requireNonBlank` kiểm tra bằng `||` đúng hướng: vế phải `text.isBlank()` chỉ chạy khi đầu vào là `String`. Nếu bất kỳ kiểm tra nào thất bại, nhánh `throw` chấm dứt method.
-4. `lowercaseViaElse` minh họa `if/else`: nhánh không khớp `throw`, nhánh khớp có thể hoàn thành bình thường; sau câu `if`, `text` được phép dùng.
-5. `requireMinLength` kiểm tra `instanceof` kết hợp `&&`, phủ định toàn biểu thức, rồi `throw` nếu không đạt. Khi đến `return text.length()`, compiler có bằng chứng kiểu đã khớp và độ dài đạt yêu cầu.
-6. Các lệnh `check(...)` ném `AssertionError` nếu kết quả hợp lệ sai. Các `try/catch` dùng kiểm tra rằng lỗi thực tế là `IllegalArgumentException` được mong đợi; nếu một ca sai bất ngờ không ném ngoại lệ, chương trình ném `AssertionError` thay vì âm thầm cho qua.
+1. `normalize` uses **negation + return**. After the guard, `text` is definitely a `String`. For `Integer` or `null`, the method already returned `NOT_TEXT` and cannot reach `strip()`.
+2. `requireLength` uses **negation + throw**. For `"abc"`, it returns `3`; for `7`, it throws before any unmatched variable can be used.
+3. `requireNonBlank` checks with `||` in the right direction: the RHS `text.isBlank()` runs only when input is a `String`. If either check fails, the `throw` branch ends the method.
+4. `lowercaseViaElse` demonstrates `if/else`: the unmatched branch executes `throw`, while the matched branch can complete normally; after the `if`, `text` is allowed.
+5. `requireMinLength` checks `instanceof` combined with `&&`, negates the whole expression, and throws if unmet. When reaching `return text.length()`, the compiler has proof the type matched and the length requirement holds.
+6. The `check(...)` calls throw `AssertionError` if valid results are wrong. The `try/catch` blocks verify the actual failure is the expected `IllegalArgumentException`; if an invalid case unexpectedly fails to throw, the program throws `AssertionError` rather than silently passing.
 
-**Lưu ý phiên bản:** `--release 17` áp dụng cú pháp và API Java 17 khi biên dịch bằng JDK hỗ trợ cờ đó. Để xác minh runtime tại dự án, chạy bằng `java` từ runtime mục tiêu, không chỉ nhìn vào lệnh biên dịch.
+**Version note:** `--release 17` enforces Java 17 syntax and APIs when compiling with a JDK that supports that flag. To verify runtime behavior in a project, run with `java` from the target runtime, not only by checking the compile command.
 
-## 9. Bảng kiểm “có chắc chắn khớp sau if?”
+## 9. Reference Table: "Definitely Matched After `if`?"
 
-| Cấu trúc | Dùng biến sau if? | Vì sao |
+| Construct | Use variable after `if`? | Why |
 | --- | --- | --- |
-| `if (o instanceof String s) { ... }` | **Không được mặc định** | Nhánh điều kiện sai có thể đi tiếp |
-| `if (!(o instanceof String s)) return "-";` | **Có** | Đường không khớp chấm dứt bằng `return` |
-| `if (!(o instanceof String s)) throw new IllegalArgumentException();` | **Có** | Đường không khớp chấm dứt bằng `throw` |
-| `if (!(o instanceof String s)) { if (strict) throw ...; }` | **Không** | Có đường `strict == false` đi tiếp |
-| `if (!(o instanceof String s)) reject();` | **Không mặc định** | Lời gọi `void` có thể hoàn thành bình thường theo phân tích compiler |
-| `if (o instanceof String s) return s;` | **Không** | Đường không khớp mới là đường đi tiếp |
-| `if (o instanceof String s) { } else { throw ...; }` | **Có** | Nhánh khớp đi tiếp, nhánh sai chấm dứt |
-| `if (!(o instanceof String s) || s.isBlank()) throw ...;` | **Có** | RHS chỉ được xét khi pattern khớp; thất bại sẽ throw |
-| `if (!(o instanceof String s && s.length() >= 3)) throw ...;` | **Có** | Nếu đi tiếp, toàn điều kiện gốc đúng |
+| `if (o instanceof String s) { ... }` | **Cannot assume** | The false branch can continue |
+| `if (!(o instanceof String s)) return "-";` | **Yes** | The unmatched path terminates with `return` |
+| `if (!(o instanceof String s)) throw new IllegalArgumentException();` | **Yes** | The unmatched path terminates with `throw` |
+| `if (!(o instanceof String s)) { if (strict) throw ...; }` | **No** | The `strict == false` path continues |
+| `if (!(o instanceof String s)) reject();` | **Not by default** | A `void` call can complete normally under compiler analysis |
+| `if (o instanceof String s) return s;` | **No** | The unmatched path is the one that continues |
+| `if (o instanceof String s) { } else { throw ...; }` | **Yes** | Matched path continues, unmatched branch terminates |
+| `if (!(o instanceof String s) || s.isBlank()) throw ...;` | **Yes** | RHS is checked only when pattern matches; failure throws |
+| `if (!(o instanceof String s && s.length() >= 3)) throw ...;` | **Yes** | If execution continues, the whole original condition is true |
 
-Trong bảng, dấu `...` là chỗ rút gọn minh họa. Khi kiểm tra một chương trình thật, cần xét toàn bộ nội dung nhánh; một nhánh có thêm điều kiện hoặc đường đi tiếp có thể thay đổi kết quả phân tích. Ví dụ `return` trong một `if` con mà các đường còn lại rơi ra cuối block **không đủ** để bảo đảm.
+In the table, `...` is an illustrative abbreviation. When analyzing a real program, inspect the entire branch body; an extra condition or continuation path can change the analysis result. For example, a `return` inside a nested `if` while other paths fall out of the end of the block **is insufficient**.
 
-## 10. Lưu ý tinh tế về “không thể hoàn thành bình thường”
+## 10. Subtle Notes on "Cannot Complete Normally"
 
-### 10.1. Compiler chứng minh theo cấu trúc cú pháp và quy tắc JLS
+### 10.1. The compiler proves it from syntax structure and JLS rules
 
-Một lời gọi hàm mà bạn *biết trong thực tế* luôn ném ngoại lệ vẫn không đồng nghĩa với một câu `throw` tường minh khi kiểm tra phạm vi pattern variable. Compiler không phân tích mọi implementation của các method được gọi để suy ra chúng không bao giờ trả về.
+A function call that you *know in practice* always throws an exception is still not equivalent to an explicit `throw` when checking pattern variable scope. The compiler does not analyze every implementation of called methods to deduce they never return.
 
-Tương tự, lời gọi `System.exit(...)` không phải cách thay thế đáng tin cho `return`/`throw` nhằm mở rộng phạm vi pattern variable. Nó là lời gọi method; đừng dùng cả trong logic kiểm chứng này vì nó dừng quá trình Java và gây khó test.
+Similarly, calling `System.exit(...)` is not a reliable substitute for `return`/`throw` to extend pattern variable scope. It is a method call; avoid using it in such validation logic anyway because it stops the JVM process and makes testing difficult.
 
-### 10.2. Catch bên trong nhánh có thể khiến đường sai đi tiếp
+### 10.2. A `catch` inside the branch can let the unmatched path continue
 
 ```java
-// MÃ CỐ Ý SAI:
+// INTENTIONALLY INVALID CODE:
 static int caughtInside(Object input) {
     if (!(input instanceof String text)) {
         try {
@@ -526,15 +526,15 @@ static int caughtInside(Object input) {
             System.out.println("ignored");
         }
     }
-    return text.length(); // ERROR: nhánh sai có thể kết thúc bình thường.
+    return text.length(); // ERROR: unmatched branch can complete normally.
 }
 ```
 
-Mặc dù có `throw`, ngoại lệ đã bị bắt **trong chính nhánh đó** và code đi tới cuối block; vì vậy compiler không có bằng chứng rằng đường không khớp đã kết thúc.
+Although `throw` is present, the exception is caught **inside the same branch** and execution reaches the end of the block; thus the compiler has no proof the unmatched path terminated.
 
-Ngược lại, `try/catch` ở **nơi gọi method** không khiến nhánh `throw` bên trong method `requireLength` quay lại lệnh sau guard. Các lời gọi và phạm vi điều khiển phải được xét đúng chỗ.
+Conversely, a `try/catch` **at the method call site** does not make a `throw` branch inside `requireLength` resume at the statement after the guard. Calls and control-flow scope must be analyzed in their proper places.
 
-### 10.3. Phạm vi không vượt qua block bao quanh
+### 10.3. Scope does not escape an enclosing block
 
 ```java
 static void insideBlock(Object input) {
@@ -542,42 +542,42 @@ static void insideBlock(Object input) {
         if (!(input instanceof String text)) {
             return;
         }
-        System.out.println(text.length()); // Hợp lệ.
+        System.out.println(text.length()); // Valid.
     }
-    // text không còn trong scope ở đây.
+    // text is no longer in scope here.
 }
 ```
 
-Dù có `return` từ đường không khớp, pattern variable không biến thành biến toàn cục. Sau khi kết thúc block chứa câu `if`, tên `text` không thể tiếp tục được dùng bên ngoài phạm vi mà quy tắc `6.3` cấp cho nó.
+Even with `return` on the unmatched path, a pattern variable does not become a global variable. After the block containing the `if` statement ends, `text` cannot continue to be used outside the scope granted by rule `6.3`.
 
-### 10.4. Return hoặc throw không tự làm đầu vào hợp lệ
+### 10.4. `return` or `throw` does not automatically make input valid
 
-`input instanceof String text` chỉ xác nhận đối tượng runtime là một `String` khác null. Chuỗi `""` và `"   "` **vẫn khớp** với pattern, nên nếu contract yêu cầu không rỗng/trắng, cần thêm validation. Với generic container, một `List<?>` khớp không chứng minh các phần tử đều là `String`.
+`input instanceof String text` only confirms the runtime object is a non-null `String`. `""` and `"   "` **still match** the pattern, so if the contract requires non-empty/non-blank, additional validation is needed. For generic containers, a matching `List<?>` does not prove its elements are all `String`.
 
-Không biến flow scoping thành lý do bỏ qua validation, dữ liệu biên, hoặc xử lý ngoại lệ đúng theo API.
+Do not turn flow scoping into an excuse to skip validation, boundary checks, or proper API exception handling.
 
-### 10.5. Khác biệt với definite assignment của biến thường
+### 10.5. Difference from definite assignment of regular variables
 
-`definitely matched` áp dụng cho **biến được khai báo qua pattern**; nó có liên hệ về ý tưởng nhưng không đồng nhất hoàn toàn với **definite assignment** của biến cục bộ thông thường. Ví dụ compiler có thể cho phép pattern variable xuất hiện *sau* một câu `if` dù văn bản khai báo ban đầu nằm trong biểu thức điều kiện, bởi vì các quy tắc flow scoping cung cấp bằng chứng trên tất cả đường đến vị trí sử dụng.
+`definitely matched` applies to **variables declared via a pattern**; it is conceptually related to, yet not identical with, **definite assignment** of regular local variables. For instance, the compiler can allow a pattern variable to appear *after* an `if` statement even though its textual declaration is inside the condition expression, because flow scoping rules provide proof along all paths reaching the point of use.
 
-## 11. Lỗi thường gặp và hướng sửa
+## 11. Common Mistakes and How to Fix Them
 
-### Lỗi: return trên đường khớp, vẫn muốn dùng biến ở đường sai
+### Mistake: `return` on the matched path while still trying to use the variable on the unmatched path
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (input instanceof String s) {
     return s;
 }
 System.out.println(s);
 ```
 
-Khi `input` không phải `String`, method vẫn tiếp tục mà chưa có `s`. Hãy dùng `if (!(input instanceof String s)) return ...;` nếu bạn muốn xử lý `s` trong phần còn lại.
+When `input` is not a `String`, the method continues without `s`. Use `if (!(input instanceof String s)) return ...;` if you want to process `s` in the remainder.
 
-### Lỗi: không xử lý toàn bộ đường thất bại
+### Mistake: failing to terminate every path of the failure branch
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (!(input instanceof String s)) {
     if (flag) {
         return "-";
@@ -586,67 +586,67 @@ if (!(input instanceof String s)) {
 return s.strip();
 ```
 
-Nếu `flag` sai, đường không khớp vẫn tới dòng cuối. Phải bảo đảm **mọi nhánh** của điều kiện thất bại kết thúc hoặc xử lý được loại đầu vào không khớp.
+If `flag` is false, the unmatched path still reaches the last line. You must ensure **all branches** of the failure condition terminate or handle the unmatched input type.
 
-### Lỗi: dùng return bên trong lambda và nghĩ đã thoát method ngoài
+### Mistake: using `return` inside a lambda and thinking it exited the outer method
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (!(input instanceof String s)) {
     Runnable task = () -> {
-        return; // Chỉ trở về từ Runnable.run() của lambda.
+        return; // Only returns from the lambda's Runnable.run().
     };
-    task.run(); // Method ngoài vẫn có thể chạy tiếp.
+    task.run(); // Outer method can still continue.
 }
 return s.strip();
 ```
 
-Lệnh `return` trong lambda chỉ kết thúc **lambda**, không phải method đang chứa lambda. Code ở nhánh sai vẫn có thể hoàn thành bình thường, nên không được dùng `s` ở dòng sau `if`.
+A `return` statement inside a lambda only terminates **the lambda**, not the enclosing method. Code in the unmatched branch can still complete normally, so `s` cannot be used after `if`.
 
-### Lỗi: gọi helper throw mà không có câu throw tại đây
+### Mistake: calling a throwing helper without a `throw` statement here
 
 ```java
-// CỐ Ý SAI theo flow scoping:
+// INTENTIONALLY INVALID under flow scoping:
 if (!(input instanceof String s)) {
-    alwaysThrows(); // Compiler không suy ra call này không bao giờ trả về.
+    alwaysThrows(); // Compiler does not infer this call never returns.
 }
 return s.strip();
 ```
 
-Dùng câu `throw` tường minh trong nhánh, hoặc chuyển kết quả helper thành giá trị thích hợp rồi `return`. Đừng dựa trên suy đoán về implementation của helper để làm thay đổi quy tắc phạm vi biến.
+Use an explicit `throw` statement in the branch, or turn the helper result into a value and `return` it. Do not rely on assumptions about a helper's implementation to alter variable scope rules.
 
-### Lỗi: lẫn lộn guard với phép phủ định
+### Mistake: mixing up guards and negation
 
 ```java
 if (!(input instanceof String s)) {
     return "INVALID";
 }
-return s.strip(); // Hợp lệ.
+return s.strip(); // Valid.
 ```
 
-Mẫu này khác hoàn toàn với:
+This pattern is completely different from:
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY INVALID:
 if (input instanceof String s) {
     return "VALID";
 }
 return s.strip();
 ```
 
-Đảo dấu phủ định nhưng giữ vị trí `return` sẽ đảo luôn đường nào có thể tiếp tục; đây là lỗi rất dễ mắc khi refactor code.
+Flipping negation while keeping the `return` location flips which path continues; this is an easy mistake to make when refactoring code.
 
-## 12. Bài thực hành có thể tự kiểm chứng
+## 12. Self-Verifiable Practice Exercise
 
-Tự viết `static String normalizeCode(Object input)` theo yêu cầu:
+Write `static String normalizeCode(Object input)` yourself according to these requirements:
 
-1. Nếu không phải `String` (kể cả `null`), trả `"INVALID_TYPE"` bằng **guard clause với `return`**.
-2. Nếu đúng kiểu, dùng pattern variable phía **sau** guard, gọi `strip()`; nếu rỗng, ném `IllegalArgumentException("blank code")`.
-3. Nếu chuỗi sau `strip()` ngắn hơn 3 ký tự, ném `IllegalArgumentException("code too short")`.
-4. Nếu hợp lệ, trả chữ hoa bằng `toUpperCase(Locale.ROOT)`.
-5. Không dùng cast `(String)`; để compiler chứng minh phạm vi pattern variable.
+1. If not a `String` (including `null`), return `"INVALID_TYPE"` using a **guard clause with `return`**.
+2. If the type matches, use the pattern variable **after** the guard, call `strip()`; if empty, throw `IllegalArgumentException("blank code")`.
+3. If the string after `strip()` is shorter than 3 characters, throw `IllegalArgumentException("code too short")`.
+4. If valid, return uppercase using `toUpperCase(Locale.ROOT)`.
+5. Do not use a `(String)` cast; let the compiler verify pattern variable scope.
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 | --- | --- |
 | `"  java  "` | `"JAVA"` |
 | `"ab"` | `IllegalArgumentException("code too short")` |
@@ -654,22 +654,22 @@ Tự viết `static String normalizeCode(Object input)` theo yêu cầu:
 | `Integer.valueOf(7)`, `new Object()` | `"INVALID_TYPE"` |
 | `null` | `"INVALID_TYPE"` |
 
-Tiếp theo, viết `static int lengthRequired(Object input)` theo **guard clause với `throw`**, dùng `if (!(input instanceof String s)) throw new IllegalArgumentException("expected String");` rồi `return s.length();`.
+Next, write `static int lengthRequired(Object input)` using a **guard clause with `throw`**, with `if (!(input instanceof String s)) throw new IllegalArgumentException("expected String");` followed by `return s.length();`.
 
-Cuối cùng, thử các thay đổi có chủ ý:
+Finally, try deliberate variations:
 
-- Bỏ `!` nhưng vẫn `throw`/`return` ở nhánh khớp rồi dùng `s` sau `if`: dự đoán lỗi scope.
-- Đưa `throw` vào nhánh `if (flag)` con, để nhánh khác rơi ra cuối block: compiler có thể chứng minh pattern chắc chắn khớp nữa không?
-- Thay `throw new IllegalArgumentException(...)` bằng lời gọi `fail()` mà thân `fail` luôn throw: lý giải vì sao cách này không thay thế quy tắc *cannot complete normally* của statement.
-- Dùng `if (!(input instanceof String s) || s.isBlank()) throw ...;`: giải thích vì sao vế phải `||` và dòng sau `if` dùng được `s`.
-- Đặt một block `{ ... }` bao quanh guard, rồi thử dùng `s` ở ngoài block đó: kiểm tra giới hạn phạm vi theo block.
+- Remove `!` while still doing `throw`/`return` in the matching branch and using `s` after `if`: predict the scope error.
+- Put `throw` inside a nested `if (flag)`, leaving the other path to fall out of the block: can the compiler still prove the pattern definitely matched?
+- Replace `throw new IllegalArgumentException(...)` with calling `fail()` whose body always throws: explain why this does not satisfy the statement's *cannot complete normally* rule.
+- Use `if (!(input instanceof String s) || s.isBlank()) throw ...;`: explain why both the RHS of `||` and the line after `if` can use `s`.
+- Wrap the guard in `{ ... }`, then try using `s` outside that block: check block-level scope limits.
 
-Một bài giải đạt yêu cầu phải chứng minh được **đường chạy nào đến vị trí dùng biến, đường không khớp đã kết thúc bằng gì, có nhánh nào vẫn có thể hoàn thành bình thường không**, thay vì chỉ học thuộc cú pháp `return`/`throw`.
+A satisfactory solution must prove **which execution paths reach the point of use, how the unmatched path terminated, and whether any branch can still complete normally**, rather than merely memorizing `return`/`throw` syntax.
 
-## Tham khảo
+## References
 
-- [Java Language Specification (Java SE 26), `6.3 và `6.3.2.2 — Scope of a Declaration, if Statements](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-6.html#jls-6.3.2.2): điều kiện flow scoping, đặc biệt quy tắc nhánh không thể hoàn thành bình thường.
-- [Java Language Specification (Java SE 26), `14.1 và `14.22 — Normal/Abrupt Completion, Unreachable Statements](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html): cơ chế return/throw và khả năng hoàn thành bình thường.
-- [Oracle Java SE 17 — Pattern Matching for the instanceof Operator](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof-operator.html): ví dụ type pattern và guard clause ổn định trên Java 17.
+- [Java Language Specification (Java SE 26), `6.3 and `6.3.2.2 — Scope of a Declaration, if Statements](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-6.html#jls-6.3.2.2): flow scoping conditions, especially the rule for branches that cannot complete normally.
+- [Java Language Specification (Java SE 26), `14.1 and `14.22 — Normal/Abrupt Completion, Unreachable Statements](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html): mechanics of return/throw and normal completion.
+- [Oracle Java SE 17 — Pattern Matching for the instanceof Operator](https://docs.oracle.com/en/java/javase/17/language/pattern-matching-instanceof-operator.html): type pattern and guard clause examples stable on Java 17.
 
-**Ghi nhớ:** Không phải chỉ vì bạn viết `return` hoặc `throw` đâu đó trong code mà pattern variable tự được mở rộng phạm vi. Chỉ khi **mọi đường không khớp đều không thể đi tiếp đến vị trí sử dụng**, compiler mới biết chắc biến đã được ràng buộc. Phủ định `instanceof` + guard `return`/`throw` là cách đơn giản, rõ ràng và vẫn đúng trong Java hiện đại.
+**Remember:** Just writing `return` or `throw` somewhere in code does not automatically expand a pattern variable's scope. Only when **no unmatched path can reach the point of use** does the compiler know the variable is bound. Negating `instanceof` + a `return`/`throw` guard is simple, clear, and remains valid in modern Java.

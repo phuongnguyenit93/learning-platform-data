@@ -1,27 +1,27 @@
-# Tổ chức tác vụ I/O với virtual thread, StructuredTaskScope và ScopedValue
+# Organizing I/O Tasks with Virtual Threads, StructuredTaskScope, and ScopedValue
 
-> **Bài thực hành tổng hợp Java 24 — cập nhật 29/11/2026.** Ba thành phần được phối hợp trong bài có **trạng thái phiên bản khác nhau**: **virtual threads** là tính năng chính thức từ **JDK 21 (JEP 444)**; **JDK 24 (JEP 491)** loại bỏ phần lớn hiện tượng virtual thread bị *pin* carrier khi dùng `synchronized`; **Scoped Values** vẫn là **preview thứ tư ở JDK 24 (JEP 487)** nhưng đã **chính thức từ JDK 25 (JEP 506)**; **Structured Concurrency/`StructuredTaskScope`** là **preview thứ tư ở JDK 24 (JEP 499)**, tiếp tục preview trong JDK 25/26 và **preview thứ bảy ở JDK 27 (JEP 533)**. Bài dùng **JDK 25 LTS hoặc JDK 27**, biên dịch/chạy đúng cờ preview cho `StructuredTaskScope`, không khuyến nghị copy các lớp `ShutdownOnFailure`/`ShutdownOnSuccess` của JDK 24 sang JDK mới.
+> **Java 24 Integrated Practice — updated 29/11/2026.** The three components combined in this lesson have **different release statuses**: **virtual threads** have been standard since **JDK 21 (JEP 444)**; **JDK 24 (JEP 491)** eliminated most carrier *pinning* when using `synchronized`; **Scoped Values** remained in **fourth preview in JDK 24 (JEP 487)** but became **standard in JDK 25 (JEP 506)**; **Structured Concurrency/`StructuredTaskScope`** was **fourth preview in JDK 24 (JEP 499)**, continued in preview in JDK 25/26, and is **seventh preview in JDK 27 (JEP 533)**. This lesson uses **JDK 25 LTS or JDK 27**, compiling/running with the proper preview flags for `StructuredTaskScope`, and does not recommend copying JDK 24's `ShutdownOnFailure`/`ShutdownOnSuccess` classes to newer JDKs.
 
-## 1. Đề bài thực tế và tiêu chí hoàn thành
+## 1. Practical Problem Statement and Completion Criteria
 
-Bạn xây một API **trang tổng hợp đơn hàng**. Khi nhận yêu cầu của người dùng, service phải lấy song song dữ liệu từ ba nguồn I/O:
+You are building an **order summary page** API. Upon receiving a user request, the service must fetch data in parallel from three I/O sources:
 
-1. **Profile service:** lấy tên hiển thị của tài khoản.
-2. **Orders service:** lấy tổng số đơn hàng.
-3. **Recommendations service:** lấy một gợi ý sản phẩm phù hợp.
+1. **Profile service:** fetch the account's display name.
+2. **Orders service:** fetch the total order count.
+3. **Recommendations service:** fetch a relevant product recommendation.
 
-Mỗi nguồn có thể phải **chờ I/O** (HTTP, database query hoặc RPC). Dữ liệu về **request ID và tenant ID** cần đi theo tất cả các tác vụ để log/trace chính xác. Nếu **bất kỳ nguồn bắt buộc nào thất bại**, service phải **hủy những tác vụ chị em không còn cần thiết**, không để thread tiếp tục chạy không quản lý sau khi request kết thúc.
+Each source may **wait on I/O** (HTTP, database query, or RPC). **Request ID and tenant ID** metadata must follow all tasks for accurate logging and tracing. If **any required source fails**, the service must **cancel sibling tasks that are no longer needed** and never leave unmanaged threads running after the request finishes.
 
-**Yêu cầu của bài:**
+**Exercise requirements:**
 
-- Dùng **virtual threads** để phục vụ những tác vụ I/O có nhiều thời gian chờ, **không tạo fixed pool giới hạn số virtual threads như một cách chống quá tải**.
-- Dùng **`StructuredTaskScope`** để ràng buộc vòng đời ba subtasks vào một request và phối hợp **fork → join → get → close**.
-- Dùng **`ScopedValue`** để truyền **request context bất biến**, tránh static mutable variable hay `ThreadLocal.set/remove` thủ công.
-- Có **success path**, **failure/cancellation path**, bài kiểm tra **cách ly hai request**, hướng dẫn **deadline/backpressure**.
-- Có lệnh biên dịch và chạy trên **JDK 25 và JDK 27**, biết nơi cần điều chỉnh API preview theo phiên bản.
-- Có checklist kiểm thử correctness, security, resource limits và quan sát production; **không kết luận bằng benchmark giả hoặc output thời gian cố định**.
+- Use **virtual threads** for I/O-bound tasks with substantial wait time, **without creating a fixed pool capping the number of virtual threads as an overload-protection mechanism**.
+- Use **`StructuredTaskScope`** to tie the lifecycle of all three subtasks to a single request and coordinate **fork → join → get → close**.
+- Use **`ScopedValue`** to propagate an **immutable request context**, avoiding mutable static variables or manual `ThreadLocal.set/remove`.
+- Include a **success path**, a **failure/cancellation path**, a **two-request isolation test**, and guidance on **deadlines/backpressure**.
+- Provide compile/run commands for **JDK 25 and JDK 27**, knowing where preview APIs differ across versions.
+- Include a checklist for correctness, security, resource limits, and production observability; **do not rely on synthetic benchmarks or fixed-timing assertions**.
 
-### Luồng mong đợi
+### Expected Flow
 
 ```text
 Request R-101, tenant-a
@@ -37,60 +37,60 @@ Request R-101, tenant-a
            +--> virtual thread B --> Orders I/O ------------+--> join()
            |                                                |        |
            +--> virtual thread C --> Recommendations I/O ---+        v
-           |                                                    get() thành công
+           |                                                    get() succeeds
            |                                                        |
-           +----- nếu một task fail: cancel/interrupt siblings ----+
+           +----- if one task fails: cancel/interrupt siblings -----+
                                                                     |
                                                               close scope
                                                                     |
                                                     build response / report failure
 ```
 
-**Mốc hoàn thành:** Mọi subtask đều **kết thúc trước khi request rời scope**, context được nhận đúng ở từng subtask, không có dữ liệu **tenant khác** lọt vào response, và failure của một thành phần bắt buộc không tạo ra công việc nền vô chủ. Trong bài demo, thời gian chờ giả lập bằng `Thread.sleep` để tái hiện hành vi **blocking/waiting**, còn mục 11 minh họa áp dụng vào **HTTP I/O thật**.
+**Completion milestone:** Every subtask **finishes before the request exits the scope**, context is read accurately inside each subtask, no **other tenant's** data leaks into the response, and failure of a required component leaves no orphaned background work. In the basic demo, wait time is simulated with `Thread.sleep` to demonstrate **blocking/waiting**, while Section 12 illustrates **real HTTP I/O**.
 
-## 2. Bản đồ phiên bản: dùng API nào vào cuối năm 2026?
+## 2. Version Map: Which APIs to Use as of Late 2026?
 
-| Năng lực | JDK 24 | JDK 25 LTS | JDK 26 | JDK 27 | Kết luận khi lập dự án mới |
+| Capability | JDK 24 | JDK 25 LTS | JDK 26 | JDK 27 | Guidance for new projects |
 |---|---|---|---|---|---|
-| Virtual threads (`Thread.ofVirtual`, `Thread.startVirtualThread`, virtual-thread-per-task executor) | **Chính thức** | Chính thức | Chính thức | Chính thức | Dùng được ổn định, không cần preview. |
-| Virtual threads với `synchronized` | **JEP 491 đã xử lý pinning do monitor** | Áp dụng | Áp dụng | Áp dụng | Không áp dụng máy móc lời khuyên “cấm synchronized trên virtual thread” từ tài liệu JDK 21–23. |
-| `ScopedValue` | **Preview thứ tư, JEP 487** | **Chính thức, JEP 506** | Chính thức | Chính thức | Dùng JDK 25+ nếu muốn API stable. |
-| `StructuredTaskScope` | **Preview thứ tư, JEP 499** — `ShutdownOnFailure`/`ShutdownOnSuccess` | **Preview thứ năm, JEP 505** — `open()` và `Joiner` | **Preview thứ sáu, JEP 525** | **Preview thứ bảy, JEP 533** | Bật `--enable-preview` và **biên dịch lại cho mỗi JDK**, không giữ binary preview cũ để chạy JVM mới. |
-| `ScopedValue` inheritance vào subtasks | Có với structured scope cùng thời kỳ | Có | Có | Có | Mở scope **bên trong binding** để scope capture context cho threads forked. |
-| Exception khi default `StructuredTaskScope.open().join()` nhận failure | Theo preview JDK 24 riêng | `StructuredTaskScope.FailedException` (unchecked) | Thay đổi/tiếp tục tinh chỉnh | **`ExecutionException` (checked)** | Không viết chung một `catch` dựa vào loại exception preview cũ rồi cho rằng đã portable. |
+| Virtual threads (`Thread.ofVirtual`, `Thread.startVirtualThread`, virtual-thread-per-task executor) | **Standard** | Standard | Standard | Standard | Safe for stable use; no preview needed. |
+| Virtual threads with `synchronized` | **JEP 491 resolved monitor pinning** | Applies | Applies | Applies | Do not mechanically follow "never use synchronized on virtual threads" advice from JDK 21–23 articles. |
+| `ScopedValue` | **Fourth preview, JEP 487** | **Standard, JEP 506** | Standard | Standard | Target JDK 25+ if you want the stable API. |
+| `StructuredTaskScope` | **Fourth preview, JEP 499** — `ShutdownOnFailure`/`ShutdownOnSuccess` | **Fifth preview, JEP 505** — `open()` and `Joiner` | **Sixth preview, JEP 525** | **Seventh preview, JEP 533** | Enable `--enable-preview` and **recompile per JDK**; never carry old preview binaries onto newer JVMs. |
+| `ScopedValue` inheritance into subtasks | Supported with same-release structured scope | Yes | Yes | Yes | Open the scope **inside the binding** so the scope captures context for forked threads. |
+| Exception when default `StructuredTaskScope.open().join()` fails | Per JDK 24 preview | `StructuredTaskScope.FailedException` (unchecked) | Evolving/refined | **`ExecutionException` (checked)** | Do not write one `catch` assuming an old preview exception type is portable. |
 
-### Ba điều cần nhớ
+### Three Things to Remember
 
-**Một:** virtual thread không đồng nghĩa Structured Concurrency. Bạn có thể tạo virtual thread bằng `Thread.startVirtualThread` hoặc `Executors.newVirtualThreadPerTaskExecutor()` mà không dùng `StructuredTaskScope`. Nhưng khi gom nhiều I/O **cùng thuộc một request**, structured scope cung cấp **vòng đời và chính sách lỗi** rõ hơn.
+**First:** virtual threads do not equal Structured Concurrency. You can spawn virtual threads with `Thread.startVirtualThread` or `Executors.newVirtualThreadPerTaskExecutor()` without `StructuredTaskScope`. However, when grouping multiple I/O operations **belonging to one request**, a structured scope enforces clear **lifecycles and error policies**.
 
-**Hai:** `ScopedValue` không phải “ThreadLocal tự động truyền qua mọi thread”. Binding mang tính **thread-specific**, được kế thừa theo **structured child threads** khi scope được mở đúng chỗ; một virtual thread độc lập hoặc thread pool không tự nhận binding của request theo cách tùy ý.
+**Second:** `ScopedValue` is not "a `ThreadLocal` that automatically propagates across every thread." A binding is **thread-specific**, inherited by **structured child threads** when the scope is opened in the right place; standalone virtual threads or arbitrary thread pools do not automatically inherit a request's bindings.
 
-**Ba:** API preview có thể thay đổi **source và binary compatibility**. `javac --enable-preview --release 25` tạo class dùng preview theo **JDK 25**; Java 27 không nhận class preview JDK 25 như một bản nhị phân portable. Hãy **biên dịch lại source bằng `--release 27` trên JDK 27**, đồng thời đối chiếu thay đổi API/Javadoc của JEP 533.
+**Third:** preview APIs can change **source and binary compatibility**. `javac --enable-preview --release 25` produces **JDK 25** preview classes; Java 27 rejects JDK 25 preview classes as non-portable binaries. Always **recompile from source with `--release 27` on JDK 27**, checking JEP 533 API/Javadoc changes.
 
-## 3. Phân vai ba công cụ trong một request
+## 3. Roles of the Three Tools in a Single Request
 
-| Công cụ | Giải quyết vấn đề gì? | Không giải quyết điều gì? |
+| Tool | What problem does it solve? | What does it **not** solve? |
 |---|---|---|
-| **Virtual thread** | Chi phí thấp cho **nhiều tác vụ đồng thời phần lớn chờ I/O**; code vẫn viết theo phong cách blocking dễ đọc. | Không tăng băng thông database, không đảm bảo CPU-bound chạy nhanh, không tự giới hạn số kết nối hoặc request tới backend. |
-| **StructuredTaskScope** | Gom các subtasks cùng vòng đời request; `join`, tổng hợp kết quả, cancel siblings và `close`; hỗ trợ observability theo cấu trúc task. | Không bảo đảm hard kill được một subtask phớt lờ interruption; không thay circuit breaker, rate limiting hay timeout ở network client. |
-| **ScopedValue** | Cấp **ngữ cảnh chỉ đọc theo dynamic scope**, được inherited bởi structured subtasks; thu hồi binding tự động khi scope kết thúc. | Không xác thực tenant/user, không tự chặn cross-tenant access, không làm mutable object thành immutable và không tự động truyền qua mọi executor. |
+| **Virtual thread** | Low cost for **many concurrent I/O-waiting tasks**; keeps readable blocking code style. | Does not increase database bandwidth, speed up CPU-bound work, or throttle connections/requests to backends. |
+| **StructuredTaskScope** | Ties subtasks to request lifecycle; coordinates `join`, result aggregation, sibling cancellation, and `close`; aids structured observability. | Cannot hard-kill a subtask that ignores interruption; does not replace circuit breakers, rate limiting, or network client timeouts. |
+| **ScopedValue** | Provides **read-only dynamic-scope context**, inherited by structured subtasks; automatically unbinds when the scope exits. | Does not authenticate tenants/users, enforce cross-tenant isolation, turn mutable objects immutable, or propagate across arbitrary executors. |
 
-### Tại sao không dùng một fixed pool 10 virtual threads?
+### Why Not Use a Fixed Pool of 10 Virtual Threads?
 
-Một số hệ thống cũ có thói quen:
+Some legacy systems use patterns like:
 
 ```java
-// Không khuyến nghị dùng fixed virtual-thread pool để throttle I/O.
+// Not recommended: fixed pools are the wrong way to throttle virtual-thread I/O.
 var workers = Executors.newFixedThreadPool(10);
 ```
 
-`newFixedThreadPool(10)` **không tạo virtual threads**; nó dùng platform threads theo default thread factory. Kể cả khi tự viết factory trả virtual threads, việc giới hạn một “pool virtual threads” thường là **sai mức abstraction**. Hãy tạo virtual thread **cho từng task**; nếu downstream chỉ chịu được 10 request đồng thời, giới hạn **số lần gọi downstream** bằng `Semaphore`, rate limiter, connection pool hoặc queue có bounded capacity.
+`newFixedThreadPool(10)` **does not create virtual threads**; its default thread factory creates platform threads. Even if you supply a virtual-thread factory, pooling virtual threads is generally **the wrong level of abstraction**. Create a virtual thread **per task**; if a downstream only handles 10 concurrent requests, limit **downstream calls** with a `Semaphore`, rate limiter, connection pool, or bounded queue.
 
-**Thực hành bền vững:** concurrency limit là chính sách bảo vệ **tài nguyên khan hiếm**, không phải lý do để giữ một nhóm virtual thread tái sử dụng như platform-thread pool.
+**Sustainable practice:** concurrency limits protect **scarce resources**, not a reason to pool and reuse virtual threads like platform threads.
 
-## 4. Thiết kế dữ liệu và contract của bài demo
+## 4. Data Design and Demo Contract
 
-Sử dụng một `record` làm request context:
+Use a `record` for the request context:
 
 ```java
 record RequestContext(String requestId, String tenantId) {
@@ -103,9 +103,9 @@ record RequestContext(String requestId, String tenantId) {
 }
 ```
 
-Hai trường là `String` bất biến, nên an toàn để **nhiều subtasks chỉ đọc**. Trong ứng dụng thật, `tenantId`/`userId` phải được lấy từ **authentication đã xác minh**, không nhận nguyên một HTTP header hoặc JSON do client tự gán rồi xem là đáng tin.
+Both fields are immutable `String`s, making them safe for **concurrent read-only access by subtasks**. In real applications, `tenantId`/`userId` must come from **verified authentication**, never blindly trusting a client-supplied HTTP header or JSON field.
 
-Mỗi task trả một kết quả thuần bất biến (record), **không cần chia sẻ mutable `HashMap` để ghi dữ liệu đồng thời**:
+Each task returns a pure immutable result (a record), **avoiding shared mutable `HashMap`s written concurrently**:
 
 ```text
 Profile  -> Profile(name)
@@ -116,17 +116,17 @@ Suggest  -> Recommendation(title)
          Dashboard(profile, orders, recommendation, requestId)
 ```
 
-**Lợi ích:** owner đọc `Subtask.get()` **chỉ sau khi `join()` thành công**. Nếu một task fail, không “ghép tạm” response từ các task khác mà không có business rule cụ thể về partial results.
+**Benefit:** the owner reads `Subtask.get()` **only after `join()` succeeds**. If a task fails, never stitch together partial responses from the remaining tasks without an explicit business rule for partial results.
 
-### “Thành công” phải được định nghĩa theo nghiệp vụ
+### "Success" Must Be Defined by Business Rules
 
-- Trường hợp **all-required** của bài: ba nguồn đều bắt buộc; **một fail → request fail**.
-- Trường hợp recommendations là **optional**: chỉ task này có thể bắt exception, trả kết quả dự phòng hợp lệ, còn profile/orders phải thành công. Đặt fallback **ở đúng task optional**; không bắt tất cả lỗi của scope và coi chúng như recommendations không khả dụng.
-- **Cross-tenant check** phải xuất hiện ở lớp data/repository/API boundary. Việc mỗi task đọc được `ScopedValue.get()` chỉ chứng minh **context propagation**, không phải đã kiểm tra quyền.
+- **All-required** case in this exercise: all three sources are mandatory; **one failure → request failure**.
+- **Optional** recommendations case: only that task catches expected backend exceptions and returns a valid fallback, while profile/orders must still succeed. Place fallbacks **inside the optional subtask itself**; never catch all scope failures and assume they mean recommendations were unavailable.
+- **Cross-tenant checks** must live at the data/repository/API boundary. Every task reading `ScopedValue.get()` proves **context propagation**, not authorization.
 
-## 5. Chương trình hoàn chỉnh: ba tác vụ I/O, context và hai request
+## 5. Complete Program: Three I/O Tasks, Context, and Two Requests
 
-Tạo **`IntegratedIoDemo.java`** trong thư mục thực hành riêng. Chương trình sử dụng **chỉ các Java SE APIs**, mô phỏng chờ I/O bằng `Thread.sleep`, không yêu cầu server/mạng hay thư viện ngoài. Nó cố ý dùng **tập con API chung JDK 25 và JDK 27** để cùng một source có thể biên dịch lại với phiên bản preview tương ứng.
+Create **`IntegratedIoDemo.java`** in a dedicated practice directory. It uses **only Java SE APIs**, simulates I/O waits via `Thread.sleep`, and needs no network, servers, or external libraries. It intentionally uses the **common subset of JDK 25 and JDK 27 APIs** so the exact same source compiles under either release's preview flag.
 
 ```java
 import java.util.concurrent.Executors;
@@ -166,7 +166,7 @@ public final class IntegratedIoDemo {
 
     private static Profile fetchProfile() throws InterruptedException {
         audit("profile");
-        Thread.sleep(180); // Giả lập chờ HTTP/DB (ms), không phải CPU work.
+        Thread.sleep(180); // Simulates waiting on HTTP/DB (ms), not CPU work.
         return new Profile("Display-" + REQUEST.get().tenantId());
     }
 
@@ -185,21 +185,21 @@ public final class IntegratedIoDemo {
                 "Offer-for-" + REQUEST.get().tenantId());
     }
 
-    // Một request: có binding riêng, chỉ các subtasks trong scope thừa kế.
+    // Single request: isolated binding, inherited only by subtasks within the scope.
     private static Dashboard handle(RequestContext context)
             throws Exception {
         return ScopedValue.where(REQUEST, context).call(() -> {
-            // JDK 25+ preview: default policy yêu cầu tất cả subtask thành công.
+            // JDK 25+ preview: default policy requires all subtasks to succeed.
             try (var scope = StructuredTaskScope.open()) {
                 var profile = scope.fork(IntegratedIoDemo::fetchProfile);
                 var orders = scope.fork(IntegratedIoDemo::fetchOrders);
                 var recommendation =
                         scope.fork(IntegratedIoDemo::fetchRecommendation);
 
-                // Owner thread join một lần; lỗi của task làm scope cancel.
+                // Owner thread joins once; task failure cancels the scope.
                 scope.join();
 
-                // Chỉ đọc kết quả sau khi join() trở về bình thường.
+                // Read results only after join() returns normally.
                 return new Dashboard(
                         REQUEST.get().requestId(),
                         profile.get(),
@@ -212,9 +212,9 @@ public final class IntegratedIoDemo {
     public static void main(String[] args) throws Exception {
         long startedAt = System.nanoTime();
 
-        // Hai request độc lập cũng chạy trên virtual threads.
-        // Binding phải được tạo BÊN TRONG từng request task,
-        // không giả định executor tự kế thừa ScopedValue.
+        // Two independent requests also run on virtual threads.
+        // Bindings must be created INSIDE each request task;
+        // never assume an executor automatically inherits ScopedValue.
         try (var frontend = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<Dashboard> a = frontend.submit(
                     () -> handle(new RequestContext("req-a", "tenant-a")));
@@ -238,7 +238,7 @@ public final class IntegratedIoDemo {
             }
         }
 
-        // Binding được tháo ngay sau khi call() kết thúc.
+        // Binding is removed immediately after call() returns.
         if (REQUEST.isBound()) {
             throw new AssertionError("ScopedValue leaked beyond request");
         }
@@ -249,7 +249,7 @@ public final class IntegratedIoDemo {
 }
 ```
 
-### 5.1. Biên dịch/chạy trên **JDK 25 LTS**
+### 5.1. Compile/Run on **JDK 25 LTS**
 
 **Bash (Linux/macOS):**
 
@@ -267,9 +267,9 @@ javac --enable-preview --release 25 IntegratedIoDemo.java
 java --enable-preview IntegratedIoDemo
 ```
 
-`ScopedValue` không cần preview trên JDK 25, nhưng **`StructuredTaskScope` vẫn cần `--enable-preview`** khi compile và run. `--release 25` chỉ dùng khi lệnh `javac` thực sự thuộc **JDK 25**. Nếu đang ở JDK 27 thì dùng lệnh riêng bên dưới.
+`ScopedValue` needs no preview on JDK 25, yet **`StructuredTaskScope` still requires `--enable-preview`** at compile and runtime. Use `--release 25` only when `javac` actually belongs to **JDK 25**. If on JDK 27, use the commands below.
 
-### 5.2. Biên dịch/chạy trên **JDK 27**
+### 5.2. Compile/Run on **JDK 27**
 
 ```bash
 java -version
@@ -277,13 +277,13 @@ javac --enable-preview --release 27 IntegratedIoDemo.java
 java --enable-preview IntegratedIoDemo
 ```
 
-Tập con API `open()` → `fork()` → `join()` → `Subtask.get()` và `ScopedValue.where(...).call(...)` trong ví dụ phù hợp hai đời JDK. Tuy nhiên, **exception type khi `join()` thất bại đã đổi**: JDK 25 dùng `StructuredTaskScope.FailedException`; JDK 27 dùng **`ExecutionException`**. Do `handle`/`main` khai báo `throws Exception` và chỉ **bắt kết quả thành công** trong demo, cùng source không cần `catch` phụ thuộc phiên bản. Ở service production phải map lỗi cụ thể theo chính phiên bản đang chạy.
+The `open()` → `fork()` → `join()` → `Subtask.get()` and `ScopedValue.where(...).call(...)` subset works on both JDKs. However, the **exception type when `join()` fails changed**: JDK 25 throws `StructuredTaskScope.FailedException`; JDK 27 throws **`ExecutionException`**. Because `handle`/`main` declare `throws Exception` and only **handle the success path** in this demo, the same source avoids version-specific `catch` clauses. Production services must map failures per the target JDK version.
 
-**Không** chạy một file `.class` biên dịch với preview JDK 25 trực tiếp trên JDK 27. Dùng cùng **source** nhưng **biên dịch lại với preview của JDK đích**; preview class files gắn với release tương ứng.
+**Never** run a `.class` file compiled with JDK 25 preview directly on JDK 27. Use the same **source** and **recompile with the target JDK's preview flags**; preview class files bind to their release.
 
-### 5.3. Kết quả kỳ vọng
+### 5.3. Expected Output
 
-Các dòng audit sẽ có thứ tự **không cố định** (vì sáu subtasks của hai request được lập lịch đồng thời), nhưng ví dụ:
+Audit lines appear in **non-deterministic order** (since six subtasks across two requests are scheduled concurrently), for example:
 
 ```text
 request=req-b tenant=tenant-b task=profile virtual=true
@@ -297,11 +297,11 @@ B: Dashboard[requestId=req-b, profile=Profile[displayName=Display-tenant-b], ord
 All requests passed, elapsedMs=...
 ```
 
-**Không chốt mốc “280 ms chắc chắn”**: tổng thời gian gồm JVM/JIT/GC, scheduler, khởi tạo executor, thread creation, log và môi trường máy. Ba subtasks **trong một request** có thời gian chờ lớn nhất khoảng 280 ms, thay vì cộng tuần tự 180+280+220 ms, nhưng thông số thực tế **không phải cam kết SLA**. Nếu chạy qua network thật, connection pool, DNS, timeout và năng lực backend sẽ ảnh hưởng kết quả.
+**Do not hard-code "guaranteed 280 ms"**: total time includes JVM/JIT/GC, scheduler, executor startup, thread creation, logging, and machine load. Three subtasks **within one request** wait roughly for the slowest (~280 ms) rather than sequentially adding 180+280+220 ms, yet observed timings are **not SLA commitments**. Over real networks, connection pools, DNS, timeouts, and backend capacity affect latency.
 
-## 6. Phân tích từng bước: fork, join, get và close
+## 6. Step-by-Step Analysis: Fork, Join, Get, and Close
 
-### Bước 1 — Bound context trước khi mở scope
+### Step 1 — Bind Context Before Opening the Scope
 
 ```java
 ScopedValue.where(REQUEST, context).call(() -> {
@@ -312,9 +312,9 @@ ScopedValue.where(REQUEST, context).call(() -> {
 });
 ```
 
-Đây là **sơ đồ mã**, biến `result` chưa được khai báo nên không thể biên dịch độc lập. Bản chạy được ở mục 5. **Vị trí scope rất quan trọng:** `StructuredTaskScope.open()` **capture bindings** của owner thread tại thời điểm mở; các virtual threads do scope tạo sẽ kế thừa những binding đó. Nếu mở scope **ngoài** `ScopedValue.where` rồi mới bind ở nơi khác khi fork, cấu trúc inheritance có thể vi phạm ràng buộc của API.
+This is a **code sketch**; `result` is undeclared so it cannot compile standalone. The runnable version is in Section 5. **Scope placement matters:** `StructuredTaskScope.open()` **captures the owner thread's bindings** at open time; virtual threads created by the scope inherit those bindings. Opening the scope **outside** `ScopedValue.where` and binding inside during `fork` can violate API inheritance constraints.
 
-### Bước 2 — Fork càng sớm càng tốt
+### Step 2 — Fork as Early as Possible
 
 ```java
 var profile = scope.fork(IntegratedIoDemo::fetchProfile);
@@ -323,19 +323,19 @@ var recommendations =
         scope.fork(IntegratedIoDemo::fetchRecommendation);
 ```
 
-Mỗi `fork` lập lịch subtask và trả **handle `Subtask<T>`**. Mặc định `StructuredTaskScope.open()` dùng **virtual-thread factory**. Việc lưu handle không có nghĩa task đã xong. **Không** gọi `get()` trước `join()`: theo API preview JDK 25/27, `Subtask.get()` dành cho **subtask đã thành công**, không phải cách chờ tùy tiện như `Future.get()`.
+Each `fork` schedules a subtask and returns a **`Subtask<T>` handle**. By default, `StructuredTaskScope.open()` uses a **virtual-thread factory**. Holding a handle does not mean the task has completed. **Never** call `get()` before `join()`: in the JDK 25/27 preview API, `Subtask.get()` is for **succeeded subtasks**, not a blocking wait like `Future.get()`.
 
-### Bước 3 — Join một lần, theo policy đã chọn
+### Step 3 — Join Once Under the Chosen Policy
 
 ```java
 scope.join();
 ```
 
-Default policy yêu cầu các task **đều thành công**. Nếu có task fail, policy **cancel scope** và thường **interrupt** task chị em còn hoạt động; `join` ném exception thay vì trả về bình thường. Owner chỉ xử lý kết quả sau khi `join` hoàn tất thành công.
+The default policy requires **all subtasks to succeed**. If any task fails, the policy **cancels the scope** and typically **interrupts** active sibling tasks; `join` throws an exception rather than returning normally. The owner reads results only after `join` completes normally.
 
-**`join()` không đồng nghĩa mọi thread đã biến mất ngay lập tức ở thời điểm timeout/failure.** Bảo đảm mạnh về vòng đời đến từ **`close()`** của scope: nó chờ các subtasks kết thúc. Nếu task phớt lờ interrupt hoặc kẹt trong lời gọi không thể hủy, `close` cũng có thể bị giữ lại rất lâu.
+**`join()` does not guarantee every thread has vanished instantly at timeout/failure time.** The strong lifecycle guarantee comes from the scope's **`close()`**: it waits for all subtasks to terminate. If a subtask ignores interrupts or blocks in an uninterruptible call, `close` can also block for a long time.
 
-### Bước 4 — Lấy kết quả sau join
+### Step 4 — Read Results After Join
 
 ```java
 return new Dashboard(
@@ -345,19 +345,19 @@ return new Dashboard(
         recommendation.get());
 ```
 
-`Subtask.get()` ở đây hợp lệ vì default `join` **đã trả thành công**. Không cần dùng shared `ConcurrentHashMap` để từng subtask ghi kết quả và owner phải đoán race.
+`Subtask.get()` is valid here because default `join` **already returned normally**. No shared `ConcurrentHashMap` is needed for subtasks to write results while the owner races to read them.
 
-### Bước 5 — Close có cấu trúc
+### Step 5 — Structured Close
 
-`try (var scope = StructuredTaskScope.open())` đảm bảo `close()` được gọi khi thoát block, kể cả khi lỗi. Scope **ràng buộc vòng đời**: không có chuyện owner return response và để những subtasks của scope tiếp tục chạy tự do sau đó.
+`try (var scope = StructuredTaskScope.open())` guarantees `close()` runs when leaving the block, even on error. The scope **enforces structured lifetimes**: the owner cannot return a response while leaving scope subtasks running unattended in the background.
 
-**Đừng dùng `Thread.stop()` để giết task**; API đó không phải giải pháp hiện hành. Thiết kế I/O có timeout và phản ứng interrupt, đóng socket/stream/resource đúng cách để cấu trúc có thể thoát.
+**Never use `Thread.stop()` to kill tasks**; that API is not a viable modern solution. Design I/O with timeouts and interrupt responsiveness, and close sockets/streams/resources cleanly so structured shutdown completes.
 
-## 7. Bài thử bắt buộc: một backend lỗi, task còn lại bị hủy
+## 7. Mandatory Failure Test: One Backend Fails, Sibling Is Cancelled
 
-**Success path không chứng minh cancellation đúng.** Bài tiếp theo đặt một task **chờ I/O lâu**, một task khác **chủ động thất bại**. `CountDownLatch` bảo đảm task chậm đã bắt đầu trước khi task lỗi, giúp kết quả ổn định hơn việc chỉ dựa vào tốc độ scheduler.
+**A happy path does not prove cancellation works.** The next test launches one task **waiting on slow I/O** and another task that **deliberately fails**. `CountDownLatch` ensures the slow task has started before the failure occurs, making the test more deterministic than relying on scheduler timing.
 
-Tạo **`CancellationDemo.java`**:
+Create **`CancellationDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -374,17 +374,17 @@ public final class CancellationDemo {
     private static String slowBackend() throws InterruptedException {
         SLOW_STARTED.countDown();
         try {
-            Thread.sleep(5_000); // Giả lập thao tác I/O đang chờ.
+            Thread.sleep(5_000); // Simulates waiting on an I/O call.
             return "slow-result";
         } catch (InterruptedException interrupted) {
             SAW_INTERRUPT.set(true);
-            // Không nuốt interruption và giả vờ thành công.
+            // Never swallow interruption and pretend to succeed.
             throw interrupted;
         }
     }
 
     private static String failingBackend() throws Exception {
-        SLOW_STARTED.await(); // Đảm bảo slowBackend đã khởi động.
+        SLOW_STARTED.await(); // Ensure slowBackend has started.
         throw new IOException("Orders backend unavailable");
     }
 
@@ -401,14 +401,14 @@ public final class CancellationDemo {
         } catch (Exception failed) {
             Throwable cause = failed.getCause();
             if (!(cause instanceof IOException)) {
-                throw failed; // Không che lỗi không mong đợi.
+                throw failed; // Never mask unexpected errors.
             }
             observedFailure = true;
             System.out.println("Failure cause: "
                     + cause.getClass().getSimpleName());
         }
 
-        // try-with-resources close() đã đợi slowBackend kết thúc.
+        // try-with-resources close() waited for slowBackend to finish.
         if (!observedFailure || !SAW_INTERRUPT.get()) {
             throw new AssertionError(
                     "Fail-fast cancellation was not observed");
@@ -422,19 +422,19 @@ public final class CancellationDemo {
 }
 ```
 
-Chạy theo **phiên bản JDK thực tế**:
+Run according to your **actual JDK version**:
 
 ```bash
 # JDK 25:
 javac --enable-preview --release 25 CancellationDemo.java
 java --enable-preview CancellationDemo
 
-# Hoặc trên máy JDK 27: biên dịch lại từ source với release 27.
+# Or on a JDK 27 machine: recompile from source with release 27.
 # javac --enable-preview --release 27 CancellationDemo.java
 # java --enable-preview CancellationDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Failure cause: IOException
@@ -442,55 +442,55 @@ Sibling interrupted: true
 Scope closed, elapsedMs=...
 ```
 
-### Những gì test này thực sự chứng minh
+### What This Test Actually Proves
 
-1. Khi một subtask ném `IOException`, default policy yêu cầu tất cả thành công nên **hủy scope**, phát **interruption** tới subtask còn đang chờ.
-2. `Thread.sleep` phản ứng interruption bằng `InterruptedException`. Subtask ghi `SAW_INTERRUPT` rồi kết thúc.
-3. `close()` kết thúc sau khi các subtasks đã kết thúc; parent **không để task chậm chạy nền**.
-4. Catch `Exception` trong demo là một cách **quan sát tương thích giữa JDK 25 và JDK 27**, **không** phải lời khuyên bắt mọi exception trong production. Ở code thật, cần phân loại `FailedException` của JDK 25 hoặc `ExecutionException` của JDK 27 cùng root cause và mapping lỗi nghiệp vụ.
+1. When a subtask throws `IOException`, the default all-must-succeed policy **cancels the scope** and sends an **interruption** to the still-waiting sibling subtask.
+2. `Thread.sleep` responds to interruption with `InterruptedException`. The subtask records `SAW_INTERRUPT` and terminates.
+3. `close()` completes after subtasks finish; the parent **never leaves the slow task orphaned in the background**.
+4. Catching `Exception` in the demo is a way to **observe behavior portably across JDK 25 and JDK 27**, **not** advice to catch `Exception` everywhere in production. Production code should handle JDK 25's `FailedException` or JDK 27's `ExecutionException` specifically, inspect the root cause, and map business errors.
 
-**Không khẳng định “luôn hoàn tất trong vài mili-giây”.** Việc cancel chỉ phát tín hiệu và chờ phản ứng. Trên máy quá tải hoặc nếu backend không tôn trọng interruption, thời gian thực tế vẫn có thể cao.
+**Do not assert "always finishes within a few milliseconds."** Cancellation only signals and waits for cooperation. Under heavy host load or uninterruptible backend calls, elapsed time can still be significant.
 
-### Những gì test chưa chứng minh
+### What This Test Does Not Prove
 
-`CountDownLatch`/`Thread.sleep` không mô phỏng mọi đặc tính HTTP client, JDBC driver hoặc socket. Một số I/O stack có cơ chế hủy riêng, có thể hoàn tất hoặc không hoàn tất ngay khi thread bị interrupt; task ngoài JVM có thể **đã nhận request** và thực hiện side effect trước khi bạn hủy thread. **Interruption không rollback transaction ở hệ thống khác**. Với thao tác ghi, cần timeout, idempotency key, transaction boundaries và quy tắc retry rõ ràng.
+`CountDownLatch`/`Thread.sleep` do not model every HTTP client, JDBC driver, or socket behavior. Some I/O stacks have custom cancellation hooks and may or may not abort promptly upon thread interruption; an external service may **have already received the request** and committed side effects before you cancel the thread. **Interruption does not roll back transactions in external systems.** Write operations require timeouts, idempotency keys, transaction boundaries, and clear retry policies.
 
-## 8. `ScopedValue`: vòng đời, inheritance và cách ly tenant
+## 8. `ScopedValue`: Lifecycle, Inheritance, and Tenant Isolation
 
-### 8.1. Binding là tham số ngầm, không phải biến toàn cục được ghi tùy ý
+### 8.1. Bindings Are Implicit Parameters, Not Mutable Global Variables
 
 ```java
 private static final ScopedValue<RequestContext> REQUEST =
         ScopedValue.newInstance();
 ```
 
-Chính đối tượng `REQUEST` là một **key** có thể dùng để tra cứu giá trị đang bound. `ScopedValue.where(REQUEST, context).call(...)` tạo binding cho một **dynamic scope**; khi callback trả về hoặc ném exception, binding cũ **được khôi phục**.
+`REQUEST` itself is a **key** used to look up the currently bound value. `ScopedValue.where(REQUEST, context).call(...)` establishes a binding for a **dynamic scope**; when the callback returns or throws, the previous binding **is restored**.
 
 ```text
-Ngoài scope:
+Outside scope:
     REQUEST.isBound() == false
 
 ScopedValue.where(REQUEST, ctxA).call(...):
     REQUEST.get() == ctxA
-    nested method cũng nhận ctxA
-    StructuredTaskScope.open() capture ctxA
-    forked subtasks kế thừa ctxA
+    nested methods also see ctxA
+    StructuredTaskScope.open() captures ctxA
+    forked subtasks inherit ctxA
 
-Ra khỏi scope:
-    REQUEST.isBound() == false  (hoặc binding trước đó được phục hồi)
+Exiting scope:
+    REQUEST.isBound() == false  (or prior binding restored)
 ```
 
-**Không** viết:
+**Never** write:
 
 ```java
-// SAI: ScopedValue không có set/remove mutable API kiểu ThreadLocal.
+// WRONG: ScopedValue has no ThreadLocal-style mutable set/remove API.
 // REQUEST.set(context);
 // REQUEST.remove();
 ```
 
-### 8.2. Rebinding là lexical/dynamic scope có kiểm soát
+### 8.2. Rebinding Is Controlled Lexical/Dynamic Scoping
 
-Nếu cần **tạm thời** thay binding trong một phần xử lý, Java 25+ cho phép:
+If you need to **temporarily** override a binding for an inner operation, Java 25+ supports:
 
 ```java
 ScopedValue.where(REQUEST, original).run(() -> {
@@ -502,11 +502,11 @@ ScopedValue.where(REQUEST, original).run(() -> {
 });
 ```
 
-Đây là **trích đoạn**; `original` và `delegated` là hai đối tượng `RequestContext` được tạo hợp lệ. Sau inner scope, giá trị quay về **original**. Đừng dùng rebinding để giả làm danh tính có quyền cao hơn; nếu logic cần **impersonation/delegation**, phải có authorization/audit theo giao thức bảo mật thực tế.
+This is an **excerpt**; `original` and `delegated` are two validly constructed `RequestContext` instances. After the inner scope exits, the value reverts to **original**. Do not use rebinding to impersonate higher-privileged identities; if business logic requires **impersonation/delegation**, enforce real security-protocol authorization and auditing.
 
-### 8.3. Mở scope ở đúng chỗ để inheritance hoạt động
+### 8.3. Open the Scope in the Right Place for Inheritance to Work
 
-**Đúng:**
+**Correct:**
 
 ```java
 ScopedValue.where(REQUEST, ctx).call(() -> {
@@ -518,12 +518,12 @@ ScopedValue.where(REQUEST, ctx).call(() -> {
 });
 ```
 
-**Sai về kiến trúc:**
+**Architecturally wrong:**
 
 ```java
-// Đừng mở StructuredTaskScope ngoài dynamic binding rồi thay
-// binding trước khi fork: ràng buộc ownership/inheritance có thể bị
-// vi phạm, hoặc child không nhận context như mong muốn.
+// Never open StructuredTaskScope outside a dynamic binding and rebind
+// only around fork: ownership/inheritance rules can be violated,
+// or children may fail to see the expected context.
 // try (var scope = StructuredTaskScope.open()) {
 //     ScopedValue.where(REQUEST, ctx).run(() ->
 //         scope.fork(() -> REQUEST.get()));
@@ -531,22 +531,22 @@ ScopedValue.where(REQUEST, ctx).call(() -> {
 // }
 ```
 
-Theo Javadoc, scope **ghi nhận binding khi mở** và kiểm tra sự tương thích khi fork; với cấu trúc sai, có thể phát sinh **`StructureViolationException`**, không phải cách chuyển context hợp lệ.
+Per Javadoc, the scope **captures bindings when opened** and validates structure upon `fork`; improper nesting can throw **`StructureViolationException`** instead of propagating context.
 
-### 8.4. Virtual-thread executor không tự kế thừa binding theo cách tùy ý
+### 8.4. Virtual-Thread Executors Do Not Inherit Bindings Arbitrarily
 
-**Sai kỳ vọng:**
+**Wrong expectation:**
 
 ```java
 ScopedValue.where(REQUEST, ctx).run(() -> {
     Thread.startVirtualThread(() -> {
-        // Không được giả định REQUEST.get() luôn có binding của ctx
-        // khi tạo thread độc lập thay cho structured child task.
+        // Never assume REQUEST.get() retains ctx's binding
+        // when starting an unstructured thread instead of a structured child task.
     });
 });
 ```
 
-**Đúng khi cần executor độc lập:** tạo binding **bên trong chính task** và truyền context tường minh đến boundary:
+**Correct when using an independent executor:** create the binding **inside the task itself** and pass the context explicitly across the boundary:
 
 ```java
 var future = executor.submit(
@@ -554,22 +554,22 @@ var future = executor.submit(
                 .call(() -> executeBusinessOperation()));
 ```
 
-Các biến `executor`, `ctx` và `executeBusinessOperation` là **định danh minh họa**, không phải code file hoàn chỉnh. Cách tốt nhất khi muốn context inheritance tự động trong một thao tác có subtasks chính là **mở `StructuredTaskScope` bên trong binding**, như mục 5.
+`executor`, `ctx`, and `executeBusinessOperation` are **illustrative identifiers**, not a complete file. The cleanest way to get automatic context inheritance across subtasks of one operation is to **open `StructuredTaskScope` inside the binding**, as in Section 5.
 
-### 8.5. Request context không đồng nghĩa security context đáng tin
+### 8.5. Request Context Does Not Equal Trusted Security Context
 
-Binding có thể chứa `tenantId` và `requestId`, nhưng JVM không xác minh chúng. Dữ liệu này phải được **sản xuất bởi tầng ingress/authentication đã đáng tin**, kiểm tra user ↔ tenant membership và scope/permission trước khi truy vấn dữ liệu. Không truyền raw authentication token/private key vào logs; nên dùng **trace/request IDs được tạo hoặc xác nhận hợp lệ** thay cho dữ liệu do client tự kiểm soát.
+A binding may hold `tenantId` and `requestId`, yet the JVM never authenticates them. These values must be **produced by a trusted ingress/authentication layer**, verifying user-to-tenant membership and scopes/permissions before querying data. Never emit raw auth tokens or private keys into logs; use **generated or validated trace/request IDs** rather than unvalidated client inputs.
 
-**Không đặt `ArrayList` hoặc mutable `HashMap` vào ScopedValue rồi cho nhiều subtasks cùng sửa**. Bản thân binding được quản lý theo scope, nhưng **object được bound không tự trở thành thread-safe**. Ưu tiên immutable `record`, `Map.copyOf` và state riêng của mỗi task.
+**Never store an `ArrayList` or mutable `HashMap` in a `ScopedValue` for subtasks to mutate concurrently.** The binding itself is scoped, but **the bound object does not magically become thread-safe**. Prefer immutable `record`s, `Map.copyOf`, and per-task return values.
 
-## 9. Khi một nguồn optional thất bại: fallback có chủ đích
+## 9. When an Optional Source Fails: Intentional Fallback
 
-Ba nguồn của bài demo đều bắt buộc, nhưng trong sản phẩm thực, recommendations có thể là **optional**. Khi đó business rule có thể là:
+All three sources in the main demo are required, but in a real product, recommendations might be **optional**. Business rules might state:
 
-- Profile/Orders: **bắt buộc**; lỗi → request fail.
-- Recommendations: nếu backend trả **lỗi dịch vụ tạm thời**, dùng **giá trị fallback rõ ràng**; nếu task bị interrupt do request timeout/cancel, **không** nuốt interrupt rồi tiếp tục giả vờ thành công.
+- Profile/Orders: **required**; error → request fails.
+- Recommendations: if the backend returns a **transient service error**, return an **explicit fallback value**; if the task is interrupted due to request timeout/cancellation, **never** swallow the interrupt and pretend to succeed.
 
-Trích đoạn thay cho task recommendations:
+Snippet replacing the recommendations task:
 
 ```java
 private static Recommendation optionalRecommendation()
@@ -577,37 +577,37 @@ private static Recommendation optionalRecommendation()
     try {
         return fetchRecommendationFromBackend();
     } catch (IOException unavailable) {
-        // Chỉ fallback cho lỗi backend đã được policy cho phép.
-        // Phải log/metric có request ID, không log secret.
+        // Fallback only for policy-approved backend errors.
+        // Log/emit metric with request ID, never secrets.
         return new Recommendation("No recommendation");
     }
 }
 ```
 
-Đây là **trích đoạn**; `fetchRecommendationFromBackend` phải có triển khai thật, và `Recommendation` là record ở chương trình mục 5. Khi dùng:
+This is a **snippet**; `fetchRecommendationFromBackend` must be implemented, and `Recommendation` is the record from Section 5. Using:
 
 ```java
 var recommendation =
         scope.fork(MyService::optionalRecommendation);
 ```
 
-thì business policy “optional” được diễn đạt **trong subtask của dịch vụ optional**. Nếu optional backend fail bằng loại lỗi không được xử lý (ví dụ lỗi dữ liệu/cấu hình bảo mật), task vẫn fail; default scope vẫn hủy cả request. Đây là **fail-safe**, khác với:
+expresses the "optional" business policy **inside the optional service's subtask**. If the optional backend fails with an unhandled error (such as data corruption or security misconfiguration), the task still fails and the default scope cancels the request. This is **fail-safe**, unlike:
 
 ```java
-// KHÔNG khuyến nghị: bắt mọi Throwable rồi trả fallback,
-// sẽ nuốt cả InterruptedException, Error hoặc bugs.
+// NOT recommended: catching Throwable and returning a fallback
+// swallows InterruptedException, Error, and programming bugs.
 // try { ... } catch (Throwable ignored) { return defaultValue; }
 ```
 
-Nếu một tác vụ không quan trọng sau này có thể chạy nền, nó **không còn thuộc cùng all-required response**. Khi ấy hãy tách thành **công việc độc lập có quản lý** (queue/outbox, worker, retry policy, idempotency và observability), **không** lén spawn thread vô chủ bên trong request scope.
+If a non-critical task may run in the background beyond the response, it **no longer belongs to the all-required request response**. Move it to **managed independent work** (queue/outbox, worker, retry policy, idempotency, and observability) rather than spawning unmanaged threads inside the request scope.
 
-## 10. Deadline và backpressure: hai lớp bảo vệ khác nhau
+## 10. Deadlines and Backpressure: Two Separate Layers of Protection
 
-### 10.1. Deadline của cả request
+### 10.1. Whole-Request Deadline
 
-Một request tổng hợp **không nên chờ vô hạn** chỉ vì một backend chậm hoặc mất kết nối. Structured scope có thể được cấu hình **timeout**, nhưng API preview và exception đã thay đổi giữa các JDK.
+An aggregated request **must not hang indefinitely** because one backend stalls or drops packets. A structured scope can be configured with a **timeout**, though preview APIs and exceptions changed across JDK releases.
 
-**JDK 25 — preview thứ năm (trích đoạn):**
+**JDK 25 — fifth preview (snippet):**
 
 ```java
 import java.time.Duration;
@@ -625,9 +625,9 @@ try (var scope = StructuredTaskScope.open(
 }
 ```
 
-Đây là **mẫu phương pháp**, cần các hàm/class ứng dụng `loadProfile`, `loadOrders`, `combine` và `RequestDeadlineExceededException`, **không phải tệp tự biên dịch độc lập**. Trên **JDK 25**, scope timeout tạo **`StructuredTaskScope.TimeoutException`**. Đừng copy nguyên `catch` này sang JDK 27.
+This is a **method pattern** requiring application symbols `loadProfile`, `loadOrders`, `combine`, and `RequestDeadlineExceededException`—**not a standalone compilable file**. On **JDK 25**, a scope timeout throws **`StructuredTaskScope.TimeoutException`**. Do not copy this `catch` directly onto JDK 27.
 
-**JDK 27 — preview thứ bảy (trích đoạn):**
+**JDK 27 — seventh preview (snippet):**
 
 ```java
 import java.time.Duration;
@@ -645,28 +645,28 @@ try (var scope = StructuredTaskScope.open(
             instanceof StructuredTaskScope.CancelledByTimeoutException) {
         throw new RequestDeadlineExceededException(failed);
     }
-    throw failed; // Không đổi failure của backend thành timeout.
+    throw failed; // Never turn a backend failure into a timeout.
 }
 ```
 
-Trên **JDK 27**, `StructuredTaskScope.open(cf -> ...)` là factory cho cấu hình mặc định; timeout dẫn đến **`ExecutionException`** có **`CancelledByTimeoutException` là cause**, theo Javadoc JDK 27. Cả hai đoạn cần được biên dịch trên **chính JDK** tương ứng với `--enable-preview`. Không thiết kế library public API buộc người dùng phụ thuộc lớp exception preview nếu chưa chấp nhận chi phí nâng cấp.
+On **JDK 27**, `StructuredTaskScope.open(cf -> ...)` configures the default policy; a timeout throws **`ExecutionException`** with **`CancelledByTimeoutException` as its cause**, per JDK 27 Javadoc. Both snippets must be compiled on **their respective JDKs** with `--enable-preview`. Do not design public library APIs exposing preview exception types unless callers accept the upgrade cost.
 
-**Deadline của scope không thay thế timeout ở downstream.** Nên có `HttpClient.connectTimeout`, `HttpRequest.timeout`, JDBC query timeout, RPC deadline và các ràng buộc connection pool. Nếu backend client phớt lờ interrupt, `close()` **vẫn chờ các subtasks**, do đó timeout scope **không phải hard deadline tuyệt đối**.
+**A scope deadline does not replace downstream timeouts.** Still configure `HttpClient.connectTimeout`, `HttpRequest.timeout`, JDBC query timeouts, RPC deadlines, and connection pool limits. If a backend client ignores interrupts, `close()` **still waits for subtasks**, so a scope timeout is **not an absolute hard kill**.
 
-### 10.2. Thời gian nào nên bắt đầu tính?
+### 10.2. When Does the Clock Start?
 
-Trong các phiên bản mới, scope timeout **bắt đầu khi scope được mở**, không phải khi một subtask đầu tiên gọi `Thread.sleep`. Điều này hạn chế cả:
+In recent releases, scope timeouts **start when the scope is opened**, not when the first subtask calls `Thread.sleep`. This bounds both:
 
-- Thời gian fork/chuẩn bị trước `join`.
-- Thời gian chờ kết quả còn lại.
+- Time spent forking/preparing before `join`.
+- Time spent waiting for remaining results.
 
-Nếu request đã có deadline ở API gateway, cần tính **remaining budget** khi fan-out: `remaining = deadline - now`. Đừng mở một timeout 5 giây mới ở **mỗi tầng** rồi để tổng thời gian request vượt SLA gốc. Kết hợp **time budgets** với điều kiện hủy đã được kiểm thử.
+If the request already carries an API gateway deadline, compute the **remaining budget** on fan-out: `remaining = deadline - now`. Never start a fresh 5-second timeout at **every layer** and blow past the original SLA. Combine **time budgets** with tested cancellation paths.
 
-### 10.3. Giới hạn số request vào nguồn dữ liệu khan hiếm
+### 10.3. Limiting Concurrent Calls to Scarce Data Sources
 
-Virtual threads rẻ hơn platform threads cho tác vụ chờ, nhưng **database connections**, **HTTP in-flight requests**, **API quotas**, **socket/FDs** và **memory** không vô hạn. Một service có 50.000 virtual threads đồng thời có thể đánh sập downstream nếu không có **backpressure**.
+Virtual threads are cheaper than platform threads for waiting, yet **database connections**, **in-flight HTTP requests**, **API quotas**, **sockets/FDs**, and **memory** remain finite. A service with 50,000 concurrent virtual threads can overwhelm downstream dependencies without **backpressure**.
 
-Ví dụ giới hạn tối đa **20 I/O calls tới một backend**:
+Example capping concurrent calls to a backend at **20**:
 
 ```java
 import java.io.IOException;
@@ -677,12 +677,12 @@ final class BackendGate {
             new Semaphore(20, true);
 
     static String load() throws IOException, InterruptedException {
-        // acquire() phản ứng interruption khi task bị cancel.
+        // acquire() responds to interruption if the task is cancelled.
         PERMITS.acquire();
         try {
             return performBlockingBackendCall();
         } finally {
-            PERMITS.release(); // Luôn trả permit sau khi acquire thành công.
+            PERMITS.release(); // Always release after a successful acquire.
         }
     }
 
@@ -694,23 +694,23 @@ final class BackendGate {
 }
 ```
 
-Đây là class Java hợp lệ và chỉ mô phỏng I/O; thay implementation bằng lời gọi HTTP/JDBC có timeout. **Không** release permit khi `acquire` bị interruption **trước khi nhận permit**. Với hệ thống thực, còn cần:
+This is valid Java simulating I/O; replace `performBlockingBackendCall` with a timeout-bounded HTTP/JDBC call. **Never** release a permit if `acquire` is interrupted **before obtaining the permit**. Real systems also need:
 
-- **Bounded ingress/queue**: không để hàng triệu request chờ semaphore trong memory.
-- **Rate limiting** cho giới hạn request/giây, khác concurrency limit đang xử lý.
-- **Connection pool** đúng kích thước, client HTTP/JDBC có chính sách timeout.
-- **Circuit breaker**/bulkhead theo backend, fail fast khi nguồn đã quá tải.
-- **Metrics**: queue wait, active permits, in-flight I/O, timeout, retry, error p95/p99.
+- **Bounded ingress/queues**: avoid millions of requests queued on a semaphore in memory.
+- **Rate limiting** for requests/second, distinct from in-flight concurrency limits.
+- **Properly sized connection pools** and HTTP/JDBC clients with explicit timeout policies.
+- **Per-backend circuit breakers**/bulkheads to fail fast when a dependency is overloaded.
+- **Metrics**: queue wait, active permits, in-flight I/O, timeouts, retries, and p95/p99 errors.
 
-**Đừng biến `Semaphore(20)` thành 20 virtual threads dùng đi dùng lại**. Nó giới hạn **critical resource**, còn task và structured scope vẫn được tạo phù hợp từng request.
+**Do not turn `Semaphore(20)` into 20 reused virtual threads.** It guards a **critical resource**, while tasks and structured scopes are still created per request.
 
-### 10.4. Retry phải phù hợp với cancellation và side effects
+### 10.4. Retries Must Respect Cancellation and Side Effects
 
-Không retry vô hạn khi `join()` báo fail. Nếu service đọc dữ liệu idempotent, có thể retry giới hạn sau backoff/jitter theo budget. Nếu thao tác **thanh toán, gửi email hoặc tạo đơn hàng**, thread bị interrupt **không chứng minh transaction từ xa đã bị hủy**; retry thiếu **idempotency key** có thể tạo side effects trùng. Mỗi retry phải **nằm trong deadline request**, theo policy rõ ràng và có khả năng dừng khi request bị cancel.
+Never retry unconditionally when `join()` fails. For idempotent reads, bounded retries with backoff/jitter may fit within the remaining budget. For **payments, emails, or order creation**, an interrupted thread **does not prove the remote transaction was cancelled**; retrying without an **idempotency key** can duplicate side effects. Every retry must fit **within the request deadline**, follow an explicit policy, and stop immediately if the request is cancelled.
 
-## 11. Chuyển từ `Thread.sleep` sang HTTP I/O thực
+## 11. Moving from `Thread.sleep` to Real HTTP I/O
 
-Trong thực tế, method fetch thường sử dụng Java HTTP Client chính thức từ JDK 11:
+In practice, fetch methods typically use Java's standard HTTP Client introduced in JDK 11:
 
 ```java
 import java.io.IOException;
@@ -720,7 +720,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
-// Giả sử CLIENT được tạo một lần và tái sử dụng trong service:
+// Assume CLIENT is created once and reused across the service:
 private static final HttpClient CLIENT = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(1))
         .build();
@@ -743,21 +743,21 @@ static String fetchOrders(URI ordersEndpoint)
 }
 ```
 
-Đây là **đoạn trích**, giả định `REQUEST` là scoped key và `RequestContext` như trong `IntegratedIoDemo`, cùng endpoint đã được cấu hình tin cậy. Trong code production, nên **reuse `HttpClient`**, chọn connection/read/request deadlines, giới hạn response body size, kiểm tra content type/schema và đảm bảo **TLS/certificate validation**. Không đưa URI lấy nguyên từ người dùng vào HTTP client để tránh SSRF; không gửi token/tenant identity qua header tùy tiện nếu chưa có xác thực downstream.
+This is a **snippet**, assuming `REQUEST` and `RequestContext` as in `IntegratedIoDemo` and a trusted configured endpoint. In production code, **reuse `HttpClient`**, enforce connect/read/request deadlines, bound response body size, validate content type/schema, and enforce **TLS/certificate validation**. Never pass raw user-supplied URIs into the HTTP client (SSRF risk); never forward trust-bearing tenant/token headers without proper downstream authentication.
 
-`HttpClient.send` là thao tác I/O đồng bộ có thể được gọi từ **virtual thread**. Khi chờ network, virtual thread thường có thể **unmount khỏi carrier**, để carrier chạy việc khác. Nhưng server từ xa không tự biết request đã bị hủy trong JVM; khi cancellation xảy ra, bảo đảm side effects và trạng thái phụ thuộc vào giao thức/client/backend. Không đổi một lời gọi `send` thành `sendAsync` chỉ để “mới hơn”: synchronous style trên virtual threads là một lựa chọn phù hợp cho mã fan-out có cấu trúc.
+`HttpClient.send` is a synchronous I/O call suitable for **virtual threads**. While waiting on the network, a virtual thread can typically **unmount from its carrier**, freeing the carrier for other work. However, remote servers do not automatically know a request was cancelled inside your JVM; upon cancellation, side effects and state depend on the protocol, client, and backend. Do not rewrite `send` to `sendAsync` solely to look "more reactive": synchronous style on virtual threads fits structured fan-out cleanly.
 
-### 11.1. HTTP client và request context phục vụ việc khác nhau
+### 11.1. HTTP Client and Request Context Serve Different Purposes
 
-`REQUEST.get()` đưa **request ID** vào log/outbound header **trong cùng JVM và cấu trúc subtasks**. Nó **không tự truyền ScopedValue qua mạng** và không tự tạo tracing context ở server đích. Downstream phải **nhận/validate** thông tin truyền qua giao thức (ví dụ W3C Trace Context headers) và thiết lập context riêng tại ingress.
+`REQUEST.get()` supplies the **request ID** to logs and outbound headers **within the same JVM and structured subtasks**. It **does not magically propagate `ScopedValue` across the network** or establish tracing context on the remote server. Downstream must **parse and validate** protocol headers (e.g., W3C Trace Context) and establish its own ingress context.
 
-`HttpClient` là tài nguyên connection/network, còn `StructuredTaskScope` quản lý *các lời gọi của một request*. Tái sử dụng `HttpClient` giữa các request thường hợp lý; không cần tạo một client mới cho mỗi subtask rồi đóng trước khi kết nối được reuse.
+`HttpClient` is a connection/network resource, whereas `StructuredTaskScope` manages *a single request's calls*. Reusing `HttpClient` across requests is usually right; avoid creating and tearing down a new client inside every subtask before connections can be reused.
 
-## 12. Mở rộng bài tập: HTTP loopback thực, không cần dịch vụ ngoài
+## 12. Exercise Extension: Real Loopback HTTP Without External Services
 
-`Thread.sleep` trong ví dụ đầu chỉ **giả lập thời gian chờ**. Để thực sự có network I/O mà không phải gọi website ngoài, bạn có thể khởi động một **HTTP server cục bộ trên `127.0.0.1`** bằng module chuẩn JDK `jdk.httpserver`, rồi để các virtual threads trong structured scope gọi nó qua `java.net.http.HttpClient`.
+`Thread.sleep` in the opening example only **simulates wait time**. To exercise real network I/O without hitting external websites, start a **local HTTP server on `127.0.0.1`** using the standard JDK `jdk.httpserver` module and have virtual threads in a structured scope call it via `java.net.http.HttpClient`.
 
-Tạo **`LoopbackHttpFanOut.java`**:
+Create **`LoopbackHttpFanOut.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -778,7 +778,7 @@ public final class LoopbackHttpFanOut {
     private static final ScopedValue<String> TRACE =
             ScopedValue.newInstance();
 
-    // HTTP backend giả lập, trong cùng JVM, chỉ bind vào loopback.
+    // Simulated HTTP backend in the same JVM, bound strictly to loopback.
     private static void serve(HttpExchange exchange) throws IOException {
         try {
             String trace = exchange.getRequestHeaders()
@@ -799,7 +799,7 @@ public final class LoopbackHttpFanOut {
                 return;
             }
 
-            // Simulated service processing trước khi gửi response thật.
+            // Simulated service processing before sending real response.
             try {
                 Thread.sleep(120);
             } catch (InterruptedException interrupted) {
@@ -842,7 +842,7 @@ public final class LoopbackHttpFanOut {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ phục vụ bài test cục bộ; port 0 chọn cổng rảnh.
+        // Local test server only; port 0 selects an available ephemeral port.
         HttpServer server = HttpServer.create(
                 new InetSocketAddress("127.0.0.1", 0), 0);
         ExecutorService backendWorkers =
@@ -892,70 +892,70 @@ public final class LoopbackHttpFanOut {
 }
 ```
 
-**Biên dịch/chạy trên JDK 25:**
+**Compile/run on JDK 25:**
 
 ```bash
 javac --enable-preview --release 25 --add-modules jdk.httpserver LoopbackHttpFanOut.java
 java --enable-preview --add-modules jdk.httpserver LoopbackHttpFanOut
 ```
 
-**Trên JDK 27:** biên dịch lại bằng `javac --enable-preview --release 27 --add-modules jdk.httpserver LoopbackHttpFanOut.java` rồi chạy với `java --enable-preview --add-modules jdk.httpserver LoopbackHttpFanOut`.
+**On JDK 27:** recompile using `javac --enable-preview --release 27 --add-modules jdk.httpserver LoopbackHttpFanOut.java` and run with `java --enable-preview --add-modules jdk.httpserver LoopbackHttpFanOut`.
 
-Đầu ra:
+Output:
 
 ```text
 profile-ok | orders-12 | recommendation-java
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `HttpServer` gắn với **`127.0.0.1`** và **port 0** (OS tự cấp port trống), không cần mạng Internet hoặc API token. Nếu local firewall/OS policy không cho bind loopback, môi trường test có thể phải được cấu hình; đừng mở `0.0.0.0` cho một mock không có bảo mật.
-- Server dùng `Executors.newVirtualThreadPerTaskExecutor()` cho các handler I/O. Các handler này **không tự kế thừa `TRACE`** từ client side của cùng JVM: context qua **HTTP header**, không phải ScopedValue inheritance xuyên qua giao thức.
-- Phía client có **một `StructuredTaskScope`** chứa ba outbound HTTP calls đồng thời; `TRACE.get()` trong mỗi child hoạt động nhờ scope inheritance. Backend echo đơn giản không xác thực người dùng thật.
-- `HttpRequest.timeout` được đặt cho từng request (2 giây); nó **khác** timeout của structured scope. Nếu một backend trả status khác 200, subtask ném `IOException` và default scope cancel các sibling calls.
-- Server/HTTP client và executor đều được đóng trong `finally`/`try-with-resources`. Không để mock server chạy mãi sau bài thử.
+- `HttpServer` binds to **`127.0.0.1`** and **port 0** (OS picks a free port), requiring no Internet access or API tokens. If local firewall/OS policies block loopback binds, configure the test environment accordingly; never bind an unauthenticated mock to `0.0.0.0`.
+- The server uses `Executors.newVirtualThreadPerTaskExecutor()` for I/O handlers. Those handlers **do not inherit `TRACE`** from the client side in the same JVM: context arrives via the **HTTP header**, not protocol-crossing `ScopedValue` inheritance.
+- The client uses **one `StructuredTaskScope`** wrapping three concurrent outbound HTTP calls; `TRACE.get()` works in each child via scope inheritance. The echo mock performs no real user authentication.
+- `HttpRequest.timeout` is set per request (2 seconds); it is **separate** from structured scope timeouts. If any backend returns non-200, that subtask throws `IOException` and the default scope cancels sibling calls.
+- Server, HTTP client, and executor are all closed in `finally`/`try-with-resources`. Never leave mock servers running after a test.
 
-### Bài tập mở rộng trên loopback
+### Loopback Extension Exercises
 
-1. Cho `"/orders"` trả **503** và xác minh toàn bộ request được đánh dấu failed; không ghép response từ hai nguồn còn lại như success.
-2. Thay một handler thành chờ **3 giây** để thấy `HttpRequest.timeout(Duration.ofSeconds(2))`; đối chiếu loại lỗi và tác động đến scope.
-3. Gọi hai request đồng thời với **request ID khác nhau**, sửa mock để ghi nhận headers và xác nhận hai trace IDs không bị trộn.
-4. Thêm `Semaphore` ở `fetch` để giới hạn in-flight requests tới mock backend; cố tăng nhiều request frontend và đo số active calls.
-5. Ghi một correlation ID vào log, nhưng **không** ghi token hoặc body nhạy cảm vào trace.
+1. Have `"/orders"` return **503** and verify the entire request fails; do not assemble the remaining two results as a success.
+2. Make one handler sleep **3 seconds** to trigger `HttpRequest.timeout(Duration.ofSeconds(2))`; observe the exception type and scope impact.
+3. Run two concurrent requests with **different request IDs**, update the mock to record headers, and confirm the two trace IDs never mix.
+4. Add a `Semaphore` in `fetch` to cap in-flight calls to the mock backend; fire many frontend requests and measure active calls.
+5. Log a correlation ID, while ensuring you **never** log tokens or sensitive bodies in traces.
 
-**Lưu ý:** `jdk.httpserver` là một **JDK-specific module** rất phù hợp cho thí nghiệm loopback; nó không tự biến ứng dụng thành web server production. Trong sản phẩm thật cần HTTP framework/server, HTTPS, authentication, rate limit, request size limit, mTLS/network policy và monitoring theo yêu cầu hệ thống.
+**Note:** `jdk.httpserver` is a **JDK-specific module** convenient for loopback experiments; it does not turn your app into a production web server. Real systems need a production HTTP server/framework, HTTPS, authentication, rate limiting, request size caps, mTLS/network policies, and monitoring.
 
-## 13. Quan sát runtime: logs, thread dump, JFR và metrics
+## 13. Runtime Observability: Logs, Thread Dumps, JFR, and Metrics
 
-Vì số virtual threads trong một JVM có thể rất lớn, **không** giả định “đếm threads = đếm platform threads” hoặc dùng `Thread.getAllStackTraces()` làm phương pháp chính để kiểm soát toàn bộ virtual threads. Oracle cung cấp **`jcmd` thread dumps** và **Java Flight Recorder (JFR)** cho việc quan sát.
+Because a JVM can hold huge numbers of virtual threads, **never** assume "thread count = platform thread count" or rely on `Thread.getAllStackTraces()` as your primary tool to inspect all virtual threads. Oracle provides **`jcmd` thread dumps** and **Java Flight Recorder (JFR)** for observability.
 
-### 13.1. Thread dump chứa virtual threads và structured scopes
+### 13.1. Thread Dumps Including Virtual Threads and Structured Scopes
 
-Khi ứng dụng đang chạy, tìm Java PID bằng `jcmd -l` trên cùng máy/tài khoản có quyền phù hợp. Tạo dump:
+While the application is running, locate its Java PID with `jcmd -l` under the same machine/user permissions. Capture a dump:
 
 ```bash
 jcmd -l
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ```
 
-**`<PID>` là placeholder**, phải thay bằng PID thực, không copy nguyên dấu ngoặc nhọn vào terminal. Có thể xuất `-format=plain` cho văn bản nếu cần, nhưng `json` thuận tiện cho công cụ phân tích; lưu ở đường dẫn được phép ghi.
+**`<PID>` is a placeholder**—substitute the actual PID without angle brackets. You can export `-format=plain` for plain text, though `json` is easier for tooling; write to a permitted path.
 
-Theo [Oracle JDK 27 — Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html), một thread dump JSON có thể phản ánh **hệ phân cấp scope/threads** khi cấu hình scope và thread names phù hợp. Một dump là **ảnh chụp gần thời điểm đó**, không phải bản ghi chính xác toàn bộ lịch sử; vì thế với các tác vụ chỉ chờ 180–280 ms, có thể chúng đã kết thúc trước khi chạy lệnh. Khi kiểm tra, tạo một tác vụ chờ I/O lâu vừa đủ **trong môi trường thử nghiệm**.
+Per [Oracle JDK 27 — Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html), a JSON thread dump reflects the **scope/thread hierarchy** when scopes and thread names are configured appropriately. A dump is a **point-in-time snapshot**, not a full historical trace; tasks sleeping only 180–280 ms may finish before you run the command. When testing dumps, add a sufficiently long simulated I/O wait **in a test environment**.
 
-**Không bật ghi full thread dumps liên tục ở production**: dump lớn có thể tiêu tốn I/O/bộ nhớ và chứa stack paths, tên request/thread hoặc metadata nhạy cảm. Áp dụng quyền truy cập/retention thích hợp.
+**Never capture continuous full thread dumps in production**: large dumps consume I/O/memory and may expose stack paths, request/thread names, or sensitive metadata. Enforce proper access controls and retention.
 
-### 13.2. JFR events liên quan virtual threads
+### 13.2. JFR Events Related to Virtual Threads
 
-JFR có thể giúp tìm các vấn đề như scheduler/resource và pinning. Oracle JDK 25/27 mô tả các events:
+JFR helps uncover scheduler/resource bottlenecks and pinning. Oracle JDK 25/27 documents these events:
 
-| JFR event | Ý nghĩa | Mặc định / chú ý |
+| JFR event | Meaning | Default / notes |
 |---|---|---|
-| `jdk.VirtualThreadStart` | Virtual thread bắt đầu. | **Disabled by default** vì tần suất có thể rất cao. |
-| `jdk.VirtualThreadEnd` | Virtual thread kết thúc. | **Disabled by default**, chỉ bật khi cần điều tra. |
-| `jdk.VirtualThreadPinned` | Virtual thread bị pin carrier vượt threshold. | Mặc định **enabled** với threshold khoảng **20 ms** trong cấu hình được Oracle mô tả. |
-| `jdk.VirtualThreadSubmitFailed` | Lỗi submit/unpark virtual thread, có thể do áp lực tài nguyên. | Mặc định **enabled** trong JFR profile tương ứng. |
+| `jdk.VirtualThreadStart` | Virtual thread started. | **Disabled by default** because frequency can be very high. |
+| `jdk.VirtualThreadEnd` | Virtual thread ended. | **Disabled by default**; enable only when investigating. |
+| `jdk.VirtualThreadPinned` | Virtual thread pinned its carrier longer than threshold. | **Enabled** by default with ~**20 ms** threshold in Oracle's default profile. |
+| `jdk.VirtualThreadSubmitFailed` | Failure submitting/unparking a virtual thread, possibly under resource pressure. | **Enabled** by default in the corresponding JFR profile. |
 
-Thu một recording theo quy trình quan sát đã được phép, ví dụ một lần chạy của ứng dụng:
+Capture a recording under an approved observability workflow, e.g., a single run:
 
 ```bash
 java --enable-preview -XX:StartFlightRecording=filename=io-demo.jfr,dumponexit=true,settings=profile IntegratedIoDemo
@@ -963,184 +963,184 @@ java --enable-preview -XX:StartFlightRecording=filename=io-demo.jfr,dumponexit=t
 jfr print --events jdk.VirtualThreadStart,jdk.VirtualThreadEnd,jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed io-demo.jfr
 ```
 
-**Đây là cú pháp cho JDK 25/27 sau khi đã biên dịch chương trình bằng đúng JDK**. Việc không thấy event `VirtualThreadStart/End` không phải lỗi: hai event đó thường **tắt mặc định**, cần custom JFR configuration hoặc JDK Mission Control để bật. Nếu file JFR không có `VirtualThreadPinned`, không thể kết luận mọi JNI/FFM/native interaction là không có rủi ro; phải quan sát workload và threshold thực tế.
+**This syntax targets JDK 25/27 after compiling with that matching JDK.** Not seeing `VirtualThreadStart/End` events is not an error: those two are **disabled by default**, requiring a custom JFR config or JDK Mission Control to enable. Likewise, seeing zero `VirtualThreadPinned` events does not prove every JNI/FFM/native path is risk-free; test real workloads and thresholds.
 
-### 13.3. Tác động đặc thù Java 24: `synchronized` và pinning
+### 13.3. Java 24-Specific Impact: `synchronized` and Pinning
 
-Trên **JDK 21–23**, lời khuyên thường gặp là thay `synchronized` trong một số đường I/O để tránh virtual thread bị *pin* vào carrier. **JEP 491 của JDK 24** thay đổi implementation của monitor synchronization để virtual threads **có thể unmount khi chờ trong `synchronized` block/method**. Kết luận hiện hành:
+On **JDK 21–23**, common advice recommended replacing `synchronized` on certain I/O paths to prevent virtual threads from *pinning* carriers. **JDK 24's JEP 491** reworked monitor synchronization so virtual threads **can unmount while waiting inside `synchronized` blocks/methods**. Current guidance:
 
-- **Không** refactor `synchronized` sang `ReentrantLock` chỉ vì một bài viết cũ bảo “virtual threads luôn bị pin khi giữ monitor”. Lựa chọn lock phải dựa vào correctness, contention và workload.
-- **Vẫn có** các nguồn pinning đặc biệt như một số đoạn **native/foreign code hoặc JVM runtime conditions**; quan sát bằng JFR và profiler phù hợp.
-- Kể cả không bị pin, **giữ một lock trong lúc chờ remote I/O lâu** vẫn có thể tạo contention hoặc tắc nghẽn logic. JEP 491 **không** biến lock giữ lâu thành thiết kế tốt.
+- **Do not** refactor `synchronized` to `ReentrantLock` solely because an old article claims "virtual threads always pin on monitors." Choose locks based on correctness, contention, and workload.
+- Pinning sources **still exist** in certain **native/foreign calls or JVM runtime conditions**; inspect with JFR and profilers.
+- Even without pinning, **holding a lock across long remote I/O** still causes logical contention and stalls. JEP 491 does **not** make long-held locks good design.
 
-### 13.4. Metrics cần có trong dịch vụ thật
+### 13.4. Metrics Needed in a Real Service
 
-| Nhóm | Metric/trace | Tại sao |
+| Group | Metric / trace | Why |
 |---|---|---|
-| **Request** | Total latency, p50/p95/p99, deadline exceeded, status theo business route. | Kiểm tra SLA thực, không dựa vào con số `Thread.sleep`. |
-| **Fan-out** | Số subtasks forked, success/failure/cancel, durations theo backend. | Phát hiện một backend làm hỏng toàn request và việc cancel có hiệu lực. |
-| **Downstream I/O** | Connect timeout, request timeout, in-flight/queue waits, HTTP status, database pool utilization. | Nhiều virtual threads không làm backend vô hạn. |
-| **Backpressure** | Semaphore available permits, wait time, rejected requests, queue length. | Kiểm soát load trước khi memory/FD cạn. |
-| **Runtime** | Carrier utilization, native pinning, JFR submit failures, CPU, heap/RSS, GC. | Phân biệt thiếu tài nguyên JVM với backend quá tải. |
-| **Context** | Correlation ID, request ID, tenant identifier đã xác thực; trace spans. | Theo dõi fan-out mà không log secrets/PII quá mức. |
+| **Request** | Total latency, p50/p95/p99, deadline exceeded, status per route. | Measure real SLAs rather than `Thread.sleep` numbers. |
+| **Fan-out** | Subtasks forked, success/failure/cancel counts, per-backend durations. | Spot which backend failed the request and confirm cancellation took effect. |
+| **Downstream I/O** | Connect timeouts, request timeouts, in-flight/queue waits, HTTP statuses, DB pool utilization. | Millions of virtual threads do not make backends infinite. |
+| **Backpressure** | Available semaphore permits, wait time, rejected requests, queue depth. | Shed or shape load before memory/FDs run out. |
+| **Runtime** | Carrier utilization, native pinning, JFR submit failures, CPU, heap/RSS, GC. | Distinguish JVM resource starvation from backend overload. |
+| **Context** | Correlation ID, request ID, verified tenant identifier; trace spans. | Follow fan-out without logging excessive secrets/PII. |
 
-**Chống cardinality explosion:** request ID thường là giá trị duy nhất **không nên đặt làm label của metrics số lượng lớn**. Dùng nó trong trace/log có retention phù hợp, còn metrics sử dụng các nhãn bounded như backend name, status class, error category. Tenant ID cũng có thể có cardinality cao/nhạy cảm tùy hệ thống.
+**Prevent cardinality explosion:** request IDs are typically unique and **must not be used as high-cardinality metric labels**. Put them in traces/logs with appropriate retention, while keeping metric labels bounded (backend name, status class, error category). Tenant IDs can also be high-cardinality or sensitive depending on your system.
 
-## 14. Những sai lầm hay gặp khi ghép ba API
+## 14. Common Mistakes When Combining the Three APIs
 
-| Cách làm sai | Vì sao sai? | Cách làm còn phù hợp |
+| Anti-pattern | Why is it wrong? | Better approach |
 |---|---|---|
-| Dùng `newFixedThreadPool(10)` rồi gọi đó là virtual-thread pool. | Đó là **platform-thread pool** theo default; không có virtual threads. | Dùng virtual-thread-per-task khi thích hợp, giới hạn downstream bằng `Semaphore`/connection pool. |
-| Tạo virtual thread nhưng quên `join`/`close`. | Công việc có thể sống lâu hơn request, lỗi không được gộp, memory/connection leak. | `StructuredTaskScope` với `try-with-resources`, `fork` rồi `join`. |
-| Gọi `Subtask.get()` trước `join()`. | Không phải `Future.get()`; trạng thái task chưa hoàn tất/đã lỗi. | `join` thành công → `Subtask.get()`. |
-| Gọi `fork` sau `join` hoặc từ thread không sở hữu scope. | Vi phạm cấu trúc ownership của `StructuredTaskScope`. | Owner thread điều phối fork/join, chỉ tạo nested scope khi cần. |
-| Bật preview ở compile nhưng quên lúc run. | JVM không cho phép dùng preview class/API. | `javac --enable-preview --release N`, `java --enable-preview` với JDK N. |
-| Mang preview class JDK 25 sang JDK 27 chạy trực tiếp. | Preview bytecode/API gắn phiên bản, không tương thích tùy ý. | Biên dịch lại cho **JDK 27** và sửa API chỗ đã thay đổi. |
-| Copy `StructuredTaskScope.ShutdownOnFailure` từ JDK 24 sang JDK 27. | Preview API đã được thiết kế lại từ JDK 25, nay dùng `open()`/`Joiner`. | Chọn API theo JDK hiện tại, không lấy tutorial cũ làm chuẩn. |
-| Catch `StructuredTaskScope.FailedException` ở JDK 27. | JDK 27 default `join` dùng **checked `ExecutionException`**. | Map lỗi đúng phiên bản; giữ cause chain. |
-| Mở scope **trước** khi bind ScopedValue rồi mới fork trong binding. | Binding được snapshot ở lúc `open`, có thể vi phạm cấu trúc. | Bind `ScopedValue.where(...)` **bao ngoài** scope. |
-| Nghĩ virtual thread bất kỳ tự nhận ScopedValue. | Không có inheritance tổng quát cho thread tạo độc lập. | Scope fork inheritance, hoặc bind tường minh trong executor task. |
-| Bind mutable `HashMap` rồi để ba tasks cùng cập nhật. | ScopedValue chỉ giới hạn lifetime binding, không bảo vệ object. | Immutable request records, trả riêng từng result và tổng hợp ở owner. |
-| Nuốt `InterruptedException` và retry liên tục. | Cancellation trở nên vô hiệu, `close` có thể chờ mãi. | Thoát nhanh và propagate interrupt; cleanup trong `finally`. |
-| Thấy request bị cancel rồi retry side-effecting POST. | Remote server có thể đã commit trước khi interrupt. | Idempotency key, state machine/reconciliation và retry policy có kiểm chứng. |
-| Tạo cả triệu virtual threads mà không có backpressure. | DB pools, memory, FD, CPU và external APIs vẫn hữu hạn. | Bound queue/ingress, semaphore/rate limit/circuit breaker, timeout. |
-| Coi request ID/tenant từ ScopedValue là authenticated. | Context propagation không xác thực user hoặc resource access. | Tạo context từ ingress đã xác minh, enforce tenant/resource permissions. |
-| Benchmark một lần với `Thread.sleep` rồi công bố “virtual threads nhanh N lần”. | Sleep chủ yếu mô phỏng chờ, không mô hình đầy đủ network/CPU/GC/connection pool. | Benchmark load thực, nhiều mẫu, p95/p99, resource utilization. |
+| Using `newFixedThreadPool(10)` and calling it a virtual-thread pool. | It creates a **platform-thread pool** by default; no virtual threads. | Use virtual-thread-per-task where appropriate; cap downstream via `Semaphore`/connection pools. |
+| Spawning virtual threads and forgetting `join`/`close`. | Tasks outlive the request, errors get lost, memory/connections leak. | `StructuredTaskScope` with `try-with-resources`, `fork`, then `join`. |
+| Calling `Subtask.get()` before `join()`. | Not `Future.get()`; task may not have finished or succeeded. | Succeed `join` → `Subtask.get()`. |
+| Calling `fork` after `join` or from a non-owner thread. | Violates `StructuredTaskScope` ownership rules. | Owner coordinates fork/join; open nested scopes when needed. |
+| Enabling preview at compile time but forgetting at runtime. | JVM rejects preview class/API usage. | `javac --enable-preview --release N`, `java --enable-preview` on JDK N. |
+| Running JDK 25 preview classes directly on JDK 27. | Preview bytecode/APIs bind to a single release. | Recompile for **JDK 27** and update changed APIs. |
+| Copying `StructuredTaskScope.ShutdownOnFailure` from JDK 24 to JDK 27. | The preview API was redesigned in JDK 25 around `open()`/`Joiner`. | Use current JDK APIs rather than outdated tutorials. |
+| Catching `StructuredTaskScope.FailedException` on JDK 27. | JDK 27 default `join` throws **checked `ExecutionException`**. | Map errors per version; preserve cause chains. |
+| Opening a scope **before** binding `ScopedValue`, then forking inside the binding. | Bindings are captured at `open`; risks structure violations. | Wrap the scope **inside** `ScopedValue.where(...)`. |
+| Assuming any virtual thread automatically inherits `ScopedValue`. | No general inheritance for unstructured standalone threads. | Use scope fork inheritance, or bind explicitly inside executor tasks. |
+| Binding a mutable `HashMap` and letting three tasks mutate it. | `ScopedValue` scopes the binding, not object thread safety. | Immutable request records; return per-task results and combine in owner. |
+| Swallowing `InterruptedException` and retrying forever. | Breaks cancellation; `close` may hang indefinitely. | Exit promptly and propagate interrupt; clean up in `finally`. |
+| Retrying a side-effecting POST after cancellation. | Remote server may have committed before interruption arrived. | Use idempotency keys, state reconciliation, and vetted retry policies. |
+| Launching a million virtual threads with zero backpressure. | DB pools, memory, FDs, CPU, and external APIs remain finite. | Bound queues/ingress, semaphores/rate limits/circuit breakers, timeouts. |
+| Treating request ID/tenant from `ScopedValue` as authenticated. | Context propagation does not verify user identity or permissions. | Populate context at verified ingress; enforce tenant/resource authorization. |
+| Running one `Thread.sleep` test and claiming "virtual threads are N× faster." | Sleep models waiting only, omitting network/CPU/GC/pool contention. | Benchmark real load, multiple samples, p95/p99, and resource usage. |
 
-### Hai điều cần kiểm tra khi thấy hiệu năng không cải thiện
+### Two Checks When Performance Does Not Improve
 
-**Trường hợp CPU-bound:** Ba task đều tính toán CPU nặng thì việc dùng virtual threads **không tạo thêm CPU cores**. Structured Concurrency vẫn có ích cho vòng đời/lỗi, nhưng thông lượng phụ thuộc CPU và thuật toán.
+**CPU-bound case:** Three CPU-heavy tasks using virtual threads **do not create extra CPU cores**. Structured Concurrency still helps lifecycle and error handling, yet throughput depends on CPU and algorithms.
 
-**Trường hợp backend giới hạn:** 10.000 virtual threads cùng chờ một DB pool 20 connections **không làm database xử lý 10.000 truy vấn song song**. Bài toán là phân bổ quota, queueing, indexes, batching, caching và backend capacity; không phải tăng số virtual threads.
+**Backend-limited case:** 10,000 virtual threads waiting on a 20-connection DB pool **do not make the database execute 10,000 queries concurrently**. The bottleneck is quota allocation, queueing, indexes, batching, caching, and backend capacity—not virtual thread count.
 
-## 15. Ma trận kiểm thử, checklist và bài tập mở rộng
+## 15. Test Matrix, Checklists, and Extension Exercises
 
-### 15.1. Ma trận nghiệm thu theo yêu cầu
+### 15.1. Acceptance Matrix Against Requirements
 
-| Kịch bản | Cách kiểm tra | Điều kiện đạt |
+| Scenario | How to verify | Pass condition |
 |---|---|---|
-| **Success fan-out** | Chạy `IntegratedIoDemo`. | Dashboard có đủ profile/orders/recommendation, kết quả đúng theo tenant. |
-| **Virtual threads thật** | Đọc output `virtual=true` trong ba tasks mỗi request. | Subtasks mặc định của `StructuredTaskScope.open()` là virtual threads. |
-| **Không rò context** | Cho hai request A/B chạy đồng thời. | Không có `tenant-b` trong kết quả `req-a` và ngược lại. |
-| **Binding được thu hồi** | `REQUEST.isBound()` sau `handle`/main. | `false` khi không có outer binding. |
-| **Failure của nguồn bắt buộc** | Chạy `CancellationDemo`. | Root cause là `IOException`, sibling bị interrupt, scope đóng sau khi tasks kết thúc. |
-| **Task không hợp tác interrupt** | Thử task cố tình bỏ qua interruption trên máy thử. | **Không giả định timeout hard-kill**; nhận diện scope close có thể chờ lâu, cần sửa I/O stack. |
-| **Partial fallback hợp lệ** | Chỉ recommendation backend lỗi 503. | Dùng fallback được phê duyệt; profile/orders vẫn bắt buộc. |
-| **HTTP I/O thực** | Chạy `LoopbackHttpFanOut`. | Ba HTTP calls trả body đúng, không cần Internet, client/server được đóng. |
-| **HTTP status failure** | Cho một endpoint trả 503. | Scope fail; không công bố response thành công thiếu dữ liệu bắt buộc. |
-| **Request timeout** | Server cố ý chậm hơn `HttpRequest.timeout`. | Có timeout/cancellation rõ, không treo vô hạn trong trường hợp test. |
-| **Backpressure** | Giới hạn `Semaphore(20)`, tạo nhiều calls. | Có nhiều nhất 20 calls đang giữ permit, có đo queue wait/reject policy. |
-| **Context không tin cậy** | Client giả mạo tenant/user trong request. | Authentication/authorization tầng ingress và data boundary từ chối đúng. |
-| **Đúng phiên bản preview** | Biên dịch JDK 25 và 27 độc lập. | Hai bản build riêng đều chạy với `--enable-preview`; không dùng class preview khác release. |
-| **Đánh giá hiệu năng** | Benchmark 1/10/100/1000 requests theo môi trường. | Có p95/p99, active requests, backend saturation, memory/GC và error budgets. |
+| **Success fan-out** | Run `IntegratedIoDemo`. | Dashboard has profile/orders/recommendation matching each tenant. |
+| **Real virtual threads** | Inspect `virtual=true` in all three tasks per request. | Subtasks of `StructuredTaskScope.open()` default to virtual threads. |
+| **No context leaks** | Run requests A/B concurrently. | No `tenant-b` in `req-a` output and vice versa. |
+| **Binding revoked** | Check `REQUEST.isBound()` after `handle`/main. | `false` when no outer binding exists. |
+| **Required source failure** | Run `CancellationDemo`. | Root cause `IOException`, sibling interrupted, scope closes after tasks finish. |
+| **Non-cooperative task** | Test a task ignoring interruption in an isolated lab. | **Do not assume timeout hard-kills**; observe `close` waits, fix underlying I/O stack. |
+| **Valid partial fallback** | Only recommendation backend returns 503. | Approved fallback returned; profile/orders remain mandatory. |
+| **Real HTTP I/O** | Run `LoopbackHttpFanOut`. | Three HTTP calls return expected bodies offline; client/server closed cleanly. |
+| **HTTP status failure** | Return 503 from one endpoint. | Scope fails; never publish a success response missing required data. |
+| **Request timeout** | Server delays longer than `HttpRequest.timeout`. | Explicit timeout/cancellation; no hang in test case. |
+| **Backpressure** | Cap at `Semaphore(20)` under high load. | At most 20 calls hold permits simultaneously; measure queue wait/reject policy. |
+| **Untrusted context** | Client spoofs tenant/user in request. | Ingress auth and data-layer boundary reject unauthorized access. |
+| **Correct preview release** | Compile independently on JDK 25 and 27. | Both builds run with `--enable-preview`; never mix preview class files across releases. |
+| **Performance evaluation** | Benchmark 1/10/100/1000 requests in target environment. | Collect p95/p99, active requests, backend saturation, memory/GC, and error budgets. |
 
-### 15.2. Checklist trước khi chuyển từ demo sang service
+### 15.2. Checklist Before Moving from Demo to Service
 
-- [ ] **Chọn JDK được hỗ trợ**: dùng JDK 25 LTS hoặc JDK hiện hành đã thử, xác định rõ `StructuredTaskScope` vẫn **preview** và đánh giá mức chấp nhận API thay đổi.
-- [ ] Có **build config** và test pipeline truyền `--enable-preview` ở **cả compile và runtime**; class preview được build lại cho từng release.
-- [ ] Mỗi request có **scope riêng** và mọi `fork`/`join`/`close` được điều phối đúng owner thread.
-- [ ] Các subtasks trả **immutable kết quả riêng**, không đụng mutable context/shared map nếu chưa có synchronization.
-- [ ] **ScopedValue binding được mở trước StructuredTaskScope**; không dùng static mutable tenant/session context.
-- [ ] Context mang identity từ **authentication đã xác minh**; mọi repository/database query vẫn enforce quyền/tenant isolation.
-- [ ] Mỗi downstream I/O có timeout phù hợp; scope có **request deadline** theo JDK API tương ứng.
-- [ ] Tác vụ chờ phải **phản ứng interruption**; không nuốt lỗi và để `close` chờ vô hạn.
-- [ ] Thao tác có side effects dùng **idempotency/transaction reconciliation**, không retry vô điều kiện sau cancel.
-- [ ] Đặt **backpressure/bulkheads/connection limits**, không coi virtual threads là cơ chế throttling.
-- [ ] Thu metrics latency và error per backend, logs/traces bằng request ID đã kiểm soát; không ghi secrets hoặc tạo label cardinality quá cao.
-- [ ] Có test cả **success, failure, timeout, cancellation, context isolation, cross-tenant authorization**.
-- [ ] Có rollback/feature flag đối với API Structured Concurrency preview nếu yêu cầu tương thích nhiều JDK.
+- [ ] **Pick a supported JDK**: use JDK 25 LTS or a tested current JDK, noting `StructuredTaskScope` remains **preview** and assessing API-change tolerance.
+- [ ] **Build config** and test pipelines pass `--enable-preview` at **both compile and runtime**; preview classes are rebuilt per release.
+- [ ] Each request has its **own scope**, and all `fork`/`join`/`close` calls stay on the owner thread.
+- [ ] Subtasks return **separate immutable results**, never mutating shared maps/contexts without synchronization.
+- [ ] **`ScopedValue` binding wraps `StructuredTaskScope`**; no mutable static tenant/session context.
+- [ ] Context carries identity from **verified authentication**; repositories/queries still enforce tenant isolation.
+- [ ] Every downstream I/O call has timeouts; the scope enforces a **request deadline** using the target JDK's API.
+- [ ] Waiting tasks **cooperate with interruption**; never swallow interrupts and block `close` forever.
+- [ ] Side-effecting operations use **idempotency/transaction reconciliation**, never blindly retrying after cancel.
+- [ ] Apply **backpressure/bulkheads/connection limits**; never treat virtual threads as throttling.
+- [ ] Collect per-backend latency/error metrics and request-ID logs/traces without leaking secrets or creating unbounded label cardinality.
+- [ ] Test **success, failure, timeout, cancellation, context isolation, and cross-tenant authorization**.
+- [ ] Maintain a rollback/feature-flag plan for the preview Structured Concurrency API if multi-JDK compatibility is required.
 
-### 15.3. Bài tập thay đổi kiến trúc
+### 15.3. Architecture Modification Exercises
 
-**Bài A — Thêm nguồn `inventory` bắt buộc.** Tạo record `Inventory(int available)`, thêm một `scope.fork` và trường tương ứng trong `Dashboard`. Đảm bảo `scope.join()` diễn ra sau khi **tất cả subtasks đã fork** và chỉ đọc `get` sau thành công.
+**Exercise A — Add a required `inventory` source.** Create `record Inventory(int available)`, add a `scope.fork` call, and add the field to `Dashboard`. Ensure `scope.join()` runs after **all subtasks are forked** and read `get()` only on success.
 
-**Bài B — Làm recommendations optional.** Thay nguồn `recommendation` thành có thể ném `IOException`. Đặt fallback ở đúng subtask, **không** nuốt `InterruptedException`. Viết test profile fail vẫn khiến toàn request fail.
+**Exercise B — Make recommendations optional.** Allow `recommendation` to throw `IOException`. Place fallback handling inside that subtask without swallowing `InterruptedException`. Verify a profile failure still fails the whole request.
 
-**Bài C — Deadline 800 ms.** Thêm scope timeout theo đúng **JDK 25** hoặc **JDK 27** đang dùng. So sánh lỗi timeout với lỗi backend trả 503; mapping HTTP response nên phân biệt **gateway timeout** và **bad gateway/service unavailable** theo thiết kế API.
+**Exercise C — 800 ms deadline.** Add a scope timeout matching your **JDK 25** or **JDK 27** version. Distinguish timeout errors from backend 503 errors; HTTP responses should map **gateway timeout** vs. **bad gateway/service unavailable** per API design.
 
-**Bài D — Backpressure.** Đặt giới hạn 15 kết nối đồng thời cho Orders service. Tạo 100 concurrent requests và đo **thời gian chờ permit**, số in-flight I/O, p95 và bao nhiêu request phải reject khi quá tải. Không chỉ đo tổng số virtual threads.
+**Exercise D — Backpressure.** Cap concurrent Orders service calls at 15. Send 100 concurrent requests and measure **permit wait time**, active in-flight I/O, p95, and rejected requests under overload—not merely total virtual thread count.
 
-**Bài E — Trace propagation.** Chuyển demo sang HTTP loopback có `X-Request-ID` khác nhau cho 20 request song song. Xác minh request ID không lẫn giữa các structured subtasks; tại HTTP server, xác nhận header trước khi thiết lập context server-side.
+**Exercise E — Trace propagation.** Use loopback HTTP with distinct `X-Request-ID`s across 20 concurrent requests. Verify request IDs never mix across structured subtasks, and validate the header on the server before setting server-side context.
 
-**Bài F — Subtask phớt lờ interrupt.** Tạo một phiên test chỉ trong môi trường cô lập, trong đó task thực hiện chờ không hợp tác. Giải thích vì sao `join` có thể báo failure nhưng `close` vẫn chờ; đề xuất I/O timeout/driver upgrade hoặc process isolation thay vì `Thread.stop`.
+**Exercise F — Subtask ignoring interrupts.** In an isolated test only, simulate an uncooperative wait. Explain why `join` can fail promptly while `close` still waits; propose I/O timeouts, driver upgrades, or process isolation instead of `Thread.stop`.
 
-**Bài G — Nâng JDK 25 → 27.** Biên dịch từng phiên bản từ source, đổi xử lý `StructuredTaskScope.FailedException` thành **`ExecutionException`**, cập nhật các overload `Joiner`/configuration cần thiết. Không mang class preview đã build từ JDK 25 chạy trên JDK 27.
+**Exercise G — Upgrading JDK 25 → 27.** Recompile both versions from source, migrate `StructuredTaskScope.FailedException` handling to **`ExecutionException`**, and update `Joiner`/configuration overloads as needed. Never run JDK 25 preview classes on JDK 27.
 
-### 15.4. Câu hỏi tự đánh giá
+### 15.4. Self-Assessment Questions
 
-1. Virtual threads là tính năng **final** từ JDK nào? JDK 24 thay đổi điều gì với pinning khi dùng `synchronized`?
-2. `ScopedValue` ở JDK 24 là preview thứ mấy? Từ JDK nào được chuẩn hóa?
-3. Vì sao `StructuredTaskScope` ở JDK 27 vẫn phải bật `--enable-preview`? Có thể copy mã `ShutdownOnFailure` JDK 24 sang không?
-4. Sau `scope.fork`, vì sao không được đọc `Subtask.get()` như `Future.get()` để tự chờ?
-5. `scope.join()` trả về bình thường có nghĩa gì với default all-required policy?
-6. Vì sao `scope.close()` có thể chờ lâu dù `join()` đã báo failure hoặc timeout?
-7. Tại sao phải mở `StructuredTaskScope` **trong** `ScopedValue.where(...).call(...)`?
-8. Một virtual thread tự tạo bằng `Thread.startVirtualThread` có mặc nhiên thừa kế `ScopedValue` của caller không?
-9. Nếu `ScopedValue` chứa một mutable `HashMap`, có đảm bảo thread-safe khi ba subtasks cùng sửa không?
-10. Tại sao context propagation **không** thay thế authentication, authorization và tenant isolation?
-11. Nếu recommendation optional thất bại, bạn đặt fallback ở subtask hay bắt mọi lỗi từ scope?
-12. `IOException` từ HTTP request có nhất thiết có nghĩa server chưa tạo side effect nào không?
-13. `Semaphore(20)` làm gì mà virtual threads/`StructuredTaskScope` không tự làm?
-14. JDK 25 và JDK 27 có cùng **exception type** khi default `StructuredTaskScope.join()` fail không?
-15. Khi `jcmd` dump không thấy virtual thread, có chắc ứng dụng không dùng virtual threads không?
-16. Sau JEP 491, có thể giữ monitor lock quanh network call vô thời hạn mà không cần đánh giá contention không?
-17. Khi `HttpClient.send` bị interrupt, việc đó có đảm bảo remote backend đã rollback không?
-18. Trong `LoopbackHttpFanOut`, HTTP handler có tự kế thừa `TRACE` của client trong cùng JVM không?
-19. Nếu p99 chậm dù CPU JVM nhàn, bạn sẽ kiểm tra các chỉ số backend nào?
-20. Các bước nào bảo đảm binary preview từ JDK 25 không bị phát hành nhầm cho JDK 27?
+1. In which JDK did virtual threads become **final**? What did JDK 24 change regarding pinning with `synchronized`?
+2. Which preview round was `ScopedValue` in JDK 24? In which JDK did it standardize?
+3. Why does `StructuredTaskScope` still require `--enable-preview` on JDK 27? Can you copy JDK 24's `ShutdownOnFailure` code directly?
+4. After `scope.fork`, why must you not call `Subtask.get()` like `Future.get()` to wait for completion?
+5. What does a normal return from `scope.join()` mean under the default all-required policy?
+6. Why can `scope.close()` block for a long time even after `join()` reports a failure or timeout?
+7. Why must `StructuredTaskScope` be opened **inside** `ScopedValue.where(...).call(...)`?
+8. Does a virtual thread spawned via `Thread.startVirtualThread` automatically inherit the caller's `ScopedValue`?
+9. If a `ScopedValue` holds a mutable `HashMap`, is it thread-safe for three subtasks to mutate it concurrently?
+10. Why does context propagation **not** replace authentication, authorization, and tenant isolation?
+11. If an optional recommendation call fails, should you put the fallback inside the subtask or catch all scope errors?
+12. Does an `IOException` from an HTTP call guarantee the server produced no side effects?
+13. What does `Semaphore(20)` provide that virtual threads/`StructuredTaskScope` do not provide automatically?
+14. Do JDK 25 and JDK 27 throw the same **exception type** when default `StructuredTaskScope.join()` fails?
+15. If a `jcmd` dump shows no virtual threads, does that prove the app does not use virtual threads?
+16. After JEP 491, is it fine to hold a monitor lock across slow network calls indefinitely without checking contention?
+17. When `HttpClient.send` is interrupted, does that guarantee the remote backend rolled back?
+18. In `LoopbackHttpFanOut`, do HTTP handlers automatically inherit the client's `TRACE` inside the same JVM?
+19. If p99 is slow while JVM CPU is idle, which backend metrics should you check?
+20. Which steps prevent JDK 25 preview binaries from being accidentally deployed onto JDK 27?
 
-### 15.5. Đáp án định hướng
+### 15.5. Guided Answers
 
-| Nhóm câu hỏi | Điểm chính |
+| Question group | Key points |
 |---|---|
-| **1–3** | JDK 21 final virtual threads; JDK 24 JEP 491 cải thiện pinning; ScopedValue final JDK 25; Structured Concurrency còn preview JDK 27. |
-| **4–6** | `fork` trả handle; `join` điều phối kết quả/lỗi; `get` chỉ sau hoàn tất thành công; `close` chờ subtasks kể cả khi hủy. |
-| **7–10** | Bind trước open để capture/inherit; thread độc lập không bảo đảm có binding; object cần immutable; authorization riêng. |
-| **11–13** | Optional fallback đúng chỗ, không nuốt interrupt; cancellation không rollback I/O; semaphore hạn chế tài nguyên backend. |
-| **14–16** | JDK 25 `FailedException` vs JDK 27 `ExecutionException`; thread dump là snapshot; pinning giảm không xóa contention. |
-| **17–20** | Network cancellation có thể đến muộn; HTTP header là giao thức chứ không phải ScopedValue inheritance; quan sát downstream/queue; biên dịch preview cho từng release. |
+| **1–3** | JDK 21 finalized virtual threads; JDK 24 JEP 491 improved pinning; `ScopedValue` final in JDK 25; Structured Concurrency still preview in JDK 27. |
+| **4–6** | `fork` returns a handle; `join` coordinates results/errors; `get` only after success; `close` waits for subtasks even on cancellation. |
+| **7–10** | Bind before open to capture/inherit; standalone threads lack guaranteed inheritance; bound objects should be immutable; authorization is separate. |
+| **11–13** | Optional fallback in the subtask without swallowing interrupts; cancellation does not roll back I/O; semaphore throttles backend resource usage. |
+| **14–16** | JDK 25 `FailedException` vs. JDK 27 `ExecutionException`; thread dump is a point-in-time snapshot; reducing pinning does not eliminate lock contention. |
+| **17–20** | Network cancellation may arrive late; HTTP headers are protocol data, not `ScopedValue` inheritance; inspect downstream/queues; recompile preview code per release. |
 
-## 16. Tài liệu chính thức và tổng kết
+## 16. Official References and Summary
 
 ### Java Virtual Threads
 
-- [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads **final từ JDK 21**, mô hình thread-per-request, không pool virtual threads để giới hạn tải.
-- [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): JDK 24 giải quyết pinning do `synchronized`; vẫn cần đánh giá blocking native/foreign operations.
-- [Oracle — Virtual Threads, JDK 25](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html): thread factories, virtual-thread-per-task executor, JFR events và `jcmd`.
-- [Oracle — Virtual Threads, JDK 27](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): kiến thức runtime/diagnostics còn áp dụng, thread dumps và scheduler/poller diagnostics.
+- [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): virtual threads **finalized in JDK 21**, thread-per-request model, do not pool virtual threads to throttle load.
+- [OpenJDK — JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): JDK 24 resolves pinning caused by `synchronized`; still evaluate blocking native/foreign operations.
+- [Oracle — Virtual Threads, JDK 25](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html): thread factories, virtual-thread-per-task executor, JFR events, and `jcmd`.
+- [Oracle — Virtual Threads, JDK 27](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): current runtime/diagnostics guidance, thread dumps, and scheduler/poller diagnostics.
 
-### Structured Concurrency — phân biệt từng đời preview
+### Structured Concurrency — Distinguishing Preview Generations
 
-- [OpenJDK — JEP 499: Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499): trạng thái **JDK 24**, dùng `ShutdownOnFailure`/`ShutdownOnSuccess` trong API thời điểm đó.
-- [OpenJDK — JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): **JDK 25**, chuyển sang factory `StructuredTaskScope.open` và `Joiner`.
-- [OpenJDK — JEP 525: Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): tiếp tục tinh chỉnh trong **JDK 26**.
-- [OpenJDK — JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): **JDK 27**, điều chỉnh policy/exception contracts; vẫn là preview.
-- [Oracle — `StructuredTaskScope`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `open`/`fork`/`join`/`get`/`close`, `FailedException`, timeout và inheritance.
-- [Oracle — `StructuredTaskScope.Joiner`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): `awaitAllSuccessfulOrThrow`, `anySuccessfulResultOrThrow` và policy kết quả.
-- [Oracle — Structured Concurrency Developer Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/core/structured-concurrency.html): bài tập mẫu, cấu trúc subtasks và JFR/thread dump.
-- [Oracle — `StructuredTaskScope`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): **`ExecutionException` khi default join fail**, `CancelledByTimeoutException` và các overload cấu hình.
-- [Oracle — `StructuredTaskScope.Joiner`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): kết quả/exception type parameters và các joiner factories JDK 27.
-- [Oracle — Structured Concurrency Developer Guide, JDK 27](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): inheritance, scope hierarchy và observability trong release hiện hành.
+- [OpenJDK — JEP 499: Structured Concurrency (Fourth Preview)](https://openjdk.org/jeps/499): **JDK 24** status, using `ShutdownOnFailure`/`ShutdownOnSuccess` from that era.
+- [OpenJDK — JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): **JDK 25**, moved to `StructuredTaskScope.open` factories and `Joiner`.
+- [OpenJDK — JEP 525: Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): further refinements in **JDK 26**.
+- [OpenJDK — JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): **JDK 27**, updated policy/exception contracts; still preview.
+- [Oracle — `StructuredTaskScope`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `open`/`fork`/`join`/`get`/`close`, `FailedException`, timeouts, and inheritance.
+- [Oracle — `StructuredTaskScope.Joiner`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): `awaitAllSuccessfulOrThrow`, `anySuccessfulResultOrThrow`, and result policies.
+- [Oracle — Structured Concurrency Developer Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/core/structured-concurrency.html): sample patterns, subtask structure, and JFR/thread dumps.
+- [Oracle — `StructuredTaskScope`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): **`ExecutionException` on default join failure**, `CancelledByTimeoutException`, and configuration overloads.
+- [Oracle — `StructuredTaskScope.Joiner`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): result/exception type parameters and JDK 27 joiner factories.
+- [Oracle — Structured Concurrency Developer Guide, JDK 27](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): inheritance, scope hierarchy, and observability in the current release.
 
-### Scoped Values — API ổn định từ JDK 25
+### Scoped Values — Stable API Since JDK 25
 
-- [OpenJDK — JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487): trạng thái **JDK 24** để hiểu bối cảnh module học.
-- [OpenJDK — JEP 506: Scoped Values](https://openjdk.org/jeps/506): API `ScopedValue` được **chuẩn hóa ở JDK 25**.
-- [Oracle — `java.lang.ScopedValue`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `where`, `call`, `run`, `get`, `isBound`, rebinding và inheritance vào structured subtasks.
-- [Oracle — `java.lang.ScopedValue`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): đối chiếu API đã final vẫn được hỗ trợ trên JDK hiện hành.
+- [OpenJDK — JEP 487: Scoped Values (Fourth Preview)](https://openjdk.org/jeps/487): **JDK 24** status for module historical context.
+- [OpenJDK — JEP 506: Scoped Values](https://openjdk.org/jeps/506): `ScopedValue` API **standardized in JDK 25**.
+- [Oracle — `java.lang.ScopedValue`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `where`, `call`, `run`, `get`, `isBound`, rebinding, and structured subtask inheritance.
+- [Oracle — `java.lang.ScopedValue`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ScopedValue.html): confirming the finalized API continues unchanged on current JDKs.
 
-### HTTP I/O, quan sát và triển khai
+### HTTP I/O, Observability, and Deployment
 
-- [Oracle — `java.net.http.HttpClient`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): synchronous `send`, connect timeout, client reuse và lifecycle.
-- [Oracle — `java.net.http.HttpRequest`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.html): per-request timeout và headers.
-- [Oracle — `com.sun.net.httpserver.HttpServer`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): lightweight loopback HTTP server cho bài tập.
-- [Oracle — `Semaphore`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Semaphore.html): điều tiết concurrency theo tài nguyên/backend.
-- [Oracle — `jcmd` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `Thread.dump_to_file` và các lệnh giám sát threads/scheduler.
-- [Oracle — JDK Flight Recorder, JDK 25](https://docs.oracle.com/en/java/javase/25/jfapi/flight-recorder-api-programmers-guide.html): cấu hình JFR và event recording.
-- [Oracle — Java 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): xác nhận Structured Concurrency **seventh preview** trong Java 27.
+- [Oracle — `java.net.http.HttpClient`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html): synchronous `send`, connect timeout, client reuse, and lifecycle.
+- [Oracle — `java.net.http.HttpRequest`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.html): per-request timeout and headers.
+- [Oracle — `com.sun.net.httpserver.HttpServer`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): lightweight loopback HTTP server for exercises.
+- [Oracle — `Semaphore`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Semaphore.html): throttling concurrency per resource/backend.
+- [Oracle — `jcmd` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `Thread.dump_to_file` and thread/scheduler diagnostics.
+- [Oracle — JDK Flight Recorder, JDK 25](https://docs.oracle.com/en/java/javase/25/jfapi/flight-recorder-api-programmers-guide.html): JFR configuration and event recording.
+- [Oracle — Java 27 Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): confirms Structured Concurrency **seventh preview** in Java 27.
 
-### Tóm tắt cần nhớ
+### Summary to Remember
 
-**Virtual threads** thích hợp cho nhiều thao tác **blocking I/O**, nhưng không thay giới hạn tài nguyên backend. **`StructuredTaskScope`** tổ chức những tác vụ **cùng thuộc một request** theo `fork → join → get → close`, phối hợp failure/cancellation và bảo đảm owner không rời scope trước khi subtasks kết thúc. **`ScopedValue`** truyền request context bất biến theo **dynamic scope** và inherited vào structured children, nhưng không tự cung cấp authorization hay context propagation xuyên HTTP.
+**Virtual threads** excel at many **blocking I/O** operations, without replacing backend resource limits. **`StructuredTaskScope`** binds subtasks **belonging to one request** to `fork → join → get → close`, coordinates failure/cancellation, and ensures the owner never leaves the scope before subtasks terminate. **`ScopedValue`** passes immutable request context along a **dynamic scope** and is inherited by structured children, yet does not provide authorization or cross-HTTP context propagation on its own.
 
-Ở **JDK 25 LTS/27**, virtual threads và `ScopedValue` là tính năng **chính thức**; **`StructuredTaskScope` vẫn preview** và có thay đổi **loại exception/Joiner API giữa các release**, nên phải biên dịch lại với `--enable-preview --release N` và xử lý lỗi theo **JDK N thực tế**. Khi đưa thiết kế vào production, hãy kết hợp **request/backend timeouts, interruption cooperation, connection limits, backpressure, resource cleanup, tracing, tenant authorization và kiểm thử failure/cancel**. Một demo fan-out thành công chưa đủ để chứng minh hệ thống chịu tải, an toàn hoặc có latency SLA ổn định.
+On **JDK 25 LTS / 27**, virtual threads and `ScopedValue` are **standard features**; **`StructuredTaskScope` remains preview** and changed **exception/Joiner APIs across releases**, so you must recompile with `--enable-preview --release N` and handle errors according to the **actual target JDK N**. Before moving to production, combine **request/backend timeouts, interrupt cooperation, connection limits, backpressure, resource cleanup, tracing, tenant authorization, and failure/cancel tests**. A working happy-path fan-out demo alone never proves a system is scalable, secure, or SLA-stable.

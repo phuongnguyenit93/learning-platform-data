@@ -1,87 +1,87 @@
-# Nhận diện rủi ro chuyển đổi số khi thay bằng `var` (Java 10+)
+# Identifying Numeric Conversion Risks When Refactoring to `var` (Java 10+)
 
-## 1. Mục tiêu và nguyên tắc quan trọng nhất
+## 1. Objectives and Most Important Principle
 
-Từ Java 10, `var` cho phép **suy luận kiểu của biến cục bộ tại thời điểm biên dịch**. Đây vẫn là tính năng Java hiện đại được sử dụng bình thường, không phải một cơ chế legacy hay một “kiểu động”.
+Since Java 10, `var` provides **compile-time local variable type inference**. It remains a standard modern Java feature, not a legacy mechanism or "dynamic typing".
 
-Khi thay một khai báo có tên kiểu cụ thể bằng `var`, phải kiểm tra **kiểu tĩnh của initializer**, vì kiểu khai báo ban đầu có thể khác kiểu initializer do *assignment conversion*. Với dữ liệu số, khác biệt này ảnh hưởng đến:
+When replacing an explicit type declaration with `var`, you must check the **static type of the initializer**, because the original declared type may differ from the initializer's type due to *assignment conversion*. For numeric data, this difference affects:
 
-1. Miền giá trị `int` so với `long` và nguy cơ **tràn số nguyên**.
-2. Độ chính xác của `float` so với `double`.
-3. Các kiểu hẹp `byte`, `short`, `char` so với `int`.
-4. Phép chia số nguyên, numeric promotion, phép nhân/dịch bit.
-5. Primitive so với wrapper, boxing/unboxing và lựa chọn phương thức overload.
-6. Ngữ nghĩa toán tử điều kiện `?:` khi hai nhánh có kiểu số khác nhau.
+1. Value ranges of `int` vs. `long` and the risk of **integer overflow**.
+2. Precision of `float` vs. `double`.
+3. Narrow types `byte`, `short`, `char` vs. `int`.
+4. Integer division, numeric promotion, and multiplication/bit-shift operations.
+5. Primitives vs. wrappers, boxing/unboxing, and method overload resolution.
+6. Semantics of the conditional operator `?:` when the two branches have different numeric types.
 
-**Điểm mấu chốt:** compiler xác định kiểu của `var x = initializer;` từ **kiểu biểu thức `initializer`**, không từ kiểu cũ đã xóa, không từ mong muốn của người viết và không từ giá trị thực tế lúc chạy.
+**Key point:** the compiler determines the type of `var x = initializer;` from the **type of the `initializer` expression**, not from the deleted old type, not from the author's intent, and not from the actual runtime value.
 
 ```java
-long oldValue = 7; // oldValue có kiểu long
-var newValue = 7;  // newValue có kiểu int
-var fixed = 7L;    // fixed có kiểu long
+long oldValue = 7; // oldValue has type long
+var newValue = 7;  // newValue has type int
+var fixed = 7L;    // fixed has type long
 ```
 
-Giá trị của ba biến lúc khởi tạo đều là 7, nhưng toán tử và lời gọi phương thức về sau có thể đối xử khác nhau với `int` và `long`. Vì vậy thay `long` bằng `var` không đơn thuần là rút gọn cú pháp nếu initializer vẫn là literal `int`.
+All three variables start with the value 7, yet subsequent operators and method calls may treat `int` and `long` differently. Therefore, replacing `long` with `var` is not merely shortening syntax if the initializer remains an `int` literal.
 
-## 2. Ba tầng cần tách khi phân tích lỗi
+## 2. Three Layers to Separate When Analyzing Bugs
 
-Đối với một câu lệnh như `long total = a + b;`, cần phân biệt:
+For a statement such as `long total = a + b;`, distinguish:
 
-- **Kiểu toán hạng:** kiểu của `a` và `b`.
-- **Kiểu biểu thức:** kiểu của `a + b` sau khi áp dụng quy tắc numeric promotion.
-- **Kiểu biến đích:** `long`; Java có thể thực hiện chuyển đổi khi gán kết quả vào biến.
+- **Operand types:** the types of `a` and `b`.
+- **Expression type:** the type of `a + b` after applying numeric promotion rules.
+- **Target variable type:** `long`; Java may perform a conversion when assigning the result to the variable.
 
-Chẳng hạn:
+For instance:
 
 ```java
 int a = 1_500_000_000;
 int b = 1_500_000_000;
 
-long result = a + b; // Tràn int TRƯỚC khi nới rộng sang long
+long result = a + b; // int overflows BEFORE widening to long
 ```
 
-Phép cộng `a + b` được thực hiện bằng `int` vì hai toán hạng đều là `int`. Kết quả tràn thành `-1294967296` rồi mới được chuyển thành `long`. Viết `var result = a + b;` làm biến đích có kiểu `int`, nhưng **lỗi tràn trong biểu thức đã tồn tại ngay cả khi khai báo `long`**.
+The addition `a + b` is performed in `int` because both operands are `int`. The result overflows to `-1294967296` before being widened to `long`. Writing `var result = a + b;` gives the target variable type `int`, yet **the overflow bug inside the expression already existed even with `long`**.
 
-Để sửa, phải thay đổi **kiểu phép toán trước khi tính**:
+To fix it, change the **operation type before computing**:
 
 ```java
 var correct = (long) a + b; // long + int -> long: 3000000000
-// Hoặc:
+// Or:
 long alsoCorrect = (long) a + b;
 ```
 
-Điều này minh họa cách review đúng: phân biệt “lỗi có sẵn trong biểu thức” với “hệ quả mới do kiểu biến thay đổi sau khi dùng `var`”.
+This illustrates proper review discipline: separate "pre-existing bug in the expression" from "new consequence caused by the variable's type changing after adopting `var`".
 
-## 3. Bảng refactor: ví dụ nào thay đổi kiểu?
+## 3. Refactoring Table: Which Examples Change Type?
 
-Mỗi hàng trong bảng là một ví dụ độc lập, không phải các câu lệnh khai báo lặp tên trong cùng phương thức.
+Each row in the table is an independent example, not repeated declarations in the same method.
 
-| Khai báo trước | Thay trực tiếp bằng `var` | Kiểu cũ → kiểu mới | Điều cần cảnh giác |
+| Before Declaration | Direct Replacement with `var` | Old Type → New Type | What to Watch Out For |
 | --- | --- | --- | --- |
-| `long n = 7;` | `var n = 7;` | `long` → `int` | Miền giá trị của phép toán về sau bị thu hẹp |
-| `byte n = 7;` | `var n = 7;` | `byte` → `int` | Overload `byte` khác `int` |
-| `short n = 7;` | `var n = 7;` | `short` → `int` | Mất thông tin kiểu nhỏ trong API |
-| `char n = 65;` | `var n = 65;` | `char` → `int` | Hiển thị ký tự khác hiển thị số |
-| `float n = 1;` | `var n = 1;` | `float` → `int` | Phép tính sau có thể dùng chia nguyên |
-| `double n = 1.5f;` | `var n = 1.5f;` | `double` → `float` | Độ chính xác/phương thức overload thay đổi |
-| `Long n = 9L;` | `var n = 9L;` | `Long` → `long` | Mất tính nullable của wrapper |
-| `Integer n = 9;` | `var n = 9;` | `Integer` → `int` | Boxing/overload khác |
-| `double n = 5 / 2;` | `var n = 5 / 2;` | `double` → `int` | **Phép chia vẫn là chia nguyên trong cả hai trường hợp** |
-| `long n = 9L;` | `var n = 9L;` | Không đổi: `long` | Thay thế tương đương về kiểu biến |
+| `long n = 7;` | `var n = 7;` | `long` → `int` | Range of subsequent operations narrows |
+| `byte n = 7;` | `var n = 7;` | `byte` → `int` | `byte` overload differs from `int` |
+| `short n = 7;` | `var n = 7;` | `short` → `int` | Loss of small type info in APIs |
+| `char n = 65;` | `var n = 65;` | `char` → `int` | Character display differs from numeric display |
+| `float n = 1;` | `var n = 1;` | `float` → `int` | Subsequent calculations may use integer division |
+| `double n = 1.5f;` | `var n = 1.5f;` | `double` → `float` | Precision and overload selection change |
+| `Long n = 9L;` | `var n = 9L;` | `Long` → `long` | Loss of wrapper nullability |
+| `Integer n = 9;` | `var n = 9;` | `Integer` → `int` | Boxing and overloads differ |
+| `double n = 5 / 2;` | `var n = 5 / 2;` | `double` → `int` | **Division is already integer division in both cases** |
+| `long n = 9L;` | `var n = 9L;` | Unchanged: `long` | Equivalent variable-type replacement |
 
-Không phải mọi `var` đều nguy hiểm. Một cuộc refactor tốt là cuộc refactor **biết chính xác kiểu sau khi suy luận** và đã kiểm tra việc sử dụng biến đó ở các dòng tiếp theo.
+Not every `var` is dangerous. A good refactor is one where you **know the exact inferred type** and have checked every subsequent use of that variable.
 
-## 4. Literal: một ký tự hậu tố có thể quyết định cả kiểu
+## 4. Literals: A Single Suffix Character Can Decide the Whole Type
 
-Các literal số quen thuộc có kiểu tĩnh theo cú pháp:
+Familiar numeric literals get their static type from syntax:
 
-| Literal | Kiểu |
+| Literal | Type |
 | --- | --- |
-| `1`, `1_000`, `0xFF` | `int` nếu literal hợp lệ trong miền quy định |
-| `1L`, `1l` | `long`, nên viết `L` hoa |
+| `1`, `1_000`, `0xFF` | `int` if the literal is valid within the required range |
+| `1L`, `1l` | `long`, prefer uppercase `L` |
 | `1.0`, `1.0d` | `double` |
 | `1.0f`, `1.0F` | `float` |
-| `'A'` | `char`, khác số nguyên `65` |
+| `'A'` | `char`, distinct from integer `65` |
 
 ```java
 var integer = 1;          // int
@@ -92,20 +92,20 @@ var letter = 'A';         // char
 var capacity = 3_000_000_000L; // long
 ```
 
-Không thể sửa một literal thập phân quá lớn bằng cách chỉ ghi `var`:
+You cannot fix an out-of-range decimal literal merely by writing `var`:
 
 ```java
-// var wrong = 3_000_000_000;  // Lỗi biên dịch: decimal integer literal vượt int
+// var wrong = 3_000_000_000;  // Compile error: decimal integer literal exceeds int
 var correct = 3_000_000_000L; // long
 ```
 
-Tương tự, `var rate = 0.5;` là `double`, không phải `float`. Nếu một API thật sự yêu cầu `float`, dùng `0.5f` hoặc kiểu tường minh thích hợp.
+Similarly, `var rate = 0.5;` is `double`, not `float`. If an API truly requires `float`, use `0.5f` or an appropriate explicit type.
 
-Lưu ý: một biểu thức có literal `int` không nhất thiết cho kết quả kiểu `int` nếu có toán hạng khác kiểu `long`/`double`. Cần xét **toàn biểu thức**, không chỉ literal đầu tiên.
+Note: an expression containing an `int` literal does not necessarily yield an `int` result if another operand has type `long`/`double`. Inspect the **entire expression**, not just the first literal.
 
-## 5. Rủi ro số nguyên lớn: lỗi mới sau khi đổi kiểu biến
+## 5. Large Integer Risks: New Bugs Introduced After Changing the Variable Type
 
-So sánh:
+Compare:
 
 ```java
 long capacity = 1_500_000_000; // long
@@ -115,29 +115,29 @@ System.out.println(capacity + capacity);   // 3000000000
 System.out.println(requested + requested); // -1294967296
 ```
 
-Cùng giá trị khởi tạo 1,5 tỷ nhưng phép cộng xảy ra trong hai miền kiểu khác nhau:
+Same initial value of 1.5 billion, yet the addition happens in two different numeric ranges:
 
-- `long + long` được tính trong 64 bit, có thể biểu diễn 3 tỷ.
-- `int + int` được tính trong 32 bit, vượt `Integer.MAX_VALUE` và wrap-around.
+- `long + long` is evaluated in 64 bits, able to represent 3 billion.
+- `int + int` is evaluated in 32 bits, exceeding `Integer.MAX_VALUE` and wrapping around.
 
-Đây là **bug thực sự có thể sinh ra từ việc thay khai báo `long` bằng `var`** mà không đổi literal. Cách sửa:
+This is a **real bug that can arise from replacing a `long` declaration with `var`** without updating the literal. Fix:
 
 ```java
-var requested = 1_500_000_000L; // long từ initializer
+var requested = 1_500_000_000L; // long from initializer
 var total = requested + requested;
 System.out.println(total); // 3000000000
 ```
 
-Hoặc giữ kiểu `long` tường minh nếu đó là hợp đồng của dữ liệu (kích thước file, thời gian, tổng số lượng, số tiền tính theo đơn vị nguyên...).
+Or keep an explicit `long` type if it is part of the data contract (file size, duration, total quantity, monetary amount in integer units...).
 
-### Tràn trước khi gán vào `long`: lỗi vốn có
+### Overflow Before Assigning to `long`: Pre-Existing Bug
 
 ```java
 long stillWrong = 1_500_000_000 + 1_500_000_000;
-// Giá trị vẫn là -1294967296: phép cộng int đã tràn
+// Value is still -1294967296: int addition already overflowed
 ```
 
-Dù biến đích là `long`, không có phép “tính lại” trong 64 bit. Sửa từ nguồn:
+Even though the target variable is `long`, there is no "re-computation" in 64 bits. Fix at the source:
 
 ```java
 var correct1 = 1_500_000_000L + 1_500_000_000;
@@ -146,27 +146,27 @@ System.out.println(correct1); // 3000000000
 System.out.println(correct2); // 3000000000
 ```
 
-Đặt cast ngoài toàn bộ phép tính **không đủ**:
+Putting a cast outside the entire calculation is **not enough**:
 
 ```java
 var tooLate = (long) (1_500_000_000 + 1_500_000_000);
-// Kết quả là long nhưng vẫn chứa -1294967296.
+// Result is long but still holds -1294967296.
 ```
 
-### Rủi ro khi nhân
+### Multiplication Risks
 
 ```java
 int units = 80_000;
 int unitPrice = 40_000;
 
-long wrong = units * unitPrice; // int * int: overflow trước khi gán long
+long wrong = units * unitPrice; // int * int: overflow before assigning to long
 var correct = (long) units * unitPrice; // long * int
 System.out.println(correct); // 3200000000
 ```
 
-Nếu miền giá trị có thể vượt `long`, hãy dùng kiểu số tùy ý `BigInteger` hoặc cách tính được kiểm soát; `var` không tăng miền số.
+If values can exceed `long`, use arbitrary-precision `BigInteger` or checked arithmetic; `var` does not enlarge numeric ranges.
 
-## 6. Rủi ro ở chia số nguyên: đừng quy lỗi nhầm cho `var`
+## 6. Integer Division Risks: Do Not Blame `var` by Mistake
 
 ```java
 double oldResult = 5 / 2; // double 2.0
@@ -174,9 +174,9 @@ var newResult = 5 / 2;    // int 2
 var accurate = 5.0 / 2;   // double 2.5
 ```
 
-Phép `5 / 2` được đánh giá bằng `int`, nên kết quả **luôn là 2**, sau đó biến `double oldResult` được gán giá trị `2.0` thông qua widening. `var` giữ kiểu `int` của initializer; nó không tự tạo ra chia nguyên.
+`5 / 2` is evaluated in `int`, so the result is **always 2**, after which `double oldResult` receives `2.0` via widening conversion. `var` keeps the `int` type of the initializer; it does not create integer division on its own.
 
-Sửa ý định tính trung bình:
+Fixing the intent to compute an average:
 
 ```java
 int total = 5;
@@ -186,40 +186,40 @@ var average = total / (double) count;
 System.out.println(average); // 2.5
 ```
 
-Khi một số cần được tính theo số thực, ít nhất một toán hạng trong phép chia phải có kiểu số thực phù hợp. Nếu `count` có thể bằng 0, cần kiểm tra riêng theo quy tắc ứng dụng; chia `double` cho số 0 có thể cho Infinity/NaN thay vì ngoại lệ của phép chia nguyên.
+When a quotient must be computed in floating point, at least one operand in the division must have an appropriate floating-point type. If `count` can be 0, add explicit validation per application rules; dividing a `double` by 0 can produce Infinity/NaN instead of the integer division exception.
 
-Với mã cũ `double average = total / count;`, lỗi chia nguyên đã tồn tại **trước khi dùng `var`**. Vì thế review phải ghi rõ: thay đổi kiểu biến có thể làm thay đổi hành vi sau đó; còn phép chia sai là lỗi biểu thức cần được sửa độc lập.
+In legacy code `double average = total / count;`, the integer division bug already existed **before adopting `var`**. Therefore, reviews should note clearly: changing the variable type may affect downstream behavior, whereas the faulty division is an expression bug that must be fixed independently.
 
-## 7. Rủi ro khi mất `byte`/`short`/`char`
+## 7. Risks of Losing `byte`/`short`/`char`
 
-Các khai báo sau hợp lệ do Java cho phép *narrowing* một **hằng số nguyên phù hợp miền giá trị** tại ngữ cảnh gán:
+The following declarations are valid because Java allows *narrowing* an **integer constant expression within range** in an assignment context:
 
 ```java
 byte level = 7;
 short index = 100;
-char symbol = 65; // ký tự 'A'
+char symbol = 65; // character 'A'
 ```
 
-Nhưng:
+However:
 
 ```java
 var level = 7;  // int
 var index = 100; // int
-var symbol = 65; // int, không phải char
+var symbol = 65; // int, not char
 ```
 
-Hệ quả: lời gọi overload khác, phương thức đòi `byte`/`short`/`char` có thể không chấp nhận `int`, và `System.out.println(symbol)` sẽ in `65` chứ không in `A`.
+Consequences: different overload resolution, methods expecting `byte`/`short`/`char` may reject `int`, and `System.out.println(symbol)` prints `65` rather than `A`.
 
-Nếu kiểu hẹp là thông tin quan trọng, **giữ khai báo kiểu tường minh**. Hoặc với trường hợp bắt buộc:
+When the narrow type carries important meaning, **keep the explicit type declaration**. Or where necessary:
 
 ```java
 var small = (byte) 7; // byte
 var letter = (char) 65; // char
 ```
 
-Nhưng ép kiểu hẹp có thể mất dữ liệu với giá trị ngoài miền; không nên thêm cast tùy tiện để chỉ làm cú pháp có `var`.
+However, narrowing casts can lose data on out-of-range values; do not sprinkle casts indiscriminately just to use `var`.
 
-### Phép toán số học có thể tự nâng `byte` lên `int`
+### Arithmetic Operations Automatically Promote `byte` to `int`
 
 ```java
 byte left = 10;
@@ -227,34 +227,34 @@ byte right = 20;
 var total = left + right; // int
 ```
 
-Đây là **binary numeric promotion**. Dù hai toán hạng kiểu `byte`, biểu thức cộng có kiểu `int`. Không thể cho rằng `var` luôn giữ nguyên kiểu của toán hạng đầu tiên.
+This is **binary numeric promotion**. Even though both operands are `byte`, the addition expression has type `int`. You cannot assume `var` always preserves the type of the first operand.
 
-## 8. Rủi ro `float`/`double` và độ chính xác
+## 8. `float`/`double` and Precision Risks
 
 ```java
-double oldRate = 1.5f; // float literal được widening thành double
+double oldRate = 1.5f; // float literal is widened to double
 var newRate = 1.5f;    // float
 ```
 
-Dù giá trị ban đầu giống nhau trong trường hợp này, phép tính tiếp theo có thể được thực hiện với độ chính xác và cách làm tròn khác vì `oldRate` có kiểu `double`, còn `newRate` có kiểu `float`.
+Although the initial value is the same here, subsequent calculations may run with different precision and rounding because `oldRate` is `double` while `newRate` is `float`.
 
-Muốn giữ `double` khi dùng `var`, cung cấp initializer kiểu `double`:
+To keep `double` with `var`, supply a `double` initializer:
 
 ```java
 var rate = 1.5;  // double
-var otherRate = (double) 1.5f; // double, sau chuyển từ float
+var otherRate = (double) 1.5f; // double, after converting from float
 ```
 
-Không nhầm **widening `float` thành `double`** với việc khôi phục chính xác thập phân; nếu literal đã được làm tròn ở độ chính xác `float` thì chuyển sang `double` không khôi phục các bit thông tin đã mất.
+Do not confuse **widening `float` to `double`** with restoring decimal exactness; if a literal was already rounded at `float` precision, widening to `double` does not recover lost bits.
 
-Cả `float` và `double` đều là số thực nhị phân, nên:
+Both `float` and `double` are binary floating-point types, so:
 
 ```java
 var sum = 0.1 + 0.2; 
 System.out.println(sum); // 0.30000000000000004
 ```
 
-Nếu bài toán tiền tệ thực sự yêu cầu phép tính thập phân chính xác, chọn `BigDecimal` và nguồn dữ liệu phù hợp:
+If a financial problem truly requires exact decimal arithmetic, choose `BigDecimal` and an appropriate input representation:
 
 ```java
 var tenCents = new java.math.BigDecimal("0.1");
@@ -263,48 +263,48 @@ var exact = tenCents.add(twentyCents);
 System.out.println(exact); // 0.3
 ```
 
-`var` trong ví dụ chỉ suy luận `BigDecimal`; chính kiểu dữ liệu và cách tạo số quyết định độ chính xác, không phải chữ `var`.
+`var` here merely infers `BigDecimal`; the data type and construction method determine precision, not the `var` keyword.
 
-## 9. Rủi ro boxing/unboxing: `Long` không đồng nghĩa `long`
+## 9. Boxing/Unboxing Risks: `Long` Is Not Equivalent to `long`
 
 ```java
-Long oldId = 9L;           // Long: wrapper do boxing
+Long oldId = 9L;           // Long: boxed wrapper
 var newId = 9L;            // long: primitive
 var keptWrapper = Long.valueOf(9L); // Long
 ```
 
-Giá trị khởi tạo đều là 9, nhưng:
+Both start with 9, yet:
 
-- `oldId` có thể là `null`; `newId` không.
-- Phương thức instance của wrapper có thể được gọi trên `oldId` khi không null; `newId` là primitive nên không có các phương thức instance.
-- Overload `f(long)` và `f(Long)` có thể được compiler chọn khác nhau.
-- Khi truyền qua API generic/collection có thể xảy ra boxing, nhưng `newId` không vì thế đổi kiểu biến thành `Long`.
+- `oldId` can be `null`; `newId` cannot.
+- Wrapper instance methods can be called on `oldId` when non-null; `newId` is a primitive and has no instance methods.
+- Overloads `f(long)` and `f(Long)` may be resolved differently by the compiler.
+- Passing through generic/collection APIs can trigger boxing, yet that does not turn `newId`'s variable type into `Long`.
 
-Đoạn sau minh họa overload, cần đặt trong class có hai phương thức `kind` tương ứng:
+The snippet below illustrates overloading and must be placed inside a class with both `kind` methods:
 
 ```java
 static String kind(long n) { return "long"; }
 static String kind(Long n) { return "Long"; }
 
-// Bên trong main:
+// Inside main:
 Long first = 9L;
 var second = 9L;
 System.out.println(kind(first));  // Long
 System.out.println(kind(second)); // long
 ```
 
-Với `Integer` và `int` cũng phải phân biệt. Nếu initializer bản thân đã có kiểu wrapper, `var` vẫn giữ wrapper:
+The same distinction applies to `Integer` vs. `int`. If the initializer itself already has a wrapper type, `var` keeps the wrapper:
 
 ```java
 Integer nullable = null;
-var copy = nullable; // Integer, không phải int
+var copy = nullable; // Integer, not int
 ```
 
-Tại khai báo trên không có unboxing. Nếu sau đó dùng `copy` trong biểu thức bắt buộc primitive, unboxing giá trị `null` mới có thể gây `NullPointerException`. Không nên cho rằng mọi `var` đều suy luận primitive hoặc mọi `var` đều tránh lỗi `null`.
+At that declaration no unboxing happens. Only if `copy` is later used in a context requiring a primitive can unboxing `null` throw `NullPointerException`. Do not assume every `var` infers a primitive or that every `var` avoids `null` errors.
 
-## 10. Rủi ro khi dùng operator và toán tử điều kiện
+## 10. Risks with Operators and the Conditional Operator
 
-Theo quy tắc numeric promotion, kiểu kết quả có thể khác từng toán hạng:
+By numeric promotion rules, an expression's result type can differ from each operand:
 
 ```java
 var x = 1 + 2L;  // long
@@ -315,29 +315,29 @@ byte small = 1;
 var promoted = small + small; // int
 ```
 
-Với `?:`, compiler xét cả hai nhánh:
+With `?:`, the compiler considers both branches:
 
 ```java
 boolean condition = true;
 var mixed = condition ? 1 : 2L; // long
 ```
 
-Cho dù lúc chạy chọn nhánh `1`, biến `mixed` có kiểu `long` vì biểu thức điều kiện số được xác định kiểu từ cả hai nhánh. Có các quy tắc riêng cho numeric conditional có kiểu hẹp hoặc wrapper; không dùng công thức đơn giản “lấy loại rộng nhất” thay thế toàn bộ đặc tả JLS.
+Even though branch `1` is chosen at runtime, `mixed` has type `long` because a numeric conditional expression's type is determined from both branches. Special rules exist for numeric conditionals with narrow types or wrappers; do not substitute a simplistic "pick the widest type" rule for the full JLS specification.
 
-### Rủi ro dịch bit
+### Bit-Shift Risks
 
 ```java
-long wrong = 1 << 35;  // 8, vì toán hạng trái kiểu int
+long wrong = 1 << 35;  // 8, because the left operand is int
 var correct = 1L << 35; // long 34359738368
 ```
 
-Với `int`, khoảng dịch `35` được giới hạn bằng 5 bit thấp (thành 3); phép dịch tính như `int` rồi kết quả 8 mới được widening vào `long wrong`. Với `1L`, toán hạng trái `long` khiến phép dịch thực hiện trên 64 bit. Đây lại là trường hợp mà **kiểu toán hạng quan trọng hơn kiểu biến đích**.
+With `int`, the shift distance `35` is masked to its lowest 5 bits (becoming 3); the shift runs in `int` and the resulting 8 is widened into `long wrong`. With `1L`, the `long` left operand makes the shift execute in 64 bits. This is another case where **operand type matters more than target variable type**.
 
-Đừng quên rằng việc thay kiểu tường minh bằng `var` còn có thể ảnh hưởng đến cách những biểu thức **sử dụng biến sau đó** được tính, ngay cả nếu biểu thức initializer không gây lỗi.
+Remember that replacing an explicit type with `var` can also affect how **subsequent expressions using the variable** are evaluated, even if the initializer itself causes no error.
 
-## 11. Ví dụ Java 10+ hoàn chỉnh, có kết quả chạy đã kiểm tra
+## 11. Complete Java 10+ Example with Verified Output
 
-Tạo tệp **`VarNumericDemo.java`**:
+Create file **`VarNumericDemo.java`**:
 
 ```java
 public final class VarNumericDemo {
@@ -394,14 +394,14 @@ public final class VarNumericDemo {
 }
 ```
 
-Biên dịch bằng một JDK hỗ trợ `--release 10` rồi chạy:
+Compile with a JDK supporting `--release 10` and run:
 
 ```bash
 javac --release 10 VarNumericDemo.java
 java VarNumericDemo
 ```
 
-Kết quả stdout **chính xác**:
+**Exact** stdout result:
 
 ```text
 long vs var: long / int
@@ -417,20 +417,20 @@ conditional type=long
 addExact=overflow
 ```
 
-Diễn giải kết quả:
+Result interpretation:
 
-1. Bốn dòng đầu cho thấy **kiểu tĩnh đã đổi** khi xóa tên kiểu ở vế trái. Compiler chọn overload theo kiểu biến, không theo giá trị số giống nhau.
-2. `wide sum` và `var sum` khác vì `long + long` không tràn ở 3 tỷ, còn `int + int` tràn.
-3. `late widening` chứng minh lỗi `int` overflow đã có ngay cả với biến đích `long`; `long arithmetic` nới rộng một toán hạng trước phép cộng.
-4. `division` phân biệt `double 2.0`, `int 2` và `double 2.5`.
-5. `conditional type` xác nhận quy tắc numeric conditional giữa `int` và `long`.
-6. `Math.addExact(int,int)` ném `ArithmeticException` khi overflow thay vì âm thầm wrap-around.
+1. The first four lines show that **the static type changed** when the left-hand type name was removed. The compiler selects overloads by variable type, not by identical numeric values.
+2. `wide sum` and `var sum` differ because `long + long` does not overflow at 3 billion, while `int + int` overflows.
+3. `late widening` proves that `int` overflow already occurs even with a `long` target variable; `long arithmetic` widens one operand before the addition.
+4. `division` distinguishes `double 2.0`, `int 2`, and `double 2.5`.
+5. `conditional type` confirms the numeric conditional rule between `int` and `long`.
+6. `Math.addExact(int,int)` throws `ArithmeticException` on overflow instead of silently wrapping around.
 
-Ví dụ không phụ thuộc thư viện bên thứ ba và dùng API Java SE vẫn được hỗ trợ.
+The example has no third-party dependencies and uses supported Java SE APIs.
 
-## 12. Kiểm soát tràn bằng API phù hợp
+## 12. Controlling Overflow with Appropriate APIs
 
-`var` không có cơ chế tự phát hiện overflow. Với phép tính bắt buộc báo lỗi khi vượt miền giá trị, dùng các API `Math.*Exact` theo **kiểu toán hạng phù hợp**:
+`var` has no built-in overflow detection. For calculations that must fail when exceeding range, use `Math.*Exact` APIs with the **appropriate operand types**:
 
 ```java
 int count = Integer.MAX_VALUE;
@@ -443,9 +443,9 @@ try {
 }
 ```
 
-Cũng có các phương thức như `Math.subtractExact`, `Math.multiplyExact`, `Math.incrementExact`, `Math.decrementExact` và `Math.toIntExact`. Dùng overload `int` hoặc `long` tùy miền giá trị phải bảo vệ.
+There are also methods like `Math.subtractExact`, `Math.multiplyExact`, `Math.incrementExact`, `Math.decrementExact`, and `Math.toIntExact`. Use the `int` or `long` overload depending on the range you need to protect.
 
-Ví dụ có thể kiểm tra tràn `long`:
+Example checking `long` overflow:
 
 ```java
 long maximum = Long.MAX_VALUE;
@@ -457,9 +457,9 @@ try {
 }
 ```
 
-Nhưng `Math.addExact(a + b, c)` vẫn có thể để `a + b` overflow **trước khi gọi phương thức** nếu `a, b` đều là `int`. Phải thiết kế phép tính để từng bước được kiểm tra hoặc sử dụng kiểu toán hạng đủ lớn ngay từ đầu.
+However, `Math.addExact(a + b, c)` can still let `a + b` overflow **before calling the method** if `a` and `b` are both `int`. You must structure the calculation so each step is checked or uses sufficiently wide operand types from the start.
 
-Nếu yêu cầu miền số vượt cả `long`, sử dụng `BigInteger`:
+If the required numeric range exceeds even `long`, use `BigInteger`:
 
 ```java
 var maximum = new java.math.BigInteger("9223372036854775807");
@@ -467,102 +467,102 @@ var beyondLong = maximum.add(java.math.BigInteger.ONE);
 System.out.println(beyondLong); // 9223372036854775808
 ```
 
-`BigInteger` là lựa chọn mô hình dữ liệu, không phải kết quả tự động của việc viết `var`.
+`BigInteger` is a data-modeling choice, not an automatic consequence of writing `var`.
 
-## 13. Quy trình review trước khi thay bằng `var`
+## 13. Review Process Before Refactoring to `var`
 
-**Bước 1: ghi lại kiểu cũ.** `long`, `double`, `byte`, `Long` có ý nghĩa khác nhau. Khi kiểu cũ thể hiện hợp đồng nghiệp vụ, giữ kiểu tường minh có thể là phương án tốt nhất.
+**Step 1: record the old type.** `long`, `double`, `byte`, and `Long` carry distinct meanings. When the old type expresses a business contract, keeping the explicit type can be the best option.
 
-**Bước 2: suy luận kiểu initializer.** Xem literal suffix `L`, `f`, cast, kiểu trả về phương thức và numeric promotion. Compiler suy luận kiểu từ **toàn bộ biểu thức**, không phải từ giá trị ở nhánh đang chạy.
+**Step 2: infer the initializer type.** Check literal suffixes `L`, `f`, casts, method return types, and numeric promotion. The compiler infers the type from the **entire expression**, not from the value in an active runtime branch.
 
-**Bước 3: so sánh kiểu trước–sau.** Kiểm tra widening primitive, constant narrowing, boxing/unboxing có đang dựa vào kiểu bên trái cũ hay không. Nếu có, `var` có thể thay đổi kiểu đích thực sự.
+**Step 3: compare before and after types.** Check whether primitive widening, constant narrowing, or boxing/unboxing relied on the old left-hand type. If so, `var` can alter the actual target type.
 
-**Bước 4: rà soát toàn bộ việc sử dụng biến.** Tìm phép cộng/nhân, chia, dịch bit, ép kiểu, gán lại giá trị lớn hơn, overload, API generic, khả năng null và serialize. Rủi ro thường nằm ở **dòng dùng biến tiếp theo**, không phải khai báo ban đầu.
+**Step 4: audit all usages of the variable.** Look for additions/multiplications, divisions, bit shifts, casts, reassignments of larger values, overloads, generic APIs, nullability, and serialization. Risks often sit in **later lines using the variable**, not on the initial declaration.
 
-**Bước 5: thử ranh giới.** Test gần `Integer.MAX_VALUE`, `Integer.MIN_VALUE`, `Long.MAX_VALUE`, các phép chia, số âm, 0, wrapper null và số thực nhị phân. Chỉ dùng ví dụ nhỏ không đủ để đảm bảo refactor an toàn.
+**Step 5: test boundaries.** Test near `Integer.MAX_VALUE`, `Integer.MIN_VALUE`, `Long.MAX_VALUE`, divisions, negative numbers, 0, null wrappers, and binary floating-point values. Testing with small inputs alone is not enough to ensure a safe refactor.
 
-**Bước 6: sửa chủ đích, không refactor hàng loạt.** Nếu cần `long`, dùng literal `L` hoặc toán hạng `long` **trước khi tính**, hoặc giữ `long` tường minh. Nếu cần `byte/short/char` hoặc nullable wrapper, giữ kiểu đích có thể dễ đọc hơn thêm cast/constructor chỉ để dùng `var`.
+**Step 6: fix deliberately, do not bulk-refactor.** If `long` is needed, use an `L` literal or a `long` operand **before computing**, or keep `long` explicitly. If `byte`/`short`/`char` or a nullable wrapper is needed, keeping the target type can be more readable than adding casts/constructors solely to use `var`.
 
 Checklist:
 
-- [ ] Kiểu suy luận mới khớp hợp đồng kiểu cũ, hoặc khác biệt đã được chủ động xử lý.
-- [ ] Mọi phép toán số nguyên quan trọng chạy trong miền đủ lớn **trước khi nhận kết quả**.
-- [ ] Phép chia nguyên hay thực là lựa chọn có chủ đích.
-- [ ] Primitive/wrapper và phương thức overload không thay đổi ngoài ý muốn.
-- [ ] Kiểu hẹp và thao tác ký tự vẫn đúng với API cần gọi.
-- [ ] Floating-point precision phù hợp với nghiệp vụ; số tiền decimal được xử lý bằng mô hình dữ liệu phù hợp.
-- [ ] Có test giá trị biên và test hành vi chương trình.
+- [ ] The newly inferred type matches the old type contract, or any difference has been intentionally handled.
+- [ ] All critical integer operations run in a sufficiently large range **before producing a result**.
+- [ ] Integer vs. floating-point division is an intentional choice.
+- [ ] Primitive/wrapper types and method overloads have not changed unintentionally.
+- [ ] Narrow types and character operations remain compatible with required APIs.
+- [ ] Floating-point precision matches business needs; decimal money amounts use an appropriate data model.
+- [ ] Boundary-value tests and behavioral tests are in place.
 
-## 14. Các lỗi phổ biến cần tránh
+## 14. Common Mistakes to Avoid
 
-### 14.1. “Cùng giá trị đầu nên cùng kiểu”
+### 14.1. "Same initial value means same type"
 
-Sai. `long n = 7;` và `var n = 7;` cùng chứa số 7 nhưng không cùng kiểu; phép cộng, overload và miền giá trị sau đó có thể khác.
+False. `long n = 7;` and `var n = 7;` both hold 7, yet have different types; subsequent additions, overloads, and value ranges can differ.
 
-### 14.2. “Khai báo `long` sẽ tự làm biểu thức cộng `int` an toàn”
+### 14.2. "Declaring `long` automatically makes an `int` addition safe"
 
-Sai. `long result = a + b;` với `a, b` kiểu `int` có thể đã tràn trước phép gán. Dùng `(long) a + b` hoặc kiểm tra từng phép tính.
+False. `long result = a + b;` with `int` `a, b` can already overflow before assignment. Use `(long) a + b` or check each operation.
 
-### 14.3. “Gán vào `double` biến chia nguyên thành chia thực”
+### 14.3. "Assigning to `double` turns integer division into floating-point division"
 
-Sai. `double result = 5 / 2;` nhận `2.0`, không phải `2.5`. Cần thay toán hạng trước khi chia.
+False. `double result = 5 / 2;` receives `2.0`, not `2.5`. Change an operand before dividing.
 
-### 14.4. “Thay `Long` bằng `var` không làm thay đổi API”
+### 14.4. "Replacing `Long` with `var` does not affect APIs"
 
-Có thể sai. `Long x = 1L;` khai báo wrapper, `var x = 1L;` khai báo primitive `long`. Null, method selection và những thao tác trên object khác nhau.
+Can be false. `Long x = 1L;` declares a wrapper, while `var x = 1L;` declares primitive `long`. Nullability, overload selection, and object operations differ.
 
-### 14.5. “`var` chọn kiểu của nhánh được thực thi trong toán tử `?:`”
+### 14.5. "`var` picks the type of the executed branch in `?:`"
 
-Sai. Kiểu được compiler xác định từ cả biểu thức, chẳng hạn `var x = true ? 1 : 2L;` là `long`.
+False. The compiler determines the type from the whole expression; for example, `var x = true ? 1 : 2L;` is `long`.
 
-### 14.6. “Chỉ cần ép kiểu sau khi tính là hết overflow”
+### 14.6. "Casting after calculating eliminates overflow"
 
-Sai. `(long) (a * b)` với `a,b` kiểu `int` không cứu kết quả `int` đã tràn. Phải nới rộng một toán hạng **trước phép nhân**.
+False. `(long) (a * b)` with `int` `a, b` does not rescue an already overflowed `int` result. Widen an operand **before multiplication**.
 
-### 14.7. “Thay kiểu tường minh bằng `var` luôn giúp mã dễ đọc hơn”
+### 14.7. "Replacing explicit types with `var` always makes code more readable"
 
-Không phải lúc nào cũng vậy. Khi kiểu số là một phần hợp đồng nghiệp vụ, `long totalBytes`, `double probability` hoặc `Long optionalId` thường rõ hơn `var` mà initializer không đủ biểu đạt ý định.
+Not always. When the numeric type is part of the business contract, `long totalBytes`, `double probability`, or `Long optionalId` is often clearer than `var` when the initializer does not sufficiently convey intent.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1.** `long x = 1;` và `var x = 1;` có cùng kiểu không?
+**1.** Do `long x = 1;` and `var x = 1;` have the same type?
 
-**Đáp án:** Không. Câu thứ nhất là `long`, câu thứ hai `int`. Muốn `var` giữ `long`, dùng `1L`.
+**Answer:** No. The first is `long`, the second `int`. For `var` to keep `long`, use `1L`.
 
-**2.** Vì sao `long total = 2_000_000_000 + 200_000_000;` có thể sai?
+**2.** Why can `long total = 2_000_000_000 + 200_000_000;` be wrong?
 
-**Đáp án:** Hai toán hạng là `int`, phép cộng vượt miền `int` trước khi chuyển sang `long`. Cần `2_000_000_000L + 200_000_000` hoặc cast một toán hạng trước khi cộng.
+**Answer:** Both operands are `int`, so the addition overflows `int` before converting to `long`. Use `2_000_000_000L + 200_000_000` or cast one operand before adding.
 
-**3.** `var x = 5 / 2;` là kiểu gì? `double y = 5 / 2;` có bằng 2.5 không?
+**3.** What type is `var x = 5 / 2;`? Does `double y = 5 / 2;` equal 2.5?
 
-**Đáp án:** `x` là `int` với giá trị 2. `y` là `double 2.0`; phép chia đã là chia nguyên trước widening. Muốn 2.5, dùng `5.0 / 2`.
+**Answer:** `x` is `int` with value 2. `y` is `double 2.0`; the division was integer division before widening. For 2.5, use `5.0 / 2`.
 
-**4.** `byte b = 7;` có thể được thay bằng `var b = 7;` mà không đổi kiểu không?
+**4.** Can `byte b = 7;` be replaced with `var b = 7;` without changing type?
 
-**Đáp án:** Không; `var` suy luận `int`. Java cho phép narrowing hằng nguyên phù hợp vào `byte` trong khai báo ban đầu, nhưng không áp đặt `byte` cho initializer `var`.
+**Answer:** No; `var` infers `int`. Java allows narrowing a suitable integer constant to `byte` in the original declaration, but does not impose `byte` on a `var` initializer.
 
-**5.** `Long id = 2L;` so với `var id = 2L;` khác gì?
+**5.** How does `Long id = 2L;` differ from `var id = 2L;`?
 
-**Đáp án:** Khai báo đầu dùng wrapper `Long` và có thể nhận `null`; khai báo sau dùng primitive `long`. Muốn giữ wrapper, có thể dùng `var id = Long.valueOf(2L);`.
+**Answer:** The first uses the `Long` wrapper and can hold `null`; the second uses primitive `long`. To keep the wrapper, you can use `var id = Long.valueOf(2L);`.
 
-**6.** `var x = true ? 1 : 2L;` có kiểu nào?
+**6.** What type does `var x = true ? 1 : 2L;` have?
 
-**Đáp án:** `long`, vì numeric conditional xét cả hai nhánh, không chỉ nhánh đang được chọn.
+**Answer:** `long`, because a numeric conditional evaluates both branches, not just the selected one.
 
-**7.** Vì sao `long mask = 1 << 35;` cho giá trị khác `var mask = 1L << 35;`?
+**7.** Why does `long mask = 1 << 35;` produce a different value from `var mask = 1L << 35;`?
 
-**Đáp án:** Vế trái `int` khiến phép dịch dùng khoảng cách 5 bit thấp, dẫn tới `1 << 35 == 8`. Với `1L`, phép dịch trong 64 bit, giá trị bằng `34359738368`.
+**Answer:** An `int` left operand masks the shift distance to its lowest 5 bits, giving `1 << 35 == 8`. With `1L`, the shift runs in 64 bits, yielding `34359738368`.
 
-**8.** `var result = (long) (a * b);` với `a,b` đều là `int` đã đảm bảo không tràn chưa?
+**8.** Given `int` `a, b`, does `var result = (long) (a * b);` guarantee no overflow?
 
-**Đáp án:** Chưa, phép nhân `int` vẫn có thể tràn trước cast. Dùng `var result = (long) a * b;` nếu miền `long` đủ lớn, hoặc kiểm tra tràn theo hợp đồng.
+**Answer:** Not yet; the `int` multiplication can still overflow before the cast. Use `var result = (long) a * b;` if `long` range suffices, or check overflow per contract.
 
-## Tài liệu chính thức, còn áp dụng trong Java hiện đại
+## Official Documentation Still Applicable in Modern Java
 
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): quy tắc suy luận kiểu `var` được giới thiệu từ Java 10.
-- [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): cách bảo đảm kiểu và ý định vẫn rõ ràng khi dùng `var`.
-- [Java Language Specification — Assignment Contexts, mục 5.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2): widening, boxing và constant narrowing.
-- [Java Language Specification — Numeric Contexts, mục 5.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.6): quy tắc unary/binary numeric promotion.
-- [Java Language Specification — Multiplicative Operators, mục 15.17](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17): nhân và chia.
-- [Java Language Specification — Conditional Operator, mục 15.25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): kiểu kết quả toán tử `?:`.
-- [Java SE Math API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact` và các phép kiểm tra tràn số nguyên.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` type inference rules introduced in Java 10.
+- [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): how to ensure types and intent stay clear when using `var`.
+- [Java Language Specification — Assignment Contexts, Section 5.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2): widening, boxing, and constant narrowing.
+- [Java Language Specification — Numeric Contexts, Section 5.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.6): unary/binary numeric promotion rules.
+- [Java Language Specification — Multiplicative Operators, Section 15.17](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.17): multiplication and division.
+- [Java Language Specification — Conditional Operator, Section 15.25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): result type of `?:`.
+- [Java SE Math API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html): `addExact`, `multiplyExact`, and integer overflow checks.

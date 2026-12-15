@@ -1,26 +1,26 @@
-# SortedSet, NavigableSet và thứ tự do comparator quyết định
+# SortedSet, NavigableSet, and Comparator-Determined Order
 
-Trong Java 21, `SortedSet` và `NavigableSet` biểu diễn tập hợp không trùng lặp có thứ tự được quyết định bởi natural ordering hoặc một `Comparator`. Khác với `LinkedHashSet`, thứ tự của chúng không dựa trên thời điểm chèn phần tử. Mỗi phần tử được đặt vào vị trí do quy tắc so sánh xác định.
+In Java 21, `SortedSet` and `NavigableSet` represent duplicate-free sets whose order is determined by natural ordering or a `Comparator`. Unlike `LinkedHashSet`, their order is not based on when elements were inserted. Each element is placed at the position determined by the comparison rules.
 
-Từ Java 21, `SortedSet` cũng là một `SequencedSet`. Vì vậy, sorted set có thể cung cấp góc nhìn theo thứ tự thuận hoặc đảo ngược, đồng thời vẫn giữ nguyên nguyên tắc sắp xếp. Đây là điểm cần nhớ khi sử dụng các API đầu/cuối: `addFirst()` và `addLast()` không thể tùy ý thay đổi vị trí trong một sorted set, vì làm vậy sẽ phá vỡ thứ tự do comparator quyết định.
+Starting in Java 21, `SortedSet` is also a `SequencedSet`. Therefore, a sorted set can provide both forward and reverse views while still preserving its sorting principle. This is important to remember when using two-ended APIs: `addFirst()` and `addLast()` cannot arbitrarily change positions in a sorted set, because doing so would violate the comparator-determined order.
 
-## SortedSet và NavigableSet khác nhau thế nào?
+## How Do SortedSet and NavigableSet Differ?
 
-`SortedSet` mở rộng `Set` và cung cấp thứ tự duyệt ổn định theo comparator. Nó có các thao tác cơ bản như lấy phần tử đầu/cuối và tạo các tập hợp con theo khoảng giá trị.
+`SortedSet` extends `Set` and provides a stable iteration order according to a comparator. It includes basic operations such as retrieving the first/last elements and creating subsets by value range.
 
-`NavigableSet` mở rộng `SortedSet`, bổ sung các thao tác tìm phần tử gần một giá trị cho trước và các biến thể tạo range view có thể chỉ định rõ biên bao gồm hay không.
+`NavigableSet` extends `SortedSet`, adding operations to find elements closest to a given value and range-view variants that allow specifying whether each bound is inclusive or exclusive.
 
-| Interface | Khả năng chính | Khi phù hợp |
+| Interface | Key Capabilities | When Appropriate |
 | --- | --- | --- |
-| `Set` | Không cho phép phần tử trùng lặp theo quy tắc equality của implementation | Chỉ cần tính duy nhất, không cần thứ tự |
-| `SortedSet` | Duyệt theo natural ordering hoặc comparator; lấy đầu/cuối; tạo range view | Cần thứ tự sắp xếp và thao tác khoảng cơ bản |
-| `NavigableSet` | Có toàn bộ khả năng của `SortedSet`, thêm `lower`, `floor`, `ceiling`, `higher`, `pollFirst`, `pollLast` và range view có biên inclusive | Cần tìm phần tử lân cận hoặc điều hướng theo thứ tự |
+| `Set` | Disallows duplicate elements according to implementation equality rules | Only uniqueness is needed, no ordering required |
+| `SortedSet` | Iterates by natural ordering or comparator; retrieves first/last; creates range views | Need sorted order and basic range operations |
+| `NavigableSet` | Has all capabilities of `SortedSet`, plus `lower`, `floor`, `ceiling`, `higher`, `pollFirst`, `pollLast`, and range views with inclusive bounds | Need to find neighboring elements or navigate by order |
 
-`TreeSet` là một implementation phổ biến của `NavigableSet`. Trong Java 21, nó cũng là `SequencedSet`, nên có thể dùng các phương thức của những interface này thông qua kiểu tham chiếu phù hợp.
+`TreeSet` is a common implementation of `NavigableSet`. In Java 21, it is also a `SequencedSet`, so methods from these interfaces can be used through an appropriate reference type.
 
-## Thứ tự được quyết định bởi natural ordering hoặc Comparator
+## Order Is Determined by Natural Ordering or Comparator
 
-Nếu không truyền comparator, sorted set sử dụng natural ordering của phần tử. Kiểu phần tử thường phải triển khai `Comparable`. Ví dụ, `Integer` được sắp xếp tăng dần theo giá trị:
+If no comparator is passed, a sorted set uses the elements' natural ordering. The element type usually must implement `Comparable`. For example, `Integer` is sorted in ascending numerical order:
 
 ```java
 import java.util.NavigableSet;
@@ -34,7 +34,7 @@ scores.add(80);
 System.out.println(scores); // [70, 80, 90]
 ```
 
-Nếu cần quy tắc khác, truyền `Comparator` vào constructor. Ví dụ sau sắp xếp điểm giảm dần:
+If a different rule is needed, pass a `Comparator` to the constructor. The following example sorts scores in descending order:
 
 ```java
 import java.util.Comparator;
@@ -50,15 +50,15 @@ System.out.println(scores.first()); // 90
 System.out.println(scores.last());  // 70
 ```
 
-`first()` và `last()` luôn được hiểu theo thứ tự của sorted set. Khi dùng comparator đảo ngược, phần tử đầu tiên là phần tử đứng trước theo comparator, nên không nhất thiết là giá trị nhỏ nhất theo thứ tự tự nhiên.
+`first()` and `last()` are always interpreted in the sorted set's order. When using a reversed comparator, the first element is the one that comes first according to the comparator, so it is not necessarily the smallest value in natural order.
 
-Với comparator tùy chỉnh, kết quả so sánh có ý nghĩa như sau:
+With a custom comparator, the comparison result has the following meaning:
 
-- Giá trị âm: phần tử thứ nhất đứng trước phần tử thứ hai.
-- Giá trị `0`: hai phần tử được xem là cùng một vị trí theo thứ tự của sorted set.
-- Giá trị dương: phần tử thứ nhất đứng sau phần tử thứ hai.
+- Negative value: the first element comes before the second element.
+- Value `0`: the two elements are considered to occupy the same position in the sorted set's order.
+- Positive value: the first element comes after the second element.
 
-Ví dụ, có thể sắp xếp tên theo độ dài trước, rồi theo thứ tự chữ cái để phân biệt các tên cùng độ dài:
+For example, names can be sorted by length first, then alphabetically to distinguish names of the same length:
 
 ```java
 import java.util.Comparator;
@@ -76,13 +76,13 @@ names.addAll(List.of("Lan", "An", "Binh", "Chi"));
 System.out.println(names); // [An, Chi, Lan, Binh]
 ```
 
-Comparator là một phần của quy tắc dữ liệu, không chỉ là cách trình bày. Thay đổi comparator có thể làm thay đổi vị trí phần tử, kết quả tìm kiếm, range view và cả việc hai giá trị có bị xem là trùng nhau hay không.
+A comparator is part of the data rules, not merely presentation. Changing the comparator can change element positions, search results, range views, and even whether two values are treated as duplicates.
 
-## Quan hệ giữa Comparator và tính duy nhất của Set
+## Relationship Between Comparator and Set Uniqueness
 
-Với `TreeSet`, hai phần tử được xem là trùng nhau nếu comparator trả về `0` khi so sánh chúng. Điều này có thể khác với `equals()`.
+With `TreeSet`, two elements are considered duplicates if the comparator returns `0` when comparing them. This can differ from `equals()`.
 
-Ví dụ, `BigDecimal.compareTo()` xem `4.0` và `4.00` có cùng giá trị số, nhưng `BigDecimal.equals()` xem chúng khác nhau vì scale khác nhau:
+For example, `BigDecimal.compareTo()` considers `4.0` and `4.00` to have the same numeric value, whereas `BigDecimal.equals()` considers them different because of their different scales:
 
 ```java
 import java.math.BigDecimal;
@@ -96,9 +96,9 @@ System.out.println(values.size()); // 1
 System.out.println(values.first()); // 4.0
 ```
 
-Sorted set chỉ giữ một phần tử vì natural ordering của `BigDecimal` trả về `0` cho hai giá trị này. Đây là hành vi đúng theo quy tắc sắp xếp của `TreeSet`, nhưng comparator không nhất quán với `equals()` nên cách dùng này không tuân thủ đầy đủ hợp đồng tổng quát của `Set`.
+The sorted set keeps only one element because `BigDecimal`'s natural ordering returns `0` for these two values. This is the correct behavior under `TreeSet`'s ordering rules, but since the comparator is inconsistent with `equals()`, this usage does not strictly conform to the general `Set` contract.
 
-Nếu ứng dụng cần giữ cả hai biểu diễn, hãy bổ sung tiêu chí phân biệt vào comparator hoặc dùng một collection khác phù hợp. Với chuỗi, chẳng hạn comparator không phân biệt hoa thường có thể gom `"An"` và `"AN"` thành cùng một phần tử. Có thể thêm tie-breaker để phân biệt chúng:
+If the application needs to keep both representations, add a distinguishing criterion to the comparator or use another suitable collection. With strings, for instance, a case-insensitive comparator collapses `"An"` and `"AN"` into the same element. A tie-breaker can be added to distinguish them:
 
 ```java
 import java.util.Comparator;
@@ -114,20 +114,20 @@ names.add("AN");
 System.out.println(names.size()); // 2
 ```
 
-Hãy ưu tiên comparator nhất quán với `equals()` khi sorted set được sử dụng như một `Set` thông thường. Comparator cũng cần có thứ tự nhất quán, có tính bắc cầu và không thay đổi hành vi trong khi các phần tử đang được lưu trong cây. Không sửa các trường dùng để so sánh của phần tử khi chúng đang nằm trong `TreeSet`, vì cấu trúc cây không tự sắp xếp lại sau thay đổi đó.
+Prefer a comparator consistent with `equals()` when a sorted set is used as a general `Set`. The comparator must also define a consistent, transitive ordering and must not change behavior while elements are stored in the tree. Do not mutate fields used for comparison while elements are inside a `TreeSet`, because the tree structure does not automatically re-sort after such changes.
 
-## Các thao tác điều hướng của NavigableSet
+## Navigation Operations of NavigableSet
 
-`NavigableSet` cung cấp bốn thao tác tìm phần tử gần một giá trị:
+`NavigableSet` provides four operations for finding elements close to a value:
 
-| Phương thức | Ý nghĩa với thứ tự comparator |
+| Method | Meaning in Comparator Order |
 | --- | --- |
-| `lower(e)` | Phần tử lớn nhất đứng trước `e` |
-| `floor(e)` | Phần tử lớn nhất đứng trước hoặc bằng `e` |
-| `ceiling(e)` | Phần tử nhỏ nhất đứng sau hoặc bằng `e` |
-| `higher(e)` | Phần tử nhỏ nhất đứng sau `e` |
+| `lower(e)` | Greatest element strictly preceding `e` |
+| `floor(e)` | Greatest element preceding or equal to `e` |
+| `ceiling(e)` | Least element following or equal to `e` |
+| `higher(e)` | Least element strictly following `e` |
 
-Ví dụ với thứ tự số tự nhiên:
+Example with natural numeric ordering:
 
 ```java
 import java.util.List;
@@ -143,7 +143,7 @@ System.out.println(numbers.ceiling(31)); // 40
 System.out.println(numbers.higher(30));  // 40
 ```
 
-Nếu không có phần tử thỏa mãn, các phương thức này trả về `null`. Nếu cần lấy và đồng thời loại bỏ phần tử ở đầu hoặc cuối theo thứ tự hiện tại, dùng `pollFirst()` hoặc `pollLast()`:
+If no matching element exists, these methods return `null`. If you need to retrieve and simultaneously remove the first or last element in the current order, use `pollFirst()` or `pollLast()`:
 
 ```java
 import java.util.List;
@@ -157,13 +157,13 @@ System.out.println(numbers.pollLast());  // 30
 System.out.println(numbers);             // [20]
 ```
 
-Đầu và cuối ở đây vẫn dựa trên comparator. Với comparator đảo ngược, `pollFirst()` lấy phần tử đứng đầu theo thứ tự đảo ngược.
+First and last here are still based on the comparator. With a reversed comparator, `pollFirst()` retrieves the element that comes first in the reversed order.
 
-## Tạo tập hợp con theo khoảng giá trị
+## Creating Subsets by Value Range
 
-`SortedSet` có `subSet(from, to)`, `headSet(to)` và `tailSet(from)`. Theo hợp đồng của `SortedSet`, `subSet(from, to)` bao gồm biên dưới và loại trừ biên trên; `headSet(to)` loại trừ biên trên; `tailSet(from)` bao gồm biên dưới.
+`SortedSet` has `subSet(from, to)`, `headSet(to)`, and `tailSet(from)`. By the `SortedSet` contract, `subSet(from, to)` includes the lower bound and excludes the upper bound; `headSet(to)` excludes the upper bound; `tailSet(from)` includes the lower bound.
 
-`NavigableSet` bổ sung overload cho phép chỉ định rõ mỗi biên có được bao gồm hay không:
+`NavigableSet` adds overloads allowing you to explicitly specify whether each bound is inclusive:
 
 ```java
 import java.util.List;
@@ -183,15 +183,15 @@ NavigableSet<Integer> fromThirty = numbers.tailSet(30, false);
 System.out.println(fromThirty); // [40, 50]
 ```
 
-Các tập hợp con này là view có liên kết với tập hợp gốc, không phải bản sao độc lập. Thay đổi qua view được phản ánh ở tập hợp gốc nếu thao tác nằm trong phạm vi hợp lệ; thay đổi trên tập hợp gốc cũng được nhìn thấy qua view. Thử thêm một phần tử nằm ngoài khoảng vào view có thể ném `IllegalArgumentException`.
+These subsets are views backed by the original set, not independent copies. Changes through the view are reflected in the original set if the operation falls within the valid range; changes to the original set are also visible through the view. Attempting to add an out-of-range element to the view may throw `IllegalArgumentException`.
 
-Các biên của range luôn được hiểu theo thứ tự của comparator. Với comparator đảo ngược, khoảng `subSet(from, ..., to, ...)` cũng phải được xác định theo chiều đảo ngược đó; nếu `from` đứng sau `to` theo comparator, lời gọi sẽ không hợp lệ.
+Range bounds are always interpreted in comparator order. With a reversed comparator, the range `subSet(from, ..., to, ...)` must also be specified in that reversed direction; if `from` comes after `to` according to the comparator, the call will be invalid.
 
-Nếu cần dữ liệu độc lập, hãy sao chép các phần tử từ view sang một collection khác. Đừng giữ view lâu hơn phạm vi mà quy tắc biên của nó còn phù hợp với logic ứng dụng.
+If independent data is needed, copy the elements from the view into another collection. Do not keep a view longer than the scope in which its boundary rules remain appropriate for application logic.
 
-## SortedSet trong Java 21 là SequencedSet, nhưng không cho phép tự đặt đầu/cuối
+## SortedSet in Java 21 Is a SequencedSet, but Disallows Setting Front/End Manually
 
-Java 21 đưa các collection có thứ tự vào cùng mô hình `SequencedCollection`. `SortedSet` mở rộng `SequencedSet`, nên có thể dùng các phương thức như `getFirst()`, `getLast()` và `reversed()` bên cạnh các API sắp xếp đã có.
+Java 21 brings ordered collections into the unified `SequencedCollection` model. `SortedSet` extends `SequencedSet`, so methods such as `getFirst()`, `getLast()`, and `reversed()` can be used alongside existing sorting APIs.
 
 ```java
 import java.util.List;
@@ -205,9 +205,9 @@ System.out.println(numbers.getLast());  // 30
 System.out.println(numbers.reversed()); // [30, 20, 10]
 ```
 
-`reversed()` trả về view theo thứ tự đảo ngược, không tạo một cây mới độc lập. Comparator của view đảo ngược cũng phản ánh chiều sắp xếp ngược lại. Thay đổi hợp lệ qua view được phản ánh trong tập hợp gốc.
+`reversed()` returns a reverse-ordered view, without creating a new independent tree. The comparator of the reversed view also reflects the reversed sorting direction. Valid changes made through the view are reflected in the original set.
 
-Tuy nhiên, `SortedSet` không cho phép tùy ý chèn một phần tử vào đầu hoặc cuối bằng `addFirst()` hay `addLast()`. Các phương thức này ném `UnsupportedOperationException` vì vị trí phần tử phải do natural ordering hoặc comparator quyết định. `TreeSet` cũng tuân theo quy tắc đó.
+However, `SortedSet` does not allow arbitrarily inserting an element at the front or end using `addFirst()` or `addLast()`. These methods throw `UnsupportedOperationException` because element positions must be determined by natural ordering or the comparator. `TreeSet` follows that rule as well.
 
 ```java
 import java.util.List;
@@ -216,38 +216,38 @@ import java.util.TreeSet;
 
 NavigableSet<Integer> numbers = new TreeSet<>(List.of(10, 20, 30));
 
-numbers.add(25); // Hợp lệ: 25 được đặt theo thứ tự comparator.
-// Mỗi lời gọi sau, nếu chạy riêng, đều ném UnsupportedOperationException:
+numbers.add(25); // Valid: 25 is placed according to comparator order.
+// Each of the following calls, if run individually, throws UnsupportedOperationException:
 // numbers.addFirst(5);
 // numbers.addLast(40);
 ```
 
-Ngay cả khi giá trị `5` hiện là nhỏ nhất hoặc `40` hiện là lớn nhất, không nên dùng thao tác định vị ở hai đầu. Sorted set bảo đảm vị trí bằng comparator, vì vậy hãy dùng `add()` và để cấu trúc tự xác định vị trí. Nếu nghiệp vụ yêu cầu thay đổi thứ tự thủ công theo lần truy cập hoặc cập nhật, hãy cân nhắc `LinkedHashSet` thay vì `TreeSet`.
+Even when `5` is currently the smallest or `40` is currently the largest, two-ended positioning operations should not be used. A sorted set guarantees positions via its comparator, so use `add()` and let the structure determine the position. If business logic requires manually changing order by access or update time, consider `LinkedHashSet` instead of `TreeSet`.
 
-## Null và comparator
+## Null and Comparator
 
-Với natural ordering, `TreeSet` không thể so sánh `null` và thường ném `NullPointerException` khi thêm giá trị này. Một comparator tùy chỉnh có thể định nghĩa cách sắp xếp `null`, nhưng chỉ nên làm vậy nếu `null` thực sự là một giá trị hợp lệ trong mô hình. Dù comparator hỗ trợ `null`, các phương thức điều hướng trả về `null` khi không tìm thấy phần tử, nên kết quả `null` có thể gây khó phân biệt giữa một phần tử null và trường hợp không có kết quả. Trong nhiều ứng dụng, từ chối `null` ở đầu vào là lựa chọn rõ ràng hơn.
+With natural ordering, `TreeSet` cannot compare `null` and typically throws `NullPointerException` when adding this value. A custom comparator can define how to order `null`, but this should only be done if `null` is genuinely a valid value in the model. Even if the comparator supports `null`, navigation methods return `null` when no element is found, so a `null` result can make it hard to distinguish between a null element and a missing result. In many applications, rejecting `null` inputs is the clearer choice.
 
-## Khi nào nên chọn SortedSet hoặc NavigableSet?
+## When Should You Choose SortedSet or NavigableSet?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 | --- | --- |
-| Chỉ cần loại bỏ trùng lặp, không cần thứ tự | `HashSet` |
-| Cần duyệt theo thứ tự chèn và di chuyển phần tử ở hai đầu | `LinkedHashSet` / `SequencedSet` |
-| Cần loại bỏ trùng lặp và sắp xếp theo comparator | `SortedSet`, thường dùng `TreeSet` |
-| Cần tìm phần tử lân cận, lấy phần tử thấp/cao hoặc tạo khoảng inclusive | `NavigableSet` |
-| Cần phần tử trùng lặp hoặc truy cập theo chỉ số | `List` |
+| Only need deduplication, no order needed | `HashSet` |
+| Need insertion-order iteration and moving elements at both ends | `LinkedHashSet` / `SequencedSet` |
+| Need deduplication and sorting by comparator | `SortedSet`, commonly `TreeSet` |
+| Need neighboring-element lookup, lower/higher elements, or inclusive ranges | `NavigableSet` |
+| Need duplicate elements or index-based access | `List` |
 
-Hãy chọn sorted set khi thứ tự là thuộc tính của dữ liệu, ví dụ xếp hạng, mốc thời gian hoặc mã được sắp theo quy tắc nghiệp vụ. Nếu thứ tự chỉ phản ánh lần thêm hoặc lần cập nhật gần nhất, một sequenced set dựa trên thứ tự chèn thường phù hợp hơn.
+Choose a sorted set when ordering is an inherent property of the data, such as rankings, timestamps, or codes sorted by business rules. If ordering merely reflects the most recent addition or update, an insertion-order-based sequenced set is usually more appropriate.
 
-## Quy trình áp dụng trong dự án Java 21
+## Adoption Workflow in Java 21 Projects
 
-1. **Xác định ý nghĩa của thứ tự.** Thứ tự có do comparator quyết định hay do thời điểm chèn/cập nhật?
-2. **Chọn interface.** Dùng `SortedSet` cho thứ tự và range cơ bản; dùng `NavigableSet` nếu cần tìm phần tử lân cận hoặc thao tác biên chi tiết.
-3. **Chọn comparator.** Xác định natural ordering hay comparator tùy chỉnh; dùng `thenComparing()` nếu cần tie-breaker.
-4. **Kiểm tra equality.** Bảo đảm comparator không vô tình coi hai đối tượng khác nhau theo `equals()` là cùng một phần tử, trừ khi đó là quy tắc nghiệp vụ có chủ đích.
-5. **Sử dụng range view cẩn thận.** Nhớ rằng `subSet`, `headSet`, `tailSet` và `reversed()` trả về view liên kết với tập hợp gốc.
-6. **Không cố định vị trí thủ công.** Với sorted set, dùng `add()`; `addFirst()` và `addLast()` không được hỗ trợ vì comparator quyết định vị trí.
-7. **Biên dịch theo Java 21.** `SortedSet` là `SequencedSet` từ Java 21, cho phép dùng `getFirst()`, `getLast()` và `reversed()` cùng các API sắp xếp hiện có.
+1. **Determine the meaning of order.** Is order determined by a comparator or by insertion/update time?
+2. **Choose the interface.** Use `SortedSet` for ordering and basic ranges; use `NavigableSet` if neighboring-element lookup or detailed boundary operations are needed.
+3. **Choose the comparator.** Decide between natural ordering or a custom comparator; use `thenComparing()` if a tie-breaker is needed.
+4. **Verify equality.** Ensure the comparator does not unintentionally treat two objects that differ under `equals()` as the same element, unless that is an intentional business rule.
+5. **Use range views carefully.** Remember that `subSet`, `headSet`, `tailSet`, and `reversed()` return views backed by the original set.
+6. **Do not force positions manually.** For sorted sets, use `add()`; `addFirst()` and `addLast()` are unsupported because the comparator determines positions.
+7. **Compile targeting Java 21.** `SortedSet` is a `SequencedSet` starting in Java 21, allowing `getFirst()`, `getLast()`, and `reversed()` alongside existing sorting APIs.
 
-`SortedSet` và `NavigableSet` phù hợp khi thứ tự của phần tử phải phản ánh một quy tắc so sánh nhất quán. Java 21 kết hợp chúng với mô hình Sequenced Collections để cung cấp góc nhìn đầu, cuối và đảo ngược thống nhất. Tuy vậy, thứ tự vẫn do comparator quyết định; hãy dùng `add()` để chèn phần tử và chỉ dùng `addFirst()`/`addLast()` với những sequenced set cho phép điều khiển vị trí.
+`SortedSet` and `NavigableSet` fit when element order must reflect a consistent comparison rule. Java 21 integrates them with the Sequenced Collections model to provide uniform first, last, and reversed views. Nevertheless, order remains determined by the comparator; use `add()` to insert elements and only use `addFirst()`/`addLast()` with sequenced sets that allow positional control.

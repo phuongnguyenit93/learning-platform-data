@@ -1,12 +1,12 @@
-# Reversed hai lần và cách kiểm tra thứ tự theo hợp đồng
+# Reversing Twice and Verifying Ordering According to Contract
 
-Trong Java 21, các collection có encounter order cung cấp phương thức `reversed()` để nhìn cùng dữ liệu theo thứ tự ngược lại. Kết quả là một view được liên kết với collection gốc. Theo hợp đồng của API Sequenced Collections, gọi `reversed()` trên view đó sẽ trả lại chính collection ban đầu.
+In Java 21, collections with an encounter order provide the `reversed()` method to view the same data in reverse order. The result is a view linked to the original collection. Under the Sequenced Collections API contract, calling `reversed()` on that view returns the original collection itself.
 
-Khi kiểm thử, cần phân biệt ba điều: thứ tự mà implementation cam kết, view đảo ngược và snapshot dùng để so sánh. Đặc biệt, `Set.equals()` và `Map.equals()` không so sánh encounter order, nên không thể dùng trực tiếp chúng để chứng minh một sequenced set hoặc sequenced map có thứ tự mong muốn.
+When testing, three things must be distinguished: the order promised by the implementation, the reversed view, and the snapshot used for comparison. In particular, `Set.equals()` and `Map.equals()` do not compare encounter order, so they cannot be used directly to prove that a sequenced set or sequenced map has the expected order.
 
-## 1. reversed() đảo encounter order hiện có
+## 1. `reversed()` Reverses the Existing Encounter Order
 
-`reversed()` không sắp xếp phần tử theo giá trị. Nó đảo ngược encounter order mà collection đang cung cấp. Ví dụ, nếu một list có thứ tự `An`, `Binh`, `Chi`, view đảo ngược sẽ duyệt `Chi`, `Binh`, `An`.
+`reversed()` does not sort elements by value. It reverses the encounter order that the collection currently provides. For example, if a list has order `An`, `Binh`, `Chi`, the reversed view traverses `Chi`, `Binh`, `An`.
 
 ```java
 import java.util.ArrayList;
@@ -21,11 +21,11 @@ static void showReverse() {
 }
 ```
 
-View giữ cùng các phần tử. Không có thao tác sao chép toàn bộ phần tử chỉ vì gọi `reversed()`; collection được quan sát theo chiều encounter order ngược lại.
+The view retains the same elements. No full element copy occurs merely from calling `reversed()`; the collection is observed in the opposite encounter order direction.
 
-## 2. reversed().reversed() trả lại collection gốc
+## 2. `reversed().reversed()` Returns the Original Collection
 
-Hợp đồng `SequencedCollection.reversed()` quy định view trả về có phương thức `reversed()` trả lại collection ban đầu. Vì vậy, đảo hai lần khôi phục đúng collection gốc, không tạo một bản sao thứ hai.
+The `SequencedCollection.reversed()` contract specifies that the returned view has a `reversed()` method returning the original collection. Thus, reversing twice restores the exact original collection rather than creating a second copy.
 
 ```java
 import java.util.ArrayList;
@@ -43,11 +43,11 @@ static void reverseTwice() {
 }
 ```
 
-Phép so sánh `==` trong ví dụ xác nhận danh tính object: view đảo ngược lần thứ hai trả lại chính reference của collection gốc theo hợp đồng API. Đây là kiểm tra phù hợp cho bảo đảm cụ thể này; nó khác với kiểm tra hai collection có cùng phần tử hay không bằng `equals()`.
+The `==` comparison in the example verifies object identity: the doubly reversed view returns the exact reference of the original collection per the API contract. This is the appropriate check for this specific guarantee; it differs from checking whether two collections have the same elements using `equals()`.
 
-## 3. Reverse view được liên kết với collection gốc
+## 3. The Reverse View Is Linked to the Original Collection
 
-View trả về từ `reversed()` được backing bởi collection gốc. Thay đổi qua một phía sẽ được phản ánh khi quan sát phía còn lại, miễn là implementation hỗ trợ thao tác thay đổi tương ứng.
+The view returned by `reversed()` is backed by the original collection. Changes through one side are reflected when observing the other side, provided the implementation supports the corresponding modification operation.
 
 ```java
 import java.util.ArrayList;
@@ -67,13 +67,13 @@ static void modifyThroughReverseView() {
 }
 ```
 
-`set(0, ...)` trên view đảo ngược thay đổi phần tử cuối của list gốc. Khi thêm phần tử vào cuối list gốc, phần tử đó xuất hiện ở đầu view đảo ngược.
+`set(0, ...)` on the reversed view changes the last element of the original list. When an element is added to the end of the original list, that element appears at the front of the reversed view.
 
-Không nên coi reverse view là snapshot bất biến. Nếu cần một bản chụp độc lập về encounter order tại một thời điểm, hãy tạo snapshot riêng.
+Do not treat a reverse view as an immutable snapshot. If an independent capture of the encounter order at a point in time is needed, create a separate snapshot.
 
-## 4. Tạo snapshot để kiểm tra thứ tự
+## 4. Creating a Snapshot to Verify Ordering
 
-Với `List`, `List.copyOf()` tạo một list không thể sửa đổi chứa các phần tử theo encounter order lúc tạo snapshot. Có thể dùng snapshot để so sánh với thứ tự kỳ vọng:
+With `List`, `List.copyOf()` creates an unmodifiable list containing elements in the encounter order at snapshot creation time. A snapshot can be used to compare against an expected order:
 
 ```java
 import java.util.ArrayList;
@@ -91,13 +91,13 @@ static void verifyListOrder() {
 }
 ```
 
-Snapshot là bản sao nông và không thay đổi khi collection gốc được cập nhật sau đó. Nếu phần tử bên trong là object mutable, snapshot vẫn chứa cùng các reference đến object đó; nó chỉ cố định cấu trúc và thứ tự của list snapshot.
+The snapshot is a shallow copy and does not change when the original collection is updated afterward. If the elements inside are mutable objects, the snapshot still holds the same references to those objects; it only fixes the structure and order of the snapshot list.
 
-`List.copyOf()` không chấp nhận phần tử `null`. Nếu collection nguồn cho phép `null` và dữ liệu có thể chứa giá trị này, hãy dùng một bản sao phù hợp như `new ArrayList<>(source.reversed())` thay vì `List.copyOf()`.
+`List.copyOf()` does not accept `null` elements. If the source collection allows `null` and the data might contain that value, use a suitable copy such as `new ArrayList<>(source.reversed())` instead of `List.copyOf()`.
 
-## 5. Vì sao Set.equals() không kiểm tra thứ tự?
+## 5. Why Does `Set.equals()` Not Check Ordering?
 
-`SequencedSet` vừa là `Set` vừa là `SequencedCollection`. Tuy có encounter order, nó vẫn giữ hợp đồng equality của `Set`: hai set bằng nhau nếu chứa cùng các phần tử, bất kể thứ tự. Vì vậy, một set và view đảo ngược của nó thường bằng nhau theo `equals()`.
+`SequencedSet` is both a `Set` and a `SequencedCollection`. Although it has an encounter order, it still preserves the equality contract of `Set`: two sets are equal if they contain the same elements, regardless of order. Therefore, a set and its reversed view are normally equal according to `equals()`.
 
 ```java
 import java.util.LinkedHashSet;
@@ -117,28 +117,28 @@ static void verifySetOrder() {
 }
 ```
 
-`names.equals(reverse)` chỉ xác nhận hai set có cùng phần tử. `List.copyOf(reverse)` chuyển encounter order thành một list; equality của list có xét vị trí, nên phép so sánh này mới kiểm tra đúng thứ tự cần xác nhận.
+`names.equals(reverse)` only confirms that both sets have the same elements. `List.copyOf(reverse)` converts the encounter order into a list; list equality considers positions, so that comparison properly verifies the order that needs to be confirmed.
 
-`hashCode()` của `Set` cũng được định nghĩa không phụ thuộc encounter order. Không dùng hash code để kiểm tra một sequenced set đang duyệt theo chiều nào.
+`Set.hashCode()` is also defined independently of encounter order. Do not use hash codes to check which direction a sequenced set is iterating.
 
-## 6. Kiểm tra thứ tự theo đúng hợp đồng implementation
+## 6. Verifying Ordering According to Implementation Contract
 
-Không phải mọi collection đều cam kết cùng một kiểu thứ tự. Trước khi viết assertion, hãy xác định hợp đồng của implementation đang dùng:
+Not every collection promises the same kind of ordering. Before writing assertions, determine the contract of the implementation in use:
 
-| Collection | Hợp đồng encounter order | Điều có thể kiểm tra |
+| Collection | Encounter order contract | What can be verified |
 |---|---|---|
-| `ArrayList` | Thứ tự phần tử trong list | So sánh trực tiếp với list kỳ vọng hoặc snapshot list |
-| `LinkedHashSet` | Thứ tự liên kết được duy trì theo chính sách của set | Chuyển sang `List` để kiểm tra thứ tự duyệt; kiểm tra riêng thao tác reposition ở hai đầu |
-| `TreeSet` | Thứ tự theo comparator hoặc natural ordering | Kiểm tra thứ tự theo comparator; reverse view đi theo chiều encounter order ngược |
-| `HashSet` | Không cam kết encounter order cụ thể | Chỉ kiểm tra tính thành viên/equality của set, không khẳng định thứ tự duyệt |
+| `ArrayList` | Element order in the list | Compare directly with an expected list or snapshot list |
+| `LinkedHashSet` | Linked order maintained per set policy | Convert to `List` to verify iteration order; test front/back repositioning operations separately |
+| `TreeSet` | Order by comparator or natural ordering | Verify order according to comparator; reverse view follows reversed encounter order |
+| `HashSet` | No specific encounter order guaranteed | Only verify set membership/equality; do not assert iteration order |
 
-`reversed()` chỉ đảo thứ tự mà collection cung cấp. Nếu collection gốc không cam kết encounter order cụ thể, ứng dụng không thể dựa vào một chuỗi kết quả cụ thể sau khi đảo.
+`reversed()` only reverses the order that the collection provides. If the original collection does not guarantee a specific encounter order, the application cannot rely on a specific result sequence after reversing.
 
-Ví dụ, không nên viết kiểm thử yêu cầu `HashSet` luôn trả về `[A, B, C]` hoặc reverse của nó luôn là `[C, B, A]`. Những kỳ vọng đó không thuộc hợp đồng của `HashSet`.
+For example, you should not write tests requiring `HashSet` to always return `[A, B, C]` or its reverse to always be `[C, B, A]`. Those expectations are not part of the `HashSet` contract.
 
-## 7. Kiểm tra SequencedMap theo thứ tự entry
+## 7. Verifying `SequencedMap` by Entry Order
 
-`SequencedMap` cũng cung cấp `reversed()` và view của các entry theo encounter order. Tuy nhiên, `Map.equals()` so sánh ánh xạ key-value, không xét thứ tự entry. Khi cần kiểm tra thứ tự, hãy lấy sequenced entry set rồi tạo list snapshot.
+`SequencedMap` also provides `reversed()` and views of entries in encounter order. However, `Map.equals()` compares key-value mappings without considering entry order. When order needs to be checked, obtain the sequenced entry set and create a list snapshot.
 
 ```java
 import java.util.LinkedHashMap;
@@ -165,19 +165,19 @@ static void verifyMapOrder() {
 }
 ```
 
-Ví dụ trên cần import thêm `java.util.Map`. `sequencedEntrySet()` cung cấp entry set có encounter order; `List.copyOf()` cố định thứ tự tại thời điểm tạo snapshot. Không dùng `scores.equals(scores.reversed())` để xác nhận thứ tự vì equality của map không xét thứ tự.
+The example above needs an additional import for `java.util.Map`. `sequencedEntrySet()` provides an entry set with encounter order; `List.copyOf()` fixes the order at snapshot creation time. Do not use `scores.equals(scores.reversed())` to verify ordering because map equality ignores ordering.
 
-## 8. View đảo ngược và tính bất biến
+## 8. Reversed Views and Immutability
 
-`reversed()` không tự biến collection thành immutable. Khả năng thay đổi của view theo hợp đồng và implementation nền:
+`reversed()` does not automatically turn a collection into an immutable one. A view's mutability follows the underlying contract and implementation:
 
-- Nếu collection gốc hỗ trợ cập nhật, reverse view hỗ trợ những thao tác cập nhật tương ứng được collection đó cho phép.
-- Nếu collection gốc không thể sửa đổi, thao tác thay đổi qua reverse view cũng không được hỗ trợ và có thể ném `UnsupportedOperationException`.
-- Nếu cần view chỉ đọc, dùng wrapper unmodifiable phù hợp hoặc collection bất biến; nếu cần snapshot tách biệt, tạo bản sao riêng.
+- If the original collection supports updates, the reverse view supports the corresponding update operations allowed by that collection.
+- If the original collection is unmodifiable, modification operations through the reverse view are also unsupported and may throw `UnsupportedOperationException`.
+- If a read-only view is needed, use an appropriate unmodifiable wrapper or an immutable collection; if an isolated snapshot is needed, create a separate copy.
 
-Java 21 cung cấp các wrapper sequenced không thể sửa đổi trong `Collections`, chẳng hạn `unmodifiableSequencedCollection`, `unmodifiableSequencedSet` và `unmodifiableSequencedMap`. Wrapper ngăn sửa đổi qua chính nó, nhưng nếu backing collection bên dưới vẫn bị thay đổi qua một reference khác, wrapper vẫn phản ánh dữ liệu mới đó. Đây là view chỉ đọc, không phải snapshot độc lập.
+Java 21 provides unmodifiable sequenced wrappers in `Collections`, such as `unmodifiableSequencedCollection`, `unmodifiableSequencedSet`, and `unmodifiableSequencedMap`. A wrapper prevents modification through itself, yet if the underlying backing collection is still modified through another reference, the wrapper reflects that new data. It is a read-only view, not an independent snapshot.
 
-Ví dụ tạo snapshot bất biến theo encounter order:
+Example creating an immutable snapshot preserving encounter order:
 
 ```java
 import java.util.List;
@@ -187,20 +187,20 @@ static List<String> immutableSnapshot(List<String> source) {
 }
 ```
 
-Kết quả là một list snapshot không thể sửa đổi, có thứ tự đảo ngược so với source tại thời điểm gọi. Những thay đổi về sau của source không làm thay đổi cấu trúc list snapshot.
+The result is an unmodifiable snapshot list whose order is reversed relative to `source` at the time of the call. Subsequent changes to `source` do not alter the structure of the snapshot list.
 
-## 9. Bộ kiểm tra thực tế cho reverse view
+## 9. Practical Test Suite for Reverse Views
 
-Khi kiểm thử một collection view, nên kiểm tra các thuộc tính độc lập thay vì chỉ dựa vào `toString()`:
+When testing a collection view, verify independent properties rather than relying solely on `toString()`:
 
-1. **Thứ tự view:** tạo list snapshot và so sánh với list kỳ vọng.
-2. **Đảo hai lần:** kiểm tra `original.reversed().reversed() == original` theo hợp đồng của API.
-3. **Liên kết dữ liệu:** với collection mutable, thay đổi qua view rồi xác nhận dữ liệu gốc phản ánh thay đổi đó.
-4. **Equality:** không dùng `Set.equals()` hoặc `Map.equals()` để xác nhận thứ tự.
-5. **Implementation:** chỉ assert thứ tự cụ thể khi implementation cam kết encounter order đó.
-6. **Tính bất biến:** kiểm tra thao tác cập nhật trên wrapper hoặc collection immutable không được hỗ trợ khi đây là hợp đồng cần bảo vệ.
+1. **View order:** create a list snapshot and compare against the expected list.
+2. **Double reverse:** verify `original.reversed().reversed() == original` per the API contract.
+3. **Data linkage:** for mutable collections, modify through the view and confirm the original data reflects those changes.
+4. **Equality:** do not use `Set.equals()` or `Map.equals()` to verify ordering.
+5. **Implementation:** only assert a specific order when the implementation promises that encounter order.
+6. **Immutability:** verify that update operations on a wrapper or immutable collection are unsupported when that is the contract being protected.
 
-Ví dụ assertion ngắn cho list:
+Short assertion example for a list:
 
 ```java
 import java.util.ArrayList;
@@ -222,20 +222,20 @@ static void assertReverseContract(List<String> original) {
 }
 ```
 
-Trong kiểm thử thực tế, nên tạo list kỳ vọng đảo ngược trực tiếp từ fixture để assertion dễ đọc. Nếu dùng một thao tác đảo tại chỗ để dựng expected, hãy đảo một bản sao mutable; không thay đổi fixture đang được kiểm thử.
+In real tests, build the expected reversed list directly from the fixture so assertions remain easy to read. If using an in-place reverse operation to construct expected values, reverse a mutable copy; do not mutate the fixture under test.
 
-## 10. Biên dịch với Java 21
+## 10. Compiling with Java 21
 
-`SequencedCollection`, `SequencedSet`, `SequencedMap` và các phương thức `reversed()` được đưa vào Java 21 qua JEP 431. Đây là API đã final, không cần bật Preview.
+`SequencedCollection`, `SequencedSet`, `SequencedMap`, and the `reversed()` methods were introduced in Java 21 via JEP 431. These are final APIs and do not require enabling Preview features.
 
 ```bash
 javac --release 21 -d out src/ReversedViewDemo.java
 java -cp out ReversedViewDemo
 ```
 
-Đặt compiler release hoặc toolchain về Java 21 để compiler xác nhận API đang sử dụng có trong phiên bản mục tiêu. Không thêm `--enable-preview` cho các ví dụ trong bài.
+Set the compiler release or toolchain to Java 21 so the compiler verifies that the APIs used exist in the target version. Do not add `--enable-preview` for the examples in this lesson.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431)
 - [Java SE 21 API — SequencedCollection.reversed()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html#reversed())

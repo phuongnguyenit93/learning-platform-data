@@ -1,38 +1,38 @@
-# Biên đoạn rỗng, số âm và nguy cơ tràn khi tính chỉ số
+# Empty Ranges, Negative Values, and Overflow Risks When Computing Indices
 
-Khi xử lý mảng, List, buffer hoặc một vùng dữ liệu, việc kiểm tra chỉ số cần xử lý đúng ba nhóm tình huống: **đoạn rỗng**, **giá trị âm** và **tràn số khi tính điểm kết thúc**. Từ Java 9, `java.util.Objects` cung cấp `checkIndex`, `checkFromToIndex` và `checkFromIndexSize` để kiểm tra các điều kiện này theo hợp đồng thống nhất.
+When processing an array, List, buffer, or data region, index checking must handle three categories of edge cases properly: **empty ranges**, **negative values**, and **overflow when computing the end position**. Starting in Java 9, `java.util.Objects` provides `checkIndex`, `checkFromToIndex`, and `checkFromIndexSize` to validate these conditions under a unified contract.
 
-Các phương thức trả về chỉ số bắt đầu nếu hợp lệ và ném `IndexOutOfBoundsException` nếu chỉ số hoặc phạm vi không hợp lệ. Chúng đặc biệt hữu ích khi API nhận vị trí bắt đầu cùng số phần tử cần xử lý.
+The methods return the starting index if valid and throw `IndexOutOfBoundsException` if the index or range is invalid. They are particularly useful when an API accepts a start position together with the number of elements to process.
 
-## 1. Quy ước đoạn nửa mở
+## 1. Half-Open Range Convention
 
-Các API Java thường biểu diễn một đoạn bằng khoảng nửa mở:
+Java APIs commonly represent a range as a half-open interval:
 
 ~~~text
 [from, to)
 ~~~
 
-Nghĩa là:
+This means:
 
-- Bao gồm phần tử tại `from`.
-- Không bao gồm phần tử tại `to`.
-- Số phần tử trong đoạn là `to - from`.
-- `to` có thể bằng độ dài dữ liệu vì nó là điểm kết thúc exclusive, không phải chỉ số phần tử cần truy cập.
+- The element at `from` is included.
+- The element at `to` is excluded.
+- The number of elements in the range is `to - from`.
+- `to` can equal the data length because it is an exclusive end bound, not the index of an element to access.
 
-Ví dụ, với mảng có độ dài 5:
+For example, with an array of length 5:
 
-| Đoạn | Phần tử được chọn | Số phần tử |
+| Range | Selected elements | Element count |
 |---|---|---:|
-| `[0, 5)` | Chỉ số 0, 1, 2, 3, 4 | 5 |
-| `[1, 3)` | Chỉ số 1, 2 | 2 |
-| `[2, 2)` | Không có phần tử | 0 |
-| `[5, 5)` | Không có phần tử, ngay sau phần tử cuối | 0 |
+| `[0, 5)` | Indices 0, 1, 2, 3, 4 | 5 |
+| `[1, 3)` | Indices 1, 2 | 2 |
+| `[2, 2)` | No elements | 0 |
+| `[5, 5)` | No elements, right after the last element | 0 |
 
-Đoạn rỗng vẫn có thể hợp lệ. Ví dụ `[2, 2)` là một đoạn rỗng nằm bên trong dữ liệu; `[length, length)` là đoạn rỗng ở cuối dữ liệu. Hai mốc phải nằm trong giới hạn và `from` không được lớn hơn `to`.
+An empty range can still be valid. For example, `[2, 2)` is an empty range inside the data; `[length, length)` is an empty range at the end of the data. Both bounds must lie within limits and `from` must not be greater than `to`.
 
-## 2. Ba phương thức kiểm tra của Objects
+## 2. The Three Checking Methods of Objects
 
-Java 9 cung cấp các overload nhận `int` và `long`:
+Java 9 provides overloads accepting `int` and `long`:
 
 ~~~java
 Objects.checkIndex(index, length);
@@ -40,94 +40,94 @@ Objects.checkFromToIndex(fromIndex, toIndex, length);
 Objects.checkFromIndexSize(fromIndex, size, length);
 ~~~
 
-| Phương thức | Điều kiện hợp lệ | Trả về |
+| Method | Validity condition | Returns |
 |---|---|---|
 | `checkIndex(index, length)` | `0 <= index < length` | `index` |
 | `checkFromToIndex(from, to, length)` | `0 <= from <= to <= length` | `from` |
-| `checkFromIndexSize(from, size, length)` | `0 <= from`, `0 <= size`, đoạn bắt đầu tại from có size phần tử nằm trong length | `from` |
+| `checkFromIndexSize(from, size, length)` | `0 <= from`, `0 <= size`, range starting at from with size elements fits within length | `from` |
 
-`checkIndex` dùng cho một vị trí đơn lẻ. Hai phương thức còn lại kiểm tra phạm vi. Chọn phương thức theo cách API biểu diễn dữ liệu: nếu đã có from/to thì dùng `checkFromToIndex`; nếu có from/size thì dùng `checkFromIndexSize`.
+`checkIndex` is used for a single position. The other two methods validate ranges. Choose the method according to how the API represents data: if you already have from/to, use `checkFromToIndex`; if you have from/size, use `checkFromIndexSize`.
 
-## 3. Đoạn rỗng và độ dài bằng 0
+## 3. Empty Ranges and Zero Length
 
-Một đoạn rỗng không có nghĩa là chỉ số bắt đầu sai. Với độ dài `length`, đoạn rỗng hợp lệ khi hai mốc bằng nhau và nằm trong khoảng từ 0 đến length.
+An empty range does not mean the start index is wrong. For a given `length`, an empty range is valid when both bounds are equal and lie between 0 and length.
 
 ~~~java
-Objects.checkFromToIndex(2, 2, 5); // hợp lệ
-Objects.checkFromToIndex(5, 5, 5); // hợp lệ
-Objects.checkFromIndexSize(5, 0, 5); // hợp lệ
+Objects.checkFromToIndex(2, 2, 5); // valid
+Objects.checkFromToIndex(5, 5, 5); // valid
+Objects.checkFromIndexSize(5, 0, 5); // valid
 ~~~
 
-Ngược lại, kiểm tra một chỉ số đơn lẻ có quy tắc khác:
+Conversely, checking a single index has a different rule:
 
 ~~~java
 Objects.checkIndex(5, 5); // IndexOutOfBoundsException
 ~~~
 
-Vị trí 5 không phải index hợp lệ trong dữ liệu có 5 phần tử; nó chỉ có thể là điểm kết thúc của một đoạn rỗng.
+Position 5 is not a valid index in data with 5 elements; it can only serve as the end position of an empty range.
 
-Khi `length = 0`:
+When `length = 0`:
 
-- Không có index đơn nào hợp lệ vì không tồn tại giá trị thỏa `0 <= index < 0`.
-- Đoạn `[0, 0)` hợp lệ.
-- `checkFromIndexSize(0, 0, 0)` hợp lệ.
-- Đoạn có from âm, to dương hoặc size dương đều không hợp lệ.
+- No single index is valid because no value satisfies `0 <= index < 0`.
+- The range `[0, 0)` is valid.
+- `checkFromIndexSize(0, 0, 0)` is valid.
+- Any range with negative from, positive to, or positive size is invalid.
 
-Điều này hữu ích cho API có thể nhận danh sách rỗng: không cần xem đoạn rỗng là lỗi nếu hợp đồng cho phép thao tác không làm gì.
+This is useful for APIs that can accept empty lists: there is no need to treat an empty range as an error if the contract allows a no-op.
 
-## 4. Giá trị âm phải bị từ chối
+## 4. Negative Values Must Be Rejected
 
-Index, điểm bắt đầu và size không được âm. Một số trường hợp:
+Index, start position, and size must not be negative. Some examples:
 
 ~~~java
-Objects.checkIndex(-1, 5);          // không hợp lệ
-Objects.checkFromToIndex(-1, 2, 5); // không hợp lệ
-Objects.checkFromToIndex(3, 2, 5);  // không hợp lệ: from > to
-Objects.checkFromIndexSize(1, -1, 5); // không hợp lệ
+Objects.checkIndex(-1, 5);            // invalid
+Objects.checkFromToIndex(-1, 2, 5);   // invalid
+Objects.checkFromToIndex(3, 2, 5);    // invalid: from > to
+Objects.checkFromIndexSize(1, -1, 5); // invalid
 ~~~
 
-Cần phân biệt:
+Distinguish the cases:
 
-- Index âm: vị trí không tồn tại.
-- From âm: đoạn bắt đầu trước dữ liệu.
-- Size âm: số lượng phần tử không có ý nghĩa.
-- From lớn hơn to: thứ tự hai mốc bị đảo.
+- Negative index: position does not exist.
+- Negative from: range starts before the data.
+- Negative size: element count has no meaning.
+- From greater than to: the order of the two bounds is reversed.
 
-Không nên tự sửa giá trị âm thành 0 nếu hợp đồng API yêu cầu caller truyền phạm vi hợp lệ. Tự clamp tham số có thể che giấu lỗi ở nơi gọi và làm thay đổi ý nghĩa nghiệp vụ. Chỉ chuẩn hóa giá trị khi đó là hành vi được mô tả rõ trong thiết kế API.
+Do not silently clamp negative values to 0 if the API contract requires the caller to pass a valid range. Silently clamping parameters can mask bugs at the call site and alter business semantics. Only normalize values when that behavior is explicitly described in the API design.
 
-## 5. Nguy cơ tràn khi tính from + size
+## 5. Overflow Risk When Computing from + size
 
-Một lỗi phổ biến là tự tính điểm kết thúc bằng phép cộng:
+A common mistake is computing the end position manually with addition:
 
 ~~~java
 int to = from + size;
 ~~~
 
-Phép cộng kiểu `int` có thể tràn. Java không tự ném exception khi phép toán số nguyên vượt giới hạn; kết quả có thể quay vòng thành một số âm hoặc một giá trị nhỏ hơn dự kiến.
+`int` addition can overflow. Java does not throw an exception automatically when integer arithmetic exceeds its limit; the result can wrap around to a negative number or a smaller value than expected.
 
-Ví dụ:
+Example:
 
 ~~~java
 int from = Integer.MAX_VALUE - 5;
 int size = 10;
-int to = from + size; // bị overflow thành số âm
+int to = from + size; // overflows to a negative number
 ~~~
 
-Về mặt toán học, điểm kết thúc lớn hơn `Integer.MAX_VALUE`, nhưng kiểu `int` không thể biểu diễn giá trị đó. Nếu code chỉ kiểm tra `to <= length`, giá trị âm sau overflow có thể làm điều kiện sai lệch.
+Mathematically, the end position is greater than `Integer.MAX_VALUE`, yet `int` cannot represent that value. If code only checks `to <= length`, the negative value after overflow can make the condition evaluate incorrectly.
 
-Khi API nhận from và size, hãy dùng:
+When an API receives from and size, use:
 
 ~~~java
 Objects.checkFromIndexSize(from, size, length);
 ~~~
 
-Phương thức này kiểm tra phạm vi mà không yêu cầu caller tự cộng hai số để xác thực. Nó phát hiện cả trường hợp phép tính điểm kết thúc vượt giới hạn kiểu số.
+This method checks the range without requiring the caller to add the two numbers for validation. It catches cases where the computed end position exceeds the numeric type's limit.
 
-Nếu cần tính `to` để sử dụng sau khi xác thực, có thể tính `from + size` sau lời gọi thành công. Khi các điều kiện đã được kiểm tra, tổng hợp lệ nằm trong `[0, length]` nên không vượt độ dài hợp lệ.
+If you need `to` for use after validation, you can compute `from + size` after the call succeeds. Once the conditions have been checked, the valid sum lies in `[0, length]` and therefore cannot exceed the valid length.
 
-## 6. Tràn số với long
+## 6. Overflow with long
 
-Dùng overload `long` khi miền chỉ số hoặc kích thước của API được biểu diễn bằng long:
+Use the `long` overloads when the API's index or size domain is represented as long:
 
 ~~~java
 long from = Long.MAX_VALUE - 3;
@@ -137,28 +137,28 @@ Objects.checkFromIndexSize(from, size, Long.MAX_VALUE);
 // IndexOutOfBoundsException
 ~~~
 
-Chuyển sang `long` giúp mở rộng miền biểu diễn, nhưng không loại bỏ nguy cơ overflow. Tổng của hai giá trị long vẫn có thể vượt `Long.MAX_VALUE`. Vì vậy không nên nghĩ rằng chỉ cần ép int sang long rồi tự cộng là luôn an toàn.
+Switching to `long` widens the representable range, but does not eliminate the risk of overflow. The sum of two long values can still exceed `Long.MAX_VALUE`. Therefore, do not assume that merely casting int to long and adding them yourself is always safe.
 
-Chọn overload có kiểu phù hợp với dữ liệu. Nếu API nhận `long`, dùng kiểm tra long; nếu API thao tác trên mảng Java thông thường, độ dài mảng là int nên overload int thường phù hợp.
+Choose the overload with the type matching your data. If the API takes `long`, use long checks; if the API operates on standard Java arrays, array length is int so the int overload is usually appropriate.
 
-## 7. checkFromToIndex hay checkFromIndexSize?
+## 7. checkFromToIndex or checkFromIndexSize?
 
-Hai phương thức diễn đạt phạm vi theo hai cách:
+The two methods express a range in two ways:
 
 ~~~java
 Objects.checkFromToIndex(from, to, length);
 Objects.checkFromIndexSize(from, size, length);
 ~~~
 
-Dùng `checkFromToIndex` khi caller đã có hai mốc. Phương thức kiểm tra trực tiếp `0 <= from <= to <= length`; nó không cần tự cộng from và size.
+Use `checkFromToIndex` when the caller already has both bounds. The method directly checks `0 <= from <= to <= length`; it does not require adding from and size.
 
-Dùng `checkFromIndexSize` khi caller cung cấp vị trí bắt đầu và số lượng phần tử. Phương thức này phù hợp khi cần tránh lỗi do tự tính `from + size`.
+Use `checkFromIndexSize` when the caller provides a start position and an element count. This method is suitable when avoiding errors from computing `from + size` manually.
 
-Không nên chuyển đổi qua lại chỉ để gọi một phương thức khác. Hãy giữ cách biểu diễn tham số của API và dùng đúng hàm kiểm tra tương ứng.
+Do not convert back and forth just to call the other method. Keep the API's parameter representation and use the matching check function.
 
-## 8. Áp dụng khi sao chép dữ liệu
+## 8. Applying When Copying Data
 
-Một thao tác sao chép cần kiểm tra cả đoạn nguồn lẫn đoạn đích. Ví dụ với `System.arraycopy`:
+A copy operation needs to check both the source range and the target range. Example with `System.arraycopy`:
 
 ~~~java
 static void copy(
@@ -175,9 +175,9 @@ static void copy(
 }
 ~~~
 
-Nếu nguồn hợp lệ nhưng đích không đủ chỗ, thao tác vẫn thất bại. Kiểm tra cả hai phía giúp xác thực hợp đồng của hàm trước khi sao chép.
+If the source is valid but the target does not have enough space, the operation still fails. Checking both sides validates the function's contract before copying.
 
-Với API nhận from/to, có thể xác thực rồi chuyển đoạn sang hàm khác:
+For an API receiving from/to, you can validate and pass the range to another function:
 
 ~~~java
 static int[] copyRange(int[] values, int from, int to) {
@@ -186,11 +186,11 @@ static int[] copyRange(int[] values, int from, int to) {
 }
 ~~~
 
-Lưu ý `Arrays.copyOfRange` có hành vi đệm giá trị mặc định nếu điểm cuối vượt độ dài mảng nguồn. Nếu hợp đồng của ứng dụng yêu cầu đoạn phải nằm hoàn toàn trong mảng gốc, kiểm tra bằng `checkFromToIndex` trước khi gọi.
+Note that `Arrays.copyOfRange` pads with default values if the end position exceeds the source array length. If your application's contract requires the range to lie completely within the original array, check with `checkFromToIndex` before calling it.
 
-## 9. Ví dụ chạy được với Java 17+
+## 9. Runnable Example with Java 17+
 
-Tạo file **IndexRangeSafetyDemo.java**:
+Create the file **IndexRangeSafetyDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -270,14 +270,14 @@ public class IndexRangeSafetyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac IndexRangeSafetyDemo.java
 java IndexRangeSafetyDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 empty range: []
@@ -291,50 +291,50 @@ long overflow range rejected
 empty range at end accepted
 ~~~
 
-Ví dụ thể hiện đoạn rỗng hợp lệ ở cuối mảng, đoạn giữa, sao chép có kiểm tra cả nguồn và đích, các giá trị âm và trường hợp overflow của cả int lẫn long.
+The example demonstrates a valid empty range at the end of the array, a middle range, copying with both source and target checked, negative values, and overflow cases for both int and long.
 
-## 10. Exception và các giới hạn cần nhớ
+## 10. Exceptions and Limitations to Remember
 
-Ba phương thức kiểm tra ném `IndexOutOfBoundsException` nếu giá trị không hợp lệ. Đây là unchecked exception; API thường để exception truyền lên caller hoặc bắt ở tầng có thể đưa ra phản hồi phù hợp.
+The three checking methods throw `IndexOutOfBoundsException` if the values are invalid. This is an unchecked exception; APIs typically let the exception propagate to the caller or catch it at a layer that can provide an appropriate response.
 
-Không dựa vào nội dung message của exception để xác định lỗi. Nội dung message không phải dữ liệu nghiệp vụ ổn định. Dựa vào loại exception và hợp đồng của phương thức.
+Do not rely on the exception message content to identify the error. Message text is not stable business data. Rely on the exception type and the method contract.
 
-Các phương thức này chỉ kiểm tra giá trị chỉ số và độ dài được truyền vào tại thời điểm gọi. Chúng không:
+These methods only check the index and length values passed in at the time of the call. They do not:
 
-- Kiểm tra đối tượng dữ liệu có null hay không.
-- Khóa mảng hoặc List.
-- Ngăn thread khác thay đổi dữ liệu sau bước kiểm tra.
-- Đảm bảo một đối tượng khác có cùng kích thước.
-- Thay thế các quy tắc nghiệp vụ về quyền truy cập hoặc giới hạn dung lượng.
+- Check whether the data object is null.
+- Lock the array or List.
+- Prevent another thread from modifying the data after the check step.
+- Guarantee another object has the same size.
+- Replace business rules regarding access permissions or capacity limits.
 
-Nếu cấu trúc dữ liệu có thể thay đổi đồng thời, việc kiểm tra rồi truy cập sau đó có thể gặp race condition. Cần đồng bộ hóa hoặc dùng cấu trúc dữ liệu phù hợp với yêu cầu thread-safety.
+If the data structure can change concurrently, checking and then accessing afterward can suffer from a race condition. Synchronization or a thread-safe data structure is required to meet thread-safety requirements.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Coi length là index cuối hợp lệ:** index cuối cùng là `length - 1`; `length` chỉ có thể làm điểm kết thúc exclusive.
+**Treating length as the last valid index:** the last index is `length - 1`; `length` can only serve as an exclusive end position.
 
-**Từ chối mọi đoạn rỗng:** `[from, from)` hợp lệ nếu mốc nằm trong `[0, length]`. Đừng nhầm đoạn rỗng với index đơn lẻ.
+**Rejecting all empty ranges:** `[from, from)` is valid if the bound lies in `[0, length]`. Do not confuse an empty range with a single index.
 
-**Chấp nhận số âm:** index, from và size đều phải không âm. `from` cũng không được lớn hơn `to`.
+**Accepting negative numbers:** index, from, and size must all be non-negative. `from` also must not be greater than `to`.
 
-**Tự cộng from + size trước khi kiểm tra:** phép cộng int/long có thể overflow. Dùng `checkFromIndexSize` nếu API nhận from và size.
+**Adding from + size manually before checking:** int/long addition can overflow. Use `checkFromIndexSize` if the API accepts from and size.
 
-**Chỉ kiểm tra một phía khi copy:** cần xác thực cả vùng nguồn và vùng đích.
+**Checking only one side when copying:** both the source region and the target region must be validated.
 
-**Dùng long nhưng vẫn tự cộng:** long cũng có giới hạn. Dùng overload long của Objects để xác thực phạm vi.
+**Using long yet still adding manually:** long also has a limit. Use the long overload of Objects to validate the range.
 
-**Dùng checkFromToIndex cho tham số from/size mà không đổi đúng nghĩa:** tham số thứ hai của phương thức này là toIndex, không phải số lượng phần tử.
+**Using checkFromToIndex for from/size parameters without converting semantics:** the second parameter of this method is toIndex, not the element count.
 
-## 12. Checklist lựa chọn
+## 12. Selection Checklist
 
-- Một vị trí đơn: `checkIndex(index, length)`.
-- Hai mốc đầu/cuối: `checkFromToIndex(from, to, length)`.
-- Vị trí bắt đầu và số lượng: `checkFromIndexSize(from, size, length)`.
-- Cho phép đoạn rỗng nếu nghiệp vụ cho phép; `from == to` hoặc `size == 0` có thể hợp lệ.
-- Từ chối index/from/size âm và phạm vi đảo ngược.
-- Không tự cộng from và size bằng phép toán có thể overflow.
-- Dùng overload int hoặc long khớp với kiểu dữ liệu.
-- Kiểm tra cả nguồn và đích khi sao chép.
-- Xử lý null và cập nhật đồng thời theo hợp đồng riêng.
+- Single position: `checkIndex(index, length)`.
+- Two start/end bounds: `checkFromToIndex(from, to, length)`.
+- Start position and count: `checkFromIndexSize(from, size, length)`.
+- Allow empty ranges if business logic permits; `from == to` or `size == 0` can be valid.
+- Reject negative index/from/size and reversed ranges.
+- Do not add from and size manually with arithmetic that can overflow.
+- Use the int or long overload matching the data type.
+- Check both source and target when copying.
+- Handle null and concurrent updates under separate contracts.
 
-Các phương thức kiểm tra chỉ số của `Objects` là API hiện hành từ Java 9. Dùng đúng hàm cho từng kiểu phạm vi giúp xử lý đoạn rỗng chính xác, từ chối giá trị âm và tránh lỗi tràn số khi xác thực vùng dữ liệu.
+The index-checking methods of `Objects` are current APIs as of Java 9. Using the right function for each range style helps handle empty ranges accurately, reject negative values, and avoid overflow bugs when validating data regions.

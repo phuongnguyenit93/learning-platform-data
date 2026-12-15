@@ -1,54 +1,54 @@
-# Thông tin nền tảng và tính tương thích của gói JMOD
+# Platform Information and Compatibility of JMOD Packages
 
-JMOD là định dạng gói mô-đun của JDK, được thiết kế để các công cụ như `jmod` và `jlink` đóng gói, kiểm tra và liên kết mô-đun. Ngoài bytecode và `module-info.class`, một JMOD có thể chứa thư viện native, lệnh native, cấu hình, header, tài liệu pháp lý và man page. Vì vậy, metadata nền tảng và quan hệ hash có vai trò quan trọng khi đưa JMOD vào một runtime image.
+JMOD is the JDK's module packaging format, designed for tools such as `jmod` and `jlink` to package, inspect, and link modules. Beyond bytecode and `module-info.class`, a JMOD can contain native libraries, native commands, configuration, headers, legal documents, and man pages. Consequently, platform metadata and hash relationships play an important role when bringing a JMOD into a runtime image.
 
-Khi đánh giá một gói JMOD, cần phân biệt ba loại thông tin:
+When evaluating a JMOD package, distinguish three types of information:
 
-- **Nền tảng đích (`--target-platform`)** cho biết mô-đun được đóng gói cho nền tảng nào, ví dụ `windows-amd64`.
-- **Phiên bản mô-đun (`--module-version`)** ghi phiên bản của mô-đun trong descriptor.
-- **Hash của mô-đun phụ thuộc (`--hash-modules`)** ràng buộc mô-đun được đóng gói với các mô-đun khác phụ thuộc vào nó.
+- **Target platform (`--target-platform`)** indicates which platform the module was packaged for, such as `windows-amd64`.
+- **Module version (`--module-version`)** records the module's version in its descriptor.
+- **Dependent module hashes (`--hash-modules`)** bind the packaged module to other modules that depend on it.
 
-Ba loại metadata này giải quyết các câu hỏi khác nhau. Chúng không thay thế kiểm thử API, tương thích bytecode, chữ ký số hoặc quy trình phát hành.
+These three types of metadata answer different questions. They do not replace API testing, bytecode compatibility checks, digital signatures, or release processes.
 
-## 1. JMOD lưu những gì?
+## 1. What Does a JMOD Store?
 
-JMOD chứa `module-info.class` và các file của mô-đun trong những section riêng. `jmod list` hiển thị đường dẫn entry kèm tên section.
+A JMOD stores `module-info.class` and the module's files in separate sections. `jmod list` displays entry paths prefixed with their section name.
 
-| Section | Nội dung thường gặp | Tùy chọn tạo gói |
+| Section | Typical Contents | Packaging Option |
 | --- | --- | --- |
-| `classes/` | Class đã biên dịch, tài nguyên Java và `module-info.class` | `--class-path` |
-| `bin/` | Lệnh native đi kèm mô-đun | `--cmds` |
-| `conf/` | File cấu hình có thể chỉnh sửa | `--config` |
-| `include/` | Header dùng khi tích hợp native/JNI | `--header-files` |
-| `legal/` | License và legal notices | `--legal-notices` |
-| `lib/` | Thư viện native và thành phần runtime | `--libs` |
+| `classes/` | Compiled classes, Java resources, and `module-info.class` | `--class-path` |
+| `bin/` | Native commands accompanying the module | `--cmds` |
+| `conf/` | Editable configuration files | `--config` |
+| `include/` | Headers used for native/JNI integration | `--header-files` |
+| `legal/` | Licenses and legal notices | `--legal-notices` |
+| `lib/` | Native libraries and runtime components | `--libs` |
 | `man/` | Manual pages | `--man-pages` |
 
-Không phải JMOD nào cũng có đủ mọi section. Ví dụ JMOD của một thư viện Java thuần có thể chỉ chứa `classes/`; JMOD của mô-đun JDK có thể có thêm `bin/`, `conf/`, `include/`, `legal/` và `lib/`.
+Not every JMOD contains all sections. For example, a JMOD for a pure Java library might contain only `classes/`; a JMOD for a JDK module may additionally contain `bin/`, `conf/`, `include/`, `legal/`, and `lib/`.
 
-Kiểm tra nội dung gói:
+Inspect package contents:
 
 ```bash
 jmod list path/to/module.jmod
 ```
 
-Đọc descriptor và metadata:
+Read the descriptor and metadata:
 
 ```bash
 jmod describe path/to/module.jmod
 ```
 
-Giải nén để kiểm tra file thực tế:
+Extract to inspect actual files:
 
 ```bash
 jmod extract --dir extracted path/to/module.jmod
 ```
 
-Trong thư mục giải nén, `classes/module-info.class` là descriptor đã biên dịch. Dùng `jmod` để liệt kê, mô tả và giải nén; không dựa vào tên file để suy đoán nội dung section.
+In the extracted directory, `classes/module-info.class` is the compiled descriptor. Use `jmod` to list, describe, and extract; do not rely on filenames to guess section contents.
 
-## 2. `--target-platform` — metadata nền tảng đích
+## 2. `--target-platform` — Target Platform Metadata
 
-`jmod create` hỗ trợ `--target-platform` để ghi nhãn nền tảng mà mô-đun hướng tới:
+`jmod create` supports `--target-platform` to label the platform the module targets:
 
 ```bash
 jmod create \
@@ -57,46 +57,46 @@ jmod create \
     build/jmods/com.example.nativeapi.jmod
 ```
 
-Giá trị là chuỗi nền tảng, thường thể hiện hệ điều hành và kiến trúc. Ví dụ JMOD của JDK trên Windows có thể hiển thị:
+The value is a platform string, typically expressing the operating system and architecture. For example, a JDK JMOD on Windows may display:
 
 ```text
 platform windows-amd64
 ```
 
-JMOD của một nền tảng Linux có thể mang nhãn như `linux-x64`. Hãy lấy giá trị từ JDK dùng để liên kết image thay vì tự đoán tên:
+A JMOD for a Linux platform might carry a label such as `linux-x64`. Obtain the value from the JDK used to link the image instead of guessing the name:
 
 ```powershell
 jmod describe "$env:JAVA_HOME\jmods\java.base.jmod" | Select-String '^platform '
 ```
 
-Trên Bash:
+On Bash:
 
 ```bash
 jmod describe "$JAVA_HOME/jmods/java.base.jmod" | grep '^platform '
 ```
 
-### Vì sao target platform ảnh hưởng tính tương thích?
+### Why Does Target Platform Affect Compatibility?
 
-JMOD có thể chứa native library, native command và thành phần phụ thuộc ABI của hệ điều hành. Khi `jlink` resolve các mô-đun để tạo image, metadata target platform phải tương thích với các mô-đun nền tảng khác.
+A JMOD can contain native libraries, native commands, and components dependent on the OS ABI. When `jlink` resolves modules to create an image, target platform metadata must be compatible with the other platform modules.
 
-Ví dụ JDK hiện tại có `java.base.jmod` mang nhãn `windows-amd64`. Nếu đưa thêm một JMOD có `platform linux-x64`, quá trình resolve có thể dừng với lỗi tương tự:
+For example, the current JDK has `java.base.jmod` labeled `windows-amd64`. If you add a JMOD with `platform linux-x64`, resolution may fail with an error similar to:
 
 ```text
 Error: Module java.base has constraints on target platform (windows-amd64)
 that conflict with other modules: linux-x64
 ```
 
-Đây là lỗi không tương thích nền tảng. Hãy dùng JMOD được xây dựng cho cùng target platform với bộ JDK/JMOD nền tảng đang dùng để tạo image.
+This is a platform incompatibility error. Use a JMOD built for the same target platform as the JDK/platform JMODs used to create the image.
 
-### Không có `platform` không có nghĩa là portable
+### Absence of `platform` Does Not Mean Portable
 
-`--target-platform` là metadata có thể không xuất hiện trong một JMOD. Nếu `jmod describe` không in dòng `platform`, điều đó chỉ có nghĩa gói không khai báo nhãn này. Nó không chứng minh rằng native library hoặc lệnh bên trong có thể chạy trên mọi hệ điều hành.
+`--target-platform` is metadata that may not appear in a JMOD. If `jmod describe` does not print a `platform` line, it simply means the package does not declare that label. It does not prove that native libraries or commands inside can run on every operating system.
 
-Metadata platform cũng không mô tả đầy đủ mọi giới hạn của môi trường, chẳng hạn phiên bản libc, ABI cụ thể, CPU instruction set hoặc thư viện hệ thống mà native code cần. Những yêu cầu đó vẫn phải được xác định và kiểm thử trong quy trình build/phát hành.
+Platform metadata also does not describe every environmental constraint, such as libc version, specific ABI, CPU instruction set, or system libraries required by native code. Those requirements must still be identified and tested during the build/release process.
 
-## 3. `--module-version` — phiên bản của mô-đun
+## 3. `--module-version` — Module Version
 
-JMOD có thể ghi phiên bản mô-đun bằng `--module-version`:
+A JMOD can record a module version using `--module-version`:
 
 ```bash
 jmod create \
@@ -105,7 +105,7 @@ jmod create \
     build/jmods/com.example.lib.jmod
 ```
 
-Khi mô tả, tên và phiên bản được hiển thị cùng nhau:
+When described, the name and version are displayed together:
 
 ```text
 com.example.lib@1.2.0
@@ -113,22 +113,22 @@ exports com.example.lib
 requires java.base mandated
 ```
 
-Phiên bản này là metadata trong module descriptor. Nó giúp công cụ và người vận hành nhận diện phiên bản mô-đun, nhưng không tự chứng minh rằng hai phiên bản tương thích nhị phân hoặc tương thích API.
+This version is metadata in the module descriptor. It helps tools and operators identify the module version, but does not by itself prove that two versions are binary-compatible or API-compatible.
 
-Không nhầm `--module-version` với:
+Do not confuse `--module-version` with:
 
-- Phiên bản JDK/JVM đang chạy.
-- Phiên bản định dạng JMOD.
-- Mức bytecode hoặc API Java mà mã nguồn nhắm tới.
-- Phiên bản của native ABI hoặc hệ điều hành.
+- The running JDK/JVM version.
+- The JMOD format version.
+- The Java bytecode or API level targeted by the source code.
+- The version of the native ABI or operating system.
 
-Nếu cần biên dịch cho một mức Java cụ thể, hãy dùng `javac --release` và kiểm thử trên runtime tương ứng. `--module-version` không thay thế tùy chọn biên dịch đó.
+If you need to compile for a specific Java level, use `javac --release` and test on the corresponding runtime. `--module-version` does not replace that compilation option.
 
-## 4. `--hash-modules` — ràng buộc các mô-đun phụ thuộc
+## 4. `--hash-modules` — Binding Dependent Modules
 
-Một mô-đun có thể được đóng gói cùng hash của các mô-đun khác phụ thuộc trực tiếp hoặc gián tiếp vào nó. Điều này giúp module resolver phát hiện khi mô-đun phụ thuộc đã bị thay đổi so với nội dung được ghi nhận lúc tạo hash.
+A module can be packaged along with hashes of other modules that directly or indirectly depend on it. This helps the module resolver detect when a dependent module has been modified compared to the contents recorded when the hash was generated.
 
-`jmod create` hỗ trợ tạo hash ngay khi đóng gói:
+`jmod create` supports generating hashes directly during packaging:
 
 ```bash
 jmod create \
@@ -140,9 +140,9 @@ jmod create \
     build/jmods/com.example.lib.jmod
 ```
 
-Regex sau `--hash-modules` chọn tên mô-đun phụ thuộc cần được ràng buộc. Trong ví dụ, gói `com.example.lib` lưu hash của `com.example.app` vì app phụ thuộc vào lib.
+The regex after `--hash-modules` selects the names of dependent modules to be bound. In the example, the `com.example.lib` package stores the hash of `com.example.app` because the app depends on the lib.
 
-Nếu đã tạo JMOD, có thể cập nhật hash bằng lệnh `jmod hash`:
+If the JMOD has already been created, you can update the hashes with the `jmod hash` command:
 
 ```bash
 jmod hash \
@@ -151,7 +151,7 @@ jmod hash \
     build/jmods/com.example.lib.jmod
 ```
 
-Thêm `--dry-run` để xem hash dự kiến mà không ghi thay đổi:
+Add `--dry-run` to preview the expected hashes without writing changes:
 
 ```bash
 jmod hash --dry-run \
@@ -160,35 +160,35 @@ jmod hash --dry-run \
     build/jmods/com.example.lib.jmod
 ```
 
-Khi chạy `jmod describe`, hash đã lưu được hiển thị theo dạng:
+When running `jmod describe`, stored hashes are displayed in the format:
 
 ```text
 hashes com.example.app SHA-256 <module-hash>
 ```
 
-SHA-256 ở đây là hash nội dung mô-đun được dùng cho quan hệ ràng buộc giữa các module. Đây không phải chữ ký số của nhà phát hành và cũng không thay thế việc xác minh checksum của file tải xuống từ nguồn phát hành.
+The SHA-256 here is a module content hash used for the binding relationship between modules. It is not a publisher's digital signature and does not replace verifying checksums of files downloaded from a release source.
 
-### Resolver kiểm tra hash khi nào?
+### When Does the Resolver Check the Hash?
 
-Khi `jlink` resolve module graph, nó kiểm tra hash đã ghi với nội dung mô-đun phụ thuộc đang được cung cấp. Nếu JAR của `com.example.app` bị thay đổi sau khi hash được tạo, liên kết image có thể thất bại với lỗi dạng:
+When `jlink` resolves the module graph, it checks recorded hashes against the contents of the supplied dependent modules. If the JAR of `com.example.app` is modified after the hash was generated, image linking may fail with an error such as:
 
 ```text
 Error: Hash of com.example.app (...) differs to expected hash (...)
 recorded in com.example.lib
 ```
 
-Đây là kiểm tra tính nhất quán của bộ mô-đun. Khi cập nhật app một cách hợp lệ, cần tạo lại hash trong JMOD của mô-đun được app phụ thuộc, rồi kiểm thử lại toàn bộ module graph.
+This is a consistency check on the module set. When legitimately updating the app, you need to regenerate the hash in the JMOD of the module that the app depends on, then retest the entire module graph.
 
-## 5. Ví dụ hoàn chỉnh: JMOD có version, target platform và module hash
+## 5. Complete Example: JMOD with Version, Target Platform, and Module Hash
 
-Ví dụ dưới đây có hai mô-đun:
+The example below has two modules:
 
-- `com.example.lib` cung cấp API `Api.message()` và được đóng gói thành JMOD.
-- `com.example.app` phụ thuộc vào library và được đóng gói thành modular JAR.
+- `com.example.lib` provides the `Api.message()` API and is packaged as a JMOD.
+- `com.example.app` depends on the library and is packaged as a modular JAR.
 
-Library JMOD ghi phiên bản `1.2.0`, target platform `windows-amd64` và hash của mô-đun app.
+The library JMOD records version `1.2.0`, target platform `windows-amd64`, and the hash of the app module.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 src/
@@ -244,9 +244,9 @@ public class Main {
 }
 ```
 
-### Bước 1 — biên dịch hai mô-đun
+### Step 1 — Compile Both Modules
 
-Chạy từ thư mục gốc chứa `src/`:
+Run from the root directory containing `src/`:
 
 ```bash
 mkdir -p build/mods build/app-mods build/lib-jmods
@@ -254,9 +254,9 @@ javac --release 17 --module-source-path src -d build/mods \
     -m com.example.lib,com.example.app
 ```
 
-`--release 17` kiểm soát API Java và bytecode mục tiêu của mã nguồn. Nó độc lập với metadata `--module-version` sẽ ghi vào JMOD.
+`--release 17` controls the Java API and target bytecode of the source code. It is independent of the `--module-version` metadata recorded in the JMOD.
 
-### Bước 2 — đóng gói app thành modular JAR
+### Step 2 — Package the App as a Modular JAR
 
 ```bash
 jar --create \
@@ -265,11 +265,11 @@ jar --create \
     -C build/mods/com.example.app .
 ```
 
-App JAR là explicit named module vì chứa `module-info.class`. Nó cũng là đầu vào để JMOD ghi hash cho mô-đun phụ thuộc.
+The app JAR is an explicit named module because it contains `module-info.class`. It is also the input for the JMOD to record a hash for the dependent module.
 
-### Bước 3 — tạo library JMOD
+### Step 3 — Create the Library JMOD
 
-Trên Windows PowerShell, dùng target platform lấy từ JDK Windows tương ứng:
+On Windows PowerShell, use the target platform obtained from the corresponding Windows JDK:
 
 ```powershell
 jmod create `
@@ -281,16 +281,16 @@ jmod create `
     build/lib-jmods/com.example.lib.jmod
 ```
 
-Trên Linux/macOS, lệnh tương tự dùng dấu `\` để xuống dòng và thay `windows-amd64` bằng target platform của JDK đích.
+On Linux/macOS, the equivalent command uses `\` for line continuation and replaces `windows-amd64` with the target JDK's target platform.
 
-### Bước 4 — kiểm tra metadata và nội dung
+### Step 4 — Inspect Metadata and Contents
 
 ```bash
 jmod describe build/lib-jmods/com.example.lib.jmod
 jmod list build/lib-jmods/com.example.lib.jmod
 ```
 
-Đầu ra mô tả có cấu trúc tương tự:
+The description output has a structure similar to:
 
 ```text
 com.example.lib@1.2.0
@@ -300,16 +300,16 @@ platform windows-amd64
 hashes com.example.app SHA-256 <module-hash>
 ```
 
-`jmod list` cho JMOD thư viện Java thuần hiển thị:
+`jmod list` for a pure Java library JMOD displays:
 
 ```text
 classes/module-info.class
 classes/com/example/lib/Api.class
 ```
 
-### Bước 5 — liên kết runtime image bằng JMOD
+### Step 5 — Link a Runtime Image Using the JMOD
 
-Đưa JDK `jmods`, app JAR và library JMOD lên cùng module path. Trên Linux/macOS:
+Place JDK `jmods`, the app JAR, and the library JMOD on the same module path. On Linux/macOS:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:build/app-mods:build/lib-jmods" \
@@ -317,7 +317,7 @@ jlink --module-path "$JAVA_HOME/jmods:build/app-mods:build/lib-jmods" \
     --output build/runtime
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $modulePath = "$env:JAVA_HOME\jmods;build/app-mods;build/lib-jmods"
@@ -326,25 +326,25 @@ jlink --module-path $modulePath `
     --output build/runtime
 ```
 
-`jlink` resolve `com.example.app`, đọc dependency `com.example.lib` từ JMOD, kiểm tra target platform và hash rồi tạo runtime image.
+`jlink` resolves `com.example.app`, reads the `com.example.lib` dependency from the JMOD, checks the target platform and hash, and creates the runtime image.
 
-Chạy ứng dụng bằng runtime trong image:
+Run the application using the runtime in the image:
 
 ```bash
 build/runtime/bin/java --module com.example.app/com.example.app.Main
 ```
 
-Kết quả standard output:
+Standard output result:
 
 ```text
 JMOD linked
 ```
 
-### Bước 6 — thử hash mismatch
+### Step 6 — Test a Hash Mismatch
 
-Sau khi tạo JMOD có hash, thay đổi bytecode của `com.example.app` nhưng vẫn giữ JMOD cũ. Khi chạy lại `jlink`, resolver phát hiện hash app không còn khớp với hash lưu trong `com.example.lib` và từ chối liên kết image.
+After creating a JMOD with a hash, modify the bytecode of `com.example.app` while keeping the old JMOD. When re-running `jlink`, the resolver detects that the app hash no longer matches the hash stored in `com.example.lib` and refuses to link the image.
 
-Để cập nhật hợp lệ, tạo lại hash:
+To update validly, regenerate the hash:
 
 ```bash
 jmod hash --module-path build/app-mods \
@@ -352,80 +352,80 @@ jmod hash --module-path build/app-mods \
     build/lib-jmods/com.example.lib.jmod
 ```
 
-Sau đó chạy lại `jmod describe` và `jlink` để xác minh.
+Then re-run `jmod describe` and `jlink` to verify.
 
-## 6. JMOD chỉ dùng ở giai đoạn liên kết
+## 6. JMOD Is Only Used at Link Time
 
-JMOD không phải modular JAR thông thường. Dùng `jmod` để đóng gói và kiểm tra, sau đó dùng `jlink` để liên kết runtime image.
+JMOD is not a standard modular JAR. Use `jmod` to package and inspect, then use `jlink` to link a runtime image.
 
-Không đặt JMOD vào runtime module path của lệnh `java` như một JAR. Ví dụ:
+Do not place a JMOD on the `java` command's runtime module path like a JAR. For example:
 
 ```bash
 java --module-path build/lib-jmods/com.example.lib.jmod --list-modules
 ```
 
-Runtime launcher từ chối JMOD với lỗi:
+The runtime launcher rejects the JMOD with the error:
 
 ```text
 java.lang.module.FindException:
 JMOD format not supported at execution time
 ```
 
-Nếu cần phân phối thư viện để ứng dụng chạy trực tiếp bằng `java --module-path`, hãy dùng modular JAR. JMOD phù hợp khi cần đóng gói thêm native files, cấu hình, headers hoặc metadata dành cho `jlink`.
+If you need to distribute a library for applications to run directly with `java --module-path`, use a modular JAR. JMOD is appropriate when you need to package additional native files, configuration, headers, or metadata for `jlink`.
 
-## 7. Phiên bản JDK và tương thích bytecode
+## 7. JDK Version and Bytecode Compatibility
 
-JMOD mang module descriptor và class file được đóng gói. Các yếu tố sau cần được xem riêng:
+A JMOD carries the module descriptor and packaged class files. The following factors need to be considered separately:
 
-| Yếu tố | Cách kiểm tra | Ý nghĩa |
+| Factor | How to Check | Meaning |
 | --- | --- | --- |
-| Target platform | `jmod describe` và `jlink` | Mô-đun có target platform phù hợp với các JMOD nền tảng hay không |
-| Module version | `jmod describe` | Nhận diện phiên bản mô-đun; không tự bảo đảm tương thích API |
-| Module hashes | `jmod describe`, `jmod hash`, `jlink` | Kiểm tra mô-đun phụ thuộc có còn khớp nội dung đã ghi nhận hay không |
-| Java API/bytecode release | `javac --release`, kiểm thử trên runtime đích | Kiểm soát API Java và mức bytecode mà mã nguồn sử dụng |
-| Native ABI/dependency | Kiểm thử trên OS/CPU đích | Xác minh thư viện native chạy được với môi trường triển khai thật |
+| Target platform | `jmod describe` and `jlink` | Whether the module has a target platform compatible with the platform JMODs |
+| Module version | `jmod describe` | Identifies the module version; does not automatically guarantee API compatibility |
+| Module hashes | `jmod describe`, `jmod hash`, `jlink` | Checks whether dependent modules still match the recorded contents |
+| Java API/bytecode release | `javac --release`, testing on target runtime | Controls the Java API and bytecode level used by the source code |
+| Native ABI/dependencies | Testing on target OS/CPU | Verifies that native libraries work in the actual deployment environment |
 
-Nên tạo JMOD bằng `jmod` và JDK `jmods` cùng bộ công cụ dự kiến dùng để chạy `jlink`. Tránh trộn JMOD của nhiều JDK release, vendor hoặc target platform mà chưa kiểm tra. Khi nâng JDK, hãy tạo lại hoặc xác minh lại JMOD, hash và runtime image bằng toolchain đích.
+You should create JMODs using `jmod` and JDK `jmods` from the same toolchain intended to run `jlink`. Avoid mixing JMODs from multiple JDK releases, vendors, or target platforms without verification. When upgrading the JDK, rebuild or re-verify JMODs, hashes, and runtime images with the target toolchain.
 
-`--target-platform` chỉ là metadata nhận diện nền tảng; nó không kiểm tra mọi dependency native của hệ điều hành. `--module-version` chỉ là version metadata; nó không thay thế semantic versioning, kiểm thử tương thích hoặc `javac --release`.
+`--target-platform` is only platform-identifying metadata; it does not check all OS native dependencies. `--module-version` is only version metadata; it does not replace semantic versioning, compatibility testing, or `javac --release`.
 
-## 8. Lỗi thường gặp
+## 8. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `JMOD format not supported at execution time` | Đưa JMOD vào runtime module path của `java` | Dùng modular JAR khi chạy trực tiếp hoặc dùng JMOD làm đầu vào `jlink` |
-| `Module ... has constraints on target platform ... that conflict` | JMOD có `--target-platform` khác với JDK/JMOD nền tảng | Dùng đúng JMOD cho OS/architecture đích và cùng target JDK |
-| `Two versions of module ... found` | Module path chứa nhiều JMOD/JAR cùng tên mô-đun | Loại bản trùng và chỉ giữ một phiên bản cho lần resolve |
-| `Hash of ... differs to expected hash` | Mô-đun phụ thuộc đã thay đổi sau khi hash được tạo | Xác minh thay đổi, tạo lại hash bằng `jmod hash` rồi chạy lại `jlink` |
-| Không thấy dòng `platform` trong `jmod describe` | JMOD không khai báo target-platform | Kiểm tra nguồn native và yêu cầu triển khai; không mặc định gói là portable |
-| Module version không như mong đợi | Gói được tạo mà không truyền `--module-version` hoặc dùng nhầm artifact | Kiểm tra đúng file bằng `jmod describe` và tạo lại gói nếu cần |
-| Thiếu native library khi chạy | Library chưa được đưa vào section phù hợp hoặc sai nền tảng | Kiểm tra `jmod list`, `--libs`, target platform và dependency native trên máy đích |
+| `JMOD format not supported at execution time` | Passing JMOD to `java`'s runtime module path | Use a modular JAR when running directly or use JMOD as input to `jlink` |
+| `Module ... has constraints on target platform ... that conflict` | JMOD has a `--target-platform` different from the JDK/platform JMODs | Use the proper JMOD for the target OS/architecture and matching target JDK |
+| `Two versions of module ... found` | Module path contains multiple JMODs/JARs with the same module name | Remove duplicates and keep only one version for resolution |
+| `Hash of ... differs to expected hash` | Dependent module changed after the hash was generated | Verify the change, regenerate the hash with `jmod hash`, then re-run `jlink` |
+| No `platform` line seen in `jmod describe` | JMOD does not declare target-platform | Check native sources and deployment requirements; do not assume the package is portable |
+| Unexpected module version | Package was created without passing `--module-version` or wrong artifact was used | Inspect the exact file with `jmod describe` and repackage if needed |
+| Missing native library at runtime | Library was not placed in the proper section or targets the wrong platform | Check `jmod list`, `--libs`, target platform, and native dependencies on the target machine |
 
-## 9. Quy trình kiểm tra trước khi phát hành
+## 9. Pre-Release Verification Workflow
 
-1. Xác định OS, architecture và JDK release đích.
-2. Dùng JDK đích để kiểm tra target platform trong `java.base.jmod`.
-3. Kiểm tra module descriptor và dependency của các mô-đun đầu vào.
-4. Tạo JMOD với `--module-version`; thêm `--target-platform` khi gói cần ràng buộc nền tảng.
-5. Dùng `--hash-modules` hoặc `jmod hash` nếu cần ràng buộc các mô-đun phụ thuộc.
-6. Chạy `jmod describe` để kiểm tra version, platform, requires và hashes.
-7. Chạy `jmod list` để xác minh classes, native libraries, commands, config và legal files đã được đóng gói.
-8. Dùng `jlink` với đúng JDK `jmods` và module path để kiểm tra toàn bộ graph.
-9. Chạy image trên nền tảng đích và kiểm thử native/API thực tế.
-10. Khi thay đổi một mô-đun đã được hash, cập nhật hash và liên kết lại image.
+1. Identify the target OS, architecture, and JDK release.
+2. Use the target JDK to check the target platform in `java.base.jmod`.
+3. Inspect the module descriptors and dependencies of input modules.
+4. Create the JMOD with `--module-version`; add `--target-platform` when the package needs platform constraints.
+5. Use `--hash-modules` or `jmod hash` if dependent modules need to be bound.
+6. Run `jmod describe` to check version, platform, requires, and hashes.
+7. Run `jmod list` to verify classes, native libraries, commands, config, and legal files are packaged.
+8. Run `jlink` with the matching JDK `jmods` and module path to validate the entire graph.
+9. Run the image on the target platform and test actual native/API behavior.
+10. When changing a hashed module, update the hash and relink the image.
 
-## Ghi nhớ
+## Key Takeaways
 
-- JMOD có thể chứa nhiều section hơn class file; `jmod list` cho biết nội dung thực tế.
-- `--target-platform` ghi nhãn OS/architecture và giúp `jlink` phát hiện các mô-đun không cùng nền tảng.
-- Không có dòng `platform` không chứng minh JMOD chứa native code là portable.
-- `--module-version` là metadata phiên bản mô-đun, không phải cam kết tương thích API/bytecode.
-- `--hash-modules` lưu hash của mô-đun phụ thuộc; resolver có thể từ chối graph khi nội dung thay đổi.
-- Hash JMOD không phải chữ ký số hay checksum tải xuống.
-- JMOD dành cho công cụ đóng gói/liên kết; dùng modular JAR cho runtime module path.
-- Dùng `jmod` và `jlink` từ toolchain phù hợp với JDK release và target platform của image.
+- JMOD can contain more sections than class files; `jmod list` shows the actual contents.
+- `--target-platform` labels the OS/architecture and helps `jlink` detect modules from mismatched platforms.
+- The absence of a `platform` line does not prove a JMOD containing native code is portable.
+- `--module-version` is module version metadata, not a guarantee of API/bytecode compatibility.
+- `--hash-modules` stores hashes of dependent modules; the resolver can reject the graph when contents change.
+- JMOD hashes are not digital signatures or download checksums.
+- JMOD is for packaging/linking tools; use modular JARs for the runtime module path.
+- Use `jmod` and `jlink` from a toolchain matching the JDK release and target platform of the image.
 
-## Tài liệu tham khảo
+## References
 
 - [The `jmod` Command — JDK 24 Tool Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html)
 - [The `jlink` Command — JDK 24 Tool Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html)

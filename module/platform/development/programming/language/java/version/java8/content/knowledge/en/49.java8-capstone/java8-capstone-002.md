@@ -1,73 +1,73 @@
-# Tổng hợp dữ liệu đơn hàng bằng Stream, collector và Comparator
+# Aggregating Order Data with Stream, Collector, and Comparator
 
-**Chủ đề:** Java 8 → Thực hành → Tổng hợp dữ liệu đơn hàng bằng Stream, collector và Comparator.
+**Topic:** Java 8 → Practice → Aggregating order data with Stream, collector, and Comparator.
 
-Trong ứng dụng bán hàng, dữ liệu đơn hàng thường cần được lọc theo trạng thái, tính doanh thu, nhóm theo khách hàng/khu vực/sản phẩm, thống kê số lượng, tìm đơn hàng lớn nhất và xếp hạng theo nhiều tiêu chí. Java 8 cung cấp một bộ API phù hợp cho công việc này:
+In sales applications, order data often needs to be filtered by status, summed for revenue, grouped by customer/region/product, counted for quantities, queried for the largest order, and ranked by multiple criteria. Java 8 provides an API suite well suited for this work:
 
-- **Stream** mô tả pipeline xử lý dữ liệu theo các bước `filter`, `map`, `flatMap`, `sorted` và các thao tác kết thúc.
-- **Collector** mô tả cách tích lũy dữ liệu thành danh sách, bản đồ, số liệu tổng hợp hoặc kết quả tùy chỉnh.
-- **Comparator** định nghĩa thứ tự so sánh, kể cả khi cần nhiều tiêu chí như doanh thu giảm dần rồi mã đơn tăng dần.
+- **Stream** describes a data processing pipeline through steps such as `filter`, `map`, `flatMap`, `sorted`, and terminal operations.
+- **Collector** describes how to accumulate elements into a list, map, aggregate metrics, or custom results.
+- **Comparator** defines comparison ordering, including multi-criteria sorting such as descending revenue followed by ascending order ID.
 
-Bài thực hành xây dựng một bộ dữ liệu đơn hàng có dòng sản phẩm, trạng thái và ngày tạo. Từ cùng một nguồn, chương trình tạo nhiều báo cáo: tổng doanh thu đã thanh toán, doanh thu theo khách hàng, doanh thu/số lượng theo SKU, phân bố trạng thái, số đơn theo khu vực và top 3 đơn hàng.
+This lab builds an order dataset containing line items, status, and creation date. From the same source, the program produces multiple reports: total paid revenue, revenue by customer, revenue/quantity by SKU, status distribution, order counts by region, and top 3 orders.
 
-**Các API chính được dùng đều có từ Java 8 và vẫn còn hiện hành.** Chương trình hoàn chỉnh tương thích Java 8; phần giải thích cuối bài phân biệt một số tiện ích Stream/Collectors được bổ sung ở Java 9, 10, 12 và 16 để bạn không vô tình đưa API mới hơn vào source target Java 8.
+**All primary APIs used here have been available since Java 8 and remain current.** The complete program is Java 8 compatible; the explanation near the end distinguishes Stream/Collectors utilities added in Java 9, 10, 12, and 16 so you do not accidentally introduce newer APIs into a Java 8 target codebase.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xây dựng pipeline Stream từ một danh sách đơn hàng.
-2. Dùng `filter`, `map`, `flatMap`, `sorted`, `limit` và `collect`.
-3. Phân biệt `map` với `flatMap` khi một đơn hàng chứa nhiều dòng sản phẩm.
-4. Hiểu vai trò của `Collector`, downstream collector và mutable reduction.
-5. Dùng `groupingBy` để nhóm theo khách hàng, trạng thái, khu vực và sản phẩm.
-6. Dùng `partitioningBy` để chia dữ liệu thành hai nhóm đúng/sai.
-7. Dùng `counting`, `summingInt`, `mapping`, `reducing`, `maxBy`, `minBy` và `collectingAndThen`.
-8. Dùng `toMap` có merge function khi khóa bị trùng.
-9. Tổng hợp tiền bằng `BigDecimal` thay vì `double`.
-10. Xây dựng `Comparator` theo một hoặc nhiều khóa.
-11. Sắp xếp doanh thu giảm dần và dùng mã đơn làm tiêu chí phụ ổn định.
-12. Xử lý `Optional` khi truy vấn min/max trên tập dữ liệu có thể rỗng.
-13. Chủ động chọn `TreeMap` hoặc `EnumMap` khi cần thứ tự kết quả dễ kiểm tra.
-14. Tránh side effect, stream reuse và lỗi khi chạy parallel.
-15. Thiết kế test cho dữ liệu rỗng, khóa trùng, giá trị null, tiền tệ và tie-breaker.
+1. Build a Stream pipeline from a list of orders.
+2. Use `filter`, `map`, `flatMap`, `sorted`, `limit`, and `collect`.
+3. Distinguish `map` from `flatMap` when an order contains multiple line items.
+4. Understand the role of `Collector`, downstream collectors, and mutable reduction.
+5. Use `groupingBy` to group by customer, status, region, and product.
+6. Use `partitioningBy` to split data into two true/false groups.
+7. Use `counting`, `summingInt`, `mapping`, `reducing`, `maxBy`, `minBy`, and `collectingAndThen`.
+8. Use `toMap` with a merge function when keys collide.
+9. Aggregate monetary amounts using `BigDecimal` instead of `double`.
+10. Build a `Comparator` with single or multiple sort keys.
+11. Sort by descending revenue and use order ID as a deterministic tie-breaker.
+12. Handle `Optional` when querying min/max on potentially empty datasets.
+13. Deliberately choose `TreeMap` or `EnumMap` when predictable output order is needed.
+14. Avoid side effects, stream reuse, and parallel execution bugs.
+15. Design tests for empty data, duplicate keys, null values, currency, and tie-breakers.
 
-## 2. Bài toán và quy tắc nghiệp vụ
+## 2. Problem Statement and Business Rules
 
-Ta có một tập đơn hàng. Mỗi đơn gồm:
+We have a set of orders. Each order consists of:
 
-- Mã đơn hàng.
-- Khách hàng.
-- Khu vực.
-- Trạng thái: `PAID`, `PENDING` hoặc `CANCELLED`.
-- Ngày đặt.
-- Một hoặc nhiều dòng sản phẩm.
+- Order ID.
+- Customer.
+- Region.
+- Status: `PAID`, `PENDING`, or `CANCELLED`.
+- Order date.
+- One or more line items.
 
-Mỗi dòng sản phẩm có SKU, số lượng và đơn giá. Thành tiền dòng được tính:
+Each line item has an SKU, quantity, and unit price. Line total is calculated as:
 
 ~~~text
 lineTotal = unitPrice × quantity
 ~~~
 
-Tổng tiền đơn hàng:
+Order total:
 
 ~~~text
-orderTotal = sum(lineTotal của tất cả dòng trong đơn)
+orderTotal = sum(lineTotal of all lines in the order)
 ~~~
 
-Trong bài này, quy tắc doanh thu là:
+In this lesson, the revenue rules are:
 
-- Chỉ đơn có trạng thái `PAID` được tính vào doanh thu.
-- `PENDING` và `CANCELLED` vẫn được tính vào báo cáo số lượng đơn/trạng thái, nhưng không được tính doanh thu đã thanh toán.
-- Không cộng tiền của các đơn khác tiền tệ. Dataset chỉ dùng một đơn vị tiền để ví dụ tập trung vào Stream.
-- Đơn giá được nhập bằng chuỗi thập phân để tạo `BigDecimal` chính xác.
-- Số lượng dòng phải lớn hơn 0; đơn hàng phải có ít nhất một dòng.
+- Only orders with status `PAID` are included in revenue.
+- `PENDING` and `CANCELLED` orders still count toward order/status count reports, but are excluded from paid revenue.
+- Do not add amounts across different currencies. The dataset uses a single currency so the example stays focused on Streams.
+- Unit prices are entered as decimal strings to construct exact `BigDecimal` values.
+- Line quantity must be greater than 0; an order must have at least one line.
 
-Đây là quy tắc của ví dụ. Hệ thống thực tế cần xác định riêng cách xử lý hoàn tiền, đơn trả một phần, thuế, phí giao hàng, chiết khấu, tiền tệ và thời điểm ghi nhận doanh thu.
+These are the rules for this example. Production systems must explicitly define how to handle refunds, partial returns, taxes, shipping fees, discounts, currencies, and revenue recognition timing.
 
-### 2.1. Dữ liệu đầu vào
+### 2.1. Input Data
 
-| Mã đơn | Khách hàng | Khu vực | Trạng thái | Ngày | Các dòng sản phẩm | Tổng |
+| Order ID | Customer | Region | Status | Date | Line Items | Total |
 |---|---|---|---|---|---|---:|
 | O-100 | Alice | North | PAID | 2025-03-02 | Keyboard 1 × 80.00; Mouse 1 × 40.50 | 120.50 |
 | O-101 | Bob | South | PAID | 2025-03-02 | Monitor 1 × 75.00 | 75.00 |
@@ -77,18 +77,18 @@ Trong bài này, quy tắc doanh thu là:
 | O-105 | Alice | North | PAID | 2025-03-06 | Mouse 2 × 40.00 | 80.00 |
 | O-106 | Carol | North | PENDING | 2025-03-07 | Mouse 1 × 30.00 | 30.00 |
 
-Kết quả cần tìm:
+Expected results:
 
-- Có 7 đơn hàng, trong đó 5 đơn đã thanh toán.
-- Doanh thu đã thanh toán là `596.00`.
-- Doanh thu theo khách hàng: Alice `200.50`, Bob `275.00`, Carol `120.50`.
-- Doanh thu theo SKU: Keyboard `200.50`, Monitor `275.00`, Mouse `120.50`.
-- Top 3 đơn đã thanh toán: O-104, O-100, O-103.
-- Số đơn theo khu vực: North 5, South 2.
+- There are 7 orders, of which 5 are paid.
+- Paid revenue is `596.00`.
+- Revenue by customer: Alice `200.50`, Bob `275.00`, Carol `120.50`.
+- Revenue by SKU: Keyboard `200.50`, Monitor `275.00`, Mouse `120.50`.
+- Top 3 paid orders: O-104, O-100, O-103.
+- Order count by region: North 5, South 2.
 
-## 3. Stream pipeline: nguồn, bước trung gian và thao tác kết thúc
+## 3. Stream Pipeline: Source, Intermediate Operations, and Terminal Operation
 
-Một pipeline Stream có ba phần:
+A Stream pipeline has three parts:
 
 ~~~text
 Source
@@ -105,7 +105,7 @@ Terminal operation
 Result
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> paid = orders.stream()
@@ -113,38 +113,38 @@ List<Order> paid = orders.stream()
         .collect(Collectors.toList());
 ~~~
 
-- `orders.stream()` tạo Stream từ danh sách.
-- `filter` giữ lại đơn có trạng thái `PAID`.
-- `collect` là terminal operation, thực thi pipeline và thu kết quả thành List.
+- `orders.stream()` creates a Stream from the list.
+- `filter` retains orders with status `PAID`.
+- `collect` is a terminal operation that executes the pipeline and gathers the results into a `List`.
 
-### 3.1. Intermediate operations là lazy
+### 3.1. Intermediate operations are lazy
 
-Các bước `filter`, `map`, `flatMap`, `sorted` không tự tiêu thụ dữ liệu ngay khi được gọi. Chúng mô tả pipeline; terminal operation mới kích hoạt việc xử lý.
+Steps like `filter`, `map`, `flatMap`, and `sorted` do not consume data when invoked. They describe the pipeline; the terminal operation triggers processing.
 
 ~~~java
 Stream<Order> stream = orders.stream()
         .filter(Order::isPaid);
 
-// Chưa có List kết quả tại thời điểm khai báo stream.
+// No result List exists yet when declaring the stream.
 List<Order> paid = stream.collect(Collectors.toList());
 ~~~
 
-**Stream không phải Collection.** Stream không cung cấp cách truy cập phần tử tùy ý hay thêm/xóa phần tử. Nó mô tả phép xử lý tổng hợp trên nguồn dữ liệu.
+**A Stream is not a Collection.** A Stream does not provide random element access or element addition/removal. It describes aggregate processing over a data source.
 
-### 3.2. Một Stream chỉ nên được dùng một lần
+### 3.2. A Stream should only be used once
 
-Không dùng cùng một Stream cho hai terminal operations:
+Do not use the same Stream for two terminal operations:
 
 ~~~java
 Stream<Order> stream = orders.stream();
 
 long count = stream.count();
 
-// Sai: stream đã được tiêu thụ.
+// Wrong: the stream has already been consumed.
 List<Order> list = stream.collect(Collectors.toList());
 ~~~
 
-Nếu cần hai kết quả, tạo hai pipeline từ collection nguồn:
+If you need two results, create two pipelines from the source collection:
 
 ~~~java
 long count = orders.stream().count();
@@ -154,14 +154,14 @@ List<Order> list = orders.stream()
         .collect(Collectors.toList());
 ~~~
 
-### 3.3. Không thay đổi nguồn trong lúc pipeline đang xử lý
+### 3.3. Do not mutate the source while the pipeline is running
 
-Các hàm truyền vào Stream nên không can thiệp vào nguồn và thường nên stateless. Tránh thêm/xóa phần tử của `orders` trong `filter`, `map` hoặc `forEach` của chính pipeline đó.
+Functions passed into a Stream should not interfere with the source and should generally be stateless. Avoid adding/removing elements of `orders` inside `filter`, `map`, or `forEach` of that same pipeline.
 
-Không dùng side effect để thay thế collector:
+Do not use side effects to replace a collector:
 
 ~~~java
-// Không nên: sửa một Map bên ngoài trong forEach.
+// Avoid: mutating an external Map inside forEach.
 Map<String, BigDecimal> totals = new HashMap<>();
 
 orders.stream().forEach(order ->
@@ -169,48 +169,48 @@ orders.stream().forEach(order ->
                 order.getTotal(), BigDecimal::add));
 ~~~
 
-Hãy dùng `groupingBy` hoặc `toMap` để Stream quản lý việc tích lũy, đặc biệt khi có thể chạy parallel.
+Use `groupingBy` or `toMap` so the Stream manages accumulation, especially if it may run in parallel.
 
-## 4. Collector là gì?
+## 4. What is a Collector?
 
-`Collector<T, A, R>` mô tả cách biến các phần tử đầu vào kiểu `T` thành kết quả `R`, thông qua một container tích lũy trung gian `A`.
+`Collector<T, A, R>` describes how to transform input elements of type `T` into a result `R`, via an intermediate accumulation container `A`.
 
-Một Collector có các thành phần:
+A `Collector` consists of:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `supplier` | Tạo container tích lũy mới |
-| `accumulator` | Thêm một phần tử vào container |
-| `combiner` | Gộp hai container trung gian |
-| `finisher` | Chuyển container trung gian thành kết quả cuối |
-| `characteristics` | Mô tả đặc tính như `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH` |
+| `supplier` | Creates a new accumulation container |
+| `accumulator` | Adds an element into the container |
+| `combiner` | Merges two intermediate containers |
+| `finisher` | Transforms the intermediate container into the final result |
+| `characteristics` | Declares properties such as `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH` |
 
-Ví dụ `Collectors.toList()` tích lũy phần tử thành một List; `Collectors.groupingBy()` tạo nhóm theo khóa; `Collectors.counting()` đếm số phần tử; `Collectors.reducing()` gộp giá trị bằng một phép toán.
+For example, `Collectors.toList()` accumulates elements into a `List`; `Collectors.groupingBy()` creates groups by key; `Collectors.counting()` counts elements; `Collectors.reducing()` combines values using an operation.
 
-### 4.1. Các collector thường gặp
+### 4.1. Common Collectors
 
-| Collector | Kết quả |
+| Collector | Result |
 |---|---|
-| `toList()` | List các phần tử |
-| `toSet()` | Set các phần tử |
-| `toCollection(...)` | Collection do ứng dụng chọn |
-| `toMap(...)` | Map theo khóa và giá trị |
-| `groupingBy(...)` | Nhóm theo classifier |
-| `partitioningBy(...)` | Chia thành nhóm true/false |
-| `counting()` | Số lượng phần tử |
-| `summingInt(...)` | Tổng giá trị int |
-| `summingLong(...)` | Tổng giá trị long |
-| `mapping(...)` | Ánh xạ rồi dùng downstream collector |
-| `reducing(...)` | Gộp các giá trị bằng BinaryOperator |
-| `maxBy(...)`, `minBy(...)` | Phần tử lớn nhất/nhỏ nhất theo Comparator |
-| `collectingAndThen(...)` | Chạy finisher sau collector khác |
-| `joining(...)` | Ghép chuỗi |
+| `toList()` | List of elements |
+| `toSet()` | Set of elements |
+| `toCollection(...)` | Collection chosen by the application |
+| `toMap(...)` | Map by key and value |
+| `groupingBy(...)` | Grouped by classifier |
+| `partitioningBy(...)` | Split into `true`/`false` groups |
+| `counting()` | Element count |
+| `summingInt(...)` | Sum of `int` values |
+| `summingLong(...)` | Sum of `long` values |
+| `mapping(...)` | Maps values then passes to a downstream collector |
+| `reducing(...)` | Combines values with a `BinaryOperator` |
+| `maxBy(...)`, `minBy(...)` | Maximum/minimum element by `Comparator` |
+| `collectingAndThen(...)` | Runs a finisher after another collector |
+| `joining(...)` | Joins strings |
 
-Các collector chuẩn nêu trên là API Java 8, ngoại trừ những method có mốc phiên bản riêng được ghi ở phần cuối.
+The standard collectors above are Java 8 APIs, except for methods with separate version notes at the end.
 
-### 4.2. Downstream collector
+### 4.2. Downstream Collectors
 
-Một collector có thể nhận một collector khác làm bước tích lũy bên trong. Ví dụ:
+A collector can take another collector as its inner accumulation step. For example:
 
 ~~~java
 Map<String, Long> countByCustomer = orders.stream()
@@ -219,15 +219,15 @@ Map<String, Long> countByCustomer = orders.stream()
                 Collectors.counting()));
 ~~~
 
-`groupingBy` quyết định khóa nhóm; `counting` đếm các đơn thuộc mỗi khóa.
+`groupingBy` determines the group key; `counting` counts the orders belonging to each key.
 
-Đây là cách tổ chức báo cáo rất phổ biến: **collector ngoài xác định nhóm, collector trong xác định kết quả của từng nhóm**.
+This is a very common way to structure reports: **the outer collector defines the groups, and the inner collector defines each group's result**.
 
-## 5. Comparator: xây dựng thứ tự sắp xếp
+## 5. Comparator: Building Sort Order
 
-`Comparator<T>` định nghĩa cách so sánh hai đối tượng. Nó được dùng với `Stream.sorted`, `List.sort`, `Collections.sort`, `min`, `max` và các cấu trúc dữ liệu có thứ tự.
+`Comparator<T>` defines how to compare two objects. It is used with `Stream.sorted`, `List.sort`, `Collections.sort`, `min`, `max`, and ordered data structures.
 
-### 5.1. So sánh theo một khóa
+### 5.1. Comparing by a single key
 
 ~~~java
 Comparator<Order> byDate =
@@ -237,32 +237,32 @@ Comparator<Order> byAmount =
         Comparator.comparing(Order::getTotal);
 ~~~
 
-`Comparator.comparing` nhận một hàm lấy khóa so sánh. Khóa phải có thứ tự tự nhiên hoặc có Comparator được cung cấp.
+`Comparator.comparing` accepts a key-extractor function. The key must have a natural ordering or be paired with an explicit `Comparator`.
 
-### 5.2. So sánh số nguyên bằng comparingInt
+### 5.2. Comparing integers with `comparingInt`
 
 ~~~java
 Comparator<OrderLine> byQuantity =
         Comparator.comparingInt(OrderLine::getQuantity);
 ~~~
 
-Dùng `comparingInt`, `comparingLong` hoặc `comparingDouble` cho primitive key. Không tự trừ hai số để tạo Comparator:
+Use `comparingInt`, `comparingLong`, or `comparingDouble` for primitive keys. Do not subtract two numbers to build a `Comparator`:
 
 ~~~java
-// Không nên: phép trừ có thể overflow.
+// Avoid: subtraction can overflow.
 Comparator<Order> wrong =
         (a, b) -> (int) (a.getTotal().doubleValue()
                 - b.getTotal().doubleValue());
 ~~~
 
-Đối với số tiền, dùng `BigDecimal.compareTo` thông qua `Comparator.comparing(Order::getTotal)`.
+For monetary amounts, use `BigDecimal.compareTo` via `Comparator.comparing(Order::getTotal)`.
 
-### 5.3. Sắp xếp theo nhiều tiêu chí
+### 5.3. Multi-criteria sorting
 
-Ví dụ yêu cầu:
+Suppose the requirement is:
 
-1. Tổng tiền giảm dần.
-2. Nếu tổng tiền bằng nhau, mã đơn tăng dần.
+1. Total amount descending.
+2. If totals are equal, order ID ascending.
 
 ~~~java
 Comparator<Order> topOrder =
@@ -271,53 +271,53 @@ Comparator<Order> topOrder =
                 .thenComparing(Order::getId);
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `comparing(Order::getTotal)` tạo thứ tự tổng tiền tăng dần.
-- `reversed()` đảo tiêu chí tổng tiền thành giảm dần.
-- `thenComparing(Order::getId)` thêm tiêu chí phụ tăng dần khi tổng tiền bằng nhau.
+- `comparing(Order::getTotal)` orders by ascending total.
+- `reversed()` reverses the total criterion to descending.
+- `thenComparing(Order::getId)` adds an ascending secondary criterion when totals are tied.
 
-**Vị trí gọi `reversed()` rất quan trọng.** Nếu gọi sau khi ghép tiêu chí phụ, cả thứ tự chính lẫn phụ đều bị đảo:
+**Where `reversed()` is called matters.** If called after chaining the secondary criterion, both primary and secondary orders are reversed:
 
 ~~~java
-// Cả total và id đều giảm dần.
+// Both total and id are descending.
 Comparator<Order> descendingBoth =
         Comparator.comparing(Order::getTotal)
                 .thenComparing(Order::getId)
                 .reversed();
 ~~~
 
-Nếu yêu cầu tổng tiền giảm dần nhưng ID tăng dần, dùng cách đầu tiên.
+If the requirement is total descending and ID ascending, use the first form.
 
-### 5.4. Xử lý null trong khóa so sánh
+### 5.4. Handling `null` in comparison keys
 
-Nếu một thuộc tính có thể null, hãy chọn chính sách rõ ràng:
+If a property can be `null`, choose an explicit policy:
 
 ~~~java
 Comparator<String> names =
         Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER);
 ~~~
 
-`nullsLast` xếp null sau các giá trị khác; `nullsFirst` xếp null trước. Không để Comparator vô tình ném NullPointerException khi dữ liệu nullable mà nghiệp vụ cần một thứ tự xác định.
+`nullsLast` places `null` after other values; `nullsFirst` places `null` first. Do not let a `Comparator` accidentally throw `NullPointerException` when data is nullable and business logic requires a deterministic order.
 
-### 5.5. Comparator và equals
+### 5.5. `Comparator` and `equals`
 
-Comparator có thể coi hai đối tượng là bằng nhau theo thứ tự (`compare(a,b)==0`) dù `a.equals(b)` là false. Điều này đặc biệt quan trọng với `TreeSet` và `TreeMap`: hai phần tử/khóa được Comparator coi là bằng nhau có thể được xem như cùng một vị trí.
+A `Comparator` may treat two objects as equal in ordering (`compare(a,b)==0`) even if `a.equals(b)` is `false`. This is especially important for `TreeSet` and `TreeMap`: two elements or keys considered equal by the `Comparator` may be treated as occupying the same entry.
 
-Nếu cần xếp hạng đơn hàng duy nhất, thêm mã đơn làm tie-breaker để phân biệt các đơn có cùng tổng tiền.
+If unique order ranking is needed, add the order ID as a tie-breaker to distinguish orders with the same total.
 
-### 5.6. Stream.sorted và List.sort
+### 5.6. `Stream.sorted` and `List.sort`
 
-- `stream.sorted(comparator)` tạo một Stream có thứ tự sắp xếp; collection nguồn không bị thay đổi.
-- `list.sort(comparator)` sắp xếp trực tiếp List.
-- Với Stream có encounter order, `sorted` là stable sort: phần tử có khóa bằng nhau giữ thứ tự tương đối ban đầu.
-- Nếu cần thứ tự kết quả rõ ràng giữa các lần chạy, hãy xây Comparator đủ tiêu chí thay vì dựa vào thứ tự tình cờ của nguồn Map.
+- `stream.sorted(comparator)` produces a sorted Stream; the source collection is not modified.
+- `list.sort(comparator)` sorts the `List` in place.
+- For Streams with an encounter order, `sorted` is a stable sort: elements with equal keys preserve their original relative order.
+- If deterministic output order across runs is required, build a `Comparator` with sufficient criteria rather than relying on an incidental source Map order.
 
-## 6. Chương trình hoàn chỉnh: OrderAnalyticsDemo.java
+## 6. Complete Program: OrderAnalyticsDemo.java
 
-Chương trình dưới đây tương thích **Java 8**. Nó dùng class thông thường thay cho record, `Arrays.asList` thay cho `List.of`, và `Collectors.toList()` thay cho `Stream.toList()` để có thể chạy với Java 8.
+The program below is compatible with **Java 8**. It uses regular classes instead of `record`, `Arrays.asList` instead of `List.of`, and `Collectors.toList()` instead of `Stream.toList()` so it runs on Java 8.
 
-Lưu thành **`OrderAnalyticsDemo.java`**:
+Save as **`OrderAnalyticsDemo.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -473,24 +473,24 @@ public class OrderAnalyticsDemo {
                 new OrderLine("Mouse", 1, "30.00"))
         );
 
-        // 1. Lọc các đơn đã thanh toán.
+        // 1. Filter paid orders.
         List<Order> paid = orders.stream()
                 .filter(Order::isPaid)
                 .collect(Collectors.toList());
 
-        // 2. Tổng doanh thu đã thanh toán bằng BigDecimal.
+        // 2. Sum paid revenue with BigDecimal.
         BigDecimal paidRevenue = paid.stream()
                 .map(Order::getTotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // 3. Đếm số đơn theo trạng thái.
+        // 3. Count orders by status.
         Map<Status, Long> countsByStatus = orders.stream()
                 .collect(Collectors.groupingBy(
                         Order::getStatus,
                         () -> new EnumMap<>(Status.class),
                         Collectors.counting()));
 
-        // 4. Tổng doanh thu theo khách hàng.
+        // 4. Total revenue by customer.
         Map<String, BigDecimal> revenueByCustomer = paid.stream()
                 .collect(Collectors.groupingBy(
                         Order::getCustomer,
@@ -500,7 +500,7 @@ public class OrderAnalyticsDemo {
                                 Order::getTotal,
                                 BigDecimal::add)));
 
-        // 5. Chia đơn đã thanh toán và các đơn còn lại.
+        // 5. Partition paid orders vs remaining orders.
         Map<Boolean, BigDecimal> paidSplit = orders.stream()
                 .collect(Collectors.partitioningBy(
                         Order::isPaid,
@@ -509,7 +509,7 @@ public class OrderAnalyticsDemo {
                                 Order::getTotal,
                                 BigDecimal::add)));
 
-        // 6. Làm phẳng các dòng sản phẩm và tính doanh thu theo SKU.
+        // 6. Flatten order lines and compute revenue by SKU.
         Map<String, BigDecimal> revenueBySku = paid.stream()
                 .flatMap(order -> order.getLines().stream())
                 .collect(Collectors.groupingBy(
@@ -520,7 +520,7 @@ public class OrderAnalyticsDemo {
                                 OrderLine::getLineTotal,
                                 BigDecimal::add)));
 
-        // 7. Tính số lượng sản phẩm đã bán theo SKU.
+        // 7. Compute quantity sold by SKU.
         Map<String, Integer> quantityBySku = paid.stream()
                 .flatMap(order -> order.getLines().stream())
                 .collect(Collectors.groupingBy(
@@ -529,7 +529,7 @@ public class OrderAnalyticsDemo {
                         Collectors.summingInt(
                                 OrderLine::getQuantity)));
 
-        // 8. Xếp hạng tổng tiền giảm dần, mã đơn tăng dần.
+        // 8. Rank by total descending, order ID ascending.
         Comparator<Order> topOrder =
                 Comparator.comparing(Order::getTotal)
                         .reversed()
@@ -544,7 +544,7 @@ public class OrderAnalyticsDemo {
                 .map(Order::getId)
                 .collect(Collectors.joining(","));
 
-        // 9. Cùng một báo cáo khách hàng bằng toMap + merge.
+        // 9. Same customer report using toMap + merge.
         Map<String, BigDecimal> revenueByCustomerWithMerge =
                 paid.stream().collect(Collectors.toMap(
                         Order::getCustomer,
@@ -552,18 +552,18 @@ public class OrderAnalyticsDemo {
                         BigDecimal::add,
                         TreeMap::new));
 
-        // 10. Giá trị trung bình; dữ liệu mẫu có ít nhất một đơn PAID.
+        // 10. Average order value; sample data has at least one PAID order.
         BigDecimal averagePaid = paidRevenue.divide(
                 BigDecimal.valueOf(paid.size()),
                 2,
                 RoundingMode.HALF_UP);
 
-        // 11. Tìm đơn thanh toán có tổng tiền lớn nhất.
+        // 11. Find paid order with the largest total.
         Optional<Order> mostExpensive = paid.stream()
                 .max(Comparator.comparing(Order::getTotal)
                         .thenComparing(Order::getId));
 
-        // 12. Đếm đơn theo khu vực.
+        // 12. Count orders by region.
         Map<String, Long> countByRegion = orders.stream()
                 .collect(Collectors.groupingBy(
                         Order::getRegion,
@@ -590,25 +590,25 @@ public class OrderAnalyticsDemo {
 }
 ~~~
 
-### 6.1. Biên dịch và chạy
+### 6.1. Compile and Run
 
-Trên JDK 8:
+On JDK 8:
 
 ~~~bash
 javac -encoding UTF-8 OrderAnalyticsDemo.java
 java OrderAnalyticsDemo
 ~~~
 
-Nếu đang dùng JDK mới và muốn kiểm tra source/API tương thích Java 8:
+If using a newer JDK and wanting to verify Java 8 source/API compatibility:
 
 ~~~bash
 javac --release 8 -encoding UTF-8 OrderAnalyticsDemo.java
 java OrderAnalyticsDemo
 ~~~
 
-`--release 8` yêu cầu JDK compiler hiện đại có hỗ trợ tùy chọn này; nó kiểm tra cả source language level và API surface của Java 8.
+`--release 8` requires a modern JDK compiler that supports this option; it checks both the source language level and the Java 8 API surface.
 
-### 6.2. Stdout đã kiểm chứng
+### 6.2. Verified Stdout
 
 ~~~text
 orderCount=7
@@ -626,11 +626,11 @@ countByRegion={North=5, South=2}
 toMapMatchesGrouping=true
 ~~~
 
-**Kết quả này được chạy kiểm tra với JDK 24.0.2 và biên dịch thành công ở chế độ `--release 8`.** Các giá trị tiền dùng `BigDecimal`, không chuyển qua `double`.
+**This output was verified on JDK 24.0.2 and compiled cleanly under `--release 8`.** Monetary values use `BigDecimal`, without converting through `double`.
 
-## 7. Phân tích từng báo cáo trong chương trình
+## 7. Analyzing Each Report in the Program
 
-### 7.1. Lọc đơn đã thanh toán
+### 7.1. Filtering paid orders
 
 ~~~java
 List<Order> paid = orders.stream()
@@ -638,15 +638,15 @@ List<Order> paid = orders.stream()
         .collect(Collectors.toList());
 ~~~
 
-`filter` nhận Predicate và chỉ giữ phần tử có kết quả true. `Order::isPaid` tương đương:
+`filter` takes a `Predicate` and keeps only elements yielding `true`. `Order::isPaid` is equivalent to:
 
 ~~~java
 order -> order.isPaid()
 ~~~
 
-Dùng method reference giúp biểu thức ngắn và nêu rõ quy tắc nghiệp vụ. `paid` là danh sách kết quả mới; `orders` ban đầu không bị sửa.
+Using a method reference keeps the expression concise and highlights the business rule. `paid` is a new result list; the original `orders` list is unmodified.
 
-### 7.2. Tính tổng doanh thu bằng reduce
+### 7.2. Summing total revenue with `reduce`
 
 ~~~java
 BigDecimal paidRevenue = paid.stream()
@@ -654,16 +654,16 @@ BigDecimal paidRevenue = paid.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Quá trình:
+Process:
 
-1. `map` chuyển từng `Order` thành `BigDecimal total`.
-2. `reduce` bắt đầu từ `BigDecimal.ZERO`.
-3. `BigDecimal::add` cộng lần lượt các giá trị.
-4. Nếu Stream rỗng, kết quả vẫn là `BigDecimal.ZERO`.
+1. `map` converts each `Order` into `BigDecimal total`.
+2. `reduce` starts from `BigDecimal.ZERO`.
+3. `BigDecimal::add` adds the values sequentially.
+4. If the Stream is empty, the result is still `BigDecimal.ZERO`.
 
-**Vì sao không dùng `Collectors.summingDouble`?** `double` dùng biểu diễn nhị phân, không thể biểu diễn chính xác mọi số thập phân. Với tiền tệ, dùng `BigDecimal` và xác định scale/rounding policy.
+**Why not use `Collectors.summingDouble`?** `double` uses binary representation and cannot represent every decimal fraction exactly. For money, use `BigDecimal` and define an explicit scale/rounding policy.
 
-### 7.3. Đếm theo trạng thái bằng groupingBy + counting
+### 7.3. Counting by status with `groupingBy` + `counting`
 
 ~~~java
 Map<Status, Long> countsByStatus = orders.stream()
@@ -673,13 +673,13 @@ Map<Status, Long> countsByStatus = orders.stream()
                 Collectors.counting()));
 ~~~
 
-Có ba tham số:
+There are three arguments:
 
-- Classifier: `Order::getStatus` chọn khóa nhóm.
-- Map factory: `() -> new EnumMap<>(Status.class)` tạo Map có thứ tự enum.
-- Downstream: `Collectors.counting()` đếm phần tử trong từng nhóm.
+- Classifier: `Order::getStatus` selects the group key.
+- Map factory: `() -> new EnumMap<>(Status.class)` creates a Map ordered by enum declaration.
+- Downstream: `Collectors.counting()` counts elements in each group.
 
-Nếu không cần Map factory, có thể viết ngắn:
+If no Map factory is needed, you can write the shorter form:
 
 ~~~java
 Map<Status, Long> counts = orders.stream()
@@ -688,9 +688,9 @@ Map<Status, Long> counts = orders.stream()
                 Collectors.counting()));
 ~~~
 
-Khi không chỉ định map factory, **không nên giả định implementation hoặc thứ tự iteration của Map**. Chọn `EnumMap`, `TreeMap` hoặc `LinkedHashMap` khi hợp đồng kết quả yêu cầu kiểu/thứ tự cụ thể.
+When no map factory is specified, **do not assume the Map implementation or iteration order**. Choose `EnumMap`, `TreeMap`, or `LinkedHashMap` when the result contract requires a specific type or order.
 
-### 7.4. Doanh thu theo khách hàng bằng groupingBy + reducing
+### 7.4. Revenue by customer with `groupingBy` + `reducing`
 
 ~~~java
 Map<String, BigDecimal> revenueByCustomer =
@@ -703,18 +703,18 @@ Map<String, BigDecimal> revenueByCustomer =
                         BigDecimal::add)));
 ~~~
 
-Cách đọc:
+How to read it:
 
-- Nhóm đơn theo tên khách hàng.
-- Dùng `TreeMap` để kết quả hiển thị theo thứ tự tên.
-- Với từng nhóm, ánh xạ đơn sang tổng tiền.
-- Dùng `BigDecimal.add` để cộng các đơn trong nhóm.
+- Group orders by customer name.
+- Use `TreeMap` so the output displays in alphabetical name order.
+- For each group, map each order to its total.
+- Use `BigDecimal.add` to sum orders within the group.
 
-`reducing(identity, mapper, op)` rất hữu ích khi kiểu dữ liệu cần tổng hợp không có collector chuyên dụng.
+`reducing(identity, mapper, op)` is very useful when the type to aggregate lacks a dedicated collector.
 
-**Trong production, nên nhóm theo customer ID ổn định** thay vì tên hiển thị, vì tên có thể trùng hoặc thay đổi.
+**In production, group by a stable customer ID** instead of display name, because names can collide or change.
 
-### 7.5. PartitioningBy: hai nhóm đúng/sai
+### 7.5. `partitioningBy`: two true/false groups
 
 ~~~java
 Map<Boolean, BigDecimal> paidSplit = orders.stream()
@@ -726,30 +726,30 @@ Map<Boolean, BigDecimal> paidSplit = orders.stream()
                         BigDecimal::add)));
 ~~~
 
-`partitioningBy` chia dữ liệu theo một Predicate:
+`partitioningBy` splits data according to a `Predicate`:
 
-- Key `true`: đơn đã thanh toán.
-- Key `false`: đơn không phải `PAID`.
+- Key `true`: paid orders.
+- Key `false`: orders that are not `PAID`.
 
-Khác với `groupingBy`, key của `partitioningBy` luôn là Boolean. Collector partitioning tạo cả hai nhóm true/false, kể cả khi một nhóm không có phần tử.
+Unlike `groupingBy`, the key of `partitioningBy` is always `Boolean`. The partitioning collector creates both `true` and `false` entries, even when one group has no elements.
 
-### 7.6. flatMap: từ đơn hàng sang các dòng sản phẩm
+### 7.6. `flatMap`: from orders to line items
 
-Một đơn hàng có nhiều dòng sản phẩm. `map` trên `Order::getLines` sẽ tạo Stream của List:
+An order has multiple line items. Calling `map` on `Order::getLines` yields a Stream of Lists:
 
 ~~~java
 Stream<List<OrderLine>> nested = paid.stream()
         .map(Order::getLines);
 ~~~
 
-Muốn xử lý tất cả dòng sản phẩm như một luồng phẳng, dùng `flatMap`:
+To process all line items as a single flat stream, use `flatMap`:
 
 ~~~java
 Stream<OrderLine> allLines = paid.stream()
         .flatMap(order -> order.getLines().stream());
 ~~~
 
-Có thể hình dung:
+Visually:
 
 ~~~text
 O-100 -> [Keyboard, Mouse]
@@ -762,7 +762,7 @@ flatMap
 [Keyboard, Mouse, Monitor, Keyboard]
 ~~~
 
-Sau đó nhóm theo SKU:
+Then group by SKU:
 
 ~~~java
 Map<String, BigDecimal> revenueBySku = paid.stream()
@@ -776,9 +776,9 @@ Map<String, BigDecimal> revenueBySku = paid.stream()
                         BigDecimal::add)));
 ~~~
 
-Đây là pattern phổ biến khi tổng hợp dữ liệu có quan hệ cha-con: đơn hàng → dòng sản phẩm, hóa đơn → chi tiết, phòng ban → nhân viên, bài viết → tag.
+This is a common pattern when aggregating parent-child data: order → line items, invoice → details, department → employees, article → tags.
 
-### 7.7. Đếm số lượng bán theo SKU
+### 7.7. Counting quantity sold by SKU
 
 ~~~java
 Map<String, Integer> quantityBySku = paid.stream()
@@ -790,9 +790,9 @@ Map<String, Integer> quantityBySku = paid.stream()
                         OrderLine::getQuantity)));
 ~~~
 
-`summingInt` nhận một ToIntFunction và trả tổng int. Nếu tổng số lượng có thể vượt giới hạn `int`, dùng `summingLong` và kiểu dữ liệu `long`.
+`summingInt` takes a `ToIntFunction` and returns an `int` sum. If total quantity might exceed `int` range, use `summingLong` and the `long` data type.
 
-### 7.8. Top 3 đơn hàng
+### 7.8. Top 3 orders
 
 ~~~java
 Comparator<Order> topOrder =
@@ -806,16 +806,16 @@ List<Order> topThree = paid.stream()
         .collect(Collectors.toList());
 ~~~
 
-Quy trình:
+Process:
 
-1. Lọc `PAID` trước khi xếp hạng.
-2. Sắp xếp tổng tiền giảm dần.
-3. Nếu tổng tiền bằng nhau, mã đơn tăng dần.
-4. Lấy tối đa ba phần tử.
+1. Filter `PAID` before ranking.
+2. Sort by total descending.
+3. If totals are equal, sort by order ID ascending.
+4. Take at most three elements.
 
-Nếu không thêm `thenComparing(Order::getId)`, thứ tự các đơn có cùng tổng tiền có thể phụ thuộc thứ tự đầu vào. Với báo cáo, API hoặc test cần kết quả ổn định, hãy xác định tie-breaker.
+Without `thenComparing(Order::getId)`, the order of orders with equal totals can depend on input order. For reports, APIs, or tests requiring stable results, define a tie-breaker.
 
-### 7.9. Tìm đơn hàng có giá trị lớn nhất
+### 7.9. Finding the largest order
 
 ~~~java
 Optional<Order> mostExpensive = paid.stream()
@@ -823,16 +823,16 @@ Optional<Order> mostExpensive = paid.stream()
                 .thenComparing(Order::getId));
 ~~~
 
-`max` trả `Optional<Order>` vì Stream có thể rỗng. Trong chương trình dữ liệu mẫu có ít nhất một đơn PAID nên có thể gọi `get()` để in kết quả.
+`max` returns `Optional<Order>` because the Stream might be empty. In the demo program, the sample data has at least one `PAID` order, so `get()` can be called to print the result.
 
-Trong code production, nên xử lý trường hợp rỗng:
+In production code, handle the empty case explicitly:
 
 ~~~java
 mostExpensive.ifPresent(order ->
         System.out.println(order.getId()));
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 Order selected = mostExpensive.orElseThrow(
@@ -840,11 +840,11 @@ Order selected = mostExpensive.orElseThrow(
                 "No paid order found"));
 ~~~
 
-Không gọi `Optional.get()` khi chưa xác định có giá trị.
+Do not call `Optional.get()` without knowing a value is present.
 
-### 7.10. Dùng toMap với merge function
+### 7.10. Using `toMap` with a merge function
 
-Một cách khác để tính doanh thu theo khách hàng:
+Another way to compute revenue by customer:
 
 ~~~java
 Map<String, BigDecimal> revenueByCustomer =
@@ -855,20 +855,20 @@ Map<String, BigDecimal> revenueByCustomer =
                 TreeMap::new));
 ~~~
 
-Các tham số:
+Parameters:
 
-1. Key mapper: khách hàng.
-2. Value mapper: tổng tiền đơn.
-3. Merge function: cộng tiền nếu khách hàng đã xuất hiện.
-4. Map factory: tạo TreeMap.
+1. Key mapper: customer.
+2. Value mapper: order total.
+3. Merge function: add amounts when a customer appears multiple times.
+4. Map factory: create a `TreeMap`.
 
-Nếu dùng overload hai mapper mà key bị trùng, `toMap` ném `IllegalStateException`. Merge function phải thể hiện đúng nghiệp vụ khi nhiều phần tử cùng khóa.
+If you use the two-mapper overload and a key collides, `toMap` throws `IllegalStateException`. The merge function must reflect actual business semantics when multiple elements share a key.
 
-**Không dùng `BigDecimal::add` làm merge function cho mọi loại Map một cách máy móc.** Với map số lượng, có thể dùng `Integer::sum`; với map chọn bản ghi mới nhất, cần comparator/timestamp; với ID đơn hàng phải duy nhất, trùng key có thể là lỗi dữ liệu và nên được báo lỗi.
+**Do not mechanically use `BigDecimal::add` as the merge function for every Map.** For quantity maps, you might use `Integer::sum`; for picking the latest record, you need a comparator or timestamp; for unique order IDs, a duplicate key may be a data error that should be rejected.
 
-## 8. Các collector nâng cao cho báo cáo đơn hàng
+## 8. Advanced Collectors for Order Reporting
 
-### 8.1. Mapping: nhóm theo khách hàng nhưng chỉ lấy mã đơn
+### 8.1. `mapping`: grouping by customer while keeping only order IDs
 
 ~~~java
 Map<String, List<String>> orderIdsByCustomer =
@@ -880,9 +880,9 @@ Map<String, List<String>> orderIdsByCustomer =
                         Collectors.toList())));
 ~~~
 
-`mapping` chuyển từng `Order` thành `String id` trước khi downstream `toList()` tích lũy.
+`mapping` transforms each `Order` into a `String id` before the downstream `toList()` accumulates it.
 
-### 8.2. Nested grouping: khu vực rồi trạng thái
+### 8.2. Nested grouping: region then status
 
 ~~~java
 Map<String, Map<Status, Long>> countByRegionAndStatus =
@@ -895,7 +895,7 @@ Map<String, Map<Status, Long>> countByRegionAndStatus =
                         Collectors.counting())));
 ~~~
 
-Kết quả có cấu trúc:
+The result has the structure:
 
 ~~~text
 North
@@ -907,9 +907,9 @@ South
   PAID      -> 2
 ~~~
 
-Nested grouping hữu ích cho báo cáo theo nhiều chiều: khu vực → trạng thái, tháng → khách hàng, cửa hàng → danh mục sản phẩm.
+Nested grouping is useful for multi-dimensional reports: region → status, month → customer, store → product category.
 
-### 8.3. Đếm đơn theo tháng
+### 8.3. Counting orders by month
 
 ~~~java
 Map<YearMonth, Long> ordersByMonth = orders.stream()
@@ -919,15 +919,15 @@ Map<YearMonth, Long> ordersByMonth = orders.stream()
                 Collectors.counting()));
 ~~~
 
-`YearMonth` phù hợp để nhóm theo tháng/năm mà không cần tự ghép chuỗi `"2025-03"`. `TreeMap` giúp tháng hiển thị theo thứ tự thời gian.
+`YearMonth` is well suited for grouping by month/year without manually formatting strings like `"2025-03"`. `TreeMap` displays months in chronological order.
 
-Cần import:
+Required import:
 
 ~~~java
 import java.time.YearMonth;
 ~~~
 
-### 8.4. Tìm đơn lớn nhất trong từng khách hàng
+### 8.4. Finding the largest order per customer
 
 ~~~java
 Map<String, Optional<Order>> largestOrderByCustomer =
@@ -939,11 +939,11 @@ Map<String, Optional<Order>> largestOrderByCustomer =
                                 .thenComparing(Order::getId))));
 ~~~
 
-`maxBy` là downstream collector. Mỗi nhóm khách hàng có `Optional<Order>` để biểu diễn trường hợp nhóm không có phần tử; với `groupingBy` trên nguồn đã có phần tử thì mỗi khóa tạo ra sẽ có ít nhất một phần tử.
+`maxBy` is a downstream collector. Each customer group has an `Optional<Order>` to represent the case of an empty group; with `groupingBy` on a populated source, each created key will have at least one element.
 
-### 8.5. collectingAndThen: hoàn tất sau khi collect
+### 8.5. `collectingAndThen`: finalizing after collecting
 
-Nếu muốn kết quả danh sách không cho sửa đổi:
+If you want the resulting list to be unmodifiable:
 
 ~~~java
 List<Order> immutableTopThree = paid.stream()
@@ -954,13 +954,13 @@ List<Order> immutableTopThree = paid.stream()
                 Collections::unmodifiableList));
 ~~~
 
-`collectingAndThen` chạy một finisher sau downstream collector. Trong ví dụ, `toList()` tạo danh sách rồi `Collections.unmodifiableList` bọc danh sách thành view không sửa được.
+`collectingAndThen` runs a finisher after a downstream collector. In the example, `toList()` creates the list, and `Collections.unmodifiableList` wraps it in an unmodifiable view.
 
-Nếu cần một bản sao bất biến độc lập, hãy chọn cách copy phù hợp; `unmodifiableList` là wrapper, không tự tạo deep copy các phần tử.
+If an independent immutable copy is needed, choose an appropriate copying mechanism; `unmodifiableList` is a wrapper and does not deep-copy elements.
 
-### 8.6. Tính trung bình tiền
+### 8.6. Computing average monetary value
 
-Không có `averagingBigDecimal` trong Collectors chuẩn. Có thể tính tổng và số lượng, sau đó chia theo scale/rounding policy:
+There is no `averagingBigDecimal` in standard `Collectors`. Compute the sum and count, then divide according to a scale/rounding policy:
 
 ~~~java
 BigDecimal average = paidRevenue.divide(
@@ -969,13 +969,13 @@ BigDecimal average = paidRevenue.divide(
         RoundingMode.HALF_UP);
 ~~~
 
-Chỉ thực hiện phép chia khi `paid.size() > 0`. Với tập dữ liệu có thể rỗng, trả `Optional<BigDecimal>` hoặc định nghĩa kết quả rỗng rõ ràng.
+Only perform division when `paid.size() > 0`. For datasets that may be empty, return `Optional<BigDecimal>` or define an explicit empty result.
 
-`HALF_UP` ở đây là quy tắc nghiệp vụ được chọn cho ví dụ. Không có một rounding mode đúng cho mọi loại tiền tệ/nghiệp vụ.
+`HALF_UP` here is the business rule chosen for the example. No single rounding mode fits every currency or business domain.
 
-## 9. BigDecimal trong tổng hợp đơn hàng
+## 9. `BigDecimal` in Order Aggregation
 
-Đối với giá, thuế và tiền:
+For prices, taxes, and money:
 
 ~~~java
 BigDecimal price = new BigDecimal("19.90");
@@ -983,15 +983,15 @@ BigDecimal quantity = BigDecimal.valueOf(3);
 BigDecimal lineTotal = price.multiply(quantity);
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~java
 BigDecimal wrong = new BigDecimal(19.90);
 ~~~
 
-Constructor nhận `double` chuyển giá trị binary floating-point hiện tại sang BigDecimal, có thể tạo biểu diễn dài ngoài mong muốn. Dùng chuỗi thập phân hoặc `BigDecimal.valueOf` nếu đầu vào thực sự là double theo semantics phù hợp.
+The constructor taking `double` converts the exact binary floating-point value to `BigDecimal`, which can create unexpectedly long representations. Use decimal strings, or `BigDecimal.valueOf` if the input truly comes from a `double` with appropriate semantics.
 
-### 9.1. equals và compareTo
+### 9.1. `equals` and `compareTo`
 
 ~~~java
 BigDecimal a = new BigDecimal("10.0");
@@ -1008,13 +1008,13 @@ false
 true
 ~~~
 
-`equals` xét cả scale; `compareTo` so sánh giá trị số. Khi xếp hạng tiền, `Comparator.comparing(Order::getTotal)` dùng natural ordering của BigDecimal, dựa trên `compareTo`.
+`equals` checks scale as well; `compareTo` compares numeric value. When ranking monetary amounts, `Comparator.comparing(Order::getTotal)` uses `BigDecimal`'s natural ordering, which is based on `compareTo`.
 
-### 9.2. Không cộng các loại tiền tệ khác nhau
+### 9.2. Do not add different currencies together
 
-Nếu dữ liệu có VND, USD, EUR, không được group chỉ theo khách hàng rồi cộng trực tiếp các số tiền. Cần nhóm theo cả khách hàng và currency hoặc quy đổi theo tỷ giá/định nghĩa thời điểm tỷ giá rõ ràng.
+If data contains VND, USD, and EUR, do not group solely by customer and sum amounts directly. Group by both customer and currency, or convert using an explicit exchange rate and rate timestamp definition.
 
-Ví dụ nhóm hai chiều:
+Two-dimensional grouping example:
 
 ~~~java
 Map<String, Map<String, BigDecimal>> revenueByCustomerAndCurrency =
@@ -1031,35 +1031,35 @@ Map<String, Map<String, BigDecimal>> revenueByCustomerAndCurrency =
                                         BigDecimal::add))));
 ~~~
 
-Đoạn này là ví dụ mở rộng: model `Order` phải có `getCurrency()` và currency code hợp lệ. Không copy trực tiếp vào chương trình chính nếu class chưa khai báo thuộc tính đó.
+This snippet is an extended example: the `Order` model must have `getCurrency()` and valid currency codes. Do not copy it directly into the main program unless the class declares that property.
 
-### 9.3. Rounding phải được thực hiện đúng tầng
+### 9.3. Rounding must happen at the right layer
 
-Không round mỗi dòng một cách tùy tiện rồi mới cộng, nếu hợp đồng nghiệp vụ yêu cầu cộng trước rồi round tổng. Ngược lại, nếu quy định thuế yêu cầu làm tròn từng dòng, phải làm theo quy tắc đó.
+Do not arbitrarily round every line before summing if the business contract requires summing first and rounding the total. Conversely, if tax regulations require per-line rounding, follow that rule.
 
-Tách rõ:
+Keep separate:
 
-- Precision đầu vào.
-- Scale lưu trữ.
-- Rounding của từng dòng.
-- Rounding của tổng đơn.
-- Rounding của báo cáo/hiển thị.
+- Input precision.
+- Storage scale.
+- Per-line rounding.
+- Order-total rounding.
+- Report/display rounding.
 
-Stream/Collector chỉ thực hiện phép toán được cung cấp; nó không tự quyết định chính sách tiền tệ.
+Streams and Collectors only perform the operations supplied to them; they do not decide currency policy on their own.
 
-## 10. Dữ liệu rỗng, null và khóa trùng
+## 10. Empty Data, `null`, and Duplicate Keys
 
-### 10.1. Stream rỗng
+### 10.1. Empty Stream
 
-Các terminal operations có hành vi khác nhau:
+Terminal operations behave differently:
 
-- `count()` trả `0`.
-- `collect(toList())` trả danh sách rỗng.
-- `reduce(identity, op)` trả identity.
-- `max`/`min` trả `Optional.empty()`.
-- `findFirst`/`findAny` trả `Optional.empty()`.
+- `count()` returns `0`.
+- `collect(toList())` returns an empty list.
+- `reduce(identity, op)` returns `identity`.
+- `max`/`min` return `Optional.empty()`.
+- `findFirst`/`findAny` return `Optional.empty()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Optional<Order> highest = Collections.<Order>emptyList()
@@ -1075,9 +1075,9 @@ Stdout:
 false
 ~~~
 
-### 10.2. Null trong nguồn
+### 10.2. `null` in the source
 
-Không nên để `null` lọt vào pipeline rồi hy vọng collector tự xử lý.
+Do not let `null` enter the pipeline and hope the collector handles it automatically.
 
 ~~~java
 List<Order> validOrders = ordersWithNulls.stream()
@@ -1085,15 +1085,15 @@ List<Order> validOrders = ordersWithNulls.stream()
         .collect(Collectors.toList());
 ~~~
 
-Nếu một thuộc tính như customer có thể null, hãy định nghĩa rõ chính sách:
+If a property such as `customer` can be `null`, define an explicit policy:
 
-- Loại đơn không hợp lệ.
-- Gán nhóm `"UNKNOWN"` nếu domain cho phép.
-- Hoặc từ chối dữ liệu tại validation boundary.
+- Filter out invalid orders.
+- Assign an `"UNKNOWN"` group if the domain allows it.
+- Or reject the data at the validation boundary.
 
-`groupingBy` không nên nhận classifier trả về null; hãy chuẩn hóa/kiểm tra trước khi grouping.
+`groupingBy` must not receive a classifier that returns `null`; normalize or check before grouping.
 
-### 10.3. Duplicate key trong toMap
+### 10.3. Duplicate keys in `toMap`
 
 ~~~java
 Map<String, Order> byCustomer = orders.stream()
@@ -1102,9 +1102,9 @@ Map<String, Order> byCustomer = orders.stream()
                 order -> order));
 ~~~
 
-Nếu một khách hàng có nhiều đơn, khóa bị trùng và overload không có merge function sẽ ném `IllegalStateException`.
+If a customer has multiple orders, keys collide and the overload without a merge function throws `IllegalStateException`.
 
-Nếu muốn lấy đơn mới nhất:
+To keep the latest order:
 
 ~~~java
 Map<String, Order> latestByCustomer = orders.stream()
@@ -1117,22 +1117,22 @@ Map<String, Order> latestByCustomer = orders.stream()
                                 ? left : right));
 ~~~
 
-Nếu hai đơn có cùng ngày, ví dụ này chọn `right`; nếu cần kết quả xác định độc lập thứ tự nguồn, hãy thêm tie-breaker bằng timestamp chính xác hoặc order ID.
+If two orders share the same date, this example picks `right`; if a result independent of source order is needed, add a tie-breaker using an exact timestamp or order ID.
 
-### 10.4. toList không cam kết loại List cụ thể
+### 10.4. `toList` guarantees no specific List type
 
-`Collectors.toList()` không cam kết loại List cụ thể, khả năng sửa đổi, khả năng serializable hoặc thread safety. Nếu cần `ArrayList` cụ thể:
+`Collectors.toList()` makes no guarantee about the exact `List` type, mutability, serializability, or thread safety. If a specific `ArrayList` is required:
 
 ~~~java
 List<Order> mutable = orders.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-Nếu cần danh sách không sửa được, dùng `collectingAndThen` như ví dụ trước hoặc API unmodifiable tương ứng với phiên bản Java.
+If an unmodifiable list is needed, use `collectingAndThen` as shown earlier or an unmodifiable API appropriate for the Java version.
 
-## 11. Hiệu năng và parallel streams
+## 11. Performance and Parallel Streams
 
-### 11.1. Không mặc định parallel nhanh hơn
+### 11.1. Do not assume parallel is faster
 
 ~~~java
 Map<String, BigDecimal> totals = orders.parallelStream()
@@ -1144,13 +1144,13 @@ Map<String, BigDecimal> totals = orders.parallelStream()
                         BigDecimal::add)));
 ~~~
 
-`groupingBy` trong parallel có thể tạo nhiều Map trung gian rồi gộp chúng. Với số lượng dữ liệu nhỏ hoặc số khóa nhiều, chi phí combine có thể lớn hơn lợi ích song song.
+`groupingBy` in parallel may create multiple intermediate Maps and merge them. For small datasets or high key cardinality, the combine cost can outweigh parallel gains.
 
-Bắt đầu bằng sequential stream. Chỉ chuyển sang parallel khi đã đo workload thực tế và xác nhận collector/logic phù hợp.
+Start with a sequential stream. Switch to parallel only after measuring the actual workload and confirming the collector and logic are suitable.
 
-### 11.2. groupingByConcurrent
+### 11.2. `groupingByConcurrent`
 
-Nếu không cần giữ encounter order và muốn concurrent grouping, có thể cân nhắc:
+If encounter order is not needed and concurrent grouping is desired, consider:
 
 ~~~java
 ConcurrentMap<String, Long> counts =
@@ -1160,36 +1160,36 @@ ConcurrentMap<String, Long> counts =
                         Collectors.counting()));
 ~~~
 
-Cần import `ConcurrentMap`. `groupingByConcurrent` trả concurrent map và có semantics về thứ tự khác `groupingBy`. Không dùng nó khi thứ tự output là một phần của hợp đồng.
+Requires importing `ConcurrentMap`. `groupingByConcurrent` returns a concurrent map and has different ordering semantics from `groupingBy`. Do not use it when output ordering is part of the contract.
 
-### 11.3. Không chia sẻ mutable accumulator bên ngoài
+### 11.3. Do not share external mutable accumulators
 
-Không dùng một `ArrayList` hoặc `HashMap` bên ngoài rồi sửa trực tiếp từ `parallelStream().forEach(...)`. Collector được thiết kế để framework quản lý các container trung gian và bước combine.
+Do not use an external `ArrayList` or `HashMap` and mutate it directly from `parallelStream().forEach(...)`. Collectors are designed so the framework manages intermediate containers and combining steps.
 
-### 11.4. Giữ side effect ở ngoài pipeline
+### 11.4. Keep side effects outside the pipeline
 
-Không gửi email, ghi database, gọi API hoặc thay đổi trạng thái đơn hàng trong `map`/`filter` chỉ để tạo báo cáo. Các thao tác này có thể bị thực thi theo thứ tự/luồng khác khi pipeline thay đổi hoặc chạy parallel.
+Do not send emails, write to databases, call APIs, or mutate order status inside `map`/`filter` just while building a report. These actions can execute in different orders or threads when the pipeline changes or runs in parallel.
 
-Stream phù hợp cho **biến đổi và tổng hợp dữ liệu**. Tác vụ side effect cần một luồng xử lý và transaction/error policy riêng.
+Streams are suited for **transforming and aggregating data**. Side-effecting tasks need their own execution flow and transaction/error policy.
 
-## 12. Các phiên bản API cần phân biệt
+## 12. API Versions to Distinguish
 
-| API | Phiên bản đầu tiên | Ghi chú |
+| API | First Version | Notes |
 |---|---:|---|
-| Stream, `filter`, `map`, `flatMap`, `sorted`, `collect` | Java 8 | Pipeline cơ bản |
-| `Collectors.groupingBy`, `partitioningBy`, `mapping`, `reducing`, `toMap` | Java 8 | Dùng trong bài |
-| `Comparator.comparing`, `thenComparing`, `reversed`, `nullsFirst`, `nullsLast` | Java 8 | Dùng trong bài |
-| `Collectors.filtering`, `Collectors.flatMapping` | Java 9 | Downstream collector bổ sung |
-| `Collectors.toUnmodifiableList/Set/Map` | Java 10 | Collection kết quả không sửa được |
-| `Collectors.teeing` | Java 12 | Kết hợp hai downstream collectors |
-| `Stream.toList()` | Java 16 | Trả List không sửa được |
-| `mapMulti` | Java 16 | Thay thế một số trường hợp flatMap |
+| Stream, `filter`, `map`, `flatMap`, `sorted`, `collect` | Java 8 | Core pipeline |
+| `Collectors.groupingBy`, `partitioningBy`, `mapping`, `reducing`, `toMap` | Java 8 | Used in this lesson |
+| `Comparator.comparing`, `thenComparing`, `reversed`, `nullsFirst`, `nullsLast` | Java 8 | Used in this lesson |
+| `Collectors.filtering`, `Collectors.flatMapping` | Java 9 | Additional downstream collectors |
+| `Collectors.toUnmodifiableList/Set/Map` | Java 10 | Unmodifiable result collections |
+| `Collectors.teeing` | Java 12 | Combines two downstream collectors |
+| `Stream.toList()` | Java 16 | Returns an unmodifiable List |
+| `mapMulti` | Java 16 | Alternative to some `flatMap` cases |
 
-Bài thực hành chính không yêu cầu API sau Java 8. Khi làm việc trong project Java 8, tiếp tục dùng `collect(Collectors.toList())`, `groupingBy`, `mapping`, `flatMap` và các method Comparator Java 8.
+The main lab does not require APIs newer than Java 8. When working in a Java 8 project, continue using `collect(Collectors.toList())`, `groupingBy`, `mapping`, `flatMap`, and Java 8 `Comparator` methods.
 
-### 12.1. teeing trong Java 12+
+### 12.1. `teeing` in Java 12+
 
-Khi cần tổng hợp hai kết quả từ cùng một Stream pipeline, Java 12+ có `Collectors.teeing`. Ví dụ sau cần model có `getTotal()`:
+When needing to aggregate two results from the same Stream pipeline, Java 12+ provides `Collectors.teeing`. The snippet below assumes a model with `getTotal()`:
 
 ~~~java
 // Java 12+
@@ -1204,42 +1204,42 @@ Map<String, String> summary = orders.stream()
                         "count=" + count + ",total=" + total));
 ~~~
 
-`teeing` nhận hai downstream collectors và một merger. Đây là API bổ sung; không đưa vào source Java 8.
+`teeing` takes two downstream collectors and a merger. This is an additional API; do not put it in Java 8 source code.
 
-## 13. Các lỗi thường gặp khi tổng hợp đơn hàng
+## 13. Common Mistakes When Aggregating Orders
 
-1. **Quên filter trạng thái trước khi tính doanh thu.** Đơn `PENDING` hoặc `CANCELLED` có thể bị cộng nhầm.
-2. **Dùng `map` thay cho `flatMap` với dòng sản phẩm.** Kết quả là Stream của List thay vì Stream của từng OrderLine.
-3. **Dùng `double` cho tiền.** Có thể tạo sai số thập phân.
-4. **Dùng `new BigDecimal(double)`.** Giá trị binary floating-point được chuyển nguyên trạng.
-5. **Dùng `summingDouble` cho doanh thu.** Không phù hợp nếu cần tính tiền chính xác.
-6. **Dùng `groupingBy` mặc định nhưng giả định Map luôn có thứ tự.** Chọn map factory nếu thứ tự quan trọng.
-7. **Dùng `toMap` mà không có merge function khi key có thể trùng.** Collector ném `IllegalStateException`.
-8. **Dùng merge function sai nghiệp vụ.** Không phải mọi duplicate key đều nên cộng giá trị.
-9. **Sắp xếp nhiều tiêu chí nhưng đặt `reversed()` sai vị trí.** Có thể đảo cả tie-breaker.
-10. **Comparator dùng phép trừ.** Có thể overflow với số nguyên lớn.
-11. **Comparator không có tie-breaker.** Báo cáo top-N có thể không ổn định khi khóa chính bằng nhau.
-12. **Gọi `Optional.get()` khi không có phần tử.** Có thể ném `NoSuchElementException`.
-13. **Chia trung bình khi số lượng bằng 0.** Phải kiểm tra trước.
-14. **Tái sử dụng một Stream.** Stream đã được tiêu thụ sau terminal operation.
-15. **Sửa nguồn trong lúc pipeline chạy.** Có thể gây lỗi hoặc kết quả không xác định.
-16. **Dùng side effect trong map/filter.** Làm pipeline khó dự đoán và khó chạy parallel.
-17. **Dùng parallelStream chỉ vì dữ liệu lớn.** Phải đo chi phí combine và overhead.
-18. **Không phân biệt `Collectors.toList()` với `Stream.toList()`.** Khác nhau về phiên bản và guarantee mutability.
-19. **Nhóm theo tên hiển thị thay vì ID ổn định.** Tên trùng hoặc đổi tên làm sai tổng hợp.
-20. **Cộng nhiều currency vào cùng một tổng.** Cần nhóm hoặc quy đổi tiền tệ trước.
-21. **Không xác định quy tắc hoàn tiền/đơn hủy.** Báo cáo doanh thu có thể sai dù code Stream đúng.
-22. **Không kiểm tra dữ liệu rỗng/null.** Có thể tạo lỗi ở collector hoặc sai kết quả nghiệp vụ.
-23. **Dùng `peek` làm nơi thực hiện logic nghiệp vụ.** `peek` chủ yếu hỗ trợ quan sát pipeline; không dựa vào side effect.
-24. **Tính tổng đơn nhiều lần trong nhiều collector.** Nếu phép tính tốn kém, cân nhắc lưu giá trị bất biến hoặc tạo projection/summary phù hợp.
-25. **Không test dữ liệu có cùng tổng tiền.** Không phát hiện lỗi tie-breaker.
-26. **Không kiểm tra dữ liệu trùng ID.** Có thể che lỗi chất lượng dữ liệu khi dùng `toMap` merge.
+1. **Forgetting to filter status before computing revenue.** `PENDING` or `CANCELLED` orders may be added by mistake.
+2. **Using `map` instead of `flatMap` for line items.** The result is a Stream of Lists rather than a Stream of individual `OrderLine`s.
+3. **Using `double` for money.** Can introduce decimal precision errors.
+4. **Using `new BigDecimal(double)`.** Converts the binary floating-point value verbatim.
+5. **Using `summingDouble` for revenue.** Unsuitable when exact monetary calculation is required.
+6. **Using default `groupingBy` and assuming the Map is ordered.** Choose a map factory when order matters.
+7. **Using `toMap` without a merge function when keys can collide.** Collector throws `IllegalStateException`.
+8. **Using the wrong merge function for business logic.** Not every duplicate key should be summed.
+9. **Multi-criteria sorting with `reversed()` in the wrong place.** Can accidentally reverse the tie-breaker too.
+10. **Comparator using subtraction.** Can overflow on large integers.
+11. **Comparator without a tie-breaker.** Top-N reports can become non-deterministic when primary keys tie.
+12. **Calling `Optional.get()` when empty.** Can throw `NoSuchElementException`.
+13. **Dividing to compute an average when count is 0.** Must check first.
+14. **Reusing a Stream.** A Stream is consumed after a terminal operation.
+15. **Mutating the source during pipeline execution.** Can cause errors or undefined results.
+16. **Using side effects in `map`/`filter`.** Makes pipelines unpredictable and unsafe for parallel execution.
+17. **Using `parallelStream` merely because data is large.** Must measure combine cost and overhead.
+18. **Not distinguishing `Collectors.toList()` from `Stream.toList()`.** They differ in Java version and mutability guarantees.
+19. **Grouping by display name instead of a stable ID.** Duplicate names or renames corrupt aggregations.
+20. **Adding multiple currencies into a single sum.** Must group or convert currencies first.
+21. **Not defining refund/cancellation rules.** Revenue reports can be wrong even if Stream code is correct.
+22. **Not checking for empty/`null` data.** Can cause collector failures or wrong business results.
+23. **Using `peek` to execute business logic.** `peek` is primarily for observing pipelines; do not rely on its side effects.
+24. **Recomputing order totals repeatedly across multiple collectors.** If calculation is expensive, consider storing an immutable value or creating an appropriate projection/summary.
+25. **Not testing data with tied totals.** Fails to catch tie-breaker bugs.
+26. **Not checking for duplicate IDs.** Can mask data-quality bugs when using `toMap` merge.
 
-## 14. Kiểm thử kết quả tổng hợp
+## 14. Testing Aggregation Results
 
-Một báo cáo nên được kiểm tra bằng các expected values cụ thể, không chỉ nhìn output có vẻ hợp lý.
+A report should be verified with concrete expected values, not just by eyeballing output that looks plausible.
 
-Với dataset của bài:
+For this lesson's dataset:
 
 ~~~java
 if (orders.size() != 7) {
@@ -1260,28 +1260,28 @@ if (!"O-104,O-100,O-103".equals(topIds)) {
 }
 ~~~
 
-Dùng `compareTo` cho kiểm tra giá trị tiền khi scale không phải một phần của contract. Nếu scale là yêu cầu, kiểm tra `scale()` riêng hoặc dùng `equals` với expected có scale chính xác.
+Use `compareTo` when checking monetary amounts if scale is not part of the contract. If scale is required, check `scale()` separately or use `equals` against an expected value with exact scale.
 
-### 14.1. Bộ test nên có
+### 14.1. Test Suite to Include
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Không có đơn | List rỗng, count 0, tổng BigDecimal.ZERO |
-| Tất cả đơn PAID | Doanh thu bằng tổng các đơn |
-| Không có đơn PAID | Không chia trung bình; Optional max rỗng |
-| Nhiều đơn cùng khách hàng | Tổng khách hàng cộng đúng |
-| Nhiều dòng cùng SKU | Doanh thu và số lượng SKU cộng đúng |
-| Hai đơn bằng tổng tiền | ID tie-breaker quyết định thứ tự |
-| Duplicate order ID | Báo lỗi hoặc merge theo policy đã định nghĩa |
-| Customer null | Validation/filter/nhóm UNKNOWN theo contract |
-| Số tiền scale khác nhau | So sánh theo policy BigDecimal |
-| Đơn PENDING/CANCELLED | Không lọt vào doanh thu PAID |
-| Nhiều currency | Không cộng chung nếu chưa quy đổi |
-| Ngày ở nhiều tháng | Group theo YearMonth chính xác |
+| No orders | Empty list, count 0, total `BigDecimal.ZERO` |
+| All orders `PAID` | Revenue equals sum of all orders |
+| No `PAID` orders | No average division; `Optional` max is empty |
+| Multiple orders for same customer | Customer total summed accurately |
+| Multiple lines with same SKU | SKU revenue and quantity summed accurately |
+| Two orders with equal totals | ID tie-breaker determines order |
+| Duplicate order ID | Error or merge per defined policy |
+| `null` customer | Validation/filter/group as `"UNKNOWN"` per contract |
+| Amounts with different scales | Compared per `BigDecimal` policy |
+| `PENDING`/`CANCELLED` orders | Excluded from `PAID` revenue |
+| Multiple currencies | Not summed together without conversion |
+| Dates across multiple months | Grouped accurately by `YearMonth` |
 
-### 14.2. Kiểm tra tính nhất quán giữa hai cách tổng hợp
+### 14.2. Cross-Checking Consistency Between Two Aggregation Approaches
 
-Trong chương trình, `revenueByCustomer` dùng `groupingBy + reducing`; `revenueByCustomerWithMerge` dùng `toMap + merge`.
+In the program, `revenueByCustomer` uses `groupingBy + reducing`; `revenueByCustomerWithMerge` uses `toMap + merge`.
 
 ~~~java
 boolean same = revenueByCustomer.equals(
@@ -1294,182 +1294,182 @@ Stdout:
 toMapMatchesGrouping=true
 ~~~
 
-Đây là một phép đối chiếu hữu ích khi có hai implementation cho cùng một báo cáo. Trong test suite thực tế, tách expected values ra thành fixture để tránh cả hai cách cùng lặp lại một lỗi nghiệp vụ.
+This is a useful cross-check when two implementations exist for the same report. In a real test suite, separate expected values into a test fixture so both implementations cannot share the same business bug.
 
-## 15. Checklist khi viết báo cáo đơn hàng
+## 15. Checklist When Writing Order Reports
 
-- [ ] Đã định nghĩa trạng thái nào được tính doanh thu.
-- [ ] Đã xác định dữ liệu nào được dùng làm nguồn: order header hay order lines.
-- [ ] Tổng đơn được tính từ dòng sản phẩm theo quy tắc rõ ràng.
-- [ ] Tiền sử dụng BigDecimal.
-- [ ] Đã xác định scale và rounding mode.
-- [ ] Không cộng các currency khác nhau nếu chưa quy đổi.
-- [ ] Có validation cho quantity, price, customer ID và order ID.
-- [ ] Đã lọc dữ liệu theo đúng trạng thái trước khi tổng hợp.
-- [ ] Dùng flatMap khi cần chuyển đơn thành dòng sản phẩm.
-- [ ] Chọn downstream collector đúng loại kết quả.
-- [ ] Dùng TreeMap/EnumMap khi cần thứ tự iteration xác định.
-- [ ] Có merge function cho duplicate key nếu nghiệp vụ cho phép.
-- [ ] Có tie-breaker cho báo cáo xếp hạng.
-- [ ] Đã xử lý Optional khi nguồn rỗng.
-- [ ] Không chia trung bình cho 0.
-- [ ] Không tái sử dụng Stream.
-- [ ] Không sửa collection nguồn trong pipeline.
-- [ ] Không dùng side effect trong intermediate operations.
-- [ ] Đã đo trước khi chuyển sang parallel stream.
-- [ ] Đã kiểm thử đơn rỗng, đơn hủy, đơn pending, khóa trùng và giá trị biên.
-- [ ] Đã ghi rõ Java baseline để tránh gọi API mới hơn target runtime.
+- [ ] Defined which statuses count toward revenue.
+- [ ] Identified the data source: order header vs. order lines.
+- [ ] Order total is computed from line items under clear rules.
+- [ ] Monetary values use `BigDecimal`.
+- [ ] Scale and rounding mode are defined.
+- [ ] Different currencies are not summed without conversion.
+- [ ] Validation exists for quantity, price, customer ID, and order ID.
+- [ ] Data is filtered by the right status before aggregating.
+- [ ] `flatMap` is used when expanding orders into line items.
+- [ ] Downstream collectors match the desired result types.
+- [ ] `TreeMap`/`EnumMap` is used when deterministic iteration order is needed.
+- [ ] A merge function handles duplicate keys when business rules allow them.
+- [ ] A tie-breaker exists for ranking reports.
+- [ ] `Optional` is handled when the source is empty.
+- [ ] Averages never divide by zero.
+- [ ] Streams are never reused.
+- [ ] Source collections are never modified inside pipelines.
+- [ ] Side effects are not used inside intermediate operations.
+- [ ] Measured before switching to parallel streams.
+- [ ] Tested empty orders, cancelled orders, pending orders, duplicate keys, and boundary values.
+- [ ] Documented the Java baseline to avoid calling APIs newer than the target runtime.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Tổng doanh thu theo khách hàng
+### Exercise 1 — Total Revenue by Customer
 
-Tạo `Map<String, BigDecimal>` tổng doanh thu đã thanh toán theo khách hàng. Dùng `groupingBy` và `reducing`.
+Create a `Map<String, BigDecimal>` of total paid revenue by customer. Use `groupingBy` and `reducing`.
 
-### Bài 2 — Số đơn theo trạng thái
+### Exercise 2 — Order Count by Status
 
-Dùng `groupingBy(Order::getStatus, counting())`. Chọn `EnumMap` để thứ tự trạng thái theo enum.
+Use `groupingBy(Order::getStatus, counting())`. Choose `EnumMap` so statuses follow enum order.
 
-### Bài 3 — Số đơn theo khu vực
+### Exercise 3 — Order Count by Region
 
-Dùng `TreeMap` và `counting`. So sánh kết quả với Map mặc định.
+Use `TreeMap` and `counting`. Compare the result with the default Map.
 
-### Bài 4 — Doanh thu theo SKU
+### Exercise 4 — Revenue by SKU
 
-Dùng `flatMap` để làm phẳng OrderLine, sau đó `groupingBy` theo SKU và `reducing` BigDecimal.
+Use `flatMap` to flatten `OrderLine`s, then `groupingBy` SKU and `reducing` `BigDecimal`.
 
-### Bài 5 — Số lượng sản phẩm theo SKU
+### Exercise 5 — Product Quantity by SKU
 
-Dùng `summingInt`. Thử một sản phẩm xuất hiện trong nhiều đơn.
+Use `summingInt`. Test a product appearing across multiple orders.
 
-### Bài 6 — Top 5 đơn hàng
+### Exercise 6 — Top 5 Orders
 
-Sắp xếp tổng tiền giảm dần, mã đơn tăng dần rồi lấy 5 đơn. Thêm hai đơn có tổng tiền bằng nhau để kiểm tra tie-breaker.
+Sort by total descending, order ID ascending, then take 5 orders. Add two orders with equal totals to test the tie-breaker.
 
-### Bài 7 — Khách hàng có doanh thu cao nhất
+### Exercise 7 — Customer with Highest Revenue
 
-Tạo Map doanh thu theo khách hàng rồi dùng `entrySet().stream().max(...)`. Xử lý Optional khi không có dữ liệu.
+Build a revenue-by-customer Map then use `entrySet().stream().max(...)`. Handle `Optional` when there is no data.
 
-### Bài 8 — Thống kê theo tháng
+### Exercise 8 — Monthly Statistics
 
-Dùng `YearMonth.from(order.getOrderDate())` để nhóm số đơn theo tháng.
+Use `YearMonth.from(order.getOrderDate())` to group order counts by month.
 
-### Bài 9 — Group theo khu vực và trạng thái
+### Exercise 9 — Group by Region and Status
 
-Dùng nested `groupingBy` để tạo `Map<Region, Map<Status, Long>>`.
+Use nested `groupingBy` to produce `Map<Region, Map<Status, Long>>`.
 
-### Bài 10 — Duplicate key trong toMap
+### Exercise 10 — Duplicate Keys in `toMap`
 
-Thử dùng `toMap(Order::getCustomer, order -> order)` với nhiều đơn cùng khách hàng. Quan sát exception; sau đó thêm merge function chọn đơn mới nhất.
+Try `toMap(Order::getCustomer, order -> order)` with multiple orders for the same customer. Observe the exception; then add a merge function picking the latest order.
 
-### Bài 11 — Average chính xác
+### Exercise 11 — Exact Average
 
-Tính doanh thu trung bình theo khách hàng bằng BigDecimal. Xác định scale và rounding mode. Thử nhóm rỗng.
+Compute average revenue per customer using `BigDecimal`. Define scale and rounding mode. Test an empty group.
 
-### Bài 12 — Null customer
+### Exercise 12 — Null Customer
 
-Tạo một record có customer null. Xây validation hoặc policy nhóm `"UNKNOWN"` trước khi gọi `groupingBy`.
+Create a record with a `null` customer. Build validation or a `"UNKNOWN"` grouping policy before calling `groupingBy`.
 
-### Bài 13 — Multi-currency
+### Exercise 13 — Multi-Currency
 
-Thêm thuộc tính currency. Nhóm theo customer và currency trước khi tính tổng.
+Add a currency attribute. Group by customer and currency before summing.
 
-### Bài 14 — Parallel collector
+### Exercise 14 — Parallel Collector
 
-Chạy sequential và parallel trên dữ liệu lớn. So sánh kết quả, thời gian và chi phí combine. Không giả định parallel luôn nhanh hơn.
+Run sequential and parallel on a large dataset. Compare results, runtime, and combine cost. Do not assume parallel is always faster.
 
-### Bài 15 — Immutable report
+### Exercise 15 — Immutable Report
 
-Dùng `collectingAndThen` để tạo danh sách top orders không thể sửa đổi. Kiểm tra `add` ném `UnsupportedOperationException`.
+Use `collectingAndThen` to create an unmodifiable list of top orders. Verify that `add` throws `UnsupportedOperationException`.
 
-## 17. Câu hỏi ôn tập và đáp án
+## 17. Review Questions and Answers
 
-**1. Stream pipeline gồm những phần nào?** — Source, intermediate operations và terminal operation.
+**1. What are the parts of a Stream pipeline?** — Source, intermediate operations, and terminal operation.
 
-**2. Intermediate operations có thực thi ngay không?** — Không, chúng lazy cho đến khi có terminal operation.
+**2. Do intermediate operations execute immediately?** — No, they are lazy until a terminal operation is invoked.
 
-**3. Một Stream có thể dùng lại sau `collect` không?** — Không nên; Stream là single-use.
+**3. Can a Stream be reused after `collect`?** — No; a Stream is single-use.
 
-**4. `filter` làm gì?** — Giữ các phần tử thỏa Predicate.
+**4. What does `filter` do?** — Retains elements that satisfy a `Predicate`.
 
-**5. `map` làm gì?** — Ánh xạ mỗi phần tử thành một giá trị.
+**5. What does `map` do?** — Maps each element to another value.
 
-**6. `flatMap` khác `map` thế nào?** — `flatMap` làm phẳng các Stream con thành một Stream duy nhất.
+**6. How does `flatMap` differ from `map`?** — `flatMap` flattens nested sub-streams into a single Stream.
 
-**7. Collector có những thành phần chính nào?** — Supplier, accumulator, combiner, finisher và characteristics.
+**7. What are the main components of a Collector?** — Supplier, accumulator, combiner, finisher, and characteristics.
 
-**8. `groupingBy` dùng để làm gì?** — Nhóm phần tử theo classifier.
+**8. What is `groupingBy` used for?** — Grouping elements by a classifier.
 
-**9. Downstream collector là gì?** — Collector xử lý các phần tử bên trong từng nhóm.
+**9. What is a downstream collector?** — A collector that processes elements within each group.
 
-**10. `counting()` trả kiểu gì?** — `Long`.
+**10. What type does `counting()` return?** — `Long`.
 
-**11. `partitioningBy` dùng khóa nào?** — Boolean true/false.
+**11. What key type does `partitioningBy` use?** — `Boolean` (`true`/`false`).
 
-**12. Khi nào dùng `mapping`?** — Khi muốn chuyển phần tử trước khi đưa vào downstream collector.
+**12. When is `mapping` used?** — When transforming elements before passing them into a downstream collector.
 
-**13. `reducing(identity, mapper, op)` làm gì?** — Ánh xạ phần tử rồi gộp bằng phép toán và identity.
+**13. What does `reducing(identity, mapper, op)` do?** — Maps elements and combines them using a binary operation and an identity value.
 
-**14. `toMap` không có merge function sẽ ra sao khi key trùng?** — Ném `IllegalStateException`.
+**14. What happens with `toMap` without a merge function when keys collide?** — Throws `IllegalStateException`.
 
-**15. `Comparator.comparing` làm gì?** — Tạo Comparator theo khóa trích xuất.
+**15. What does `Comparator.comparing` do?** — Creates a `Comparator` based on an extracted sort key.
 
-**16. `thenComparing` dùng khi nào?** — Khi cần tiêu chí phụ nếu tiêu chí trước bằng nhau.
+**16. When is `thenComparing` used?** — When a secondary criterion is needed if the preceding criterion is tied.
 
-**17. `reversed()` đảo gì?** — Đảo thứ tự mà Comparator hiện tại áp đặt.
+**17. What does `reversed()` reverse?** — Reverses the order imposed by the current `Comparator`.
 
-**18. Vì sao nên thêm order ID vào Comparator top orders?** — Để kết quả có tie-breaker xác định.
+**18. Why add order ID to a top-orders Comparator?** — To give the result a deterministic tie-breaker.
 
-**19. `max` trả về gì?** — `Optional<T>`.
+**19. What does `max` return?** — `Optional<T>`.
 
-**20. Vì sao dùng BigDecimal cho tiền?** — Để tránh sai số biểu diễn nhị phân của double.
+**20. Why use `BigDecimal` for money?** — To avoid binary floating-point representation errors of `double`.
 
-**21. `BigDecimal.equals` và `compareTo` khác nhau thế nào?** — `equals` xét scale; `compareTo` so giá trị số.
+**21. How do `BigDecimal.equals` and `compareTo` differ?** — `equals` checks scale; `compareTo` compares numeric value.
 
-**22. Vì sao `summingDouble` không phù hợp cho tiền chính xác?** — Vì dùng double.
+**22. Why is `summingDouble` unsuitable for exact money?** — Because it uses `double`.
 
-**23. `TreeMap` giúp gì trong báo cáo?** — Duy trì thứ tự khóa theo Comparator/natural order.
+**23. How does `TreeMap` help in reports?** — Maintains key ordering by Comparator or natural order.
 
-**24. `EnumMap` phù hợp với gì?** — Key là enum.
+**24. What is `EnumMap` suited for?** — Keys that are `enum` constants.
 
-**25. `Collectors.toList()` có cam kết List mutable không?** — Không cam kết implementation hoặc khả năng sửa đổi.
+**25. Does `Collectors.toList()` guarantee a mutable List?** — No; it makes no guarantee on implementation or mutability.
 
-**26. `Stream.toList()` có từ Java nào?** — Java 16.
+**26. Which Java version introduced `Stream.toList()`?** — Java 16.
 
-**27. `Collectors.teeing` có từ Java nào?** — Java 12.
+**27. Which Java version introduced `Collectors.teeing`?** — Java 12.
 
-**28. Có nên sửa collection nguồn trong `filter`/`map` không?** — Không.
+**28. Should you modify the source collection inside `filter`/`map`?** — No.
 
-**29. Có nên dùng parallel stream mặc định cho dữ liệu lớn không?** — Không; phải đo và đánh giá collector/chi phí combine.
+**29. Should you use parallel streams by default for large data?** — No; measure and evaluate collector and combine costs first.
 
-**30. Làm sao tổng hợp các dòng sản phẩm từ nhiều đơn?** — `flatMap(Order::getLines...)` rồi group/reduce theo SKU.
+**30. How do you aggregate line items across multiple orders?** — `flatMap(Order::getLines...)` then group/reduce by SKU.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Stream mô tả cách xử lý dữ liệu; Collector mô tả cách tích lũy kết quả; Comparator mô tả thứ tự so sánh.** Kết hợp ba API này giúp xây báo cáo đơn hàng rõ ràng và có thể kiểm thử.
+**Stream describes how to process data; Collector describes how to accumulate results; Comparator describes comparison order.** Combining these three APIs lets you build clear, testable order reports.
 
-Các điểm quan trọng:
+Key takeaways:
 
-1. Lọc trạng thái trước khi tính doanh thu.
-2. Dùng `map` để chuyển một phần tử; dùng `flatMap` để làm phẳng dữ liệu con.
-3. Dùng `groupingBy` để tạo nhóm và downstream collector để tổng hợp từng nhóm.
-4. Dùng `partitioningBy` cho hai nhóm true/false.
-5. Dùng `counting`, `summingInt`, `mapping`, `reducing`, `maxBy` và `collectingAndThen` theo kết quả mong muốn.
-6. Dùng `toMap` với merge function khi duplicate key là hợp lệ.
-7. Dùng `BigDecimal` cho tiền và xác định rounding policy.
-8. Dùng `Comparator.comparing`, `reversed`, `thenComparing` để xây thứ tự nhiều tiêu chí.
-9. Xử lý `Optional`, null, dữ liệu rỗng và duplicate keys rõ ràng.
-10. Không giả định Map có thứ tự khi chưa chọn map factory.
-11. Không dùng side effect hoặc sửa nguồn bên trong pipeline.
-12. Chỉ chuyển sang parallel sau khi đo hiệu năng thực tế.
-13. Kiểm tra Java baseline trước khi dùng API mới hơn Java 8.
+1. Filter statuses before computing revenue.
+2. Use `map` to transform one element; use `flatMap` to flatten nested child data.
+3. Use `groupingBy` to create groups and downstream collectors to aggregate each group.
+4. Use `partitioningBy` for two `true`/`false` groups.
+5. Use `counting`, `summingInt`, `mapping`, `reducing`, `maxBy`, and `collectingAndThen` according to the desired output.
+6. Use `toMap` with a merge function when duplicate keys are valid.
+7. Use `BigDecimal` for money and define a rounding policy.
+8. Use `Comparator.comparing`, `reversed`, and `thenComparing` to build multi-criteria sorting.
+9. Handle `Optional`, `null`, empty data, and duplicate keys explicitly.
+10. Do not assume a `Map` is ordered without choosing an appropriate map factory.
+11. Do not use side effects or mutate the source inside a pipeline.
+12. Switch to parallel only after measuring actual performance.
+13. Check the Java baseline before using APIs newer than Java 8.
 
-### Tài liệu chính thức hiện hành
+### Maintained Official Documentation
 
 - [Oracle Java SE 26 — Stream API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
-- [Oracle Java SE 26 — Collectors: groupingBy, partitioningBy, reducing, mapping, toMap và downstream collectors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java SE 26 — Collector: mutable reduction và characteristics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html)
-- [Oracle Java SE 26 — Comparator: comparing, reversed, thenComparing, nullsFirst và nullsLast](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
-- [Oracle Java SE 26 — BigDecimal: exact decimal arithmetic, compareTo, equals và rounding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html)
-- [Oracle Java SE 26 — Map: key uniqueness, merge và map ordering contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)
+- [Oracle Java SE 26 — Collectors: groupingBy, partitioningBy, reducing, mapping, toMap, and downstream collectors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Oracle Java SE 26 — Collector: mutable reduction and characteristics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.html)
+- [Oracle Java SE 26 — Comparator: comparing, reversed, thenComparing, nullsFirst, and nullsLast](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
+- [Oracle Java SE 26 — BigDecimal: exact decimal arithmetic, compareTo, equals, and rounding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html)
+- [Oracle Java SE 26 — Map: key uniqueness, merge, and map ordering contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)
 - [Java Language Specification — Lambda Expressions and Method References](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html)

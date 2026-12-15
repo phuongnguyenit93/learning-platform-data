@@ -1,69 +1,69 @@
-# Ảnh hưởng của requires transitive đến các kiểu có thể được nhập
+# Impact of `requires transitive` on Importable Types
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Java 25, **Module Import Declarations** đã trở thành tính năng chính thức theo **JEP 511**. Cú pháp `import module M;` cho phép dùng tên ngắn của nhiều kiểu công khai thuộc các package mà module `M` export, thay vì khai báo nhiều `import some.package.Type;`. Điểm quan trọng hơn là **phạm vi các kiểu được nhập còn phụ thuộc vào `requires transitive` trong module descriptor**.
+In Java 25, **Module Import Declarations** became an official feature under **JEP 511**. The syntax `import module M;` lets you use short names of many public types in packages exported by module `M`, instead of declaring multiple `import some.package.Type;` statements. More importantly, **the scope of imported types also depends on `requires transitive` in module descriptors**.
 
-Bài **Ảnh hưởng của requires transitive đến các kiểu có thể được nhập** thuộc chương **Module import** của module học **JAVA_VERSION_JAVA25**. Mục tiêu là hiểu đúng sự tương tác giữa *module graph* của JPMS, các package được export và cách trình biên dịch đưa tên kiểu vào phạm vi của một tệp nguồn.
+The lesson **Impact of `requires transitive` on Importable Types** belongs to the **Module import** chapter of the **JAVA_VERSION_JAVA25** learning module. The goal is to accurately understand the interaction between the JPMS *module graph*, exported packages, and how the compiler brings type names into scope in a source file.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `requires`, `requires transitive`, `exports`, `exports ... to ...` và `import module`.
-2. Tính được tập kiểu có thể được import qua một module, kể cả các quan hệ `requires transitive` nhiều cấp.
-3. Giải thích vì sao một module được phụ thuộc bằng `requires` thông thường **không** tự đóng góp các kiểu cho `import module` của module cha.
-4. Xây ví dụ JPMS gồm API, model, implementation và application, sau đó thay `requires transitive` để quan sát khác biệt.
-5. Xử lý lỗi readability, qualified exports, trùng tên kiểu và sự khác nhau giữa import tên với quyền truy cập.
-6. Áp dụng quy tắc này khi thiết kế API công khai, đánh giá thay đổi module descriptor và nâng cấp lên JDK 25.
+1. Distinguish `requires`, `requires transitive`, `exports`, `exports ... to ...`, and `import module`.
+2. Determine the set of types importable through a module, including multi-level `requires transitive` relationships.
+3. Explain why a module depended upon via plain `requires` does **not** automatically contribute its types to a parent module's `import module`.
+4. Build a JPMS example comprising API, model, implementation, and application modules, then change `requires transitive` to observe the difference.
+5. Handle readability errors, qualified exports, colliding type names, and the distinction between name imports and access permissions.
+6. Apply these rules when designing public APIs, evaluating module descriptor changes, and upgrading to JDK 25.
 
-> **Mốc phiên bản:** JEP 511 được chuẩn hóa trong **Java SE 25**; không cần `--enable-preview` khi biên dịch bằng JDK 25. Không dùng các mẫu cú pháp từ những bản preview cũ làm cơ sở cho code production. Tài liệu này giả định JDK 25 và dự án dùng Java Platform Module System (**JPMS**); các thư viện đặt trên classpath/unnamed module được giải thích riêng ở cuối bài.
+> **Version baseline:** JEP 511 is standardized in **Java SE 25**; `--enable-preview` is not needed when compiling with JDK 25. Do not use syntax patterns from older preview builds as a basis for production code. This document assumes JDK 25 and a project using the Java Platform Module System (**JPMS**); libraries placed on the classpath/unnamed module are explained separately at the end of the lesson.
 
-## 1. Bốn khái niệm thường bị nhầm
+## 1. Four Commonly Confused Concepts
 
-Trong JPMS, cần tách hai câu hỏi:
+In JPMS, two questions must be separated:
 
-- **Một module có quyền thấy API nào?** Trả lời bằng **readability** (`requires`) kết hợp **exports** của module đích.
-- **Trong một tệp nguồn, có thể viết tên ngắn của kiểu nào mà không ghi tên package?** Trả lời bằng **import declarations**, trong đó có `import module M;`.
+- **Which APIs is a module permitted to see?** Answered by **readability** (`requires`) combined with the target module's **exports**.
+- **In a source file, which type names can be written shortly without a package prefix?** Answered by **import declarations**, including `import module M;`.
 
-| Cú pháp | Được đặt ở đâu? | Tác dụng |
+| Syntax | Where placed? | Effect |
 |---|---|---|
-| `requires M;` | `module-info.java` | Module hiện tại đọc module `M`; không tự truyền quan hệ đọc `M` cho consumer |
-| `requires transitive M;` | `module-info.java` | Đọc `M` và truyền quan hệ readability tới module đọc module hiện tại |
-| `exports p;` | `module-info.java` | Cho phép module khác truy cập các kiểu `public` trong package `p`, nếu đọc được module |
-| `exports p to X;` | `module-info.java` | Chỉ export package `p` cho module đích được nêu, ví dụ `X` |
-| `import module M;` | Tệp nguồn `*.java` | Import *on demand* các kiểu `public` thuộc package mà `M` và các module đi qua `requires transitive` export phù hợp |
+| `requires M;` | `module-info.java` | Current module reads module `M`; does not automatically propagate readability of `M` to consumers |
+| `requires transitive M;` | `module-info.java` | Reads `M` and propagates readability to modules reading the current module |
+| `exports p;` | `module-info.java` | Allows other modules to access `public` types in package `p`, provided they read the module |
+| `exports p to X;` | `module-info.java` | Exports package `p` only to the named target module, such as `X` |
+| `import module M;` | `*.java` source file | Imports *on demand* `public` types in packages appropriately exported by `M` and modules reached via `requires transitive` |
 
-`import module M;` **không** giống `requires M;`. Lệnh import **không thay đổi module graph**, không tạo quan hệ readability mới, không tự export package và không mở quyền truy cập reflection. Nó làm cho tên kiểu có thể được sử dụng ở dạng đơn giản trong **compilation unit** chứa chính lệnh import đó.
+`import module M;` is **not** the same as `requires M;`. The import statement **does not alter the module graph**, creates no new readability edges, does not export packages, and does not open reflective access. It makes type names usable in simple form within the **compilation unit** containing that exact import statement.
 
-## 2. Quy tắc chính thức của Java 25
+## 2. The Official Java 25 Rule
 
-Theo **JLS Java SE 25 §7.5.5 — Single-Module-Import Declarations**, cú pháp là:
+Under **JLS Java SE 25 §7.5.5 — Single-Module-Import Declarations**, the syntax is:
 
 ~~~java
 import module M;
 ~~~
 
-Đối với tệp nguồn thuộc module hiện tại `C`, khai báo này import theo nhu cầu (*on demand*) các **public top-level classes và interfaces** thuộc:
+For a source file belonging to the current module `C`, this declaration imports on demand (*on demand*) the **`public` top-level classes and interfaces** belonging to:
 
-1. Những package do `M` **export tới `C`**.
-2. Những package được export tới `C` bởi các module mà `C` đọc được **do đọc `M`**, tức là qua chuỗi phụ thuộc `requires transitive` thích hợp.
+1. Packages that `M` **exports to `C`**.
+2. Packages exported to `C` by modules that `C` reads **by virtue of reading `M`**, namely through the applicable `requires transitive` dependency chain.
 
-Các kiểu enum, record hay annotation interface công khai ở cấp top-level cũng nằm trong những nhóm class/interface tương ứng của Java. Import này không biến các member nested types hoặc các phương thức static thành những tên được import trực tiếp; khi cần, hãy dùng cú pháp Java thông thường.
+Public top-level enum, record, and annotation interface types also fall under the corresponding Java class/interface categories. This import does not turn nested member types or static methods into directly imported names; use standard Java syntax when needed.
 
-**Điều kiện trước tiên:** `C` phải **đọc được `M`**. Nếu module chứa tệp nguồn không đọc module được nêu trong `import module M;`, trình biên dịch báo lỗi. Viết lệnh import không phải cách né việc khai báo `requires`.
+**Prerequisite:** `C` must **read `M`**. If the module containing the source file does not read the module named in `import module M;`, the compiler reports an error. Writing an import statement is not a way to bypass declaring `requires`.
 
-Có thể mô tả quy tắc dưới dạng thuật toán:
+The rule can be described algorithmically:
 
-1. Xác nhận module đích `M` tồn tại, được resolve và module hiện tại đọc được `M`.
-2. Đưa vào tập đang xét các package mà `M` export cho module hiện tại.
-3. Duyệt các module được đọc gián tiếp do các cạnh **`requires transitive`** đi từ `M` và các module tiếp theo trên đường đi.
-4. Lấy các package được export cho module hiện tại từ những module ấy.
-5. Chỉ dùng **kiểu top-level `public`** trong các package đủ điều kiện, rồi áp dụng các quy tắc scope, shadowing và ambiguity của Java.
+1. Confirm target module `M` exists, is resolved, and is read by the current module.
+2. Collect the packages that `M` exports to the current module.
+3. Traverse modules indirectly read along **`requires transitive`** edges starting from `M` and subsequent modules along the path.
+4. Collect packages exported to the current module from those modules.
+5. Take only **`public` top-level types** in eligible packages, then apply Java's scope, shadowing, and ambiguity rules.
 
-**Công thức tư duy:** `import module M` là tập *exported public types* theo đường `M → requires transitive → ...`, **không phải** “mọi class nằm ở runtime classpath”, “mọi module `M` sử dụng” hay “mọi dependency Maven/Gradle của `M`”.
+**Mental formula:** `import module M` is the set of *exported public types* along the path `M → requires transitive → ...`, **not** “every class on the runtime classpath,” “every module `M` uses,” or “every Maven/Gradle dependency of `M`.”
 
-## 3. Đọc sơ đồ `requires transitive`
+## 3. Reading a `requires transitive` Diagram
 
-Giả sử có module `M0` chạy ứng dụng, `M1` công bố API, `M4` cung cấp model, và `M5` là dependency implementation của API.
+Suppose module `M0` runs an application, `M1` publishes an API, `M4` provides models, and `M5` is an implementation dependency of the API.
 
 ~~~mermaid
 flowchart LR
@@ -72,7 +72,7 @@ flowchart LR
     M1 -->|"requires M5"| M5["M5 — implementation"]
 ~~~
 
-Các module descriptor (lược bỏ tên package chi tiết):
+The module descriptors (omitting detailed package names):
 
 ~~~java
 // M0/module-info.java
@@ -106,43 +106,43 @@ module M5 {
 }
 ~~~
 
-Với một tệp thuộc `M0`:
+In a file belonging to `M0`:
 
 ~~~java
 package app;
 import module M1;
 
 class Demo {
-    // Các tên kiểu đơn giản được xét ở đây.
+    // Simple type names are evaluated here.
 }
 ~~~
 
-Các package được đóng góp bởi **một** `import module M1;`:
+Packages contributed by **a single** `import module M1;`:
 
-| Package | Có được import on demand? | Lý do |
+| Package | Imported on demand? | Reason |
 |---|---|---|
-| `p1` của M1 | **Có** | M1 export công khai |
-| `p2` của M1 | **Có** | M1 export riêng cho M0 |
-| `p3` của M1 | **Không** | M1 chỉ export cho M3, không phải M0 |
-| `p10` của M4 | **Có** | M1 có `requires transitive M4` và M4 export `p10` |
-| `p11` của M5 | **Không** | M1 chỉ có `requires M5` thông thường |
+| `p1` of M1 | **Yes** | M1 exports it publicly |
+| `p2` of M1 | **Yes** | M1 exports it specifically to M0 |
+| `p3` of M1 | **No** | M1 exports it only to M3, not M0 |
+| `p10` of M4 | **Yes** | M1 has `requires transitive M4` and M4 exports `p10` |
+| `p11` of M5 | **No** | M1 has only a regular `requires M5` |
 
-Đây là đúng mẫu trong JLS §7.5.5: *M0 không tự nhập p11 chỉ vì M1 dùng M5 ở bên trong*. Tên kiểu `public` ở `p11` cũng không tự động xuất hiện qua `import module M1`.
+This matches the exact pattern in JLS §7.5.5: *M0 does not automatically import p11 merely because M1 uses M5 internally*. Public type names in `p11` also do not appear automatically via `import module M1`.
 
-### 3.1. Hệ quả đối với readability
+### 3.1. Consequences for readability
 
-Với `M0 requires M1` và `M1 requires transitive M4`:
+With `M0 requires M1` and `M1 requires transitive M4`:
 
-- M0 đọc M1.
-- M1 đọc M4.
-- M0 **cũng đọc M4** do quan hệ transitive được công bố bởi M1.
-- M0 có thể dùng kiểu `public` của package mà M4 export tới M0; `import module M1` giúp không phải ghi nhiều lệnh import kiểu tường minh.
+- M0 reads M1.
+- M1 reads M4.
+- M0 **also reads M4** due to the transitive relationship declared by M1.
+- M0 can use `public` types of packages exported by M4 to M0; `import module M1` avoids writing numerous explicit type import statements.
 
-Ngược lại, `M1 requires M5` khiến **M1 đọc M5**, nhưng **không** tự khiến M0 đọc M5. Nếu M0 cần dùng kiểu ở M5, phải thiết kế lại phụ thuộc và import phù hợp; không thể yêu cầu `import module M1` tự vượt qua ranh giới đó.
+Conversely, `M1 requires M5` causes **M1 to read M5**, yet does **not** automatically make M0 read M5. If M0 needs to use types in M5, dependencies and imports must be redesigned accordingly; you cannot ask `import module M1` to cross that boundary automatically.
 
-### 3.2. Đường `requires transitive` có thể nhiều cấp
+### 3.2. `requires transitive` paths can span multiple levels
 
-Giả sử thêm:
+Suppose additionally:
 
 ~~~java
 module M4 {
@@ -157,22 +157,22 @@ module M6 {
 }
 ~~~
 
-Khi đó đọc M1 có thể làm M0 đọc M4 rồi M6, và `import module M1;` cũng đưa các kiểu `public` ở `p20` vào tập ứng viên nhập, miễn package được export phù hợp.
+Then reading M1 causes M0 to read M4 and then M6, and `import module M1;` also adds `public` types in `p20` to the import candidate set, provided the package is exported appropriately.
 
-Đừng hiểu quy tắc là “chỉ đi thêm đúng một cạnh”. Nó dựa vào **module readability do các phụ thuộc transitive tạo ra** và có thể lan qua nhiều cấp. Nếu một cạnh trong đường đi đổi thành `requires` thông thường, đường mở rộng transitive bị dừng ở đó.
+Do not misread the rule as “traverse at most one extra edge.” It relies on **module readability produced by transitive dependencies** and can propagate across multiple levels. If any edge along the path changes to a regular `requires`, transitive expansion stops there.
 
-## 4. Dự án thực hành bốn module
+## 4. Four-Module Hands-On Project
 
-Ta sẽ xây một chương trình Java 25 tối giản có bốn module:
+We will build a minimal Java 25 program with four modules:
 
-| Module | Vai trò | Quan hệ |
+| Module | Role | Relationships |
 |---|---|---|
-| `demo.model` | Cung cấp kiểu dữ liệu công khai `Receipt` | Export package `demo.model` |
-| `demo.impl` | Hỗ trợ xử lý nội bộ `Formatter` | Export package `demo.impl` để API sử dụng |
-| `demo.api` | Công bố `ReceiptService` trả về `Receipt` | `requires transitive demo.model`; `requires demo.impl` |
-| `demo.app` | Consumer chạy chương trình | **Chỉ** `requires demo.api` |
+| `demo.model` | Provides public data type `Receipt` | Exports package `demo.model` |
+| `demo.impl` | Supports internal processing `Formatter` | Exports package `demo.impl` for API use |
+| `demo.api` | Publishes `ReceiptService` returning `Receipt` | `requires transitive demo.model`; `requires demo.impl` |
+| `demo.app` | Consumer running the program | **Only** `requires demo.api` |
 
-Các tệp nguồn:
+Source files:
 
 ~~~text
 src/
@@ -190,9 +190,9 @@ src/
     └── demo/app/Main.java
 ~~~
 
-### 4.1. Module model
+### 4.1. Model module
 
-Tệp `src/demo.model/module-info.java`:
+File `src/demo.model/module-info.java`:
 
 ~~~java
 module demo.model {
@@ -200,7 +200,7 @@ module demo.model {
 }
 ~~~
 
-Tệp `src/demo.model/demo/model/Receipt.java`:
+File `src/demo.model/demo/model/Receipt.java`:
 
 ~~~java
 package demo.model;
@@ -208,11 +208,11 @@ package demo.model;
 public record Receipt(String code) {}
 ~~~
 
-`Receipt` là record top-level `public` trong package được export công khai; vì vậy nó có thể được sử dụng bởi module khác nếu module đó đọc `demo.model`.
+`Receipt` is a `public` top-level record in a publicly exported package; therefore it can be used by another module if that module reads `demo.model`.
 
-### 4.2. Module implementation
+### 4.2. Implementation module
 
-Tệp `src/demo.impl/module-info.java`:
+File `src/demo.impl/module-info.java`:
 
 ~~~java
 module demo.impl {
@@ -220,7 +220,7 @@ module demo.impl {
 }
 ~~~
 
-Tệp `src/demo.impl/demo/impl/Formatter.java`:
+File `src/demo.impl/demo/impl/Formatter.java`:
 
 ~~~java
 package demo.impl;
@@ -234,11 +234,11 @@ public final class Formatter {
 }
 ~~~
 
-Ở đây `demo.impl` export package để `demo.api` có thể sử dụng `Formatter`. Tuy nhiên, **export công khai không đủ** để ứng dụng `demo.app` truy cập nếu `demo.app` không đọc module này. Trên thực tế, thư viện có thể tổ chức implementation bằng cơ chế khác để không cần export; ví dụ này cố ý đơn giản để làm rõ sự khác nhau giữa **exports** và **readability**.
+Here `demo.impl` exports its package so `demo.api` can use `Formatter`. However, **public export alone is not enough** for `demo.app` to access it if `demo.app` does not read this module. In practice, a library might structure implementation differently so export is unnecessary; this example is intentionally simple to clarify the difference between **exports** and **readability**.
 
-### 4.3. Module API — phần quyết định
+### 4.3. API module — the decisive part
 
-Tệp `src/demo.api/module-info.java`:
+File `src/demo.api/module-info.java`:
 
 ~~~java
 module demo.api {
@@ -249,7 +249,7 @@ module demo.api {
 }
 ~~~
 
-Tệp `src/demo.api/demo/api/ReceiptService.java`:
+File `src/demo.api/demo/api/ReceiptService.java`:
 
 ~~~java
 package demo.api;
@@ -266,11 +266,11 @@ public final class ReceiptService {
 }
 ~~~
 
-Hợp đồng public `ReceiptService.issue(...)` trả về `Receipt`, tức là **lộ một kiểu từ `demo.model` trong API**. `requires transitive demo.model` cho consumer khả năng đọc model thông qua API module. Ngược lại, `Formatter` chỉ phục vụ implementation, nên `requires demo.impl` thông thường là lựa chọn đúng.
+The public contract `ReceiptService.issue(...)` returns `Receipt`, meaning it **exposes a type from `demo.model` in its API**. `requires transitive demo.model` gives consumers the ability to read the model through the API module. By contrast, `Formatter` only serves the implementation, so a plain `requires demo.impl` is the right choice.
 
-### 4.4. Module app — chỉ cần yêu cầu API
+### 4.4. App module — only requires the API
 
-Tệp `src/demo.app/module-info.java`:
+File `src/demo.app/module-info.java`:
 
 ~~~java
 module demo.app {
@@ -278,7 +278,7 @@ module demo.app {
 }
 ~~~
 
-Tệp `src/demo.app/demo/app/Main.java`:
+File `src/demo.app/demo/app/Main.java`:
 
 ~~~java
 package demo.app;
@@ -294,30 +294,30 @@ public class Main {
 }
 ~~~
 
-Trong `Main.java` **không** có:
+In `Main.java` there is **no**:
 
 ~~~java
 import demo.api.ReceiptService;
 import demo.model.Receipt;
 ~~~
 
-Hai kiểu `ReceiptService` và `Receipt` đều có thể dùng bằng tên ngắn từ `import module demo.api;`, nhưng vì **hai lý do khác nhau**:
+Both `ReceiptService` and `Receipt` can be used by short name from `import module demo.api;`, but for **two different reasons**:
 
-- `ReceiptService` thuộc package `demo.api` mà module được import trực tiếp export.
-- `Receipt` thuộc package `demo.model` được đọc nhờ `demo.api requires transitive demo.model`, rồi export công khai từ model.
+- `ReceiptService` belongs to package `demo.api`, which the imported module directly exports.
+- `Receipt` belongs to package `demo.model`, read thanks to `demo.api requires transitive demo.model`, and publicly exported by model.
 
-Còn `Formatter` không được nhập bởi `import module demo.api;`, vì đường tới `demo.impl` chỉ là `requires` thường. `demo.app` cũng không tự đọc `demo.impl`.
+Meanwhile, `Formatter` is not imported by `import module demo.api;`, because the edge to `demo.impl` is only a regular `requires`. Nor does `demo.app` read `demo.impl`.
 
-### 4.5. Biên dịch và chạy bằng JDK 25
+### 4.5. Compiling and running with JDK 25
 
-Tại thư mục chứa `src/`, `java` và `javac` phải cùng thuộc JDK 25:
+In the directory containing `src/`, `java` and `javac` must both belong to JDK 25:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Dùng JPMS module source path để biên dịch toàn bộ module (tạo sẵn thư mục đầu ra nếu môi trường yêu cầu):
+Use JPMS module source path to compile all modules (create the output directory beforehand if required by the environment):
 
 ~~~bash
 javac --module-source-path src \
@@ -325,34 +325,34 @@ javac --module-source-path src \
       -m demo.model,demo.impl,demo.api,demo.app
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 java --module-path out -m demo.app/demo.app.Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 R-001
 ~~~
 
-Các lệnh trên là **hướng dẫn thực hành để chạy trong dự án mẫu**, không phải kết quả đã thực thi trong tài liệu. Khi dùng PowerShell, viết `javac --module-source-path src -d out -m demo.model,demo.impl,demo.api,demo.app` trên một dòng; ký tự nối dòng kiểu Bash không tương thích với PowerShell.
+The commands above are **hands-on instructions to run in the sample project**, not executed output captured in the document. When using PowerShell, write `javac --module-source-path src -d out -m demo.model,demo.impl,demo.api,demo.app` on one line; Bash-style line-continuation characters are incompatible with PowerShell.
 
-## 5. Thí nghiệm A: bỏ `transitive` khỏi API module
+## 5. Experiment A: Removing `transitive` from the API Module
 
-Đổi duy nhất descriptor của `demo.api`:
+Change only the descriptor of `demo.api`:
 
 ~~~java
 module demo.api {
-    requires demo.model; // ĐÃ BỎ transitive
+    requires demo.model; // REMOVED transitive
     requires demo.impl;
 
     exports demo.api;
 }
 ~~~
 
-Giữ nguyên `demo.app`:
+Keep `demo.app` unchanged:
 
 ~~~java
 module demo.app {
@@ -360,13 +360,13 @@ module demo.app {
 }
 ~~~
 
-Và giữ nguyên `Main.java` với `import module demo.api;`.
+And keep `Main.java` with `import module demo.api;`.
 
-**Kết quả kỳ vọng:** `Receipt` không còn tự thuộc tập các kiểu được import nhờ `demo.api`; đồng thời `demo.app` không còn đọc `demo.model` qua API module. Code sử dụng `Receipt` trong consumer có thể báo lỗi biên dịch do không đọc được kiểu ở module model hoặc không tìm được tên kiểu tương ứng.
+**Expected outcome:** `Receipt` is no longer part of the types imported through `demo.api`; at the same time, `demo.app` no longer reads `demo.model` via the API module. Code using `Receipt` in the consumer may fail to compile because the type in the model module cannot be read or its name cannot be resolved.
 
-Bài học ở đây không chỉ là thay đổi một lệnh import. Đối với API có phương thức công khai trả về `Receipt`, bỏ `requires transitive demo.model` có thể làm **hỏng khả năng biên dịch của consumer** dù source code ở `ReceiptService` không đổi. Module dependency là một phần của hợp đồng thư viện.
+The lesson here is not just changing one import statement. For an API with a public method returning `Receipt`, removing `requires transitive demo.model` can **break consumer compilation** even though source code in `ReceiptService` did not change. Module dependencies are part of a library's contract.
 
-**Một cách khôi phục trực tiếp:** cho `demo.app` khai báo:
+**A direct way to recover:** have `demo.app` declare:
 
 ~~~java
 module demo.app {
@@ -375,27 +375,27 @@ module demo.app {
 }
 ~~~
 
-Rồi thêm import riêng của model:
+Then add an explicit model import:
 
 ~~~java
 import module demo.api;
 import module demo.model;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 import module demo.api;
 import demo.model.Receipt;
 ~~~
 
-Khi đó consumer tự khai báo dependency tới `demo.model`, không còn phụ thuộc vào tính transitive của `demo.api`. Đây là lựa chọn hợp lệ nếu ứng dụng **chủ đích** dùng model trực tiếp; tuy nhiên nó làm coupling của consumer rõ ràng hơn và cho thấy tại sao thiết kế public API ban đầu cần cân nhắc `requires transitive`.
+Then the consumer declares its dependency on `demo.model` itself, no longer relying on `demo.api`'s transitivity. This is a valid choice if the application **intentionally** uses the model directly; however, it makes consumer coupling more explicit and shows why initial public API design must evaluate `requires transitive`.
 
-**Không đúng:** chỉ thêm `import module demo.model;` mà quên readability ở `module-info.java` khi model không được đọc. Theo JLS, import module không cấp quyền đọc module.
+**Incorrect:** merely adding `import module demo.model;` while forgetting readability in `module-info.java` when the model is not read. Under the JLS, module import does not grant module read access.
 
-## 6. Thí nghiệm B: import implementation qua API có được không?
+## 6. Experiment B: Can Implementation Be Imported Through the API?
 
-Giữ bản API đã có `requires transitive demo.model` và `requires demo.impl`. Trong `Main.java`, thử:
+Keep the API version with `requires transitive demo.model` and `requires demo.impl`. In `Main.java`, try:
 
 ~~~java
 package demo.app;
@@ -403,14 +403,14 @@ import module demo.api;
 
 public class Main {
     public static void main(String[] args) {
-        Formatter.normalize(" r-001 "); // KHÔNG BIÊN DỊCH
+        Formatter.normalize(" r-001 "); // DOES NOT COMPILE
     }
 }
 ~~~
 
-Mặc dù `demo.api` gọi `Formatter` thành công, `Formatter` không trở thành một kiểu nhập qua `import module demo.api;`, vì `demo.api` chỉ `requires demo.impl` thông thường.
+Even though `demo.api` calls `Formatter` successfully, `Formatter` does not become an imported type through `import module demo.api;`, because `demo.api` only has a plain `requires demo.impl`.
 
-Muốn app trực tiếp dùng Formatter, app phải đọc `demo.impl` và import riêng:
+To have the app use `Formatter` directly, the app must read `demo.impl` and import it separately:
 
 ~~~java
 // module demo.app
@@ -432,13 +432,13 @@ public class Main {
 }
 ~~~
 
-Tuy có thể biên dịch, đây thường **không phải kiến trúc mong muốn** khi `demo.impl` chỉ là chi tiết nội bộ. Thay vì cho mọi consumer dùng implementation, hãy để API public cung cấp thao tác cần thiết, và giới hạn package export theo chính sách thiết kế module.
+Although this compiles, it is usually **not the desired architecture** when `demo.impl` is merely an internal detail. Instead of letting every consumer use the implementation, let the public API provide the needed operations and restrict package exports according to module design policy.
 
-## 7. Qualified exports: được đọc chưa chắc được nhập
+## 7. Qualified Exports: Readability Alone Does Not Guarantee Import
 
-Đường transitive chỉ xác định khả năng đọc module. **Export visibility** vẫn là cổng thứ hai. Cần kiểm tra package có được export **tới module consumer hiện tại** hay không.
+The transitive path only determines module readability. **Export visibility** remains the second gate. You must check whether a package is exported **to the current consuming module**.
 
-Ví dụ (một biến thể mô tả, không phải toàn bộ dự án ở mục 4):
+Example (an illustrative variation, not the full project from Section 4):
 
 ~~~java
 module library.api {
@@ -457,51 +457,51 @@ module library.model {
 }
 ~~~
 
-Khi `consumer.app` đọc `library.api` và viết `import module library.api;`:
+When `consumer.app` reads `library.api` and writes `import module library.api;`:
 
-| Package | Được import vào consumer.app? | Giải thích |
+| Package | Imported into `consumer.app`? | Explanation |
 |---|---|---|
-| `library.api` | Có | Export không điều kiện |
-| `library.friend` | Có | Qualified export tới consumer.app |
-| `library.operator` | Không | Chỉ export cho admin.tool |
-| `library.model` | Có | Đọc model nhờ transitive, model export công khai |
-| `library.model.internal` | Không | Chỉ export cho admin.tool |
+| `library.api` | Yes | Unqualified export |
+| `library.friend` | Yes | Qualified export to `consumer.app` |
+| `library.operator` | No | Exported only to `admin.tool` |
+| `library.model` | Yes | Model read via transitivity, model exports publicly |
+| `library.model.internal` | No | Exported only to `admin.tool` |
 
-Lệnh `import module` không làm package `library.operator` hoặc `library.model.internal` thành public đối với consumer.app. Cũng không thể dùng cách ghi `import library.model.internal.*;` để vượt qua export restriction nếu module hiện tại không được phép truy cập.
+The `import module` statement does not make `library.operator` or `library.model.internal` public to `consumer.app`. Nor can `import library.model.internal.*;` bypass export restrictions if the current module is not permitted access.
 
-### 7.1. `exports` khác `opens`
+### 7.1. `exports` vs. `opens`
 
-`exports` kiểm soát khả năng truy cập thông thường khi biên dịch và liên kết kiểu public giữa các module. `opens` phục vụ reflective access theo quy tắc JPMS; nó **không phải** một cách thay thế `exports` để `import module` đưa các kiểu vào tên ngắn.
+`exports` controls ordinary compile-time and link-time access to public types across modules. `opens` serves reflective access under JPMS rules; it is **not** a substitute for `exports` to let `import module` bring types in by short name.
 
-Không nên “sửa” lỗi import bằng cách mở toàn bộ module, chuyển thư viện sang unnamed module hoặc dùng cờ `--add-opens` bừa bãi. Hãy sửa đúng **readability** và **exports** hoặc giữ API nội bộ theo thiết kế.
+Do not “fix” import errors by opening entire modules, moving libraries into the unnamed module, or indiscriminately using `--add-opens`. Fix **readability** and **exports** properly, or keep internal APIs hidden as designed.
 
-## 8. So sánh `requires transitive` với `import module`
+## 8. Comparing `requires transitive` and `import module`
 
-Hai công cụ bổ trợ nhau nhưng tác động ở các mức khác nhau.
+The two tools complement each other yet act at different layers.
 
-| Khía cạnh | `requires transitive` | `import module` |
+| Aspect | `requires transitive` | `import module` |
 |---|---|---|
-| Vị trí | `module-info.java` | Một compilation unit `*.java` |
-| Tác động chính | Module readability graph | Tên kiểu có thể dùng mà không ghi package |
-| Phạm vi | Module đang khai báo và các module đọc nó | Chỉ tệp nguồn chứa import |
-| Có làm thay đổi runtime module graph? | Có, là module dependency | Không |
-| Có giúp downstream đọc dependency? | Có | Không |
-| Có tự công khai package không? | Không; vẫn cần `exports` | Không |
-| Có ảnh hưởng tính tương thích của public API? | Có thể rất lớn | Chủ yếu là ergonomics của tệp nguồn |
-| Có phải feature preview ở Java 25? | Không, JPMS ổn định từ trước | Không; JEP 511 chính thức ở Java 25 |
+| Location | `module-info.java` | One `*.java` compilation unit |
+| Primary effect | Module readability graph | Type names usable without package prefix |
+| Scope | Declaring module and modules reading it | Only the source file containing the import |
+| Changes runtime module graph? | Yes, it is a module dependency | No |
+| Lets downstream read dependency? | Yes | No |
+| Automatically exposes packages? | No; still requires `exports` | No |
+| Affects public API compatibility? | Potentially very large | Primarily source-file ergonomics |
+| Preview feature in Java 25? | No, JPMS has been stable since earlier releases | No; JEP 511 is official in Java 25 |
 
-Ví dụ cùng một app có thể không dùng `import module demo.api;` mà vẫn khai báo:
+For instance, the same app could avoid `import module demo.api;` and still declare:
 
 ~~~java
 import demo.api.ReceiptService;
 import demo.model.Receipt;
 ~~~
 
-Nó vẫn cần **`module demo.app { requires demo.api; }`** và `demo.api requires transitive demo.model` để đọc được model trong trường hợp không khai báo model trực tiếp. `import module` chỉ giảm số import; `requires transitive` mới là điều khiến đường đi API tới model trở thành khả năng đọc của consumer.
+It still needs **`module demo.app { requires demo.api; }`** and `demo.api requires transitive demo.model` to read the model when not declaring the model directly. `import module` only reduces import lines; `requires transitive` is what makes the API-to-model path readable by the consumer.
 
-## 9. Ví dụ chuẩn trong JDK: `import module java.sql;`
+## 9. Standard JDK Example: `import module java.sql;`
 
-Trong Java 25, JDK module `java.sql` công bố API JDBC và có phụ thuộc `requires transitive` tới các module khác, gồm `java.logging` và `java.xml`. Vì vậy `import module java.sql;` có thể đưa nhiều kiểu public từ các package được export bởi các module đó vào phạm vi tên ngắn. Ví dụ chương trình đơn giản:
+In Java 25, the JDK module `java.sql` exposes the JDBC API and has `requires transitive` dependencies on other modules, including `java.logging` and `java.xml`. Consequently, `import module java.sql;` can bring many public types from packages exported by those modules into short-name scope. Simple program example:
 
 ~~~java
 // JdbcImports.java
@@ -509,30 +509,30 @@ import module java.sql;
 
 public class JdbcImports {
     public static void main(String[] args) {
-        // DriverManager thuộc java.sql
+        // DriverManager belongs to java.sql
         DriverManager.getDrivers().asIterator()
                 .forEachRemaining(d -> System.out.println(d.getClass()));
 
-        // Logger thuộc java.util.logging, được đọc qua java.sql
+        // Logger belongs to java.util.logging, read via java.sql
         Logger logger = Logger.getLogger("demo");
-        logger.info("JDBC module import hoạt động");
+        logger.info("JDBC module import works");
 
-        // XPath thuộc javax.xml.xpath, từ java.xml
+        // XPath belongs to javax.xml.xpath, from java.xml
         XPath xpath = XPathFactory.newInstance().newXPath();
         System.out.println(xpath);
     }
 }
 ~~~
 
-Cần chú ý: kiểu `XPath` và `XPathFactory` của `java.xml` chỉ xuất hiện nhờ import này vì `java.sql` transitive-requires `java.xml`, và package của chúng được export phù hợp. Các phương thức `DriverManager.getDrivers()` cũng dùng thêm API thông thường của Java. Chương trình không cần kết nối database; danh sách JDBC drivers có thể rỗng nếu không có driver nào trên module path/classpath.
+Notice: `XPath` and `XPathFactory` from `java.xml` appear via this import only because `java.sql` transitively requires `java.xml`, and their packages are exported appropriately. `DriverManager.getDrivers()` also uses standard Java APIs. The program does not need a database connection; the list of JDBC drivers may be empty if no driver is on the module path/classpath.
 
-Chạy dạng source-file mode bằng JDK 25:
+Run in source-file mode with JDK 25:
 
 ~~~bash
 java JdbcImports.java
 ~~~
 
-Nếu muốn kiểm chứng chính xác dependency của JDK đang chạy:
+If you want to verify exact dependencies of the active JDK:
 
 ~~~bash
 java --describe-module java.sql
@@ -540,41 +540,41 @@ java --describe-module java.xml
 java --describe-module java.logging
 ~~~
 
-Đây là lệnh **kiểm tra descriptor của module chuẩn**; không đoán module graph từ tên jar hoặc sự hiện diện của package trên ổ đĩa.
+These commands **inspect standard module descriptors**; do not guess the module graph from JAR filenames or package presence on disk.
 
-### 9.1. `java.se` và `java.base`
+### 9.1. `java.se` and `java.base`
 
-Java 25 cũng cho phép `import module java.se;`. Module `java.se` chủ yếu là module tổng hợp, không tự export package, nhưng **requires transitive** nhiều module chuẩn; do đó có thể nhập các kiểu public từ những module được đọc thông qua nó.
+Java 25 also permits `import module java.se;`. Module `java.se` is primarily an aggregator module that exports no packages of its own, yet **`requires transitive`** many standard modules; thus it can import public types from modules read through it.
 
-Khi dùng source-file mode trong unnamed module, `java.se` không nhất thiết là root mặc định để resolve. Tài liệu Oracle minh họa thêm:
+When using source-file mode in the unnamed module, `java.se` is not necessarily a default root to resolve. Oracle documentation additionally illustrates:
 
 ~~~bash
 java --add-modules java.se SomeProgram.java
 ~~~
 
-Không suy diễn rằng `import module java.se;` tự đưa mọi module chưa resolve vào graph. Luôn xem **module resolution/readability** là điều kiện trước của import.
+Do not assume `import module java.se;` automatically pulls unresolved modules into the graph. Always treat **module resolution/readability** as a prerequisite for import.
 
-Trong **compact source files** được chính thức hóa bởi **JEP 512** ở Java 25, có sẵn hiệu lực như `import module java.base;`. Điều đó không biến một tệp ordinary source thành compact source hoặc khiến mọi module được import tự động; `import module java.base;` tường minh vẫn hữu ích khi viết ordinary source file.
+In **compact source files**, finalized by **JEP 512** in Java 25, an effect equivalent to `import module java.base;` is already built in. That does not turn an ordinary source file into a compact source file or make every module auto-imported; explicit `import module java.base;` remains useful when writing ordinary source files.
 
-## 10. Trùng tên kiểu và thứ tự ưu tiên import
+## 10. Colliding Type Names and Import Precedence
 
-Module import là dạng **on-demand**. Nếu hai module export kiểu cùng simple name, trình biên dịch chỉ có thể xác định tên đúng khi ngữ cảnh và các quy tắc về import/shadowing giải quyết được.
+Module import is **on-demand**. If two modules export types with the same simple name, the compiler can resolve the right name only when context and import/shadowing rules disambiguate it.
 
-Ví dụ:
+Example:
 
 ~~~java
 import module java.base;
 import module java.desktop;
 
 class Demo {
-    List<String> names; // Có thể ambiguous:
-                        // java.util.List và java.awt.List
+    List<String> names; // Potentially ambiguous:
+                        // java.util.List and java.awt.List
 }
 ~~~
 
-Trong Java 25, `java.base` còn có `java.lang.classfile.Label`, trong khi `java.desktop` có `java.awt.Label`. Import cả hai module có thể làm tên `Label` trở nên ambiguous khi dùng dạng đơn giản.
+In Java 25, `java.base` also contains `java.lang.classfile.Label`, while `java.desktop` has `java.awt.Label`. Importing both modules can make `Label` ambiguous when used in simple form.
 
-Cách sửa tốt là **single-type import tường minh**:
+A clean fix is an **explicit single-type import**:
 
 ~~~java
 import module java.base;
@@ -586,7 +586,7 @@ class Demo {
 }
 ~~~
 
-Hoặc dùng tên đầy đủ:
+Or use the fully qualified name:
 
 ~~~java
 class Demo {
@@ -595,26 +595,26 @@ class Demo {
 }
 ~~~
 
-Import một kiểu cụ thể có thể giải quyết xung đột tên với nhiều module-on-demand imports. Import không làm các kiểu cùng tên thành một kiểu; luôn phân biệt package/type thực tế.
+Importing a specific type resolves name collisions across multiple module-on-demand imports. Importing does not merge same-named types into one type; always distinguish the actual package/type.
 
-**Nguyên tắc bảo trì:** module import giúp mã ngắn hơn khi muốn dùng nhiều kiểu từ một API module, nhưng ở tệp công khai hoặc nơi có nhiều module exporting names giống nhau, **explicit type imports** thường rõ ràng và an toàn hơn trước những thay đổi của thư viện.
+**Maintainability principle:** module import makes code shorter when using many types from one API module, but in public files or where multiple modules export matching names, **explicit type imports** are often clearer and safer against library changes.
 
-## 11. Ranh giới của JPMS và build tool
+## 11. Boundaries of JPMS and Build Tools
 
-### 11.1. Không phải dependency Maven/Gradle nào cũng là `requires transitive`
+### 11.1. Not every Maven/Gradle dependency is `requires transitive`
 
-Các công cụ build giải quyết dependency artifact để tạo compile/runtime classpath hoặc module path. Chúng **không tự quyết định** mọi quan hệ JPMS:
+Build tools resolve dependency artifacts to build the compile/runtime classpath or module path. They **do not automatically dictate** all JPMS relationships:
 
-- `implementation` trong Gradle không mặc nhiên tương đương `requires` trong `module-info.java`.
-- Một Maven transitive dependency không có nghĩa module Java cũng `requires transitive` module đó.
-- Module graph dựa vào những descriptor **đã resolve thực sự**, trong đó có các module automatic/unnamed theo quy tắc riêng.
-- Để `import module M;` hoạt động trong **named module**, module hiện tại phải đọc được `M`.
+- `implementation` in Gradle is not automatically equivalent to `requires` in `module-info.java`.
+- A Maven transitive dependency does not mean a Java module also `requires transitive` that module.
+- The module graph relies on **actually resolved descriptors**, including automatic/unnamed modules under their specific rules.
+- For `import module M;` to work in a **named module**, the current module must read `M`.
 
-Khi một project chuyển dần từ classpath sang module path, cần xác minh module name, `module-info.java`, `requires`, `exports`, và việc library có được resolve như named/automatic module hay không. Đừng dùng một kết quả “IDE tự hoàn thành import” để kết luận JPMS access đang đúng.
+When a project gradually migrates from the classpath to the module path, verify module names, `module-info.java`, `requires`, `exports`, and whether libraries resolve as named/automatic modules. Do not use an “IDE auto-completed import” result to conclude JPMS access is valid.
 
-### 11.2. Java 25 vẫn hỗ trợ ordinary source files
+### 11.2. Java 25 still supports ordinary source files
 
-JEP 511 không bắt buộc thay toàn bộ `import package.Type;` thành `import module M;`. Có thể dùng xen kẽ:
+JEP 511 does not force replacing all `import package.Type;` lines with `import module M;`. They can be mixed:
 
 ~~~java
 package demo.app;
@@ -628,11 +628,11 @@ class Example {
 }
 ~~~
 
-Không phải mọi module đều phù hợp để import rộng. Với API lớn, lệnh `import module` có thể làm các kiểu trùng tên tăng lên khi dependency transitive hoặc exports thay đổi trong phiên bản tương lai. Chỉ áp dụng nơi tính rõ ràng và lợi ích ngắn gọn cân bằng với rủi ro.
+Not every module is suitable for broad importing. With large APIs, `import module` can increase name collisions when transitive dependencies or exports change in future releases. Apply it only where clarity and conciseness balance the risk.
 
-## 12. Tương thích khi thay đổi `requires transitive`
+## 12. Compatibility When Changing `requires transitive`
 
-Giả sử `library.api` đang có:
+Suppose `library.api` currently has:
 
 ~~~java
 module library.api {
@@ -641,87 +641,87 @@ module library.api {
 }
 ~~~
 
-Nếu chuyển thành `requires library.model;`, **module consumer trước đây có thể mất readability** tới model, và `import module library.api;` cũng không còn nhập các kiểu model. Hệ quả có thể xuất hiện khi compile lại, và trong một số trường hợp cũng ảnh hưởng binary đã build dựa vào readability trước đó.
+If changed to `requires library.model;`, **earlier consuming modules may lose readability** to the model, and `import module library.api;` also stops importing model types. The consequence can appear upon recompilation, and in some cases can also affect already-built binaries that relied on the prior readability.
 
-JLS Java SE 25 §13.3 ghi nhận việc **xóa `requires` hoặc xóa modifier `transitive`** có thể phá tương thích binary của chương trình phụ thuộc vào quan hệ module readability ấy. Ngược lại, thêm `requires` hoặc `requires transitive` thường không trực tiếp phá binary theo cách đó, nhưng vẫn có thể làm lộ xung đột module/package trong quá trình resolution.
+JLS Java SE 25 §13.3 notes that **removing `requires` or removing the `transitive` modifier** can break binary compatibility for programs depending on that module readability relationship. Conversely, adding `requires` or `requires transitive` usually does not directly break binary compatibility in that way, though it may expose module/package conflicts during resolution.
 
-Một checklist review thay đổi `module-info.java` nên hỏi:
+A review checklist for changing `module-info.java` should ask:
 
-1. API public có trả về hoặc nhận kiểu từ module dependency không?
-2. Consumer hiện có đang đọc kiểu đó thông qua `requires transitive` không?
-3. Tệp nguồn consumer có dùng `import module api.module;` không?
-4. Export của model là public hay qualified? Qualified export có bao gồm đúng các consumer cần thiết không?
-5. Sau khi sửa descriptor, chạy lại các module consumer **từ source** và kiểm chứng runtime module graph chưa?
-6. Có xung đột simple names mới xuất hiện do mở rộng tập imported types không?
+1. Does the public API return or accept types from the dependency module?
+2. Are consumers currently reading that type through `requires transitive`?
+3. Do consumer source files use `import module api.module;`?
+4. Is the model's export public or qualified? Does a qualified export include all required consumers?
+5. After editing the descriptor, have consumer modules been rebuilt **from source** and has the runtime module graph been verified?
+6. Have any new simple-name collisions appeared due to expanding the imported types set?
 
-**Không nên chuyển mọi `requires` thành `requires transitive`** chỉ để giảm lỗi import. Modifier transitive phải diễn tả một **phụ thuộc API công khai** có chủ đích. Nếu dependency chỉ phục vụ implementation, `requires` thường là lựa chọn đúng, giúp hạn chế coupling và giữ API surface rõ ràng.
+**Do not convert every `requires` into `requires transitive`** just to reduce import errors. The `transitive` modifier should express an intentional **public API dependency**. If a dependency serves implementation only, plain `requires` is usually right, limiting coupling and keeping the API surface clear.
 
-## 13. Ma trận kiểm thử thực hành
+## 13. Hands-On Test Matrix
 
-Với dự án ở mục 4, thực hiện các trường hợp sau trên JDK 25:
+Using the project from Section 4, run the following cases on JDK 25:
 
-| Mã | Thao tác | Kỳ vọng |
+| ID | Action | Expected |
 |---|---|---|
-| T1 | API `requires transitive demo.model`, app `requires demo.api` | `import module demo.api` nhập được ReceiptService và Receipt |
-| T2 | API đổi `requires transitive demo.model` thành `requires demo.model` | Consumer không còn tự đọc model; code sử dụng Receipt bị lỗi nếu không thêm dependency trực tiếp |
-| T3 | App thêm `requires demo.model` và explicit import Receipt | Compile thành công nếu model export đúng |
-| T4 | App chỉ thêm `import module demo.model` nhưng không đọc model | Compile-time error do module chưa được đọc |
-| T5 | App cố dùng Formatter chỉ với `import module demo.api` | Không có simple name Formatter từ API import |
-| T6 | App `requires demo.impl` và explicit import Formatter | Kiểu accessible nếu package được export công khai |
-| T7 | API dùng `exports p to admin.tool`, app không phải admin.tool | App không được import kiểu public trong package p |
-| T8 | Thêm `requires transitive` nhiều tầng | Những public types từ export hợp lệ ở cuối chuỗi xuất hiện |
-| T9 | Import java.base và java.desktop cùng dùng `List` | Ambiguous; sửa bằng explicit single-type import |
-| T10 | Thử `import module M` với module không resolve/không read | Compiler báo lỗi; phải sửa graph thay vì import lặp |
-| T11 | Import một module trong hai source files khác nhau | Import chỉ có hiệu lực ở compilation unit chứa nó |
-| T12 | Chạy app bằng `java --module-path out -m demo.app/demo.app.Main` | Kiểm chứng runtime module resolution và kết quả R-001 |
+| T1 | API `requires transitive demo.model`, app `requires demo.api` | `import module demo.api` imports `ReceiptService` and `Receipt` |
+| T2 | API changes `requires transitive demo.model` to `requires demo.model` | Consumer no longer reads model automatically; code using `Receipt` fails without a direct dependency |
+| T3 | App adds `requires demo.model` and explicit import `Receipt` | Compiles if model exports properly |
+| T4 | App adds only `import module demo.model` without reading model | Compile-time error because module is not read |
+| T5 | App tries to use `Formatter` with only `import module demo.api` | Simple name `Formatter` is unavailable from API import |
+| T6 | App `requires demo.impl` and explicitly imports `Formatter` | Type accessible if package is publicly exported |
+| T7 | API uses `exports p to admin.tool`, app is not `admin.tool` | App cannot import public types in package `p` |
+| T8 | Add multi-level `requires transitive` | Public types from valid exports at the end of the chain appear |
+| T9 | Import `java.base` and `java.desktop` both using `List` | Ambiguous; fix with explicit single-type import |
+| T10 | Try `import module M` with unresolved/unread module | Compiler reports error; fix graph instead of repeating imports |
+| T11 | Import a module across two different source files | Import applies only within the compilation unit containing it |
+| T12 | Run app with `java --module-path out -m demo.app/demo.app.Main` | Verifies runtime module resolution and output `R-001` |
 
-Ghi lại **lệnh chạy, phiên bản `javac`, thông báo compiler và descriptor trước/sau**. Không chỉ chụp màn hình IDE: lỗi khả năng đọc module có thể được IDE tự động gợi ý cách sửa khác với thiết kế JPMS mong muốn.
+Record **commands run, `javac` version, compiler diagnostics, and before/after descriptors**. Do not rely solely on IDE screenshots: module readability errors may prompt IDE quick-fixes that differ from the intended JPMS design.
 
-## 14. Những nhầm lẫn phổ biến
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Thực tế Java 25 |
+| Misconception | Java 25 Reality |
 |---|---|
-| “`import module M` tự `requires M`” | Không; module hiện tại phải đọc M trước |
-| “`requires transitive` là import” | Không; nó mở rộng readability cho downstream |
-| “Mọi dependency mà M `requires` đều được import qua M” | Không; với module import chỉ mở rộng theo đường `requires transitive` |
-| “`public` là đủ, package export hay không không quan trọng” | Sai; cần public + export phù hợp + readability |
-| “`exports p to X` nghĩa là ai cũng import p” | Sai; chỉ những module được nêu có quyền |
-| “`opens` tương đương `exports` cho compiler” | Sai; opens phục vụ reflective access |
-| “Maven transitive dependency = JPMS requires transitive” | Sai; đây là hai hệ quan hệ khác nhau |
-| “Import rộng không có rủi ro” | Sai; simple-name ambiguity có thể phát sinh |
-| “Module imports vẫn là preview trong Java 25” | Sai; JEP 511 đã chính thức, không cần `--enable-preview` |
-| “Compact source files cần `import module java.base` bằng tay” | Không; Java 25 đã implicit import `java.base` cho compact files |
+| “`import module M` automatically `requires M`” | No; the current module must read M first |
+| “`requires transitive` is an import” | No; it extends readability to downstream modules |
+| “Every dependency that M `requires` is imported via M” | No; module import only expands along `requires transitive` paths |
+| “`public` is enough; package exports don't matter” | False; requires `public` + matching export + readability |
+| “`exports p to X` means anyone can import p” | False; only the named modules have access |
+| “`opens` is equivalent to `exports` for the compiler” | False; `opens` serves reflective access |
+| “Maven transitive dependency = JPMS `requires transitive`” | False; these are two distinct dependency systems |
+| “Broad importing carries no risk” | False; simple-name ambiguity can arise |
+| “Module imports are still preview in Java 25” | False; JEP 511 is official, `--enable-preview` not needed |
+| “Compact source files need manual `import module java.base`” | No; Java 25 already implicitly imports `java.base` for compact files |
 
-## 15. Bài tập tự luyện
+## 15. Self-Practice Exercises
 
-**Bài A — Đọc module graph.** Cho `A requires B`, `B requires transitive C`, `C requires transitive D`, `B requires E`. A có `import module B`. Hãy liệt kê package nào được nhập nếu B, C, D, E mỗi module export một package public và các export đều không qualified. Giải thích vì sao package của E không thuộc kết quả.
+**Exercise A — Reading a module graph.** Given `A requires B`, `B requires transitive C`, `C requires transitive D`, `B requires E`. A has `import module B`. List which packages are imported if B, C, D, and E each export one public package and all exports are unqualified. Explain why E's package is not in the result.
 
-**Bài B — Thiết kế API.** Bạn viết module `orders.api` có public method trả về `orders.model.OrderSummary`, đồng thời dùng `orders.jdbc` trong implementation. Hãy chọn `requires` hay `requires transitive` cho từng dependency và giải thích ảnh hưởng tới consumer có `import module orders.api`.
+**Exercise B — API design.** You write module `orders.api` with a public method returning `orders.model.OrderSummary`, while using `orders.jdbc` in its implementation. Choose `requires` or `requires transitive` for each dependency and explain the impact on a consumer having `import module orders.api`.
 
-**Bài C — Qualified exports.** Thêm một package `orders.internal` chỉ export cho `orders.admin`. Xác định vì sao `orders.consumer` không thể nhập các kiểu của package này kể cả khi có đường đọc module transitive. Đưa ra phương án API public phù hợp thay vì dùng `--add-exports` để né kiến trúc.
+**Exercise C — Qualified exports.** Add a package `orders.internal` exported only to `orders.admin`. Determine why `orders.consumer` cannot import types from that package even with a transitive module read path. Propose an appropriate public API alternative instead of using `--add-exports` to bypass architecture.
 
-**Bài D — Thay đổi không tương thích.** Một thư viện thay `requires transitive model` thành `requires model` khi nâng phiên bản. Hãy thiết kế CI test biên dịch module consumer để phát hiện thay đổi đó và nêu điều kiện trước khi chấp nhận migration.
+**Exercise D — Breaking change.** A library changes `requires transitive model` to `requires model` in a version upgrade. Design a CI test compiling a consumer module to detect that change and state the prerequisites before accepting the migration.
 
-## 16. Checklist áp dụng trong codebase hiện đại
+## 16. Checklist for Adoption in a Modern Codebase
 
-Trước khi dùng module import trong Java 25:
+Before using module import in Java 25:
 
-- **JDK:** Xác nhận `javac -version` là 25+; tính năng JEP 511 đã final, không sử dụng preview flags.
-- **Module graph:** Đọc `module-info.java`, xác minh module đang được import có thể được đọc.
-- **Transitivity:** Với kiểu đi qua module khác, kiểm tra có đường `requires transitive` đúng hay không.
-- **Exports:** Chỉ kỳ vọng các kiểu public thuộc package export công khai hoặc qualified export tới consumer.
-- **API design:** Chỉ dùng `requires transitive` khi downstream cần đọc dependency do public API bộc lộ.
-- **Readability vs import:** Không thay `requires` bằng một câu `import module` trong tệp.
-- **Ambiguity:** Khi type name trùng, dùng explicit single-type import hoặc tên đầy đủ.
-- **Compatibility:** Test cả nguồn consumer và runtime khi thay `transitive` trong module descriptor.
-- **Toolchain:** Kiểm tra Maven/Gradle đang đưa modules lên module path phù hợp, không đánh đồng transitive artifact dependencies với JPMS dependencies.
-- **Bảo trì:** Ưu tiên rõ ràng về module boundary và public API hơn việc giảm vài dòng import.
+- **JDK:** Confirm `javac -version` is 25+; JEP 511 is final, do not use preview flags.
+- **Module graph:** Read `module-info.java` and verify that the module being imported can be read.
+- **Transitivity:** For types coming through another module, verify the proper `requires transitive` path exists.
+- **Exports:** Expect only public types in publicly exported packages or packages qualifiedly exported to the consumer.
+- **API design:** Use `requires transitive` only when downstream needs to read the dependency exposed by the public API.
+- **Readability vs. import:** Do not replace `requires` with an `import module` line in a file.
+- **Ambiguity:** When type names collide, use explicit single-type imports or fully qualified names.
+- **Compatibility:** Test both consumer sources and runtime when changing `transitive` in a module descriptor.
+- **Toolchain:** Verify Maven/Gradle places modules on the appropriate module path and do not equate transitive artifact dependencies with JPMS dependencies.
+- **Maintenance:** Prioritize clarity of module boundaries and public APIs over saving a few import lines.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): tính năng chính thức trong Java 25 và động cơ thiết kế.
-- [Oracle Java SE 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): cách dùng, ví dụ `java.sql`, ambiguity và `java.se`.
-- [JLS Java SE 25 §7.5.5 — Single-Module-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): phạm vi nhập theo exports và `requires transitive`.
-- [JLS Java SE 25 §7.7.1 — Dependences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.1): `requires`, `requires transitive` và module readability.
-- [JLS Java SE 25 §13.3 — Evolution of Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.3): tác động binary compatibility khi đổi module descriptor.
-- [Java SE 25 — java.lang.module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html): resolution và cách tính readability graph.
+- [JEP 511 — Module Import Declarations](https://openjdk.org/jeps/511): official feature in Java 25 and design motivation.
+- [Oracle Java SE 25 — Module Import Declarations](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html): usage, `java.sql` example, ambiguity, and `java.se`.
+- [JLS Java SE 25 §7.5.5 — Single-Module-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.5): import scope by exports and `requires transitive`.
+- [JLS Java SE 25 §7.7.1 — Dependences](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.7.1): `requires`, `requires transitive`, and module readability.
+- [JLS Java SE 25 §13.3 — Evolution of Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.3): binary compatibility impact of changing module descriptors.
+- [Java SE 25 — java.lang.module](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/module/package-summary.html): resolution and readability graph computation.

@@ -1,110 +1,110 @@
-# JFR để tương quan GC, allocation và độ trễ ứng dụng (Java 15+)
+# JFR for Correlating GC, Allocation, and Application Latency (Java 15+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Java Flight Recorder (JFR)** là hệ thống ghi nhận sự kiện hiệu năng tích hợp trong JDK/HotSpot. Thay vì chỉ nhìn một chỉ số “GC pause dài”, JFR giúp đặt nhiều sự kiện lên **cùng trục thời gian** để điều tra:
+**Java Flight Recorder (JFR)** is the built-in performance event recording system in JDK/HotSpot. Instead of looking only at a single "long GC pause" metric, JFR puts multiple events onto the **same timeline** to investigate:
 
-- **GC:** khi nào một đợt GC bắt đầu, khi nào ứng dụng bị dừng ở `jdk.GCPhasePause`, chu kỳ nào kéo dài.
-- **Allocation:** thread/stack nào tạo áp lực cấp phát bộ nhớ; mức độ mẫu và độ chi tiết phụ thuộc sự kiện và phiên bản JDK.
-- **Độ trễ ứng dụng:** request, job hoặc giao dịch nào mất nhiều thời gian; có thể ghi bằng **custom JFR events** với thời điểm bắt đầu/kết thúc, route và request ID không nhạy cảm.
-- **Nguyên nhân khác:** CPU, safepoints, locks, thread parking, I/O, thread scheduling; không mặc định “request chậm = GC”.
+- **GC:** when a GC starts, when the application pauses at `jdk.GCPhasePause`, and which cycles run long.
+- **Allocation:** which threads/stacks create memory allocation pressure; sample detail and granularity depend on the event and JDK version.
+- **Application latency:** which requests, jobs, or transactions take a long time; these can be recorded using **custom JFR events** with start/end times, route, and non-sensitive request IDs.
+- **Other causes:** CPU, safepoints, locks, thread parking, I/O, thread scheduling; never assume "slow request = GC".
 
-Trọng tâm là **tương quan (correlation)**, không đánh đồng với **quan hệ nhân quả (causation)**. Nếu một request và GC pause chồng nhau, pause **có thể** góp phần vào độ trễ. Nhưng phải kiểm tra pause dài bao nhiêu, request có bị block bởi GC không, và các nguyên nhân cạnh tranh như database, network, queue hay locks.
+The focus is **correlation**, without equating it to **causation**. If a request and a GC pause overlap, the pause **may** have contributed to the latency. However, you must check how long the pause was, whether the request was blocked by GC, and competing causes such as database, network, queues, or locks.
 
-### Ví dụ điều tra
+### Investigation Example
 
-Một dịch vụ có SLO **p99 request latency < 50 ms**, nhưng tại một thời điểm p99 tăng lên 200 ms. Trong recording có:
+A service has an SLO of **p99 request latency < 50 ms**, yet at one point p99 jumps to 200 ms. The recording shows:
 
 ~~~text
-12:00:00.100   request /checkout bắt đầu
-12:00:00.105   allocation burst trên application threads
-12:00:00.110   GC pause bắt đầu
-12:00:00.118   GC pause kết thúc             (8 ms)
-12:00:00.300   request /checkout kết thúc    (200 ms)
+12:00:00.100   request /checkout starts
+12:00:00.105   allocation burst on application threads
+12:00:00.110   GC pause starts
+12:00:00.118   GC pause ends                 (8 ms)
+12:00:00.300   request /checkout ends        (200 ms)
 ~~~
 
-Ví dụ này cho thấy request **chồng lên** GC pause 8 ms, nhưng chưa giải thích 192 ms còn lại. Nếu dùng JFR chỉ để nói “request chậm 200 ms do GC” thì đã **kết luận vượt dữ liệu**.
+This example shows the request **overlapped** an 8 ms GC pause, but leaves the remaining 192 ms unexplained. Using JFR solely to say "the 200 ms slow request was caused by GC" **draws a conclusion beyond the data**.
 
-Bài hướng dẫn cách ghi, xem và phân tích các loại sự kiện, xây ví dụ Java có thể biên dịch với **`--release 15`**, và phân biệt chức năng hiện hành với điểm khác biệt giữa các thế hệ JDK.
+This lesson guides you through recording, inspecting, and analyzing event types, building a Java example compilable with **`--release 15`**, and distinguishing current capabilities from differences across JDK generations.
 
-## 2. JFR là gì, và công cụ nào làm việc gì?
+## 2. What Is JFR, and Which Tool Does What?
 
-JFR ghi dữ liệu vào **recording `.jfr`**, gồm sự kiện JVM và **custom events** của ứng dụng. Mỗi loại sự kiện có metadata và fields, chẳng hạn `startTime`, `duration`, `eventThread`, GC ID, class được cấp phát hoặc route.
+JFR writes data to a **`.jfr` recording**, containing JVM events and application **custom events**. Each event type has metadata and fields such as `startTime`, `duration`, `eventThread`, GC ID, allocated class, or route.
 
-| Thành phần | Chức năng | Khi nào dùng |
+| Component | Function | When to use |
 | --- | --- | --- |
-| **JFR runtime** (module `jdk.jfr`) | Thu thập các event đã bật, tạo recording. | Chạy trong JVM của ứng dụng. |
-| **`-XX:StartFlightRecording`** | Khởi động recording khi JVM bắt đầu. | Khi khởi động service với cấu hình chủ động. |
-| **`jcmd ... JFR.start/JFR.dump`** | Điều khiển recording của JVM đang chạy, khi cho phép attach. | Chẩn đoán một tiến trình hiện có. |
-| **`jfr summary`** | Xem loại sự kiện, số lượng và kích thước trong file. | Kiểm tra dữ liệu thực sự được ghi. |
-| **`jfr print`** | In chi tiết sự kiện theo tên loại. | Kiểm tra thời gian, duration, field cụ thể. |
-| **`jdk.jfr.consumer.RecordingFile`** | Đọc/analyze events bằng Java. | Tạo công cụ phân tích/sanity checks. |
-| **JDK Mission Control (JMC)** | Giao diện xem timeline, GC, allocations, hot methods, threads. | Điều tra trực quan, tìm mẫu tương quan. |
+| **JFR runtime** (`jdk.jfr` module) | Collects enabled events and produces recordings. | Runs inside the application's JVM. |
+| **`-XX:StartFlightRecording`** | Starts a recording when the JVM launches. | Starting a service with explicit recording config. |
+| **`jcmd ... JFR.start/JFR.dump`** | Controls recordings on a running JVM, when attach is permitted. | Diagnosing an existing live process. |
+| **`jfr summary`** | Lists event types, counts, and sizes in a file. | Verifying what data was actually recorded. |
+| **`jfr print`** | Prints event details by event type name. | Inspecting timestamps, durations, and specific fields. |
+| **`jdk.jfr.consumer.RecordingFile`** | Reads/analyzes events programmatically in Java. | Building custom analysis tools/sanity checks. |
+| **JDK Mission Control (JMC)** | GUI for timelines, GC, allocations, hot methods, and threads. | Visual investigation and finding correlation patterns. |
 
-JFR được hỗ trợ từ trước Java 15 và **vẫn là công cụ hiện hành**. Không dùng những tùy chọn thương mại cũ như `-XX:+UnlockCommercialFeatures` từ các hướng dẫn JDK 8 đã lỗi thời. JMC là **ứng dụng phân tích riêng**, không phải class Java tiêu chuẩn tự động có trong mọi JDK.
+JFR has been supported since before Java 15 and **remains a current tool**. Do not use obsolete commercial flags such as `-XX:+UnlockCommercialFeatures` from outdated JDK 8 guides. JMC is a **separate analysis application**, not a standard Java class bundled in every JDK.
 
-### 2.1. `default.jfc` và `profile.jfc`
+### 2.1. `default.jfc` and `profile.jfc`
 
-JFR cung cấp các profile cấu hình:
+JFR provides configuration profiles:
 
-- **`default`**: hướng tới thu thập liên tục với overhead thấp.
-- **`profile`**: thu nhiều dữ liệu hơn, hữu ích khi điều tra nguyên nhân nhưng có thể tăng overhead.
+- **`default`**: aimed at continuous collection with low overhead.
+- **`profile`**: captures more data, useful for root-cause investigation but can increase overhead.
 
-Không mặc định mọi loại sự kiện đều được bật ở mọi profile/JDK. **Bước đầu tiên sau khi ghi phải là `jfr summary`** để xem recording thực tế có chứa GC pause, allocation và custom request events hay không.
+Do not assume every event type is enabled in every profile/JDK. **Your first step after recording must be `jfr summary`** to check whether the recording actually contains GC pause, allocation, and custom request events.
 
-**Overhead cần đo:** JFR tương đối nhẹ khi dùng hợp lý, nhưng event volume lớn, stack traces, bật allocation events chi tiết hoặc recording ở profile mode có thể làm thay đổi chính latency mà ta muốn quan sát. Đánh giá overhead trên đúng workload, không coi luôn bằng 0.
+**Overhead must be measured:** JFR is relatively lightweight when used properly, yet high event volume, stack traces, detailed allocation events, or profile-mode recording can alter the very latency you want to observe. Evaluate overhead under the actual workload rather than assuming it is zero.
 
-## 3. Ba nhóm sự kiện cốt lõi để điều tra
+## 3. Three Core Event Groups for Investigation
 
-### 3.1. `jdk.GCPhasePause`: đo thời gian ứng dụng tạm dừng
+### 3.1. `jdk.GCPhasePause`: Measuring Application Pause Time
 
-Đây là loại sự kiện quan trọng khi muốn trả lời **“GC đã dừng ứng dụng bao lâu?”**.
+This is the key event type for answering **"How long did GC pause the application?"**.
 
-Một event thường mang:
+An event typically carries:
 
-- `startTime`: thời điểm bắt đầu pha dừng.
-- `duration`: độ dài pha dừng.
-- `gcId`: ID liên hệ các sự kiện trong cùng collection.
-- `name`: nhãn pha, tùy collector/runtime.
+- `startTime`: start timestamp of the pause phase.
+- `duration`: length of the pause phase.
+- `gcId`: ID linking events within the same collection.
+- `name`: phase label, depending on collector/runtime.
 
-Để in:
+To print:
 
 ~~~bash
 jfr print --events jdk.GCPhasePause run.jfr
 ~~~
 
-**Không lấy `jdk.GarbageCollection.getDuration()` thay cho pause.** Một chu kỳ G1, ZGC hoặc Shenandoah có thể có phần lớn công việc **concurrent**, nghĩa là ứng dụng vẫn chạy trong khoảng thời gian ấy. Cần lấy những `GCPhasePause` events hoặc sự kiện pause tương ứng để tính histogram p50/p95/p99/max.
+**Do not use `jdk.GarbageCollection.getDuration()` as pause time.** A G1, ZGC, or Shenandoah cycle can perform most of its work **concurrently**, meaning the application continues running during that period. Use `GCPhasePause` events or the corresponding pause events to compute p50/p95/p99/max histograms.
 
-Có thể có nhiều phase pause trong cùng một GC cycle. Nếu muốn tính tổng pause theo một GC, nhóm theo `gcId` và cộng **chỉ những khoảng pause phù hợp**, tránh cộng concurrent duration hoặc đếm trùng các event phân cấp của pha.
+There can be multiple phase pauses within one GC cycle. To sum pause time per GC, group by `gcId` and sum **only the appropriate pause intervals**, avoiding adding concurrent durations or double-counting hierarchical phase events.
 
-### 3.2. Allocation: được cấp phát ở đâu, không phải mọi object còn sống
+### 3.2. Allocation: Where Objects Are Allocated, Not Which Objects Remain Live
 
-Allocation là quá trình tạo object mới. Allocation rate cao có thể tăng áp lực GC, nhưng **số bytes được cấp phát không đồng nghĩa live heap**, và phát hiện nơi cấp phát nhiều không tự chứng minh memory leak.
+Allocation is the creation of new objects. A high allocation rate can increase GC pressure, but **bytes allocated does not equal live heap**, and finding heavy allocation sites does not by itself prove a memory leak.
 
-Các sự kiện có thay đổi quan trọng theo JDK:
+Key event changes across JDK releases:
 
-| Sự kiện | Phạm vi Java | Đặc điểm |
+| Event | Java scope | Characteristics |
 | --- | --- | --- |
-| `jdk.ObjectAllocationSample` | **JDK 16+** | Mẫu phân bổ object có `objectClass`, stack trace/thread tùy settings và **`weight`** ước lượng áp lực allocation. Được thiết kế cho allocation profiling overhead thấp hơn so với hai event TLAB chi tiết. |
-| `jdk.ObjectAllocationInNewTLAB` | **Có ở Java 15** và các JDK tương ứng | Ghi các allocation khi tạo TLAB; phải hiểu sampling/semantics của event. Có thể tạo nhiều data và overhead. |
-| `jdk.ObjectAllocationOutsideTLAB` | **Có ở Java 15** và các JDK tương ứng | Ghi các allocation ngoài TLAB; dùng bổ sung theo profile phù hợp. |
-| `jdk.ThreadAllocationStatistics` | Có ở JFR trên các JDK tương ứng | Thống kê tổng lượng cấp phát theo thread ở những điểm đo, hữu ích để định hướng. Không thay object-level stack samples. |
+| `jdk.ObjectAllocationSample` | **JDK 16+** | Object allocation sample with `objectClass`, stack trace/thread depending on settings, and **`weight`** estimating allocation pressure. Designed for lower-overhead allocation profiling than the two detailed TLAB events. |
+| `jdk.ObjectAllocationInNewTLAB` | **Available in Java 15** and corresponding JDKs | Records allocations that trigger a new TLAB; requires understanding sampling/event semantics. Can generate high volume and overhead. |
+| `jdk.ObjectAllocationOutsideTLAB` | **Available in Java 15** and corresponding JDKs | Records allocations outside TLABs; used as a complement under an appropriate profile. |
+| `jdk.ThreadAllocationStatistics` | Available in JFR on corresponding JDKs | Reports cumulative allocation totals per thread at sample points, useful for orientation. Does not replace object-level stack samples. |
 
-**Điểm áp dụng Special Note:** Java 15 **không có** `jdk.ObjectAllocationSample`; event này được giới thiệu ở **JDK 16**, và JDK 16 bật nó trong `default`/`profile` với giới hạn event rate. Do vậy, một bài Java 15 không nên hướng dẫn “luôn dùng `jdk.ObjectAllocationSample`” mà bỏ qua khác biệt phiên bản.
+**Special version note:** Java 15 **does not have** `jdk.ObjectAllocationSample`; this event was introduced in **JDK 16**, which enabled it in `default`/`profile` with rate limiting. Therefore, a Java 15 lesson must not instruct "always use `jdk.ObjectAllocationSample`" while ignoring version differences.
 
-Trên JDK 16+:
+On JDK 16+:
 
 ~~~bash
 jfr print --events jdk.ObjectAllocationSample run.jfr
 ~~~
 
-Trên JDK 15, cần xem `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB` nếu đã bật các event này trong cấu hình ghi.
+On JDK 15, inspect `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB` if enabled in the recording configuration.
 
-**Không cộng số event để ra tổng số object thực tế.** Đối với `jdk.ObjectAllocationSample`, các events là **samples**, không phải một event cho mỗi object. Phân tích allocation theo loại class/stack nên cân nhắc `weight` và sample rate; số lượng samples nhỏ có độ bất định cao. Việc so sánh giữa hai recordings cần giữ settings và môi trường phù hợp.
+**Do not count events to obtain actual object counts.** For `jdk.ObjectAllocationSample`, events are **samples**, not one event per allocated object. Analyzing allocations by class/stack should account for `weight` and sample rate; small sample counts carry high uncertainty. Comparing two recordings requires consistent settings and environments.
 
-### 3.3. Custom application event: quan sát độ trễ request
+### 3.3. Custom Application Events: Observing Request Latency
 
-JFR không tự biết “thời điểm HTTP request của ứng dụng bắt đầu/kết thúc” theo semantic nghiệp vụ của bạn. Bạn có thể tạo event:
+JFR does not automatically know "when an application HTTP request starts/ends" according to your business semantics. You can define an event:
 
 ~~~java
 import jdk.jfr.Event;
@@ -124,7 +124,7 @@ class RequestEvent extends Event {
 }
 ~~~
 
-Một request được đo bằng:
+A request is measured by:
 
 ~~~java
 RequestEvent event = new RequestEvent();
@@ -132,19 +132,19 @@ event.route = "/api/items";
 event.requestId = 42;
 event.begin();
 try {
-    // Thuc thi request.
+    // Execute request.
 } finally {
-    event.commit(); // Ghi duration tu begin den luc commit.
+    event.commit(); // Records duration from begin to commit.
 }
 ~~~
 
-Hai đoạn trên **minh họa**; chương trình Java đầy đủ ở mục 7 có sẵn mọi imports và fields. Nên dùng `finally` để ghi event ngay cả khi công việc gặp lỗi; với production, cân nhắc thêm trạng thái `success/error` (không ghi raw payload nhạy cảm).
+The two snippets above are **illustrative**; the complete Java program in Section 7 includes all imports and fields. Use `finally` so the event is recorded even when work throws an error; in production, consider adding a `success/error` status (do not log sensitive raw payloads).
 
-**Quan trọng:** JFR `Event` là dữ liệu đo **thời gian operation ở chính vị trí bạn đặt begin/commit**. Nếu request đi qua queue hoặc xử lý asynchronous, một event chỉ bọc method cục bộ có thể **không chứa thời gian chờ queue** hoặc toàn bộ lifecycle. Cần xác định điểm bắt đầu/kết thúc phù hợp với SLO của người dùng.
+**Important:** a JFR `Event` measures **the duration of the operation at the exact boundary where you place begin/commit**. If a request goes through a queue or asynchronous processing, an event wrapping only a local method may **exclude queue wait time** or the full lifecycle. Define start/end points aligned with the user's SLO.
 
-## 4. Tương quan trên timeline: cách đọc có trách nhiệm
+## 4. Correlating on a Timeline: Responsible Interpretation
 
-Khi có ba nhóm sự kiện, đặt chúng lên **cùng trục thời gian của một recording**:
+Once you have all three event groups, place them on the **same recording timeline**:
 
 ~~~text
 Time ---+--------------------+-------------------+---->
@@ -155,58 +155,58 @@ DB call                     [----------------]
 Request B                         [----]
 ~~~
 
-Trong đó:
+Where:
 
-- `[====]` chỉ một GC pause.
-- `^` chỉ các allocation samples, không phải tất cả allocation.
-- Request durations bao gồm khoảng thời gian được custom event bọc.
-- DB call cần được ghi bằng tracing hoặc JFR event phù hợp nếu muốn kiểm tra trực tiếp.
+- `[====]` indicates a GC pause.
+- `^` indicates allocation samples, not every allocation.
+- Request durations span the interval wrapped by the custom event.
+- DB calls must be captured via tracing or an appropriate JFR event if you want to inspect them directly.
 
-### 4.1. Tính giao nhau của hai khoảng thời gian
+### 4.1. Computing Overlap of Two Intervals
 
-Gọi request có khoảng `[reqStart, reqEnd]` và GC pause có `[pauseStart, pauseEnd]`. Hai khoảng **có giao nhau** khi:
+Let a request span `[reqStart, reqEnd]` and a GC pause span `[pauseStart, pauseEnd]`. The two intervals **overlap** when:
 
 ~~~text
 reqEnd > pauseStart  AND  pauseEnd > reqStart
 ~~~
 
-Đây là điều kiện **temporal overlap**. Nó giúp lập danh sách request cần điều tra, nhưng không chứng minh phần lớn độ trễ request do GC gây ra.
+This is the **temporal overlap** condition. It helps build a list of requests to investigate, yet does not prove most of the request latency was caused by GC.
 
-Nếu GC pause chỉ dài 2 ms, một request dài 200 ms có thể chồng lên pause đó trong 2 ms. Muốn ước lượng ảnh hưởng, cần lấy **độ dài phần giao** và xem các hoạt động khác; kể cả vậy, ảnh hưởng lên request phụ thuộc thread state và scheduling, không nhất thiết bằng đúng thời gian giao.
+If a GC pause lasts only 2 ms, a 200 ms request can overlap that pause by 2 ms. To estimate impact, compute the **overlap duration** and inspect other activity; even then, actual impact on the request depends on thread state and scheduling, and does not necessarily equal the exact overlap length.
 
-### 4.2. Dùng cùng đồng hồ và hiểu timestamp
+### 4.2. Use a Common Clock and Understand Timestamps
 
-Trong một recording, `RecordedEvent.getStartTime()`, `getEndTime()` và `getDuration()` là lựa chọn phù hợp để ghép các sự kiện.
+Within a single recording, `RecordedEvent.getStartTime()`, `getEndTime()`, and `getDuration()` are appropriate for aligning events.
 
-Nếu ghép dữ liệu **nhiều JVM/server** hoặc với dashboard bên ngoài:
+When correlating data across **multiple JVMs/servers** or with external dashboards:
 
-- Xác định timezone/timestamp format.
-- Kiểm tra clock synchronization và sai lệch thời gian.
-- Dùng trace/span IDs hoặc request IDs ổn định giữa các thành phần.
-- Không kết luận sự kiện đồng thời chính xác nếu clocks lệch vài chục milliseconds.
+- Identify timezone/timestamp formats.
+- Check clock synchronization and clock skew.
+- Use stable trace/span IDs or request IDs across components.
+- Do not assert exact simultaneity if clocks differ by tens of milliseconds.
 
-JFR event mặc định không tự mang distributed trace ID của mọi framework. Bạn phải tự kết nối dữ liệu telemetry, custom fields hoặc context propagation theo thiết kế ứng dụng.
+JFR events do not automatically carry distributed trace IDs from every framework. You must connect telemetry data, custom fields, or context propagation according to your application design.
 
-### 4.3. Tương quan với allocation stack và thread
+### 4.3. Correlating with Allocation Stacks and Threads
 
-Một quy trình điều tra hợp lý:
+A sound investigation workflow:
 
-1. Chọn một cửa sổ request p99 tăng bất thường.
-2. Tìm custom `lesson.Request` events trong cửa sổ, xem route, ID và duration.
-3. Lọc `jdk.GCPhasePause` cùng khoảng thời gian, phân tích số lần, tổng và max pause.
-4. Lọc allocation samples của thời đoạn trước/giữa spike, phân nhóm theo `objectClass`, stack trace và thread khi dữ liệu có.
-5. Xác định hot allocation paths: JSON parsing, buffer copying, temporary collections, serialization...
-6. Đối chiếu CPU, contention, I/O và database spans.
-7. Đề xuất một giả thuyết có thể thử, ví dụ giảm allocations ở đoạn parse, điều chỉnh heap hoặc so sánh collector.
-8. Đo lại dưới cùng workload và xem end-to-end SLO có cải thiện không.
+1. Select a window where request p99 spikes abnormally.
+2. Find custom `lesson.Request` events in that window and inspect route, ID, and duration.
+3. Filter `jdk.GCPhasePause` in the same interval; analyze count, total pause time, and max pause.
+4. Filter allocation samples just before/during the spike; group by `objectClass`, stack trace, and thread when available.
+5. Identify hot allocation paths: JSON parsing, buffer copying, temporary collections, serialization...
+6. Cross-check CPU, contention, I/O, and database spans.
+7. Formulate a testable hypothesis, such as reducing allocations in parsing, adjusting heap, or comparing collectors.
+8. Re-measure under the same workload and check whether the end-to-end SLO improves.
 
-**Không coi “stack có nhiều samples” là bằng chứng chắc chắn memory leak.** Allocation hotspot thường tạo nhiều object sống ngắn; memory leak là **retained heap/liveness** tăng không hợp lý, cần dữ liệu/điều tra khác.
+**Do not treat "a stack with many samples" as conclusive proof of a memory leak.** Allocation hotspots often create short-lived objects; a memory leak is unjustified growth in **retained heap/liveness**, which requires different data and investigation.
 
-## 5. Cách thu JFR từ tiến trình Java đang chạy
+## 5. Capturing JFR from a Running Java Process
 
-### 5.1. Khi khởi động JVM
+### 5.1. At JVM Startup
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xms512m -Xmx512m -XX:+UseG1GC \
@@ -214,32 +214,32 @@ java -Xms512m -Xmx512m -XX:+UseG1GC \
   -jar service.jar
 ~~~
 
-Đây là lệnh **minh họa**, yêu cầu ứng dụng `service.jar` thực tế. Dấu `\` là nối dòng kiểu Bash; PowerShell có cú pháp khác, hoặc dùng một dòng.
+This is an **illustrative** command requiring an actual `service.jar` application. `\` is Bash line continuation; PowerShell uses different syntax, or write on one line.
 
-- `settings=profile` thu thông tin chi tiết hơn `default`.
-- `filename` xác định file ghi khi dump/stop.
-- `dumponexit=true` ghi recording khi JVM kết thúc theo đường đi hỗ trợ.
-- `-Xms/-Xmx` là heap ví dụ, không phải khuyến nghị phải bằng nhau cho mọi ứng dụng.
+- `settings=profile` captures more detail than `default`.
+- `filename` specifies the file written on dump/stop.
+- `dumponexit=true` writes the recording when the JVM terminates cleanly via supported paths.
+- `-Xms/-Xmx` are example heap sizes, not a recommendation to set them equal for every application.
 
-Một service sống lâu không cần đợi exit mới phân tích. Có thể lấy snapshot/dump khi ứng dụng đang chạy bằng `jcmd` (khi cho phép attach), lưu tập tin ngắn/đủ dài phù hợp.
+A long-lived service does not need to exit before analysis. You can capture snapshots/dumps while running using `jcmd` (when attach is permitted), saving files of appropriate duration.
 
-### 5.2. Gắn recording vào process hiện có
+### 5.2. Attaching a Recording to an Existing Process
 
-Tìm PID bằng công cụ phù hợp trong môi trường rồi dùng:
+Find the PID using an appropriate tool in your environment, then run:
 
 ~~~bash
 jcmd 12345 JFR.start name=latency settings=profile duration=60s filename=latency.jfr
 ~~~
 
-Trong đó `12345` là **PID ví dụ**; thay bằng PID JVM của bạn. `duration=60s` là thời lượng demo, không nhất thiết đủ thu event hiếm. Để dump trước/giữa vòng ghi, có thể dùng:
+Here `12345` is an **example PID**; replace it with your JVM's PID. `duration=60s` is a demo duration, not necessarily long enough for rare events. To dump before/mid-recording:
 
 ~~~bash
 jcmd 12345 JFR.dump name=latency filename=latency-snapshot.jfr
 ~~~
 
-Điều kiện: công cụ `jcmd` có quyền attach vào process, JDK/JVM hỗ trợ JFR và filesystem đủ dung lượng. Trong container hoặc server có chính sách bảo mật, attach có thể bị cấm; không tự thay đổi security controls.
+Prerequisites: `jcmd` must have permission to attach to the process, the JDK/JVM must support JFR, and the filesystem must have sufficient space. In containers or hardened servers, attach may be restricted; do not bypass security controls.
 
-### 5.3. Xác nhận sự kiện thực sự tồn tại
+### 5.3. Confirming Events Actually Exist
 
 ~~~bash
 jfr summary latency.jfr
@@ -247,25 +247,25 @@ jfr print --events jdk.GCPhasePause latency.jfr
 jfr print --events jdk.ObjectAllocationSample latency.jfr
 ~~~
 
-Trên JDK 15, **thay allocation event** bằng `jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB` đã bật. Nếu `summary` báo 0 event, không tự kết luận không có vấn đề: có thể chưa bật, chưa đủ thời gian, GC chưa xảy ra, sampling/threshold đã lọc, hoặc recording không bao phủ lúc sự cố.
+On JDK 15, **substitute the enabled allocation events**: `jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB`. If `summary` reports 0 events, do not conclude there is no issue: events might not be enabled, duration might be too short, no GC occurred, sampling/thresholds filtered them out, or the recording missed the incident window.
 
-### 5.4. Custom event có được ghi tự động không?
+### 5.4. Are Custom Events Recorded Automatically?
 
-Cần JFR bật **đúng event name** và không bị lọc bởi threshold. Với một request event:
+JFR must enable the **exact event name** and not filter it out by threshold. For a request event:
 
-- `event.begin()` bắt đầu đo duration.
-- `event.commit()` hoàn tất và ghi nếu event đang enabled và thỏa điều kiện.
-- `@Threshold("20 ms")` sẽ làm event nhanh hơn ngưỡng có thể bị loại.
-- `recording.enable(MyEvent.class).withThreshold(Duration.ZERO)` yêu cầu ghi cả event ngắn trong một recording thử nghiệm.
-- `Event.shouldCommit()` có thể giúp tránh tính những fields đắt tiền khi event không cần lưu.
+- `event.begin()` starts duration measurement.
+- `event.commit()` finishes and records if the event is enabled and meets conditions.
+- `@Threshold("20 ms")` causes events faster than the threshold to be omitted.
+- `recording.enable(MyEvent.class).withThreshold(Duration.ZERO)` requests recording even short events in a test recording.
+- `Event.shouldCommit()` helps avoid computing expensive fields when the event will not be saved.
 
-**Trong production, không nên ghi một custom event cho từng request nếu QPS rất lớn mà chưa tính overhead và volume.** Có thể áp sampling, threshold chỉ ghi request chậm, hoặc rút gọn fields theo nhu cầu.
+**In production, do not record a custom event for every request at very high QPS without accounting for overhead and volume.** Use sampling, thresholds that record only slow requests, or trimmed fields as needed.
 
-## 6. Sự kiện allocation thay đổi theo phiên bản: cách viết code bền vững
+## 6. Version-Dependent Allocation Events: Writing Resilient Code
 
-Trong Java 15, `jdk.ObjectAllocationSample` **chưa được giới thiệu**. Nếu ứng dụng yêu cầu code chạy được ở Java 15 **và** JDK mới, hãy kiểm tra event types có sẵn thay vì bật cố định tên event của JDK 16+.
+In Java 15, `jdk.ObjectAllocationSample` **had not yet been introduced**. If your application must compile/run on both Java 15 **and** newer JDKs, check available event types instead of hardcoding a JDK 16+ event name.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean hasObjectAllocationSample =
@@ -281,35 +281,35 @@ if (hasObjectAllocationSample) {
 }
 ~~~
 
-Đây là code **trong ngữ cảnh có `recording` và imports JFR**; chương trình hoàn chỉnh ở mục sau bao gồm đủ phần đó.
+This snippet is **in a context with `recording` and JFR imports**; the complete program in the next section includes everything.
 
-Không bật hai event TLAB cũ trong profile môi trường production chỉ vì muốn “có nhiều dữ liệu”, do chi phí có thể cao. JDK 16 đưa `jdk.ObjectAllocationSample` vào cấu hình mặc định/profile để hỗ trợ low-overhead allocation profiling. Ngược lại, **events TLAB chi tiết** phù hợp với việc điều tra chọn lọc ngắn hạn khi nhu cầu dữ liệu cụ thể rõ ràng.
+Do not enable the two legacy TLAB events in production profiles just to "get more data", as the overhead can be high. JDK 16 added `jdk.ObjectAllocationSample` to default/profile configurations for low-overhead allocation profiling. Conversely, **detailed TLAB events** are suited for short-term targeted investigations when that specific data is needed.
 
-### 6.1. Sample weight không phải một object byte-count chính xác
+### 6.1. Sample Weight Is Not an Exact Object Byte Count
 
-`jdk.ObjectAllocationSample` thường có `weight` là **trọng số mẫu**, giúp ước lượng phân bố allocation pressure khi tổng hợp nhiều samples. Không nên:
+`jdk.ObjectAllocationSample` typically includes `weight`, a **sample weight** used to estimate allocation pressure distribution across many samples. Do not:
 
-- Diễn giải “60 events” = chỉ có 60 objects được tạo.
-- Dùng số lượng event theo class như lượng bytes cấp phát thật.
-- Dùng sample trong 1 giây để xếp hạng p99 hay memory leak.
-- Cộng fields từ hai loại event khác semantics mà không chuẩn hóa.
-- Xem allocation samples là kết quả của retained-heap analysis.
+- Interpret "60 events" as only 60 objects created.
+- Treat per-class event counts as exact allocated bytes.
+- Use a 1-second sample to rank p99 or diagnose a memory leak.
+- Sum fields from two event types with different semantics without normalization.
+- Treat allocation samples as retained-heap analysis results.
 
-JFR cung cấp thông tin **quan sát/thống kê**, không thay thế phép đo end-to-end và phân tích vùng heap còn sống.
+JFR provides **observational/statistical** data, not a replacement for end-to-end measurement and live-heap analysis.
 
-## 7. Chương trình Java hoàn chỉnh: ghi request, GC pause và allocation vào một file JFR
+## 7. Complete Java Program: Recording Requests, GC Pauses, and Allocations in One JFR File
 
-Ví dụ sau có thể biên dịch bằng **API Java 15** và chạy trên JDK hỗ trợ JFR. Nó:
+The following example compiles using **Java 15 APIs** and runs on any JDK supporting JFR. It:
 
-1. Tạo **custom event `lesson.Request`** với ID, route, cờ cố tình sleep và số bytes **ước tính theo code demo**.
-2. Mở `Recording` với cấu hình `profile`.
-3. Bật `jdk.GCPhasePause`, custom event, và allocation event phù hợp với phiên bản JDK.
-4. Chạy **160 request mô phỏng**, mỗi request cấp phát nhiều byte arrays; 4 request cố tình sleep 12 ms để cho thấy **độ trễ có nguyên nhân không phải GC**.
-5. Dump `gc-latency-demo.jfr`.
-6. Đọc file qua `RecordingFile.readAllEvents`, đếm event, kiểm tra **giao nhau thời gian** giữa request và GC pause, rồi in số liệu.
-7. Không cố quy kết mọi request chậm là vì GC, và không in payload bí mật.
+1. Defines a **custom event `lesson.Request`** with ID, route, intentional sleep flag, and **demo-estimated** byte count.
+2. Opens a `Recording` with the `profile` configuration.
+3. Enables `jdk.GCPhasePause`, the custom event, and the allocation event matching the JDK version.
+4. Runs **160 simulated requests**, each allocating byte arrays; 4 requests intentionally sleep 12 ms to demonstrate **non-GC latency**.
+5. Dumps `gc-latency-demo.jfr`.
+6. Reads the file via `RecordingFile.readAllEvents`, counts events, checks **temporal overlap** between requests and GC pauses, and prints metrics.
+7. Avoids attributing every slow request to GC, and logs no sensitive payloads.
 
-### 7.1. Mã `JfrGcLatencyDemo.java`
+### 7.1. `JfrGcLatencyDemo.java` Code
 
 ~~~java
 import java.nio.file.Files;
@@ -468,22 +468,22 @@ public final class JfrGcLatencyDemo {
 }
 ~~~
 
-### 7.2. Cách biên dịch và chạy
+### 7.2. Compile and Run
 
-Từ thư mục có file nguồn:
+From the directory containing the source file:
 
 ~~~bash
 javac --release 15 -encoding UTF-8 JfrGcLatencyDemo.java
 java -Xms64m -Xmx64m -XX:+UseG1GC JfrGcLatencyDemo gc-latency-demo.jfr
 ~~~
 
-**`--release 15`** giúp kiểm tra mã chỉ dùng API/ngôn ngữ hỗ trợ Java 15. JFR thuộc module chuẩn `jdk.jfr` trong JDK, không cần Maven dependency.
+**`--release 15`** verifies the code uses only APIs and language features supported in Java 15. JFR belongs to the standard `jdk.jfr` module in the JDK; no Maven dependency is required.
 
-Heap 64 MiB được chọn **riêng cho demo** để tạo áp lực allocation/GC trong thời gian ngắn; không có ý nghĩa tuning production. Nếu runtime cụ thể không hỗ trợ JFR hoặc ghi file, cần bật module/cấu hình phù hợp và quyền ghi filesystem.
+The 64 MiB heap is chosen **specifically for the demo** to generate allocation/GC pressure in a short time; it has no production tuning meaning. If a specific runtime lacks JFR or file write support, enable the appropriate module/configuration and filesystem write permissions.
 
-### 7.3. Output thực tế đã kiểm thử
+### 7.3. Tested Actual Output
 
-Chạy trên **JDK 24 Azul Zulu**, compiler `--release 15`, với G1 và heap 64 MiB:
+Run on **JDK 24 Azul Zulu**, `--release 15` compiler, with G1 and 64 MiB heap:
 
 ~~~text
 allocationMode=sample
@@ -497,15 +497,15 @@ slowestRequestMs=13
 correlationInvariant=true
 ~~~
 
-Các số `gcPauseEvents`, `allocationSampleEvents`, `requestsOverlappingGcPause` và `slowestRequestMs` **không cố định**; chúng phụ thuộc JDK, CPU, JIT, GC, OS, sampling và tình trạng máy. Chúng là stdout của một lần kiểm thử thực, không phải “expected output” bất biến.
+The numbers `gcPauseEvents`, `allocationSampleEvents`, `requestsOverlappingGcPause`, and `slowestRequestMs` are **not fixed**; they depend on JDK, CPU, JIT, GC, OS, sampling, and machine state. They are stdout from one real test run, not an invariant "expected output".
 
-Trong lần thử đó, chạy:
+In that run, executing:
 
 ~~~bash
 jfr summary gc-latency-demo.jfr
 ~~~
 
-xác nhận recording chứa:
+confirmed the recording contained:
 
 ~~~text
 lesson.Request                     160 events
@@ -514,187 +514,187 @@ jdk.GCPhasePause                    11 events
 jdk.GarbageCollection               11 events
 ~~~
 
-Đây là **bản tóm tắt đã lược các cột size**, không phải toàn bộ output của lệnh `jfr summary`. Nếu dùng JDK 15, `allocationMode=tlab` và tên allocation events có thể khác; số lượng mẫu sẽ khác.
+This is an **abbreviated summary omitting size columns**, not the full `jfr summary` command output. On JDK 15, `allocationMode=tlab` and the allocation event names will differ; sample counts will also differ.
 
-### 7.4. Giải thích output
+### 7.4. Explaining the Output
 
-- `requestEvents=160`: 160 custom events đã được commit, chứng minh thao tác đo request có dữ liệu.
-- `intentionalDelays=4`: request IDs 0, 40, 80, 120 đã gọi `Thread.sleep(12)`; vì vậy **có nguyên nhân chậm không liên quan GC** trong demo.
-- `gcPauseEvents=11`: recording chứa 11 sự kiện `jdk.GCPhasePause`, không có nghĩa tất cả 11 pauses là nguyên nhân của request chậm.
-- `allocationSampleEvents=60`: có 60 **allocation samples**, không phải ứng dụng chỉ cấp phát 60 objects.
-- `requestsOverlappingGcPause=11`: 11 request intervals giao với ít nhất một GC pause. **Giao nhau không đồng nghĩa bị GC chi phối toàn bộ duration**.
-- `slowestRequestMs=13`: duration làm tròn xuống millisecond của request chậm nhất trong một lần thử.
-- `correlationInvariant=true`: số request giao với pause không vượt tổng số request — chỉ là sanity check.
+- `requestEvents=160`: 160 custom events were committed, proving request instrumentation produced data.
+- `intentionalDelays=4`: request IDs 0, 40, 80, 120 called `Thread.sleep(12)`; thus **non-GC slowness** exists in the demo.
+- `gcPauseEvents=11`: the recording contains 11 `jdk.GCPhasePause` events, which does not mean all 11 pauses caused slow requests.
+- `allocationSampleEvents=60`: 60 **allocation samples** were captured, not that the app allocated only 60 objects.
+- `requestsOverlappingGcPause=11`: 11 request intervals overlapped at least one GC pause. **Overlap does not mean GC dominated the entire duration**.
+- `slowestRequestMs=13`: floor-rounded millisecond duration of the slowest request in one run.
+- `correlationInvariant=true`: overlapping request count does not exceed total requests—simply a sanity check.
 
-Field `allocatedBytes` trong custom event được cộng từ độ dài mảng do **demo chủ động tạo**, không phải phép đo memory chính xác của JFR, không tính toàn bộ overhead/đối tượng khác, và không dùng thay `jdk.ObjectAllocationSample.weight`.
+The `allocatedBytes` field in the custom event sums array lengths **explicitly created by the demo**; it is not an exact JFR memory measurement, omits headers and other objects, and does not replace `jdk.ObjectAllocationSample.weight`.
 
-### 7.5. Tránh dùng `readAllEvents` cho recording quá lớn
+### 7.5. Avoid `readAllEvents` for Very Large Recordings
 
-`RecordingFile.readAllEvents(file)` tải **toàn bộ events vào memory**, phù hợp với file demo nhỏ. Với production recordings lớn, nên dùng `RecordingFile` đọc tuần tự hoặc công cụ phân tích/streaming thích hợp, giới hạn time range, tránh OOM trong công cụ phân tích.
+`RecordingFile.readAllEvents(file)` loads **all events into memory**, which works for small demo files. For large production recordings, stream events sequentially using `RecordingFile` or dedicated analysis tools, restrict the time range, and avoid OOM in the analysis tool.
 
-Trong ứng dụng thật, không tự duyệt mỗi request × mọi GC pause khi lượng event rất lớn (thuật toán demo có thể gần `O(R×G)`). Có thể sắp xếp events theo thời gian và dùng sweep-line hoặc interval indexing để tính giao nhau hiệu quả.
+In real applications, do not loop over every request × every GC pause when event counts are large (the demo's algorithm can approach `O(R×G)`). Sort events by time and use a sweep-line or interval index to compute overlaps efficiently.
 
-## 8. Phân tích qua JDK Mission Control (JMC)
+## 8. Analysis via JDK Mission Control (JMC)
 
-JMC giúp điều tra **trên cùng timeline**, thay vì tự đọc hàng nghìn dòng `jfr print`.
+JMC makes it easy to investigate **on a unified timeline**, rather than manually reading thousands of lines of `jfr print`.
 
-Một quy trình:
+A workflow:
 
-1. Mở file `.jfr` trong phiên bản JMC hỗ trợ các sự kiện của JDK đã ghi.
-2. Xem **GC pauses/GC activity** theo thời gian; đánh dấu cửa sổ có pause dài.
-3. Xem **Memory/Allocations**: loại object và call stacks có nhiều allocation samples (và trọng số nếu có).
-4. Xem **Threads/CPU/Locking/I/O** để tìm contention hoặc hoạt động CPU dài.
-5. Tìm **custom event `lesson.Request`** theo route/ID/duration.
-6. Giới hạn cùng một **time range** và đối chiếu các sự kiện; xác định giả thuyết.
-7. Kiểm chứng bằng traces ứng dụng, metrics và một phép thử tối ưu có kiểm soát.
+1. Open the `.jfr` file in a JMC version supporting the recorded JDK's events.
+2. Inspect **GC pauses/GC activity** over time; mark windows with long pauses.
+3. Inspect **Memory/Allocations**: object types and call stacks with high allocation samples (and weights if available).
+4. Inspect **Threads/CPU/Locking/I/O** to spot contention or long CPU work.
+5. Find **custom `lesson.Request` events** by route/ID/duration.
+6. Restrict to the same **time range** and cross-reference events; form a hypothesis.
+7. Verify with application traces, metrics, and a controlled optimization test.
 
-Một số phiên bản JMC cũ không hiểu `jdk.ObjectAllocationSample` vì event được thêm từ JDK 16. **Hãy dùng phiên bản JMC phù hợp với JDK hiện đại**, không ép hệ thống ghi TLAB events nặng chỉ để tương thích một JMC không còn phù hợp.
+Older JMC versions do not understand `jdk.ObjectAllocationSample` because the event was added in JDK 16. **Use a JMC version compatible with modern JDKs**, rather than forcing systems to record heavy TLAB events just to match an outdated JMC.
 
-## 9. Một ca phân tích đúng và một ca kết luận sai
+## 9. A Sound Analysis Case vs. a Flawed Conclusion Case
 
-### 9.1. Kết luận sai
+### 9.1. Flawed Conclusion
 
-> “JFR báo có 20 GC pauses trong lúc p99 request tăng, vì vậy toàn bộ 200 ms đều là lỗi GC.”
+> "JFR reports 20 GC pauses while request p99 spiked, so all 200 ms are GC's fault."
 
-Vì sao sai:
+Why it is wrong:
 
-- Không biết từng pause dài bao nhiêu.
-- Không biết những request chậm cụ thể có chồng pause không.
-- Có thể database hoặc queue là nguyên nhân chính.
-- Một thời điểm có allocation burst có thể là **triệu chứng** của tải tăng, không phải nguồn gốc duy nhất.
-- JFR allocation samples là mẫu, không phải toàn bộ mọi allocation.
+- Pause durations are unknown.
+- Whether those specific slow requests overlapped pauses is unknown.
+- The database or queueing could be the primary cause.
+- An allocation burst can be a **symptom** of increased load, not the sole root cause.
+- JFR allocation samples are samples, not all allocations.
 
-### 9.2. Kết luận có căn cứ hơn
+### 9.2. Better-Supported Conclusion
 
-> “Trong cửa sổ 13:00–13:05, p99 request tăng từ 40 ms lên 75 ms. Custom request events cho thấy những requests chậm giao với nhiều `GCPhasePause` có duration 10–25 ms. Allocation samples cùng cửa sổ tập trung ở code JSON serialization. Sau khi giảm allocations và chạy lại cùng tải, tổng pause time và request p99 cùng giảm, trong khi CPU/RSS/error không tăng.”
+> "In the 13:00–13:05 window, request p99 rose from 40 ms to 75 ms. Custom request events show slow requests overlapped multiple `GCPhasePause` events of 10–25 ms. Allocation samples in the same window concentrated in JSON serialization code. After reducing allocations and re-running the same load, total pause time and request p99 both dropped, with no increase in CPU/RSS/errors."
 
-Kết luận này vẫn phải được thử lặp và phân biệt correlation với causation, nhưng ít nhất nó có **chuỗi bằng chứng và kiểm chứng trước–sau**.
+This conclusion still requires repeat testing and distinguishing correlation from causation, yet at least it has an **evidence chain and before–after verification**.
 
-Các số trong ví dụ trên là **giả định để học cách viết báo cáo**, không phải đo từ chương trình ở mục 7.
+The numbers in the example above are **hypothetical for learning report writing**, not measured from the program in Section 7.
 
-## 10. Các rủi ro khi thu JFR trên môi trường thật
+## 10. Risks When Capturing JFR in Production
 
-### 10.1. Recording có thể chứa thông tin nhạy cảm
+### 10.1. Recordings May Contain Sensitive Information
 
-Stack traces, process arguments, class names, thread names, socket endpoints và custom fields có thể chứa dữ liệu cần bảo vệ. Đừng ghi raw token, password, nội dung request/response nhạy cảm hoặc identifier định danh cá nhân vào custom event khi không thực sự cần.
+Stack traces, process arguments, class names, thread names, socket endpoints, and custom fields may hold protected data. Do not record raw tokens, passwords, sensitive request/response payloads, or personally identifiable IDs in custom events unless strictly necessary.
 
-Áp dụng access control và retention cho file `.jfr`; không đưa recording của production lên nguồn công khai nếu chưa rà soát.
+Enforce access control and retention policies on `.jfr` files; do not share production recordings publicly without review.
 
-### 10.2. Sampling, thresholds và missing events
+### 10.2. Sampling, Thresholds, and Missing Events
 
-Một recording không có `jdk.GCPhasePause` có thể do:
+A recording lacking `jdk.GCPhasePause` may happen because:
 
-- Không có GC pause trong cửa sổ.
-- Event chưa enabled hoặc threshold lọc.
-- Recording bắt đầu/kết thúc lệch sự cố.
-- Collector và JDK tạo events với tần suất khác mong đợi.
-- File bị cắt/mất dữ liệu hoặc tool phân tích không hiểu event.
+- No GC pause occurred during the window.
+- The event was disabled or filtered by threshold.
+- The recording started/ended outside the incident.
+- The collector and JDK produce events at unexpected rates.
+- The file was truncated/corrupted or the analysis tool does not recognize the event.
 
-Allocation samples không có đủ chưa chắc do ứng dụng không cấp phát. Cần xem event configuration, thời gian ghi và `jfr summary`.
+Too few allocation samples does not necessarily mean the application allocates nothing. Check event configuration, recording duration, and `jfr summary`.
 
-### 10.3. Không vô tình thêm một GC để “đo GC”
+### 10.3. Do Not Accidentally Trigger a GC to "Measure GC"
 
-Một số thao tác heap statistics/old-object analysis hoặc `System.gc()` có thể **tạo thêm GC**. Nếu muốn ghi hành vi tự nhiên của ứng dụng, không bật tính năng khiến heap collection bị cưỡng bức mà không ghi rõ.
+Certain heap statistics/old-object analyses or `System.gc()` can **trigger extra GCs**. When recording natural application behavior, do not enable features that force heap collections without explicitly noting it.
 
-Cũng không bật allocation tracing quá chi tiết lâu dài nếu overhead chưa được đánh giá. Nên ưu tiên sampling hiện hành với JDK 16+; trên Java 15, dùng TLAB events **có chọn lọc** và quan sát overhead.
+Similarly, avoid enabling overly detailed allocation tracing long-term without evaluating overhead. Prefer modern sampling on JDK 16+; on Java 15, use TLAB events **selectively** and monitor overhead.
 
-### 10.4. Tính đại diện của khoảng ghi
+### 10.4. Representativeness of the Recording Window
 
-Một recording vài giây là đủ để kiểm tra code demo, **không đủ** để kết luận tail-latency SLO production. Cần:
+A few-second recording suffices to test demo code, **not** to establish production tail-latency SLOs. You need:
 
-- Warm-up, steady state và burst load.
-- Đủ mẫu p99/p99.9; số lượng request và pauses kèm thời gian đo.
-- Cùng JDK/hardware/container và workload khi so sánh trước–sau.
-- Nhiều lần chạy; tránh chọn run đẹp nhất.
-- Tương quan với CPU, RSS, GC log và traces.
-- Kiểm tra khoảng clock skew nếu ghép nhiều máy.
+- Warm-up, steady state, and burst load.
+- Sufficient p99/p99.9 samples; request and pause counts alongside measurement duration.
+- Identical JDK/hardware/container and workload in before–after comparisons.
+- Multiple runs; avoid picking the best run.
+- Correlation with CPU, RSS, GC logs, and traces.
+- Checking clock skew when combining multiple machines.
 
-## 11. Checklist điều tra GC, allocation và application latency
+## 11. Checklist for Investigating GC, Allocation, and Application Latency
 
-1. **Định nghĩa SLO**: p99/p99.9 request bao nhiêu ms, tại throughput nào, error budget nào?
-2. **Ghi đúng vòng đời request**: custom JFR event hoặc traces có start/end rõ, route/trace ID không nhạy cảm.
-3. **Kiểm tra JDK version và JFR event types**: JDK 15 TLAB events, JDK 16+ `jdk.ObjectAllocationSample`.
-4. **Thu recording có thời gian bao phủ sự cố**: `default` hoặc `profile` theo mục đích và overhead budget.
-5. **`jfr summary` trước**: kiểm tra các nhóm event có xuất hiện hay không.
-6. **Đọc GC pause events**: histogram, p99, max và tổng pause; không đánh đồng với concurrent cycle.
-7. **Tìm request events giao với pauses**: cùng timeline, tính duration phần giao thay vì chỉ đếm GC cycles.
-8. **Phân tích allocation samples**: class, thread, stack và `weight`; không coi samples là retained heap.
-9. **Kiểm tra nguyên nhân cạnh tranh**: CPU, queues, contention, I/O, database/network.
-10. **Đề xuất và thử một thay đổi**: giảm allocation hotspot, đổi cache/lifetime, điều chỉnh heap hoặc collector khi có căn cứ.
-11. **Benchmark lại**: latency, throughput, error, CPU/RSS và GC pauses đều phải đạt mục tiêu.
-12. **Bảo vệ recording**: giới hạn sensitive fields, quyền truy cập, retention và chi phí ghi/đọc.
+1. **Define SLOs**: how many ms for request p99/p99.9, at what throughput, with what error budget?
+2. **Record the true request lifecycle**: custom JFR event or traces with clear start/end and non-sensitive route/trace IDs.
+3. **Check JDK version and JFR event types**: JDK 15 TLAB events, JDK 16+ `jdk.ObjectAllocationSample`.
+4. **Capture a recording covering the incident**: `default` or `profile` per goal and overhead budget.
+5. **`jfr summary` first**: verify whether target event groups appear.
+6. **Read GC pause events**: histogram, p99, max, and sum of pauses; do not equate with concurrent cycles.
+7. **Find request events overlapping pauses**: on the same timeline, compute overlap duration rather than just counting GC cycles.
+8. **Analyze allocation samples**: class, thread, stack, and `weight`; do not treat samples as retained heap.
+9. **Check competing causes**: CPU, queues, contention, I/O, database/network.
+10. **Propose and test one change**: reduce allocation hotspots, adjust cache/lifetime, or tune heap/collector when justified.
+11. **Re-benchmark**: latency, throughput, errors, CPU/RSS, and GC pauses must all meet targets.
+12. **Protect recordings**: limit sensitive fields, enforce access controls, retention, and recording/reading cost.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why it is wrong | Correct practice |
 | --- | --- | --- |
-| Xem `jdk.GarbageCollection.duration` là STW pause. | Chu kỳ có concurrent phases. | Dùng `jdk.GCPhasePause` và phân tích GC-specific pauses. |
-| Xem `ObjectAllocationSample` là toàn bộ allocations. | Đây là samples, có weight và sampling bias. | Phân tích phân bố/áp lực theo weight, ghi rõ sample policy. |
-| Bật `jdk.ObjectAllocationSample` trên Java 15 rồi giả định có dữ liệu. | Event xuất hiện từ JDK 16. | Dùng TLAB events trên JDK 15 nếu cần, kiểm soát overhead. |
-| Coi số mẫu allocation như live heap hoặc memory leak. | Allocation rate và object retention khác nhau. | Điều tra live heap/retained data riêng. |
-| Không ghi custom events cho request. | JFR không tự biết boundary nghiệp vụ tùy biến. | Tạo `Event` đo operation đúng ranh giới SLO. |
-| Tự suy timestamp trùng nhau nghĩa GC gây toàn bộ request delay. | Overlap không phải causation. | Tính giao nhau, phân tích các hoạt động khác, test giả thuyết. |
-| Ghi event mọi request ở QPS cao không cân nhắc overhead. | Event volume lớn có thể gây overhead và file lớn. | Dùng threshold/sampling/fields vừa đủ. |
-| Chỉ đo p99 operation nội bộ thay cho p99 HTTP. | Đường đo chưa bao gồm toàn bộ request. | Instrument ở ranh giới end-to-end. |
-| Không ghi event trước khi bắt đầu ghi JFR. | Không có event để phân tích. | Start JFR trước workload/sự cố; kiểm tra summary. |
-| Dùng `readAllEvents` với file vài GB. | Tốn heap của công cụ phân tích. | Đọc tuần tự/stream hoặc dùng JMC. |
-| Bật heap dump/forced GC ngay khi benchmark. | Có thể thay đổi chính hành vi GC cần đo. | Ghi tự nhiên, tránh kích GC nhân tạo. |
-| Không kiểm tra clock sync giữa nhiều JVM. | Timeline ghép lệch sẽ tạo correlation sai. | Đồng bộ giờ và dùng trace IDs/context. |
-| Log raw tokens/passwords trong event. | File .jfr có thể làm lộ bí mật. | Giảm fields, scrub dữ liệu, bảo vệ file. |
-| Chọn GC chỉ dựa vào pause thấp. | CPU, RSS, throughput hay p99 application có thể xấu hơn. | So sánh tất cả SLO và resource budgets. |
+| Treating `jdk.GarbageCollection.duration` as STW pause. | Cycles include concurrent phases. | Use `jdk.GCPhasePause` and analyze GC-specific pauses. |
+| Treating `ObjectAllocationSample` as all allocations. | These are samples with weights and sampling bias. | Analyze distribution/pressure by weight; state sampling policy. |
+| Enabling `jdk.ObjectAllocationSample` on Java 15 expecting data. | Event was introduced in JDK 16. | Use TLAB events on JDK 15 if needed, monitoring overhead. |
+| Treating allocation sample counts as live heap or a memory leak. | Allocation rate differs from object retention. | Investigate live heap/retained data separately. |
+| Not recording custom events for requests. | JFR does not know custom business boundaries. | Create an `Event` measuring operations at the exact SLO boundary. |
+| Assuming overlapping timestamps mean GC caused the entire request delay. | Overlap is not causation. | Compute overlap, inspect other activity, test hypotheses. |
+| Recording an event on every request at high QPS without checking overhead. | High event volume causes overhead and huge files. | Use thresholds, sampling, and minimal fields. |
+| Measuring internal operation p99 instead of HTTP p99. | Path excludes part of the request. | Instrument at the end-to-end boundary. |
+| Not enabling events before starting JFR. | No events to analyze. | Start JFR before workload/incident; inspect summary. |
+| Calling `readAllEvents` on multi-GB files. | Exhausts analysis tool heap. | Stream sequentially or use JMC. |
+| Enabling heap dump/forced GC during a benchmark. | Alters the very GC behavior being measured. | Record naturally; avoid artificial GC triggers. |
+| Ignoring clock sync across multiple JVMs. | Misaligned timelines yield false correlations. | Synchronize clocks and use trace IDs/context. |
+| Logging raw tokens/passwords in events. | `.jfr` files can leak secrets. | Minimize fields, scrub data, secure files. |
+| Choosing a GC based solely on low pauses. | CPU, RSS, throughput, or app p99 may worsen. | Compare all SLOs and resource budgets. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một `jdk.GarbageCollection` có `duration=100 ms`. Có thể kết luận ứng dụng dừng 100 ms không?
+**Question 1.** A `jdk.GarbageCollection` event has `duration=100 ms`. Can we conclude the application paused for 100 ms?
 
-**Đáp án:** Không. Chu kỳ có thể chạy phần lớn concurrent. Phải xem các `jdk.GCPhasePause` events thực tế để đo STW.
+**Answer:** No. The cycle may run largely concurrently. Inspect actual `jdk.GCPhasePause` events to measure STW pauses.
 
-**Câu 2.** JDK 15 có `jdk.ObjectAllocationSample` chưa?
+**Question 2.** Does JDK 15 have `jdk.ObjectAllocationSample`?
 
-**Đáp án:** Chưa. Event này được giới thiệu từ **JDK 16**. Java 15 có các event TLAB (`jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB`), cần bật với nhận thức về overhead.
+**Answer:** No. This event was introduced in **JDK 16**. Java 15 has TLAB events (`jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB`), which require enabling with awareness of overhead.
 
-**Câu 3.** Tại sao cần custom `lesson.Request` event?
+**Question 3.** Why is a custom `lesson.Request` event needed?
 
-**Đáp án:** Vì JVM không tự biết operation nào tương ứng với request/transaction của ứng dụng. Custom event cung cấp ranh giới start/end và metadata để ghép cùng timeline GC.
+**Answer:** Because the JVM does not automatically know which operation corresponds to an application request/transaction. A custom event supplies start/end boundaries and metadata to correlate with the GC timeline.
 
-**Câu 4.** Một request 200 ms giao với GC pause 3 ms. Có được tuyên bố GC là nguyên nhân của toàn bộ 200 ms không?
+**Question 4.** A 200 ms request overlaps a 3 ms GC pause. Can we claim GC caused the entire 200 ms?
 
-**Đáp án:** Không. Có overlap nhưng pause chỉ chiếm một phần nhỏ; phải kiểm tra thread state, I/O, locks, queue và các yếu tố khác.
+**Answer:** No. Overlap exists, yet the pause accounts for only a small fraction; inspect thread states, I/O, locks, queues, and other factors.
 
-**Câu 5.** Có 100 `ObjectAllocationSample` events, nghĩa là ứng dụng tạo đúng 100 objects?
+**Question 5.** There are 100 `ObjectAllocationSample` events—does that mean the application created exactly 100 objects?
 
-**Đáp án:** Không. Đây là samples. Để ước lượng allocation pressure cần cân nhắc weight, sampling và đầy đủ thời gian đo.
+**Answer:** No. These are samples. Estimating allocation pressure requires accounting for weight, sampling, and sufficient measurement duration.
 
-**Câu 6.** `Event.commit()` của JFR có tự bảo đảm request được commit ở database không?
+**Question 6.** Does JFR's `Event.commit()` ensure the request is committed in the database?
 
-**Đáp án:** Không. Nó chỉ kết thúc/ghi một **event đo lường JFR**, không liên quan đến transaction nghiệp vụ.
+**Answer:** No. It only finishes and records a **JFR measurement event**, unrelated to business transactions.
 
-**Câu 7.** Có thể dùng JFR recording ngắn 2 giây để chọn GC cho production không?
+**Question 7.** Can a short 2-second JFR recording be used to select a production GC?
 
-**Đáp án:** Không. Demo ngắn chỉ xác minh code/công cụ. Cần workload thực, đủ sample, nhiều lần chạy, GC pause/latency/throughput/CPU/RSS và SLO.
+**Answer:** No. Short demos only verify code/tooling. You need realistic workloads, sufficient samples, multiple runs, GC pause/latency/throughput/CPU/RSS, and SLO evaluation.
 
-**Câu 8.** Nếu `jfr summary` không thấy allocation events thì ứng dụng chắc chắn không tạo objects?
+**Question 8.** If `jfr summary` shows no allocation events, does that mean the application definitely created no objects?
 
-**Đáp án:** Không. Có thể do events chưa bật, threshold/sampling, phiên bản JDK hoặc khoảng ghi không phù hợp. Kiểm tra cấu hình và dữ liệu khác.
+**Answer:** No. Events may be disabled, filtered by threshold/sampling, differ by JDK version, or fall outside the recording window. Check configuration and other telemetry.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **JFR cho phép đặt GC, allocation và custom application events lên cùng timeline.**
-- **GC pause khác concurrent GC cycle**, và **request latency khác GC pause**; phải đo đúng.
-- **JDK 16+ dùng `jdk.ObjectAllocationSample`** cho allocation profiling hiện đại; **Java 15** dùng TLAB events khi được cấu hình, với overhead cần cân nhắc.
-- **Custom `jdk.jfr.Event`** cho request giúp xác định start/end và dữ liệu ràng buộc; đừng ghi bí mật vào event.
-- **Overlap thời gian không tự chứng minh nguyên nhân**; phải kiểm tra duration, stack, thread, I/O và test giả thuyết.
-- **`jfr summary`, `jfr print`, JFR API và JMC** là các công cụ hiện hành để kiểm chứng và phân tích.
-- **Một recording ngắn không thay benchmark production**; đo SLO end-to-end, throughput, errors, CPU, RSS và GC pause trong cùng điều kiện.
-- **JFR recordings là dữ liệu cần bảo vệ** vì có thể chứa các thông tin vận hành nhạy cảm.
+- **JFR puts GC, allocation, and custom application events on the same timeline.**
+- **GC pauses differ from concurrent GC cycles**, and **request latency differs from GC pauses**; measure each properly.
+- **JDK 16+ uses `jdk.ObjectAllocationSample`** for modern allocation profiling; **Java 15** uses TLAB events when configured, with overhead considerations.
+- **Custom `jdk.jfr.Event`** for requests defines start/end boundaries and correlation metadata; never store secrets in events.
+- **Temporal overlap does not prove causation**; inspect duration, stacks, threads, I/O, and test hypotheses.
+- **`jfr summary`, `jfr print`, the JFR API, and JMC** are current tools for verification and analysis.
+- **A short recording does not replace production benchmarking**; measure end-to-end SLOs, throughput, errors, CPU, RSS, and GC pauses under controlled conditions.
+- **JFR recordings are sensitive operational data** that must be protected.
 
-### Tài liệu còn áp dụng
+### Applicable References
 
 - [Oracle Java 15 – JFR package `jdk.jfr`](https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/package-summary.html): custom events, annotations, settings, lifecycle.
-- [Oracle Java 15 – `Recording`](https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/Recording.html): cấu hình, bắt đầu, stop và dump recording.
-- [Oracle Java 15 – `RecordingFile`](https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc sự kiện từ tệp JFR.
-- [Oracle JDK 26 – Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): GC pause, allocation và phân tích JFR.
-- [Oracle JDK 16 Release Notes – ObjectAllocationSample](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): sự kiện `jdk.ObjectAllocationSample` mới được đưa vào ở JDK 16.
-- [dev.java – Configure JFR](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): `default.jfc`, `profile.jfc`, settings và các tùy chọn JFR hiện hành.
-- [OpenJDK Java Flight Recorder](https://openjdk.org/jeps/328): nền tảng JFR trong OpenJDK.
-- [Eclipse JDK Mission Control](https://projects.eclipse.org/projects/adoptium.jmc): JMC để phân tích JFR recordings theo timeline.
+- [Oracle Java 15 – `Recording`](https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/Recording.html): configuring, starting, stopping, and dumping recordings.
+- [Oracle Java 15 – `RecordingFile`](https://docs.oracle.com/en/java/javase/15/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading events from JFR files.
+- [Oracle JDK 26 – Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): GC pauses, allocations, and JFR analysis.
+- [Oracle JDK 16 Release Notes – ObjectAllocationSample](https://www.oracle.com/java/technologies/javase/16-relnote-issues.html): `jdk.ObjectAllocationSample` event introduced in JDK 16.
+- [dev.java – Configure JFR](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/): `default.jfc`, `profile.jfc`, settings, and current JFR options.
+- [OpenJDK Java Flight Recorder](https://openjdk.org/jeps/328): JFR foundation in OpenJDK.
+- [Eclipse JDK Mission Control](https://projects.eclipse.org/projects/adoptium.jmc): JMC for timeline analysis of JFR recordings.

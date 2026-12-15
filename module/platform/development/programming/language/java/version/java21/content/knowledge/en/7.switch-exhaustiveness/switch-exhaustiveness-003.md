@@ -1,18 +1,18 @@
-# Bao phủ sealed hierarchy mà không che mất biến thể chưa xử lý
+# Covering a sealed hierarchy without masking unhandled variants
 
-Với Java 21, trình biên dịch có thể kiểm tra một pattern switch đã xử lý hết các kiểu có thể xuất hiện trong một sealed hierarchy hay chưa. Nếu liệt kê rõ các biến thể được phép, khi hierarchy bổ sung một biến thể mới, switch liên quan sẽ cần được cập nhật lúc biên dịch lại. Cơ chế này giúp thay đổi mô hình dữ liệu được phát hiện sớm.
+With Java 21, the compiler can check whether a pattern `switch` handles all types that can appear in a sealed hierarchy. If the permitted variants are explicitly listed, when the hierarchy adds a new variant, the related `switch` will need to be updated upon recompilation. This mechanism helps catch data model changes early.
 
-Một nhánh **default** có thể làm mất lợi ích đó vì nó nhận mọi kiểu còn lại. Khi mục tiêu là buộc mã xử lý từng biến thể của một hierarchy đóng, hãy để compiler kiểm tra type coverage và liệt kê các nhánh cần thiết. Nếu một nhánh được thiết kế để mở rộng tự do, hãy thể hiện rõ bằng một kiểu **non-sealed** và pattern tương ứng.
+A **default** branch can defeat that benefit because it accepts every remaining type. When the goal is to force code to handle each variant of a closed hierarchy, let the compiler check type coverage and list the required branches. If a branch is designed to be freely extensible, express that explicitly with a **non-sealed** type and a corresponding pattern.
 
-## 1. Sealed hierarchy tạo ra tập kiểu có thể dự đoán
+## 1. Sealed hierarchies create a predictable set of types
 
-Một sealed class hoặc sealed interface giới hạn các kiểu được phép kế thừa hoặc triển khai trực tiếp thông qua danh sách **permits**. Mỗi kiểu con trực tiếp phải khai báo một trong ba trạng thái:
+A sealed class or sealed interface restricts which types may directly extend or implement it via a **permits** list. Each direct subtype must declare one of three modifiers:
 
-- **final**: không cho phép kiểu khác kế thừa tiếp.
-- **sealed**: tiếp tục giới hạn các kiểu con trực tiếp của nó.
-- **non-sealed**: mở nhánh đó để các kiểu khác có thể kế thừa hoặc triển khai.
+- **final**: does not allow other types to inherit from it further.
+- **sealed**: continues restricting its own direct subtypes.
+- **non-sealed**: opens that branch so other types can extend or implement it.
 
-Record là implicitly final, nên có thể là một permitted subtype mà không cần ghi từ khóa final.
+A record is implicitly final, so it can be a permitted subtype without writing the `final` keyword.
 
 ~~~java
 sealed interface Payment permits CashPayment, CardPayment {
@@ -25,11 +25,11 @@ record CardPayment(String lastFourDigits) implements Payment {
 }
 ~~~
 
-Trong ví dụ, Payment chỉ có hai kiểu triển khai trực tiếp là CashPayment và CardPayment. Cả hai record đều final ngầm định, vì vậy không thể có một lớp con khác của chúng. Khi selector của switch có kiểu Payment, compiler có đủ thông tin để xác định hai nhánh kiểu này bao phủ hierarchy hiện tại.
+In the example, `Payment` has only two direct implementing types: `CashPayment` and `CardPayment`. Both records are implicitly final, so they cannot have further subclasses. When the `switch` selector has type `Payment`, the compiler has enough information to determine that these two type branches cover the current hierarchy.
 
-## 2. Liệt kê từng biến thể để switch exhaustive
+## 2. Listing each variant to make the switch exhaustive
 
-Switch expression phải exhaustive: mọi giá trị không-null có thể có phải thuộc ít nhất một nhãn case. Mỗi nhánh của switch expression cũng phải tạo ra một giá trị hoặc kết thúc bằng việc ném exception. Pattern switch statement trong Java 21 cũng phải exhaustive khi dùng pattern label hoặc nhãn null.
+A switch expression must be exhaustive: every possible non-null value must belong to at least one `case` label. Each branch of a switch expression must also produce a value or terminate by throwing an exception. A pattern switch statement in Java 21 must likewise be exhaustive when using pattern labels or a `null` label.
 
 ~~~java
 sealed interface Payment permits CashPayment, CardPayment {
@@ -45,39 +45,39 @@ class PaymentDescription {
     static String describe(Payment payment) {
         return switch (payment) {
             case CashPayment cash ->
-                    "Tiền mặt: " + cash.amount();
+                    "Cash: " + cash.amount();
             case CardPayment card ->
-                    "Thẻ: **** " + card.lastFourDigits();
-            case null -> "Không có thông tin thanh toán";
+                    "Card: **** " + card.lastFourDigits();
+            case null -> "No payment information";
         };
     }
 }
 ~~~
 
-Compiler xác định CashPayment và CardPayment là toàn bộ các kiểu triển khai hợp lệ của Payment, nên không cần một nhánh default. Mỗi pattern có thể truy cập component hoặc phương thức của kiểu cụ thể mà không cần ép kiểu.
+The compiler determines that `CashPayment` and `CardPayment` are all the valid implementing types of `Payment`, so no `default` branch is needed. Each pattern can access the components or methods of the specific type without casting.
 
-Nhãn **case null** xử lý trường hợp selector là null. Null là trường hợp riêng: pattern kiểu như **case CashPayment cash** không khớp null. Nếu không khai báo case null, switch nhận null sẽ ném NullPointerException. Nhánh null không thay thế cho bất kỳ permitted subtype nào và cũng không làm một subtype bị bỏ sót trở nên exhaustive.
+The **case null** label handles the case where the selector is `null`. Null is a separate case: a type pattern such as **case CashPayment cash** does not match `null`. If `case null` is not declared, a `switch` receiving `null` throws `NullPointerException`. The `null` branch does not substitute for any permitted subtype and does not make an omitted subtype exhaustive.
 
-Pattern switch statement cũng có thể liệt kê đầy đủ các biến thể:
+A pattern switch statement can also list all variants completely:
 
 ~~~java
 class PaymentAudit {
     static void audit(Payment payment) {
         switch (payment) {
             case CashPayment cash ->
-                    System.out.println("Đã nhận tiền mặt " + cash.amount());
+                    System.out.println("Received cash " + cash.amount());
             case CardPayment card ->
-                    System.out.println("Đã nhận thẻ " + card.lastFourDigits());
+                    System.out.println("Received card " + card.lastFourDigits());
             case null ->
-                    System.out.println("Không có dữ liệu thanh toán");
+                    System.out.println("No payment data");
         }
     }
 }
 ~~~
 
-## 3. Sealed hierarchy lồng nhau được kiểm tra đệ quy
+## 3. Nested sealed hierarchies are checked recursively
 
-Một permitted subtype có thể tiếp tục là sealed interface hoặc sealed class. Khi đó, compiler có thể đi qua các nhánh sealed lồng nhau để xác định các kiểu cuối cùng cần được bao phủ.
+A permitted subtype can itself be a sealed interface or sealed class. In that case, the compiler can traverse the nested sealed branches to determine the leaf types that must be covered.
 
 ~~~java
 sealed interface Payment
@@ -103,25 +103,25 @@ record BankTransferPayment(String reference) implements DigitalPayment {
 class PaymentRouter {
     static String route(Payment payment) {
         return switch (payment) {
-            case CashPayment cash -> "Quầy thu ngân";
-            case CardPayment card -> "Cổng thanh toán thẻ";
-            case WalletPayment wallet -> "Ví điện tử";
-            case BankTransferPayment transfer -> "Chuyển khoản";
-            case null -> "Không có giao dịch";
+            case CashPayment cash -> "Cashier counter";
+            case CardPayment card -> "Card payment gateway";
+            case WalletPayment wallet -> "Digital wallet";
+            case BankTransferPayment transfer -> "Bank transfer";
+            case null -> "No transaction";
         };
     }
 }
 ~~~
 
-Payment có ba nhánh trực tiếp. Nhánh DigitalPayment lại chỉ cho phép WalletPayment và BankTransferPayment. Switch liệt kê hai kiểu cuối cùng của nhánh này cùng hai kiểu còn lại, nên toàn bộ hierarchy được bao phủ.
+`Payment` has three direct branches. The `DigitalPayment` branch in turn permits only `WalletPayment` and `BankTransferPayment`. The `switch` lists the two leaf types of that branch along with the remaining two types, so the entire hierarchy is covered.
 
-Không bắt buộc phải tách mọi sealed subtype thành các case con. Có thể dùng **case DigitalPayment digital** để xử lý toàn bộ nhánh đó theo cùng một chính sách. Tuy nhiên, pattern này cũng bao phủ mọi permitted subtype hiện tại và tương lai của DigitalPayment. Chỉ dùng cách gom nhánh khi các biến thể thực sự có cùng cách xử lý và không cần buộc switch cập nhật khi nhánh con thay đổi.
+It is not mandatory to split every sealed subtype into its child cases. You can use **case DigitalPayment digital** to handle that entire branch under a single policy. However, that pattern also covers all current and future permitted subtypes of `DigitalPayment`. Combine branches only when the variants truly share the same handling and you do not need to force the `switch` to update when the sub-branch changes.
 
-## 4. Vì sao default có thể che mất biến thể mới?
+## 4. Why default can mask new variants
 
-Nhãn **default** có type coverage cho mọi kiểu không-null còn lại. Vì vậy, khi dùng default trong switch trên sealed type, compiler không còn yêu cầu liệt kê từng permitted subtype chưa có case. Null vẫn là trường hợp riêng và cần nhãn null nếu muốn xử lý thay vì nhận NullPointerException.
+The **default** label has type coverage for all remaining non-null types. Therefore, when using `default` in a `switch` on a sealed type, the compiler no longer requires listing every permitted subtype that lacks a `case`. Null remains a separate case and requires a `null` label if you want to handle it instead of receiving `NullPointerException`.
 
-Ví dụ sau vẫn biên dịch nếu hierarchy có thêm một kiểu thanh toán mới:
+The following example still compiles if the hierarchy gains a new payment type:
 
 ~~~java
 sealed interface Payment permits CashPayment, CardPayment {
@@ -136,15 +136,15 @@ record CardPayment(String lastFourDigits) implements Payment {
 class PaymentFallback {
     static String describeWithFallback(Payment payment) {
         return switch (payment) {
-            case CashPayment cash -> "Tiền mặt";
-            case null -> "Không có giao dịch";
-            default -> "Phương thức khác";
+            case CashPayment cash -> "Cash";
+            case null -> "No transaction";
+            default -> "Other method";
         };
     }
 }
 ~~~
 
-Giả sử Payment được mở rộng:
+Suppose `Payment` is extended:
 
 ~~~java
 sealed interface Payment
@@ -161,28 +161,28 @@ record VoucherPayment(String code) implements Payment {
 }
 ~~~
 
-Switch có default vẫn biên dịch và VoucherPayment đi vào nhánh "Phương thức khác". Nếu voucher cần xác minh mã, ghi nhận kế toán hoặc áp dụng chính sách riêng, thiếu sót này không được compiler chỉ ra. Default vẫn phù hợp khi selector thuộc một kiểu mở và fallback cho giá trị không nhận diện được là chính sách được chủ động lựa chọn.
+The `switch` with `default` still compiles, and `VoucherPayment` enters the `"Other method"` branch. If a voucher requires code verification, accounting entries, or a dedicated policy, this omission is not flagged by the compiler. `default` remains appropriate when the selector belongs to an open type and falling back on unrecognized values is an intentionally chosen policy.
 
-Để compiler phát hiện thay đổi, bỏ default và liệt kê các biến thể cần xử lý:
+To let the compiler detect changes, remove `default` and list the variants to handle:
 
 ~~~java
 class PaymentDescription {
     static String describe(Payment payment) {
         return switch (payment) {
-            case CashPayment cash -> "Tiền mặt";
-            case CardPayment card -> "Thẻ";
-            case VoucherPayment voucher -> "Phiếu thanh toán";
-            case null -> "Không có giao dịch";
+            case CashPayment cash -> "Cash";
+            case CardPayment card -> "Card";
+            case VoucherPayment voucher -> "Payment voucher";
+            case null -> "No transaction";
         };
     }
 }
 ~~~
 
-Khi hierarchy thêm một subtype khác, biên dịch lại lớp chứa switch sẽ báo switch không exhaustive cho đến khi có case phù hợp. Đây là tín hiệu hữu ích trong code xử lý nghiệp vụ, nơi một biến thể mới thường đòi hỏi logic riêng.
+When the hierarchy adds another subtype, recompiling the class containing the `switch` reports that the `switch` is not exhaustive until a matching `case` is added. This is a useful signal in business logic code, where a new variant typically demands dedicated logic.
 
-## 5. Phân biệt sealed branch và non-sealed branch
+## 5. Distinguishing a sealed branch from a non-sealed branch
 
-Một sealed hierarchy có thể chứa nhánh non-sealed. Nhánh đó là điểm mở rộng có chủ đích: compiler không thể liệt kê mọi lớp con trong tương lai, nhưng có thể yêu cầu một pattern bao phủ kiểu non-sealed đã được khai báo.
+A sealed hierarchy can contain a `non-sealed` branch. That branch is an intentional extension point: the compiler cannot enumerate all future subclasses, but it can require a pattern covering the declared `non-sealed` type.
 
 ~~~java
 sealed interface Payment
@@ -204,64 +204,64 @@ record PartnerWallet(String partnerId) implements ExternalPayment {
 class PaymentRouter {
     static String route(Payment payment) {
         return switch (payment) {
-            case CashPayment cash -> "Quầy thu ngân";
-            case CardPayment card -> "Cổng thanh toán thẻ";
-            case ExternalPayment external -> "Bộ xử lý đối tác";
-            case null -> "Không có giao dịch";
+            case CashPayment cash -> "Cashier counter";
+            case CardPayment card -> "Card payment gateway";
+            case ExternalPayment external -> "Partner processor";
+            case null -> "No transaction";
         };
     }
 }
 ~~~
 
-**case ExternalPayment external** bao phủ PartnerWallet và mọi implementation khác của ExternalPayment. Đây là một nhánh mở được đặt tên rõ trong mô hình. Nếu thêm một permitted subtype trực tiếp khác vào Payment, compiler vẫn yêu cầu switch có case mới; nếu thêm một implementation của ExternalPayment, case hiện tại đã bao phủ nó.
+**case ExternalPayment external** covers `PartnerWallet` and any other implementation of `ExternalPayment`. This is an explicitly named open branch in the model. If another direct permitted subtype is added to `Payment`, the compiler still requires a new `case` in the `switch`; if an implementation of `ExternalPayment` is added, the existing `case` already covers it.
 
-Điều này hữu ích khi ứng dụng có một số biến thể nội bộ cần xử lý riêng, đồng thời có một điểm mở rộng cho plugin hoặc adapter bên ngoài. Nếu cần xử lý riêng từng implementation đối tác, hãy giữ nhánh đó sealed và liệt kê các subtype cụ thể.
+This is useful when an application has several internal variants needing separate handling, alongside an extension point for external plugins or adapters. If you need to handle each partner implementation separately, keep that branch `sealed` and list the specific subtypes.
 
-## 6. Guarded pattern không tự bao phủ toàn bộ kiểu
+## 6. Guarded patterns do not cover an entire type on their own
 
-Một pattern có **when** chỉ khớp khi cả type pattern và điều kiện guard đều đúng. Vì điều kiện có thể sai, guarded pattern không chứng minh rằng toàn bộ subtype đã được xử lý.
+A pattern with **when** matches only when both the type pattern and the guard condition are true. Because the condition can evaluate to false, a guarded pattern does not prove that the entire subtype has been handled.
 
-Ví dụ chỉ có nhánh tiền mặt giá trị lớn sẽ không bao phủ mọi CashPayment:
+For example, having only a high-value cash branch will not cover every `CashPayment`:
 
-Các ví dụ dưới đây dùng lại Payment, CashPayment và CardPayment đã khai báo ở phần 2.
+The examples below reuse `Payment`, `CashPayment`, and `CardPayment` declared in section 2.
 
 ~~~java
 class GuardedPaymentDescription {
     static String describe(Payment payment) {
         return switch (payment) {
             case CashPayment cash when cash.amount() >= 100_000 ->
-                    "Giao dịch tiền mặt giá trị lớn";
+                    "High-value cash transaction";
             case CardPayment card ->
-                    "Thanh toán bằng thẻ";
-            case null -> "Không có giao dịch";
+                    "Card payment";
+            case null -> "No transaction";
         };
     }
 }
 ~~~
 
-Switch trên không exhaustive vì CashPayment có amount nhỏ hơn 100.000 không khớp case guarded. Hãy thêm một pattern không guard cho phần còn lại:
+The `switch` above is not exhaustive because a `CashPayment` with `amount` less than `100_000` does not match the guarded `case`. Add an unguarded pattern for the remainder:
 
 ~~~java
 class GuardedPaymentDescription {
     static String describe(Payment payment) {
         return switch (payment) {
             case CashPayment cash when cash.amount() >= 100_000 ->
-                    "Giao dịch tiền mặt giá trị lớn";
+                    "High-value cash transaction";
             case CashPayment cash ->
-                    "Giao dịch tiền mặt thông thường";
+                    "Standard cash transaction";
             case CardPayment card ->
-                    "Thanh toán bằng thẻ";
-            case null -> "Không có giao dịch";
+                    "Card payment";
+            case null -> "No transaction";
         };
     }
 }
 ~~~
 
-Case không guard cho CashPayment bao phủ các giá trị không thỏa guard trước đó. Tương tự, nếu dùng nhiều guard cho cùng một permitted subtype, hãy có một nhánh không guard cuối cùng hoặc một cách bao phủ toàn bộ phần còn lại.
+The unguarded `case` for `CashPayment` covers the values that did not satisfy the preceding guard. Similarly, if you use multiple guards for the same permitted subtype, include a final unguarded branch or another way to cover all remaining cases.
 
-## 7. Tránh pattern rộng che khuất pattern cụ thể
+## 7. Avoiding broad patterns shadowing specific patterns
 
-Pattern switch kiểm tra thứ tự nhãn và báo lỗi nếu một nhãn không thể được khớp vì nhãn trước đã bao phủ nó. Ví dụ, pattern cho kiểu cha Payment đặt trước CashPayment sẽ làm case CashPayment phía sau bị dominated:
+A pattern `switch` checks label order and reports an error if a label cannot be matched because an earlier label already covers it. For example, a pattern for the parent type `Payment` placed before `CashPayment` causes the subsequent `CashPayment` case to be dominated:
 
 ~~~java
 sealed interface Payment permits CashPayment, CardPayment {
@@ -274,21 +274,21 @@ record CardPayment(String lastFourDigits) implements Payment {
 }
 
 class InvalidPaymentOrder {
-    // Không hợp lệ: Payment bao phủ mọi CashPayment.
+    // Invalid: Payment covers every CashPayment.
     static String invalidOrder(Payment payment) {
         return switch (payment) {
-            case Payment any -> "Một loại thanh toán";
-            case CashPayment cash -> "Tiền mặt";
+            case Payment any -> "Some payment";
+            case CashPayment cash -> "Cash";
         };
     }
 }
 ~~~
 
-Trong hierarchy đóng, hãy đặt các case cụ thể theo từng permitted subtype và chỉ dùng pattern cho kiểu cha khi chủ đích là gom toàn bộ nhánh. Không dùng một pattern rộng để vô tình làm mất cơ hội phát hiện biến thể cần xử lý riêng.
+In a closed hierarchy, place specific cases per permitted subtype and use a parent-type pattern only when the intent is to combine the entire branch. Do not use a broad pattern in a way that accidentally eliminates the opportunity to detect variants needing separate handling.
 
-## 8. Generic sealed hierarchy và type coverage
+## 8. Generic sealed hierarchies and type coverage
 
-Compiler xét cả type argument của kiểu selector. Vì vậy, một permitted subtype có thể không phù hợp với kiểu tham số hóa cụ thể đang được switch xử lý và không cần một case cho subtype đó.
+The compiler also considers the type arguments of the selector type. Therefore, a permitted subtype may be incompatible with the specific parameterized type handled by the `switch` and not require a `case` for that subtype.
 
 ~~~java
 sealed interface Message<T> permits TextMessage, ValueMessage {
@@ -309,40 +309,40 @@ class MessageHandler {
 }
 ~~~
 
-TextMessage chỉ triển khai Message<String>, nên không thể là giá trị của selector có kiểu Message<Integer>. ValueMessage<Integer> là nhánh có thể xuất hiện và đủ để bao phủ kiểu selector này. Ví dụ cho thấy compiler không chỉ đếm tên trong permits; nó còn xét khả năng tương thích generic.
+`TextMessage` implements only `Message<String>`, so it cannot be a value of a selector of type `Message<Integer>`. `ValueMessage<Integer>` is the branch that can occur and is sufficient to cover this selector type. This example shows that the compiler does not merely count names in `permits`; it also checks generic compatibility.
 
-Không nên tự bỏ một case chỉ dựa trên suy luận nghiệp vụ. Hãy để compiler xác nhận type coverage từ khai báo sealed và generic thực tế. Khi thay đổi type parameter hoặc quan hệ implements, tập kiểu có thể xuất hiện trong switch cũng thay đổi.
+Do not omit a `case` solely based on domain assumptions. Let the compiler confirm type coverage from the actual sealed and generic declarations. When type parameters or `implements` relationships change, the set of types that can appear in the `switch` also changes.
 
-## 9. Thay đổi sealed hierarchy và MatchException
+## 9. Changes to sealed hierarchies and MatchException
 
-Tính exhaustive được xác định lúc biên dịch. Nếu sealed hierarchy được thay đổi và biên dịch lại nhưng lớp chứa switch exhaustive không được biên dịch lại, chương trình có thể nhận một subtype mới mà bytecode switch cũ chưa có nhánh xử lý.
+Exhaustiveness is determined at compile time. If a sealed hierarchy is changed and recompiled while the class containing an exhaustive `switch` is not recompiled, the program can receive a new subtype for which the old `switch` bytecode has no handling branch.
 
-Trong Java 21, nếu một permitted subtype mới xuất hiện lúc chạy nhưng không có trong tập kiểu mà switch đã bao phủ lúc biên dịch, pattern switch có thể ném **java.lang.MatchException**. Đây là tình huống có thể xuất hiện khi các phần của hierarchy được biên dịch riêng ở những thời điểm khác nhau. Selector null không được xử lý bằng case null vẫn ném NullPointerException; đó là trường hợp riêng.
+In Java 21, if a new permitted subtype appears at runtime and is not in the set of types the `switch` covered at compile time, the pattern `switch` can throw **java.lang.MatchException**. This situation can arise when parts of the hierarchy are compiled separately at different times. A `null` selector not handled by `case null` still throws `NullPointerException`; that is a separate case.
 
-Quy trình an toàn khi thay đổi danh sách permitted subtype:
+Safe workflow when changing the list of permitted subtypes:
 
-1. Cập nhật sealed root và khai báo subtype mới.
-2. Tìm các switch xử lý kiểu sealed root hoặc các sealed subtype liên quan.
-3. Thêm logic cho biến thể mới ở các switch cần xử lý riêng.
-4. Biên dịch lại các module chứa hierarchy và switch phụ thuộc trong cùng một lần build nhất quán.
-5. Chạy test cho subtype mới và các nhánh cũ.
+1. Update the sealed root and declare the new subtype.
+2. Locate the switches handling the sealed root or related sealed subtypes.
+3. Add logic for the new variant in switches that need dedicated handling.
+4. Recompile the modules containing the hierarchy and dependent switches in one consistent build.
+5. Run tests for both the new subtype and existing branches.
 
-Không thêm default chỉ để làm build xanh khi hierarchy thay đổi. Hãy xác định biến thể mới có cùng chính sách với một nhánh hiện có hay cần logic riêng, sau đó thể hiện quyết định đó bằng case cụ thể hoặc pattern cho một nhánh non-sealed có chủ đích.
+Do not add `default` merely to make the build green when the hierarchy changes. Determine whether the new variant shares a policy with an existing branch or requires separate logic, then express that decision with a specific `case` or a pattern for an intentional `non-sealed` branch.
 
-## 10. Checklist thiết kế switch cho sealed hierarchy
+## 10. Checklist for designing a switch over a sealed hierarchy
 
-- [ ] Sealed root khai báo rõ các permitted subtype.
-- [ ] Mỗi subtype trực tiếp được khai báo **final**, **sealed** hoặc **non-sealed**.
-- [ ] Các nhánh sealed lồng nhau được bao phủ tới mức cần xử lý nghiệp vụ.
-- [ ] Không dùng **default** nếu muốn compiler phát hiện permitted subtype mới chưa có xử lý.
-- [ ] Chỉ gom một sealed branch vào pattern kiểu cha khi mọi biến thể trong nhánh thực sự có chung cách xử lý.
-- [ ] Với nhánh non-sealed, dùng pattern cho kiểu non-sealed đó để biểu thị điểm mở rộng có chủ đích.
-- [ ] Guarded pattern có nhánh không guard bao phủ các giá trị còn lại.
-- [ ] Xử lý null riêng nếu selector có thể null.
-- [ ] Tránh pattern kiểu cha đặt trước pattern kiểu con gây dominance.
-- [ ] Biên dịch lại các switch phụ thuộc khi danh sách permitted subtype thay đổi.
+- [ ] Sealed root explicitly declares its permitted subtypes.
+- [ ] Each direct subtype is declared **final**, **sealed**, or **non-sealed**.
+- [ ] Nested sealed branches are covered to the level required by business logic.
+- [ ] Do not use **default** if you want the compiler to detect unhandled new permitted subtypes.
+- [ ] Collapse a sealed branch into a parent-type pattern only when every variant in that branch genuinely shares the same handling.
+- [ ] For a `non-sealed` branch, use a pattern for that `non-sealed` type to represent an intentional extension point.
+- [ ] Guarded patterns have an unguarded branch covering the remaining values.
+- [ ] Handle `null` separately if the selector can be `null`.
+- [ ] Avoid placing a parent-type pattern before a subtype pattern, which causes dominance.
+- [ ] Recompile dependent switches whenever the list of permitted subtypes changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21: Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html)
 - [Java SE 21: Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/switch-expressions-and-statements.html)

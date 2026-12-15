@@ -1,28 +1,28 @@
-# `Collectors.toMap` và lỗi khóa trùng trong Java Stream
+# `Collectors.toMap` and Duplicate Key Errors in Java Stream
 
-`Collectors.toMap` biến các phần tử trong `Stream<T>` thành những cặp **khóa → giá trị** rồi gom vào một `Map<K,V>`. Khác với `List`, một `Map` không thể chứa hai ánh xạ riêng biệt có cùng khóa theo quy tắc so sánh khóa của map. Vì vậy, trước khi dùng `toMap`, phải trả lời: **khóa có thực sự duy nhất không, và nếu trùng thì nghiệp vụ muốn làm gì?**
+`Collectors.toMap` turns elements in a `Stream<T>` into **key → value** pairs and gathers them into a `Map<K,V>`. Unlike a `List`, a `Map` cannot hold two separate mappings with the same key under the map's key-comparison rules. Therefore, before using `toMap`, you must answer: **are the keys truly unique, and if duplicates occur, what should the business logic do?**
 
-Đây là kiến thức nền tảng của **Collector cơ bản** trong Java 8, vẫn áp dụng với Stream API hiện nay. Những ví dụ hoàn chỉnh bên dưới tương thích Java 8 và chạy trên JDK 17+.
+This is foundational knowledge for **Basic Collectors** in Java 8, and still applies to the modern Stream API. The complete examples below are Java 8 compatible and run on JDK 17+.
 
-## 1. `toMap` hoạt động như thế nào?
+## 1. How Does `toMap` Work?
 
-Dạng cơ bản:
+Basic form:
 
 ~~~java
 Map<K, V> result = source.stream().collect(
     Collectors.toMap(
-        item -> key,     // keyMapper: lấy khóa K từ phần tử T
-        item -> value    // valueMapper: lấy giá trị V từ phần tử T
+        item -> key,     // keyMapper: extracts key K from element T
+        item -> value    // valueMapper: extracts value V from element T
     )
 );
 ~~~
 
-- **`keyMapper`** chạy với từng phần tử đầu vào và tạo khóa `K`, chẳng hạn mã sản phẩm, mã người dùng hoặc mã đơn hàng.
-- **`valueMapper`** tạo giá trị `V` cho khóa, chẳng hạn số lượng, tên hoặc chính đối tượng thông qua `Function.identity()`.
-- Collector xây dựng map; nếu **hai phần tử tạo ra khóa trùng**, dạng hai tham số không có cách xử lý nên ném `IllegalStateException`.
-- `toMap` là terminal collection thông qua `collect(...)`. Khác với khai báo `filter` hoặc `map` đơn thuần, gọi `collect` làm tiêu thụ stream.
+- **`keyMapper`** runs on each input element to produce a key `K`, such as a product ID, user ID, or order ID.
+- **`valueMapper`** produces the value `V` for that key, such as quantity, name, or the element itself via `Function.identity()`.
+- The collector builds the map; if **two elements produce a duplicate key**, the two-argument form has no way to resolve it and throws `IllegalStateException`.
+- `toMap` is terminal collection via `collect(...)`. Unlike simply declaring `filter` or `map`, calling `collect` consumes the stream.
 
-Ví dụ có khóa duy nhất:
+Example with unique keys:
 
 ~~~java
 Map<String, Integer> lengths = Stream.of("Java", "SQL")
@@ -30,14 +30,14 @@ Map<String, Integer> lengths = Stream.of("Java", "SQL")
         Function.identity(),
         String::length
     ));
-// Tra cứu: lengths.get("Java") == 4; lengths.get("SQL") == 3.
+// Lookup: lengths.get("Java") == 4; lengths.get("SQL") == 3.
 ~~~
 
-Đây là đoạn **minh họa**, cần import `java.util.Map`, `java.util.function.Function`, `java.util.stream.Collectors` và `java.util.stream.Stream` nếu dùng riêng. Không suy ra thứ tự duyệt map từ dạng `toMap` hai tham số: kiểu map cụ thể và thứ tự iteration **không được API bảo đảm**.
+This is an **illustrative snippet**, requiring imports for `java.util.Map`, `java.util.function.Function`, `java.util.stream.Collectors`, and `java.util.stream.Stream` if used separately. Do not infer map iteration order from the two-argument `toMap` form: the concrete map type and iteration order **are not guaranteed by the API**.
 
-## 2. Lỗi khóa trùng: nguyên nhân và nhận diện
+## 2. Duplicate Key Errors: Causes and Recognition
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = Arrays.asList("An", "Bình", "An");
@@ -46,43 +46,43 @@ Map<String, Integer> lengths = names.stream()
     .collect(Collectors.toMap(
         Function.identity(),
         String::length
-    )); // IllegalStateException do khóa "An" xuất hiện hai lần.
+    )); // IllegalStateException because key "An" appears twice.
 ~~~
 
-Hai khóa có thể trùng vì:
+Two keys can collide because:
 
-1. **Dữ liệu thật sự có bản ghi cùng mã**, ví dụ hai dòng cùng `productId` trong đơn hàng.
-2. **Hàm tạo khóa làm mất thông tin**, ví dụ `String::length` đưa nhiều tên khác nhau về cùng độ dài.
-3. **Chuẩn hóa khóa**, ví dụ `trim().toLowerCase(Locale.ROOT)` khiến `" Java "` và `"java"` trở thành một khóa `"java"`.
-4. **Quy tắc so sánh của map**, ví dụ `TreeMap` với `String.CASE_INSENSITIVE_ORDER` xem `"a"` và `"A"` tương đương như khóa.
+1. **The data genuinely has records with the same ID**, such as two order lines with the same `productId`.
+2. **The key-mapping function loses information**, e.g., `String::length` maps multiple distinct names to the same length.
+3. **Key normalization**, e.g., `trim().toLowerCase(Locale.ROOT)` turns `" Java "` and `"java"` into the same key `"java"`.
+4. **The map's comparison rules**, e.g., `TreeMap` with `String.CASE_INSENSITIVE_ORDER` treats `"a"` and `"A"` as equivalent keys.
 
-Với map dựa trên hash như `HashMap`, hai khóa hợp lệ được xem là một khi `equals` xác định chúng bằng nhau; `hashCode` phải nhất quán với `equals`. **Hash collision đơn thuần không làm hai khóa khác nhau thành cùng khóa**: nếu có cùng hash nhưng `equals` trả `false`, map vẫn giữ được cả hai.
+In hash-based maps like `HashMap`, two valid keys are treated as the same when `equals` determines they are equal; `hashCode` must be consistent with `equals`. **A mere hash collision does not make two distinct keys equal**: if they share a hash code while `equals` returns `false`, the map still keeps both.
 
-Với `TreeMap`, thứ tự và nhận diện khóa tương đương dựa vào comparator (`compare(a,b) == 0`), nên có thể khác `equals` nếu comparator không nhất quán với `equals`. Hãy chọn cơ chế khóa phù hợp nghiệp vụ thay vì dựa vào chi tiết triển khai.
+In `TreeMap`, ordering and key equivalence rely on the comparator (`compare(a,b) == 0`), which can differ from `equals` if the comparator is inconsistent with `equals`. Choose a key mechanism matching your business rules rather than relying on implementation details.
 
-Lưu ý: không nên kiểm tra nội dung **thông báo lỗi** của `IllegalStateException` để viết logic, vì wording có thể khác giữa các phiên bản JDK. Kiểm tra kiểu ngoại lệ và sửa chính sách xử lý khóa trùng.
+Note: do not inspect the **error message text** of `IllegalStateException` in program logic, because wording can vary across JDK versions. Check the exception type and fix the duplicate-key policy.
 
-## 3. Ba overload `Collectors.toMap` cần biết
+## 3. Three `Collectors.toMap` Overloads You Need to Know
 
-### 3.1. Hai tham số: yêu cầu khóa duy nhất
+### 3.1. Two Arguments: Requiring Unique Keys
 
 ~~~java
 Collectors.toMap(keyMapper, valueMapper)
 ~~~
 
-Dùng khi khóa **phải duy nhất** và gặp trùng là dữ liệu lỗi. `IllegalStateException` giúp phát hiện vi phạm giả định thay vì âm thầm làm mất một dòng dữ liệu.
+Use when keys **must be unique** and encountering a duplicate indicates invalid data. `IllegalStateException` helps catch assumption violations early rather than silently dropping a data row.
 
-Các trường hợp phù hợp: chuyển danh sách người dùng được bảo đảm có `userId` duy nhất thành `Map<Id, User>`; tạo index từ các mã được validate; đưa danh sách cấu hình có khóa không được trùng vào map.
+Suitable cases: converting a user list guaranteed to have unique `userId` into `Map<Id, User>`; building an index from validated codes; loading configuration entries with non-duplicate keys into a map.
 
-Nếu dữ liệu có thể trùng theo thiết kế, cần chọn một trong các chính sách ở phần tiếp theo.
+If data can legitimately contain duplicates by design, choose one of the policies in the next sections.
 
-### 3.2. Ba tham số: định nghĩa cách hợp nhất giá trị
+### 3.2. Three Arguments: Defining How Values Merge
 
 ~~~java
 Collectors.toMap(keyMapper, valueMapper, mergeFunction)
 ~~~
 
-`mergeFunction` có kiểu `BinaryOperator<V>`, nhận **hai giá trị V cùng khóa**, không nhận trực tiếp khóa `K`. Chẳng hạn muốn cộng số lượng các dòng cùng mã:
+`mergeFunction` has type `BinaryOperator<V>`, accepting **two values `V` sharing the same key**, without directly receiving the key `K`. For instance, summing quantities of lines sharing a product code:
 
 ~~~java
 Map<String, Integer> quantityBySku = orderLines.stream()
@@ -93,28 +93,28 @@ Map<String, Integer> quantityBySku = orderLines.stream()
     ));
 ~~~
 
-Với `SKU1` có số lượng lần lượt `2` và `3`, map sẽ giữ `SKU1 → 5`. Đó là **tổng hợp nghiệp vụ**, không phải “bỏ dòng trùng”.
+If `SKU1` has quantities `2` and `3`, the map stores `SKU1 → 5`. That is **business aggregation**, not "dropping duplicate rows."
 
-Các chính sách thường gặp:
+Common policies:
 
 ~~~java
-(first, later) -> first   // giữ giá trị đã có trong thứ tự gặp ở stream tuần tự
-(first, later) -> later   // lấy giá trị mới gặp ở stream tuần tự
-Integer::sum             // cộng các giá trị số lượng
-Integer::max             // giữ số lớn hơn
+(first, later) -> first   // keep existing value in encounter order on a sequential stream
+(first, later) -> later   // take newly seen value on a sequential stream
+Integer::sum             // sum quantities
+Integer::max             // keep larger number
 ~~~
 
-Chọn `first` hoặc `later` chỉ khi nghiệp vụ thực sự cho phép bỏ bớt dữ liệu. Nếu “mới nhất” nghĩa là thời điểm cập nhật lớn nhất, dùng comparator theo thời gian (ví dụ `BinaryOperator.maxBy(...)` với tiêu chí rõ ràng), **không đồng nhất “phần tử đến sau” với “được cập nhật mới hơn”**.
+Choose `first` or `later` only when business logic genuinely allows discarding data. If "latest" means greatest update timestamp, use a time-based comparator (e.g., `BinaryOperator.maxBy(...)` with explicit criteria); **do not equate "arrived later in stream" with "updated more recently"**.
 
-Hàm merge nên không có side effect, không sửa nguồn và có tính kết hợp (*associative*) để kết quả không phụ thuộc cách các phần được gộp trong parallel stream. Với `(a,b)->a` hoặc `(a,b)->b`, ngữ nghĩa “đầu/cuối” chỉ có ý nghĩa rõ khi nguồn có encounter order xác định; không nên giả định thứ tự của nguồn unordered như `HashSet`.
+The merge function should be side-effect-free, not mutate the source, and be *associative* so results do not depend on how sub-parts are merged in a parallel stream. With `(a,b)->a` or `(a,b)->b`, "first/last" semantics are only well-defined when the source has a deterministic encounter order; do not assume order from an unordered source like `HashSet`.
 
-### 3.3. Bốn tham số: chỉ định kiểu map đích
+### 3.3. Four Arguments: Specifying the Target Map Type
 
 ~~~java
 Collectors.toMap(keyMapper, valueMapper, mergeFunction, mapFactory)
 ~~~
 
-`mapFactory` cung cấp kiểu map cụ thể:
+`mapFactory` supplies the concrete map type:
 
 ~~~java
 Map<String, Integer> totals = orderLines.stream()
@@ -126,34 +126,34 @@ Map<String, Integer> totals = orderLines.stream()
     ));
 ~~~
 
-`LinkedHashMap` mặc định giữ **thứ tự chèn khóa**. Nếu nguồn là `List` và stream tuần tự có thứ tự, thứ tự iteration các khóa trong kết quả tương ứng lần đầu khóa xuất hiện. Merge giá trị của khóa đã có không làm khóa thành một mục mới trong `LinkedHashMap` chế độ insertion-order.
+`LinkedHashMap` preserves **key insertion order** by default. If the source is a `List` and the sequential stream is ordered, the key iteration order in the result matches first-seen key order. Merging a value for an existing key does not turn that key into a new entry in an insertion-order `LinkedHashMap`.
 
-Muốn sắp xếp khóa theo thứ tự tự nhiên, có thể truyền `TreeMap::new` nếu khóa có khả năng so sánh; hoặc dùng supplier `() -> new TreeMap<>(comparator)` khi cần comparator riêng. Với `TreeMap`, nhớ rằng comparator còn quyết định khi nào hai khóa được coi là tương đương.
+To sort keys by natural order, pass `TreeMap::new` if keys are comparable; or use supplier `() -> new TreeMap<>(comparator)` when a custom comparator is needed. With `TreeMap`, remember the comparator also decides when two keys are considered equivalent.
 
-Dạng ba/bốn tham số vẫn cần chính sách merge đúng; `mapFactory` **không tự giải quyết khóa trùng**.
+The three- and four-argument forms still require an appropriate merge policy; `mapFactory` **does not resolve duplicate keys on its own**.
 
-## 4. Chọn đúng chính sách xử lý khóa trùng
+## 4. Choosing the Right Duplicate-Key Policy
 
-| Yêu cầu nghiệp vụ | Cách dùng | Kết quả |
+| Business Requirement | Usage | Result |
 | --- | --- | --- |
-| Mã bắt buộc duy nhất | `toMap(keyMapper, valueMapper)` | Phát hiện khóa trùng bằng ngoại lệ. |
-| Nhiều dòng cùng mã cần **cộng số lượng** | `toMap(key, quantity, Integer::sum)` | Một khóa, tổng số lượng. |
-| Chỉ giữ bản ghi đầu tiên theo thứ tự đầu vào | `toMap(key, value, (a,b)->a)` | Một khóa, giá trị đầu. |
-| Chỉ giữ bản ghi cuối theo thứ tự đầu vào | `toMap(key, value, (a,b)->b)` | Một khóa, giá trị cuối. |
-| Cần giữ **mọi bản ghi** cùng khóa | `groupingBy(key)` / `mapping(...)` | Một khóa, danh sách các giá trị. |
-| Cần duyệt khóa theo thứ tự xuất hiện | `toMap(..., LinkedHashMap::new)` | Map có thứ tự chèn khóa. |
-| Cần duyệt khóa theo thứ tự so sánh | `toMap(..., TreeMap::new)` | Map có thứ tự khóa, theo comparator/natural order. |
+| Code must be unique | `toMap(keyMapper, valueMapper)` | Detects duplicate keys via exception. |
+| Multiple rows with same code need **quantity summed** | `toMap(key, quantity, Integer::sum)` | One key, total quantity. |
+| Keep only the first record in input order | `toMap(key, value, (a,b)->a)` | One key, first value. |
+| Keep only the last record in input order | `toMap(key, value, (a,b)->b)` | One key, last value. |
+| Need to keep **all records** sharing a key | `groupingBy(key)` / `mapping(...)` | One key, list of values. |
+| Need to iterate keys in appearance order | `toMap(..., LinkedHashMap::new)` | Map preserving key insertion order. |
+| Need to iterate keys in sorted order | `toMap(..., TreeMap::new)` | Map with ordered keys, by comparator/natural order. |
 
-**Đừng dùng merge “lấy cái đầu” chỉ để cho hết lỗi** nếu thông tin trùng là dữ liệu cần lưu, điều tra hoặc cảnh báo. Đó là nguy cơ làm mất dữ liệu im lặng.
+**Do not use a "keep first" merge just to silence the error** if duplicate records represent data that must be stored, investigated, or flagged. That risks silent data loss.
 
-### Trường hợp cần giữ tất cả giá trị: `groupingBy`
+### When You Need to Keep All Values: `groupingBy`
 
 ~~~java
 Map<String, List<OrderLine>> linesBySku = orderLines.stream()
     .collect(Collectors.groupingBy(OrderLine::getSku));
 ~~~
 
-Mỗi khóa `sku` ánh xạ đến toàn bộ các dòng có mã đó. Nếu chỉ cần danh sách số lượng:
+Each key `sku` maps to all lines with that code. If you only need the list of quantities:
 
 ~~~java
 Map<String, List<Integer>> quantitiesBySku = orderLines.stream()
@@ -166,11 +166,11 @@ Map<String, List<Integer>> quantitiesBySku = orderLines.stream()
     ));
 ~~~
 
-Điểm khác cốt lõi: `toMap` tạo **mỗi khóa một giá trị V**; `groupingBy` có thể tạo **mỗi khóa một nhóm các phần tử/giá trị**. Khi muốn tổng mỗi nhóm, cả `groupingBy(..., summingInt(...))` và `toMap(..., Integer::sum)` đều có thể phù hợp; chọn biểu đạt rõ nhất ý định.
+Core distinction: `toMap` produces **one value `V` per key**; `groupingBy` can produce **a group of elements/values per key**. When you want a sum per group, both `groupingBy(..., summingInt(...))` and `toMap(..., Integer::sum)` can work; choose whichever expresses intent most clearly.
 
-## 5. Ví dụ hoàn chỉnh: phát hiện trùng, gộp, giữ dòng, gom nhóm
+## 5. Complete Example: Detecting Duplicates, Merging, Keeping Rows, Grouping
 
-Lưu mã sau thành tệp **`ToMapDuplicateKeyDemo.java`**. Dùng Java 8 Stream API, biên dịch/chạy được với JDK 17+.
+Save the following code as **`ToMapDuplicateKeyDemo.java`**. Uses the Java 8 Stream API, compiles and runs on JDK 17+.
 
 ~~~java
 import java.util.Arrays;
@@ -178,6 +178,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -222,7 +223,7 @@ public class ToMapDuplicateKeyDemo {
             ));
             System.out.println("unexpected success");
         } catch (IllegalStateException ex) {
-            // Không phụ thuộc thông điệp ngoại lệ của từng JDK.
+            // Do not depend on JDK-specific exception messages.
             System.out.println("duplicate = IllegalStateException");
         }
 
@@ -285,14 +286,14 @@ public class ToMapDuplicateKeyDemo {
 }
 ~~~
 
-Biên dịch và chạy tại thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac -encoding UTF-8 ToMapDuplicateKeyDemo.java
 java ToMapDuplicateKeyDemo
 ~~~
 
-**Đầu ra đúng:**
+**Exact output:**
 
 ~~~text
 duplicate = IllegalStateException
@@ -304,79 +305,79 @@ normalizedLengths = {java=8, sql=3}
 unique[a] = 1
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **Không truyền merge**: `SKU1` xuất hiện hai lần nên `toMap` ném `IllegalStateException`. Ví dụ chỉ in kiểu lỗi, tránh phụ thuộc thông báo của JDK.
-2. **Tổng hợp**: `Integer::sum` biến hai số lượng `2` và `3` thành `5`.
-3. **Giữ đầu/giữ cuối**: `firstProducts` có `"Bút"`, `lastProducts` có `"Bút xanh"`. Cả hai **bỏ một giá trị**; chỉ phù hợp nếu nghiệp vụ cho phép.
-4. **Giữ đầy đủ**: `groupingBy` kết hợp `mapping` tạo danh sách hai tên sản phẩm của `SKU1`.
-5. **Khóa chuẩn hóa**: `" Java "` và `"java"` đều thành `"java"`; `4 + 4 = 8`. `Locale.ROOT` giúp quy tắc đổi chữ hoa/thường không phụ thuộc locale mặc định của máy.
-6. **Không dựa vào thứ tự map mặc định**: `unique.get("a")` tra theo khóa, không phụ thuộc việc collector trả về loại map nào.
-7. **Thứ tự in ổn định**: Các map được in nguyên vẹn đều dùng `LinkedHashMap::new` và được tạo từ stream tuần tự có encounter order của `List`.
+1. **No merge passed**: `SKU1` appears twice so `toMap` throws `IllegalStateException`. The example only prints the error type, avoiding dependence on JDK message wording.
+2. **Aggregation**: `Integer::sum` turns quantities `2` and `3` into `5`.
+3. **Keep first / keep last**: `firstProducts` has `"Bút"`, `lastProducts` has `"Bút xanh"`. Both **discard one value**; only suitable if business rules permit.
+4. **Keep all**: `groupingBy` combined with `mapping` produces the list of two product names for `SKU1`.
+5. **Normalized keys**: `" Java "` and `"java"` both become `"java"`; `4 + 4 = 8`. `Locale.ROOT` ensures case conversion does not depend on the machine's default locale.
+6. **Not relying on default map order**: `unique.get("a")` looks up by key, independent of which map class the collector returns.
+7. **Deterministic print order**: all maps printed in full use `LinkedHashMap::new` and are built from a sequential stream with the encounter order of a `List`.
 
-## 6. Vì sao không phải cứ trùng khóa là lỗi dữ liệu?
+## 6. Why Are Duplicate Keys Not Always a Data Error?
 
-Hãy phân biệt **khóa của thực thể** và **khóa của phép tổng hợp**:
+Distinguish between **entity keys** and **aggregation keys**:
 
-- Nếu `userId` phải duy nhất trong danh sách người dùng, bản ghi trùng `userId` có thể là lỗi cần phát hiện. Dạng `toMap` hai tham số là lựa chọn hợp lý.
-- Nếu cùng `sku` xuất hiện trên nhiều dòng đơn hàng, trùng khóa là điều **bình thường**. Gộp bằng tổng số lượng hoặc nhóm các dòng mới đúng.
-- Nếu dùng tên người làm khóa, hai người trùng tên không phải cùng một người. Hãy đổi sang định danh phù hợp (ví dụ mã người dùng) thay vì chọn bừa một người.
-- Nếu email/username được chuẩn hóa trước khi dùng làm khóa, kiểm tra tiêu chuẩn chuẩn hóa theo chính sách hệ thống; không tự giả định mọi trường hợp khác chữ hoa, khoảng trắng hay Unicode đều là một định danh.
+- If `userId` must be unique in a user list, duplicate `userId` records may be an error to catch. The two-argument `toMap` form is a reasonable choice.
+- If the same `sku` appears on multiple order lines, duplicate keys are **normal**. Merging by summing quantities or grouping the lines is the right approach.
+- If using a person's name as the key, two people with the same name are not the same person. Switch to a proper identifier (e.g., user ID) rather than picking one arbitrarily.
+- If email/username is normalized before keying, verify normalization rules against system policy; do not assume all differences in casing, whitespace, or Unicode represent the same identifier.
 
-Trong ứng dụng thực tế, **chọn khóa đúng** thường quan trọng hơn chọn overload. Giải quyết lỗi bằng cách thay đổi `keyMapper` cho phù hợp miền dữ liệu có thể tốt hơn thêm merge để che lỗi.
+In real applications, **choosing the right key** is often more important than choosing an overload. Fixing an error by changing `keyMapper` to fit the domain can be better than adding a merge function to hide a bug.
 
-## 7. Các góc cạnh cần xử lý cẩn thận
+## 7. Edge Cases Requiring Careful Handling
 
-### 7.1. Giá trị `null`
+### 7.1. `null` Values
 
-`toMap` thông thường **không phải một cách đáng tin cậy để thu thập giá trị `null`**: trong các JDK hiện hành, `valueMapper` trả `null` có thể gây `NullPointerException`. Đừng biến `null` thành đối tượng `Map` một cách ngầm định.
+Standard `toMap` **is not a reliable way to collect `null` values**: in current JDKs, a `valueMapper` returning `null` can throw `NullPointerException`. Do not implicitly turn `null` into `Map` entries.
 
 ~~~java
-// Chỉ là minh họa rủi ro, không dùng cho dữ liệu có thể null:
+// Illustrates risk only, do not use for potentially null data:
 Map<String, String> map = items.stream()
     .collect(Collectors.toMap(Item::getId, Item::getOptionalLabel));
 ~~~
 
-Đoạn trên **không độc lập**: `Item` và `items` là các định nghĩa thuộc chương trình riêng. Nếu `getOptionalLabel()` có thể trả `null`, hãy quyết định nghiệp vụ: lọc bỏ các bản ghi đó; chuyển sang một giá trị mặc định có ý nghĩa; hoặc thiết kế kiểu kết quả biểu diễn sự vắng mặt, chẳng hạn `Optional` trong value mapper khi phù hợp.
+The snippet above is **not standalone**: `Item` and `items` are definitions from a separate program. If `getOptionalLabel()` can return `null`, make a business decision: filter out those records; convert to a meaningful default value; or design a result type representing absence, such as `Optional` in the value mapper when appropriate.
 
-Với **khóa `null`**, khả năng chấp nhận phụ thuộc loại map và implementation, không nên viết logic dựa vào việc một overload tình cờ chấp nhận null. Nên kiểm tra/chuẩn hóa khóa; với `groupingBy`, khóa `null` cũng thường bị từ chối. `Collectors.toUnmodifiableMap` (Java 10+) **cấm cả khóa và giá trị null**; nó cũng ném lỗi khi trùng khóa nếu không cung cấp merge.
+For **`null` keys**, acceptance depends on the map type and implementation; do not write logic relying on an overload happening to accept null. Validate/normalize keys; with `groupingBy`, `null` keys are also commonly rejected. `Collectors.toUnmodifiableMap` (Java 10+) **forbids both null keys and null values**; it also throws on duplicate keys if no merge is supplied.
 
-### 7.2. `mergeFunction` trả `null`
+### 7.2. `mergeFunction` Returning `null`
 
-Trong collector có merge, cơ chế hợp nhất dựa trên hành vi tương đương `Map.merge`: trả `null` từ hàm remapping có thể **xóa ánh xạ hiện có**. Đây không phải cách biểu diễn “lấy giá trị null cho khóa trùng”. Tránh trả null trừ khi đó là hành vi xóa đã được chủ động thiết kế và kiểm chứng.
+In collectors with a merge function, merging relies on behavior equivalent to `Map.merge`: returning `null` from the remapping function can **remove an existing mapping**. That is not a way to represent "store null for duplicate keys." Avoid returning `null` unless deletion is intentionally designed and tested.
 
-### 7.3. Thứ tự và kiểu map trả về
+### 7.3. Return Map Type and Order
 
-Dạng `toMap(key, value)` và `toMap(key, value, merge)` không hứa trả `HashMap` hay giữ thứ tự xuất hiện. Dùng `mapFactory` khi hợp đồng đầu ra cần `LinkedHashMap`, `TreeMap` hoặc một kiểu map cụ thể. Nhớ rằng thứ tự của map và thứ tự của stream là hai vấn đề khác nhau.
+The `toMap(key, value)` and `toMap(key, value, merge)` forms do not promise to return a `HashMap` or preserve encounter order. Use `mapFactory` when the output contract requires `LinkedHashMap`, `TreeMap`, or a specific map type. Remember that map order and stream order are two separate concerns.
 
-### 7.4. `parallelStream()` và merge
+### 7.4. `parallelStream()` and Merging
 
-`toMap` là collector **không concurrent**; khi parallel, các bản đồ con có thể cần hợp nhất bằng combiner, gây chi phí. Không nên đổi sang `parallelStream` chỉ vì số lượng lớn mà không đo đạc. Nếu thật sự cần collector concurrent và không cần thứ tự encounter, xem xét `Collectors.toConcurrentMap` với chính sách merge thích hợp, đồng thời chấp nhận đặc tính của `ConcurrentMap` và kiểm thử kỹ.
+`toMap` is a **non-concurrent** collector; when run in parallel, partial maps may need to be merged by the combiner, incurring overhead. Do not switch to `parallelStream` merely for large counts without measuring. If you genuinely need a concurrent collector and do not need encounter order, consider `Collectors.toConcurrentMap` with an appropriate merge policy, while accepting `ConcurrentMap` semantics and testing thoroughly.
 
-Một `mergeFunction` phụ thuộc trạng thái ngoài, thứ tự luồng hay mutable object có thể cho kết quả không ổn định. Đặc biệt, khái niệm “bản ghi cuối cùng” cần được định nghĩa bằng một **thuộc tính dữ liệu**, ví dụ `updatedAt`, chứ không phụ thuộc thread nào chạy sau.
+A `mergeFunction` that depends on external state, thread order, or mutable objects can produce unstable results. In particular, the notion of "latest record" must be defined by a **data attribute**, such as `updatedAt`, not by which thread happens to run last.
 
-### 7.5. Chi phí và tràn số
+### 7.5. Cost and Integer Overflow
 
-`toMap` thường tích lũy một phần tử mỗi lần; với hash map và hash tốt, thêm/tra cứu kỳ vọng gần `O(1)` mỗi phần tử, nhưng còn phụ thuộc hash, số khóa và chi phí merge. Thời gian gần `O(n)` là ước lượng thông thường, không phải cam kết tuyệt đối. `TreeMap` thường có chi phí `O(log k)` mỗi thao tác trên `k` khóa.
+`toMap` generally accumulates one element at a time; with a hash map and good hashing, insertion/lookup is expected near `O(1)` per element, depending on hash quality, key count, and merge cost. Near-`O(n)` time is a typical estimate, not an absolute guarantee. `TreeMap` typically costs `O(log k)` per operation across `k` keys.
 
-Nếu cộng số lượng, `Integer::sum` có thể tràn `int`. Khi tổng lớn, chọn `long`, `BigInteger` hoặc phép kiểm tra tràn phù hợp với miền dữ liệu. Việc merge trùng đúng cú pháp không tự bảo đảm tính đúng đắn nghiệp vụ.
+When summing quantities, `Integer::sum` can overflow `int`. For large totals, choose `long`, `BigInteger`, or overflow checks suited to the data domain. Syntactically valid duplicate merging does not automatically guarantee business correctness.
 
-## 8. Checklist trước khi dùng `toMap`
+## 8. Checklist Before Using `toMap`
 
-1. **Chọn khóa**: `keyMapper` có nhận diện duy nhất đúng thực thể, hay cố ý gom nhiều dòng vào cùng nhóm?
-2. **Xác định xử lý trùng**: báo lỗi, cộng/ghép giá trị, giữ giá trị có ưu tiên, hay lưu tất cả?
-3. **Chọn collector**: `toMap` cho một giá trị mỗi khóa; `groupingBy` khi cần nhóm nhiều giá trị.
-4. **Kiểm tra khóa chuẩn hóa**: các phép `trim`/`lowercase`/làm tròn/ghép trường có thể gây collision mới.
-5. **Kiểm tra `null`**: quyết định rõ dữ liệu thiếu khóa/giá trị phải được xử lý thế nào.
-6. **Kiểm tra thứ tự**: nếu cần thứ tự chèn khóa, dùng nguồn ordered và `LinkedHashMap::new`; nếu cần thứ tự theo khóa, dùng `TreeMap` với comparator phù hợp.
-7. **Kiểm tra merge**: stateless, có tính kết hợp khi cần chạy song song, không làm mất dữ liệu ngoài ý muốn.
-8. **Thử dữ liệu biên**: stream rỗng, khóa trùng với giá trị bằng/khác nhau, case khác nhau, khóa null, giá trị null, tràn số, và nguồn không có thứ tự.
-9. **Đừng kiểm tra text exception**: chỉ dựa vào kiểu lỗi hoặc validation nghiệp vụ rõ ràng.
+1. **Choose the key**: does `keyMapper` uniquely identify the intended entity, or deliberately group multiple rows together?
+2. **Define duplicate handling**: fail with an error, sum/combine values, pick by priority rule, or keep all?
+3. **Choose the collector**: `toMap` for one value per key; `groupingBy` when grouping multiple values.
+4. **Check normalized keys**: `trim`/`lowercase`/rounding/field-concatenation can introduce new collisions.
+5. **Check `null`**: clearly decide how records missing keys or values should be handled.
+6. **Check ordering**: if key insertion order is needed, use an ordered source and `LinkedHashMap::new`; if key-sorted order is needed, use `TreeMap` with an appropriate comparator.
+7. **Check merge**: stateless, associative when parallelism may be used, and free of unintended data loss.
+8. **Test edge cases**: empty stream, duplicate keys with equal/different values, differing casing, null keys, null values, numeric overflow, and unordered sources.
+9. **Do not assert on exception text**: rely only on exception type or explicit business validation.
 
-**Nhớ trọng tâm:** `Collectors.toMap` hai tham số **từ chối khóa trùng** bằng `IllegalStateException`. Có khóa trùng không mặc nhiên là lỗi: giải pháp đúng là chính sách nghiệp vụ rõ ràng — **fail fast, merge đúng phép toán, chọn bản ghi theo quy tắc, hoặc `groupingBy` để giữ đủ dữ liệu**.
+**Core takeaway:** two-argument `Collectors.toMap` **rejects duplicate keys** with `IllegalStateException`. Having duplicate keys is not automatically a bug: the right fix is an explicit business policy — **fail fast, merge with the right operation, select a record by rule, or use `groupingBy` to retain all data**.
 
-## Tài liệu chuẩn
+## Standard References
 
-- [Oracle Java API — `Collectors`: ba overload `toMap`, `groupingBy` và `toConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java API — `Map.merge`, quy tắc null và hợp nhất](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
-- [Oracle Java API — `LinkedHashMap` và thứ tự chèn khóa](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html)
+- [Oracle Java API — `Collectors`: three `toMap` overloads, `groupingBy`, and `toConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
+- [Oracle Java API — `Map.merge`, null rules, and merging](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)
+- [Oracle Java API — `LinkedHashMap` and key insertion order](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html)

@@ -1,63 +1,63 @@
-# Tích hợp XML Catalog với SAX, DOM, StAX, XSLT và XML Schema trong Java 9+
+# Integrating XML Catalog with SAX, DOM, StAX, XSLT, and XML Schema in Java 9+
 
-## 1. Vì sao cần tích hợp XML Catalog?
+## 1. Why Integrate XML Catalog?
 
-Một tài liệu XML, tệp XSD hoặc stylesheet XSLT có thể tham chiếu tài nguyên khác bằng URI, chẳng hạn DTD, external entity, `xs:include`, `xs:import` hoặc `xsl:include`. Nếu parser tự truy cập URI đó qua mạng, chương trình phụ thuộc vào kết nối, máy chủ bên ngoài và chính sách bảo mật của môi trường chạy.
+An XML document, XSD file, or XSLT stylesheet may reference other resources by URI, such as a DTD, external entity, `xs:include`, `xs:import`, or `xsl:include`. If the parser fetches that URI over the network itself, the program depends on network connectivity, external servers, and runtime security policies.
 
-**XML Catalog** là bảng ánh xạ định danh/URI sang tài nguyên đã biết, thường đóng gói cùng ứng dụng. Ví dụ tài liệu tham chiếu `https://example.invalid/note.dtd` nhưng catalog ánh xạ nó sang `dtd/note.dtd` trên đĩa. Parser sử dụng bản cục bộ mà không cần tải địa chỉ bên ngoài.
+An **XML Catalog** is a table mapping identifiers/URIs to known resources, usually packaged alongside the application. For example, a document references `https://example.invalid/note.dtd`, while the catalog maps it to `dtd/note.dtd` on disk. The parser uses the local copy without needing to fetch the external address.
 
-Java đã tích hợp API chuẩn `javax.xml.catalog` trong module `java.xml` từ Java 9; API này vẫn dùng được trên các JDK hiện đại. Không cần thư viện resolver bên thứ ba cho các trường hợp JAXP thông thường. XML Catalog giải quyết **vị trí tài nguyên**; nó không tự kiểm tra tính hợp lệ của XML/XSD và không thay thế các biện pháp phòng chống XXE.
+Java has included the standard `javax.xml.catalog` API in the `java.xml` module since Java 9; this API still works on modern JDKs. No third-party resolver library is needed for common JAXP cases. XML Catalog solves **resource location**; it does not validate XML/XSD itself and does not replace XXE protections.
 
-Luồng xử lý:
+Processing flow:
 
 ```text
-XML / XSD / XSLT có external reference
+XML / XSD / XSLT with external reference
              |
-       Bộ xử lý JAXP
+       JAXP Processor
              |
       CatalogResolver
              |
-    Tìm system/public/uri
+   Look up system/public/uri
        /              \
-     Có               Không
-     |                  |
-URI cục bộ       strict: báo lỗi
-     |           continue: xử lý tiếp
-Đọc tài nguyên    ignore: bỏ qua nếu hỗ trợ
+    Found           Not found
+      |                  |
+  Local URI        strict: throw error
+      |            continue: continue processing
+Read resource      ignore: skip if supported
 ```
 
-## 2. Các thành phần và điểm nối tương ứng
+## 2. Components and Corresponding Attachment Points
 
-- `CatalogFeatures`: cấu hình đường dẫn catalog, chính sách khớp và xử lý tham chiếu không tìm thấy.
-- `CatalogManager.catalogResolver(...)`: tạo `CatalogResolver` từ một hoặc nhiều file catalog.
-- `CatalogResolver` triển khai **bốn giao diện resolver hiện hành**: SAX `EntityResolver`, StAX `XMLResolver`, XSLT `URIResolver` và XML Schema `LSResourceResolver`. DOM dùng `EntityResolver` qua `DocumentBuilder`.
+- `CatalogFeatures`: configures catalog paths, matching policy, and handling of missing references.
+- `CatalogManager.catalogResolver(...)`: creates a `CatalogResolver` from one or more catalog files.
+- `CatalogResolver` implements **four current resolver interfaces**: SAX `EntityResolver`, StAX `XMLResolver`, XSLT `URIResolver`, and XML Schema `LSResourceResolver`. DOM uses `EntityResolver` via `DocumentBuilder`.
 
-| Bộ xử lý | Điểm tích hợp trực tiếp | Loại tham chiếu điển hình |
+| Processor | Direct Integration Point | Typical Reference Type |
 | --- | --- | --- |
 | SAX | `XMLReader.setEntityResolver(resolver)` | DTD, external entity |
-| DOM | `DocumentBuilder.setEntityResolver(resolver)` | DTD, external entity khi dựng DOM |
-| StAX | `XMLInputFactory.setXMLResolver(resolver)` | DTD/entity khi đọc luồng |
-| XSLT | `TransformerFactory.setURIResolver(resolver)`; khi cần, `Transformer.setURIResolver(resolver)` | `xsl:import`, `xsl:include`, hàm `document()` |
-| XML Schema (XSD) | `SchemaFactory.setResourceResolver(resolver)`; khi cần, `Validator.setResourceResolver(resolver)` | `xs:include`, `xs:import`, schema tham chiếu lúc validate |
+| DOM | `DocumentBuilder.setEntityResolver(resolver)` | DTD, external entity when building DOM |
+| StAX | `XMLInputFactory.setXMLResolver(resolver)` | DTD/entity while reading stream |
+| XSLT | `TransformerFactory.setURIResolver(resolver)`; when needed, `Transformer.setURIResolver(resolver)` | `xsl:import`, `xsl:include`, `document()` function |
+| XML Schema (XSD) | `SchemaFactory.setResourceResolver(resolver)`; when needed, `Validator.setResourceResolver(resolver)` | `xs:include`, `xs:import`, schemas referenced during validation |
 
-**Chọn cách nối:** Tích hợp **trực tiếp** bằng một `CatalogResolver` thuận tiện khi chỉ muốn áp dụng cho các processor cụ thể. Cách **khai báo `javax.xml.catalog.files`** trên factory hoặc thuộc tính hệ thống thuận tiện nếu muốn JAXP tự sử dụng catalog; xem mục 5. Với transformer, đặt resolver lên `TransformerFactory` **trước** khi biên dịch stylesheet để xử lý `xsl:include`/`xsl:import`. Với XSD, đặt lên `SchemaFactory` **trước** `newSchema(...)`.
+**Choosing how to attach:** **Direct** integration with a `CatalogResolver` is convenient when you only want it to apply to specific processors. **Declaring `javax.xml.catalog.files`** on a factory or system property is convenient if you want JAXP to use the catalog automatically; see Section 5. For transformers, set the resolver on `TransformerFactory` **before** compiling the stylesheet to handle `xsl:include`/`xsl:import`. For XSD, set it on `SchemaFactory` **before** `newSchema(...)`.
 
-### Cú pháp catalog
+### Catalog Syntax
 
-Catalog XML dùng namespace `urn:oasis:names:tc:entity:xmlns:xml:catalog`. Các mục thông dụng:
+An XML Catalog uses the `urn:oasis:names:tc:entity:xmlns:xml:catalog` namespace. Common entries:
 
-- `<system systemId="..." uri="..."/>`: ánh xạ system identifier, thường dùng với DTD và external entity.
-- `<public publicId="..." uri="..."/>`: ánh xạ public identifier khi tài liệu khai báo PUBLIC.
-- `<uri name="..." uri="..."/>`: ánh xạ URI, thường dùng cho XSD, XSLT và tài nguyên liên quan.
-- `<rewriteSystem>`, `<rewriteURI>` hoặc `<systemSuffix>`/`<uriSuffix>`: hữu ích khi cần xử lý có quy tắc nhiều URI, nhưng phải chọn tiền tố/hậu tố đủ cụ thể.
+- `<system systemId="..." uri="..."/>`: maps a system identifier, commonly used for DTDs and external entities.
+- `<public publicId="..." uri="..."/>`: maps a public identifier when the document declares `PUBLIC`.
+- `<uri name="..." uri="..."/>`: maps a URI, commonly used for XSD, XSLT, and related resources.
+- `<rewriteSystem>`, `<rewriteURI>`, or `<systemSuffix>`/`<uriSuffix>`: useful when rule-based handling of multiple URIs is needed, though prefixes/suffixes must be sufficiently specific.
 
-Resolver tìm các mục `system` thích hợp trước; sau đó có thể xét `public` theo `prefer`; cuối cùng xét `uri`. `uri` tương đối trong catalog được giải quyết theo vị trí file catalog hoặc `xml:base`, không theo working directory tùy ý. URI dùng làm khóa khớp phải đúng với URI mà processor yêu cầu; tham chiếu tương đối đôi khi được parser chuẩn hóa thành URI tuyệt đối.
+The resolver searches matching `system` entries first; then it may consider `public` according to `prefer`; finally it checks `uri`. A relative `uri` in the catalog is resolved against the catalog file's location or `xml:base`, not an arbitrary working directory. The URI used as the lookup key must match the URI requested by the processor; relative references are sometimes normalized by parsers into absolute URIs.
 
-## 3. Ví dụ hoàn chỉnh: cả năm bộ xử lý dùng một catalog, chạy offline
+## 3. Complete Example: All Five Processors Using One Catalog, Offline
 
-Ví dụ sau sử dụng API tiêu chuẩn của **Java 17+**, tương thích với tính năng XML Catalog có từ Java 9. URI `example.invalid` là địa chỉ minh họa cố ý không hoạt động: thành công của ví dụ chứng tỏ tham chiếu được ánh xạ sang tài nguyên cục bộ. Tệp XML có DTD chỉ nhằm thể hiện trường hợp tích hợp thực tế; với dữ liệu XML mới, hãy chọn XSD khi cần kiểm tra cấu trúc và kiểu.
+The following example uses the standard API of **Java 17+**, compatible with the XML Catalog feature introduced in Java 9. The `example.invalid` URI is an intentionally non-functional illustrative address: the example's success proves the reference is mapped to a local resource. The XML file with a DTD merely demonstrates a real integration case; for new XML data, prefer XSD when structure and type validation are needed.
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ```text
 xml-catalog-demo/
@@ -74,7 +74,7 @@ xml-catalog-demo/
     └── common.xsl
 ```
 
-### 3.1. Khai báo ánh xạ `catalog.xml`
+### 3.1. Declaring Mappings in `catalog.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,9 +85,9 @@ xml-catalog-demo/
 </catalog>
 ```
 
-Ánh xạ thứ nhất phục vụ SAX/DOM/StAX, ánh xạ thứ hai phục vụ XSD, ánh xạ thứ ba phục vụ XSLT. Cả ba URI đích đều tương đối so với `catalog.xml`.
+The first mapping serves SAX/DOM/StAX, the second serves XSD, and the third serves XSLT. All three target URIs are relative to `catalog.xml`.
 
-### 3.2. Tài liệu XML và DTD cục bộ
+### 3.2. XML Document and Local DTD
 
 **`note.xml`**
 
@@ -105,9 +105,9 @@ xml-catalog-demo/
 <!ENTITY greet "Xin chào XML Catalog">
 ```
 
-Khi bộ phân tích XML gặp `&greet;`, nó cần nội dung DTD. Resolver cung cấp `dtd/note.dtd`, qua đó xác định entity `greet` thành chuỗi trong kết quả.
+When the XML parser encounters `&greet;`, it needs the DTD content. The resolver supplies `dtd/note.dtd`, thereby resolving the `greet` entity into the string in the output.
 
-### 3.3. Hai file XSD: `xs:include` cần catalog
+### 3.3. Two XSD Files: `xs:include` Needs the Catalog
 
 **`xsd/root.xsd`**
 
@@ -134,9 +134,9 @@ Khi bộ phân tích XML gặp `&greet;`, nó cần nội dung DTD. Resolver cun
 </xs:schema>
 ```
 
-`SchemaFactory` tải `types.xsd` thông qua ánh xạ catalog khi biên dịch `root.xsd`; sau đó `Validator` kiểm tra phần tử `note` và `text` theo `TextType`. Hai XSD ở đây không khai báo `targetNamespace`, đúng với quy tắc dùng `xs:include` giữa các schema không namespace.
+`SchemaFactory` loads `types.xsd` via the catalog mapping when compiling `root.xsd`; afterwards `Validator` validates elements `note` and `text` against `TextType`. Both XSDs here omit `targetNamespace`, following the rule for `xs:include` between no-namespace schemas.
 
-### 3.4. Hai file XSLT: `xsl:include` cần catalog
+### 3.4. Two XSLT Files: `xsl:include` Needs the Catalog
 
 **`xsl/main.xsl`**
 
@@ -158,9 +158,9 @@ Khi bộ phân tích XML gặp `&greet;`, nó cần nội dung DTD. Resolver cun
 </xsl:stylesheet>
 ```
 
-Khi `TransformerFactory.newTransformer(...)` biên dịch `main.xsl`, `URIResolver` ánh xạ URI trong `xsl:include` sang `xsl/common.xsl`. Ví dụ dùng XSLT 1.0, phạm vi được JAXP trong JDK hỗ trợ.
+When `TransformerFactory.newTransformer(...)` compiles `main.xsl`, `URIResolver` maps the URI in `xsl:include` to `xsl/common.xsl`. The example uses XSLT 1.0, within the scope supported by JAXP in the JDK.
 
-### 3.5. Chương trình Java đầy đủ `CatalogDemo.java`
+### 3.5. Complete Java Program `CatalogDemo.java`
 
 ```java
 import java.io.InputStream;
@@ -198,7 +198,7 @@ public class CatalogDemo {
         CatalogResolver resolver = CatalogManager.catalogResolver(
                 features, Path.of("catalog.xml").toAbsolutePath().toUri());
 
-        // SAX: nhận event và giải quyết external DTD qua EntityResolver.
+        // SAX: receives events and resolves external DTD via EntityResolver.
         SAXParserFactory saxFactory = SAXParserFactory.newInstance();
         saxFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         XMLReader saxReader = saxFactory.newSAXParser().getXMLReader();
@@ -213,7 +213,7 @@ public class CatalogDemo {
         saxReader.parse(xml.toUri().toString());
         System.out.println("SAX: " + saxText.toString().trim());
 
-        // DOM: dựng cây và giải quyết DTD ngay khi parse().
+        // DOM: builds tree and resolves DTD during parse().
         DocumentBuilderFactory domFactory = DocumentBuilderFactory.newInstance();
         domFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         domFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
@@ -223,7 +223,7 @@ public class CatalogDemo {
         System.out.println("DOM: " + dom.getDocumentElement()
                 .getElementsByTagName("text").item(0).getTextContent());
 
-        // StAX: ví dụ có DTD đã biết; KHÔNG bật external entities cho XML lạ.
+        // StAX: example with known DTD; DO NOT enable external entities for untrusted XML.
         XMLInputFactory staxFactory = XMLInputFactory.newFactory();
         staxFactory.setProperty(XMLInputFactory.SUPPORT_DTD, true);
         staxFactory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true);
@@ -245,7 +245,7 @@ public class CatalogDemo {
         }
         System.out.println("StAX: " + staxText.toString().trim());
 
-        // XSLT: resolver phải được đặt trước khi biên dịch xsl:include.
+        // XSLT: resolver must be set before compiling xsl:include.
         TransformerFactory xsltFactory = TransformerFactory.newInstance();
         xsltFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         xsltFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
@@ -256,7 +256,7 @@ public class CatalogDemo {
         transformer.transform(new DOMSource(dom), new StreamResult(transformed));
         System.out.println("XSLT: " + transformed.toString().trim());
 
-        // XSD: resolver xử lý xs:include khi tạo Schema.
+        // XSD: resolver handles xs:include when creating Schema.
         SchemaFactory schemaFactory = SchemaFactory.newInstance(
                 XMLConstants.W3C_XML_SCHEMA_NS_URI);
         schemaFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -271,14 +271,14 @@ public class CatalogDemo {
 }
 ```
 
-Các lệnh chạy tại thư mục `xml-catalog-demo`:
+Commands to run in the `xml-catalog-demo` directory:
 
 ```bash
 javac -encoding UTF-8 CatalogDemo.java
 java CatalogDemo
 ```
 
-Kết quả chuẩn của bộ dữ liệu trên:
+Exact output for the dataset above:
 
 ```text
 SAX: Xin chào XML Catalog
@@ -288,33 +288,33 @@ XSLT: Xin chào XML Catalog
 XSD: hợp lệ
 ```
 
-Đã đối chiếu kết quả khi biên dịch và chạy trên JDK 24; mã chỉ dùng API có trong Java 17. Trong SAX, callback `characters(...)` có thể được gọi nhiều lần nên phải nối từng đoạn; DOM lấy text sau khi parser thay entity; StAX đọc các sự kiện `CHARACTERS`; XSLT nhận `DOMSource` đã phân tích sẵn; XSD validate cùng cây DOM. Cả năm bước dùng đúng một ánh xạ catalog.
+Verified against compiling and running on JDK 24; the code only uses APIs present in Java 17. In SAX, the `characters(...)` callback may be invoked multiple times so chunks must be appended; DOM retrieves text after the parser substitutes the entity; StAX reads `CHARACTERS` events; XSLT receives the already-parsed `DOMSource`; XSD validates the same DOM tree. All five steps use the exact same catalog mapping.
 
-## 4. Cơ chế tích hợp và lựa chọn API trong ứng dụng thực tế
+## 4. Integration Mechanics and API Selection in Real Applications
 
-### SAX và DOM
+### SAX and DOM
 
-`XMLReader.setEntityResolver` và `DocumentBuilder.setEntityResolver` được gọi **trước** `parse(...)`. Resolver nhận `publicId`/`systemId` và trả về `InputSource` của bản cục bộ. SAX thích hợp với xử lý event trên dữ liệu lớn; DOM thích hợp khi cần truy cập/sửa cây tài liệu. Nếu dùng `SAXParser.parse(...)` với handler thay vì `XMLReader` trực tiếp, hãy bảo đảm resolver được gắn lên đúng parser/reader thực sự được dùng.
+`XMLReader.setEntityResolver` and `DocumentBuilder.setEntityResolver` are called **before** `parse(...)`. The resolver receives `publicId`/`systemId` and returns an `InputSource` for the local copy. SAX suits event-based processing of large data; DOM suits accessing/modifying the document tree. If using `SAXParser.parse(...)` with a handler rather than `XMLReader` directly, ensure the resolver is attached to the actual parser/reader being used.
 
 ### StAX
 
-`XMLInputFactory.setXMLResolver` gắn resolver cho parser dạng pull; StAX có thể truyền thêm `baseURI` và namespace nhưng CatalogResolver chủ yếu khớp định danh hệ thống. Phần ví dụ **chủ động bật hỗ trợ DTD và external entity cho file được kiểm soát** để chứng minh việc ánh xạ; cấu hình này **không thích hợp cho dữ liệu XML không tin cậy**. Khi không cần DTD/entity bên ngoài, tắt chúng (`SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false`) thay vì cố phân giải.
+`XMLInputFactory.setXMLResolver` attaches the resolver for a pull parser; StAX can additionally pass `baseURI` and namespace, though `CatalogResolver` primarily matches the system identifier. The example **deliberately enables DTD and external entity support for a controlled file** to demonstrate mapping; this configuration is **unsuitable for untrusted XML data**. When external DTDs/entities are not needed, disable them (`SUPPORT_DTD=false` and `IS_SUPPORTING_EXTERNAL_ENTITIES=false`) instead of trying to resolve them.
 
 ### XSLT
 
-`TransformerFactory.setURIResolver` xử lý tham chiếu khi biên dịch stylesheet (`xsl:include`, `xsl:import`). Nếu stylesheet còn gọi `document(...)` trong lúc thực thi, gắn resolver lên `Transformer` tương ứng nếu cần. `URIResolver` xử lý URI của stylesheet/tài nguyên XSLT; việc phân tích XML đầu vào là công việc riêng, nên ví dụ đưa vào `DOMSource` đã được DOM parser phân giải. Khi đầu vào là `StreamSource` chứa DTD, phải cấu hình cả bộ parser tương ứng hoặc chính sách catalog chung.
+`TransformerFactory.setURIResolver` handles references while compiling a stylesheet (`xsl:include`, `xsl:import`). If the stylesheet also calls `document(...)` at runtime, attach the resolver to the corresponding `Transformer` if needed. `URIResolver` handles stylesheet/XSLT resource URIs; parsing the input XML is a separate task, so the example supplies a `DOMSource` already resolved by the DOM parser. When the input is a `StreamSource` containing a DTD, you must also configure the corresponding parser or a shared catalog policy.
 
 ### XML Schema
 
-`SchemaFactory.setResourceResolver` giải quyết `xs:include`/`xs:import` trong giai đoạn **tạo `Schema`**. `Validator.setResourceResolver` giải quyết thêm tài nguyên cần trong giai đoạn **validate**, tùy nguồn và cấu hình. Gắn resolver chỉ sau khi `newSchema(...)` sẽ quá muộn với import/include của chính file XSD. Đặt `namespaceAware=true` cho DOM nếu xử lý XML có namespace; đồng thời kiểm tra `targetNamespace`/`namespace` của các schema import/include đúng quy tắc W3C XML Schema.
+`SchemaFactory.setResourceResolver` resolves `xs:include`/`xs:import` during the **`Schema` creation** phase. `Validator.setResourceResolver` resolves additional resources needed during the **validation** phase, depending on the source and configuration. Attaching the resolver only after `newSchema(...)` is too late for imports/includes inside the XSD files themselves. Set `namespaceAware=true` on DOM if processing XML with namespaces; also check that `targetNamespace`/`namespace` of imported/included schemas conform to W3C XML Schema rules.
 
-### Chu kỳ sống và đa luồng
+### Lifecycle and Multithreading
 
-`CatalogResolver` có thể tái sử dụng để thống nhất ánh xạ giữa nhiều bước xử lý. Tuy nhiên không mặc định chia sẻ đối tượng parser, `DocumentBuilder`, `XMLStreamReader`, `Transformer` hay `Validator` đang chạy giữa nhiều thread; khởi tạo/cấu hình cho từng tác vụ theo hợp đồng thread-safety của provider. Đặt catalog và tài nguyên đi kèm trong gói triển khai, tạo URI tuyệt đối từ `Path.toUri()` để tránh lệ thuộc vào working directory.
+`CatalogResolver` can be reused to unify mappings across multiple processing steps. However, do not assume parser, `DocumentBuilder`, `XMLStreamReader`, `Transformer`, or `Validator` instances are thread-safe across multiple threads; create/configure them per task according to the provider's thread-safety contract. Keep the catalog and accompanying resources in the deployment package, generating absolute URIs from `Path.toUri()` to avoid depending on the working directory.
 
-## 5. Cách cấu hình JAXP tự sử dụng catalog, không cần tạo resolver thủ công
+## 5. Configuring JAXP to Use the Catalog Automatically Without Creating a Resolver Manually
 
-Khi dùng bộ xử lý JAXP chuẩn của JDK, có thể khai báo file catalog ngay trên factory. Ví dụ DOM:
+When using the JDK's standard JAXP processors, you can declare the catalog file directly on the factory. DOM example:
 
 ```java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -323,58 +323,58 @@ factory.setAttribute(
     Path.of("catalog.xml").toAbsolutePath().toUri().toString()
 );
 DocumentBuilder builder = factory.newDocumentBuilder();
-// Các tham chiếu phù hợp sẽ được JAXP tra qua catalog.
+// Matching references will be looked up by JAXP via the catalog.
 ```
 
-Đoạn trên là mã minh họa cần import các lớp `javax.xml.parsers`, `javax.xml.catalog` và `java.nio.file`, rồi gọi `builder.parse(...)` trong chương trình của bạn. Với SAX cũng có thể đặt property `CatalogFeatures.Feature.FILES.getPropertyName()` trên `SAXParser`; với XSLT trên `TransformerFactory` và với XSD trên `SchemaFactory`/`Validator` theo API tương ứng.
+The snippet above is illustrative code requiring imports from `javax.xml.parsers`, `javax.xml.catalog`, and `java.nio.file`, followed by calling `builder.parse(...)` in your program. For SAX you can also set the `CatalogFeatures.Feature.FILES.getPropertyName()` property on `SAXParser`; for XSLT on `TransformerFactory`; and for XSD on `SchemaFactory`/`Validator` per their respective APIs.
 
-Một lựa chọn phạm vi toàn tiến trình là đưa **URI tuyệt đối** của catalog qua tham số JVM (thay đường dẫn bằng URI của máy triển khai):
+A process-wide option is to pass the **absolute URI** of the catalog via JVM arguments (replace the path with your deployment machine's URI):
 
 ```bash
 java -Djavax.xml.catalog.files=file:///opt/app/catalog.xml -Djavax.xml.catalog.resolve=strict CatalogDemo
 ```
 
-`XMLConstants.USE_CATALOG` có giá trị mặc định `true` trên các JAXP processor của JDK; nếu ứng dụng đã tắt nó, phải bật lại. Cấu hình qua property chỉ có tác dụng khi catalog hợp lệ được cung cấp và processor dùng cơ chế catalog của JAXP. Cách dùng resolver thủ công ở mục 3 độc lập, rõ ràng hơn khi muốn một catalog riêng cho từng pipeline. Resolver tùy chỉnh đã đăng ký với processor được ưu tiên hơn resolver catalog tự động của JAXP.
+`XMLConstants.USE_CATALOG` defaults to `true` on JDK JAXP processors; if the application disabled it, it must be re-enabled. Property-based configuration only takes effect when a valid catalog is supplied and the processor uses JAXP's catalog mechanism. The manual resolver approach in Section 3 is more self-contained and explicit when you want a separate catalog per pipeline. A custom resolver registered on a processor takes precedence over JAXP's automatic catalog resolver.
 
-## 6. Chế độ không tìm thấy URI và bảo mật
+## 6. URI Miss Modes and Security
 
-| `CatalogFeatures.Feature.RESOLVE` | Khi không tìm được entry | Cân nhắc |
+| `CatalogFeatures.Feature.RESOLVE` | When No Entry Is Found | Considerations |
 | --- | --- | --- |
-| `strict` | Ném `CatalogException` (có thể được API parser bọc vào ngoại lệ khác) | Nên chọn để phát hiện thiếu dependency và tránh fallback ngoài dự kiến |
-| `continue` | Cho processor tiếp tục cơ chế phân giải mặc định | Có thể dẫn tới yêu cầu mạng hoặc truy cập file nếu không bị giới hạn |
-| `ignore` | Cố bỏ qua tài nguyên với một số giao diện resolver | Có thể khiến dữ liệu/DTD bị bỏ thiếu; với `LSResourceResolver`, `ignore` hoạt động giống `continue` |
+| `strict` | Throws `CatalogException` (may be wrapped by the parser API in another exception) | Recommended to catch missing dependencies and prevent unexpected fallback |
+| `continue` | Lets the processor continue its default resolution mechanism | May result in network requests or file access if unrestricted |
+| `ignore` | Attempts to skip the resource for some resolver interfaces | May leave data/DTD missing; with `LSResourceResolver`, `ignore` behaves like `continue` |
 
-Nên dùng `strict` cùng danh sách ánh xạ được kiểm soát. Các thuộc tính giới hạn truy cập ngoài JAXP gồm:
+Prefer `strict` together with a controlled mapping list. JAXP external access restriction properties include:
 
-- `XMLConstants.ACCESS_EXTERNAL_DTD`: kiểm soát giao thức đọc DTD và entity ngoài.
-- `XMLConstants.ACCESS_EXTERNAL_SCHEMA`: kiểm soát tham chiếu schema ngoài.
-- `XMLConstants.ACCESS_EXTERNAL_STYLESHEET`: kiểm soát tham chiếu stylesheet ngoài.
+- `XMLConstants.ACCESS_EXTERNAL_DTD`: controls protocols for reading external DTDs and entities.
+- `XMLConstants.ACCESS_EXTERNAL_SCHEMA`: controls external schema references.
+- `XMLConstants.ACCESS_EXTERNAL_STYLESHEET`: controls external stylesheet references.
 
-Giá trị `""` không cho phép bất kỳ giao thức truy cập **trực tiếp** nào; ví dụ đã đặt giá trị này trên các processor tương ứng. **Điểm rất quan trọng:** Khi resolver tùy chỉnh trả về nguồn **khác null**, giới hạn `ACCESS_EXTERNAL_*` có thể không còn chặn chính nguồn đó. Do vậy chỉ đưa file catalog đáng tin cậy vào ứng dụng, chỉ ánh xạ sang tài nguyên nội bộ được phép đọc, không chấp nhận catalog do người dùng lạ cung cấp, đồng thời chặn network ở cấp hệ thống khi yêu cầu môi trường offline nghiêm ngặt.
+The value `""` allows no **direct** access protocols; the example sets this value on each corresponding processor. **Very important point:** When a custom resolver returns a **non-null** source, `ACCESS_EXTERNAL_*` restrictions may no longer block that source itself. Therefore, include only trusted catalog files in the application, map only to permitted internal resources, never accept catalogs supplied by unknown users, and block networking at the system level when strict offline environments are required.
 
-Các cài đặt an toàn phụ thuộc nguồn dữ liệu:
+Safe settings depend on the data source:
 
-1. **XML không tin cậy, không cần DTD:** tắt xử lý DTD/external entity; không bật `IS_SUPPORTING_EXTERNAL_ENTITIES` chỉ để dùng catalog.
-2. **XML đã biết cần DTD:** dùng catalog allowlist + `strict` và hạn chế truy cập ngoài; kiểm soát kích thước/số lượng entity để tránh tấn công khuếch đại.
-3. **XSD/XSLT có import/include:** ánh xạ đúng URI, dùng `ACCESS_EXTERNAL_SCHEMA/STYLESHEET`, giới hạn quyền đọc file và xác minh checksum/nguồn của các bản schema/stylesheet được phân phối.
+1. **Untrusted XML, DTD not needed:** disable DTD/external entity processing; do not enable `IS_SUPPORTING_EXTERNAL_ENTITIES` just to use a catalog.
+2. **Known XML needing a DTD:** use an allowlist catalog + `strict` and external access restrictions; limit entity size/count to prevent expansion attacks.
+3. **XSD/XSLT with import/include:** map exact URIs, use `ACCESS_EXTERNAL_SCHEMA/STYLESHEET`, restrict file read permissions, and verify checksums/sources of distributed schema/stylesheet copies.
 
-`XMLConstants.FEATURE_SECURE_PROCESSING` giúp bật giới hạn bảo mật JAXP nhưng **không thay thế** các cấu hình và kiểm tra trên. Đối với provider JAXP khác JDK mặc định, xác nhận các property/feature được hỗ trợ vì provider có thể ném ngoại lệ nếu không nhận dạng chúng.
+`XMLConstants.FEATURE_SECURE_PROCESSING` enables JAXP security limits, but **does not replace** the settings and checks above. For JAXP providers other than the JDK default, verify which properties/features are supported because a provider may throw an exception if it does not recognize them.
 
-## 7. Chẩn đoán lỗi thường gặp
+## 7. Diagnosing Common Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `CatalogException` hoặc lỗi URI không tìm thấy | Key catalog không trùng `systemId`/`href`; sai đường dẫn catalog; thiếu entry | In/log URI thật mà processor yêu cầu; so sánh dạng tuyệt đối/tương đối; kiểm tra `xml:base` |
-| Parser vẫn cố kết nối mạng | Resolver chưa gắn vào processor thực sự dùng; `RESOLVE=continue`; custom resolver trả `null` | Gắn resolver **trước** parse/compile; đổi sang `strict`, cấu hình `ACCESS_EXTERNAL_*` |
-| SAX/DOM báo entity chưa định nghĩa | DTD không được nạp hoặc entry không khớp | Kiểm tra `DOCTYPE`, entry `system`, quyền đọc DTD cục bộ |
-| StAX không thay `&greet;` | DTD/entity bị tắt, hoặc không thay entity references | Chỉ với XML tin cậy: kiểm tra `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES` và `IS_REPLACING_ENTITY_REFERENCES` |
-| `xsl:include` vẫn lỗi dù đã set resolver | Set `URIResolver` trên `Transformer` sau `newTransformer(...)` | Đăng ký trên `TransformerFactory` trước khi biên dịch XSLT |
-| `xs:include`/`xs:import` thất bại | Đặt resolver quá muộn; `namespace`/`targetNamespace` không hợp lệ | Đặt trên `SchemaFactory` trước `newSchema`; kiểm tra URI và namespace |
-| Chạy IDE được, đóng gói JAR thì lỗi | URI `file:`/working directory thay đổi; file resource không được phân phối | Tính URI từ vị trí triển khai; đóng gói catalog và dependency cùng ứng dụng |
+| `CatalogException` or URI not found error | Catalog key does not match `systemId`/`href`; wrong catalog path; missing entry | Print/log the actual URI requested by the processor; compare absolute/relative forms; check `xml:base` |
+| Parser still attempts a network connection | Resolver not attached to the processor actually used; `RESOLVE=continue`; custom resolver returns `null` | Attach resolver **before** parse/compile; switch to `strict`, configure `ACCESS_EXTERNAL_*` |
+| SAX/DOM reports undefined entity | DTD not loaded or entry does not match | Check `DOCTYPE`, `system` entry, local DTD read permissions |
+| StAX does not expand `&greet;` | DTD/entity disabled, or entity references not replaced | For trusted XML only: check `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, and `IS_REPLACING_ENTITY_REFERENCES` |
+| `xsl:include` still fails despite setting resolver | Set `URIResolver` on `Transformer` after `newTransformer(...)` | Register on `TransformerFactory` before compiling XSLT |
+| `xs:include`/`xs:import` fails | Resolver set too late; invalid `namespace`/`targetNamespace` | Set on `SchemaFactory` before `newSchema`; verify URI and namespace |
+| Works in IDE, fails when packaged as JAR | `file:` URI / working directory changed; resource files not distributed | Compute URI from deployment location; package catalog and dependencies with the app |
 
-**Bài tập tự kiểm tra:** Đổi `uri` của entry `types.xsd` thành tên file không tồn tại: bước tạo `Schema` phải thất bại. Trả lại file gốc; đổi kiểu phần tử `text` trong XSD thành một kiểu không nhận chuỗi ví dụ để chứng minh `Validator` kiểm tra dữ liệu độc lập với việc catalog chỉ tìm tài nguyên. Cuối cùng thử một URI mới không có entry với `strict` để xác nhận pipeline không âm thầm truy cập ngoài.
+**Self-check exercise:** Change the `uri` of the `types.xsd` entry to a non-existent filename: the `Schema` creation step must fail. Restore the original file; change the `text` element's type in the XSD to a type that rejects the example string to demonstrate that `Validator` checks data independently of the catalog merely locating resources. Finally, test a new URI with no catalog entry under `strict` to verify the pipeline does not silently make external requests.
 
-## 8. Tài liệu chuẩn còn áp dụng
+## 8. Applicable Standard References
 
 - Oracle Java SE 17: [`javax.xml.catalog`](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/catalog/package-summary.html), [`CatalogResolver`](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html), [`CatalogFeatures`](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html).
 - Oracle JDK: [Use Catalog with XML Processors](https://docs.oracle.com/en/java/javase/24/core/use-catalog-xml-processors.html).

@@ -1,37 +1,37 @@
-# BiPredicate, BiFunction và BiConsumer trong Java 8: hợp đồng hai tham số và cách dùng hiện nay
+# BiPredicate, BiFunction, and BiConsumer in Java 8: Two-Parameter Contracts and Modern Usage
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Ba interface `BiPredicate<T,U>`, `BiFunction<T,U,R>` và `BiConsumer<T,U>` thuộc `java.util.function`, được giới thiệu từ Java 8 và **vẫn là API chuẩn đang được sử dụng trên JDK hiện đại**. Chúng giúp truyền hành vi nhận **hai đối số**, với ba loại kết quả khác nhau: điều kiện boolean, kết quả tính toán và hành động không trả giá trị.
+The three interfaces `BiPredicate<T,U>`, `BiFunction<T,U,R>`, and `BiConsumer<T,U>` belong to `java.util.function`, introduced in Java 8 and **still standard APIs used on modern JDKs**. They allow passing behavior that accepts **two arguments**, with three different outcome categories: a boolean condition, a computed result, and an action returning no value.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng interface khi cần xử lý hai tham số; đọc và giải thích chính xác các kiểu generic `T`, `U`, `R`.
-- Viết lambda hoặc method reference đúng chữ ký; gọi `test`, `apply`, `accept`.
-- Kết hợp điều kiện bằng `and`, `or`, `negate`; nối phép biến đổi bằng `andThen`; nối hành động với `BiConsumer.andThen`.
-- Dùng các interface này trong `Map.forEach`, `Map.replaceAll` và khi tích hợp với Stream; hiểu các giới hạn về side effect, null, exception và thread safety.
-- Biên dịch, chạy một chương trình Java độc lập và đối chiếu kết quả đầu ra.
+- Choose the right interface when handling two parameters; accurately read and explain the generic types `T`, `U`, and `R`.
+- Write lambdas or method references with the right signature; call `test`, `apply`, and `accept`.
+- Combine conditions with `and`, `or`, `negate`; chain transformations with `andThen`; chain actions with `BiConsumer.andThen`.
+- Use these interfaces in `Map.forEach`, `Map.replaceAll`, and when integrating with Stream; understand limitations regarding side effects, null, exceptions, and thread safety.
+- Compile and run a standalone Java program and verify its output.
 
-Dùng **JDK được nhà cung cấp hỗ trợ/cập nhật**, ví dụ dòng JDK LTS phù hợp với dự án. Các ví dụ chính sử dụng cú pháp và API từ Java 8 để thuận tiện kiểm tra tương thích bằng `javac --release 8`; không đòi cài runtime Java 8 cũ. Không đưa vào API lỗi thời hoặc cách lập trình dựa trên hành vi nội bộ của JDK.
+Use a **vendor-supported/updated JDK**, such as an LTS JDK line suitable for your project. The main examples use syntax and APIs from Java 8 for convenient compatibility checking with `javac --release 8`; no legacy Java 8 runtime installation is required. Deprecated APIs or code relying on internal JDK behavior are excluded.
 
-## 2. So sánh chính xác ba hợp đồng
+## 2. Exact comparison of the three contracts
 
-| Functional interface | Phương thức trừu tượng (SAM) | Đầu vào | Đầu ra | Mục đích |
+| Functional interface | Abstract method (SAM) | Inputs | Output | Purpose |
 | --- | --- | --- | --- | --- |
-| `BiPredicate<T,U>` | `boolean test(T t, U u)` | Hai giá trị có kiểu `T` và `U` | `boolean` | Kiểm tra một điều kiện |
-| `BiFunction<T,U,R>` | `R apply(T t, U u)` | Hai giá trị có kiểu `T` và `U` | Một giá trị kiểu `R` | Biến đổi hoặc tính toán |
-| `BiConsumer<T,U>` | `void accept(T t, U u)` | Hai giá trị có kiểu `T` và `U` | Không trả giá trị | Thực hiện một tác động/hành động |
+| `BiPredicate<T,U>` | `boolean test(T t, U u)` | Two values of types `T` and `U` | `boolean` | Test a condition |
+| `BiFunction<T,U,R>` | `R apply(T t, U u)` | Two values of types `T` and `U` | One value of type `R` | Transform or compute |
+| `BiConsumer<T,U>` | `void accept(T t, U u)` | Two values of types `T` and `U` | Returns no value | Perform an effect/action |
 
-Đây đều là **functional interface**: mỗi loại có một phương thức trừu tượng được triển khai bằng lambda hoặc method reference. Chúng có thể có thêm default method mà vẫn là functional interface. Generic `T` và `U` có thể giống hoặc khác nhau, tùy bài toán; chỉ `BiFunction` có kiểu kết quả `R`.
+All three are **functional interfaces**: each has a single abstract method implemented via a lambda or method reference. They can still have additional default methods and remain functional interfaces. Generics `T` and `U` can be the same or different depending on the problem; only `BiFunction` has a return type `R`.
 
-### Ví dụ nhỏ nhất
+### Minimal example
 
 ~~~java
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 
-// Các câu lệnh đặt bên trong một phương thức:
+// Statements placed inside a method:
 BiPredicate<String, Integer> longEnough =
     (text, minimum) -> text != null && text.length() >= minimum;
 
@@ -46,38 +46,38 @@ System.out.println(sum.apply(2, 3));             // 5
 printScore.accept("Lan", 90);                    // Lan: 90
 ~~~
 
-Trong `BiPredicate<String,Integer>`, compiler hiểu `text` là `String` và `minimum` là `Integer`. Với `BiFunction<Integer,Integer,Integer>`, cả hai đối số và kết quả đều là `Integer`; khi cần hiệu năng cho phép toán nguyên thủy, có thể chọn biến thể chuyên biệt để giảm boxing (mục 9).
+In `BiPredicate<String,Integer>`, the compiler infers `text` is `String` and `minimum` is `Integer`. With `BiFunction<Integer,Integer,Integer>`, both arguments and the result are `Integer`; when performance for primitive arithmetic matters, a specialized variant can reduce boxing (section 9).
 
-Ba phương thức có tên khác nhau và **không hoán đổi được**: `test` trả boolean; `apply` trả `R`; `accept` trả `void`. Đừng gán lambda chỉ thực hiện `println` vào `BiFunction<String,Integer,String>`: method này bắt buộc phải trả về `String`.
+The three methods have distinct names and are **not interchangeable**: `test` returns boolean; `apply` returns `R`; `accept` returns `void`. Never assign a lambda that only calls `println` to `BiFunction<String,Integer,String>`: that method must return a `String`.
 
-## 3. BiPredicate<T,U>: điều kiện nhận hai tham số
+## 3. BiPredicate<T,U>: a condition taking two parameters
 
-Một `BiPredicate<T,U>` mô tả mệnh đề phụ thuộc vào **cả hai đối số** hoặc một đối số cộng cấu hình. Ví dụ kiểm tra đơn hàng có giá trị tối thiểu:
+A `BiPredicate<T,U>` describes a predicate depending on **both arguments** or an object plus a configuration value. Example checking whether an order meets a minimum value:
 
 ~~~java
 import java.util.function.BiPredicate;
 
-// Trong một phương thức, cùng kiểu Order có phương thức subtotal():
+// Inside a method, with an Order type having a subtotal() method:
 BiPredicate<Order, Integer> meetsMinimum =
     (order, minimum) -> order.subtotal() >= minimum;
 
-// meetsMinimum.test(order, 200) trả true hoặc false.
+// meetsMinimum.test(order, 200) returns true or false.
 ~~~
 
-Đây là trích đoạn cần một class `Order`, được khai báo đầy đủ trong chương trình mục 7. Tham số thứ hai giúp tái dùng cùng điều kiện cho nhiều ngưỡng, thay vì hard-code `200` vào thân lambda.
+This snippet requires an `Order` class, defined in full in section 7's program. The second parameter allows reusing the same condition across multiple thresholds instead of hard-coding `200` inside the lambda body.
 
-### Kết hợp với and, or, negate
+### Combining with and, or, negate
 
-`BiPredicate` có ba default method quan trọng:
+`BiPredicate` has three important default methods:
 
-- `first.and(second)`: kết quả chỉ true khi cả hai đúng, **dừng ngắn mạch** nếu `first` trả false.
-- `first.or(second)`: kết quả true nếu ít nhất một điều kiện đúng, **dừng ngắn mạch** nếu `first` trả true.
-- `first.negate()`: đảo kết quả boolean của điều kiện hiện có.
+- `first.and(second)`: result is true only if both are true, **short-circuiting** if `first` returns false.
+- `first.or(second)`: result is true if at least one condition is true, **short-circuiting** if `first` returns true.
+- `first.negate()`: inverts the boolean result of the existing condition.
 
 ~~~java
 import java.util.function.BiPredicate;
 
-// Đoạn này đặt trong một phương thức:
+// Placed inside a method:
 BiPredicate<Integer, Integer> greaterThan =
     (number, limit) -> number > limit;
 
@@ -93,25 +93,25 @@ System.out.println(bigOrEven.test(4, 5));  // true
 System.out.println(greaterThan.negate().test(3, 5)); // true
 ~~~
 
-**Điểm tinh tế:** Trong `and`/`or`, cả hai predicate nhận **cùng cặp đối số và cùng thứ tự**. `even` trong ví dụ không cần dùng đối số ngưỡng, nên đặt tên `ignoredLimit` để làm rõ. Một predicate có thể bỏ qua một đối số, nhưng nếu hai điều kiện thực chất cần hai tham số mang ý nghĩa **khác nhau**, đừng ép kết hợp bằng `and` rồi làm người đọc hiểu sai dữ liệu truyền vào.
+**Subtle point:** In `and`/`or`, both predicates receive **the same pair of arguments in the same order**. `even` in the example does not need the limit argument, so it names it `ignoredLimit` for clarity. A predicate may ignore one argument, yet if two conditions actually need two parameters with **different** meanings, do not force them together with `and` and mislead readers about the passed data.
 
-**Không dựa vào side effect** trong predicate: thứ tự short-circuit khiến predicate thứ hai đôi khi không chạy. Với điều kiện dự kiến dùng trong Stream hoặc các API song song, hãy ưu tiên hàm không sửa trạng thái chung.
+**Do not rely on side effects** inside a predicate: short-circuiting means the second predicate sometimes will not run. For conditions intended for Streams or parallel APIs, prefer functions that do not modify shared state.
 
-### Cẩn thận với null và negate
+### Be careful with null and negate
 
 ~~~java
 BiPredicate<String, Integer> valid =
     (text, minLength) -> text != null && text.length() >= minLength;
 
-// valid.test(null, 1) là false.
-// valid.negate().test(null, 1) sẽ là true!
+// valid.test(null, 1) is false.
+// valid.negate().test(null, 1) will be true!
 ~~~
 
-Đảo phủ định của một điều kiện có kiểm tra null có thể khiến null được coi là thỏa điều kiện phủ định. Nếu null đại diện dữ liệu không hợp lệ, xác thực đầu vào **trước** khi gọi predicate hoặc tách rạch ròi "dữ liệu hợp lệ" và "điều kiện nghiệp vụ". Không suy ra rằng `negate()` đồng nghĩa với "kiểm tra hợp lệ ngược lại".
+Negating a condition that includes a null check can make null satisfy the negated condition. If null represents invalid data, validate inputs **before** invoking the predicate or separate "valid data" from "business rule". Do not assume `negate()` means "reverse validity check".
 
-## 4. BiFunction<T,U,R>: tính toán từ hai tham số
+## 4. BiFunction<T,U,R>: computing from two parameters
 
-`BiFunction<T,U,R>` nhận hai giá trị và trả một kết quả kiểu `R`. Kết quả có thể cùng kiểu với tham số hoặc khác hoàn toàn:
+`BiFunction<T,U,R>` accepts two values and returns a result of type `R`. The result can share a type with the parameters or be completely different:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -126,11 +126,11 @@ System.out.println(multiply.apply(3, 4)); // 12
 System.out.println(label.apply("Sách", 2)); // Sách x 2
 ~~~
 
-Không bắt buộc giữ cùng kiểu `T`/`U`/`R`. Ví dụ `BiFunction<Order, Integer, String>` có thể nhận một đơn hàng, phí giao hàng và trả chuỗi hiển thị; nhưng nên tách bước tính tổng kiểu số khỏi bước trình bày nếu còn cần làm việc với giá trị số.
+`T`/`U`/`R` do not have to be the same type. For example, `BiFunction<Order, Integer, String>` can take an order and a delivery fee and return a display string; however, keep numeric calculation separate from presentation if you still need to work with the numeric value.
 
-### andThen chỉ biến đổi kết quả
+### andThen only transforms the result
 
-`BiFunction.andThen(Function<? super R,? extends V>)` nối thêm một hàm **một tham số**, chỉ xử lý giá trị trả về của `apply`:
+`BiFunction.andThen(Function<? super R,? extends V>)` appends a **single-parameter** function that operates only on the return value of `apply`:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -144,7 +144,7 @@ BiFunction<Integer, Integer, String> display =
 System.out.println(display.apply(100, 15)); // 115 VND
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
 (price=100, fee=15)
@@ -156,11 +156,11 @@ BiFunction.apply -> 115
 Function<Integer,String> -> "115 VND"
 ~~~
 
-`andThen` không thêm đối số thứ ba cho `BiFunction` và không chạy trước `apply`. Nếu `apply` ném exception, bước sau không chạy. Nếu `after` là null, `andThen(null)` ném `NullPointerException`. Khi tính tiền thật, cân nhắc `BigDecimal` hoặc đơn vị số nguyên rõ ràng và xử lý tràn số; ví dụ đơn giản chỉ nhằm học hợp đồng hai tham số.
+`andThen` does not add a third argument to `BiFunction` and does not run before `apply`. If `apply` throws an exception, the next step does not run. If `after` is null, `andThen(null)` throws `NullPointerException`. For real monetary calculations, consider `BigDecimal` or explicit integer minor units and handle overflow; simple examples here focus on learning the two-parameter contract.
 
-### Khi nào dùng BinaryOperator thay BiFunction?
+### When to use BinaryOperator instead of BiFunction?
 
-`BinaryOperator<T>` **kế thừa** `BiFunction<T,T,T>`, phù hợp khi **hai đầu vào và đầu ra cùng một kiểu**, đặc biệt các phép kết hợp/giảm:
+`BinaryOperator<T>` **extends** `BiFunction<T,T,T>`, fitting when **both inputs and the output share one type**, especially combining/reducing operations:
 
 ~~~java
 import java.util.function.BinaryOperator;
@@ -169,11 +169,11 @@ BinaryOperator<Integer> max = (a, b) -> a >= b ? a : b;
 System.out.println(max.apply(3, 8)); // 8
 ~~~
 
-`BinaryOperator` diễn đạt ràng buộc kiểu chặt hơn; nhưng vẫn có thể dùng `BiFunction<Integer,Integer,Integer>`. Khi kiểu kết quả khác kiểu đầu vào, `BiFunction` là lựa chọn phù hợp hơn.
+`BinaryOperator` expresses a tighter type constraint; `BiFunction<Integer,Integer,Integer>` can still be used. When the output type differs from the input types, `BiFunction` is the right choice.
 
-## 5. BiConsumer<T,U>: thực hiện hành động với hai tham số
+## 5. BiConsumer<T,U>: performing an action with two parameters
 
-`BiConsumer<T,U>` không trả kết quả. Nó thường được dùng với hành động có side effect rõ ràng, chẳng hạn ghi log, cập nhật một giá trị được quản lý, hoặc xử lý từng cặp key/value.
+`BiConsumer<T,U>` returns no result. It is commonly used for actions with explicit side effects, such as logging, updating a managed value, or processing key/value pairs.
 
 ~~~java
 import java.util.function.BiConsumer;
@@ -182,10 +182,10 @@ BiConsumer<String, Integer> announce =
     (name, count) -> System.out.println(name + " có " + count + " đơn");
 
 announce.accept("Lan", 3);
-// In: Lan có 3 đơn
+// Prints: Lan có 3 đơn
 ~~~
 
-### andThen nối hai hành động theo thứ tự
+### andThen chains two actions in order
 
 ~~~java
 import java.util.function.BiConsumer;
@@ -207,15 +207,15 @@ Mai: 8
 Đã ghi: Mai
 ~~~
 
-Cả hai consumer nhận **cùng hai đối số**, chạy theo thứ tự `print` rồi `audit`. Nếu consumer đầu ném exception, consumer thứ hai **không** được chạy. `andThen` không phải transaction: side effect của consumer đầu có thể đã xảy ra ngay cả khi consumer thứ hai thất bại.
+Both consumers receive the **same two arguments**, running in the order `print` then `audit`. If the first consumer throws an exception, the second consumer **is not** executed. `andThen` is not a transaction: side effects from the first consumer may already have occurred even if the second fails.
 
-**Lưu ý production:** Ghi log không nên lộ thông tin nhạy cảm. Khi consumer gọi mạng, ghi DB hoặc đổi state, xác định quy tắc lỗi/retry/idempotency riêng; ghép `andThen` không tạo rollback tự động.
+**Production note:** Logging must not expose sensitive information. When a consumer makes network calls, writes to a DB, or mutates state, define separate error/retry/idempotency rules; chaining with `andThen` does not create automatic rollback.
 
-## 6. Ba giao diện này xuất hiện ở đâu trong Java API?
+## 6. Where do these three interfaces appear in the Java API?
 
-### Map.forEach dùng BiConsumer
+### Map.forEach uses BiConsumer
 
-`Map.forEach(BiConsumer<? super K,? super V>)` gửi mỗi cặp khóa/giá trị tới `accept`:
+`Map.forEach(BiConsumer<? super K,? super V>)` passes each key/value pair to `accept`:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -231,48 +231,48 @@ stock.forEach((code, amount) ->
 // B=1
 ~~~
 
-Ở đây `LinkedHashMap` lưu thứ tự duyệt theo thứ tự thêm đối với cấu hình mặc định; `HashMap` không cam kết cùng thứ tự. Nếu output hoặc nghiệp vụ phụ thuộc thứ tự, chọn cấu trúc có hợp đồng thứ tự tương ứng.
+Here `LinkedHashMap` preserves iteration order by insertion order under its default configuration; `HashMap` does not promise the same order. If output or business logic depends on order, choose a structure with the corresponding ordering contract.
 
-### Map.replaceAll dùng BiFunction
+### Map.replaceAll uses BiFunction
 
-`Map.replaceAll(BiFunction<? super K,? super V,? extends V>)` nhận key/value cũ và trả value mới:
+`Map.replaceAll(BiFunction<? super K,? super V,? extends V>)` receives the old key/value and returns the new value:
 
 ~~~java
 stock.replaceAll((code, quantity) -> quantity + 1);
-// A chuyển từ 3 thành 4; B chuyển từ 1 thành 2.
+// A changes from 3 to 4; B changes from 1 to 2.
 ~~~
 
-Đây là thao tác **thay đổi map**, khác `Stream.map` vốn tạo ra một Stream kết quả. Không dùng `replaceAll` nếu chỉ muốn đọc/biến đổi đầu ra mà không cập nhật dữ liệu. Với một số triển khai Map, thao tác sửa có thể không được hỗ trợ hoặc có ràng buộc concurrent khác nhau; kiểm tra hợp đồng triển khai đang dùng.
+This is an **in-place map mutation** operation, unlike `Stream.map` which creates a new Stream of results. Do not use `replaceAll` if you only want to read/transform output without updating the data. For some Map implementations, mutation may be unsupported or have different concurrency constraints; check the contract of the implementation in use.
 
-### Map.compute/merge và giới hạn null
+### Map.compute/merge and null limits
 
-`Map.compute` nhận `BiFunction<? super K,? super V,? extends V>` để tính lại value dựa trên key và giá trị hiện có. Một số lời gọi có thể truyền `null` làm value cũ (khi không có ánh xạ phù hợp); kết quả `null` có thể **xóa ánh xạ**. Vì vậy, không trả `null` vô tình.
+`Map.compute` takes a `BiFunction<? super K,? super V,? extends V>` to recompute a value from a key and its existing value. Some calls may pass `null` as the old value (when no mapping exists); returning `null` can **remove the mapping**. Therefore, do not return `null` accidentally.
 
 ~~~java
-// Dùng trong một method có Map<String, Integer> stock đã khởi tạo:
+// Used in a method with an initialized Map<String, Integer> stock:
 stock.compute("A", (code, oldValue) ->
     oldValue == null ? 1 : oldValue + 1);
 ~~~
 
-Ví dụ trên tăng giá trị A hoặc tạo A với giá trị 1 nếu chưa có. Khi xử lý đồng thời, đặc biệt với `ConcurrentHashMap`, đọc và tuân theo semantics của từng implementation: callback có thể chịu các quy tắc retry/atomicity và không nên chứa tác động bên ngoài khó lặp lại.
+The example above increments A or inserts A with value 1 if absent. Under concurrency, especially with `ConcurrentHashMap`, read and follow the implementation's semantics: the callback may be subject to retry/atomicity rules and should not contain external effects that are unsafe to repeat.
 
-### Dùng BiPredicate với Stream.filter
+### Using BiPredicate with Stream.filter
 
-`Stream.filter` nhận `Predicate<T>` (**một tham số**), vì vậy không truyền trực tiếp `BiPredicate<Order,Integer>` vào `filter`. Bạn có thể **cố định một tham số** bằng lambda:
+`Stream.filter` accepts `Predicate<T>` (**one parameter**), so you cannot pass `BiPredicate<Order,Integer>` directly into `filter`. You can **fix one parameter** using a lambda:
 
 ~~~java
-// Có List<Order> orders và BiPredicate<Order,Integer> accepted:
+// Given List<Order> orders and BiPredicate<Order,Integer> accepted:
 int minimum = 200;
 List<Order> result = orders.stream()
     .filter(order -> accepted.test(order, minimum))
     .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Đây là đoạn tích hợp cần `Order` và `accepted` đã định nghĩa, như trong mục 7. Hành vi lọc nên thuần, không sửa `orders` hoặc trạng thái chia sẻ bên trong predicate. Đừng giả định Stream được xử lý song song hoặc nhanh hơn loop trong mọi trường hợp.
+This integration snippet requires `Order` and `accepted` defined, as in section 7. Filtering behavior should be pure, without modifying `orders` or shared state inside the predicate. Do not assume Streams execute in parallel or are faster than loops in every situation.
 
-## 7. Bài thực hành hoàn chỉnh, output xác định
+## 7. Complete practice program, deterministic output
 
-Tạo file **`BiInterfacesPractice.java`** lưu UTF-8. Ví dụ mô phỏng đơn hàng, kết hợp bộ lọc, tính tổng có phí giao, thực hiện hai hành động và cập nhật tồn kho. Tất cả đều sử dụng API có từ Java 8, nhưng chạy được trên JDK hiện đại.
+Create the file **`BiInterfacesPractice.java`** saved as UTF-8. The example models orders, combines filters, computes totals with a delivery fee, executes two actions, and updates inventory. Everything uses APIs available since Java 8, yet runs on modern JDKs.
 
 ~~~java
 import java.util.Arrays;
@@ -359,16 +359,16 @@ public class BiInterfacesPractice {
 }
 ~~~
 
-Trong terminal, ở thư mục chứa file, với `javac` hỗ trợ target 8:
+In a terminal, from the directory containing the file, with `javac` supporting target 8:
 
 ~~~text
 javac --release 8 -encoding UTF-8 BiInterfacesPractice.java
 java BiInterfacesPractice
 ~~~
 
-Nếu dự án chỉ chạy JDK hiện tại, bạn có thể biên dịch bằng `javac -encoding UTF-8 BiInterfacesPractice.java` theo toolchain tương ứng. `--release 8` chỉ cần khi có yêu cầu API/bytecode tương thích Java 8 và không thay thế kiểm thử thư viện phụ thuộc.
+If your project only runs a current JDK, you can compile with `javac -encoding UTF-8 BiInterfacesPractice.java` per your toolchain. `--release 8` is only needed when Java 8 API/bytecode compatibility is required and does not replace testing dependent libraries.
 
-**Stdout dự kiến (7 dòng, đúng thứ tự):**
+**Expected stdout (7 lines, exact order):**
 
 ~~~text
 Đơn đạt: A, C
@@ -380,127 +380,127 @@ Kho B: 2
 B bị loại: true
 ~~~
 
-### Giải thích kết quả chi tiết
+### Detailed output explanation
 
-1. `A` có tổng `2 × 120 = 240` và `C` có tổng `3 × 100 = 300`; cả hai đạt ngưỡng `200` và dữ liệu hợp lệ. `B` chỉ `1 × 80 = 80`, không đạt. Stream giữ thứ tự A rồi C, nên in `Đơn đạt: A, C`.
-2. `addDelivery.apply(A, 10)` lấy `240 + 10 = 250`. `andThen` chỉ đổi kết quả số nguyên thành chuỗi `"250 VND"`.
-3. `print.andThen(audit)` nhận cùng `Order A` và prefix; `print` in `Kiểm tra: A` rồi `audit` in `Đã ghi: A`.
-4. `LinkedHashMap` bảo toàn thứ tự chèn A rồi B. `replaceAll` tăng `3→4` và `1→2`; `forEach` in đúng thứ tự đó.
-5. `accepted.test(B,200)` là false; `accepted.negate().test(B,200)` là true.
+1. `A` has subtotal `2 × 120 = 240` and `C` has subtotal `3 × 100 = 300`; both meet the `200` threshold with valid data. `B` is only `1 × 80 = 80`, failing the threshold. Stream preserves order A then C, printing `Đơn đạt: A, C`.
+2. `addDelivery.apply(A, 10)` computes `240 + 10 = 250`. `andThen` only formats the integer result into `"250 VND"`.
+3. `print.andThen(audit)` receives the same `Order A` and prefix; `print` prints `Kiểm tra: A` then `audit` prints `Đã ghi: A`.
+4. `LinkedHashMap` preserves insertion order A then B. `replaceAll` increments `3→4` and `1→2`; `forEach` prints in that exact order.
+5. `accepted.test(B,200)` is false; `accepted.negate().test(B,200)` is true.
 
-### Kiểm tra nhanh bằng assertion nghiệp vụ
+### Quick check using business assertions
 
-Muốn kiểm tra logic thay vì chỉ đọc stdout, có thể đặt **trước dấu đóng `main`**:
+To verify logic rather than only reading stdout, you can place **before the closing brace of `main`**:
 
 ~~~java
 if (!accepted.test(orders.get(0), 200)
         || accepted.test(orders.get(1), 200)
         || !accepted.test(orders.get(2), 200)
         || addDelivery.apply(orders.get(0), 10) != 250) {
-    throw new AssertionError("Kết quả kiểm tra không đúng");
+    throw new AssertionError("Verification failed");
 }
 ~~~
 
-Nếu điều kiện sai, chương trình ném `AssertionError`. Đây là đoạn bổ sung, không phải tệp độc lập. Trong dự án thực tế, đưa các kiểm tra tương tự vào JUnit và bổ sung các ca lỗi/biên.
+If the condition fails, the program throws `AssertionError`. This is an add-on snippet, not a standalone file. In real projects, move similar checks into JUnit and add error/boundary cases.
 
-## 8. Những lỗi thường gặp khi làm việc với hai tham số
+## 8. Common mistakes when working with two parameters
 
-### Sai interface vì hiểu nhầm đầu ra
+### Wrong interface due to misunderstanding the output
 
 ~~~java
-// SAI: BiConsumer không trả kết quả, BiFunction phải trả kết quả.
+// WRONG: BiConsumer returns no result, BiFunction must return a result.
 // BiFunction<Integer, Integer, Integer> bad = (a, b) -> System.out.println(a + b);
 
-// ĐÚNG: muốn tính thì dùng BiFunction.
+// RIGHT: to compute, use BiFunction.
 BiFunction<Integer, Integer, Integer> sum = (a, b) -> a + b;
 
-// ĐÚNG: muốn in ra thì dùng BiConsumer.
+// RIGHT: to print, use BiConsumer.
 BiConsumer<Integer, Integer> log = (a, b) -> System.out.println(a + b);
 ~~~
 
-### Dùng BiPredicate trong filter không bọc tham số thứ hai
+### Using BiPredicate in filter without binding the second parameter
 
 ~~~java
-// SAI: filter nhận Predicate<Order>, không phải BiPredicate<Order,Integer>.
+// WRONG: filter takes Predicate<Order>, not BiPredicate<Order,Integer>.
 // orders.stream().filter(accepted);
 
-// ĐÚNG:
+// RIGHT:
 orders.stream().filter(order -> accepted.test(order, 200));
 ~~~
 
-### Hiểu sai andThen
+### Misunderstanding andThen
 
-Với `BiFunction`, `andThen` nhận một `Function<R,V>` xử lý **kết quả**; nó không sửa đầu vào thứ nhất hoặc thứ hai. Với `BiConsumer`, `andThen` nhận thêm `BiConsumer<T,U>`, chạy hai hành động **cùng một cặp đối số**. Hai kiểu `andThen` khác nhau hoàn toàn về hợp đồng.
+With `BiFunction`, `andThen` takes a `Function<R,V>` that processes the **result**; it does not modify the first or second input. With `BiConsumer`, `andThen` takes another `BiConsumer<T,U>`, running two actions on the **same pair of arguments**. The two `andThen` methods have completely different contracts.
 
-### Sai thứ tự kiểu generic
+### Wrong generic type order
 
-`BiFunction<String,Integer,Boolean>` nhận `String` trước, `Integer` sau và trả `Boolean`. Đổi chỗ `apply(2, "A")` sẽ lỗi compiler. Tên biến trong lambda không quyết định kiểu; **target type** quyết định.
+`BiFunction<String,Integer,Boolean>` takes `String` first, `Integer` second, and returns `Boolean`. Swapping to `apply(2, "A")` causes a compiler error. Lambda parameter names do not determine types; the **target type** does.
 
-### Hiểu lầm về checked exception
+### Misconceptions about checked exceptions
 
-Các phương thức SAM `test`/`apply`/`accept` **không khai báo checked exception**. Nếu thân lambda gọi `Files.readAllBytes(...)` có thể ném `IOException`, phải xử lý trong lambda hoặc thiết kế interface/adapter khác có hợp đồng phù hợp. Đừng cố thêm `throws IOException` vào lambda hay chữ ký method bao quanh rồi cho rằng vấn đề tự giải quyết.
+The SAM methods `test`/`apply`/`accept` **do not declare checked exceptions**. If a lambda body calls `Files.readAllBytes(...)` which can throw `IOException`, you must handle it inside the lambda or design a different interface/adapter with an appropriate contract. Do not try adding `throws IOException` to the lambda or enclosing method signature assuming that resolves it.
 
-### Giả định lambda được chạy ngay khi tạo
+### Assuming a lambda runs immediately upon creation
 
-Biểu thức lambda tạo hành vi. Thân lambda chạy khi được gọi qua `test`/`apply`/`accept` hoặc qua framework sử dụng nó. Tương tự, Stream trung gian như `filter` thường lazy; hành vi thực tế xuất hiện khi terminal operation chạy. Điều này ảnh hưởng thời điểm phát sinh ngoại lệ và side effect.
+A lambda expression creates a behavior. The lambda body executes when invoked via `test`/`apply`/`accept` or by a framework using it. Likewise, intermediate Stream operations like `filter` are typically lazy; actual behavior runs when a terminal operation executes. This affects when exceptions and side effects occur.
 
-### Giữ state mutable trong lambda
+### Keeping mutable state inside a lambda
 
-Nếu `BiConsumer` ghi vào danh sách dùng chung từ nhiều thread, chương trình có thể gặp race condition. `Map.forEach` trên loại Map thông thường không tự biến việc xử lý thành atomic/thread-safe. Dùng thiết kế không chia sẻ mutable state khi có thể; nếu bắt buộc chia sẻ, chọn công cụ đồng bộ hoặc cấu trúc concurrent với hợp đồng đúng.
+If a `BiConsumer` writes to a shared list from multiple threads, the program can hit race conditions. `Map.forEach` on a regular Map does not automatically make processing atomic or thread-safe. Avoid sharing mutable state when possible; if sharing is required, choose synchronization tools or concurrent structures with the right contract.
 
-## 9. API liên quan đang hữu ích và cách chọn
+## 9. Related useful APIs and how to choose
 
-| API | Khác biệt | Dùng khi |
+| API | Difference | Use when |
 | --- | --- | --- |
-| `Predicate<T>` | Một đối số → boolean | Điều kiện một đầu vào, ví dụ `Stream.filter` |
-| `BiPredicate<T,U>` | Hai đối số → boolean | Điều kiện cần đối tượng và ngưỡng/cấu hình |
-| `Function<T,R>` | Một đối số → `R` | Biến đổi một giá trị |
-| `BiFunction<T,U,R>` | Hai đối số → `R` | Phối hợp hai dữ liệu để tính/biến đổi |
-| `BinaryOperator<T>` | Hai `T` → một `T` | Phép kết hợp, `reduce`, giá trị đồng kiểu |
-| `Consumer<T>` | Một đối số → `void` | Hành động một đầu vào |
-| `BiConsumer<T,U>` | Hai đối số → `void` | Hành động với key/value hoặc đối tượng/ngữ cảnh |
-| `ToIntBiFunction<T,U>` | Hai đối số → `int` primitive | Kết quả số nguyên, giảm boxing khi phù hợp |
-| `ObjIntConsumer<T>` | Một đối tượng và một `int` → `void` | Hành động cần đối tượng và tham số int primitive |
+| `Predicate<T>` | One argument → boolean | Single-input condition, e.g. `Stream.filter` |
+| `BiPredicate<T,U>` | Two arguments → boolean | Condition needing an object and a threshold/config |
+| `Function<T,R>` | One argument → `R` | Transforming one value |
+| `BiFunction<T,U,R>` | Two arguments → `R` | Combining two inputs to compute/transform |
+| `BinaryOperator<T>` | Two `T`s → one `T` | Combining operation, `reduce`, same-type values |
+| `Consumer<T>` | One argument → `void` | Single-input action |
+| `BiConsumer<T,U>` | Two arguments → `void` | Action with key/value or object/context |
+| `ToIntBiFunction<T,U>` | Two arguments → primitive `int` | Integer result, reducing boxing when appropriate |
+| `ObjIntConsumer<T>` | One object and one `int` → `void` | Action needing an object and a primitive int parameter |
 
-`BiPredicate` dùng kết quả boolean primitive nên không boxing ở **kết quả**, nhưng `T`/`U` vẫn là tham số reference (generic không nhận primitive trực tiếp). `ToIntBiFunction<T,U>` trả kiểu `int` nguyên thủy và có phương thức `applyAsInt`; `ObjIntConsumer<T>` nhận `T` và `int` với phương thức `accept`.
+`BiPredicate` uses a primitive boolean return so there is no boxing on the **result**, though `T`/`U` remain reference type parameters (generics cannot take primitives directly). `ToIntBiFunction<T,U>` returns primitive `int` via `applyAsInt`; `ObjIntConsumer<T>` takes `T` and `int` via `accept`.
 
-Tránh tối ưu sớm bằng cách đổi tất cả callback sang biến thể primitive. Chỉ cần quan tâm boxing khi số lượng xử lý và số đo hiệu năng cho thấy nó đáng kể, đồng thời API sử dụng có chấp nhận đúng kiểu chức năng.
+Avoid premature optimization by switching every callback to primitive variants. Only worry about boxing when volume and performance measurements show it is significant, and the consuming API accepts that functional type.
 
-## 10. Thiết kế code rõ ràng với functional interface
+## 10. Writing clear code with functional interfaces
 
-1. **Chọn interface theo ý nghĩa**, không theo độ ngắn của lambda. Điều kiện dùng `BiPredicate`, phép tính dùng `BiFunction`, hành động dùng `BiConsumer`.
-2. **Đặt tên tham số theo vai trò**: `(order, minimumTotal)` dễ hiểu hơn `(x, y)` trong nghiệp vụ. Tham số thứ hai có thể là context, ngưỡng hoặc cấu hình; tài liệu phải nêu đơn vị của nó.
-3. **Tách tính toán và side effect**: có thể dùng `BiFunction` tính số và `BiConsumer` hiển thị/ghi nhận; quy tắc này giúp test dễ hơn.
-4. **Giữ thứ tự/điều kiện có chủ đích**: `and`/`or` short-circuit; `andThen` thực hiện theo thứ tự. Không dựa vào tác động phụ trong predicate để bảo đảm mọi bước chạy.
-5. **Kiểm tra dữ liệu không hợp lệ trước**: null, số âm, đơn vị sai, tràn số. Các ví dụ tính tiền dạng `int` phục vụ bài học về interface, chưa phải mô hình tiền tệ production.
-6. **Giữ API được bảo trì**: chọn JDK và phiên bản dependency được cập nhật; các interface này vẫn là API chuẩn, không cần dùng tiện ích custom thay thế không rõ lợi ích.
-7. **Test đường thành công và thất bại**: với `BiPredicate` kiểm thử biên true/false; với `BiFunction` kiểm thử đầu ra/exception; với `BiConsumer` kiểm thử thứ tự tác động và cách xử lý lỗi nếu bước sau thất bại.
-8. **Không ép mọi callback thành lambda**: method reference hoặc phương thức có tên thường rõ nghĩa hơn khi thân lambda phức tạp hoặc được sử dụng nhiều lần.
+1. **Choose the interface by semantics**, not lambda brevity. Conditions use `BiPredicate`, computations use `BiFunction`, actions use `BiConsumer`.
+2. **Name parameters by role**: `(order, minimumTotal)` is clearer than `(x, y)` in business logic. The second parameter may be context, a threshold, or config; document its units.
+3. **Separate computation from side effects**: use `BiFunction` to compute numbers and `BiConsumer` to display/record; this makes testing easier.
+4. **Keep ordering and conditions intentional**: `and`/`or` short-circuit; `andThen` runs sequentially. Do not rely on side effects in predicates to ensure every step runs.
+5. **Validate invalid inputs early**: null, negative numbers, wrong units, overflow. Examples using `int` for money teach interface usage and are not production currency models.
+6. **Keep APIs maintained**: use up-to-date JDK and dependency versions; these interfaces remain standard APIs, with no need for custom replacements without clear benefit.
+7. **Test both success and failure paths**: for `BiPredicate` test true/false boundaries; for `BiFunction` test outputs/exceptions; for `BiConsumer` test effect ordering and error handling when later steps fail.
+8. **Do not force every callback into a lambda**: method references or named methods are often clearer when a lambda body is complex or reused.
 
-## 11. Bài tập tự luyện
+## 11. Practice exercises
 
-**Bài 1 — BiPredicate và ngưỡng:** Cho danh sách đơn A/B/C trong mục 7, thay ngưỡng `200` bằng `250`. Hãy dự đoán đơn được chọn. Đáp án: chỉ **C**, vì A=240, B=80, C=300. Thử `accepted.negate().test(A,250)` và giải thích vì sao true.
+**Exercise 1 — BiPredicate and thresholds:** Using the A/B/C order list in section 7, change the threshold `200` to `250`. Predict the selected orders. Answer: only **C**, because A=240, B=80, C=300. Try `accepted.negate().test(A,250)` and explain why it is true.
 
-**Bài 2 — Kết hợp or:** Định nghĩa `BiPredicate<Order,Integer> highQuantity = (order, ignored) -> order.quantity >= 3;`. Ghép `meetsMinimum.or(highQuantity)`. Thử ngưỡng 250; C thỏa cả hai, A/B không thỏa. Đổi B thành quantity 3 để quan sát ngắn mạch và kết quả mới.
+**Exercise 2 — Combining with or:** Define `BiPredicate<Order,Integer> highQuantity = (order, ignored) -> order.quantity >= 3;`. Combine `meetsMinimum.or(highQuantity)`. Test threshold 250; C satisfies both, A/B satisfy neither. Change B's quantity to 3 to observe short-circuiting and the new result.
 
-**Bài 3 — andThen của BiFunction:** Thay phí giao hàng A từ 10 thành 20; kết quả `display.apply(A,20)` sẽ là `260 VND`. Viết thêm `andThen` để trả đối tượng DTO chứa số tiền và nhãn, thay vì chỉ nối chuỗi.
+**Exercise 3 — BiFunction's andThen:** Change A's delivery fee from 10 to 20; `display.apply(A,20)` becomes `260 VND`. Write an `andThen` returning a DTO object containing the amount and label instead of just concatenating a string.
 
-**Bài 4 — BiConsumer và lỗi:** Tạo consumer đầu in `"Đã nhận"`, consumer thứ hai cố ý ném `IllegalStateException`. Kiểm tra bước đầu vẫn in ra trước exception; giải thích tại sao `andThen` không tự rollback.
+**Exercise 4 — BiConsumer and errors:** Create a first consumer printing `"Đã nhận"` and a second consumer intentionally throwing `IllegalStateException`. Verify the first step still prints before the exception; explain why `andThen` does not roll back automatically.
 
-**Bài 5 — Map và thứ tự:** Thử thay `LinkedHashMap` bằng `HashMap`. Giải thích vì sao không được viết test đòi thứ tự in giống nhau trên mọi môi trường nếu contract của Map không quy định thứ tự. Thực hiện `replaceAll`, kiểm tra giá trị mới theo key thay vì dựa vào thứ tự.
+**Exercise 5 — Map and ordering:** Replace `LinkedHashMap` with `HashMap`. Explain why you must not write tests expecting identical print order across environments when the Map contract does not specify ordering. Perform `replaceAll` and verify new values by key rather than by iteration order.
 
-**Bài 6 — Stream adapter:** Tạo hàm lọc nhận `BiPredicate<Order,Integer>` và giá trị minimum, trả một `Predicate<Order>` bằng `order -> rule.test(order, minimum)`. Dùng nó với `Stream.filter`; giải thích khái niệm "cố định" tham số thứ hai.
+**Exercise 6 — Stream adapter:** Create a helper taking `BiPredicate<Order,Integer>` and a minimum value, returning a `Predicate<Order>` via `order -> rule.test(order, minimum)`. Use it with `Stream.filter`; explain the concept of "fixing" (binding) the second parameter.
 
-**Bài 7 — Kiểu nguyên thủy:** Thay `BiFunction<Order,Integer,Integer>` bằng `ToIntBiFunction<Order,Integer>` cho phép tính số; dùng `applyAsInt` thay `apply` và quan sát sự khác biệt trong kiểu trả về. Nếu cần định dạng chuỗi, chuyển kết quả thành chuỗi ở bước riêng.
+**Exercise 7 — Primitive types:** Replace `BiFunction<Order,Integer,Integer>` with `ToIntBiFunction<Order,Integer>` for the numeric calculation; use `applyAsInt` instead of `apply` and observe the difference in return type. If string formatting is needed, convert the result to a string in a separate step.
 
-**Đạt mục tiêu khi** bạn chọn đúng ba interface, biết chữ ký phương thức của từng loại, dùng được `and`/`or`/`negate` và `andThen` đúng ý nghĩa, giải thích được `Map`/`Stream` integration, chạy chương trình độc lập với stdout chính xác và phân biệt được logic thuần với side effect.
+**You have met the objectives when** you choose the right interface among the three, know each method signature, use `and`/`or`/`negate` and `andThen` accurately, explain `Map`/`Stream` integration, run a standalone program with exact stdout, and distinguish pure logic from side effects.
 
-## 12. Tài liệu chính thức
+## 12. Official documentation
 
 - Java SE API `BiPredicate`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/BiPredicate.html
 - Java SE API `BiFunction`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/BiFunction.html
 - Java SE API `BiConsumer`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/BiConsumer.html
-- Java SE API `Map` và các method `forEach`/`replaceAll`/`compute`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html
+- Java SE API `Map` and `forEach`/`replaceAll`/`compute`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html
 - Java Language Specification, lambda expressions: https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.27
 
-Các liên kết dùng để xác minh API và hành vi trên JDK hiện hành. Kiểm tra tài liệu đúng phiên bản dự án khi triển khai, nhất là semantics concurrency và giới hạn thư viện phụ thuộc.
+These links serve to verify APIs and behavior on current JDKs. Check documentation for your project's exact version when implementing, especially concurrency semantics and dependent library limits.

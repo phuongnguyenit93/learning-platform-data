@@ -1,114 +1,114 @@
-# Nén dữ liệu bằng `Deflater` với `ByteBuffer` đầu vào và đầu ra (Java 11+)
+# Compressing Data Using `Deflater` with Input and Output `ByteBuffer` (Java 11+)
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-`java.util.zip.Deflater` dùng thuật toán **DEFLATE** để nén một chuỗi **byte**. Từ **Java 11**, API hỗ trợ trực tiếp `java.nio.ByteBuffer` ở cả hai phía:
+`java.util.zip.Deflater` uses the **DEFLATE** algorithm to compress a sequence of **bytes**. Starting in **Java 11**, the API directly supports `java.nio.ByteBuffer` on both sides:
 
 ```java
 deflater.setInput(inputBuffer);
 int bytesWritten = deflater.deflate(outputBuffer);
 ```
 
-Điều này cho phép làm việc với buffer của NIO, bao gồm **heap buffer** tạo bằng `ByteBuffer.allocate(...)` hoặc `ByteBuffer.wrap(...)` và **direct buffer** tạo bằng `ByteBuffer.allocateDirect(...)`. Không cần người gọi chuyển mọi buffer thành `byte[]` chỉ để truyền cho `Deflater`.
+This makes it possible to work with NIO buffers, including **heap buffers** created via `ByteBuffer.allocate(...)` or `ByteBuffer.wrap(...)` and **direct buffers** created via `ByteBuffer.allocateDirect(...)`. Callers no longer need to convert every buffer into `byte[]` just to pass it to `Deflater`.
 
-Nội dung bài học tập trung vào các hợp đồng **còn áp dụng trong Java hiện đại**:
+This lesson focuses on contracts that **still apply in modern Java**:
 
-- Cách chuẩn bị `position` và `limit` của `ByteBuffer` đầu vào.
-- Cách `setInput(ByteBuffer)` tiêu thụ byte và thay đổi `position`.
-- Cách `deflate(ByteBuffer)` ghi byte nén và thay đổi `position` của đầu ra.
-- Cách xử lý buffer đầu ra có dung lượng nhỏ, gọi `finish()` và lặp tới `finished()`.
-- Cách thu hồi tài nguyên `end()`, kiểm tra bằng `Inflater` và phân biệt dữ liệu **zlib**, **raw DEFLATE**, **GZIP**.
+- How to prepare `position` and `limit` of an input `ByteBuffer`.
+- How `setInput(ByteBuffer)` consumes bytes and updates `position`.
+- How `deflate(ByteBuffer)` writes compressed bytes and updates the output's `position`.
+- How to handle a small output buffer, call `finish()`, and loop until `finished()`.
+- How to release resources with `end()`, verify with `Inflater`, and distinguish **zlib**, **raw DEFLATE**, and **GZIP** data.
 
-`Deflater` nén **byte**, không nén trực tiếp `String` hay tự chọn UTF-8. Nếu dữ liệu gốc là văn bản, mã hóa thành byte bằng `StandardCharsets.UTF_8` trước, rồi giải mã đúng charset sau khi giải nén.
+`Deflater` compresses **bytes**; it does not compress `String` directly or automatically choose UTF-8. If the source data is text, encode it to bytes with `StandardCharsets.UTF_8` first, then decode with the same charset after decompression.
 
-## 2. Các API cốt lõi của Java 11
+## 2. Core Java 11 APIs
 
-| API | Vai trò | Điểm cần nhớ |
+| API | Role | Key points to remember |
 | --- | --- | --- |
-| `new Deflater()` | Tạo bộ nén với mức nén mặc định, đầu ra theo định dạng **zlib** | Cần gọi `end()` khi xong |
-| `setInput(ByteBuffer input)` | Cung cấp các byte nằm trong `input.position()..input.limit()` | Có từ Java 11; vị trí input tiến khi byte được tiêu thụ trong các lượt `deflate` |
-| `deflate(ByteBuffer output)` | Nén và ghi byte ra buffer, mặc định `NO_FLUSH` | Có từ Java 11; trả số byte đã ghi, đồng thời tiến vị trí output |
-| `deflate(ByteBuffer output, int flush)` | Nén và điều khiển flush | Có từ Java 11; các chế độ `NO_FLUSH`, `SYNC_FLUSH`, `FULL_FLUSH` |
-| `needsInput()` | Cho biết phần input đang cấp đã được tiêu thụ hết | Chủ yếu dùng trong luồng nén từng đợt |
-| `finish()` | Thông báo **sẽ không cấp thêm input**; yêu cầu hoàn tất luồng nén | Không đồng nghĩa ngay lập tức đã xuất hết byte |
-| `finished()` | Cho biết đã xuất tới cuối luồng nén | Dùng làm điều kiện kết thúc vòng lặp lấy output |
-| `getBytesRead()` / `getBytesWritten()` | Tổng số byte đầu vào đã tiêu thụ / đầu ra đã tạo | Hữu ích khi đo lường, giám sát |
-| `end()` | Giải phóng tài nguyên nén do native zlib sử dụng | Nên đặt trong `finally` |
+| `new Deflater()` | Creates a compressor with default compression level, outputting **zlib** format | Must call `end()` when finished |
+| `setInput(ByteBuffer input)` | Supplies bytes in `input.position()..input.limit()` | Since Java 11; input position advances as bytes are consumed across `deflate` calls |
+| `deflate(ByteBuffer output)` | Compresses and writes bytes to the buffer, defaulting to `NO_FLUSH` | Since Java 11; returns bytes written and advances output position |
+| `deflate(ByteBuffer output, int flush)` | Compresses and controls flushing | Since Java 11; modes `NO_FLUSH`, `SYNC_FLUSH`, `FULL_FLUSH` |
+| `needsInput()` | Indicates the currently supplied input has been completely consumed | Primarily used in chunked streaming compression |
+| `finish()` | Signals that **no more input will be supplied**; requests stream completion | Does not mean all bytes have immediately been emitted |
+| `finished()` | Indicates the end of the compressed stream has been reached | Used as the loop termination condition when draining output |
+| `getBytesRead()` / `getBytesWritten()` | Total input bytes consumed / output bytes produced | Useful for metrics and monitoring |
+| `end()` | Frees compression resources used by native zlib | Should be placed in `finally` |
 
-Các overload nhận `byte[]` cũng vẫn hợp lệ. Tính năng ByteBuffer là bổ sung từ Java 11, không có nghĩa các phương thức dùng mảng đã lỗi thời.
+The `byte[]` overloads remain valid as well. `ByteBuffer` support was added in Java 11 and does not deprecate the array-based methods.
 
-## 3. Cơ chế `position`, `limit` và `remaining()`
+## 3. Mechanics of `position`, `limit`, and `remaining()`
 
-Một `ByteBuffer` có:
+A `ByteBuffer` has:
 
-- `capacity()`: dung lượng tối đa của buffer.
-- `position()`: vị trí đọc/ghi tiếp theo.
-- `limit()`: ranh giới không được vượt qua khi truy cập theo vị trí.
-- `remaining()`: số byte từ vị trí hiện tại đến giới hạn, bằng `limit - position`.
+- `capacity()`: maximum buffer capacity.
+- `position()`: index of the next read or write.
+- `limit()`: boundary that must not be exceeded during relative access.
+- `remaining()`: number of bytes from current position to limit, equal to `limit - position`.
 
-Chỉ các byte **còn lại** của input tại thời điểm cấp cho `Deflater` mới được xem là vùng input. Với buffer đầu vào, `setInput` không tự chuyển buffer sang chế độ đọc hay tự lật `flip()`. Người gọi phải đặt `position`/`limit` đúng trước đó.
+Only the **remaining** bytes of the input at the time it is passed to `Deflater` are treated as the input region. For the input buffer, `setInput` does not automatically switch the buffer to read mode or call `flip()`. The caller must set `position`/`limit` properly beforehand.
 
-### 3.1. Chuẩn bị đầu vào: `put` rồi `flip`
+### 3.1. Preparing input: `put` then `flip`
 
 ```java
 byte[] plain = "ABC".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ByteBuffer input = ByteBuffer.allocateDirect(16);
 
 input.put(plain); // position = 3, limit = 16
-input.flip();     // position = 0, limit = 3: sẵn sàng đọc 3 byte
+input.flip();     // position = 0, limit = 3: ready to read 3 bytes
 deflater.setInput(input);
 ```
 
-Đoạn trên là mã minh họa: biến `deflater` cần được tạo và quản lý như ví dụ hoàn chỉnh ở mục 5. Sau khi các byte được nén tiêu thụ, `input.position()` tăng theo lượng byte đã dùng; `input.limit()` không tự thay đổi.
+The snippet above is illustrative: the `deflater` variable must be created and managed as shown in the complete example in Section 5. As bytes are consumed by compression, `input.position()` advances by the bytes used; `input.limit()` does not change automatically.
 
-Khi buffer có phần **prefix** không cần nén, ví dụ hai byte đầu là header do ứng dụng quản lý, có thể đặt `input.position(2)` sau `flip()`. Lúc đó chỉ vùng từ vị trí 2 đến giới hạn được đưa vào máy nén. Ví dụ hoàn chỉnh bên dưới minh họa chính trường hợp này.
+When a buffer has a **prefix** that does not need compression—for example, the first two bytes are an application-managed header—you can set `input.position(2)` after `flip()`. Only the region from position 2 to limit is fed into the compressor. The complete example below demonstrates this exact case.
 
-### 3.2. Thu thập đầu ra: `clear`, `deflate`, `flip`, `get`
+### 3.2. Collecting output: `clear`, `deflate`, `flip`, `get`
 
 ```java
 ByteBuffer output = ByteBuffer.allocateDirect(64);
 
 output.clear(); // position = 0; limit = capacity
 int written = deflater.deflate(output);
-// Thành công: output.position() tăng đúng written byte.
+// On success: output.position() advances by exactly written bytes.
 
-output.flip();  // position = 0; limit = số byte vừa được ghi
+output.flip();  // position = 0; limit = number of bytes just written
 byte[] chunk = new byte[output.remaining()];
 output.get(chunk);
 ```
 
-Lưu ý:
+Notes:
 
-1. `clear()` **không xóa dữ liệu trong bộ nhớ**, chỉ thiết lập lại `position = 0` và `limit = capacity` để có thể ghi đè.
-2. `deflate(output)` trả về số byte **đầu ra nén được ghi trong lượt đó**, không phải số byte input đã đọc. `output.position()` tiến thêm đúng số byte ghi.
-3. `flip()` chuyển buffer đầu ra từ trạng thái **được ghi** sang **được đọc**. Nếu quên `flip()` và đọc toàn bộ capacity, có thể lấy cả dữ liệu cũ hoặc byte chưa hợp lệ.
-4. Với **direct buffer**, `hasArray()` thường là `false`; gọi `output.array()` sẽ thất bại. Dùng `get(byte[])` hoặc một thao tác NIO tương thích để lấy dữ liệu.
-5. Đầu ra `ByteBuffer` phải **có thể ghi**. Nếu truyền buffer chỉ đọc (`asReadOnlyBuffer()`), `deflate(ByteBuffer)` ném `ReadOnlyBufferException`.
+1. `clear()` **does not erase data in memory**; it only resets `position = 0` and `limit = capacity` so the buffer can be overwritten.
+2. `deflate(output)` returns the number of **compressed output bytes written in that call**, not the number of input bytes read. `output.position()` advances by that exact number of bytes written.
+3. `flip()` switches the output buffer from **written** state to **readable** state. If you forget `flip()` and read up to capacity, you may pull stale data or invalid bytes.
+4. For a **direct buffer**, `hasArray()` is typically `false`; calling `output.array()` will fail. Use `get(byte[])` or a compatible NIO operation to extract the data.
+5. The output `ByteBuffer` must be **writable**. Passing a read-only buffer (`asReadOnlyBuffer()`) causes `deflate(ByteBuffer)` to throw `ReadOnlyBufferException`.
 
-Trong ví dụ đơn giản, sử dụng buffer đầu ra mới mỗi lượt có thể tránh `clear`, nhưng khi nén lượng dữ liệu lớn, **tái sử dụng** một buffer nhỏ giúp kiểm soát bộ nhớ.
+In simple examples, allocating a fresh output buffer per pass avoids `clear`, but when compressing large volumes of data, **reusing** a small buffer keeps memory usage controlled.
 
-## 4. Vì sao phải kết hợp `finish()` và `finished()`?
+## 4. Why Must `finish()` and `finished()` Be Combined?
 
-`Deflater` là bộ nén **có trạng thái**. Một lần `deflate(ByteBuffer)` không nhất thiết trả ra toàn bộ dữ liệu nén, ngay cả khi input đã được đọc hết. Nó có thể còn byte chờ trong bộ nén, và dữ liệu zlib còn có phần kết thúc/trailer.
+`Deflater` is a **stateful** compressor. A single `deflate(ByteBuffer)` call does not necessarily emit all compressed data, even if all input has been read. Bytes may still be buffered inside the compressor, and zlib data also includes a trailer/checksum.
 
-Với input đã biết là hoàn chỉnh, trình tự đúng là:
+When the input is known to be complete, the proper sequence is:
 
-1. Tạo `Deflater`.
-2. Cấp input qua `setInput(ByteBuffer)` khi buffer đã sẵn sàng đọc.
-3. Gọi `finish()` để báo **không còn input mới**.
-4. Lặp `deflate(output)`, lấy **chính xác các byte đã ghi**, cho tới khi `finished() == true`.
-5. Ghép các chunk theo đúng thứ tự.
-6. Gọi `end()` trong `finally`, kể cả khi nén gặp lỗi.
+1. Create `Deflater`.
+2. Supply input via `setInput(ByteBuffer)` once the buffer is ready for reading.
+3. Call `finish()` to signal **no new input will follow**.
+4. Loop `deflate(output)`, extracting **the exact bytes written**, until `finished() == true`.
+5. Concatenate chunks in order.
+6. Call `end()` in `finally`, even if compression fails.
 
-`needsInput() == true` chỉ nói rằng input hiện tại đã hết; **không chứng minh** bộ nén đã xuất xong mọi byte. Trong tình huống nén một lần, dùng `finished()` mới là điều kiện kết thúc đáng tin cậy.
+`needsInput() == true` only indicates the current input has been exhausted; **it does not prove** the compressor has emitted all bytes. In a single-shot compression flow, `finished()` is the reliable completion condition.
 
-Với nguồn vào **cấp từng chunk**, quy trình có thêm bước: chỉ gọi `setInput(nextInput)` khi `needsInput()` cho phép cấp thêm; sau khi cấp chunk cuối, gọi `finish()` và vẫn phải tiêu thụ hết output đến `finished()`. Không gọi `finish()` giữa chừng rồi hy vọng có thể tiếp tục cấp dữ liệu vào cùng luồng nén đã kết thúc.
+For **chunked streaming input**, there is an extra step: only call `setInput(nextInput)` when `needsInput()` allows supplying more; after supplying the final chunk, call `finish()` and continue draining output until `finished()`. Do not call `finish()` mid-stream and expect to keep feeding data into an already finalized compression stream.
 
-Khi `deflate(...)` trả `0`, không được tự suy ra nén đã hoàn tất. Có thể không có tiến triển vì chưa có input mới, vì buffer output không còn chỗ hoặc vì trạng thái nén/flush. Kiểm tra `needsInput()`, `finished()` và dung lượng buffer. Trong mã một lần đã gọi `finish()`, buffer đầu ra có dung lượng dương và không có lỗi, việc không có tiến triển bất ngờ được xử lý thành lỗi để tránh vòng lặp vô hạn.
+When `deflate(...)` returns `0`, do not assume compression is done. No progress can happen because no new input was supplied, because the output buffer has no remaining space, or due to compression/flush state. Check `needsInput()`, `finished()`, and buffer capacity. In single-shot code after `finish()`, if the output buffer has positive remaining capacity and no error occurred, unexpected zero progress should be treated as an error to prevent an infinite loop.
 
-## 5. Ví dụ hoàn chỉnh: direct ByteBuffer ở cả hai phía và kiểm tra giải nén
+## 5. Complete Example: Direct ByteBuffers on Both Sides and Decompression Verification
 
-Tạo tệp **`DeflaterByteBufferDemo.java`**:
+Create the file **`DeflaterByteBufferDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -224,14 +224,14 @@ public class DeflaterByteBufferDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 11+**. Nếu đang dùng JDK mới, `--release 11` buộc trình biên dịch chỉ chấp nhận API và ngôn ngữ có trong Java 11:
+Compile and run with **JDK 11+**. If using a newer JDK, `--release 11` forces the compiler to accept only APIs and language features available in Java 11:
 
 ```bash
 javac --release 11 -encoding UTF-8 DeflaterByteBufferDemo.java
 java DeflaterByteBufferDemo
 ```
 
-**Đầu ra chính xác đã kiểm thử:**
+**Verified exact output:**
 
 ```text
 output chunks > 1: true
@@ -244,127 +244,127 @@ direct hasArray: false
 read-only output: ReadOnlyBufferException
 ```
 
-### Phân tích kết quả
+### Analysis of results
 
-1. Chuỗi `"Java 11 ByteBuffer | "` có **21 byte ASCII**; lặp lại 6 lần tạo **126 byte**. `StandardCharsets.UTF_8` mã hóa toàn bộ thành byte.
-2. `input` là **direct buffer** chứa hai byte nằm ngoài phạm vi cần nén: sau `flip()`, `position(2)` bỏ qua hai byte prefix. `Deflater` chỉ đọc các byte từ vị trí này tới `limit`.
-3. `deflater.setInput(input)` nhận đúng đoạn input còn lại; sau khi hoàn tất nén, `input.position() == sourceLimit` và `input.hasRemaining() == false`.
-4. `output` là direct buffer có **capacity chỉ 7 byte**. Kết quả nén lớn hơn 7 byte nên phải đọc qua nhiều chunk. Mỗi vòng dùng `clear()` trước khi ghi, `flip()` trước khi đọc, rồi ghép chunk bằng `ByteArrayOutputStream`.
-5. `Inflater` cùng định dạng zlib giải nén trở lại. `Arrays.equals(original, restored)` chứng minh dữ liệu đầu ra sau giải nén **trùng byte-for-byte** với đầu vào, không phụ thuộc vào việc các phiên bản zlib tạo mảng nén dài bao nhiêu.
-6. `input.hasArray() == false` là tính chất của direct buffer; nếu dùng `input.array()` sẽ không được. `ByteBuffer.get(...)` là cách lấy dữ liệu hợp lệ.
-7. Phần kiểm tra riêng dùng output `asReadOnlyBuffer()` cho thấy `Deflater.deflate(ByteBuffer)` ném `ReadOnlyBufferException`. Không nên dùng read-only output để nén.
+1. The string `"Java 11 ByteBuffer | "` has **21 ASCII bytes**; repeating it 6 times yields **126 bytes**. `StandardCharsets.UTF_8` encodes the entire string to bytes.
+2. `input` is a **direct buffer** holding two bytes outside the range to compress: after `flip()`, `position(2)` skips the two-byte prefix. `Deflater` reads only the bytes from this position up to `limit`.
+3. `deflater.setInput(input)` receives that exact remaining input slice; once compression finishes, `input.position() == sourceLimit` and `input.hasRemaining() == false`.
+4. `output` is a direct buffer with a **capacity of only 7 bytes**. The compressed output exceeds 7 bytes, so it must be drained across multiple chunks. Each iteration calls `clear()` before writing, `flip()` before reading, and appends the chunk to `ByteArrayOutputStream`.
+5. `Inflater` using the matching zlib format decompresses it back. `Arrays.equals(original, restored)` proves the decompressed output matches the input **byte-for-byte**, regardless of the exact compressed length produced by different zlib versions.
+6. `input.hasArray() == false` is a property of direct buffers; calling `input.array()` would fail. `ByteBuffer.get(...)` is the valid way to read the data.
+7. The separate check using `asReadOnlyBuffer()` output shows that `Deflater.deflate(ByteBuffer)` throws `ReadOnlyBufferException`. Never use a read-only output buffer for compression.
 
-Phương thức `decompress` trong ví dụ dùng buffer đầu ra được cấp phát với **giới hạn đã biết** (cao hơn 126 byte), và báo lỗi khi vượt giới hạn. Đây là lựa chọn cho phép kiểm thử round-trip an toàn với dữ liệu nhỏ. Với dữ liệu đầu vào không tin cậy, **đừng cấp phát theo kích thước chưa kiểm chứng**, và không giải nén vô hạn vào bộ nhớ vì nguy cơ dữ liệu nén mở rộng rất lớn.
+The `decompress` method in the example allocates an output buffer with a **known bound** (slightly above 126 bytes) and errors if that limit is exceeded. This allows safe round-trip testing for small data. For untrusted input, **do not allocate based on an unverified size**, and never decompress unboundedly into memory due to the risk of massive compressed-data expansion.
 
-## 6. Heap buffer, direct buffer và read-only buffer
+## 6. Heap Buffers, Direct Buffers, and Read-Only Buffers
 
-| Loại buffer | Tạo bằng | Có thể làm input? | Có thể làm output? |
+| Buffer type | Created with | Valid as input? | Valid as output? |
 | --- | --- | --- | --- |
-| Heap, ghi được | `ByteBuffer.allocate(...)`, `ByteBuffer.wrap(byte[])` | Có | Có |
-| Direct, ghi được | `ByteBuffer.allocateDirect(...)` | Có | Có |
-| Read-only | `asReadOnlyBuffer()` | Có, vì `Deflater` chỉ đọc dữ liệu từ input | **Không**: output phải có thể ghi |
+| Heap, writable | `ByteBuffer.allocate(...)`, `ByteBuffer.wrap(byte[])` | Yes | Yes |
+| Direct, writable | `ByteBuffer.allocateDirect(...)` | Yes | Yes |
+| Read-only | `asReadOnlyBuffer()` | Yes, because `Deflater` only reads from input | **No**: output must be writable |
 
-Direct buffer có thể hữu ích khi kết nối với các thao tác I/O của NIO và giảm việc sao chép ở một số trường hợp. Tuy nhiên, **không nên khẳng định direct luôn nhanh hơn heap**: hiệu năng, chi phí cấp phát và sao chép phụ thuộc kiểu dữ liệu, JVM, thư viện native và workload. Khi hiệu năng quan trọng, đo bằng benchmark trên hệ thống thật.
+Direct buffers can be helpful when interfacing with NIO I/O operations and can reduce copying in certain scenarios. However, **you must not claim direct is always faster than heap**: performance, allocation cost, and copying overhead depend on data type, JVM, native libraries, and workload. When performance matters, measure with benchmarks on the real system.
 
-Lưu ý `Deflater` có thể dùng input từ một buffer có dữ liệu được chia sẻ qua `slice()`/`duplicate()`. Với buffer này, hãy tách rõ vùng `position..limit` để không đưa nhầm prefix/suffix vào đầu ra nén. **Không sửa đồng thời nội dung, vị trí hoặc giới hạn của input** trong lúc `deflate` đang thực thi; hợp đồng API cảnh báo hành vi không xác định.
+Note that `Deflater` can take input from a buffer whose data is shared via `slice()`/`duplicate()`. For such buffers, isolate the `position..limit` region carefully so prefix/suffix bytes are not accidentally compressed. **Do not concurrently modify the content, position, or limit of the input** while `deflate` is executing; the API contract warns of undefined behavior.
 
-## 7. Vấn đề flush và kết thúc luồng
+## 7. Flushing and Stream Termination
 
-Overload:
+The overload:
 
 ```java
 int n = deflater.deflate(output, Deflater.NO_FLUSH);
 ```
 
-tương đương về flush mode với `deflater.deflate(output)`. Ba mode:
+is equivalent in flush mode to `deflater.deflate(output)`. The three modes are:
 
-- **`NO_FLUSH`:** chế độ thường dùng. Bộ nén có thể giữ dữ liệu để nén hiệu quả; không ép xuất hết dữ liệu đang chờ sau mỗi lượt.
-- **`SYNC_FLUSH`:** đẩy dữ liệu đang chờ theo một điểm đồng bộ để phía giải nén có thể xử lý dữ liệu đã nhận được; có thể giảm hiệu quả nén.
-- **`FULL_FLUSH`:** ngoài việc flush, đặt lại trạng thái nén để cho phép phía giải nén bắt đầu lại từ điểm phù hợp; dùng nhiều có thể làm giảm tỷ lệ nén đáng kể.
+- **`NO_FLUSH`:** the standard mode. The compressor may buffer data for optimal compression; it does not force pending data out after every call.
+- **`SYNC_FLUSH`:** flushes pending data at a synchronization point so the decompressor can process all data received so far; may reduce compression efficiency.
+- **`FULL_FLUSH`:** in addition to flushing, resets compression state so the decompressor can restart from an appropriate point; frequent use can significantly degrade compression ratio.
 
-Với chương trình nén **một lần** ở mục 5, dùng `finish()` rồi lấy hết output đến `finished()` là đủ; **không cần `SYNC_FLUSH` hoặc `FULL_FLUSH`**.
+For the **single-shot** compression program in Section 5, calling `finish()` and draining output until `finished()` is sufficient; **`SYNC_FLUSH` or `FULL_FLUSH` is not needed**.
 
-Nếu bắt buộc dùng `SYNC_FLUSH`/`FULL_FLUSH`, theo Javadoc phải bảo đảm buffer output có đủ chỗ cho marker flush (khuyến nghị **ít nhất 6 byte còn trống**). Nếu một lượt trả đúng bằng số byte còn trống, cần tiếp tục gọi với cùng flush mode và vùng output mới để hoàn tất flush. Với vòng lặp flush, đặc biệt tránh gọi lặp mù quáng khi không có tiến triển hoặc không cung cấp buffer mới.
+If `SYNC_FLUSH`/`FULL_FLUSH` is genuinely required, per the Javadoc you must ensure the output buffer has room for the flush marker (**at least 6 bytes remaining** is recommended). If a call writes up to the entire remaining capacity, keep calling with the same flush mode and fresh output space to complete the flush. In flush loops, be careful not to loop blindly when no progress is made or no new output space is provided.
 
-`finish()` không tự đóng bộ nén; `finished()` không tự gọi `end()`. Phải giải phóng tài nguyên bằng `end()`, kể cả khi compression thất bại giữa chừng.
+`finish()` does not automatically close the compressor; `finished()` does not automatically call `end()`. You must release resources with `end()`, even if compression fails mid-way.
 
-## 8. Phân biệt zlib, raw DEFLATE và GZIP
+## 8. Distinguishing zlib, raw DEFLATE, and GZIP
 
-`Deflater` là bộ **nén theo thuật toán DEFLATE**, nhưng định dạng bao quanh các byte nén rất quan trọng:
+`Deflater` is a **DEFLATE compressor**, but the framing wrapped around the compressed bytes matters greatly:
 
-| Định dạng | Cách nén trong Java | Cách giải nén tương ứng |
+| Format | How to compress in Java | Corresponding decompression |
 | --- | --- | --- |
-| **zlib** (mặc định) | `new Deflater()` hoặc `new Deflater(level, false)` | `new Inflater()` hoặc `new Inflater(false)` |
-| **Raw DEFLATE** (không có zlib header/trailer) | `new Deflater(level, true)` | `new Inflater(true)` |
-| **GZIP** | Dùng `GZIPOutputStream` để tạo framing GZIP đúng | Dùng `GZIPInputStream` |
+| **zlib** (default) | `new Deflater()` or `new Deflater(level, false)` | `new Inflater()` or `new Inflater(false)` |
+| **Raw DEFLATE** (no zlib header/trailer) | `new Deflater(level, true)` | `new Inflater(true)` |
+| **GZIP** | Use `GZIPOutputStream` to produce proper GZIP framing | Use `GZIPInputStream` |
 
-**Không gửi đầu ra mặc định của `Deflater` rồi gắn nhãn `.gz` và cho rằng đó là file GZIP đúng định dạng.** GZIP có header/trailer của riêng nó. Tương tự, một tập tin ZIP còn có metadata cho các entry; một buffer DEFLATE đơn lẻ chưa phải toàn bộ file ZIP.
+**Do not write out the default `Deflater` output, label it `.gz`, and assume it is a valid GZIP file.** GZIP has its own header and trailer. Similarly, a ZIP archive contains entry metadata; a lone DEFLATE buffer is not a complete ZIP file.
 
-Khi tích hợp API hoặc giao thức, phải thống nhất định dạng hai phía. Nếu phía nhận mong đợi raw DEFLATE nhưng phía gửi phát zlib wrapper, quá trình giải nén có thể thất bại dù thuật toán nén bên trong giống nhau.
+When integrating APIs or protocols, both sides must agree on the format. If the receiver expects raw DEFLATE while the sender produces a zlib wrapper, decompression can fail even though the underlying compression algorithm is identical.
 
-## 9. Lỗi thường gặp và cách khắc phục
+## 9. Common Mistakes and Fixes
 
-| Hiện tượng hoặc giả định sai | Nguyên nhân | Cách xử lý |
+| Symptom or false assumption | Cause | How to fix |
 | --- | --- | --- |
-| Nén ra mảng rỗng | Input chưa `flip()`, `position == limit`, hoặc chưa gọi đủ các lượt `deflate` | Đảm bảo input có `remaining() > 0`; gọi `finish()` và lặp tới `finished()` |
-| Đầu ra bị thiếu phần cuối | Dừng ngay khi `needsInput() == true` hoặc ngay sau một lần `deflate` | Tiếp tục đọc output cho tới `finished()` |
-| Đọc ra toàn byte rác hoặc dư | Đọc `capacity` thay vì lượng byte thực ghi | Dùng `written` hoặc `flip()` + `remaining()` cho từng chunk |
-| `UnsupportedOperationException` khi gọi `buffer.array()` | Buffer direct hoặc dạng không có backing array | Dùng `get(byte[])`, `ByteBuffer.put/get` hoặc API NIO khác |
-| `ReadOnlyBufferException` | Truyền output chỉ đọc | Tạo buffer output ghi được |
-| Vòng lặp nén không tiến triển | Buffer không còn chỗ, chưa cấp input hoặc trạng thái chưa đáp ứng | Kiểm tra `remaining()`, `needsInput()`, `finished()`; không loop vô hạn khi trả `0` |
-| Kết quả giải nén không đúng | Ghép các chunk sai thứ tự, bỏ sót byte hoặc mismatch wrapper zlib/raw/GZIP | Ghép theo thứ tự và dùng giải nén cùng định dạng |
-| `DataFormatException` trong `Inflater` | Dữ liệu nén không đúng định dạng, hỏng hoặc bị cắt cụt | Kiểm tra framing, độ dài và tính toàn vẹn nguồn |
-| Dữ liệu tiếng Việt bị lỗi chữ | Đầu vào đã được mã hóa/giải mã bằng charset không khớp | Chọn charset rõ ràng, ví dụ UTF-8, và dùng cùng charset khi giải mã |
-| Bộ nén giữ tài nguyên | Không gọi `end()` khi xong | Dùng `try/finally` để luôn `end()` |
-| Tin direct buffer luôn tối ưu | Chi phí cấp phát/GC/native memory tùy workload | Đo benchmark và giữ buffer để tái sử dụng nếu phù hợp |
+| Empty output array | Input was not `flip()`ped, `position == limit`, or not enough `deflate` calls were made | Ensure input has `remaining() > 0`; call `finish()` and loop until `finished()` |
+| Truncated tail in output | Stopped as soon as `needsInput() == true` or after a single `deflate` call | Keep draining output until `finished()` |
+| Garbage or extra bytes read out | Reading `capacity` instead of actual bytes written | Use `written` or `flip()` + `remaining()` per chunk |
+| `UnsupportedOperationException` on `buffer.array()` | Direct buffer or buffer without an accessible backing array | Use `get(byte[])`, `ByteBuffer.put/get`, or other NIO APIs |
+| `ReadOnlyBufferException` | Passed a read-only output buffer | Supply a writable output buffer |
+| Compression loop makes no progress | Output buffer is full, input not supplied, or state unmet | Check `remaining()`, `needsInput()`, `finished()`; never infinite-loop when returning `0` |
+| Incorrect decompression output | Chunks concatenated out of order, dropped bytes, or zlib/raw/GZIP wrapper mismatch | Concatenate in order and decompress with matching format |
+| `DataFormatException` in `Inflater` | Malformed, corrupted, or truncated compressed data | Check framing, length, and source integrity |
+| Corrupted Vietnamese characters | Input encoded/decoded with mismatched charsets | Choose an explicit charset such as UTF-8 and use the same charset when decoding |
+| Compressor leaks resources | Forgot to call `end()` when done | Use `try/finally` to always call `end()` |
+| Assuming direct buffers are always optimal | Allocation/GC/native memory costs depend on workload | Benchmark and reuse buffers if appropriate |
 
-**Giới hạn của ví dụ:** `DeflaterByteBufferDemo` thu gom toàn bộ byte nén vào `ByteArrayOutputStream` và dữ liệu giải nén vào buffer trong bộ nhớ. Với stream lớn, nên **ghi từng output chunk trực tiếp vào nơi nhận** (file, channel hoặc output stream) và giới hạn kích thước dữ liệu; không tải mọi thứ vào bộ nhớ nếu dung lượng không biết trước.
+**Scope limit of the example:** `DeflaterByteBufferDemo` collects all compressed bytes into a `ByteArrayOutputStream` and decompressed data into an in-memory buffer. For large streams, **write each output chunk directly to the destination** (file, channel, or output stream) and enforce size bounds; do not buffer everything in memory when size is unknown upfront.
 
-## 10. Vận dụng cho luồng dữ liệu từng phần
+## 10. Applying to Chunked Streaming Data
 
-Khi dữ liệu đến từ `SocketChannel` hoặc `FileChannel` thành từng `ByteBuffer` nhỏ, cách quản lý thường là:
+When data arrives from a `SocketChannel` or `FileChannel` in small `ByteBuffer` chunks, a typical flow is:
 
-1. **Nhận một chunk input**, đặt buffer đúng vùng đọc bằng `flip()` nếu vừa ghi byte vào nó.
-2. Nếu `deflater.needsInput()`, cấp chunk bằng `setInput(buffer)`. Trong thời gian bộ nén chưa tiêu thụ hết, tránh sửa `position`, `limit` hoặc nội dung buffer từ thread khác.
-3. **Tạo output chunk**, gọi `deflate(output)` và xử lý đúng số byte mới được tạo. Nếu buffer đã đầy, `flip()` rồi ghi chunk sang nơi đích, `clear()` để tiếp tục.
-4. Khi hết chunk đầu vào và không còn byte phải cấp, gọi `finish()` đúng một lần và tiếp tục xuất dữ liệu đến `finished()`.
-5. Đóng/giải phóng tài nguyên `end()` kể cả có lỗi I/O. Với nén tiếp một thông điệp mới, tạo `Deflater` mới hoặc dùng `reset()` có chủ đích khi bộ nén vẫn hợp lệ, và không nhầm trạng thái cũ với dữ liệu mới.
+1. **Receive an input chunk**, putting the buffer into read mode with `flip()` if bytes were just read into it.
+2. When `deflater.needsInput()`, supply the chunk via `setInput(buffer)`. While the compressor has not yet consumed it all, avoid modifying the buffer's `position`, `limit`, or content from another thread.
+3. **Produce output chunks** by calling `deflate(output)` and processing the exact number of newly generated bytes. If the output buffer fills up, `flip()`, write the chunk to the destination, and `clear()` to continue.
+4. Once all input chunks are exhausted and no more bytes remain to supply, call `finish()` once and keep draining output until `finished()`.
+5. Release resources with `end()` even on I/O errors. To compress another independent message, create a new `Deflater` or intentionally call `reset()` while the compressor is still active, taking care not to mix old state with new data.
 
-Đây là **quy trình khái niệm** cho streaming, không phải chương trình hoàn chỉnh. Một triển khai sản xuất còn cần xử lý backpressure, partial write của channel, luồng dữ liệu chưa kết thúc, giới hạn kích thước input/output và chính sách retry. `deflate(...)` không tự truyền các byte đã sinh sang socket hoặc file.
+This is a **conceptual flow** for streaming, not a complete production program. A production implementation must also handle backpressure, partial channel writes, incomplete streams, input/output size limits, and retry policies. `deflate(...)` does not transmit generated bytes to a socket or file on its own.
 
-**Khi nào dùng Deflater trực tiếp?** Khi bạn cần điều khiển rõ ràng input/output `ByteBuffer`, xử lý pipeline NIO hoặc kiểm soát flushing. Nếu chỉ nén vào một `OutputStream` và không cần trực tiếp quản lý buffer, `DeflaterOutputStream` hoặc `GZIPOutputStream` có thể đơn giản hơn tùy định dạng đầu ra cần tạo.
+**When to use `Deflater` directly?** When you need explicit control over input/output `ByteBuffer`s, NIO pipelines, or flushing behavior. If you simply compress into an `OutputStream` without direct buffer management, `DeflaterOutputStream` or `GZIPOutputStream` can be simpler depending on the required output format.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-Check Questions
 
-**Câu 1:** `setInput(ByteBuffer)` có tự gọi `flip()` cho buffer không?  
-**Trả lời:** Không. Người gọi phải chuẩn bị vùng byte hợp lệ trong `position..limit`.
+**Question 1:** Does `setInput(ByteBuffer)` automatically call `flip()` on the buffer?  
+**Answer:** No. The caller must prepare the valid byte region in `position..limit`.
 
-**Câu 2:** Sau `int n = deflater.deflate(out)`, `n` là số byte nào?  
-**Trả lời:** Số **byte nén đã ghi vào `out`**, đồng thời `out.position()` tăng `n` byte.
+**Question 2:** After `int n = deflater.deflate(out)`, what count does `n` represent?  
+**Answer:** The number of **compressed bytes written into `out`**, and `out.position()` advances by `n` bytes.
 
-**Câu 3:** `needsInput() == true` có đồng nghĩa nén hoàn tất không?  
-**Trả lời:** Không. Còn có thể có output đang chờ; `finished()` mới xác nhận đã xuất tới cuối sau `finish()`.
+**Question 3:** Does `needsInput() == true` mean compression is completely finished?  
+**Answer:** No. Pending output may still remain; only `finished()` confirms the end was reached after `finish()`.
 
-**Câu 4:** Có thể gọi `deflate` với một output `ByteBuffer.allocateDirect(...).asReadOnlyBuffer()` không?  
-**Trả lời:** Không. `ReadOnlyBufferException` sẽ được ném.
+**Question 4:** Can `deflate` be called with `ByteBuffer.allocateDirect(...).asReadOnlyBuffer()` as the output?  
+**Answer:** No. `ReadOnlyBufferException` will be thrown.
 
-**Câu 5:** Kết quả của `new Deflater()` có tương đương file GZIP không?  
-**Trả lời:** Không. Mặc định là dữ liệu nén có wrapper **zlib**. Muốn GZIP thì dùng API GZIP tương ứng.
+**Question 5:** Is the output of `new Deflater()` equivalent to a GZIP file?  
+**Answer:** No. By default it produces compressed data with a **zlib** wrapper. For GZIP, use the corresponding GZIP APIs.
 
-**Câu 6:** Vì sao không nên dùng `output.array()` với direct buffer?  
-**Trả lời:** Direct buffer không phơi bày mảng `byte[]` qua `array()`. Đọc những byte hợp lệ bằng `get(...)` hoặc API làm việc trực tiếp với ByteBuffer.
+**Question 6:** Why should you avoid `output.array()` on a direct buffer?  
+**Answer:** Direct buffers do not expose a `byte[]` via `array()`. Read the valid bytes with `get(...)` or APIs that work directly with `ByteBuffer`.
 
-**Câu 7:** Khi nào có thể gọi `end()`?  
-**Trả lời:** Khi không dùng bộ nén nữa; đặt trong `finally` và đảm bảo các byte cần thiết đã được xử lý trước khi kết thúc bình thường.
+**Question 7:** When should `end()` be called?  
+**Answer:** When the compressor is no longer needed; place it in `finally` after ensuring all required bytes have been processed in the normal path.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Java 11+** cung cấp `Deflater.setInput(ByteBuffer)` và `Deflater.deflate(ByteBuffer)` để nén dữ liệu với buffer của NIO.
-- **Input:** `position..limit` xác định byte còn lại; vị trí tăng khi `Deflater` tiêu thụ byte. **Output:** vị trí tăng đúng số byte nén đã ghi; dùng `flip()` để đọc chunk.
-- Với dữ liệu đầu vào đã hoàn chỉnh, **`setInput` → `finish` → lặp `deflate` tới `finished` → `end`** là quy trình cần nhớ.
-- `needsInput()` chỉ phản ánh input còn hay hết; **không dùng thay `finished()`**.
-- Direct buffer **không đòi hỏi phải đổi thành mảng trước khi nén**, nhưng vẫn cần buffer output ghi được; không gọi `array()` trên buffer không có mảng backing.
-- Mặc định `Deflater` phát định dạng **zlib**; raw DEFLATE và GZIP cần cấu hình/API tương ứng.
-- Với dữ liệu lớn hoặc không đáng tin, kiểm soát tài nguyên native, số byte, buffer và giới hạn giải nén.
+- **Java 11+** provides `Deflater.setInput(ByteBuffer)` and `Deflater.deflate(ByteBuffer)` to compress data using NIO buffers.
+- **Input:** `position..limit` defines the remaining bytes; position advances as `Deflater` consumes bytes. **Output:** position advances by the exact number of compressed bytes written; use `flip()` to read the chunk.
+- For complete input data, **`setInput` → `finish` → loop `deflate` until `finished` → `end`** is the pattern to remember.
+- `needsInput()` only reflects whether supplied input is exhausted; **do not use it in place of `finished()`**.
+- Direct buffers **do not require conversion to arrays before compression**, though the output buffer must still be writable; never call `array()` on buffers without a backing array.
+- By default `Deflater` emits **zlib** format; raw DEFLATE and GZIP require their respective configuration/APIs.
+- For large or untrusted inputs, manage native resources, byte counts, buffers, and decompression limits carefully.
 
-**Tài liệu chính thức:** [Oracle JDK 11 — Deflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Deflater.html), [Oracle JDK 11 — Inflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Inflater.html), [Oracle Java API hiện hành — Deflater](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/Deflater.html), [Oracle Java API — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html).
+**Official documentation:** [Oracle JDK 11 — Deflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Deflater.html), [Oracle JDK 11 — Inflater](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/Inflater.html), [Oracle Java Current API — Deflater](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/zip/Deflater.html), [Oracle Java API — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html).

@@ -1,98 +1,98 @@
-# Mô hình đăng ký thư mục và nhận thông báo thay đổi với `WatchService` trong Java
+# Directory Registration and Change Notification Model with `WatchService` in Java
 
-## 1. Bài toán: ứng dụng muốn biết thư mục đã thay đổi
+## 1. The Problem: An Application Wants to Know When a Directory Has Changed
 
-Một công cụ đồng bộ, trình quản lý tệp, dịch vụ xử lý file tải lên hoặc hệ thống tự cập nhật cấu hình thường cần biết **khi một entry trong thư mục được tạo, sửa hoặc xóa**. Nếu liên tục gọi `Files.list(...)` để quét toàn bộ thư mục mỗi vài mili-giây thì có thể tạo chi phí I/O lớn. Java NIO.2 cung cấp một mô hình **đăng ký quan sát thư mục và nhận thông báo** bằng `WatchService`.
+A synchronization tool, file manager, upload processing service, or auto-reloading configuration system often needs to know **when an entry in a directory is created, modified, or deleted**. Repeatedly calling `Files.list(...)` to scan the entire directory every few milliseconds can incur significant I/O overhead. Java NIO.2 provides a **directory watch registration and notification** model via `WatchService`.
 
-Ví dụ khi một ứng dụng theo dõi thư mục `inbox`:
+For example, when an application monitors an `inbox` directory:
 
 ~~~text
-Ứng dụng                                      File system
+Application                                    File system
    |                                               |
-   |  Tạo WatchService                             |
-   |  Đăng ký inbox với CREATE, MODIFY, DELETE      |
+   |  Create WatchService                          |
+   |  Register inbox with CREATE, MODIFY, DELETE   |
    |---------------------------------------------->|
    |                                               |
-   |                      Tạo inbox/new.txt        |
+   |                      Create inbox/new.txt     |
    |                                               |
-   |  WatchKey được báo hiệu và đưa vào hàng đợi   |
+   |  WatchKey is signalled and queued             |
    |<----------------------------------------------|
    |                                               |
-   |  poll()/take() lấy WatchKey                    |
-   |  pollEvents() đọc các WatchEvent               |
-   |  Xử lý event, gọi reset()                      |
+   |  poll()/take() retrieves WatchKey             |
+   |  pollEvents() reads WatchEvents               |
+   |  Process events, call reset()                 |
    |                                               |
-   |  Tiếp tục nhận các thay đổi về sau            |
+   |  Continue receiving subsequent changes        |
 ~~~
 
-Đây là **sơ đồ vòng đời**, không phải mã Java hoặc cam kết rằng mọi nền tảng gửi sự kiện tức thì. `WatchService` thường ánh xạ xuống cơ chế notification bản địa của hệ điều hành; một số provider có thể dùng polling, vì vậy độ trễ và thứ tự event có thể khác.
+This is a **lifecycle diagram**, not Java code or a guarantee that every platform delivers events instantaneously. `WatchService` typically maps down to the operating system's native notification mechanism; some providers may use polling, so latency and event ordering can vary.
 
-**Đề bài chính:** *Mô hình đăng ký thư mục và nhận thông báo thay đổi*. Bài tập trung vào:
+**Core topic:** *Directory registration and change notification model*. This lesson focuses on:
 
-- `FileSystem.newWatchService()` tạo dịch vụ quan sát.
-- `Path.register(...)` đăng ký **một thư mục** và các loại event muốn nhận.
-- `WatchKey` đại diện cho một lượt đăng ký; quản lý trạng thái *ready/signalled/invalid*.
-- `WatchService.poll()`, `poll(timeout, unit)` và `take()` lấy key từ hàng đợi.
-- `WatchKey.pollEvents()` đọc các event và `WatchKey.reset()` kích hoạt khả năng được báo hiệu lại.
-- `StandardWatchEventKinds.ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE` và `OVERFLOW`.
-- Cách tạo path đầy đủ từ `WatchKey.watchable()` + `WatchEvent.context()`.
-- Đóng service, hủy đăng ký, xử lý lỗi, trường hợp nhiều thư mục, recursive watching và các giới hạn chính xác.
+- `FileSystem.newWatchService()` to create a watch service.
+- `Path.register(...)` to register **a directory** and the event kinds to receive.
+- `WatchKey` representing a registration; managing *ready/signalled/invalid* states.
+- `WatchService.poll()`, `poll(timeout, unit)`, and `take()` to retrieve keys from the queue.
+- `WatchKey.pollEvents()` to read events and `WatchKey.reset()` to re-enable signalling.
+- `StandardWatchEventKinds.ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`, and `OVERFLOW`.
+- How to construct a full path from `WatchKey.watchable()` + `WatchEvent.context()`.
+- Closing the service, cancelling registrations, error handling, multiple directories, recursive watching, and exact limitations.
 
-**Phiên bản:** `WatchService` đã có từ Java 7; API này **vẫn được hỗ trợ trên Java 17, Java 21 và JDK hiện đại**. Code runnable dùng Java 21, `Path`/`Files`/`StandardCharsets` và try-with-resources. Nội dung chỉ sử dụng kiến thức đang áp dụng, **không đề xuất API lỗi thời hoặc legacy**.
+**Version:** `WatchService` has existed since Java 7; this API **remains supported on Java 17, Java 21, and modern JDKs**. Runnable code uses Java 21, `Path`/`Files`/`StandardCharsets`, and try-with-resources. The content uses only currently applicable knowledge and **does not recommend obsolete or legacy APIs**.
 
-## 2. Các thành phần trong mô hình WatchService
+## 2. Components in the WatchService Model
 
-| Thành phần | Package / kiểu | Vai trò |
+| Component | Package / Type | Role |
 | --- | --- | --- |
-| `FileSystem` | `java.nio.file.FileSystem` | Cung cấp `newWatchService()` của đúng filesystem |
-| `WatchService` | `java.nio.file.WatchService` | Dịch vụ và hàng đợi các `WatchKey` được báo hiệu |
-| `Path` | `java.nio.file.Path` | Đối tượng `Watchable` có thể gọi `register(...)` |
-| `WatchKey` | `java.nio.file.WatchKey` | Token đăng ký một đối tượng, chứa các event đang chờ |
-| `WatchEvent<?>` | `java.nio.file.WatchEvent` | Một sự kiện với `kind()`, `count()`, `context()` |
-| `StandardWatchEventKinds` | `java.nio.file.StandardWatchEventKinds` | Các loại event chuẩn CREATE/MODIFY/DELETE/OVERFLOW |
-| `TimeUnit` | `java.util.concurrent.TimeUnit` | Đơn vị thời gian cho `poll(timeout, unit)` |
+| `FileSystem` | `java.nio.file.FileSystem` | Provides `newWatchService()` for the appropriate filesystem |
+| `WatchService` | `java.nio.file.WatchService` | Service and queue of signalled `WatchKey` instances |
+| `Path` | `java.nio.file.Path` | A `Watchable` object on which `register(...)` can be called |
+| `WatchKey` | `java.nio.file.WatchKey` | Registration token for an object, holding pending events |
+| `WatchEvent<?>` | `java.nio.file.WatchEvent` | An event with `kind()`, `count()`, and `context()` |
+| `StandardWatchEventKinds` | `java.nio.file.StandardWatchEventKinds` | Standard event kinds: CREATE/MODIFY/DELETE/OVERFLOW |
+| `TimeUnit` | `java.util.concurrent.TimeUnit` | Time unit for `poll(timeout, unit)` |
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-1. **`WatchService`** không trực tiếp là một event của file cụ thể. Nó chứa các key sẵn sàng xử lý.
-2. **`WatchKey`** không chỉ tương ứng một event; một key cho **một đăng ký** có thể chứa **nhiều `WatchEvent`** đang chờ.
-3. **`WatchEvent`** mô tả *kind*, *context* và *count* của thay đổi được quan sát. Nó **không phải một bản ghi transaction bất biến** của file system.
+1. **`WatchService`** is not directly an event for a specific file. It holds keys that are ready to be processed.
+2. **`WatchKey`** does not correspond to only a single event; one key for **a registration** may contain **multiple pending `WatchEvent`s**.
+3. **`WatchEvent`** describes the *kind*, *context*, and *count* of an observed change. It is **not an immutable transaction record** of the file system.
 
-Một đối tượng `Path` có thể được đăng ký tới nhiều watch services. Mỗi đăng ký trả về một key liên quan đến service đó. Khi một thư mục đã đăng ký với chính service và đăng ký lại, Javadoc mô tả việc cập nhật tập event theo dõi và trả về key của đăng ký tương ứng; không cần tự tạo một dịch vụ mới cho mỗi loại event.
+A `Path` object can be registered with multiple watch services. Each registration returns a key associated with that service. When a directory is already registered with the same service and is registered again, the Javadoc describes updating the set of watched event kinds and returning the corresponding registration's key; there is no need to create a new service for each event kind.
 
-## 3. Bước 1 — tạo WatchService cho đúng file system
+## 3. Step 1 — Create a WatchService for the Appropriate File System
 
-Cách cơ bản:
+Basic usage:
 
 ~~~java
 Path directory = Path.of("inbox");
 
 try (WatchService watcher =
         directory.getFileSystem().newWatchService()) {
-    // Đăng ký và nhận event trong block này.
+    // Register and receive events inside this block.
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.nio.file.Path`, `WatchService` và xử lý `IOException`.
+This is an **illustrative snippet**; you must import `java.nio.file.Path` and `WatchService`, and handle `IOException`.
 
-Tại sao `directory.getFileSystem().newWatchService()`?
+Why `directory.getFileSystem().newWatchService()`?
 
-- `Path` có thể thuộc default filesystem hoặc một provider khác.
-- `WatchService` được tạo bởi filesystem, gắn với provider tương ứng.
-- Dùng một watch service của provider không phù hợp để đăng ký `Path` có thể thất bại; đừng mặc định mọi provider tương thích.
-- `FileSystem.newWatchService()` là **optional operation** đối với các file systems nói chung, có thể ném `UnsupportedOperationException` nếu không hỗ trợ. Theo Javadoc Java 21, default filesystem provider có hỗ trợ tạo watch service; các provider khác vẫn cần kiểm tra.
+- A `Path` may belong to the default filesystem or to another provider.
+- A `WatchService` is created by the filesystem and bound to its corresponding provider.
+- Using a watch service from an incompatible provider to register a `Path` can fail; do not assume all providers are compatible.
+- `FileSystem.newWatchService()` is an **optional operation** for file systems in general and may throw `UnsupportedOperationException` if unsupported. According to the Java 21 Javadoc, the default filesystem provider supports creating a watch service; other providers still need to be checked.
 
-`WatchService` là `Closeable`, nên dùng `try-with-resources` để **đóng khi kết thúc**. Điều này đặc biệt quan trọng với dịch vụ chạy dài và các handles/resources hệ điều hành mà watcher giữ.
+`WatchService` implements `Closeable`, so use `try-with-resources` to **close it when finished**. This is especially important for long-running services and the OS handles/resources held by the watcher.
 
-### 3.1. Không cần tạo một watcher mới cho mỗi file
+### 3.1. No Need to Create a New Watcher per File
 
-Thông thường, ứng dụng có thể tạo **một WatchService cho một nhóm thư mục trong cùng filesystem**, rồi đăng ký nhiều `Path` vào dịch vụ đó và quản lý các `WatchKey`. Watcher theo dõi **các entry trong thư mục**, không phải mỗi lần mở/đọc từng file.
+Typically, an application can create **one WatchService for a group of directories on the same filesystem**, then register multiple `Path`s with that service and manage the `WatchKey`s. The watcher monitors **entries inside directories**, not by opening/reading each file individually.
 
-Nếu mục tiêu là theo dõi `report.txt`, cách thường dùng là **đăng ký thư mục cha** rồi lọc event có `context()` bằng tên `report.txt`. Không nên mặc định đăng ký trực tiếp một regular file bằng `Path.register` trên default provider: Javadoc Java 21 mô tả việc đăng ký một **directory tồn tại** để quan sát các entry của nó.
+If the goal is to monitor `report.txt`, the usual approach is to **register the parent directory** and filter for events whose `context()` matches the name `report.txt`. You should not assume you can directly register a regular file with `Path.register` on the default provider: the Java 21 Javadoc describes registering an **existing directory** to watch its entries.
 
-## 4. Bước 2 — đăng ký thư mục bằng `Path.register`
+## 4. Step 2 — Register a Directory with `Path.register`
 
-Ví dụ đăng ký ba loại event:
+Example registering three event kinds:
 
 ~~~java
 WatchKey key = directory.register(
@@ -102,61 +102,61 @@ WatchKey key = directory.register(
         StandardWatchEventKinds.ENTRY_DELETE);
 ~~~
 
-Đây là đoạn minh họa với `Path directory` và `WatchService watcher` đã được tạo trước đó.
+This is an illustrative snippet assuming `Path directory` and `WatchService watcher` have already been created.
 
-**Các điều kiện cơ bản:**
+**Basic requirements:**
 
-- `directory` phải chỉ tới một thư mục có thật và có thể truy cập.
-- `watcher` phải còn mở và phù hợp với filesystem của directory.
-- Tập event yêu cầu phải được provider hỗ trợ.
-- Có thể phát sinh `IOException`, `NotDirectoryException` (một subtype khi provider lựa chọn), `UnsupportedOperationException` đối với option/event không hỗ trợ, `ClosedWatchServiceException` nếu watcher đã đóng.
-- Event được quan sát **sau khi đăng ký**; không coi registration là phép trả về danh sách file hiện đang có.
+- `directory` must point to an existing, accessible directory.
+- `watcher` must be open and compatible with the directory's filesystem.
+- The requested event kinds must be supported by the provider.
+- Possible exceptions include `IOException`, `NotDirectoryException` (a subtype when chosen by the provider), `UnsupportedOperationException` for unsupported options/events, and `ClosedWatchServiceException` if the watcher is already closed.
+- Events are observed **after registration**; do not treat registration as returning a list of existing files.
 
-Có một overload khác nhận mảng kinds và các `WatchEvent.Modifier...`. Java SE 21 **không định nghĩa modifier chuẩn nào** cho việc đăng ký này; các modifier có thể phụ thuộc provider. Bài học cơ bản nên dùng `register(watcher, ENTRY_...)` thay vì dựa vào modifier không phổ quát.
+There is another overload taking an array of kinds and `WatchEvent.Modifier...`. Java SE 21 **does not define any standard modifiers** for this registration; modifiers may be provider-dependent. Introductory lessons should use `register(watcher, ENTRY_...)` rather than relying on non-universal modifiers.
 
-### 4.1. Các loại sự kiện chuẩn
+### 4.1. Standard Event Kinds
 
-| Kind | Ý nghĩa | `context()` | `count()` |
+| Kind | Meaning | `context()` | `count()` |
 | --- | --- | --- | --- |
-| `ENTRY_CREATE` | Một entry được tạo **hoặc di chuyển vào** thư mục | `Path` tương đối tới tên entry | Theo Javadoc: `1` |
-| `ENTRY_DELETE` | Một entry bị xóa **hoặc di chuyển ra khỏi** thư mục | `Path` tương đối tới tên entry | Theo Javadoc: `1` |
-| `ENTRY_MODIFY` | Một entry trong thư mục được quan sát là đã sửa | `Path` tương đối tới tên entry | Có thể `1` hoặc lớn hơn |
-| `OVERFLOW` | Provider biết có sự kiện bị mất/bỏ | Phụ thuộc provider, có thể `null` | Có thể lớn hơn `1` |
+| `ENTRY_CREATE` | An entry is created **or moved into** the directory | Relative `Path` to the entry name | Per Javadoc: `1` |
+| `ENTRY_DELETE` | An entry is deleted **or moved out of** the directory | Relative `Path` to the entry name | Per Javadoc: `1` |
+| `ENTRY_MODIFY` | An entry in the directory is observed as modified | Relative `Path` to the entry name | May be `1` or greater |
+| `OVERFLOW` | The provider knows events were lost/discarded | Provider-dependent, may be `null` | May be greater than `1` |
 
-**`OVERFLOW` không cần đăng ký riêng** mà vẫn có thể được trả về. Khi nó xuất hiện, chương trình **không còn chắc mình đã thấy mọi thay đổi**; nên quét/đối chiếu lại trạng thái thư mục theo policy.
+**`OVERFLOW` does not need to be registered explicitly** and can still be returned. When it appears, the program **can no longer be sure it has seen every change**; it should rescan/reconcile the directory state according to policy.
 
-### 4.2. Rename và di chuyển không có một loại sự kiện chuẩn riêng
+### 4.2. Renames and Moves Do Not Have a Separate Standard Event Kind
 
-`StandardWatchEventKinds` không có event `ENTRY_RENAME` chuẩn. Một file được di chuyển **ra khỏi** thư mục có thể tạo `ENTRY_DELETE` tại nguồn; một entry được di chuyển **vào** có thể tạo `ENTRY_CREATE` tại đích. Việc ánh xạ rename cụ thể còn phụ thuộc filesystem/provider.
+`StandardWatchEventKinds` has no standard `ENTRY_RENAME` event. A file moved **out of** a directory may generate `ENTRY_DELETE` at the source; an entry moved **into** a directory may generate `ENTRY_CREATE` at the target. Exact rename mapping also depends on the filesystem/provider.
 
-Đừng xây code dựa trên giả định rằng luôn nhận chính xác một cặp CREATE/DELETE, đúng thứ tự, kèm ID giao dịch. `WatchService` là cơ chế **thông báo về thay đổi được quan sát**, không phải nhật ký transaction chi tiết.
+Do not build code on the assumption that you will always receive an exact CREATE/DELETE pair, in order, with a transaction ID. `WatchService` is a mechanism for **notifying about observed changes**, not a detailed transaction log.
 
-## 5. Bước 3 — nhận key qua `poll` hoặc `take`
+## 5. Step 3 — Receive Keys via `poll` or `take`
 
-Khi event liên quan đến thư mục được phát hiện, `WatchKey` có thể được **đánh dấu signalled** và đưa vào hàng đợi của `WatchService`.
+When an event related to a directory is detected, its `WatchKey` may be **marked signalled** and placed onto the `WatchService` queue.
 
-### 5.1. Ba cách lấy key
+### 5.1. Three Ways to Retrieve a Key
 
-| Phương thức | Khi không có key | Phù hợp |
+| Method | When No Key Is Available | Suitable For |
 | --- | --- | --- |
-| `watcher.poll()` | Trả `null` ngay | Vòng lặp tích hợp với công việc khác, cần kiểm tra tức thì |
-| `watcher.poll(timeout, unit)` | Chờ tối đa thời gian rồi trả `null` nếu vẫn chưa có | Worker có timeout hoặc cần phản hồi stop signal định kỳ |
-| `watcher.take()` | Chờ cho đến khi có key | Luồng chuyên trách lắng nghe liên tục |
+| `watcher.poll()` | Returns `null` immediately | Loops integrated with other work requiring an immediate check |
+| `watcher.poll(timeout, unit)` | Waits up to the timeout, then returns `null` if still none | Workers with a timeout or needing periodic stop-signal checks |
+| `watcher.take()` | Waits until a key is available | Dedicated thread listening continuously |
 
-Cần lưu ý `poll(timeout, unit)` và `take()` có thể ném `InterruptedException` nếu luồng bị interrupt; chúng ném `ClosedWatchServiceException` nếu watcher đóng. Nếu dùng `take()` trong một thread riêng, thiết kế cách dừng thread bằng close/interruption có kiểm soát thay vì dùng vòng `while(true)` không thoát.
+Note that `poll(timeout, unit)` and `take()` can throw `InterruptedException` if the thread is interrupted; they throw `ClosedWatchServiceException` if the watcher is closed. If using `take()` in a dedicated thread, design a controlled way to stop the thread via close/interruption rather than an unbreakable `while(true)` loop.
 
-Ví dụ:
+Example:
 
 ~~~java
 WatchKey key = watcher.poll(5, TimeUnit.SECONDS);
 if (key == null) {
-    // Hết thời gian chờ, KHÔNG có key được trả về.
+    // Wait timed out; NO key was returned.
 }
 ~~~
 
-Đây là đoạn minh họa, cần `TimeUnit` và xử lý `InterruptedException`. **`null` không có nghĩa hệ thống tệp sẽ không thay đổi**; nó chỉ phản ánh tình trạng hàng đợi trong thời gian đã chờ.
+This is an illustrative snippet requiring `TimeUnit` and handling `InterruptedException`. **`null` does not mean the file system will never change**; it only reflects the state of the queue during the wait period.
 
-### 5.2. WatchService trả **key**, không phải trả trực tiếp một `WatchEvent`
+### 5.2. WatchService Returns a **Key**, Not Directly a `WatchEvent`
 
 ~~~text
 WatchService queue:
@@ -165,27 +165,27 @@ WatchService queue:
     ...
 ~~~
 
-Sơ đồ mang tính khái niệm. Một thư mục đăng ký có thể nhận nhiều event trong lúc key đã signalled. Do đó:
+Conceptual diagram. A registered directory can receive multiple events while its key is already signalled. Therefore:
 
-- Lấy một key bằng `poll` / `take`.
-- Gọi `key.pollEvents()` để lấy và tiêu thụ tất cả event đang chờ tại thời điểm đó.
-- Xử lý từng event dựa trên `kind` và `context`.
-- **Gọi `key.reset()` sau khi xử lý**, nếu key vẫn còn hợp lệ.
+- Retrieve a key via `poll` / `take`.
+- Call `key.pollEvents()` to retrieve and consume all currently pending events.
+- Process each event based on its `kind` and `context`.
+- **Call `key.reset()` after processing**, if the key is still valid.
 
-Không được nhầm một vòng `poll()` trả một key với “chắc chắn chỉ có một file thay đổi”.
+Do not mistake a single `poll()` call returning a key for "definitely only one file changed."
 
-## 6. Bước 4 — đọc `WatchEvent` và dựng Path đầy đủ
+## 6. Step 4 — Read `WatchEvent` and Construct the Full Path
 
-Trong ba loại `ENTRY_*`, `event.context()` là tên `Path` **tương đối so với directory đã đăng ký**. Nó **không phải full absolute path**, và ở event `OVERFLOW` context có thể là `null`.
+For the three `ENTRY_*` kinds, `event.context()` is a `Path` name **relative to the registered directory**. It is **not a full absolute path**, and for an `OVERFLOW` event the context may be `null`.
 
-Một đoạn đọc event an toàn về kiểu:
+A type-safe event-reading snippet:
 
 ~~~java
 for (WatchEvent<?> event : key.pollEvents()) {
     WatchEvent.Kind<?> kind = event.kind();
 
     if (kind == StandardWatchEventKinds.OVERFLOW) {
-        // Một số event đã mất: cần đánh giá/quét lại directory.
+        // Some events were lost: directory needs evaluation/rescan.
         continue;
     }
 
@@ -198,27 +198,27 @@ for (WatchEvent<?> event : key.pollEvents()) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, `key` được lấy từ watcher của những directory dạng `Path`, cần import `WatchEvent`, `WatchKey`, `Path` và `StandardWatchEventKinds`. Kiểm tra `instanceof Path` giúp tránh ép context của `OVERFLOW` hoặc event khác sang `Path` bừa bãi.
+This is an **illustrative snippet** where `key` comes from a watcher of `Path` directories; it requires importing `WatchEvent`, `WatchKey`, `Path`, and `StandardWatchEventKinds`. Checking `instanceof Path` prevents blindly casting the context of `OVERFLOW` or other events to `Path`.
 
-**Tại sao dùng `key.watchable()`?** Vì với một watcher theo dõi nhiều thư mục, event đến từ **một registration cụ thể**. `key.watchable()` trả đối tượng đã đăng ký, thông thường là `Path` của thư mục. Kết hợp với `relative` mới có được tên file liên quan.
+**Why use `key.watchable()`?** Because with a watcher monitoring multiple directories, an event comes from **a specific registration**. `key.watchable()` returns the registered object, typically the directory `Path`. Only by combining it with `relative` do you get the affected file name.
 
-Ví dụ nếu `directory = /srv/inbox`, `context = note.txt`, thì tên đầy đủ được dựng bằng `directory.resolve(context)` là `/srv/inbox/note.txt` (đây là ví dụ về tên, không khẳng định file vẫn tồn tại).
+For example, if `directory = /srv/inbox` and `context = note.txt`, the full name constructed with `directory.resolve(context)` is `/srv/inbox/note.txt` (this is an example of path construction, not an assertion that the file still exists).
 
-### 6.1. Không dùng event như ảnh chụp bất biến
+### 6.1. Do Not Treat an Event as an Immutable Snapshot
 
-Một event `ENTRY_MODIFY` không bảo đảm thao tác ghi file đã hoàn tất. Javadoc cảnh báo khi nhận event MODIFY, chương trình khác **có thể vẫn đang viết**. Vì vậy:
+An `ENTRY_MODIFY` event does not guarantee that the file write operation has finished. The Javadoc warns that when receiving a MODIFY event, another program **may still be writing**. Therefore:
 
-- Trước khi đọc file, cân nhắc chính sách chờ/hoàn tất tải lên hoặc giao thức ghi tạm rồi đổi tên.
-- Khi mở file, vẫn xử lý `IOException` / `NoSuchFileException`.
-- Nếu file vừa bị xóa, `ENTRY_DELETE` cung cấp **tên cũ**, không thể kỳ vọng `Files.readString(deletedPath)` vẫn chạy.
-- Không xem `CREATE` là bảo đảm file đã được ghi đủ; file có thể mới tạo rỗng rồi người viết bổ sung nội dung.
-- Không dùng `WatchEvent.count()` để suy ra số lần ghi logic chính xác của ứng dụng.
+- Before reading the file, consider a wait/upload-completion policy or a write-temp-then-rename protocol.
+- When opening the file, still handle `IOException` / `NoSuchFileException`.
+- If a file was just deleted, `ENTRY_DELETE` provides the **old name**; you cannot expect `Files.readString(deletedPath)` to still succeed.
+- Do not treat `CREATE` as a guarantee that the file has been fully written; a file may have just been created empty while the writer appends content later.
+- Do not use `WatchEvent.count()` to infer the exact number of logical application writes.
 
-## 7. Bước 5 — gọi `WatchKey.reset()` đúng thời điểm
+## 7. Step 5 — Call `WatchKey.reset()` at the Right Time
 
-**Đây là điểm quyết định để nhận các event tiếp theo.**
+**This is the decisive step for receiving subsequent events.**
 
-Theo mô hình trạng thái của `WatchKey`:
+According to the `WatchKey` state model:
 
 ~~~text
 register()
@@ -226,71 +226,71 @@ register()
     v
   READY
     |
-    | có thay đổi được phát hiện
+    | change detected
     v
   SIGNALLED ----> WatchService queue
     |                     |
     | <--- poll()/take() --|
     |
-    | pollEvents() và xử lý
+    | pollEvents() and process
     | reset()
     v
-  READY (nếu key còn valid)
+  READY (if key is still valid)
     |
-    | có event mới
+    | new event arrives
     v
   SIGNALLED ...
 
-CANCELLED / CLOSED / không còn truy cập được
+CANCELLED / CLOSED / no longer accessible
     |
     v
   INVALID
 ~~~
 
-**Khi key đã signalled nhưng chưa được reset**, các event mới có thể tiếp tục được gom vào key, nhưng key **không được xếp hàng lại** một lần nữa. Vì thế bỏ quên `reset()` có thể khiến bạn thấy ứng dụng “chỉ nhận thông báo lần đầu”.
+**When a key is signalled and has not yet been reset**, new events may continue to accumulate on the key, but the key is **not re-queued** again. Thus, forgetting `reset()` can make your application appear to "only receive notifications the first time."
 
-Mẫu loop cốt lõi:
+Core loop pattern:
 
 ~~~java
 WatchKey key = watcher.take();
 
 for (WatchEvent<?> event : key.pollEvents()) {
-    // Phân loại và xử lý từng event.
+    // Classify and process each event.
 }
 
 boolean valid = key.reset();
 if (!valid) {
-    // Đăng ký không còn hợp lệ: bỏ key, hoặc quyết định đăng ký lại.
+    // Registration is no longer valid: remove key, or decide whether to re-register.
 }
 ~~~
 
-Đây là **mẫu minh họa**, cần xử lý `InterruptedException`/các lỗi khác và watcher đã được tạo. Mẫu trên ngắn để nhấn vòng đời; ví dụ runnable trong phần 9 có xử lý timeout và `OVERFLOW`.
+This is an **illustrative pattern**; `InterruptedException`/other errors must be handled and `watcher` must already be created. The pattern above is brief to emphasize the lifecycle; the runnable example in Section 9 handles timeouts and `OVERFLOW`.
 
-### 7.1. `reset()` trả false khi nào?
+### 7.1. When Does `reset()` Return False?
 
-Nếu đăng ký đã bị hủy, watcher bị đóng hoặc đối tượng theo dõi không còn khả dụng theo provider, `key.reset()` có thể trả `false`. Trong tình huống đó:
+If the registration has been cancelled, the watcher was closed, or the watched object is no longer available according to the provider, `key.reset()` may return `false`. In that situation:
 
-- Không tiếp tục giả định watcher còn theo dõi thư mục.
-- Xóa key khỏi bảng quản lý nếu có nhiều thư mục.
-- Nếu directory được tạo lại sau khi bị xóa, có thể cần **đăng ký mới**, không coi key đã invalid tự phục hồi.
-- Đừng gọi `reset()` rồi bỏ qua boolean mãi mãi trong một dịch vụ chạy dài.
+- Do not continue assuming the watcher is still monitoring the directory.
+- Remove the key from your management table if tracking multiple directories.
+- If the directory is recreated after deletion, a **new registration** may be required; do not expect an invalid key to recover automatically.
+- Do not call `reset()` and ignore its boolean return value indefinitely in a long-running service.
 
-### 7.2. `cancel` khác `close`
+### 7.2. `cancel` vs. `close`
 
-| Thao tác | Ảnh hưởng |
+| Operation | Effect |
 | --- | --- |
-| `key.cancel()` | Hủy **một đăng ký**, key tương ứng trở thành invalid |
-| `watcher.close()` | Đóng **cả WatchService**, làm các key liên quan invalid, giải phóng service |
-| `key.isValid()` | Hỏi key hiện còn hợp lệ không |
-| `key.watchable()` | Trả đối tượng đã đăng ký ngay cả sau khi key bị hủy |
+| `key.cancel()` | Cancels **one registration**; the corresponding key becomes invalid |
+| `watcher.close()` | Closes the **entire WatchService**, invalidating all associated keys and releasing the service |
+| `key.isValid()` | Checks whether the key is currently still valid |
+| `key.watchable()` | Returns the registered object even after the key is cancelled |
 
-Theo Javadoc, key đã queued khi `cancel()` có thể **vẫn còn trong queue** cho tới khi được poll/take ra; các event đang chờ cũng có thể vẫn được đọc. Vì vậy việc nhận một key từ queue **không đồng nghĩa key đó còn valid**.
+Per the Javadoc, a key already queued at the time of `cancel()` may **remain in the queue** until polled/taken; pending events may also still be readable. Therefore, receiving a key from the queue **does not imply that the key is still valid**.
 
-Khi service đóng, thread đang chờ `take()` hoặc `poll(timeout)` có thể nhận `ClosedWatchServiceException`. Đây là cơ chế dừng hữu ích, nhưng cần tránh nhầm với lỗi file thay đổi bình thường.
+When the service closes, threads waiting in `take()` or `poll(timeout)` may receive `ClosedWatchServiceException`. This is a useful shutdown mechanism, though care must be taken not to confuse it with normal file-change errors.
 
-## 8. Thứ tự và độ tin cậy của event: hiểu đúng giới hạn
+## 8. Event Ordering and Reliability: Understanding the Exact Limits
 
-Một chương trình có thể quan sát:
+A program might observe:
 
 ~~~text
 ENTRY_CREATE note.txt
@@ -299,61 +299,61 @@ ENTRY_MODIFY note.txt
 ENTRY_DELETE note.txt
 ~~~
 
-Đây là **một minh họa khả dĩ**, không phải lời hứa về thứ tự và số lượng thông báo trên mọi nền tảng.
+This is **one possible illustration**, not a promise of notification order and count across all platforms.
 
-### 8.1. Một lần ghi có thể tạo nhiều MODIFY
+### 8.1. A Single Write Can Produce Multiple MODIFY Events
 
-Tùy filesystem và cách ứng dụng ghi, một thao tác ghi có thể dẫn đến một hoặc nhiều `ENTRY_MODIFY`, và những sự kiện có thể được **gộp/coalesce** bằng `event.count()`. Theo Javadoc, `ENTRY_MODIFY` có `count >= 1`. Không dùng số MODIFY nhận được để tính số lần lưu file chính xác.
+Depending on the filesystem and how an application writes, a single write operation may result in one or more `ENTRY_MODIFY` events, and events may be **coalesced** using `event.count()`. Per the Javadoc, `ENTRY_MODIFY` has `count >= 1`. Do not use the number of received MODIFY events to count exact file saves.
 
-### 8.2. Event có thể đến muộn, gộp hoặc thiếu
+### 8.2. Events May Arrive Late, Be Coalesced, or Be Missing
 
-Javadoc `WatchService` nhấn mạnh tính phụ thuộc nền tảng:
+The `WatchService` Javadoc emphasizes platform dependence:
 
-- Có provider sử dụng thông báo native, có provider phát hiện bằng polling.
-- Thời điểm phát hiện, độ trễ, thứ tự event có thể khác nhau.
-- File được tạo rồi xóa quá nhanh có thể không được provider polling phát hiện.
-- Với một số filesystem không nằm trên thiết bị local, thay đổi từ hệ thống từ xa có thể **không được bảo đảm** nhận diện.
-- Provider có giới hạn dung lượng queue; khi mất event và biết điều đó, nó phát sinh `OVERFLOW`.
+- Some providers use native notifications; others detect changes by polling.
+- Detection timing, latency, and event ordering can vary.
+- A file created and deleted very quickly may not be detected by a polling provider.
+- For some filesystems not on a local device, changes from remote systems may **not be guaranteed** to be detected.
+- Providers have queue capacity limits; when events are lost and the provider knows it, it generates `OVERFLOW`.
 
-Đừng biến WatchService thành nguồn dữ liệu duy nhất cho một nghiệp vụ yêu cầu **không mất bất kỳ bản ghi nào**. Khi độ đúng quan trọng, phối hợp thông báo với **đối chiếu/snapshot** trạng thái thực và cơ chế định danh/version của hệ thống dữ liệu.
+Do not turn `WatchService` into the sole source of truth for a business requirement demanding **zero lost records**. When correctness matters, combine notifications with **reconciliation/snapshots** of actual state and data-system identity/versioning mechanisms.
 
-### 8.3. `OVERFLOW` yêu cầu đối chiếu lại, không bỏ qua
+### 8.3. `OVERFLOW` Requires Reconciliation, Not Ignoring
 
 ~~~java
 if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-    // Đánh dấu trạng thái thư mục cần đồng bộ lại.
-    // Quét lại nội dung và đối chiếu với index/trạng thái đã lưu.
+    // Mark directory state as needing resynchronization.
+    // Rescan contents and reconcile with stored index/state.
 }
 ~~~
 
-Đây là mẫu minh họa. `OVERFLOW` có thể không chứa `Path`. Chương trình không nên cast `event.context()` thành tên file khi gặp `OVERFLOW`.
+This is an illustrative pattern. `OVERFLOW` might not contain a `Path`. A program should not cast `event.context()` to a filename when encountering `OVERFLOW`.
 
-Nếu ứng dụng xây một chỉ mục file, cách xử lý hợp lý khi overflow là **đánh dấu chỉ mục không còn đáng tin, quét lại theo chính sách, cập nhật index và tiếp tục theo dõi**. Cần thiết kế chống race giữa lúc quét và lúc event tiếp tục đến, không ngầm hứa một lần scan là transaction.
+If an application maintains a file index, a sensible way to handle overflow is to **mark the index untrusted, rescan according to policy, update the index, and continue watching**. You must guard against races between scanning and incoming events, without implicitly assuming a single scan is transactional.
 
-## 9. Chương trình Java 21 chạy được: đăng ký, nhận CREATE/MODIFY/DELETE và cancel
+## 9. Runnable Java 21 Program: Register, Receive CREATE/MODIFY/DELETE, and Cancel
 
-Chương trình sau tạo **một thư mục tạm riêng** và một file `note.txt`. Trong cùng thread, nó:
+The following program creates **an isolated temporary directory** and a file `note.txt`. On the same thread, it:
 
-1. Tạo WatchService bằng filesystem của directory.
-2. Đăng ký directory với ba event chuẩn và lấy `WatchKey`.
-3. Tạo file rồi đợi `ENTRY_CREATE` tương ứng.
-4. Ghi nội dung rồi đợi `ENTRY_MODIFY`.
-5. Xóa file rồi đợi `ENTRY_DELETE`.
-6. Hủy đăng ký và xác minh key invalid.
-7. Tự đóng WatchService và dọn các tài nguyên do chương trình tạo.
+1. Creates a `WatchService` using the directory's filesystem.
+2. Registers the directory with the three standard events and obtains a `WatchKey`.
+3. Creates the file and waits for the corresponding `ENTRY_CREATE`.
+4. Writes content and waits for `ENTRY_MODIFY`.
+5. Deletes the file and waits for `ENTRY_DELETE`.
+6. Cancels the registration and verifies the key is invalid.
+7. Closes the `WatchService` and cleans up the resources created by the program.
 
-Vì đây là bài test hành vi của filesystem, nó dùng `poll(timeout)` tối đa 5 giây cho **từng event**, không dùng `Thread.sleep(...)` để giả định event đã xuất hiện. Helper `awaitEvent(...)`:
+Because this tests filesystem behavior, it uses `poll(timeout)` for up to 5 seconds for **each event**, rather than `Thread.sleep(...)` to assume an event has appeared. The `awaitEvent(...)` helper:
 
-- Lấy key từ hàng đợi.
-- Đọc **tất cả event** qua `pollEvents()`.
-- Kiểm tra kind, context relative và directory được đăng ký.
-- Gọi `reset()` sau mỗi batch event.
-- Báo lỗi khi key invalid/overflow, vì demo không có cơ chế rescan.
-- Trả `false` nếu hết timeout mà chưa thấy kind và tên mong đợi.
+- Retrieves a key from the queue.
+- Reads **all events** via `pollEvents()`.
+- Checks kind, relative context, and registered directory.
+- Calls `reset()` after each event batch.
+- Throws an error on invalid key/overflow, since the demo has no rescan mechanism.
+- Returns `false` if the timeout expires without seeing the expected kind and name.
 
-Đoạn này cố ý **không làm bộ monitor production đầy đủ**. Provider khác có thể không phát hiện MODIFY như Windows default filesystem, vì thế stdout dưới đây được ghi rõ là **kết quả thực tế trên môi trường đã thử**, không phải kết quả bắt buộc của mọi OS.
+This snippet intentionally **does not build a full production monitor**. Other providers may not detect MODIFY the same way as the Windows default filesystem, so the stdout below is explicitly noted as **actual output on the tested environment**, not mandatory output on every OS.
 
-Tạo file `src/main/java/demo/WatchRegistrationExample.java`:
+Create `src/main/java/demo/WatchRegistrationExample.java`:
 
 ~~~java
 package demo;
@@ -459,14 +459,14 @@ public final class WatchRegistrationExample {
 }
 ~~~
 
-Biên dịch/chạy từ thư mục chứa `src/` trên JDK 21:
+Compile/run from the directory containing `src/` on JDK 21:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/WatchRegistrationExample.java
 java -cp out demo.WatchRegistrationExample
 ~~~
 
-**Stdout chính xác trên default Windows filesystem đã kiểm thử:**
+**Exact stdout on the tested default Windows filesystem:**
 
 ~~~text
 watchable-is-directory=true
@@ -477,31 +477,31 @@ delete-event=true
 key-valid-after-cancel=false
 ~~~
 
-### 9.1. Giải thích stdout
+### 9.1. Explaining the Stdout
 
-**`watchable-is-directory=true`:** `WatchKey.watchable()` là `Path` directory đã đăng ký. Đây là cơ sở để ghép `event.context()` thành một tên đường dẫn trong thư mục.
+**`watchable-is-directory=true`:** `WatchKey.watchable()` is the registered directory `Path`. This is the basis for combining `event.context()` into a path within the directory.
 
-**`key-valid-after-register=true`:** một `WatchKey` mới được đăng ký và đang hợp lệ.
+**`key-valid-after-register=true`:** a newly registered `WatchKey` is currently valid.
 
-**`create-event=true`:** sau `Files.createFile(target)`, watcher trả event `ENTRY_CREATE` có context là `note.txt` theo directory đã đăng ký. Chương trình **đợi đúng event**, không chỉ kiểm tra sự tồn tại của file.
+**`create-event=true`:** after `Files.createFile(target)`, the watcher returns an `ENTRY_CREATE` event with context `note.txt` relative to the registered directory. The program **waits for the actual event**, rather than merely checking file existence.
 
-**`modify-event=true`:** sau `Files.writeString(...)`, file system thử nghiệm gửi `ENTRY_MODIFY`. Các provider khác có thể coalesce hoặc không phát hiện tương tự; phải xử lý timeout và tính phụ thuộc nền tảng.
+**`modify-event=true`:** after `Files.writeString(...)`, the test file system sent `ENTRY_MODIFY`. Other providers may coalesce or not detect similarly; timeouts and platform dependence must be handled.
 
-**`delete-event=true`:** sau `Files.delete(target)`, chương trình đã nhận `ENTRY_DELETE` đúng tên.
+**`delete-event=true`:** after `Files.delete(target)`, the program received `ENTRY_DELETE` with the matching name.
 
-**`key-valid-after-cancel=false`:** hủy key bằng `cancel()` làm registration invalid. Đây là hành động tường minh, không cần xóa chính directory để minh họa.
+**`key-valid-after-cancel=false`:** cancelling the key via `cancel()` makes the registration invalid. This is an explicit action, without needing to delete the directory itself to demonstrate it.
 
-### 9.2. Hạn chế của helper demo
+### 9.2. Limitations of the Demo Helper
 
-Helper dùng `throw new IOException(...)` khi `OVERFLOW` hay key invalid để **không báo giả rằng chỉ mục dữ liệu còn đầy đủ**. Trong ứng dụng production, cần cơ chế rescan và khôi phục đăng ký thay vì chỉ thoát.
+The helper uses `throw new IOException(...)` on `OVERFLOW` or invalid key so it **does not falsely report that the data index is still complete**. In a production application, a rescan and re-registration mechanism is needed instead of simply exiting.
 
-Timeout 5 giây là **giới hạn chờ của bài test**, không phải một bảo đảm Javadoc rằng mọi event sẽ đến trong 5 giây. Trên provider chậm, remote storage hoặc hệ thống hạn chế sự kiện, một trong các dòng quan sát có thể in `false`. Khi đó hãy xem lại khả năng hỗ trợ và chính sách kiểm thử; không lấy stdout của một máy làm hợp đồng chung.
+The 5-second timeout is a **test waiting limit**, not a Javadoc guarantee that every event will arrive within 5 seconds. On slow providers, remote storage, or event-restricted systems, one of the observed lines may print `false`. In that case, review provider support and testing policy; do not treat one machine's stdout as a universal contract.
 
-Code kiểm tra nội dung event mà không in tên đường dẫn tuyệt đối của thư mục tạm, vì tên random của `createTempDirectory` khác nhau ở mỗi lần chạy. Toàn bộ file được tạo trong thư mục tạm riêng; chương trình không sửa file có sẵn ngoài phạm vi đó.
+The code verifies event content without printing the temporary directory's absolute path, because the random name from `createTempDirectory` differs on every run. All files are created inside an isolated temporary directory; the program does not modify existing files outside that scope.
 
-## 10. Vòng lặp theo dõi liên tục của một dịch vụ thực tế
+## 10. Continuous Watch Loop of a Real Service
 
-Với ứng dụng đang chạy lâu dài, thay vì tự tạo/sửa/xóa trong main, một thread chuyên nhận event có thể dùng mẫu sau:
+For a long-running application, instead of creating/modifying/deleting in `main`, a dedicated event-receiving thread can use the following pattern:
 
 ~~~java
 while (!Thread.currentThread().isInterrupted()) {
@@ -510,52 +510,52 @@ while (!Thread.currentThread().isInterrupted()) {
 
     for (WatchEvent<?> event : key.pollEvents()) {
         if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-            // Mark dirty/rescan dir: một số event có thể đã mất.
+            // Mark dirty/rescan dir: some events may have been lost.
             continue;
         }
 
         if (event.context() instanceof Path relative) {
             Path changed = dir.resolve(relative);
-            // Xếp job kiểm tra trạng thái hiện tại của changed vào queue.
+            // Enqueue a job to inspect the current state of changed.
         }
     }
 
     if (!key.reset()) {
-        // Gỡ key không còn hợp lệ và quyết định có đăng ký lại.
+        // Remove invalid key and decide whether to re-register.
     }
 }
 ~~~
 
-Đây là **mẫu minh họa vòng lặp**, không phải chương trình độc lập: `watcher` phải được khai báo và mở, code cần xử lý `InterruptedException`, `ClosedWatchServiceException` và dừng phù hợp. Phần xử lý event nên **nhanh**, đưa công việc nặng vào worker queue có kiểm soát để tránh làm tồn đọng events và `OVERFLOW`.
+This is an **illustrative loop pattern**, not a standalone program: `watcher` must be declared and opened, and code must handle `InterruptedException`, `ClosedWatchServiceException`, and stop cleanly. Event processing should be **fast**, offloading heavy work to a bounded worker queue to avoid event backlogs and `OVERFLOW`.
 
-### 10.1. Quy tắc khi xử lý lâu dài
+### 10.1. Rules for Long-Running Processing
 
-- **Luôn reset sau khi xử lý một key.** Nếu handler ném exception, cần chính sách `try/finally` hoặc xử lý riêng để không vô tình bỏ việc reset mãi mãi.
-- **Đừng reset trước khi xử lý các event đã nhận** trong thiết kế nhiều luồng cùng tiêu thụ một key; điều này có thể khiến cùng một đăng ký được xử lý đồng thời. Javadoc khuyên chỉ reset **sau** khi xử lý xong event của key.
-- **Kiểm tra `key.isValid()` / kết quả `reset()`** trước khi coi directory vẫn đang được theo dõi.
-- **Không block vô hạn mà không có phương án shutdown.** `close()` của service sẽ đánh thức thread đang chờ với `ClosedWatchServiceException`; interrupt cũng cần được xử lý theo chính sách hủy công việc.
-- **Không coi event là đơn vị công việc duy nhất.** Với file có nhiều MODIFY, có thể debounce/coalesce ở tầng ứng dụng và đọc trạng thái hiện tại một lần, nhưng phải giữ chính sách phát hiện lỗi/overflow.
-- **Không tái phát sóng tên file chưa kiểm tra** như dữ liệu tin cậy cho consumer có quyền cao. File có thể bị thay qua symlink/rename giữa nhận event và mở.
+- **Always reset after processing a key.** If a handler throws an exception, have a `try/finally` or explicit handling policy so you do not accidentally skip resetting forever.
+- **Do not reset before finishing processing received events** in multi-threaded designs consuming the same key; doing so can cause the same registration to be processed concurrently. The Javadoc advises resetting only **after** finishing processing the key's events.
+- **Check `key.isValid()` / the result of `reset()`** before assuming the directory is still being watched.
+- **Do not block indefinitely without a shutdown plan.** Closing the service wakes waiting threads with `ClosedWatchServiceException`; interruption must also follow the cancellation policy.
+- **Do not treat an event as the sole unit of work.** For files with multiple MODIFY events, you can debounce/coalesce at the application layer and read current state once, while preserving error/overflow detection policies.
+- **Do not broadcast unchecked filenames** as trusted data to high-privilege consumers. A file may be swapped via symlink/rename between event receipt and opening.
 
 ### 10.2. `InterruptedException`
 
-Trong method có `throws InterruptedException` (như ví dụ chạy), Java có thể truyền lỗi lên caller. Trong một worker loop tự catch:
+In a method declaring `throws InterruptedException` (such as the runnable example), Java can propagate the error to the caller. In a worker loop that catches it itself:
 
 ~~~java
 try {
     WatchKey key = watcher.take();
-    // Xử lý key.
+    // Process key.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Thoát vòng lặp và giải phóng tài nguyên theo chính sách.
+    // Exit loop and release resources according to policy.
 }
 ~~~
 
-Đây là đoạn minh họa. Không tự nuốt interruption rồi tiếp tục vòng lặp bất tận. Nếu đã gọi `Thread.currentThread().interrupt()`, caller cần biết trạng thái interrupt để kết thúc/propagate đúng.
+This is an illustrative snippet. Do not swallow the interruption and continue an infinite loop. Once `Thread.currentThread().interrupt()` is called, callers need to observe the interrupt status to terminate/propagate properly.
 
-## 11. Theo dõi nhiều thư mục, không chỉ một directory
+## 11. Watching Multiple Directories, Not Just One
 
-Một `WatchService` có thể nhận key từ nhiều thư mục đã đăng ký. Mẫu lưu mối liên hệ:
+A single `WatchService` can receive keys from multiple registered directories. Pattern for storing the association:
 
 ~~~java
 Map<WatchKey, Path> watched = new HashMap<>();
@@ -568,192 +568,192 @@ WatchKey betaKey = beta.register(watcher,
         StandardWatchEventKinds.ENTRY_CREATE);
 watched.put(betaKey, beta);
 
-// Khi poll/take một WatchKey:
+// When polling/taking a WatchKey:
 // Path sourceDirectory = watched.get(key);
-// Nếu reset() false: watched.remove(key);
+// If reset() returns false: watched.remove(key);
 ~~~
 
-Đây là đoạn minh họa có các `Path alpha`, `beta`, `WatchService watcher`; cần import `Map`, `HashMap`. Đối với các thư mục dạng `Path`, cũng có thể lấy ngay `(Path) key.watchable()`. Bảng `Map` có ích nếu ứng dụng cần thêm metadata, ID công việc hoặc policy cho từng đăng ký.
+This is an illustrative snippet assuming `Path alpha`, `beta`, and `WatchService watcher`; `Map` and `HashMap` must be imported. For `Path` directories, you can also obtain `(Path) key.watchable()` directly. A `Map` table is useful if the application needs additional metadata, job IDs, or per-registration policies.
 
-**Khi thư mục đã đăng ký bị xóa hoặc không còn khả dụng**, key có thể tự invalid. Thậm chí một thư mục được rename/move có thể có behavior phụ thuộc provider; `key.watchable()` không bảo đảm mãi là đường dẫn còn tồn tại. Phải xử lý key bị mất và cơ chế đăng ký lại với path hợp lệ nếu nghiệp vụ cần.
+**When a registered directory is deleted or becomes unavailable**, its key may automatically become invalid. Even if a directory is renamed/moved, behavior can be provider-dependent; `key.watchable()` is not guaranteed to remain an existing path forever. You must handle lost keys and re-registration with valid paths if required by the business logic.
 
-## 12. WatchService không theo dõi đệ quy tự động
+## 12. WatchService Does Not Automatically Watch Recursively
 
-Đây là giới hạn quan trọng của mô hình **đăng ký một thư mục**:
+This is an important limitation of the **single-directory registration** model:
 
 ~~~text
-project/                  Đã register WatchService
-  README.md               Thấy event trực tiếp trong project/
-  src/                    Thấy event tạo/xóa entry src/
-    App.java              KHÔNG tự động theo dõi App.java nếu src/ chưa register
+project/                  Registered with WatchService
+  README.md               Events seen directly in project/
+  src/                    Events seen for creating/deleting entry src/
+    App.java              Does NOT automatically watch App.java if src/ is unregistered
 ~~~
 
-Nếu cần quan sát mọi thư mục con, ứng dụng phải quản lý **đăng ký từng directory cần thiết**:
+If all subdirectories must be watched, the application must manage **registering each required directory**:
 
-1. Đăng ký directory gốc.
-2. Duyệt các directory con ban đầu và đăng ký từng cái.
-3. Khi nhận `ENTRY_CREATE` cho một entry có vẻ là thư mục mới, kiểm tra trạng thái thực và đăng ký directory đó.
-4. Nếu directory mới đã có sẵn nhiều con khi nhận event, có thể cần quét/đăng ký ngay cả các descendants.
-5. Khi directory biến mất hoặc key invalid, gỡ khỏi bảng quản lý.
-6. Khi `OVERFLOW`, quét/đối chiếu lại cây và đăng ký thiếu.
+1. Register the root directory.
+2. Traverse initial subdirectories and register each one.
+3. When receiving `ENTRY_CREATE` for an entry that appears to be a new directory, check its actual state and register that directory.
+4. If the new directory already contains children when the event is received, you may need to scan/register descendants immediately.
+5. When a directory disappears or its key becomes invalid, remove it from the management table.
+6. On `OVERFLOW`, rescan/reconcile the tree and register any missing directories.
 
-**Có race trong bootstrap:** file có thể thay đổi giữa “duyệt cây ban đầu” và “đăng ký”. Chỉ register trước hoặc chỉ scan trước không tự biến hai thao tác thành snapshot atomic. Với mục tiêu kiểm kê chính xác, cần thiết kế gộp sự kiện/scan và reconciliation có thể lặp lại, hoặc dựa vào cơ chế snapshot/journal của storage khi cần bảo đảm mạnh hơn.
+**There is a race during bootstrap:** files can change between "initial tree traversal" and "registration." Neither registering first nor scanning first turns the two operations into an atomic snapshot. For accurate inventory, design event/scan merging and repeatable reconciliation, or rely on storage snapshot/journal mechanisms when stronger guarantees are required.
 
-### 12.1. Recursive watching và symbolic links
+### 12.1. Recursive Watching and Symbolic Links
 
-Nếu dự định đăng ký mọi thư mục con, cần xác định chính sách **có đi theo symlink hay không**. Theo link có thể:
+If you plan to register all subdirectories, determine a policy for **whether to follow symlinks**. Following links can:
 
-- Đưa watcher **ra ngoài root** ban đầu.
-- Tạo cycle hoặc nhiều alias tới cùng directory.
-- Làm số lượng đăng ký tăng lớn.
-- Tạo rủi ro truy cập/xóa dữ liệu không thuộc phạm vi được phép.
+- Lead the watcher **outside the initial root**.
+- Create cycles or multiple aliases to the same directory.
+- Greatly increase the number of registrations.
+- Create risks of accessing/deleting data outside the permitted scope.
 
-`Files.walkFileTree` (khi được sử dụng để tìm các directory cần đăng ký) có `maxDepth` và `FileVisitOption.FOLLOW_LINKS`, nhưng **giới hạn độ sâu không tự là sandbox**. Không sao chép một ví dụ recursive registration có `FOLLOW_LINKS` vào ứng dụng quản trị file do người dùng chỉ định khi chưa có chính sách an toàn.
+`Files.walkFileTree` (when used to find directories to register) has `maxDepth` and `FileVisitOption.FOLLOW_LINKS`, but **depth limits alone are not a sandbox**. Do not copy a recursive registration example with `FOLLOW_LINKS` into a user-specified file-management application without a safety policy.
 
-## 13. Khi cần một danh mục file chính xác, WatchService chỉ là tín hiệu
+## 13. When an Accurate File Catalog Is Needed, WatchService Is Only a Signal
 
-Một ứng dụng có thể duy trì index:
+An application can maintain an index:
 
 ~~~text
-Đăng ký watch + inventory ban đầu
+Register watch + initial inventory
             |
-   nhận CREATE / MODIFY / DELETE
+   receive CREATE / MODIFY / DELETE
             |
-   đánh dấu path cần cập nhật
+   mark path as needing update
             |
-   đọc/kiểm tra trạng thái thực tế
+   read/verify actual state
             |
-   cập nhật index có version
+   update versioned index
             |
    OVERFLOW -> rescan/reconcile
 ~~~
 
-Đây là kiến trúc minh họa, không phải một protocol bảo đảm transaction.
+This is an illustrative architecture, not a protocol guaranteeing transactions.
 
-Các lý do không thể xem event là nguồn dữ liệu đầy đủ duy nhất:
+Reasons why events cannot be treated as the sole complete data source:
 
-- Event có thể gộp hoặc được phát hiện trễ.
-- Có thể có `OVERFLOW`.
-- Remote changes có thể không được phát hiện.
-- Directory/file có thể thay đổi **sau** khi event xảy ra nhưng **trước** khi ứng dụng đọc.
-- Một file có thể bị tạo rồi xóa giữa các lần poll mà không có snapshot ở thời điểm trung gian.
+- Events can be coalesced or detected late.
+- `OVERFLOW` can occur.
+- Remote changes may go undetected.
+- A directory/file may change **after** the event occurs but **before** the application reads it.
+- A file may be created and deleted between polls with no snapshot at the intermediate time.
 
-Vì vậy khi xử lý file mới:
+Therefore, when processing new files:
 
-- Cân nhắc chiến lược uploader **ghi file tạm rồi rename** để thông báo “đã sẵn sàng” dựa trên giao thức riêng, không chỉ `ENTRY_CREATE`.
-- Cần xử lý file biến mất, lỗi quyền, byte chưa ghi xong và file bị thay thế.
-- Nếu phải bảo đảm không mất dữ liệu, dùng queue bền vững, journal, transactional storage hoặc reconciliation theo hệ thống đang dùng. WatchService **không cam kết** được tất cả thay đổi như một event log durable.
+- Consider an uploader strategy of **writing a temporary file then renaming** to signal "ready" based on an explicit protocol, not just `ENTRY_CREATE`.
+- Handle disappearing files, permission errors, partially written bytes, and replaced files.
+- If zero data loss must be guaranteed, use a durable queue, journal, transactional storage, or reconciliation suited to your system. `WatchService` **does not promise** all changes like a durable event log.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiểu nhầm / lỗi | Hậu quả | Cách đúng |
+| Misconception / Error | Consequence | Correct Approach |
 | --- | --- | --- |
-| “WatchService theo dõi từng file bằng đăng ký file thường” | Không khớp hợp đồng `Path.register` chuẩn cho directory | Register thư mục cha, lọc `context` |
-| Đăng ký sau khi file đã được tạo rồi trông đợi CREATE cũ | Không có cơ chế replay các entry đã tồn tại | Duyệt danh mục ban đầu riêng |
-| Gọi `watcher.take()` một lần rồi kết thúc | Chỉ xử lý một batch | Loop cho tới khi dừng có kiểm soát |
-| Xem mỗi `WatchKey` như một event duy nhất | Bỏ qua event khác trong `pollEvents()` | Duyệt toàn bộ list event |
-| Bỏ quên `key.reset()` | Key đã signalled không được queue lại | Reset sau khi xử lý và xem boolean |
-| Reset trước khi các thread xử lý xong key | Có thể xử lý cùng registration đồng thời | Phối hợp consumer, reset sau xử lý |
-| Chỉ cast mọi `context()` thành `Path` | `OVERFLOW` có context null hoặc provider-specific | Kiểm tra kind và kiểu context |
-| Nghĩ mọi `ENTRY_MODIFY` là file đã ghi xong | Đọc file dở hoặc race | Giao thức hoàn tất ghi/kiểm tra lại |
-| Nghĩ số MODIFY bằng số lần ghi | Coalescing và platform differences | Reconcile trạng thái hiện tại |
-| Bỏ qua `OVERFLOW` | Mất sự kiện nhưng không biết index sai | Đánh dấu dirty và rescan |
-| Nghĩ WatchService tự recursive | Bỏ sót thay đổi trong thư mục con | Register từng directory cần thiết |
-| Dùng `Files.walk` bootstrap mà không đóng stream | Rò rỉ directory resources | Try-with-resources |
-| Tin remote/network FS phải phát event | Hỏng đồng bộ khi remote changes không phát hiện | Kiểm tra provider và có fallback |
-| Bỏ qua `reset() == false` | Tiếp tục nghĩ key còn valid | Gỡ key và đăng ký lại khi hợp lý |
-| Không đóng watcher khi shutdown | Rò rỉ OS resources/thread treo | Try-with-resources / close |
-| Coi WatchService là hệ thống bảo mật | Symlink/file có thể đổi giữa event và open | Quyền OS, path validation, TOCTOU protection |
-| Dùng busy loop `poll()` liên tục | Tốn CPU | `take()` hoặc `poll(timeout)` |
-| Nuốt `InterruptedException` | Khó shutdown ứng dụng | Propagate hoặc restore interrupt và thoát |
-| Cho rằng rename là một kind chuẩn | Bỏ event thực tế | Thiết kế theo CREATE/DELETE và state reconciliation |
+| "WatchService watches individual files by registering regular files" | Does not match the standard `Path.register` contract for directories | Register the parent directory, filter `context` |
+| Registering after a file was created and expecting an old CREATE | No replay mechanism for pre-existing entries | Scan initial catalog separately |
+| Calling `watcher.take()` once and exiting | Only processes one batch | Loop until controlled stop |
+| Treating each `WatchKey` as a single event | Misses other events in `pollEvents()` | Iterate through the entire event list |
+| Forgetting `key.reset()` | Signalled key is not re-queued | Reset after processing and check boolean |
+| Resetting before threads finish processing the key | Same registration may be processed concurrently | Coordinate consumers, reset after processing |
+| Blindly casting every `context()` to `Path` | `OVERFLOW` has null or provider-specific context | Check kind and context type |
+| Assuming every `ENTRY_MODIFY` means the file is completely written | Reading partial files or hitting races | Write-completion protocol/re-verify |
+| Thinking MODIFY count equals number of writes | Coalescing and platform differences | Reconcile current state |
+| Ignoring `OVERFLOW` | Lost events without knowing the index is stale | Mark dirty and rescan |
+| Thinking `WatchService` is automatically recursive | Misses changes in subdirectories | Register each required directory |
+| Using `Files.walk` during bootstrap without closing the stream | Leaks directory resources | Try-with-resources |
+| Trusting remote/network FS to always emit events | Sync breaks when remote changes go undetected | Verify provider and have a fallback |
+| Ignoring `reset() == false` | Continuing to assume the key is valid | Remove key and re-register when appropriate |
+| Not closing watcher on shutdown | Leaks OS resources / hangs threads | Try-with-resources / close |
+| Treating `WatchService` as a security system | Symlinks/files can swap between event and open | OS permissions, path validation, TOCTOU protection |
+| Using a continuous `poll()` busy loop | Wastes CPU | `take()` or `poll(timeout)` |
+| Swallowing `InterruptedException` | Difficult to shut down the application | Propagate or restore interrupt and exit |
+| Assuming rename is a standard kind | Misses actual events | Design around CREATE/DELETE and state reconciliation |
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-**Câu 1.** Khi chỉ muốn biết `config.json` trong `/app/config` có thay đổi, nên đăng ký `config.json` hay thư mục cha?
+**Question 1.** When you only want to know if `config.json` in `/app/config` has changed, should you register `config.json` or the parent directory?
 
-**Đáp án:** Đăng ký `/app/config` với những `StandardWatchEventKinds` cần thiết, rồi so `event.context()` với `Path.of("config.json")`. Event context cho ENTRY_* là đường dẫn tương đối so với directory được đăng ký.
+**Answer:** Register `/app/config` with the required `StandardWatchEventKinds`, then compare `event.context()` with `Path.of("config.json")`. Event context for `ENTRY_*` is a relative path against the registered directory.
 
-**Câu 2.** `watcher.take()` trả trực tiếp `WatchEvent` không?
+**Question 2.** Does `watcher.take()` return a `WatchEvent` directly?
 
-**Đáp án:** Không. Nó trả `WatchKey` đã signalled; gọi `key.pollEvents()` để lấy danh sách các event đã tích lũy.
+**Answer:** No. It returns a signalled `WatchKey`; call `key.pollEvents()` to retrieve the list of accumulated events.
 
-**Câu 3.** Nếu quên `key.reset()`, điều gì có thể xảy ra?
+**Question 3.** What can happen if you forget `key.reset()`?
 
-**Đáp án:** Key vẫn ở trạng thái signalled; các event mới có thể dồn lại nhưng key không được queue lại, nên chương trình có vẻ ngừng được đánh thức.
+**Answer:** The key remains in the signalled state; new events may pile up, but the key is not re-queued, so the program appears to stop waking up.
 
-**Câu 4.** `poll()` và `poll(5, SECONDS)` khác nhau ở điểm nào?
+**Question 4.** How do `poll()` and `poll(5, SECONDS)` differ?
 
-**Đáp án:** `poll()` trả ngay, có thể null; overload có timeout đợi tối đa khoảng thời gian được chỉ định trước khi trả null.
+**Answer:** `poll()` returns immediately and may be null; the timeout overload waits up to the specified duration before returning null.
 
-**Câu 5.** Có phải `ENTRY_CREATE` bảo đảm uploader đã ghi đủ nội dung file?
+**Question 5.** Does `ENTRY_CREATE` guarantee that the uploader has finished writing the file content?
 
-**Đáp án:** Không. Event chỉ cho biết entry được quan sát là đã tạo; writer có thể tiếp tục ghi sau đó.
+**Answer:** No. The event only indicates that the entry was observed as created; the writer may continue writing afterward.
 
-**Câu 6.** Có phải hai lần sửa file luôn tạo chính xác hai `ENTRY_MODIFY` có `count=1`?
+**Question 6.** Do two file edits always produce exactly two `ENTRY_MODIFY` events with `count=1`?
 
-**Đáp án:** Không. Provider có thể phát nhiều hoặc coalesce; `count` của MODIFY có thể lớn hơn một. Không đếm số lần save logic bằng số event.
+**Answer:** No. Providers can emit multiple events or coalesce them; `count` on MODIFY can be greater than one. Do not count logical saves by event count.
 
-**Câu 7.** Khi gặp `OVERFLOW` có `context == null`, nên làm gì?
+**Question 7.** What should you do upon encountering `OVERFLOW` with `context == null`?
 
-**Đáp án:** Không cast context thành `Path`. Đánh dấu dữ liệu theo dõi không còn đủ tin cậy, quét/đối chiếu lại directory theo chính sách.
+**Answer:** Do not cast context to `Path`. Mark the tracked data as untrusted and rescan/reconcile the directory according to policy.
 
-**Câu 8.** Sau `key.cancel()`, `key.isValid()` là gì?
+**Question 8.** After `key.cancel()`, what is `key.isValid()`?
 
-**Đáp án:** `false`. Hủy đăng ký là vĩnh viễn đối với key đó; nếu cần tiếp tục theo dõi phải đăng ký mới.
+**Answer:** `false`. Cancellation is permanent for that key; to continue watching, you must create a new registration.
 
-**Câu 9.** Watcher đăng ký thư mục `root`; file `root/sub/a.txt` bị sửa. Có chắc nhận event của `a.txt` không?
+**Question 9.** A watcher registers directory `root`; file `root/sub/a.txt` is modified. Are you guaranteed to receive an event for `a.txt`?
 
-**Đáp án:** Không. Đăng ký root chỉ theo dõi các entry trực tiếp; cần đăng ký riêng `sub` nếu phải theo dõi file con trong đó.
+**Answer:** No. Registering `root` only watches direct entries; you must register `sub` separately to watch child files inside it.
 
-**Câu 10.** `WatchService` có bảo đảm nhận tất cả sửa đổi trên remote filesystem và file tồn tại cực ngắn không?
+**Question 10.** Does `WatchService` guarantee receiving all modifications on a remote filesystem and extremely short-lived files?
 
-**Đáp án:** Không. Javadoc nêu tính phụ thuộc provider, có thể dùng polling và không bảo đảm phát hiện thay đổi do hệ thống từ xa.
+**Answer:** No. The Javadoc notes provider dependence, possible polling, and no guarantee of detecting changes made by remote systems.
 
-**Câu 11.** Vì sao cần `key.watchable()` nếu có nhiều thư mục đăng ký?
+**Question 11.** Why is `key.watchable()` needed when multiple directories are registered?
 
-**Đáp án:** Để xác định directory gốc của những event trong key; ghép directory với relative context để có path liên quan.
+**Answer:** To identify the root directory for the events in that key; combine the directory with the relative context to obtain the relevant path.
 
-**Câu 12.** `watcher.close()` có vai trò gì với một thread đang block `take()`?
+**Question 12.** What role does `watcher.close()` play for a thread blocked in `take()`?
 
-**Đáp án:** Service đóng, các key bị invalid; thread chờ có thể bị đánh thức bằng `ClosedWatchServiceException`, giúp triển khai shutdown đúng cách.
+**Answer:** The service closes and keys become invalid; the waiting thread can be woken up with `ClosedWatchServiceException`, enabling proper shutdown implementation.
 
-**Câu 13.** Có thể chỉ dùng WatchService để bảo đảm index luôn khớp 100% trong hệ thống có write đồng thời và overflow không?
+**Question 13.** Can `WatchService` alone guarantee an index stays 100% in sync under concurrent writes and overflow?
 
-**Đáp án:** Không. Cần snapshot/reconciliation, xử lý race, nghiệp vụ ghi file và cơ chế durable khác nếu yêu cầu không mất dữ liệu.
+**Answer:** No. Snapshots/reconciliation, race handling, file-writing protocols, and other durable mechanisms are needed if zero data loss is required.
 
-**Câu 14.** Một application muốn bỏ lỡ ít sự kiện khi khởi động, đăng ký watch và scan ban đầu có tự là thao tác nguyên tử không?
+**Question 14.** When an application wants to minimize missed events at startup, are watch registration and initial scan automatically an atomic operation?
 
-**Đáp án:** Không. Cả hai là các thao tác riêng, file có thể thay giữa chúng. Thiết kế cần hợp nhất event với scan và đối chiếu lại theo chính sách.
+**Answer:** No. They are separate operations and files can change between them. The design must merge events with scans and reconcile according to policy.
 
-## 16. Checklist và nguồn chính thức
+## 16. Checklist and Official Sources
 
-- [ ] Tạo `WatchService` từ filesystem của directory, và đóng service khi kết thúc.
-- [ ] Đăng ký **directory đang tồn tại**, không mặc định đăng ký regular file.
-- [ ] Chọn kinds cần thiết: `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`.
-- [ ] Nhận `WatchKey` bằng `poll`/`poll(timeout)`/`take` theo mô hình thread.
-- [ ] Gọi `pollEvents()` và xử lý tất cả events trong key.
-- [ ] Với `ENTRY_*`, `context` là relative `Path`; dựng tên bằng `key.watchable()` và `resolve(...)`.
-- [ ] Xử lý `OVERFLOW` bằng rescan/reconciliation, không ép context null sang `Path`.
-- [ ] Luôn gọi `key.reset()` sau xử lý và kiểm tra kết quả.
-- [ ] Phân biệt `cancel()` của key với `close()` của watcher.
-- [ ] Khi shutdown, quản lý interruption và `ClosedWatchServiceException`.
-- [ ] Không cho rằng có event MODIFY nghĩa là writer đã hoàn tất.
-- [ ] Không giả định số lượng/thứ tự/timing event giống nhau trên mọi OS.
-- [ ] Theo dõi subtree bằng cách quản lý đăng ký **từng thư mục**; chú ý symlink/cycle.
-- [ ] Không coi event là snapshot hoặc log transaction bền vững.
-- [ ] Nếu phải đồng bộ dữ liệu chính xác, có cơ chế scan, đối chiếu, overflow và xử lý race.
-- [ ] Sử dụng API Java hiện đại đang được hỗ trợ; không lệ thuộc modifier/provider-specific khi không cần.
+- [ ] Create `WatchService` from the directory's filesystem, and close the service when done.
+- [ ] Register an **existing directory**, do not assume regular-file registration.
+- [ ] Choose required kinds: `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`.
+- [ ] Retrieve `WatchKey` via `poll`/`poll(timeout)`/`take` according to the threading model.
+- [ ] Call `pollEvents()` and process all events in the key.
+- [ ] For `ENTRY_*`, `context` is a relative `Path`; build the name using `key.watchable()` and `resolve(...)`.
+- [ ] Handle `OVERFLOW` with rescan/reconciliation; do not cast null context to `Path`.
+- [ ] Always call `key.reset()` after processing and check the result.
+- [ ] Distinguish `key.cancel()` from `watcher.close()`.
+- [ ] On shutdown, manage interruption and `ClosedWatchServiceException`.
+- [ ] Do not assume a MODIFY event means the writer has finished.
+- [ ] Do not assume identical event counts, ordering, or timing across OSes.
+- [ ] Watch subtrees by managing registrations **per directory**; watch out for symlinks/cycles.
+- [ ] Do not treat events as snapshots or a durable transaction log.
+- [ ] If exact data synchronization is required, have scanning, reconciliation, overflow, and race handling.
+- [ ] Use currently supported modern Java APIs; avoid provider-specific modifiers when unnecessary.
 
-**Nguồn chính thức (Java SE 21 và hướng dẫn Java hiện hành):**
+**Official sources (Java SE 21 and current Java guides):**
 
-- [Java SE 21 — WatchService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/WatchService.html): vòng đời service, queue, `poll`/`take`, platform limitations và `OVERFLOW`.
+- [Java SE 21 — WatchService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/WatchService.html): service lifecycle, queue, `poll`/`take`, platform limitations, and `OVERFLOW`.
 - [Java SE 21 — WatchKey](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/WatchKey.html): ready/signalled, `pollEvents`, `reset`, `cancel`, `isValid`, `watchable`.
 - [Java SE 21 — WatchEvent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/WatchEvent.html): `kind`, `count`, `context`.
 - [Java SE 21 — StandardWatchEventKinds](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/StandardWatchEventKinds.html): CREATE/MODIFY/DELETE/OVERFLOW.
-- [Java SE 21 — Path.register](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html#register(java.nio.file.WatchService,java.nio.file.WatchEvent.Kind...)): đăng ký directory và các loại event.
-- [Java SE 21 — FileSystem.newWatchService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html#newWatchService()): tạo service từ filesystem provider.
-- [Java SE 21 — ClosedWatchServiceException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ClosedWatchServiceException.html): thao tác khi service đóng.
-- [Dev.java — Watching a Directory for Changes](https://dev.java/learn/api/io/java-io/file-system/watching-dir-changes/): hướng dẫn thao tác đăng ký và xử lý thông báo.
+- [Java SE 21 — Path.register](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html#register(java.nio.file.WatchService,java.nio.file.WatchEvent.Kind...)): registering a directory and event kinds.
+- [Java SE 21 — FileSystem.newWatchService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystem.html#newWatchService()): creating a service from a filesystem provider.
+- [Java SE 21 — ClosedWatchServiceException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/ClosedWatchServiceException.html): operations on a closed service.
+- [Dev.java — Watching a Directory for Changes](https://dev.java/learn/api/io/java-io/file-system/watching-dir-changes/): guide to registration and notification handling.
 
-**Kết luận:** `WatchService` vận hành theo mô hình **đăng ký directory → key được signal → lấy các event → xử lý → reset key**. Để dùng đúng, phải hiểu rằng event chỉ là **thông báo từ filesystem**, không phải ảnh chụp dữ liệu hoặc cam kết sự kiện không mất. Cần quản lý `WatchKey` và `WatchService` đầy đủ, xử lý `OVERFLOW`, hỗ trợ nhiều directory/subtree có chủ đích và dựa trên trạng thái file thật khi đưa ra quyết định nghiệp vụ.
+**Conclusion:** `WatchService` operates on the model **register directory → key signalled → poll events → process → reset key**. To use it correctly, understand that events are only **notifications from the filesystem**, not data snapshots or guarantees against lost events. Manage `WatchKey` and `WatchService` completely, handle `OVERFLOW`, deliberately support multiple directories/subtrees, and rely on actual file state when making business decisions.

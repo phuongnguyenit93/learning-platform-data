@@ -1,47 +1,47 @@
-# requires transitive java.base và ảnh hưởng của import module java.se
+# `requires transitive java.base` and the Impact of `import module java.se`
 
-> **Chương:** Import module. Bài học thuộc `JAVA_VERSION_JAVA24`, tập trung vào thay đổi **`requires transitive java.base;`** và cách thay đổi này mở rộng tập kiểu có thể sử dụng với **`import module java.se;`**. Đây là kiến thức về cú pháp import và khả năng đọc module trong Java Platform Module System (JPMS), giúp chọn cách nhập API phù hợp trước khi phát triển ứng dụng Java dùng các thư viện mới như Stream Gatherers, Class-File API, virtual threads, AOT hoặc API mật mã. Những API đó có thể nằm ở các module khác nhau và cần xét phạm vi phụ thuộc riêng.
+> **Chapter:** Module Imports. This lesson belongs to `JAVA_VERSION_JAVA24`, focusing on the **`requires transitive java.base;`** change and how this change expands the set of usable types with **`import module java.se;`**. This is knowledge about import syntax and module readability in the Java Platform Module System (JPMS), helping you choose how to import APIs appropriately before developing Java applications using newer libraries such as Stream Gatherers, the Class-File API, virtual threads, AOT, or cryptographic APIs. Those APIs may reside in different modules and require examining their dependency scopes individually.
 
-**Mốc phiên bản:** Trong **Java 24**, module import declarations thuộc **JEP 494 — Second Preview**, phải bật preview khi biên dịch/chạy mã nguồn dùng cú pháp này. Từ **Java 25**, tính năng đã trở thành **chuẩn chính thức** qua **JEP 511**; có thể dùng cú pháp tương tự mà không bật preview. Bài chỉ dùng cơ chế còn phù hợp hiện nay và ghi rõ khác biệt theo phiên bản, đúng tinh thần chọn kiến thức còn áp dụng trong thực tế.
+**Version milestone:** In **Java 24**, module import declarations belong to **JEP 494 — Second Preview**, requiring preview to be enabled when compiling/running source code using this syntax. Starting in **Java 25**, the feature became **officially standardized** via **JEP 511**; the same syntax can be used without enabling preview. This lesson uses only mechanisms still relevant today and clearly notes version differences, in the spirit of choosing knowledge applicable in practice.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **`requires`**, **`requires transitive`** trong `module-info.java` với **`import module`** trong tệp `.java`.
-2. Giải thích vì sao module nào cũng đọc được `java.base` nhưng một tệp Java thông thường **không tự động import** toàn bộ các kiểu của `java.base`.
-3. Mô tả ý nghĩa thay đổi trong Java 24: cho phép `requires transitive java.base`, đồng thời `java.se` yêu cầu `java.base` theo cách này.
-4. Giải thích chính xác tập kiểu mà `import module java.se;` có thể đưa vào phạm vi tên ngắn, và giới hạn của nó.
-5. Chạy ví dụ trên Java 24 và Java 25+ với đúng cờ, bao gồm `--add-modules java.se` khi cần.
-6. Xử lý xung đột tên lớp do import rộng; biết khi nào nên dùng import theo kiểu, package hoặc module.
+1. Distinguish **`requires`** and **`requires transitive`** in `module-info.java` from **`import module`** in a `.java` file.
+2. Explain why every module can read `java.base`, yet a normal Java file **does not automatically import** all types from `java.base`.
+3. Describe the significance of the Java 24 change: permitting `requires transitive java.base`, while `java.se` requires `java.base` in this way.
+4. Explain the exact set of types that `import module java.se;` can bring into short-name scope, and its limits.
+5. Run examples on Java 24 and Java 25+ with the proper flags, including `--add-modules java.se` when needed.
+6. Resolve class name collisions caused by broad imports; know when to use type, package, or module imports.
 
-## 2. Ba khái niệm dễ bị nhầm lẫn
+## 2. Three Commonly Confused Concepts
 
-| Cú pháp | Xuất hiện ở đâu? | Tác dụng chính |
+| Syntax | Where does it appear? | Primary effect |
 |---|---|---|
-| `requires java.sql;` | `module-info.java` của **named module** | Module hiện tại phụ thuộc và đọc được `java.sql`. |
-| `requires transitive java.sql;` | `module-info.java` | Module hiện tại đọc `java.sql`, đồng thời các module đọc module hiện tại sẽ đọc `java.sql` theo quan hệ transitive. |
-| `import module java.sql;` | Tệp mã nguồn Java, ở phần `import` | Cho phép dùng **tên ngắn** của các kiểu `public` cấp cao nhất thuộc các package được export bởi `java.sql` và các module liên quan mà tính bắc cầu cho phép. |
+| `requires java.sql;` | `module-info.java` of a **named module** | The current module depends on and can read `java.sql`. |
+| `requires transitive java.sql;` | `module-info.java` | The current module reads `java.sql`, and modules reading the current module will also read `java.sql` transitively. |
+| `import module java.sql;` | Java source file, in the `import` section | Allows using **short names** for top-level `public` types in packages exported by `java.sql` and related modules permitted by transitivity. |
 
-Khác biệt cốt lõi:
+Core differences:
 
-- **Module readability**: module hiện tại có quyền *đọc* module khác trong đồ thị module.
-- **Import declaration**: trình biên dịch cho phép **tra cứu kiểu theo tên đơn** trong một compilation unit, ví dụ viết `List` thay vì `java.util.List`.
-- **Package export và accessibility**: dù module đã được đọc, code chỉ truy cập được các kiểu mà module xuất ra cho module đang dùng và đáp ứng các quy tắc truy cập Java.
+- **Module readability**: the current module has permission to *read* another module in the module graph.
+- **Import declaration**: the compiler allows **looking up types by simple name** within a compilation unit, e.g., writing `List` instead of `java.util.List`.
+- **Package export and accessibility**: even if a module is read, code can only access types that the module exports to the consuming module and that satisfy Java's access rules.
 
-**`import module M;` không tương đương với `requires M;`.** Một import không tự thay thế việc khai báo phụ thuộc trong `module-info.java`, cũng không tự làm module `M` trở nên readable nếu chưa được phân giải trong đồ thị module.
+**`import module M;` is not equivalent to `requires M;`.** An import does not replace declaring a dependency in `module-info.java`, nor does it make module `M` readable if it has not been resolved in the module graph.
 
-## 3. Vì sao java.base là trường hợp đặc biệt?
+## 3. Why Is `java.base` a Special Case?
 
-`java.base` là module nền tảng của Java SE, chứa các API rất thường dùng: `java.lang`, `java.util`, `java.io`, `java.nio.file`, `java.time`, `java.util.stream`, và nhiều package khác. Hầu hết mã Java thông thường đều phụ thuộc vào các kiểu này.
+`java.base` is the foundational module of Java SE, containing very frequently used APIs: `java.lang`, `java.util`, `java.io`, `java.nio.file`, `java.time`, `java.util.stream`, and many other packages. Most ordinary Java code depends on these types.
 
-Quy tắc JPMS có từ Java 9:
+JPMS rules since Java 9:
 
-- Mọi **named module** (ngoại trừ chính `java.base`) đều phụ thuộc/đọc `java.base` một cách ngầm định nếu chưa ghi tường minh phụ thuộc đó.
-- Mỗi tệp mã Java thông thường ngầm có import tương đương `import java.lang.*;`. Điều này giải thích vì sao có thể viết `String`, `System` hoặc `Integer` mà không cần import.
-- Nhưng khả năng đọc `java.base` **không tự đưa** mọi kiểu của `java.util`, `java.time` hay `java.nio.file` vào phạm vi tên ngắn.
+- Every **named module** (except `java.base` itself) implicitly depends on/reads `java.base` if that dependency is not explicitly written.
+- Every ordinary Java source file implicitly has an import equivalent to `import java.lang.*;`. This explains why you can write `String`, `System`, or `Integer` without an import.
+- However, readability of `java.base` **does not automatically bring** all types from `java.util`, `java.time`, or `java.nio.file` into short-name scope.
 
-Ví dụ trước khi sử dụng module import:
+Example before using module imports:
 
 ~~~java
 import java.util.List;
@@ -58,24 +58,24 @@ public class BasicImports {
 }
 ~~~
 
-Cả ba `List`, `LocalDate` và `Path` đều đến từ `java.base`. `String` và `System` dùng trực tiếp vì `java.lang` đã được import ngầm. Quy tắc này vẫn đúng trên các Java hiện đại.
+All three—`List`, `LocalDate`, and `Path`—come from `java.base`. `String` and `System` work directly because `java.lang` is implicitly imported. This rule still holds in modern Java.
 
-**Vấn đề đặt ra:** Với hệ sinh thái JPMS, một API của module này thường dùng trong phương thức/trường các kiểu thuộc nhiều module được phụ thuộc bắc cầu. Import từng package bằng `import some.package.*;` vừa dài vừa không thể tự mở rộng theo các `requires transitive` của module.
+**The problem:** In the JPMS ecosystem, a module's API often uses in its methods/fields types belonging to multiple transitively required modules. Importing each package with `import some.package.*;` is both verbose and cannot automatically expand along a module's `requires transitive` edges.
 
-## 4. `import module M;` hoạt động như thế nào?
+## 4. How Does `import module M;` Work?
 
-Cú pháp:
+Syntax:
 
 ~~~java
 import module M;
 ~~~
 
-Module import đưa vào phạm vi sử dụng **theo nhu cầu** (*on demand*) các kiểu `public` cấp cao nhất từ:
+A module import brings into scope **on demand** top-level `public` types from:
 
-1. Các package do `M` export và hiện có thể truy cập.
-2. Các package do **những module mà module hiện tại đọc được nhờ đọc `M`** export; nhóm này phát sinh từ chuỗi phụ thuộc `requires transitive`.
+1. Packages exported by `M` that are currently accessible.
+2. Packages exported by **modules that the current module reads by virtue of reading `M`**; this group arises from `requires transitive` dependency chains.
 
-Ví dụ:
+Example:
 
 ~~~java
 import module java.base;
@@ -90,20 +90,20 @@ public class BaseImport {
 }
 ~~~
 
-`Map`, `LocalDate`, `Path` thuộc ba package khác nhau nhưng đều nằm trong các package do `java.base` export.
+`Map`, `LocalDate`, and `Path` belong to three different packages, yet all are within packages exported by `java.base`.
 
-- **JDK 24:** lệnh compile cần `--enable-preview --release 24`.
-- **JDK 25+:** cú pháp `import module java.base;` đã chuẩn, không cần `--enable-preview`.
+- **JDK 24:** compilation requires `--enable-preview --release 24`.
+- **JDK 25+:** the `import module java.base;` syntax is standard, needing no `--enable-preview`.
 
-Điều không thay đổi: module import chỉ ảnh hưởng **một tệp mã nguồn** có chứa `import`; nó không import thay cho tất cả các tệp trong package hoặc project.
+What has not changed: a module import affects **only the single source file** containing that `import`; it does not import on behalf of all files in the package or project.
 
-## 5. Thay đổi trong Java 24: `requires transitive java.base`
+## 5. Change in Java 24: `requires transitive java.base`
 
-Trước Java 24, Java đã có `requires transitive` để module công bố những phụ thuộc công khai. Tuy nhiên, `java.base` là ngoại lệ: không thể ghi `requires transitive java.base;` trong module declaration, vì mọi module đều phụ thuộc `java.base` mặc định.
+Before Java 24, Java already had `requires transitive` for modules to publish public dependencies. However, `java.base` was an exception: you could not write `requires transitive java.base;` in a module declaration, because every module depends on `java.base` by default.
 
-Ở **Java 24 / JEP 494**, quy tắc được sửa để **cho phép phụ thuộc transitive đến `java.base`**. Vì tập kiểu của `import module M;` được xác định từ các module `M` xuất ra và các phụ thuộc transitive của `M`, thay đổi này giải quyết nhu cầu **đưa các API của `java.base` vào chuỗi import**.
+In **Java 24 / JEP 494**, the rule was amended to **permit transitive dependencies on `java.base`**. Because the set of types imported by `import module M;` is computed from what `M` exports and `M`'s transitive dependencies, this change solves the need to **include `java.base` APIs in the import chain**.
 
-Ví dụ mô hình của một module gom API, `module-info.java`:
+Example model of an API-aggregating module's `module-info.java`:
 
 ~~~java
 module demo.api.bundle {
@@ -111,58 +111,58 @@ module demo.api.bundle {
 }
 ~~~
 
-Trong Java 24, dòng `requires transitive java.base;` dùng cơ chế được bổ sung cùng JEP 494; ở Java 25+ cơ chế này đã được chuẩn hóa. Đây là **ví dụ về module descriptor**, không đặt dòng `requires` vào một tệp lớp Java thông thường.
+In Java 24, the `requires transitive java.base;` line uses the mechanism added with JEP 494; in Java 25+ this mechanism is standardized. This is an **example of a module descriptor**, not a `requires` line to place inside an ordinary Java class file.
 
-Một module `demo.consumer` có `requires demo.api.bundle;` và một tệp mã nguồn với `import module demo.api.bundle;` có thể nhận các kiểu được export bởi `java.base` qua phụ thuộc transitive này, theo quy tắc module import.
+A module `demo.consumer` that has `requires demo.api.bundle;` and a source file with `import module demo.api.bundle;` can receive types exported by `java.base` through this transitive dependency, following module import rules.
 
-### Hiểu đúng mục đích của thay đổi
+### Understanding the Purpose of the Change
 
-- Mọi module đã đọc được `java.base` từ trước, nên thêm `requires transitive java.base;` không đơn giản là “mở khóa quyền sử dụng `String`”.
-- Điểm có ý nghĩa là quan hệ **transitive** giúp `import module M;` tính ra tập kiểu được import từ `java.base` thông qua `M`.
-- Không nên tự động thêm `requires transitive java.base;` cho mọi module trong project: khi không muốn công bố nó qua module import thì dòng này ít giá trị thực tế.
+- Every module could already read `java.base`, so adding `requires transitive java.base;` is not merely "unlocking permission to use `String`".
+- The meaningful point is that the **transitive** relationship lets `import module M;` derive the set of imported types from `java.base` via `M`.
+- Do not automatically add `requires transitive java.base;` to every module in a project: when you do not intend to expose it through module imports, this line adds little practical value.
 
-Thay đổi này **không** cho phép đọc mọi package nội bộ của JDK. Các package **không export** hoặc chỉ export có điều kiện vẫn tuân theo quy tắc truy cập module và các giới hạn API.
+This change **does not** permit reading any internal JDK packages. **Unexported** or conditionally exported packages remain governed by module access rules and API boundaries.
 
-## 6. Vì sao `import module java.se;` đặc biệt?
+## 6. Why Is `import module java.se;` Special?
 
-`java.se` là một **module tập hợp** (*aggregator module*): bản thân nó **không export package nào**, nhưng yêu cầu bắc cầu các module tiêu chuẩn Java SE khác. Nhờ đó nó có thể đại diện cho một tập API tiêu chuẩn rộng lớn.
+`java.se` is an **aggregator module**: it **exports no packages itself**, yet transitively requires other standard Java SE modules. Thus it can represent a broad set of standard APIs.
 
-Trong Java 24, khai báo module `java.se` được bổ sung quan hệ **`requires transitive java.base`**. Có thể hình dung một phần đồ thị phụ thuộc (rút gọn, không phải mã `module-info.java` đầy đủ):
+In Java 24, the `java.se` module declaration gained a **`requires transitive java.base`** relationship. You can visualize part of the dependency graph (simplified, not the complete `module-info.java`):
 
 ~~~mermaid
 flowchart LR
-    A["import module java.se;"] --> B["java.se<br/>Module tổng hợp"]
+    A["import module java.se;"] --> B["java.se<br/>Aggregator module"]
     B -->|"requires transitive"| C["java.base<br/>java.util / java.time / java.nio"]
     B -->|"requires transitive"| D["java.sql<br/>java.sql"]
     B -->|"requires transitive"| E["java.xml<br/>javax.xml / org.w3c.dom"]
     B -->|"requires transitive"| F["java.desktop<br/>java.awt / javax.swing"]
-    B -->|"và các module Java SE khác"| G["Các API Java SE được export"]
+    B -->|"and other Java SE modules"| G["Exported Java SE APIs"]
 ~~~
 
-Nhờ quan hệ `requires transitive java.base`, **`import module java.se;` import cả những kiểu từ package do `java.base` export**, bên cạnh kiểu từ các module Java SE được yêu cầu bắc cầu khác.
+Thanks to `requires transitive java.base`, **`import module java.se;` also imports types from packages exported by `java.base`**, alongside types from the other transitively required Java SE modules.
 
-| API/kiểu | Module cung cấp | Có thể được nhập qua `import module java.se;`? |
+| API/Type | Providing Module | Can it be imported via `import module java.se;`? |
 |---|---|---|
-| `Map`, `List`, `Stream`, `Path`, `LocalDate` | `java.base` | Có, nhờ quan hệ transitive mới từ Java 24. |
-| `Connection` | `java.sql` | Có, nếu `java.se` đã được phân giải và module hiện tại đọc được. |
-| `DocumentBuilderFactory` | `java.xml` | Có. |
-| `JFrame`, `java.awt.List` | `java.desktop` | Có, nhưng có thể xung đột tên với kiểu khác. |
-| `HttpServer` | `jdk.httpserver` | **Không** chỉ nhờ `java.se`: `jdk.httpserver` là module đặc thù của JDK, không nằm trong tập module Java SE này. |
-| Kiểu trong package không `exports` | Bất kỳ module nào | **Không**: module import không bỏ qua tính đóng gói. |
+| `Map`, `List`, `Stream`, `Path`, `LocalDate` | `java.base` | Yes, thanks to the new transitive relationship from Java 24. |
+| `Connection` | `java.sql` | Yes, if `java.se` is resolved and readable by the current module. |
+| `DocumentBuilderFactory` | `java.xml` | Yes. |
+| `JFrame`, `java.awt.List` | `java.desktop` | Yes, though name collisions with other types may occur. |
+| `HttpServer` | `jdk.httpserver` | **No** via `java.se` alone: `jdk.httpserver` is a JDK-specific module, not part of this Java SE module set. |
+| Types in a non-`exports` package | Any module | **No**: module imports do not bypass encapsulation. |
 
-### Trước và sau thay đổi
+### Before and After the Change
 
-**Trước Java 24:** `java.se` không công bố `java.base` bằng `requires transitive`, nên không thể kỳ vọng module import riêng `java.se` sẽ nhập toàn bộ `java.base`.
+**Before Java 24:** `java.se` did not publish `java.base` with `requires transitive`, so you could not expect a standalone module import of `java.se` to import all of `java.base`.
 
-**Từ Java 24:** `java.se` công bố `java.base` bắc cầu. Một `import module java.se;` có thể đại diện cho **toàn bộ các API Java SE được export** trong phạm vi phù hợp, bao gồm cả `java.base`. Đây là lý do cụ thể của điều chỉnh JEP 494 và vẫn được giữ sau khi tính năng chuẩn hóa ở Java 25.
+**Since Java 24:** `java.se` transitively publishes `java.base`. A single `import module java.se;` can represent **all exported Java SE APIs** in the applicable scope, including `java.base`. This is the concrete rationale behind the JEP 494 adjustment, and it was retained when the feature was standardized in Java 25.
 
-## 7. Thực hành: dùng java.base, java.sql và java.xml với một module import
+## 7. Hands-On: Using `java.base`, `java.sql`, and `java.xml` with One Module Import
 
-Tạo tệp **`SeApiDemo.java`**:
+Create **`SeApiDemo.java`**:
 
 ~~~java
 import module java.se;
-import java.util.List; // Nói rõ loại List được chọn, tránh trùng tên java.awt.List
+import java.util.List; // Explicitly pick List to avoid collision with java.awt.List
 
 public class SeApiDemo {
     public static void main(String[] args) {
@@ -180,14 +180,14 @@ public class SeApiDemo {
 }
 ~~~
 
-Các kiểu sử dụng trong mã nguồn:
+Types used in the source code:
 
-- `List`, `Path` và `LocalDate` đều từ **`java.base`**.
-- `Connection` đến từ **`java.sql`**, chỉ tham chiếu tới kiểu, **không mở kết nối CSDL thật**.
-- `DocumentBuilderFactory` đến từ **`java.xml`**, chỉ tham chiếu tới lớp API, **không xử lý tệp XML thật**.
-- `import java.util.List;` được thêm có chủ đích để xử lý xung đột `List` với `java.awt.List` có thể được nhập qua `java.desktop`.
+- `List`, `Path`, and `LocalDate` are all from **`java.base`**.
+- `Connection` is from **`java.sql`**, referenced only as a type—**no actual DB connection is opened**.
+- `DocumentBuilderFactory` is from **`java.xml`**, referenced only as an API class—**no actual XML file is processed**.
+- `import java.util.List;` is intentionally added to resolve the `List` collision with `java.awt.List` that can be imported via `java.desktop`.
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 Bài học: [Java, Module]
@@ -197,22 +197,22 @@ SQL module: java.sql
 XML module: java.xml
 ~~~
 
-### Chạy trên đúng JDK 24
+### Running Specifically on JDK 24
 
-Xác nhận phiên bản:
+Confirm versions:
 
 ~~~shell
 java --version
 javac --version
 ~~~
 
-Chạy trực tiếp mã nguồn (từ thư mục chứa tệp):
+Run the source code directly (from the directory containing the file):
 
 ~~~shell
 java --enable-preview --source 24 --add-modules java.se SeApiDemo.java
 ~~~
 
-Hoặc biên dịch rồi chạy:
+Or compile and then run:
 
 ~~~shell
 mkdir out
@@ -220,37 +220,37 @@ javac --enable-preview --release 24 --add-modules java.se -d out SeApiDemo.java
 java --enable-preview --add-modules java.se -cp out SeApiDemo
 ~~~
 
-Tùy chọn:
+Options:
 
-- `--enable-preview`: bắt buộc với cú pháp module import **trong Java 24**.
-- `--release 24` (`javac`) hoặc `--source 24` (source-file mode): chỉ rõ mức ngôn ngữ Java 24 cho preview.
-- `--add-modules java.se`: khiến `java.se` có mặt trong **đồ thị module được phân giải** của chương trình thuộc **unnamed module**. Theo tài liệu Oracle, `java.se` không nằm trong tập root modules mặc định của unnamed module, nên phải khai báo tường minh.
-- `-d out` và `-cp out`: tách bytecode khỏi mã nguồn và cho JVM tìm class đã biên dịch.
+- `--enable-preview`: mandatory for module import syntax **in Java 24**.
+- `--release 24` (`javac`) or `--source 24` (source-file mode): specifies the Java 24 language level for preview.
+- `--add-modules java.se`: includes `java.se` in the **resolved module graph** of the program running in the **unnamed module**. Per Oracle documentation, `java.se` is not in the default root modules set of the unnamed module, so it must be specified explicitly.
+- `-d out` and `-cp out`: separates bytecode from source code and tells the JVM where to find compiled classes.
 
-**Lưu ý:** Nếu dùng source-file mode, các cờ launcher đặt **trước tên `.java`**. Những từ sau tên file được xem là đối số của chương trình.
+**Note:** When using source-file mode, launcher flags go **before the `.java` file name**. Tokens after the file name are treated as program arguments.
 
-### Chạy trên Java 25 trở lên
+### Running on Java 25 and Later
 
-Cùng tệp `SeApiDemo.java` có thể dùng cú pháp đã chuẩn hóa:
+The same `SeApiDemo.java` file can use the standardized syntax:
 
 ~~~shell
 java --add-modules java.se SeApiDemo.java
 ~~~
 
-Hoặc:
+Or:
 
 ~~~shell
 javac --add-modules java.se -d out SeApiDemo.java
 java --add-modules java.se -cp out SeApiDemo
 ~~~
 
-Trên Java 25+, **không thêm `--enable-preview` chỉ vì cú pháp `import module`**: tính năng đã chính thức. Vẫn giữ `--add-modules java.se` khi chạy mã thuộc unnamed module để không phụ thuộc cấu hình root modules của máy.
+On Java 25+, **do not add `--enable-preview` just for `import module` syntax**: the feature is already official. Keep `--add-modules java.se` when running unnamed module code so it does not depend on a machine's root modules configuration.
 
-## 8. Import module rộng dễ tạo xung đột tên
+## 8. Broad Module Imports Easily Cause Name Conflicts
 
-`import module java.se;` lấy tên kiểu từ rất nhiều package. Do đó các kiểu **trùng tên đơn** có thể trở nên mơ hồ.
+`import module java.se;` pulls type names from very many packages. As a result, types with **colliding simple names** can become ambiguous.
 
-Ví dụ:
+Example:
 
 ~~~java
 import module java.se;
@@ -260,9 +260,9 @@ public class AmbiguousList {
 }
 ~~~
 
-Nếu cùng lúc có `java.util.List` và `java.awt.List` được nhập theo nhu cầu, `List` không còn là một tên đơn duy nhất. Trình biên dịch sẽ báo **ambiguous reference**.
+When both `java.util.List` and `java.awt.List` are imported on demand simultaneously, `List` is no longer a unique simple name. The compiler will report an **ambiguous reference**.
 
-### Cách xử lý 1: chọn kiểu bằng import tường minh
+### Resolution 1: Select the Type with an Explicit Import
 
 ~~~java
 import module java.se;
@@ -273,9 +273,9 @@ public class ResolvedList {
 }
 ~~~
 
-Single-type import (`import java.util.List;`) được ưu tiên và làm rõ ý định.
+The single-type import (`import java.util.List;`) takes precedence and clarifies intent.
 
-### Cách xử lý 2: dùng tên đầy đủ
+### Resolution 2: Use Fully Qualified Names
 
 ~~~java
 import module java.se;
@@ -285,7 +285,7 @@ public class ExplicitList {
 }
 ~~~
 
-Bạn cũng có thể chọn import giới hạn theo package:
+You can also use a package-scoped import:
 
 ~~~java
 import module java.se;
@@ -296,23 +296,23 @@ public class PackageList {
 }
 ~~~
 
-Từ Java 24, **type-import-on-demand** như `import java.util.*;` có quy tắc shadowing ưu tiên hơn các kiểu trùng tên đến từ module import. Đây cũng là một thay đổi cụ thể của bản preview thứ hai, được giữ khi chuẩn hóa.
+Since Java 24, **type-import-on-demand** such as `import java.util.*;` has shadowing rules giving it precedence over colliding type names from module imports. This was also a specific change of the second preview, retained upon standardization.
 
-**Quy tắc thiết kế:** Trong ứng dụng lớn, chỉ import rộng khi lợi ích rõ ràng. Với những tệp hay xử lý `java.awt.List`, `java.util.List`, `java.awt.Label` hoặc `java.lang.classfile.Label` (Class-File API), nên chỉ rõ tên kiểu bằng single-type import hoặc qualified name để tránh lỗi và giúp reviewer hiểu ý định.
+**Design rule:** In large applications, use broad imports only when the benefit is clear. For files frequently handling `java.awt.List`, `java.util.List`, `java.awt.Label`, or `java.lang.classfile.Label` (Class-File API), specify the type name with a single-type import or qualified name to avoid errors and help reviewers understand intent.
 
-## 9. Module import không thay thế yêu cầu phụ thuộc
+## 9. Module Imports Do Not Replace Dependency Requirements
 
-Cần phân biệt hai tình huống phát triển:
+Distinguish two development scenarios:
 
-| Tình huống | Cần làm gì? |
+| Scenario | What to do? |
 |---|---|
-| Tệp `.java` của chương trình đơn giản, **unnamed module**, cần `java.se` | Dùng `import module java.se;` và `--add-modules java.se` lúc build/chạy. |
-| Class thuộc **named module** và cần thư viện API từ `java.se` | Khai báo khả năng đọc phù hợp trong `module-info.java`, ví dụ `requires java.se;`, rồi dùng `import module java.se;` trong tệp muốn nhập các kiểu. |
-| Chỉ cần `java.util`, `java.time` và `java.nio` | Ưu tiên `import module java.base;` hoặc import vài kiểu cụ thể; không cần kéo cả `java.se` vào biểu đồ phân giải. |
-| Muốn cho module khác nhìn thấy API phụ thuộc qua module của mình | Cân nhắc `requires transitive ...` trong `module-info.java` để phản ánh bề mặt API công khai. |
-| Cần API nội bộ không được export | `import module` không đủ; nên dùng API được hỗ trợ công khai thay vì phụ thuộc package nội bộ. |
+| Simple program `.java` file, **unnamed module**, needing `java.se` | Use `import module java.se;` and `--add-modules java.se` at build/run time. |
+| Class in a **named module** needing library APIs from `java.se` | Declare appropriate readability in `module-info.java`, e.g. `requires java.se;`, then use `import module java.se;` in files that want to import the types. |
+| Only need `java.util`, `java.time`, and `java.nio` | Prefer `import module java.base;` or import a few specific types; no need to pull all of `java.se` into the resolution graph. |
+| Want other modules to see a dependency API through your own module | Consider `requires transitive ...` in `module-info.java` to reflect the public API surface. |
+| Need an internal unexported API | `import module` is insufficient; use publicly supported APIs instead of depending on internal packages. |
 
-Ví dụ **tối giản ý tưởng** cho dự án modular (hai file ở hai vị trí khác nhau):
+**Minimal conceptual example** for a modular project (two files in two different locations):
 
 `src/demo.app/module-info.java`:
 
@@ -339,11 +339,11 @@ public class Main {
 }
 ~~~
 
-Cách tổ chức named module yêu cầu **module source path/module path** và lệnh biên dịch tương ứng. Đoạn mã minh họa để phân biệt `requires` với `import`; nếu chưa học JPMS, hãy hoàn thành ví dụ `SeApiDemo.java` ở phần 7 trước.
+A named module layout requires a **module source path / module path** and corresponding compile commands. This snippet illustrates the difference between `requires` and `import`; if you have not studied JPMS yet, complete the `SeApiDemo.java` example in section 7 first.
 
-## 10. Kiểm tra đồ thị module và chẩn đoán lỗi
+## 10. Inspecting the Module Graph and Diagnosing Errors
 
-Bạn có thể xem module hiện có và metadata từ JDK đang dùng:
+You can inspect available modules and metadata from the active JDK:
 
 ~~~shell
 java --list-modules
@@ -351,52 +351,52 @@ java --describe-module java.se
 java --describe-module java.base
 ~~~
 
-Trên JDK 24 hoặc JDK mới hơn có thay đổi này, bản mô tả `java.se` thể hiện quan hệ phụ thuộc transitive với `java.base`; các module Java SE khác cũng có thể xuất hiện. Dòng hiển thị cụ thể phụ thuộc phiên bản JDK.
+On JDK 24 or newer JDKs with this change, the description of `java.se` shows the transitive dependency on `java.base`; other Java SE modules will also appear. Exact output lines depend on the JDK version.
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| `import module java.se` bị báo preview disabled trên JDK 24 | Chưa bật JEP 494 | Thêm `--enable-preview` và `--release 24` hoặc `--source 24` đúng ngữ cảnh. |
-| `module not found: java.se` / import module không đọc được | `java.se` chưa được phân giải hoặc đang dùng JDK không cung cấp module mong đợi | Kiểm tra `java --list-modules`, thêm `--add-modules java.se` đối với unnamed module, kiểm tra module path với named module. |
-| `reference to List is ambiguous` | `java.util.List` và `java.awt.List` trùng tên đơn | Thêm `import java.util.List;` hoặc viết `java.util.List`. |
-| `cannot find symbol Path` khi xóa module import | `Path` thuộc `java.nio.file` không được import ngầm trong class thông thường | Thêm `import java.nio.file.Path;` hoặc `import module java.base;`. |
-| Dùng `requires transitive java.base;` nhưng compiler Java cũ báo lỗi | Cơ chế được nới từ JDK 24 (preview) và chuẩn hóa ở JDK 25 | Chọn JDK phù hợp hoặc bỏ dòng này khi dự án nhắm đến JDK cũ. |
-| Dùng `import module java.se;` rồi tìm kiểu `jdk.httpserver.HttpServer` không thấy | Module `jdk.httpserver` không thuộc module tập hợp Java SE | Khai báo/đưa `jdk.httpserver` vào đồ thị module khi cần, import module hoặc kiểu liên quan riêng. |
-| Build từ JDK 24 thành công nhưng chạy `.class` preview trên runtime khác | Bytecode preview phụ thuộc phiên bản JDK và tùy chọn chạy | Biên dịch lại bằng JDK đích và chạy các test tương thích, không dùng artifact preview như cam kết chạy đa phiên bản. |
+| `import module java.se` reports preview disabled on JDK 24 | JEP 494 is not enabled | Add `--enable-preview` and `--release 24` or `--source 24` in the proper context. |
+| `module not found: java.se` / imported module not readable | `java.se` is unresolved or the JDK in use lacks the expected module | Check `java --list-modules`, add `--add-modules java.se` for the unnamed module, and check the module path for named modules. |
+| `reference to List is ambiguous` | `java.util.List` and `java.awt.List` share the same simple name | Add `import java.util.List;` or write `java.util.List`. |
+| `cannot find symbol Path` after removing module import | `Path` belongs to `java.nio.file`, which is not implicitly imported in ordinary classes | Add `import java.nio.file.Path;` or `import module java.base;`. |
+| Using `requires transitive java.base;` causes an older Java compiler to fail | Mechanism was relaxed in JDK 24 (preview) and standardized in JDK 25 | Pick a suitable JDK or omit this line when targeting older JDKs. |
+| Using `import module java.se;` cannot find `jdk.httpserver.HttpServer` | Module `jdk.httpserver` is not part of the Java SE aggregator module | Declare/add `jdk.httpserver` to the module graph when needed, and import the module or type separately. |
+| Build succeeds on JDK 24 but running preview `.class` files on another runtime fails | Preview bytecode depends on the JDK version and runtime flags | Recompile with the target JDK and run compatibility tests; do not treat preview artifacts as cross-version guarantees. |
 
-**Vấn đề nguồn gốc lỗi:** Đừng mặc định mọi `cannot find symbol` đều do thiếu `import`. Hãy kiểm tra lần lượt **tên kiểu**, **module có tồn tại**, **module được phân giải và readable**, **package có export**, **import có xung đột**, và **đã bật preview nếu là JDK 24**.
+**Finding the root cause:** Do not assume every `cannot find symbol` is a missing `import`. Check in order: **type name**, **whether the module exists**, **whether the module is resolved and readable**, **whether the package is exported**, **whether imports conflict**, and **whether preview is enabled on JDK 24**.
 
-## 11. Giới hạn, đánh đổi và khuyến nghị áp dụng
+## 11. Limits, Trade-Offs, and Adoption Guidelines
 
-`import module java.se;` có lợi khi:
+`import module java.se;` is beneficial when:
 
-- Làm ví dụ, khám phá các API Java SE thuộc nhiều module trong một tệp.
-- Viết chương trình ngắn có nhu cầu sử dụng các module tiêu chuẩn khác nhau như `java.sql`, `java.xml` và `java.base`.
-- Muốn tận dụng việc JPMS biểu đạt một nhóm API thông qua chuỗi `requires transitive`.
+- Writing examples or exploring Java SE APIs across multiple modules in a single file.
+- Writing short programs that need various standard modules such as `java.sql`, `java.xml`, and `java.base`.
+- Wanting to leverage JPMS's representation of an API group via a `requires transitive` chain.
 
-Cần cân nhắc khi:
+Consider carefully when:
 
-- Code có nhiều kiểu trùng tên đơn. Chúng làm phát sinh import bổ sung, có thể mất lợi ích của import rộng.
-- Project có mục tiêu giữ đồ thị module tối giản hoặc chạy trong runtime image tùy biến. `--add-modules java.se` khiến đồ thị phân giải bao gồm các phụ thuộc của module tập hợp; nên lựa chọn theo nhu cầu thực tế của ứng dụng và kiểm tra lại khi tạo runtime image.
-- API của ứng dụng được công bố cho module khác. `import module` làm mã nguồn gọn hơn nhưng **không tự công bố** phụ thuộc trong `module-info.java`; thiết kế `requires`/`requires transitive` vẫn cần xem xét riêng.
-- Project cần tương thích Java 24 và Java 25+. Trên JDK 24 phải bật preview; Java 25+ đã có tính năng chuẩn. Hãy biên dịch trên JDK mục tiêu, kiểm thử lại khi nâng cấp, và ưu tiên bản JDK đang được hỗ trợ cho môi trường vận hành.
+- Code contains many types with colliding simple names. They force extra imports, potentially negating the benefit of broad imports.
+- A project aims to keep its module graph minimal or run in a custom runtime image. `--add-modules java.se` pulls the aggregator module's dependencies into the resolution graph; choose based on actual application needs and re-verify when building runtime images.
+- Application APIs are published for other modules. `import module` makes source code more concise but **does not publish** dependencies in `module-info.java`; `requires`/`requires transitive` design still needs separate consideration.
+- A project must be compatible with both Java 24 and Java 25+. On JDK 24 preview must be enabled; Java 25+ has the standard feature. Compile on the target JDK, retest when upgrading, and prefer a currently supported JDK for operational environments.
 
-Đặc biệt, **`java.se` không có nghĩa là toàn bộ các module `jdk.*` hay thư viện bên thứ ba**. Nó là phạm vi Java SE có trong runtime và chịu các quy tắc exports/readability, không phải lối tắt bỏ giới hạn của module system.
+In particular, **`java.se` does not mean all `jdk.*` modules or third-party libraries**. It represents the Java SE scope present in the runtime and remains subject to exports/readability rules, not a shortcut around module system boundaries.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. **Đọc module:** Chạy `java --describe-module java.se` trên JDK hiện có. Tìm quan hệ `requires transitive java.base` và giải thích vai trò của nó đối với `import module java.se;`.
-2. **Thực hành import rộng:** Tạo `SeApiDemo.java` từ phần 7, chạy với tùy chọn đúng cho phiên bản JDK của bạn. Nêu module cung cấp từng kiểu `List`, `Path`, `LocalDate`, `Connection`, `DocumentBuilderFactory`.
-3. **Thử xung đột:** Bỏ `import java.util.List;` rồi biên dịch lại. Giải thích lỗi nếu có; sửa bằng single-type import hoặc tên đầy đủ.
-4. **Giới hạn của java.se:** Thử viết kiểu `HttpServer` chỉ với `import module java.se;`. Sau đó xác định module đúng chứa nó và giải thích vì sao `java.se` không nhập được kiểu này.
-5. **So sánh mức import:** Thay `import module java.se;` bằng `import module java.base;`. Xác định chính xác những kiểu nào trong `SeApiDemo` còn dùng được và những kiểu nào cần module/import khác.
-6. **Lý luận về transitive:** Một module tự khai báo `requires transitive java.base;`. Giải thích vì sao điều này **không chỉ đơn thuần cấp quyền dùng String** cho các module khác, mà ảnh hưởng đến việc import các API qua `import module`.
+1. **Inspect modules:** Run `java --describe-module java.se` on your available JDK. Locate `requires transitive java.base` and explain its role for `import module java.se;`.
+2. **Practice broad import:** Create `SeApiDemo.java` from section 7 and run it with the right options for your JDK version. State which module provides each of `List`, `Path`, `LocalDate`, `Connection`, and `DocumentBuilderFactory`.
+3. **Trigger a conflict:** Remove `import java.util.List;` and recompile. Explain any error; fix it using a single-type import or a fully qualified name.
+4. **Limits of `java.se`:** Try using the `HttpServer` type with only `import module java.se;`. Then identify the exact module containing it and explain why `java.se` cannot import this type.
+5. **Compare import levels:** Replace `import module java.se;` with `import module java.base;`. Identify exactly which types in `SeApiDemo` remain usable and which require another module/import.
+6. **Reason about transitivity:** Suppose a module declares `requires transitive java.base;`. Explain why this **does not merely grant permission to use `String`** to other modules, but affects importing APIs via `import module`.
 
-Bạn đã hiểu bài khi có thể vẽ quan hệ **`java.se` → `requires transitive java.base` → kiểu được import on demand**, đồng thời chỉ ra điểm khác nhau giữa **readability**, **exports** và **import declaration**.
+You have understood the lesson when you can trace **`java.se` → `requires transitive java.base` → types imported on demand**, while pointing out the differences between **readability**, **exports**, and **import declarations**.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-1. Oracle, [Module Import Declarations — Java 24](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html) — ví dụ `import module java.se`, yêu cầu `--add-modules java.se` và giải thích `requires transitive java.base`.
-2. Oracle, [Module Import Declarations (Second Preview) — JLS 24](https://docs.oracle.com/en/java/javase/24/docs/specs/module-import-declarations-jls.html) — quy tắc phạm vi import, quan hệ transitive, sự thay đổi về `java.base`.
-3. Oracle, [Module Import Declarations — Java 25](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) — hướng dẫn với tính năng đã chuẩn hóa.
-4. Oracle, [Java Language Changes by Release — Java 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — xác nhận JEP 511 trở thành tính năng chuẩn của Java 25.
-5. OpenJDK, [JEP 494: Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494) và [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — bối cảnh, phạm vi và quá trình chuẩn hóa.
+1. Oracle, [Module Import Declarations — Java 24](https://docs.oracle.com/en/java/javase/24/language/module-import-declarations.html) — `import module java.se` examples, `--add-modules java.se` requirement, and explanation of `requires transitive java.base`.
+2. Oracle, [Module Import Declarations (Second Preview) — JLS 24](https://docs.oracle.com/en/java/javase/24/docs/specs/module-import-declarations-jls.html) — import scope rules, transitive relationships, and the `java.base` change.
+3. Oracle, [Module Import Declarations — Java 25](https://docs.oracle.com/en/java/javase/25/language/module-import-declarations.html) — guidance with the standardized feature.
+4. Oracle, [Java Language Changes by Release — Java 25](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html) — confirms JEP 511 becoming a standard feature of Java 25.
+5. OpenJDK, [JEP 494: Module Import Declarations (Second Preview)](https://openjdk.org/jeps/494) and [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — context, scope, and standardization process.

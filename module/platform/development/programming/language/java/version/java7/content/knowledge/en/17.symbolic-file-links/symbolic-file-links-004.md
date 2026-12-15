@@ -1,32 +1,32 @@
-# Đường dẫn tương đối được lưu trong liên kết (symbolic link) của Java
+# Relative Paths Stored in Java Symbolic Links
 
-**Chủ đề:** Java 7 — Liên kết tệp  
-**Bài học:** Đường dẫn tương đối được lưu trong liên kết  
-**Thực hành:** Java 17+ với NIO.2, đặc biệt `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `LinkOption.NOFOLLOW_LINKS`, `Path.resolve`, `Path.relativize` và `Path.toRealPath`. Đây đều là các API hiện hành; bài không dựa vào kỹ thuật Java đã lỗi thời.
+**Topic:** Java 7 — File Links  
+**Lesson:** Relative paths stored in links  
+**Practice:** Java 17+ with NIO.2, specifically `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `LinkOption.NOFOLLOW_LINKS`, `Path.resolve`, `Path.relativize`, and `Path.toRealPath`. All of these are current APIs; this lesson does not rely on obsolete Java techniques.
 
-## 1. Vấn đề cốt lõi: một symbolic link lưu gì?
+## 1. The Core Issue: What Does a Symbolic Link Store?
 
-**Symbolic link** (liên kết tượng trưng, thường gọi là *symlink*) là một entry trong filesystem mang thông tin chỉ đến một đường dẫn khác. Với NIO.2, bạn có thể tạo liên kết, đọc lại đường dẫn đích được lưu và yêu cầu filesystem truy cập qua liên kết.
+A **symbolic link** (often called a *symlink*) is a filesystem entry carrying information pointing to another path. With NIO.2, you can create links, read back the stored target path, and instruct the filesystem to access through the link.
 
-Có hai loại đích:
+There are two kinds of targets:
 
-- **Đích tuyệt đối:** một đường dẫn có root, ví dụ trên Unix là `/srv/app/data/report.txt`. Đường dẫn này gắn với vị trí tuyệt đối của filesystem có ý nghĩa tại thời điểm sử dụng.
-- **Đích tương đối:** một đường dẫn không có root, ví dụ `../data/report.txt`. **Điểm gốc để diễn giải đường dẫn này là thư mục chứa symbolic link**, không phải working directory của JVM, không phải thư mục project, không phải vị trí source `.java` và không nhất thiết là thư mục nơi bạn đang chạy lệnh terminal.
+- **Absolute target:** a path with a root, for example `/srv/app/data/report.txt` on Unix. This path is tied to an absolute filesystem location that has meaning at the time of use.
+- **Relative target:** a path without a root, for example `../data/report.txt`. **The origin for interpreting this path is the directory containing the symbolic link**, not the JVM's working directory, not the project directory, not the `.java` source location, and not necessarily the directory where you run a terminal command.
 
-Hãy tưởng tượng cấu trúc:
+Imagine the structure:
 
 ```text
 workspace/
 ├── data/
-│   └── report.txt          (file thật)
+│   └── report.txt          (actual file)
 └── links/
     └── latest.txt          (symbolic link)
         ↳ ../data/report.txt
 ```
 
-`latest.txt` lưu đường dẫn tương đối `../data/report.txt`. Khi chương trình mở `workspace/links/latest.txt`, filesystem bắt đầu từ **`workspace/links/`** rồi diễn giải `..` sang `workspace/` và tiếp đến `data/report.txt`.
+`latest.txt` stores the relative path `../data/report.txt`. When a program opens `workspace/links/latest.txt`, the filesystem starts from **`workspace/links/`**, interprets `..` up to `workspace/`, and continues to `data/report.txt`.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Link path:     workspace/links/latest.txt
@@ -36,13 +36,13 @@ Interpret:     workspace/links/ + ../data/report.txt
 Lexical result: workspace/data/report.txt
 ```
 
-**Đó là ngữ nghĩa của đích tương đối trong symlink.** Không tự đem `../data/report.txt` đi resolve từ `System.getProperty("user.dir")` rồi kết luận về nơi symlink trỏ tới.
+**That is the semantics of a relative target in a symlink.** Do not take `../data/report.txt` and resolve it against `System.getProperty("user.dir")` to conclude where the symlink points.
 
-> Ghi nhớ: `Files.readSymbolicLink(link)` trả về **đường dẫn đích được lưu**; còn để hiểu ý nghĩa một đích tương đối, cần biết **vị trí của chính liên kết**.
+> Remember: `Files.readSymbolicLink(link)` returns the **stored target path**; to understand what a relative target means, you need to know **the location of the link itself**.
 
-## 2. Hai Path khác nhau: đường dẫn của link và đường dẫn được lưu
+## 2. Two Different `Path`s: The Link's Path and the Stored Path
 
-Chữ ký API chính:
+Primary API signatures:
 
 ```java
 Path Files.createSymbolicLink(
@@ -54,15 +54,15 @@ Path Files.readSymbolicLink(Path link)
         throws IOException;
 ```
 
-Đây là chữ ký rút gọn cho việc học; chữ ký thực sự là static methods của `java.nio.file.Files`.
+These are shortened signatures for study; the actual signatures are static methods on `java.nio.file.Files`.
 
-- `link` xác định **nơi tạo entry symbolic link** trong filesystem.
-- `target` là đường dẫn đích **được lưu trong entry**. Có thể tuyệt đối hoặc tương đối; về nguyên tắc có thể chưa tồn tại khi tạo.
-- `attrs` là các attributes tùy chọn mà provider hỗ trợ đặt lúc tạo symlink.
-- `readSymbolicLink(link)` trả lại một `Path` mang đích mà link lưu, thuộc cùng filesystem với `link`. Method không tự bảo đảm đích tồn tại.
-- Tạo symlink là **optional operation**: provider, filesystem hoặc quyền OS có thể không cho phép. Nó có thể ném `UnsupportedOperationException` hoặc `IOException`.
+- `link` specifies **where to create the symbolic link entry** in the filesystem.
+- `target` is the target path **stored inside the entry**. It can be absolute or relative; in principle, it does not need to exist when created.
+- `attrs` are optional attributes supported by the provider to set upon symlink creation.
+- `readSymbolicLink(link)` returns a `Path` carrying the target stored by `link`, belonging to the same filesystem as `link`. The method does not guarantee the target exists.
+- Creating a symlink is an **optional operation**: the provider, filesystem, or OS permissions may disallow it. It can throw `UnsupportedOperationException` or `IOException`.
 
-Ví dụ tạo:
+Creation example:
 
 ```java
 Path link = Path.of("workspace", "links", "latest.txt");
@@ -71,31 +71,31 @@ Path storedTarget = Path.of("..", "data", "report.txt");
 Files.createSymbolicLink(link, storedTarget);
 ```
 
-Đây chỉ là snippet trong một method xử lý `IOException`. Thư mục cha của `link` phải tồn tại; ví dụ không tự tạo tree hay tệp đích. Việc `storedTarget` là relative không khiến JVM ghi nó dưới dạng một absolute path.
+This is only a snippet inside a method handling `IOException`. The parent directory of `link` must exist; the example does not automatically create the directory tree or the target file. Passing a relative `storedTarget` does not cause the JVM to write it as an absolute path.
 
-**Quan trọng:** một liên kết tương đối có thể dùng để làm layout dự án *di chuyển cùng nhau* thuận tiện hơn. Nếu cả thư mục `workspace` được chuyển mà cấu trúc `links/` và `data/` bên trong vẫn giữ nguyên, quan hệ `../data/report.txt` có thể vẫn đúng. Nếu chỉ chuyển **mỗi entry symlink** sang thư mục khác, cách diễn giải có thể đổi hoàn toàn.
+**Important:** a relative link can make a project layout easier to *move together*. If the entire `workspace` directory is moved while keeping the internal `links/` and `data/` layout intact, the `../data/report.txt` relationship can remain valid. If **only the symlink entry** is moved to another directory, its interpretation can change completely.
 
-### 2.1. Symlink không phải một alias Java object
+### 2.1. A Symlink Is Not a Java Object Alias
 
-`Path` chỉ mô hình hóa pathname. Một symlink là **entry thực trong filesystem**; nó có thể tồn tại ngay cả khi chưa có target. Gọi:
+`Path` only models a pathname. A symlink is a **real entry in the filesystem**; it can exist even without a target. Calling:
 
 ```java
 Path a = Path.of("links", "latest.txt");
 Path b = Path.of("data", "report.txt");
 ```
 
-chỉ tạo hai object `Path`, **không tạo symbolic link**. `Files.createSymbolicLink(a,b)` mới là thao tác yêu cầu filesystem tạo liên kết với đích `b`. Và vì `b` tương đối, nó được diễn giải từ **thư mục của `a`**, không từ vị trí làm việc khi bạn gọi `Path.of`.
+merely creates two `Path` objects; it **does not create a symbolic link**. `Files.createSymbolicLink(a,b)` is the operation asking the filesystem to create the link with target `b`. And because `b` is relative, it is interpreted from **`a`'s directory**, not from the working directory when you called `Path.of`.
 
-Đừng đồng nhất:
+Do not conflate:
 
-- **Giá trị `Path`:** biểu diễn tên đường dẫn.
-- **Entry symbolic link:** một filesystem object mang đích được lưu.
-- **File thật được link trỏ đến:** có thể tồn tại, biến mất, thay thế hoặc nằm ngoài phạm vi ứng dụng.
-- **Hard link:** thêm một directory entry đến cùng đối tượng file, **không lưu chuỗi đường dẫn đích tương đối** theo kiểu symbolic link.
+- **A `Path` value:** a pathname representation.
+- **A symbolic link entry:** a filesystem object carrying a stored target.
+- **The real file the link points to:** may exist, disappear, be replaced, or lie outside application scope.
+- **A hard link:** adds a directory entry to the same file object; it **does not store a relative target path string** like a symbolic link.
 
-## 3. Tính trước đích tương đối bằng Path.relativize
+## 3. Pre-Computing a Relative Target with `Path.relativize`
 
-Nếu bạn có một `Path link` và một `Path target` đã biết, cách thông dụng để tìm đường dẫn tương đối **từ thư mục của link đến target** là:
+If you have a known `Path link` and `Path target`, the standard way to find the relative path **from the link's directory to the target** is:
 
 ```java
 Path link = root.resolve("links").resolve("latest.txt");
@@ -105,15 +105,15 @@ Path storedTarget =
         link.getParent().relativize(target);
 ```
 
-Đây là snippet; `root` là một `Path` absolute/normalized thích hợp, và các đường dẫn phải cùng filesystem/provider tương thích. Kết quả trong sơ đồ sẽ là `../data/report.txt`.
+This is a snippet; `root` is a suitable absolute/normalized `Path`, and the paths must belong to the same compatible filesystem/provider. The result in the diagram is `../data/report.txt`.
 
-**Vì sao `link.getParent()`, không phải `link.relativize(target)`?** Vì target relative được diễn giải bắt đầu từ **directory chứa link**. Nếu lấy đường dẫn tương đối từ chính pathname `latest.txt` (một entry file), bạn đã chọn sai điểm gốc về mặt khái niệm.
+**Why `link.getParent()`, not `link.relativize(target)`?** Because a relative target is interpreted starting from **the directory containing the link**. Taking the relative path from the pathname `latest.txt` itself (a file entry) chooses the conceptually wrong origin.
 
-**Vì sao cần sự tương thích?** `relativize` chỉ xác định quan hệ trên các `Path` tương thích. Đường dẫn absolute và relative, hoặc hai file systems khác nhau, không thể tùy tiện được relativize. Với các layout phức tạp có symlink trong đường dẫn cha, phép tính là **lexical**, không nhất thiết giữ nguyên đối tượng filesystem vật lý sau khi resolve.
+**Why is compatibility required?** `relativize` is only defined on compatible `Path`s. Absolute and relative paths, or paths from two different filesystems, cannot arbitrarily be relativized. In complex layouts containing symlinks in parent paths, the calculation is **lexical** and does not necessarily preserve the physical filesystem object upon resolution.
 
-### 3.1. Ví dụ runnable hoàn toàn đa nền tảng: chỉ tính Path
+### 3.1. Fully Cross-Platform Runnable Example: Path Calculation Only
 
-Tạo file `RelativeTargetPlanningDemo.java`:
+Create `RelativeTargetPlanningDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -157,7 +157,7 @@ javac -encoding UTF-8 -Xlint:all RelativeTargetPlanningDemo.java
 java RelativeTargetPlanningDemo
 ```
 
-**stdout chính xác trên Windows/Linux/macOS:**
+**Exact stdout on Windows/Linux/macOS:**
 
 ```text
 stored=../data/report.txt
@@ -166,33 +166,33 @@ interpreted-right=true
 wrong-from-root=false
 ```
 
-Bài kiểm tra chỉ làm việc với `Path` trong bộ nhớ, **không tạo symlink** và **không cần file thật tồn tại**. `portable` chỉ chuẩn hóa dấu phân tách khi in stdout để kết quả dễ kiểm tra trên nhiều OS; không thay đổi path dùng cho I/O.
+This test works purely with `Path` in memory, **creates no symlinks**, and **needs no real files to exist**. `portable` only normalizes separators when printing to stdout so results are easy to verify across OSes; it does not alter paths used for I/O.
 
-Phân tích: nếu mistakenly resolve `stored` từ `root` thay vì `link.getParent()`, kết quả khác. Đây là nguồn gốc của nhiều bug khi người lập trình gọi `Files.readSymbolicLink` nhưng sau đó tự resolve từ `user.dir`.
+Analysis: if `stored` is mistakenly resolved from `root` instead of `link.getParent()`, the result differs. This is the root cause of many bugs when programmers call `Files.readSymbolicLink` and then resolve against `user.dir`.
 
-### 3.2. Không cần tạo rel path bằng ghép String
+### 3.2. No Need to Build Relative Paths by String Concatenation
 
-Tránh:
+Avoid:
 
 ```java
 String stored = "../../" + name;
 ```
 
-trong trường hợp chương trình đã có hai `Path` tương thích. Việc ghép String với dấu phân tách có thể giả định sai nền tảng và dễ tính sai số tầng `..`. Thay vào đó, cân nhắc `link.getParent().relativize(target)` trên các path được chuẩn hóa và có cùng semantics.
+when the program already has two compatible `Path`s. String concatenation with separators can make wrong platform assumptions and easily miscount `..` levels. Instead, consider `link.getParent().relativize(target)` on normalized paths with matching semantics.
 
-Tuy vậy, **không tự động normalize đường dẫn đích được lấy từ nguồn không tin cậy rồi cho rằng đã an toàn**. Việc tính đúng đường dẫn và việc cho phép truy cập là hai vấn đề khác nhau. Phần 13 giải thích điều đó.
+Even so, **do not automatically normalize a target path obtained from an untrusted source and assume it is safe**. Calculating the right path and authorizing access are two distinct problems. Section 13 explains that.
 
-## 4. Đọc đích đã lưu bằng Files.readSymbolicLink
+## 4. Reading the Stored Target with `Files.readSymbolicLink`
 
-Sau khi symlink tồn tại:
+Once the symlink exists:
 
 ```java
 Path stored = Files.readSymbolicLink(link);
 ```
 
-`stored` là **đường dẫn đích của link**. Method không tự mở file cuối để đọc nội dung, không tự convert thành absolute và không kiểm tra tính hợp lệ về mặt nghiệp vụ của vị trí đích.
+`stored` is the **link's target path**. The method does not open the final file to read its content, does not convert it to absolute, and does not validate the business appropriateness of the target location.
 
-Nếu `stored.isAbsolute() == false`, một cách diễn giải **theo cú pháp** để hiển thị hoặc kiểm tra layout là:
+If `stored.isAbsolute() == false`, a **syntactic** way to interpret it for display or layout inspection is:
 
 ```java
 Path parent = link.toAbsolutePath().getParent();
@@ -204,13 +204,13 @@ Path candidate = stored.isAbsolute()
 Path lexicalLocation = candidate.normalize();
 ```
 
-Đây là snippet. Khi `link` đã là absolute, có thể dùng trực tiếp `link.getParent()`. Nếu `link` là relative, việc dùng `toAbsolutePath()` ở đây chỉ giúp xác định vị trí directory của symlink dưới working directory; **nó không tự kiểm tra link tồn tại**.
+This is a snippet. When `link` is already absolute, `link.getParent()` can be used directly. If `link` is relative, using `toAbsolutePath()` here merely determines the symlink's directory location under the working directory; **it does not check whether the link exists**.
 
-**Điều quan trọng hơn:** `lexicalLocation` là kết quả phép tính pathname. Khi filesystem chứa symlink ở các thành phần khác, phép `normalize()` có thể thay đổi ý nghĩa của một path có `..`. Để xác định đối tượng **thực đang tồn tại**, dùng `toRealPath()` hoặc thao tác I/O tương ứng theo contract và xử lý `IOException` — nhưng một lần check cũng không loại bỏ TOCTOU.
+**More importantly:** `lexicalLocation` is the result of pathname arithmetic. When the filesystem contains symlinks in other components, `normalize()` can alter the meaning of a path containing `..`. To determine the **actual existing** object, use `toRealPath()` or the appropriate I/O operation per contract and handle `IOException` — though a single check still does not eliminate TOCTOU.
 
-### 4.1. Chương trình runnable: tạo và đọc một liên kết tương đối
+### 4.1. Runnable Example: Creating and Reading a Relative Link
 
-Tạo `RelativeSymlinkDemo.java`:
+Create `RelativeSymlinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -281,7 +281,7 @@ javac -encoding UTF-8 -Xlint:all RelativeSymlinkDemo.java
 java RelativeSymlinkDemo
 ```
 
-**stdout khi filesystem cho phép tạo symlink:**
+**stdout when the filesystem allows creating symlinks:**
 
 ```text
 symlink=created
@@ -292,39 +292,39 @@ read-through=HELLO
 same-file=true
 ```
 
-**stdout khi provider/quyền không cho phép thao tác tạo link:**
+**stdout when the provider/permissions disallow link creation:**
 
 ```text
 symlink=unavailable
 ```
 
-Trên một số cấu hình Windows, tạo symbolic link có thể yêu cầu điều kiện đặc biệt về quyền hoặc Developer Mode. Ví dụ **không yêu cầu nâng quyền**, chỉ ghi rõ bài test không thể chạy nhánh tạo link trong môi trường đó. Đừng áp dụng nhánh bắt mọi `IOException` rồi trả “thành công” trong ứng dụng thật nếu symlink là tính năng bắt buộc; ở đây chỉ dùng để làm ví dụ portable.
+On some Windows configurations, creating symbolic links may require special privilege conditions or Developer Mode. The example **does not require privilege escalation**; it simply notes that the test could not run the link-creation branch in that environment. Do not catch all `IOException`s and report "success" in a real application if symlinks are a mandatory feature; here it is only used to make the example portable.
 
-**Điều đã được kiểm chứng khi nhánh tạo thành công:**
+**What is verified when the creation branch succeeds:**
 
-1. `Files.createSymbolicLink(link, storedTarget)` lưu đích tương đối.
-2. `Files.readSymbolicLink(link)` đọc lại đích tương ứng, không trả absolute target theo mặc định.
-3. `link.getParent().resolve(stored).normalize()` trùng đường dẫn file thật trong layout do demo tạo.
-4. `Files.readString(link, UTF_8)` đi qua link để đọc nội dung của file đích.
-5. `Files.isSameFile(link,file)` xác nhận hai đường dẫn tham chiếu cùng một file trong tình huống đã setup.
-6. Cleanup xóa **symlink trước**, sau đó mới xóa file đích và các thư mục.
+1. `Files.createSymbolicLink(link, storedTarget)` stores the relative target.
+2. `Files.readSymbolicLink(link)` reads back the corresponding target, without returning an absolute target by default.
+3. `link.getParent().resolve(stored).normalize()` matches the real file path in the demo-created layout.
+4. `Files.readString(link, UTF_8)` follows the link to read the target file's content.
+5. `Files.isSameFile(link,file)` confirms both paths reference the same file in the set-up scenario.
+6. Cleanup deletes the **symlink first**, then deletes the target file and directories.
 
-Lưu ý: nếu provider trả một biểu diễn pathname khác nhưng tương đương về filesystem, không nên yêu cầu từng byte ký tự từ `readSymbolicLink` phải giống hệt chuỗi text nguyên thủy; hãy dùng `Path` và contract của provider cho so sánh.
+Note: if a provider returns a different yet filesystem-equivalent pathname representation, do not require every character byte from `readSymbolicLink` to match the original raw text string; use `Path` and the provider's contract for comparisons.
 
-## 5. Đường dẫn tương đối không phải luôn dựa vào user.dir
+## 5. Relative Paths Are Not Always Based on `user.dir`
 
-Một nhầm lẫn rất phổ biến:
+A very common mistake:
 
 ```java
 Path stored = Files.readSymbolicLink(link);
 
-// Sai điểm gốc nếu stored là target tương đối của symlink:
+// Wrong origin if stored is a symlink's relative target:
 Path wrong = stored.toAbsolutePath();
 ```
 
-`stored.toAbsolutePath()` dùng thư mục làm việc của process (theo provider), **không dùng thư mục chứa link**. Đường dẫn `wrong` có thể trỏ tới một file khác hoặc không tồn tại.
+`stored.toAbsolutePath()` uses the process working directory (per provider), **not the directory containing the link**. The `wrong` path may point to a different file or not exist at all.
 
-Mẫu đúng để tính layout theo cú pháp:
+Proper pattern to compute the syntactic layout:
 
 ```java
 Path absoluteLink = link.toAbsolutePath();
@@ -335,11 +335,11 @@ Path candidate = stored.isAbsolute()
         : absoluteLink.getParent().resolve(stored);
 ```
 
-Đây là snippet. `candidate` vẫn chỉ là pathname được suy ra; nếu cần chắc chắn file tồn tại và link thực sự dẫn tới đâu ở thời điểm kiểm tra, phải thực hiện thao tác có filesystem access và xử lý lỗi.
+This is a snippet. `candidate` is still only a derived pathname; if you must be certain the file exists and where the link actually leads at check time, perform an operation with filesystem access and handle errors.
 
-### 5.1. Hai mức “relative” cần tách
+### 5.1. Two Levels of "Relative" to Separate
 
-Ví dụ `link` bạn truyền vào `Files.createSymbolicLink` có thể cũng là relative:
+For instance, the `link` you pass to `Files.createSymbolicLink` can itself be relative:
 
 ```java
 Path link = Path.of("links", "latest.txt");
@@ -347,16 +347,16 @@ Path target = Path.of("..", "data", "report.txt");
 Files.createSymbolicLink(link, target);
 ```
 
-Có **hai quan hệ khác nhau**:
+There are **two distinct relationships**:
 
-- `link` là pathname relative khi ứng dụng chỉ vị trí **tạo entry liên kết**; nó được xác định trong default filesystem theo current working directory của process.
-- `target` là pathname relative được **lưu bên trong entry liên kết**; sau khi tạo, khi truy cập qua link nó được diễn giải từ **parent của link**.
+- `link` is a relative pathname when the application specifies where to **create the link entry**; in the default filesystem, it is resolved relative to the process's current working directory.
+- `target` is a relative pathname **stored inside the link entry**; afterward, when accessed through the link, it is interpreted from **the link's parent**.
 
-Nếu working directory thay đổi ở thời điểm khác hoặc người dùng mở link từ một shell khác, đích tương đối **không thay đổi để chạy theo working directory của người mở**. Điểm gốc vẫn là vị trí entry symlink trong filesystem.
+If the working directory changes later or a user opens the link from a different shell, the relative target **does not shift to follow the opener's working directory**. The origin remains the symlink entry's location in the filesystem.
 
-### 5.2. Đích với nhiều tầng và dấu chấm
+### 5.2. Targets with Multiple Levels and Dot Segments
 
-Giả sử layout:
+Suppose the layout is:
 
 ```text
 app/
@@ -367,36 +367,36 @@ app/
         └── config-link.yml -> ../../shared/config.yml
 ```
 
-Link tại `app/modules/billing/config-link.yml` lưu `../../shared/config.yml`:
+The link at `app/modules/billing/config-link.yml` stores `../../shared/config.yml`:
 
-- Một `..` từ billing về modules.
-- Một `..` nữa từ modules về app.
-- Sau đó đi xuống shared/config.yml.
+- One `..` from `billing` up to `modules`.
+- Another `..` from `modules` up to `app`.
+- Then down into `shared/config.yml`.
 
-Nếu bạn tính `../shared/config.yml`, nó trỏ vào `app/modules/shared/config.yml`, không đúng. `relativize` từ `link.getParent()` giúp tránh lỗi đếm tầng khi hai `Path` đã có cùng root logic.
+If you computed `../shared/config.yml`, it would point to `app/modules/shared/config.yml`, which is wrong. Calling `relativize` from `link.getParent()` avoids level-counting mistakes when both `Path`s share a logical root.
 
-## 6. Khi di chuyển link, đích có thể đổi mà chuỗi lưu không đổi
+## 6. When Moving a Link, the Target Can Change Even Though the Stored String Does Not
 
-Đây là hệ quả quan trọng nhất của relative symlink: **đích được hiểu theo vị trí hiện tại của entry link**.
+This is the most important consequence of relative symlinks: **the target is interpreted relative to the link entry's current location**.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```text
 project/
 ├── from/
-│   ├── data.txt       nội dung FROM
+│   ├── data.txt       content FROM
 │   └── shortcut.txt -> data.txt
 └── to/
-    └── data.txt       nội dung TO
+    └── data.txt       content TO
 ```
 
-Nếu chỉ di chuyển `shortcut.txt` từ `from/` sang `to/` bằng `Files.move`, liên kết vẫn lưu `data.txt`. Nhưng giờ nó nằm trong `to/`, vì vậy nó trỏ tới `to/data.txt` và đọc được nội dung `TO`.
+If only `shortcut.txt` is moved from `from/` to `to/` via `Files.move`, the link still stores `data.txt`. However, it now resides in `to/`, so it points to `to/data.txt` and reads content `TO`.
 
-**Không phải `Files.move` đã sửa chuỗi lưu; mà là vị trí cha của link đã đổi.**
+**`Files.move` did not rewrite the stored string; the link's parent location changed.**
 
-### 6.1. Ví dụ runnable: di chuyển link đổi file được trỏ tới
+### 6.1. Runnable Example: Moving a Link Changes the File Pointed To
 
-Tạo `RelativeLinkMoveDemo.java`:
+Create `RelativeLinkMoveDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -467,7 +467,7 @@ javac -encoding UTF-8 -Xlint:all RelativeLinkMoveDemo.java
 java RelativeLinkMoveDemo
 ```
 
-**stdout nếu tạo symlink được:**
+**stdout if symlink creation succeeds:**
 
 ```text
 symlink=created
@@ -477,53 +477,53 @@ after=TO
 stored-unchanged=true
 ```
 
-**stdout nếu không thể tạo symlink:**
+**stdout if symlinks cannot be created:**
 
 ```text
 symlink=unavailable
 ```
 
-Ví dụ dùng hai file có nội dung khác nhau để chứng minh **đối tượng đích đã đổi**. `Files.move` di chuyển **chính entry symlink**, không di chuyển file `from/data.txt`. Trong cùng một filesystem và điều kiện cho phép, relative target được lưu vẫn là `data.txt`.
+The example uses two files with different content to prove **the resolved target object changed**. `Files.move` moves **the symlink entry itself**, not the file `from/data.txt`. Within the same filesystem and under permitted conditions, the stored relative target remains `data.txt`.
 
-Khi triển khai hệ thống build/package/deploy, **đừng move riêng lẻ symlink tương đối mà không xét vị trí cha mới**. Nếu mục tiêu là giữ link trỏ tới một file cụ thể, bạn có thể cần **tạo lại symlink với một relative target mới** tính theo parent mới hoặc lựa chọn absolute target phù hợp với môi trường.
+When implementing build/package/deploy systems, **do not move individual relative symlinks without accounting for the new parent location**. If the goal is to keep the link pointing to a specific file, you may need to **recreate the symlink with a new relative target** computed from the new parent or choose an absolute target suited to the environment.
 
-### 6.2. Khi di chuyển cả cây thư mục
+### 6.2. When Moving the Entire Directory Tree
 
-Nếu bạn chuyển cả cây `project` mà **quan hệ giữa links và target vẫn giữ nguyên**, các relative symlinks nội bộ thường giữ được ý nghĩa vì đường dẫn tương đối giữa các entry không thay đổi. Tuy nhiên, link trỏ **ra ngoài cây** hoặc link có ancestor symlink/mount khác có thể bị hỏng hoặc thay đổi đối tượng.
+If you move the entire `project` tree while **preserving the relationship between links and targets**, internal relative symlinks usually retain their meaning because the relative paths between entries have not changed. However, links pointing **outside the tree** or links with ancestor symlinks/different mounts can break or change target objects.
 
-Chỉ dùng symlink tương đối như một kỹ thuật tạo layout relocatable khi bạn kiểm soát tương đối đầy đủ **cấu trúc thư mục, package và vòng đời**. Không có lời hứa “mọi symlink relative vẫn đúng dù move đến đâu”.
+Only use relative symlinks as a technique for relocatable layouts when you have adequate control over the **directory structure, packaging, and lifecycle**. There is no promise that "every relative symlink remains valid no matter where it is moved."
 
-## 7. Link tồn tại nhưng target không tồn tại: dangling symlink
+## 7. Link Exists Yet Target Does Not: Dangling Symlink
 
-**Dangling symlink** (hay broken symlink) là entry liên kết còn tồn tại nhưng đường dẫn đích không resolve đến một đối tượng tồn tại/được truy cập. Điều này xảy ra khi:
+A **dangling symlink** (or broken symlink) is a link entry that still exists, while its target path does not resolve to an existing/accessible object. This occurs when:
 
-- Target bị xóa sau khi tạo link.
-- Link bị di chuyển sang parent khác.
-- Một relative path được tính sai.
-- Target nằm trên mount/volume chưa gắn.
-- Đường dẫn vòng lặp symlink hoặc không thể resolve.
-- Provider/permissions khiến đích không thể được xác định.
+- The target is deleted after creating the link.
+- The link is moved to a different parent.
+- A relative path was miscalculated.
+- The target lies on an unmounted volume/mount.
+- The path forms a symlink loop or cannot be resolved.
+- Provider/permissions prevent the target from being determined.
 
-Vì `Files.createSymbolicLink` cho phép target **không tồn tại**, link có thể dangling ngay khi tạo trên filesystem phù hợp.
+Because `Files.createSymbolicLink` allows a **non-existent** target, a link can be dangling at the moment of creation on a suitable filesystem.
 
-### 7.1. Hai cách hỏi “tồn tại” khác nhau
+### 7.1. Two Different Ways to Ask "Does It Exist?"
 
-`Files.exists(link)` mặc định **theo symbolic link**, nghĩa là nó hỏi trạng thái của đích được resolve. Với dangling symlink, nó thường trả `false`.
+`Files.exists(link)` **follows symbolic links** by default, meaning it asks about the state of the resolved target. For a dangling symlink, it typically returns `false`.
 
-`Files.exists(link, LinkOption.NOFOLLOW_LINKS)` hỏi trạng thái **của chính entry link**, không follow; nếu link entry tồn tại và xác định được, nó trả `true`.
+`Files.exists(link, LinkOption.NOFOLLOW_LINKS)` queries the state **of the link entry itself** without following; if the link entry exists and can be determined, it returns `true`.
 
-Ngoài ra:
+In addition:
 
-- `Files.isSymbolicLink(link)` hỏi path có là symbolic link entry không; nếu không thể xác định được có thể trả false.
-- `Files.readSymbolicLink(link)` có thể trả stored target **ngay cả khi target không tồn tại**.
-- `Files.isRegularFile(link)` mặc định follow link, vì vậy một link dangling không được xem là regular file qua đích.
-- `Files.readString(link)` cần mở target thực; có thể ném `NoSuchFileException` hoặc lỗi provider khác khi target không tồn tại.
+- `Files.isSymbolicLink(link)` checks whether the path is a symbolic link entry; if undetermined, it can return `false`.
+- `Files.readSymbolicLink(link)` can return the stored target **even when the target does not exist**.
+- `Files.isRegularFile(link)` follows the link by default, so a dangling link is not treated as a regular file via its target.
+- `Files.readString(link)` needs to open the actual target; it can throw `NoSuchFileException` or another provider error when the target does not exist.
 
-**Không coi `Files.exists(link)==false` là chứng minh “có thể tạo một entry khác tên đó mà không trùng”.** Một dangling symlink vẫn có thể chiếm pathname, làm `createFile`/`createSymbolicLink` báo đã tồn tại.
+**Do not treat `Files.exists(link)==false` as proof that "another entry with that name can be created without conflict."** A dangling symlink can still occupy the pathname, causing `createFile`/`createSymbolicLink` to fail with already-exists.
 
-### 7.2. Ví dụ runnable: một relative target chưa có thật
+### 7.2. Runnable Example: A Relative Target That Does Not Exist Yet
 
-Tạo `DanglingRelativeLinkDemo.java`:
+Create `DanglingRelativeLinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -572,7 +572,7 @@ javac -encoding UTF-8 -Xlint:all DanglingRelativeLinkDemo.java
 java DanglingRelativeLinkDemo
 ```
 
-**stdout trên provider có thể tạo symlink dangling:**
+**stdout on a provider capable of creating dangling symlinks:**
 
 ```text
 symlink=created
@@ -582,45 +582,45 @@ nofollow-exists=true
 stored=missing.txt
 ```
 
-**stdout khi không thể tạo symlink:**
+**stdout when symlinks cannot be created:**
 
 ```text
 symlink=unavailable
 ```
 
-**Giới hạn của `Files.exists`:** trả `false` cũng có thể có nghĩa không xác định được trạng thái do I/O/permission, không phải bằng chứng tuyệt đối về không tồn tại. Với nghiệp vụ cần phân biệt thật rõ, dùng `Files.readAttributes(..., NOFOLLOW_LINKS)` và xử lý checked `IOException`.
+**Limitation of `Files.exists`:** returning `false` can also mean the status could not be determined due to I/O/permissions, not absolute proof of non-existence. For workflows needing clear differentiation, use `Files.readAttributes(..., NOFOLLOW_LINKS)` and handle checked `IOException`.
 
-### 7.3. Path của link và Path của target không phải một
+### 7.3. Link's `Path` and Target's `Path` Are Not One
 
-Với ví dụ ở trên:
+In the example above:
 
-- `link` có pathname tuyệt đối nằm trong thư mục tạm.
-- `stored` bằng `missing.txt` và **là relative**.
-- `link.getParent().resolve(stored)` là một pathname dưới thư mục tạm.
-- Không có file thật ở pathname này, nhưng **entry symlink vẫn có thể tồn tại**.
+- `link` has an absolute pathname inside the temp directory.
+- `stored` equals `missing.txt` and **is relative**.
+- `link.getParent().resolve(stored)` is a pathname under the temp directory.
+- No real file exists at that pathname, yet **the symlink entry can still exist**.
 
-Khi cần xóa một broken link, `Files.deleteIfExists(link)` xóa entry liên kết đó, không tự cố xóa một target không tồn tại.
+When a broken link must be removed, `Files.deleteIfExists(link)` deletes that link entry without trying to delete a non-existent target.
 
-## 8. normalize, toAbsolutePath và toRealPath khác nhau thế nào?
+## 8. How Do `normalize`, `toAbsolutePath`, and `toRealPath` Differ?
 
-Các phương thức `Path` có mục đích khác nhau:
+`Path` methods serve different purposes:
 
-| API | Ý nghĩa | Có cần target thật? |
+| API | Meaning | Needs real target? |
 | --- | --- | --- |
-| `normalize()` | Loại bỏ `.`/`..` theo **cú pháp** provider | Không |
-| `toAbsolutePath()` | Đưa pathname về dạng absolute theo provider/working dir | Không nhất thiết |
-| `resolve(other)` | Ghép/giải quyết pathname theo quy tắc `Path` | Không |
-| `relativize(other)` | Tính path tương đối từ một path đến path khác | Không |
-| `Files.readSymbolicLink(link)` | Đọc target được **lưu** trong entry symlink | **Link** phải tồn tại và là symlink; target có thể không tồn tại |
-| `toRealPath()` | Tìm real path của entry đang tồn tại; mặc định follow symlink | Có, có thể ném `IOException` |
-| `toRealPath(NOFOLLOW_LINKS)` | Lấy real path nhưng yêu cầu không resolve symlink theo option | Cần xác định entry thực, phụ thuộc provider |
-| `Files.isSameFile(a,b)` | Kiểm tra hai path chỉ cùng file thực theo contract | Thường cần truy cập file system; có thể ném `IOException` |
+| `normalize()` | Removes `.`/`..` according to provider **syntax** | No |
+| `toAbsolutePath()` | Converts pathname to absolute per provider/working dir | Not necessarily |
+| `resolve(other)` | Joins/resolves pathnames per `Path` rules | No |
+| `relativize(other)` | Computes relative path from one path to another | No |
+| `Files.readSymbolicLink(link)` | Reads target **stored** in symlink entry | **Link** must exist and be a symlink; target may not exist |
+| `toRealPath()` | Finds real path of an existing entry; follows symlinks by default | Yes; may throw `IOException` |
+| `toRealPath(NOFOLLOW_LINKS)` | Gets real path requesting not to resolve symlinks per option | Needs to locate real entry; provider-dependent |
+| `Files.isSameFile(a,b)` | Checks whether two paths point to the same real file per contract | Usually needs filesystem access; may throw `IOException` |
 
-**Đặc biệt:** `normalize()` có thể đổi đối tượng filesystem được trỏ đến nếu thành phần trước `..` là một symlink. Vì vậy **không coi lexical normalization là thay thế hoàn hảo của realpath**.
+**Specifically:** `normalize()` can change the filesystem object pointed to if the component before `..` is a symlink. Therefore, **do not treat lexical normalization as a full substitute for `toRealPath`**.
 
-### 8.1. Ví dụ runnable: realpath theo link và thuộc tính link
+### 8.1. Runnable Example: `toRealPath` Following the Link vs Link Attributes
 
-Tạo `LinkRealPathDemo.java`:
+Create `LinkRealPathDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -682,7 +682,7 @@ javac -encoding UTF-8 -Xlint:all LinkRealPathDemo.java
 java LinkRealPathDemo
 ```
 
-**stdout nếu tạo symlink được:**
+**stdout if symlink creation succeeds:**
 
 ```text
 symlink=created
@@ -691,19 +691,19 @@ follow-same-real=true
 nofollow-is-link=true
 ```
 
-**stdout nếu không thể tạo symlink:**
+**stdout if symlink creation fails:**
 
 ```text
 symlink=unavailable
 ```
 
-`link.normalize()` và `target.normalize()` là hai pathname khác nhau, nhưng `toRealPath()` khi được gọi trên link mặc định **follow** tới target nên cùng real location. `BasicFileAttributes` với `NOFOLLOW_LINKS` mô tả **entry liên kết** chứ không mô tả file `real.txt`.
+`link.normalize()` and `target.normalize()` are two distinct pathnames, whereas `toRealPath()` called on `link` **follows** to the target by default and thus shares the same real location. `BasicFileAttributes` with `NOFOLLOW_LINKS` describes the **link entry**, not the file `real.txt`.
 
-Khi code chỉ cần biết **stored target** để ghi nhận trong một report về links, dùng `Files.readSymbolicLink`. Khi code cần biết **đang trỏ tới file nào và target phải tồn tại**, dùng cơ chế truy cập filesystem và `toRealPath`/`Files.isSameFile` theo nhu cầu; phải xử lý ngoại lệ và thay đổi đồng thời.
+When code only needs the **stored target** to record in a link report, use `Files.readSymbolicLink`. When code needs to know **which file is pointed to and the target must exist**, use filesystem access and `toRealPath`/`Files.isSameFile` as needed, handling exceptions and concurrent changes.
 
-## 9. Symlink trỏ tới thư mục cũng theo cùng nguyên tắc
+## 9. Symlinks Pointing to Directories Follow the Same Principle
 
-Một symlink có thể lưu relative target trỏ tới **directory**, không chỉ file thường:
+A symlink can store a relative target pointing to a **directory**, not just a regular file:
 
 ```text
 workspace/
@@ -713,19 +713,19 @@ workspace/
     └── current -> ../data
 ```
 
-Ở đây `links/current` trỏ tới directory `data`. Khi gọi `links/current/guide.txt`, filesystem đi qua entry link để truy cập tệp `data/guide.txt` theo quan hệ.
+Here `links/current` points to directory `data`. When requesting `links/current/guide.txt`, the filesystem traverses the link entry to access `data/guide.txt` via the relationship.
 
-Đừng nhầm:
+Do not confuse:
 
-- `Files.isDirectory(link)` mặc định theo link, nên có thể true.
-- `Files.isDirectory(link, NOFOLLOW_LINKS)` kiểm tra entry link, nên không coi nó là directory khi nó là symlink.
-- `Files.isSymbolicLink(link)` phân biệt entry liên kết.
-- `Files.readSymbolicLink(link)` trả stored target `../data`; không phải full tree đích.
-- `Files.walkFileTree` mặc định không follow symbolic links trừ khi yêu cầu `FOLLOW_LINKS` theo contract.
+- `Files.isDirectory(link)` follows the link by default, so it can return `true`.
+- `Files.isDirectory(link, NOFOLLOW_LINKS)` inspects the link entry, so it does not treat it as a directory when it is a symlink.
+- `Files.isSymbolicLink(link)` distinguishes the link entry.
+- `Files.readSymbolicLink(link)` returns the stored target `../data`; not the full target tree.
+- `Files.walkFileTree` does not follow symbolic links by default unless `FOLLOW_LINKS` is requested per contract.
 
-### 9.1. Ví dụ runnable: relative link tới thư mục
+### 9.1. Runnable Example: Relative Link to a Directory
 
-Tạo `RelativeDirectoryLinkDemo.java`:
+Create `RelativeDirectoryLinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -794,7 +794,7 @@ javac -encoding UTF-8 -Xlint:all RelativeDirectoryLinkDemo.java
 java RelativeDirectoryLinkDemo
 ```
 
-**stdout nếu tạo symlink được:**
+**stdout if symlink creation succeeds:**
 
 ```text
 symlink=created
@@ -804,28 +804,28 @@ nofollow-directory=false
 nested-read=GUIDE
 ```
 
-**stdout khi provider/permission không cho phép:**
+**stdout when provider/permissions disallow:**
 
 ```text
 symlink=unavailable
 ```
 
-Windows có thể có yêu cầu riêng về loại symlink dành cho file hoặc directory; vì vậy demo tạo **directory đích có thật** trước khi tạo link. Với chương trình triển khai thực tế, không giả định mọi filesystem/provider cho phép tạo link đến directory, và cần xử lý quyền/exception phù hợp.
+Windows may have specific symlink type requirements for files versus directories; therefore the demo creates an **actual target directory** before creating the link. In production programs, do not assume every filesystem/provider allows creating links to directories, and handle permissions/exceptions appropriately.
 
-## 10. Copy một symlink có đích tương đối: theo link hay copy chính link?
+## 10. Copying a Symlink with a Relative Target: Follow or Copy the Link Itself?
 
-`Files.copy(source,target)` có hai kiểu hành vi quan trọng khi `source` là symlink:
+`Files.copy(source,target)` has two important behaviors when `source` is a symlink:
 
-- **Mặc định:** theo symlink nguồn và copy nội dung file được trỏ đến nếu có thể.
-- **Với `LinkOption.NOFOLLOW_LINKS`:** yêu cầu copy **chính entry symbolic link** thay vì target; provider đích phải hỗ trợ tạo symlink.
+- **Default:** follows the source symlink and copies the pointed-to file's content if possible.
+- **With `LinkOption.NOFOLLOW_LINKS`:** requests copying the **symbolic link entry itself** instead of the target; the destination provider must support creating symlinks.
 
-**Hệ quả của việc copy chính symlink:** stored target có thể giữ nguyên `data.txt`, nhưng **entry copy nằm trong một thư mục cha khác**, nên nó có thể trỏ tới file khác hoặc trở thành dangling link.
+**Consequence of copying the symlink itself:** the stored target may remain `data.txt`, yet **the copied entry resides in a different parent directory**, so it can point to a different file or become a dangling link.
 
-Không coi thao tác copy symlink bằng `NOFOLLOW_LINKS` giống copy nội dung target; và cũng không coi `Files.copy` là công cụ tự sửa lại đường dẫn tương đối khi destination thay đổi.
+Do not equate copying a symlink with `NOFOLLOW_LINKS` to copying target content; and do not treat `Files.copy` as a tool that automatically rewrites relative paths when the destination changes.
 
-### 10.1. Ví dụ runnable: hai cách copy cho hai kết quả khác nhau
+### 10.1. Runnable Example: Two Copy Modes Yield Two Different Results
 
-Tạo `CopyRelativeLinkDemo.java`:
+Create `CopyRelativeLinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -910,7 +910,7 @@ javac -encoding UTF-8 -Xlint:all CopyRelativeLinkDemo.java
 java CopyRelativeLinkDemo
 ```
 
-**stdout khi provider hỗ trợ tạo và copy symlink:**
+**stdout when provider supports creating and copying symlinks:**
 
 ```text
 symlink=created
@@ -922,29 +922,29 @@ original-text=FROM
 link-copy-text=TO
 ```
 
-**stdout khi không tạo được symlink ban đầu:**
+**stdout when the initial symlink cannot be created:**
 
 ```text
 symlink=unavailable
 ```
 
-Vì `to/data.txt` có nội dung `TO`, bản sao link với stored target `data.txt` ở `to/link-copy.txt` trỏ đến **file của thư mục to**, không phải `from/data.txt`. Trong khi đó, copy mặc định tạo tệp nội dung `content.txt` chứa `FROM` và **không phải symlink**.
+Because `to/data.txt` contains `TO`, the copied link with stored target `data.txt` at `to/link-copy.txt` points to **the file in the `to` directory**, not `from/data.txt`. Meanwhile, the default copy creates content file `content.txt` containing `FROM`, which is **not a symlink**.
 
-**Portability:** nếu provider cho phép tạo link ban đầu nhưng không hỗ trợ copy link với `NOFOLLOW_LINKS` ở filesystem đích, thao tác copy thứ hai có thể ném `IOException`/`UnsupportedOperationException`. Code demo để lỗi đó lan ra thay vì âm thầm giả vờ thành công; ứng dụng thật cần chọn policy rõ ràng (materialize target bytes, báo không hỗ trợ, hoặc tạo lại link theo vị trí mới).
+**Portability:** if a provider allows creating the initial link yet does not support copying links with `NOFOLLOW_LINKS` on the destination filesystem, the second copy can throw `IOException`/`UnsupportedOperationException`. The demo lets that error propagate rather than silently pretending success; real applications must pick an explicit policy (materialize target bytes, report unsupported, or recreate the link for the new location).
 
-### 10.2. Sao chép một link thành dangling link
+### 10.2. Copying a Link into a Dangling Link
 
-Nếu `to/data.txt` **không** tồn tại, bản sao `to/link-copy.txt` vẫn có thể tồn tại dưới dạng symbolic link có stored target `data.txt`, nhưng mặc định follow sẽ không tìm thấy đích. `Files.exists(toLink,NOFOLLOW_LINKS)` có thể true trong khi `Files.exists(toLink)` false.
+If `to/data.txt` does **not** exist, the copy `to/link-copy.txt` can still exist as a symbolic link with stored target `data.txt`, yet default following will not find a target. `Files.exists(toLink,NOFOLLOW_LINKS)` can be `true` while `Files.exists(toLink)` is `false`.
 
-**Không nên “sửa link” bằng cách lấy raw `readSymbolicLink` rồi gọi `toAbsolutePath()`**: khi đó bạn đã dùng working directory thay vì parent của link nguồn. Nếu cần giữ đúng đối tượng đích, xác định source link target theo đúng ngữ nghĩa, sau đó tính relative path mới **từ parent của link đích**.
+**Do not "fix a link" by taking raw `readSymbolicLink` and calling `toAbsolutePath()`**: doing so uses the working directory instead of the source link's parent. If you need to preserve the exact target object, determine the source link target properly, then compute a new relative path **from the destination link's parent**.
 
-## 11. Xóa symbolic link không xóa tệp đích
+## 11. Deleting a Symbolic Link Does Not Delete the Target File
 
-`Files.delete(link)` hoặc `Files.deleteIfExists(link)` xóa **entry symbolic link**, không xóa nội dung tệp cuối được link trỏ tới. Điều này quan trọng với cleanup và quản lý symlink dangling.
+`Files.delete(link)` or `Files.deleteIfExists(link)` deletes the **symbolic link entry**, not the content of the final file the link points to. This is crucial for cleanup and managing dangling symlinks.
 
-### 11.1. Ví dụ runnable: unlink rồi file thật vẫn còn
+### 11.1. Runnable Example: Unlink and the Real File Remains
 
-Tạo `DeleteRelativeLinkDemo.java`:
+Create `DeleteRelativeLinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -1000,7 +1000,7 @@ javac -encoding UTF-8 -Xlint:all DeleteRelativeLinkDemo.java
 java DeleteRelativeLinkDemo
 ```
 
-**stdout nếu tạo symlink được:**
+**stdout if symlink creation succeeds:**
 
 ```text
 symlink=created
@@ -1008,48 +1008,48 @@ link-removed=true
 target-preserved=true
 ```
 
-**stdout nếu tạo symlink không khả dụng:**
+**stdout if symlink creation is unavailable:**
 
 ```text
 symlink=unavailable
 ```
 
-Đừng nhầm với `Files.delete(link.resolve("child.txt"))` nếu `link` trỏ tới **directory**: thao tác đó tác động đến entry `child.txt` dưới directory đích sau khi traversal theo link, không phải chỉ xóa link directory. Khi dọn cây thư mục không đáng tin, nên dùng visitor và chính sách follow-link rõ, không tự tạo pathname dưới link rồi gọi delete bừa bãi.
+Do not confuse this with `Files.delete(link.resolve("child.txt"))` if `link` points to a **directory**: that operation acts on the `child.txt` entry under the target directory after traversing through the link, rather than only deleting the directory link. When cleaning up untrusted directory trees, use a visitor with a clear follow-link policy instead of constructing pathnames under a link and calling delete blindly.
 
-## 12. Symlink khác hard link và shortcut
+## 12. Symlinks Differ from Hard Links and Application Shortcuts
 
-**Symbolic link:** lưu một target pathname; target có thể tương đối/tuyệt đối, có thể không tồn tại, có thể thay đổi ý nghĩa khi link đổi parent.
+**Symbolic link:** stores a target pathname; the target may be relative/absolute, may not exist, and may change meaning when the link changes parent.
 
-**Hard link:** một directory entry khác trỏ đến cùng đối tượng file. `Files.createLink(newLink,existing)` dùng cơ chế hard link khi provider hỗ trợ. Nó không lưu một chuỗi pathname “`../data/real.txt`” để resolver lại mỗi lần dùng. Vì vậy mô hình “stored relative path” của bài này **không áp dụng cho hard link**.
+**Hard link:** another directory entry pointing to the same file object. `Files.createLink(newLink,existing)` uses the hard-link mechanism when supported by the provider. It does not store a pathname string like `"`../data/real.txt`"` to be re-resolved on every use. Thus, the "stored relative path" model in this lesson **does not apply to hard links**.
 
-**Shortcut/alias của ứng dụng:** ví dụ một tệp Windows `.lnk` là định dạng riêng, không mặc nhiên là filesystem symbolic link do `Files.isSymbolicLink` nhận diện. Đừng nhầm file `.lnk` với một entry symlink NIO.2.
+**Application shortcut/alias:** for example, a Windows `.lnk` file is its own format, not a filesystem symbolic link recognized by `Files.isSymbolicLink`. Do not confuse `.lnk` files with NIO.2 symlink entries.
 
-**Không suy giống nhau chỉ từ giao diện người dùng:** các file managers có thể hiển thị icon mũi tên cho nhiều kiểu liên kết khác nhau. Với Java, lựa chọn API theo loại entry thực tế.
+**Do not infer equivalence merely from user interfaces:** file managers may display arrow icons for several different kinds of links. In Java, choose APIs based on the actual entry type.
 
-| Đặc điểm | Symbolic link | Hard link |
+| Characteristic | Symbolic link | Hard link |
 | --- | --- | --- |
-| Lưu pathname đích để resolve? | Có | Không theo mô hình symlink |
-| Target pathname có thể relative? | Có | Không có khái niệm stored target path tương ứng |
-| Target chưa có khi tạo? | Có thể | Không, hard link cần đối tượng file có thật |
-| Đổi parent của link ảnh hưởng stored relative path? | Có thể thay target được resolve | Không theo cơ chế stored target |
-| `Files.readSymbolicLink` dùng được? | Có, nếu provider hỗ trợ | Không phải symlink; thường thất bại |
-| `Files.delete(link)` | Xóa entry link | Xóa directory entry; dữ liệu có thể vẫn còn qua hard links khác |
+| Stores target pathname to resolve? | Yes | Not under the symlink model |
+| Can target pathname be relative? | Yes | No corresponding concept of stored target path |
+| Target missing at creation? | Possible | No; hard links require an existing file object |
+| Changing link's parent affects stored relative path? | Can change the resolved target | No stored-target mechanism |
+| `Files.readSymbolicLink` works? | Yes, if provider supports it | Not a symlink; usually fails |
+| `Files.delete(link)` | Deletes link entry | Deletes directory entry; data may remain via other hard links |
 
-## 13. Bảo mật: đích tương đối có thể thoát khỏi root
+## 13. Security: Relative Targets Can Escape Root
 
-Giả sử ứng dụng cho phép tạo symlink trong thư mục `uploads/links` và client được gửi một target như `../data/report.txt`. Nếu không kiểm soát, client có thể cung cấp nhiều `..` hơn, một đường dẫn tuyệt đối hoặc liên kết đến khu vực nhạy cảm.
+Suppose an application allows creating symlinks in `uploads/links` and a client can supply a target like `../data/report.txt`. Without validation, a client could supply more `..` segments, an absolute path, or a link into sensitive areas.
 
-Một **kiểm tra lexical** tối thiểu để minh họa:
+A minimal **lexical check** for illustration:
 
-1. Root tin cậy là một `Path` absolute đã normalize.
-2. Symlink entry dự kiến nằm dưới root theo cấu trúc ứng dụng.
-3. Nếu policy chỉ cho relative target, từ chối `stored.isAbsolute()`.
-4. Resolve stored **từ parent của link**, không từ JVM working directory.
-5. Normalize kết quả **cho kiểm tra cú pháp** và dùng `Path.startsWith(root)` theo thành phần, không dùng `String.startsWith`.
+1. The trusted root is an absolute, normalized `Path`.
+2. The symlink entry is expected to reside under root per application structure.
+3. If policy allows only relative targets, reject `stored.isAbsolute()`.
+4. Resolve `stored` **from the link's parent**, not from the JVM working directory.
+5. Normalize the result **for syntactic checking** and use component-wise `Path.startsWith(root)`, not `String.startsWith`.
 
-### 13.1. Ví dụ runnable: kiểm tra lexical path, không cần quyền tạo symlink
+### 13.1. Runnable Example: Lexical Path Check, No Symlink Permission Needed
 
-Tạo `RelativeLinkBoundaryDemo.java`:
+Create `RelativeLinkBoundaryDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -1104,7 +1104,7 @@ javac -encoding UTF-8 -Xlint:all RelativeLinkBoundaryDemo.java
 java RelativeLinkBoundaryDemo
 ```
 
-**stdout chính xác trên mọi hệ điều hành:**
+**Exact stdout on all operating systems:**
 
 ```text
 inside-lexically=true
@@ -1112,92 +1112,92 @@ escape-lexically=false
 absolute-lexically=false
 ```
 
-**Giới hạn cực kỳ quan trọng:** hàm này chỉ xét **tên đường dẫn theo cú pháp**. Nó **không chứng minh** mọi I/O sau đó vẫn nằm trong root khi:
+**Crucial limitation:** this function inspects **path names syntactically** only. It **does not prove** subsequent I/O stays inside `root` when:
 
-- Một thành phần cha của link/target là symlink trỏ ra ngoài.
-- Một tiến trình khác thay entry giữa lúc check và lúc mở file (TOCTOU).
-- Filesystem có mount points, junctions/reparse points, hard links hoặc identity aliases.
-- Caller có quyền cao hơn và có thể đi qua các lớp security khác.
-- Đích tồn tại tại một vị trí được root lexical chấp nhận nhưng thực tế đi qua một symlink khác.
+- A parent component of the link/target is a symlink pointing outside.
+- Another process swaps an entry between check and file open (TOCTOU).
+- The filesystem has mount points, junctions/reparse points, hard links, or identity aliases.
+- The caller has higher privileges and can cross other security boundaries.
+- The target sits at a lexically accepted root location yet resolves through another symlink.
 
-Với dữ liệu không đáng tin, **không dùng đoạn kiểm tra trên như một sandbox hoàn chỉnh**. Giải pháp thực tế cần giới hạn quyền của process, chỉ thao tác trong directory do server quản lý, xác minh real location theo policy và cân nhắc primitive dựa trên directory handle như `SecureDirectoryStream` khi provider hỗ trợ, cùng biện pháp chống race. Đối với phần lớn dịch vụ, **tránh cho client tự tạo symlink tùy ý** là lựa chọn dễ kiểm soát hơn.
+With untrusted data, **do not use the check above as a complete sandbox**. A real solution must restrict process privileges, operate only within server-managed directories, verify real locations per policy, consider directory-handle-based primitives such as `SecureDirectoryStream` when supported by the provider, and prevent races. For most services, **avoiding letting clients create arbitrary symlinks** is much easier to control.
 
-### 13.2. Không tin rằng NOFOLLOW_LINKS giải quyết mọi vấn đề
+### 13.2. Do Not Trust `NOFOLLOW_LINKS` to Solve Everything
 
-`LinkOption.NOFOLLOW_LINKS` điều chỉnh cách một số thao tác cụ thể xử lý **symlink cuối cùng** hoặc attributes. Nó không tự đảm bảo mọi **thư mục cha** trong pathname là đường dẫn thông thường và không loại bỏ TOCTOU.
+`LinkOption.NOFOLLOW_LINKS` adjusts how certain specific operations handle the **final symlink** or attributes. It does not guarantee all **parent directories** in the pathname are ordinary paths and does not eliminate TOCTOU.
 
-Ví dụ, `Files.readAttributes(link, BasicFileAttributes.class, NOFOLLOW_LINKS)` có thể cho biết entry cuối là symlink. Nhưng nếu parent `uploads/links` là một symlink do actor khác quản lý, chính thao tác tìm đến entry đã đi qua parent đó theo quy tắc provider.
+For example, `Files.readAttributes(link, BasicFileAttributes.class, NOFOLLOW_LINKS)` can report that the final entry is a symlink. Yet if the parent `uploads/links` is a symlink controlled by another actor, looking up the entry already traversed that parent per provider rules.
 
-Cần hiểu **từng overload**: `NOFOLLOW_LINKS` không có ý nghĩa giống nhau cho mọi API. Không truyền nó tùy tiện vào mọi method rồi khẳng định đã chống đường dẫn ngoài root.
+Understand **each overload**: `NOFOLLOW_LINKS` does not mean the same thing in every API. Do not pass it indiscriminately to every method and claim outside-root paths are blocked.
 
-### 13.3. Tránh so sánh prefix bằng chuỗi
+### 13.3. Avoid String-Prefix Comparisons
 
-Sai:
+Wrong:
 
 ```java
 boolean allowed = candidate.toString()
         .startsWith(root.toString());
 ```
 
-`/data/private-extra` có prefix text `/data/private` nhưng không phải entry dưới directory `/data/private`. `Path.startsWith(root)` so theo **name elements** của provider, là lựa chọn phù hợp hơn cho kiểm tra lexical. **Vẫn cần kiểm soát symlinks và race** ở mức filesystem.
+`/data/private-extra` has the text prefix `/data/private`, yet is not an entry under directory `/data/private`. `Path.startsWith(root)` compares by provider **name elements**, which is better suited for lexical checks. **Filesystem-level symlink and race controls are still required.**
 
-## 14. Tạo, di chuyển, copy và xóa: bảng hành vi so sánh
+## 14. Create, Move, Copy, and Delete: Behavior Comparison Table
 
-| Tác vụ | Method | Tác động với stored relative target |
+| Task | Method | Effect on stored relative target |
 | --- | --- | --- |
-| Tạo link | `Files.createSymbolicLink(link, stored)` | Lưu stored target relative/absolute theo khả năng provider |
-| Đọc link | `Files.readSymbolicLink(link)` | Trả stored target; không yêu cầu target tồn tại |
-| Đọc nội dung qua link | `Files.readString(link, UTF_8)` | Theo link để đọc nội dung file target |
-| Kiểm tra entry link | `Files.isSymbolicLink(link)` | Hỏi pathname có là symlink không |
-| Kiểm tra tồn tại mặc định | `Files.exists(link)` | Follow link; dangling thường false |
-| Kiểm tra tồn tại không follow | `Files.exists(link, NOFOLLOW_LINKS)` | Hỏi entry link; dangling thường true |
-| Đọc attributes không follow | `Files.readAttributes(link, BasicFileAttributes.class, NOFOLLOW_LINKS)` | Thuộc tính của entry link |
-| Tính real path mặc định | `link.toRealPath()` | Follow link, cần target tồn tại |
-| Copy mặc định | `Files.copy(link,dest)` | Copy **nội dung target** nếu có thể |
-| Copy không follow | `Files.copy(link,dest,NOFOLLOW_LINKS)` | Copy **entry link** nếu provider hỗ trợ; stored relative target có thể đổi ý nghĩa |
-| Move link | `Files.move(link,dest)` | Di chuyển entry link; không tự tính lại target relative |
-| Xóa link | `Files.deleteIfExists(link)` | Xóa entry link, không xóa tệp cuối |
-| Tạo hard link | `Files.createLink(newEntry,existingFile)` | Không lưu target pathname kiểu symlink |
+| Create link | `Files.createSymbolicLink(link, stored)` | Stores relative/absolute target per provider capability |
+| Read link | `Files.readSymbolicLink(link)` | Returns stored target; does not require target to exist |
+| Read content through link | `Files.readString(link, UTF_8)` | Follows link to read target file content |
+| Check link entry | `Files.isSymbolicLink(link)` | Checks whether pathname is a symlink |
+| Default existence check | `Files.exists(link)` | Follows link; dangling is usually `false` |
+| No-follow existence check | `Files.exists(link, NOFOLLOW_LINKS)` | Checks link entry; dangling is usually `true` |
+| Read attributes without following | `Files.readAttributes(link, BasicFileAttributes.class, NOFOLLOW_LINKS)` | Attributes of the link entry |
+| Default real path calculation | `link.toRealPath()` | Follows link; requires target to exist |
+| Default copy | `Files.copy(link,dest)` | Copies **target content** if possible |
+| No-follow copy | `Files.copy(link,dest,NOFOLLOW_LINKS)` | Copies **link entry** if provider supports; stored relative target may change meaning |
+| Move link | `Files.move(link,dest)` | Moves link entry; does not automatically recompute relative target |
+| Delete link | `Files.deleteIfExists(link)` | Deletes link entry, not the final file |
+| Create hard link | `Files.createLink(newEntry,existingFile)` | Does not store a symlink-style target pathname |
 
-**Chọn API theo mục tiêu thực tế**: bạn muốn copy nội dung file, copy entry link, giữ một relationship relative có thể di chuyển, hay giữ nguyên một file cuối? Bốn việc đó không hoàn toàn giống nhau.
+**Choose the API according to your actual goal**: do you want to copy file content, copy the link entry, preserve a relocatable relative relationship, or keep the final file intact? Those four goals are not identical.
 
-## 15. Portability trên Windows, Unix và provider khác
+## 15. Portability on Windows, Unix, and Other Providers
 
-Symlinks là **tính năng filesystem/provider**, không phải API Java đảm bảo tạo được ở mọi nơi. Cùng chương trình có thể gặp:
+Symlinks are a **filesystem/provider feature**, not a Java API guaranteed to create links everywhere. The same program may encounter:
 
-- `UnsupportedOperationException`: implementation không hỗ trợ symbolic links.
-- `IOException`/`FileSystemException`: filesystem, quyền, điều kiện tạo link hoặc I/O không cho phép.
-- `FileAlreadyExistsException`: tên link đã có entry; thường là subtype của `IOException`.
-- `NotLinkException`: cố `readSymbolicLink` trên entry không phải symlink, trên provider báo được subtype này.
-- `NoSuchFileException`: link entry không tồn tại hoặc thao tác follow target không thể tìm thấy file.
-- `SecurityException`: chính sách quyền liên quan hoạt động của provider/JVM.
-- `FileSystemLoopException` hoặc lỗi I/O khác: symlink chain có cycle khi cố resolve.
+- `UnsupportedOperationException`: implementation does not support symbolic links.
+- `IOException`/`FileSystemException`: filesystem, permissions, link creation conditions, or I/O disallow it.
+- `FileAlreadyExistsException`: link name already has an entry; usually a subtype of `IOException`.
+- `NotLinkException`: attempting `readSymbolicLink` on a non-symlink entry, on providers reporting this subtype.
+- `NoSuchFileException`: link entry does not exist or following the target cannot find the file.
+- `SecurityException`: permission policy related to provider/JVM operation.
+- `FileSystemLoopException` or other I/O error: symlink chain has a cycle when attempting resolution.
 
-**Windows:** có thể cần quyền/thiết lập OS cụ thể để tạo symlink. Demo trên Java không nên yêu cầu người học nâng quyền quản trị chỉ để chạy một ví dụ. Nếu môi trường thiếu quyền, có thể đọc phần tính pathname trên mọi máy và chạy integration tests trên một môi trường Linux/POSIX phù hợp, hoặc cấu hình Windows theo chính sách của tổ chức.
+**Windows:** may require specific OS privileges/settings to create symlinks. Java demos must not require learners to elevate to administrator just to run an example. If an environment lacks privileges, you can study pathname calculations on any machine and run integration tests on a suitable Linux/POSIX environment, or configure Windows according to organizational policy.
 
-**Unix/Linux:** symlink thường được hỗ trợ trên filesystem phổ biến, nhưng permission, mount policy, namespace/container và filesystem đặc biệt vẫn có thể khiến tạo/đọc link thất bại.
+**Unix/Linux:** symlinks are usually supported on common filesystems, though permissions, mount policies, namespaces/containers, and special filesystems can still cause link creation/reading to fail.
 
-**ZIP/JAR filesystem:** không nên giả định mọi provider có symbolic link entries hoặc có cách lưu đích giống default provider. Test support trên filesystem thực tế và để lỗi không hỗ trợ lan ra đúng tầng.
+**ZIP/JAR filesystems:** do not assume every provider has symbolic link entries or stores targets like the default provider. Test support on actual filesystems and let unsupported errors propagate to the proper layer.
 
-### 15.1. Test feature thay vì hard-code tên hệ điều hành
+### 15.1. Test Features Instead of Hardcoding OS Names
 
-Đừng viết:
+Do not write:
 
 ```java
 if (System.getProperty("os.name").contains("Windows")) {
-    // Luôn không có symlink.
+    // Always no symlinks.
 }
 ```
 
-Cấu hình Windows khác nhau có thể cho phép symlink, còn một POSIX OS cũng có file store hạn chế. Thay vào đó, với **integration test**, thử tạo link trong một thư mục tạm thuộc chính filesystem mục tiêu, xử lý ngoại lệ, dọn an toàn và **phân biệt test bị skip với tính năng đã được kiểm chứng**.
+Different Windows configurations can allow symlinks, while a POSIX OS may have a restricted file store. Instead, for **integration tests**, attempt creating a link inside a temporary directory on the actual target filesystem, handle exceptions, clean up safely, and **distinguish skipped tests from verified functionality**.
 
-Nếu symlink là **yêu cầu bắt buộc của sản phẩm**, ứng dụng nên fail rõ khi không tạo được, không lặng lẽ chuyển sang copy tệp hay tạo shortcut `.lnk` rồi coi đó là cùng semantics.
+If symlinks are a **mandatory product requirement**, the application should fail explicitly when creation fails, rather than silently falling back to copying files or creating `.lnk` shortcuts and treating them as equivalent semantics.
 
-## 16. Các tình huống ứng dụng
+## 16. Application Scenarios
 
-### 16.1. Cấu trúc deploy có thể di chuyển
+### 16.1. Relocatable Deployment Layout
 
-Một package có:
+A package has:
 
 ```text
 release/
@@ -1207,108 +1207,108 @@ release/
 └── config-current.json -> versions/2026-11/config.json
 ```
 
-Liên kết tương đối mang relation nội bộ nên khi cả `release` được di chuyển cùng cấu trúc, nó có thể tiếp tục đúng. Nhưng cần kiểm soát thay đổi phiên bản, quyền truy cập và atomically publishing policy; symlink không tự trở thành transaction hoặc backup.
+The relative link captures an internal relationship, so when `release` is moved with its structure intact, it can continue working. However, version changes, access permissions, and atomic publishing policies must still be managed; a symlink does not automatically become a transaction or backup.
 
-### 16.2. Plugin có thư viện dùng chung
+### 16.2. Plugins with Shared Libraries
 
-`plugins/example/resources` có thể lưu target relative như `../../shared/resources`. Khi copy chỉ mỗi plugin sang directory khác, đường dẫn tương đối có thể trỏ sai. Packaging tool cần quyết định copy **target content** hay copy **link entry** hoặc tính lại relative target từ vị trí mới.
+`plugins/example/resources` may store a relative target like `../../shared/resources`. When copying only that single plugin to another directory, the relative path may point to the wrong place. Packaging tools must decide whether to copy **target content**, copy the **link entry**, or recompute the relative target from the new location.
 
-### 16.3. Development workspace
+### 16.3. Development Workspace
 
-Một symlink `current` có thể trỏ tới bản build hiện tại để scripts không phải đổi đường dẫn mỗi lần build. Nếu chỉ đổi target file, symlink vẫn lưu pathname tương đối; nếu đổi parent của link, cùng stored target sẽ có ý nghĩa khác. Khi cần cập nhật link, hãy cân nhắc tạo entry tạm/rename theo hợp đồng của filesystem thay vì xóa link rồi để một khoảng trống không kiểm soát.
+A `current` symlink can point to the current build so scripts do not have to change paths on every build. If only the target file changes, the symlink still stores the relative pathname; if the link's parent changes, the same stored target acquires a different meaning. When updating a link, consider creating a temporary entry and renaming per filesystem contract rather than deleting the link and leaving an unmanaged gap.
 
-### 16.4. Backup và archive
+### 16.4. Backup and Archive
 
-Nếu backup chỉ lưu **nội dung target** của mọi symlink, khôi phục sẽ không bảo toàn topology của links. Nếu backup lưu **stored relative target**, phục hồi vào cấu trúc directory khác có thể tạo dangling links hoặc link trỏ tới file khác. Phải xác định backup contract: nội dung, metadata, link topology, root mapping và chính sách security.
+If a backup stores only the **target content** of every symlink, restoring will not preserve the link topology. If a backup stores the **stored relative target**, restoring into a different directory layout can create dangling links or links pointing to unintended files. Define the backup contract explicitly: content, metadata, link topology, root mapping, and security policy.
 
-**Không coi symlink tự động là file duplicate**: link không nhất thiết làm nội dung target được nhân đôi trên ổ đĩa.
+**Do not assume a symlink automatically duplicates files**: a link does not duplicate target content on disk.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Đọc `readSymbolicLink(link)` rồi gọi `toAbsolutePath` | Giải từ working directory thay vì parent link | Relative stored target cần diễn giải từ `link.getParent()` |
-| Tính target bằng `link.relativize(target)` | Chọn sai mốc so với directory chứa link | Dùng `link.getParent().relativize(target)` |
-| Tự nối `"../"` nhiều lần bằng String | Dễ sai tầng và dấu phân tách OS | Dùng Path/relativize với các path tương thích |
-| Nghĩ `Files.createSymbolicLink` tạo cả file target | Nó chỉ tạo entry link | Tạo target riêng khi nghiệp vụ yêu cầu |
-| Nghĩ target phải tồn tại khi tạo link | Có thể tạo dangling symlink | Xác định nếu sản phẩm cho phép dangling hay không |
-| Nghĩ `Files.exists(link) == false` thì tên entry rảnh | Dangling link có thể tồn tại | Kiểm tra `NOFOLLOW_LINKS` và xử lý create conflict |
-| Nghĩ stored target luôn absolute | Link có thể lưu relative | Kiểm tra `stored.isAbsolute()` |
-| Nghĩ di chuyển link không đổi nơi nó trỏ đến | Parent mới làm relative target đổi ý nghĩa | Kiểm tra/viết lại target tương đối sau move nếu cần |
-| Nghĩ copy link theo mặc định luôn giữ link | Copy mặc định thường theo source link | Dùng `NOFOLLOW_LINKS` khi chủ đích copy link entry |
-| Nghĩ NOFOLLOW copy link luôn giữ cùng file cuối | Parent của link copy khác parent ban đầu | Tính lại relative target cho vị trí mới khi cần |
-| Nghĩ `Files.delete(link)` xóa target | Xóa link entry | Phân biệt xóa alias và file thật |
-| Nghĩ `normalize()` là realpath | Normalize chỉ lexical, có thể đổi semantics qua symlink + `..` | Dùng file system operations khi cần xác minh thực |
-| Nghĩ `NOFOLLOW_LINKS` tự chặn symlink ở mọi parent | Phạm vi option phụ thuộc method | Thiết kế boundary/permissions/TOCTOU riêng |
-| Nghĩ Windows luôn không hỗ trợ symlink | Khả năng phụ thuộc quyền, cấu hình và file store | Test trên filesystem thực, không suy từ tên OS |
-| Coi hard link là symlink lưu pathname | Hard link không lưu relative target | Dùng `createLink`/`createSymbolicLink` đúng intent |
-| Truyền `http:` URI vào `createSymbolicLink` như tệp local | URI không phải Path filesystem tương ứng | Tạo Path trong provider phù hợp; HTTP không phải local file link |
-| Đưa symlink target từ client vào đường dẫn root rồi tin lexical prefix | Symlink + TOCTOU có thể thoát root | Hạn chế capability, kiểm tra real boundary và quyền OS |
+| Reading `readSymbolicLink(link)` then calling `toAbsolutePath` | Resolves from working directory instead of link parent | Relative stored targets must be interpreted from `link.getParent()` |
+| Computing target via `link.relativize(target)` | Picks wrong origin vs the directory containing the link | Use `link.getParent().relativize(target)` |
+| Concatenating `"../"` repeatedly with `String` | Easy to miscount levels and OS separators | Use `Path`/relativize on compatible paths |
+| Thinking `Files.createSymbolicLink` also creates the target file | It only creates the link entry | Create the target separately if business logic requires it |
+| Thinking the target must exist when creating a link | Can create dangling symlinks | Decide whether the product permits dangling links |
+| Thinking `Files.exists(link) == false` means the entry name is free | A dangling link may exist | Check `NOFOLLOW_LINKS` and handle create conflicts |
+| Thinking stored targets are always absolute | Links can store relative targets | Check `stored.isAbsolute()` |
+| Thinking moving a link does not change where it points | New parent alters the relative target's meaning | Revalidate/rewrite relative targets after move if needed |
+| Thinking copying a link always preserves the link by default | Default copy usually follows source links | Pass `NOFOLLOW_LINKS` when intending to copy the link entry |
+| Thinking NOFOLLOW link copy always keeps the same final file | The copied link's parent differs from the original parent | Recompute relative targets for the new location if needed |
+| Thinking `Files.delete(link)` deletes the target | Deletes the link entry | Distinguish deleting an alias from deleting the real file |
+| Thinking `normalize()` is a realpath | `normalize` is purely lexical; can change semantics across symlink + `..` | Use filesystem operations when real verification is required |
+| Thinking `NOFOLLOW_LINKS` blocks symlinks in every parent | Option scope depends on the method | Design boundary/permissions/TOCTOU controls separately |
+| Thinking Windows never supports symlinks | Capability depends on privileges, configuration, and file store | Test on real filesystems rather than inferring from OS name |
+| Treating a hard link as a symlink storing a pathname | Hard links do not store relative targets | Use `createLink`/`createSymbolicLink` according to intent |
+| Passing an `http:` URI to `createSymbolicLink` as a local file | URIs are not corresponding filesystem `Path`s | Create `Path`s in an appropriate provider; HTTP is not a local file link |
+| Putting a client-supplied symlink target under root and trusting lexical prefix | Symlinks + TOCTOU can escape root | Restrict capabilities, verify real boundaries, and enforce OS permissions |
 
-## 18. Checklist code review
+## 18. Code Review Checklist
 
-1. **Entry link** đang nằm ở đâu? `link` có absolute không, parent có rõ ràng không?
-2. Đích được lưu là **relative hay absolute**? Có lý do lựa chọn này không?
-3. Relative target được tính **từ parent của link**, không từ `user.dir` chứ?
-4. Có dùng `Path.relativize` trên hai paths cùng root/provider thích hợp không?
-5. Link được tạo vào một thư mục cha tồn tại và do ứng dụng kiểm soát không?
-6. Có xử lý `UnsupportedOperationException`, `IOException` và quyền tạo symlink không?
-7. Có phân biệt link entry tồn tại với file cuối tồn tại bằng `NOFOLLOW_LINKS` khi cần không?
-8. Có dùng `Files.readSymbolicLink` để đọc stored target thay vì đoán bằng `toRealPath` không?
-9. Nếu cần xác minh file thật, có xử lý `toRealPath` và thời điểm kiểm tra không?
-10. Nếu move/copy link sang parent mới, có cập nhật/revalidate relative target không?
-11. Với `Files.copy`, có chọn follow target hay `NOFOLLOW_LINKS` theo contract không?
-12. Nếu xóa link, có tránh xóa file thật bằng cách thao tác nhầm dưới link directory không?
-13. Có symlink chain nhiều lớp, vòng lặp hoặc dangling target không?
-14. Có phân biệt symbolic link với hard link và shortcut của ứng dụng không?
-15. Có kiểm tra symbolic link entries trong backup/restore và package deploy không?
-16. Có hạn chế quyền của process để tránh link traversal vào khu vực nhạy cảm không?
-17. Có chống TOCTOU và symlink ở parent paths bằng thiết kế filesystem-level phù hợp không?
-18. Có test thành công trên provider hỗ trợ symlink và test nhánh không có permission không?
-19. Có test Windows/macOS/Linux và mount/filesystem đích theo hỗ trợ thực tế không?
-20. Có phân biệt skip do giới hạn môi trường với QA nội dung Java đã chạy đúng không?
+1. Where does the **link entry** reside? Is `link` absolute, and is its parent clear?
+2. Is the stored target **relative or absolute**? Is there a rationale for this choice?
+3. Is a relative target computed **from the link's parent**, not from `user.dir`?
+4. Is `Path.relativize` used on two paths sharing a compatible root/provider?
+5. Is the link created inside an existing parent directory controlled by the application?
+6. Are `UnsupportedOperationException`, `IOException`, and symlink creation permissions handled?
+7. Do you distinguish link-entry existence from final-file existence with `NOFOLLOW_LINKS` when needed?
+8. Is `Files.readSymbolicLink` used to read the stored target rather than guessing via `toRealPath`?
+9. If verifying the real file is needed, are `toRealPath` and check timing handled?
+10. When moving/copying a link to a new parent, is the relative target updated/revalidated?
+11. For `Files.copy`, is following the target vs `NOFOLLOW_LINKS` chosen per contract?
+12. When deleting a link, do you avoid deleting real files by operating mistakenly beneath a directory link?
+13. Are multi-layer symlink chains, loops, or dangling targets accounted for?
+14. Are symbolic links distinguished from hard links and application shortcuts?
+15. Are symbolic link entries handled properly in backup/restore and package deployment?
+16. Are process permissions restricted to prevent link traversal into sensitive areas?
+17. Are TOCTOU and symlinks in parent paths mitigated with appropriate filesystem-level design?
+18. Are there passing tests on a symlink-supporting provider and tests for lacking permissions?
+19. Are target Windows/macOS/Linux filesystems and mounts tested per actual support?
+20. Are skips due to environment limits distinguished from QA of properly executed Java behavior?
 
-## 19. Bài tập
+## 19. Exercises
 
-**Bài 1 — Tính relative target.** Chạy `RelativeTargetPlanningDemo`, đổi layout thành `app/modules/billing/link` và `app/shared/config.yml`. Dự đoán target lưu bằng cách đếm `..`, rồi xác minh `link.getParent().relativize(target)`.
+**Exercise 1 — Compute relative target.** Run `RelativeTargetPlanningDemo`, changing the layout to `app/modules/billing/link` and `app/shared/config.yml`. Predict the stored target by counting `..`, then verify with `link.getParent().relativize(target)`.
 
-**Bài 2 — Tạo link có đích tương đối.** Chạy `RelativeSymlinkDemo` trên filesystem cho phép symlink, kiểm tra `Files.readSymbolicLink` trả relative `Path` và `Files.readString(link)` đọc nội dung tệp thật.
+**Exercise 2 — Create a link with a relative target.** Run `RelativeSymlinkDemo` on a filesystem permitting symlinks, verifying `Files.readSymbolicLink` returns a relative `Path` and `Files.readString(link)` reads the real file's content.
 
-**Bài 3 — Move link.** Chạy `RelativeLinkMoveDemo` và giải thích vì sao stored target `data.txt` không đổi nhưng nội dung đọc qua symlink lại thay đổi. Thử move cả directory tree và phân tích trường hợp giữ nguyên quan hệ nội bộ.
+**Exercise 3 — Move link.** Run `RelativeLinkMoveDemo` and explain why the stored target `data.txt` stays unchanged while the content read through the symlink changes. Try moving the entire directory tree and analyze how the internal relationship is preserved.
 
-**Bài 4 — Dangling link.** Chạy `DanglingRelativeLinkDemo`. So sánh `Files.exists(link)`, `Files.exists(link,NOFOLLOW_LINKS)` và `Files.isSymbolicLink(link)`. Tạo target thật sau đó và dự đoán kết quả.
+**Exercise 4 — Dangling link.** Run `DanglingRelativeLinkDemo`. Compare `Files.exists(link)`, `Files.exists(link,NOFOLLOW_LINKS)`, and `Files.isSymbolicLink(link)`. Create the real target afterward and predict the results.
 
-**Bài 5 — Realpath.** Chạy `LinkRealPathDemo`; tìm khác biệt giữa `link.normalize()` và `link.toRealPath()`. Giải thích vì sao một lexical path không đủ làm chứng minh security boundary.
+**Exercise 5 — Realpath.** Run `LinkRealPathDemo`; find the difference between `link.normalize()` and `link.toRealPath()`. Explain why a lexical path is insufficient as proof of a security boundary.
 
-**Bài 6 — Link tới directory.** Chạy `RelativeDirectoryLinkDemo`. Thử tạo nested directory dưới `data` rồi đọc qua `links/current`. Vì sao `Files.isDirectory(link,NOFOLLOW_LINKS)` không đồng ý với `Files.isDirectory(link)`?
+**Exercise 6 — Link to directory.** Run `RelativeDirectoryLinkDemo`. Try creating a nested directory under `data` and reading through `links/current`. Why does `Files.isDirectory(link,NOFOLLOW_LINKS)` disagree with `Files.isDirectory(link)`?
 
-**Bài 7 — Copy target và copy link.** Chạy `CopyRelativeLinkDemo`; xóa `to/data.txt` trong setup, tạo bản sao symlink với `NOFOLLOW_LINKS` và phân tích tại sao bản sao link trở thành dangling nhưng nội dung copy mặc định vẫn là `FROM`.
+**Exercise 7 — Copy target vs copy link.** Run `CopyRelativeLinkDemo`; delete `to/data.txt` in the setup, copy the symlink with `NOFOLLOW_LINKS`, and analyze why the copied link becomes dangling while the default content copy remains `FROM`.
 
-**Bài 8 — Xóa link.** Chạy `DeleteRelativeLinkDemo`. Giải thích vì sao xóa symlink không xóa file target, và vì sao xóa một file con dưới symlink-directory có thể tác động đến thư mục thực.
+**Exercise 8 — Delete link.** Run `DeleteRelativeLinkDemo`. Explain why deleting the symlink does not delete the target file, and why deleting a child file under a directory symlink can affect the real directory.
 
-**Bài 9 — Bảo mật.** Chạy `RelativeLinkBoundaryDemo`. Thêm input `../../../secrets.txt` và giải thích vì sao lexical guard từ chối, nhưng vẫn chưa chống được symlink parent hoặc concurrent replacement.
+**Exercise 9 — Security.** Run `RelativeLinkBoundaryDemo`. Add input `../../../secrets.txt` and explain why the lexical guard rejects it, yet still cannot prevent parent symlinks or concurrent replacement.
 
-**Bài 10 — Thiết kế package.** Một build tool copy folder `plugins/feature` chứa symlink `resources -> ../../shared/resources` vào vị trí khác. Thiết kế cách lựa chọn: copy nội dung, preserve link topology hay tính lại relative target; nêu policy khi target không tồn tại và khi filesystem không hỗ trợ symlink.
+**Exercise 10 — Package design.** A build tool copies folder `plugins/feature` containing symlink `resources -> ../../shared/resources` to another location. Design the options: copy content, preserve link topology, or recompute relative targets; state policies when the target does not exist and when the filesystem does not support symlinks.
 
-**Bài 11 — Support matrix.** Viết integration test trên Windows và Linux; dùng thư mục tạm trên file store thực, kiểm tra create/read/delete symlink. Khi tạo symlink lỗi do quyền, báo **SKIPPED_UNAVAILABLE** cho test tùy chọn, nhưng **fail rõ** nếu tính năng sản phẩm bắt buộc.
+**Exercise 11 — Support matrix.** Write an integration test on Windows and Linux; use a temp directory on a real file store and test creating/reading/deleting symlinks. When symlink creation fails due to permissions, report **SKIPPED_UNAVAILABLE** for optional tests, yet **fail clearly** if the product feature is mandatory.
 
-## 20. Kết luận
+## 20. Conclusion
 
-- **Symlink relative lưu pathname không có root**, ví dụ `../data/report.txt`.
-- **Filesystem diễn giải đích tương đối từ thư mục của chính symlink**, không từ working directory của JVM hay nơi người dùng mở liên kết.
-- **`Files.createSymbolicLink(link,target)`** tạo entry link nếu provider/quyền cho phép; target có thể chưa tồn tại.
-- **`Files.readSymbolicLink(link)`** trả stored target, không tự đảm bảo target tồn tại hoặc trả realpath.
-- **`link.getParent().relativize(target)`** thường là cách hợp lý để tính stored relative target khi hai `Path` tương thích; `link.getParent().resolve(stored)` diễn giải theo cú pháp khi cần.
-- **Move/copy entry symlink đến parent khác có thể làm relative target đổi nghĩa** dù chuỗi lưu vẫn như cũ.
-- **Dangling symlink** có thể làm `Files.exists(link)` false nhưng `Files.exists(link,NOFOLLOW_LINKS)` true.
-- **`normalize` khác `toRealPath`**; kiểm tra lexical không thay thế việc kiểm soát symlink, quyền, TOCTOU và truy cập thực tế.
-- **`NOFOLLOW_LINKS`** hữu ích cho kiểm tra/copy link entry nhưng không phải giải pháp bảo mật tổng thể.
-- **Java 17+ dùng NIO.2 hiện hành**; việc tạo symlink là optional nên test khả năng provider và phân biệt branch không có quyền, không coi đó là lỗi thời của Java.
+- **A relative symlink stores a rootless pathname**, such as `../data/report.txt`.
+- **The filesystem interprets a relative target from the symlink's own directory**, not from the JVM working directory or where a user opens the link.
+- **`Files.createSymbolicLink(link,target)`** creates a link entry if provider/permissions allow; the target may not exist yet.
+- **`Files.readSymbolicLink(link)`** returns the stored target without guaranteeing target existence or returning a realpath.
+- **`link.getParent().relativize(target)`** is usually the sensible way to compute a stored relative target when two `Path`s are compatible; `link.getParent().resolve(stored)` interprets it syntactically when needed.
+- **Moving/copying a symlink entry to a different parent can change the meaning of its relative target** even though the stored string remains identical.
+- **A dangling symlink** can make `Files.exists(link)` return `false` while `Files.exists(link,NOFOLLOW_LINKS)` returns `true`.
+- **`normalize` differs from `toRealPath`**; lexical checks do not replace symlink, permission, TOCTOU, and actual access controls.
+- **`NOFOLLOW_LINKS`** is useful for checking/copying link entries, yet is not a comprehensive security solution.
+- **Java 17+ uses current NIO.2 APIs**; symlink creation is optional, so test provider capability and distinguish unprivileged branches rather than treating them as Java obsolescence.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Files — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): `createSymbolicLink`, `readSymbolicLink`, `isSymbolicLink`, `exists`, `copy`, `move` và `delete`.
-- [Path — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `getParent`, `resolve`, `relativize`, `normalize` và `toRealPath`.
+- [Files — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): `createSymbolicLink`, `readSymbolicLink`, `isSymbolicLink`, `exists`, `copy`, `move`, and `delete`.
+- [Path — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `getParent`, `resolve`, `relativize`, `normalize`, and `toRealPath`.
 - [LinkOption — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS`.
-- [BasicFileAttributes — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isSymbolicLink` và thuộc tính của entry.
-- [FileVisitOption — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` trong duyệt cây.
+- [BasicFileAttributes — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isSymbolicLink` and entry attributes.
+- [FileVisitOption — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` in tree traversal.

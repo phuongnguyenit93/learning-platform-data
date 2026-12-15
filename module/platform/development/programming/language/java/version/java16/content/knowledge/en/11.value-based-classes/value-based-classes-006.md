@@ -1,46 +1,46 @@
-# Chọn khóa private chuyên dụng cho trạng thái cần đồng bộ
+# Choosing a Dedicated Private Lock for State Requiring Synchronization
 
-Khi nhiều luồng cùng truy cập và thay đổi một trạng thái, chương trình cần một cơ chế phối hợp để tránh race condition. Trong Java, **synchronized** sử dụng intrinsic monitor của object làm khóa. Muốn cơ chế này hoạt động đúng, các luồng cùng bảo vệ một trạng thái phải sử dụng thống nhất một monitor.
+When multiple threads concurrently access and modify state, the program needs a coordination mechanism to avoid race conditions. In Java, **synchronized** uses an object's intrinsic monitor as a lock. For this mechanism to work properly, threads protecting the same state must consistently use the same monitor.
 
-Một cách thiết kế phổ biến và dễ kiểm soát là tạo object khóa riêng bằng **new Object()**, lưu trong field **private final**. Khóa được giữ bên trong lớp, không bị code bên ngoài lấy hoặc thay thế. Phạm vi của khóa cần phù hợp với phạm vi trạng thái được bảo vệ: mỗi instance có khóa riêng cho trạng thái riêng, còn trạng thái static dùng chung cần một khóa static dùng chung.
+A common and easily controllable design approach is creating a dedicated lock object with **new Object()**, stored in a **private final** field. The lock is kept inside the class and cannot be obtained or replaced by external code. The scope of the lock must match the scope of the protected state: each instance has its own lock for instance-specific state, whereas shared static state requires a shared static lock.
 
-Bài học này trình bày cách chọn và đóng gói khóa, bảo vệ dữ liệu nhất quán, tổ chức nhiều khóa để tránh deadlock và lựa chọn API đồng bộ phù hợp trong Java hiện đại.
+This lesson covers how to choose and encapsulate locks, protect data consistently, organize multiple locks to avoid deadlocks, and select appropriate synchronization APIs in modern Java.
 
-## 1. Vì sao cần một object khóa riêng?
+## 1. Why Is a Dedicated Lock Object Needed?
 
-Một khối **synchronized** có dạng:
+A **synchronized** block has the form:
 
 ~~~java
 synchronized (lock) {
-    // Vùng code cần bảo vệ
+    // Code region to protect
 }
 ~~~
 
-Khi một luồng đi vào khối, nó phải lấy được monitor của object được tham chiếu bởi **lock**. Luồng khác muốn vào một khối đồng bộ trên cùng object sẽ phải chờ cho tới khi monitor được giải phóng.
+When a thread enters the block, it must acquire the monitor of the object referenced by **lock**. Another thread attempting to enter a synchronized block on the same object must wait until the monitor is released.
 
-Có thể tạo một object khóa riêng:
+You can create a dedicated lock object:
 
 ~~~java
 private final Object lock = new Object();
 ~~~
 
-Field này có ba đặc điểm quan trọng:
+This field has three key characteristics:
 
-- **private:** code bên ngoài lớp không thể trực tiếp lấy khóa để đồng bộ tùy ý.
-- **final:** tham chiếu khóa không thể bị gán sang object khác sau khi khởi tạo.
-- **Object mới:** mỗi lần tạo instance của lớp sẽ có một object khóa riêng, có identity ổn định trong vòng đời của instance đó.
+- **private:** code outside the class cannot directly obtain the lock to synchronize arbitrarily.
+- **final:** the lock reference cannot be reassigned to another object after initialization.
+- **New Object:** each time an instance of the class is created, it receives its own lock object with a stable identity throughout that instance's lifetime.
 
-Khóa riêng giúp lớp kiểm soát được những đoạn code cùng tham gia bảo vệ trạng thái. Khi tất cả thao tác đọc và ghi dữ liệu đều tuân theo cùng một quy tắc khóa, chương trình có thể duy trì tính nhất quán giữa các luồng.
+A private lock helps the class control which code blocks participate in protecting state. When all data read and write operations follow the same locking protocol, the program can maintain consistency across threads.
 
-Không dùng các giá trị có identity không phù hợp làm khóa như **Integer**, **Long**, **Boolean**, **String literal**, **Optional** hoặc các value-based class khác. Một object khóa chuyên dụng nên được tạo riêng cho đúng mục đích đồng bộ.
+Do not use values with unsuitable identities as locks, such as **Integer**, **Long**, **Boolean**, **String literals**, **Optional**, or other value-based classes. A dedicated lock object should be created specifically for synchronization purposes.
 
-## 2. Chọn phạm vi khóa theo phạm vi trạng thái
+## 2. Choosing Lock Scope According to State Scope
 
-Một quyết định quan trọng là xác định dữ liệu thuộc về từng object hay được chia sẻ giữa mọi instance.
+An important decision is determining whether data belongs to each object or is shared across all instances.
 
-### Trạng thái riêng của từng instance: private final Object
+### Per-Instance State: private final Object
 
-Giả sử mỗi tài khoản có số dư riêng. Các thao tác đọc và cập nhật số dư của cùng một tài khoản cần được đồng bộ, nhưng hai tài khoản khác nhau có thể hoạt động độc lập.
+Suppose each account has its own balance. Reads and updates to the same account's balance must be synchronized, while two different accounts can operate independently.
 
 ~~~java
 public class Account {
@@ -49,14 +49,14 @@ public class Account {
 
     public Account(long initialBalance) {
         if (initialBalance < 0) {
-            throw new IllegalArgumentException("Số dư ban đầu không hợp lệ");
+            throw new IllegalArgumentException("Invalid initial balance");
         }
         this.balance = initialBalance;
     }
 
     public void deposit(long amount) {
         if (amount <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
 
         synchronized (lock) {
@@ -66,7 +66,7 @@ public class Account {
 
     public boolean withdraw(long amount) {
         if (amount <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
 
         synchronized (lock) {
@@ -87,24 +87,24 @@ public class Account {
 }
 ~~~
 
-Mỗi instance **Account** có một object khóa riêng. Các luồng cùng thao tác trên một tài khoản sẽ tranh chấp cùng monitor, trong khi thao tác trên hai tài khoản khác nhau không cần dùng chung khóa.
+Each **Account** instance has its own lock object. Threads operating on the same account contend on the same monitor, while operations on two different accounts do not need to share a lock.
 
-Ví dụ:
+For example:
 
 ~~~java
 Account accountA = new Account(1_000);
 Account accountB = new Account(2_000);
 ~~~
 
-**accountA** và **accountB** có trạng thái độc lập và mỗi object có một khóa riêng. Điều này cho phép tăng khả năng xử lý đồng thời khi các thao tác không liên quan tới nhau.
+**accountA** and **accountB** have independent state, and each object has its own lock. This allows greater concurrency when operations are unrelated.
 
-Một nguyên tắc cần giữ là mọi đường truy cập tới **balance** đều phải tuân theo cùng cơ chế đồng bộ. Nếu một phương thức đọc hoặc ghi field này bên ngoài khối **synchronized (lock)**, bảo đảm đồng bộ có thể bị phá vỡ.
+One rule to uphold is that every access path to **balance** must follow the same synchronization mechanism. If a method reads or writes this field outside a **synchronized (lock)** block, synchronization guarantees may be broken.
 
-### Trạng thái static dùng chung: private static final Object
+### Shared Static State: private static final Object
 
-Nếu nhiều instance cùng truy cập một biến static, khóa instance riêng không đủ để bảo vệ dữ liệu đó. Mỗi instance có monitor riêng, vì vậy hai luồng trên hai instance khác nhau vẫn có thể đồng thời cập nhật cùng biến static.
+If multiple instances access a static variable, a per-instance lock is not enough to protect that data. Each instance has its own monitor, so two threads on two different instances could still concurrently update the same static variable.
 
-Hãy sử dụng một khóa static dùng chung:
+Use a shared static lock instead:
 
 ~~~java
 public class GlobalCounter {
@@ -125,27 +125,27 @@ public class GlobalCounter {
 }
 ~~~
 
-Tất cả instance và lời gọi static trong cùng class loader sử dụng cùng một object **LOCK**. Vì vậy, các thao tác đọc và ghi **count** được phối hợp trên cùng monitor.
+All instances and static calls within the same class loader use the same **LOCK** object. Therefore, reads and writes to **count** are coordinated on the same monitor.
 
-Nếu dùng **private final Object** không có **static** trong trường hợp này, mỗi instance sẽ có một khóa khác nhau và không bảo vệ được biến static trước các truy cập đồng thời từ nhiều instance.
+If you used a non-**static** **private final Object** in this case, each instance would have a different lock and fail to protect the static variable from concurrent accesses across multiple instances.
 
-### So sánh hai cách chọn khóa
+### Comparing the Two Lock Choices
 
-| Đặc điểm | Khóa instance | Khóa static |
+| Characteristic | Instance Lock | Static Lock |
 | --- | --- | --- |
-| Khai báo | **private final Object lock** | **private static final Object LOCK** |
-| Số lượng khóa | Một khóa cho mỗi instance | Một khóa dùng chung ở cấp lớp |
-| Trạng thái phù hợp | Field thuộc từng object | Field static hoặc tài nguyên dùng chung ở cấp lớp |
-| Mức độ song song | Các instance độc lập có thể hoạt động đồng thời | Các thao tác dùng chung monitor phải lần lượt lấy khóa |
-| Ví dụ | Số dư của từng tài khoản | Bộ đếm dùng chung toàn class |
+| Declaration | **private final Object lock** | **private static final Object LOCK** |
+| Number of locks | One lock per instance | One lock shared at the class level |
+| Suitable state | Fields belonging to each object | Static fields or class-level shared resources |
+| Concurrency level | Independent instances can operate concurrently | Operations sharing the monitor must acquire the lock one by one |
+| Example | Balance of each account | Class-wide shared counter |
 
-Không chọn khóa chỉ dựa trên tên phương thức. Hãy xác định chính xác trạng thái nào cần được bảo vệ và những luồng nào có thể cùng truy cập trạng thái đó.
+Do not choose a lock based solely on method names. Precisely identify which state needs protection and which threads can access that state concurrently.
 
-## 3. Đóng gói khóa để kiểm soát quyền truy cập
+## 3. Encapsulating the Lock to Control Access
 
-Khóa đồng bộ là một phần của thiết kế nội bộ lớp. Nếu để khóa ở mức public hoặc trả nó qua getter, code bên ngoài có thể sử dụng cùng monitor cho mục đích khác.
+The synchronization lock is part of the class's internal design. If the lock is made public or returned via a getter, external code could use the same monitor for other purposes.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 public class SharedState {
@@ -154,17 +154,17 @@ public class SharedState {
 }
 ~~~
 
-Code bên ngoài có thể viết:
+External code could write:
 
 ~~~java
 synchronized (sharedState.lock) {
-    // Khóa ngoài lớp
+    // Locking outside the class
 }
 ~~~
 
-Khi đó, lớp không còn kiểm soát đầy đủ việc sử dụng monitor. Một đoạn code bên ngoài có thể giữ khóa quá lâu hoặc lấy nhiều khóa theo thứ tự không nhất quán, gây tranh chấp và deadlock.
+When that happens, the class no longer retains full control over monitor usage. External code might hold the lock for too long or acquire multiple locks in an inconsistent order, causing contention and deadlocks.
 
-Cách thiết kế tốt hơn:
+Better design:
 
 ~~~java
 public class SharedState {
@@ -185,41 +185,41 @@ public class SharedState {
 }
 ~~~
 
-Khóa chỉ được sử dụng bên trong class. Các phương thức công khai cung cấp hành vi cần thiết, còn chi tiết phối hợp giữa các luồng được giữ kín.
+The lock is only used inside the class. Public methods provide the required behavior, while thread coordination details remain encapsulated.
 
-### Vì sao cần final?
+### Why Is final Needed?
 
-Nếu tham chiếu khóa có thể thay đổi, các luồng có thể vô tình đồng bộ trên những object khác nhau.
+If the lock reference can change, threads can accidentally synchronize on different objects.
 
-Ví dụ:
+For example:
 
 ~~~java
 private Object lock = new Object();
 
 public void update() {
     synchronized (lock) {
-        // Cập nhật trạng thái
+        // Update state
     }
 }
 ~~~
 
-Nếu một luồng thay đổi **lock** trong khi luồng khác đang dùng giá trị cũ, các lời gọi tiếp theo có thể khóa một monitor khác. Khi đó, chúng không còn phối hợp trên cùng một khóa.
+If one thread reassigns **lock** while another thread is using the old value, subsequent calls may lock a different monitor. At that point, they are no longer coordinating on the same lock.
 
-Khai báo:
+The declaration:
 
 ~~~java
 private final Object lock = new Object();
 ~~~
 
-giúp giữ nguyên tham chiếu khóa trong suốt vòng đời của instance. Đây là lựa chọn phù hợp cho khóa monitor chuyên dụng.
+keeps the lock reference unchanged throughout the instance's lifetime. This is the right choice for a dedicated monitor lock.
 
-**final** bảo vệ tham chiếu khỏi việc gán lại, không tự thay thế quy tắc đồng bộ dữ liệu. Những field được bảo vệ vẫn cần được truy cập theo cùng giao thức khóa.
+**final** protects the reference from reassignment; it does not replace data synchronization rules by itself. Protected fields still must be accessed using the same locking protocol.
 
-## 4. Đồng bộ nhất quán mọi thao tác đọc và ghi
+## 4. Consistently Synchronizing All Reads and Writes
 
-Một khóa chỉ có tác dụng khi mọi thao tác liên quan tới trạng thái được bảo vệ đều tuân theo giao thức đồng bộ.
+A lock only works when every operation involving the protected state follows the synchronization protocol.
 
-Xét ví dụ:
+Consider the example:
 
 ~~~java
 public class Stock {
@@ -238,9 +238,9 @@ public class Stock {
 }
 ~~~
 
-Phương thức **add()** sử dụng khóa nhưng **getQuantity()** đọc dữ liệu bên ngoài vùng đồng bộ. Cách viết này không tạo ra giao thức bảo vệ nhất quán cho field **quantity**. Luồng đọc không lấy cùng monitor nên không có quan hệ happens-before tương ứng với thao tác ghi được bảo vệ.
+The **add()** method uses the lock, but **getQuantity()** reads the data outside the synchronized region. This does not establish a consistent protection protocol for the **quantity** field. The reading thread does not acquire the same monitor, so there is no corresponding happens-before relationship with the protected write.
 
-Hãy sửa bằng cách dùng cùng khóa:
+Fix this by using the same lock:
 
 ~~~java
 public int getQuantity() {
@@ -250,13 +250,13 @@ public int getQuantity() {
 }
 ~~~
 
-Khi mọi thao tác đọc và ghi cùng lấy một monitor, việc mở khóa của luồng trước xảy ra trước lần khóa thành công tiếp theo trên cùng monitor. Đây là quan hệ **happens-before** trong Java Memory Model, giúp bảo đảm visibility của các thay đổi được thực hiện trong vùng đồng bộ.
+When all read and write operations acquire the same monitor, the previous thread's unlock happens-before the next successful lock on that same monitor. This is the **happens-before** relationship in the Java Memory Model, ensuring visibility of changes made inside the synchronized region.
 
-Nếu một field chỉ được truy cập dưới cùng một monitor, thông thường không cần thêm **volatile** cho chính field đó. Nếu một số đường truy cập nằm ngoài monitor, cần thiết kế lại giao thức đồng bộ thay vì mặc định rằng **synchronized** ở một phương thức đã bảo vệ toàn bộ trạng thái.
+If a field is only accessed under the same monitor, it is normally unnecessary to add **volatile** to that field itself. If some access paths lie outside the monitor, redesign the synchronization protocol rather than assuming **synchronized** on one method protects the entire state.
 
-### Bảo vệ một invariant thay vì từng field riêng lẻ
+### Protecting an Invariant Rather Than Individual Fields
 
-Một invariant là điều kiện phải luôn đúng giữa nhiều field. Ví dụ, một hệ thống tồn kho có số lượng khả dụng và số lượng đã đặt:
+An invariant is a condition that must always hold across multiple fields. For example, an inventory system has available quantity and reserved quantity:
 
 ~~~java
 public class Inventory {
@@ -271,7 +271,7 @@ public class Inventory {
 
         synchronized (lock) {
             if (available < amount) {
-                throw new IllegalStateException("Không đủ hàng");
+                throw new IllegalStateException("Insufficient stock");
             }
 
             available -= amount;
@@ -293,23 +293,23 @@ public class Inventory {
 }
 ~~~
 
-Hai field **available** và **reserved** cùng mô tả trạng thái của một kho hàng. Việc chuyển số lượng từ khả dụng sang đã đặt phải diễn ra trong cùng vùng đồng bộ. Nếu khóa từng field riêng, một luồng khác có thể quan sát trạng thái trung gian không phù hợp với invariant.
+The two fields **available** and **reserved** together describe an inventory's state. Moving units from available to reserved must occur within the same synchronized region. If each field were locked separately, another thread could observe an intermediate state that violates the invariant.
 
-Hãy chọn phạm vi khóa đủ rộng để bảo vệ toàn bộ thay đổi cần được xem như một thao tác nguyên tử.
+Choose a lock scope wide enough to protect the entire change that needs to be treated as an atomic operation.
 
-## 5. Giảm tranh chấp bằng cách chọn đúng độ hạt khóa
+## 5. Reducing Contention by Choosing the Right Lock Granularity
 
-Một khóa duy nhất cho toàn bộ ứng dụng có thể đơn giản, nhưng dễ khiến nhiều luồng không liên quan phải chờ nhau. Ngược lại, chia quá nhiều khóa làm tăng độ phức tạp và nguy cơ deadlock.
+A single lock for an entire application may be simple, but easily forces unrelated threads to wait for each other. Conversely, splitting into too many locks increases complexity and deadlock risk.
 
-Có thể lựa chọn theo nguyên tắc:
+You can choose according to these principles:
 
-- Dùng một khóa cho một nhóm trạng thái cần duy trì invariant chung.
-- Dùng các khóa độc lập khi các nhóm trạng thái không phụ thuộc nhau.
-- Giữ vùng đồng bộ ngắn, chỉ bao gồm thao tác cần bảo vệ.
-- Tránh thực hiện I/O, gọi mạng, chờ tác vụ hoặc gọi callback bên ngoài khi đang giữ khóa.
-- Đánh giá hiệu năng bằng profiling và tải thực tế trước khi chia nhỏ khóa.
+- Use one lock for a group of states that must maintain a shared invariant.
+- Use independent locks when groups of states do not depend on one another.
+- Keep synchronized regions short, including only the operations that require protection.
+- Avoid performing I/O, network calls, waiting for tasks, or invoking external callbacks while holding a lock.
+- Evaluate performance via profiling and realistic load before splitting locks.
 
-Ví dụ, một đối tượng có hai nhóm dữ liệu độc lập:
+For example, an object with two independent groups of data:
 
 ~~~java
 public class UserSession {
@@ -333,57 +333,57 @@ public class UserSession {
 }
 ~~~
 
-Hai thao tác cập nhật độc lập có thể diễn ra đồng thời. Tuy nhiên, nếu có một thao tác cần đọc hoặc cập nhật cả hai nhóm dữ liệu trong cùng một invariant, thiết kế phải xác định một giao thức khóa kết hợp rõ ràng.
+The two independent update operations can proceed concurrently. However, if an operation needs to read or update both groups of data under a single invariant, the design must define a clear combined locking protocol.
 
-Không chia khóa chỉ để giảm thời gian chờ nếu chưa xác định được quan hệ giữa các field. Một khóa bảo vệ invariant thường dễ hiểu và an toàn hơn nhiều khóa nhỏ nhưng không có quy tắc phối hợp.
+Do not split locks solely to reduce wait time without first identifying the relationships between fields. One lock protecting an invariant is usually easier to understand and safer than many small locks without coordination rules.
 
-## 6. Tránh deadlock khi cần lấy nhiều khóa
+## 6. Avoiding Deadlocks When Multiple Locks Must Be Acquired
 
-Deadlock có thể xảy ra khi các luồng chờ khóa của nhau theo một chu trình.
+Deadlocks can occur when threads wait for each other's locks in a cycle.
 
-Ví dụ:
+For example:
 
 ~~~java
 synchronized (lockA) {
     synchronized (lockB) {
-        // Công việc
+        // Work
     }
 }
 ~~~
 
-Nếu luồng thứ nhất lấy **lockA** rồi chờ **lockB**, trong khi luồng thứ hai lấy **lockB** rồi chờ **lockA**, cả hai có thể chờ vô hạn.
+If the first thread acquires **lockA** and then waits for **lockB**, while the second thread acquires **lockB** and then waits for **lockA**, both may wait indefinitely.
 
-Cách quan trọng để giảm rủi ro là quy định một thứ tự lấy khóa nhất quán trong toàn bộ ứng dụng. Ví dụ, nếu hai tài khoản cần được khóa đồng thời khi chuyển tiền, hãy sắp xếp chúng theo một định danh duy nhất trước khi lấy khóa.
+An important way to reduce this risk is to establish a consistent lock acquisition order across the entire application. For example, if two accounts must be locked simultaneously during a funds transfer, sort them by a unique identifier before acquiring locks.
 
 ~~~java
-// Ý tưởng: luôn lấy khóa tài khoản có ID nhỏ hơn trước,
-// sau đó mới lấy khóa tài khoản có ID lớn hơn.
+// Idea: always acquire the lock for the account with the smaller ID first,
+// then acquire the lock for the account with the larger ID.
 ~~~
 
-Nếu hai tài nguyên không có thứ tự tự nhiên, có thể thiết kế một khóa điều phối chung hoặc dùng một cơ chế khóa khác có khả năng kiểm soát thứ tự và timeout. Không tự tạo thứ tự bằng cách dựa vào giá trị **hashCode()** vì hash code có thể trùng nhau và không phải định danh duy nhất.
+If two resources have no natural ordering, you can design a shared coordinating lock or use another locking mechanism that supports ordering and timeouts. Do not construct an ordering based on **hashCode()** values because hash codes can collide and are not unique identifiers.
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-1. Xác định thứ tự lấy khóa cho các tài nguyên có thể được khóa cùng lúc.
-2. Áp dụng cùng thứ tự trong mọi đường code.
-3. Không gọi code bên ngoài khi đang giữ nhiều khóa.
-4. Giữ vùng đồng bộ ngắn và tránh chờ một tác vụ khác đang cần khóa hiện tại.
-5. Khi cần timeout hoặc hủy thao tác chờ, cân nhắc **ReentrantLock**.
+1. Define a lock acquisition order for resources that may be locked simultaneously.
+2. Apply the same order in every code path.
+3. Do not call external code while holding multiple locks.
+4. Keep synchronized regions short and avoid waiting for another task that needs the currently held lock.
+5. When timeouts or cancellation of waiting is needed, consider **ReentrantLock**.
 
-## 7. Khi nào dùng synchronized và khi nào dùng API khác?
+## 7. When to Use synchronized and When to Use Other APIs?
 
-Khóa **private final Object** phù hợp với vùng tới hạn đơn giản, nơi các thao tác cần phối hợp trên một monitor. Java hiện đại còn có nhiều công cụ đồng bộ chuyên biệt.
+A **private final Object** lock is well suited for simple critical sections where operations need to coordinate on one monitor. Modern Java also provides specialized synchronization tools.
 
-| Nhu cầu | Giải pháp phù hợp |
+| Need | Suitable Solution |
 | --- | --- |
-| Bảo vệ một nhóm field có invariant chung | **synchronized** với khóa riêng |
-| Cần timeout, tryLock hoặc khả năng interrupt khi chờ khóa | **ReentrantLock** |
-| Cập nhật một giá trị số độc lập theo thao tác nguyên tử | **AtomicInteger**, **AtomicLong** |
-| Nhiều luồng ghi và đọc bộ đếm thống kê | **LongAdder** |
-| Trao đổi dữ liệu giữa các luồng | **BlockingQueue** |
-| Chờ một nhóm tác vụ hoàn thành | **CountDownLatch**, **Phaser** |
+| Protecting a group of fields with a shared invariant | **synchronized** with a private lock |
+| Needing timeout, tryLock, or interruptibility while waiting for a lock | **ReentrantLock** |
+| Updating an independent numeric value atomically | **AtomicInteger**, **AtomicLong** |
+| Many threads writing and reading statistical counters | **LongAdder** |
+| Exchanging data between threads | **BlockingQueue** |
+| Waiting for a group of tasks to finish | **CountDownLatch**, **Phaser** |
 
-Ví dụ với **ReentrantLock**:
+Example with **ReentrantLock**:
 
 ~~~java
 import java.util.concurrent.locks.ReentrantLock;
@@ -412,9 +412,9 @@ public class TaskCounter {
 }
 ~~~
 
-Khóa phải được giải phóng trong **finally**, kể cả khi code trong vùng tới hạn phát sinh exception.
+The lock must be released in **finally**, even if code in the critical section throws an exception.
 
-Nếu chỉ bảo vệ một biến số độc lập bằng thao tác tăng hoặc giảm nguyên tử, **AtomicInteger** có thể đơn giản hơn:
+If you only protect an independent numeric variable with atomic increment or decrement operations, **AtomicInteger** can be simpler:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -432,31 +432,31 @@ public class RequestCounter {
 }
 ~~~
 
-Không cần tạo thêm monitor riêng nếu một API nguyên tử đã đáp ứng đúng yêu cầu. Ngược lại, khi cần cập nhật nhiều field như một đơn vị nhất quán, một khóa chung thường phù hợp hơn việc dùng nhiều atomic variable riêng lẻ.
+There is no need to create an extra private monitor if an atomic API already meets the requirement. Conversely, when multiple fields must be updated as a consistent unit, a shared lock is usually better suited than using several separate atomic variables.
 
-## 8. Rà soát thiết kế khóa trong dự án
+## 8. Reviewing Lock Design in a Project
 
-Khi thiết kế một class có trạng thái dùng chung giữa các luồng, hãy kiểm tra các điểm sau:
+When designing a class with state shared across threads, check the following points:
 
-1. Xác định các field mutable cần bảo vệ và invariant giữa chúng.
-2. Xác định trạng thái thuộc từng instance hay dùng chung ở cấp lớp.
-3. Chọn **private final Object** hoặc **private static final Object** theo đúng phạm vi.
-4. Đảm bảo mọi thao tác đọc và ghi liên quan đều sử dụng cùng giao thức đồng bộ.
-5. Không công khai hoặc trả tham chiếu khóa cho code bên ngoài.
-6. Giữ vùng đồng bộ ngắn và tránh gọi I/O, mạng hoặc callback khi đang giữ khóa.
-7. Nếu phải lấy nhiều khóa, thiết lập thứ tự lấy khóa nhất quán.
-8. Chọn **ReentrantLock** hoặc API trong **java.util.concurrent** khi cần tính năng chuyên biệt.
-9. Kiểm thử các tình huống nhiều luồng truy cập đồng thời và đo hiệu năng trên tải đại diện.
+1. Identify mutable fields needing protection and the invariants among them.
+2. Determine whether the state belongs to each instance or is shared at the class level.
+3. Choose **private final Object** or **private static final Object** according to the proper scope.
+4. Ensure all related read and write operations use the same synchronization protocol.
+5. Do not expose or return lock references to external code.
+6. Keep synchronized regions short and avoid calling I/O, network, or callbacks while holding locks.
+7. If multiple locks must be acquired, establish a consistent lock acquisition order.
+8. Choose **ReentrantLock** or APIs in **java.util.concurrent** when specialized features are needed.
+9. Test concurrent multi-threaded scenarios and measure performance under representative load.
 
-Một thiết kế khóa tốt giúp người đọc nhận biết ngay trạng thái nào được bảo vệ, ai sở hữu khóa và các thao tác nào phải phối hợp với nhau.
+A good lock design lets readers immediately see which state is protected, who owns the lock, and which operations must coordinate with each other.
 
-## 9. Kết luận
+## 9. Conclusion
 
-**private final Object lock = new Object()** là cách đơn giản và đáng tin cậy để tạo monitor riêng cho trạng thái của một instance. Với dữ liệu static được chia sẻ giữa các instance, dùng **private static final Object** để mọi thao tác cần phối hợp lấy cùng monitor.
+**private final Object lock = new Object()** is a simple and reliable way to create a dedicated monitor for an instance's state. For static data shared among instances, use **private static final Object** so all operations requiring coordination acquire the same monitor.
 
-Giữ khóa private và final, đồng bộ nhất quán mọi thao tác đọc ghi, bảo vệ invariant trong cùng vùng tới hạn và quy định thứ tự lấy khóa khi cần nhiều monitor. Khi nhu cầu vượt quá khả năng của **synchronized**, hãy chọn **ReentrantLock**, atomic class hoặc các công cụ đồng thời phù hợp. Những nguyên tắc này giúp code Java dễ kiểm soát, dễ bảo trì và an toàn trong môi trường nhiều luồng.
+Keep locks private and final, consistently synchronize all reads and writes, protect invariants within the same critical section, and define a lock ordering when multiple monitors are needed. When requirements exceed what **synchronized** offers, choose **ReentrantLock**, atomic classes, or appropriate concurrency utilities. These principles help keep Java code controllable, maintainable, and safe in multi-threaded environments.
 
-## Tài liệu tham khảo
+## References
 
 - [JLS 27 — Synchronized Statements (Section 14.19)](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html#jls-14.19)
 - [JLS 27 — Happens-before Order (Section 17.4.5)](https://docs.oracle.com/javase/specs/jls/se27/html/jls-17.html#jls-17.4.5)
@@ -467,4 +467,3 @@ Giữ khóa private và final, đồng bộ nhất quán mọi thao tác đọc 
 - [BlockingQueue — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
 - [CountDownLatch — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
 - [Phaser — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Phaser.html)
-

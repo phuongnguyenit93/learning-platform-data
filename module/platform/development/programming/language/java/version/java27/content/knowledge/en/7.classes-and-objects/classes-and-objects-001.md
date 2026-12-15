@@ -1,20 +1,20 @@
-# Khai báo lớp, tạo đối tượng và truy cập thành viên
+# Class Declaration, Object Creation, and Member Access
 
-Trong Java 27, **lớp (class)** là cấu trúc dùng để định nghĩa một kiểu tham chiếu. Lớp mô tả dữ liệu mà đối tượng lưu giữ và các thao tác mà đối tượng cung cấp. **Đối tượng (object)** là một instance được tạo từ lớp trong khi chương trình chạy.
+In Java 27, a **class** is the construct used to define a reference type. A class describes the data an object holds and the operations the object provides. An **object** is an instance created from a class while the program is running.
 
-Để làm việc với lớp và đối tượng, cần nắm ba thao tác chính:
+To work with classes and objects, you need to understand three main operations:
 
-1. Khai báo lớp cùng các thành viên như field, constructor và method.
-2. Tạo đối tượng từ một lớp cụ thể bằng biểu thức khởi tạo đối tượng, thường dùng từ khóa **new**.
-3. Truy cập field hoặc gọi method thông qua tham chiếu đối tượng, đồng thời tuân thủ quy tắc truy cập của thành viên.
+1. Declaring a class along with members such as fields, constructors, and methods.
+2. Creating an object from a concrete class using an object creation expression, typically with the **new** keyword.
+3. Accessing fields or calling methods through an object reference while obeying member access rules.
 
-Bài viết tập trung vào cú pháp và hành vi lớp, đối tượng đang áp dụng trong Java 27, gồm cả cách phân biệt thành viên instance và thành viên static.
+This article focuses on the class and object syntax and behavior applicable in Java 27, including how to distinguish between instance members and static members.
 
-## 1. Lớp và đối tượng
+## 1. Classes and objects
 
-Một lớp có thể được xem là mô tả chung cho một nhóm đối tượng cùng kiểu. Ví dụ, lớp **Book** có thể mô tả thông tin một quyển sách như tiêu đề, tác giả và các thao tác hiển thị thông tin.
+A class can be viewed as a general description for a group of objects of the same type. For example, a **Book** class can describe information about a book such as its title, author, and operations to display that information.
 
-Mỗi đối tượng **Book** được tạo ra là một instance riêng. Các instance có thể có giá trị field khác nhau, nhưng cùng tuân theo cấu trúc và các method do lớp định nghĩa.
+Each **Book** object created is a separate instance. Instances may have different field values, yet they follow the same structure and methods defined by the class.
 
 ~~~java
 class Book {
@@ -27,7 +27,7 @@ class Book {
 }
 ~~~
 
-Lớp **Book** khai báo hai field là **title**, **author** và một method là **printDetails()**. Khi tạo hai đối tượng từ lớp này, mỗi đối tượng có trạng thái instance riêng.
+The **Book** class declares two fields, **title** and **author**, and one method, **printDetails()**. When creating two objects from this class, each object has its own instance state.
 
 ~~~java
 Book firstBook = new Book();
@@ -43,13 +43,13 @@ firstBook.printDetails();
 secondBook.printDetails();
 ~~~
 
-Hai đối tượng có thể gọi cùng một method, nhưng method làm việc với field của chính instance nhận lời gọi.
+Two objects can call the same method, and the method operates on the fields of the specific instance receiving the call.
 
-Trong mã ứng dụng thực tế, nên kiểm soát quyền truy cập field và bảo vệ trạng thái đối tượng bằng cách khai báo field **private**, sau đó cung cấp constructor và method phù hợp. Ví dụ ban đầu ở trên chỉ nhằm minh họa quan hệ giữa lớp và instance.
+In real-world application code, you should control field access and protect object state by declaring fields **private**, then providing appropriate constructors and methods. The initial example above is only meant to illustrate the relationship between a class and its instances.
 
-## 2. Cấu trúc khai báo lớp
+## 2. Class declaration structure
 
-Cú pháp cơ bản của một lớp:
+The basic syntax of a class:
 
 ~~~java
 [access-modifier] class ClassName {
@@ -60,14 +60,14 @@ Cú pháp cơ bản của một lớp:
 }
 ~~~
 
-Trong đó:
+Where:
 
-- **access-modifier** xác định phạm vi truy cập của lớp nếu lớp được khai báo ở cấp cao nhất hoặc bên trong một kiểu khác.
-- **class** là từ khóa khai báo lớp.
-- **ClassName** là tên lớp, thường dùng danh từ và viết theo PascalCase.
-- Phần thân lớp nằm giữa cặp dấu ngoặc nhọn và chứa các thành viên.
+- **access-modifier** determines the access scope of the class if it is declared at the top level or inside another type.
+- **class** is the keyword for declaring a class.
+- **ClassName** is the class name, usually a noun written in PascalCase.
+- The class body lies between the pair of curly braces and contains the members.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Product {
@@ -89,32 +89,32 @@ public class Product {
 }
 ~~~
 
-### Lớp cấp cao nhất và tên tệp
+### Top-level classes and file names
 
-Lớp cấp cao nhất (top-level class) được khai báo trực tiếp trong một compilation unit, không nằm bên trong lớp khác. Một lớp cấp cao nhất có thể được khai báo **public** hoặc không ghi modifier truy cập (package-private).
+A top-level class is declared directly within a compilation unit, not inside another class. A top-level class can be declared **public** or without an access modifier (package-private).
 
-Theo quy tắc tổ chức mã nguồn Java thông thường, nếu một compilation unit khai báo lớp cấp cao nhất **public**, tên tệp nguồn tương ứng phải trùng tên lớp đó và có phần mở rộng **.java**. Ví dụ, lớp **public class Product** được đặt trong tệp **Product.java**.
+According to standard Java source organization rules, if a compilation unit declares a **public** top-level class, the corresponding source file name must match that class name and have the **.java** extension. For example, **public class Product** is placed in the file **Product.java**.
 
-Một tệp nguồn có thể khai báo nhiều kiểu cấp cao nhất không public, nhưng mỗi kiểu vẫn phải có tên riêng trong package. Việc đặt mỗi lớp public trong tệp riêng giúp cấu trúc mã nguồn rõ ràng và dễ bảo trì.
+A source file may declare multiple non-public top-level types, but each type must still have a distinct name within the package. Placing each public class in its own file keeps the source code structure clear and easy to maintain.
 
-### Thành viên của lớp
+### Class members
 
-Các thành viên thường gặp gồm:
+Common members include:
 
-| Thành viên | Vai trò | Ví dụ |
+| Member | Role | Example |
 |---|---|---|
-| Field | Lưu trạng thái hoặc dữ liệu của lớp/đối tượng | **private String name;** |
-| Constructor | Thiết lập trạng thái ban đầu khi tạo instance | **Product(String name) { ... }** |
-| Instance method | Thực hiện thao tác trên một instance | **getName()** |
-| Static field | Lưu dữ liệu dùng chung ở cấp lớp | **static int productCount;** |
-| Static method | Thực hiện thao tác ở cấp lớp | **static int getProductCount()** |
-| Nested type | Khai báo kiểu nằm trong phạm vi một kiểu khác | **static class Builder { ... }** |
+| Field | Stores state or data of a class/object | **private String name;** |
+| Constructor | Sets initial state when creating an instance | **Product(String name) { ... }** |
+| Instance method | Performs an operation on an instance | **getName()** |
+| Static field | Stores shared data at the class level | **static int productCount;** |
+| Static method | Performs an operation at the class level | **static int getProductCount()** |
+| Nested type | Declares a type scoped within another type | **static class Builder { ... }** |
 
-Một lớp có thể có nhiều field, constructor và method. Các thành viên được truy cập theo phạm vi tên, modifier truy cập và ngữ cảnh gọi.
+A class can have multiple fields, constructors, and methods. Members are accessed according to name scope, access modifiers, and calling context.
 
-## 3. Field: dữ liệu của đối tượng và lớp
+## 3. Fields: object and class data
 
-Field được khai báo trong thân lớp, bên ngoài thân method và constructor. Field instance thuộc về từng đối tượng; mỗi instance có bản lưu trữ riêng. Field **static** thuộc về lớp và được dùng chung.
+Fields are declared inside the class body, outside method and constructor bodies. Instance fields belong to each individual object; each instance has its own storage copy. **static** fields belong to the class and are shared.
 
 ~~~java
 class User {
@@ -123,21 +123,21 @@ class User {
 }
 ~~~
 
-Nếu tạo hai đối tượng **User**, mỗi đối tượng có field **username** riêng. Ngược lại, **registeredUsers** là một field static duy nhất gắn với lớp **User**.
+If two **User** objects are created, each object has its own **username** field. Conversely, **registeredUsers** is a single static field associated with the **User** class.
 
-### Giá trị mặc định của field
+### Default values of fields
 
-Field được gán giá trị mặc định theo kiểu khi đối tượng hoặc lớp được khởi tạo:
+Fields are assigned default values based on their type when the object or class is initialized:
 
-| Kiểu field | Giá trị mặc định |
+| Field type | Default value |
 |---|---|
-| **byte**, **short**, **int**, **long** | Số 0 tương ứng |
-| **float**, **double** | 0.0 tương ứng |
-| **char** | Ký tự NUL (mã 0) |
+| **byte**, **short**, **int**, **long** | Corresponding 0 |
+| **float**, **double** | Corresponding 0.0 |
+| **char** | NUL character (code 0) |
 | **boolean** | **false** |
-| Kiểu tham chiếu | **null** |
+| Reference types | **null** |
 
-Ví dụ:
+Example:
 
 ~~~java
 class Defaults {
@@ -153,11 +153,11 @@ class Defaults {
 }
 ~~~
 
-Quy tắc này áp dụng cho field và phần tử mảng. Biến cục bộ trong method không tự nhận giá trị mặc định; nó phải được gán trước khi đọc theo quy tắc definite assignment.
+This rule applies to fields and array elements. Local variables in a method do not automatically receive a default value; they must be assigned before being read according to definite assignment rules.
 
-### Đóng gói trạng thái bằng private
+### Encapsulating state with private
 
-Field thường được khai báo **private** để mã bên ngoài không thể tùy ý thay đổi trạng thái của đối tượng:
+Fields are typically declared **private** so external code cannot arbitrarily modify the object's state:
 
 ~~~java
 class BankAccount {
@@ -183,13 +183,13 @@ class BankAccount {
 }
 ~~~
 
-Mã bên ngoài có thể gọi **deposit()** để thay đổi số dư thông qua quy tắc mà lớp cung cấp. Mã bên ngoài không thể truy cập trực tiếp **balanceInCents** vì field là **private**.
+External code can call **deposit()** to change the balance through the rules provided by the class. External code cannot directly access **balanceInCents** because the field is **private**.
 
-Đóng gói (encapsulation) giúp lớp kiểm soát cách trạng thái được đọc và thay đổi. Một method công khai có thể kiểm tra dữ liệu đầu vào, bảo đảm bất biến của đối tượng và thực hiện các thao tác cần thiết.
+Encapsulation helps a class control how state is read and modified. A public method can validate input data, enforce object invariants, and perform necessary operations.
 
-## 4. Constructor: khởi tạo đối tượng
+## 4. Constructors: initializing objects
 
-Constructor là thành viên đặc biệt được gọi khi tạo instance. Constructor có tên trùng với tên lớp và không khai báo kiểu trả về, kể cả **void**.
+A constructor is a special member invoked when creating an instance. A constructor has the exact same name as the class and declares no return type, not even **void**.
 
 ~~~java
 class Customer {
@@ -201,11 +201,11 @@ class Customer {
 }
 ~~~
 
-Khi thực hiện **new Customer("Lan")**, Java tạo instance và gọi constructor tương ứng. Constructor thiết lập trạng thái ban đầu cho đối tượng.
+When executing **new Customer("Lan")**, Java creates the instance and calls the corresponding constructor. The constructor establishes the initial state for the object.
 
-### Constructor không tham số
+### No-argument constructor
 
-Một lớp có thể khai báo constructor không tham số:
+A class can declare a constructor with no parameters:
 
 ~~~java
 class Session {
@@ -217,15 +217,15 @@ class Session {
 }
 ~~~
 
-Khi tạo đối tượng:
+When creating an object:
 
 ~~~java
 Session session = new Session();
 ~~~
 
-### Constructor có tham số
+### Parameterized constructor
 
-Constructor có thể nhận dữ liệu để thiết lập trạng thái:
+A constructor can accept data to set up state:
 
 ~~~java
 class Rectangle {
@@ -247,33 +247,33 @@ class Rectangle {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Rectangle rectangle = new Rectangle(4.0, 5.0);
 System.out.println(rectangle.area()); // 20.0
 ~~~
 
-Việc kiểm tra tham số trong constructor giúp đối tượng không được tạo với trạng thái không hợp lệ.
+Validating parameters in the constructor prevents an object from being created with an invalid state.
 
-### Constructor mặc định và constructor tự khai báo
+### Default constructor and explicitly declared constructors
 
-Nếu một lớp không khai báo constructor nào, trình biên dịch cung cấp một **default constructor** không tham số. Constructor mặc định này thực hiện khởi tạo theo quy tắc của Java và gọi constructor của lớp cha phù hợp.
+If a class declares no constructors at all, the compiler provides a parameterless **default constructor**. This default constructor performs initialization according to Java rules and invokes the appropriate superclass constructor.
 
 ~~~java
 class EmptyService {
-    // Không khai báo constructor.
-    // Trình biên dịch cung cấp default constructor.
+    // No constructor declared.
+    // The compiler provides a default constructor.
 }
 ~~~
 
-Có thể tạo instance bằng:
+You can create an instance with:
 
 ~~~java
 EmptyService service = new EmptyService();
 ~~~
 
-Nếu lớp đã khai báo ít nhất một constructor, trình biên dịch không tự sinh default constructor. Ví dụ:
+If a class has already declared at least one constructor, the compiler does not automatically generate a default constructor. Example:
 
 ~~~java
 class Customer {
@@ -285,13 +285,13 @@ class Customer {
 }
 ~~~
 
-Lời gọi **new Customer()** không hợp lệ vì lớp chỉ có constructor nhận một tham số. Nếu cần tạo đối tượng không tham số, hãy khai báo constructor đó một cách tường minh.
+Calling **new Customer()** is invalid because the class only has a constructor taking one parameter. If you need to create objects without arguments, declare that constructor explicitly.
 
-Cần phân biệt **default constructor** do trình biên dịch sinh ra với constructor không tham số do lập trình viên tự viết. Cả hai đều không nhận tham số, nhưng nguồn gốc và phần thân của chúng khác nhau.
+You should distinguish a compiler-generated **default constructor** from a developer-written no-argument constructor. Both take no parameters, but their origin and bodies differ.
 
-### Nạp chồng constructor
+### Constructor overloading
 
-Một lớp có thể khai báo nhiều constructor với danh sách tham số khác nhau (constructor overloading):
+A class can declare multiple constructors with different parameter lists (constructor overloading):
 
 ~~~java
 class UserProfile {
@@ -313,11 +313,11 @@ class UserProfile {
 }
 ~~~
 
-Constructor **UserProfile(String username)** gọi constructor khác trong cùng lớp bằng **this(...)**. Cách này giúp gom logic khởi tạo vào một nơi và tránh lặp mã.
+The constructor **UserProfile(String username)** invokes another constructor in the same class using **this(...)**. This approach consolidates initialization logic in one place and avoids code duplication.
 
-## 5. this: tham chiếu tới đối tượng hiện tại
+## 5. this: reference to the current object
 
-Trong một instance method hoặc constructor, **this** tham chiếu tới đối tượng hiện tại. Nó thường được dùng để phân biệt field với tham số hoặc biến cục bộ cùng tên.
+Inside an instance method or constructor, **this** refers to the current object. It is commonly used to distinguish fields from parameters or local variables with the same name.
 
 ~~~java
 class Employee {
@@ -333,9 +333,9 @@ class Employee {
 }
 ~~~
 
-Trong constructor, **name** ở vế phải là tham số, còn **this.name** ở vế trái là field của instance.
+In the constructor, **name** on the right-hand side is the parameter, while **this.name** on the left-hand side is the instance field.
 
-**this** cũng có thể được dùng để gọi method khác của cùng đối tượng:
+**this** can also be used to invoke another method on the same object:
 
 ~~~java
 class Printer {
@@ -349,7 +349,7 @@ class Printer {
 }
 ~~~
 
-Dùng **this(...)** trong constructor để gọi một constructor khác của cùng lớp:
+Use **this(...)** inside a constructor to call another constructor of the same class:
 
 ~~~java
 class Point {
@@ -367,43 +367,43 @@ class Point {
 }
 ~~~
 
-Một constructor chỉ có thể ủy quyền trực tiếp tới một constructor khác trong cùng lớp bằng **this(...)**. Không tạo chuỗi gọi constructor đệ quy, vì việc khởi tạo phải có điểm kết thúc.
+A constructor can delegate directly to at most one other constructor in the same class using **this(...)**. Do not create recursive constructor invocation chains, because initialization must terminate.
 
-Không thể dùng **this** trong ngữ cảnh static vì method hoặc initializer static không gắn với một instance cụ thể.
+You cannot use **this** in a static context because static methods or initializers are not associated with a specific instance.
 
-## 6. Tạo đối tượng bằng new
+## 6. Creating objects with new
 
-Biểu thức tạo đối tượng thông thường có dạng:
+A typical object creation expression has the form:
 
 ~~~java
 ClassName variableName = new ClassName(arguments);
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Customer customer = new Customer("Lan");
 ~~~
 
-Các thành phần:
+Components:
 
-- **Customer** ở bên trái là kiểu tham chiếu của biến.
-- **customer** là tên biến tham chiếu.
-- **new** yêu cầu tạo một instance mới.
-- **Customer("Lan")** chọn constructor phù hợp và truyền đối số vào.
+- **Customer** on the left is the reference type of the variable.
+- **customer** is the reference variable name.
+- **new** requests creating a new instance.
+- **Customer("Lan")** selects the matching constructor and passes the argument.
 
-Sau khi tạo thành công, biểu thức **new** cung cấp một tham chiếu tới đối tượng vừa tạo. Biến **customer** lưu tham chiếu đó để mã nguồn có thể truy cập instance.
+Upon successful creation, the **new** expression yields a reference to the newly created object. The variable **customer** stores that reference so code can access the instance.
 
-### Mỗi lần new tạo một instance mới
+### Each new creates a new instance
 
 ~~~java
 Customer first = new Customer("Lan");
 Customer second = new Customer("Lan");
 ~~~
 
-Hai biểu thức **new** tạo hai instance độc lập, dù đối số truyền vào giống nhau. Phép so sánh **==** giữa hai biến tham chiếu kiểm tra chúng có trỏ tới cùng một đối tượng hay không; nó không so sánh nội dung các field.
+Two **new** expressions create two independent instances, even if the passed arguments are identical. The **==** comparison between two reference variables checks whether they point to the same object; it does not compare field contents.
 
-### Nhiều biến tham chiếu có thể cùng trỏ tới một đối tượng
+### Multiple reference variables can point to the same object
 
 ~~~java
 Customer first = new Customer("Lan");
@@ -412,26 +412,26 @@ Customer alias = first;
 System.out.println(first == alias); // true
 ~~~
 
-Phép gán **alias = first** sao chép giá trị tham chiếu. Nó không tạo một instance mới và cũng không sao chép toàn bộ trạng thái đối tượng.
+The assignment **alias = first** copies the reference value. It does not create a new instance and does not copy the object's entire state.
 
-Nếu đối tượng có trạng thái thay đổi được, việc thay đổi thông qua một tham chiếu sẽ được nhìn thấy khi truy cập cùng đối tượng qua tham chiếu còn lại. Đây là lý do cần hiểu rõ sự khác nhau giữa biến tham chiếu và đối tượng được tham chiếu.
+If an object has mutable state, changes made through one reference will be visible when accessing the same object through the other reference. This is why it is important to clearly understand the difference between a reference variable and the referenced object.
 
-### Tham chiếu null
+### Null references
 
-Một biến tham chiếu có thể nhận giá trị **null**, nghĩa là hiện tại nó không tham chiếu tới đối tượng nào:
+A reference variable can hold the value **null**, meaning it currently refers to no object:
 
 ~~~java
 Customer customer = null;
 ~~~
 
-Không thể gọi instance method hoặc truy cập instance field thông qua tham chiếu **null**. Thao tác đó gây **NullPointerException** khi được thực thi:
+You cannot invoke an instance method or access an instance field through a **null** reference. That operation throws a **NullPointerException** at runtime:
 
 ~~~java
 Customer customer = null;
-// customer.getName(); // Ném NullPointerException khi thực thi
+// customer.getName(); // Throws NullPointerException at runtime
 ~~~
 
-Nếu tham chiếu có thể là **null**, hãy kiểm tra trước khi truy cập hoặc thiết kế API để tránh truyền giá trị null ngoài ý muốn. Có thể dùng **Objects.requireNonNull()** ở ranh giới phù hợp để kiểm tra đầu vào bắt buộc:
+If a reference may be **null**, check before accessing it or design the API to prevent unintended null values. You can use **Objects.requireNonNull()** at appropriate boundaries to validate required inputs:
 
 ~~~java
 import java.util.Objects;
@@ -444,16 +444,16 @@ class GreetingService {
 }
 ~~~
 
-## 7. Truy cập field và gọi method
+## 7. Accessing fields and calling methods
 
-Sau khi có tham chiếu tới đối tượng, dùng toán tử dấu chấm (**.**) để truy cập thành viên được phép:
+Once you have a reference to an object, use the dot operator (**.**) to access permitted members:
 
 ~~~java
 reference.fieldName
 reference.methodName(arguments)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 class Lamp {
@@ -474,11 +474,11 @@ deskLamp.turnOn();
 System.out.println(deskLamp.isOn()); // true
 ~~~
 
-Trong ví dụ, **deskLamp.turnOn()** gọi instance method trên đối tượng được tham chiếu bởi **deskLamp**. Field **on** là private nên mã bên ngoài lớp không thể viết **deskLamp.on**; trạng thái được truy cập thông qua method công khai.
+In the example, **deskLamp.turnOn()** calls an instance method on the object referenced by **deskLamp**. Because field **on** is private, code outside the class cannot write **deskLamp.on**; state is accessed through public methods.
 
-### Truy cập thành viên instance
+### Accessing instance members
 
-Instance field và instance method cần một đối tượng cụ thể để xác định trạng thái hoặc hành vi đang thao tác:
+Instance fields and instance methods require a concrete object to determine which state or behavior is being operated on:
 
 ~~~java
 Lamp firstLamp = new Lamp();
@@ -490,11 +490,11 @@ System.out.println(firstLamp.isOn());  // true
 System.out.println(secondLamp.isOn()); // false
 ~~~
 
-Hai đối tượng có trạng thái riêng. Gọi **turnOn()** trên **firstLamp** không làm thay đổi **secondLamp**.
+The two objects have independent state. Calling **turnOn()** on **firstLamp** does not affect **secondLamp**.
 
-### Truy cập thành viên static
+### Accessing static members
 
-Thành viên **static** thuộc về lớp. Nên truy cập chúng bằng tên lớp thay vì thông qua một instance:
+**static** members belong to the class. They should be accessed using the class name rather than through an instance:
 
 ~~~java
 class IdGenerator {
@@ -509,9 +509,9 @@ int firstId = IdGenerator.next();
 int secondId = IdGenerator.next();
 ~~~
 
-**nextId** được chia sẻ bởi các lời gọi static method của lớp **IdGenerator**. Không cần tạo đối tượng **IdGenerator** để gọi **next()**.
+**nextId** is shared across calls to the static method of class **IdGenerator**. No **IdGenerator** object needs to be created to call **next()**.
 
-Một static method không thể truy cập trực tiếp instance field hoặc gọi instance method nếu chưa có tham chiếu tới một đối tượng cụ thể. Nó có thể nhận một tham chiếu làm tham số rồi thao tác trên đối tượng đó.
+A static method cannot directly access instance fields or call instance methods without a reference to a concrete object. It can accept a reference as a parameter and then operate on that object.
 
 ~~~java
 class User {
@@ -527,20 +527,20 @@ class User {
 }
 ~~~
 
-Trong **printName()**, mã truy cập field thông qua tham chiếu **user**. Nếu **user** là null, thao tác truy cập sẽ gây NullPointerException.
+In **printName()**, the code accesses the field through the **user** reference. If **user** is null, the access will throw a NullPointerException.
 
-## 8. Modifier truy cập của lớp và thành viên
+## 8. Access modifiers for classes and members
 
-Modifier truy cập quyết định mã nguồn nào được phép sử dụng lớp hoặc thành viên. Bốn mức truy cập phổ biến là:
+Access modifiers determine which code is permitted to use a class or member. The four common access levels are:
 
-| Modifier | Phạm vi truy cập |
+| Modifier | Access scope |
 |---|---|
-| **public** | Có thể truy cập từ mã nguồn được phép nhìn thấy kiểu/thành viên theo package và module |
-| **protected** | Truy cập trong cùng package và trong các lớp con theo quy tắc protected |
-| Không ghi modifier (package-private) | Chỉ truy cập từ các kiểu trong cùng package |
-| **private** | Chỉ truy cập trong phạm vi thân lớp hoặc kiểu khai báo thành viên theo quy tắc private của Java |
+| **public** | Accessible from code permitted to see the type/member according to package and module rules |
+| **protected** | Accessible within the same package and in subclasses according to protected rules |
+| No modifier (package-private) | Accessible only from types in the same package |
+| **private** | Accessible only within the body of the class or declaring type according to Java's private rules |
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.catalog;
@@ -553,27 +553,27 @@ public class Product {
 }
 ~~~
 
-Một lớp khác trong cùng package có thể truy cập các thành viên package-private và protected theo quy tắc của Java. Lớp nằm ngoài package không thể truy cập **internalLabel** chỉ bằng cách tạo đối tượng **Product**. Thành viên **private** không được truy cập trực tiếp từ lớp bên ngoài.
+Another class in the same package can access package-private and protected members according to Java rules. A class outside the package cannot access **internalLabel** simply by creating a **Product** object. **private** members cannot be accessed directly from external classes.
 
-Với lớp cấp cao nhất, chỉ dùng **public** hoặc package-private. Các lớp lồng bên trong có thể dùng những modifier truy cập phù hợp với vị trí khai báo.
+For top-level classes, only **public** or package-private can be used. Nested classes inside another type can use the access modifiers appropriate for their declaration site.
 
-### Thiết kế quyền truy cập hợp lý
+### Designing appropriate access control
 
-Một thiết kế phổ biến là:
+A common design practice is:
 
-- Khai báo lớp **public** khi nó là kiểu được các package khác sử dụng.
-- Giữ field ở mức **private** để bảo vệ trạng thái.
-- Chỉ mở method hoặc constructor **public** khi đó là một phần API cần cung cấp.
-- Dùng package-private cho chi tiết triển khai chỉ cần chia sẻ giữa các lớp trong cùng package.
-- Dùng **protected** khi thiết kế thực sự cần điểm mở rộng cho lớp con hoặc mã cùng package.
+- Declare a class **public** when it is a type used by other packages.
+- Keep fields **private** to protect state.
+- Only make methods or constructors **public** when they are part of the API to be exposed.
+- Use package-private for implementation details that only need to be shared among classes in the same package.
+- Use **protected** when the design genuinely needs extension points for subclasses or code in the same package.
 
-Không nên công khai mọi field chỉ để mã bên ngoài dễ thao tác. API của lớp nên cung cấp các hành động có ý nghĩa và kiểm soát dữ liệu hợp lệ.
+Do not make every field public just for convenience of external code. A class's API should provide meaningful actions and validate data properly.
 
-## 9. Ví dụ tổng hợp: khai báo lớp, tạo và sử dụng đối tượng
+## 9. Comprehensive example: declaring a class, creating and using objects
 
-Ví dụ sau kết hợp field private, constructor, method instance, static field, static method, tạo đối tượng và truy cập thành viên.
+The following example combines private fields, a constructor, instance methods, a static field, a static method, object creation, and member access.
 
-Tệp **Book.java**:
+File **Book.java**:
 
 ~~~java
 import java.util.Objects;
@@ -607,7 +607,7 @@ public class Book {
 }
 ~~~
 
-Tệp **BookDemo.java**:
+File **BookDemo.java**:
 
 ~~~java
 public class BookDemo {
@@ -628,7 +628,7 @@ public class BookDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Effective Java - Joshua Bloch
@@ -639,41 +639,41 @@ true
 false
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Book** là lớp mô tả cấu trúc của một quyển sách.
-- **title** và **author** là instance field private final, được thiết lập trong constructor.
-- **createdCount** là static field dùng chung cho tất cả instance **Book**.
-- Constructor nhận hai tham số, kiểm tra chúng không null và thiết lập field bằng **this**.
-- **getTitle()**, **getAuthor()** và **printDetails()** là instance method, được gọi qua tham chiếu đối tượng.
-- **getCreatedCount()** là static method, được gọi bằng tên lớp **Book**.
-- **alias** nhận cùng tham chiếu với **first**, nên **first == alias** là true. **second** được tạo bằng một biểu thức **new** khác nên là instance khác.
+- **Book** is the class describing the structure of a book.
+- **title** and **author** are private final instance fields, set in the constructor.
+- **createdCount** is a static field shared by all **Book** instances.
+- The constructor takes two parameters, checks that they are non-null, and sets the fields using **this**.
+- **getTitle()**, **getAuthor()**, and **printDetails()** are instance methods, called via an object reference.
+- **getCreatedCount()** is a static method, called using the class name **Book**.
+- **alias** receives the same reference as **first**, so **first == alias** is true. **second** is created by another **new** expression, so it is a different instance.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không thể tạo đối tượng bằng **new ClassName()** | Lớp không có constructor phù hợp, hoặc là lớp abstract | Khai báo constructor phù hợp hoặc tạo instance của lớp concrete |
-| Gọi constructor như method và khai báo kiểu trả về | Constructor không có kiểu trả về và phải trùng tên lớp | Bỏ kiểu trả về, dùng đúng tên lớp |
-| Gọi instance method từ ngữ cảnh static mà không có đối tượng | Instance method cần một instance cụ thể | Tạo hoặc nhận tham chiếu đối tượng rồi gọi method qua tham chiếu |
-| Truy cập field private từ lớp bên ngoài | Modifier **private** giới hạn quyền truy cập | Cung cấp method phù hợp để đọc hoặc thay đổi trạng thái |
-| Gặp NullPointerException | Tham chiếu đang có giá trị **null** khi truy cập thành viên | Kiểm tra null hoặc bảo đảm tham chiếu được khởi tạo hợp lệ |
-| Hai biến thay đổi cùng một đối tượng ngoài dự kiến | Hai biến lưu cùng một tham chiếu | Xác định rõ việc chia sẻ đối tượng; tạo instance mới nếu cần đối tượng riêng |
-| Gọi **new ClassName()** nhưng không có constructor không tham số | Lớp đã khai báo constructor khác nên không có default constructor tự sinh | Tự khai báo constructor không tham số nếu API cần nó |
-| Truy cập thành viên static thông qua đối tượng | Nhầm thành viên cấp lớp với thành viên instance | Gọi bằng tên lớp để thể hiện rõ ngữ nghĩa |
+| Cannot create an object with **new ClassName()** | The class lacks a matching constructor, or it is an abstract class | Declare a matching constructor or instantiate a concrete class |
+| Writing a constructor like a method with a return type | Constructors have no return type and must match the class name | Remove the return type and use the exact class name |
+| Calling an instance method from a static context without an object | Instance methods require a specific instance | Create or receive an object reference and call the method on it |
+| Accessing a private field from an external class | The **private** modifier restricts access | Provide appropriate methods to read or modify state |
+| Encountering NullPointerException | The reference holds **null** when accessing a member | Check for null or ensure the reference is properly initialized |
+| Two variables unexpectedly modify the same object | Both variables hold the same reference | Clarify object sharing; create a new instance if separate objects are needed |
+| Calling **new ClassName()** when no no-arg constructor exists | The class already declared another constructor, so no default constructor is generated | Explicitly declare a no-arg constructor if the API needs it |
+| Accessing a static member through an object | Confusing class-level members with instance members | Call using the class name to clearly express semantics |
 
-## 11. Nguyên tắc thực hành
+## 11. Best practices
 
-Khi thiết kế và sử dụng lớp, nên ghi nhớ:
+When designing and using classes, keep in mind:
 
-- Mỗi lớp nên mô tả một khái niệm hoặc trách nhiệm có ý nghĩa trong chương trình.
-- Dùng tên lớp là danh từ, tên method là động từ hoặc cụm động từ để mã dễ đọc.
-- Khai báo field **private** và chỉ cung cấp thao tác truy cập cần thiết.
-- Dùng constructor để thiết lập trạng thái hợp lệ ngay khi tạo instance.
-- Dùng **final** cho field không cần gán lại sau khởi tạo.
-- Phân biệt instance member với static member và chọn cách gọi tương ứng.
-- Kiểm tra các tham chiếu có thể null trước khi gọi method hoặc truy cập field.
-- Không nhầm phép gán tham chiếu với việc tạo hoặc sao chép đối tượng.
-- Tạo API công khai nhỏ, rõ nghĩa và giữ các chi tiết triển khai ở phạm vi package hoặc private khi phù hợp.
+- Each class should represent a meaningful concept or responsibility in the program.
+- Use nouns for class names and verbs or verb phrases for method names to make code readable.
+- Declare fields **private** and expose only necessary access operations.
+- Use constructors to establish valid state as soon as an instance is created.
+- Use **final** for fields that do not need reassignment after initialization.
+- Distinguish instance members from static members and choose the corresponding invocation style.
+- Check potentially null references before calling methods or accessing fields.
+- Do not confuse reference assignment with creating or copying an object.
+- Keep the public API small and clear, and keep implementation details package-private or private where appropriate.
 
-Khi đọc mã Java 27, hãy nhận diện lớp nào định nghĩa kiểu, constructor nào được gọi, biến nào đang giữ tham chiếu tới instance và thành viên nào được phép truy cập. Nắm rõ các điểm này giúp tạo đối tượng đúng cách, sử dụng trạng thái có kiểm soát và tổ chức chương trình theo mô hình hướng đối tượng của Java.
+When reading Java 27 code, identify which class defines the type, which constructor is invoked, which variables hold references to instances, and which members are accessible. Mastering these points helps you create objects properly, manage state safely, and structure programs according to Java's object-oriented model.

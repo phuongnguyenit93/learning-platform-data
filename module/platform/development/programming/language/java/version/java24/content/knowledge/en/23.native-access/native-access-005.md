@@ -1,62 +1,62 @@
-# Enable-Native-Access trong manifest và giới hạn áp dụng khi chạy JAR
+# Enable-Native-Access in Manifest and Applicability Limits When Running JARs
 
-> **Cập nhật 29/11/2026.** Từ **JDK 24**, [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) thống nhất chính sách *native access* giữa JNI và các thao tác bị hạn chế (*restricted methods*) của Foreign Function & Memory API (FFM). Trong **JDK 25 LTS và JDK 27**, Java launcher vẫn hỗ trợ **`Enable-Native-Access: ALL-UNNAMED`** ở **main section** của manifest một **executable JAR**, nhưng **chỉ khi JAR được chạy bằng `java -jar`**. Đây không phải API preview, không yêu cầu `--enable-preview`. Mặc định hiện hành đối với native access chưa cấp phép là **`warn`**, trong khi một bản JDK tương lai dự kiến mặc định **`deny`**; hãy kiểm thử `--illegal-native-access=deny` ngay từ bây giờ. Không dùng cơ chế bật cảnh báo cũ hoặc cách lách hạn chế làm hướng dẫn chính.
+> **Updated 29/11/2026.** Since **JDK 24**, [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) unifies the *native access* policy between JNI and the restricted operations (*restricted methods*) of the Foreign Function & Memory API (FFM). In **JDK 25 LTS and JDK 27**, the Java launcher continues to support **`Enable-Native-Access: ALL-UNNAMED`** in the **main section** of an **executable JAR** manifest, **but only when the JAR is run with `java -jar`**. This is not a preview API and does not require `--enable-preview`. The current default for ungranted native access is **`warn`**, while a future JDK release is expected to default to **`deny`**; test with `--illegal-native-access=deny` starting now. Do not use legacy warning-enabling flags or restriction bypasses as primary guidance.
 
-## 1. Đề bài: vì sao một JAR chạy có cảnh báo native access?
+## 1. Problem statement: why does a running JAR emit a native access warning?
 
-Một thư viện Java có thể cần tương tác mã C/C++ hoặc vùng nhớ ngoài JVM qua:
+A Java library may need to interact with C/C++ code or off-JVM memory via:
 
-- **JNI** (*Java Native Interface*): nạp thư viện bằng `System.loadLibrary`, `System.load`, các API tương ứng trong `Runtime` hoặc liên kết những phương thức khai báo `native`.
-- **FFM API** chính thức từ Java 22 ([JEP 454](https://openjdk.org/jeps/454)): tạo downcall/upcall, nạp thư viện native bằng `SymbolLookup.libraryLookup`, hoặc dùng một số thao tác `MemorySegment` bị đánh dấu restricted.
-- **Thư viện phụ thuộc gián tiếp**: database driver, framework multimedia, machine learning, compression, cryptography provider hay thiết bị phần cứng có thể gọi JNI/FFM bên dưới dù ứng dụng không tự viết `native`.
+- **JNI** (*Java Native Interface*): loading libraries via `System.loadLibrary`, `System.load`, their corresponding `Runtime` APIs, or linking methods declared `native`.
+- **FFM API**, standardized in Java 22 ([JEP 454](https://openjdk.org/jeps/454)): creating downcalls/upcalls, loading native libraries via `SymbolLookup.libraryLookup`, or using certain `MemorySegment` operations marked restricted.
+- **Transitive dependencies**: database drivers, multimedia frameworks, machine learning, compression, cryptography providers, or hardware devices may invoke JNI/FFM underneath even if the application writes no `native` code itself.
 
-Vì JVM **không thể bảo đảm tính an toàn** của mọi native ABI, pointer, memory layout và hàm từ thư viện ngoài, ứng dụng phải **cấp quyền có chủ đích** cho phần mã thực sự cần native access. Thiếu cấp phép, HotSpot hiện có thể **cảnh báo**; với `--illegal-native-access=deny`, JVM **từ chối thao tác** và ném `IllegalCallerException`.
+Because the JVM **cannot guarantee the safety** of arbitrary native ABIs, pointers, memory layouts, and external library functions, the application must **intentionally grant permission** to the code that genuinely needs native access. Without a grant, HotSpot currently **warns** by default; with `--illegal-native-access=deny`, the JVM **rejects the operation** and throws `IllegalCallerException`.
 
-Trường hợp phổ biến: nhà phát triển đóng gói ứng dụng thành một file `app.jar` chạy bằng `java -jar app.jar`, muốn người vận hành **không phải thêm** `--enable-native-access=ALL-UNNAMED` vào từng lệnh. Thuộc tính manifest có thể làm điều đó, **nhưng phạm vi áp dụng khác hẳn** việc khai báo tùy ý tên module.
+Common scenario: developers package an application into `app.jar` launched via `java -jar app.jar` and want operators **not to have to append** `--enable-native-access=ALL-UNNAMED` to every command. The manifest attribute can accomplish that, **but its applicability scope is very different** from declaring arbitrary module names.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu ý nghĩa của `Enable-Native-Access: ALL-UNNAMED` trong **`META-INF/MANIFEST.MF`**.
-2. Đóng gói một **executable JAR** với thuộc tính đó và kiểm tra quyền bằng `Module.isNativeAccessEnabled()`.
-3. Phân biệt kết quả khi chạy **`java -jar`**, **`java -cp`** và **`java --module-path ... --module ...`**.
-4. Biết giới hạn **chỉ được dùng `ALL-UNNAMED`** trong manifest; named modules phải được cấp quyền bằng cơ chế khác.
-5. Kiểm tra **`--illegal-native-access=warn/deny`** để chuẩn bị cho chính sách integrity-by-default tương lai.
-6. Hiểu phạm vi rủi ro khi cấp quyền cho **tất cả classpath**, cách đóng gói, vận hành, kiểm thử và khi nào nên chuyển sang **named modules**.
+1. Understand the meaning of `Enable-Native-Access: ALL-UNNAMED` in **`META-INF/MANIFEST.MF`**.
+2. Package an **executable JAR** with that attribute and verify permission using `Module.isNativeAccessEnabled()`.
+3. Distinguish the results when running **`java -jar`**, **`java -cp`**, and **`java --module-path ... --module ...`**.
+4. Know the restriction that **only `ALL-UNNAMED` can be used** in the manifest; named modules must be granted permission through other mechanisms.
+5. Check **`--illegal-native-access=warn/deny`** to prepare for the future integrity-by-default policy.
+6. Understand the risk scope of granting permission to **the entire classpath**, how to package, operate, test, and when to migrate to **named modules**.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three concepts to distinguish
 
-### 2.1. Native access là quyền gì?
+### 2.1. What permission is native access?
 
-**Native access** là khả năng thực hiện các thao tác mà JVM không chứng minh được là an toàn, chẳng hạn:
+**Native access** is the ability to perform operations that the JVM cannot prove safe, such as:
 
-- Nạp/liên kết JNI library, gắn mã Java vào implementation có `native`.
-- Gọi một **restricted FFM method** như `MemorySegment.reinterpret(long)`, `Linker.downcallHandle(...)`, `Linker.upcallStub(...)` hoặc `SymbolLookup.libraryLookup(...)`.
-- Cho phép caller module thao tác ở ranh giới native theo chính sách của JVM.
+- Loading/linking a JNI library, binding Java code to a `native` implementation.
+- Calling a **restricted FFM method** such as `MemorySegment.reinterpret(long)`, `Linker.downcallHandle(...)`, `Linker.upcallStub(...)`, or `SymbolLookup.libraryLookup(...)`.
+- Allowing the caller module to operate across the native boundary per JVM policy.
 
-**Không phải mọi lệnh đụng đến dữ liệu off-heap đều bị restricted.** Ví dụ `Arena.ofConfined()` và cấp phát segment theo layout có kiểm tra không tự động đòi native-access permission. Ngược lại, `Linker.nativeLinker()` **đơn lẻ không phải restricted method** trên JDK 25/27; chỉ gọi nó để thử native access có thể tạo ra một bài test **sai** vì không đi qua thao tác bị kiểm soát. Ví dụ ở mục 5 cố ý dùng **`MemorySegment.reinterpret(...)`** để kiểm tra một restricted method thật.
+**Not every command touching off-heap data is restricted.** For example, `Arena.ofConfined()` and checked layout segment allocation do not automatically require native-access permission. Conversely, `Linker.nativeLinker()` **alone is not a restricted method** on JDK 25/27; calling only it to test native access can produce a **false-negative/invalid** test because it does not cross a controlled operation. The example in section 5 intentionally uses **`MemorySegment.reinterpret(...)`** to test a real restricted method.
 
-Native access permission **không** có nghĩa ứng dụng được phép sửa Java runtime không giới hạn hoặc thoát khỏi cơ chế kiểm tra bảo mật khác. Nó chỉ là **sự thừa nhận rủi ro** đối với các thao tác có thể làm hỏng memory safety; mã native vẫn có khả năng gây JVM crash, memory corruption hoặc data leak nếu dùng sai.
+Native access permission **does not** mean the application can modify the Java runtime unrestrictedly or bypass other security checks. It is solely **an acknowledgment of risk** for operations capable of breaking memory safety; native code can still cause JVM crashes, memory corruption, or data leaks if misused.
 
-### 2.2. Module nào “sở hữu” mã đang gọi?
+### 2.2. Which module "owns" the calling code?
 
-Java phân biệt:
+Java distinguishes:
 
-| Loại mã | Nơi thường đặt | Module của class | Quyền cần bật |
+| Code category | Typical placement | Class's module | Permission to enable |
 |---|---|---|---|
-| **Classpath code** | `-cp libs/*:out` hoặc `java -jar app.jar` | **Unnamed module** của class loader | `ALL-UNNAMED` |
-| **Explicit named module** | Modular JAR trên `--module-path`, chạy bằng `-m` | Ví dụ `com.example.nativebridge` | Tên module **`com.example.nativebridge`** |
-| **Automatic module** | Non-modular JAR nằm trên module path | Có tên module từ `Automatic-Module-Name` hoặc tên file | **Tên automatic module** thực tế, không phải `ALL-UNNAMED` |
-| **Native library ở OS** | `.so` / `.dll` / `.dylib` | Không phải Java module | Được nạp/gọi thông qua **Java caller module** có quyền thích hợp; vẫn cần library tồn tại và ABI đúng |
+| **Classpath code** | `-cp libs/*:out` or `java -jar app.jar` | **Unnamed module** of the class loader | `ALL-UNNAMED` |
+| **Explicit named module** | Modular JAR on `--module-path`, launched with `-m` | E.g., `com.example.nativebridge` | Module name **`com.example.nativebridge`** |
+| **Automatic module** | Non-modular JAR placed on the module path | Module name from `Automatic-Module-Name` or filename | Actual **automatic module name**, not `ALL-UNNAMED` |
+| **OS native library** | `.so` / `.dll` / `.dylib` | Not a Java module | Loaded/called through an appropriately granted **Java caller module**; still requires the library to exist and match the ABI |
 
-Một JAR có `module-info.class` **nhưng được đưa lên classpath** thì các class trong JAR vẫn thuộc **unnamed module**. Ngược lại, một **plain JAR** đưa lên module path có thể thành **automatic named module**. Vì vậy **không** suy quyền native access chỉ từ việc file có đuôi `.jar` hay có descriptor: phải xem **cách khởi động**.
+A JAR containing `module-info.class` **placed on the classpath** still places its classes in the **unnamed module**. Conversely, a **plain JAR** placed on the module path can become an **automatic named module**. Therefore, **do not** infer native access permissions merely from a `.jar` extension or the presence of a descriptor: inspect **how the application is launched**.
 
-### 2.3. Manifest là gì?
+### 2.3. What is a manifest?
 
-JAR là archive ZIP chứa bytecode, resources và có thể có `META-INF/MANIFEST.MF`. Manifest gồm **main section** chứa các cặp `Name: Value`, và các section riêng cho từng entry.
+A JAR is a ZIP archive containing bytecode, resources, and optionally `META-INF/MANIFEST.MF`. A manifest consists of a **main section** holding `Name: Value` pairs, plus individual per-entry sections.
 
-**Ví dụ manifest của executable JAR:**
+**Example manifest for an executable JAR:**
 
 ```text
 Manifest-Version: 1.0
@@ -65,41 +65,41 @@ Enable-Native-Access: ALL-UNNAMED
 
 ```
 
-**Ba dòng đều có vai trò riêng:**
+**All three lines have distinct roles:**
 
-- `Manifest-Version: 1.0`: khai báo manifest format.
-- `Main-Class: NativeManifestProbe`: định nghĩa class có `main` để `java -jar` khởi chạy.
-- `Enable-Native-Access: ALL-UNNAMED`: yêu cầu launcher cấp native access cho **tất cả unnamed modules**.
+- `Manifest-Version: 1.0`: declares the manifest format.
+- `Main-Class: NativeManifestProbe`: defines the class with `main` for `java -jar` to launch.
+- `Enable-Native-Access: ALL-UNNAMED`: instructs the launcher to grant native access to **all unnamed modules**.
 
-Dòng trống cuối cùng kết thúc **main section**; manifest sử dụng các dòng UTF-8 theo JAR specification. Đặt attribute ở **main section**, không đặt vào một `Name: some/file.class` entry, cũng không đặt trong file cấu hình ứng dụng tùy ý rồi kỳ vọng launcher đọc.
+The trailing blank line terminates the **main section**; manifests use UTF-8 lines per the JAR specification. Place the attribute in the **main section**, not under a `Name: some/file.class` entry, and not in an arbitrary application config file expecting the launcher to read it.
 
-## 3. Hợp đồng chính xác của `Enable-Native-Access`
+## 3. Exact contract of `Enable-Native-Access`
 
-Theo [Oracle JAR File Specification, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html) và [JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jar/jar.html):
+According to the [Oracle JAR File Specification, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html) and [JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jar/jar.html):
 
-> Thuộc tính này cấp native access cho **toàn bộ mã trên classpath**, bao gồm code trong executable JAR; **giá trị được hỗ trợ duy nhất là `ALL-UNNAMED`**.
+> This attribute grants native access to **all code on the classpath**, including code in the executable JAR; **the only supported value is `ALL-UNNAMED`**.
 
-Quan trọng hơn, manifest attribute thuộc nhóm **tùy chọn riêng của Java launcher cho executable JAR**, chỉ được hiểu khi **`java -jar x.jar`**. Đây là công cụ tiện triển khai, **không** phải cách thư viện có thể tự cấp quyền cho chính mình ở mọi môi trường.
+More importantly, this manifest attribute belongs to the **Java launcher's executable JAR options**, honored only when running **`java -jar x.jar`**. It is a deployment convenience, **not** a way for a library to grant itself permissions in every environment.
 
-| Cách chạy | Launcher có áp dụng attribute trong manifest của `app.jar`? | Phạm vi khi được áp dụng |
+| How it is run | Does the launcher apply the manifest attribute of `app.jar`? | Scope when applied |
 |---|---|---|
-| `java -jar app.jar` | **Có**, nếu là executable JAR và main attribute hợp lệ. | Tất cả **unnamed modules / code trên classpath** trong JVM process đó. |
-| `java --illegal-native-access=deny -jar app.jar` | **Có**. | Unnamed modules đã được cấp quyền; `deny` vẫn áp dụng cho module khác chưa được phép. |
-| `java -cp app.jar MainClass` | **Không**, dù JAR có `Main-Class` và `Enable-Native-Access`. | Nếu cần, chỉ định `--enable-native-access=ALL-UNNAMED` trên launcher. |
-| `java --class-path app.jar MainClass` | **Không**. | Giống `-cp`. |
-| `java -p mods -m com.example.app/com.example.Main` | **Không**. | Dùng `--enable-native-access=com.example.app` hoặc đúng **module thực sự gọi** restricted API. |
-| JAR chỉ là **dependency** trên classpath | **Không**, dù manifest dependency tự có attribute. | Quyền do **launcher/executable JAR** hoặc tùy chọn người triển khai quyết định. |
-| JAR có `module-info.class` nhưng chạy `java -jar app.jar` | **Có**, vì cách chạy `-jar` đặt ứng dụng vào classpath. | `ALL-UNNAMED`, **không** tự chuyển sang tên trong descriptor. |
+| `java -jar app.jar` | **Yes**, if it is an executable JAR and main attributes are valid. | All **unnamed modules / classpath code** in that JVM process. |
+| `java --illegal-native-access=deny -jar app.jar` | **Yes**. | Unnamed modules are granted; `deny` still applies to other ungranted modules. |
+| `java -cp app.jar MainClass` | **No**, even if the JAR has `Main-Class` and `Enable-Native-Access`. | If needed, specify `--enable-native-access=ALL-UNNAMED` on the launcher. |
+| `java --class-path app.jar MainClass` | **No**. | Same as `-cp`. |
+| `java -p mods -m com.example.app/com.example.Main` | **No**. | Use `--enable-native-access=com.example.app` or the exact **module calling** restricted APIs. |
+| JAR only as a **dependency** on the classpath | **No**, even if the dependency's manifest includes the attribute. | Controlled by the **launcher/executable JAR** or deployer options. |
+| JAR has `module-info.class` yet runs with `java -jar app.jar` | **Yes**, because `-jar` places the app on the classpath. | `ALL-UNNAMED`, **does not** automatically translate to the descriptor's module name. |
 
-### Giới hạn giá trị: không thể ghi tên module trong manifest
+### Value limitation: module names cannot be written in the manifest
 
-**Hợp lệ:**
+**Valid:**
 
 ```text
 Enable-Native-Access: ALL-UNNAMED
 ```
 
-**Không hợp lệ trong manifest executable JAR:**
+**Invalid in an executable JAR manifest:**
 
 ```text
 Enable-Native-Access: com.example.nativebridge
@@ -107,11 +107,11 @@ Enable-Native-Access: ALL-UNNAMED,com.example.nativebridge
 Enable-Native-Access: true
 ```
 
-Những dòng trên là **các ví dụ sai riêng biệt**, không phải manifest có thể dùng. Trong JDK hiện hành, khi một **executable JAR** có giá trị không được hỗ trợ, launcher **từ chối** thay vì coi nó là danh sách tên module hợp lệ. **Không** tự suy rằng cú pháp dấu phẩy giống tùy chọn command line sẽ hợp lệ trong manifest.
+The lines above are **separate invalid examples**, not a usable manifest. In current JDKs, when an **executable JAR** has an unsupported value, the launcher **rejects** it rather than treating it as a valid module name list. **Do not** assume comma-separated command-line syntax works in a manifest.
 
-### Manifest không phải giải pháp nâng quyền cho named modules
+### Manifest is not an escalation mechanism for named modules
 
-Để cấp quyền có chọn lọc cho **named modules**, dùng:
+To grant permissions selectively to **named modules**, use:
 
 ```bash
 java --enable-native-access=com.example.nativebridge \
@@ -119,7 +119,7 @@ java --enable-native-access=com.example.nativebridge \
      --module com.example.app/com.example.Main
 ```
 
-Nếu **hai named modules** thực sự cần native access:
+If **two named modules** genuinely need native access:
 
 ```bash
 java --enable-native-access=com.example.bridge1,com.example.bridge2 \
@@ -127,17 +127,17 @@ java --enable-native-access=com.example.bridge1,com.example.bridge2 \
      --module com.example.app/com.example.Main
 ```
 
-Cờ này phải được đưa vào **JVM launcher options, trước `--module`**, không thể khai báo tương đương bên trong `Enable-Native-Access` của JAR manifest. Chỉ chọn các module **gọi trực tiếp restricted methods/JNI binding**, không cứ ứng dụng main là đủ. Ở module path, cả automatic modules cũng có thể được cho phép bằng **tên module được resolve**.
+This flag must be passed in **JVM launcher options, before `--module`**; there is no equivalent declaration inside a JAR manifest's `Enable-Native-Access`. Only pick modules **directly calling restricted methods/JNI bindings**, not blindly the main application module. On the module path, automatic modules can also be granted using their **resolved module name**.
 
-## 4. Thử nghiệm nên dùng gì để chứng minh quyền thật sự hoạt động?
+## 4. What test proves the permission actually works?
 
-Nếu chỉ in `System.getProperty("java.version")` hoặc gọi `Linker.nativeLinker()` rồi kết luận manifest đã cấp quyền là **không đủ**: các thao tác đó không kiểm tra đúng một phương thức bị hạn chế.
+Merely printing `System.getProperty("java.version")` or calling `Linker.nativeLinker()` and concluding the manifest granted permission is **insufficient**: those operations do not exercise an actual restricted method.
 
-Ví dụ dưới đây sử dụng **`MemorySegment.reinterpret(long)`**, là một **restricted FFM method** được ghi rõ trong Javadoc JDK 25/27. Ta chỉ **reinterpret đúng kích thước hiện có** của một vùng nhớ do chính chương trình cấp phát; **không** tăng kích thước hoặc truy cập ra ngoài ranh giới. Đây là tình huống học tập giúp quan sát cơ chế kiểm soát; khi xử lý vùng nhớ bình thường, hãy ưu tiên `asSlice` hay các API có kiểm tra bounds thay vì `reinterpret` nếu không cần native pointer semantics.
+The example below uses **`MemorySegment.reinterpret(long)`**, a **restricted FFM method** documented clearly in JDK 25/27 Javadoc. We only **reinterpret the exact existing size** of a memory region allocated by the program itself; we **do not** expand its size or read out of bounds. This is a learning scenario to observe the access control check; for normal memory handling, prefer `asSlice` or bounds-checked APIs over `reinterpret` unless native pointer semantics are required.
 
-### 4.1. Tạo file Java hoàn chỉnh
+### 4.1. Create the complete Java file
 
-Tạo tệp **`NativeManifestProbe.java`** trong một thư mục thí nghiệm:
+Create **`NativeManifestProbe.java`** in a lab directory:
 
 ```java
 import java.lang.foreign.Arena;
@@ -154,11 +154,11 @@ public final class NativeManifestProbe {
                 + caller.isNativeAccessEnabled());
 
         try (Arena arena = Arena.ofConfined()) {
-            // Cấp phát vừa đủ một số long, có alignment phù hợp.
+            // Allocate exactly enough for one long, with proper alignment.
             MemorySegment original = arena.allocate(ValueLayout.JAVA_LONG);
             original.set(ValueLayout.JAVA_LONG, 0, 42L);
 
-            // Đây là restricted method. Không nới kích thước thật.
+            // This is a restricted method. Does not expand the real size.
             MemorySegment view = original.reinterpret(original.byteSize());
             System.out.println("Value: "
                     + view.get(ValueLayout.JAVA_LONG, 0));
@@ -167,17 +167,17 @@ public final class NativeManifestProbe {
 }
 ```
 
-Điểm đáng chú ý:
+Key takeaways:
 
-- `NativeManifestProbe.class.getModule()` cho biết **module thực sự chứa class caller**.
-- `Module.isNativeAccessEnabled()` cho biết module hiện tại được cấp quyền native access hay chưa; đây là **phép quan sát**, không tự cấp quyền.
-- `Arena.ofConfined()` và `arena.allocate(...)` tạo vùng nhớ có quản lý; chúng **không phải bước thử quyền** ở đây.
-- `original.reinterpret(original.byteSize())` **là bước kiểm tra**: nếu module chưa có native access và JVM chạy ở chế độ `deny`, lệnh này ném `IllegalCallerException`.
-- `view.get(...)` đọc đúng offset 0 sau khi giữ nguyên kích thước; giá trị mong đợi là **42**. Dù ví dụ kiểm soát đúng bounds, **`reinterpret` vẫn là restricted API**, không dùng tùy tiện trong production.
+- `NativeManifestProbe.class.getModule()` identifies the **actual module containing the caller class**.
+- `Module.isNativeAccessEnabled()` reports whether the current module has been granted native access; this is an **observation**, not a self-grant.
+- `Arena.ofConfined()` and `arena.allocate(...)` allocate managed memory; they are **not the permission check** here.
+- `original.reinterpret(original.byteSize())` **is the check**: if the module lacks native access and the JVM runs in `deny` mode, this throws `IllegalCallerException`.
+- `view.get(...)` reads at offset 0 while preserving size; expected value is **42**. Even though the example respects bounds, **`reinterpret` remains a restricted API** and should not be used casually in production.
 
-**Không có thư viện `.dll`, `.so`, `.dylib` nào cần tải** trong thí nghiệm này; do đó lỗi không bị nhiễu bởi `java.library.path`, kiến trúc máy hay ABI của một thư viện bên ngoài. Mục tiêu là **kiểm tra chính sách native access**, không dạy cách viết JNI hay cách gọi hàm C.
+**No `.dll`, `.so`, or `.dylib` library needs to be loaded** in this experiment; hence errors are not confounded by `java.library.path`, machine architecture, or external library ABIs. The goal is to **verify native access policy**, not to teach how to write JNI or call C functions.
 
-### 4.2. Biên dịch trên JDK 25 LTS trở lên
+### 4.2. Compile on JDK 25 LTS or later
 
 **Bash (Linux/macOS):**
 
@@ -197,15 +197,15 @@ New-Item -ItemType Directory -Force out | Out-Null
 javac --release 25 -d out NativeManifestProbe.java
 ```
 
-`--release 25` yêu cầu một **JDK 25 hoặc mới hơn** và biên dịch thành bytecode/API phù hợp Java 25. `javax` FFM trước đây là preview trong những phiên bản cũ, nhưng **`java.lang.foreign` chính thức từ Java 22** và dùng bình thường trong JDK 25/27; **không bật `--enable-preview`** cho ví dụ này.
+`--release 25` requires **JDK 25 or newer** and compiles bytecode/APIs targeting Java 25. Earlier FFM (`javax`/incubator) packages were preview in older releases, whereas **`java.lang.foreign` has been standard since Java 22** and works normally in JDK 25/27; **do not enable `--enable-preview`** for this example.
 
-Nếu ứng dụng production hỗ trợ JDK 24, có thể xây dựng bản với `--release 24` bằng JDK phù hợp, nhưng phải thử trên **chính runtime Java 24**. Không mang class file target Java 25 sang runtime 24 rồi cho rằng thuộc tính manifest sẽ làm bytecode chạy được.
+If a production app targets JDK 24, you can build with `--release 24` using an appropriate JDK, but you must test on an **actual Java 24 runtime**. Do not take Java 25 class files onto a Java 24 runtime and assume a manifest attribute makes incompatible bytecode run.
 
-## 5. Tạo hai executable JAR: có và không có native access manifest
+## 5. Create two executable JARs: with and without the native access manifest
 
-### 5.1. JAR thứ nhất: `plain.jar` không cấp quyền
+### 5.1. First JAR: `plain.jar` without permission
 
-Tạo JAR với `Main-Class` tự động bằng tùy chọn `jar --main-class`:
+Create the JAR with an automatic `Main-Class` using `jar --main-class`:
 
 ```bash
 jar --create --file plain.jar \
@@ -219,11 +219,11 @@ PowerShell:
 jar --create --file plain.jar --main-class NativeManifestProbe -C out .
 ```
 
-JAR này **có thể chạy bằng `java -jar plain.jar`** nhưng manifest của nó **không chứa `Enable-Native-Access`**. Đây là nhóm đối chứng để cho thấy phản ứng khi native access bị chặn.
+This JAR **can be launched via `java -jar plain.jar`**, but its manifest **does not contain `Enable-Native-Access`**. It serves as the control group showing what happens when native access is blocked.
 
-### 5.2. JAR thứ hai: `native-enabled.jar` có manifest hợp lệ
+### 5.2. Second JAR: `native-enabled.jar` with a valid manifest
 
-Tạo file văn bản UTF-8 **`native-access.mf`** (dấu xuống dòng **trống** ở cuối là có chủ ý):
+Create the UTF-8 text file **`native-access.mf`** (the trailing **blank line** is intentional):
 
 ```text
 Manifest-Version: 1.0
@@ -232,7 +232,7 @@ Enable-Native-Access: ALL-UNNAMED
 
 ```
 
-Sau đó đóng gói:
+Then package it:
 
 ```bash
 jar --create --file native-enabled.jar \
@@ -246,34 +246,34 @@ PowerShell:
 jar --create --file native-enabled.jar --manifest native-access.mf -C out .
 ```
 
-`jar` sẽ tạo `META-INF/MANIFEST.MF` trong archive. Để bài thử có ý nghĩa, hãy bảo đảm **`Main-Class` và `Enable-Native-Access` nằm trong main section** của **JAR cuối cùng người dùng chạy**, không chỉ nằm trong file manifest mẫu mà quá trình packaging đã bỏ qua.
+`jar` generates `META-INF/MANIFEST.MF` inside the archive. For the test to be meaningful, ensure **`Main-Class` and `Enable-Native-Access` appear in the main section** of the **final JAR that users actually run**, not merely in a template manifest ignored by the packaging step.
 
-**Đặc biệt với build tool:** một bước *shade*, *fat jar*, *boot jar*, repackaging hoặc ký JAR có thể **tạo lại manifest**. Hãy kiểm tra **artifact sau cùng**. Không chỉnh sửa manifest của JAR đã ký sau khi ký rồi mong chữ ký còn hợp lệ; nếu thay packaging, hãy ký và kiểm thử lại theo pipeline phát hành.
+**Especially with build tools:** a *shade*, *fat jar*, *boot jar*, repackaging, or JAR-signing step can **regenerate the manifest**. Inspect the **final artifact**. Do not edit a signed JAR's manifest after signing and expect the signature to remain valid; if packaging changes, re-sign and re-verify in your release pipeline.
 
-### 5.3. Thử `java -jar` và so sánh kết quả
+### 5.3. Test `java -jar` and compare results
 
-Chủ động dùng `--illegal-native-access=deny` để phép thử **phát hiện lỗi ngay**, thay vì chỉ trông chờ mức cảnh báo mặc định:
+Proactively pass `--illegal-native-access=deny` so the test **fails immediately** instead of relying on default warnings:
 
 ```bash
-# Không có attribute: bị chặn ở restricted method.
+# Without attribute: blocked at the restricted method.
 java --illegal-native-access=deny -jar plain.jar
 
-# Có attribute trong manifest executable JAR: chạy thành công.
+# With attribute in executable JAR manifest: succeeds.
 java --illegal-native-access=deny -jar native-enabled.jar
 ```
 
-PowerShell dùng **cùng các lệnh `java`**.
+PowerShell uses the **exact same `java` commands**.
 
-Đối với `plain.jar`, đầu ra dự kiến ở phần đầu:
+For `plain.jar`, expected initial output:
 
 ```text
 Module type: ALL-UNNAMED
 Native access enabled: false
 ```
 
-Sau đó JVM phát sinh **`IllegalCallerException`** khi thực hiện `reinterpret` (thông điệp/stack trace có thể khác theo JDK). Không xem đây là lỗi của GC, thiếu thư viện C hoặc vấn đề compiler.
+Then the JVM throws **`IllegalCallerException`** when executing `reinterpret` (message/stack trace may vary by JDK). Do not misdiagnose this as a GC error, missing C library, or compiler bug.
 
-Đối với `native-enabled.jar`:
+For `native-enabled.jar`:
 
 ```text
 Module type: ALL-UNNAMED
@@ -281,27 +281,27 @@ Native access enabled: true
 Value: 42
 ```
 
-**Điểm then chốt:** **manifest có thể cấp quyền ngay cả khi người vận hành đang bật `--illegal-native-access=deny`**. `deny` không cấm module **đã được cho phép**; nó cấm **native access trái phép**. Một policy tương lai đổi default thành deny cũng sẽ không buộc sửa đoạn Java nếu application packaging và quyền đã được thiết lập chính xác.
+**Key point:** **the manifest can grant permission even when the operator passes `--illegal-native-access=deny`**. `deny` does not forbid **already granted** modules; it forbids **unauthorized native access**. A future policy changing the default to deny will not force Java code changes if application packaging and permissions are configured accurately.
 
-### 5.4. Thử `java -cp`: cùng một JAR nhưng manifest không có tác dụng
+### 5.4. Test `java -cp`: same JAR, yet the manifest has no effect
 
-Giữ nguyên file `native-enabled.jar` có attribute, **chỉ đổi cách khởi chạy**:
+Keep the exact same `native-enabled.jar` with its attribute, and **change only how it is launched**:
 
 ```bash
 java --illegal-native-access=deny \
      -cp native-enabled.jar NativeManifestProbe
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Module type: ALL-UNNAMED
 Native access enabled: false
 ```
 
-Rồi JVM ném `IllegalCallerException` tại `reinterpret`. Lý do **không phải** JAR thiếu thuộc tính: đây là lần chạy `-cp`, **không phải `java -jar`**; đặc tính kích hoạt native access của executable JAR **không được launcher áp dụng**.
+Then the JVM throws `IllegalCallerException` at `reinterpret`. The reason is **not** a missing attribute in the JAR: this is a `-cp` launch, **not `java -jar`**; the executable JAR native-access attribute **is not applied by the launcher**.
 
-Nếu cần chạy bằng classpath, phải bật cờ tường minh:
+To run via the classpath, you must pass the flag explicitly:
 
 ```bash
 java --illegal-native-access=deny \
@@ -309,81 +309,81 @@ java --illegal-native-access=deny \
      -cp native-enabled.jar NativeManifestProbe
 ```
 
-Lúc này `Native access enabled: true` và `Value: 42`. Trường hợp này chứng minh chính xác sự khác nhau giữa **“JAR chứa metadata”** và **“launcher đọc metadata theo launch mode”**.
+Now `Native access enabled: true` and `Value: 42`. This test cleanly demonstrates the difference between **"JAR contains metadata"** and **"launcher reads metadata based on launch mode."**
 
-### 5.5. Bảng kết quả các phép thử
+### 5.5. Summary table of test results
 
-| Artifact/cách chạy | `isNativeAccessEnabled()` | Restricted `reinterpret` ở `deny` |
+| Artifact / invocation | `isNativeAccessEnabled()` | Restricted `reinterpret` under `deny` |
 |---|---|---|
-| `java --illegal-native-access=deny -jar plain.jar` | `false` | **Bị chặn: `IllegalCallerException`** |
-| `java --illegal-native-access=deny -jar native-enabled.jar` | `true` | **Thành công: `Value: 42`** |
-| `java --illegal-native-access=deny -cp native-enabled.jar NativeManifestProbe` | `false` | **Bị chặn** |
-| `java --illegal-native-access=deny --enable-native-access=ALL-UNNAMED -cp native-enabled.jar NativeManifestProbe` | `true` | **Thành công** |
-| `java -jar plain.jar` với JDK 25/27 default `warn` | `false` | **Thường vẫn chạy nhưng có warning** |
-| `java -jar native-enabled.jar` với JDK 25/27 default `warn` | `true` | **Thành công, không cảnh báo do thao tác đã được cấp quyền** |
+| `java --illegal-native-access=deny -jar plain.jar` | `false` | **Blocked: `IllegalCallerException`** |
+| `java --illegal-native-access=deny -jar native-enabled.jar` | `true` | **Succeeds: `Value: 42`** |
+| `java --illegal-native-access=deny -cp native-enabled.jar NativeManifestProbe` | `false` | **Blocked** |
+| `java --illegal-native-access=deny --enable-native-access=ALL-UNNAMED -cp native-enabled.jar NativeManifestProbe` | `true` | **Succeeds** |
+| `java -jar plain.jar` on JDK 25/27 default `warn` | `false` | **Usually runs, but with a warning** |
+| `java -jar native-enabled.jar` on JDK 25/27 default `warn` | `true` | **Succeeds, no warning since permission is granted** |
 
-Kết quả minh họa dành cho **JDK 25/27** với provider/runtimes tuân thủ hợp đồng restricted FFM method; tương lai khi default chuyển thành deny, hàng áp chót **không còn hoạt động theo chế độ mặc định cũ**. Đó chính là lý do nên kiểm thử `deny` trong CI ngay từ bây giờ.
+Illustrative results apply to **JDK 25/27** with runtimes/providers obeying the restricted FFM method contract; in the future when the default switches to deny, the second-to-last row **will no longer work under default settings**. That is precisely why `deny` should be tested in CI now.
 
-## 6. Thư viện phụ thuộc: chỉ manifest của executable JAR có hiệu lực
+## 6. Dependency libraries: only the executable JAR's manifest takes effect
 
-Giả sử ứng dụng có cấu trúc:
+Suppose an application has this layout:
 
 ```text
-app.jar                       # executable JAR có Main-Class
+app.jar                       # executable JAR with Main-Class
 libs/
-  database-native-driver.jar  # thư viện gọi JNI/FFM
+  database-native-driver.jar  # library calling JNI/FFM
   logging.jar
   helpers.jar
 ```
 
-Nếu `database-native-driver.jar` chứa:
+If `database-native-driver.jar` contains:
 
 ```text
 Enable-Native-Access: ALL-UNNAMED
 ```
 
-thì **việc thư viện này được nạp như dependency không khiến launcher tự cấp quyền**. JAR manifest quy định rõ thuộc tính này chỉ được hiểu ở **executable JAR được chạy bằng `-jar`**, không phải trong mọi JAR có mặt trên classpath.
+**loading this library as a dependency does not cause the launcher to grant permission automatically**. The JAR specification explicitly states this attribute is honored only on the **executable JAR launched with `-jar`**, not on every JAR present on the classpath.
 
-Hai lựa chọn triển khai hợp lệ:
+Two valid deployment choices:
 
-1. **Classpath application:** người xây ứng dụng đưa `Enable-Native-Access: ALL-UNNAMED` vào **manifest của `app.jar` cuối cùng** nếu chấp nhận cấp quyền cho toàn bộ classpath.
-2. **Launcher-controlled:** người triển khai giữ manifest không bật quyền và truyền `--enable-native-access=ALL-UNNAMED` trong lệnh khởi động/JVM options khi cần; phương án này đặc biệt rõ ràng nếu ứng dụng khởi chạy bằng `-cp`, script, service manager hoặc container entrypoint.
+1. **Classpath application:** the application builder places `Enable-Native-Access: ALL-UNNAMED` in the **manifest of the final `app.jar`** if granting the entire classpath is acceptable.
+2. **Launcher-controlled:** the deployer keeps the manifest ungranted and passes `--enable-native-access=ALL-UNNAMED` in the startup command/JVM options when needed; this is especially clear when the app runs via `-cp`, scripts, a service manager, or container entrypoints.
 
-**Không** thể dùng một dependency để tự trao đặc quyền bằng cách thêm dòng manifest vào JAR của thư viện đó. Theo tinh thần **integrity by default**, quyền mở ranh giới native phải do **application developer/deployer** quyết định, không phải library author tự bật cho mọi consumer.
+A dependency **cannot** elevate its own privileges simply by adding that manifest header to its own library JAR. In the spirit of **integrity by default**, opening the native boundary must be decided by the **application developer/deployer**, not silently enabled by a library author for every consumer.
 
-### `-jar` không tự biến mọi JAR cùng thư mục thành dependency
+### `-jar` does not automatically turn sibling JARs into dependencies
 
-Nếu dùng:
+When running:
 
 ```bash
 java -jar app.jar
 ```
 
-launcher dựa vào **`Class-Path` trong manifest** hoặc một cơ chế packaging/loader được hỗ trợ để tìm thư viện ngoài. Chỉ đặt `libs/*.jar` ở cạnh `app.jar` không đảm bảo code được load. Hơn nữa, `-jar` bỏ qua cấu hình **user classpath** từ `-cp` theo quy tắc launcher, nên:
+the launcher relies on **`Class-Path` in the manifest** or a supported packaging/loader mechanism to locate external libraries. Merely placing `libs/*.jar` next to `app.jar` does not guarantee code is loaded. Moreover, `-jar` ignores the **user classpath** from `-cp` per launcher rules, so:
 
 ```bash
 java -cp "libs/*" -jar app.jar
 ```
 
-**không** phải cách đáng tin để cộng thêm các JAR khi chạy `-jar`. Hãy dùng `Class-Path` manifest, executable fat JAR hoặc cơ chế lớp nạp thư viện đã được kiểm thử. Quyền native access và **khả năng tìm/nạp dependency** là **hai bài toán độc lập**.
+is **not** a reliable way to append JARs when running `-jar`. Use the manifest `Class-Path`, an executable fat JAR, or a tested classloading mechanism. Native access permission and **locating/loading dependencies** are **two independent problems**.
 
-### Bẫy “manifest được gộp từ dependency”
+### The "merged manifest from dependency" trap
 
-Khi dùng **Maven Shade**, **Gradle Shadow**, **Spring Boot repackage/bootJar** hoặc một công cụ bundling khác:
+When using **Maven Shade**, **Gradle Shadow**, **Spring Boot repackage/bootJar**, or another bundling tool:
 
-- Tệp `META-INF/MANIFEST.MF` của JAR **cuối cùng** mới có ý nghĩa cho `java -jar`.
-- Manifest nằm **bên trong nested JAR** hoặc dependency riêng **không tự cấp quyền**.
-- Nếu build step thay manifest, phải **cấu hình lại ở artifact cuối** thay vì chỉ ở JAR nguồn.
-- Phải kiểm tra **launch mode thực tế** của entrypoint: `java -jar` khác `java -cp ... Main` hoặc `java --module ...`.
-- Nếu dùng signed JAR, chỉnh sửa metadata sau bước ký có thể làm mất tính hợp lệ chữ ký; hãy để packaging, signing và verification theo thứ tự phù hợp.
+- Only the **final** JAR's `META-INF/MANIFEST.MF` matters for `java -jar`.
+- Manifests **inside nested JARs** or separate dependencies **do not grant permissions**.
+- If a build step overwrites the manifest, **re-configure it on the final artifact** rather than only on the source JAR.
+- Verify the **actual launch mode** of the entrypoint: `java -jar` differs from `java -cp ... Main` or `java --module ...`.
+- If using signed JARs, modifying metadata after signing invalidates the signature; sequence packaging, signing, and verification properly.
 
-**Kiểm tra artifact**, không chỉ kiểm tra file cấu hình build: có thể đọc `META-INF/MANIFEST.MF` của JAR cuối bằng công cụ ZIP/JAR trong thư mục tạm và xác nhận đúng main section. Lệnh `jar --list --file app.jar` xác nhận manifest tồn tại nhưng **không tự hiển thị giá trị các thuộc tính**; cần mở chính entry manifest hoặc sử dụng công cụ kiểm tra archive nội dung.
+**Inspect the artifact**, not just build config files: inspect `META-INF/MANIFEST.MF` inside the final JAR using ZIP/JAR tools in a temp directory and verify the main section. `jar --list --file app.jar` confirms the manifest exists, **but does not display attribute values**; extract or read the manifest entry itself to inspect its contents.
 
-## 7. Đóng gói thực tế với Maven/Gradle
+## 7. Practical packaging with Maven/Gradle
 
-### 7.1. Maven Jar Plugin — cấu hình trong ứng dụng
+### 7.1. Maven Jar Plugin — application configuration
 
-Với một ứng dụng không dùng module descriptor và có class `com.example.Main` làm entrypoint, cấu hình ví dụ:
+For an application without a module descriptor and with `com.example.Main` as its entrypoint, an example configuration:
 
 ```xml
 <build>
@@ -406,11 +406,11 @@ Với một ứng dụng không dùng module descriptor và có class `com.examp
 </build>
 ```
 
-Đoạn trên chỉ minh họa **cấu hình manifest**, không khai báo đầy đủ Maven `pom.xml` hay toàn bộ dependency. Nếu ứng dụng dùng **Shade/Repackage**, plugin đóng gói cuối cùng có thể ghi đè manifest; phải đặt attribute vào **đúng plugin sản xuất executable artifact** và kiểm tra `target/...jar` cuối.
+The snippet above only illustrates **manifest configuration**, not a complete Maven `pom.xml` or dependencies. If the app uses **Shade/Repackage**, the final packaging plugin may overwrite the manifest; configure the attribute on the **exact plugin producing the executable artifact** and inspect the final `target/...jar`.
 
-### 7.2. Gradle — manifest của tác vụ tạo executable JAR
+### 7.2. Gradle — manifest of the executable JAR task
 
-Ví dụ **Gradle Groovy DSL**:
+**Gradle Groovy DSL** example:
 
 ```groovy
 tasks.named('jar') {
@@ -423,11 +423,11 @@ tasks.named('jar') {
 }
 ```
 
-Nếu ứng dụng dùng `bootJar` hoặc `shadowJar` thì **không** mặc định coi cấu hình `jar` ở trên đã áp dụng cho artifact cuối. Hãy cấu hình manifest của **chính tác vụ được dùng để đóng gói và phát hành**.
+If the application uses `bootJar` or `shadowJar`, **do not** assume the `jar` task config above applies to the final artifact. Configure the manifest on the **actual task used to package and ship**.
 
-### 7.3. Cấp quyền qua startup script/container
+### 7.3. Granting via startup script/container
 
-Nếu không muốn quyền bị đóng gói mặc định trong JAR, giữ manifest thông thường và viết rõ vào entrypoint:
+If you prefer not to bake permissions into the JAR by default, keep a normal manifest and declare flags explicitly in the entrypoint:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED \
@@ -435,17 +435,17 @@ java --enable-native-access=ALL-UNNAMED \
      -jar app.jar
 ```
 
-Ví dụ thứ tự JVM flags phải đứng **trước `-jar`**; các từ nằm **sau `app.jar`** là application arguments, không còn là VM options.
+Note that JVM flags must appear **before `-jar`**; tokens appearing **after `app.jar`** are application arguments, no longer VM options.
 
-**Tùy chọn thay thế khi triển khai:** `JDK_JAVA_OPTIONS`, Java argument file (`java @options.txt ...`), hoặc `jlink --add-options` khi tạo custom runtime image có thể truyền quyền qua cấu hình launcher. Những phương án này **không** làm cho manifest của dependency có hiệu lực, và phải được quản lý như **cấu hình quyền ở cấp triển khai**.
+**Alternative deployment options:** `JDK_JAVA_OPTIONS`, a Java argument file (`java @options.txt ...`), or `jlink --add-options` when building a custom runtime image can pass permissions through launcher config. None of these make a dependency's manifest take effect, and they must be managed as **deployment-level permission configuration**.
 
-Đặt `--enable-native-access` vào `JDK_JAVA_OPTIONS` có tác động tới **mọi Java launcher invocation nhận biến môi trường ấy**, nên tránh sử dụng toàn máy nếu chỉ một ứng dụng cần native access. Trên máy CI có nhiều bài test, ưu tiên giới hạn env/arguments cho đúng process.
+Setting `--enable-native-access` in `JDK_JAVA_OPTIONS` affects **every Java launcher invocation inheriting that environment variable**, so avoid setting it machine-wide if only one app needs native access. On CI machines running many test suites, prefer scoping env/arguments to the specific process.
 
-## 8. Named modules: cách cấp quyền chọn lọc thay vì ALL-UNNAMED
+## 8. Named modules: selective granting instead of ALL-UNNAMED
 
-Vì `ALL-UNNAMED` bao trùm **mọi class trên classpath**, mức cấp quyền này có thể quá rộng. Với những ứng dụng có thư viện native chuyên trách, lựa chọn tốt hơn là **đưa thư viện lên module path** và cho phép **đúng named module cần quyền**.
+Because `ALL-UNNAMED` covers **every class on the classpath**, that grant scope may be too broad. For applications with dedicated native libraries, a better choice is **moving the library onto the module path** and allowing **only the named module needing permission**.
 
-Giả sử:
+Suppose:
 
 ```text
 mods/
@@ -454,7 +454,7 @@ mods/
   com.example.api.jar
 ```
 
-`com.example.app` gọi service/đối tượng trong `com.example.nativebridge`; **module bridge** mới là nơi gọi `Linker.downcallHandle(...)` hoặc khai báo `native`. Khi đó:
+`com.example.app` calls services/objects in `com.example.nativebridge`; the **bridge module** is the one calling `Linker.downcallHandle(...)` or declaring `native`. Then:
 
 ```bash
 java --illegal-native-access=deny \
@@ -463,11 +463,11 @@ java --illegal-native-access=deny \
      --module com.example.app/com.example.Main
 ```
 
-**Không mặc định cấp `com.example.app`** chỉ vì nó là module chứa `main`. Quyền được kiểm tra đối với **module sở hữu đoạn mã thực hiện thao tác bị restricted**. Tương tự, nếu cả bridge lẫn app đều thực hiện restricted native operations, hãy cấp cho **cả hai module cần thiết**, không mở toàn bộ ứng dụng mà không có lý do.
+**Do not grant `com.example.app` by default** merely because it contains `main`. Permission is checked against the **module owning the code performing the restricted operation**. Likewise, if both bridge and app execute restricted native operations, grant **both required modules**, without opening the entire app unnecessarily.
 
-### Automatic modules có áp dụng được không?
+### Do automatic modules work?
 
-Một **non-modular JAR** đưa lên module path có thể được Java xem như **automatic module**. Khi module này có tên `com.vendor.nativebridge` (từ `Automatic-Module-Name` hoặc tên archive), có thể:
+A **non-modular JAR** placed on the module path is treated by Java as an **automatic module**. Once that module has a name such as `com.vendor.nativebridge` (from `Automatic-Module-Name` or the archive filename), you can run:
 
 ```bash
 java --enable-native-access=com.vendor.nativebridge \
@@ -476,36 +476,36 @@ java --enable-native-access=com.vendor.nativebridge \
      --module com.example.app/com.example.Main
 ```
 
-**Điều kiện:** tên `com.vendor.nativebridge` phải là tên **thực tế** của automatic module trong module graph; có thể kiểm tra bằng `jar --describe-module --file vendor-native.jar` hoặc `java --module-path mods --list-modules` khi module đã được resolve. Không nhầm **automatic module** với **unnamed module**.
+**Condition:** `com.vendor.nativebridge` must be the **actual** module name in the resolved module graph; verify with `jar --describe-module --file vendor-native.jar` or `java --module-path mods --list-modules` once resolved. Do not confuse an **automatic module** with an **unnamed module**.
 
-Để tăng tính ổn định qua cập nhật dependency, ưu tiên thư viện có **`module-info.class`** hoặc ít nhất **`Automatic-Module-Name` được quản lý**; đừng dựa vào module name tự suy từ filename nếu artifact có thể đổi tên sau upgrade.
+For stability across dependency updates, prefer libraries with **`module-info.class`** or at least a managed **`Automatic-Module-Name`**; do not rely on filename-derived module names if artifacts might be renamed on upgrade.
 
-### Một cách không hợp lệ: dùng manifest để bật named module
+### Invalid approach: using the manifest to enable a named module
 
 ```text
-# KHÔNG HỢP LỆ trong executable JAR:
+# INVALID in an executable JAR:
 Enable-Native-Access: com.example.nativebridge
 ```
 
-Manifest không cho phép chọn named modules. Nếu muốn quyền tinh gọn, đặt cờ **`--enable-native-access=com.example.nativebridge`** vào **lệnh JVM, argument file, cấu hình runtime image hoặc cơ chế phân quyền module tương ứng**.
+The manifest does not allow selecting named modules. If you want fine-grained grants, pass **`--enable-native-access=com.example.nativebridge`** via the **JVM command, argument file, runtime image config, or equivalent module permission mechanism**.
 
-Nếu code tự tạo dynamic module layer, `ModuleLayer.Controller.enableNativeAccess(module)` có thể hỗ trợ một số tình huống chuyên biệt, nhưng **chính method này cũng restricted** và đòi caller có native access sẵn. Không dùng nó như cách tự nâng quyền vô hạn cho mọi plugin.
+If code creates a dynamic module layer itself, `ModuleLayer.Controller.enableNativeAccess(module)` can support specialized scenarios, though **the method itself is restricted** and requires the caller to already have native access. Do not use it as a way to grant unbounded permissions to arbitrary plugins.
 
-## 9. `--illegal-native-access`: chuẩn bị trước khi mặc định chuyển sang deny
+## 9. `--illegal-native-access`: preparing before the default switches to deny
 
-Kể từ JDK 24, Oracle/OpenJDK cung cấp cơ chế lựa chọn **cách xử lý native access trái phép**. Trên JDK 25/27, ba chế độ còn có:
+Since JDK 24, Oracle/OpenJDK provides a flag choosing **how unauthorized native access is handled**. On JDK 25/27, three modes exist:
 
-| Mode | Hành vi đối với **module chưa được cấp native access** | Khi nào dùng |
+| Mode | Behavior for **modules not granted native access** | When to use |
 |---|---|---|
-| `--illegal-native-access=allow` | Cho phép thao tác và **không in cảnh báo native-access policy**. | Chỉ dùng **tạm thời trong môi trường cần tương thích**, không dùng để che nợ kỹ thuật lâu dài. |
-| `--illegal-native-access=warn` | Cho phép thao tác nhưng cảnh báo **lần đầu xảy ra native access trái phép trong mỗi module**. Đây là **mặc định ở JDK 24–27**. | Giám sát và phát hiện phụ thuộc dùng JNI/FFM; **không có nghĩa quyền đã được cấp**. |
-| `--illegal-native-access=deny` | **Ném `IllegalCallerException`** cho thao tác native access trái phép. | **Khuyến nghị đưa vào CI/integration tests ngay**, để sẵn sàng khi JDK tương lai mặc định deny. |
+| `--illegal-native-access=allow` | Allows the operation and **prints no native-access policy warning**. | Only **temporarily in compatibility environments**; do not mask technical debt long-term. |
+| `--illegal-native-access=warn` | Allows the operation but warns **on the first unauthorized native access in each module**. This is the **default in JDK 24–27**. | Monitor and discover dependencies using JNI/FFM; **does not mean permission is granted**. |
+| `--illegal-native-access=deny` | **Throws `IllegalCallerException`** on unauthorized native access. | **Recommended for CI/integration tests now**, to be ready when a future JDK defaults to deny. |
 
-`--illegal-native-access` là **tùy chọn chuyển tiếp**; Oracle JDK 27 ghi chú sẽ **loại bỏ trong một bản phát hành tương lai**, với default chuyển từ warn sang deny. Không thiết kế hệ thống dài hạn dựa vào `allow`/`warn` như một hình thức cấp phép; muốn hoạt động đúng chính sách, dùng `--enable-native-access` hoặc **manifest hợp lệ trong đúng launch mode**.
+`--illegal-native-access` is a **transitional option**; Oracle JDK 27 notes it will be **removed in a future release**, with the default shifting from warn to deny. Do not design long-term systems around `allow`/`warn` as an authorization mechanism; to comply properly, use `--enable-native-access` or a **valid manifest under the right launch mode**.
 
-### Warning không phải lỗi biên dịch
+### Warnings are not compile errors
 
-Với mode `warn`, có thể thấy thông báo dạng:
+In `warn` mode, you may see messages such as:
 
 ```text
 WARNING: A restricted method in java.lang.foreign.MemorySegment has been called
@@ -514,62 +514,62 @@ WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning
 WARNING: Restricted methods will be blocked in a future release unless native access is enabled
 ```
 
-**Đây là minh họa nội dung, không phải cam kết chuỗi warning giống hệt mọi JDK**. Warning nằm trên **standard error**, có thể xuất hiện trước/sau một số dòng stdout tùy buffering; đừng lấy thứ tự dòng để chứng minh điều gì. Theo JEP 472, cảnh báo ở chế độ `warn` được giới hạn theo module, không nhất thiết có một warning cho **mỗi lần** gọi restricted method.
+**This illustrates the content, not a promise of identical wording across all JDKs.** Warnings go to **standard error** and may appear before/after stdout lines depending on buffering; do not rely on line ordering to prove anything. Per JEP 472, warnings in `warn` mode are capped per module, not necessarily emitted for **every** restricted method call.
 
-### Không lẫn lộn chế độ với quyền thực sự
+### Do not confuse mode with actual permission
 
-| Điều chỉnh | `Module.isNativeAccessEnabled()` trong module chưa được cấp | Restricted call |
+| Setting | `Module.isNativeAccessEnabled()` in ungranted module | Restricted call |
 |---|---|---|
-| Chỉ thêm `--illegal-native-access=allow` | `false` | Có thể chạy **nhờ chính sách nới lỏng** |
-| Chỉ thêm `--illegal-native-access=warn` | `false` | Chạy với **warning** |
-| Thêm `--illegal-native-access=deny` | `false` | **IllegalCallerException** |
-| Thêm `--enable-native-access=ALL-UNNAMED` cho classpath | `true` | Được phép, kể cả với `deny` |
-| Dùng `Enable-Native-Access: ALL-UNNAMED` qua `java -jar` | `true` cho unnamed modules | Được phép, kể cả với `deny` |
+| Only `--illegal-native-access=allow` | `false` | Runs **due to permissive policy** |
+| Only `--illegal-native-access=warn` | `false` | Runs with **warning** |
+| `--illegal-native-access=deny` | `false` | **`IllegalCallerException`** |
+| `--enable-native-access=ALL-UNNAMED` for classpath | `true` | Permitted, even under `deny` |
+| `Enable-Native-Access: ALL-UNNAMED` via `java -jar` | `true` for unnamed modules | Permitted, even under `deny` |
 
-**Thứ tự ưu tiên khái niệm:** `--enable-native-access` và manifest hợp lệ **cấp quyền**; `--illegal-native-access` chỉ xác định điều gì xảy ra **nếu không có quyền**. Không phải thêm cả `allow` và manifest mới hoạt động.
+**Conceptual precedence:** `--enable-native-access` and a valid manifest **grant permission**; `--illegal-native-access` only dictates what happens **when permission is absent**. You do not need to combine `allow` with the manifest for it to work.
 
-### Đối với JNI có giống FFM không?
+### Is JNI handled the same way as FFM?
 
-**Có về mô hình quyền**, nhưng điểm kiểm tra thao tác có thể khác:
+**Yes in terms of permission model**, though check points differ:
 
-- **JNI:** gọi `System.loadLibrary`/`System.load` hoặc `Runtime.loadLibrary`/`Runtime.load` là thao tác phải được cấp quyền; việc **liên kết một native method được khai báo trong module** cũng chịu hạn chế.
-- **FFM:** các method **được đánh dấu restricted** chịu cùng cơ chế, ví dụ `SymbolLookup.libraryLookup(...)`, `MemorySegment.reinterpret(...)`, `Linker.downcallHandle(...)`.
-- Gọi một phương thức Java **thông thường** vốn ở bên trong gọi JNI có thể khiến **module của thư viện** chịu kiểm tra; không phải lúc nào module chứa caller ngoài cùng cũng là module cần cho phép.
+- **JNI:** calling `System.loadLibrary`/`System.load` or `Runtime.loadLibrary`/`Runtime.load` requires permission; **binding a native method declared in a module** is also restricted.
+- **FFM:** methods **marked restricted** follow the same policy, such as `SymbolLookup.libraryLookup(...)`, `MemorySegment.reinterpret(...)`, and `Linker.downcallHandle(...)`.
+- Calling a **normal** Java method that internally uses JNI can trigger checks against the **library's module**; the outermost caller module is not always the one needing permission.
 
-**Ví dụ thực tế:** `com.example.app` gọi `com.example.nativebridge.NativeClient.process()`; lớp `NativeClient` gọi `System.loadLibrary(...)` hoặc có `native long compute(...)`. Khi ấy nên bật native access cho **`com.example.nativebridge`**, không chỉ cho `com.example.app`. Điều này giải thích tại sao một ứng dụng đã bật quyền cho main module nhưng vẫn nhận warning từ module dependency.
+**Practical example:** `com.example.app` calls `com.example.nativebridge.NativeClient.process()`; `NativeClient` calls `System.loadLibrary(...)` or declares `native long compute(...)`. In that case, enable native access for **`com.example.nativebridge`**, not just `com.example.app`. This explains why an app that enabled access on its main module still receives warnings from a dependency module.
 
-## 10. Tìm mã đang cần native access: `jnativescan` và JFR
+## 10. Finding code needing native access: `jnativescan` and JFR
 
-Đừng giải quyết cảnh báo bằng cách bật `ALL-UNNAMED` toàn cục trước khi biết thư viện nào thực sự cần quyền. Từ JDK 24, công cụ **`jnativescan`** giúp **phân tích tĩnh** các JAR có thao tác restricted hoặc khai báo native methods.
+Do not resolve warnings by enabling `ALL-UNNAMED` globally before knowing which library actually needs permission. Starting in JDK 24, **`jnativescan`** **statically analyzes** JARs for restricted calls and native method declarations.
 
-### 10.1. Quét chính ví dụ trong bài
+### 10.1. Scanning the example in this lesson
 
 ```bash
 jnativescan --class-path native-enabled.jar
 ```
 
-Kết quả sẽ nêu JAR/class/method có lời gọi tới restricted API, trong đó có:
+Output lists JARs/classes/methods referencing restricted APIs, including:
 
 ```text
 NativeManifestProbe::main(String[])void references restricted methods:
     java.lang.foreign.MemorySegment::reinterpret(long)MemorySegment
 ```
 
-Đây là **trích lược để dễ đọc**, không nhất thiết khớp nguyên định dạng tree của mọi JDK. Để chỉ lấy **các module cần native access**:
+This is a **condensed excerpt for readability**, not necessarily identical to every JDK's tree formatting. To list **only the modules needing native access**:
 
 ```bash
 jnativescan --class-path native-enabled.jar --print-native-access
 ```
 
-Đầu ra mong đợi là:
+Expected output:
 
 ```text
 ALL-UNNAMED
 ```
 
-Mã trong JAR được quét như classpath code, do đó kết quả là `ALL-UNNAMED`; nó **không** tự nói rằng manifest đang có/được áp dụng, chỉ nói **những module chứa mã có khả năng dùng native**.
+Code in the JAR is scanned as classpath code, hence `ALL-UNNAMED`; it **does not** indicate whether a manifest exists or applies, only **which modules contain potentially native-using code**.
 
-### 10.2. Khi ứng dụng dùng module path
+### 10.2. When the app uses the module path
 
 ```bash
 jnativescan --module-path mods \
@@ -577,13 +577,13 @@ jnativescan --module-path mods \
             --print-native-access
 ```
 
-`--add-modules` chọn roots để quét, khác với `--module-path` là nơi tìm module. Công cụ sẽ xét các dependency mà phân tích tĩnh có thể tìm, cùng những service providers theo quy tắc của nó. Dùng tên module được báo để cân nhắc `--enable-native-access=name1,name2` **chính xác hơn**.
+`--add-modules` selects roots to scan, distinct from `--module-path` where modules reside. The tool inspects statically reachable dependencies and service providers per its rules. Use the reported module names to craft a **more precise** `--enable-native-access=name1,name2`.
 
-**Giới hạn:** static scan **không bảo đảm phát hiện mọi hành vi** phát sinh qua reflection, dynamic class loading, code được sinh lúc chạy, JNI gọi từ native callback hoặc plugin được nạp sau. Vì vậy phải kết hợp **thử nghiệm runtime dưới `deny`**, đường nghiệp vụ ít sử dụng và các thư viện thực sự được phân phối.
+**Limitations:** static scans **cannot guarantee detection of all behavior** arising via reflection, dynamic class loading, runtime-generated code, JNI invoked from native callbacks, or late-loaded plugins. Always combine with **runtime testing under `deny`**, rarely used business paths, and actual shipped libraries.
 
-### 10.3. JFR: library load và nguyên nhân runtime
+### 10.3. JFR: library loads and runtime causes
 
-JDK Flight Recorder có những event **`jdk.NativeLibraryLoad`** và **`jdk.NativeLibraryUnload`** để quan sát một số hoạt động nạp/gỡ native library. Có thể dùng JFR trong môi trường được phép để xem dependency và thời điểm tải thư viện:
+JDK Flight Recorder provides **`jdk.NativeLibraryLoad`** and **`jdk.NativeLibraryUnload`** events to observe certain native library load/unload operations. JFR can be used in permitted environments to identify dependencies and load timing:
 
 ```bash
 java -XX:StartFlightRecording=filename=native.jfr,settings=default,dumponexit=true \
@@ -592,169 +592,169 @@ java -XX:StartFlightRecording=filename=native.jfr,settings=default,dumponexit=tr
 jfr print --events jdk.NativeLibraryLoad,jdk.NativeLibraryUnload native.jfr
 ```
 
-Một số event không xuất hiện nếu hoạt động đó không xảy ra hoặc cấu hình recording không bật event tương ứng. **Ví dụ `NativeManifestProbe` chỉ dùng FFM restricted `reinterpret`, không tải thư viện ngoài**, nên JFR NativeLibraryLoad không bắt buộc có một sự kiện do chương trình gây ra. Và JFR không thay thế `jnativescan`/`deny` để kiểm tra mọi restricted call.
+Some events do not appear if the operation never occurred or the recording profile disables them. **Because `NativeManifestProbe` only uses FFM's restricted `reinterpret` without loading an external library**, JFR `NativeLibraryLoad` will not necessarily record an event from the program. And JFR does not replace `jnativescan`/`deny` for checking all restricted calls.
 
-**Bảo mật dữ liệu:** log/JFR có thể chứa đường dẫn thư viện, process args, stack traces và metadata nội bộ. Thu thập theo quyền và retention policy, không tải public dump production chỉ để hỏi vì sao có warning.
+**Data sensitivity:** logs/JFR files can contain library paths, process args, stack traces, and internal metadata. Collect according to access and retention policies; do not upload production dumps publicly just to ask why a warning appeared.
 
-## 11. Những việc manifest **không** làm thay ứng dụng
+## 11. Things the manifest does **not** do for the application
 
-**`Enable-Native-Access: ALL-UNNAMED` là một khai báo cấp quyền, không phải công cụ tích hợp thư viện.**
+**`Enable-Native-Access: ALL-UNNAMED` is a permission declaration, not a library bundling tool.**
 
-| Kỳ vọng sai | Thực tế | Việc vẫn phải làm |
+| Misconception | Reality | What must still be done |
 |---|---|---|
-| “Manifest tự đưa `libfoo.so` hoặc `foo.dll` vào JAR.” | **Không.** Nó không đóng gói native binary. | Phân phối đúng native library cho OS/CPU, kiểm tra kiến trúc và giấy phép. |
-| “Có quyền là `System.loadLibrary("foo")` luôn thành công.” | **Không.** Có thể vẫn `UnsatisfiedLinkError` do thư viện không tìm thấy, sai ABI/architecture hoặc thiếu dependency. | Cấu hình đường tìm thư viện/symbol resolution theo thiết kế và platform. |
-| “Manifest giúp code Java ở module path được cấp quyền.” | **Không.** Nó chỉ cấp cho `ALL-UNNAMED` khi chạy `java -jar`. | Named modules phải được liệt kê theo tên trong `--enable-native-access`. |
-| “JAR thư viện được dùng trên classpath tự bật quyền từ manifest của nó.” | **Không.** Chỉ launcher của **executable JAR** hiểu attribute này trong launch mode `-jar`. | Cấu hình JAR cuối hoặc JVM launcher do ứng dụng kiểm soát. |
-| “`--add-opens` tương đương `--enable-native-access`.” | **Không.** `--add-opens` xử lý truy cập reflective tới package, không bật JNI/FFM restricted methods. | Cấp native access riêng và hạn chế reflection riêng. |
-| “`--enable-preview` sẽ bỏ warning native.” | **Không.** Preview là cơ chế ngôn ngữ/API riêng; native access không phải preview permission. | Dùng `--enable-native-access` đúng scope. |
-| “Native access là chứng nhận mã C/C++ an toàn.” | **Không.** ABI sai, use-after-free, buffer overflow, race vẫn có thể crash process. | Review, fuzz/test native interface, xác thực inputs và dùng tool phù hợp. |
-| “Cờ `--illegal-native-access=allow` là cách sửa tận gốc.” | **Không.** Nó chỉ ẩn/hạ xử lý hành vi chưa cấp quyền. | Xác định module cần quyền và cấu hình quyền có chủ đích. |
+| "The manifest automatically bundles `libfoo.so` or `foo.dll` into the JAR." | **No.** It does not package native binaries. | Distribute the right native library per OS/CPU, verify architecture and licensing. |
+| "Once granted, `System.loadLibrary("foo")` always succeeds." | **No.** `UnsatisfiedLinkError` can still occur from missing libraries, wrong ABI/arch, or missing dependencies. | Configure library search paths/symbol resolution per design and platform. |
+| "The manifest grants Java code on the module path." | **No.** It only grants `ALL-UNNAMED` when run via `java -jar`. | Named modules must be listed by name in `--enable-native-access`. |
+| "A library JAR on the classpath enables permission via its own manifest." | **No.** Only the **executable JAR** launcher honors this attribute in `-jar` mode. | Configure the final JAR or application-controlled JVM launcher. |
+| "`--add-opens` is equivalent to `--enable-native-access`." | **No.** `--add-opens` handles reflective access to packages, not JNI/FFM restricted methods. | Grant native access separately and keep reflection restricted separately. |
+| "`--enable-preview` removes native warnings." | **No.** Preview is a separate language/API mechanism; native access is not a preview permission. | Use `--enable-native-access` with the right scope. |
+| "Native access certifies C/C++ code is safe." | **No.** Wrong ABIs, use-after-free, buffer overflows, and races can still crash the process. | Review, fuzz/test native interfaces, validate inputs, and use proper diagnostics. |
+| "`--illegal-native-access=allow` is the root-cause fix." | **No.** It merely hides/downgrades handling of ungranted behavior. | Identify modules needing permission and configure grants deliberately. |
 
-### Nguy cơ của `ALL-UNNAMED`
+### Risks of `ALL-UNNAMED`
 
-Vì **mọi code trên classpath** đều thuộc một hoặc nhiều unnamed modules, một executable JAR có manifest như sau:
+Because **all code on the classpath** belongs to one or more unnamed modules, an executable JAR with:
 
 ```text
 Enable-Native-Access: ALL-UNNAMED
 ```
 
-có thể cho phép **cả plugin/dependency của bên thứ ba** trong cùng JVM thực hiện những restricted native operations, không chỉ thư viện bạn dự định. Điều đó là **đánh đổi về integrity**. Manifest là cách tiện khi app chủ động chấp nhận phạm vi này; nếu muốn tinh gọn, hãy **modularize thư viện native** và sử dụng named-module permission.
+can allow **even third-party plugins/dependencies** in the same JVM to perform restricted native operations, not just the library you intended. That is an **integrity trade-off**. The manifest is convenient when the app consciously accepts this scope; for tighter scoping, **modularize the native library** and use named-module permissions.
 
-**Không biến `ALL-UNNAMED` thành hướng dẫn mặc định cho tất cả Java apps**. Chỉ bổ sung attribute khi có nhu cầu thực tế đã được xác nhận, thư viện được tin cậy và người triển khai hiểu phạm vi cấp phép.
+**Do not make `ALL-UNNAMED` the default instruction for all Java apps.** Only add the attribute when there is a confirmed real need, the libraries are trusted, and the deployer understands the grant scope.
 
-## 12. Chẩn đoán các lỗi thường gặp
+## 12. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân cần xem | Cách kiểm tra và khắc phục |
+| Symptom | Cause to investigate | Verification and fix |
 |---|---|---|
-| `java -jar native-enabled.jar` chạy, nhưng `java -cp native-enabled.jar NativeManifestProbe` bị `IllegalCallerException`. | `-cp` **không áp dụng** manifest launcher attributes của `-jar`. | Dùng `-jar` hoặc cấu hình `--enable-native-access=ALL-UNNAMED` trên JVM launcher. |
-| `java -jar app.jar` báo warning dù manifest trong thư viện `native-lib.jar` có native access. | Manifest của **dependency** không được dùng để cấp quyền. | Đặt attribute trong manifest executable **`app.jar` cuối cùng** hoặc cấu hình command line. |
-| `--illegal-native-access=deny` ném lỗi dù đã cấp quyền cho `com.example.app`. | Restricted operation thực sự được gọi trong **module khác** (ví dụ `com.example.nativebridge`). | Xem warning/caller module, `jnativescan` và `Module.getName()`; cấp quyền đúng module. |
-| `nativeAccessEnabled=false` với JAR có `Enable-Native-Access`. | Đang chạy `-cp`/`-m`; attribute không nằm ở main manifest hoặc quá trình repackaging ghi đè. | Xác định launch mode; mở manifest của **artifact cuối** và kiểm tra main section. |
-| Launcher không chấp nhận `Enable-Native-Access: com.example.foo`. | Giá trị manifest **chỉ được `ALL-UNNAMED`**. | Dùng `--enable-native-access=com.example.foo` qua command line cho named modules. |
-| `UnsatisfiedLinkError: no xyz in java.library.path` ngay cả khi native access đã bật. | Thư viện native không được tìm thấy hoặc phụ thuộc/binary sai nền tảng. | Kiểm tra cách phân phối `.so`/`.dll`/`.dylib`, file paths, architecture và thư viện hệ thống. |
-| `IllegalCallerException` xảy ra khi gọi FFM `MemorySegment.reinterpret`, nhưng `Arena.allocate` hoạt động. | Đây là **hai API có mức hạn chế khác nhau**. | Không coi khả năng cấp phát off-heap là bằng chứng native access đã được cho phép. |
-| Build JAR thành công, chạy bằng `java -jar` lại báo không có main manifest attribute. | Thiếu `Main-Class`, hoặc tạo JAR như thư viện thông thường. | Thêm đúng `Main-Class` vào main manifest và kiểm tra tên class/đường dẫn bytecode. |
-| Một build tool báo manifest đúng nhưng JAR trong `dist/` vẫn thiếu attribute. | Artifact đã qua bước **shade, shadow, bootJar, repackage** ghi lại manifest. | Cấu hình plugin tạo file cuối, kiểm tra chính file được triển khai. |
-| Có nhiều warning tương tự trên JDK 24/25/27. | Một hoặc nhiều module gọi restricted operations mà chưa được cấp quyền. | Thử `jnativescan`, bật `deny` trong test; không mặc định hạ cấp sang `allow`. |
-| JAR chạy trên JDK 27 nhưng không chạy trên JDK 21. | Có thể do bytecode/API/FFM version, không phải do manifest native access. | Đối chiếu `java -version` và target `--release`; sửa compatibility độc lập. |
+| `java -jar native-enabled.jar` runs, yet `java -cp native-enabled.jar NativeManifestProbe` fails with `IllegalCallerException`. | `-cp` **does not apply** `-jar` manifest launcher attributes. | Use `-jar` or pass `--enable-native-access=ALL-UNNAMED` on the JVM launcher. |
+| `java -jar app.jar` warns even though library `native-lib.jar`'s manifest enables native access. | A **dependency's** manifest is not used to grant permissions. | Put the attribute in the manifest of the **final executable `app.jar`** or configure the command line. |
+| `--illegal-native-access=deny` throws despite granting `com.example.app`. | The restricted operation is actually called in **another module** (e.g., `com.example.nativebridge`). | Check the warning/caller module, `jnativescan`, and `Module.getName()`; grant the right module. |
+| `nativeAccessEnabled=false` for a JAR containing `Enable-Native-Access`. | Launched via `-cp`/`-m`; attribute is not in the main manifest or repackaging overwrote it. | Check launch mode; open the **final artifact's** manifest and inspect the main section. |
+| Launcher rejects `Enable-Native-Access: com.example.foo`. | Manifest value **may only be `ALL-UNNAMED`**. | Pass `--enable-native-access=com.example.foo` on the command line for named modules. |
+| `UnsatisfiedLinkError: no xyz in java.library.path` even with native access enabled. | Native library not found or binary/dependencies wrong for platform. | Check `.so`/`.dll`/`.dylib` distribution, paths, architecture, and system libraries. |
+| `IllegalCallerException` occurs when calling FFM `MemorySegment.reinterpret`, yet `Arena.allocate` works. | These are **two APIs with different restriction levels**. | Do not treat off-heap allocation success as proof that native access is enabled. |
+| JAR builds cleanly, yet `java -jar` reports no main manifest attribute. | Missing `Main-Class`, or JAR was built as a plain library. | Add `Main-Class` properly to the main manifest and verify class name/bytecode path. |
+| Build tool reports manifest is correct, yet JAR in `dist/` lacks the attribute. | Artifact passed through **shade, shadow, bootJar, or repackage** overwriting the manifest. | Configure the plugin producing the final file; inspect the actual deployed file. |
+| Multiple similar warnings on JDK 24/25/27. | One or more modules call restricted operations without grants. | Run `jnativescan`, enable `deny` in tests; do not downgrade to `allow` by default. |
+| JAR runs on JDK 27 but fails on JDK 21. | Likely bytecode/API/FFM version mismatch, not manifest native access. | Check `java -version` and `--release` target; fix compatibility separately. |
 
-### Lỗi dễ nhầm giữa classpath và module path
+### Easy confusion between classpath and module path
 
-Một thư viện thuần Java tên `native-driver-1.0.jar` có thể:
+A pure Java library named `native-driver-1.0.jar` can be:
 
-1. Nằm trên **classpath**: mã của thư viện là unnamed module → nếu được cấp, `ALL-UNNAMED` cho phép.
-2. Nằm trên **module path**: nếu được resolve thành automatic module, có **tên module riêng** → manifest của executable JAR chạy theo `-jar` không cấp native access cho named module đó.
-3. Được đóng gói trong **custom runtime image**: tên module, launcher options và cơ chế class loading tùy cách image được tạo.
+1. On the **classpath**: its classes live in an unnamed module → if granted, `ALL-UNNAMED` permits it.
+2. On the **module path**: if resolved as an automatic module, it has its **own module name** → an executable JAR's manifest run with `-jar` does not grant native access to that named module.
+3. Packaged inside a **custom runtime image**: module names, launcher options, and classloading depend on how the image was created.
 
-Vì vậy **một thay đổi packaging** cũng có thể đổi **phạm vi permission**, dù bytecode thư viện giữ nguyên. Mỗi khi chuyển từ `-jar` sang `-m`, từ plain JAR sang modular JAR hoặc đổi launcher do framework tạo, hãy chạy lại native access tests.
+Thus **a packaging change alone** can alter **permission scope**, even with identical library bytecode. Whenever switching from `-jar` to `-m`, from a plain JAR to a modular JAR, or changing framework launchers, re-run native access tests.
 
-### Xác minh các điều kiện một cách có hệ thống
+### Verifying conditions systematically
 
 ```text
-Thao tác JNI/FFM restricted bị chặn?
+Restricted JNI/FFM operation blocked?
        │
-       ├── Không → code có dùng restricted operation thật không?
-       │           ├── Không → không cần native-access permission
-       │           └── Có   → kiểm tra mode warn/allow và caller module
+       ├── No → does code really use a restricted operation?
+       │           ├── No → no native-access permission needed
+       │           └── Yes → check warn/allow mode and caller module
        │
-       └── Có
+       └── Yes
             │
-            ├── Caller thuộc unnamed module?
-            │       ├── Chạy java -jar executable JAR?
-            │       │      ├── Có  → manifest cuối: ALL-UNNAMED?
-            │       │      └── Không → cờ --enable-native-access=ALL-UNNAMED
-            │       └── Kiểm tra dependencies/class loaders và launch mode
+            ├── Caller in unnamed module?
+            │       ├── Running java -jar executable JAR?
+            │       │      ├── Yes → final manifest: ALL-UNNAMED?
+            │       │      └── No  → flag --enable-native-access=ALL-UNNAMED
+            │       └── Check dependencies/class loaders and launch mode
             │
-            └── Caller thuộc named module?
-                    └── Cấp quyền bằng đúng tên module
-                         qua --enable-native-access=module.name
+            └── Caller in named module?
+                    └── Grant using exact module name
+                         via --enable-native-access=module.name
 ```
 
-## 13. Triển khai production: manifest hay launcher options?
+## 13. Production deployment: manifest or launcher options?
 
-| Tiêu chí | Manifest của executable JAR | `--enable-native-access` trong launcher | Named-module permission |
+| Criterion | Executable JAR manifest | `--enable-native-access` in launcher | Named-module permission |
 |---|---|---|---|
-| Đơn giản cho người chạy `java -jar` | **Rất thuận tiện** | Cần thêm option vào lệnh/script | Cần đóng gói module path |
-| Chạy `java -cp` | **Không có tác dụng** | **Có** | Tùy cách dùng modules |
-| Chạy `java -m` | **Không có tác dụng** | **Có** nếu liệt kê module cần quyền | **Có**, được kiểm soát theo module |
-| Phạm vi quyền | **Tất cả unnamed modules** | Có thể chọn `ALL-UNNAMED` hoặc tên modules | **Từng named module được chọn** |
-| Tính di động giữa startup methods | Phụ thuộc **`-jar`** | Rõ qua entrypoint config | Phụ thuộc module graph ổn định |
-| Có thể bị rewrite bởi build tool | **Có**, khi đóng gói lại JAR | Không phụ thuộc manifest | Không phụ thuộc manifest |
-| Phù hợp thư viện được nhiều app sử dụng | **Không nên dựa vào** | **Application owner** quyết định | Thường kiểm soát tốt hơn |
-| Khả năng review quyền trong CI | Kiểm tra final manifest + chạy `-jar` dưới `deny` | Review startup config + chạy dưới `deny` | Scan module names + chạy dưới `deny` |
+| Simplicity for `java -jar` users | **Very convenient** | Requires adding option to command/script | Requires packaging module path |
+| Running `java -cp` | **No effect** | **Works** | Depends on module usage |
+| Running `java -m` | **No effect** | **Works** if required modules are listed | **Works**, controlled per module |
+| Permission scope | **All unnamed modules** | Can choose `ALL-UNNAMED` or module names | **Individual selected named modules** |
+| Portability across startup methods | Depends on **`-jar`** | Explicit via entrypoint config | Depends on stable module graph |
+| Can be rewritten by build tools | **Yes**, when repackaging JARs | Independent of manifest | Independent of manifest |
+| Suitable for libraries shared by many apps | **Should not rely on it** | **Application owner** decides | Usually better controlled |
+| Reviewing permissions in CI | Check final manifest + run `-jar` under `deny` | Review startup config + run under `deny` | Scan module names + run under `deny` |
 
-**Cách lựa chọn:**
+**How to choose:**
 
-- Nếu ứng dụng là **một executable JAR dùng classpath**, mọi dependency đều đáng tin và native access thực sự cần thiết, manifest `Enable-Native-Access: ALL-UNNAMED` là lựa chọn **hợp lệ, dễ vận hành**.
-- Nếu người vận hành dùng **script, `-cp`, container launcher, test runner, service manager hoặc automation** có nhiều cách khởi chạy, cấu hình JVM flag tường minh **dễ dự đoán hơn** manifest.
-- Nếu chỉ một số thư viện cần native access, hoặc muốn thực hiện **least privilege**, chuyển thư viện native sang **named modules/automatic modules** có tên được kiểm soát và cấp quyền chọn lọc.
-- Nếu sản phẩm **không dùng JNI/restricted FFM**, **không** thêm bất kỳ native-access enablement nào “để phòng xa”.
+- If the app is **an executable JAR using the classpath**, all dependencies are trusted, and native access is genuinely required, manifest `Enable-Native-Access: ALL-UNNAMED` is a **valid, easy-to-operate** option.
+- If operators use **scripts, `-cp`, container launchers, test runners, service managers, or automation** with varied launch methods, explicit JVM flags are **more predictable** than a manifest.
+- If only specific libraries need native access, or you want **least privilege**, move native libraries onto **named modules/automatic modules** with controlled names and grant selectively.
+- If the product **uses neither JNI nor restricted FFM**, **do not** add any native-access enablement "just in case."
 
-### Native access không phải bộ lọc bảo mật cho từng chức năng
+### Native access is not a per-feature security filter
 
-JVM cấp quyền **theo module**, không cấp từng JNI method, từng native library hay từng domain name. Thêm `Enable-Native-Access: ALL-UNNAMED` cho một JAR nghĩa là **toàn bộ unnamed code** trong process có thể thực hiện restricted operations, không có cơ chế lựa chọn chính xác một `System.loadLibrary("foo")` duy nhất.
+The JVM grants permission **per module**, not per JNI method, per native library, or per domain name. Adding `Enable-Native-Access: ALL-UNNAMED` to a JAR means **all unnamed code** in the process can perform restricted operations, with no way to allow only one specific `System.loadLibrary("foo")`.
 
-Đối với môi trường có untrusted plugins, code chạy trong cùng JVM sau khi cho phép `ALL-UNNAMED` có thể sử dụng native interop theo khả năng của nó. Cần kiểm soát **nguồn dependencies, plugin loading, signing, supply chain, sandbox ở mức hệ điều hành/container và quyền process**; native permission trong Java không thay thế các lớp bảo vệ đó.
+In environments with untrusted plugins, code running in the same JVM after `ALL-UNNAMED` is granted can invoke native interop to the extent allowed. You must still enforce **dependency provenance, plugin loading controls, signing, supply chain security, OS/container sandboxing, and process permissions**; Java native permissions do not replace those defenses.
 
-## 14. Checklist CI và quy trình nâng cấp từ Java 24
+## 14. CI checklist and upgrade workflow from Java 24
 
-### 14.1. Các bước kỹ thuật đề xuất
+### 14.1. Recommended technical steps
 
-- [ ] **Ghi rõ JDK version/vendor** trong pipeline: dùng `java -version` và `javac -version`, bảo đảm JDK chạy đủ mức API ứng dụng yêu cầu.
-- [ ] **Quét dependencies**: `jnativescan --class-path ...` hoặc `jnativescan --module-path ... --add-modules ...`; ghi nhận caller modules cần native access.
-- [ ] **Xác định launch mode thực** của production: `-jar`, `-cp`, named module, custom runtime, container entrypoint hay framework launcher.
-- [ ] **Chọn scope phù hợp**: manifest chỉ khi `-jar` classpath, hoặc startup flags cho named modules/ALL-UNNAMED theo đánh giá quyền tối thiểu.
-- [ ] **Kiểm tra manifest sau đóng gói**: đúng `Main-Class`, `Enable-Native-Access: ALL-UNNAMED` ở main section; không có giá trị khác và không bị shade/repackage ghi đè.
-- [ ] **Tạo đối chứng**: chạy `plain.jar` với `--illegal-native-access=deny` phải **fail** tại restricted call, không vì lỗi khác.
-- [ ] **Kiểm tra artifact phát hành**: chạy executable JAR có manifest với `deny` phải **pass**, không có warning native access trái phép.
-- [ ] **Kiểm tra `-cp`**: cùng JAR khi chạy bằng classpath không được hưởng quyền manifest; nếu production dùng `-cp`, phải có flags tường minh.
-- [ ] **Kiểm tra named modules**: nhận diện module **thực sự khai báo native methods/gọi restricted APIs**, chỉ cấp quyền cho module đó.
-- [ ] **Chạy integration tests** dùng đúng native libraries của OS/CPU/container, với các nghiệp vụ ít được gọi chứ không chỉ smoke test startup.
-- [ ] **Kiểm tra tương lai** bằng `--illegal-native-access=deny` trên các JDK được hỗ trợ, không dựa vào mặc định `warn` tồn tại mãi.
-- [ ] **Theo dõi production**: native library errors, crash logs, error rate, system metrics; bảo vệ log/JFR theo data policy.
+- [ ] **Pin JDK version/vendor** in the pipeline: run `java -version` and `javac -version`, ensuring the JDK supports the APIs the app requires.
+- [ ] **Scan dependencies**: `jnativescan --class-path ...` or `jnativescan --module-path ... --add-modules ...`; record caller modules needing native access.
+- [ ] **Identify actual launch mode** in production: `-jar`, `-cp`, named module, custom runtime, container entrypoint, or framework launcher.
+- [ ] **Choose appropriate scope**: manifest only for `-jar` classpath, or startup flags for named modules/`ALL-UNNAMED` based on least-privilege review.
+- [ ] **Verify manifest after packaging**: exact `Main-Class`, `Enable-Native-Access: ALL-UNNAMED` in main section; no unsupported values and not overwritten by shade/repackage.
+- [ ] **Create a control test**: running `plain.jar` with `--illegal-native-access=deny` must **fail** at the restricted call, not from unrelated errors.
+- [ ] **Verify release artifact**: running the manifest-enabled executable JAR under `deny` must **pass**, with no unauthorized native access warnings.
+- [ ] **Test `-cp`**: the same JAR run via classpath must not receive manifest permission; if production uses `-cp`, explicit flags are required.
+- [ ] **Verify named modules**: identify modules **actually declaring native methods/calling restricted APIs**, granting only those modules.
+- [ ] **Run integration tests** with real OS/CPU/container native libraries, exercising infrequently used business flows rather than startup smoke tests alone.
+- [ ] **Future-proof** with `--illegal-native-access=deny` on supported JDKs, not relying on default `warn` lasting forever.
+- [ ] **Monitor production**: native library errors, crash logs, error rates, system metrics; protect logs/JFR per data policy.
 
-### 14.2. Những lỗi thuộc lớp khác không được che bằng native access
+### 14.2. Errors in other categories not solved by native access
 
-Nếu đã bật `Enable-Native-Access` nhưng vẫn lỗi:
+If `Enable-Native-Access` is enabled yet failures persist:
 
-- **`UnsupportedClassVersionError`** → target bytecode mới hơn runtime.
-- **`ClassNotFoundException` / `NoClassDefFoundError`** → classpath/module path/class loader.
-- **`UnsatisfiedLinkError`** → JNI symbol hoặc thư viện native không có/không khớp.
-- **`InaccessibleObjectException`** → module encapsulation/reflection (`--add-opens` trong một số trường hợp), **không** phải native access permission.
-- **`WrongMethodTypeException`**, native crash hoặc memory corruption khi dùng FFM → signature/layout/ABI sai; bật quyền **không sửa** contract sai.
+- **`UnsupportedClassVersionError`** → target bytecode is newer than the runtime.
+- **`ClassNotFoundException` / `NoClassDefFoundError`** → classpath/module path/class loader issue.
+- **`UnsatisfiedLinkError`** → missing or mismatched JNI symbol or native library.
+- **`InaccessibleObjectException`** → module encapsulation/reflection (`--add-opens` in some cases), **not** native access permission.
+- **`WrongMethodTypeException`**, native crash, or memory corruption when using FFM → wrong signature/layout/ABI; enabling permission **does not fix** a broken contract.
 
-Phân loại chính xác giúp tránh “sửa” lỗi bằng cách mở quyền quá rộng. Trong môi trường production, thay một JVM flag cần được review cùng hệ thống bảo mật và quy trình rollback.
+Accurate classification avoids "fixing" bugs by widening permissions overly broadly. In production, changing a JVM flag should undergo security review and have a rollback procedure.
 
-### 14.3. Liên hệ trạng thái Java 24 và JDK mới
+### 14.3. Connection to Java 24 and newer JDKs
 
-| Phiên bản/tính năng | Trạng thái hiện nay | Ý nghĩa với bài |
+| Version / feature | Current status | Relevance to this lesson |
 |---|---|---|
-| **JEP 472** — quản lý việc sử dụng JNI bằng native-access policy | **Chính thức trong JDK 24**, còn áp dụng trên JDK 25/27. | Cảnh báo/trạng thái deny và điều kiện cấp quyền là yêu cầu vận hành thực tế. |
-| **FFM API** (`java.lang.foreign`) | **Chính thức từ JDK 22** theo JEP 454. | Restricted methods là phần của API chuẩn, không cần preview; chỉ cần native permission khi gọi method restricted. |
-| **`Enable-Native-Access: ALL-UNNAMED` manifest** | Vẫn được **JAR specification JDK 25/27** hỗ trợ. | Chỉ dành cho **`java -jar` executable JAR**, không chọn named modules. |
-| **`--illegal-native-access=warn`** | Default ở **JDK 24–27**, nhưng là trạng thái chuyển tiếp. | **Không** thiết kế hệ thống lâu dài dựa vào việc “warning rồi vẫn chạy”. |
-| **`--illegal-native-access=deny`** | Có sẵn để kiểm thử hiện tại, dự kiến thành default ở JDK tương lai. | Dùng trong CI để xác nhận application/manifest đã thực sự cấp quyền phù hợp. |
-| **Scoped Values, Stream Gatherers, Class-File API, AOT, ML-KEM** | Có các mốc final/preview riêng. | Không tự làm thay đổi giới hạn của manifest native access; đánh giá độc lập cho từng tính năng. |
+| **JEP 472** — governing JNI via native-access policy | **Final in JDK 24**, still applies in JDK 25/27. | Warnings/deny states and permission grants are real operational requirements. |
+| **FFM API** (`java.lang.foreign`) | **Standard since JDK 22** via JEP 454. | Restricted methods are part of the standard API, no preview needed; native permission required only for restricted calls. |
+| **`Enable-Native-Access: ALL-UNNAMED` manifest** | Still supported by the **JDK 25/27 JAR specification**. | Only for **`java -jar` executable JARs**, cannot select named modules. |
+| **`--illegal-native-access=warn`** | Default in **JDK 24–27**, but a transitional state. | **Do not** design long-term systems around "warns and keeps running." |
+| **`--illegal-native-access=deny`** | Available for testing today, expected to become default in a future JDK. | Use in CI to confirm applications/manifests actually grant the needed permissions. |
+| **Scoped Values, Stream Gatherers, Class-File API, AOT, ML-KEM** | Have their own final/preview milestones. | Do not alter manifest native access limits; evaluate each feature independently. |
 
-Như vậy, **không cần dùng cờ JVM cũ hoặc preview của Java 24** để khai báo manifest này. Bài không hướng dẫn dùng `--illegal-native-access=allow` như một “giải pháp mới”; thay vào đó là **cấp quyền có giới hạn, kiểm thử mode deny và giữ tương thích với chính sách bảo vệ JVM tương lai**.
+Thus, **no legacy JVM flags or Java 24 preview flags are required** to declare this manifest header. This lesson does not teach `--illegal-native-access=allow` as a "new solution"; instead it teaches **scoped grants, `deny`-mode testing, and readiness for future JVM integrity protections**.
 
-## 15. Bài tập tự kiểm tra và câu hỏi thảo luận
+## 15. Self-check exercises and discussion questions
 
-### Bài tập 1 — Chứng minh giới hạn `-jar`
+### Exercise 1 — Proving the `-jar` boundary
 
-Tạo hai artifact từ `NativeManifestProbe.java`:
+Build two artifacts from `NativeManifestProbe.java`:
 
-1. `plain.jar` có `Main-Class` nhưng không có `Enable-Native-Access`.
-2. `native-enabled.jar` có cả `Main-Class` và `Enable-Native-Access: ALL-UNNAMED`.
+1. `plain.jar` with `Main-Class` but without `Enable-Native-Access`.
+2. `native-enabled.jar` with both `Main-Class` and `Enable-Native-Access: ALL-UNNAMED`.
 
-Chạy từng artifact với `--illegal-native-access=deny` theo cách `-jar`; ghi lại giá trị `isNativeAccessEnabled()`, exit code và restricted call có thành công không. Sau đó chạy `native-enabled.jar` bằng `-cp`, không đổi bytecode.
+Run each artifact with `--illegal-native-access=deny` using `-jar`; record `isNativeAccessEnabled()`, exit code, and whether the restricted call succeeds. Then run `native-enabled.jar` using `-cp`, without changing bytecode.
 
-**Câu hỏi:** Vì sao lần chạy cuối ném `IllegalCallerException` dù trong JAR vẫn có metadata? Điều này chứng minh giới hạn nào của launcher?
+**Question:** Why does the last run throw `IllegalCallerException` even though the JAR still contains the metadata? Which launcher limitation does this demonstrate?
 
-### Bài tập 2 — Nhận diện giá trị manifest hợp lệ
+### Exercise 2 — Identifying valid manifest values
 
-Trong các dòng sau, dòng nào được chấp nhận làm **main attribute** của executable JAR?
+Among the following lines, which one is accepted as a **main attribute** of an executable JAR?
 
 ```text
 A. Enable-Native-Access: ALL-UNNAMED
@@ -763,19 +763,19 @@ C. Enable-Native-Access: ALL-UNNAMED,com.example.native
 D. Enable-Native-Access: true
 ```
 
-**Đáp án:** **A**. Nếu muốn cấp quyền cho `com.example.native`, dùng **`--enable-native-access=com.example.native`** ở JVM launcher; không đặt tên module vào manifest.
+**Answer:** **A**. To grant permission to `com.example.native`, pass **`--enable-native-access=com.example.native`** to the JVM launcher; do not put module names in the manifest.
 
-### Bài tập 3 — Tìm caller module thực sự
+### Exercise 3 — Finding the true caller module
 
-Một ứng dụng có hai module:
+An application has two modules:
 
 ```text
 com.example.app
-  └── gọi com.vendor.nativebridge.Client.run()
-         └── gọi System.loadLibrary("vendor")
+  └── calls com.vendor.nativebridge.Client.run()
+         └── calls System.loadLibrary("vendor")
 ```
 
-Với `--illegal-native-access=deny`, ứng dụng báo `IllegalCallerException` dù chạy bằng:
+With `--illegal-native-access=deny`, the application throws `IllegalCallerException` even when run as:
 
 ```bash
 java --enable-native-access=com.example.app \
@@ -783,54 +783,54 @@ java --enable-native-access=com.example.app \
      -p mods -m com.example.app/com.example.Main
 ```
 
-**Câu hỏi:** cần xem module nào trước tiên và lý do? **Gợi ý:** Module **`com.vendor.nativebridge`** thực hiện thao tác bị hạn chế, chứ không phải module gọi service ở tầng cao. Thay `--enable-native-access` thành đúng tên của module chứa native boundary, rồi thử lại.
+**Question:** which module should you inspect first and why? **Hint:** Module **`com.vendor.nativebridge`** executes the restricted operation, not the high-level service module calling it. Change `--enable-native-access` to the exact name of the module containing the native boundary and retry.
 
-### Bài tập 4 — Phân biệt phạm vi quyền
+### Exercise 4 — Distinguishing permission scopes
 
-Đánh giá ba quyết định dưới góc độ **least privilege**:
+Evaluate three decisions from a **least privilege** perspective:
 
-- Thêm `Enable-Native-Access: ALL-UNNAMED` trong JAR chạy cùng nhiều plugin bên thứ ba.
-- Thêm `--enable-native-access=ALL-UNNAMED` trong `JDK_JAVA_OPTIONS` ở tất cả process trên máy build.
-- Chuyển riêng thư viện native bridge lên module path, cấp `--enable-native-access=com.vendor.nativebridge` cho đúng ứng dụng cần nó.
+- Adding `Enable-Native-Access: ALL-UNNAMED` to a JAR running alongside multiple third-party plugins.
+- Adding `--enable-native-access=ALL-UNNAMED` to `JDK_JAVA_OPTIONS` across all processes on a build machine.
+- Moving only the native bridge library onto the module path and granting `--enable-native-access=com.vendor.nativebridge` specifically for the app needing it.
 
-**Gợi ý:** phương án ba thường có phạm vi rõ hơn; hai phương án đầu có thể chấp nhận trong trường hợp đã đánh giá, nhưng dễ cấp quyền **rộng hơn cần thiết**.
+**Hint:** the third option generally has a narrower, clearer scope; the first two can be acceptable when explicitly evaluated, but easily grant **broader permissions than needed**.
 
-### Bài tập 5 — Nâng từ JDK 24 lên JDK 27
+### Exercise 5 — Upgrading from JDK 24 to JDK 27
 
-Một executable JAR sử dụng JNI, hiện chạy được trên JDK 24 nhưng log cảnh báo. Trên JDK 27 nhóm phát triển muốn loại bỏ cảnh báo và chuẩn bị khi JVM mặc định `deny`.
+An executable JAR uses JNI, currently runs on JDK 24, and logs warnings. On JDK 27, the team wants to eliminate warnings and prepare for when the JVM defaults to `deny`.
 
-Hãy lập kế hoạch theo trình tự: kiểm tra `jnativescan` → xác định launch mode → cấu hình quyền → đóng gói final JAR → thử `--illegal-native-access=deny` → kiểm thử đường JNI thực → kiểm tra OS/native binary tương thích. **Không** chuyển sang `allow` rồi tuyên bố việc di trú đã hoàn tất.
+Plan the sequence: run `jnativescan` → identify launch mode → configure permissions → package final JAR → test `--illegal-native-access=deny` → exercise real JNI paths → verify OS/native binary compatibility. **Do not** switch to `allow` and declare migration complete.
 
-### Câu hỏi kiến thức
+### Knowledge check questions
 
-1. `Enable-Native-Access` trong manifest có tác dụng khi chạy `java -jar` hay `java -cp`? Vì sao?
-2. Tại sao giá trị `com.example.app` hợp lệ với `--enable-native-access` trên command line nhưng **không** hợp lệ trong manifest?
-3. Nếu JAR có `module-info.class` mà chạy `java -jar`, class chính thuộc loại module nào?
-4. Một plain JAR đặt trên module path còn thuộc `ALL-UNNAMED` không? Vì sao?
-5. `--illegal-native-access=warn` và `--enable-native-access=ALL-UNNAMED` có cùng nghĩa không?
-6. Khi `--illegal-native-access=deny` tạo `IllegalCallerException`, việc đổi sang `allow` có phải giải pháp có định hướng lâu dài không?
-7. Tại sao `Linker.nativeLinker()` đơn lẻ không đủ làm phép thử quyền native access trên JDK 25/27, còn `MemorySegment.reinterpret(...)` lại phù hợp?
-8. Nếu dùng `System.loadLibrary("foo")` nhưng bật quyền rồi vẫn `UnsatisfiedLinkError`, hãy nêu ít nhất ba nguyên nhân ngoài native permission.
-9. Nếu thư viện phụ thuộc có manifest `Enable-Native-Access`, tại sao ứng dụng không nên tin rằng quyền tự được cấp khi chạy?
-10. Vì sao `jnativescan` chỉ phát hiện **khả năng** dùng native code và cần kết hợp runtime tests?
-11. Với `-jar`, nên đặt JVM option `--illegal-native-access=deny` trước hay sau `app.jar`? Vì sao?
-12. Tại sao artifact cuối từ `bootJar`, `shade` hoặc `shadowJar` cần kiểm tra lại manifest, ngay cả khi cấu hình `jar` đã đúng?
+1. Does `Enable-Native-Access` in a manifest apply when running `java -jar` or `java -cp`? Why?
+2. Why is `com.example.app` valid with `--enable-native-access` on the command line yet **invalid** in a manifest?
+3. If a JAR contains `module-info.class` and is run with `java -jar`, what kind of module does the main class belong to?
+4. Does a plain JAR placed on the module path still belong to `ALL-UNNAMED`? Why or why not?
+5. Do `--illegal-native-access=warn` and `--enable-native-access=ALL-UNNAMED` mean the same thing?
+6. When `--illegal-native-access=deny` causes `IllegalCallerException`, is switching to `allow` a sustainable long-term fix?
+7. Why is `Linker.nativeLinker()` alone insufficient as a native access permission probe on JDK 25/27, whereas `MemorySegment.reinterpret(...)` works?
+8. If `System.loadLibrary("foo")` still throws `UnsatisfiedLinkError` after enabling native access, list at least three non-permission causes.
+9. If a dependency library's manifest includes `Enable-Native-Access`, why should the application not assume permission is automatically granted at runtime?
+10. Why does `jnativescan` only detect **potential** native code usage and need to be paired with runtime tests?
+11. With `-jar`, should `--illegal-native-access=deny` be placed before or after `app.jar`? Why?
+12. Why should the manifest of the final artifact from `bootJar`, `shade`, or `shadowJar` be re-verified even if the `jar` task config was correct?
 
-## 16. Nguồn chính thức và tài liệu kiểm chứng
+## 16. Official sources and verification references
 
-- [OpenJDK — JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): chính sách native access từ **Java 24**, JNI/FFM thống nhất, manifest `Enable-Native-Access: ALL-UNNAMED`, giới hạn giá trị và lộ trình warn → deny.
-- [Oracle — JAR File Specification, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html): `Main-Class`, main attributes, `Enable-Native-Access` và quy tắc chỉ áp dụng cho `java -jar`.
-- [Oracle — JAR File Specification, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jar/jar.html): xác nhận giới hạn **`ALL-UNNAMED`** và phạm vi launcher của thuộc tính vẫn còn áp dụng.
-- [Oracle — Restricted Methods, JDK 27](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): các restricted FFM methods, cách bật quyền, named/unnamed modules và `--illegal-native-access`.
-- [Oracle — `java` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): cú pháp `--enable-native-access`, `--illegal-native-access`, `--module-path`, `-jar` và `-cp`.
-- [Oracle — `java` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): xác minh hành vi giống nhau ở JDK 25 LTS.
-- [Oracle — Migrating from JDK 8 to Later Releases, JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): native access restrictions, JNI, cảnh báo và chuẩn bị chuyển sang `deny`.
-- [Oracle — `Module.isNativeAccessEnabled()`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): quan sát trạng thái native permission của một module.
-- [Oracle — `MemorySegment.reinterpret(long)`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html): restricted method được sử dụng trong ví dụ; rủi ro khi tùy ý thay bounds.
-- [Oracle — `Linker`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): phân biệt `nativeLinker` không bị hạn chế với `downcallHandle`/`upcallStub` bị restricted.
-- [Oracle — `jnativescan`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jnativescan.html): cách quét JARs, `--class-path`, `--module-path` và `--print-native-access`.
-- [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API chính thức từ Java 22, không phải preview trong JDK 24/25/27.
-- [Oracle — `jar` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): các tùy chọn `--create`, `--main-class` và `--manifest` để tạo executable JAR.
-- [Oracle — `jlink` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): tùy chọn `--add-options` dùng khi tạo custom runtime image có launcher options phù hợp.
+- [OpenJDK — JEP 472: Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472): native access policy since **Java 24**, unified JNI/FFM, manifest `Enable-Native-Access: ALL-UNNAMED`, value restrictions, and warn → deny roadmap.
+- [Oracle — JAR File Specification, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html): `Main-Class`, main attributes, `Enable-Native-Access`, and the `java -jar`-only rule.
+- [Oracle — JAR File Specification, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/jar/jar.html): confirms the **`ALL-UNNAMED`** limit and launcher scope of the attribute still apply.
+- [Oracle — Restricted Methods, JDK 27](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html): restricted FFM methods, enabling access, named/unnamed modules, and `--illegal-native-access`.
+- [Oracle — `java` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): syntax for `--enable-native-access`, `--illegal-native-access`, `--module-path`, `-jar`, and `-cp`.
+- [Oracle — `java` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): verifies identical behavior in JDK 25 LTS.
+- [Oracle — Migrating from JDK 8 to Later Releases, JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): native access restrictions, JNI, warnings, and preparing to switch to `deny`.
+- [Oracle — `Module.isNativeAccessEnabled()`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): inspecting a module's native permission state.
+- [Oracle — `MemorySegment.reinterpret(long)`, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html): restricted method used in the example; risks of changing bounds arbitrarily.
+- [Oracle — `Linker`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): distinguishes unrestricted `nativeLinker` from restricted `downcallHandle`/`upcallStub`.
+- [Oracle — `jnativescan`, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jnativescan.html): scanning JARs, `--class-path`, `--module-path`, and `--print-native-access`.
+- [OpenJDK — JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454): FFM API standard since Java 22, not a preview feature in JDK 24/25/27.
+- [Oracle — `jar` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): `--create`, `--main-class`, and `--manifest` options to build executable JARs.
+- [Oracle — `jlink` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): `--add-options` used when building custom runtime images with appropriate launcher options.
 
-**Ghi nhớ:** `Enable-Native-Access: ALL-UNNAMED` trong **main manifest** chỉ được **Java launcher** hiểu khi chạy **`java -jar executable.jar`**; nó cấp quyền **cho toàn bộ code trên classpath**, không cấp quyền cho named modules, không làm manifest của dependency có hiệu lực và không đóng gói native library. Trên JDK 25/27, dùng **`--illegal-native-access=deny` để kiểm thử** khả năng chạy với chính sách bảo vệ JVM tương lai. Khi cần thu hẹp quyền, hãy cấp `--enable-native-access=module.name` cho đúng named module gọi JNI/restricted FFM API, thay vì mặc định mở `ALL-UNNAMED` cho mọi ứng dụng.
+**Key takeaway:** `Enable-Native-Access: ALL-UNNAMED` in the **main manifest** is honored by the **Java launcher** only when running **`java -jar executable.jar`**; it grants permission to **all code on the classpath**, does not grant named modules, does not activate dependency manifests, and does not bundle native libraries. On JDK 25/27, use **`--illegal-native-access=deny` to test** compatibility with future JVM protections. When narrowing grants is needed, pass `--enable-native-access=module.name` for the exact named module calling JNI/restricted FFM APIs, instead of opening `ALL-UNNAMED` by default for every application.

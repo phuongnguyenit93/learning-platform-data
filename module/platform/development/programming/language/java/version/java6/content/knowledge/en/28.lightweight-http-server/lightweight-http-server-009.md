@@ -1,26 +1,26 @@
-# Đóng stream, giới hạn nội dung và dừng server với HttpServer trong Java
+# Closing Streams, Bounding Content, and Stopping HttpServer in Java
 
-## 1. Tại sao quản lý vòng đời quan trọng với HTTP server gọn?
+## 1. Why Does Lifecycle Management Matter for a Lightweight HTTP Server?
 
-`com.sun.net.httpserver.HttpServer` là HTTP server nhỏ có sẵn trong module JDK `jdk.httpserver`. Nó hữu ích cho ứng dụng nhúng, endpoint điều khiển đơn giản, công cụ nội bộ, kiểm thử tích hợp hoặc server nhẹ có yêu cầu được kiểm soát. Tuy API ngắn, xử lý HTTP **không chỉ** là đọc `getRequestBody()` và ghi `getResponseBody()`.
+`com.sun.net.httpserver.HttpServer` is a compact HTTP server built into the JDK's `jdk.httpserver` module. It is useful for embedded apps, simple control endpoints, internal tools, integration tests, or small servers with controlled requirements. Although the API is concise, HTTP handling is **not just** reading `getRequestBody()` and writing `getResponseBody()`.
 
-Một handler có thể trả về `200 OK` nhưng vẫn gây vấn đề nếu:
+A handler can return `200 OK` and still cause problems if it:
 
-- Không đóng response stream hoặc quên kết thúc `HttpExchange`: connection/worker có thể không được giải phóng.
-- Dùng `InputStream.readAllBytes()` với request chưa được giới hạn: client gửi body cực lớn khiến memory bị tiêu hao.
-- Tin tuyệt đối vào `Content-Length`: client có thể gửi body không biết trước độ dài hoặc dùng chunked transfer.
-- Đặt `sendResponseHeaders(200, text.length())` cho UTF-8: số ký tự khác số **byte**, nên fixed-length response sai.
-- Hiểu `responseLength=0` là body rỗng: trong API này **0 có nghĩa chunked transfer**, không phải empty response.
-- Gọi `server.stop(0)` khi còn request đang chạy rồi mong mọi request hoàn tất.
-- Chỉ gọi `server.stop(delay)` mà không đóng `ExecutorService` do ứng dụng tự tạo.
-- Cố gọi `server.start()` để khởi động lại instance đã `stop`: lifecycle không cho phép.
-- Bỏ qua path matching dạng prefix hoặc thiếu giới hạn method, concurrency, timeout và request size.
+- Fails to close the response stream or forgets to end `HttpExchange`: connections and workers may never be released.
+- Calls `InputStream.readAllBytes()` on an unbounded request: a client sending a huge body exhausts heap memory.
+- Trusts `Content-Length` unconditionally: clients can send unknown-length bodies or chunked transfers.
+- Passes `sendResponseHeaders(200, text.length())` for UTF-8: character count differs from **byte** count, breaking fixed-length responses.
+- Mistakes `responseLength=0` for an empty body: in this API **`0` means chunked transfer**, not an empty response.
+- Calls `server.stop(0)` while requests are running and expects all requests to complete.
+- Calls only `server.stop(delay)` without shutting down an application-created `ExecutorService`.
+- Attempts to call `server.start()` to restart a stopped instance: the lifecycle forbids it.
+- Overlooks prefix path matching or lacks method, concurrency, timeout, and request-size limits.
 
-> Quy tắc cốt lõi: **mỗi request phải được đọc có giới hạn, mỗi response phải được kết thúc đúng framing, mỗi exchange phải được đóng, và toàn bộ server/executor phải có trình tự shutdown rõ ràng.**
+> Core rule: **every request must be read with bounds, every response must terminate with proper framing, every exchange must be closed, and the entire server/executor must follow an explicit shutdown sequence.**
 
-Bài này dùng Java 17+ với những API **còn hiện hành**: `HttpServer`, `HttpHandler`, `HttpExchange`, `InputStream`/`OutputStream`, `ExecutorService` và `java.net.http.HttpClient` để tự kiểm thử. Các ví dụ tạo HTTP server trên `127.0.0.1`, không mở dịch vụ trên mạng công cộng.
+This lesson uses Java 17+ with **currently supported APIs**: `HttpServer`, `HttpHandler`, `HttpExchange`, `InputStream`/`OutputStream`, `ExecutorService`, and `java.net.http.HttpClient` for self-testing. Examples bind the HTTP server to `127.0.0.1` without opening public network services.
 
-## 2. Cấu trúc và trách nhiệm tài nguyên
+## 2. Resource Structure and Ownership
 
 ~~~text
 HttpServer (listening socket, contexts)
@@ -44,51 +44,51 @@ HttpServer (listening socket, contexts)
             +--- shutdownNow() fallback when needed
 ~~~
 
-Các đối tượng có vòng đời **khác nhau**:
+Different objects have **different lifecycles**:
 
-| Đối tượng | Tạo ở đâu | Kết thúc như thế nào |
+| Object | Created Where | Terminated How |
 | --- | --- | --- |
 | `HttpServer` | `HttpServer.create(...)` | `server.stop(delay)` |
-| `HttpContext` | `server.createContext(...)` | Bị gỡ khi server dừng hoặc chủ động `removeContext` |
-| `HttpExchange` | Server chuyển vào `HttpHandler.handle` | `exchange.close()` trong `finally` |
-| Request `InputStream` | `exchange.getRequestBody()` | Đóng khi exchange hoàn tất; tiêu thụ đủ khi thích hợp |
-| Response `OutputStream` | `exchange.getResponseBody()` | **Đóng sau khi ghi body**; `try-with-resources` rất hữu ích |
-| `ExecutorService` tự cấp | `Executors.newFixedThreadPool(...)` | `shutdown()`, `awaitTermination(...)`, có thể `shutdownNow()` |
-| Client `HttpResponse` | `HttpClient.send(...)` | `BodyHandlers.ofString` nhận hết body; với streaming handler phải đóng stream client riêng |
+| `HttpContext` | `server.createContext(...)` | Removed when server stops or via explicit `removeContext` |
+| `HttpExchange` | Passed by server to `HttpHandler.handle` | `exchange.close()` in `finally` |
+| Request `InputStream` | `exchange.getRequestBody()` | Closed when exchange finishes; consume appropriately |
+| Response `OutputStream` | `exchange.getResponseBody()` | **Close after writing body**; `try-with-resources` is ideal |
+| Custom `ExecutorService` | `Executors.newFixedThreadPool(...)` | `shutdown()`, `awaitTermination(...)`, optionally `shutdownNow()` |
+| Client `HttpResponse` | `HttpClient.send(...)` | `BodyHandlers.ofString` reads whole body; streaming handlers must close client stream separately |
 
-**Phân biệt:** `server.stop(delay)` dừng HTTP server, nhưng **không thay thế** vòng đời của executor tùy biến do ứng dụng tạo và các resources khác trong handler như JDBC connection/file stream. Hãy xác định **ai sở hữu tài nguyên và ai có trách nhiệm đóng**.
+**Distinction:** `server.stop(delay)` stops the HTTP server, yet **does not replace** the lifecycle of a custom application-created executor or other handler resources such as JDBC connections or file streams. Always establish **who owns each resource and who is responsible for closing it**.
 
-## 3. Vòng đời đúng của một HttpExchange
+## 3. Proper Lifecycle of an HttpExchange
 
-Phương thức handler:
+Handler pattern:
 
 ~~~java
 @Override
 public void handle(HttpExchange exchange) throws IOException {
     try {
-        // Validate method, path, headers; đọc request body có giới hạn.
-        // Chuẩn bị response headers.
-        // sendResponseHeaders(...) trước khi ghi response body.
-        // Ghi body nếu có và đóng response output stream.
+        // Validate method, path, headers; read bounded request body.
+        // Prepare response headers.
+        // sendResponseHeaders(...) before writing response body.
+        // Write body if present and close response output stream.
     } finally {
         exchange.close();
     }
 }
 ~~~
 
-Đây là **khung minh họa**, không phải method hoàn chỉnh vì các bước xử lý cần triển khai. Trong JavaDoc hiện hành, `HttpExchange.close()` kết thúc exchange theo thứ tự đóng request input và response output nếu chúng chưa đóng.
+This is an **illustrative skeleton**, not a complete method since the processing steps must be filled in. Per current Javadoc, `HttpExchange.close()` finishes the exchange by closing the request input and response output in order if not already closed.
 
-### 3.1. Vì sao phải đóng response body stream?
+### 3.1. Why Must the Response Body Stream Be Closed?
 
-Một HTTP response có điểm kết thúc. Với fixed-length framing, client trông đợi **đúng số byte**; với chunked transfer, stream phải được đóng để hoàn tất truyền tải. Nếu handler cứ giữ `OutputStream` mở:
+An HTTP response has an end. For fixed-length framing, the client expects **the exact byte count**; for chunked transfer, the stream must be closed to complete transmission. If a handler leaves `OutputStream` open:
 
-- Client có thể chờ body mãi.
-- Connection tiếp tục chiếm socket.
-- Worker đang xử lý exchange có thể không được giải phóng đúng cách.
-- Server có thể gặp khó khăn khi shutdown.
-- Những request tiếp theo trên cùng keep-alive connection có thể không được xử lý đúng.
+- The client may wait forever for the body.
+- The connection continues holding a socket.
+- The worker handling the exchange may never be released properly.
+- The server may struggle to shut down.
+- Subsequent requests on the same keep-alive connection may not be processed properly.
 
-Mẫu ghi response:
+Response writing pattern:
 
 ~~~java
 byte[] body = message.getBytes(StandardCharsets.UTF_8);
@@ -100,20 +100,20 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ~~~
 
-**Chỉ dùng khi `body.length > 0`**; đoạn trên là snippet có biến `message`, `status` và `exchange`. Khi body rỗng cần xử lý `-1` thay vì `0` nếu không muốn dùng chunked framing.
+**Use only when `body.length > 0`**; the code above is a snippet assuming `message`, `status`, and `exchange`. For an empty body, use `-1` instead of `0` unless chunked framing is intentionally desired.
 
-### 3.2. Request stream có cần đọc hết không?
+### 3.2. Must the Request Stream Be Fully Read?
 
-JavaDoc `HttpExchange` khuyến nghị tiêu thụ hết request body trước khi đóng khi thực sự cần tái sử dụng connection. Đóng `getResponseBody()` cũng có thể đóng request `InputStream`. Nếu request input chưa được đọc hết:
+`HttpExchange` Javadoc recommends consuming the entire request body before closing when connection reuse is truly needed. Closing `getResponseBody()` may also close the request `InputStream`. If request input was not fully read:
 
-- Việc đóng request stream có thể đọc rồi bỏ **một lượng bytes nhất định do implementation quy định**.
-- Connection có thể không còn dùng lại được cho exchange tiếp theo.
-- Không được suy luận rằng `close()` luôn drain toàn bộ body lớn của client.
-- Đặc biệt khi phát hiện request quá lớn, **không đọc vô hạn chỉ để giữ keep-alive**. Có thể phản hồi `413` và chủ động yêu cầu đóng connection.
+- Closing the request stream may read and discard **an implementation-defined number of remaining bytes**.
+- The connection may become ineligible for reuse on the next exchange.
+- Never assume `close()` always drains an arbitrarily huge client body.
+- Especially when detecting an oversized request, **do not read endlessly just to keep keep-alive**. Return `413` and explicitly request closing the connection.
 
-Điểm cân bằng: **request hợp lệ** nên được xử lý hết theo framing của HTTP; **request quá giới hạn** cần dừng có kiểm soát, không hy sinh an toàn bộ nhớ hoặc CPU chỉ để cố reuse connection.
+The balance: **valid requests** should be fully consumed per HTTP framing; **oversized requests** must stop in a controlled manner without sacrificing memory or CPU safety merely to reuse a connection.
 
-### 3.3. Dùng `finally` để không bỏ sót exception
+### 3.3. Use `finally` So Exceptions Are Never Missed
 
 ~~~java
 public void handle(HttpExchange exchange) throws IOException {
@@ -125,48 +125,48 @@ public void handle(HttpExchange exchange) throws IOException {
 }
 ~~~
 
-Đây là snippet. `finally` vẫn chạy nếu code trả sớm do method không được hỗ trợ hoặc request bị từ chối. Nếu response output stream đã được đóng ở `try-with-resources` thì `exchange.close()` là cơ chế cleanup cuối cùng.
+This is a snippet. `finally` still executes on early returns for disallowed methods or rejected requests. If the response output stream was closed via `try-with-resources`, `exchange.close()` acts as the final safety cleanup.
 
-Không nên viết:
+Never write:
 
 ~~~java
 exchange.sendResponseHeaders(200, 5);
 exchange.getResponseBody().write(
         "hello".getBytes(StandardCharsets.UTF_8));
-// Sai: quên đóng output/exchange.
+// Wrong: forgot to close output/exchange.
 ~~~
 
-Đây là anti-pattern. Trên một request thử nghiệm nhỏ, client có thể vẫn đọc được 5 bytes rồi trông như đúng, nhưng không vì vậy mà lifecycle hoàn chỉnh được bảo đảm.
+This is an anti-pattern. On a tiny test request, the client might happen to read 5 bytes and look fine, yet the lifecycle is not guaranteed to be complete.
 
-## 4. `sendResponseHeaders` và số byte response
+## 4. `sendResponseHeaders` and Response Byte Counts
 
-API trọng tâm:
+Core API:
 
 ~~~java
 exchange.sendResponseHeaders(int statusCode, long responseLength);
 ~~~
 
-Đây là chữ ký gọi minh họa. Cách hiểu của Java `HttpExchange`:
+This is an illustrative call signature. How Java `HttpExchange` interprets it:
 
-| `responseLength` | Ý nghĩa | Khi dùng |
+| `responseLength` | Meaning | When Used |
 | --- | --- | --- |
-| **> 0** | Fixed-length body; phải ghi **đúng số byte** | Response byte array/string đã encode |
-| **= 0** | Sử dụng **chunked transfer encoding**; số byte tùy ý | Streaming response không biết trước chiều dài |
-| **<= -1** | **Không gửi response body** | Body rỗng hoặc status/method không cho body |
+| **> 0** | Fixed-length body; must write **exact byte count** | Pre-encoded response byte array / string |
+| **= 0** | Uses **chunked transfer encoding**; arbitrary byte count | Streaming response of unknown upfront length |
+| **<= -1** | **Send no response body** | Empty body or statuses/methods forbidding a body |
 
-Các bản JDK mới có thể khai báo các constant thuận tiện cho empty/chunked, nhưng **`0` và `-1` vẫn là giá trị tương thích Java 17** trong ví dụ.
+Newer JDK releases may declare convenience constants for empty/chunked, while **`0` and `-1` remain Java 17-compatible values** in the example.
 
-### 4.1. Không nhầm `String.length()` với số UTF-8 bytes
+### 4.1. Do Not Confuse `String.length()` with UTF-8 Byte Count
 
-Sai:
+Wrong:
 
 ~~~java
 String message = "Xin ch\u00E0o";
 exchange.sendResponseHeaders(200, message.length());
-// Sai nếu dùng UTF-8: chữ có dấu có thể chiếm nhiều byte.
+// Wrong if using UTF-8: accented letters can occupy multiple bytes.
 ~~~
 
-Đây là snippet cố ý sai ở tham số độ dài, không phải phương pháp hoàn chỉnh. Đúng:
+This snippet is intentionally wrong in the length parameter, not a complete pattern. Correct:
 
 ~~~java
 String message = "Xin ch\u00E0o";
@@ -177,13 +177,13 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ~~~
 
-Chuỗi `"Xin chào"` có **8 ký tự Java** nhưng **9 bytes UTF-8**. Tùy nội dung, còn có Unicode code points cần hai UTF-16 code units; vì vậy đếm ký tự bằng `String.length()` càng không thể dùng làm HTTP body byte length.
+The string `"Xin chào"` has **8 Java characters** yet **9 UTF-8 bytes**. Depending on content, some Unicode code points require two UTF-16 code units as well; thus character counting via `String.length()` must never be used as an HTTP body byte length.
 
-**Lưu ý:** Java source của ví dụ dùng escape `\u00E0` cho chữ `à`, nên ngay cả công cụ ghi file source với encoding ASCII vẫn biên dịch ra đúng chuỗi Unicode. Đây là chủ ý để kiểm thử byte length ổn định trên các môi trường.
+**Note:** the example's Java source uses escape `\u00E0` for `à`, so even tools saving source files with ASCII encoding compile the exact Unicode string. This is deliberate to keep byte-length tests consistent across environments.
 
-### 4.2. Số byte cố định phải được ghi chính xác
+### 4.2. Fixed Byte Count Must Be Written Exactly
 
-Nếu khai báo fixed response length 5:
+If declaring a fixed response length of 5:
 
 ~~~java
 exchange.sendResponseHeaders(200, 5);
@@ -192,48 +192,48 @@ try (OutputStream out = exchange.getResponseBody()) {
 }
 ~~~
 
-Đây là snippet trong handler hợp lệ; đúng vì **5 bytes được ghi**. Nếu ghi 6 bytes, write có thể ném `IOException`. Nếu chỉ ghi 4 bytes, `OutputStream.close()` có thể ném `IOException`; exchange bị abort, TCP connection có thể bị đóng. Đừng catch lỗi đó rồi âm thầm báo request thành công.
+This is a snippet inside a valid handler; it succeeds because **5 bytes are written**. If 6 bytes are written, `write` can throw `IOException`. If only 4 bytes are written, `OutputStream.close()` can throw `IOException`; the exchange aborts and the TCP connection may be closed. Never catch that error and silently report success.
 
-### 4.3. Vì sao `0` không phải “empty body”?
+### 4.3. Why Is `0` Not "Empty Body"?
 
 ~~~java
 exchange.sendResponseHeaders(200, 0);
 ~~~
 
-Theo JavaDoc, `0` yêu cầu **chunked transfer**. Nếu muốn response thật sự không có body:
+Per Javadoc, `0` selects **chunked transfer**. If you truly want a response with no body:
 
 ~~~java
 exchange.sendResponseHeaders(204, -1);
 exchange.getResponseBody().close();
 ~~~
 
-Đây là snippet cho `204 No Content`. Trường hợp `HEAD` cũng không gửi body:
+This is a snippet for `204 No Content`. `HEAD` also sends no body:
 
 ~~~java
 exchange.sendResponseHeaders(200, -1);
 exchange.getResponseBody().close();
 ~~~
 
-Trong production, cần tuân thủ semantics HTTP về `HEAD` và status như `1xx`, `204`, `304`; đừng gửi body khi bị cấm. Nếu làm HEAD song song với GET, headers biểu diễn metadata của tài nguyên phải phù hợp contract, còn thân response không được gửi. Chương trình chính minh họa `HEAD /status` trả `200` và body length 0.
+In production, obey HTTP semantics for `HEAD` and statuses like `1xx`, `204`, and `304`; never send a body when forbidden. When implementing `HEAD` alongside `GET`, resource metadata headers should match the contract while no response body is sent. The main program illustrates `HEAD /status` returning `200` and body length `0`.
 
-### 4.4. Streaming response chưa biết độ dài
+### 4.4. Streaming Responses of Unknown Length
 
-Nếu tạo response lớn theo từng phần:
+If generating a large response incrementally:
 
 ~~~java
 exchange.getResponseHeaders().set(
         "Content-Type", "application/octet-stream");
 exchange.sendResponseHeaders(200, 0); // chunked
 try (OutputStream out = exchange.getResponseBody()) {
-    writeChunks(out); // Hàm do ứng dụng định nghĩa.
+    writeChunks(out); // Application-defined method.
 }
 ~~~
 
-Đây là snippet; `writeChunks` không phải API JDK có sẵn. Vì chunked cho phép số byte tùy ý, bạn **vẫn cần đặt giới hạn tổng output**, timeout và cancellation theo nghiệp vụ để tránh stream vô hạn.
+This is a snippet; `writeChunks` is not a built-in JDK API. Because chunked allows an arbitrary byte count, you **still must impose total output caps**, timeouts, and cancellation per business rules to prevent infinite streams.
 
-### 4.5. Headers phải thiết lập trước khi commit response
+### 4.5. Headers Must Be Set Before Committing the Response
 
-Mẫu đúng:
+Correct pattern:
 
 ~~~java
 exchange.getResponseHeaders().set(
@@ -242,27 +242,27 @@ exchange.getResponseHeaders().set("Cache-Control", "no-store");
 exchange.sendResponseHeaders(200, length);
 ~~~
 
-Sau `sendResponseHeaders(...)`, HTTP status/headers đã được gửi. Đừng tiếp tục sửa headers hoặc cố gọi `sendResponseHeaders(500,...)` lần thứ hai nếu đang ghi body mà gặp lỗi. Một response chỉ được commit một lần.
+After `sendResponseHeaders(...)`, HTTP status/headers have been sent. Never continue modifying headers or try calling `sendResponseHeaders(500, ...)` a second time if an error occurs while writing the body. A response commits only once.
 
-## 5. Giới hạn request body: phải giới hạn **bytes thực đọc**
+## 5. Bounding Request Bodies: Must Bound **Actual Bytes Read**
 
-Một sai lầm phổ biến:
+A common mistake:
 
 ~~~java
 byte[] body = exchange.getRequestBody().readAllBytes();
 if (body.length > MAX_BYTES) {
-    // Đã quá muộn: body lớn có thể đã được cấp phát hết vào RAM!
+    // Too late: the huge body has already been allocated in RAM!
 }
 ~~~
 
-Mã này không phù hợp với request chưa tin cậy. Với file/upload/binary payload lớn, attacker có thể khiến app cấp phát memory ngoài budget trước khi kiểm điều kiện.
+This code is unsuitable for untrusted requests. With large files/uploads/binary payloads, an attacker can force the app to allocate memory beyond its budget before checking the condition.
 
-**Cách tốt hơn:** chỉ đọc tối đa `MAX_BYTES + 1` bytes, để phân biệt:
+**Better approach:** read at most `MAX_BYTES + 1` bytes to distinguish:
 
-- Kết thúc input trước hoặc đúng `MAX_BYTES`: chấp nhận.
-- Đọc được byte thứ `MAX_BYTES+1`: request quá lớn, trả `413 Content Too Large` (tên cũ “Payload Too Large” vẫn thường thấy trong logs/client), đóng connection nếu không consume hết.
+- Input ends at or before `MAX_BYTES`: accept.
+- Byte `MAX_BYTES + 1` is read: request is too large; return `413 Content Too Large` (older name "Payload Too Large" still appears in logs/clients), and close the connection if not fully consumed.
 
-### 5.1. Hàm đọc giới hạn và phát hiện byte vượt ngưỡng
+### 5.1. Bounded Reading Helper and Overflow Detection
 
 ~~~java
 record LimitedBody(byte[] data, boolean tooLarge) {}
@@ -286,49 +286,49 @@ static LimitedBody readBounded(InputStream input, int limit)
 }
 ~~~
 
-Đây là helper từ chương trình đầy đủ. Giả định `0 <= limit < Integer.MAX_VALUE` để phép `limit+1` không overflow và `InputStream` đọc theo contract bình thường. Trong dự án thật, validate limit và dùng biến `long` nếu có thể nhận dữ liệu lớn hơn giới hạn `int`.
+This helper is taken from the full program. It assumes `0 <= limit < Integer.MAX_VALUE` so `limit + 1` does not overflow and `InputStream` obeys normal contracts. In real projects, validate the limit and use `long` counters if data larger than `int` max can arrive.
 
-**Đặc tính:**
+**Characteristics:**
 
-- Bộ nhớ cho dữ liệu được lưu không vượt quá **`limit+1` bytes**, ngoài overhead của buffer và `ByteArrayOutputStream`.
-- Hàm không đọc đến EOF khi đã phát hiện byte vượt giới hạn.
-- Một request không có `Content-Length` vẫn bị kiểm tra bằng bytes thực tế.
-- Do body được dùng dưới dạng bytes, không nhầm ký tự/UTF-8 code units với bytes.
-- Trả về `tooLarge` thay vì cố trả những bytes không hợp lệ để xử lý nghiệp vụ.
+- Memory held for buffered data never exceeds **`limit + 1` bytes**, aside from buffer and `ByteArrayOutputStream` overhead.
+- The method stops before EOF as soon as an overflowing byte is seen.
+- A request without `Content-Length` is still bounded by actual bytes.
+- Because the body is handled as bytes, characters/UTF-16 units are never confused with bytes.
+- Returns `tooLarge` rather than passing truncated invalid bytes into business processing.
 
-Nếu workload là upload file lớn hợp lệ, không nên giữ toàn bộ body trong `ByteArrayOutputStream`: streaming ra file/object store tạm với byte counter/checksum và abort nếu quá max sẽ phù hợp hơn. Khi upload thất bại, dọn file tạm và không đưa nội dung thiếu vào xử lý chính.
+If the workload involves valid large file uploads, do not hold the entire body in `ByteArrayOutputStream`: stream to a temporary file/object store with a byte counter and checksum, aborting if the max is exceeded. When an upload fails, clean up the temp file and never pass incomplete content to main processing.
 
-### 5.2. Content-Length chỉ là kiểm tra sớm
+### 5.2. Content-Length Is Only an Early Check
 
-Client có thể gửi:
+A client may send:
 
 ~~~text
 Content-Length: 40
 ~~~
 
-Nếu giới hạn của endpoint là 32 bytes, server có thể từ chối **trước khi đọc** body. Nhưng không nên chỉ làm:
+If the endpoint limit is 32 bytes, the server can reject it **before reading** the body. However, never write only:
 
 ~~~java
 long size = Long.parseLong(
         exchange.getRequestHeaders().getFirst("Content-Length"));
 if (size <= 32) {
-    processBodyWithoutCounting(); // Sai: tin header là nguồn duy nhất.
+    processBodyWithoutCounting(); // Wrong: trusting header as sole source.
 }
 ~~~
 
-Đây là anti-pattern; `processBodyWithoutCounting` là hàm minh họa, không phải API sẵn có. Bởi vì:
+This is an anti-pattern; `processBodyWithoutCounting` is an illustrative name, not an existing API. Because:
 
-- HTTP/1.1 có request body **không biết trước độ dài** dùng `Transfer-Encoding: chunked`.
-- `Content-Length` có thể không xuất hiện.
-- Một gateway/proxy có thể xử lý/chuyển đổi framing theo đường đi.
-- Không nên tự xây HTTP parser riêng để xử lý header mâu thuẫn; trách nhiệm đó thuộc HTTP implementation/gateway.
-- Với server API, **luôn đếm bytes thực đọc** từ `getRequestBody()` để thực thi max body size của ứng dụng.
+- HTTP/1.1 supports **unknown-length** request bodies using `Transfer-Encoding: chunked`.
+- `Content-Length` may be omitted.
+- A gateway/proxy may transform framing along the path.
+- Never build a custom HTTP parser for conflicting headers; that belongs to the HTTP implementation/gateway.
+- At the server API layer, **always count actual bytes read** from `getRequestBody()` to enforce the application's max body size.
 
-Chương trình demo kiểm tra `Content-Length` nếu có để có thể trả 413 sớm, nhưng **bất kể header thế nào vẫn gọi `readBounded`** cho request đã qua kiểm tra sớm.
+The demo checks `Content-Length` if present to return 413 early, yet **still calls `readBounded` regardless of headers** for requests passing the early check.
 
-### 5.3. Xử lý body quá lớn và keep-alive
+### 5.3. Handling Oversized Bodies and Keep-Alive
 
-Khi phát hiện byte thứ 33 (với max 32):
+When byte 33 is detected (with max 32):
 
 ~~~java
 exchange.getResponseHeaders().set("Connection", "close");
@@ -336,38 +336,38 @@ respond(exchange, 413, "request too large");
 return;
 ~~~
 
-Đây là snippet ở handler. Header `Connection: close` được gửi **trước** `sendResponseHeaders`. Cách này giảm kỳ vọng reuse connection khi body request còn chưa consume hết.
+This is a handler snippet. `Connection: close` is set **before** `sendResponseHeaders`. This signals not to reuse the connection when the request body remains unconsumed.
 
-Tuy nhiên cần hiểu đúng:
+Understand the nuances accurately:
 
-- `Connection: close` thể hiện ý định kết thúc kết nối sau exchange; đó là lựa chọn ứng dụng/JDK implementation, không thay thế network timeouts.
-- JavaDoc nói khi đóng input chưa đọc hết, implementation có thể **discard thêm một số bytes**, không cam kết drain toàn bộ.
-- Nếu client gửi body rất chậm, **byte cap không tự áp timeout**, nên cần giới hạn socket/read deadline, reverse proxy hoặc server phù hợp production.
-- Nếu client đang gửi request body lớn, response 413 sớm có thể dẫn tới connection close/reset phía client; test integration nên dự kiến điều này thay vì giả định client chắc chắn luôn nhận một body lỗi đầy đủ.
-- Không cố drain một body không giới hạn chỉ để giữ keep-alive.
+- `Connection: close` expresses intent to close the connection after the exchange; it is an application/JDK choice, not a replacement for network timeouts.
+- Javadoc states that closing an unread input stream may **discard some additional bytes**, without promising to drain the whole stream.
+- If a client sends body bytes very slowly, **a byte cap does not enforce a timeout**, so socket/read deadlines, reverse proxies, or a production-grade server are needed.
+- When a client is actively pushing a large body, an early 413 response can cause a client-side connection close/reset; integration tests should account for this rather than assuming the client always receives a full error body.
+- Never drain an unbounded body just to keep keep-alive alive.
 
-### 5.4. Các giới hạn khác ngoài body bytes
+### 5.4. Limits Beyond Body Bytes
 
-Giới hạn body chỉ là một phần phòng ngừa abuse:
+Bounding the body is only part of abuse prevention:
 
-| Giới hạn | Rủi ro nếu bỏ qua | Cách xử lý |
+| Limit | Risk If Ignored | Mitigation |
 | --- | --- | --- |
-| Request body bytes | Memory/IO DoS | Đếm từng byte, ngừng khi vượt max |
-| Number/size of headers | Header abuse | Reverse proxy/framework/runtime limits |
-| URL path/query length | Routing/log memory abuse | Gateway / URL-validation |
-| Request duration | Slowloris / kết nối giữ lâu | Socket/proxy read timeout và deadline |
-| Concurrent requests | Thread pool exhaustion | Giới hạn concurrency, bounded work queue, backpressure |
-| Response bytes | Streaming dữ liệu vô hạn | Precompute/max output bytes hoặc bounded stream |
-| Decompressed bytes | Compression bombs | Giới hạn **sau giải nén** nếu chấp nhận Content-Encoding |
-| JSON/XML nesting | CPU/memory parsing | Parser depth/element count limits |
-| File upload temp storage | Disk exhaustion | Quota, cleanup, file size and timeout |
-| Client idle timeout | Kết nối chiếm socket | HTTP front proxy/runtime settings |
+| Request body bytes | Memory/IO DoS | Count every byte; stop when exceeding max |
+| Header count/size | Header abuse | Reverse proxy/framework/runtime limits |
+| URL path/query length | Routing/log memory abuse | Gateway / URL validation |
+| Request duration | Slowloris / held connections | Socket/proxy read timeouts and deadlines |
+| Concurrent requests | Thread pool exhaustion | Concurrency caps, bounded work queues, backpressure |
+| Response bytes | Infinite data streaming | Precompute/cap output bytes or bounded stream |
+| Decompressed bytes | Compression bombs | Bound **decompressed** bytes if `Content-Encoding` accepted |
+| JSON/XML nesting | CPU/memory parsing spikes | Parser depth/element count limits |
+| Temp upload storage | Disk exhaustion | Quotas, cleanup, file sizes, and timeouts |
+| Client idle timeout | Connections hogging sockets | Front HTTP proxy/runtime settings |
 
-`HttpServer` là server nhỏ; với môi trường public/high traffic, thường cần reverse proxy/API gateway và HTTP stack có quotas, timeouts, TLS, header limits, observability được cấu hình rõ. Không tự quảng bá nó như một server production đầy đủ chỉ nhờ có `readBounded`.
+`HttpServer` is a small server; in public/high-traffic environments, you normally need a reverse proxy/API gateway and an HTTP stack with explicit quotas, timeouts, TLS, header limits, and observability. Never advertise it as a complete production server merely because `readBounded` is present.
 
-## 6. Đóng stream đúng với từng loại phản hồi
+## 6. Closing Streams Properly for Each Response Type
 
-### 6.1. Thành công với fixed-length body
+### 6.1. Success with Fixed-Length Body
 
 ~~~java
 static void respond(
@@ -384,9 +384,9 @@ static void respond(
 }
 ~~~
 
-Đây là helper đầy đủ về response stream: fixed length nếu body >0, không body nếu empty. Demo chính bổ sung max response 128 bytes, `Cache-Control: no-store`.
+This is a complete response-stream helper: fixed length if body > 0, no body if empty. The main demo adds a 128-byte max response check and `Cache-Control: no-store`.
 
-### 6.2. Early return vì method không hợp lệ
+### 6.2. Early Return for Disallowed Method
 
 ~~~java
 if (!"POST".equals(exchange.getRequestMethod())) {
@@ -396,9 +396,9 @@ if (!"POST".equals(exchange.getRequestMethod())) {
 }
 ~~~
 
-Nên gửi `Allow` cho 405, thông báo method endpoint hỗ trợ. `finally { exchange.close(); }` của handler vẫn chạy sau `return`.
+Include `Allow` on 405 to advertise supported methods. The handler's `finally { exchange.close(); }` still runs after `return`.
 
-### 6.3. Early return vì body quá lớn
+### 6.3. Early Return for Oversized Body
 
 ~~~java
 if (request.tooLarge()) {
@@ -409,9 +409,9 @@ if (request.tooLarge()) {
 }
 ~~~
 
-Đóng exchange để không giữ request/response streams. Không gọi tiếp parser trên body đã bị cắt dở.
+Close the exchange so request/response streams are not held open. Never pass a truncated body into a parser.
 
-### 6.4. Response không body với HEAD
+### 6.4. No-Body Response with HEAD
 
 ~~~java
 if ("HEAD".equals(exchange.getRequestMethod())) {
@@ -421,16 +421,16 @@ if ("HEAD".equals(exchange.getRequestMethod())) {
 }
 ~~~
 
-Đây là snippet dùng trong handler có `finally { exchange.close(); }`. Status phù hợp và không ghi body. Đừng dùng `sendResponseHeaders(200, 0)` nếu bạn thực sự muốn no-body: `0` là chunked mode trong API.
+This snippet sits in a handler with `finally { exchange.close(); }`. Sends the right status without writing a body. Never use `sendResponseHeaders(200, 0)` when you actually want no body: `0` selects chunked mode in this API.
 
-## 7. Xử lý exceptions: trước và sau khi gửi response headers
+## 7. Exception Handling: Before and After Sending Response Headers
 
-Trong handler, xử lý lỗi có hai pha:
+Inside a handler, error handling has two phases:
 
-1. **Chưa gọi `sendResponseHeaders`**: có thể gửi error response như 400/405/413/500 nếu còn an toàn và parser không ở trạng thái hỏng.
-2. **Đã gọi `sendResponseHeaders`**: status/headers đã được commit. Nếu ghi output lỗi, **không thể chuyển thành một response 500 khác trên cùng exchange**; log kết quả lỗi, đóng exchange, để client nhận incomplete response/connection close.
+1. **Before calling `sendResponseHeaders`**: you can send an error response such as 400/405/413/500 if safe and the parser is not corrupted.
+2. **After calling `sendResponseHeaders`**: status/headers are already committed. If writing output fails, **you cannot switch to another 500 response on the same exchange**; log the failure, close the exchange, and let the client see an incomplete response/closed connection.
 
-Một cách quản lý:
+One management pattern:
 
 ~~~java
 boolean committed = false;
@@ -443,38 +443,38 @@ try {
         out.write(body);
     }
 } catch (IOException failure) {
-    // Đã commit? Đóng exchange, log safely, không gửi headers lần hai.
-    // Chưa commit? Có thể thử gửi error response nếu connection còn usable.
+    // Already committed? Close exchange, log safely, do not resend headers.
+    // Not yet committed? May attempt an error response if connection is usable.
     throw failure;
 } finally {
     exchange.close();
 }
 ~~~
 
-Đây là **snippet minh họa**, không phải source độc lập; `validateRequest`/`buildResponseBytes` là helpers ứng dụng, và `committed` cần được dùng trong một error policy cụ thể. Bản demo giữ logic nhỏ, sử dụng `try/finally` và trả lỗi trước commit. Trong production cần phân loại client abort, request malformed, timeout và internal error để log hợp lý; không log toàn bộ request chứa dữ liệu bí mật.
+This is an **illustrative snippet**, not standalone source; `validateRequest`/`buildResponseBytes` are application helpers, and `committed` must be integrated into a concrete error policy. The demo keeps logic small using `try/finally` and returning errors before commit. In production, classify client aborts, malformed requests, timeouts, and internal errors for proper logging; never log full requests containing confidential data.
 
-**Đặc biệt:** `OutputStream.close()` có thể ném `IOException` nếu số byte fixed-length không đúng. Không bắt exception rồi thay bằng giả định “client đã nhận thành công”.
+**Especially:** `OutputStream.close()` can throw `IOException` if fixed-length byte counts mismatch. Never catch that exception and pretend the client received the response cleanly.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: POST có giới hạn, 413, HEAD và shutdown
+## 8. Complete Java 17+ Example: Bounded POST, 413, HEAD, and Shutdown
 
-### 8.1. Mục tiêu test
+### 8.1. Test Objectives
 
-Chương trình `HttpServerLifecycleDemo.java`:
+Program `HttpServerLifecycleDemo.java`:
 
-- Tạo `HttpServer` trên `127.0.0.1` với port `0` để OS chọn cổng trống; chỉ nghe loopback.
-- Đăng ký `/echo` nhận `POST`, giới hạn request **32 bytes**.
-- Nếu `Content-Length` có mặt và lớn hơn max, trả `413` sớm cùng `Connection: close`.
-- Nếu body không biết trước độ dài/chunked, vẫn đếm bytes thực bằng `readBounded`.
-- Trả thông điệp `accepted bytes=N` bằng UTF-8 với Content-Length chính xác theo bytes.
-- Trả `405` và `Allow: POST` với method khác; kiểm path chính xác để `/echo/extra` nhận 404 mặc dù context matching dạng prefix.
-- Thêm `/status` hỗ trợ `GET` trả `200/ready` và `HEAD` trả 200 với body rỗng.
-- Dùng `ExecutorService` riêng, gọi `server.stop(1)`, `workers.shutdown()` và `awaitTermination`.
-- Chứng minh cùng instance `HttpServer` **không được start lại** sau stop.
-- Client kiểm thử sử dụng `java.net.http.HttpClient` theo HTTP/1.1, request có timeout, chỉ gửi tới loopback.
+- Creates an `HttpServer` on `127.0.0.1` with port `0` so the OS picks a free port; listens on loopback only.
+- Registers `/echo` accepting `POST`, bounded at **32 bytes**.
+- If `Content-Length` is present and exceeds max, returns `413` early with `Connection: close`.
+- If the body has unknown length / chunked encoding, still counts actual bytes via `readBounded`.
+- Returns `accepted bytes=N` in UTF-8 with an exact byte `Content-Length`.
+- Returns `405` and `Allow: POST` for other methods; enforces exact path so `/echo/extra` receives 404 despite prefix context matching.
+- Adds `/status` supporting `GET` returning `200/ready` and `HEAD` returning 200 with an empty body.
+- Uses a separate `ExecutorService`, calls `server.stop(1)`, `workers.shutdown()`, and `awaitTermination`.
+- Proves the same `HttpServer` instance **cannot be restarted** after `stop`.
+- Test client uses `java.net.http.HttpClient` over HTTP/1.1 with request timeouts, targeting loopback only.
 
-**Giới hạn:** Ví dụ dùng max 32 bytes và 128 bytes response chỉ để test dễ. Đây không phải mức giới hạn được khuyến nghị cho mọi API. Mã không có TLS/authentication/public endpoint và không phải HTTP application framework production.
+**Limitations:** The example uses a 32-byte input cap and 128-byte response cap purely for easy testing. These are not recommended limits for all APIs. The code has no TLS/authentication/public endpoints and is not a production HTTP application framework.
 
-### 8.2. Toàn bộ file `HttpServerLifecycleDemo.java`
+### 8.2. Full File `HttpServerLifecycleDemo.java`
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -770,16 +770,16 @@ public final class HttpServerLifecycleDemo {
 }
 ~~~
 
-### 8.3. Biên dịch và chạy
+### 8.3. Compiling and Running
 
-Lưu code vào file `HttpServerLifecycleDemo.java`. Module `jdk.httpserver` được export chính thức bởi JDK. Compile/run tương thích Java 17:
+Save the code to `HttpServerLifecycleDemo.java`. Module `jdk.httpserver` is officially exported by the JDK. Java 17-compatible compile/run:
 
 ~~~sh
 javac --release 17 --add-modules jdk.httpserver HttpServerLifecycleDemo.java
 java --add-modules jdk.httpserver HttpServerLifecycleDemo
 ~~~
 
-**Stdout chính xác**, đã chạy trên JDK 24 với Unicode escape dùng cho chữ `à`:
+**Exact stdout**, run on JDK 24 with the Unicode escape for `à`:
 
 ~~~text
 UTF-8 POST status: 200
@@ -798,64 +798,64 @@ Executor terminated: true
 Restart same server rejected: true
 ~~~
 
-### 8.4. Vì sao các tests quan trọng?
+### 8.4. Why Do These Tests Matter?
 
-**UTF-8 POST:** `"Xin chào"` có 9 UTF-8 bytes, nên server trả `accepted bytes=9`. Điều này kiểm chứng **byte count**, không dựa vào ký tự Java hay độ dài HTTP header.
+**UTF-8 POST:** `"Xin chào"` has 9 UTF-8 bytes, so the server returns `accepted bytes=9`. This verifies **byte counting**, not Java character count or HTTP header length.
 
-**Exactly-at-limit:** body 32 bytes được chấp nhận, còn 40 bytes được từ chối. Tùy nghiệp vụ, hãy định nghĩa rõ ràng **“tối đa 32”** có bao gồm đúng 32 không; demo dùng `<=32`.
+**Exactly-at-limit:** a 32-byte body is accepted, while 40 bytes is rejected. Depending on business rules, clearly specify whether **"max 32"** includes 32 itself; the demo uses `<= 32`.
 
-**Oversize fixed vs unknown-length:** `BodyPublishers.ofByteArray` gửi request mà client biết size; `BodyPublishers.ofInputStream` không công bố size trước và thường dùng chunked transfer qua HTTP/1.1. Cả hai đều bị chặn bởi **actual bytes count**. Không chỉ dựa vào `Content-Length`.
+**Oversize fixed vs. unknown-length:** `BodyPublishers.ofByteArray` sends a request whose size the client knows; `BodyPublishers.ofInputStream` does not declare size upfront and typically uses chunked transfer over HTTP/1.1. Both are caught by the **actual byte count**, without relying solely on `Content-Length`.
 
-**405 và Allow:** phương thức GET không được phép tại `/echo` nên trả 405 và `Allow: POST`.
+**405 and Allow:** `GET` is disallowed at `/echo`, returning 405 and `Allow: POST`.
 
-**Prefix-matched bad path:** `HttpServer.createContext("/echo", handler)` dùng matching theo path prefix; `/echo/extra` cũng có thể tới cùng handler. Demo tự so exact path và trả 404 thay vì vô tình coi mọi tiền tố là endpoint hợp lệ.
+**Prefix-matched bad path:** `HttpServer.createContext("/echo", handler)` matches by path prefix; `/echo/extra` can reach the same handler. The demo checks the exact path itself and returns 404 instead of treating every prefix as a valid endpoint.
 
-**GET/HEAD health:** GET trả body `ready`; HEAD trả status 200 với body length 0, phù hợp semantics HEAD.
+**GET/HEAD health:** GET returns body `ready`; HEAD returns status 200 with body length 0, matching HEAD semantics.
 
-**Stop và executor:** `stop(1)` đóng server sau khi các request hoàn tất hoặc hết giới hạn chờ; `workers.shutdown()` và `awaitTermination` đóng worker pool riêng. Sau đó `server.start()` trên instance đã stop bị từ chối.
+**Stop and executor:** `stop(1)` stops the server after requests finish or the timeout expires; `workers.shutdown()` and `awaitTermination` shut down the separate worker pool. Afterward, `server.start()` on the stopped instance is rejected.
 
-### 8.5. Những điều chương trình không bảo đảm
+### 8.5. What the Program Does NOT Guarantee
 
-- Không có TLS, authentication, authorization, reverse proxy hoặc request logging production.
-- Không thiết lập server-side read timeout/socket deadline ở lớp HTTP stack; client timeout trong test chỉ bảo vệ **client thử nghiệm**.
-- Không giới hạn số lượng/concurrent work queue bằng một `ThreadPoolExecutor` có queue bounded; `newFixedThreadPool` vẫn sử dụng hàng đợi có thể phát triển khi chịu nhiều requests.
-- Không validate payload theo JSON/XML/schema; chỉ đếm bytes.
-- Không hỗ trợ mọi phương thức HTTP hoặc mọi Content-Encoding.
-- Không xử lý request body upload rất lớn hợp lệ bằng streaming-to-disk.
-- Không tuyên bố rằng mọi client luôn thấy body lỗi 413 nếu server đóng connection sớm.
+- No TLS, authentication, authorization, reverse proxy, or production request logging.
+- No server-side read timeout/socket deadline at the HTTP stack layer; the client timeout in tests protects only the **test client**.
+- Does not bound concurrent work queue size with a bounded `ThreadPoolExecutor`; `newFixedThreadPool` still uses a queue that can grow under heavy load.
+- Does not validate payloads against JSON/XML/schemas; only counts bytes.
+- Does not support all HTTP methods or `Content-Encoding` schemes.
+- Does not handle valid very-large uploads via streaming-to-disk.
+- Does not claim every client will always observe the 413 error body if the server closes the connection early.
 
-Đối với môi trường public, dùng gateway/proxy hoặc server framework có giới hạn connection/header/body/timeout/concurrency rõ ràng. Demo phục vụ việc học API cơ bản, dễ kiểm chứng.
+For public environments, use a gateway/proxy or server framework with explicit connection, header, body, timeout, and concurrency limits. This demo serves to teach the basic API in a verifiable way.
 
-## 9. `stop(int delay)` chính xác làm gì?
+## 9. What Exactly Does `stop(int delay)` Do?
 
-JavaDoc `HttpServer.stop(int delay)` mô tả:
+`HttpServer.stop(int delay)` Javadoc specifies:
 
-1. Đóng listening socket, **không nhận thêm exchange mới**.
-2. Chờ các exchange handlers hiện tại hoàn tất, **hoặc** gần hết `delay` giây, tùy điều gì xảy ra trước.
-3. Sau đó đóng các TCP connections đang mở, background server thread kết thúc và method trả về.
-4. Instance đã dừng **không được sử dụng lại bằng `start()`**.
+1. Closes the listening socket; **no new exchanges are accepted**.
+2. Waits for current exchange handlers to finish, **or** up to roughly `delay` seconds, whichever happens first.
+3. Then closes open TCP connections, the background server thread exits, and the method returns.
+4. A stopped instance **cannot be reused with `start()`**.
 
-`delay` là **giây**, không phải milliseconds. `delay < 0` gây `IllegalArgumentException`.
+`delay` is in **seconds**, not milliseconds. `delay < 0` throws `IllegalArgumentException`.
 
-| Cách gọi | Hành vi mong muốn | Rủi ro nếu hiểu sai |
+| Call | Intended Behavior | Risk If Misunderstood |
 | --- | --- | --- |
-| `server.stop(0)` | Dừng ngay, không chờ exchange hoàn tất | Có thể cắt ngang request đang chạy |
-| `server.stop(2)` | Chờ tối đa khoảng 2 giây cho các exchange đang hoạt động | Không bảo đảm mọi request chậm hoàn tất |
-| `server.stop(10)` | Chờ tối đa khoảng 10 giây | Có thể chặn thread gọi stop trong tối đa thời gian này |
-| `server.stop(-1)` | Không hợp lệ | Ném `IllegalArgumentException` |
-| `server.start()` sau `stop` | Không được restart | Tạo instance mới nếu cần chạy lại |
+| `server.stop(0)` | Stops immediately without waiting for exchanges | Can cut off in-flight requests |
+| `server.stop(2)` | Waits up to about 2 seconds for active exchanges | Does not guarantee slow requests finish |
+| `server.stop(10)` | Waits up to about 10 seconds | Blocks the thread calling `stop` for up to that duration |
+| `server.stop(-1)` | Invalid | Throws `IllegalArgumentException` |
+| `server.start()` after `stop` | Cannot restart | Create a new instance if needed |
 
-**Không nên gọi stop trong mỗi handler.** Chạy `stop` ở lifecycle controller/shutdown hook/admin path đã xác thực, sau khi đã chuyển hệ thống sang trạng thái chuẩn bị ngừng và chặn admission nếu cần.
+**Do not call `stop` inside individual handlers.** Run `stop` in a lifecycle controller, shutdown hook, or authenticated admin path after transitioning the system to draining and blocking admission if needed.
 
-### 9.1. `stop(delay)` không phải draining hoàn chỉnh của toàn ứng dụng
+### 9.1. `stop(delay)` Is Not Full-Application Draining
 
-Server có thể chờ handler hiện tại, nhưng handler có thể còn công việc ngoài phạm vi HTTP exchange như database async task hoặc queue job. Phải quản lý những công việc đó bằng lifecycle riêng. Khi hết delay, active TCP connections có thể bị đóng **ngay cả khi business task chưa hoàn tất**.
+The server can wait for current handlers, yet a handler may have launched work outside the HTTP exchange scope, such as an async database task or queue job. Those tasks must be managed with their own lifecycles. Once `delay` expires, active TCP connections may be closed **even if business tasks have not finished**.
 
-Nếu handler bỏ qua cancellation hoặc đang block vô hạn ở database/file I/O, việc `stop` trả về **không có nghĩa** mọi task đã kết thúc an toàn. Cần deadlines, cancellation, transaction boundaries và idempotency.
+If a handler ignores cancellation or blocks indefinitely on database/file I/O, `stop` returning **does not mean** all tasks finished safely. Deadlines, cancellation, transaction boundaries, and idempotency are still needed.
 
-### 9.2. Tại sao dừng server trước khi tắt executor?
+### 9.2. Why Stop the Server Before Shutting Down the Executor?
 
-Trình tự thông dụng:
+Typical order:
 
 ~~~java
 server.stop(5);
@@ -865,11 +865,11 @@ if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Đây là snippet trong lifecycle method có `server`, `workers`, method `throws InterruptedException` hoặc xử lý interrupt rõ ràng. Dừng listener trước, cho handler đang chạy thời gian hoàn tất, rồi không nhận nhiệm vụ mới vào pool và dọn pool.
+This snippet sits in a lifecycle method with `server` and `workers`, declaring `throws InterruptedException` or handling interrupts explicitly. Stop the listener first, give running handlers time to finish, then stop accepting new tasks in the pool and clean up the pool.
 
-Không gọi `workers.shutdownNow()` trước `server.stop(delay)` rồi mong response đang ghi hoàn tất bình thường: interrupts có thể cắt request tùy handler. Nếu app muốn chủ động dừng nhận **request mới** trước khi gọi stop, có thể dùng readiness/draining flag kết hợp HTTP routing hoặc load balancer.
+Never call `workers.shutdownNow()` before `server.stop(delay)` expecting active responses to finish normally: interrupts can abort requests depending on the handler. If the app wants to proactively stop receiving **new requests** before calling `stop`, pair a readiness/draining flag with HTTP routing or a load balancer.
 
-### 9.3. Shutdown hook minh họa
+### 9.3. Illustrative Shutdown Hook
 
 ~~~java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -886,20 +886,20 @@ Runtime.getRuntime().addShutdownHook(new Thread(() -> {
 }, "http-shutdown"));
 ~~~
 
-Đây là snippet cho app có `server`, `workers` đã được tạo; không nên đồng thời gắn nhiều hook cùng quản lý resource. Trong hệ thống thật, shutdown hook cần **idempotent**, không giữ lock đang được request handler cần, và phải tôn trọng ngân sách thời gian của orchestration platform. Nếu container dừng tiến trình ngay sau deadline, hook không được bảo đảm luôn chạy hết.
+This snippet assumes `server` and `workers` have been created; avoid registering multiple hooks managing the same resources. In real systems, shutdown hooks must be **idempotent**, avoid acquiring locks held by request handlers, and respect the orchestration platform's grace-period budget. If a container kills the process right after its deadline, the hook is not guaranteed to finish.
 
-## 10. Ví dụ thứ hai: chứng minh `stop(2)` chờ handler đang chạy
+## 10. Second Example: Proving `stop(2)` Waits for an Active Handler
 
-Ví dụ `HttpServerStopDelayDemo.java` dùng `CountDownLatch` để điều khiển một handler đang chờ:
+`HttpServerStopDelayDemo.java` uses `CountDownLatch` to coordinate a waiting handler:
 
-1. Client bắt đầu `GET /slow`.
-2. Handler đánh dấu đã vào rồi **chờ** latch.
-3. Main thread gọi `server.stop(2)` từ thread khác.
-4. Kiểm thử xác nhận stop **chưa trả về** trong khi handler vẫn bị giữ.
-5. Release latch; handler trả `200/done` và đóng response/exchange.
-6. Stop hoàn tất, sau đó executor kết thúc.
+1. The client starts `GET /slow`.
+2. The handler signals entry and **waits** on a latch.
+3. The main thread calls `server.stop(2)` from another thread.
+4. The test verifies `stop` has **not returned yet** while the handler is still blocked.
+5. Release the latch; the handler returns `200/done` and closes the response/exchange.
+6. `stop` finishes, and then the executor terminates.
 
-Đây là **integration test có đồng bộ rõ ràng**, không dựa vào sleep tùy ý để quyết định handler có thực sự đang chạy hay không.
+This is an **explicitly synchronized integration test**, avoiding arbitrary sleeps to guess whether the handler is truly running.
 
 ### 10.1. File `HttpServerStopDelayDemo.java`
 
@@ -1021,16 +1021,16 @@ public final class HttpServerStopDelayDemo {
 }
 ~~~
 
-### 10.2. Biên dịch và kết quả
+### 10.2. Compilation and Output
 
-Lưu file `HttpServerStopDelayDemo.java`:
+Save as `HttpServerStopDelayDemo.java`:
 
 ~~~sh
 javac --release 17 --add-modules jdk.httpserver HttpServerStopDelayDemo.java
 java --add-modules jdk.httpserver HttpServerStopDelayDemo
 ~~~
 
-**Stdout chính xác** trong kiểm thử JDK 24:
+**Exact stdout** in the JDK 24 test:
 
 ~~~text
 Handler active before stop: true
@@ -1040,17 +1040,17 @@ Stop completed: true
 Executor terminated: true
 ~~~
 
-**Phân tích:** `stop` không trả ngay khi có active handler; sau khi handler giải phóng và đóng exchange, stop hoàn tất. Test dùng 100 ms để quan sát trạng thái khi blocked; trên máy bị treo lâu bất thường, lịch thread có thể khiến timing thay đổi, nên với CI production cần tăng time budget và assert lifecycle bằng synchronization/controlled scheduler nếu muốn test chống flaky tuyệt đối. Không lấy đúng 100 ms làm đặc tả `stop`.
+**Analysis:** `stop` does not return immediately while an active handler exists; after the handler releases and closes the exchange, `stop` completes. The test waits 100 ms to observe the blocked state; on an unusually stalled machine, thread scheduling might alter timing, so production CI should use generous time budgets and assert lifecycles via synchronization/controlled schedulers if strict flakiness immunity is desired. Do not treat 100 ms itself as part of the `stop` specification.
 
-### 10.3. Nếu handler chạy lâu hơn delay thì sao?
+### 10.3. What If the Handler Runs Longer Than `delay`?
 
-Theo API, sau khoảng `delay` giây, stop kết thúc các connections còn mở ngay cả khi handlers chưa tự hoàn tất. Kết quả client có thể là response incomplete hoặc I/O error, tùy thời điểm.
+Per API, after roughly `delay` seconds, `stop` closes remaining open connections even if handlers have not completed on their own. The client may observe an incomplete response or I/O error depending on timing.
 
-**Không mô phỏng điều này bằng cách treo vô hạn** trong production. Thử nghiệm nên dùng latch/timeouts và cleanup chặt chẽ. Nếu nghiệp vụ là payment/queue/job, transaction/idempotency quyết định cách khôi phục sau khi connection bị đóng, không phải kỳ vọng socket còn mở.
+**Never simulate this by hanging indefinitely** in production. Tests should use latches/timeouts and strict cleanup. For payment/queue/job operations, transactions and idempotency dictate recovery after a closed connection, rather than expecting the socket to remain open.
 
-## 11. Thread pool, backlog và saturation
+## 11. Thread Pool, Backlog, and Saturation
 
-Khi gọi:
+When calling:
 
 ~~~java
 HttpServer server = HttpServer.create(
@@ -1059,197 +1059,197 @@ ExecutorService workers = Executors.newFixedThreadPool(4);
 server.setExecutor(workers);
 ~~~
 
-- Tham số `16` là socket **backlog hint**, không phải max requests/connections và không phải giới hạn hàng đợi handler.
-- `setExecutor` phải được gọi **trước `start()`**.
-- `newFixedThreadPool(4)` giới hạn số worker threads xử lý đồng thời, nhưng hàng đợi công việc của executor mặc định có thể **không giới hạn**; đây không phải policy bảo vệ khỏi flood requests.
-- Nếu không set executor, `HttpServer` dùng default implementation, theo JavaDoc có thể xử lý công việc trên thread do `start()` tạo; không nên mặc định khả năng phục vụ song song cao.
-- `stop(delay)` không tự giải phóng resources của executor custom.
+- Parameter `16` is a socket **backlog hint**, not max requests/connections or a handler queue limit.
+- `setExecutor` must be called **before `start()`**.
+- `newFixedThreadPool(4)` bounds concurrent worker threads, but the executor's default task queue can grow **unboundedly**; it is not a request-flood protection policy.
+- If no executor is set, `HttpServer` uses its default implementation, which per Javadoc may run work on the thread created by `start()`; never assume high parallel throughput by default.
+- `stop(delay)` does not automatically release a custom executor's resources.
 
-Với server có nguy cơ chịu nhiều requests, hãy chọn giới hạn concurrency rõ ràng. Ví dụ có thể dùng `ThreadPoolExecutor` với bounded queue và rejection policy, nhưng cần kiểm tra cách `HttpServer` xử lý `RejectedExecutionException` và không coi từ chối task là tự động trả `503` đúng chuẩn. Sản phẩm public-facing nên đặt admission/load-shedding tại gateway/server framework có khả năng quan sát và kiểm soát.
+For servers facing heavy request volume, choose explicit concurrency bounds. For instance, you can use `ThreadPoolExecutor` with a bounded queue and rejection policy, checking how `HttpServer` handles `RejectedExecutionException` and never assuming task rejection automatically sends a proper HTTP `503`. Public-facing products should place observable, controllable admission/load-shedding in a gateway or server framework.
 
-### 11.1. Đọc body có byte limit vẫn có thể bị slow client giữ thread
+### 11.1. Bounded Body Reads Can Still Let Slow Clients Hold Threads
 
-Byte cap không tự tạo deadline. Một client gửi 1 byte mỗi 30 giây sẽ không vượt max nhưng có thể chiếm worker lâu. Hệ thống nên có:
+A byte cap alone does not enforce a deadline. A client sending 1 byte every 30 seconds stays under the cap while tying up a worker indefinitely. Systems need:
 
-- Read/idle timeout thật ở lớp network/HTTP stack hoặc reverse proxy.
-- Request deadline toàn phần.
-- Hạn chế concurrent sockets/handlers.
-- Bounded queue, cancellation/backpressure.
-- Kiểm tra client authentication và quotas khi cần.
-- Chính sách đóng connection với request bị reject sớm.
+- Real read/idle timeouts at the network/HTTP stack or reverse proxy layer.
+- End-to-end request deadlines.
+- Caps on concurrent sockets/handlers.
+- Bounded queues and cancellation/backpressure.
+- Client authentication and quotas when applicable.
+- Policies to close connections on early-rejected requests.
 
-Không dựa vào `HttpClient.Builder.connectTimeout` trong **test client** như thể nó bảo vệ server khỏi slow HTTP clients khác.
+Do not treat `HttpClient.Builder.connectTimeout` in the **test client** as protecting the server from other slow HTTP clients.
 
-## 12. Các trạng thái lỗi HTTP và response stream
+## 12. HTTP Error Statuses and Response Streams
 
-| Tình huống | HTTP status có thể dùng | Cách xử lý |
+| Situation | Usable HTTP Status | Handling |
 | --- | --- | --- |
-| Request hợp lệ | `200` hoặc `201` theo nghiệp vụ | Ghi đúng số bytes, đóng output/exchange |
-| Không có body trả về | `204` hoặc phù hợp với method | `sendResponseHeaders(status,-1)` |
-| Sai phương thức | `405` | Set `Allow`, phản hồi, đóng |
-| Path không tồn tại | `404` | Bảo đảm exact path nếu context prefix matching |
-| Header body size không hợp lệ | `400` | Không tự parse framing không đáng tin |
-| Request body quá lớn | `413` | Không đọc tiếp vô hạn, có thể `Connection: close` |
-| Handler gặp lỗi trước khi response commit | `500` | Gửi error body bounded nếu connection còn usable |
-| Server đang draining/quá tải | `503` | Admission policy, retry hint nếu phù hợp |
-| Read timeout | `408` trong trường hợp server có logic phát hiện phù hợp | Socket/timeouts, tránh gửi lỗi sau connection đã hỏng |
+| Valid request | `200` or `201` per business logic | Write exact bytes, close output/exchange |
+| No body to return | `204` or matching method | `sendResponseHeaders(status, -1)` |
+| Wrong method | `405` | Set `Allow`, respond, close |
+| Path does not exist | `404` | Enforce exact path when context matches prefixes |
+| Invalid body-size header | `400` | Never manually parse untrusted framing |
+| Request body too large | `413` | Stop reading indefinitely; consider `Connection: close` |
+| Handler errors before response commit | `500` | Send bounded error body if connection usable |
+| Server draining / overloaded | `503` | Admission policy, retry hint if appropriate |
+| Read timeout | `408` where server detects it appropriately | Socket/timeouts; avoid writing errors onto broken connections |
 
-Lưu ý `413` có tên “Content Too Large” theo HTTP Semantics hiện hành; nhiều tài liệu cũ vẫn dùng “Payload Too Large”. Status code `413` không đổi. `Connection: close` là lựa chọn hữu ích khi request body bị bỏ dở, nhưng client vẫn có thể nhận connection reset tùy timing.
+Note that `413` is named "Content Too Large" in current HTTP Semantics; older docs still use "Payload Too Large". Status code `413` is unchanged. `Connection: close` is helpful when abandoning a request body, though the client may still hit a connection reset depending on timing.
 
-## 13. Kiểm thử cần có cho handler production
+## 13. Tests Needed for Production Handlers
 
-| Test | Setup | Kỳ vọng |
+| Test | Setup | Expectation |
 | --- | --- | --- |
-| Body rỗng | POST 0 bytes | Hợp lệ nếu contract cho phép, response không nhầm `0` |
-| Body đúng giới hạn | 32/32 bytes | 200 và xử lý toàn bộ |
-| Body vượt 1 byte | 33/32 bytes | 413 |
-| Body lớn biết Content-Length | POST 40 bytes | 413 trước hoặc khi đọc |
-| Body lớn unknown length | Chunked POST 40 bytes | 413 do byte counter |
-| UTF-8 body | `"Xin chào"` | Đếm **9 bytes**, không phải 8 ký tự |
-| UTF-8 response | Dữ liệu có dấu | Fixed Content-Length = encoded bytes length |
-| Sai method | GET /echo | 405, `Allow: POST` |
-| Bad path | /echo/extra | 404 nếu endpoint chỉ chấp nhận exact path |
-| HEAD | /status | 200, body rỗng |
-| Empty response | 204 | `sendResponseHeaders(204,-1)` |
-| Chunked response | Không biết trước response length | `sendResponseHeaders(200,0)` và đóng stream |
-| Fixed-length too few | Viết ít bytes hơn đã khai báo | IOException/abort, không giả báo thành công |
-| Fixed-length too many | Viết thừa bytes | IOException/abort |
-| Handler throws before commit | Lỗi xử lý | Trả 5xx nếu còn khả thi, đóng exchange |
-| Handler throws after commit | I/O lỗi khi ghi body | Đóng connection; không gửi headers lần hai |
-| Không đóng output | Handler cố ý quên close (test cô lập) | Phát hiện resource leak/client chờ |
-| Body lớn + keep-alive | Reject sớm | Không drain vô hạn, connection close theo policy |
-| Slow client | Gửi rất chậm | Timeout/concurrency budget bảo vệ server |
-| Nhiều requests đồng thời | Vượt worker pool | Bounded admission/queuing, không OOM |
-| Stop không có active exchange | `stop(0)` | Trả sau khi dừng |
-| Stop có exchange ngắn | `stop(2)` | Exchange xong, stop kết thúc |
-| Stop với exchange chậm | Quá delay | Active connections có thể bị đóng |
-| Custom executor | Stop server | Phải shutdown executor riêng |
-| Restart server | `start` sau stop | `IllegalStateException` |
-| Double shutdown hook | Hai tín hiệu stop | Controller idempotent, không deadlock |
-| Port conflict | Bind cổng đã dùng | Handle `BindException` |
-| Không public bind | Bind loopback | Không truy cập từ interface khác |
+| Empty body | POST 0 bytes | Valid if allowed by contract; response does not confuse `0` |
+| Body at exact limit | 32/32 bytes | 200 and full processing |
+| Body 1 byte over | 33/32 bytes | 413 |
+| Large body with `Content-Length` | POST 40 bytes | 413 before or during read |
+| Large unknown-length body | Chunked POST 40 bytes | 413 caught by byte counter |
+| UTF-8 body | `"Xin chào"` | Counts **9 bytes**, not 8 characters |
+| UTF-8 response | Accented text | Fixed `Content-Length` = encoded byte length |
+| Wrong method | `GET /echo` | 405, `Allow: POST` |
+| Bad path | `/echo/extra` | 404 if endpoint allows exact path only |
+| HEAD | `/status` | 200, empty body |
+| Empty response | 204 | `sendResponseHeaders(204, -1)` |
+| Chunked response | Unknown upfront response length | `sendResponseHeaders(200, 0)` and close stream |
+| Fixed-length too few | Write fewer bytes than declared | `IOException`/abort; never report false success |
+| Fixed-length too many | Write excess bytes | `IOException`/abort |
+| Handler throws before commit | Processing failure | Return 5xx if feasible, close exchange |
+| Handler throws after commit | I/O failure while writing body | Close connection; never resend headers |
+| Output not closed | Handler intentionally omits close (isolated test) | Detect resource leak / client hang |
+| Large body + keep-alive | Reject early | Do not drain endlessly; close connection per policy |
+| Slow client | Sends very slowly | Timeouts/concurrency budgets protect server |
+| High concurrency | Exceeds worker pool | Bounded admission/queuing, no OOM |
+| Stop with no active exchange | `stop(0)` | Returns once stopped |
+| Stop with short exchange | `stop(2)` | Exchange finishes, stop completes |
+| Stop with slow exchange | Exceeds delay | Active connections may be closed |
+| Custom executor | Server stopped | Custom executor shut down separately |
+| Restart server | `start` after `stop` | `IllegalStateException` |
+| Double shutdown hook | Two stop signals | Idempotent controller, no deadlock |
+| Port conflict | Bind occupied port | Handle `BindException` |
+| No public bind | Bind loopback | Unreachable from external interfaces |
 
-Để tránh tests flaky, dùng port `0`, loopback `127.0.0.1`, latches, request timeouts, `finally` cleanup. Đừng dựa vào một cổng cố định có thể bị tiến trình khác chiếm.
+To prevent flaky tests, use port `0`, loopback `127.0.0.1`, latches, request timeouts, and `finally` cleanup. Never rely on a fixed port that another process might occupy.
 
-## 14. Các lỗi thường gặp và hướng sửa
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Hướng đúng |
+| Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| `getRequestBody().readAllBytes()` trên input chưa tin | Memory exhaustion | `readBounded` hoặc streaming với byte counter |
-| Chỉ kiểm `Content-Length` | Bỏ sót chunked/unknown-length | Đếm actual bytes đã đọc |
-| Dùng `String.length()` làm response length | Sai Content-Length với UTF-8 | `getBytes(UTF_8).length` |
-| `sendResponseHeaders(..., 0)` để gửi rỗng | Kích hoạt chunked | Dùng `-1` khi không body |
-| Ghi số byte khác fixed length | IOException/abort, client lỗi | Viết đúng byte count |
-| Không đóng response output | Client chờ, resource leak | `try-with-resources` |
-| Quên `exchange.close()` trong return sớm | Connection/resource giữ lại | `try/finally` |
-| Đóng request chưa đọc hết rồi kỳ vọng keep-alive | Connection có thể unusable | Consume hợp lệ; với oversize chủ động close |
-| Drain toàn bộ oversized request để reuse socket | DoS/worker bị giữ | Dừng tại max+1 và đóng connection |
-| Không kiểm method | Endpoint làm việc ngoài contract | 405 + Allow |
-| Chỉ tạo context `/echo` rồi tin path exact | `/echo/extra` cũng được match | Kiểm `getRequestURI().getPath()` |
-| Gọi `getResponseBody` rồi ghi trước sendResponseHeaders | Vi phạm API sequence | Call sendResponseHeaders trước |
-| Cố gửi 500 sau khi đã commit 200 | Two responses không hợp lệ | Log, abort/close exchange |
-| Gọi `server.stop(0)` khi muốn đợi request | Cắt kết nối sớm | `stop(delay > 0)` trong shutdown plan |
-| Hiểu `delay` là milliseconds | Shutdown timing sai | `delay` tính bằng **giây** |
-| Gọi `stop` nhưng không shutdown custom executor | Process còn worker threads | `shutdown + awaitTermination` |
-| `start` server đã stop | IllegalStateException | Tạo HttpServer instance mới |
-| Dùng fixed thread pool như bounded queue | Hàng đợi có thể phình | Bounded admission/queue framework |
-| Nghĩ byte max chặn slowloris | Client nhỏ nhưng chậm giữ thread | Read/idle timeouts, proxy, cancellation |
-| Bind `0.0.0.0` trong demo | Vô tình mở endpoint ra LAN | Bind loopback để học/test |
-| Không có TLS/auth khi public-facing | Lộ dữ liệu/không có identity | HTTPS/proxy/authorization |
-| Không đóng client-side streaming body | Leak client connection | Đóng stream phản hồi ở client nếu BodyHandlers.ofInputStream |
-| Bỏ qua InterruptedException trong shutdown | Không tôn trọng cancel | Restore interrupt, `shutdownNow` fallback |
+| `getRequestBody().readAllBytes()` on untrusted input | Memory exhaustion | `readBounded` or streaming with byte counter |
+| Checking `Content-Length` only | Misses chunked/unknown-length | Count actual bytes read |
+| Using `String.length()` as response length | Wrong `Content-Length` with UTF-8 | `getBytes(UTF_8).length` |
+| `sendResponseHeaders(..., 0)` to send empty | Triggers chunked encoding | Use `-1` for no body |
+| Writing different byte count than fixed length | `IOException`/abort, client errors | Write exact byte count |
+| Not closing response output | Client hangs, resource leak | `try-with-resources` |
+| Forgetting `exchange.close()` on early return | Connections/resources retained | `try/finally` |
+| Closing unread request expecting keep-alive | Connection may become unusable | Consume valid bodies; actively close on oversize |
+| Draining entire oversized request to reuse socket | DoS / worker held hostage | Stop at `max+1` and close connection |
+| Not checking method | Endpoint acts outside contract | 405 + `Allow` |
+| Creating `/echo` context assuming exact path | `/echo/extra` also matches | Check `getRequestURI().getPath()` |
+| Calling `getResponseBody` and writing before `sendResponseHeaders` | Violates API sequence | Call `sendResponseHeaders` first |
+| Trying to send 500 after committing 200 | Invalid second response | Log, abort/close exchange |
+| Calling `server.stop(0)` expecting to wait for requests | Cuts off connections early | `stop(delay > 0)` in shutdown plan |
+| Assuming `delay` is milliseconds | Wrong shutdown timing | `delay` is in **seconds** |
+| Calling `stop` without shutting down custom executor | Process keeps worker threads alive | `shutdown + awaitTermination` |
+| Calling `start` on a stopped server | `IllegalStateException` | Create a new `HttpServer` instance |
+| Treating fixed thread pool as a bounded queue | Queue can grow endlessly | Bounded admission/queue framework |
+| Thinking byte max blocks Slowloris | Tiny slow client holds thread | Read/idle timeouts, proxy, cancellation |
+| Binding `0.0.0.0` in demos | Exposes endpoint on LAN | Bind loopback for learning/tests |
+| No TLS/auth when public-facing | Data leak / missing identity | HTTPS/proxy/authorization |
+| Not closing client-side streaming body | Leaks client connection | Close client response stream if `BodyHandlers.ofInputStream` |
+| Ignoring `InterruptedException` during shutdown | Disregards cancellation | Restore interrupt, `shutdownNow` fallback |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Tại sao response OutputStream phải được đóng?
+**Question 1.** Why must the response `OutputStream` be closed?
 
-**Trả lời:** Để kết thúc HTTP response/exchange đúng framing, giải phóng tài nguyên; với chunked, close còn báo body đã hoàn tất.
+**Answer:** To terminate the HTTP response/exchange with proper framing and release resources; with chunked encoding, closing also signals body completion.
 
-**Câu 2.** `HttpExchange.close()` có vai trò gì?
+**Question 2.** What is the role of `HttpExchange.close()`?
 
-**Trả lời:** Kết thúc exchange, đóng request input và response output nếu chưa đóng. Đặt trong `finally` để xử lý cả return sớm và exception.
+**Answer:** Ends the exchange and closes request input and response output if not yet closed. Placing it in `finally` covers both early returns and exceptions.
 
-**Câu 3.** Vì sao request lớn không nên gọi `readAllBytes`?
+**Question 3.** Why shouldn't large requests call `readAllBytes`?
 
-**Trả lời:** Nó cấp phát/cố đọc toàn bộ request trước khi kiểm max; attacker có thể gây cạn memory.
+**Answer:** It allocates and tries to read the entire request before checking the max; attackers can exhaust memory.
 
-**Câu 4.** Tại sao kiểm `Content-Length` thôi chưa đủ?
+**Question 4.** Why isn't checking `Content-Length` alone sufficient?
 
-**Trả lời:** Vì request có thể không có Content-Length hoặc truyền chunked/unknown-length; phải đếm bytes thực từ request stream.
+**Answer:** Because requests may omit `Content-Length` or use chunked/unknown-length transfer; you must count actual bytes from the request stream.
 
-**Câu 5.** Đọc byte thứ `MAX+1` có tác dụng gì?
+**Question 5.** What does reading byte `MAX + 1` accomplish?
 
-**Trả lời:** Phân biệt body có đúng MAX bytes (hợp lệ) và body vượt MAX, mà không đọc không giới hạn.
+**Answer:** Distinguishes a body of exactly `MAX` bytes (valid) from one exceeding `MAX`, without reading unboundedly.
 
-**Câu 6.** Khi request quá lớn, có nên drain mãi để tái sử dụng keep-alive không?
+**Question 6.** When a request is oversized, should you drain endlessly to keep keep-alive?
 
-**Trả lời:** Không. Nên dừng đọc, phản hồi 413 nếu có thể, dùng `Connection: close` theo policy và đóng exchange.
+**Answer:** No. Stop reading, return 413 if feasible, set `Connection: close` per policy, and close the exchange.
 
-**Câu 7.** `sendResponseHeaders(200,0)` nghĩa là gì?
+**Question 7.** What does `sendResponseHeaders(200, 0)` mean?
 
-**Trả lời:** Chunked transfer, **không phải** body rỗng.
+**Answer:** Chunked transfer, **not** an empty body.
 
-**Câu 8.** Muốn gửi body rỗng thì truyền bao nhiêu?
+**Question 8.** What should you pass to send an empty body?
 
-**Trả lời:** `-1` (giá trị <=-1) cho no response body, rồi đóng response/exchange.
+**Answer:** `-1` (a value `<= -1`) for no response body, then close response/exchange.
 
-**Câu 9.** Vì sao `"Xin chào"` có thể phải ghi 9 bytes dù chỉ có 8 ký tự?
+**Question 9.** Why does `"Xin chào"` require writing 9 bytes despite having 8 characters?
 
-**Trả lời:** UTF-8 dùng nhiều bytes cho `à`. Fixed-length HTTP body dùng byte count sau encoding, không dùng `String.length()`.
+**Answer:** UTF-8 uses multiple bytes for `à`. Fixed-length HTTP bodies require encoded byte count, not `String.length()`.
 
-**Câu 10.** Nếu đã `sendResponseHeaders(200,...)` rồi ghi output lỗi, có thể gửi 500 không?
+**Question 10.** If `sendResponseHeaders(200, ...)` already ran and writing output fails, can you send 500?
 
-**Trả lời:** Không nên. Headers/status đã commit; phải xử lý lỗi, đóng/abort exchange và log an toàn.
+**Answer:** You should not. Status/headers are already committed; handle the error, close/abort the exchange, and log safely.
 
-**Câu 11.** `stop(2)` chờ gì và trong bao lâu?
+**Question 11.** What does `stop(2)` wait for and for how long?
 
-**Trả lời:** Chờ current exchanges hoàn tất hoặc khoảng 2 giây, tùy điều xảy ra trước; sau đó đóng TCP connections và server kết thúc.
+**Answer:** Waits for current exchanges to finish or about 2 seconds, whichever comes first; then closes TCP connections and stops the server.
 
-**Câu 12.** `stop(0)` có bảo đảm graceful completion không?
+**Question 12.** Does `stop(0)` guarantee graceful completion?
 
-**Trả lời:** Không. Nó dừng ngay và có thể cắt request đang chạy.
+**Answer:** No. It stops immediately and can interrupt running requests.
 
-**Câu 13.** `HttpServer` có start lại sau stop không?
+**Question 13.** Can `HttpServer` be restarted after `stop`?
 
-**Trả lời:** Không. Cần tạo instance mới.
+**Answer:** No. A new instance must be created.
 
-**Câu 14.** `server.stop(5)` có shutdown `Executors.newFixedThreadPool` mà tôi tự tạo không?
+**Question 14.** Does `server.stop(5)` shut down an `Executors.newFixedThreadPool` you created?
 
-**Trả lời:** Không được dựa vào điều đó. Ứng dụng phải shutdown/awaitTermination pool riêng.
+**Answer:** Do not rely on it. The application must call `shutdown`/`awaitTermination` on its own pool.
 
-**Câu 15.** Vì sao `newFixedThreadPool(4)` không đủ chống flood requests?
+**Question 15.** Why is `newFixedThreadPool(4)` insufficient to block request floods?
 
-**Trả lời:** Nó giới hạn số threads xử lý đồng thời nhưng hàng đợi có thể tăng không giới hạn; cần bounded queue/admission và upstream rate limits.
+**Answer:** It caps concurrent worker threads, while its queue can grow without bound; bounded queues/admission and upstream rate limits are needed.
 
-**Câu 16.** Tại sao test `/echo/extra` nhận 404 dù context đăng ký là `/echo`?
+**Question 16.** Why does testing `/echo/extra` get 404 even though `/echo` is registered?
 
-**Trả lời:** Vì context routing mặc định dựa trên prefix; handler demo kiểm exact path rồi trả 404.
+**Answer:** Because default context routing is prefix-based; the demo handler checks exact path and returns 404.
 
-**Câu 17.** Có thể dùng `HttpServer` public-facing mà không thêm lớp bảo vệ gì không?
+**Question 17.** Can `HttpServer` be exposed publicly with no extra protective layers?
 
-**Trả lời:** Không nên. Cần TLS/auth, quotas, header/body limits, timeouts, logging an toàn, concurrency management và đánh giá môi trường production.
+**Answer:** Do not do so. TLS/auth, quotas, header/body limits, timeouts, safe logging, concurrency management, and production evaluation are needed.
 
-**Câu 18.** `HttpClient.connectTimeout` trong test có hạn chế slow HTTP clients gửi tới server không?
+**Question 18.** Does `HttpClient.connectTimeout` in tests protect the server against slow HTTP clients?
 
-**Trả lời:** Không. Nó chỉ là timeout của test client; server cần chính sách read/idle timeout của network stack/proxy.
+**Answer:** No. That is only the test client's timeout; the server needs network-stack/proxy read and idle timeout policies.
 
-**Câu 19.** Vì sao `stop(delay)` không thay thế transaction cancellation?
+**Question 19.** Why doesn't `stop(delay)` replace transaction cancellation?
 
-**Trả lời:** Vì server stop quản lý listener/exchanges/TCP sockets; business tasks, database transactions và async work có lifecycle khác.
+**Answer:** Because server `stop` manages listeners, exchanges, and TCP sockets; business tasks, database transactions, and async jobs have separate lifecycles.
 
-**Câu 20.** Khi nào handler được xem là hoàn thành an toàn?
+**Question 20.** When is a handler considered safely finished?
 
-**Trả lời:** Khi request được đọc/kiểm trong budget, response ghi đúng framing và đóng, exchange được kết thúc, không còn side effect treo hoặc đã bàn giao chúng theo transaction/idempotency policy.
+**Answer:** When the request was read/validated within budget, the response was written with exact framing and closed, the exchange terminated, and no dangling side effects remain (or they are handed off per transaction/idempotency policy).
 
-**Tóm tắt:** Với `com.sun.net.httpserver.HttpServer`, hãy đặt `exchange.close()` trong `finally`, đóng `getResponseBody()` (dù không gửi body), đọc request tối đa `MAX+1` bytes thay vì `readAllBytes`, và đếm bytes thật thay vì chỉ tin `Content-Length`. `sendResponseHeaders` dùng **>0** cho fixed bytes, **0** cho chunked, **-1** cho no-body; với UTF-8 dùng `getBytes(UTF_8).length`. Khi dừng, `stop(delay)` chỉ đợi current exchanges tối đa delay **giây**, không restart được server và phải shutdown executor riêng. Kết hợp byte size với concurrency, timeout và network/security limits nếu triển khai ngoài môi trường kiểm thử.
+**Summary:** With `com.sun.net.httpserver.HttpServer`, put `exchange.close()` in `finally`, close `getResponseBody()` (even when sending no body), read requests up to `MAX + 1` bytes instead of `readAllBytes`, and count actual bytes rather than trusting `Content-Length` alone. `sendResponseHeaders` uses **> 0** for fixed bytes, **0** for chunked, and **-1** for no-body; for UTF-8 use `getBytes(UTF_8).length`. When stopping, `stop(delay)` waits for current exchanges up to `delay` **seconds**, the server cannot be restarted, and custom executors must be shut down separately. Combine byte caps with concurrency, timeout, and network/security limits when deploying beyond testing environments.
 
-### Tài liệu tham khảo chính thức và hiện hành
+### Current Official References
 
 - [Oracle Java SE 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request/response streams, framing lengths, close semantics.
 - [Oracle Java SE 26 — HttpServer](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `start`, `setExecutor`, `stop(delay)`, context prefix matching.
-- [Oracle Java SE 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tính tương thích Java 17 và lifecycle.
-- [Oracle Java SE 17 — HttpExchange](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): `sendResponseHeaders`, đóng request/response streams.
+- [Oracle Java SE 17 — HttpServer](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): Java 17 compatibility and lifecycle.
+- [Oracle Java SE 17 — HttpExchange](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): `sendResponseHeaders`, closing request/response streams.
 - [Oracle Java SE 17 — HttpHandler](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): `handle(HttpExchange)`.
 - [Oracle Java SE 17 — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): shutdown/awaitTermination/cancellation.
-- [Oracle Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): client test với timeouts.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): phương thức, `HEAD`, `413 Content Too Large`, status codes.
+- [Oracle Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html): test client with timeouts.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, `HEAD`, `413 Content Too Large`, status codes.

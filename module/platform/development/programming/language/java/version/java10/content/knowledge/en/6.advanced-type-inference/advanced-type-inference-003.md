@@ -1,8 +1,8 @@
-# Kiểu giao nhau và kiểu không thể viết trực tiếp trong khai báo với `var`
+# Intersection Types and Non-Denotable Types in Declarations with `var`
 
-## 1. Vì sao đây là một phần quan trọng của suy luận kiểu nâng cao?
+## 1. Why Is This an Important Part of Advanced Type Inference?
 
-Trong Java, phần lớn biến được khai báo bằng tên kiểu quen thuộc:
+In Java, most variables are declared using familiar type names:
 
 ~~~java
 String name = "Java";
@@ -10,62 +10,62 @@ List<String> names = List.of("A", "B");
 Runnable task = () -> System.out.println("run");
 ~~~
 
-Tuy nhiên, trình biên dịch Java còn làm việc với những **kiểu không thể biểu diễn trực tiếp bằng cú pháp kiểu thông thường tại vị trí khai báo biến cục bộ** (*non-denotable types*). Ví dụ:
+However, the Java compiler also works with **types that cannot be represented directly using ordinary type syntax at a local variable declaration site** (*non-denotable types*). Examples:
 
-- **Kiểu giao nhau** (*intersection type*), biểu thị một giá trị đồng thời đáp ứng nhiều ràng buộc kiểu, ví dụ `Runnable & AutoCloseable`.
-- **Kiểu của lớp vô danh** (*anonymous class type*), có danh tính kiểu do trình biên dịch tạo ra nhưng không có tên lớp để viết lại.
-- **Kiểu bắt giữ wildcard** (*capture type*), ví dụ một kiểu nội bộ hình thành khi truy cập `List<? extends Number>`; trường hợp này có quy tắc riêng về việc không để các biến kiểu nội bộ “rò rỉ” ra khỏi biểu thức.
+- **Intersection types**, representing a value that simultaneously satisfies multiple type constraints, such as `Runnable & AutoCloseable`.
+- **Anonymous class types**, which have a compiler-generated type identity but no class name to write out.
+- **Wildcard capture types**, such as an internal type formed when accessing `List<? extends Number>`; this case has its own rules to prevent internal type variables from "leaking" out of an expression.
 
-Từ Java 10, `var` cho phép suy luận một số kiểu không thể viết trực tiếp ấy thay vì buộc biến cục bộ phải có tên kiểu tường minh. Đây vẫn là cơ chế của **Java định kiểu tĩnh**: biến có một kiểu được xác định khi biên dịch, các phương thức truy cập được quyết định dựa vào kiểu đó. Không có kiểu động runtime tên `var`.
+Since Java 10, `var` allows inferring certain of these non-denotable types instead of forcing a local variable to have an explicit type name. This remains a mechanism of **statically typed Java**: the variable has a type determined at compile time, and accessible methods are decided based on that type. There is no runtime dynamic type named `var`.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể giải thích intersection type, phân biệt *denotable/non-denotable*, dùng `var` an toàn với anonymous class, hiểu upward projection của wildcard capture, dự đoán lỗi biên dịch và chọn kiểu tường minh khi cần thiết kế API rõ ràng.
+**Learning goals:** After this lesson, you will be able to explain intersection types, distinguish *denotable/non-denotable*, use `var` safely with anonymous classes, understand upward projection of wildcard captures, predict compile errors, and choose explicit types when clear API design is needed.
 
-Bài chỉ dùng những quy tắc còn hiệu lực trong Java hiện đại, đối chiếu với **Java Language Specification (JLS) `4.9, `4.10.5 và `14.4.1**.
+This lesson uses only rules still valid in modern Java, cross-referenced against **Java Language Specification (JLS) `4.9, `4.10.5, and `14.4.1**.
 
-## 2. “Không thể viết trực tiếp” nghĩa là gì?
+## 2. What Does "Non-Denotable" Mean?
 
-Trong ngữ cảnh bài này, một kiểu *denotable* là kiểu có thể diễn đạt bằng cú pháp tên kiểu hợp lệ ở vị trí tương ứng của Java, chẳng hạn `String`, `List<String>`, `List<? extends Number>`, `int[]`. Một kiểu *non-denotable* có thể tồn tại trong quá trình kiểm tra kiểu của compiler nhưng không có cú pháp khai báo biến cục bộ tường minh tương đương.
+In the context of this lesson, a *denotable* type is one that can be expressed with valid type name syntax at the corresponding Java position, such as `String`, `List<String>`, `List<? extends Number>`, or `int[]`. A *non-denotable* type can exist during the compiler's type checking, yet has no equivalent explicit local variable declaration syntax.
 
-**Cần phân biệt ba trường hợp:**
+**Three cases must be distinguished:**
 
-| Trường hợp | Kiểu có thể xuất hiện ở đâu? | Có thể ghi nguyên kiểu vào phần kiểu của khai báo biến cục bộ? |
+| Case | Where can the type appear? | Can the exact type be written in the type position of a local variable declaration? |
 | --- | --- | --- |
-| `List<String>` | Khai báo, tham số, kiểu trả về... | Có: `List<String> xs = ...;` |
-| `Runnable & AutoCloseable` | Intersection cast, bound của type parameter, kiểu do compiler suy luận... | Không thể viết `Runnable & AutoCloseable task = ...;` |
-| Kiểu lớp vô danh `new Object() { ... }` | Biểu thức tạo anonymous class; compiler tự đặt danh tính kiểu | Không có tên lớp để viết lại trong mã Java |
-| Capture của `? extends Number` | Kiểu nội bộ khi compiler xử lý generic wildcard | Không có tên Java thông thường như `CAP#1` để đưa vào source |
+| `List<String>` | Declarations, parameters, return types... | Yes: `List<String> xs = ...;` |
+| `Runnable & AutoCloseable` | Intersection casts, type parameter bounds, compiler-inferred types... | Cannot write `Runnable & AutoCloseable task = ...;` |
+| Anonymous class type `new Object() { ... }` | Anonymous class creation expression; compiler assigns a type identity | No class name to write out in Java code |
+| Capture of `? extends Number` | Internal type when the compiler processes generic wildcards | No ordinary Java name like `CAP#1` to put into source code |
 
-**Không thể viết trong khai báo** không có nghĩa kiểu ấy “không có thật”, “là lỗi” hay “Java tự chuyển sang `Object`”. Nó chỉ nói đến **khả năng biểu diễn bằng cú pháp nguồn tại một vị trí cụ thể**. Intersection type vẫn có cú pháp hợp lệ trong cast và generic bound; wildcard có cú pháp `? extends ...`, nhưng **capture variable cụ thể** do compiler tạo thì không.
+**Not being writable in a declaration** does not mean the type "is not real," "is an error," or "Java automatically converts it to `Object`." It only refers to **source-syntax expressibility at a specific position**. Intersection types still have valid syntax in casts and generic bounds; wildcards have `? extends ...` syntax, whereas the **specific capture variable** created by the compiler does not.
 
-Ví dụ về hai khai báo đều hợp lệ nhưng có đặc tính khác nhau:
+Example of two declarations that are both valid yet have different properties:
 
 ~~~java
-// Ví dụ trong thân một phương thức:
-CharSequence text = "Java";                           // một kiểu tường minh
-var both = (CharSequence & Comparable<String>) "Java"; // kiểu giao nhau được suy luận
+// Example inside a method body:
+CharSequence text = "Java";                           // one explicit type
+var both = (CharSequence & Comparable<String>) "Java"; // inferred intersection type
 ~~~
 
-Với `text`, chỉ các thành viên được phép qua `CharSequence` là hiển thị ở thời điểm biên dịch. Với `both`, compiler biết giá trị được xem là **đồng thời** `CharSequence` và `Comparable<String>`.
+With `text`, only members permitted via `CharSequence` are visible at compile time. With `both`, the compiler knows the value is treated as **both** `CharSequence` and `Comparable<String>`.
 
-## 3. Intersection type: giá trị đáp ứng nhiều kiểu cùng lúc
+## 3. Intersection Type: A Value Satisfying Multiple Types Simultaneously
 
-### 3.1. Khái niệm và cú pháp
+### 3.1. Concept and syntax
 
-**Intersection type** có dạng:
+An **intersection type** has the form:
 
 ~~~text
 T1 & T2 & ... & Tn
 ~~~
 
-và biểu thị giá trị thỏa **tất cả** các ràng buộc `T1`, `T2`, ... chứ không chỉ một trong số đó.
+and denotes a value satisfying **all** constraints `T1`, `T2`, ..., not merely one of them.
 
-Ví dụ `Runnable & AutoCloseable` yêu cầu đối tượng đồng thời có hành vi `run()` và tài nguyên hỗ trợ `close()`. Nó khác với phép OR/union: một đối tượng chỉ triển khai `Runnable` mà không triển khai `AutoCloseable` không thỏa kiểu giao nhau.
+For example, `Runnable & AutoCloseable` requires the object to have both `run()` behavior and resource support for `close()`. It differs from an OR/union: an object that implements only `Runnable` without implementing `AutoCloseable` does not satisfy the intersection type.
 
-JLS `4.9 quy định kiểu giao nhau có thể sinh ra từ generic bound, phép ép kiểu (*cast*), capture conversion và phép tính kiểu cha chung (*least upper bound*, LUB).
+JLS `4.9 specifies that intersection types can arise from generic bounds, casts, capture conversion, and least upper bound (LUB) computation.
 
-### 3.2. Dùng intersection cast cùng `var`
+### 3.2. Using an intersection cast with `var`
 
-Xét một lớp triển khai cả hai interface:
+Consider a class implementing both interfaces:
 
 ~~~java
 class WorkerResource implements Runnable, AutoCloseable {
@@ -81,7 +81,7 @@ class WorkerResource implements Runnable, AutoCloseable {
 }
 ~~~
 
-Bên trong phương thức có thể viết:
+Inside a method, you can write:
 
 ~~~java
 var resource = (Runnable & AutoCloseable) new WorkerResource();
@@ -89,27 +89,27 @@ resource.run();
 resource.close();
 ~~~
 
-Ở đây:
+Here:
 
-1. `new WorkerResource()` tạo một đối tượng thỏa cả hai interface.
-2. Cast `(Runnable & AutoCloseable)` yêu cầu compiler xem biểu thức có **intersection type**.
-3. `var resource` giữ kiểu giao nhau thích hợp của initializer.
-4. Vì thế có thể gọi cả `run()` lẫn `close()` qua `resource`.
+1. `new WorkerResource()` creates an object satisfying both interfaces.
+2. The cast `(Runnable & AutoCloseable)` tells the compiler to treat the expression as having an **intersection type**.
+3. `var resource` preserves the appropriate intersection type of the initializer.
+4. Therefore both `run()` and `close()` can be called through `resource`.
 
-Đoạn trên minh họa cú pháp; ở nơi gọi `close()` thông qua `AutoCloseable`, phải xử lý hoặc khai báo `Exception` nếu cần theo chữ ký phương thức. Chương trình đầy đủ ở mục 8 dùng `main(... ) throws Exception` để xử lý vấn đề này.
+The snippet above illustrates syntax; wherever `close()` is called via `AutoCloseable`, `Exception` must be handled or declared if required by the method signature. The complete program in section 8 uses `main(... ) throws Exception` to address this.
 
-Không thể viết:
+You cannot write:
 
 ~~~java
-// KHÔNG HỢP LỆ: intersection không phải cú pháp LocalVariableType tường minh
+// INVALID: an intersection is not valid explicit LocalVariableType syntax
 // Runnable & AutoCloseable resource = new WorkerResource();
 ~~~
 
-Nếu chỉ khai báo `Runnable resource = new WorkerResource();`, biến có kiểu biên dịch `Runnable` nên không gọi trực tiếp `resource.close()`. Nếu chỉ khai báo `AutoCloseable` thì không gọi trực tiếp `run()`. Với `var` và initializer là intersection cast, cả hai khía cạnh đều được giữ ở kiểu suy luận.
+If you only declare `Runnable resource = new WorkerResource();`, the variable has compile-time type `Runnable`, so `resource.close()` cannot be called directly. If you only declare `AutoCloseable`, `run()` cannot be called directly. With `var` and an intersection cast initializer, both facets are preserved in the inferred type.
 
-### 3.3. Intersection type trong generic bound
+### 3.3. Intersection types in generic bounds
 
-Dấu `&` cũng hợp lệ ở một vị trí khác: **ràng buộc của tham số kiểu generic**:
+The `&` sign is also valid in another position: **the bound of a generic type parameter**:
 
 ~~~java
 static <T extends Runnable & AutoCloseable> void execute(T task) throws Exception {
@@ -118,11 +118,11 @@ static <T extends Runnable & AutoCloseable> void execute(T task) throws Exceptio
 }
 ~~~
 
-Phương thức `execute` chỉ chấp nhận kiểu `T` đáp ứng đồng thời hai interface. Ở đây `T` là **tên tham số kiểu viết được trong source**, còn `Runnable & AutoCloseable` là **intersection bound**. Cú pháp này khác với việc viết nguyên `Runnable & AutoCloseable` làm kiểu của biến cục bộ.
+The `execute` method accepts only a type `T` satisfying both interfaces simultaneously. Here `T` is a **type parameter name writable in source**, while `Runnable & AutoCloseable` is an **intersection bound**. This syntax differs from writing `Runnable & AutoCloseable` directly as the type of a local variable.
 
-Nếu dùng một class bound và các interface bound, thứ tự và tính hợp lệ còn phải tuân theo quy tắc của Java; ví dụ class bound phải đặt đầu danh sách. Với nhu cầu API thường xuyên, việc tạo **một interface có tên** kế thừa các interface cần thiết giúp chữ ký và tài liệu dễ hiểu hơn.
+When using a class bound and interface bounds, ordering and validity must also follow Java rules; for instance, the class bound must appear first in the list. For recurring API needs, creating **a named interface** extending the required interfaces makes signatures and documentation easier to understand.
 
-### 3.4. Ví dụ không chỉ có interface được đặt tên
+### 3.4. Example with more than just simple marker interfaces
 
 ~~~java
 var info = (CharSequence & Comparable<String>) "Java";
@@ -130,26 +130,26 @@ System.out.println(info.length());            // 4
 System.out.println(info.compareTo("Java"));   // 0
 ~~~
 
-`String` thực hiện cả `CharSequence` lẫn `Comparable<String>`, nên cast này phù hợp. Biến `info` cho phép gọi:
+`String` implements both `CharSequence` and `Comparable<String>`, so this cast is valid. The `info` variable allows calling:
 
-- `length()` từ `CharSequence`.
-- `compareTo(String)` từ `Comparable<String>`.
+- `length()` from `CharSequence`.
+- `compareTo(String)` from `Comparable<String>`.
 
-Một phép cast giao nhau **không tạo lớp mới hay sao chép đối tượng**. Nó cung cấp một kiểu biên dịch thể hiện nhiều ràng buộc và, khi thích hợp, yêu cầu kiểm tra cast ở runtime.
+An intersection cast **does not create a new class or copy the object**. It provides a compile-time type expressing multiple constraints and, where appropriate, requires runtime cast checks.
 
-### 3.5. Intersection type có thể phát sinh từ phép tính kiểu cha chung (LUB)
+### 3.5. Intersection types can arise from least upper bound (LUB) computation
 
-Khi một biểu thức có thể trả về nhiều loại tham chiếu, chẳng hạn hai nhánh của toán tử điều kiện, compiler đôi khi tính **least upper bound** và kết quả có thể chứa nhiều interface chung, biểu diễn bằng intersection type.
+When an expression can return multiple reference types, such as the two branches of a conditional operator, the compiler sometimes computes a **least upper bound**, and the result may contain multiple shared interfaces, represented as an intersection type.
 
-Ví dụ về mặt ý tưởng: nếu hai lớp khác nhau cùng triển khai `Serializable` và `CharSequence`, kiểu chung mà compiler tính toán có thể chứa cả hai ràng buộc, tùy hình dạng chính xác của các kiểu đầu vào và quy tắc LUB.
+Conceptually: if two different classes both implement `Serializable` and `CharSequence`, the common type computed by the compiler may contain both constraints, depending on the exact shapes of the input types and LUB rules.
 
-**Không nên đoán** kiểu chính xác của một biểu thức điều kiện phức tạp chỉ từ tên các class; hãy xem JLS `4.10.4 hoặc dùng compiler/IDE. Nếu phần mềm chỉ cần chức năng `CharSequence` thì một khai báo tường minh `CharSequence value = ...;` thường rõ ý định hơn việc giữ nguyên kiểu giao nhau dài và khó đoán.
+**Do not guess** the exact type of a complex conditional expression solely from class names; consult JLS `4.10.4 or use the compiler/IDE. If the code only needs `CharSequence` functionality, an explicit declaration `CharSequence value = ...;` usually states intent more clearly than keeping a long, hard-to-predict intersection type.
 
-## 4. Anonymous class type: kiểu có thật nhưng không có tên để viết lại
+## 4. Anonymous Class Type: A Real Type Without a Name to Write Back
 
-### 4.1. Vì sao một lớp vô danh là non-denotable?
+### 4.1. Why is an anonymous class non-denotable?
 
-Ví dụ:
+Example:
 
 ~~~java
 var report = new Object() {
@@ -161,11 +161,11 @@ var report = new Object() {
 System.out.println(report.summary()); // Java 10
 ~~~
 
-Biểu thức `new Object() { ... }` tạo một **anonymous class** mở rộng `Object`, có thêm field `title` và phương thức `summary()`. Kiểu anonymous class này được compiler biết đầy đủ ở nơi khai báo, nhưng lập trình viên **không có tên lớp nguồn** để viết trong phần khai báo biến.
+The expression `new Object() { ... }` creates an **anonymous class** extending `Object`, with an added `title` field and `summary()` method. This anonymous class type is fully known to the compiler at the declaration site, yet the programmer **has no source class name** to write in a variable declaration.
 
-Với `var report`, Java suy luận **kiểu thực tế của anonymous class**, vì vậy `report.summary()` được compiler chấp nhận trong phạm vi phù hợp.
+With `var report`, Java infers the **actual anonymous class type**, so `report.summary()` is accepted by the compiler within the appropriate scope.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 Object report = new Object() {
@@ -174,45 +174,45 @@ Object report = new Object() {
         return title + " 10";
     }
 };
-// report.summary(); // lỗi biên dịch: Object không có summary()
+// report.summary(); // compile error: Object does not have summary()
 ~~~
 
-Hai đoạn đều tạo một đối tượng anonymous class, nhưng **kiểu khai báo của biến khác nhau**. Trường hợp thứ hai chỉ công khai API của `Object` qua biến `report`.
+Both snippets create an anonymous class object, but the **declared types of the variables differ**. The second case only exposes the `Object` API through the `report` variable.
 
-### 4.2. Giới hạn quan trọng
+### 4.2. Important limitations
 
-- Lớp vô danh không có tên Java để tác giả viết lại như một loại dữ liệu cho field, tham số hoặc kiểu trả về công khai.
-- Thành viên riêng của anonymous class có thể truy cập được qua biến `var` trong **ngữ cảnh có quyền truy cập phù hợp**; không có nghĩa mọi thành viên `private` của một đối tượng đều tự nhiên trở thành public.
-- Nếu gán đối tượng sang `Object` hoặc interface khác, kiểu biên dịch của biến đích chỉ hiển thị các thành viên của `Object`/interface đó.
-- Không dùng anonymous class + `var` để lách thiết kế API lâu dài. Khi cần truyền dữ liệu giữa nhiều lớp/phương thức, hãy tạo **class, record hoặc interface có tên** phù hợp.
+- An anonymous class has no Java name for the author to write as a data type for fields, parameters, or public return types.
+- Custom members of an anonymous class can be accessed through a `var` variable in **contexts with appropriate access rights**; this does not mean all `private` members of an object automatically become public.
+- If the object is assigned to `Object` or another interface, the compile-time type of the target variable only displays members of `Object`/that interface.
+- Do not use anonymous class + `var` to bypass long-term API design. When data must be passed among multiple classes/methods, create an appropriate **named class, record, or interface**.
 
-Với đối tượng dữ liệu nhỏ, bất biến, hiện đại, một `record` có tên thường là giải pháp sáng rõ hơn:
+For small, immutable, modern data objects, a named `record` is often a clearer solution:
 
 ~~~java
 record Report(String title, int count) {}
 
-// Trong phương thức:
+// Inside a method:
 var report = new Report("Java", 10);
 System.out.println(report.title()); // Java
 ~~~
 
-Record là một tính năng khác của Java hiện đại; đoạn trên chỉ là gợi ý thiết kế **khi cần kiểu có tên**, không phải định nghĩa của non-denotable type.
+Records are another feature of modern Java; the snippet above is only a design suggestion **when a named type is needed**, not a definition of a non-denotable type.
 
-## 5. Wildcard capture: kiểu nội bộ và upward projection
+## 5. Wildcard Capture: Internal Types and Upward Projection
 
-### 5.1. Wildcard `?` và capture type khác nhau
+### 5.1. Wildcards `?` and capture types are different
 
-Ví dụ:
+Example:
 
 ~~~java
 List<? extends Number> numbers = List.of(4, 5);
 ~~~
 
-`List<? extends Number>` là **một kiểu có thể viết trực tiếp**. Nó nói danh sách chứa phần tử thuộc một kiểu cụ thể nào đó là subtype của `Number`, nhưng tại nơi sử dụng không biết chính xác đó là `Integer`, `Double` hay kiểu con nào phù hợp.
+`List<? extends Number>` is **a denotable type**. It states that the list contains elements of some specific type that is a subtype of `Number`, though at the use site it is unknown whether that is `Integer`, `Double`, or another suitable subclass.
 
-Khi truy cập dữ liệu hoặc gọi phương thức generic, compiler có thể tạo một kiểu nội bộ tạm thời, thường hiển thị trong thông báo lỗi dưới dạng `CAP#1 extends Number`. Đây gọi là **capture variable** và không phải tên kiểu bạn được phép gõ vào source.
+When accessing data or calling generic methods, the compiler may create a temporary internal type, often displayed in error messages as `CAP#1 extends Number`. This is called a **capture variable** and is not a type name you are allowed to type into source code.
 
-Giả sử:
+Suppose:
 
 ~~~java
 List<? extends Number> numbers = List.of(4, 5);
@@ -220,111 +220,111 @@ var first = numbers.get(0);
 System.out.println(first.intValue()); // 4
 ~~~
 
-Giá trị từ `get(0)` được phân tích với các quy tắc capture. Trong khai báo `var first`, **upward projection** loại bỏ capture variable nội bộ của kiểu initializer, vì vậy có thể dùng `first` như `Number` và gọi `intValue()`. Đây là một trường hợp thích hợp để hiểu cơ chế; không nên dựa vào tên `CAP#1` hiện ra từ IDE hay compiler như một kiểu nguồn có thể viết được.
+The value from `get(0)` is analyzed with capture rules. In the declaration `var first`, **upward projection** eliminates the internal capture variable from the initializer's type, so `first` can be used as `Number` and `intValue()` can be called. This is a good case for understanding the mechanism; you should not rely on a `CAP#1` name shown by an IDE or compiler as a writable source type.
 
-### 5.2. Vì sao compiler phải làm upward projection?
+### 5.2. Why must the compiler perform upward projection?
 
-JLS `14.4.1 mô tả:
+JLS `14.4.1 specifies:
 
-1. Lấy kiểu `T` của initializer **khi xem nó như biểu thức độc lập**, không có kiểu đích từ khai báo ở vế trái.
-2. Kiểu của biến là **upward projection** của `T` đối với các biến kiểu tổng hợp (*synthetic type variables*) được nhắc đến trong `T`, theo JLS `4.10.5.
-3. Nếu `T` là *null type*, khai báo bằng `var` bị từ chối.
+1. Take the type `T` of the initializer **when viewed as a standalone expression**, without a target type from the left-hand side of the declaration.
+2. The type of the variable is the **upward projection** of `T` with respect to the synthetic type variables mentioned in `T`, per JLS `4.10.5.
+3. If `T` is the *null type*, the `var` declaration is rejected.
 
-Upward projection tìm một kiểu cha phù hợp mà **không còn tham chiếu đến synthetic capture variables**. Tùy cấu trúc generic, phép chiếu có thể đưa kiểu về upper bound hoặc dùng wildcard (`? extends ...`, `? super ...`, `?`). Nó **không có nghĩa mọi kiểu non-denotable đều bị chuyển thành `Object`**.
+Upward projection finds a suitable supertype that **no longer references synthetic capture variables**. Depending on the generic structure, projection may reduce the type to an upper bound or use wildcards (`? extends ...`, `? super ...`, `?`). It **does not mean every non-denotable type is turned into `Object`**.
 
-**Tại sao?** Nếu giữ nguyên một capture variable qua nhiều câu lệnh, phạm vi của kiểu nội bộ sẽ bị kéo dài vượt biểu thức đã sinh capture. Upward projection duy trì ranh giới an toàn: capture variable không “rò rỉ” ra các câu lệnh tiếp theo chỉ vì dùng `var`.
+**Why?** If a capture variable were kept across multiple statements, the scope of the internal type would extend beyond the expression that produced the capture. Upward projection maintains a safe boundary: capture variables do not "leak" into subsequent statements just because `var` was used.
 
-### 5.3. Tránh hiểu nhầm về quyền thêm phần tử
+### 5.3. Avoid misconceptions about permission to add elements
 
 ~~~java
 List<? extends Number> source = List.of(4, 5);
-var first = source.get(0); // Number qua quy tắc suy luận/projection
-// source.add(first);       // lỗi biên dịch
+var first = source.get(0); // Number via inference/projection rules
+// source.add(first);       // compile error
 ~~~
 
-Dù `first` được sử dụng như `Number`, danh sách `List<? extends Number>` vẫn có thể là danh sách của một subtype cụ thể mà caller không biết. Không thể thêm một `Number` tùy ý vào nó; `var` không loại bỏ hạn chế type safety của wildcard.
+Even though `first` is used as `Number`, the list `List<? extends Number>` can still be a list of a specific subtype unknown to the caller. You cannot add an arbitrary `Number` to it; `var` does not remove wildcard type-safety restrictions.
 
-Ngược lại, có thể ghi:
+Conversely, you can write:
 
 ~~~java
-Number value = source.get(0); // đúng khi chỉ cần Number
+Number value = source.get(0); // valid when only Number is needed
 ~~~
 
-Dùng kiểu tường minh thường dễ hiểu hơn khi nghiệp vụ chỉ cần các phương thức của `Number`.
+Using an explicit type is often easier to understand when the business logic only needs `Number` methods.
 
-### 5.4. Ví dụ `getClass()` cũng cho thấy kiểu phức tạp nhưng có thể viết
+### 5.4. The `getClass()` example also shows a complex yet writable type
 
 ~~~java
 var clazz = "Java".getClass();
 ~~~
 
-Theo JLS `14.4.1, `clazz` có kiểu suy luận tương đương `Class<? extends String>` (không tự trở thành `Class<String>`). Ở đây kiểu với wildcard **có cú pháp viết được**; đây là ví dụ cho thấy `var` không chỉ suy luận những kiểu đơn giản, chứ không có nghĩa bản thân `Class<? extends String>` là non-denotable.
+Per JLS `14.4.1, `clazz` has an inferred type equivalent to `Class<? extends String>` (it does not automatically become `Class<String>`). Here the wildcard type **has writable syntax**; this example shows that `var` does not only infer simple types, not that `Class<? extends String>` itself is non-denotable.
 
-## 6. Những trường hợp `var` chấp nhận và từ chối
+## 6. Cases Where `var` Accepts and Rejects Initializers
 
-Bảng sau phân biệt **initializer non-denotable được phép** với **initializer không thể suy luận**:
+The following table distinguishes **allowed non-denotable initializers** from **initializers that cannot be inferred**:
 
-| Cú pháp (trong phương thức) | Hợp lệ? | Lý do |
+| Syntax (inside a method) | Valid? | Reason |
 | --- | --- | --- |
-| `var n = 10;` | Có | Kiểu `int` đơn giản, denotable. |
-| `var a = new Object() { int x = 1; };` | Có | Giữ được kiểu anonymous class. |
-| `var b = (Runnable & AutoCloseable) resource;` | Có nếu cast hợp lệ | Giữ intersection type. |
-| `var c = "Java".getClass();` | Có | Suy luận `Class<? extends String>`. |
-| `var d = numbers.get(0);` | Có nếu `numbers` phù hợp | Capture nếu phát sinh được upward projection. |
-| `var e = null;` | Không | Initializer có *null type*, bị JLS từ chối. |
-| `var f = () -> "Hello";` | Không | Lambda không có target type trong biểu thức độc lập. |
-| `var g = String::length;` | Không | Method reference không có target type. |
-| `var h;` | Không | Thiếu initializer. |
-| `var x = 1, y = 2;` | Không | `var` không hỗ trợ nhiều declarator trong cùng khai báo. |
+| `var n = 10;` | Yes | Simple `int` type, denotable. |
+| `var a = new Object() { int x = 1; };` | Yes | Preserves anonymous class type. |
+| `var b = (Runnable & AutoCloseable) resource;` | Yes if cast is valid | Preserves intersection type. |
+| `var c = "Java".getClass();` | Yes | Infers `Class<? extends String>`. |
+| `var d = numbers.get(0);` | Yes if `numbers` is appropriate | Captures if present, upward-projected. |
+| `var e = null;` | No | Initializer has the *null type*, rejected by the JLS. |
+| `var f = () -> "Hello";` | No | Lambda lacks a target type in a standalone expression. |
+| `var g = String::length;` | No | Method reference lacks a target type. |
+| `var h;` | No | Missing initializer. |
+| `var x = 1, y = 2;` | No | `var` does not support multiple declarators in one declaration. |
 
-**Điểm phân biệt quan trọng:** `null` cũng là một kiểu không có tên trong mô hình kiểu của Java, nhưng `var x = null;` **bị từ chối**, còn anonymous class type và intersection type **có thể được suy luận**. Vì thế không thể khẳng định “`var` nhận mọi non-denotable type”.
+**Key distinction:** `null` is also a type without a name in Java's type model, yet `var x = null;` **is rejected**, while anonymous class types and intersection types **can be inferred**. Therefore one cannot claim "`var` accepts every non-denotable type."
 
-Nếu muốn dùng lambda/method reference, hãy cung cấp **kiểu đích**:
+If you want to use a lambda/method reference, provide a **target type**:
 
 ~~~java
 java.util.function.Supplier<String> factory = () -> "Hello";
 java.util.function.ToIntFunction<String> length = String::length;
 ~~~
 
-Hoặc có thể viết một cast kiểu hàm để initializer đã có kiểu rõ ràng:
+Or you can write a functional cast so the initializer already has a clear type:
 
 ~~~java
 var factory = (java.util.function.Supplier<String>) () -> "Hello";
 ~~~
 
-Đây là cách dùng khác với suy luận kiểu giao nhau; hãy chọn cách rõ ràng nhất cho code đang bảo trì.
+This is a different usage from intersection type inference; choose whichever is clearest for the code being maintained.
 
-## 7. Các khác biệt ngữ nghĩa cần nhớ
+## 7. Semantic Differences to Remember
 
-### 7.1. `var` không phải “định kiểu động”
+### 7.1. `var` is not "dynamic typing"
 
 ~~~java
 var text = "Java"; // String
-// text = 10;       // lỗi: int không gán được cho String
+// text = 10;       // error: int cannot be assigned to String
 ~~~
 
-Kiểu của biến do initializer quyết định một lần ở **thời điểm biên dịch**. Với một anonymous class, kiểu của biến là kiểu anonymous class đó; với intersection cast, kiểu biến chứa các ràng buộc giao nhau. Không có việc compiler liên tục tính lại kiểu sau các phép gán.
+The variable's type is decided once by the initializer at **compile time**. For an anonymous class, the variable's type is that anonymous class type; for an intersection cast, the variable's type carries the intersection constraints. The compiler does not continually recompute the type after assignments.
 
-### 7.2. Không phải lúc nào viết lại tên kiểu bên trái cũng tương đương
+### 7.2. Rewriting the type name on the left is not always equivalent
 
 ~~~java
 var named = new java.util.ArrayList<String>(); // ArrayList<String>
 java.util.List<String> asInterface = new java.util.ArrayList<>();
 ~~~
 
-Hai biến có thể tham chiếu đến đối tượng cùng loại nhưng **kiểu khai báo khác nhau**: một bên là `ArrayList<String>`, một bên là `List<String>`. Với anonymous class và intersection type, có khi **không thể** viết một khai báo biến cục bộ có kiểu tường minh tương đương hoàn toàn.
+Two variables may refer to objects of the same kind yet have **different declared types**: one is `ArrayList<String>`, the other is `List<String>`. With anonymous classes and intersection types, sometimes it is **impossible** to write a local variable declaration with an exact equivalent explicit type.
 
-### 7.3. Cần phân biệt kiểu không thể viết, kiểu không truy cập được và kiểu bị xóa
+### 7.3. Distinguish non-denotable types, inaccessible types, and erased types
 
-- **Non-denotable**: không thể biểu diễn kiểu đó bằng cú pháp nguồn ở vị trí khai báo đang xét, ví dụ anonymous class type hoặc intersection type.
-- **Không truy cập được**: tên kiểu có thể tồn tại nhưng code hiện tại bị giới hạn quyền truy cập bởi package/module/access modifier.
-- **Type erasure**: quy tắc triển khai generic khi biên dịch, không biến `var` thành một đối tượng runtime chứa danh sách tất cả các interface của intersection.
+- **Non-denotable**: the type cannot be expressed in source syntax at the declaration position under consideration, e.g., an anonymous class type or intersection type.
+- **Inaccessible**: a type name may exist, but current code is restricted from accessing it by package/module/access modifiers.
+- **Type erasure**: a compile-time generic implementation rule; it does not turn `var` into a runtime object holding a list of all interfaces in an intersection.
 
-Những khái niệm này liên quan đến hệ thống kiểu Java nhưng **không đồng nghĩa** với nhau.
+These concepts relate to the Java type system, yet are **not synonymous** with one another.
 
-## 8. Chương trình độc lập: xác nhận anonymous class, intersection type và projection
+## 8. Standalone Program: Verifying Anonymous Classes, Intersection Types, and Projection
 
-Tạo tệp **`AdvancedVarTypesDemo.java`**:
+Create the file **`AdvancedVarTypesDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -371,14 +371,14 @@ public class AdvancedVarTypesDemo {
 }
 ~~~
 
-Chạy bằng **JDK 17 hoặc mới hơn**:
+Run with **JDK 17 or newer**:
 
 ~~~bash
 javac AdvancedVarTypesDemo.java
 java AdvancedVarTypesDemo
 ~~~
 
-**Kết quả stdout:**
+**Stdout output:**
 
 ~~~text
 run
@@ -389,63 +389,63 @@ class=String
 first=4
 ~~~
 
-### Giải thích chính xác các dòng kết quả
+### Exact explanation of the output lines
 
-1. **`run` và `close`:** biến `both` có intersection type `Runnable & AutoCloseable`, nên cả hai phương thức đều gọi được. Chữ ký `main throws Exception` đáp ứng khả năng `close()` khai báo checked exception ở interface.
-2. **`intersection=4/0`:** `text.length()` là 4 và `text.compareTo("Java")` là 0, chứng minh hai interface cùng đóng góp API cho biến `text`.
-3. **`anonymous=local`:** `anonymous` có kiểu của anonymous class, nên gọi được phương thức `title()` do lớp vô danh khai báo.
-4. **`class=String`:** `clazz` có kiểu phù hợp với `Class<? extends String>`; tên đơn giản của lớp ở runtime là `String`.
-5. **`first=4`:** `numbers.get(0)` bắt nguồn từ wildcard; phép suy luận và upward projection cho phép sử dụng `first` như `Number` để gọi `intValue()`.
+1. **`run` and `close`:** variable `both` has the intersection type `Runnable & AutoCloseable`, so both methods can be called. The signature `main throws Exception` satisfies the possibility of `close()` declaring a checked exception on the interface.
+2. **`intersection=4/0`:** `text.length()` is 4 and `text.compareTo("Java")` is 0, demonstrating that both interfaces contribute API to the `text` variable.
+3. **`anonymous=local`:** `anonymous` has the anonymous class type, so the `title()` method declared by the anonymous class can be called.
+4. **`class=String`:** `clazz` has a type matching `Class<? extends String>`; the simple name of the runtime class is `String`.
+5. **`first=4`:** `numbers.get(0)` originates from a wildcard; inference and upward projection allow `first` to be used as `Number` to call `intValue()`.
 
-Ví dụ sử dụng thư viện Java chuẩn và các tính năng vẫn được hỗ trợ. Nó không cần reflection hoặc khai báo kiểu nội bộ của compiler như `CAP#1`.
+The example uses the standard Java library and still-supported features. It requires neither reflection nor declaring compiler-internal types such as `CAP#1`.
 
-## 9. Khi nào nên dùng `var`, khi nào nên khai báo kiểu có tên?
+## 9. When to Use `var`, and When to Declare a Named Type?
 
-| Mục đích | Phương án nên cân nhắc | Vì sao |
+| Purpose | Option to consider | Why |
 | --- | --- | --- |
-| Đoạn xử lý cục bộ ngắn với anonymous class | `var local = new Object() { ... };` | Có thể truy cập thành viên cục bộ của anonymous class. |
-| Giá trị phải đồng thời thỏa nhiều interface tại một nơi sử dụng | `var both = (A & B) instance;` | Giữ intersection type sau cast; tránh phải đổi qua lại giữa A/B. |
-| Ràng buộc generic được dùng ở nhiều phương thức | `<T extends A & B>` | Giao diện sử dụng thể hiện được ràng buộc bằng type parameter. |
-| Kiểu giao nhau là hợp đồng nghiệp vụ lâu dài | Khai báo một interface/class có tên | Dễ đọc, dễ tái sử dụng và tài liệu hóa API. |
-| Chỉ cần đọc phần tử `Number` từ `List<? extends Number>` | `Number item = source.get(0);` | Đủ ý nghĩa, không phơi bày tính phức tạp của capture. |
-| Kiểu generic hoặc wildcard không hiển nhiên | Khai báo tường minh nếu giúp rõ ngữ nghĩa | Giảm nguy cơ hiểu nhầm kiểu suy luận. |
-| API public, field, tham số hoặc kiểu trả về | Kiểu có tên và truy cập được | `var` của Java 10 chủ yếu dành cho khai báo cục bộ hợp lệ. |
+| Short local processing with an anonymous class | `var local = new Object() { ... };` | Allows accessing local members of the anonymous class. |
+| Value must satisfy multiple interfaces simultaneously at one use site | `var both = (A & B) instance;` | Preserves intersection type after cast; avoids switching back and forth between A/B. |
+| Generic constraint used across multiple methods | `<T extends A & B>` | The calling interface expresses the constraint via a type parameter. |
+| Intersection type is a long-lived business contract | Declare a named interface/class | Easier to read, reuse, and document as an API. |
+| Only need to read a `Number` element from `List<? extends Number>` | `Number item = source.get(0);` | Sufficiently expressive without exposing capture complexity. |
+| Generic or wildcard type is non-obvious | Declare explicitly if it clarifies semantics | Reduces risk of misunderstanding the inferred type. |
+| Public API, fields, parameters, or return types | Named and accessible type | Java 10's `var` is primarily for valid local declarations. |
 
-**Nguyên tắc thực tế:** dùng `var` vì code trở nên rõ hơn, không phải chỉ vì type inference có thể tạo ra một kiểu rất phức tạp. Khi API cần ổn định, một abstraction có tên thường tốt hơn anonymous type hay intersection type quá chi tiết.
+**Practical rule:** use `var` because the code becomes clearer, not simply because type inference can produce a very complex type. When an API needs stability, a named abstraction is usually better than an overly detailed anonymous type or intersection type.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and How to Diagnose Them
 
-### “Vì có `var` nên chắc kiểu của biến là `Object`”
+### "Because `var` is used, the variable's type must be `Object`"
 
-Sai. Với `var anonymous = new Object() { String title(){...} };`, compiler có thể giữ kiểu anonymous class và cho gọi `anonymous.title()`. Với `Object anonymous = ...;`, thành viên riêng đó không nằm trong API của biến. **Đừng tự thay `var` bằng `Object` rồi giả định mã sẽ tương đương.**
+False. With `var anonymous = new Object() { String title(){...} };`, the compiler can preserve the anonymous class type and allow calling `anonymous.title()`. With `Object anonymous = ...;`, that custom member is not in the variable's API. **Do not blindly replace `var` with `Object` assuming the code will behave equivalently.**
 
-### “Không thể viết kiểu giao nhau ở bất kỳ đâu trong Java”
+### "Intersection types cannot be written anywhere in Java"
 
-Sai. `Runnable & AutoCloseable` hợp lệ ở **cast** và bound của type parameter như `<T extends Runnable & AutoCloseable>`. Điều không hợp lệ ở đây là viết nó nguyên dạng thành **kiểu biến cục bộ tường minh**: `Runnable & AutoCloseable x = ...;`.
+False. `Runnable & AutoCloseable` is valid in **casts** and type parameter bounds such as `<T extends Runnable & AutoCloseable>`. What is invalid here is writing it verbatim as an **explicit local variable type**: `Runnable & AutoCloseable x = ...;`.
 
-### “Kiểu suy luận phải luôn có tên Java viết được”
+### "The inferred type must always have a writable Java name"
 
-Sai. JLS `14.4.1 cho phép `var` suy luận anonymous class type và intersection type. Bản thân `var` không bắt buộc một phép biến đổi về `Object` nếu điều đó làm mất API của expression.
+False. JLS `14.4.1 allows `var` to infer anonymous class types and intersection types. `var` itself does not force a conversion to `Object` if doing so would discard the expression's API.
 
-### “Wildcard capture và wildcard là cùng một thứ”
+### "Wildcard capture and wildcard are the same thing"
 
-Không hẳn. `? extends Number` là một đối số kiểu **viết được**; capture variable như `CAP#1` là khái niệm **nội bộ** của compiler. Upward projection xử lý cách synthetic capture types xuất hiện trong kiểu của biến `var`.
+Not quite. `? extends Number` is a **writable** type argument; a capture variable like `CAP#1` is a compiler **internal** concept. Upward projection handles how synthetic capture types appear in the type of a `var` variable.
 
-### “`var` giữ nguyên mọi capture variable”
+### "`var` preserves every capture variable as-is"
 
-Sai. Kiểu biến được xác định bằng upward projection đối với synthetic type variables. Điều này ngăn capture variable nội bộ kéo dài phạm vi vượt biểu thức ban đầu.
+False. The variable's type is determined by upward projection with respect to synthetic type variables. This prevents internal capture variables from extending their scope past the original expression.
 
-### “`var x = null;` suy luận kiểu non-denotable nên hợp lệ”
+### "`var x = null;` infers a non-denotable type so it is valid"
 
-Sai. Null type là trường hợp **bị từ chối rõ ràng** trong JLS. Tương tự, lambda hay method reference đứng một mình không có target type phù hợp để suy luận trong khai báo `var`.
+False. The null type is **explicitly rejected** in the JLS. Likewise, standalone lambdas or method references lack an appropriate target type for inference in a `var` declaration.
 
-### “Intersection type có nghĩa có thể gọi bất kỳ phương thức nào của mọi đối tượng”
+### "An intersection type means any method of any object can be called"
 
-Sai. Chỉ những thành viên do các thành phần kiểu giao nhau cung cấp và thỏa quy tắc truy cập/kiểm tra kiểu mới có thể gọi. Intersection type là **phép AND của các ràng buộc**, không phải bỏ qua type checking.
+False. Only members provided by the component types of the intersection and satisfying access/type-checking rules can be called. An intersection type is a **logical AND of constraints**, not a bypass of type checking.
 
-## 11. Bài tập kiểm tra
+## 11. Practice Questions
 
-**Câu 1.** Vì sao hai dòng dưới đây có hành vi biên dịch khác nhau?
+**Question 1.** Why do the two lines below behave differently at compile time?
 
 ~~~java
 var a = new Object() {
@@ -455,50 +455,50 @@ Object b = new Object() {
     String name() { return "B"; }
 };
 System.out.println(a.name());
-// System.out.println(b.name()); // lỗi biên dịch
+// System.out.println(b.name()); // compile error
 ~~~
 
-**Đáp án:** `a` mang kiểu anonymous class có thành viên `name()`. `b` được khai báo tường minh là `Object`, vốn không có `name()`. Khác biệt nằm ở **kiểu biên dịch của biến**, không phải lớp runtime không tồn tại.
+**Answer:** `a` has the anonymous class type containing member `name()`. `b` is explicitly declared as `Object`, which does not have `name()`. The difference lies in the **compile-time type of the variable**, not that the runtime class lacks it.
 
-**Câu 2.** Vì sao `var both = (Runnable & AutoCloseable) value;` có thể gọi cả `run()` lẫn `close()`, còn `Runnable only = ...;` chỉ thấy `run()`?
+**Question 2.** Why can `var both = (Runnable & AutoCloseable) value;` call both `run()` and `close()`, whereas `Runnable only = ...;` only sees `run()`?
 
-**Đáp án:** Kiểu giao nhau bảo toàn hai ràng buộc của biểu thức cast; kiểu tường minh `Runnable` chỉ nêu một interface. Cast còn phải hợp lệ với giá trị runtime.
+**Answer:** The intersection type preserves both constraints of the cast expression; the explicit type `Runnable` specifies only one interface. The cast must also be valid for the runtime value.
 
-**Câu 3.** `Runnable & AutoCloseable x = ...;` có hợp lệ như khai báo biến cục bộ không?
+**Question 3.** Is `Runnable & AutoCloseable x = ...;` valid as a local variable declaration?
 
-**Đáp án:** Không. Intersection type không được viết theo cú pháp đó ở vị trí kiểu biến cục bộ. Có thể biểu diễn ở cast, bound của generic hoặc suy luận qua `var`.
+**Answer:** No. An intersection type cannot be written in that syntax in a local variable type position. It can be expressed in a cast, generic bound, or inferred via `var`.
 
-**Câu 4.** `List<? extends Number>` và `CAP#1 extends Number` khác nhau ra sao?
+**Question 4.** How do `List<? extends Number>` and `CAP#1 extends Number` differ?
 
-**Đáp án:** `List<? extends Number>` là kiểu nguồn với wildcard viết được. `CAP#1` biểu thị một capture variable tổng hợp do compiler tạo ra trong quá trình phân tích generic. `var` sử dụng upward projection để capture variable không rò rỉ ra các câu lệnh tiếp theo.
+**Answer:** `List<? extends Number>` is a source type with a writable wildcard. `CAP#1` denotes a synthetic capture variable created by the compiler during generic analysis. `var` uses upward projection so that capture variables do not leak into subsequent statements.
 
-**Câu 5.** Có thể dùng `var f = () -> 42;` để tạo `Supplier<Integer>` không?
+**Question 5.** Can `var f = () -> 42;` be used to create a `Supplier<Integer>`?
 
-**Đáp án:** Không. Lambda đơn độc thiếu target type. Viết `Supplier<Integer> f = () -> 42;` hoặc cast lambda thành functional interface nếu cần một expression có kiểu để `var` suy luận.
+**Answer:** No. A standalone lambda lacks a target type. Write `Supplier<Integer> f = () -> 42;` or cast the lambda to a functional interface if a typed expression is needed for `var` to infer.
 
-**Câu 6.** `var clazz = "Java".getClass();` có kiểu nào và nó có phải anonymous type không?
+**Question 6.** What type does `var clazz = "Java".getClass();` have, and is it an anonymous type?
 
-**Đáp án:** Kiểu được mô tả là `Class<? extends String>`. Đây là một kiểu generic **viết được**, không phải anonymous class type. Không nên đồng nhất *kiểu phức tạp* với *kiểu không thể viết trực tiếp*.
+**Answer:** The described type is `Class<? extends String>`. This is a **denotable** generic type, not an anonymous class type. One should not equate *complex types* with *non-denotable types*.
 
-## 12. Checklist áp dụng
+## 12. Application Checklist
 
-- [ ] Xác định kiểu của initializer theo cơ chế của Java, không suy từ chữ `var`.
-- [ ] Hiểu intersection type là giá trị thỏa **tất cả** các thành phần `A & B`.
-- [ ] Phân biệt intersection cast/generic bound với cú pháp khai báo biến cục bộ.
-- [ ] Biết anonymous class type có thể được giữ trong biến `var` và mất API riêng khi upcast.
-- [ ] Phân biệt wildcard có cú pháp nguồn và capture variable tổng hợp của compiler.
-- [ ] Hiểu upward projection nhằm loại synthetic type variables khỏi kiểu biến `var`.
-- [ ] Nhớ `var x = null;`, lambda độc lập và method reference độc lập vẫn không hợp lệ.
-- [ ] Cân nhắc interface/record/class có tên nếu dữ liệu vượt ra ngoài phạm vi cục bộ.
-- [ ] Xác minh các initializer phức tạp bằng `javac` và JLS khi IDE suy luận kiểu khó đọc.
+- [ ] Determine the initializer's type by Java's rules, not by guessing from the word `var`.
+- [ ] Understand an intersection type as a value satisfying **all** components `A & B`.
+- [ ] Distinguish intersection cast/generic bound from local variable declaration syntax.
+- [ ] Know that an anonymous class type can be preserved in a `var` variable and loses custom API when upcast.
+- [ ] Distinguish source-syntax wildcards from compiler synthetic capture variables.
+- [ ] Understand upward projection as removing synthetic type variables from the `var` variable's type.
+- [ ] Remember that `var x = null;`, standalone lambdas, and standalone method references remain invalid.
+- [ ] Consider a named interface/record/class if data extends beyond the local scope.
+- [ ] Verify complex initializers with `javac` and the JLS when IDE-inferred types are hard to read.
 
-## 13. Tài liệu tham khảo chính thống
+## 13. Official References
 
-- [Java Language Specification 25, `14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): công thức suy luận kiểu `var`, ví dụ intersection/anonymous type và quy tắc upward projection.
-- [Java Language Specification 25, `4.9 — Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9): định nghĩa intersection type và các nơi phát sinh.
-- [Java Language Specification 25, `4.10.4 — Least Upper Bound](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10.4): cách compiler tìm kiểu cha chung của nhiều kiểu.
-- [Java Language Specification 25, `4.10.5 — Type Projections](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10.5): upward/downward projection và synthetic type variables.
-- [Java Language Specification 25, `5.1.10 — Capture Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.10): quy tắc capture của wildcard.
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): mục tiêu thiết kế của `var` từ Java 10.
+- [Java Language Specification 25, `14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): `var` type inference formula, intersection/anonymous type examples, and upward projection rules.
+- [Java Language Specification 25, `4.9 — Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9): definition of intersection types and where they arise.
+- [Java Language Specification 25, `4.10.4 — Least Upper Bound](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10.4): how the compiler finds a common supertype of multiple types.
+- [Java Language Specification 25, `4.10.5 — Type Projections](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10.5): upward/downward projection and synthetic type variables.
+- [Java Language Specification 25, `5.1.10 — Capture Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.10): wildcard capture rules.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): design goals of `var` since Java 10.
 
-**Ghi nhớ cuối bài:** `var` có thể mang một **intersection type** hoặc **anonymous class type** không viết được trực tiếp ở khai báo biến cục bộ; nhưng các **capture variables** tổng hợp trong kiểu initializer được xử lý bằng **upward projection**, và một số biểu thức như `null`/lambda độc lập vẫn không đủ điều kiện suy luận. Đây là cơ chế kiểm tra kiểu tĩnh còn nguyên giá trị trong Java hiện đại.
+**Final Takeaway:** `var` can hold an **intersection type** or **anonymous class type** that cannot be written directly in a local variable declaration; however, synthetic **capture variables** in the initializer's type are handled via **upward projection**, and certain expressions such as `null` or standalone lambdas remain ineligible for inference. This is a static type-checking mechanism that remains fully valid in modern Java.

@@ -1,43 +1,43 @@
-# Phát không, một hoặc nhiều phần tử đầu ra qua Downstream.push
+# Emitting Zero, One, or Multiple Output Elements via Downstream.push
 
-**Gatherer** là phép toán trung gian của Stream API, cho phép một phần tử đầu vào tạo ra không, một hoặc nhiều phần tử đầu ra. Trong custom Gatherer, hàm **integrator** nhận từng phần tử và dùng **Gatherer.Downstream.push(...)** để chuyển kết quả sang bước tiếp theo của pipeline.
+**Gatherer** is an intermediate operation of the Stream API that allows a single input element to produce zero, one, or multiple output elements. In a custom Gatherer, the **integrator** function receives each element and uses **Gatherer.Downstream.push(...)** to pass results to the next stage of the pipeline.
 
-Stream Gatherers xuất hiện dưới dạng preview ở Java 22 qua JEP 461, tiếp tục preview ở Java 23 và trở thành API ổn định từ Java 24 qua JEP 485. Các ví dụ trong bài dùng API final thuộc **java.util.stream**, chạy trực tiếp trên JDK 24 trở lên, bao gồm JDK 25 LTS và JDK 27; không cần bật preview.
+Stream Gatherers appeared as a preview feature in Java 22 via JEP 461, continued in preview in Java 23, and became a stable API starting in Java 24 via JEP 485. The examples in this article use the final API in **java.util.stream**, running directly on JDK 24 and later, including JDK 25 LTS and JDK 27; preview does not need to be enabled.
 
-## 1. Downstream là bước tiếp theo của pipeline
+## 1. Downstream is the next stage of the pipeline
 
-Một Gatherer biến đổi stream đầu vào thành stream đầu ra. Kết quả mà nó phát ra sẽ được chuyển đến operation tiếp theo, chẳng hạn **map**, **filter**, **limit** hoặc terminal operation.
+A Gatherer transforms an input stream into an output stream. The results it emits are passed to the next operation, such as **map**, **filter**, **limit**, or a terminal operation.
 
-Trong integrator, tham số **downstream** có kiểu **Gatherer.Downstream**. Gọi **downstream.push(value)** để gửi một phần tử sang bước tiếp theo:
+In the integrator, the **downstream** parameter has type **Gatherer.Downstream**. Call **downstream.push(value)** to send an element to the next stage:
 
 ~~~java
 downstream.push(result);
 ~~~
 
-Một lần gọi integrator có thể:
+A single integrator invocation can:
 
-- Không gọi **push**: phần tử đầu vào không tạo ra đầu ra.
-- Gọi **push** một lần: một phần tử đầu vào tạo ra một phần tử đầu ra.
-- Gọi **push** nhiều lần: một phần tử đầu vào tạo ra nhiều phần tử đầu ra.
+- Not call **push**: the input element produces no output.
+- Call **push** once: one input element produces one output element.
+- Call **push** multiple times: one input element produces multiple output elements.
 
-Gatherer vì vậy hỗ trợ nhiều kiểu biến đổi: one-to-one, one-to-many, many-to-one và many-to-many. Trạng thái trung gian cho phép một phần tử đầu vào ảnh hưởng đến kết quả của các phần tử tiếp theo.
+Gatherer therefore supports multiple transformation shapes: one-to-one, one-to-many, many-to-one, and many-to-many. Intermediate state allows an input element to affect the output of subsequent elements.
 
-## 2. Phân biệt hai giá trị boolean
+## 2. Distinguishing the two boolean values
 
-Một điểm dễ nhầm là **Downstream.push(...)** và **Integrator.integrate(...)** đều trả về boolean, nhưng hai giá trị này diễn tả hai việc khác nhau.
+A common point of confusion is that both **Downstream.push(...)** and **Integrator.integrate(...)** return a boolean, yet the two values express two different things.
 
-| Phương thức | Trả về true | Trả về false |
+| Method | Returns true | Returns false |
 |---|---|---|
-| **downstream.push(element)** | Downstream đã nhận phần tử và vẫn có thể nhận thêm | Downstream không nhận thêm phần tử nào nữa |
-| **integrate(state, element, downstream)** | Gatherer muốn tiếp tục nhận phần tử đầu vào tiếp theo | Gatherer dừng tiêu thụ đầu vào, tức short-circuit |
+| **downstream.push(element)** | Downstream accepted the element and can still accept more | Downstream will accept no more elements |
+| **integrate(state, element, downstream)** | The Gatherer wants to continue receiving the next input element | The Gatherer stops consuming input, i.e., short-circuiting |
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Nếu không phát đầu ra cho phần tử hiện tại, integrator thường trả về **true** để xử lý phần tử đầu vào tiếp theo.
-2. Nếu gọi **push** và nhận **false**, hãy dừng phát thêm đầu ra ngay lập tức và trả về **false** từ integrator.
-3. Nếu phát xong một hoặc nhiều đầu ra và downstream vẫn chấp nhận thêm, trả về **true** để tiếp tục.
+1. If no output is emitted for the current element, the integrator usually returns **true** to process the next input element.
+2. If you call **push** and receive **false**, stop emitting further output immediately and return **false** from the integrator.
+3. If you finish emitting one or more outputs and downstream still accepts more, return **true** to continue.
 
-Ví dụ Gatherer chỉ phát số chẵn; số lẻ không gọi **push**:
+Example Gatherer that emits only even numbers; odd numbers do not call **push**:
 
 ~~~java
 static Gatherer<Integer, ?, Integer> evenOnly() {
@@ -54,11 +54,11 @@ static Gatherer<Integer, ?, Integer> evenOnly() {
 }
 ~~~
 
-Nếu downstream đã trả về **false**, những lần gọi **push** tiếp theo cũng trả về **false**. Không nên bỏ qua giá trị trả về của **push**, vì Gatherer có thể tiếp tục làm việc trên đầu vào dù bước tiếp theo đã dừng nhận dữ liệu.
+Once downstream has returned **false**, subsequent **push** calls will also return **false**. Do not ignore the return value of **push**, because the Gatherer could continue working on input even though the next stage has stopped accepting data.
 
-## 3. Ví dụ một Gatherer phát không, một hoặc nhiều phần tử
+## 3. Example of a Gatherer emitting zero, one, or multiple elements
 
-Có thể định nghĩa một Gatherer lặp lại mỗi phần tử đầu vào theo số lần cấu hình. Cùng một implementation minh họa cả ba trường hợp: không phát, phát một lần và phát nhiều lần.
+You can define a Gatherer that repeats each input element a configurable number of times. The same implementation illustrates all three cases: emitting zero times, emitting once, and emitting multiple times.
 
 ~~~java
 import java.util.stream.Gatherer;
@@ -100,7 +100,7 @@ class RepeatGatherer {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 []
@@ -108,18 +108,18 @@ Kết quả:
 [A, A, A, B, B, B]
 ~~~
 
-Giải thích:
+Explanation:
 
-- **repeat(0):** vòng lặp không chạy, integrator không gọi **push**. Mỗi đầu vào tạo ra 0 phần tử đầu ra, nhưng integrator vẫn trả về **true** để xử lý đầu vào tiếp theo.
-- **repeat(1):** mỗi đầu vào gọi **push** một lần, tạo quan hệ one-to-one.
-- **repeat(3):** mỗi đầu vào gọi **push** ba lần, tạo quan hệ one-to-many.
-- Nếu downstream không còn nhận dữ liệu, **push** trả về **false**; integrator dừng vòng lặp và trả về **false** để ngừng tiêu thụ đầu vào.
+- **repeat(0):** the loop does not run, and the integrator does not call **push**. Each input produces 0 output elements, yet the integrator still returns **true** to process the next input.
+- **repeat(1):** each input calls **push** once, creating a one-to-one relationship.
+- **repeat(3):** each input calls **push** three times, creating a one-to-many relationship.
+- If downstream stops accepting data, **push** returns **false**; the integrator stops the loop and returns **false** to stop consuming input.
 
-Gatherer này không có trạng thái nên dùng overload **Gatherer.of(integrator)** với state type là **Void**. Đây là stateless Gatherer và factory method này hỗ trợ parallel evaluation.
+This Gatherer has no state, so it uses the **Gatherer.of(integrator)** overload with state type **Void**. This is a stateless Gatherer, and this factory method supports parallel evaluation.
 
-## 4. Ví dụ thực tế: một dòng văn bản tạo ra nhiều từ
+## 4. Practical example: one line of text produces multiple words
 
-Một dòng văn bản có thể chứa không, một hoặc nhiều từ. Gatherer sau tách từng dòng thành các từ và phát từng từ qua downstream:
+A line of text may contain zero, one, or multiple words. The following Gatherer splits each line into words and emits each word downstream:
 
 ~~~java
 import java.util.stream.Gatherer;
@@ -160,26 +160,26 @@ class WordGatherer {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [Java, 22, Custom, Gatherer]
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Dòng **"Java 22"** phát hai phần tử: **"Java"** và **"22"**.
-- Dòng rỗng không gọi **push**, nên phát 0 phần tử.
-- Dòng **"Custom Gatherer"** phát hai phần tử.
-- Gatherer không giữ trạng thái giữa các dòng, vì mỗi dòng được xử lý độc lập.
+- The line **"Java 22"** emits two elements: **"Java"** and **"22"**.
+- The blank line does not call **push**, so it emits 0 elements.
+- The line **"Custom Gatherer"** emits two elements.
+- The Gatherer holds no state between lines, because each line is processed independently.
 
-Khi đầu vào có một từ, vòng lặp chỉ gọi **push** một lần. Vì vậy cùng một logic xử lý hỗ trợ cả 0, 1 và nhiều kết quả cho mỗi phần tử đầu vào.
+When an input has one word, the loop calls **push** only once. Thus, the same processing logic supports 0, 1, and multiple results per input element.
 
-Trong trường hợp chỉ cần tách chuỗi thành stream con, **flatMap** có thể là lựa chọn ngắn gọn hơn. Custom Gatherer hữu ích khi cần kết hợp việc phát nhiều kết quả với trạng thái, logic short-circuit hoặc quy tắc phát dữ liệu riêng.
+In cases where you only need to split a string into a substream, **flatMap** may be a more concise choice. A custom Gatherer is useful when you need to combine multi-element emission with state, short-circuit logic, or custom emission rules.
 
-## 5. Dừng phát khi downstream không cần thêm dữ liệu
+## 5. Stopping emission when downstream needs no more data
 
-Downstream có thể từ chối nhận thêm phần tử khi một operation phía sau đã đủ kết quả. Ví dụ, **limit(3)** chỉ cần ba phần tử đầu ra.
+Downstream can refuse to accept more elements when a subsequent operation already has enough results. For example, **limit(3)** needs only three output elements.
 
 ~~~java
 import java.util.stream.Stream;
@@ -199,19 +199,19 @@ class WordLimitExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [one, two, three]
 ~~~
 
-Khi downstream đã nhận đủ ba phần tử, lần gọi **push** tiếp theo có thể trả về **false**. Integrator trong WordGatherer kiểm tra kết quả đó, dừng vòng lặp và trả về **false**. Gatherer vì thế không tiếp tục tách những từ còn lại hoặc tiêu thụ thêm các dòng đầu vào.
+Once downstream has received three elements, the next **push** call can return **false**. The integrator in WordGatherer checks that result, breaks out of the loop, and returns **false**. The Gatherer therefore does not continue splitting the remaining words or consuming additional input lines.
 
-Cách truyền tín hiệu này cho phép các operation short-circuit phía sau phối hợp với Gatherer. Nó đặc biệt hữu ích khi upstream là stream lớn hoặc vô hạn.
+This signal propagation allows downstream short-circuiting operations to cooperate with the Gatherer. It is especially useful when upstream is a large or infinite stream.
 
-### isRejecting() để kiểm tra sớm
+### isRejecting() for early checking
 
-**downstream.isRejecting()** cho biết downstream đã được biết là không muốn nhận thêm dữ liệu hay chưa. Phương thức này có thể dùng để tránh công việc không cần thiết:
+**downstream.isRejecting()** indicates whether downstream is already known not to want more data. This method can be used to avoid unnecessary work:
 
 ~~~java
 if (downstream.isRejecting()) {
@@ -219,13 +219,13 @@ if (downstream.isRejecting()) {
 }
 ~~~
 
-Đây là kiểm tra best-effort. Nếu trả về **true**, downstream được biết là đã từ chối thêm dữ liệu. Nếu trả về **false**, điều đó không bảo đảm downstream sẽ tiếp tục chấp nhận mọi lần push sau. Vì vậy vẫn phải kiểm tra boolean trả về từ **push**.
+This is a best-effort check. If it returns **true**, downstream is known to be rejecting further data. If it returns **false**, that does not guarantee downstream will keep accepting every subsequent push. Therefore, you must still check the boolean returned by **push**.
 
-## 6. Phát đầu ra trong finisher
+## 6. Emitting output in the finisher
 
-Không phải mọi kết quả đều được phát ngay khi integrator nhận một phần tử. Với Gatherer có trạng thái, integrator có thể tích lũy dữ liệu rồi phát kết quả cuối cùng trong **finisher**.
+Not all results are emitted immediately when an integrator receives an element. With a stateful Gatherer, the integrator can accumulate data and then emit the final results in the **finisher**.
 
-Ví dụ sau gom đầu vào thành các lô có kích thước cố định. Khi đủ phần tử, integrator phát một batch. Khi upstream kết thúc, finisher phát batch cuối nếu còn phần tử chưa đủ kích thước.
+The following example groups input into fixed-size batches. When enough elements are collected, the integrator emits a batch. When upstream ends, the finisher emits the final batch if elements remain that do not fill a full batch.
 
 ~~~java
 import java.util.ArrayList;
@@ -266,7 +266,7 @@ class BatchGatherer {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 import java.util.stream.Stream;
@@ -282,78 +282,77 @@ class BatchExample {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [[1, 2, 3], [4, 5, 6], [7]]
 ~~~
 
-Trong Gatherer này:
+In this Gatherer:
 
-- Các phần tử đầu tiên của một batch chỉ được lưu vào **state**, chưa phát đầu ra.
-- Khi state đủ **batchSize**, integrator tạo bản sao của batch, xóa state và gọi **push** đúng một lần.
-- Nếu đầu vào kết thúc khi batch chưa đủ, finisher phát phần còn lại qua **push**.
-- **ofSequential(...)** được dùng vì ví dụ không cung cấp combiner; Gatherer này được đánh giá tuần tự.
+- The initial elements of a batch are only stored in **state**, with no output emitted yet.
+- Once state reaches **batchSize**, the integrator creates a copy of the batch, clears state, and calls **push** once.
+- If input ends before a batch is full, the finisher emits the remainder via **push**.
+- **ofSequential(...)** is used because the example provides no combiner; this Gatherer is evaluated sequentially.
 
-Finisher cũng dùng cùng một **Downstream** và có thể phát không, một hoặc nhiều phần tử. Finisher không phải nơi để tiếp tục đọc upstream; nó chỉ xử lý trạng thái còn lại sau khi đầu vào đã kết thúc.
+The finisher also uses the same **Downstream** and can emit zero, one, or multiple elements. The finisher is not a place to continue reading upstream; it only processes the remaining state after input has ended.
 
-## 7. Tạo Gatherer bằng factory method
+## 7. Creating a Gatherer with factory methods
 
-Không cần luôn tạo class riêng implements **Gatherer**. Interface cung cấp các factory method để định nghĩa Gatherer bằng lambda:
+You do not always need to create a separate class that implements **Gatherer**. The interface provides factory methods to define a Gatherer using lambdas:
 
-| Factory method | Trường hợp sử dụng |
+| Factory method | Use case |
 |---|---|
-| **Gatherer.of(integrator)** | Gatherer stateless; có thể chạy song song |
-| **Gatherer.of(integrator, finisher)** | Stateless Gatherer có thao tác cuối luồng |
-| **Gatherer.of(initializer, integrator, combiner, finisher)** | Stateful Gatherer có combiner để hỗ trợ parallel evaluation |
-| **Gatherer.ofSequential(initializer, integrator)** | Stateful Gatherer chỉ chạy tuần tự |
-| **Gatherer.ofSequential(initializer, integrator, finisher)** | Stateful Gatherer tuần tự có xử lý trạng thái cuối luồng |
+| **Gatherer.of(integrator)** | Stateless Gatherer; can run in parallel |
+| **Gatherer.of(integrator, finisher)** | Stateless Gatherer with an end-of-stream action |
+| **Gatherer.of(initializer, integrator, combiner, finisher)** | Stateful Gatherer with a combiner to support parallel evaluation |
+| **Gatherer.ofSequential(initializer, integrator)** | Stateful Gatherer that runs only sequentially |
+| **Gatherer.ofSequential(initializer, integrator, finisher)** | Sequential stateful Gatherer with end-of-stream state handling |
 
-**Integrator.of(...)** tạo integrator có thể chủ động short-circuit bằng cách trả về **false**. Nếu chắc chắn integrator luôn muốn tiêu thụ hết đầu vào và chỉ cần chuyển tiếp tín hiệu downstream từ **push**, có thể dùng **Integrator.ofGreedy(...)**. Không dùng greedy integrator cho logic cần tự dừng đầu vào theo điều kiện riêng.
+**Integrator.of(...)** creates an integrator that can actively short-circuit by returning **false**. If you are certain the integrator always wants to consume all input and only needs to forward the downstream signal from **push**, you can use **Integrator.ofGreedy(...)**. Do not use a greedy integrator for logic that needs to stop input on its own under custom conditions.
 
-## 8. Lưu ý về state, finisher và parallel evaluation
+## 8. Notes on state, finisher, and parallel evaluation
 
-Một Gatherer được mô tả bằng ba kiểu:
+A Gatherer is described by three types:
 
-- **T:** kiểu phần tử đầu vào.
-- **A:** kiểu trạng thái trung gian do Gatherer quản lý.
-- **R:** kiểu phần tử đầu ra.
+- **T:** input element type.
+- **A:** intermediate state type managed by the Gatherer.
+- **R:** output element type.
 
-Khi Gatherer có state, **initializer** tạo state mới cho một lần đánh giá hoặc một partition. Không dùng chung một mutable state giữa các lần xử lý độc lập.
+When a Gatherer has state, **initializer** creates a new state for an evaluation or a partition. Do not share a single mutable state across independent executions.
 
-Khi chạy song song, **combiner** hợp nhất hai state trung gian. Chỉ cung cấp combiner khi có thể kết hợp đúng kết quả của hai partition theo ngữ nghĩa Gatherer. Nếu không thể xác định cách hợp nhất đúng, dùng **ofSequential(...)**.
+When running in parallel, **combiner** merges two intermediate states. Provide a combiner only when you can properly combine the results of two partitions according to the Gatherer's semantics. If a correct merge cannot be defined, use **ofSequential(...)**.
 
-Các quy tắc quan trọng:
+Important rules:
 
-- State được truyền cho integrator, combiner và finisher phải do initializer hoặc combiner tạo ra.
-- Sau khi state được chuyển cho combiner hoặc finisher, không sử dụng lại state đó trong integrator.
-- Không giữ reference đến state hoặc **Downstream** lâu hơn thời gian thực thi phương thức nhận chúng.
-- Nếu integrator trả về **false**, việc tiêu thụ đầu vào dừng tại đó; các phần xử lý phía sau không được giả định sẽ nhận đủ dữ liệu như khi chạy hết stream.
-- Finisher có thể phát đầu ra cuối luồng, nhưng nếu downstream đã short-circuit thì đầu ra cuối đó có thể không được chuyển tiếp.
+- The state passed to integrator, combiner, and finisher must have been created by initializer or combiner.
+- After a state has been passed to combiner or finisher, do not reuse that state in integrator.
+- Do not retain references to state or **Downstream** longer than the execution of the method that receives them.
+- If the integrator returns **false**, input consumption stops there; subsequent processing must not assume it will receive all data as if the entire stream ran to completion.
+- The finisher can emit end-of-stream output, but if downstream has already short-circuited, that final output may not be forwarded.
 
-Với Gatherer phát nhiều phần tử, cần đặc biệt chú ý thứ tự. Nếu một input tạo ra nhiều output, hãy phát chúng theo đúng thứ tự mong muốn trước khi chuyển sang input tiếp theo. Khi dùng parallel evaluation, combiner phải bảo toàn ngữ nghĩa và encounter order mà ứng dụng yêu cầu.
+For a Gatherer that emits multiple elements, pay close attention to order. If one input produces multiple outputs, emit them in the desired order before moving to the next input. When using parallel evaluation, the combiner must preserve the semantics and encounter order required by the application.
 
-## 9. Khi nào nên dùng Downstream.push?
+## 9. When should you use Downstream.push?
 
-| Nhu cầu | Cách triển khai |
+| Requirement | Implementation approach |
 |---|---|
-| Bỏ qua một số input | Không gọi **push**, trả về **true** để đọc input tiếp theo |
-| Chuyển mỗi input thành một output | Gọi **push** một lần |
-| Một input tạo nhiều output | Gọi **push** trong vòng lặp; dừng nếu nhận **false** |
-| Gom nhiều input rồi mới phát output | Lưu vào state, phát bằng **push** khi đủ điều kiện |
-| Phát dữ liệu còn lại khi upstream kết thúc | Dùng finisher và **push** |
-| Dừng khi downstream không cần thêm | Kiểm tra kết quả **push** và trả về **false** từ integrator |
-| Không có combiner đúng cho state | Chọn **Gatherer.ofSequential(...)** |
+| Skip some inputs | Do not call **push**, return **true** to read the next input |
+| Transform each input into one output | Call **push** once |
+| One input produces multiple outputs | Call **push** in a loop; stop if **false** is returned |
+| Accumulate multiple inputs before emitting output | Store in state, emit with **push** when conditions are met |
+| Emit remaining data when upstream ends | Use finisher and **push** |
+| Stop when downstream needs no more | Check the result of **push** and return **false** from the integrator |
+| No valid combiner for state | Choose **Gatherer.ofSequential(...)** |
 
-Custom Gatherer phù hợp khi cần một phép biến đổi trung gian có trạng thái hoặc phát số lượng đầu ra khác nhau cho từng đầu vào. Nếu chỉ cần phép toán phổ biến, hãy ưu tiên các operation có sẵn như **map**, **filter**, **flatMap** hoặc **Gatherers**. API tiêu chuẩn dễ đọc hơn và tránh phải tự quản lý những quy tắc của Gatherer.
+A custom Gatherer is suitable when you need a stateful intermediate transformation or one that emits varying numbers of outputs per input. If you only need common operations, prefer built-in operations like **map**, **filter**, **flatMap**, or **Gatherers**. Standard APIs are easier to read and avoid having to manage Gatherer rules yourself.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 461 — Stream Gatherers (Preview)](https://openjdk.org/jeps/461): lần preview đầu tiên trong JDK 22.
-- [JEP 473 — Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473): vòng preview tiếp theo trong JDK 23.
-- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): hoàn thiện API trong JDK 24.
-- [Gatherer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): state, integrator, combiner, finisher và factory methods.
-- [Gatherer.Integrator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html): semantics của integrate và Integrator.of/ofGreedy.
-- [Gatherer.Downstream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): push, giá trị trả về và isRejecting.
-- [Stream Gatherers — Java 24 Core Libraries Guide](https://docs.oracle.com/en/java/javase/24/core/stream-gatherers.html): ví dụ custom Gatherer và cách phối hợp các thành phần.
-
+- [JEP 461 — Stream Gatherers (Preview)](https://openjdk.org/jeps/461): first preview in JDK 22.
+- [JEP 473 — Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473): second preview round in JDK 23.
+- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): API finalized in JDK 24.
+- [Gatherer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html): state, integrator, combiner, finisher, and factory methods.
+- [Gatherer.Integrator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html): semantics of integrate and Integrator.of/ofGreedy.
+- [Gatherer.Downstream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): push, return values, and isRejecting.
+- [Stream Gatherers — Java 24 Core Libraries Guide](https://docs.oracle.com/en/java/javase/24/core/stream-gatherers.html): custom Gatherer examples and how components work together.

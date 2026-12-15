@@ -1,50 +1,50 @@
-# `WatchService` trong Java: Vòng nhận sự kiện bằng `take()` hoặc `poll()`
+# `WatchService` in Java: Event Loop Using `take()` or `poll()`
 
-## 1. Mục tiêu: nhận sự kiện filesystem đúng cách, không quay vòng vô ích
+## 1. Objective: Receiving Filesystem Events Properly Without Busy-Looping
 
-Giả sử một ứng dụng cần theo dõi thư mục nhập liệu: khi có tệp mới, nó cập nhật danh sách; khi tệp bị xóa, nó loại khỏi chỉ mục; khi tệp bị sửa, nó chuẩn bị xử lý lại. Java cung cấp API **`java.nio.file.WatchService`**, được giới thiệu từ Java 7 và vẫn được hỗ trợ trong Java 17+.
+Suppose an application needs to monitor an input directory: when a new file appears, it updates a list; when a file is deleted, it removes it from the index; when a file is modified, it prepares for reprocessing. Java provides the **`java.nio.file.WatchService`** API, introduced in Java 7 and still supported in Java 17+.
 
-Những câu hỏi quan trọng nhất không phải chỉ là “đăng ký theo dõi thế nào?”, mà là:
+The most important questions are not just "how to register for watching?", but:
 
-- Khi chưa có thay đổi, **luồng nhận sự kiện nên chờ hay làm việc khác**?
-- Sự khác biệt giữa `take()`, `poll()` và `poll(timeout, unit)` là gì?
-- Tại sao `WatchService` trả về **`WatchKey`** chứ không trả từng `WatchEvent`?
-- Tại sao phải gọi `key.pollEvents()`, rồi **`key.reset()`**?
-- Khi nào phải dừng vòng lặp vì key hết hiệu lực?
-- Cách thoát an toàn khi người dùng dừng chức năng theo dõi, thread bị interrupt hoặc `WatchService` bị đóng?
-- Có nên giả định một lần sửa file chỉ có một event không? Nếu bị `OVERFLOW` thì sao?
+- When there are no changes, **should the event-receiving thread wait or do other work**?
+- What is the difference between `take()`, `poll()`, and `poll(timeout, unit)`?
+- Why does `WatchService` return a **`WatchKey`** instead of individual `WatchEvent`s?
+- Why must you call `key.pollEvents()` and then **`key.reset()`**?
+- When should you stop the loop because a key became invalid?
+- How do you exit safely when the user stops watching, the thread is interrupted, or the `WatchService` is closed?
+- Should you assume one file edit produces only one event? What if `OVERFLOW` occurs?
 
-**Ý chính:** `WatchService` là một **nguồn thông báo thay đổi**; `take()`/`poll()` là cách lấy **watch key đã báo hiệu** từ hàng đợi. Muốn theo dõi liên tục, ứng dụng phải tự thiết kế vòng nhận key, duyệt các event trong key, xử lý những event liên quan, **reset key**, và dừng theo một điều kiện vòng đời rõ ràng.
+**Main point:** `WatchService` is a **change notification source**; `take()`/`poll()` are how you retrieve a **signalled watch key** from the queue. To watch continuously, an application must design its own key-receiving loop, iterate over the events in the key, handle relevant events, **reset the key**, and terminate according to a clear lifecycle condition.
 
-Trong bài, ví dụ đầy đủ được viết và kiểm chứng trên **Java 17+**. Nội dung tập trung vào API còn áp dụng hiện nay, không đưa kỹ thuật lỗi thời hoặc phụ thuộc vào hành vi riêng của một OS làm bảo đảm chung.
+In this lesson, complete examples are written and verified on **Java 17+**. The content focuses on APIs that remain applicable today, without presenting obsolete techniques or relying on a single OS's specific behavior as a universal guarantee.
 
-## 2. Kiến trúc: từ thư mục được theo dõi đến event
+## 2. Architecture: From Watched Directory to Event
 
-### 2.1. Tạo `WatchService`
+### 2.1. Creating a `WatchService`
 
 ```java
 import java.nio.file.Path;
 import java.nio.file.WatchService;
 
-Path directory = /* thư mục do ứng dụng chọn */;
+Path directory = /* directory chosen by the application */;
 try (WatchService watcher =
         directory.getFileSystem().newWatchService()) {
-    // Đăng ký và nhận sự kiện ở đây.
+    // Register and receive events here.
 }
 ```
 
-Đây là **mã minh họa trong phương thức**, không phải chương trình chạy độc lập: `directory` phải được khai báo và có giá trị. `WatchService` triển khai `Closeable` nên có thể sử dụng `try-with-resources` để đóng tài nguyên.
+This is an **illustrative snippet inside a method**, not a standalone runnable program: `directory` must be declared and initialized. `WatchService` implements `Closeable`, so `try-with-resources` can be used to close the resource.
 
-Một cách khác trên filesystem mặc định:
+Another way on the default filesystem:
 
 ```java
 WatchService watcher =
         java.nio.file.FileSystems.getDefault().newWatchService();
 ```
 
-Nếu `directory` thuộc ZIP filesystem hoặc provider khác, lựa chọn `directory.getFileSystem()` tránh ngộ nhận watcher của provider mặc định luôn dùng được cho mọi `Path`.
+If `directory` belongs to a ZIP filesystem or another provider, choosing `directory.getFileSystem()` avoids mistakenly assuming the default provider's watcher works for every `Path`.
 
-### 2.2. Đăng ký một thư mục vào service
+### 2.2. Registering a Directory with the Service
 
 ```java
 import static java.nio.file.StandardWatchEventKinds.*;
@@ -56,30 +56,30 @@ WatchKey registration = directory.register(
         ENTRY_DELETE);
 ```
 
-Đây là đoạn minh họa; cần import `java.nio.file.WatchKey` và xử lý `IOException` nếu provider gặp lỗi.
+This is an illustrative snippet; you must import `java.nio.file.WatchKey` and handle `IOException` if the provider encounters an error.
 
-- `ENTRY_CREATE`: phát hiện một entry mới được tạo trong thư mục được đăng ký.
-- `ENTRY_MODIFY`: phát hiện một entry bị thay đổi; **không đồng nghĩa file đã được ghi xong**.
-- `ENTRY_DELETE`: phát hiện một entry bị xóa.
-- `OVERFLOW`: thông báo có thể đã **mất/loại bỏ một số event**, được hỗ trợ ngầm; không cần truyền `OVERFLOW` vào lệnh register.
+- `ENTRY_CREATE`: detects a new entry created in the registered directory.
+- `ENTRY_MODIFY`: detects a modified entry; **does not mean the file has finished being written**.
+- `ENTRY_DELETE`: detects a deleted entry.
+- `OVERFLOW`: signals that **some events may have been lost/discarded**, implicitly supported; you do not need to pass `OVERFLOW` to `register`.
 
-`directory.register(...)` trả về một `WatchKey` biểu diễn **registration**. Sau khi có thay đổi, service báo hiệu key; sau đó consumer lấy key khỏi hàng đợi qua `take()` hoặc `poll()`.
+`directory.register(...)` returns a `WatchKey` representing the **registration**. After changes occur, the service signals the key; the consumer then retrieves the key from the queue via `take()` or `poll()`.
 
-### 2.3. Service trả key, key chứa danh sách sự kiện
+### 2.3. Service Returns Keys; Keys Hold Event Lists
 
 ```text
-Đăng ký:
+Register:
 directory.register(watcher, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)
                                  |
                                  v
-                          WatchKey ở trạng thái READY
+                          WatchKey in READY state
                                  |
-                                 | có thay đổi được phát hiện
+                                 | change detected
                                  v
-                          WatchKey ở trạng thái SIGNALED
+                          WatchKey in SIGNALED state
                                  |
                                  v
-                   WatchService queue các KEY
+                   WatchService queue of KEYS
                                  |
                        take() / poll()
                                  |
@@ -92,20 +92,20 @@ directory.register(watcher, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)
                     |            |            |
               ENTRY_CREATE ENTRY_MODIFY ENTRY_DELETE
                     |
-               xử lý từng event
+               process each event
                     |
                  key.reset()
                     |
-            key còn hợp lệ? -> tiếp tục hoặc dừng
+            key still valid? -> continue or stop
 ```
 
-**Tách hai mức hàng đợi:** `watcher.take()` không trả `WatchEvent` trực tiếp; nó trả **`WatchKey`**. `key.pollEvents()` mới trả danh sách `WatchEvent<?>` tích lũy cho đối tượng được theo dõi.
+**Two-level queueing separation:** `watcher.take()` does not return a `WatchEvent` directly; it returns a **`WatchKey`**. `key.pollEvents()` is what returns the list of `WatchEvent<?>` accumulated for the watched object.
 
-Nếu bỏ qua `reset()`, một key đã báo hiệu có thể không quay lại trạng thái sẵn sàng để tiếp tục được queue đúng cách cho các đợt event sau. Đây là lỗi phổ biến khi viết vòng watch.
+If `reset()` is omitted, a signalled key may fail to return to ready state to be properly queued for subsequent batches of events. This is a common mistake when writing watch loops.
 
-## 3. `take()`: chờ đến khi một key được báo hiệu
+## 3. `take()`: Waiting Until a Key Is Signalled
 
-### 3.1. API và ý nghĩa
+### 3.1. API and Meaning
 
 ```java
 WatchKey key = watcher.take();
@@ -113,55 +113,55 @@ WatchKey key = watcher.take();
 
 `WatchService.take()`:
 
-- Lấy và loại khỏi hàng đợi **watch key tiếp theo**.
-- **Chờ (blocking)** nếu chưa có key.
-- Nếu có key sẵn trong queue, trả về mà không cần chờ.
-- Có thể ném **`InterruptedException`** nếu luồng bị interrupt trong lúc chờ.
-- Có thể ném **`ClosedWatchServiceException`** nếu service đã đóng hoặc bị đóng trong lúc chờ.
-- Không cung cấp một timeout qua chính overload `take()`.
+- Retrieves and removes the **next watch key** from the queue.
+- **Blocks (waits)** if no key is currently available.
+- If a key is already in the queue, returns without waiting.
+- May throw **`InterruptedException`** if the thread is interrupted while waiting.
+- May throw **`ClosedWatchServiceException`** if the service is already closed or closed while waiting.
+- Does not accept a timeout via the `take()` overload itself.
 
-Đây là lựa chọn phù hợp cho một **worker chuyên trách nhận sự kiện**: không cần vòng lặp gọi `poll()` liên tục khi thư mục không thay đổi.
+This is the appropriate choice for a **dedicated event-receiving worker**: no need for a loop calling `poll()` repeatedly while the directory is idle.
 
-### 3.2. Vòng lặp điển hình sử dụng `take()`
+### 3.2. Typical Loop Using `take()`
 
 ```java
 while (running) {
     WatchKey key = watcher.take();
 
     for (WatchEvent<?> event : key.pollEvents()) {
-        // Xử lý event; phân biệt OVERFLOW.
+        // Process event; distinguish OVERFLOW.
     }
 
     if (!key.reset()) {
-        // Registration không còn hợp lệ.
+        // Registration is no longer valid.
         break;
     }
 }
 ```
 
-Đây là **mã minh họa**; `running`, `watcher` và chính sách xử lý event cần được định nghĩa trong ứng dụng. Phần thân cần đặt trong phương thức xử lý `InterruptedException` và tình huống đóng watcher.
+This is **illustrative code**; `running`, `watcher`, and the event processing policy must be defined by the application. The body needs to sit inside a method handling `InterruptedException` and watcher closure.
 
-**Không nên viết `take()` trên UI thread hoặc request thread** rồi hy vọng chúng luôn hoàn tất nhanh. Khi không có thay đổi, `take()` có thể chờ vô thời hạn; nó phù hợp hơn trên một worker/thread riêng hoặc trong một kiến trúc có cơ chế shutdown rõ.
+**Do not call `take()` on a UI thread or request thread** expecting it to always complete quickly. When there are no changes, `take()` can wait indefinitely; it belongs on a dedicated worker/thread or in an architecture with an explicit shutdown mechanism.
 
-### 3.3. Ví dụ luồng sinh sự kiện
+### 3.3. Event-Generation Flow Example
 
-Một chương trình thử có thể:
+A test program might:
 
-1. Đăng ký `ENTRY_CREATE` cho một thư mục trống.
-2. Khởi chạy thread khác, đợi 150 ms rồi tạo `blocking.txt`.
-3. Thread chính gọi `watcher.take()` và chờ.
-4. Khi key được báo hiệu, đọc `key.pollEvents()`.
-5. Thấy context `blocking.txt`, xử lý và gọi `key.reset()`.
+1. Register `ENTRY_CREATE` for an empty directory.
+2. Start another thread, wait 150 ms, then create `blocking.txt`.
+3. The main thread calls `watcher.take()` and waits.
+4. When the key is signalled, read `key.pollEvents()`.
+5. See context `blocking.txt`, process it, and call `key.reset()`.
 
-**Không dựa vào `Thread.sleep` trong ứng dụng thật để bảo đảm event sẽ được phát hiện.** Giấc ngủ trong demo chỉ giúp quan sát cơ chế blocking. Thời điểm nhận event do filesystem provider quyết định; sự kiện có thể bị trễ hoặc bị gộp.
+**Do not rely on `Thread.sleep` in real applications to guarantee events will be detected.** Sleeping in the demo only helps observe the blocking mechanism. Event delivery timing is determined by the filesystem provider; events can be delayed or coalesced.
 
-### 3.4. Dừng một `take()` đang chờ
+### 3.4. Stopping a Waiting `take()`
 
-Nếu thread bị interrupt, `take()` ném `InterruptedException`. Nếu `watcher.close()` được gọi từ thread khác, các thread đang đợi `take()` được đánh thức bằng `ClosedWatchServiceException` theo API.
+If the thread is interrupted, `take()` throws `InterruptedException`. If `watcher.close()` is called from another thread, threads waiting on `take()` are woken up with `ClosedWatchServiceException` per the API.
 
-Đây là hai chiến lược shutdown thường gặp; nên phân biệt **shutdown mong muốn** với **lỗi ứng dụng** và không bắt `RuntimeException` rồi tiếp tục quay vòng mãi.
+These are two common shutdown strategies; distinguish **expected shutdown** from **application errors**, and do not catch `RuntimeException` and loop forever.
 
-## 4. `poll()`: kiểm tra hàng đợi ngay, không đợi
+## 4. `poll()`: Checking the Queue Immediately Without Waiting
 
 ### 4.1. API
 
@@ -169,69 +169,69 @@ Nếu thread bị interrupt, `take()` ném `InterruptedException`. Nếu `watche
 WatchKey key = watcher.poll();
 
 if (key == null) {
-    // Không có watch key nào trong hàng đợi tại thời điểm kiểm tra.
+    // No watch key in the queue at check time.
 } else {
-    // Xử lý key.pollEvents(); sau đó key.reset().
+    // Process key.pollEvents(); then key.reset().
 }
 ```
 
 `WatchService.poll()`:
 
-- **Không chờ** khi hàng đợi rỗng.
-- Trả `null` nếu hiện tại không có key đã được queue.
-- Trả `WatchKey` nếu có, đồng thời loại key đó khỏi hàng đợi.
-- Có thể ném `ClosedWatchServiceException` khi watcher đã đóng.
-- Không khai báo `InterruptedException` như hai API chờ.
+- **Does not wait** when the queue is empty.
+- Returns `null` if no queued key is currently available.
+- Returns a `WatchKey` if available, removing it from the queue.
+- May throw `ClosedWatchServiceException` when the watcher is closed.
+- Does not declare `InterruptedException` like the two waiting APIs.
 
-`poll() == null` **không có nghĩa thư mục không có file**, không có nghĩa không bao giờ có event, và cũng không chứng minh trước đó chưa hề có thay đổi. Nó chỉ nói rằng **không có key đang chờ được lấy từ queue tại thời điểm gọi**.
+`poll() == null` **does not mean the directory has no files**, does not mean there will never be events, and does not prove no changes happened earlier. It only states that **no key was waiting in the queue at the moment of the call**.
 
-### 4.2. Khi nào chọn `poll()`?
+### 4.2. When to Choose `poll()`?
 
-`poll()` phù hợp nếu thread còn nhiều công việc khác và muốn kiểm tra sự kiện theo các thời điểm có chủ đích:
+`poll()` fits when a thread has other work to do and wants to check for events at deliberate intervals:
 
 ```java
 WatchKey key = watcher.poll();
 
 if (key != null) {
     for (WatchEvent<?> event : key.pollEvents()) {
-        // Xử lý sự kiện.
+        // Process event.
     }
 
     if (!key.reset()) {
-        // Xử lý registration hết hiệu lực.
+        // Handle expired registration.
     }
 }
 
-// Tiếp tục công việc khác.
+// Continue with other work.
 ```
 
-Đoạn này là **minh họa** trong ngữ cảnh có watcher và phương thức xử lý.
+This snippet is **illustrative** in a context with `watcher` and processing methods.
 
-### 4.3. Cạm bẫy busy-wait
+### 4.3. The Busy-Wait Pitfall
 
-Một vòng lặp như sau **không nên dùng mặc định**:
+A loop like the following **should not be used by default**:
 
 ```java
 while (running) {
     WatchKey key = watcher.poll();
     if (key == null) {
-        continue; // Quay vô hạn, liên tục dùng CPU.
+        continue; // Spins endlessly, continuously burning CPU.
     }
     // ...
 }
 ```
 
-Trong trường hợp thư mục im lặng, vòng lặp có thể gọi `poll()` với tốc độ rất cao, tiêu tốn CPU nhưng không làm event đến sớm hơn.
+When the directory is quiet, the loop can call `poll()` at a very high rate, consuming CPU without making events arrive any sooner.
 
-**Cách sửa:**
+**How to fix:**
 
-- Dùng `take()` khi thread chuyên đợi event.
-- Dùng `poll(timeout, unit)` nếu cần cả chờ sự kiện **lẫn** cập nhật công việc định kỳ.
-- Hoặc tích hợp `poll()` vào một scheduler/event loop hiện có với nhịp gọi rõ, thay vì spin loop vô hạn.
+- Use `take()` when a thread is dedicated to waiting for events.
+- Use `poll(timeout, unit)` if you need both event waiting **and** periodic work updates.
+- Or integrate `poll()` into an existing scheduler/event loop with a clear cadence, rather than an infinite spin loop.
 
-Không nên thêm `Thread.sleep(1)` theo thói quen rồi cho rằng đã giải quyết mọi vấn đề: nó vẫn là polling thủ công khó điều chỉnh, và không có cơ chế kiểm soát timeout/shutdown bằng API có sẵn tốt bằng `poll(timeout)`.
+Do not habitually add `Thread.sleep(1)` and assume everything is solved: it remains hard-to-tune manual polling and lacks the clean timeout/shutdown control built into `poll(timeout)`.
 
-## 5. `poll(timeout, TimeUnit)`: chờ có giới hạn
+## 5. `poll(timeout, TimeUnit)`: Bounded Waiting
 
 ### 5.1. API
 
@@ -241,33 +241,33 @@ import java.util.concurrent.TimeUnit;
 WatchKey key = watcher.poll(2, TimeUnit.SECONDS);
 
 if (key == null) {
-    // Không có key được trả về trong khoảng chờ tối đa.
+    // No key returned within the maximum wait window.
 } else {
-    // Xử lý event, sau đó reset key.
+    // Process events, then reset key.
 }
 ```
 
 `poll(long timeout, TimeUnit unit)`:
 
-- Nếu có key đã sẵn trong hàng đợi, có thể trả ngay.
-- Nếu queue rỗng, chờ tối đa thời lượng quy định.
-- Hết thời gian mà chưa có key thì trả `null`.
-- Luồng bị interrupt trong lúc chờ có thể ném `InterruptedException`.
-- WatchService bị đóng trong lúc chờ có thể ném `ClosedWatchServiceException`.
+- If a key is already in the queue, it may return immediately.
+- If the queue is empty, waits up to the specified duration.
+- If the time expires without a key, returns `null`.
+- Thread interruption while waiting may throw `InterruptedException`.
+- Closing the `WatchService` while waiting may throw `ClosedWatchServiceException`.
 
-**Khác với `poll()` không tham số:** timed poll có khả năng chờ, giúp tránh busy-loop. **Khác với `take()`:** timed poll có một nhịp thức dậy tự nhiên để kiểm tra timeout, cancellation flag hoặc công việc định kỳ.
+**Unlike zero-arg `poll()`:** timed poll can wait, avoiding a busy-loop. **Unlike `take()`:** timed poll has a natural wakeup cadence to check timeouts, cancellation flags, or periodic tasks.
 
-### 5.2. Bảng so sánh ba cách nhận key
+### 5.2. Comparison Table of the Three Key-Retrieval Methods
 
-| Lệnh | Khi hàng đợi rỗng | Giá trị khi không có key | `InterruptedException` | Tình huống dùng |
+| Call | When Queue Is Empty | Value When No Key | `InterruptedException` | Use Case |
 | --- | --- | --- | --- | --- |
-| `take()` | Chờ cho tới khi có key/interrupt/close | Không có `null` vì timeout | Có | Worker theo dõi chuyên trách |
-| `poll()` | Trả về ngay | `null` | Không khai báo | Event loop có công việc khác |
-| `poll(2, SECONDS)` | Chờ tối đa 2 giây | `null` khi hết hạn | Có | Worker cần kiểm tra dừng/heartbeat định kỳ |
+| `take()` | Waits until key/interrupt/close | Never `null` due to timeout | Yes | Dedicated monitoring worker |
+| `poll()` | Returns immediately | `null` | Not declared | Event loop with other work |
+| `poll(2, SECONDS)` | Waits up to 2 seconds | `null` on expiration | Yes | Worker needing periodic stop/heartbeat checks |
 
-**Lưu ý:** Bảng mô tả các đường xử lý thông thường; `ClosedWatchServiceException` vẫn có thể xảy ra khi watcher bị đóng. Tất cả ba lệnh trả **`WatchKey`**, không phải từng event.
+**Note:** The table describes normal handling paths; `ClosedWatchServiceException` can still occur when the watcher is closed. All three calls return a **`WatchKey`**, not individual events.
 
-### 5.3. Ví dụ vòng nhận sự kiện có nhịp thức dậy
+### 5.3. Example Event Loop with a Wakeup Cadence
 
 ```java
 while (!Thread.currentThread().isInterrupted()
@@ -276,33 +276,33 @@ while (!Thread.currentThread().isInterrupted()
     WatchKey key = watcher.poll(1, TimeUnit.SECONDS);
 
     if (key == null) {
-        // Không có key: có thể kiểm tra tín hiệu shutdown,
-        // cập nhật metric hoặc thực hiện housekeeping.
+        // No key: can check shutdown signal,
+        // update metrics, or perform housekeeping.
         continue;
     }
 
     for (WatchEvent<?> event : key.pollEvents()) {
-        // Xử lý event. Với OVERFLOW, yêu cầu quét lại.
+        // Process event. On OVERFLOW, request rescan.
     }
 
     if (!key.reset()) {
-        // Một registration không còn hiệu lực.
+        // One registration is no longer valid.
         break;
     }
 }
 ```
 
-Đây là **mã minh họa**; `running` có thể là `AtomicBoolean` và xử lý exception/shutdown nằm bên ngoài vòng lặp. Nếu có **nhiều registration**, không thể mặc định một key invalid nghĩa là tất cả watcher không còn việc; có thể cần xóa registration đó khỏi map rồi tiếp tục với những key khác.
+This is **illustrative code**; `running` can be an `AtomicBoolean`, with exception/shutdown handling outside the loop. When there are **multiple registrations**, you cannot assume one invalid key means the entire watcher has no remaining work; you may need to remove that registration from a map and continue with the other keys.
 
-### 5.4. Timeout không phải “mất sự kiện”
+### 5.4. Timeout Is Not "Lost Events"
 
-`poll(1, SECONDS) == null` chỉ báo không lấy được key trước thời hạn chờ. Không nên log “file system đã bỏ sót event” hay coi timeout như một `IOException`.
+`poll(1, SECONDS) == null` only reports that no key was retrieved before the wait deadline. Do not log "the file system missed an event" or treat a timeout like an `IOException`.
 
-Ngược lại, `poll(timeout)` cũng **không hứa** mọi filesystem thay đổi đã được phát hiện trong đúng khoảng timeout. Độ trễ và chất lượng phát hiện có thể phụ thuộc native API hoặc polling bên trong provider.
+Conversely, `poll(timeout)` also **does not promise** that every filesystem change was detected within that exact timeout. Detection latency and quality can depend on native APIs or internal provider polling.
 
-## 6. Vòng nhận key chuẩn: lấy, xử lý, reset, kiểm tra hợp lệ
+## 6. Standard Key Loop: Retrieve, Process, Reset, Check Validity
 
-Một ví dụ idiom ngắn cho worker riêng:
+A short idiomatic example for a dedicated worker:
 
 ```java
 for (;;) {
@@ -311,7 +311,7 @@ for (;;) {
     try {
         for (WatchEvent<?> event : key.pollEvents()) {
             if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-                // Đánh dấu trạng thái chưa đáng tin và rescan.
+                // Mark state untrusted and rescan.
                 continue;
             }
 
@@ -319,88 +319,88 @@ for (;;) {
             Path affected = ((Path) key.watchable())
                     .resolve(relativeName);
 
-            // Kiểm tra kind và đưa affected tới handler thích hợp.
+            // Check kind and dispatch affected to appropriate handler.
         }
     } finally {
         if (!key.reset()) {
-            // Registration này không còn hợp lệ.
+            // This registration is no longer valid.
             break;
         }
     }
 }
 ```
 
-Đây là **mã minh họa** trong một phương thức có `watcher`, `Path` và các import/exception handling phù hợp. Nó giả định **chỉ có một thư mục đăng ký** và handler không tự ném exception làm hỏng flow. Khi xử lý nhiều keys, code cần quản lý chúng riêng và không break chỉ vì một key bị hủy.
+This is **illustrative code** inside a method with `watcher`, `Path`, and proper imports/exception handling. It assumes **only one registered directory** and that handlers do not throw exceptions breaking the flow. When handling multiple keys, code must manage them individually and not break just because one key was cancelled.
 
-Có bốn điều quan trọng:
+Four important points:
 
-1. **Một key có thể chứa nhiều event.** `take`/`poll` không phải API “lấy đúng một file event”.
-2. **`pollEvents()` rút hết những event đang tích lũy** trên key tại thời điểm gọi. Nó có thể trả list rỗng trong các tình huống nhất định.
-3. **`reset()` được gọi sau khi xử lý** để key quay lại trạng thái ready hoặc được queue lại nếu có event pending.
-4. **Giá trị boolean của `reset()` phải được kiểm tra.** Nếu `false`, registration đã invalid (do cancel, thư mục không còn truy cập, watcher đóng...); không giả định có thể tiếp tục nhận event từ key ấy.
+1. **One key can contain multiple events.** `take`/`poll` is not an API to "get exactly one file event."
+2. **`pollEvents()` drains all events currently accumulated** on the key at call time. It may return an empty list under certain conditions.
+3. **`reset()` is called after processing** so the key returns to ready state or is re-queued if pending events exist.
+4. **The boolean return value of `reset()` must be checked.** If `false`, the registration is invalid (due to cancel, inaccessible directory, closed watcher...); do not assume you can keep receiving events from that key.
 
-### 6.1. WatchKey ở trạng thái READY và SIGNALED
+### 6.1. WatchKey in READY and SIGNALED States
 
-Theo tài liệu `WatchKey`:
+According to the `WatchKey` documentation:
 
-- Khi đăng ký, key có trạng thái **ready**.
-- Khi có sự kiện, key trở thành **signalled** và được đưa vào queue nếu chưa signalled.
-- Các event mới trong lúc key đang signalled vẫn có thể được tích lũy **nhưng key không bị queue lại chỉ vì thêm event**.
-- Gọi `reset()` đưa key về ready nếu không còn pending event; nếu vẫn có pending event, key có thể được đưa lại vào queue ngay.
-- Nếu key đã invalid thì `reset()` trả `false`.
+- Upon registration, a key is in the **ready** state.
+- When an event occurs, the key becomes **signalled** and is placed on the queue if not already signalled.
+- New events arriving while a key is signalled can still accumulate, **but the key is not queued again merely for additional events**.
+- Calling `reset()` returns the key to ready if no pending events remain; if pending events remain, the key may be placed back in the queue immediately.
+- If the key is invalid, `reset()` returns `false`.
 
-Điều này giải thích vì sao một lần `take()` có thể trả **cả một nhóm event**, và vì sao gọi `reset()` là bước không thể bỏ qua.
+This explains why a single `take()` can return **a whole batch of events**, and why calling `reset()` is an indispensable step.
 
-### 6.2. Vì sao không reset ngay sau khi lấy key?
+### 6.2. Why Not Reset Immediately After Taking the Key?
 
-Sai về ý định:
+Wrong in intent:
 
 ```java
 WatchKey key = watcher.take();
-key.reset();              // Reset trước khi xử lý event.
+key.reset();              // Reset before processing events.
 for (WatchEvent<?> event : key.pollEvents()) {
     // ...
 }
 ```
 
-Việc reset quá sớm làm khó phối hợp key với nhiều consumer, có thể gây xử lý chồng chéo hoặc làm logic xử lý sự kiện mất nhất quán. API khuyến nghị **xử lý event xong rồi mới reset**; khi nhiều thread cùng nhận keys, điều đó càng quan trọng để không có hai thread xử lý đồng thời event của cùng một registration.
+Resetting too early makes it hard to coordinate a key across multiple consumers and can cause overlapping processing or inconsistent event-handling state. The API recommends **processing events first and resetting afterward**; when multiple threads pull keys, this is even more critical so two threads do not process events for the same registration simultaneously.
 
-### 6.3. Khi handler lỗi, phải có chính sách rõ
+### 6.3. When a Handler Fails, Have a Clear Policy
 
-Nếu handler ném exception trong lúc đang duyệt event, ứng dụng cần quyết định:
+If a handler throws an exception while iterating over events, the application must decide:
 
-- Dừng watcher và báo lỗi cho caller?
-- Retry event theo một hàng đợi riêng?
-- Đánh dấu dữ liệu chưa đồng bộ và quét lại thư mục?
-- Log/quarantine một file không đọc được rồi tiếp tục?
+- Stop the watcher and report the error to the caller?
+- Retry the event via a separate queue?
+- Mark data out of sync and rescan the directory?
+- Log/quarantine an unreadable file and continue?
 
-Không nên luôn `catch(Exception ignored)` và gọi `reset` như thể mọi event đã xử lý xong. Nếu dùng `finally` để reset, phải hiểu nó chỉ **khôi phục trạng thái watch registration**, không tự rollback việc xử lý nghiệp vụ thất bại.
+Do not blindly `catch(Exception ignored)` and call `reset` as if every event succeeded. If using `finally` to reset, understand it only **restores the watch registration state**—it does not roll back failed business processing.
 
-## 7. `WatchEvent`: kind, count và context
+## 7. `WatchEvent`: `kind`, `count`, and `context`
 
-### 7.1. `kind()` — loại thay đổi
+### 7.1. `kind()` — Type of Change
 
 ```java
 WatchEvent.Kind<?> kind = event.kind();
 
 if (kind == StandardWatchEventKinds.ENTRY_CREATE) {
-    // Một entry được tạo.
+    // An entry was created.
 } else if (kind == StandardWatchEventKinds.ENTRY_MODIFY) {
-    // Một entry được sửa.
+    // An entry was modified.
 } else if (kind == StandardWatchEventKinds.ENTRY_DELETE) {
-    // Một entry bị xóa.
+    // An entry was deleted.
 } else if (kind == StandardWatchEventKinds.OVERFLOW) {
-    // Có thể mất các event; rescan.
+    // Events may have been lost; rescan.
 }
 ```
 
-Đây là **mã minh họa**; `event` có kiểu `WatchEvent<?>` đã lấy từ `key.pollEvents()`.
+This is **illustrative code**; `event` is a `WatchEvent<?>` obtained from `key.pollEvents()`.
 
-`ENTRY_CREATE`/`ENTRY_MODIFY`/`ENTRY_DELETE` mô tả thay đổi entry trong thư mục đăng ký, không phải luôn có khả năng suy ra chính xác một giao dịch nghiệp vụ. Ví dụ: ứng dụng lưu file qua tệp tạm và rename có thể tạo chuỗi event khác so với ứng dụng ghi trực tiếp vào file cũ.
+`ENTRY_CREATE`/`ENTRY_MODIFY`/`ENTRY_DELETE` describe entry changes in the registered directory and cannot always deduce an exact business transaction. For instance, an application saving via a temp file and rename can produce a different event sequence than one writing directly to the old file.
 
-### 7.2. `context()` — tên tương đối so với thư mục được đăng ký
+### 7.2. `context()` — Relative Name Against the Registered Directory
 
-Đối với ba loại event entry chuẩn, context là một `Path` **tương đối** từ thư mục đã đăng ký đến entry bị thay đổi.
+For the three standard entry event kinds, the context is a **relative `Path`** from the registered directory to the modified entry.
 
 ```java
 Path watchedDirectory = (Path) key.watchable();
@@ -408,115 +408,115 @@ Path name = (Path) event.context();
 Path affected = watchedDirectory.resolve(name);
 ```
 
-Giải thích:
+Explanation:
 
-- `key.watchable()` thường trả chính đối tượng `Path` đã đăng ký.
-- `event.context()` cho ta tên entry tương đối, ví dụ `invoice.csv`.
-- `resolve` ghép thành path trong thư mục đó.
-- Không dùng `Path.of(event.context().toString())` rồi coi đó là absolute path: context **không mang đầy đủ root**.
-- Không cast context một cách mù quáng đối với `OVERFLOW`; hãy xử lý loại này **trước khi** lấy `Path`.
+- `key.watchable()` typically returns the registered `Path` object itself.
+- `event.context()` gives the relative entry name, e.g., `invoice.csv`.
+- `resolve` combines them into a path within that directory.
+- Do not use `Path.of(event.context().toString())` and treat it as an absolute path: the context **does not carry the full root**.
+- Do not blindly cast context for `OVERFLOW`; handle `OVERFLOW` **before** extracting `Path`.
 
-**Cảnh báo bảo mật:** Path được báo qua event không phải bằng chứng rằng entry tồn tại vào thời điểm xử lý, cũng không phải bằng chứng file an toàn để đọc. Entry có thể đã bị xóa/đổi tên hoặc chuyển thành symlink; cần quyền/containment và I/O checks phù hợp.
+**Security warning:** A path reported by an event is neither proof that the entry still exists at processing time nor proof that the file is safe to read. The entry may have been deleted/renamed or replaced with a symlink; appropriate permission/containment and I/O checks are needed.
 
-### 7.3. `count()` — số lần event được ghi nhận
+### 7.3. `count()` — Number of Times the Event Was Recorded
 
 ```java
 int count = event.count();
 ```
 
-Một event có thể được **gộp** nhiều lần và trả `count() > 1`. Không suy rằng mỗi sự kiện trong list luôn tương ứng đúng một lần ghi hoặc một transaction. `count` có thể hỗ trợ thông tin quan sát, nhưng **không phải** số byte sửa đổi và không chứng minh nội dung file đã hoàn tất.
+An event may be **coalesced** multiple times and return `count() > 1`. Do not infer that each event in the list always corresponds to one write or one transaction. `count` provides observational info, but it is **not** the number of modified bytes and does not prove the file contents are complete.
 
-### 7.4. `ENTRY_MODIFY` không báo “file đã sẵn sàng”
+### 7.4. `ENTRY_MODIFY` Does Not Report "File Is Ready"
 
-Giả sử một chương trình ghi 500 MiB vào file `upload.bin`. WatchService có thể nhận `ENTRY_CREATE` và nhiều `ENTRY_MODIFY` **trước khi chương trình đó đóng output stream**.
+Suppose a program writes 500 MiB to `upload.bin`. `WatchService` may receive `ENTRY_CREATE` and multiple `ENTRY_MODIFY` events **before that program closes its output stream**.
 
-Vì vậy không nên bắt event MODIFY rồi ngay lập tức coi tệp là hoàn chỉnh để xử lý:
+Therefore, do not catch a MODIFY event and immediately assume the file is complete for processing:
 
-- Nếu bạn kiểm soát producer, ưu tiên **ghi vào tệp tạm rồi rename/publish** theo hợp đồng; consumer theo dõi tín hiệu publish.
-- Nếu producer ngoài ứng dụng, cần giao thức file-ready, lock/metadata ổn định hay retry theo chính sách.
-- Nếu xử lý file đang bị ghi, phải chấp nhận kết quả chưa hoàn chỉnh hoặc thiết kế snapshot khác.
+- If you control the producer, prefer **writing to a temp file and renaming/publishing** by contract; the consumer watches for the publish signal.
+- If the producer is external, use a file-ready protocol, stable locks/metadata, or policy-based retries.
+- If processing a file that may be actively written, accept incomplete results or design a different snapshot mechanism.
 
-## 8. `OVERFLOW` và thông báo bị mất
+## 8. `OVERFLOW` and Lost Notifications
 
-`WatchService` có thể nhận sự kiện nhanh hơn tốc độ consumer xử lý. Implementation có thể giới hạn số event tích lũy; khi biết đã loại bỏ event, service cung cấp `OVERFLOW`.
+`WatchService` may receive events faster than the consumer processes them. Implementations may cap accumulated events; when the service knows events were discarded, it delivers `OVERFLOW`.
 
 ```java
 if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-    // Không tin rằng toàn bộ event đã được nhận đầy đủ.
-    // Đánh dấu directory/index cần được quét lại.
+    // Do not trust that all events were received completely.
+    // Mark directory/index as needing a rescan.
     scheduleRescan(watchedDirectory);
     continue;
 }
 ```
 
-Đây là **minh họa** có `scheduleRescan` do ứng dụng tự định nghĩa, không phải method JDK; đoạn này không chạy độc lập.
+This is an **illustration** using an application-defined `scheduleRescan`, not a JDK method; it is not standalone runnable code.
 
-**Vì sao cần rescan?** Khi một số event đã bị bỏ, chỉ xử lý tiếp những event còn lại không thể tái tạo chính xác tất cả thay đổi. Cần đọc lại trạng thái thực tế của thư mục bằng `Files.list`, `Files.walk` hoặc `walkFileTree` tùy phạm vi và xây lại/đối chiếu index.
+**Why rescan?** When events have been dropped, processing only the remaining events cannot accurately reconstruct all changes. You must re-read the actual state of the directory via `Files.list`, `Files.walk`, or `walkFileTree` depending on scope and rebuild/reconcile the index.
 
-Một policy hợp lý:
+A sensible policy:
 
-1. Đánh dấu trạng thái watcher là **có thể không đầy đủ**.
-2. Đưa công việc rescan vào hàng đợi chuyên biệt, tránh làm một thao tác scan rất lớn trực tiếp trong thread đang lấy key.
-3. Từ thư mục root được phép, đọc lại trạng thái file.
-4. Đối chiếu với dữ liệu/index đang quản lý.
-5. Tiếp tục nhận event và xử lý thay đổi mới trong khi đồng bộ.
-6. Có biện pháp chống bỏ sót trong khoảng giữa scan và xử lý event (ví dụ version/snapshot/scan định kỳ).
+1. Mark the watcher state as **potentially incomplete**.
+2. Queue the rescan task to a dedicated worker, avoiding a massive scan directly on the key-taking thread.
+3. From the permitted root directory, re-read file state.
+4. Reconcile against managed data/indexes.
+5. Continue receiving events and processing new changes during sync.
+6. Prevent misses in the gap between scanning and event handling (e.g., versions/snapshots/periodic scans).
 
-Không có API nào bảo đảm chỉ gọi `reset()` sẽ **khôi phục những sự kiện đã mất**.
+No API guarantees that merely calling `reset()` will **recover lost events**.
 
-## 9. Đóng watcher, interrupt và hủy registration
+## 9. Closing the Watcher, Interrupts, and Cancelling Registrations
 
 ### 9.1. `WatchService.close()`
 
-`WatchService` là tài nguyên cần đóng:
+`WatchService` is a resource that must be closed:
 
 ```java
 try (WatchService watcher =
         directory.getFileSystem().newWatchService()) {
-    // Register và vòng nhận sự kiện.
+    // Register and event-receiving loop.
 }
 ```
 
-Gọi `watcher.close()`:
+Calling `watcher.close()`:
 
-- Đóng watcher.
-- Invalidate các key còn liên quan.
-- Đánh thức những thread đang chờ `take()` hoặc `poll(timeout)`; chúng có thể nhận **`ClosedWatchServiceException`**.
-- Các lần thao tác tiếp theo lên watcher đã đóng cũng có thể ném exception này.
-- `close()` của watcher có thể ném `IOException`.
+- Closes the watcher.
+- Invalidates associated keys.
+- Wakes threads waiting in `take()` or `poll(timeout)`; they may receive **`ClosedWatchServiceException`**.
+- Subsequent operations on the closed watcher may also throw this exception.
+- `close()` on a watcher may throw `IOException`.
 
-Trong một cơ chế shutdown có chủ đích, exception đóng watcher có thể là tín hiệu dừng **mong đợi**, không nhất thiết là lỗi cần retry. Nhưng không nên bắt mọi `ClosedWatchServiceException` rồi tiếp tục vòng lặp vô hạn.
+In an intentional shutdown mechanism, the watcher-closed exception can be an **expected** stop signal, not necessarily an error to retry. However, do not catch every `ClosedWatchServiceException` and continue an infinite loop.
 
 ### 9.2. `InterruptedException`
 
-`take()` và `poll(timeout,unit)` là các phương thức chờ có thể bị interrupt. Trong một worker thread, cách thông thường là:
+`take()` and `poll(timeout,unit)` are waiting methods that can be interrupted. In a worker thread, the standard pattern is:
 
 ```java
 try {
     watchLoop(watcher);
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    // Thoát hoặc báo trạng thái hủy công việc.
+    // Exit or report task cancellation state.
 }
 ```
 
-Đây là **mã minh họa**; `watchLoop` là method ứng dụng khai báo `throws InterruptedException`. Nếu catch `InterruptedException` và quyết định dừng, thường cần **khôi phục interrupt flag** với `Thread.currentThread().interrupt()` trước khi trở về tầng cao hơn.
+This is **illustrative code**; `watchLoop` is an application method declaring `throws InterruptedException`. If you catch `InterruptedException` and decide to stop, you usually need to **restore the interrupt flag** with `Thread.currentThread().interrupt()` before returning to higher layers.
 
-Đừng luôn `catch (InterruptedException ignore) { }` rồi gọi `take()` lại, vì có thể khiến ứng dụng không dừng đúng khi cancellation được yêu cầu.
+Do not simply `catch (InterruptedException ignore) { }` and call `take()` again, as that can prevent the application from stopping properly when cancellation is requested.
 
 ### 9.3. `WatchKey.cancel()`
 
-`registration.cancel()` hủy **đăng ký** tương ứng; `registration.isValid()` chuyển thành `false`. Nó **không nhất thiết đóng toàn bộ WatchService** hoặc hủy những registrations khác.
+`registration.cancel()` cancels that specific **registration**; `registration.isValid()` transitions to `false`. It **does not close the entire WatchService** or cancel other registrations.
 
-Một key đã được queue **có thể vẫn nằm trong hàng đợi dù vừa cancel**; consumer phải kiểm tra `isValid()` hoặc `reset()` và xử lý thay vì cho rằng queue tức khắc trống.
+A queued key **may still remain in the queue even after being cancelled**; the consumer must check `isValid()` or `reset()` and handle it rather than assuming the queue is immediately empty.
 
-### 9.4. Tình huống tự hủy
+### 9.4. Implicit Invalidation
 
-Watch key có thể bị vô hiệu hóa nếu thư mục được theo dõi bị xóa hoặc filesystem không còn truy cập được. Tuy nhiên, sự kiện khi thư mục bị move/rename và `key.watchable()` trỏ đến gì sau đó là **phụ thuộc implementation**; không nên biến một đường dẫn cũ thành sự thật bất biến.
+A watch key may become invalidated if the watched directory is deleted or the filesystem becomes inaccessible. However, what happens when a directory is moved/renamed and what `key.watchable()` points to afterward are **implementation-dependent**; do not treat an old path as an immutable truth.
 
-### 9.5. Một mẫu shutdown có chủ đích
+### 9.5. An Intentional Shutdown Pattern
 
-Một service thật có thể lưu:
+A real service might store:
 
 ```java
 private final AtomicBoolean running = new AtomicBoolean(true);
@@ -524,7 +524,7 @@ private final WatchService watcher;
 private final Thread watchThread;
 ```
 
-Khi dừng:
+When stopping:
 
 ```java
 running.set(false);
@@ -532,13 +532,13 @@ watchThread.interrupt();
 watcher.close();
 ```
 
-Đây là **phác thảo class-level**, không phải lớp Java hoàn chỉnh. Cần quản lý lifecycle tránh gọi start/stop nhiều lần, đóng watcher trong `finally` hoặc `try-with-resources`, và chờ worker hoàn tất nếu sản phẩm yêu cầu.
+This is a **class-level sketch**, not a complete Java class. Lifecycle management is needed to prevent multiple start/stop calls, close the watcher in `finally` or `try-with-resources`, and wait for the worker to finish if required by the product.
 
-Nếu dùng `poll(timeout)`, có thể giảm nhu cầu đóng watcher chỉ để đánh thức bằng cách kiểm tra flag theo nhịp; nếu dùng `take()`, interrupt/close giúp thoát thay vì đợi một sự kiện tương lai.
+If using `poll(timeout)`, you may reduce the need to close the watcher just to wake it by checking the flag periodically; if using `take()`, interrupt/close allows exiting without waiting for a future event.
 
-## 10. Vòng nhận nhiều thư mục: không nhầm một key với cả watcher
+## 10. Multi-Directory Event Loop: Don't Confuse One Key with the Whole Watcher
 
-Một `WatchService` có thể quản lý nhiều `WatchKey`, mỗi key tương ứng một registration. Khi nhiều thư mục được đăng ký, consumer cần biết key nào thuộc thư mục nào:
+A single `WatchService` can manage multiple `WatchKey`s, each corresponding to a registration. When multiple directories are registered, the consumer must know which key belongs to which directory:
 
 ```java
 Map<WatchKey, Path> directories = new HashMap<>();
@@ -553,9 +553,9 @@ directories.put(firstKey, firstDirectory);
 directories.put(secondKey, secondDirectory);
 ```
 
-Đây là **mã minh họa**, cần import `Map`/`HashMap`/`WatchKey` và các path hợp lệ.
+This is **illustrative code** requiring imports for `Map`/`HashMap`/`WatchKey` and valid paths.
 
-Khi nhận:
+When receiving:
 
 ```java
 WatchKey key = watcher.take();
@@ -563,12 +563,12 @@ Path directory = directories.get(key);
 
 for (WatchEvent<?> event : key.pollEvents()) {
     if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-        // Quét lại directory phù hợp.
+        // Rescan the appropriate directory.
         continue;
     }
     Path name = (Path) event.context();
     Path affected = directory.resolve(name);
-    // Xử lý affected.
+    // Process affected.
 }
 
 boolean valid = key.reset();
@@ -577,91 +577,91 @@ if (!valid) {
 }
 ```
 
-Đây là minh họa cho một vòng lặp lớn hơn, có xử lý trường hợp `directory == null` khi key không thuộc map và policy rescan/hủy.
+This illustrates a larger loop, which should handle `directory == null` if a key is not in the map and define rescan/cancellation policies.
 
-**Nếu một key invalid, không mặc định phải dừng theo dõi tất cả key.** Khi map vẫn còn registration khác, vòng nhận sự kiện có thể tiếp tục. Nếu không còn registration nào, dừng watcher hoặc ngừng worker theo thiết kế.
+**If one key becomes invalid, do not assume you must stop watching all keys.** While the map still holds other registrations, the event loop can continue. If no registrations remain, stop the watcher or shut down the worker by design.
 
-### 10.1. Theo dõi cây thư mục không tự đệ quy
+### 10.1. Watching a Directory Tree Is Not Automatically Recursive
 
-`directory.register(watcher, ...)` đăng ký **thư mục đó**, không mặc định mọi thư mục con. Một file mới tại `root/docs/a.txt` không nhất thiết tạo event ở registration của `root` nếu `docs` là một thư mục con.
+`directory.register(watcher, ...)` registers **that directory**, not all subdirectories by default. A new file at `root/docs/a.txt` will not necessarily produce an event on `root`'s registration if `docs` is a subdirectory.
 
-Nếu muốn theo dõi toàn bộ cây:
+To watch an entire tree:
 
-1. Duyệt các thư mục con hiện hữu để đăng ký **mỗi directory**.
-2. Khi nhận `ENTRY_CREATE` cho một thư mục mới, xác minh nó rồi đăng ký thư mục ấy.
-3. Xử lý race: file có thể được tạo bên trong thư mục mới **trước khi registration con hoàn thành**; cần scan lại nếu muốn index đầy đủ.
-4. Khi thư mục bị xóa, hủy/loại key invalid.
-5. Có chiến lược giới hạn số registrations và tài nguyên OS.
+1. Walk existing subdirectories to register **each directory**.
+2. Upon receiving `ENTRY_CREATE` for a new directory, verify it and register that directory.
+3. Handle the race: files may be created inside the new directory **before child registration completes**; rescan if a complete index is needed.
+4. When a directory is deleted, cancel/remove the invalid key.
+5. Have a strategy to limit registration counts and OS resources.
 
-Không tự suy ra `**` của `glob` là một tùy chọn đệ quy của WatchService; đó là hai cơ chế khác nhau.
+Do not mistake `**` from `glob` for a recursive option of `WatchService`; those are two different mechanisms.
 
-## 11. Nền tảng và độ tin cậy của sự kiện
+## 11. Platforms and Event Reliability
 
-### 11.1. Tính implementation-dependent
+### 11.1. Implementation-Dependent Nature
 
-API `WatchService` có thể map đến native notification facility hoặc cách polling nội bộ khi không có native facility. Do đó:
+The `WatchService` API may map to a native notification facility or an internal polling approach when no native facility exists. Consequently:
 
-- **Độ trễ sự kiện** có thể khác.
-- **Thứ tự sự kiện** không được bảo đảm đồng nhất trên mọi OS/provider.
-- Một hành động nghiệp vụ có thể tạo nhiều event.
-- Một số sự kiện nhanh có thể được gộp hoặc không được phát hiện bởi một triển khai polling thưa.
-- Sửa file từ hệ thống từ xa trên network filesystem có thể không được hỗ trợ phát hiện.
-- Tràn event queue có thể tạo `OVERFLOW`.
+- **Event latency** may vary.
+- **Event ordering** is not guaranteed uniform across all OSes/providers.
+- One business action can produce multiple events.
+- Very rapid events can be coalesced or missed by a coarse polling implementation.
+- File modifications from remote machines on a network filesystem may not be supported for detection.
+- Event queue overflow can emit `OVERFLOW`.
 
-Không nên xây dựng bảo đảm “mọi file tạo sẽ tạo đúng một `ENTRY_CREATE` trong 100 ms” dựa trên một lần chạy trên máy phát triển.
+Do not build a guarantee like "every created file produces exactly one `ENTRY_CREATE` within 100 ms" based on a single run on a development machine.
 
-### 11.2. Watcher có thể nhận thay đổi trước khi file hoàn tất
+### 11.2. Watchers May See Changes Before a File Is Finished
 
-Như `ENTRY_MODIFY` đã nêu, file có thể còn đang được ghi. Để xử lý dữ liệu đáng tin cậy, cần thiết kế hợp đồng **producer–consumer**. Ví dụ producer ghi `report.partial`, đóng stream thành công rồi rename sang `report.ready`; consumer chỉ xử lý `.ready` sau khi kiểm tra nội dung, quyền và tính nhất quán.
+As noted for `ENTRY_MODIFY`, a file may still be being written. To process data reliably, design a **producer–consumer** contract. For example, the producer writes `report.partial`, closes the stream cleanly, and renames it to `report.ready`; the consumer processes `.ready` only after checking contents, permissions, and consistency.
 
-Không nên chỉ chờ một khoảng cố định 50 ms rồi tuyên bố file đã hoàn chỉnh trên mọi máy; storage/network có thể chậm hơn nhiều.
+Do not merely wait a fixed 50 ms and declare the file complete on all machines; storage/network can be much slower.
 
-### 11.3. WatchService không phải lịch sử thay đổi lâu dài
+### 11.3. WatchService Is Not Durable Change History
 
-WatchService không phải durable message queue, journal hoặc nguồn sự thật của tất cả file từ quá khứ. Nó không tự cung cấp:
+`WatchService` is not a durable message queue, journal, or source of truth for all historical files. It does not automatically provide:
 
-- Các thay đổi trước khi đăng ký.
-- Log giao dịch để replay sau khi JVM crash.
-- Đảm bảo phát hiện tất cả thay đổi dù ứng dụng tắt lâu.
-- Checkpoint bảo đảm exactly-once.
-- Trạng thái nhất quán của toàn bộ cây.
-- Authorization để mở file được báo.
+- Changes prior to registration.
+- A transaction log to replay after a JVM crash.
+- Guaranteed detection of all changes even when the application is down for a long time.
+- Checkpoints guaranteeing exactly-once processing.
+- Consistent state of an entire tree.
+- Authorization to open a reported file.
 
-Nếu cần index chính xác, kết hợp **quét hiện trạng ban đầu và quét đối soát định kỳ** với watcher để phản ứng nhanh giữa các lần quét.
+If an accurate index is required, combine **initial state scanning and periodic reconciliation scans** with a watcher for fast reactions between scans.
 
-### 11.4. Nên coi event là “tín hiệu cần kiểm tra lại”
+### 11.4. Treat Events as "Signals to Re-Verify"
 
-Một kiến trúc bền vững thường nhận `WatchEvent` như “đường dẫn này **có thể đã thay đổi**” rồi kiểm tra hiện trạng thực tế:
+A resilient architecture typically treats `WatchEvent` as "this path **may have changed**" and inspects actual state:
 
 ```text
 WatchEvent
     |
-Lấy path tương đối từ context
+Extract relative path from context
     |
-Ghép với thư mục được watch
+Resolve against watched directory
     |
-Áp quyền và quy tắc root/escape
+Apply permissions and root/escape rules
     |
-Kiểm tra file hiện tại / metadata / trạng thái ready
+Inspect current file / metadata / ready state
     |
-Cập nhật index hoặc enqueue công việc
+Update index or enqueue work
 ```
 
-Sự kiện `ENTRY_DELETE` không chứng minh file còn hay mất ở đúng lúc xử lý: một chương trình khác có thể đã tạo lại cùng tên. Tương tự, nhiều event MODIFY không đồng nghĩa có nhiều phiên bản nội dung cần xử lý riêng.
+An `ENTRY_DELETE` event does not prove whether a file exists or is gone at the exact moment of processing: another program could have recreated the same name. Similarly, multiple MODIFY events do not imply multiple distinct content versions that must each be processed separately.
 
-## 12. Chương trình Java 17+ độc lập: `take`, `poll`, timed poll, reset và cancel
+## 12. Standalone Java 17+ Program: `take`, `poll`, Timed Poll, Reset, and Cancel
 
-Chương trình hoàn chỉnh sau tạo một **thư mục tạm riêng** và hai thư mục con:
+The following complete program creates **an isolated temporary directory** and two subdirectories:
 
-- `blocking`: ví dụ `take()` chờ `ENTRY_CREATE` từ một thread tạo file sau 150 ms.
-- `polling`: ví dụ `poll()` kiểm tra queue rỗng, tạo file, dùng `poll(5, SECONDS)` để nhận key, kiểm tra lần `poll()` sau khi rút event, thử timeout, sau đó hủy registration.
-- Cả hai đều dùng **`pollEvents()` trước `reset()`**, kiểm tra context tên tương đối và xử lý `OVERFLOW` như một tình huống cần fail/rescan trong demo.
-- Dữ liệu được tạo và xóa **chỉ bên trong workspace tạm của chương trình**.
-- Stdout chỉ in boolean, không dựa vào tên đường dẫn ngẫu nhiên.
+- `blocking`: demonstrates `take()` waiting for `ENTRY_CREATE` from a thread creating a file after 150 ms.
+- `polling`: demonstrates `poll()` checking an empty queue, creating a file, using `poll(5, SECONDS)` to retrieve the key, checking `poll()` again after draining events, testing timeout, and then cancelling the registration.
+- Both use **`pollEvents()` before `reset()`**, verify the relative name context, and treat `OVERFLOW` as a fail/rescan condition in the demo.
+- Data is created and deleted **solely inside the program's temporary workspace**.
+- Stdout prints only booleans, independent of random path names.
 
-**Lưu ý về tính portable:** Chương trình đòi hỏi filesystem provider hỗ trợ WatchService và phát hiện event tạo file trong các thư mục thử. JDK đầy đủ trên filesystem thông thường có hỗ trợ; nhưng với provider/remote storage không phát event hoặc phát hiện quá chậm, ví dụ có thể timeout ở timed poll hoặc đứng đợi `take()`. Đây là giới hạn môi trường đã được nêu trong API, không phải lời hứa mọi provider đều đáp ứng đúng thời gian.
+**Portability note:** The program requires a filesystem provider that supports `WatchService` and detects file creation events in the test directories. Full JDKs on standard local filesystems support this; on providers or remote storage that do not emit events or detect them too slowly, the example may time out in timed poll or wait on `take()`. This is an environment limitation noted in the API, not a promise that all providers respond within the timeframe.
 
-Lưu tệp **`WatchServiceTakePollDemo.java`**:
+Save file **`WatchServiceTakePollDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -849,14 +849,14 @@ public final class WatchServiceTakePollDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+** trên filesystem có hỗ trợ WatchService:
+Compile and run with **JDK 17+** on a filesystem supporting `WatchService`:
 
 ```bash
 javac -encoding UTF-8 WatchServiceTakePollDemo.java
 java WatchServiceTakePollDemo
 ```
 
-**Stdout đã được kiểm chứng bằng `javac`/`java` trên môi trường thử nghiệm:**
+**Stdout verified with `javac`/`java` on the test environment:**
 
 ```text
 take.sawCreate=true
@@ -870,65 +870,65 @@ checks=PASS
 workspace.cleaned=true
 ```
 
-### 12.1. Giải thích nhóm `take`
+### 12.1. Explaining the `take` Group
 
-`take.sawCreate=true` chứng tỏ thread consumer thực sự nhận được một key chứa event `ENTRY_CREATE` với context `blocking.txt`.
+`take.sawCreate=true` demonstrates that the consumer thread actually received a key containing an `ENTRY_CREATE` event with context `blocking.txt`.
 
-Do chương trình sinh event trong thread khác sau khi watcher đã đăng ký, ví dụ thể hiện được cơ chế `take()` chờ. Tuy nhiên, tốc độ event delivery thực tế vẫn phụ thuộc provider.
+Because the program generates the event on another thread after the watcher was registered, the example demonstrates the waiting mechanism of `take()`. However, actual event delivery speed still depends on the provider.
 
-### 12.2. Giải thích nhóm `poll`
+### 12.2. Explaining the `poll` Group
 
-- `poll.initiallyEmpty=true`: thư mục thử mới đăng ký chưa có watch key trong queue khi kiểm tra lập tức.
-- `poll.sawCreate=true`: sau khi tạo `timed.txt`, `poll(5, TimeUnit.SECONDS)` nhận được key chứa event tạo file.
-- `poll.nowEmpty=true`: sau khi đã rút event và reset, lần `poll()` tiếp theo không lấy được key nào.
-- `poll.timeoutEmpty=true`: nếu không có thay đổi mới, `poll(150, MILLISECONDS)` trả `null` khi hết thời gian chờ.
-- `key.validBeforeCancel=true`: registration còn hiệu lực sau khi xử lý/reset.
-- `key.invalidAfterCancel=true`: hủy bằng `cancel()` khiến key không còn hợp lệ.
-- `checks=PASS`: các boolean quan trọng đáp ứng kiểm tra ở lần chạy.
-- `workspace.cleaned=true`: toàn bộ workspace tạm do demo tạo được dọn.
+- `poll.initiallyEmpty=true`: the newly registered test directory had no watch key in the queue when checked immediately.
+- `poll.sawCreate=true`: after creating `timed.txt`, `poll(5, TimeUnit.SECONDS)` received the key containing the file creation event.
+- `poll.nowEmpty=true`: after draining events and resetting, the next `poll()` returned no key.
+- `poll.timeoutEmpty=true`: with no new changes, `poll(150, MILLISECONDS)` returned `null` upon timeout.
+- `key.validBeforeCancel=true`: the registration remained valid after processing/resetting.
+- `key.invalidAfterCancel=true`: cancelling via `cancel()` made the key invalid.
+- `checks=PASS`: the key booleans satisfied the assertions in the run.
+- `workspace.cleaned=true`: the entire temporary workspace created by the demo was cleaned up.
 
-### 12.3. Vì sao chương trình không in số lần event chính xác?
+### 12.3. Why Doesn't the Program Print Exact Event Counts?
 
-Các hệ điều hành/provider có thể phát event khác nhau, thậm chí gộp sự kiện; yêu cầu rằng “một file mới phải có chính xác một event theo đúng thứ tự và trong 100 ms” **không phải contract chung của WatchService**. Chương trình kiểm tra **điều kiện cần** là có event tạo file đúng context, thay vì bắt buộc event count/order không được đặc tả.
+Operating systems and providers can emit events differently, even coalescing them; requiring that "a new file must have exactly one event in exact order within 100 ms" **is not a general `WatchService` contract**. The program checks the **necessary condition**—receiving a create event with the right context—rather than enforcing unspecified event counts or ordering.
 
-### 12.4. Vì sao demo ném lỗi khi `OVERFLOW`?
+### 12.4. Why Does the Demo Throw on `OVERFLOW`?
 
-Demo nhỏ chỉ dùng một số file, nên nếu có `OVERFLOW` thì phép kiểm tra “đã quan sát đủ các event mong muốn” không còn đáng tin. Nó ném `IllegalStateException` để test không **báo thành công giả**.
+This small demo uses only a few files, so if `OVERFLOW` occurs, the check "observed all expected events" is no longer trustworthy. It throws `IllegalStateException` so the test does not **report a false pass**.
 
-Trong ứng dụng thật, nên chuyển sang chiến lược **rescan directory và đối chiếu trạng thái** như mục 8, thay vì chỉ ném lỗi và dừng mọi thứ không có khả năng phục hồi.
+In a real application, switch to a **directory rescan and state reconciliation** strategy as in Section 8, rather than throwing and halting everything unrecoverably.
 
-### 12.5. Vì sao demo dùng hai thư mục con riêng?
+### 12.5. Why Does the Demo Use Two Separate Subdirectories?
 
-Tách thư mục `blocking` và `polling` giúp event của ví dụ này không ảnh hưởng ví dụ kia. Các file được tạo có tên cố định nhưng nằm trong **workspace tạm mới được tạo mỗi lần chạy**, tránh đụng tệp của người dùng hoặc những lần chạy trước.
+Separating `blocking` and `polling` prevents events from one example from affecting the other. Files are created with fixed names inside a **fresh temporary workspace created on each run**, avoiding interference with user files or prior runs.
 
-## 13. Thiết kế vòng nhận sự kiện trong một dịch vụ thật
+## 13. Designing Event Loops in a Real Service
 
-### 13.1. Một worker chuyên trách: `take()`
+### 13.1. A Dedicated Worker: `take()`
 
-Nếu mục tiêu là indexer phản ứng nhanh khi có sự kiện và không có housekeeping định kỳ:
+If the goal is an indexer reacting rapidly to events without periodic housekeeping:
 
 ```text
 start()
    |
-tạo WatchService, register directories
+create WatchService, register directories
    |
 worker loop:
     key = take()
     |
-    xử lý các event, enqueue công việc nặng
+    process events, enqueue heavy work
     |
     reset key
     |
-    còn registrations? -> lặp
+    registrations remaining? -> repeat
    |
 close() / interrupt / clean shutdown
 ```
 
-Ưu điểm của `take()`: không cần thức dậy định kỳ để dò queue rỗng. Hạn chế: nếu ngoài sự kiện còn phải kiểm tra trạng thái định kỳ thì cần một scheduler khác hoặc cơ chế dừng worker.
+Advantage of `take()`: no periodic wakeups needed to poll an empty queue. Limitation: if periodic state checks are also needed alongside events, another scheduler or worker-stopping mechanism is required.
 
-### 13.2. Một worker có heartbeat: timed `poll`
+### 13.2. A Worker with Heartbeat: Timed `poll`
 
-Nếu cần kiểm tra flag dừng, đồng bộ trạng thái, timeout metric hoặc quét lại theo nhịp:
+If periodic stop-flag checks, state sync, timeout metrics, or periodic rescans are needed:
 
 ```java
 while (running.get()) {
@@ -946,164 +946,164 @@ while (running.get()) {
 }
 ```
 
-Đây là **pseudocode Java minh họa**, không phải lớp chạy độc lập: `running`, `heartbeat()`, `processEvents()` và `unregister()` thuộc ứng dụng.
+This is **illustrative Java pseudocode**, not a standalone runnable class: `running`, `heartbeat()`, `processEvents()`, and `unregister()` belong to the application.
 
-Ưu điểm: có nhịp thức dậy mỗi tối đa một giây để làm việc khác. Hạn chế: nếu gọi `heartbeat()` hoặc `processEvents()` quá lâu trên chính worker, sự kiện sẽ tồn đọng; cần tách việc xử lý nặng sang executor/queue phù hợp.
+Advantage: wakes up at most every second to perform other work. Limitation: if `heartbeat()` or `processEvents()` runs too long on the worker itself, events will back up; offload heavy work to an appropriate executor/queue.
 
-### 13.3. Event loop có nhiều nguồn công việc: `poll()`
+### 13.3. Event Loop with Multiple Work Sources: `poll()`
 
-Một scheduler xử lý cả network/job queue và event filesystem có thể gọi `poll()` **theo nhịp sẵn có**, miễn không busy-wait. Nếu việc theo dõi filesystem là nhiệm vụ chính duy nhất, `take()` hoặc timed poll thường đơn giản và tiết kiệm CPU hơn.
+A scheduler handling both network/job queues and filesystem events can call `poll()` **on its existing cadence**, provided it does not busy-wait. If filesystem watching is the sole main responsibility, `take()` or timed poll is usually simpler and more CPU-efficient.
 
-### 13.4. Không block nhận key bằng công việc xử lý nặng
+### 13.4. Do Not Block Key Retrieval with Heavy Processing
 
-Một ứng dụng xử lý file lớn trong chính `for (WatchEvent<?> event : key.pollEvents())` có thể khiến quá trình nhận key bị chậm, tăng nguy cơ `OVERFLOW`.
+An application processing large files directly inside `for (WatchEvent<?> event : key.pollEvents())` can delay key retrieval, increasing the risk of `OVERFLOW`.
 
-Một mô hình tốt hơn:
+A better model:
 
-1. Worker WatchService **lấy và phân loại event nhanh**.
-2. Chuyển đường dẫn cần kiểm tra vào hàng đợi công việc của ứng dụng.
-3. Dùng executor với concurrency/queue limit phù hợp.
-4. Đưa các event trùng path về một công việc tổng hợp nếu nghiệp vụ cho phép.
-5. Xử lý backpressure và rescan khi queue đầy hoặc `OVERFLOW`.
-6. Đóng watcher và worker theo vòng đời của service.
+1. The `WatchService` worker **retrieves and classifies events quickly**.
+2. Push paths needing inspection into an application job queue.
+3. Use an executor with bounded concurrency and queue limits.
+4. Coalesce duplicate-path events into a single combined job if business rules permit.
+5. Handle backpressure and rescanning when the queue is full or on `OVERFLOW`.
+6. Close the watcher and worker according to service lifecycle.
 
-Không suy rằng chỉ cần tăng số consumer thread lên vô hạn sẽ tăng độ tin cậy: nhiều thread có thể tranh xử lý cùng registration và phải đồng bộ thứ tự `reset()`.
+Do not assume simply adding unbounded consumer threads increases reliability: multiple threads may contend over the same registration and must synchronize `reset()` ordering.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai? | Cách đúng |
+| Mistake | Why Is It Wrong? | Correct Approach |
 | --- | --- | --- |
-| Dùng `poll()` trong vòng `while(true)` không chờ | Tạo **busy-wait**, tốn CPU | `take()` hoặc `poll(timeout)` |
-| Coi `take()` trả từng file event | Nó trả **WatchKey** | Duyệt `key.pollEvents()` |
-| Lấy event xong nhưng không gọi `key.reset()` | Key có thể không quay lại trạng thái ready | Reset **sau xử lý** |
-| Reset ngay trước khi xử lý | Dễ mất phối hợp giữa nhiều consumers | Xử lý event xong rồi reset |
-| Bỏ qua boolean của `reset()` | Registration invalid nhưng vòng lặp vẫn coi hợp lệ | Khi false thì bỏ key/dừng phù hợp |
-| Tưởng `poll()==null` nghĩa là thư mục không có file | Chỉ nói queue hiện tại không có key | Scan trạng thái nếu cần |
-| Tưởng timed poll timeout là I/O error | Timeout là kết quả bình thường `null` | Housekeeping hoặc tiếp tục |
-| Bắt `InterruptedException` rồi nuốt | Worker khó dừng theo cancellation | Khôi phục interrupt flag, thoát |
-| Bắt `ClosedWatchServiceException` rồi retry vô hạn | Watcher đã đóng, không hoạt động nữa | Dừng/shutdown đúng |
-| Cho rằng `cancel()` đóng cả service | Cancel chỉ hủy registration | Đóng `WatchService` riêng |
-| Thấy `ENTRY_CREATE` và coi file sẵn sàng | Producer có thể chưa ghi xong | File-ready protocol/rename/check |
-| Tin mỗi MODIFY đúng một lần | Có thể gộp/nhân nhiều event | Xử lý idempotent/debounce |
-| Bỏ qua `OVERFLOW` | Có thể đã mất sự kiện | Rescan đối chiếu |
-| Cast context thành `Path` trước khi xét kind | `OVERFLOW` không dùng cùng ngữ nghĩa | Kiểm tra kind trước |
-| Coi context là absolute path | Context là path **tương đối** | Resolve với directory tương ứng |
-| Đăng ký root rồi tưởng tự watch mọi subtree | WatchService không tự theo dõi cây đệ quy | Register từng thư mục |
-| Xem `WatchService` là durable event journal | Không hứa replay sau crash | Scan ban đầu/định kỳ và reconcile |
-| Dùng event path làm bằng chứng quyền truy cập | Event không làm authorization | Kiểm tra root/quyền/I/O |
-| Không đóng watcher | Rò tài nguyên file watcher | `try-with-resources` hoặc close có chủ đích |
-| Hard-code thời gian event trong test | Phụ thuộc provider/OS | Kiểm tra điều kiện, timeout hợp lý |
+| Calling `poll()` in a non-waiting `while(true)` loop | Causes **busy-wait**, wastes CPU | `take()` or `poll(timeout)` |
+| Assuming `take()` returns individual file events | It returns a **WatchKey** | Iterate `key.pollEvents()` |
+| Polling events without calling `key.reset()` | Key may not return to ready state | Reset **after processing** |
+| Resetting immediately before processing | Breaks coordination across multiple consumers | Finish processing events, then reset |
+| Ignoring the boolean return of `reset()` | Invalid registration treated as valid by loop | On false, drop key / stop as appropriate |
+| Thinking `poll()==null` means directory has no files | Only means queue currently has no key | Scan state if needed |
+| Treating timed poll timeout as an I/O error | Timeout is normal `null` result | Housekeeping or continue |
+| Catching and swallowing `InterruptedException` | Worker resists cancellation | Restore interrupt flag, exit |
+| Catching `ClosedWatchServiceException` and retrying forever | Watcher is closed and inactive | Stop/shut down properly |
+| Thinking `cancel()` closes the whole service | Cancel only cancels one registration | Close `WatchService` separately |
+| Seeing `ENTRY_CREATE` and assuming file is ready | Producer may still be writing | File-ready protocol/rename/check |
+| Trusting one MODIFY per edit | Events can be coalesced or multiplied | Idempotent handling/debouncing |
+| Ignoring `OVERFLOW` | Events may have been lost | Rescan and reconcile |
+| Casting context to `Path` before checking kind | `OVERFLOW` does not share the same semantics | Check kind first |
+| Treating context as an absolute path | Context is a **relative** path | Resolve against the corresponding directory |
+| Registering root thinking all subtrees are watched | `WatchService` is not automatically recursive | Register each directory |
+| Treating `WatchService` as a durable event journal | No replay promise after crash | Initial/periodic scans and reconciliation |
+| Using event path as proof of access permission | Events do not perform authorization | Check root/permissions/I/O |
+| Not closing the watcher | Leaks file watcher resources | `try-with-resources` or explicit close |
+| Hardcoding event timings in tests | Provider/OS dependent | Test conditions with reasonable timeouts |
 
-## 15. Kiểm thử vòng nhận sự kiện
+## 15. Testing the Event Loop
 
-### 15.1. Những tình huống tối thiểu
+### 15.1. Minimum Test Scenarios
 
-| Kiểm thử | Mục tiêu |
+| Test | Objective |
 | --- | --- |
-| `poll()` trên watcher mới | Trả `null` khi queue rỗng |
-| `take()` với producer ở thread khác | Không busy-wait và nhận key khi có sự kiện |
-| `poll(timeout)` với producer | Nhận key trong điều kiện provider phát hiện |
-| `poll(timeout)` không có producer | Trả `null` sau khoảng chờ |
-| `pollEvents()` sau khi lấy key | Đọc được các sự kiện của registration |
-| `reset()` | Key tiếp tục hợp lệ khi thư mục còn tồn tại |
-| `cancel()` | Key trở nên invalid |
-| Event context | Tên tương đối so với watched directory |
-| `OVERFLOW` | Có logic rescan và trạng thái partial |
-| Interrupt worker đang chờ | Vòng nhận thoát và bảo toàn interrupt flag |
-| Close watcher từ thread khác | Consumer chờ nhận `ClosedWatchServiceException` |
-| Xóa thư mục đang watch | Key có thể invalid; chính sách xử lý |
-| Nhiều thư mục | Map key → directory đúng |
-| Thư mục con được tạo mới | Có register bổ sung nếu muốn recursive |
-| `ENTRY_MODIFY` lặp | Handler idempotent, không tin file đã hoàn chỉnh |
-| Crash/restart | Quét hiện trạng để đồng bộ lại |
+| `poll()` on fresh watcher | Returns `null` when queue is empty |
+| `take()` with producer on another thread | No busy-wait; receives key when event occurs |
+| `poll(timeout)` with producer | Receives key when provider detects event |
+| `poll(timeout)` with no producer | Returns `null` after wait period |
+| `pollEvents()` after getting key | Reads registration events |
+| `reset()` | Key remains valid while directory exists |
+| `cancel()` | Key becomes invalid |
+| Event context | Relative name against watched directory |
+| `OVERFLOW` | Rescan logic and partial state handling |
+| Interrupt waiting worker | Loop exits and preserves interrupt flag |
+| Close watcher from another thread | Waiting consumer receives `ClosedWatchServiceException` |
+| Delete watched directory | Key may become invalid; handling policy |
+| Multiple directories | Key → directory map is accurate |
+| Newly created subdirectory | Additional registration if recursive watching is desired |
+| Repeated `ENTRY_MODIFY` | Idempotent handler; does not trust file completeness |
+| Crash/restart | Scans current state to resynchronize |
 
-### 15.2. Test không nên khẳng định một số lượng event cố định
+### 15.2. Tests Should Not Assert a Fixed Event Count
 
-`watcher.pollEvents()` có thể chứa khác số lượng/thứ tự giữa OS hoặc provider. Test nên tìm **đúng loại event và đúng context**, không assert rằng `events.size()==1` cho mọi thao tác tạo/ghi/xóa.
+`watcher.pollEvents()` may vary in event count and order across OSes or providers. Tests should look for **the right event kind and context**, not assert `events.size()==1` for every create/write/delete operation.
 
-Đối với lệnh `poll(timeout)`, test cần một **timeout đủ rộng** và một filesystem thực có hỗ trợ; trong môi trường CI/remote mount, phải tránh treo không giới hạn và có thể cần bỏ qua integration test khi provider không hỗ trợ semantics mong muốn.
+For `poll(timeout)`, tests need a **generous timeout** and a real supporting filesystem; in CI or remote mounts, avoid hanging indefinitely and allow skipping integration tests when a provider does not support the desired semantics.
 
-### 15.3. Kiểm thử shutdown và overflow
+### 15.3. Testing Shutdown and Overflow
 
-Không cần tạo hàng triệu file trên ổ đĩa thật chỉ để ép `OVERFLOW`. Có thể tách logic xử lý event vào method/unit-testable component và dùng fake events hoặc abstraction phù hợp để thử nhánh rescan.
+There is no need to create millions of real files on disk just to force `OVERFLOW`. Separate event-handling logic into a testable method/component and use fake events or suitable abstractions to exercise the rescan branch.
 
-Cũng nên thử:
+Also test:
 
-- Worker bị interrupt khi đang đợi key.
-- Watcher bị đóng khi worker còn trong `take()`.
-- Key bị cancel nhưng vẫn còn trong queue.
-- Exception từ handler mà không làm mất trách nhiệm reset/cleanup.
-- Nhiều thay đổi trên cùng file trong thời gian ngắn.
-- Directory bị thay tên hoặc mất truy cập.
+- Worker interrupted while waiting for a key.
+- Watcher closed while worker is in `take()`.
+- Key cancelled while still in the queue.
+- Exception thrown from handler without losing reset/cleanup duties.
+- Rapid multiple changes on the same file.
+- Directory renamed or losing accessibility.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-**Câu 1.** `WatchService.take()` có giống `WatchService.poll()` không?  
-**Đáp án:** Không. `take()` chờ khi queue rỗng, còn `poll()` không chờ và có thể trả `null` ngay.
+**Question 1.** Is `WatchService.take()` the same as `WatchService.poll()`?  
+**Answer:** No. `take()` waits when the queue is empty, whereas `poll()` does not wait and can return `null` immediately.
 
-**Câu 2.** `poll(2, TimeUnit.SECONDS)` khác `take()` ở đâu?  
-**Đáp án:** Timed poll chỉ chờ tối đa hai giây rồi có thể trả `null`; `take()` không có timeout được truyền vào.
+**Question 2.** How does `poll(2, TimeUnit.SECONDS)` differ from `take()`?  
+**Answer:** Timed poll waits at most two seconds and may return `null`; `take()` accepts no timeout.
 
-**Câu 3.** Kết quả của ba phương thức này là `WatchEvent` hay `WatchKey`?  
-**Đáp án:** Là **`WatchKey`**; muốn lấy event của key thì dùng `key.pollEvents()`.
+**Question 3.** Do these three methods return a `WatchEvent` or a `WatchKey`?  
+**Answer:** A **`WatchKey`**; to get the key's events, use `key.pollEvents()`.
 
-**Câu 4.** Vì sao phải gọi `key.reset()` sau khi xử lý?  
-**Đáp án:** Để key có thể quay về trạng thái ready/được queue lại cho các thay đổi tiếp theo.
+**Question 4.** Why must `key.reset()` be called after processing?  
+**Answer:** So the key can return to ready state / be re-queued for subsequent changes.
 
-**Câu 5.** `reset()` trả `false` nghĩa là gì?  
-**Đáp án:** Registration không còn hợp lệ. Cần bỏ key hoặc dừng tương ứng thay vì tiếp tục xử lý như bình thường.
+**Question 5.** What does `reset()` returning `false` mean?  
+**Answer:** The registration is no longer valid. Drop the key or stop accordingly instead of continuing normal processing.
 
-**Câu 6.** `poll() == null` có chứng minh thư mục rỗng không?  
-**Đáp án:** Không. Nó chỉ nói không có key nào đang chờ trong service queue lúc kiểm tra.
+**Question 6.** Does `poll() == null` prove the directory is empty?  
+**Answer:** No. It only indicates no key was waiting in the service queue at the moment of the check.
 
-**Câu 7.** `ENTRY_MODIFY` có chứng minh file đã ghi xong không?  
-**Đáp án:** Không. Người ghi có thể vẫn đang cập nhật; cần chính sách file-ready/đối soát.
+**Question 7.** Does `ENTRY_MODIFY` prove the file has finished writing?  
+**Answer:** No. The writer may still be updating it; a file-ready policy/reconciliation is needed.
 
-**Câu 8.** Khi có `OVERFLOW`, chỉ gọi `reset()` đã phục hồi đủ các event chưa?  
-**Đáp án:** Chưa. Phải đánh dấu có thể mất event và thường cần scan lại trạng thái filesystem thực tế.
+**Question 8.** When `OVERFLOW` occurs, is calling `reset()` alone enough to recover all events?  
+**Answer:** No. You must flag possible event loss and typically rescan the actual filesystem state.
 
-**Câu 9.** `event.context()` của `ENTRY_CREATE` là gì?  
-**Đáp án:** `Path` tương đối từ thư mục được watch đến entry mới. Ghép với `(Path)key.watchable()` để tạo đường dẫn đầy đủ trong thư mục ấy.
+**Question 9.** What is `event.context()` for `ENTRY_CREATE`?  
+**Answer:** A relative `Path` from the watched directory to the new entry. Resolve it with `(Path)key.watchable()` to form the full path in that directory.
 
-**Câu 10.** Đăng ký thư mục `root` có tự theo dõi tất cả thư mục con không?  
-**Đáp án:** Không. Muốn recursive cần quản lý thêm registrations cho từng thư mục và xử lý race.
+**Question 10.** Does registering directory `root` automatically watch all subdirectories?  
+**Answer:** No. Recursive watching requires managing registrations per directory and handling races.
 
-**Câu 11.** Khi thread đang trong `take()`, gọi `watcher.close()` từ thread khác sẽ ra sao?  
-**Đáp án:** Theo API, các thread đợi key sẽ nhận `ClosedWatchServiceException`.
+**Question 11.** When a thread is inside `take()`, what happens if another thread calls `watcher.close()`?  
+**Answer:** Per the API, threads waiting for a key will receive `ClosedWatchServiceException`.
 
-**Câu 12.** `cancel()` và `close()` có giống nhau không?  
-**Đáp án:** Không. `cancel()` hủy một registration; `close()` đóng toàn bộ WatchService và invalid các keys.
+**Question 12.** Are `cancel()` and `close()` the same?  
+**Answer:** No. `cancel()` cancels one registration; `close()` closes the entire `WatchService` and invalidates its keys.
 
-**Câu 13.** Tại sao không nên chỉ dùng WatchService để bảo đảm index file chính xác tuyệt đối?  
-**Đáp án:** Event có thể bị gộp, mất khi overflow, chậm hoặc không hỗ trợ đầy đủ trên remote storage; cần scan ban đầu/định kỳ và cơ chế đối soát.
+**Question 13.** Why shouldn't `WatchService` alone be relied upon to keep a file index 100% accurate?  
+**Answer:** Events can be coalesced, lost on overflow, delayed, or unsupported on remote storage; initial/periodic scans and reconciliation are required.
 
-**Câu 14.** Khi nào nên chọn timed poll thay vì take?  
-**Đáp án:** Khi cùng thread còn cần kiểm tra flag shutdown, heartbeat hoặc công việc định kỳ mà không muốn chờ vô thời hạn.
+**Question 14.** When should you choose timed poll over `take()`?  
+**Answer:** When the same thread also needs to check a shutdown flag, heartbeat, or periodic tasks without waiting indefinitely.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Dùng `newWatchService()` của đúng filesystem provider.
-- [ ] Đăng ký directory thực với `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE` theo nhu cầu.
-- [ ] Phân biệt **WatchKey queue** và danh sách `WatchEvent` của key.
-- [ ] Chọn `take()` cho worker chuyên chờ, hoặc `poll(timeout)` nếu cần thức dậy định kỳ.
-- [ ] Không tạo vòng `poll()` spin không có nhịp/scheduler.
-- [ ] Khi `poll()==null`, không suy rằng directory không có file.
-- [ ] Đọc `key.pollEvents()`, xử lý kind/context/count đúng nghĩa.
-- [ ] Xử lý `OVERFLOW` bằng rescan/reconcile.
-- [ ] Gọi `key.reset()` **sau xử lý**, kiểm tra `false`.
-- [ ] Nếu có nhiều keys, lưu ánh xạ key → directory, bỏ từng key invalid riêng.
-- [ ] Xử lý `InterruptedException` và `ClosedWatchServiceException` khi shutdown.
-- [ ] Đóng WatchService theo vòng đời bằng `try-with-resources`/`close()`.
-- [ ] Không coi `ENTRY_MODIFY` là file-ready hoặc exactly-once.
-- [ ] Đã xác định theo dõi **một thư mục** hay cần quản lý **cả cây đệ quy**.
-- [ ] Áp chính sách filesystem permissions, symbolic link, root, path traversal.
-- [ ] Có scan ban đầu và đối soát định kỳ khi yêu cầu tính đầy đủ.
-- [ ] Test create/modify/delete, timeout, interrupt, cancel, invalid key và overflow.
-- [ ] Không hard-code event ordering, count hay latency thành bảo đảm chung.
+- [ ] Use `newWatchService()` from the appropriate filesystem provider.
+- [ ] Register a real directory with `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE` as needed.
+- [ ] Distinguish the **WatchKey queue** from the key's `WatchEvent` list.
+- [ ] Choose `take()` for a dedicated waiting worker, or `poll(timeout)` if periodic wakeups are needed.
+- [ ] Do not create an unthrottled spinning `poll()` loop without a scheduler.
+- [ ] When `poll()==null`, do not infer the directory has no files.
+- [ ] Read `key.pollEvents()`, interpreting kind/context/count properly.
+- [ ] Handle `OVERFLOW` via rescan/reconciliation.
+- [ ] Call `key.reset()` **after processing**, checking for `false`.
+- [ ] With multiple keys, store a key → directory map and drop individual invalid keys.
+- [ ] Handle `InterruptedException` and `ClosedWatchServiceException` on shutdown.
+- [ ] Close `WatchService` according to lifecycle via `try-with-resources`/`close()`.
+- [ ] Do not treat `ENTRY_MODIFY` as file-ready or exactly-once.
+- [ ] Decide whether to watch **one directory** or manage an **entire recursive tree**.
+- [ ] Enforce policies for filesystem permissions, symlinks, root containment, and path traversal.
+- [ ] Include initial scans and periodic reconciliation when completeness is required.
+- [ ] Test create/modify/delete, timeouts, interrupts, cancels, invalid keys, and overflow.
+- [ ] Do not hardcode event ordering, counts, or latency as universal guarantees.
 
-## 18. Kết luận và tài liệu Java chính thức
+## 18. Conclusion and Official Java Documentation
 
-**Vòng nhận `WatchService` đúng không chỉ là một lệnh `take()` hoặc `poll()`.** Cần hiểu cả lifecycle của `WatchKey`:
+**A proper `WatchService` loop is not just a `take()` or `poll()` call.** You must understand the full `WatchKey` lifecycle:
 
 ```text
 take() / poll() / poll(timeout)
@@ -1112,30 +1112,30 @@ take() / poll() / poll(timeout)
               |
           pollEvents()
               |
-    xử lý kind, count, context,
-    OVERFLOW, quyền truy cập, file-ready
+    handle kind, count, context,
+    OVERFLOW, access rights, file-ready
               |
            reset()
               |
-      key còn hợp lệ?
+      key still valid?
               |
-        tiếp tục hoặc dừng
+        continue or stop
 ```
 
-Chọn:
+Choose:
 
-- **`take()`** nếu thread chuyên đợi event, không cần nhịp timeout.
-- **`poll()`** nếu event loop đã có công việc/scheduler khác và kiểm tra queue không chờ.
-- **`poll(timeout, TimeUnit)`** nếu muốn đợi có giới hạn để xử lý heartbeat, cancellation hoặc housekeeping.
+- **`take()`** if the thread is dedicated to waiting for events and needs no timeout cadence.
+- **`poll()`** if an event loop already has other work/schedulers and checks the queue without waiting.
+- **`poll(timeout, TimeUnit)`** if you want bounded waiting to handle heartbeats, cancellation, or housekeeping.
 
-Tất cả đều trả **`WatchKey`**; phải duyệt `pollEvents()` và gọi `reset()` sau xử lý. Với thay đổi quan trọng, dùng WatchService để **phát hiện sớm** và dùng quét/đối soát trạng thái thật để **khôi phục độ đầy đủ** khi cần.
+All three return a **`WatchKey`**; you must iterate `pollEvents()` and call `reset()` after processing. For critical changes, use `WatchService` for **early detection** and use real-state scanning/reconciliation to **restore completeness** when needed.
 
-### Tài liệu còn hiệu lực
+### Current Official Documentation
 
-- [Oracle Java SE 17 — `WatchService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchService.html): `take`, `poll`, timed poll, `close`, giới hạn nền tảng.
-- [Oracle Java SE 17 — `WatchKey`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchKey.html): `pollEvents`, `reset`, `cancel`, `isValid`, trạng thái ready/signalled.
-- [Oracle Java SE 17 — `WatchEvent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchEvent.html): `kind`, `count`, `context` và đường dẫn tương đối.
+- [Oracle Java SE 17 — `WatchService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchService.html): `take`, `poll`, timed poll, `close`, platform limitations.
+- [Oracle Java SE 17 — `WatchKey`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchKey.html): `pollEvents`, `reset`, `cancel`, `isValid`, ready/signalled states.
+- [Oracle Java SE 17 — `WatchEvent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchEvent.html): `kind`, `count`, `context`, and relative paths.
 - [Oracle Java SE 17 — `StandardWatchEventKinds`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardWatchEventKinds.html): `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`, `OVERFLOW`.
-- [Oracle Java SE 17 — `Path.register`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html#register(java.nio.file.WatchService,java.nio.file.WatchEvent.Kind...)): cách đăng ký directory.
-- [Oracle Java SE 17 — `FileSystem.newWatchService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#newWatchService()): tạo watcher trên provider.
-- [Dev.java — Watching a Directory for Changes](https://dev.java/learn/api/io/java-io/file-system/watching/): hướng dẫn dùng WatchService trong Java hiện hành.
+- [Oracle Java SE 17 — `Path.register`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html#register(java.nio.file.WatchService,java.nio.file.WatchEvent.Kind...)): how to register a directory.
+- [Oracle Java SE 17 — `FileSystem.newWatchService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#newWatchService()): creating a watcher on a provider.
+- [Dev.java — Watching a Directory for Changes](https://dev.java/learn/api/io/java-io/file-system/watching/): guide to using `WatchService` in modern Java.

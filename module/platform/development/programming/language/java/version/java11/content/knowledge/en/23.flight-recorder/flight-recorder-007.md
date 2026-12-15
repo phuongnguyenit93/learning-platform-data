@@ -1,52 +1,52 @@
-# Duration, max age, max size và lưu dữ liệu trong Java Flight Recorder (JFR) — Java 11+
+# Duration, Max Age, Max Size, and Saving Data in Java Flight Recorder (JFR) — Java 11+
 
-## 1. Mục tiêu và ý nghĩa của việc giới hạn recording
+## 1. Objectives and Meaning of Bounding a Recording
 
-**Java Flight Recorder (JFR)** là hệ thống thu thập sự kiện chẩn đoán hiệu năng và hoạt động JVM, hỗ trợ profiler, điều tra CPU, GC, bộ nhớ, thread, exception và sự kiện ứng dụng. Từ **Java 11**, JFR được cung cấp trong OpenJDK theo **JEP 328**; API tiêu chuẩn nằm tại module `jdk.jfr`. Đây là công nghệ **vẫn được sử dụng trên các JDK hiện đại**.
+**Java Flight Recorder (JFR)** is a performance and JVM activity diagnostic event-collection system supporting profiling and investigation of CPU, GC, memory, threads, exceptions, and application events. Since **Java 11**, JFR has been available in OpenJDK under **JEP 328**; the standard API resides in module `jdk.jfr`. This technology **continues to be used in modern JDKs**.
 
-Một recording có thể phát sinh nhiều dữ liệu. Khi chạy dịch vụ dài ngày, ba cấu hình dễ bị nhầm với nhau:
+A recording can generate substantial data. For long-running services, three settings are easily confused:
 
-- **Duration (thời lượng):** recording **chạy trong bao lâu** rồi tự dừng?
-- **Max age (tuổi tối đa):** JFR **giữ lại dữ liệu đã thu trong bao lâu** trong *disk repository*?
-- **Max size (dung lượng tối đa):** JFR **giữ lại bao nhiêu byte dữ liệu** trong *disk repository*?
+- **Duration:** how long does the recording **run** before stopping automatically?
+- **Max age:** how far back in time does JFR **retain collected data** inside the *disk repository*?
+- **Max size:** how many bytes of data does JFR **retain** inside the *disk repository*?
 
-Đây là **ba trục độc lập**. Duration điều khiển **vòng đời thu thập**; max age và max size điều khiển **cửa sổ dữ liệu được giữ lại**. Việc **lưu file `.jfr`** lại là hoạt động khác, thông qua `dump(Path)`, `setDestination(Path)` hoặc công cụ `jcmd`.
+These are **three independent axes**. Duration controls the **collection lifecycle**; max age and max size control the **retained data window**. **Saving a `.jfr` file** is yet another action, performed via `dump(Path)`, `setDestination(Path)`, or `jcmd`.
 
-Ví dụ: một recording chạy **2 giờ** nhưng chỉ giữ dữ liệu **15 phút gần nhất** (max age) và **không quá khoảng 100 MiB theo cơ chế chunk** (max size). Nó không tự giữ đủ 2 giờ chỉ vì duration dài. Ngược lại, đặt max age = 1 giờ **không làm recording tự dừng sau 1 giờ**.
+For example: a recording can run for **2 hours** while retaining only the **most recent 15 minutes** (max age) and **no more than roughly 100 MiB via chunk rotation** (max size). It does not automatically keep all 2 hours just because duration is long. Conversely, setting max age = 1 hour **does not make the recording auto-stop after 1 hour**.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Cấu hình và đọc lại `setDuration`, `setMaxAge`, `setMaxSize` trên `jdk.jfr.Recording`.
-2. Hiểu việc JVM xóa những **chunk cũ** khi giới hạn giữ lại bị vượt.
-3. Phân biệt `setToDisk(true)` với lưu file đích; khi nào dữ liệu chỉ nằm trong memory buffer.
-4. Dùng `dump` để lấy **snapshot mà recording tiếp tục chạy**.
-5. Dùng `setDestination` và duration để tự tạo file khi recording kết thúc.
-6. Vận hành qua `jcmd JFR.start/JFR.dump/JFR.stop` và kiểm tra file bằng `jfr summary` hoặc `RecordingFile`.
-7. Tránh mất dữ liệu do giới hạn quá thấp, đường dẫn không ghi được, đóng recording sớm hoặc lưu dữ liệu nhạy cảm thiếu kiểm soát.
+1. Configure and inspect `setDuration`, `setMaxAge`, and `setMaxSize` on `jdk.jfr.Recording`.
+2. Understand how the JVM deletes older **chunks** when retention limits are exceeded.
+3. Distinguish `setToDisk(true)` from saving an output file, and when data stays solely in memory buffers.
+4. Use `dump` to take a **snapshot while the recording continues running**.
+5. Use `setDestination` and duration to automatically write a file when the recording finishes.
+6. Operate via `jcmd JFR.start/JFR.dump/JFR.stop` and inspect files using `jfr summary` or `RecordingFile`.
+7. Avoid data loss from overly tight limits, unwritable paths, premature recording close, or uncontrolled storage of sensitive data.
 
-## 2. Mô hình dữ liệu: buffer, repository và file xuất
+## 2. Data Model: Buffers, Repository, and Exported Files
 
-Một cách nhìn đơn giản:
+A simplified view:
 
 ```text
-Ứng dụng / JVM phát JFR events
+Application / JVM emits JFR events
             |
             v
      Thread / global buffers
             |
-            +-- setToDisk(false) --> giữ trong memory buffers
-            |                        (dung lượng hữu hạn)
+            +-- setToDisk(false) --> kept in memory buffers
+            |                        (bounded capacity)
             |
-            +-- setToDisk(true)  --> disk repository (tạm)
+            +-- setToDisk(true)  --> disk repository (temporary)
                                          |
                                          | maxAge/maxSize
                                          v
-                                giữ/xóa các chunk cũ
+                                retain/evict old chunks
                                          |
                        +-----------------+------------------+
                        |                                    |
                   dump(Path)                           stop + destination
-                  lấy snapshot                         xuất recording cuối
+                  take snapshot                        export final recording
                        |                                    |
                        v                                    v
                 snapshot.jfr                          final.jfr
@@ -55,17 +55,17 @@ Một cách nhìn đơn giản:
            jfr summary / RecordingFile
 ```
 
-**Disk repository** là kho tạm mà JFR sử dụng khi recording được cấu hình ghi ra đĩa. Nó **không đồng nghĩa** với file `.jfr` mà bạn chủ động lưu để phân tích hoặc chia sẻ.
+The **disk repository** is temporary storage used by JFR when a recording is configured to write to disk. It is **not the same** as the `.jfr` file you explicitly save for analysis or sharing.
 
-- **Repository chunks:** JVM quản lý vòng đời, có thể xóa dữ liệu cũ theo `maxAge`/`maxSize` và giải phóng khi recording bị đóng.
-- **File dump/final:** file người dùng yêu cầu ở một `Path` cụ thể, có thể giữ lại sau khi recording đóng. Nó cần quản lý retention, quyền truy cập và dung lượng ở **cấp vận hành hệ thống**.
-- **Memory-only recording:** dùng `setToDisk(false)`; phần dữ liệu giữ được phụ thuộc memory buffers và có thể mất sự kiện cũ nếu ghi quá nhiều trước khi dump.
+- **Repository chunks:** lifecycle managed by the JVM, which may purge old data per `maxAge`/`maxSize` and release them when the recording closes.
+- **Dump/final file:** file requested by the user at a specific `Path`, which persists after the recording closes. It requires retention, permissions, and storage management at the **system operations level**.
+- **Memory-only recording:** uses `setToDisk(false)`; retained data depends on memory buffers and older events can be lost if too much is written before dumping.
 
-**Lưu ý chính:** `maxSize` **không phải quota chính xác cho mọi file `.jfr` đã xuất**, và `maxAge` **không làm file dump cũ tự bị xóa** sau khoảng thời gian đó. Muốn dọn file đã xuất, cần chính sách bên ngoài JFR.
+**Key note:** `maxSize` **is not an exact quota across all exported `.jfr` files**, and `maxAge` **does not automatically delete old dump files** after that time. Cleaning up exported files requires policies outside JFR.
 
-## 3. Duration — thời gian thu thập, không phải tuổi dữ liệu
+## 3. Duration — Collection Runtime, Not Data Age
 
-API Java 11:
+Java 11 API:
 
 ```java
 import java.time.Duration;
@@ -75,41 +75,41 @@ Recording recording = new Recording();
 recording.setDuration(Duration.ofMinutes(10));
 ```
 
-Đây là **mảnh mã**; ứng dụng cần `start()`/`close()` phù hợp. `setDuration(Duration)` chỉ định **thời gian chạy recording sau khi bắt đầu**, rồi JFR tự dừng khi hết hạn. Dùng thời lượng dương hợp lý để thu thập sự kiện trong khoảng mong muốn.
+This is a **code fragment**; the application must call `start()`/`close()` properly. `setDuration(Duration)` specifies **how long the recording runs after starting**, after which JFR stops it automatically. Use a sensible positive duration to capture events over the desired window.
 
-Những điểm cần biết:
+Key points:
 
-- `getDuration()` trả `Duration` đã đặt; mặc định **`null`**, nghĩa là **không có thời lượng tự dừng**.
-- Đặt duration **trước `start()`** là cách cấu hình rõ ràng, dễ kiểm soát và tương thích.
-- Khi đến thời hạn, recording chuyển khỏi trạng thái `RUNNING`; nếu đã có `setDestination(path)`, JFR ghi file và **đóng recording** sau khi copy thành công.
-- Một khoảng thời gian chạy dài **không bảo đảm toàn bộ dữ liệu từ đầu** vẫn có trong file cuối, vì `maxAge`/`maxSize` có thể đã loại bỏ chunk cũ.
-- **`Thread.sleep(duration)` không thay thế `setDuration`:** sleep chỉ dừng một thread; nó không tự thiết lập chính sách vòng đời cho recording.
+- `getDuration()` returns the configured `Duration`; default is **`null`**, meaning **no auto-stop duration**.
+- Setting duration **before `start()`** is clear, predictable, and portable.
+- When the duration expires, the recording leaves `RUNNING`; if `setDestination(path)` is set, JFR writes the file and **closes the recording** after copying succeeds.
+- A long duration **does not guarantee all data from the start** remains in the final file, because `maxAge`/`maxSize` may have evicted older chunks.
+- **`Thread.sleep(duration)` does not replace `setDuration`:** sleep only pauses one thread; it does not configure the recording's lifecycle policy.
 
-### 3.1. Thời lượng và thời điểm bắt đầu
+### 3.1. Duration and Start Time
 
-`Recording.start()` bắt đầu ngay. Nếu cần khởi động sau một khoảng trễ:
+`Recording.start()` begins immediately. To start after a delay:
 
 ```java
 recording.scheduleStart(Duration.ofSeconds(5));
 ```
 
-Đây là mảnh mã; `scheduleStart` đặt trạng thái `DELAYED` và yêu cầu recording còn ở trạng thái `NEW`. **Delay** là thời gian chờ **trước khi bắt đầu**, **duration** là thời gian recording hoạt động. Không cộng nhầm hai con số khi ước lượng khoảng quan sát.
+This is a code fragment; `scheduleStart` sets the state to `DELAYED` and requires the recording to be in `NEW` state. **Delay** is the wait time **before starting**, whereas **duration** is how long the recording runs. Do not accidentally add the two numbers together when estimating the observation window.
 
-Nếu dùng CLI, định dạng thời lượng thường có hậu tố `s`, `m`, `h`, `d` tùy lệnh; API Java nhận `java.time.Duration` và không parse chuỗi `"10m"` trực tiếp.
+On the CLI, duration strings typically take suffixes `s`, `m`, `h`, `d` depending on the command; the Java API takes `java.time.Duration` and does not parse `"10m"` directly.
 
-### 3.2. Khi cần dừng thủ công
+### 3.2. Stopping Manually
 
 ```java
 try (Recording recording = new Recording()) {
     recording.start();
-    // Thực hiện công việc cần quan sát.
+    // Perform work to observe.
     recording.stop();
 }
 ```
 
-`stop()` chỉ hợp lệ khi recording đang chạy; recording đã dừng **không được start lại**. `close()` giải phóng dữ liệu/tài nguyên gắn với recording. Nếu muốn giữ dữ liệu để xuất file, cần `dump` hoặc cấu hình destination **trước khi dữ liệu bị giải phóng**.
+`stop()` is only valid while the recording is running; a stopped recording **cannot be restarted**. `close()` releases data/resources attached to the recording. To keep data as an exported file, `dump` or configure a destination **before the data is released**.
 
-## 4. Max age — tuổi tối đa của dữ liệu còn giữ
+## 4. Max Age — Maximum Age of Retained Data
 
 API:
 
@@ -117,35 +117,35 @@ API:
 recording.setMaxAge(Duration.ofMinutes(15));
 ```
 
-Khi ghi vào **disk repository**, JFR loại bỏ những dữ liệu/chunk cũ vượt quá giới hạn tuổi. Về khái niệm, tại thời điểm hiện tại, nó ưu tiên giữ **cửa sổ gần nhất** thay vì lưu mãi từ lúc bắt đầu.
+When writing to the **disk repository**, JFR discards older data/chunks exceeding the age limit. Conceptually, at any moment, it prioritizes keeping the **most recent window** rather than storing everything since startup.
 
-| Giá trị Java API | Nghĩa |
+| Java API Value | Meaning |
 | --- | --- |
-| `setMaxAge(Duration.ofMinutes(15))` | Giữ dữ liệu trong khoảng 15 phút gần đây, phụ thuộc ranh giới chunk và flush |
-| `setMaxAge(null)` | **Không giới hạn tuổi** theo maxAge |
-| `getMaxAge()` | Trả Duration hiện hành hoặc `null` |
+| `setMaxAge(Duration.ofMinutes(15))` | Keeps roughly the last 15 minutes of data, subject to chunk boundaries and flushes |
+| `setMaxAge(null)` | **No age limit** via maxAge |
+| `getMaxAge()` | Returns current Duration or `null` |
 
-**Không tính retention chính xác từng millisecond.** JFR ghi dữ liệu theo **chunk**, flush định kỳ và xóa/giữ chunk dựa trên cơ chế nội bộ. Một sự kiện sát ranh giới có thể bị giữ hoặc bị loại theo mốc chunk, không phải lời hứa “mọi sự kiện mới hơn 15 phút đều luôn được giữ, mọi sự kiện cũ hơn đều bị cắt chính xác”.
+**Do not expect millisecond-exact retention.** JFR writes data in **chunks**, flushes periodically, and evicts/retains chunks using internal rules. An event near a boundary may be kept or dropped based on chunk timestamps, not a promise that "every event newer than 15 minutes is guaranteed kept and every older event is cut off exactly."
 
-### 4.1. Max age không làm recording tự dừng
+### 4.1. Max Age Does Not Auto-Stop the Recording
 
 ```java
 recording.setDuration(Duration.ofHours(2));
 recording.setMaxAge(Duration.ofMinutes(10));
 ```
 
-Đây là mảnh mã cấu hình. Recording vẫn có kế hoạch chạy **2 giờ**, nhưng lúc dump ở cuối, tập dữ liệu có thể chỉ gồm **khoảng 10 phút gần nhất** (hoặc ít hơn nếu max size loại thêm chunk).
+This is a configuration fragment. The recording is still scheduled to run for **2 hours**, yet when dumped at the end, the dataset may contain only **roughly the last 10 minutes** (or even less if max size evicts more chunks).
 
-Nếu cần bản ghi **đủ hai giờ**, đừng đặt max age thấp hơn cửa sổ cần giữ. Nếu cần xem **last 10 minutes liên tục** khi chẩn đoán dịch vụ, max age có ích để hạn chế repository.
+If you need a **full two-hour** recording, do not set max age shorter than the required window. If you want a **continuous last 10 minutes** for service diagnostics, max age helps bound the repository.
 
-### 4.2. Giá trị sai và kỳ vọng sai
+### 4.2. Invalid Values and Wrong Expectations
 
-- `setMaxAge(Duration.ofSeconds(-1))` không hợp lệ; API ném `IllegalArgumentException`.
-- `null` là cách thể hiện không giới hạn tuổi theo Java API; không tự suy ra `Duration.ZERO` luôn có ý nghĩa “tắt giới hạn” cho mọi API/công cụ.
-- `maxAge` chủ yếu kiểm soát **disk repository retention**; với `setToDisk(false)`, không nên lấy max age làm cơ chế bảo đảm dữ liệu còn nằm trong bộ nhớ.
-- Nếu cần dữ liệu cũ hơn max age đã bị loại, không thể “tăng max age sau đó” để khôi phục sự kiện đã mất.
+- `setMaxAge(Duration.ofSeconds(-1))` is invalid; the API throws `IllegalArgumentException`.
+- `null` represents no age limit in the Java API; do not assume `Duration.ZERO` means "disable limit" across every API/tool.
+- `maxAge` primarily controls **disk repository retention**; with `setToDisk(false)`, do not rely on max age to guarantee data remains in memory.
+- Once data older than max age has been evicted, you cannot "raise max age afterward" to recover lost events.
 
-## 5. Max size — giới hạn lượng dữ liệu giữ trong repository
+## 5. Max Size — Limiting Data Retained in the Repository
 
 API:
 
@@ -153,137 +153,137 @@ API:
 recording.setMaxSize(64L * 1024 * 1024);
 ```
 
-`maxSize` có đơn vị **byte** trong Java API. Ví dụ trên là **64 MiB = 67.108.864 byte**. Khi repository vượt giới hạn, JVM **bỏ các chunk cũ** để nhường chỗ cho dữ liệu mới. Nó **không** tự dừng recording.
+`maxSize` is specified in **bytes** in the Java API. The example above is **64 MiB = 67,108,864 bytes**. When the repository exceeds the limit, the JVM **discards older chunks** to make room for new data. It **does not** stop the recording.
 
-| Giá trị Java API | Nghĩa |
+| Java API Value | Meaning |
 | --- | --- |
-| `setMaxSize(64L * 1024 * 1024)` | Mục tiêu giữ tối đa khoảng 64 MiB theo chunk retention |
-| `setMaxSize(0)` | **Không giới hạn dung lượng** theo maxSize |
-| `getMaxSize()` | Trả giá trị byte đã cấu hình; `0` là không giới hạn |
+| `setMaxSize(64L * 1024 * 1024)` | Target keeping at most ~64 MiB via chunk retention |
+| `setMaxSize(0)` | **No size limit** via maxSize |
+| `getMaxSize()` | Returns configured bytes; `0` means unlimited |
 
-Những điều cần nhớ:
+Things to remember:
 
-1. **Đây không phải giới hạn cứng byte-by-byte.** JFR lưu trong chunk; một chunk đang được tạo hoặc kích thước chunk tối thiểu có thể khiến mức sử dụng tạm thời vượt mức đặt. Không sử dụng `maxSize` làm quota đĩa duy nhất của máy chủ.
-2. **Không phải kích thước file dump:** file đích có headers, metadata và tập chunk tùy thời điểm snapshot. Một số thao tác dump có thể tạo kích thước khác với `getSize()` của repository. Không lấy `maxSize=64M` làm lời hứa file luôn `<=64M`.
-3. **Không phải RAM limit:** cấu hình memory buffers là nhóm tham số khác, ví dụ `-XX:FlightRecorderOptions=memorysize=...`; `setMaxSize` không giới hạn chính xác RAM mà JFR sử dụng.
-4. **Không phải số lượng event:** kích thước event phụ thuộc cấu hình JFR, sampling, stack trace, payload và metadata.
-5. **Có thể mất dữ liệu cũ:** nếu tốc độ thu thập cao, max size có thể khiến retention thực tế ngắn hơn max age.
+1. **This is not a strict byte-by-byte cap.** JFR stores data in chunks; an active chunk or minimum chunk size can allow usage to temporarily exceed the configured value. Never use `maxSize` as the host's sole disk quota.
+2. **Not the dump file size:** an output file includes headers, metadata, and the chunk set at snapshot time. A dump may have a size different from `getSize()` of the repository. Do not treat `maxSize=64M` as a promise that files are always `<=64M`.
+3. **Not a RAM limit:** memory buffers are configured via separate parameters such as `-XX:FlightRecorderOptions=memorysize=...`; `setMaxSize` does not precisely cap RAM used by JFR.
+4. **Not an event count:** event size varies with JFR settings, sampling, stack traces, payloads, and metadata.
+5. **Older data can be lost:** if collection rate is high, max size can shrink actual retention well below max age.
 
-Javadoc nêu rõ `setMaxSize` nhận giá trị âm là không hợp lệ và ném `IllegalArgumentException`. Đặt `0` là không giới hạn size; nếu `maxAge=null` đồng thời, recording ghi disk có thể **tăng kích thước repository không giới hạn theo hai tham số này** cho đến khi gặp các ràng buộc khác. Dịch vụ chạy lâu cần cân nhắc giới hạn phù hợp và giám sát dung lượng đĩa.
+The Javadoc states `setMaxSize` rejects negative values with `IllegalArgumentException`. Setting `0` removes the size limit; if `maxAge=null` at the same time, a disk recording can **grow its repository unbounded by either parameter** until hitting external constraints. Long-running services need sensible bounds and disk space monitoring.
 
-### 5.1. Khi cả max age và max size cùng được đặt
+### 5.1. When Both Max Age and Max Size Are Set
 
 ```java
 recording.setMaxAge(Duration.ofMinutes(10));
 recording.setMaxSize(64L * 1024 * 1024);
 ```
 
-JFR phải tuân thủ **cả hai** hạn mức retention; nếu một trong hai buộc loại bỏ chunk cũ, tập dữ liệu giữ lại có thể nhỏ hơn giới hạn kia. Có thể hiểu thực dụng:
+JFR enforces **both** retention limits; if either forces eviction of old chunks, retained data can be smaller than the other limit allows. Practically speaking:
 
 ```text
-Dữ liệu được giữ ~= phần mới nhất
-                    thỏa cửa sổ maxAge
-                    VÀ giới hạn maxSize (theo chunk)
+Retained data ~= newest portion
+                 satisfying maxAge window
+                 AND maxSize limit (per chunk)
 ```
 
-Ví dụ: phát sinh 100 MiB mỗi phút, max size 64 MiB sẽ làm cửa sổ dữ liệu thực ngắn hơn rất nhiều so với max age 10 phút. Ngược lại, hệ thống rất ít event có thể chỉ dùng 2 MiB dù max size 64 MiB.
+For example: generating 100 MiB per minute with max size 64 MiB makes the effective data window much shorter than a 10-minute max age. Conversely, a quiet system with few events might use only 2 MiB despite a 64 MiB max size.
 
-**Không thể xác nhận retention thực tế chỉ bằng hai giá trị cấu hình**; phải quan sát kích thước và timestamp của dữ liệu xuất ra.
+**You cannot confirm actual retention solely from the two configuration values**; inspect the sizes and timestamps of exported data.
 
-## 6. Disk hay memory: setToDisk quyết định gì?
+## 6. Disk vs. Memory: What Does `setToDisk` Control?
 
-`Recording.setToDisk(boolean)` kiểm soát JFR có **liên tục flush dữ liệu vào disk repository** hay chỉ dựa vào memory buffers:
+`Recording.setToDisk(boolean)` controls whether JFR **continuously flushes data to the disk repository** or relies solely on memory buffers:
 
 ```java
-recording.setToDisk(true);   // Ghi dữ liệu vào disk repository.
+recording.setToDisk(true);   // Write data to disk repository.
 ```
 
-Đối với Java API `new Recording()`, `isToDisk()` **mặc định trả `true`** nếu chưa cấu hình. Tuy nhiên, **đừng suy diễn mọi entry point JFR đều có cùng default**: các cờ JVM và lệnh `jcmd` có thể có giá trị mặc định/điều kiện khác nhau theo công cụ và bản JDK. Với chương trình yêu cầu retention bằng max age/size, hãy **đặt rõ `setToDisk(true)`**.
+In the Java API `new Recording()`, `isToDisk()` **defaults to `true`** if unset. However, **do not assume every JFR entry point shares the same default**: JVM flags and `jcmd` commands may have different defaults or conditions depending on tool and JDK version. When a program relies on max age/size retention, **set `setToDisk(true)` explicitly**.
 
-### 6.1. Chế độ disk=true
+### 6.1. `disk=true` Mode
 
-- Event được buffer trong memory rồi flush ra **disk repository tạm**.
-- `maxAge`/`maxSize` điều khiển retention của dữ liệu trên disk repository.
-- `Recording.getSize()` trả kích thước hiện tại trong repository, đo bằng byte, được cập nhật khi buffer được flush.
-- `dump(path)` tạo file snapshot từ dữ liệu recording đang còn.
-- Sau `stop()`, recording disk-based chưa đóng vẫn có thể dump dữ liệu; `close()` giải phóng dữ liệu tạm.
+- Events are buffered in memory and flushed to the **temporary disk repository**.
+- `maxAge`/`maxSize` control retention of data in the disk repository.
+- `Recording.getSize()` returns the current size in the repository in bytes, updated as buffers flush.
+- `dump(path)` creates a snapshot file from remaining recording data.
+- After `stop()`, a non-closed disk-based recording can still be dumped; `close()` frees temporary data.
 
-### 6.2. Chế độ disk=false
+### 6.2. `disk=false` Mode
 
 ```java
-recording.setToDisk(false); // Chỉ giữ những gì memory buffers còn chứa.
+recording.setToDisk(false); // Keep only what memory buffers still hold.
 ```
 
-- Không có retention dài hạn trong disk repository; dữ liệu bị giới hạn bởi **bộ đệm trong memory**.
-- `getSize()` **trả `0`** theo Java 11 Javadoc, ngay cả khi đã có event trong buffer; đó không phải phép đo “số byte event đã thu”.
-- `maxAge`/`maxSize` **không kiểm soát memory buffer** theo cách chúng kiểm soát disk repository.
-- Có thể yêu cầu `dump(path)` khi recording **đang chạy** để lấy dữ liệu hiện có, nhưng không bảo đảm tất cả sự kiện kể từ đầu còn tồn tại.
-- Đừng giả định recording memory-only đã dừng vẫn có dữ liệu để dump theo mọi phiên bản. Để giữ đủ lịch sử hoặc dump sau stop, dùng `disk=true` hoặc xuất dữ liệu đúng lúc khi vẫn đang chạy.
+- No long-term retention in a disk repository; data is limited by **in-memory buffers**.
+- `getSize()` **returns `0`** per the Java 11 Javadoc, even when events are in buffers; it is not a count of "bytes of events collected."
+- `maxAge`/`maxSize` **do not manage memory buffers** the way they manage the disk repository.
+- You can call `dump(path)` while the recording is **running** to capture current data, with no guarantee every event since startup remains.
+- Do not assume a stopped memory-only recording still retains data to dump across all versions. To keep full history or dump after stopping, use `disk=true` or export while running.
 
-**Lựa chọn thực tế:** cần “rolling history” cho dịch vụ dài hạn thì thường chọn `disk=true` với retention phù hợp. Cần snapshot ngắn và rất ít disk I/O có thể xem xét memory-only, nhưng phải hiểu rủi ro mất event và giới hạn bộ đệm.
+**Practical choice:** when you need "rolling history" for a long-running service, choose `disk=true` with appropriate retention. For short snapshots with minimal disk I/O, memory-only can be considered while accepting event loss risk and buffer limits.
 
-## 7. Lưu file: dump, stop, destination và close khác nhau thế nào?
+## 7. Saving Files: How `dump`, `stop`, `destination`, and `close` Differ
 
-### 7.1. dump(Path) — xuất snapshot, không dừng recording
+### 7.1. `dump(Path)` — Export Snapshot, Do Not Stop Recording
 
 ```java
 Path snapshot = Path.of("snapshot.jfr");
 recording.dump(snapshot);
 ```
 
-`dump(Path)` ghi dữ liệu hiện có ra một file `.jfr`. Với recording đang chạy và có dữ liệu, **dump không có nghĩa stop**. Có thể tiếp tục thu event sau đó và dump một snapshot khác.
+`dump(Path)` writes currently retained data to a `.jfr` file. For a running recording with data, **dump does not mean stop**. You can continue collecting events afterward and dump another snapshot later.
 
-Nếu file đích không ghi được, disk đầy, không có quyền hoặc trạng thái recording không phù hợp, lệnh có thể thất bại (`IOException`, `SecurityException` hoặc lỗi trạng thái theo API). Phải kiểm tra thông báo lỗi và không coi đường dẫn file là đã được lưu chỉ vì đã khởi tạo Path.
+If the target file is unwritable, disk is full, permissions are missing, or recording state is invalid, the call fails (`IOException`, `SecurityException`, or state exception per API). Handle errors properly and never assume a file was saved just because a `Path` was constructed.
 
-### 7.2. stop() — ngừng thu; chưa chắc đã có file đích
+### 7.2. `stop()` — End Collection; Does Not Guarantee an Output File
 
 ```java
 recording.stop();
 ```
 
-`stop()` chấm dứt recording đang chạy. **Nếu chưa set destination**, recording có thể ở `STOPPED` và dữ liệu disk repository vẫn có thể được dump trước khi gọi `close()`. **Nếu đã set destination**, `stop()` sẽ ghi dữ liệu đến file đích rồi **tự đóng recording** sau khi copy thành công.
+`stop()` terminates a running recording. **If no destination was set**, the recording enters `STOPPED` and disk repository data can still be dumped before `close()`. **If a destination was set**, `stop()` writes data to the destination file and **automatically closes the recording** once copying succeeds.
 
-Đừng cho rằng `stop()` đơn thuần luôn tạo `recording.jfr` trong thư mục hiện hành — cần cấu hình `setDestination`, `dump` hoặc công cụ CLI thích hợp.
+Do not assume `stop()` alone always creates `recording.jfr` in the current directory—configure `setDestination`, call `dump`, or use the right CLI options.
 
-### 7.3. setDestination(Path) — xuất tự động khi stop
+### 7.3. `setDestination(Path)` — Auto-Export on Stop
 
 ```java
 Path finalFile = Path.of("final.jfr");
 recording.setDestination(finalFile);
 ```
 
-Phương thức này thiết lập **đường dẫn ghi file khi recording dừng**, không đồng nghĩa với việc event ngay lập tức được ghi liên tục vào file `final.jfr` trong lúc recording chạy. JFR vẫn quản lý repository/buffers theo cơ chế riêng.
+This method sets the **file path to write when the recording stops**; it does not stream events continuously into `final.jfr` while the recording is running. JFR still manages its internal repository and buffers separately.
 
-Nếu destination được set, sau khi copy thành công recording **chuyển tới CLOSED**, vì vậy **không** tiếp tục gọi `dump` trên đối tượng đã CLOSED với kỳ vọng đọc lại dữ liệu tạm. File đã xuất nằm ở Path và có thể phân tích độc lập.
+If a destination is set, after copying succeeds the recording **transitions to `CLOSED`**, so **do not** call `dump` afterward on the `CLOSED` object expecting to read temporary data again. The exported file sits at `Path` and can be analyzed independently.
 
-`setDestination(null)` có nghĩa không tự dump khi stop. Nếu dùng relative path như `final.jfr`, vị trí thực phụ thuộc **working directory** của process. Đối với dịch vụ thực, nên dùng **đường dẫn tuyệt đối đã kiểm tra quyền**, không ghi bừa vào thư mục nguồn hoặc thư mục public.
+`setDestination(null)` disables auto-dump on stop. With a relative path like `final.jfr`, the actual location depends on the process's **working directory**. For production services, use an **explicit permission-checked absolute path**, never writing carelessly into source or public directories.
 
-### 7.4. close() — giải phóng dữ liệu/tài nguyên
+### 7.4. `close()` — Release Data and Resources
 
-`Recording` triển khai `AutoCloseable`, vì vậy:
+`Recording` implements `AutoCloseable`, so:
 
 ```java
 try (Recording recording = new Recording()) {
     recording.start();
-    // Dump/stop theo đúng chiến lược lưu.
-} // recording.close() tự chạy.
+    // Dump/stop according to your saving strategy.
+} // recording.close() runs automatically.
 ```
 
-`close()` giải phóng dữ liệu gắn với recording. Nếu muốn giữ file, **dump hoặc đặt destination trước khi close**. **Không dựa vào close() để tự ghi file nếu chưa cấu hình**. File `.jfr` đã được lưu thành công không bị xóa chỉ vì đối tượng `Recording` được đóng.
+`close()` releases data attached to the recording. To keep a file, **dump or set a destination before closing**. **Do not rely on `close()` to write a file automatically if none was configured.** An already-saved `.jfr` file is not deleted merely because the `Recording` object closes.
 
-### 7.5. setDumpOnExit(boolean)
+### 7.5. `setDumpOnExit(boolean)`
 
 ```java
 recording.setDumpOnExit(true);
 ```
 
-Đây là lựa chọn yêu cầu dump khi JVM kết thúc theo cơ chế JFR. Nó hữu ích cho một số tác vụ chẩn đoán dài hạn, nhưng **không thay thế backup/retention của file**, và không được bảo đảm với mọi kiểu crash, mất điện hoặc kill cưỡng bức.
+This option asks JFR to dump when the JVM exits via JFR's shutdown mechanism. It helps for some long-running diagnostics, but **does not replace file backup/retention** and is not guaranteed on crashes, power loss, or forced kills.
 
-Nếu muốn file đích xác định, cần kiểm tra kết hợp `setDestination`, quyền ghi và cách JVM dừng. Tránh dựa vào event shutdown trong hệ thống có yêu cầu giữ dữ liệu bắt buộc; dùng periodic snapshots hoặc hệ thống thu thập ngoài process.
+To get a predictable output file, verify the combination of `setDestination`, write permissions, and how the JVM exits. Avoid relying on shutdown hooks when data retention is mandatory; use periodic snapshots or an out-of-process collector.
 
-## 8. Java API: cấu hình hợp lý trong một recording
+## 8. Java API: Reasonable Configuration in a Recording
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```java
 import java.nio.file.Path;
@@ -302,16 +302,16 @@ try (Recording recording =
     recording.setDestination(Path.of("service-sample.jfr"));
 
     recording.start();
-    // Công việc của ứng dụng chạy ở đây.
-    // Nếu không tự stop, recording có thể tự dừng theo duration.
+    // Application work runs here.
+    // If not manually stopped, the recording can auto-stop at duration.
 }
 ```
 
-**Đây là mảnh mã minh họa, không phải chương trình hoàn chỉnh để chạy nguyên xi.** Lưu ý: khi `try-with-resources` kết thúc, `close()` chạy. Nếu công việc ở trong block kết thúc **sớm hơn 3 phút**, recording **bị đóng sớm**, chứ không được bảo đảm sẽ tự chạy đủ 3 phút. Muốn chờ duration hoàn tất, phải giữ vòng đời đối tượng và process đủ lâu hoặc chủ động `stop` khi đã thu đủ dữ liệu. Chương trình ở mục 10 kiểm thử đúng nhánh tự dừng.
+**This is an illustrative snippet, not a complete runnable program.** Note: when `try-with-resources` exits, `close()` runs. If the work inside the block finishes **sooner than 3 minutes**, the recording **closes early** rather than staying open for 3 minutes. To wait for the full duration, keep the recording object and process alive long enough or call `stop` once enough data is collected. The program in Section 10 tests the auto-stop path directly.
 
-`Configuration.getConfiguration("default")` tải cấu hình sự kiện JFR mặc định của JDK. Nếu muốn nhiều event hoặc profile khác, có thể dùng `Configuration.getConfiguration("profile")` nếu JDK cung cấp cấu hình đó và chấp nhận overhead cao hơn. **Duration/age/size không tự bật những loại event chưa được enable.**
+`Configuration.getConfiguration("default")` loads the JDK's default JFR event configuration. For richer events or a different profile, use `Configuration.getConfiguration("profile")` if available in your JDK and its higher overhead is acceptable. **Duration/age/size do not automatically enable disabled event types.**
 
-### 8.1. Kiểm tra giá trị cấu hình bằng getter
+### 8.1. Inspecting Configuration via Getters
 
 ```java
 Duration duration = recording.getDuration();
@@ -322,65 +322,65 @@ Path destination = recording.getDestination();
 long repositoryBytes = recording.getSize();
 ```
 
-Các getter có ý nghĩa khác nhau:
+Each getter has a distinct meaning:
 
-- `getDuration()` / `getMaxAge()` có thể là `null` khi không giới hạn.
-- `getMaxSize() == 0` nghĩa là không giới hạn size.
-- `isToDisk()` kiểm tra đường lưu trữ đang chọn.
-- `getDestination()` có thể `null` khi không đặt file xuất.
-- `getSize()` là **kích thước hiện tại trong disk repository**, cập nhật khi buffer được flush; không phải kích thước tệp đích và không đo RAM của JFR.
+- `getDuration()` / `getMaxAge()` may return `null` when unlimited.
+- `getMaxSize() == 0` means no size limit.
+- `isToDisk()` checks the chosen storage mode.
+- `getDestination()` may return `null` if no export file is set.
+- `getSize()` is the **current size in the disk repository**, updated when buffers flush; it is not the output file size and does not measure JFR's RAM usage.
 
-Dùng getter để xác minh **cấu hình**, nhưng vẫn phải kiểm tra file và event thật để biết recording chứa gì.
+Use getters to verify **configuration**, but still inspect the actual file and events to confirm what the recording captured.
 
-## 9. Điều khiển JFR qua công cụ JDK: java, jcmd, jfr
+## 9. Controlling JFR via JDK Tools: `java`, `jcmd`, `jfr`
 
-Các lệnh sau là **mẫu sử dụng dành cho JVM mà bạn có quyền quản trị**. Tên PID, đường dẫn và thời gian là minh họa. Các lệnh trên Windows và Linux có thể khác về dấu phân cách đường dẫn; `jcmd`/`jfr` phải thuộc JDK tương thích với process.
+The following commands are **usage templates for JVMs you have permission to administer**. PIDs, paths, and durations are illustrative. Path separators differ between Windows and Linux; `jcmd`/`jfr` must come from a JDK compatible with the target process.
 
-### 9.1. Khởi động JFR ngay khi chạy JVM
+### 9.1. Starting JFR at JVM Launch
 
-Tham số JVM `-XX:StartFlightRecording` có trong Java 11:
+The `-XX:StartFlightRecording` JVM option exists in Java 11:
 
 ```bash
 java -XX:StartFlightRecording=name=service,disk=true,duration=60s,maxage=30s,maxsize=64m,filename=service.jfr -cp . MyApplication
 ```
 
-Đây là **mẫu lệnh**, `MyApplication` là tên class **do ứng dụng cung cấp**, không phải class mẫu có sẵn trong README. Theo tài liệu Java 11:
+This is a **command template**; `MyApplication` is a class **supplied by your application**, not a sample class bundled here. Per Java 11 documentation:
 
-- `duration=60s`: recording dự kiến chạy 60 giây.
-- `maxage=30s`: chỉ giữ cửa sổ dữ liệu gần nhất trong repository.
-- `maxsize=64m`: giới hạn retention theo đơn vị mà launcher chấp nhận, **không phải quota chính xác của file cuối**.
-- `disk=true`: bật lưu repository disk để giới hạn age/size có ý nghĩa.
-- `filename=service.jfr`: vị trí xuất khi recording kết thúc.
+- `duration=60s`: recording is scheduled to run for 60 seconds.
+- `maxage=30s`: retains only the most recent data window in the repository.
+- `maxsize=64m`: retention cap in units accepted by the launcher, **not an exact final file size quota**.
+- `disk=true`: enables the disk repository so age/size limits take effect.
+- `filename=service.jfr`: output path when the recording finishes.
 
-**Đừng dùng duration ngắn hơn 60 giây mà kỳ vọng thu đủ nhiều sự kiện hiếm gặp;** chọn độ dài dựa trên mục đích. **Đừng ngầm hiểu `maxage=30s` vẫn có đầy đủ 60 giây dữ liệu**: nó có thể giữ một phần cuối.
+**Do not set duration shorter than 60 seconds and expect to catch rare events;** pick a duration fitting your goal. **Do not assume `maxage=30s` still keeps all 60 seconds of data**: it may retain only the trailing window.
 
-Tùy công cụ khởi động, mặc định `disk` có thể khác. Ví dụ tài liệu `java` của Java 11 liệt kê `disk=false` là mặc định cho `-XX:StartFlightRecording`, trong khi Java API `Recording.isToDisk()` mặc định `true`. Vì vậy nên **khai báo `disk=true` minh bạch** khi cần retention trên disk.
+Depending on the entry point, the `disk` default can differ. For example, Java 11 `java` documentation lists `disk=false` as the default for `-XX:StartFlightRecording`, whereas the Java API `Recording.isToDisk()` defaults to `true`. Therefore **specify `disk=true` explicitly** when disk retention is needed.
 
-### 9.2. Start/dump/stop trên JVM đang chạy bằng jcmd
+### 9.2. Start/Dump/Stop on a Running JVM with `jcmd`
 
-Khi biết PID của JVM ứng dụng, có thể tạo recording:
+Once you know the application JVM's PID, you can create a recording:
 
 ```bash
 jcmd <PID> JFR.start name=rolling settings=default disk=true maxage=10m maxsize=64m
 ```
 
-Trong dòng lệnh mẫu, thay `<PID>` bằng PID thực tế; `<PID>` là placeholder **trong tài liệu CLI**, không phải cú pháp gõ nguyên dấu ngoặc nhọn hay redirect shell.
+In this template, replace `<PID>` with the real PID; `<PID>` is a **CLI documentation placeholder**, not literal angle-bracket syntax or shell redirection.
 
-Sau đó lấy snapshot **mà recording vẫn chạy**:
+Then take a snapshot **while the recording keeps running**:
 
 ```bash
 jcmd <PID> JFR.dump name=rolling filename=rolling-snapshot.jfr
 ```
 
-Cuối cùng dừng recording khi không cần thu tiếp:
+Finally, stop the recording when collection is no longer needed:
 
 ```bash
 jcmd <PID> JFR.stop name=rolling
 ```
 
-**JFR.dump và JFR.stop là hai hành động khác nhau**. Dump để phân tích snapshot **không tự thay thế stop**; stop ngừng tạo dữ liệu mới và giải phóng theo vòng đời recording. Nếu cần file sau stop, hãy đặt filename/destination theo tham số công cụ hoặc dump **trước khi** stop, không dựa vào giả định “stop sẽ tự tạo file”.
+**`JFR.dump` and `JFR.stop` are two distinct actions.** Dumping a snapshot for analysis **does not replace stopping**; stopping ends new data capture and cleans up per recording lifecycle. If you need a file on stop, pass `filename`/destination per tool parameters or dump **before** stopping rather than assuming "stop creates a file automatically."
 
-`jcmd` hỗ trợ các lệnh `JFR.check`, `JFR.start`, `JFR.dump`, `JFR.stop` trên JDK có JFR. Đầu ra cụ thể/đơn vị được chấp nhận có thể khác giữa các dòng JDK; với process đang chạy, xem:
+`jcmd` supports `JFR.check`, `JFR.start`, `JFR.dump`, and `JFR.stop` on JFR-enabled JDKs. Exact output and accepted suffixes can differ across JDK lines; for a running process, check:
 
 ```bash
 jcmd <PID> help JFR.start
@@ -388,44 +388,44 @@ jcmd <PID> help JFR.dump
 jcmd <PID> JFR.check
 ```
 
-Việc attach `jcmd` có thể bị ngăn bởi quyền OS/container, attach mechanism hoặc process policy; không xem đó là bằng chứng Java code recording bị lỗi.
+`jcmd` attach may be blocked by OS/container permissions, attach mechanisms, or process policies; do not mistake that for a bug in your Java recording code.
 
-### 9.3. Đọc file .jfr bằng jfr command
+### 9.3. Reading `.jfr` Files with the `jfr` Command
 
-Sau khi đã có file:
+Once you have the file:
 
 ```bash
 jfr summary rolling-snapshot.jfr
 jfr print --events demo.RetentionEvent rolling-snapshot.jfr
 ```
 
-`jfr summary` xem thông tin và thống kê số sự kiện; `jfr print` in sự kiện đã chọn. Tên `demo.RetentionEvent` chỉ có trong chương trình demo ở mục 10; với recording ứng dụng thực, hãy chọn tên event hiện có trong file hoặc xem summary trước.
+`jfr summary` displays file info and event count statistics; `jfr print` prints selected events. The name `demo.RetentionEvent` exists only in the demo program in Section 10; for real application recordings, pick an event name present in the file or check `summary` first.
 
-Không đưa toàn bộ output `jfr print` chứa path, thread name, stack trace hoặc thông tin vận hành nhạy cảm lên log công khai.
+Do not send raw `jfr print` output containing paths, thread names, stack traces, or sensitive operational details to public logs.
 
-## 10. Chương trình Java 11 chạy thật: duration, maxAge, maxSize và xuất file
+## 10. Real Runnable Java 11 Program: `duration`, `maxAge`, `maxSize`, and File Export
 
-Chương trình dưới đây **biên dịch bằng `javac --release 11`**, không cần thư viện ngoài. Nó tạo một **JFR custom event** để việc kiểm tra không phụ thuộc vào khả năng JVM tình cờ phát GC, JIT hay CPU sampling event.
+The program below **compiles with `javac --release 11`** and needs no external libraries. It defines a **JFR custom event** so verification does not depend on whether the JVM happens to emit GC, JIT, or CPU sampling events.
 
-Chương trình thực hiện hai ca:
+The program tests two cases:
 
-**Ca 1 — Manual snapshot và stop:**
+**Case 1 — Manual snapshot and stop:**
 
-- Tạo `Recording`, chọn `disk=true`, `maxAge=10s`, `maxSize=32 MiB`.
-- Enable event `demo.RetentionEvent`, phát **3 events**.
-- `dump(snapshot.jfr)` khi recording vẫn đang chạy.
-- Kiểm tra `RecordingState.RUNNING` ngay sau dump.
-- `stop()` rồi `dump(stopped.jfr)` khi dữ liệu disk repository vẫn còn.
-- Đọc cả file và kiểm tra đúng **3 custom events**.
+- Create a `Recording` with `disk=true`, `maxAge=10s`, `maxSize=32 MiB`.
+- Enable `demo.RetentionEvent` and emit **3 events**.
+- `dump(snapshot.jfr)` while the recording is still running.
+- Verify `RecordingState.RUNNING` immediately after `dump`.
+- `stop()` then `dump(stopped.jfr)` while disk repository data is still available.
+- Read both files and verify exactly **3 custom events**.
 
-**Ca 2 — Duration và destination:**
+**Case 2 — Duration and destination:**
 
-- Tạo recording mới với `duration=2s` và `setDestination(automatic.jfr)`.
-- Phát **1 custom event** khi recording đang chạy.
-- Chờ có giới hạn để recording tự kết thúc, chuyển sang `CLOSED` do destination đã được xuất.
-- Kiểm tra file có dữ liệu và đúng **1 event**.
+- Create a new recording with `duration=2s` and `setDestination(automatic.jfr)`.
+- Emit **1 custom event** while the recording is running.
+- Wait with a bounded deadline for the recording to finish automatically and transition to `CLOSED` once the destination is written.
+- Verify the file is non-empty and contains exactly **1 event**.
 
-Lưu file **`JfrRetentionDemo.java`**:
+Save **`JfrRetentionDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -549,16 +549,16 @@ public class JfrRetentionDemo {
 }
 ```
 
-**Biên dịch và chạy bằng JDK 11 trở lên:**
+**Compile and run on JDK 11 or later:**
 
 ```bash
 javac --release 11 JfrRetentionDemo.java
 java JfrRetentionDemo .
 ```
 
-Dấu `.` cuối là **thư mục đầu ra hiện tại**. Chạy trong một thư mục test mới và có quyền ghi; chương trình sẽ tạo ba file `snapshot.jfr`, `stopped.jfr` và `automatic.jfr` ở đó. Không chạy trực tiếp trong repository nguồn nếu không muốn thêm file tạm; hãy xóa chúng khi đã kiểm chứng. Nếu JVM không cung cấp module `jdk.jfr` hoặc bị cấu hình chặn JFR, cần dùng một JDK có hỗ trợ JFR.
+The trailing `.` is the **current output directory**. Run in a fresh writable test directory; the program creates `snapshot.jfr`, `stopped.jfr`, and `automatic.jfr` there. Avoid running directly inside a source repository if you do not want temporary files added; delete them after verification. If the JVM omits the `jdk.jfr` module or blocks JFR, use a JDK with JFR support.
 
-**Đầu ra đã kiểm chứng bằng biên dịch/chạy thực tế:**
+**Output verified by actual compilation and execution:**
 
 ```text
 disk mode = true
@@ -573,29 +573,29 @@ destination event count = 1
 ALL CHECKS PASSED
 ```
 
-### 10.1. Giải thích các kiểm tra
+### 10.1. Explanation of Checks
 
-- `disk mode = true`: `setToDisk(true)` có hiệu lực theo `isToDisk()`.
-- `retention limits = true`: `getMaxAge() == 10s` và `getMaxSize() == 32 MiB` sau cấu hình. **Đây chỉ là kiểm tra cấu hình**, không tuyên bố đã đẩy repository quá giới hạn.
-- `snapshot saved = true`: `Files.size(snapshot) > 0` và `RecordingFile` đọc được event trong file snapshot.
-- `snapshot event count = 3`: đúng ba lần `RetentionEvent.commit()` xuất hiện trong snapshot, được lọc theo event type name.
-- `dump keeps recording running = true`: ngay sau `dump`, state vẫn là `RUNNING`; snapshot **không phải stop**.
-- `stopped file saved = true`: `stop()` rồi `dump(stopped)` thành công với recording disk-based chưa đóng.
-- `duration auto stop = true`: ở ca 2, recording với `setDuration(2s)` rời trạng thái RUNNING và tự thành `CLOSED` sau khi ghi destination.
-- `destination saved = true` và `destination event count = 1`: file tự xuất tồn tại, `RecordingFile` đọc lại đúng event phát ra.
-- `ALL CHECKS PASSED`: các phép kiểm tra thành công. Trong thử nghiệm, `jfr summary snapshot.jfr` cũng xác nhận event type `demo.RetentionEvent` có count **3**.
+- `disk mode = true`: `setToDisk(true)` took effect per `isToDisk()`.
+- `retention limits = true`: `getMaxAge() == 10s` and `getMaxSize() == 32 MiB` after configuration. **This only checks the configuration**, not that the repository was pushed past its limits.
+- `snapshot saved = true`: `Files.size(snapshot) > 0` and `RecordingFile` reads events from the snapshot file.
+- `snapshot event count = 3`: all three `RetentionEvent.commit()` calls appear in the snapshot, filtered by event type name.
+- `dump keeps recording running = true`: right after `dump`, state remains `RUNNING`; a snapshot **is not a stop**.
+- `stopped file saved = true`: `stop()` followed by `dump(stopped)` succeeds on an unclosed disk-based recording.
+- `duration auto stop = true`: in Case 2, the recording with `setDuration(2s)` leaves `RUNNING` and transitions to `CLOSED` after writing its destination.
+- `destination saved = true` and `destination event count = 1`: the auto-exported file exists and `RecordingFile` reads back the emitted event.
+- `ALL CHECKS PASSED`: all assertions succeeded. In testing, `jfr summary snapshot.jfr` also confirmed `demo.RetentionEvent` with count **3**.
 
-### 10.2. Thử nghiệm này không chứng minh điều gì?
+### 10.2. What Does This Test Not Prove?
 
-- Demo **không chờ hơn 10 giây** hay cố tạo trên 32 MiB event, nên **không kiểm thử sự kiện cũ thực tế bị eviction**. Hành vi `maxAge`/`maxSize` trong phần lý thuyết được lấy từ **Javadoc chính thức**.
-- Hai file `snapshot.jfr` và `stopped.jfr` có thể chứa cả **JDK events** khác do runtime phát ra. Chương trình chỉ đếm **custom event** theo tên; không giả định tổng số event trong file là 3.
-- File `.jfr` có thể chứa metadata và nhiều event types, vì thế **Files.size() không bằng 3 lần kích thước một event**.
-- Thời gian thực thi và kích thước file có thể khác theo máy/JDK. Chương trình in các kết luận Boolean và custom count, không in byte size hoặc thời điểm tuyệt đối.
-- Với workload thật, cần chọn duration/maxage/maxsize theo volume event, dung lượng đĩa và tình huống phân tích; đừng sao chép 10s/32MiB làm mặc định production.
+- The demo **does not wait past 10 seconds** or generate over 32 MiB of events, so **it does not test actual eviction of old events**. `maxAge`/`maxSize` eviction behavior in theory is taken from the **official Javadoc**.
+- Both `snapshot.jfr` and `stopped.jfr` may contain other **JDK events** emitted by the runtime. The program counts only the **custom event** by name; do not assume total file events equal 3.
+- `.jfr` files include metadata and multiple event types, so **`Files.size()` does not equal 3 times a single event's size**.
+- Execution timing and file sizes vary across machines/JDKs. The program prints boolean checks and custom counts, not byte sizes or absolute timestamps.
+- For real workloads, choose duration/maxage/maxsize based on event volume, disk space, and analysis needs; do not copy 10s/32MiB as production defaults.
 
-### 10.3. Kiểm tra file bằng JFR CLI
+### 10.3. Inspecting Files with the JFR CLI
 
-Sau khi chạy trong thư mục có ba file:
+After running in the directory containing the three files:
 
 ```bash
 jfr summary snapshot.jfr
@@ -603,11 +603,11 @@ jfr print --events demo.RetentionEvent snapshot.jfr
 jfr summary automatic.jfr
 ```
 
-Khi dùng `jfr print`, chỉ chọn file tin cậy và lưu ý có thể thấy stack trace, thread name hoặc dữ liệu application event. `RecordingFile.readAllEvents` hữu ích cho **file nhỏ**; với file lớn, dùng iterator `RecordingFile` để đọc từng event, tránh load toàn bộ lên heap cùng lúc.
+When using `jfr print`, open only trusted files and note that stack traces, thread names, or application event fields may appear. `RecordingFile.readAllEvents` is convenient for **small files**; for large files, iterate event by event with `RecordingFile` to avoid loading everything onto the heap at once.
 
-## 11. Mối liên hệ giữa retention, event settings và hiệu năng
+## 11. Relationship Between Retention, Event Settings, and Performance
 
-**Duration và retention không quyết định loại event nào được ghi.** Danh sách sự kiện, sampling period, stack trace và threshold nằm trong **recording configuration**:
+**Duration and retention do not decide which event types are recorded.** The event list, sampling periods, stack traces, and thresholds reside in the **recording configuration**:
 
 ```java
 Configuration config =
@@ -615,147 +615,147 @@ Configuration config =
 Recording recording = new Recording(config);
 ```
 
-Hoặc chỉ bật event cụ thể như chương trình demo:
+Or enable specific events as in the demo program:
 
 ```java
 recording.enable(RetentionEvent.class)
         .withThreshold(Duration.ZERO);
 ```
 
-Các mảnh code này cần import tương ứng và đặt trong chương trình hợp lệ.
+These snippets require the appropriate imports inside a valid program.
 
-Nếu cấu hình event dày đặc, có stack trace lớn hoặc ứng dụng phát event custom liên tục:
+If event settings are dense, carry large stack traces, or the app emits custom events continuously:
 
-- Repository có thể đầy nhanh hơn, khiến **maxSize** buộc giữ cửa sổ ngắn hơn.
-- File dump có thể tăng và gây disk I/O; giảm duration không giải quyết được nếu event rate quá cao trong khoảng ngắn.
-- Memory-only buffers có thể ghi đè hoặc bỏ sự kiện cũ nếu không dump kịp.
-- Profiling quá nặng có thể ảnh hưởng tới latency/throughput; dùng `default`/`profile` tùy mục tiêu và đo overhead.
+- The repository fills faster, causing **`maxSize`** to keep a shorter time window.
+- Dump files grow and add disk I/O; shortening `duration` does not help if the event rate is extreme even over a short span.
+- Memory-only buffers can overwrite or drop old events if dumps cannot keep up.
+- Heavy profiling can impact latency and throughput; choose `default`/`profile` by goal and measure overhead.
 
-Một chính sách hợp lý phải phối hợp **event settings + duration + age + size + disk + thời điểm dump**.
+A sound policy coordinates **event settings + duration + age + size + disk + dump timing**.
 
-## 12. Mẫu cấu hình theo tình huống
+## 12. Configuration Patterns by Scenario
 
-| Mục tiêu | Duration | Max age | Max size | Disk / lưu file |
+| Goal | Duration | Max Age | Max Size | Disk / File Saving |
 | --- | --- | --- | --- | --- |
-| Điều tra lỗi xảy ra trong vài phút | Có thể `2m`–`5m` | Ít nhất bằng cửa sổ muốn giữ, nếu cần toàn bộ | Đủ chứa dữ liệu theo event rate | `disk=true`; destination khi dừng |
-| Quan sát service dài ngày, chỉ giữ cửa sổ gần đây | Không giới hạn tự dừng hoặc rất dài | Ví dụ `15m` | Ví dụ `128m` | `disk=true`; dump định kỳ/khi có sự cố |
-| Lấy snapshot nhanh theo yêu cầu | Recording vẫn chạy | Giữ vài phút gần nhất | Bảo đảm đủ dữ liệu cho phân tích | `JFR.dump`; stop khi không cần |
-| Môi trường hạn chế disk I/O | Thường ngắn | Max age không quản lý RAM | Max size không quản lý RAM | `disk=false`; dump khi vẫn chạy, hiểu rủi ro thiếu event |
-| Giữ hồ sơ sự cố theo chính sách tuân thủ | Đủ thời gian bao phủ sự cố | Không cho eviction sớm hơn yêu cầu | Tránh giới hạn làm mất dữ liệu bắt buộc | Export file, quyền truy cập, backup và retention hệ thống riêng |
+| Diagnose an error spanning a few minutes | Perhaps `2m`–`5m` | At least the window to retain if all data is needed | Large enough for data at event rate | `disk=true`; destination on stop |
+| Long-term service observation, recent window only | Unlimited or very long | E.g., `15m` | E.g., `128m` | `disk=true`; dump periodically / on incident |
+| Quick on-demand snapshot | Recording stays running | Keep last few minutes | Ensure enough data for analysis | `JFR.dump`; stop when no longer needed |
+| Disk-I/O-constrained environment | Usually short | Max age does not manage RAM | Max size does not manage RAM | `disk=false`; dump while running, accept event loss risk |
+| Retain incident records per compliance | Long enough to cover incident | Prevent eviction earlier than required | Avoid limits dropping mandatory data | Export file, access control, backup, and separate system retention |
 
-**Các số là ví dụ**, không phải cấu hình chung cho mọi workload. Nếu event production chứa thông tin nhạy cảm hoặc khối lượng lớn, phải xác nhận chính sách trước khi ghi. Đặc biệt, đừng dùng `disk=false` chỉ vì muốn “không ghi file”. JFR có thể cần dump để giữ lại dữ liệu; trong memory-only mode lịch sử có thể biến mất trước khi bạn nhận ra.
+**Numbers are examples**, not universal configs for every workload. If production events contain sensitive info or high volume, validate policies before recording. In particular, do not pick `disk=false` just to "avoid writing files." JFR may still need dumps to preserve data, and in memory-only mode history can vanish before you notice.
 
-### 12.1. Có nên bật đồng thời duration và maxAge?
+### 12.1. Should Both `duration` and `maxAge` Be Enabled Together?
 
-Có, nếu bạn chủ ý chỉ cần **phần cuối** của một phiên chẩn đoán dài. Ví dụ duration 1 giờ, maxAge 10 phút thích hợp khi chỉ quan tâm trạng thái trước lúc recording dừng. Nhưng nếu điều tra lỗi có thể xảy ra **bất cứ lúc nào trong 1 giờ**, retention 10 phút có nguy cơ xóa mất bằng chứng của lỗi xảy ra sớm.
+Yes, if you intentionally want only the **trailing portion** of a long diagnostic session. For instance, a 1-hour duration with a 10-minute maxAge works when you only care about state right before the recording stops. But if a bug might occur **anytime within that hour**, a 10-minute retention window risks erasing evidence of an early failure.
 
-### 12.2. Có nên đặt maxSize rất nhỏ?
+### 12.2. Should `maxSize` Be Set Very Small?
 
-Không nên đặt thấp hơn kích thước chunk thực tế mà JFR sử dụng. Theo tài liệu launcher Java 11, `maxsize` dùng với `-XX:StartFlightRecording` không được nhỏ hơn `maxchunksize`. Vì cơ chế lưu theo chunk, size quá nhỏ có thể gây lỗi cấu hình hoặc không đạt kỳ vọng retention. Dùng giá trị đủ lớn, kiểm tra với runtime thật và giám sát disk usage.
+Do not set it lower than the actual chunk size JFR uses. Per Java 11 launcher documentation, `maxsize` with `-XX:StartFlightRecording` must not be smaller than `maxchunksize`. Because storage uses chunks, an overly small size can cause configuration errors or fail retention expectations. Pick a large enough value, verify on your real runtime, and monitor disk usage.
 
-### 12.3. Nhiều recordings trong cùng JVM
+### 12.3. Multiple Recordings in the Same JVM
 
-JFR có thể cho phép **nhiều recordings** với cấu hình và vòng đời riêng. Không nên cộng các số `maxSize` của từng recording rồi xem đó là quota tổng JVM/OS được bảo đảm: repository có thể chia sẻ dữ liệu/chunk giữa các recordings, và overhead/metadata/tệp dump còn tiêu thụ thêm disk. **Giám sát dung lượng ổ đĩa thực tế và giới hạn hệ thống** là trách nhiệm của vận hành.
+JFR allows **multiple recordings** with separate configs and lifecycles. Do not sum the `maxSize` values of individual recordings and treat that as a guaranteed total JVM/OS quota: the repository can share data/chunks across recordings, and overhead, metadata, and dump files consume extra disk. **Monitoring actual disk usage and system limits** is an operational responsibility.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Recording chạy mãi | `setDuration(null)` hoặc chưa đặt duration | Đặt duration khi muốn tự dừng; hoặc gọi `stop()` thủ công |
-| Recording dừng nhưng không thấy file | Không `setDestination` và không `dump` | Đặt file đích trước stop hoặc dump khi còn dữ liệu |
-| Dùng `close()` rồi mới dump | Dữ liệu gắn với recording đã bị giải phóng | Dump trước close; dùng try-with-resources đúng thứ tự |
-| `dump()` xong tưởng recording đã dừng | Dump chỉ lấy snapshot | Kiểm tra `Recording.getState()`, gọi `stop()` khi muốn kết thúc |
-| File dump chỉ có phần cuối | `maxAge`/`maxSize` đã loại chunk cũ | Tăng hạn mức hoặc snapshot sớm hơn |
-| Repository vẫn tăng dù đã đặt duration | Recording chưa kết thúc hoặc có recording khác | Kiểm tra state, danh sách recordings và disk usage |
-| File `.jfr` lớn hơn số maxSize dự tính | MaxSize là retention repository theo chunk, file dump không phải quota chính xác | Kiểm tra `Files.size()`, `jfr summary` và giới hạn disk |
-| Không còn dữ liệu cũ sau tăng maxAge | Chunk đã bị xóa trước đó | Không thể khôi phục bằng cách thay cấu hình; cần dump/backup sớm |
-| `getSize() == 0` trong memory-only mode | API chỉ báo kích thước disk repository | Dùng `RecordingFile` kiểm tra snapshot, không dùng getSize đo memory |
-| Không thấy event mong muốn | Event chưa bật, threshold cao, sampling hoặc thời gian không đủ | Kiểm tra `Configuration`, `enable`, time window và `jfr summary` |
-| File không ghi được | Sai path, thiếu quyền, ổ đĩa đầy, destination directory không có | Tạo directory, kiểm tra path/quyền và `IOException` |
-| `IllegalArgumentException` khi đặt age/size | Duration âm hoặc maxSize âm | Dùng Duration không âm và maxSize `>=0` theo API |
-| `IllegalStateException` khi start lại | Recording đã STOPPED/CLOSED | Tạo một `Recording` mới |
-| Dùng `Thread.sleep` để “hẹn giờ tự dừng” | Sleep chỉ tạm dừng thread của ứng dụng | Dùng `setDuration`/`stop`, quản lý vòng đời rõ |
-| Script jcmd không attach được | Thiếu quyền hoặc chính sách attach OS/container | Xác minh PID, user, JDK tools, attach policy |
-| Dùng memory-only nhưng cần toàn bộ lịch sử | Buffer có thể ghi đè dữ liệu cũ | `disk=true` và retention đủ lớn |
-| Ghi file vào thư mục không được bảo vệ | JFR có thể chứa dữ liệu vận hành nhạy cảm | Lưu trong thư mục hạn chế quyền; mã hóa/retention theo policy |
-| Đọc file JFR lớn bằng `readAllEvents` gây thiếu heap | Hàm nạp toàn bộ event vào List | Dùng `RecordingFile` đọc tuần tự từng event |
+| Recording runs forever | `setDuration(null)` or duration unset | Set a duration to auto-stop, or call `stop()` manually |
+| Recording stops but no file exists | Neither `setDestination` nor `dump` used | Set destination before stop or dump while data remains |
+| Calling `dump` after `close()` | Recording data already released | Dump before closing; order `try-with-resources` properly |
+| Thinking `dump()` stopped the recording | Dump only takes a snapshot | Check `Recording.getState()`, call `stop()` to end |
+| Dump file has only the trailing window | `maxAge`/`maxSize` evicted old chunks | Raise limits or take snapshots earlier |
+| Repository still grows despite duration | Recording hasn't ended or another recording is active | Check states, recording list, and disk usage |
+| `.jfr` file larger than expected `maxSize` | `maxSize` governs chunk-based repository retention, not an exact dump quota | Check `Files.size()`, `jfr summary`, and disk limits |
+| Old data missing even after raising `maxAge` | Chunks were already deleted earlier | Cannot recover via config change; dump/backup sooner |
+| `getSize() == 0` in memory-only mode | API reports disk repository size only | Inspect snapshots with `RecordingFile`, not `getSize()` for memory |
+| Expected event missing | Event disabled, high threshold, sampling, or too short a window | Check `Configuration`, `enable`, time window, and `jfr summary` |
+| File cannot be written | Bad path, missing permissions, disk full, missing destination directory | Create directory, check path/permissions and `IOException` |
+| `IllegalArgumentException` setting age/size | Negative `Duration` or negative `maxSize` | Use non-negative `Duration` and `maxSize >= 0` per API |
+| `IllegalStateException` on restart | Recording already `STOPPED`/`CLOSED` | Create a new `Recording` |
+| Using `Thread.sleep` to "schedule auto-stop" | Sleep only pauses an app thread | Use `setDuration`/`stop` for clear lifecycle control |
+| `jcmd` script cannot attach | Missing permissions or OS/container attach policy | Verify PID, user, JDK tools, and attach policy |
+| Using memory-only when full history is required | Buffers may overwrite old data | Set `disk=true` with sufficient retention |
+| Writing files to an unprotected directory | JFR may contain sensitive operational data | Save in restricted directories; encrypt/expire per policy |
+| Reading huge JFR files via `readAllEvents` causes OOM | Method loads all events into a `List` | Stream events sequentially with `RecordingFile` |
 
-## 14. An toàn dữ liệu và chính sách vận hành
+## 14. Data Safety and Operational Policy
 
-JFR có thể lưu dữ liệu nhạy cảm như **tên class/method, call stack, đường dẫn file, thread name, thông tin runtime, hostname hoặc event fields do ứng dụng chủ động ghi**. Vì vậy:
+JFR can store sensitive data such as **class/method names, call stacks, file paths, thread names, runtime info, hostnames, or application-populated event fields**. Therefore:
 
-1. **Dùng thư mục xuất an toàn:** chọn đường dẫn nằm ngoài thư mục web public, giới hạn quyền đọc/ghi theo user vận hành.
-2. **Không in credential/secrets vào custom events:** tránh đưa token, mật khẩu, nội dung PII hay payload nguyên văn vào trường JFR; redact ngay ở nguồn sự kiện nếu cần.
-3. **Thiết kế retention bên ngoài repository:** dọn/rotate/archive những file `.jfr` đã dump, vì `maxAge` không tự xóa các file này.
-4. **Giới hạn dung lượng ở tầng OS/container:** JFR `maxSize` không thay thế filesystem quota, disk usage alert hoặc volume retention.
-5. **Bảo vệ kênh gửi file:** nếu upload `.jfr` cho hệ thống chẩn đoán, dùng kênh được xác thực/mã hóa và giới hạn chia sẻ.
-6. **Kiểm thử dưới tải thực:** tốc độ event phát sinh và chunk size thay đổi theo workload/JDK/settings; cần quan sát mức dùng disk thực tế.
-7. **Không dựa tuyệt đối vào dumponexit:** crash, kill cưỡng bức hay mất điện có thể ngăn file được xuất; snapshot định kỳ giúp giảm rủi ro mất lịch sử.
-8. **Giữ tương thích JDK:** sử dụng API `jdk.jfr` có từ Java 11, xác minh `jcmd`/`jfr` của JDK đang triển khai và ưu tiên cập nhật bảo mật.
+1. **Use secure output directories:** pick paths outside public web directories with read/write restricted to operational users.
+2. **Never put credentials/secrets in custom events:** keep tokens, passwords, PII, and raw payloads out of JFR fields; redact at the event source if needed.
+3. **Design retention outside the repository:** clean/rotate/archive dumped `.jfr` files, since `maxAge` does not auto-delete them.
+4. **Bound storage at the OS/container level:** JFR `maxSize` does not replace filesystem quotas, disk usage alerts, or volume retention.
+5. **Protect file transfer channels:** when uploading `.jfr` files to diagnostic systems, use authenticated/encrypted channels and restrict sharing.
+6. **Test under real load:** event generation rates and chunk sizes vary with workload/JDK/settings; observe actual disk consumption.
+7. **Never rely solely on `dumponexit`:** crashes, forced kills, or power loss can prevent writing; periodic snapshots reduce history loss.
+8. **Maintain JDK compatibility:** use Java 11+ `jdk.jfr` APIs, verify `jcmd`/`jfr` on the deployed JDK, and keep security updates current.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1.** `setDuration(Duration.ofMinutes(5))` có nghĩa “chỉ giữ 5 phút gần nhất” không?  
-**Đáp án:** Không. Nó điều khiển recording chạy **5 phút** rồi dừng. Retention trong repository do maxAge/maxSize quyết định.
+**1.** Does `setDuration(Duration.ofMinutes(5))` mean "keep only the last 5 minutes"?  
+**Answer:** No. It makes the recording run for **5 minutes** and then stop. Repository retention is controlled by `maxAge`/`maxSize`.
 
-**2.** `setMaxAge(Duration.ofMinutes(10))` có tự dừng recording sau 10 phút không?  
-**Đáp án:** Không. Nó chủ yếu giới hạn **tuổi dữ liệu giữ trong disk repository**, recording có thể tiếp tục chạy.
+**2.** Does `setMaxAge(Duration.ofMinutes(10))` automatically stop a recording after 10 minutes?  
+**Answer:** No. It primarily limits **the age of data retained in the disk repository**; the recording can keep running.
 
-**3.** `setMaxSize(64L * 1024 * 1024)` có bảo đảm mọi file dump luôn nhỏ hơn chính xác 64 MiB không?  
-**Đáp án:** Không. Retention dựa trên **chunk**; file export và dung lượng hệ thống không bị chặn tuyệt đối bởi con số này.
+**3.** Does `setMaxSize(64L * 1024 * 1024)` guarantee every dump file is strictly under 64 MiB?  
+**Answer:** No. Retention operates by **chunks**; exported files and total system usage are not strictly capped at that exact byte count.
 
-**4.** Làm sao đặt không giới hạn tuổi và kích thước theo Java API?  
-**Đáp án:** `setMaxAge(null)` và `setMaxSize(0)`. Nhưng phải giám sát dung lượng nếu recording ghi disk chạy dài ngày.
+**4.** How do you set unlimited age and size in the Java API?  
+**Answer:** `setMaxAge(null)` and `setMaxSize(0)`. However, monitor disk usage if a disk recording runs long-term.
 
-**5.** `setToDisk(false)` thì `maxAge` và `maxSize` có quản lý memory buffers không?  
-**Đáp án:** Không theo cơ chế disk repository. `getSize()` trả 0 và dữ liệu phụ thuộc memory buffers có giới hạn.
+**5.** With `setToDisk(false)`, do `maxAge` and `maxSize` manage memory buffers?  
+**Answer:** Not via the disk repository mechanism. `getSize()` returns `0` and retention depends on bounded memory buffers.
 
-**6.** `dump(snapshot)` có ngừng recording đang RUNNING không?  
-**Đáp án:** Không. Demo chứng minh state vẫn là RUNNING sau khi lấy snapshot.
+**6.** Does `dump(snapshot)` stop a `RUNNING` recording?  
+**Answer:** No. The demo proves the state remains `RUNNING` after taking a snapshot.
 
-**7.** `stop()` lúc chưa có destination có bảo đảm đã tạo file `.jfr` không?  
-**Đáp án:** Không. Cần `dump(Path)` lúc dữ liệu còn hoặc `setDestination(Path)` trước khi dừng.
+**7.** Does `stop()` without a destination guarantee a `.jfr` file was created?  
+**Answer:** No. Call `dump(Path)` while data remains or set `setDestination(Path)` before stopping.
 
-**8.** Vì sao recording có `setDuration(2s)` và `setDestination(path)` lại chuyển sang CLOSED sau khi hết hạn?  
-**Đáp án:** Duration gây tự dừng; destination khiến JFR xuất file và tự đóng sau khi copy thành công.
+**8.** Why does a recording with `setDuration(2s)` and `setDestination(path)` become `CLOSED` after expiring?  
+**Answer:** Duration triggers auto-stop; destination causes JFR to export the file and automatically close once copying succeeds.
 
-**9.** JFR dùng disk repository nhưng `getSize()` bằng 0 ngay sau start có nhất thiết là không có event không?  
-**Đáp án:** Không. Giá trị kích thước được cập nhật khi buffers được flush; nên kiểm tra file dump và event thực thay vì chỉ xem getSize.
+**9.** If JFR uses a disk repository and `getSize()` is `0` right after starting, does that guarantee no events occurred?  
+**Answer:** No. Size updates when buffers flush; inspect the dump file and actual events rather than relying solely on `getSize()`.
 
-**10.** Tại sao file snapshot có 3 custom events nhưng tổng event đếm bằng `jfr summary` có thể nhiều hơn 3?  
-**Đáp án:** JFR/JDK cũng có thể phát sự kiện khác. Demo chỉ lọc theo `demo.RetentionEvent`.
+**10.** Why can a snapshot have 3 custom events while `jfr summary` shows more than 3 total events?  
+**Answer:** JFR/JDK can emit other events as well. The demo filters specifically for `demo.RetentionEvent`.
 
-**11.** Muốn lấy snapshot của một recording đang chạy qua `jcmd` thì dùng lệnh nào?  
-**Đáp án:** `jcmd PID JFR.dump name=rolling filename=rolling-snapshot.jfr`; khi cần ngừng mới dùng `JFR.stop`.
+**11.** Which `jcmd` command takes a snapshot of a running recording?  
+**Answer:** `jcmd PID JFR.dump name=rolling filename=rolling-snapshot.jfr`; use `JFR.stop` only when stopping collection.
 
-**12.** Nếu maxAge là 15 phút, duration là 1 giờ và maxSize rất nhỏ, dữ liệu cuối chắc đủ 15 phút không?  
-**Đáp án:** Không. Giới hạn size có thể khiến dữ liệu bị loại còn sớm hơn, tùy tốc độ event và kích thước chunk.
+**12.** If `maxAge` is 15 minutes, `duration` is 1 hour, and `maxSize` is very small, will the final data definitely cover 15 minutes?  
+**Answer:** No. The size cap can evict data much sooner depending on event rate and chunk size.
 
-## 16. Tóm tắt
+## 16. Summary
 
 ```text
-setDuration(Duration)    = recording chạy bao lâu, rồi tự dừng
-setMaxAge(Duration)      = tuổi tối đa của dữ liệu trong disk repository
-setMaxSize(long bytes)   = dung lượng giữ lại trong disk repository
-setToDisk(true/false)    = disk repository hay memory-only buffers
+setDuration(Duration)    = how long the recording runs before auto-stopping
+setMaxAge(Duration)      = maximum age of data retained in the disk repository
+setMaxSize(long bytes)   = retained data capacity in the disk repository
+setToDisk(true/false)    = disk repository vs. memory-only buffers
 
-dump(Path)               = xuất snapshot; không tự stop
-stop()                   = ngừng recording
-setDestination(Path)     = file được ghi khi recording stop
-close()                  = giải phóng dữ liệu/tài nguyên của recording
-getSize()                = dung lượng repository, KHÔNG là dung lượng file dump
+dump(Path)               = export snapshot; does not auto-stop
+stop()                   = stop recording
+setDestination(Path)     = file written when the recording stops
+close()                  = release data/resources of the recording
+getSize()                = repository size, NOT dump file size
 ```
 
-Nếu cần một recording dài hạn có rolling history, hãy kết hợp **disk=true**, **maxAge**, **maxSize** và các snapshot khi cần. Nếu cần tạo báo cáo đo đạc ngắn, dùng **duration + destination** hoặc chủ động **stop + dump**. Luôn xác minh **file được ghi thật và chứa event cần thiết**, và bảo vệ file `.jfr` theo chính sách bảo mật và retention của ứng dụng.
+For a long-term recording with rolling history, combine **`disk=true`**, **`maxAge`**, **`maxSize`**, and snapshots as needed. For short measurement reports, use **`duration` + `destination`** or explicit **`stop` + `dump`**. Always verify **the file was actually written and contains the needed events**, and protect `.jfr` files under your application's security and retention policies.
 
-### Tài liệu chính thức còn áp dụng
+### Current Official Resources
 
 - [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328)
-- [Java SE 11 — jdk.jfr.Recording: setDuration, setMaxAge, setMaxSize, setToDisk, dump, setDestination](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html)
-- [Java SE 11 — jdk.jfr.RecordingState](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/RecordingState.html)
-- [Java SE 11 — jdk.jfr.Configuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html)
-- [Java SE 11 — jdk.jfr.Event, custom event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html)
-- [Java SE 11 — jdk.jfr.consumer.RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
-- [Java SE 11 — java launcher: -XX:StartFlightRecording, maxage/maxsize/duration/disk](https://docs.oracle.com/en/java/javase/11/tools/java.html)
-- [Java SE 11 — jcmd: JFR.start, JFR.dump, JFR.stop](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html)
-- [Java SE 25 — jdk.jfr.Recording API hiện hành](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html)
+- [Java SE 11 — `jdk.jfr.Recording`: `setDuration`, `setMaxAge`, `setMaxSize`, `setToDisk`, `dump`, `setDestination`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html)
+- [Java SE 11 — `jdk.jfr.RecordingState`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/RecordingState.html)
+- [Java SE 11 — `jdk.jfr.Configuration`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html)
+- [Java SE 11 — `jdk.jfr.Event`, custom events](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html)
+- [Java SE 11 — `jdk.jfr.consumer.RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+- [Java SE 11 — `java` launcher: `-XX:StartFlightRecording`, `maxage`/`maxsize`/`duration`/`disk`](https://docs.oracle.com/en/java/javase/11/tools/java.html)
+- [Java SE 11 — `jcmd`: `JFR.start`, `JFR.dump`, `JFR.stop`](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html)
+- [Java SE 25 — Current `jdk.jfr.Recording` API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html)

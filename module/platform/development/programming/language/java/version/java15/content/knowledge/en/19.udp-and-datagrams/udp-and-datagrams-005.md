@@ -1,173 +1,173 @@
-# Giới hạn độ tin cậy, thứ tự và nguy cơ trùng gói trong UDP (Java 15+)
+# Reliability Limits, Ordering, and Duplication Risks in UDP (Java 15+)
 
-> **Chủ đề cha: UDP và datagram.** UDP (*User Datagram Protocol*) là giao thức truyền tải **best-effort theo từng datagram**, không phải một luồng byte đáng tin cậy. `DatagramSocket.send()` thành công **không có nghĩa** bên nhận đã đọc hoặc xử lý gói. UDP **không cam kết** gói đến nơi, đến đúng thứ tự, chỉ đến một lần, hoặc có phản hồi. Nếu ứng dụng cần các đặc tính đó, ứng dụng/giao thức ở tầng trên phải tự xây chúng, hoặc chọn giao thức có bảo đảm phù hợp.
+> **Parent topic: UDP and Datagrams.** UDP (*User Datagram Protocol*) is a **best-effort per-datagram** transport protocol, not a reliable byte stream. A successful `DatagramSocket.send()` **does not mean** the receiver has read or processed the packet. UDP **does not guarantee** that a packet arrives, arrives in order, arrives only once, or elicits a response. If an application needs those properties, the upper-layer application/protocol must build them itself, or choose a protocol with suitable guarantees.
 
-Bài tập trung vào Java API hiện hành (`DatagramSocket`, `DatagramPacket` và các cơ chế tầng ứng dụng), theo tài liệu Java SE hiện đại và IETF RFC 8085. Ba ví dụ độc lập bên dưới dùng Java 17+, chạy trên **loopback** để minh họa rõ ranh giới; không dựa vào hiện tượng mất gói ngẫu nhiên của Internet.
+This lesson focuses on current Java APIs (`DatagramSocket`, `DatagramPacket`, and application-layer mechanisms), following modern Java SE documentation and IETF RFC 8085. The three standalone examples below use Java 17+ and run on **loopback** to illustrate boundaries clearly, without relying on random Internet packet loss.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Nêu chính xác giới hạn của UDP: **có thể mất, đến muộn, đến sai thứ tự, hoặc bị lặp**; không có tự động ACK/retransmission/order/dedup.
-2. Phân biệt **mỗi lần gọi `send()`**, **một datagram được giao tới socket nhận**, và **một thao tác nghiệp vụ được thực thi**: đây không phải ba sự kiện tương đương.
-3. Hiểu tại sao `DatagramSocket.receive()` nhận **một datagram mỗi lần**, không có TCP-style stream, nhưng payload vẫn có thể bị **cắt cụt** khi buffer không đủ.
-4. Dùng sequence number, message/request ID, receive window và reorder buffer ở tầng ứng dụng để phát hiện gói trễ/trùng/sai thứ tự.
-5. Giải thích ACK, timeout, retry, retry-backoff và tại sao **mất ACK cũng gây retransmission của yêu cầu đã được xử lý**.
-6. Đặt idempotency/dedup ở đúng ranh giới nghiệp vụ, không tự khẳng định “exactly once” từ UDP + ACK.
-7. Xử lý session/epoch, overflow/wrap của sequence number, giới hạn bộ nhớ, hết hạn cache, replay và kiểm tra danh tính nguồn.
-8. Kiểm thử bằng tình huống được **chủ động tạo ra**, không mặc định loopback lúc nào cũng reorder hoặc drop.
-9. Biết khi nào nên dùng **TCP/QUIC** thay vì viết một giao thức reliable-UDP mới.
+1. State UDP's limits accurately: **packets can be lost, delayed, arrive out of order, or be duplicated**; there is no automatic ACK/retransmission/ordering/dedup.
+2. Distinguish **each call to `send()`**, **a datagram delivered to the receiving socket**, and **a business operation executed**: these are not three equivalent events.
+3. Understand why `DatagramSocket.receive()` receives **one datagram at a time**, has no TCP-style stream, yet can still **truncate** a payload when the buffer is insufficient.
+4. Use sequence numbers, message/request IDs, receive windows, and an application-layer reorder buffer to detect late, duplicate, and out-of-order packets.
+5. Explain ACKs, timeouts, retries, retry-backoff, and why **a lost ACK also causes retransmission of an already processed request**.
+6. Place idempotency/dedup at the right business boundary, without claiming "exactly once" from UDP + ACK alone.
+7. Handle sessions/epochs, sequence number overflow/wrap, memory bounds, cache expiration, replays, and source identity verification.
+8. Test with **deliberately constructed** scenarios, without assuming loopback always reorders or drops packets.
+9. Know when to choose **TCP/QUIC** instead of writing a new reliable-UDP protocol.
 
-## 2. UDP thực sự cung cấp những gì?
+## 2. What Does UDP Actually Provide?
 
-UDP mang **thông điệp riêng lẻ** qua IP. Mỗi datagram có header UDP chứa cổng nguồn, cổng đích, độ dài và checksum; phần payload là một chuỗi byte tùy ứng dụng. Hai lần `send()` thông thường tạo hai datagrams; đây không phải các lần ghi vào cùng một byte stream được TCP nối lại.
+UDP carries **individual messages** over IP. Each datagram has a UDP header containing source port, destination port, length, and checksum; the payload is an arbitrary application byte sequence. Two normal `send()` calls create two datagrams; they are not writes into a single byte stream stitched back together by TCP.
 
-Theo chuẩn UDP và hướng dẫn triển khai RFC 8085:
+Per the UDP standard and RFC 8085 implementation guidelines:
 
-| Thuộc tính | UDP cung cấp? | Hệ quả với ứng dụng |
+| Property | Provided by UDP? | Consequence for Application |
 | --- | --- | --- |
-| Địa chỉ IP/cổng gửi–nhận của datagram | Có thông tin transport | Bên nhận biết endpoint báo cáo bởi socket; **không tự chứng thực danh tính** |
-| Ranh giới thông điệp (datagram) | Có | Mỗi `receive()` đọc một datagram; không ghép bytes của datagrams như TCP |
-| Bảo đảm giao đến nơi | **Không** | Có thể mất, bị loại ở router/firewall/socket buffer |
-| Bảo đảm thứ tự gửi–nhận | **Không** | Gói `seq=3` có thể đến trước `seq=2` |
-| Chống nhận trùng | **Không** | Có thể nhận nhiều bản sao một thông điệp |
-| ACK tự động | **Không** | Muốn xác nhận phải xây ở tầng protocol |
-| Tự retransmit khi mất | **Không** | Muốn retry phải thiết kế timeout, dedup, giới hạn retry |
-| Flow/congestion control | **Không** | Ứng dụng phải giới hạn tốc độ, backoff và tránh gây nghẽn |
-| Bảo vệ tính toàn vẹn cơ bản | Có checksum UDP theo IP/VM và điều kiện protocol | **Không** cung cấp authentication, encryption hay chống giả mạo |
-| Connection handshake | **Không** | `DatagramSocket.connect()` không phải bắt tay thiết lập kết nối như TCP |
-| Exactly-once business effect | **Không** | Phải thiết kế giao dịch/idempotency theo tầng nghiệp vụ |
+| Source–destination IP/port of datagram | Transport info provided | Receiver sees the endpoint reported by the socket; **does not self-authenticate identity** |
+| Message (datagram) boundaries | Yes | Each `receive()` reads one datagram; does not merge bytes across datagrams like TCP |
+| Delivery guarantee | **No** | May be lost or dropped at routers/firewalls/socket buffers |
+| Send–receive ordering guarantee | **No** | Packet `seq=3` can arrive before `seq=2` |
+| Duplicate suppression | **No** | Multiple copies of a message may be received |
+| Automatic ACK | **No** | Confirmation must be built at the protocol layer |
+| Automatic retransmission on loss | **No** | Retries require designing timeouts, dedup, and retry limits |
+| Flow/congestion control | **No** | Application must rate-limit, back off, and avoid congestion |
+| Basic integrity protection | UDP checksum per IP/VM and protocol rules | Does **not** provide authentication, encryption, or anti-spoofing |
+| Connection handshake | **No** | `DatagramSocket.connect()` is not a TCP-style connection handshake |
+| Exactly-once business effect | **No** | Transactions/idempotency must be designed at the business layer |
 
-**UDP không tự đặt lại thứ tự hoặc xóa trùng.** RFC 8085 mục 3.3 giải thích rằng gói có thể đến trễ đáng kể, reorder và duplicate; một ứng dụng cần thứ tự phải tự khôi phục thứ tự, cần reliable delivery phải xây cơ chế thích hợp.
+**UDP does not reorder or deduplicate automatically.** RFC 8085 Section 3.3 explains that packets can experience significant delay, reordering, and duplication; an application needing ordering must restore order itself, and one needing reliable delivery must build an appropriate mechanism.
 
-### 2.1. Ba tầng thường bị nhầm
+### 2.1. Three Layers Commonly Confused
 
 ~~~text
-Tầng 1: Sender gọi socket.send(datagram)
-    -> Gửi qua API/OS (hoặc phát sinh lỗi gửi)
-    -> KHÔNG có xác nhận receiver đã xử lý.
+Layer 1: Sender calls socket.send(datagram)
+    -> Handed off via API/OS (or encounters send error)
+    -> NO confirmation that receiver processed it.
 
-Tầng 2: Receiver gọi socket.receive(packet)
-    -> Một datagram được lấy khỏi receive queue
-    -> KHÔNG xác nhận parser, service hoặc database đã xử lý thành công.
+Layer 2: Receiver calls socket.receive(packet)
+    -> One datagram is dequeued from the receive queue
+    -> NO confirmation that parser, service, or database succeeded.
 
-Tầng 3: Business handler hoàn tất side effect
-    -> Ví dụ: ghi database, cộng tiền, tạo đơn hàng.
-    -> Nếu ACK bị thất lạc, sender có thể retry và tạo yêu cầu trùng.
+Layer 3: Business handler completes side effect
+    -> E.g., database write, balance credit, order creation.
+    -> If ACK is lost, sender may retry and create a duplicate request.
 ~~~
 
-Vì vậy:
+Therefore:
 
-- `send()` trở về bình thường **không tương đương** “đã giao thành công”.
-- `receive()` không có nghĩa dữ liệu đáng tin hoặc đã được xử lý.
-- “Đã gửi một lần” **không tương đương** “bên nhận đã thấy đúng một lần”.
-- “Đã nhận ACK” chỉ có ý nghĩa theo **định nghĩa ACK trong protocol**: ACK khi socket nhận? Khi xử lý xong? Khi transaction đã commit? Cần nói rõ.
+- A normal return from `send()` **does not equal** "successfully delivered".
+- `receive()` does not mean the data is trustworthy or already processed.
+- "Sent once" **does not equal** "seen by receiver exactly once".
+- "ACK received" only means whatever the **protocol defines ACK to mean**: ACK on socket receipt? On processing completion? On transaction commit? Be explicit.
 
-## 3. Mất gói, đảo thứ tự và nhận trùng đến từ đâu?
+## 3. Where Do Loss, Reordering, and Duplication Come From?
 
-### 3.1. Mất gói (loss)
+### 3.1. Packet Loss
 
-Một datagram có thể không đến được phía nhận vì:
+A datagram may fail to reach the receiver because:
 
-- Queue tại sender/network interface hoặc router bị đầy.
-- Congestion, chất lượng mạng radio, mất kết nối tạm thời.
-- Firewall, NAT, ACL hoặc quy tắc mạng loại datagram.
-- IP fragmentation/reassembly không thành công; **mất một fragment có thể làm mất cả datagram**.
-- Receiver quá tải, kernel socket receive buffer đầy.
-- Ứng dụng nhận quá chậm hoặc dùng buffer không phù hợp.
+- Queues at the sender, network interface, or router are full.
+- Congestion, poor wireless/radio link quality, or temporary disconnect.
+- Firewalls, NAT, ACLs, or network rules drop the datagram.
+- IP fragmentation/reassembly fails; **losing one fragment drops the entire datagram**.
+- Receiver is overloaded and the kernel socket receive buffer overflows.
+- The application reads too slowly or uses an unsuitable buffer.
 
-Không có cơ chế UDP mặc định tự phát lại datagram. Nếu sender cần biết kết quả, protocol phải tự đặt timeout/ACK/retry, hoặc dùng giao thức đáng tin ở tầng trên.
+There is no default UDP mechanism to resend datagrams. If the sender needs to know the outcome, the protocol must define timeouts/ACKs/retries, or use a reliable higher-layer protocol.
 
-### 3.2. Sai thứ tự (reordering)
+### 3.2. Out-of-Order Delivery (Reordering)
 
 ~~~text
-Thứ tự gửi:
+Send order:
     [seq=1] ---> [seq=2] ---> [seq=3]
 
-Một thứ tự nhận có thể xảy ra:
+A possible receive order:
     [seq=2] ---> [seq=1] ---> [seq=3]
 ~~~
 
-Các gói có thể đi qua route khác nhau hoặc bị delay không đều. UDP không chứa số thứ tự chuẩn ở header, nên ứng dụng muốn ordering phải **đưa sequence vào payload** và định nghĩa quy tắc delivery.
+Packets may take different routes or experience uneven delays. Because UDP carries no standard sequence number in its header, applications needing ordering must **place sequence numbers in the payload** and define delivery rules.
 
-Với ứng dụng real-time, đôi khi gói đến muộn **không còn hữu ích**; có thể bỏ gói trễ thay vì chờ để sắp lại mọi thứ. Với dữ liệu có quan hệ thứ tự nghiêm ngặt, cần buffer/retransmit hoặc giao thức cung cấp ordered reliable stream.
+In real-time applications, a late packet is sometimes **no longer useful**; dropping late packets can be preferable to waiting to reorder everything. For data with strict ordering dependencies, a buffer/retransmission mechanism or an ordered reliable stream protocol is required.
 
-### 3.3. Gói trùng (duplication)
+### 3.3. Duplicate Packets (Duplication)
 
-Một datagram có thể bị duplicate trên đường truyền, hoặc cùng request được gửi nhiều lần vì **sender retry** sau timeout. Dù mạng không duplicate, chính **cơ chế tăng độ tin cậy do ứng dụng thêm vào** vẫn có thể làm receiver thấy request trùng:
+A datagram can be duplicated in transit, or the same request can be sent multiple times due to **sender retries** after timeout. Even if the network never duplicates packets, **reliability mechanisms added by the application itself** can cause the receiver to see duplicate requests:
 
 ~~~text
 Client                 Server
   | ---- request 42 ---> |
-  |                      | nhận, commit tác vụ 42
-  | <-- ACK 42 -- X      | ACK bị mất / không được gửi
+  |                      | receive, commit task 42
+  | <-- ACK 42 -- X      | ACK lost / not sent
   | ... timeout ...      |
-  | ---- request 42 ---> | request 42 xuất hiện lần hai
-  |                      | nếu không dedup -> side effect thứ hai
+  | ---- request 42 ---> | request 42 appears a second time
+  |                      | without dedup -> second side effect
   | <---- ACK 42 --------|
 ~~~
 
-**Timeout không phân biệt được** “request chưa đến” với “request đã xử lý nhưng ACK không đến”. Đây là lý do phải kết hợp **retry + idempotency/dedup**, không chỉ retry.
+**Timeouts cannot distinguish** "request never arrived" from "request processed but ACK never arrived". That is why **retries must be paired with idempotency/dedup**, never retries alone.
 
-### 3.4. Packet được gửi khác với business message
+### 3.4. Packets Sent Differ from Business Messages
 
-Một logical request có thể tương ứng nhiều datagrams, ví dụ message lớn do protocol tầng trên chia chunk. Ngược lại, một datagram cũng có thể mang một batch gồm nhiều logical events. **ID chống trùng phải được gắn ở đúng đơn vị cần idempotency**, không đơn giản lấy “số lần `send()`” làm business ID.
+One logical request can span multiple datagrams—for instance, a large message chunked by an upper-layer protocol. Conversely, a single datagram can carry a batch of multiple logical events. **Deduplication IDs must be attached to the exact unit requiring idempotency**, rather than simply using "number of `send()` calls" as the business ID.
 
-## 4. Những API Java hiện hành cần biết
+## 4. Current Java APIs You Need to Know
 
-| API | Vai trò | Điểm cần lưu ý |
+| API | Role | Key Notes |
 | --- | --- | --- |
-| `DatagramSocket` | Socket UDP gửi/nhận datagram | Không tự ACK, retry, order hoặc dedup |
-| `DatagramPacket` | Chứa buffer và metadata của một datagram | `getData()` có thể lớn hơn payload thật; đọc `getOffset()` và `getLength()` |
-| `DatagramSocket.send(packet)` | Gửi datagram qua socket | Trở về không chứng minh delivery |
-| `DatagramSocket.receive(packet)` | Chờ nhận một datagram vào buffer | Nếu datagram dài hơn nhận được, có thể bị **truncate** |
-| `DatagramSocket.setSoTimeout(ms)` | Hạn chế thời gian blocking của `receive()` | Hết hạn ném `SocketTimeoutException`, socket vẫn dùng được |
-| `InetSocketAddress` | Địa chỉ IP + cổng | Không phải authenticated identity |
-| `InetAddress.getLoopbackAddress()` | Endpoint local cho thử nghiệm | Giảm nhiễu mạng, **không mô phỏng loss/reorder thực tế** |
-| `ByteBuffer` | Serialize/parse sequence number và trường nhị phân | Thống nhất endian/format trong protocol |
-| `DatagramChannel` | NIO API cho datagram/network selector | Cũng không tự biến UDP thành reliable transport |
+| `DatagramSocket` | UDP socket for sending/receiving datagrams | No built-in ACK, retry, ordering, or dedup |
+| `DatagramPacket` | Holds buffer and metadata of a datagram | `getData()` may be larger than actual payload; read `getOffset()` and `getLength()` |
+| `DatagramSocket.send(packet)` | Sends datagram via socket | Returning does not prove delivery |
+| `DatagramSocket.receive(packet)` | Waits to receive one datagram into buffer | If datagram exceeds receive capacity, it may be **truncated** |
+| `DatagramSocket.setSoTimeout(ms)` | Bounds blocking duration of `receive()` | Expiration throws `SocketTimeoutException`; socket remains usable |
+| `InetSocketAddress` | IP address + port | Not an authenticated identity |
+| `InetAddress.getLoopbackAddress()` | Local endpoint for testing | Reduces network noise, **does not simulate real loss/reordering** |
+| `ByteBuffer` | Serialize/parse sequence numbers and binary fields | Agree on endianness/format in the protocol |
+| `DatagramChannel` | NIO API for datagrams/selectors | Does not turn UDP into reliable transport either |
 
-### 4.1. Một send có thể thất bại hoặc thành công mà remote không nhận
+### 4.1. A Send May Fail or Succeed Without the Remote Receiving
 
 ~~~java
-// Đoạn minh họa; socket/target/payload đã được tạo.
+// Illustrative snippet; socket/target/payload already created.
 socket.send(new DatagramPacket(payload, payload.length, target));
 ~~~
 
-Thành công của lời gọi chứng minh một bước trong **local I/O path** đã hoàn thành, không chứng minh remote process còn chạy, nhận được datagram hoặc đã commit database. Lỗi mạng có thể được báo theo cách phụ thuộc OS/network, hoặc không báo về sender ở thời điểm gửi.
+A successful call proves one step in the **local I/O path** completed; it does not prove the remote process is running, received the datagram, or committed a database change. Network errors may be reported depending on OS/network behavior, or not reported to the sender at send time at all.
 
-### 4.2. Timeout là sự kiện của socket nhận, không phải bằng chứng đã mất
+### 4.2. Timeout Is a Receiving-Socket Event, Not Proof of Loss
 
 ~~~java
-// Đoạn mã minh họa trong phương thức, chưa phải một chương trình.
+// Illustrative code snippet inside a method, not a full program.
 socket.setSoTimeout(500);
 try {
     socket.receive(packet);
 } catch (java.net.SocketTimeoutException ex) {
-    // Trong 500 ms không lấy được datagram đáp ứng điều kiện nhận.
-    // Chưa biết remote request đã xử lý hay chưa!
+    // Within 500 ms no datagram matching receive criteria arrived.
+    // Still unknown whether the remote processed the request!
 }
 ~~~
 
-`receive()` timeout **không đóng socket**. Nhưng không nên retry vô hạn với khoảng cách cực ngắn; retry không kiểm soát có thể tăng congestion và làm tỷ lệ mất gói tệ hơn.
+A `receive()` timeout **does not close the socket**. However, you should not retry endlessly at tiny intervals; uncontrolled retries can increase congestion and worsen packet loss rates.
 
-### 4.3. `connect()` trên UDP không biến nó thành TCP
+### 4.3. `connect()` on UDP Does Not Turn It Into TCP
 
-`DatagramSocket.connect(remote)` đặt default destination cho việc gửi và liên quan lọc datagrams nhận theo endpoint. Nó **không thiết lập TCP-style handshake**, không chứng thực remote tồn tại, không tạo stream reliable, không bảo đảm thứ tự hay chỉ nhận một lần.
+`DatagramSocket.connect(remote)` sets a default destination for sending and filters incoming datagrams by endpoint. It **does not perform a TCP-style handshake**, does not authenticate that the remote exists, creates no reliable stream, and provides no ordering or exactly-once guarantees.
 
-Nếu ứng dụng cần xác thực sender, đừng dùng “đã connect UDP” như một bằng chứng danh tính. Dùng một protocol có authentication/integrity phù hợp (ví dụ DTLS hoặc QUIC khi yêu cầu tương ứng), và vẫn phân biệt authentication với authorization.
+If the application needs sender authentication, do not use "UDP connected" as proof of identity. Use a protocol with appropriate authentication/integrity (such as DTLS or QUIC when requirements fit), and still separate authentication from authorization.
 
-## 5. Ví dụ 1 — Nhận dữ liệu sai thứ tự và trùng: sắp thứ tự ở tầng ứng dụng
+## 5. Example 1 — Receiving Out-of-Order and Duplicate Data: Reordering at the Application Layer
 
-Ví dụ sẽ **chủ động gửi** các sequence theo thứ tự `2, 1, 2, 4, 3`. Mục đích là kiểm tra **logic receiver khi input có thứ tự này**, **không khẳng định loopback/UDP tự làm gói đảo thứ tự**. Để stdout có thể kiểm thử, chương trình gửi một datagram rồi nhận đúng một datagram, lặp lại.
+This example **deliberately sends** sequences in the order `2, 1, 2, 4, 3`. The purpose is to test **receiver logic under this input order**, **not to claim loopback/UDP naturally reorders packets**. To keep stdout deterministic for testing, the program sends one datagram then receives one datagram repeatedly.
 
-Receiver quy ước:
-- Muốn deliver từ sequence `1` trở lên theo thứ tự.
-- Gói có sequence chưa đến lượt được đưa vào `TreeMap` chờ.
-- Khi nhận được gói lấp gap, deliver liên tiếp những sequence đang có.
-- Gói có sequence thấp hơn `next` hoặc đang có trong pending map là duplicate.
+Receiver rules:
+- Deliver sequentially starting from sequence `1`.
+- Packets whose sequence is not yet due are stored in a waiting `TreeMap`.
+- When a gap-filling packet arrives, deliver contiguous available sequences.
+- Packets with sequence lower than `next` or already in the pending map are duplicates.
 
-### 5.1. Mã đầy đủ — `UdpOrderDuplicateDemo.java`
+### 5.1. Complete Code — `UdpOrderDuplicateDemo.java`
 
 ~~~java
 import java.net.DatagramPacket;
@@ -257,14 +257,14 @@ public class UdpOrderDuplicateDemo {
 }
 ~~~
 
-**Biên dịch và chạy từ thư mục chứa file:** 
+**Compile and run from the directory containing the file:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UdpOrderDuplicateDemo.java
 java UdpOrderDuplicateDemo
 ~~~
 
-**Stdout đã kiểm chứng trên JDK 24, loopback:**
+**Stdout verified on JDK 24, loopback:**
 
 ~~~text
 recv=2 buffered
@@ -275,93 +275,93 @@ recv=3 delivered=3,4
 complete=true
 ~~~
 
-### 5.2. Phân tích chi tiết
+### 5.2. Detailed Analysis
 
-**`recv=2 buffered`:** Receiver muốn `next=1`, nhưng nhận `seq=2`. Nó **không deliver** gói `2` ngay; giữ trong map. Đây là chính sách của ứng dụng, không phải đặc tính UDP.
+**`recv=2 buffered`:** The receiver expects `next=1`, but receives `seq=2`. It **does not deliver** packet `2` immediately; it buffers it in the map. This is an application policy, not a property of UDP.
 
-**`recv=1 delivered=1,2`:** Khi `1` đến, gap được lấp; receiver có thể deliver `1` rồi `2` theo thứ tự.
+**`recv=1 delivered=1,2`:** When `1` arrives, the gap is filled; the receiver can deliver `1` then `2` in order.
 
-**`recv=2 duplicate`:** `2` đã được deliver, nên lần xuất hiện sau bị bỏ. Một ứng dụng làm “đặt hàng”, “chuyển tiền” hoặc “ghi event” có thể tránh lặp side effect nhờ ID/dedup tương ứng.
+**`recv=2 duplicate`:** `2` was already delivered, so its later arrival is discarded. An application performing "order placement", "money transfer", or "event logging" can prevent duplicate side effects via appropriate IDs/dedup.
 
-**`recv=4 buffered`:** `3` vẫn thiếu. Chờ vô hạn sẽ gây *head-of-line blocking do ứng dụng tự tạo*. Trong production phải có timeout, chính sách xử lý gap, giới hạn bộ đệm và yêu cầu retransmit nếu có.
+**`recv=4 buffered`:** `3` is still missing. Waiting forever creates *self-inflicted application head-of-line blocking*. Production systems need timeouts, gap-handling policies, buffer limits, and retransmission requests where applicable.
 
-**`recv=3 delivered=3,4`:** Gói `3` tới, chuỗi được giải phóng theo thứ tự. `complete=true` là tình trạng **đầu vào đã được chủ động cấp đủ `1..4` trong ví dụ**, không phải UDP mặc nhiên bảo đảm mọi gói sẽ đến.
+**`recv=3 delivered=3,4`:** Packet `3` arrives, releasing the sequence in order. `complete=true` reflects that **inputs `1..4` were deliberately supplied in full in the example**, not that UDP inherently guarantees every packet arrives.
 
-### 5.3. Những giới hạn cố ý của demo
+### 5.3. Intentional Limitations of the Demo
 
-- Không có truyền dữ liệu qua Internet; loopback chỉ giúp học dễ chạy. Chương trình **cố ý chọn thứ tự gửi** không phải đo route thực tế.
-- Chưa xác thực sender, chưa có session ID, sequence-wrap handling, TTL, receive-window/max-memory, rate limiting hoặc checksum application-level.
-- `ByteBuffer` mặc định dùng big-endian. Nếu client/server ở nhiều ngôn ngữ, phải quy định rõ thứ tự byte của `sequence`.
-- Chưa validate `sequence` âm, quá lớn hoặc payload không hợp lệ. Production nên reject hoặc quarantine input sai protocol trước khi cấp phát buffer.
-- Việc chỉ so `seq < next` hợp lý trong một session đơn giản, nhưng không được dùng trực tiếp với bộ đếm int sẽ wrap sau nhiều gói.
-- `Map<Integer,String>` chỉ nằm trong RAM, phù hợp ví dụ ordering; không phải dedup database bền vững cho business effect.
+- No Internet transmission; loopback keeps learning convenient to run. The program **deliberately selects the send order** rather than measuring real routes.
+- No sender authentication, session ID, sequence-wrap handling, TTL, receive-window/max-memory limits, rate limiting, or application-level checksums.
+- `ByteBuffer` defaults to big-endian. If client and server span multiple languages, byte order for `sequence` must be specified explicitly.
+- Negative or oversized `sequence` values and invalid payloads are not validated. Production code should reject or quarantine protocol-invalid inputs before allocating buffers.
+- Comparing `seq < next` is fine for a simple session, but must not be used directly with an `int` counter that wraps after many packets.
+- `Map<Integer, String>` resides only in RAM, appropriate for an ordering example; it is not a durable dedup database for business effects.
 
-## 6. Thiết kế ordering: sequence, window, gap và late arrival
+## 6. Designing Ordering: Sequences, Windows, Gaps, and Late Arrivals
 
-### 6.1. Các trường nên có trong protocol
+### 6.1. Fields to Include in a Protocol
 
-Ví dụ một application-level datagram format:
+Example of an application-level datagram format:
 
 ~~~text
 version             1 byte
 messageType         1 byte
-sessionId          16 bytes (hoặc ID có độ duy nhất tương đương)
-sequenceNumber      8 bytes unsigned / counter do protocol quy định
-requestId          16 bytes nếu một business action cần idempotency
-payloadLength       4 bytes với bounds check
+sessionId          16 bytes (or ID of equivalent uniqueness)
+sequenceNumber      8 bytes unsigned / protocol-defined counter
+requestId          16 bytes if a business action needs idempotency
+payloadLength       4 bytes with bounds check
 payload             bytes
-authenticationTag   tùy cơ chế bảo mật (không tự tạo crypto)
+authenticationTag   per security mechanism (do not roll custom crypto)
 ~~~
 
-Đây là **mô hình minh họa**, chưa phải một chuẩn wire format. Kích thước được chọn theo ứng dụng; nếu đổi thành production protocol, cần đặc tả endian, phiên bản, quyền truy cập và nguồn tạo ID.
+This is an **illustrative model**, not a standard wire format. Field sizes depend on the application; turning it into a production protocol requires specifying endianness, versioning, access control, and ID generation sources.
 
-`sessionId` giúp tách sequence của các phiên khác nhau. `sequenceNumber` giúp sắp thứ tự datagrams; `requestId` gắn với **business operation** để chống thực thi trùng. Một message chia thành nhiều datagrams còn cần `messageId` và chunk indexes riêng.
+`sessionId` separates sequences across different sessions. `sequenceNumber` orders datagrams; `requestId` binds to a **business operation** to prevent duplicate execution. A message split across multiple datagrams also needs a `messageId` and separate chunk indexes.
 
-### 6.2. Không để reorder buffer vô hạn
+### 6.2. Never Let the Reorder Buffer Grow Unbounded
 
-Một receiver ngây thơ chỉ làm `pending.put(seq, payload)` và chờ đến khi nhận mọi seq nhỏ hơn có thể:
-- Giữ bộ nhớ vô hạn khi một gap không bao giờ được lấp.
-- Bị một sender độc hại gửi sequence rất lớn làm tăng tài nguyên.
-- Bị kẹt không deliver dữ liệu còn hữu ích vì một gói lỗi thời.
-- Bị duplicate của một gói bị từ chối lặp lại vô hạn.
+A naive receiver that merely calls `pending.put(seq, payload)` and waits for every smaller sequence can:
+- Retain memory indefinitely when a gap is never filled.
+- Be exploited by a malicious sender sending huge sequence numbers to exhaust resources.
+- Stall delivery of still-useful data over an obsolete packet.
+- Repeatedly process duplicates of an already-rejected packet.
 
-Một design thực tế nên có:
-1. **Window giới hạn:** Chỉ nhận `next ≤ seq < next+windowSize` sau khi xử lý an toàn overflow/wrap.
-2. **TTL/gap timeout:** Sau khoảng phù hợp, chọn retransmit, skip hoặc fail session tùy nghiệp vụ.
-3. **Giới hạn tổng bytes và số datagrams:** Không chỉ giới hạn số entry trong map.
-4. **Tách session/epoch:** Tránh gói từ session cũ bị nhận nhầm ở session mới.
-5. **Dedupe cả pending lẫn delivered:** Gói trùng trước hoặc sau khi deliver đều không gây lặp tác vụ.
-6. **Cảnh báo vận hành:** Reorder rate, missing gaps, queue depth, age of oldest gap, rejects.
-7. **Giới hạn tốc độ và xác thực nguồn:** Tránh sender không đáng tin chiếm bộ nhớ CPU.
+A practical design should include:
+1. **Bounded window:** Only accept `next ≤ seq < next + windowSize` after safely handling overflow/wrap.
+2. **TTL/gap timeout:** After an appropriate interval, retransmit, skip, or fail the session per business rules.
+3. **Total byte and datagram limits:** Do not bound only the number of map entries.
+4. **Session/epoch separation:** Prevent packets from an old session from being misread in a new session.
+5. **Deduplicate both pending and delivered:** Duplicates arriving before or after delivery never trigger repeated work.
+6. **Operational alerts:** Reorder rate, missing gaps, queue depth, age of oldest gap, rejects.
+7. **Rate limiting and source authentication:** Prevent untrusted senders from exhausting memory and CPU.
 
-### 6.3. Sequence wrap-around
+### 6.3. Sequence Wrap-Around
 
-Một số thứ tự `int` Java có dấu sẽ wrap sau `Integer.MAX_VALUE`. Nếu ứng dụng truyền một counter unsigned trên wire:
-- Không so đơn giản `seq < next` khi có thể wrap.
-- Chọn độ dài counter và thời gian sống session phù hợp; có quy tắc modular arithmetic đã được xem xét.
-- Chặn reuse/replay ID cũ trong cùng epoch.
-- Nếu cần reset sequence, tạo `sessionId/epoch` mới theo protocol và có xác thực phù hợp.
+A signed Java `int` sequence wraps after `Integer.MAX_VALUE`. If an application transmits an unsigned counter on the wire:
+- Do not simply compare `seq < next` when wrapping is possible.
+- Choose an appropriate counter width and session lifetime, with vetted modular-arithmetic rules.
+- Block reuse/replay of old IDs within the same epoch.
+- When resetting sequences is necessary, establish a new `sessionId/epoch` per protocol with proper authentication.
 
-Với những bài toán dài hạn, dùng `long`/unsigned encoding và session epoch có thể đơn giản hơn, nhưng **không có kiểu số nguyên nào thay thế policy về sequence reuse**.
+For long-lived workloads, `long`/unsigned encoding and session epochs simplify things, yet **no integer type replaces a sequence-reuse policy**.
 
-### 6.4. Khi nào có thể bỏ gói trễ?
+### 6.4. When Can Late Packets Be Dropped?
 
-Trong streaming audio/video, telemetry theo thời gian thực hoặc state snapshots:
-- Một trạng thái mới có thể thay thế trạng thái cũ.
-- Gói đến quá muộn đôi khi nên bị drop để tránh tăng latency.
-- Không nhất thiết phải đòi tất cả datagrams đi qua ordered queue.
+In audio/video streaming, real-time telemetry, or state snapshots:
+- Newer state may supersede older state.
+- Overly late packets should sometimes be dropped to avoid increasing latency.
+- Not every workload requires pushing all datagrams through an ordered queue.
 
-Trong audit log/ledger/các bước nghiệp vụ phụ thuộc thứ tự:
-- Bỏ gói có thể tạo lỗ hổng logic; cần phục hồi hoặc giao thức reliably ordered.
-- TCP hay QUIC reliable stream thường là lựa chọn tự nhiên hơn tự viết một reliable UDP protocol.
+In audit logs, ledgers, or order-dependent business steps:
+- Dropping packets creates logical gaps; recovery or a reliably ordered protocol is required.
+- TCP or QUIC reliable streams are usually a much more natural choice than writing a reliable UDP protocol from scratch.
 
-Không có một chính sách ordering chung cho mọi ứng dụng; lựa chọn phải xuất phát từ semantics nghiệp vụ.
+There is no one-size-fits-all ordering policy; the choice must derive from business semantics.
 
-## 7. ACK, timeout và retransmission: vì sao tạo ra nguy cơ trùng
+## 7. ACKs, Timeouts, and Retransmission: Why They Create Duplication Risks
 
-UDP không tạo ACK. Muốn sender biết request đã nhận/xử lý, protocol phải định nghĩa gói ACK riêng.
+UDP does not generate ACKs. For a sender to know a request was received or processed, the protocol must define a dedicated ACK packet.
 
-Một flow thường gặp:
+A common flow:
 
 ~~~text
 Request:
@@ -369,33 +369,33 @@ Request:
 Receiver:
     validate request / replay policy / authorization
     dedup requestId
-    execute business action nếu chưa từng xử lý
-    store outcome nếu cần
+    execute business action if not yet processed
+    store outcome if needed
     send ACK(requestId, status/outcome)
 Sender:
     wait bounded duration for ACK matching expected peer/session/requestId
     if timeout: maybe retry with backoff, stop after limits
 ~~~
 
-Cần phân biệt **ACK đã nhận datagram** với **ACK đã commit side effect**. Nếu ACK gửi quá sớm trước khi commit, sender có thể nghĩ request thành công dù server crash. Nếu ACK sau commit bị mất, sender sẽ retry một request đã commit. Vì vậy chính sách ACK và data durability phải đồng bộ với requirements.
+Distinguish **ACK meaning datagram received** from **ACK meaning side effect committed**. If an ACK is sent too early before commit, the sender may believe the request succeeded even if the server crashes. If an ACK sent after commit is lost, the sender retries an already-committed request. Therefore, ACK policy and data durability must align with requirements.
 
-### 7.1. Stop-and-wait chỉ là một phương án
+### 7.1. Stop-and-Wait Is Only One Option
 
-Stop-and-wait gửi một request, chờ ACK rồi mới gửi tiếp. Nó dễ hiểu nhưng utilization kém khi RTT cao. Nếu dùng sliding window/multiple outstanding requests, phải quản lý:
-- Thứ tự request và ACK, cumulative/selective ACK nếu protocol cần.
-- Timeout theo RTT, retry count, exponential backoff + jitter.
-- Giới hạn window, bytes-in-flight và congestion control.
-- Dedupe giữa các lần gửi lại, giữa các client/instance/session.
-- Khả năng ACK bị trùng, đến muộn hoặc bị giả mạo.
-- Trường hợp sender crash/restart giữa các bước.
+Stop-and-wait sends one request, waits for an ACK, then sends the next. It is easy to understand but has poor utilization under high RTT. Using a sliding window or multiple outstanding requests requires managing:
+- Request and ACK ordering, plus cumulative/selective ACKs if required by the protocol.
+- Timeouts based on RTT, retry count, and exponential backoff + jitter.
+- Window limits, bytes-in-flight, and congestion control.
+- Deduplication across retries, clients, instances, and sessions.
+- Duplicate, delayed, or forged ACKs.
+- Sender crash/restart midway through steps.
 
-**Không có thuật toán retransmission nào tự bảo đảm exactly-once business effect** nếu không quản lý state ở tầng nghiệp vụ.
+**No retransmission algorithm by itself guarantees an exactly-once business effect** without business-layer state management.
 
-## 8. Ví dụ 2 — ACK không được gửi, client timeout và retry làm server nhận trùng
+## 8. Example 2 — Unsent ACK, Client Timeout, and Retry Causing Server Duplicate
 
-Ví dụ sau cố ý mô phỏng trường hợp ACK của lần gửi đầu **không được phát ra**. Đây là lỗi được **chủ động điều khiển** ở tầng ứng dụng, không khẳng định rằng đường truyền loopback thật sự đánh rơi ACK. Client thấy timeout, gửi lại đúng cùng request ID; server suppress duplicate và ACK lần sau.
+The following example intentionally simulates the case where the ACK for the first send **is omitted**. This is a **deliberately controlled** application-level fault, not a claim that loopback actually dropped the ACK. The client times out and resends the exact same request ID; the server suppresses the duplicate and ACKs the second attempt.
 
-### 8.1. Mã đầy đủ — `UdpAckRetryDemo.java`
+### 8.1. Complete Code — `UdpAckRetryDemo.java`
 
 ~~~java
 import java.net.DatagramPacket;
@@ -492,14 +492,14 @@ public class UdpAckRetryDemo {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UdpAckRetryDemo.java
 java UdpAckRetryDemo
 ~~~
 
-**Stdout đã kiểm chứng trên JDK 24 với loopback:**
+**Stdout verified on JDK 24 with loopback:**
 
 ~~~text
 firstRequestApplied=true
@@ -509,65 +509,65 @@ ackMatchedEndpointAndId=true
 businessEffectCount=1
 ~~~
 
-### 8.2. Ý nghĩa từng dòng
+### 8.2. Meaning of Each Line
 
-- `firstRequestApplied=true`: Server đã nhận và thực thi logic giả lập ở lần đầu.
-- `firstAckTimedOut=true`: Client chưa nhận ACK trong `150 ms` vì **server cố ý không gửi ACK**. Điều này không cho client biết request đã được xử lý.
-- `duplicateSuppressed=true`: Client gửi lại request ID `42`, nhưng server nhìn thấy `processedIds` đã chứa `42`.
-- `ackMatchedEndpointAndId=true`: ACK mà client đọc đúng endpoint IP/port và request ID theo format mô phỏng. **Điều này không phải xác thực mật mã**; IP/port và text có thể bị giả mạo trong threat model thực tế.
-- `businessEffectCount=1`: Gói request đến server hai lần nhưng logic giả lập chỉ tăng side effect một lần.
+- `firstRequestApplied=true`: The server received and executed the simulated logic on the first attempt.
+- `firstAckTimedOut=true`: The client did not receive an ACK within `150 ms` because **the server intentionally withheld the ACK**. This does not tell the client whether the request was processed.
+- `duplicateSuppressed=true`: The client resent request ID `42`, and the server saw `processedIds` already contained `42`.
+- `ackMatchedEndpointAndId=true`: The ACK read by the client matched the simulated IP/port endpoint and request ID format. **This is not cryptographic authentication**; IP/port and text can be spoofed in real threat models.
+- `businessEffectCount=1`: The request packet arrived at the server twice, yet the simulated logic incremented the side effect only once.
 
-**Cảnh báo quan trọng:** `HashSet` tồn tại trong RAM của một process và một thread, **không phải cơ chế exactly-once production**. Sau restart, cache mất; trên nhiều server nodes, chúng có thể có state khác nhau. Không thể dùng mỗi `HashSet.add(id)` để bảo vệ thao tác chuyển tiền/ghi đơn hàng thực sự.
+**Important warning:** `HashSet` lives in RAM of a single process and single thread; it is **not a production exactly-once mechanism**. On restart, the cache is lost; across multiple server nodes, state diverges. You cannot rely on `HashSet.add(id)` alone to protect real money transfers or order writes.
 
-### 8.3. Thiết kế idempotency bền vững
+### 8.3. Designing Durable Idempotency
 
-Một dịch vụ nghiệp vụ có thể cần:
-1. Mỗi operation có **requestId** đủ duy nhất trong phạm vi principal/tenant/session phù hợp, và giữ cùng ID khi retry.
-2. Xác thực sender/authorization **trước** khi sử dụng ID như quyền truy cập kết quả cũ.
-3. Lưu record `(principal, requestId, payloadHash, state, result)` trong database.
-4. Dùng **unique constraint hoặc compare-and-insert atomic** để chỉ một worker giành quyền thực hiện.
-5. Đảm bảo side effect và trạng thái idempotency được commit nhất quán, tốt nhất cùng transaction nếu khả thi; nếu có external side effect, cần transactional outbox/saga/reconciliation phù hợp.
-6. Nếu cùng requestId nhưng payload khác, từ chối thay vì trả kết quả của request cũ một cách tùy tiện.
-7. Với request đã hoàn thành, trả lại **stored outcome** cho retry hợp lệ.
-8. Có retention/TTL đủ dài theo khoảng retry/replay hợp lệ; sau khi hết TTL phải có chính sách xử lý request cũ.
-9. Giới hạn bộ nhớ/disk và chống kẻ tấn công flood request IDs.
-10. Chấp nhận rằng nếu ACK hoặc dữ liệu bị mất mãi, client có thể không bao giờ nhận được kết quả cuối; thiết kế API query status/reconciliation khi phù hợp.
+A business service may need to:
+1. Give each operation a **requestId** sufficiently unique within the appropriate principal/tenant/session scope, and preserve the same ID across retries.
+2. Authenticate sender/authorization **before** treating an ID as permission to access a previous result.
+3. Persist records `(principal, requestId, payloadHash, state, result)` in a database.
+4. Use a **unique constraint or atomic compare-and-insert** so only one worker claims execution rights.
+5. Ensure the side effect and idempotency state commit consistently, ideally in the same transaction when feasible; for external side effects, use transactional outbox/saga/reconciliation as appropriate.
+6. If the same `requestId` arrives with a different payload, reject it rather than arbitrarily returning the old request's outcome.
+7. For completed requests, return the **stored outcome** on valid retries.
+8. Enforce retention/TTL long enough for legitimate retries/replays; define a clear policy for stale requests after TTL expires.
+9. Bound memory/disk usage and defend against attackers flooding request IDs.
+10. Accept that if ACKs or responses are permanently lost, the client may never receive the final outcome; design status-query/reconciliation APIs where appropriate.
 
-### 8.4. Vì sao “at-most-once” và “at-least-once” không giống exactly-once?
+### 8.4. Why "At-Most-Once" and "At-Least-Once" Are Not Exactly-Once
 
-| Mô hình | Đặc điểm | Nguy cơ |
+| Model | Characteristics | Risk |
 | --- | --- | --- |
-| **At-most-once attempt** | Gửi một lần, không retry | Có thể **không thực thi lần nào** nếu mất |
-| **At-least-once attempt** | Retry cho đến điều kiện dừng / ACK | Có thể thực thi **nhiều lần** nếu không dedup |
-| **At-most-once business effect** | Dedupe/transaction bảo vệ side effect | Vẫn có thể không có kết quả nếu request không bao giờ đến |
-| **Exactly-once effect (theo phạm vi đã định nghĩa)** | Application transaction/idempotency bảo đảm chỉ có một side effect hợp lệ cho một operation ID | Không tự có nhờ UDP; phải định nghĩa phạm vi, durability, failures và reconciliation |
+| **At-most-once attempt** | Send once, no retry | May **never execute** if lost |
+| **At-least-once attempt** | Retry until stop condition / ACK | May execute **multiple times** without dedup |
+| **At-most-once business effect** | Dedup/transaction protects side effect | Still may produce no outcome if request never arrives |
+| **Exactly-once effect (within defined scope)** | Application transaction/idempotency ensures only one valid side effect per operation ID | Not provided automatically by UDP; requires defining scope, durability, failures, and reconciliation |
 
-Một hệ thống có thể mô phỏng hành vi exactly-once **ở tầng business transaction** trong các giả định rõ ràng, nhưng không thể khẳng định transport UDP “giao đúng một lần” trên mạng không đáng tin.
+A system can achieve effective exactly-once semantics **at the business transaction layer** under explicit assumptions, but cannot claim UDP transport "delivers exactly once" over an unreliable network.
 
-## 9. Duplicate detection: chọn khóa và giữ state đúng
+## 9. Duplicate Detection: Choosing the Key and Maintaining State Properly
 
-Chống trùng “chỉ bằng sequence number” có nhiều bẫy:
+Deduplicating "by sequence number alone" has several traps:
 
-- **Sequence thuộc một session**; session mới có thể bắt đầu lại từ `1`. Phải phân biệt `sessionId + sequence`.
-- **Request ID thuộc operation**; một operation có thể bao gồm nhiều datagrams/chunks.
-- Sender có thể reset counter khi restart, dẫn đến collision nếu thiếu epoch.
-- Các client khác nhau có thể dùng cùng số `42`; cần scope bằng principal/tenant đã xác thực.
-- Nếu dùng timestamp làm ID duy nhất, clock skew và collision có thể gây nhận nhầm.
-- Khi cache bị dọn hoặc server restart, request cũ có thể được gửi lại; yêu cầu durability theo nghiệp vụ quyết định TTL.
-- Nếu attacker biết requestId và có thể tạo packet, dedup có thể bị dùng để chặn request hợp lệ; phải gắn ID với authenticated identity và payload.
-- Retry từ client có thể đến qua endpoint khác do NAT rebinding; chỉ dùng IP:port làm identity hoặc dedup key là không an toàn.
-- Không nên coi hai messages có payload bytes giống nhau là “trùng” nếu chúng là **hai business operations khác nhau**. Dùng explicit operation ID.
-- Nếu có nhiều consumer, phải bảo đảm check-and-set **atomic across nodes** hoặc phân hoạch routing nhất quán.
+- **Sequences belong to a session**; a new session may restart from `1`. You must distinguish `sessionId + sequence`.
+- **Request IDs belong to operations**; one operation may span multiple datagrams/chunks.
+- A sender may reset its counter on restart, causing collisions without an epoch.
+- Different clients may both use `42`; scope keys by authenticated principal/tenant.
+- Using timestamps as unique IDs risks clock skew and collisions causing false matches.
+- When a cache is evicted or a server restarts, old requests may arrive again; business durability requirements dictate TTL.
+- If an attacker knows a `requestId` and can forge packets, dedup could be abused to block legitimate requests; bind IDs to authenticated identity and payload.
+- Client retries can arrive from a different endpoint due to NAT rebinding; using IP:port alone as identity or dedup key is unsafe.
+- Do not treat two messages with identical payload bytes as "duplicates" if they represent **two distinct business operations**. Use an explicit operation ID.
+- With multiple consumers, ensure check-and-set is **atomic across nodes** or partition routing consistently.
 
-**Quy tắc thực dụng:** Dùng một ID có nghĩa nghiệp vụ, có scope và vòng đời, được kiểm tra cùng nội dung đã xác thực; dùng database transaction khi cần bảo đảm effect, không chỉ cấu trúc dữ liệu trong RAM.
+**Pragmatic rule:** Use a business-meaningful ID with defined scope and lifecycle, verified against authenticated content; use database transactions when effects must be guaranteed, not solely in-memory data structures.
 
-## 10. Một datagram, một `receive()`: vẫn có nguy cơ cắt cụt
+## 10. One Datagram, One `receive()`: Truncation Risk Still Exists
 
-UDP giữ **ranh giới datagram**, khác stream của TCP. Nhưng receiver phải cấp buffer đủ lớn. Nếu datagram dài hơn độ dài mà `DatagramPacket` cho phép nhận, **phần vượt quá có thể bị cắt bỏ**, không trở thành “phần tiếp theo” của một lần `receive()` sau.
+UDP preserves **datagram boundaries**, unlike TCP streams. However, the receiver must supply a large enough buffer. If a datagram exceeds the length `DatagramPacket` is allowed to receive, **the excess may be discarded** and does not become the "continuation" of a subsequent `receive()`.
 
-### 10.1. Ví dụ 3 — Datagram dài hơn buffer
+### 10.1. Example 3 — Datagram Longer Than Buffer
 
-**Tệp `UdpDatagramBoundaryDemo.java` — độc lập Java 17+:**
+**File `UdpDatagramBoundaryDemo.java` — standalone Java 17+:**
 
 ~~~java
 import java.net.DatagramPacket;
@@ -620,14 +620,14 @@ public class UdpDatagramBoundaryDemo {
 }
 ~~~
 
-**Chạy:**
+**Run:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UdpDatagramBoundaryDemo.java
 java UdpDatagramBoundaryDemo
 ~~~
 
-**Stdout đã kiểm chứng trên JDK 24 loopback:**
+**Stdout verified on JDK 24 loopback:**
 
 ~~~text
 firstLength=8
@@ -636,235 +636,235 @@ secondLength=2
 secondData=OK
 ~~~
 
-Giải thích:
-- `"ABCDEFGHIJKL"` dài **12 bytes** UTF-8 ASCII, nhưng buffer chỉ dài **8 bytes**, nên receiver chỉ đọc `ABCDEFGH`.
-- Phần `IJKL` **không xuất hiện ở lần receive sau**; datagram đầu đã được tiêu thụ và phần dư bị loại.
-- Lần receive thứ hai trả `OK`, tức datagram thứ hai.
-- `getLength()` mô tả số bytes đã nhận vào buffer, **không chỉ ra kích thước gốc khi truncation**.
-- Khi tái sử dụng `DatagramPacket`, gọi `setLength(buffer.length)` để đặt lại độ dài nhận tối đa cho lần tiếp theo; hoặc tạo `DatagramPacket` mới mỗi lần như ví dụ 1/2.
+Explanation:
+- `"ABCDEFGHIJKL"` is **12 bytes** UTF-8 ASCII, but the buffer is only **8 bytes**, so the receiver only reads `ABCDEFGH`.
+- The remaining `IJKL` **does not appear in the next receive**; the first datagram was consumed and the excess dropped.
+- The second receive returns `OK`, i.e., the second datagram.
+- `getLength()` reports the number of bytes copied into the buffer, **not the original size when truncated**.
+- When reusing `DatagramPacket`, call `setLength(buffer.length)` to restore the maximum receive length for the next turn; or create a fresh `DatagramPacket` each time as in Examples 1 and 2.
 
-**Nếu ứng dụng yêu cầu toàn bộ message không được cắt:** Định nghĩa max datagram payload của protocol, cấp đủ receive buffer, validate length/schema, và nếu cần nhận message lớn thì sử dụng **framing/fragmentation/reassembly ở tầng phù hợp hoặc giao thức khác**. Đừng assume một `new byte[1024]` luôn đủ cho mọi datagram.
+**If the application requires whole messages without truncation:** Define the protocol's max datagram payload, allocate sufficient receive buffers, validate length/schema, and if large messages are required, use **framing/fragmentation/reassembly at the appropriate layer or another protocol**. Never assume `new byte[1024]` is always enough for every datagram.
 
-## 11. Kích thước datagram, MTU và loss amplification
+## 11. Datagram Size, MTU, and Loss Amplification
 
-Mỗi UDP datagram được đưa vào IP. Kích thước thực tế có thể bị hạn chế bởi:
+Every UDP datagram is carried in IP. Practical size can be constrained by:
 - UDP header (8 bytes).
-- IPv4/IPv6 header và extension/option headers.
-- Path MTU (kích thước packet phù hợp trên đường truyền).
-- Các tunnel/VPN/encapsulation có overhead riêng.
-- Cấu hình mạng, router và firewall.
+- IPv4/IPv6 headers and extension/option headers.
+- Path MTU (packet size supported along the path).
+- Tunnels/VPNs/encapsulation adding extra overhead.
+- Network, router, and firewall configurations.
 
-Một datagram đủ nhỏ có thể đi trong một IP packet; datagram quá lớn có thể cần fragmentation hoặc bị drop nếu không thể gửi theo path MTU. Nếu một datagram bị chia thành nhiều IP fragments, **mất một fragment có thể làm mất toàn bộ datagram**, vì UDP chỉ chuyển dữ liệu hoàn chỉnh lên ứng dụng sau reassembly thành công.
+A sufficiently small datagram fits in one IP packet; an oversized datagram may require fragmentation or be dropped if it cannot traverse the path MTU. If a datagram is split into multiple IP fragments, **losing one fragment can lose the entire datagram**, because UDP only passes complete data to the application after successful reassembly.
 
-### 11.1. Đừng chọn một “kích thước an toàn tuyệt đối” cho Internet
+### 11.1. Do Not Pick One "Universally Safe Size" for the Internet
 
-Ví dụ Ethernet MTU `1500` cho ra phép tính sơ bộ:
-- IPv4 header tối thiểu 20 + UDP header 8 => payload ≈ `1472` bytes nếu không có IP options/tunnel.
-- IPv6 header cơ bản 40 + UDP header 8 => payload ≈ `1452` bytes nếu không có extension headers/tunnel.
+For example, Ethernet MTU `1500` yields a rough calculation:
+- Minimum IPv4 header 20 + UDP header 8 => payload ≈ `1472` bytes with no IP options/tunnels.
+- Basic IPv6 header 40 + UDP header 8 => payload ≈ `1452` bytes with no extension headers/tunnels.
 
-Đó **không** phải lời bảo đảm trên mọi đường truyền. Path có thể có MTU nhỏ hơn và overhead khác; cần cách chọn message size theo protocol, Path MTU Discovery/PLPMTUD khi thích hợp, và kiểm soát fallback. RFC 8085 khuyến nghị hạn chế phụ thuộc vào IP fragmentation.
+That is **not** a guarantee on every path. Paths can have smaller MTUs and other overheads; message sizes must be chosen per protocol, using Path MTU Discovery/PLPMTUD when appropriate, with controlled fallbacks. RFC 8085 recommends minimizing reliance on IP fragmentation.
 
-### 11.2. Nếu tự chia một logical message thành nhiều datagrams
+### 11.2. If Splitting One Logical Message Across Multiple Datagrams Yourself
 
-Ứng dụng phải làm thêm những việc trước đó UDP không có:
-1. Chia message thành `messageId + partIndex + partCount + bytes`.
-2. Kiểm tra length, index, count và tổng dung lượng, tránh overflow/tràn bộ nhớ.
-3. Thu gom parts theo `(authenticated sender/session, messageId)`.
-4. Có deadline/reassembly timeout và giới hạn số message đang chờ.
-5. Xử lý part bị mất, đến sai thứ tự, trùng hoặc lẫn với session khác.
-6. Quy định ACK hoặc selective retry nếu reliability thật sự cần.
-7. Chỉ parse/commit payload đầy đủ đã được integrity/authentication check theo protocol.
+The application must implement capabilities UDP lacks:
+1. Split messages into `messageId + partIndex + partCount + bytes`.
+2. Validate length, index, count, and total size to prevent overflow/memory exhaustion.
+3. Collect parts per `(authenticated sender/session, messageId)`.
+4. Enforce deadlines/reassembly timeouts and cap the number of pending messages.
+5. Handle missing, out-of-order, duplicate, or cross-session parts.
+6. Specify ACKs or selective retries if reliability is truly required.
+7. Only parse/commit complete payloads that pass protocol integrity/authentication checks.
 
-Không nên tự viết một tầng fragmentation không có giới hạn rồi cho đối tượng mạng không tin cậy cấp phát số lượng parts tùy ý.
+Do not build an unbounded fragmentation layer that lets untrusted network peers allocate arbitrary part counts.
 
-## 12. Retransmission phải đi cùng congestion control
+## 12. Retransmission Must Be Paired with Congestion Control
 
-Một thiết kế kiểu “mỗi 10 ms nếu chưa có ACK thì gửi lại mãi” có thể gây hại:
-- Khi mạng congested, packet loss tăng.
-- Sender hiểu loss là lý do retry nhanh hơn.
-- Lưu lượng retry tăng khiến congestion tệ hơn, tạo vòng lặp tự khuếch đại.
+A naive design like "every 10 ms without an ACK, keep resending" is harmful:
+- When the network is congested, packet loss increases.
+- The sender interprets loss as a reason to retry even faster.
+- Retry traffic grows, worsening congestion in a self-amplifying feedback loop.
 
-RFC 8085 nhấn mạnh UDP **không có congestion control tích hợp**; ứng dụng Internet cần có chính sách kiểm soát tốc độ và tránh gây unfairness/congestion collapse.
+RFC 8085 emphasizes that UDP **has no built-in congestion control**; Internet applications must enforce rate control and avoid causing unfairness or congestion collapse.
 
-Các thực hành hiện đại:
-- Giới hạn **in-flight requests**, số retry và tổng thời gian.
-- Dùng timeout dựa trên RTT/observed variance thay vì giá trị cực nhỏ cố định.
-- Dùng **backoff có jitter**; tránh tất cả clients retry đồng thời.
-- Dùng pacing/rate limiting/bandwidth budgeting.
-- Giảm tải khi thấy loss/congestion, đừng bơm vô hạn.
-- Với workload mạng công cộng, ưu tiên giao thức đã có congestion control thay vì sáng chế một giao thức hoàn toàn mới.
-- Theo dõi `sent, received, timed out, retried, duplicates, RTT, reordered, dropped` cùng thời gian/endpoint để phát hiện vấn đề.
+Modern practices:
+- Bound **in-flight requests**, retry counts, and total duration.
+- Base timeouts on RTT and observed variance rather than tiny fixed values.
+- Use **backoff with jitter** to prevent synchronized client retry storms.
+- Apply pacing, rate limiting, and bandwidth budgeting.
+- Reduce load upon observing loss/congestion instead of sending endlessly.
+- For public network workloads, prefer a protocol with built-in congestion control rather than inventing a brand-new protocol.
+- Track `sent, received, timed out, retried, duplicates, RTT, reordered, dropped` by time and endpoint to spot issues.
 
-**Chú ý:** Retry không phải điều tất yếu. Trong telemetry hoặc cập nhật real-time, **bỏ mẫu cũ để nhận mẫu mới** có thể tốt hơn retry; điều đó phải là quyết định từ use case.
+**Note:** Retrying is not always necessary. In telemetry or real-time updates, **dropping stale samples in favor of newer ones** can be better than retrying; that decision must come from the use case.
 
-## 13. Bảo mật: UDP không chứng thực người gửi hoặc chống replay
+## 13. Security: UDP Does Not Authenticate Senders or Prevent Replay
 
-`DatagramPacket.getAddress()` và `getPort()` trả endpoint được gắn với gói nhận, nhưng IP/port **không phải bằng chứng mật mã về danh tính**. Tùy mạng, attacker có thể giả mạo nguồn, thay đổi route, lợi dụng NAT rebinding, replay datagrams hoặc flood receiver.
+`DatagramPacket.getAddress()` and `getPort()` return the endpoint associated with a received packet, yet IP/port is **not cryptographic proof of identity**. Depending on the network, attackers can spoof sources, alter routes, exploit NAT rebinding, replay datagrams, or flood receivers.
 
-Nếu hệ thống xử lý dữ liệu quan trọng:
-- Dùng cơ chế **authentication + integrity** đã được thiết kế chuẩn (DTLS/QUIC hoặc cơ chế thích hợp do protocol quy định), không tự chế crypto.
-- Gắn `sessionId`, `requestId`, nonce/sequence và các trường an ninh vào dữ liệu được xác thực.
-- Xác định principal có quyền gửi, và action/resource được phép.
-- Giới hạn request size, buffer, rate và số IDs đang chờ.
-- Kiểm tra ID trùng **theo authenticated principal**, không chỉ IP:port.
-- Chặn datagram malformed trước khi xử lý tốn tài nguyên.
-- Không dùng một ACK text như `"ACK:42"` trong ví dụ để xác thực một tác vụ tài chính.
-- Nếu sử dụng reflection/logging, tránh log token/secret/payload nhạy cảm của người dùng.
-- Đặt độ dài và giới hạn cho các chuỗi deserialize để tránh memory exhaustion.
+If a system handles important data:
+- Use standard **authentication + integrity** mechanisms (DTLS/QUIC or an appropriate protocol-defined mechanism); do not invent custom crypto.
+- Bind `sessionId`, `requestId`, nonces/sequences, and security fields inside authenticated data.
+- Verify the principal is authorized to send and permitted for the action/resource.
+- Bound request size, buffers, rates, and pending ID counts.
+- Deduplicate IDs **per authenticated principal**, not IP:port alone.
+- Reject malformed datagrams before expensive processing.
+- Do not use a plaintext ACK like `"ACK:42"` from the demo to authorize a financial transaction.
+- When logging, avoid printing user tokens, secrets, or sensitive payloads.
+- Enforce lengths and bounds when deserializing strings to prevent memory exhaustion.
 
-**UDP checksum không phải MAC hoặc chữ ký số.** Nó giúp phát hiện hỏng dữ liệu trong điều kiện protocol, không chứng minh sender đáng tin hay chống phát lại.
+**The UDP checksum is not a MAC or digital signature.** It helps detect data corruption under protocol rules, not prove sender trustworthiness or prevent replay.
 
-## 14. Kiểm thử loss, reorder và duplicate thế nào cho đáng tin?
+## 14. How to Test Loss, Reordering, and Duplication Reliably
 
-Không nên viết unit test:
-> “Gửi 10 UDP datagrams qua loopback, chắc chắn một gói sẽ mất hoặc đảo thứ tự.”
+Never write a unit test claiming:
+> "Send 10 UDP datagrams over loopback; surely one packet will be dropped or reordered."
 
-Loopback thường rất ổn định. Việc môi trường không tự tạo loss/reorder **không** chứng minh UDP bảo đảm thứ tự hay độ tin cậy.
+Loopback is usually very stable. The fact that an environment does not spontaneously cause loss or reordering **does not** prove UDP guarantees order or reliability.
 
-### 14.1. Tách ba loại test
+### 14.1. Separate Three Types of Tests
 
-| Loại test | Cách kiểm | Mục tiêu |
+| Test Type | How to Check | Goal |
 | --- | --- | --- |
-| **Pure unit test của reorder/dedupe logic** | Gọi trực tiếp state machine với input `2,1,2,4,3` | Test logic deterministic, không phụ thuộc OS/network |
-| **Loopback integration test** | Dùng `DatagramSocket` thực, tạo thứ tự đầu vào và tình huống ACK omit có chủ đích | Kiểm serialization, receive, timeout, ACK và đóng socket |
-| **Fault-injection/network emulation test** | Proxy/network emulator có loss/delay/duplicate/reorder có kiểm soát trong môi trường cô lập | Test recovery, retry/backoff, timers và congestion behavior |
+| **Pure unit test of reorder/dedup logic** | Call the state machine directly with input `2,1,2,4,3` | Deterministic logic testing, independent of OS/network |
+| **Loopback integration test** | Use real `DatagramSocket`, inject controlled input ordering and deliberate ACK omission | Verify serialization, receive, timeout, ACK, and socket close |
+| **Fault-injection/network emulation test** | Proxy or network emulator with controlled loss/delay/duplication/reordering in an isolated environment | Test recovery, retry/backoff, timers, and congestion behavior |
 
-Phép thử phải ghi rõ mình **tạo ra** lỗi ở layer nào. Một “ACK mất” do server cố ý không gửi khác việc network thật đánh rơi ACK; cả hai có thể dẫn tới cùng hành vi client timeout.
+Tests must explicitly document at which layer faults are **injected**. A "lost ACK" deliberately omitted by the server differs from a real network dropping an ACK; both can produce the same client timeout behavior.
 
-### 14.2. Ma trận negative tests nên có
+### 14.2. Recommended Negative Test Matrix
 
-| Input/sự kiện | Kết quả mong đợi |
+| Input / Event | Expected Outcome |
 | --- | --- |
-| Gói `1,2,3` đến đủ | Deliver đúng thứ tự, không trùng |
-| Gói `2,1,3` | Buffer `2`, deliver `1,2,3` |
-| `1,1,2` | Bỏ duplicate `1`, side effect một lần |
-| `3` đến, `1` và `2` không bao giờ đến | Không chờ vô hạn; áp dụng gap timeout/window policy |
-| Request đã commit nhưng ACK không đến | Client có thể retry; receiver dedup và trả lại outcome |
-| ACK cũ cho requestId khác | Sender không chấp nhận ACK cũ |
-| Cùng requestId nhưng payload khác | Từ chối collision/mismatch theo protocol |
-| Sender reset counter nhưng không reset session | Không được nhập nhầm gói cũ vào session mới |
-| Sequence rất lớn hoặc âm | Reject ngoài receive window, không giữ memory vô hạn |
-| Datagram dài hơn receive buffer | Truncated theo API; không coi payload rút gọn là thông điệp đủ |
-| Duplicate đến sau TTL của cache | Có chính sách rõ để tránh side effect lặp lại trong cửa sổ nguy hiểm |
-| Bên gửi không xác thực gửi ACK giả | Không được coi là xác nhận nghiệp vụ |
-| Link nghẽn/retry nhiều | Retry giới hạn/backoff; không tạo flood hoặc tăng tải vô hạn |
-| Socket `receive()` timeout | Service phân loại timeout; không giả định remote đã thất bại |
+| Packets `1,2,3` arrive intact | Delivered in order, no duplicates |
+| Packets `2,1,3` | Buffer `2`, deliver `1,2,3` |
+| `1,1,2` | Drop duplicate `1`, side effect once |
+| `3` arrives, `1` and `2` never arrive | Do not block forever; apply gap timeout/window policy |
+| Request committed but ACK lost | Client can retry; receiver deduplicates and returns outcome |
+| Stale ACK for a different `requestId` | Sender ignores stale ACK |
+| Same `requestId` with different payload | Reject collision/mismatch per protocol |
+| Sender resets counter without resetting session | Do not misaccept old packets into new session |
+| Very large or negative sequence | Reject outside receive window; do not hold unbounded memory |
+| Datagram longer than receive buffer | Truncated per API; do not treat truncated payload as a complete message |
+| Duplicate arrives after cache TTL | Clear policy to avoid duplicate side effects within risk window |
+| Unauthenticated sender sends forged ACK | Never accept as business confirmation |
+| Congested link / heavy retries | Bounded retries/backoff; no flood or unbounded load increase |
+| Socket `receive()` times out | Service classifies timeout; does not assume remote failed |
 
-### 14.3. Test về exactly-once business effect
+### 14.3. Testing Business Exactly-Once Effects
 
-Đặt một database với unique key `(tenantId, requestId)`. Trong một test được cô lập:
-- Cho hai/ba worker đồng thời nhận cùng request ID.
-- Bảo đảm chỉ **một** transaction được phép commit side effect.
-- Nếu worker crash sau commit nhưng trước ACK, retry phải nhận được stored outcome mà không chạy effect thêm lần nữa.
-- Nếu requestId trùng với payload khác, reject và ghi cảnh báo, không silently reuse.
-- Thử restart database/service theo policy và kiểm retention, không chỉ test trong RAM.
+Set up a database with a unique key `(tenantId, requestId)`. In an isolated test:
+- Have two or three workers concurrently receive the same request ID.
+- Ensure only **one** transaction is allowed to commit the side effect.
+- If a worker crashes after commit but before sending ACK, a retry must receive the stored outcome without re-executing the effect.
+- If a `requestId` repeats with a different payload, reject and alert rather than silently reusing it.
+- Test database/service restarts per policy and verify retention, not solely in-RAM state.
 
-Một integration test loại này bảo vệ tính đúng của nghiệp vụ tốt hơn việc chỉ assert số UDP packets nhận.
+An integration test like this protects business correctness far better than merely asserting the count of received UDP packets.
 
-## 15. Khi nào chọn UDP và khi nào không?
+## 15. When to Choose UDP and When Not To
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Requirement | Usually Suitable Choice |
 | --- | --- |
-| Telemetry có thể mất một vài mẫu, mẫu mới thay mẫu cũ | UDP có thể phù hợp với validation/rate limit |
-| Truyền media real-time có cơ chế riêng cho jitter, FEC, sequence và congestion | UDP qua protocol được thiết kế cho use case |
-| Giao dịch cần reliable ordered byte stream đơn giản | TCP thường dễ hơn |
-| Multiplexed streams đáng tin cậy, bảo mật và congestion control hiện đại | QUIC qua UDP, dùng implementation chuẩn |
-| Bản tin UDP không đáng tin nhưng cần bảo mật transport | DTLS hoặc giao thức được tiêu chuẩn hóa tương ứng |
-| Truyền thao tác tài chính cần idempotency/durable outcome | Dù dùng TCP/QUIC, vẫn phải có business idempotency và authorization |
-| Application đòi datagrams không cần retransmit nhưng có session/security | Có thể dùng QUIC DATAGRAM nếu protocol/implementation hỗ trợ, song delivery vẫn không được bảo đảm |
+| Telemetry where occasional sample loss is acceptable and newer samples supersede old ones | UDP can fit with validation and rate limiting |
+| Real-time media with dedicated jitter, FEC, sequence, and congestion mechanisms | UDP via a purpose-built protocol |
+| Transactions needing a simple reliable ordered byte stream | TCP is usually easier |
+| Reliable multiplexed streams, security, and modern congestion control | QUIC over UDP, using a standard implementation |
+| Unreliable UDP messages needing transport security | DTLS or an appropriate standardized protocol |
+| Financial operations needing idempotency/durable outcomes | Even over TCP/QUIC, business idempotency and authorization are still required |
+| Application needing unreliable datagrams with session/security | QUIC DATAGRAM if supported by protocol/implementation, though delivery remains unguaranteed |
 
-Không có nghĩa “UDP luôn nhanh hơn TCP”. UDP có overhead nhỏ và không có connection setup, nhưng độ trễ hữu ích phụ thuộc loss, congestion, lượng retry, path MTU, bảo mật và workload. Xây lại ACK/retry/ordering từ đầu có thể vừa tốn công vừa khó đúng hơn sử dụng giao thức đáng tin đã được kiểm chứng.
+"UDP is always faster than TCP" is false. UDP has lower header overhead and no connection setup, yet effective latency depends on loss, congestion, retry volume, path MTU, security, and workload. Rebuilding ACKs, retries, and ordering from scratch is often both harder and more error-prone than using a proven reliable protocol.
 
-## 16. Lỗi phổ biến
+## 16. Common Mistakes
 
-| Nhầm lẫn | Vì sao sai? | Cách sửa |
+| Misconception | Why Is It Wrong? | Fix |
 | --- | --- | --- |
-| `send()` không ném lỗi nên remote chắc chắn nhận | UDP không ACK delivery | Dùng protocol-level ACK nếu cần, hiểu giới hạn |
-| `receive()` timeout nghĩa là request chưa xử lý | ACK có thể mất dù server đã commit | Retry với idempotency ID và durable state |
-| UDP tự bảo đảm giữ đúng thứ tự | Không có sequence/order trong UDP header | Sequence và reorder policy ở tầng trên |
-| UDP không bao giờ nhận duplicate | Có thể duplicate trên đường truyền hoặc do retry | Dedup requestId/sequence đúng phạm vi |
-| Retry vô hạn mà không giới hạn tốc độ | Có thể gây congestion collapse | Backoff, jitter, rate limiting và retry budget |
-| Dùng IP:port làm danh tính chắc chắn | NAT/rebinding/spoofing | Authentication và principal-bound ID |
-| Xem `DatagramSocket.connect()` là TCP handshake | UDP vẫn connectionless về transport semantics | Không suy diễn reliability hay identity |
-| Coi toàn bộ `getData()` là payload | Buffer có thể có bytes thừa | Đọc `getOffset()` và `getLength()` |
-| Quên reset `DatagramPacket.setLength()` trước khi reuse | Receive capacity có thể giữ độ dài nhỏ | Tạo packet mới hoặc reset length |
-| Cho rằng payload dài sẽ nhận ở nhiều lần `receive()` | Truncation không tạo TCP-style continuation | Cấp buffer đủ, có application-level fragmentation khi cần |
-| Đặt reorder map không giới hạn | Gap mất gói làm memory tăng vô hạn | Window, TTL, max bytes và policy skip/retry |
-| Chỉ dùng `int` sequence tăng mãi | Wrap làm so thứ tự sai | Chọn counter/session epoch và modular policy |
-| Dedupe trong một `HashSet` rồi nói exactly-once | Crash/multi-node/state loss | Database unique key + transaction/outbox |
-| Dedupe chỉ theo payload | Hai operation khác nhau có thể có payload giống nhau | Dùng requestId do protocol quy định |
-| Chỉ tính số packet received để đo thành công | Packet count không phản ánh business commit | Theo dõi accepted/dedup/committed/outcome |
-| Cho rằng UDP checksum xác thực sender | Checksum không phải MAC/signature | Dùng authentication/integrity phù hợp |
-| Test loopback ít lỗi nên UDP reliable | Loopback không đại diện Internet | Fault injection, metrics và thực nghiệm có kiểm soát |
+| `send()` didn't throw, so remote surely received it | UDP does not ACK delivery | Use protocol-level ACKs if needed; understand limits |
+| `receive()` timed out, so request wasn't processed | ACK may be lost after server committed | Retry with idempotency ID and durable state |
+| UDP guarantees ordering | No sequence/order in UDP header | Sequences and reorder policy at upper layer |
+| UDP never delivers duplicates | Network duplication or retries can duplicate | Scope dedup by `requestId`/sequence properly |
+| Retry indefinitely without rate limits | Can trigger congestion collapse | Backoff, jitter, rate limiting, and retry budgets |
+| Using IP:port as strong identity | NAT/rebinding/spoofing | Authentication and principal-bound IDs |
+| Treating `DatagramSocket.connect()` as a TCP handshake | UDP remains connectionless in transport semantics | Do not infer reliability or identity |
+| Treating all of `getData()` as payload | Buffer may hold extra bytes | Read `getOffset()` and `getLength()` |
+| Forgetting to reset `DatagramPacket.setLength()` before reuse | Receive capacity may stay stuck at a small length | Create a new packet or reset length |
+| Assuming long payloads arrive across multiple `receive()` calls | Truncation does not create TCP-style continuations | Allocate sufficient buffers or add application framing when needed |
+| Unbounded reorder map | Missing-packet gaps grow memory without bound | Window, TTL, max bytes, and skip/retry policy |
+| Using an ever-increasing `int` sequence | Wrap-around breaks order comparisons | Choose counter/session epoch and modular policy |
+| Deduplicating in a `HashSet` and claiming exactly-once | Crash/multi-node/state loss | Database unique key + transaction/outbox |
+| Deduplicating solely by payload | Two distinct operations can share identical payloads | Use protocol-defined `requestId` |
+| Counting packets received as success metric | Packet count does not reflect business commits | Track accepted/deduped/committed/outcome metrics |
+| Assuming UDP checksum authenticates sender | Checksum is not a MAC/signature | Use proper authentication/integrity |
+| Stable loopback tests mean UDP is reliable | Loopback does not represent the Internet | Fault injection, metrics, and controlled experiments |
 
-## 17. Bài tập tự kiểm tra (có đáp án)
+## 17. Self-Check Exercises (with Answers)
 
-**Câu 1.** `DatagramSocket.send()` trả về không lỗi. Có được ghi đơn hàng là “đã nhận ở server” không?
+**Q1.** `DatagramSocket.send()` returns without error. Can an order be marked as "received by server"?
 
-**Đáp án:** Không. Chỉ biết local API send hoàn tất theo nghĩa của nó. UDP không bảo đảm delivery/processing. Cần cơ chế xác nhận có semantics rõ và lưu trạng thái nghiệp vụ.
+**Answer:** No. You only know the local API send completed in its own sense. UDP does not guarantee delivery or processing. An acknowledgment mechanism with clear semantics and business state persistence are needed.
 
-**Câu 2.** Sender gửi `seq=1,2,3`, receiver quan sát `2,1,3`. UDP có vi phạm hợp đồng không?
+**Q2.** Sender sends `seq=1,2,3`; receiver observes `2,1,3`. Did UDP violate its contract?
 
-**Đáp án:** Không. UDP không bảo đảm thứ tự. Nếu cần ordered processing, receiver phải buffer/sắp xếp hoặc dùng giao thức đáng tin có ordering.
+**Answer:** No. UDP does not guarantee order. If ordered processing is needed, the receiver must buffer/sort or use a reliable ordered protocol.
 
-**Câu 3.** Receiver nhận `seq=1` hai lần. Có nên chạy business side effect hai lần?
+**Q3.** Receiver receives `seq=1` twice. Should the business side effect run twice?
 
-**Đáp án:** Không nếu đây là cùng logical operation. Dùng requestId/idempotency record có scope và policy phù hợp. Tuy nhiên hai messages có cùng payload chưa chắc cùng operation; không dedup tùy tiện theo nội dung.
+**Answer:** Not if it is the same logical operation. Use a `requestId`/idempotency record with appropriate scope and policy. However, two messages with identical payloads may not be the same operation; do not deduplicate arbitrarily by content.
 
-**Câu 4.** Client gửi request chuyển tiền, server commit rồi ACK bị thất lạc. Client timeout. Retry có an toàn không?
+**Q4.** Client sends a money-transfer request, server commits, then ACK is lost. Client times out. Is retrying safe?
 
-**Đáp án:** Chỉ khi hệ thống có idempotency/durable state và key do authenticated principal ràng buộc. Retry đơn thuần có thể chuyển tiền lần hai.
+**Answer:** Only if the system has idempotency/durable state and keys bound to an authenticated principal. A naive retry can transfer funds twice.
 
-**Câu 5.** Gọi `setSoTimeout(300)` rồi `receive()` ném `SocketTimeoutException`. Socket đã đóng chưa? Có chứng minh remote mất kết nối không?
+**Q5.** After `setSoTimeout(300)`, `receive()` throws `SocketTimeoutException`. Is the socket closed? Does it prove the remote disconnected?
 
-**Đáp án:** Socket vẫn dùng được; timeout chỉ nói không lấy được datagram phù hợp trong thời gian chờ. Nó không chứng minh remote đã chết hoặc request chưa xử lý.
+**Answer:** The socket remains usable; timeout only indicates no matching datagram was obtained within the wait period. It does not prove the remote is dead or the request was not processed.
 
-**Câu 6.** Gửi datagram 12 bytes vào receive `DatagramPacket` có buffer 8 bytes. Lần `receive()` sau có nhận bốn bytes còn lại không?
+**Q6.** A 12-byte datagram is sent into a receiving `DatagramPacket` with an 8-byte buffer. Does the next `receive()` read the remaining four bytes?
 
-**Đáp án:** Không. Datagram đầu có thể bị truncate thành 8 bytes và phần vượt không trở thành một message tiếp theo. Phải có receive buffer đủ lớn hoặc application framing được định nghĩa rõ.
+**Answer:** No. The first datagram may be truncated to 8 bytes and the excess does not become a subsequent message. You need a large enough receive buffer or well-defined application framing.
 
-**Câu 7.** Vì sao buffer reorder cần window và timeout?
+**Q7.** Why does a reorder buffer need a window and timeout?
 
-**Đáp án:** Nếu một sequence không bao giờ đến, các gói sau có thể chờ mãi và memory tăng không giới hạn. Window, TTL và gap policy giới hạn tài nguyên và độ trễ.
+**Answer:** If a sequence never arrives, later packets could wait forever and memory could grow unbounded. Windows, TTLs, and gap policies bound resources and latency.
 
-**Câu 8.** Dedupe bằng `Set<Integer> seenSequence` có đủ khi hai client đều dùng `seq=42` không?
+**Q8.** Is deduplicating with `Set<Integer> seenSequence` enough if two clients both use `seq=42`?
 
-**Đáp án:** Không. Sequence phải có scope theo session/sender đáng tin; business request ID còn cần principal/tenant và policy để tránh collision hoặc replay.
+**Answer:** No. Sequences must be scoped per trusted session/sender; business request IDs also need principal/tenant scoping and policies to prevent collisions or replays.
 
-**Câu 9.** `connect()` trên `DatagramSocket` tạo reliable ordered stream như TCP không?
+**Q9.** Does `connect()` on `DatagramSocket` create a TCP-like reliable ordered stream?
 
-**Đáp án:** Không. Nó thiết lập default peer/lọc datagrams ở API, không bắt tay xác nhận remote hay cấp delivery/order/dedup guarantees.
+**Answer:** No. It sets a default peer and filters datagrams in the API, without a handshake confirming the remote or providing delivery/order/dedup guarantees.
 
-**Câu 10.** Mỗi 5 ms gửi lại request chưa ACK mãi có thể gây gì?
+**Q10.** What can happen if un-ACKed requests are resent every 5 ms forever?
 
-**Đáp án:** Congestion tệ hơn, packet loss tăng, thậm chí gây unfairness hoặc congestion collapse. Cần retry budget, backoff, rate limit và congestion control.
+**Answer:** Worse congestion, higher packet loss, and even unfairness or congestion collapse. Retry budgets, backoff, rate limits, and congestion control are needed.
 
-**Câu 11.** Nếu một app streaming chỉ cần trạng thái mới nhất, có nhất thiết phải reorder mọi datagram và retry gói cũ?
+**Q11.** If a streaming app only needs the latest state, must it reorder every datagram and retry old packets?
 
-**Đáp án:** Không. Có thể bỏ gói trễ/cũ theo semantics real-time. Quyết định ordering/reliability phụ thuộc yêu cầu ứng dụng, không phải hành vi mặc định của UDP.
+**Answer:** No. Late/stale packets can be dropped under real-time semantics. Ordering/reliability choices depend on application requirements, not UDP's default behavior.
 
-**Câu 12.** Khi nào nên dùng TCP/QUIC thay vì tự xây ACK, sequence và retransmission?
+**Q12.** When should you use TCP/QUIC instead of building ACKs, sequences, and retransmissions yourself?
 
-**Đáp án:** Khi ứng dụng cần reliable ordered delivery/congestion control và không có lý do nghiệp vụ mạnh để dùng UDP thuần. TCP hoặc QUIC implementation chuẩn thường giảm nguy cơ thiết kế sai.
+**Answer:** When the application needs reliable ordered delivery/congestion control and has no strong business reason to use raw UDP. Standard TCP or QUIC implementations greatly reduce design-bug risk.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- **UDP là best-effort:** không có bảo đảm **delivery**, **order**, **exactly once**, **ACK**, **retry** hoặc **congestion control**.
-- **Gói trễ, trùng và lạc thứ tự là chuyện protocol phải chịu được.** Sender/receiver quyết định sequence, reorder window, dedupe và gap policy.
-- **ACK bị mất cũng gây retry của request đã xử lý.** Timeout không cho biết phía server đã commit chưa.
-- **Idempotency là ranh giới nghiệp vụ:** request ID có scope và lưu state bền vững/atomic khi cần; `HashSet` trong demo chỉ minh họa.
-- **Datagram có boundary nhưng có thể truncate.** Luôn đọc `getLength()`/`getOffset()`, cấp buffer đủ và reset `setLength()` khi reuse.
-- **Retry phải có backoff và congestion control.** Không tăng lưu lượng vô hạn khi mạng đang nghẽn.
-- **UDP checksum và IP:port không phải authentication.** Với dữ liệu quan trọng, cần crypto/protocol tin cậy và authorization.
-- **Kiểm thử chủ động:** dùng test input mất/gãy thứ tự/trùng được thiết kế trước; không suy từ một lần loopback ổn định rằng UDP reliable.
-- **Nếu cần reliable ordered transport**, cân nhắc TCP/QUIC trước khi tự triển khai toàn bộ cơ chế.
+- **UDP is best-effort:** no guarantees for **delivery**, **order**, **exactly once**, **ACKs**, **retries**, or **congestion control**.
+- **Late, duplicate, and out-of-order packets must be tolerated by the protocol.** Sender and receiver define sequences, reorder windows, dedup, and gap policies.
+- **Lost ACKs also trigger retries of already-processed requests.** Timeouts do not tell whether the server already committed.
+- **Idempotency is a business boundary:** scoped request IDs with durable/atomic state persistence where needed; the `HashSet` in the demo is illustrative only.
+- **Datagrams have boundaries yet can truncate.** Always read `getLength()`/`getOffset()`, allocate sufficient buffers, and reset `setLength()` on reuse.
+- **Retries must pair with backoff and congestion control.** Never push unbounded traffic into a congested network.
+- **UDP checksums and IP:port are not authentication.** Important data requires trustworthy cryptography/protocols and authorization.
+- **Test actively:** design tests with lost, out-of-order, and duplicate inputs; never infer from a stable loopback run that UDP is reliable.
+- **If reliable ordered transport is needed**, consider TCP/QUIC before implementing the entire mechanism yourself.
 
-## Tài liệu tham khảo hiện hành
+## Current Reference Documentation
 
 - [Java SE 25 — `DatagramSocket` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramSocket.html)
 - [Java SE 25 — `DatagramPacket` Javadoc (getLength, receive buffer, truncation)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/DatagramPacket.html)
 - [Java SE 25 — `DatagramChannel` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html)
-- [IETF RFC 8085 — UDP Usage Guidelines, nhất là `3.1` congestion và `3.3` reliability](https://www.rfc-editor.org/rfc/rfc8085.html)
+- [IETF RFC 8085 — UDP Usage Guidelines, especially `3.1` congestion and `3.3` reliability](https://www.rfc-editor.org/rfc/rfc8085.html)
 - [IETF RFC 768 — User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768.html)
 - [IETF RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000.html)
 - [IETF RFC 9147 — Datagram Transport Layer Security (DTLS) 1.3](https://www.rfc-editor.org/rfc/rfc9147.html)

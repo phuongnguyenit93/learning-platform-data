@@ -1,127 +1,127 @@
-# Sự kiện JFR và vai trò quan sát hành vi JVM
+# JFR Events and Their Role in Observing JVM Behavior
 
-## Mục tiêu
+## Objectives
 
-**Java Flight Recorder (JFR)** là cơ chế thu thập thông tin chẩn đoán và profiling được tích hợp trong JVM/JDK hiện đại. JFR biểu diễn quan sát dưới dạng **events (sự kiện)**: thời điểm hoạt động xảy ra, thời lượng nếu có, luồng liên quan, các trường dữ liệu bổ sung và đôi khi là stack trace. Những events này giúp kỹ sư hiểu JVM đang làm gì khi ứng dụng chạy, thay vì chỉ suy đoán từ mã nguồn hoặc chờ một lỗi xuất hiện.
+**Java Flight Recorder (JFR)** is a diagnostics and profiling collection mechanism built into modern JVMs and JDKs. JFR represents observations as **events**: when an activity occurred, its duration if applicable, the involved thread, additional data fields, and sometimes a stack trace. These events help engineers understand what the JVM is doing while an application is running, rather than merely guessing from source code or waiting for a failure to occur.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích **JFR event** là gì, khác với Java event listener, application log, metric và exception như thế nào.
-- Phân loại events về CPU, garbage collection (GC), memory allocation, thread synchronization, I/O và events do ứng dụng tự định nghĩa.
-- Hiểu mối liên hệ **event type → event instance → recording/stream → file `.jfr` → phân tích**.
-- Biết vai trò của timestamp, duration, threshold, period, sampling, thread và stack trace khi diễn giải số liệu.
-- Dùng công cụ hiện hành `jcmd`, `jfr` và **JDK Mission Control (JMC)** để lấy bằng chứng trước khi tối ưu JVM.
-- Tạo một custom event bằng `jdk.jfr.Event`, ghi vào recording, đọc lại bằng `RecordingFile`; biết khi nào dùng `RecordingStream` cho quan sát gần thời gian thực.
-- Nhận diện giới hạn: event bị lọc, sampling không ghi mọi thao tác, overhead phụ thuộc cấu hình, dữ liệu có thể chứa thông tin nhạy cảm.
-- Biên dịch và chạy chương trình Java 17+ có kết quả kiểm chứng được.
+- Explain what a **JFR event** is and how it differs from Java event listeners, application logs, metrics, and exceptions.
+- Classify events for CPU, garbage collection (GC), memory allocation, thread synchronization, I/O, and application-defined custom events.
+- Understand the relationship **event type → event instance → recording/stream → `.jfr` file → analysis**.
+- Know the roles of timestamp, duration, threshold, period, sampling, thread, and stack trace when interpreting data.
+- Use current tools `jcmd`, `jfr`, and **JDK Mission Control (JMC)** to gather evidence before optimizing the JVM.
+- Create a custom event using `jdk.jfr.Event`, record it into a recording, and read it back with `RecordingFile`; know when to use `RecordingStream` for near-real-time observation.
+- Recognize limitations: events may be filtered, sampling does not record every operation, overhead depends on configuration, and data may contain sensitive information.
+- Compile and run a Java 17+ program with verifiable results.
 
-**Phạm vi phiên bản:** JFR đã thuộc OpenJDK từ Java 11 (JEP 328). Điểm đáng chú ý trong lộ trình **Java 14** là **JFR Event Streaming** (JEP 349), cung cấp API tiêu thụ dòng event trong khi JVM chạy. Các API `jdk.jfr`, `jdk.jfr.consumer`, `RecordingStream` và công cụ sử dụng ở đây vẫn hợp lệ với Java hiện đại. Ví dụ chạy trên **JDK 17 trở lên**, không cần tính năng preview.
+**Version scope:** JFR has been part of OpenJDK since Java 11 (JEP 328). A notable milestone in the **Java 14** release is **JFR Event Streaming** (JEP 349), which provides an API to consume a stream of events while the JVM is running. The `jdk.jfr`, `jdk.jfr.consumer`, and `RecordingStream` APIs and tools used here remain valid in modern Java. Examples run on **JDK 17 or later**, without requiring preview features.
 
-## 1. JFR event là gì?
+## 1. What is a JFR event?
 
-Một **event type** mô tả một loại hiện tượng có thể ghi nhận. Chẳng hạn:
+An **event type** describes a kind of phenomenon that can be recorded. For example:
 
-- `jdk.GarbageCollection`: một hoạt động GC.
-- `jdk.CPULoad`: một mẫu thống kê CPU.
-- `jdk.ExecutionSample`: stack/trạng thái luồng được quan sát bởi cơ chế sampling.
-- `jdk.JavaMonitorEnter`: thông tin liên quan đến việc chờ hoặc vào Java monitor, tùy threshold/cấu hình.
-- `jdk.ThreadPark`: một luồng park/chờ theo các API liên quan.
-- `jdk.SocketRead`, `jdk.FileRead`: hoạt động I/O thỏa điều kiện ghi sự kiện.
+- `jdk.GarbageCollection`: a GC activity.
+- `jdk.CPULoad`: a CPU statistical sample.
+- `jdk.ExecutionSample`: a thread stack/state observed by the sampling mechanism.
+- `jdk.JavaMonitorEnter`: information related to waiting for or entering a Java monitor, depending on threshold/configuration.
+- `jdk.ThreadPark`: a thread parking/waiting via the relevant APIs.
+- `jdk.SocketRead`, `jdk.FileRead`: I/O operations that satisfy event recording conditions.
 
-Khi hiện tượng xảy ra và loại event được bật trong một recording, JVM/JFR có thể tạo một **event instance** chứa dữ liệu quan sát. Tên event như `jdk.CPULoad` là tên logic của loại sự kiện, **không** phải lời gọi đến một hàm trong chương trình.
+When a phenomenon occurs and the event type is enabled in a recording, the JVM/JFR can create an **event instance** containing the observed data. An event name such as `jdk.CPULoad` is the logical name of the event type, **not** a call to a function in the program.
 
-Một event thường có:
+An event typically has:
 
-| Thuộc tính | Vai trò | Cách đọc đúng |
+| Property | Role | How to read correctly |
 |---|---|---|
-| **Event type/name** | Xác định loại hiện tượng | Ví dụ `jdk.GarbageCollection` khác `jdk.ExecutionSample`. |
-| **Start time / timestamp** | Vị trí tương đối trên trục thời gian | Ghép với diễn biến độ trễ, traffic, deploy; xem độ chính xác và timezone công cụ. |
-| **Duration** | Thời lượng nếu event đại diện một hoạt động có khoảng bắt đầu/kết thúc | Không phải mọi event đều có duration hữu ích; một event tức thời có thể có duration gần 0. |
-| **Event thread** | Thread gắn với event, khi loại event ghi trường này | Giúp định vị ngữ cảnh nhưng không phải mọi loại event đều có cùng thông tin thread. |
-| **Stack trace** | Ngữ cảnh đường gọi tại điểm thu thập, khi được bật/có sẵn | Không mặc định mọi event luôn có stack trace. |
-| **Payload fields** | Tham số nghiệp vụ hoặc JVM: bytes, class, tên GC, IDs, v.v. | Mỗi event type có schema riêng; cần xem metadata. |
-| **Category/label** | Metadata giúp tìm kiếm và trình bày trong công cụ | Không phải dấu hiệu rằng event tự động được bật. |
+| **Event type/name** | Identifies the kind of phenomenon | For example, `jdk.GarbageCollection` differs from `jdk.ExecutionSample`. |
+| **Start time / timestamp** | Relative position on the timeline | Correlate with latency trends, traffic, and deployments; check precision and tool timezone. |
+| **Duration** | Duration if the event represents an activity with a start/end interval | Not every event has a meaningful duration; an instant event may have a duration near 0. |
+| **Event thread** | Thread associated with the event, when the event type records this field | Helps locate context, though not every event type has the same thread information. |
+| **Stack trace** | Call-path context at the collection point, when enabled/available | Not all events include a stack trace by default. |
+| **Payload fields** | Business or JVM parameters: bytes, class, GC name, IDs, etc. | Each event type has its own schema; inspect metadata. |
+| **Category/label** | Metadata to help search and present events in tools | Does not indicate that the event is automatically enabled. |
 
-**Ví dụ tư duy:** `jdk.GarbageCollection` cho biết một GC có xảy ra trong khoảng quan sát; `jdk.ExecutionSample` cho biết một stack đã được **lấy mẫu** tại thời điểm nào đó. Hai loại event này có bản chất khác nhau: GC event có thể đại diện một hoạt động, còn một CPU/execution sample không phải bản ghi mọi lệnh CPU.
+**Mental model example:** `jdk.GarbageCollection` indicates that a GC occurred during the observation interval; `jdk.ExecutionSample` indicates that a stack was **sampled** at a point in time. These two event types differ in nature: a GC event can represent an activity, whereas a CPU/execution sample is not a log of every CPU instruction.
 
-## 2. “Sự kiện” JFR không giống cơ chế gửi thông báo ứng dụng
+## 2. JFR "Events" Are Not Application Notification Mechanisms
 
-### 2.1. Không phải Java event listener
+### 2.1. Not a Java event listener
 
-Trong Swing/AWT, từ “event” thường gắn với xử lý click, keypress và callback. Trong event-driven application, có thể có domain event được gửi qua message broker. **JFR event** phục vụ trước hết cho **observability/diagnostics**, không phải cơ chế điều phối nghiệp vụ.
+In Swing/AWT, the word "event" is typically associated with handling clicks, keypresses, and callbacks. In an event-driven application, domain events may be sent through a message broker. A **JFR event** serves primarily for **observability/diagnostics**, not as a business orchestration mechanism.
 
-Ví dụ, khi tạo `OrderProcessed extends jdk.jfr.Event` rồi gọi `commit()`, thao tác đó **không** tự gửi email, không đẩy thông điệp Kafka và không bảo đảm một consumer nghiệp vụ đang nhận thông báo. Nó tạo dữ liệu chẩn đoán cho các JFR recordings đang cấu hình phù hợp.
+For example, creating `OrderProcessed extends jdk.jfr.Event` and calling `commit()` does **not** send an email, publish a Kafka message, or guarantee that a business consumer receives a notification. It produces diagnostic data for appropriately configured JFR recordings.
 
-### 2.2. Không phải application log
+### 2.2. Not an application log
 
-Log có thể nói “request A failed because X”, nhưng thường không mô tả đầy đủ JVM: GC, contention, JIT, heap allocation và phương thức đang chiếm CPU. JFR có thể cung cấp dữ liệu JVM cùng trục thời gian mà không yêu cầu đặt log ở mọi đoạn mã.
+Logs can say "request A failed because X", but they usually do not fully describe the JVM: GC, contention, JIT, heap allocation, and methods consuming CPU. JFR can provide JVM data along the same timeline without requiring log statements in every code path.
 
-Ngược lại, JFR **không thay thế** log nghiệp vụ: thông điệp lỗi, correlation ID, trace ID, trạng thái yêu cầu và lý do từ business rule vẫn cần công cụ quan sát thích hợp.
+Conversely, JFR **does not replace** business logs: error messages, correlation IDs, trace IDs, request statuses, and business rule reasons still require appropriate observability tools.
 
-### 2.3. Không phải metric tổng hợp
+### 2.3. Not an aggregated metric
 
-Metric như “CPU trung bình 65% trong 5 phút” là một phép **tổng hợp**. Event JFR là một đơn vị dữ liệu có thời điểm, metadata và các fields cho phép điều tra **vì sao** metric thay đổi.
+A metric such as "average CPU 65% over 5 minutes" is an **aggregation**. A JFR event is a data unit with a timestamp, metadata, and fields that allow investigating **why** the metric changed.
 
-Một dashboard có thể hiển thị GC pause tăng. JFR cho phép điều tra thời điểm và mẫu sự kiện GC/heap/threads tương ứng, với mức chi tiết phụ thuộc cấu hình thu thập.
+A dashboard might show increasing GC pauses. JFR lets you investigate the corresponding timestamps and GC/heap/thread event patterns, with the level of detail depending on collection configuration.
 
-### 2.4. Không phải full tracing mọi thao tác
+### 2.4. Not full tracing of every operation
 
-Nhiều event bị giới hạn bởi **threshold**, **sampling**, **period** hoặc trạng thái **enabled**. Một khoảng thời gian không xuất hiện event **không chứng minh** không hề có hoạt động. Có thể hoạt động quá ngắn, không được bật, không nằm trong thời gian ghi, bị sampling bỏ qua hoặc dữ liệu đã bị xoay vòng.
+Many events are constrained by **threshold**, **sampling**, **period**, or **enabled** status. A time interval with no events **does not prove** that no activity occurred. The activity may have been too short, disabled, outside the recording window, skipped by sampling, or rotated out of retention.
 
-**Ghi nhớ:** JFR cung cấp bằng chứng quan sát ở mức JVM, nhưng phải hiểu **cách dữ liệu được lấy mẫu/lọc** trước khi kết luận.
+**Remember:** JFR provides JVM-level observational evidence, but you must understand **how the data is sampled/filtered** before drawing conclusions.
 
-## 3. JFR giúp quan sát những gì trong JVM?
+## 3. What Does JFR Help Observe in the JVM?
 
-### 3.1. CPU và các phương thức tiêu tốn thời gian
+### 3.1. CPU and time-consuming methods
 
-Các event như `jdk.CPULoad` mô tả tải CPU theo thời gian; `jdk.ExecutionSample` cho biết những stack được lấy mẫu khi chương trình chạy.
+Events such as `jdk.CPULoad` describe CPU load over time; `jdk.ExecutionSample` shows stacks sampled while the program runs.
 
-Khi nhiều samples xuất hiện ở cùng một đường gọi, đó là **dấu hiệu** hot path đáng điều tra. Không có nghĩa “một lần xuất hiện = một lần hàm chạy” hay “phần trăm số sample = phần trăm CPU chính xác tuyệt đối” trong mọi tình huống.
+When many samples appear along the same call path, that is a **signal** of a hot path worth investigating. It does not mean "one occurrence = one method invocation" or "sample percentage = exact CPU percentage" in all situations.
 
-Cần kiểm tra theo thread, tải hệ thống, thời lượng recording và cấu hình sample. Nếu ứng dụng chậm nhưng CPU thấp, nguyên nhân có thể là I/O, lock contention hoặc chờ dịch vụ khác, chứ không nhất thiết là vòng lặp tính toán chậm.
+Check by thread, system load, recording duration, and sample configuration. If the application is slow while CPU is low, the cause may be I/O, lock contention, or waiting on another service, rather than a slow computation loop.
 
-### 3.2. Garbage collection và bộ nhớ
+### 3.2. Garbage collection and memory
 
-JFR có events về GC, heap, allocation và cấu trúc bộ nhớ. Dữ liệu có thể giúp:
+JFR has events for GC, heap, allocation, and memory structures. The data can help:
 
-- Xác định GC pauses có trùng với đỉnh latency không.
-- Quan sát tần suất GC/heap usage theo thời gian.
-- Tìm đường gọi có xu hướng cấp phát nhiều đối tượng.
-- Điều tra áp lực allocation, retention và khả năng memory leak khi kết hợp đúng công cụ.
+- Determine whether GC pauses coincide with latency spikes.
+- Observe GC frequency and heap usage over time.
+- Find call paths that tend to allocate many objects.
+- Investigate allocation pressure, retention, and potential memory leaks when combined with appropriate tools.
 
-**Phân biệt:** Allocation events không tự cho biết toàn bộ đối tượng nào vẫn đang sống; profiling allocation và phân tích retention/leak là hai góc nhìn khác nhau. Khi cần tìm GC roots, thao tác thu thập sâu có thể tốn chi phí hơn đáng kể.
+**Distinction:** Allocation events alone do not tell you all objects that remain live; allocation profiling and retention/leak analysis are two different perspectives. When GC roots are needed, deeper collection operations can incur significantly higher overhead.
 
-### 3.3. Lock contention và chờ luồng
+### 3.3. Lock contention and thread waiting
 
-Events như `jdk.JavaMonitorEnter` hoặc `jdk.ThreadPark` có thể chỉ ra chỗ luồng chờ lock/park. Quan sát stack, thread và duration để phân biệt:
+Events such as `jdk.JavaMonitorEnter` or `jdk.ThreadPark` can point to places where threads wait for locks or park. Inspect stack, thread, and duration to distinguish:
 
-- **Tranh chấp lock** kéo dài.
-- **Chờ có chủ ý** trong worker queue/scheduler.
-- **Thread đang đợi I/O** hoặc dependency.
+- Prolonged **lock contention**.
+- **Intentional waiting** in a worker queue or scheduler.
+- **Threads waiting on I/O** or a dependency.
 
-Không kết luận “mọi thread chờ là bug”. Một thread pool bình thường có thể dành nhiều thời gian ở trạng thái chờ công việc.
+Do not conclude "every waiting thread is a bug." A healthy thread pool may spend much of its time waiting for work.
 
-### 3.4. I/O và external dependencies
+### 3.4. I/O and external dependencies
 
-`jdk.SocketRead`/`jdk.FileRead` và các events tương ứng giúp điều tra chờ đọc dữ liệu, số bytes, duration và stack khi được ghi nhận. Nếu hệ thống có request latency cao nhưng không có CPU spike, kiểm tra events I/O và trace của hệ thống ngoài có thể xác định nguồn nghẽn.
+`jdk.SocketRead`/`jdk.FileRead` and related events help investigate read waits, byte counts, duration, and stack traces when recorded. If the system experiences high request latency without a CPU spike, checking I/O events and external system traces can identify the bottleneck.
 
-JFR không tự cung cấp mọi bối cảnh mạng: ví dụ một socket read chậm chưa chứng minh server từ xa sai; vẫn cần kết hợp network telemetry, request traces, logs và thông tin hạ tầng.
+JFR does not provide full network context by itself: for example, a slow socket read does not prove the remote server is faulty; you still need to correlate network telemetry, request traces, logs, and infrastructure information.
 
-### 3.5. JVM runtime, thread và môi trường
+### 3.5. JVM runtime, threads, and environment
 
-Một recording có thể chứa thông tin JVM/version, flags, Java threads, class loading, JIT/compilation và trạng thái host. Điều này rất hữu ích khi lỗi chỉ xảy ra trên một môi trường triển khai hoặc sau một thay đổi cấu hình.
+A recording can contain JVM/version info, flags, Java threads, class loading, JIT/compilation, and host status. This is very useful when a bug occurs only in a specific deployment environment or after a configuration change.
 
-**Giới hạn:** Bộ event khả dụng và tên/fields chi tiết phụ thuộc JDK, nền tảng và cấu hình. Dùng `jfr metadata` trên chính file `.jfr` để xác nhận schema, không sao chép cứng một danh sách event từ bản JDK khác.
+**Limitation:** The available event set and detailed names/fields depend on the JDK, platform, and configuration. Run `jfr metadata` on the `.jfr` file itself to confirm the schema; do not hardcode an event list copied from another JDK version.
 
-## 4. Luồng dữ liệu: event type → recording → phân tích
+## 4. Data Flow: Event Type → Recording → Analysis
 
-Hãy hình dung pipeline:
+Picture the pipeline:
 
 ~~~text
-Hoạt động JVM / Ứng dụng Java
+JVM Activity / Java Application
             |
             v
-   Event types và event instances
+   Event types and event instances
             |
             v
  Settings: enabled / threshold / period / stackTrace
@@ -131,65 +131,65 @@ Hoạt động JVM / Ứng dụng Java
             |
            / \
           v   v
-     File .jfr  RecordingStream/EventStream
+     .jfr File  RecordingStream/EventStream
           |             |
           v             v
-   jfr CLI, JMC      Consumer xử lý sự kiện
-       hoặc API       gần thời gian thực
+   jfr CLI, JMC      Consumer processing events
+      or API          in near real time
             \         /
              v       v
-      Chẩn đoán dựa trên bằng chứng
+      Evidence-based diagnostics
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải lời khẳng định rằng event nào cũng đồng thời xuất hiện ở mọi recording hoặc stream. Một JVM có thể có nhiều recordings với những cấu hình khác nhau; bộ sự kiện quan sát được phụ thuộc từng recording và điều kiện thực tế.
+This is a **conceptual diagram**, not a claim that every event appears simultaneously in every recording or stream. A JVM can have multiple recordings with different configurations; the observed event set depends on each recording and runtime conditions.
 
-### 4.1. Event type và event instance
+### 4.1. Event type and event instance
 
-- **Event type**: định nghĩa schema, tên, metadata và settings.
-- **Event instance**: một lần ghi nhận của loại đó, với các giá trị fields và thời điểm cụ thể.
-- **Recording**: phiên thu thập trong một khoảng thời gian, dựa trên những event types được bật/cấu hình.
-- **File `.jfr`**: định dạng nhị phân lưu dữ liệu flight recording; không đọc như file log text thông thường.
-- **Consumer**: `RecordingFile` đọc file; `RecordingStream`/`EventStream` nhận events trong lúc thu thập.
+- **Event type**: defines the schema, name, metadata, and settings.
+- **Event instance**: a recorded occurrence of that type, with specific field values and timestamp.
+- **Recording**: a collection session over a time interval, based on enabled/configured event types.
+- **`.jfr` file**: binary format storing flight recording data; not readable like a plain text log file.
+- **Consumer**: `RecordingFile` reads files; `RecordingStream`/`EventStream` receives events during collection.
 
-### 4.2. Dữ liệu chỉ có khi thỏa điều kiện ghi
+### 4.2. Data is only present when recording conditions are met
 
-Một event có thể không được ghi nếu:
+An event may not be recorded if:
 
-1. Không có recording đang thu thập phù hợp.
-2. Event type không được bật.
-3. Duration ngắn hơn threshold của event trong cấu hình.
-4. Nó là loại lấy mẫu/định kỳ và không rơi vào lúc thu thập.
-5. Dữ liệu bị giới hạn bởi max age/size, rotation hoặc khoảng dump.
+1. No suitable recording is actively collecting.
+2. The event type is not enabled.
+3. Its duration is shorter than the configured event threshold.
+4. It is a sampled/periodic event and did not fall on a collection point.
+5. Data was bounded by max age/size, rotation, or dump intervals.
 
-Do đó, **không tìm thấy event** phải được diễn giải là **“không có bằng chứng được ghi trong phạm vi này”**, không phải **“không có hiện tượng”**.
+Therefore, **not finding an event** must be interpreted as **"no evidence was recorded within this scope"**, not **"the phenomenon did not happen."**
 
-## 5. Cấu hình event: enabled, threshold, period và stack trace
+## 5. Event Configuration: `enabled`, `threshold`, `period`, and `stackTrace`
 
-Một event type có những settings phổ biến:
+An event type has common settings:
 
-| Setting | Dùng để làm gì | Hệ quả khi thay đổi |
+| Setting | Purpose | Effect of changing it |
 |---|---|---|
-| `enabled` | Quyết định thu thập loại event hay không | Tắt event giảm dữ liệu, nhưng không thể phân tích hiện tượng bằng event đó. |
-| `threshold` | Lọc events thời lượng ngắn hơn ngưỡng | Giảm số events; ngưỡng quá cao có thể bỏ lỡ nhiều thao tác ngắn cộng dồn. |
-| `period` | Chỉ định nhịp đối với event định kỳ | Tần suất dày hơn cung cấp độ phân giải cao hơn nhưng tăng dữ liệu/chi phí. |
-| `stackTrace` | Có ghi stack trace ở thời điểm phù hợp không | Stack hữu ích cho root cause nhưng tạo thêm dữ liệu và có chi phí. |
+| `enabled` | Determines whether to collect the event type | Disabling reduces data, but you cannot analyze the phenomenon via that event. |
+| `threshold` | Filters out events shorter than the threshold duration | Reduces event volume; setting too high may miss many short operations that add up. |
+| `period` | Specifies the cadence for periodic events | Higher frequency provides finer resolution but increases data/overhead. |
+| `stackTrace` | Whether to record a stack trace at the appropriate point | Stacks help find root causes but generate more data and overhead. |
 
-**Ví dụ:** Một recording có ngưỡng contention `20 ms` có thể không ghi lock waits `5 ms`, mặc dù nhiều lần chờ ngắn liên tục cũng gây ảnh hưởng. Khi nghi ngờ vấn đề ngắn và lặp lại, bạn có thể cân nhắc giảm threshold trong **một phiên ghi ngắn có kiểm soát**, rồi theo dõi overhead.
+**Example:** A recording with a contention threshold of `20 ms` may not record `5 ms` lock waits, even though many repeated short waits can still degrade performance. When suspecting short, repeated issues, consider lowering the threshold during a **short, controlled recording session** and monitoring overhead.
 
-### 5.1. Hai cấu hình có sẵn
+### 5.1. Two built-in configurations
 
-Trong JDK, hai cấu hình thường dùng là:
+In the JDK, two commonly used configurations are:
 
-- **`default.jfc`**: tập sự kiện và settings cân bằng giữa khả năng điều tra và chi phí, phù hợp hơn với việc thu thập kéo dài hoặc liên tục.
-- **`profile.jfc`**: thường bật nhiều dữ liệu chi tiết hơn, thích hợp cho **điều tra ngắn, có mục tiêu**, với overhead có thể cao hơn.
+- **`default.jfc`**: a balanced set of events and settings trading off diagnostic capability and overhead, better suited for prolonged or continuous collection.
+- **`profile.jfc`**: typically enables more detailed data, suitable for **short, targeted investigations**, with potentially higher overhead.
 
-Oracle mô tả cấu hình mặc định có **overhead thấp trong tình huống điển hình**, nhưng đây **không phải một giới hạn hiệu năng được đảm bảo** cho mọi ứng dụng, mọi JVM hoặc mọi cấu hình tùy biến. Khi điều chỉnh sampling, stack trace và threshold, hãy đo chi phí trong môi trường tương tự production.
+Oracle describes the default configuration as having **low overhead in typical scenarios**, but this is **not a guaranteed performance bound** for every application, JVM, or custom configuration. When tuning sampling, stack traces, and thresholds, measure overhead in a production-like environment.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: định nghĩa, ghi và đọc custom JFR event
+## 6. Complete Java 17+ Example: Defining, Recording, and Reading a Custom JFR Event
 
-Bài thực hành dưới đây tạo một event riêng của ứng dụng để ghi nhận “đã xử lý đơn hàng”, rồi đọc đúng dữ liệu từ một file `.jfr`. Chúng ta dùng chính **API JFR trong JDK**, không cài thư viện ngoài.
+The hands-on exercise below creates a custom application event to record "order processed", then reads the exact data back from a `.jfr` file. We use only the **built-in JFR API in the JDK**, with no external libraries.
 
-### 6.1. Tạo tệp `JfrEventObservationDemo.java`
+### 6.1. Create `JfrEventObservationDemo.java`
 
 ~~~java
 import java.nio.file.Files;
@@ -221,7 +221,7 @@ public class JfrEventObservationDemo {
         Path path = Files.createTempFile("jfr-order-", ".jfr");
         try {
             try (Recording recording = new Recording()) {
-                // Bật event cụ thể và cho phép cả sự kiện rất ngắn.
+                // Enable the specific event and allow even very short events.
                 recording.enable(OrderProcessed.class)
                          .withThreshold(Duration.ZERO);
                 recording.start();
@@ -265,14 +265,14 @@ public class JfrEventObservationDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 JfrEventObservationDemo.java
 java JfrEventObservationDemo
 ~~~
 
-**Đầu ra đã được kiểm chứng bằng biên dịch và chạy thực tế:**
+**Output verified by compiling and running:**
 
 ~~~text
 total=300
@@ -280,42 +280,42 @@ event=A-17, units=3
 matchedEvents=1
 ~~~
 
-Giải thích từng phần:
+Part-by-part explanation:
 
-1. `@Name("demo.OrderProcessed")` tạo **tên event type** để nhận diện khi đọc. Chọn tên ổn định, có namespace riêng để tránh nhầm với `jdk.*`.
-2. `@Label` và `@Category` thêm metadata để hiển thị trong các công cụ.
-3. `OrderProcessed extends Event` tạo một loại custom event. Hai fields `String` và `int` là loại dữ liệu được JFR hỗ trợ để ghi payload.
-4. `Recording.enable(...).withThreshold(Duration.ZERO)` bật loại event này cho recording và không lọc các lần rất ngắn vì ngưỡng duration.
-5. `recording.start()` bắt đầu phiên thu thập trước khi sự kiện được commit.
-6. `event.begin()`, `event.end()` xác định khoảng thời gian cho event; `shouldCommit()` kiểm tra event hiện đủ điều kiện ghi hay không.
-7. `event.commit()` gửi giá trị event vào cơ chế JFR. Nếu không có recording thích hợp, event không tự động tạo ra một file độc lập.
-8. `recording.stop()` rồi `recording.dump(path)` ghi dữ liệu ra file `.jfr`.
-9. `RecordingFile` duyệt events đã lưu, lọc đúng tên `demo.OrderProcessed`, đọc payload theo kiểu bằng `getString` và `getInt`.
-10. `Files.deleteIfExists(path)` dọn file tạm sau ví dụ. Nếu bạn muốn mở file bằng JMC hoặc lệnh `jfr`, hãy lưu nó vào một đường dẫn cố định có kiểm soát và **không xóa** cho tới khi phân tích xong.
+1. `@Name("demo.OrderProcessed")` creates the **event type name** for identification when reading. Choose a stable name with its own namespace to avoid confusion with `jdk.*`.
+2. `@Label` and `@Category` add metadata for display in tools.
+3. `OrderProcessed extends Event` creates a custom event type. The two fields `String` and `int` are data types supported by JFR for recording payloads.
+4. `Recording.enable(...).withThreshold(Duration.ZERO)` enables this event type for the recording and does not filter out very short occurrences due to duration threshold.
+5. `recording.start()` starts the collection session before the event is committed.
+6. `event.begin()` and `event.end()` mark the time interval for the event; `shouldCommit()` checks whether the event currently qualifies to be recorded.
+7. `event.commit()` submits the event values into the JFR mechanism. Without an appropriate recording, the event does not automatically create a standalone file.
+8. `recording.stop()` followed by `recording.dump(path)` writes the data to a `.jfr` file.
+9. `RecordingFile` iterates over saved events, filters by the exact name `demo.OrderProcessed`, and reads typed payload fields with `getString` and `getInt`.
+10. `Files.deleteIfExists(path)` cleans up the temporary file after the example. If you want to open the file with JMC or the `jfr` command, save it to a controlled fixed path and **do not delete it** until analysis is finished.
 
-**Vì sao chỉ thấy một custom event?** Chương trình gọi `commit()` đúng một lần cho event đó, bật type trong recording và đặt threshold bằng 0. File `.jfr` có thể chứa thêm các loại events JVM khác; chương trình **lọc** nên chỉ đếm `demo.OrderProcessed`. Tổng `total=300` là phép tính nghiệp vụ minh họa, **không** được JFR tự đo hay tự viết vào event.
+**Why is only one custom event seen?** The program called `commit()` exactly once for that event, enabled the type in the recording, and set the threshold to 0. The `.jfr` file may contain other JVM event types; the program **filters** so it only counts `demo.OrderProcessed`. The sum `total=300` is an illustrative business calculation and is **not** automatically measured or written into the event by JFR.
 
-### 6.2. Các giới hạn của payload tùy chỉnh
+### 6.2. Custom payload limitations
 
-Theo API `jdk.jfr.Event`, các fields sự kiện được ghi hỗ trợ các primitive types (`boolean`, `char`, `byte`, `short`, `int`, `long`, `float`, `double`) và một số reference types (`String`, `Thread`, `Class`).
+According to the `jdk.jfr.Event` API, recorded event fields support primitive types (`boolean`, `char`, `byte`, `short`, `int`, `long`, `float`, `double`) and certain reference types (`String`, `Thread`, `Class`).
 
-Đừng tự cho rằng khai báo fields kiểu `List<Order>`, `Map` hoặc DTO tùy ý sẽ được JFR tự serialize. Các kiểu tham chiếu không được hỗ trợ có thể bị **bỏ qua** trong payload. Nếu cần biểu diễn dữ liệu phức tạp, chọn những fields phẳng, có nghĩa chẩn đoán, ưu tiên ID/counter/duration phù hợp và tránh đưa dữ liệu nhạy cảm vào recording.
+Do not assume that declaring fields of type `List<Order>`, `Map`, or arbitrary DTOs will cause JFR to serialize them automatically. Unsupported reference types may be **ignored** in the payload. If you need to represent complex data, choose flat fields with diagnostic value—preferring appropriate IDs/counters/durations—and avoid putting sensitive data into recordings.
 
-### 6.3. `isEnabled()` và `shouldCommit()`
+### 6.3. `isEnabled()` and `shouldCommit()`
 
-Hai phương thức không đồng nghĩa:
+These two methods are not synonymous:
 
-- `event.isEnabled()`: kiểm tra có ít nhất một recording quan tâm và type đang được bật hay không. Hữu ích trước khi thu thập dữ liệu tốn chi phí.
-- `event.shouldCommit()`: kiểm tra event có thể thực sự được ghi, bao gồm điều kiện threshold. Khi event đo duration, thường gọi sau khi kết thúc phần đo.
+- `event.isEnabled()`: checks whether at least one recording is interested and the type is enabled. Useful before collecting expensive data.
+- `event.shouldCommit()`: checks whether the event can actually be recorded, including the threshold condition. When an event measures duration, it is typically called after ending the measurement.
 
-Ví dụ minh họa khi payload cần tính toán đắt:
+Illustrative example when the payload requires expensive computation:
 
 ~~~java
-// Đoạn trích minh họa trong phương thức.
+// Illustrative snippet inside a method.
 OrderProcessed event = new OrderProcessed();
 if (event.isEnabled()) {
     event.begin();
-    // Thu thập dữ liệu cho event nếu thật sự đáng làm.
+    // Collect data for the event if it is actually worthwhile.
     event.orderId = orderId;
     event.units = units;
     event.end();
@@ -326,74 +326,74 @@ if (event.isEnabled()) {
 }
 ~~~
 
-Đoạn này cần `OrderProcessed` và các biến `orderId`, `units` từ ngữ cảnh chương trình thật. Không đưa logic nghiệp vụ quan trọng vào điều kiện `isEnabled()`: **chỉ phần đo đạc bổ sung** mới được bỏ qua khi recording tắt. Nếu chương trình chỉ xử lý đơn hàng khi JFR bật, đó là bug.
+This snippet requires `OrderProcessed` and variables `orderId` and `units` from real program context. Do not put critical business logic inside the `isEnabled()` condition: **only the extra instrumentation work** should be skipped when recording is off. If the program only processes orders when JFR is enabled, that is a bug.
 
-## 7. Quan sát JVM đang chạy bằng `jcmd` và phân tích file bằng `jfr`
+## 7. Observing a Running JVM with `jcmd` and Analyzing Files with `jfr`
 
-Không nhất thiết phải thay đổi code để lấy nhiều loại event có sẵn của JVM.
+You do not necessarily have to modify code to obtain many built-in JVM event types.
 
-Giả sử bạn có một JVM đang chạy và có quyền chẩn đoán tương ứng. Dùng các lệnh sau trong terminal với JDK tương thích:
+Suppose you have a running JVM and appropriate diagnostic permissions. Run the following commands in a terminal with a compatible JDK:
 
 ~~~bash
-# Liệt kê các Java process có thể thấy từ môi trường hiện tại.
+# List Java processes visible from the current environment.
 jcmd -l
 
-# Thay 12345 bằng PID thực sự của JVM muốn quan sát.
+# Replace 12345 with the actual PID of the JVM you want to observe.
 jcmd 12345 JFR.start name=observe settings=profile maxage=10m maxsize=256m
 
-# Kiểm tra recording đang hoạt động.
+# Check active recordings.
 jcmd 12345 JFR.check
 
-# Trích dữ liệu hiện có ra file, recording vẫn tiếp tục chạy.
+# Dump currently available data to a file while the recording keeps running.
 jcmd 12345 JFR.dump name=observe filename=observe.jfr
 
-# Dừng recording khi không còn cần thiết.
+# Stop the recording when no longer needed.
 jcmd 12345 JFR.stop name=observe
 
-# Tổng hợp số lượng/loại events trong file.
+# Summarize event counts and types in the file.
 jfr summary observe.jfr
 
-# In một số event types đáng quan tâm.
+# Print specific event types of interest.
 jfr print --events jdk.GarbageCollection,jdk.JavaMonitorEnter observe.jfr
 
-# Xem metadata và schema types trong file.
+# View metadata and type schemas in the file.
 jfr metadata observe.jfr
 ~~~
 
-Các lệnh là **quy trình vận hành minh họa**, không có stdout cố định: PID, dữ liệu runtime, quyền truy cập và cấu hình recording khác nhau theo môi trường.
+These commands are an **illustrative operational workflow** with no fixed stdout: PIDs, runtime data, permissions, and recording configurations vary by environment.
 
-**Phân biệt hai nhóm công cụ:**
+**Distinguish the two groups of tools:**
 
-- `jcmd <pid> JFR.start/check/dump/stop` điều khiển recording của **JVM đang chạy**. `JFR.dump` **không tự dừng** recording.
-- `jfr summary/print/metadata <file>` làm việc với **file `.jfr` đã được tạo**. `summary` cho biết thống kê events, `print` in dữ liệu theo bộ lọc, `metadata` mô tả các event types/fields.
+- `jcmd <pid> JFR.start/check/dump/stop` controls recordings on a **running JVM**. `JFR.dump` **does not automatically stop** the recording.
+- `jfr summary/print/metadata <file>` operates on an **already created `.jfr` file**. `summary` provides event statistics, `print` outputs filtered data, and `metadata` describes event types/fields.
 
-Nếu muốn một recording tự kết thúc sau khoảng xác định, có thể dùng:
+If you want a recording to finish automatically after a specified duration, you can use:
 
 ~~~bash
 jcmd 12345 JFR.start name=short settings=profile duration=60s filename=short.jfr
 ~~~
 
-Nếu bắt đầu JVM mới bằng lệnh `java`, JDK cũng hỗ trợ cấu hình thu thập lúc khởi động, ví dụ:
+If starting a new JVM with the `java` command, the JDK also supports configuring collection at startup, for example:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=startup.jfr,settings=profile,duration=60s -jar app.jar
 ~~~
 
-**Lưu ý vận hành:** `app.jar` là ứng dụng ví dụ; các đường dẫn output phải có quyền ghi và đủ dung lượng. Attach bằng `jcmd` đòi JVM đang chạy và quyền của môi trường/OS phù hợp, thường cùng host và tài khoản vận hành. Không mặc định lệnh `jcmd -l` nhìn được mọi JVM trong container khác hoặc JVM bị giới hạn quyền attach.
+**Operational notes:** `app.jar` is an example application; output paths must have write permissions and sufficient disk space. Attaching with `jcmd` requires a running JVM and appropriate OS/environment permissions, typically on the same host and under the operating account. Do not assume `jcmd -l` can see every JVM in another container or JVMs with restricted attach permissions.
 
-**Lưu ý về `maxage`, `maxsize`:** Đây là giới hạn giữ dữ liệu theo thời gian/dung lượng cho recording; phải chọn phù hợp dung lượng đĩa và nhu cầu điều tra. Dù giới hạn như vậy, khi dump file có thể chỉ chứa **phần lịch sử còn lại**, không phải toàn bộ thời gian từ lúc JVM khởi động.
+**Notes on `maxage` and `maxsize`:** These are time/size retention limits for the recording; choose values appropriate for disk capacity and investigation needs. Even with these limits, a dumped file may contain only the **remaining history**, not the entire timeline since JVM startup.
 
-## 8. Quan sát gần thời gian thực với `RecordingStream` (Java 14+)
+## 8. Near-Real-Time Observation with `RecordingStream` (Java 14+)
 
-Một khả năng quan trọng của JFR trên Java 14+ là **đọc dòng events khi JVM vẫn đang chạy**, thay vì luôn phải dừng recording và mở file ở bước sau.
+A key capability of JFR in Java 14+ is **consuming event streams while the JVM is still running**, rather than always having to stop the recording and open a file afterward.
 
-API `jdk.jfr.consumer.RecordingStream` có từ Java 14. Đoạn minh họa Java 17 sau nhận `jdk.CPULoad` trong khoảng 10 giây:
+The `jdk.jfr.consumer.RecordingStream` API has been available since Java 14. The following Java 17 snippet receives `jdk.CPULoad` for about 10 seconds:
 
 ~~~java
 import java.time.Duration;
 import jdk.jfr.consumer.RecordingStream;
 
-// Đoạn minh họa trong một phương thức throws InterruptedException.
+// Illustrative snippet inside a method that throws InterruptedException.
 try (RecordingStream stream = new RecordingStream()) {
     stream.enable("jdk.CPULoad")
           .withPeriod(Duration.ofSeconds(1));
@@ -407,158 +407,158 @@ try (RecordingStream stream = new RecordingStream()) {
 }
 ~~~
 
-**Cách hiểu:**
+**How to understand it:**
 
-1. `enable("jdk.CPULoad")` bật loại event đã có trong JVM hiện tại.
-2. `withPeriod(Duration.ofSeconds(1))` cấu hình chu kỳ sự kiện phù hợp.
-3. `onEvent(...)` đăng ký callback để xử lý những events xuất hiện.
-4. `startAsync()` bắt đầu consumer trên thread khác, cho phép phương thức làm việc tiếp.
-5. Rời `try-with-resources` sẽ đóng `RecordingStream` và giải phóng tài nguyên.
+1. `enable("jdk.CPULoad")` enables an event type already present in the current JVM.
+2. `withPeriod(Duration.ofSeconds(1))` configures an appropriate event period.
+3. `onEvent(...)` registers a callback to process arriving events.
+4. `startAsync()` starts the consumer on another thread, allowing the method to continue working.
+5. Exiting `try-with-resources` closes `RecordingStream` and releases resources.
 
-Output cố ý **không ghi số liệu mẫu** vì mức CPU, số lần callback và nội dung events phụ thuộc hệ thống thật. Không dùng một chuỗi stdout giả để khẳng định JFR luôn phát chính xác mười events sau mười giây. Đây là API **quan sát**, không phải đồng hồ định kỳ chính xác tuyệt đối.
+Sample output is intentionally **not hardcoded** because CPU load, callback count, and event contents depend on the real system. Do not use fabricated stdout to claim that JFR always emits exactly ten events in ten seconds. This is an **observation** API, not an exact periodic timer.
 
-**Lưu ý thực tế:** Callback được thực thi trên đường xử lý sự kiện; tránh tính toán tốn kém hoặc ghi log ồ ạt trong mỗi callback nếu không muốn ảnh hưởng tới bản thân việc quan sát. Nếu consumer xử lý chậm, cần tính tới buffer, độ trễ và chính sách sampling. `RecordingStream` không thay thế cho message broker phục vụ giao dịch.
+**Practical note:** Callbacks execute on the event-processing path; avoid expensive computations or heavy logging inside every callback if you do not want to affect observation itself. If the consumer processes slowly, consider buffering, latency, and sampling policies. `RecordingStream` does not replace a message broker for transactions.
 
-## 9. Diễn giải dữ liệu đúng thay vì chỉ xem một event riêng lẻ
+## 9. Interpreting Data Properly Instead of Viewing a Single Event in Isolation
 
-### Tình huống A — API tăng latency sau deployment
+### Scenario A — API latency increases after deployment
 
-Giả sử dashboard cho thấy p95 latency tăng sau một bản phát hành.
+Suppose a dashboard shows p95 latency increasing after a release.
 
-Các bước điều tra hợp lý:
+Reasonable investigation steps:
 
-1. Xác nhận thời gian xảy ra và mức traffic.
-2. Lấy recording đủ dài ở giai đoạn có triệu chứng.
-3. So sánh `jdk.CPULoad` và các execution samples: JVM có đang bận CPU không?
-4. Kiểm tra GC pauses, allocation pressure và biến động heap gần đỉnh latency.
-5. Xem contention/I/O events và stack traces để tìm nơi chờ hoặc đường gọi phổ biến.
-6. Đối chiếu logs/traces của yêu cầu tương ứng trước khi kết luận root cause.
+1. Confirm when the issue occurred and the traffic level.
+2. Capture a recording long enough during the symptomatic period.
+3. Compare `jdk.CPULoad` and execution samples: is the JVM CPU-busy?
+4. Check GC pauses, allocation pressure, and heap fluctuations near latency peaks.
+5. Inspect contention/I/O events and stack traces to find waiting points or common call paths.
+6. Correlate with corresponding request logs/traces before concluding root cause.
 
-**Ví dụ kết luận được hỗ trợ:** “Trong giai đoạn p95 tăng, các recording samples tập trung ở đường gọi xử lý ảnh và không có GC pauses lớn trùng thời điểm” là một **giả thuyết có căn cứ** để profile tiếp, không phải chứng cứ logic rằng chỉ có một nguyên nhân.
+**Example of a supported conclusion:** "During the p95 increase, recording samples clustered on the image-processing call path and no large GC pauses coincided with that time" is an **evidence-backed hypothesis** for further profiling, not logical proof that only a single cause exists.
 
-### Tình huống B — Ứng dụng có CPU cao nhưng không có exception
+### Scenario B — Application has high CPU but no exceptions
 
-JFR có thể giúp quan sát đường gọi tiêu thụ CPU qua execution samples. Kiểm tra:
+JFR can help observe CPU-consuming call paths via execution samples. Check:
 
-- Nhiều samples tập trung ở cùng thread/call tree?
-- Đó là mã nghiệp vụ, serialization, regex, logging hay thư viện phụ thuộc?
-- Thời gian recording đủ dài và workload có đại diện?
-- Một request rất chậm nhưng hiếm gặp có bị sampling bỏ sót?
+- Are many samples concentrated in the same thread/call tree?
+- Is it business logic, serialization, regex, logging, or a library dependency?
+- Is the recording long enough and is the workload representative?
+- Might a very slow but rare request be missed by sampling?
 
-Sau đó thử đo benchmark/profile chuyên sâu hơn nếu cần. **Không** lấy event count chia cho tổng request để suy ra CPU mà không biết sampling model.
+Then run deeper benchmarks/profiling if needed. **Do not** divide event count by total requests to infer CPU without knowing the sampling model.
 
-### Tình huống C — Thỉnh thoảng bị giật do GC hoặc lock
+### Scenario C — Occasional stalls due to GC or locks
 
-Một loạt pauses và lock waits có thể giải thích sự gián đoạn ngắn. Nhưng kết luận phải xét **timestamp, duration, threshold và stack trace**; nếu threshold quá cao, JFR không hiển thị nhiều lần chờ ngắn.
+A series of pauses and lock waits can explain brief interruptions. However, conclusions must consider **timestamp, duration, threshold, and stack trace**; if the threshold is too high, JFR will not show many short waits.
 
-Có thể lặp lại một recording ngắn với cấu hình chi tiết hơn, đo overhead, rồi quay lại cấu hình mặc định. Không nên bật mọi event ở tần suất cao mãi trong production chỉ để “không bỏ sót”.
+You can repeat a short recording with a more detailed configuration, measure overhead, and then return to the default configuration. You should not leave every event enabled at high frequency indefinitely in production just to "avoid missing anything."
 
-## 10. Hiểu giới hạn độ chính xác và overhead
+## 10. Understanding Accuracy Limits and Overhead
 
-### 10.1. Không có event không đồng nghĩa không có hoạt động
+### 10.1. No events does not mean no activity
 
-Có thể event không xuất hiện do bị tắt, chưa đủ threshold, sampling bỏ qua, recording kết thúc sớm, file đã xoay vòng hoặc hoạt động xảy ra ngoài cửa sổ quan sát. Khi cần dữ liệu chi tiết hơn, điều chỉnh cấu hình **có mục tiêu** và kiểm chứng lại.
+An event may be absent because it was disabled, below threshold, skipped by sampling, the recording ended early, the file rotated, or the activity happened outside the observation window. When finer detail is needed, adjust settings **targetedly** and re-verify.
 
-### 10.2. Chi phí JFR thường thấp nhưng không miễn phí
+### 10.2. JFR overhead is usually low, but not free
 
-Cấu hình mặc định được thiết kế để có overhead thấp; tài liệu Oracle nêu mức overhead **thường thấp trong trường hợp điển hình**, không phải một cam kết cứng. Các event có stack trace, sampling dày, threshold cực thấp hoặc payload rất lớn có thể làm tăng CPU, memory, disk I/O và dung lượng recording.
+The default configuration is designed for low overhead; Oracle documentation states that overhead is **typically low in typical cases**, not a hard guarantee. Events with stack traces, dense sampling, extremely low thresholds, or very large payloads can increase CPU, memory, disk I/O, and recording size.
 
-**Nguyên tắc vận hành:** Thu thập đúng loại event và thời lượng cần thiết. Đo overhead trên workload đại diện, đặt giới hạn dung lượng, không giữ profile recording liên tục vô thời hạn nếu không có lý do.
+**Operational principle:** Collect only the event types and duration needed. Measure overhead on a representative workload, set size limits, and do not keep a profile recording running indefinitely without reason.
 
-### 10.3. Events nhạy cảm về quyền riêng tư và bảo mật
+### 10.3. Privacy- and security-sensitive events
 
-JFR files có thể chứa:
+JFR files can contain:
 
-- Tên class, method và stack traces.
-- Tên threads, JVM properties, thông tin runtime/host.
-- Đường dẫn file/socket hoặc metadata vận hành tùy event.
-- Các **custom fields** do ứng dụng tự đặt, có thể vô tình chứa ID, nội dung dữ liệu người dùng hoặc secrets.
+- Class names, method names, and stack traces.
+- Thread names, JVM properties, and runtime/host information.
+- File/socket paths or operational metadata depending on enabled events.
+- Application-defined **custom fields**, which might accidentally contain IDs, user data payloads, or secrets.
 
-**Không** đưa mật khẩu, token, thông tin cá nhân hoặc payload nhạy cảm vào custom event. Hạn chế quyền truy cập `.jfr`, quản lý thời gian lưu, dùng quy trình chia sẻ và xóa phù hợp, kiểm tra nội dung trước khi gửi file cho bên thứ ba. Khi cần phân tích bên ngoài, ưu tiên lọc/ẩn danh dữ liệu theo chính sách tổ chức.
+**Do not** put passwords, tokens, personal information, or sensitive payloads into custom events. Restrict access to `.jfr` files, manage retention periods, follow proper sharing and deletion workflows, and inspect contents before sending files to third parties. When external analysis is required, prefer filtering/anonymizing data per organizational policy.
 
-### 10.4. JFR không thay thế hệ thống quan sát khác
+### 10.4. JFR does not replace other observability systems
 
-JFR là một mảnh trong **observability stack**. Kết hợp với metric, distributed traces, logs, thread dumps và heap analysis khi bài toán cần. Dữ liệu JFR thường mạnh nhất cho câu hỏi **JVM đang chạy như thế nào**, còn hành vi nghiệp vụ và các phụ thuộc phân tán cần dữ liệu ở tầng cao hơn.
+JFR is one piece of the **observability stack**. Combine it with metrics, distributed traces, logs, thread dumps, and heap analysis when the problem requires them. JFR data is typically strongest for answering **how the JVM is executing**, while business behavior and distributed dependencies require higher-level data.
 
-## 11. Lỗi phổ biến
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách hiểu/sửa |
+| Mistake | Consequence | How to understand / fix |
 |---|---|---|
-| Xem JFR event như event bus nghiệp vụ | Mong chờ xử lý giao dịch qua `commit()` | JFR event phục vụ recording/diagnostics, không đảm bảo giao hàng nghiệp vụ |
-| Gọi `commit()` khi không có recording phù hợp rồi đòi có `.jfr` | Không có dữ liệu để đọc | Khởi động và bật event trong recording đúng thời điểm |
-| Chỉ kiểm tra tên event, bỏ qua threshold/period | Có thể kết luận sai về số lần hoạt động | Xem event settings và metadata của file |
-| Xem `jdk.ExecutionSample` như mỗi lần một hàm được gọi | Kết luận sai về call count/CPU chính xác | Hiểu đó là dữ liệu sampling, tổng hợp và kiểm tra thêm |
-| Thấy không có lock event thì kết luận không có contention | Short waits có thể nằm dưới threshold | Cấu hình recording phù hợp và xét triệu chứng |
-| Bật `profile` liên tục mà không giám sát | Tăng overhead/dung lượng | Dùng `default` khi thích hợp; profile ngắn có mục tiêu |
-| Không giới hạn `maxage`/`maxsize` | Dữ liệu tích tụ hoặc mất lịch sử theo cách không dự kiến | Đặt retention phù hợp, kiểm tra dung lượng |
-| Giả định mọi JFR event đều có stack trace | Không tìm được call site | Xem type/schema và setting `stackTrace` |
-| Giả định custom event chứa arbitrary `List`/DTO được ghi | Payload có thể bị bỏ qua | Dùng các kiểu field JFR hỗ trợ |
-| Gọi `shouldCommit()` trước khi đo duration rồi suy ra event chắc chắn sẽ được ghi | Threshold/duration chưa đúng thời điểm | Đánh giá sau `end()` nếu dùng duration |
-| Xem `JFR.dump` như lệnh dừng | Recording vẫn chạy | Dùng `JFR.stop` khi muốn kết thúc |
-| Chỉ đọc `jfr summary` rồi kết luận root cause | Summary là thống kê loại sự kiện, chưa có stack/time correlation | Dùng `jfr print`/JMC và xem events chi tiết |
-| Thấy `.jfr` là “log vô hại” | Rò rỉ stack, paths hoặc custom payload | Bảo vệ quyền truy cập, lọc dữ liệu, retention |
-| So sánh hai recordings có settings khác nhau như thể tương đương | Sample counts/threshold khác làm lệch kết luận | Ghi lại cấu hình, cửa sổ thời gian, workload khi so sánh |
-| Kỳ vọng một output cố định từ `RecordingStream` `jdk.CPULoad` | Events/values phụ thuộc môi trường | Dùng minh họa không định sẵn stdout, test riêng logic nhận callback |
+| Treating a JFR event as a business event bus | Expecting transactional processing via `commit()` | JFR events serve recording/diagnostics, with no business delivery guarantee |
+| Calling `commit()` without an active recording and expecting a `.jfr` file | No data to read | Start and enable the event in a recording at the right time |
+| Checking only event names while ignoring threshold/period | Misinterpreting how many times an operation occurred | Inspect event settings and file metadata |
+| Treating `jdk.ExecutionSample` as every method call | Wrong conclusions about call count / exact CPU | Understand it is sampled data; aggregate and verify further |
+| Seeing no lock events and concluding there is no contention | Short waits may be below threshold | Configure the recording appropriately and examine symptoms |
+| Enabling `profile` continuously without monitoring | Increased overhead and storage usage | Use `default` where appropriate; keep `profile` targeted and brief |
+| Leaving `maxage`/`maxsize` unbounded | Data accumulates or history is lost unexpectedly | Set appropriate retention and monitor disk space |
+| Assuming every JFR event has a stack trace | Unable to locate call sites | Check the type/schema and `stackTrace` setting |
+| Assuming custom events with arbitrary `List`/DTO fields are recorded | Payloads may be ignored | Use JFR-supported field types |
+| Calling `shouldCommit()` before measuring duration and assuming it will commit | Threshold/duration evaluated at the wrong point | Evaluate after `end()` when measuring duration |
+| Treating `JFR.dump` as a stop command | Recording continues running | Use `JFR.stop` when you want to end it |
+| Reading only `jfr summary` and concluding root cause | Summary gives event counts, not stack/time correlation | Use `jfr print`/JMC and inspect detailed events |
+| Treating `.jfr` as a "harmless log" | Leaks stacks, paths, or custom payloads | Protect access permissions, filter data, enforce retention |
+| Comparing two recordings with different settings as equivalent | Different sample counts/thresholds skew conclusions | Record configuration, time window, and workload when comparing |
+| Expecting fixed stdout from `RecordingStream` `jdk.CPULoad` | Events/values depend on the environment | Use demos without fixed stdout; test callback logic separately |
 
-## 12. Quy trình ngắn để áp dụng JFR hiệu quả
+## 12. Short Workflow for Applying JFR Effectively
 
-1. **Đặt câu hỏi cụ thể**: CPU đang tiêu ở đâu? GC có trùng latency? Có lock contention? I/O nào đang chờ?
-2. **Chọn cửa sổ thu thập** theo lúc triệu chứng xuất hiện; xác định PID/JVM.
-3. **Chọn settings phù hợp**: `default` để quan sát ít overhead hoặc `profile` cho một đợt điều tra có giới hạn.
-4. **Ghi dữ liệu bằng `jcmd` hoặc API**, xác nhận recording đã thực sự chạy.
-5. **Dùng `jfr summary` và `jfr metadata`** để hiểu trong file có loại event gì và schema như thế nào.
-6. **Đi sâu vào events** bằng `jfr print`/JMC, xem timestamp, duration, thread, stack và payload theo vấn đề.
-7. **Đối chiếu logs/metrics/traces**; tránh kết luận từ một event không có ngữ cảnh.
-8. **Điều chỉnh ngưỡng hoặc sampling nếu cần**, cân nhắc overhead và làm phép đo lại trên workload đại diện.
-9. **Ghi kết luận có bằng chứng**: tên recording, JDK, settings, thời gian, triệu chứng, event types quan sát và giả thuyết kiểm chứng.
-10. **Dọn recordings và bảo vệ dữ liệu**, tránh lưu file chẩn đoán chứa thông tin nhạy cảm quá lâu.
+1. **Ask a specific question**: Where is CPU spent? Do GC pauses coincide with latency? Is there lock contention? Which I/O is waiting?
+2. **Choose the collection window** aligned with when symptoms appear; identify the PID/JVM.
+3. **Choose appropriate settings**: `default` for low-overhead observation or `profile` for a bounded investigation.
+4. **Capture data via `jcmd` or the API**, confirming the recording is actually running.
+5. **Use `jfr summary` and `jfr metadata`** to see what event types and schemas are in the file.
+6. **Inspect events deeply** with `jfr print`/JMC, examining timestamps, durations, threads, stacks, and payloads relevant to the issue.
+7. **Correlate with logs/metrics/traces**; avoid concluding from a single event out of context.
+8. **Tune thresholds or sampling if needed**, weighing overhead and re-measuring on a representative workload.
+9. **Document evidence-backed findings**: recording name, JDK, settings, time range, symptoms, observed event types, and verified hypotheses.
+10. **Clean up recordings and protect data**, avoiding keeping diagnostic files containing sensitive information for too long.
 
-## 13. Bài tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một recording không có `jdk.JavaMonitorEnter` events. Có thể khẳng định ứng dụng không có bất kỳ tranh chấp monitor nào không?
+**Question 1.** A recording has no `jdk.JavaMonitorEnter` events. Can we conclude the application has zero monitor contention?
 
-**Đáp án:** Không. Event type có thể chưa bật, có threshold, contention xảy ra ngoài cửa sổ ghi hoặc chưa đủ dài để được lưu. Cần kiểm tra settings và thời gian thu thập.
+**Answer:** No. The event type may be disabled, have a threshold, contention may have occurred outside the recording window, or it may not have lasted long enough to be recorded. Check settings and collection duration.
 
-**Câu 2.** Một kỹ sư gọi `new OrderProcessed().commit()` nhưng không chạy recording, rồi tìm file `.jfr`. Sai ở đâu?
+**Question 2.** An engineer calls `new OrderProcessed().commit()` without starting a recording, then looks for a `.jfr` file. What is wrong?
 
-**Đáp án:** `commit()` chỉ gửi event vào JFR khi có cơ chế thu thập phù hợp; nó không tự tạo file. Cần bắt đầu/bật recording, commit khi recording hoạt động và dump/stop theo quy trình.
+**Answer:** `commit()` only submits an event to JFR when an appropriate collection mechanism is active; it does not create a file by itself. You must start/enable a recording, commit while the recording is active, and dump/stop according to workflow.
 
-**Câu 3.** `jdk.ExecutionSample` có ý nghĩa gì nếu một hàm xuất hiện trong nhiều samples?
+**Question 3.** What does `jdk.ExecutionSample` mean if a function appears in many samples?
 
-**Đáp án:** Đó là tín hiệu hàm/đường gọi xuất hiện thường xuyên trong các thời điểm được lấy mẫu, có thể là hot path. Không được coi từng sample là một lời gọi hàm hay CPU time tuyệt đối.
+**Answer:** It is a signal that the function/call path appears frequently at sampled points in time, making it a potential hot path. Individual samples must not be treated as exact invocation counts or absolute CPU time.
 
-**Câu 4.** `JFR.dump` và `JFR.stop` có giống nhau không?
+**Question 4.** Are `JFR.dump` and `JFR.stop` the same?
 
-**Đáp án:** Không. Dump ghi dữ liệu từ một recording đang chạy ra file trong khi recording có thể tiếp tục; stop kết thúc recording.
+**Answer:** No. Dump writes data from an active recording to a file while the recording can continue running; stop terminates the recording.
 
-**Câu 5.** Vì sao `@Label`, `@Category` hữu ích nhưng chưa đủ để custom event xuất hiện trong file?
+**Question 5.** Why are `@Label` and `@Category` helpful yet insufficient for a custom event to appear in a file?
 
-**Đáp án:** Chúng là metadata giúp đọc/hiển thị. Recording vẫn phải được bật, event type đáp ứng settings/threshold, và sự kiện phải được commit đúng thời gian.
+**Answer:** They are metadata for readability and display. A recording must still be active and enabled for the event type, settings/thresholds must be satisfied, and the event must be committed at the proper time.
 
-**Câu 6.** Khi nào dùng `RecordingFile`, khi nào dùng `RecordingStream`?
+**Question 6.** When should you use `RecordingFile` vs. `RecordingStream`?
 
-**Đáp án:** `RecordingFile` đọc các events trong một file `.jfr` đã có; `RecordingStream` cho phép nhận events của JVM hiện tại gần thời gian thực. `RecordingStream` được giới thiệu từ Java 14 và vẫn là API hiện hành.
+**Answer:** `RecordingFile` reads events from an existing `.jfr` file; `RecordingStream` lets you receive events from the current JVM in near real time. `RecordingStream` was introduced in Java 14 and remains a current API.
 
-**Câu 7.** Thấy `profile.jfc` thu nhiều events hơn `default.jfc` thì có nên bật profile liên tục cho mọi JVM?
+**Question 7.** Seeing that `profile.jfc` collects more events than `default.jfc`, should we enable `profile` continuously on all JVMs?
 
-**Đáp án:** Không mặc định. Thu chi tiết hơn có thể tăng overhead, dung lượng và dữ liệu nhạy cảm. Dùng profile có mục tiêu, đo tác động và giới hạn retention.
+**Answer:** Not by default. Finer collection can increase overhead, storage size, and sensitive data exposure. Use `profile` purposefully, measure impact, and limit retention.
 
-**Câu 8.** Với custom event muốn lưu một đối tượng `List<Order>`, có nên thêm field như vậy rồi tin JFR sẽ serialize mọi phần tử không?
+**Question 8.** For a custom event needing to store a `List<Order>`, should you add such a field and expect JFR to serialize every element?
 
-**Đáp án:** Không. API Event chỉ hỗ trợ một tập hợp kiểu field nhất định; arbitrary reference types không được JFR tự serialize. Hãy lưu fields phẳng cần thiết, chẳng hạn mã giao dịch không nhạy cảm, counter và duration.
+**Answer:** No. The `Event` API only supports a specific set of field types; arbitrary reference types are not automatically serialized by JFR. Store flat fields as needed, such as non-sensitive transaction IDs, counters, and durations.
 
-## Tài liệu đối chiếu chính thức
+## Official Reference Documentation
 
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): nền tảng Flight Recorder trong OpenJDK (JDK 11).
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): phát triển khả năng xử lý dòng event từ JDK 14.
-- [Oracle Java 17 — Flight Recorder API Programmer's Guide](https://docs.oracle.com/en/java/javase/17/jfapi/index.html): tổng quan API, events, recordings, cấu hình và streaming.
-- [Java SE 17 API — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html): tạo, bắt đầu/kết thúc thời gian, commit, hỗ trợ field types.
-- [Java SE 17 API — `jdk.jfr` package](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event metadata và các settings `enabled`, `threshold`, `period`, `stackTrace`.
-- [Java SE 17 API — `Recording`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): lifecycle, cấu hình event, dump.
-- [Java SE 17 API — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc và duyệt events từ file.
-- [Java SE 17 API — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): tiêu thụ events gần thời gian thực; `Since: 14`.
-- [Oracle Java 17 — `jcmd`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): các lệnh `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop`.
-- [Oracle Java 17 — `jfr`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `summary`, `print`, `metadata` để phân tích file.
-- [Oracle Java 17 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/17/troubleshoot/troubleshoot-performance-issues-using-jfr.html): điều tra CPU, memory, GC, locks và I/O từ recording.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): Flight Recorder foundation in OpenJDK (JDK 11).
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): introduces event stream processing in JDK 14.
+- [Oracle Java 17 — Flight Recorder API Programmer's Guide](https://docs.oracle.com/en/java/javase/17/jfapi/index.html): overview of APIs, events, recordings, configuration, and streaming.
+- [Java SE 17 API — `jdk.jfr.Event`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Event.html): creating, timing begin/end, committing, and supported field types.
+- [Java SE 17 API — `jdk.jfr` package](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/package-summary.html): event metadata and `enabled`, `threshold`, `period`, `stackTrace` settings.
+- [Java SE 17 API — `Recording`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/Recording.html): lifecycle, event configuration, and dump.
+- [Java SE 17 API — `RecordingFile`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading and iterating events from a file.
+- [Java SE 17 API — `RecordingStream`](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): near-real-time event consumption; `Since: 14`.
+- [Oracle Java 17 — `jcmd`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `JFR.start`, `JFR.check`, `JFR.dump`, and `JFR.stop` commands.
+- [Oracle Java 17 — `jfr`](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `summary`, `print`, and `metadata` for file analysis.
+- [Oracle Java 17 — Troubleshoot Performance Issues Using JFR](https://docs.oracle.com/en/java/javase/17/troubleshoot/troubleshoot-performance-issues-using-jfr.html): investigating CPU, memory, GC, locks, and I/O from recordings.
 
-**Ghi nhớ:** Một **JFR event** là **bằng chứng quan sát có cấu trúc về hành vi JVM hoặc ứng dụng**. Giá trị của JFR không nằm ở số lượng events thu được, mà ở khả năng kết hợp **event type, thời gian, duration, stack, sampling, cấu hình và dữ liệu hệ thống khác** để kiểm chứng giả thuyết. Hãy thu thập có mục tiêu, diễn giải đúng giới hạn của recording và bảo vệ dữ liệu chẩn đoán.
+**Remember:** A **JFR event** is **structured observational evidence of JVM or application behavior**. The value of JFR lies not in the sheer number of events collected, but in combining **event type, timestamp, duration, stack, sampling, configuration, and other system data** to test hypotheses. Collect purposefully, interpret within recording limits, and protect diagnostic data.

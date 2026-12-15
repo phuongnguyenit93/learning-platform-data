@@ -1,194 +1,194 @@
-# ConcurrentSkipListMap và ConcurrentSkipListSet
+# ConcurrentSkipListMap and ConcurrentSkipListSet
 
-## 1. Khi cần vừa có thứ tự vừa dùng chung giữa nhiều luồng
+## 1. When both ordering and sharing across multiple threads are needed
 
-Một chỉ mục dùng chung có thể cần hai khả năng cùng lúc:
+A shared index may need two capabilities at once:
 
-- Nhiều luồng thêm, xóa và tra cứu mà cấu trúc vẫn đúng.
-- Dữ liệu có thứ tự để tìm mốc gần nhất, truy vấn khoảng hoặc lấy một đầu.
+- Multiple threads adding, removing, and looking up while keeping the structure valid.
+- Ordered data to find the closest bound, query ranges, or take one end.
 
-`ConcurrentSkipListMap<K, V>` là ánh xạ đồng thời có thứ tự khóa, triển khai `ConcurrentNavigableMap<K, V>`. `ConcurrentSkipListSet<E>` là tập đồng thời có thứ tự, triển khai `NavigableSet<E>` và được xây dựng dựa trên map cùng họ.
+`ConcurrentSkipListMap<K, V>` is a concurrent map ordered by keys, implementing `ConcurrentNavigableMap<K, V>`. `ConcurrentSkipListSet<E>` is an ordered concurrent set, implementing `NavigableSet<E>` and built on top of the map of the same family.
 
-| Cấu trúc | Lưu gì? | Phù hợp khi |
+| Structure | What does it store? | Suitable when |
 | --- | --- | --- |
-| ConcurrentSkipListMap | Khóa và giá trị đi kèm | Cần chỉ mục có thứ tự cho dữ liệu dùng chung |
-| ConcurrentSkipListSet | Các phần tử duy nhất | Chỉ cần giữ/tìm các phần tử có thứ tự |
-| ConcurrentHashMap | Khóa và giá trị, không cung cấp thứ tự khóa để điều hướng | Chủ yếu cần tra cứu đúng khóa đồng thời |
-| TreeMap/TreeSet | Ánh xạ/tập có thứ tự thông thường | Truy cập một luồng hoặc có cơ chế phối hợp bên ngoài |
+| ConcurrentSkipListMap | Keys and associated values | An ordered index for shared data is needed |
+| ConcurrentSkipListSet | Unique elements | Only keeping/finding ordered elements is needed |
+| ConcurrentHashMap | Keys and values, without providing key order for navigation | Primarily exact-key concurrent lookups are needed |
+| TreeMap/TreeSet | Regular ordered map/set | Single-threaded access or with an external coordination mechanism |
 
-Chọn skip list đồng thời vì yêu cầu **thứ tự và điều hướng**, không chỉ vì tên có chữ Concurrent. Các ví dụ trong bài dùng API hiện hành và chạy bằng Java 17 trở lên.
+Choose concurrent skip lists for the **ordering and navigation** requirements, not just because the name contains Concurrent. The examples in this lesson use current APIs and run on Java 17 or later.
 
-## 2. Skip list đóng vai trò gì?
+## 2. What role does the skip list play?
 
-Có thể hình dung skip list như một chuỗi dữ liệu đã sắp thứ tự, có thêm nhiều tầng liên kết giúp bỏ qua các đoạn dài khi tìm kiếm:
+You can picture a skip list as a sorted sequence of data with multiple additional link layers that allow skipping long segments when searching:
 
 ```text
-Tầng thưa:    10 ----------------------> 70
-Tầng giữa:   10 ------> 30 ------------> 70
-Tầng dữ liệu:10 -> 20 -> 30 -> 40 -> 50 -> 70
+Sparse layer: 10 ----------------------> 70
+Middle layer:10 ------> 30 ------------> 70
+Data layer:  10 -> 20 -> 30 -> 40 -> 50 -> 70
 ```
 
-Đây chỉ là sơ đồ khái niệm, không phải bố trí nút chính xác của JDK. Tìm kiếm đi qua các liên kết thưa rồi hạ tầng khi cần, thay vì phải đọc mọi phần tử.
+This is only a conceptual diagram, not the exact node layout of the JDK. Searching moves along sparse links and drops down layers when needed, instead of having to read every element.
 
-Các lớp này cung cấp chi phí **kỳ vọng trung bình O(log n)** cho các thao tác cơ bản theo khóa/phần tử. Không biến chữ “kỳ vọng” thành lời hứa thời gian xấu nhất luôn giống cây cân bằng. Cách tổ chức và thuật toán đồng thời bên trong thuộc về cách cài đặt JDK; ứng dụng nên dựa vào hợp đồng công khai.
+These classes provide **expected average O(log n)** cost for basic key/element operations. Do not turn the word "expected" into a worst-case time promise always matching a balanced tree. The internal organization and concurrency algorithm belong to the JDK implementation; applications should rely on the public contract.
 
-Thứ tự dùng thứ tự tự nhiên hoặc comparator. Với map, chỉ K tham gia sắp xếp; V không cần so sánh được. Với set, chính E là phần tử được so sánh. Đặc điểm này được mô tả trong [ConcurrentSkipListMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) và [ConcurrentSkipListSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html).
+Ordering uses natural order or a comparator. For the map, only K participates in sorting; V does not need to be comparable. For the set, E itself is the element being compared. This characteristic is described in [ConcurrentSkipListMap API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) and [ConcurrentSkipListSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListSet.html).
 
-## 3. Những khả năng vẫn giống cấu trúc điều hướng
+## 3. Capabilities that remain like navigable structures
 
-### 3.1. Map điều hướng theo khóa
+### 3.1. Map navigating by key
 
-Khai báo thường dùng:
+Common declaration:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 ConcurrentNavigableMap<Integer, String> index =
         new ConcurrentSkipListMap<>();
 ```
 
-Ngoài `get`, `put`, `remove`, map có:
+Besides `get`, `put`, `remove`, the map has:
 
-- `lowerKey`/`lowerEntry`: ứng viên sát phía trước, không nhận bằng.
-- `floorKey`/`floorEntry`: ứng viên sát phía trước, nhận bằng.
-- `ceilingKey`/`ceilingEntry`: ứng viên sát phía sau, nhận bằng.
-- `higherKey`/`higherEntry`: ứng viên sát phía sau, không nhận bằng.
-- `firstEntry`, `lastEntry` để xem hai đầu.
-- `pollFirstEntry`, `pollLastEntry` để lấy và xóa một đầu.
+- `lowerKey`/`lowerEntry`: closest candidate strictly before, excluding equal.
+- `floorKey`/`floorEntry`: closest candidate before, including equal.
+- `ceilingKey`/`ceilingEntry`: closest candidate after, including equal.
+- `higherKey`/`higherEntry`: closest candidate strictly after, excluding equal.
+- `firstEntry`, `lastEntry` to inspect both ends.
+- `pollFirstEntry`, `pollLastEntry` to retrieve and remove an end.
 
-Mốc không cần có sẵn trong map. Không có ứng viên thì các truy vấn điều hướng dạng Key/Entry trả null. Các quan hệ trước/sau theo comparator, không nhất thiết theo số tăng dần.
+The target bound does not need to exist in the map. If there is no candidate, Key/Entry navigation queries return null. Before/after relationships follow the comparator, not necessarily ascending numeric order.
 
-### 3.2. Set giữ phần tử duy nhất và tìm hàng xóm
+### 3.2. Set keeping unique elements and finding neighbors
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 ConcurrentSkipListSet<Integer> ids = new ConcurrentSkipListSet<>();
 ```
 
-Set hỗ trợ `add`, `remove`, `contains`, cùng `lower`, `floor`, `ceiling`, `higher`, `pollFirst`, `pollLast` và các góc nhìn khoảng/đảo.
+The set supports `add`, `remove`, `contains`, along with `lower`, `floor`, `ceiling`, `higher`, `pollFirst`, `pollLast`, and range/descending views.
 
-`add(id)` trả true nếu lần gọi đó thêm được phần tử, false nếu đã có phần tử tương đương. Có thể dùng ngay kết quả này để xác định ai thực hiện lần thêm, thay vì viết chuỗi `contains` rồi `add`.
+`add(id)` returns true if that call added the element, false if an equivalent element already existed. You can use this result directly to determine who performed the insertion, instead of writing a `contains` then `add` sequence.
 
-Cả map lẫn set xác định vị trí trùng theo phép so sánh. Comparator nên nhất quán với equals để tuân thủ hợp đồng chung của Map/Set. Các khóa hoặc trường sắp xếp cần ổn định trong thời gian nằm trong cấu trúc; tính đồng thời không sửa được comparator sai hoặc khóa mutable bị đổi tùy ý.
+Both the map and the set determine duplicate positions by comparison. The comparator should be consistent with equals to comply with the general Map/Set contract. Keys or sort fields must remain stable while inside the structure; concurrency cannot fix a broken comparator or a mutable key altered arbitrarily.
 
-### 3.3. Không nhận null
+### 3.3. Null is not accepted
 
-`ConcurrentSkipListMap` không nhận khóa null hoặc value null; `ConcurrentSkipListSet` không nhận phần tử null, kể cả khi comparator tự viết có thể so sánh null.
+`ConcurrentSkipListMap` does not accept null keys or null values; `ConcurrentSkipListSet` does not accept null elements, even if a custom comparator can compare null.
 
-Vì vậy null trả về từ `get` hoặc truy vấn điều hướng không bị nhập nhằng với một ánh xạ có value null.
+Therefore, null returned from `get` or a navigation query is never ambiguous with a mapping that has a null value.
 
-Không tổng quát chính sách null của TreeMap sang map đồng thời này. Khả năng điều hướng giống nhau không có nghĩa mọi chính sách dữ liệu giống nhau.
+Do not generalize TreeMap's null policy to these concurrent maps. Having the same navigation capabilities does not mean every data policy is the same.
 
-## 4. Thao tác nguyên tử không làm mọi chuỗi thao tác nguyên tử
+## 4. Atomic operations do not make every operation sequence atomic
 
-### 4.1. Tránh “kiểm tra rồi ghi” bằng hai lời gọi
+### 4.1. Avoid "check then write" with two calls
 
-Mẫu sau sai về ý định “chỉ tạo nếu chưa có” khi nhiều luồng cùng chạy:
+The following pattern is wrong for the intent "create only if not present" when multiple threads run concurrently:
 
 ```java
-// Mẫu minh họa lỗi; index là ConcurrentNavigableMap<Integer, String>.
+// Illustrative buggy pattern; index is ConcurrentNavigableMap<Integer, String>.
 if (!index.containsKey(10)) {
     index.put(10, "new");
 }
 ```
 
-Hai luồng có thể cùng thấy chưa có khóa rồi cùng ghi. Từng thao tác trên cấu trúc là an toàn không có nghĩa cả nhánh if là một đơn vị.
+Two threads can both see the key absent and both write. Each individual operation on the structure being safe does not mean the entire if branch is one unit.
 
-Dùng `putIfAbsent` để diễn đạt thao tác kết hợp:
+Use `putIfAbsent` to express the combined operation:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 String previous = index.putIfAbsent(10, "new");
 boolean inserted = previous == null;
 ```
 
-Do map không cho value null, previous null nghĩa là lần gọi đã đặt giá trị mới; khác null là đã có giá trị tại thời điểm thao tác đó.
+Because the map forbids null values, a null previous means the call installed a new value; non-null means a value already existed at the time of that operation.
 
-Các thao tác có điều kiện được cung cấp bởi [ConcurrentMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html), trong đó có:
+Conditional operations are provided by [ConcurrentMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html), including:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| `putIfAbsent(k, v)` | Ghi khi chưa có khóa |
-| `replace(k, expected, next)` | Chỉ thay nếu value hiện tại bằng expected |
-| `remove(k, expected)` | Chỉ xóa nếu value hiện tại bằng expected |
-| `replace(k, next)` | Thay khi khóa vẫn có ánh xạ |
+| `putIfAbsent(k, v)` | Write when the key is not yet present |
+| `replace(k, expected, next)` | Replace only if the current value equals expected |
+| `remove(k, expected)` | Remove only if the current value equals expected |
+| `replace(k, next)` | Replace when the key still has a mapping |
 
-Chúng giải quyết các điều kiện trên một khóa. Chuyển tiền giữa hai khóa, giữ một bất biến trên nhiều khóa hoặc phối hợp map với một đối tượng ngoài vẫn cần thiết kế khác.
+They solve conditions on a single key. Transferring money between two keys, maintaining an invariant across multiple keys, or coordinating the map with an external object still requires a different design.
 
-### 4.2. Cập nhật bộ đếm bằng merge
+### 4.2. Updating counters with merge
 
-Không dùng `get` rồi `put(old + 1)` khi nhiều luồng tăng cùng bộ đếm: hai luồng có thể đọc cùng giá trị cũ và ghi đè kết quả của nhau.
+Do not use `get` then `put(old + 1)` when multiple threads increment the same counter: two threads can read the same old value and overwrite each other's result.
 
-Trong chương trình:
+In the program:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 counts.merge(key, 1, Integer::sum);
 ```
 
-Nếu chưa có khóa, đặt 1; nếu đã có, tính giá trị mới từ giá trị hiện tại theo cơ chế cập nhật của map. Hàm cộng không có tác dụng phụ bên ngoài, nên phù hợp với quá trình có thể phải thử lại.
+If the key is absent, it sets 1; if present, it computes the new value from the current value according to the map's update mechanism. The addition function has no external side effects, so it suits a process that may have to retry.
 
-Không suy ra hàm truyền vào `compute`, `computeIfAbsent`, `computeIfPresent` hoặc `merge` của ConcurrentSkipListMap luôn chỉ được gọi đúng một lần. API của lớp không bảo đảm việc gọi hàm tính toán chỉ diễn ra một lần nguyên tử. Tránh gửi thông báo, ghi nhật ký nghiệp vụ cần đúng một lần hoặc thực hiện tác động bên ngoài trong các hàm này. Cập nhật ánh xạ và số lần hàm tính được chạy là hai hợp đồng khác nhau.
+Do not infer that the function passed to `compute`, `computeIfAbsent`, `computeIfPresent`, or `merge` of ConcurrentSkipListMap is always invoked only once. The class API does not guarantee that invoking the remapping function occurs once atomically. Avoid sending notifications, writing business logs that must happen once, or performing external effects inside these functions. Updating the mapping and how many times the compute function runs are two different contracts.
 
-### 4.3. Kết quả điều hướng không phải quyền sở hữu
+### 4.3. A navigation result is not ownership
 
-`floorEntry(x)` cho biết một ánh xạ được tìm thấy; nó không giữ cho ánh xạ ấy tiếp tục tồn tại hoặc tiếp tục là ứng viên floor khi các luồng khác thêm/xóa.
+`floorEntry(x)` tells you a mapping was found; it does not keep that mapping existing or keep it as the floor candidate while other threads add/remove.
 
-Muốn xóa đúng giá trị đã quan sát, có thể dùng `remove(key, expectedValue)`, nhưng phải hiểu điều kiện kiểm tra theo giá trị và tại khóa cụ thể. Nó không đồng thời kiểm tra lại mọi điều kiện chọn khoảng hoặc mọi thay đổi nghiệp vụ trước đó.
+To remove the exact value observed, you can use `remove(key, expectedValue)`, but you must understand the condition checks by value and at that specific key. It does not simultaneously re-check all range selection conditions or all prior business changes.
 
-Đối với trường hợp chỉ cần lấy và xóa đầu, dùng một lời gọi poll phù hợp thay vì tự ghép firstEntry với remove.
+When you only need to retrieve and remove an end, use an appropriate poll call instead of manually combining firstEntry with remove.
 
-## 5. Iterator nhất quán yếu: duyệt được khi có thay đổi
+## 5. Weakly consistent iterators: traversable during changes
 
-Iterator của cả hai lớp là **nhất quán yếu (weakly consistent)**:
+Iterators of both classes are **weakly consistent**:
 
-- Cho phép duyệt trong khi các luồng khác cập nhật.
-- Không dùng fail-fast để báo thay đổi đồng thời như iterator thông thường của TreeMap/TreeSet.
-- Có thể phản ánh một số thay đổi diễn ra trong khi duyệt.
-- Không hứa toàn bộ lượt duyệt là ảnh chụp của cấu trúc ở đúng một thời điểm.
+- Allow traversal while other threads are updating.
+- Do not use fail-fast to report concurrent modification like the ordinary iterators of TreeMap/TreeSet.
+- May reflect some changes that occur during traversal.
+- Do not promise that the entire traversal is a snapshot of the structure at an exact single point in time.
 
-Ví dụ, trong khi duyệt các khóa `[10, 20, 30]`, luồng khác thêm 25 hoặc xóa 20. Không nên viết kiểm thử đòi iterator bắt buộc phải thấy hoặc không thấy mỗi thay đổi đó theo một lịch chạy chưa được kiểm soát.
+For example, while traversing keys `[10, 20, 30]`, another thread adds 25 or removes 20. You should not write a test requiring the iterator to necessarily see or not see each of those changes under an uncontrolled schedule.
 
-“Không ném ConcurrentModificationException” không đồng nghĩa “báo cáo là một bản chụp hoàn chỉnh”. Nếu cần một kết quả nhất quán cho nghiệp vụ đối soát, phải thiết kế điểm phối hợp, phiên bản hoặc thời điểm tạm dừng cập nhật phù hợp.
+"Not throwing ConcurrentModificationException" does not mean "reporting a complete snapshot". If a consistent result is required for business reconciliation, you must design appropriate coordination points, versioning, or update pauses.
 
-Sao chép bằng constructor trong lúc nguồn đang thay đổi cũng không tự biến lượt đọc nguồn thành một giao dịch snapshot.
+Copying via a constructor while the source is changing also does not automatically turn reading the source into a snapshot transaction.
 
-### 5.1. Entry của map không hỗ trợ setValue
+### 5.1. Map entries do not support setValue
 
-Các entry do ConcurrentSkipListMap và các góc nhìn của nó trả về là ảnh chụp ánh xạ, không hỗ trợ `Entry.setValue`. Điều này bao gồm các entry dùng khi duyệt, nên không áp dụng máy móc mẫu thay value qua entrySet iterator của TreeMap.
+Entries returned by ConcurrentSkipListMap and its views are mapping snapshots and do not support `Entry.setValue`. This includes entries used during traversal, so do not mechanically apply TreeMap's pattern of replacing values through the entrySet iterator.
 
-Muốn cập nhật, dùng `put`, `putIfAbsent`, `replace` hoặc các phép tính trên map phù hợp. Ảnh chụp vẫn là sao chép nông của tham chiếu key/value, không tự làm đối tượng V mutable an toàn.
+To update, use `put`, `putIfAbsent`, `replace`, or appropriate map compute methods. A snapshot is still a shallow copy of key/value references, not something that automatically makes a mutable V object safe.
 
-## 6. Các góc nhìn vẫn liên kết với dữ liệu gốc
+## 6. Views remain linked to the original data
 
-`subMap`, `headMap`, `tailMap`, `descendingMap` cùng các góc nhìn tương ứng của set hoạt động trên cùng dữ liệu.
+`subMap`, `headMap`, `tailMap`, `descendingMap`, along with the corresponding set views, operate on the same underlying data.
 
-Ví dụ:
+Example:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 ConcurrentNavigableMap<Integer, Integer> window =
         counts.subMap(0, true, 2, false);
 window.put(1, 5000);
 ```
 
-Khóa 1 thuộc `[0, 2)`, nên giá trị trong counts cũng đổi. Khóa ngoài khoảng không được thêm qua window. Một lần duyệt window vẫn phải được hiểu theo chính sách nhất quán yếu, không phải bản sao độc lập.
+Key 1 belongs to `[0, 2)`, so the value in counts also changes. Keys outside the range cannot be added through window. Traversing window must still be understood under the weakly consistent policy, not as an independent copy.
 
-Thứ tự đảo cũng đảo ý nghĩa đầu/cuối và hướng điều hướng. Theo tài liệu các lớp, duyệt và góc nhìn tăng dần thường nhanh hơn chiều giảm; nếu chiều giảm là đường chạy quan trọng, đo với dữ liệu thật thay vì giả định hai chiều có cùng chi phí.
+Descending order also reverses the meaning of first/last and navigation directions. According to the class documentation, ascending traversals and views are typically faster than descending ones; if descending order is on a critical path, measure with real data instead of assuming both directions have the same cost.
 
-Không xem `putAll`, `clear`, `equals`, `toArray` hoặc một lượt forEach/addAll là một thao tác nguyên tử trên toàn bộ tập dữ liệu. Luồng khác có thể quan sát một phần thay đổi tổng thể.
+Do not treat `putAll`, `clear`, `equals`, `toArray`, or a `forEach`/`addAll` pass as an atomic operation over the entire dataset. Other threads can observe partial overall changes.
 
-Đặc biệt, một lần size không phải sự dành chỗ. Chuỗi `if (size() < limit) add(...)` không bảo đảm giới hạn dung lượng khi nhiều luồng cùng chạy. Số lượng có thể đổi ngay sau lần quan sát; cũng không nên giả định size của mọi lớp/góc nhìn skip list đều là thao tác rẻ với cùng cách cài đặt.
+In particular, a `size` call is not a reservation. The sequence `if (size() < limit) add(...)` does not guarantee a capacity limit when multiple threads run concurrently. The count can change right after the observation; nor should you assume `size` on every skip list class/view is a cheap operation with the same implementation.
 
-## 7. Chương trình hoàn chỉnh với kết quả kiểm chứng được
+## 7. Complete program with verifiable output
 
-Chương trình có hai giai đoạn:
+The program has two phases:
 
-1. Bốn tác vụ tăng ba bộ đếm bằng merge và cùng thêm các id trùng nhau vào set.
-2. Sau khi hoàn tất giai đoạn ghi, bốn tác vụ lấy công việc từ đầu một map đã nạp sẵn 20 khóa.
+1. Four tasks increment three counters using merge and concurrently add duplicate ids to a set.
+2. After the write phase finishes, four tasks take work from the front of a map preloaded with 20 keys.
 
-Chương trình chỉ in kết quả sau khi đã `Future.get()` tất cả tác vụ liên quan. Nó không in thứ tự từng luồng, nên kết quả không phụ thuộc việc bộ lập lịch ưu tiên luồng nào.
+The program prints results only after `Future.get()` completes for all relevant tasks. It does not print per-thread ordering, so the output does not depend on which thread the scheduler prioritizes.
 
-Lưu thành **ConcurrentSkipListDemo.java**:
+Save as **ConcurrentSkipListDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -291,14 +291,14 @@ public class ConcurrentSkipListDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 ConcurrentSkipListDemo.java
 java ConcurrentSkipListDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Counts after join: {0=4000, 1=4000, 2=4000}
@@ -313,72 +313,72 @@ Claimed/unique/remaining: 20/20/0
 Null values rejected
 ```
 
-### 7.1. Vì sao kết quả đếm là 4000?
+### 7.1. Why is the count result 4000?
 
-Có bốn tác vụ, mỗi tác vụ tăng mỗi khóa 1000 lần. Với mỗi khóa, tổng là `4 × 1000 = 4000`.
+There are four tasks, each incrementing each key 1000 times. For each key, the total is `4 × 1000 = 4000`.
 
-Dữ liệu được in và so sánh sau khi mọi writer đã hoàn tất. Nếu in trong lúc ghi, ta không được đòi các giá trị cuối cùng ấy xuất hiện đồng thời trong một lượt duyệt.
+The data is printed and compared after all writers have finished. If printed during writes, you must not require those final values to appear simultaneously in a single traversal.
 
-### 7.2. Vì sao set chỉ có 10 phần tử?
+### 7.2. Why does the set only have 10 elements?
 
-Mỗi tác vụ thêm nhiều lần các id 0 đến 9. Tính duy nhất của set giữ một phần tử cho mỗi id, bất kể có bao nhiêu luồng cùng thêm. Các phần tử được in theo thứ tự khóa tự nhiên.
+Each task repeatedly adds ids 0 through 9. The set's uniqueness retains one element per id, regardless of how many threads add concurrently. Elements are printed in natural key order.
 
-### 7.3. Phép poll kiểm chứng điều gì?
+### 7.3. What does polling verify?
 
-Map pending đã được nạp xong trước khi chạy consumers; không có producer thêm lại khóa. Mỗi lời gọi poll lấy và xóa một ánh xạ. Kiểm tra tổng/duy nhất xác nhận 20 khóa được nhận đủ, không trùng, và map cuối cùng rỗng.
+The pending map was fully populated before running consumers; no producer adds keys back. Each poll call retrieves and removes one mapping. Checking total/unique confirms all 20 keys are claimed completely, without duplicates, and the map ends up empty.
 
-Không có lời hứa một consumer cụ thể nhận khóa nào. Thứ tự hoàn tất công việc ở nhiều luồng cũng không nhất thiết trùng thứ tự khóa được lấy. “Nhận việc không trùng trong ví dụ” khác với “tác động nghiệp vụ được thực hiện đúng một lần bất chấp lỗi hoặc khởi động lại”.
+There is no promise about which specific consumer receives which key. The completion order of work across threads also does not necessarily match the order in which keys were polled. "Non-duplicate work claiming in the example" differs from "business side effects executed exactly once despite failures or restarts".
 
-Nếu có producer thêm sau khi một consumer vừa thấy map rỗng, vòng lặp consumer đó vẫn đã kết thúc. Poll không chờ dữ liệu và không thay thế cơ chế chờ/đóng hàng đợi.
+If a producer adds after a consumer just saw the map empty, that consumer's loop has already ended. Poll does not wait for data and does not replace a waiting/closing queue mechanism.
 
-## 8. Value dùng chung vẫn cần chính sách đồng thời
+## 8. Shared values still need a concurrency policy
 
-Map đồng thời bảo vệ cấu trúc ánh xạ, không tự bảo vệ mọi đối tượng được lưu trong V.
+A concurrent map protects the mapping structure, not automatically every object stored in V.
 
-Ví dụ, `ConcurrentSkipListMap<Integer, ArrayList<String>>` không làm `ArrayList.add` trên cùng danh sách trở nên an toàn giữa nhiều luồng. Có thể chọn:
+For example, `ConcurrentSkipListMap<Integer, ArrayList<String>>` does not make `ArrayList.add` on the same list safe across multiple threads. You can choose:
 
-- Value bất biến, cập nhật bằng cách tạo giá trị mới.
-- Một kiểu value có hợp đồng đồng thời thích hợp.
-- Cơ chế đồng bộ bao quanh các thao tác của value.
-- Một luồng sở hữu value và các luồng khác gửi yêu cầu.
+- Immutable values, updated by creating a new value.
+- A value type with an appropriate concurrency contract.
+- A synchronization mechanism wrapping operations on the value.
+- One thread owning the value while other threads send requests.
 
-ConcurrentMap cung cấp quan hệ công bố dữ liệu giữa thao tác đưa đối tượng vào map và thao tác truy cập/xóa tương ứng ở luồng khác. Điều đó không tự đồng bộ mọi sửa đổi mutable xảy ra sau khi công bố.
+ConcurrentMap provides a data publication relationship between placing an object into the map and the corresponding access/removal in another thread. That does not automatically synchronize every mutable modification occurring after publication.
 
-Trong ví dụ, Integer và String là bất biến, còn các danh sách local chỉ do từng tác vụ sử dụng trước khi trả về. HashSet tổng hợp chỉ được luồng main sửa sau khi nhận kết quả từ Future; nó không bị các consumer đồng thời ghi.
+In the example, Integer and String are immutable, and the local lists are used only by each task before returning. The aggregated HashSet is modified only by the main thread after receiving results from Future; it is not written concurrently by consumers.
 
-## 9. Chọn lớp theo yêu cầu thực tế
+## 9. Choosing classes by real-world requirements
 
-Dùng ConcurrentSkipListMap khi cần nhiều luồng truy cập cùng một chỉ mục khóa có thứ tự: cấu hình theo mốc, dữ liệu theo thời điểm, hoặc tìm ứng viên trong khoảng.
+Use ConcurrentSkipListMap when multiple threads need to access the same ordered key index: milestone-based configuration, timestamped data, or finding candidates in a range.
 
-Dùng ConcurrentSkipListSet khi chỉ cần các mốc/phần tử duy nhất mà không có V đi kèm.
+Use ConcurrentSkipListSet when only unique milestones/elements are needed without an accompanying V.
 
-Nếu chỉ cần tra đúng khóa và không có truy vấn thứ tự, cân nhắc ConcurrentHashMap. Nếu cần đợi đến khi có công việc, phải chọn cơ chế hàng đợi/chờ phù hợp. Nếu cần một bất biến nguyên tử trên nhiều khóa, không có lớp nào ở đây tự cung cấp giao dịch đa khóa chỉ nhờ việc đổi tên cấu trúc.
+If you only need exact-key lookups without ordering queries, consider ConcurrentHashMap. If you need to wait until work arrives, you must choose an appropriate queue/waiting mechanism. If you need an atomic invariant across multiple keys, no class here automatically provides multi-key transactions just by renaming the structure.
 
-Các cấu trúc có thứ tự cũng phải trả giá cho so sánh, liên kết chỉ mục và cập nhật đồng thời. Không khẳng định chúng nhanh hơn mọi map hoặc mọi cách dùng khóa ngoài trong mọi tải công việc.
+Ordered structures also pay a cost for comparisons, index links, and concurrent updates. Do not claim they are faster than every map or every external-locking approach across all workloads.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hậu quả hoặc cách sửa |
+| Mistake | Consequence or fix |
 | --- | --- |
-| Contains rồi put để tạo duy nhất | Dùng putIfAbsent |
-| Get rồi put để tăng bộ đếm | Dùng phép cập nhật phù hợp như merge với hàm không có tác dụng phụ |
-| Cho rằng Concurrent nghĩa là mọi chuỗi đều nguyên tử | Xác định phạm vi một khóa và bất biến nhiều khóa |
-| Mong iterator là snapshot | Hiểu tính nhất quán yếu |
-| Dùng Entry.setValue của map này | Cập nhật qua API map |
-| Đưa ArrayList làm value rồi ghi từ nhiều luồng | Bảo vệ riêng value hoặc dùng kiểu phù hợp |
-| Dùng size để giữ giới hạn dung lượng | Điều kiện kiểm tra và thêm chưa kết hợp nguyên tử |
-| Cho key/value null như TreeMap | Hai lớp skip list này cấm null |
-| Trông chờ thứ tự hoàn tất tác vụ bằng thứ tự khóa | Phân biệt thứ tự chọn và lịch chạy |
-| Dùng poll như lời gọi chờ công việc | Poll trả ngay khi không có dữ liệu |
-| Đặt tác động cần đúng một lần trong hàm compute/merge | Hàm tính có thể được gọi lại |
+| Contains then put to create uniquely | Use putIfAbsent |
+| Get then put to increment a counter | Use an appropriate update operation such as merge with a side-effect-free function |
+| Assuming Concurrent means every sequence is atomic | Distinguish single-key scope from multi-key invariants |
+| Expecting iterator to be a snapshot | Understand weak consistency |
+| Using Entry.setValue of this map | Update via map API |
+| Using ArrayList as a value and writing from multiple threads | Protect the value separately or use an appropriate type |
+| Using size to enforce a capacity limit | Check and addition are not combined atomically |
+| Allowing null keys/values like TreeMap | These two skip list classes forbid null |
+| Expecting task completion order to match key order | Distinguish selection order from execution schedule |
+| Using poll like a blocking wait-for-work call | Poll returns immediately when there is no data |
+| Putting an effect that must run once inside compute/merge function | The compute function may be invoked more than once |
 
-## 11. Thực hành
+## 11. Practice
 
-1. Đổi số writer thành 6 và số vòng thành 200. Mỗi khóa phải có tổng 1200 sau khi đã chờ mọi writer; sửa cả kiểm tra expected và số thread khi cần.
-2. Cố ý thay merge bằng get rồi put trong một bản thử riêng. Giải thích vì sao kết quả không còn được bảo đảm dù có lần chạy vẫn đúng; không dùng “chưa tái hiện” làm bằng chứng an toàn.
-3. Hai luồng cùng gọi `putIfAbsent` cho một khóa chưa có. Sau khi chờ xong, phải chỉ có một ánh xạ; phân biệt kết quả trả về của lần đặt thành công với lần thấy dữ liệu đã có.
-4. Tạo góc nhìn `subMap(10, true, 20, false)`, cập nhật khóa 15 và xác minh map gốc đổi. Thử thêm khóa 20 qua góc nhìn và giải thích giới hạn.
-5. Duyệt trong lúc có writer nhưng chỉ kiểm tra những thuộc tính được hợp đồng cho phép; không đòi một danh sách cố định các thay đổi phải được thấy.
-6. Thay V bằng một kiểu mutable và chỉ ra phần nào map bảo vệ, phần nào vẫn cần thiết kế đồng thời riêng.
+1. Change the number of writers to 6 and rounds to 200. Each key must total 1200 after waiting for all writers; adjust both the expected check and thread count as needed.
+2. Intentionally replace merge with get then put in a separate test version. Explain why the result is no longer guaranteed even if some runs still pass; do not use "not reproduced yet" as proof of safety.
+3. Have two threads simultaneously call `putIfAbsent` for an absent key. After waiting, there must be only one mapping; distinguish the return value of the successful insert from the one that saw existing data.
+4. Create a `subMap(10, true, 20, false)` view, update key 15, and verify the original map changes. Try adding key 20 through the view and explain the bound restriction.
+5. Traverse while writers are active but check only properties allowed by the contract; do not require a fixed list of changes to be seen.
+6. Replace V with a mutable type and identify what the map protects and what still requires a separate concurrency design.
 
-Hãy chọn skip list đồng thời khi cần giữ thứ tự dưới truy cập nhiều luồng, rồi dùng đúng thao tác kết hợp cho từng ý định. Thứ tự dữ liệu, tính nguyên tử của thao tác và tính nhất quán của một lượt quan sát là ba vấn đề liên quan nhưng không thể thay thế cho nhau.
+Choose concurrent skip lists when ordering must be maintained under multi-threaded access, then use the right combined operation for each intent. Data ordering, operation atomicity, and consistency of an observation pass are three related concerns that cannot substitute for one another.

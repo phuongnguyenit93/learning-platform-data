@@ -1,75 +1,75 @@
-# Kiểm tra constructor và mô hình dữ liệu bất biến
+# Testing Constructors and Immutable Data Models
 
-> Bài thực hành tích hợp, cập nhật ngày 29-11-2026. Ví dụ dùng record, pattern matching với `instanceof` và các API Java SE đã ổn định; có thể biên dịch bằng JDK 27 với `--release 17`. Không cần preview hoặc incubator feature.
+> Integrated exercise, updated 29-11-2026. Examples use records, pattern matching for `instanceof`, and stable Java SE APIs; they can be compiled on JDK 27 with `--release 17`. No preview or incubator features are required.
 
-Mục tiêu là xây dựng một mô hình đơn hàng không thể bị thay đổi ngoài ý muốn sau khi khởi tạo. Bài tập sử dụng constructor để bảo vệ invariant, record cho value object, defensive copy cho dữ liệu mutable, và `equals()`/`hashCode()` theo giá trị. Cuối bài có chương trình tự kiểm tra các trường hợp hợp lệ, không hợp lệ và những nỗ lực sửa dữ liệu sau khi object được tạo.
+The goal is to build an order model that cannot be mutated accidentally after construction. The exercise uses constructors to enforce invariants, records for value objects, defensive copies for mutable data, and value-based `equals()`/`hashCode()`. At the end, a self-checking program verifies valid cases, invalid inputs, and attempts to mutate data after object creation.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Chọn giữa record và class có constructor để biểu diễn domain object.
-- Kiểm tra dữ liệu ngay trong constructor trước khi object được sử dụng.
-- Phân biệt immutable reference, shallow immutability và deep immutability.
-- Sao chép dữ liệu mutable khi nhận vào và khi trả ra.
-- Hiểu vì sao `List.copyOf()` không tự làm các phần tử bên trong trở thành immutable.
-- Cài đặt `equals()` và `hashCode()` đúng với field mảng trong record.
-- Viết test cho constructor lỗi, mutation attempt và collection semantics.
+- Choose between a record and a class with constructors to represent domain objects.
+- Validate data inside constructors before an object can be used.
+- Distinguish immutable references, shallow immutability, and deep immutability.
+- Defensively copy mutable data both on input and on output.
+- Explain why `List.copyOf()` does not automatically make its elements immutable.
+- Implement `equals()` and `hashCode()` properly when a record has an array field.
+- Write tests for invalid construction, mutation attempts, and collection semantics.
 
-## 2. Bài toán: một đơn hàng phải giữ nguyên sau khi tạo
+## 2. Problem Statement: An Order Must Remain Unchanged After Creation
 
-Hệ thống cần lưu một đơn hàng gồm:
+The system needs to store an order with:
 
-| Thuộc tính | Kiểu | Invariant |
+| Attribute | Type | Invariant |
 | --- | --- | --- |
-| `id` | `String` | Không null, không rỗng hoặc chỉ chứa khoảng trắng |
-| `lines` | `List<OrderLine>` | Không null, không rỗng, không chứa null |
-| `createdAt` | `Date` | Không null; giá trị thời gian không được thay đổi từ bên ngoài |
-| `checksum` | `byte[]` | Không null, đúng 32 byte; nội dung không được thay đổi từ bên ngoài |
+| `id` | `String` | Non-null, not empty or whitespace-only |
+| `lines` | `List<OrderLine>` | Non-null, non-empty, contains no nulls |
+| `createdAt` | `Date` | Non-null; timestamp value must not be mutable from outside |
+| `checksum` | `byte[]` | Non-null, exactly 32 bytes; contents must not be mutable from outside |
 
-Mỗi `OrderLine` có `sku`, `quantity` và `unitPriceUsd`:
+Each `OrderLine` has `sku`, `quantity`, and `unitPriceUsd`:
 
-- SKU phải có nội dung.
-- Số lượng phải lớn hơn 0.
-- Đơn giá USD không âm và có tối đa hai chữ số thập phân.
+- SKU must contain non-blank text.
+- Quantity must be greater than 0.
+- Unit price in USD must be non-negative and have at most two decimal places.
 
-Giả sử `OrderLine` là value object bất biến. `String` và `BigDecimal` đều immutable; các component của record không được phép tham chiếu tới object mutable có thể bị thay đổi từ ngoài.
+Assume `OrderLine` is an immutable value object. `String` and `BigDecimal` are immutable; record components must not reference mutable objects that can be modified externally.
 
-## 3. Phân tích thiết kế trước khi viết code
+## 3. Design Analysis Before Writing Code
 
-### Chọn record cho value object
+### Choosing Records for Value Objects
 
-Record phù hợp với kiểu dữ liệu chủ yếu mang giá trị, có tập component cố định và không cần thay đổi state sau khi tạo. Record tự cung cấp accessor, `equals()`, `hashCode()` và `toString()` dựa trên component.
+Records fit data types that primarily carry values, have a fixed set of components, and do not need state changes after creation. A record automatically provides accessors, `equals()`, `hashCode()`, and `toString()` based on its components.
 
-Record không tự động làm object graph bất biến. Component của record là field `final`, nhưng nếu component tham chiếu tới `Date`, array hoặc collection mutable thì nội dung vẫn có thể bị thay đổi. Record cũng không tự sao chép các đối tượng đầu vào.
+A record does not automatically make an object graph immutable. Record components are `final` fields, yet if a component references a `Date`, array, or mutable collection, its contents can still be modified. Nor does a record automatically copy incoming objects.
 
-### Chọn constructor để bảo vệ invariant
+### Choosing Constructors to Protect Invariants
 
-Compact canonical constructor của record cho phép kiểm tra và chuẩn hóa tham số trước khi các component được gán. Nếu kiểm tra thất bại, constructor ném exception và object không được tạo thành công.
+A record's compact canonical constructor lets you validate and normalize parameters before the components are assigned. If validation fails, the constructor throws an exception and the object is never created.
 
-Quy tắc thực hiện:
+Implementation rules:
 
-1. Kiểm tra null và dữ liệu bắt buộc.
-2. Kiểm tra invariant nghiệp vụ.
-3. Chuẩn hóa giá trị nếu domain có quy tắc chuẩn hóa rõ ràng.
-4. Sao chép các giá trị mutable vào vùng lưu trữ riêng.
-5. Không để `this` thoát ra ngoài trước khi constructor hoàn tất.
+1. Check for null and required data.
+2. Enforce business invariants.
+3. Normalize values if the domain defines explicit normalization rules.
+4. Copy mutable values into private internal storage.
+5. Do not let `this` escape before the constructor completes.
 
-### Defensive copy ở cả hai chiều
+### Defensive Copies in Both Directions
 
-Với dữ liệu mutable, chỉ sao chép khi nhận vào là chưa đủ. Nếu accessor trả về tham chiếu nội bộ, caller vẫn có thể sửa state của object.
+For mutable data, copying on input alone is not enough. If an accessor returns an internal reference, callers can still mutate the object's state.
 
-| Dữ liệu | Khi nhận vào | Khi trả ra |
+| Data | On input | On output |
 | --- | --- | --- |
-| `List<OrderLine>` | `List.copyOf(input)` | Có thể trả trực tiếp vì list không sửa được và phần tử immutable |
-| `Date` | `new Date(input.getTime())` | Trả một `new Date(...)` khác |
-| `byte[]` | `input.clone()` | Trả `checksum.clone()` |
+| `List<OrderLine>` | `List.copyOf(input)` | Can be returned directly because the list is unmodifiable and elements are immutable |
+| `Date` | `new Date(input.getTime())` | Return a new `new Date(...)` copy |
+| `byte[]` | `input.clone()` | Return `checksum.clone()` |
 
-Đối với list, `List.copyOf()` tạo một snapshot không sửa được của cấu trúc collection đầu vào; API không cam kết luôn tạo một instance list mới nếu input vốn đã không sửa được. Nó chỉ là shallow copy: các phần tử bên trong vẫn là cùng object. Vì `OrderLine` được thiết kế immutable nên trong bài tập này việc sao chép nông là đủ để tạo một object graph không bị sửa từ bên ngoài.
+For lists, `List.copyOf()` creates an unmodifiable structural snapshot of the input collection; the API does not guarantee creating a new list instance if the input is already unmodifiable. It is only a shallow copy: the elements inside remain the same objects. Because `OrderLine` is designed to be immutable, shallow copying is sufficient in this exercise to make the object graph externally unmodifiable.
 
-## 4. Ví dụ đối chứng: shallow copy chưa phải deep immutability
+## 4. Control Example: Shallow Copy Is Not Deep Immutability
 
-Đoạn code sau cố ý tạo một snapshot có list không sửa được nhưng phần tử vẫn mutable:
+The following snippet intentionally creates a snapshot with an unmodifiable list whose elements remain mutable:
 
 ```java
 import java.util.List;
@@ -107,24 +107,24 @@ public class ShallowCopyDemo {
 }
 ```
 
-`List.copyOf()` ngăn caller thêm hoặc xóa phần tử thông qua list đã trả về, nhưng không ngăn caller sửa `MutableLabel`. Snapshot vẫn quan sát được giá trị mới. Đây là shallow immutability.
+`List.copyOf()` prevents callers from adding or removing elements via the returned list, but it does not prevent callers from mutating `MutableLabel`. The snapshot still observes the new value. This is shallow immutability.
 
-Để có deep immutability, cần bảo đảm các object con cũng immutable, hoặc sao chép sâu từng phần tử vào một biểu diễn immutable. Sao chép sâu không phải lúc nào cũng đơn giản: cần quyết định cách xử lý object graph có chu kỳ, shared reference, subclass và identity. Trong domain model, dùng value object immutable làm phần tử thường là giải pháp rõ ràng hơn.
+To achieve deep immutability, child objects must also be immutable, or each element must be deep-copied into an immutable representation. Deep copying is not always trivial: you must decide how to handle cyclic object graphs, shared references, subclasses, and object identity. In domain models, using immutable value objects as elements is usually the clearer solution.
 
-## 5. Yêu cầu triển khai
+## 5. Implementation Requirements
 
-Tạo một file `ImmutableOrderExercise.java` với một public class cùng tên. Bên trong file:
+Create a file `ImmutableOrderExercise.java` with a public class of the same name. Inside the file:
 
-1. Tạo record `OrderLine` và kiểm tra SKU, quantity, đơn giá.
-2. Tạo record `PurchaseOrder` với bốn component đã nêu.
-3. Trong constructor của `PurchaseOrder`, dùng `List.copyOf`, copy `Date` và clone `byte[]`.
-4. Override accessor của `Date` và `byte[]` để trả defensive copy.
-5. Override `equals()` và `hashCode()` để so sánh nội dung array, không so sánh identity của array.
-6. Viết các hàm test đơn giản không phụ thuộc JUnit để có thể chạy file độc lập.
-7. Chứng minh mutation từ input và từ accessor không làm thay đổi object.
-8. Chứng minh hai object có cùng giá trị có thể dùng đúng trong `HashSet`.
+1. Create record `OrderLine` and validate SKU, quantity, and unit price.
+2. Create record `PurchaseOrder` with the four specified components.
+3. In `PurchaseOrder`'s constructor, use `List.copyOf`, copy `Date`, and clone `byte[]`.
+4. Override the `Date` and `byte[]` accessors to return defensive copies.
+5. Override `equals()` and `hashCode()` to compare array contents rather than array identity.
+6. Write simple test helpers without JUnit so the file runs standalone.
+7. Prove that mutations to input arguments and returned accessor values do not alter the object.
+8. Prove that two objects with equal values behave properly in a `HashSet`.
 
-### Mã tham khảo hoàn chỉnh
+### Complete Reference Code
 
 ```java
 import java.math.BigDecimal;
@@ -139,13 +139,13 @@ import java.util.Set;
 
 public class ImmutableOrderExercise {
 
-    // Bài tập giả định đơn giá được biểu diễn bằng USD.
+    // This exercise assumes unit prices are expressed in USD.
     public record OrderLine(String sku, int quantity, BigDecimal unitPriceUsd) {
         OrderLine {
             sku = requireText(sku, "sku");
 
             if (quantity <= 0) {
-                throw new IllegalArgumentException("quantity phải lớn hơn 0");
+                throw new IllegalArgumentException("quantity must be greater than 0");
             }
 
             Objects.requireNonNull(unitPriceUsd, "unitPriceUsd");
@@ -153,11 +153,11 @@ public class ImmutableOrderExercise {
                 unitPriceUsd = unitPriceUsd.setScale(2, RoundingMode.UNNECESSARY);
             } catch (ArithmeticException ex) {
                 throw new IllegalArgumentException(
-                        "unitPriceUsd chỉ được có tối đa hai chữ số thập phân", ex);
+                        "unitPriceUsd may have at most two decimal places", ex);
             }
 
             if (unitPriceUsd.signum() < 0) {
-                throw new IllegalArgumentException("unitPriceUsd không được âm");
+                throw new IllegalArgumentException("unitPriceUsd must not be negative");
             }
         }
     }
@@ -174,7 +174,7 @@ public class ImmutableOrderExercise {
             Objects.requireNonNull(lines, "lines");
             lines = List.copyOf(lines);
             if (lines.isEmpty()) {
-                throw new IllegalArgumentException("lines không được rỗng");
+                throw new IllegalArgumentException("lines must not be empty");
             }
 
             Objects.requireNonNull(createdAt, "createdAt");
@@ -183,23 +183,23 @@ public class ImmutableOrderExercise {
             Objects.requireNonNull(checksum, "checksum");
             checksum = checksum.clone();
             if (checksum.length != 32) {
-                throw new IllegalArgumentException("checksum phải có đúng 32 byte");
+                throw new IllegalArgumentException("checksum must be exactly 32 bytes");
             }
         }
 
-        // Date mutable: không để lộ tham chiếu nội bộ.
+        // Mutable Date: do not expose the internal reference.
         @Override
         public Date createdAt() {
             return new Date(createdAt.getTime());
         }
 
-        // Array mutable: mỗi lần truy cập trả một bản sao.
+        // Mutable array: return a copy on every access.
         @Override
         public byte[] checksum() {
             return checksum.clone();
         }
 
-        // Record mặc định so sánh array theo identity; cần so sánh theo nội dung.
+        // Default record compares arrays by identity; compare by contents instead.
         @Override
         public boolean equals(Object other) {
             if (this == other) {
@@ -220,7 +220,7 @@ public class ImmutableOrderExercise {
             return 31 * result + Arrays.hashCode(checksum);
         }
 
-        // Không in byte checksum ra log hoặc chuỗi hiển thị.
+        // Do not print checksum bytes to logs or string representations.
         @Override
         public String toString() {
             return "PurchaseOrder[id=" + id
@@ -230,7 +230,7 @@ public class ImmutableOrderExercise {
         }
     }
 
-    // Ví dụ cố ý mutable để chứng minh List.copyOf chỉ là shallow copy.
+    // Intentionally mutable example to demonstrate List.copyOf is only a shallow copy.
     private static final class MutableLabel {
         private String value;
 
@@ -256,7 +256,7 @@ public class ImmutableOrderExercise {
     private static String requireText(String value, String name) {
         Objects.requireNonNull(value, name);
         if (value.isBlank()) {
-            throw new IllegalArgumentException(name + " không được rỗng");
+            throw new IllegalArgumentException(name + " must not be blank");
         }
         return value;
     }
@@ -305,37 +305,37 @@ public class ImmutableOrderExercise {
         PurchaseOrder order = new PurchaseOrder(
                 "PO-1001", inputLines, inputDate, inputChecksum);
 
-        // Thay đổi các input sau constructor không làm đổi order.
+        // Mutating inputs after construction does not change the order.
         inputLines.clear();
         inputDate.setTime(0L);
         inputChecksum[0] = 0;
 
         check(order.lines().size() == 1,
-                "constructor tách cấu trúc list khỏi input");
+                "constructor decouples list structure from input");
         check(order.createdAt().getTime() == 1_700_000_000_000L,
-                "constructor copy Date đầu vào");
+                "constructor copies input Date");
         check(order.checksum()[0] == 42,
-                "constructor clone byte array đầu vào");
+                "constructor clones input byte array");
 
         expectThrows(UnsupportedOperationException.class,
                 () -> order.lines().add(line),
-                "lines không cho phép thêm phần tử");
+                "lines does not allow adding elements");
 
         Date exposedDate = order.createdAt();
         exposedDate.setTime(0L);
         check(order.createdAt().getTime() == 1_700_000_000_000L,
-                "accessor Date trả defensive copy");
+                "Date accessor returns defensive copy");
 
         byte[] exposedChecksum = order.checksum();
         exposedChecksum[0] = 0;
         check(order.checksum()[0] == 42,
-                "accessor checksum trả defensive copy");
+                "checksum accessor returns defensive copy");
 
         MutableLabel mutableLabel = new MutableLabel("draft");
         ShallowSnapshot snapshot = new ShallowSnapshot(List.of(mutableLabel));
         mutableLabel.rename("changed");
         check(snapshot.labels().get(0).value().equals("changed"),
-                "List.copyOf không làm phần tử mutable trở thành immutable");
+                "List.copyOf does not make mutable elements immutable");
 
         PurchaseOrder equalOrder = new PurchaseOrder(
                 "PO-1001",
@@ -345,39 +345,39 @@ public class ImmutableOrderExercise {
                 checksumWithFirstByte(42));
 
         check(order.equals(equalOrder),
-                "hai order có cùng giá trị được xem là bằng nhau");
+                "two orders with identical values are considered equal");
         check(order.hashCode() == equalOrder.hashCode(),
-                "hai order bằng nhau có cùng hashCode");
+                "two equal orders have the same hashCode");
 
         Set<PurchaseOrder> orders = new HashSet<>();
         orders.add(order);
         check(orders.contains(equalOrder),
-                "HashSet tìm được order tương đương theo giá trị");
+                "HashSet finds value-equivalent order");
 
         expectThrows(IllegalArgumentException.class,
                 () -> new PurchaseOrder(" ", List.of(line),
                         new Date(), checksumWithFirstByte(1)),
-                "từ chối order id rỗng");
+                "rejects blank order id");
         expectThrows(IllegalArgumentException.class,
                 () -> new PurchaseOrder("PO-2", List.of(),
                         new Date(), checksumWithFirstByte(1)),
-                "từ chối order không có line");
+                "rejects order with no lines");
         expectThrows(IllegalArgumentException.class,
                 () -> new OrderLine(" ", 1, new BigDecimal("1.00")),
-                "từ chối SKU rỗng");
+                "rejects blank SKU");
         expectThrows(IllegalArgumentException.class,
                 () -> new OrderLine("SKU-2", 0, new BigDecimal("1.00")),
-                "từ chối quantity không dương");
+                "rejects non-positive quantity");
         expectThrows(IllegalArgumentException.class,
                 () -> new OrderLine("SKU-2", 1, new BigDecimal("-1.00")),
-                "từ chối đơn giá âm");
+                "rejects negative unit price");
         expectThrows(IllegalArgumentException.class,
                 () -> new OrderLine("SKU-2", 1, new BigDecimal("1.234")),
-                "từ chối đơn giá vượt độ chính xác hai chữ số");
+                "rejects unit price exceeding two decimal places");
         expectThrows(IllegalArgumentException.class,
                 () -> new PurchaseOrder("PO-3", List.of(line),
                         new Date(), new byte[16]),
-                "từ chối checksum không đủ 32 byte");
+                "rejects checksum not equal to 32 bytes");
 
         System.out.println("All checks passed.");
     }
@@ -388,9 +388,9 @@ public class ImmutableOrderExercise {
 }
 ```
 
-## 6. Chạy bài thực hành
+## 6. Running the Exercise
 
-Lưu code trên thành `ImmutableOrderExercise.java`. Mở terminal tại thư mục chứa file và dùng JDK 27:
+Save the code above as `ImmutableOrderExercise.java`. Open a terminal in the file's directory and use JDK 27:
 
 ```powershell
 New-Item -ItemType Directory -Force out | Out-Null
@@ -398,57 +398,57 @@ javac --release 17 -encoding UTF-8 -d out ImmutableOrderExercise.java
 java -cp out ImmutableOrderExercise
 ```
 
-`--release 17` xác nhận bài tập chỉ dùng các tính năng đã ổn định trong Java 17 trở xuống, đồng thời có thể chạy trên JDK 27. Không cần `--enable-preview`.
+`--release 17` confirms the exercise only uses features stabilized in Java 17 or earlier, while running on JDK 27. No `--enable-preview` flag is needed.
 
-### Kết quả mong đợi
+### Expected Output
 
-Chương trình in các dòng `PASS` cho từng phép kiểm tra, kết thúc bằng:
+The program prints `PASS` lines for each check, ending with:
 
 ```text
 All checks passed.
 ```
 
-Nếu một invariant bị bỏ qua, defensive copy thiếu hoặc `equals()`/`hashCode()` sai, ít nhất một kiểm tra sẽ ném `AssertionError` và chương trình kết thúc với lỗi.
+If an invariant is skipped, a defensive copy is missing, or `equals()`/`hashCode()` is wrong, at least one check throws an `AssertionError` and the program exits with an error.
 
-## 7. Câu hỏi phân tích sau khi chạy
+## 7. Post-Run Analysis Questions
 
-1. Nếu bỏ `List.copyOf(lines)` và chỉ lưu tham chiếu `lines`, test nào sẽ thất bại sau khi gọi `inputLines.clear()`? Vì sao?
-2. Nếu chỉ clone `checksum` trong constructor nhưng accessor trả mảng nội bộ, test nào sẽ phát hiện lỗi?
-3. Vì sao `Date` cần copy cả lúc nhận vào lẫn lúc trả ra, trong khi `String` không cần?
-4. Vì sao `List.copyOf()` không đủ nếu `OrderLine` chứa một `Date` mutable và trả trực tiếp Date đó?
-5. Record tự sinh `equals()` và `hashCode()`. Vì sao `PurchaseOrder` vẫn phải override hai method này khi có component `byte[]`?
-6. Vì sao hai `BigDecimal` có giá trị số học bằng nhau nhưng scale khác nhau có thể không bằng nhau theo `equals()`? Việc chuẩn hóa scale trong constructor giải quyết vấn đề nào?
-7. Nếu domain cần giữ thứ tự dòng hàng, vì sao không nên thay `List` bằng `Set` chỉ để loại trùng?
-8. Nếu object có vòng tham chiếu hoặc nhiều field cùng trỏ đến một object mutable, deep copy cần bảo toàn identity như thế nào?
+1. If you remove `List.copyOf(lines)` and store only the `lines` reference, which test fails after calling `inputLines.clear()`? Why?
+2. If you clone `checksum` in the constructor but return the internal array from the accessor, which test catches the bug?
+3. Why does `Date` require copying both on input and on output, whereas `String` does not?
+4. Why is `List.copyOf()` insufficient if `OrderLine` contains a mutable `Date` and returns that `Date` directly?
+5. Records auto-generate `equals()` and `hashCode()`. Why must `PurchaseOrder` still override both methods when it has a `byte[]` component?
+6. Why might two `BigDecimal` values with equal numeric values but different scales fail `equals()`? What problem does scale normalization in the constructor solve?
+7. If the domain must preserve line-item order, why shouldn't you replace `List` with `Set` solely to eliminate duplicates?
+8. If an object graph contains cyclic references or multiple fields pointing to the same mutable object, how must a deep copy preserve identity?
 
-## 8. Bài mở rộng
+## 8. Extensions
 
-Sau khi bài cơ bản chạy thành công, hãy tự mở rộng:
+Once the basic exercise passes, extend it on your own:
 
-- Thêm `customerId` và kiểm tra format theo quy tắc domain.
-- Thêm `status` dưới dạng enum và quy định chuyển trạng thái hợp lệ bằng một method tạo object mới.
-- Tạo method `withStatus(newStatus)` trả về `PurchaseOrder` mới, không sửa object cũ.
-- Thêm `totalAmount()` bằng `BigDecimal` và kiểm tra tổng không âm.
-- Viết test xác nhận hai order khác nhau ở một component bất kỳ không bằng nhau.
-- Thử thay `Date` bằng `Instant` để loại bỏ mutable date object nếu domain chỉ cần lưu thời điểm tuyệt đối.
-- Thử thay `byte[] checksum` bằng một value type immutable chuyên biệt; so sánh độ đơn giản của API và chi phí sao chép.
+- Add `customerId` and validate its format according to domain rules.
+- Add `status` as an enum and define valid state transitions via a method returning a new object.
+- Add a `withStatus(newStatus)` method returning a new `PurchaseOrder` without mutating the old one.
+- Add `totalAmount()` returning `BigDecimal` and verify the total is non-negative.
+- Write tests verifying that two orders differing in any single component are not equal.
+- Try replacing `Date` with `Instant` to eliminate the mutable date object if the domain only needs an absolute point in time.
+- Try replacing `byte[] checksum` with a dedicated immutable value type; compare API simplicity and copy cost.
 
-Không cần deep-copy mọi object một cách máy móc. Hãy phân tích object graph: immutable value có thể chia sẻ an toàn; mutable input phải được copy hoặc chuyển đổi; collection cần bảo vệ cấu trúc; phần tử mutable cần được làm immutable hoặc copy sâu theo hợp đồng domain.
+You do not need to deep-copy every object mechanically. Analyze the object graph: immutable values can be shared safely; mutable inputs must be copied or converted; collections need structural protection; mutable elements must be made immutable or deep-copied per the domain contract.
 
-## 9. Tiêu chí hoàn thành
+## 9. Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Constructor bảo vệ invariant | Các test invalid construction đều ném đúng exception |
-| List không bị thay đổi từ ngoài | Sửa list đầu vào không ảnh hưởng order; accessor không cho sửa cấu trúc |
-| Mutable input được copy | Thay `Date`/`byte[]` đầu vào không đổi state |
-| Accessor không làm lộ state | Sửa `Date`/`byte[]` trả về không đổi state |
-| Deep immutability được hiểu đúng | Có test đối chứng cho shallow snapshot với phần tử mutable |
-| Equality theo giá trị | Object tương đương có `equals()` true và `hashCode()` bằng nhau |
-| Collection contract đúng | `HashSet` tìm được object tương đương |
-| Mã chạy được trên JDK mục tiêu | `javac --release 17` và `java` hoàn tất với `All checks passed.` |
+| Constructor protects invariants | All invalid construction tests throw the expected exceptions |
+| List cannot be mutated externally | Modifying the input list does not affect the order; accessor prevents structural edits |
+| Mutable inputs are copied | Modifying input `Date`/`byte[]` does not alter state |
+| Accessors do not leak state | Modifying returned `Date`/`byte[]` does not alter state |
+| Deep immutability is understood | Control test exists for shallow snapshot with mutable elements |
+| Value-based equality | Equivalent objects have `equals()` return true and identical `hashCode()` |
+| Correct collection contract | `HashSet` locates value-equivalent objects |
+| Code runs on target JDK | `javac --release 17` and `java` complete with `All checks passed.` |
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 — Record Classes](https://docs.oracle.com/en/java/javase/27/language/records.html)
 - [Java SE 27 — `Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html)

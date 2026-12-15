@@ -1,31 +1,31 @@
-# Xây dựng bộ phân loại dữ liệu số bằng primitive pattern
+# Building a numeric data classifier with primitive patterns
 
-> **Chương:** Pattern với kiểu nguyên thủy — **JAVA_VERSION_JAVA24**. Bài thực hành xây dựng bộ phân loại số dựa trên khả năng chuyển đổi chính xác của giá trị sang `byte`, `short`, `int` và `long`, kết hợp `instanceof`, `switch` và điều kiện `when`. Đây là một trường hợp cụ thể để đánh giá tính năng ngôn ngữ khi nâng cấp JDK, bên cạnh các chủ đề khác của Java 24 như Stream Gatherers, Class-File API, virtual threads, AOT và mật mã hậu lượng tử.
+> **Chapter:** Primitive Patterns — **JAVA_VERSION_JAVA24**. This hands-on lesson builds a numeric classifier based on whether a value converts exactly to `byte`, `short`, `int`, and `long`, combining `instanceof`, `switch`, and `when` conditions. It serves as a concrete case for evaluating language features when upgrading JDKs, alongside other Java 24 topics such as Stream Gatherers, the Class-File API, virtual threads, AOT, and post-quantum cryptography.
 
-**Lưu ý trạng thái đến tháng 11/2026:** Primitive types in patterns, `instanceof`, and `switch` vẫn là **tính năng preview**, kể cả ở Java 27. Nó không trở thành tính năng chuẩn ở Java 25 giống một số tính năng khác của Java 24. Bài dùng ví dụ tương thích về ý tưởng với các vòng preview, chỉ ra cờ chạy của từng phiên bản và cung cấp một lựa chọn bằng cú pháp Java ổn định cho hệ thống không bật preview.
+**Status note as of November 2026:** Primitive types in patterns, `instanceof`, and `switch` remains a **preview feature**, even in Java 27. It did not become a standard feature in Java 25 like some other Java 24 features. This lesson uses examples conceptually compatible across preview rounds, lists the run flags for each version, and provides a stable Java syntax alternative for systems without preview enabled.
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Goal and real-world scenario
 
-Giả sử bạn nhận dữ liệu đo lường, kết quả tính toán hoặc giá trị đã parse từ tệp. Bạn cần trả lời hai câu hỏi khác nhau:
+Suppose you receive telemetry measurements, calculation results, or values parsed from files. You need to answer two distinct questions:
 
-1. **Giá trị nguyên có thể được lưu không mất dữ liệu bằng kiểu nguyên nhỏ nhất nào?** Ví dụ `127` vừa `byte` nhưng `128` cần ít nhất `short`; `2_147_483_648L` cần `long`.
-2. **Giá trị dấu phẩy động có phải số nguyên biểu diễn chính xác được bằng một kiểu nguyên nào không?** Ví dụ `8.0d` có thể biểu diễn bằng `byte`, còn `8.5d` không phải số nguyên; `NaN` và vô cực cần xử lý riêng.
+1. **What is the smallest integer type that can store an integer value without data loss?** For instance, `127` fits in `byte`, while `128` needs at least `short`; `2_147_483_648L` needs `long`.
+2. **Is a floating-point value an integer exactly representable by some integer type?** For instance, `8.0d` can be represented as `byte`, whereas `8.5d` is not an integer; `NaN` and infinities require separate handling.
 
-Primitive patterns cho phép biểu đạt hai câu hỏi này bằng **kiểm tra chuyển đổi có bảo toàn thông tin**, không cần ép kiểu rồi hy vọng kết quả còn đúng.
+Primitive patterns express both questions as **information-preserving conversion checks**, without casting first and hoping the result remains accurate.
 
-**Kết quả học tập:** Sau bài này, bạn sẽ phân biệt được kiểu lưu trữ của biểu thức với phạm vi giá trị có thể biểu diễn, hiểu kiểm tra `instanceof` có biến pattern, viết `switch` có `when` theo thứ tự đúng, xử lý tình huống đặc biệt của `double`, kiểm thử các ranh giới và lựa chọn giữa code preview và code Java ổn định.
+**Learning outcomes:** After this lesson, you will distinguish an expression's storage type from its representable value range, understand `instanceof` checks with pattern variables, write `switch` with `when` in the right order, handle special `double` cases, test boundaries, and choose between preview code and stable Java code.
 
-## 2. Phân biệt pattern với phép ép kiểu thông thường
+## 2. Distinguishing patterns from ordinary casts
 
-Trong Java truyền thống, bạn có thể viết:
+In traditional Java, you might write:
 
 ~~~java
 long value = 128L;
 byte narrowed = (byte) value;
-System.out.println(narrowed); // -128: mất thông tin
+System.out.println(narrowed); // -128: information lost
 ~~~
 
-Giá trị gốc `128` vượt phạm vi `byte` (`-128` đến `127`). Phép cast `(byte)` vẫn thực hiện nhưng làm mất dữ liệu. Để kiểm tra an toàn trước khi cast, có thể viết:
+The original value `128` exceeds the `byte` range (`-128` to `127`). The `(byte)` cast still executes yet loses data. To check safely before casting, you can write:
 
 ~~~java
 long value = 128L;
@@ -34,120 +34,120 @@ if (value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE) {
     byte narrowed = (byte) value;
     System.out.println(narrowed);
 } else {
-    System.out.println("Không vừa byte");
+    System.out.println("Does not fit in byte");
 }
 ~~~
 
-Với primitive pattern, phép kiểm tra và ràng buộc biến đi cùng nhau:
+With primitive patterns, checking and variable binding happen together:
 
 ~~~java
 long value = 128L;
 
 if (value instanceof byte b) {
-    System.out.println("Vừa byte: " + b);
+    System.out.println("Fits in byte: " + b);
 } else {
-    System.out.println("Không vừa byte");
+    System.out.println("Does not fit in byte");
 }
 ~~~
 
-Đoạn thứ ba **chỉ biên dịch khi bật preview** trên JDK 24–27. `value instanceof byte b` hỏi liệu giá trị `long` có thể chuyển sang `byte` **chính xác** hay không; nếu có, nó tạo biến pattern `b` đã mang giá trị chuyển đổi. Với `128L`, kết quả là false và nhánh `else` chạy.
+The third snippet **compiles only with preview enabled** on JDK 24–27. `value instanceof byte b` asks whether the `long` value can convert to `byte` **exactly**; if so, it declares pattern variable `b` holding the converted value. With `128L`, the test evaluates to false and the `else` branch runs.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `(byte) value` | Ép kiểu; có thể cắt bớt dữ liệu, không tự báo giá trị nằm ngoài phạm vi. |
-| `value instanceof byte` | Kiểm tra có thể chuyển an toàn sang `byte` hay không; không tạo biến `byte`. |
-| `value instanceof byte b` | Kiểm tra và khai báo biến pattern `b` nếu khớp. |
-| `case byte b -> ...` | Trong `switch`, thử pattern `byte b` để chọn nhánh. |
-| `case byte b when b < 0 -> ...` | Chỉ chọn nhánh khi pattern khớp **và** điều kiện guard đúng. |
+| `(byte) value` | Cast; can truncate data, does not report out-of-range values. |
+| `value instanceof byte` | Checks whether safe conversion to `byte` is possible; does not create a `byte` variable. |
+| `value instanceof byte b` | Checks and declares pattern variable `b` if matched. |
+| `case byte b -> ...` | In `switch`, tests pattern `byte b` to select the branch. |
+| `case byte b when b < 0 -> ...` | Selects the branch only when the pattern matches **and** the guard condition holds. |
 
-**Điểm dễ nhầm:** `instanceof byte` trong ví dụ này **không hỏi biến ban đầu được khai báo bằng kiểu `byte`**. Biến vẫn là `long`; câu hỏi là **giá trị cụ thể** của nó có thể biểu diễn chính xác trong `byte` hay không. <u>Khái niệm này gọi là *testing conversion* và *exactness*</u> trong đặc tả Java.
+**Common pitfall:** `instanceof byte` in this example **does not ask whether the original variable was declared as `byte`**. The variable remains `long`; the question is whether its **specific value** can be represented accurately in `byte`. <u>This concept is called *testing conversion* and *exactness*</u> in the Java specification.
 
-## 3. Chuẩn bị môi trường theo đúng phiên bản
+## 3. Preparing the environment for the right version
 
-Kiểm tra cả trình biên dịch và runtime:
+Check both compiler and runtime:
 
 ~~~shell
 java --version
 javac --version
 ~~~
 
-| JDK | JEP và trạng thái | Cách biên dịch mã dùng primitive pattern | Cách chạy class đã biên dịch |
+| JDK | JEP and status | How to compile code using primitive patterns | How to run compiled classes |
 |---|---|---|---|
 | **24** | JEP 488 — **Second Preview** | `javac --enable-preview --release 24 NumericClassifier.java` | `java --enable-preview NumericClassifier` |
 | **25** | JEP 507 — **Third Preview** | `javac --enable-preview --release 25 NumericClassifier.java` | `java --enable-preview NumericClassifier` |
 | **26** | JEP 530 — **Fourth Preview** | `javac --enable-preview --release 26 NumericClassifier.java` | `java --enable-preview NumericClassifier` |
 | **27** | JEP 532 — **Fifth Preview** | `javac --enable-preview --release 27 NumericClassifier.java` | `java --enable-preview NumericClassifier` |
 
-Đây là các mốc đã được Oracle công bố đến thời điểm viết. Java 26 điều chỉnh một số quy tắc về *unconditionally exact conversions* và kiểm tra *dominance*, còn Java 27 tiếp tục preview mà không có thay đổi ngữ nghĩa mới đáng kể theo bản đặc tả preview. Vì thiết kế preview còn có thể thay đổi, hãy **kiểm thử lại khi đổi JDK** thay vì giả định tất cả mã pattern cũ sẽ mãi tương thích.
+These are the milestones published by Oracle as of writing. Java 26 adjusted some rules on *unconditionally exact conversions* and *dominance* checking, while Java 27 continues the preview with no significant new semantic changes per the preview spec. Because preview designs can still change, **re-test when changing JDKs** rather than assuming old pattern code stays forever compatible.
 
-Có thể chạy trực tiếp tệp mã nguồn, không sinh `.class` cạnh mã:
+You can run the source file directly without emitting `.class` files next to the source:
 
 ~~~shell
-# Chạy đúng trên JDK 24
+# Run on JDK 24 itself
 java --enable-preview --source 24 NumericClassifier.java
 ~~~
 
 ~~~shell
-# Ví dụ nếu đang chạy JDK 27
+# Example if running JDK 27
 java --enable-preview --source 27 NumericClassifier.java
 ~~~
 
-Tùy chọn `--enable-preview` phải có trong **cả quá trình biên dịch và khởi chạy class sử dụng preview**. Tham số `--release` hoặc `--source` phải phù hợp với **phiên bản JDK hiện dùng** khi bật preview; không thể dùng compiler JDK 27 với `--enable-preview --release 24` để chạy lại chính preview của Java 24. Nếu chỉ có JDK 21 LTS hoặc bản không hỗ trợ primitive patterns, hãy dùng phương án ổn định tại phần 9.
+The `--enable-preview` option must appear during **both compiling and launching classes that use preview features**. The `--release` or `--source` argument must match the **currently active JDK version** when enabling preview; you cannot use JDK 27's compiler with `--enable-preview --release 24` to run Java 24's exact preview. If you only have JDK 21 LTS or a release without primitive patterns, use the stable alternative in section 9.
 
-## 4. Thiết kế bộ phân loại theo khả năng biểu diễn
+## 4. Designing the classifier by representability
 
-Bộ phân loại có **hai đầu vào riêng biệt**:
+The classifier has **two separate entry points**:
 
-- `classify(long value)`: biết dữ liệu là số nguyên 64-bit, cần tìm kiểu nguyên **nhỏ nhất** chứa được giá trị.
-- `classify(double value)`: kiểm tra một giá trị dấu phẩy động **đang có** có thể chuyển chính xác sang kiểu nguyên nào; nếu không thì phân loại đặc biệt.
+- `classify(long value)`: knowing the data is a 64-bit integer, finds the **smallest** integer type able to hold the value.
+- `classify(double value)`: checks which integer type can exactly represent an **existing** floating-point value; otherwise classifies special cases.
 
-Các mức nguyên có phạm vi:
+Integer type ranges:
 
-| Kiểu | Số bit | Phạm vi |
+| Type | Bit width | Range |
 |---|---:|---|
-| `byte` | 8 | `-128` đến `127` |
-| `short` | 16 | `-32_768` đến `32_767` |
-| `int` | 32 | `-2_147_483_648` đến `2_147_483_647` |
-| `long` | 64 | `-9_223_372_036_854_775_808` đến `9_223_372_036_854_775_807` |
+| `byte` | 8 | `-128` to `127` |
+| `short` | 16 | `-32,768` to `32,767` |
+| `int` | 32 | `-2,147,483,648` to `2,147,483,647` |
+| `long` | 64 | `-9,223,372,036,854,775,808` to `9,223,372,036,854,775,807` |
 
-Chúng ta sẽ thử từ kiểu **hẹp nhất** đến **rộng nhất**. Đây là điều kiện thiết yếu: một giá trị nhỏ như `12` vừa nhiều kiểu; nếu đặt nhánh `case long l` lên trước, nhánh rộng này có thể bắt mọi giá trị `long` và làm các nhánh phía sau **không bao giờ được chọn**, khiến compiler báo lỗi *dominated case label*.
+We test from the **narrowest** type to the **widest**. This is essential: a small value like `12` fits multiple types; placing `case long l` first would allow that broad branch to catch every `long` value and prevent later branches from **ever being selected**, causing the compiler to report a *dominated case label* error.
 
 ~~~mermaid
 flowchart TD
-    A["Giá trị long/double"] --> B{"Giá trị đặc biệt?<br/>(chỉ với double)"}
-    B -->|"NaN / ±Infinity / -0.0"| X["Phân loại riêng"]
-    B -->|"Không"| C{"Chuyển sang byte<br/>chính xác?"}
-    C -->|"Có"| D["Nhóm byte"]
-    C -->|"Không"| E{"Chuyển sang short<br/>chính xác?"}
-    E -->|"Có"| F["Nhóm short"]
-    E -->|"Không"| G{"Chuyển sang int<br/>chính xác?"}
-    G -->|"Có"| H["Nhóm int"]
-    G -->|"Không"| I{"Chuyển sang long<br/>chính xác?"}
-    I -->|"Có"| J["Nhóm long"]
-    I -->|"Không"| K["Giữ double:<br/>phân số hoặc ngoài long"]
+    A["long/double value"] --> B{"Special value?<br/>(double only)"}
+    B -->|"NaN / ±Infinity / -0.0"| X["Classify separately"]
+    B -->|"No"| C{"Exact conversion<br/>to byte?"}
+    C -->|"Yes"| D["byte group"]
+    C -->|"No"| E{"Exact conversion<br/>to short?"}
+    E -->|"Yes"| F["short group"]
+    E -->|"No"| G{"Exact conversion<br/>to int?"}
+    G -->|"Yes"| H["int group"]
+    G -->|"No"| I{"Exact conversion<br/>to long?"}
+    I -->|"Yes"| J["long group"]
+    I -->|"No"| K["Keep double:<br/>fractional or outside long"]
 ~~~
 
-**Bản chất thuật toán:** Chúng ta đang **phân nhóm theo khả năng chuyển đổi không mất thông tin**, không suy đoán kiểu ban đầu của dữ liệu từ tệp. `8L`, `8.0d` và một biểu thức có kiểu `byte` đều có thể được xếp vào nhóm “vừa `byte`”, dù nguồn gốc và kiểu compile-time của chúng khác nhau.
+**Nature of the algorithm:** We are **grouping by lossless convertibility**, not guessing the original type of data from a file. `8L`, `8.0d`, and an expression of type `byte` can all be placed into the "fits `byte`" group, even though their origins and compile-time types differ.
 
-## 5. Cài đặt hoàn chỉnh: NumericClassifier.java
+## 5. Complete implementation: NumericClassifier.java
 
-Tạo tệp **`NumericClassifier.java`** dưới đây. Các phương thức dùng lớp có tên, `public static void main(String[] args)` chuẩn; **chỉ phần primitive pattern trong `instanceof`/`switch` là preview**.
+Create **`NumericClassifier.java`** below. The methods use a named class and standard `public static void main(String[] args)`; **only the primitive patterns in `instanceof`/`switch` are preview**.
 
 ~~~java
 public class NumericClassifier {
 
-    // Phân nhóm số nguyên theo kiểu có thể chứa giá trị mà không mất dữ liệu.
+    // Group integer by the smallest type able to hold the value without data loss.
     static String classify(long value) {
         return switch (value) {
-            case byte b when b < 0 -> "byte âm: " + b;
-            case byte b -> "byte không âm: " + b;
+            case byte b when b < 0 -> "negative byte: " + b;
+            case byte b -> "non-negative byte: " + b;
             case short s -> "short: " + s;
             case int i -> "int: " + i;
             case long l -> "long: " + l;
         };
     }
 
-    // Phân nhóm số double đang tồn tại theo chuyển đổi chính xác.
+    // Group existing double values by exact conversion.
     static String classify(double value) {
         return switch (value) {
             case double d when Double.isNaN(d) ->
@@ -156,15 +156,15 @@ public class NumericClassifier {
                     d > 0 ? "+Infinity" : "-Infinity";
             case double d when Double.doubleToRawLongBits(d)
                     == Long.MIN_VALUE ->
-                    "âm không (-0.0)";
+                    "negative zero (-0.0)";
 
-            case byte b when b < 0 -> "byte âm: " + b;
-            case byte b -> "byte không âm: " + b;
+            case byte b when b < 0 -> "negative byte: " + b;
+            case byte b -> "non-negative byte: " + b;
             case short s -> "short: " + s;
             case int i -> "int: " + i;
             case long l -> "long: " + l;
 
-            case double d -> "không vừa kiểu nguyên: " + d;
+            case double d -> "does not fit integer type: " + d;
         };
     }
 
@@ -174,7 +174,7 @@ public class NumericClassifier {
             32_767L, 32_768L, 2_147_483_647L, 2_147_483_648L
         };
 
-        System.out.println("=== Giá trị long ===");
+        System.out.println("=== long values ===");
         for (long value : integers) {
             System.out.println(value + " => " + classify(value));
         }
@@ -184,7 +184,7 @@ public class NumericClassifier {
             Double.POSITIVE_INFINITY, 1.0e20d
         };
 
-        System.out.println("=== Giá trị double ===");
+        System.out.println("=== double values ===");
         for (double value : decimals) {
             System.out.println(value + " => " + classify(value));
         }
@@ -192,80 +192,80 @@ public class NumericClassifier {
 }
 ~~~
 
-### Vì sao chương trình có hai hàm `classify`?
+### Why does the program have two `classify` methods?
 
-Trong Java, **overload** phân biệt chữ ký theo kiểu tham số:
+In Java, **overloading** resolves signatures by parameter type:
 
-- `classify(128L)` chọn `classify(long)`, làm việc với mọi giá trị nguyên 64-bit, không chuyển sang `double`.
-- `classify(8.5d)` chọn `classify(double)`; kiểu `double` có thể biểu diễn phần phân số và những giá trị đặc biệt `NaN`, `Infinity`.
+- `classify(128L)` selects `classify(long)`, handling all 64-bit integer values without converting to `double`.
+- `classify(8.5d)` selects `classify(double)`; `double` can represent fractional parts and special values `NaN` and `Infinity`.
 
-Nếu ép mọi `long` sang `double` trước khi phân loại, các số nguyên lớn (ví dụ lớn hơn `2^53`) có thể bị làm tròn ngay từ bước đầu vào. Thiết kế này cố ý **giữ nguyên kiểu đầu vào** của từng nhóm để tránh việc làm mất dữ liệu trước khi primitive patterns có cơ hội kiểm tra.
+If you forced every `long` to `double` before classifying, large integers (e.g., greater than `2^53`) could be rounded right at the input step. This design deliberately **preserves the input type** of each group to avoid losing data before primitive patterns get a chance to check.
 
-### Đầu ra cần quan sát
+### Output to observe
 
-| Giá trị nhập | Nhánh được chọn | Lý do |
+| Input value | Selected branch | Reason |
 |---|---|---|
-| `-129L` | `short` | Không vừa `byte`; vừa `short`. |
-| `-128L` | `byte b when b < 0` | Vừa `byte` và âm. |
-| `0L` | `byte b` | Vừa `byte`, không âm. |
-| `127L` | `byte b` | Cận trên của `byte`. |
-| `128L` | `short s` | Vượt cận trên `byte`. |
-| `32_768L` | `int i` | Vượt `short`. |
-| `2_147_483_648L` | `long l` | Vượt `int`. |
-| `8.0d` | `byte b` | `8.0` biểu diễn chính xác thành số nguyên `8`. |
-| `8.5d` | `double d` cuối cùng | Phần phân số không thể chuyển chính xác sang các kiểu nguyên. |
-| `-0.0d` | `double d` với guard kiểm tra bit | Cần bảo toàn dấu của số không âm kiểu floating-point. |
-| `Double.NaN` | `double d when Double.isNaN(d)` | `NaN` không phải giá trị số hữu hạn. |
-| `Double.POSITIVE_INFINITY` | `double d when Double.isInfinite(d)` | Vô cực không chuyển chính xác sang kiểu nguyên. |
-| `1.0e20d` | `double d` cuối cùng | Vượt phạm vi `long`. |
+| `-129L` | `short` | Does not fit `byte`; fits `short`. |
+| `-128L` | `byte b when b < 0` | Fits `byte` and negative. |
+| `0L` | `byte b` | Fits `byte`, non-negative. |
+| `127L` | `byte b` | Upper bound of `byte`. |
+| `128L` | `short s` | Exceeds upper bound of `byte`. |
+| `32_768L` | `int i` | Exceeds `short`. |
+| `2_147_483_648L` | `long l` | Exceeds `int`. |
+| `8.0d` | `byte b` | `8.0` converts exactly to integer `8`. |
+| `8.5d` | Final `double d` | Fractional part cannot convert exactly to integer types. |
+| `-0.0d` | `double d` with bit-check guard | Preserves the sign of floating-point negative zero. |
+| `Double.NaN` | `double d when Double.isNaN(d)` | `NaN` is not a finite numeric value. |
+| `Double.POSITIVE_INFINITY` | `double d when Double.isInfinite(d)` | Infinity does not convert exactly to an integer type. |
+| `1.0e20d` | Final `double d` | Exceeds `long` range. |
 
-**Ý nghĩa của kết quả:** Chương trình phân loại *giá trị đầu vào hiện có*; nó không lưu bytecode riêng cho từng nhóm và không tự “thu hẹp” biến gốc trong bộ nhớ. Biến `value` vẫn có kiểu khai báo `long` hoặc `double`. Chỉ biến pattern `b`, `s`, `i` hoặc `l` có kiểu được biểu thị trong nhánh đã chọn.
+**Meaning of the result:** The program classifies the *current input value*; it does not store separate bytecode per group and does not automatically "shrink" the original variable in memory. The variable `value` still has declared type `long` or `double`. Only pattern variable `b`, `s`, `i`, or `l` has the narrowed type inside the selected branch.
 
-## 6. Phân tích primitive patterns và thứ tự case
+## 6. Analyzing primitive patterns and case ordering
 
-Xét đoạn:
+Consider:
 
 ~~~java
 return switch (value) {
-    case byte b when b < 0 -> "byte âm";
-    case byte b -> "byte không âm";
+    case byte b when b < 0 -> "negative byte";
+    case byte b -> "non-negative byte";
     case short s -> "short";
     case int i -> "int";
     case long l -> "long";
 };
 ~~~
 
-Với `long value = 125L`:
+With `long value = 125L`:
 
-1. `case byte b when b < 0`: chuyển sang `byte` chính xác nhưng guard **sai**, tiếp tục thử nhánh sau.
-2. `case byte b`: chuyển chính xác, nhánh này khớp và kết thúc `switch`.
-3. `short`/`int`/`long` không còn được xét.
+1. `case byte b when b < 0`: converts to `byte` exactly, yet the guard is **false**, so evaluation moves to the next branch.
+2. `case byte b`: converts exactly, this branch matches, and the `switch` completes.
+3. `short`/`int`/`long` are never evaluated.
 
-Với `long value = 128L`, hai nhánh `byte` không khớp; `case short s` nhận giá trị. Với `Long.MAX_VALUE`, chỉ nhánh `case long l` khớp.
+With `long value = 128L`, neither `byte` branch matches; `case short s` takes the value. With `Long.MAX_VALUE`, only `case long l` matches.
 
-**Quy tắc dominance:** Một nhánh unguarded rộng hơn đặt trước có thể bao phủ một nhánh hẹp hơn về sau:
+**Dominance rule:** A broader unguarded branch placed earlier can shadow a narrower branch later:
 
 ~~~java
-// SAI: ví dụ cố ý không biên dịch
+// WRONG: intentional example that does not compile
 static String wrong(long value) {
     return switch (value) {
         case long l -> "long";
-        case byte b -> "byte"; // nhánh bị case long chi phối
+        case byte b -> "byte"; // branch dominated by case long
     };
 }
 ~~~
 
-Compiler phát hiện lỗi thay vì để lại nhánh chết. Một guard như `when b < 0` làm tập giá trị khớp **hẹp hơn**; do đó có thể đặt nhánh `case byte b` ngay sau nó.
+The compiler catches the error instead of leaving dead code. A guard like `when b < 0` makes the matched value set **narrower**; therefore an unguarded `case byte b` can be placed right after it.
 
-### Tại sao không đặt `case double d` lên đầu?
+### Why not put `case double d` first?
 
-Đối với selector `double`, pattern `case double d` có thể nhận mọi giá trị `double`, nên sẽ che toàn bộ các nhánh còn lại nếu đặt **không có guard** ở đầu. Ta chỉ dùng nó ở đầu với `when` để nhận diện `NaN`, vô cực và `-0.0`; nhánh `case double d` **không có guard** được đặt ở cuối để bảo đảm `switch` bao phủ mọi giá trị.
+For a `double` selector, `case double d` can match every `double` value, so it would shadow all remaining branches if placed **unguarded** at the top. We use it at the top only with `when` to detect `NaN`, infinities, and `-0.0`; the **unguarded** `case double d` is placed last to ensure the `switch` covers every value.
 
-Cách sắp xếp từ **trường hợp đặc biệt** → **kiểu nguyên hẹp** → **kiểu nguyên rộng** → **fallback kiểu double** giúp mã dễ kiểm chứng và hạn chế lỗi dominance trong các vòng preview tiếp theo.
+Ordering from **special cases** → **narrow integer types** → **wide integer types** → **double fallback** keeps the code easy to verify and minimizes dominance errors across preview iterations.
 
-## 7. Exactness: chuyển đổi an toàn với double
+## 7. Exactness: safe conversion with double
 
-Việc Java cho phép viết `doubleValue instanceof int i` **không** có nghĩa là mọi `double` chuyển thành `int` an toàn.
+Just because Java allows writing `doubleValue instanceof int i` does **not** mean every `double` converts safely to `int`.
 
 ~~~java
 double a = 42.0d;
@@ -277,38 +277,38 @@ System.out.println(b instanceof int); // false
 System.out.println(c instanceof int); // false
 
 if (a instanceof int i) {
-    System.out.println("Giá trị nguyên: " + i);
+    System.out.println("Integer value: " + i);
 }
 ~~~
 
-Trong ngữ cảnh kiểm tra, Java xem một phép chuyển đổi là **exact** với giá trị cụ thể khi không làm mất thông tin. Khi pattern khớp, biến `i` được tạo với kiểu `int` và giá trị đã chuyển đổi an toàn.
+In a testing context, Java considers a conversion **exact** for a specific value when no information is lost. When the pattern matches, variable `i` is created with type `int` and the safely converted value.
 
-Trái lại, cast thủ công vẫn có thể mất dữ liệu:
+By contrast, manual casting can still lose data:
 
 ~~~java
-System.out.println((int) 42.5d);  // 42: mất phần phân số
-System.out.println((int) 1.0e20d); // 2147483647: bão hòa tại int max
+System.out.println((int) 42.5d);  // 42: loses fractional part
+System.out.println((int) 1.0e20d); // 2147483647: saturates at int max
 ~~~
 
-Không dùng kết quả cast để suy luận rằng dữ liệu ban đầu chắc chắn phù hợp với kiểu đích.
+Do not use cast results to infer that the original data genuinely fit the target type.
 
-### Phân biệt exact theo giá trị với exact vô điều kiện
+### Value-dependent exactness vs. unconditional exactness
 
-- **Exact theo giá trị:** `long -> byte` chỉ an toàn khi giá trị nằm trong phạm vi `byte`; `double -> int` chỉ phù hợp với các giá trị có thể chuyển chính xác.
-- **Unconditionally exact:** chuyển đổi có thể bảo toàn mọi giá trị của kiểu nguồn, ví dụ `byte -> short`, `int -> long` và `float -> double`. Một pattern tương ứng có thể dùng làm nhánh bao phủ toàn bộ giá trị nguồn.
-- Các quy tắc *unconditionally exact* và *dominance* đã được tinh chỉnh trong vòng preview Java 26. Khi so sánh nhiều JDK, phải dùng compiler của từng JDK và không chỉ dựa vào trực giác về thứ tự kiểu.
+- **Value-dependent exactness:** `long -> byte` is safe only when the value lies within `byte` range; `double -> int` applies only to values convertible without loss.
+- **Unconditionally exact:** conversions guaranteed to preserve every value of the source type, such as `byte -> short`, `int -> long`, and `float -> double`. A corresponding pattern can serve as a catch-all branch for all source values.
+- *Unconditionally exact* and *dominance* rules were refined in the Java 26 preview. When comparing multiple JDKs, run each JDK's compiler rather than relying solely on intuition about type ordering.
 
-### `NaN`, vô cực và số không có dấu
+### `NaN`, infinity, and signed zero
 
-Các giá trị `Double.NaN`, `Double.POSITIVE_INFINITY` và `Double.NEGATIVE_INFINITY` không phải số nguyên hữu hạn. Java có cả `+0.0d` và `-0.0d`; phép so sánh `-0.0d == 0.0d` trả `true`, nên không thể chỉ so sánh với `0` nếu ứng dụng cần phân biệt dấu.
+`Double.NaN`, `Double.POSITIVE_INFINITY`, and `Double.NEGATIVE_INFINITY` are not finite integers. Java has both `+0.0d` and `-0.0d`; `-0.0d == 0.0d` evaluates to `true`, so comparing with `0` alone is insufficient if the application must distinguish signs.
 
-Trong chương trình, `Double.doubleToRawLongBits(d) == Long.MIN_VALUE` nhận diện chính xác bit pattern IEEE 754 của `-0.0d`. Đây là chi tiết có giá trị với tính toán số, không phải yêu cầu phổ biến của mọi bộ phân loại. Nếu dữ liệu đầu vào không cần phân biệt hai loại zero, bạn có thể giản lược quy tắc này nhưng cần **nêu rõ** chính sách chuyển đổi.
+In the program, `Double.doubleToRawLongBits(d) == Long.MIN_VALUE` accurately detects the IEEE 754 bit pattern of `-0.0d`. This detail is valuable in numeric computing, though not required by every classifier. If your inputs do not need to distinguish the two zeros, you can simplify this rule, provided you **state** the conversion policy explicitly.
 
-Với dữ liệu tài chính/đơn giá thập phân, sử dụng `BigDecimal` và các phép so sánh/kiểm tra phù hợp với độ chính xác nghiệp vụ. `double` là định dạng dấu phẩy động nhị phân nên có thể làm tròn giá trị ngay khi parse, **trước** khi chạy bộ phân loại.
+For financial or decimal pricing data, use `BigDecimal` and comparisons/checks aligned with business precision. `double` is a binary floating-point format and can round values upon parsing, **before** the classifier ever runs.
 
-## 8. Kết hợp record pattern với primitive pattern
+## 8. Combining record patterns with primitive patterns
 
-Khi dữ liệu số gắn với tên cảm biến, có thể mô hình hóa bằng `record`:
+When numeric data is paired with a sensor name, you can model it with a `record`:
 
 ~~~java
 record Sample(String source, double value) {}
@@ -317,12 +317,12 @@ public class SampleClassifier {
     static String category(Object item) {
         return switch (item) {
             case Sample(String name, double v) when Double.isNaN(v) ->
-                    name + ": không có giá trị số";
+                    name + ": no numeric value";
             case Sample(String name, double v) when v < 0 ->
-                    name + ": âm";
+                    name + ": negative";
             case Sample(String name, double v) when v >= 0 ->
-                    name + ": không âm";
-            default -> "Dữ liệu không hỗ trợ";
+                    name + ": non-negative";
+            default -> "Unsupported data";
         };
     }
 
@@ -333,20 +333,20 @@ public class SampleClassifier {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
-A: không âm
-B: không có giá trị số
+A: non-negative
+B: no numeric value
 ~~~
 
-`Sample(String name, double v)` là **record pattern**; `double v` là primitive type pattern được dùng trong một pattern lồng. Các guard chỉ phân loại sau khi pattern record đã khớp. Tại vòng preview Java 24, tính năng cho phép dùng primitive pattern trong **record patterns**, ngoài `instanceof` và `switch`. Khi chạy tệp này, cũng phải bật preview theo đúng JDK như ở phần 3.
+`Sample(String name, double v)` is a **record pattern**; `double v` is a primitive type pattern used inside a nested pattern. Guards classify only after the record pattern matches. In the Java 24 preview, primitive patterns are permitted inside **record patterns**, in addition to `instanceof` and `switch`. When running this file, you must also enable preview for the exact JDK as shown in section 3.
 
-**Đặc biệt:** Nếu code thường xuyên xử lý nhiều loại dữ liệu và nhiều record, hãy tách rõ **kiểu nguồn** (ví dụ `Sample`, `Integer`, `Double`) khỏi **nhóm giá trị** (âm, không âm, trong phạm vi `byte`...) để tránh trộn hai cách phân loại.
+**Especially important:** If code frequently handles many data types and records, clearly separate **source types** (e.g., `Sample`, `Integer`, `Double`) from **value categories** (negative, non-negative, within `byte` range, etc.) to avoid mixing the two classifications.
 
-## 9. Phương án ổn định: phân loại long không cần preview
+## 9. Stable alternative: classifying `long` without preview
 
-Đối với hệ thống đang triển khai trên JDK ổn định mà không muốn bật preview, cách kiểm tra phạm vi truyền thống vẫn rất rõ ràng:
+For systems deployed on a stable JDK where enabling preview is undesirable, traditional range checking remains very clear:
 
 ~~~java
 public class StableNumericClassifier {
@@ -371,14 +371,14 @@ public class StableNumericClassifier {
 }
 ~~~
 
-Biên dịch và chạy không dùng `--enable-preview`:
+Compile and run without `--enable-preview`:
 
 ~~~shell
 javac StableNumericClassifier.java
 java StableNumericClassifier
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 byte: 127
@@ -386,62 +386,62 @@ short: 128
 long: 2147483648
 ~~~
 
-Cách này phù hợp để xử lý phân loại nguyên trong production, dễ tương thích với JDK cũ và không thay đổi khi primitive pattern còn ở trạng thái preview. Khi cần phân loại `double` một cách chính xác, cần thêm kiểm tra `Double.isFinite`, phần phân số, phạm vi đích và các tình huống ở biên; tránh cách kiểm tra đơn giản kiểu `(int) d == d` mà không xét `NaN`, vô cực, ranh giới và ý nghĩa `-0.0`.
+This approach is well suited for integer classification in production, remains compatible with older JDKs, and does not change while primitive patterns are in preview. When classifying `double` accurately, add checks for `Double.isFinite`, fractional parts, target bounds, and edge cases; avoid naive checks like `(int) d == d` that overlook `NaN`, infinities, bounds, and `-0.0` semantics.
 
-**Chọn cách triển khai:** Dùng primitive patterns khi đang khám phá tính năng, viết mã cần biểu diễn rõ *testing conversion* hoặc khi dự án **chấp nhận preview trên một JDK cụ thể** và có kiểm thử theo phiên bản. Với thư viện công khai, hệ thống đa JDK hoặc runtime cần bảo trì lâu dài, nên dùng cú pháp đã chuẩn hóa và hạn chế phụ thuộc vào bytecode preview.
+**Choosing an approach:** Use primitive patterns when exploring the feature, writing code that explicitly expresses *testing conversions*, or when a project **accepts preview on a specific JDK** with version-pinned tests. For public libraries, multi-JDK systems, or long-lived runtimes, use standardized syntax and avoid preview bytecode dependencies.
 
-## 10. Kiểm thử bộ phân loại: giá trị biên phải có mặt
+## 10. Testing the classifier: boundary values must be included
 
-Bài toán này dễ mắc lỗi tại **ranh giới kiểu** hơn là với giá trị ngẫu nhiên. Tối thiểu cần kiểm tra:
+This problem is more prone to bugs at **type boundaries** than on random values. At a minimum, test:
 
-| Nhóm cần kiểm thử | Bộ giá trị gợi ý | Kỳ vọng |
+| Group to test | Suggested value set | Expected |
 |---|---|---|
-| Cận byte | `-129`, `-128`, `127`, `128` | `short`, `byte`, `byte`, `short` |
-| Cận short | `-32_769`, `-32_768`, `32_767`, `32_768` | `int`, `short`, `short`, `int` |
-| Cận int | `-2_147_483_649L`, `-2_147_483_648L`, `2_147_483_647L`, `2_147_483_648L` | `long`, `int`, `int`, `long` |
-| Số có phần lẻ | `8.0d`, `8.5d`, `-8.5d` | Số nguyên vừa `byte`, còn lại giữ `double` |
-| Dấu zero | `0.0d`, `-0.0d` | Phân biệt nếu nghiệp vụ cần |
-| Giá trị đặc biệt | `Double.NaN`, `Double.POSITIVE_INFINITY`, `Double.NEGATIVE_INFINITY` | Nhánh riêng |
-| Số lớn | `1.0e20d`, `Long.MAX_VALUE` (giữ kiểu `long`) | Không ép sai `double -> long`; giá trị `long` đầy đủ |
+| `byte` bounds | `-129`, `-128`, `127`, `128` | `short`, `byte`, `byte`, `short` |
+| `short` bounds | `-32_769`, `-32_768`, `32_767`, `32_768` | `int`, `short`, `short`, `int` |
+| `int` bounds | `-2_147_483_649L`, `-2_147_483_648L`, `2_147_483_647L`, `2_147_483_648L` | `long`, `int`, `int`, `long` |
+| Fractional numbers | `8.0d`, `8.5d`, `-8.5d` | Integral values fit `byte`, others stay `double` |
+| Sign of zero | `0.0d`, `-0.0d` | Distinguish if required by business logic |
+| Special values | `Double.NaN`, `Double.POSITIVE_INFINITY`, `Double.NEGATIVE_INFINITY` | Dedicated branches |
+| Large numbers | `1.0e20d`, `Long.MAX_VALUE` (keep `long` type) | No incorrect `double -> long` cast; full `long` value |
 
-Một số cách kiểm chứng bổ sung:
+Additional verification techniques:
 
-- So sánh phân loại `long` dùng primitive pattern với bản ổn định dựa vào `MIN_VALUE`/`MAX_VALUE` trên nhiều đầu vào.
-- Biên dịch cùng tệp trên **đúng JDK 24, 25, 26 và 27** với cờ preview tương ứng khi cần đối chiếu thay đổi đặc tả.
-- Thêm phép kiểm tra `Double.doubleToRawLongBits` nếu đầu ra hoặc nghiệp vụ cần phân biệt `+0.0` và `-0.0`.
-- Nếu số đầu vào là chuỗi do người dùng nhập, kiểm tra `NumberFormatException`, dấu cách, ký tự không hợp lệ, phạm vi kiểu và chính sách làm tròn trước khi phân loại.
+- Compare `long` classification using primitive patterns against the stable `MIN_VALUE`/`MAX_VALUE` version across many inputs.
+- Compile the same file on **JDK 24, 25, 26, and 27 themselves** with their respective preview flags when comparing spec changes.
+- Add `Double.doubleToRawLongBits` checks if outputs or business rules must distinguish `+0.0` and `-0.0`.
+- If numeric inputs arrive as user-supplied strings, test `NumberFormatException`, whitespace, invalid characters, type ranges, and rounding policies before classifying.
 
-### Lỗi thường gặp và cách sửa
+### Common errors and fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Compiler báo preview feature is disabled | Chưa có `--enable-preview`, hoặc thiếu mức `--release`/`--source` phù hợp | Bật preview đúng với phiên bản JDK đang biên dịch. |
-| `invalid source release` hoặc báo preview chỉ hoạt động với bản hiện tại | Bật preview nhưng `--release` không trùng phiên bản compiler | Dùng `--release` tương ứng với compiler; không biên dịch preview Java 24 bằng mức `--release 24` trên JDK 27. |
-| `case label is dominated` | Một pattern rộng, không có guard, đứng trước pattern hẹp | Đổi thứ tự từ hẹp tới rộng; đưa nhánh bao phủ toàn bộ xuống cuối. |
-| `switch expression does not cover all possible input values` | Chỉ khai báo các nhánh chuyển hẹp có điều kiện | Thêm nhánh tổng quát `case long l` hoặc `case double d`, tùy selector. |
-| Kết quả cast là số khác ban đầu | Cast kiểu hẹp làm mất thông tin | Dùng `instanceof` primitive pattern để kiểm tra exactness trước. |
-| `8.5d` bị phân loại thành `8` | Đã cast trước khi phân loại | Giữ `double` đến lúc kiểm tra pattern, đừng ép kiểu trước. |
-| Số nguyên rất lớn cho kết quả không mong muốn | Đã biến `long` thành `double` hoặc parse bằng floating-point làm tròn | Giữ `long` nếu dữ liệu là số nguyên 64-bit; dùng `BigInteger`/`BigDecimal` nếu yêu cầu miền rộng hơn/chính xác thập phân. |
-| Lỗi khi chạy class preview trên JVM khác phiên bản | Preview bytecode phụ thuộc phiên bản tương ứng | Chạy bằng đúng JDK đã biên dịch với cờ preview hoặc biên dịch lại trên JDK đích. |
+| Compiler reports preview feature is disabled | Missing `--enable-preview`, or missing matching `--release`/`--source` | Enable preview matching the compiling JDK version. |
+| `invalid source release` or preview only supported for current release | Preview enabled while `--release` does not match compiler version | Use `--release` matching the compiler; do not compile Java 24 preview with `--release 24` on JDK 27. |
+| `case label is dominated` | Broad unguarded pattern precedes a narrower pattern | Reorder from narrow to broad; put catch-all branch last. |
+| `switch expression does not cover all possible input values` | Only conditional narrowing branches declared | Add a catch-all branch `case long l` or `case double d`, depending on selector. |
+| Cast result differs from original number | Narrowing cast lost information | Use `instanceof` primitive patterns to check exactness beforehand. |
+| `8.5d` classified as `8` | Cast happened before classification | Keep `double` until pattern matching; do not cast early. |
+| Very large integers produce unexpected results | Turned `long` into `double` or parsed as floating-point with rounding | Keep `long` for 64-bit integer data; use `BigInteger`/`BigDecimal` if wider range or decimal exactness is required. |
+| Error running preview class on another JVM version | Preview bytecode is tied to its exact version | Run on the exact JDK that compiled it with preview enabled, or recompile on the target JDK. |
 
-## 11. Bài tập tự luyện và tiêu chí hoàn thành
+## 11. Practice exercises and completion criteria
 
-1. **Phân loại byte/short/int/long:** Tự viết lại `classify(long)` và thử `-128`, `127`, `128`, `32_768`, `Integer.MAX_VALUE + 1L`. Giải thích vì sao thứ tự nhánh quyết định kết quả.
-2. **Dùng `instanceof`:** Viết hàm `boolean fitsByte(long value)` chỉ bằng `value instanceof byte`. Sau đó viết bản với `byte b` và in giá trị `b` nếu khớp.
-3. **Phần số thực:** Bổ sung một nhánh phân loại `double` nằm giữa `0` và `1`, dùng `case double d when d > 0 && d < 1`. Đặt đúng thứ tự để không bị nhánh tổng quát chi phối.
-4. **Trường hợp đặc biệt:** Bổ sung `Double.NEGATIVE_INFINITY` và `Double.MIN_VALUE` vào mảng dữ liệu; đối chiếu nhánh tương ứng.
-5. **Không mất chính xác:** Thử hai số nguyên `9_007_199_254_740_992L` và `9_007_199_254_740_993L` bằng overload `classify(long)`, rồi thử sau khi cast thành `double`. Giải thích vì sao chỉ một đơn vị khác nhau đã có thể biến mất do giới hạn độ chính xác của floating-point.
-6. **Đổi phiên bản JDK:** Xem bảng ở phần 3 và viết lệnh đúng để chạy `NumericClassifier.java` trên JDK hiện tại. Giải thích vì sao không được kết luận primitive patterns là tính năng chuẩn của Java 27.
-7. **Không preview:** Viết kiểm thử đối chiếu `StableNumericClassifier.classify(long)` và `NumericClassifier.classify(long)` tại các biên; đảm bảo cả hai cho cùng nhóm kiểu, dù câu chữ đầu ra khác nhau.
+1. **Classify byte/short/int/long:** Rewrite `classify(long)` yourself and test `-128`, `127`, `128`, `32_768`, `Integer.MAX_VALUE + 1L`. Explain why branch order determines the outcome.
+2. **Use `instanceof`:** Write `boolean fitsByte(long value)` using only `value instanceof byte`. Then write a version with `byte b` and print `b` if it matches.
+3. **Floating-point interval:** Add a branch classifying `double` values between `0` and `1` using `case double d when d > 0 && d < 1`. Place it in the right order so the catch-all branch does not dominate it.
+4. **Special cases:** Add `Double.NEGATIVE_INFINITY` and `Double.MIN_VALUE` to the test array; check the matching branches.
+5. **No precision loss:** Test `9_007_199_254_740_992L` and `9_007_199_254_740_993L` with the `classify(long)` overload, then test after casting to `double`. Explain why a difference of one unit disappears due to floating-point precision limits.
+6. **Switch JDK versions:** Check the table in section 3 and write the exact command to run `NumericClassifier.java` on your current JDK. Explain why primitive patterns must not be concluded to be a standard Java 27 feature.
+7. **Preview-free:** Write tests comparing `StableNumericClassifier.classify(long)` and `NumericClassifier.classify(long)` at boundaries; ensure both yield the same type category, even if output phrasing differs.
 
-Bạn hoàn thành khi có thể **tự chạy bộ phân loại, giải thích mỗi nhánh bằng một phép chuyển đổi chính xác, nêu các giá trị đặc biệt của `double` và lựa chọn phương án dùng/không dùng preview phù hợp mục tiêu nâng cấp**.
+You have completed this lesson when you can **run the classifier yourself, explain each branch via an exact conversion, list special `double` values, and choose between preview and preview-free options aligned with upgrade goals**.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-1. Oracle, [Java 24 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/24/language/safe-casting-instanceof-and-switch.html): ngữ nghĩa chuyển đổi chính xác, `instanceof byte b`, `switch` và dominance.
-2. Oracle, [Java 24 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/24/language/switch-expressions-and-statements.html): selector `long`, `float`, `double`, `boolean` và cách dùng `case`, `when`.
-3. Oracle, [Java 24 Preview JLS — Primitive Types in Patterns, instanceof, and switch (Second Preview)](https://docs.oracle.com/javase/specs/jls/se24/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): quy tắc chính thức của JEP 488.
-4. Oracle, [Java 26 — Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): JEP 530 và các thay đổi về exactness, dominance so với vòng trước.
-5. Oracle, [Java 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): xác nhận JEP 532 vẫn là Fifth Preview, cùng lịch sử JEP 507 và JEP 530.
-6. Oracle, [Java 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): hướng dẫn với vòng preview mới nhất.
-7. OpenJDK, [JEP 488](https://openjdk.org/jeps/488), [JEP 507](https://openjdk.org/jeps/507), [JEP 530](https://openjdk.org/jeps/530), [JEP 532](https://openjdk.org/jeps/532): mục tiêu, thiết kế và tiến trình các vòng preview.
+1. Oracle, [Java 24 — Safe Casting with instanceof and switch](https://docs.oracle.com/en/java/javase/24/language/safe-casting-instanceof-and-switch.html): exact conversion semantics, `instanceof byte b`, `switch`, and dominance.
+2. Oracle, [Java 24 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/24/language/switch-expressions-and-statements.html): `long`, `float`, `double`, `boolean` selectors and using `case`, `when`.
+3. Oracle, [Java 24 Preview JLS — Primitive Types in Patterns, instanceof, and switch (Second Preview)](https://docs.oracle.com/javase/specs/jls/se24/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): formal rules of JEP 488.
+4. Oracle, [Java 26 — Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): JEP 530 and changes to exactness and dominance compared to the prior round.
+5. Oracle, [Java 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): confirms JEP 532 remains Fifth Preview, along with JEP 507 and JEP 530 history.
+6. Oracle, [Java 27 — Primitive Types in Patterns, instanceof, and switch](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): guide for the latest preview round.
+7. OpenJDK, [JEP 488](https://openjdk.org/jeps/488), [JEP 507](https://openjdk.org/jeps/507), [JEP 530](https://openjdk.org/jeps/530), [JEP 532](https://openjdk.org/jeps/532): goals, design, and progression of preview rounds.

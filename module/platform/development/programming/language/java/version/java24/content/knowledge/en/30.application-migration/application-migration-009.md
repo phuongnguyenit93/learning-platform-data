@@ -1,154 +1,154 @@
-# Triển khai từng bước, theo dõi chỉ số và chuẩn bị rollback
+# Staged Rollout, Metric Monitoring, and Rollback Preparation
 
-> **Chương:** Nâng cấp ứng dụng lên Java 24 · **Module:** `JAVA_VERSION_JAVA24` · **Cập nhật:** 29/11/2026.  
-> **Mục tiêu:** thiết kế một kế hoạch nâng cấp JVM có thể thực hiện và đảo ngược an toàn: **kiểm kê → baseline → thử runtime mới → kiểm thử tương thích → triển khai canary/blue-green → theo dõi SLO và JVM metrics → quyết định mở rộng hoặc rollback**. Dùng Java 24 như mốc kỹ thuật vì nhiều cải tiến quan trọng bắt đầu ở release này; với **dịch vụ sản xuất mới cuối 2026**, ưu tiên **JDK còn được cập nhật**, chẳng hạn **JDK 25 LTS**, hoặc bản đích đã được tổ chức phê duyệt. **JDK 24 non-LTS không nên được chọn như đích vận hành lâu dài** chỉ để dùng các khả năng của Java 24.
+> **Chapter:** Upgrading Applications to Java 24 · **Module:** `JAVA_VERSION_JAVA24` · **Updated:** 29/11/2026.  
+> **Objective:** design an executable, safely reversible JVM upgrade plan: **inventory → baseline → test new runtime → compatibility testing → canary/blue-green deployment → monitor SLO and JVM metrics → promote or roll back**. Use Java 24 as the technical milestone because several major improvements began in that release; for **new production services in late 2026**, prioritize a **still-updated JDK**, such as **JDK 25 LTS**, or an organizationally approved target. **Non-LTS JDK 24 should not be picked as a long-term operational target** merely to adopt Java 24 capabilities.
 
-## 1. Tư duy migration: triển khai có điều kiện, không chỉ đổi `JAVA_HOME`
+## 1. Migration Mindset: Gated Rollout, Not Just Swapping `JAVA_HOME`
 
-Đổi từ JDK 17/21 sang JDK 24 hoặc cao hơn có thể không yêu cầu sửa nhiều mã nguồn, nhưng hành vi runtime và lớp phụ thuộc có thể thay đổi:
+Moving from JDK 17/21 to JDK 24 or higher may require few source edits, yet runtime behavior and dependency layers can shift:
 
-- **JVM startup và options:** GC flags đã bị xóa/obsolete, `java.security.manager` không còn được bật, các lựa chọn AOT/CDS/JIT có thể cần tạo lại artifact.
-- **Thư viện và framework:** bytecode instrumentation, agents, ORM, JSON libraries, JNI/FFM, native artifacts và TLS providers có thể khác tương thích.
-- **Ứng dụng:** định dạng thời gian, số, locale, serialization, reflection, đồng thời, startup hoặc thứ tự xử lý event có thể đổi.
-- **Hạ tầng:** image JVM, OS/libc/arch, CPU quota, cgroup memory limit, health checks, certificate/truststore và môi trường deploy.
-- **Dữ liệu:** nếu cùng release thay DB schema, message format hoặc ký/mã hóa dữ liệu, **hạ runtime không đồng nghĩa quay lại được trạng thái dữ liệu**.
+- **JVM startup and options:** removed/obsolete GC flags, `java.security.manager` can no longer be enabled, AOT/CDS/JIT artifacts may need regeneration.
+- **Libraries and frameworks:** bytecode instrumentation, agents, ORMs, JSON libraries, JNI/FFM, native artifacts, and TLS providers may have changed compatibility.
+- **Application:** date/time/number/locale formatting, serialization, reflection, concurrency, startup, or event ordering may shift.
+- **Infrastructure:** JVM image, OS/libc/arch, CPU quotas, cgroup memory limits, health checks, certificates/truststores, and deployment environment.
+- **Data:** if the same release alters DB schemas, message formats, or data signing/encryption, **downgrading the runtime does not automatically revert data state**.
 
-**Oracle Migration Guide khuyến nghị thử chạy ứng dụng bằng runtime mới trước khi biên dịch lại**, rồi lặp vòng cập nhật dependencies, biên dịch khi cần và phân tích bằng `jdeps`. Từ đó hình thành một nguyên tắc triển khai có thể rollback:
+**The Oracle Migration Guide recommends running the application on the new runtime before recompiling**, then iterating on dependency updates, compiling when needed, and analyzing with `jdeps`. This yields a rollback-friendly deployment principle:
 
-> **Tách nâng cấp runtime khỏi thay đổi ngôn ngữ/API, DB schema và nghiệp vụ** trong các giai đoạn đầu. Giảm số biến thay đổi giúp biết lỗi đến từ đâu và giữ tùy chọn quay lại bản đã biết ổn định.
+> **Separate runtime upgrades from language/API, DB schema, and business-logic changes** in early phases. Limiting changed variables reveals where errors originate and keeps a clean path back to a known-stable release.
 
-Nguồn: [Oracle JDK 24 — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html), [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html).
+Sources: [Oracle JDK 24 — Preparing for Migration](https://docs.oracle.com/en/java/javase/24/migrate/preparing-migration.html), [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html).
 
-### 1.1. Chọn target release dựa trên vòng đời thực
+### 1.1. Choosing Target Releases Based on Real Lifecycle
 
-| Mốc | Ý nghĩa cuối 11/2026 | Cách áp dụng |
+| Milestone | Status in late 11/2026 | How to apply |
 | --- | --- | --- |
-| **JDK 21 LTS** | Có thể đang là baseline ổn định của ứng dụng | Giữ image/artifact cũ để fallback, nếu vẫn được bảo trì |
-| **JDK 24** (03/2025) | Mốc xuất hiện JEP 491, 484, 485, 483, 472, 486 và ML-KEM/ML-DSA; **non-LTS** | Dùng để hiểu compatibility/feature origin; không mặc định chọn làm đích production mới |
-| **JDK 25 LTS** (09/2025) | Đích LTS sau Java 24, có API chuẩn từ 24 và các bổ sung mới | Lựa chọn mạnh cho dịch vụ cần cập nhật dài hạn |
-| **JDK 26** (03/2026) | Non-LTS, thêm các cảnh báo liên quan final-field mutation | Cần kiểm thử riêng nếu nằm trên upgrade path |
-| **JDK 27** (09/2026) | Release mới nhất đã GA vào 29/11/2026, **non-LTS** | Đánh giá nếu cần tính năng mới, chấp nhận cadence nâng cấp ngắn hơn |
-| **JDK 28** | Chưa GA tính đến 29/11/2026 | Không mô tả các thay đổi tương lai là đã có trong JDK 27 |
+| **JDK 21 LTS** | Likely the current stable application baseline | Keep old image/artifact as fallback while maintained |
+| **JDK 24** (03/2025) | Milestone introducing JEP 491, 484, 485, 483, 472, 486, and ML-KEM/ML-DSA; **non-LTS** | Use to understand compatibility/feature origin; do not default as new production target |
+| **JDK 25 LTS** (09/2025) | LTS target after Java 24, includes standard APIs from 24 plus new additions | Strong choice for services needing long-term updates |
+| **JDK 26** (03/2026) | Non-LTS, adds final-field mutation warnings | Test separately if on the upgrade path |
+| **JDK 27** (09/2026) | Latest GA release as of 29/11/2026, **non-LTS** | Evaluate if newer features are needed while accepting a shorter upgrade cadence |
+| **JDK 28** | Not yet GA as of 29/11/2026 | Do not describe future changes as already shipped in JDK 27 |
 
-**LTS không đồng nghĩa “cập nhật mãi mãi”.** Chính sách hỗ trợ và bản vá phụ thuộc vendor, gói dịch vụ, bản update và kỳ hạn. Mỗi release plan phải ghi **JDK vendor/build/update chính xác** và cách nhận security fixes. Không lập rollback về một **runtime đã hết cập nhật** như phương án lâu dài; nếu bắt buộc quay lại tạm thời, phải có hạn đóng rủi ro và kế hoạch vá tiến.
+**LTS does not mean "updated forever".** Support and patching depend on vendor, service tier, update version, and end-of-life dates. Every release plan must record the **exact JDK vendor/build/update** and security-fix pipeline. Never plan rollback to an **unmaintained end-of-life runtime** as a permanent posture; if a temporary revert is unavoidable, enforce a risk closure deadline and a forward-patching plan.
 
-Nguồn: [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html).
+Sources: [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html).
 
-## 2. Tách hai trục: đổi runtime và đổi code/feature
+## 2. Separating Two Axes: Swapping Runtime vs. Changing Code/Features
 
-Phần lớn khó khăn rollback xuất phát từ việc thay **quá nhiều trục trong cùng một deploy**. Hãy phân biệt:
+Most rollback pain stems from changing **too many axes in a single deployment**. Separate them:
 
-| Trục | Thay đổi ví dụ | Có thể rollback đơn giản? |
+| Axis | Example change | Simple rollback possible? |
 | --- | --- | --- |
-| **A — JVM runtime only** | Chạy **cùng application artifact bytecode** trên JDK 25 thay JDK 21 | **Có điều kiện**: artifact cũ vẫn tương thích, behavior/configs/state chưa thay |
-| **B — Dependencies** | Nâng framework, JDBC/Netty/serialization lib hoặc Java agent | **Có điều kiện**: artifact và protocol backward-compatible |
-| **C — Java language/API** | Bắt đầu dùng Stream Gatherers/Class-File API của JDK 24 trong mã build | **Không** tự chạy được trên JDK 21; cần build cũ hoặc rollback profile riêng |
-| **D — JVM performance options** | Bật AOT cache, compact object headers, đổi GC | Có thể đảo flags/image, nhưng **cần đo riêng** |
-| **E — Persistent state** | DB migration, queue event schema, data encryption key format | Có thể **không đảo được**, phải có kế hoạch expand/contract hoặc khôi phục dữ liệu an toàn |
-| **F — Hạ tầng/network** | TLS policies, base image, libc, CPU/memory requests, service routing | Tùy hệ thống, cần duy trì cấu hình cũ có thể khởi động lại |
+| **A — JVM runtime only** | Run **identical application bytecode artifact** on JDK 25 instead of JDK 21 | **Conditional**: old artifact stays compatible, behavior/configs/state unchanged |
+| **B — Dependencies** | Upgrade framework, JDBC/Netty/serialization lib, or Java agent | **Conditional**: artifact and protocols remain backward-compatible |
+| **C — Java language/API** | Start using JDK 24 Stream Gatherers/Class-File API in built code | **Cannot** run directly on JDK 21; requires old build or separate rollback profile |
+| **D — JVM performance options** | Enable AOT cache, compact object headers, swap GC | Flags/images can be reversed, yet **require isolated measurement** |
+| **E — Persistent state** | DB migration, queue event schema, data encryption key format | May be **irreversible**, requiring expand/contract or safe data recovery plans |
+| **F — Infrastructure/network** | TLS policies, base image, libc, CPU/memory requests, service routing | System-dependent; keep old bootable configuration ready |
 
-### 2.1. Ba giai đoạn để giữ rollback dễ nhất
+### 2.1. Three Phases That Keep Rollback Straightforward
 
-**Giai đoạn 1 — “runtime swap”**: giữ nguyên application bytecode và phần lớn dependencies, thay chỉ JVM image/update, khởi chạy với cấu hình tương đương. Chỉ thay các JVM flags đã không còn hợp lệ. **Không đổi schema hay sử dụng API mới**.
+**Phase 1 — "Runtime swap"**: keep application bytecode and most dependencies unchanged, swap only the JVM image/update, and launch with equivalent settings. Replace only JVM flags that became invalid. **Do not alter schemas or adopt new APIs.**
 
-**Giai đoạn 2 — “dependency modernization”**: nâng những libraries gây lỗi hoặc chưa hỗ trợ JDK mới, vẫn hạn chế thay đổi nghiệp vụ, hoàn thiện test coverage và quan sát.
+**Phase 2 — "Dependency modernization"**: upgrade libraries that fail or lack new-JDK support while limiting business changes, rounding out test coverage and observability.
 
-**Giai đoạn 3 — “feature adoption”**: sau khi vận hành ổn định, lần lượt đưa các tính năng Java 24+ vào mã và benchmark. Mỗi tính năng có rollout riêng; khi đưa classfile/API mới vào, **hạ JVM xuống 21 có thể không còn chạy được cùng artifact**.
+**Phase 3 — "Feature adoption"**: once operationally stable, adopt Java 24+ features incrementally in code with benchmarks. Each feature gets its own rollout; once newer classfiles/APIs enter the build, **downgrading the JVM to 21 may no longer run that artifact**.
 
 ```mermaid
 flowchart LR
-    A["Baseline: JDK cũ + app v1 + schema S1"] --> B["Canary: JDK mới + app v1 + S1"]
+    A["Baseline: old JDK + app v1 + schema S1"] --> B["Canary: new JDK + app v1 + S1"]
     B --> C{"SLO & compatibility PASS?"}
-    C -- "Không" --> R["Rollback runtime/image cũ"]
-    C -- "Có" --> D["Nâng dependencies có test"]
-    D --> E["Áp dụng Java 24+ APIs"]
-    E --> F["Migrations dữ liệu/protocol độc lập"]
-    F --> G["Mỗi bước có gate + rollback riêng"]
+    C -- "No" --> R["Roll back old runtime/image"]
+    C -- "Yes" --> D["Upgrade dependencies with tests"]
+    D --> E["Adopt Java 24+ APIs"]
+    E --> F["Independent data/protocol migrations"]
+    F --> G["Each step has its own gate + rollback"]
 ```
 
-**Không lấy cùng một nhãn “rollback” cho cả sáu trục.** Cần biết rollback **traffic**, **application image**, **JVM flags**, **database schema**, **message contracts** hay **feature flag** — mỗi thứ có phương pháp và tính khả nghịch khác nhau.
+**Do not apply a single "rollback" label to all six axes.** Know whether you are rolling back **traffic**, **application image**, **JVM flags**, **database schemas**, **message contracts**, or **feature flags** — each has distinct mechanics and reversibility.
 
-## 3. Lập inventory và hồ sơ thay đổi trước khi deploy
+## 3. Recording Inventory and Change Metadata Before Deploying
 
-Tối thiểu phải có một **migration record** như sau:
+At minimum, maintain a **migration record** like:
 
-| Trường | Cần ghi | Mẫu minh họa |
+| Field | What to record | Illustrative sample |
 | --- | --- | --- |
-| Service, owner, on-call | Tên dịch vụ và người chịu quyết định go/no-go | `orders-api / platform + product SRE` |
+| Service, owner, on-call | Service name and go/no-go decision makers | `orders-api / platform + product SRE` |
 | Source build | Commit/tag, JAR digest, SBOM/dependency lock | `git sha-... / sha256:...` |
 | Runtime **before/after** | Vendor, exact `java -version` output, base image digest | `JDK 21.0.x → 25.0.x` |
-| Java compile target | `--release`, classfile level, library bytecode minimum | `--release 21` trong bước runtime-only |
+| Java compile target | `--release`, classfile level, library bytecode minimum | `--release 21` during runtime-only step |
 | Runtime launch | `java` path, flags, GC, Xmx/Xms, TLS policies, agents | `-XX:+UseG1GC`, `-Xmx1g` |
-| Platform | OS/arch, libc, container, CPU/RAM quota | `linux/amd64 2 vCPU 2GiB` |
+| Platform | OS/arch, libc, container, CPU/RAM quotas | `linux/amd64 2 vCPU 2GiB` |
 | State dependencies | DB schema, broker consumers/producers, Redis cache, file formats | `schema S1; messages v2` |
-| Baseline metrics | Throughput, errors, p95/p99, GC, CPU, RSS, startup | Bản báo cáo có timestamp |
-| Canary gate | Tập điều kiện số và số mẫu tối thiểu | `p99 <= 1.2 × baseline`, giới hạn tuyệt đối |
-| Rollback artifact | Image cũ/digest, manifests, configs, cache policies | Image có thể pull lại và start được |
-| Decision rights | Ai phê duyệt rollout, ai được pause/rollback | `on-call + release owner` |
-| Evidence | CI, JFR, GC logs, traces, DB checks, dashboard links | Lưu trong hệ thống có quyền truy cập |
+| Baseline metrics | Throughput, errors, p95/p99, GC, CPU, RSS, startup | Timestamped report |
+| Canary gate | Numeric thresholds and minimum sample counts | `p99 <= 1.2 × baseline`, absolute caps |
+| Rollback artifact | Old image/digest, manifests, configs, cache policies | Image verified pullable and bootable |
+| Decision rights | Who approves rollout, who can pause/roll back | `on-call + release owner` |
+| Evidence | CI, JFR, GC logs, traces, DB checks, dashboard links | Stored in access-controlled system |
 
-**Không lưu passwords, tokens hoặc private keys trong migration record/log**. Dùng reference tới secret manager và ghi **key IDs/certificate metadata không bí mật** nếu cần.
+**Never store passwords, tokens, or private keys in migration records/logs.** Reference secret managers and record only **non-secret key IDs/certificate metadata** when needed.
 
-### 3.1. Bốn loại kiểm thử nền phải có
+### 3.1. Four Foundational Test Categories
 
 1. **Static/compatibility:** Java bytecode level, deprecated/internal APIs, JNI native paths, removed flags, frameworks.
 2. **Functional:** business workflows, JSON/serialization, JDBC transactions, authentication, TLS/certs, message formats.
 3. **Nonfunctional:** startup/cold start, steady-state CPU/RSS/GC/latency, load bursts, leaks, container OOM, graceful shutdown.
-4. **Operational/rollback:** deploy routing, readiness/liveness, graceful drain, schema coexistence, khôi phục images/configs và loại bỏ canary.
+4. **Operational/rollback:** deployment routing, readiness/liveness, graceful drain, schema coexistence, image/config restoration, and canary teardown.
 
-**Đừng để nhóm vận hành tự phát hiện thay đổi mã nguồn Java 24+ vào phút rollback**: compile target và khả năng chạy trên JDK cũ phải được xác nhận từ lúc thiết kế pipeline.
+**Never let operations discover Java 24+ source changes at rollback time**: compile targets and old-JDK runnability must be verified when designing the pipeline.
 
-## 4. Những thay đổi Java 24–27 cần đưa vào risk register
+## 4. Java 24–27 Changes to Put in the Risk Register
 
-Không phải mọi feature đều cần bật; nhưng **các thay đổi mặc định hoặc cảnh báo** có thể tác động dù ứng dụng không chủ ý sử dụng Java 24 APIs.
+Not every feature needs to be enabled; however, **changed defaults or new warnings** can affect an app even when it does not intentionally adopt Java 24 APIs.
 
-| Mốc | Thay đổi cần hiểu | Kiểm thử liên quan |
+| Milestone | Change to understand | Related tests |
 | --- | --- | --- |
-| **JDK 24 — JEP 486** | **Security Manager disabled vĩnh viễn**; bật qua `-Djava.security.manager=allow/default` gây lỗi startup | Xóa cờ/policy cũ; kiểm tra sandbox/plugin isolation đã thay bằng OS/process security |
-| **JDK 24 — JEP 472** | JNI/FFM **native access warning**, chuẩn bị siết quyền | Quét `jnativescan`; test `--illegal-native-access=deny` và grant hẹp theo module |
-| **JDK 24 — JEP 498** | `sun.misc.Unsafe` memory-access methods phát warning; API unsupported | Nâng dependencies, thay bằng VarHandle/FFM khi phù hợp |
-| **JDK 24 — JEP 491** | Virtual threads không còn bị pin do chặn ở `synchronized` theo cơ chế cũ | Đo scheduler, JFR `VirtualThreadPinned` (native/VM frames vẫn có thể pin), không đổi locks bừa |
-| **JDK 24 — JEP 490** | ZGC **non-generational mode bị loại** | Xóa flags cũ và kiểm tra GC logs |
-| **JDK 24 — JEP 450** | Compact object headers **experimental** khi chọn riêng | Không sao chép flag JDK 24 sang mọi release |
-| **JDK 25 — JEP 519** | Compact object headers trở thành product feature nhưng chưa là default | A/B heap/RSS theo đúng JDK 25 |
-| **JDK 27 — JEP 534** | **Compact object headers mặc định bật** trên HotSpot 64-bit hỗ trợ | Đo footprint, agents/JNI/Unsafe/JOL, giới hạn class count và compatibility |
-| **JDK 24 — JEP 483** | AOT Class Loading & Linking giúp startup với archive được xây theo app/runtime | Tạo lại AOT/CDS artifacts theo image/JAR/flags, không dùng cache cũ tùy tiện |
-| **JDK 24 — JEP 485, 484** | **Stream Gatherers / Class-File API là chuẩn** | Chỉ dùng mã mới sau khi chính thức nâng minimum runtime |
-| **JDK 24 — JEP 478** | KDF API **preview trong JDK 24** | Không chuyển thẳng preview binary JDK 24 sang release khác |
-| **JDK 25 — JEP 510** | KDF API **chính thức hóa** | Dùng `javax.crypto.KDF` chuẩn từ JDK 25; test providers |
-| **JDK 24 — JEP 496/497** | ML-KEM/ML-DSA thông qua JCA | Kiểm thử provider, trust, handshake/cert/interop nếu sử dụng |
-| **JDK 26 — JEP 500** | Cảnh báo deep reflection sửa trường `final`, mặc định `warn` cả JDK 27 | Cập nhật serialization/ORM/agents; test `--illegal-final-field-mutation=deny` |
-| **JDK 27 — JEP 536** | JFR hỗ trợ data redaction thêm trước khi dữ liệu thoát JVM | Xác nhận recording settings và policies, **không bỏ các kiểm soát access/retention** |
+| **JDK 24 — JEP 486** | **Security Manager permanently disabled**; `-Djava.security.manager=allow/default` fails startup | Remove old flags/policies; confirm plugin/sandbox isolation moved to OS/process security |
+| **JDK 24 — JEP 472** | JNI/FFM **native access warnings**, preparing tighter permissions | Scan `jnativescan`; test `--illegal-native-access=deny` and grant narrowly by module |
+| **JDK 24 — JEP 498** | `sun.misc.Unsafe` memory-access methods warn; unsupported API | Upgrade dependencies, replace with VarHandle/FFM where appropriate |
+| **JDK 24 — JEP 491** | Virtual threads no longer pin on `synchronized` in the old way | Measure scheduler, JFR `VirtualThreadPinned` (native/VM frames still pin); avoid gratuitous lock rewrites |
+| **JDK 24 — JEP 490** | ZGC **non-generational mode removed** | Remove old flags and inspect GC logs |
+| **JDK 24 — JEP 450** | Compact object headers **experimental** when opted in | Do not copy JDK 24 experimental flags across every release |
+| **JDK 25 — JEP 519** | Compact object headers become a product feature yet remain non-default | A/B heap/RSS specifically on JDK 25 |
+| **JDK 27 — JEP 534** | **Compact object headers enabled by default** on supported 64-bit HotSpot | Measure footprint, agents/JNI/Unsafe/JOL, class-count limits, and compatibility |
+| **JDK 24 — JEP 483** | AOT Class Loading & Linking accelerates startup via app/runtime-specific archives | Regenerate AOT/CDS artifacts per image/JAR/flags; do not reuse stale caches |
+| **JDK 24 — JEP 485, 484** | **Stream Gatherers / Class-File API are standard** | Adopt in code only after officially raising minimum runtime |
+| **JDK 24 — JEP 478** | KDF API **preview in JDK 24** | Do not carry JDK 24 preview binaries across releases |
+| **JDK 25 — JEP 510** | KDF API **finalized** | Use standard `javax.crypto.KDF` from JDK 25; test providers |
+| **JDK 24 — JEP 496/497** | ML-KEM/ML-DSA via JCA | Test providers, trust, handshake/certs/interop if used |
+| **JDK 26 — JEP 500** | Warnings on deep reflection mutating `final` fields, default `warn` in JDK 27 too | Update serialization/ORM/agents; test `--illegal-final-field-mutation=deny` |
+| **JDK 27 — JEP 536** | JFR adds data redaction before events leave the JVM | Verify recording settings and policies; **keep access/retention controls** |
 
-**Quan trọng:** Đây là ma trận **risk discovery**, không phải đề xuất bật mọi feature cùng lúc. Ví dụ trên JDK 27, compact object headers mặc định và JIT/GC enhancements có thể làm memory footprint khác dù app JAR không đổi; muốn giải thích số liệu, ghi rõ **runtime flags thực tế**, chứ không chỉ so tên JDK.
+**Important:** This is a **risk discovery** matrix, not a recommendation to turn on every feature simultaneously. For example, on JDK 27, default compact object headers and JIT/GC improvements can alter memory footprint even with an unchanged app JAR; to explain metrics accurately, record **exact runtime flags**, not just JDK names.
 
-Các tính năng **preview/incubator** trong JDK 24 có thể khác trạng thái/chữ ký API ở release tiếp theo. Không dùng `--enable-preview` của JDK 24 để chạy một binary preview JDK 24 trên JDK 25/27. Khi cần tính năng chưa chuẩn, tạo **một migration track riêng theo version**, không gộp vào runtime-only canary.
+**Preview/incubator** features in JDK 24 may change state or API signatures in subsequent releases. Do not try to run a JDK 24 preview binary on JDK 25/27 with `--enable-preview`. When non-standard features are needed, open a **separate versioned migration track**, rather than mixing them into a runtime-only canary.
 
-Nguồn: [Oracle — Significant Changes JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html), [Oracle — Significant Changes JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html), [Oracle — Significant Changes JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html), [Oracle — Final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html).
+Sources: [Oracle — Significant Changes JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html), [Oracle — Significant Changes JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html), [Oracle — Significant Changes JDK 27](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html), [Oracle — Final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html).
 
-## 5. Baseline và metric gates trước canary
+## 5. Baselines and Metric Gates Before Canary
 
-**Mọi ngưỡng dưới đây là ví dụ để thiết kế gate, không phải chuẩn SLA bắt buộc**. Thay bằng SLO, tài nguyên, mức tải và thống kê thật của dịch vụ.
+**All thresholds below are gate-design examples, not mandatory SLA standards.** Substitute your service's real SLOs, resources, traffic, and statistics.
 
-### 5.1. Ghi baseline có ngữ cảnh
+### 5.1. Recording Contextual Baselines
 
-Nên có ít nhất **một cửa sổ ổn định sau warm-up**, một cửa sổ **tải cao**, và một phép thử **cold start/scale-up**. Với dịch vụ có chu kỳ ngày/đêm, cần baseline ở nhiều mức tải để tránh so “canary 9 giờ sáng” với “production 3 giờ sáng”.
+Capture at least **one steady post-warmup window**, one **high-load** window, and one **cold start/scale-up** check. For services with diurnal traffic cycles, baseline across multiple load tiers so you never compare a "9 AM canary" against "3 AM production".
 
-| Nhóm | Metric cần thu | Cách đọc đúng |
+| Group | Metrics to collect | Proper interpretation |
 | --- | --- | --- |
-| **Availability** | Successful requests / total eligible requests; 5xx và timeouts | Phân biệt server errors với client cancellations, giữ mẫu phân loại giống nhau |
-| **Latency** | Request p50/p95/p99 và max; p99 theo route quan trọng | Dùng histogram/traces, không lấy **trung bình p99 từng pod** làm p99 toàn service |
-| **Throughput** | **Successful completed rps**, offered/requested rps và concurrency | Nếu actual throughput giảm dù load generator gửi đều → có nút thắt |
-| **GC** | STW pause p95/p99/max, total STW, GC cycles, allocation rate, Full/Degenerated | Không cộng concurrent GC duration như STW |
-| **Memory** | Live heap sau GC, heap committed, process RSS, cgroup memory.current/peak, OOM | Heap used thấp không đồng nghĩa RSS/cgroup thấp |
-| **CPU** | Process CPU, node CPU, GC CPU nếu có, cgroup throttling | CPU % phụ thuộc quota/vCPU; ghi denominator |
-| **Thread & lock** | Thread count, virtual-thread scheduler backlog, monitor contention, DB connection waits | Nhiều virtual threads `WAITING` chưa phải lỗi |
-| **Runtime** | Cold-start-to-ready, restart rate, readiness failures, JIT warm-up | Tách startup SLO khỏi steady state |
-| **Dependencies** | DB latency/pool saturation, network errors, external API failures, queue lag | Tách lỗi phụ thuộc khỏi lỗi JVM |
-| **Security/correctness** | Failed authz, TLS handshakes, cert chain errors, signature/provider errors, data mismatches | **Không chấp nhận** regression bảo mật dù perf tốt |
-| **Cost** | RAM/CPU request per pod, number of replicas needed, storage/log volume | Tối ưu tỷ lệ throughput/SLO/cost, không chỉ tổng RAM |
+| **Availability** | Successful requests / total eligible requests; 5xx and timeouts | Separate server errors from client cancellations, keeping classification uniform |
+| **Latency** | Request p50/p95/p99 and max; p99 per critical route | Use histograms/traces; never take the **mean of per-pod p99s** as service p99 |
+| **Throughput** | **Successful completed rps**, offered/requested rps, and concurrency | If actual throughput drops despite steady load-generator pressure → bottleneck exists |
+| **GC** | STW pause p95/p99/max, total STW, GC cycles, allocation rate, Full/Degenerated | Do not add concurrent GC duration as STW |
+| **Memory** | Live heap after GC, heap committed, process RSS, cgroup `memory.current`/peak, OOM | Low heap used does not imply low RSS/cgroup usage |
+| **CPU** | Process CPU, node CPU, GC CPU if available, cgroup throttling | CPU % depends on quota/vCPU; record the denominator |
+| **Threads & locks** | Thread count, virtual-thread scheduler backlog, monitor contention, DB connection waits | Many `WAITING` virtual threads are not automatically a bug |
+| **Runtime** | Cold-start-to-ready, restart rate, readiness failures, JIT warm-up | Separate startup SLOs from steady state |
+| **Dependencies** | DB latency/pool saturation, network errors, external API failures, queue lag | Isolate dependency outages from JVM bugs |
+| **Security/correctness** | Failed authz, TLS handshakes, cert chain errors, signature/provider errors, data mismatches | **Never accept** a security regression even with great perf |
+| **Cost** | RAM/CPU requests per pod, required replica count, storage/log volume | Optimize throughput/SLO/cost ratio, not raw RAM alone |
 
-**Công thức căn bản** (đo cùng cửa sổ):
+**Core formulas** (measured over the same window):
 
 ```text
 availability = successful_eligible_requests / eligible_requests
@@ -157,83 +157,83 @@ actual_rps   = successful_completions       / wall_window_seconds
 STW_fraction = total_nonoverlapping_STW_ms  / window_elapsed_ms
 ```
 
-`STW_fraction` không phải tổng **GC overhead** vì G1/ZGC/Shenandoah có các hoạt động đồng thời hoặc phần việc không dừng JVM. Khi đo p99 request, phải dùng **đúng histogram buckets hoặc raw spans**; không lấy trung bình toán học của các p99 được tính trên nhiều pod.
+`STW_fraction` is not total **GC overhead**, since G1/ZGC/Shenandoah perform concurrent work or non-STW phases. When measuring request p99, use **aligned histogram buckets or raw spans**; never mathematically average per-pod p99 values.
 
-### 5.2. Ví dụ gate cho một endpoint quan trọng
+### 5.2. Sample Gates for a Critical Endpoint
 
-| Gate canary | Điều kiện mẫu (có thể thay) | Nếu vi phạm |
+| Canary gate | Sample condition (customizable) | On breach |
 | --- | --- | --- |
-| **HTTP 5xx/timeout** | Không vượt baseline + **0,2 điểm %** và không vượt hard SLO | **Rollback/pause ngay** nếu đủ dữ liệu hoặc lỗi rõ ràng |
-| **HTTP p99** | Không vượt **1,20 × baseline p99**, đồng thời không vượt hard SLO `300ms` | Pause, đối chiếu lượng tải và dependency |
-| **Completed rps** | Ở cùng offered load, không giảm quá **5%** | Điều tra CPU/GC/pool, cân nhắc rollback |
-| **Memory headroom** | `memory.current` ổn định dưới **80% cgroup limit** ở tải test | Pause; nếu tiến gần OOM, rollback |
-| **GC max pause** | Không xuất hiện Full GC gây spike vượt SLO | Kiểm tra heap/GC; rollback theo tác động thực |
-| **Restarts/OOM** | **Không có** OOMKilled hoặc restart bất thường vì JVM | **Rollback ngay**, giữ evidence khi an toàn |
-| **Data/security** | **Không có** lỗi ghi sai dữ liệu, authz bypass, TLS downgrade | **Dừng tăng traffic / rollback ngay** |
-| **Native/Unsafe warnings** | Không có warning mới chưa có owner/mitigation | Block promotion, cập nhật dependency/config |
-| **Statistical confidence** | Đủ request count và duration đại diện cho p99 của từng route | Không tự động promote nếu canary quá ít mẫu |
+| **HTTP 5xx/timeout** | No higher than baseline + **0.2 percentage points** and within hard SLO | **Roll back/pause immediately** once data suffices or clear errors occur |
+| **HTTP p99** | Within **1.20 × baseline p99**, and within hard SLO `300ms` | Pause, compare traffic mix and dependencies |
+| **Completed rps** | At equal offered load, drop no more than **5%** | Investigate CPU/GC/pools, consider rollback |
+| **Memory headroom** | `memory.current` stable below **80% cgroup limit** at test load | Pause; if approaching OOM, roll back |
+| **GC max pause** | No Full GC causing SLO-breaching spikes | Inspect heap/GC; roll back based on actual impact |
+| **Restarts/OOM** | **Zero** OOMKills or abnormal JVM restarts | **Roll back immediately**, preserving evidence safely |
+| **Data/security** | **Zero** data corruption, authz bypass, or TLS downgrades | **Cut traffic / roll back immediately** |
+| **Native/Unsafe warnings** | No new unowned/unmitigated warnings | Block promotion, update dependency/config |
+| **Statistical confidence** | Sufficient request volume and duration for per-route p99 | Do not auto-promote an under-sampled canary |
 
-Tất cả số **0,2pp, 1,20×, 5%, 80%, 300ms** là **ví dụ thiết kế**, không phải kết quả đo của bài. Một canary 1% có 30 request trong 5 phút **không đủ** để khẳng định HTTP p99 tốt; kéo dài quan sát, tăng test traffic có kiểm soát hoặc dùng synthetic load và confidence intervals phù hợp.
+All numbers — **0.2pp, 1.20×, 5%, 80%, 300ms** — are **design examples**, not benchmark results of this lesson. A 1% canary seeing 30 requests over 5 minutes **is insufficient** to validate HTTP p99; extend the window, raise controlled test traffic, or use synthetic loads and proper confidence intervals.
 
-**Thiết kế tốt phải có hai tầng:** **hard SLO** (không được phá) và **so với control group** (để tránh bị ảnh hưởng bởi downstream/global incident). Đặt thời lượng gate, kích cỡ mẫu, số lần vi phạm liên tiếp, và các **hard-stop không cần chờ thống kê** như data corruption, security bypass hoặc JVM startup failure.
+**Good gate design has two tiers:** **hard SLOs** (must never break) and **comparison against a control group** (to avoid misattributing shared downstream/global incidents). Define gate duration, sample sizes, consecutive breach counts, and **immediate hard-stops requiring no statistical wait** such as data corruption, security bypass, or JVM startup failure.
 
-### 5.3. “Canary tốt” phải so đúng cùng loại workload
+### 5.3. A "Good Canary" Compares Identical Workload Mixes
 
-- So **cùng endpoint/route, query distribution, payload size, authentication path**; không so một pod canary nhận health checks với một pod stable nhận giao dịch nặng.
-- Giữ CPU/Memory limits, replica concurrency và GC flags tương đương khi mục tiêu là đo **đúng ảnh hưởng runtime**.
-- Traffic có sticky sessions hoặc long-lived gRPC/WebSocket connections có thể khiến **traffic weight ≠ tỷ lệ request thực tế**. Đo actual flow.
-- Với async consumers, kiểm tra **queue lag, message redelivery, exactly-once/idempotency assumptions** ngoài HTTP metrics.
-- Đừng tăng lưu lượng chỉ vì CPU/RSS tốt nếu **request p99, correctness hoặc dữ liệu ghi** kém.
+- Compare **the same endpoints/routes, query distributions, payload sizes, and auth paths**; never compare a canary receiving health checks against a stable pod handling heavy transactions.
+- Keep CPU/Memory limits, per-replica concurrency, and GC flags equivalent when measuring **pure runtime impact**.
+- Sticky sessions or long-lived gRPC/WebSocket connections can make **traffic weight ≠ actual request share**. Measure actual flow.
+- For async consumers, monitor **queue lag, message redelivery, and exactly-once/idempotency assumptions** beyond HTTP metrics.
+- Never ramp traffic just because CPU/RSS improved if **request p99, correctness, or written data** degraded.
 
-## 6. Chuẩn bị build và khả năng quay về Java cũ
+## 6. Preparing Builds and Keeping the Ability to Revert to Old Java
 
-### 6.1. Runtime trước, compile sau
+### 6.1. Runtime First, Recompile Later
 
-Oracle khuyên **chạy chương trình với JDK mới trước khi recompile**. Giai đoạn runtime-only nên giữ application JAR cũ nếu nó tương thích với JDK đích; Java code dùng official APIs thường có khả năng tương thích tốt nhưng không được coi là bảo đảm tuyệt đối.
+Oracle advises **running the program on the new JDK before recompiling**. Keep the existing application JAR during the runtime-only phase if compatible with the target JDK; Java code using official APIs generally enjoys strong compatibility, though never as an absolute guarantee.
 
 ```bash
-# Kiểm tra JDK của terminal/build agent:
+# Inspect terminal/build agent JDK:
 java -version
 javac -version
 
-# Kiểm tra artifact đã đóng gói:
+# Inspect packaged artifact:
 jar --describe-module --file app.jar
 
-# Phân tích sử dụng JDK internals, trên JDK đích:
+# Analyze JDK internal usage on the target JDK:
 jdeps --jdk-internals --multi-release 25 --class-path "lib/*" app.jar
 
-# Quét Java SE APIs đang deprecated-for-removal:
+# Scan Java SE APIs deprecated-for-removal:
 jdeprscan --release 25 --for-removal --class-path "lib/*" app.jar
 
-# Kiểm kê JNI/FFM ở code đã biên dịch:
+# Inventory JNI/FFM in compiled code:
 jnativescan --class-path "app.jar:lib/*" --release 25 --print-native-access
 ```
 
-Các lệnh trên là **mẫu cho Linux/macOS và JDK 25**, yêu cầu JAR/dependencies đúng đường dẫn. **Windows dùng `;` làm separator classpath** và kiểm tra cú pháp của từng công cụ với `--help`. `jar --describe-module` mô tả module, không thể xác minh toàn bộ tương thích. `jdeps` là static dependency analyzer, có thể bỏ các class chỉ được nạp bằng reflection; `jdeprscan` tìm Java SE deprecated APIs; `jnativescan` nhận diện restricted native operations/declarations, không chứng minh **mọi code path đã chạy**.
+These commands are **Linux/macOS JDK 25 examples**, requiring valid JAR/dependency paths. **Windows uses `;` as classpath separator**; verify each tool's syntax via `--help`. `jar --describe-module` describes modules without certifying full compatibility. `jdeps` is a static analyzer that can miss reflectively loaded classes; `jdeprscan` locates deprecated Java SE APIs; `jnativescan` finds restricted native operations/declarations without proving **all code paths ran**.
 
-Thêm runtime smoke/integration tests vì **cảnh báo JNI/Unsafe hoặc lỗi reflection có thể chỉ xuất hiện khi chức năng hiếm được kích hoạt**.
+Add runtime smoke/integration tests because **JNI/Unsafe warnings or reflection failures may trigger only when rare features run**.
 
-### 6.2. Compilation target không phải runtime JDK
+### 6.2. Compilation Target Is Not the Runtime JDK
 
-Nếu build bằng JDK 25 nhưng vẫn cần **rollback về JVM 21**, đặt target API/classfile xuống 21 trong giai đoạn đầu:
+If building on JDK 25 while still needing **rollback to JVM 21**, target API/classfile level 21 initially:
 
 ```bash
-# Ví dụ ứng dụng Java thuần có source tương thích Java 21:
+# Example pure Java app with Java 21-compatible source:
 javac --release 21 -d out src/com/example/Main.java
 ```
 
-`--release 21` buộc compiler dùng API công khai và classfile level của **Java 21**; **không** làm runtime Java 21 có những API chỉ xuất hiện ở Java 24/25. Các dependency transitives có thể chứa bytecode hoặc gọi API mới hơn, nên vẫn cần test **trên JVM 21 thật**, không chỉ test bằng JDK 25.
+`--release 21` restricts the compiler to **Java 21** public APIs and classfile level; it **does not** magically add Java 24/25 APIs to a Java 21 runtime. Transitive dependencies may still ship newer bytecode or API calls, so always test **on a real JVM 21**, not solely on JDK 25.
 
-Ví dụ Maven cho giai đoạn **runtime-only**:
+Maven example for the **runtime-only** phase:
 
 ```xml
 <properties>
-    <!-- Mã đầu ra tiếp tục chạy được trên Java 21 nếu dependencies tương thích. -->
+    <!-- Output remains runnable on Java 21 if dependencies are compatible. -->
     <maven.compiler.release>21</maven.compiler.release>
 </properties>
 ```
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -251,25 +251,25 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Sau khi **runtime mới đã ổn định** và tổ chức chấp nhận bỏ fallback JDK 21, nâng `--release` lên 25 rồi mới dùng các API chỉ có từ 24/25. Nếu giữ source chỉ dùng APIs từ Java 24, có thể chọn `--release 24` nhưng JDK 24 non-LTS **không nên là runtime rollback lâu dài**.
+Once the **new runtime is stable** and the organization retires the JDK 21 fallback, raise `--release` to 25 before using 24/25-only APIs. If source uses only Java 24 APIs, `--release 24` works, yet non-LTS JDK 24 **should not be a long-term rollback runtime**.
 
-### 6.3. Kiểm tra `UnsupportedClassVersionError` trước khi rollback
+### 6.3. Guarding Against `UnsupportedClassVersionError` Before Rollback
 
-Một JAR chứa classfiles biên dịch cho Java 25 có thể **không nạp** trên Java 21 hoặc 24, gây `UnsupportedClassVersionError`. Đây là khác biệt **khả năng thực thi bytecode**, không sửa được bằng cách thêm `-Djava.*` hoặc `--add-opens`.
+A JAR containing classfiles compiled for Java 25 **cannot load** on Java 21 or 24, throwing `UnsupportedClassVersionError`. This is a **bytecode execution constraint**, unfixable with `-Djava.*` or `--add-opens`.
 
-Các lựa chọn khi muốn rollback về JDK cũ:
+Options when preserving rollback to an older JDK:
 
-- Giữ **artifact cũ đã biết chạy được** trên JDK cũ, cùng SBOM/digest và launch config; khi rollback dùng **bản cũ ấy**, không dùng JAR mới.
-- Hoặc duy trì **dual-build** có test bảo đảm code/dependencies tương thích mục tiêu cũ (chỉ khi thực sự cần và có chính sách hỗ trợ).
-- Nếu dữ liệu đã thay đổi theo format mới, cả việc chạy JAR cũ cũng **chưa đủ**; cần kế hoạch dữ liệu backward-compatible.
+- Retain the **known-good old artifact** built for the old JDK, along with SBOM/digest and launch config; on rollback, deploy **that old artifact**, not the new JAR.
+- Or maintain a tested **dual-build** keeping code/dependencies compatible with the older target (only when genuinely needed and supported).
+- If persistent data moved to a new format, running the old JAR alone **is insufficient**; a backward-compatible data plan is required.
 
-**Preview Java 24** (`--enable-preview` và classfile preview) không phải giải pháp duy trì một binary chạy xuyên các JDK. Preview binary chỉ được dùng theo quy định của release tương ứng; phải cập nhật source và biên dịch lại khi nâng phiên bản.
+**Java 24 preview** (`--enable-preview` and preview classfiles) is not a mechanism for cross-JDK binaries. Preview binaries run only on their matching release; source must be updated and recompiled when upgrading versions.
 
-## 7. Kiểm thử trước production theo từng lớp
+## 7. Layered Pre-Production Testing
 
-### 7.1. Lớp 1 — Launch và compatibility gate
+### 7.1. Layer 1 — Launch and Compatibility Gate
 
-Tạo **cùng application artifact** chạy lần lượt trên baseline JDK và target JDK trong môi trường test:
+Run the **same application artifact** sequentially on baseline JDK and target JDK in a test environment:
 
 ```bash
 java -version
@@ -280,23 +280,23 @@ java -Xms512m -Xmx512m \
   -jar app.jar
 ```
 
-**Các checks bắt buộc:** startup thành công, readiness đúng; không `Unrecognized VM option`, `UnsupportedClassVersionError`, `NoSuchMethodError`, `InaccessibleObjectException`, `IllegalCallerException`, `UnsatisfiedLinkError` hoặc TLS initialization error. Khi gặp lỗi, truy ra **JDK/agent/lib/module/flag cụ thể**, không thêm `--add-opens=ALL-UNNAMED` trên diện rộng để che vấn đề.
+**Mandatory checks:** clean startup, accurate readiness; zero `Unrecognized VM option`, `UnsupportedClassVersionError`, `NoSuchMethodError`, `InaccessibleObjectException`, `IllegalCallerException`, `UnsatisfiedLinkError`, or TLS initialization failures. On error, trace the **exact JDK/agent/lib/module/flag**, rather than slapping on broad `--add-opens=ALL-UNNAMED` to hide symptoms.
 
-### 7.2. Lớp 2 — Functional & integration gate
+### 7.2. Layer 2 — Functional & Integration Gate
 
-- **Auth/TLS/crypto:** xác minh truststore/keystore, CA chain, cipher suites, JWT/signature, mTLS, certificate revocation theo chính sách.
-- **Database:** transactions, time zones, JDBC driver, connection pool, batch/streaming, rollback transaction và schema compatibility.
-- **Serialization:** JSON/CBOR/Protobuf/Java serialization nếu có, thứ tự field, Unicode UTF-8, locale/CLDR, data formats và message consumers.
-- **Native/libs:** JNI/FFM/JNA/JavaCPP, OS loader deps, `jnativescan`; chạy cả first-call lazy-loading paths trên từng OS/arch.
-- **Concurrency:** virtual threads, locks, deadlocks, memory visibility, thread-local contexts, interrupts/timeouts, graceful cancellation và scheduler pressure.
-- **Observability:** Java agents, tracing, metrics exporters, structured logging/JFR, GC parsers, actuator endpoints và error handlers.
-- **Failure paths:** DB unavailable, broker backlog, TLS handshake fail, packet loss, OOM pressure, process signal và restart.
+- **Auth/TLS/crypto:** verify truststore/keystore, CA chain, cipher suites, JWT/signatures, mTLS, and certificate revocation per policy.
+- **Database:** transactions, time zones, JDBC driver, connection pool, batching/streaming, transaction rollback, and schema compatibility.
+- **Serialization:** JSON/CBOR/Protobuf/Java serialization if used, field ordering, UTF-8 Unicode, locale/CLDR, data formats, and message consumers.
+- **Native/libs:** JNI/FFM/JNA/JavaCPP, OS loader deps, `jnativescan`; trigger lazy-loaded first calls on every OS/arch.
+- **Concurrency:** virtual threads, locks, deadlocks, memory visibility, thread-local contexts, interrupts/timeouts, graceful cancellation, and scheduler pressure.
+- **Observability:** Java agents, tracing, metrics exporters, structured logging/JFR, GC parsers, actuator endpoints, and error handlers.
+- **Failure paths:** DB outage, broker backlog, TLS handshake failure, packet loss, OOM pressure, OS signals, and restarts.
 
-Không chỉ chạy unit tests. Nếu ứng dụng phụ thuộc network, certs, DB hoặc native libraries, **integration/E2E trên runtime image cuối** là gate bắt buộc.
+Do not stop at unit tests. Whenever an application uses networks, certs, DBs, or native libraries, **integration/E2E tests on the final runtime image** are mandatory gates.
 
-### 7.3. Lớp 3 — Future-compatibility gate
+### 7.3. Layer 3 — Future-Compatibility Gate
 
-Trong **JDK 24–27**, native access chưa được cấp quyền mặc định phát **cảnh báo** nhưng có thể kiểm thử chế độ nghiêm ngặt:
+In **JDK 24–27**, ungranted native access emits **warnings** by default, yet strict mode can be tested:
 
 ```text
 java --illegal-native-access=deny \
@@ -304,54 +304,54 @@ java --illegal-native-access=deny \
      -jar app.jar
 ```
 
-**Lưu ý:** ví dụ dùng `-jar` nên code ứng dụng có thể ở **unnamed module**; `com.example.nativebridge` chỉ có tác dụng nếu module thực đó đã được resolve. Đối với classpath JNI bridge chưa modular hóa, có thể cần `ALL-UNNAMED` trong giai đoạn tạm với review security, hoặc chuyển bridge lên module path. Không sao chép ví dụ này mà không kiểm tra module thực.
+**Note:** the example uses `-jar`, placing app code in the **unnamed module**; `com.example.nativebridge` only takes effect if that real module is resolved. For non-modular classpath JNI bridges, `ALL-UNNAMED` may be temporarily needed with security review, or the bridge can move onto the module path. Never copy this snippet blindly without verifying real module names.
 
-Từ **JDK 26**, nếu dùng deep reflection sửa `final` fields:
+Starting in **JDK 26**, if deep reflection mutates `final` fields:
 
 ```text
 java --illegal-final-field-mutation=deny -jar app.jar
 ```
 
-`deny` giúp phát hiện tương thích tương lai; có thể làm ứng dụng **không chạy**, nên dùng trong CI/staging trước. `--illegal-native-access=deny` không thay cho `--illegal-final-field-mutation=deny`; chúng kiểm soát **hai nhóm hành vi độc lập**. Không bật `allow` để xóa cảnh báo rồi coi như đã sẵn sàng nâng cấp.
+`deny` catches future incompatibilities early; it can cause the app **not to run**, so execute it in CI/staging first. `--illegal-native-access=deny` does not substitute for `--illegal-final-field-mutation=deny`; they enforce **two independent behaviors**. Never enable `allow` to silence warnings and claim readiness.
 
-Nguồn: [Oracle JDK 27 — Native Access Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html), [Oracle JDK 27 — Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html).
+Sources: [Oracle JDK 27 — Native Access Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html), [Oracle JDK 27 — Preparing for final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html).
 
-## 8. Chọn chiến lược rollout: canary, blue-green hay rolling?
+## 8. Choosing a Rollout Strategy: Canary, Blue-Green, or Rolling?
 
-| Chiến lược | Cách hoạt động | Điểm mạnh | Rủi ro cần kiểm soát |
+| Strategy | How it works | Strengths | Risks to manage |
 | --- | --- | --- | --- |
-| **Canary / weighted routing** | Dẫn 1%, 5%, 25%... traffic đến target JVM, còn baseline phục vụ phần lớn | So **cùng thời điểm** và dừng tăng traffic sớm | Không đại diện nếu user/sticky sessions/request mix khác |
-| **Blue-green** | Giữ hai tập pod/VM đầy đủ, chuyển traffic từ blue cũ sang green mới | Chuyển/rollback nhanh ở tầng traffic | Chi phí tài nguyên kép, state/database phải tương thích |
-| **Rolling update** | Thay pod/instance từng phần với surge/unavailable budgets | Dễ tích hợp orchestration và ít tốn năng lực dự phòng | Mixed-version lâu; rollback có thể chậm nếu image cũ bị thu hồi |
-| **Shadow traffic** | Gửi bản sao request để target xử lý quan sát (không trả cho user) | Kiểm tra đọc/tính toán trước khi phát traffic thật | Tuyệt đối tránh **ghi side effects/double payments** nếu không có cô lập |
-| **Feature-flag rollout** | Tách việc enable API/logic mới khỏi runtime deployment | Có thể giảm rủi ro riêng từng tính năng | **Không** đảo lỗi JVM startup, JNI, GC hoặc bytecode mới |
-| **Dark launch / synthetic** | Chạy target JVM với load giả lập/chỉ đọc | Thu evidence sớm, ít ảnh hưởng user | Không thay hoàn toàn traffic distribution thực |
+| **Canary / weighted routing** | Routes 1%, 5%, 25%... traffic to target JVM while baseline serves majority | **Contemporaneous** comparison and early traffic halt | Unrepresentative if user/sticky sessions/request mix differ |
+| **Blue-green** | Runs two full pod/VM fleets, shifting traffic from blue to green | Fast traffic-layer cutover/rollback | Double resource cost; state/DB must stay compatible |
+| **Rolling update** | Replaces pods/instances incrementally within surge/unavailable budgets | Simple orchestration integration, low idle capacity | Long mixed-version window; slow rollback if old images are evicted |
+| **Shadow traffic** | Mirrors requests to target for observation (no user response returned) | Tests read/compute paths before live user traffic | Strictly prevent **write side effects/double payments** without isolation |
+| **Feature-flag rollout** | Decouples new API/logic enablement from runtime deployment | Reduces per-feature blast radius | **Cannot** revert JVM startup, JNI, GC, or new bytecode failures |
+| **Dark launch / synthetic** | Exercises target JVM with synthetic/read-only load | Early evidence with minimal user impact | Never fully mirrors live traffic distributions |
 
-**Khuyến nghị cho nâng JVM:** canary hoặc blue-green với **baseline JVM còn hoạt động**, **routing có thể đảo ngay**, và khả năng **so sánh metrics theo revision**. Với batch workers/queue consumers không có HTTP routing, có thể triển khai theo **partition, consumer group hoặc shard** với owner rõ và khả năng requeue/idempotency.
+**Recommendation for JVM upgrades:** canary or blue-green with **baseline JVM kept warm**, **instantaneous routing revert**, and **revision-tagged metrics comparison**. For batch workers/queue consumers lacking HTTP routing, roll out by **partition, consumer group, or shard** with clear ownership and requeue/idempotency support.
 
-### 8.1. Các giai đoạn triển khai mẫu
+### 8.1. Sample Deployment Stages
 
-| Gate | Traffic đến runtime mới | Mục tiêu | Điều kiện sang bước kế |
+| Gate | Traffic to new runtime | Objective | Promotion criteria |
 | --- | ---: | --- | --- |
-| **G0 — preflight** | **0%** | Có image/digest, rollback rehearsal, dashboards, schema compatibility | All critical tests PASS, on-call available |
-| **G1 — synthetic/internal** | Chỉ test traffic | Cold startup, TLS/cert, DB, native first use, probes | Không correctness/security error |
-| **G2 — initial canary** | **1%** (ví dụ) | Kiểm tra sớm lỗi hiếm/startup/GC/warmup | Đủ requests và latency/error metrics |
-| **G3 — expanded canary** | **5% → 25%** | CPU/RSS/GC dưới tải tăng, queue & DB effects | SLO/relative gates PASS ở từng mức |
-| **G4 — controlled majority** | **50%** | Test capacity, blast radius và mixed-version coexistence | No resource regression, đủ thời gian quan sát |
-| **G5 — full traffic** | **100%** | Rút stable khỏi traffic nhưng giữ sẵn rollback artifact | Theo dõi sau cutover, hard SLO OK |
-| **G6 — closeout** | 100% + stability window | Review và kết thúc migration | Có báo cáo, dọn tài nguyên theo thời hạn |
+| **G0 — preflight** | **0%** | Image/digest ready, rollback rehearsed, dashboards, schema compatibility | All critical tests PASS, on-call staffed |
+| **G1 — synthetic/internal** | Test traffic only | Cold startup, TLS/certs, DB, native first use, probes | Zero correctness/security errors |
+| **G2 — initial canary** | **1%** (example) | Early detection of rare/startup/GC/warmup errors | Sufficient requests and latency/error metrics |
+| **G3 — expanded canary** | **5% → 25%** | CPU/RSS/GC under rising load, queue & DB effects | SLO/relative gates PASS at each tier |
+| **G4 — controlled majority** | **50%** | Verify capacity, blast radius, and mixed-version coexistence | No resource regression, adequate soak duration |
+| **G5 — full traffic** | **100%** | Drain traffic off stable while keeping rollback artifact ready | Post-cutover monitoring, hard SLOs healthy |
+| **G6 — closeout** | 100% + stability window | Review and close migration | Report filed, old resources retired on schedule |
 
-**Các tỷ lệ 1/5/25/50/100% chỉ là minh họa**. Với service nhỏ, 1% quá ít để ước lượng p99; cần kéo dài gate hoặc tăng thử tải. Với dịch vụ có latency SLO nghiêm ngặt, mỗi bước có thể yêu cầu **hàng giờ hoặc nhiều chu kỳ tải**; không nâng tự động theo timer nếu không đủ bằng chứng.
+**Percentages 1/5/25/50/100% are illustrative only.** For low-volume services, 1% generates too few samples for p99; lengthen gates or inject controlled synthetic traffic. Services with strict latency SLOs may require **hours or multiple traffic cycles** per step; never auto-promote purely on a timer without evidence.
 
-**Không đồng nhất traffic percentage với replica percentage.** Load balancer/session affinity, request duration, gRPC persistent connections và consumer partition assignment có thể khiến lượng công việc thực lệch rất nhiều. Dashboard phải hiển thị **requests/sec thực theo deployment revision**.
+**Never equate traffic percentage with replica percentage.** Load balancers, session affinity, request durations, long-lived gRPC connections, and consumer partition assignments can skew actual work significantly. Dashboards must display **actual requests/sec per deployment revision**.
 
-## 9. Quan sát JVM và ứng dụng trong từng bước canary
+## 9. Monitoring JVM and Application Behavior Through Each Canary Step
 
-Một canary chỉ an toàn khi dashboard **phân biệt old revision với new revision** và theo dõi cùng cửa sổ thời gian. Không đợi user phàn nàn mới bật metrics.
+A canary is safe only when dashboards **separate old revision from new revision** over the exact same time window. Do not wait for user complaints before turning on metrics.
 
-### 9.1. Ghi JVM identity để tránh nhầm image và build
+### 9.1. Logging JVM Identity to Avoid Image and Build Confusion
 
-Log ở lúc startup **thông tin không nhạy cảm**, gồm runtime version/vendor, service build ID, JVM flags quan trọng, GC và container revision. Có thể thêm endpoint nội bộ hoặc startup log:
+Log **non-sensitive identity details** at startup, including runtime version/vendor, service build ID, key JVM flags, GC, and container revision. Optionally expose via internal status endpoints or startup logs:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -368,17 +368,17 @@ public final class RuntimeIdentity {
                 + Runtime.getRuntime().availableProcessors());
         System.out.println("uptimeMs="
                 + ManagementFactory.getRuntimeMXBean().getUptime());
-        // Commit, image digest, environment nên được inject từ pipeline
-        // bằng metadata được kiểm soát, không lấy từ dữ liệu người dùng.
+        // Commit, image digest, and environment should be injected from the pipeline
+        // via controlled metadata, never taken from user input.
     }
 }
 ```
 
-**Không log toàn bộ `VM.system_properties` ra public logs:** chúng có thể chứa cấu hình DB, credential hoặc đường dẫn nhạy cảm. Tương tự, JFR và dump files cần được bảo vệ. Thông tin `availableProcessors` có thể phản ánh cgroup quota; nếu muốn so công bằng, ghi cả CPU request/limit bên ngoài JVM.
+**Never dump full `VM.system_properties` to public logs:** they can leak DB configs, credentials, or sensitive paths. Protect JFR and dump files similarly. `availableProcessors` may reflect cgroup quotas; for fair comparisons, also record external CPU requests/limits.
 
-### 9.2. JVM Unified Logging cho GC và safepoints
+### 9.2. JVM Unified Logging for GC and Safepoints
 
-Dùng cùng format và retention cho **baseline** và **canary**:
+Use identical format and retention for **baseline** and **canary**:
 
 ```bash
 java \
@@ -387,21 +387,21 @@ java \
   -jar app.jar
 ```
 
-Ví dụ là shell POSIX; Windows PowerShell cần dùng một dòng hoặc syntax nối dòng của PowerShell. Xác nhận `java -Xlog:help` trên build đích để biết tags/levels. Đừng mang các flags `-XX:+PrintGCDetails`/`-Xloggc` từ Java 8 như cấu hình mới; Unified Logging là cách được hỗ trợ.
+Example uses POSIX shell; Windows PowerShell requires a single line or PowerShell line continuation. Verify `java -Xlog:help` on the target build for supported tags/levels. Do not carry Java 8 `-XX:+PrintGCDetails`/`-Xloggc` flags into new setups; Unified Logging is the supported mechanism.
 
-**Đọc và so sánh:**
+**Reading and comparing:**
 
-- **GC pause**: số lượng STW pauses, p95/p99/max, total STW trong cùng duration; không cộng phases con hai lần.
-- **Concurrent work**: duration và CPU cost riêng, không quy toàn bộ vào stop-the-world.
-- **Heap/live set**: after-GC occupancy, committed heap, allocation rate, Full GC hoặc Degenerated GC.
-- **Safepoints**: thời gian đến safepoint và thời gian thực hiện; không coi mọi safepoint là GC.
-- **GC algorithm**: xác nhận bằng startup log/`VM.flags`, tránh so G1 baseline với Shenandoah new khi mục tiêu chỉ là JVM version.
+- **GC pauses**: count of STW pauses, p95/p99/max, total STW over identical duration; avoid double-counting sub-phases.
+- **Concurrent work**: track duration and CPU cost separately without folding into stop-the-world totals.
+- **Heap/live set**: after-GC occupancy, committed heap, allocation rate, Full GC or Degenerated GC.
+- **Safepoints**: time-to-safepoint and operation time; not every safepoint is GC.
+- **GC algorithm**: verify via startup log/`VM.flags`, avoiding comparing baseline G1 against new Shenandoah when isolating a JVM version bump.
 
-**JDK 27 compact object headers mặc định** có thể thay đổi heap occupancy; **đừng giải thích RSS giảm/tăng chỉ từ GC log**. Đo RSS/cgroup và CPU/throughput song song, kể cả ảnh hưởng native memory và metaspace.
+**JDK 27's default compact object headers** can shift heap occupancy; **never explain RSS changes from GC logs alone**. Measure RSS/cgroup and CPU/throughput concurrently, accounting for native memory and metaspace.
 
-### 9.3. JFR để so CPU, locks, allocation và virtual threads
+### 9.3. JFR for Comparing CPU, Locks, Allocations, and Virtual Threads
 
-Bật recording có giới hạn:
+Enable bounded recording:
 
 ```bash
 java \
@@ -409,7 +409,7 @@ java \
   -jar app.jar
 ```
 
-Khi đang chạy và có quyền attach:
+While running with attach permissions:
 
 ```text
 jcmd <PID> VM.version
@@ -422,9 +422,9 @@ jcmd <PID> JFR.start name=migration-incident settings=profile duration=2m filena
 jcmd <PID> JFR.dump name=migration-incident filename=/var/tmp/incident-snapshot.jfr
 ```
 
-`JFR.dump` chỉ hoạt động nếu recording đã tồn tại/chưa bị xóa; nếu dùng `duration=2m`, recording có thể tự kết thúc trước khi gọi `dump`. Nên kiểm tra `JFR.check` và file `incident.jfr`. **Đường dẫn file do process JVM đích ghi**, có thể nằm trong container khác host.
+`JFR.dump` works only while the recording still exists/hasn't been cleared; with `duration=2m`, the recording may finish before `dump` runs. Verify with `JFR.check` and inspect `incident.jfr`. **File paths are written by the target JVM process**, which may sit inside a container separate from the host.
 
-Đọc nhanh:
+Quick inspection:
 
 ```text
 jfr summary incident.jfr
@@ -435,34 +435,34 @@ jfr print --events jdk.SocketRead,jdk.FileRead incident.jfr
 jfr print --events jdk.VirtualThreadPinned incident.jfr
 ```
 
-Nếu một event không có, kiểm tra `.jfc` settings/thresholds và `jfr metadata`; **không khẳng định lỗi không xảy ra** chỉ vì recording không chứa event đó. JDK 27 còn có tăng cường redaction của JFR (JEP 536), nhưng **vẫn cần ACL, retention và kiểm soát file artifacts**.
+If an event is absent, check `.jfc` settings/thresholds and `jfr metadata`; **never conclude an issue cannot happen** solely because a recording lacks that event. JDK 27 strengthens JFR redaction (JEP 536), yet **ACLs, retention, and artifact controls remain essential**.
 
-### 9.4. Đối chiếu theo một timeline
+### 9.4. Correlating Along a Single Timeline
 
 ```text
-2026-11-29T09:00:00+07:00  rollout G2 1% bắt đầu
+2026-11-29T09:00:00+07:00  rollout G2 1% started
 2026-11-29T09:02:10+07:00  canary actual_rps: 80; stable actual_rps: 7,900
 2026-11-29T09:03:20+07:00  canary p99=480ms, stable p99=180ms
-2026-11-29T09:03:21+07:00  GC pause max 6ms, CPU throttling tăng
-2026-11-29T09:03:22+07:00  JFR: ThreadPark + DB pool wait tăng
-2026-11-29T09:03:25+07:00  Gate FAIL → dừng nâng traffic, điều tra
+2026-11-29T09:03:21+07:00  GC pause max 6ms, CPU throttling spiked
+2026-11-29T09:03:22+07:00  JFR: ThreadPark + DB pool waits increased
+2026-11-29T09:03:25+07:00  Gate FAIL → halt traffic ramp, investigate
 ```
 
-**Dữ liệu hoàn toàn giả định.** `GC pause 6 ms` không đủ giải thích mọi request mất 480 ms; **CPU throttling và DB pool wait** có thể là nguyên nhân mạnh hơn. Trong postmortem, nêu rõ *observed*, *hypothesis* và *verified* thay vì viết nguyên nhân chỉ dựa vào sự kiện xuất hiện gần nhau.
+**Data is purely hypothetical.** A `6 ms GC pause` does not explain 480 ms requests; **CPU throttling and DB pool waits** are stronger suspects. In postmortems, clearly label *observed*, *hypothesis*, and *verified* instead of claiming causation from timestamp proximity alone.
 
-Nguồn: [Oracle JDK 27 — jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 — jfr](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html), [Oracle JDK 27 — Java launcher and Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Sources: [Oracle JDK 27 — jcmd](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html), [Oracle JDK 27 — jfr](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html), [Oracle JDK 27 — Java launcher and Unified Logging](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-## 10. Gate quyết định: tiếp tục, giữ nguyên hay rollback?
+## 10. Decision Gates: Promote, Hold, or Roll Back?
 
-Mọi bước rollout cần một **người/cơ chế có quyền stop và rollback**, thay vì chỉ thông báo dashboard đỏ. Nên định nghĩa ba trạng thái:
+Every rollout step needs an **explicit authority/mechanism to halt and roll back**, not just a red dashboard alert. Define three outcomes:
 
-- **PASS / Promote:** tất cả hard gates đạt, đủ mẫu, tính đúng, latency, throughput, CPU và memory đạt.
-- **HOLD / Investigate:** canary ít requests, một metric bất thường nhưng chưa đủ bằng chứng, hoặc toàn hệ thống/downstream cùng gặp incident. **Không tăng traffic** trong HOLD.
-- **FAIL / Rollback:** hard SLO bị phá rõ rệt, restart/OOM, lỗi dữ liệu/bảo mật, lỗi startup/readiness, hoặc regression đủ mẫu/độ tin cậy.
+- **PASS / Promote:** all hard gates pass, sufficient samples, correctness verified, latency, throughput, CPU, and memory healthy.
+- **HOLD / Investigate:** canary traffic too low, an anomalous metric lacks conclusive evidence, or a shared global/downstream incident is underway. **Do not increase traffic** during HOLD.
+- **FAIL / Rollback:** clear hard-SLO breach, restarts/OOMs, data/security failures, startup/readiness failures, or statistically confident regressions.
 
-### 10.1. Quy tắc minh họa — không phải định dạng native của Kubernetes
+### 10.1. Illustrative Rules — Not Native Kubernetes CRDs
 
-Một nhóm có thể ghi quy tắc ra YAML trong tài liệu release (đây **chỉ là hợp đồng vận hành minh họa**, **không phải CRD để đưa thẳng vào cluster**):
+Teams can document gate policies in YAML inside release records (this is **strictly an illustrative operational contract**, **not a CRD to apply directly to a cluster**):
 
 ```yaml
 migration:
@@ -493,92 +493,92 @@ migration:
     data_contract: "S1-compatible"
 ```
 
-Con số và tên phiên bản trong YAML là **ví dụ**, không phải một kết quả benchmark. `p99_relative_to_control_max=1.20` phải được hiểu là p99 của **cùng loại request/route** và cửa sổ tương đương; hard SLO vẫn quan trọng hơn tỷ lệ tương đối.
+Numbers and version names in this YAML are **examples**, not benchmark results. `p99_relative_to_control_max=1.20` applies to p99 across **equivalent request/route classes** and windows; hard SLOs still override relative ratios.
 
-**Thống kê p99 cần đủ mẫu.** Với vài chục requests, một outlier làm p99 biến động mạnh. Cần xác định `minimum_observations` dựa trên khối lượng dịch vụ và yêu cầu độ tin cậy. Đặc biệt đừng tính trung bình các p99 per-instance; sử dụng **histogram sum theo cùng buckets** hoặc raw events theo phương pháp có căn cứ.
+**p99 statistics require adequate sample size.** With only dozens of requests, a single outlier swings p99 wildly. Set `minimum_observations` from service volume and confidence targets. Crucially, never average per-instance p99 values; aggregate **compatible histogram buckets** or raw events rigorously.
 
-### 10.2. Ba cấp lỗi và phản ứng
+### 10.2. Three Severity Tiers and Responses
 
-| Cấp | Ví dụ | Phản ứng |
+| Tier | Examples | Response |
 | --- | --- | --- |
-| **STOP ngay** | Data corruption, auth bypass, sai kết quả giao dịch, OOMKilled, restart liên tục, error rate tăng lớn | Cắt traffic mới tới canary, rollback theo kế hoạch, bảo toàn dữ liệu/logs |
-| **HOLD và điều tra** | p99 tăng nhẹ nhưng thấp hơn hard SLO, canary traffic ít, CPU tăng có thể do warm-up | Giữ nguyên weight, quan sát thêm, JFR/GC/OS diagnostics |
-| **PASS có điều kiện** | Metrics đạt, request mix đại diện, đủ mẫu, không warnings mới chưa xử lý | Tăng traffic một mức và **đánh giá lại** |
+| **STOP immediately** | Data corruption, auth bypass, wrong transaction outcomes, OOMKilled, crash loops, sharp error spikes | Cut new traffic to canary, execute planned rollback, preserve data/logs |
+| **HOLD and investigate** | Slight p99 bump still under hard SLO, sparse canary traffic, CPU rise possibly from warm-up | Keep traffic weight fixed, gather JFR/GC/OS diagnostics |
+| **Conditional PASS** | Metrics pass, representative request mix, adequate samples, no unaddressed new warnings | Advance traffic one tier and **re-evaluate** |
 
-**Không cần chờ đủ 10.000 requests khi thấy dữ liệu bị ghi sai hoặc security bypass**. Ngược lại, không rollback một bản JVM tốt chỉ vì **toàn bộ dịch vụ** cùng chịu một outage của database chung; cần phân biệt lỗi của canary với sự kiện độc lập bằng control group, nhưng vẫn thực hiện hard-stop nếu nguy cơ mất an toàn.
+**Never wait for 10,000 requests once data corruption or a security bypass is observed.** Conversely, do not roll back a healthy JVM release merely because the **entire service** suffers a shared database outage; separate canary faults from shared incidents via the control group, while still honoring hard-stops on safety risks.
 
-## 11. Chuẩn bị rollback trước cả khi canary nhận traffic
+## 11. Preparing Rollback Before the Canary Receives a Single Request
 
-**Rollback khả thi là một năng lực đã được kiểm thử**, không phải câu “có thể deploy lại image cũ” trong tài liệu.
+**A viable rollback is a tested capability**, not a line in a doc saying "we can redeploy the old image".
 
-### 11.1. Bốn tầng rollback phải định nghĩa riêng
+### 11.1. Four Rollback Layers That Must Be Defined Separately
 
-| Tầng | Có thể đảo bằng gì? | Phải chứng minh trước rollout |
+| Layer | How it is reverted | Must prove before rollout |
 | --- | --- | --- |
-| **L1 — traffic routing** | Cân bằng tải/service mesh/ingress chuyển requests sang stable revision | Weight có thể đổi nhanh, sticky sessions/long-lived connections được drain |
-| **L2 — runtime & artifact** | Redeploy exact **image digest/JAR+JDK+flags** cũ, không kéo `latest` | Image tồn tại, registry truy cập được, startup/readiness thành công |
-| **L3 — feature/config** | Tắt feature flag, đổi VM flags, TLS/provider settings, vô hiệu optional path | Flag có tác dụng khi nào? Có cần **restart JVM** không? |
-| **L4 — state & protocol** | Expand/contract, readers hỗ trợ hai schema, backfill/compensation | **Không thể** suy DB migration có down migration an toàn |
+| **L1 — traffic routing** | Load balancer/service mesh/ingress shifts requests back to stable revision | Weights shift rapidly; sticky sessions/long-lived connections drain cleanly |
+| **L2 — runtime & artifact** | Redeploy exact old **image digest/JAR+JDK+flags**, never pulling `latest` | Image exists, registry reachable, startup/readiness succeeds |
+| **L3 — feature/config** | Toggle feature flag off, adjust VM flags, TLS/provider settings, disable optional path | When flag takes effect; whether a **JVM restart** is required |
+| **L4 — state & protocol** | Expand/contract, dual-schema readers, backfill/compensation | **Cannot** assume DB migrations have safe down-migrations |
 
-**Đừng dùng “rollback = chạy lại deployment trước”** nếu schema/payload hoặc crypto format đã thay. Một hệ thống có thể trở lại JDK 21 mà **không thể đọc record do Java 25 service đã ghi** bằng serialized form mới.
+**Never treat "rollback = re-run previous deployment" as valid** if schemas, payloads, or crypto formats evolved. A system can revert to JDK 21 yet **fail to read records written by the Java 25 service** in a new serialized form.
 
-### 11.2. Điều kiện trước khi được mở G2 (canary thực)
+### 11.2. Prerequisites Before Opening G2 (Live Canary)
 
-- **Stable deployment đang hoạt động** hoặc có khả năng rehydrate với image/digest đúng, không bị garbage-collect khỏi registry.
-- Đã giữ **application JAR, toolchain/JDK image, configs, env references, cert/truststore, Java agents và launch flags** của bản cũ.
-- Đã thử **rollback rehearsal** trong staging với DB/broker schema hiện tại, kể cả cold start.
-- Phương án traffic switch có đường đi độc lập với bản canary (đừng để controller hỏng cùng JVM mới).
-- Khi dùng databases, có **snapshot/backup chính sách rõ**, nhưng backup không tự thay thế compatibility plan hoặc khôi phục được mọi dữ liệu giao dịch mà không mất.
-- **RTO dự kiến và RPO mục tiêu** là yêu cầu của hệ thống, đã được đo diễn tập, **không tự bịa là 0**.
-- Có **owner/on-call**, lệnh/cơ chế thực thi và tiêu chí go/no-go được công bố.
-- Có đường liên lạc và audit trail cho việc giảm traffic, rollback và đóng incident.
+- **Stable deployment is running** or can be rehydrated with the exact image/digest, not garbage-collected from the registry.
+- Retained the old **application JAR, toolchain/JDK image, configs, env references, certs/truststores, Java agents, and launch flags**.
+- Executed a **rollback rehearsal** in staging against current DB/broker schemas, including cold starts.
+- Traffic-switching control plane has an independent path from the canary (do not let a controller break on the same new JVM).
+- For databases, maintain clear **snapshot/backup policies**, recognizing backups do not replace compatibility plans or recover every transaction losslessly.
+- **Expected RTO and target RPO** are system requirements verified in drills, **never fabricated as 0**.
+- Published **owners/on-call**, execution commands/mechanisms, and go/no-go criteria.
+- Established communication channels and audit trails for traffic reduction, rollback, and incident closure.
 
-### 11.3. Thứ tự rollback có kiểm soát
+### 11.3. Controlled Rollback Sequence
 
 ```mermaid
 flowchart TD
-    A["Gate FAIL hoặc rủi ro dữ liệu/bảo mật"] --> B["Freeze rollout, tắt auto-promotion"]
-    B --> C["Đưa new traffic về stable revision"]
-    C --> D["Drain in-flight, xử lý queues/idempotency"]
-    D --> E["Xác minh stable có đủ capacity"]
-    E --> F{"Stable đọc/ghi được current schema & messages?"}
-    F -- "Có" --> G["Giữ stable, rollback image/config canary"]
-    F -- "Không" --> H["Không hạ mù quáng: kích hoạt forward-fix / compatibility plan"]
-    G --> I["Kiểm tra SLO, correctness, error queues"]
+    A["Gate FAIL or data/security risk"] --> B["Freeze rollout, disable auto-promotion"]
+    B --> C["Shift new traffic back to stable revision"]
+    C --> D["Drain in-flight, handle queues/idempotency"]
+    D --> E["Verify stable has sufficient capacity"]
+    E --> F{"Can stable read/write current schema & messages?"}
+    F -- "Yes" --> G["Keep stable, roll back canary image/config"]
+    F -- "No" --> H["Do not downgrade blindly: activate forward-fix / compatibility plan"]
+    G --> I["Verify SLOs, correctness, error queues"]
     H --> I
-    I --> J["Lưu chứng cứ và lập postmortem"]
+    I --> J["Preserve evidence and write postmortem"]
 ```
 
-**Nguyên tắc:** Lỗi liên quan dữ liệu/bảo mật có thể yêu cầu **ngưng write traffic** hoặc disable một nghiệp vụ, không phải chỉ đảo traffic. Có thể cần data reconciliation, revert một bước schema bằng forward migration hoặc restore từ backup trong một plan có phê duyệt. Không tự động chạy “down migration” nếu nó xóa dữ liệu mới.
+**Principle:** Data/security failures may require **halting write traffic** or disabling a workflow rather than merely flipping traffic. You may need data reconciliation, a forward schema fix, or an approved backup restore. Never automatically run a "down migration" that drops newly written data.
 
-### 11.4. Graceful drain quan trọng ngang với traffic switch
+### 11.4. Graceful Drain Matters as Much as Traffic Switching
 
-Các request đang chạy trên canary có thể vẫn **đang ghi DB hoặc gửi events** khi load balancer ngừng giao request mới. Khi rollback:
+In-flight requests on the canary may still be **writing to the DB or emitting events** when the load balancer stops sending new requests. During rollback:
 
-1. Tắt nhận **requests mới** trên canary bằng readiness/routing.
-2. Cho phép **in-flight requests** kết thúc trong timeout phù hợp, hoặc xử lý retry/idempotency có kiểm soát.
-3. Đối với async consumers, ngừng phân công partition, commit offset/ack đúng protocol, tránh “đọc một lần nhưng xử lý hai lần”.
-4. Đảm bảo **stable revision** có đủ replicas/capacity; nếu scale xuống trước đó, phải scale lên rồi switch.
-5. Theo dõi giao dịch/queues sau cutover, không chỉ dashboard HTTP.
+1. Stop sending **new requests** to the canary via readiness/routing.
+2. Allow **in-flight requests** to finish within an appropriate timeout, or handle controlled retries/idempotency.
+3. For async consumers, revoke partition assignments and commit offsets/acks cleanly per protocol to avoid "read once, processed twice".
+4. Confirm the **stable revision** has sufficient replicas/capacity; if previously scaled down, scale it up before cutting traffic back.
+5. Monitor transactions and queues after cutover, not just HTTP dashboards.
 
-**Không cho rollback xóa hoặc thất lạc một transaction đã xác nhận thành công**. Nếu có side effects ngoài DB (payment, email, file write, external API), phải có cơ chế reconcile/compensate tương ứng.
+**Never let a rollback drop or lose a committed transaction.** Where external side effects exist (payments, emails, file writes, external APIs), maintain matching reconciliation/compensation mechanisms.
 
-## 12. Database, messages và persistent state: nút thắt rollback lớn nhất
+## 12. Databases, Messages, and Persistent State: The Hardest Rollback Bottleneck
 
-### 12.1. Expand–migrate–contract thay vì schema destructive cùng JVM upgrade
+### 12.1. Expand–Migrate–Contract Instead of Destructive Schema Edits Alongside JVM Upgrades
 
-Ví dụ ứng dụng cũ dùng cột `full_name`, ứng dụng mới dùng `given_name` và `family_name`.
+Suppose the old app uses `full_name` while the new app uses `given_name` and `family_name`.
 
-**Không nên** cùng lúc nâng JDK và xóa `full_name`; khi rollback ứng dụng cũ có thể fail SQL.
+**Do not** simultaneously upgrade the JDK and drop `full_name`; upon rollback, the old app will fail SQL queries.
 
-**Cách an toàn hơn:**
+**Safer approach:**
 
-1. **Expand:** thêm cột mới theo schema migration **không phá vỡ** app cũ; giữ field cũ.
-2. **Dual compatibility:** nâng application để có thể đọc format cũ và mới; nếu cần dual write, thiết kế idempotent và giải quyết ordering/conflict.
-3. **Backfill:** xử lý dữ liệu lịch sử có checkpoints, theo dõi lag và đối chiếu.
-4. **Runtime canary:** thử JVM mới khi cả old/new app vẫn đọc/ghi được schema tương thích.
-5. **Promote:** chuyển traffic theo gates và xác minh dữ liệu.
-6. **Contract:** chỉ xóa cột/schema cũ **sau khi cửa sổ rollback cũ đã đóng** và đã có phê duyệt về dữ liệu.
+1. **Expand:** add new columns via **non-breaking** schema migration; keep old fields.
+2. **Dual compatibility:** update the app to read both old and new formats; if dual-writing, keep writes idempotent and resolve ordering/conflicts.
+3. **Backfill:** migrate historical data with checkpoints, monitoring lag and reconciling counts.
+4. **Runtime canary:** test the new JVM while both old and new apps read/write compatible schemas.
+5. **Promote:** shift traffic through gates and verify data integrity.
+6. **Contract:** drop old columns/schemas **only after the rollback window closes** and data sign-off is complete.
 
 ```text
 S1: full_name
@@ -593,221 +593,219 @@ S1: full_name
   +-- contract S2 only after rollback window closes
 ```
 
-Không phải mọi DB migration đều có thể rollback an toàn. `DROP COLUMN`, đổi encoding, dữ liệu được mã hóa bằng khóa/format mới, event schema incompatible hoặc chuyển semantics có thể làm **old binary mất khả năng đọc**. Dự án cần **recovery/forward-fix** rõ cho tình huống này.
+Not every DB migration can be safely rolled back. `DROP COLUMN`, changing encodings, encrypting data with new keys/formats, incompatible event schemas, or altered semantics can render **old binaries unable to read data**. Projects need explicit **recovery/forward-fix** plans for such cases.
 
-### 12.2. Async messages và rolling deployments
+### 12.2. Async Messages and Rolling Deployments
 
-Khi bản cũ và bản mới cùng chạy:
+While old and new versions run concurrently:
 
-- **Producer mới** không được phát messages mà **consumer cũ** không nhận được, trừ khi đã có versioned topic/queue và plan chuyển consumer.
-- **Consumer mới** nên xử lý được messages cũ còn trong backlog, bao gồm re-delivery, retries và dead-letter queues.
-- Giữ **wire-format versioning**, unknown fields handling, event identifiers và idempotency keys rõ ràng.
-- Với Kafka partition assignment hoặc một queue worker pool, **canary % theo replicas** không tương ứng tỷ lệ messages. Phải đo partition ownership/lag và actual processed records.
-- Khi rollback, không reset offset về trước chỉ để “chạy lại từ đầu” nếu side effects không idempotent.
+- **New producers** must not emit messages **old consumers** cannot read, unless versioned topics/queues and consumer migration plans are in place.
+- **New consumers** must handle older in-flight backlog messages, including redeliveries, retries, and dead-letter queues.
+- Maintain explicit **wire-format versioning**, unknown-field tolerance, event IDs, and idempotency keys.
+- With Kafka partition assignments or queue worker pools, **canary replica %** does not equal message share. Measure partition ownership/lag and actual processed records.
+- During rollback, do not rewind offsets blindly to "replay from start" if side effects are non-idempotent.
 
-### 12.3. Key formats và cryptography
+### 12.3. Key Formats and Cryptography
 
-Nếu nâng JDK đồng thời đổi TLS provider, truststore, key derivation, ML-KEM/ML-DSA hoặc encryption formats, rollback có thể gặp **interop mismatch**. Cần chuẩn bị:
+If a JDK upgrade also alters TLS providers, truststores, key derivation, ML-KEM/ML-DSA, or encryption formats, rollback can hit **interop mismatches**. Prepare:
 
-- Version của key schedule, cipher, signature algorithm, Key ID và certificate chain.
-- Tương thích **decrypt/verify data cũ** và **xử lý data mới** khi stable revision phải phục vụ sau rollback.
-- TLS server/client support của cả hai revisions và policy không hạ tiêu chuẩn bảo mật.
-- KMS/HSM permissions/certificate validity độc lập với binary rollback.
+- Versioning for key schedules, ciphers, signature algorithms, Key IDs, and certificate chains.
+- Compatibility to **decrypt/verify old data** and **handle newly written data** if the stable revision takes over after rollback.
+- TLS server/client interoperability across both revisions without weakening security policy.
+- KMS/HSM permissions and certificate validity independent of binary rollbacks.
 
-Một thao tác rollback **không được tự động hạ TLS protection hoặc bỏ xác minh chứng thư** chỉ để khôi phục availability.
+A rollback **must never automatically weaken TLS protections or skip certificate validation** just to restore availability.
 
-## 13. Diễn tập rollback trước ngày phát hành
+## 13. Rehearsing Rollback Before Release Day
 
-Một buổi **rollback drill** nên dùng cùng loại hạ tầng với production:
+A **rollback drill** should use production-equivalent infrastructure:
 
-| Case | Kịch bản tạo lỗi trong staging | Kỳ vọng |
+| Case | Fault injected in staging | Expected outcome |
 | --- | --- | --- |
-| **JVM không start** | Một removed VM flag ở target image | Startup gate chặn deploy; stable giữ traffic |
-| **Classfile không tương thích** | Đưa artifact mới lên JVM cũ trong drill | Phát hiện `UnsupportedClassVersionError` **trước** khi cần rollback thật |
-| **JNI/FFM denied** | Test `--illegal-native-access=deny` mà thiếu grant | CI/integration FAIL, xác định caller module |
-| **TLS/provider không tương thích** | Client bị hạn chế cipher/CA tương ứng | Readiness/integration FAIL, stable không bị phá |
-| **Memory pressure** | Đặt heap/cgroup limit quá thấp trong staging | Autoscale/restart, gate memory/OOM và rollback |
-| **SLO latency** | Synthetic load/latency injection có kiểm soát | Gate HOLD/FAIL và traffic switch hoạt động |
-| **DB schema mixed-version** | Hai phiên bản cùng đọc/ghi schema đã expand | Không mất dữ liệu, không lỗi SQL, rollback đọc được |
-| **Message replay** | Retry/redelivery sau consumer cutover | Idempotency, offsets và DLQ được kiểm chứng |
-| **Traffic drain** | Long-lived sessions hoặc request đang chạy | Không làm mất giao dịch hoặc tạo duplicate side effect |
-| **Đã mất registry/image** | Thử pull exact digest của stable trong staging | Có bản lưu và kế hoạch khôi phục artifact |
+| **JVM fails to start** | A removed VM flag on the target image | Startup gate blocks deploy; stable keeps traffic |
+| **Incompatible classfile** | Put new artifact onto old JVM in drill | Catches `UnsupportedClassVersionError` **before** a real rollback needs it |
+| **JNI/FFM denied** | Test `--illegal-native-access=deny` without grant | CI/integration FAIL, identifies caller module |
+| **TLS/provider incompatibility** | Client restricted by matching cipher/CA | Readiness/integration FAIL, stable unaffected |
+| **Memory pressure** | Set heap/cgroup limits too tight in staging | Autoscale/restart, memory/OOM gates trigger rollback |
+| **Latency SLO** | Controlled synthetic load/latency injection | Gate HOLD/FAIL and traffic switch engage |
+| **Mixed-version DB schema** | Both versions reading/writing expanded schema | Zero data loss, zero SQL errors, rollback reads cleanly |
+| **Message replay** | Retry/redelivery after consumer cutover | Idempotency, offsets, and DLQs verified |
+| **Traffic drain** | Long-lived sessions or in-flight requests | Zero dropped transactions or duplicate side effects |
+| **Missing registry/image** | Pull exact stable digest in staging | Verified stored copy and artifact recovery plan |
 
-**Không cố ý làm gián đoạn production** chỉ để thử rollback; tạo các kịch bản trong môi trường có kiểm soát và tận dụng chaos testing đã được phê duyệt. Ghi thời gian **phát hiện → quyết định → ngừng nhận traffic → stable phục hồi → SLO ổn định**, từ đó biết RTO thực tế.
+**Never intentionally disrupt production** just to test rollback; stage controlled scenarios or use pre-approved chaos testing. Measure **detection → decision → stop new traffic → stable recovery → SLO stabilization** to learn your real RTO.
 
-### 13.1. Bản runbook ngắn gọn có thể dùng khi sự cố
+### 13.1. Concise Incident Runbook Template
 
 ```text
 MIGRATION INCIDENT — orders-api
-1. Ghi timestamp, revision mới/cũ, phạm vi ảnh hưởng.
-2. Freeze rollout/auto-promotion; bật incident channel.
-3. Xác minh hard-stop (data integrity, security, OOM, restart, SLO).
-4. Chuyển new traffic về STABLE; drain connections/consumers.
-5. Nếu stable thiếu capacity: scale theo kế hoạch trước/đồng thời switch.
-6. Không tự chạy destructive DB down migrations.
-7. Kiểm tra old revision đọc được current schema/message formats.
-8. Thu JFR/GC/app metrics có giới hạn, bảo vệ dữ liệu nhạy cảm.
-9. Quan sát latency, successful rps, errors, OOM, DB/queue lag sau switch.
-10. Quyết định giữ rollback hay forward-fix, ghi owner/decision/evidence.
+1. Record timestamp, old/new revisions, blast radius.
+2. Freeze rollout/auto-promotion; open incident channel.
+3. Check hard-stops (data integrity, security, OOM, restarts, SLO).
+4. Route new traffic to STABLE; drain connections/consumers.
+5. If stable lacks capacity: scale per pre-planned runbook before/during switch.
+6. Never run destructive DB down migrations automatically.
+7. Verify old revision reads current schema/message formats.
+8. Collect bounded JFR/GC/app metrics, protecting sensitive data.
+9. Monitor latency, successful rps, errors, OOM, DB/queue lag post-switch.
+10. Decide to hold rollback or forward-fix; log owner/decision/evidence.
 ```
 
-Ở trường hợp **stable không còn tương thích với dữ liệu**, dừng ở bước đánh giá và dùng **forward-fix đã chuẩn bị**; không giả định “đã switch traffic” là kết thúc incident.
+Where **stable is no longer compatible with persisted data**, pause at evaluation and execute the **prepared forward-fix**; never assume "traffic switched" means the incident is over.
 
-## 14. Phân biệt rollback, forward-fix và failover
+## 14. Distinguishing Rollback, Forward-Fix, and Failover
 
-| Hành động | Khi nào dùng | Điểm cần cảnh giác |
+| Action | When to use | Watch out for |
 | --- | --- | --- |
-| **Rollback runtime/application** | JVM mới gây lỗi, binary cũ vẫn tương thích dữ liệu và protocol | Old JDK phải còn security update; exact image cần pull/boot |
-| **Rollback traffic only** | Có stable cluster đủ capacity, new release lỗi | Connections và in-flight work phải drain; state không biến mất |
-| **Feature flag OFF** | Lỗi một feature riêng, JVM vẫn khỏe | Không sửa bytecode incompatibility hay VM startup issue |
-| **Forward-fix** | Dữ liệu/schema đã tiến lên không thể quay lại, có bản vá target kịp thời | Cần kiểm soát risk, test và phê duyệt, không “vá nóng” tùy tiện |
-| **Failover sang vùng khác** | Zone/region hoặc hạ tầng gây lỗi | Không giống downgrade JVM; cần xem đồng bộ dữ liệu/consistency |
-| **Data restore** | Dữ liệu hỏng cần hồi phục từ backup | RPO có thể khác 0, cần phép đối chiếu và phê duyệt rõ |
-| **Suspend writes/read-only mode** | Rủi ro integrity cao | Phải có semantics rõ cho user và downstream jobs |
+| **Rollback runtime/application** | New JVM triggers bugs while old binary still matches data and protocols | Old JDK must still receive security updates; exact image must pull/boot |
+| **Rollback traffic only** | Healthy stable cluster with capacity; new release failing | Connections and in-flight work must drain; state doesn't vanish |
+| **Feature flag OFF** | Bug isolated to one feature while JVM is healthy | Does not fix bytecode incompatibility or VM startup errors |
+| **Forward-fix** | Data/schema moved past revert point and a fast target patch exists | Needs risk control, tests, and approval; avoid reckless hotfixes |
+| **Failover to another region** | Zone/region or infrastructure outage | Not equivalent to downgrading the JVM; check data sync/consistency |
+| **Data restore** | Data corruption requiring backup recovery | RPO may be nonzero; requires reconciliation and explicit sign-off |
+| **Suspend writes/read-only mode** | High integrity risk | Needs clear semantics for users and downstream jobs |
 
-**Rủi ro bảo mật khi rollback:** một JDK cũ có thể thiếu bản vá đã có trong JDK mới. Khi rollback về runtime đó, đội vận hành phải **đánh giá exposure**, đặt mốc thời gian nâng lại hoặc chọn bản update cũ đã được vendor vá. “Rollback thành công” không đồng nghĩa “mọi rủi ro đã kết thúc”.
+**Security risk during rollback:** an older JDK may lack patches present in the new JDK. When reverting to that runtime, operations must **assess exposure**, set a deadline to upgrade forward again, or pick a vendor-patched update of the old line. "Rollback succeeded" does not mean "all risks are gone".
 
-## 15. Những bẫy khi đọc số liệu nâng JDK
+## 15. Traps When Reading JDK Upgrade Numbers
 
-| Biểu hiện | Diễn giải dễ sai | Cách kiểm chứng |
+| Observation | Misleading interpretation | How to verify |
 | --- | --- | --- |
-| p99 canary kém khi vừa deploy | “JDK mới luôn chậm” | Tách warm-up/JIT/AOT/CDS, xem cold-start SLO độc lập |
-| HTTP p99 canary có 20 request | “Đã đo đủ p99” | Tăng số mẫu, kiểm tra latency histogram và confidence |
-| G1 pauses giảm nhưng throughput giảm | “GC chắc tốt hơn tổng thể” | Đo CPU concurrent GC, allocation/heap/RSS, actual completed rps |
-| Heap used giảm trên JDK 27 | “Không còn memory problem” | Đo RSS, cgroup memory, metaspace/native allocations; compact headers default |
-| RSS tăng khi GC logs trông đẹp | “Heap leak chắc chắn” | Phân biệt heap committed, JIT code cache, thread stacks, native memory |
-| 10.000 virtual threads WAITING | “Threads bị treo” | Đối chiếu queue depth, I/O, scheduler, p99 và `VirtualThreadPinned` |
-| Canary ít errors nhưng control cao errors | “JDK canary tốt hơn” | So cùng route/load; có thể control gặp downstream incident riêng |
-| Log xuất hiện `--illegal-native-access` warning | “Thêm `ALL-UNNAMED` là sửa triệt để” | Kiểm kê native module, cấp least privilege, test `deny` |
-| G1 khác ZGC giữa revisions | “Hiệu năng đổi do JDK version” | Giữ GC và flags như nhau hoặc tách benchmark riêng |
-| Canary fail một test business | “Chỉ cần thêm memory” | Kiểm tra correctness/protocol, không tuning JVM khi không có bằng chứng |
-| Deploy thành công nhưng rollback test fail | “Chỉ cần đổi image” | Kiểm tra schema/messages, key formats và available old artifact |
-| JFR recording không có event pinning | “Không còn pinning trong mọi trường hợp” | Kiểm tra thresholds/event settings và code native/VM frames |
-| Pod restart sau cutover | “Kubernetes tự chữa xong” | Xem root cause JVM crash, OOM, readiness, data side effects và SLO |
-| Blue-green được chuyển trong vài giây | “RTO = vài giây” | Tính cả drain, startup stable, schema compatibility và DB recovery |
+| Canary p99 looks poor right after deploy | "New JDK is always slower" | Separate warm-up/JIT/AOT/CDS; track cold-start SLOs independently |
+| Canary HTTP p99 from 20 requests | "Enough data to judge p99" | Increase sample count, inspect latency histograms and confidence |
+| G1 pauses drop yet throughput drops | "GC is definitely better overall" | Measure concurrent GC CPU, allocation/heap/RSS, actual completed rps |
+| Heap used drops on JDK 27 | "Memory problems solved" | Measure RSS, cgroup memory, metaspace/native allocations; default compact headers |
+| RSS rises while GC logs look clean | "Definitely a heap leak" | Distinguish committed heap, JIT code cache, thread stacks, native memory |
+| 10,000 virtual threads `WAITING` | "Threads are deadlocked" | Check queue depth, I/O, scheduler, p99, and `VirtualThreadPinned` |
+| Canary has fewer errors than control | "Canary JDK is healthier" | Compare matching routes/loads; control may have hit a separate downstream glitch |
+| `--illegal-native-access` warning appears | "Adding `ALL-UNNAMED` fixes it cleanly" | Inventory native modules, grant least privilege, test `deny` |
+| G1 vs. ZGC across revisions | "Performance shifted due to JDK version" | Hold GC and flags constant or isolate in separate benchmarks |
+| Canary fails a business test | "Just give it more memory" | Check correctness/protocols; never tune JVM flags without evidence |
+| Deploy succeeds yet rollback test fails | "Just swap the image back" | Check schemas/messages, key formats, and old artifact availability |
+| JFR recording shows no pinning events | "Pinning never happens anywhere" | Check thresholds/event settings and native/VM frame code paths |
+| Pods restart after cutover | "Kubernetes self-healed fine" | Investigate root JVM crashes, OOMs, readiness, data side effects, and SLOs |
+| Blue-green flips in seconds | "RTO = a few seconds" | Include drain, stable startup, schema compatibility, and DB recovery |
 
-**Không so CPU % nếu giới hạn CPU quota khác nhau**, không so memory nếu JDK mới dùng một container limit khác. Người viết báo cáo phải nêu rõ **những yếu tố đã cố định**, những khác biệt không thể tránh và mức độ tự tin của kết luận.
+**Never compare CPU % under differing CPU quotas**, nor memory under differing container limits. Reports must state **which variables were locked**, unavoidable differences, and confidence levels.
 
-## 16. Đặt cảnh báo liên tục trong cửa sổ sau full cutover
+## 16. Continuous Alerting During the Post-Cutover Window
 
-Sau `G5=100%`, chưa nên xóa stable image hoặc dữ liệu giúp rollback ngay. Tạo **stability window** dựa trên vận hành thật — có thể một hoặc nhiều chu kỳ traffic quan trọng — với alerts:
+Even after `G5=100%`, do not immediately delete stable images or rollback artifacts. Maintain an operational **stability window** — spanning one or more peak traffic cycles — with alerts on:
 
-1. **Critical:** data reconciliation mismatch, unauthorized access/security failures, mất transaction, OOMKilled, crash loops, unhandled JVM fatal errors.
-2. **SLO:** HTTP p99/p95 theo route, throughput thành công, 5xx/timeouts, queue latency/lag, database availability.
-3. **JVM:** GC pause p99/max, total STW, Full/Degenerated events, after-GC heap occupancy, CPU, cgroup RSS, code cache nếu liên quan.
-4. **Dependencies:** pool saturation, retry storms, throttling, circuit breaker opens, TLS handshake/cert failures.
-5. **Runtime drift:** sai vendor/JDK patch, image digest, missing JVM flags, agent versions, unsupported native library.
-6. **Security posture:** `Unsafe`/JNI/final field warnings chưa xử lý, disabled algorithms/provider khác baseline, security patch advisories.
+1. **Critical:** data reconciliation mismatches, unauthorized access/security failures, lost transactions, OOMKilled, crash loops, unhandled fatal JVM errors.
+2. **SLO:** per-route HTTP p99/p95, successful throughput, 5xx/timeouts, queue latency/lag, database availability.
+3. **JVM:** GC pause p99/max, total STW, Full/Degenerated events, after-GC heap occupancy, CPU, cgroup RSS, code cache if relevant.
+4. **Dependencies:** pool saturation, retry storms, throttling, circuit-breaker opens, TLS handshake/cert failures.
+5. **Runtime drift:** mismatched vendor/JDK patch, image digest, missing JVM flags, agent versions, unsupported native libraries.
+6. **Security posture:** unaddressed `Unsafe`/JNI/final-field warnings, disabled algorithms/providers differing from baseline, security advisories.
 
-**Một thay đổi thành công cần chứng minh:** request SLO không thoái hóa, tài nguyên đáp ứng ngân sách, correctness đúng và **đường rollback vẫn khả thi trong cửa sổ đã cam kết**. Không nên đóng việc sau đúng một lần health check `200 OK`.
+**A successful change must demonstrate:** request SLOs did not regress, resources stay within budget, correctness holds, and **the rollback path stays viable throughout the committed window**. Never close out a migration after a single `200 OK` health check.
 
-### 16.1. Báo cáo so sánh cuối migration
+### 16.1. Final Migration Comparison Report
 
-| Thước đo | Stable JVM | Target JVM | Kết luận |
+| Measure | Stable JVM | Target JVM | Conclusion |
 | --- | --- | --- | --- |
-| Java vendor/build/image digest | … | … | Nêu rõ cấu hình |
-| Actual successful rps | … | … | Cùng offered load? |
-| p95/p99 request latency | … | … | Theo route quan trọng |
-| Error/timeout rates | … | … | So đồng thời |
-| Cold start to ready | … | … | Tách warm-up |
-| GC p99/max STW | … | … | Không cộng concurrent phases |
-| Heap after GC / RSS / cgroup peak | … | … | Giới hạn và đầu vào tương đương |
-| CPU/throttling | … | … | Cùng quota |
-| Restarts/OOM/crashes | … | … | Không phát sinh regression |
+| Java vendor/build/image digest | … | … | State exact configuration |
+| Actual successful rps | … | … | Identical offered load? |
+| p95/p99 request latency | … | … | By critical route |
+| Error/timeout rates | … | … | Measured concurrently |
+| Cold start to ready | … | … | Separate warm-up |
+| GC p99/max STW | … | … | Do not add concurrent phases |
+| After-GC heap / RSS / cgroup peak | … | … | Equivalent limits and inputs |
+| CPU/throttling | … | … | Equal quotas |
+| Restarts/OOM/crashes | … | … | Zero regressions introduced |
 | TLS/auth/data integrity tests | … | … | Hard gate |
-| JNI/Unsafe/final-field warnings | … | … | Có owner/mitigation |
-| Rollback drill RTO/RPO | … | … | Đã đo trong staging |
-| Final go/no-go | … | … | Ai duyệt, khi nào |
+| JNI/Unsafe/final-field warnings | … | … | Owned/mitigated |
+| Rollback drill RTO/RPO | … | … | Measured in staging |
+| Final go/no-go | … | … | Approved by whom, when |
 
-**Không thay chỗ dấu ba chấm bằng số tự suy đoán.** Dữ liệu phải có timestamp, dashboard/test run, mô tả cấu hình và confidence. Nếu thiếu baseline, kết luận chỉ nên là “không thấy lỗi ở tải đã thử”, **không** khẳng định “nhanh hơn 30%”.
+**Never replace ellipses with guessed numbers.** Data must carry timestamps, dashboard/test run IDs, configuration descriptions, and confidence levels. Without a baseline, conclude only "no errors observed at tested load" — **never** claim "30% faster".
 
-## 17. Checklist từ chuẩn bị đến kết thúc
+## 17. End-to-End Checklist from Preparation to Closeout
 
-### Trước khi thay JVM
-- [ ] Chọn JDK đích **được vendor cập nhật**, không giữ JDK 24 non-LTS làm đích mặc định cuối 2026.
-- [ ] Tách runtime, dependencies, source features, flags, data schema và hạ tầng thành các trục thay đổi.
-- [ ] Ghi exact JDK vendor/build/update, image digest, application commit/JAR digest và launch flags.
-- [ ] Ghi compile target `--release`, bảo đảm bản stable/canary chạy với artifact phù hợp.
-- [ ] Chạy thử **JAR hiện tại trên JVM mới trước khi recompile**; theo Oracle Migration Guide.
-- [ ] Cập nhật dependency/agents/native binaries có kiểm thử, quét `jdeps`, `jdeprscan`, `jnativescan`.
-- [ ] Rà soát các JEP/runtime warning liên quan: Security Manager, JNI/FFM, `Unsafe`, final fields, GC/compact headers.
-- [ ] Kiểm thử TLS/PKIX, database/JDBC, message compatibility, timezones/CLDR, auth, virtual threads và graceful shutdown.
-- [ ] Tạo baseline app SLO + JVM/OS/resource metrics với cùng workload.
-- [ ] Đặt hard-stop, hold, pass gates và minimum samples **trước khi bắt đầu canary**.
-- [ ] Giữ stable deployment/image cùng với rollback procedure đã **diễn tập**.
-- [ ] Đảm bảo DB/message schemas dùng được trong **mixed-version window**, hoặc có forward-fix/risk waiver rõ.
+### Before Swapping the JVM
+- [ ] Picked a **vendor-updated** target JDK, not defaulting to non-LTS JDK 24 in late 2026.
+- [ ] Separated runtime, dependencies, source features, flags, data schemas, and infrastructure into distinct change axes.
+- [ ] Recorded exact JDK vendor/build/update, image digest, app commit/JAR digest, and launch flags.
+- [ ] Recorded compile target `--release`, ensuring stable/canary run compatible artifacts.
+- [ ] Tested the **existing JAR on the new JVM before recompiling**, per the Oracle Migration Guide.
+- [ ] Upgraded and tested dependencies/agents/native binaries; scanned with `jdeps`, `jdeprscan`, `jnativescan`.
+- [ ] Reviewed relevant JEPs/runtime warnings: Security Manager, JNI/FFM, `Unsafe`, final fields, GC/compact headers.
+- [ ] Tested TLS/PKIX, database/JDBC, message compatibility, timezones/CLDR, auth, virtual threads, and graceful shutdown.
+- [ ] Baselined app SLOs + JVM/OS/resource metrics under identical workloads.
+- [ ] Locked hard-stop, hold, pass gates, and minimum sample counts **before starting canary**.
+- [ ] Retained stable deployment/image alongside a **rehearsed** rollback procedure.
+- [ ] Confirmed DB/message schemas work across the **mixed-version window**, or documented a forward-fix/risk waiver.
 
-### Trong khi rollout
-- [ ] Bắt đầu bằng synthetic/internal traffic, sau đó canary nhỏ và tăng từng bước.
-- [ ] Dashboard tách theo revision, actual traffic, route và session mix.
-- [ ] Quan sát request p99/throughput/error, GC, heap/RSS, CPU/throttling, DB/queue và security.
-- [ ] So **control group cùng thời gian** và phân biệt infrastructure outage.
-- [ ] Không promote khi ít mẫu hoặc còn warning/mismatch chưa được owner xử lý.
-- [ ] Với hard-stop: đóng băng rollout, chuyển traffic, drain và theo dõi kết quả.
-- [ ] Không tự chạy destructive DB down migration chỉ vì rollback image.
+### During Rollout
+- [ ] Started with synthetic/internal traffic, then small canary tiers stepping up gradually.
+- [ ] Dashboards separate revisions, actual traffic, routes, and session mixes.
+- [ ] Monitored request p99/throughput/errors, GC, heap/RSS, CPU/throttling, DB/queues, and security.
+- [ ] Compared against a **concurrent control group** and isolated shared infrastructure outages.
+- [ ] Refused promotion on insufficient samples or unowned warnings/mismatches.
+- [ ] On hard-stop: froze rollout, shifted traffic, drained connections, and verified recovery.
+- [ ] Avoided running destructive DB down migrations merely to match an image rollback.
 
-### Sau full cutover
-- [ ] Giữ một stability window đủ chu kỳ tải, có alerts và on-call rõ ràng.
-- [ ] Không xóa stable image, backup, thông tin key/schema hoặc các lối fallback trước khi đóng rollback window.
-- [ ] Audit JFR/logs/traces theo chính sách dữ liệu nhạy cảm và retention.
-- [ ] Chạy hồi quy kết quả business/data reconciliation, không chỉ JVM performance.
-- [ ] Đánh giá lợi ích thực tế về **SLO, capacity, cost và an toàn**, không chỉ benchmark đơn lẻ.
-- [ ] Chỉ khi runtime ổn định mới bắt đầu áp dụng các APIs/tính năng Java 24+ theo feature rollout riêng.
-- [ ] Lập postmortem/decision log: gì đã thay, bằng chứng, gate, quyết định, rollback drill và lessons learned.
-- [ ] Lên lịch **các JDK security patch updates tiếp theo** và kiểm tra lại risk register sau mỗi major update.
+### After Full Cutover
+- [ ] Maintained a stability window across full load cycles with clear alerts and on-call ownership.
+- [ ] Retained stable images, backups, key/schema metadata, and fallback paths until the rollback window closed.
+- [ ] Audited JFR/logs/traces against sensitive-data and retention policies.
+- [ ] Ran business-result/data-reconciliation regressions, not just JVM performance checks.
+- [ ] Evaluated real gains in **SLOs, capacity, cost, and safety**, not single isolated benchmarks.
+- [ ] Adopted Java 24+ APIs/features only under separate feature rollouts after the runtime stabilized.
+- [ ] Completed postmortem/decision logs: changes made, evidence, gates, decisions, rollback drills, and lessons learned.
+- [ ] Scheduled **ongoing JDK security patch updates** and re-checked the risk register on every major bump.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-**1. Tại sao nên chạy app cũ trên JDK mới trước khi biên dịch lại?** Vì đây là phép thử ít biến thay đổi nhất, giúp tách tương thích runtime khỏi thay đổi source/bytecode/dependencies; phù hợp hướng dẫn Oracle.
+**1. Why run the old app on the new JDK before recompiling?** Because it isolates the fewest variables, separating runtime compatibility from source/bytecode/dependency changes, matching Oracle's guidance.
 
-**2. Java 24 có nên là target production lâu dài ở cuối 2026 chỉ vì muốn dùng Stream Gatherers hoặc Class-File API?** Không mặc định. Java 24 non-LTS; các API chuẩn đó còn được hỗ trợ trong JDK 25 LTS, nên nên chọn bản runtime còn được cập nhật.
+**2. Should Java 24 be the long-term production target in late 2026 just to use Stream Gatherers or Class-File API?** Not by default. Java 24 is non-LTS; those standard APIs remain supported in JDK 25 LTS, so pick a runtime that still receives updates.
 
-**3. Nếu biên dịch bằng JDK 25 với `--release 21`, có chắc rollback về Java 21 không?** Chưa chắc. Dependencies, runtime behavior, native libraries và dữ liệu vẫn có thể không tương thích. Phải thử đúng Java 21 runtime/artifact.
+**3. If compiling with JDK 25 using `--release 21`, is rollback to Java 21 guaranteed?** Not necessarily. Dependencies, runtime behavior, native libraries, and data formats may still be incompatible. Test on the actual Java 21 runtime/artifact.
 
-**4. Vì sao p99 của từng pod không được lấy trung bình để tính p99 của service?** Percentile không phải đại lượng cộng/trung bình được theo cách đó. Cần histogram tổng với bucket schema tương thích hoặc raw request durations.
+**4. Why can't per-pod p99 values be averaged to compute service p99?** Percentiles do not combine additively or via arithmetic means. Aggregate using compatible histogram bucket schemas or raw request durations.
 
-**5. Thấy CPU tốt nhưng HTTP p99 vượt hard SLO, có được promote canary không?** Không. SLO/đúng nghiệp vụ quan trọng hơn một metric JVM thuận lợi.
+**5. If CPU looks great yet HTTP p99 breaches a hard SLO, may the canary promote?** No. SLOs and business correctness outweigh any single favorable JVM metric.
 
-**6. Khi nào rollback ngay mà không đợi đủ samples?** Khi có data corruption, security bypass, JVM crash/restart nghiêm trọng, OOMKilled hoặc sai giao dịch rõ ràng.
+**6. When should rollback happen immediately without waiting for more samples?** On data corruption, security bypasses, severe JVM crashes/restarts, OOMKilled, or clear transaction errors.
 
-**7. Vì sao không rollback bằng cách xóa cột DB mới cho giống schema cũ?** Vì có thể mất dữ liệu được bản mới ghi hoặc khiến các phiên bản khác hỏng. Dùng expand/contract và compatibility plan; destructive changes chỉ sau rollback window.
+**7. Why shouldn't rollback drop newly added DB columns to match the old schema?** It can destroy data written by the new version or break concurrent instances. Use expand/contract and compatibility plans; apply destructive cleanups only after the rollback window closes.
 
-**8. Một feature flag có thay được rollback JVM nếu startup fail `Unrecognized VM option` không?** Không. Feature flag chỉ điều khiển logic đã khởi chạy; phải khôi phục runtime/image/flags.
+**8. Can a feature flag replace a JVM rollback if startup fails with `Unrecognized VM option`?** No. Feature flags govern running code paths; you must restore the runtime/image/flags.
 
-**9. Cùng lúc nâng từ JDK 21 lên JDK 27 và bật compact object headers, đổi G1 sang ZGC. Có thể kết luận cải thiện do JDK 27 không?** Không. Có nhiều biến thay đổi; phải A/B riêng GC/flags hoặc ghi rõ giới hạn nguyên nhân.
+**9. Upgrading JDK 21 to JDK 27 while simultaneously enabling compact object headers and switching G1 to ZGC — can gains be attributed to JDK 27?** No. Multiple variables changed; run isolated GC/flag A/B tests or state the attribution limits clearly.
 
-**10. JNI warning trên JDK 25 có nghĩa app sẽ bị chặn ngay không?** Không mặc định. JDK 24–27 dùng `warn` cho native access trái phép, nhưng chế độ `deny` có thể dùng để chuẩn bị trước quy định tương lai; cấp quyền theo module ít nhất.
+**10. Does a JNI warning on JDK 25 mean the app is immediately blocked?** Not by default. JDK 24–27 default to `warn` for ungranted native access, though `deny` mode should be tested early to prepare for future defaults while granting least-privilege per-module access.
 
-**11. Sau khi chuyển 100% traffic, có thể xóa image cũ ngay không?** Không nên trước khi hết stability/rollback window được phê duyệt, và phải bảo đảm artifacts/tính tương thích dữ liệu để rollback.
+**11. After shifting 100% traffic, can the old image be deleted right away?** No, wait until the approved stability/rollback window ends and ensure artifacts and data compatibility remain intact for rollback.
 
-**12. Vì sao cần đo cả offered rps và completed rps?** Để nhận ra canary có thể phục vụ ít công việc hơn dù latency của các request đã hoàn tất có vẻ tốt hoặc client đang drop/timeout.
+**12. Why measure both offered rps and completed rps?** To catch cases where a canary performs less actual work even when completed-request latency looks good or clients are dropping/timing out.
 
-**13. JFR và GC log có đủ để khẳng định migration không gây hồi quy nghiệp vụ không?** Không. Cần functional/E2E, data reconciliation, authentication/authorization, message contracts và traces ứng dụng.
+**13. Are JFR and GC logs sufficient to prove a migration caused no business regression?** No. Functional/E2E tests, data reconciliation, authn/authz, message contracts, and application traces are still required.
 
-**14. Nếu stable JDK cũ đã hết cập nhật bảo mật nhưng canary có lỗi, quyết định nào phù hợp?** Đánh giá rủi ro và lựa chọn rollback tạm có giới hạn/phòng vệ bổ sung hoặc forward-fix/phiên bản cũ đã được vá; không coi runtime không còn được bảo trì là giải pháp vĩnh viễn.
+**14. If the old stable JDK no longer receives security patches yet the canary fails, what is the proper decision?** Assess exposure and choose a bounded temporary rollback with compensating controls, a forward-fix, or a patched build of the older line; never accept an unmaintained runtime as a permanent fixture.
 
-## 19. Tài liệu chính thức đang áp dụng
+## 19. Applicable Official References
 
-1. [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html): mốc thay đổi khi Java 24 phát hành.
-2. [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html): migration guidance mới nhất tại 29/11/2026.
-3. [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): **run before recompile**, cập nhật third-party libraries, kiểm tra dependencies và vòng lặp sửa lỗi.
+1. [Oracle JDK 24 Migration Guide](https://docs.oracle.com/en/java/javase/24/migrate/index.html): milestone changes introduced with Java 24.
+2. [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html): latest migration guidance as of 29/11/2026.
+3. [Oracle JDK 27 — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html): **run before recompile**, update third-party libraries, inspect dependencies, and iterate on fixes.
 4. [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): Stream Gatherers, Class-File API, AOT, virtual threads, JNI/FFM restrictions, Security Manager, ZGC, `Unsafe`.
-5. [Oracle JDK 26 — Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): cảnh báo final-field mutation, AOT/GC khác biệt.
-6. [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): compact object headers mặc định, thay đổi JFR và runtime.
-7. [Oracle JDK 27 — Migrating from JDK 8 to Later Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): flags/GC, charset/locale, internal APIs, native code và deprecated mechanisms.
-8. [Oracle JDK 27 — Preparing for Final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html): `--illegal-final-field-mutation=deny` và phương pháp kiểm kê.
-9. [Oracle JDK 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--release` liên quan compiler và JVM launch flags, `-Xlog`, JFR, CDS/AOT/GC.
+5. [Oracle JDK 26 — Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html): final-field mutation warnings, AOT/GC differences.
+6. [Oracle JDK 27 — Significant Changes](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html): default compact object headers, JFR and runtime changes.
+7. [Oracle JDK 27 — Migrating from JDK 8 to Later Releases](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html): flags/GC, charset/locale, internal APIs, native code, and deprecated mechanisms.
+8. [Oracle JDK 27 — Preparing for Final Field Mutation Restrictions](https://docs.oracle.com/en/java/javase/27/migrate/preparing-final-field-mutation-restrictions.html): `--illegal-final-field-mutation=deny` and inventory methodology.
+9. [Oracle JDK 27 — The java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): compiler `--release` interactions and JVM launch flags, `-Xlog`, JFR, CDS/AOT/GC.
 10. [Oracle JDK 27 — The jcmd Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): VM identity, heap, thread dumps, JFR commands.
-11. [Oracle JDK 27 — The jfr Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): summary, print, view, metadata của JFR recordings.
-12. [Oracle JDK 27 — The jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): phân tích module/dependency/JDK internal APIs.
-13. [Oracle JDK 27 — The jdeprscan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): deprecation inventory từ bytecode.
-14. [Oracle JDK 27 — The jnativescan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jnativescan.html): quét JNI/FFM và module cần native access.
-15. [Oracle JDK 27 — Virtual Threads Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) và [JEP 491](https://openjdk.org/jeps/491): quan sát virtual-thread pinning trên JDK 24+.
-16. [JEP 486](https://openjdk.org/jeps/486), [JEP 472](https://openjdk.org/jeps/472), [JEP 498](https://openjdk.org/jeps/498), [JEP 500](https://openjdk.org/jeps/500): thay đổi integrity/compatibility cần kiểm thử.
-17. [JEP 450](https://openjdk.org/jeps/450), [JEP 519](https://openjdk.org/jeps/519), [JEP 534](https://openjdk.org/jeps/534): diễn tiến compact object headers JDK 24 → 25 → 27.
-18. [JEP 483 — Ahead-of-Time Class Loading and Linking](https://openjdk.org/jeps/483): tác động lên startup và các artifact dùng cho JVM deployment.
-19. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): chọn release/vendor support policy phù hợp vòng đời dịch vụ.
+11. [Oracle JDK 27 — The jfr Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html): summary, print, view, metadata of JFR recordings.
+12. [Oracle JDK 27 — The jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): analyzing modules/dependencies/JDK internal APIs.
+13. [Oracle JDK 27 — The jdeprscan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html): bytecode deprecation inventory.
+14. [Oracle JDK 27 — The jnativescan Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jnativescan.html): scanning JNI/FFM and modules needing native access.
+15. [Oracle JDK 27 — Virtual Threads Guide](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) and [JEP 491](https://openjdk.org/jeps/491): observing virtual-thread pinning on JDK 24+.
+16. [JEP 486](https://openjdk.org/jeps/486), [JEP 472](https://openjdk.org/jeps/472), [JEP 498](https://openjdk.org/jeps/498), [JEP 500](https://openjdk.org/jeps/500): integrity/compatibility changes requiring tests.
+17. [JEP 450](https://openjdk.org/jeps/450), [JEP 519](https://openjdk.org/jeps/519), [JEP 534](https://openjdk.org/jeps/534): progression of compact object headers JDK 24 → 25 → 27.
+18. [JEP 483 — Ahead-of-Time Class Loading and Linking](https://openjdk.org/jeps/483): impact on startup and artifacts used for JVM deployment.
+19. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): choosing release/vendor support policies matching service lifecycle.
 
-> **Ghi nhớ:** Một migration thành công không phải chỉ là ứng dụng chạy được với lệnh `java -version` mới. Hãy **nâng runtime riêng, giữ đường lui tương thích, chạy test trên image cuối, đo SLO và JVM metrics theo revision, tăng traffic từng bước có gate rõ, và diễn tập rollback trước khi nhận traffic thật**. Với Java 24 là mốc xuất hiện các khả năng quan trọng, cuối 2026 nên ưu tiên **JDK còn được cập nhật như Java 25 LTS** cho vận hành ổn định; chỉ áp dụng API/preview/performance flags mới khi đã có phép thử và lối xử lý thất bại độc lập.
-
-
+> **Remember:** A successful migration is never just an app running under a new `java -version` command. **Upgrade the runtime separately, keep compatible fallbacks, test on the final image, measure SLOs and JVM metrics by revision, ramp traffic through explicit gates, and rehearse rollback before taking live traffic.** While Java 24 marks when several key capabilities arrived, in late 2026 prioritize a **still-updated JDK like Java 25 LTS** for stable operations; adopt new APIs/preview/performance flags only with dedicated tests and independent failure handling.

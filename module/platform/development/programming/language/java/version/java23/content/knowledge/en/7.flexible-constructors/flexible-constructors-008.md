@@ -1,16 +1,16 @@
-# Constructor nối chuỗi qua this và thứ tự khởi tạo
+# Constructor Chaining via this and Initialization Order
 
-Trong Java, một constructor có thể gọi constructor khác trong cùng lớp bằng **this(...)**. Cách nối chuỗi này giúp nhiều overload dùng chung một luồng khởi tạo, giảm lặp mã và giữ quy tắc tạo đối tượng nhất quán.
+In Java, a constructor can call another constructor in the same class using **this(...)**. This chaining lets multiple overloads share a single initialization flow, reducing code duplication and keeping object creation rules consistent.
 
-Từ Java 25, tính năng **Flexible Constructor Bodies** được chuẩn hóa theo JEP 513. Constructor có thể thực hiện một số câu lệnh kiểm tra hoặc chuẩn bị dữ liệu trước lời gọi **this(...)** hoặc **super(...)**. Để hiểu đúng hành vi, cần phân biệt phần chạy trước lời gọi constructor (prologue), phần chạy sau lời gọi (epilogue), và thời điểm Java chạy field initializer cùng instance initializer block.
+Starting in Java 25, **Flexible Constructor Bodies** were standardized under JEP 513. A constructor can execute certain validation or data preparation statements before a **this(...)** or **super(...)** call. To understand the behavior accurately, one must distinguish the part running before the constructor call (prologue), the part running after the call (epilogue), and when Java runs field initializers and instance initializer blocks.
 
-Bài này lấy Java 23 làm mốc lịch sử, nhưng ví dụ và khuyến nghị dùng cú pháp ổn định từ Java 25 trở lên. Quy tắc được đối chiếu với Java Language Specification (JLS) 27, vì vậy không cần bật preview khi dùng JDK hiện đại.
+This article uses Java 23 as a historical milestone, while examples and recommendations use stable syntax from Java 25 onward. Rules are checked against Java Language Specification (JLS) 27, so enabling preview is unnecessary when using a modern JDK.
 
-## 1. Constructor chaining bằng this(...)
+## 1. Constructor chaining with this(...)
 
-Lời gọi **this(...)** yêu cầu Java gọi một constructor overload khác của chính lớp hiện tại. Nó không tạo một đối tượng mới; tất cả constructor trong chuỗi cùng khởi tạo một đối tượng đang được tạo.
+A **this(...)** call instructs Java to invoke another constructor overload of the current class itself. It does not create a new object; all constructors in the chain initialize the single object being created.
 
-Ví dụ đơn giản:
+Simple example:
 
     public class User {
         private final String name;
@@ -26,51 +26,51 @@ Ví dụ đơn giản:
         }
     }
 
-Khi chạy **new User("An")**, constructor nhận một tham số gọi constructor nhận hai tham số. Constructor thứ hai thực hiện việc gán trạng thái. Nhờ đó, logic gán field chỉ nằm ở một nơi.
+When running **new User("An")**, the single-parameter constructor calls the two-parameter constructor. The second constructor performs the state assignments. As a result, field assignment logic resides in only one place.
 
-Một constructor chỉ có thể có tối đa một lời gọi constructor tường minh: **this(...)** hoặc **super(...)**. Hai lời gọi này không thể cùng xuất hiện trong một constructor. Lời gọi **this(...)** phải chọn được một overload hợp lệ trong cùng lớp. Nếu một chuỗi lời gọi trực tiếp hoặc gián tiếp quay lại chính constructor ban đầu, chương trình mắc lỗi biên dịch do vòng lặp constructor.
+A constructor can have at most one explicit constructor invocation: **this(...)** or **super(...)**. Both calls cannot appear together in the same constructor. The **this(...)** call must select a valid overload in the same class. If a call chain directly or indirectly loops back to the original constructor, the program fails to compile due to a recursive constructor invocation.
 
-### Khi nào dùng this(...)?
+### When to use this(...)?
 
-- Cung cấp giá trị mặc định cho một overload đơn giản.
-- Chuẩn hóa hoặc phân tích đầu vào trước khi chuyển sang constructor chính.
-- Tập trung kiểm tra bất biến và gán field tại một constructor được chọn làm điểm khởi tạo chung.
-- Giữ các overload ngắn, tránh sao chép cùng một đoạn khởi tạo.
+- Providing default values for a simpler overload.
+- Normalizing or parsing input before passing to the primary constructor.
+- Centralizing invariant checks and field assignments in one constructor chosen as the common initialization point.
+- Keeping overloads short, avoiding copying the same initialization block.
 
-Không nên tạo chuỗi constructor quá dài hoặc để mỗi overload khởi tạo cùng một field theo quy tắc khác nhau. Hãy chọn một constructor chịu trách nhiệm thiết lập trạng thái hoàn chỉnh, còn các overload khác chỉ chuẩn bị tham số rồi ủy quyền bằng **this(...)**.
+Do not create overly long constructor chains or let each overload initialize the same field under different rules. Choose one constructor responsible for establishing the complete state, while other overloads only prepare parameters and delegate using **this(...)**.
 
-## 2. Flexible Constructor Bodies và trạng thái hiện hành
+## 2. Flexible Constructor Bodies and current status
 
-Trước Java 25, lời gọi **this(...)** hoặc **super(...)** phải là câu lệnh đầu tiên trong constructor. Điều đó khiến việc kiểm tra nhiều điều kiện hoặc tính toán tham số thường phải đặt trong biểu thức đối số hoặc chuyển sang phương thức trợ giúp.
+Before Java 25, a **this(...)** or **super(...)** call had to be the first statement in a constructor. That meant checking multiple conditions or computing parameters often had to be placed inside argument expressions or moved into helper methods.
 
-Flexible Constructor Bodies cho phép đặt một số câu lệnh trước lời gọi constructor. Các câu lệnh trước lời gọi tạo thành **prologue**; các câu lệnh sau lời gọi tạo thành **epilogue**.
+Flexible Constructor Bodies allow placing certain statements before a constructor invocation. The statements before the call form the **prologue**; the statements after the call form the **epilogue**.
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| Java 22 | JEP 447 — Statements before super(...) | Preview lần đầu |
-| Java 23 | JEP 482 — Flexible Constructor Bodies | Preview lần hai |
-| Java 24 | JEP 492 — Flexible Constructor Bodies | Preview lần ba |
-| Java 25 | JEP 513 — Flexible Constructor Bodies | Được chuẩn hóa, không còn là preview |
-| Java 26–27 | JEP 513 | Tiếp tục là tính năng ngôn ngữ ổn định |
+| Java 22 | JEP 447 — Statements before super(...) | First preview |
+| Java 23 | JEP 482 — Flexible Constructor Bodies | Second preview |
+| Java 24 | JEP 492 — Flexible Constructor Bodies | Third preview |
+| Java 25 | JEP 513 — Flexible Constructor Bodies | Standardized, no longer preview |
+| Java 26–27 | JEP 513 | Continues as a stable language feature |
 
-Vì vậy, dự án dùng Java 25 trở lên có thể sử dụng prologue và epilogue mà không cần cờ preview. Với Java 23, đây vẫn là tính năng preview của JEP 482; không nên lấy lệnh chạy preview cũ làm cấu hình cho dự án Java hiện đại.
+Therefore, projects using Java 25 or later can use prologue and epilogue without preview flags. In Java 23, this was still a preview feature of JEP 482; old preview launch commands should not be used as configuration for a modern Java project.
 
-### Cấu trúc constructor hiện nay
+### Current constructor structure
 
     public class Example {
         public Example(String raw) {
-            // Prologue: kiểm tra hoặc chuẩn bị dữ liệu
+            // Prologue: validate or prepare data
             String normalized = normalize(raw);
 
             this(normalized, 1);
 
-            // Epilogue: chạy sau constructor được ủy quyền
-            System.out.println("Constructor một tham số hoàn tất");
+            // Epilogue: runs after the delegated constructor
+            System.out.println("Single-parameter constructor completed");
         }
 
         public Example(String value, int mode) {
             super();
-            // Epilogue của constructor này
+            // Epilogue of this constructor
             System.out.println(value + ", mode=" + mode);
         }
 
@@ -79,17 +79,17 @@ Vì vậy, dự án dùng Java 25 trở lên có thể sử dụng prologue và 
         }
     }
 
-Trong ví dụ, constructor một tham số thực hiện công việc trong prologue trước khi gọi **this(...)**. Sau khi constructor hai tham số và phần khởi tạo liên quan hoàn tất, các câu lệnh phía sau **this(...)** mới chạy.
+In the example, the single-parameter constructor does work in the prologue before calling **this(...)**. Only after the two-parameter constructor and its related initialization finish do the statements after **this(...)** execute.
 
-Prologue thuộc **early construction context**. Mục đích là chuẩn bị cho việc tạo đối tượng, không phải thao tác trên đối tượng đã hoàn chỉnh. Có thể dùng tham số, biến cục bộ, biểu thức và phương thức static thích hợp để kiểm tra hoặc tính toán. Không được đọc field của instance đang tạo, gọi instance method, dùng **this** hoặc truy cập thành phần instance qua **super** trong ngữ cảnh này.
+The prologue belongs to the **early construction context**. Its purpose is to prepare for creating the object, not to operate on a completed object. Suitable parameters, local variables, expressions, and static methods can be used for validation or computation. You cannot read fields of the instance being created, call instance methods, use **this**, or access instance members via **super** in this context.
 
-Java 25 cũng cho phép gán một số field của chính lớp đang tạo trong prologue, nếu field chưa có initializer. Ngoại lệ này không cho phép đọc field vừa gán ngay trong prologue. Field đã có initializer không thể được gán sớm theo cách này, vì field initializer chỉ chạy sau khi constructor của superclass hoàn tất. Với constructor ủy quyền qua **this(...)**, cách dễ bảo trì nhất thường là dùng prologue để kiểm tra và chuẩn bị tham số, rồi để constructor đích gán trạng thái.
+Java 25 also allows assigning certain fields of the class being created in the prologue, if the field has no initializer. This exception does not allow reading the just-assigned field immediately in the prologue. Fields that already have an initializer cannot be assigned early in this way, because field initializers run only after the superclass constructor finishes. For constructors delegating via **this(...)**, the most maintainable approach is usually to use the prologue to validate and prepare parameters, and let the target constructor assign state.
 
-Một prologue có thể ném exception để dừng việc tạo đối tượng trước khi constructor được ủy quyền hoặc constructor superclass bắt đầu chạy. Không thể dùng **return** để thoát khỏi prologue trước lời gọi constructor.
+A prologue can throw an exception to stop object creation before the delegated constructor or superclass constructor begins running. You cannot use **return** to exit a prologue before the constructor call.
 
-### Nếu không viết this(...) hoặc super(...)
+### If neither this(...) nor super(...) is written
 
-Nếu constructor không chứa lời gọi constructor tường minh và lớp không phải **Object**, Java chèn lời gọi **super()** ngầm định. Phần thân do lập trình viên viết được xem là epilogue. Do đó, constructor sau vẫn gọi constructor không tham số của superclass trước khi chạy câu lệnh in:
+If a constructor contains no explicit constructor invocation and the class is not **Object**, Java inserts an implicit **super()** call. The body written by the developer is treated as the epilogue. Thus, the following constructor still calls the superclass's no-arg constructor before running the print statement:
 
     public class Report {
         public Report() {
@@ -97,61 +97,61 @@ Nếu constructor không chứa lời gọi constructor tường minh và lớp 
         }
     }
 
-Quy tắc ngầm định này chỉ dùng được nếu superclass có constructor không tham số truy cập được. Nếu không có constructor phù hợp, cần gọi **super(arguments)** tường minh.
+This implicit rule works only if the superclass has an accessible no-arg constructor. If no suitable constructor exists, you must call **super(arguments)** explicitly.
 
-## 3. Thứ tự thực thi khi nối chuỗi bằng this(...)
+## 3. Execution order when chaining with this(...)
 
-Lời gọi **this(...)** đệ quy xử lý constructor đích trước khi quay lại phần còn lại của constructor gọi nó. Điểm quan trọng là instance initializer và field initializer của một lớp chỉ chạy ở nhánh constructor thực hiện lời gọi **super(...)** (tường minh hoặc ngầm định), không chạy lại cho từng constructor trong chuỗi **this(...)**.
+A **this(...)** call recursively processes the target constructor before returning to the remainder of the calling constructor. Crucially, instance initializers and field initializers of a class run only in the constructor branch that performs the **super(...)** call (explicit or implicit), and do not re-run for every constructor in the **this(...)** chain.
 
-Quá trình tạo một đối tượng có thể hiểu theo thứ tự sau:
+Object creation can be understood in the following order:
 
-1. Java cấp phát vùng nhớ cho đối tượng. Tất cả instance field của lớp và các superclass được đặt về giá trị mặc định như **0**, **false** hoặc **null**.
-2. Constructor được gọi bởi biểu thức **new** nhận các tham số. Nếu có prologue, prologue chạy trước lời gọi constructor.
-3. Nếu constructor gọi **this(...)**, Java đánh giá các đối số từ trái sang phải rồi xử lý constructor được ủy quyền trên cùng đối tượng. Nếu constructor đích cũng gọi **this(...)**, quá trình tiếp tục đi sâu hơn. Prologue của chuỗi này chạy từ constructor ngoài vào constructor trong.
-4. Chuỗi cuối cùng phải đi tới constructor gọi **super(...)** hoặc dùng **super()** ngầm định. Các constructor superclass tiếp tục được xử lý theo cùng nguyên tắc, cho đến **Object**.
-5. Khi constructor superclass hoàn tất, Java chạy field initializer và instance initializer block của lớp hiện tại theo thứ tự văn bản trong phần khai báo lớp.
-6. Epilogue của constructor gọi **super(...)** chạy. Sau khi constructor đó hoàn tất, các constructor đã ủy quyền bằng **this(...)** lần lượt tiếp tục epilogue, từ constructor trong cùng trở ra constructor ngoài cùng.
+1. Java allocates memory for the object. All instance fields of the class and its superclasses are set to default values such as **0**, **false**, or **null**.
+2. The constructor invoked by the **new** expression receives its parameters. If there is a prologue, the prologue runs before the constructor call.
+3. If the constructor calls **this(...)**, Java evaluates arguments from left to right and then processes the delegated constructor on the same object. If the target constructor also calls **this(...)**, the process continues deeper. Prologues in this chain execute from the outer constructor to the inner constructor.
+4. The chain must eventually reach a constructor that calls **super(...)** or uses an implicit **super()**. Superclass constructors continue being processed by the same rules, up to **Object**.
+5. When the superclass constructor completes, Java runs field initializers and instance initializer blocks of the current class in textual order within the class declaration.
+6. The epilogue of the constructor calling **super(...)** runs. After that constructor finishes, the constructors that delegated via **this(...)** resume their epilogues in turn, from the innermost constructor back to the outermost constructor.
 
-Với một lớp con, phần prologue của lớp con có thể chạy trước constructor superclass. Tuy nhiên, field initializer và instance initializer block của lớp con chỉ chạy sau khi constructor superclass trả về. Đây là khác biệt quan trọng khi superclass gọi một phương thức có thể bị override trong constructor của nó.
+For a subclass, the subclass's prologue can run before the superclass constructor. However, the subclass's field initializers and instance initializer blocks run only after the superclass constructor returns. This is an important distinction when the superclass calls an overridable method in its constructor.
 
-### Sơ đồ luồng this(...)
+### Flow diagram of this(...)
 
     new Item(...)
         |
         v
-    Prologue của constructor ngoài
+    Outer constructor's prologue
         |
         v
-    this(...) -> Prologue của constructor được gọi
+    this(...) -> Invoked constructor's prologue
         |
         v
-    this(...) tiếp theo (nếu có)
+    Next this(...) (if any)
         |
         v
-    super(...) hoặc super() ngầm định
+    super(...) or implicit super()
         |
         v
-    Constructor của superclass
+    Superclass constructor
         |
         v
-    Field initializer và instance initializer của lớp hiện tại
+    Field initializers and instance initializers of the current class
         |
         v
-    Epilogue của constructor gọi super(...)
+    Epilogue of the constructor calling super(...)
         |
         v
-    Epilogue của constructor ủy quyền gần nhất
+    Epilogue of the nearest delegating constructor
         |
         v
-    ... quay ra epilogue của constructor ngoài cùng
+    ... returning to the outermost constructor's epilogue
 
-Lời gọi **this(...)** không làm chạy lại initializer của lớp. Các initializer của từng lớp trong hệ phân cấp chạy một lần trong quá trình khởi tạo đối tượng, sau khi constructor superclass tương ứng hoàn tất.
+A **this(...)** call does not cause the class's initializers to run again. Each class's initializers in the hierarchy execute once during object initialization, after its corresponding superclass constructor completes.
 
-Static field initializer và static initializer block thuộc quá trình khởi tạo lớp, không thuộc chuỗi constructor của từng đối tượng. Chúng chạy khi lớp được khởi tạo theo quy tắc của JLS, và chỉ một lần cho mỗi lần định nghĩa lớp bởi class loader.
+Static field initializers and static initializer blocks belong to class initialization, not to the constructor chain of individual objects. They run when the class is initialized according to JLS rules, and only once per class definition by a class loader.
 
-## 4. Ví dụ đầy đủ về thứ tự khởi tạo
+## 4. Complete example of initialization order
 
-Ví dụ sau có một constructor ủy quyền bằng **this(...)**, một constructor gọi **super(...)**, field initializer và instance initializer block:
+The following example includes a constructor delegating with **this(...)**, a constructor calling **super(...)**, a field initializer, and an instance initializer block:
 
     class Parent {
         Parent(String code) {
@@ -199,7 +199,7 @@ Ví dụ sau có một constructor ủy quyền bằng **this(...)**, một cons
         }
     }
 
-Kết quả:
+Output:
 
     1. Parent constructor: A-17
     2. Field initializer
@@ -207,75 +207,75 @@ Kết quả:
     4. Item(String, int) epilogue
     5. Item(String) epilogue
 
-Diễn giải:
+Explanation:
 
-- **Item(String)** chạy prologue trước. Phương thức static **normalize** chuẩn hóa tham số và điều kiện kiểm tra có thể ném exception trước khi gọi constructor khác.
-- **this(normalized, 1)** chuyển cùng đối tượng sang **Item(String, int)**. Constructor đích gọi **super(code)**.
-- Constructor **Parent** hoàn tất trước. Sau đó field initializer của **Item** chạy, tiếp đến instance initializer block của **Item**, đúng thứ tự khai báo trong lớp.
-- Epilogue của **Item(String, int)** gán giá trị cuối cho các field và in dòng thứ tư.
-- Khi constructor đích trả về, epilogue của **Item(String)** tiếp tục và in dòng thứ năm.
+- **Item(String)** runs its prologue first. The static method **normalize** normalizes the parameter, and the check can throw an exception before calling another constructor.
+- **this(normalized, 1)** passes the same object to **Item(String, int)**. The target constructor calls **super(code)**.
+- The **Parent** constructor finishes first. Then **Item**'s field initializer runs, followed by **Item**'s instance initializer block, in exact declaration order within the class.
+- The epilogue of **Item(String, int)** assigns final values to the fields and prints the fourth line.
+- When the target constructor returns, the epilogue of **Item(String)** continues and prints the fifth line.
 
-Field **code** có initializer nên prologue của constructor không thể gán sớm field này. Nó nhận giá trị **default** từ field initializer sau khi **Parent** hoàn tất, rồi được gán thành **A-17** trong epilogue của constructor đích. Ví dụ cho thấy field initializer không chạy ở mỗi overload; nó chạy một lần trong quá trình khởi tạo phần **Item** của đối tượng.
+The **code** field has an initializer, so a constructor prologue cannot assign this field early. It receives the value **default** from the field initializer after **Parent** completes, and is then assigned **A-17** in the target constructor's epilogue. The example shows that the field initializer does not run for each overload; it runs once during initialization of the **Item** part of the object.
 
-## 5. Vì sao thứ tự này quan trọng?
+## 5. Why does this order matter?
 
-### Ngăn superclass quan sát field ở giá trị mặc định
+### Preventing the superclass from observing fields at default values
 
-Java cho phép dynamic dispatch trong constructor. Nếu constructor superclass gọi một phương thức có thể bị override, phiên bản của lớp con có thể chạy trước khi field initializer của lớp con được thực hiện. Khi đó, phương thức override có thể nhìn thấy giá trị mặc định của field.
+Java allows dynamic dispatch in constructors. If a superclass constructor calls an overridable method, the subclass version can run before the subclass's field initializers execute. In that case, the overridden method can see the field's default value.
 
-Flexible Constructor Bodies cho phép gán một field chưa có initializer trong prologue trước **super(...)**, để constructor superclass không quan sát field đó ở giá trị mặc định. Cần nhớ rằng prologue không thể đọc field hoặc gọi instance method. Nếu field đã có initializer, Java thực hiện initializer sau khi superclass constructor hoàn tất và không cho phép gán field đó sớm trong prologue.
+Flexible Constructor Bodies allow assigning a field without an initializer in the prologue before **super(...)**, so the superclass constructor does not observe that field at its default value. Remember that the prologue cannot read fields or call instance methods. If a field already has an initializer, Java executes the initializer after the superclass constructor completes and does not permit early assignment of that field in the prologue.
 
-Với constructor nối chuỗi bằng **this(...)**, hãy xác định constructor nào trong chuỗi thực sự gọi **super(...)** và thời điểm superclass gọi phương thức override. Chỉ thêm prologue khi nó giải quyết một yêu cầu cụ thể về kiểm tra đầu vào hoặc trạng thái sớm; không đưa logic phụ thuộc vào đối tượng vào prologue.
+For constructors chained via **this(...)**, identify which constructor in the chain actually calls **super(...)** and when the superclass calls overridden methods. Only add a prologue when it solves a specific requirement regarding input validation or early state; do not put logic dependent on the object into the prologue.
 
-### Kiểm tra trước khi gây tác dụng phụ
+### Validating before causing side effects
 
-Nếu constructor superclass mở file, đăng ký listener hoặc cấp phát tài nguyên, kiểm tra tham số trong prologue giúp từ chối đầu vào sai trước khi những tác dụng phụ đó xảy ra. Khi constructor dùng **this(...)**, việc kiểm tra ở constructor ngoài cùng có thể dừng toàn bộ chuỗi trước khi constructor đích được gọi.
+If a superclass constructor opens files, registers listeners, or allocates resources, checking parameters in the prologue rejects invalid input before those side effects occur. When a constructor uses **this(...)**, validating in the outermost constructor can stop the entire chain before the target constructor is called.
 
-Tuy vậy, validation nên nhất quán giữa các overload. Nếu nhiều constructor nhận cùng một dữ liệu đầu vào, hãy gom quy tắc kiểm tra vào một phương thức static hoặc một constructor đích phù hợp để tránh mỗi overload áp dụng tiêu chuẩn khác nhau.
+Still, validation should be consistent across overloads. If multiple constructors accept the same input data, consolidate validation rules into a static method or an appropriate target constructor to avoid each overload applying different criteria.
 
-## 6. Những lỗi thường gặp
+## 6. Common mistakes
 
-| Lỗi | Vì sao không đúng | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 |---|---|---|
-| Gọi **this(...)** rồi tiếp tục gọi **super(...)** trong cùng constructor | Một constructor chỉ có một lời gọi constructor tường minh | Để constructor được ủy quyền gọi **super(...)** |
-| Một constructor gọi trực tiếp hoặc gián tiếp lại chính nó | Tạo chuỗi đệ quy không có điểm kết thúc; là lỗi biên dịch | Thiết kế một constructor đích không gọi lại chuỗi đó |
-| Đọc field hoặc gọi instance method trước **this(...)** | Prologue là early construction context, đối tượng chưa sẵn sàng để được sử dụng | Dùng tham số, biến cục bộ hoặc phương thức static |
-| Cho rằng initializer chạy ở mỗi overload | Constructor gọi **this(...)** chỉ ủy quyền; initializer không chạy lại | Đặt logic gán mặc định trong field initializer hoặc constructor đích |
-| Cho rằng epilogue của constructor ngoài chạy trước constructor đích | **this(...)** phải hoàn tất trước khi câu lệnh sau lời gọi được thực thi | Đọc luồng theo thứ tự gọi đệ quy và quay lui |
-| Dùng cú pháp prologue trên JDK cũ như thể đã ổn định | Trước Java 25, tính năng này là preview hoặc chưa có | Nâng JDK lên 25+ và cấu hình source/release tương ứng |
+| Calling **this(...)** and then calling **super(...)** in the same constructor | A constructor has at most one explicit constructor call | Let the delegated constructor call **super(...)** |
+| A constructor directly or indirectly calling itself | Creates an unending recursive chain; a compilation error | Design a target constructor that does not call back into the chain |
+| Reading fields or calling instance methods before **this(...)** | The prologue is an early construction context; the object is not ready for use | Use parameters, local variables, or static methods |
+| Assuming initializers run on every overload | Constructors calling **this(...)** only delegate; initializers do not re-run | Put default assignment logic in field initializers or the target constructor |
+| Assuming the outer constructor's epilogue runs before the target constructor | **this(...)** must complete before statements after the call execute | Trace flow according to recursive call and return order |
+| Using prologue syntax on an older JDK as if it were stable | Before Java 25, this feature was preview or unavailable | Upgrade JDK to 25+ and configure source/release accordingly |
 
-Một lỗi thiết kế khác là gọi phương thức có thể override từ constructor superclass. Ngay cả khi đã hiểu thứ tự initializer, việc để constructor gọi logic đa hình có thể khiến lớp con bị quan sát khi chưa hoàn tất. Nên tránh gọi phương thức override trong constructor hoặc chỉ gọi những phương thức được thiết kế rõ ràng để an toàn trong giai đoạn khởi tạo.
+Another design mistake is calling overridable methods from a superclass constructor. Even when initializer order is understood, letting a constructor invoke polymorphic logic can expose a subclass while incomplete. Avoid calling overridable methods in constructors, or call only methods explicitly designed to be safe during initialization.
 
-## 7. Cách tổ chức constructor dễ bảo trì
+## 7. Organizing maintainable constructors
 
-- Chọn một constructor làm điểm khởi tạo chính: constructor này gọi **super(...)** và thiết lập trạng thái hoàn chỉnh.
-- Các overload khác dùng **this(...)** để cung cấp giá trị mặc định, chuyển đổi đầu vào hoặc ủy quyền.
-- Dùng prologue để kiểm tra tham số và chuẩn bị giá trị cần truyền; giữ nó độc lập với trạng thái instance.
-- Chỉ gán field trong prologue khi cần bảo đảm superclass constructor nhìn thấy giá trị sớm, và field chưa có initializer.
-- Đặt phần xử lý cần truy cập **this** sau lời gọi **this(...)** hoặc **super(...)**, tức trong epilogue.
-- Giữ chuỗi constructor ngắn, có một hướng đi rõ ràng và không tạo vòng gọi.
-- Kiểm tra thứ tự field initializer và instance initializer block bằng cách đọc từ trên xuống trong thân lớp.
+- Choose one constructor as the primary initialization point: this constructor calls **super(...)** and establishes complete state.
+- Other overloads use **this(...)** to supply default values, convert inputs, or delegate.
+- Use the prologue to validate parameters and prepare values to pass; keep it independent of instance state.
+- Assign fields in the prologue only when needed to ensure the superclass constructor sees an early value, and the field has no initializer.
+- Place processing needing access to **this** after the **this(...)** or **super(...)** call, i.e., in the epilogue.
+- Keep constructor chains short, with a clear single direction and no circular calls.
+- Check the order of field initializers and instance initializer blocks by reading top-to-bottom within the class body.
 
-Khi một overload chỉ khác constructor chính ở giá trị mặc định, vẫn có thể đặt lời gọi **this(...)** ngay dòng đầu. Flexible Constructor Bodies bổ sung khả năng chuẩn bị dữ liệu khi cần; nó không bắt buộc mọi constructor phải có prologue.
+When an overload differs from the primary constructor only in default values, you can still place the **this(...)** call on the first line. Flexible Constructor Bodies add the ability to prepare data when needed; they do not require every constructor to have a prologue.
 
-## 8. Phạm vi tương thích
+## 8. Compatibility scope
 
-| Môi trường | Khuyến nghị |
+| Environment | Recommendation |
 |---|---|
-| Java 25 trở lên | Dùng Flexible Constructor Bodies như tính năng ổn định, không bật preview |
-| Java 23 | JEP 482 mới ở preview lần hai; chỉ dùng khi duy trì một dự án preview cũ có chủ đích |
-| Java 22 | JEP 447 là preview ban đầu; không dùng làm nền tảng cho mã mới hiện nay |
-| Java 21 trở xuống | Lời gọi **this(...)** hoặc **super(...)** phải ở đầu constructor theo quy tắc của phiên bản đó |
+| Java 25 and later | Use Flexible Constructor Bodies as a stable feature, without enabling preview |
+| Java 23 | JEP 482 was only in second preview; use only when intentionally maintaining an old preview project |
+| Java 22 | JEP 447 was the initial preview; do not use as a foundation for new code today |
+| Java 21 and earlier | **this(...)** or **super(...)** calls must be at the start of the constructor per that version's rules |
 
-Nếu thư viện cần hỗ trợ nhiều mức JDK, phải chọn mức source compatibility thấp nhất làm chuẩn biên dịch. Không thể đặt prologue theo cú pháp Java 25 trong source code rồi kỳ vọng compiler Java 21 chấp nhận. Có thể giữ constructor tương thích cũ với lời gọi **this(...)** ở câu lệnh đầu tiên và chuyển validation vào biểu thức đối số hoặc phương thức static.
+If a library must support multiple JDK levels, choose the lowest source compatibility level as the compilation baseline. You cannot put a Java 25 syntax prologue in source code and expect a Java 21 compiler to accept it. You can keep legacy-compatible constructors with **this(...)** as the first statement and move validation into argument expressions or static methods.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-1. [JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513) — phiên bản được chuẩn hóa trong Java 25.
-2. [JEP 492: Flexible Constructor Bodies (Third Preview)](https://openjdk.org/jeps/492) — trạng thái preview ở Java 24.
-3. [JEP 482: Flexible Constructor Bodies (Second Preview)](https://openjdk.org/jeps/482) — trạng thái preview ở Java 23.
-4. [JEP 447: Statements before super(...) (Preview)](https://openjdk.org/jeps/447) — preview đầu tiên ở Java 22.
-5. [Oracle Java SE 27 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html) — prologue, epilogue và early construction context.
-6. [Java Language Specification 27 — §8.8.7 Constructor Body và §8.8.7.1 Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html) — cú pháp constructor, lời gọi **this(...)**, **super(...)** và giới hạn vòng gọi.
-7. [Java Language Specification 27 — §12.5 Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se27/html/jls-12.html) — thứ tự prologue, lời gọi constructor, initializer và epilogue.
-8. [Oracle Java SE 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html) — xác nhận JEP 513 là tính năng ổn định từ Java 25.
+1. [JEP 513: Flexible Constructor Bodies](https://openjdk.org/jeps/513) — version standardized in Java 25.
+2. [JEP 492: Flexible Constructor Bodies (Third Preview)](https://openjdk.org/jeps/492) — preview status in Java 24.
+3. [JEP 482: Flexible Constructor Bodies (Second Preview)](https://openjdk.org/jeps/482) — preview status in Java 23.
+4. [JEP 447: Statements before super(...) (Preview)](https://openjdk.org/jeps/447) — first preview in Java 22.
+5. [Oracle Java SE 27 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html) — prologue, epilogue, and early construction context.
+6. [Java Language Specification 27 — §8.8.7 Constructor Body and §8.8.7.1 Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html) — constructor syntax, **this(...)**, **super(...)** invocations, and cycle restrictions.
+7. [Java Language Specification 27 — §12.5 Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se27/html/jls-12.html) — order of prologue, constructor invocation, initializers, and epilogue.
+8. [Oracle Java SE 27 — Java Language Changes Summary](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html) — confirms JEP 513 is a stable feature starting in Java 25.

@@ -1,48 +1,48 @@
-# Khác biệt làm tròn giữa fma và hai phép toán tách rời
+# Rounding Differences Between fma and Two Separate Operations
 
-## 1. Fused multiply-add là gì?
+## 1. What is fused multiply-add?
 
-Một phép fused multiply-add (FMA) tính biểu thức:
+A fused multiply-add (FMA) operation evaluates the expression:
 
 ```text
 x * y + z
 ```
 
-như một phép toán kết hợp duy nhất: tích chính xác của `x` và `y` được cộng với `z`, sau đó toàn bộ kết quả mới được làm tròn một lần về kiểu dấu phẩy động đích.
+as a single combined operation: the exact product of `x` and `y` is added to `z`, and only then is the entire result rounded once to the target floating-point type.
 
-Từ Java 9, lớp `java.lang.Math` cung cấp `Math.fma`; `StrictMath` cũng cung cấp `StrictMath.fma`. Cả hai có overload cho `float` và `double`.
+Since Java 9, the `java.lang.Math` class provides `Math.fma`; `StrictMath` also provides `StrictMath.fma`. Both have overloads for `float` and `double`.
 
 ```java
 double fused = Math.fma(x, y, z);
 ```
 
-Với ba đối số `double`, kết quả tương đương việc tính chính xác toán học `x * y + z` trên các giá trị nhị phân mà ba biến đang biểu diễn, rồi làm tròn một lần về `double`. Với overload `float`, kết quả được làm tròn một lần về `float`.
+For three `double` arguments, the result is equivalent to computing the mathematically exact `x * y + z` on the binary values represented by the three variables, and then rounding once to `double`. For the `float` overload, the result is rounded once to `float`.
 
-FMA đặc biệt hữu ích trong tính toán số học vì phép nhân và phép cộng tách rời thường có hai lần làm tròn: một lần sau phép nhân và một lần sau phép cộng.
+FMA is especially useful in numerical computing because separate multiplication and addition usually perform two roundings: once after multiplication and once after addition.
 
-## 2. Hai phép toán tách rời làm tròn như thế nào?
+## 2. How do two separate operations round?
 
-Kiểu `double` trong Java biểu diễn số theo định dạng dấu phẩy động nhị phân 64 bit. Phần lớn số thực thập phân không thể biểu diễn chính xác bằng một số bit hữu hạn, vì vậy giá trị được làm tròn về số `double` gần nhất.
+The `double` type in Java represents numbers in a 64-bit binary floating-point format. Most decimal real numbers cannot be represented exactly with a finite number of bits, so values are rounded to the nearest `double`.
 
-Khi tách phép nhân và phép cộng:
+When separating multiplication and addition:
 
 ```java
 double product = x * y;
 double result = product + z;
 ```
 
-quá trình gồm hai bước:
+the process consists of two steps:
 
-1. Tính tích `x * y`, sau đó làm tròn tích về `double` để lưu vào `product`.
-2. Cộng giá trị đã làm tròn với `z`, rồi làm tròn kết quả phép cộng về `double`.
+1. Compute the product `x * y`, then round the product to `double` to store in `product`.
+2. Add the rounded value to `z`, then round the sum result to `double`.
 
-Thông tin bị mất ở lần làm tròn thứ nhất không thể được khôi phục ở phép cộng tiếp theo. Ngay cả khi kết quả cuối cùng của biểu thức chính xác có thể biểu diễn được, giá trị trung gian đã làm tròn vẫn có thể khiến kết quả tách rời khác đi.
+Information lost in the first rounding cannot be recovered in the subsequent addition. Even when the final result of the exact expression is representable, a rounded intermediate value can cause the separate calculation to yield a different result.
 
-Với FMA, tích trung gian không bị làm tròn riêng. Phép cộng được thực hiện trên tích chính xác và chỉ kết quả cuối cùng được làm tròn.
+With FMA, the intermediate product is not rounded separately. Addition is performed on the exact product, and only the final result is rounded.
 
-## 3. Ví dụ cho kết quả khác nhau rõ rệt
+## 3. Example showing a clear difference in results
 
-Ta chọn các giá trị:
+Choose the values:
 
 ```text
 epsilon = 2^-27
@@ -51,34 +51,34 @@ y = 1 - epsilon
 z = -1
 ```
 
-Các giá trị `x`, `y` và `z` đều biểu diễn chính xác dưới dạng `double`. Tích chính xác là:
+The values `x`, `y`, and `z` are all exactly representable as `double`. The exact product is:
 
 ```text
 x * y = (1 + 2^-27)(1 - 2^-27)
       = 1 - 2^-54
 ```
 
-Hai số `double` kề nhau bao quanh tích này là `1.0` và `1.0 - 2^-53`. Giá trị chính xác `1.0 - 2^-54` nằm đúng giữa hai số đó. Quy tắc làm tròn gần nhất, hòa thì chọn số có bit cuối của significand chẵn (round to nearest, ties to even) chọn `1.0`.
+The two adjacent `double` numbers surrounding this product are `1.0` and `1.0 - 2^-53`. The exact value `1.0 - 2^-54` lies halfway between them. The round-to-nearest, ties-to-even rule selects `1.0`.
 
-Do đó, phép tính tách rời thực hiện:
+Therefore, the separate calculation performs:
 
 ```text
 rounded product = 1.0
 separate result = 1.0 + (-1.0) = 0.0
 ```
 
-FMA giữ tích chính xác cho đến khi cộng với `-1.0`:
+FMA preserves the exact product until adding `-1.0`:
 
 ```text
 (1 - 2^-54) + (-1)
 = -2^-54
 ```
 
-Giá trị `-2^-54` biểu diễn chính xác dưới dạng `double`, nên FMA trả về giá trị khác 0.
+The value `-2^-54` is exactly representable as a `double`, so FMA returns a non-zero value.
 
-## 4. Chương trình Java chạy được
+## 4. Runnable Java program
 
-Ví dụ dùng `Math.scalb(1.0d, -27)` để tạo chính xác lũy thừa của hai. Cách này tránh phụ thuộc vào việc viết một số thập phân gần đúng cho epsilon.
+The example uses `Math.scalb(1.0d, -27)` to construct an exact power of two. This avoids relying on writing an approximate decimal number for epsilon.
 
 ```java
 public class FmaRoundingDemo {
@@ -106,14 +106,14 @@ public class FmaRoundingDemo {
 }
 ```
 
-Lưu mã nguồn trong tệp `FmaRoundingDemo.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the source code in `FmaRoundingDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all FmaRoundingDemo.java
 java FmaRoundingDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 epsilon = 7.450580596923828E-9
@@ -127,51 +127,51 @@ fma hex = -0x1.0p-54
 fma exact expected = -5.551115123125783E-17
 ```
 
-Biểu diễn hexadecimal giúp nhìn rõ kết quả: phép tính tách rời trả về số không, còn FMA trả về `-2^-54`. Ví dụ đã được biên dịch bằng `javac --release 17 -Xlint:all` và chạy với kết quả trên.
+The hexadecimal representation makes the result clear: the separate calculation returns zero, whereas FMA returns `-2^-54`. The example was compiled with `javac --release 17 -Xlint:all` and executed with the output above.
 
-## 5. Math.fma và StrictMath.fma
+## 5. Math.fma and StrictMath.fma
 
-Hai API có cùng mục đích và cùng quy tắc FMA:
+Both APIs serve the same purpose and follow the same FMA rules:
 
 ```java
 double a = Math.fma(x, y, z);
 double b = StrictMath.fma(x, y, z);
 ```
 
-- `Math.fma` thuộc lớp `Math` và là lựa chọn thông thường cho phép toán FMA.
-- `StrictMath.fma` thuộc lớp `StrictMath` và cung cấp cùng phép toán theo hợp đồng của `StrictMath`.
+- `Math.fma` belongs to the `Math` class and is the standard choice for the FMA operation.
+- `StrictMath.fma` belongs to the `StrictMath` class and provides the same operation under the `StrictMath` contract.
 
-Không nên thay FMA bằng biểu thức `x * y + z` nếu chương trình cần chính xác ngữ nghĩa một lần làm tròn. Ngược lại, nếu cần giữ kết quả của hai bước làm tròn riêng, hãy viết và lưu phép nhân trung gian rõ ràng.
+Do not replace FMA with the expression `x * y + z` if the program specifically requires single-rounding semantics. Conversely, if you need to preserve the result of two separate rounding steps, write and store the intermediate product explicitly.
 
-## 6. FMA giúp giảm sai số ở đâu?
+## 6. Where does FMA help reduce error?
 
-FMA thường hữu ích trong những thuật toán lặp lại phép nhân-cộng:
+FMA is often useful in algorithms that repeat multiply-add operations:
 
-### Tính đa thức theo dạng Horner
+### Evaluating polynomials in Horner's form
 
-Đa thức:
+The polynomial:
 
 ```text
 a*x*x + b*x + c
 ```
 
-có thể được sắp xếp theo dạng Horner:
+can be arranged in Horner's form:
 
 ```text
 (a*x + b)*x + c
 ```
 
-Dùng FMA cho từng bước:
+Use FMA for each step:
 
 ```java
 double value = Math.fma(Math.fma(a, x, b), x, c);
 ```
 
-Mỗi lời gọi FMA thực hiện một phép nhân-cộng với một lần làm tròn. Cách này thường giảm số lần làm tròn trung gian so với các phép nhân và cộng tách rời.
+Each FMA call performs one multiply-add with a single rounding. This generally reduces intermediate roundings compared to separate multiplications and additions.
 
-### Tích vô hướng (dot product)
+### Dot product
 
-Khi cộng dồn tích của hai mảng số:
+When accumulating the products of two numeric arrays:
 
 ```java
 double sum = 0.0d;
@@ -180,44 +180,44 @@ for (int i = 0; i < left.length; i++) {
 }
 ```
 
-Mỗi vòng lặp tính `left[i] * right[i] + sum` bằng một phép FMA. Điều này tránh làm tròn tích riêng trước khi cộng vào tổng. Phép cộng dồn vẫn làm tròn ở mỗi vòng lặp, nên FMA không loại bỏ toàn bộ sai số của thuật toán.
+Each iteration computes `left[i] * right[i] + sum` using a single FMA operation. This avoids rounding the product separately before adding it to the sum. The running accumulation still rounds on each iteration, so FMA does not eliminate all algorithmic error.
 
-## 7. FMA không có nghĩa là mọi kết quả luôn “tốt hơn”
+## 7. FMA does not mean every result is always "better"
 
-FMA tính kết quả chính xác của biểu thức nhân-cộng trên các giá trị đầu vào đã được biểu diễn, rồi làm tròn một lần. Đây là một bảo đảm toán học mạnh hơn hai bước làm tròn riêng, nhưng vẫn có những giới hạn:
+FMA computes the exact result of the multiply-add expression on the represented input values, then rounds once. This is a stronger mathematical guarantee than two separate rounding steps, but limitations still apply:
 
-- Các biến đầu vào có thể đã là giá trị xấp xỉ của dữ liệu thực ban đầu.
-- Một lần làm tròn ở kết quả cuối vẫn có thể tạo sai số.
-- Sai số do thuật toán, điều kiện bài toán hoặc phép triệt tiêu vẫn có thể tồn tại.
-- Kết quả FMA có thể khác kết quả của chương trình cũ vốn dựa vào hai bước làm tròn.
-- Không phải mọi biểu thức đều nên chuyển thành FMA; cần kiểm tra yêu cầu số học và ý nghĩa của kết quả.
+- Input variables may already be approximations of the original real data.
+- A single rounding at the final result can still introduce error.
+- Errors due to the algorithm, problem conditioning, or cancellation can still exist.
+- FMA results may differ from those of legacy programs that relied on two rounding steps.
+- Not every expression should be converted to FMA; verify numerical requirements and result semantics.
 
-Nếu chương trình cần tương thích chính xác với kết quả đã công bố hoặc một định dạng tính toán cũ, thay phép nhân-cộng tách rời bằng FMA có thể làm thay đổi đầu ra dù FMA chính xác hơn đối với biểu thức toán học tương ứng.
+If a program must remain strictly compatible with published results or a legacy computation format, replacing separate multiply-add with FMA can alter the output even though FMA is more accurate for the corresponding mathematical expression.
 
-## 8. Lưu ý về hiệu năng và tính xác định
+## 8. Performance and determinism notes
 
-`Math.fma` thể hiện rõ ý định sử dụng một phép toán fused. JVM có thể tận dụng phần cứng hỗ trợ FMA, nhưng không nên giả định rằng mọi máy đều có cùng mức tăng tốc. Khi hiệu năng là tiêu chí, hãy benchmark trên JDK, CPU và dữ liệu thực tế.
+`Math.fma` explicitly expresses the intent to use a fused operation. The JVM may leverage hardware FMA support, but do not assume every machine achieves the same speedup. When performance matters, benchmark on your actual JDK, CPU, and data.
 
-Từ Java 17, các biểu thức dấu phẩy động của Java luôn dùng ngữ nghĩa strict. Ví dụ ở trên dùng `javac --release 17` để có hành vi trung gian rõ ràng và có thể tái lập. FMA vẫn là phép toán được yêu cầu tường minh qua `Math.fma` hoặc `StrictMath.fma`; không được coi một biểu thức nhân-cộng thông thường là hợp đồng thay thế cho API đó.
+Starting in Java 17, Java floating-point expressions always use strict semantics. The example above uses `javac --release 17` for clear, reproducible intermediate behavior. FMA remains an operation requested explicitly via `Math.fma` or `StrictMath.fma`; a regular multiply-add expression must not be treated as a substitute contract for that API.
 
-## 9. Khi nào nên dùng phép tính nào?
+## 9. When should you use which operation?
 
-| Nhu cầu | Cách viết |
+| Requirement | How to write it |
 |---|---|
-| Cần một phép nhân-cộng với một lần làm tròn | `Math.fma(x, y, z)` |
-| Cần giữ hai bước làm tròn riêng biệt | `double p = x * y; double r = p + z;` |
-| Tính Horner hoặc tích vô hướng cần giảm làm tròn trung gian | Dùng `Math.fma` trong từng bước |
-| Cần duy trì kết quả tương thích với cách tính tách rời | Giữ phép nhân và phép cộng riêng, kiểm tra bằng test |
-| Chưa rõ độ nhạy số học của thuật toán | So sánh sai số trên miền dữ liệu đại diện trước khi đổi |
+| Need a multiply-add with single rounding | `Math.fma(x, y, z)` |
+| Need to preserve two separate rounding steps | `double p = x * y; double r = p + z;` |
+| Evaluating Horner's form or dot product needing fewer intermediate roundings | Use `Math.fma` in each step |
+| Need to maintain results compatible with separate calculation | Keep separate multiplication and addition, verify with tests |
+| Unsure about numerical sensitivity of the algorithm | Compare errors over a representative data domain before switching |
 
-## 10. Checklist khi review mã nguồn
+## 10. Code review checklist
 
-1. Biểu thức có dạng `x * y + z` hoặc một phép nhân-cộng trong vòng lặp không?
-2. Yêu cầu số học cần một lần làm tròn hay hai lần làm tròn?
-3. Đầu vào có nằm gần điểm giữa giữa hai giá trị biểu diễn được, nơi làm tròn trung gian có thể thay đổi kết quả không?
-4. Kết quả có được dùng trong thuật toán nhạy với sai số, như Horner hoặc tích vô hướng không?
-5. Việc chuyển sang FMA có làm thay đổi kết quả mà API hoặc dữ liệu đầu ra đang cam kết không?
-6. Ví dụ kiểm thử có xác nhận cả giá trị thập phân lẫn biểu diễn hexadecimal ở các trường hợp biên không?
-7. Nếu quan tâm hiệu năng, đã benchmark trên môi trường chạy mục tiêu chưa?
+1. Does the expression have the form `x * y + z` or a multiply-add inside a loop?
+2. Do the numerical requirements call for one rounding or two roundings?
+3. Are the inputs close to a midpoint between two representable values where intermediate rounding can change the result?
+4. Is the result used in an error-sensitive algorithm, such as Horner's method or a dot product?
+5. Would switching to FMA change results promised by the API or output data?
+6. Do test examples verify both decimal values and hexadecimal representations at boundary cases?
+7. If performance is a concern, has it been benchmarked on the target runtime environment?
 
-`Math.fma` và `StrictMath.fma` là API Java 9 để thực hiện phép fused multiply-add với một lần làm tròn. Khác biệt cốt lõi là FMA cộng vào tích chính xác trước khi làm tròn; phép nhân và phép cộng tách rời làm tròn tích trước rồi mới cộng.
+`Math.fma` and `StrictMath.fma` are Java 9 APIs for performing fused multiply-add with a single rounding. The core difference is that FMA adds to the exact product before rounding; separate multiplication and addition round the product first and then add.

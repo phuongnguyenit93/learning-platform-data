@@ -1,67 +1,67 @@
-# Tái phát dữ liệu và yêu cầu có thể retry — Request body trên Java 11+
+# Replaying Data and Retryable Requests — Request Body in Java 11+
 
-## 1. Hai vấn đề riêng biệt: tái phát byte và retry an toàn
+## 1. Two Distinct Concerns: Replaying Bytes vs. Safe Retries
 
-Trong Java 11+, `java.net.http.HttpClient` gửi request body bằng cách đăng ký một `Flow.Subscriber<ByteBuffer>` với `HttpRequest.BodyPublisher` của request. Nếu cần gửi lại một request do redirect, xác thực, kết nối lỗi hoặc chính sách retry của ứng dụng, HTTP client có thể tạo **subscription mới**. Một body publisher phù hợp phải **phát lại cùng dãy byte** thay vì tiếp tục từ vị trí đã bị tiêu thụ.
+In Java 11+, `java.net.http.HttpClient` sends a request body by registering a `Flow.Subscriber<ByteBuffer>` with the request's `HttpRequest.BodyPublisher`. If a request must be sent again due to a redirect, authentication, connection failure, or application retry policy, the HTTP client may create a **new subscription**. A proper body publisher must **replay the same sequence of bytes** instead of resuming from an already-consumed position.
 
-Tuy nhiên, **có thể phát lại dữ liệu không đồng nghĩa có thể gửi lại request một cách an toàn**:
+However, **being able to replay data does not mean a request can be safely retried**:
 
-- **Replayable body:** dữ liệu gửi ở lượt mới giống dữ liệu ban đầu, kể cả sau khi lượt trước bị hủy.
-- **Retry-safe request:** gửi lại một request không gây ra tác dụng phụ ngoài ý muốn nếu server **có thể đã xử lý lần đầu**.
+- **Replayable body:** data sent on a new attempt matches the original data, even after the previous attempt was canceled.
+- **Retry-safe request:** resending a request causes no unintended side effects if the server **may already have processed the first attempt**.
 
-Ví dụ body JSON dùng `BodyPublishers.ofString` dễ phát lại, nhưng `POST /orders` vẫn có nguy cơ tạo **hai đơn hàng** sau timeout nếu server chưa có cơ chế chống trùng lặp. Ngược lại, `PUT /resource/42` có ngữ nghĩa idempotent trong HTTP, nhưng nếu publisher sử dụng InputStream đã đọc hết thì lần gửi sau vẫn có thể thất bại.
+For instance, a JSON body using `BodyPublishers.ofString` is easy to replay, yet `POST /orders` still risks creating **two orders** after a timeout if the server lacks deduplication. Conversely, `PUT /resource/42` has idempotent semantics in HTTP, yet if the publisher uses an already-exhausted `InputStream`, a resend can still fail.
 
-Bài này chỉ dùng **kiến thức vẫn áp dụng hiện nay** trên Java 11 và các JDK mới: `HttpRequest.BodyPublisher`, `BodyPublishers`, `HttpClient`, `Flow` và tính idempotent trong **RFC 9110**.
+This lesson uses only **currently applicable knowledge** on Java 11 and modern JDKs: `HttpRequest.BodyPublisher`, `BodyPublishers`, `HttpClient`, `Flow`, and idempotency in **RFC 9110**.
 
-## 2. Hợp đồng của HttpRequest.BodyPublisher
+## 2. Contract of `HttpRequest.BodyPublisher`
 
-Giao diện `HttpRequest.BodyPublisher` kế thừa `Flow.Publisher<ByteBuffer>`, đồng thời có phương thức:
+The `HttpRequest.BodyPublisher` interface extends `Flow.Publisher<ByteBuffer>`, and adds the method:
 
 ```java
 long contentLength();
 ```
 
-Theo tài liệu Java, mỗi lần client gửi request có body sẽ có một subscriber nhận dữ liệu từ publisher. Khi request phải gửi lại, **một subscription mới được tạo và được kỳ vọng phát cùng dữ liệu như trước**.
+Per the Java documentation, each time the client sends a request with a body, a subscriber receives data from the publisher. When the request must be re-sent, **a new subscription is created and expected to emit the same data as before**.
 
-Những yêu cầu thực tế:
+Practical requirements:
 
-1. **Multiple subscriptions:** các lần đăng ký mới phải có thể bắt đầu lại từ đầu; không chia sẻ một iterator hoặc InputStream đã bị tiêu thụ.
-2. **Byte chính xác:** số byte, thứ tự và nội dung phải nhất quán. Không phát dữ liệu thời gian thực thay đổi nếu yêu cầu retry cùng payload.
-3. **Backpressure:** nếu tự viết publisher, phải tôn trọng `Flow.Subscription.request(n)` và báo lỗi đúng cơ chế `onError`.
-4. **ByteBuffer ownership:** publisher không được tiếp tục truy cập, đọc hoặc sửa buffer đã bàn giao cho HTTP client.
-5. **Lỗi/hủy:** subscription có thể bị `cancel` giữa chừng. Publisher cần dọn tài nguyên và vẫn có khả năng phát lại từ đầu cho lượt khác khi cần.
-6. **Độ dài ổn định:** `contentLength()` có thể bị gọi nhiều lần và **phải trả cùng giá trị** cho một publisher.
+1. **Multiple subscriptions:** new subscriptions must be able to start over from the beginning; never share an already-consumed iterator or `InputStream`.
+2. **Exact bytes:** byte count, order, and content must remain consistent. Do not generate live time-varying data when retries require the same payload.
+3. **Backpressure:** if writing a custom publisher, honor `Flow.Subscription.request(n)` and report errors via `onError`.
+4. **`ByteBuffer` ownership:** the publisher must not continue accessing, reading, or mutating a buffer already handed off to the HTTP client.
+5. **Errors/cancellation:** a subscription can be canceled mid-way via `cancel`. The publisher must clean up resources and still be able to replay from the start for another attempt when needed.
+6. **Stable length:** `contentLength()` can be called multiple times and **must return the same value** for a given publisher.
 
-`contentLength()` trả `0` khi body rỗng, số byte dương khi biết trước, hoặc số âm khi không xác định được. Với body có độ dài `0`, HTTP client **có thể không subscribe**.
+`contentLength()` returns `0` for an empty body, a positive byte count when known upfront, or a negative number when undetermined. For a body with length `0`, the HTTP client **may not subscribe**.
 
-**Độ dài body tính bằng byte, không phải số ký tự:**
+**Body length is measured in bytes, not characters:**
 
 ```java
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofString("Xin chào");
 
-System.out.println(body.contentLength()); // 9, vì UTF-8
+System.out.println(body.contentLength()); // 9, because UTF-8
 ```
 
-Chuỗi `Xin chào` có 9 byte UTF-8 do `à` dùng hai byte. Không lấy `String.length()` làm content length.
+The string `Xin chào` has 9 UTF-8 bytes because `à` uses two bytes. Do not use `String.length()` as content length.
 
-## 3. Chọn nguồn body sao cho tái phát được
+## 3. Choosing a Body Source So It Can Replay
 
-| API có trong Java 11 | Nguồn | Điều kiện để phát lại chính xác |
+| API available in Java 11 | Source | Condition for accurate replay |
 | --- | --- | --- |
-| `BodyPublishers.ofString(s)` | `String`, UTF-8 mặc định | Nội dung chuỗi cố định |
-| `BodyPublishers.ofString(s, charset)` | Chuỗi theo charset chỉ định | Encoding và văn bản nhất quán |
-| `BodyPublishers.ofByteArray(bytes)` | Mảng byte | Giữ byte nguồn liên quan ổn định |
-| `BodyPublishers.ofByteArray(bytes, offset, length)` | Một đoạn của mảng | Không thay đổi đúng đoạn đã chọn |
-| `BodyPublishers.ofByteArrays(iterable)` | Một chuỗi mảng byte từ `Iterable` | Iterable có thể lặp lại và mỗi lượt cho đúng cùng dữ liệu |
-| `BodyPublishers.ofFile(path)` | File trên đĩa | File còn tồn tại, đọc được, không bị thay đổi |
-| `BodyPublishers.ofInputStream(supplier)` | Stream được tạo theo nhu cầu | Supplier tạo **mỗi lần một stream mới**, từ đầu, cùng byte |
-| `BodyPublishers.fromPublisher(p)` | `Flow.Publisher<ByteBuffer>` tùy biến | Publisher gốc hỗ trợ multiple subscriptions và cùng byte |
-| `BodyPublishers.noBody()` | Không có body | Không có dữ liệu cần tái phát |
+| `BodyPublishers.ofString(s)` | `String`, UTF-8 default | Fixed string content |
+| `BodyPublishers.ofString(s, charset)` | String in specified charset | Consistent encoding and text |
+| `BodyPublishers.ofByteArray(bytes)` | Byte array | Keep relevant source bytes stable |
+| `BodyPublishers.ofByteArray(bytes, offset, length)` | A slice of an array | Do not mutate the selected slice |
+| `BodyPublishers.ofByteArrays(iterable)` | Sequence of byte arrays from `Iterable` | Iterable is repeatable and yields identical data on each pass |
+| `BodyPublishers.ofFile(path)` | File on disk | File still exists, is readable, and has not been modified |
+| `BodyPublishers.ofInputStream(supplier)` | Stream created on demand | Supplier creates a **fresh stream each time**, from the start, with identical bytes |
+| `BodyPublishers.fromPublisher(p)` | Custom `Flow.Publisher<ByteBuffer>` | Underlying publisher supports multiple subscriptions and identical bytes |
+| `BodyPublishers.noBody()` | No body | No data needs replaying |
 
-Không factory nào bảo đảm server sẽ xử lý retry an toàn về mặt nghiệp vụ.
+No factory guarantees the server will handle retries safely at the business level.
 
-### 3.1. String và mảng byte: phù hợp payload nhỏ, bất biến
+### 3.1. Strings and Byte Arrays: Suitable for Small, Immutable Payloads
 
 ```java
 String json = "{\"status\":\"ready\"}";
@@ -73,7 +73,7 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là **mảnh mã** cần import `java.net.URI` và `java.net.http.HttpRequest`. Với mảng byte, bạn có thể tự tạo snapshot trước khi xây request:
+This is a **code snippet** requiring imports for `java.net.URI` and `java.net.http.HttpRequest`. With byte arrays, you can create a snapshot yourself before building the request:
 
 ```java
 byte[] source = json.getBytes(StandardCharsets.UTF_8);
@@ -83,9 +83,9 @@ HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofByteArray(snapshot);
 ```
 
-Không sửa `snapshot` trong lúc request có thể phát lại. Không nên phụ thuộc vào chi tiết triển khai nội bộ của `ofByteArray` để cho phép những thread khác sửa nguồn đồng thời.
+Do not mutate `snapshot` while the request might replay. Do not depend on internal implementation details of `ofByteArray` to allow other threads to modify the source concurrently.
 
-### 3.2. ofFile: có đường dẫn không đồng nghĩa có snapshot
+### 3.2. `ofFile`: Having a Path Does Not Mean Having a Snapshot
 
 ```java
 Path file = Path.of("exports", "snapshot.json");
@@ -96,13 +96,13 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-`ofFile` có thể đọc lại file ở một lượt subscription khác. Nhưng nếu file bị sửa, cắt cụt, thay thế hoặc thiếu quyền đọc giữa các lần, byte phát lại **có thể khác hoặc báo lỗi**. Khi yêu cầu retry cùng payload, hãy tạo file snapshot riêng, hoàn tất ghi trước khi gửi và giữ file ổn định đến hết cửa sổ retry.
+`ofFile` can re-read the file on another subscription. Yet if the file is modified, truncated, replaced, or loses read permissions between attempts, replayed bytes **may differ or fail**. When retries require an identical payload, write a separate snapshot file, finish writing before sending, and keep the file stable until the retry window ends.
 
-### 3.3. ofInputStream: mở nguồn mới mỗi lần
+### 3.3. `ofInputStream`: Open a Fresh Source Each Time
 
-`BodyPublishers.ofInputStream` nhận `Supplier<? extends InputStream>` vì dữ liệu stream **không được buffer sẵn**, trong khi request có thể cần lặp lại. Supplier có thể bị gọi nhiều lần.
+`BodyPublishers.ofInputStream` takes a `Supplier<? extends InputStream>` because stream data **is not pre-buffered**, even though the request may need to repeat. The supplier may be called multiple times.
 
-**Đúng:**
+**Right:**
 
 ```java
 byte[] snapshot = "Hello".getBytes(StandardCharsets.UTF_8);
@@ -112,18 +112,18 @@ HttpRequest.BodyPublisher body =
                 () -> new ByteArrayInputStream(snapshot));
 ```
 
-**Sai:**
+**Wrong:**
 
 ```java
-// CỐ Ý SAI: dùng lại stream đã đọc/hết dữ liệu.
+// INTENTIONALLY WRONG: reuses an already-read/exhausted stream.
 InputStream shared = new ByteArrayInputStream(snapshot);
 HttpRequest.BodyPublisher oneShot =
         HttpRequest.BodyPublishers.ofInputStream(() -> shared);
 ```
 
-Đây là hai mảnh mã minh họa với import phù hợp; không đặt cả hai khai báo `body` trong cùng scope. Dùng lại một stream không tự quay về đầu. `mark/reset` cũng không phải chiến lược chung: nhiều lớp `InputStream` không hỗ trợ, và concurrent subscriptions có thể gây race.
+These are two illustrative snippets with appropriate imports; do not place both `body` declarations in the same scope. Reusing a stream does not automatically rewind to the beginning. `mark/reset` is not a general solution either: many `InputStream` classes do not support it, and concurrent subscriptions can cause races.
 
-**Nếu nguồn là file, mở một InputStream mới:**
+**If the source is a file, open a fresh `InputStream`:**
 
 ```java
 Path path = Path.of("exports", "body.bin");
@@ -138,48 +138,48 @@ HttpRequest.BodyPublisher body =
         });
 ```
 
-Mã này cần import `Path`, `Files`, `IOException`, `UncheckedIOException` và `HttpRequest`. Nó tạo stream mới nhưng **chưa đảm bảo file không bị sửa**.
+This code requires imports for `Path`, `Files`, `IOException`, `UncheckedIOException`, and `HttpRequest`. It opens a fresh stream yet **does not guarantee the file has not been modified**.
 
-Javadoc Java 11 còn nêu supplier có thể trả `null` ở lượt sau; lúc đó yêu cầu phát lại **thất bại**. Không thiết kế hệ thống phụ thuộc vào việc client sẽ tự buffer body từ lượt đầu.
+Java 11 Javadoc also notes that the supplier may return `null` on a subsequent attempt; in that case the resend **fails**. Do not design a system assuming the client will auto-buffer the body from the first attempt.
 
-### 3.4. Custom Flow.Publisher: adapter không tự làm dữ liệu replayable
+### 3.4. Custom `Flow.Publisher`: The Adapter Does Not Make Data Replayable
 
-`BodyPublishers.fromPublisher(publisher)` chỉ chuyển một `Flow.Publisher<ByteBuffer>` thành `BodyPublisher`. Nếu publisher nguồn là **one-shot**, tiêu thụ từ một queue hoặc phát dữ liệu live, adapter không tự cache dữ liệu để có thể lặp lại.
+`BodyPublishers.fromPublisher(publisher)` only adapts a `Flow.Publisher<ByteBuffer>` into a `BodyPublisher`. If the underlying publisher is **one-shot**, drains a queue, or emits live events, the adapter does not cache data to make it repeatable.
 
-Custom publisher phải hỗ trợ subscriber mới, phát byte cùng thứ tự, tôn trọng backpressure, đóng tài nguyên khi hủy và không sửa `ByteBuffer` sau khi trao cho HTTP client.
+A custom publisher must support new subscribers, emit bytes in identical order, obey backpressure, close resources on cancellation, and never mutate a `ByteBuffer` after handing it to the HTTP client.
 
-Với `fromPublisher(publisher, contentLength)`, tham số `contentLength` trên Java 11 phải **dương** và là đúng số byte phát. Khi không biết trước, dùng `fromPublisher(publisher)` để báo độ dài không xác định; khi không có body dùng `noBody()`.
+With `fromPublisher(publisher, contentLength)`, the `contentLength` parameter in Java 11 must be **positive** and equal the exact bytes emitted. When unknown upfront, use `fromPublisher(publisher)` to report unknown length; when there is no body, use `noBody()`.
 
-## 4. Idempotency: điều kiện quan trọng của retry-safe
+## 4. Idempotency: A Crucial Condition for Retry Safety
 
-Theo **RFC 9110 `9.2.2**, một request method idempotent khi **tác dụng mong muốn** của một hay nhiều request giống nhau.
+Per **RFC 9110 §9.2.2**, a request method is idempotent if the **intended effect** of one or multiple identical requests is the same.
 
-| Method | Ngữ nghĩa | Chính sách retry |
+| Method | Semantics | Retry policy |
 | --- | --- | --- |
-| `GET`, `HEAD` | Safe; cũng idempotent | Thường có thể thử lại nếu lỗi tạm thời, với giới hạn |
-| `PUT` | Idempotent theo chuẩn | Có thể thử lại với cùng body/điều kiện nếu server tuân thủ |
-| `DELETE` | Idempotent theo chuẩn | Trạng thái cuối cùng tương đương; response status có thể khác |
-| `POST` | Không mặc định idempotent | Không retry mù quáng nếu thiếu bảo đảm nghiệp vụ |
-| `PATCH` | Không mặc định idempotent | Xem hợp đồng endpoint và điều kiện cụ thể |
+| `GET`, `HEAD` | Safe; also idempotent | Usually safe to retry on transient errors, with limits |
+| `PUT` | Idempotent by standard | Can be retried with same body/preconditions if server complies |
+| `DELETE` | Idempotent by standard | Equivalent final state; response status may differ |
+| `POST` | Not idempotent by default | Do not retry blindly without business guarantees |
+| `PATCH` | Not idempotent by default | Check endpoint contract and specific preconditions |
 
-Idempotency **không yêu cầu response hai lượt giống nhau**. Ví dụ DELETE lần đầu có thể trả `204`, lần sau `404`, nhưng tác dụng mong muốn vẫn là xóa tài nguyên.
+Idempotency **does not require the two responses to be identical**. For example, the first DELETE may return `204` and the second `404`, yet the intended effect remains deleting the resource.
 
-### 4.1. Timeout: server có thể đã xử lý
+### 4.1. Timeout: The Server May Already Have Processed It
 
 ```text
 Client                         Server
-  | ---- POST /orders -------> | Đã tạo đơn hàng
-  |                            | Đang tạo response
+  | ---- POST /orders -------> | Order created
+  |                            | Building response
   X <--- connection lost ------|
   |
-  | ---- retry POST ---------> | Có thể tạo đơn thứ hai
+  | ---- retry POST ---------> | May create a second order
 ```
 
-Một `IOException` hoặc timeout không chứng minh server chắc chắn chưa nhận request hay chưa commit. Đây là lý do **POST tạo đơn hàng/thanh toán không thể tự retry** chỉ vì publisher phát lại được.
+An `IOException` or timeout does not prove the server never received or committed the request. This is why **an order-creation/payment POST cannot be automatically retried** solely because the publisher is replayable.
 
-### 4.2. Idempotency-Key chỉ có tác dụng nếu server thực thi
+### 4.2. `Idempotency-Key` Only Works If the Server Enforces It
 
-Nếu server có hợp đồng chống trùng, client có thể truyền một khóa ổn định cho **cùng một thao tác nghiệp vụ**:
+If the server has a deduplication contract, the client can pass a stable key for **the same business operation**:
 
 ```java
 String operationId = "order-operation-unique-id";
@@ -193,13 +193,13 @@ HttpRequest req = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là mảnh minh họa, không phải một đơn hàng thật. Java HTTP Client **không tự triển khai idempotency key**. Server phải có cơ chế lưu khóa, giới hạn thời gian hiệu lực, so payload và trả lại kết quả theo hợp đồng. Trong **cùng thao tác retry**, dùng **cùng key và cùng payload**; thao tác mới dùng key khác. Không coi việc thêm một header bất kỳ là đủ ngăn trùng khi server không hỗ trợ.
+This is an illustrative snippet, not a real order. Java's HTTP Client **does not implement idempotency keys itself**. The server must store keys, enforce TTLs, compare payloads, and return results per contract. Across **retries of the same operation**, send the **same key and same payload**; new operations use a different key. Never assume adding an arbitrary header prevents duplicates if the server does not support it.
 
-## 5. Chương trình Java 11 kiểm thử replay và gửi request thủ công hai lần
+## 5. Java 11 Program Testing Replay and Manually Sending a Request Twice
 
-Ví dụ sau độc lập, chạy bằng Java 11+. Nó dùng `Flow.Subscriber` để đọc một publisher qua **hai subscription**, thử dữ liệu từ stream/file, rồi tạo một HTTP server **loopback** bằng mô-đun tiêu chuẩn JDK `jdk.httpserver` để kiểm tra hai lần gửi một request PUT. Không cần mạng Internet.
+The following example is standalone and runs on Java 11+. It uses a `Flow.Subscriber` to read a publisher across **two subscriptions**, tests stream/file sources, and then creates a **loopback** HTTP server using the standard JDK module `jdk.httpserver` to verify sending a PUT request twice. No Internet access is needed.
 
-Tạo file **`BodyReplayDemo.java`**:
+Create **`BodyReplayDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -328,14 +328,14 @@ public class BodyReplayDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver BodyReplayDemo.java
 java --add-modules jdk.httpserver BodyReplayDemo
 ```
 
-**Đầu ra đã kiểm chứng:**
+**Verified output:**
 
 ```text
 string same bytes = true
@@ -351,43 +351,43 @@ same request body = true
 ALL CHECKS PASSED
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `ofString` và `ofByteArray` phát lại cùng byte khi nguồn ổn định.
-- Supplier của `ofInputStream` được gọi **hai lần** để cấp hai stream độc lập. `contentLength() == -1` nghĩa độ dài không xác định trước.
-- `ofFile` phát byte khác khi file bị sửa giữa hai subscription.
-- Hai lần `client.send` là **hai lần gửi thủ công**, không chứng minh HttpClient tự retry. Server loopback nhận hai request PUT và trả `204`.
-- `collect` là subscriber thử nghiệm cho payload nhỏ, không phải mã để buffer file lớn trong ứng dụng thật.
+- `ofString` and `ofByteArray` replay identical bytes when the source is stable.
+- The `ofInputStream` supplier is invoked **twice** to supply two independent streams. `contentLength() == -1` means length is unknown upfront.
+- `ofFile` emits different bytes if the file is modified between two subscriptions.
+- Two `client.send` calls are **two manual sends**, not proof that `HttpClient` auto-retries. The loopback server receives two PUT requests and returns `204`.
+- `collect` is a test subscriber for small payloads, not code for buffering large files in real applications.
 
-Nếu môi trường không cho mở loopback, chạy phần publisher bằng ví dụ riêng; test mạng có thể bị giới hạn bởi sandbox/firewall. Java 11 hỗ trợ cả `java.net.http` và `jdk.httpserver`.
+If the environment blocks loopback binding, run the publisher checks in a separate example; network tests can be restricted by sandboxes/firewalls. Java 11 supports both `java.net.http` and `jdk.httpserver`.
 
-## 6. Tự retry, redirect và HTTP response là những tình huống khác nhau
+## 6. Explicit Retries, Redirects, and HTTP Responses Are Separate Situations
 
-**Không có quy tắc rằng Java HttpClient tự retry mọi request có body**. Phải xem loại lỗi, cấu hình client, giao thức và ngữ nghĩa ứng dụng.
+**There is no rule that Java's `HttpClient` auto-retries every request with a body.** You must evaluate error types, client configuration, protocol, and application semantics.
 
-| Tình huống | Vấn đề cần chú ý |
+| Situation | Key issue to watch |
 | --- | --- |
-| Kết nối ngắt trước response | Không chắc server đã xử lý chưa; cần idempotency và body replayable |
-| Redirect `307`/`308` | Khi follow redirect có thể phải giữ method/body và phát lại |
-| Redirect `301`/`302`/`303` | Method/body có thể thay đổi theo quy tắc HTTP và client |
-| Authentication challenge | Có thể phải lặp request với thông tin xác thực |
-| HTTP `429`/`503` | Xem retry policy, `Retry-After` và giới hạn số lần |
-| Timeout | Server có thể đã commit; POST không bảo vệ không tự retry |
-| Hủy/cancel/interrupt | Trao đổi có thể dở dang; tôn trọng hủy và quản lý tài nguyên |
+| Connection drops before response | Unsure whether server already processed it; needs idempotency and replayable body |
+| Redirect `307`/`308` | Following redirect may require preserving method/body and replaying |
+| Redirect `301`/`302`/`303` | Method/body may change per HTTP rules and client behavior |
+| Authentication challenge | May require repeating the request with credentials |
+| HTTP `429`/`503` | Check retry policy, `Retry-After`, and attempt limits |
+| Timeout | Server may already have committed; unprotected POST cannot auto-retry |
+| Cancel/interrupt | Exchange may be partial; honor cancellation and clean up resources |
 
-`HttpClient.Redirect.NORMAL` điều khiển chính sách redirect, **không** làm body one-shot thành replayable và **không** tự bảo đảm an toàn nghiệp vụ khi resend.
+`HttpClient.Redirect.NORMAL` controls the redirect policy; it **does not** make a one-shot body replayable and **does not** automatically make resending business-safe.
 
-### Checklist retry production
+### Production Retry Checklist
 
-1. Method/endpoint idempotent hay có server-side deduplication?
-2. Publisher phát lại **cùng byte** được không? File/stream có snapshot?
-3. Lỗi nào có thể retry (transient `IOException`, `429`, `503`...)?
-4. Giới hạn số lần thử, deadline tổng thể và backoff + jitter?
-5. `Retry-After` có được tôn trọng theo hợp đồng server không?
-6. Request timeout đơn lẻ có bị nhầm với deadline tổng nhiều lần không?
-7. Có tôn trọng `InterruptedException`/cancel, đóng nguồn body và hạn chế log bí mật không?
+1. Is the method/endpoint idempotent or protected by server-side deduplication?
+2. Can the publisher replay **exact bytes**? Do files/streams have snapshots?
+3. Which errors are retryable (transient `IOException`, `429`, `503`, ...)?
+4. Are max attempts, overall deadline, and backoff + jitter bounded?
+5. Is `Retry-After` respected per server contract?
+6. Is a single-request timeout confused with the total multi-attempt deadline?
+7. Are `InterruptedException`/cancellation honored, body sources closed, and secrets omitted from logs?
 
-**Mẫu minh họa** trong phương thức đã có `HttpClient client`, `HttpRequest request`, `throws IOException, InterruptedException`; chỉ áp dụng khi request idempotent và body replayable:
+**Illustrative snippet** inside a method that already has `HttpClient client`, `HttpRequest request`, and `throws IOException, InterruptedException`; apply only when the request is idempotent and the body is replayable:
 
 ```java
 int maxAttempts = 3;
@@ -395,69 +395,69 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
         HttpResponse<Void> response = client.send(
                 request, HttpResponse.BodyHandlers.discarding());
-        // Có response: xử lý status theo hợp đồng API.
+        // Got a response: handle status per API contract.
         System.out.println("HTTP status = " + response.statusCode());
         break;
     } catch (IOException ex) {
         if (attempt == maxAttempts) throw ex;
-        // Production: phân loại lỗi, deadline, backoff và jitter.
+        // Production: classify errors, deadline, backoff, and jitter.
     }
 }
 ```
 
-Đoạn mã **không** xử lý `429`/`503`/`Retry-After` và chưa phải policy hoàn chỉnh. Nó minh họa retry hữu hạn khi `IOException` và **không bắt `InterruptedException` để retry**. Tuyệt đối không áp dụng nguyên xi cho POST thanh toán hoặc tạo đơn hàng không có bảo đảm idempotency.
+This snippet **does not** handle `429`/`503`/`Retry-After` and is not a complete policy. It illustrates bounded retries on `IOException` and **does not catch `InterruptedException` to retry**. Never apply this as-is to payment or order-creation POSTs without idempotency guarantees.
 
-## 7. Những lỗi thường gặp
+## 7. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to handle |
 | --- | --- | --- |
-| Body lần hai rỗng hoặc lỗi | Supplier trả một InputStream đã tiêu thụ | Tạo stream mới từ đầu mỗi subscription |
-| File body khác sau retry | Nguồn `ofFile` bị sửa | Tạo/giữ file snapshot bất biến |
-| Custom Flow publisher không replay | Nguồn chỉ hỗ trợ một lượt subscribe | Thiết kế multiple subscriptions hoặc buffer/snapshot |
-| `contentLength` biến động | Phụ thuộc nguồn có thể đổi | Trả hằng số; không biết thì báo độ dài âm |
-| Khai báo sai byte length | Dùng số ký tự thay kích thước byte | Đếm byte thực tế; cố định encoding |
-| POST bị thực hiện hai lần | Timeout nhưng server đã xử lý | Server idempotency/deduplication hoặc không retry |
-| Retry vô hạn | Không giới hạn attempts/deadline | Cấu hình số lần, backoff, tổng timeout |
-| Retry mọi 5xx | Chưa phân loại lỗi và tác dụng phụ | Xem status, `Retry-After`, endpoint contract |
-| Tưởng redirect = tự retry an toàn | Redirect có quy tắc method/body riêng | Hiểu chính sách redirect và replay |
-| Log token/body khi lỗi | Tiết lộ dữ liệu nhạy cảm | Chỉ log metadata an toàn |
-| Tưởng request bất biến nghĩa file bất biến | `BodyPublisher` đọc nguồn bên ngoài | Đóng băng nguồn trong cửa sổ retry |
+| Second body is empty or fails | Supplier returns an already-consumed `InputStream` | Create a fresh stream from the start on each subscription |
+| File body differs after retry | `ofFile` source was modified | Create/retain an immutable snapshot file |
+| Custom `Flow` publisher fails to replay | Source supports only a single subscribe | Design for multiple subscriptions or buffer/snapshot |
+| `contentLength` fluctuates | Depends on a mutating source | Return a constant; if unknown, report negative length |
+| Wrong byte length declared | Used character count instead of byte size | Count actual bytes; fix encoding |
+| POST executed twice | Timed out yet server had processed it | Server idempotency/deduplication or do not retry |
+| Infinite retries | Unbounded attempts/deadline | Configure max attempts, backoff, overall timeout |
+| Retrying every 5xx | Did not classify errors and side effects | Check status, `Retry-After`, endpoint contract |
+| Thinking redirect = safe auto-retry | Redirects have specific method/body rules | Understand redirect and replay policies |
+| Logging tokens/body on error | Exposes sensitive data | Log only safe metadata |
+| Thinking immutable request means immutable file | `BodyPublisher` reads external source | Freeze source across retry window |
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-**Câu 1.** Nếu `ofInputStream(() -> sharedStream)` luôn trả stream đã đọc hết, có thể retry đúng body không?  
-**Đáp án:** Không. Phải cấp một stream mới có cùng nội dung từ đầu.
+**Question 1.** If `ofInputStream(() -> sharedStream)` always returns an already-exhausted stream, can the body be retried accurately?  
+**Answer:** No. You must supply a fresh stream with the same contents from the start.
 
-**Câu 2.** `ofFile` có bảo đảm phát lại cùng byte sau khi file bị thay đổi không?  
-**Đáp án:** Không. Phải giữ file ổn định hoặc dùng snapshot.
+**Question 2.** Does `ofFile` guarantee replaying identical bytes after the file is modified?  
+**Answer:** No. You must keep the file stable or use a snapshot.
 
-**Câu 3.** Body `ofString` của `POST /orders` replayable, client timeout. Có retry ngay không?  
-**Đáp án:** Không mặc định. Lần đầu có thể đã tạo đơn, nên cần server deduplication hoặc xác định lần trước chưa áp dụng.
+**Question 3.** An `ofString` body for `POST /orders` is replayable, and the client times out. Should it retry immediately?  
+**Answer:** Not by default. The first attempt may already have created the order, so server deduplication or confirming the prior attempt did not apply is required.
 
-**Câu 4.** Hai request PUT idempotent có luôn trả cùng HTTP status không?  
-**Đáp án:** Không. Idempotency nói về tác dụng mong muốn chứ không buộc response giống nhau.
+**Question 4.** Do two idempotent PUT requests always return the same HTTP status?  
+**Answer:** No. Idempotency refers to the intended effect, not forcing identical responses.
 
-**Câu 5.** `contentLength()` có được trả độ dài khác sau mỗi subscription không?  
-**Đáp án:** Không. Hợp đồng `BodyPublisher` yêu cầu kết quả ổn định giữa các lần gọi.
+**Question 5.** May `contentLength()` return a different length on different subscriptions?  
+**Answer:** No. The `BodyPublisher` contract requires a stable value across calls.
 
-**Câu 6.** `BodyPublishers.fromPublisher` có tự cache dữ liệu của custom publisher one-shot không?  
-**Đáp án:** Không. Publisher nguồn phải tự đảm bảo khả năng phát lại.
+**Question 6.** Does `BodyPublishers.fromPublisher` automatically cache data from a one-shot custom publisher?  
+**Answer:** No. The underlying publisher must provide replayability itself.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-Một request có body **có thể retry đúng cách** khi cả ba điều kiện được đáp ứng: **body phát lại được đúng byte**, **thao tác an toàn để lặp theo ngữ nghĩa server**, và **chính sách retry giới hạn, phân loại lỗi rõ ràng**.
+A request with a body **can be retried properly** only when all three conditions hold: **the body replays exact bytes**, **the operation is safe to repeat per server semantics**, and **the retry policy is bounded with clear error classification**.
 
-- Với `ofInputStream`, supplier tạo stream mới; không tái sử dụng stream đã tiêu thụ.
-- Với `ofFile`, giữ file bất biến; với `ofByteArray`, giữ payload nguồn ổn định.
-- Với custom `Flow.Publisher`, cần hỗ trợ nhiều subscription, byte nhất quán và `contentLength` cố định.
-- `POST` không mặc định idempotent; `Idempotency-Key` chỉ hữu ích khi server hỗ trợ.
-- `HttpClient` không hứa tự retry mọi lỗi; cân nhắc redirect, timeout, `429`/`503`, backoff và `Retry-After` theo tình huống.
+- With `ofInputStream`, the supplier creates a fresh stream; never reuse a consumed stream.
+- With `ofFile`, keep the file immutable; with `ofByteArray`, keep the source payload stable.
+- With a custom `Flow.Publisher`, support multiple subscriptions, consistent bytes, and a fixed `contentLength`.
+- `POST` is not idempotent by default; `Idempotency-Key` only helps when supported by the server.
+- `HttpClient` does not promise automatic retries on all errors; evaluate redirects, timeouts, `429`/`503`, backoff, and `Retry-After` per scenario.
 
-### Tài liệu chính thức còn áp dụng
+### Current Official References
 
-- [Java 11 — HttpRequest.BodyPublisher: subscription và replay](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
+- [Java 11 — HttpRequest.BodyPublisher: subscriptions and replay](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
 - [Java 11 — BodyPublishers: ofString, ofFile, ofByteArray, ofInputStream, fromPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
-- [Java 11 — HttpClient.send và sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
-- [Java 25 — HttpRequest.BodyPublisher, hợp đồng hiện hành](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
+- [Java 11 — HttpClient.send and sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Java 25 — HttpRequest.BodyPublisher, current contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
 - [Java 25 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
-- [RFC 9110 `9.2.2 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
+- [RFC 9110 §9.2.2 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)

@@ -1,10 +1,10 @@
-# Lỗi biên dịch và kiểm thử trạng thái khi constructor thất bại
+# Compilation Errors and Testing State When a Constructor Fails
 
-Flexible Constructor Bodies cho phép đặt một số câu lệnh trước lời gọi constructor tường minh `super(...)` hoặc `this(...)`. Từ **Java 25**, đây là tính năng ngôn ngữ đã ổn định theo JEP 513; mã Java 25 trở lên sử dụng trực tiếp, không cần bật preview. Bài này tập trung vào hai việc khi áp dụng tính năng: nhận diện lỗi biên dịch trong phần chạy sớm của constructor và kiểm thử những gì đã xảy ra khi quá trình khởi tạo kết thúc bằng exception.
+Flexible Constructor Bodies allow placing certain statements before an explicit `super(...)` or `this(...)` constructor invocation. Starting in **Java 25**, this is a stable language feature under JEP 513; Java 25 and later code uses it directly without enabling preview. This article focuses on two things when applying the feature: identifying compilation errors in the early part of a constructor, and testing what has happened when initialization terminates with an exception.
 
-## 1. Phân biệt prologue và epilogue
+## 1. Distinguishing Prologue and Epilogue
 
-Khi constructor có lời gọi `super(...)` hoặc `this(...)`, phần câu lệnh đứng trước lời gọi đó được gọi là **prologue**. Phần đứng sau lời gọi là **epilogue**. Các biểu thức dùng làm đối số cho lời gọi constructor cũng thuộc *early construction context* (ngữ cảnh khởi tạo sớm).
+When a constructor has a `super(...)` or `this(...)` call, the statements preceding that call are called the **prologue**. The part following the call is the **epilogue**. Expressions used as arguments to the constructor invocation also belong to the *early construction context*.
 
 ~~~java
 class AccountBase {
@@ -21,36 +21,36 @@ class Account extends AccountBase {
         if (normalized.isEmpty()) {
             throw new IllegalArgumentException("id must not be blank");
         }
-        this.id = normalized;                       // Gán field blank
+        this.id = normalized;                       // Blank field assignment
         super(normalized);                           // Constructor invocation
         System.out.println("Account is ready");     // Epilogue
     }
 }
 ~~~
 
-Prologue hữu ích khi cần xác thực tham số, chuẩn hóa dữ liệu, tính đối số cho superclass hoặc gán field của chính lớp trước khi constructor cha chạy. Điều này có thể ngăn constructor cha gọi một method được override và nhìn thấy field của lớp con vẫn mang giá trị mặc định như `0`, `false` hoặc `null`.
+The prologue is useful when you need to validate parameters, normalize data, compute arguments for the superclass, or assign a field of the current class before the superclass constructor runs. This can prevent the superclass constructor from calling an overridden method and seeing the subclass field still holding a default value such as `0`, `false`, or `null`.
 
-Nếu constructor không có lời gọi tường minh `this(...)` hoặc `super(...)`, Java chèn lời gọi `super()` ngầm định. Khi đó prologue rỗng và toàn bộ câu lệnh được viết trong thân constructor thuộc epilogue. Muốn thực hiện kiểm tra trước constructor cha, hãy viết lời gọi constructor tường minh sau các câu lệnh chuẩn bị.
+If a constructor has no explicit `this(...)` or `super(...)` call, Java inserts an implicit `super()` call. Then the prologue is empty and all statements written in the constructor body belong to the epilogue. To perform validation before the superclass constructor, write an explicit constructor invocation after the preparation statements.
 
-## 2. Những lỗi biên dịch thường gặp
+## 2. Common Compilation Errors
 
-Các câu lệnh trong prologue và đối số của lời gọi constructor nằm trong early construction context. Trình biên dịch giới hạn việc truy cập instance đang được tạo để ngăn code đọc hoặc làm lộ một đối tượng chưa hoàn tất.
+Statements in the prologue and arguments of the constructor invocation lie in the early construction context. The compiler restricts access to the instance being created to prevent code from reading or exposing an incomplete object.
 
-| Thao tác trong prologue | Kết quả | Lý do |
+| Operation in prologue | Result | Reason |
 |---|---|---|
-| Đọc field của instance hiện tại, kể cả viết tên field trực tiếp | Lỗi biên dịch | Instance chưa qua lời gọi constructor cha hoặc constructor được ủy quyền |
-| Gọi instance method của chính lớp | Lỗi biên dịch | Method có thể quan sát hoặc làm lộ trạng thái chưa hoàn tất |
-| Dùng `this` như một giá trị, truyền `this` vào hàm hoặc in `this` | Lỗi biên dịch | Đây là cách tham chiếu đến instance đang được tạo |
-| Đọc field hoặc gọi method qua `super` | Lỗi biên dịch | Phần superclass của instance chưa được khởi tạo |
-| Tạo một instance của inner class cần instance hiện tại làm enclosing instance | Lỗi biên dịch | Việc tạo inner class sẽ dùng instance hiện tại quá sớm |
-| Gán một field của chính lớp chưa có initializer bằng phép gán đơn `=` | Được phép | Đây là ngoại lệ có chủ đích của Flexible Constructor Bodies |
-| Gán field đã có initializer trong khai báo | Lỗi biên dịch | Initializer của field chạy sau constructor cha và sẽ ghi đè giá trị gán sớm |
-| Gọi static method hoặc thao tác trên tham số/đối tượng độc lập | Được phép | Không cần truy cập instance đang được tạo |
-| Kiểm tra điều kiện rồi ném exception | Được phép | Có thể từ chối dữ liệu trước khi chạy constructor cha |
+| Reading a field of the current instance, even by simple field name | Compilation error | The instance has not yet passed the superclass or delegated constructor call |
+| Calling an instance method of the current class | Compilation error | The method could observe or expose incomplete state |
+| Using `this` as a value, passing `this` to a function, or printing `this` | Compilation error | This is a way of referencing the instance being created |
+| Reading a field or calling a method via `super` | Compilation error | The superclass part of the instance has not been initialized |
+| Creating an instance of an inner class that needs the current instance as its enclosing instance | Compilation error | Creating the inner class would use the current instance too early |
+| Assigning a field of the current class without an initializer using a simple `=` assignment | Allowed | This is an intentional exception of Flexible Constructor Bodies |
+| Assigning a field that already has an initializer in its declaration | Compilation error | The field's initializer runs after the superclass constructor and would overwrite the early assignment |
+| Calling a static method or operating on parameters/independent objects | Allowed | Does not require accessing the instance being created |
+| Checking conditions and throwing an exception | Allowed | Can reject data before running the superclass constructor |
 
-### Đọc field hoặc gọi instance method quá sớm
+### Reading a field or calling an instance method too early
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ~~~java
 class Parent {
@@ -61,8 +61,8 @@ class InvalidChild extends Parent {
     private int code;
 
     InvalidChild(int code) {
-        int previous = this.code;   // Compile-time error: đọc field của instance
-        validate();                 // Compile-time error: gọi instance method
+        int previous = this.code;   // Compile-time error: reading an instance field
+        validate();                 // Compile-time error: calling an instance method
         super(code);
     }
 
@@ -70,42 +70,42 @@ class InvalidChild extends Parent {
 }
 ~~~
 
-Tên field viết trực tiếp cũng không làm thay đổi quy tắc:
+Writing the field name directly does not change the rule:
 
 ~~~java
 class InvalidChild extends Parent {
     private int code;
 
     InvalidChild(int value) {
-        int previous = code;        // Compile-time error: đọc instance field
+        int previous = code;        // Compile-time error: reading an instance field
         super(value);
     }
 }
 ~~~
 
-Cách sửa là thực hiện việc đọc field hoặc gọi instance method sau `super(...)`. Nếu cần tính dữ liệu trước đó, hãy dựa trên tham số, biến local hoặc một static helper.
+The fix is to read fields or call instance methods after `super(...)`. If data must be computed beforehand, base it on parameters, local variables, or a static helper.
 
-### Phân biệt gán field với đọc field
+### Distinguishing field assignment from field reading
 
-Prologue được phép gán field instance do chính lớp khai báo, miễn field đó **không có initializer trong khai báo**. Dùng phép gán đơn; các phép như `++`, `+=` cần đọc giá trị cũ nên không phù hợp.
+The prologue is allowed to assign an instance field declared by the current class itself, provided that the field **has no initializer in its declaration**. Use a simple assignment; operations like `++` or `+=` need to read the old value and are therefore inappropriate.
 
-Phép gán này phải nằm trực tiếp trong prologue hoặc biểu thức constructor invocation; không bọc nó trong lambda hay inner-class declaration nằm trong early construction context.
+This assignment must appear directly in the prologue or constructor invocation expression; do not wrap it inside a lambda or an inner-class declaration located in the early construction context.
 
 ~~~java
 class SafeChild extends Parent {
-    private final int storedCode;   // Blank final field, chưa có initializer
+    private final int storedCode;   // Blank final field, no initializer
 
     SafeChild(int code) {
         if (code < 0) {
             throw new IllegalArgumentException("code must be non-negative");
         }
-        this.storedCode = code;     // Hợp lệ: chỉ gán field
+        this.storedCode = code;     // Valid: field assignment only
         super(code);
     }
 }
 ~~~
 
-Field có initializer không thể được gán lại trong prologue:
+A field with an initializer cannot be reassigned in the prologue:
 
 ~~~java
 class InvalidChild extends Parent {
@@ -118,82 +118,82 @@ class InvalidChild extends Parent {
 }
 ~~~
 
-Cũng không thể dùng prologue để gán field kế thừa từ superclass. Ngoại lệ chỉ áp dụng cho field instance được khai báo trong chính lớp đang xây dựng.
+The prologue also cannot be used to assign a field inherited from a superclass. The exception applies only to instance fields declared in the class currently under construction.
 
-Với field `final`, trình biên dịch vẫn áp dụng quy tắc *definite assignment*: field blank final phải được gán đúng một lần trên mọi đường thực thi kết thúc constructor bình thường. Nếu field chỉ được gán trong một nhánh có thể bỏ qua, hoặc đã được gán trước một lời gọi `this(...)` rồi constructor được ủy quyền lại gán lần nữa, chương trình sẽ bị từ chối khi biên dịch.
+For `final` fields, the compiler still enforces *definite assignment* rules: a blank final field must be assigned exactly once on every execution path that completes the constructor normally. If the field is assigned only on a branch that can be skipped, or was assigned before a `this(...)` call and then assigned again by the delegated constructor, the program will be rejected at compile time.
 
-### Lời gọi constructor, nhánh điều kiện và constructor chaining
+### Constructor invocations, conditional branches, and constructor chaining
 
-Một constructor có tối đa một lời gọi constructor tường minh. Lời gọi đó là `this(...)` để ủy quyền cho constructor khác trong cùng lớp hoặc `super(...)` để gọi constructor của lớp cha trực tiếp. Không đặt lời gọi trong `if`, vòng lặp hoặc gọi cả hai dạng trong cùng một constructor.
+A constructor has at most one explicit constructor invocation. That call is either `this(...)` to delegate to another constructor in the same class or `super(...)` to call a constructor of the direct superclass. Do not place the invocation inside an `if`, a loop, or call both forms in the same constructor.
 
 ~~~java
 class InvalidChild extends Parent {
     InvalidChild(int code) {
         if (code < 0) {
-            super(-code);           // Không hợp lệ: constructor invocation trong nhánh
+            super(-code);           // Invalid: constructor invocation inside a branch
         }
-        super(code);                // Không hợp lệ: lời gọi thứ hai
+        super(code);                // Invalid: second invocation
     }
 }
 ~~~
 
-Chuỗi `this(...)` gọi vòng lại chính constructor ban đầu, trực tiếp hoặc gián tiếp, cũng là lỗi biên dịch. Nếu dùng `this(...)`, các câu lệnh prologue chạy trước khi constructor được ủy quyền bắt đầu; phần khởi tạo field và instance initializer của lớp chỉ diễn ra một lần khi chuỗi constructor đi tới superclass thành công.
+A `this(...)` chain that loops back to the original constructor, directly or indirectly, is also a compilation error. When using `this(...)`, the prologue statements run before the delegated constructor begins; the class's field initialization and instance initializers occur only once when the constructor chain successfully reaches the superclass.
 
-Constructor không được chứa câu lệnh `return`. Ngoài các giới hạn riêng của early construction context, các quy tắc thông thường vẫn áp dụng: lời gọi phải chọn được constructor có thể truy cập, đối số phải tương thích kiểu và checked exception phát sinh phải được bắt hoặc khai báo trong `throws`.
+A constructor cannot contain a `return` statement. Apart from the restrictions specific to the early construction context, normal rules still apply: the call must select an accessible constructor, arguments must be type-compatible, and any thrown checked exceptions must be caught or declared in `throws`.
 
-### Trường hợp record và inner class
+### Record and inner class cases
 
-Record có quy tắc constructor riêng. Constructor không canonical phải có lời gọi ủy quyền `this(...)` tới một constructor khác trong cùng record; chuỗi ủy quyền cuối cùng đi tới canonical constructor. Prologue của constructor không canonical có thể kiểm tra hoặc chuẩn bị dữ liệu trước lời gọi này. Record constructor không gọi `super(...)`, còn canonical constructor không dùng lời gọi constructor tường minh.
+Records have their own constructor rules. A non-canonical constructor must have a `this(...)` delegation call to another constructor in the same record; the delegation chain eventually reaches the canonical constructor. The prologue of a non-canonical constructor can validate or prepare data before this call. Record constructors do not call `super(...)`, and canonical constructors do not use explicit constructor invocations.
 
-Với inner class, không tạo instance của inner class cần instance đang được khởi tạo làm enclosing instance ngay trong prologue. Ngữ cảnh khởi tạo sớm vẫn có thể truy cập instance của lớp bao ngoài nếu đó là một instance khác với instance đang được tạo.
+For inner classes, do not create an instance of an inner class that requires the instance currently being initialized as its enclosing instance right in the prologue. The early construction context can still access an enclosing class instance if it is a different instance from the one being created.
 
-## 3. Thứ tự thực thi khi constructor thất bại
+## 3. Execution Order When a Constructor Fails
 
-Java cấp phát vùng nhớ và đặt các instance field về giá trị mặc định trước khi chạy constructor. Việc cấp phát không đồng nghĩa đối tượng đã được khởi tạo hoàn tất. Khi có lời gọi constructor tường minh, quá trình khởi tạo đi theo thứ tự sau cho từng lớp:
+Java allocates memory and sets instance fields to default values before running constructors. Allocation does not mean the object is fully initialized. When there is an explicit constructor invocation, initialization proceeds in the following order for each class:
 
 ~~~mermaid
 flowchart TD
-    A["Cấp phát object; field nhận giá trị mặc định"] --> B["Chạy prologue"]
-    B --> C{"Prologue hoàn tất?"}
-    C -- "Không" --> X["Ném exception; dừng constructor"]
-    C -- "Có" --> D["Đánh giá đối số và gọi super(...) hoặc this(...)"]
-    D --> E{"Constructor được gọi hoàn tất?"}
-    E -- "Không" --> Y["Ném exception; dừng chuỗi constructor"]
-    E -- "Có, gọi super(...)" --> F["Chạy instance field initializers và initializer blocks"]
-    E -- "Có, gọi this(...)" --> H["Trở về epilogue của constructor gọi this(...)"]
-    F --> G{"Initializers hoàn tất?"}
-    G -- "Không" --> Z["Ném exception; bỏ phần còn lại"]
-    G -- "Có" --> H
-    H --> I{"Epilogue hoàn tất?"}
-    I -- "Có" --> J["Constructor hoàn tất; new trả về reference"]
-    I -- "Không" --> K["Ném exception; new không trả về reference"]
+    A["Allocate object; fields receive default values"] --> B["Run prologue"]
+    B --> C{"Prologue completes?"}
+    C -- "No" --> X["Throw exception; stop constructor"]
+    C -- "Yes" --> D["Evaluate arguments and invoke super(...) or this(...)"]
+    D --> E{"Invoked constructor completes?"}
+    E -- "No" --> Y["Throw exception; stop constructor chain"]
+    E -- "Yes, called super(...)" --> F["Run instance field initializers and initializer blocks"]
+    E -- "Yes, called this(...)" --> H["Return to epilogue of constructor calling this(...)"]
+    F --> G{"Initializers complete?"}
+    G -- "No" --> Z["Throw exception; skip remainder"]
+    G -- "Yes" --> H
+    H --> I{"Epilogue completes?"}
+    I -- "Yes" --> J["Constructor completes; new returns reference"]
+    I -- "No" --> K["Throw exception; new returns no reference"]
 ~~~
 
-Bảng dưới đây mô tả điều còn có thể xảy ra sau mỗi điểm thất bại:
+The table below describes what can still happen after each failure point:
 
-| Điểm phát sinh exception | Phần đã chạy | Phần bị bỏ qua |
+| Exception origin point | What has already run | What is skipped |
 |---|---|---|
-| Prologue | Các câu lệnh prologue đứng trước câu lệnh ném exception | Lời gọi `super(...)`/`this(...)`, instance initializers và epilogue của constructor hiện tại |
-| Đánh giá qualifier hoặc đối số của lời gọi constructor | Prologue và các biểu thức qualifier/đối số đã được đánh giá trước lỗi | Thân constructor đích; các initializer của lớp hiện tại và epilogue |
-| Constructor cha thất bại | Prologue của lớp con và những phần của chuỗi constructor cha đã chạy trước lỗi | Instance initializers và epilogue của lớp con |
-| Instance field initializer hoặc instance initializer thất bại | Constructor cha đã hoàn tất và các initializer đứng trước lỗi | Các initializer đứng sau lỗi và epilogue |
-| Epilogue thất bại | Constructor cha và tất cả instance initializers của lớp hiện tại đã hoàn tất; các câu lệnh epilogue đứng trước lỗi đã chạy | Phần epilogue còn lại và việc trả reference từ biểu thức `new` |
+| Prologue | Prologue statements preceding the throw statement | `super(...)`/`this(...)` call, instance initializers, and epilogue of the current constructor |
+| Evaluating qualifier or arguments of constructor invocation | Prologue and qualifier/argument expressions evaluated before the error | Target constructor body; initializers of the current class and epilogue |
+| Superclass constructor fails | Subclass prologue and parts of the superclass constructor chain that ran before the error | Subclass instance initializers and epilogue |
+| Instance field initializer or instance initializer fails | Superclass constructor completed and initializers preceding the error | Initializers following the error and epilogue |
+| Epilogue fails | Superclass constructor and all instance initializers of the current class completed; epilogue statements before the error ran | Remaining epilogue and returning the reference from the `new` expression |
 
-Một exception làm constructor hoàn tất bất thường sẽ truyền ngược theo chuỗi lời gọi. Các side effect đã xảy ra vẫn tồn tại: ghi log, cập nhật bộ đếm, ghi dữ liệu vào collection hoặc thao tác trên tài nguyên bên ngoài không tự được rollback. Nếu constructor cha đã mở tài nguyên rồi ném exception, lớp con không có cơ hội chạy epilogue để đóng tài nguyên đó. Vì vậy, constructor cha cần tự quản lý tài nguyên mà nó mở; các thao tác có vòng đời dài nên được thiết kế với API quản lý tài nguyên rõ ràng.
+An exception causing a constructor to complete abnormally propagates back up the call chain. Side effects that have already occurred remain: logging, updating counters, writing data to collections, or operating on external resources are not automatically rolled back. If a superclass constructor opened a resource and then threw an exception, the subclass has no chance to run its epilogue to close that resource. Therefore, the superclass constructor must manage the resources it opens itself; operations with long lifecycles should be designed with clear resource-management APIs.
 
-Khi biểu thức `new Child(...)` ném exception, biểu thức không tạo ra giá trị reference để gán cho biến đích. Tuy nhiên, không nên coi đây là một transaction: một reference vẫn có thể bị rò rỉ nếu constructor cha gọi method được override hoặc chủ động đưa object đang xây dựng ra bên ngoài. Tránh công bố instance đang xây dựng và hạn chế gọi method có thể override trong constructor.
+When a `new Child(...)` expression throws an exception, the expression produces no reference value to assign to the target variable. However, this should not be treated as a transaction: a reference can still leak if the superclass constructor calls an overridden method or actively exposes the object under construction externally. Avoid publishing the instance under construction and limit calling overridable methods in constructors.
 
-## 4. Kiểm thử constructor thất bại bằng trace
+## 4. Testing Failing Constructors with a Trace
 
-Thông thường, test không thể đọc field của object mà biểu thức `new` đã không trả về. Thay vào đó, hãy kiểm tra ba loại bằng chứng có thể quan sát độc lập:
+Normally, tests cannot read fields of an object that a `new` expression never returned. Instead, check three types of independently observable evidence:
 
-- Exception đúng loại và đúng thông điệp được ném ra.
-- Các sự kiện trước điểm lỗi đã xảy ra theo đúng thứ tự.
-- Những giai đoạn sau điểm lỗi không chạy.
+- An exception of the right type and message is thrown.
+- Events before the failure point occurred in the exact expected order.
+- Stages after the failure point did not execute.
 
-Có thể dùng một trace nhỏ trong test để ghi lại từng giai đoạn. Ví dụ sau dùng JUnit Jupiter; các biến điều khiển lỗi chỉ phục vụ minh họa test và nên được cô lập giữa các test.
+A small trace can be used in tests to record each stage. The following example uses JUnit Jupiter; failure-control flags serve only to illustrate the test and should be isolated between tests.
 
-### Mã được kiểm thử
+### Code under test
 
 ~~~java
 import java.util.ArrayList;
@@ -258,9 +258,9 @@ class Child extends Parent {
 }
 ~~~
 
-Trong constructor `Child`, `value` là blank final field nên được gán trong prologue. Các lời gọi `ConstructorTrace.record(...)` là static method; chúng không truy cập instance đang được tạo. Instance initializer của `Child` chỉ chạy sau khi constructor cha hoàn tất bình thường.
+In `Child`'s constructor, `value` is a blank final field so it is assigned in the prologue. Calls to `ConstructorTrace.record(...)` are static method calls; they do not access the instance being created. `Child`'s instance initializer runs only after the superclass constructor completes normally.
 
-### Các test theo từng điểm thất bại
+### Tests for each failure point
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -350,53 +350,52 @@ class ChildConstructorTest {
 }
 ~~~
 
-Các kỳ vọng trong test:
+Expectations in the tests:
 
-| Kịch bản | Trace mong đợi | Kết luận |
+| Scenario | Expected trace | Conclusion |
 |---|---|---|
-| Tham số âm | `prologue` | Validation thất bại trước khi gọi superclass |
-| Superclass ném exception | `prologue → super` | Initializer và epilogue của subclass không chạy |
-| Instance initializer ném exception | `prologue → super → initializer` | Các initializer tiếp theo và epilogue không chạy |
-| Epilogue ném exception | `prologue → super → initializer → epilogue` | Các giai đoạn trước đã hoàn tất |
-| Constructor thành công | `prologue → super → initializer → epilogue` | Instance được trả về và field có thể được đọc bình thường |
+| Negative parameter | `prologue` | Validation fails before calling superclass |
+| Superclass throws exception | `prologue → super` | Subclass initializers and epilogue do not run |
+| Instance initializer throws exception | `prologue → super → initializer` | Subsequent initializers and epilogue do not run |
+| Epilogue throws exception | `prologue → super → initializer → epilogue` | Preceding stages have completed |
+| Constructor succeeds | `prologue → super → initializer → epilogue` | Instance is returned and fields can be read normally |
 
-Trace là trạng thái bên ngoài instance nên vẫn đọc được sau khi constructor thất bại. Nếu cần kiểm tra việc một dependency được gọi hay tài nguyên được đóng, có thể thay trace bằng mock, spy hoặc fake tương ứng. Không nên thêm getter hoặc cơ chế rò rỉ `this` chỉ để đọc field của object đã khởi tạo thất bại.
+The trace is state external to the instance, so it remains readable after the constructor fails. If you need to verify whether a dependency was called or a resource was closed, replace the trace with a corresponding mock, spy, or fake. Do not add getters or `this`-leaking mechanisms just to read fields of a failed-to-initialize object.
 
-## 5. Kiểm thử lỗi biên dịch
+## 5. Testing Compilation Errors
 
-Lỗi do early construction context phải được phát hiện ở bước compile. Test runtime không thể chứng minh một đoạn code không hợp lệ, vì chương trình đã không tạo được class file.
+Errors caused by the early construction context must be caught at the compile step. Runtime tests cannot prove a piece of code is invalid, because the program failed to produce a class file.
 
-Với JDK 25 trở lên, có thể biên dịch mã hợp lệ theo source level 25:
+With JDK 25 or later, valid code can be compiled under source level 25:
 
 ~~~shell
 javac --release 25 -d out src/Parent.java src/Child.java
 ~~~
 
-Để kiểm tra một ví dụ cố ý không hợp lệ, đặt riêng ví dụ đó trong một source file và xác nhận trình biên dịch trả mã thoát khác 0. Không gộp mã sai vào source set chạy test thông thường. Nếu dùng build tool, đặt source/release tương ứng ở cấu hình compile của module và giữ các compile-fail sample trong một tác vụ kiểm tra riêng.
+To test an intentionally invalid example, place that example separately in its own source file and verify that the compiler returns a non-zero exit code. Do not mix invalid code into the source set used for normal test runs. If using a build tool, set the corresponding source/release in the module's compile configuration and keep compile-fail samples in a separate verification task.
 
-Nên chia xác minh thành hai lớp:
+Verification should be divided into two layers:
 
-1. **Compile-time checks:** field read, instance method, `this` escape, `super` access, gán field đã có initializer, gán blank final sai đường điều khiển và constructor chaining vòng.
-2. **Runtime tests:** exception ở prologue, constructor cha, instance initializer và epilogue; thứ tự side effect; trạng thái dependency và tài nguyên.
+1. **Compile-time checks:** field reads, instance methods, `this` escape, `super` access, assigning fields that have initializers, assigning blank final fields along invalid control paths, and circular constructor chaining.
+2. **Runtime tests:** exceptions in prologue, superclass constructor, instance initializers, and epilogue; order of side effects; dependency and resource state.
 
-Không nên kiểm tra nguyên văn thông báo lỗi của `javac` như một hợp đồng ổn định giữa các bản JDK. Hãy kiểm tra việc biên dịch thành công hoặc thất bại; chỉ đối chiếu nội dung diagnostic khi cần hỗ trợ một compiler cụ thể.
+Do not assert on the verbatim text of `javac` error messages as a stable contract across JDK releases. Check whether compilation succeeds or fails; inspect diagnostic messages only when targeting a specific compiler.
 
-## 6. Checklist khi review
+## 6. Review Checklist
 
-- [ ] Mã được biên dịch bằng JDK 25 trở lên và không bật preview cho Flexible Constructor Bodies.
-- [ ] Prologue chỉ xác thực/thực hiện tính toán độc lập, gọi static helper hoặc gán blank field của chính lớp.
-- [ ] Không đọc field, gọi instance method, dùng `super` để truy cập member hoặc làm lộ `this` trong early construction context.
-- [ ] Field blank final được gán đúng một lần trên mọi đường kết thúc constructor bình thường.
-- [ ] Mỗi constructor chỉ có tối đa một lời gọi `this(...)` hoặc `super(...)`; chuỗi `this(...)` không đệ quy.
-- [ ] Constructor cha và initializer tự xử lý side effect/tài nguyên nếu chúng có thể ném exception.
-- [ ] Test xác nhận loại exception, thông điệp cần thiết và trace tại từng điểm thất bại.
-- [ ] Compile-fail samples được kiểm tra riêng, không nằm trong source set chạy test bình thường.
+- [ ] Code is compiled with JDK 25 or later and does not enable preview for Flexible Constructor Bodies.
+- [ ] The prologue only validates/performs independent computations, calls static helpers, or assigns blank fields of the current class itself.
+- [ ] No field reads, instance method calls, `super` member accesses, or `this` exposure occur in the early construction context.
+- [ ] Blank final fields are assigned exactly once on every path that completes the constructor normally.
+- [ ] Each constructor has at most one `this(...)` or `super(...)` call; `this(...)` chains are non-recursive.
+- [ ] Superclass constructors and initializers manage their own side effects/resources if they can throw exceptions.
+- [ ] Tests verify exception type, required message, and trace at each failure point.
+- [ ] Compile-fail samples are verified separately and are not in the normal test source set.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513)
 - [Flexible Constructor Bodies — Java SE 26 Language Guide](https://docs.oracle.com/en/java/javase/26/language/flexible-constructor-bodies.html)
-- [Java Language Specification, §8.8.7 — Constructor Body và §8.8.7.1 — Constructor Invocations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html)
-- [Java Language Specification, §12.5 — Creation of New Class Instances](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html)
-- [Java Language Specification, §16.9 — Definite Assignment, Constructors, and Instance Initializers](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-16.html)
-
+- [Java Language Specification, §8.8.7 — Constructor Body and §8.8.7.1 — Constructor Invocations](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html)
+- [Java Language Specification, §12.5 — Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html)
+- [Java Language Specification, §16.9 — Definite Assignment, Constructors, and Instance Initializers](https://docs.oracle.com/javase/specs/jls/se26/html/jls-16.html)

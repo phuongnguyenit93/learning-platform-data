@@ -1,56 +1,56 @@
-# Ghi nhận bản JDK, JVM flag, phần cứng và dữ liệu đầu vào để benchmark có thể tái lập
+# Recording JDK Build, JVM Flags, Hardware, and Input Data for Reproducible Benchmarks
 
-## 1. Vì sao tốc độ reflection cần đi kèm dấu vết môi trường?
+## 1. Why must reflection speed include an environment trail?
 
-Trong module **JAVA_VERSION_JAVA18**, chương **Reflection và hiệu năng** xem xét cách đánh giá chi phí của `Method.invoke`, lời gọi Java thông thường và `MethodHandle` trên **JDK đang thực sự sử dụng**. Một con số như “reflection mất 8 ns/op” không đủ để kết luận nếu thiếu thông tin về JDK, tham số khởi động JVM, phần cứng và dữ liệu đầu vào.
+In module **JAVA_VERSION_JAVA18**, the **Reflection and Performance** chapter examines how to evaluate the cost of `Method.invoke`, standard Java calls, and `MethodHandle` on the **JDK actually in use**. A figure such as "reflection takes 8 ns/op" is insufficient without details about the JDK, JVM launch arguments, hardware, and input data.
 
-Java 18 là bối cảnh lịch sử của module, không phải lời khuyên chỉ benchmark trên JDK 18. Hãy chạy lại trên JDK hiện đại mà dự án định triển khai, vì các tối ưu của VM, implementation reflection, JIT và GC tiếp tục phát triển theo phiên bản. Không sử dụng kết luận hiệu năng từ cơ chế triển khai đã lỗi thời làm chân lý cho các JDK mới.
+Java 18 is the historical starting point of this module, not advice to benchmark solely on JDK 18. Re-run benchmarks on the modern JDK your project plans to deploy, as VM optimizations, reflection internals, JIT behavior, and GC continue evolving across releases. Never treat performance conclusions from obsolete implementations as truths for newer JDKs.
 
-**Benchmark có thể tái lập** không có nghĩa mọi lần chạy đều phải ra đúng cùng một giá trị nanosecond. Nó có nghĩa người khác có đủ **mã nguồn, cấu hình, dữ liệu, môi trường và quy trình** để lặp lại phép đo, kiểm chứng kết quả trong phạm vi biến động hợp lý và giải thích chênh lệch.
+A **reproducible benchmark** does not mean every run yields the exact same nanosecond figure. It means others have complete **source code, configuration, data, environment specs, and procedure** to repeat the measurement, verify results within reasonable variance, and explain discrepancies.
 
-Trong bài này, ta xây một hồ sơ thí nghiệm (*benchmark manifest*) gồm:
+In this lesson, we construct an experimental record (*benchmark manifest*) containing:
 
-1. **Định danh mã nguồn và công cụ:** commit, trạng thái working tree, phiên bản JMH và cấu hình build.
-2. **Định danh JDK:** vendor, version đầy đủ, build/runtime/VM version, kiến trúc và đường dẫn runtime được chọn.
-3. **JVM flag:** các đối số khởi động thực tế của JVM benchmark fork, lựa chọn heap/GC/JIT và các giá trị hiệu lực cần xác minh.
-4. **Phần cứng và OS:** CPU, số lõi/luồng, bộ nhớ, OS, container/VM, giới hạn tài nguyên và yếu tố tải máy.
-5. **Dữ liệu đầu vào:** seed, độ dài, phân phối, đường gọi, kiểu chữ ký, độ đa hình và kiểm tra tính đúng.
-6. **Phương pháp đo:** warmup, measurement, forks, threads, mode, đơn vị, thống kê và file kết quả gốc.
+1. **Source and tooling identity:** commit, working tree status, JMH version, and build configuration.
+2. **JDK identity:** vendor, full version, build/runtime/VM version, architecture, and selected runtime path.
+3. **JVM flags:** actual startup arguments passed to benchmark forks, heap/GC/JIT choices, and verified effective flags.
+4. **Hardware and OS:** CPU, core/thread counts, memory, OS, container/VM, resource limits, and machine load.
+5. **Input data:** seed, length, distribution, invocation path, signature types, polymorphism, and correctness checks.
+6. **Measurement methodology:** warmup, measurement, forks, threads, mode, units, statistics, and raw output files.
 
-Bài có ví dụ dùng **JMH** (Java Microbenchmark Harness) để tránh những sai lệch dễ gặp khi tự đo các lời gọi rất ngắn bằng `System.nanoTime()`. Tài liệu dùng các API Java/JMH còn thích hợp trên JDK hiện đại; những số liệu minh họa không được trình bày như kết quả đo thực tế.
+Examples use **JMH** (Java Microbenchmark Harness) to avoid biases common when timing short calls manually with `System.nanoTime()`. This document uses Java/JMH APIs valid on modern JDKs; illustrative placeholders are never presented as empirical measurements.
 
-## 2. Những biến số làm kết quả benchmark không ổn định
+## 2. Variables that make benchmark results unstable
 
-Một lời gọi reflection có thể thay đổi chi phí quan sát được vì nhiều nguyên nhân khác nhau:
+Observed reflection cost can vary for many reasons:
 
-| Nhóm biến số | Ví dụ | Ảnh hưởng có thể có |
+| Variable group | Examples | Potential impact |
 | --- | --- | --- |
-| JDK / VM | Vendor, build, HotSpot, bản cập nhật | Tối ưu JIT, cơ chế gọi reflection, runtime library khác nhau |
-| JVM launch | `-Xms`/`-Xmx`, `-XX` flags, `--add-opens`, `-D` | Heap, JIT, GC, quyền reflection, đường code và profile |
-| CPU | Model, kiến trúc, SMT, tần số, cache | Thời gian xử lý và tính ổn định giữa các lần chạy |
-| OS / scheduler | Version, affinity, power plan, tác vụ nền | Jitter, context switching, CPU migration |
-| Container / VM | CPU quota, cpuset, memory limit | Throttling và tài nguyên nhìn thấy bởi JVM |
-| Dữ liệu | `null`/không-null, kích thước, phân phối, subtype | Chi phí logic đích, allocation và branch prediction |
-| Cách gọi | Direct / `Method.invoke` / `invokeExact` | Chuyển đổi argument, boxing, inline, access check |
-| Quy trình đo | Warmup, fork, iteration, threads | Khả năng JIT ổn định và độ tin cậy của thống kê |
+| JDK / VM | Vendor, build, HotSpot, patch updates | Different JIT optimizations, reflection call mechanics, runtime libraries |
+| JVM launch | `-Xms`/`-Xmx`, `-XX` flags, `--add-opens`, `-D` | Heap, JIT, GC, reflection permissions, code paths and profiles |
+| CPU | Model, architecture, SMT, clock frequency, caches | Execution time and run-to-run stability |
+| OS / scheduler | Version, affinity, power plan, background tasks | Jitter, context switching, CPU migration |
+| Container / VM | CPU quota, cpuset, memory limit | Throttling and resources visible to the JVM |
+| Data | `null`/non-null, size, distribution, subtypes | Target logic cost, allocations, and branch prediction |
+| Invocation style | Direct / `Method.invoke` / `invokeExact` | Argument adaptation, boxing, inlining, access checks |
+| Measurement process | Warmup, forks, iterations, threads | JIT stabilization and statistical reliability |
 
-Nếu thay **hai biến cùng lúc** rồi kết luận “JDK B nhanh hơn JDK A”, bạn khó biết nguyên nhân. Một phép so sánh có kiểm soát cần giữ nguyên những biến không phải đối tượng nghiên cứu và ghi nhận các biến không kiểm soát hoàn toàn.
+If you change **two variables at once** and conclude "JDK B is faster than JDK A," you cannot isolate the cause. A controlled comparison holds non-target variables constant and documents variables that cannot be fully controlled.
 
-### 2.1. Các mức độ tái lập
+### 2.1. Levels of reproducibility
 
-- **Tái lập cấu hình:** chạy đúng source commit, thư viện, bản JDK, options, dữ liệu và JMH command.
-- **Tái lập phép đo:** cùng benchmark mode, số lần warmup/measurement, forks, threads và các điều kiện tải tương đối.
-- **Tái lập kết luận:** nhiều lần chạy độc lập cho hiệu ứng cùng chiều, có độ lớn vượt biến động nhiễu và có kiểm tra tính đúng.
+- **Configuration reproducibility:** running the exact source commit, libraries, JDK build, options, data, and JMH command.
+- **Measurement reproducibility:** matching benchmark mode, warmup/measurement counts, forks, threads, and comparable load conditions.
+- **Conclusion reproducibility:** multiple independent runs show effects in the same direction, exceeding noise variance, with verified correctness.
 
-Một lần chạy với điểm số thấp nhất không thể thay cho các mức độ trên.
+A single run showing the lowest score cannot substitute for these three levels.
 
-## 3. Ghi nhận danh tính JDK và JVM trước khi đo
+## 3. Recording JDK and JVM identity before measuring
 
-Không chỉ ghi “Java 21” hoặc “Java 25”. Ít nhất cần phân biệt **JDK dùng biên dịch** và **java executable thực sự chạy các benchmark fork**.
+Never write merely "Java 21" or "Java 25." At minimum distinguish the **JDK used to compile** from the **`java` executable actually running benchmark forks**.
 
-### 3.1. Lệnh thu thập thông tin cơ bản
+### 3.1. Commands to gather baseline info
 
-Chạy trong đúng môi trường sẽ chạy benchmark:
+Run in the exact environment that will execute the benchmark:
 
 ```bash
 java -version
@@ -58,26 +58,26 @@ javac -version
 java -XshowSettings:properties -version
 ```
 
-Nếu hệ thống có nhiều JDK, ghi rõ đường dẫn executable mà JMH dùng. Ví dụ khi JMH được chỉ định bằng `-jvm` hoặc bởi cấu hình build/CI, executable này phải trùng JDK dự định so sánh. `JAVA_HOME` là gợi ý cấu hình nhưng **không tự chứng minh** command `java` trên `PATH` trỏ vào JDK đó.
+If the host has multiple JDKs, record the exact executable path JMH uses. For example, when specifying `-jvm` in JMH or via build/CI settings, that executable must match the intended JDK under test. `JAVA_HOME` is a configuration hint, not **proof** that `java` on `PATH` points to that JDK.
 
-Các thuộc tính cần ghi nhận gồm:
+Properties to record include:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `java.version` | Phiên bản Java hiển thị của runtime |
-| `java.runtime.version` | Version đầy đủ của runtime, thường có build metadata |
-| `java.vendor` | Nhà cung cấp runtime |
-| `java.vm.name` | Tên máy ảo |
-| `java.vm.version` | Phiên bản VM |
-| `java.vm.vendor` | Nhà cung cấp VM |
-| `os.name`, `os.version`, `os.arch` | Môi trường hệ điều hành và kiến trúc JVM nhìn thấy |
-| `java.home` | Đường dẫn đến runtime thực tế, cần cân nhắc ẩn thông tin máy nội bộ khi công bố |
+| `java.version` | Display version of the Java runtime |
+| `java.runtime.version` | Full runtime version, typically including build metadata |
+| `java.vendor` | Runtime vendor |
+| `java.vm.name` | Virtual machine name |
+| `java.vm.version` | VM version |
+| `java.vm.vendor` | VM vendor |
+| `os.name`, `os.version`, `os.arch` | OS and architecture seen by the JVM |
+| `java.home` | Path to actual runtime; consider redacting internal host paths when publishing |
 
-**Không dùng chỉ `Runtime.version().feature()`** để thay định danh JDK đầy đủ: feature number không phân biệt các bản build hoặc các vendor. Khi so sánh JDK trong CI, lưu đầy đủ output `java -version` cùng version của công cụ JMH.
+**Never use `Runtime.version().feature()` alone** as a complete JDK identifier: the feature number does not distinguish patch builds or vendors. When comparing JDKs in CI, save the full `java -version` output alongside the JMH version.
 
-### 3.2. API chụp metadata của VM trong tiến trình
+### 3.2. API to capture VM metadata inside the process
 
-Một helper thu thập metadata ngay trong JVM đang chạy:
+A helper that captures metadata inside a running JVM:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -117,84 +117,84 @@ public final class VmSnapshot {
 }
 ```
 
-Chạy ví dụ:
+Run the example:
 
 ```bash
 javac -encoding UTF-8 VmSnapshot.java
 java -Xms512m -Xmx512m VmSnapshot
 ```
 
-`RuntimeMXBean.getInputArguments()` cho biết các VM input arguments được runtime ghi nhận; nó **không đồng nghĩa** mọi cờ hiệu lực hoặc toàn bộ command line của application. Một giá trị mặc định do VM chọn có thể không xuất hiện trong danh sách đối số. Ngược lại, một flag có thể được cấp qua biến môi trường JVM, script hoặc test harness; cần giữ cả command line khởi chạy thực tế và effective flag khi quan trọng.
+`RuntimeMXBean.getInputArguments()` reports the VM input arguments observed by the runtime; it **does not represent** every effective flag or the entire application command line. Ergonomic defaults chosen by the VM may not appear in this list. Conversely, flags may arrive via JVM environment variables, wrapper scripts, or test harnesses; keep both the real launch command line and effective flags when they matter.
 
-**Quan trọng với JMH:** chạy `VmSnapshot` như chương trình riêng chỉ chứng minh môi trường của **tiến trình snapshot**, không chắc giống mọi fork do JMH tạo. Để audit benchmark, ghi lại command/config của JMH và output thông tin VM trong *fork thực tế* hoặc dùng log fork có thể kiểm chứng.
+**Crucial for JMH:** running `VmSnapshot` standalone only proves the environment of the **snapshot process**, not necessarily every fork spawned by JMH. For benchmark auditing, record the JMH command/config and capture VM info inside the *actual fork* or preserve verifiable fork logs.
 
-## 4. Ghi nhận JVM arguments và effective flags
+## 4. Recording JVM arguments and effective flags
 
-### 4.1. Phân biệt flag yêu cầu và flag thực tế
+### 4.1. Distinguishing requested flags from effective flags
 
-Giả sử ghi `-Xmx1g`. Đó là yêu cầu về maximum heap, không cho biết mọi hành vi khác của VM. Cùng một flag có thể ảnh hưởng khác nhau khi collector, số CPU, container limit hoặc JDK build thay đổi.
+Suppose you record `-Xmx1g`. That specifies maximum heap size, without revealing other VM behaviors. The same flag can behave differently as the collector, CPU count, container limits, or JDK build change.
 
-Các nguồn thông tin bổ sung nhau:
+Complementary sources of information:
 
-- **Launch command:** shell script, build task và câu lệnh JMH, bao gồm `-jvm`, `-jvmArgs`, `-jvmArgsAppend` khi có.
-- **VM input arguments:** `ManagementFactory.getRuntimeMXBean().getInputArguments()` của đúng tiến trình.
-- **Effective VM flags:** các flag JDK hiện tại hỗ trợ, giá trị cuối và nguồn gốc `default`/`ergonomic`/`command line` nếu công cụ in ra.
-- **Runtime properties:** `java.version`, `java.vm.version` và các `-D` property liên quan.
+- **Launch command:** shell scripts, build tasks, and the JMH command, including `-jvm`, `-jvmArgs`, and `-jvmArgsAppend` where used.
+- **VM input arguments:** `ManagementFactory.getRuntimeMXBean().getInputArguments()` from the exact process.
+- **Effective VM flags:** flags supported by the current JDK, their final values, and origin (`default`/`ergonomic`/`command line`) when printed by diagnostics.
+- **Runtime properties:** `java.version`, `java.vm.version`, and relevant `-D` properties.
 
-Ví dụ quan sát flags (chạy trên chính JDK định benchmark):
+Example inspecting flags (run on the exact JDK being benchmarked):
 
 ```bash
 java -XX:+PrintFlagsFinal -version
 ```
 
-Output có thể rất dài. Nếu muốn đối chiếu một JVM fork có `-Xms1g -Xmx1g`, dùng *cùng các option* trong lệnh kiểm tra thay vì chỉ đọc flags từ lệnh `java -version` mặc định:
+The output can be long. To inspect a JVM fork configured with `-Xms1g -Xmx1g`, pass the *same options* to the diagnostic command rather than reading flags from a bare `java -version`:
 
 ```bash
 java -Xms1g -Xmx1g -XX:+PrintFlagsFinal -version
 ```
 
-Một lệnh như trên vẫn là **tiến trình chẩn đoán riêng**, nên chưa chứng minh VM benchmark fork mang đúng mọi option. JMH thường hiển thị thông tin JVM, JVM args, forks, warmup/measurement trong báo cáo; lưu nguyên bản log để đối chiếu với manifest.
+Even this remains a **separate diagnostic process**, so it does not by itself prove that JMH benchmark forks received identical options. JMH typically prints JVM details, JVM args, forks, and warmup/measurement settings in its log; preserve raw logs to cross-check against the manifest.
 
-### 4.2. Những flag cần ghi khi có ảnh hưởng
+### 4.2. Flags worth recording when impactful
 
-| Nhóm | Dữ liệu cần lưu | Vì sao |
+| Category | Data to store | Why |
 | --- | --- | --- |
-| Bộ nhớ | `-Xms`, `-Xmx`, heap thực tế | Allocation và GC |
-| Collector | GC đã chọn, `-XX` flag liên quan | Pause, throughput, allocation pressure |
-| JIT | `-XX:-TieredCompilation` hoặc cờ compiler khác nếu chủ động đặt | Warmup và inlining |
-| CPU | `-XX:ActiveProcessorCount` nếu dùng | VM có thể ra quyết định theo số CPU active |
-| Module/access | `--add-opens`, `--add-exports`, `--add-modules` | Đường truy cập reflection/MethodHandle |
-| Hệ thống | `-D` properties, locale/charset nếu tác động workload | Hành vi thư viện và dữ liệu |
-| Agent | `-javaagent`, profiler/coverage nếu có | Instrumentation thay đổi code được đo |
+| Memory | `-Xms`, `-Xmx`, actual heap sizing | Allocation and GC |
+| Collector | Chosen GC, related `-XX` flags | Pauses, throughput, allocation pressure |
+| JIT | `-XX:-TieredCompilation` or compiler flags if explicitly set | Warmup and inlining |
+| CPU | `-XX:ActiveProcessorCount` if used | VM ergonomics depend on active CPU count |
+| Modules/access | `--add-opens`, `--add-exports`, `--add-modules` | Reflection/MethodHandle access paths |
+| System | `-D` properties, locale/charset if workload-sensitive | Library and data behavior |
+| Agents | `-javaagent`, profilers/coverage agents if attached | Instrumentation alters measured code |
 
-Không khuyến nghị bật/tắt ngẫu nhiên cờ tối ưu chỉ để cho ra kết quả đẹp. Đặc biệt, **so sánh hai JDK trên hai tập JVM flags khác nhau** là phép đo đồng thời của JDK và config, không phải riêng JDK. Nếu một flag không tồn tại trên một JDK, ghi rõ và thiết kế thí nghiệm thay thế thay vì lờ đi.
+Do not toggle optimization flags arbitrarily just to obtain flattering scores. In particular, **comparing two JDKs with two different sets of JVM flags** measures both JDK and config differences together, not the JDK alone. If a flag does not exist on one JDK, document it and design an alternative comparison rather than ignoring it.
 
-### 4.3. Lưu thông tin mà không làm lộ dữ liệu nội bộ
+### 4.3. Recording info without exposing sensitive data
 
-Command line hoặc VM args đôi khi chứa token, mật khẩu, URL nội bộ và absolute path. Khi công bố benchmark, **xóa/che giá trị bí mật** nhưng vẫn giữ ý nghĩa cấu hình (ví dụ `-Dservice.token=<redacted>`). Không gửi nguyên `-D` properties hoặc dump môi trường công ty ra nguồn công khai khi chưa kiểm tra.
+Command lines and VM args sometimes contain tokens, passwords, internal URLs, or absolute paths. Before publishing benchmarks, **strip or redact secret values** while preserving configuration meaning (e.g. `-Dservice.token=<redacted>`). Never publish raw `-D` properties or corporate environment dumps without review.
 
-Trong bản lưu nội bộ, cân nhắc chỉ cấp quyền truy cập cho người cần tái lập. Khi cần chứng minh kết quả, kết hợp fingerprint/hash của dữ liệu hoặc cấu hình với một nơi lưu an toàn thay vì đưa payload nhạy cảm vào báo cáo.
+For internal archives, restrict access to those who need to reproduce runs. When proving integrity, pair fingerprints/hashes of data or configs with secure storage rather than embedding sensitive payloads in reports.
 
-## 5. Ghi nhận phần cứng, OS, container và điều kiện máy
+## 5. Recording hardware, OS, containers, and host conditions
 
-Ngay cả khi source và flag giống nhau, hai máy khác CPU hoặc hai lần chạy dưới tải khác nhau có thể cho phân phối kết quả khác nhau. “Máy 8 core” là thông tin quá ít.
+Even with identical source and flags, two machines with different CPUs or two runs under varying load can yield different distributions. "8-core machine" provides too little detail.
 
-### 5.1. Thông tin phần cứng tối thiểu
+### 5.1. Minimum hardware details
 
-| Thuộc tính | Cần ghi |
+| Property | What to record |
 | --- | --- |
-| CPU | Tên model, vendor, kiến trúc, thế hệ/microarchitecture nếu xác định được |
-| Core / thread | Số core vật lý, logical processors, SMT/hyper-threading có bật hay không |
-| Tần số | Base/max theo thiết kế và trạng thái power management liên quan; không xem số GHz là tần số thực của mọi phép đo |
-| Bộ nhớ | RAM khả dụng, topology/NUMA nếu workload nhạy cảm |
-| Môi trường | Máy thật hay VM/cloud/container, giới hạn vCPU, RAM, quota |
-| Hệ điều hành | Tên, phiên bản/build, kiến trúc, scheduler policy |
-| Nguồn điện | AC/battery, power plan, CPU governor, turbo, mức throttling được quan sát |
-| Tải nền | IDE, CI jobs, trình duyệt, antivirus, service khác có đang chiếm CPU/RAM hay không |
+| CPU | Model name, vendor, architecture, microarchitecture generation if known |
+| Cores / threads | Physical cores, logical processors, whether SMT/hyper-threading is enabled |
+| Frequency | Rated base/max and relevant power-management state; never assume nominal GHz equals runtime clock during every trial |
+| Memory | Available RAM, NUMA/topology if workload is sensitive |
+| Environment | Bare metal vs. VM/cloud/container, vCPU/RAM limits and quotas |
+| OS | Name, version/build, architecture, scheduler policy |
+| Power | AC/battery, power plan, CPU governor, turbo, any observed throttling |
+| Background load | Whether IDEs, CI jobs, browsers, antivirus, or other services compete for CPU/RAM |
 
-Không cần đo mọi thông số bằng thiết bị chuyên dụng cho một benchmark học tập. Nhưng nên **ghi rõ cái nào biết, cái nào chưa biết**, tránh bịa tần số CPU hay giả định một vCPU tương đương một core vật lý.
+You do not need specialized hardware probes for a learning benchmark. However, **explicitly distinguish what is known from what is unknown**, avoiding invented clock speeds or assuming one vCPU equals one physical core.
 
-### 5.2. Linux: lệnh khảo sát môi trường
+### 5.2. Linux: commands to inspect the environment
 
 ```bash
 uname -a
@@ -203,27 +203,27 @@ free -h
 locale
 ```
 
-Nếu hệ thống hỗ trợ CPU affinity và governor:
+If CPU affinity and governors are available:
 
 ```bash
-taskset -pc <PID_JVM_DANG_CHAY>
+taskset -pc <RUNNING_JVM_PID>
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 ```
 
-Lệnh `cat` có thể báo “No such file” trên VM/container hoặc CPU driver không cung cấp giao diện đó. Việc thiếu file **không** chứng minh CPU không có power management; ghi trạng thái “không truy xuất được”.
+`cat` may report "No such file" inside VMs/containers or on CPU drivers that do not expose that interface. A missing file **does not** prove the CPU lacks power management; record "not accessible."
 
-Trên Linux dùng cgroup v2, kiểm tra nếu có:
+On Linux with cgroup v2, inspect if present:
 
 ```bash
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/memory.max
 ```
 
-Những đường dẫn này không có trên mọi cấu hình cgroup. `cpu.max` có thể chứa quota/period hoặc `max`. Nếu benchmark trong container, ghi cả limits được áp dụng lẫn `Runtime.availableProcessors()` mà JVM nhìn thấy; chúng không nhất thiết phản ánh toàn bộ CPU vật lý của host.
+These paths are absent on some cgroup layouts. `cpu.max` may show quota/period or `max`. In containers, record both enforced limits and `Runtime.availableProcessors()` observed by the JVM; they do not necessarily reflect total host physical CPUs.
 
-### 5.3. Windows: lệnh khảo sát môi trường
+### 5.3. Windows: commands to inspect the environment
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Get-CimInstance Win32_Processor |
@@ -238,60 +238,60 @@ Get-CimInstance Win32_OperatingSystem |
 powercfg /getactivescheme
 ```
 
-`MaxClockSpeed` và tên power plan là thông tin cấu hình, không phải đo tần số tức thời trong từng phép thử. Nếu kết quả thay đổi khi máy chuyển sang battery, lúc thermal throttling hoặc khi có tác vụ nền nặng, ghi nhận điều đó rồi chạy lại trong điều kiện kiểm soát hơn.
+`MaxClockSpeed` and the active power plan name are configuration values, not instantaneous clock measurements during each trial. If numbers shift when switching to battery, under thermal throttling, or during heavy background tasks, note that and re-run under tighter control.
 
-### 5.4. Kiểm soát điều kiện chạy trước mỗi trial
+### 5.4. Controlling run conditions before each trial
 
-- Dùng cùng máy cho phép so sánh A/B ban đầu, khi có thể.
-- Chọn power plan và điều kiện cấp nguồn nhất quán; tránh đo lần A khi máy mát và lần B khi CPU đang giảm xung do nhiệt.
-- Không chạy đồng thời nhiều benchmark CPU-bound trên cùng host nếu chúng tranh tài nguyên.
-- Ghi rõ số thread benchmark, affinity/CPU quota nếu đặt, và tránh hiểu nhầm `availableProcessors()` là số core vật lý.
-- Nếu cần so sánh chéo máy, trình bày kết quả theo **từng cấu hình máy**; không gộp nanoseconds/op từ hai CPU khác nhau thành một số duy nhất.
+- Use the same host for initial A/B comparisons whenever possible.
+- Keep power plans and AC power consistent; avoid running A on a cool machine and B while thermally throttled.
+- Do not run multiple CPU-bound benchmarks simultaneously on the same host where they contend for resources.
+- Record benchmark thread counts and affinity/CPU quotas if set, and avoid confusing `availableProcessors()` with physical cores.
+- When comparing across machines, present results **per machine configuration**; never pool nanoseconds/op from two different CPUs into one number.
 
-Đừng tự động tắt turbo, SMT hay GC chỉ để “làm sạch kết quả”: thao tác như vậy đổi môi trường so với production. Nếu cần nghiên cứu các cờ này, coi mỗi lựa chọn là **một cấu hình thí nghiệm khác** và lưu chúng riêng.
+Do not blindly disable turbo boost, SMT, or GC solely to "clean up numbers": doing so alters the environment relative to production. If studying those toggles, treat each toggle state as **a separate experimental configuration** and record it separately.
 
-## 6. Dữ liệu đầu vào: phần thường bị quên nhất của benchmark reflection
+## 6. Input data: the most commonly overlooked part of reflection benchmarks
 
-Tốc độ lời gọi phụ thuộc cả vào **phương thức được gọi** và **dữ liệu đưa vào**. Nếu đo `Method.invoke` với một String cố định nhưng đo `MethodHandle` với một nguồn dữ liệu thay đổi, đó không còn là phép so sánh công bằng.
+Invocation speed depends on both **the target method** and **the input data**. Measuring `Method.invoke` with a constant `String` while measuring `MethodHandle` with a varying data stream is no longer a fair comparison.
 
-### 6.1. Hợp đồng cho dataset
+### 6.1. Dataset contract
 
-Một hồ sơ input nên có:
+An input profile should capture:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Loại dữ liệu | `ascii`, `vietnamese` | Nhận diện đường xử lý Unicode khác nhau |
-| Kích thước | `16` / `256` UTF-16 code units | Tránh so đầu vào dài/ngắn khác nhau |
-| Số phần tử | `1024` | Xác định working set |
-| Seed | `123456789` | Có thể sinh lại cùng dữ liệu |
-| Generator | Tên/phiên bản code tạo dữ liệu | Seed đơn lẻ chưa mô tả thuật toán |
-| Tần suất | Phân phối đồng đều hoặc skewed | Ảnh hưởng cache/branch prediction |
-| Kiểu receiver | Monomorphic hay polymorphic | Ảnh hưởng JIT dispatch/inlining |
-| Method signature | `String prefix(String)` | Boxing, varargs và overload tạo chi phí khác |
-| Kiểu giá trị đặc biệt | `null`, chuỗi rỗng, non-ASCII | Kiểm soát trường hợp ngoại lệ |
-| Fingerprint | SHA-256 của dataset bytes đã chuẩn hóa | Phát hiện dữ liệu đầu vào lệch khỏi manifest |
+| Data kind | `ascii`, `vietnamese` | Distinguishes different Unicode handling paths |
+| Size | `16` / `256` UTF-16 code units | Avoids comparing mismatched input lengths |
+| Sample count | `1024` | Defines the working set |
+| Seed | `123456789` | Enables regenerating the exact dataset |
+| Generator | Name/version of data-generation code | A seed alone does not specify the algorithm |
+| Frequency | Uniform or skewed distribution | Affects caches and branch prediction |
+| Receiver types | Monomorphic vs. polymorphic | Affects JIT dispatch and inlining |
+| Method signature | `String prefix(String)` | Boxing, varargs, and overloads change costs |
+| Special values | `null`, empty strings, non-ASCII | Controls edge cases |
+| Fingerprint | SHA-256 of canonicalized dataset bytes | Detects input drift relative to the manifest |
 
-Không chỉ lưu một mẫu `"hello"` rồi suy kết luận cho `String` dài 10 KB, cho `null`, primitive parameters hoặc phương thức ném exception. Nếu dữ liệu có nhiều trường hợp, dùng `@Param` để chạy thành **các nhóm kết quả khác nhau**.
+Never measure a single `"hello"` sample and generalize to 10 KB `String`s, `null`s, primitive parameters, or exception-throwing methods. When data spans distinct cases, use `@Param` to run them as **separate result groups**.
 
-### 6.2. Đảm bảo setup không bị tính vào phép đo
+### 6.2. Ensuring setup is excluded from measurements
 
-Những việc như:
+Operations such as:
 
 - `Class.getMethod(...)`,
-- tạo `MethodHandle`,
-- gọi `setAccessible/trySetAccessible` nếu được phép,
-- sinh mảng dữ liệu bằng random,
-- đọc file fixture và tính checksum,
+- creating `MethodHandle`s,
+- calling `setAccessible/trySetAccessible` where permitted,
+- generating random input arrays,
+- reading fixture files and computing checksums,
 
-nên đặt ở `@Setup(Level.Trial)` **nếu mục tiêu là đo chi phí invocation ở trạng thái đã resolve**. Ngược lại, nếu production phải resolve method cho mỗi request, hãy có benchmark riêng đo **lookup + invoke** và nêu rõ khác biệt trong nhãn kết quả.
+belong in `@Setup(Level.Trial)` **when the goal is measuring already-resolved invocation cost**. Conversely, if production resolves methods per request, build a separate benchmark measuring **lookup + invoke** and label it clearly.
 
-Không trộn “lookup mỗi lần” vào benchmark reflection, trong khi đối thủ MethodHandle được cache sẵn; điều đó so hai pipeline khác nhau chứ không chỉ phương thức gọi.
+Never include "per-call lookup" in the reflection benchmark while pre-caching the competing MethodHandle; that compares two different pipelines rather than two invocation mechanisms.
 
-### 6.3. Seed chưa đủ: phải có fingerprint
+### 6.3. A seed alone is not enough: include a fingerprint
 
-Dùng random có seed cố định giúp tái tạo dữ liệu trong cùng generator. Nhưng nếu thay implementation generator, thuật toán, bảng ký tự hoặc bước chuẩn hóa, cùng seed vẫn có thể tạo dataset khác.
+A fixed-seed PRNG reproduces data only with the exact same generator. Changing the generator implementation, algorithm, character table, or normalization step produces a different dataset from the same seed.
 
-Ví dụ tính SHA-256 cho tập String:
+Example computing a SHA-256 fingerprint for a `String[]` dataset:
 
 ```java
 import java.nio.ByteBuffer;
@@ -311,25 +311,25 @@ static String fingerprint(String[] inputs) throws Exception {
 }
 ```
 
-Thêm **độ dài byte của từng phần tử** trước payload để các tập dữ liệu khác nhau không trùng chỉ vì cách nối phần tử, ví dụ `["ab", "c"]` so với `["a", "bc"]`. Ghi fingerprint vào manifest theo cùng quy tắc serialization và thứ tự phần tử. Với dữ liệu nhạy cảm, lưu hash và mô tả phân phối thay vì công bố raw records.
+Prefixing **each element's byte length** before its payload prevents different datasets from colliding merely by concatenation boundaries, e.g. `["ab", "c"]` vs. `["a", "bc"]`. Record the fingerprint in the manifest using the exact same serialization and element order. For sensitive data, store the hash and distribution summary rather than publishing raw records.
 
-## 7. Dùng JMH để đo reflection và MethodHandle theo cùng quy trình
+## 7. Using JMH to measure reflection and `MethodHandle` under one workflow
 
-[JMH](https://openjdk.org/projects/code-tools/jmh/) là công cụ chuyên đo Java microbenchmark. Các annotation giúp xác định warmup, measurement, fork, mode và tham số. Nó **không tự làm thí nghiệm trở nên đúng** nếu benchmark code thiếu tính tương đương hoặc dữ liệu không đại diện.
+[JMH](https://openjdk.org/projects/code-tools/jmh/) is dedicated to Java microbenchmarking. Annotations specify warmup, measurement, forks, mode, and parameters. JMH **does not automatically validate an experiment** if benchmark paths lack equivalence or data is unrepresentative.
 
-### 7.1. Ba đường gọi phải thực hiện cùng hành vi
+### 7.1. All three paths must perform identical behavior
 
-Ví dụ so:
+For example, compare:
 
-1. `direct` — lời gọi Java thông thường.
-2. `reflection` — `Method.invoke` với `Method` đã resolve từ setup.
-3. `methodHandle` — `MethodHandle.invokeExact` với handle đã resolve từ setup.
+1. `direct` — standard Java call.
+2. `reflection` — `Method.invoke` with a `Method` resolved in setup.
+3. `methodHandle` — `MethodHandle.invokeExact` with a handle resolved in setup.
 
-Cả ba gọi cùng `Target.prefix(String)` và nhận cùng `String`; không dùng target trả primitive ở một nhánh nhưng Object ở nhánh khác, vì boxing/unboxing có thể tạo độ lệch. Mã đích đủ nhỏ để thấy khác biệt đường gọi nhưng cũng có thể được JIT inline/optimize khác nhau; vì vậy **kết quả là hiệu năng của cấu hình benchmark này**, không phải hằng số overhead chung cho toàn bộ reflection.
+All three call `Target.prefix(String)` and return `String`; never have one branch return a primitive while another returns `Object`, since boxing/unboxing introduces bias. The target method is small enough to expose invocation differences while still open to differing JIT inlining/optimizations; thus **measurements describe this benchmark configuration**, not a universal overhead constant for all reflection.
 
-### 7.2. Ví dụ JMH có tham số và seed cố định
+### 7.2. Parameterized and fixed-seed JMH example
 
-Lưu class minh họa vào **source set của một dự án JMH đã cấu hình dependency và annotation processor**; nó không biên dịch chỉ với JDK thuần vì có import `org.openjdk.jmh.*`.
+Place this illustrative class in the **sources of a JMH project configured with JMH dependencies and its annotation processor**; it will not compile with plain JDK alone due to `org.openjdk.jmh.*` imports.
 
 ```java
 package bench;
@@ -408,13 +408,13 @@ public class ReflectionCallBenchmark {
             samples[i] = text.toString();
         }
 
-        // Kiểm tra correctness trước khi benchmark được đo.
+        // Verify correctness before benchmark measurements begin.
         String input = samples[0];
         String expected = target.prefix(input);
         String reflective = (String) method.invoke(target, input);
         String viaHandle = (String) handle.invokeExact(target, input);
         if (!expected.equals(reflective) || !expected.equals(viaHandle)) {
-            throw new AssertionError("Ba đường gọi không tương đương");
+            throw new AssertionError("Three call paths are not equivalent");
         }
     }
 
@@ -439,42 +439,42 @@ public class ReflectionCallBenchmark {
 }
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-- `@State(Scope.Thread)` tách trạng thái và con trỏ input theo thread, tránh vô tình đo lock contention.
-- `@Param` tạo các tổ hợp dataset/kích thước riêng, không trộn kết quả ASCII và tiếng Việt thành một trung bình duy nhất.
-- `seed` được khai báo thành benchmark parameter để xuất hiện trong tên/tham số kết quả; dữ liệu tạo trong `@Setup` không thuộc vùng đo.
-- Cả ba benchmark lấy input qua cùng `nextInput()` và gọi cùng receiver/method logic.
-- Return value của `@Benchmark` được JMH harness xử lý để tránh việc bỏ hoàn toàn kết quả không được dùng; không cần `System.out.println` trong đường đo.
-- Handle có signature `(Target, String)String` nên `invokeExact` phải dùng đúng kiểu receiver, argument và return tại call site.
-- `Target.prefix` chỉ đọc ký tự đầu và không xử lý emoji/surrogate; dataset được giới hạn ở ASCII và các ký tự tiếng Việt BMP nên mọi sample đều không rỗng và có ký tự đầu hợp lệ.
+- `@State(Scope.Thread)` isolates state and the input cursor per thread, avoiding accidental lock contention.
+- `@Param` generates separate combinations of dataset and length, avoiding mixing ASCII and Vietnamese results into a single average.
+- `seed` is declared as a benchmark parameter so it appears in result metadata; data generation in `@Setup` lies outside the measured region.
+- All three benchmarks pull inputs from the same `nextInput()` and run identical receiver/method logic.
+- `@Benchmark` return values are consumed by the JMH harness to curb unused-result elimination; no `System.out.println` is needed inside the loop.
+- The handle has signature `(Target, String)String`, so `invokeExact` must match receiver, argument, and return types at the call site.
+- `Target.prefix` reads only the first `char` and does not handle emojis/surrogates; the datasets are constrained to ASCII and BMP Vietnamese characters so every sample is non-empty with a valid initial `char`.
 
-Bài đo **chi phí đường gọi ở trạng thái đã resolve** cùng với chi phí logic `prefix`. Đừng dùng nó để kết luận “MethodHandle luôn nhanh hơn reflection” hoặc “direct luôn rẻ hơn N lần” trên mọi JDK/call site; hãy lấy phân phối thực đo và kiểm tra các giả thuyết.
+This measures **already-resolved invocation path cost** together with `prefix` logic. Never use it to claim "`MethodHandle` is always faster than reflection" or "direct is always N times cheaper" across all JDKs and call sites; examine empirical distributions and test hypotheses carefully.
 
-### 7.3. Các giới hạn phải nêu khi công bố kết quả
+### 7.3. Limitations to state when publishing results
 
-Dù setup tương đồng, JIT có thể inline `direct` khác với `reflection` hoặc `methodHandle`; điều này là một phần của hành vi thực tế dưới workload cụ thể. `String.substring` có thể tạo allocation hoặc được tối ưu; nếu hiệu năng logic đích lấn át chi phí gọi, sự khác biệt đường gọi sẽ bị che.
+Even with equivalent setup, the JIT may inline `direct` differently from `reflection` or `methodHandle`; that is part of real behavior under the specific workload. `String.substring` may allocate or optimize; if target work dominates call cost, call-path differences will be obscured.
 
-Ngoài benchmark latency cho invocation đã cache, ứng dụng có thể cần benchmark riêng cho:
+Beyond cached-invocation latency, an application may need separate benchmarks for:
 
-- Lookup lặp lại (`getMethod`, `findVirtual`) so với lookup cache.
-- Polymorphic receiver và phân phối method khác nhau.
-- Primitive return/argument khiến reflection boxing/unboxing.
-- Kích thước payload thực tế và logic target nặng hơn.
-- Access/module configuration tương ứng môi trường triển khai.
-- Exception path khi method ném lỗi hoặc argument sai.
+- Repeated lookups (`getMethod`, `findVirtual`) vs. cached lookups.
+- Polymorphic receivers and dispatching across multiple methods.
+- Primitive parameters/returns causing boxing/unboxing in reflection.
+- Realistic payload sizes and heavier target logic.
+- Access/module settings matching deployment.
+- Exception paths when target methods throw or arguments fail validation.
 
-Không so trực tiếp một score `ns/op` của benchmark “lookup + invoke” với score của benchmark “invoke đã resolve” và gọi đó là chi phí reflection thuần túy.
+Never compare a `ns/op` score from a "lookup + invoke" benchmark directly against a "resolved invoke" score and call the difference pure reflection overhead.
 
-## 8. Chạy JMH và lưu kết quả gốc
+## 8. Running JMH and saving raw outputs
 
-### 8.1. Chuẩn bị bộ benchmark
+### 8.1. Preparing the benchmark artifact
 
-JMH cần dependency `jmh-core` và annotation processor `jmh-generator-annprocess`, hoặc dự án tạo bằng JMH archetype/Gradle plugin có cấu hình tương đương. Pin **phiên bản JMH đã thử nghiệm** trong build file, lưu version đó vào manifest và bảo đảm code sinh từ annotation processor được đưa vào artifact benchmark.
+JMH requires `jmh-core` and the `jmh-generator-annprocess` annotation processor, or a project created from the JMH archetype/Gradle plugin with equivalent settings. Pin the **tested JMH version** in your build file, record it in the manifest, and ensure annotation-processor-generated code is packaged in the benchmark artifact.
 
-Ví dụ ở mục 7 phải được đặt trong **một dự án JMH đang hoạt động**, không phải chỉ chạy `javac ReflectionCallBenchmark.java` bằng JDK thuần rồi kỳ vọng các annotation JMH có sẵn. Lưu source commit và build command đã tạo benchmark JAR.
+The section 7 example must live inside **a working JMH project**—not compiled with plain `javac ReflectionCallBenchmark.java` expecting JMH annotations on the JDK classpath. Record the source commit and build command used to produce the benchmark JAR.
 
-Ví dụ giả sử dự án tạo executable `target/benchmarks.jar`:
+Example assuming the project builds `target/benchmarks.jar`:
 
 ```bash
 java -jar target/benchmarks.jar ".*ReflectionCallBenchmark.*" \
@@ -482,49 +482,49 @@ java -jar target/benchmarks.jar ".*ReflectionCallBenchmark.*" \
     -rf json -rff results-reflection.json
 ```
 
-Trong Windows PowerShell, gõ lệnh trên một dòng, không dùng dấu `\` để tiếp tục dòng như Bash:
+In Windows PowerShell, enter the command on one line without Bash `\` line continuations:
 
 ```powershell
 java -jar target/benchmarks.jar ".*ReflectionCallBenchmark.*" -f 3 -t 1 -wi 5 -w 1s -i 8 -r 1s -rf json -rff results-reflection.json
 ```
 
-Các cờ JMH chính:
+Key JMH flags:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 | --- | --- |
-| `-f 3` | Ba JVM **fork** cho mỗi benchmark case |
-| `-t 1` | Một JMH worker thread; giữ workload single-thread |
-| `-wi 5`, `-w 1s` | Năm warmup iterations, mỗi iteration khoảng một giây |
-| `-i 8`, `-r 1s` | Tám measurement iterations, mỗi iteration khoảng một giây |
-| `-rf json` | Xuất định dạng kết quả JSON |
-| `-rff results-reflection.json` | Chỉ định đường dẫn output result |
-| `-jvm <path-to-java>` | Dùng Java executable cụ thể cho JVM benchmark fork (nếu cần) |
+| `-f 3` | Three JVM **forks** per benchmark case |
+| `-t 1` | One JMH worker thread; keeps workload single-threaded |
+| `-wi 5`, `-w 1s` | Five warmup iterations, roughly one second each |
+| `-i 8`, `-r 1s` | Eight measurement iterations, roughly one second each |
+| `-rf json` | Emit JSON result format |
+| `-rff results-reflection.json` | Output result file path |
+| `-jvm <path-to-java>` | Use a specific Java executable for benchmark forks (when needed) |
 
-`@Fork`, `@Warmup` và `@Measurement` trong source cũng mô tả mặc định; khi dùng tùy chọn CLI, hãy giữ cấu hình thực tế từ **log lệnh đã chạy** và báo cáo JMH. Không suy luận từ source annotation khi CLI đã override nó.
+`@Fork`, `@Warmup`, and `@Measurement` in source code also define defaults; when CLI flags are supplied, record actual settings from the **executed command log** and JMH report. Never infer settings from source annotations when CLI flags override them.
 
-Nếu so sánh hai JDK, chạy cùng artifact và cùng JMH options bằng đường `-jvm` trỏ tới từng Java executable; lưu hai JSON riêng biệt, không ghi đè file của lần trước. Nếu target JDK không chạy được bytecode hoặc dependency trong JAR, cần build một artifact tương thích đã được cố định — không bí mật thay code giữa hai lần chạy.
+When comparing two JDKs, run the exact same artifact and JMH options using `-jvm` pointing to each Java executable; save two separate JSON files without overwriting prior runs. If a target JDK cannot run the bytecode or dependencies in that JAR, build a fixed compatible artifact—never silently change benchmark code between runs.
 
-### 8.2. JVM arguments cho fork phải được ghi rõ
+### 8.2. Fork JVM arguments must be recorded explicitly
 
-Nếu chủ đích kiểm tra fixed heap cho mọi JMH fork, một cách làm rõ là cấu hình tại annotation:
+If you want a fixed heap across every JMH fork, one explicit way is via annotation:
 
 ```java
 @Fork(value = 3, jvmArgsAppend = {"-Xms1g", "-Xmx1g"})
 ```
 
-Dòng này là **biến thể** thay cho `@Fork(3)` của ví dụ, không phải annotation bổ sung lên cùng một class. Bạn cũng có thể dùng cấu hình JMH CLI tương đương nếu harness cho phép. Điều quan trọng là ghi đúng arguments mà JVM fork nhận được.
+This is a **variant** replacing `@Fork(3)` in the example, not an extra annotation stacked on the same class. Equivalent JMH CLI flags work as well if supported. What matters is recording the exact arguments passed to the forked JVMs.
 
-Không đánh đồng `-Xms1g -Xmx1g` ở shell **cha** với heap của mỗi JVM **con** do JMH fork. Hãy xác minh JMH log/VM args trong fork. Khi cấu hình khác nhau giữa hai JDK, tách riêng phép so sánh “JDK + flags” với phép so sánh “chỉ JDK”.
+Never confuse `-Xms1g -Xmx1g` on the **parent** launcher shell with the heap of each **child** JVM forked by JMH. Verify fork VM args in JMH logs. When flags differ between two JDKs, separate "JDK + flags" comparisons from "JDK-only" comparisons.
 
-### 8.3. Đừng đo bằng wall clock bao quanh toàn bộ JMH run
+### 8.3. Never measure by wall-clocking the entire JMH command
 
-Thời gian từ lúc chạy command đến khi kết thúc bao gồm startup VM, compile benchmark, warmup, fork, đo và ghi báo cáo. Nó **không** phải latency của một lần gọi reflection.
+Elapsed time from starting the command until exit includes VM startup, benchmark compilation, warmup, forking, measurement, and report writing. It is **not** the latency of a reflection call.
 
-Hãy đọc `Mode.AverageTime` và đơn vị `ns/op` của từng case trong JMH. Nếu workload được phân nhóm bằng `@Param`, mỗi tổ hợp `dataset`/`length`/`seed` phải có metric riêng.
+Read `Mode.AverageTime` and `ns/op` for each case in JMH output. When workloads are grouped by `@Param`, each `dataset`/`length`/`seed` combination must have its own metrics.
 
-### 8.4. Thu thập thêm allocation/GC khi cần
+### 8.4. Collecting allocation/GC data when needed
 
-JMH có profiler `gc` để quan sát số liệu GC và allocation trong cấu hình được hỗ trợ:
+JMH includes the `gc` profiler to observe GC and allocation metrics on supported platforms:
 
 ```bash
 java -jar target/benchmarks.jar ".*ReflectionCallBenchmark.*" \
@@ -532,13 +532,13 @@ java -jar target/benchmarks.jar ".*ReflectionCallBenchmark.*" \
     -prof gc -rf json -rff results-reflection-gc.json
 ```
 
-Nếu profiler/instrumentation làm thay đổi phép đo, lưu kết quả có profiler thành **một run riêng**; không gộp nhầm với run baseline không profiler. Chỉ so sánh metric allocation hoặc GC khi profiler có hỗ trợ trên JDK/OS đang dùng và đọc đúng đơn vị của nó.
+If profiler instrumentation perturbs timings, save profiler runs as **a separate run**; never mix them with baseline non-profiler runs. Only compare allocation or GC metrics when the profiler is supported on the target JDK/OS and read units carefully.
 
-## 9. Manifest tối thiểu cho một thí nghiệm có thể tái lập
+## 9. Minimum manifest for a reproducible experiment
 
-Một file báo cáo JMH có điểm số và một số thông tin VM, nhưng **không thay thế** bản ghi source revision, phần cứng, chính sách nguồn điện, container quota và fingerprint của input. Hãy lưu thêm một manifest trong thư mục kết quả benchmark của dự án.
+A JMH report file records scores and some VM metadata, yet **does not replace** documenting source revisions, hardware, power policies, container quotas, and input fingerprints. Save a companion manifest in your project's benchmark-results directory.
 
-Ví dụ cấu trúc YAML **mẫu để điền số liệu thật** (không phải kết quả đã chạy):
+Example YAML **template for filling in real measurements** (not executed results):
 
 ```yaml
 schema: reflection-benchmark-record-v1
@@ -547,18 +547,18 @@ experiment:
   id: "run-001"
   timestampUtc: "<ISO-8601 UTC>"
   purpose: "Direct vs Method.invoke vs MethodHandle.invokeExact"
-  notes: "<tải nền, điều kiện máy, giả thuyết>"
+  notes: "<background load, machine conditions, hypotheses>"
 
 source:
   repositoryRevision: "<git commit SHA>"
   workingTreeClean: "<true | false>"
   benchmarkClass: "bench.ReflectionCallBenchmark"
-  jmhVersion: "<version pinned trong build>"
-  buildCommand: "<lệnh build thật>"
-  artifactSha256: "<checksum của benchmark JAR>"
+  jmhVersion: "<version pinned in build>"
+  buildCommand: "<actual build command>"
+  artifactSha256: "<checksum of benchmark JAR>"
 
 jdk:
-  javaExecutable: "<path Java dùng bởi JMH fork>"
+  javaExecutable: "<Java path used by JMH fork>"
   javaVersion: "<java.version>"
   runtimeVersion: "<java.runtime.version>"
   vendor: "<java.vendor>"
@@ -566,33 +566,33 @@ jdk:
   vmVersion: "<java.vm.version>"
 
 jvm:
-  forkJvmArguments: ["<các JVM args thực tế>"]
-  effectiveGc: "<GC đã được chọn>"
-  effectiveHeapMinBytes: "<giá trị thực tế>"
-  effectiveHeapMaxBytes: "<giá trị thực tế>"
+  forkJvmArguments: ["<actual JVM args>"]
+  effectiveGc: "<selected GC>"
+  effectiveHeapMinBytes: "<actual value>"
+  effectiveHeapMaxBytes: "<actual value>"
   otherRelevantFlags: ["<flag=value>"]
 
 system:
-  osName: "<tên>"
+  osName: "<name>"
   osVersion: "<version/build>"
-  osArch: "<kiến trúc>"
+  osArch: "<arch>"
   cpuModel: "<model>"
-  physicalCores: "<số core hoặc unknown>"
-  logicalProcessors: "<số logical CPU>"
-  availableProcessorsInJvm: "<giá trị Runtime.availableProcessors()>"
+  physicalCores: "<core count or unknown>"
+  logicalProcessors: "<logical CPU count>"
+  availableProcessorsInJvm: "<Runtime.availableProcessors() value>"
   ramBytes: "<RAM>"
-  containerOrVm: "<none | thông tin giới hạn>"
-  cpuAffinity: "<CPU set hoặc default>"
-  powerPlanOrGovernor: "<giá trị hoặc unknown>"
-  backgroundLoad: "<mô tả>"
+  containerOrVm: "<none | limit details>"
+  cpuAffinity: "<CPU set or default>"
+  powerPlanOrGovernor: "<value or unknown>"
+  backgroundLoad: "<description>"
 
 dataset:
-  generatorRevision: "<commit chứa code sinh dữ liệu>"
+  generatorRevision: "<commit containing generator code>"
   seed: 123456789
   alphabet: ["ascii", "vietnamese"]
   lengthsUtf16: [16, 256]
   samplesPerCase: 1024
-  datasetSha256: "<hash theo quy tắc serialization đã mô tả>"
+  datasetSha256: "<hash per serialization spec>"
   receiverDistribution: "monomorphic Target"
   invocationSignature: "String prefix(String)"
 
@@ -608,38 +608,38 @@ measurement:
   resultFile: "results-reflection.json"
 ```
 
-Các chuỗi `<...>` là **placeholder**, không phải số đo hoặc giá trị mà bạn được phép tự bịa. Khi tạo report thật, điền dữ liệu lấy từ JVM và máy chạy. Nếu metadata chưa thu thập được, ghi `unknown` hoặc `not recorded`, không tự suy ra từ tên máy.
+All `<...>` strings are **placeholders**, never measurements or invented values. In real reports, populate values observed from the JVM and host. If a field was not collected, write `unknown` or `not recorded` rather than guessing from a hostname.
 
-### 9.1. Một run nên có những artifact nào?
+### 9.1. Which artifacts should one run produce?
 
-| Artifact | Dùng để |
+| Artifact | Purpose |
 | --- | --- |
-| `manifest.yaml` (hoặc JSON) | Định danh mã, runtime, hardware, data và điều kiện chạy |
-| `results-reflection.json` | Score JMH, unit, error/chi tiết phép đo theo phiên bản JMH |
-| Console log JMH | JVM args, JMH options, fork progress, cảnh báo |
-| Output `java -version` | Định danh executable, vendor và build |
-| Output effective flag | Xác nhận GC/heap/JIT khi cần |
-| Input fingerprint | Phát hiện lệch dữ liệu so với baseline |
-| Commit/tag hoặc source archive | Cho phép build lại đúng benchmark |
+| `manifest.yaml` (or JSON) | Identifies code, runtime, hardware, data, and run conditions |
+| `results-reflection.json` | JMH scores, units, error/detail metrics per JMH version |
+| JMH console log | JVM args, JMH options, fork progress, warnings |
+| `java -version` output | Identifies executable, vendor, and build |
+| Effective flags output | Verifies GC/heap/JIT when needed |
+| Input fingerprint | Detects dataset drift relative to baseline |
+| Commit/tag or source archive | Allows rebuilding the exact benchmark |
 
-Trong hệ thống lưu trữ artifacts, nên đặt chúng chung theo `experiment.id` hoặc timestamp, ví dụ mỗi run có một thư mục riêng. Đừng chỉ giữ ảnh chụp biểu đồ mà xóa log/JSON thô; khi cần phân tích outlier hoặc đổi phương pháp thống kê, dữ liệu gốc có giá trị hơn ảnh.
+In artifact storage, group files by `experiment.id` or timestamp—for instance, one directory per run. Never keep only chart screenshots while discarding raw logs/JSON; when investigating outliers or changing statistical summaries, raw data is far more valuable than images.
 
-### 9.2. Truy vết bản JDK đang thực sự đo
+### 9.2. Tracing which JDK was actually measured
 
-Một lỗi thường gặp là lưu `java -version` từ terminal cha, nhưng JMH dùng Java executable khác khi fork. Có thể ghi nhận đầy đủ:
+A common mistake is saving `java -version` from the parent terminal while JMH spawns forks using a different Java executable. Record all of:
 
-- `java -version` của shell/build.
-- `-jvm` hoặc đường Java executable được JMH chọn.
-- Output `java.version`, `java.vm.version` và VM arguments trong benchmark fork (từ log/harness hoặc snapshot gắn với đúng fork).
-- Hash của artifact benchmark dùng trong lần chạy.
+- `java -version` from the shell/build environment.
+- `-jvm` or Java executable path selected by JMH.
+- `java.version`, `java.vm.version`, and VM arguments inside the benchmark fork (from logs/harness or fork-bound snapshots).
+- Hash of the benchmark artifact used in the run.
 
-Với CI runner, giữ thêm image ID/digest của container hoặc cấu hình máy ảo nếu có. Chỉ ghi “Ubuntu latest” hoặc “JDK latest” không đủ để lặp lại sau khi image/tag thay đổi.
+On CI runners, also record the container image ID/digest or VM template. Writing merely "Ubuntu latest" or "JDK latest" is insufficient to reproduce runs once tags update.
 
-## 10. Cách đọc số liệu và so sánh hai bản JDK
+## 10. Reading numbers and comparing two JDK builds
 
-### 10.1. Không so sánh chéo case
+### 10.1. Never compare across mismatched cases
 
-Ví dụ JMH trả score cho bốn tập dữ liệu:
+Suppose JMH outputs scores for four dataset cases:
 
 | Benchmark | Dataset | Length | Unit |
 | --- | --- | --- | --- |
@@ -648,50 +648,50 @@ Ví dụ JMH trả score cho bốn tập dữ liệu:
 | `methodHandle` | `ascii` | 16 | `ns/op` |
 | `reflection` | `vietnamese` | 256 | `ns/op` |
 
-Chỉ so `direct`, `reflection` và `methodHandle` **trong cùng tổ hợp** `dataset/length/seed/JDK/flags/hardware/threads`. Hàng `reflection` ở `vietnamese/256` không là đối chứng hợp lệ cho `direct` ở `ascii/16`.
+Compare `direct`, `reflection`, and `methodHandle` **only within the same combination** of `dataset/length/seed/JDK/flags/hardware/threads`. The `reflection` row at `vietnamese/256` is not a valid counterpart for `direct` at `ascii/16`.
 
-### 10.2. Hiệu số, tỷ số và độ không chắc chắn
+### 10.2. Differences, ratios, and uncertainty
 
-Nếu score trung bình lần A là `a` ns/op và B là `b` ns/op trong cùng case, có thể mô tả:
+If mean scores for run A and run B on the same case are `a` ns/op and `b` ns/op, you can describe:
 
-- **Chênh lệch tuyệt đối:** `b - a` ns/op.
-- **Tỷ số:** `b / a`, với điều kiện `a > 0`.
-- **Phần trăm thay đổi:** `100 × (b - a) / a` %.
+- **Absolute difference:** `b - a` ns/op.
+- **Ratio:** `b / a`, provided `a > 0`.
+- **Percent change:** `100 × (b - a) / a` %.
 
-Những phép tính này có ý nghĩa mô tả, **không tự chứng minh** khác biệt là đáng tin cậy. Cần xem spread giữa iterations/forks, error interval mà JMH báo, outliers và các lần chạy độc lập. Đừng khẳng định thắng thua chỉ vì hai số làm tròn khác nhau hoặc khoảng tin cậy được diễn giải không đúng.
+These calculations are descriptive; they **do not by themselves prove** a reliable difference. Inspect spread across iterations/forks, JMH error intervals, outliers, and independent repeats. Never declare a winner merely because two rounded numbers differ or confidence intervals are misread.
 
-### 10.3. Kiểm tra độ ổn định của fork và warmup
+### 10.3. Checking fork and warmup stability
 
-- Nếu kết quả warmup còn xu hướng tăng/giảm mạnh ở cuối giai đoạn, thời gian warmup có thể chưa đủ.
-- Nếu các fork cho phân bố rất khác, xem GC, code cache/JIT, CPU frequency, affinity, tải nền hoặc dữ liệu.
-- Nếu kích thước sample quá nhỏ và phương thức target cực ngắn, chi phí harness/input selection có thể chiếm tỷ trọng đáng kể.
-- Nếu score thay đổi rõ khi bật profiler hoặc thêm log, điều đó cho thấy instrumentation làm thay đổi workload đo.
-- Nếu benchmark chỉ chạy một fork, không nên khẳng định sự ổn định giữa các JVM khởi tạo độc lập.
+- If warmup iterations still trend up or down sharply at the end, warmup may be insufficient.
+- If forks diverge widely, inspect GC, code cache/JIT, CPU frequency, affinity, background load, or data.
+- If sample sizes are tiny and the target method is trivial, harness/input-selection overhead can dominate.
+- If scores shift substantially when enabling a profiler or logging, instrumentation is altering the measured workload.
+- If a benchmark ran only one fork, do not claim stability across independent JVM startups.
 
-Dùng warmup nhiều hơn khi workload thực tế có trạng thái JIT ổn định chậm, nhưng phải **ghi lại** cấu hình mới. Không thay thời gian warmup sau khi nhìn kết quả rồi chỉ công bố run đẹp nhất.
+Use longer warmup when a real workload has slow JIT stabilization, and **document** the updated config. Never adjust warmup after seeing results just to publish the best-looking run.
 
-### 10.4. So sánh JDK 18 và JDK hiện đại
+### 10.4. Comparing JDK 18 and modern JDKs
 
-Java 18 có [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416), thay đổi triển khai nền của core reflection. Do đó, việc đo `Method.invoke`, `MethodHandle` và direct call giữa các JDK có thể chịu ảnh hưởng cách runtime hiện thực hóa reflection và tối ưu call site. Đây là lý do nên benchmark **JDK đang triển khai**, không suy từ một con số của JDK 18.
+Java 18 introduced [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416), changing core reflection's underlying implementation. Thus measurements of `Method.invoke`, `MethodHandle`, and direct calls across JDKs can reflect how the runtime implements reflection and optimizes call sites. This is why you must benchmark **the target deployment JDK**, rather than extrapolating a single JDK 18 figure.
 
-Ngay trên cùng một JDK, `Method` được giữ trong một trường `static final` có thể được JIT tối ưu khác với `Method` lưu trong một field thông thường hoặc được lookup mỗi lần. Nếu production sử dụng một kiểu cache/call site khác ví dụ JMH, hãy thêm benchmark đại diện cho chính kiểu đó trước khi đưa ra quyết định.
+Even on the same JDK, a `Method` stored in a `static final` field can optimize differently from a `Method` in a regular field or looked up every time. If production uses a different cache/call-site shape than the JMH example, add a benchmark matching that exact shape before deciding.
 
-Để đánh giá khác biệt giữa các JDK:
+To evaluate differences between two JDKs:
 
-1. Cố định commit, dataset fingerprint, JMH version và artifact build khi tương thích.
-2. Chạy các fork bằng `-jvm` trỏ tới JDK A, lưu manifest/JSON A.
-3. Chạy bằng JDK B trên cùng máy và cấu hình tương đương, lưu manifest/JSON B.
-4. Kiểm tra effective flags (GC, heap, tiered compilation) và ghi những khác biệt mặc định không thể tránh.
-5. Lặp lại theo nhiều đợt; nếu cần giảm ảnh hưởng drift thời gian, xen kẽ run A/B ở cùng điều kiện máy thay vì luôn chạy toàn bộ A rồi mới B.
-6. So sánh từng case cùng seed/length/dataset và mô tả bất định; không tuyên bố mọi reflection workload được cải thiện chỉ từ một microbenchmark.
+1. Pin commit, dataset fingerprint, JMH version, and compatible build artifact.
+2. Run forks with `-jvm` pointing to JDK A; save manifest/JSON A.
+3. Run with JDK B on the same machine and equivalent settings; save manifest/JSON B.
+4. Inspect effective flags (GC, heap, tiered compilation) and document unavoidable default differences.
+5. Repeat across multiple rounds; to reduce time-drift bias, interleave A/B runs under matching host conditions rather than always running all A before all B.
+6. Compare each case at matching seed/length/dataset and report uncertainty; never claim all reflection workloads improved from a single microbenchmark.
 
-Nếu mục tiêu là so **default configuration** của mỗi JDK thì giữ flag mặc định và ghi rõ đây là phép so “JDK với default riêng”. Nếu mục tiêu là cô lập ảnh hưởng runtime/JIT, thử cấu hình các flag tương đương khi được cả hai JDK hỗ trợ và ghi rõ những điểm không thể tương đương. Hai câu hỏi đó khác nhau và không nên trộn kết luận.
+If the goal is comparing each JDK's **default configuration**, keep default flags and label the comparison "JDKs with their own defaults." If the goal is isolating runtime/JIT effects, align equivalent flags supported by both JDKs and note anything that cannot be aligned. These are two distinct questions and must not be conflated.
 
-## 11. Những cách benchmark sai dễ tạo kết luận giả
+## 11. Flawed benchmark practices that yield false conclusions
 
-### 11.1. Tự đo một lần bằng System.nanoTime
+### 11.1. Timing once manually with `System.nanoTime`
 
-Ví dụ sau không phải microbenchmark đáng tin cậy:
+The snippet below is not a reliable microbenchmark:
 
 ```java
 long start = System.nanoTime();
@@ -699,107 +699,107 @@ method.invoke(target, input);
 long elapsed = System.nanoTime() - start;
 ```
 
-Nó đo cả overhead đồng hồ, thiếu warmup và không có thống kê. Một phép gọi có thể bị JIT/GC/scheduler ảnh hưởng mạnh. `System.nanoTime()` rất hữu ích cho đo thời gian trong ứng dụng ở mức thích hợp, nhưng không thay JMH khi cần so sự khác biệt vài ns/op của invocation path.
+It captures clock overhead, lacks warmup, and has no statistics. A single call is heavily skewed by JIT, GC, and OS scheduling. `System.nanoTime()` is great for application-level timing where appropriate, yet cannot replace JMH when comparing nanosecond-scale differences across invocation paths.
 
-### 11.2. Thay đổi dataset hoặc logic đích giữa hai nhánh
+### 11.2. Changing dataset or target logic between branches
 
-Đo reflection với input có ký tự Unicode, còn direct với chuỗi ASCII là thiếu kiểm soát. Đo target trả `int` rồi so với target trả `String` cũng kéo thêm chi phí boxing vào một phía. Với MethodHandle, `invoke` và `invokeExact` có hợp đồng chuyển đổi kiểu khác nhau; hãy ghi rõ API đang đo thay vì chỉ ghi “MethodHandle”.
+Measuring reflection on Unicode inputs and direct calls on ASCII strings lacks experimental control. Measuring a target returning `int` against a target returning `String` adds boxing asymmetry. With `MethodHandle`, `invoke` and `invokeExact` have different type-conversion contracts; state the exact API measured rather than writing merely "MethodHandle."
 
-### 11.3. Dead-code elimination và constant folding
+### 11.3. Dead-code elimination and constant folding
 
-Nếu result không được dùng, compiler/JIT có thể tối ưu bỏ phép tính. Ngược lại, input là một constant biết sẵn có thể cho phép compiler tính trước kết quả. JMH hỗ trợ tiêu thụ return value hoặc `Blackhole`; thêm dataset động nhưng có seed giúp giảm nguy cơ benchmark đo một đường tối ưu phi thực tế.
+If results go unused, the compiler/JIT can optimize away the computation. Conversely, constant inputs let the compiler precompute answers. JMH consumes return values or `Blackhole` inputs; adding a seeded dynamic dataset reduces the chance of measuring an unrealistic collapsed path.
 
-Việc JIT inline là một phần của performance Java; không mặc định tắt JIT để “công bằng”. Hãy chọn workload gần với production và phân tích hành vi tối ưu hóa.
+JIT inlining is part of real Java performance; never disable the JIT by default in the name of "fairness." Pick production-representative workloads and analyze optimization behavior.
 
-### 11.4. Đổi môi trường khi đang so sánh
+### 11.4. Changing environment mid-comparison
 
-Một phía chạy trên pin, phía kia cắm nguồn; một phía có antivirus quét, phía kia không; một phía nằm trong container có CPU quota, phía kia chạy host — mỗi tình huống đều làm kết luận thiếu căn cứ. Khi không kiểm soát được hoàn toàn, ghi lại và diễn giải chênh lệch thận trọng.
+Running one side on battery and the other on AC; one during antivirus scans and the other idle; one inside a CPU-throttled container and the other bare-metal—each invalidates comparisons. When conditions cannot be locked completely, record them and interpret deltas cautiously.
 
-### 11.5. Lấy kết quả tốt nhất làm kết quả đại diện
+### 11.5. Cherry-picking the best result as representative
 
-Chọn một fork có score đẹp nhất sẽ giấu biến động hệ thống. Hãy giữ tất cả kết quả theo fork/iteration ở mức JMH cung cấp, nêu rõ phép tổng hợp đã dùng và không loại outlier tùy tiện sau khi nhìn ra hướng kết quả mong muốn.
+Picking the fork with the prettiest score hides system variance. Preserve all per-fork/per-iteration JMH data, state the aggregation used, and never discard outliers arbitrarily after seeing the direction you wanted.
 
-## 12. Checklist để người khác có thể chạy lại
+## 12. Checklist so others can reproduce your runs
 
-Trước khi dùng kết quả microbenchmark làm bằng chứng cho một quyết định hiệu năng, hãy xác nhận:
+Before citing microbenchmark results in a performance decision, confirm:
 
-- [ ] Có commit/tag và trạng thái working tree, phiên bản JMH và hash artifact benchmark.
-- [ ] Có Java executable thực sự chạy **JMH fork**, đầy đủ vendor/runtime version/VM version.
-- [ ] Có launch command, arguments của JVM benchmark và các effective flags quan trọng (heap, GC, compiler/module) đã đối chiếu.
-- [ ] Có OS build, kiến trúc, model CPU, số logical processor, RAM và mô tả VM/container/CPU quota nếu có.
-- [ ] Có ghi nhận nguồn điện, power plan/governor/affinity và tải nền hoặc giới hạn kiểm soát.
-- [ ] Có mô tả đầy đủ input generator, seed, `@Param`, số lượng, length, phân phối và fingerprint.
-- [ ] Có kiểm tra correctness cho ba đường gọi trước khi đo.
-- [ ] Có mode, unit, threads, forks, warmup và measurement đầy đủ.
-- [ ] Có console log, JMH result JSON và manifest cùng ID của một run.
-- [ ] Không trộn benchmark case khác dataset, target logic, JDK, CPU hoặc flags.
-- [ ] Không chỉ báo một số trung bình; đã xem biến động và giới hạn của kết quả.
-- [ ] Dữ liệu nhạy cảm đã được che trước khi gửi artifact ra ngoài nhóm.
+- [ ] Recorded commit/tag, working tree status, JMH version, and benchmark artifact hash.
+- [ ] Recorded the exact Java executable running **JMH forks**, including full vendor/runtime/VM version.
+- [ ] Recorded launch command, fork JVM arguments, and verified key effective flags (heap, GC, compiler/module).
+- [ ] Recorded OS build, architecture, CPU model, logical processor count, RAM, and VM/container/CPU quota details if applicable.
+- [ ] Recorded power source, power plan/governor/affinity, and background load or control limits.
+- [ ] Documented full input generator, seed, `@Param`, sample count, length, distribution, and fingerprint.
+- [ ] Verified functional correctness across all three call paths before measurement.
+- [ ] Recorded mode, unit, threads, forks, warmup, and measurement settings.
+- [ ] Archived console log, JMH JSON result, and manifest under one run ID.
+- [ ] Never mixed cases differing in dataset, target logic, JDK, CPU, or flags.
+- [ ] Reported variance and limitations rather than a single average.
+- [ ] Redacted sensitive data before sharing artifacts outside the team.
 
-Một quy tắc đơn giản: nếu người khác nhận bảng score nhưng **không biết dùng JDK nào, JVM nào, CPU nào và dataset nào**, kết quả chưa đủ để tái lập hoặc tranh luận về nguyên nhân.
+A simple rule: if someone receives a score table without knowing **which JDK, which JVM, which CPU, and which dataset** produced it, the results are not ready for reproduction or root-cause debate.
 
-### 12.1. Mẫu tóm tắt run dành cho review
+### 12.1. Run summary template for review
 
-Có thể thêm một đoạn mô tả ngắn vào báo cáo:
+Include a concise summary paragraph in reports:
 
-> Benchmark `ReflectionCallBenchmark` tại commit `<commit>`, chạy với JMH `<version>` trên `<JDK vendor/version/build>`, VM `<name/version>`, máy `<CPU/OS>`; `3` forks, `1` thread, `5` warmup iterations và `8` measurement iterations. Input được sinh từ seed `123456789` theo các case `ascii`/`vietnamese`, length `16`/`256` với dataset fingerprint ghi trong manifest. Toàn bộ JVM flags và kết quả `ns/op` nằm trong artifacts của run; phép so sánh chỉ áp dụng cho đúng workload/điều kiện đó.
+> Benchmark `ReflectionCallBenchmark` at commit `<commit>`, run with JMH `<version>` on `<JDK vendor/version/build>`, VM `<name/version>`, host `<CPU/OS>`; `3` forks, `1` thread, `5` warmup iterations, and `8` measurement iterations. Inputs generated from seed `123456789` across `ascii`/`vietnamese` cases, lengths `16`/`256`, with dataset fingerprint recorded in the manifest. Full JVM flags and `ns/op` results are archived in the run artifacts; comparisons apply strictly to that workload and those conditions.
 
-Các placeholder phải được thay bằng **dữ liệu thật**. Mẫu này tạo bối cảnh tối thiểu cho người review; manifest và JSON mới là bằng chứng chi tiết.
+Replace all placeholders with **real observed data**. This template gives reviewers minimal context; the manifest and JSON provide detailed evidence.
 
-## 13. Bài thực hành có tiêu chí kiểm chứng
+## 13. Practical exercises with verification criteria
 
-### Bài A — xác định hai JDK không chỉ bằng major version
+### Exercise A — Identify two JDKs beyond major version
 
-Chọn hai bản JDK mà dự án được phép dùng. Chạy `java -version` và `javac -version`, ghi đầy đủ vendor/build và executable path. So sánh hai môi trường có cùng major version nhưng khác patch/vendor nếu có; giải thích vì sao ghi “Java 21” chưa đủ.
+Pick two JDK builds authorized in your project. Run `java -version` and `javac -version`, recording full vendor/build and executable paths. Compare two environments sharing a major version with different patches/vendors if available; explain why writing "Java 21" is insufficient.
 
-**Đạt khi:** có đủ thông tin để chọn lại đúng runtime và biết phiên bản nào là compile toolchain, phiên bản nào chạy benchmark fork.
+**Pass when:** you have enough information to select the exact runtime again and know which version is the compile toolchain vs. which runs benchmark forks.
 
-### Bài B — VM arguments có thật trong fork
+### Exercise B — Verify VM arguments inside the fork
 
-Chạy một benchmark JMH với heap mặc định, rồi một run khác cố định `-Xms`/`-Xmx` cho fork. Ghi nhận command, arguments, GC và các flags hiệu lực có thể kiểm tra; không chỉ thay heap của process khởi chạy JMH.
+Run a JMH benchmark with default heap, then another run fixing `-Xms`/`-Xmx` for forks. Record commands, arguments, GC, and inspectable effective flags; do not change only the launcher shell's heap.
 
-**Đạt khi:** biết xác nhận flag ở đúng tiến trình đo và gắn mỗi cấu hình với một manifest/result JSON riêng.
+**Pass when:** you verify flags inside the actual measurement process and tie each configuration to its own manifest/result JSON.
 
-### Bài C — đổi dataset, giữ nguyên method
+### Exercise C — Vary dataset, keep method fixed
 
-Dùng `ReflectionCallBenchmark` với `ascii`/`vietnamese` và `length=16`/`256`. Giữ target method, forks, threads và JDK không đổi. Sinh lại input bằng cùng seed và kiểm tra fingerprint.
+Run `ReflectionCallBenchmark` with `ascii`/`vietnamese` and `length=16`/`256`. Hold target method, forks, threads, and JDK constant. Regenerate inputs with the same seed and verify the fingerprint.
 
-**Đạt khi:** các nhóm case được tách rõ; bạn không dùng score của `ascii/16` làm baseline cho `vietnamese/256`.
+**Pass when:** case groups stay separated; you never use an `ascii/16` score as the baseline for `vietnamese/256`.
 
-### Bài D — so lookup với invoke đã resolve
+### Exercise D — Compare lookup vs. resolved invoke
 
-Tạo một benchmark riêng thực hiện `Target.class.getMethod("prefix", String.class)` trong vùng đo, và một benchmark khác dùng `Method` đã cache từ setup. Cả hai phải gọi cùng target và dùng cùng input. Đặt tên biểu thị rõ `lookupPlusInvoke` với `cachedInvoke`.
+Create a separate benchmark executing `Target.class.getMethod("prefix", String.class)` inside the timed region alongside another using `Method` cached from setup. Both must invoke the same target with identical inputs. Name them clearly as `lookupPlusInvoke` vs. `cachedInvoke`.
 
-**Đạt khi:** giải thích được rằng số đo thêm lookup không thể được diễn giải là overhead riêng của `Method.invoke`.
+**Pass when:** you explain why measurements including lookup cannot be interpreted as isolated `Method.invoke` overhead.
 
-### Bài E — xem biến động giữa forks
+### Exercise E — Inspect cross-fork variance
 
-Chạy cùng case nhiều lần, lưu nguyên JSON. So sánh mean, spread giữa forks và các điều kiện CPU/OS. Nếu kết quả không ổn định, ghi nhận giả thuyết (throttling, GC, warmup, scheduler) và chạy lại sau khi kiểm soát đúng một biến.
+Run the same case multiple times, keeping raw JSON. Compare mean, cross-fork spread, and CPU/OS conditions. If unstable, document hypotheses (throttling, GC, warmup, scheduler) and re-run after controlling one variable at a time.
 
-**Đạt khi:** không chọn fork đẹp nhất để báo cáo và có thể mô tả độ không chắc chắn.
+**Pass when:** you never report only the best fork and can articulate statistical uncertainty.
 
-### Bài F — tạo hồ sơ tái lập hoàn chỉnh
+### Exercise F — Produce a complete reproducibility bundle
 
-Với một run hoàn tất, cung cấp:
+For one completed run, deliver:
 
 - Source commit + build artifact fingerprint.
-- JMH command và bộ options thực tế.
-- JDK/VM version + JVM args/effective flags quan trọng.
-- CPU/OS/limits và điều kiện tải.
+- JMH command and actual options used.
+- JDK/VM version + JVM args/key effective flags.
+- CPU/OS/limits and load conditions.
 - Dataset generator, seed, parameters + hash.
-- Log và `results-reflection.json`.
+- Logs and `results-reflection.json`.
 
-Đưa hồ sơ cho người khác chạy lại trên cùng loại môi trường. Nếu kết quả khác, kiểm tra **các biến cấu hình và phân phối** trước khi kết luận một JDK hay một API chậm hơn.
+Hand the bundle to someone else to rerun on a matching environment. If results differ, audit **configuration and distribution variables** before concluding one JDK or API is slower.
 
-**Tiêu chí hoàn thành toàn bài:** bạn không chỉ tạo được score JMH cho `Method.invoke`, `MethodHandle.invokeExact` và direct call, mà còn có một hồ sơ kiểm tra được mô tả **ai đã đo, trên runtime/VM nào, bằng flag nào, trên phần cứng nào, với dữ liệu gì và bằng quy trình nào**. Đây là tiêu chuẩn làm việc có ích lâu dài trên JDK hiện đại; không lệ thuộc vào một kết luận tốc độ đã cũ.
+**Completion criteria:** you not only produce JMH scores for `Method.invoke`, `MethodHandle.invokeExact`, and direct calls, but also an auditable record detailing **who measured, on which runtime/VM, with which flags, on which hardware, with what data, and via what procedure**. This standard stays valuable on modern JDKs without depending on outdated speed claims.
 
-### Tài liệu tham khảo
+### References
 
-- [JMH — OpenJDK Code Tools](https://openjdk.org/projects/code-tools/jmh/): công cụ, annotation và mục tiêu đo Java microbenchmark.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi nền của core reflection từ Java 18 và tác động cần kiểm chứng bằng phép đo.
-- [Java SE RuntimeMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/RuntimeMXBean.html): `getInputArguments()` và metadata JVM.
-- [Java SE Runtime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html): `availableProcessors()` và thông tin runtime.
-- [Java launcher — Java SE](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-X`, `-XX` và các tùy chọn khởi động.
-- [Java SE Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): hợp đồng `Method.invoke`.
-- [Java SE MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact` và kiểu của call site.
-- [Java SE MessageDigest](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html): SHA-256 để kiểm chứng fingerprint dữ liệu hoặc artifact.
+- [JMH — OpenJDK Code Tools](https://openjdk.org/projects/code-tools/jmh/): tool, annotations, and goals of Java microbenchmarking.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): underlying core reflection change from Java 18 whose effects require empirical verification.
+- [Java SE RuntimeMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/RuntimeMXBean.html): `getInputArguments()` and JVM metadata.
+- [Java SE Runtime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html): `availableProcessors()` and runtime info.
+- [Java launcher — Java SE](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-X`, `-XX`, and startup options.
+- [Java SE Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `Method.invoke` contract.
+- [Java SE MethodHandle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): `invokeExact` and call-site typing.
+- [Java SE MessageDigest](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html): SHA-256 for verifying data or artifact fingerprints.

@@ -1,61 +1,61 @@
-# Kiểm thử giá trị bằng nhau, null theo comparator và quy tắc miền
+# Testing Equal Values, Comparator Null Handling, and Domain Rules
 
-Khi sắp xếp dữ liệu theo thời gian và định danh, một `Comparator` phải thể hiện rõ thứ tự nghiệp vụ: thời điểm nào đứng trước, timestamp thiếu được xếp ở đâu, hai sự kiện cùng thời điểm được phân biệt bằng khóa nào, và hai giá trị được xem là tương đương trong thứ tự có thực sự là cùng một thực thể hay không. Các quy tắc này cần được kiểm thử trực tiếp; chỉ kiểm tra rằng `list.sort(...)` không ném exception là chưa đủ.
+When sorting data by time and identifiers, a `Comparator` must express business ordering clearly: which point in time comes first, where missing timestamps go, which key distinguishes two events with the same timestamp, and whether two values considered equivalent in ordering actually represent the same entity. These rules must be tested directly; merely verifying that `list.sort(...)` does not throw an exception is insufficient.
 
-Trong Java, `compare(a, b) == 0` có nghĩa hai giá trị tương đương theo thứ tự do comparator định nghĩa. Điều đó không tự động có nghĩa `a.equals(b)` là `true`. Sự khác biệt này ảnh hưởng đến `TreeSet`, `TreeMap`, việc loại bỏ bản ghi trùng và cách xác định tie-breaker. `Comparator.nullsFirst`/`nullsLast` quy định vị trí của null; comparator cho khóa null và comparator cho chính object null là hai lớp xử lý riêng.
+In Java, `compare(a, b) == 0` means two values are equivalent under the ordering defined by the comparator. It does not automatically mean `a.equals(b)` is `true`. This distinction affects `TreeSet`, `TreeMap`, duplicate-record removal, and how tie-breakers are chosen. `Comparator.nullsFirst`/`nullsLast` governs where `null` sits; a comparator for a null key and a comparator for a null object itself are two separate layers of handling.
 
-Các API dùng trong bài (`Comparator`, `Comparable`, `Instant`, `UUID`, `BigDecimal`, `TreeSet`, JUnit Jupiter) đều là API ổn định đang được sử dụng. Không có preview hoặc incubator feature riêng cho các phép kiểm thử này trong Java 26. Trọng tâm là kiểm thử hợp đồng và quy tắc miền, không gắn nhãn các API lâu đời thành tính năng mới của Java 26. [Java 26 `Comparator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html) · [Java 26 `Instant`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html) · [Java 26 `UUID`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/UUID.html).
+The APIs used in this lesson (`Comparator`, `Comparable`, `Instant`, `UUID`, `BigDecimal`, `TreeSet`, JUnit Jupiter) are all established stable APIs. There are no dedicated preview or incubator features for these tests in Java 26. The focus is testing contracts and domain rules rather than mislabeling long-standing APIs as new Java 26 features. [Java 26 `Comparator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html) · [Java 26 `Instant`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html) · [Java 26 `UUID`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/UUID.html).
 
-## 1. `compare(a, b) == 0` thực sự có nghĩa gì?
+## 1. What Does `compare(a, b) == 0` Really Mean?
 
-`Comparator<T>` cung cấp thứ tự giữa hai giá trị bằng `compare(T a, T b)`. Kết quả là một số âm, số 0 hoặc số dương:
+`Comparator<T>` provides an ordering between two values via `compare(T a, T b)`. The result is negative, zero, or positive:
 
-- Số âm: `a` đứng trước `b`.
-- Số 0: `a` và `b` tương đương theo thứ tự của comparator.
-- Số dương: `a` đứng sau `b`.
+- Negative: `a` comes before `b`.
+- Zero: `a` and `b` are equivalent under the comparator's ordering.
+- Positive: `a` comes after `b`.
 
-Không yêu cầu kết quả phải chính xác là `-1`, `0` hoặc `1`. Hãy kiểm tra dấu bằng `Integer.signum(result)` hoặc các phép so sánh `< 0`, `== 0`, `> 0`.
+The result is not required to be strictly `-1`, `0`, or `1`. Check the sign using `Integer.signum(result)` or `< 0`, `== 0`, `> 0` comparisons.
 
 ```java
 Comparator<String> byLength = Comparator.comparingInt(String::length);
 
 int result = byLength.compare("cat", "dog");
-// result == 0 vì cả hai chuỗi có độ dài bằng nhau.
-// "cat".equals("dog") vẫn là false.
+// result == 0 because both strings have equal length.
+// "cat".equals("dog") is still false.
 ```
 
-Comparator trên chỉ sắp xếp theo độ dài. Hai chuỗi khác nhau nhưng có cùng độ dài tạo thành một lớp tương đương trong thứ tự này. Đây là hành vi hợp lệ nếu mục tiêu là nhóm theo độ dài; nó có thể không phù hợp nếu comparator được dùng làm khóa duy nhất trong `TreeSet`.
+The comparator above sorts only by length. Two different strings with the same length form an equivalence class in this ordering. This is valid behavior when grouping by length; it may be unsuitable if the comparator is used as a unique key in a `TreeSet`.
 
-### Phân biệt ba khái niệm
+### Distinguishing Three Concepts
 
-| Biểu thức | Câu hỏi được trả lời |
+| Expression | Question Answered |
 |---|---|
-| `a.equals(b)` | Hai object có bằng nhau theo định nghĩa equality của class không? |
-| `comparator.compare(a, b) == 0` | Hai object có cùng vị trí tương đương theo thứ tự đang xét không? |
-| `comparator.equals(otherComparator)` | Hai comparator object có tự định nghĩa rằng chúng áp dụng cùng một thứ tự không? |
+| `a.equals(b)` | Are the two objects equal according to the class's equality definition? |
+| `comparator.compare(a, b) == 0` | Do the two objects occupy the same equivalent position under the ordering in question? |
+| `comparator.equals(otherComparator)` | Do two comparator objects define themselves as applying the same ordering? |
 
-Không dùng `comparator.equals(otherComparator)` để so sánh hai giá trị dữ liệu. Đa số comparator được tạo bằng lambda hoặc factory không cung cấp phép so sánh comparator-object có ý nghĩa nghiệp vụ.
+Do not use `comparator.equals(otherComparator)` to compare two data values. Most comparators created via lambdas or factories do not provide business-meaningful comparator-object equality.
 
-## 2. Hợp đồng mà comparator phải tuân thủ
+## 2. The Contract a Comparator Must Obey
 
-Một comparator hợp lệ phải duy trì các quy tắc nhất quán sau:
+A valid comparator must maintain the following consistency rules:
 
-1. **Đối xứng về dấu:** nếu `compare(a, b)` dương thì `compare(b, a)` phải âm, và ngược lại. Nếu một phía bằng 0 thì phía kia cũng phải bằng 0.
-2. **Bắc cầu:** nếu `a` đứng trước `b` và `b` đứng trước `c`, thì `a` phải đứng trước `c`.
-3. **Nhất quán với phần tử tương đương:** nếu `compare(a, b) == 0`, thì `a` và `b` phải có cùng quan hệ so sánh với mọi `c`.
-4. **Tính xác định:** với cùng trạng thái đầu vào, comparator phải trả về quan hệ nhất quán. Không phụ thuộc vào thời gian hiện tại, số lần gọi, random hoặc mutable state thay đổi trong lúc sắp xếp.
+1. **Sign symmetry:** if `compare(a, b)` is positive then `compare(b, a)` must be negative, and vice versa. If one side is 0, the other must also be 0.
+2. **Transitivity:** if `a` precedes `b` and `b` precedes `c`, then `a` must precede `c`.
+3. **Consistency with equivalent elements:** if `compare(a, b) == 0`, then `a` and `b` must have the same comparison relationship with every `c`.
+4. **Determinism:** given the same input state, the comparator must return consistent relationships. Do not depend on current time, call counts, randomness, or mutable state changing during a sort.
 
-Comparator không bắt buộc phải nhất quán với `equals`, nhưng Javadoc khuyến nghị điều đó khi phù hợp với mô hình dữ liệu. Nếu không nhất quán, phải hiểu tác động khi dùng trong sorted collections.
+A comparator is not required to be consistent with `equals`, though the Javadoc recommends it when suited to the data model. If inconsistent, you must understand the impact when used in sorted collections.
 
-### Tránh phép trừ để so sánh số
+### Avoid Subtraction to Compare Numbers
 
-Không viết:
+Do not write:
 
 ```java
 Comparator<Integer> unsafe = (a, b) -> a - b;
 ```
 
-Phép trừ có thể overflow, ví dụ khi so sánh số nguyên rất lớn với số âm. Dùng factory hoặc phương thức compare:
+Subtraction can overflow, such as when comparing a very large positive integer with a negative integer. Use factories or `compare` methods:
 
 ```java
 Comparator<Integer> safe = Integer::compare;
@@ -64,23 +64,23 @@ record Sequenced(long sequence) {}
 Comparator<Sequenced> bySequence = Comparator.comparingLong(Sequenced::sequence);
 ```
 
-`Integer.compare`, `Long.compare` và các factory `comparingInt`/`comparingLong` biểu diễn đúng thứ tự mà không phụ thuộc phép trừ có thể tràn.
+`Integer.compare`, `Long.compare`, and the `comparingInt`/`comparingLong` factories express the exact order without relying on subtraction that can overflow.
 
-## 3. Null của object và null của khóa là hai trường hợp khác nhau
+## 3. Object Null and Key Null Are Two Different Cases
 
-`Comparator.nullsFirst(c)` và `Comparator.nullsLast(c)` tạo comparator xử lý trường hợp **đối tượng được so sánh** là null:
+`Comparator.nullsFirst(c)` and `Comparator.nullsLast(c)` create comparators that handle when the **compared object itself** is `null`:
 
 ```java
 Comparator<String> FIRST = Comparator.nullsFirst(Comparator.naturalOrder());
 Comparator<String> LAST  = Comparator.nullsLast(Comparator.naturalOrder());
 ```
 
-- Với `FIRST`, null đứng trước mọi chuỗi không null.
-- Với `LAST`, null đứng sau mọi chuỗi không null.
-- Hai giá trị null so với nhau cho kết quả 0.
-- Khi cả hai giá trị không null, comparator được truyền vào quyết định thứ tự.
+- With `FIRST`, `null` precedes every non-null string.
+- With `LAST`, `null` follows every non-null string.
+- Two `null` values compared against each other yield 0.
+- When both values are non-null, the passed-in comparator determines the order.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> names = new ArrayList<>(Arrays.asList("Linh", null, "An"));
@@ -88,9 +88,9 @@ names.sort(Comparator.nullsLast(Comparator.naturalOrder()));
 // [An, Linh, null]
 ```
 
-### Null của trường timestamp
+### Timestamp Field Nulls
 
-Giả sử event luôn tồn tại nhưng `occurredAt` có thể null vì dữ liệu thời gian chưa được đồng bộ. Khi đó, comparator cần xử lý khóa null:
+Suppose an event always exists, but `occurredAt` can be `null` because time data has not yet been synchronized. In that case, the comparator must handle a null key:
 
 ```java
 Comparator<Instant> INSTANT_NULLS_LAST =
@@ -100,40 +100,40 @@ Comparator<Event> BY_TIME =
         Comparator.comparing(Event::occurredAt, INSTANT_NULLS_LAST);
 ```
 
-Comparator này xử lý `occurredAt == null`, nhưng **không** xử lý `event == null`. Nếu chính phần tử event có thể null, cần bọc thêm comparator ở ngoài:
+This comparator handles `occurredAt == null`, yet does **not** handle `event == null`. If the event element itself can be `null`, wrap the outer comparator:
 
 ```java
 Comparator<Event> NULL_EVENT_FIRST =
         Comparator.nullsFirst(BY_TIME);
 ```
 
-Đây là hai lớp khác nhau:
+These are two separate layers:
 
-| Đầu vào | Comparator cần xử lý |
+| Input | Comparator Needed |
 |---|---|
-| `event == null` | Comparator bao ngoài `Comparator.nullsFirst(...)` hoặc `nullsLast(...)`. |
-| `event != null` nhưng `event.occurredAt() == null` | Comparator của khóa thời gian bên trong `Comparator.comparing(...)`. |
-| Event và timestamp đều khác null | Comparator của kiểu khóa, ví dụ `Comparator.naturalOrder()`. |
+| `event == null` | Outer comparator `Comparator.nullsFirst(...)` or `nullsLast(...)`. |
+| `event != null` but `event.occurredAt() == null` | Time-key comparator inside `Comparator.comparing(...)`. |
+| Both event and timestamp non-null | Key type's comparator, such as `Comparator.naturalOrder()`. |
 
-Nếu domain không cho phép event null, nên từ chối null tại ranh giới nhận dữ liệu thay vì lặng lẽ xếp nó vào đầu hoặc cuối. Null policy phải xuất phát từ ý nghĩa dữ liệu, không chỉ để làm comparator tránh exception.
+If the domain does not permit null events, reject `null` at the data ingestion boundary rather than silently sorting it to the start or end. Null policy should stem from data semantics, not merely from avoiding exceptions in a comparator.
 
-### Không dùng `nullsFirst(null)` một cách vô ý
+### Avoid Using `nullsFirst(null)` Unintentionally
 
-Javadoc có một trường hợp đặc biệt: nếu comparator truyền vào `null`, comparator trả về bởi `nullsFirst(null)` hoặc `nullsLast(null)` xem **mọi giá trị không null là tương đương với nhau**. Nó chỉ phân biệt null với non-null:
+The Javadoc notes a special case: if the passed-in comparator is `null`, the comparator returned by `nullsFirst(null)` or `nullsLast(null)` treats **all non-null values as equivalent to each other**. It only distinguishes `null` from non-null:
 
 ```java
 Comparator<String> nullOnly = Comparator.nullsFirst(null);
 
-nullOnly.compare(null, "A");   // số âm
-nullOnly.compare("A", null);   // số dương
-nullOnly.compare("A", "Z");   // 0: tất cả non-null được xem là bằng nhau
+nullOnly.compare(null, "A");   // negative number
+nullOnly.compare("A", null);   // positive number
+nullOnly.compare("A", "Z");   // 0: all non-nulls are considered equal
 ```
 
-Điều này hiếm khi là thứ tự mong muốn cho tên hoặc định danh. Nếu muốn sắp xếp non-null theo thứ tự tự nhiên, luôn truyền `Comparator.naturalOrder()` hoặc comparator nghiệp vụ rõ ràng.
+This is rarely the desired order for names or identifiers. If you want to sort non-nulls by natural order, always pass `Comparator.naturalOrder()` or an explicit business comparator.
 
-## 4. Thứ tự null khi đảo comparator
+## 4. Null Order When Reversing a Comparator
 
-`reversed()` đảo toàn bộ thứ tự, bao gồm vị trí của null. Vì thế, hai biểu thức dưới đây không tương đương:
+`reversed()` reverses the entire order, including the position of `null`. Therefore, the two expressions below are not equivalent:
 
 ```java
 Comparator<Instant> ascendingNullLast =
@@ -145,29 +145,29 @@ Comparator<Instant> descendingNullLast =
         Comparator.nullsLast(Comparator.reverseOrder());
 ```
 
-| Comparator | Thời gian khác null | Timestamp null |
+| Comparator | Non-null Times | Null Timestamp |
 |---|---|---|
-| `nullsLast(naturalOrder())` | Tăng dần | Cuối danh sách |
-| `nullsLast(naturalOrder()).reversed()` | Giảm dần | Đầu danh sách |
-| `nullsLast(reverseOrder())` | Giảm dần | Cuối danh sách |
+| `nullsLast(naturalOrder())` | Ascending | End of list |
+| `nullsLast(naturalOrder()).reversed()` | Descending | Start of list |
+| `nullsLast(reverseOrder())` | Descending | End of list |
 
-Nếu yêu cầu nghiệp vụ là “mới nhất trước, thời gian chưa biết vẫn ở cuối”, hãy dùng `nullsLast(reverseOrder())`. Đừng đảo comparator đã có null policy rồi mới giả định null vẫn ở cuối.
+If the business requirement is "newest first, unknown times still at the end," use `nullsLast(reverseOrder())`. Do not reverse a comparator that already has a null policy and assume `null` remains at the end.
 
-## 5. Thứ tự thời gian: dùng đúng kiểu cho đúng quy tắc
+## 5. Time Ordering: Using the Right Type for the Right Rule
 
-Thời gian có nhiều biểu diễn với ngữ nghĩa khác nhau:
+Time has multiple representations with different semantics:
 
-| Kiểu | Ý nghĩa | Dùng khi |
+| Type | Meaning | When to Use |
 |---|---|---|
-| `Instant` | Một thời điểm trên timeline UTC. | So sánh thứ tự xảy ra thực tế giữa các hệ thống/múi giờ. |
-| `OffsetDateTime` | Ngày giờ cùng UTC offset. | Cần giữ offset đã nhận, đồng thời có thể chuẩn hóa sang `Instant` để so thời điểm. |
-| `ZonedDateTime` | Ngày giờ theo vùng thời gian và quy tắc timezone. | Cần giữ zone như `Europe/Paris` hoặc `Asia/Ho_Chi_Minh`. |
-| `LocalDateTime` | Ngày giờ trên đồng hồ địa phương, không có offset/zone. | Lịch hẹn hoặc giờ nghiệp vụ mà zone được xác định ở ngữ cảnh khác. |
-| `LocalDate` | Ngày lịch, không có giờ và zone. | Ngày sinh, ngày hiệu lực, ngày kế toán. |
+| `Instant` | A point on the UTC timeline. | Comparing actual occurrence order across systems/time zones. |
+| `OffsetDateTime` | Date-time with a UTC offset. | Need to keep the received offset while normalizing to `Instant` for instant comparison. |
+| `ZonedDateTime` | Date-time under a region and time-zone rules. | Need to preserve a zone such as `Europe/Paris` or `Asia/Ho_Chi_Minh`. |
+| `LocalDateTime` | Date-time on a local clock, with no offset/zone. | Appointments or business hours where the zone is determined by another context. |
+| `LocalDate` | Calendar date, without time or zone. | Birthdates, effective dates, accounting dates. |
 
-Nếu cần sắp xếp sự kiện xảy ra thực tế trên cùng timeline, ưu tiên `Instant` hoặc chuẩn hóa `OffsetDateTime`/`ZonedDateTime` sang `Instant`. Hai `LocalDateTime` giống nhau ở hai vùng khác nhau không nhất thiết là cùng một thời điểm. Không tự gán timezone mặc định của máy để biến một local date-time thành instant nếu domain chưa xác định zone.
+When sorting events that actually occurred on the same timeline, prefer `Instant` or normalize `OffsetDateTime`/`ZonedDateTime` to `Instant`. Two identical `LocalDateTime` values in two different regions do not necessarily represent the same point in time. Do not silently attach the machine's default time zone to turn a local date-time into an instant if the domain has not specified a zone.
 
-### Kiểm thử hai offset biểu diễn cùng một instant
+### Testing Two Offsets Representing the Same Instant
 
 ```java
 Instant utc = Instant.parse("2026-11-27T10:00:00Z");
@@ -178,15 +178,15 @@ assertEquals(0, Comparator.comparing(OffsetDateTime::toInstant)
         .compare(OffsetDateTime.ofInstant(utc, ZoneOffset.UTC), hcm));
 ```
 
-Khi domain so sánh thời điểm thực, không so sánh chuỗi hiển thị hoặc local date-time chưa có zone. Khi domain so sánh giờ mở cửa “09:00 tại chi nhánh”, `LocalTime` hoặc `LocalDateTime` có thể đúng hơn; cần dùng zone của chi nhánh khi chuyển sang timeline.
+When the domain compares actual points in time, do not compare display strings or zoneless local date-times. When the domain compares opening hours like "09:00 at the branch," `LocalTime` or `LocalDateTime` may be more appropriate; use the branch's zone when converting to the timeline.
 
-### Độ chính xác thời gian và nguồn dữ liệu
+### Time Precision and Data Sources
 
-`Instant` có độ phân giải nano giây, nhưng database, message broker hoặc hệ thống nguồn có thể chỉ lưu microsecond hoặc millisecond. Nếu domain coi hai timestamp đã được làm tròn về cùng độ chính xác là cùng thời điểm, hãy chuẩn hóa ở biên dữ liệu trước khi so sánh. Đừng âm thầm truncate trong comparator nếu những nơi khác vẫn dùng timestamp đầy đủ; khi đó equality, thứ tự và truy vấn database có thể không thống nhất.
+`Instant` has nanosecond resolution, but databases, message brokers, or source systems might only store microseconds or milliseconds. If the domain treats two timestamps rounded to the same precision as the same point in time, normalize at the data boundary before comparing. Do not silently truncate inside the comparator while other places still use full timestamps; otherwise equality, ordering, and database queries can become inconsistent.
 
-## 6. Định danh là tie-breaker, không tự động là thời gian
+## 6. Identifiers Are Tie-Breakers, Not Automatically Time
 
-Khi nhiều sự kiện có cùng timestamp, thêm một định danh ổn định làm tie-breaker giúp kết quả sắp xếp xác định:
+When multiple events share the same timestamp, adding a stable identifier as a tie-breaker makes sort results deterministic:
 
 ```java
 Comparator<Event> BY_TIME_THEN_ID =
@@ -195,15 +195,15 @@ Comparator<Event> BY_TIME_THEN_ID =
                   .thenComparing(Event::id);
 ```
 
-`UUID` có thể dùng làm khóa tie-breaker nếu domain cần thứ tự xác định. Tuy nhiên, thứ tự tự nhiên của UUID là thứ tự so sánh giá trị UUID, không phải cam kết về thời điểm tạo. Nếu nghiệp vụ cần thứ tự phát sinh, hãy dùng sequence/time field được định nghĩa rõ ràng thay vì suy ra chronology từ UUID.
+`UUID` can serve as a tie-breaker key when the domain needs deterministic ordering. However, `UUID`'s natural order compares UUID values, not a guarantee of creation time. If business rules require creation order, use an explicitly defined sequence/time field rather than inferring chronology from a UUID.
 
-Định danh dạng chuỗi cũng cần quy tắc rõ:
+String identifiers also require explicit rules:
 
-- Nếu ID phân biệt hoa/thường, dùng thứ tự phân biệt hoa/thường và kiểm thử `ABC` khác `abc`.
-- Nếu ID không phân biệt hoa/thường theo domain, dùng comparator/canonicalization đúng quy tắc đó; đừng tự gọi `toLowerCase()` theo locale mặc định của máy.
-- Nếu database dùng collation riêng, kiểm tra thứ tự Java có cần khớp collation database hay không. Thứ tự Java và thứ tự SQL có thể khác nhau.
+- If IDs are case-sensitive, use case-sensitive ordering and test that `ABC` differs from `abc`.
+- If IDs are case-insensitive per the domain, use a comparator/canonicalization matching that rule; do not call `toLowerCase()` using the machine's default locale.
+- If the database uses a specific collation, verify whether Java ordering needs to match the database collation. Java order and SQL order can differ.
 
-### Ví dụ domain event
+### Domain Event Example
 
 ```java
 import java.time.Instant;
@@ -214,17 +214,17 @@ record Event(UUID id, Instant occurredAt, String description) {
     Event {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(description, "description");
-        // occurredAt có thể null: domain định nghĩa là chưa rõ thời điểm.
+        // occurredAt may be null: domain defines this as unknown time.
     }
 }
 ```
 
-Quy tắc của ví dụ:
+Rules for this example:
 
-1. Sự kiện có thời điểm xác định đứng trước sự kiện chưa rõ thời điểm.
-2. Thời điểm tăng dần.
-3. Nếu thời điểm bằng nhau, UUID quyết định thứ tự ổn định.
-4. ID bắt buộc khác null; description không tham gia thứ tự.
+1. Events with known times precede events with unknown times.
+2. Time is ascending.
+3. If times are equal, `UUID` determines a stable order.
+4. `id` is required non-null; `description` does not participate in ordering.
 
 ```java
 static final Comparator<Instant> TIME_NULLS_LAST =
@@ -235,16 +235,16 @@ static final Comparator<Event> EVENT_ORDER =
                   .thenComparing(Event::id);
 ```
 
-Nếu hai event có cùng timestamp và cùng ID nhưng description khác nhau, `EVENT_ORDER.compare(a, b)` trả về 0 trong khi record `equals` trả về false. Đây là lựa chọn có chủ ý nếu ID là identity nghiệp vụ và description chỉ là thuộc tính không tham gia thứ tự. Nếu hai record đó cần được giữ riêng trong `TreeSet`, phải mở rộng comparator bằng một tie-breaker nữa hoặc dùng collection phù hợp với equality mong muốn.
+If two events share the same timestamp and ID yet differ in `description`, `EVENT_ORDER.compare(a, b)` returns 0 while record `equals` returns `false`. This is an intentional choice when ID represents business identity and `description` is merely a non-ordering attribute. If both records must be preserved separately in a `TreeSet`, extend the comparator with another tie-breaker or use a collection matching the desired equality.
 
-## 7. Kiểm thử giá trị bằng nhau và consistency với equals
+## 7. Testing Equal Values and Consistency with equals
 
-Có hai kiểu comparator test thường cần:
+Two types of comparator tests are typically needed:
 
-- **Test quy tắc thứ tự:** xác nhận giá trị nào đứng trước/sau, null ở đâu và tie-breaker hoạt động.
-- **Test consistency với equals:** xác nhận `compare(a, b) == 0` có tương ứng với `a.equals(b)` hay không, nếu domain/collection yêu cầu điều đó.
+- **Ordering rule tests:** verify which value comes before/after, where `null` goes, and that tie-breakers work.
+- **Consistency-with-equals tests:** verify whether `compare(a, b) == 0` corresponds to `a.equals(b)`, if the domain/collection requires it.
 
-Ví dụ JUnit Jupiter:
+JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -288,7 +288,7 @@ class EventOrderTest {
         Event b = new Event(id(1), time, "new description");
 
         assertEquals(0, ORDER.compare(a, b));
-        assertNotEquals(a, b); // Record equality còn xét description.
+        assertNotEquals(a, b); // Record equality also checks description.
     }
 
     @Test
@@ -307,11 +307,11 @@ class EventOrderTest {
 }
 ```
 
-Test `sameTimeAndIdAreEquivalentInOrdering` không phải lỗi nếu domain quy định ID là identity và description không tham gia thứ tự. Nhưng nếu collection được dùng để lưu mọi phiên bản description, comparator hiện tại có thể làm mất phần tử trong `TreeSet`. Điều cần kiểm thử là quyết định nghiệp vụ đã được thể hiện đúng, không phải ép mọi comparator phải nhất quán với record equality.
+The `sameTimeAndIdAreEquivalentInOrdering` test is not a bug if the domain defines `id` as identity and `description` as non-ordering. However, if a collection is meant to store every version of `description`, the current comparator could drop elements in a `TreeSet`. What needs testing is that the business decision is expressed accurately, not forcing every comparator to be consistent with record equality.
 
-## 8. Kiểm thử hợp đồng comparator bằng các cặp và bộ ba
+## 8. Testing the Comparator Contract Using Pairs and Triples
 
-Một vài ví dụ đầu vào không đủ phát hiện comparator vi phạm bắc cầu hoặc consistency. Với tập dữ liệu kiểm thử hữu hạn, có thể duyệt mọi cặp và bộ ba để kiểm tra hợp đồng:
+A handful of sample inputs is not enough to catch comparators violating transitivity or consistency. For a finite test dataset, you can iterate over all pairs and triples to verify the contract:
 
 ```java
 static <T> void assertComparatorContract(
@@ -320,25 +320,25 @@ static <T> void assertComparatorContract(
 
     for (T a : values) {
         assertEquals(0, Integer.signum(comparator.compare(a, a)),
-                "compare(x, x) phải bằng 0");
+                "compare(x, x) must equal 0");
 
         for (T b : values) {
             int ab = Integer.signum(comparator.compare(a, b));
             int ba = Integer.signum(comparator.compare(b, a));
 
-            assertEquals(-ab, ba, "Tính đối xứng về dấu bị vi phạm");
+            assertEquals(-ab, ba, "Sign symmetry violated");
 
             for (T c : values) {
                 int bc = Integer.signum(comparator.compare(b, c));
                 int ac = Integer.signum(comparator.compare(a, c));
 
                 if (ab > 0 && bc > 0) {
-                    assertTrue(ac > 0, "Tính bắc cầu bị vi phạm");
+                    assertTrue(ac > 0, "Transitivity violated");
                 }
 
                 if (ab == 0) {
                     assertEquals(bc, ac,
-                            "Các giá trị tương đương phải so sánh giống nhau với phần tử thứ ba");
+                            "Equivalent values must compare identically to a third element");
                 }
             }
         }
@@ -346,24 +346,24 @@ static <T> void assertComparatorContract(
 }
 ```
 
-Hàm kiểm tra có độ phức tạp `O(n^3)`, phù hợp với bộ dữ liệu kiểm thử nhỏ, không dùng trong production. Có thể tạo tập dữ liệu gồm timestamp tăng/giảm, timestamp trùng, null, ID đầu/cuối và các giá trị biên. Nếu comparator phụ thuộc vào mutable state hoặc môi trường, hãy cố định các yếu tố đó trong test để kết quả có thể lặp lại.
+This verification helper has `O(n^3)` complexity, suitable for small test datasets and not for production use. You can build a dataset containing ascending/descending timestamps, duplicate timestamps, `null`, start/end IDs, and boundary values. If the comparator relies on mutable state or environment settings, pin those factors in the test for repeatability.
 
-### Bộ dữ liệu cần có
+### Essential Dataset Cases
 
-- Hai phần tử hoàn toàn giống nhau.
-- Hai phần tử có cùng sort key nhưng khác thuộc tính không tham gia comparator.
-- Hai phần tử cùng timestamp nhưng ID khác nhau.
-- Timestamp null và timestamp khác null.
-- Hai timestamp biểu diễn cùng instant qua offset khác nhau.
-- Giá trị thời gian ở hai đầu miền ứng dụng.
-- ID null nếu domain cho phép; nếu không, test constructor từ chối null.
-- Giá trị số lớn/nhỏ để phát hiện comparator dùng phép trừ bị overflow.
+- Two completely identical elements.
+- Two elements with the same sort key but differing in non-comparator attributes.
+- Two elements with the same timestamp but different IDs.
+- Null timestamp and non-null timestamp.
+- Two timestamps representing the same instant via different offsets.
+- Time values at both ends of the application's range.
+- Null ID if permitted by the domain; otherwise, test that the constructor rejects `null`.
+- Large/small numeric values to catch comparators using overflowing subtraction.
 
-Không chỉ test thứ tự tăng dần. Hãy test `reversed()` hoặc comparator giảm dần riêng nếu ứng dụng thực sự cung cấp chức năng đó, nhất là khi null phải giữ ở đầu/cuối theo một chính sách cố định.
+Do not test only ascending order. Test `reversed()` or descending comparators separately if the application actually provides that behavior, especially when `null` must remain at the start or end under a fixed policy.
 
-## 9. Tác động của compare bằng 0 trong TreeSet và TreeMap
+## 9. Impact of compare Returning 0 in TreeSet and TreeMap
 
-Sorted collections dùng comparator để xác định hai key có cùng vị trí trong thứ tự. Nếu `compare(a, b) == 0`, `TreeSet` coi phần tử mới đã có trong set; `TreeMap` coi key mới là key tương đương với key hiện có và cập nhật mapping của key đó. Javadoc của `TreeSet` và `TreeMap` khuyến nghị thứ tự phải consistent with `equals` nếu muốn các collection này tuân thủ đầy đủ hợp đồng `Set`/`Map`; khi comparator không nhất quán với `equals`, hành vi theo thứ tự vẫn được định nghĩa nhưng có thể khác kỳ vọng của code sử dụng collection theo hợp đồng tổng quát.
+Sorted collections use the comparator to decide whether two keys occupy the same position in the order. If `compare(a, b) == 0`, `TreeSet` considers the new element already present in the set; `TreeMap` treats the new key as equivalent to the existing key and updates that key's mapping. The `TreeSet` and `TreeMap` Javadocs recommend that ordering be consistent with `equals` if these collections are to obey the full `Set`/`Map` contract; when a comparator is inconsistent with `equals`, ordering behavior remains well-defined yet may differ from the expectations of code relying on the general collection contract.
 
 ```java
 Comparator<String> byLength = Comparator.comparingInt(String::length);
@@ -372,11 +372,11 @@ Set<String> values = new TreeSet<>(byLength);
 values.add("cat");
 boolean added = values.add("dog");
 
-// added == false: cùng độ dài nên comparator trả 0.
-// TreeSet chỉ giữ một phần tử trong lớp tương đương này.
+// added == false: same length so the comparator returns 0.
+// TreeSet retains only one element from this equivalence class.
 ```
 
-Nếu mục tiêu là giữ mọi chuỗi khác nhau, dùng `HashSet` theo `equals` hoặc comparator có thêm tie-breaker:
+If the goal is to keep every distinct string, use a `HashSet` based on `equals` or a comparator with an added tie-breaker:
 
 ```java
 Comparator<String> byLengthThenText =
@@ -384,28 +384,28 @@ Comparator<String> byLengthThenText =
                   .thenComparing(Comparator.naturalOrder());
 ```
 
-Với `Event`, nếu `TreeSet` cần giữ hai event cùng timestamp và ID nhưng khác description, phải thêm description vào comparator hoặc xác định lại identity. Nếu ID là khóa duy nhất và hai event cùng ID phải được xem là cùng entity, việc `TreeSet` chỉ giữ một phần tử có thể đúng; cần test rằng dữ liệu trùng ID được xử lý theo quy tắc đó.
+For `Event`, if a `TreeSet` must keep two events sharing the same timestamp and ID but differing in `description`, add `description` to the comparator or redefine identity. If `id` is the unique key and two events with the same ID must be considered the same entity, having `TreeSet` retain only one element may be right; test that duplicate-ID data is handled per that rule.
 
-Đừng dùng `TreeSet` như một cách deduplicate tùy tiện nếu comparator chỉ sắp xếp theo một vài thuộc tính. Comparator không tự biết toàn bộ equality nghiệp vụ.
+Do not use `TreeSet` as an ad-hoc deduplication mechanism when the comparator sorts by only a few attributes. A comparator does not automatically know full business equality.
 
-## 10. Quy tắc miền cho định danh và số có biểu diễn khác nhau
+## 10. Domain Rules for Identifiers and Numbers with Multiple Representations
 
-Comparator cần phản ánh semantics của domain, không chỉ kiểu Java.
+A comparator should reflect domain semantics, not just Java types.
 
-### Định danh phân biệt hoa/thường
+### Case-Sensitive Identifiers
 
 ```java
 Comparator<String> caseSensitiveId = Comparator.naturalOrder();
 Comparator<String> caseInsensitiveId = String.CASE_INSENSITIVE_ORDER;
 ```
 
-Hai comparator này tạo kết quả khác nhau với `"UserA"` và `"usera"`. Nếu hệ thống định danh phân biệt hoa/thường, dùng comparator không phân biệt hoa/thường sẽ gộp hai ID thành một lớp tương đương. Nếu hệ thống không phân biệt, hãy canonicalize theo quy tắc đã thống nhất ở biên nhập liệu và dùng cùng quy tắc ở database, cache và application.
+These two comparators yield different results for `"UserA"` and `"usera"`. If the identifier system is case-sensitive, using a case-insensitive comparator merges two distinct IDs into one equivalence class. If the system is case-insensitive, canonicalize using an agreed rule at the input boundary and apply the same rule across the database, cache, and application.
 
-Không dùng `String.toLowerCase()` không tham số để chuẩn hóa identifier: kết quả phụ thuộc default locale của JVM. Nếu domain thực sự yêu cầu chuyển chữ theo quy tắc locale-independent, dùng `toLowerCase(Locale.ROOT)` như một bước canonicalization được định nghĩa rõ; với collation ngôn ngữ tự nhiên, cân nhắc `Collator` và cấu hình locale cụ thể.
+Do not call zero-argument `String.toLowerCase()` to normalize identifiers: its result depends on the JVM's default locale. If the domain genuinely requires locale-independent case folding, use `toLowerCase(Locale.ROOT)` as an explicitly defined canonicalization step; for natural-language collation, consider `Collator` with an explicit locale configuration.
 
-### `BigDecimal`: giá trị số và biểu diễn scale
+### `BigDecimal`: Numeric Value vs. Scale Representation
 
-`BigDecimal.compareTo` so sánh giá trị số, còn `BigDecimal.equals` xét cả giá trị lẫn scale:
+`BigDecimal.compareTo` compares numeric values, whereas `BigDecimal.equals` considers both value and scale:
 
 ```java
 BigDecimal onePointZero = new BigDecimal("1.0");
@@ -415,11 +415,11 @@ assertEquals(0, onePointZero.compareTo(onePointZeroZero));
 assertNotEquals(onePointZero, onePointZeroZero);
 ```
 
-Nếu domain tiền tệ coi `1.0` và `1.00` là cùng giá trị, comparator theo `BigDecimal.compareTo` phù hợp với numeric equality. Nhưng `TreeSet<BigDecimal>` sẽ chỉ giữ một trong hai biểu diễn. Nếu scale có ý nghĩa nghiệp vụ hoặc cần giữ nguyên số chữ số thập phân nhập vào, không dùng comparator numeric làm identity duy nhất.
+If a monetary domain treats `1.0` and `1.00` as the same value, a comparator using `BigDecimal.compareTo` matches numeric equality. However, `TreeSet<BigDecimal>` will keep only one of the two representations. If scale carries business meaning or entered decimal places must be preserved, do not use numeric comparison as unique identity.
 
-## 11. Kiểm thử comparator trong luồng sắp xếp thực tế
+## 11. Testing the Comparator in a Real Sorting Flow
 
-Sau khi kiểm tra hợp đồng, kiểm thử đầu ra của thao tác mà ứng dụng sử dụng:
+After verifying the contract, test the output of the operation the application actually uses:
 
 ```java
 List<Event> events = new ArrayList<>(List.of(
@@ -435,43 +435,43 @@ assertEquals(List.of(id(1), id(2), id(3), id(4)),
         events.stream().map(Event::id).toList());
 ```
 
-Test này xác nhận thời gian tăng dần, tie-breaker ID cho timestamp trùng và null timestamp nằm cuối. Nó không thay thế test hợp đồng cặp/bộ ba; hai lớp test tìm các loại lỗi khác nhau.
+This test confirms ascending time, the ID tie-breaker for equal timestamps, and placement of null timestamps at the end. It does not replace pair/triple contract tests; the two layers of testing catch different kinds of bugs.
 
-Nếu chỉ cần sắp xếp một list và giữ các phần tử tương đương, `List.sort` có tính ổn định: các phần tử compare bằng 0 giữ thứ tự tương đối ban đầu. Tuy nhiên, nếu đầu vào là collection không có encounter order xác định, stable sort không tạo ra thứ tự xác định cho các phần tử hòa. Muốn kết quả tái lập giữa các lần chạy, thêm tie-breaker đầy đủ.
+When simply sorting a list and preserving equivalent elements, `List.sort` is stable: elements comparing as 0 keep their original relative order. However, if the input comes from a collection lacking a deterministic encounter order, a stable sort does not produce deterministic ordering for tied elements. For reproducible results across runs, add a complete tie-breaker.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ `compare(a,b)==0` luôn tương đương `a.equals(b)` | `TreeSet` có thể bỏ phần tử mà ứng dụng muốn giữ. | Xác định equality domain và thêm tie-breaker nếu cần. |
-| Dùng `Comparator.naturalOrder()` cho khóa có thể null | Có thể ném `NullPointerException`. | Chọn `nullsFirst`/`nullsLast` hoặc từ chối null tại biên. |
-| Chỉ bọc comparator của timestamp nhưng không bọc event null | Method reference vẫn lỗi khi chính event là null. | Phân biệt null phần tử và null sort key. |
-| Dùng `nullsFirst(null)` để sắp xếp chuỗi | Mọi giá trị non-null được xem là tương đương. | Truyền comparator thực sự, ví dụ `naturalOrder()`. |
-| Đảo `nullsLast(naturalOrder())` rồi kỳ vọng null vẫn cuối | `reversed()` đưa null lên đầu. | Dùng `nullsLast(reverseOrder())` cho giảm dần nhưng null vẫn cuối. |
-| Dùng `LocalDateTime` để so thời điểm giữa nhiều timezone | Hai giá trị local không xác định được thứ tự thực tế. | Dùng `Instant` hoặc chuyển offset/zoned date-time sang `Instant`. |
-| Dùng UUID làm thứ tự thời gian | Thứ tự UUID không phải cam kết chronology. | Dùng timestamp/sequence theo domain; UUID chỉ làm tie-breaker ổn định. |
-| So sánh số bằng phép trừ | Overflow làm sai thứ tự. | Dùng `Integer.compare`, `Long.compare`, `comparingInt` hoặc `comparingLong`. |
-| Comparator đọc clock hoặc mutable state | Kết quả thay đổi giữa các lần so sánh; sort có thể lỗi hoặc không xác định. | Chụp giá trị sort key bất biến trước khi sort. |
-| Dùng `TreeSet` để deduplicate theo comparator chỉ sắp xếp một trường | Các phần tử khác nhau bị gộp. | Dùng collection theo equality hoặc mở rộng comparator. |
+| Assuming `compare(a,b)==0` always equals `a.equals(b)` | `TreeSet` may drop elements the application intended to keep. | Define domain equality and add a tie-breaker if needed. |
+| Using `Comparator.naturalOrder()` on a nullable key | Can throw `NullPointerException`. | Choose `nullsFirst`/`nullsLast` or reject `null` at the boundary. |
+| Wrapping the timestamp comparator for null without wrapping null events | Method reference still fails when the event itself is `null`. | Distinguish null elements from null sort keys. |
+| Using `nullsFirst(null)` to sort strings | All non-null values are treated as equivalent. | Pass a real comparator, such as `naturalOrder()`. |
+| Reversing `nullsLast(naturalOrder())` expecting `null` to stay last | `reversed()` moves `null` to the start. | Use `nullsLast(reverseOrder())` for descending order with `null` still last. |
+| Using `LocalDateTime` to compare points in time across time zones | Two local values do not determine actual order. | Use `Instant` or convert offset/zoned date-times to `Instant`. |
+| Using UUID as chronological order | UUID order is not a chronological guarantee. | Use domain timestamps/sequences; UUID only as a stable tie-breaker. |
+| Comparing numbers via subtraction | Overflow corrupts ordering. | Use `Integer.compare`, `Long.compare`, `comparingInt`, or `comparingLong`. |
+| Comparator reads a clock or mutable state | Results change across comparisons; sorts can fail or become nondeterministic. | Snapshot immutable sort keys before sorting. |
+| Using `TreeSet` to deduplicate with a comparator sorting on a single field | Distinct elements get merged. | Use an equality-based collection or extend the comparator. |
 
-## 13. Checklist kiểm thử theo quy tắc miền
+## 13. Domain-Rule Testing Checklist
 
-- [ ] Đã xác định equality của domain và ý nghĩa của `compare(a, b) == 0`.
-- [ ] Đã quyết định comparator có cần consistent with `equals` hay không.
-- [ ] Đã quy định null ở đầu, cuối hoặc bị từ chối; đã phân biệt null object và null key.
-- [ ] Đã kiểm thử `nullsFirst(null)` không bị dùng nhầm.
-- [ ] Đã kiểm thử comparator giảm dần và vị trí null sau khi đảo thứ tự.
-- [ ] Đã chọn `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDateTime` hoặc `LocalDate` đúng semantics.
-- [ ] Đã xác định độ chính xác timestamp mà domain/database yêu cầu.
-- [ ] Đã chọn tie-breaker ổn định cho các bản ghi có cùng thời điểm.
-- [ ] Đã không giả định UUID biểu diễn thời gian tạo.
-- [ ] Đã kiểm thử quy tắc hoa/thường và collation của identifier.
-- [ ] Đã kiểm tra các cặp/bộ ba để phát hiện vi phạm hợp đồng comparator.
-- [ ] Đã kiểm tra tác động compare bằng 0 trong `TreeSet`/`TreeMap` nếu dùng sorted collections.
-- [ ] Đã dùng phép so sánh số an toàn, không trừ hai số có thể overflow.
-- [ ] Comparator không phụ thuộc clock, random hoặc mutable state thay đổi khi sắp xếp.
+- [ ] Defined domain equality and the meaning of `compare(a, b) == 0`.
+- [ ] Decided whether the comparator must be consistent with `equals`.
+- [ ] Specified whether `null` goes first, last, or is rejected; distinguished null objects from null keys.
+- [ ] Verified `nullsFirst(null)` is not used accidentally.
+- [ ] Tested descending comparators and `null` placement after reversal.
+- [ ] Selected `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDateTime`, or `LocalDate` matching the semantics.
+- [ ] Identified the timestamp precision required by the domain/database.
+- [ ] Selected a stable tie-breaker for records sharing the same timestamp.
+- [ ] Avoided assuming UUIDs represent creation time.
+- [ ] Tested identifier case rules and collation.
+- [ ] Checked pairs/triples to detect comparator contract violations.
+- [ ] Verified the effect of `compare == 0` in `TreeSet`/`TreeMap` if using sorted collections.
+- [ ] Used overflow-safe numeric comparisons rather than subtracting two numbers that could overflow.
+- [ ] Verified the comparator does not depend on clocks, randomness, or mutable state changing during sorting.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26 — `Comparator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
 - [Java SE 26 — `Comparable`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Comparable.html)
@@ -483,4 +483,4 @@ Nếu chỉ cần sắp xếp một list và giữ các phần tử tương đư
 - [Java SE 26 — `BigDecimal`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html)
 - [JUnit 5 User Guide — Assertions](https://junit.org/junit5/docs/current/user-guide/)
 
-*Cập nhật nội dung: 27-11-2026. Các ví dụ dùng API Java ổn định. Null policy, equality và tie-breaker phải được chọn theo quy tắc dữ liệu của ứng dụng; không có một thứ tự đúng cho mọi miền nghiệp vụ.*
+*Content updated: 2026-11-27. Examples use stable Java APIs. Null policy, equality, and tie-breakers must be chosen according to the application's data rules; no single ordering fits every business domain.*

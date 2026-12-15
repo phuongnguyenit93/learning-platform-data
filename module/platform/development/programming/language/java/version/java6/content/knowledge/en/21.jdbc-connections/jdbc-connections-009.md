@@ -1,36 +1,36 @@
-# DatabaseMetaData và phát hiện khả năng hỗ trợ
+# DatabaseMetaData and Feature Support Discovery
 
-## 1. DatabaseMetaData dùng để làm gì?
+## 1. What Is DatabaseMetaData Used For?
 
-Một ứng dụng Java có thể kết nối nhiều hệ quản trị cơ sở dữ liệu (DBMS): PostgreSQL, MySQL, Oracle Database, SQL Server hoặc một DBMS khác. Các hệ thống này cùng dùng JDBC nhưng **không có cùng mọi tính năng, kiểu dữ liệu, giới hạn, quy tắc đặt tên, metadata schema và hành vi câu lệnh**. Một driver JDBC còn có thể bổ sung, mô phỏng hoặc giới hạn một khả năng của DBMS.
+A Java application may connect to multiple database management systems (DBMS): PostgreSQL, MySQL, Oracle Database, SQL Server, or another DBMS. These systems share JDBC yet **do not share identical features, data types, limits, naming rules, schema metadata, and statement behaviors**. A JDBC driver may also supplement, emulate, or restrict a DBMS capability.
 
-`java.sql.DatabaseMetaData` là **hợp đồng chuẩn** để ứng dụng hỏi driver/DBMS về:
+`java.sql.DatabaseMetaData` is the **standard contract** for an application to ask the driver/DBMS about:
 
-- Tên và phiên bản sản phẩm database; tên, phiên bản và mức JDBC driver báo cáo.
-- Khả năng có transactions, savepoints, batch updates, generated keys, stored procedures, result-set types/concurrency, isolation levels...
-- Cách dùng catalog, schema, identifier quoting, wildcard escaping và giới hạn tên/kiểu.
-- Những đối tượng đã tồn tại: catalogs, schemas, tables, views, columns, primary keys, foreign keys, indexes, data types...
-- Những khác biệt có thể ảnh hưởng công cụ quản trị schema, import/export, code generator và query builder chạy trên nhiều DBMS.
+- Database product name and version; driver name, version, and reported JDBC level.
+- Support for transactions, savepoints, batch updates, generated keys, stored procedures, result-set types/concurrency, isolation levels, etc.
+- How to use catalogs, schemas, identifier quoting, wildcard escaping, and name/type limits.
+- Existing objects: catalogs, schemas, tables, views, columns, primary keys, foreign keys, indexes, data types, etc.
+- Differences that affect schema admin tools, import/export utilities, code generators, and query builders running across multiple DBMSs.
 
-**Cần nhớ:** đối tượng `DatabaseMetaData` mô tả khả năng của **cặp driver + DBMS mà `Connection` hiện tại đang sử dụng**, không phải chân lý chung của tất cả driver cùng hãng hay mọi kết nối trong cụm database. Oracle Java SE 26 mô tả API theo chính cách hiểu này.
+**Remember:** a `DatabaseMetaData` object describes the capabilities of **the driver + DBMS pair currently used by this `Connection`**, not a universal truth across all drivers from the same vendor or every connection in a database cluster. Oracle Java SE 26 describes the API in this exact sense.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Lấy `DatabaseMetaData` từ một `Connection` đang mở và đọc đúng thông tin phiên bản.
-2. Chọn nhánh xử lý dựa trên `supportsTransactions`, `supportsBatchUpdates`, `supportsSavepoints`, `supportsResultSetType` và `supportsResultSetConcurrency`.
-3. Đọc bảng/cột/khóa từ những `ResultSet` metadata; xử lý `null`, pattern, `getSearchStringEscape` và tài nguyên cần đóng.
-4. Hiểu **metadata là khả năng được báo cáo**, không bảo đảm mọi SQL statement hoặc mọi tính năng luôn chạy thành công.
-5. Chạy demo Java 17+ **không cần database ngoài** để kiểm thử logic phát hiện khả năng; sau đó dùng một inspector thật với `DataSource` khi đã cấu hình driver và database.
+1. Obtain `DatabaseMetaData` from an open `Connection` and read version info properly.
+2. Branch logic based on `supportsTransactions`, `supportsBatchUpdates`, `supportsSavepoints`, `supportsResultSetType`, and `supportsResultSetConcurrency`.
+3. Read tables/columns/keys from metadata `ResultSet`s; handle `null`, patterns, `getSearchStringEscape`, and resource closing.
+4. Understand that **metadata reflects reported capabilities**, not a guarantee that every SQL statement or feature will always succeed.
+5. Run a Java 17+ demo **without an external database** to test capability-detection logic; then use a real inspector with `DataSource` once a driver and database are configured.
 
-### Vị trí của API trong lịch sử JDBC
+### Position of the API in JDBC History
 
-`DatabaseMetaData` đã có từ **JDBC 1.1**, tức **trước Java 6/JDBC 4.0**. Các phương thức về generated keys, savepoints, JDBC version và holdability đã được bổ sung trong các phiên bản JDBC khác nhau; JDBC 4.1 (Java 7) còn thêm `getPseudoColumns` và `generatedKeyAlwaysReturned`. Vì vậy **không nói rằng DatabaseMetaData được tạo mới trong JDBC 4.0**.
+`DatabaseMetaData` has existed since **JDBC 1.1**, i.e., **before Java 6/JDBC 4.0**. Methods for generated keys, savepoints, JDBC versions, and holdability were added across various JDBC releases; JDBC 4.1 (Java 7) also added `getPseudoColumns` and `generatedKeyAlwaysReturned`. Therefore **never claim `DatabaseMetaData` was newly created in JDBC 4.0**.
 
-Bài này thuộc mạch Java 6/JDBC nhưng chỉ hướng dẫn **hợp đồng vẫn còn được hỗ trợ trong JDK hiện đại**. Ví dụ dùng Java 17+ và try-with-resources (JDBC 4.1/Java 7 trở lên). Không sử dụng `Class.forName` như bước mặc định cho mọi driver, không hard-code hành vi của một hãng thành quy tắc chung.
+This lesson belongs to the Java 6/JDBC track yet teaches only **contracts still supported in modern JDKs**. Examples use Java 17+ and try-with-resources (JDBC 4.1/Java 7+). Do not use `Class.forName` as a mandatory default step for every driver, and do not hardcode one vendor's behavior as a universal rule.
 
-## 2. Lấy metadata từ Connection
+## 2. Obtaining Metadata from a Connection
 
-Cách chuẩn:
+Standard approach:
 
 ~~~java
 import java.sql.Connection;
@@ -38,7 +38,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 
-// Đoạn trích trong một phương thức nhận DataSource source:
+// Snippet inside a method receiving DataSource source:
 try (Connection connection = source.getConnection()) {
     DatabaseMetaData meta = connection.getMetaData();
     System.out.println(meta.getDatabaseProductName());
@@ -46,19 +46,19 @@ try (Connection connection = source.getConnection()) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình có `main` độc lập; cần một `DataSource` được cấu hình đúng với driver/DBMS thực.
+This is an **illustrative snippet**, not a standalone program with `main`; it requires a properly configured `DataSource` backed by a real driver/DBMS.
 
-Luồng thường gặp:
+Typical flow:
 
 ~~~text
 DataSource / DriverManager
         |
         v
-Connection đang mở
+Open Connection
         |
         +--> connection.getMetaData()
         |           |
-        |           +--> Thông tin DBMS và driver
+        |           +--> DBMS and driver info
         |           +--> supports... (boolean)
         |           +--> getTables/getColumns/getPrimaryKeys...
         |                           |
@@ -66,85 +66,85 @@ Connection đang mở
         |                        ResultSet
         |                           |
         |                           v
-        |                     Đọc + đóng cursor
+        |                     Read + close cursor
         |
-        +--> Dùng khả năng đã phát hiện để chọn SQL/tính năng
+        +--> Use discovered capabilities to pick SQL/features
         |
         v
-Đóng logical Connection (trả về pool nếu dùng pooling)
+Close logical Connection (return to pool if pooled)
 ~~~
 
-**Không tự `new DatabaseMetaData()`**: nó là **interface** được driver triển khai và trả về qua `Connection.getMetaData()`.
+**Do not `new DatabaseMetaData()` yourself**: it is an **interface** implemented by the driver and returned via `Connection.getMetaData()`.
 
-### 2.1. Tuổi thọ và chi phí
+### 2.1. Lifetime and Cost
 
-Một số lời gọi metadata có thể cần gửi truy vấn đến DBMS qua mạng, đặc biệt các phương thức liệt kê schema/tables/columns. Vì vậy:
+Some metadata calls may send queries to the DBMS over the network, especially methods listing schemas/tables/columns. Therefore:
 
-- Lấy metadata trong lúc `Connection` còn hợp lệ.
-- Đóng những `ResultSet` metadata qua try-with-resources.
-- Không gọi `getTables(...)` trên mọi request nếu schema hiếm khi thay đổi.
-- Có thể cache một **snapshot do ứng dụng xây dựng**, với chính sách refresh/invalidate khi schema hoặc driver version đổi; không giữ một `ResultSet` mở trong cache.
-- Giới hạn phạm vi discovery theo catalog/schema/table cần thiết, vì quyền DB và metadata catalog lớn có thể khiến toàn bộ scan rất tốn chi phí.
-- Không giả định connection metadata cho biết khả năng của **mọi connection khác** khi hệ thống dùng nhiều tenant, nhiều pool, replica hoặc driver versions khác nhau.
+- Retrieve metadata while the `Connection` is still valid.
+- Close metadata `ResultSet`s via try-with-resources.
+- Do not call `getTables(...)` on every request if the schema rarely changes.
+- You may cache an **application-built snapshot**, with a refresh/invalidation policy when schema or driver versions change; never store an open `ResultSet` in a cache.
+- Scope discovery to the necessary catalog/schema/table, because DB permissions and huge metadata catalogs can make full scans very expensive.
+- Do not assume one connection's metadata describes **every other connection** when a system uses multiple tenants, pools, replicas, or driver versions.
 
-### 2.2. DriverManager hay DataSource?
+### 2.2. DriverManager or DataSource?
 
-`DatabaseMetaData` lấy được từ `Connection` tạo bằng cả `DriverManager` lẫn `DataSource`. Trong ứng dụng production, `DataSource` thường được ưu tiên vì có thể tích hợp cấu hình, pooling và transaction management; `DriverManager` vẫn hợp lệ cho công cụ nhỏ và bài lab.
+`DatabaseMetaData` works on `Connection`s from both `DriverManager` and `DataSource`. In production applications, `DataSource` is generally preferred because it integrates configuration, pooling, and transaction management; `DriverManager` remains valid for small tools and labs.
 
-Đừng vì bài này nói về khả năng hỗ trợ mà tự tạo hàng chục physical connections chỉ để thử từng `supports...`. Thay vào đó dùng connection thích hợp từ pool/repository và đo chi phí truy vấn metadata trên hệ thống thật.
+Do not spin up dozens of physical connections just because this lesson discusses feature discovery, merely to probe each `supports...` flag. Instead use an appropriate connection from a pool/repository and measure metadata query cost on the real system.
 
-## 3. Nhóm phương thức nhận diện database và driver
+## 3. Methods for Identifying the Database and Driver
 
-| Method | Kết quả | Phân biệt quan trọng |
+| Method | Result | Key distinction |
 | --- | --- | --- |
-| `getDatabaseProductName()` | Tên sản phẩm DBMS | Ví dụ có thể là tên vendor, không phải ID ổn định để chọn mọi SQL |
-| `getDatabaseProductVersion()` | Chuỗi version của DBMS | Thường vendor-specific; đừng parse cứng để quyết định tính năng |
-| `getDatabaseMajorVersion()/getDatabaseMinorVersion()` | Thành phần version DBMS | Chỉ là version DB, không phải version JDBC driver |
-| `getDriverName()` | Tên JDBC driver | Driver hoặc wrapper có thể báo tên khác |
-| `getDriverVersion()` | Version string của driver | Không đồng nghĩa DB server version |
-| `getDriverMajorVersion()/getDriverMinorVersion()` | Thành phần version driver | Phải đọc theo driver |
-| `getJDBCMajorVersion()/getJDBCMinorVersion()` | Phiên bản JDBC driver khai báo hỗ trợ | Không đủ chứng minh mọi optional feature đều khả dụng |
-| `getURL()` | JDBC URL | Có thể chứa thông tin nhạy cảm; hạn chế log |
-| `getUserName()` | User name của database connection | Có thể lộ định danh hoặc bí mật nghiệp vụ; không tự log |
-| `getIdentifierQuoteString()` | Chuỗi quote SQL identifier theo DB | Có thể là dấu cách `" "` khi quote identifiers không được hỗ trợ |
+| `getDatabaseProductName()` | DBMS product name | Often vendor-branded; not a stable ID for picking all SQL |
+| `getDatabaseProductVersion()` | DBMS version string | Usually vendor-specific; do not brittle-parse it to decide features |
+| `getDatabaseMajorVersion()/getDatabaseMinorVersion()` | DBMS version components | Only the DB version, not the JDBC driver version |
+| `getDriverName()` | JDBC driver name | Drivers or wrappers may report different names |
+| `getDriverVersion()` | Driver version string | Not synonymous with DB server version |
+| `getDriverMajorVersion()/getDriverMinorVersion()` | Driver version components | Read per driver |
+| `getJDBCMajorVersion()/getJDBCMinorVersion()` | JDBC version the driver claims to support | Insufficient to prove every optional feature works |
+| `getURL()` | JDBC URL | Can contain sensitive info; restrict logging |
+| `getUserName()` | Database connection user name | Can reveal identities or business secrets; do not log casually |
+| `getIdentifierQuoteString()` | DB's SQL identifier quote string | May be a space `" "` when quoting identifiers is unsupported |
 
-Ví dụ JDK có API JDBC mới không đồng nghĩa driver đang dùng hỗ trợ một feature cụ thể. Tương tự, một driver tự báo JDBC 4.x không đủ để khẳng định mọi kiểu `SQLXML`, `RowId`, scrollable/updatable ResultSet hay transaction isolation tương thích.
+Just because the JDK has newer JDBC APIs does not mean the active driver supports a given feature. Similarly, a driver claiming JDBC 4.x does not prove `SQLXML`, `RowId`, scrollable/updatable `ResultSet`s, or all transaction isolation modes are compatible.
 
-### 3.1. Không dùng tên vendor làm feature flag nếu có supports... cụ thể
+### 3.1. Do Not Use Vendor Name as a Feature Flag When Specific `supports...` Exists
 
-Phản ví dụ:
+Anti-example:
 
 ~~~java
-// Không nên suy luận khả năng savepoints chỉ từ tên sản phẩm.
+// Do not infer savepoint capability merely from product name.
 boolean savepoints = meta.getDatabaseProductName().contains("VendorX");
 ~~~
 
-Đây là **đoạn trích phản ví dụ**, `meta` là biến `DatabaseMetaData` đã có. Code trên khó đúng nếu driver version khác, wrapper khác hoặc DBMS cấu hình khác.
+This is an **anti-example snippet**, with `meta` being an existing `DatabaseMetaData` variable. That code breaks easily across driver versions, wrappers, or DBMS configurations.
 
-Tốt hơn:
+Better:
 
 ~~~java
 boolean savepoints = meta.supportsSavepoints();
 ~~~
 
-Nhưng kiểm tra feature flag vẫn chỉ là **bước chọn nhánh xử lý**: lúc thực thi có thể nhận `SQLException` hoặc `SQLFeatureNotSupportedException` và phải xử lý, rollback hoặc phản hồi theo nghiệp vụ.
+Yet checking a feature flag is still only the **branch-selection step**: at execution time you may still receive `SQLException` or `SQLFeatureNotSupportedException` and must handle, roll back, or respond per business rules.
 
-## 4. Khám phá hỗ trợ giao dịch
+## 4. Discovering Transaction Support
 
-Những phương thức đáng học:
+Methods worth learning:
 
-| API | Câu hỏi trả lời |
+| API | Question answered |
 | --- | --- |
-| `supportsTransactions()` | DBMS/driver có hỗ trợ transactions không? |
-| `supportsSavepoints()` | Có hỗ trợ JDBC `Savepoint` không? |
-| `supportsTransactionIsolationLevel(int level)` | Hỗ trợ isolation level cụ thể? |
-| `getDefaultTransactionIsolation()` | Isolation level mặc định do metadata báo cáo? |
-| `supportsDataDefinitionAndDataManipulationTransactions()` | DDL và DML có thể cùng trong transaction không? |
-| `supportsDataManipulationTransactionsOnly()` | Chỉ DML transaction? |
-| `dataDefinitionCausesTransactionCommit()` | DDL có thể gây commit ngầm không? |
-| `dataDefinitionIgnoredInTransactions()` | DDL trong transaction có bị bỏ qua không? |
+| `supportsTransactions()` | Does the DBMS/driver support transactions? |
+| `supportsSavepoints()` | Are JDBC `Savepoint`s supported? |
+| `supportsTransactionIsolationLevel(int level)` | Is a specific isolation level supported? |
+| `getDefaultTransactionIsolation()` | Default isolation level reported by metadata? |
+| `supportsDataDefinitionAndDataManipulationTransactions()` | Can DDL and DML coexist in one transaction? |
+| `supportsDataManipulationTransactionsOnly()` | DML-only transactions? |
+| `dataDefinitionCausesTransactionCommit()` | Can DDL cause an implicit commit? |
+| `dataDefinitionIgnoredInTransactions()` | Is DDL inside a transaction ignored? |
 
-Các isolation constants nằm trong `java.sql.Connection`:
+Isolation constants live in `java.sql.Connection`:
 
 ~~~java
 Connection.TRANSACTION_READ_UNCOMMITTED
@@ -153,30 +153,30 @@ Connection.TRANSACTION_REPEATABLE_READ
 Connection.TRANSACTION_SERIALIZABLE
 ~~~
 
-Đây là **các constant để tham khảo**, không phải source file độc lập.
+These are **reference constants**, not a standalone source file.
 
-### 4.1. Chọn savepoints một cách có điều kiện
+### 4.1. Conditionally Choosing Savepoints
 
 ~~~java
 if (meta.supportsTransactions() && meta.supportsSavepoints()) {
-    // Có thể thử transaction + savepoint với Connection thật.
+    // Can try transaction + savepoints with a real Connection.
 } else {
-    // Chọn một workflow không phụ thuộc savepoint,
-    // hoặc báo yêu cầu tính năng không được hỗ trợ.
+    // Choose a workflow not relying on savepoints,
+    // or report that the required feature is unsupported.
 }
 ~~~
 
-**Đoạn minh họa**; `meta` chỉ là metadata. Không thể giả định “thiếu savepoints thì cứ bỏ qua rollback một phần mà logic vẫn đúng”: nếu ứng dụng **bắt buộc** có partial rollback, hãy từ chối hoạt động hoặc thiết kế lại transaction boundaries.
+**Illustrative snippet**; `meta` is only metadata. Never assume "if savepoints are missing, just skip partial rollback and logic remains fine": if the application **requires** partial rollback, reject the operation or redesign transaction boundaries.
 
-Trên connection thật, savepoints phải được tạo trong transaction và thường không được dùng dưới auto-commit. Có thể dùng `connection.setSavepoint()`, `rollback(savepoint)`, `releaseSavepoint(savepoint)` nếu DB/driver hỗ trợ. Nhưng hãy xét semantics DDL, nested operations và framework transaction manager.
+On a real connection, savepoints must be created inside a transaction and generally cannot be used under auto-commit. You can call `connection.setSavepoint()`, `rollback(savepoint)`, and `releaseSavepoint(savepoint)` if DB/driver support allows. Watch out for DDL semantics, nested operations, and framework transaction managers.
 
-### 4.2. Metadata không thay kiểm thử ACID
+### 4.2. Metadata Does Not Replace ACID Testing
 
-`supportsTransactions()==true` không chứng minh toàn bộ use case đang có isolation/durability như bạn tưởng. Một DB có thể áp dụng MVCC, read phenomena hoặc isolation semantics riêng. Dùng `supportsTransactionIsolationLevel(...)` để kiểm tra khả năng về mặt API, sau đó thực hiện **integration tests** đúng workload với nhiều connections, concurrent transactions và lỗi network.
+`supportsTransactions() == true` does not prove every use case gets the isolation/durability you imagine. A DB may implement MVCC, specific read phenomena, or distinct isolation semantics. Use `supportsTransactionIsolationLevel(...)` to verify API-level support, then run **integration tests** matching your workload with multiple connections, concurrent transactions, and network failures.
 
-Không tự động thay isolation level trên connection vừa mượn từ pool mà quên khôi phục hoặc kiểm soát transaction lifecycle; với transaction do framework quản lý cần dùng API framework tương ứng.
+Do not change isolation levels on a connection just borrowed from a pool and forget to restore it or control transaction lifecycle; for framework-managed transactions, use the framework's corresponding API.
 
-## 5. Batch updates và generated keys
+## 5. Batch Updates and Generated Keys
 
 ### 5.1. supportsBatchUpdates()
 
@@ -184,17 +184,17 @@ Không tự động thay isolation level trên connection vừa mượn từ poo
 boolean batching = meta.supportsBatchUpdates();
 ~~~
 
-Nếu `true`, driver báo hỗ trợ batch updates, thường qua `Statement.addBatch/executeBatch` và `PreparedStatement.addBatch/executeBatch`.
+If `true`, the driver reports supporting batch updates, typically via `Statement.addBatch/executeBatch` and `PreparedStatement.addBatch/executeBatch`.
 
-**Không có nghĩa:**
+**Does NOT mean:**
 
-- Mọi SQL trong batch đều được thực thi như một transaction atomic.
-- Driver sẽ chạy nhanh hơn mọi phương án khác.
-- Mọi hàng đều có một update count chính xác.
-- Network driver sẽ gom tất cả thành một round-trip.
-- Một lệnh `executeBatch` bị lỗi thì DB tự rollback toàn bộ.
+- All SQL in the batch executes as an atomic transaction.
+- The driver will run faster than every alternative.
+- Every row yields an exact update count.
+- The network driver collapses everything into one round-trip.
+- An `executeBatch` failure makes the DB automatically roll back everything.
 
-Batch có thể ném `BatchUpdateException`, có mảng update counts với các giá trị đặc biệt `Statement.SUCCESS_NO_INFO` và `Statement.EXECUTE_FAILED` theo contract. Để đảm bảo atomicity, dùng **transaction rõ ràng** khi có hỗ trợ, rồi xử lý lỗi/rollback; vẫn phải hiểu trạng thái từng statement khi connection mất.
+Batches can throw `BatchUpdateException`, with an update-count array containing special values `Statement.SUCCESS_NO_INFO` and `Statement.EXECUTE_FAILED` per contract. To guarantee atomicity, use an **explicit transaction** when supported, handle errors/rollbacks, and understand per-statement outcomes if the connection drops.
 
 ### 5.2. supportsGetGeneratedKeys()
 
@@ -202,34 +202,34 @@ Batch có thể ném `BatchUpdateException`, có mảng update counts với các
 boolean generatedKeys = meta.supportsGetGeneratedKeys();
 ~~~
 
-Khi `true`, driver báo có thể lấy auto-generated keys sau lệnh insert, ví dụ `Connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` và `PreparedStatement.getGeneratedKeys()`.
+When `true`, the driver reports it can retrieve auto-generated keys after an insert, e.g., `Connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` and `PreparedStatement.getGeneratedKeys()`.
 
-**Không có nghĩa** DB luôn tạo ID, mọi statement trả key, hoặc thứ tự/số lượng keys luôn giống nhau giữa vendors. Cần đúng schema, SQL và driver. `supportsGetGeneratedKeys` là khả năng JDBC **đã có từ JDBC 3.0**, không phải lần đầu ở JDBC 4.0.
+**Does NOT mean** the DB always generates IDs, every statement returns keys, or key ordering/counts match across vendors. Exact schema, SQL, and driver support are required. `supportsGetGeneratedKeys` has been a JDBC capability **since JDBC 3.0**, not introduced in JDBC 4.0.
 
-## 6. ResultSet: type, concurrency và holdability
+## 6. ResultSet: Type, Concurrency, and Holdability
 
 ### 6.1. supportsResultSetType
 
-Một số constants:
+Key constants:
 
-| Constant | Ý nghĩa |
+| Constant | Meaning |
 | --- | --- |
-| `ResultSet.TYPE_FORWARD_ONLY` | Cursor di chuyển tiến tới; lựa chọn phổ biến |
-| `ResultSet.TYPE_SCROLL_INSENSITIVE` | Có thể di chuyển tới/lùi, không phản ánh thay đổi dữ liệu ngoài theo mức định nghĩa type |
-| `ResultSet.TYPE_SCROLL_SENSITIVE` | Có thể phản ánh một số thay đổi từ bên ngoài theo cách driver/DB hỗ trợ |
+| `ResultSet.TYPE_FORWARD_ONLY` | Cursor moves forward only; most common choice |
+| `ResultSet.TYPE_SCROLL_INSENSITIVE` | Can scroll forward/backward; does not reflect external data changes as defined by type |
+| `ResultSet.TYPE_SCROLL_SENSITIVE` | May reflect some external changes as supported by driver/DB |
 
-Kiểm tra:
+Check:
 
 ~~~java
 boolean canScroll = meta.supportsResultSetType(
         ResultSet.TYPE_SCROLL_INSENSITIVE);
 ~~~
 
-**Không suy rằng scrollable = updatable.** Một result set có thể scroll được nhưng chỉ read-only.
+**Do not infer scrollable = updatable.** A result set can be scrollable yet strictly read-only.
 
 ### 6.2. supportsResultSetConcurrency
 
-Để yêu cầu đúng **cặp** type và concurrency, dùng:
+To request the exact **combination** of type and concurrency, use:
 
 ~~~java
 boolean canUpdateScrollable =
@@ -238,38 +238,38 @@ boolean canUpdateScrollable =
             ResultSet.CONCUR_UPDATABLE);
 ~~~
 
-Đây là **đoạn trích**, biến `meta` phải có. Nếu `false`, dùng kiểu đơn giản hơn `TYPE_FORWARD_ONLY + CONCUR_READ_ONLY` nếu được hỗ trợ; hoặc dùng `UPDATE/DELETE` qua `PreparedStatement` thay vì một updatable ResultSet.
+This is a **snippet** requiring `meta`. If `false`, use the simpler `TYPE_FORWARD_ONLY + CONCUR_READ_ONLY` if supported, or execute `UPDATE/DELETE` via `PreparedStatement` rather than an updatable `ResultSet`.
 
-Ngay cả khi `true`, khả năng cập nhật một kết quả cụ thể còn phụ thuộc SQL (join/aggregate), loại cột, khóa chính và driver. Metadata nói về **khả năng chung của combination**, không bảo đảm mọi query cho phép `updateRow()`.
+Even when `true`, updatability of a specific query depends on SQL (joins/aggregates), column types, primary keys, and the driver. Metadata describes **general support for the combination**, not a guarantee every query allows `updateRow()`.
 
 ### 6.3. Holdability
 
-`supportsResultSetHoldability(int holdability)` và `getResultSetHoldability()` cho biết cursor có thể tồn tại sau commit hay không:
+`supportsResultSetHoldability(int holdability)` and `getResultSetHoldability()` tell whether cursors can stay open across commit:
 
 - `ResultSet.HOLD_CURSORS_OVER_COMMIT`.
 - `ResultSet.CLOSE_CURSORS_AT_COMMIT`.
 
-Không dùng cursor sau transaction commit nếu driver đã đóng nó. Khi một công cụ đọc dữ liệu dài hạn, quyết định fetch, transaction scope và resource closing cần dựa trên driver/DB integration test; đừng chỉ tin vào tên constant.
+Do not use a cursor after transaction commit if the driver closed it. In tools reading large datasets, fetch strategy, transaction scope, and resource closing should be verified via driver/DB integration tests rather than trusting constant names alone.
 
-## 7. Schema discovery: các bảng metadata quan trọng
+## 7. Schema Discovery: Important Metadata Tables
 
-Một trong những ứng dụng mạnh nhất của `DatabaseMetaData` là **khám phá schema của database không biết trước vendor**.
+One of the strongest applications of `DatabaseMetaData` is **discovering schemas of databases whose vendor is not known upfront**.
 
-| API | Khám phá | Những cột thường đọc từ ResultSet |
+| API | Discovers | Common columns read from ResultSet |
 | --- | --- | --- |
 | `getCatalogs()` | Catalogs | `TABLE_CAT` |
 | `getSchemas()` / `getSchemas(catalog, schemaPattern)` | Schemas | `TABLE_SCHEM`, `TABLE_CATALOG` |
-| `getTableTypes()` | Các loại table | `TABLE_TYPE` |
-| `getTables(catalog, schemaPattern, tableNamePattern, types)` | Tables/views theo bộ lọc | `TABLE_CAT`, `TABLE_SCHEM`, `TABLE_NAME`, `TABLE_TYPE` |
-| `getColumns(catalog, schemaPattern, tableNamePattern, columnNamePattern)` | Các columns | `COLUMN_NAME`, `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `NULLABLE`, `IS_NULLABLE`, `ORDINAL_POSITION` |
+| `getTableTypes()` | Table types | `TABLE_TYPE` |
+| `getTables(catalog, schemaPattern, tableNamePattern, types)` | Filtered tables/views | `TABLE_CAT`, `TABLE_SCHEM`, `TABLE_NAME`, `TABLE_TYPE` |
+| `getColumns(catalog, schemaPattern, tableNamePattern, columnNamePattern)` | Columns | `COLUMN_NAME`, `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `NULLABLE`, `IS_NULLABLE`, `ORDINAL_POSITION` |
 | `getPrimaryKeys(catalog, schema, table)` | Primary key | `COLUMN_NAME`, `KEY_SEQ`, `PK_NAME` |
-| `getImportedKeys(catalog, schema, table)` | Foreign keys mà table đang tham chiếu | `PKTABLE_NAME`, `PKCOLUMN_NAME`, `FKTABLE_NAME`, `FKCOLUMN_NAME`, `KEY_SEQ` |
-| `getExportedKeys(catalog, schema, table)` | Foreign keys của bảng khác tham chiếu PK của table | Các cột PK/FK tương ứng |
+| `getImportedKeys(catalog, schema, table)` | Foreign keys referenced by table | `PKTABLE_NAME`, `PKCOLUMN_NAME`, `FKTABLE_NAME`, `FKCOLUMN_NAME`, `KEY_SEQ` |
+| `getExportedKeys(catalog, schema, table)` | Foreign keys from other tables referencing this table's PK | Corresponding PK/FK columns |
 | `getIndexInfo(catalog, schema, table, unique, approximate)` | Indexes | `INDEX_NAME`, `NON_UNIQUE`, `ORDINAL_POSITION`, `COLUMN_NAME` |
-| `getTypeInfo()` | SQL types DB hỗ trợ | `TYPE_NAME`, `DATA_TYPE` và metadata type khác |
-| `getProcedures/getProcedureColumns`, `getFunctions/getFunctionColumns` | Stored procedures/functions | Tên, schema, tham số, kiểu |
+| `getTypeInfo()` | Supported DB SQL types | `TYPE_NAME`, `DATA_TYPE`, and other type metadata |
+| `getProcedures/getProcedureColumns`, `getFunctions/getFunctionColumns` | Stored procedures/functions | Name, schema, parameters, types |
 
-### 7.1. ResultSet metadata có hợp đồng cột riêng
+### 7.1. Metadata ResultSets Have Their Own Column Contract
 
 ~~~java
 try (ResultSet tables = meta.getTables(
@@ -282,64 +282,64 @@ try (ResultSet tables = meta.getTables(
 }
 ~~~
 
-Đây là **đoạn minh họa** trong một method nhận `meta`, `catalog` và `schemaPattern`. Kết quả trong DB thật **phụ thuộc quyền truy cập và schema hiện hữu**. Không gán stdout mẫu của demo fake cho mọi DB.
+This is an **illustrative snippet** inside a method taking `meta`, `catalog`, and `schemaPattern`. Results in a real DB **depend on access permissions and existing schemas**. Never treat the fake demo's sample stdout as applicable to every DB.
 
-`getTables(...)` trả một `ResultSet` do metadata method định nghĩa, với các **column labels chuẩn**. Driver có thể thêm cột vendor-specific. Khi metadata không có cho một dạng yêu cầu, API có thể trả **ResultSet rỗng**; không nên cứ 0 rows là kết luận chắc chắn schema không tồn tại hoặc ứng dụng có quyền nhìn mọi đối tượng.
+`getTables(...)` returns a `ResultSet` defined by the metadata method, with **standard column labels**. Drivers may append vendor-specific columns. When metadata is unavailable for a request, the API may return an **empty `ResultSet`**; never take 0 rows as absolute proof the schema does not exist or that the application has permission to see all objects.
 
-Cột `TABLE_SCHEM`, `TABLE_CAT` có thể `null`. Dùng các column labels chuẩn thay vì dựa vào thứ tự hay assumptions về tên schema.
+Columns `TABLE_SCHEM` and `TABLE_CAT` can be `null`. Use standard column labels rather than relying on column positions or assumptions about schema names.
 
-### 7.2. Column metadata: SQL type và nullability
+### 7.2. Column Metadata: SQL Types and Nullability
 
-`getColumns(...)` có:
+`getColumns(...)` includes:
 
-- `DATA_TYPE`: mã int tương ứng với constants `java.sql.Types`, ví dụ `Types.INTEGER`, `Types.VARCHAR`, `Types.BIGINT`.
-- `TYPE_NAME`: tên SQL type **theo DBMS**, có thể khác qua vendors.
-- `COLUMN_SIZE`, `DECIMAL_DIGITS`, `CHAR_OCTET_LENGTH`: kích thước/độ chính xác theo kiểu, không dùng một công thức cho tất cả.
-- `NULLABLE`: các constants `DatabaseMetaData.columnNoNulls`, `columnNullable`, `columnNullableUnknown`.
-- `IS_NULLABLE`: thông thường là `YES`, `NO` hoặc chuỗi rỗng nếu không biết.
-- `ORDINAL_POSITION`: thứ tự cột trong bảng (bắt đầu từ 1).
+- `DATA_TYPE`: int code matching `java.sql.Types` constants, such as `Types.INTEGER`, `Types.VARCHAR`, `Types.BIGINT`.
+- `TYPE_NAME`: **DBMS-specific** SQL type name, which can vary across vendors.
+- `COLUMN_SIZE`, `DECIMAL_DIGITS`, `CHAR_OCTET_LENGTH`: size/precision by type; do not use one formula for all.
+- `NULLABLE`: constants `DatabaseMetaData.columnNoNulls`, `columnNullable`, `columnNullableUnknown`.
+- `IS_NULLABLE`: typically `YES`, `NO`, or empty string if unknown.
+- `ORDINAL_POSITION`: column position in the table (1-based).
 
-**Không nhầm** SQL `NULL` với Java `null` của một metadata field. Nếu dùng `getInt` cho cột metadata có giá trị SQL NULL, cần gọi `rs.wasNull()` để phân biệt với số 0 khi contract đòi hỏi.
+**Do not confuse** SQL `NULL` with Java `null` on a metadata field. When calling `getInt` on a metadata column that can hold SQL NULL, call `rs.wasNull()` to distinguish it from 0 when the contract requires it.
 
-### 7.3. Key metadata
+### 7.3. Key Metadata
 
-`getPrimaryKeys` trả nhiều hàng nếu primary key gồm nhiều cột, với `KEY_SEQ`. Không giả định mỗi bảng chỉ có một cột PK.
+`getPrimaryKeys` returns multiple rows if the primary key is composite, ordered/sequenced with `KEY_SEQ`. Never assume every table has a single-column PK.
 
-`getImportedKeys` mô tả các FK của bảng làm **foreign-key table**; `getExportedKeys` cho biết nơi khác tham chiếu khóa chính của bảng đang xét. Cần xử lý composite keys, schema/catalog và `UPDATE_RULE/DELETE_RULE` chứ không chỉ ghép hai column names bằng string.
+`getImportedKeys` describes FKs where the given table is the **foreign-key table**; `getExportedKeys` shows where other tables reference this table's primary key. Handle composite keys, schemas/catalogs, and `UPDATE_RULE/DELETE_RULE` instead of naively joining two column names as strings.
 
-### 7.4. Table types không chỉ có TABLE
+### 7.4. Table Types Are Not Just TABLE
 
-Một số DB trả `TABLE`, `VIEW`, `SYSTEM TABLE`, `GLOBAL TEMPORARY` hoặc tên vendor-specific khác. Muốn tìm một loại cụ thể, trước hết có thể đọc `getTableTypes()` và lọc `getTables(..., new String[]{"TABLE"})`. Nếu bỏ filter `types` hoặc đặt `null`, cần hiểu contract là **không thu hẹp theo table types**, có thể nhận rất nhiều đối tượng không mong muốn.
+Some DBs return `TABLE`, `VIEW`, `SYSTEM TABLE`, `GLOBAL TEMPORARY`, or other vendor-specific names. To locate a specific kind, you can first read `getTableTypes()` and filter with `getTables(..., new String[]{"TABLE"})`. Omitting `types` or passing `null` means **do not restrict by table type**, which can return many unwanted objects.
 
-## 8. Pattern, catalog, schema và identifier quoting
+## 8. Patterns, Catalogs, Schemas, and Identifier Quoting
 
-Các phương thức `getTables/getColumns` dùng đối số `schemaPattern`, `tableNamePattern`, `columnNamePattern`.
+Methods like `getTables/getColumns` accept `schemaPattern`, `tableNamePattern`, and `columnNamePattern`.
 
-### 8.1. Phân biệt null, chuỗi rỗng và wildcard
+### 8.1. Distinguishing null, Empty String, and Wildcards
 
-Theo Javadoc:
+Per Javadoc:
 
-| Đối số | Ý nghĩa |
+| Argument | Meaning |
 | --- | --- |
-| `null` ở catalog/schema criterion | **Không dùng tiêu chí ấy để hạn chế tìm kiếm** |
-| `""` ở catalog/schema criterion | Tìm đối tượng **không có catalog/schema** theo hợp đồng tương ứng |
-| `"%"` trong *pattern* | 0 hoặc nhiều ký tự bất kỳ |
-| `"_"` trong *pattern* | Đúng một ký tự bất kỳ |
-| `"customer%"` | Các tên bắt đầu với `customer` |
-| `"customer_2026"` | `_` có thể là wildcard, **không phải dấu gạch dưới literal** |
+| `null` for catalog/schema criterion | **Do not use this criterion to narrow the search** |
+| `""` for catalog/schema criterion | Find objects **without a catalog/schema** per corresponding contract |
+| `"%"` in a *pattern* | 0 or more arbitrary characters |
+| `"_"` in a *pattern* | Exactly one arbitrary character |
+| `"customer%"` | Names starting with `customer` |
+| `"customer_2026"` | `_` can act as a wildcard, **not a literal underscore** |
 
-Tránh gọi `getTables(null,null,"%",null)` trên database nhiều triệu objects trong mỗi HTTP request. Giới hạn permissions, schema, table type và số rows phù hợp.
+Avoid calling `getTables(null,null,"%",null)` on databases with millions of objects on every HTTP request. Scope permissions, schemas, table types, and row limits appropriately.
 
-### 8.2. Escaping wildcard literal qua getSearchStringEscape
+### 8.2. Escaping Literal Wildcards via getSearchStringEscape
 
-Nếu tên bảng thật là `order_%`, truyền `"order_%"` trực tiếp là **pattern**, có thể match nhiều tên khác. `meta.getSearchStringEscape()` báo chuỗi dùng để escape metadata search wildcard theo DBMS. Ví dụ mock trả ký tự backslash:
+If an actual table name is `order_%`, passing `"order_%"` directly treats it as a **pattern** and may match many other names. `meta.getSearchStringEscape()` reports the DBMS string used to escape metadata search wildcards. For example, the mock returns a backslash:
 
 ~~~text
 Input literal:        order_%
 Search pattern:       order\_\%
 ~~~
 
-Hàm bên dưới xuất hiện trong demo runnable, xử lý cả escape token nếu literal chứa chính token ấy:
+The function below appears in the runnable demo, also escaping the escape token itself if the literal contains it:
 
 ~~~java
 static String literalPattern(DatabaseMetaData meta, String literal)
@@ -363,45 +363,45 @@ static String literalPattern(DatabaseMetaData meta, String literal)
 }
 ~~~
 
-Đây là **đoạn trích method** nằm trong `MetadataContractsDemo`. Nó minh họa cách quote các wildcard **cho metadata search patterns**, **không phải cách escape giá trị SQL**.
+This is a **method snippet** inside `MetadataContractsDemo`. It shows how to escape wildcards **for metadata search patterns**, **not how to escape SQL values**.
 
-Nếu driver trả escape rỗng/không hỗ trợ, đừng âm thầm khẳng định đã escape được pattern; phải từ chối việc exact-match dựa trên pattern hoặc triển khai chiến lược phù hợp như scan giới hạn rồi so sánh literal ở phía application.
+If the driver returns an empty/unsupported escape string, never silently claim the pattern was escaped; reject pattern-based exact matching or implement an appropriate strategy like bounded scanning followed by application-side literal comparison.
 
-### 8.3. getIdentifierQuoteString không phải SQL escaping toàn năng
+### 8.3. getIdentifierQuoteString Is Not Universal SQL Escaping
 
-`getIdentifierQuoteString()` trả chuỗi quote SQL identifier (có thể là `" "` khi không hỗ trợ quote). Ví dụ có DB dùng dấu `"`, DB khác dùng delimiter khác.
+`getIdentifierQuoteString()` returns the SQL identifier quote string (which may be `" "` when identifier quoting is unsupported). Some DBs use `"`, others use different delimiters.
 
-**Không trộn ba thứ:**
+**Do not mix up three things:**
 
-1. **Metadata search pattern escaping:** `getSearchStringEscape()`, khi tên chứa `%` hoặc `_`.
-2. **SQL identifier quoting:** tên table/schema/column trong SQL, dùng quy tắc identifier của vendor/JDBC.
-3. **SQL value binding:** `PreparedStatement.setString/...?` để truyền dữ liệu, **không tự quote/escape bằng string concatenation**.
+1. **Metadata search pattern escaping:** `getSearchStringEscape()`, when names contain `%` or `_`.
+2. **SQL identifier quoting:** table/schema/column names in SQL, following vendor/JDBC identifier rules.
+3. **SQL value binding:** `PreparedStatement.setString/...?` to pass data, **never manual quoting/escaping via string concatenation**.
 
-Nếu table name hoặc column name do người dùng nhập, **không** chỉ lấy `getIdentifierQuoteString` rồi nối quanh input mà cho rằng an toàn; cần allowlist/validation và xử lý embedded quote/qualified names theo vendor. JDBC trên JDK hiện đại có `Statement.enquoteIdentifier`/`isSimpleIdentifier` ở các đời mới hơn, nhưng cũng cần hiểu áp dụng tới identifiers nào và driver có hỗ trợ không.
+If a table or column name comes from user input, **never** simply wrap `getIdentifierQuoteString` around the input and assume it is safe; use allowlisting/validation and handle embedded quotes/qualified names per vendor. Modern JDK JDBC offers `Statement.enquoteIdentifier`/`isSimpleIdentifier` in newer releases, though you must still understand which identifiers they apply to and whether the driver supports them.
 
-### 8.4. Catalog và schema khác nhau qua vendor
+### 8.4. Catalogs and Schemas Vary Across Vendors
 
-Một số DBMS dùng nhiều catalog, DB khác tập trung schema; `Connection.getCatalog()` có thể null. `Connection.getSchema()` là API **JDBC 4.1/Java 7**, vẫn dùng được trong Java 17+, không phải mới ở JDBC 4.0.
+Some DBMSs use multiple catalogs while others focus on schemas; `Connection.getCatalog()` may return null. `Connection.getSchema()` is a **JDBC 4.1/Java 7** API, still valid in Java 17+, not new in JDBC 4.0.
 
-Nếu `schema` chứa ký tự wildcard, khi dùng nó làm `schemaPattern` cần escape với `getSearchStringEscape`. Không được lấy tên schema một cách mù quáng rồi truyền vào *pattern argument* mà chắc chắn tìm đúng tên literal. Với một inspector đơn giản, dùng `null` ở schemaPattern để không lọc cũng có thể phù hợp, rồi giới hạn kết quả và lọc tên cụ thể trong code.
+If `schema` contains wildcard characters, passing it as `schemaPattern` requires escaping with `getSearchStringEscape`. Never take a schema name blindly and pass it to a *pattern argument* expecting an exact literal match. For simple inspectors, passing `null` for `schemaPattern` to skip filtering, limiting results, and filtering exact names in code can also work.
 
-### 8.5. Quy tắc chữ hoa/chữ thường của identifiers
+### 8.5. Identifier Case Rules
 
-Một số phương thức:
+Key methods:
 
 - `storesUpperCaseIdentifiers()`, `storesLowerCaseIdentifiers()`, `storesMixedCaseIdentifiers()`.
 - `supportsMixedCaseIdentifiers()`, `supportsMixedCaseQuotedIdentifiers()`.
 - `storesUpperCaseQuotedIdentifiers()`, `storesLowerCaseQuotedIdentifiers()`.
 
-Tên class/table có thể được DBMS lưu dưới một casing khác với text nguồn. Với schema introspection, **không tự `toLowerCase(Locale.ROOT)` rồi coi là tên thật**. Hãy đọc tên thực từ metadata và hiểu quy tắc quoted identifiers của DB trước khi xây query.
+Table/column names may be stored by the DBMS in different casing than written in source text. For schema introspection, **never blindly call `toLowerCase(Locale.ROOT)` and treat it as the real name**. Read the actual names from metadata and understand DB quoted-identifier rules before constructing queries.
 
-## 9. Demo Java 17+: tự kiểm thử metadata không cần database server
+## 9. Java 17+ Demo: Self-Testing Metadata Without a Database Server
 
-Không phải người học nào cũng có sẵn PostgreSQL/MySQL/Oracle Database. Demo này dựng một **fixture bằng Java dynamic proxies** để minh họa cách code đọc `DatabaseMetaData` và `ResultSet`, chọn nhánh dựa trên `supports...`, xử lý metadata patterns và đóng connection.
+Not every learner has PostgreSQL/MySQL/Oracle Database handy. This demo builds a **fixture using Java dynamic proxies** to show how code reads `DatabaseMetaData` and `ResultSet`, branches on `supports...`, handles metadata patterns, and closes connections.
 
-**Phạm vi rất rõ:** các giá trị `TrainingDB`, `FixtureDriver`, `jdbc=4.0` và toàn bộ flags/rows **được fixture tự khai báo**, **không được đo từ database thật**. Demo **không** chứng minh một vendor driver hay server nào hỗ trợ batch, savepoint hoặc transactions. Nó là **contract/unit test cho mã ứng dụng**, không phải integration test.
+**Very clear scope:** `TrainingDB`, `FixtureDriver`, `jdbc=4.0`, and all flags/rows **are self-declared by the fixture**, **not measured from a real database**. The demo **does not** prove any vendor driver or server supports batches, savepoints, or transactions. It is a **contract/unit test for application code**, not an integration test.
 
-### 9.1. File MetadataContractsDemo.java (độc lập, chạy được)
+### 9.1. File MetadataContractsDemo.java (Standalone, Runnable)
 
 ~~~java
 import java.lang.reflect.*;
@@ -592,16 +592,16 @@ public final class MetadataContractsDemo {
 }
 ~~~
 
-### 9.2. Chạy từ terminal
+### 9.2. Running from Terminal
 
-Lưu code trên vào `MetadataContractsDemo.java` trong thư mục trống, biên dịch bằng JDK 17+:
+Save the code above into `MetadataContractsDemo.java` in an empty folder, compile with JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MetadataContractsDemo.java
 java MetadataContractsDemo
 ~~~
 
-**Stdout chính xác** đã kiểm thử bằng **OpenJDK 24**, compile target `--release 17`:
+**Exact stdout** tested with **OpenJDK 24**, compile target `--release 17`:
 
 ~~~text
 database=TrainingDB
@@ -623,33 +623,33 @@ closed=true
 tests=PASS
 ~~~
 
-### 9.3. Những điều bài test thực sự chứng minh
+### 9.3. What the Tests Actually Prove
 
-| Kiểm thử | Ý nghĩa |
+| Check | Meaning |
 | --- | --- |
-| `database=TrainingDB` và `driver=FixtureDriver` | Code lấy product/driver name qua metadata API |
-| `jdbc=4.0` | Fixture **báo cáo** version 4.0; không phải kết quả đo driver vendor |
-| `transactions=true`, `savepoints=false` | Code phải phân biệt transaction support với savepoint support |
-| `batch=true`, `generated-keys=true` | Capability flags có thể kiểm tra được, nhưng không có SQL nào thực thi |
-| `scroll-insensitive=true`, `scroll-updatable=false` | Type support **khác** concurrency support |
-| `read-committed=true` | API kiểm tra isolation level cụ thể |
-| `literal-pattern=order\_\%` | Code xử lý `%`/`_` như các ký tự literal trong metadata search pattern |
-| `table=public.customers`, `table=public.orders` | Đọc `getTables` qua `ResultSet.next/getString` |
-| `column=id:BIGINT` | Đọc schema columns và kiểu SQL; assert `Types.BIGINT` |
-| `pk=id` | Đọc primary key metadata |
-| `closed=true` | Try-with-resources gọi `Connection.close()` |
+| `database=TrainingDB` and `driver=FixtureDriver` | Code reads product/driver names via the metadata API |
+| `jdbc=4.0` | Fixture **reports** version 4.0; not a measurement of a vendor driver |
+| `transactions=true`, `savepoints=false` | Code must distinguish transaction support from savepoint support |
+| `batch=true`, `generated-keys=true` | Capability flags can be inspected, though no SQL was executed |
+| `scroll-insensitive=true`, `scroll-updatable=false` | Type support **differs** from concurrency support |
+| `read-committed=true` | API checks a specific isolation level |
+| `literal-pattern=order\_\%` | Code handles `%`/`_` as literal characters in metadata search patterns |
+| `table=public.customers`, `table=public.orders` | Reads `getTables` via `ResultSet.next/getString` |
+| `column=id:BIGINT` | Reads schema columns and SQL type; asserts `Types.BIGINT` |
+| `pk=id` | Reads primary key metadata |
+| `closed=true` | Try-with-resources invokes `Connection.close()` |
 
-**Giới hạn nghiêm ngặt:** dynamic proxy ở demo chỉ triển khai đúng các methods dùng trong test. Nó **không phải JDBC driver thực**, không có connection tới DB, và `getTables/getColumns/getPrimaryKeys` chỉ trả dữ liệu giả, không phải engine discovery đầy đủ. Không copy proxy này vào production hoặc dùng nó làm bằng chứng driver/database bất kỳ hỗ trợ chức năng gì.
+**Strict limitation:** the dynamic proxies in the demo implement only the exact methods used in the tests. It is **not a real JDBC driver**, has no DB connection, and `getTables/getColumns/getPrimaryKeys` only return fake data, not a full discovery engine. Do not copy these proxies into production or cite them as proof that any driver/database supports a feature.
 
-### 9.4. Tại sao dùng mock thay vì viết "SQL tests" giả?
+### 9.4. Why Use a Mock Instead of Writing Fake "SQL Tests"?
 
-Nếu không có database, việc in `supportsTransactions=true` rồi khẳng định transaction đã commit là **sai**. Bài lab chỉ kiểm tra logic phát hiện khả năng và cách xử lý `ResultSet`. **Integration test có vendor driver và DB thực mới có thể kiểm tra** hành vi isolation, SQL types, errors, physical connection và metadata visibility.
+Without a database, printing `supportsTransactions=true` and claiming a transaction committed is **wrong**. The lab only tests capability-detection logic and `ResultSet` handling. **Only integration tests with a vendor driver and real DB can verify** isolation behavior, SQL types, errors, physical connections, and metadata visibility.
 
-## 10. Inspector dùng với DataSource thật (compile được, chạy cần DB)
+## 10. Inspector for Use with a Real DataSource (Compiles Cleanly, Needs a DB to Run)
 
-Đây là code theo hướng production hơn: nhận một `javax.sql.DataSource` đã cấu hình bởi ứng dụng/framework, mở connection, in vài capability flags và liệt kê tối đa 10 bảng trong schema hiện tại.
+This is more production-oriented code: accepts a `javax.sql.DataSource` configured by the application/framework, opens a connection, prints several capability flags, and lists up to 10 tables in the current schema.
 
-Tệp `JdbcMetadataInspector.java`:
+File `JdbcMetadataInspector.java`:
 
 ~~~java
 import java.io.PrintStream;
@@ -699,217 +699,217 @@ public final class JdbcMetadataInspector {
 }
 ~~~
 
-Biên dịch độc lập:
+Standalone compilation:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 JdbcMetadataInspector.java
 ~~~
 
-**Đã kiểm tra biên dịch thành công trên OpenJDK 24 với `--release 17`.** Tệp không có `main`, do đó không chạy được bằng `java JdbcMetadataInspector`. Ứng dụng phải tạo/cung cấp `DataSource` của vendor và gọi:
+**Verified compiling successfully on OpenJDK 24 with `--release 17`.** The file has no `main`, so it cannot run via `java JdbcMetadataInspector`. The application must construct/supply a vendor `DataSource` and call:
 
 ~~~java
-// Đoạn minh họa bên trong ứng dụng đã tạo DataSource source:
+// Illustrative snippet inside an application that created DataSource source:
 JdbcMetadataInspector.inspect(source, System.out);
 ~~~
 
-**Không có stdout cố định**: tên DB, JDBC version, support flags và danh sách tables hoàn toàn phụ thuộc kết nối thực. Không tuyên bố đã kiểm thử integration với DB vendor trong khi chỉ mới compile.
+**No fixed stdout**: DB name, JDBC version, support flags, and table list depend entirely on the live connection. Never claim integration testing against a vendor DB when you have only compiled the code.
 
-### 10.1. Giới hạn chủ ý của inspector
+### 10.1. Intentional Limitations of the Inspector
 
-- `connection.getSchema()` có từ JDBC 4.1, hợp lệ với `--release 17`.
-- `schema` được truyền trực tiếp như một `schemaPattern`. Nếu schema thật chứa `_` hoặc `%`, phải **escape bằng `getSearchStringEscape` trước khi dùng như pattern** để tránh match nhiều schema; hoặc chọn phạm vi `null` và lọc kết quả có giới hạn. Inspector là ví dụ cơ bản, chưa giải quyết hết trường hợp ấy.
-- `getTables(..., new String[]{"TABLE"})` chỉ tìm type `TABLE`. Nếu DB dùng table types khác, có thể cần `getTableTypes()` trước.
-- Giới hạn hiển thị 10 rows giúp giảm lượng output và xử lý phía client, **không đảm bảo driver/DB chỉ thực hiện tối đa 10 row network work**. Query metadata vẫn có thể tốn tài nguyên.
-- Không in `getURL()` hoặc `getUserName()` vì có thể lộ thông tin cấu hình.
-- Không cache `Connection`, `ResultSet` hoặc chính đối tượng metadata vượt vòng đời connection.
-- `try-with-resources` đóng metadata ResultSet rồi trả connection về pool/đóng theo implementation.
-- `getCatalog()`/`getSchema()` có thể null; console hiển thị `null` là bình thường. Tên catalog/schema không thống nhất giữa các DBMS.
+- `connection.getSchema()` is from JDBC 4.1, valid with `--release 17`.
+- `schema` is passed directly as a `schemaPattern`. If the real schema contains `_` or `%`, it must be **escaped with `getSearchStringEscape` before use as a pattern** to avoid matching extra schemas; alternatively pass `null` and filter bounded results. The inspector is a basic example and does not address every edge case yet.
+- `getTables(..., new String[]{"TABLE"})` searches only type `TABLE`. If the DB uses other table types, `getTableTypes()` may be needed first.
+- Capping display at 10 rows reduces output and client-side processing, **without guaranteeing the driver/DB performs at most 10 rows of network work**. Metadata queries can still be expensive.
+- Do not print `getURL()` or `getUserName()`, as they may expose configuration details.
+- Never cache `Connection`, `ResultSet`, or the metadata object itself beyond the connection lifetime.
+- `try-with-resources` closes the metadata `ResultSet` and returns the connection to the pool/closes it per implementation.
+- `getCatalog()`/`getSchema()` can return `null`; printing `null` to console is normal. Catalog/schema naming is inconsistent across DBMSs.
 
-### 10.2. Gợi ý tích hợp với vendor driver
+### 10.2. Integration Hints for Vendor Drivers
 
-Nếu dùng PostgreSQL, MySQL, Oracle Database hoặc SQL Server, chọn **JDBC driver hiện đại chính thức/được hỗ trợ**, đồng nhất với phiên bản Java và database server. Dùng `DataSource` của driver hoặc pool được cấu hình bởi framework. Không copy một JDBC URL, username hoặc password giả định từ bài học thành dữ liệu production.
+When using PostgreSQL, MySQL, Oracle Database, or SQL Server, pick an **official/supported modern JDBC driver** aligned with your Java and database server versions. Use the driver's `DataSource` or a framework-configured pool. Never copy a hypothetical JDBC URL, username, or password from a lesson into production data.
 
-Tạo integration test riêng với DB sandbox có schema/tables mẫu, quyền readonly thích hợp, rồi gọi `inspect` hoặc helper tương đương. Cần so sánh các flags và metadata rows trên **chính môi trường được hỗ trợ**.
+Create a separate integration test against a sandbox DB with sample schema/tables and appropriate read-only permissions, then invoke `inspect` or an equivalent helper. Compare flags and metadata rows in **the actual supported environment**.
 
-## 11. Xử lý khả năng hỗ trợ trong ứng dụng đúng cách
+## 11. Handling Feature Support Properly in Applications
 
-### 11.1. Feature gate có nhánh dự phòng
+### 11.1. Feature Gates with Fallback Branches
 
-Mẫu hợp lệ về ý tưởng:
+Conceptually sound pattern:
 
 ~~~java
 if (meta.supportsBatchUpdates()) {
-    // Có thể dùng addBatch()/executeBatch() nếu workload phù hợp.
+    // Can use addBatch()/executeBatch() if workload fits.
 } else {
-    // Thực thi từng PreparedStatement trong transaction thích hợp.
+    // Execute PreparedStatements individually inside an appropriate transaction.
 }
 ~~~
 
-Đây là **đoạn minh họa**, không có SQL/transaction thực. Dù `supportsBatchUpdates() == true` vẫn cần `SQLException` handling khi thực thi. Còn nếu false, có thể chạy statements lẻ, nhưng **không được âm thầm làm mất yêu cầu atomicity**.
+This is an **illustrative snippet**, with no real SQL/transactions. Even when `supportsBatchUpdates() == true`, `SQLException` handling is still needed at execution time. When false, you can run single statements, while **never silently losing atomicity requirements**.
 
-### 11.2. Không suy từ JDBC version
+### 11.2. Do Not Infer from JDBC Version
 
-Phản ví dụ:
+Anti-example:
 
 ~~~java
 boolean supportsEverything = meta.getJDBCMajorVersion() >= 4;
 ~~~
 
-Đây là **đoạn phản ví dụ**. Một số JDBC features optional và phụ thuộc DBMS, SQL type, schema, settings và driver. Nếu cần `SQLXML` hoặc `RowId`, hãy đọc docs vendor, kiểm tra metadata chuyên biệt nếu có, và **thực thi integration test trên DB thật**.
+This is an **anti-example snippet**. Several JDBC features are optional and depend on the DBMS, SQL type, schema, settings, and driver. If you need `SQLXML` or `RowId`, read vendor docs, check specific metadata where available, and **run integration tests on a real DB**.
 
-### 11.3. Tính năng hỗ trợ còn tùy query
+### 11.3. Feature Support Also Depends on the Query
 
-`supportsResultSetConcurrency(TYPE_SCROLL_INSENSITIVE, CONCUR_UPDATABLE)` nói về khả năng chung của combination. Nó không chứng minh một query `JOIN GROUP BY` sẽ tạo ResultSet updatable. Nếu application dựa vào updatable cursor, hãy test đúng loại SQL, permissions và type/primary key, không chỉ kiểm tra flag.
+`supportsResultSetConcurrency(TYPE_SCROLL_INSENSITIVE, CONCUR_UPDATABLE)` describes general support for the combination. It does not prove a `JOIN GROUP BY` query produces an updatable `ResultSet`. If an application relies on updatable cursors, test the exact SQL shapes, permissions, and column/primary key types rather than checking only the flag.
 
-### 11.4. Các metadata calls có thể thất bại
+### 11.4. Metadata Calls Can Fail
 
-`DatabaseMetaData` methods thường khai báo `throws SQLException`. Một số driver báo `SQLFeatureNotSupportedException` khi chưa triển khai tính năng. Trong công cụ đa DB, phân biệt:
+`DatabaseMetaData` methods typically declare `throws SQLException`. Some drivers throw `SQLFeatureNotSupportedException` when a feature is unimplemented. In multi-DB tools, distinguish:
 
-- **Feature không được hỗ trợ:** chọn fallback an toàn hoặc thông báo rõ.
-- **Kết nối/permission lỗi:** không coi là “database không có tables”.
-- **Trả ResultSet rỗng:** có thể do không có objects, do filter quá hẹp, do quyền hoặc do metadata không khả dụng.
-- **Metadata xung đột với thực thi:** ưu tiên xử lý lỗi thực thi và ghi nhận vendor + driver version trong diagnostics đã lọc.
+- **Unsupported feature:** choose a safe fallback or report clearly.
+- **Connection/permission error:** do not treat it as "the database has no tables".
+- **Empty `ResultSet` returned:** may mean no objects exist, overly narrow filters, permissions, or unavailable metadata.
+- **Metadata conflicts with execution:** prioritize execution error handling and include vendor + driver version in redacted diagnostics.
 
-Không viết `catch(SQLException e) { return Collections.emptyList(); }` cho mọi lỗi metadata, vì làm mất khả năng phân biệt “không có kết quả” với “không truy cập được”.
+Never write `catch(SQLException e) { return Collections.emptyList(); }` across all metadata errors, as that destroys the ability to tell "no results" apart from "cannot access".
 
-## 12. Bảo mật và vận hành khi khám phá schema
+## 12. Security and Operations When Discovering Schemas
 
-### 12.1. Metadata là thông tin nhạy cảm
+### 12.1. Metadata Is Sensitive Information
 
-Tên tables, columns, procedures, constraints và schemas có thể làm lộ cấu trúc nội bộ. Không xây một HTTP endpoint tự do trả `getTables(null,null,"%",null)` cho bất kỳ người dùng nào. Cần authentication, authorization, rate limits, scope filters và output minimization.
+Table names, column names, procedures, constraints, and schemas can expose internal architecture. Never build an open HTTP endpoint returning `getTables(null,null,"%",null)` to arbitrary users. Authentication, authorization, rate limits, scope filters, and output minimization are required.
 
-### 12.2. Metadata không phải bảng quyền
+### 12.2. Metadata Is Not an Authorization Oracle
 
-`getTablePrivileges/getColumnPrivileges` có thể hỗ trợ hiển thị quyền, nhưng **không phải oracle bảo đảm quyền truy cập**: driver, database roles, row-level security và execution context vẫn quyết định. Một bảng “được liệt kê” không đồng nghĩa người dùng hiện tại có quyền SELECT/UPDATE trên mọi rows.
+`getTablePrivileges/getColumnPrivileges` can help display privileges, yet **they are not an oracle guaranteeing access**: drivers, database roles, row-level security, and execution context still govern access. A table being "listed" does not mean the current user can `SELECT`/`UPDATE` all rows.
 
-### 12.3. SQL patterns khác SQL injection
+### 12.3. SQL Patterns Differ from SQL Injection
 
-Khi người dùng nhập `"customers_2026"` và ứng dụng đưa vào `getTables`, vấn đề đầu tiên là **pattern widening** (`_` là wildcard). Dùng `getSearchStringEscape` khi cần literal match.
+When a user enters `"customers_2026"` and the application passes it to `getTables`, the immediate issue is **pattern widening** (`_` is a wildcard). Use `getSearchStringEscape` when literal matching is needed.
 
-Khi xây SQL thực như `SELECT * FROM <table>`, vấn đề là **SQL identifier injection**; cần allowlist identifier, quoting đúng chuẩn và phân quyền. `PreparedStatement` dấu `?` bảo vệ **giá trị**, không thay thế identifier. Không đem metadata wildcard escape làm SQL escaping.
+When building actual SQL such as `SELECT * FROM <table>`, the issue is **SQL identifier injection**; identifier allowlisting, standard quoting, and permissions are required. `PreparedStatement` `?` placeholders protect **values**, not identifiers. Never substitute metadata wildcard escaping for SQL escaping.
 
-### 12.4. Chi phí và availability
+### 12.4. Cost and Availability
 
-Schema discovery có thể tạo nhiều truy vấn hệ thống, lock/roundtrip tùy DB. Chạy metadata scan trong startup/migration/administration workflow có giới hạn hoặc cache, không quét toàn DB mỗi request. Nếu kết nối bị mất khi đang lặp ResultSet, xử lý SQLException và đóng tài nguyên ngay, không giữ cursor treo.
+Schema discovery can issue numerous system queries, locks/round trips depending on the DB. Run metadata scans inside bounded startup/migration/admin workflows or caches, never scanning the entire DB per request. If the connection drops while iterating a `ResultSet`, handle `SQLException` and close resources immediately instead of leaving cursors hanging.
 
-### 12.5. Đừng log secrets
+### 12.5. Do Not Log Secrets
 
-`DatabaseMetaData.getURL()`, `getUserName()`, driver exceptions và các server diagnostics có thể tiết lộ host, tài khoản, thậm chí cấu hình kết nối. Log tối thiểu, lọc credentials, giữ bí mật trong secret manager và không gửi trực tiếp cho end users.
+`DatabaseMetaData.getURL()`, `getUserName()`, driver exceptions, and server diagnostics can reveal hosts, accounts, or even connection strings. Log minimally, redact credentials, store secrets in a secret manager, and never send raw details to end users.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-| Lỗi | Vì sao sai? | Cách đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Coi `DatabaseMetaData` là API mới của JDBC 4.0 | Nó đã có từ JDBC 1.1 | Học lịch sử chính xác và dùng các contracts còn hỗ trợ |
-| “JDBC version 4+” nghĩa tất cả features chạy | Optional capabilities và vendor differences | Dùng `supports...` cụ thể + integration test |
-| Gọi `supportsResultSetType` rồi cho rằng updatable | Type khác concurrency | Dùng thêm `supportsResultSetConcurrency(type, mode)` |
-| Dùng `isValid` thay metadata | `isValid` chỉ kiểm tra kết nối | Dùng `connection.getMetaData()` cho khả năng/khám phá |
-| `supportsBatchUpdates()==true` nghĩa batch atomic | Batch support không đảm bảo transaction boundary | Quản lý transaction riêng và lỗi batch |
-| `supportsSavepoints()==false` nhưng vẫn tạo savepoint | DB/driver không báo hỗ trợ | Fallback hợp lệ hoặc không cho chức năng cần savepoint |
-| Đọc `getColumns` theo vị trí tùy ý | Metadata ResultSet có labels chuẩn | Dùng `COLUMN_NAME`, `DATA_TYPE`, `TYPE_NAME`... |
-| Nhầm SQL type name với Java type | `TYPE_NAME` vendor-specific, `DATA_TYPE` là `Types` code | Xác định mapping bằng metadata/docs |
-| `getTables(null,null,"%",null)` trong request UI | Scan có thể rất rộng, lộ schema | Scope table type/schema, cache và kiểm soát quyền |
-| `"customers_2026"` là tên literal trong pattern | `_` là wildcard | Escape qua `getSearchStringEscape()` |
-| Dùng `getIdentifierQuoteString` để escape SQL value | Identifier quoting khác value binding | `PreparedStatement` cho values; allowlist identifiers |
-| Giả định catalog/schema luôn hiện hữu | DBMS có mô hình namespace khác nhau | Xử lý `null` và dùng metadata methods |
-| Bỏ quên đóng ResultSet metadata | Cursor/resources có thể bị giữ | Try-with-resources |
-| Cho `ResultSet` sống lâu hơn connection | Cursor phụ thuộc connection | Đọc và chuyển thành DTO/immutable snapshot |
-| Trả danh sách rỗng với mọi SQLException | Che lỗi quyền/network | Phân biệt empty vs failure |
-| Test mock nhưng tuyên bố DB thật hỗ trợ | Mock phản ánh dữ liệu lập trình viên tạo | Integration test với vendor driver và DB |
-| Dùng Java17 và nói try-with-resources là tính năng Java6 | Nó có từ JDBC4.1/Java7 | Phân biệt API timeline |
-| Dựa vào `TABLE_SCHEM` luôn khác null | Một số DB không có schema | Xử lý nullable labels |
-| Tự thêm identifiers người dùng vào SQL | SQL injection/invalid identifier | Allowlist, quote/validate theo DB |
-| Dùng metadata làm kiểm tra quyền tuyệt đối | Quyền thực còn phụ thuộc roles/RLS/context | Authorization và execution policy riêng |
+| Treating `DatabaseMetaData` as a new JDBC 4.0 API | It existed since JDBC 1.1 | Learn history accurately and use supported contracts |
+| "JDBC version 4+" means every feature works | Optional capabilities and vendor differences exist | Use specific `supports...` + integration tests |
+| Calling `supportsResultSetType` and assuming updatable | Type differs from concurrency | Also call `supportsResultSetConcurrency(type, mode)` |
+| Using `isValid` instead of metadata | `isValid` only checks connection health | Use `connection.getMetaData()` for capability/discovery |
+| `supportsBatchUpdates()==true` means batches are atomic | Batch support does not guarantee transaction boundaries | Manage transactions and batch errors separately |
+| `supportsSavepoints()==false` yet creating savepoints anyway | DB/driver reported no support | Valid fallback or disallow savepoint-dependent features |
+| Reading `getColumns` by arbitrary column index | Metadata `ResultSet`s have standard labels | Use `COLUMN_NAME`, `DATA_TYPE`, `TYPE_NAME`, etc. |
+| Confusing SQL type names with Java types | `TYPE_NAME` is vendor-specific; `DATA_TYPE` is a `Types` code | Determine mappings via metadata/docs |
+| Calling `getTables(null,null,"%",null)` in UI requests | Scan can be huge and leak schema | Scope table types/schemas, cache, and enforce access control |
+| Treating `"customers_2026"` as a literal name in patterns | `_` is a wildcard | Escape via `getSearchStringEscape()` |
+| Using `getIdentifierQuoteString` to escape SQL values | Identifier quoting differs from value binding | Use `PreparedStatement` for values; allowlist identifiers |
+| Assuming catalog/schema always exist | DBMSs have different namespace models | Handle `null` and use metadata methods |
+| Forgetting to close metadata `ResultSet`s | Cursors/resources can leak | Try-with-resources |
+| Letting a `ResultSet` outlive its connection | Cursors depend on connections | Read and map into DTOs/immutable snapshots |
+| Returning empty list on every `SQLException` | Hides permission/network errors | Distinguish empty vs. failure |
+| Testing mocks and claiming real DB support | Mocks reflect programmer-defined data | Integration test with vendor driver and DB |
+| Using Java 17 and calling try-with-resources a Java 6 feature | It arrived in JDBC 4.1/Java 7 | Keep API timelines distinct |
+| Relying on `TABLE_SCHEM` never being null | Some DBs have no schemas | Handle nullable labels |
+| Directly inserting user identifiers into SQL | SQL injection/invalid identifiers | Allowlist, quote/validate per DB |
+| Treating metadata as definitive permission checks | Effective rights depend on roles/RLS/context | Separate authorization and execution policies |
 
-## 14. Checklist kiểm thử với database thật
+## 14. Checklist for Testing with a Real Database
 
-Khi có JDBC driver + database test, hãy kiểm tra tối thiểu:
+When you have a JDBC driver + test database, verify at minimum:
 
-1. **Kết nối:** `DataSource.getConnection()` thành công; `getMetaData()` không null, connection đóng đúng.
-2. **Identity:** tên DB, driver, JDBC version được ghi nhận dưới dạng diagnostics đã lọc.
-3. **Transactions:** `supportsTransactions` và `getDefaultTransactionIsolation` phù hợp, thử commit/rollback hai connections.
-4. **Savepoints:** nếu `supportsSavepoints`, thử tạo, rollback và release đúng transaction.
-5. **Batch:** `supportsBatchUpdates` tương ứng với `executeBatch` trên schema mẫu; xử lý partial results/BatchUpdateException.
-6. **Generated keys:** nếu hỗ trợ, insert schema có generated ID rồi lấy key và kiểm chứng.
-7. **ResultSet modes:** thử type và concurrency combinations đã báo hỗ trợ với query phù hợp.
-8. **Schemas/catalogs:** `getCatalogs/getSchemas/getTableTypes` phản ánh objects/permissions mong đợi.
-9. **Tables/columns:** tạo bảng có tên chứa `_` và thử `getSearchStringEscape`; kiểm tra `DATA_TYPE`, `COLUMN_SIZE` và nullability.
-10. **Composite primary/foreign keys:** kiểm tra `KEY_SEQ` và tên bảng/cột hai phía.
-11. **Limitations:** thử một feature không hỗ trợ, ghi nhận loại SQLException và fallback.
-12. **Connection pooling:** metadata từ logical connection và lifecycle ResultSet không leak khi trả connection.
-13. **Read permissions:** user bị hạn chế không thấy bảng nhạy cảm ngoài policy (thực nghiệm theo DB).
-14. **Driver update:** chạy lại khi nâng phiên bản JDK/driver/database, ghi lại những thay đổi metadata.
-15. **Performance:** đo thời gian/roundtrip của full discovery và query scoped vào catalog/schema/table.
+1. **Connection:** `DataSource.getConnection()` succeeds; `getMetaData()` is non-null, connection closes cleanly.
+2. **Identity:** DB name, driver, and JDBC version recorded as redacted diagnostics.
+3. **Transactions:** `supportsTransactions` and `getDefaultTransactionIsolation` match expectations; test commit/rollback across two connections.
+4. **Savepoints:** if `supportsSavepoints`, test creating, rolling back, and releasing within a transaction.
+5. **Batch:** `supportsBatchUpdates` matches `executeBatch` on a sample schema; handle partial results/`BatchUpdateException`.
+6. **Generated keys:** if supported, insert into a schema with generated IDs, retrieve keys, and verify.
+7. **ResultSet modes:** test advertised type and concurrency combinations with appropriate queries.
+8. **Schemas/catalogs:** `getCatalogs/getSchemas/getTableTypes` reflect expected objects/permissions.
+9. **Tables/columns:** create a table containing `_` and test `getSearchStringEscape`; verify `DATA_TYPE`, `COLUMN_SIZE`, and nullability.
+10. **Composite primary/foreign keys:** check `KEY_SEQ` and table/column names on both sides.
+11. **Limitations:** test an unsupported feature, observe the `SQLException` type and fallback.
+12. **Connection pooling:** metadata from logical connections and `ResultSet` lifecycles do not leak on connection return.
+13. **Read permissions:** restricted users do not see out-of-policy sensitive tables (verified empirically per DB).
+14. **Driver upgrades:** re-run when upgrading JDK/driver/database versions, noting metadata changes.
+15. **Performance:** measure time/round trips for full discovery vs. catalog/schema/table-scoped queries.
 
-Bài lab mock ở mục 9 **không thay thế checklist này**. Chỉ có test thật mới xác nhận khả năng của một DBMS và driver cụ thể dưới schema/permissions thực tế.
+The mock lab in section 9 **does not replace this checklist**. Only real tests confirm the capabilities of a specific DBMS and driver under real schemas/permissions.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-**Câu 1.** `DatabaseMetaData` do DB server hay JDK tự tạo?
+**Question 1.** Is `DatabaseMetaData` created by the DB server or the JDK itself?
 
-**Đáp án:** Nó là interface chuẩn của JDBC; **driver** triển khai và trả qua `Connection.getMetaData()`. Kết quả mô tả phối hợp driver + DBMS và connection hiện tại.
+**Answer:** It is a standard JDBC interface; the **driver** implements and returns it via `Connection.getMetaData()`. Results describe the combination of driver + DBMS and current connection.
 
-**Câu 2.** Có thể chỉ nhìn `getJDBCMajorVersion() == 4` rồi bật savepoints và generated keys cho mọi database không?
+**Question 2.** Can you simply inspect `getJDBCMajorVersion() == 4` and enable savepoints and generated keys for every database?
 
-**Đáp án:** Không. Sử dụng `supportsSavepoints`, `supportsGetGeneratedKeys` và integration tests với DB thật. JDBC version không chứng minh mỗi capability optional.
+**Answer:** No. Use `supportsSavepoints`, `supportsGetGeneratedKeys`, and integration tests on a real DB. JDBC version does not prove each optional capability.
 
-**Câu 3.** `supportsResultSetType(TYPE_SCROLL_INSENSITIVE)==true` có đồng nghĩa với `CONCUR_UPDATABLE` không?
+**Question 3.** Does `supportsResultSetType(TYPE_SCROLL_INSENSITIVE) == true` imply `CONCUR_UPDATABLE`?
 
-**Đáp án:** Không. Kiểm tra cặp `supportsResultSetConcurrency(type, concurrency)` riêng; cả khi true, một query cụ thể có thể không updatable.
+**Answer:** No. Check the `supportsResultSetConcurrency(type, concurrency)` pair separately; even when true, a specific query might not be updatable.
 
-**Câu 4.** Khi `getTables` trả ResultSet rỗng, kết luận chắc chắn không có bảng tương ứng được không?
+**Question 4.** When `getTables` returns an empty `ResultSet`, can you conclude for certain that no matching tables exist?
 
-**Đáp án:** Không. Phải kiểm tra catalog/schema/pattern/type filters, quyền truy cập, metadata availability và lỗi truy vấn; 0 rows không giải thích lý do.
+**Answer:** No. Check catalog/schema/pattern/type filters, access permissions, metadata availability, and query errors; 0 rows does not explain the reason.
 
-**Câu 5.** Vì sao tên `customer_2026` phải escape khi dùng trong `getTables`?
+**Question 5.** Why must a name like `customer_2026` be escaped when passed to `getTables`?
 
-**Đáp án:** Tham số là **pattern**, trong đó `_` match đúng một ký tự. Dùng `getSearchStringEscape()` để biểu diễn literal underscore.
+**Answer:** The parameter is a **pattern**, where `_` matches any single character. Use `getSearchStringEscape()` to represent a literal underscore.
 
-**Câu 6.** Có được dùng `getSearchStringEscape()` để ngăn SQL injection trong `SELECT` không?
+**Question 6.** Can `getSearchStringEscape()` be used to prevent SQL injection in a `SELECT`?
 
-**Đáp án:** Không. Nó dành cho **metadata search patterns**; SQL values dùng prepared-statement parameters, identifiers cần validation/allowlist và quoting đúng DBMS.
+**Answer:** No. It is for **metadata search patterns**; SQL values use prepared-statement parameters, and identifiers need validation/allowlisting and DBMS-appropriate quoting.
 
-**Câu 7.** `getColumns` trả `DATA_TYPE` và `TYPE_NAME` khác nhau thế nào?
+**Question 7.** How do `DATA_TYPE` and `TYPE_NAME` returned by `getColumns` differ?
 
-**Đáp án:** `DATA_TYPE` là mã tương ứng `java.sql.Types`, `TYPE_NAME` là tên kiểu theo DBMS. Không suy tất cả vendor hỗ trợ mọi kiểu SQL theo cùng cách.
+**Answer:** `DATA_TYPE` is the code matching `java.sql.Types`, whereas `TYPE_NAME` is the DBMS-specific type name. Do not assume all vendors support every SQL type identically.
 
-**Câu 8.** Vì sao phải đóng `ResultSet` metadata?
+**Question 8.** Why must metadata `ResultSet`s be closed?
 
-**Đáp án:** Nó có thể giữ cursor và tài nguyên phía driver/server. Dùng try-with-resources trong phạm vi connection còn mở và chuyển data cần dùng lâu dài thành immutable snapshot.
+**Answer:** They can hold cursors and driver/server resources. Use try-with-resources while the connection is open and copy long-lived data into immutable snapshots.
 
-**Câu 9.** Demo in `transactions=true` thì có phải kiểm tra được một transaction đã commit không?
+**Question 9.** If the demo prints `transactions=true`, does that mean it tested committing a transaction?
 
-**Đáp án:** Không. Đó là fixture trong dynamic proxy, không có DB. Hãy chạy integration test với database thật.
+**Answer:** No. That came from a dynamic proxy fixture with no DB. Run integration tests with a real database.
 
-**Câu 10.** `Connection.getSchema()` có phải JDBC 4.0/Java 6 không?
+**Question 10.** Is `Connection.getSchema()` from JDBC 4.0/Java 6?
 
-**Đáp án:** Không. API này bổ sung ở **JDBC 4.1/Java 7**; hợp lệ với ví dụ `--release 17` nhưng không nên gán là API Java 6.
+**Answer:** No. That API was added in **JDBC 4.1/Java 7**; it is valid in `--release 17` examples, though it should not be mislabeled as a Java 6 API.
 
-### Bài tập thực hành
+### Hands-on Exercises
 
-1. Sửa fixture `supportsSavepoints` thành true; viết test chọn đường savepoint, nhưng không tuyên bố mock thực hiện savepoint trên DB.
-2. Sửa fixture `supportsResultSetConcurrency(TYPE_SCROLL_INSENSITIVE, CONCUR_UPDATABLE)` thành true, rồi viết feature gate chọn query mode tương ứng.
-3. Thêm một `ResultSet` metadata rỗng và assert code không ném exception ở `while (rs.next())`.
-4. Thêm `getImportedKeys` mock với hai cột composite FK và test `KEY_SEQ`/`FKCOLUMN_NAME`.
-5. Thêm input `"order_%\\draft"` vào `literalPattern` và assert escape token, `_` và `%` đều được escape.
-6. Dùng DataSource và database sandbox để tạo bảng tên có underscore; so sánh kết quả `getTables` trước/sau escape.
-7. Thử `getTableTypes()` trên DB thật rồi lấy cả `TABLE` và `VIEW`; không giả định tên table types giống hệt qua vendors.
-8. Viết DTO `TableInfo` cho metadata rows, đọc tất cả data trong try-with-resources rồi **đóng ResultSet trước khi trả danh sách**.
-9. Thiết lập pool và thử `getMetaData` trên logical connection; xác minh không giữ cursor/connection lâu ngoài nhu cầu.
-10. Lập bảng so sánh `getJDBCMajorVersion` với `supportsBatchUpdates`/`supportsSavepoints` của hai JDBC drivers hiện đại trên hai DBMS khác nhau và giải thích sự khác biệt.
+1. Change the fixture's `supportsSavepoints` to true; write a test selecting the savepoint branch without claiming the mock performs DB savepoints.
+2. Change the fixture's `supportsResultSetConcurrency(TYPE_SCROLL_INSENSITIVE, CONCUR_UPDATABLE)` to true, then write a feature gate selecting the corresponding query mode.
+3. Add an empty metadata `ResultSet` and assert the code throws no exceptions in `while (rs.next())`.
+4. Add a `getImportedKeys` mock with two composite FK columns and test `KEY_SEQ`/`FKCOLUMN_NAME`.
+5. Pass `"order_%\\draft"` into `literalPattern` and assert the escape token, `_`, and `%` are all escaped.
+6. Using a `DataSource` and sandbox database, create a table with an underscore in its name; compare `getTables` results before and after escaping.
+7. Try `getTableTypes()` on a real DB and fetch both `TABLE` and `VIEW`; do not assume table type names are identical across vendors.
+8. Write a `TableInfo` DTO for metadata rows, read all data inside try-with-resources, and **close the `ResultSet` before returning the list**.
+9. Set up a pool and test `getMetaData` on a logical connection; verify no cursors/connections are held longer than needed.
+10. Build a comparison table of `getJDBCMajorVersion` vs. `supportsBatchUpdates`/`supportsSavepoints` for two modern JDBC drivers across two different DBMSs and explain the differences.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Official References Still Applicable
 
-- [Java SE 26 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): hợp đồng phát hiện DB/driver features, metadata result sets, search patterns, supports methods.
+- [Java SE 26 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): contract for DB/driver feature discovery, metadata result sets, search patterns, `supports` methods.
 - [Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `getMetaData`, transactions, isolation, `getCatalog/getSchema`.
-- [Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): cursor, getters và lifecycle.
+- [Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): cursor, getters, and lifecycle.
 - [Java SE 26 — Statement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html): batch operations, generated keys, query modes.
-- [Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding và batch.
+- [Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding and batches.
 - [Java SE 26 — SQLException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, exception chaining.
-- [Java SE 26 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): feature unsupported contract.
-- [Java SE 26 — DatabaseMetaData package context](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): lịch sử JDBC 4.x và nguồn gốc các features.
-- [Java SE 26 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): connection factory cho ứng dụng.
-- [Java SE 26 — Types](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): SQL type codes được trả qua `DATA_TYPE`.
-- [Java SE 17 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html): đối chiếu API biên dịch `--release 17`.
+- [Java SE 26 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): unsupported feature contract.
+- [Java SE 26 — DatabaseMetaData package context](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.x history and feature origins.
+- [Java SE 26 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): connection factory for applications.
+- [Java SE 26 — Types](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): SQL type codes returned via `DATA_TYPE`.
+- [Java SE 17 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/DatabaseMetaData.html): API cross-reference for `--release 17` compilation.
 
-**Ghi nhớ:** `DatabaseMetaData` là công cụ **khám phá khả năng và cấu trúc DB của cặp driver/DBMS thực tế**. Dùng `supports...` để quyết định nhánh hợp lệ, `getTables/getColumns/getPrimaryKeys` để đọc schema, `getSearchStringEscape` cho metadata patterns, và **đóng metadata ResultSet** đúng lifecycle. Kết quả hỗ trợ được báo cáo vẫn cần kiểm chứng bằng thao tác SQL thực trong integration tests; không dựa vào JDBC version hay một mock để khẳng định tính năng production.
+**Remember:** `DatabaseMetaData` is the tool for **discovering the capabilities and DB structure of an actual driver/DBMS pair**. Use `supports...` to choose valid branches, `getTables/getColumns/getPrimaryKeys` to read schemas, `getSearchStringEscape` for metadata patterns, and **close metadata `ResultSet`s** in the right lifecycle. Reported support must still be verified with real SQL operations in integration tests; never rely on JDBC version or a mock to guarantee production features.

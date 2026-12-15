@@ -1,14 +1,14 @@
-# Metadata TIFF và kiểm tra bộ đọc, bộ ghi hỗ trợ (Java 9+)
+# TIFF Metadata and Checking Supported Readers and Writers (Java 9+)
 
-## Mục tiêu
+## Objectives
 
-Từ Java 9, JDK có bộ đọc/ghi TIFF qua Java Image I/O và các API công khai trong `javax.imageio.plugins.tiff`, thuộc mô-đun `java.desktop`. Các API này vẫn hiện hành trên JDK hiện đại. Bài học giải thích cấu trúc TIFF, cách kiểm tra bộ đọc/bộ ghi, đọc và chỉnh metadata, kiểm tra file nhiều trang, tính tương thích của tag/nén và quy trình kiểm thử thực tế.
+Since Java 9, the JDK includes a TIFF reader and writer via Java Image I/O and public APIs in `javax.imageio.plugins.tiff`, part of the `java.desktop` module. These APIs remain current on modern JDKs. This lesson explains TIFF structure, how to inspect readers and writers, reading and modifying metadata, inspecting multi-page files, tag/compression compatibility, and practical testing workflows.
 
-Sau bài này, bạn có thể xác minh đúng runtime có TIFF reader/writer không; phân biệt “provider đăng ký TIFF” với “có thể đọc/ghi file cụ thể”; truy cập `TIFFDirectory`, `TIFFTag`, `TIFFField`; tạo TIFF có `ImageDescription`; và tránh làm mất Exif/GPS, orientation hay thông tin của các trang khác.
+After this lesson, you will be able to verify accurately whether a runtime has a TIFF reader/writer; distinguish "a provider registered for TIFF" from "capable of reading/writing a specific file"; work with `TIFFDirectory`, `TIFFTag`, and `TIFFField`; create a TIFF containing `ImageDescription`; and avoid losing Exif/GPS, orientation, or information from other pages.
 
-## 1. TIFF và metadata được tổ chức thế nào?
+## 1. How Are TIFF and Its Metadata Structured?
 
-TIFF (Tagged Image File Format) có thể chứa một hoặc nhiều **Image File Directory (IFD)**. Mỗi IFD chứa các **entry** gắn với tag number, type, count và value, mô tả dữ liệu của một ảnh/trang và đôi khi trỏ tới IFD khác. Dữ liệu raster có thể nằm theo strip/tile và có nén.
+TIFF (Tagged Image File Format) can contain one or more **Image File Directories (IFDs)**. Each IFD holds **entries** associated with a tag number, type, count, and value, describing the data of an image/page and sometimes pointing to another IFD. Raster data may be stored in strips or tiles and may be compressed.
 
 ```text
 TIFF
@@ -18,46 +18,46 @@ TIFF
 │   ├── Compression, PhotometricInterpretation
 │   ├── Orientation, XResolution, YResolution
 │   ├── ImageDescription
-│   └── Strip/Tile offsets + dữ liệu ảnh
-├── IFD 1, IFD 2... nếu có nhiều trang
-└── Sub-IFD/extension nếu có Exif, GPS...
+│   └── Strip/Tile offsets + image data
+├── IFD 1, IFD 2... if multi-page
+└── Sub-IFD/extension if Exif, GPS... present
 ```
 
-Các tag phổ biến trong `BaselineTIFFTagSet`:
+Common tags in `BaselineTIFFTagSet`:
 
-| Tag number | Hằng Java | Nội dung |
+| Tag number | Java constant | Contents |
 | --- | --- | --- |
-| 256 / 257 | `TAG_IMAGE_WIDTH` / `TAG_IMAGE_LENGTH` | Kích thước ảnh |
-| 259 | `TAG_COMPRESSION` | Kiểu nén dữ liệu ảnh |
-| 270 | `TAG_IMAGE_DESCRIPTION` | Chuỗi mô tả TIFF ASCII |
-| 274 | `TAG_ORIENTATION` | Hướng hiển thị |
-| 282 / 283 | `TAG_X_RESOLUTION` / `TAG_Y_RESOLUTION` | Độ phân giải kiểu rational |
-| 296 | `TAG_RESOLUTION_UNIT` | Đơn vị độ phân giải |
+| 256 / 257 | `TAG_IMAGE_WIDTH` / `TAG_IMAGE_LENGTH` | Image dimensions |
+| 259 | `TAG_COMPRESSION` | Image data compression type |
+| 270 | `TAG_IMAGE_DESCRIPTION` | TIFF ASCII description string |
+| 274 | `TAG_ORIENTATION` | Display orientation |
+| 282 / 283 | `TAG_X_RESOLUTION` / `TAG_Y_RESOLUTION` | Rational resolution values |
+| 296 | `TAG_RESOLUTION_UNIT` | Resolution unit |
 
-Metadata và raster có quan hệ nhưng là hai việc khác nhau: đọc `Orientation` không có nghĩa thư viện đã xoay pixel; sửa `ImageWidth` trong metadata không thay đổi ảnh. Một file TIFF có thể hợp lệ nhưng cần kiểu nén, pixel layout hoặc extension mà reader hiện tại không hỗ trợ.
+Metadata and raster data are related but separate: reading `Orientation` does not mean the library has rotated the pixels; editing `ImageWidth` in metadata does not resize the image. A TIFF file can be valid yet require a compression scheme, pixel layout, or extension unsupported by the current reader.
 
-## 2. Các API hiện hành nên dùng
+## 2. Current APIs to Use
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `ImageIO` | Khám phá Image I/O plug-in, tạo stream, tìm reader/writer |
-| `ImageReader` | Đọc kích thước, số trang, `IIOMetadata` và pixel từng trang |
-| `ImageWriter` | Ghi một ảnh hoặc chuỗi ảnh, gắn metadata |
-| `ImageTypeSpecifier` | Mô tả kiểu ảnh để kiểm tra khả năng writer |
-| `ImageReadParam` / `ImageWriteParam` | Cấu hình vùng đọc, kiểu nén, chất lượng… nếu provider hỗ trợ |
-| `IIOMetadata` | Metadata ở dạng native của provider hoặc dạng chung |
-| `TIFFDirectory` | Một IFD, cho phép đọc/ghi các `TIFFField` |
-| `TIFFField` | Tag, type, count và dữ liệu của một field |
-| `TIFFTag` / `TIFFTagSet` | Định nghĩa tag và tập tag |
-| `BaselineTIFFTagSet` | Tag TIFF cơ bản |
-| `ExifTIFFTagSet` / `ExifGPSTagSet` / `GeoTIFFTagSet` | Các tập tag mở rộng |
-| `TIFFImageReadParam` | Tùy chọn tag set, đọc tag chưa biết trong TIFF plugin tương thích |
+| `ImageIO` | Discover Image I/O plug-ins, create streams, find readers/writers |
+| `ImageReader` | Read dimensions, page count, `IIOMetadata`, and per-page pixels |
+| `ImageWriter` | Write an image or image sequence, attach metadata |
+| `ImageTypeSpecifier` | Describe an image type to check writer capabilities |
+| `ImageReadParam` / `ImageWriteParam` | Configure source region, compression, quality… if supported by the provider |
+| `IIOMetadata` | Metadata in provider-native or standard format |
+| `TIFFDirectory` | An IFD allowing reading/writing `TIFFField` objects |
+| `TIFFField` | Tag, type, count, and value data of a field |
+| `TIFFTag` / `TIFFTagSet` | Tag and tag-set definitions |
+| `BaselineTIFFTagSet` | Baseline TIFF tags |
+| `ExifTIFFTagSet` / `ExifGPSTagSet` / `GeoTIFFTagSet` | Extension tag sets |
+| `TIFFImageReadParam` | Tag-set options and reading unknown tags in compatible TIFF plugins |
 
-`javax.imageio.plugins.tiff` bắt đầu bằng `javax` nhưng **không phải API lỗi thời**; dùng các class công khai này thay vì phụ thuộc vào class triển khai nội bộ của JDK. Chương trình Java 17+ chạy classpath thông thường không cần thêm thư viện ngoài. Nếu dùng named module, khai báo `requires java.desktop;`.
+`javax.imageio.plugins.tiff` starts with `javax`, but it is **not a deprecated API**; use these public classes rather than depending on internal JDK implementation classes. Java 17+ programs running on the classpath require no external libraries. With named modules, declare `requires java.desktop;`.
 
-## 3. Phát hiện khả năng đọc/ghi TIFF
+## 3. Detecting TIFF Read/Write Capabilities
 
-Các API khám phá provider:
+Provider discovery APIs:
 
 ```java
 Iterator<ImageReader> readers =
@@ -66,21 +66,21 @@ Iterator<ImageWriter> writers =
         ImageIO.getImageWritersByFormatName("TIFF");
 ```
 
-Hai lệnh này **chỉ phát hiện provider đăng ký tên định dạng**, chưa chứng minh provider giải mã được bất kỳ biến thể TIFF nào.
+These two calls **only discover providers registered under that format name**; they do not prove a provider can decode every TIFF variant.
 
-Khi cần xác minh sâu hơn:
+To verify more thoroughly:
 
-- **File cụ thể:** tạo `ImageInputStream` và gọi `ImageIO.getImageReaders(input)` để chọn reader dựa trên dữ liệu thực; đuôi `.tif` hoặc `.tiff` không đủ.
-- **Kiểu raster:** dùng `ImageIO.getImageWriters(imageType, "TIFF")` hoặc `ImageWriterSpi.canEncodeImage(imageType)`.
-- **Nén:** hỏi `ImageWriteParam.canWriteCompressed()`; khi thích hợp chuyển sang `ImageWriteParam.MODE_EXPLICIT` và lấy `getCompressionTypes()`.
-- **Multi-page:** xem `writer.canWriteSequence()`; đọc nhiều trang bằng các chỉ số `reader.getImageMetadata(i)`, `getWidth(i)`, `getHeight(i)`.
-- **Metadata:** kiểm tra `reader.getImageMetadata(i)`, `writer.getDefaultImageMetadata(...)` và các tên metadata format được công bố.
+- **Specific file:** open an `ImageInputStream` and call `ImageIO.getImageReaders(input)` to choose a reader based on actual data; a `.tif` or `.tiff` extension is not enough.
+- **Raster type:** use `ImageIO.getImageWriters(imageType, "TIFF")` or `ImageWriterSpi.canEncodeImage(imageType)`.
+- **Compression:** query `ImageWriteParam.canWriteCompressed()`; when appropriate, switch to `ImageWriteParam.MODE_EXPLICIT` and inspect `getCompressionTypes()`.
+- **Multi-page:** check `writer.canWriteSequence()`; read multiple pages via `reader.getImageMetadata(i)`, `getWidth(i)`, `getHeight(i)`.
+- **Metadata:** inspect `reader.getImageMetadata(i)`, `writer.getDefaultImageMetadata(...)`, and advertised metadata format names.
 
-Một tên nén xuất hiện trong `getCompressionTypes()` cũng chưa có nghĩa writer hỗ trợ tên nén đó với **mọi** pixel type. Đặc biệt nén fax gắn với ảnh 1-bit; kiểu nén JPEG-in-TIFF lại có giới hạn tương thích riêng. Kiểm chứng bằng sample tương ứng và đọc lại output.
+Seeing a compression name in `getCompressionTypes()` does not guarantee the writer supports that compression with **every** pixel type. In particular, fax compression applies to 1-bit images, and JPEG-in-TIFF has its own compatibility constraints. Verify with representative samples and read back the output.
 
-### Ví dụ Java 17+: khảo sát provider
+### Java 17+ example: inspecting providers
 
-Lưu thành `TiffSupportCheck.java`:
+Save as `TiffSupportCheck.java`:
 
 ```java
 import java.awt.image.BufferedImage;
@@ -144,21 +144,21 @@ public class TiffSupportCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```sh
 javac --release 17 -encoding UTF-8 TiffSupportCheck.java
 java TiffSupportCheck
 ```
 
-Output phụ thuộc provider được đăng ký trên máy nên không có danh sách cố định. Đã thử tương đương trên OpenJDK 24: reader/writer TIFF tích hợp đều hiện diện; writer công bố hỗ trợ kiểu RGB, ghi sequence và có nhiều kiểu nén. Không dựa vào tên class implementation hoặc thứ tự/tên compression từ một máy để cấu hình production.
+Output depends on the providers registered on the machine, so there is no fixed list. Tested equivalently on OpenJDK 24: the built-in TIFF reader and writer are present; the writer advertises support for RGB, sequence writing, and multiple compression types. Do not hardcode implementation class names or compression ordering/names observed on one machine into production configuration.
 
-## 4. Dữ liệu TIFF native metadata và tag
+## 4. Native TIFF Metadata and Tags
 
-`ImageReader.getImageMetadata(0)` trả một `IIOMetadata` của trang 0 khi reader hỗ trợ metadata, hoặc có thể `null`. `TIFFDirectory.createFromMetadata(metadata)` chuyển đối tượng metadata TIFF tương thích thành IFD. `TIFFDirectory.getTIFFField(number)` lấy field theo tag; nếu tag không có, kết quả là `null`.
+`ImageReader.getImageMetadata(0)` returns an `IIOMetadata` for page 0 if the reader supports metadata, or `null`. `TIFFDirectory.createFromMetadata(metadata)` converts a compatible TIFF metadata object into an IFD. `TIFFDirectory.getTIFFField(number)` fetches a field by tag; if the tag is absent, it returns `null`.
 
 ```java
-// Minh họa: reader đã setInput(...) vào TIFF và còn mở.
+// Illustrative: reader has setInput(...) on a TIFF and is still open.
 IIOMetadata metadata = reader.getImageMetadata(0);
 if (metadata != null) {
     TIFFDirectory directory = TIFFDirectory.createFromMetadata(metadata);
@@ -172,29 +172,29 @@ if (metadata != null) {
 }
 ```
 
-Đoạn này cần `reader` đã được tạo đúng và import `javax.imageio.metadata.IIOMetadata` cùng các class `javax.imageio.plugins.tiff`.
+This snippet requires a properly initialized `reader` and imports for `javax.imageio.metadata.IIOMetadata` plus the `javax.imageio.plugins.tiff` classes.
 
-Những điểm quan trọng:
+Important points:
 
-- Một field có `getTagNumber()`, `getType()`, `getCount()` và dữ liệu. Dùng `getAsString` cho TIFF ASCII, `getAsInt` cho số phù hợp, `getAsRational` cho giá trị phân số; kiểm tra type/count trước.
-- `TIFFDirectory.getTIFFFields()` chỉ trả các field của directory đó. Tag Exif/GPS có thể nằm trong sub-IFD được trỏ từ field cha, cần truy cập cấu trúc tương ứng.
-- Đừng in toàn bộ dữ liệu tag có kích thước lớn hoặc dữ liệu nhị phân không tin cậy ra log.
-- `TIFFDirectory.createFromMetadata` yêu cầu một metadata format tương thích với TIFF Image I/O plugin. Nếu chuyển metadata từ provider không tương thích, có thể gặp `IllegalArgumentException` hoặc `IIOInvalidTreeException`.
+- A field exposes `getTagNumber()`, `getType()`, `getCount()`, and its data. Use `getAsString` for TIFF ASCII, `getAsInt` for appropriate integers, and `getAsRational` for rational numbers; check type and count first.
+- `TIFFDirectory.getTIFFFields()` returns only the fields of that directory. Exif/GPS tags may reside in a sub-IFD referenced from a parent field, requiring traversal of the corresponding structure.
+- Do not dump large tag payloads or untrusted binary data to logs.
+- `TIFFDirectory.createFromMetadata` requires a metadata format compatible with the TIFF Image I/O plugin. Passing metadata from an incompatible provider can throw `IllegalArgumentException` or `IIOInvalidTreeException`.
 
-Hai tên metadata format cần nhận biết:
+Two metadata format names to recognize:
 
-| Metadata format | Ý nghĩa |
+| Metadata format | Meaning |
 | --- | --- |
-| `javax_imageio_tiff_image_1.0` | Native TIFF metadata, có cấu trúc `TIFFIFD` và `TIFFField` |
-| `javax_imageio_1.0` | Dạng chuẩn chung Image I/O, không biểu diễn lossless mọi trường riêng của TIFF |
+| `javax_imageio_tiff_image_1.0` | Native TIFF metadata, structured around `TIFFIFD` and `TIFFField` |
+| `javax_imageio_1.0` | Generic Image I/O standard format; does not losslessly represent all TIFF-specific fields |
 
-Một `TIFFTagSet` cho biết cách diễn giải tag, **không bảo đảm** tất cả TIFF extension đều có thể đọc/ghi. Ví dụ API public có `GeoTIFFTagSet` và `ExifGPSTagSet`, nhưng một reader cụ thể vẫn có thể không hỗ trợ biến thể của file bạn đang xử lý.
+A `TIFFTagSet` describes how tags are interpreted; it **does not guarantee** all TIFF extensions can be read or written. For example, the public API includes `GeoTIFFTagSet` and `ExifGPSTagSet`, yet a specific reader may still not support the variant in the file you are processing.
 
-## 5. Ví dụ Java chạy hoàn chỉnh: ghi metadata, đọc lại TIFF trong bộ nhớ
+## 5. Complete Runnable Java Example: Writing Metadata and Reading Back in Memory
 
-Ví dụ này tạo một TIFF RGB 2 × 1, gắn tag `ImageDescription`, dùng chính bytes đã ghi để đọc lại metadata, kích thước, số trang và giá trị pixel. Không yêu cầu file TIFF đầu vào và không cần thư viện ngoài.
+This example creates a 2 × 1 RGB TIFF, attaches an `ImageDescription` tag, and reads back the written bytes to verify metadata, dimensions, page count, and pixel value. No input TIFF file or external library is required.
 
-Lưu `TiffMetadataRoundTrip.java`:
+Save as `TiffMetadataRoundTrip.java`:
 
 ```java
 import java.awt.image.BufferedImage;
@@ -289,14 +289,14 @@ public class TiffMetadataRoundTrip {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```sh
 javac --release 17 -encoding UTF-8 TiffMetadataRoundTrip.java
 java TiffMetadataRoundTrip
 ```
 
-Đầu ra đã kiểm chứng trên OpenJDK 24 có TIFF reader/writer tích hợp:
+Output verified on OpenJDK 24 with the built-in TIFF reader/writer:
 
 ```text
 size=2x1
@@ -305,15 +305,15 @@ pages=1
 pixelOk=true
 ```
 
-Phân tích: `getDefaultImageMetadata(...)` lấy metadata tương thích từ writer đã chọn; `TIFFDirectory.addTIFFField(...)` thêm description vào IFD; `getAsMetadata()` chuyển về metadata để đưa cho `writer.write(...)`. Sau đó, reader được chọn từ **bytes thật** và metadata/pixel được kiểm tra lại, nhờ vậy thấy được cả thành công của ghi và đọc.
+Analysis: `getDefaultImageMetadata(...)` obtains compatible metadata from the chosen writer; `TIFFDirectory.addTIFFField(...)` adds the description to the IFD; `getAsMetadata()` converts it back to metadata for `writer.write(...)`. Afterwards, a reader is selected from the **actual bytes** and the metadata and pixel are verified, confirming both write and read succeeded.
 
-`TIFFTag.TIFF_ASCII` dành cho dữ liệu ASCII. Ví dụ dùng `"Demo TIFF"` thay vì chuỗi Unicode tiếng Việt. Không ghi text Unicode không có quy ước vào field TIFF ASCII rồi mặc định các phần mềm khác sẽ hiển thị đúng; phải xác định encoding/chuẩn metadata được hai phía hỗ trợ.
+`TIFFTag.TIFF_ASCII` is intended for ASCII data. The example uses `"Demo TIFF"` rather than non-ASCII Unicode text. Do not write unstandardized Unicode text into a TIFF ASCII field assuming other software will display it properly; agree on an encoding/metadata standard supported by both sides.
 
-## 6. Chương trình đọc metadata từ file thực tế
+## 6. Program to Read Metadata from a Real File
 
-Để đọc một file TIFF thật, tạo `ImageInputStream`, chọn reader bằng `ImageIO.getImageReaders(input)`, kiểm tra format, sau đó lấy `reader.getImageMetadata(i)` và field theo từng trang.
+To inspect a real TIFF file, create an `ImageInputStream`, select a reader with `ImageIO.getImageReaders(input)`, verify the format, and then inspect `reader.getImageMetadata(i)` and per-page fields.
 
-Lưu `TiffInspector.java`:
+Save `TiffInspector.java`:
 
 ```java
 import java.io.File;
@@ -401,23 +401,23 @@ public class TiffInspector {
 }
 ```
 
-Chạy với file TIFF đã có:
+Run with an existing TIFF file:
 
 ```sh
 javac --release 17 -encoding UTF-8 TiffInspector.java
 java TiffInspector "scan.tif"
 ```
 
-Output của chương trình này thay đổi theo file/provider nên không công bố một stdout giả định. Với file nhiều trang, `getNumImages(true)` có thể phải quét toàn bộ file; chương trình giới hạn **hiển thị** ba trang đầu nhưng việc đếm trang vẫn có chi phí. Do đó dùng ví dụ này trên file đã kiểm soát; với upload hoặc file lớn phải giới hạn kích thước/độ phức tạp ngay trước bước đọc.
+This program's output varies by file and provider, so no hypothetical stdout is shown. For multi-page files, `getNumImages(true)` may scan the entire file; the program caps **display** at the first three pages, yet counting pages still incurs scanning cost. Use this example on controlled files; for uploads or large files, enforce size and complexity limits before reading.
 
-Chỉ lấy `reader.getImageMetadata(i)` thường không cần giải mã mọi pixel, trong khi `reader.read(i)` sẽ giải mã ảnh tương ứng. `ImageIO.read(file)` tiện cho một `BufferedImage` nhưng **không phù hợp khi cần xử lý đầy đủ metadata và TIFF nhiều trang**.
+Fetching only `reader.getImageMetadata(i)` usually avoids decoding all pixels, whereas `reader.read(i)` decodes the image. `ImageIO.read(file)` is convenient for one `BufferedImage`, but **unsuitable when full metadata and multi-page TIFF handling are needed**.
 
-## 7. Sửa metadata mà không làm hỏng ảnh
+## 7. Modifying Metadata Without Corrupting the Image
 
-Có thể chuyển `IIOMetadata` sang `TIFFDirectory`, thay một field được phép rồi chuyển lại:
+You can convert `IIOMetadata` into a `TIFFDirectory`, replace an allowed field, and convert back:
 
 ```java
-// Mảnh minh họa: biến metadata là IIOMetadata TIFF tương thích.
+// Illustrative snippet: metadata is a compatible TIFF IIOMetadata.
 TIFFDirectory dir = TIFFDirectory.createFromMetadata(metadata);
 dir.removeTIFFField(BaselineTIFFTagSet.TAG_IMAGE_DESCRIPTION);
 
@@ -429,28 +429,28 @@ dir.addTIFFField(new TIFFField(
 IIOMetadata updatedMetadata = dir.getAsMetadata();
 ```
 
-Đoạn này cần import `javax.imageio.metadata.IIOMetadata` và `javax.imageio.plugins.tiff.*`. `updatedMetadata` mới là đối tượng trong bộ nhớ; nó cần được đưa vào `IIOImage` khi gọi writer thì mới lưu ra TIFF.
+This snippet requires importing `javax.imageio.metadata.IIOMetadata` and `javax.imageio.plugins.tiff.*`. `updatedMetadata` is only an in-memory object; it must be placed into an `IIOImage` passed to the writer to be saved into a TIFF.
 
-**Các nguyên tắc phải kiểm tra:**
+**Rules to verify:**
 
-1. **Tag và kiểu dữ liệu:** không tự gán tag với data type/count sai. `TIFF_ASCII` khác `TIFF_SHORT`, `TIFF_LONG`, `TIFF_RATIONAL` và dữ liệu sub-IFD.
-2. **Tag gắn với raster:** khi resize hoặc thay kiểu nén/strip/tile, writer phải quản lý lại chiều rộng, chiều cao, offsets, byte counts và các field cấu trúc. Không chép nguyên tag cấu trúc từ ảnh cũ một cách mù quáng.
-3. **Dữ liệu riêng:** metadata ở dạng `javax_imageio_1.0` là biểu diễn chung, có thể bỏ mất Exif/GeoTIFF/tag riêng. Nếu những tag này quan trọng, phải có đường chuyển TIFF native phù hợp và kiểm thử.
-4. **Nhiều trang:** mỗi trang có IFD riêng; sửa trang 0 không tự đổi metadata các trang còn lại.
-5. **Orientation:** thay orientation không xoay pixel; nếu đã xoay raster thật cần cập nhật metadata phù hợp để tránh ảnh bị xoay hai lần.
-6. **Resolution:** `XResolution` và `YResolution` là rational; phải xem `ResolutionUnit` để biết đơn vị.
-7. **Exif/GPS:** có thể chứa thông tin riêng tư; xác định chính sách giữ/xóa trước khi chia sẻ file.
+1. **Tag and data type:** do not assign a tag with the wrong data type or count. `TIFF_ASCII` differs from `TIFF_SHORT`, `TIFF_LONG`, `TIFF_RATIONAL`, and sub-IFD entries.
+2. **Raster-coupled tags:** when resizing or changing compression/strips/tiles, the writer must recalculate width, height, offsets, byte counts, and structural fields. Do not blindly copy structural tags from an old image.
+3. **Format-specific data:** `javax_imageio_1.0` metadata is a generic representation and can drop Exif/GeoTIFF/custom tags. If those tags matter, use an appropriate native TIFF path and test it.
+4. **Multiple pages:** each page has its own IFD; modifying page 0 does not change metadata on remaining pages.
+5. **Orientation:** modifying orientation does not rotate pixels; if you actually rotated the raster, update orientation metadata consistently to avoid double rotation.
+6. **Resolution:** `XResolution` and `YResolution` are rationals; inspect `ResolutionUnit` to know the unit.
+7. **Exif/GPS:** may contain private information; define a retention/removal policy before sharing files.
 
-Luôn ghi ra file mới hoặc vị trí tạm có kiểm tra, sau đó **mở lại thành phẩm và so sánh tag/count/type/value cần giữ**. Việc `writer.write` không báo lỗi chưa chứng minh metadata đã được bảo toàn.
+Always write to a new file or verified temporary location, then **re-open the output and verify the tag/count/type/value you needed to preserve**. `writer.write` succeeding without throwing does not prove metadata was preserved.
 
-## 8. TIFF nhiều trang và các phần mở rộng
+## 8. Multi-Page TIFFs and Extensions
 
-Với nhiều ảnh/trang, reader có `getNumImages(...)`, `getImageMetadata(i)`, `getWidth(i)`, `getHeight(i)`, `read(i)`. Mục `ImageIO.read` thông thường chỉ trả một `BufferedImage`, vì vậy không thể từ nó mà suy ra số trang/tất cả metadata.
+For multiple images/pages, a reader exposes `getNumImages(...)`, `getImageMetadata(i)`, `getWidth(i)`, `getHeight(i)`, and `read(i)`. Plain `ImageIO.read` returns only one `BufferedImage`, so you cannot derive page count or all metadata from it.
 
-Nếu `writer.canWriteSequence()` báo có hỗ trợ, quy trình ghi nhiều ảnh thường như sau:
+If `writer.canWriteSequence()` reports support, the multi-image write flow is typically:
 
 ```java
-// Mảnh minh họa: writer đã setOutput(...), pages và writeParam hợp lệ.
+// Illustrative snippet: writer has setOutput(...), valid pages and writeParam.
 writer.prepareWriteSequence(null);
 for (IIOImage page : pages) {
     writer.writeToSequence(page, writeParam);
@@ -458,42 +458,42 @@ for (IIOImage page : pages) {
 writer.endWriteSequence();
 ```
 
-`pages` ở đây là collection `IIOImage` đã chuẩn bị sẵn, không phải biến tự có của Java. Trong ứng dụng thực, kiểm soát exception và trạng thái sequence, không gọi `endWriteSequence` nếu sequence chưa được khởi tạo thành công, đóng image stream, và **đọc lại số trang lẫn metadata** sau khi ghi. `canWriteSequence()==true` không đồng nghĩa hỗ trợ mọi kiểu pixel/kiểu nén.
+Here `pages` is a prepared `IIOImage` collection, not a built-in Java variable. In real applications, handle exceptions and sequence state, avoid calling `endWriteSequence` if sequence preparation failed, close image streams, and **read back page count and metadata** after writing. `canWriteSequence()==true` does not imply support for every pixel type or compression method.
 
-TIFF có extension như Exif, GeoTIFF và BigTIFF. JDK có các tag set công khai cho Exif/GPS/GeoTIFF, nhưng điều đó **không bảo đảm mọi kiểu TIFF extension, sub-IFD hoặc BigTIFF đều được plugin tích hợp xử lý đầy đủ**. Với tag chưa biết, `TIFFImageReadParam` có các lựa chọn `addAllowedTagSet(...)` và `setReadUnknownTags(true)` khi provider hỗ trợ. Dùng dựa trên yêu cầu/định dạng thực, không tự bật chế độ đọc tất cả tag không tin cậy.
+TIFF includes extensions such as Exif, GeoTIFF, and BigTIFF. The JDK exposes public tag sets for Exif/GPS/GeoTIFF, yet that **does not guarantee all TIFF extensions, sub-IFDs, or BigTIFF files are fully handled by the built-in plugin**. For unknown tags, `TIFFImageReadParam` provides `addAllowedTagSet(...)` and `setReadUnknownTags(true)` when supported by the provider. Enable them based on actual format needs rather than blindly turning on reading of all untrusted tags.
 
-## 9. An toàn và lỗi thường gặp
+## 9. Safety and Common Errors
 
-Một TIFF nhỏ có thể khai báo raster rất lớn hoặc chứa nhiều trang/field khiến hệ thống tiêu thụ quá nhiều bộ nhớ/thời gian khi xử lý. Với file không tin cậy, giới hạn dung lượng, số trang, kích thước pixel (nhân width × height bằng `long`), loại compression, thời gian xử lý và lượng metadata chấp nhận. Dùng phân quyền thư mục tạm và kiểm tra kết quả đọc; metadata EXIF/GPS có thể gây lộ thông tin không mong muốn.
+A small TIFF file can declare huge raster dimensions or many pages/fields, causing excessive memory or time consumption when processed. For untrusted files, enforce limits on file size, page count, pixel count (multiplying `width * height` using `long`), compression types, processing time, and accepted metadata volume. Restrict temporary directory permissions and validate read results; EXIF/GPS metadata can expose unintended private data.
 
-Luôn đóng `ImageInputStream`/`ImageOutputStream` bằng try-with-resources; gọi `reader.dispose()` và `writer.dispose()` khi xong. `ImageIO` có thể sử dụng disk cache tùy cấu hình; kiểm tra môi trường container/permission thay vì giả định luôn chạy chỉ trong RAM.
+Always close `ImageInputStream`/`ImageOutputStream` with try-with-resources, and call `reader.dispose()` and `writer.dispose()` when finished. `ImageIO` may use a disk cache depending on configuration; verify container/permission settings rather than assuming purely in-memory operation.
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Giải pháp |
+| Error/symptom | Possible cause | Solution |
 | --- | --- | --- |
-| Không có reader/writer TIFF | Thiếu module/provider hoặc cấu hình runtime khác | Kiểm tra `getImageReadersByFormatName`/`getImageWritersByFormatName` trên đúng runtime |
-| Có reader nhưng file không mở được | File hỏng, nén/extension không hỗ trợ | Dùng `getImageReaders(input)` và kiểm tra thông báo `IIOException` |
-| Metadata trả `null` | Reader không cung cấp hoặc được yêu cầu bỏ qua | Kiểm tra `setInput(input, seekForwardOnly, ignoreMetadata)` |
-| `TIFFDirectory.createFromMetadata` lỗi | Format metadata không tương thích, tree sai | Kiểm tra `getMetadataFormatNames()` và TIFF native metadata |
-| `getTIFFField` trả `null` | Tag không có hoặc nằm trong IFD khác | Tìm đúng IFD, kiểm tra tag set |
-| Ghi xong mất description/Exif | Writer bỏ field hoặc chuyển đổi metadata làm mất thông tin | Lấy default metadata từ writer, đọc lại output |
-| DPI sai | Bỏ qua unit hoặc type rational | Đọc `XResolution`, `YResolution` và `ResolutionUnit` |
-| Ảnh bị xoay ngược | Orientation và pixel bị xử lý không nhất quán | Xác minh raster với metadata orientation |
-| Chỉ đọc trang đầu | Dùng `ImageIO.read` một ảnh | Dùng `ImageReader` theo chỉ số và giới hạn trang |
-| Nén không ghi được | Kiểu nén không hợp kiểu raster/provider | Kiểm tra write param, test encode/decode |
-| Chậm hoặc hết bộ nhớ | Số trang, pixel, strip/tile quá lớn | Giới hạn input, xử lý từng phần, giám sát tài nguyên |
+| No TIFF reader/writer | Missing module/provider or different runtime configuration | Check `getImageReadersByFormatName`/`getImageWritersByFormatName` on the target runtime |
+| Reader exists, but file fails to open | Corrupt file, unsupported compression/extension | Use `getImageReaders(input)` and inspect `IIOException` details |
+| Metadata returns `null` | Reader does not provide it or was told to ignore it | Check `setInput(input, seekForwardOnly, ignoreMetadata)` |
+| `TIFFDirectory.createFromMetadata` fails | Incompatible metadata format or invalid tree | Check `getMetadataFormatNames()` and native TIFF metadata |
+| `getTIFFField` returns `null` | Tag absent or located in another IFD | Locate the right IFD and check the tag set |
+| Writing loses description/Exif | Writer omitted fields or metadata conversion dropped info | Start from the writer's default metadata and re-read output |
+| Wrong DPI | Ignored unit or rational type | Read `XResolution`, `YResolution`, and `ResolutionUnit` |
+| Image appears rotated | Orientation tag and pixel orientation are out of sync | Verify raster pixels against orientation metadata |
+| Only page 1 is read | Used single-image `ImageIO.read` | Use `ImageReader` by index and enforce page limits |
+| Compression fails to write | Compression unsupported for raster type/provider | Inspect write param and test encode/decode |
+| Slow or out-of-memory | Too many pages, pixels, or huge strips/tiles | Bound input dimensions, process incrementally, monitor resources |
 
-## 10. Checklist áp dụng
+## 10. Implementation Checklist
 
-- [ ] Xác minh reader/writer TIFF trên runtime triển khai thực, không chỉ trên IDE.
-- [ ] Phân biệt đăng ký theo tên định dạng và khả năng đọc một file thật.
-- [ ] Kiểm tra pixel type, compression và multi-page theo yêu cầu ứng dụng.
-- [ ] Đọc metadata từng trang; xác nhận native TIFF metadata và xử lý tag thiếu.
-- [ ] Ghi metadata qua `TIFFDirectory.getAsMetadata`; kiểm tra type/count đúng.
-- [ ] Đọc lại output để xác nhận pixel, kích thước, số trang và các tag quan trọng.
-- [ ] Kiểm soát EXIF/GPS, orientation, resolution và metadata riêng cần bảo toàn.
-- [ ] Áp giới hạn input, quản lý streams và gọi `dispose()`.
+- [ ] Verify TIFF reader/writer availability on the actual deployment runtime, not just the IDE.
+- [ ] Distinguish registration by format name from the ability to decode a real file.
+- [ ] Verify pixel type, compression, and multi-page support per application needs.
+- [ ] Read metadata per page; check for native TIFF metadata and handle missing tags.
+- [ ] Write metadata via `TIFFDirectory.getAsMetadata`, ensuring valid types and counts.
+- [ ] Re-read written output to confirm pixels, dimensions, page count, and key tags.
+- [ ] Govern EXIF/GPS, orientation, resolution, and custom metadata requiring preservation.
+- [ ] Enforce input bounds, manage streams properly, and call `dispose()`.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java SE 26 — javax.imageio.plugins.tiff](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/plugins/tiff/package-summary.html)
 - [Java SE 26 — TIFFDirectory](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/plugins/tiff/TIFFDirectory.html)
@@ -502,4 +502,4 @@ Luôn đóng `ImageInputStream`/`ImageOutputStream` bằng try-with-resources; g
 - [Java SE 26 — ImageIO](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageIO.html)
 - [Java SE 26 — TIFF Metadata Format Specification and Usage Notes](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/metadata/doc-files/tiff_metadata.html)
 
-Với hệ thống thực, luôn đối chiếu tài liệu đúng phiên bản JDK/provider đang chạy và kiểm thử bằng các file TIFF thực tế; không suy diễn từ đặc tính của một runtime khác.
+In production systems, always consult the documentation matching the running JDK/provider version and test against real TIFF files; do not extrapolate from the behavior of another runtime.

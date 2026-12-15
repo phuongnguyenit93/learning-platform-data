@@ -1,29 +1,29 @@
-# Giá trị hoặc lỗi đã hoàn tất qua các factory bổ sung
+# Completed Values or Errors via Additional Factories
 
-## 1. Factory hoàn tất sẵn dùng để làm gì?
+## 1. What Are Pre-Completed Factories Used For?
 
-`CompletableFuture` thường đại diện cho một kết quả có thể xuất hiện trong tương lai. Tuy nhiên, đôi khi chương trình đã biết kết quả ngay tại thời điểm tạo API: dữ liệu đã có sẵn, hoặc một điều kiện đầu vào khiến tác vụ chắc chắn thất bại.
+`CompletableFuture` typically represents a result that may become available in the future. However, sometimes a program already knows the result at the time an API is created: the data is already available, or an input condition guarantees that the task will fail.
 
-Trong trường hợp đó, không cần tạo một tác vụ bất đồng bộ chỉ để hoàn tất nó. Có thể tạo một future hoặc stage đã có kết quả ngay:
+In that case, there is no need to create an asynchronous task just to complete it. You can create a future or stage that already has a result immediately:
 
-- Hoàn tất bình thường với một giá trị.
-- Hoàn tất exceptional với một exception.
+- Completed normally with a value.
+- Completed exceptionally with an exception.
 
-Java 9 bổ sung các factory sau trong `CompletableFuture`:
+Java 9 adds the following factories in `CompletableFuture`:
 
-- `failedFuture(Throwable ex)`: tạo `CompletableFuture` đã hoàn tất exceptional.
-- `completedStage(U value)`: tạo `CompletionStage` đã hoàn tất bình thường.
-- `failedStage(Throwable ex)`: tạo `CompletionStage` đã hoàn tất exceptional.
+- `failedFuture(Throwable ex)`: creates a `CompletableFuture` that is already completed exceptionally.
+- `completedStage(U value)`: creates a `CompletionStage` that is already completed normally.
+- `failedStage(Throwable ex)`: creates a `CompletionStage` that is already completed exceptionally.
 
-`completedFuture(U value)` cũng tạo một future đã hoàn tất bình thường, nhưng phương thức này đã có từ Java 8. Nó thường được dùng làm đối chiếu khi học các factory bổ sung của Java 9.
+`completedFuture(U value)` also creates a future that is already completed normally, though this method has existed since Java 8. It is commonly used as a reference point when learning the additional Java 9 factories.
 
-Các factory này không tự chạy công việc nền, không tạo thread và không lên lịch tác vụ. Chúng chỉ tạo một đối tượng biểu diễn kết quả đã biết.
+These factories do not run background work themselves, do not create threads, and do not schedule tasks. They simply create an object representing an already known result.
 
-## 2. completedFuture và failedFuture
+## 2. completedFuture and failedFuture
 
-### completedFuture: kết quả bình thường có sẵn
+### completedFuture: an already available normal result
 
-`CompletableFuture.completedFuture(value)` trả về một `CompletableFuture` đã hoàn tất bình thường với giá trị truyền vào.
+`CompletableFuture.completedFuture(value)` returns a `CompletableFuture` that is already completed normally with the passed value.
 
 ```java
 CompletableFuture<String> result =
@@ -33,11 +33,11 @@ System.out.println(result.isDone()); // true
 System.out.println(result.join());   // ready
 ```
 
-Giá trị `null` được phép. Một future hoàn tất bình thường với null vẫn là future đã hoàn tất; null là kết quả của nó, không phải trạng thái pending hay exceptional.
+A `null` value is allowed. A future completed normally with null is still a completed future; null is its result, not a pending or exceptional state.
 
-### failedFuture: lỗi đã biết có sẵn
+### failedFuture: an already known error
 
-Từ Java 9, `CompletableFuture.failedFuture(exception)` tạo một `CompletableFuture` đã hoàn tất exceptional với exception được cung cấp.
+Since Java 9, `CompletableFuture.failedFuture(exception)` creates a `CompletableFuture` that is already completed exceptionally with the provided exception.
 
 ```java
 CompletableFuture<String> result =
@@ -48,7 +48,7 @@ System.out.println(result.isDone());                  // true
 System.out.println(result.isCompletedExceptionally()); // true
 ```
 
-Future đã hoàn tất, nhưng không có giá trị bình thường để lấy. Khi gọi `join()`, nó ném `CompletionException`; nguyên nhân gốc được lấy qua `getCause()`. Khi gọi `get()`, lỗi được bọc trong `ExecutionException`.
+The future is completed, but there is no normal value to retrieve. When calling `join()`, it throws `CompletionException`; the root cause is retrieved via `getCause()`. When calling `get()`, the error is wrapped in `ExecutionException`.
 
 ```java
 try {
@@ -59,11 +59,11 @@ try {
 }
 ```
 
-Đối số exception của `failedFuture` phải khác null. Truyền null sẽ ném `NullPointerException` ngay tại lúc gọi factory.
+The exception argument to `failedFuture` must be non-null. Passing null throws `NullPointerException` immediately at the factory call site.
 
-## 3. completedStage và failedStage
+## 3. completedStage and failedStage
 
-Java 9 cũng bổ sung hai factory trả về kiểu `CompletionStage`:
+Java 9 also adds two factories that return the `CompletionStage` type:
 
 ```java
 CompletionStage<String> success =
@@ -74,48 +74,48 @@ CompletionStage<String> failure =
                 new IllegalArgumentException("invalid input"));
 ```
 
-Hai factory này có trạng thái kết quả tương tự `completedFuture` và `failedFuture`:
+These two factories have result states analogous to `completedFuture` and `failedFuture`:
 
-- `completedStage(value)` tạo stage đã hoàn tất bình thường.
-- `failedStage(exception)` tạo stage đã hoàn tất exceptional.
-- Giá trị hoàn tất bình thường có thể là null.
-- Exception dùng để hoàn tất exceptional phải khác null.
+- `completedStage(value)` creates a stage that is already completed normally.
+- `failedStage(exception)` creates a stage that is already completed exceptionally.
+- A normal completion value may be null.
+- The exception used for exceptional completion must be non-null.
 
-Khác biệt quan trọng là kiểu trả về: `CompletionStage<T>`, thay vì `CompletableFuture<T>`. Stage phù hợp khi API chỉ muốn công bố một kết quả có thể nối chuỗi bằng các thao tác như `thenApply`, `thenCompose`, `handle` hoặc `exceptionally`, mà không trao cho bên gọi quyền điều khiển việc hoàn tất future gốc.
+The important difference is the return type: `CompletionStage<T>`, instead of `CompletableFuture<T>`. A stage is suitable when an API only wants to expose a result that can be chained with operations such as `thenApply`, `thenCompose`, `handle`, or `exceptionally`, without giving the caller control over completing the underlying future.
 
-Các stage do `completedStage` và `failedStage` tạo là các minimal CompletionStage. Chúng cung cấp hợp đồng kết hợp của `CompletionStage`, không phơi bày API hoàn tất như `complete` hay `completeExceptionally`.
+The stages created by `completedStage` and `failedStage` are minimal CompletionStages. They provide the composition contract of `CompletionStage` and do not expose completion APIs such as `complete` or `completeExceptionally`.
 
-Nếu một API khác cần `CompletableFuture`, có thể gọi `toCompletableFuture()` để lấy một future thể hiện cùng kết quả. Việc thao tác trên future được trả về không cho phép thay đổi trạng thái của minimal stage gốc.
+If another API requires a `CompletableFuture`, you can call `toCompletableFuture()` to obtain a future representing the same result. Operating on the returned future does not allow mutating the state of the original minimal stage.
 
-## 4. Chọn factory theo kiểu trả về
+## 4. Choosing a Factory by Return Type
 
-| Factory | Có từ | Kiểu trả về | Trạng thái ban đầu |
+| Factory | Available since | Return type | Initial state |
 |---|---|---|---|
-| `completedFuture(value)` | Java 8 | `CompletableFuture<T>` | Hoàn tất bình thường |
-| `failedFuture(ex)` | Java 9 | `CompletableFuture<T>` | Hoàn tất exceptional |
-| `completedStage(value)` | Java 9 | `CompletionStage<T>` | Hoàn tất bình thường |
-| `failedStage(ex)` | Java 9 | `CompletionStage<T>` | Hoàn tất exceptional |
+| `completedFuture(value)` | Java 8 | `CompletableFuture<T>` | Completed normally |
+| `failedFuture(ex)` | Java 9 | `CompletableFuture<T>` | Completed exceptionally |
+| `completedStage(value)` | Java 9 | `CompletionStage<T>` | Completed normally |
+| `failedStage(ex)` | Java 9 | `CompletionStage<T>` | Completed exceptionally |
 
-Chọn theo hợp đồng của API:
+Choose according to the API contract:
 
-- Nếu phương thức khai báo trả về `CompletableFuture<T>` và cần trả ngay kết quả hoặc lỗi, dùng `completedFuture` hoặc `failedFuture`.
-- Nếu phương thức khai báo trả về `CompletionStage<T>` và muốn công bố một stage chỉ để kết hợp, dùng `completedStage` hoặc `failedStage`.
-- Nếu công việc thật sự cần chạy bất đồng bộ, dùng `supplyAsync`, `runAsync` hoặc một cơ chế thực thi phù hợp; factory hoàn tất sẵn không thay thế việc lên lịch công việc.
-- Nếu kết quả sẽ được hoàn tất sau này bởi một callback khác, tạo `new CompletableFuture<>()` rồi hoàn tất nó bằng `complete` hoặc `completeExceptionally` khi có kết quả.
+- If a method declares a return type of `CompletableFuture<T>` and needs to return a result or error immediately, use `completedFuture` or `failedFuture`.
+- If a method declares a return type of `CompletionStage<T>` and wants to expose a stage strictly for composition, use `completedStage` or `failedStage`.
+- If the work genuinely needs to run asynchronously, use `supplyAsync`, `runAsync`, or an appropriate execution mechanism; pre-completed factories do not replace task scheduling.
+- If the result will be completed later by another callback, create `new CompletableFuture<>()` and complete it with `complete` or `completeExceptionally` when the result becomes available.
 
-Không chọn `completedStage` chỉ vì tên của nó có chữ “stage”. Hãy xem kiểu trả về mà API cần cam kết với caller.
+Do not choose `completedStage` just because its name contains the word “stage”. Look at the return type that the API needs to commit to for callers.
 
-## 5. Lỗi được truyền qua pipeline như thế nào?
+## 5. How Are Errors Propagated Through a Pipeline?
 
-Một future đã hoàn tất exceptional vẫn có thể được nối chuỗi. Các stage tiếp theo nhận trạng thái lỗi theo quy tắc của CompletionStage:
+A future that has already completed exceptionally can still be chained. Subsequent stages receive the error state according to the CompletionStage rules:
 
-- `thenApply` chỉ chạy khi stage trước hoàn tất bình thường.
-- `thenCompose` cũng chỉ gọi hàm chuyển tiếp khi có kết quả bình thường.
-- `exceptionally` có thể biến lỗi thành một giá trị dự phòng.
-- `handle` được gọi cho cả kết quả bình thường và exceptional.
-- `whenComplete` phù hợp để quan sát kết quả hoặc lỗi; nó không phải thao tác phục hồi lỗi theo cách của `exceptionally`.
+- `thenApply` only runs when the previous stage completes normally.
+- `thenCompose` likewise only invokes the mapping function when there is a normal result.
+- `exceptionally` can turn an error into a fallback value.
+- `handle` is called for both normal and exceptional results.
+- `whenComplete` is suitable for observing the result or error; it is not an error-recovery operation in the way `exceptionally` is.
 
-Ví dụ phục hồi lỗi:
+Error recovery example:
 
 ```java
 CompletableFuture<String> request =
@@ -128,13 +128,13 @@ CompletableFuture<String> recovered =
 System.out.println(recovered.join()); // cached value
 ```
 
-`exceptionally` tạo một stage tiếp theo. Nó không thay đổi lịch sử của future ban đầu: `request` vẫn hoàn tất exceptional, còn `recovered` hoàn tất bình thường với giá trị dự phòng.
+`exceptionally` creates a subsequent stage. It does not alter the history of the initial future: `request` remains completed exceptionally, while `recovered` completes normally with the fallback value.
 
-Nếu không phục hồi, lỗi tiếp tục lan truyền qua các stage phụ thuộc. Khi cuối cùng gọi `join()` hoặc `get()`, caller quan sát lỗi qua wrapper tương ứng.
+If not recovered, the error continues propagating through dependent stages. When `join()` or `get()` is eventually called, the caller observes the error through the corresponding wrapper.
 
-## 6. Ví dụ Java chạy được: cả bốn factory và phục hồi lỗi
+## 6. Runnable Java Example: All Four Factories and Error Recovery
 
-Chương trình dưới đây so sánh factory bình thường, factory exceptional và hai factory trả về `CompletionStage`. Nó cũng kiểm tra kiểu stage tối thiểu, null và phục hồi bằng `exceptionally`.
+The program below compares the normal factory, the exceptional factory, and the two factories that return `CompletionStage`. It also tests minimal stage behavior, null handling, and recovery with `exceptionally`.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -207,14 +207,14 @@ public class CompletionFactoriesDemo {
 }
 ```
 
-Lưu mã nguồn trong `CompletionFactoriesDemo.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the source code in `CompletionFactoriesDemo.java`, then compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all CompletionFactoriesDemo.java
 java CompletionFactoriesDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 completedFuture done = true
@@ -234,11 +234,11 @@ failedFuture null cause = NullPointerException
 failedStage null cause = NullPointerException
 ```
 
-Future lấy từ `completedStage.toCompletableFuture()` đã hoàn tất với giá trị stage ban đầu, nên lời gọi `complete("replacement")` trả false. Stage gốc vẫn giữ kết quả `"stage ready"`. Ví dụ đã được biên dịch bằng `javac --release 17 -Xlint:all` và stdout được kiểm tra.
+The future obtained from `completedStage.toCompletableFuture()` is already completed with the initial stage value, so the `complete("replacement")` call returns false. The original stage still holds the `"stage ready"` result. The example was compiled with `javac --release 17 -Xlint:all` and stdout was verified.
 
-## 7. So sánh factory với tự hoàn tất một CompletableFuture
+## 7. Comparing Factories with Manually Completing a CompletableFuture
 
-Có thể tạo future pending rồi hoàn tất thủ công:
+You can create a pending future and complete it manually:
 
 ```java
 CompletableFuture<String> result = new CompletableFuture<>();
@@ -251,7 +251,7 @@ if (valid) {
 }
 ```
 
-Cách này phù hợp khi kết quả chỉ xuất hiện sau một callback hoặc sự kiện khác. Tuy nhiên, nếu đã biết ngay kết quả ở thời điểm tạo, factory làm rõ ý định hơn:
+This approach is appropriate when the result only appears after another callback or event. However, if the result is already known at creation time, a factory makes the intent clearer:
 
 ```java
 return valid
@@ -260,9 +260,9 @@ return valid
                 new IllegalArgumentException("invalid"));
 ```
 
-Factory không tạo một khoảng thời gian pending để mã khác có thể hoàn tất sau. Đối tượng trả về đã có kết quả ngay khi caller nhận được nó.
+A factory does not create a pending window during which other code could complete it later. The returned object already has a result as soon as the caller receives it.
 
-Cũng cần phân biệt trả về một failed future với ném exception đồng bộ:
+It is also important to distinguish returning a failed future from throwing an exception synchronously:
 
 ```java
 CompletionStage<String> load(boolean valid) {
@@ -274,27 +274,27 @@ CompletionStage<String> load(boolean valid) {
 }
 ```
 
-Trong ví dụ này, phương thức `load` trả về bình thường với một stage đã hoàn tất exceptional. Caller có thể nối `exceptionally` hoặc `handle` vào stage đó. Nếu phương thức ném exception trực tiếp trước khi trả về, caller phải xử lý lỗi ngay tại lời gọi phương thức, trước khi nhận được stage.
+In this example, the `load` method returns normally with a stage that is already completed exceptionally. The caller can chain `exceptionally` or `handle` onto that stage. If the method throws an exception directly before returning, the caller must handle the error immediately at the method call site, before receiving a stage.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- **Nhầm future hoàn tất với future thành công:** `isDone()` trả true cả với kết quả bình thường lẫn exceptional. Dùng `isCompletedExceptionally()` hoặc quan sát kết quả theo cách phù hợp.
-- **Cho rằng failedFuture ném exception ngay:** factory trả về một future đã hoàn tất exceptional; lỗi được quan sát khi gọi `join`, `get` hoặc nối chuỗi.
-- **Quên wrapper exception:** `join()` ném `CompletionException`, còn `get()` ném `ExecutionException`; kiểm tra nguyên nhân qua `getCause()`.
-- **Dùng null làm exception:** `failedFuture(null)` và `failedStage(null)` ném `NullPointerException` ngay khi tạo.
-- **Cho rằng completed factory không nhận null:** `completedFuture(null)` và `completedStage(null)` hợp lệ; cần phân biệt null là một giá trị kết quả.
-- **Trả CompletableFuture khi chỉ muốn công bố CompletionStage:** API có thể vô tình để caller thấy các phương thức điều khiển hoàn tất. Nếu hợp đồng chỉ cần composition, cân nhắc trả `CompletionStage` qua `completedStage` hoặc `failedStage`.
-- **Dùng factory thay cho tác vụ bất đồng bộ:** factory chỉ đóng gói kết quả có sẵn; nó không chạy công việc nền.
-- **Cho rằng exceptionally sửa future ban đầu:** phương thức phục hồi tạo stage mới; future gốc vẫn giữ trạng thái exceptional.
+- **Confusing a completed future with a successful future:** `isDone()` returns true for both normal and exceptional results. Use `isCompletedExceptionally()` or observe the result appropriately.
+- **Assuming failedFuture throws an exception immediately:** the factory returns a future that is already completed exceptionally; the error is observed when calling `join`, `get`, or chaining stages.
+- **Forgetting the exception wrapper:** `join()` throws `CompletionException`, while `get()` throws `ExecutionException`; inspect the cause via `getCause()`.
+- **Using null as the exception:** `failedFuture(null)` and `failedStage(null)` throw `NullPointerException` immediately upon creation.
+- **Assuming completed factories do not accept null:** `completedFuture(null)` and `completedStage(null)` are valid; distinguish null as a result value.
+- **Returning CompletableFuture when you only want to expose CompletionStage:** the API may accidentally expose completion control methods to the caller. If the contract only needs composition, consider returning `CompletionStage` via `completedStage` or `failedStage`.
+- **Using a factory instead of an asynchronous task:** factories only wrap an already available result; they do not run background work.
+- **Assuming exceptionally modifies the initial future:** the recovery method creates a new stage; the original future retains its exceptional state.
 
-## 9. Checklist khi chọn factory
+## 9. Factory Selection Checklist
 
-1. Kết quả đã biết ngay hay chỉ xuất hiện sau khi một tác vụ chạy?
-2. Kết quả là bình thường hay exceptional?
-3. API cần trả `CompletableFuture<T>` hay chỉ cần `CompletionStage<T>`?
-4. Nếu lỗi, exception có khác null và có mô tả đúng nguyên nhân không?
-5. Caller cần quan sát lỗi, chuyển tiếp lỗi hay phục hồi thành giá trị?
-6. Có đang kiểm tra mã thành công bằng `isDone()` thay vì kiểm tra trạng thái exceptional/kết quả không?
-7. Có nhầm trả về failed stage với ném exception đồng bộ không?
+1. Is the result already known immediately, or will it only appear after a task runs?
+2. Is the result normal or exceptional?
+3. Does the API need to return `CompletableFuture<T>` or only `CompletionStage<T>`?
+4. If it is an error, is the exception non-null and does it accurately describe the cause?
+5. Does the caller need to observe the error, propagate the error, or recover into a value?
+6. Are you checking for success using `isDone()` instead of checking the exceptional/result state?
+7. Are you confusing returning a failed stage with throwing a synchronous exception?
 
-Các factory Java 9 giúp biểu diễn một giá trị hoặc lỗi đã biết bằng đúng abstraction của Completion API. Dùng `failedFuture` và `completedFuture` khi hợp đồng cần một CompletableFuture; dùng `failedStage` và `completedStage` khi chỉ cần công bố một CompletionStage để caller tiếp tục kết hợp kết quả.
+The Java 9 factories help represent a known value or error with the right Completion API abstraction. Use `failedFuture` and `completedFuture` when the contract requires a CompletableFuture; use `failedStage` and `completedStage` when you only need to expose a CompletionStage for callers to continue composing results.

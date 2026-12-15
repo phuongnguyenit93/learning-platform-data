@@ -1,12 +1,12 @@
-# canAccess(receiver): kiểm tra khả năng truy cập và quy tắc receiver cho static hoặc instance
+# canAccess(receiver): Checking Accessibility and Receiver Rules for Static vs. Instance Members
 
-> **Chương:** Quyền reflection  
+> **Chapter:** Reflection Access Control  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Sử dụng `AccessibleObject.canAccess(Object receiver)` đúng hợp đồng, phân biệt trường hợp trả về `true`/`false` với `IllegalArgumentException`, chọn receiver đúng cho field/method `static`, field/method instance và constructor; hiểu ảnh hưởng của caller, visibility, JPMS và accessible flag trên các JDK hiện đại.
+> **Objective:** Use `AccessibleObject.canAccess(Object receiver)` according to its contract, distinguish `true`/`false` return values from `IllegalArgumentException`, choose the correct receiver for `static` fields/methods, instance fields/methods, and constructors; understand the effects of caller, visibility, JPMS, and the accessible flag on modern JDKs.
 
-## 1. Vì sao canAccess(receiver) quan trọng?
+## 1. Why Is canAccess(receiver) Important?
 
-Reflection cho phép Java khám phá và sử dụng thành viên của class lúc chạy. Ví dụ:
+Reflection lets Java discover and use class members at runtime. For example:
 
 ~~~java
 Field field = SomeType.class.getDeclaredField("name");
@@ -15,74 +15,74 @@ Constructor<SomeType> constructor =
         SomeType.class.getDeclaredConstructor();
 ~~~
 
-Việc lấy được đối tượng `Field`, `Method` hoặc `Constructor` **không có nghĩa** code hiện tại chắc chắn được phép đọc field, gọi method hay tạo object bằng constructor đó.
+Obtaining a `Field`, `Method`, or `Constructor` object **does not mean** the current code is guaranteed to be allowed to read the field, invoke the method, or instantiate an object with that constructor.
 
-Đôi khi framework muốn kiểm tra khả năng truy cập trước khi thao tác. API thích hợp là:
+Sometimes a framework wants to check accessibility before operating. The appropriate API is:
 
 ~~~java
 boolean allowed = reflectedMember.canAccess(receiver);
 ~~~
 
-Ở đây `reflectedMember` là một `Field`, `Method` hoặc `Constructor<?>`. Điểm dễ sai nhất nằm ở tham số `receiver`:
+Here `reflectedMember` is a `Field`, `Method`, or `Constructor<?>`. The easiest mistake to make is in the `receiver` parameter:
 
-- **Field/method instance:** phải truyền đối tượng instance phù hợp.
-- **Field/method static:** phải truyền `null`.
-- **Constructor:** phải truyền `null`, vì constructor chưa có receiver instance.
+- **Instance field/method:** must pass a suitable instance object.
+- **`static` field/method:** must pass `null`.
+- **Constructor:** must pass `null`, because a constructor does not have a receiver instance yet.
 
-Nếu truyền receiver sai, `canAccess` không đơn giản trả `false`; nó **ném `IllegalArgumentException`**.
+If you pass the wrong receiver, `canAccess` does not simply return `false`; it **throws `IllegalArgumentException`**.
 
-Mặc dù module học đề cập Java 18, `AccessibleObject.canAccess(Object)` được giới thiệu từ **Java 9**. Java 18 có JEP 416 tái triển khai core reflection bằng Method Handles, nhưng **không** thay đổi hợp đồng receiver hoặc ý nghĩa của `canAccess`. Đây là các kiến thức vẫn còn được dùng trên JDK hiện đại.
+Although the learning module covers Java 18, `AccessibleObject.canAccess(Object)` was introduced in **Java 9**. Java 18 includes JEP 416, which reimplements core reflection using Method Handles, yet it **does not** change the receiver contract or the meaning of `canAccess`. This knowledge remains actively used on modern JDKs.
 
-## 2. Nhận diện đúng đối tượng nào hỗ trợ canAccess
+## 2. Identifying Which Objects Support canAccess
 
-`AccessibleObject` là lớp nền của các reflective object tương ứng với:
+`AccessibleObject` is the base class of the reflective objects corresponding to:
 
-| Reflective object | Ví dụ tra cứu | Thao tác chính |
+| Reflective Object | Lookup Example | Primary Operation |
 |---|---|---|
 | `Field` | `getDeclaredField("count")` | `get(receiver)`, `set(receiver, value)` |
 | `Method` | `getDeclaredMethod("run")` | `invoke(receiver, args...)` |
 | `Constructor<?>` | `getDeclaredConstructor(...)` | `newInstance(args...)` |
 
-Mỗi đối tượng này có phương thức final `canAccess(Object obj)` kế thừa từ `AccessibleObject`.
+Each of these objects has the final method `canAccess(Object obj)` inherited from `AccessibleObject`.
 
-API kiểm tra **quyền truy cập của caller hiện tại tới member được phản chiếu**, có xét receiver khi là instance member. Nó không kiểm tra rằng lời gọi `Method.invoke` sau đó sẽ thành công về mặt tham số, exception do method ném, hoặc trạng thái nghiệp vụ.
+The API checks **the current caller's access permission to the reflected member**, taking the receiver into account for instance members. It does not check whether a subsequent `Method.invoke` call will succeed in terms of arguments, exceptions thrown by the method, or business state.
 
-Một method công khai vẫn có thể ném exception khi chạy. Một constructor truy cập được vẫn có thể thất bại bên trong thân constructor. `canAccess` chỉ xử lý câu hỏi về truy cập reflection và tính hợp lệ của receiver.
+A public method can still throw an exception at runtime. An accessible constructor can still fail inside the constructor body. `canAccess` only addresses the question of reflective access and receiver validity.
 
-## 3. Quy tắc receiver: bảng cần ghi nhớ
+## 3. Receiver Rules: Table to Remember
 
-| Thành viên được phản chiếu | Receiver phải truyền vào `canAccess` | Receiver sai |
+| Reflected Member | Receiver to Pass to `canAccess` | Invalid Receiver |
 |---|---|---|
-| `static` field | `null` | Bất kỳ object khác `null` |
-| `static` method | `null` | Bất kỳ object khác `null` |
-| Instance field | Instance của declaring class hoặc subtype | `null` hoặc object không thuộc kiểu phù hợp |
-| Instance method | Instance của declaring class hoặc subtype | `null` hoặc object không thuộc kiểu phù hợp |
-| Constructor | `null` | Bất kỳ object khác `null` |
+| `static` field | `null` | Any non-`null` object |
+| `static` method | `null` | Any non-`null` object |
+| Instance field | Instance of the declaring class or subtype | `null` or object of an incompatible type |
+| Instance method | Instance of the declaring class or subtype | `null` or object of an incompatible type |
+| Constructor | `null` | Any non-`null` object |
 
-Với instance member, điều kiện kiểu receiver gần với:
+For instance members, the receiver type condition is close to:
 
 ~~~java
 declaringClass.isInstance(receiver)
 ~~~
 
-Tức receiver có thể là instance trực tiếp hoặc object của subclass. Nếu member được khai báo trên interface, object implementing interface cũng có thể là receiver hợp lệ theo quan hệ kiểu.
+That is, the receiver can be a direct instance or an object of a subclass. If the member is declared on an interface, an object implementing the interface can also be a valid receiver according to type compatibility.
 
-**Quan trọng:** Receiver hợp lệ về kiểu **chưa chắc** khiến `canAccess` trả `true`. Java vẫn kiểm tra quyền truy cập theo caller, visibility, module và trạng thái accessible flag. Ngược lại, receiver không hợp lệ thì ném `IllegalArgumentException` trước khi có một kết quả boolean ý nghĩa.
+**Important:** A type-valid receiver **does not guarantee** `canAccess` returns `true`. Java still checks access based on caller, visibility, module, and the accessible flag state. Conversely, an invalid receiver throws `IllegalArgumentException` before a meaningful boolean result can be produced.
 
-### 3.1. Không dùng this một cách máy móc
+### 3.1. Do Not Pass `this` Mechanically
 
-Trong code generic, đừng truyền `this` cho mọi loại member:
+In generic code, do not pass `this` for every member type:
 
 ~~~java
-// Sai nếu member là static hoặc constructor:
+// Wrong if member is static or a constructor:
 boolean accessible = member.canAccess(this);
 ~~~
 
-Hãy phân loại member trước. Với `Field` hoặc `Method`, dùng `Modifier.isStatic(member.getModifiers())`. Với `Constructor`, receiver luôn là `null`.
+Classify the member first. For `Field` or `Method`, use `Modifier.isStatic(member.getModifiers())`. For `Constructor`, the receiver is always `null`.
 
-## 4. Ví dụ đầy đủ: một file Java và mọi kiểu thành viên
+## 4. Complete Example: One Java File and All Member Types
 
-Tạo file `CanAccessReceivers.java` lưu UTF-8:
+Create a UTF-8 file `CanAccessReceivers.java`:
 
 ~~~java
 import java.lang.reflect.AccessibleObject;
@@ -162,19 +162,19 @@ public class CanAccessReceivers {
 }
 ~~~
 
-Compile bằng JDK hiện đại:
+Compile with a modern JDK:
 
 ~~~shell
 javac -encoding UTF-8 -d out CanAccessReceivers.java
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 java -cp out CanAccessReceivers
 ~~~
 
-Kết quả mong đợi khi chạy đúng file này trên classpath (unnamed module):
+Expected output when running this exact file on the classpath (unnamed module):
 
 ~~~text
 staticField/null=true
@@ -196,23 +196,23 @@ enablePrivateField=true
 privateField/after=true
 ~~~
 
-### 4.1. Vì sao private member ban đầu trả false?
+### 4.1. Why Do Private Members Initially Return false?
 
-`CanAccessReceivers` và `Sample` là **hai top-level class riêng**, dù cùng source file và cùng package mặc định. Code trong `CanAccessReceivers` không có quyền Java language access trực tiếp tới các private member của `Sample`.
+`CanAccessReceivers` and `Sample` are **two separate top-level classes**, even though they are in the same source file and the same default package. Code in `CanAccessReceivers` does not have direct Java language access to `private` members of `Sample`.
 
-`getDeclaredField`/`getDeclaredMethod`/`getDeclaredConstructor` vẫn có thể lấy metadata về private member; điều đó không đồng nghĩa có quyền sử dụng nó.
+`getDeclaredField`/`getDeclaredMethod`/`getDeclaredConstructor` can still retrieve metadata about private members; that does not mean there is permission to use them.
 
-Nếu đặt `Sample` làm nested class bên trong `CanAccessReceivers`, kết quả có thể khác vì **nestmate access** cho phép các class thuộc cùng nest truy cập private member của nhau. Vì thế, khi kiểm thử quy tắc private, dùng các top-level class tách biệt như ví dụ.
+If `Sample` were placed as a nested class inside `CanAccessReceivers`, the result could differ because **nestmate access** allows classes belonging to the same nest to access each other's private members. Thus, when testing private rules, use separate top-level classes as shown in the example.
 
-### 4.2. Vì sao trySetAccessible thành công trong ví dụ?
+### 4.2. Why Does trySetAccessible Succeed in the Example?
 
-Hai class thuộc cùng unnamed module. Với điều kiện module cho phép, `trySetAccessible()` có thể bật cờ suppress Java language access checks trên **đối tượng Field phản chiếu đó**. Sau khi bật, `secretField.canAccess(sample)` trả true.
+Both classes belong to the same unnamed module. Under conditions the module permits, `trySetAccessible()` can enable the flag that suppresses Java language access checks on **that reflected Field object**. After enabling it, `secretField.canAccess(sample)` returns true.
 
-Không suy rộng rằng `trySetAccessible()` luôn thành công với private member của module khác. Ở named module có strong encapsulation, package có thể cần `opens` phù hợp.
+Do not generalize that `trySetAccessible()` always succeeds for private members of other modules. In named modules with strong encapsulation, a package may need appropriate `opens`.
 
-## 5. Static field: chỉ dùng canAccess(null)
+## 5. Static Fields: Only Use canAccess(null)
 
-Ví dụ:
+Example:
 
 ~~~java
 Field f = Sample.class.getDeclaredField("staticCount");
@@ -221,34 +221,34 @@ System.out.println(f.canAccess(null));          // true
 System.out.println(f.canAccess(new Sample()));  // IllegalArgumentException
 ~~~
 
-Field `static` gắn với class, không gắn với một instance cụ thể. Vì vậy, `canAccess` yêu cầu đối số `null`.
+A `static` field is associated with the class, not with a specific instance. Therefore, `canAccess` requires a `null` argument.
 
-Một lỗi phổ biến là truyền một object chỉ vì object đó “có field”:
+A common mistake is passing an object simply because that object "has the field":
 
 ~~~java
-// Không đúng hợp đồng của canAccess cho static member:
+// Violates the canAccess contract for static members:
 f.canAccess(sample);
 ~~~
 
-Dù `sample` là instance hợp lệ của class khai báo field, đây vẫn là receiver **sai**.
+Even though `sample` is a valid instance of the field's declaring class, this is still an **invalid** receiver.
 
-### 5.1. Khác biệt đáng chú ý với Field.get
+### 5.1. Notable Difference from Field.get
 
-Với static field, `Field.get(Object obj)` cho phép tham số object bị bỏ qua; người gọi có thể truyền `null`. Hợp đồng `canAccess` **nghiêm ngặt hơn** về receiver: đối số bắt buộc là `null`.
+For a static field, `Field.get(Object obj)` allows the object parameter to be ignored; the caller can pass `null`. The `canAccess` contract is **stricter** regarding the receiver: the argument must be `null`.
 
 ~~~java
 Field f = Sample.class.getDeclaredField("staticCount");
 
-// Khi quyền truy cập được phép:
-Object value = f.get(null);     // Đọc static field
+// When access is permitted:
+Object value = f.get(null);     // Read static field
 boolean access = f.canAccess(null);
 ~~~
 
-Đừng sao chép receiver từ lời gọi `Field.get(object)` hoặc từ framework generic sang `canAccess` mà không kiểm tra thành viên có static hay không.
+Do not copy a receiver from a `Field.get(object)` call or from a generic framework into `canAccess` without checking whether the member is static.
 
-## 6. Static method: canAccess(null) khác Method.invoke(obj)
+## 6. Static Methods: canAccess(null) Differs from Method.invoke(obj)
 
-Với static method:
+For a static method:
 
 ~~~java
 Method m = Sample.class.getDeclaredMethod("ping");
@@ -256,30 +256,30 @@ System.out.println(m.canAccess(null));           // true
 System.out.println(m.canAccess(new Sample()));   // IllegalArgumentException
 ~~~
 
-`Method.invoke(Object obj, Object... args)` cho phép bỏ qua tham số `obj` đối với static method. Nhưng `canAccess` bắt buộc truyền `null` cho static method.
+`Method.invoke(Object obj, Object... args)` ignores the `obj` parameter for static methods. However, `canAccess` requires passing `null` for static methods.
 
-Ví dụ để phân biệt hai hợp đồng:
+Example distinguishing the two contracts:
 
 ~~~java
 Method m = Sample.class.getDeclaredMethod("ping");
 
-// Static Method.invoke cho phép obj bị bỏ qua:
+// Static Method.invoke ignores obj:
 m.invoke(new Object());
 
-// Static canAccess bắt buộc receiver là null:
+// Static canAccess requires receiver to be null:
 System.out.println(m.canAccess(null));
 
-// Sai:
+// Wrong:
 m.canAccess(new Object());  // IllegalArgumentException
 ~~~
 
-Hai API trả lời câu hỏi khác nhau. Không suy luận rằng vì `invoke` bỏ qua object ở static method thì `canAccess` cũng bỏ qua.
+The two APIs answer different questions. Do not infer that because `invoke` ignores the object for static methods, `canAccess` ignores it too.
 
-Trong thực hành thông thường, vẫn nên dùng `m.invoke(null)` cho static method để code rõ ràng và tránh nhầm lẫn.
+In normal practice, you should still use `m.invoke(null)` for static methods so the code is clear and avoids confusion.
 
-## 7. Instance field và method: object đúng kiểu là bắt buộc
+## 7. Instance Fields and Methods: A Correctly Typed Object Is Required
 
-Với instance field:
+For an instance field:
 
 ~~~java
 Field field = Sample.class.getDeclaredField("instanceCount");
@@ -288,38 +288,38 @@ Sample sample = new Sample();
 System.out.println(field.canAccess(sample)); // true
 ~~~
 
-Với instance method:
+For an instance method:
 
 ~~~java
 Method method = Sample.class.getDeclaredMethod("tick");
 System.out.println(method.canAccess(sample)); // true
 ~~~
 
-Truyền `null`:
+Passing `null`:
 
 ~~~java
 field.canAccess(null);  // IllegalArgumentException
 method.canAccess(null); // IllegalArgumentException
 ~~~
 
-Truyền object không phải instance của declaring class:
+Passing an object that is not an instance of the declaring class:
 
 ~~~java
 field.canAccess("not a Sample");  // IllegalArgumentException
 ~~~
 
-Với object subclass:
+With a subclass object:
 
 ~~~java
 SampleChild child = new SampleChild();
-System.out.println(field.canAccess(child)); // true trong ví dụ
+System.out.println(field.canAccess(child)); // true in this example
 ~~~
 
-Ở đây `field` được khai báo bởi `Sample`, và `SampleChild` kế thừa từ `Sample`. Kiểm tra kiểu receiver hợp lệ; sau đó Java mới xác định quyền truy cập của caller.
+Here `field` is declared by `Sample`, and `SampleChild` extends `Sample`. The receiver type check succeeds; Java then evaluates the caller's access permission.
 
-### 7.1. getDeclaringClass() và getClass() không giống nhau
+### 7.1. getDeclaringClass() and getClass() Are Not the Same
 
-`field.getDeclaringClass()` là class **khai báo** field, không nhất thiết là runtime class của receiver.
+`field.getDeclaringClass()` is the class that **declared** the field, not necessarily the runtime class of the receiver.
 
 ~~~java
 Field field = Sample.class.getDeclaredField("instanceCount");
@@ -330,11 +330,11 @@ System.out.println(child.getClass().getName());          // SampleChild
 System.out.println(field.canAccess(child));               // true
 ~~~
 
-Nếu dùng `receiver.getClass() == field.getDeclaringClass()` để tự validate, bạn sẽ từ chối sai subclass. `Class.isInstance` phù hợp hơn với quy tắc receiver.
+If you use `receiver.getClass() == field.getDeclaringClass()` for custom validation, you will falsely reject subclasses. `Class.isInstance` matches the receiver rules better.
 
-## 8. Constructor: không truyền instance
+## 8. Constructors: Do Not Pass an Instance
 
-`Constructor` là reflective object tương ứng với quá trình tạo object; việc kiểm tra khả năng gọi constructor không liên quan tới một receiver instance có sẵn.
+`Constructor` is the reflective object corresponding to object creation; checking whether a constructor can be invoked does not involve an existing receiver instance.
 
 ~~~java
 Constructor<Sample> ctor = Sample.class.getDeclaredConstructor();
@@ -343,7 +343,7 @@ System.out.println(ctor.canAccess(null));           // true
 System.out.println(ctor.canAccess(new Sample()));   // IllegalArgumentException
 ~~~
 
-Với private constructor trong ví dụ:
+For the private constructor in the example:
 
 ~~~java
 Constructor<Sample> privateCtor =
@@ -352,55 +352,55 @@ Constructor<Sample> privateCtor =
 System.out.println(privateCtor.canAccess(null)); // false
 ~~~
 
-`Constructor.newInstance(Object... initargs)` nhận **tham số constructor**, không nhận receiver:
+`Constructor.newInstance(Object... initargs)` takes **constructor arguments**, not a receiver:
 
 ~~~java
 Constructor<Sample> ctor = Sample.class.getDeclaredConstructor();
 Sample sample = ctor.newInstance();
 ~~~
 
-Đừng truyền một instance vào `canAccess` chỉ vì muốn thử “đối tượng có thể được tạo”. Với constructor, quy tắc luôn là `canAccess(null)`.
+Do not pass an instance to `canAccess` just to test whether "the object can be created". For constructors, the rule is always `canAccess(null)`.
 
-## 9. Phân biệt return false và IllegalArgumentException
+## 9. Distinguishing Returning false from IllegalArgumentException
 
-Hợp đồng `canAccess` có hai tầng:
+The `canAccess` contract has two layers:
 
-**Tầng A — Kiểm tra receiver hợp lệ:**
+**Layer A — Valid receiver check:**
 
-- Static field/method hoặc constructor → receiver phải là `null`.
-- Instance field/method → receiver phải là instance phù hợp và không được `null`.
-- Nếu sai → `IllegalArgumentException`.
+- Static field/method or constructor → receiver must be `null`.
+- Instance field/method → receiver must be a compatible instance and non-`null`.
+- If wrong → `IllegalArgumentException`.
 
-**Tầng B — Kiểm tra quyền truy cập:**
+**Layer B — Access permission check:**
 
-- Nếu accessible flag đã được bật, có thể trả `true`.
-- Nếu không, đánh giá Java language access của **caller**, member visibility, declaring class và module.
-- Trả `true` nếu được phép, `false` nếu không được phép.
+- If the accessible flag is already enabled, it can return `true`.
+- Otherwise, evaluate Java language access of the **caller**, member visibility, declaring class, and module.
+- Return `true` if permitted, `false` if not permitted.
 
-| Tình huống | Kết quả |
+| Scenario | Result |
 |---|---|
-| Public instance field, receiver đúng, caller được phép | `true` |
-| Private instance field, receiver đúng, caller khác class/nest không được phép | `false` |
-| Public instance field, receiver `null` | `IllegalArgumentException` |
-| Public instance method, receiver object sai kiểu | `IllegalArgumentException` |
-| Public static field, receiver object bất kỳ khác `null` | `IllegalArgumentException` |
-| Public static method, receiver `null` và caller được phép | `true` |
-| Constructor, receiver object bất kỳ khác `null` | `IllegalArgumentException` |
-| Private constructor, receiver `null`, caller không có quyền | `false` |
+| Public instance field, valid receiver, caller permitted | `true` |
+| Private instance field, valid receiver, caller in different class/nest not permitted | `false` |
+| Public instance field, `null` receiver | `IllegalArgumentException` |
+| Public instance method, wrong receiver object type | `IllegalArgumentException` |
+| Public static field, any non-`null` receiver object | `IllegalArgumentException` |
+| Public static method, `null` receiver and caller permitted | `true` |
+| Constructor, any non-`null` receiver object | `IllegalArgumentException` |
+| Private constructor, `null` receiver, caller lacks permission | `false` |
 
-Đừng viết:
+Do not write:
 
 ~~~java
 if (!method.canAccess(null)) {
-    // "Không được phép" — sai nếu method là instance!
+    // "Not allowed" — wrong if method is an instance method!
 }
 ~~~
 
-Lời gọi này có thể ném exception trước khi đi vào nhánh `if`. Muốn kiểm tra an toàn, trước hết phân biệt static/instance và chọn receiver đúng.
+This call can throw an exception before entering the `if` branch. To check safely, distinguish static vs. instance first and choose the right receiver.
 
-### 9.1. Không bắt IllegalArgumentException rồi coi như false
+### 9.1. Do Not Catch IllegalArgumentException and Treat It as false
 
-Hành vi sai:
+Wrong behavior:
 
 ~~~java
 try {
@@ -410,34 +410,34 @@ try {
 }
 ~~~
 
-Đoạn này có thể che lỗi lập trình (đã truyền sai receiver) thành kết luận “không có quyền”. Thay vì thế, xác định đúng member kind và bảo đảm receiver hợp lệ. Trong public API tổng quát, hãy báo lỗi sử dụng không hợp lệ một cách rõ ràng.
+This snippet can mask a programming bug (passing the wrong receiver) as a "no permission" conclusion. Instead, determine the member kind properly and ensure the receiver is valid. In general public APIs, surface invalid usage clearly.
 
-## 10. canAccess phụ thuộc caller
+## 10. canAccess Depends on the Caller
 
-`canAccess` là phép kiểm tra **của code gọi phương thức này**, không phải một thuộc tính “public/true” cố định cho member trong toàn JVM.
+`canAccess` is a check **for the code calling this method**, not a fixed "public/true" property of the member across the entire JVM.
 
-Ví dụ, một private field của class `Account` có thể được code **trong chính class Account** truy cập hợp lệ, nhưng một class helper khác không phải nestmate thì không có quyền.
+For example, a private field of class `Account` can be validly accessed by code **inside class `Account` itself**, while another helper class that is not a nestmate has no permission.
 
-Cùng một `Field` object có thể cho kết quả khác nhau khi `canAccess` được gọi từ hai class khác nhau, nếu accessible flag chưa được bật và Java language access của caller khác nhau.
+The same `Field` object can return different results when `canAccess` is called from two different classes, if the accessible flag has not been enabled and the callers have different Java language access.
 
-Điều cần nhớ:
+Key points to remember:
 
-- Caller là class thực hiện lời gọi `canAccess(...)`.
-- Không phải class nơi `getDeclaredField(...)` được thực thi trước đó.
-- Không phải luôn là class đã tạo ra target object.
-- Nếu dời việc kiểm tra sang một helper ở package/module khác, kết quả có thể khác.
+- The caller is the class making the `canAccess(...)` call.
+- Not the class where `getDeclaredField(...)` was previously executed.
+- Not always the class that created the target object.
+- If you move the check to a helper in another package/module, the result may change.
 
-### 10.1. Tránh “preflight” ở caller khác với caller thực hiện thao tác
+### 10.1. Avoid "Preflight" Checks in a Different Caller Than the Operation Caller
 
-Giả sử framework A gọi `canAccess` hộ framework B, rồi B mới gọi `Field.get`. Kết quả của A không nhất thiết là bằng chứng quyền Java language access của B.
+Suppose framework A calls `canAccess` on behalf of framework B, and then B calls `Field.get`. A's result is not necessarily proof of B's Java language access rights.
 
-Khi có thể, kiểm tra gần điểm thực hiện thao tác. Nếu kiến trúc có tầng helper, phải hiểu rằng check dựa trên caller của helper; cân nhắc thiết kế API không phụ thuộc vào việc phản chiếu member không public.
+When possible, check close to the point where the operation runs. If your architecture has a helper layer, understand that the check is based on the helper as caller; consider designing APIs that do not rely on reflecting non-public members.
 
-### 10.2. Trường hợp protected instance
+### 10.2. The protected Instance Member Case
 
-Ở package khác, một subclass có thể có quyền truy cập protected instance member theo Java language rules, nhưng receiver bị giới hạn theo kiểu phù hợp với subclass.
+In a different package, a subclass may have access to a `protected` instance member under Java language rules, but the receiver is restricted to types compatible with the subclass.
 
-Ví dụ hai file:
+Two-file example:
 
 ~~~java
 // src/base/Base.java
@@ -466,35 +466,35 @@ public class Child extends Base {
 }
 ~~~
 
-Compile/chạy trên classpath:
+Compile/run on the classpath:
 
 ~~~shell
 javac -encoding UTF-8 -d out src/base/Base.java src/app/Child.java
 java -cp out app.Child
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 true
 false
 ~~~
 
-Cả `child` và `base` đều là instance của declaring class `Base`, nên **đều là receiver hợp lệ về kiểu**. Nhưng caller `Child` ở package khác chỉ có Java protected access đối với receiver phù hợp với quy tắc protected của subclass. Vì vậy, một receiver hợp lệ chưa đủ để `canAccess` trả `true`.
+Both `child` and `base` are instances of the declaring class `Base`, so **both are type-valid receivers**. Yet the caller `Child` in a different package only has Java `protected` access for receivers conforming to the subclass `protected` rule. Thus, a type-valid receiver alone is not enough for `canAccess` to return `true`.
 
-Không cố dùng `trySetAccessible()` để né quy tắc protected của ứng dụng khi có thể thiết kế một public API hoặc một method được gọi theo quyền ngôn ngữ thông thường.
+Do not try to use `trySetAccessible()` to bypass an application's `protected` rules when you can design a public API or call a method under normal language access rights.
 
-## 11. canAccess và accessible flag là hai khái niệm khác nhau
+## 11. canAccess and the Accessible Flag Are Different Concepts
 
-Ba API dễ bị nhầm:
+Three easily confused APIs:
 
-| API | Vai trò | Có thay đổi trạng thái truy cập? |
+| API | Role | Changes Access State? |
 |---|---|---|
-| `canAccess(receiver)` | Hỏi caller có thể truy cập member bằng receiver này không | Không |
-| `trySetAccessible()` | Cố bật suppress access checks nếu module cho phép | Có, trên reflective object đó nếu thành công |
-| `setAccessible(true/false)` | Yêu cầu bật/tắt suppress access checks | Có hoặc ném lỗi nếu không cho phép bật |
+| `canAccess(receiver)` | Asks whether the caller can access the member with this receiver | No |
+| `trySetAccessible()` | Attempts to enable access-check suppression if the module allows | Yes, on that reflective object if successful |
+| `setAccessible(true/false)` | Requests enabling/disabling access-check suppression | Yes, or throws an error if enabling is not permitted |
 
-Ví dụ:
+Example:
 
 ~~~java
 Field secret = Sample.class.getDeclaredField("secret");
@@ -503,35 +503,35 @@ Sample target = new Sample();
 System.out.println(secret.canAccess(target)); // false
 
 boolean enabled = secret.trySetAccessible();
-System.out.println(enabled);                  // true trong ví dụ classpath
-System.out.println(secret.canAccess(target)); // true khi bật thành công
+System.out.println(enabled);                  // true in classpath example
+System.out.println(secret.canAccess(target)); // true once enabled
 
 secret.setAccessible(false);
 System.out.println(secret.canAccess(target)); // false
 ~~~
 
-Phương thức `trySetAccessible()` **không phải** chỉ là kiểm tra; khi thành công, nó **thay đổi accessible flag** trên đối tượng phản chiếu.
+The `trySetAccessible()` method is **not** merely a check; when it succeeds, it **modifies the accessible flag** on the reflected object.
 
-`setAccessible(true)` có thể ném `InaccessibleObjectException` khi không thể bật access. `trySetAccessible()` trả `false` thay vì exception này trong trường hợp không được mở quyền, nhưng code vẫn cần xử lý các lỗi khác có thể phát sinh theo contract và ngữ cảnh runtime.
+`setAccessible(true)` can throw `InaccessibleObjectException` when access cannot be enabled. `trySetAccessible()` returns `false` instead of this exception when access cannot be opened, though code still needs to handle other errors that may arise according to contract and runtime context.
 
-### 11.1. Không dùng isAccessible() để trả lời câu hỏi hiện đại
+### 11.1. Do Not Use isAccessible() to Answer Modern Questions
 
-`AccessibleObject.isAccessible()` đã deprecated từ Java 9 vì tên dễ gây hiểu nhầm. Nó chỉ báo accessible flag có bật để suppress access checks hay không, **không** trả lời caller hiện tại có thể truy cập member hay không.
+`AccessibleObject.isAccessible()` has been deprecated since Java 9 because its name is misleading. It only reports whether the accessible flag is enabled to suppress access checks, **not** whether the current caller can access the member.
 
-Một public method có thể truy cập hoàn toàn hợp lệ trong khi accessible flag vẫn đang `false`. Vì vậy, hãy dùng `canAccess(receiver)` khi muốn kiểm tra khả năng truy cập, thay vì dựa vào API deprecated.
+A public method can be completely valid to access while its accessible flag is still `false`. Therefore, use `canAccess(receiver)` when you want to check accessibility, rather than relying on the deprecated API.
 
-## 12. Ảnh hưởng của module exports và opens
+## 12. Impact of Module exports and opens
 
-Từ Java 9, JPMS định nghĩa ranh giới module. `canAccess` vẫn áp dụng cả visibility của Java và quyền module. Trong named module, các package không mặc nhiên mở cho deep reflection.
+Since Java 9, JPMS defines module boundaries. `canAccess` still applies both Java visibility and module permissions. In a named module, packages are not open for deep reflection by default.
 
-Phân biệt:
+Distinguish:
 
-- `exports p;`: cho module khác biên dịch và truy cập các **public types/members** trong package `p` theo Java module rules.
-- `opens p;`: cho phép deep reflection vào các type/member trong package `p` theo điều kiện caller module.
-- `opens p to some.module;`: chỉ mở package cho module được chỉ định.
-- `open module ...`: mở tất cả package cho deep reflection, thường không nên sử dụng rộng nếu chỉ cần một package.
+- `exports p;`: allows other modules to compile against and access **public types/members** in package `p` according to Java module rules.
+- `opens p;`: allows deep reflection on types/members in package `p` subject to caller module conditions.
+- `opens p to some.module;`: opens the package only to the specified module.
+- `open module ...`: opens all packages for deep reflection, generally discouraged if only one package is needed.
 
-Ví dụ module cung cấp API:
+Example API-providing module:
 
 ~~~java
 module catalog.core {
@@ -539,7 +539,7 @@ module catalog.core {
 }
 ~~~
 
-Và module gọi:
+And calling module:
 
 ~~~java
 module inspector.app {
@@ -547,9 +547,9 @@ module inspector.app {
 }
 ~~~
 
-Nếu `com.example.catalog.Product` là public class với public method, caller `inspector.app` có thể dùng reflection tới public member khi đáp ứng các quy tắc truy cập. Nhưng `exports` **không** đồng nghĩa module khác được phép bật private access cho mọi member của `Product`.
+If `com.example.catalog.Product` is a public class with a public method, the caller `inspector.app` can use reflection on public members when access rules are met. However, `exports` **does not** mean other modules are allowed to enable private access for every member of `Product`.
 
-Nếu cần framework bên ngoài đọc private field có chủ đích, module sở hữu package có thể mở có giới hạn:
+If an external framework intentionally needs to read private fields, the module owning the package can open it selectively:
 
 ~~~java
 module catalog.core {
@@ -558,34 +558,34 @@ module catalog.core {
 }
 ~~~
 
-Trong trường hợp đó, `trySetAccessible()` đối với private member có thể thành công từ `inspector.app`.
+In that case, `trySetAccessible()` on private members can succeed from `inspector.app`.
 
-Một số điểm cần tách biệt:
+Points to keep separate:
 
-1. `canAccess(receiver)` không tự mở package.
-2. `setAccessible(true)` không thể vượt qua mọi ranh giới module một cách tùy ý.
-3. `trySetAccessible()` có thể trả `false` khi package không mở thích hợp.
-4. Receiver `null`/instance đúng vẫn bắt buộc, kể cả khi accessible flag bật.
-5. Khi reflection truy cập cross-module, hợp đồng `AccessibleObject` có một khác biệt với Java source access: **assume readability** trong kiểm tra reflective access; không nên đồng nhất nó với kết quả biên dịch source giữa hai module.
+1. `canAccess(receiver)` does not open a package on its own.
+2. `setAccessible(true)` cannot bypass arbitrary module boundaries.
+3. `trySetAccessible()` can return `false` when a package is not appropriately opened.
+4. A valid `null`/instance receiver is still required even when the accessible flag is enabled.
+5. When reflection accesses across modules, the `AccessibleObject` contract has a difference from Java source access: reflective access checks **assume readability**; do not equate them with source compilation results between two modules.
 
-### 12.1. Không biến --add-opens thành giải pháp kiến trúc mặc định
+### 12.1. Do Not Make --add-opens Your Default Architectural Solution
 
-Tùy chọn `--add-opens module/package=target.module` có thể hỗ trợ chẩn đoán hoặc migration ở môi trường có quyền cấu hình JVM. Nhưng với code thuộc dự án của mình, ưu tiên khai báo `opens` có giới hạn trong `module-info.java` hoặc xây dựng public API đủ dùng.
+The `--add-opens module/package=target.module` option can help with diagnostics or migration in environments where you control JVM flags. For code in your own project, prefer targeted `opens` declarations in `module-info.java` or build an adequate public API.
 
-Không khuyến nghị `--illegal-access`: tùy chọn này đã lỗi thời và không còn là cơ chế mở sâu các module JDK trên bản Java hiện đại. Không dựa vào internal reflection hook để vượt strong encapsulation.
+`--illegal-access` is not recommended: this option is obsolete and is no longer a mechanism to open JDK modules deeply in modern Java releases. Do not rely on internal reflection hooks to bypass strong encapsulation.
 
-## 13. Điều gì xảy ra sau khi canAccess trả true?
+## 13. What Happens After canAccess Returns true?
 
-`true` không phải lời hứa thao tác tiếp theo chắc chắn thành công. Các tình huống vẫn có thể lỗi:
+`true` is not a promise that the subsequent operation is guaranteed to succeed. Situations that can still fail:
 
-- `Method.invoke` truyền sai số lượng hoặc kiểu tham số → lỗi argument.
-- Method được gọi ném exception → reflection bọc trong `InvocationTargetException`.
-- `Field.set` vào field không thể sửa → có thể thất bại dù phép đọc được cho phép.
-- Constructor được phép gọi nhưng code bên trong ném exception.
-- Receiver hợp lệ lúc check nhưng call thực tế truyền một object khác hoặc `null`.
-- Code ứng dụng cần permission/validation nghiệp vụ khác ngoài Java language access.
+- `Method.invoke` passed the wrong number or types of arguments → argument error.
+- The invoked method throws an exception → reflection wraps it in `InvocationTargetException`.
+- `Field.set` on a non-modifiable field → can fail even when reading is permitted.
+- Constructor is permitted to be called, yet code inside throws an exception.
+- Receiver was valid at check time, but the actual call passes a different object or `null`.
+- Application code requires other business permissions/validations outside Java language access.
 
-Ví dụ:
+Example:
 
 ~~~java
 Method method = String.class.getDeclaredMethod(
@@ -602,17 +602,17 @@ if (method.canAccess(value)) {
 }
 ~~~
 
-Nếu đổi tham số `1` thành một index không hợp lệ, phương thức được phép truy cập vẫn có thể ném `StringIndexOutOfBoundsException`, được reflection bọc bởi `InvocationTargetException`.
+If you change argument `1` to an out-of-bounds index, the accessible method can still throw `StringIndexOutOfBoundsException`, which reflection wraps in `InvocationTargetException`.
 
-### 13.1. final field và record không trở thành mutable
+### 13.1. final Fields and Records Do Not Become Mutable
 
-Dù `setAccessible(true)` có thể bật cờ truy cập trong một số trường hợp, nó không cấp khả năng ghi tùy ý vào các non-modifiable final field được Javadoc xác định, gồm static final fields, final fields thuộc hidden class hoặc record.
+Even though `setAccessible(true)` can enable the access flag in some cases, it does not grant arbitrary write capability to non-modifiable final fields defined by the Javadoc, including static final fields and final fields belonging to hidden classes or records.
 
-`canAccess` nói về khả năng dùng reflected object theo access checks; không phải API kiểm tra toàn bộ tính khả biến của field.
+`canAccess` concerns whether a reflected object can be used under access checks; it is not an API that verifies full mutability of a field.
 
-## 14. Hàm tiện ích chọn receiver cho Field/Method/Constructor
+## 14. Utility Function to Select the Receiver for Field/Method/Constructor
 
-Nếu công cụ xử lý nhiều loại reflective member, có thể viết helper để chọn receiver đúng loại trước khi gọi `canAccess`.
+If a tool processes multiple kinds of reflective members, you can write a helper to select the proper receiver before calling `canAccess`.
 
 ~~~java
 import java.lang.reflect.AccessibleObject;
@@ -664,36 +664,36 @@ public final class ReflectionAccessCheck {
 }
 ~~~
 
-Điểm đúng:
+What is right here:
 
 - Constructor → `canAccess(null)`.
 - Static field/method → `canAccess(null)`.
-- Instance field/method → kiểm tra `Class.isInstance` trước, rồi `canAccess(instance)`.
-- Receiver không phù hợp → phát hiện và báo lỗi lập trình, không âm thầm trả `false`.
+- Instance field/method → check `Class.isInstance` first, then `canAccess(instance)`.
+- Incompatible receiver → detect and report the programming error, rather than silently returning `false`.
 
-**Giới hạn quan trọng:** Helper này hỏi quyền của **class ReflectionAccessCheck** là caller trực tiếp của `canAccess`. Nếu code khác ở package/module khác dùng helper rồi tự truy cập member, kết quả không nhất thiết giống với lời gọi `canAccess` được thực hiện ngay tại code đó. Helper hữu ích khi chính nó cũng thực hiện thao tác reflection hoặc khi bạn đã thiết kế rõ trust boundary.
+**Important limitation:** This helper queries the access of **class `ReflectionAccessCheck`**, which is the direct caller of `canAccess`. If other code in a different package/module uses the helper and then accesses the member itself, the result will not necessarily match a `canAccess` call made directly in that code. The helper is useful when it performs the reflection operation itself or when you have clearly designed the trust boundary.
 
-Vì dùng pattern matching for `instanceof`, ví dụ cần JDK hỗ trợ tính năng đã trở thành final từ Java 16. Nếu dự án đặt baseline Java 17+ hay JDK hiện đại, cú pháp này phù hợp; nếu target cũ hơn, dùng cast truyền thống.
+Because it uses pattern matching for `instanceof`, the example requires a JDK supporting the feature finalized in Java 16. If your project targets Java 17+ or a modern JDK baseline, this syntax fits; for older targets, use a traditional cast.
 
-## 15. Quy trình chẩn đoán khi canAccess trả false hoặc throw
+## 15. Diagnostic Workflow When canAccess Returns false or Throws
 
-Khi một framework báo không truy cập được thành viên:
+When a framework reports that a member cannot be accessed:
 
-1. Xác định reflective object là `Field`, `Method` hay `Constructor`.
-2. In `getDeclaringClass().getName()` và `getModifiers()` để biết class khai báo và modifier.
-3. Dùng `Modifier.isStatic(...)` nếu là field/method.
-4. Chọn receiver: static/constructor → `null`; instance → object phù hợp.
-5. Nếu vẫn có `IllegalArgumentException`, xem lỗi receiver hoặc loại member trước tiên.
-6. Nếu nhận `false`, kiểm tra visibility của member và declaring class.
-7. Kiểm tra class thực hiện lời gọi `canAccess` là class nào; helper/caller khác nhau có thể thay đổi kết quả.
-8. Nếu dùng named modules, kiểm tra `exports` và `opens` trên module sở hữu.
-9. Nếu cần deep reflection, thử `trySetAccessible()` có chủ đích và xử lý `false`.
-10. Không dùng `isAccessible()` deprecated để thay `canAccess`.
-11. Xác minh đường thao tác thật: `Field.get`, `Method.invoke` hoặc `Constructor.newInstance`.
-12. Tách lỗi quyền truy cập khỏi lỗi tham số, lỗi body method và lỗi final field.
-13. Ghi JDK version, class/module/package và đường gọi để chẩn đoán có thể tái hiện.
+1. Determine whether the reflective object is a `Field`, `Method`, or `Constructor`.
+2. Print `getDeclaringClass().getName()` and `getModifiers()` to know the declaring class and modifiers.
+3. Use `Modifier.isStatic(...)` if it is a field/method.
+4. Choose the receiver: static/constructor → `null`; instance → matching object.
+5. If `IllegalArgumentException` still occurs, inspect the receiver error or member kind first.
+6. If `false` is returned, check the visibility of the member and its declaring class.
+7. Check which class is actually calling `canAccess`; a different helper/caller can change the result.
+8. If using named modules, inspect `exports` and `opens` on the owning module.
+9. If deep reflection is needed, call `trySetAccessible()` intentionally and handle `false`.
+10. Do not use the deprecated `isAccessible()` instead of `canAccess`.
+11. Verify the real operation path: `Field.get`, `Method.invoke`, or `Constructor.newInstance`.
+12. Separate access permission errors from argument errors, method-body exceptions, and final field errors.
+13. Record the JDK version, class/module/package, and call path so diagnostics are reproducible.
 
-Để tiện quan sát:
+For convenient observation:
 
 ~~~java
 import java.lang.reflect.Member;
@@ -705,94 +705,94 @@ static void describe(Member member) {
 }
 ~~~
 
-Khi dùng `Field`/`Method`/`Constructor`, tất cả đều thực hiện interface `Member`, nên có thể dùng helper đọc metadata này.
+When working with `Field`/`Method`/`Constructor`, all of them implement the `Member` interface, so this helper can be used to read metadata.
 
-Không log dữ liệu nhạy cảm từ private field khi chỉ cần kiểm tra access control; metadata thường đủ để định vị lỗi.
+Do not log sensitive data from private fields when you only need to inspect access control; metadata is usually enough to locate the issue.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Quy tắc đúng |
+| Misconception | Correct Rule |
 |---|---|
-| `canAccess(null)` kiểm tra được mọi member | Với instance field/method, nó ném `IllegalArgumentException` |
-| Static field/method có thể truyền instance vào `canAccess` | Bắt buộc truyền `null` |
-| Constructor cần truyền một object thử nghiệm | Constructor yêu cầu `null` |
-| Receiver object sai kiểu sẽ trả `false` | Sai kiểu → `IllegalArgumentException` |
-| `canAccess` trả `true` vì đã lấy được member bằng `getDeclared...` | Lấy metadata không cấp quyền sử dụng |
-| Private member luôn trả `false` | Caller cùng class/nest hoặc accessible flag có thể khiến `true` |
-| `canAccess` là thuộc tính cố định của member | Phụ thuộc caller, receiver, accessibility và module |
-| `trySetAccessible()` chỉ kiểm tra, không thay đổi gì | Nó có thể bật accessible flag |
-| `isAccessible()` là cách kiểm tra quyền tương đương | Deprecated; chỉ phản ánh accessible flag |
-| `exports` cho phép deep reflection vào private | Cần `opens` phù hợp để bật suppress checks cross-module |
-| Method.invoke static cho phép object nên canAccess cũng vậy | Hợp đồng hai API khác nhau |
-| canAccess true đảm bảo invoke/set thành công | Tham số, body exception, final field vẫn có thể khiến thao tác lỗi |
-| JEP 416 thêm mới canAccess trong Java 18 | `canAccess` có từ Java 9; JEP 416 đổi implementation core reflection |
+| `canAccess(null)` can check every member | For instance fields/methods, it throws `IllegalArgumentException` |
+| Static fields/methods can pass an instance to `canAccess` | Must pass `null` |
+| Constructors need a test object passed in | Constructors require `null` |
+| Wrong receiver object type returns `false` | Wrong type → `IllegalArgumentException` |
+| `canAccess` returns `true` because the member was found via `getDeclared...` | Obtaining metadata does not grant usage rights |
+| Private members always return `false` | Caller in the same class/nest or the accessible flag can make it `true` |
+| `canAccess` is a fixed property of the member | Depends on caller, receiver, accessibility, and module |
+| `trySetAccessible()` only checks without changing anything | It can enable the accessible flag |
+| `isAccessible()` is an equivalent way to check access | Deprecated; only reflects the accessible flag |
+| `exports` permits deep reflection into private members | Requires appropriate `opens` to enable cross-module check suppression |
+| Static `Method.invoke` allows an object so `canAccess` does too | The two APIs have different contracts |
+| `canAccess` true guarantees `invoke`/`set` succeeds | Arguments, body exceptions, or final fields can still make the operation fail |
+| JEP 416 newly added `canAccess` in Java 18 | `canAccess` existed since Java 9; JEP 416 changed the core reflection implementation |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Matrix receiver
+### Exercise 1 — Receiver Matrix
 
-Chạy `CanAccessReceivers.java`. Ghi kết quả cho static field/method, instance field/method và constructor, với receiver null, đúng kiểu và sai kiểu.
+Run `CanAccessReceivers.java`. Record the results for static field/method, instance field/method, and constructor with a `null`, compatible-type, and incompatible-type receiver.
 
-**Tiêu chí đạt:** Giải thích chính xác trường hợp `true`, `false` hoặc `IllegalArgumentException`.
+**Passing criteria:** Accurately explain cases of `true`, `false`, or `IllegalArgumentException`.
 
-### Bài 2 — Subclass receiver
+### Exercise 2 — Subclass Receiver
 
-Tạo subclass của `Sample` và truyền object subclass vào `canAccess` của một public instance field hoặc method được khai báo trên `Sample`.
+Create a subclass of `Sample` and pass a subclass object to `canAccess` for a public instance field or method declared on `Sample`.
 
-**Tiêu chí đạt:** Không yêu cầu runtime class của receiver phải bằng declaring class; kiểm tra quan hệ kế thừa phù hợp.
+**Passing criteria:** Does not require the receiver's runtime class to equal the declaring class; checks appropriate inheritance compatibility.
 
-### Bài 3 — Private access và nestmates
+### Exercise 3 — Private Access and Nestmates
 
-Đưa `Sample` thành nested class bên trong class kiểm tra, rồi so sánh private field access với trường hợp hai top-level class riêng.
+Move `Sample` into a nested class inside the test class, then compare private field access with the case of two separate top-level classes.
 
-**Tiêu chí đạt:** Nhận ra vì sao kết quả có thể đổi khi caller trở thành nestmate.
+**Passing criteria:** Recognize why the result can change when the caller becomes a nestmate.
 
-### Bài 4 — Protected receiver giữa các package
+### Exercise 4 — Protected Receiver Across Packages
 
-Chạy ví dụ `Base` và `Child`. Kiểm tra một receiver là `Child`, một receiver là `Base`.
+Run the `Base` and `Child` example. Test one receiver as `Child` and one receiver as `Base`.
 
-**Tiêu chí đạt:** Giải thích vì sao cả hai đều hợp lệ về kiểu nhưng quyền protected instance có thể khác.
+**Passing criteria:** Explain why both are type-valid while protected instance access can differ.
 
-### Bài 5 — JPMS exports và opens
+### Exercise 5 — JPMS exports and opens
 
-Tạo hai named modules: một module có public type với private field, module kia dùng reflection. Thử chỉ `exports`, rồi thêm `opens ... to ...`.
+Create two named modules: one module has a public type with a private field, the other uses reflection. Try `exports` alone, then add `opens ... to ...`.
 
-**Tiêu chí đạt:** `canAccess` đối với private field ban đầu là false ở caller ngoài module; `trySetAccessible` chỉ bật khi package được mở phù hợp.
+**Passing criteria:** `canAccess` for the private field is initially `false` from the external module caller; `trySetAccessible` enables only when the package is appropriately opened.
 
-### Bài 6 — Public method nhưng lỗi khi invoke
+### Exercise 6 — Public Method That Fails on Invoke
 
-Dùng `Method.invoke` gọi một public method với đối số không hợp lệ sau khi `canAccess` trả `true`.
+Use `Method.invoke` to call a public method with an invalid argument after `canAccess` returns `true`.
 
-**Tiêu chí đạt:** Phân biệt quyền truy cập hợp lệ với `InvocationTargetException` hoặc lỗi tham số của operation.
+**Passing criteria:** Distinguish valid access permission from `InvocationTargetException` or operation argument errors.
 
-## 18. Checklist khi dùng canAccess trong framework
+## 18. Checklist When Using canAccess in a Framework
 
-- [ ] Đã phân biệt `Field`, `Method` và `Constructor`.
-- [ ] Với static field/method, luôn gọi `canAccess(null)`.
-- [ ] Với constructor, luôn gọi `canAccess(null)`.
-- [ ] Với instance field/method, đã có receiver khác null.
-- [ ] Receiver là instance của declaring class hoặc kiểu con hợp lệ.
-- [ ] Không gộp `IllegalArgumentException` của receiver thành kết quả false.
-- [ ] Hiểu caller hiện tại là class gọi `canAccess`.
-- [ ] Không xem kết quả là thuộc tính global vĩnh viễn của member.
-- [ ] Không nhầm `getDeclared...` với quyền truy cập.
-- [ ] Không dùng `isAccessible()` deprecated.
-- [ ] Dùng `trySetAccessible` có chủ đích nếu thật sự cần deep reflection.
-- [ ] Đã kiểm tra `exports`/`opens` khi qua named module.
-- [ ] Không mặc định `--add-opens` là giải pháp kiến trúc lâu dài.
-- [ ] Tách access check với khả năng ghi final field và exception của invoked code.
-- [ ] Có test classpath/module path và protected/nestmate khi phù hợp.
-- [ ] Kiểm chứng bằng Javadoc trên chính bản JDK đang chạy.
+- [ ] Distinguished `Field`, `Method`, and `Constructor`.
+- [ ] For static fields/methods, always call `canAccess(null)`.
+- [ ] For constructors, always call `canAccess(null)`.
+- [ ] For instance fields/methods, have a non-null receiver.
+- [ ] Receiver is an instance of the declaring class or a valid subtype.
+- [ ] Do not collapse receiver `IllegalArgumentException` into a `false` result.
+- [ ] Understand the current caller is the class invoking `canAccess`.
+- [ ] Do not treat the result as a permanent global property of the member.
+- [ ] Do not confuse `getDeclared...` with access permission.
+- [ ] Do not use deprecated `isAccessible()`.
+- [ ] Use `trySetAccessible` intentionally only when deep reflection is genuinely needed.
+- [ ] Checked `exports`/`opens` across named modules.
+- [ ] Do not default to `--add-opens` as a long-term architectural solution.
+- [ ] Separate access checks from `final` field writability and invoked code exceptions.
+- [ ] Have tests covering classpath/module path and protected/nestmate cases where appropriate.
+- [ ] Verified against the Javadoc on the exact JDK version being run.
 
-## 19. Tài liệu chính thức
+## 19. Official References
 
-1. [AccessibleObject — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): hợp đồng `canAccess(Object)`, receiver, `trySetAccessible`, `setAccessible`, module access và `isAccessible` deprecated.
-2. [Field — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Field.html): `get`/`set` và ý nghĩa receiver với static field.
-3. [Method — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `invoke`, receiver của static và instance method, exception.
-4. [Constructor — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Constructor.html): `newInstance` và constructor access.
+1. [AccessibleObject — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html): contract for `canAccess(Object)`, receiver, `trySetAccessible`, `setAccessible`, module access, and deprecated `isAccessible`.
+2. [Field — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Field.html): `get`/`set` and receiver semantics for static fields.
+3. [Method — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html): `invoke`, receivers for static and instance methods, and exceptions.
+4. [Constructor — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Constructor.html): `newInstance` and constructor access.
 5. [Modifier — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Modifier.html): `isStatic`, `isPublic`, modifier bits.
 6. [Java Language Specification `6.6 — Access Control](https://docs.oracle.com/javase/specs/jls/se27/html/jls-6.html#jls-6.6): public/protected/package/private access.
-7. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi implementation core reflection trong Java 18, không thay hợp đồng receiver.
-8. [JEP 261 — Module System](https://openjdk.org/jeps/261): bối cảnh exports/opens và strong encapsulation.
+7. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): changed core reflection implementation in Java 18 without changing the receiver contract.
+8. [JEP 261 — Module System](https://openjdk.org/jeps/261): background on `exports`/`opens` and strong encapsulation.
 
-**Kết quả cần đạt:** Bạn biết dùng `canAccess(null)` cho static member và constructor, truyền instance phù hợp cho instance field/method, nhận diện đúng `IllegalArgumentException` khi receiver sai và `false` khi quyền truy cập không được phép. Bạn cũng hiểu quyền reflection phụ thuộc caller, accessible flag và ranh giới module; JEP 416 thay implementation ở Java 18 chứ không làm thay đổi những quy tắc này.
+**Expected outcome:** You know how to use `canAccess(null)` for static members and constructors, pass an appropriate instance for instance fields/methods, properly recognize `IllegalArgumentException` on wrong receivers vs. `false` when access is denied. You also understand that reflection access depends on caller, accessible flag, and module boundaries; JEP 416 changed the implementation in Java 18 rather than altering these rules.

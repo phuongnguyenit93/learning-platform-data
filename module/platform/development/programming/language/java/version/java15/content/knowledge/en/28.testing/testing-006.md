@@ -1,36 +1,36 @@
-# Vòng đời lớp, cache và tham chiếu giữ tài nguyên trong kiểm thử Java
+# Class Lifecycle, Caches, and Resource-Retaining References in Java Testing
 
-Bài này thuộc chủ đề **Kiểm thử**. Mục tiêu là nhận ra vì sao một test đã kết thúc nhưng dữ liệu, class, class loader, thread hoặc tài nguyên vẫn có thể tồn tại; tìm đúng **đường tham chiếu còn sống** và thiết kế cleanup có thể kiểm chứng. Các kỹ thuật áp dụng cho Java hiện đại (ví dụ Java 17+; khái niệm JVM nền tảng cũng phù hợp khi bảo trì dự án Java 15). Trọng tâm là API hiện hành, đặc biệt JUnit Jupiter, `AutoCloseable`, `ThreadLocal`, `ClassValue`, các dạng reference và công cụ chẩn đoán JVM.
+This lesson belongs to the **Testing** topic. The goal is to recognize why data, classes, class loaders, threads, or resources can still persist after a test finishes; locate the exact **live reference path**; and design verifiable cleanup. The techniques apply to modern Java (for example, Java 17+; the foundational JVM concepts are also relevant when maintaining Java 15 projects). The focus is on current APIs, especially JUnit Jupiter, `AutoCloseable`, `ThreadLocal`, `ClassValue`, reference types, and JVM diagnostic tools.
 
-## 1. Phân biệt vòng đời class, object, test và tài nguyên
+## 1. Distinguishing the Lifecycles of Classes, Objects, Tests, and Resources
 
-Một đối tượng Java, một lớp đã nạp, một đối tượng test và một tài nguyên hệ điều hành **không có chung thời điểm kết thúc**:
+A Java object, a loaded class, a test instance, and an OS resource **do not share the same termination point**:
 
-| Đối tượng cần quản lý | Khi được tạo | Khi nào có thể giải phóng? | Điều dễ nhầm |
+| Managed item | When created | When can it be released? | Common misconception |
 | --- | --- | --- | --- |
-| Object trên heap | `new`/factory/deserialization | Khi không còn đường tham chiếu giữ nó từ GC roots | Biến local ra khỏi scope chưa chứng minh object đã được thu gom |
-| `Class<?>` và định nghĩa class | JVM nạp class qua *defining class loader* | Class có thể unload khi defining loader có thể được thu gom và JVM quyết định unload | Test kết thúc không tự unload class |
-| Trạng thái `static` | Trong khởi tạo class và khi code cập nhật | Thông thường tồn tại cùng class/loader; có thể reset explicit | Tạo test instance mới không reset `static` |
-| JUnit test instance | Mặc định tạo cho mỗi test method | Sau test và khi framework không còn giữ nó | `@TestInstance(PER_CLASS)` chia sẻ instance lâu hơn |
-| Cache | Khi put/compute/load | Theo chính sách size, TTL, explicit invalidation hay lifetime owner | Cache không giới hạn có thể trở thành leak |
-| `ThreadLocal` value | Khi gọi `set` trên một thread | Khi `remove` hoặc khi thread kết thúc (nếu không còn đường giữ khác) | Worker thread của pool sống qua nhiều test/task |
-| Stream, socket, file, executor, listener | Khi mở/đăng ký/khởi chạy | Khi `close`/`shutdown`/`unregister` tương ứng được thực hiện và resource thực sự giải phóng | GC không thay thế cleanup đúng hợp đồng API |
+| Heap object | `new`/factory/deserialization | When no reference path keeps it reachable from GC roots | A local variable going out of scope does not prove the object was collected |
+| `Class<?>` and class definition | JVM loads the class via its *defining class loader* | A class may be unloaded when its defining loader becomes eligible for collection and the JVM decides to unload | A test finishing does not automatically unload classes |
+| `static` state | During class initialization and as code updates it | Normally lives as long as the class/loader; can be reset explicitly | Creating a new test instance does not reset `static` fields |
+| JUnit test instance | By default, created per test method | After the test and once the framework drops references to it | `@TestInstance(PER_CLASS)` shares the instance longer |
+| Cache | Upon put/compute/load | According to size, TTL, explicit invalidation, or owner lifetime | An unbounded cache can become a leak |
+| `ThreadLocal` value | When `set` is called on a thread | When `remove` is called or when the thread exits (if no other retaining path exists) | Pool worker threads outlive many tests/tasks |
+| Stream, socket, file, executor, listener | When opened/registered/started | When the corresponding `close`/`shutdown`/`unregister` completes and the resource is actually released | GC does not replace API-contract cleanup |
 
-**Rò rỉ tài nguyên** không nhất thiết chỉ là `OutOfMemoryError`: một connection, descriptor, pool thread, listener hoặc object lớn có thể vẫn bị giữ quá thời gian dự kiến dù ứng dụng vẫn chạy. Ngược lại, cache đang giữ dữ liệu **có chủ đích và có giới hạn** chưa chắc là leak. Muốn kết luận phải biết chính sách ownership, lifetime mong đợi và đường tham chiếu.
+A **resource leak** does not necessarily manifest only as an `OutOfMemoryError`: a connection, descriptor, thread pool, listener, or large object may stay retained longer than intended even while the application keeps running. Conversely, a cache **intentionally retaining bounded data** is not necessarily a leak. To conclude accurately, you must know the ownership policy, expected lifetime, and reference path.
 
-## 2. Vòng đời class: load → link → initialize → sử dụng → có thể unload
+## 2. Class Lifecycle: Load → Link → Initialize → Use → Potentially Unload
 
-### 2.1. Ba bước đầu của class
+### 2.1. The First Three Steps of a Class
 
-Theo Java Language Specification, JVM:
+According to the Java Language Specification, the JVM performs:
 
-1. **Loading:** tìm bytecode theo tên nhị phân và loader, tạo biểu diễn runtime. Cùng tên `com.example.Foo` do **hai defining class loader khác nhau** có thể là hai kiểu khác nhau.
-2. **Linking:** verify bytecode; prepare các field `static` với giá trị mặc định; resolve các symbolic references lúc thích hợp.
-3. **Initialization:** chạy các static field initializers và khối `static { ... }` theo quy tắc của JVM (thường tại *active use*: tạo instance, gọi static method, đọc/ghi static field không phải compile-time constant). Initialization cho một class diễn ra tối đa một lần **mỗi định nghĩa class trong một class loader** khi thành công.
+1. **Loading:** locates bytecode by binary name and loader, creating the runtime representation. The same name `com.example.Foo` loaded by **two different defining class loaders** can be two distinct types.
+2. **Linking:** verifies bytecode; prepares `static` fields with default values; resolves symbolic references as appropriate.
+3. **Initialization:** runs static field initializers and `static { ... }` blocks per JVM rules (typically on *active use*: creating an instance, calling a static method, reading/writing a non-compile-time-constant static field). Initialization of a class runs at most once **per class definition within a class loader** when successful.
 
-`Class.forName(name, false, loader)` có thể tải class mà **chưa yêu cầu initialize**. `ClassLoader#loadClass` cũng không phải lời hứa chạy initializer. Cần phân biệt **class loaded** và **class initialized** khi debug test, plugin hoặc lỗi `ExceptionInInitializerError`.
+`Class.forName(name, false, loader)` can load a class **without requesting initialization**. `ClassLoader#loadClass` is also not a guarantee that initializers will run. Distinguish **class loaded** from **class initialized** when debugging tests, plugins, or `ExceptionInInitializerError` failures.
 
-Ví dụ độc lập, file `LifecycleDemo.java`:
+Standalone example, file `LifecycleDemo.java`:
 
 ~~~java
 class ConfigHolder {
@@ -56,14 +56,14 @@ public class LifecycleDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 LifecycleDemo.java
 java LifecycleDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 ConfigHolder
@@ -72,52 +72,52 @@ initialized
 7
 ~~~
 
-`VALUE` **không phải compile-time constant** vì được trả về từ method; lần đọc đầu kích hoạt initialization. Lần đọc tiếp theo không chạy lại initializer. Nếu `static final int VALUE = 7;` là *constant variable*, compiler có thể inline giá trị và **việc đọc không nhất thiết initialize class**.
+`VALUE` is **not a compile-time constant** because it is returned by a method; the first read triggers initialization. Subsequent reads do not re-run the initializer. If `static final int VALUE = 7;` were a *constant variable*, the compiler could inline the value and **reading it would not necessarily initialize the class**.
 
-### 2.2. Class unloading và vai trò class loader
+### 2.2. Class Unloading and the Role of Class Loaders
 
-Một định nghĩa class có thể được unload khi defining class loader của nó **có thể bị GC thu gom**; JVM không cam kết thời điểm thu gom hay class unloading. Một class loader còn reachable thường kéo theo các class nó định nghĩa và phần metadata liên quan. Trên HotSpot, metadata lớp thường gắn với **metaspace**; object Java (bao gồm key/value của cache) ở heap.
+A class definition may be unloaded when its defining class loader **becomes eligible for garbage collection**; the JVM makes no guarantee on when collection or class unloading occurs. A still-reachable class loader typically keeps all classes it defined and their associated metadata alive. On HotSpot, class metadata generally resides in **metaspace**; Java objects (including cache keys/values) live on the heap.
 
-Ví dụ **đường giữ class loader từ bên ngoài**:
+Example of an **external retention path for a class loader**:
 
 ~~~text
 GC root
-  └── singleton/registry được nạp bởi class loader sống lâu
+  └── singleton/registry loaded by a long-lived class loader
         └── Map<Class<?>, Metadata>
-              └── key: Class<?> từ plugin được nạp bởi PluginLoader
+              └── key: Class<?> from plugin loaded by PluginLoader
                     └── defining PluginLoader
-                          └── metadata/classes của plugin
+                          └── plugin metadata/classes
 ~~~
 
-Những nguồn khác có thể kéo dài lifetime của loader: listener không unregister, thread plugin tự tạo chưa dừng, `Thread.contextClassLoader` của thread sống lâu, reference tới `Method`/`Constructor`/`Class<?>`, timer/callback, MBean hoặc cache dùng key kiểu class.
+Other sources that can prolong a loader's lifetime include: unregistered listeners, unstopped plugin-created threads, `Thread.contextClassLoader` of a long-lived thread, references to `Method`/`Constructor`/`Class<?>`, timers/callbacks, MBeans, or caches keyed by classes.
 
-**Lưu ý về chu trình tham chiếu:** `PluginLoader → class plugin → static cache → object plugin` có thể là một *cycle* tự chứa. Nếu không có **GC root bên ngoài** đi tới cycle đó thì GC vẫn có thể thu gom nó. Không kết luận leak chỉ vì thấy object tham chiếu qua lại; phải tìm đường giữ từ GC roots.
+**Note on reference cycles:** `PluginLoader → plugin class → static cache → plugin object` can form a self-contained *cycle*. If no **external GC root** reaches that cycle, the GC can still collect it. Do not diagnose a leak merely because objects reference one another; trace the retention path from GC roots.
 
-### 2.3. Đóng class loader không đồng nghĩa unload class
+### 2.3. Closing a Class Loader Does Not Mean Unloading Classes
 
-`URLClassLoader` implement `Closeable`; `close()` giải phóng các resource do loader sở hữu (ví dụ JAR/file handle) theo hợp đồng. Nó **không** ép JVM unload class, không xóa mọi reference tới các instance/plugin và không tự dừng thread của plugin.
+`URLClassLoader` implements `Closeable`; `close()` releases resources owned by the loader (such as JAR/file handles) per its contract. It does **not** force the JVM to unload classes, clear references to plugin instances, or stop plugin threads.
 
-Đoạn minh họa **cần JAR plugin thật**, không phải chương trình độc lập:
+Illustrative snippet **requiring an actual plugin JAR**, not a standalone program:
 
 ~~~java
 try (var loader = new java.net.URLClassLoader(
         new java.net.URL[] { pluginJar.toUri().toURL() },
         ClassLoader.getPlatformClassLoader())) {
     Class<?> pluginType = Class.forName("demo.Plugin", true, loader);
-    // Tạo và sử dụng plugin tại đây.
-    // Trước khi kết thúc scope: unregister listener, đóng resource,
-    // dừng thread/executor và bỏ references trong registry.
+    // Instantiate and use the plugin here.
+    // Before leaving scope: unregister listeners, close resources,
+    // stop threads/executors, and drop registry references.
 }
-// Loader đã được close; class unloading, nếu xảy ra, vẫn do JVM quyết định.
+// Loader is closed; class unloading, if it happens, remains up to the JVM.
 ~~~
 
-Trong ứng dụng chạy nhiều lần redeploy/hot reload/test động, nên có **owner rõ ràng** cho loader và toàn bộ các object gắn với loader. Kiểm thử cả mở/đóng nhiều vòng, không chỉ một lần.
+In applications performing repeated redeploys, hot reloads, or dynamic tests, define an **explicit owner** for the loader and all objects tied to it. Test multiple open/close cycles, not just one.
 
-## 3. Reachability: vì sao object vẫn sống?
+## 3. Reachability: Why Do Objects Stay Alive?
 
-### 3.1. GC root và tham chiếu mạnh
+### 3.1. GC Roots and Strong References
 
-Các **GC roots** có thể gồm stack/locals đang hoạt động, thread, static state của class còn sống và các tham chiếu được JVM giữ. Một object còn **strongly reachable** từ root thì GC không được thu gom nó, dù code nghiệp vụ không dùng nữa.
+**GC roots** can include active stack frames/locals, live threads, static state of live classes, and JVM-held references. While an object remains **strongly reachable** from a root, the GC cannot reclaim it, even if business code no longer uses it.
 
 ~~~text
 Root (worker thread)
@@ -126,19 +126,19 @@ Root (worker thread)
               └── largePayload (20 MiB)
 ~~~
 
-Trong sơ đồ, vấn đề là **worker thread sống lâu** và value chưa được remove; payload tiếp tục sống qua nhiều request/test. Không thể sửa bằng `largePayload = null` ở một biến local khác.
+In this diagram, the issue is a **long-lived worker thread** whose value was never removed; the payload remains alive across requests or tests. Setting `largePayload = null` on some other local variable cannot fix this.
 
-### 3.2. Các loại reference
+### 3.2. Reference Types
 
-| Cơ chế | Có giữ referent sống không? | Khi dùng | Bẫy khi kiểm thử |
+| Mechanism | Keeps referent alive? | When to use | Testing trap |
 | --- | --- | --- | --- |
-| **Strong reference**: field, list, map, local | Có, nếu đường dẫn tới root tồn tại | Ownership và cache được giới hạn | Map/static field không clear |
-| **`WeakReference<T>`** | Không ngăn GC thu gom referent khi chỉ còn weakly reachable | Metadata tạm, canonicalization, quan sát khả năng thu gom | `get()` có thể bất ngờ trả `null`; không phù hợp dữ liệu bắt buộc tồn tại |
-| **`SoftReference<T>`** | Có cơ chế GC dọn dưới áp lực bộ nhớ, thời điểm không ổn định | Trường hợp cache phụ thuộc chính sách GC rất đặc thù | Không đặt SLA/dung lượng cache dựa vào soft reference |
-| **`PhantomReference<T>` + `ReferenceQueue`** | `get()` không trả referent | Theo dõi việc referent đã tới trạng thái xử lý sau GC; các cấu trúc cleanup nâng cao | Không phải thay thế `close()` cho resource cần release kịp thời |
-| **`Cleaner`** | Đăng ký cleanup hậu kỳ theo reachability | Safety net cho một số resource có native state | Cleanup bất định, không dựa vào nó để assert thời gian đóng |
+| **Strong reference**: field, list, map, local | Yes, if a path to a root exists | Ownership and bounded caches | Uncleared maps or static fields |
+| **`WeakReference<T>`** | Does not prevent GC from reclaiming referent when only weakly reachable | Ephemeral metadata, canonicalization, observing collectability | `get()` can unexpectedly return `null`; unsuitable for mandatory data |
+| **`SoftReference<T>`** | GC reclaims under memory pressure at unpredictable times | Very specialized GC-policy-dependent caching | Never base cache SLAs or capacity guarantees on soft references |
+| **`PhantomReference<T>` + `ReferenceQueue`** | `get()` never returns the referent | Tracking post-GC finalization/cleanup readiness; advanced cleanup structures | Not a replacement for `close()` on resources needing timely release |
+| **`Cleaner`** | Registers post-reachability cleanup actions | Safety net for resources with native state | Non-deterministic timing; do not assert close timing on it |
 
-Ví dụ dùng `WeakReference`:
+Example using `WeakReference`:
 
 ~~~java
 import java.lang.ref.WeakReference;
@@ -150,46 +150,46 @@ public class WeakReferenceDemo {
         System.out.println(weak.get() == payload);
         payload = null;
 
-        // Từ đây có thể được GC thu gom nếu không còn strong reference.
-        // Không assert weak.get() == null hoặc dự đoán thời điểm GC.
+        // From here it may be collected if no strong references remain.
+        // Do not assert weak.get() == null or predict GC timing.
     }
 }
 ~~~
 
-Chạy `javac --release 17 WeakReferenceDemo.java` rồi `java WeakReferenceDemo`, stdout là `true`. Dòng `payload = null` chỉ bỏ **một** reference; kết luận GC tùy các reference còn lại và thời điểm JVM thu gom. Không viết test dạng `System.gc(); assertNull(weak.get());`: `System.gc()` chỉ là yêu cầu, không bảo đảm reclamation hay scheduling.
+Running `javac --release 17 WeakReferenceDemo.java` then `java WeakReferenceDemo` prints `true`. `payload = null` removes only **one** reference; actual collection depends on any remaining references and JVM GC scheduling. Never write tests like `System.gc(); assertNull(weak.get());`: `System.gc()` is only a hint and guarantees neither reclamation nor timing.
 
-**`ReferenceQueue`** báo khi reference đã được GC xử lý; bản thân reference đăng ký phải còn được giữ nếu muốn nhận thông báo. Với resource như socket/stream, thiết kế API `AutoCloseable` và cleanup tường minh đáng tin hơn.
+**`ReferenceQueue`** notifies when a reference has been processed by GC; the registered reference object itself must remain strongly reachable to receive notifications. For resources such as sockets or streams, designing an `AutoCloseable` API with explicit cleanup is far more reliable.
 
-## 4. Cache: phân biệt tối ưu hợp lệ và giữ dữ liệu quá lâu
+## 4. Caches: Distinguishing Valid Optimization from Over-Retention
 
-### 4.1. Các kiểu cache dễ gây giữ tài nguyên
+### 4.1. Cache Patterns Prone to Resource Retention
 
-- **Static map không giới hạn:** `static final Map<Key, Value> CACHE` có thể tăng mãi trong lifetime của class loader.
-- **Cache theo class/reflection:** key `Class<?>`, value `Method`, `Constructor`, `MethodHandle` hoặc metadata tham chiếu tới plugin class; cache global có thể giữ class loader con.
-- **Cache theo request/tenant/test:** key từ dữ liệu thay đổi không có expiry, eviction hoặc phân vùng phù hợp.
-- **Cache chứa resource phải đóng:** cache giữ `Connection`, stream, client, executor, session; evict object chưa chắc đã release resource.
-- **Cache giữ object mutable dùng chung:** test bất ổn do thứ tự chạy, hoặc request sau nhìn thấy state request trước; đó là vấn đề **isolation**, kể cả khi dung lượng không tăng.
+- **Unbounded static maps:** `static final Map<Key, Value> CACHE` can grow endlessly for the lifetime of the class loader.
+- **Class/reflection caches:** `Class<?>` keys with `Method`, `Constructor`, `MethodHandle`, or metadata values referencing plugin classes; a global cache can pin child class loaders.
+- **Per-request/tenant/test caches:** keys derived from varying inputs without expiry, eviction, or proper partitioning.
+- **Caches holding closeable resources:** caches retaining `Connection`, streams, clients, executors, or sessions; evicting an object does not necessarily release the underlying resource.
+- **Caches holding shared mutable objects:** tests become flaky depending on execution order, or later requests observe state from earlier requests; this is an **isolation** bug even when memory usage does not grow.
 
-Chỉ định rõ **owner**, key cardinality, max size, TTL/expire policy, invalidation, concurrency và cleanup khi ứng dụng dừng. Dùng cache library hiện hành như **Caffeine** khi cần eviction/metrics/concurrency; chọn `maximumSize`, `expireAfterWrite`/`expireAfterAccess` và chính sách cleanup phù hợp workload. TTL một mình không bảo đảm bộ nhớ không vượt mức nếu có quá nhiều key mới trong cửa sổ TTL.
+Explicitly specify **owner**, key cardinality, max size, TTL/expiry policy, invalidation, concurrency, and shutdown cleanup. Use modern caching libraries such as **Caffeine** when eviction, metrics, and concurrency are needed; choose `maximumSize`, `expireAfterWrite`/`expireAfterAccess`, and cleanup policies suited to the workload. TTL alone does not cap memory if too many distinct keys arrive within the TTL window.
 
-### 4.2. `WeakHashMap` không tự giải quyết mọi class-loader leak
+### 4.2. `WeakHashMap` Does Not Automatically Prevent All Class-Loader Leaks
 
-`WeakHashMap<K,V>` giữ **key yếu**, nhưng thường giữ **value mạnh**. Nếu value trực tiếp/gián tiếp tham chiếu lại key, chuỗi `map → value → key` có thể giữ key sống dù key của entry là weak:
+`WeakHashMap<K,V>` holds **weak keys**, yet normally holds **strong values**. If a value directly or indirectly references its key, the chain `map → value → key` keeps the key alive even though the entry's key reference is weak:
 
 ~~~java
-// Ví dụ gây rủi ro: Class<?> có thể đến từ loader ngắn hạn.
+// Risky example: Class<?> may come from a short-lived loader.
 Map<Class<?>, Handler> registry = new java.util.WeakHashMap<>();
-// Handler có field Class<?> declaringType trỏ về chính key.
+// Handler has a Class<?> declaringType field pointing back to the key.
 // registry --> Handler --> Class<?> --> defining loader.
 ~~~
 
-Đây là mã **minh họa cấu trúc**; `Handler` không được định nghĩa nên không chạy độc lập. Thay thế có thể là owner-scoped cache, explicit invalidate, hoặc `ClassValue` khi giá trị thực sự được gắn với class.
+This is a **structural illustration**; `Handler` is undefined so it does not run standalone. Alternatives include owner-scoped caches, explicit invalidation, or `ClassValue` when the value is genuinely associated with a class.
 
-### 4.3. `ClassValue<T>` cho dữ liệu theo từng class
+### 4.3. `ClassValue<T>` for Per-Class Data
 
-`ClassValue<T>` thuộc JDK, hỗ trợ gắn value tính lười với `Class<?>` mà không tự tạo một `ConcurrentHashMap<Class<?>, T>` toàn cục. `computeValue` có thể chạy nhiều lần khi có cạnh tranh; code không nên dựa vào việc chỉ gọi đúng một lần. `remove(type)` hủy association để lần `get(type)` kế tiếp tính lại.
+`ClassValue<T>` is part of the JDK and associates lazily computed values with a `Class<?>` without building a global `ConcurrentHashMap<Class<?>, T>`. `computeValue` may execute multiple times under contention; code must not rely on single execution. `remove(type)` clears the association so the next `get(type)` recomputes it.
 
-Ví dụ độc lập, file `ClassValueDemo.java`:
+Standalone example, file `ClassValueDemo.java`:
 
 ~~~java
 public class ClassValueDemo {
@@ -208,7 +208,7 @@ public class ClassValueDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 ClassValueDemo.java
@@ -222,17 +222,17 @@ java.lang.String
 java.lang.String
 ~~~
 
-`ClassValue` hợp cho cache metadata **theo class**; không phải giải pháp thay thế cho cache không giới hạn theo request ID, và không tự đóng các resource nằm trong value. Nếu value chứa resource có lifetime cụ thể, phải thiết kế owner/close riêng.
+`ClassValue` suits **per-class** metadata caching; it is not a replacement for unbounded request-ID caches, and it does not close resources inside values. If a value holds a lifecycle-bound resource, design separate ownership and close handling.
 
-### 4.4. Bảo đảm cache thread-safe
+### 4.4. Ensuring Thread-Safe Caches
 
-`HashMap` không an toàn khi nhiều thread cùng thay đổi. `ConcurrentHashMap.computeIfAbsent` thường thích hợp để tạo metadata dùng chung nhưng mapping function cần ngắn, tránh side effect và recursion cập nhật cùng map. Khi cache có chi phí tải lớn, cần kiểm tra failure behavior, cache stampede, khả năng invalidate và điều kiện loại bỏ. Trong test, tránh phụ thuộc vào **thứ tự** hoặc **time-based expiry tuyệt đối**; dùng clock/fake time do hệ thống cung cấp thay vì `Thread.sleep` dài và assertion nhạy lịch.
+`HashMap` is unsafe under concurrent modification. `ConcurrentHashMap.computeIfAbsent` often works well for creating shared metadata, provided the mapping function is short and avoids side effects or recursive updates to the same map. When cache loading is expensive, test failure behavior, cache stampedes, invalidation, and eviction conditions. In tests, avoid relying on **execution order** or **wall-clock time-based expiry**; inject a system clock/fake time instead of long `Thread.sleep` calls and timing-sensitive assertions.
 
-## 5. ThreadLocal và thread pool: sự cố thường xuất hiện trong test
+## 5. ThreadLocal and Thread Pools: Issues That Commonly Surface in Tests
 
-`ThreadLocal<T>` lưu value **theo từng thread**, không theo request và không theo test. Executor có thể tái sử dụng worker thread sau khi test kết thúc. Nếu không `remove()` trong `finally`, giá trị còn lại có thể rò state hoặc giữ object lớn/classloader.
+`ThreadLocal<T>` stores values **per thread**, not per request and not per test. Executors can reuse worker threads after a test finishes. Without `remove()` in a `finally` block, leftover values can leak state or retain large objects and class loaders.
 
-Ví dụ độc lập, file `ThreadLocalDemo.java`:
+Standalone example, file `ThreadLocalDemo.java`:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -250,7 +250,7 @@ public class ThreadLocalDemo {
                 try {
                     return USER.get();
                 } finally {
-                    USER.remove(); // Bắt buộc kể cả khi logic ném exception.
+                    USER.remove(); // Mandatory even if logic throws an exception.
                 }
             }).get();
 
@@ -265,7 +265,7 @@ public class ThreadLocalDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 ThreadLocalDemo.java
@@ -279,21 +279,21 @@ alice
 true
 ~~~
 
-Nếu bỏ `USER.remove()`, task thứ hai chạy trên cùng thread thường nhìn thấy `"alice"` và kết quả `clean` là `false`. `ThreadLocal` cũng không tự truyền context đúng khi chuyển qua thread khác; nếu cần context propagation phải sử dụng cơ chế có chủ đích của framework, không tự cho rằng thread pool giữ scope request.
+If you remove `USER.remove()`, the second task running on the same thread usually sees `"alice"` and `clean` becomes `false`. `ThreadLocal` also does not automatically propagate context across threads; if cross-thread context propagation is needed, use an intentional framework mechanism rather than assuming thread pools preserve request scope.
 
-**Quy tắc:** ai `set` thì người đó chịu trách nhiệm `remove`, ưu tiên `try/finally` bên trong task được thực thi. Trong ứng dụng web, kiểm tra filter/interceptor và các task async có cleanup cho cả đường thành công, lỗi, timeout và hủy.
+**Rule:** whoever calls `set` is responsible for calling `remove`, preferring `try/finally` inside the executed task. In web applications, verify that filters, interceptors, and async tasks clean up across success, error, timeout, and cancellation paths.
 
-## 6. JUnit Jupiter: test instance mới vẫn có thể thấy cache cũ
+## 6. JUnit Jupiter: New Test Instances Can Still See Stale Caches
 
-### 6.1. Vòng đời trong JUnit 6
+### 6.1. Lifecycle in JUnit 6
 
-**JUnit Jupiter** (JUnit 6 và JUnit 5 đều dùng API này) có mặc định `@TestInstance(PER_METHOD)`: tạo một instance của test class cho mỗi test method. `@BeforeEach`/`@AfterEach` bao quanh từng method; `@BeforeAll`/`@AfterAll` áp dụng cho cả class. Với `@TestInstance(PER_CLASS)`, các test method dùng chung test instance, phù hợp một số fixture nhưng **state mutable phải reset** nếu muốn độc lập.
+**JUnit Jupiter** (used by both JUnit 6 and JUnit 5) defaults to `@TestInstance(PER_METHOD)`: creating a fresh instance of the test class for each test method. `@BeforeEach`/`@AfterEach` wrap each method; `@BeforeAll`/`@AfterAll` apply to the class. With `@TestInstance(PER_CLASS)`, test methods share one test instance, suitable for certain fixtures provided **mutable state is reset** for independence.
 
-Điểm rất quan trọng: dù dùng `PER_METHOD`, JVM thường chỉ initialize class ứng dụng một lần trong cùng class loader. Vì vậy field `static`, singleton, cache của framework, system property, thread pool, registry... vẫn có thể tồn tại sau mỗi test. `@AfterEach` dọn test object chưa đủ nếu resource được đăng ký vào singleton khác.
+Crucially, even with `PER_METHOD`, the JVM normally initializes application classes only once per class loader. Consequently, `static` fields, singletons, framework caches, system properties, thread pools, and registries can outlive each test. Cleaning the test object in `@AfterEach` is insufficient if resources were registered into another singleton.
 
-### 6.2. Ví dụ integration với test isolation
+### 6.2. Integration Example with Test Isolation
 
-Giả sử project Gradle Java có các file sau. Ví dụ dùng **JUnit Jupiter 6.1.3** (Java 17+), chạy trên Gradle có hỗ trợ JUnit Platform.
+Suppose a Gradle Java project has the following files. The example uses **JUnit Jupiter 6.1.3** (Java 17+), run on Gradle with JUnit Platform support.
 
 `build.gradle`:
 
@@ -379,15 +379,15 @@ class CacheStoreTest {
 }
 ~~~
 
-Chạy `./gradlew clean test` (Windows: `gradlew.bat clean test`). Với cấu hình này, **hai test phải PASS bất kể thứ tự thực thi tuần tự**. Không dự đoán chính xác stdout/console của Gradle vì phụ thuộc phiên bản và môi trường.
+Run `./gradlew clean test` (Windows: `gradlew.bat clean test`). With this setup, **both tests must PASS regardless of sequential execution order**. Do not predict exact Gradle stdout/console output, as it depends on the version and environment.
 
-Giải thích:
-- `clear()` làm test độc lập với dữ liệu của test trước. `@AfterEach` cố gắng dọn cả khi test body ném exception.
-- `@BeforeEach` bảo đảm tiền điều kiện sạch, nhưng không thay thế cleanup sau test cho các tài nguyên như connection, listener hay thread.
-- Đây là **global mutable cache**: nếu test chạy **song song** hoặc các test class khác truy cập cùng cache, việc clear vẫn có thể race. Khi đó ưu tiên **cache instance được inject vào system under test**, mỗi test có instance riêng; nếu không thể, dùng cơ chế đồng bộ/`@ResourceLock` hoặc giới hạn parallel execution một cách có lý do.
-- Khi test framework giữ application context (ví dụ Spring test context cache), test instance khác **không có nghĩa context được tạo lại**. Reset state thuộc scope context hoặc dùng isolation phù hợp từng framework.
+Explanation:
+- `clear()` isolates each test from data left by the previous test. `@AfterEach` attempts cleanup even if the test body throws an exception.
+- `@BeforeEach` ensures a clean precondition, yet does not replace post-test cleanup for resources such as connections, listeners, or threads.
+- This is a **global mutable cache**: if tests run **in parallel** or other test classes access the same cache, clearing can still race. In that case, prefer an **instance cache injected into the system under test** so each test owns its own instance; otherwise use synchronization/`@ResourceLock` or restrict parallel execution with clear justification.
+- When a test framework caches application contexts (e.g., the Spring test context cache), a new test instance **does not mean the context is recreated**. Reset context-scoped state or use the isolation mechanism appropriate to the framework.
 
-### 6.3. Ví dụ tốt hơn: cache có owner cụ thể
+### 6.3. Better Example: A Cache with an Explicit Owner
 
 ~~~java
 package demo;
@@ -417,41 +417,41 @@ public final class LocalCache implements AutoCloseable {
 }
 ~~~
 
-Trong test/production, dùng:
+In tests or production, use:
 
 ~~~java
 try (var cache = new LocalCache()) {
     cache.put("a", "ok");
-    // assertEquals("ok", cache.get("a")) trong JUnit.
+    // assertEquals("ok", cache.get("a")) in JUnit.
 }
 ~~~
 
-Phần đầu là class Java độc lập; đoạn `try` là minh họa cách sử dụng trong một method, không phải chương trình riêng để chạy. Cache kiểu instance cho phép test tạo owner mới và đóng khi hết scope. Đây chỉ là cache học tập không thread-safe; nếu dùng đa luồng, cần cấu trúc và chính sách phù hợp.
+The first block is a standalone Java class; the `try` snippet illustrates usage inside a method, not a separate runnable program. An instance-based cache lets each test create a dedicated owner and close it when leaving scope. Note this is an educational, non-thread-safe cache; multithreaded usage requires appropriate data structures and concurrency policies.
 
-### 6.4. Fixture có tài nguyên thật
+### 6.4. Fixtures with Real Resources
 
-Dùng `try-with-resources` khi resource có phạm vi một method; khi resource sống suốt test class, mở bằng `@BeforeAll` và đóng bằng `@AfterAll` (hoặc JUnit extension với cleanup tương ứng). Với `ExecutorService` trên Java 17, dùng `shutdown()` và chờ kết thúc có giới hạn; **`ExecutorService` chỉ có hợp đồng `AutoCloseable` từ các JDK mới hơn**, nên không sao chép `try (ExecutorService ...)` vào dự án Java 17. Luôn dừng các task và thread trước khi thả các reference còn lại.
+Use `try-with-resources` when a resource is scoped to a single method; when a resource spans the test class, open it in `@BeforeAll` and close it in `@AfterAll` (or via a JUnit extension with matching cleanup). For `ExecutorService` on Java 17, call `shutdown()` and wait with a bounded timeout; **`ExecutorService` only implements `AutoCloseable` in newer JDKs**, so do not copy `try (ExecutorService ...)` into a Java 17 project. Always stop tasks and threads before dropping remaining references.
 
-Các thứ cần dọn tùy fixture: temp file/dir, filesystem watcher, socket/server, database transaction/connection, application context riêng, môi trường giả lập, listener/event subscription, scheduled task, system property đã thay đổi. Nếu test sửa system property hoặc default locale/time zone, phải lưu trạng thái cũ và khôi phục trong `finally`/cleanup, đồng thời cẩn trọng với test parallel.
+Items to clean up depend on the fixture: temp files/dirs, filesystem watchers, sockets/servers, database transactions/connections, custom application contexts, mock environments, listeners/event subscriptions, scheduled tasks, and modified system properties. If a test modifies system properties or the default locale/time zone, save the previous state and restore it in `finally`/cleanup while being careful with parallel tests.
 
-## 7. Kiểm thử classloader leak và GC: kiểm thử điều kiểm soát được
+## 7. Testing Classloader Leaks and GC: Testing What Is Controllable
 
-### 7.1. Tình huống plugin/test classloader
+### 7.1. Plugin/Test Classloader Scenario
 
-Giả sử test tải plugin trong class loader riêng nhiều lần. Một vòng lifecycle hợp lý:
+Suppose a test repeatedly loads a plugin in an isolated class loader. A sound lifecycle loop is:
 
-1. Tạo loader và khởi động plugin.
-2. Đăng ký callback/listener cần thiết; dùng resource như dự kiến.
-3. Dừng scheduler/executor, unregister callback, trả connection về pool và đóng resource.
-4. Loại bỏ registry entry, context-class-loader reference và local reference theo ownership.
-5. `close()` loader nếu loader có resource cần close.
-6. Quan sát số lượng loader/class và heap/metaspace qua nhiều vòng lặp, sau giai đoạn warmup và các cơ hội GC tự nhiên.
+1. Create the loader and start the plugin.
+2. Register needed callbacks/listeners; use resources as intended.
+3. Stop schedulers/executors, unregister callbacks, return pooled connections, and close resources.
+4. Remove registry entries, context-class-loader references, and local references according to ownership.
+5. Call `close()` on the loader if it holds closeable resources.
+6. Observe loader/class counts and heap/metaspace across multiple iterations after warmup and natural GC opportunities.
 
-**Không yêu cầu** plugin class loader phải biến mất *ngay trong assert tiếp theo*. Java spec không bắt buộc GC hoặc class unloading trong một thời hạn. Dùng weak reference/reference queue như **tín hiệu phụ trợ** trong stress test có điều kiện, nhưng đừng biến `System.gc()` + `assertNull(weak.get())` thành test bắt buộc.
+**Do not require** the plugin class loader to vanish *immediately before the very next assertion*. The Java specification does not mandate GC or class unloading within a deadline. Use weak references/reference queues as **supporting signals** in conditional stress tests, but do not turn `System.gc()` + `assertNull(weak.get())` into a mandatory unit test.
 
-### 7.2. Thử nghiệm logic giữ reference bằng registry
+### 7.2. Testing Retention Logic via a Registry
 
-Đoạn sau **minh họa** một nguồn retention rõ ràng:
+The snippet below **illustrates** a clear retention source:
 
 ~~~java
 final class PluginRegistry {
@@ -472,26 +472,26 @@ final class PluginRegistry {
 }
 ~~~
 
-Nếu `PluginRegistry` do class loader sống lâu nạp, việc `register(pluginType)` tạo strong reference từ static list tới `Class<?>` của plugin. Test nên kiểm tra **unregister đúng và `size()` trở về baseline** sau khi đóng plugin (nếu registry chỉ do fixture này kiểm soát); điều đó kiểm chứng contract cleanup **một cách quyết định**. Muốn chứng minh loader thực sự có thể được unload, vẫn phải kiểm tra thêm các GC roots khác và dùng công cụ JVM.
+If `PluginRegistry` is loaded by a long-lived class loader, `register(pluginType)` creates a strong reference from the static list to the plugin's `Class<?>`. Tests should assert **proper unregistration and that `size()` returns to baseline** after closing the plugin (assuming the fixture controls the registry); that verifies the cleanup contract **deterministically**. To prove the loader can actually be unloaded, still check other GC roots and use JVM tooling.
 
-**Không dùng** `WeakReference` để che lỗi quên unregister: nếu một event bus lưu listener, phải unsubscribe trên lifecycle phù hợp; chỉ đổi loại reference có thể gây mất event khó đoán.
+**Do not use** `WeakReference` to mask a missing unregister call: if an event bus stores listeners, unsubscribe on the proper lifecycle boundary; merely changing reference strength can cause unpredictable missed events.
 
-## 8. Từ triệu chứng đến bằng chứng: phân tích heap, metaspace và GC roots
+## 8. From Symptoms to Evidence: Analyzing Heap, Metaspace, and GC Roots
 
-### 8.1. Phân biệt loại tăng bộ nhớ
+### 8.1. Distinguishing Types of Memory Growth
 
-| Dấu hiệu | Nghi ngờ | Kiểm tra tiếp |
+| Symptom | Suspect | Next check |
 | --- | --- | --- |
-| Heap tăng theo số test/request, không về baseline sau các chu kỳ GC | Cache unbounded, static registry, queue, listener, session | Histogram theo thời điểm, heap dump, dominator tree, paths to GC roots |
-| Class count/metaspace tăng qua nhiều lần reload | Classloader bị giữ bởi global cache, thread context loader, callback | Loader stats, metaspace, class-loading logs, heap path tới loader |
-| Thread count tăng không giảm | Executor/scheduler/timer không shutdown | Thread dump, tìm owner và shutdown path |
-| File descriptors/socket tăng | Stream/client/WatchService/loader không close | OS metrics, resource owners, try-with-resources |
-| Test chỉ fail khi chạy cả suite, chạy một mình PASS | Shared static state, order dependency, thread-local, test context | Randomize order, cô lập test, bật/tắt parallel, xác minh before/after cleanup |
-| OOM chỉ khi áp lực lớn, cache hit rate bất ổn | Cache size/TTL thiếu giới hạn, soft references không dự đoán được | Chốt max size, đo hit/miss/eviction/retained size |
+| Heap grows with tests/requests and does not return to baseline after GC cycles | Unbounded cache, static registry, queue, listener, session | Time-series histograms, heap dump, dominator tree, paths to GC roots |
+| Class count/metaspace grows across reloads | Class loader retained by global cache, thread context loader, callback | Loader stats, metaspace, class-loading logs, heap paths to loader |
+| Thread count rises without dropping | Unshut-down executor/scheduler/timer | Thread dump, find owner and shutdown path |
+| File descriptors/sockets increase | Unclosed stream/client/WatchService/loader | OS metrics, resource owners, try-with-resources |
+| Test fails only in full suite, passes alone | Shared static state, order dependency, thread-local, test context | Randomize order, isolate test, toggle parallel execution, verify before/after cleanup |
+| OOM only under heavy load, erratic cache hit rate | Missing cache size/TTL cap, unpredictable soft references | Enforce max size, measure hit/miss/eviction/retained size |
 
-### 8.2. Lệnh chẩn đoán HotSpot/JDK hiện đại
+### 8.2. Diagnostic Commands in Modern HotSpot/JDK
 
-Chạy trên JVM thử nghiệm được phép quan sát, thay `<pid>` bằng PID thật; `jcmd` phải có quyền tương thích với tiến trình:
+Run against an observable test JVM, replacing `<pid>` with the actual PID; `jcmd` must run with compatible permissions for the process:
 
 ~~~bash
 jcmd
@@ -504,57 +504,57 @@ jcmd <pid> Thread.print
 jcmd <pid> GC.heap_dump /safe/path/heap.hprof
 ~~~
 
-`VM.classloader_stats` cho thấy số/nhóm loader và class; `VM.metaspace` cho metadata memory; histogram nhóm các object heap; thread dump giúp tìm thread sống lâu. Heap dump có thể làm ứng dụng tạm dừng, tạo file lớn và chứa dữ liệu nhạy cảm — chỉ thu trong môi trường/đường dẫn được quản lý. Tên diagnostic command tùy JVM/JDK; kiểm tra `jcmd <pid> help` trước.
+`VM.classloader_stats` shows loader and class counts/groups; `VM.metaspace` shows metadata memory; histograms group heap objects; thread dumps reveal long-lived threads. Heap dumps can pause the application, produce large files, and contain sensitive data—collect them only in controlled environments and paths. Exact diagnostic command names depend on the JVM/JDK; check `jcmd <pid> help` first.
 
-Khi chủ động chạy Java để quan sát load/unload của HotSpot có thể bật:
+When launching Java specifically to observe HotSpot class loading/unloading, enable:
 
 ~~~bash
 java -Xlog:class+load=info,class+unload=info -cp app.jar com.example.Main
 ~~~
 
-Đây là **mẫu cú pháp**; classpath/main class phải thay bằng ứng dụng có thật. Không thấy log `class+unload` trong khoảng ngắn **không chứng minh** leak, vì class unloading phụ thuộc GC và khả năng thu gom loader.
+This is a **syntax template**; substitute your real classpath and main class. Seeing no `class+unload` logs over a short window **does not prove** a leak, since class unloading depends on GC and loader collectability.
 
-Java Flight Recorder (JFR) có thể thu sự kiện allocations, class loading và GC tùy profile/setting; dùng Java Mission Control để xem xu hướng. Heap dump mở bằng Eclipse Memory Analyzer (MAT) hoặc profiler tương đương: tìm **retained heap**, **dominator tree** và **path to GC roots** của object/loader bị giữ. Chỉ histogram một thời điểm không nói được ai giữ đối tượng.
+Java Flight Recorder (JFR) can capture allocations, class loading, and GC events depending on profile/settings; inspect trends with JDK Mission Control. Open heap dumps with Eclipse Memory Analyzer (MAT) or an equivalent profiler: inspect **retained heap**, **dominator tree**, and **path to GC roots** of retained objects/loaders. A single-point histogram alone cannot tell you who is holding an object.
 
-### 8.3. Cách thiết kế phép thử hồi quy đáng tin
+### 8.3. Designing Reliable Regression Tests
 
-Tránh khẳng định leak chỉ từ một giá trị memory sau một lần chạy. Thay vào đó:
+Avoid claiming a leak from a single memory reading after one run. Instead:
 
-- **Baseline** sau warmup; chạy N vòng tạo/sử dụng/đóng tài nguyên; đo các số đếm owner biết chắc (số listener đăng ký, cache entries, tasks còn active, connections mượn).
-- **Assertion trực tiếp:** sau `close`, registry/owner state phải về baseline, executor không nhận task mới, file/socket được đóng theo API, ThreadLocal được remove.
-- **Stress test riêng:** đo heap/metaspace/classloader trend khi lặp lại và GC có cơ hội chạy; giữ sự khác biệt giữa *growth tạm thời*, cache được giới hạn và leak thật.
-- **So sánh before/after:** phân tích retained object và GC root của loader, không chỉ đo `Runtime.freeMemory()` bởi số liệu đó chịu ảnh hưởng kích thước heap và chính sách GC.
-- **Chạy nhiều môi trường:** JDK thấp nhất được hỗ trợ, JDK đang nâng cấp, test suite đầy đủ và cấu hình parallel mà CI thật dùng.
+- **Baseline** after warmup; run N cycles of creating, using, and closing resources; track deterministic owner counts (registered listeners, cache entries, active tasks, borrowed connections).
+- **Direct assertions:** after `close`, registry/owner state returns to baseline, the executor rejects new tasks, files/sockets report closed per API, and `ThreadLocal` values are removed.
+- **Dedicated stress tests:** track heap/metaspace/classloader trends over iterations while GC has opportunities to run; distinguish *temporary growth*, bounded caches, and real leaks.
+- **Before/after comparisons:** analyze retained objects and GC roots of loaders, not just `Runtime.freeMemory()` which depends on heap sizing and GC policies.
+- **Run across environments:** minimum supported JDK, target upgrade JDK, full test suite, and the parallel configuration used by real CI.
 
-## 9. Những lỗi phổ biến và cách sửa
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Vì sao xảy ra | Hướng sửa |
+| Mistake | Why it happens | Fix |
 | --- | --- | --- |
-| Nghĩ `@BeforeEach` tạo lại static cache | Test instance mới nhưng class vẫn ở cùng loader | Inject cache instance, clear/invalidate có owner rõ ràng |
-| Nghĩ `@TestInstance(PER_METHOD)` cách ly mọi trạng thái | Singleton, context, system property, threads vẫn chia sẻ | Test isolation theo đúng phạm vi resource |
-| Cho rằng `URLClassLoader.close()` là unload | Close resource của loader không ép GC | Bỏ external roots, unregister, dừng threads rồi theo dõi loader |
-| Dùng `WeakHashMap` nhưng value giữ ngược key | Key weak vẫn reachable qua value strong | Giải quyết graph, dùng `ClassValue` hoặc owner-scoped cache |
-| Quên `ThreadLocal.remove()` trong pool | Worker sống lâu và giữ value | `try/finally` ngay trong task, reset context đầy đủ |
-| Cache chỉ có TTL, không có max size | Nhiều key mới trong cùng TTL vẫn làm heap tăng | Cấu hình size/weight budget và giám sát eviction |
-| Test dự đoán thời điểm GC | JVM không hứa khi nào chạy GC/unload | Assert cleanup contract, phân tích trend/dump khi cần |
-| Đợi GC đóng socket/file | Cleanup qua GC không có deadline | `AutoCloseable`/`close`/`shutdown` tường minh |
-| Dùng static global registry cho plugin tạm | Registry ở loader sống lâu giữ class/plugin | Token registration + unregister trong close |
-| Dùng finalization như đường cleanup chính | Cleanup bất định, API không phù hợp Java mới | Try-with-resources, owner lifecycle; Cleaner chỉ là safety net |
+| Thinking `@BeforeEach` recreates static caches | A new test instance is created, yet the class stays in the same loader | Inject cache instances; clear/invalidate with explicit owners |
+| Thinking `@TestInstance(PER_METHOD)` isolates all state | Singletons, contexts, system properties, and threads remain shared | Isolate state per resource scope |
+| Assuming `URLClassLoader.close()` unloads classes | Closing loader resources does not force GC | Drop external roots, unregister, stop threads, then monitor the loader |
+| Using `WeakHashMap` whose values reference keys back | Weak keys remain reachable via strong values | Break the graph; use `ClassValue` or owner-scoped caches |
+| Forgetting `ThreadLocal.remove()` in pools | Workers live long and keep values | `try/finally` inside the task; reset full context |
+| Configuring cache TTL without max size | Many new keys within the TTL still grow the heap | Configure size/weight budgets and monitor eviction |
+| Predicting GC timing in tests | The JVM never promises when GC/unloading runs | Assert cleanup contracts; analyze trends/dumps when needed |
+| Waiting for GC to close sockets/files | GC cleanup has no deadline | Explicit `AutoCloseable`/`close`/`shutdown` |
+| Using a static global registry for ephemeral plugins | A registry in a long-lived loader pins plugin classes | Registration tokens + unregister on close |
+| Using finalization as primary cleanup | Non-deterministic cleanup, unsuitable API in modern Java | Try-with-resources, owner lifecycle; `Cleaner` only as a safety net |
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercises
 
-1. Chạy `LifecycleDemo`, đổi `Class.forName(..., false, ...)` thành `Class.forName("ConfigHolder")` và ghi lại khác biệt về thứ tự output. Giải thích vì sao *initialization* xảy ra trước dòng in tên class khi dùng overload mặc định.
-2. Chạy `ThreadLocalDemo`, bỏ `USER.remove()` trong `finally` và so sánh output. Đưa `remove()` trở lại, kiểm tra cả đường exception trong task.
-3. Chạy hai test `CacheStoreTest` theo thứ tự khác nhau; bỏ `@BeforeEach`/`@AfterEach` để thấy state `static` có thể phụ thuộc thứ tự. Sau đó sửa bằng cache instance thay cho static field.
-4. Dùng một test plugin thật tạo/đóng loader qua nhiều vòng; log số registry entries, threads và classloader stats. Nếu tăng không hồi phục, mở heap dump, truy theo GC roots và chỉ sửa đường giữ thực tế.
-5. Đánh giá một cache có key là `Class<?>`: nếu value giữ type ngược lại, giải thích tại sao `WeakHashMap` chưa đủ. Thử dùng `ClassValue` khi semantics chỉ là metadata theo class.
+1. Run `LifecycleDemo`, change `Class.forName(..., false, ...)` to `Class.forName("ConfigHolder")`, and record the difference in output order. Explain why *initialization* runs before printing the class name with the default overload.
+2. Run `ThreadLocalDemo`, remove `USER.remove()` from `finally`, and compare outputs. Restore `remove()` and also test an exception path inside the task.
+3. Run the two tests in `CacheStoreTest` in different orders; remove `@BeforeEach`/`@AfterEach` to see how `static` state becomes order-dependent. Then fix it using an instance cache instead of a static field.
+4. With a real test plugin, create and close loaders across multiple cycles; log registry entry counts, threads, and classloader stats. If they grow without recovering, open a heap dump, trace GC roots, and fix only the actual retaining path.
+5. Evaluate a cache keyed by `Class<?>`: if values hold a back-reference to the type, explain why `WeakHashMap` is insufficient. Try `ClassValue` when the semantics are strictly per-class metadata.
 
-## 11. Tài liệu chuẩn để đối chiếu
+## 11. Standard Reference Documentation
 
-- [Java Language Specification, chương 12: loading, linking, initialization, unloading](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html)
+- [Java Language Specification, Chapter 12: loading, linking, initialization, unloading](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html)
 - [Java API `java.lang.ref`: weak/soft/phantom reachability](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/package-summary.html)
 - [Java API `ClassValue<T>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassValue.html)
-- [Java `ThreadLocal` và sự cần thiết của `remove()`](https://docs.oracle.com/en/java/javase/25/core/thread-local-variables.html)
+- [Java `ThreadLocal` and the need for `remove()`](https://docs.oracle.com/en/java/javase/25/core/thread-local-variables.html)
 - [JUnit Jupiter 6 — Test Instance Lifecycle](https://docs.junit.org/6.1.2/writing-tests/test-instance-lifecycle.html)
 - [JUnit 6 — Build Support](https://docs.junit.org/6.1.2/running-tests/build-support.html)
-- [Java `jcmd` diagnostics và classloader/metaspace stats](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html)
+- [Java `jcmd` diagnostics and classloader/metaspace stats](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html)

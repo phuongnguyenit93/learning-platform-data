@@ -1,12 +1,12 @@
-# Kiểm tra handle.type() sau từng bước adapter để định vị lỗi ghép chữ ký
+# Checking `handle.type()` After Each Adapter Step to Pinpoint Signature Composition Errors
 
-> **Chương:** Lookup và adapter  
-> **Module:** JAVA_VERSION_JAVA18 — khám phá các hợp đồng API Java 18 còn áp dụng trên JDK hiện đại, đặc biệt việc kiểm chứng reflection và MethodHandle trên JDK đang dùng.  
-> **Mục tiêu:** Đọc chính xác `MethodType` của từng `MethodHandle` sau `Lookup` và sau mỗi adapter; dự đoán được thay đổi ở danh sách tham số/kiểu trả về; phân biệt lỗi tạo adapter, lỗi `invokeExact` và lỗi phát sinh từ code đích.
+> **Chapter:** Lookup and Adapters  
+> **Module:** JAVA_VERSION_JAVA18 — exploring Java 18 API contracts that still apply on modern JDKs, especially verifying reflection and `MethodHandle` behavior on the target JDK.  
+> **Objective:** Read the exact `MethodType` of each `MethodHandle` after `Lookup` and after every adapter; predict changes to parameter lists and return types; distinguish adapter-creation errors, `invokeExact` errors, and errors thrown by target code.
 
-## 1. Vấn đề: ghép adapter đúng cú pháp nhưng sai chữ ký
+## 1. Problem: Syntactically Valid Adapter Chains With Broken Signatures
 
-Một `MethodHandle` có thể được biến đổi qua nhiều adapter:
+A `MethodHandle` can pass through many adapters:
 
 ~~~text
 Lookup.findVirtual(...)
@@ -36,28 +36,28 @@ asType(...)
 invokeExact(...)
 ~~~
 
-Mỗi adapter tạo một handle mới với một kiểu `MethodType` có thể khác handle đầu vào. Nếu chỉ kiểm tra ở cuối chuỗi, một lỗi thứ tự tham số hoặc kiểu dữ liệu rất khó truy ra bước bắt đầu sai.
+Each adapter creates a new handle with a `MethodType` that may differ from its input handle. If you check only at the end of the chain, a parameter-order or data-type mistake is very hard to trace back to the step where it began.
 
-Ví dụ, một method đích có chữ ký Java:
+For example, a target method has Java signature:
 
 ~~~java
 int combine(int x, int y);
 ~~~
 
-Khi lấy bằng `findVirtual`, handle không chỉ nhận hai `int` mà còn có **receiver**:
+When obtained via `findVirtual`, the handle takes not just two `int`s, but also the **receiver**:
 
 ~~~text
-Chữ ký method Java: (int,int)int
-MethodHandle.type(): (Calculator,int,int)int
+Java method signature: (int,int)int
+MethodHandle.type():   (Calculator,int,int)int
 ~~~
 
-Sau khi gắn receiver bằng `bindTo`, kiểu mới là `(int,int)int`. Nếu tiếp tục gắn giá trị cố định cho tham số thứ hai bằng `insertArguments`, kiểu chỉ còn `(int)int`. Gọi `invokeExact` như thể handle vẫn nhận hai `int` sẽ thất bại, dù method đích ban đầu hoàn toàn hợp lệ.
+After binding the receiver with `bindTo`, the new type is `(int,int)int`. If you then bind a fixed value for the second parameter with `insertArguments`, the type shrinks to `(int)int`. Calling `invokeExact` as though the handle still took two `int`s will fail, even though the original target method is completely valid.
 
-**Nguyên tắc trung tâm của bài:** Sau mỗi phép biến đổi, xác nhận `handle.type()` **trước khi** viết lời gọi đến handle mới.
+**Central principle of this lesson:** After every transformation, verify `handle.type()` **before** writing an invocation against the new handle.
 
-## 2. MethodType ghi nhận điều gì?
+## 2. What Does `MethodType` Record?
 
-`MethodType` là mô tả bất biến gồm một kiểu trả về và một danh sách kiểu tham số có thứ tự. Có thể tạo và so sánh bằng:
+`MethodType` is an immutable descriptor consisting of a return type and an ordered list of parameter types. You can construct and compare them with:
 
 ~~~java
 MethodType expected = MethodType.methodType(
@@ -69,24 +69,24 @@ if (!actual.equals(expected)) {
 }
 ~~~
 
-Ý nghĩa `MethodType.methodType(R.class, P1.class, P2.class)` là `(P1,P2)R`, tức **kiểu trả về đứng trước** khi khởi tạo đối tượng `MethodType`.
+`MethodType.methodType(R.class, P1.class, P2.class)` means `(P1,P2)R`—that is, **the return type comes first** when constructing a `MethodType`.
 
-Một số API hữu ích khi debug:
+Useful debugging APIs:
 
-| API | Câu hỏi trả lời |
+| API | Question Answered |
 | --- | --- |
-| `handle.type()` | Handle hiện tại yêu cầu kiểu gì? |
-| `type.returnType()` | Kiểu trả về chính xác là gì, kể cả `void.class`? |
-| `type.parameterCount()` | Handle hiện tại nhận bao nhiêu tham số? |
-| `type.parameterType(i)` | Tham số thứ `i` có kiểu nào? |
-| `type.parameterList()` | Toàn bộ danh sách kiểu tham số theo thứ tự? |
-| `type.equals(expected)` | Chữ ký có khớp chính xác với dự kiến không? |
+| `handle.type()` | What type does the current handle require? |
+| `type.returnType()` | What is the exact return type, including `void.class`? |
+| `type.parameterCount()` | How many parameters does the current handle accept? |
+| `type.parameterType(i)` | What is the type of the `i`-th parameter? |
+| `type.parameterList()` | What is the full parameter type list in order? |
+| `type.equals(expected)` | Does the signature match the expected one identically? |
 
-`MethodType` không chứa **tên** của tham số, chỉ chứa **kiểu** và thứ tự. Vì vậy, hai tham số cùng là `int` có thể vô tình bị hoán đổi mà type vẫn khớp. Cần kiểm tra **cả kiểu lẫn kết quả**.
+`MethodType` does not store parameter **names**, only **types** and order. Thus two `int` parameters can accidentally be swapped while the type still matches. You must verify **both types and output values**.
 
-## 3. Phân biệt kiểu method đích, kiểu Lookup và kiểu handle
+## 3. Distinguishing Target Method Type, Lookup Type, and Handle Type
 
-Xét lớp:
+Consider the class:
 
 ~~~java
 public static final class Calculator {
@@ -102,7 +102,7 @@ public static final class Calculator {
 }
 ~~~
 
-Khi tìm virtual method:
+When looking up the virtual method:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -113,36 +113,36 @@ MethodHandle raw = lookup.findVirtual(
         MethodType.methodType(int.class, int.class, int.class));
 ~~~
 
-`MethodType` truyền cho `findVirtual` là `(int,int)int` vì receiver không nằm trong formal parameters của method Java. Nhưng `raw.type()` là `(Calculator,int,int)int` vì handle cần receiver ở vị trí đầu.
+The `MethodType` passed to `findVirtual` is `(int,int)int` because the receiver is not among the Java method's formal parameters. Yet `raw.type()` is `(Calculator,int,int)int` because the handle places the receiver first.
 
 ~~~java
 assertType(raw, MethodType.methodType(
         int.class, Calculator.class, int.class, int.class));
 ~~~
 
-Đối với static method, `findStatic` không thêm receiver. Đối với constructor, `findConstructor` dùng return type `void` lúc lookup nhưng handle được trả về có return type là lớp được khởi tạo. Vì vậy, hãy luôn đọc `type()` từ **đối tượng handle trả về**; không suy luận chữ ký sau adapter chỉ dựa vào signature gốc.
+For static methods, `findStatic` adds no receiver. For constructors, `findConstructor` takes return type `void` during lookup, while the returned handle has the constructed class as its return type. Always inspect `type()` on **the returned handle object**; never deduce post-adapter signatures solely from the original source signature.
 
-## 4. Quy tắc biến đổi kiểu của các adapter quan trọng
+## 4. Type-Transformation Rules of Major Adapters
 
-| Adapter | Tác động lên chữ ký | Ghi chú thường gây lỗi |
+| Adapter | Effect on Signature | Common Pitfall Notes |
 | --- | --- | --- |
-| `bindTo(value)` | Gắn **tham số đầu tiên kiểu tham chiếu** và loại nó khỏi danh sách tham số | Dùng cho receiver/các tham số tham chiếu; không dùng để gắn trực tiếp một primitive parameter. |
-| `insertArguments(target, pos, values...)` | Gắn trước một hoặc nhiều giá trị ở vị trí `pos`, loại các tham số tương ứng khỏi chữ ký | Vị trí tính theo **kiểu hiện tại của target**, không phải kiểu trước adapter. |
-| `dropArguments(target, pos, types...)` | **Thêm** các tham số giả ở vị trí `pos`; target sẽ bỏ qua giá trị của chúng | Tên dễ gây nhầm: hàm này làm chữ ký *dài hơn*, không xóa tham số khỏi chữ ký. |
-| `permuteArguments(target, newType, reorder...)` | Tạo chữ ký mới, sắp xếp/nhân bản/bỏ qua nguồn đối số theo chỉ số | Không tự chuyển đổi kiểu. Kiểu từng vị trí được ánh xạ phải khớp chính xác. |
-| `filterArguments(target, pos, filters...)` | Thay kiểu đầu vào của các vị trí target bằng kiểu đầu vào của các filter tương ứng | Return type của filter phải bằng đúng kiểu tham số mà target đang cần. |
-| `filterReturnValue(target, filter)` | Giữ danh sách tham số, đổi return type thành return type của filter | Filter phải nhận đúng kiểu return của target; nếu target trả `void`, filter phải không có tham số. |
-| `asType(newType)` | Chuyển đổi chữ ký sang `newType` nếu kiểu có thể thích ứng | Không đổi số tham số; các phép cast/unbox có thể gây exception khi *gọi*. |
-| `asCollector(arrayType, n)` | Thay một tham số mảng ở cuối bằng `n` tham số phần tử | Khi gọi, gom các tham số thành mảng trước khi chuyển cho target. |
-| `asSpreader(arrayType, n)` | Thay `n` tham số ở cuối bằng một tham số mảng | Khi gọi, trải các phần tử mảng để chuyển cho target. |
+| `bindTo(value)` | Binds **first reference parameter** and removes it from parameter list | Used for receivers or leading reference parameters; cannot bind a primitive parameter directly. |
+| `insertArguments(target, pos, values...)` | Pre-binds one or more values at `pos`, removing corresponding parameters | Positions are relative to **current `target` type**, not pre-adapter types. |
+| `dropArguments(target, pos, types...)` | **Adds** dummy parameters at `pos`; target ignores their values | Misleading name: this makes the signature *longer*, not shorter. |
+| `permuteArguments(target, newType, reorder...)` | Creates a new signature, reordering/duplicating/dropping argument sources by index | Performs no type conversions. Mapped positions must match types identically. |
+| `filterArguments(target, pos, filters...)` | Replaces target input types at positions with input types of matching filters | Each filter's return type must equal the exact parameter type the target expects. |
+| `filterReturnValue(target, filter)` | Keeps parameter list, changes return type to filter's return type | Filter must take target's exact return type; if target returns `void`, filter must take zero arguments. |
+| `asType(newType)` | Converts signature to `newType` if types are adaptable | Does not change parameter count; casts/unboxing may throw at *invocation* time. |
+| `asCollector(arrayType, n)` | Replaces one trailing array parameter with `n` element parameters | At invocation, packs those arguments into an array before passing to target. |
+| `asSpreader(arrayType, n)` | Replaces `n` trailing parameters with one array parameter | At invocation, spreads array elements into target arguments. |
 
-Các adapter này là API đã có từ những JDK trước và vẫn áp dụng trên JDK 18/26. Bài dùng các biến thể cuối-mảng đơn giản của collector/spreader; một số overload có chỉ số vị trí cũng được hỗ trợ trên JDK hiện đại.
+These adapters have existed since earlier JDKs and remain applicable on JDK 18/26. This lesson uses the simpler trailing-array variants of collector/spreader; positional overloads are also supported on modern JDKs.
 
-## 5. Pipeline từng bước: từ receiver đến chữ ký động
+## 5. Step-by-Step Pipeline: From Receiver to Dynamic Signature
 
-Giả sử `Calculator` khởi tạo với `base = 100` và ta muốn gọi `combine(4, 7)`. Giá trị mong đợi là `100 + 4 * 10 + 7 = 147`.
+Suppose `Calculator` is initialized with `base = 100` and we want to invoke `combine(4, 7)`. Expected value is `100 + 4 * 10 + 7 = 147`.
 
-### Bước 0 — Lookup: thêm receiver
+### Step 0 — Lookup: Adds Receiver
 
 ~~~java
 MethodHandle raw = lookup.findVirtual(
@@ -152,7 +152,7 @@ MethodHandle raw = lookup.findVirtual(
 // (Calculator,int,int)int
 ~~~
 
-### Bước 1 — bindTo: gắn receiver
+### Step 1 — `bindTo`: Fixes Receiver
 
 ~~~java
 Calculator calculator = new Calculator(100);
@@ -162,9 +162,9 @@ MethodHandle bound = raw.bindTo(calculator);
 int result = (int) bound.invokeExact(4, 7); // 147
 ~~~
 
-`bindTo` không gọi method đích ngay. Nó tạo handle mới chứa receiver đã cố định. Vì `Calculator` là kiểu tham chiếu, việc gắn receiver hợp lệ; nếu muốn gắn một giá trị `int` thì dùng `insertArguments`.
+`bindTo` does not invoke the target method right away. It returns a new handle holding the bound receiver. Because `Calculator` is a reference type, binding the receiver succeeds; to bind an `int` value, use `insertArguments`.
 
-### Bước 2 — insertArguments: gắn giá trị y = 7
+### Step 2 — `insertArguments`: Fixes `y = 7`
 
 ~~~java
 MethodHandle oneArg = MethodHandles.insertArguments(bound, 1, 7);
@@ -173,9 +173,9 @@ MethodHandle oneArg = MethodHandles.insertArguments(bound, 1, 7);
 int result = (int) oneArg.invokeExact(4); // 147
 ~~~
 
-Vị trí `1` trỏ đến tham số `y` trong **handle `bound`**. Tham số `x` vẫn ở vị trí `0`. Không truyền `y` thêm một lần nữa khi gọi `oneArg`.
+Position `1` refers to parameter `y` on **the `bound` handle**. Parameter `x` remains at position `0`. Do not pass `y` again when invoking `oneArg`.
 
-### Bước 3 — dropArguments: thêm một tham số bị bỏ qua
+### Step 3 — `dropArguments`: Inserts an Ignored Parameter
 
 ~~~java
 MethodHandle withTag = MethodHandles.dropArguments(
@@ -185,9 +185,9 @@ MethodHandle withTag = MethodHandles.dropArguments(
 int result = (int) withTag.invokeExact("audit", 4); // 147
 ~~~
 
-`"audit"` là tham số giả để thích ứng với một giao diện gọi cần thêm một tag. Method `combine` không nhận tag; adapter bỏ qua giá trị này. `dropArguments` **thêm** tham số `String` thay vì “drop” một tham số đang có.
+`"audit"` is a dummy parameter to satisfy a calling interface requiring an extra tag. `combine` does not receive the tag; the adapter discards it. `dropArguments` **inserts** a `String` parameter rather than removing an existing parameter.
 
-### Bước 4 — permuteArguments: đổi thứ tự đối số bên ngoài
+### Step 4 — `permuteArguments`: Reorders External Arguments
 
 ~~~java
 MethodHandle reordered = MethodHandles.permuteArguments(
@@ -199,22 +199,22 @@ MethodHandle reordered = MethodHandles.permuteArguments(
 int result = (int) reordered.invokeExact(4, "audit"); // 147
 ~~~
 
-Thứ tự đối số đầu vào mới là `(int,String)` nhưng target `withTag` cần `(String,int)`. Dãy chỉ số `1, 0` có nghĩa:
+The new input order is `(int,String)` whereas target `withTag` expects `(String,int)`. Index sequence `1, 0` means:
 
 ~~~text
-Đầu vào adapter:  [ int 4, String "audit" ]
-                       0          1
+Adapter inputs:   [ int 4, String "audit" ]
+                      0          1
                            |
                        reorder [1,0]
                            |
-Đối số đến target: [ String "audit", int 4 ]
+Args to target:   [ String "audit", int 4 ]
 ~~~
 
-Đừng diễn giải `reorder` là bản đồ từ đầu vào sang đầu ra theo chiều ngược. Mỗi phần tử `reorder[j]` chỉ định **đối số đầu vào nào** sẽ cung cấp **tham số thứ `j` của target**. `permuteArguments` không tự cast hay unbox để sửa một chỉ số hoán vị sai kiểu.
+Do not read `reorder` backwards as mapping inputs to outputs. Each `reorder[j]` specifies **which input argument** supplies **the `j`-th parameter of the target**. `permuteArguments` never inserts casts or unboxing to rescue an ill-typed index swap.
 
-### Bước 5 — filterArguments: String đầu vào thành int
+### Step 5 — `filterArguments`: Input `String` to `int`
 
-Giả sử một API ngoài cung cấp giá trị `x` dạng chuỗi `"4"`. Ta cần biến đổi trước khi gọi `reordered`:
+Suppose an external API supplies `x` as the string `"4"`. We need to convert it before calling `reordered`:
 
 ~~~java
 MethodHandle parse = lookup.findStatic(
@@ -229,13 +229,13 @@ MethodHandle parsed = MethodHandles.filterArguments(
 int result = (int) parsed.invokeExact("4", "audit"); // 147
 ~~~
 
-Vì tham số thứ 0 của `reordered` là `int`, filter phải **trả về int**. Filter nhận `String`, nên tham số thứ 0 trong chữ ký mới trở thành `String`. Tham số thứ 1 vẫn là tag `String`.
+Because parameter 0 of `reordered` is `int`, the filter must **return `int`**. The filter accepts `String`, so parameter 0 in the new signature becomes `String`. Parameter 1 stays the `String` tag.
 
-Nếu đưa vào một filter trả về `String`, việc ghép adapter sẽ thất bại ở bước `filterArguments`; không cần chờ đến `invokeExact`.
+If you pass a filter returning `String`, adapter assembly fails right at `filterArguments`; you do not have to wait until `invokeExact`.
 
-### Bước 6 — filterReturnValue: int kết quả thành String
+### Step 6 — `filterReturnValue`: Result `int` to `String`
 
-Viết một method:
+Write a method:
 
 ~~~java
 public static String decorate(int number) {
@@ -243,7 +243,7 @@ public static String decorate(int number) {
 }
 ~~~
 
-Lấy handle và ghép:
+Look up its handle and compose:
 
 ~~~java
 MethodHandle decorate = lookup.findStatic(
@@ -259,11 +259,11 @@ String result = (String) formatted.invokeExact("4", "audit");
 // "value=147"
 ~~~
 
-Lệnh `filterReturnValue` không đổi danh sách tham số. Nó yêu cầu filter đầu ra nhận chính xác kiểu mà `parsed` trả về, tức `int`. Nếu filter nhận `long` mà target trả `int`, phép ghép này không tự widening; hãy dùng `asType` một cách tường minh ở đúng bước nếu cần.
+`filterReturnValue` preserves the parameter list. It requires the output filter to accept the exact type returned by `parsed`, namely `int`. If the filter accepts `long` while the target returns `int`, this composition does not widen automatically; apply `asType` explicitly at the right step if needed.
 
-### Bước 7 — asType: giao diện gọi Object/Object
+### Step 7 — `asType`: `(Object,Object)Object` Invocation Interface
 
-Đôi khi framework chỉ truyền các giá trị ở dạng `Object`. Khi đó có thể chuyển handle sang kiểu tổng quát:
+Sometimes a framework passes all values as `Object`. You can adapt the handle to a generic type:
 
 ~~~java
 MethodHandle generic = formatted.asType(
@@ -276,13 +276,13 @@ Object result = (Object) generic.invokeExact(
 // "value=147"
 ~~~
 
-Ở đây `asType` chấp nhận chuyển `Object -> String` ở hai đối số và `String -> Object` ở kết quả. **Chữ ký của handle mới là `(Object,Object)Object`**, không còn là `(String,String)String`.
+Here `asType` adapts `Object -> String` on both arguments and `String -> Object` on the result. **The new handle's signature is `(Object,Object)Object`**, no longer `(String,String)String`.
 
-Nếu truyền `Integer.valueOf(4)` ở vị trí thứ nhất, adapter tạo thành công nhưng khi gọi sẽ cố cast giá trị đó sang `String` và có thể ném `ClassCastException`. Đây là lỗi **giá trị runtime**, khác với lỗi ghép chữ ký.
+If you pass `Integer.valueOf(4)` in the first position, the adapter compiles and builds cleanly, yet at invocation time it tries to cast that value to `String` and throws `ClassCastException`. That is a **runtime value error**, distinct from a signature-composition error.
 
-### Bảng tổng kết từng bước
+### Step-by-Step Summary Table
 
-| Bước | Biến handle | `handle.type()` | Lời gọi đúng và kết quả |
+| Step | Handle Variable | `handle.type()` | Valid Call and Result |
 | --- | --- | --- | --- |
 | 0 | `raw` | `(Calculator,int,int)int` | `raw.invokeExact(calculator,4,7)` → 147 |
 | 1 | `bound` | `(int,int)int` | `bound.invokeExact(4,7)` → 147 |
@@ -293,11 +293,11 @@ Nếu truyền `Integer.valueOf(4)` ở vị trí thứ nhất, adapter tạo th
 | 6 | `formatted` | `(String,String)String` | `formatted.invokeExact("4","audit")` → "value=147" |
 | 7 | `generic` | `(Object,Object)Object` | `generic.invokeExact((Object)"4",(Object)"audit")` → "value=147" |
 
-Điểm mấu chốt không phải ghi nhớ bảng bằng tay, mà là **in/so sánh `type()` ngay sau từng adapter** trong code, rồi chỉ viết lời gọi với chữ ký đã được xác nhận.
+The key is not memorizing the table by hand, but **printing or asserting `type()` immediately after every adapter** in code, and only then writing calls against the verified signature.
 
-## 6. Code Java hoàn chỉnh: tự kiểm tra kiểu và kết quả
+## 6. Complete Java Code: Self-Checking Types and Results
 
-Lưu thành `AdapterTypeTraceDemo.java`. Chương trình chỉ dùng `java.base`, tương thích Java 18 và các JDK hiện đại.
+Save as `AdapterTypeTraceDemo.java`. The program uses only `java.base`, compatible with Java 18 and modern JDKs.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -435,7 +435,7 @@ public class AdapterTypeTraceDemo {
                 (Object) generic.invokeExact(
                         (Object) "4", (Object) "audit"));
 
-        // Lỗi ghép adapter: thứ tự đổi kiểu không tương thích.
+        // Adapter assembly error: permutation creates incompatible types.
         try {
             MethodHandles.permuteArguments(
                     withTag,
@@ -447,7 +447,7 @@ public class AdapterTypeTraceDemo {
             System.out.println("bad permutation: IllegalArgumentException");
         }
 
-        // Lỗi ghép adapter: filter trả String nhưng target cần int.
+        // Adapter assembly error: filter returns String yet target needs int.
         try {
             MethodHandles.filterArguments(reordered, 0, decorate);
             throw new AssertionError("Expected IllegalArgumentException");
@@ -455,7 +455,7 @@ public class AdapterTypeTraceDemo {
             System.out.println("bad argument filter: IllegalArgumentException");
         }
 
-        // Lỗi tạo adapter: không thể asType để đổi số tham số.
+        // Adapter creation error: asType cannot change parameter count.
         try {
             parsed.asType(
                     MethodType.methodType(int.class, String.class));
@@ -464,7 +464,7 @@ public class AdapterTypeTraceDemo {
             System.out.println("bad asType arity: WrongMethodTypeException");
         }
 
-        // Lỗi invokeExact: call site nhận int, handle cần String.
+        // invokeExact error: call site passes int, handle expects String.
         try {
             int unexpected = (int) parsed.invokeExact(4, "audit");
             throw new AssertionError(
@@ -473,7 +473,7 @@ public class AdapterTypeTraceDemo {
             System.out.println("bad invokeExact type: WrongMethodTypeException");
         }
 
-        // Adapter đã tạo hợp lệ, nhưng cast Object -> String thất bại.
+        // Adapter built validly, yet Object -> String cast fails at runtime.
         try {
             Object unexpected = (Object) generic.invokeExact(
                     (Object) Integer.valueOf(4), (Object) "audit");
@@ -483,7 +483,7 @@ public class AdapterTypeTraceDemo {
             System.out.println("bad runtime cast: ClassCastException");
         }
 
-        // Exception từ code filter được chuyển ra trực tiếp.
+        // Exception from filter code propagates directly.
         try {
             int unexpected = (int) parsed.invokeExact("NaN", "audit");
             throw new AssertionError(
@@ -492,7 +492,7 @@ public class AdapterTypeTraceDemo {
             System.out.println("bad parsed value: NumberFormatException");
         }
 
-        // Ví dụ độc lập: collector/spreader với mảng int.
+        // Standalone example: collector/spreader with int array.
         MethodHandle sumArray = lookup.findStatic(
                 AdapterTypeTraceDemo.class, "sumArray",
                 MethodType.methodType(int.class, int[].class));
@@ -526,14 +526,14 @@ public class AdapterTypeTraceDemo {
 }
 ~~~
 
-Chạy với JDK 18 trở lên:
+Run with JDK 18 or later:
 
 ~~~bash
 javac AdapterTypeTraceDemo.java
 java AdapterTypeTraceDemo
 ~~~
 
-Kết quả chính được kỳ vọng:
+Expected main output:
 
 ~~~text
 0.lookup type = (Calculator,int,int)int
@@ -568,17 +568,17 @@ wrong array length: IllegalArgumentException
 ALL CHECKS PASSED
 ~~~
 
-`MethodType.toString()` có thể hiển thị kiểu lớp bằng tên rút gọn. **Tiêu chí kiểm chứng quyết định là phép `equals(expected)` trên `MethodType`, không phải so chuỗi log**.
+`MethodType.toString()` may display class types using short names. **The decisive verification criterion is `equals(expected)` on `MethodType`, not string comparison on logs.**
 
-Ví dụ là chương trình tự kiểm tra: nếu một bước có kiểu sai, một phép tính khác dự kiến, hoặc một trường hợp lỗi chủ đích không xảy ra, chương trình ném `AssertionError` thay vì chỉ in kết quả. Đây là minh họa học tập; chưa thay thế kiểm thử tự động trong build của dự án.
+This example is a self-verifying program: if any step has a wrong type, any calculation differs from expected, or any intentional error case fails to throw, the program throws `AssertionError` rather than merely printing output. It is a learning illustration, not a substitute for automated tests in your project build.
 
-## 7. asCollector và asSpreader: hai hướng biến đổi mảng
+## 7. `asCollector` and `asSpreader`: Two Array-Transformation Directions
 
-Hai adapter này được tách khỏi pipeline chính để không nhầm chiều biến đổi.
+These two adapters are separated from the main pipeline so their transformation directions are never confused.
 
-### asCollector: từ nhiều phần tử thành một tham số mảng
+### `asCollector`: From Multiple Elements to One Array Parameter
 
-Method đích:
+Target method:
 
 ~~~java
 public static int sumArray(int[] values) {
@@ -588,20 +588,20 @@ public static int sumArray(int[] values) {
 }
 ~~~
 
-Lookup trả handle `(int[])int`. Khi gọi:
+Lookup returns handle `(int[])int`. When called:
 
 ~~~java
 MethodHandle collector = sumArrayHandle.asCollector(int[].class, 3);
 
-// Từ (int[])int thành (int,int,int)int.
+// From (int[])int to (int,int,int)int.
 int sum = (int) collector.invokeExact(1, 2, 3); // 6
 ~~~
 
-Adapter nhận ba `int`, tạo mảng ba phần tử và chuyển mảng đó cho method đích. `arrayLength = 3` là số phần tử mà adapter cần gom, không phải số lượng mảng.
+The adapter accepts three `int`s, allocates a three-element array, and passes that array to the target method. `arrayLength = 3` is the number of elements the adapter collects, not the number of arrays.
 
-### asSpreader: từ một mảng thành nhiều đối số
+### `asSpreader`: From One Array to Multiple Arguments
 
-Method đích:
+Target method:
 
 ~~~java
 public static int sum3(int a, int b, int c) {
@@ -609,64 +609,64 @@ public static int sum3(int a, int b, int c) {
 }
 ~~~
 
-Lookup trả handle `(int,int,int)int`. Khi gọi:
+Lookup returns handle `(int,int,int)int`. When called:
 
 ~~~java
 MethodHandle spreader = sum3Handle.asSpreader(int[].class, 3);
 
-// Từ (int,int,int)int thành (int[])int.
+// From (int,int,int)int to (int[])int.
 int sum = (int) spreader.invokeExact(new int[]{1, 2, 3}); // 6
 ~~~
 
-Mảng truyền vào `spreader` phải có đúng ba phần tử. Mảng độ dài khác có thể gây `IllegalArgumentException` khi **gọi adapter**, dù việc tạo adapter với `3` hoàn toàn hợp lệ.
+The array passed to `spreader` must have exactly three elements. An array of any other length causes `IllegalArgumentException` when **invoking the adapter**, even though creating the adapter with `3` was completely valid.
 
-So sánh:
+Comparison:
 
-| Adapter | Target trước biến đổi | Adapter sau biến đổi | Dữ liệu truyền vào |
+| Adapter | Target Before | Adapter After | Passed Input |
 | --- | --- | --- | --- |
-| `asCollector(int[].class, 3)` | `(int[])int` | `(int,int,int)int` | Ba `int` riêng |
-| `asSpreader(int[].class, 3)` | `(int,int,int)int` | `(int[])int` | Một `int[]` đúng ba phần tử |
+| `asCollector(int[].class, 3)` | `(int[])int` | `(int,int,int)int` | Three separate `int`s |
+| `asSpreader(int[].class, 3)` | `(int,int,int)int` | `(int[])int` | One `int[]` with three elements |
 
-Đây không phải cơ chế `Object...` của `Method.invoke`. Với `MethodHandle.invokeExact`, **kiểu array ở call site cũng là một phần của MethodType chính xác**.
+This is not `Method.invoke`'s `Object...` mechanism. With `MethodHandle.invokeExact`, **the array type at the call site is also part of the exact `MethodType`**.
 
-## 8. Phân loại lỗi: tạo adapter, invokeExact hay chạy bên trong?
+## 8. Classifying Errors: Adapter Creation, `invokeExact`, or Inner Execution?
 
-Các lỗi khác nhau thường chỉ ra **vị trí** khác nhau trong pipeline:
+Different exceptions typically point to different **locations** in the pipeline:
 
-| Giai đoạn | Ví dụ lỗi | Exception tiêu biểu | Cách khoanh vùng |
+| Stage | Example Error | Typical Exception | How to Isolate |
 | --- | --- | --- | --- |
-| Lookup | Tên method không tồn tại hoặc descriptor sai | `NoSuchMethodException` | Kiểm tra tên và `MethodType` dùng trong `findStatic/findVirtual`. |
-| Lookup | Thiếu quyền truy cập đến member | `IllegalAccessException` | Kiểm tra `Lookup`, visibility, exports/opens phù hợp. |
-| Ghép `insertArguments` | Vị trí `pos` ngoài phạm vi hoặc giá trị bind không phù hợp | `IllegalArgumentException` hoặc lỗi chuyển kiểu | In `target.type()`, kiểm tra `pos` và kiểu từng giá trị. |
-| Ghép `permuteArguments` | Chỉ số ánh xạ không đúng, kiểu source-target không đồng nhất | `IllegalArgumentException` | Viết lại bảng chỉ số `reorder[j]` theo thứ tự target. |
-| Ghép `filterArguments` | Filter trả về sai kiểu tham số của target | `IllegalArgumentException` | So `filter.type().returnType()` với `target.type().parameterType(pos)`. |
-| Ghép `filterReturnValue` | Filter nhận kiểu khác return type của target | `IllegalArgumentException` | So `filter.type().parameterType(0)` với `target.type().returnType()`. |
-| Ghép `asType` | Arity khác nhau hoặc conversion không thể thích ứng | `WrongMethodTypeException` | So toàn bộ `oldType` và `newType`. |
-| Gọi `invokeExact` | Call site có tham số **hoặc return type** khác `handle.type()` | `WrongMethodTypeException` | So kiểu tĩnh tại call site, không chỉ kiểu runtime của value. |
-| Gọi `asType` adapter | `Object` thực tế không cast được sang `String` | `ClassCastException` | Xem kiểu runtime của giá trị đầu vào. |
-| Gọi `asSpreader` | Độ dài mảng không bằng `arrayLength` | `IllegalArgumentException` | Kiểm tra độ dài mảng ở runtime. |
-| Thực thi filter/target | `Integer.parseInt("NaN")` | `NumberFormatException` | Lỗi từ code được gọi; không mặc định coi là lỗi chữ ký. |
+| Lookup | Method name missing or wrong descriptor | `NoSuchMethodException` | Check name and `MethodType` passed to `findStatic`/`findVirtual`. |
+| Lookup | Insufficient privileges for member | `IllegalAccessException` | Check `Lookup`, visibility, and appropriate `exports`/`opens`. |
+| Assembling `insertArguments` | `pos` out of bounds or incompatible bound value | `IllegalArgumentException` or conversion error | Print `target.type()`, check `pos` and each value's type. |
+| Assembling `permuteArguments` | Invalid index map or source-target type mismatch | `IllegalArgumentException` | Rewrite the `reorder[j]` index table in target order. |
+| Assembling `filterArguments` | Filter returns wrong type for target parameter | `IllegalArgumentException` | Compare `filter.type().returnType()` with `target.type().parameterType(pos)`. |
+| Assembling `filterReturnValue` | Filter expects type differing from target return type | `IllegalArgumentException` | Compare `filter.type().parameterType(0)` with `target.type().returnType()`. |
+| Assembling `asType` | Differing arity or impossible conversion | `WrongMethodTypeException` | Compare entire `oldType` and `newType`. |
+| Invoking `invokeExact` | Call site has parameters **or return type** differing from `handle.type()` | `WrongMethodTypeException` | Compare static call-site types, not just runtime value types. |
+| Invoking `asType` adapter | Runtime `Object` cannot cast to `String` | `ClassCastException` | Inspect runtime type of input value. |
+| Invoking `asSpreader` | Array length does not equal `arrayLength` | `IllegalArgumentException` | Check runtime array length. |
+| Executing filter/target | `Integer.parseInt("NaN")` | `NumberFormatException` | Error from invoked code; do not assume a signature error. |
 
-Một số phép chuyển kiểu có thể ném exception khác như `NullPointerException` khi unbox một giá trị `null`, hoặc `ClassCastException` cho reference cast. Thông báo exception có thể khác theo JDK, nhưng vị trí adapter đang được tạo và `handle.type()` vẫn là bằng chứng đáng tin cậy để chẩn đoán.
+Some conversions can throw other exceptions such as `NullPointerException` when unboxing `null`, or `ClassCastException` for reference casts. Exception messages can vary across JDKs, yet the adapter step being built and `handle.type()` remain reliable diagnostic evidence.
 
-### 8.1. invokeExact còn kiểm tra kiểu trả về
+### 8.1. `invokeExact` Also Checks the Return Type
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodHandle h = lookup.findStatic(
         Integer.class, "parseInt",
         MethodType.methodType(int.class, String.class));
 
-int ok = (int) h.invokeExact("42"); // Hợp lệ.
+int ok = (int) h.invokeExact("42"); // Valid.
 long wrong = (long) h.invokeExact("42"); // WrongMethodTypeException.
 ~~~
 
-Lệnh `invokeExact` thứ hai yêu cầu descriptor `(String)long` tại call site, trong khi `h.type()` là `(String)int`. Việc `int` có thể widening thành `long` trong Java **không** giúp `invokeExact`: hãy dùng `invoke` hoặc tạo `h.asType(MethodType.methodType(long.class, String.class))` nếu muốn conversion rõ ràng.
+The second `invokeExact` demands call-site descriptor `(String)long`, whereas `h.type()` is `(String)int`. The fact that `int` widens to `long` in Java **does not** help `invokeExact`: use `invoke` or create `h.asType(MethodType.methodType(long.class, String.class))` for explicit conversion.
 
-### 8.2. Adapter không thay đổi method đích gốc
+### 8.2. Adapters Do Not Mutate the Original Target Handle
 
-`asType`, `bindTo`, `filterArguments` và các tổ hợp khác trả về **handle mới**; chúng không sửa `MethodType` của handle nguồn:
+`asType`, `bindTo`, `filterArguments`, and other combinators return **a new handle**; they do not alter the source handle's `MethodType`:
 
 ~~~java
 MethodHandle before = raw;
@@ -676,23 +676,23 @@ MethodHandle after = raw.bindTo(calculator);
 // after.type():  (int,int)int
 ~~~
 
-Điều này cho phép giữ nhiều adapter khác nhau trên cùng một handle gốc. Khi quản lý pipeline, nên dùng tên biến riêng cho từng stage để debug dễ hơn thay vì gán đè một biến `handle` rồi mất dấu bước biến đổi.
+This lets you keep multiple distinct adapters over one original handle. When managing pipelines, give each stage its own variable name for easier debugging rather than reassigning one `handle` variable and losing track of transformation steps.
 
-## 9. Quy trình định vị lỗi theo từng bước
+## 9. Step-by-Step Error Localization Workflow
 
-Khi gặp `WrongMethodTypeException` hoặc `IllegalArgumentException` sau một chuỗi adapter, làm theo quy trình:
+When hitting `WrongMethodTypeException` or `IllegalArgumentException` after an adapter chain, follow this workflow:
 
-1. **Lấy kiểu gốc:** in `lookupHandle.type()` ngay khi lookup thành công.
-2. **Dự đoán stage tiếp theo:** ghi `MethodType` mong đợi theo quy tắc của adapter.
-3. **Ghép một adapter duy nhất:** không thêm ba adapter cùng lúc trước khi kiểm tra.
-4. **So khớp kiểu thực tế:** dùng `handle.type().equals(expected)`. Nếu sai, sửa ngay tại bước hiện tại.
-5. **Kiểm tra giá trị:** gọi thử bằng một bộ đầu vào đơn giản, kiểm tra return value hoặc side effect. Điều này đặc biệt quan trọng với `permuteArguments` khi các tham số cùng kiểu.
-6. **Tách lỗi tạo và lỗi gọi:** nếu exception xảy ra khi tạo adapter, đừng tìm lỗi bên trong target; nếu tạo thành công nhưng `invokeExact` lỗi, so lại kiểu tĩnh ở call site.
-7. **Tách conversion runtime:** nếu `asType` hợp lệ nhưng giá trị thực tế không cast/unbox được, đó là lỗi runtime input.
-8. **Rà ngoại lệ ứng dụng:** filter/target có thể ném exception của chính nó; `MethodHandle` truyền throwable này trực tiếp, không bọc như `java.lang.reflect.Method.invoke`.
-9. **Đọc Javadoc của đúng phiên bản JDK:** xác nhận quyền truy cập và ràng buộc adapter trên runtime được triển khai.
+1. **Capture the base type:** print `lookupHandle.type()` as soon as lookup succeeds.
+2. **Predict the next stage:** write down the expected `MethodType` per the adapter's rules.
+3. **Compose one adapter at a time:** never chain three adapters at once before checking.
+4. **Match actual type:** assert `handle.type().equals(expected)`. If wrong, fix it at the current step immediately.
+5. **Check values:** invoke with simple test inputs and verify return values or side effects. This is especially crucial with `permuteArguments` when parameters share the same type.
+6. **Separate creation errors from invocation errors:** if an exception happens while assembling an adapter, do not debug inside the target; if assembly succeeded yet `invokeExact` fails, re-check call-site static types.
+7. **Separate runtime conversions:** if `asType` is valid yet a runtime value fails to cast/unbox, that is a runtime input error.
+8. **Inspect application exceptions:** filters/targets can throw their own exceptions; `MethodHandle` propagates that throwable directly without wrapping like `java.lang.reflect.Method.invoke`.
+9. **Consult Javadoc for your exact JDK version:** confirm access permissions and adapter constraints on the deployment runtime.
 
-### Hàm kiểm tra dùng lại
+### Reusable Validation Helper
 
 ~~~java
 static MethodHandle requireType(
@@ -706,7 +706,7 @@ static MethodHandle requireType(
 }
 ~~~
 
-Có thể sử dụng trực tiếp sau mỗi adapter:
+It can be used directly after each adapter:
 
 ~~~java
 MethodHandle bound = requireType(
@@ -715,62 +715,62 @@ MethodHandle bound = requireType(
         MethodType.methodType(int.class, int.class, int.class));
 ~~~
 
-Hàm này giúp lỗi được gắn với **tên stage**, tránh để lỗi dồn đến lời gọi cuối của pipeline.
+This helper attaches failures directly to the **stage name**, preventing errors from piling up until the final pipeline call.
 
-## 10. Các vấn đề thiết kế đáng lưu ý
+## 10. Notable Design Considerations
 
-### 10.1. Không tự động áp dụng asType cho mọi lỗi
+### 10.1. Do Not Blindly Apply `asType` to Fix Every Error
 
-Nếu `permuteArguments` sai chỉ số nhưng vẫn cho ra một chữ ký có các kiểu tương thích, `asType` không thể biết thứ tự nghiệp vụ đúng để sửa. Ví dụ hoán đổi hai tham số cùng kiểu `int` có thể cho kết quả sai **mà không có exception**. Hãy kiểm tra mapping và test kết quả.
+If `permuteArguments` maps indices wrongly yet produces a signature with compatible types, `asType` has no way to know the right business order to fix it. For instance, swapping two `int` parameters yields wrong results **with no exception**. Always verify mappings and test output values.
 
-Nếu adapter thật sự cần chuyển đổi `String -> int`, hãy dùng `filterArguments` với parser (hoặc chuẩn hóa từ trước), không kỳ vọng `asType` biến chuỗi `"42"` thành `int`: `asType` không thực hiện parse số từ text.
+If an adapter truly needs to convert `String -> int`, use `filterArguments` with a parser (or normalize upfront), rather than expecting `asType` to turn `"42"` into `int`: `asType` never parses numbers from text.
 
-### 10.2. Chọn adapter theo nhu cầu, không ghép càng nhiều càng tốt
+### 10.2. Pick Adapters Based on Need, Not "More Is Better"
 
-Adapter giúp xây dựng runtime linh hoạt, nhưng cũng có chi phí tạo handle, allocation và cơ hội tối ưu hóa khác nhau. Nếu ứng dụng gọi lặp lại một pipeline ổn định, tạo adapter **một lần** rồi cache thường có ý nghĩa hơn việc ghép lại trong mỗi request.
+Adapters enable flexible runtime wiring, yet also carry handle-creation cost, allocations, and differing optimization characteristics. If an application invokes a stable pipeline repeatedly, building the adapter **once** and caching it generally makes more sense than reassembling on every request.
 
-JEP 416 từ Java 18 thay đổi cách triển khai Core Reflection dựa trên Method Handles; điều đó **không thay đổi** hợp đồng `MethodHandle.type()`, `invokeExact` hay các phép ghép adapter trong bài. Nếu muốn so hiệu năng giữa reflection và MethodHandle, phải benchmark theo workload thực thay vì giả định adapter luôn nhanh hơn.
+JEP 416 in Java 18 changed Core Reflection's implementation to build on Method Handles; that **does not alter** `MethodHandle.type()`, `invokeExact`, or the adapter compositions in this lesson. To compare performance between reflection and `MethodHandle`, benchmark under your real workload rather than assuming adapters are always faster.
 
-### 10.3. Không dùng private access hoặc API nội bộ để làm ví dụ
+### 10.3. Do Not Use Private Access Hacks or Internal APIs in Examples
 
-Ví dụ sử dụng public methods và `MethodHandles.lookup()` trong cùng lớp. Trên JDK hiện đại, kiểm tra quyền tại lookup vẫn quan trọng: method inaccessible có thể dẫn tới `IllegalAccessException`. Khi truy cập thành viên từ module khác, cần sử dụng exports/opens và `privateLookupIn` đúng theo hợp đồng; không dựa vào hack `setAccessible` hoặc quyền truy cập nội bộ JDK cũ.
+The example uses public methods and `MethodHandles.lookup()` within the same class. On modern JDKs, lookup-time access checks remain crucial: inaccessible methods cause `IllegalAccessException`. When accessing members across modules, use `exports`/`opens` and `privateLookupIn` per the contract; never rely on `setAccessible` hacks or legacy JDK-internal access.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. `MethodType` chứa những thành phần nào? Tại sao chỉ so tên method là chưa đủ?
-2. Vì sao `findVirtual` với method `combine(int,int)` trả handle `(Calculator,int,int)int`?
-3. `bindTo(calculator)` đổi danh sách tham số thế nào?
-4. Khác biệt giữa `bindTo` và `insertArguments` là gì?
-5. Vì sao `dropArguments` làm chữ ký dài hơn dù có chữ “drop”?
-6. Dãy `reorder = {1,0}` ánh xạ đối số theo chiều nào?
-7. `filterArguments` yêu cầu kiểu trả về filter khớp với phần nào của target?
-8. `filterReturnValue` thay đổi danh sách tham số hay kiểu trả về?
-9. Nếu `asType` tạo được handle `(Object,Object)Object`, vì sao truyền Integer vào nơi cần String vẫn lỗi?
-10. `asCollector` khác `asSpreader` ở hướng biến đổi nào?
-11. Vì sao `invokeExact` có thể lỗi khi chỉ thay biến nhận kết quả từ `int` sang `long`?
-12. Một phép `permuteArguments` có thể ghép thành công nhưng làm sai kết quả nghiệp vụ không?
-13. Làm thế nào biết lỗi do ghép adapter, do kiểu call site hay do code parser?
-14. Vì sao nên kiểm tra `type()` và kết quả sau từng stage thay vì chỉ ở cuối?
+1. What components does `MethodType` hold? Why is checking only the method name insufficient?
+2. Why does `findVirtual` on `combine(int,int)` return a `(Calculator,int,int)int` handle?
+3. How does `bindTo(calculator)` change the parameter list?
+4. What is the difference between `bindTo` and `insertArguments`?
+5. Why does `dropArguments` make the signature longer despite containing the word "drop"?
+6. In which direction does `reorder = {1,0}` map arguments?
+7. Which part of the target must a filter's return type match in `filterArguments`?
+8. Does `filterReturnValue` change the parameter list or the return type?
+9. If `asType` builds an `(Object,Object)Object` handle, why does passing an `Integer` where a `String` is expected still fail?
+10. In what transformation direction does `asCollector` differ from `asSpreader`?
+11. Why can `invokeExact` fail merely from changing the receiving variable's type from `int` to `long`?
+12. Can a `permuteArguments` call compose cleanly yet produce wrong business results?
+13. How do you tell whether an error came from adapter assembly, call-site types, or parser code?
+14. Why should you check `type()` and output values after each stage rather than only at the end?
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Đọc ma trận:** Trước khi chạy code, tự dự đoán `MethodType` của tám stage từ `raw` tới `generic` và hai adapter mảng. So với log từ chương trình.
+**Exercise 1 — Reading the matrix:** Before running the code, predict the `MethodType` of all eight stages from `raw` to `generic` and the two array adapters. Compare with program output.
 
-**Bài 2 — Phá thứ tự:** Thay `permuteArguments(..., 1, 0)` bằng một mapping sai kiểu, quan sát exception ở **lúc tạo** adapter. Sau đó thử một target có hai tham số đều `int`, đổi thứ tự bằng mapping vẫn hợp lệ và kiểm tra kết quả sai để thấy sự cần thiết của assertion nghiệp vụ.
+**Exercise 2 — Breaking order:** Replace `permuteArguments(..., 1, 0)` with an ill-typed mapping and observe the exception at **adapter creation**. Then test a target with two `int` parameters, swap order with a still-valid mapping, and observe the wrong result to appreciate behavioral assertions.
 
-**Bài 3 — Đổi filter:** Thử filter trả về `String` khi target đòi `int`. Dùng `filter.type()` để giải thích `IllegalArgumentException`. Khôi phục parser rồi truyền `"NaN"` để quan sát `NumberFormatException` ở thời điểm thực thi.
+**Exercise 3 — Swapping filters:** Try a filter returning `String` when the target expects `int`. Use `filter.type()` to explain the `IllegalArgumentException`. Restore the parser and pass `"NaN"` to observe `NumberFormatException` at execution time.
 
-**Bài 4 — Chuyển kiểu trả về:** Dùng `asType` chuyển `(int)int` sang `(int)long`; gọi `invokeExact` và xác minh kiểu `long`. Thử đổi số lượng tham số để quan sát lỗi tạo adapter.
+**Exercise 4 — Return type conversion:** Use `asType` to convert `(int)int` to `(int)long`; call `invokeExact` and verify the `long` type. Try changing parameter count to observe the adapter-creation error.
 
-**Bài 5 — Mảng:** Thay `asCollector(int[].class,3)` bằng `asCollector(int[].class,2)` và dự đoán kiểu mới. Thử `asSpreader` với mảng sai độ dài; so sánh lỗi lúc tạo handle và lúc gọi.
+**Exercise 5 — Arrays:** Change `asCollector(int[].class,3)` to `asCollector(int[].class,2)` and predict the new type. Test `asSpreader` with an array of wrong length; compare handle-creation errors with invocation errors.
 
-**Bài 6 — Code ứng dụng:** Chọn một pipeline thật của dự án có `Lookup`, `bindTo`, `filterArguments` hoặc `asType`. Thêm helper `requireType` sau mỗi bước, ghi lại `MethodType` kỳ vọng và viết một test xác minh kết quả. Không tự thêm adapter nếu pipeline hiện tại không cần.
+**Exercise 6 — Application code:** Pick a real project pipeline using `Lookup`, `bindTo`, `filterArguments`, or `asType`. Add `requireType` helpers after every step, document expected `MethodType`s, and write a test verifying the output. Do not add adapters where the existing pipeline needs none.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Materials
 
 - [Oracle JDK 18 — MethodHandle](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type`, `invokeExact`, `asType`, `bindTo`, `asCollector`, `asSpreader`.
 - [Oracle JDK 18 — MethodHandles](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.html): `insertArguments`, `dropArguments`, `permuteArguments`, `filterArguments`, `filterReturnValue`.
-- [Oracle JDK 18 — MethodType](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodType.html): cấu trúc và cách so sánh chữ ký bất biến.
-- [Oracle JDK 26 — MethodHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): hợp đồng các adapter vẫn áp dụng trên JDK hiện đại.
-- [Oracle JDK 26 — MethodHandles](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): ràng buộc kiểu và exception của các combinator.
-- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh Java 18 và giới hạn suy luận hiệu năng từ thay đổi implementation.
+- [Oracle JDK 18 — MethodType](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodType.html): immutable signature structure and equality.
+- [Oracle JDK 26 — MethodHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): adapter contracts still applying on modern JDKs.
+- [Oracle JDK 26 — MethodHandles](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): type constraints and exceptions of combinators.
+- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 context and limits on inferring performance from implementation changes.

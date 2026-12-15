@@ -1,66 +1,66 @@
-# Kiểm chứng p95, p99, allocation rate và RSS trước khi đổi cấu hình GC
+# Verifying p95, p99, Allocation Rate, and RSS Before Changing GC Configuration
 
-Khi ứng dụng có latency spike hoặc dùng nhiều bộ nhớ, không nên đổi Garbage Collector (GC), tăng heap hay thêm JVM flags chỉ từ một biểu đồ. Trước tiên cần thu thập baseline trong workload đại diện và đặt các chỉ số vào cùng một trục thời gian: latency p95/p99, allocation rate, GC/safepoint activity và resident memory của tiến trình.
+When an application experiences latency spikes or high memory usage, do not switch Garbage Collectors (GC), increase the heap, or add JVM flags based on a single chart. First establish a baseline under a representative workload and place the metrics on a shared timeline: p95/p99 latency, allocation rate, GC/safepoint activity, and process resident memory.
 
-Bốn nhóm số liệu trả lời bốn câu hỏi khác nhau:
+These four metric groups answer four distinct questions:
 
-- **p95/p99:** request chậm tới mức nào ở phần đuôi phân phối?
-- **Allocation rate:** ứng dụng tạo object nhanh tới mức nào?
-- **GC metrics:** JVM phải thu gom bao lâu, thường xuyên ra sao và pause ở phase nào?
-- **RSS:** bao nhiêu bộ nhớ của tiến trình đang resident trong RAM theo cách hệ điều hành đo?
+- **p95/p99:** how slow are requests at the tail of the distribution?
+- **Allocation rate:** how fast does the application create objects?
+- **GC metrics:** how long and how often does the JVM collect, and in which phases do pauses occur?
+- **RSS:** how much of the process's memory is resident in RAM as measured by the operating system?
 
-Allocation rate cao không tự động có nghĩa heap bị leak; RSS cao không tự động có nghĩa heap quá nhỏ; p99 cao cũng không tự động do GC. Chỉ thay đổi cấu hình sau khi dữ liệu cho thấy nguyên nhân có liên hệ rõ với GC và sau khi có phép đo trước/sau trên cùng workload.
+A high allocation rate does not automatically mean a heap leak; high RSS does not automatically mean the heap is too small; high p99 does not automatically mean GC is at fault. Change configuration only after data shows a clear link to GC and after measuring before/after on the same workload.
 
-## 1. Xác định câu hỏi và SLO trước khi đo
+## 1. Define Questions and SLOs Before Measuring
 
-Trước khi chạy benchmark hoặc đọc dashboard, hãy xác định:
+Before running benchmarks or reading dashboards, clarify:
 
-- SLO latency áp dụng cho endpoint nào và ở mức tải nào.
-- p95/p99 đang đo từ thời điểm nào đến thời điểm nào: từ lúc nhận request, sau queue, trong handler hay toàn bộ round-trip.
-- Throughput mục tiêu, concurrency, tỷ lệ lỗi và timeout.
-- Cửa sổ đo steady-state, peak, burst hay soak test.
-- JDK vendor/build, collector, heap settings, CPU quota và giới hạn bộ nhớ container.
+- Which endpoints the latency SLO applies to and at what load level.
+- From what point to what point p95/p99 is measured: from request receipt, after queueing, inside the handler, or full round-trip.
+- Target throughput, concurrency, error rate, and timeouts.
+- Whether the measurement window is steady-state, peak, burst, or soak testing.
+- JDK vendor/build, collector, heap settings, CPU quota, and container memory limits.
 
-Ví dụ: p99 450 ms của một API có thể bao gồm 300 ms chờ queue, 80 ms xử lý nghiệp vụ và 70 ms GC/scheduling/network. Nếu chỉ đo thời gian bên trong handler, bạn sẽ bỏ qua queue delay. Nếu chỉ nhìn GC log, bạn có thể nhầm một pause trùng thời điểm với nguyên nhân thực sự.
+Example: a 450 ms p99 on an API might consist of 300 ms waiting in a queue, 80 ms of business processing, and 70 ms of GC/scheduling/networking. If you measure only inside the handler, you miss queue delay. If you look only at GC logs, you might mistake a coincident pause for the true cause.
 
-Định nghĩa latency end-to-end thống nhất ở client hoặc gateway, rồi bổ sung metric server-side để chia nhỏ thời gian. Ghi rõ đơn vị và phạm vi của từng biểu đồ.
+Define end-to-end latency consistently at the client or gateway, then add server-side metrics to break down the time. Record units and scope on every chart.
 
-## 2. Lập baseline có thể so sánh
+## 2. Establishing a Comparable Baseline
 
-Baseline chỉ có ý nghĩa khi lần chạy trước và sau dùng cùng điều kiện:
+A baseline is meaningful only when before and after runs share identical conditions:
 
-1. Cùng artifact, cấu hình nghiệp vụ và phiên bản thư viện.
-2. Cùng JDK vendor/build, JVM flags và GC collector ban đầu.
-3. Cùng máy hoặc cùng loại instance, CPU quota, RAM và giới hạn container.
-4. Cùng payload distribution, số client, concurrency và tốc độ request.
-5. Tách startup/warm-up khỏi measurement steady-state.
-6. Đo nhiều lần, đủ lâu để quan sát cả GC cycle và tail latency.
-7. Ghi throughput, error rate, timeout và queue depth cùng latency.
+1. Same artifact, business configuration, and library versions.
+2. Same JDK vendor/build, JVM flags, and initial GC collector.
+3. Same machine or instance type, CPU quota, RAM, and container limits.
+4. Same payload distribution, client count, concurrency, and request rate.
+5. Separate startup/warm-up from steady-state measurement.
+6. Measure across multiple runs long enough to observe both GC cycles and tail latency.
+7. Record throughput, error rate, timeouts, and queue depth alongside latency.
 
-Nên có các pha workload riêng:
+Separate workload phases are recommended:
 
-| Pha | Mục đích |
+| Phase | Purpose |
 | --- | --- |
-| Startup | Xem chi phí khởi tạo, class loading và thời gian sẵn sàng. |
-| Warm-up | Cho JIT, cache và pool ổn định trước khi lấy baseline. |
-| Steady-state | Đo hành vi ở tải thường xuyên. |
-| Peak/burst | Quan sát queueing, allocation spike và tail latency khi tải tăng. |
-| Soak | Phát hiện xu hướng tăng heap, RSS hoặc class metadata theo thời gian. |
+| Startup | Observe initialization cost, class loading, and time to readiness. |
+| Warm-up | Allow JIT, caches, and pools to stabilize before capturing the baseline. |
+| Steady-state | Measure behavior under normal sustained load. |
+| Peak/burst | Observe queueing, allocation spikes, and tail latency when load rises. |
+| Soak | Detect growth trends in heap, RSS, or class metadata over time. |
 
-Không gộp startup với steady-state nếu mục tiêu là tối ưu latency request. Ngược lại, nếu SLO có tính cả cold start, hãy đo cold start như một chỉ số riêng.
+Do not mix startup with steady-state if the goal is optimizing request latency. Conversely, if the SLO includes cold start, measure cold start as its own separate metric.
 
-## 3. Đo p95 và p99 bằng histogram
+## 3. Measuring p95 and p99 with Histograms
 
-Average không cho biết phần đuôi của phân phối. Một ứng dụng có p50 tốt nhưng p99 rất cao vẫn có thể vi phạm SLO với một nhóm request đáng kể.
+Averages do not reveal the tail of the distribution. An application with good p50 yet very high p99 can still violate SLOs for a significant share of requests.
 
-- **p50:** median; 50% sample có latency nhỏ hơn hoặc bằng giá trị này.
-- **p95:** 95% sample có latency nhỏ hơn hoặc bằng giá trị này.
-- **p99:** 99% sample có latency nhỏ hơn hoặc bằng giá trị này.
-- **Max:** sample chậm nhất; nhạy với outlier và thời lượng đo.
+- **p50:** median; 50% of samples have latency less than or equal to this value.
+- **p95:** 95% of samples have latency less than or equal to this value.
+- **p99:** 99% of samples have latency less than or equal to this value.
+- **Max:** slowest sample; sensitive to outliers and measurement duration.
 
-Ghi từng request vào histogram thay vì chỉ cộng thời gian rồi chia số request. Histogram giữ thông tin phân phối và giúp theo dõi tail mà không cần lưu mọi sample thô.
+Record each request into a histogram rather than merely summing durations and dividing by request count. Histograms preserve distribution details and let you track the tail without storing every raw sample.
 
-Ví dụ với thư viện HdrHistogram:
+Example with the HdrHistogram library:
 
 ```java
 import org.HdrHistogram.Histogram;
@@ -92,63 +92,63 @@ class RequestLatencyRecorder {
 }
 ```
 
-Đoạn code minh họa cho một luồng ghi; trong ứng dụng concurrent, dùng histogram riêng theo worker rồi merge, hoặc recorder/concurrency mechanism phù hợp của thư viện để tránh lock contention làm méo kết quả. Chỉ gọi resetAfterWarmup sau khi warm-up kết thúc và trước cửa sổ measurement.
+This snippet illustrates a single writer thread; in concurrent applications, use per-worker histograms and merge them, or use the library's concurrency-safe recorder mechanisms to avoid lock contention skewing results. Call `resetAfterWarmup` only after warm-up ends and before the measurement window starts.
 
-Runnable trong ví dụ không thể trả kết quả và không tự xử lý exception; trong ứng dụng thực tế hãy bọc operation bằng instrumentation phù hợp, ghi cả request lỗi/timeout theo quy ước SLO. Nếu đo client end-to-end, bắt đầu timestamp trước khi gửi request và kết thúc sau khi nhận đủ response. Không chỉ đo phần thân handler rồi gọi đó là request latency.
+`Runnable` in the example cannot return a value or handle exceptions directly; in real applications, wrap operations with proper instrumentation and record failed/timed-out requests per SLO conventions. If measuring client end-to-end, take the start timestamp before sending the request and the end timestamp after receiving the full response. Do not measure only the handler body and call it request latency.
 
-### Closed-loop và open-loop
+### Closed-Loop and Open-Loop
 
-Closed-loop client gửi request tiếp theo sau khi request trước hoàn tất. Cách này dễ triển khai nhưng tốc độ phát request giảm khi hệ thống chậm. Open-loop load generator phát theo tốc độ mục tiêu độc lập với response, phù hợp để quan sát queueing khi tải tăng.
+Closed-loop clients send the next request only after the previous request finishes. This is easy to implement, but the sending rate drops when the system slows down. Open-loop load generators emit at a target rate independent of responses, making them suitable for observing queueing under rising load.
 
-Khi dùng open-loop, theo dõi cả thời gian request chờ trong load generator và số request bị drop. Nếu load generator không phát đủ tốc độ dự kiến, kết quả không đại diện cho tải mục tiêu. Tránh coordinated omission: khi hệ thống bị pause, load generator không được âm thầm bỏ qua các thời điểm lẽ ra phải phát request rồi báo latency thấp giả tạo.
+When using open-loop, track both the time requests wait inside the load generator and dropped requests. If the load generator cannot sustain the intended rate, results do not represent the target load. Avoid coordinated omission: when the system pauses, the load generator must not silently skip scheduled request times and report artificially low latency.
 
-## 4. Allocation rate là gì?
+## 4. What Is Allocation Rate?
 
-Allocation rate là lượng bộ nhớ object được cấp phát trong một khoảng thời gian, thường biểu diễn bằng MiB/s hoặc bytes/s:
+Allocation rate is the volume of object memory allocated over a period of time, typically expressed in MiB/s or bytes/s:
 
 `Allocated bytes in measurement window / elapsed seconds`
 
-Ví dụ ứng dụng cấp phát 1.200 MiB trong 60 giây thì allocation rate trung bình là 20 MiB/s. Đây là tốc độ tạo object, không phải lượng object còn sống sau GC.
+For example, if an application allocates 1,200 MiB in 60 seconds, the average allocation rate is 20 MiB/s. This is the rate of object creation, not the volume of objects surviving GC.
 
-Phân biệt:
+Distinguish:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Allocation rate | Tốc độ tạo object mới. |
-| Live set / post-GC occupancy | Dung lượng object còn sống sau collection tại thời điểm đo. |
-| Heap committed | Dung lượng heap JVM đã commit. |
-| RSS | Bộ nhớ resident của toàn tiến trình theo hệ điều hành. |
+| Allocation rate | Speed of creating new objects. |
+| Live set / post-GC occupancy | Volume of objects remaining alive after collection at measurement time. |
+| Heap committed | Heap capacity committed by the JVM. |
+| RSS | Resident memory of the entire process per the operating system. |
 
-Ứng dụng có thể có allocation rate cao nhưng live set nhỏ nếu object sống ngắn và được thu gom nhanh. Ngược lại, allocation rate thấp vẫn có thể đi cùng live set lớn nếu cache hoặc object graph giữ nhiều dữ liệu lâu dài.
+An application can have a high allocation rate yet a small live set if objects are short-lived and reclaimed quickly. Conversely, a low allocation rate can coexist with a large live set if caches or object graphs retain large amounts of data long-term.
 
-## 5. Đo allocation bằng JFR
+## 5. Measuring Allocations with JFR
 
-Java Flight Recorder (JFR) là công cụ phù hợp để xác định loại object và call path gây allocation. Có thể ghi một khoảng thời gian giới hạn:
+Java Flight Recorder (JFR) is well suited for identifying which object types and call paths drive allocations. You can record a bounded window:
 
 ```powershell
 jcmd <pid> JFR.start name=allocation-check settings=profile duration=120s filename=allocation-check.jfr
 ```
 
-Mở file bằng JDK Mission Control (JMC) hoặc công cụ đọc JFR tương thích. Kiểm tra các allocation event, đặc biệt jdk.ObjectAllocationSample, cùng class, thread và stack trace nếu event được cấu hình ghi.
+Open the file in JDK Mission Control (JMC) or a compatible JFR reader. Inspect allocation events, especially `jdk.ObjectAllocationSample`, along with class, thread, and stack trace if configured to record.
 
-ObjectAllocationSample là event lấy mẫu; trường weight biểu diễn lượng allocation ước tính gắn với sample. Có thể dùng dữ liệu này để xác định nơi allocation tập trung và ước lượng xu hướng, nhưng không coi số event sample là số object thực tế hoặc tổng byte chính xác tuyệt đối.
+`ObjectAllocationSample` is a sampled event; its `weight` field represents the estimated allocation volume associated with the sample. You can use this data to locate allocation hotspots and estimate trends, though you should not treat sampled event counts as exact object counts or exact total bytes.
 
-Một số recording/profile có thể bật hoặc tắt event khác nhau. Kiểm tra event configuration của recording và dùng cấu hình allocation phù hợp với mục tiêu. Bật event chi tiết hơn có thể tăng overhead và dung lượng file; hãy đo overhead trước khi dùng trong production.
+Different recordings/profiles may enable or disable specific events. Check the recording's event configuration and choose allocation settings suited to your goal. Enabling finer-grained events can raise overhead and file size; measure overhead before using in production.
 
-JFR giúp trả lời:
+JFR helps answer:
 
-- Class nào đang được cấp phát nhiều?
-- Stack trace hoặc component nào tạo allocation?
-- Allocation tăng ở thread hoặc endpoint nào?
-- Allocation spike có trùng với GC frequency hoặc p99 spike không?
+- Which classes are being allocated most heavily?
+- Which stack traces or components create the allocations?
+- On which threads or endpoints do allocations rise?
+- Do allocation spikes coincide with GC frequency or p99 spikes?
 
-JFR allocation sample không thay thế phép đo latency end-to-end. Hãy ghi cùng khoảng thời gian với request histogram và GC logs để đối chiếu.
+JFR allocation samples do not replace end-to-end latency measurements. Capture them over the same time window as request histograms and GC logs for correlation.
 
-## 6. Allocation bytes theo thread bằng ThreadMXBean của HotSpot
+## 6. Per-Thread Allocated Bytes Using HotSpot's ThreadMXBean
 
-HotSpot cung cấp extension com.sun.management.ThreadMXBean để đọc số byte được cấp phát bởi từng platform thread. Đây là API mở rộng của JDK, không phải hợp đồng portable của Java SE cho mọi JVM vendor.
+HotSpot provides the `com.sun.management.ThreadMXBean` extension to read allocated bytes per platform thread. This is a JDK extension API, not a portable Java SE contract across all JVM vendors.
 
-Ví dụ đọc counter trước và sau một workload trên cùng thread:
+Example reading the counter before and after a workload on the same thread:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -183,91 +183,91 @@ class ThreadAllocationCounter {
 }
 ```
 
-Counter này chỉ đo allocation của thread được hỏi trong khoảng đó. Nó bỏ sót allocation do worker thread khác thực hiện, và không tính native allocation như direct memory hoặc malloc từ JNI. Nếu workload dùng thread pool, cần đo các worker liên quan hoặc dùng JFR/profiler ở cấp process.
+This counter measures allocations only on the queried thread during that interval. It misses allocations performed by other worker threads and excludes native allocations such as direct memory or `malloc` via JNI. If a workload uses a thread pool, measure all relevant workers or use process-level JFR/profiling.
 
-Không gọi setThreadAllocatedMemoryEnabled(true) trong mỗi request; cấu hình counter một lần ở môi trường đo và đánh giá overhead. Nếu vendor không hỗ trợ extension này, dùng JFR hoặc profiler tương thích.
+Do not call `setThreadAllocatedMemoryEnabled(true)` on every request; configure the counter once in the measurement environment and evaluate its overhead. If a vendor does not support this extension, use JFR or a compatible profiler.
 
-## 7. Đọc GC activity cùng allocation rate
+## 7. Reading GC Activity Alongside Allocation Rate
 
-Allocation rate giúp hiểu áp lực tạo object; GC log cho biết collector phản ứng ra sao. Bật unified GC và safepoint logging khi cần baseline:
+Allocation rate explains object creation pressure; GC logs show how the collector responds. Enable unified GC and safepoint logging when establishing a baseline:
 
 ```text
 -Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags
 ```
 
-Có thể chạy ứng dụng với cấu hình đó:
+You can launch the application with that configuration:
 
 ```powershell
 java -Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags -jar app.jar
 ```
 
-Đọc các nhóm thông tin:
+Inspect these groups of information:
 
-- Thời điểm và loại GC event.
-- Pause duration và các phase chi tiết.
-- Heap occupancy trước/sau collection.
-- Allocation/young generation pressure nếu collector log có thông tin tương ứng.
-- Safepoint time-to-reach và VM operation.
-- Full GC, evacuation failure hoặc dấu hiệu allocation không đáp ứng được.
+- Timing and type of GC events.
+- Pause duration and detailed phases.
+- Heap occupancy before/after collection.
+- Allocation/young generation pressure if the collector emits corresponding log details.
+- Safepoint time-to-reach and VM operations.
+- Full GCs, evacuation failures, or signs of unmet allocation demand.
 
-JMX GarbageCollectorMXBean có getCollectionCount() và getCollectionTime(). Đây là counter tổng hợp theo collector; getCollectionTime() dùng millisecond và có thể trả -1 nếu không hỗ trợ. Hai giá trị này hữu ích để theo dõi xu hướng, nhưng không thay thế histogram pause p95/p99 vì chúng không giữ phân phối thời gian từng collection.
+JMX `GarbageCollectorMXBean` provides `getCollectionCount()` and `getCollectionTime()`. These are per-collector cumulative counters; `getCollectionTime()` uses milliseconds and may return `-1` if unsupported. Both are helpful for tracking trends, though they do not replace p95/p99 pause histograms because they do not preserve individual collection distributions.
 
-Kết hợp JFR GC events và unified logs để phân biệt:
+Combine JFR GC events and unified logs to distinguish:
 
-- Allocation rate tăng và young GC thường xuyên hơn.
-- Live set sau GC tăng qua từng chu kỳ.
-- Pause tăng do evacuation/remark/reference processing.
-- Safepoint chờ thread lâu dù GC phase không dài.
+- Rising allocation rates and more frequent young GCs.
+- Post-GC live set climbing across cycles.
+- Pauses lengthening due to evacuation/remark/reference processing.
+- Safepoints waiting long for threads even though GC phases are short.
 
-Không suy ra allocation rate chính xác chỉ từ số lần GC hoặc tổng collection time.
+Do not infer exact allocation rates solely from GC counts or total collection time.
 
-## 8. RSS đo gì?
+## 8. What Does RSS Measure?
 
-RSS (Resident Set Size) là lượng trang bộ nhớ của tiến trình hiện đang resident trong RAM theo cách hệ điều hành báo cáo. Nó không đồng nghĩa heap used và cũng không phải tổng virtual address space.
+RSS (Resident Set Size) is the volume of a process's memory pages currently resident in RAM as reported by the operating system. It is not synonymous with heap used, nor is it total virtual address space.
 
-RSS có thể gồm các trang resident của:
+RSS can include resident pages from:
 
 - Java heap.
-- Metaspace và Compressed Class Space.
+- Metaspace and Compressed Class Space.
 - JIT Code Cache.
 - Thread stacks.
-- Direct ByteBuffer và native allocations.
-- JNI/native library, memory mapping và một số trang shared.
+- Direct ByteBuffers and native allocations.
+- JNI/native libraries, memory mappings, and certain shared pages.
 
-Trang shared có thể được tính vào RSS của nhiều process; nếu cần phân bổ phần shared công bằng hơn trên Linux, xem thêm PSS. Trong container, cần theo dõi cả process RSS lẫn memory usage của cgroup vì giới hạn container áp dụng ở cấp cgroup, có thể gồm nhiều process và page cache.
+Shared pages can be counted in the RSS of multiple processes; if you need a fairer attribution of shared pages on Linux, inspect PSS as well. In containers, monitor both process RSS and cgroup memory usage because container limits apply at the cgroup level, which may include multiple processes and page cache.
 
-Ví dụ lấy một số đo theo nền tảng:
+Examples for gathering readings by platform:
 
 ```powershell
-# Windows PowerShell: working set của process
+# Windows PowerShell: process working set
 Get-Process -Id <pid> | Select-Object Id, WorkingSet64, PrivateMemorySize64
 ```
 
 ```bash
-# Linux: RSS trong /proc
+# Linux: RSS in /proc
 grep -E 'VmRSS|VmSize' /proc/<pid>/status
 
-# Linux cgroup v2: bộ nhớ hiện tại của cgroup (đường dẫn tùy container)
+# Linux cgroup v2: current cgroup memory (path varies by container)
 cat /sys/fs/cgroup/memory.current
 ```
 
-WorkingSet64 trên Windows và VmRSS trên Linux là số đo gần tương ứng ở cấp process nhưng không có cùng ngữ nghĩa hoàn toàn. Ghi rõ nguồn metric và đơn vị khi so sánh. Trên macOS hoặc môi trường container khác, dùng công cụ process/cgroup tương ứng.
+`WorkingSet64` on Windows and `VmRSS` on Linux are roughly corresponding process-level measures, though they do not share identical semantics. Document metric sources and units when comparing. On macOS or other container runtimes, use the corresponding process/cgroup tools.
 
-## 9. Vì sao RSS có thể tăng dù heap used ổn định?
+## 9. Why Can RSS Grow While Heap Used Stays Steady?
 
-Nếu heap used sau GC ổn định nhưng RSS vẫn tăng, có thể có nguyên nhân ngoài heap:
+If post-GC heap used is stable while RSS keeps growing, there may be off-heap causes:
 
-- Metaspace tăng do nạp class, class loader retention hoặc proxy generation.
-- Direct buffer/native allocation tăng.
-- Số thread tăng làm thread stack chiếm thêm bộ nhớ.
-- Code Cache tăng khi JIT biên dịch thêm method.
-- Native library hoặc JNI giữ allocation.
-- Memory mapping, shared memory hoặc page residency thay đổi.
-- Container có page cache hoặc process khác cùng cgroup tiêu thụ bộ nhớ.
+- Metaspace growing from class loading, class loader retention, or proxy generation.
+- Direct buffers/native allocations growing.
+- Thread count rising, causing thread stacks to consume more memory.
+- Code Cache growing as JIT compiles more methods.
+- Native libraries or JNI retaining allocations.
+- Memory mappings, shared memory, or page residency changing.
+- Containers holding page cache or other processes in the same cgroup consuming memory.
 
-Khi RSS tăng, đối chiếu JMX heap/non-heap, Metaspace, direct buffer pool, thread count, NMT và cgroup metrics. Không tăng -Xmx để xử lý RSS cao nếu chưa chứng minh heap là thành phần gây áp lực.
+When RSS rises, cross-check JMX heap/non-heap, Metaspace, direct buffer pools, thread count, NMT, and cgroup metrics. Do not raise `-Xmx` to address high RSS unless you have proven the heap is the source of pressure.
 
-Native Memory Tracking (NMT) của HotSpot có thể giúp phân loại reserved/committed native memory. NMT phải được bật khi JVM khởi động và có overhead; nó không phải phép đo RSS, nên vẫn cần số liệu hệ điều hành:
+HotSpot's Native Memory Tracking (NMT) helps categorize reserved/committed native memory. NMT must be enabled at JVM startup and carries overhead; it is not an RSS measurement, so OS metrics are still required:
 
 ```text
 -XX:NativeMemoryTracking=summary
@@ -277,129 +277,129 @@ Native Memory Tracking (NMT) của HotSpot có thể giúp phân loại reserved
 jcmd <pid> VM.native_memory summary scale=MB
 ```
 
-So sánh baseline và diff của NMT trong cùng một workload. Đối chiếu category như Java Heap, Class, Thread, Code, GC và Internal; tránh cộng category cha với category con gây đếm trùng.
+Compare NMT baseline and diff within the same workload. Review categories like Java Heap, Class, Thread, Code, GC, and Internal; avoid adding parent and child categories together, which double-counts memory.
 
-## 10. Đặt p95/p99, allocation, GC và RSS trên cùng timeline
+## 10. Placing p95/p99, Allocation, GC, and RSS on the Same Timeline
 
-Một bảng baseline hữu ích có cùng timestamp/window:
+A useful baseline table shares the same timestamp/window:
 
-| Metric | Ví dụ giá trị | Nguồn |
+| Metric | Example Value | Source |
 | --- | ---: | --- |
-| Throughput | 2.500 request/s | Load generator / service metrics |
+| Throughput | 2,500 requests/s | Load generator / service metrics |
 | p95 latency | 85 ms | Request histogram |
 | p99 latency | 240 ms | Request histogram |
-| Allocation rate | 180 MiB/s | JFR estimate hoặc allocation counter |
-| Heap used after GC | 1,8 GiB | GC log/JMX |
+| Allocation rate | 180 MiB/s | JFR estimate or allocation counter |
+| Heap used after GC | 1.8 GiB | GC logs/JMX |
 | GC pause p95 | 18 ms | GC event histogram |
-| GC pause max | 74 ms | GC log/JFR |
-| RSS | 3,1 GiB | OS process metrics |
-| Cgroup memory | 3,6 GiB | Container metrics |
-| Error/timeout rate | 0,05% | Service metrics |
+| GC pause max | 74 ms | GC logs/JFR |
+| RSS | 3.1 GiB | OS process metrics |
+| Cgroup memory | 3.6 GiB | Container metrics |
+| Error/timeout rate | 0.05% | Service metrics |
 
-Các con số trên chỉ minh họa cách trình bày, không phải ngưỡng chuẩn cho ứng dụng Java. Hãy giữ cùng cửa sổ đo, timezone/uptime reference và sampling interval. Với p99, số request trong cửa sổ phải đủ lớn để percentile ổn định.
+These numbers only illustrate presentation format, not standard thresholds for Java applications. Keep the same measurement window, timezone/uptime reference, and sampling interval. For p99, request counts in the window must be large enough for the percentile to be stable.
 
-Một dashboard nên hiển thị:
+A dashboard should display:
 
-- p50/p95/p99 request latency và throughput.
-- Request rate, queue depth, concurrency, timeout và error rate.
-- Allocation rate và live heap sau GC.
-- GC count, pause duration theo percentile/max và loại collector.
+- p50/p95/p99 request latency and throughput.
+- Request rate, queue depth, concurrency, timeouts, and error rate.
+- Allocation rate and post-GC live heap.
+- GC count, pause duration by percentile/max, and collector type.
 - Safepoint time-to-reach.
-- RSS, heap committed/used, Metaspace, direct buffer và cgroup usage.
-- CPU utilization, throttling và GC worker utilization.
+- RSS, heap committed/used, Metaspace, direct buffers, and cgroup usage.
+- CPU utilization, throttling, and GC worker utilization.
 
-Nếu chỉ có một snapshot RSS và một dòng GC log, bạn chưa có đủ dữ liệu để thay đổi cấu hình.
+A single RSS snapshot and a single GC log line do not give you enough data to change configuration.
 
-## 11. Đọc các mẫu số liệu thường gặp
+## 11. Reading Common Metric Patterns
 
-| Quan sát đồng thời | Diễn giải có thể | Bước tiếp theo |
+| Simultaneous Observation | Possible Interpretation | Next Step |
 | --- | --- | --- |
-| Allocation rate tăng, young GC tăng, p99 tăng | Allocation pressure có thể làm tăng GC work hoặc CPU contention. | Dùng JFR tìm allocation hot path; xem GC phase và CPU. |
-| Allocation cao nhưng post-GC live set ổn định, p99 tốt | Object sống ngắn và collector xử lý được workload. | Chưa có lý do đổi collector; tối ưu allocation chỉ khi CPU/throughput cần. |
-| Post-GC live set tăng qua nhiều chu kỳ | Object retention/cache tăng hoặc workload giữ nhiều dữ liệu hơn. | Kiểm tra heap histogram, heap dump và dominator tree. |
-| RSS tăng, heap used ổn định | Native memory, thread stack, metaspace, code cache hoặc mapping có thể tăng. | Dùng NMT, JMX non-heap và OS metrics để phân loại. |
-| p99 tăng nhưng GC pause không đổi | Bottleneck có thể nằm ở queue, lock, CPU throttling, I/O hoặc downstream. | Correlate request trace, thread/CPU/queue metrics. |
-| Safepoint time-to-reach dài, GC phase ngắn | Thread mất thời gian đạt trạng thái an toàn. | Điều tra thread state, long-running native/Java activity và số thread. |
-| GC pause dài, allocation ổn định, live set cao | Nhiều object sống hoặc collector phase/heap geometry gây chi phí. | Xem evacuation/remark/Full GC và live-set profile. |
+| Allocation rate rises, young GC rises, p99 rises | Allocation pressure may be increasing GC work or CPU contention. | Use JFR to find allocation hot paths; check GC phases and CPU. |
+| High allocation, steady post-GC live set, good p99 | Objects are short-lived and the collector handles the workload. | No reason yet to switch collectors; optimize allocations only if CPU/throughput requires it. |
+| Post-GC live set climbs across cycles | Object retention/cache growth or workload holding more data. | Check heap histograms, heap dumps, and dominator trees. |
+| RSS rises while heap used stays steady | Native memory, thread stacks, metaspace, code cache, or mappings may be growing. | Use NMT, JMX non-heap, and OS metrics to categorize. |
+| p99 rises while GC pauses stay flat | Bottleneck may lie in queues, locks, CPU throttling, I/O, or downstream. | Correlate request traces and thread/CPU/queue metrics. |
+| Long safepoint time-to-reach, short GC phases | Threads taking long to reach a safe state. | Investigate thread states, long-running native/Java activity, and thread counts. |
+| Long GC pauses, steady allocation, high live set | Many live objects or collector phase/heap geometry costs. | Inspect evacuation/remark/Full GCs and live-set profiles. |
 
-Đây là giả thuyết để điều tra, không phải kết luận tự động. Luôn xác nhận bằng trace/log/profiler và lặp lại trên workload tương đương.
+These are hypotheses to investigate, not automatic conclusions. Always confirm with traces/logs/profilers and repeat on equivalent workloads.
 
-## 12. Tránh các sai lầm khi đo
+## 12. Avoiding Measurement Pitfalls
 
-- **Chỉ xem average:** average có thể che p99 và outlier.
-- **Chỉ đo handler:** bỏ qua queue và network làm latency thấp giả tạo.
-- **Dùng closed-loop cho mọi tình huống:** khi hệ thống chậm, client tự giảm tốc và không thể hiện tải đến liên tục.
-- **Bỏ qua coordinated omission:** load generator không phát request đúng lịch trong lúc pause.
-- **Đếm allocation sample như byte chính xác:** JFR sampling là ước lượng; hiểu weight và event configuration.
-- **Đồng nhất allocation với live set:** object cấp phát có thể chết nhanh.
-- **Đồng nhất RSS với heap:** RSS bao gồm nhiều vùng native và shared pages.
-- **So sánh cửa sổ không cùng tải:** request rate hoặc payload khác nhau làm kết quả không thể so sánh.
-- **Thay nhiều flags cùng lúc:** không biết thay đổi nào tạo khác biệt.
-- **Chỉ nhìn GC log:** latency có thể do CPU throttling, lock, queue hoặc downstream.
+- **Looking only at averages:** averages can hide p99 and outliers.
+- **Measuring only the handler:** omitting queues and networks makes latency look artificially low.
+- **Using closed-loop everywhere:** when the system slows, clients slow down and fail to reflect sustained incoming load.
+- **Ignoring coordinated omission:** the load generator fails to issue requests on schedule during pauses.
+- **Treating sampled allocations as exact bytes:** JFR sampling is an estimate; understand weights and event configuration.
+- **Equating allocation with live set:** allocated objects can die rapidly.
+- **Equating RSS with heap:** RSS includes many native areas and shared pages.
+- **Comparing windows with unequal load:** differing request rates or payloads make results incomparable.
+- **Changing multiple flags at once:** you cannot tell which change made the difference.
+- **Looking only at GC logs:** latency can stem from CPU throttling, locks, queues, or downstream services.
 
-## 13. Khi nào mới nên đổi cấu hình GC?
+## 13. When Should You Actually Change GC Configuration?
 
-Chỉ cân nhắc thay collector hoặc GC-related flags khi có bằng chứng lặp lại:
+Consider changing the collector or GC-related flags only with repeatable evidence:
 
-1. p95/p99 vi phạm SLO trong workload đại diện.
-2. GC pause hoặc GC CPU có tương quan rõ với latency spike/throughput loss.
-3. Log/JFR xác định phase hoặc áp lực cụ thể, không chỉ có một dòng "GC occurred".
-4. Đã loại trừ queueing, CPU throttling, lock contention, I/O và downstream latency.
-5. Đã hiểu allocation rate, post-GC live set và memory headroom.
-6. Có hypothesis rõ ràng về thay đổi sẽ cải thiện metric nào và ảnh hưởng metric nào.
+1. p95/p99 violates SLOs under a representative workload.
+2. GC pauses or GC CPU correlate clearly with latency spikes or throughput loss.
+3. Logs/JFR pinpoint a specific phase or pressure, not just a line saying "GC occurred."
+4. Queueing, CPU throttling, lock contention, I/O, and downstream latency have been ruled out.
+5. Allocation rate, post-GC live set, and memory headroom are understood.
+6. There is a clear hypothesis stating which metric the change will improve and which metrics it may affect.
 
-Trước khi đổi collector:
+Before switching collectors:
 
-- Xem allocation hot path và giảm allocation không cần thiết nếu đó là bottleneck.
-- Kiểm tra object retention và cache growth nếu live set tăng.
-- Kiểm tra heap headroom và container memory limit.
-- Xem GC worker có bị CPU quota/throttling hay cạnh tranh CPU không.
-- So sánh collector phù hợp với JDK mục tiêu bằng cùng load test và SLO.
+- Inspect allocation hot paths and cut unnecessary allocations if that is the bottleneck.
+- Check object retention and cache growth if the live set is climbing.
+- Check heap headroom and container memory limits.
+- Check whether GC workers suffer CPU quota/throttling or CPU contention.
+- Compare suitable collectors on the target JDK using identical load tests and SLOs.
 
-Thay từng yếu tố một, chạy nhiều lần, giữ lại cấu hình baseline để rollback. Đánh giá đồng thời p95/p99, throughput, allocation, GC CPU, pause, RSS/cgroup và error rate. Một collector có pause ngắn hơn nhưng CPU cao hơn hoặc RSS lớn hơn có thể không phù hợp với giới hạn production.
+Change one factor at a time, run multiple iterations, and keep the baseline configuration for rollback. Evaluate p95/p99, throughput, allocations, GC CPU, pauses, RSS/cgroup, and error rates simultaneously. A collector with shorter pauses yet higher CPU or larger RSS may not fit production limits.
 
-## 14. Dùng logging hiện đại, tránh flag GC logging cũ
+## 14. Use Modern Logging, Avoid Legacy GC Logging Flags
 
-JDK hiện đại sử dụng Unified Logging. Dùng:
+Modern JDKs use Unified Logging. Use:
 
 ```text
 -Xlog:gc*,safepoint=info:file=gc.log:time,uptime,level,tags
 ```
 
-Các tùy chọn cũ như -XX:+PrintGCDetails và -XX:+PrintGCDateStamps thuộc cách cấu hình GC logging trước Unified Logging. Không đưa chúng vào cấu hình mới; dùng -Xlog để có tag, level và output rotation được quản lý nhất quán.
+Legacy options such as `-XX:+PrintGCDetails` and `-XX:+PrintGCDateStamps` belong to pre-Unified-Logging configuration. Do not put them in new configurations; use `-Xlog` for consistently managed tags, levels, and output rotation.
 
-JFR, JMX, unified GC/safepoint logs và process/container metrics đều có thể dùng trên JDK hiện đại. Hãy xác nhận event và option được hỗ trợ bởi đúng JDK vendor/build đang triển khai.
+JFR, JMX, unified GC/safepoint logs, and process/container metrics are all usable on modern JDKs. Confirm which events and options are supported by the exact JDK vendor/build being deployed.
 
-## 15. Checklist trước khi thay GC
+## 15. Pre-Change Checklist for GC
 
-- [ ] Đã định nghĩa p95/p99 và điểm bắt đầu/kết thúc latency.
-- [ ] Load test đại diện về payload, throughput, concurrency và request pattern.
-- [ ] Warm-up được tách khỏi steady-state; có nhiều lần chạy.
-- [ ] Đã ghi p50/p95/p99, throughput, queue depth, timeout và error rate.
-- [ ] Allocation rate được đo và ghi rõ là exact counter hay JFR estimate.
-- [ ] Đã phân biệt allocation rate với post-GC live set.
-- [ ] GC logs/JFR có cùng timestamp window với request metrics.
-- [ ] Đã phân biệt GC pause với safepoint time-to-reach.
-- [ ] RSS/process và cgroup memory được theo dõi riêng với heap.
-- [ ] Đã kiểm tra Metaspace, direct buffers, thread count, Code Cache và native memory khi RSS tăng.
-- [ ] Đã loại trừ CPU throttling, queueing, lock và downstream latency.
-- [ ] Có hypothesis, một thay đổi mỗi lần, tiêu chí thành công và kế hoạch rollback.
+- [ ] Defined p95/p99 and latency start/end boundaries.
+- [ ] Load test is representative in payload, throughput, concurrency, and request pattern.
+- [ ] Warm-up is separated from steady-state; multiple runs performed.
+- [ ] Recorded p50/p95/p99, throughput, queue depth, timeouts, and error rate.
+- [ ] Allocation rate measured and documented as exact counter or JFR estimate.
+- [ ] Distinguished allocation rate from post-GC live set.
+- [ ] GC logs/JFR share the same timestamp window as request metrics.
+- [ ] Distinguished GC pauses from safepoint time-to-reach.
+- [ ] RSS/process and cgroup memory tracked separately from heap.
+- [ ] Checked Metaspace, direct buffers, thread count, Code Cache, and native memory when RSS rises.
+- [ ] Ruled out CPU throttling, queueing, locks, and downstream latency.
+- [ ] Have a hypothesis, one change at a time, success criteria, and a rollback plan.
 
-## 16. Những điểm cần nhớ
+## 16. Key Takeaways
 
-- p95/p99 phải lấy từ histogram request có định nghĩa latency nhất quán.
-- Allocation rate đo tốc độ tạo object; live set đo lượng object còn sống.
-- JFR allocation sample hỗ trợ tìm nguồn cấp phát và ước lượng, không phải phép đếm tuyệt đối mọi byte.
-- Thread allocated-byte counter của HotSpot là extension theo thread, không bao gồm mọi worker/native allocation.
-- RSS là metric process-level của hệ điều hành; nó không đồng nghĩa heap used hay heap committed.
-- Đọc GC pause, safepoint, allocation và request latency trên cùng timeline.
-- p99 cao không tự động do GC; RSS cao không tự động do heap; allocation cao không tự động là leak.
-- Chỉ đổi collector/flags sau khi đã cô lập bottleneck và có baseline lặp lại.
-- Dùng Unified Logging -Xlog và JFR thay cho GC logging flags cũ.
+- p95/p99 must come from request histograms with a consistent latency definition.
+- Allocation rate measures object creation speed; live set measures surviving objects.
+- JFR allocation samples help find allocation sources and estimate volume, not count every exact byte.
+- HotSpot's thread allocated-byte counter is a per-thread extension and excludes other workers and native allocations.
+- RSS is an OS process-level metric; it is not synonymous with heap used or heap committed.
+- Read GC pauses, safepoints, allocations, and request latency on the same timeline.
+- High p99 is not automatically GC; high RSS is not automatically heap; high allocation is not automatically a leak.
+- Change collectors/flags only after isolating the bottleneck and establishing a repeatable baseline.
+- Use Unified Logging `-Xlog` and JFR instead of legacy GC logging flags.
 
-Trước khi đổi GC, hãy chứng minh mối liên hệ giữa request tail latency, allocation pressure, GC phase và memory footprint bằng dữ liệu cùng cửa sổ đo. Nếu p99 xấu nhưng GC pause không tăng, hãy tìm bottleneck ngoài GC. Nếu RSS tăng nhưng heap ổn định, hãy phân loại native memory. Một baseline đủ tốt sẽ giúp thay đổi nhỏ, có mục tiêu và có thể kiểm chứng.
+Before changing GC, prove the link between request tail latency, allocation pressure, GC phases, and memory footprint using data from the same measurement window. If p99 is bad while GC pauses do not rise, look for bottlenecks outside GC. If RSS rises while the heap is steady, categorize native memory. A solid baseline enables targeted, verifiable changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Garbage Collection Tuning Guide – Java SE 16](https://docs.oracle.com/en/java/javase/16/gctuning/)
 - [Garbage Collection Tuning Guide – Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/)

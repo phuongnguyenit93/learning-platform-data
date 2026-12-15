@@ -1,74 +1,74 @@
-# Kiểm chứng IllegalArgumentException, NullPointerException và lỗi nhập xuất lúc tạo máy chủ
+# Verifying `IllegalArgumentException`, `NullPointerException`, and I/O Errors When Creating a Server
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** JAVA_VERSION_JAVA18 — SimpleFileServer được bổ sung từ Java 18; các factory, quy tắc kiểm tra tham số và cơ chế bind của HttpServer vẫn áp dụng trên JDK hiện đại.  
-> **Mục tiêu:** Phân biệt lỗi tham số không hợp lệ, tham số null và lỗi I/O khi tạo/bind HttpServer hoặc SimpleFileServer; biết API nào ném checked exception, API nào bọc lỗi I/O thành UncheckedIOException.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** JAVA_VERSION_JAVA18 — SimpleFileServer was added in Java 18; the factories, parameter validation rules, and HttpServer bind mechanisms still apply on modern JDKs.  
+> **Goal:** Distinguish invalid argument errors, null argument errors, and I/O errors when creating/binding `HttpServer` or `SimpleFileServer`; know which APIs throw checked exceptions and which wrap I/O errors in `UncheckedIOException`.
 
-## 1. Tạo server gồm nhiều bước có thể thất bại
+## 1. Creating a server involves multiple steps that can fail
 
-Một file server đơn giản thường cần:
+A simple file server typically requires:
 
-1. Chọn địa chỉ IP và cổng.
-2. Chọn thư mục gốc được phép phục vụ.
-3. Tạo HttpServer và bind socket.
-4. Tạo file handler, context và filter nếu cần.
-5. Cấu hình executor rồi gọi start().
+1. Selecting an IP address and port.
+2. Selecting an allowed root directory to serve.
+3. Creating `HttpServer` and binding the socket.
+4. Creating file handlers, contexts, and filters if needed.
+5. Configuring an executor and calling `start()`.
 
-Javadoc định vị SimpleFileServer là công cụ đơn giản phục vụ testing, development và debugging. Bài này tập trung vào factory và hợp đồng exception khi dựng server cục bộ.
+The Javadoc positions `SimpleFileServer` as a simple tool for testing, development, and debugging. This lesson focuses on the factories and exception contracts when setting up a local server.
 
-Mỗi API kiểm tra những điều kiện khác nhau. Vì vậy, khi thấy server không tạo được, cần xác định lỗi phát sinh ở bước nào:
+Each API checks different conditions. Therefore, when server creation fails, identify which step raised the error:
 
-| Giai đoạn | API tiêu biểu | Lỗi cần phân biệt |
+| Stage | Representative API | Errors to distinguish |
 | --- | --- | --- |
-| Kiểm tra root directory | `SimpleFileServer.createFileHandler(root)` | `IllegalArgumentException`, `NullPointerException` |
-| Tạo file server hoàn chỉnh | `SimpleFileServer.createFileServer(addr, root, level)` | `IllegalArgumentException`, `NullPointerException`, `UncheckedIOException` |
-| Tạo/bind HttpServer | `HttpServer.create(addr, backlog)` | `BindException`, `IOException` |
-| Tạo server kèm context ban đầu | `HttpServer.create(addr, backlog, path, handler, filters)` | `IllegalArgumentException`, `NullPointerException`, `BindException`, `IOException` |
-| Tạo context sau khi tạo server | `server.createContext(path, handler)` | `IllegalArgumentException`, `NullPointerException` |
+| Validate root directory | `SimpleFileServer.createFileHandler(root)` | `IllegalArgumentException`, `NullPointerException` |
+| Create complete file server | `SimpleFileServer.createFileServer(addr, root, level)` | `IllegalArgumentException`, `NullPointerException`, `UncheckedIOException` |
+| Create/bind HttpServer | `HttpServer.create(addr, backlog)` | `BindException`, `IOException` |
+| Create server with initial context | `HttpServer.create(addr, backlog, path, handler, filters)` | `IllegalArgumentException`, `NullPointerException`, `BindException`, `IOException` |
+| Create context after creating server | `server.createContext(path, handler)` | `IllegalArgumentException`, `NullPointerException` |
 
-Điểm cần nhớ: các lỗi này không có cùng một kiểu. `IllegalArgumentException` và `NullPointerException` là unchecked exceptions; `IOException` là checked exception; `UncheckedIOException` là runtime exception bọc một `IOException`.
+Key point to remember: these errors do not have the same exception type. `IllegalArgumentException` and `NullPointerException` are unchecked exceptions; `IOException` is a checked exception; `UncheckedIOException` is a runtime exception wrapping an `IOException`.
 
-## 2. IllegalArgumentException: đối số có giá trị hoặc trạng thái không hợp lệ
+## 2. IllegalArgumentException: argument has an invalid value or state
 
-`IllegalArgumentException` thường có nghĩa đối số không null nhưng vi phạm hợp đồng của API.
+`IllegalArgumentException` typically means an argument is non-null but violates the API's contract.
 
-### 2.1. Root directory không hợp lệ
+### 2.1. Invalid root directory
 
-`SimpleFileServer.createFileHandler(rootDirectory)` yêu cầu root:
+`SimpleFileServer.createFileHandler(rootDirectory)` requires root to:
 
-- Tồn tại.
-- Là đường dẫn tuyệt đối.
-- Trỏ đến một thư mục.
-- Có thể đọc được.
+- Exist.
+- Be an absolute path.
+- Point to a directory.
+- Be readable.
 
-Nếu vi phạm một trong các điều kiện trên, factory ném `IllegalArgumentException`.
+If any of these conditions is violated, the factory throws `IllegalArgumentException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 Path relative = Path.of("public");
 SimpleFileServer.createFileHandler(relative); // IllegalArgumentException
 ~~~
 
-Đường dẫn tương đối không hợp lệ ngay cả khi thư mục `public` tồn tại trong working directory. Hãy chuyển sang đường dẫn tuyệt đối:
+A relative path is invalid even if the `public` directory exists in the working directory. Convert it to an absolute path:
 
 ~~~java
 Path root = Path.of("public").toAbsolutePath().normalize();
 HttpHandler handler = SimpleFileServer.createFileHandler(root);
 ~~~
 
-Một file thường cũng không thể dùng làm root directory:
+A regular file cannot be used as a root directory either:
 
 ~~~java
 Path file = Files.createTempFile("not-a-directory-", ".txt");
 SimpleFileServer.createFileHandler(file); // IllegalArgumentException
 ~~~
 
-Tương tự, đường dẫn không tồn tại cũng bị từ chối. Đừng coi việc tạo được đối tượng `Path` là bằng chứng file hoặc thư mục đã tồn tại; `Path.of(...)` chỉ biểu diễn đường dẫn.
+Similarly, a non-existent path is rejected. Do not treat creating a `Path` object as proof that the file or directory exists; `Path.of(...)` merely represents a path.
 
-### 2.2. Path của HttpContext không hợp lệ
+### 2.2. Invalid HttpContext path
 
-Overload:
+The overload:
 
 ~~~java
 HttpServer.create(
@@ -79,83 +79,83 @@ HttpServer.create(
         Filter... filters)
 ~~~
 
-yêu cầu `path` là URI path tuyệt đối, bắt đầu bằng `/`. Ví dụ `"/"` và `"/assets/"` hợp lệ; `"assets/"` không hợp lệ.
+requires `path` to be an absolute URI path starting with `/`. For example, `"/"` and `"/assets/"` are valid; `"assets/"` is invalid.
 
-Nếu path không hợp lệ, API ném `IllegalArgumentException`. `server.createContext(path, handler)` cũng ném lỗi này nếu path sai hoặc context có cùng path đã tồn tại.
+If `path` is invalid, the API throws `IllegalArgumentException`. `server.createContext(path, handler)` also throws this exception if `path` is invalid or a context with the same path already exists.
 
-### 2.3. OutputLevel.NONE: cần phân biệt hai factory
+### 2.3. OutputLevel.NONE: distinguishing the two factories
 
-Hai API có hợp đồng khác nhau:
+The two APIs have different contracts:
 
-| API | Truyền `OutputLevel.NONE` |
+| API | Passing `OutputLevel.NONE` |
 | --- | --- |
-| `SimpleFileServer.createFileServer(addr, root, OutputLevel.NONE)` | **Hợp lệ**: tạo file server không ghi log. |
-| `SimpleFileServer.createOutputFilter(out, OutputLevel.NONE)` | **Không hợp lệ**: ném `IllegalArgumentException`. |
+| `SimpleFileServer.createFileServer(addr, root, OutputLevel.NONE)` | **Valid**: creates a file server with logging disabled. |
+| `SimpleFileServer.createOutputFilter(out, OutputLevel.NONE)` | **Invalid**: throws `IllegalArgumentException`. |
 
-Nếu không muốn ghi log cho một context, cách được khuyến nghị là không gắn output filter. Đừng dùng `NONE` để tạo filter rồi mong filter im lặng.
+If you do not want logging for a context, the recommended approach is simply not to attach an output filter. Do not pass `NONE` to create a filter expecting it to stay silent.
 
-### 2.4. Backlog không phải nguyên nhân IllegalArgumentException
+### 2.4. Backlog does not cause IllegalArgumentException
 
-Với `HttpServer.create(addr, backlog)` và `server.bind(addr, backlog)`:
+For `HttpServer.create(addr, backlog)` and `server.bind(addr, backlog)`:
 
-- `backlog > 0`: chỉ định giới hạn hàng đợi kết nối TCP đang chờ được accept.
-- `backlog <= 0`: dùng giá trị mặc định của hệ thống.
+- `backlog > 0`: specifies the limit on the queue of pending TCP connections waiting to be accepted.
+- `backlog <= 0`: uses the system default value.
 
-Do đó, `backlog = 0` và cả số âm không tự động gây `IllegalArgumentException` theo hợp đồng API. Backlog là hàng đợi kết nối TCP, không phải số worker thread của Executor.
+Thus, `backlog = 0` and even negative numbers do not automatically cause `IllegalArgumentException` under the API contract. Backlog is the TCP connection queue size, not the Executor's worker thread count.
 
-## 3. NullPointerException: tham số bắt buộc bị null
+## 3. NullPointerException: required parameter is null
 
-`NullPointerException` xuất hiện khi một tham số mà API yêu cầu phải có giá trị lại nhận `null`.
+`NullPointerException` occurs when a parameter required by the API to have a value receives `null`.
 
-### 3.1. SimpleFileServer factory
+### 3.1. SimpleFileServer factories
 
-Theo hợp đồng:
+By contract:
 
-| API | Tham số null gây lỗi |
+| API | Null parameter causing error |
 | --- | --- |
 | `SimpleFileServer.createFileHandler(rootDirectory)` | `rootDirectory` |
-| `SimpleFileServer.createFileServer(addr, rootDirectory, outputLevel)` | Bất kỳ tham số nào: `addr`, `rootDirectory`, `outputLevel` |
-| `SimpleFileServer.createOutputFilter(out, outputLevel)` | Bất kỳ tham số nào: `out`, `outputLevel` |
+| `SimpleFileServer.createFileServer(addr, rootDirectory, outputLevel)` | Any parameter: `addr`, `rootDirectory`, `outputLevel` |
+| `SimpleFileServer.createOutputFilter(out, outputLevel)` | Any parameter: `out`, `outputLevel` |
 
-Ví dụ:
+Example:
 
 ~~~java
 SimpleFileServer.createFileHandler(null); // NullPointerException
 ~~~
 
-### 3.2. HttpServer overload có context ban đầu
+### 3.2. HttpServer overload with initial context
 
-`HttpServer.create(addr, backlog)` có một quy tắc riêng: nếu `addr == null`, API tạo server chưa bind; ứng dụng phải gọi `bind(...)` sau đó. Vì vậy, không nên kết luận mọi tham số `addr == null` trong HttpServer đều gây `NullPointerException`.
+`HttpServer.create(addr, backlog)` has a special rule: if `addr == null`, the API creates an unbound server; the application must call `bind(...)` later. Therefore, do not conclude that every `addr == null` parameter in HttpServer causes `NullPointerException`.
 
-Ngược lại, overload tạo server cùng context ban đầu yêu cầu:
+Conversely, the overload creating a server with an initial context requires:
 
-- `path` khác null.
-- `handler` khác null.
-- Mảng `filters` khác null.
-- Mọi phần tử trong `filters` khác null.
+- `path` is non-null.
+- `handler` is non-null.
+- The `filters` array is non-null.
+- Every element in `filters` is non-null.
 
-Nếu một điều kiện bị vi phạm, API ném `NullPointerException`.
+If any condition is violated, the API throws `NullPointerException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpServer.create(
-        null,  // Cho phép server chưa bind
+        null,  // Allowed: creates an unbound server
         0,
-        null,  // path là null: NullPointerException
+        null,  // path is null: NullPointerException
         exchange -> {},
         new Filter[0]);
 ~~~
 
-Ví dụ trên minh họa rằng `addr == null` không phải nguyên nhân; `path == null` mới là tham số sai theo overload đang gọi.
+The example above illustrates that `addr == null` is not the cause; `path == null` is the invalid parameter in the called overload.
 
-### 3.3. bind(null, backlog) khác create(null, backlog)
+### 3.3. `bind(null, backlog)` differs from `create(null, backlog)`
 
-Hai lời gọi sau có ý nghĩa khác nhau:
+These two calls have different meanings:
 
 ~~~java
-HttpServer unbound = HttpServer.create(null, 0); // Tạo server chưa bind
-unbound.bind(address, 0);                       // Bind sau
+HttpServer unbound = HttpServer.create(null, 0); // Creates unbound server
+unbound.bind(address, 0);                       // Bind later
 ~~~
 
 ~~~java
@@ -163,37 +163,37 @@ HttpServer unbound = HttpServer.create();
 unbound.bind(null, 0); // NullPointerException
 ~~~
 
-`bind(...)` cần một địa chỉ cụ thể để bind nên `addr == null` không hợp lệ.
+`bind(...)` needs a concrete address to bind, so `addr == null` is invalid.
 
-## 4. IOException và BindException khi bind socket
+## 4. IOException and BindException when binding sockets
 
-`HttpServer.create(addr, backlog)` tạo và bind server vào địa chỉ được chỉ định. API khai báo `throws IOException`; một trường hợp cụ thể là `BindException` khi không thể bind vào địa chỉ/cổng yêu cầu hoặc server đã được bind.
+`HttpServer.create(addr, backlog)` creates and binds the server to the specified address. The API declares `throws IOException`; a specific subclass is `BindException` when the requested address/port cannot be bound or the server is already bound.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Một tiến trình khác đang dùng cổng đó.
-- Địa chỉ IP không thuộc giao diện mạng hiện có.
-- Hệ điều hành từ chối bind vì quyền hoặc chính sách mạng.
-- Có lỗi I/O ở tầng socket/provider.
+- Another process is already using that port.
+- The IP address does not belong to an active network interface.
+- The OS denies binding due to permissions or network policy.
+- An I/O error occurs at the socket/provider layer.
 
-`BindException` kế thừa `IOException`, vì vậy có thể bắt riêng bind failure trước rồi bắt `IOException` tổng quát:
+`BindException` extends `IOException`, so you can catch bind failures specifically first and then catch general `IOException`:
 
 ~~~java
 try {
     HttpServer server = HttpServer.create(address, 0);
-    // Cấu hình context và start server.
+    // Configure contexts and start server.
 } catch (BindException e) {
-    System.err.println("Không thể bind địa chỉ/cổng: " + e.getMessage());
+    System.err.println("Cannot bind address/port: " + e.getMessage());
 } catch (IOException e) {
-    System.err.println("Lỗi I/O khi tạo server: " + e.getMessage());
+    System.err.println("I/O error creating server: " + e.getMessage());
 }
 ~~~
 
-Không nên bắt `Exception` chung rồi bỏ qua. Thông tin exception giúp phân biệt cổng đang bận với lỗi I/O khác.
+Do not catch generic `Exception` and ignore it. Exception details help distinguish an occupied port from other I/O failures.
 
-### 4.1. Tạo server chưa bind rồi bind sau
+### 4.1. Creating an unbound server and binding later
 
-Nếu muốn tách bước tạo instance khỏi bước chọn địa chỉ:
+If you want to separate instance creation from address selection:
 
 ~~~java
 HttpServer server = HttpServer.create();
@@ -202,69 +202,69 @@ try {
     server.createContext("/", handler);
     server.start();
 } catch (IOException e) {
-    System.err.println("Không thể bind server: " + e.getMessage());
+    System.err.println("Cannot bind server: " + e.getMessage());
     throw e;
 }
 ~~~
 
-`HttpServer.create()` cũng khai báo `IOException`. `bind(...)` khai báo `IOException`, ném `BindException` nếu địa chỉ không thể bind hoặc server đã bind, và ném `NullPointerException` nếu địa chỉ null.
+`HttpServer.create()` also declares `IOException`. `bind(...)` declares `IOException`, throws `BindException` if the address cannot be bound or the server is already bound, and throws `NullPointerException` if the address is null.
 
-## 5. UncheckedIOException khi dùng SimpleFileServer.createFileServer()
+## 5. UncheckedIOException when using SimpleFileServer.createFileServer()
 
-Một khác biệt quan trọng giữa hai factory:
+An important difference between the two factories:
 
 ~~~java
 HttpServer server = HttpServer.create(address, 0);
 ~~~
 
-Phương thức này khai báo checked `IOException`.
+This method declares checked `IOException`.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 HttpServer server = SimpleFileServer.createFileServer(
         address, root, SimpleFileServer.OutputLevel.NONE);
 ~~~
 
-`createFileServer(...)` không khai báo checked `IOException`. Theo Javadoc, nếu có lỗi I/O trong quá trình tạo file server, factory ném `UncheckedIOException`.
+`createFileServer(...)` does not declare checked `IOException`. According to the Javadoc, if an I/O error occurs while creating the file server, the factory throws `UncheckedIOException`.
 
-Factory trả về một `HttpServer` đã bind và có context phục vụ file, nhưng **chưa gọi start()**. Ứng dụng vẫn phải gọi `server.start()` sau khi cấu hình xong.
+The factory returns an `HttpServer` that is already bound and has a file-serving context, but **has not called `start()` yet**. The application must still call `server.start()` after finishing configuration.
 
-`UncheckedIOException` giữ nguyên nguyên nhân I/O trong `getCause()`:
+`UncheckedIOException` preserves the underlying I/O cause in `getCause()`:
 
 ~~~java
 try {
     HttpServer server = SimpleFileServer.createFileServer(
             address, root, SimpleFileServer.OutputLevel.INFO);
 } catch (IllegalArgumentException e) {
-    System.err.println("Root directory không hợp lệ: " + e.getMessage());
+    System.err.println("Invalid root directory: " + e.getMessage());
 } catch (NullPointerException e) {
-    System.err.println("Thiếu tham số bắt buộc: " + e.getMessage());
+    System.err.println("Missing required parameter: " + e.getMessage());
 } catch (UncheckedIOException e) {
     IOException cause = e.getCause();
-    System.err.println("Lỗi I/O khi tạo file server: " + cause.getMessage());
+    System.err.println("I/O error creating file server: " + cause.getMessage());
 }
 ~~~
 
-Không bắt `IOException` trực tiếp quanh lời gọi `createFileServer(...)` vì chữ ký phương thức không ném checked exception đó. Nếu cần xử lý ở tầng checked exception, có thể lấy `e.getCause()` sau khi bắt `UncheckedIOException`.
+Do not catch `IOException` directly around a `createFileServer(...)` call because the method signature does not throw that checked exception. If you need to handle it at the checked-exception level, extract `e.getCause()` after catching `UncheckedIOException`.
 
-## 6. Bảng tổng hợp exception theo API
+## 6. Exception summary table by API
 
-| API | `IllegalArgumentException` | `NullPointerException` | Lỗi I/O |
+| API | `IllegalArgumentException` | `NullPointerException` | I/O error |
 | --- | --- | --- | --- |
-| `SimpleFileServer.createFileHandler(root)` | Root không tồn tại, không tuyệt đối, không phải directory hoặc không đọc được | `root == null` | Không khai báo lỗi I/O checked trong factory |
-| `SimpleFileServer.createFileServer(addr, root, level)` | Root không tồn tại, không tuyệt đối, không phải directory hoặc không đọc được | Bất kỳ tham số nào null | `UncheckedIOException` |
-| `SimpleFileServer.createOutputFilter(out, level)` | `level == NONE` | `out` hoặc `level` null | Lỗi ghi stream có thể xuất hiện khi filter xử lý exchange, không phải lỗi bind server |
-| `HttpServer.create(addr, backlog)` | Không dùng backlog âm làm điều kiện lỗi; `backlog <= 0` dùng mặc định | `addr == null` được phép để tạo server chưa bind | `BindException` hoặc `IOException` khi bind/tạo |
-| `HttpServer.create(addr, backlog, path, handler, filters)` | `path` không hợp lệ | `path`, `handler`, `filters` hoặc phần tử filter null | `BindException` hoặc `IOException` |
-| `server.bind(addr, backlog)` | Không dùng backlog âm làm điều kiện lỗi; `backlog <= 0` dùng mặc định | `addr == null` | `BindException` hoặc `IOException` |
-| `server.createContext(path, handler)` | Path sai hoặc context trùng path | `path` hoặc `handler` null | Không phải API bind socket |
+| `SimpleFileServer.createFileHandler(root)` | Root does not exist, is not absolute, is not a directory, or is not readable | `root == null` | Factory declares no checked I/O error |
+| `SimpleFileServer.createFileServer(addr, root, level)` | Root does not exist, is not absolute, is not a directory, or is not readable | Any parameter is null | `UncheckedIOException` |
+| `SimpleFileServer.createOutputFilter(out, level)` | `level == NONE` | `out` or `level` is null | Stream write errors can occur when the filter processes an exchange, not as a server bind error |
+| `HttpServer.create(addr, backlog)` | Negative backlog is not an error condition; `backlog <= 0` uses default | `addr == null` is allowed to create an unbound server | `BindException` or `IOException` when binding/creating |
+| `HttpServer.create(addr, backlog, path, handler, filters)` | Invalid `path` | `path`, `handler`, `filters`, or a filter element is null | `BindException` or `IOException` |
+| `server.bind(addr, backlog)` | Negative backlog is not an error condition; `backlog <= 0` uses default | `addr == null` | `BindException` or `IOException` |
+| `server.createContext(path, handler)` | Invalid path or duplicate context path | `path` or `handler` is null | Not a socket-binding API |
 
-Bảng trên tập trung vào các hợp đồng chính được dùng khi khởi tạo file server. Các lỗi phát sinh sau khi server chạy — ví dụ file bị xóa, stream log lỗi hoặc client ngắt kết nối — thuộc giai đoạn xử lý exchange và cần được chẩn đoán riêng.
+The table above focuses on the core contracts used when initializing a file server. Errors arising after the server runs — such as deleted files, failing log streams, or client disconnects — belong to the exchange-handling phase and should be diagnosed separately.
 
-## 7. Ví dụ kiểm chứng các lỗi tham số
+## 7. Example verifying parameter validation errors
 
-Đoạn mã sau minh họa các trường hợp có thể tái hiện ổn định mà không cần chiếm cổng:
+The following code demonstrates cases that can be reproduced deterministically without occupying a port:
 
 ~~~java
 import com.sun.net.httpserver.Filter;
@@ -283,7 +283,7 @@ public class ServerArgumentChecks {
             System.out.println("Null root: " + e.getClass().getSimpleName());
         }
 
-        // 2. File thay vì directory -> IllegalArgumentException.
+        // 2. File instead of directory -> IllegalArgumentException.
         Path file = Files.createTempFile("not-a-root-", ".txt");
         try {
             SimpleFileServer.createFileHandler(file);
@@ -302,8 +302,8 @@ public class ServerArgumentChecks {
                     + e.getClass().getSimpleName());
         }
 
-        // 4. OutputLevel.NONE hợp lệ với createFileServer,
-        // nhưng không hợp lệ với createOutputFilter.
+        // 4. OutputLevel.NONE is valid for createFileServer,
+        // but invalid for createOutputFilter.
         try {
             SimpleFileServer.createOutputFilter(
                     System.out, SimpleFileServer.OutputLevel.NONE);
@@ -312,12 +312,12 @@ public class ServerArgumentChecks {
                     + e.getClass().getSimpleName());
         }
 
-        // 5. addr=null được phép khi tạo server chưa bind.
+        // 5. addr=null is allowed when creating an unbound server.
         HttpServer unbound = HttpServer.create(null, 0);
         System.out.println("Unbound server created: "
                 + (unbound.getAddress() == null));
 
-        // 6. Path context tương đối -> IllegalArgumentException.
+        // 6. Relative context path -> IllegalArgumentException.
         try {
             HttpServer.create(
                     null,
@@ -330,7 +330,7 @@ public class ServerArgumentChecks {
                     + e.getClass().getSimpleName());
         }
 
-        // 7. path=null -> NullPointerException; addr=null vẫn hợp lệ.
+        // 7. path=null -> NullPointerException; addr=null remains valid.
         try {
             HttpServer.create(
                     null,
@@ -354,14 +354,14 @@ public class ServerArgumentChecks {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~bash
 javac ServerArgumentChecks.java
 java ServerArgumentChecks
 ~~~
 
-Kết quả có dạng:
+Output looks like:
 
 ~~~text
 Null root: NullPointerException
@@ -374,11 +374,11 @@ Null context path: NullPointerException
 Null bind address: NullPointerException
 ~~~
 
-`createOutputFilter(..., NONE)` chỉ được gọi để kiểm tra hợp đồng factory; filter không được tạo nên không cần gắn vào context. `createFileServer(..., NONE)` là trường hợp hợp lệ để tạo server tắt logging.
+`createOutputFilter(..., NONE)` is called solely to verify the factory contract; no filter is created so nothing needs to be attached to a context. `createFileServer(..., NONE)` is the valid way to create a server with logging turned off.
 
-## 8. Ví dụ kiểm chứng BindException
+## 8. Example verifying BindException
 
-Để tái hiện lỗi cổng đã được sử dụng, có thể mở một `ServerSocket` trên loopback rồi yêu cầu `HttpServer` bind cùng địa chỉ/cổng:
+To reproduce a port-already-in-use failure, open a `ServerSocket` on loopback and then ask `HttpServer` to bind the same address/port:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -400,7 +400,7 @@ public class BindFailureCheck {
             try {
                 HttpServer.create(sameAddress, 0);
                 throw new AssertionError(
-                        "Mong đợi BindException vì cổng đang được sử dụng");
+                        "Expected BindException because port is in use");
             } catch (BindException e) {
                 System.out.println("Bind failed as expected: "
                         + e.getClass().getSimpleName());
@@ -410,24 +410,24 @@ public class BindFailureCheck {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac BindFailureCheck.java
 java BindFailureCheck
 ~~~
 
-Trên hệ thống thông thường, kết quả là:
+On typical systems, the output is:
 
 ~~~text
 Bind failed as expected: BindException
 ~~~
 
-Ví dụ này phụ thuộc vào hành vi bind của hệ điều hành và socket provider. Nếu môi trường cho phép chia sẻ địa chỉ/cổng theo chính sách socket đặc biệt, hãy dùng một cổng đang được tiến trình khác sở hữu hoặc kiểm thử `BindException` trong môi trường cô lập.
+This example depends on OS and socket provider bind behavior. If an environment allows address/port sharing under special socket policies, use a port owned by another process or test `BindException` in an isolated environment.
 
-## 9. Cách chuẩn bị đầu vào trước khi tạo server
+## 9. Preparing inputs before creating the server
 
-Để lỗi dễ hiểu và không bind socket trước khi phát hiện root sai, hãy xác thực root trước:
+To produce clear error messages and avoid binding a socket before catching an invalid root, validate root first:
 
 ~~~java
 import java.nio.file.Files;
@@ -440,13 +440,13 @@ static Path validateRoot(Path root) {
     Path absolute = root.toAbsolutePath().normalize();
     if (!Files.isDirectory(absolute) || !Files.isReadable(absolute)) {
         throw new IllegalArgumentException(
-                "Root phải tồn tại, là directory và đọc được: " + absolute);
+                "Root must exist, be a directory, and be readable: " + absolute);
     }
     return absolute;
 }
 ~~~
 
-Sau đó tạo file handler rồi mới bind:
+Then create the file handler and only afterwards bind:
 
 ~~~java
 Path root = validateRoot(Path.of("public"));
@@ -458,59 +458,59 @@ server.createContext("/", files);
 server.start();
 ~~~
 
-Đây là cách chia lỗi theo giai đoạn: tham số root được kiểm tra trước, lỗi bind được báo ở bước tạo HttpServer. Tuy vậy, kiểm tra trước không loại bỏ hoàn toàn race condition của filesystem; quyền truy cập hoặc trạng thái thư mục vẫn có thể thay đổi sau khi kiểm tra.
+This splits errors by stage: the root argument is checked first, and bind errors are reported during HttpServer creation. Still, preflight validation does not completely eliminate filesystem race conditions; permissions or directory state can still change after the check.
 
-Nếu dùng factory một bước `SimpleFileServer.createFileServer(...)`, factory đã thực hiện kiểm tra root và tạo server. Khi cần xử lý lỗi I/O, bắt `UncheckedIOException` theo đúng chữ ký API.
+If using the one-step factory `SimpleFileServer.createFileServer(...)`, the factory already validates the root and creates the server. When handling I/O failures, catch `UncheckedIOException` per the API signature.
 
-## 10. Các lỗi chẩn đoán thường gặp
+## 10. Common diagnostic pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Troubleshooting direction |
 | --- | --- | --- |
-| `IllegalArgumentException` từ `createFileHandler` | Root không tồn tại, tương đối, không phải directory hoặc không đọc được. | Dùng root tuyệt đối và kiểm tra directory/readability. |
-| `NullPointerException` từ `createFileServer` | `addr`, `rootDirectory` hoặc `outputLevel` null. | Kiểm tra từng tham số trước khi gọi factory. |
-| `UncheckedIOException` từ `createFileServer` | I/O lỗi khi tạo file server. | Xem `getCause()` để lấy IOException gốc. |
-| `BindException` từ `HttpServer.create` | Địa chỉ/cổng không bind được hoặc server đã bind. | Dùng cổng khả dụng, địa chỉ local hợp lệ và chỉ bind một lần. |
-| `IOException` khác từ `HttpServer.create` | Lỗi I/O tầng socket/provider. | Ghi nhận cause, địa chỉ, cổng và môi trường chạy. |
-| `IllegalArgumentException` từ overload có path | Context path không hợp lệ. | Dùng URI path bắt đầu bằng `/`. |
-| `NullPointerException` từ overload có context | `path`, `handler`, `filters` hoặc phần tử filter null. | Tạo đầy đủ tham số và không truyền null vào varargs. |
-| Nghĩ backlog âm là lỗi | Nhầm backlog với một số lượng bắt buộc dương. | Nhớ rằng `backlog <= 0` yêu cầu system default. |
-| Nghĩ `addr == null` luôn là lỗi | Nhầm overload create với bind. | `create(null, backlog)` tạo server chưa bind; `bind(null, backlog)` ném NPE. |
-| Nghĩ `OutputLevel.NONE` luôn lỗi | Nhầm createFileServer với createOutputFilter. | NONE hợp lệ cho createFileServer, nhưng không hợp lệ cho createOutputFilter. |
+| `IllegalArgumentException` from `createFileHandler` | Root missing, relative, not a directory, or unreadable. | Use an absolute root and verify directory/readability. |
+| `NullPointerException` from `createFileServer` | `addr`, `rootDirectory`, or `outputLevel` is null. | Check each argument before calling the factory. |
+| `UncheckedIOException` from `createFileServer` | I/O error creating the file server. | Inspect `getCause()` to obtain the underlying `IOException`. |
+| `BindException` from `HttpServer.create` | Address/port cannot be bound or server already bound. | Use an available port, a valid local address, and bind only once. |
+| Other `IOException` from `HttpServer.create` | Socket/provider-level I/O failure. | Record cause, address, port, and runtime environment. |
+| `IllegalArgumentException` from path overload | Invalid context path. | Use a URI path starting with `/`. |
+| `NullPointerException` from context overload | `path`, `handler`, `filters`, or a filter element is null. | Supply all arguments and do not pass null inside varargs. |
+| Assuming negative backlog is an error | Confusing backlog with a strictly positive count. | Remember `backlog <= 0` requests the system default. |
+| Assuming `addr == null` is always an error | Confusing `create` overload with `bind`. | `create(null, backlog)` creates an unbound server; `bind(null, backlog)` throws NPE. |
+| Assuming `OutputLevel.NONE` always fails | Confusing `createFileServer` with `createOutputFilter`. | `NONE` is valid for `createFileServer`, but invalid for `createOutputFilter`. |
 
-## 11. Nguyên tắc xử lý exception
+## 11. Exception-handling principles
 
-1. **Đọc đúng chữ ký API:** xác định checked exception và unchecked exception trước khi viết catch.
-2. **Bắt lỗi cụ thể trước:** bắt `BindException` trước `IOException`.
-3. **Không chuyển mọi lỗi thành null:** nếu tạo server thất bại, báo lỗi rõ ràng hoặc truyền exception lên caller.
-4. **Giữ nguyên nguyên nhân:** với `UncheckedIOException`, đọc `getCause()` thay vì chỉ ghi message ngoài.
-5. **Xác thực root trước khi bind:** tránh chiếm cổng trong lúc phát hiện thư mục không hợp lệ.
-6. **Phân biệt các overload:** `create(null, backlog)` có thể tạo server chưa bind; `bind(null, backlog)` không hợp lệ.
-7. **Không tự suy ra lỗi từ tên tham số:** backlog âm không phải IAE; `OutputLevel.NONE` có hợp đồng khác nhau giữa hai factory.
-8. **Không coi lỗi tạo server là lỗi HTTP response:** nếu factory chưa tạo được server, chưa có request nào để trả 4xx/5xx.
-9. **Chỉ dùng các hợp đồng còn áp dụng:** tập trung Javadoc hiện đại; không dựa vào nhánh xử lý Security Manager cũ đã không còn là mô hình bảo mật hiện hành.
+1. **Read the exact API signature:** identify checked and unchecked exceptions before writing `catch` blocks.
+2. **Catch more specific errors first:** catch `BindException` before `IOException`.
+3. **Never turn failures into null:** if server creation fails, report the error clearly or propagate the exception to the caller.
+4. **Preserve the underlying cause:** for `UncheckedIOException`, inspect `getCause()` rather than logging only the outer message.
+5. **Validate root before binding:** avoid occupying a port while detecting an invalid directory.
+6. **Distinguish overloads:** `create(null, backlog)` can create an unbound server; `bind(null, backlog)` is invalid.
+7. **Do not infer errors from parameter names:** negative backlog is not an IAE; `OutputLevel.NONE` has different contracts across the two factories.
+8. **Do not treat server-creation errors as HTTP response errors:** if the factory has not created a server, there is no request to return 4xx/5xx for.
+9. **Rely only on currently applicable contracts:** focus on modern Javadoc; do not rely on legacy Security Manager branches that are no longer the active security model.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Khi nào `SimpleFileServer.createFileHandler(root)` ném `IllegalArgumentException`?
-2. Vì sao `Path.of("public")` có thể không hợp lệ dù thư mục tồn tại?
-3. Những tham số nào của `SimpleFileServer.createFileServer(...)` không được null?
-4. Vì sao `createFileServer(...)` ném `UncheckedIOException` thay vì khai báo `IOException`?
-5. `OutputLevel.NONE` hợp lệ với factory nào và không hợp lệ với factory nào?
-6. `HttpServer.create(null, 0)` có ném `NullPointerException` không? Vì sao?
-7. `HttpServer.bind(null, 0)` ném exception nào?
-8. `backlog = 0` hoặc số âm có nghĩa gì?
-9. `BindException` có quan hệ kế thừa thế nào với `IOException`?
-10. Overload `HttpServer.create(addr, backlog, path, handler, filters)` có thể ném IAE và NPE trong những trường hợp nào?
-11. Vì sao nên validate root trước khi bind socket?
-12. Khi nhận `UncheckedIOException`, lấy IOException gốc bằng cách nào?
+1. When does `SimpleFileServer.createFileHandler(root)` throw `IllegalArgumentException`?
+2. Why can `Path.of("public")` be invalid even when the directory exists?
+3. Which parameters of `SimpleFileServer.createFileServer(...)` must not be null?
+4. Why does `createFileServer(...)` throw `UncheckedIOException` instead of declaring `IOException`?
+5. For which factory is `OutputLevel.NONE` valid, and for which is it invalid?
+6. Does `HttpServer.create(null, 0)` throw `NullPointerException`? Why?
+7. Which exception does `HttpServer.bind(null, 0)` throw?
+8. What do `backlog = 0` or negative values mean?
+9. How does `BindException` relate by inheritance to `IOException`?
+10. Under what conditions can the `HttpServer.create(addr, backlog, path, handler, filters)` overload throw IAE and NPE?
+11. Why should root be validated before binding a socket?
+12. When catching `UncheckedIOException`, how do you retrieve the original `IOException`?
 
-**Bài thực hành:** chạy `ServerArgumentChecks` để quan sát IAE/NPE, sau đó chạy `BindFailureCheck` để tái hiện BindException. Thử thay `OutputLevel.NONE` bằng `INFO` trong `createFileServer`, rồi so sánh với `createOutputFilter`. Cuối cùng thử `HttpServer.create(null, 0)` và `bind(null, 0)` để ghi lại khác biệt giữa server chưa bind và địa chỉ bind không hợp lệ.
+**Hands-on exercise:** run `ServerArgumentChecks` to observe IAE/NPE, then run `BindFailureCheck` to reproduce `BindException`. Try replacing `OutputLevel.NONE` with `INFO` in `createFileServer`, and compare with `createOutputFilter`. Finally, test `HttpServer.create(null, 0)` and `bind(null, 0)` to record the difference between an unbound server and an invalid bind address.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): hợp đồng root directory, `createFileServer`, `createFileHandler`, `createOutputFilter` và các exception.
-- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): đối chiếu các factory được giới thiệu trong Java 18.
-- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): các overload `create`, `bind`, backlog, context và lỗi bind.
-- [Oracle JDK 18 — `HttpServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): đối chiếu hợp đồng tạo và bind server từ Java 18.
-- [Oracle JDK 27 — `BindException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/BindException.html): lỗi bind socket và quan hệ kế thừa với IOException.
-- [Oracle JDK 27 — `UncheckedIOException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html): runtime wrapper cho IOException.
+- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): root directory contract, `createFileServer`, `createFileHandler`, `createOutputFilter`, and exceptions.
+- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): cross-reference for factories introduced in Java 18.
+- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `create` overloads, `bind`, backlog, contexts, and bind errors.
+- [Oracle JDK 18 — `HttpServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): cross-reference for server creation and binding contracts from Java 18.
+- [Oracle JDK 27 — `BindException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/BindException.html): socket bind failure and inheritance relationship with `IOException`.
+- [Oracle JDK 27 — `UncheckedIOException`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/UncheckedIOException.html): runtime wrapper for `IOException`.

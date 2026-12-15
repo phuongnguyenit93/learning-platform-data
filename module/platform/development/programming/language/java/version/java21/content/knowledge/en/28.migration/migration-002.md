@@ -1,236 +1,236 @@
-# Phân biệt chạy mã hiện có trên JDK 21 với biên dịch bằng `--release 21`
+# Distinguishing Running Existing Code on JDK 21 from Compiling with `--release 21`
 
-## Mục tiêu
+## Objectives
 
-Khi nâng cấp ứng dụng lên Java 21, có hai việc thường bị nhầm lẫn:
+When upgrading an application to Java 21, two activities are frequently confused:
 
-- **Chạy mã đã biên dịch trên JDK 21:** lấy file `.class` hoặc JAR hiện có và chạy bằng JVM của JDK 21 để kiểm tra khả năng tương thích runtime.
-- **Biên dịch mã nguồn bằng `--release 21`:** dùng compiler để tạo bytecode Java 21 và cho phép mã nguồn truy cập API Java SE thuộc phiên bản 21.
+- **Running already-compiled code on JDK 21:** taking existing `.class` files or JARs and running them on the JDK 21 JVM to verify runtime compatibility.
+- **Compiling source code with `--release 21`:** using the compiler to produce Java 21 bytecode and allow source code to access Java SE APIs belonging to version 21.
 
-Hai việc này trả lời hai câu hỏi khác nhau. Một ứng dụng được biên dịch từ Java 8 hoặc Java 17 có thể chạy trên JDK 21 mà không cần biên dịch lại, nhưng điều đó không chứng minh mã nguồn có thể biên dịch với Java 21. Ngược lại, biên dịch thành công bằng `--release 21` không chứng minh ứng dụng và toàn bộ dependency sẽ chạy ổn định trong môi trường production.
+These two tasks answer different questions. An application compiled on Java 8 or Java 17 may run on JDK 21 without recompilation, but that does not prove the source code compiles with Java 21. Conversely, compiling successfully with `--release 21` does not prove that the application and all its dependencies will run reliably in production.
 
-Bài học này giải thích class-file version, phạm vi của `--release`, cách kiểm tra runtime compatibility và cách chọn target Java cho artifact phát hành.
+This lesson explains class-file versions, the scope of `--release`, how to verify runtime compatibility, and how to choose the Java target for released artifacts.
 
-## 1. Tách biệt runtime JDK và compile target
+## 1. Separating Runtime JDK and Compile Target
 
-Một ứng dụng Java có thể liên quan đến nhiều phiên bản Java:
+A Java application may involve multiple Java versions:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JDK dùng để build | Cung cấp compiler, tool và thư viện phục vụ build |
-| `--release` | Xác định phiên bản Java mà source/API/bytecode được biên dịch hướng tới |
-| JVM dùng để chạy | Runtime thực thi bytecode và cung cấp các API ở môi trường triển khai |
-| Dependency | Các JAR hoặc module bên ngoài mà ứng dụng cần khi build hoặc chạy |
+| Build JDK | Provides the compiler, tools, and libraries used to build |
+| `--release` | Specifies the Java version that source/APIs/bytecode are compiled to target |
+| Runtime JVM | Executes the bytecode and provides APIs in the deployment environment |
+| Dependencies | External JARs or modules required by the application at build or runtime |
 
-Ví dụ, có thể dùng JDK 21 để biên dịch mã nguồn hướng tới Java 17 bằng `javac --release 17`, sau đó chạy artifact trên Java 17. Cũng có thể dùng JDK 21 để biên dịch bằng `--release 21` và chạy artifact trên Java 21.
+For example, you can use JDK 21 to compile source targeting Java 17 via `javac --release 17`, then run the artifact on Java 17. You can also use JDK 21 to compile with `--release 21` and run the artifact on Java 21.
 
-Điểm cần nhớ: **phiên bản JDK thực hiện build không tự quyết định phiên bản Java tối thiểu mà artifact hỗ trợ**. Compile target và API contract được xác định bởi `--release` (hoặc các tùy chọn tương ứng trong build tool).
+Key point: **the JDK version executing the build does not automatically determine the minimum Java version supported by the artifact**. The compile target and API contract are determined by `--release` (or the corresponding build tool options).
 
-## 2. Chạy bytecode cũ trên JDK 21 là kiểm tra runtime compatibility
+## 2. Running Old Bytecode on JDK 21 Checks Runtime Compatibility
 
-JVM mới thường hỗ trợ chạy class file được tạo cho các phiên bản Java cũ hơn. Vì vậy, ứng dụng đã biên dịch bằng JDK cũ có thể được chạy trực tiếp trên JDK 21 mà không cần biên dịch lại.
+Newer JVMs generally support running class files generated for older Java versions. Therefore, an application compiled with an older JDK can be run directly on JDK 21 without recompiling.
 
-Ví dụ, một JAR được biên dịch với target Java 17 có thể được thử chạy bằng JVM Java 21:
+For example, a JAR compiled targeting Java 17 can be tested on the Java 21 JVM:
 
 ```bash
 java -version
 java -jar application.jar
 ```
 
-Lệnh `java -version` xác nhận runtime đang được gọi. Lệnh `java -jar` kiểm tra ứng dụng đã đóng gói có khởi động và thực thi trên runtime đó hay không.
+`java -version` confirms which runtime is being invoked. `java -jar` checks whether the packaged application starts up and executes on that runtime.
 
-Nếu ứng dụng dùng classpath thay vì executable JAR:
+If the application uses a classpath instead of an executable JAR:
 
 ```bash
 java -cp "app/classes;app/lib/*" com.example.Main
 ```
 
-Trên Linux/macOS, dấu phân cách classpath thường là `:`; ví dụ trên dùng dấu `;` của Windows. Hãy chạy bằng đúng lệnh và cấu hình triển khai thực tế, bao gồm JVM flags, environment variables, module path và dependency.
+On Linux/macOS, the classpath separator is typically `:`; the example above uses Windows' `;`. Run with the exact actual deployment command and configuration, including JVM flags, environment variables, module path, and dependencies.
 
-Chạy thành công một lần chỉ chứng minh luồng đã thực thi trong điều kiện đó. Cần chạy test tích hợp, test nghiệp vụ và kiểm tra các đường xử lý quan trọng trước khi kết luận ứng dụng tương thích.
+A single successful run only proves the path executed under those conditions. Run integration tests, business-flow tests, and critical code paths before concluding the application is compatible.
 
-## 3. Class-file version và giới hạn của JVM
+## 3. Class-File Versions and JVM Limits
 
-Mỗi file `.class` có major version thể hiện phiên bản class-file format mà compiler tạo ra. JVM phải hỗ trợ major version của class file thì mới có thể nạp class đó.
+Each `.class` file has a major version indicating the class-file format version generated by the compiler. A JVM must support the class file's major version in order to load that class.
 
-Một số mốc thường gặp:
+Common milestones:
 
-| Phiên bản Java | Class-file major version |
+| Java Version | Class-File Major Version |
 |---|---:|
 | Java 8 | 52 |
 | Java 11 | 55 |
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Ví dụ, class file có major version `65` là class file của Java 21. JVM Java 21 hỗ trợ định dạng này; JVM Java 17 không hỗ trợ class file Java 21 và thường báo `UnsupportedClassVersionError` khi cố nạp class đó.
+For example, a class file with major version `65` is a Java 21 class file. The Java 21 JVM supports this format; a Java 17 JVM does not support Java 21 class files and typically throws `UnsupportedClassVersionError` when attempting to load one.
 
-Có thể xem major version bằng `javap`:
+You can inspect the major version using `javap`:
 
 ```bash
 javap -verbose -classpath app.jar com.example.Main
 ```
 
-Trong output, tìm dòng `major version`. Nếu cần kiểm tra một class file cụ thể, có thể truyền đường dẫn file `.class` cho `javap -verbose`.
+In the output, look for the `major version` line. If you need to inspect a specific class file, pass the `.class` file path to `javap -verbose`.
 
-Class-file version chỉ cho biết định dạng bytecode. Nó không chứng minh ứng dụng chỉ dùng API của phiên bản đó, không xác nhận dependency tương thích và không bảo đảm hành vi runtime giống nhau giữa các phiên bản JDK.
+The class-file version indicates only the bytecode format. It does not prove the application uses only APIs from that version, does not verify dependency compatibility, and does not guarantee identical runtime behavior across JDK versions.
 
-## 4. Biên dịch bằng `javac --release 21`
+## 4. Compiling with `javac --release 21`
 
-`--release 21` yêu cầu compiler biên dịch source theo quy tắc ngôn ngữ Java 21, tạo class file tương thích Java 21 và giới hạn API Java SE có thể sử dụng ở phiên bản 21.
+`--release 21` instructs the compiler to compile source according to Java 21 language rules, emit Java 21-compatible class files, and restrict usable Java SE APIs to version 21.
 
-Ví dụ:
+Example:
 
 ```bash
 javac --release 21 -d out src/com/example/Main.java
 java -cp out com.example.Main
 ```
 
-Khi dùng JDK 21, `javac --release 21` tạo class file major version 65. Source có thể sử dụng cú pháp Java 21 và các API Java SE đã có đến Java 21, tùy điều kiện module và dependency của project.
+When using JDK 21, `javac --release 21` produces class files with major version 65. Source code can use Java 21 syntax and Java SE APIs available up to Java 21, subject to the project's module and dependency setup.
 
-Nếu source gọi API chỉ xuất hiện sau Java 21, compiler sẽ báo lỗi khi biên dịch với `--release 21`, kể cả khi JDK dùng để build mới hơn và có API đó trong runtime của chính compiler.
+If source code calls an API introduced only after Java 21, the compiler reports an error when compiling with `--release 21`, even if the JDK running the build is newer and includes that API in the compiler's own runtime.
 
-`--release` là lựa chọn phù hợp khi cần kiểm soát đồng thời language level, class-file target và API platform. Với project Maven hoặc Gradle, hãy cấu hình release option tương ứng trong compiler plugin thay vì chỉ dựa vào JDK đang chạy build.
+`--release` is the right choice when you need to control language level, class-file target, and API platform together. For Maven or Gradle projects, configure the corresponding release option in the compiler plugin rather than relying solely on the JDK running the build.
 
-## 5. Vì sao `-source` và `-target` riêng lẻ chưa đủ?
+## 5. Why `-source` and `-target` Alone Are Not Enough
 
-Hai tùy chọn này kiểm soát hai phần khác nhau:
+These two options control two separate things:
 
-- `-source N` giới hạn cú pháp/ngôn ngữ ở phiên bản N.
-- `-target N` yêu cầu tạo class file tương thích với target N.
+- `-source N` restricts syntax/language features to version N.
+- `-target N` requests generating class files compatible with target N.
 
-Nhưng chỉ đặt `-source 17 -target 17` khi chạy compiler JDK 21 không tự giới hạn API mà source có thể gọi. Mã nguồn có thể vô tình tham chiếu API mới hơn Java 17, biên dịch thành công nhưng ném `NoSuchMethodError` hoặc `NoClassDefFoundError` khi chạy trên Java 17.
+However, setting only `-source 17 -target 17` while running the JDK 21 compiler does not automatically restrict the APIs that source code can call. Code can accidentally reference an API newer than Java 17, compile cleanly, and then throw `NoSuchMethodError` or `NoClassDefFoundError` when running on Java 17.
 
-`--release 17` giải quyết vấn đề đó bằng cách giới hạn cả API Java SE được phép sử dụng khi biên dịch:
+`--release 17` solves this by also restricting the Java SE APIs permitted during compilation:
 
 ```bash
-# Chỉ giới hạn source syntax và class-file target:
+# Only restricts source syntax and class-file target:
 javac -source 17 -target 17 -d out src/com/example/Main.java
 
-# Giới hạn source, target và Java SE API ở Java 17:
+# Restricts source, target, and Java SE APIs to Java 17:
 javac --release 17 -d out src/com/example/Main.java
 ```
 
-Không kết hợp `--release` với `-source` hoặc `-target` trong cùng lệnh. Chọn một cách cấu hình rõ ràng; với compiler JDK 9 trở lên, ưu tiên `--release` khi cần cross-compile theo một phiên bản Java cụ thể.
+Do not combine `--release` with `-source` or `-target` in the same command. Choose one clear configuration method; with JDK 9+ compilers, prefer `--release` when cross-compiling to a specific Java version.
 
-## 6. `--release 21` không phải cách kiểm tra chạy trên JDK 21
+## 6. `--release 21` Is Not a Test for Running on JDK 21
 
-Giả sử một ứng dụng hiện đang được build với target Java 17 và cần nâng runtime lên Java 21. Có thể triển khai một bước kiểm tra runtime mà không thay đổi compile target:
+Suppose an application is currently built targeting Java 17 and needs its runtime upgraded to Java 21. You can run a runtime verification step without changing the compile target:
 
 ```bash
-# Giữ artifact đã build cho Java 17.
+# Keep the artifact already built for Java 17.
 java -version
 java -jar application.jar
 ```
 
-Sau đó, nếu mục tiêu dự án là chuyển compile target lên Java 21, thay đổi build để dùng release 21 và biên dịch lại:
+Later, if the project's goal is to move the compile target to Java 21, update the build to use release 21 and recompile:
 
 ```bash
 javac --release 21 -d out src/com/example/Main.java
 ```
 
-Hai bước này tạo ra hai loại bằng chứng:
+These two steps produce two different kinds of evidence:
 
-| Kiểm tra | Điều được xác nhận |
+| Check | What It Confirms |
 |---|---|
-| Chạy artifact cũ trên JVM 21 | Bytecode và các đường thực thi đã kiểm tra hoạt động trên runtime Java 21 |
-| Biên dịch source bằng `--release 21` | Source dùng cú pháp và API Java SE phù hợp Java 21; output là class file Java 21 |
-| Chạy artifact vừa build trên JVM 21 | Artifact mới có thể được nạp và chạy trong runtime được kiểm tra |
+| Running the old artifact on JVM 21 | Existing bytecode and tested execution paths work on the Java 21 runtime |
+| Compiling source with `--release 21` | Source uses Java 21-appropriate syntax and Java SE APIs; output is Java 21 class files |
+| Running the newly built artifact on JVM 21 | The new artifact can load and execute in the tested runtime |
 
-Không thay thế bước runtime test bằng compile test. Compiler không thể phát hiện mọi thay đổi hành vi, cấu hình, quyền truy cập, native library hoặc lỗi chỉ xuất hiện khi ứng dụng chạy.
+Do not substitute a compile test for a runtime test. The compiler cannot detect every behavioral change, configuration issue, access permission, native library issue, or bug that only surfaces when the application runs.
 
-## 7. Chọn `--release` theo phiên bản runtime tối thiểu cần hỗ trợ
+## 7. Choosing `--release` Based on the Minimum Supported Runtime
 
-Nếu ứng dụng cần chạy trên Java 21 và không cần hỗ trợ runtime cũ hơn, `--release 21` là lựa chọn phù hợp. Nếu cùng một artifact phải chạy trên Java 17 và Java 21, hãy biên dịch bằng `--release 17` và kiểm thử trên cả hai runtime.
+If the application needs to run on Java 21 and does not need to support older runtimes, `--release 21` is the appropriate choice. If the same artifact must run on both Java 17 and Java 21, compile with `--release 17` and test on both runtimes.
 
-| Mục tiêu phát hành | Compile target gợi ý | Runtime tối thiểu |
+| Release Target | Recommended Compile Target | Minimum Runtime |
 |---|---|---|
-| Chỉ hỗ trợ Java 21 | `--release 21` | Java 21 |
-| Hỗ trợ Java 17 và Java 21 bằng cùng artifact | `--release 17` | Java 17 |
-| Hỗ trợ Java 11, 17 và 21 bằng cùng artifact | `--release 11` nếu source/dependency tương thích | Java 11 |
+| Support Java 21 only | `--release 21` | Java 21 |
+| Support Java 17 and Java 21 with the same artifact | `--release 17` | Java 17 |
+| Support Java 11, 17, and 21 with the same artifact | `--release 11` if source/dependencies are compatible | Java 11 |
 
-Không chọn release target chỉ vì build server đang cài JDK đó. Hãy căn cứ vào runtime tối thiểu mà người dùng hoặc môi trường triển khai cần hỗ trợ.
+Do not choose a release target merely because the build server happens to have that JDK installed. Base it on the minimum runtime that users or deployment environments must support.
 
-`--release` chỉ giới hạn API nền tảng Java SE. Nó không tự kiểm tra API của thư viện bên thứ ba. Nếu dependency mới chỉ hỗ trợ Java 21, artifact có thể vẫn không chạy trên Java 17 dù source được biên dịch với `--release 17` nếu build không kiểm tra bytecode/dependency tương ứng.
+`--release` only restricts Java SE platform APIs. It does not automatically check third-party library APIs. If a new dependency only supports Java 21, the artifact may still fail on Java 17 even if the application source is compiled with `--release 17`, unless the build checks bytecode/dependencies accordingly.
 
-## 8. Những thay đổi runtime có thể xuất hiện dù bytecode cũ vẫn nạp được
+## 8. Runtime Changes That Can Occur Even When Old Bytecode Loads
 
-Tương thích class-file không đồng nghĩa tương thích hành vi. Khi chạy ứng dụng cũ trên JDK 21, cần kiểm tra các khu vực sau:
+Class-file compatibility does not imply behavioral compatibility. When running an existing application on JDK 21, check these areas:
 
-- **API đã bị loại bỏ hoặc thay đổi:** code có thể gọi API không còn tồn tại hoặc có hành vi khác.
-- **Strong encapsulation:** truy cập reflective vào JDK internals có thể bị chặn; không nên phụ thuộc vào package nội bộ của JDK.
-- **Security và TLS:** mặc định thuật toán, cipher suite, certificate hoặc chính sách bảo mật có thể khác so với runtime cũ.
-- **Locale, timezone và Unicode data:** dữ liệu nền có thể thay đổi giữa các bản JDK.
-- **Garbage collector và memory behavior:** collector mặc định, heap ergonomics và timing có thể ảnh hưởng latency/throughput.
-- **Native library:** JNI/JNA hoặc thư viện phụ thuộc hệ điều hành/kiến trúc cần được xác minh trên runtime và môi trường mới.
-- **Dependency/framework:** phiên bản thư viện có thể không hỗ trợ Java 21 hoặc có thay đổi cấu hình riêng.
+- **Removed or changed APIs:** code may call APIs that no longer exist or behave differently.
+- **Strong encapsulation:** reflective access to JDK internals may be blocked; do not depend on internal JDK packages.
+- **Security and TLS:** default algorithms, cipher suites, certificates, or security policies may differ from the older runtime.
+- **Locale, timezone, and Unicode data:** underlying data can change between JDK releases.
+- **Garbage collector and memory behavior:** default collectors, heap ergonomics, and timing can affect latency/throughput.
+- **Native libraries:** JNI/JNA or OS/architecture-dependent libraries must be verified on the new runtime and environment.
+- **Dependencies/frameworks:** library versions may not support Java 21 or may have their own configuration changes.
 
-Không cần thay toàn bộ code chỉ vì JDK mới có API mới. Hãy dựa trên lỗi thực tế, cảnh báo migration và nhu cầu sử dụng tính năng Java 21.
+Do not rewrite all code just because the new JDK offers new APIs. Base changes on actual errors, migration warnings, and specific needs for Java 21 features.
 
-## 9. Kiểm tra dependency và sử dụng JDK internals
+## 9. Checking Dependencies and JDK Internal API Usage
 
-`jdeps` giúp phân tích dependency và phát hiện một số trường hợp ứng dụng phụ thuộc vào JDK internal API:
+`jdeps` helps analyze dependencies and detect cases where an application depends on JDK internal APIs:
 
 ```bash
 jdeps --jdk-internals application.jar
 ```
 
-Nếu công cụ báo ứng dụng phụ thuộc package nội bộ, hãy thay bằng API Java SE được hỗ trợ hoặc thư viện công khai phù hợp. Không xem các cờ mở encapsulation nội bộ là giải pháp migration lâu dài.
+If the tool reports dependencies on internal packages, replace them with supported Java SE APIs or suitable public libraries. Do not treat flags that open internal encapsulation as a long-term migration solution.
 
-Để kiểm tra dependency cần phiên bản class file nào, có thể phân tích JAR bằng `jdeps` và kiểm tra class file bằng `javap`. Kết quả cần được kết hợp với tài liệu tương thích chính thức của framework/thư viện đang dùng.
+To check which class-file versions dependencies require, analyze JARs with `jdeps` and inspect class files with `javap`. Combine the results with the official compatibility documentation of the frameworks and libraries in use.
 
-`jdeps` là công cụ phân tích tĩnh. Nó không chứng minh mọi đường code có thể chạy và không phát hiện mọi lỗi reflection động, service loading, native library hoặc cấu hình runtime.
+`jdeps` is a static analysis tool. It does not prove every code path can execute, nor does it detect every dynamic reflection call, service loading mechanism, native library issue, or runtime configuration issue.
 
-## 10. Multi-release JAR và lựa chọn class theo runtime
+## 10. Multi-Release JARs and Runtime Class Selection
 
-Một multi-release JAR có thể chứa nhiều implementation của cùng một class cho các phiên bản Java khác nhau trong các thư mục như `META-INF/versions/17` hoặc `META-INF/versions/21`. Khi chạy trên JDK hỗ trợ multi-release JAR, runtime chọn implementation phù hợp với phiên bản Java đang chạy, nếu manifest khai báo `Multi-Release: true`.
+A multi-release JAR can contain multiple implementations of the same class for different Java versions under directories such as `META-INF/versions/17` or `META-INF/versions/21`. When running on a JDK that supports multi-release JARs, the runtime selects the implementation matching the running Java version, provided the manifest declares `Multi-Release: true`.
 
-Điều này có nghĩa cùng một JAR có thể chứa class nền tương thích runtime cũ và implementation tối ưu cho Java mới. Khi kiểm tra migration, hãy chạy chính artifact multi-release trên JDK 21; chỉ giải nén và kiểm tra class nền có thể không phản ánh class thực tế được runtime chọn.
+This means a single JAR can contain base classes compatible with older runtimes alongside optimized implementations for newer Java versions. During migration testing, run the multi-release artifact itself on JDK 21; merely unpacking and inspecting the base classes may not reflect the class actually chosen by the runtime.
 
-Không tự tạo multi-release JAR nếu không có nhu cầu duy trì nhiều implementation. Nếu sử dụng, cần kiểm tra build, manifest, class-file version và test trên từng runtime mục tiêu.
+Do not create multi-release JARs unless there is a real need to maintain multiple implementations. If you use them, verify the build, manifest, class-file versions, and tests on each target runtime.
 
-## 11. Quy trình migration thực tế
+## 11. Practical Migration Workflow
 
-Một quy trình kiểm tra có thể chia thành các bước:
+A verification workflow can be divided into steps:
 
-1. **Ghi baseline:** phiên bản JDK build hiện tại, compile target, runtime production, dependency và JVM flags.
-2. **Chạy artifact hiện tại trên JDK 21:** xác nhận runtime có thể khởi động và chạy các smoke test.
-3. **Chạy test tích hợp:** tập trung vào database, HTTP/TLS, serialization, reflection, native code, scheduling và các luồng nghiệp vụ chính.
-4. **Phân tích cảnh báo:** dùng `jdeps --jdk-internals`, log runtime và cảnh báo từ framework/dependency.
-5. **Quyết định compile target:** chọn `--release 21` nếu artifact chỉ cần hỗ trợ Java 21; giữ release cũ nếu cần hỗ trợ runtime cũ hơn.
-6. **Biên dịch lại:** dùng compiler/build tool được cấu hình release rõ ràng.
-7. **Kiểm tra class-file version:** dùng `javap -verbose` hoặc công cụ build để xác nhận output.
-8. **Chạy artifact mới trên runtime mục tiêu:** chạy test, smoke test, load test và quan sát lỗi/hiệu năng.
-9. **Triển khai theo giai đoạn:** theo dõi log, metrics, latency, throughput và khả năng rollback.
+1. **Record the baseline:** current build JDK version, compile target, production runtime, dependencies, and JVM flags.
+2. **Run the existing artifact on JDK 21:** confirm the runtime starts and passes smoke tests.
+3. **Run integration tests:** focus on database, HTTP/TLS, serialization, reflection, native code, scheduling, and core business flows.
+4. **Analyze warnings:** use `jdeps --jdk-internals`, runtime logs, and framework/dependency warnings.
+5. **Decide the compile target:** choose `--release 21` if the artifact only needs to support Java 21; keep an older release if older runtimes must be supported.
+6. **Recompile:** use a compiler/build tool explicitly configured with the release option.
+7. **Verify class-file versions:** use `javap -verbose` or build tools to confirm the output.
+8. **Run the new artifact on the target runtime:** run tests, smoke tests, load tests, and observe errors/performance.
+9. **Roll out in stages:** monitor logs, metrics, latency, throughput, and rollback readiness.
 
-Giữ riêng kết quả của bước chạy artifact cũ và bước chạy artifact được biên dịch lại. Nếu gộp hai thay đổi vào cùng một lần mà không có baseline, sẽ khó xác định lỗi đến từ runtime mới hay bytecode/source mới.
+Keep the results of running the old artifact separate from running the recompiled artifact. Combining both changes in one step without a baseline makes it difficult to determine whether a failure comes from the new runtime or the new bytecode/source.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ chạy được JAR cũ trên JDK 21 nghĩa là source đã tương thích Java 21 | Chưa kiểm tra compile hoặc API mới | Phân biệt runtime test và compile test |
-| Nghĩ dùng JDK 21 build thì artifact tự chạy trên Java 21 | Target thực tế có thể vẫn cũ hoặc được cấu hình khác | Kiểm tra `--release` và major version của class file |
-| Dùng `-source`/`-target` mà không giới hạn API | Có thể gọi API mới hơn runtime mục tiêu | Dùng `--release` |
-| Dùng `--release 21` nhưng muốn chạy artifact trên Java 17 | Class file/API có thể vượt khả năng Java 17 | Biên dịch `--release 17` nếu Java 17 là runtime tối thiểu |
-| Chỉ kiểm tra class-file major version | Bỏ sót lỗi hành vi, reflection, dependency và native code | Chạy test trên runtime mục tiêu và phân tích dependency |
-| Nghĩ compile thành công bảo đảm production chạy được | Compile không kiểm tra đầy đủ cấu hình và hành vi runtime | Thực hiện integration, smoke và load test |
-| Bỏ qua compile target của thư viện bên thứ ba | Dependency có thể yêu cầu JDK mới hơn | Kiểm tra metadata, tài liệu và class-file version của dependency |
+| Thinking a legacy JAR running on JDK 21 means the source is Java 21-compatible | Compilation and new APIs are untested | Separate runtime tests from compile tests |
+| Thinking building with JDK 21 automatically makes the artifact target Java 21 | Actual target may remain older or configured differently | Check `--release` and class-file major versions |
+| Using `-source`/`-target` without restricting APIs | Code may call APIs newer than the target runtime | Use `--release` |
+| Using `--release 21` while intending to run the artifact on Java 17 | Class files/APIs may exceed Java 17 capabilities | Compile with `--release 17` if Java 17 is the minimum runtime |
+| Checking only the class-file major version | Misses behavioral bugs, reflection, dependencies, and native code | Run tests on the target runtime and analyze dependencies |
+| Thinking a successful compile guarantees production readiness | Compilation does not thoroughly verify config or runtime behavior | Perform integration, smoke, and load tests |
+| Ignoring third-party library compile targets | A dependency may require a newer JDK | Check dependency metadata, documentation, and class-file versions |
 
-## 13. Checklist nâng cấp lên Java 21
+## 13. Java 21 Upgrade Checklist
 
-Trước khi phát hành, hãy xác nhận:
+Before releasing, confirm:
 
-1. Đã biết chính xác JDK đang dùng để build và runtime đang dùng để chạy chưa?
-2. Artifact hiện tại có được chạy thử trên JVM Java 21 chưa?
-3. Compile target hiện tại và runtime tối thiểu cần hỗ trợ đã được xác định chưa?
-4. Nếu chỉ hỗ trợ Java 21, build đã cấu hình `--release 21` hoặc release option tương ứng chưa?
-5. Nếu vẫn hỗ trợ runtime cũ, `--release` có giữ ở phiên bản thấp nhất cần hỗ trợ không?
-6. Class-file major version của artifact có khớp mục tiêu không?
-7. API Java SE và dependency có nằm trong phạm vi runtime mục tiêu không?
-8. Đã kiểm tra JDK internals, reflection, security/TLS và native library chưa?
-9. Đã chạy test tích hợp trên JDK 21 với cấu hình gần production chưa?
-10. Đã theo dõi metrics và chuẩn bị phương án rollback chưa?
+1. Do you know the exact JDK used for builds and the runtime used for execution?
+2. Has the existing artifact been tested on the Java 21 JVM?
+3. Have the current compile target and minimum supported runtime been identified?
+4. If supporting only Java 21, is the build configured with `--release 21` or the equivalent release option?
+5. If still supporting older runtimes, is `--release` kept at the lowest supported version?
+6. Does the artifact's class-file major version match the target?
+7. Are Java SE APIs and dependencies within the target runtime's supported range?
+8. Have JDK internals, reflection, security/TLS, and native libraries been checked?
+9. Have integration tests been run on JDK 21 with a production-like configuration?
+10. Are metrics monitored and is a rollback plan prepared?
 
-## Kết luận
+## Conclusion
 
-Chạy mã hiện có trên JDK 21 là kiểm tra khả năng tương thích runtime của bytecode, dependency và hành vi ứng dụng. Biên dịch bằng `--release 21` là quyết định tạo artifact hướng tới Java 21: compiler kiểm soát cú pháp, class-file target và API Java SE được phép sử dụng. Hai việc bổ sung cho nhau nhưng không thay thế nhau. Khi nâng cấp, hãy chạy artifact cũ trên runtime mới trước, xác định runtime tối thiểu cần hỗ trợ, chọn release target phù hợp, biên dịch lại và kiểm thử artifact mới trong điều kiện triển khai thực tế.
+Running existing code on JDK 21 tests the runtime compatibility of bytecode, dependencies, and application behavior. Compiling with `--release 21` is a decision to produce an artifact targeting Java 21: the compiler enforces syntax, class-file target, and allowed Java SE APIs. The two complement each other but do not replace each other. When upgrading, run the old artifact on the new runtime first, determine the minimum supported runtime, choose the appropriate release target, recompile, and test the new artifact under realistic deployment conditions.

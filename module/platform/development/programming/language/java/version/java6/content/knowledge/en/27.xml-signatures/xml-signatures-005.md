@@ -1,35 +1,35 @@
-# KeyInfo, lựa chọn khóa và nguồn tin cậy trong chữ ký XML (Java)
+# KeyInfo, Key Selection, and Trust Sources in XML Signatures (Java)
 
-## 1. Mục tiêu: chữ ký đúng chưa chắc người ký đáng tin
+## 1. Objective: A Valid Signature Does Not Mean a Trusted Signer
 
-**XML Digital Signature (XMLDSig)** cho phép ký và kiểm tra tính toàn vẹn của những phần được tham chiếu trong XML. Trong Java, các API hiện hành thuộc module `java.xml.crypto`, đặc biệt `javax.xml.crypto.dsig`, `javax.xml.crypto.dsig.keyinfo` và `javax.xml.crypto.KeySelector`.
+**XML Digital Signature (XMLDSig)** allows signing and verifying the integrity of referenced parts inside XML. In Java, the current APIs belong to the `java.xml.crypto` module, specifically `javax.xml.crypto.dsig`, `javax.xml.crypto.dsig.keyinfo`, and `javax.xml.crypto.KeySelector`.
 
-Một chữ ký có thể **hợp lệ về mật mã** nhưng **không đáng tin về danh tính người ký**. Ví dụ kẻ tấn công tự tạo cặp khóa RSA, ký XML bằng private key của chính họ, rồi đặt public key vào `<KeyInfo><KeyValue>...</KeyValue></KeyInfo>`. Nếu ứng dụng lấy khóa từ chính XML và gọi `XMLSignature.validate()`, phép kiểm tra mật mã có thể trả `true`: chữ ký đúng với khóa mà người gửi đã đưa vào. Nhưng điều đó **không chứng minh khóa thuộc đối tác hợp pháp**.
+A signature can be **cryptographically valid** while being **untrusted regarding the signer's identity**. For example, an attacker generates their own RSA key pair, signs XML with their private key, and puts the public key inside `<KeyInfo><KeyValue>...</KeyValue></KeyInfo>`. If the application extracts the key directly from the XML and calls `XMLSignature.validate()`, cryptographic verification may return `true`: the signature is valid for the key supplied by the sender. However, that **does not prove the key belongs to a legitimate partner**.
 
-Bài **“KeyInfo, lựa chọn khóa và nguồn tin cậy”**, thuộc chủ đề **Chữ ký XML**, làm rõ ba lớp kiểm tra cần tách biệt:
+The lesson **"KeyInfo, Key Selection, and Trust Sources"**, under the **XML Signatures** topic, clarifies three verification layers that must be separated:
 
-1. **Cryptographic signature validation:** chữ ký và digest của các `Reference` có đúng với khóa được chọn không?
-2. **Key trust/authorization:** khóa hoặc chứng thư có nằm trong tập được ứng dụng tin cậy **từ một nguồn độc lập** không, có đúng đối tác, mục đích và thời điểm không?
-3. **Document semantics:** dữ liệu ứng dụng tiêu thụ có thực sự là **phần đã được ký**, đúng cấu trúc, đúng ID và đúng transaction/request không?
+1. **Cryptographic signature validation:** do the signature and `Reference` digests match the selected key?
+2. **Key trust/authorization:** does the key or certificate belong to the set trusted by the application **from an independent source**, and is it valid for the right partner, purpose, and time?
+3. **Document semantics:** is the data consumed by the application actually **the signed portion**, with valid structure, ID, and transaction/request details?
 
-Chỉ sau khi cả ba lớp phù hợp với chính sách nghiệp vụ mới có thể chấp nhận một thông điệp XML.
+Only when all three layers satisfy business policy can an XML message be accepted.
 
-Sau bài, bạn sẽ biết:
-- Cấu trúc `Signature`, `SignedInfo`, `Reference`, `DigestValue`, `SignatureValue` và `KeyInfo`.
-- Ý nghĩa và giới hạn của `KeyValue`, `KeyName`, `X509Data`, `RetrievalMethod`.
-- Vai trò `KeySelector` và `DOMValidateContext`.
-- Vì sao `KeyInfo` là *gợi ý tìm khóa*, không phải trust anchor.
-- Cách lấy key từ cấu hình/trust store/PKI đã được tin cậy và chống giả mạo tên khóa.
-- Sự khác nhau giữa **public-key pinning**, **PKIX certificate-path validation**, **signer identity policy** và **signature verification**.
-- Cách bảo vệ `Reference URI`, tránh external URI, duplicate IDs và XML Signature Wrapping.
-- Cách dùng `org.jcp.xml.dsig.secureValidation` đúng với JDK hiện hành.
-- Cách thiết kế chính sách rotation, diagnostics và integration tests.
+After this lesson, you will know:
+- The structure of `Signature`, `SignedInfo`, `Reference`, `DigestValue`, `SignatureValue`, and `KeyInfo`.
+- The meaning and limits of `KeyValue`, `KeyName`, `X509Data`, and `RetrievalMethod`.
+- The roles of `KeySelector` and `DOMValidateContext`.
+- Why `KeyInfo` is a *hint for finding a key*, not a trust anchor.
+- How to retrieve keys from trusted configuration/trust stores/PKI and prevent key-name spoofing.
+- The differences among **public-key pinning**, **PKIX certificate-path validation**, **signer identity policy**, and **signature verification**.
+- How to guard `Reference URI`, avoiding external URIs, duplicate IDs, and XML Signature Wrapping.
+- How to use `org.jcp.xml.dsig.secureValidation` properly on current JDKs.
+- How to design rotation policies, diagnostics, and integration tests.
 
-**Tính hiện hành:** Java SE 26 vẫn cung cấp XML Digital Signature API. Ví dụ đầy đủ dùng Java 17+, RSA-2048 với RSA-SHA256 và SHA-256, chạy hoàn toàn trên JDK, không cần thư viện bên ngoài. Đã biên dịch `javac --release 17` và chạy trên OpenJDK 24: **23/23 assertions PASS**.
+**Currency:** Java SE 26 continues to provide the XML Digital Signature API. The full example uses Java 17+, RSA-2048 with RSA-SHA256 and SHA-256, running purely on the JDK with no external libraries. Compiled with `javac --release 17` and run on OpenJDK 24: **23/23 assertions PASS**.
 
-## 2. Nhìn toàn bộ XML Signature trước khi nói về KeyInfo
+## 2. Examining the Whole XML Signature Before Discussing KeyInfo
 
-Ví dụ cấu trúc minh họa của một chữ ký XML:
+An illustrative structural example of an XML signature:
 
 ```xml
 <Envelope>
@@ -52,41 +52,41 @@ Ví dụ cấu trúc minh họa của một chữ ký XML:
 </Envelope>
 ```
 
-Các dấu `...` là chỗ lược bớt trong **sơ đồ minh họa**, không phải XML đầy đủ có thể dùng để xác minh. Chương trình ở phần 12 mới tạo XMLDSig thật.
+The `...` markers are omissions in an **illustrative diagram**, not complete XML suitable for verification. The program in Section 12 generates real XMLDSig output.
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò | Điểm bảo mật |
+| Component | Role | Security note |
 | --- | --- | --- |
-| `SignedInfo` | Chứa thuật toán và các `Reference` được ký | Chỉ chấp nhận tập thuật toán và references phù hợp policy |
-| `Reference URI` | Cho biết node/nguồn dữ liệu được digest | Không tự ý lấy dữ liệu ở URI ngoài hoặc ID không mong muốn |
-| `DigestValue` | Digest của nội dung đã transform | Kiểm tra integrity của nội dung reference |
-| `SignatureValue` | Chữ ký trên `SignedInfo` canonicalized | Cần public key đúng mới kiểm tra được |
-| `KeyInfo` | Thông tin giúp bên nhận **tìm** khóa | **Không tự chứng minh khóa đáng tin** |
-| `KeyValue` | Public key được nhúng trong XML | Kẻ gửi XML cũng có thể tự tạo khóa |
-| `KeyName` | Tên/alias gợi ý khóa | Tên được gửi có thể giả mạo |
-| `X509Data` | Chứng thư/issuer/serial/subject/SKI... | Certificate nằm trong XML vẫn cần trust validation riêng |
+| `SignedInfo` | Contains algorithms and signed `Reference`s | Accept only policy-compliant algorithms and references |
+| `Reference URI` | Indicates the node/data source being digested | Do not arbitrarily fetch external URIs or unexpected IDs |
+| `DigestValue` | Digest of transformed content | Checks integrity of reference content |
+| `SignatureValue` | Signature over canonicalized `SignedInfo` | Requires the right public key to verify |
+| `KeyInfo` | Information helping the receiver **locate** the key | **Does not prove the key is trusted** |
+| `KeyValue` | Public key embedded in XML | The XML sender can generate a key themselves |
+| `KeyName` | Key name/alias hint | The transmitted name can be spoofed |
+| `X509Data` | Certificate/issuer/serial/subject/SKI... | Certificates inside XML still require separate trust validation |
 
-Trong XMLDSig thường gặp, `KeyInfo` nằm ngoài `SignedInfo` và không tự động được bảo vệ bởi chữ ký, trừ khi có `Reference` riêng bảo vệ nó. Dù có được ký, thông tin khóa **vẫn không thể tự tạo niềm tin từ chính nó**; phải có nguồn trust độc lập.
+In common XMLDSig layouts, `KeyInfo` sits outside `SignedInfo` and is not automatically protected by the signature unless a dedicated `Reference` covers it. Even if signed, key information **still cannot establish trust out of itself**; an independent trust source is required.
 
-### 2.1. Điều gì xảy ra khi verify?
+### 2.1. What Happens During Verification?
 
 ```text
-Nhận XML không đáng tin
+Receive untrusted XML
         |
         v
-Parse XML an toàn, có giới hạn
+Parse XML safely with limits
         |
         v
-Xác định đúng Signature + Payload + Reference
+Identify exact Signature + Payload + Reference
         |
         v
-Đọc KeyInfo (gợi ý, không phải authority)
+Read KeyInfo (hint, not authority)
         |
         v
 KeySelector / trusted-key registry / PKIX
         |
-        +-- Không tìm thấy khóa đáng tin -> REJECT
+        +-- No trusted key found -> REJECT
         |
         v
 XMLSignature.validate(context)
@@ -94,21 +94,21 @@ XMLSignature.validate(context)
         +-- Digest / Signature invalid -> REJECT
         |
         v
-Kiểm tra policy: đúng đối tác, tài liệu, quyền, thời gian
+Check policy: right partner, document, permissions, time
         |
-        +-- Không phù hợp -> REJECT
+        +-- Non-compliant -> REJECT
         |
         v
-Tiêu thụ CHÍNH node Payload đã xác minh
+Consume THE EXACT verified Payload node
 ```
 
-Không đảo lộn quy trình thành “tìm bất kỳ public key trong XML, thấy `validate==true`, tin mọi trường trong document”.
+Never invert this flow into "find any public key in XML, see `validate==true`, and trust every field in the document."
 
-## 3. `KeyInfo` thực sự có nghĩa gì?
+## 3. What Does `KeyInfo` Actually Mean?
 
-`javax.xml.crypto.dsig.keyinfo.KeyInfo` đại diện cho thẻ `<ds:KeyInfo>`. Nó là một `XMLStructure` chứa danh sách các cấu trúc hỗ trợ tìm key.
+`javax.xml.crypto.dsig.keyinfo.KeyInfo` represents the `<ds:KeyInfo>` tag. It is an `XMLStructure` containing a list of structures that assist in finding a key.
 
-Các API cơ bản:
+Basic APIs:
 
 ```java
 KeyInfoFactory kif = xmlSignatureFactory.getKeyInfoFactory();
@@ -116,40 +116,40 @@ KeyInfo info = kif.newKeyInfo(
         List.of(kif.newKeyName("partner-prod")));
 ```
 
-Đây là **snippet**, cần `xmlSignatureFactory` hợp lệ và imports từ `javax.xml.crypto.dsig.keyinfo` / `java.util`.
+This is a **snippet**, requiring a valid `xmlSignatureFactory` and imports from `javax.xml.crypto.dsig.keyinfo` / `java.util`.
 
-`KeyInfo.getContent()` trả danh sách không rỗng, không sửa được, có thể chứa nhiều loại `XMLStructure`. `KeyInfo.getId()` trả ID tùy chọn nếu có.
+`KeyInfo.getContent()` returns a non-empty, unmodifiable list that may contain several types of `XMLStructure`. `KeyInfo.getId()` returns an optional ID if present.
 
-Theo Oracle Java SE 26 XML Digital Signature API tutorial, `KeySelector` tìm và **có thể xác thực** key dựa trên thông tin trong `KeyInfo`. Tài liệu cũng cảnh báo selector chỉ lấy `KeyValue` để xác minh là **ví dụ học thuật**, nó **không kiểm tra khóa có đáng tin không**.
+According to the Oracle Java SE 26 XML Digital Signature API tutorial, `KeySelector` locates and **may validate** keys based on information in `KeyInfo`. The documentation also warns that a selector merely extracting `KeyValue` for verification is an **academic example** that **does not verify whether the key is trusted**.
 
-### 3.1. KeyInfo không bắt buộc phải có
+### 3.1. KeyInfo Is Not Mandatory
 
-`KeyInfo` là tùy chọn trong XMLDSig. Khi ứng dụng **đã biết khóa trusted từ config**, có thể dùng:
+`KeyInfo` is optional in XMLDSig. When the application **already knows the trusted key from configuration**, it can use:
 
 ```java
 DOMValidateContext context =
         new DOMValidateContext(trustedPublicKey, signatureNode);
 ```
 
-Đây là snippet; `trustedPublicKey` phải đến từ **nguồn cấu hình đáng tin**, `signatureNode` phải là đúng `ds:Signature`. Khi dùng constructor nhận `Key`, `DOMValidateContext` sẽ dùng singleton key selector tương ứng. **Không cần KeyInfo** mới có thể xác minh bằng một public key đã biết.
+This is a snippet; `trustedPublicKey` must come from a **trusted configuration source**, and `signatureNode` must be the exact `ds:Signature`. When using the `Key` constructor, `DOMValidateContext` uses a corresponding singleton key selector. **`KeyInfo` is not required** to verify against a known public key.
 
-Đây thường là lựa chọn dễ kiểm soát cho tích hợp cố định chỉ với một đối tác/khóa.
+This is often the easiest option to control for fixed integrations with a single partner/key.
 
-## 4. Các kiểu nội dung KeyInfo và mức độ tin cậy
+## 4. Types of KeyInfo Content and Trust Levels
 
-### 4.1. `KeyValue`: công khai key nhưng không chứng minh danh tính
+### 4.1. `KeyValue`: Exposes a Key Without Proving Identity
 
-XML có thể nhúng RSA/DSA/EC public-key material theo provider và chuẩn XMLDSig:
+XML can embed RSA/DSA/EC public-key material per the provider and XMLDSig standard:
 
 ```xml
 <ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
   <ds:KeyValue>
-    <!-- Nội dung public key theo chuẩn XMLDSig -->
+    <!-- Public key content per XMLDSig standard -->
   </ds:KeyValue>
 </ds:KeyInfo>
 ```
 
-Một selector ngây thơ:
+A naive selector:
 
 ```java
 if (structure instanceof KeyValue keyValue) {
@@ -157,17 +157,17 @@ if (structure instanceof KeyValue keyValue) {
 }
 ```
 
-Đây chỉ là **ý tưởng minh họa**, không phải implementation đầy đủ của `KeySelector`. Nó chọn public key từ chính XML chưa tin cậy. Với một thông điệp do kẻ tấn công tự ký bằng khóa của họ, kết quả xác minh mật mã có thể vẫn là `true`.
+This is merely an **illustrative idea**, not a complete `KeySelector` implementation. It picks the public key directly from untrusted XML. For a message self-signed by an attacker with their own key, cryptographic verification will still return `true`.
 
-Cách an toàn hơn khi hệ thống dùng pinning:
-- Lấy **trusted public key** từ trust registry/keystore được quản trị độc lập.
-- Nếu `KeyValue` được gửi, so khớp nó với khóa đã pin, hoặc bỏ qua và dùng khóa trusted.
-- Chỉ trả trusted key cho verifier.
-- Không tự “onboard” một key mới chỉ vì một XML có `KeyValue` chưa biết.
+Safer approach when using pinning:
+- Retrieve the **trusted public key** from an independently managed trust registry/keystore.
+- If `KeyValue` is sent, match it against the pinned key, or ignore it and use the trusted key directly.
+- Return only the trusted key to the verifier.
+- Never auto-onboard a new key just because an XML arrives with an unknown `KeyValue`.
 
-### 4.2. `KeyName`: alias, không phải định danh đã xác thực
+### 4.2. `KeyName`: An Alias, Not an Authenticated Identity
 
-`KeyName` chứa tên gợi ý, ví dụ `partner-prod`:
+`KeyName` holds a hint name, such as `partner-prod`:
 
 ```xml
 <ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
@@ -175,102 +175,102 @@ Cách an toàn hơn khi hệ thống dùng pinning:
 </ds:KeyInfo>
 ```
 
-Giá trị này **do nguồn XML đưa vào**, có thể bị đặt thành bất kỳ tên nào. Nó chỉ hữu ích nếu ứng dụng có **mapping bên ngoài XML**:
+This value **is supplied by the XML source** and can be set to any string. It is only useful if the application maintains a **mapping outside the XML**:
 
 ```text
-"partner-prod" -> public key đã được duyệt trong trusted registry
-"partner-old"  -> key cũ còn hiệu lực trong rollover window
+"partner-prod" -> approved public key in trusted registry
+"partner-old"  -> old key still valid during rollover window
 "unknown"      -> REJECT
 ```
 
-Một attacker có thể ghi `partner-prod` vào KeyInfo, nhưng **không thể tạo chữ ký hợp lệ bằng private key của đối tác chỉ bằng cách đặt đúng tên**. Selector tìm ra key trusted, rồi `SignatureValue` vẫn phải được kiểm tra bằng key đó.
+An attacker can write `partner-prod` into `KeyInfo`, yet **cannot produce a valid signature using the partner's private key merely by using the right name**. The selector retrieves the trusted key, and `SignatureValue` must still pass verification against that key.
 
-Không cho phép một `KeyName` mới tự tạo một entry trong trusted registry.
+Never allow a new `KeyName` to automatically create an entry in the trusted registry.
 
-### 4.3. `X509Data`: thông tin chứng thư X.509
+### 4.3. `X509Data`: X.509 Certificate Information
 
-`X509Data` có thể chứa:
+`X509Data` can contain:
 - `X509Certificate`;
 - `X509IssuerSerial`;
 - `X509SubjectName`;
 - `X509SKI` (subject key identifier);
 - `X509CRL`;
-- hoặc các cấu trúc theo contract.
+- or other contract-specific structures.
 
-Nó giúp tìm certificate hoặc chuỗi certificate liên quan, nhưng **certificate được gửi trong XML chưa phải trust anchor**.
+It helps locate a certificate or related certificate chain, yet **a certificate sent inside XML is not a trust anchor**.
 
-Để tin một chữ ký dựa trên X.509, ứng dụng thường phải:
-1. Tìm candidate leaf certificate/public key.
-2. Xây dựng và xác minh **certificate path** theo PKIX tới trust anchor **đã cấu hình bên ngoài XML**.
-3. Kiểm tra thời hạn hiệu lực theo thời điểm xác minh có chính sách rõ ràng.
-4. Kiểm tra key usage phù hợp, chính sách extended key usage nếu áp dụng.
-5. Kiểm tra revocation (CRL/OCSP) theo policy, bao gồm fail-open/fail-closed được quy định rõ.
-6. Gắn chứng thư đã xác thực với **đúng đối tác/tenant/role** mà hệ thống cho phép ký loại tài liệu này.
-7. Dùng public key của leaf đã được chấp nhận để xác minh XMLDSig.
-8. Chỉ tiêu thụ nội dung đã ký sau khi cấu trúc và business policy đạt yêu cầu.
+To trust an X.509-based signature, the application typically must:
+1. Locate the candidate leaf certificate/public key.
+2. Build and validate a PKIX **certificate path** up to a trust anchor **configured outside XML**.
+3. Check the validity period at a well-defined verification time per policy.
+4. Check appropriate key usage and extended key usage policies if applicable.
+5. Check revocation (CRL/OCSP) per policy, including explicitly defined fail-open/fail-closed behavior.
+6. Bind the validated certificate to the **exact partner/tenant/role** permitted by the system to sign this document type.
+7. Use the accepted leaf's public key to verify XMLDSig.
+8. Only consume signed content once structure and business policies are satisfied.
 
-**Đặc biệt:** Certificate chain hợp lệ tới một CA công khai **không tự động có quyền ký đơn hàng/tài liệu nội bộ của bạn**. Identity và authorization là bước riêng. Ngược lại, một dịch vụ chỉ cần tin một partner key đã pin thì không nhất thiết cần PKI nếu contract cho phép pinning.
+**Specifically:** A certificate chain valid to a public CA **does not automatically confer authority to sign your internal orders/documents**. Identity and authorization are separate steps. Conversely, a service that only needs to trust a pinned partner key does not necessarily need PKI if the contract permits pinning.
 
-### 4.4. `RetrievalMethod`: tham chiếu để tìm khóa
+### 4.4. `RetrievalMethod`: A Reference for Fetching a Key
 
-`RetrievalMethod` có thể chứa URI/tham chiếu đến nội dung khóa. Nếu một chương trình tự động tải external URL từ untrusted KeyInfo, nó có thể tạo rủi ro SSRF và sai trust boundary.
+`RetrievalMethod` can contain a URI/reference to key material. If a program automatically fetches external URLs from untrusted `KeyInfo`, it introduces SSRF risks and violates trust boundaries.
 
-Chính sách mặc định an toàn:
-- Không tự dereference external URL từ untrusted `RetrievalMethod`.
-- Hạn chế remote resolution bằng `URIDereferencer` hoặc từ chối hoàn toàn.
-- Nếu cần external key directory, endpoint phải đến từ **trusted configuration**, có identity/TLS, policy, caching, timeout và rotation riêng.
-- Việc tải thành công certificate/public key **không chứng minh nó đáng tin**.
+Safe default policy:
+- Do not automatically dereference external URLs from untrusted `RetrievalMethod`.
+- Restrict remote resolution using `URIDereferencer` or reject it outright.
+- If an external key directory is required, the endpoint must come from **trusted configuration**, with dedicated identity/TLS, policy, caching, timeouts, and rotation.
+- Successfully downloading a certificate/public key **does not prove it is trustworthy**.
 
-## 5. Phân tách bốn quyết định về “đáng tin”
+## 5. Separating Four Decisions About "Trust"
 
-| Quyết định | Câu hỏi cần trả lời | Nơi xử lý |
+| Decision | Question to Answer | Where Handled |
 | --- | --- | --- |
-| **Key discovery** | Lấy public key candidate từ đâu? | KeyInfo/KeyName/KeyValue/X509Data hoặc cấu hình |
-| **Key trust** | Key có thuộc tập được chấp nhận không? | Pinning, trusted registry, certificate-path policy |
-| **Crypto validation** | Chữ ký/digest có đúng với selected key không? | `XMLSignature.validate()` |
-| **Authorization + payload binding** | Key này có quyền ký tài liệu/đối tác đó và đúng signed object không? | Business + XML structure policy |
+| **Key discovery** | Where do we get the candidate public key? | KeyInfo/KeyName/KeyValue/X509Data or config |
+| **Key trust** | Is the key in the accepted set? | Pinning, trusted registry, certificate-path policy |
+| **Crypto validation** | Do signature/digests verify against the selected key? | `XMLSignature.validate()` |
+| **Authorization + payload binding** | Is this key authorized to sign that document/partner and the exact signed object? | Business + XML structure policy |
 
-Không thể gộp cả bốn thành một boolean chỉ bằng cách gọi `XMLSignature.validate()`.
+You cannot collapse all four into a single boolean simply by calling `XMLSignature.validate()`.
 
-### 5.1. Key material không đồng nghĩa trust anchor
+### 5.1. Key Material Is Not a Trust Anchor
 
-Trusted sources có thể là:
-- Public key/certificate đã được provision qua kênh quản trị bảo mật.
-- Keystore local `PKCS12`/`JKS` được triển khai và cập nhật có kiểm soát.
-- Trust anchors dùng cho PKIX và partner identity rules.
-- Một key registry/KMS/HSM được xác thực và kiểm soát quyền.
-- Key configuration versioned theo partner/tenant/environment.
+Trusted sources can be:
+- Public keys/certificates provisioned via secure administrative channels.
+- Local `PKCS12`/`JKS` keystores deployed and updated under change control.
+- Trust anchors used for PKIX and partner identity rules.
+- An authenticated and access-controlled key registry/KMS/HSM.
+- Versioned key configuration scoped by partner/tenant/environment.
 
-Untrusted inputs gồm:
-- `KeyValue` embedded trong XML.
-- `KeyName` hoặc `X509SubjectName` do người gửi khai báo.
-- Certificate chain do chính XML đính kèm nếu chưa được validated.
-- `RetrievalMethod` URL do XML chỉ định.
+Untrusted inputs include:
+- Embedded `KeyValue` in XML.
+- `KeyName` or `X509SubjectName` declared by the sender.
+- Certificate chains attached by the XML itself before validation.
+- `RetrievalMethod` URLs specified by XML.
 
-### 5.2. Khi nào dùng pinning?
+### 5.2. When to Use Pinning?
 
-**Public-key pinning** hữu ích nếu tích hợp có số lượng đối tác ít và biết trước public key. Ứng dụng lấy key từ nguồn tin cậy, kiểm tra public key embedded trùng key trusted (nếu có), và verify. Quản trị phải có:
-- Khóa mới được approved **out-of-band**.
-- Trusted key sets theo partner và thuật toán.
-- Rollover window có hạn sử dụng.
+**Public-key pinning** is useful when an integration has a small number of partners with pre-known public keys. The application fetches the key from a trusted source, checks that any embedded public key matches the trusted key (if present), and verifies. Administration must enforce:
+- New keys approved **out-of-band**.
+- Trusted key sets scoped by partner and algorithm.
+- Time-limited rollover windows.
 - Key revocation/emergency removal.
-- Auditing cho mọi thay đổi trust configuration.
+- Auditing for all trust configuration changes.
 
-Không cập nhật pin tự động khi XML có KeyValue không khớp. Pinning làm giảm phụ thuộc CA nhưng chuyển trách nhiệm key lifecycle cho tổ chức.
+Never automatically update a pin when XML presents a mismatched `KeyValue`. Pinning reduces CA dependence while shifting key lifecycle responsibilities to the organization.
 
-### 5.3. Khi nào dùng PKIX?
+### 5.3. When to Use PKIX?
 
-**PKIX path validation** phù hợp khi policy dựa trên một hệ thống PKI: nhiều khóa/certificates, chain tới CA trusted và xác định identity dựa trên certificate attributes.
+**PKIX path validation** fits when policy relies on a PKI system: many keys/certificates, chains to trusted CAs, and identity determination from certificate attributes.
 
-`CertPathValidator.getInstance("PKIX")`, `PKIXParameters`, `TrustAnchor` và `CertPathBuilder` là các Java Security APIs hiện hành. Tuy nhiên certificate chain/trust chỉ là một phần; ứng dụng còn phải map signer vào role/tenant và các signing profiles được phép.
+`CertPathValidator.getInstance("PKIX")`, `PKIXParameters`, `TrustAnchor`, and `CertPathBuilder` are current Java Security APIs. However, certificate chains/trust are only one piece; the application must still map the signer to roles/tenants and allowed signing profiles.
 
-### 5.4. Thời điểm kiểm tra
+### 5.4. Verification Time
 
-Chữ ký có thể được tạo trước khi certificate hết hạn nhưng đến lúc verify certificate đã hết hạn. Quyết định tin chữ ký lịch sử cần **trusted timestamp hoặc bằng chứng thời gian**, certificate status và chính sách lưu trữ/chứng cứ. Không đơn giản lấy một `SigningTime` do XML tự khai và coi nó là mốc thời gian đáng tin.
+A signature might be created before a certificate expires, yet by verification time the certificate has expired. Deciding whether to trust historical signatures requires a **trusted timestamp or time evidence**, certificate status, and archival/evidence policies. Do not simply take a self-asserted `SigningTime` from XML and treat it as a trusted timestamp.
 
-## 6. `KeySelector` và `DOMValidateContext`
+## 6. `KeySelector` and `DOMValidateContext`
 
-`javax.xml.crypto.KeySelector` là abstract class với method:
+`javax.xml.crypto.KeySelector` is an abstract class with the method:
 
 ```java
 KeySelectorResult select(
@@ -281,22 +281,22 @@ KeySelectorResult select(
         throws KeySelectorException;
 ```
 
-Mỗi tham số:
+Each parameter:
 
-- `keyInfo`: gợi ý tìm khóa, có thể `null` nếu không được đưa vào.
-- `purpose`: mục đích sử dụng khóa, ví dụ `VERIFY`.
-- `method`: thuật toán liên quan, như RSA-SHA256.
-- `context`: context của phiên xử lý XML crypto; có thể chứa config của ứng dụng.
-- `KeySelectorResult`: đối tượng trả về `Key` được chọn.
+- `keyInfo`: hint for finding the key; may be `null` if omitted.
+- `purpose`: intended use of the key, e.g., `VERIFY`.
+- `method`: associated algorithm, such as RSA-SHA256.
+- `context`: the XML crypto processing context; can hold application config.
+- `KeySelectorResult`: object returning the selected `Key`.
 
-Một implementation thực tế nên:
-- Nhận dạng đúng `purpose` và algorithm allowlist.
-- Không tùy tiện tìm khóa từ untrusted URI.
-- Tìm partner key chỉ trong nguồn tin cậy.
-- Từ chối KeyInfo rỗng, unknown alias hoặc key không được phép.
-- Giữ key/trust policy nhất quán với document type/tenant.
+A practical implementation should:
+- Verify the expected `purpose` and algorithm allowlist.
+- Never fetch keys from untrusted URIs.
+- Look up partner keys strictly in trusted sources.
+- Reject empty `KeyInfo`, unknown aliases, or disallowed keys.
+- Keep key/trust policies consistent with document type/tenant.
 
-### 6.1. DOMValidateContext nhận trực tiếp một trusted key
+### 6.1. `DOMValidateContext` Directly Receiving a Trusted Key
 
 ```java
 DOMValidateContext ctx =
@@ -306,11 +306,11 @@ ctx.setProperty(
         Boolean.TRUE);
 ```
 
-Nếu chỉ có một partner key trusted, cách này có thể đơn giản hơn tự viết `KeySelector`. Nhưng application **vẫn** cần kiểm soát Reference URI, signed element, document structure và authorization.
+When there is only one trusted partner key, this can be simpler than writing a custom `KeySelector`. However, the application **still** needs to check Reference URIs, the signed element, document structure, and authorization.
 
-### 6.2. Khi có nhiều keys: selector theo trusted registry
+### 6.2. When There Are Multiple Keys: Selector Backed by a Trusted Registry
 
-`KeyName` chỉ là alias. Registry do ứng dụng quản lý:
+`KeyName` is only an alias. Application-managed registry:
 
 ```java
 Map<String, PublicKey> approved = Map.of(
@@ -318,21 +318,21 @@ Map<String, PublicKey> approved = Map.of(
 );
 ```
 
-Selector có thể dùng alias để lấy đúng key **đã có trong approved**. Đừng viết code nếu alias không có thì tự lấy embedded `KeyValue` rồi coi là trusted; đó là **fallback fail-open**.
+The selector can use the alias to fetch the exact key **already present in `approved`**. Never write code that falls back to extracting an embedded `KeyValue` and treating it as trusted if the alias is missing; that is a **fail-open fallback**.
 
-### 6.3. Các exception cần xử lý
+### 6.3. Exceptions to Handle
 
-`KeySelectorException` có thể xảy ra khi selector không tìm được khóa hợp lệ. Trong DOM XMLDSig validation, nó có thể được wrap thành `XMLSignatureException`. `MarshalException` xảy ra khi XMLDSig không hợp lệ hoặc không thể unmarshal.
+`KeySelectorException` can occur when the selector fails to find a valid key. In DOM XMLDSig validation, it may be wrapped in an `XMLSignatureException`. `MarshalException` occurs when XMLDSig is invalid or cannot be unmarshalled.
 
-Ứng dụng production nên:
-- Từ chối validation thất bại.
-- Ghi safe error categories, không log private key hay toàn bộ XML chứa dữ liệu bí mật.
-- Không retry bằng cách **tắt secureValidation** hoặc dùng random `KeyValue`.
-- Không trả chi tiết trusted-key registry ra public response.
+Production applications should:
+- Reject failed validations.
+- Log safe error categories without logging private keys or full XML containing confidential data.
+- Never retry by **disabling `secureValidation`** or accepting a random `KeyValue`.
+- Never expose details of the trusted-key registry in public responses.
 
-## 7. `secureValidation`, thuật toán và giới hạn chính sách
+## 7. `secureValidation`, Algorithms, and Policy Limits
 
-JDK hiện hành hỗ trợ:
+Current JDKs support:
 
 ```java
 context.setProperty(
@@ -340,66 +340,66 @@ context.setProperty(
         Boolean.TRUE);
 ```
 
-Theo tài liệu Java SE 26, **secure validation mode được bật mặc định** trên JDK provider. Nó áp dụng các ràng buộc trong `jdk.xml.dsig.secureValidationPolicy`, chẳng hạn giới hạn transforms/references, cấm nhiều thuật toán yếu, hạn chế external URI schemes, duplicate IDs và một số kiểu reference/transform nguy hiểm. Chi tiết policy có thể thay đổi theo JDK update.
+Per Oracle Java SE 26 documentation, **secure validation mode is enabled by default** in the JDK provider. It enforces constraints in `jdk.xml.dsig.secureValidationPolicy`, such as limiting transforms/references, forbidding many weak algorithms, and restricting external URI schemes, duplicate IDs, and dangerous reference/transform types. Policy details may change across JDK updates.
 
-**Không tắt secure validation để giải quyết chữ ký thất bại**. Nếu một hệ thống cũ dùng MD5, SHA-1 hoặc transforms không còn phù hợp, hướng đi là cập nhật format/protocol của người gửi, không hạ bảo vệ cho untrusted XML.
+**Never disable secure validation to resolve a failed signature.** If a legacy system uses MD5, SHA-1, or outdated transforms, the right direction is to update the sender's format/protocol, not lower protections for untrusted XML.
 
-**Quan trọng về override:** System property `org.jcp.xml.dsig.secureValidation` có thể **ghi đè** giá trị được đặt trong `DOMValidateContext`, theo JDK. Kiểm tra startup/runtime configuration; đừng tuyên bố chỉ mỗi lệnh `setProperty(..., TRUE)` bảo đảm bất biến nếu ứng dụng cho phép system property tắt mode.
+**Important regarding overrides:** System property `org.jcp.xml.dsig.secureValidation` can **override** the value set in `DOMValidateContext`, per the JDK. Audit startup/runtime configuration; do not claim `setProperty(..., TRUE)` alone guarantees an invariant if the app lets system properties disable the mode.
 
-### 7.1. Thuật toán trong ví dụ
+### 7.1. Algorithms in the Example
 
-Ví dụ dùng:
+The example uses:
 - `SignatureMethod.RSA_SHA256`.
 - `DigestMethod.SHA256`.
 - `CanonicalizationMethod.EXCLUSIVE`.
-- Một `Reference URI="#payload"`.
-- Một exclusive canonicalization transform cho reference.
-- Cặp khóa RSA **2048-bit** chỉ để kiểm thử trong bộ nhớ.
+- One `Reference URI="#payload"`.
+- One exclusive canonicalization transform for the reference.
+- A **2048-bit** RSA key pair solely for in-memory testing.
 
-Đây là lựa chọn còn áp dụng với Java 17+. Với production, thuật toán/độ dài khóa cần tuân thủ security policy của tổ chức, thời gian lưu trữ và profile tương tác đối tác; không suy rằng minimum do JDK secureValidation cho phép chính là khuyến nghị bảo mật của công ty.
+These choices remain valid in Java 17+. In production, algorithms/key sizes must adhere to organizational security policy, retention lifecycles, and partner interop profiles; do not assume the minimum permitted by JDK `secureValidation` represents your company's security recommendation.
 
-Không dùng `SignatureMethod.RSA_SHA1` hoặc `DigestMethod.SHA1` làm lựa chọn mới khi đã có SHA-256. Không tự đặt algorithm URI lấy từ XML thành một thuật toán “được phép” mà không qua allowlist.
+Never pick `SignatureMethod.RSA_SHA1` or `DigestMethod.SHA1` for new work when SHA-256 is available. Never treat an algorithm URI pulled from XML as "permitted" without checking an allowlist.
 
-### 7.2. Canonicalization không có nghĩa mọi data đều được ký
+### 7.2. Canonicalization Does Not Mean All Data Is Signed
 
-Canonicalization chuẩn hóa cách byte hóa node được ký. Nó không biến **mọi sibling XML element** thành signed data. Nếu `Reference` chỉ trỏ tới `#payload`, các sibling ngoài `Payload` không được bảo vệ chỉ nhờ chúng ở chung `Envelope`.
+Canonicalization normalizes how a signed node is converted to bytes. It does not turn **every sibling XML element** into signed data. If `Reference` only targets `#payload`, siblings outside `Payload` are not protected merely by sharing an `Envelope`.
 
-## 8. XML Signature Wrapping và reference binding
+## 8. XML Signature Wrapping and Reference Binding
 
-XML wrapping là nhóm lỗi ứng dụng **xác minh một node nhưng sử dụng node khác**.
+XML wrapping is a class of vulnerabilities where an application **verifies one node yet consumes another**.
 
-Ví dụ nguy hiểm:
-- Chữ ký tham chiếu `#payload` hợp lệ.
-- Kẻ tấn công thêm một `Payload` thứ hai có giá trị gian lận.
-- Code nghiệp vụ lấy “Payload đầu tiên/ở vị trí tiện lợi” mà không chắc nó là node đã được verify.
-- Hệ thống chấp nhận dữ liệu **không nằm trong tập được ký**.
+Dangerous scenario:
+- The signature validly references `#payload`.
+- An attacker injects a second `Payload` with fraudulent values.
+- Business code reads "the first/convenient Payload" without confirming it was the verified node.
+- The system accepts data **outside the signed set**.
 
-Các kiểm tra cần có trước/sau validation:
-1. Có đúng số lượng `Signature` theo protocol.
-2. `Signature` nằm đúng vị trí cấu trúc mong đợi.
-3. Có đúng `Payload` được phép, parent node đúng.
-4. ID của phần tử mục tiêu là duy nhất trong scope đã kiểm soát.
-5. `SignedInfo` có đúng số lượng `Reference` và URI được phép.
-6. Không dereference `http:`, `https:`, `file:` hoặc URI bất ngờ.
-7. Digest/signature/transform algorithms nằm trong allowlist.
-8. Đưa **chính phần tử đã được tham chiếu và xác minh** cho business logic.
-9. Nếu XML schema có phép chứa thêm nodes, chỉ tin các nodes đã ký theo contract.
-10. Không chỉ dựa vào `getElementsByTagName("Amount").item(0)` trên toàn tài liệu nếu chưa xác minh cấu trúc.
+Required checks before/after validation:
+1. Expected `Signature` count per protocol.
+2. `Signature` located at the expected structural position.
+3. Exact allowed `Payload` with the right parent node.
+4. Target element ID is unique within the controlled scope.
+5. `SignedInfo` has the exact permitted `Reference` count and URI.
+6. No dereferencing of `http:`, `https:`, `file:`, or unexpected URIs.
+7. Digest/signature/transform algorithms are on the allowlist.
+8. Pass **the exact referenced and verified element** to business logic.
+9. If the XML schema permits extra nodes, trust only the signed nodes per contract.
+10. Do not rely on document-wide `getElementsByTagName("Amount").item(0)` without verifying structure.
 
-### 8.1. ID attribute phải được đăng ký đúng
+### 8.1. ID Attribute Must Be Properly Registered
 
-DOM thường không tự coi một attribute tên `Id` là XML ID. Dùng:
+DOM typically does not treat an attribute named `Id` as an XML ID automatically. Use:
 
 ```java
 validateContext.setIdAttributeNS(
         payloadElement, null, "Id");
 ```
 
-Lệnh này đăng ký ID đã được xác định bởi ứng dụng để resolving `URI="#payload"`. Nó **không** thay việc kiểm tra duplicate IDs và đúng vị trí. Đừng để untrusted XML tự chọn một ID trùng rồi tin lookup luôn đúng node.
+This registers the application-verified ID for resolving `URI="#payload"`. It **does not** replace checking duplicate IDs and proper placement. Never let untrusted XML pick a duplicate ID and assume lookup always resolves the right node.
 
 ### 8.2. Custom URIDereferencer
 
-Có thể giới hạn đúng URI được phép:
+You can restrict the exact permitted URI:
 
 ```java
 URIDereferencer base = signatureFactory.getURIDereferencer();
@@ -413,11 +413,11 @@ validateContext.setURIDereferencer(
         });
 ```
 
-Đây là snippet cần các biến `signatureFactory` và `validateContext`. Phương pháp này không bảo đảm toàn bộ policy nếu ứng dụng còn các chỗ dereference ở layer khác, nhưng chặn một đường reference không mong muốn tại điểm validate.
+This snippet requires `signatureFactory` and `validateContext`. This technique does not guarantee the entire policy if the application dereferences elsewhere in another layer, but it blocks unwanted references at the validation point.
 
-## 9. Các mô hình trust thường dùng
+## 9. Common Trust Models
 
-### 9.1. A — Đối tác duy nhất, public key đã biết
+### 9.1. A — Single Partner, Known Public Key
 
 ```text
 Trusted deploy configuration:
@@ -433,9 +433,9 @@ XMLSignature.validate()
 Business signature profile + payload binding
 ```
 
-Không cần `KeyInfo`. Nếu bên gửi có KeyInfo, validator không nhất thiết phải dùng nó.
+No `KeyInfo` needed. If the sender includes `KeyInfo`, the validator does not need to use it.
 
-### 9.2. B — Nhiều đối tác, KeyName chỉ là hint
+### 9.2. B — Multiple Partners, KeyName as Hint Only
 
 ```text
 <ds:KeyName>partner-prod</ds:KeyName>  [UNTRUSTED]
@@ -450,9 +450,9 @@ PublicKey of approved "partner-prod"
 Crypto + authorization validation
 ```
 
-Chỉ mapping được key từ registry không đủ nếu XML của đối tác B lại yêu cầu quyền đối tác A. Cần gắn registry với **expected sender identity** do transport/tenant/business context cung cấp.
+Merely mapping a key from the registry is insufficient if partner B's XML claims partner A's privileges. Bind the registry against the **expected sender identity** supplied by transport/tenant/business context.
 
-### 9.3. C — Certificate chain với X509Data
+### 9.3. C — Certificate Chain with X509Data
 
 ```text
 <X509Data>certificate(s)</X509Data> [UNTRUSTED CANDIDATES]
@@ -471,11 +471,11 @@ Leaf public key -> XMLSignature.validate()
 Signed payload + business authorization
 ```
 
-Không tin root CA nằm trong XML như một root CA của chính mình. `TrustAnchor` phải đến từ **nguồn ngoài XML**. Tham chiếu `X509IssuerSerial` hoặc subject name chỉ giúp *lookup*, không bảo đảm identity.
+Never trust a root CA sitting inside the XML as your own root CA. `TrustAnchor` must come from a **source outside XML**. `X509IssuerSerial` or subject name references only assist *lookup*, never proving identity.
 
-## 10. `X509Data` và PKIX: phân biệt xác thực certificate với XMLDSig
+## 10. `X509Data` and PKIX: Distinguishing Certificate Authentication from XMLDSig
 
-Một mô tả ngắn cho Java certificate validation:
+A short sketch of Java certificate validation:
 
 ```java
 CertificateFactory cf = CertificateFactory.getInstance("X.509");
@@ -492,22 +492,22 @@ validator.validate(path, params);
 PublicKey verifiedKey = leafCertificate.getPublicKey();
 ```
 
-Đây là **snippet minh họa, không chạy độc lập**: `leafCertificate`, `intermediateCertificate` và `trustedTrustAnchors` phải được cấp từ PKI/cấu hình đã xác thực; chain trong `generateCertPath` được sắp từ leaf đến intermediates và thường không đặt trust anchor vào path. `setRevocationEnabled(true)` còn cần cơ chế CRL/OCSP/cert stores/network policy phù hợp với triển khai. Không coi việc bật flag đã bảo đảm kết quả revocation được truy vấn đúng.
+This is an **illustrative, non-standalone snippet**: `leafCertificate`, `intermediateCertificate`, and `trustedTrustAnchors` must be supplied from verified PKI/configuration; the chain in `generateCertPath` is ordered from leaf to intermediates and normally omits the trust anchor from the path. `setRevocationEnabled(true)` also requires CRL/OCSP/cert stores/network policies suitable for deployment. Do not assume enabling the flag guarantees revocation checks are properly queried.
 
-Production cần bổ sung:
-- `leafCertificate.checkValidity(...)` theo validation-time policy.
-- Kiểm tra `KeyUsage` cho digital signature nếu profile bắt buộc.
-- Kiểm tra `ExtendedKeyUsage` khi có yêu cầu cụ thể.
-- Kiểm tra subject/SAN hoặc certificate policy theo expected partner identity.
-- Kiểm tra revocation và rotation theo trust policy.
-- Không chấp nhận unknown CA, self-signed certificate từ XML làm trust anchor.
-- Không cho fallback sang “bất kỳ KeyValue nào trong KeyInfo” nếu PKIX fail.
+Production must add:
+- `leafCertificate.checkValidity(...)` per validation-time policy.
+- `KeyUsage` verification for digital signatures if required by profile.
+- `ExtendedKeyUsage` verification when specifically required.
+- Subject/SAN or certificate policy verification matching expected partner identity.
+- Revocation and rotation checks per trust policy.
+- Rejecting unknown CAs or self-signed certificates from XML as trust anchors.
+- Never falling back to "any `KeyValue` in `KeyInfo`" if PKIX fails.
 
-Đối với dữ liệu đã ký lâu dài, dấu thời gian đáng tin và chứng cứ revocation lịch sử là một chủ đề riêng. Không suy ra một XML `SigningTime` chưa được bảo vệ là bằng chứng thời gian.
+For long-lived signed data, trusted timestamps and historical revocation evidence are separate topics. Never infer that an unprotected XML `SigningTime` constitutes valid time evidence.
 
-### 10.1. Keystore được provision ngoài XML
+### 10.1. Keystore Provisioned Outside XML
 
-Một public key đã được phê duyệt có thể nằm trong keystore:
+An approved public key can live in a keystore:
 
 ```java
 KeyStore store = KeyStore.getInstance("PKCS12");
@@ -522,31 +522,31 @@ if (cert == null) {
 PublicKey approvedKey = cert.getPublicKey();
 ```
 
-Đây là **snippet tích hợp**: cần `keystorePath`, `keystorePassword` do hệ thống secrets/config quản lý và imports `java.security.*`, `java.security.cert.Certificate`, `java.io.InputStream`, `java.nio.file.Files`. Nếu keystore chứa **trusted leaf certificate pinned**, khóa công khai đó có thể là trust source theo hợp đồng pinning. Nếu keystore chỉ chứa **CA roots**, vẫn cần PKIX path + signer identity validation, không tự gán mọi leaf signed by CA là đối tác được phép.
+This is an **integration snippet**: requiring `keystorePath` and `keystorePassword` managed by a secrets/config system, plus imports for `java.security.*`, `java.security.cert.Certificate`, `java.io.InputStream`, and `java.nio.file.Files`. If the keystore holds **pinned trusted leaf certificates**, that public key can serve as a trust source under a pinning contract. If the keystore only holds **CA roots**, you still need PKIX path + signer identity validation; never treat every leaf signed by the CA as an authorized partner.
 
-## 11. Thiết kế bộ kiểm thử: ký thật, xác minh thật và tách trust
+## 11. Test Suite Design: Real Signing, Real Verification, and Separating Trust
 
-Ví dụ Java 17+ sau không dùng mock XMLDSig. Nó dùng JDK DOM XML Digital Signature implementation để:
-1. Tạo hai cặp RSA-2048 độc lập: **partner** và **attacker**.
-2. Ký `Payload Id="payload"` bằng RSA-SHA256 và SHA-256.
-3. Ghi `KeyInfo` ở dạng `KeyValue` hoặc `KeyName`.
-4. Xác minh bằng **pinned public key**, **trusted alias registry** hoặc trực tiếp bằng public key đã biết.
-5. Cho thấy **unsafe selector** lấy bất kỳ `KeyValue` nào sẽ chấp nhận chữ ký attacker về mặt mật mã.
-6. Cho thấy pinned selector/direct trusted key **từ chối** cùng chữ ký attacker.
-7. Chứng minh giả mạo `KeyName` không tạo ra private key của partner.
-8. Phát hiện payload bị chỉnh sửa.
-9. Xác minh XML có thể được ký **không cần KeyInfo** khi key được biết ngoài XML.
-10. Từ chối duplicate ID, thêm Payload thứ hai, external Reference URI và nhiều Signature nodes.
-11. Bật `secureValidation` và chỉ dereference `#payload`.
+The Java 17+ example below does not mock XMLDSig. It uses the JDK DOM XML Digital Signature implementation to:
+1. Generate two independent RSA-2048 pairs: **partner** and **attacker**.
+2. Sign `Payload Id="payload"` using RSA-SHA256 and SHA-256.
+3. Write `KeyInfo` as `KeyValue` or `KeyName`.
+4. Verify using a **pinned public key**, a **trusted alias registry**, or directly with a known public key.
+5. Demonstrate that an **unsafe selector** taking any `KeyValue` will accept the attacker's signature cryptographically.
+6. Demonstrate that a pinned selector/direct trusted key **rejects** the exact same attacker signature.
+7. Prove that spoofing `KeyName` does not produce the partner's private key.
+8. Detect tampered payload.
+9. Verify XML can be signed **without KeyInfo** when the key is known externally.
+10. Reject duplicate IDs, an extra second Payload, external Reference URIs, and multiple `Signature` nodes.
+11. Enable `secureValidation` and dereference only `#payload`.
 12. Restrict signature/digest/canonicalization/transform algorithms.
 
-**Thiết kế bảo vệ:** Code chỉ chấp nhận **một `Envelope` có một `Payload` và một `Signature`**. Đây là profile XML giả định của bài, không phải profile chung của mọi XMLDSig implementations. Trên production, cần schema và rules theo đúng message format, không copy cứng tên `Envelope/Payload` vào các định dạng khác.
+**Protection design:** The code accepts only **one `Envelope` with one `Payload` and one `Signature`**. This is a hypothetical XML profile for the lesson, not a universal profile for all XMLDSig implementations. In production, enforce schemas and rules per the exact message format; never hardcode `Envelope/Payload` names across other formats.
 
-Bộ test đã chạy với `javac --release 17` và OpenJDK 24: **23/23 PASS**.
+The test suite ran on `javac --release 17` and OpenJDK 24: **23/23 PASS**.
 
-## 12. Chương trình Java 17+ hoàn chỉnh — `XmlSignatureTrustDemo.java`
+## 12. Complete Java 17+ Program — `XmlSignatureTrustDemo.java`
 
-Lưu **nguyên file** dưới đây. Không cần Maven, Gradle hay thư viện XMLDSig bên ngoài.
+Save the **exact file** below. No Maven, Gradle, or external XMLDSig libraries required.
 
 ```java
 import java.security.Key;
@@ -1067,20 +1067,20 @@ public final class XmlSignatureTrustDemo {
 }
 ```
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compile and Run
 
-Trong thư mục có file:
+In the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 XmlSignatureTrustDemo.java
 java XmlSignatureTrustDemo
 ```
 
-Chạy bằng JDK 17+ trên Linux/macOS hoặc Windows PowerShell nếu `java`/`javac` nằm trên PATH. Không cần database, thư viện Apache Santuario ngoài JDK, khóa private production hay certificate thật. Chương trình tạo hai cặp khóa **trong RAM** và mỗi lần chạy chữ ký có giá trị bytes khác nhau, nhưng tên assertions/output không đổi khi chạy thành công.
+Runs with JDK 17+ on Linux/macOS or Windows PowerShell if `java`/`javac` are on PATH. No database, external Apache Santuario libraries outside the JDK, production private keys, or real certificates are required. The program generates two key pairs **in RAM**, and each run produces different signature bytes, while assertion names/output remain constant on success.
 
-**Không đưa private key thật vào source code/test fixture.** Production nên dùng keystore/KMS/HSM hoặc secret management phù hợp; thông số crypto phải đáp ứng policy hiện hành.
+**Never place real private keys in source code/test fixtures.** Production should use a keystore/KMS/HSM or proper secret management; cryptographic parameters must comply with current policy.
 
-### 12.2. Stdout đã kiểm chứng trên OpenJDK 24
+### 12.2. Stdout Verified on OpenJDK 24
 
 ```text
 PASS independent-rsa-keys
@@ -1109,60 +1109,60 @@ PASS java-xml-crypto-factory-dom
 passed=23
 ```
 
-**Kết quả:** `javac --release 17` PASS, chạy trên OpenJDK 24 **23/23 assertions PASS**.
+**Result:** `javac --release 17` PASS, executed on OpenJDK 24 with **23/23 assertions PASS**.
 
-### 12.3. Tại sao đây là ví dụ bảo mật đáng nhớ?
+### 12.3. Why Is This a Memorable Security Example?
 
-Nhìn hai dòng:
+Look at these two lines:
 
 ```text
 PASS attacker-signature-cryptographically-valid
 PASS attacker-not-trusted-by-pinning
 ```
 
-Chúng **không mâu thuẫn**. Chữ ký của attacker đúng về mật mã khi sử dụng public key do chính attacker nhúng; nhưng public key đó không thuộc tập trusted keys của đối tác, nên hệ thống đúng phải **từ chối**.
+They **do not contradict each other**. The attacker's signature is cryptographically valid when verified with the public key embedded by the attacker; however, that public key does not belong to the partner's trusted key set, so the system rightly **rejects** it.
 
-`UnsafeKeyValue` trong code là **một anti-pattern có chủ đích để làm negative demonstration**. **Không sử dụng class này trong production để xác thực danh tính hoặc phân quyền**. Oracle tutorial cũng mô tả KeyValueKeySelector đơn giản là ví dụ tìm key, không kiểm tra trust.
+`UnsafeKeyValue` in the code is **an intentional anti-pattern for negative demonstration**. **Never use this class in production to authenticate identity or authorize actions**. The Oracle tutorial likewise describes a simple `KeyValueKeySelector` as an example of finding a key, not verifying trust.
 
-## 13. Phân tích các nhóm test
+## 13. Analysis of Test Groups
 
-| Nhóm kiểm thử | Kết quả | Ý nghĩa |
+| Test group | Result | Meaning |
 | --- | --- | --- |
-| Hai cặp RSA độc lập | `independent-rsa-keys` | Attacker không có private key của partner |
-| KeyValue | `keyvalue-present` | XML có thể mang public key |
-| PinnedKeyValue | `trusted-keyvalue-validated` | Embedded key phải trùng trusted key |
-| Direct key | `trusted-direct-key-validated` | Có thể bỏ qua KeyInfo khi key trusted đã biết |
-| Wrong trust | `wrong-pinned-key-rejected` | Chữ ký thật của partner không hợp lệ với pin sai |
-| Unsafe KeyValue | `attacker-signature-cryptographically-valid` | Chỉ verify bằng khóa tự khai không xác thực identity |
-| Safe trust | `attacker-not-trusted-by-pinning` | Pinning chặn key lạ |
-| Payload integrity | `payload-tampering-detected` | Sửa phần đã ký làm digest/signature fail |
-| KeyName alias | `trusted-keyname-alias-resolves` | Tên chỉ chọn key trong registry |
-| Spoofing | `spoofed-alias-cannot-forge-signature` | Chỉ đặt tên đúng không tạo chữ ký bằng private key trusted |
-| No KeyInfo | `no-keyinfo-allowed-with-external-key` | KeyInfo optional khi trusted key được cung cấp riêng |
-| Duplicate ID | `duplicate-id-rejected` | Giảm rủi ro ID reference confusion |
-| Duplicate Payload | `unexpected-payload-rejected` | Tránh app đọc payload giả |
-| External URI | `external-reference-rejected-before-dereference` | Không tải URI không mong muốn |
-| Multiple Signatures | `multiple-signatures-rejected` | Profile đòi đúng một signature |
-| Separate Context | `separate-validate-context-reusable-policy` | Mỗi validation dùng context mới |
+| Two independent RSA pairs | `independent-rsa-keys` | Attacker lacks partner's private key |
+| KeyValue | `keyvalue-present` | XML can carry a public key |
+| PinnedKeyValue | `trusted-keyvalue-validated` | Embedded key must match trusted key |
+| Direct key | `trusted-direct-key-validated` | KeyInfo can be omitted when trusted key is known |
+| Wrong trust | `wrong-pinned-key-rejected` | Valid partner signature fails against wrong pin |
+| Unsafe KeyValue | `attacker-signature-cryptographically-valid` | Verifying with self-asserted key alone does not verify identity |
+| Safe trust | `attacker-not-trusted-by-pinning` | Pinning blocks unknown keys |
+| Payload integrity | `payload-tampering-detected` | Modifying signed data causes digest/signature failure |
+| KeyName alias | `trusted-keyname-alias-resolves` | Name only selects a key from the registry |
+| Spoofing | `spoofed-alias-cannot-forge-signature` | Merely supplying the right name cannot forge a trusted signature |
+| No KeyInfo | `no-keyinfo-allowed-with-external-key` | KeyInfo is optional when trusted key is supplied separately |
+| Duplicate ID | `duplicate-id-rejected` | Reduces ID reference confusion risk |
+| Duplicate Payload | `unexpected-payload-rejected` | Prevents app from reading a decoy payload |
+| External URI | `external-reference-rejected-before-dereference` | Never fetches unwanted URIs |
+| Multiple Signatures | `multiple-signatures-rejected` | Profile requires exactly one signature |
+| Separate Context | `separate-validate-context-reusable-policy` | Each validation uses a fresh context |
 
-**Giới hạn của fixture:** Nó tạo DOM XML từ đầu bằng `DocumentBuilder.newDocument()` chứ **không parse raw XML từ attacker**. Khi dùng XML nhận từ network/file, ứng dụng còn cần **DOM parser chống XXE**, byte/depth limits và validation structure đầy đủ. Nó chứng minh chính sách khóa và References đã test; không thay thế audit security hay integration testing cho một XML signing protocol cụ thể.
+**Fixture limitation:** It builds DOM XML from scratch via `DocumentBuilder.newDocument()` rather than **parsing raw XML from an attacker**. When receiving XML from network/files, the application also needs an **XXE-hardened DOM parser**, byte/depth limits, and full structural validation. It demonstrates the tested key and Reference policies; it does not replace a security audit or integration testing for a specific XML signing protocol.
 
-## 14. Xây bộ xác minh production theo nguyên tắc fail closed
+## 14. Building a Production Verifier Under Fail-Closed Principles
 
-### 14.1. Parse XML an toàn trước khi verify
+### 14.1. Securely Parse XML Before Verification
 
-Với untrusted XML, cấu hình DOM parser:
+For untrusted XML, configure the DOM parser:
 - `DocumentBuilderFactory.setNamespaceAware(true)`.
-- Chặn DOCTYPE và external entities.
+- Disable DOCTYPE and external entities.
 - `ACCESS_EXTERNAL_DTD=""`, `ACCESS_EXTERNAL_SCHEMA=""`.
-- Chặn XInclude khi không dùng.
-- Giới hạn input bytes, độ sâu, timeouts.
-- Từ chối provider nếu không thực thi được security settings.
-- Không parse lại XML bằng một parser yếu sau khi đã verify.
+- Disable XInclude when unused.
+- Enforce input bytes, depth, and timeout limits.
+- Reject the provider if it cannot enforce security settings.
+- Never reparse XML with a weaker parser after verification.
 
-**Lưu ý:** XMLDSig DOM API và StAX là hai chủ đề khác nhau. Đừng nghĩ chỉ vì một pipeline dùng một StAX parser an toàn ở bước đầu, bước DOM parse nội bộ ở bước sau tự được bảo vệ.
+**Note:** The XMLDSig DOM API and StAX are two separate topics. Do not assume that because a pipeline uses a secure StAX parser upfront, an internal DOM parse step later is automatically protected.
 
-### 14.2. Bắt đúng exception khi validate
+### 14.2. Catching the Right Exceptions During Validation
 
 ```java
 try {
@@ -1180,273 +1180,273 @@ try {
 }
 ```
 
-Đây là **snippet trong method** cần `xmlSignatureFactory` và `validateContext` hợp lệ. Production còn có thể gặp lỗi cấu hình/algorithm/KeySelector cần log category an toàn. Không phản hồi raw private key, full XML hoặc secret values.
+This is an **in-method snippet** requiring valid `xmlSignatureFactory` and `validateContext`. Production may also encounter configuration/algorithm/`KeySelector` errors requiring safe category logging. Never return raw private keys, full XML, or secret values.
 
-### 14.3. Xác thực nguồn tin cậy và chữ ký nên có kết quả riêng
+### 14.3. Trust Verification and Signature Verification Should Have Separate Outcomes
 
-Thay vì một boolean “valid” duy nhất, nên phân loại:
-- `UNTRUSTED_KEY`: không tìm được key đã được duyệt.
-- `BAD_SIGNATURE`: signature cryptographic verification fail.
-- `BAD_REFERENCE`: Reference không đúng expected signed object.
-- `BAD_ALGORITHM`: algorithm/transform bị cấm.
-- `BAD_CERT_PATH`: X.509 certificate path không đạt policy.
-- `UNAUTHORIZED_SIGNER`: key được tin ở cấp PKI nhưng không có quyền ký tài liệu này.
-- `MALFORMED_XML`: XML parse/schema/structure không hợp lệ.
-- `EXPIRED_OR_REVOKED`: ký dựa vào cert không còn hợp lệ theo policy.
-- `POLICY_MISMATCH`: tenant/partner/document type sai.
+Instead of a single "valid" boolean, classify failures:
+- `UNTRUSTED_KEY`: no approved key found.
+- `BAD_SIGNATURE`: cryptographic signature verification failed.
+- `BAD_REFERENCE`: Reference does not match expected signed object.
+- `BAD_ALGORITHM`: disallowed algorithm/transform.
+- `BAD_CERT_PATH`: X.509 certificate path failed policy.
+- `UNAUTHORIZED_SIGNER`: key trusted at PKI level yet unauthorized to sign this document.
+- `MALFORMED_XML`: invalid XML parse/schema/structure.
+- `EXPIRED_OR_REVOKED`: signed using a cert no longer valid per policy.
+- `POLICY_MISMATCH`: wrong tenant/partner/document type.
 
-Đây là **gợi ý error taxonomy của ứng dụng**, không phải các constants có sẵn trong JDK. Đừng trả quá chi tiết về trusted-key database cho người gửi chưa xác thực.
+This is a **suggested application error taxonomy**, not built-in JDK constants. Do not expose excessive details about the trusted-key database to unauthenticated senders.
 
-### 14.4. Tránh TOCTOU trên DOM
+### 14.4. Avoiding TOCTOU on DOM
 
-Javadoc `DOMValidateContext` ghi rõ: hành vi của một `XMLSignature` được unmarshal là **undefined nếu caller thay đổi underlying DOM tree sau đó**. Vì vậy:
-- Không chia sẻ một mutable DOM giữa threads để người khác thay đổi trong lúc verify.
-- Không thay payload sau khi verify nhưng trước khi business consume.
-- Không reuse cùng `DOMValidateContext` với nhiều `XMLSignature` khác nhau.
-- Tạo validation context mới cho mỗi document/signature.
-- Sau khi verify, truyền trực tiếp immutable/trusted representation của **đúng signed node** vào business layer.
+The `DOMValidateContext` Javadoc explicitly warns that the behavior of an unmarshalled `XMLSignature` is **undefined if the caller subsequently mutates the underlying DOM tree**. Therefore:
+- Never share a mutable DOM across threads where another thread could modify it during verification.
+- Never alter payload between verification and business consumption.
+- Never reuse the same `DOMValidateContext` across different `XMLSignature` instances.
+- Create a fresh validation context for each document/signature.
+- After verifying, pass an immutable/trusted representation of the **exact signed node** directly to the business layer.
 
-## 15. Key rotation, partner identity và môi trường
+## 15. Key Rotation, Partner Identity, and Environments
 
-Một ứng dụng thật nên lưu trust policy như cấu hình có version:
+A real application should store trust policies as versioned configuration:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `partnerId` | `partner-A` | Identity từ trusted partner registry |
-| `environment` | `production` | Không nhầm staging keys với production |
-| `keyId` | `partner-A-2026` | Nhãn versioned, không tự là authority |
+| `partnerId` | `partner-A` | Identity from trusted partner registry |
+| `environment` | `production` | Prevent staging keys from mixing with production |
+| `keyId` | `partner-A-2026` | Versioned label, not an authority by itself |
 | `algorithm` | `RSA-SHA256` | Allowed signature algorithm |
-| `publicKeyFingerprint` | SHA-256 của SPKI bytes | So khớp key pin; fingerprint lấy từ trusted config |
-| `notBefore/notAfter` | Policy dates | Window chấp nhận key |
-| `documentTypes` | invoice/payment | Quyền ký theo loại tài liệu |
+| `publicKeyFingerprint` | SHA-256 of SPKI bytes | Key pin matching; fingerprint sourced from trusted config |
+| `notBefore/notAfter` | Policy dates | Acceptance window for the key |
+| `documentTypes` | invoice/payment | Signing permissions by document type |
 | `status` | approved/retired/revoked | Lifecycle |
-| `source` | PKCS12/KMS/config | Nguồn provision đáng tin |
+| `source` | PKCS12/KMS/config | Trusted provisioning source |
 
-Khi key rotation:
-1. Tạo/nhận new public key qua authenticated out-of-band process.
-2. Review và approve key mới trước khi sử dụng.
-3. Cho phép overlap có hạn nếu protocol cần.
-4. Gắn keyID và expected partner identity.
-5. Thu hồi key cũ đúng lịch, có emergency revoke.
-6. Log keyID đã match, không log private key hoặc toàn bộ certificate chain nếu không cần.
-7. Không cho XML tự gia hạn trust khi KeyInfo đưa key lạ.
+During key rotation:
+1. Create/receive the new public key via an authenticated out-of-band process.
+2. Review and approve the new key prior to use.
+3. Permit bounded overlap if required by the protocol.
+4. Bind `keyID` and expected partner identity.
+5. Retire old keys on schedule, with emergency revocation support.
+6. Log the matched `keyID`, never logging private keys or full certificate chains unnecessarily.
+7. Never let XML self-extend trust when `KeyInfo` presents an unknown key.
 
-**Không suy rằng việc XML ghi `KeyName="partner-A"` chứng minh nó thuộc partner A**. Alias chỉ là lookup hint, còn chữ ký phải xác minh bằng approved key và business context phải cho phép partner đó.
+**Do not assume XML stating `KeyName="partner-A"` proves it belongs to partner A**. The alias is just a lookup hint; the signature must verify against the approved key and business context must permit that partner.
 
-## 16. KeyInfo có thể chứa nhiều gợi ý: phải làm gì?
+## 16. KeyInfo Can Carry Multiple Hints: What Should You Do?
 
-`KeyInfo.getContent()` có thể chứa cả `KeyName`, `KeyValue` và `X509Data`.
+`KeyInfo.getContent()` may contain `KeyName`, `KeyValue`, and `X509Data` simultaneously.
 
-Một chính sách có thể:
-- **Ưu tiên trusted external key**, bỏ qua KeyInfo nếu không cần.
-- Chỉ cho `KeyName` và ánh xạ tới registry allowlist.
-- Cho `KeyValue` nếu nó trùng với approved pinned key.
-- Cho `X509Data` nếu certificate path + signer identity policy đã đạt.
-- **Từ chối ambiguity** nếu nhiều nội dung KeyInfo mâu thuẫn, không dùng fallback chọn key “đầu tiên verify thành công” rồi tự coi trusted.
-- Không dereference `RetrievalMethod` ngoài whitelist.
+A policy can:
+- **Prefer the trusted external key**, ignoring `KeyInfo` if unnecessary.
+- Allow only `KeyName` and map it against an allowlisted registry.
+- Allow `KeyValue` if it matches an approved pinned key.
+- Allow `X509Data` if the certificate path + signer identity policy passes.
+- **Reject ambiguity** if multiple `KeyInfo` entries conflict, avoiding fallbacks that pick "the first key that validates" and treat it as trusted.
+- Never dereference `RetrievalMethod` outside a whitelist.
 
-Nếu có nhiều candidates trusted do rotation, verifier có thể thử một **tập khóa nhỏ đã được phê duyệt**, nhưng cần ràng buộc partner/tenant/document type và giới hạn số lần thử để tránh DoS. Không “brute force” mọi public key trong toàn hệ thống.
+If multiple trusted candidates exist due to rotation, the verifier may try a **small set of approved keys**, strictly scoped by partner/tenant/document type and bounded in retry count to prevent DoS. Never "brute force" every public key in the entire system.
 
-## 17. Kiểm thử tích hợp và mô hình đe dọa
+## 17. Integration Testing and Threat Modeling
 
-Bộ 23 checks chỉ xác minh contract đã thiết kế trên JDK implementation. Khi tích hợp thực, nên test thêm:
+The 23 checks only verify the designed contract on the JDK implementation. In real integration, also test:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Chữ ký đúng, trusted key đúng | Chấp nhận nếu policy/structure đúng |
-| Chữ ký đúng, KeyValue mới do attacker tạo | Từ chối do untrusted key |
-| Chữ ký đúng, X509 self-signed nằm trong XML | Không tự coi là trusted |
-| KeyName giả mạo alias trusted | Crypto verify fail nếu private key không khớp |
-| Unknown KeyName | Từ chối, không fallback vào arbitrary KeyValue |
-| Certificate chain đến unknown root | Từ chối PKIX |
-| Certificate trusted CA nhưng sai partner role | Từ chối authorization |
-| Certificate expired/revoked | Theo chính sách validation time/revocation |
-| SignedInfo dùng thuật toán bị cấm | Từ chối |
-| Reference external URL/file | Từ chối trước dereference |
-| Reference trỏ node khác payload dự kiến | Từ chối |
-| Duplicate ID, extra Payload | Từ chối hoặc validate schema profile nghiêm |
-| Multiple signatures | Xử lý theo protocol, không mặc định chọn cái đầu |
-| Payload bị sửa sau ký | Digest/signature fail |
-| XML wrapping | Từ chối hoặc không consume unsigned replacement |
-| DOCTYPE, external entity | Parser từ chối trước XMLDSig |
-| Reader input quá lớn | Dừng theo request resource budgets |
+| Valid signature, right trusted key | Accept if policy/structure pass |
+| Valid signature, attacker-generated new KeyValue | Reject due to untrusted key |
+| Valid signature, self-signed X509 embedded in XML | Do not automatically treat as trusted |
+| Spoofed KeyName matching trusted alias | Crypto verify fails if private key mismatches |
+| Unknown KeyName | Reject; do not fall back to arbitrary KeyValue |
+| Certificate chain to unknown root | Reject at PKIX |
+| Trusted CA certificate with wrong partner role | Reject at authorization |
+| Expired/revoked certificate | Follow validation time/revocation policy |
+| SignedInfo using disallowed algorithm | Reject |
+| Reference external URL/file | Reject before dereferencing |
+| Reference pointing to a node other than expected payload | Reject |
+| Duplicate ID, extra Payload | Reject or enforce strict schema profile |
+| Multiple signatures | Handle per protocol; do not default to taking the first |
+| Payload modified after signing | Digest/signature fails |
+| XML wrapping | Reject or refuse to consume unsigned replacement |
+| DOCTYPE, external entity | Parser rejects prior to XMLDSig |
+| Reader input too large | Abort per request resource budgets |
 | Unsupported transform/provider | Fail closed |
-| Key rotation overlap | Chỉ các approved keys trong allowed period |
-| System property tắt secureValidation | Chặn bằng deployment policy/health check |
-| KeyInfo absent nhưng trusted key đã biết | Có thể validate theo protocol |
-| KeyInfo chứa RetrievalMethod lạ | Không tự fetch |
-| Retry/partial failure | Không fallback sang insecure selector |
+| Key rotation overlap | Only approved keys within allowed period |
+| System property disables secureValidation | Block via deployment policy/health check |
+| KeyInfo absent yet trusted key known | Can validate per protocol |
+| KeyInfo contains unknown RetrievalMethod | Do not fetch automatically |
+| Retry/partial failure | Never fall back to an insecure selector |
 
-**Tài liệu XMLDSig ngoài thực tế** có thể dùng detached signatures, enveloped signatures hoặc nhiều References. Bài dùng profile chỉ một `#payload` để dạy trust boundary. Không áp nguyên xi profile này cho SAML, WS-Security, e-invoice, các chuẩn ký tài liệu chính thức nếu protocol của chúng có quy tắc khác. Với các protocol phức tạp, ưu tiên thư viện/validator được duy trì và harden theo profile thay vì tự chắp vá generic XMLDSig DOM logic.
+**Real-world XMLDSig documents** may use detached signatures, enveloped signatures, or multiple References. This lesson uses a single-`#payload` profile to teach trust boundaries. Do not copy this exact profile verbatim to SAML, WS-Security, e-invoices, or official signing standards if their protocols define different rules. For complex protocols, prefer maintained libraries/validators hardened for the profile rather than ad-hoc generic XMLDSig DOM logic.
 
-## 18. Các lỗi phổ biến cần tránh
+## 18. Common Mistakes to Avoid
 
-**1. Dùng `KeyValue` từ XML như trust anchor.**  
-Nó chỉ là public key tự khai; attacker có thể ký bằng khóa của chính họ.
+**1. Using `KeyValue` from XML as a trust anchor.**  
+It is only a self-asserted public key; an attacker can sign with their own key.
 
-**2. Coi `XMLSignature.validate()==true` là xác thực danh tính.**  
-Chỉ kết luận signature/digest đúng với key đã chọn, chưa có identity/authorization.
+**2. Treating `XMLSignature.validate()==true` as identity authentication.**  
+It only concludes the signature/digest matches the chosen key, without establishing identity/authorization.
 
-**3. Dùng `KeyName` như bằng chứng người ký.**  
-KeyName có thể tự đặt; phải lookup trong trusted registry rồi verify.
+**3. Using `KeyName` as proof of the signer.**  
+KeyName can be forged; you must look it up in a trusted registry and then verify.
 
-**4. Tin X509Certificate đính kèm trong X509Data ngay lập tức.**  
-Certificate chưa được PKIX/identity policy kiểm tra thì chưa trusted.
+**4. Immediately trusting an X509Certificate attached in X509Data.**  
+A certificate not verified by PKIX/identity policy is untrusted.
 
-**5. Coi certificate chain hợp lệ đến một CA là đủ để cho ký mọi tài liệu.**  
-Cần đúng partner, key usage, document type và role.
+**5. Treating a certificate chain valid to a CA as sufficient to sign any document.**  
+You still need the right partner, key usage, document type, and role.
 
-**6. Cho `RetrievalMethod` tự tải arbitrary URLs.**  
-Có nguy cơ SSRF, remote key substitution và resource exhaustion.
+**6. Letting `RetrievalMethod` automatically fetch arbitrary URLs.**  
+Introduces SSRF, remote key substitution, and resource exhaustion risks.
 
-**7. Không kiểm tra `KeyInfo==null`.**  
-KeyInfo optional. Dùng external trusted key nếu protocol cho phép.
+**7. Failing to handle `KeyInfo==null`.**  
+KeyInfo is optional. Use an external trusted key if the protocol permits.
 
-**8. Nếu không tìm thấy trusted key, fallback vào KeyValue.**  
-Đó là fail-open; phải từ chối.
+**8. Falling back to KeyValue when no trusted key is found.**  
+That is fail-open; you must reject.
 
-**9. Không giới hạn algorithms.**  
-Đừng chấp nhận thuật toán yếu hoặc transforms không cần thiết.
+**9. Failing to restrict algorithms.**  
+Never accept weak algorithms or unnecessary transforms.
 
-**10. Tắt secureValidation để “chạy được chữ ký”.**  
-Đây là hạ bảo vệ, đặc biệt với XML untrusted.
+**10. Disabling secureValidation to "make a signature work."**  
+This lowers defenses, especially against untrusted XML.
 
-**11. Nghĩ gọi `ctx.setProperty(..., TRUE)` luôn thắng system property.**  
-JDK system property có thể override; cần quản lý startup config.
+**11. Thinking `ctx.setProperty(..., TRUE)` always overrides system properties.**  
+The JDK system property can override it; manage startup configuration.
 
-**12. Bỏ qua external URI references.**  
-Signature validation có thể kéo theo việc lấy tài nguyên không mong muốn nếu dereferencer cho phép.
+**12. Ignoring external URI references.**  
+Signature validation can trigger unwanted resource fetches if the dereferencer allows them.
 
-**13. Tin mọi node trong Envelope đã được ký.**  
-Chỉ các referenced/transformed data mới được bảo vệ.
+**13. Trusting every node in the Envelope as signed.**  
+Only referenced/transformed data is protected.
 
-**14. Dùng node khác với node đã verified.**  
-Mở đường cho XML Signature Wrapping.
+**14. Consuming a node different from the verified node.**  
+Opens the door to XML Signature Wrapping.
 
-**15. Không kiểm tra duplicate Id.**  
-Có thể làm ambiguous ID resolution và khác biệt giữa validator và business code.
+**15. Failing to check for duplicate Id.**  
+Causes ambiguous ID resolution and divergence between validator and business code.
 
-**16. Chỉ dùng `getElementsByTagName("Payload").item(0)` mà không kiểm tra structure.**  
-Có thể chọn payload giả.
+**16. Using `getElementsByTagName("Payload").item(0)` without checking structure.**  
+Can pick a forged payload.
 
-**17. Có nhiều chữ ký nhưng chỉ chọn chữ ký đầu tiên không theo protocol.**  
-Cần rõ loại chữ ký nào chứng thực đối tượng nào, cùng policy cho tất cả required signatures.
+**17. Having multiple signatures and picking the first one outside protocol rules.**  
+Specify which signature certifies which object, with policy for all required signatures.
 
-**18. Tái sử dụng mutable `DOMValidateContext` cho nhiều signatures.**  
-Javadoc cảnh báo kết quả không dự đoán được; tạo context mới.
+**18. Reusing mutable `DOMValidateContext` across multiple signatures.**  
+Javadoc warns of unpredictable results; create a fresh context.
 
-**19. Sửa DOM sau khi unmarshal/verify rồi vẫn tin kết quả.**  
-Không an toàn; giữ DOM bất biến trong validation/use path.
+**19. Mutating the DOM after unmarshalling/verifying and still trusting the result.**  
+Unsafe; keep the DOM immutable along the validation/use path.
 
-**20. Dùng public key pin mới xuất hiện làm key trusted tự động.**  
-Cần on-boarding out-of-band và audited approval.
+**20. Automatically trusting a newly seen public key pin.**  
+Requires out-of-band onboarding and audited approval.
 
-**21. Không có key rotation/revocation policy.**  
-Có thể chấp nhận key đã bị thu hồi hoặc không có khả năng chuyển key an toàn.
+**21. Lacking a key rotation/revocation policy.**  
+Risks accepting revoked keys or being unable to transition keys safely.
 
-**22. Không phân biệt staging và production keys.**  
-Dễ để khóa test ký message production.
+**22. Mixing staging and production keys.**  
+Makes it easy for test keys to sign production messages.
 
-**23. Bỏ qua certificate revocation/time policy.**  
-PKIX signature verification khác business validity và revocation.
+**23. Ignoring certificate revocation/time policies.**  
+PKIX signature verification is distinct from business validity and revocation.
 
-**24. Dùng `SigningTime` trong unsigned XML làm thời điểm ký đáng tin.**  
-Dữ liệu tự khai không thay trusted timestamp.
+**24. Using `SigningTime` in unsigned XML as a trusted signing timestamp.**  
+Self-declared data does not replace a trusted timestamp.
 
-**25. Log raw private key, full unsigned XML hoặc certificate details không cần thiết.**  
-Gây rò rỉ. Ghi safe key IDs, category và correlation IDs.
+**25. Logging raw private keys, full unsigned XML, or unnecessary certificate details.**  
+Causes leaks. Log safe key IDs, categories, and correlation IDs.
 
-**26. Cho URI dereferencer truy cập file/network dựa trên keyinfo/references do XML đưa vào.**  
-Chặn bằng allowlist và isolation.
+**26. Letting URI dereferencers access files/network based on XML-supplied keyinfo/references.**  
+Block with allowlists and isolation.
 
-**27. Coi cryptographic demo JDK-only đủ cho production.**  
-Cần protocol profile, trust store, revocation/identity, key lifecycle và integration tests.
+**27. Assuming a JDK-only cryptographic demo suffices for production.**  
+You need protocol profiles, trust stores, revocation/identity, key lifecycles, and integration tests.
 
-**28. Dùng cùng một signer policy cho mọi tenant.**  
-Trusted keys phải được scope bởi partner/tenant/document type để ngăn key confusion.
+**28. Using one signer policy across all tenants.**  
+Trusted keys must be scoped by partner/tenant/document type to prevent key confusion.
 
-**29. Coi KeyInfo có thể chứa một public key là đồng nghĩa private key cũng nằm trong XML.**  
-Không. XMLDSig KeyInfo thường đưa **public key/certificate/key locator**; không nên chứa private key.
+**29. Thinking KeyInfo carrying a public key means the private key is also in XML.**  
+No. XMLDSig KeyInfo carries **public keys/certificates/key locators**; it must never contain private keys.
 
-**30. Không kiểm tra algorithm/key compatibility trong KeySelector.**  
-Selector nên ràng buộc đúng thuật toán và loại key được phép.
+**30. Skipping algorithm/key compatibility checks in KeySelector.**  
+The selector should enforce exact permitted algorithms and key types.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. `KeyInfo` có tự xác thực người ký không?**  
-Không. Nó chủ yếu giúp **tìm** key để validate XML Signature.
+**1. Does `KeyInfo` automatically authenticate the signer?**  
+No. It primarily helps **locate** the key to validate the XML Signature.
 
-**2. Vì sao chữ ký attacker tự ký có thể `validate()==true`?**  
-Nếu ứng dụng dùng chính `KeyValue` attacker đưa vào, chữ ký khớp với key đó, nhưng không có trust.
+**2. Why can an attacker's self-signed signature return `validate()==true`?**  
+If the application uses the `KeyValue` supplied by the attacker, the signature matches that key, without establishing trust.
 
-**3. Khác nhau giữa `KeyValue` và `KeyName`?**  
-KeyValue chứa public-key material; KeyName chứa chuỗi alias để lookup.
+**3. What is the difference between `KeyValue` and `KeyName`?**  
+`KeyValue` contains public-key material; `KeyName` contains an alias string for lookup.
 
-**4. KeyName có chống giả mạo được không?**  
-Không tự nó. Chỉ khi registry trả key trusted và signature verify thành công bằng private-key counterpart.
+**4. Is KeyName inherently resistant to spoofing?**  
+Not by itself. Only when the registry returns a trusted key and the signature verifies against its private-key counterpart.
 
-**5. Nếu KeyInfo không có thì sao?**  
-Vẫn có thể xác minh nếu public key trusted đã biết ngoài XML và protocol cho phép.
+**5. What if KeyInfo is absent?**  
+Verification still succeeds if the trusted public key is known outside the XML and the protocol allows it.
 
-**6. `X509Data` chứa certificate có đủ chứng minh trusted không?**  
-Không. Cần PKIX/trust anchor độc lập, revocation/validity và signer authorization policy.
+**6. Is a certificate inside `X509Data` enough to prove trust?**  
+No. Independent PKIX/trust anchors, revocation/validity checks, and signer authorization policies are required.
 
-**7. `TrustAnchor` nên lấy từ đâu?**  
-Từ trust store/config đã được quản trị **ngoài XML không tin cậy**.
+**7. Where should `TrustAnchor` come from?**  
+From a managed trust store/configuration **outside untrusted XML**.
 
-**8. PKIX valid có tự cho phép cert ký mọi business action không?**  
-Không. Cần partner identity/role/document-type authorization.
+**8. Does valid PKIX automatically permit a cert to sign any business action?**  
+No. Partner identity/role/document-type authorization is required.
 
-**9. `RetrievalMethod` có thể gây rủi ro gì?**  
-SSRF, tải dữ liệu ngoài trust boundary và resource abuse nếu cho phép arbitrary URI.
+**9. What risks can `RetrievalMethod` introduce?**  
+SSRF, fetching data outside trust boundaries, and resource abuse if arbitrary URIs are permitted.
 
-**10. Vì sao không chỉ kiểm tra `SignatureValue`?**  
-Cần kiểm tra `Reference` digest, transforms, signer trust và đúng signed payload.
+**10. Why not check only `SignatureValue`?**  
+You must also verify `Reference` digests, transforms, signer trust, and the exact signed payload.
 
-**11. `DOMValidateContext` có thể tạo bằng key trực tiếp không?**  
-Có. Constructor nhận `Key`/`PublicKey` và Signature Node.
+**11. Can `DOMValidateContext` be created directly with a key?**  
+Yes. A constructor takes `Key`/`PublicKey` and the Signature Node.
 
-**12. `KeySelector.select` trả gì?**  
-`KeySelectorResult` chứa `Key` được chọn để verify/sign tùy purpose.
+**12. What does `KeySelector.select` return?**  
+A `KeySelectorResult` holding the `Key` selected for verification/signing per purpose.
 
-**13. Vì sao nên giới hạn Reference thành `#payload` trong ví dụ?**  
-Để verifier chỉ xử lý signed object được protocol dự kiến và không dereference URI ngoài.
+**13. Why restrict Reference to `#payload` in the example?**  
+So the verifier processes only the protocol-expected signed object and does not dereference external URIs.
 
-**14. Duplicate ID có tác hại gì?**  
-Gây ambiguous ID selection, dễ dẫn đến khác biệt giữa node xác minh và node business sử dụng.
+**14. What harm does a duplicate ID cause?**  
+Ambiguous ID selection, easily causing divergence between the verified node and the node used by business logic.
 
-**15. Secure validation mặc định ở JDK hiện hành thế nào?**  
-Bật mặc định theo Java SE 26 JDK implementation; vẫn cần kiểm tra system property và policy.
+**15. How is secure validation configured by default in current JDKs?**  
+Enabled by default per Java SE 26 JDK implementation; still verify system properties and policies.
 
-**16. Key rotation an toàn cần gì?**  
-Approval out-of-band, versioned trusted keys, overlap có giới hạn và revocation policy.
+**16. What does safe key rotation require?**  
+Out-of-band approval, versioned trusted keys, bounded overlap, and a revocation policy.
 
-**17. Vì sao KeyInfo không nên được xem là always signed?**  
-Trong thông điệp thông dụng nó nằm ngoài SignedInfo; chỉ được bảo vệ nếu format tạo Reference liên quan. Dù có được ký, trust vẫn phải từ ngoài.
+**17. Why should KeyInfo not be assumed always signed?**  
+In typical messages it resides outside `SignedInfo`; it is only protected if the format includes a relevant `Reference`. Even if signed, trust must still come from outside.
 
-**18. Tại sao phải consume đúng node đã verify?**  
-Để tránh XML Signature Wrapping và chấp nhận unsigned replacement data.
+**18. Why must you consume the exact verified node?**  
+To prevent XML Signature Wrapping and accepting unsigned replacement data.
 
-**19. 23/23 PASS chứng minh điều gì?**  
-Demo kiểm tra chính sách pinning/alias, signature/digest và những cấu trúc nguy hiểm đã tạo; không chứng minh mọi XMLDSig protocol production đã an toàn.
+**19. What does 23/23 PASS prove?**  
+The demo verified the designed pinning/alias policies, signatures/digests, and crafted dangerous constructs; it does not prove every production XMLDSig protocol is secure.
 
-**20. Khi KeyInfo có key lạ hoặc cert không trusted, hệ thống nên làm gì?**  
-**Từ chối**, không tự thêm trusted key hoặc fallback vào embedded KeyValue.
+**20. When KeyInfo contains an unknown key or untrusted cert, what should the system do?**  
+**Reject**, without auto-adding trusted keys or falling back to an embedded `KeyValue`.
 
-## 20. Tài liệu chính thức và hiện hành
+## 20. Current Official Documentation
 
-- [Oracle Java SE 26 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/26/security/java-xml-digital-signature-api-overview-and-tutorial.html): cách generate/validate, `KeySelector` và cảnh báo selector lấy key từ KeyValue **không kiểm tra trust**.
-- [Oracle Java SE 26 — `KeyInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/KeyInfo.html): các XMLStructure hỗ trợ tìm key, `getContent()` và optional ID.
-- [Oracle Java SE 26 — `KeyName`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/KeyName.html): alias/key identifier do signer khai báo.
-- [Oracle Java SE 26 — `KeyValue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/KeyValue.html): public key material trong KeyInfo.
-- [Oracle Java SE 26 — `X509Data`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/X509Data.html): certificates và X.509 metadata.
-- [Oracle Java SE 26 — `KeySelector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/KeySelector.html): cách chọn key, `KeySelectorResult` và purpose.
-- [Oracle Java SE 26 — `DOMValidateContext`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html): trusted key hoặc selector, ID registration, secure-validation implementation note và cảnh báo mutable DOM.
-- [Oracle Java SE 26 — `XMLSignature`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.html): core validation, SignatureValue và References.
+- [Oracle Java SE 26 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/26/security/java-xml-digital-signature-api-overview-and-tutorial.html): how to generate/validate, `KeySelector`, and warning that a selector taking a key from `KeyValue` **does not check trust**.
+- [Oracle Java SE 26 — `KeyInfo`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/KeyInfo.html): `XMLStructure` elements aiding key lookup, `getContent()`, and optional ID.
+- [Oracle Java SE 26 — `KeyName`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/KeyName.html): alias/key identifier declared by the signer.
+- [Oracle Java SE 26 — `KeyValue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/KeyValue.html): public key material in `KeyInfo`.
+- [Oracle Java SE 26 — `X509Data`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/keyinfo/X509Data.html): certificates and X.509 metadata.
+- [Oracle Java SE 26 — `KeySelector`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/KeySelector.html): key selection, `KeySelectorResult`, and purpose.
+- [Oracle Java SE 26 — `DOMValidateContext`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html): trusted key or selector, ID registration, secure-validation implementation note, and mutable DOM warning.
+- [Oracle Java SE 26 — `XMLSignature`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignature.html): core validation, SignatureValue, and References.
 - [Oracle Java SE 26 — `XMLSignatureFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignatureFactory.html): DOM factory, unmarshalling, creating signatures.
 - [Oracle Java SE 26 — `URIDereferencer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml.crypto/javax/xml/crypto/URIDereferencer.html): URI reference dereferencing.
 - [Oracle Java SE 26 — `CertPathValidator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/CertPathValidator.html): PKIX certificate path validation.
-- [Oracle Java SE 26 — `PKIXParameters`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXParameters.html): trust anchors, revocation và certificate-path policy.
-- [Oracle Java SE 26 — `KeyStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): quản trị keys/certificates theo trust source.
+- [Oracle Java SE 26 — `PKIXParameters`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/cert/PKIXParameters.html): trust anchors, revocation, and certificate-path policy.
+- [Oracle Java SE 26 — `KeyStore`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyStore.html): managing keys/certificates per trust source.
 
-**Ghi nhớ:** `KeyInfo` cho biết **có thể tìm khóa ở đâu**, không chứng minh **có quyền tin khóa đó**. `KeyValue`, `KeyName`, `X509Data` và `RetrievalMethod` từ XML chưa tin cậy phải được kiểm tra với nguồn trust độc lập. Chỉ chấp nhận khi chữ ký và References hợp lệ **với trusted key**, signer được ủy quyền và application sử dụng đúng signed payload. Đó mới là cách xác minh chữ ký XML có ý nghĩa bảo mật.
+**Remember:** `KeyInfo` tells you **where a key might be found**, not **whether you are allowed to trust that key**. `KeyValue`, `KeyName`, `X509Data`, and `RetrievalMethod` from untrusted XML must be verified against an independent trust source. Accept only when the signature and References validate **with a trusted key**, the signer is authorized, and the application uses the exact signed payload. That is what makes XML signature verification security-meaningful.

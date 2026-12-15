@@ -1,89 +1,89 @@
-# Quy tắc cấm khóa `null` và giá trị `null` trong `Map.copyOf` (Java 10+)
+# Rule Prohibiting `null` Keys and `null` Values in `Map.copyOf` (Java 10+)
 
-## Mục tiêu
+## Objectives
 
-`Map.copyOf` là phương thức factory được bổ sung từ **Java 10** và vẫn được sử dụng trong các phiên bản Java hiện đại. Phương thức nhận một `Map` hiện có, trả về `Map` **không cho sửa** chứa các ánh xạ hiện tại. Một quy tắc cần ghi nhớ là: **kết quả của `Map.copyOf` không được chứa khóa `null` hoặc giá trị `null`**.
+`Map.copyOf` is a factory method added in **Java 10** and still used in modern Java versions. The method takes an existing `Map` and returns an **unmodifiable** `Map` containing the current mappings. One rule to remember is: **the result of `Map.copyOf` must not contain `null` keys or `null` values**.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Đọc chữ ký generic và các điều kiện đầu vào của `Map.copyOf`.
-- Hiểu vì sao nguồn `HashMap` có thể hợp lệ nhưng `Map.copyOf(source)` vẫn ném `NullPointerException`.
-- Phân biệt `null` ở **nguồn**, **khóa** và **giá trị**, kể cả trường hợp phần tử lỗi nằm sâu trong Map.
-- So sánh với `Map.of`, `Map.ofEntries`, `Map.entry` và các implementation có chính sách `null` khác nhau.
-- Kiểm tra, báo lỗi hoặc chuẩn hóa dữ liệu trước khi sao chép mà không vô tình làm mất thông tin nghiệp vụ.
-- Phân biệt snapshot không cho sửa với deep copy, và viết ví dụ Java 17+ chạy độc lập.
+- Read the generic signature and input preconditions of `Map.copyOf`.
+- Understand why a `HashMap` source may be valid yet `Map.copyOf(source)` still throws `NullPointerException`.
+- Distinguish `null` in the **source**, **keys**, and **values**, including cases where the invalid entry sits deep inside the Map.
+- Compare with `Map.of`, `Map.ofEntries`, `Map.entry`, and implementations with different `null` policies.
+- Validate, report errors, or normalize data before copying without accidentally losing business information.
+- Distinguish an unmodifiable snapshot from a deep copy, and write a standalone runnable Java 17+ example.
 
-## 1. Chữ ký và hợp đồng của `Map.copyOf`
+## 1. Signature and Contract of `Map.copyOf`
 
-Chữ ký phương thức `java.util.Map.copyOf`:
+Signature of `java.util.Map.copyOf`:
 
 ~~~java
 static <K, V> Map<K, V> copyOf(Map<? extends K, ? extends V> map)
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `static`: gọi bằng `Map.copyOf(source)`, không gọi trên instance `source.copyOf()`.
-- `<K, V>`: tham số kiểu generic của **phương thức**, ứng với kiểu khóa và kiểu giá trị.
-- `Map<K, V>`: kiểu trả về; đây là một Map không cho sửa.
-- `Map<? extends K, ? extends V>`: chấp nhận nguồn Map có kiểu khóa/giá trị tương thích với `K`/`V`, kể cả kiểu con.
-- `map`: đối số nguồn phải **khác `null`**. Mỗi entry của nguồn phải có **khóa khác `null`** và **giá trị khác `null`**.
+- `static`: called via `Map.copyOf(source)`, not invoked on an instance `source.copyOf()`.
+- `<K, V>`: generic type parameters of the **method**, corresponding to the key type and value type.
+- `Map<K, V>`: return type; this is an unmodifiable Map.
+- `Map<? extends K, ? extends V>`: accepts a source Map whose key/value types are compatible with `K`/`V`, including subtypes.
+- `map`: the source argument must be **non-`null`**. Every entry of the source must have a **non-`null` key** and a **non-`null` value**.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~java
 Map<String, Integer> scores = Map.of("An", 9, "Binh", 8);
 Map<String, Integer> immutableScores = Map.copyOf(scores);
 ~~~
 
-Kết quả chứa các cặp khóa/giá trị như nguồn và từ chối sửa cấu trúc. Nếu sau đó `scores` được thay bằng một Map có thể sửa, điều đó **không** làm Map kết quả thay đổi. `Map.copyOf` không hứa luôn tạo object mới; với nguồn đã là unmodifiable Map thích hợp, implementation có thể trả lại cùng instance.
+The result contains the same key/value pairs as the source and rejects structural modifications. If `scores` were replaced later with a modifiable Map, that does **not** cause the result Map to change. `Map.copyOf` does not promise to always create a new object; for a source that is already a suitable unmodifiable Map, the implementation may return the same instance.
 
-## 2. Ba trường hợp `null` đều bị từ chối
+## 2. All Three `null` Cases Are Rejected
 
-Java Collections Framework có những loại Map cho phép `null`, nhưng **`Map.copyOf` không nhận `null` ở bất kỳ vị trí nào dưới đây**:
+The Java Collections Framework has Map types that allow `null`, but **`Map.copyOf` does not accept `null` in any of the following positions**:
 
-| Dữ liệu đầu vào | Ví dụ | Hành vi |
+| Input data | Example | Behavior |
 | --- | --- | --- |
-| Chính nguồn Map là `null` | `Map.copyOf(null)` | Ném `NullPointerException` |
-| Một khóa `null` | Nguồn chứa ánh xạ `null -> 10` | Ném `NullPointerException` |
-| Một giá trị `null` | Nguồn chứa ánh xạ `"An" -> null` | Ném `NullPointerException` |
-| Khóa và giá trị đều khác `null` | Nguồn chứa `"An" -> 10` | Hợp lệ, giả sử nguồn Map hoạt động đúng hợp đồng |
+| The source Map itself is `null` | `Map.copyOf(null)` | Throws `NullPointerException` |
+| A `null` key | Source contains mapping `null -> 10` | Throws `NullPointerException` |
+| A `null` value | Source contains mapping `"An" -> null` | Throws `NullPointerException` |
+| Both keys and values are non-`null` | Source contains `"An" -> 10` | Valid, assuming the source Map obeys its contract |
 
-Quy tắc áp dụng **với mọi entry**, không chỉ entry đầu tiên hoặc entry cuối cùng. Java không tự xóa entry lỗi, không biến `null` thành chuỗi `"null"`, không tạo Map chỉ chứa một phần các ánh xạ rồi trả về thành công.
+The rule applies **to every entry**, not only the first or last entry. Java does not automatically drop invalid entries, does not convert `null` to the string `"null"`, and does not create a partial Map containing only a subset of mappings and return successfully.
 
-Ví dụ minh họa (giả sử đặt trong phương thức với import `java.util.HashMap` và `java.util.Map`):
+Illustrative example (assumed to be inside a method with `import java.util.HashMap` and `import java.util.Map`):
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
 source.put("An", 9);
-source.put(null, 7);       // HashMap cho phép một khóa null
+source.put(null, 7);       // HashMap allows one null key
 
-// Map.copyOf(source);    // Ném NullPointerException
+// Map.copyOf(source);    // Throws NullPointerException
 
 source.remove(null);
-source.put("Binh", null);   // HashMap cũng cho phép giá trị null
+source.put("Binh", null);   // HashMap also allows null values
 
-// Map.copyOf(source);    // Vẫn ném NullPointerException
+// Map.copyOf(source);    // Still throws NullPointerException
 ~~~
 
-Các dòng `put` trên **không phải** là lỗi của `HashMap`; lỗi xuất hiện khi gọi factory `Map.copyOf`, do hợp đồng nghiêm ngặt hơn của **Map kết quả**.
+The `put` lines above are **not** a `HashMap` error; the error occurs when calling the `Map.copyOf` factory, due to the stricter contract of the **result Map**.
 
-## 3. Tại sao `HashMap` nhận `null` nhưng `Map.copyOf` thì không?
+## 3. Why does `HashMap` accept `null` while `Map.copyOf` does not?
 
-`Map` là một interface. Các implementation và factory có thể đưa ra các giới hạn khác nhau, miễn phù hợp với hợp đồng của chúng.
+`Map` is an interface. Implementations and factories may impose different restrictions, provided they fit their contracts.
 
-- `HashMap` cho phép một khóa `null` và cho phép giá trị `null` cho nhiều khóa.
-- `LinkedHashMap` kế thừa chính sách cho phép `null` của `HashMap`.
-- Không phải mọi Map đều cho phép `null` (ví dụ `ConcurrentHashMap` cấm cả khóa và giá trị `null`).
-- `Map.copyOf`, `Map.of` và `Map.ofEntries` tạo kết quả không cho sửa **và cấm `null`**.
+- `HashMap` allows one `null` key and allows `null` values for multiple keys.
+- `LinkedHashMap` inherits `HashMap`'s policy of allowing `null`.
+- Not every Map allows `null` (for example, `ConcurrentHashMap` prohibits both `null` keys and `null` values).
+- `Map.copyOf`, `Map.of`, and `Map.ofEntries` produce unmodifiable results **and prohibit `null`**.
 
-Vì vậy **“nguồn là Map hợp lệ” không đồng nghĩa “nguồn thích hợp để gọi `Map.copyOf`”**. Khi viết một phương thức nhận `Map<K,V>` từ bên ngoài, chỉ nhìn chữ ký `Map<K,V>` không chứng minh được nguồn sẽ không chứa `null`.
+Therefore, **"the source is a valid Map" does not mean "the source is suitable for calling `Map.copyOf`"**. When writing a method that accepts `Map<K,V>` from outside, merely looking at the `Map<K,V>` signature does not prove the source will not contain `null`.
 
-Bên cạnh đó, khi một `HashMap` chứa khóa `"An"` với giá trị `null`, `get("An")` trả `null`; nếu **không có** khóa `"An"`, `get("An")` cũng trả `null`. Với những Map cho phép `null`, dùng `containsKey("An")` khi cần phân biệt **có entry mang giá trị null** với **không có entry**.
+In addition, when a `HashMap` contains key `"An"` with value `null`, `get("An")` returns `null`; if key `"An"` is **absent**, `get("An")` also returns `null`. For Maps that allow `null`, use `containsKey("An")` when you need to distinguish **an entry holding a null value** from **no entry**.
 
-## 4. `Map.copyOf` khác `Map.of` và `Map.ofEntries` như thế nào?
+## 4. How does `Map.copyOf` differ from `Map.of` and `Map.ofEntries`?
 
-Cả ba đều cấm `null` nhưng **nguồn truyền vào khác nhau**:
+All three prohibit `null`, but **the inputs passed in differ**:
 
 ~~~java
 var byValues = Map.of("An", 9, "Binh", 8);
@@ -99,26 +99,26 @@ source.put("Binh", 8);
 var byCopy = Map.copyOf(source);
 ~~~
 
-- `Map.of(k, v, ...)`: truyền trực tiếp các cặp khóa/giá trị; có các overload cho tối đa mười cặp.
-- `Map.ofEntries(entry...)`: truyền các `Map.Entry`, thuận tiện khi có nhiều cặp; `Map.entry(k,v)` cũng cấm `null`.
-- `Map.copyOf(source)`: truyền **một Map đã có**; không cần liệt kê từng cặp.
+- `Map.of(k, v, ...)`: passes key/value pairs directly; has overloads for up to ten pairs.
+- `Map.ofEntries(entry...)`: passes `Map.Entry` instances, convenient when there are many pairs; `Map.entry(k,v)` also prohibits `null`.
+- `Map.copyOf(source)`: passes **an existing Map**; no need to list each pair individually.
 
-Các ví dụ cố ý gây lỗi:
+Deliberately failing examples:
 
 ~~~java
-// Map.of(null, 1);            // NullPointerException: khóa null
-// Map.of("An", null);         // NullPointerException: giá trị null
-// Map.entry("An", null);      // NullPointerException ngay khi tạo entry
-// Map.copyOf(sourceWithNull); // NullPointerException khi copy từ nguồn chứa null
+// Map.of(null, 1);            // NullPointerException: null key
+// Map.of("An", null);         // NullPointerException: null value
+// Map.entry("An", null);      // NullPointerException right when creating the entry
+// Map.copyOf(sourceWithNull); // NullPointerException when copying from a source containing null
 ~~~
 
-Nếu gọi `Map.ofEntries(Map.entry("An", null))`, lỗi đã xảy ra ở bước **`Map.entry`**, trước khi `Map.ofEntries` xử lý danh sách entry. Không nên suy đoán tất cả lỗi của một biểu thức lồng nhau đều phát sinh tại cùng một phương thức.
+If you call `Map.ofEntries(Map.entry("An", null))`, the error already occurs at the **`Map.entry`** step, before `Map.ofEntries` processes the entry list. Do not assume that every error in a nested expression originates from the same method.
 
-Một điểm khác: `Map.of`/`Map.ofEntries` ném `IllegalArgumentException` với **khóa trùng** trong các đối số được liệt kê. Trong khi đó, một `Map` hợp lệ dùng làm nguồn của `Map.copyOf` đã có **khóa duy nhất**, nên không có hai entry trùng khóa để factory phát hiện ở đầu vào.
+Another point: `Map.of`/`Map.ofEntries` throw `IllegalArgumentException` for **duplicate keys** among the listed arguments. Meanwhile, a valid `Map` used as the source for `Map.copyOf` already has **unique keys**, so there are no duplicate entries in the input for the factory to detect.
 
-## 5. Chương trình Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ Program
 
-Lưu mã sau vào tệp **MapCopyOfNullDemo.java**:
+Save the following code into **`MapCopyOfNullDemo.java`**:
 
 ~~~java
 import java.util.HashMap;
@@ -177,14 +177,14 @@ public class MapCopyOfNullDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac MapCopyOfNullDemo.java
 java MapCopyOfNullDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 snapshot size: 2
@@ -198,23 +198,23 @@ Map.entry null value: NullPointerException
 snapshot put: UnsupportedOperationException
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. `snapshot` được tạo từ hai ánh xạ hợp lệ, có kích thước 2; sau khi nguồn thêm `"Chi"`, bản sao vẫn không có khóa này.
-2. Hai `HashMap` chứa lần lượt khóa hoặc giá trị `null` đều được `HashMap` chấp nhận, nhưng `Map.copyOf` ném `NullPointerException`.
-3. Đưa toàn bộ nguồn `null` vào `Map.copyOf` cũng ném `NullPointerException`, kể cả khi không có entry nào để duyệt.
-4. `Map.of` và `Map.entry` từ chối giá trị `null` ngay trong factory tương ứng.
-5. Map kết quả từ `copyOf` không hỗ trợ `put`, nên thao tác sửa ném `UnsupportedOperationException`.
+1. `snapshot` is created from two valid mappings and has size 2; after `"Chi"` is added to the source, the copy still does not have this key.
+2. The two `HashMap` instances containing a `null` key or `null` value are accepted by `HashMap`, but `Map.copyOf` throws `NullPointerException`.
+3. Passing a `null` source itself into `Map.copyOf` also throws `NullPointerException`, even when there are no entries to iterate over.
+4. `Map.of` and `Map.entry` reject `null` values directly inside their respective factories.
+5. The Map returned by `copyOf` does not support `put`, so a modification attempt throws `UnsupportedOperationException`.
 
-Ví dụ chỉ in `size`, `get` và `containsKey`; không in toàn bộ `Map` theo thứ tự duyệt, vì `Map.copyOf` **không cam kết thứ tự duyệt**. Nội dung thông báo của ngoại lệ có thể thay đổi giữa các JDK; chương trình chỉ in tên lớp lỗi để có kết quả ổn định.
+The example only prints `size`, `get`, and `containsKey`; it does not print the entire `Map` in iteration order, because `Map.copyOf` **makes no guarantee about iteration order**. Exception message text can vary across JDKs; the program only prints the exception class name for stable output.
 
-## 6. Cách kiểm tra nguồn trước khi gọi `Map.copyOf`
+## 6. How to Validate the Source Before Calling `Map.copyOf`
 
-Nếu dữ liệu từ dịch vụ hoặc người dùng có thể chứa `null`, cần quyết định chính sách xử lý **trước khi** tạo Map không cho sửa.
+If data from a service or user may contain `null`, you must decide on the handling policy **before** creating an unmodifiable Map.
 
-### 6.1. Chính sách nghiêm ngặt: phát hiện và báo lỗi
+### 6.1. Strict policy: detect and fail fast
 
-Đây là lựa chọn phù hợp khi khóa và giá trị `null` biểu hiện lỗi dữ liệu:
+This is the right choice when `null` keys and values represent a data error:
 
 ~~~java
 import java.util.HashMap;
@@ -237,13 +237,13 @@ public class StrictCopy {
 }
 ~~~
 
-Đây là một **lớp độc lập** (lưu thành `StrictCopy.java` nếu muốn biên dịch riêng), không phải đoạn bổ sung vào `MapCopyOfNullDemo`.
+This is a **standalone class** (save as `StrictCopy.java` if you want to compile it separately), not an addition to `MapCopyOfNullDemo`.
 
-Cách này giúp đưa ra thông báo lỗi có ý nghĩa hơn. Tuy nhiên, `checked` là bản sao tạm thời để kiểm tra; trong ứng dụng nhiều luồng, nếu dữ liệu nguồn có thể bị sửa đồng thời thì cần bảo đảm quyền truy cập nhất quán trong suốt quá trình đọc/copy. Các collection thông thường như `HashMap` không tự cung cấp một snapshot nguyên tử khi bị thay đổi đồng thời.
+This approach provides more meaningful error messages. However, `checked` is a temporary copy for validation; in a multithreaded application, if the source data may be modified concurrently, consistent access must be ensured throughout reading/copying. Ordinary collections like `HashMap` do not automatically provide an atomic snapshot under concurrent modification.
 
-### 6.2. Chính sách có chủ đích: loại bỏ dữ liệu không hợp lệ
+### 6.2. Intentional policy: filter out invalid data
 
-Chỉ làm khi nghiệp vụ cho phép bỏ những entry thiếu dữ liệu. Đoạn sau nằm trong một phương thức, với import `java.util.HashMap` và `java.util.Map`:
+Do this only when business rules allow discarding entries with missing data. The snippet below is inside a method, with `import java.util.HashMap` and `import java.util.Map`:
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
@@ -260,13 +260,13 @@ for (var entry : source.entrySet()) {
 Map<String, Integer> result = Map.copyOf(cleaned);
 ~~~
 
-Sau khi lọc, `result` không có entry `"Binh"`. **Đó là thay đổi dữ liệu nghiệp vụ**, không phải hành vi tự động của `Map.copyOf`. Nếu `null` có nghĩa là “chưa được nhập” hoặc “chưa biết”, việc bỏ entry có thể làm mất thông tin; phải có quyết định rõ ràng.
+After filtering, `result` does not contain the `"Binh"` entry. **That is a business-data transformation**, not automatic behavior of `Map.copyOf`. If `null` means "not entered yet" or "unknown", dropping the entry can lose information; an explicit decision is required.
 
-### 6.3. Cần biểu diễn giá trị có thể vắng mặt
+### 6.3. When absent values must be represented
 
-Nếu phân biệt “có khóa nhưng chưa có giá trị” với “không có khóa” là một phần hợp đồng, không nên dùng `Map<String, Integer>` với `null` rồi mong `copyOf` giữ nguyên.
+If distinguishing "key present with no value yet" from "key absent" is part of the contract, do not use `Map<String, Integer>` with `null` and expect `copyOf` to preserve it.
 
-Một lựa chọn là mô hình hóa sự vắng mặt bằng một kiểu giá trị **khác null**, chẳng hạn `Optional<Integer>`, nếu nó phù hợp với API của bạn:
+One option is to model absence with a **non-null** value type, such as `Optional<Integer>`, if it fits your API:
 
 ~~~java
 Map<String, java.util.Optional<Integer>> values = Map.of(
@@ -277,27 +277,27 @@ Map<String, java.util.Optional<Integer>> values = Map.of(
 var snapshot = Map.copyOf(values);
 ~~~
 
-Ở đây Map không chứa giá trị `null`; đối tượng `Optional.empty()` là một giá trị **khác null** mang ý nghĩa “không có số”. Đừng coi `Optional` là thay thế bắt buộc trong mọi mô hình dữ liệu; một kiểu trạng thái hoặc đối tượng nghiệp vụ riêng đôi khi phù hợp hơn.
+Here the Map contains no `null` values; the `Optional.empty()` object is a **non-null** value meaning "no number". Do not treat `Optional` as a mandatory replacement in every data model; a dedicated status type or domain object is sometimes more suitable.
 
-## 7. Kiểu generic `K`, `V` không làm `null` tự biến mất
+## 7. Generic types `K`, `V` do not make `null` disappear
 
-Java generics bảo đảm **tính tương thích kiểu tĩnh**, nhưng với kiểu tham chiếu thông thường, một biến `String` hay `Integer` vẫn có thể nhận `null`.
+Java generics ensure **static type compatibility**, yet for ordinary reference types, a `String` or `Integer` variable can still hold `null`.
 
 ~~~java
 Map<String, Integer> source = new HashMap<>();
-source.put("An", null); // Hợp lệ về mặt generic và được HashMap chấp nhận
-// Map.copyOf(source);   // Ném NullPointerException
+source.put("An", null); // Valid for generics and accepted by HashMap
+// Map.copyOf(source);   // Throws NullPointerException
 ~~~
 
-Ký hiệu `Map<String, Integer>` không tự động có nghĩa khóa hoặc giá trị không thể `null`. Điều đó phải đến từ **hợp đồng API**, kiểm tra dữ liệu hoặc công cụ phân tích tĩnh bổ sung của dự án.
+The notation `Map<String, Integer>` does not automatically mean keys or values cannot be `null`. That must come from the **API contract**, data validation, or additional static analysis tools in the project.
 
-Tương tự, `var snapshot = Map.copyOf(source)` không biến `null` thành một giá trị kiểu an toàn hơn. `var` chỉ suy luận kiểu từ biểu thức khởi tạo; nó không thay đổi các quy tắc runtime của `Map.copyOf`.
+Similarly, `var snapshot = Map.copyOf(source)` does not turn `null` into a more type-safe value. `var` only infers the type from the initializer expression; it does not change the runtime rules of `Map.copyOf`.
 
-## 8. Về snapshot và tính bất biến
+## 8. About snapshots and immutability
 
-`Map.copyOf` tạo kết quả không cho sửa và không phản ánh việc thêm/xóa hoặc gán lại ánh xạ từ nguồn sau khi tạo. Tuy nhiên, phương thức **không tạo deep copy** của các đối tượng làm khóa hoặc giá trị.
+`Map.copyOf` produces an unmodifiable result and does not reflect later additions, removals, or mapping replacements in the source. However, the method **does not create a deep copy** of the objects used as keys or values.
 
-Ví dụ minh họa trong một phương thức:
+Illustrative example inside a method:
 
 ~~~java
 var item = new StringBuilder("old");
@@ -310,28 +310,28 @@ item.append("-new");
 System.out.println(snapshot.get("name")); // old-new
 ~~~
 
-Map vẫn chỉ có ánh xạ `"name"` tới cùng đối tượng `StringBuilder`; trạng thái của đối tượng đó thay đổi được. Với **khóa mutable** mà `equals` hoặc `hashCode` phụ thuộc vào các trường thay đổi được, việc sửa khóa có thể làm hỏng tính đúng đắn của tra cứu Map; nên ưu tiên khóa bất biến.
+The Map still has only the mapping `"name"` to the same `StringBuilder` object; that object's state is mutable. For **mutable keys** whose `equals` or `hashCode` depends on mutable fields, modifying a key can break Map lookup correctness; immutable keys should be preferred.
 
-Ngoài ra, `Map.copyOf` có thể tái sử dụng cùng instance khi nguồn đã là một unmodifiable Map thích hợp. **Không dùng `==` để kiểm tra việc sao chép**, cũng không đồng bộ hóa (*synchronize*) dựa trên danh tính các object factory này trả về. Hãy dựa vào hợp đồng về nội dung và tính không cho sửa.
+Additionally, `Map.copyOf` may reuse the same instance when the source is already a suitable unmodifiable Map. **Do not use `==` to check whether copying occurred**, and do not synchronize (*synchronize*) based on the identity of objects returned by these factories. Rely on the contract for content and unmodifiability.
 
-## 9. Lỗi và hiểu nhầm thường gặp
+## 9. Common Mistakes and Misconceptions
 
-| Hiểu nhầm | Thực tế | Cách xử lý |
+| Misconception | Reality | How to handle |
 | --- | --- | --- |
-| “`HashMap` cho `null`, nên `Map.copyOf(hashMap)` cũng cho.” | Factory cấm `null` ở cả key và value. | Kiểm tra nguồn và quyết định chính sách trước khi copy. |
-| “`null` value sẽ tự bị bỏ qua.” | `Map.copyOf` ném `NullPointerException`. | Chỉ lọc khi nghiệp vụ cho phép; đừng âm thầm làm mất entry. |
-| “`Map.copyOf(null)` tạo Map rỗng.” | Ném `NullPointerException`. | Nếu muốn Map rỗng, gọi `Map.of()` với kiểu đích phù hợp. |
-| “Đã khai báo `Map<String,Integer>` thì không thể có `null`.” | Generic không bảo đảm non-null. | Kiểm tra dữ liệu hoặc dùng hợp đồng/phân tích non-null phù hợp. |
-| “Factory sẽ trả về Map có một phần dữ liệu trước khi gặp `null`.” | Lời gọi thất bại bằng ngoại lệ, không trả về kết quả thành công. | Xử lý lỗi và bảo toàn tính nhất quán của dữ liệu. |
-| “`Map.copyOf` giữ nguyên thứ tự `LinkedHashMap`.” | Thứ tự duyệt kết quả không được cam kết. | Sắp xếp rõ ràng khi cần. |
-| “`Map.copyOf` clone cả các object bên trong.” | Chỉ có snapshot ánh xạ; các object tham chiếu có thể mutable. | Dùng key/value bất biến hoặc copy sâu theo nghiệp vụ. |
-| “`Map.copyOf` luôn cấp phát instance mới.” | Có thể tái sử dụng unmodifiable Map phù hợp. | Không phụ thuộc object identity. |
+| "`HashMap` allows `null`, so `Map.copyOf(hashMap)` does too." | The factory forbids `null` for both keys and values. | Validate the source and decide a policy before copying. |
+| "`null` values will be automatically skipped." | `Map.copyOf` throws `NullPointerException`. | Filter only when business rules allow; never silently drop entries. |
+| "`Map.copyOf(null)` creates an empty Map." | Throws `NullPointerException`. | If you want an empty Map, call `Map.of()` with the appropriate target type. |
+| "Once `Map<String,Integer>` is declared, `null` is impossible." | Generics do not guarantee non-null. | Validate data or use an appropriate non-null contract/analysis. |
+| "The factory will return a Map with partial data before hitting `null`." | The call fails with an exception and returns no successful result. | Handle errors and preserve data consistency. |
+| "`Map.copyOf` preserves `LinkedHashMap` order." | Result iteration order is not guaranteed. | Sort explicitly when needed. |
+| "`Map.copyOf` clones the inner objects too." | Only a snapshot of mappings; referenced objects can be mutable. | Use immutable keys/values or deep-copy per business needs. |
+| "`Map.copyOf` always allocates a new instance." | May reuse a suitable unmodifiable Map. | Do not depend on object identity. |
 
-**Một lưu ý về lỗi runtime:** nếu nguồn được tạo bởi lời gọi factory khác, ví dụ `Map.of("An", null)`, `NullPointerException` phát sinh **ngay khi tạo nguồn**; không cần đến `Map.copyOf`. Hãy xác định chính xác bước thực sự thất bại trong stack trace, không chỉ nhìn tên biến kết quả.
+**A note on runtime errors:** if the source is created by another factory call, such as `Map.of("An", null)`, `NullPointerException` is thrown **at source creation time**; it never even reaches `Map.copyOf`. Identify the exact step that actually failed in the stack trace, rather than just looking at the result variable name.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-Giả sử các đoạn mã được đặt trong một phương thức, đã import `java.util.HashMap`, `java.util.Map`:
+Assume the snippets are placed inside a method, with `import java.util.HashMap`, `java.util.Map`:
 
 ~~~java
 Map<String, Integer> a = new HashMap<>();
@@ -345,36 +345,36 @@ Map<String, Integer> c = new HashMap<>();
 c.put("x", 1);
 c.put("y", 2);
 
-// Tự dự đoán:
-// 1. Map.copyOf(a) làm gì?
-// 2. Map.copyOf(b) làm gì?
-// 3. Map.copyOf(c) có hợp lệ không?
-// 4. Sau khi copy c, nếu c.put("z", 3), bản sao có "z" không?
-// 5. Map.copyOf(null) trả về gì?
+// Predict for yourself:
+// 1. What does Map.copyOf(a) do?
+// 2. What does Map.copyOf(b) do?
+// 3. Is Map.copyOf(c) valid?
+// 4. After copying c, if c.put("z", 3), does the copy have "z"?
+// 5. What does Map.copyOf(null) return?
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-1. `Map.copyOf(a)` ném `NullPointerException` vì `a` chứa **khóa `null`**.
-2. `Map.copyOf(b)` ném `NullPointerException` vì `b` chứa **giá trị `null`**.
-3. `Map.copyOf(c)` hợp lệ: khóa và giá trị đều khác `null`.
-4. Không. Bản sao không phản ánh việc thêm ánh xạ vào Map nguồn sau khi tạo.
-5. Ném `NullPointerException`, không phải tạo Map rỗng.
+1. `Map.copyOf(a)` throws `NullPointerException` because `a` contains a **`null` key**.
+2. `Map.copyOf(b)` throws `NullPointerException` because `b` contains a **`null` value**.
+3. `Map.copyOf(c)` is valid: all keys and values are non-`null`.
+4. No. The copy does not reflect mappings added to the source Map after creation.
+5. Throws `NullPointerException`, rather than creating an empty Map.
 
-**Câu hỏi mở rộng:** Làm sao vẫn lưu được trạng thái “có khóa `"x"` nhưng chưa có giá trị”, đồng thời tạo Map không cho sửa bằng `Map.copyOf`? Một cách là mô hình hóa value bằng một object không phải `null` (ví dụ `Optional<Integer>` hoặc một kiểu trạng thái riêng), và thống nhất ý nghĩa của kiểu đó với người sử dụng API.
+**Follow-up question:** How can you still store the state "key `"x"` exists without a value yet" while creating an unmodifiable Map with `Map.copyOf`? One way is to model the value using a non-`null` object (such as `Optional<Integer>` or a dedicated status type), and align on the meaning of that type with API consumers.
 
-## 11. Ghi nhớ và tài liệu chính thức
+## 11. Takeaways and Official Documentation
 
-- **`Map.copyOf` từ chối ba trường hợp**: nguồn là `null`, bất kỳ khóa nào là `null`, hoặc bất kỳ giá trị nào là `null`.
-- `HashMap`/`LinkedHashMap` có thể chứa `null`, nhưng điều đó không làm đầu vào `Map.copyOf` hợp lệ.
-- `Map.of`, `Map.ofEntries` và `Map.entry` cũng cấm `null`.
-- Kết quả `Map.copyOf` không cho sửa, không phản ánh các thay đổi ánh xạ trong Map nguồn về sau, nhưng không tự deep copy object làm key/value.
-- Xử lý dữ liệu thiếu là **quyết định nghiệp vụ**: báo lỗi, bỏ entry có chủ đích, hoặc biểu diễn trạng thái thiếu bằng một kiểu khác `null`. Factory không quyết định hộ.
+- **`Map.copyOf` rejects three cases**: a `null` source, any `null` key, or any `null` value.
+- `HashMap`/`LinkedHashMap` may contain `null`, but that does not make the input valid for `Map.copyOf`.
+- `Map.of`, `Map.ofEntries`, and `Map.entry` also prohibit `null`.
+- The result of `Map.copyOf` is unmodifiable and does not reflect subsequent mapping changes in the source Map, but it does not automatically deep-copy key/value objects.
+- Handling missing data is a **business decision**: fail fast, intentionally drop the entry, or represent the missing state with a non-`null` type. The factory does not decide for you.
 
-Nguồn tham khảo chuẩn:
+Standard references:
 
-- [Java SE 17 API — `Map.copyOf` và hợp đồng unmodifiable Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map))
+- [Java SE 17 API — `Map.copyOf` and the unmodifiable Map contract](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map))
 - [Java SE 17 API — `HashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html)
 - [Java SE 17 API — `Map.of`, `Map.ofEntries`, `Map.entry`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)
 
-**Kết luận:** Trước khi gọi `Map.copyOf(source)`, không chỉ hỏi “source có phải Map không?”, mà còn cần bảo đảm **source, mọi key và mọi value đều khác `null`**. Đây là quy tắc API vẫn áp dụng trong Java hiện đại.
+**Conclusion:** Before calling `Map.copyOf(source)`, do not just ask "is source a Map?", also ensure **source, every key, and every value are non-`null`**. This is an API rule that still applies in modern Java.

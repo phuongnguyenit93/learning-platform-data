@@ -1,18 +1,18 @@
-# anyMatch, allMatch và noneMatch trong Java Stream
+# anyMatch, allMatch, and noneMatch in Java Stream
 
-## 1. Ba phép kiểm tra điều kiện trên Stream
+## 1. Three Predicate-Checking Operations on Stream
 
-Trong Java, `anyMatch`, `allMatch` và `noneMatch` là ba **terminal operations** (thao tác kết thúc) của `java.util.stream.Stream`. Chúng trả về một giá trị `boolean` sau khi kiểm tra các phần tử bằng một `Predicate` (hàm nhận một phần tử và trả về `true`/`false`). Ba phương thức có từ Java 8 và vẫn là API hiện hành trong Java hiện đại.
+In Java, `anyMatch`, `allMatch`, and `noneMatch` are three **terminal operations** of `java.util.stream.Stream`. They return a `boolean` value after testing elements with a `Predicate` (a function accepting an element and returning `true`/`false`). All three methods were introduced in Java 8 and remain current APIs in modern Java.
 
-Mục đích của chúng là trả lời ba câu hỏi khác nhau:
+Their purpose is to answer three distinct questions:
 
-| Phương thức | Câu hỏi | Kết quả `true` khi... | Điều kiện có thể dừng sớm |
+| Method | Question | Returns `true` when... | Early termination condition |
 | --- | --- | --- | --- |
-| `anyMatch(p)` | Có **ít nhất một** phần tử thỏa `p` không? | Tìm thấy ≥ 1 phần tử thỏa | Gặp phần tử đầu tiên cho `p(x) == true` |
-| `allMatch(p)` | Có phải **mọi** phần tử đều thỏa `p`? | Không có phần tử nào vi phạm | Gặp phần tử đầu tiên cho `p(x) == false` |
-| `noneMatch(p)` | Có phải **không phần tử nào** thỏa `p`? | Không tìm thấy phần tử thỏa | Gặp phần tử đầu tiên cho `p(x) == true` |
+| `anyMatch(p)` | Does **at least one** element satisfy `p`? | ≥ 1 matching element is found | Encounters the first element where `p(x) == true` |
+| `allMatch(p)` | Do **all** elements satisfy `p`? | No element violates `p` | Encounters the first element where `p(x) == false` |
+| `noneMatch(p)` | Does **no** element satisfy `p`? | No matching element is found | Encounters the first element where `p(x) == true` |
 
-Cú pháp:
+Syntax:
 
 ```java
 boolean found = stream.anyMatch(element -> condition);
@@ -20,31 +20,31 @@ boolean allValid = stream.allMatch(element -> condition);
 boolean noneInvalid = stream.noneMatch(element -> condition);
 ```
 
-- `p` là `java.util.function.Predicate<? super T>` đối với `Stream<T>`. Có thể truyền lambda (`x -> x > 0`), method reference (`Objects::nonNull`), hoặc một `Predicate` được khai báo riêng.
-- Ba phép kiểm tra **không tạo Stream kết quả** và **không trả về phần tử phù hợp**. Nếu cần lấy phần tử, cân nhắc `findFirst`/`findAny` và xử lý `Optional`.
-- Vì là terminal operation, chúng kích hoạt thực thi pipeline (ví dụ `filter`, `map` ở phía trước) và tiêu thụ Stream. Muốn kiểm tra lần khác, phải tạo Stream mới từ nguồn.
+- `p` is a `java.util.function.Predicate<? super T>` for `Stream<T>`. You can pass a lambda (`x -> x > 0`), a method reference (`Objects::nonNull`), or a separately declared `Predicate`.
+- These three checks **do not produce a result Stream** and **do not return the matching element**. If you need the element itself, consider `findFirst`/`findAny` and handle the `Optional`.
+- Because they are terminal operations, they trigger pipeline execution (such as preceding `filter` and `map` stages) and consume the Stream. To run another check, you must create a new Stream from the source.
 
-## 2. Phân biệt chính xác, đặc biệt với Stream rỗng
+## 2. Exact Distinction, Especially on an Empty Stream
 
-Giả sử `p(x)` là “`x` là số chẵn”:
+Suppose `p(x)` is "`x` is even":
 
-| Dữ liệu đầu vào | `anyMatch(p)` | `allMatch(p)` | `noneMatch(p)` | Giải thích |
+| Input data | `anyMatch(p)` | `allMatch(p)` | `noneMatch(p)` | Explanation |
 | --- | --- | --- | --- | --- |
-| `[2, 4, 6]` | `true` | `true` | `false` | Tất cả chẵn |
-| `[2, 3, 6]` | `true` | `false` | `false` | Vừa có chẵn, vừa có lẻ |
-| `[1, 3, 5]` | `false` | `false` | `true` | Không có số chẵn |
-| `[]` | `false` | `true` | `true` | Trường hợp Stream rỗng |
+| `[2, 4, 6]` | `true` | `true` | `false` | All even |
+| `[2, 3, 6]` | `true` | `false` | `false` | Both even and odd |
+| `[1, 3, 5]` | `false` | `false` | `true` | No even numbers |
+| `[]` | `false` | `true` | `true` | Empty Stream case |
 
-**Quy tắc rỗng dễ bị bỏ sót:**
+**Easily overlooked empty-stream rules:**
 
-- `Stream.empty().anyMatch(p)` luôn `false`.
-- `Stream.empty().allMatch(p)` luôn `true`.
-- `Stream.empty().noneMatch(p)` luôn `true`.
-- Không phép nào gọi `p` khi Stream rỗng.
+- `Stream.empty().anyMatch(p)` is always `false`.
+- `Stream.empty().allMatch(p)` is always `true`.
+- `Stream.empty().noneMatch(p)` is always `true`.
+- None of the operations invoke `p` when the Stream is empty.
 
-`allMatch` và `noneMatch` trả về `true` trên tập rỗng theo logic “mọi phần tử đều thỏa” (vacuous truth): không tồn tại phần tử phản ví dụ. Điều này **không** có nghĩa là Stream đã có ít nhất một phần tử hợp lệ.
+`allMatch` and `noneMatch` return `true` on an empty set by "all elements satisfy" logic (vacuous truth): no counterexample element exists. This **does not** mean the Stream contained at least one valid element.
 
-Ví dụ, nếu quy tắc nghiệp vụ yêu cầu danh sách mã sản phẩm **không rỗng** và mọi mã đều hợp lệ, phải kiểm tra cả hai điều kiện:
+For example, if a business rule requires a product code list to be **non-empty** and every code to be valid, both conditions must be checked:
 
 ```java
 List<String> codes = List.of("A01", "B02");
@@ -52,11 +52,11 @@ boolean valid = !codes.isEmpty()
         && codes.stream().allMatch(code -> code != null && !code.isBlank());
 ```
 
-Đây là đoạn minh họa trong một ngữ cảnh đã có `List`. `String.isBlank()` dùng được từ Java 11; với chương trình Java 17+ như ví dụ này, cách kiểm tra vẫn hiện hành. `List.of` không cho phép phần tử `null`, nhưng điều kiện phòng vệ `code != null` hữu ích khi dữ liệu đến từ nguồn có thể chứa `null`.
+This is an illustrative snippet in a context where a `List` already exists. `String.isBlank()` has been available since Java 11; in a Java 17+ program like this example, this check remains current. `List.of` disallows `null` elements, though the defensive `code != null` check is useful when data comes from a source that may contain `null`.
 
-## 3. Ví dụ hoàn chỉnh chạy được bằng Java 17+
+## 3. Complete Example Runnable on Java 17+
 
-Lưu thành tệp **`StreamMatchDemo.java`**:
+Save as **`StreamMatchDemo.java`**:
 
 ```java
 import java.util.List;
@@ -88,14 +88,14 @@ public class StreamMatchDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac StreamMatchDemo.java
 java StreamMatchDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 any > 8: true
@@ -107,46 +107,46 @@ empty none: true
 hasNull: true
 ```
 
-Giải thích:
+Explanation:
 
-1. Với `[4, 7, 10]`, `anyMatch(n -> n > 8)` đúng vì có `10`; `allMatch(n -> n > 0)` đúng vì cả ba số dương; `noneMatch(n -> n < 0)` đúng vì không có số âm.
-2. Ba lệnh kiểm tra trên danh sách rỗng cho ra `false`, `true`, `true` theo quy tắc ở mục 2.
-3. `Objects::isNull` là predicate an toàn khi Stream có phần tử `null`. Kết quả `hasNull` là `true`.
-4. Mỗi phép kiểm tra dùng `numbers.stream()` hoặc `empty.stream()` **mới**, vì một đối tượng Stream chỉ được dùng cho một pipeline đã kết thúc. `List.of` có từ Java 9; bản thân ba phương thức `*Match` đã có từ Java 8 và tiếp tục dùng như cũ.
+1. For `[4, 7, 10]`, `anyMatch(n -> n > 8)` is true because `10` is present; `allMatch(n -> n > 0)` is true because all three numbers are positive; `noneMatch(n -> n < 0)` is true because there are no negative numbers.
+2. The three checks on the empty list yield `false`, `true`, `true` following the rules in section 2.
+3. `Objects::isNull` is a safe predicate when the Stream contains a `null` element. `hasNull` evaluates to `true`.
+4. Each check calls a **fresh** `numbers.stream()` or `empty.stream()`, because a Stream instance can only be used for one terminated pipeline. `List.of` was introduced in Java 9; the three `*Match` methods themselves have existed since Java 8 and continue to work the same way.
 
-## 4. Short-circuiting: dừng khi đã đủ thông tin
+## 4. Short-Circuiting: Stopping Once Enough Information Is Known
 
-Cả ba là **short-circuiting terminal operations**. Chúng có thể ngừng duyệt ngay khi kết quả đã được quyết định:
+All three are **short-circuiting terminal operations**. They can stop traversing as soon as the result is determined:
 
-- `anyMatch`: chỉ cần **một** `true` để trả `true`; nếu không có, phải xét hết Stream hữu hạn để trả `false`.
-- `allMatch`: chỉ cần **một** `false` để trả `false`; nếu không có, phải xét hết Stream hữu hạn để trả `true`.
-- `noneMatch`: chỉ cần **một** `true` để trả `false`; nếu không có, phải xét hết Stream hữu hạn để trả `true`.
+- `anyMatch`: needs only **one** `true` to return `true`; otherwise, it must inspect the entire finite Stream to return `false`.
+- `allMatch`: needs only **one** `false` to return `false`; otherwise, it must inspect the entire finite Stream to return `true`.
+- `noneMatch`: needs only **one** `true` to return `false`; otherwise, it must inspect the entire finite Stream to return `true`.
 
-Ví dụ (đoạn mã minh họa):
+Example (illustrative code snippet):
 
 ```java
 List<Integer> values = List.of(1, 2, 3, 4, 5);
 
 boolean hasLargeNumber = values.stream().anyMatch(n -> n >= 3);
-// true: một phần tử đủ lớn đã chứng minh được điều kiện tồn tại.
+// true: a single sufficiently large element proves the existence condition.
 
 boolean everyPositive = values.stream().allMatch(n -> n > 0);
-// true: phải xác minh không có phần tử vi phạm.
+// true: must verify that no element violates the condition.
 
 boolean noNegative = values.stream().noneMatch(n -> n < 0);
-// true: phải xác minh không có phần tử âm.
+// true: must verify that no element is negative.
 ```
 
-Lưu ý về hiệu năng và tính đúng đắn:
+Notes on performance and correctness:
 
-- Trên Stream hữu hạn và predicate đơn giản, mỗi phép kiểm tra có thể cần duyệt tối đa `n` phần tử: độ phức tạp xét phần tử thường là `O(n)` trong trường hợp xấu nhất. Nhờ dừng sớm, một số trường hợp xét ít hơn rất nhiều.
-- **Không dựa vào số lần gọi predicate, thứ tự log hoặc side effect** để xây dựng logic. Với `parallelStream()`, nhiều tác vụ có thể đã chạy đồng thời trước khi một tác vụ tìm ra kết quả. Thao tác trước đó như `sorted()` hoặc `distinct()` cũng có thể ảnh hưởng đến khối lượng xử lý.
-- Short-circuit không bảo đảm mọi pipeline vô hạn sẽ hoàn tất. Chẳng hạn, kiểm tra “tất cả số đều dương” trên Stream vô hạn chỉ sinh ra số dương không thể tìm ra phản ví dụ để kết thúc bình thường.
-- Trong tác vụ chỉ cần biết “có tồn tại hay không”, `anyMatch(p)` diễn đạt ý định rõ hơn việc lấy `filter(p).count() > 0` và cho phép dừng sớm; không nên tự suy ra một mức tăng tốc cố định cho mọi nguồn dữ liệu.
+- On a finite Stream with a simple predicate, each check may need to inspect at most `n` elements: worst-case element-evaluation complexity is typically `O(n)`. Thanks to short-circuiting, some cases inspect far fewer.
+- **Do not rely on predicate invocation counts, log order, or side effects** to build logic. With `parallelStream()`, multiple tasks may already run concurrently before one finds the answer. Preceding operations such as `sorted()` or `distinct()` can also affect the amount of work performed.
+- Short-circuiting does not guarantee every infinite pipeline will terminate. For example, checking "all numbers are positive" on an infinite Stream producing only positive numbers can never find a counterexample to terminate normally.
+- When you only need to know "whether any exists", `anyMatch(p)` expresses intent more clearly than `filter(p).count() > 0` and allows early termination; however, do not assume a fixed speedup across all data sources.
 
-## 5. Các quan hệ logic hữu ích
+## 5. Useful Logical Equivalences
 
-Đối với **cùng tập dữ liệu ổn định** và predicate thuần, không làm thay đổi trạng thái:
+For **the same stable dataset** and a pure predicate that does not mutate state:
 
 ```text
 noneMatch(p)  == !anyMatch(p)
@@ -155,7 +155,7 @@ allMatch(p)   == !anyMatch(p.negate())
 anyMatch(p)   == !allMatch(p.negate())
 ```
 
-Ví dụ (đoạn mã minh họa; tạo Stream mới cho từng phép kiểm tra):
+Example (illustrative snippet; create a fresh Stream for each check):
 
 ```java
 List<Integer> nums = List.of(2, 4, 6);
@@ -163,14 +163,14 @@ java.util.function.Predicate<Integer> even = n -> n % 2 == 0;
 
 boolean allEven = nums.stream().allMatch(even);
 boolean noOdd = nums.stream().noneMatch(even.negate());
-// Cả hai đều true.
+// Both are true.
 ```
 
-Không nhầm `noneMatch(p)` với `!allMatch(p)`. Với `[2, 3]` và `p(x) = x % 2 == 0`, cả `anyMatch(p)` và `!allMatch(p)` đều đúng, nhưng `noneMatch(p)` lại sai. Trên Stream rỗng, `!allMatch(p)` là `false` còn `noneMatch(p)` là `true`.
+Do not confuse `noneMatch(p)` with `!allMatch(p)`. On `[2, 3]` with `p(x) = x % 2 == 0`, both `anyMatch(p)` and `!allMatch(p)` are true, yet `noneMatch(p)` is false. On an empty Stream, `!allMatch(p)` is `false` whereas `noneMatch(p)` is `true`.
 
-## 6. Áp dụng trong kiểm tra dữ liệu và nghiệp vụ
+## 6. Applying Match Operations in Validation and Business Logic
 
-### Kiểm tra có lỗi hay không
+### Checking Whether Any Error Exists
 
 ```java
 List<String> statuses = List.of("OK", "WARN", "ERROR");
@@ -180,9 +180,9 @@ boolean noError = statuses.stream().noneMatch("ERROR"::equals);
 // hasError == true; noError == false.
 ```
 
-`"ERROR"::equals` là method reference dùng chuỗi cố định làm vế so sánh; nó cũng không gây `NullPointerException` nếu phần tử đang xét là `null`.
+`"ERROR"::equals` is a method reference using a constant string as the receiver; it also avoids `NullPointerException` if the tested element is `null`.
 
-### Bảo đảm tất cả giá trị đáp ứng điều kiện
+### Ensuring All Values Meet a Condition
 
 ```java
 List<Integer> quantities = List.of(2, 5, 1);
@@ -192,9 +192,9 @@ boolean allPositive = !quantities.isEmpty()
 // true
 ```
 
-Chỉ thêm `!quantities.isEmpty()` khi nghiệp vụ thực sự đòi hỏi có ít nhất một phần tử. Nếu danh sách rỗng là trường hợp hợp lệ, `allMatch` đơn lẻ có thể đúng ý nghĩa hơn.
+Add `!quantities.isEmpty()` only when business logic genuinely requires at least one element. If an empty list is a valid case, `allMatch` alone may match the intended semantics better.
 
-### Kiểm tra phần tử không hợp lệ hoặc null
+### Checking for Invalid or Null Elements
 
 ```java
 List<String> names = java.util.Arrays.asList("An", null, "Binh");
@@ -205,62 +205,62 @@ boolean allNamed = names.stream()
         .allMatch(name -> name != null && !name.isBlank());      // false
 ```
 
-`Objects::isNull`/`Objects::nonNull` giúp biểu đạt rõ yêu cầu về null. Khi predicate gọi phương thức của phần tử (chẳng hạn `name.isBlank()`), cần xử lý null nếu nguồn có thể chứa null. Phép `&&` trong ví dụ bảo đảm không gọi `isBlank()` khi `name == null`.
+`Objects::isNull`/`Objects::nonNull` express null requirements clearly. When a predicate calls a method on the element (such as `name.isBlank()`), handle null if the source can contain nulls. The `&&` in the example ensures `isBlank()` is not called when `name == null`.
 
-### Dùng trên primitive streams
+### Using on Primitive Streams
 
-Các phương thức tương đương cũng tồn tại ở `IntStream`, `LongStream` và `DoubleStream`, với tham số lần lượt là `IntPredicate`, `LongPredicate` và `DoublePredicate`:
+Equivalent methods also exist on `IntStream`, `LongStream`, and `DoubleStream`, accepting `IntPredicate`, `LongPredicate`, and `DoublePredicate`, respectively:
 
 ```java
 boolean hasEven = java.util.stream.IntStream.of(3, 8, 13)
         .anyMatch(n -> n % 2 == 0);  // true
 ```
 
-Dùng primitive stream khi dữ liệu vốn là kiểu số nguyên thủy có thể tránh boxing/unboxing không cần thiết. Không phải chuyển sang `Stream<Integer>` chỉ để kiểm tra điều kiện.
+Using a primitive stream when data is inherently primitive avoids unnecessary boxing/unboxing. You do not need to convert to `Stream<Integer>` just to check a condition.
 
-## 7. Các lỗi thường gặp
+## 7. Common Mistakes
 
-**Lỗi 1: Dùng lại cùng đối tượng Stream sau terminal operation.**
+**Mistake 1: Reusing the same Stream object after a terminal operation.**
 
 ```java
 Stream<Integer> s = Stream.of(1, 2, 3);
 boolean hasTwo = s.anyMatch(n -> n == 2);
-boolean allPositive = s.allMatch(n -> n > 0); // Sai: Stream đã tiêu thụ.
+boolean allPositive = s.allMatch(n -> n > 0); // Wrong: Stream already consumed.
 ```
 
-Dòng thứ hai sử dụng lại Stream là không hợp lệ, thường gây `IllegalStateException`. Cách đúng là gọi `numbers.stream()` lại từ collection hoặc dùng một `Supplier<Stream<T>>` để tạo Stream mới; đừng giả định một Stream có thể duyệt lại.
+The second line reusing the Stream is invalid and typically throws `IllegalStateException`. The right way is to call `numbers.stream()` again on the collection or use a `Supplier<Stream<T>>` to create a fresh Stream; never assume a Stream can be traversed twice.
 
-**Lỗi 2: Hiểu nhầm `allMatch` trên danh sách rỗng.** `allMatch` trả `true` ngay cả khi chưa kiểm tra phần tử nào. Thêm điều kiện không rỗng khi bắt buộc phải có ít nhất một giá trị.
+**Mistake 2: Misunderstanding `allMatch` on an empty list.** `allMatch` returns `true` even when zero elements were tested. Add a non-empty check when at least one value is mandatory.
 
-**Lỗi 3: Đảo ngược ý nghĩa `noneMatch`.** `noneMatch(isInvalid)` có nghĩa “không có phần tử không hợp lệ”, thường tương đương với `allMatch(isValid)` nếu `isValid` thực sự là phủ định logic của `isInvalid`.
+**Mistake 3: Inverting the meaning of `noneMatch`.** `noneMatch(isInvalid)` means "no element is invalid", which is typically equivalent to `allMatch(isValid)` if `isValid` is truly the logical negation of `isInvalid`.
 
-**Lỗi 4: Gây side effect trong predicate.** Tránh sửa nguồn dữ liệu, tăng bộ đếm toàn cục, gọi dịch vụ làm phát sinh thay đổi, hay phụ thuộc vào biến mutable khi dùng `*Match`. Stream yêu cầu predicate không can thiệp vào nguồn (**non-interfering**) và thông thường phải **stateless**; short-circuit và parallel có thể khiến hành vi phụ thay đổi theo lần chạy. Nếu cần ghi nhận từng phần tử, tổ chức thao tác đó rõ ràng bên ngoài phép kiểm tra tồn tại.
+**Mistake 4: Causing side effects inside a predicate.** Avoid mutating the data source, incrementing a global counter, calling mutating services, or depending on mutable variables when using `*Match`. Streams require predicates to be **non-interfering** and normally **stateless**; short-circuiting and parallelism can cause side-effect behavior to vary across runs. If you need to record individual elements, structure that action explicitly outside existence checks.
 
-**Lỗi 5: Kỳ vọng `null` luôn an toàn.** Một Stream có thể chứa phần tử `null` nếu nguồn cho phép, nhưng `s -> s.length() > 0` sẽ ném `NullPointerException` khi đụng `null`. Dùng predicate an toàn như `s -> s != null && !s.isBlank()`, hoặc xử lý/null-filter trước. Đối số predicate bản thân nó cũng phải khác `null`.
+**Mistake 5: Expecting `null` to always be safe.** A Stream can contain `null` elements if the source permits them, but `s -> s.length() > 0` will throw `NullPointerException` upon hitting `null`. Use a null-safe predicate such as `s -> s != null && !s.isBlank()`, or handle/filter nulls beforehand. The predicate argument itself must also be non-null.
 
-**Lỗi 6: Lạm dụng parallel vì nghĩ luôn nhanh.** `parallelStream().anyMatch(...)` giữ nguyên kết quả logic với predicate thuần, nhưng chi phí chia việc, lượng dữ liệu và bản chất nguồn có thể khiến nó chậm hơn tuần tự. Đo hiệu năng trên dữ liệu thật rồi mới chọn.
+**Mistake 6: Overusing parallel assuming it is always faster.** `parallelStream().anyMatch(...)` preserves logical results for pure predicates, yet task-splitting overhead, data volume, and source characteristics can make it slower than sequential execution. Measure on real data before choosing it.
 
-## 8. Tự kiểm tra nhanh
+## 8. Quick Self-Check
 
-Cho predicate `p(n) = n % 2 == 0` (số chẵn). Hãy dự đoán bộ ba kết quả theo thứ tự `anyMatch / allMatch / noneMatch`:
+Given the predicate `p(n) = n % 2 == 0` (even number). Predict the triple of results in order `anyMatch / allMatch / noneMatch`:
 
 1. `List.of(2, 4, 6)`
 2. `List.of(2, 3, 6)`
 3. `List.of(1, 3, 5)`
 4. `List.<Integer>of()`
 
-Đáp án:
+Answers:
 
-| Dữ liệu | `anyMatch` | `allMatch` | `noneMatch` |
+| Data | `anyMatch` | `allMatch` | `noneMatch` |
 | --- | --- | --- | --- |
 | `[2, 4, 6]` | `true` | `true` | `false` |
 | `[2, 3, 6]` | `true` | `false` | `false` |
 | `[1, 3, 5]` | `false` | `false` | `true` |
 | `[]` | `false` | `true` | `true` |
 
-**Ghi nhớ khi chọn API:** “Có ít nhất một?” → `anyMatch`; “Tất cả đều?” → `allMatch`; “Không có cái nào?” → `noneMatch`. Sau khi chọn đúng câu hỏi, luôn xét thêm quy tắc Stream rỗng, tính thuần của predicate và khả năng dừng sớm.
+**Mnemonic for picking the API:** "At least one?" → `anyMatch`; "Every single one?" → `allMatch`; "Not even one?" → `noneMatch`. After picking the right question, always consider the empty-Stream rule, predicate purity, and short-circuiting behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [JDK 26: Stream API — anyMatch, allMatch, noneMatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
-- [JDK 25: java.util.stream — stream pipelines, short-circuiting và non-interference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
+- [JDK 25: java.util.stream — stream pipelines, short-circuiting and non-interference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)

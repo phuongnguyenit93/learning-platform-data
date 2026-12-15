@@ -1,25 +1,25 @@
-# Phân biệt khóa công khai, khóa riêng, chứng thư và danh sách thu hồi
+# Distinguishing Public Keys, Private Keys, Certificates, and Revocation Lists
 
-Trong hệ thống PKI, khóa công khai, khóa riêng, chứng thư số và danh sách thu hồi chứng thư (CRL) là bốn loại dữ liệu có vai trò khác nhau. Chúng thường được trao đổi trong file PEM nên dễ bị nhầm là cùng một loại nội dung. Cần đọc đúng nhãn PEM và cấu trúc ASN.1 bên trong để biết dữ liệu đang cầm là khóa, chứng thư hay thông tin thu hồi.
+In a PKI system, public keys, private keys, digital certificates, and certificate revocation lists (CRLs) are four types of data with distinct roles. Because they are often exchanged in PEM files, they are easily mistaken for the same kind of content. You must read the PEM label and underlying ASN.1 structure accurately to know whether the data you hold is a key, a certificate, or revocation information.
 
-PEM chỉ là cách biểu diễn văn bản của dữ liệu nhị phân bằng Base64 cùng nhãn BEGIN/END. PEM không tự chứng minh danh tính, không xác thực chữ ký và cũng không tự mã hóa nội dung. Đặc biệt, một file có đuôi .pem không cho biết nó chứa loại đối tượng nào; nhãn bên trong mới là dấu hiệu đầu tiên để phân loại.
+PEM is merely a textual representation of binary data using Base64 along with BEGIN/END labels. PEM does not prove identity by itself, does not verify signatures, and does not encrypt content. In particular, a file with a `.pem` extension does not indicate what kind of object it contains; the inner label is the first clue for classification.
 
-## 1. Bốn loại dữ liệu giải quyết bốn mục đích khác nhau
+## 1. Four Data Types Solving Four Different Purposes
 
-| Loại | Chứa gì? | Dùng để làm gì? | Có cần giữ bí mật? |
+| Type | What does it contain? | What is it used for? | Needs to be kept secret? |
 |---|---|---|---|
-| Khóa công khai (*public key*) | Thành phần công khai của cặp khóa bất đối xứng | Kiểm tra chữ ký, mã hóa hoặc thỏa thuận khóa tùy thuật toán | Không, nhưng cần xác thực nguồn gốc và tính toàn vẹn |
-| Khóa riêng (*private key*) | Thành phần bí mật tương ứng với khóa công khai | Tạo chữ ký, giải mã hoặc thực hiện thao tác riêng tư tùy thuật toán | Có. Chỉ chủ thể được ủy quyền mới được truy cập |
-| Chứng thư số (*certificate*) | Danh tính/subject, khóa công khai, issuer, thời hạn, extension và chữ ký của issuer | Liên kết khóa công khai với một chủ thể theo chính sách PKI | Thông thường không. Chứng thư có thể được công khai |
-| CRL (*Certificate Revocation List*) | Danh sách serial number của chứng thư bị thu hồi, thời điểm và lý do thu hồi cùng chữ ký của bên phát hành | Kiểm tra một chứng thư đã bị thu hồi hay chưa trong phạm vi CRL | Thông thường không. CRL thường được công bố cho bên kiểm tra |
+| Public key | Public component of an asymmetric key pair | Verifying signatures, encrypting, or key agreement depending on the algorithm | No, but origin and integrity must be authenticated |
+| Private key | Secret component corresponding to the public key | Creating signatures, decrypting, or performing private operations depending on the algorithm | Yes. Only authorized principals may access it |
+| Digital certificate | Identity/subject, public key, issuer, validity period, extensions, and issuer signature | Binding a public key to a subject under PKI policy | Usually no. Certificates can be public |
+| CRL (Certificate Revocation List) | List of serial numbers of revoked certificates, revocation times and reasons, plus the issuer's signature | Checking whether a certificate has been revoked within the CRL's scope | Usually no. CRLs are typically published to verifiers |
 
-Khóa công khai và khóa riêng là vật liệu mật mã. Chứng thư là lời xác nhận có chữ ký về mối liên hệ giữa một chủ thể và khóa công khai. CRL là thông tin trạng thái về các chứng thư đã bị thu hồi. Không loại nào thay thế được loại còn lại.
+Public keys and private keys are cryptographic key material. A certificate is a signed assertion about the binding between a subject and a public key. A CRL is status information about revoked certificates. None of these types can replace another.
 
-Ví dụ, khi máy chủ HTTPS gửi chứng thư cho client, client lấy khóa công khai từ chứng thư để kiểm tra chữ ký trong quá trình TLS. Client không cần và không được nhận khóa riêng của máy chủ. Nếu cần kiểm tra chứng thư còn hiệu lực hay đã bị thu hồi, client phải thực hiện kiểm tra đường dẫn tin cậy, thời hạn và chính sách thu hồi bằng CRL hoặc OCSP.
+For example, when an HTTPS server sends a certificate to a client, the client extracts the public key from the certificate to verify signatures during TLS. The client does not need and must never receive the server's private key. If the client needs to check whether the certificate is still valid or has been revoked, it must perform trust path validation, validity checks, and revocation policy checks using CRL or OCSP.
 
-## 2. PEM là lớp bao văn bản, không phải định dạng khóa hay chứng thư
+## 2. PEM Is a Text Wrapper, Not a Key or Certificate Format
 
-Một khối PEM có dạng:
+A PEM block has the form:
 
 ```text
 -----BEGIN LABEL-----
@@ -27,109 +27,109 @@ Base64-encoded binary data
 -----END LABEL-----
 ```
 
-Phần Base64 thường biểu diễn cấu trúc ASN.1 được mã hóa bằng DER hoặc BER. Nhãn xác định loại cấu trúc bên trong. RFC 7468 quy định các nhãn dùng cho chứng thư, CRL, public key, private key, khóa riêng được mã hóa và yêu cầu cấp chứng thư.
+The Base64 portion typically represents an ASN.1 structure encoded using DER or BER. The label identifies the type of inner structure. RFC 7468 specifies labels for certificates, CRLs, public keys, private keys, encrypted private keys, and certificate signing requests.
 
-DER là cách mã hóa nhị phân ASN.1 có quy tắc xác định; PEM là cách chuyển dữ liệu nhị phân đó thành văn bản để lưu hoặc truyền. Chuyển DER sang PEM chỉ thêm lớp Base64 và nhãn, không thay đổi ý nghĩa mật mã của đối tượng. Ngược lại, giải Base64 chỉ khôi phục dữ liệu nhị phân; nó chưa xác minh chữ ký hay tính hợp lệ của chứng thư.
+DER is a deterministic binary ASN.1 encoding; PEM is a way to convert that binary data into text for storage or transmission. Converting DER to PEM only adds the Base64 layer and labels, without changing the cryptographic meaning of the object. Conversely, Base64 decoding only restores the binary data; it does not yet verify signatures or certificate validity.
 
-Không được suy ra rằng mọi file PEM đều an toàn để chia sẻ. Một file PRIVATE KEY chứa bí mật có thể đọc được dưới dạng Base64 nếu không được mã hóa. Base64 không phải mã hóa bảo mật.
+Do not conclude that every PEM file is safe to share. A `PRIVATE KEY` file contains a secret readable via Base64 if it is not encrypted. Base64 is not security encryption.
 
-## 3. Phân biệt các nhãn PEM phổ biến
+## 3. Distinguishing Common PEM Labels
 
-| Nhãn PEM | Cấu trúc bên trong | Ý nghĩa |
+| PEM Label | Inner structure | Meaning |
 |---|---|---|
-| PUBLIC KEY | X.509 SubjectPublicKeyInfo (SPKI) | Khóa công khai kèm định danh thuật toán và tham số cần thiết |
-| PRIVATE KEY | PKCS #8 PrivateKeyInfo hoặc RFC 5958 OneAsymmetricKey | Khóa riêng ở định dạng tổng quát, không mã hóa bằng mật khẩu |
-| ENCRYPTED PRIVATE KEY | PKCS #8 EncryptedPrivateKeyInfo | Khóa riêng được mã hóa, cần mật khẩu để giải mã |
-| CERTIFICATE | X.509 Certificate | Chứng thư số |
-| X509 CRL | X.509 CertificateList | Danh sách thu hồi chứng thư |
-| CERTIFICATE REQUEST | PKCS #10 CertificationRequest | Yêu cầu cấp chứng thư (CSR), chưa phải chứng thư do CA phát hành |
+| `PUBLIC KEY` | X.509 SubjectPublicKeyInfo (SPKI) | Public key along with algorithm identifier and required parameters |
+| `PRIVATE KEY` | PKCS #8 PrivateKeyInfo or RFC 5958 OneAsymmetricKey | Private key in generic format, not password-encrypted |
+| `ENCRYPTED PRIVATE KEY` | PKCS #8 EncryptedPrivateKeyInfo | Encrypted private key requiring a password to decrypt |
+| `CERTIFICATE` | X.509 Certificate | Digital certificate |
+| `X509 CRL` | X.509 CertificateList | Certificate revocation list |
+| `CERTIFICATE REQUEST` | PKCS #10 CertificationRequest | Certificate signing request (CSR), not yet a CA-issued certificate |
 
-Một số file còn có nhãn thuật toán cụ thể như RSA PRIVATE KEY, RSA PUBLIC KEY hoặc EC PRIVATE KEY. Các nhãn này biểu diễn cấu trúc riêng của thuật toán, chẳng hạn RSA PKCS #1 hoặc ECPrivateKey. Chúng không tương đương với các cấu trúc tổng quát PKCS #8 và SubjectPublicKeyInfo. RFC 7468 chuẩn hóa PRIVATE KEY và PUBLIC KEY cho trao đổi tổng quát; khi tạo định dạng mới, ưu tiên hai nhãn tổng quát này để tăng khả năng tương thích.
+Some files also carry algorithm-specific labels such as `RSA PRIVATE KEY`, `RSA PUBLIC KEY`, or `EC PRIVATE KEY`. These labels represent algorithm-specific structures such as RSA PKCS #1 or `ECPrivateKey`. They are not equivalent to the generic PKCS #8 and SubjectPublicKeyInfo structures. RFC 7468 standardizes `PRIVATE KEY` and `PUBLIC KEY` for general exchange; when generating new formats, prefer these two generic labels to improve compatibility.
 
-X509 CERTIFICATE, X.509 CERTIFICATE và CRL là những nhãn từng được một số công cụ sử dụng. RFC 7468 chọn CERTIFICATE và X509 CRL làm nhãn chuẩn. Một số implementation vẫn chấp nhận alias vì tương thích, nhưng không nên tạo dữ liệu mới dựa vào alias cũ.
+`X509 CERTIFICATE`, `X.509 CERTIFICATE`, and `CRL` are labels that were once used by some tools. RFC 7468 selects `CERTIFICATE` and `X509 CRL` as the standard labels. Some implementations still accept aliases for compatibility, but new data should not be created using legacy aliases.
 
-## 4. Khóa công khai và khóa riêng
+## 4. Public Keys and Private Keys
 
-Một cặp khóa bất đối xứng gồm hai thành phần có quan hệ toán học:
+An asymmetric key pair consists of two mathematically related components:
 
-- **Public key** có thể phân phối cho người khác. Tùy thuật toán, nó được dùng để xác minh chữ ký hoặc tham gia mã hóa/thỏa thuận khóa.
-- **Private key** phải được bảo vệ. Tùy thuật toán, nó được dùng để ký, giải mã hoặc hoàn tất thao tác mật mã tương ứng.
+- **Public key** can be distributed to others. Depending on the algorithm, it is used to verify signatures or participate in encryption/key agreement.
+- **Private key** must be protected. Depending on the algorithm, it is used to sign, decrypt, or complete the corresponding cryptographic operation.
 
-Không phải thuật toán nào cũng dùng cùng một luồng thao tác. Ví dụ, với chữ ký số, bên ký dùng private key và bên kiểm tra dùng public key. Với TLS hiện đại, khóa công khai của chứng thư thường tham gia xác thực và trao đổi khóa; không nên diễn giải đơn giản rằng dữ liệu phiên luôn được mã hóa trực tiếp bằng public key của máy chủ.
+Not every algorithm uses the exact same flow. For example, with digital signatures, the signer uses the private key and the verifier uses the public key. With modern TLS, the certificate's public key typically participates in authentication and key exchange; one should not oversimplify by stating that session data is always encrypted directly with the server's public key.
 
 ### SubjectPublicKeyInfo — PUBLIC KEY
 
-PUBLIC KEY chứa cấu trúc SPKI: thuật toán khóa công khai, tham số thuật toán nếu có và phần bit string chứa giá trị khóa. Vì có định danh thuật toán, ứng dụng có thể biết cần dùng RSA, EC, Ed25519 hoặc thuật toán khác được provider hỗ trợ.
+`PUBLIC KEY` contains the SPKI structure: the public key algorithm, algorithm parameters if any, and a bit string containing the key value. Because an algorithm identifier is included, applications can tell whether to use RSA, EC, Ed25519, or another provider-supported algorithm.
 
-Java biểu diễn cấu trúc này bằng X509EncodedKeySpec. Tên X509 trong lớp không có nghĩa dữ liệu là chứng thư X.509; đây là tên encoding của SubjectPublicKeyInfo.
+Java represents this structure with `X509EncodedKeySpec`. The name `X509` in the class does not mean the data is an X.509 certificate; it is the encoding name of SubjectPublicKeyInfo.
 
 ### PKCS #8 / OneAsymmetricKey — PRIVATE KEY
 
-PRIVATE KEY dùng định dạng tổng quát PKCS #8. Cấu trúc này cho biết thuật toán, tham số và phần private key theo cách riêng của thuật toán. RFC 5958 cập nhật cấu trúc này thành OneAsymmetricKey, cho phép mang thêm public key và thuộc tính tùy chọn.
+`PRIVATE KEY` uses the generic PKCS #8 format. This structure indicates the algorithm, parameters, and the algorithm-specific private key portion. RFC 5958 updates this structure to `OneAsymmetricKey`, allowing it to optionally carry the public key and attributes.
 
-PRIVATE KEY không đồng nghĩa với khóa đã được mã hóa bằng mật khẩu. Nếu nội dung là PKCS #8 không mã hóa, người có quyền đọc file có thể trích xuất khóa riêng.
+`PRIVATE KEY` does not mean the key is password-encrypted. If the content is unencrypted PKCS #8, anyone with file read access can extract the private key.
 
 ### ENCRYPTED PRIVATE KEY
 
-Nhãn này chứa EncryptedPrivateKeyInfo: thông tin thuật toán mã hóa và dữ liệu khóa riêng đã mã hóa. Người đọc phải có mật khẩu phù hợp và thuật toán mã hóa/KDF được hỗ trợ mới giải mã được.
+This label contains `EncryptedPrivateKeyInfo`: encryption algorithm information and the encrypted private key data. The reader must have the matching password and a supported encryption/KDF algorithm to decrypt it.
 
-Không dùng các header mã hóa PEM cũ kiểu Proc-Type/DEK-Info cho luồng mới. Ưu tiên encrypted PKCS #8 với cấu hình mã hóa hiện đại được thư viện hoặc nền tảng hỗ trợ. Bảo vệ file bằng quyền truy cập phù hợp và lấy mật khẩu từ secret manager; không ghi mật khẩu, private key hay nội dung PEM bí mật vào log, mã nguồn, ticket hoặc tham số dòng lệnh.
+Do not use legacy PEM encryption headers like `Proc-Type`/`DEK-Info` for new flows. Prefer encrypted PKCS #8 with modern encryption configurations supported by the library or platform. Protect the file with appropriate access permissions and obtain the password from a secret manager; do not record passwords, private keys, or secret PEM contents in logs, source code, tickets, or command-line arguments.
 
-## 5. Chứng thư X.509 không phải chỉ là một public key
+## 5. An X.509 Certificate Is Not Just a Public Key
 
-Một chứng thư X.509 thường chứa:
+An X.509 certificate typically contains:
 
-- Subject: chủ thể mà chứng thư mô tả.
-- Issuer: CA hoặc chủ thể đã ký phát hành chứng thư.
-- Serial number: số định danh chứng thư trong phạm vi issuer.
-- Validity: thời điểm bắt đầu và kết thúc hiệu lực.
-- Subject Public Key Info: khóa công khai và thuật toán.
-- Extensions: mục đích sử dụng khóa, tên DNS/IP, ràng buộc CA, chính sách, CRL distribution points, authority information access và các thông tin khác.
-- Signature algorithm và chữ ký của issuer trên phần thông tin chứng thư.
+- Subject: the entity described by the certificate.
+- Issuer: the CA or entity that signed and issued the certificate.
+- Serial number: certificate identifier within the issuer's scope.
+- Validity: start and end timestamps of validity.
+- Subject Public Key Info: public key and algorithm.
+- Extensions: key usage purposes, DNS/IP names, CA constraints, policies, CRL distribution points, authority information access, and other details.
+- Signature algorithm and the issuer's signature over the certificate information.
 
-Nhãn PEM CERTIFICATE chứa cấu trúc X.509 Certificate. Chứng thư công khai thường có thể gửi cho client hoặc lưu cùng cấu hình TLS. Chứng thư không chứa private key tương ứng.
+The PEM label `CERTIFICATE` contains an X.509 Certificate structure. Public certificates can usually be sent to clients or stored alongside TLS configuration. A certificate does not contain the corresponding private key.
 
-Có thể lấy public key từ chứng thư bằng X509Certificate.getPublicKey(). Tuy nhiên, việc trích xuất thành công không chứng minh chứng thư đáng tin cậy. Ứng dụng vẫn phải kiểm tra:
+The public key can be extracted from a certificate via `X509Certificate.getPublicKey()`. However, successful extraction does not prove the certificate is trusted. The application must still verify:
 
-1. Chữ ký của chứng thư và đường dẫn đến trust anchor đáng tin cậy.
-2. Thời hạn hiệu lực và các quy tắc path validation.
-3. Key usage, extended key usage, basic constraints và name constraints phù hợp mục đích.
-4. Tên máy chủ hoặc danh tính mà ứng dụng đang xác minh.
-5. Trạng thái thu hồi theo chính sách của hệ thống.
+1. The certificate signature and a path to a trusted trust anchor.
+2. Validity period and path validation rules.
+3. Key usage, extended key usage, basic constraints, and name constraints appropriate for the purpose.
+4. The hostname or identity the application is verifying.
+5. Revocation status per system policy.
 
-Gọi certificate.verify(issuerPublicKey) chỉ kiểm tra chữ ký chứng thư bằng khóa công khai được cung cấp. Nó không tự xây dựng đường dẫn tin cậy, không tự xác minh hostname, không kiểm tra toàn bộ extension và không thay thế PKIX validation.
+Calling `certificate.verify(issuerPublicKey)` only checks the certificate's signature using the provided public key. It does not build a trust path, verify hostnames, check all extensions, or replace PKIX validation.
 
-### CSR không phải certificate
+### A CSR Is Not a Certificate
 
-CERTIFICATE REQUEST chứa yêu cầu cấp chứng thư PKCS #10, thường gồm subject, public key, thuộc tính yêu cầu và chữ ký chứng minh người tạo nắm private key tương ứng. CSR được gửi đến CA để CA xem xét. Chỉ khi CA phát hành chứng thư, ứng dụng mới có một CERTIFICATE được CA ký. Không đưa CSR vào trust store như thể nó là chứng thư đã được xác thực.
+`CERTIFICATE REQUEST` contains a PKCS #10 certificate request, typically consisting of the subject, public key, requested attributes, and a signature proving the creator possesses the corresponding private key. The CSR is sent to a CA for review. Only after the CA issues a certificate does the application obtain a CA-signed `CERTIFICATE`. Do not place a CSR into a trust store as if it were a verified certificate.
 
-## 6. CRL là danh sách trạng thái thu hồi
+## 6. A CRL Is a Revocation Status List
 
-CRL là cấu trúc X.509 CertificateList, được phát hành và ký bởi CA hoặc CRL issuer được ủy quyền. CRL thường có:
+A CRL is an X.509 `CertificateList` structure issued and signed by a CA or authorized CRL issuer. A CRL typically contains:
 
-- Issuer của CRL.
-- thisUpdate: thời điểm CRL được phát hành hoặc bắt đầu áp dụng.
-- nextUpdate: thời điểm dự kiến có CRL mới.
-- Danh sách chứng thư bị thu hồi, thường xác định bằng serial number trong phạm vi issuer.
-- Thời điểm thu hồi và reason code nếu có.
-- Chữ ký số của bên phát hành CRL.
+- The CRL issuer.
+- `thisUpdate`: timestamp when the CRL was issued or took effect.
+- `nextUpdate`: expected timestamp of the next CRL.
+- List of revoked certificates, usually identified by serial number within the issuer's scope.
+- Revocation timestamp and reason code if present.
+- Digital signature of the CRL issuer.
 
-CRL không chứa private key và không phải bản sao của các chứng thư bị thu hồi. Nó cho biết một chứng thư trong phạm vi CRL đã bị thu hồi hay chưa. Một CRL có thể chứa nhiều mục; không tìm thấy serial number trong CRL không đủ để kết luận chứng thư được tin cậy nếu CRL sai issuer, hết hạn, không đúng phạm vi hoặc chữ ký không hợp lệ.
+A CRL does not contain private keys and is not a copy of the revoked certificates. It indicates whether a certificate within the CRL's scope has been revoked. A CRL can contain many entries; not finding a serial number in a CRL is insufficient to conclude a certificate is trusted if the CRL has the wrong issuer, is expired, has the wrong scope, or has an invalid signature.
 
-Khi xử lý CRL, cần xác minh issuer, chữ ký, thisUpdate/nextUpdate, phạm vi áp dụng, CRL distribution point, indirect/delta CRL nếu hệ thống sử dụng. Chỉ sau khi kiểm tra CRL phù hợp mới dùng X509CRL.isRevoked(certificate) để tra cứu trạng thái.
+When processing a CRL, verify the issuer, signature, `thisUpdate`/`nextUpdate`, applicable scope, CRL distribution point, and indirect/delta CRLs if used by the system. Only after verifying that the CRL is appropriate should `X509CRL.isRevoked(certificate)` be used to look up status.
 
-CRL và OCSP là hai cơ chế kiểm tra thu hồi khác nhau:
+CRL and OCSP are two different revocation checking mechanisms:
 
-| Cơ chế | Cách hoạt động | Đặc điểm |
+| Mechanism | How it works | Characteristics |
 |---|---|---|
-| CRL | Tải danh sách đã ký và tra serial number cục bộ | Có thể lớn; dữ liệu được cập nhật theo chu kỳ |
-| OCSP | Hỏi responder về trạng thái của một chứng thư cụ thể | Phản hồi theo chứng thư; phụ thuộc khả năng truy cập responder và chính sách cache |
+| CRL | Downloads a signed list and checks serial numbers locally | Can be large; data is updated periodically |
+| OCSP | Queries a responder for the status of a specific certificate | Per-certificate response; depends on responder reachability and caching policy |
 
-Trong ứng dụng Java, nên cấu hình kiểm tra thu hồi ở tầng PKIX/TLS theo chính sách triển khai, thay vì chỉ đọc CRL rồi tự suy luận toàn bộ trạng thái tin cậy. Một CRL cũ hoặc không đúng issuer không thể dùng để kết luận an toàn.
+In Java applications, configure revocation checking at the PKIX/TLS layer according to deployment policy, rather than merely reading a CRL and inferring the entire trust state yourself. An outdated CRL or one from the wrong issuer cannot be used to conclude safety.
 
-## 7. Đọc các loại PEM bằng Java 26
+## 7. Reading PEM Types in Java 26
 
-JDK 26 bổ sung PEMDecoder và PEMEncoder trong JEP 524 dưới dạng **preview lần thứ hai**. Decoder có thể biến các nhãn phổ biến thành đối tượng Java tương ứng. Ví dụ sau chỉ minh họa đọc chứng thư, khóa công khai, khóa riêng và CRL:
+JDK 26 includes `PEMDecoder` and `PEMEncoder` in JEP 524 as a **second preview**. The decoder can convert common labels into the corresponding Java objects. The following example illustrates reading a certificate, public key, private key, and CRL:
 
 ```java
 import java.nio.file.Files;
@@ -176,9 +176,9 @@ public class ReadPemObjects {
 }
 ```
 
-Đoạn mã yêu cầu file có đúng nhãn mà decoder hỗ trợ: CERTIFICATE, PUBLIC KEY, PRIVATE KEY và X509 CRL. Nếu thuật toán hoặc provider không hỗ trợ nội dung khóa, việc giải mã có thể thất bại. Không dùng PrivateKey.toString() hoặc log đối tượng/encoding private key trong ứng dụng thật.
+The code requires files with the exact labels supported by the decoder: `CERTIFICATE`, `PUBLIC KEY`, `PRIVATE KEY`, and `X509 CRL`. If the algorithm or provider does not support the key content, decoding may fail. Do not use `PrivateKey.toString()` or log private key objects/encodings in real applications.
 
-Với khóa riêng được mã hóa bằng PKCS #8:
+For a PKCS #8 encrypted private key:
 
 ```java
 import java.nio.file.Files;
@@ -200,29 +200,29 @@ static PrivateKey readEncryptedPrivateKey(char[] password)
 }
 ```
 
-Mật khẩu trong ví dụ phải được lấy từ nguồn quản lý bí mật phù hợp; không hard-code trong mã. Việc xóa mảng char[] của ứng dụng sau khi dùng giúp giảm thời gian giữ bản sao do ứng dụng quản lý, nhưng không bảo đảm mọi bản sao nội bộ trong provider/JVM đã bị xóa ngay.
+The password in the example must be obtained from a proper secret management source; do not hard-code it in code. Clearing the application's `char[]` array after use reduces the duration the application-managed copy is retained, though it does not guarantee that all internal copies in the provider/JVM are immediately erased.
 
-### Bật preview đúng phiên bản
+### Enabling Preview for the Exact Version
 
-Với JDK 26, bật preview ở cả lúc biên dịch và lúc chạy:
+With JDK 26, enable preview at both compile time and runtime:
 
 ```bash
 javac --release 26 --enable-preview -d out src/ReadPemObjects.java
 java --enable-preview -cp out ReadPemObjects
 ```
 
-Không cần thêm module ngoài cho java.security.PEMDecoder, nhưng API này vẫn là preview. Không dùng lớp đã biên dịch với preview JDK 26 như artifact tương thích với preview của JDK khác.
+No external module is required for `java.security.PEMDecoder`, but this API is still preview. Do not treat classes compiled with JDK 26 preview as compatible artifacts for previews in other JDKs.
 
-## 8. API Java ổn định và ranh giới xử lý PEM
+## 8. Stable Java APIs and PEM Handling Boundaries
 
-Nhiều API JCA dùng để xử lý đối tượng sau khi đã có dữ liệu DER là API ổn định từ lâu:
+Many JCA APIs used to process objects once DER data is available have long been stable:
 
-- CertificateFactory.getInstance("X.509") tạo X509Certificate, CertPath, X509CRL từ encoding được hỗ trợ. API này đọc được một hoặc nhiều chứng thư PEM CERTIFICATE theo hợp đồng của Java SE.
-- KeyFactory tạo PublicKey từ X509EncodedKeySpec (SPKI) và PrivateKey từ PKCS8EncodedKeySpec (PKCS #8), khi provider hỗ trợ thuật toán tương ứng.
-- CertPathValidator với PKIX kiểm tra đường dẫn chứng thư theo trust anchors và tham số chính sách.
-- KeyStore với loại PKCS12 phù hợp để quản lý khóa riêng và chuỗi chứng thư trong một keystore có bảo vệ mật khẩu, thay vì tự tạo cơ chế lưu trữ bí mật.
+- `CertificateFactory.getInstance("X.509")` creates `X509Certificate`, `CertPath`, and `X509CRL` from supported encodings. This API reads one or more `CERTIFICATE` PEMs according to the Java SE contract.
+- `KeyFactory` creates `PublicKey` from `X509EncodedKeySpec` (SPKI) and `PrivateKey` from `PKCS8EncodedKeySpec` (PKCS #8), when the provider supports the corresponding algorithm.
+- `CertPathValidator` with `PKIX` validates certificate paths against trust anchors and policy parameters.
+- `KeyStore` of type `PKCS12` is suitable for managing private keys and certificate chains in a password-protected keystore, rather than inventing a custom secret storage mechanism.
 
-Ví dụ đọc một chứng thư PEM bằng API ổn định:
+Example of reading a PEM certificate with a stable API:
 
 ```java
 import java.io.InputStream;
@@ -239,9 +239,9 @@ static X509Certificate readCertificate() throws Exception {
 }
 ```
 
-Đối với khóa công khai/khóa riêng, KeyFactory làm việc với cấu trúc DER, không phải tự động hiểu mọi biến thể PEM. Nếu cần tương thích với JDK không có PEM API ổn định, ứng dụng phải dùng parser PEM được kiểm chứng để lấy đúng DER payload theo nhãn, rồi mới tạo X509EncodedKeySpec hoặc PKCS8EncodedKeySpec. Không chỉ xóa chuỗi BEGIN/END bằng xử lý chuỗi tùy tiện đối với file không tin cậy; cần kiểm tra đúng nhãn, Base64, giới hạn kích thước, cấu trúc DER và lỗi parse.
+For public/private keys, `KeyFactory` works with DER structures and does not automatically understand all PEM variants. If compatibility with a JDK without a stable PEM API is required, the application must use a vetted PEM parser to extract the right DER payload by label before constructing `X509EncodedKeySpec` or `PKCS8EncodedKeySpec`. Do not merely strip `BEGIN`/`END` strings using arbitrary string manipulation on untrusted files; verify the exact label, Base64, size limits, DER structure, and parse errors.
 
-Ví dụ dưới đây nhận byte array DER đã được parser PEM kiểm tra và tách đúng theo nhãn. Với thuật toán khác RSA, thay tên thuật toán bằng tên mà provider hỗ trợ:
+The example below takes DER byte arrays already verified and extracted by label by a PEM parser. For algorithms other than RSA, replace the algorithm name with one supported by the provider:
 
 ```java
 import java.security.KeyFactory;
@@ -261,28 +261,28 @@ static PrivateKey privateKeyFromPkcs8(byte[] pkcs8Der) throws Exception {
 }
 ```
 
-Các spec class này nhận dữ liệu nhị phân của cấu trúc tương ứng; không truyền nguyên chuỗi PEM có header/footer hoặc chuỗi Base64 chưa giải mã vào constructor.
+These spec classes take the binary data of the corresponding structure; do not pass an entire PEM string with headers/footers or an undecoded Base64 string into the constructor.
 
-## 9. Phân biệt trạng thái PEM API qua các phiên bản JDK
+## 9. Distinguishing PEM API Status Across JDK Versions
 
-PEM API được đưa vào JDK qua nhiều vòng preview. Không nhầm sự tồn tại của lớp trong java.security với việc API đã ổn định:
+The PEM API was introduced into the JDK across multiple preview rounds. Do not confuse the presence of classes in `java.security` with API stability:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| JDK 25 | JEP 470 | Preview lần thứ nhất |
-| JDK 26 | JEP 524 | Preview lần thứ hai; dùng DEREncodable, PEMRecord và withFactory(...) |
-| JDK 27 | JEP 538 | Preview lần thứ ba; đổi DEREncodable thành BinaryEncodable, PEMRecord thành PEM, và cập nhật tên API provider factory |
-| JDK 28 | JEP 542 | Được đưa vào lộ trình hoàn tất API; JDK 28 chưa GA tại ngày 27/11/2026 |
+| JDK 25 | JEP 470 | First preview |
+| JDK 26 | JEP 524 | Second preview; uses `DEREncodable`, `PEMRecord`, and `withFactory(...)` |
+| JDK 27 | JEP 538 | Third preview; renames `DEREncodable` to `BinaryEncodable`, `PEMRecord` to `PEM`, and updates provider factory API name |
+| JDK 28 | JEP 542 | Targeted on the roadmap to finalize the API; JDK 28 is not yet GA as of November 27, 2026 |
 
-Trong JDK 26, PEMDecoder và PEMEncoder đều là preview, nên ví dụ phải bật --enable-preview. JDK 27 tiếp tục preview lần thứ ba và có thay đổi tên kiểu/phương thức; cần biên dịch lại theo API JDK 27. JEP 542 đã hoàn tất trong quá trình phát triển JDK 28, nhưng bản phát hành JDK 28 chưa GA tại thời điểm bài viết. Khi dùng một bản early-access, hãy kiểm tra tài liệu API đúng build và trạng thái preview thực tế; đừng suy ra từ JDK 26/27 hoặc một bản snapshot cũ.
+In JDK 26, `PEMDecoder` and `PEMEncoder` are both preview, so the examples must enable `--enable-preview`. JDK 27 continues the third preview and changes type/method names; code must be recompiled against the JDK 27 API. JEP 542 has been completed during JDK 28 development, but JDK 28 has not yet reached GA at the time of writing. When using an early-access build, check the API documentation for that exact build and its actual preview status; do not extrapolate from JDK 26/27 or an old snapshot.
 
-Với thư viện cần tương thích dài hạn trên các JDK đã phát hành, có thể tiếp tục dùng các API ổn định như CertificateFactory, KeyFactory, KeyStore và một parser PEM đáng tin cậy phù hợp với định dạng đầu vào. Chỉ chuyển sang PEMDecoder/PEMEncoder khi phiên bản JDK triển khai đã cung cấp API ở trạng thái mà chính sách sản phẩm chấp nhận.
+For libraries requiring long-term compatibility across released JDKs, continue using stable APIs such as `CertificateFactory`, `KeyFactory`, `KeyStore`, and a reliable PEM parser suited to the input format. Only switch to `PEMDecoder`/`PEMEncoder` when the target deployment JDK provides the API in a state accepted by product policy.
 
-## 10. Kiểm tra chứng thư và CRL sau khi parse
+## 10. Verifying Certificates and CRLs After Parsing
 
-Parse thành công chỉ chứng minh dữ liệu có thể được chuyển thành một đối tượng Java. Nó không chứng minh chứng thư hoặc CRL đáng tin cậy. Với chứng thư, cần kiểm tra chuỗi CA và chính sách sử dụng; với CRL, cần kiểm tra issuer, chữ ký, thời hạn và phạm vi.
+Successful parsing only proves that the data can be converted into a Java object. It does not prove that the certificate or CRL is trusted. For certificates, check the CA chain and usage policies; for CRLs, check the issuer, signature, validity period, and scope.
 
-Ví dụ minh họa kiểm tra chữ ký CRL và tra cứu chứng thư sau khi đã có chứng thư issuer phù hợp:
+Illustrative example verifying a CRL signature and looking up a certificate once the matching issuer certificate is obtained:
 
 ```java
 import java.security.cert.X509CRL;
@@ -296,7 +296,7 @@ static boolean isRevokedByVerifiedCrl(
 
     if (!crl.getIssuerX500Principal()
             .equals(crlIssuer.getSubjectX500Principal())) {
-        throw new SecurityException("CRL issuer không khớp");
+        throw new SecurityException("CRL issuer mismatch");
     }
 
     crl.verify(crlIssuer.getPublicKey());
@@ -306,40 +306,40 @@ static boolean isRevokedByVerifiedCrl(
             || crl.getThisUpdate().after(now)
             || crl.getNextUpdate() == null
             || crl.getNextUpdate().before(now)) {
-        throw new SecurityException("CRL không còn trong khoảng hiệu lực");
+        throw new SecurityException("CRL is not within validity window");
     }
 
     return crl.isRevoked(certificate);
 }
 ```
 
-Đây chỉ là bước kiểm tra minh họa, chưa phải một trình xác thực PKIX đầy đủ. Hệ thống thật còn phải kiểm tra CRL distribution point và phạm vi áp dụng, quyền phát hành CRL, indirect/delta CRL nếu có, đường dẫn tin cậy của issuer, thuật toán/chính sách mật mã và trạng thái chứng thư issuer. Nên dùng CertPathValidator/PKIX revocation checker hoặc TLS stack được cấu hình đúng chính sách thay vì tự triển khai toàn bộ PKI.
+This is only an illustrative check, not a complete PKIX validator. A real system must also verify CRL distribution points and applicable scope, CRL signing authority, indirect/delta CRLs if present, the issuer's trust path, cryptographic algorithm/policy, and the issuer certificate's status. Use `CertPathValidator`/PKIX revocation checker or a properly configured TLS stack rather than implementing all of PKI yourself.
 
-Đối với chứng thư TLS, còn phải kiểm tra hostname/SAN và mục đích sử dụng serverAuth; việc chữ ký CA hợp lệ không tự chứng minh chứng thư phù hợp với hostname đang kết nối. Không thêm một chứng thư vào trust store chỉ vì nó xuất hiện trong cùng file PEM với chứng thư máy chủ.
+For TLS certificates, you must also check hostname/SAN and `serverAuth` purpose; a valid CA signature does not by itself prove the certificate matches the hostname being connected to. Do not add a certificate to a trust store simply because it appears in the same PEM file as the server certificate.
 
-## 11. Nguyên tắc bảo vệ và trao đổi dữ liệu
+## 11. Data Protection and Exchange Principles
 
-- Không chia sẻ PRIVATE KEY chưa mã hóa. Ưu tiên encrypted PKCS #8, secret manager hoặc keystore được quản lý; hạn chế quyền đọc file và tránh đưa khóa vào log/backup không bảo vệ.
-- Không coi PUBLIC KEY là đã xác thực. So sánh fingerprint qua kênh tin cậy hoặc xác minh chứng thư và chuỗi CA.
-- Không coi CERTIFICATE hợp lệ chỉ vì parse thành công. Thực hiện path validation, kiểm tra thời hạn, hostname, key usage và revocation.
-- Không coi CRL mới tải về là đáng tin cậy trước khi xác minh chữ ký, issuer, thời gian và phạm vi.
-- Không dựa vào phần mở rộng .pem, .crt, .cer hoặc .key để đoán cấu trúc. Đọc nhãn PEM và xác nhận cấu trúc ASN.1.
-- Không tạo các nhãn cũ hoặc alias không chuẩn cho dữ liệu mới. Ưu tiên PUBLIC KEY, PRIVATE KEY, ENCRYPTED PRIVATE KEY, CERTIFICATE, X509 CRL theo RFC 7468.
-- Không tự viết bộ giải mã ASN.1 hoặc xử lý PEM tổng quát bằng regex trong production. Dùng API JDK hoặc thư viện mật mã được duy trì và kiểm thử.
-- Nếu cần giữ private key lâu dài trong ứng dụng, cân nhắc PKCS12 KeyStore hoặc phần cứng/secret provider thay vì file PEM thuần.
+- Do not share unencrypted `PRIVATE KEY` files. Prefer encrypted PKCS #8, a secret manager, or a managed keystore; restrict file read permissions and avoid placing keys in unprotected logs/backups.
+- Do not treat a `PUBLIC KEY` as authenticated. Compare fingerprints over a trusted channel or verify the certificate and CA chain.
+- Do not treat a `CERTIFICATE` as valid just because parsing succeeded. Perform path validation, validity checks, hostname checks, key usage checks, and revocation checks.
+- Do not trust a newly downloaded CRL before verifying its signature, issuer, timestamps, and scope.
+- Do not rely on `.pem`, `.crt`, `.cer`, or `.key` extensions to guess the structure. Read the PEM label and confirm the ASN.1 structure.
+- Do not produce legacy labels or non-standard aliases for new data. Prefer `PUBLIC KEY`, `PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`, `CERTIFICATE`, and `X509 CRL` per RFC 7468.
+- Do not write your own ASN.1 decoder or general-purpose PEM handler with regex in production. Use JDK APIs or maintained, tested cryptographic libraries.
+- If a private key needs to be stored long-term in an application, consider a `PKCS12` `KeyStore` or a hardware/secret provider rather than plain PEM files.
 
-## 12. Những điểm cần nhớ
+## 12. Key Points to Remember
 
-- Public key và private key là hai phần của cặp khóa; private key phải được bảo vệ, public key cần được xác thực nguồn gốc.
-- Certificate gắn public key với một chủ thể bằng chữ ký issuer; nó không chứa private key.
-- CRL là danh sách chứng thư bị thu hồi do issuer ký; cần xác minh chữ ký, issuer, thời gian và phạm vi trước khi tra cứu.
-- PUBLIC KEY là SubjectPublicKeyInfo; PRIVATE KEY là PKCS #8/OneAsymmetricKey; ENCRYPTED PRIVATE KEY là EncryptedPrivateKeyInfo.
-- CERTIFICATE chứa X.509 Certificate; X509 CRL chứa CertificateList; CERTIFICATE REQUEST là CSR chưa được CA cấp chứng thư.
-- PEM là Base64 và nhãn văn bản, không phải cơ chế mã hóa hay xác thực.
-- PEMDecoder/PEMEncoder là preview trong JDK 26 và JDK 27; JDK 28 đang hoàn tất JEP 542 nhưng chưa GA tại ngày 27/11/2026.
-- Parse PEM thành công không thay thế kiểm tra PKIX, hostname, key usage và trạng thái thu hồi.
+- Public key and private key are two parts of a key pair; the private key must be protected, and the public key's origin must be authenticated.
+- A certificate binds a public key to a subject via an issuer signature; it does not contain a private key.
+- A CRL is a list of revoked certificates signed by an issuer; verify signature, issuer, time, and scope before querying.
+- `PUBLIC KEY` is SubjectPublicKeyInfo; `PRIVATE KEY` is PKCS #8/OneAsymmetricKey; `ENCRYPTED PRIVATE KEY` is EncryptedPrivateKeyInfo.
+- `CERTIFICATE` contains an X.509 Certificate; `X509 CRL` contains a CertificateList; `CERTIFICATE REQUEST` is a CSR not yet issued by a CA.
+- PEM is Base64 and text labels, not an encryption or authentication mechanism.
+- `PEMDecoder`/`PEMEncoder` are preview in JDK 26 and JDK 27; JDK 28 is finalizing JEP 542 but is not yet GA as of November 27, 2026.
+- Successful PEM parsing does not replace PKIX, hostname, key usage, and revocation status checks.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 7468: Textual Encodings of PKIX, PKCS, and CMS Structures](https://www.rfc-editor.org/rfc/rfc7468.html)
 - [RFC 5280: Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280.html)

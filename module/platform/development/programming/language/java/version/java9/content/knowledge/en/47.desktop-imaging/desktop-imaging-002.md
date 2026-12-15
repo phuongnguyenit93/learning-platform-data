@@ -1,18 +1,18 @@
-# Tạo các biến thể bằng BaseMultiResolutionImage (Java 9+)
+# Creating Variants with BaseMultiResolutionImage (Java 9+)
 
-## 1. Vì sao cần nhiều biến thể của cùng một hình?
+## 1. Why Are Multiple Variants of the Same Graphic Needed?
 
-Trong ứng dụng Java Desktop (AWT/Swing), một biểu tượng có thể được vẽ với kích thước logic **64 × 64** nhưng xuất hiện trên màn hình có tỷ lệ điểm ảnh **100%, 200% hoặc 300%**. Ở tỷ lệ 200%, diện tích 64 × 64 đơn vị vẽ có thể cần khoảng **128 × 128 điểm ảnh vật lý**. Nếu chương trình chỉ sở hữu ảnh raster 64 × 64 rồi phóng to lên, đường cong, chữ và biên có thể bị nhòe.
+In a Java Desktop (AWT/Swing) application, an icon may be drawn at a logical size of **64 × 64** yet appear on displays with pixel scale factors of **100%, 200%, or 300%**. At 200% scaling, an area of 64 × 64 drawing units may require roughly **128 × 128 physical pixels**. If the program only possesses a 64 × 64 raster image and scales it up, curves, text, and edges can become blurry.
 
-**Ảnh đa độ phân giải (multi-resolution image)** gom nhiều ảnh raster thể hiện **cùng một nội dung**, mỗi ảnh có kích thước điểm ảnh khác nhau, thành **một đối tượng `Image`**. Bộ vẽ có thể chọn biến thể phù hợp với kích thước đích và biến đổi tọa độ khi hiển thị.
+A **multi-resolution image** groups multiple raster images representing **the same content**, each at a different pixel size, into **a single `Image` object**. The renderer can then pick the variant suited to the destination size and coordinate transform when displaying it.
 
-Ví dụ:
+Example:
 
 ```text
-Cùng một biểu tượng "dấu tròn trong ô vuông":
-    64 × 64 px   ──► biến thể 1×
-   128 × 128 px  ──► biến thể 2×
-   192 × 192 px  ──► biến thể 3×
+Same "circle in a rounded square" icon:
+    64 × 64 px   ──► 1× variant
+   128 × 128 px  ──► 2× variant
+   192 × 192 px  ──► 3× variant
           │
           ▼
 new BaseMultiResolutionImage(icon1x, icon2x, icon3x)
@@ -22,22 +22,22 @@ new BaseMultiResolutionImage(icon1x, icon2x, icon3x)
           └── getResolutionVariant(160, 160) → icon3x
 ```
 
-Trong Java 9 trở lên, `java.awt.image.BaseMultiResolutionImage` là một triển khai có sẵn để thực hiện việc này. API vẫn có mặt trong Java SE hiện đại, phù hợp khi bạn đang trực tiếp xử lý ảnh cho AWT/Swing hoặc một pipeline vẽ dùng `java.awt.Image`.
+In Java 9 and later, `java.awt.image.BaseMultiResolutionImage` is a built-in implementation for doing this. The API remains present in modern Java SE and fits whenever you work directly with images for AWT/Swing or a rendering pipeline using `java.awt.Image`.
 
-**Ranh giới trách nhiệm:** `BaseMultiResolutionImage` **không tự tạo** các bản 1×/2×/3×. Bạn phải chuẩn bị từng hình (đọc từ tài nguyên hoặc vẽ lại ở độ phân giải tương ứng); lớp này chỉ **tập hợp, quản lý và chọn** biến thể. Muốn tạo ảnh sắc nét ở kích thước lớn, nên xuất mỗi biến thể từ hình vector hoặc vẽ lại chi tiết ở độ phân giải đó.
+**Responsibility boundary:** `BaseMultiResolutionImage` **does not automatically generate** 1×/2×/3× versions. You must prepare each image (loading from resources or drawing at the target resolution); this class only **aggregates, manages, and selects** variants. To produce sharp images at larger sizes, export each variant from vector artwork or re-render its details at that resolution.
 
-## 2. Các kiểu và phương thức liên quan
+## 2. Related Types and Methods
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `java.awt.Image` | Lớp cha cho đối tượng ảnh; có thể truyền vào nhiều phương thức `Graphics.drawImage(...)`. |
-| `java.awt.image.BufferedImage` | Ảnh bitmap lưu trong bộ nhớ, có kích thước biết trước; phù hợp để tạo từng biến thể và vẽ qua `Graphics2D`. |
-| `java.awt.image.MultiResolutionImage` | Interface mô tả ảnh có nhiều biến thể; khai báo `getResolutionVariants()` và `getResolutionVariant(width, height)`. |
-| `java.awt.image.AbstractMultiResolutionImage` | Lớp cơ sở cung cấp một phần hành vi `Image`, để các lớp con tự quy định nguồn biến thể. |
-| `java.awt.image.BaseMultiResolutionImage` | Triển khai cụ thể sử dụng một mảng `Image` có sẵn, với thuật toán chọn biến thể rõ ràng. |
-| `java.awt.Graphics2D` | Bộ vẽ 2D, có thể vẽ một `MultiResolutionImage`, tính đến kích thước đích và phép biến đổi tọa độ. |
+| `java.awt.Image` | Base class for image objects; can be passed to many `Graphics.drawImage(...)` methods. |
+| `java.awt.image.BufferedImage` | In-memory bitmap image with known dimensions; convenient for creating each variant and drawing via `Graphics2D`. |
+| `java.awt.image.MultiResolutionImage` | Interface describing an image with multiple variants; declares `getResolutionVariants()` and `getResolutionVariant(width, height)`. |
+| `java.awt.image.AbstractMultiResolutionImage` | Base class supplying partial `Image` behavior so subclasses can define custom variant sources. |
+| `java.awt.image.BaseMultiResolutionImage` | Concrete implementation backed by a supplied `Image` array with a clear variant selection algorithm. |
+| `java.awt.Graphics2D` | 2D rendering context capable of drawing a `MultiResolutionImage`, factoring in target size and coordinate transforms. |
 
-Cây kiểu:
+Type hierarchy:
 
 ```text
 java.awt.Image
@@ -46,51 +46,51 @@ java.awt.Image
           implements MultiResolutionImage
 ```
 
-`BaseMultiResolutionImage` có từ **Java 9**, được cung cấp trong module **`java.desktop`**. Nếu viết ứng dụng có `module-info.java`, module của ứng dụng cần khai báo `requires java.desktop;`. Với chương trình Java thông thường chạy trên classpath, chỉ cần import lớp như trong ví dụ.
+`BaseMultiResolutionImage` has been available since **Java 9**, provided in the **`java.desktop`** module. If your application uses `module-info.java`, the application module must declare `requires java.desktop;`. For standard Java programs running on the classpath, simply import the class as shown in the examples.
 
-## 3. Chuẩn bị đúng các biến thể 1×, 2×, 3×
+## 3. Preparing 1×, 2×, 3× Variants Properly
 
-Giả sử một biểu tượng có kích thước thiết kế **64 × 64** trong giao diện:
+Suppose an icon has a designed UI size of **64 × 64**:
 
-| Mức hiển thị mẫu | Kích thước ảnh nên chuẩn bị | Công dụng |
+| Sample display scale | Image size to prepare | Purpose |
 |---|---:|---|
-| 1× | 64 × 64 px | Phù hợp diện tích 64 × 64 pixel |
-| 2× | 128 × 128 px | Phù hợp vùng 64 × 64 được đưa ra khoảng 128 × 128 pixel vật lý |
-| 3× | 192 × 192 px | Phù hợp vùng hiển thị có tỷ lệ 3× |
+| 1× | 64 × 64 px | Suitable for a 64 × 64 pixel area |
+| 2× | 128 × 128 px | Suitable when a 64 × 64 area maps to ~128 × 128 physical pixels |
+| 3× | 192 × 192 px | Suitable for a 3× scaled display area |
 
-**Nên bảo đảm các ảnh:**
+**Ensure the images:**
 
-1. Có cùng nội dung, hình dạng, màu sắc và bố cục; mỗi biến thể là một biểu diễn của **một hình logic**, không phải ba biểu tượng khác nhau.
-2. Giữ cùng tỷ lệ khung hình (*aspect ratio*), ví dụ tất cả đều là hình vuông. Nếu hình cơ sở là 64 × 32 thì các bản 2×, 3× tương ứng thường là 128 × 64 và 192 × 96.
-3. Có độ sắc nét thực sự ở kích thước mỗi bản. **Phóng đại ảnh nhỏ rồi lưu thành ảnh lớn không tạo ra chi tiết mới**.
-4. Được **xếp tăng dần theo kích thước** khi chuyển vào `BaseMultiResolutionImage`: mỗi ảnh sau nên có cả chiều rộng và chiều cao lớn hơn ảnh trước.
-5. Nếu cần nền trong suốt, dùng dữ liệu ảnh có alpha, ví dụ `BufferedImage.TYPE_INT_ARGB` hoặc PNG có kênh alpha.
+1. Share the same content, shape, colors, and layout; each variant represents **one logical graphic**, not three different icons.
+2. Maintain the same aspect ratio—for instance, all square. If the base graphic is 64 × 32, the corresponding 2× and 3× versions should typically be 128 × 64 and 192 × 96.
+3. Have genuine sharpness at each version's dimensions. **Upscaling a small image and saving it as a larger image does not create new detail**.
+4. Are **ordered in ascending size** when passed to `BaseMultiResolutionImage`: each subsequent image should have both greater width and greater height than the previous one.
+5. If transparency is needed, use an image format with alpha, such as `BufferedImage.TYPE_INT_ARGB` or a PNG with an alpha channel.
 
-Các ảnh có thể được tải từ ba tệp PNG do nhóm thiết kế xuất, hoặc tạo trực tiếp bằng `Graphics2D`. Bài này sử dụng cách thứ hai để ví dụ chạy được mà không phụ thuộc tài nguyên bên ngoài.
+Images can be loaded from three PNG files exported by a design team, or rendered directly using `Graphics2D`. This lesson uses the second approach so the example runs without external resource dependencies.
 
-## 4. Tạo BaseMultiResolutionImage với hai constructor
+## 4. Constructing BaseMultiResolutionImage with Two Constructors
 
-### Constructor mặc định: ảnh đầu là ảnh cơ sở
+### Default constructor: the first image is the base image
 
 ```java
-BufferedImage icon1x = /* ảnh 64x64 đã tạo hoặc đọc */;
-BufferedImage icon2x = /* ảnh 128x128 đã tạo hoặc đọc */;
-BufferedImage icon3x = /* ảnh 192x192 đã tạo hoặc đọc */;
+BufferedImage icon1x = /* 64x64 image created or loaded */;
+BufferedImage icon2x = /* 128x128 image created or loaded */;
+BufferedImage icon3x = /* 192x192 image created or loaded */;
 
 BaseMultiResolutionImage image =
         new BaseMultiResolutionImage(icon1x, icon2x, icon3x);
 ```
 
-**Đây là đoạn minh họa**, các biến ảnh phải được khởi tạo trước. Trong constructor `BaseMultiResolutionImage(Image... resolutionVariants)`:
+**This is an illustrative snippet**; the image variables must be initialized beforehand. In the `BaseMultiResolutionImage(Image... resolutionVariants)` constructor:
 
-- Đối số là các `Image` theo thứ tự đề xuất từ nhỏ đến lớn.
-- **Phần tử đầu tiên** là **ảnh cơ sở (base image)**.
-- `getWidth(null)` và `getHeight(null)` của wrapper trả kích thước ảnh cơ sở; ở ví dụ này là **64 × 64**.
-- Mọi biến thể vẫn sẵn có để chọn qua `getResolutionVariant(...)`.
+- Arguments are `Image` instances, recommended in smallest-to-largest order.
+- The **first element** is the **base image**.
+- `getWidth(null)` and `getHeight(null)` on the wrapper return the base image's dimensions; in this example, **64 × 64**.
+- All variants remain available for selection via `getResolutionVariant(...)`.
 
-“Base image” là ảnh đại diện cho kích thước mặc định của đối tượng `Image`. Nó **không** có nghĩa phương thức chọn biến thể sẽ luôn bắt đầu từ ảnh cơ sở; thuật toán chọn vẫn kiểm tra **mảng biến thể từ đầu**.
+"Base image" refers to the image representing the default size of the `Image` object. It does **not** mean the variant selection method always starts searching from the base image; the selection algorithm still scans the **variants array from the start**.
 
-### Constructor chỉ định ảnh cơ sở theo index
+### Constructor specifying the base image by index
 
 ```java
 BaseMultiResolutionImage image =
@@ -98,68 +98,68 @@ BaseMultiResolutionImage image =
                 1, icon1x, icon2x, icon3x);
 ```
 
-Đây cũng là đoạn minh họa. Constructor `BaseMultiResolutionImage(int baseImageIndex, Image... resolutionVariants)` sử dụng **index zero-based**:
+This is also an illustrative snippet. The `BaseMultiResolutionImage(int baseImageIndex, Image... resolutionVariants)` constructor uses a **zero-based index**:
 
 - Index `0` → base = `icon1x` (64 × 64).
 - Index `1` → base = `icon2x` (128 × 128).
 - Index `2` → base = `icon3x` (192 × 192).
 
-Với index `1`, `image.getWidth(null)` trả `128`, nhưng `image.getResolutionVariant(64, 64)` **vẫn có thể chọn `icon1x`**. Chỉ định base chủ yếu ảnh hưởng kích thước mặc định và các phương thức `Image` được lớp cha ủy quyền cho ảnh cơ sở.
+With index `1`, `image.getWidth(null)` returns `128`, yet `image.getResolutionVariant(64, 64)` **can still select `icon1x`**. Specifying the base primarily affects the default dimensions and the `Image` methods that the superclass delegates to the base image.
 
-**Giới hạn constructor:**
+**Constructor constraints:**
 
-- Mảng `null` hoặc không có phần tử → `IllegalArgumentException`.
-- Bất kỳ phần tử ảnh nào là `null` → `NullPointerException`.
-- `baseImageIndex` âm hoặc lớn hơn/bằng số lượng biến thể → `IndexOutOfBoundsException`.
-- Mảng không xếp đúng thứ tự **không nhất thiết ném ngoại lệ**, nhưng có thể chọn biến thể không tối ưu.
+- `null` or empty array → `IllegalArgumentException`.
+- Any `null` image element → `NullPointerException`.
+- Negative `baseImageIndex` or greater than/equal to the variant count → `IndexOutOfBoundsException`.
+- An unsorted array **does not necessarily throw an exception**, but can result in suboptimal variant selection.
 
-Đừng coi việc không có ngoại lệ về thứ tự sắp xếp là bằng chứng lựa chọn ảnh đã chính xác.
+Do not treat the absence of a sorting exception as proof that image selection is correct.
 
-## 5. Thuật toán chọn biến thể trong BaseMultiResolutionImage
+## 5. Variant Selection Algorithm in BaseMultiResolutionImage
 
-Phương thức:
+The method:
 
 ```java
 Image candidate =
         image.getResolutionVariant(120.0, 120.0);
 ```
 
-Nhận **kích thước đích tính bằng pixel**. Triển khai `BaseMultiResolutionImage` kiểm tra mảng theo đúng thứ tự đã cung cấp và trả về **ảnh đầu tiên đủ lớn cả chiều rộng lẫn chiều cao**:
+Accepts **target dimensions in pixels**. The `BaseMultiResolutionImage` implementation scans the array in the exact order provided and returns the **first image large enough in both width and height**:
 
 ```text
-for (mỗi biến thể theo thứ tự đã cung cấp):
+for (each variant in provided order):
     if (width >= requestedWidth &&
         height >= requestedHeight):
-        return biến thể đó
-return biến thể cuối cùng
+        return that variant
+return the last variant
 ```
 
-Đây là **giả mã giải thích**, không phải Java runnable. Ở bộ ảnh `64², 128², 192²`:
+This is **explanatory pseudocode**, not runnable Java. For the `64², 128², 192²` image set:
 
-| Kích thước đích yêu cầu | Biến thể trả về | Lý do |
+| Requested target size | Returned variant | Reason |
 |---|---|---|
-| 32 × 32 | 64 × 64 | Ảnh đầu tiên đã đủ lớn |
-| 64 × 64 | 64 × 64 | Vừa đủ |
-| 65 × 65 | 128 × 128 | 64 × 64 không đủ |
-| 100 × 120 | 128 × 128 | Cả hai chiều 128 đều ≥ yêu cầu |
-| 130 × 120 | 192 × 192 | Chiều rộng 130 vượt quá 128 |
-| 192 × 192 | 192 × 192 | Vừa đủ |
-| 300 × 300 | 192 × 192 | Không biến thể nào đủ lớn → trả **ảnh cuối** |
+| 32 × 32 | 64 × 64 | First image is already large enough |
+| 64 × 64 | 64 × 64 | Exact match |
+| 65 × 65 | 128 × 128 | 64 × 64 is too small |
+| 100 × 120 | 128 × 128 | Both 128 dimensions are ≥ requested |
+| 130 × 120 | 192 × 192 | Width 130 exceeds 128 |
+| 192 × 192 | 192 × 192 | Exact match |
+| 300 × 300 | 192 × 192 | No variant is large enough → returns the **last image** |
 
-Hai điểm dễ nhầm:
+Two easy-to-miss points:
 
-- **Chỉ cần thiếu một chiều** là ảnh chưa đáp ứng yêu cầu; không dùng diện tích hay trung bình hai cạnh để quyết định.
-- Trả về biến thể cuối khi không đủ lớn **không có nghĩa nó là ảnh đủ sắc nét**; bộ vẽ vẫn phải phóng to nếu kích thước đích lớn hơn ảnh lớn nhất.
+- **Falling short in just one dimension** disqualifies an image; area or average side length is not used to decide.
+- Returning the last variant when none is large enough **does not mean it is sharp enough**; the renderer will still have to upscale if the target size exceeds the largest image.
 
-Theo hợp đồng `MultiResolutionImage`, chiều rộng hoặc chiều cao yêu cầu **phải là giá trị hữu hạn và lớn hơn 0**. `0`, số âm, `Double.NaN` và vô cực là không hợp lệ, dẫn đến `IllegalArgumentException`.
+Per the `MultiResolutionImage` contract, requested width and height **must be finite values greater than 0**. `0`, negative numbers, `Double.NaN`, and infinity are invalid and result in `IllegalArgumentException`.
 
-Phương thức `getResolutionVariants()` trả danh sách các ảnh biến thể; danh sách không rỗng. Vì kiểu trả về chỉ bảo đảm một danh sách để đọc, **không phụ thuộc khả năng sửa danh sách đó** và không coi việc sửa mảng/đối tượng được lưu là cơ chế cấu hình mới.
+The `getResolutionVariants()` method returns a list of variant images; the list is non-empty. Because the return type only guarantees a readable list, **do not rely on mutating that list** and do not treat mutating the stored array or objects as a reconfiguration mechanism.
 
-## 6. Ví dụ Java 17+ đầy đủ: tự vẽ ba biến thể và kiểm tra thuật toán
+## 6. Complete Java 17+ Example: Rendering Three Variants and Testing the Algorithm
 
-Chương trình không yêu cầu ảnh PNG, máy chủ hay cửa sổ giao diện. Nó tạo ba `BufferedImage` với **cùng một mẫu hình**, vẽ mỗi bản **trực tiếp ở kích thước gốc**; sau đó bọc thành `BaseMultiResolutionImage` và quan sát kết quả chọn.
+This program requires no PNG files, server, or GUI window. It creates three `BufferedImage` instances with **the same graphic pattern**, rendering each version **directly at its native resolution**; it then wraps them in a `BaseMultiResolutionImage` and observes the selection results.
 
-Tạo tệp **`ResolutionVariantsExample.java`**:
+Create the file **`ResolutionVariantsExample.java`**:
 
 ```java
 import java.awt.Color;
@@ -234,7 +234,7 @@ public class ResolutionVariantsExample {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac --release 17 -encoding UTF-8 ResolutionVariantsExample.java
@@ -255,35 +255,35 @@ base index 1 = 128x128
 64x64 -> 64x64
 ```
 
-Ví dụ này đã được kiểm tra bằng JDK hiện đại với cùng thuật toán. Nó hoạt động cả trong môi trường **không có màn hình (headless)** vì chỉ tạo và vẽ lên `BufferedImage` trong bộ nhớ, không tạo cửa sổ AWT/Swing.
+This example has been verified on a modern JDK with the same algorithm. It works even in a **headless** environment because it only creates and draws onto `BufferedImage` instances in memory without opening an AWT/Swing window.
 
-### Giải thích từng bước
+### Step-by-step explanation
 
-1. `renderIcon(64)`, `renderIcon(128)` và `renderIcon(192)` đều **vẽ lại cùng mẫu** hình vuông xanh và hình tròn trắng; như vậy ba bitmap có chi tiết hình học được dựng trực tiếp theo độ phân giải.
-2. `BufferedImage.TYPE_INT_ARGB` hỗ trợ alpha; phù hợp với biểu tượng có nền trong suốt nếu mẫu hình của bạn cần.
-3. `RenderingHints.KEY_ANTIALIASING` yêu cầu đường cong mượt hơn lúc vẽ các shape. Nó **không** thay thế việc cung cấp biến thể độ phân giải lớn.
-4. `Graphics2D.dispose()` giải phóng tài nguyên của đối tượng vẽ; không cần đóng `BufferedImage` như stream.
-5. `getResolutionVariants().size()` bằng `3` vì wrapper chứa ba hình.
-6. `baseTwo` có ảnh cơ sở 128 × 128, nhưng `getResolutionVariant(64, 64)` vẫn chọn phần tử đầu 64 × 64. Điều này chứng minh **base index và thứ tự tìm biến thể là hai vấn đề riêng**.
+1. `renderIcon(64)`, `renderIcon(128)`, and `renderIcon(192)` each **re-draw the same pattern** of a blue rounded square and a white circle; thus, the three bitmaps have geometric details built directly at their respective resolutions.
+2. `BufferedImage.TYPE_INT_ARGB` supports alpha; suitable for icons with transparent backgrounds if your graphic needs one.
+3. `RenderingHints.KEY_ANTIALIASING` requests smoother curves when drawing shapes. It does **not** substitute for providing high-resolution variants.
+4. `Graphics2D.dispose()` releases the graphics context's resources; you do not close a `BufferedImage` like a stream.
+5. `getResolutionVariants().size()` is `3` because the wrapper holds three images.
+6. `baseTwo` has a 128 × 128 base image, yet `getResolutionVariant(64, 64)` still picks the first element, 64 × 64. This proves **base index and variant lookup order are separate concerns**.
 
-## 7. Đưa ảnh đa độ phân giải vào AWT/Swing
+## 7. Using a Multi-Resolution Image in AWT/Swing
 
-Đối tượng `BaseMultiResolutionImage` cũng là một `Image`, do đó có thể truyền vào API vẽ hình ảnh:
+A `BaseMultiResolutionImage` instance is also an `Image`, so it can be passed into image-drawing APIs:
 
 ```java
-// MẢNH MÃ: icon là BaseMultiResolutionImage đã tạo ở mục 6.
-// g là Graphics được cung cấp bởi cơ chế vẽ AWT/Swing.
+// SNIPPET: icon is the BaseMultiResolutionImage created in section 6.
+// g is a Graphics instance provided by the AWT/Swing painting mechanism.
 g.drawImage(icon, 0, 0, 64, 64, null);
 ```
 
-Đối với những đường vẽ hỗ trợ `MultiResolutionImage`, các overload `Graphics.drawImage(...)` sẽ tham khảo biến thể thích hợp cho lần vẽ. Khi có phép biến đổi tọa độ của thiết bị (**HiDPI**), kích thước đích thực tế có thể lớn hơn số đơn vị vẽ mà lập trình viên nhìn thấy.
+For rendering paths that support `MultiResolutionImage`, `Graphics.drawImage(...)` overloads consult an appropriate variant for the draw call. When a device coordinate transform (**HiDPI**) is active, the actual target size may be larger than the drawing units seen by the programmer.
 
-Ví dụ: kích thước logic 64 × 64 được vẽ trên ngữ cảnh có `Graphics2D.scale(2, 2)` thì vùng đích có thể tương ứng khoảng 128 × 128 pixel của bitmap. Hình 2× có cơ hội được chọn, tránh phải phóng to hình 1×. **Việc chọn biến thể thực tế phụ thuộc lệnh vẽ, biến đổi tọa độ và pipeline đồ họa**; không suy ra rằng mọi môi trường đều chọn cùng ảnh chỉ từ tỷ lệ DPI được báo.
+For example, if a logical 64 × 64 area is drawn in a context with `Graphics2D.scale(2, 2)`, the destination region may correspond to roughly 128 × 128 bitmap pixels. The 2× image gets a chance to be selected, avoiding upscaling the 1× image. **Actual variant selection depends on the draw call, coordinate transform, and graphics pipeline**; do not deduce that every environment picks the exact same image solely from the reported DPI scale.
 
-Một ví dụ vẽ thử lên ảnh đích trong bộ nhớ:
+An example of test-drawing onto an in-memory destination image:
 
 ```java
-// MẢNH MÃ, đặt trong phương thức có biến icon của mục 6.
+// SNIPPET, placed inside a method that has the icon variable from section 6.
 BufferedImage canvas = new BufferedImage(
         128, 128, BufferedImage.TYPE_INT_ARGB);
 Graphics2D g = canvas.createGraphics();
@@ -296,25 +296,25 @@ try {
 }
 ```
 
-Đây là đoạn minh họa tạo ảnh 128 × 128 trong bộ nhớ, không bật cửa sổ. Kết quả có thể được kiểm tra trực quan hoặc lưu thành PNG bằng `ImageIO.write(canvas, "png", outputFile)` nếu người gọi cung cấp `outputFile`.
+This illustrative snippet creates a 128 × 128 image in memory without opening a window. The result can be inspected visually or saved as PNG via `ImageIO.write(canvas, "png", outputFile)` if the caller provides `outputFile`.
 
-### Swing với ImageIcon
+### Swing with ImageIcon
 
-Trong ứng dụng Swing, có thể dùng cùng đối tượng ảnh để tạo biểu tượng:
+In a Swing application, the same image object can be used to create an icon:
 
 ```java
-// MẢNH MÃ: image là BaseMultiResolutionImage có base 64x64.
+// SNIPPET: image is a BaseMultiResolutionImage with a 64x64 base.
 ImageIcon icon = new ImageIcon(image);
 JLabel label = new JLabel(icon);
 ```
 
-Cần import `javax.swing.ImageIcon` và `javax.swing.JLabel`. Trong hệ thống hiển thị tương thích, đường vẽ `ImageIcon`/AWT có thể sử dụng biến thể độ phân giải cao khi tỷ lệ render yêu cầu. Tuy vậy, kích thước thành phần và bố cục thường được tính theo **ảnh cơ sở**, nên hãy chọn base image có kích thước logic mà bạn muốn hiển thị. Nếu bạn tự vẽ bằng `paintComponent`, tuân thủ vòng đời vẽ của Swing và thực hiện thay đổi giao diện trên **Event Dispatch Thread (EDT)**.
+Import `javax.swing.ImageIcon` and `javax.swing.JLabel`. On compatible display systems, the `ImageIcon`/AWT rendering path can use a high-resolution variant when the render scale calls for it. However, component dimensions and layout are typically computed from the **base image**, so choose a base image whose dimensions match the logical size you want displayed. If you draw manually in `paintComponent`, follow Swing's painting lifecycle and perform UI updates on the **Event Dispatch Thread (EDT)**.
 
-**Đừng gọi `getResolutionVariant(128, 128)` rồi luôn gắn ảnh trả về vào `JLabel` nếu mục tiêu là tự thích nghi khi chuyển cửa sổ giữa các màn hình DPI khác nhau.** Hành động đó biến một bản cụ thể thành ảnh thông thường; giữ wrapper `BaseMultiResolutionImage` mới cho phép bộ vẽ chọn theo lần render.
+**Do not call `getResolutionVariant(128, 128)` and permanently attach the returned image to a `JLabel` if your goal is automatic adaptation when moving windows between displays of different DPIs.** Doing so turns a specific variant into an ordinary image; keeping the `BaseMultiResolutionImage` wrapper allows the renderer to pick on each paint.
 
-## 8. Tạo biến thể từ các tệp PNG có sẵn
+## 8. Building Variants from Existing PNG Files
 
-Trong dự án thực tế, nhóm thiết kế có thể xuất những tệp:
+In a real project, a design team might export files like:
 
 ```text
 src/main/resources/icons/
@@ -323,10 +323,10 @@ src/main/resources/icons/
 └── action@3x.png    (192x192)
 ```
 
-Đọc ảnh từ resource trong classpath rồi ghép:
+Load the images from classpath resources and combine them:
 
 ```java
-// MẢNH MÃ: giả định tồn tại ba resource ở classpath.
+// SNIPPET: assumes three resources exist on the classpath.
 BufferedImage a = ImageIO.read(
         MyView.class.getResource("/icons/action.png"));
 BufferedImage b = ImageIO.read(
@@ -338,76 +338,76 @@ BaseMultiResolutionImage image =
         new BaseMultiResolutionImage(a, b, c);
 ```
 
-Đây là **mảnh mã**, trong đó `MyView.class` đại diện cho lớp thật của ứng dụng; cần import `javax.imageio.ImageIO`, `java.awt.image.BufferedImage` và `java.awt.image.BaseMultiResolutionImage`, đồng thời xử lý `IOException` và resource không tồn tại. Trong ứng dụng dùng module, resource còn phụ thuộc quy tắc đóng gói và khả năng truy cập module.
+This is a **code snippet** where `MyView.class` stands for your real application class; import `javax.imageio.ImageIO`, `java.awt.image.BufferedImage`, and `java.awt.image.BaseMultiResolutionImage`, and handle `IOException` as well as missing resources. In a modular application, resources are also subject to packaging rules and module encapsulation/accessibility.
 
-**Kiểm tra dữ liệu khi nạp:** Nếu `getResource(...)` trả `null`, phải báo lỗi đường dẫn rõ ràng trước khi đọc. `ImageIO.read(...)` cũng có thể trả `null` nếu không có decoder phù hợp. Một trong các ảnh trở thành `null` sẽ khiến constructor `BaseMultiResolutionImage` ném `NullPointerException`; không để trường hợp này xảy ra âm thầm.
+**Validate data on load:** If `getResource(...)` returns `null`, report a clear path error before attempting to read. `ImageIO.read(...)` can also return `null` if no suitable decoder is found. Any `null` image causes the `BaseMultiResolutionImage` constructor to throw `NullPointerException`; do not let this happen silently.
 
-Ngoài ra, không bắt buộc mọi biến thể phải là `BufferedImage`. Constructor nhận các `Image` nói chung, nhưng dùng ảnh đã nạp đầy đủ và có kích thước biết trước giúp việc lựa chọn, hiển thị và kiểm thử ít bất ngờ hơn.
+Additionally, variants do not all have to be `BufferedImage`. The constructor accepts general `Image` objects, though using fully loaded images with known dimensions makes selection, display, and testing more predictable.
 
-## 9. Trường hợp cần tự chọn biến thể
+## 9. When Manual Variant Selection Is Needed
 
-Trong code AWT/Swing thông thường, bạn có thể đưa wrapper vào `Graphics.drawImage` để pipeline xử lý. Tuy nhiên, khi xuất ảnh, tạo thumbnail ở một kích thước xác định, hoặc chuyển cho thư viện **chỉ hiểu `BufferedImage`**, việc tự chọn biến thể có ích:
+In regular AWT/Swing code, you can pass the wrapper to `Graphics.drawImage` and let the pipeline handle it. However, when exporting images, generating thumbnails at a specific size, or handing off to a library that **only understands `BufferedImage`**, manual variant selection is useful:
 
 ```java
-// MẢNH MÃ: icon là BaseMultiResolutionImage đã chuẩn bị.
+// SNIPPET: icon is a prepared BaseMultiResolutionImage.
 Image selected = icon.getResolutionVariant(150, 150);
 
 if (!(selected instanceof BufferedImage selectedBitmap)) {
     throw new IllegalStateException(
-            "Biến thể đã chọn không phải BufferedImage");
+            "Selected variant is not a BufferedImage");
 }
 
-// selectedBitmap có thể dùng trong pipeline cần BufferedImage.
+// selectedBitmap can be used in a pipeline requiring BufferedImage.
 ```
 
-Dùng cú pháp `instanceof` binding variable như trên được Java 17 hỗ trợ. Giá trị `150 × 150` sẽ chọn ảnh `192 × 192` trong ví dụ trước. Hãy kiểm tra hợp đồng kích thước đầu vào: chúng là **pixel đích cần biểu diễn**, không phải số lần nhân DPI một cách mặc định.
+Pattern-matching `instanceof` syntax as above is supported in Java 17. The value `150 × 150` picks the `192 × 192` image in the earlier example. Verify the input size contract: the arguments are **target pixels to represent**, not a DPI multiplier by default.
 
-Khi mục tiêu xuất tệp PNG đúng **150 × 150**, bạn vẫn cần một bước **render/scale** để tạo bitmap có kích thước chính xác; phương thức `getResolutionVariant(150, 150)` chỉ **trả ảnh nguồn** 192 × 192, không tự trả bitmap mới 150 × 150.
+When your goal is to export a PNG file of exactly **150 × 150**, you still need a **render/scale** step to produce a bitmap of those exact dimensions; `getResolutionVariant(150, 150)` only **returns the 192 × 192 source image**, not a newly created 150 × 150 bitmap.
 
-## 10. Những lỗi thường gặp và cách khắc phục
+## 10. Common Pitfalls and How to Fix Them
 
-| Lỗi | Hậu quả và cách giải quyết |
+| Pitfall | Consequence and resolution |
 |---|---|
-| Chỉ truyền một bitmap phóng to từ ảnh 1× | Ảnh độ phân giải lớn không có thêm chi tiết; nên dựng lại từ vector/shape hoặc dùng tài nguyên xuất ở kích thước gốc. |
-| Đặt ảnh 3× trước ảnh 1× | Thuật toán chọn **phần tử đầu đủ lớn**; ảnh 3× có thể bị chọn cả ở yêu cầu nhỏ. Sắp xếp ảnh từ nhỏ đến lớn theo cả hai chiều. |
-| Chỉ một chiều đủ lớn | Ví dụ 128 × 64 không thể đáp ứng yêu cầu 100 × 100; cần cả chiều rộng và chiều cao phù hợp. |
-| Dùng `baseImageIndex` như chỉ số bắt đầu duyệt | Base index chỉ chọn ảnh đại diện cho kích thước mặc định; quá trình chọn biến thể vẫn xét các phần tử theo thứ tự mảng. |
-| Không có ảnh nào đủ lớn, tưởng trả `null` | `BaseMultiResolutionImage` trả biến thể **cuối**, nên ảnh có thể bị phóng lớn khi render. |
-| Truyền `null`, mảng rỗng, hoặc index ngoài phạm vi | Constructor ném `IllegalArgumentException`, `NullPointerException` hoặc `IndexOutOfBoundsException` tùy trường hợp. |
-| Gọi `getResolutionVariant(0, 0)` hay truyền `NaN` | Kích thước yêu cầu không hợp lệ; dùng số hữu hạn và lớn hơn 0. |
-| Gọi `image.getGraphics()` để sửa wrapper | `AbstractMultiResolutionImage.getGraphics()` ném `UnsupportedOperationException`. Hãy vẽ vào từng `BufferedImage` trước khi gói. |
-| Muốn wrapper tự sinh các bản 2×, 3× | Lớp này không tự tạo bitmap mới; bạn phải cung cấp các `Image` riêng. |
-| Thay đổi bitmap biến thể sau khi dựng wrapper | Wrapper tham chiếu tới các ảnh; thay đổi nội dung biến thể có thể ảnh hưởng kết quả về sau. Chuẩn bị ảnh xong trước khi sử dụng chung. |
-| Tự lấy một biến thể rồi cố định vào giao diện | Mất khả năng tự chọn khi quy mô vẽ/HiDPI thay đổi; nên truyền wrapper cho pipeline hỗ trợ. |
-| Đặt nhiều ảnh khác tỷ lệ khung hình | Có thể bị co kéo/méo khi vẽ; giữ nội dung và tỷ lệ thống nhất. |
-| Mỗi biểu tượng có quá nhiều bản rất lớn | Tốn bộ nhớ và thời gian nạp; ưu tiên vài mức phù hợp với thiết bị thực tế, tái sử dụng đối tượng ảnh nếu có thể. |
+| Passing only bitmaps upscaled from a 1× image | Higher-resolution images contain no extra detail; rebuild from vectors/shapes or export assets at native dimensions. |
+| Placing the 3× image before the 1× image | The algorithm selects the **first element large enough**; 3× can be chosen even for small requests. Sort images from smallest to largest in both dimensions. |
+| Only one dimension is large enough | For instance, 128 × 64 cannot satisfy a 100 × 100 request; both width and height must qualify. |
+| Treating `baseImageIndex` as the search start index | Base index only selects the image representing default dimensions; variant lookup still checks elements in array order. |
+| Assuming `null` is returned when no image is large enough | `BaseMultiResolutionImage` returns the **last** variant, so the image may be upscaled during rendering. |
+| Passing `null`, an empty array, or an out-of-range index | Constructor throws `IllegalArgumentException`, `NullPointerException`, or `IndexOutOfBoundsException` depending on the case. |
+| Calling `getResolutionVariant(0, 0)` or passing `NaN` | Invalid requested dimensions; pass finite values greater than 0. |
+| Calling `image.getGraphics()` to draw onto the wrapper | `AbstractMultiResolutionImage.getGraphics()` throws `UnsupportedOperationException`. Draw into each `BufferedImage` before wrapping. |
+| Expecting the wrapper to auto-generate 2×, 3× versions | This class does not synthesize new bitmaps; you must supply separate `Image` instances. |
+| Mutating variant bitmaps after constructing the wrapper | The wrapper holds references to the images; mutating variant contents affects future results. Finish preparing images before sharing. |
+| Extracting a single variant and hardcoding it into the UI | Loses automatic adaptation when render scale/HiDPI changes; pass the wrapper to a supporting pipeline. |
+| Combining images with different aspect ratios | Can stretch or distort when drawn; keep content and aspect ratios consistent. |
+| Providing too many huge variants per icon | Consumes memory and load time; prefer a few levels matching real devices and reuse image objects where possible. |
 
-### Lưu ý về hiệu năng và chất lượng
+### Performance and quality notes
 
-Một `BufferedImage` kiểu `TYPE_INT_ARGB` lưu các pixel màu 32 bit; phần dữ liệu pixel thô của bộ ba ảnh 64², 128², 192² chiếm khoảng:
+A `BufferedImage` of type `TYPE_INT_ARGB` stores 32-bit color pixels; the raw pixel data of a trio of 64², 128², and 192² images occupies roughly:
 
 ```text
-(64² + 128² + 192²) × 4 byte
+(64² + 128² + 192²) × 4 bytes
 = (4096 + 16384 + 36864) × 4
-= 229376 byte
+= 229376 bytes
 ≈ 224 KiB
 ```
 
-Đây chỉ là **kích thước dữ liệu pixel thô**, chưa bao gồm header, metadata, đối tượng Java và bộ nhớ do pipeline đồ họa quản lý. Kích thước ảnh tăng theo **bình phương tỷ lệ**, vì vậy chỉ tạo những bản độ phân giải thực sự hữu ích. Có thể dùng cache dùng chung cho các icon đã nạp khi giao diện có nhiều thành phần sử dụng cùng tài nguyên.
+This is only the **raw pixel data size**, excluding headers, metadata, Java object overhead, and memory managed by the graphics pipeline. Image size grows with the **square of the scale factor**, so only create resolution variants that are genuinely useful. Consider a shared cache for loaded icons when multiple UI components use the same resources.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-Check Questions
 
-1. **Tại sao 64 × 64 không đủ sắc nét trên màn hình 200%?** Vì vùng vẽ có thể cần khoảng 128 × 128 pixel vật lý; phóng to bitmap 1× có thể làm mất độ rõ.
-2. **`BaseMultiResolutionImage` có tự sinh ảnh 2× không?** Không. Nó chỉ gom và chọn các `Image` đã được tạo/cung cấp.
-3. **Ảnh nào được chọn ở yêu cầu 70 × 60 khi có ảnh 64², 128², 192²?** 128 × 128; ảnh 64 × 64 thiếu chiều rộng.
-4. **Nếu yêu cầu 400 × 400 thì sao?** Chọn phần tử cuối 192 × 192; bộ vẽ phải phóng to nếu muốn hiển thị lớn hơn.
-5. **Nếu dùng `new BaseMultiResolutionImage(1, a64, b128, c192)`, `getWidth(null)` trả bao nhiêu?** 128, vì base image là `b128`.
-6. **Trong trường hợp trên, `getResolutionVariant(64,64)` trả ảnh nào?** `a64`, vì thuật toán lựa chọn không bắt đầu từ base index.
-7. **Khi nào dùng `Graphics2D.drawImage(wrapper, ...)`?** Khi render trong đường vẽ hỗ trợ `MultiResolutionImage`, muốn môi trường tự chọn biến thể phù hợp.
-8. **Vì sao không sửa wrapper bằng `getGraphics()`?** Nó không phải canvas bitmap; phương thức được lớp cha triển khai để ném `UnsupportedOperationException`.
-9. **Muốn PNG xuất ra đúng 150 × 150 thì `getResolutionVariant(150,150)` đã đủ chưa?** Chưa. Nó lấy ảnh nguồn phù hợp, còn muốn đúng 150 × 150 phải render hoặc scale sang bitmap đích.
+1. **Why is 64 × 64 not sharp enough on a 200% display?** Because the drawing area may need ~128 × 128 physical pixels; upscaling a 1× bitmap can lose clarity.
+2. **Does `BaseMultiResolutionImage` automatically generate a 2× image?** No. It only groups and selects among `Image` instances you create or supply.
+3. **Which image is selected for a 70 × 60 request when 64², 128², 192² are present?** 128 × 128; 64 × 64 is too narrow in width.
+4. **What if 400 × 400 is requested?** The last element, 192 × 192, is selected; the renderer has to upscale if displayed larger.
+5. **If `new BaseMultiResolutionImage(1, a64, b128, c192)` is used, what does `getWidth(null)` return?** 128, because the base image is `b128`.
+6. **In that case, which image does `getResolutionVariant(64,64)` return?** `a64`, because the selection algorithm does not start at the base index.
+7. **When should you use `Graphics2D.drawImage(wrapper, ...)`?** When rendering in a pipeline supporting `MultiResolutionImage` and letting the environment choose an appropriate variant.
+8. **Why can't you edit the wrapper via `getGraphics()`?** It is not a bitmap canvas; the superclass implements that method to throw `UnsupportedOperationException`.
+9. **If you want an exported PNG of exactly 150 × 150, is `getResolutionVariant(150,150)` enough?** No. It fetches a suitable source image; getting an exact 150 × 150 file still requires rendering or scaling to a destination bitmap.
 
-## Tài liệu API hiện hành
+## Current API References
 
 - [`BaseMultiResolutionImage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/image/BaseMultiResolutionImage.html)
 - [`MultiResolutionImage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/java/awt/image/MultiResolutionImage.html)

@@ -1,16 +1,16 @@
-# Invariant sao chép record từ các accessor của chính nó
+# The Record Copy Invariant from Its Own Accessors
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record được thiết kế như một *transparent carrier* cho các giá trị: component có tên, accessor công khai để đọc component và `equals` mặc định để so sánh dữ liệu. Tính minh bạch này được thể hiện qua **copy invariant**: nếu lấy các giá trị từ accessor của một record rồi truyền chúng vào canonical constructor để tạo record mới cùng kiểu, record mới phải bằng record ban đầu theo `equals`.
+Records are designed as *transparent carriers* for values: named components, public accessors to read components, and default `equals` to compare data. This transparency is expressed through the **copy invariant**: if you take the values from a record's accessors and pass them to the canonical constructor to create a new record of the same type, the new record must equal the original record under `equals`.
 
-Quy tắc này có ý nghĩa thực tế khi dùng record để sao chép, chuyển đổi, kiểm thử hoặc truyền dữ liệu qua các tầng ứng dụng. Accessor tường minh, constructor chuẩn hóa và defensive copy đều cần được thiết kế sao cho invariant vẫn đúng.
+This rule has practical importance when using records for copying, mapping, testing, or passing data across application layers. Explicit accessors, normalizing constructors, and defensive copying all must be designed so the invariant holds.
 
-## 1. Phát biểu copy invariant
+## 1. Statement of the Copy Invariant
 
-Với record `R` có các component `c1`, `c2`, ..., `cn` và một instance `r`, copy invariant yêu cầu:
+For a record `R` with components `c1`, `c2`, ..., `cn` and an instance `r`, the copy invariant requires:
 
 ```java
 R copy = new R(r.c1(), r.c2(), ..., r.cn());
@@ -18,13 +18,13 @@ R copy = new R(r.c1(), r.c2(), ..., r.cn());
 assert r.equals(copy);
 ```
 
-Nói cách khác:
+In other words:
 
-1. Gọi accessor công khai của từng component trên instance gốc.
-2. Truyền các giá trị nhận được vào canonical constructor của cùng record.
-3. Instance mới phải bằng instance gốc theo `equals`.
+1. Call the public accessor for each component on the original instance.
+2. Pass the obtained values into the canonical constructor of the same record.
+3. The new instance must equal the original instance under `equals`.
 
-Đây là bình đẳng theo giá trị, không phải đồng nhất đối tượng. Bản sao thường là instance khác:
+This is value equality, not object identity. The copy is typically a distinct instance:
 
 ```java
 record Point(int x, int y) {}
@@ -36,21 +36,21 @@ System.out.println(original == copy);      // false
 System.out.println(original.equals(copy)); // true
 ```
 
-Copy invariant không yêu cầu `original` và `copy` dùng chung identity. Nó yêu cầu dữ liệu mà record công khai qua accessor đủ để tái tạo một giá trị tương đương.
+The copy invariant does not require `original` and `copy` to share identity. It requires that the data exposed by the record through its accessors suffices to reconstruct an equivalent value.
 
-## 2. Vì sao invariant này quan trọng?
+## 2. Why Is This Invariant Important?
 
-Record được định nghĩa từ các component. Người dùng có thể dựa vào accessor để:
+A record is defined by its components. Consumers rely on accessors to:
 
-- Tạo một bản sao có cùng giá trị.
-- Chuyển dữ liệu sang record hoặc DTO khác.
-- Xây dựng dữ liệu kiểm thử từ một instance có sẵn.
-- Đưa component vào một bộ tuần tự hóa hoặc mapper.
-- So sánh hai instance mà không cần biết chi tiết triển khai nội bộ.
+- Create a copy with the same value.
+- Convert data to another record or DTO.
+- Build test data from an existing instance.
+- Feed components into a serializer or mapper.
+- Compare two instances without knowing internal implementation details.
 
-Nếu accessor trả dữ liệu đã bị biến đổi theo cách không tương thích với `equals`, các thao tác này trở nên khó dự đoán. Một đối tượng có thể hiển thị các giá trị qua accessor nhưng lại không thể được tái tạo từ chính các giá trị đó.
+If accessors return data transformed incompatibly with `equals`, these operations become unpredictable. An object might expose values through accessors yet fail to be reconstructed from those very values.
 
-Ví dụ với accessor chuẩn:
+Example with standard accessors:
 
 ```java
 record UserProfile(String username, int age) {}
@@ -62,11 +62,11 @@ UserProfile recreated =
 System.out.println(user.equals(recreated)); // true
 ```
 
-Đây là hành vi mong đợi: component đọc được chính là dữ liệu xác định giá trị của record.
+This is the expected behavior: the readable components are the exact data defining the record's value.
 
-## 3. Accessor biến đổi dữ liệu có thể phá invariant
+## 3. Data-Transforming Accessors Can Break the Invariant
 
-Không nên dùng accessor để âm thầm chuẩn hóa một component nếu canonical constructor vẫn lưu giá trị ban đầu:
+Do not use an accessor to silently normalize a component if the canonical constructor still stores the original value:
 
 ```java
 record DisplayName(String value) {
@@ -83,11 +83,11 @@ System.out.println(copy.value());     // Linh
 System.out.println(original.equals(copy)); // false
 ```
 
-Instance gốc lưu chuỗi `"  Linh  "`, trong khi bản sao lưu chuỗi `"Linh"`. Accessor đã công bố một giá trị không đủ để tái tạo component được lưu. `equals` mặc định so sánh hai giá trị đã lưu nên kết quả là `false`.
+The original instance stores `"  Linh  "`, whereas the copy stores `"Linh"`. The accessor advertised a value insufficient to reconstruct the stored component. Default `equals` compares the two stored values, yielding `false`.
 
-### Chuẩn hóa tại constructor
+### Normalize in the Constructor
 
-Nếu quy tắc nghiệp vụ yêu cầu bỏ khoảng trắng ở hai đầu, hãy chuẩn hóa trước khi giá trị được lưu vào component:
+If business rules require trimming leading and trailing whitespace, normalize before the value is stored in the component:
 
 ```java
 import java.util.Objects;
@@ -105,15 +105,15 @@ System.out.println(original.value()); // Linh
 System.out.println(original.equals(copy)); // true
 ```
 
-Compact constructor nhận các tham số component và cho phép kiểm tra hoặc gán lại tham số trước khi compiler gán chúng vào các trường component. Sau khi chuẩn hóa, accessor tự sinh trả đúng giá trị đã lưu. Vì thế việc tạo lại record từ accessor bảo toàn equality.
+The compact constructor receives component parameters and allows validating or reassigning parameters before the compiler assigns them to component fields. After normalization, the auto-generated accessor returns the exact stored value. Therefore reconstructing the record from accessors preserves equality.
 
-Đây thường là cách thiết kế rõ ràng nhất: constructor thiết lập giá trị hợp lệ, accessor đọc giá trị đó.
+This is usually the clearest design: the constructor establishes valid values, and accessors read them.
 
-## 4. Accessor trả defensive copy vẫn có thể giữ invariant
+## 4. Accessors Returning Defensive Copies Can Still Preserve the Invariant
 
-Accessor không bắt buộc phải trả cùng tham chiếu nội bộ. Khi component là object mutable, accessor có thể trả một bản sao để bảo vệ trạng thái bên trong. Điều kiện là bản sao trả về phải có ngữ nghĩa equality phù hợp với component được lưu.
+Accessors are not required to return the same internal reference. When a component is a mutable object, an accessor can return a copy to protect internal state. The requirement is that the returned copy has equality semantics matching the stored component.
 
-Với collection chứa phần tử immutable như `String`, có thể tạo snapshot trong constructor:
+For a collection holding immutable elements like `String`, you can create a snapshot in the constructor:
 
 ```java
 import java.util.List;
@@ -134,9 +134,9 @@ SearchQuery copy = new SearchQuery(original.tags());
 System.out.println(original.equals(copy)); // true
 ```
 
-`List.copyOf` trả về danh sách không thể sửa qua API `List`. `List.equals` so sánh nội dung và thứ tự phần tử, nên record được tạo lại từ accessor vẫn bằng record gốc.
+`List.copyOf` returns a list unmodifiable via the `List` API. `List.equals` compares element contents and order, so a record reconstructed from the accessor still equals the original record.
 
-Nếu accessor tường minh trả về một snapshot khác:
+If an explicit accessor returns another snapshot:
 
 ```java
 record SearchQuery(List<String> tags) {
@@ -150,15 +150,15 @@ record SearchQuery(List<String> tags) {
 }
 ```
 
-Copy invariant vẫn được giữ vì hai danh sách có cùng các phần tử theo `List.equals`. Tuy nhiên, khi constructor đã lưu một danh sách không thể sửa, accessor tự sinh thường đã đủ; chỉ viết lại accessor nếu có lý do cụ thể.
+The copy invariant still holds because the two lists have the same elements under `List.equals`. However, when the constructor already stores an unmodifiable list, the auto-generated accessor is usually enough; only rewrite the accessor if there is a specific reason.
 
-Lưu ý `List.copyOf` là snapshot nông. Nếu các phần tử là object mutable, bản sao danh sách vẫn chứa các tham chiếu đến chính những object đó. Muốn trạng thái sâu ổn định, cần dùng phần tử bất biến hoặc sao chép sâu theo cấu trúc dữ liệu.
+Note that `List.copyOf` is a shallow snapshot. If elements are mutable objects, the copied list still holds references to those exact objects. For deep state stability, use immutable elements or deep-copy according to the data structure.
 
-## 5. Array component cần xử lý đồng bộ với equals và hashCode
+## 5. Array Components Need Coordinated Handling with `equals` and `hashCode`
 
-Mảng Java không ghi đè `Object.equals` và `Object.hashCode`. Vì vậy record mặc định chứa mảng so sánh component theo identity của mảng, không theo nội dung.
+Java arrays do not override `Object.equals` and `Object.hashCode`. Thus, a default record holding an array compares components by array identity, not content.
 
-Nếu accessor trả một bản sao mảng, copy invariant sẽ bị phá vỡ khi vẫn dùng `equals` mặc định:
+If the accessor returns an array copy, the copy invariant breaks when still using default `equals`:
 
 ```java
 record BytePayload(byte[] bytes) {
@@ -173,16 +173,16 @@ BytePayload copy = new BytePayload(original.bytes());
 System.out.println(original.equals(copy)); // false
 ```
 
-Accessor tạo ra mảng mới. Canonical constructor lưu tham chiếu mảng mới đó. Hai mảng có nội dung giống nhau nhưng khác identity, nên `Object.equals` của mảng trả về `false`.
+The accessor creates a new array. The canonical constructor stores that new array reference. The two arrays have identical contents yet different identities, so array `Object.equals` returns `false`.
 
-Nếu mảng đại diện cho một giá trị theo nội dung, hãy kết hợp bốn việc:
+If the array represents a value by content, combine four actions:
 
-- Sao chép mảng đầu vào trong constructor.
-- Trả bản sao từ accessor.
-- Dùng `Arrays.equals` để so sánh nội dung.
-- Dùng `Arrays.hashCode` để tạo mã băm nhất quán.
+- Copy the input array in the constructor.
+- Return a copy from the accessor.
+- Use `Arrays.equals` to compare contents.
+- Use `Arrays.hashCode` to produce a consistent hash code.
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 import java.util.Arrays;
@@ -211,16 +211,16 @@ record BytePayload(byte[] bytes) {
 }
 ```
 
-Kiểm tra invariant:
+Checking the invariant:
 
 ```java
 byte[] source = {1, 2, 3};
 BytePayload original = new BytePayload(source);
 
-source[0] = 99; // Không đổi trạng thái nội bộ.
+source[0] = 99; // Does not alter internal state.
 
 byte[] exposed = original.bytes();
-exposed[1] = 88; // Chỉ sửa bản sao accessor trả về.
+exposed[1] = 88; // Modifies only the copy returned by accessor.
 
 BytePayload copy = new BytePayload(original.bytes());
 
@@ -229,13 +229,13 @@ System.out.println(original.hashCode() == copy.hashCode()); // true
 System.out.println(Arrays.toString(original.bytes())); // [1, 2, 3]
 ```
 
-Ở đây accessor trả mảng mới, nhưng `Arrays.equals` so sánh nội dung. Bản sao tạo qua canonical constructor vì thế vẫn bằng record gốc. `hashCode` cũng dùng cùng ngữ nghĩa nội dung, đáp ứng hợp đồng `equals`/`hashCode`.
+Here the accessor returns a new array, yet `Arrays.equals` compares contents. The copy created via the canonical constructor therefore still equals the original record. `hashCode` also uses content semantics, satisfying the `equals`/`hashCode` contract.
 
-Với mảng lồng nhau, cần dùng cặp `Arrays.deepEquals` và `Arrays.deepHashCode` tương ứng, đồng thời sao chép sâu nếu muốn bảo vệ cả các mảng con.
+For nested arrays, use the matching `Arrays.deepEquals` and `Arrays.deepHashCode` pair, along with deep copying if sub-arrays must also be protected.
 
-## 6. Không dùng accessor để che dữ liệu nhạy cảm
+## 6. Do Not Use Accessors to Mask Sensitive Data
 
-Accessor không phải API redaction. Trả về chuỗi đã che có thể khiến bản sao được tạo từ accessor không còn bằng record gốc:
+Accessors are not redaction APIs. Returning a masked string can prevent a copy built from accessors from equaling the original record:
 
 ```java
 record Credentials(String username, String password) {
@@ -252,9 +252,9 @@ Credentials copy =
 System.out.println(original.equals(copy)); // false
 ```
 
-Record gốc lưu mật khẩu thật; bản sao lưu chuỗi `"<redacted>"`. Ngoài việc phá copy invariant, cách này còn khiến mã nghiệp vụ không thể lấy giá trị thật qua accessor.
+The original record stores the real password; the copy stores `"<redacted>"`. Besides breaking the copy invariant, this prevents business logic from reading the real value through the accessor.
 
-Hãy giữ accessor đúng hợp đồng dữ liệu và tạo một kiểu riêng cho mục đích hiển thị hoặc logging:
+Keep accessors true to the data contract and create a separate type for display or logging:
 
 ```java
 record Credentials(String username, String password) {}
@@ -268,23 +268,23 @@ CredentialsLogView toLogView(Credentials credentials) {
 }
 ```
 
-Log view chỉ chứa thông tin được phép hiển thị. Record dữ liệu vẫn giữ accessor phản ánh component của nó; không dùng accessor để vừa che bí mật vừa đóng vai trò đọc dữ liệu.
+The log view holds only approved display information. The data record keeps accessors reflecting its components; do not overload an accessor to both hide secrets and serve as a data reader.
 
-## 7. Copy invariant và equals/hashCode tùy chỉnh
+## 7. Copy Invariant and Custom `equals`/`hashCode`
 
-Record cho phép khai báo tường minh `equals` và `hashCode`. Khi tùy chỉnh, cần bảo đảm:
+Records permit explicitly declaring `equals` and `hashCode`. When customizing, ensure:
 
-1. Record mới được tạo từ các accessor của record gốc bằng record gốc theo `equals`.
-2. Nếu hai record bằng nhau theo `equals` thì chúng có cùng `hashCode`.
-3. Equality phản ánh đúng ý nghĩa giá trị của record, bao gồm quy tắc cho từng component.
+1. A new record created from the original record's accessors equals the original record under `equals`.
+2. If two records are equal under `equals`, they have the same `hashCode`.
+3. Equality accurately reflects the record's value meaning, including rules for each component.
 
-Accessor trả bản sao không tự động phá invariant. Vấn đề chỉ xảy ra khi bản sao đó được xem là khác giá trị theo `equals` đang dùng. Ví dụ với mảng, bản sao có identity khác nhưng nội dung giống nhau; vì vậy cần định nghĩa equality theo nội dung.
+An accessor returning a copy does not automatically break the invariant. Trouble only arises when that copy is treated as unequal under the active `equals`. For example, with arrays, a copy has a different identity yet the same contents; hence content-based equality is needed.
 
-Tương tự, nếu accessor chuyển đổi dữ liệu, có thể thiết kế `equals` theo cùng dạng chuẩn hóa. Tuy nhiên, cách này làm hợp đồng phức tạp hơn. Trong hầu hết trường hợp, nên chuẩn hóa trong canonical constructor để accessor trả thẳng giá trị chuẩn hóa đã lưu.
+Similarly, if an accessor transforms data, `equals` could be designed around the same normalized form. However, this complicates the contract. In most cases, normalize in the canonical constructor so accessors directly return the stored normalized value.
 
-## 8. Cách kiểm thử copy invariant
+## 8. How to Test the Copy Invariant
 
-Với mỗi record, tạo một bản sao bằng cách gọi canonical constructor từ accessor và kiểm tra equality:
+For each record, construct a copy by calling the canonical constructor with its accessors and verify equality:
 
 ```java
 record Person(String name, int age) {}
@@ -301,45 +301,45 @@ if (original.hashCode() != copy.hashCode()) {
 }
 ```
 
-Với record có nhiều component, cần đưa tất cả accessor vào constructor theo đúng thứ tự khai báo component. Kiểm thử nên bao gồm:
+For records with multiple components, pass all accessors to the constructor in the exact component declaration order. Tests should cover:
 
-- Giá trị biên và trường hợp `null` nếu constructor cho phép.
-- Dữ liệu đã được chuẩn hóa trong compact/canonical constructor.
-- Collection được snapshot và các phần tử bên trong.
-- Array được sao chép trong constructor và accessor.
-- Các accessor tường minh có trả dữ liệu tương đương với component không.
-- `equals` và `hashCode` tùy chỉnh có cùng ngữ nghĩa hay không.
+- Boundary values and `null` cases if permitted by the constructor.
+- Data normalized in compact/canonical constructors.
+- Snapshotted collections and their inner elements.
+- Arrays copied in constructors and accessors.
+- Whether explicit accessors return data equivalent to components.
+- Whether custom `equals` and `hashCode` share the same semantics.
 
-Copy invariant không thay thế các kiểm thử bất biến nghiệp vụ hoặc kiểm thử bảo mật. Nó tập trung xác minh tính nhất quán giữa accessor, constructor và equality.
+The copy invariant does not replace business invariant tests or security tests. It focuses on verifying consistency among accessors, constructors, and equality.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| Copy invariant yêu cầu bản sao phải cùng instance với record gốc. | **Sai** | Bản sao là instance mới nhưng phải bằng nhau theo `equals`. |
-| Accessor tự sinh thường trả về component đã được constructor lưu. | **Đúng** | Với accessor mặc định, giá trị đọc phản ánh component. |
-| Có thể chuẩn hóa dữ liệu trong accessor mà không cần xem xét `equals`. | **Sai** | Bản sao tạo từ accessor có thể khác giá trị đã lưu. |
-| Chuẩn hóa trong compact constructor thường giúp giữ invariant. | **Đúng** | Giá trị được chuẩn hóa trước khi lưu; accessor trả đúng giá trị đó. |
-| Accessor trả bản sao luôn vi phạm copy invariant. | **Sai** | Bản sao vẫn hợp lệ nếu equality của component xem nó là cùng giá trị. |
-| Array accessor trả clone vẫn tương thích với `equals` mặc định. | **Sai** | Mảng so sánh theo identity; cần custom equality theo nội dung nếu đó là yêu cầu. |
-| Ghi đè accessor để che password là cách redaction phù hợp. | **Sai** | Nó phá hợp đồng đọc component và có thể phá copy invariant. |
-| Copy invariant bảo đảm object graph bất biến sâu. | **Sai** | Nó chỉ quy định quan hệ giữa accessor, constructor và equality. |
+| The copy invariant requires the copy to be the same instance as the original record. | **False** | The copy is a new instance, yet must be equal under `equals`. |
+| Auto-generated accessors typically return the component stored by the constructor. | **True** | With default accessors, the read value reflects the component. |
+| You can normalize data in an accessor without considering `equals`. | **False** | A copy constructed from accessors can differ from the stored value. |
+| Normalizing in the compact constructor usually helps preserve the invariant. | **True** | Values are normalized before storing; accessors return that exact value. |
+| An accessor returning a copy always violates the copy invariant. | **False** | A copy remains valid if component equality treats it as the same value. |
+| An array accessor returning `clone()` is still compatible with default `equals`. | **False** | Arrays compare by identity; custom content-based equality is needed if desired. |
+| Overriding an accessor to mask passwords is a proper redaction technique. | **False** | It breaks the component-reading contract and can break the copy invariant. |
+| The copy invariant guarantees a deeply immutable object graph. | **False** | It only governs the relationship among accessors, constructors, and equality. |
 
-## 10. Checklist thiết kế record giữ copy invariant
+## 10. Checklist for Designing Records That Preserve the Copy Invariant
 
-1. Accessor có trả giá trị đại diện cho component tương ứng không?
-2. Có chuẩn hóa dữ liệu trong canonical/compact constructor thay vì trong accessor không?
-3. Tạo record mới từ toàn bộ accessor có cho kết quả bằng record gốc không?
-4. Nếu accessor trả defensive copy, kiểu component có equality theo nội dung hay identity?
-5. Với mảng, đã kết hợp defensive copy, `Arrays.equals` và `Arrays.hashCode` chưa?
-6. Với collection, snapshot có giữ cùng nội dung và phần tử có bất biến không?
-7. Nếu tùy chỉnh `equals`, `hashCode`, hai phương thức có nhất quán và phản ánh cùng một semantics không?
-8. Có đang dùng accessor để redaction hoặc trả một biểu diễn khác dữ liệu component không?
+1. Do accessors return values representing their corresponding components?
+2. Is data normalized in canonical/compact constructors rather than in accessors?
+3. Does creating a new record from all accessors produce a record equal to the original?
+4. If an accessor returns a defensive copy, does the component type use content-based or identity-based equality?
+5. For arrays, are defensive copying, `Arrays.equals`, and `Arrays.hashCode` combined?
+6. For collections, does the snapshot retain the same contents and are elements immutable?
+7. If customizing `equals` and `hashCode`, are they consistent and reflecting the same semantics?
+8. Are accessors being used for redaction or returning a representation different from component data?
 
-**Ghi nhớ:** Copy invariant yêu cầu một record có thể được tái tạo từ các accessor của chính nó mà vẫn bằng record ban đầu theo `equals`. Hãy chuẩn hóa dữ liệu trong constructor; chỉ trả defensive copy khi equality vẫn nhận diện bản sao là cùng giá trị; với array, đồng bộ accessor, constructor, `equals` và `hashCode`. Đây là nền tảng để record giữ đúng vai trò carrier dữ liệu minh bạch trong Java hiện đại.
+**Key Takeaway:** The copy invariant requires that a record can be reconstructed from its own accessors and remain equal to the original record under `equals`. Normalize data in constructors; return defensive copies only when equality still recognizes the copy as the same value; for arrays, coordinate accessor, constructor, `equals`, and `hashCode`. This is the foundation for records fulfilling their role as transparent data carriers in modern Java.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, record component accessors và copy invariant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
-- [Java Language Specification, Section 8.10 — Record Classes và record component accessors](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [Java SE 26 API — `java.lang.Record`, record component accessors and copy invariant](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java Language Specification, Section 8.10 — Record Classes and record component accessors](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

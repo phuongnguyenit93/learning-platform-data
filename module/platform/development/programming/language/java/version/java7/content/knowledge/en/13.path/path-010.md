@@ -1,40 +1,40 @@
-# Java 7 — Path: Khác biệt cú pháp và nhà cung cấp giữa các nền tảng
+# Java 7 — Path: Syntax and Provider Differences Across Platforms
 
-## 1. Mục tiêu và bức tranh chung
+## 1. Objective and Big Picture
 
-`java.nio.file.Path` (thuộc NIO.2, có từ Java 7) là giao diện mô tả **vị trí một tệp hoặc thư mục trong một hệ thống tệp cụ thể**. Bề ngoài, các đối tượng Path đều có các phương thức quen thuộc như `getRoot()`, `getFileName()`, `resolve()`, `normalize()`, `toUri()` hay `toAbsolutePath()`. Tuy nhiên, **cùng một đoạn ký tự không nhất thiết là cùng một đường dẫn trên Windows, Linux, macOS hoặc một file system provider khác**.
+`java.nio.file.Path` (part of NIO.2, since Java 7) is the interface describing **the location of a file or directory within a specific file system**. On the surface, Path objects share familiar methods like `getRoot()`, `getFileName()`, `resolve()`, `normalize()`, `toUri()`, and `toAbsolutePath()`. However, **the same character sequence is not necessarily the same path on Windows, Linux, macOS, or another file system provider**.
 
-Có hai nguồn khác biệt cần tách bạch:
+Two sources of differences must be kept distinct:
 
-1. **Cú pháp và ngữ nghĩa đường dẫn của hệ thống tệp:** dấu phân cách, root, ổ đĩa, đường dẫn mạng UNC, chữ hoa/thường, tên bị cấm, symbolic link, tên `.` và `..`, cùng cách giải nghĩa đường dẫn tương đối/tuyệt đối.
-2. **Nhà cung cấp hệ thống tệp (*FileSystemProvider*):** mã Java tạo, phân tích cú pháp và thực hiện I/O cho Path. Một chương trình có thể sử dụng **default provider `file`** và một provider khác, chẳng hạn **`jar`/ZIP filesystem** trong cùng JVM. Không phải mọi Path đều tương ứng trực tiếp với tệp trên ổ đĩa của OS.
+1. **File system path syntax and semantics:** separators, roots, drives, UNC network paths, letter casing, forbidden names, symbolic links, `.` and `..` names, and how relative/absolute paths are interpreted.
+2. **File system provider (*FileSystemProvider*):** the Java code that creates, parses, and performs I/O for a Path. A single program can use the **default `file` provider** alongside another provider, such as **`jar`/ZIP filesystem** within the same JVM. Not every Path maps directly to a file on an OS disk.
 
-Mục tiêu thực hành: viết code Java 17+ dùng `Path` an toàn và dễ chuyển nền tảng, hiểu khi nào một giả định về Windows/Linux **không hợp lệ**, biết cách lấy Path từ đúng provider và nhận diện giới hạn của các phép so sánh/ghép/đổi đường dẫn.
+Practical goal: write portable, safe Java 17+ code using `Path`, understand when an assumption about Windows/Linux **is invalid**, know how to obtain a Path from the right provider, and recognize the limits of path comparisons/joins/conversions.
 
-**Thông tin phiên bản:** `Path`, `FileSystem`, `FileSystems` và `FileSystemProvider` đã là API Java từ Java 7 và vẫn áp dụng hiện nay. Một số factory hiện đại như `Path.of(...)` được thêm từ **Java 11**, `Map.of(...)` từ Java 9, `Files.readString/writeString` từ Java 11. Ví dụ chính yêu cầu **Java 17+**, không khuyến khích quay lại sử dụng JDK cũ.
+**Version information:** `Path`, `FileSystem`, `FileSystems`, and `FileSystemProvider` have been Java APIs since Java 7 and still apply today. Modern convenience factories like `Path.of(...)` were added in **Java 11**, `Map.of(...)` in Java 9, and `Files.readString/writeString` in Java 11. Main examples require **Java 17+**; reverting to older JDKs is not encouraged.
 
-## 2. Path là cấu trúc thuộc một FileSystem, không đơn thuần là String
+## 2. Path Is a Structure Belonging to a FileSystem, Not Merely a String
 
-Một đường dẫn có thể có **root** và các **name elements**:
+A path can have a **root** and **name elements**:
 
 ```text
-Ví dụ kiểu UNIX: /home/app/data/report.txt
+UNIX-style example: /home/app/data/report.txt
   root:       /
   name[0]:    home
   name[1]:    app
   name[2]:    data
   name[3]:    report.txt
 
-Ví dụ tương đối: data/reports/q1.csv
+Relative example: data/reports/q1.csv
   root:       null
   name[0]:    data
   name[1]:    reports
   name[2]:    q1.csv
 ```
 
-Đây là minh họa **cấu trúc** theo một provider kiểu UNIX; Windows có quy tắc root/drive/UNC riêng.
+This illustrates **structure** under a UNIX-style provider; Windows has its own root/drive/UNC rules.
 
-Một Path gắn với một `FileSystem`, truy xuất bằng:
+A Path is tied to a `FileSystem`, accessible via:
 
 ```java
 Path path = Path.of("data", "reports", "q1.csv");
@@ -43,79 +43,79 @@ FileSystem fs = path.getFileSystem();
 System.out.println(fs.provider().getScheme());
 ```
 
-Đây là **snippet đặt trong một phương thức** với import `java.nio.file.Path` và `java.nio.file.FileSystem`. Trên default filesystem thông thường, scheme của provider là `file`. Nếu Path đến từ ZIP filesystem, scheme có thể là `jar`. **Không thể kết luận provider chỉ từ tên class `Path`**, bởi `Path` là interface và implementation do provider tạo.
+This is a **snippet inside a method** with imports for `java.nio.file.Path` and `java.nio.file.FileSystem`. On a typical default filesystem, the provider scheme is `file`. If the Path comes from a ZIP filesystem, the scheme may be `jar`. **You cannot deduce the provider solely from the `Path` class name**, because `Path` is an interface and implementations are created by providers.
 
-Những đặc điểm của `Path`:
+Key traits of `Path`:
 
-- **Immutable:** `resolve`, `normalize`, `relativize`... trả Path kết quả, không sửa Path nguồn.
-- **Không cần tệp tồn tại:** `Path.of("missing.txt")` tạo được đối tượng Path dù chưa có file.
-- **Không tự thực hiện I/O:** việc tạo/ghép Path thường là thao tác cú pháp; `Files.readString`, `Files.copy`, `Files.move`, `toRealPath` mới truy cập filesystem và có thể thất bại.
-- **Cú pháp tùy provider:** phân tách tên, biểu diễn root, quy tắc equality/order và một số cách resolve có thể khác.
-- **Provider là một phần của hợp đồng:** không phải mọi Path đều chuyển được sang `java.io.File` hoặc dùng được với cùng bộ thuộc tính filesystem.
+- **Immutable:** `resolve`, `normalize`, `relativize`, etc., return a resulting Path without altering the source Path.
+- **Does not require the file to exist:** `Path.of("missing.txt")` creates a Path object even when no file exists.
+- **Does not perform I/O automatically:** creating/joining Paths is normally a syntactic operation; `Files.readString`, `Files.copy`, `Files.move`, and `toRealPath` access the filesystem and can fail.
+- **Provider-dependent syntax:** name splitting, root formatting, equality/ordering rules, and some resolution rules can differ.
+- **The provider is part of the contract:** not every Path can convert to `java.io.File` or support the same set of filesystem attributes.
 
-## 3. Cách tạo Path portable từ các thành phần
+## 3. How to Create Portable Paths from Components
 
-Trên JDK 17+:
+On JDK 17+:
 
 ```java
 Path report = Path.of("workspace", "reports", "2026", "q1.csv");
 ```
 
-Đây là snippet trong phương thức đã import `java.nio.file.Path`. Ưu điểm của truyền **từng thành phần** cho `Path.of(first, more...)` là để provider mặc định chọn dấu phân cách phù hợp. Code không cần chắp chuỗi:
+This is a snippet inside a method with `import java.nio.file.Path`. Passing **individual components** to `Path.of(first, more...)` lets the default provider choose the right separator. Code avoids fragile string gluing:
 
 ```java
 String fragile = "workspace" + "/" + "reports" + "/" + "2026" + "/" + "q1.csv";
 ```
 
-Cách ghép String có thể tạo một đường dẫn không được provider hiểu như dự kiến, đặc biệt khi mang cú pháp Windows trên UNIX hoặc ghép ZIP path với `File.separator` của host OS.
+String concatenation can produce a path not interpreted by the provider as expected, especially when bringing Windows syntax onto UNIX or joining ZIP paths with the host OS's `File.separator`.
 
-**Quy tắc thực hành:**
+**Practical rules:**
 
-- Với các tên thành phần do ứng dụng xác định, dùng `Path.of("dir","file.txt")` hoặc `base.resolve("file.txt")`.
-- Với một Path đã thuộc provider khác, tiếp tục tạo các thành phần từ **chính `FileSystem` đó**: `zipFs.getPath("docs","info.txt")`, hoặc `zipRoot.resolve("docs").resolve("info.txt")`.
-- Không tự coi `/` và `\` là hai dấu phân cách có thể thay thế trên **mọi provider**.
-- Không truyền một path tuyệt đối do người dùng kiểm soát vào `trustedRoot.resolve(userPath)` rồi cho rằng nó bị “nhốt” dưới root: với đối số absolute, `resolve` thường trả chính đối số đó.
+- For application-defined component names, use `Path.of("dir","file.txt")` or `base.resolve("file.txt")`.
+- For a Path already belonging to another provider, continue building components from **that `FileSystem` itself**: `zipFs.getPath("docs","info.txt")`, or `zipRoot.resolve("docs").resolve("info.txt")`.
+- Do not assume `/` and `\` are interchangeable separators on **every provider**.
+- Do not pass a user-controlled absolute path into `trustedRoot.resolve(userPath)` thinking it is "confined" under root: given an absolute argument, `resolve` usually returns the argument itself.
 
-### 3.1. Path.of và Paths.get không có cùng mốc xuất hiện
+### 3.1. Path.of and Paths.get were introduced in different releases
 
-`Path.of("a", "b")` có từ **Java 11**. Trên Java 7–10, factory thường dùng là:
+`Path.of("a", "b")` appeared in **Java 11**. On Java 7–10, the standard factory was:
 
 ```java
 Path p = java.nio.file.Paths.get("a", "b");
 ```
 
-Đây là snippet minh họa. Hai cách đều còn hợp lệ trên Java 17+, nhưng trong code mới có thể ưu tiên `Path.of`. Không cần sử dụng phiên bản Java 7 đã cũ để hiểu hành vi chuẩn của `Path`.
+This is an illustrative snippet. Both forms remain valid on Java 17+, though new code can prefer `Path.of`. You do not need an old Java 7 runtime to understand standard `Path` behavior.
 
-## 4. Dấu phân cách: '/' và '\\' không tương đương trên mọi nền tảng
+## 4. Separators: '/' and '\\' Are Not Equivalent Across Platforms
 
-Một sai lầm phổ biến là hard-code dấu `\` vì ứng dụng được phát triển trên Windows, hoặc giả định dấu `/` có cùng ý nghĩa ở mọi provider.
+A common mistake is hardcoding `\` because an application was developed on Windows, or assuming `/` means the same thing on every provider.
 
-| Nền tảng/provider | Dấu phân cách thông dụng | `Path.of("a", "b")` thường hiển thị | Lưu ý |
+| Platform/provider | Common separator | `Path.of("a", "b")` typically displays | Notes |
 | --- | --- | --- | --- |
-| Windows default filesystem | `\` | `a\b` | Nhiều cách nhập đường dẫn cũng chấp nhận `/`, nhưng không nên dùng chuỗi Windows cho mọi nền tảng |
-| Linux default filesystem | `/` | `a/b` | Dấu `\` thường là ký tự hợp lệ trong **tên** file, không phải separator |
-| macOS default filesystem | `/` | `a/b` | Có thể khác nhau về phân biệt chữ hoa/thường, Unicode normalization và volume |
-| ZIP filesystem provider (`jdk.zipfs`) | `/` | `a/b` | Cú pháp path bên trong archive, không phải drive/đường dẫn OS |
+| Windows default filesystem | `\` | `a\b` | Many path inputs also accept `/`, yet Windows strings should not be used cross-platform |
+| Linux default filesystem | `/` | `a/b` | `\` is normally a valid character inside a **filename**, not a separator |
+| macOS default filesystem | `/` | `a/b` | May differ in case sensitivity, Unicode normalization, and volumes |
+| ZIP filesystem provider (`jdk.zipfs`) | `/` | `a/b` | Path syntax inside archive, not OS drives/paths |
 
-Ví dụ nên viết:
+Recommended style:
 
 ```java
 Path images = Path.of("app", "assets").resolve("logo.png");
 ```
 
-Không viết code yêu cầu Windows để phân tích path trên Linux:
+Avoid code requiring Windows to parse paths on Linux:
 
 ```java
 Path suspicious = Path.of("C:\\data\\report.txt");
 ```
 
-Đoạn này **không phải cách tạo Path portable**. Trên Windows, nó có thể được phân tích là drive absolute path, nhưng trên Linux default provider, dấu `\` và dấu `:` không có ngữ nghĩa drive Windows; chúng có thể chỉ là ký tự trong một name element. Vì vậy **đừng đoán rằng `suspicious.isAbsolute()` trả cùng kết quả trên mọi OS**.
+This snippet is **not a portable way to create a Path**. On Windows, it may parse as a drive absolute path, whereas on the Linux default provider, `\` and `:` have no Windows drive semantics; they may just be characters inside a single name element. Thus **do not assume `suspicious.isAbsolute()` returns the same value on every OS**.
 
-Lệnh `FileSystems.getDefault().getSeparator()` cung cấp separator của **default filesystem**. Nếu làm việc với Path của ZIP hoặc provider khác, dùng `path.getFileSystem().getSeparator()`; không dùng `File.separator` của OS để ghép một Path trong archive.
+`FileSystems.getDefault().getSeparator()` gives the separator of the **default filesystem**. When working with Paths from ZIP or other providers, use `path.getFileSystem().getSeparator()`; do not use the host OS's `File.separator` to join paths inside an archive.
 
-### 4.1. In log portable khác với tạo Path portable
+### 4.1. Portable log printing differs from creating portable Paths
 
-Để hiển thị ví dụ trong tài liệu, có thể đổi dấu `\` thành `/` ở **chuỗi log**:
+To display examples in documentation, you can replace `\` with `/` in **log strings**:
 
 ```java
 static String display(Path path) {
@@ -123,37 +123,37 @@ static String display(Path path) {
 }
 ```
 
-Đây là **phương thức minh họa** đặt trong lớp có import `Path`. Nó **không** được dùng để thực hiện chuyển đổi một đường dẫn Windows thực sang Linux hoặc làm bước xác thực bảo mật. Nếu tên file hợp lệ trên Linux chứa dấu `\` theo nghĩa ký tự bình thường, việc thay dấu trong log có thể làm mất ý nghĩa của tên. Trong test thực tế, ưu tiên so sánh `Path` hoặc từng name element thay vì sửa `toString()`.
+This is an **illustrative method** inside a class with `Path` imported. It **must not** be used to convert real Windows paths into Linux paths or as a security validation step. If a valid filename on Linux contains a literal `\` character, replacing slashes in logs can obscure the actual name. In real tests, prefer comparing `Path` objects or individual name elements rather than altering `toString()`.
 
-## 5. Root, absolute và relative: Windows khác UNIX thế nào?
+## 5. Roots, Absolute, and Relative: How Windows Differs from UNIX
 
-### 5.1. UNIX/POSIX-style path
+### 5.1. UNIX/POSIX-style paths
 
-Trên provider kiểu UNIX:
+On UNIX-style providers:
 
-- `/var/log/app.log` là đường dẫn **absolute**, root `/`.
-- `var/log/app.log` là **relative**, được giải nghĩa theo working directory khi truy cập filesystem mặc định.
-- `./report.csv` là relative có thành phần `.`.
-- `../archive/file.txt` là relative có thành phần `..`.
-- `/` có thể là root của một volume/mount hierarchy, nhưng **không đồng nghĩa** mọi file nằm trên cùng thiết bị vật lý.
+- `/var/log/app.log` is an **absolute** path with root `/`.
+- `var/log/app.log` is **relative**, interpreted against the working directory when accessing the default filesystem.
+- `./report.csv` is relative with a `.` component.
+- `../archive/file.txt` is relative with a `..` component.
+- `/` may be the root of a volume/mount hierarchy, yet **does not imply** every file resides on the same physical device.
 
-### 5.2. Windows và những dạng root đặc biệt
+### 5.2. Windows and special root forms
 
-Ví dụ cú pháp Windows phổ biến:
+Common Windows syntax examples:
 
 ```text
-C:\work\report.txt       Đường dẫn absolute với drive/root.
-C:work\report.txt        Drive-relative, KHÔNG tương đương C:\work\report.txt.
-\work\report.txt         Root-relative trên drive hiện hành; không phải full absolute.
-\\server\share\file.txt  UNC path tham chiếu một network share.
-report.txt               Tên relative.
+C:\work\report.txt       Absolute path with drive/root.
+C:work\report.txt        Drive-relative, NOT equivalent to C:\work\report.txt.
+\work\report.txt         Root-relative on current drive; not fully absolute.
+\\server\share\file.txt  UNC path referencing a network share.
+report.txt               Relative name.
 ```
 
-**Đây chỉ là văn bản minh họa cú pháp Windows, không phải mã Java để chạy trên Linux.**
+**This is purely text illustrating Windows syntax, not Java code to run on Linux.**
 
-Với Windows, `C:work\report.txt` là **drive-relative**: nó có thể phụ thuộc thư mục làm việc theo drive, không phải đường dẫn tuyệt đối cố định. `\work\report.txt` là **root-relative**: chỉ một root của drive, chưa xác định đầy đủ drive. Một path mạng UNC có phần `\\server\share` nằm trong root. Không nên dùng phép nối String hay logic POSIX thuần túy để suy ra `getRoot()` hoặc `isAbsolute()` của những dạng này.
+On Windows, `C:work\report.txt` is **drive-relative**: it can depend on the drive's current working directory, rather than being a fixed absolute path. `\work\report.txt` is **root-relative**: specifying only a drive root without identifying the full drive. A UNC network path includes `\\server\share` in its root. Do not use string concatenation or pure POSIX logic to infer `getRoot()` or `isAbsolute()` for these forms.
 
-**Trong mã portable**, dùng chính:
+**In portable code**, use directly:
 
 ```java
 Path p = Path.of("workspace", "report.txt");
@@ -162,47 +162,47 @@ System.out.println(p.getRoot());
 System.out.println(p.toAbsolutePath());
 ```
 
-Đây là snippet trong phương thức. Hai dòng đầu thể hiện tính relative và root của Path, còn `toAbsolutePath()` tạo biểu diễn absolute theo **file system/provider và môi trường hiện tại**. Dòng in absolute phụ thuộc working directory nên không phù hợp để ghi một stdout cố định chung cho mọi máy.
+This is a snippet inside a method. The first two lines show the Path's relativity and root, while `toAbsolutePath()` creates an absolute representation per **current file system/provider and environment**. The printed absolute line depends on the working directory, so it is unsuitable as fixed cross-machine stdout.
 
-### 5.3. Không phải absolute path nào cũng là đường dẫn tới file hiện hữu
+### 5.3. Not every absolute path points to an existing file
 
-`path.isAbsolute()` nói về **độ đầy đủ về mặt cú pháp**, không khẳng định file tồn tại. `toAbsolutePath()` thường chuyển relative path dựa trên working directory, **không yêu cầu file tồn tại**. Nếu cần kiểm tra đường dẫn thực của file đã tồn tại, dùng `toRealPath()` với xử lý `IOException` và chính sách symbolic link rõ ràng.
+`path.isAbsolute()` speaks about **syntactic completeness**, not whether a file exists. `toAbsolutePath()` usually converts a relative path using the working directory, **without requiring the file to exist**. When you need to verify the real path of an existing file, use `toRealPath()` with `IOException` handling and an explicit symbolic link policy.
 
-## 6. Chữ hoa/thường, Unicode, tên file và thuộc tính filesystem
+## 6. Case Sensitivity, Unicode, Filenames, and Filesystem Attributes
 
-### 6.1. Case sensitivity không được quyết định chỉ bởi tên OS
+### 6.1. Case sensitivity is not determined by OS name alone
 
-- Linux với filesystem thông thường thường **phân biệt** tên `Report.txt` và `report.txt`.
-- Windows với NTFS ở cấu hình phổ biến thường **không phân biệt** chữ hoa/thường khi tra cứu, nhưng có các cấu hình per-directory hoặc provider khác có hành vi riêng.
-- macOS có thể sử dụng volume **case-insensitive** hoặc **case-sensitive** tùy định dạng/cấu hình; đừng mặc định tất cả máy Mac có cùng quy tắc.
+- Linux on typical filesystems normally **distinguishes** `Report.txt` and `report.txt`.
+- Windows on NTFS in common configurations normally **ignores** letter case during lookup, though per-directory settings or other providers may behave differently.
+- macOS can use either **case-insensitive** or **case-sensitive** volumes depending on format/configuration; never assume all Macs share the same rule.
 
-Do đó không nên khẳng định `Path.of("A").equals(Path.of("a"))` có một kết quả cho mọi nền tảng. Theo Javadoc, `Path.equals` có **quy tắc so sánh phụ thuộc implementation**. Nếu cần kiểm tra hai đường dẫn trỏ **cùng file thực**, API như `Files.isSameFile(a, b)` phù hợp hơn nhưng sẽ truy cập filesystem, có thể ném `IOException`, và vẫn phải cân nhắc symlink.
+Therefore, do not claim `Path.of("A").equals(Path.of("a"))` has one universal result across all platforms. Per Javadoc, `Path.equals` has **implementation-dependent comparison rules**. When you need to check whether two paths point to the **same real file**, APIs like `Files.isSameFile(a, b)` are more appropriate, though they access the filesystem, can throw `IOException`, and still require symlink awareness.
 
-### 6.2. Tên file hợp lệ khác nhau giữa provider
+### 6.2. Valid filenames differ across providers
 
-- Một số ký tự/tên có thể hợp lệ trên Linux nhưng không được chấp nhận bởi Windows default provider, ví dụ các dấu ngăn cách và các tên thiết bị dành riêng.
-- Dấu hai chấm `:` có ý nghĩa drive hoặc luồng dữ liệu đặc biệt trên Windows; trên nhiều filesystem UNIX có thể là ký tự của tên file.
-- Quy tắc về ký tự kết thúc bằng dấu chấm/khoảng trắng, control characters, chiều dài tên, và Unicode normalization có thể thay đổi theo filesystem.
-- Một string hợp lệ trong JSON hoặc database **chưa chắc** hợp lệ làm file name trên máy đích.
+- Certain characters/names may be valid on Linux yet rejected by the Windows default provider, such as separators and reserved device names.
+- A colon `:` has drive or alternate data stream meaning on Windows; on many UNIX filesystems it can be an ordinary filename character.
+- Rules for trailing dots/spaces, control characters, filename length, and Unicode normalization can vary by filesystem.
+- A string valid in JSON or a database **is not guaranteed** to be valid as a filename on the target machine.
 
-Khi parse một tên không hợp lệ, `Path.of(...)` có thể ném `InvalidPathException`. Nhưng **parse được chưa đủ chứng minh I/O hợp lệ**: quyền truy cập, tên reserved, độ dài, mount, filesystem capabilities hoặc file tồn tại cũng ảnh hưởng.
+When parsing an invalid name, `Path.of(...)` can throw `InvalidPathException`. However, **succeeding at parsing does not prove valid I/O**: permissions, reserved names, lengths, mounts, filesystem capabilities, or existing files also matter.
 
 ### 6.3. Unicode normalization
 
-Hai tên hiển thị giống nhau có thể có **chuỗi code point khác nhau** (ví dụ ký tự có dấu dạng composed và decomposed). Filesystem hoặc ứng dụng có thể chuẩn hóa hoặc so sánh khác nhau. Không tự dùng `String.toLowerCase()` hay thay dấu Unicode để suy luận Path tương đương ở mọi OS.
+Two visually identical names can have **different code point sequences** (e.g., composed vs decomposed accented characters). Filesystems or applications may normalize or compare them differently. Do not rely on `String.toLowerCase()` or manually altering Unicode accents to infer Path equivalence across OSes.
 
-Khi lưu tên file để đồng bộ giữa hệ thống, quy định một chính sách tên/normalization rõ ràng theo product và filesystem thực tế. Nếu cần so sánh chính xác danh tính file, nên dựa trên API filesystem và kiểm thử trên volume đích thay vì so sánh String.
+When storing filenames for cross-system synchronization, define an explicit naming/normalization policy matching the product and real filesystems. If exact file identity comparison is needed, rely on filesystem APIs and test on target volumes rather than String comparisons.
 
-## 7. FileSystem và FileSystemProvider: ai hiểu Path và ai thực hiện I/O?
+## 7. FileSystem and FileSystemProvider: Who Understands Path and Who Performs I/O?
 
-Trong Java NIO.2:
+In Java NIO.2:
 
-- **`Path`:** đường dẫn do một filesystem tạo; chứa tên/root, cung cấp thao tác cú pháp.
-- **`FileSystem`:** biểu diễn một filesystem instance, tạo Path bằng `getPath(...)`, cung cấp separator, root directories, attribute views, `PathMatcher` và `WatchService` tùy khả năng.
-- **`FileSystemProvider`:** lớp trừu tượng trong `java.nio.file.spi`; thực hiện các thao tác filesystem nền như kiểm tra truy cập, mở file, đọc attributes, tạo thư mục, copy/move/delete.
-- **`FileSystems`:** factory lấy default filesystem, mở filesystem mới bằng URI hoặc Path, hoặc tham chiếu tới filesystem đã được mở.
+- **`Path`:** a path created by a filesystem; holds names/root and provides syntactic operations.
+- **`FileSystem`:** represents a filesystem instance, constructs Paths via `getPath(...)`, and provides separators, root directories, attribute views, `PathMatcher`, and `WatchService` depending on capabilities.
+- **`FileSystemProvider`:** abstract class in `java.nio.file.spi`; performs underlying filesystem operations such as access checks, file opening, reading attributes, creating directories, and copy/move/delete.
+- **`FileSystems`:** factory for obtaining the default filesystem, opening new filesystems via URI or Path, or referencing already-open filesystems.
 
-Một Path luôn có quan hệ:
+A Path always has the relationship:
 
 ```text
 Path
@@ -211,42 +211,42 @@ Path
                                            └── getScheme() → "file" / "jar" / ...
 ```
 
-Provider mặc định được nhận diện bằng URI scheme **`file`**. `jdk.zipfs` cung cấp filesystem provider cho ZIP/JAR, dùng scheme **`jar`** trong JDK có module này. Provider khác có thể đến từ thư viện/ứng dụng và hỗ trợ filesystem trong bộ nhớ, storage khác hoặc API chuyên biệt. Không khẳng định mọi bản runtime tối giản đều có provider `jar`: nếu build runtime bằng `jlink` bỏ module `jdk.zipfs`, chức năng ZIP filesystem có thể không sẵn có.
+The default provider is identified by URI scheme **`file`**. `jdk.zipfs` supplies the ZIP/JAR filesystem provider using scheme **`jar`** in JDKs that include this module. Other providers may come from libraries/applications to support in-memory filesystems, alternate storage, or specialized APIs. Do not assume every minimal runtime includes the `jar` provider: if a runtime is built with `jlink` excluding `jdk.zipfs`, ZIP filesystem support may be unavailable.
 
-### 7.1. Tạo Path đúng provider
+### 7.1. Creating Paths with the right provider
 
 ```java
 FileSystem defaultFs = FileSystems.getDefault();
 Path p = defaultFs.getPath("docs", "guide.txt");
 ```
 
-Đây là snippet trong phương thức với import `java.nio.file.FileSystem`, `FileSystems` và `Path`. Ở default provider, `Path.of("docs","guide.txt")` tạo Path có cùng ngữ nghĩa. Nhưng với ZIP filesystem đã mở:
+This is a snippet inside a method with `java.nio.file.FileSystem`, `FileSystems`, and `Path` imported. On the default provider, `Path.of("docs","guide.txt")` produces a Path with the same semantics. However, with an opened ZIP filesystem:
 
 ```java
 Path entry = zipFs.getPath("/docs/guide.txt");
 ```
 
-Đây là snippet trong phạm vi có `FileSystem zipFs`, không phải đoạn chạy độc lập. Nó tạo Path trong archive, **không phải** Path `/docs/guide.txt` trên ổ đĩa của máy. Để truy cập entry, dùng `Files` trên Path đó trong khi ZIP filesystem còn mở.
+This is a snippet within scope of `FileSystem zipFs`, not standalone runnable code. It creates a Path inside the archive, **not** `/docs/guide.txt` on the machine's disk. To access the entry, pass that Path to `Files` while the ZIP filesystem remains open.
 
-### 7.2. Provider cũng quyết định khả năng hỗ trợ API
+### 7.2. The provider also determines API support
 
-Một filesystem có thể không hỗ trợ một số metadata (POSIX permissions, DOS attributes, links, file locking, watch service, file store hoặc atomic moves) theo cùng cách với provider khác.
+A filesystem may not support certain metadata (POSIX permissions, DOS attributes, links, file locking, watch services, file stores, or atomic moves) the same way another provider does.
 
-Hỏi đúng câu hỏi:
+Ask the right questions:
 
-- Provider nào đang sở hữu Path?
-- Scheme là gì? Filesystem đã được mở hay đóng?
-- Attribute views nào được hỗ trợ? Ví dụ `fs.supportedFileAttributeViews()`.
-- Thao tác cần dùng có thật sự được provider hỗ trợ không?
-- Hành vi atomicity, consistency, symbolic link và permission được tài liệu provider quy định như thế nào?
+- Which provider owns the Path?
+- What is the scheme? Is the FileSystem currently open or closed?
+- Which attribute views are supported? E.g., `fs.supportedFileAttributeViews()`.
+- Is the intended operation genuinely supported by the provider?
+- How do the provider's docs specify atomicity, consistency, symbolic links, and permissions?
 
-Không giả định mọi filesystem ảo là đĩa thường với toàn bộ thuộc tính POSIX/NTFS.
+Do not assume every virtual filesystem behaves like a local disk with full POSIX/NTFS attributes.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: default file và ZIP provider
+## 8. Complete Java 17+ Program: Default File and ZIP Providers
 
-Ví dụ sau minh họa **cùng interface Path, hai provider khác nhau** trong cùng JVM. ZIP là file tạm được tạo, ghi một entry, đọc lại và xóa trong `finally`. Chương trình cần JDK 17+ **có module `jdk.zipfs`**, như bản JDK đầy đủ thông thường; runtime bị cắt module hoặc thiếu quyền thư mục temp có thể không chạy được.
+The following example illustrates **the same `Path` interface across two different providers** in the same JVM. The ZIP is a temporary file created, given an entry, read back, and deleted in `finally`. The program requires JDK 17+ **with module `jdk.zipfs`**, as in typical full JDKs; stripped runtimes or missing temp-directory permissions may prevent running it.
 
-Tạo file **`PathPlatformDemo.java`**:
+Create the file **`PathPlatformDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -311,14 +311,14 @@ public class PathPlatformDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17+ có `jdk.zipfs`:
+Compile and run on JDK 17+ with `jdk.zipfs`:
 
 ```bash
 javac --release 17 PathPlatformDemo.java
 java PathPlatformDemo
 ```
 
-**Stdout đã kiểm thử với default provider Windows và ZIP provider của JDK:**
+**Verified stdout with the Windows default provider and JDK ZIP provider:**
 
 ```text
 default scheme = file
@@ -338,41 +338,41 @@ different providers = true
 zip toFile = unsupported
 ```
 
-Giải thích thứ tự:
+Step-by-step explanation:
 
-1. `FileSystems.getDefault().provider().getScheme()` trả `file`; đó là scheme chuẩn của default provider. Không in class implementation vì tên class có thể khác giữa OS/JDK.
-2. `Path.of(...)` và `defaultFs.getPath(...)` tạo Path từ default filesystem; cùng các thành phần nên equals trả true trên provider mặc định thông dụng.
-3. `relative` không absolute, có ba name elements, tên cuối là `logo.png`. Việc đổi dấu ở `slash` **chỉ để hiển thị**.
-4. `normalize()` bỏ `.` và cặp `assets/..` theo quy tắc lexical, tạo `project/docs`; không truy cập file thật.
-5. File ZIP được mở bằng `FileSystems.newFileSystem(archiveUri, Map.of("create","true"))`; provider có scheme `jar`, path bên trong ZIP dùng root `/` và entry `/docs/info.txt`.
-6. `Files.createDirectories` và `Files.writeString` nhận **Path của ZIP provider**, vì vậy dữ liệu nằm **trong archive**, không được ghi như file `/docs/info.txt` trên ổ đĩa OS.
-7. `entry.toFile()` không được hỗ trợ cho Path không thuộc default provider; vì vậy `UnsupportedOperationException` là hành vi mong đợi. Điều này minh họa rằng `Path` không phải lớp vỏ tương đương với `java.io.File`.
-8. `try (FileSystem zipFs = ...)` đóng ZIP filesystem; `finally` xóa file archive tạm. Sau khi filesystem đóng, các Path từ nó không còn được dùng bình thường để thao tác I/O.
-9. Demo dùng API Java 17+ hiện hành và có thể biên dịch với `--release 17`. Nếu ứng dụng sử dụng runtime tùy biến không gồm ZIP provider, phải bổ sung module/provider trước khi chạy.
+1. `FileSystems.getDefault().provider().getScheme()` returns `file`, the standard scheme of the default provider. Implementation class names are omitted because they can vary across OS/JDKs.
+2. `Path.of(...)` and `defaultFs.getPath(...)` create Paths from the default filesystem; having the same components, `equals` returns true on typical default providers.
+3. `relative` is not absolute, has three name elements, and ends in `logo.png`. Replacing slashes in `slash` is **for display only**.
+4. `normalize()` strips `.` and `assets/..` lexically, producing `project/docs` without touching real files.
+5. The ZIP file is opened with `FileSystems.newFileSystem(archiveUri, Map.of("create","true"))`; the provider has scheme `jar`, and the Path inside the ZIP uses root `/` and entry `/docs/info.txt`.
+6. `Files.createDirectories` and `Files.writeString` receive the **ZIP provider's Path**, so data goes **inside the archive**, not to `/docs/info.txt` on the OS disk.
+7. `entry.toFile()` is unsupported for non-default provider Paths; thus `UnsupportedOperationException` is expected. This illustrates that `Path` is not merely a wrapper equivalent to `java.io.File`.
+8. `try (FileSystem zipFs = ...)` closes the ZIP filesystem; `finally` deletes the temporary archive file. Once the filesystem closes, Paths from it can no longer be used normally for I/O.
+9. The demo uses current Java 17+ APIs and compiles with `--release 17`. If an application uses a custom runtime lacking the ZIP provider, the module/provider must be included before running.
 
-**Đừng suy từ ví dụ rằng mọi provider hỗ trợ đóng/mở, thao tác temp file, `toFile`, encoding hay metadata giống ZIP provider.** Đọc tài liệu của provider thực tế.
+**Do not infer from this example that every provider supports opening/closing, temp file ops, `toFile`, encoding, or metadata the same way the ZIP provider does.** Read the actual provider's documentation.
 
-## 9. ZIP filesystem: một Path có thể nằm bên trong archive
+## 9. ZIP Filesystem: A Path Can Live Inside an Archive
 
-Nếu bạn có một file `archive.zip` trên default filesystem, có hai tầng khác nhau:
+If you have an `archive.zip` file on the default filesystem, there are two distinct layers:
 
 ```text
-Tầng ngoài (default provider "file")
-  C:\storage\archive.zip   hoặc   /storage/archive.zip
-  └── Là một file ZIP trên ổ đĩa OS
+Outer layer (default provider "file")
+  C:\storage\archive.zip   or   /storage/archive.zip
+  └── Is a ZIP file on the OS disk
 
-Tầng trong (ZIP provider "jar")
+Inner layer (ZIP provider "jar")
   /
   └── docs/
       └── info.txt
-  └── Path "/docs/info.txt" sống trong FileSystem của ZIP
+  └── Path "/docs/info.txt" lives inside the ZIP FileSystem
 ```
 
-Một lời gọi `Path.of("/docs/info.txt")` trên Linux default provider **không** tự trỏ tới file bên trong archive. Muốn lấy Path của ZIP entry, phải lấy nó từ **đúng ZIP FileSystem instance**.
+Calling `Path.of("/docs/info.txt")` on the Linux default provider **does not** automatically point inside the archive. To get the Path of a ZIP entry, obtain it from the **specific ZIP FileSystem instance**.
 
-### 9.1. Mở một ZIP có sẵn
+### 9.1. Opening an existing ZIP
 
-Một ứng dụng có thể mở một archive ZIP bằng factory của `FileSystems`:
+An application can open a ZIP archive using `FileSystems` factories:
 
 ```java
 Path archive = Path.of("data", "archive.zip");
@@ -386,104 +386,104 @@ try (FileSystem zipFs = FileSystems.newFileSystem(archive)) {
 }
 ```
 
-Đây là **snippet trong phương thức** có imports `FileSystems`, `FileSystem`, `Path`, `Files`, `StandardCharsets` và xử lý `IOException`. Code giả định archive đã tồn tại và ZIP provider có sẵn. Không cố sử dụng ZIP Path **sau khi** `zipFs.close()` để đọc nội dung.
+This is a **snippet inside a method** with imports for `FileSystems`, `FileSystem`, `Path`, `Files`, and `StandardCharsets`, plus `IOException` handling. Code assumes the archive exists and the ZIP provider is available. Do not try to use the ZIP Path to read contents **after** `zipFs.close()`.
 
-### 9.2. ZIP provider không giống full filesystem POSIX
+### 9.2. The ZIP provider is not a full POSIX filesystem
 
-Một file ZIP có thể lưu các entry/path và metadata riêng. Nhà cung cấp `jdk.zipfs` có các thuộc tính và giới hạn riêng; không mặc định mọi `Files.setPosixFilePermissions` hoặc symbolic link/atomic rename hoạt động như trên Linux native filesystem. Với những thao tác phụ thuộc filesystem attribute views, kiểm tra provider capabilities. Nếu đọc archive từ nguồn không đáng tin, còn phải giới hạn kích thước entry, số lượng entry, đường dẫn giải nén và tài nguyên xử lý; cú pháp Path đúng không tự bảo vệ trước zip-slip/zip-bomb.
+A ZIP file stores its own entries/paths and metadata. The `jdk.zipfs` provider has specific attributes and limitations; do not assume every `Files.setPosixFilePermissions` call, symbolic link, or atomic rename behaves like a native Linux filesystem. For operations relying on filesystem attribute views, check provider capabilities. If reading archives from untrusted sources, also cap entry size, entry count, extraction paths, and processing resources; valid Path syntax alone does not protect against zip-slip or zip-bombs.
 
-## 10. Ghép, so sánh và phân tích Path từ các provider khác nhau
+## 10. Joining, Comparing, and Analyzing Paths from Different Providers
 
-### 10.1. Không trộn Path tùy ý giữa provider
+### 10.1. Do not arbitrarily mix Paths across providers
 
-Một `Path` do default provider tạo và Path do ZIP provider tạo **không thuộc cùng hệ tọa độ**. Những thao tác như `compareTo`, `relativize` hoặc một số dạng `resolve(Path)` có thể yêu cầu Path cùng provider; trộn chúng có thể gây `ClassCastException`, `IllegalArgumentException` hoặc hành vi riêng của implementation.
+A `Path` created by the default provider and a `Path` created by the ZIP provider **do not share the same coordinate system**. Operations like `compareTo`, `relativize`, or certain forms of `resolve(Path)` may require Paths from the same provider; mixing them can cause `ClassCastException`, `IllegalArgumentException`, or implementation-specific behavior.
 
-Theo Javadoc, **`Path.compareTo(other)` không được dùng với hai provider khác nhau** và có thể ném `ClassCastException`. Đừng dùng comparator cho Path từ nhiều provider như thể chúng là cùng một tập tên file toàn cục.
+Per Javadoc, **`Path.compareTo(other)` must not be used across two different providers** and can throw `ClassCastException`. Do not use a Path comparator across multiple providers as if they formed a single global filename space.
 
 ```java
 Path diskPath = Path.of("docs", "info.txt");
 Path zipPath = zipFs.getPath("/docs/info.txt");
 
-// Không giả định diskPath.compareTo(zipPath) là hợp lệ.
-// Không coi diskPath.equals(zipPath) đồng nghĩa file name giống nhau.
+// Do not assume diskPath.compareTo(zipPath) is valid.
+// Do not treat diskPath.equals(zipPath) as identical just because the filename matches.
 ```
 
-Đây là **snippet minh họa** cần có `FileSystem zipFs`. Cũng đừng dựa vào `path.toString()` làm khóa duy nhất của hai filesystem: cả hai Path có thể có text tương tự nhưng trỏ tới hai nguồn dữ liệu hoàn toàn khác nhau. Nếu cần một định danh bền vững, hãy lưu **scheme, filesystem identity/URI và đường dẫn trong đó** theo định dạng được provider hỗ trợ, đồng thời cân nhắc vòng đời filesystem.
+This is an **illustrative snippet** requiring `FileSystem zipFs`. Also avoid relying on `path.toString()` as a unique key across two filesystems: both Paths could have identical text while pointing to completely different data sources. If you need a durable identifier, store the **scheme, filesystem identity/URI, and internal path** in a provider-supported format, accounting for filesystem lifecycle.
 
-### 10.2. So sánh Path.equals và Files.isSameFile
+### 10.2. Comparing Path.equals and Files.isSameFile
 
-`Path.equals(other)` so sánh Path theo quy tắc provider, thường **không truy cập filesystem**. Hai Path khác chuỗi nhưng trỏ tới cùng file qua symbolic link/hard link có thể không equals.
+`Path.equals(other)` compares Paths per provider rules, usually **without accessing the filesystem**. Two Paths with different strings pointing to the same file via symbolic links/hard links may not be equal.
 
-`Files.isSameFile(a,b)` mới kiểm tra **danh tính file** qua filesystem theo hợp đồng và có thể ném `IOException`. Các provider có thể có cách kiểm tra khác nhau. Không dùng `String.equalsIgnoreCase` trên đường dẫn để mô phỏng filesystem case-insensitive; phép đó bỏ qua cách provider xử lý Unicode/volume/root.
+`Files.isSameFile(a,b)` checks **file identity** via the filesystem per contract and can throw `IOException`. Providers may implement this check differently. Do not use `String.equalsIgnoreCase` on paths to simulate a case-insensitive filesystem; that ignores how the provider handles Unicode, volumes, and roots.
 
-### 10.3. Files.copy và Files.move giữa provider
+### 10.3. Files.copy and Files.move across providers
 
-`Files.copy(source, target, options...)` có API hỗ trợ thao tác copy với Path từ filesystem khác nhau, nhưng **không** phải mọi metadata/attribute, permission hoặc capability đều chuyển nguyên vẹn; phải xử lý `IOException` và kiểm tra kết quả.
+`Files.copy(source, target, options...)` supports copying Paths across different filesystems, yet **not** every metadata item, attribute, permission, or capability transfers intact; handle `IOException` and verify outcomes.
 
-`Files.move(source, target, options...)` giữa hai filesystem khác nhau có thể hoạt động thông qua copy/delete theo hợp đồng của API và **không nên mặc định atomic**. Nếu ứng dụng yêu cầu atomic move, phải xét provider, file store và `ATOMIC_MOVE`; có thể phát sinh `AtomicMoveNotSupportedException`.
+`Files.move(source, target, options...)` between two different filesystems may work via copy/delete per the API contract and **must not be assumed atomic**. If an application requires an atomic move, check the provider, file store, and `ATOMIC_MOVE`; `AtomicMoveNotSupportedException` may be thrown.
 
-**Không dùng `Path.resolve` để “chuyển” một ZIP Path thành disk Path**: resolve là phép ghép tên, không phải sao chép nội dung. Nếu muốn giải nén một entry, cần đọc từ ZIP Path, validate vị trí đích rồi dùng `Files.copy` hoặc các thao tác streaming phù hợp.
+**Do not use `Path.resolve` to "turn" a ZIP Path into a disk Path**: `resolve` joins names, not contents. To extract an entry, read from the ZIP Path, validate the target location, and use `Files.copy` or appropriate streaming operations.
 
-## 11. toFile, toUri và Path.of(URI): ranh giới tương thích
+## 11. toFile, toUri, and Path.of(URI): Compatibility Boundaries
 
-### 11.1. toFile chỉ được bảo đảm cho default provider
+### 11.1. toFile is guaranteed only for the default provider
 
-Theo Javadoc `Path.toFile()`, Path thuộc default provider có thể chuyển sang `java.io.File`; Path của provider khác **có thể ném `UnsupportedOperationException`**. Demo ZIP ở phần 8 đã thử trực tiếp trường hợp này.
+Per the `Path.toFile()` Javadoc, Paths belonging to the default provider can convert to `java.io.File`; Paths from other providers **may throw `UnsupportedOperationException`**. The ZIP demo in section 8 tested this directly.
 
-Không sử dụng:
+Do not write:
 
 ```java
 java.io.File file = zipEntry.toFile();
 ```
 
-để truy cập entry ZIP theo kiểu `File`. Đây là **snippet minh họa không phù hợp** với ZIP Path, không phải một lời khuyên. Thay vào đó, dùng `Files.newInputStream(zipEntry)`, `Files.readString(zipEntry, UTF_8)` hoặc API NIO nhận Path.
+to access a ZIP entry as a `File`. That is an **illustrative anti-pattern** for a ZIP Path, not a recommendation. Instead, use `Files.newInputStream(zipEntry)`, `Files.readString(zipEntry, UTF_8)`, or NIO APIs accepting `Path`.
 
-### 11.2. toUri không phải luôn là file: URI
+### 11.2. toUri is not always a `file:` URI
 
-`Path.toUri()` cho một URI biểu diễn Path theo provider. Với default provider, thường có scheme `file`; với ZIP có thể có scheme `jar` và cấu trúc URI ghép archive/entry. Không tự giả định định dạng URI ZIP do tất cả provider dùng giống nhau hoặc có thể round-trip giữa mọi phiên bản.
+`Path.toUri()` produces a URI representing the Path per provider. For the default provider, it typically uses scheme `file`; for ZIP, it may use scheme `jar` with a combined archive/entry URI structure. Do not assume ZIP URI formatting is identical across all providers or round-trips across every version.
 
-`Path.of(URI)` (có từ Java 11) yêu cầu provider hỗ trợ scheme URI và **filesystem tương ứng tồn tại/được tạo theo chính sách provider**. Nó có thể ném `FileSystemNotFoundException` khi chưa mở ZIP filesystem, hoặc khi provider không cài đặt. Hãy giữ filesystem mở trong scope thao tác cần dùng.
+`Path.of(URI)` (since Java 11) requires a provider supporting the URI scheme and **the corresponding filesystem existing or being creatable per provider policy**. It can throw `FileSystemNotFoundException` if the ZIP filesystem has not been opened yet, or if the provider is not installed. Keep the filesystem open within the scope of needed operations.
 
-### 11.3. Tham số String không thay thế FileSystem identity
+### 11.3. String arguments do not replace FileSystem identity
 
-`zipFs.getPath("/docs/a.txt")` và `Path.of("/docs/a.txt")` có thể cùng `toString()` trên UNIX nhưng không cùng filesystem. Vì vậy khi thiết kế API dùng nhiều provider, truyền **`Path` gốc** đến các API NIO, hoặc truyền `FileSystem` để tạo Path. Đừng chuyển nó thành String rồi gọi `Path.of(string)`, vì bước sau thường **đưa về default provider** và làm mất ý nghĩa ban đầu.
+`zipFs.getPath("/docs/a.txt")` and `Path.of("/docs/a.txt")` can have the same `toString()` on UNIX yet belong to different filesystems. Therefore, when designing APIs handling multiple providers, pass the original **`Path`** to NIO APIs, or pass `FileSystem` to construct Paths. Do not convert to String and then call `Path.of(string)`, because the latter **reverts to the default provider** and loses the original context.
 
-## 12. normalize, toAbsolutePath, toRealPath: ba mức khác nhau
+## 12. normalize, toAbsolutePath, toRealPath: Three Distinct Levels
 
-| Phương thức | Thao tác | Có đòi hỏi file tồn tại? | Ghi chú |
+| Method | Operation | Requires file to exist? | Notes |
 | --- | --- | --- | --- |
-| `normalize()` | Loại bỏ `.` và cặp tên/`..` thừa theo quy tắc lexical | **Không** | Có thể đổi ý nghĩa khi có symbolic link |
-| `toAbsolutePath()` | Tạo đường dẫn absolute theo provider/default directory | Thường **không** | Phụ thuộc môi trường/provider; có thể xảy ra lỗi đặc biệt |
-| `toRealPath()` | Lấy đường dẫn thực của file đã tồn tại | **Có** | Có thể theo symbolic link; có thể ném `IOException` |
+| `normalize()` | Strips redundant `.` and `name/..` pairs per lexical rules | **No** | Meaning can change when symbolic links exist |
+| `toAbsolutePath()` | Creates an absolute path per provider/default directory | Usually **no** | Environment/provider dependent; special failures possible |
+| `toRealPath()` | Gets real path of an existing file | **Yes** | Can follow symbolic links; can throw `IOException` |
 
-Ví dụ:
+Example:
 
 ```java
 Path raw = Path.of("project", "assets", "..", "docs");
 Path normalized = raw.normalize();
 Path absolute = normalized.toAbsolutePath();
 
-// Chỉ dùng khi file đích thực sự tồn tại:
+// Use only when the target file actually exists:
 Path real = absolute.toRealPath();
 ```
 
-Đây là snippet minh họa; dòng cuối **có thể ném IOException** khi đường dẫn không tồn tại. Cả ba thao tác dùng ngữ nghĩa provider. Đừng hiểu `normalize()` hoặc `toAbsolutePath()` là kiểm tra bảo mật/khả năng truy cập thực tế.
+This is an illustrative snippet; the final line **can throw IOException** when the path does not exist. All three operations follow provider semantics. Do not treat `normalize()` or `toAbsolutePath()` as security or real-accessibility checks.
 
-**Symlink warning:** ví dụ `a/link/../target` có thể không tương đương vật lý với `a/target` khi `link` trỏ sang thư mục khác. Chuẩn hóa lexical trước khi kiểm tra real path phải được hiểu theo yêu cầu nghiệp vụ và policy symbolic link.
+**Symlink warning:** for example, `a/link/../target` may not be physically equivalent to `a/target` when `link` points to another directory. Lexical normalization prior to real-path inspection must align with business requirements and symbolic link policies.
 
-## 13. Bảo mật và path traversal đa nền tảng
+## 13. Security and Cross-Platform Path Traversal
 
-Một path do người dùng/đối tác cung cấp có thể chứa:
+A path supplied by a user or partner may contain:
 
-- `..` khiến kết quả thoát khỏi thư mục được phép.
-- Absolute path làm thay thế base khi `resolve`.
-- Drive-relative hoặc root-relative syntax trên Windows.
-- Dấu `\` mà parser UNIX xem là ký tự bình thường nhưng parser Windows xem là separator.
-- UNC path trỏ tới network share thay vì thư mục cục bộ.
-- Symlink đưa đường dẫn lexical “bên trong” tới đối tượng vật lý “bên ngoài”.
-- Ký tự, Unicode form hoặc tên reserved được diễn giải khác giữa các provider.
+- `..` causing the result to escape the allowed directory.
+- An absolute path overriding `base` during `resolve`.
+- Drive-relative or root-relative syntax on Windows.
+- `\` characters that UNIX parsers treat as ordinary characters yet Windows parsers treat as separators.
+- UNC paths pointing to network shares instead of local directories.
+- Symlinks redirecting a lexically "inside" path to an "outside" physical object.
+- Characters, Unicode forms, or reserved names interpreted differently across providers.
 
-Ví dụ có kiểm tra lexical (chỉ là **một lớp phòng vệ**, không phải sandbox filesystem chống symlink/race):
+An example with lexical checking (only **one defense layer**, not a filesystem sandbox against symlinks/races):
 
 ```java
 static Path insideRootLexically(Path root, Path input) {
@@ -499,175 +499,175 @@ static Path insideRootLexically(Path root, Path input) {
 }
 ```
 
-Đây là **phương thức minh họa** trong class import `Path`. Với ứng dụng chỉ cho phép **tên file đơn** (không cho path con), nên kiểm tra thêm rằng input đúng một name element, không phải `.`, `..`, drive syntax hay root path theo provider đích, và áp chính sách tên file cụ thể.
+This is an **illustrative method** inside a class with `Path` imported. For applications allowing only a **single filename** (no subpaths), additionally verify that input has exactly one name element, is not `.`, `..`, drive syntax, or a root path on the target provider, and enforce an explicit filename policy.
 
-**Cực kỳ quan trọng:** kiểm tra `startsWith` trên Path là **kiểm tra lexical**, không giải quyết symbolic links, TOCTOU race hoặc thay đổi mount. Với dữ liệu không tin cậy, phải xét quyền OS, chính sách symlink, đường dẫn thật, cơ chế thao tác an toàn như `SecureDirectoryStream` (nếu provider hỗ trợ) và hạn chế truy cập ngay tại root. Không coi `normalize().startsWith(root)` là một cơ chế cô lập file system đầy đủ.
+**Critically important:** `startsWith` on `Path` is a **lexical check**; it does not resolve symbolic links, TOCTOU races, or mount changes. With untrusted data, you must evaluate OS permissions, symlink policies, real paths, safe operation mechanisms like `SecureDirectoryStream` (where supported by provider), and restrict access right at the root. Do not treat `normalize().startsWith(root)` as complete filesystem isolation.
 
-### 13.1. Không dùng String prefix để kiểm tra root
+### 13.1. Do not use String prefixes to check roots
 
-`"/safe/data-other".startsWith("/safe/data")` là true về chuỗi, nhưng **không** phải con của thư mục `/safe/data`. `Path.startsWith(Path)` so sánh thành phần path theo provider, tuy vậy vẫn là lexical check, không thay thế kiểm tra quyền thực tế.
+`"/safe/data-other".startsWith("/safe/data")` is string-true, yet **is not** a child of `/safe/data`. `Path.startsWith(Path)` compares path components per provider, though it remains a lexical check and does not replace real permission checks.
 
-### 13.2. Kiểm tra đường dẫn theo provider sẽ **thực sự sử dụng**
+### 13.2. Validate paths against the provider that will **actually be used**
 
-Nếu ứng dụng nhận tên file từ máy Windows nhưng phục vụ trên Linux, hoặc giải nén ZIP vào Windows, validate **trên hệ thống đích và provider thực**. Một tên hợp lệ ở nguồn có thể chứa dấu phân cách/ngữ nghĩa nguy hiểm ở đích. Không giả định sanitize bằng `replace("../", "")` đủ cho `..\`, UNC, drive-relative, Unicode hoặc các dạng normalize khác.
+If an application accepts filenames from a Windows machine and serves them on Linux, or extracts ZIPs onto Windows, validate **on the target system and real provider**. A name valid at the source can hold dangerous separators/semantics at the destination. Do not assume sanitizing with `replace("../", "")` handles `..\`, UNC, drive-relative paths, Unicode, or other normalization forms.
 
-## 14. Khả năng của provider: attributes, links, watch, lock và atomicity
+## 14. Provider Capabilities: Attributes, Links, Watch, Locks, and Atomicity
 
-Các API NIO có cùng chữ ký nhưng provider có thể khác về khả năng:
+NIO APIs share the same signatures, yet providers can differ in capabilities:
 
-| Tính năng | Default filesystem | ZIP/provider khác |
+| Feature | Default filesystem | ZIP/other providers |
 | --- | --- | --- |
-| Dấu phân cách/root | Theo OS | Theo provider (ZIP thường `/`) |
-| POSIX permissions | Thường có trên UNIX, nhưng còn tùy filesystem | Có thể thiếu hoặc có view riêng |
-| DOS attributes | Thường gặp trên Windows | Có thể không hỗ trợ |
-| Symbolic links | Theo OS/volume/quyền | Không được mặc định hỗ trợ |
-| WatchService | Thường có, nhưng giới hạn provider | Có thể không hỗ trợ hoặc khác semantics |
-| `toFile()` | Được hỗ trợ cho default Path | Thường không, có thể ném `UnsupportedOperationException` |
-| `Files.move(..., ATOMIC_MOVE)` | Tùy file store/OS | Tùy provider; không được suy là atomic |
-| Case sensitivity / Unicode | Theo FS, volume và cấu hình | Theo provider/format |
-| File locks và file metadata | Tùy filesystem | Có thể bị hạn chế |
-| Thời điểm lưu dữ liệu | Theo OS và thao tác I/O | ZIP filesystem có thể cập nhật archive khi đóng |
+| Separators/roots | OS-dependent | Provider-dependent (ZIP typically `/`) |
+| POSIX permissions | Common on UNIX, still filesystem-dependent | May be absent or use custom views |
+| DOS attributes | Common on Windows | May be unsupported |
+| Symbolic links | Depends on OS/volume/permissions | Not supported by default |
+| WatchService | Usually available, with provider limits | May be unsupported or have different semantics |
+| `toFile()` | Supported for default Paths | Usually not; may throw `UnsupportedOperationException` |
+| `Files.move(..., ATOMIC_MOVE)` | Depends on file store/OS | Depends on provider; never assume atomic |
+| Case sensitivity / Unicode | Depends on FS, volume, and configuration | Depends on provider/format |
+| File locks and file metadata | Depends on filesystem | May be restricted |
+| When data is persisted | Depends on OS and I/O calls | ZIP filesystem may flush archive updates on close |
 
-Để xem supported attribute views:
+To inspect supported attribute views:
 
 ```java
 FileSystem fs = path.getFileSystem();
 System.out.println(fs.supportedFileAttributeViews());
 ```
 
-Đây là snippet trong phương thức với `Path path` và import `FileSystem`. Danh sách phụ thuộc provider và máy, nên **không có stdout cố định**. Kiểm tra API có được hỗ trợ và xử lý lỗi, không lấy kết quả của một môi trường phát triển làm giả định vĩnh viễn cho mọi hệ thống.
+This is a snippet inside a method with `Path path` and `FileSystem` imported. The list depends on provider and machine, so **there is no fixed stdout**. Check API support and handle errors rather than turning one development machine's behavior into a permanent cross-system assumption.
 
-Một `FileSystem` được mở bằng `FileSystems.newFileSystem(...)` thường cần đóng đúng thời điểm, ví dụ bằng **try-with-resources**. Đừng trả về Path của một ZIP filesystem đã đóng rồi mong caller tiếp tục đọc bình thường.
+A `FileSystem` opened via `FileSystems.newFileSystem(...)` generally needs timely closing, such as with **`try-with-resources`**. Do not return a Path from a closed ZIP filesystem and expect callers to keep reading normally.
 
-## 15. Chọn thiết kế portable cho ứng dụng thực tế
+## 15. Choosing Portable Designs for Real Applications
 
-**Tình huống A — ứng dụng lưu file dưới một thư mục cấu hình.** Dùng root do server cấu hình và `root.resolve("reports").resolve(name)` với tên file đã được validate. Tránh ghép String có hard-coded `C:\...` hoặc `/home/...` khi cần chạy nhiều OS.
+**Scenario A — Application stores files beneath a configured directory.** Use a server-configured root and `root.resolve("reports").resolve(name)` with a validated filename. Avoid string concatenation with hardcoded `C:\...` or `/home/...` when running across multiple OSes.
 
-**Tình huống B — công cụ đọc tài liệu từ ZIP.** Mở ZIP qua FileSystem provider có sẵn, tạo Path bên trong bằng `zipFs.getPath(...)` và dùng các API `Files` trên Path đó. Không gọi `zipEntry.toFile()`.
+**Scenario B — Tool reads documents from ZIP archives.** Open the ZIP through an available FileSystem provider, create internal Paths via `zipFs.getPath(...)`, and call `Files` APIs on those Paths. Never call `zipEntry.toFile()`.
 
-**Tình huống C — ứng dụng có cả file local và file system ảo.** API của bạn nên nhận `Path`/`FileSystem` phù hợp và phân biệt scheme/provider; không tự biến mọi Path thành String rồi dựng lại bằng default `Path.of(...)`.
+**Scenario C — Application handles both local files and virtual filesystems.** Your APIs should accept the appropriate `Path`/`FileSystem` and track scheme/provider; do not convert every Path to String and reconstruct via default `Path.of(...)`.
 
-**Tình huống D — hệ thống trao đổi tên file giữa Windows và Linux.** Lưu **tên logic hoặc các segment** theo một schema định nghĩa rõ, kiểm tra chúng tại phía nhận, dựng Path bằng provider đích. Đừng đưa nguyên chuỗi path Windows vào parser UNIX rồi mong ý nghĩa ổ đĩa được giữ nguyên.
+**Scenario D — System exchanges filenames between Windows and Linux.** Store **logical names or segments** under a clearly defined schema, validate them on the receiving side, and build Paths via the target provider. Never feed raw Windows path strings into a UNIX parser expecting drive semantics to survive.
 
-**Tình huống E — cần đồng bộ hoặc nhận diện cùng file.** So sánh Path theo provider hoặc dùng `Files.isSameFile` khi thực sự cần danh tính file trên filesystem đang tồn tại; không dựa vào lowercase/normalize String.
+**Scenario E — Need to sync or detect the same file.** Compare Paths per provider or use `Files.isSameFile` when real file identity on an existing filesystem is truly needed; do not rely on lowercasing/normalizing Strings.
 
-**Tình huống F — tạo/đổi tên file phải atomic.** Đây là yêu cầu I/O, không phải tính chất tự động của Path. Tìm hiểu `Files.move`, `ATOMIC_MOVE`, file store/provider capabilities và kế hoạch fallback khi unsupported.
+**Scenario F — File creation/renaming must be atomic.** That is an I/O requirement, not an automatic property of `Path`. Research `Files.move`, `ATOMIC_MOVE`, file store/provider capabilities, and fallback plans when unsupported.
 
-## 16. Bảng đối chiếu câu hỏi thực tế
+## 16. Practical Question Reference Table
 
-| Câu hỏi | Câu trả lời đúng |
+| Question | Correct answer |
 | --- | --- |
-| `Path.of("a","b")` có dùng cùng separator trên Windows và Linux? | Không; provider mặc định quyết định. |
-| `Path.of("C:\\work\\a.txt")` trên Linux có hiểu ổ C không? | Không theo cách của Windows default provider. |
-| `Path.of("a","b")` tạo file thật chưa? | Chưa, chỉ tạo đối tượng Path. |
-| `Path.of("x").isAbsolute()` ở mọi OS? | Thường false với tên tương đối; muốn biết hãy gọi API trên provider thực. |
-| `Path.equals` có luôn phân biệt case? | Không; theo provider/filesystem implementation. |
-| `getFileName()` và `getRoot()` có cùng semantics mọi provider? | Cùng hợp đồng API nhưng root/name syntax theo provider. |
-| ZIP entry `/docs/a.txt` là file trên root OS? | Không; nó thuộc ZIP FileSystem instance. |
-| `Path.of("/docs/a.txt")` tự trỏ vào ZIP đang mở? | Không; factory mặc định không thay provider. |
-| `zipPath.toFile()` có luôn hoạt động? | Không; non-default provider có thể ném `UnsupportedOperationException`. |
-| Có nên compareTo hai Path từ provider khác nhau? | Không; Javadoc cấm trộn, có thể gây `ClassCastException`. |
-| `normalize()` có giải quyết symlink? | Không; đó là lexical normalization. |
-| `toRealPath()` có thể ném IOException? | Có; yêu cầu file tồn tại và truy cập filesystem. |
-| `Files.copy` giữa provider có luôn giữ mọi metadata? | Không; xử lý theo khả năng provider và options. |
-| `Files.move` luôn atomic? | Không; còn phụ thuộc provider/file store. |
+| Does `Path.of("a","b")` use the same separator on Windows and Linux? | No; the default provider decides. |
+| Does `Path.of("C:\\work\\a.txt")` on Linux recognize drive C? | No, not like the Windows default provider. |
+| Does `Path.of("a","b")` create a real file yet? | No, only a Path object. |
+| Is `Path.of("x").isAbsolute()` identical on every OS? | Usually false for relative names; call the API on the real provider to be sure. |
+| Is `Path.equals` always case-sensitive? | No; depends on provider/filesystem implementation. |
+| Do `getFileName()` and `getRoot()` have identical semantics across providers? | Same API contract, yet root/name syntax varies by provider. |
+| Is ZIP entry `/docs/a.txt` a file at the OS root? | No; it belongs to the ZIP FileSystem instance. |
+| Does `Path.of("/docs/a.txt")` automatically point into an open ZIP? | No; the default factory does not switch providers. |
+| Does `zipPath.toFile()` always work? | No; non-default providers can throw `UnsupportedOperationException`. |
+| Should you call `compareTo` on Paths from different providers? | No; Javadoc forbids mixing, may throw `ClassCastException`. |
+| Does `normalize()` resolve symlinks? | No; it is lexical normalization. |
+| Can `toRealPath()` throw IOException? | Yes; requires existing file and filesystem access. |
+| Does `Files.copy` across providers always preserve all metadata? | No; handle per provider capabilities and options. |
+| Is `Files.move` always atomic? | No; depends on provider/file store. |
 
-## 17. Lỗi thường gặp khi chuyển ứng dụng giữa các nền tảng
+## 17. Common Mistakes When Porting Applications Across Platforms
 
-**Lỗi 1 — Hard-code `"\\"` cho mọi đường dẫn.** Trên UNIX, ký tự `\` có thể là một phần tên file; dùng `Path.of(segments...)` hoặc `resolve`.
+**Mistake 1 — Hardcoding `"\\"` in all paths.** On UNIX, `\` can be part of a filename; use `Path.of(segments...)` or `resolve`.
 
-**Lỗi 2 — Giả định mọi chuỗi `"C:\\"` là absolute trên mọi OS.** Đây là cú pháp Windows, không phải ngôn ngữ đường dẫn phổ quát.
+**Mistake 2 — Assuming `"C:\\"` strings are absolute on every OS.** That is Windows syntax, not a universal path language.
 
-**Lỗi 3 — Nhầm `C:docs\\a.txt` với `C:\\docs\\a.txt`.** Cái đầu là drive-relative, cái sau là drive absolute theo quy tắc Windows.
+**Mistake 3 — Confusing `C:docs\\a.txt` with `C:\\docs\\a.txt`.** The first is drive-relative, the second is drive-absolute under Windows rules.
 
-**Lỗi 4 — Mặc định macOS luôn case-insensitive.** Volume có thể được cấu hình case-sensitive; logic so tên phải theo FS thực.
+**Mistake 4 — Assuming macOS is always case-insensitive.** Volumes can be formatted case-sensitive; name logic must reflect the actual FS.
 
-**Lỗi 5 — Dùng `path.toString()` làm khóa nhận diện file toàn cục.** Hai provider có thể có path String giống nhau nhưng trỏ tới dữ liệu khác.
+**Mistake 5 — Using `path.toString()` as a global file identifier key.** Two providers can produce identical path Strings pointing to different data.
 
-**Lỗi 6 — Tạo Path từ String của ZIP path bằng `Path.of(string)`.** Nó có thể trở về default provider; dùng `zipFs.getPath(...)`.
+**Mistake 6 — Creating a Path from a ZIP path String via `Path.of(string)`.** That reverts to the default provider; use `zipFs.getPath(...)`.
 
-**Lỗi 7 — Gọi `zipPath.toFile()`.** Non-default Path không được bảo đảm chuyển sang `java.io.File`.
+**Mistake 7 — Calling `zipPath.toFile()`.** Non-default Paths are not guaranteed to convert to `java.io.File`.
 
-**Lỗi 8 — Xử lý ZIP Path sau khi đóng FileSystem.** Cần giữ filesystem mở đến khi các thao tác cần thiết hoàn tất.
+**Mistake 8 — Using a ZIP Path after closing its FileSystem.** Keep the filesystem open until needed operations complete.
 
-**Lỗi 9 — Trộn Path của hai provider trong `compareTo`/`relativize`.** Không hợp lệ hoặc phụ thuộc implementation; chỉ thao tác khi provider tương thích.
+**Mistake 9 — Mixing Paths from two providers in `compareTo`/`relativize`.** Invalid or implementation-dependent; operate only when providers are compatible.
 
-**Lỗi 10 — Coi `normalize()` là lối bảo vệ chống traversal.** Nó không giải quyết symlink/race và không kiểm tra quyền truy cập.
+**Mistake 10 — Treating `normalize()` as traversal protection.** It resolves neither symlinks nor races and checks no permissions.
 
-**Lỗi 11 — Dùng `String.startsWith` cho giới hạn directory.** Có thể bị nhầm bởi prefix tên giống nhau; kiểm tra Path components và an toàn ở tầng I/O.
+**Mistake 11 — Using `String.startsWith` for directory boundaries.** Can be fooled by similar name prefixes; check Path components and enforce safety at the I/O layer.
 
-**Lỗi 12 — Cho rằng tồn tại Path object nghĩa là có file.** `Path.of` không làm I/O; kiểm tra qua Files hoặc thao tác I/O thật.
+**Mistake 12 — Thinking a Path object implies the file exists.** `Path.of` does no I/O; verify via `Files` or real I/O operations.
 
-**Lỗi 13 — Dùng cùng thuộc tính POSIX, DOS và symbolic link cho mọi provider.** Mỗi provider có capabilities khác nhau.
+**Mistake 13 — Assuming identical POSIX, DOS, and symbolic link attributes across providers.** Each provider has distinct capabilities.
 
-**Lỗi 14 — Cho rằng `Files.move` qua filesystem luôn atomic.** Không; cần xử lý trường hợp không hỗ trợ.
+**Mistake 14 — Assuming `Files.move` across filesystems is always atomic.** No; handle unsupported cases.
 
-**Lỗi 15 — Ghép URL bằng FileSystem Path API.** URL/URI có encoding và quy tắc riêng, không đồng nhất với đường dẫn OS.
+**Mistake 15 — Constructing URLs with FileSystem Path APIs.** URLs/URIs have their own encoding and rules, distinct from OS paths.
 
-**Lỗi 16 — Giả định runtime Java nào cũng cài `jdk.zipfs`.** Runtime được tạo tối giản có thể thiếu module; kiểm tra thành phần của runtime đích.
+**Mistake 16 — Assuming every Java runtime includes `jdk.zipfs`.** Minimal custom runtimes may lack the module; verify target runtime components.
 
-**Lỗi 17 — Tự convert tên file Unicode thành lowercase để so sánh.** Có thể sai với locale, normalization và provider case policy; không tự thay thế quy tắc của filesystem.
+**Mistake 17 — Manually lowercasing Unicode filenames for comparison.** Can break on locales, normalization, and provider case policies; do not replace filesystem rules manually.
 
-## 18. Checklist review mã Java sử dụng nhiều filesystem
+## 18. Code Review Checklist for Multi-Filesystem Java Code
 
-1. **Xác định Path được tạo ở đâu:** `Path.of` (default provider), `FileSystem.getPath` (provider cụ thể) hay nhận từ thư viện?
-2. **Không ghép String theo separator OS** trừ khi format dữ liệu thật sự đòi hỏi; dùng Path segments.
-3. **Biết provider scheme và filesystem identity** khi xử lý Path có thể đến từ archive hoặc storage khác.
-4. **Xét absolute vs relative, root, UNC/drive-relative và tên rỗng** theo hệ thống đích.
-5. **Không dựng lại Path từ `toString` qua default provider** nếu muốn giữ provider gốc.
-6. **Không dùng `toFile` cho non-default Path**; ưu tiên API `Files`.
-7. **Không dựa vào `Path.equals` để kiểm tra cùng file vật lý**; dùng API phù hợp khi cần.
-8. **Nếu so sánh hoặc resolve hai Path**, bảo đảm chúng thuộc provider tương thích hoặc chuyển đổi theo giao thức có chủ đích.
-9. **Kiểm tra supported attribute views và capabilities** trước khi sử dụng POSIX/DOS/watch/atomic operations.
-10. **Đảm bảo FileSystem mở đúng vòng đời**; đóng provider filesystem được mở khi xong.
-11. **Với input không tin cậy, validate tên/segment theo provider đích**, hạn chế absolute và traversal.
-12. **Không coi lexical normalization là sandbox**; đánh giá symlink, race, permissions và filesystem boundary.
-13. **Test trên target OS và filesystem cấu hình thật**: Windows/Linux/macOS, case sensitivity, names, Unicode, UNC nếu có.
-14. **Test ZIP provider nếu dự án yêu cầu**: entry path, read/write, close, toFile unsupported và runtime module.
-15. **Dùng đúng JDK target**: Path từ Java 7, `Path.of` từ Java 11; ví dụ Java 17+ yêu cầu `jdk.zipfs`.
+1. **Identify where Paths are created:** `Path.of` (default provider), `FileSystem.getPath` (specific provider), or received from a library?
+2. **Do not concatenate Strings with OS separators** unless a data format strictly requires it; use Path segments.
+3. **Track provider scheme and filesystem identity** when handling Paths that may come from archives or alternate storage.
+4. **Account for absolute vs relative, roots, UNC/drive-relative, and empty names** on the target system.
+5. **Do not reconstruct Paths from `toString` via the default provider** if intending to preserve the original provider.
+6. **Do not call `toFile` on non-default Paths**; prefer `Files` APIs.
+7. **Do not rely on `Path.equals` to check same physical file**; use the appropriate API when needed.
+8. **When comparing or resolving two Paths**, verify they belong to compatible providers or convert deliberately via a protocol.
+9. **Check supported attribute views and capabilities** before using POSIX/DOS/watch/atomic operations.
+10. **Manage FileSystem open lifecycles properly**; close opened provider filesystems when done.
+11. **For untrusted input, validate names/segments against the target provider**, restricting absolute paths and traversal.
+12. **Do not treat lexical normalization as a sandbox**; evaluate symlinks, races, permissions, and filesystem boundaries.
+13. **Test on target OSes and real filesystem setups**: Windows/Linux/macOS, case sensitivity, filenames, Unicode, and UNC if applicable.
+14. **Test the ZIP provider if the project requires it**: entry paths, read/write, close, unsupported `toFile`, and runtime modules.
+15. **Match the JDK target**: `Path` from Java 7, `Path.of` from Java 11; Java 17+ examples require `jdk.zipfs`.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** Cùng chuỗi `"a\\b"` có thể được parse khác trên Windows và Linux không? — **Có.** Windows thường coi `\` là separator, UNIX thường là ký tự tên file.
+**1.** Can the same string `"a\\b"` parse differently on Windows and Linux? — **Yes.** Windows usually treats `\` as a separator, while UNIX treats it as a filename character.
 
-**2.** `Path.of("a","b")` có ưu điểm gì? — Provider mặc định tự chọn cú pháp separator, không phải nối chuỗi thủ công.
+**2.** What is the advantage of `Path.of("a","b")`? — The default provider selects separator syntax automatically, avoiding manual string concatenation.
 
-**3.** `Path.of("C:\\x")` trên Linux có phải đường dẫn ổ C không? — **Không**, vì default provider Linux không có drive Windows.
+**3.** Is `Path.of("C:\\x")` on Linux a path on drive C? — **No**, because the Linux default provider has no Windows drives.
 
-**4.** `FileSystems.getDefault().provider().getScheme()` thông thường là gì? — **`file`**.
+**4.** What is `FileSystems.getDefault().provider().getScheme()` normally? — **`file`**.
 
-**5.** `FileSystem zipFs` có scheme gì với `jdk.zipfs`? — **`jar`**.
+**5.** What scheme does `FileSystem zipFs` have with `jdk.zipfs`? — **`jar`**.
 
-**6.** Tại sao `zipFs.getPath("/docs/a.txt")` không giống `Path.of("/docs/a.txt")`? — Vì chúng thuộc **hai FileSystem/provider khác nhau**.
+**6.** Why is `zipFs.getPath("/docs/a.txt")` not the same as `Path.of("/docs/a.txt")`? — Because they belong to **two different FileSystems/providers**.
 
-**7.** Có nên gọi `zipPath.toFile()` không? — **Không**, non-default provider thường ném `UnsupportedOperationException`.
+**7.** Should you call `zipPath.toFile()`? — **No**, non-default providers typically throw `UnsupportedOperationException`.
 
-**8.** macOS luôn có filename case-insensitive? — **Không**, tùy volume/cấu hình.
+**8.** Are macOS filenames always case-insensitive? — **No**, it depends on the volume/configuration.
 
-**9.** `Path.equals` có kiểm tra file tồn tại và theo symlink không? — **Không**, đó là so sánh theo provider. `Files.isSameFile` mới phục vụ nhận diện cùng file thật theo hợp đồng.
+**9.** Does `Path.equals` check file existence and follow symlinks? — **No**, it is a provider-level comparison. `Files.isSameFile` checks real file identity per contract.
 
-**10.** `normalize()` có truy cập filesystem không? — **Không**; nó rút gọn thành phần lexical.
+**10.** Does `normalize()` access the filesystem? — **No**; it collapses lexical components.
 
-**11.** `toRealPath()` khác `toAbsolutePath()` như thế nào? — `toRealPath` yêu cầu file tồn tại và xác định đường dẫn thật với chính sách link, còn `toAbsolutePath` chủ yếu tạo biểu diễn absolute theo môi trường.
+**11.** How does `toRealPath()` differ from `toAbsolutePath()`? — `toRealPath` requires the file to exist and determines the real path under link policies, whereas `toAbsolutePath` mainly produces an absolute representation from the environment.
 
-**12.** Có thể dùng `Path.compareTo` với một Path ZIP và một Path default không? — **Không**; khác provider, có thể ném `ClassCastException`.
+**12.** Can `Path.compareTo` be used with one ZIP Path and one default Path? — **No**; different providers can throw `ClassCastException`.
 
-**13.** Nếu ZIP FileSystem đã đóng, có nên giữ Path entry để đọc sau không? — **Không**; phải giữ scope FileSystem phù hợp tới lúc đọc xong.
+**13.** Once a ZIP FileSystem is closed, should an entry Path be kept for reading later? — **No**; keep the FileSystem scoped until reading finishes.
 
-**14.** `Files.move` giữa hai provider có được giả định atomic không? — **Không**, phải xét hỗ trợ cụ thể và xử lý lỗi.
+**14.** Can `Files.move` across two providers be assumed atomic? — **No**, check specific support and handle errors.
 
-**15.** Thế nào là một tên file portable? — Là tên/segment được quy định và kiểm tra phù hợp với **mọi hệ thống đích cần hỗ trợ**, không phải một path String hoạt động trên một máy.
+**15.** What is a portable filename? — A name/segment defined and validated to fit **every supported target system**, not a path String that happens to work on one machine.
 
-**16.** Vì sao test trên Windows/Linux thực tế vẫn cần thiết dù dùng Path? — Vì case, Unicode, names, drive, symlink, permission và filesystem capabilities vẫn khác.
+**16.** Why are tests on real Windows/Linux still necessary despite using `Path`? — Because casing, Unicode, names, drives, symlinks, permissions, and filesystem capabilities still differ.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): thuộc tính Path, provider dependence, `getRoot`, `resolve`, `normalize`, `toRealPath`, `toUri`, `toFile` và `compareTo`.
-- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): cách tạo Path, separator, khả năng và vòng đời filesystem.
-- [Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): default filesystem và các factory mở filesystem khác.
-- [Java SE 17 — FileSystemProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): provider SPI, scheme và thao tác I/O.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): các thao tác I/O trên Path và giới hạn giữa provider.
-- [JDK 17 — jdk.zipfs](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): ZIP/JAR filesystem provider, URI scheme `jar`, cấu hình `create` và file attribute views.
-- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): thao tác relative theo directory handle khi provider hỗ trợ, hữu ích để giảm nguy cơ race.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): Path properties, provider dependence, `getRoot`, `resolve`, `normalize`, `toRealPath`, `toUri`, `toFile`, and `compareTo`.
+- [Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): creating Paths, separators, capabilities, and filesystem lifecycle.
+- [Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): default filesystem and factories for opening other filesystems.
+- [Java SE 17 — FileSystemProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): provider SPI, schemes, and I/O operations.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): I/O operations on Paths and cross-provider limits.
+- [JDK 17 — jdk.zipfs](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): ZIP/JAR filesystem provider, `jar` URI scheme, `create` config, and file attribute views.
+- [Java SE 17 — SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-handle-relative operations when supported by provider, useful for reducing race risks.
 
-**Ghi nhớ:** `Path` không chỉ là “String có dấu phân cách”. Mỗi Path thuộc về **một FileSystem/provider**; Windows, Linux, macOS và ZIP có thể có **root, separator, case sensitivity, tên hợp lệ và tính năng khác nhau**. Xây đường dẫn bằng các segment/`resolve` trong đúng provider, không chuyển Path qua `toString` rồi dựng lại tùy tiện, phân biệt lexical với real path, và **kiểm tra khả năng/tính an toàn trên hệ thống đích thực tế**.
+**Remember:** `Path` is not merely a "String with separators". Every Path belongs to **a FileSystem/provider**; Windows, Linux, macOS, and ZIP can differ in **roots, separators, case sensitivity, valid names, and features**. Construct paths using segments/`resolve` within the right provider, never convert Paths through `toString` and rebuild casually, distinguish lexical from real paths, and **verify capabilities and safety on the actual target systems**.

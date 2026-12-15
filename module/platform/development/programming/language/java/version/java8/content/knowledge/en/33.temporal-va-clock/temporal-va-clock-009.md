@@ -1,56 +1,56 @@
-# Chronology và lịch ISO, Nhật, Hijrah, Minguo, Thái trong Java
+# Chronology and ISO, Japanese, Hijrah, Minguo, and Thai Calendars in Java
 
-## 1. Mục tiêu và bức tranh tổng quan
+## 1. Objectives and Big Picture
 
-Một thời điểm trên trục thời gian không nhất thiết chỉ có một cách ghi **năm–tháng–ngày**. Ngày Gregorian/ISO `2024-01-01` có thể được biểu diễn theo lịch niên hiệu Nhật Bản, lịch Dân Quốc (Minguo), Phật lịch Thái Lan hoặc lịch Hijrah của Hồi giáo. Tất cả đều có thể chỉ cùng **một ngày vật lý**, nhưng các trường **năm, era, tháng và ngày** có thể mang giá trị/ý nghĩa khác nhau.
+A point on the timeline does not necessarily have only one way of writing **year–month–day**. The Gregorian/ISO date `2024-01-01` can be represented in the Japanese era calendar, the Republic of China (Minguo) calendar, the Thai Buddhist calendar, or the Islamic Hijrah calendar. All of them can denote the **exact same physical date**, yet the **year, era, month, and day** fields can carry different values and meanings.
 
-Từ Java 8, gói `java.time.chrono` cung cấp API làm việc với nhiều **calendar system**:
+Since Java 8, the `java.time.chrono` package provides APIs for working with multiple **calendar systems**:
 
-- `IsoChronology` — lịch ISO-8601, là nền tảng của `LocalDate`, `LocalDateTime`, `ZonedDateTime`.
-- `JapaneseChronology` — lịch niên hiệu Nhật, số năm theo era.
-- `HijrahChronology` — lịch âm Hijrah, bản mặc định của JDK là biến thể Umm al-Qura.
-- `MinguoChronology` — lịch Dân Quốc, năm ROC 1 tương ứng năm ISO 1912.
-- `ThaiBuddhistChronology` — Phật lịch Thái, năm hiện hành có quan hệ `ISO year + 543`.
+- `IsoChronology` — the ISO-8601 calendar, the foundation of `LocalDate`, `LocalDateTime`, and `ZonedDateTime`.
+- `JapaneseChronology` — the Japanese imperial era calendar, with years counted within eras.
+- `HijrahChronology` — the lunar Hijrah calendar; the JDK default is the Umm al-Qura variant.
+- `MinguoChronology` — the Minguo calendar, where ROC year 1 corresponds to ISO year 1912.
+- `ThaiBuddhistChronology` — the Thai Buddhist calendar, where current years relate via `ISO year + 543`.
 
-Bài học sẽ giúp bạn:
+This lesson will help you:
 
-1. Hiểu `Chronology`, `ChronoLocalDate`, `Era` và `EPOCH_DAY`.
-2. Dùng từng lịch đúng phạm vi; chuyển **cùng ngày** giữa ISO, Nhật, Hijrah, Minguo và Thái.
-3. Phân biệt **năm proleptic**, **year-of-era** và ngày bắt đầu era.
-4. Xác định khi nào các ngày ở hai lịch được coi là cùng ngày, và vì sao `equals` khác `isEqual`.
-5. Tìm calendar theo ID/BCP 47 locale extension, dùng formatter theo chronology khi cần.
-6. Hiểu tháng âm Hijrah khác tháng ISO và dữ liệu có **biến thể, phiên bản, phạm vi**.
-7. Cộng ngày, liên kết giờ/múi giờ đúng loại chronology.
-8. Thiết kế dữ liệu: ưu tiên **ngày ISO cho lưu trữ và trao đổi**; lịch bản địa chủ yếu để hiển thị hoặc xử lý nghiệp vụ có chủ đích.
-9. Viết ví dụ **Java 17+ chạy được**, có đầu ra đã kiểm chứng; không dựa vào API legacy.
+1. Understand `Chronology`, `ChronoLocalDate`, `Era`, and `EPOCH_DAY`.
+2. Use each calendar within its supported scope; convert the **same date** between ISO, Japanese, Hijrah, Minguo, and Thai.
+3. Distinguish **proleptic year**, **year-of-era**, and era start dates.
+4. Determine when dates in two calendars represent the same day, and why `equals` differs from `isEqual`.
+5. Look up calendars by ID or BCP 47 locale extension, and use chronology-aware formatters when needed.
+6. Understand how Hijrah lunar months differ from ISO months and how data has **variants, versions, and bounds**.
+7. Perform date arithmetic and combine times/time zones with the right chronology.
+8. Design data models: prefer **ISO dates for storage and exchange**; use local calendars primarily for display or explicit domain logic.
+9. Write **runnable Java 17+ examples** with verified outputs, without relying on legacy APIs.
 
-**Nguyên tắc quan trọng nhất từ tài liệu Oracle:** phần lớn hệ thống ứng dụng nên dùng các class ISO thuộc `java.time` để lưu trữ/giao tiếp qua database, mạng và dịch vụ; sử dụng `java.time.chrono` khi thực sự cần lịch phi ISO. Tách *ngày vật lý* khỏi *cách ghi lịch* giúp giảm lỗi và tránh dùng nhầm quy tắc lịch âm, niên hiệu hoặc các thay đổi chính sách.
+**Most important rule from the Oracle docs:** most application systems should use the ISO classes in `java.time` for storage and communication across databases, networks, and services; use `java.time.chrono` only when a non-ISO calendar is genuinely required. Separating the *physical date* from *calendar notation* reduces bugs and prevents misapplying lunar, era, or policy-driven rules.
 
-## 2. Các thành phần API và mối liên hệ
+## 2. API Components and Relationships
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| `Chronology` | Hợp đồng cho quy tắc của một calendar system | `JapaneseChronology.INSTANCE` |
-| `ChronoLocalDate` | Ngày không có giờ/zone theo một chronology | `JapaneseDate`, `HijrahDate`, `LocalDate` |
-| `ChronoLocalDateTime` | Ngày và giờ địa phương theo chronology | `japanese.atTime(LocalTime.NOON)` |
-| `ChronoZonedDateTime` | Ngày giờ theo chronology gắn một zone | `chronoDateTime.atZone(ZoneId.of("Asia/Tokyo"))` |
-| `Era` | Phân đoạn lớn của dòng lịch | `JapaneseEra.REIWA` |
-| `ChronoPeriod` | Khoảng gồm năm/tháng/ngày trong một chronology | `MinguoChronology.INSTANCE.period(1, 0, 0)` |
-| `ChronoField.EPOCH_DAY` | Số ngày từ ISO epoch, độc lập cách ghi lịch | `2024-01-01` có epoch day 19723 |
-| `Chronology.date(TemporalAccessor)` | Dựng ngày của lịch đích từ dữ liệu temporal đủ thông tin | `JapaneseChronology.INSTANCE.date(isoDate)` |
-| `LocalDate.from(TemporalAccessor)` | Lấy biểu diễn ISO của cùng ngày | `LocalDate.from(japaneseDate)` |
+| `Chronology` | Contract defining the rules of a calendar system | `JapaneseChronology.INSTANCE` |
+| `ChronoLocalDate` | Date without time/zone in a chronology | `JapaneseDate`, `HijrahDate`, `LocalDate` |
+| `ChronoLocalDateTime` | Local date and time in a chronology | `japanese.atTime(LocalTime.NOON)` |
+| `ChronoZonedDateTime` | Date-time in a chronology attached to a zone | `chronoDateTime.atZone(ZoneId.of("Asia/Tokyo"))` |
+| `Era` | Major division of a calendar timeline | `JapaneseEra.REIWA` |
+| `ChronoPeriod` | Amount of years/months/days within a chronology | `MinguoChronology.INSTANCE.period(1, 0, 0)` |
+| `ChronoField.EPOCH_DAY` | Day count from ISO epoch, independent of calendar notation | `2024-01-01` has epoch day `19723` |
+| `Chronology.date(TemporalAccessor)` | Construct a date in the target calendar from sufficient temporal data | `JapaneseChronology.INSTANCE.date(isoDate)` |
+| `LocalDate.from(TemporalAccessor)` | Obtain the ISO representation of the same date | `LocalDate.from(japaneseDate)` |
 
-Hầu hết class nêu trên đều là **immutable, thread-safe**; dùng phương thức `plus`, `minus`, `with` trả giá trị mới. `Chronology` và các ngày khác lịch không có nghĩa đồng hồ UTC đã đổi: calendar system chỉ xác định cách **phân chia, đánh số và gọi tên các ngày**.
+Most classes above are **immutable and thread-safe**; `plus`, `minus`, and `with` return new values. `Chronology` and other calendar dates do not mean the UTC clock has changed: a calendar system only determines how **days are partitioned, numbered, and named**.
 
-**Không dùng `Calendar`/`Date` kiểu cũ** làm phương án chính để xử lý lịch phi ISO trong code mới. `java.time` và `java.time.chrono` là API hiện hành, có các phép chuyển rõ ràng và bất biến.
+**Do not use legacy `Calendar`/`Date`** as the primary mechanism for handling non-ISO calendars in new code. `java.time` and `java.time.chrono` are the current APIs, providing explicit conversions and immutability.
 
-## 3. `EPOCH_DAY`: chìa khóa quy chiếu cùng một ngày
+## 3. `EPOCH_DAY`: The Key Reference for the Same Day
 
-Mỗi `ChronoLocalDate` chuẩn có thể được chuyển về một **epoch day**: số ngày tính từ `1970-01-01` theo ISO. Hai biểu diễn ở các lịch khác nhau chỉ cùng một ngày nếu giá trị `toEpochDay()` bằng nhau, không phụ thuộc cách đặt tên năm/era.
+Every standard `ChronoLocalDate` can convert to an **epoch day**: the number of days since `1970-01-01` in ISO. Two representations in different calendars refer to the same day if and only if their `toEpochDay()` values match, independent of year/era naming.
 
-Ví dụ `LocalDate.of(2024, 1, 1).toEpochDay()` là **19723**. Khi convert `LocalDate` sang các chronology, epoch day **không đổi**; khác biệt nằm ở nhãn lịch.
+For instance, `LocalDate.of(2024, 1, 1).toEpochDay()` is **19723**. Converting `LocalDate` across chronologies keeps the epoch day **unchanged**; only the calendar label differs.
 
-Lưu thành `ChronologyOverviewDemo.java`:
+Save as `ChronologyOverviewDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -87,7 +87,7 @@ public class ChronologyOverviewDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ChronologyOverviewDemo.java
@@ -104,24 +104,24 @@ Minguo | epochDaySame=true | roundTrip=true
 ThaiBuddhist | epochDaySame=true | roundTrip=true
 ```
 
-**Vì sao không in nguyên ngày Hijrah vào stdout ví dụ này?** Biến thể Hijrah được hỗ trợ dựa trên dữ liệu lịch của JDK, có thể có điều chỉnh theo bản phân phối/phiên bản. Kiểm tra **cùng epoch day và round-trip** bền vững hơn việc cố định cả nhãn ngày âm vào một bài kiểm thử sẽ chạy nhiều môi trường.
+**Why not print the raw Hijrah date in this example's stdout?** Supported Hijrah variants rely on JDK calendar data that may receive updates across distributions or versions. Verifying **equal epoch day and round-trip** is more resilient than pinning specific lunar date strings in a test intended to run across environments.
 
-**Lưu ý phạm vi:** Không phải chronology nào cũng hỗ trợ mọi `LocalDate` có thể biểu diễn; ví dụ lịch Nhật trong JDK có giới hạn lịch sử, lịch Hijrah có dữ liệu trong một khoảng năm nhất định. Nếu cố convert ngày ngoài phạm vi, API có thể ném `DateTimeException`. Ví dụ `2024-01-01` được chọn trong phạm vi thông dụng của các lịch đã nêu, không có nghĩa mọi năm trong `LocalDate` đều chuyển đổi được.
+**Range note:** Not every chronology supports every representable `LocalDate`; for example, the JDK's Japanese calendar has historical bounds, and Hijrah has data for a bounded range of years. Attempting to convert a date outside supported bounds can throw `DateTimeException`. The example `2024-01-01` lies within the common range of all listed calendars, which does not imply every year in `LocalDate` is convertible.
 
-## 4. `IsoChronology`: nền tảng ổn định cho dữ liệu ứng dụng
+## 4. `IsoChronology`: Stable Foundation for Application Data
 
-`IsoChronology.INSTANCE` biểu diễn lịch ISO-8601 dựa trên lịch Gregorian kéo dài theo phép toán (proleptic Gregorian). Đây là hệ lịch mặc định của các class phổ biến:
+`IsoChronology.INSTANCE` represents the ISO-8601 calendar based on the mathematically extended (proleptic) Gregorian calendar. It is the default calendar of common classes:
 
 - `LocalDate`, `LocalTime`, `LocalDateTime`.
-- `OffsetDateTime`, `ZonedDateTime` khi biểu diễn ngày giờ ISO.
-- `Instant` là một điểm trên timeline, không mang chronology địa phương.
-- `DateTimeFormatter.ISO_LOCAL_DATE` và các formatter ISO theo contract.
+- `OffsetDateTime`, `ZonedDateTime` when representing ISO date-times.
+- `Instant` is a point on the timeline and carries no local chronology.
+- `DateTimeFormatter.ISO_LOCAL_DATE` and ISO formatters per contract.
 
-Đối với phần lớn ứng dụng, lưu ngày dạng `LocalDate` khi dữ liệu là **ngày không có giờ**, dùng `Instant` khi là **thời điểm tuyệt đối**, rồi format theo chronology/locale cho giao diện nếu có yêu cầu.
+For most applications, store **date-only** values as `LocalDate`, store **absolute points in time** as `Instant`, and format into a chronology/locale at the UI layer when required.
 
-`LocalDate` thực thi `ChronoLocalDate` nên có thể tham gia các API tổng quát theo chronology. Nhưng bạn **không nên** cố thiết kế tất cả hàm domain dưới dạng `ChronoLocalDate` khi hệ thống chỉ dùng ISO: mã generic có thể khó nhận diện loại lịch, làm phép cộng năm/tháng hoặc parse ngày không như mong đợi.
+`LocalDate` implements `ChronoLocalDate`, so it can participate in chronology-generic APIs. However, you **should not** design every domain method around `ChronoLocalDate` if the system uses only ISO: generic code can obscure calendar assumptions and cause unexpected month/year arithmetic or parsing behavior.
 
-Lưu `IsoAndEpochDemo.java`:
+Save `IsoAndEpochDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -159,23 +159,23 @@ epochField = 19723
 roundTrip = 2024-01-01
 ```
 
-**EPOCH_DAY đo theo ngày**, không phải epoch milliseconds/seconds. Đừng biến nó thành `Instant` bằng cách giả định một ngày luôn là 24 giờ địa phương và nhân tùy tiện với 86.400: ngày địa phương ở vùng có thay đổi offset có thể dài/ngắn khác 24 giờ thực. Nếu cần timestamp, phải bổ sung giờ và zone/offset phù hợp theo nghiệp vụ.
+**`EPOCH_DAY` is measured in days**, not epoch milliseconds or seconds. Do not turn it into an `Instant` by assuming a day is always 24 local hours and arbitrarily multiplying by 86,400: local days in zones with offset transitions can differ from 24 elapsed hours. If a timestamp is needed, add a time of day and appropriate zone/offset per business rules.
 
-## 5. Lịch Nhật: `JapaneseChronology` và `JapaneseEra`
+## 5. Japanese Calendar: `JapaneseChronology` and `JapaneseEra`
 
-`JapaneseChronology` được dùng trong lịch niên hiệu của Nhật Bản. Cấu trúc tháng/ngày và quy tắc năm nhuận tương ứng ISO, nhưng **tên era và số năm trong era** thay đổi theo ngày bắt đầu niên hiệu.
+`JapaneseChronology` is used for the Japanese imperial era calendar. Month/day structure and leap-year rules match ISO, while **era names and year-of-era numbers** change when a new era begins.
 
-Ví dụ theo các mốc đã xảy ra:
+Historical examples:
 
-- `2019-04-30` (ISO) thuộc **Heisei 31**.
-- `2019-05-01` (ISO) thuộc **Reiwa 1**.
-- `2024-01-01` (ISO) thuộc **Reiwa 6**.
+- `2019-04-30` (ISO) belongs to **Heisei 31**.
+- `2019-05-01` (ISO) belongs to **Reiwa 1**.
+- `2024-01-01` (ISO) belongs to **Reiwa 6**.
 
-Khác với lịch được đánh số năm liên tục, `YEAR_OF_ERA` của Nhật **được đặt lại khi bước sang era**. Trong khi đó, `ChronoField.YEAR` (proleptic year) ở Nhật tương ứng năm ISO theo Java API.
+Unlike continuously numbered calendars, Japanese `YEAR_OF_ERA` **resets when entering a new era**. Meanwhile, `ChronoField.YEAR` (proleptic year) in Japan aligns with the ISO year in the Java API.
 
-Với năm 2019, **không được** dùng mỗi `yearOfEra=1` mà không có `era` để quyết định một ngày: Heisei 1 và Reiwa 1 không cùng khoảng. Các phép tạo ngày bằng `JapaneseDate.of(era,yearOfEra,month,day)` phải **hợp lệ trong chính era đó**; ngày 30/04/2019 không thuộc Reiwa.
+For 2019, **never** use `yearOfEra=1` alone without `era` to identify a date: Heisei 1 and Reiwa 1 are not the same period. Constructing dates via `JapaneseDate.of(era,yearOfEra,month,day)` must be **valid within that specific era**; `2019-04-30` does not belong to Reiwa.
 
-Lưu `JapaneseEraBoundaryDemo.java`:
+Save `JapaneseEraBoundaryDemo.java`:
 
 ```java
 import java.time.DateTimeException;
@@ -227,26 +227,26 @@ valid = 2019-05-01
 invalid era date rejected
 ```
 
-**Giới hạn lịch sử:** Java hỗ trợ lịch Nhật kể từ phần lịch Gregorian tương ứng **Meiji 6, ngày 01/01/1873**; ngày trước đó không thuộc phạm vi được hỗ trợ của `JapaneseChronology`. Không giả sử có thể chuyển mọi ngày ISO từ thời cổ đại thành JapaneseDate. Danh sách niên hiệu có thể được cập nhật khi Nhật công bố niên hiệu mới; không tự hardcode “era mới nhất luôn là Reiwa” trong ứng dụng lâu dài.
+**Historical limit:** Java supports the Japanese calendar from the Gregorian portion corresponding to **Meiji 6, 1873-01-01** onward; earlier dates are outside `JapaneseChronology`'s supported range. Never assume every ISO date from antiquity can be converted to a `JapaneseDate`. The era list can also be updated when Japan proclaims a new era; avoid hardcoding "the latest era is always Reiwa" in long-lived applications.
 
-### 5.1. Era và năm proleptic không phải cùng trường
+### 5.1. Era and Proleptic Year Are Not the Same Field
 
-`japanese.get(ChronoField.YEAR_OF_ERA)` trả số năm trong niên hiệu; `japanese.get(ChronoField.YEAR)` trả năm proleptic theo chronology (ở Nhật JDK trùng năm ISO). `getEra()` trả `JapaneseEra`. Khi cần định danh một ngày lịch Nhật, phải có **era + yearOfEra + month + day**, hoặc dùng `EPOCH_DAY`/ISO date nếu mục tiêu là lưu một ngày xác định.
+`japanese.get(ChronoField.YEAR_OF_ERA)` returns the year within the era; `japanese.get(ChronoField.YEAR)` returns the chronology's proleptic year (which matches the ISO year in the JDK's Japanese calendar). `getEra()` returns `JapaneseEra`. To uniquely identify a Japanese calendar date, you need **era + yearOfEra + month + day**, or `EPOCH_DAY`/ISO date if the goal is storing an exact physical date.
 
-Ngay cả với ngày Nhật, `2024-02-29` vẫn là năm nhuận ISO vì calendar này dùng cùng cấu trúc ngày tháng ISO. Đừng sao chép phép tính này sang Hijrah, nơi quy luật độ dài tháng/năm hoàn toàn khác.
+Even in Japanese dates, `2024-02-29` is still an ISO leap day because this calendar uses the same month/day structure as ISO. Never copy this assumption to Hijrah, where month/year length rules are completely different.
 
-## 6. Lịch Dân Quốc: `MinguoChronology`
+## 6. Republic of China Calendar: `MinguoChronology`
 
-Lịch Minguo được dùng trong các ngữ cảnh của Đài Loan. Quan hệ được định nghĩa trong JDK:
+The Minguo calendar is used in Taiwan contexts. Relationships defined in the JDK:
 
 - `1912-01-01` ISO = **Minguo ROC 1-01-01**.
 - `2024-01-01` ISO = **Minguo ROC 113-01-01**.
-- Với era hiện hành, năm Minguo proleptic bằng **năm ISO − 1911**.
-- Tháng, ngày, leap year theo lịch ISO.
+- For the current era, Minguo proleptic year equals **ISO year − 1911**.
+- Months, days, and leap years follow the ISO calendar.
 
-Hệ này có các era `MinguoEra.ROC` và `MinguoEra.BEFORE_ROC`. Nếu chuyển sang trước năm 1912, không thể cứ dùng một số âm rồi trình bày nó thành “ROC năm âm”; phải tuân theo quy tắc proleptic year/era và cách hiển thị của chronology.
+This system has eras `MinguoEra.ROC` and `MinguoEra.BEFORE_ROC`. When moving prior to 1912, do not display a negative number as "ROC negative year"; follow proleptic year/era rules and the chronology's formatting conventions.
 
-Lưu `MinguoCalendarDemo.java`:
+Save `MinguoCalendarDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -293,25 +293,25 @@ eraMatch = true
 leap113 = true
 ```
 
-`MinguoChronology` là **ISO-based** ở cấu trúc tháng/ngày/năm nhuận, nhưng dữ liệu “năm 113” không phải “năm ISO 113”. Với API công cộng, không để client đoán chronology từ độ lớn của year; hợp đồng dữ liệu phải nêu rõ lịch và era hoặc gửi ngày ISO.
+`MinguoChronology` is **ISO-based** in month/day/leap-year structure, yet "year 113" is not "ISO year 113". In public APIs, never let clients guess the chronology from the magnitude of the year; data contracts must specify calendar and era explicitly or exchange ISO dates.
 
-## 7. Phật lịch Thái: `ThaiBuddhistChronology`
+## 7. Thai Buddhist Calendar: `ThaiBuddhistChronology`
 
-`ThaiBuddhistChronology` biểu diễn lịch Phật giáo Thái Lan. Trong chronology của Java:
+`ThaiBuddhistChronology` represents the Thai Buddhist calendar. In Java's chronology:
 
-- Năm Thai Buddhist proleptic bằng **năm ISO + 543**.
-- Tháng và ngày khớp với ISO.
-- Quy tắc năm nhuận khớp với ISO.
-- Với era hiện hành, `ThaiBuddhistEra.BE` thể hiện Buddhist Era; còn era trước là `BEFORE_BE`.
+- Thai Buddhist proleptic year equals **ISO year + 543**.
+- Months and days match ISO.
+- Leap-year rules match ISO.
+- For the current era, `ThaiBuddhistEra.BE` represents the Buddhist Era; the preceding era is `BEFORE_BE`.
 
-Ví dụ:
+Examples:
 
 - `2024-01-01` ISO = **Thai Buddhist BE 2567-01-01**.
 - `1941-01-01` ISO = **Thai Buddhist BE 2484-01-01**.
 
-**Không áp dụng công thức +543 cho mọi lịch khác** (nhất là Hijrah), và không dùng con số này để suy ra chính sách văn hóa/lịch sử ngoài contract của Java. Tính nhất quán của phép chuyển trong JDK là điều ta cần.
+**Do not apply the +543 formula to other calendars** (especially Hijrah), and do not use this arithmetic to infer cultural/historical policies beyond Java's API contract. Consistent conversion within the JDK is what matters.
 
-Lưu `ThaiBuddhistCalendarDemo.java`:
+Save `ThaiBuddhistCalendarDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -357,25 +357,25 @@ leap2567 = true
 builtSame = true
 ```
 
-**Điểm quan trọng khi format:** Nếu muốn in một ngày theo Phật lịch Thái, dùng chronology Thái cho formatter và một locale thích hợp; nhưng khi lưu vào database là ISO calendar, dùng `LocalDate.from(thaiDate)`. Giao diện có thể hiển thị năm 2567 mà vẫn truy vấn theo ngày ISO 2024 chính xác.
+**Important formatting point:** To print a date in the Thai Buddhist calendar, configure the formatter with Thai chronology and an appropriate locale; when storing in the database as an ISO calendar date, use `LocalDate.from(thaiDate)`. The UI can display year 2567 while querying accurately by ISO date 2024.
 
-## 8. Lịch Hijrah: âm lịch, nhiều biến thể và phạm vi dữ liệu
+## 8. Hijrah Calendar: Lunar, Multiple Variants, and Data Bounds
 
-`HijrahChronology` là hệ lịch Hồi giáo dựa trên tháng âm lịch. Biến thể dựng sẵn phổ biến trên JDK là **`HijrahChronology.INSTANCE`**, với chronology ID `Hijrah-umalqura` và calendar type `islamic-umalqura`.
+`HijrahChronology` is the Islamic calendar system based on lunar months. The built-in default variant on the JDK is **`HijrahChronology.INSTANCE`**, with chronology ID `Hijrah-umalqura` and calendar type `islamic-umalqura`.
 
-**Khác biệt cốt lõi với ISO/Japanese/Minguo/ThaiBuddhist:**
+**Core differences from ISO/Japanese/Minguo/ThaiBuddhist:**
 
-- Tháng Hijrah thường có **29 hoặc 30 ngày**.
-- Năm Hijrah có **354 hoặc 355 ngày**.
-- Ngày bắt đầu tháng có thể thay đổi theo **biến thể lịch** (tính toán hoặc quan sát) và dữ liệu đã được công bố.
-- Năm/tháng/ngày Hijrah **không** thể tính bằng cộng một hằng số năm vào ISO.
-- Phạm vi năm được hỗ trợ của JDK cho từng biến thể là hữu hạn và được cấu hình bởi dữ liệu, nên không phải mọi ngày `LocalDate` đều chuyển được.
+- Hijrah months normally have **29 or 30 days**.
+- Hijrah years have **354 or 355 days**.
+- Month start dates can vary by **calendar variant** (astronomical calculation vs. sighting) and published data.
+- Hijrah year/month/day **cannot** be computed by adding a constant offset to ISO years.
+- The year range supported by the JDK for each variant is finite and driven by configuration data, so not every `LocalDate` can be converted.
 
-`HijrahChronology.INSTANCE` **không đại diện cho mọi lịch Hồi giáo ở mọi quốc gia/địa phương**. `HijrahDate` được xây từ biến thể đã chọn; muốn đối chiếu lịch được tổ chức cụ thể công nhận, phải xác nhận biến thể và dữ liệu được sử dụng.
+`HijrahChronology.INSTANCE` **does not represent every Islamic calendar in every country or locality**. `HijrahDate` is built from the selected variant; to match a calendar recognized by a specific authority, verify the variant and data source being used.
 
-Đây là điểm dễ gây sai nghiệp vụ trong lịch sinh hoạt tôn giáo, lễ hội, hồ sơ có ngày Hijrah và các quy định địa phương. Khi cùng một ngày ISO có cách ghi Hijrah khác nhau giữa các nguồn, đừng kết luận một hệ thống “sai” nếu chưa kiểm tra biến thể và dữ liệu.
+This is a frequent source of business errors in religious calendars, holidays, Hijrah-dated records, and regional regulations. When two systems display different Hijrah dates for the same ISO date, do not assume one is "broken" without checking the variant and calendar data.
 
-Lưu `HijrahCalendarDemo.java`:
+Save `HijrahCalendarDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -425,24 +425,24 @@ yearIs354Or355 = true
 sameChronology = true
 ```
 
-Ví dụ xác minh **hợp đồng tháng/năm âm** và bảo toàn ngày vật lý mà không “đóng đinh” ngày Hijrah cụ thể trong stdout. Việc format ngày Hijrah cần chọn chính xác calendar type/locale và kiểm thử trên các JDK/tzdb/chronology data đang được triển khai.
+The example verifies **lunar month/year invariants** and preservation of the physical date without hardcoding a specific Hijrah date string in stdout. Formatting Hijrah dates requires selecting the right calendar type/locale and testing against the deployed JDK/tzdb/chronology data.
 
-### 8.1. Giới hạn và version của dữ liệu Hijrah
+### 8.1. Limits and Versioning of Hijrah Data
 
-Tài liệu Oracle mô tả các biến thể có thể được định nghĩa bằng dữ liệu cấu hình lịch, gồm ID, type, điểm neo ISO và độ dài từng tháng trong một khoảng năm. Nguồn dữ liệu này có thể được bổ sung/điều chỉnh trong các phiên bản JDK hoặc từ cấu hình nhà cung cấp.
+Oracle documentation notes that variants can be defined via calendar configuration data containing ID, type, ISO anchor points, and month lengths over a range of years. This data source can be extended or adjusted in JDK updates or vendor configurations.
 
-Do đó:
+Consequently:
 
-- `HijrahDate.from(isoDate)` có thể ném `DateTimeException` nếu ngoài phạm vi.
-- Không hardcode một biên dưới/biên trên chung cho mọi JDK và mọi biến thể.
-- Với hệ thống cần kiểm toán, lưu **ngày ISO tương ứng**, định danh Hijrah variant và phiên bản dữ liệu đã dùng nếu cần tái tạo cách hiển thị lịch sử.
-- Nếu app dùng lịch tôn giáo hoặc sự kiện được cơ quan riêng quy định, hãy so sánh với nguồn lịch có thẩm quyền thích hợp thay vì giả định `Hijrah-umalqura` là lựa chọn duy nhất.
+- `HijrahDate.from(isoDate)` can throw `DateTimeException` if out of range.
+- Never hardcode a universal lower/upper bound across all JDKs and variants.
+- For auditable systems, store the **corresponding ISO date**, the Hijrah variant identifier, and the data version used if historical display must be reproduced.
+- If an app handles religious calendars or dates declared by a specific authority, cross-check with that authoritative calendar source rather than assuming `Hijrah-umalqura` is the only option.
 
-Lưu ý kỹ thuật: `Chronology.getAvailableChronologies()` có thể trả thêm các calendar của provider. Không dựa vào số lượng cố định “chắc chắn đúng năm hệ” trên mọi môi trường.
+Technical note: `Chronology.getAvailableChronologies()` may return additional provider-supplied calendars. Never rely on a fixed count of "definitely five systems" across environments.
 
-## 9. Tạo ngày bằng `Chronology` hoặc class cụ thể
+## 9. Creating Dates via `Chronology` or Concrete Classes
 
-Khi biết compile-time kiểu lịch, thường nên dùng class cụ thể:
+When the calendar type is known at compile time, using the concrete class is usually best:
 
 ```java
 JapaneseDate japanese = JapaneseDate.from(iso);
@@ -451,9 +451,9 @@ ThaiBuddhistDate thai = ThaiBuddhistDate.from(iso);
 HijrahDate hijrah = HijrahDate.from(iso);
 ```
 
-*Đây là snippet, với `iso` kiểu `LocalDate` và import tương ứng. Chỉ hoạt động khi ngày nằm trong phạm vi của chronology đích.*
+*This is a snippet with `iso` of type `LocalDate` and matching imports. Works only when the date falls within the target chronology's supported range.*
 
-Khi nguồn input chọn chronology lúc chạy, có thể dùng:
+When the input selects the chronology at runtime, you can use:
 
 ```java
 Chronology calendar = Chronology.of("Japanese");
@@ -461,22 +461,22 @@ ChronoLocalDate result = calendar.date(iso);
 LocalDate stable = LocalDate.from(result);
 ```
 
-*Snippet yêu cầu `iso`, `Chronology` và `ChronoLocalDate`, `LocalDate` đã được khai báo/import.*
+*Snippet assumes `iso`, `Chronology`, `ChronoLocalDate`, and `LocalDate` are declared/imported.*
 
-Các dạng khác:
+Other forms:
 
-- `chronology.date(year, month, day)` dùng **proleptic-year** của chronology, không phải một số `year-of-era` bất kỳ.
-- `chronology.date(era, yearOfEra, month, day)` cho phép truyền era khi cần.
-- `chronology.dateEpochDay(iso.toEpochDay())` dựng ngày cùng epoch day.
-- `chronology.dateNow(clock)` tạo ngày hiện tại theo clock đã tiêm để test; không nên hardcode “bây giờ” trong unit test.
+- `chronology.date(year, month, day)` uses the chronology's **proleptic-year**, not an arbitrary `year-of-era`.
+- `chronology.date(era, yearOfEra, month, day)` lets you pass an explicit era when needed.
+- `chronology.dateEpochDay(iso.toEpochDay())` constructs the date for the same epoch day.
+- `chronology.dateNow(clock)` creates today's date using an injected clock for testing; avoid hardcoding "now" in unit tests.
 
-**Không nhầm `date(2024, 1, 1)` của JapaneseChronology với `date(2024, 1, 1)` của ThaiBuddhistChronology.** Số 2024 là **proleptic-year của lịch được chọn**, nên chúng có thể tương ứng **hai ngày ISO khác nhau**.
+**Do not confuse `JapaneseChronology`'s `date(2024, 1, 1)` with `ThaiBuddhistChronology`'s `date(2024, 1, 1)`.** The number `2024` is the **proleptic-year of the chosen calendar**, so they correspond to **two different ISO dates**.
 
-## 10. Chọn chronology theo ID hoặc BCP 47 locale extension
+## 10. Selecting a Chronology by ID or BCP 47 Locale Extension
 
-`Chronology.of(String)` tìm calendar theo ID hoặc calendar type được hỗ trợ. `Chronology.ofLocale(Locale)` cho phép dùng Unicode locale extension `u-ca-...` để chỉ rõ calendar.
+`Chronology.of(String)` looks up a calendar by supported ID or calendar type. `Chronology.ofLocale(Locale)` supports the Unicode locale extension `u-ca-...` to specify a calendar explicitly.
 
-Ví dụ định danh thường gặp:
+Common identifiers:
 
 | Chronology | ID | Calendar type / `u-ca` |
 | --- | --- | --- |
@@ -486,9 +486,9 @@ Ví dụ định danh thường gặp:
 | Minguo | `Minguo` | `roc` |
 | Thai Buddhist | `ThaiBuddhist` | `buddhist` |
 
-`Locale.JAPAN` hoặc việc chọn ngôn ngữ `ja` không nhất thiết tự ép chronology Nhật niên hiệu. Nếu muốn **rõ loại lịch**, sử dụng `u-ca-japanese` hoặc `withChronology(JapaneseChronology.INSTANCE)` khi định dạng.
+`Locale.JAPAN` or choosing language `ja` does not automatically enforce the Japanese imperial era calendar. To **specify the calendar explicitly**, use `u-ca-japanese` or `withChronology(JapaneseChronology.INSTANCE)` when formatting.
 
-Lưu `ChronologyLookupDemo.java`:
+Save `ChronologyLookupDemo.java`:
 
 ```java
 import java.time.chrono.Chronology;
@@ -533,39 +533,39 @@ idMinguo = Minguo
 plainJapanISO = true
 ```
 
-**Điểm thực tiễn:** Locale có hai khía cạnh khác nhau:
+**Practical takeaway:** Locale has two separate aspects:
 
-1. **Ngôn ngữ và quy tắc hiển thị**: ví dụ tên tháng/era bằng tiếng Nhật.
-2. **Calendar system**: chỉ khi có calendar extension `u-ca-...` hoặc chỉ định chronology rõ.
+1. **Language and display conventions**: e.g., month/era names in Japanese.
+2. **Calendar system**: only activated by a calendar extension `u-ca-...` or explicit chronology configuration.
 
-Đừng suy ra hệ lịch từ quốc gia/ngôn ngữ mà không có yêu cầu của người dùng. Với hệ thống đa ngôn ngữ, nên có lựa chọn calendar rõ ràng và lưu thành setting.
+Never infer a calendar system solely from country or language without user intent. In multilingual systems, make the calendar choice an explicit setting and persist it.
 
-## 11. `YEAR`, `YEAR_OF_ERA` và `ERA`
+## 11. `YEAR`, `YEAR_OF_ERA`, and `ERA`
 
-Ba khái niệm cần phân biệt trong API `ChronoField`:
+Three `ChronoField` concepts to distinguish:
 
-- `YEAR`: năm proleptic của chronology, có thể âm/0 tùy lịch.
-- `YEAR_OF_ERA`: số năm trong một era, thường bắt đầu từ 1.
-- `ERA`: phần tử chỉ era, như `JapaneseEra.REIWA` hoặc `MinguoEra.ROC`.
+- `YEAR`: the chronology's proleptic year, which may be zero/negative depending on the calendar.
+- `YEAR_OF_ERA`: the year number within an era, typically starting at 1.
+- `ERA`: the era element, such as `JapaneseEra.REIWA` or `MinguoEra.ROC`.
 
-Ví dụ:
+Examples:
 
-| Ngày ISO | Chronology | ERA | YEAR_OF_ERA | YEAR |
+| ISO Date | Chronology | ERA | YEAR_OF_ERA | YEAR |
 | --- | --- | --- | ---: | ---: |
 | `2019-05-01` | Japanese | Reiwa | 1 | 2019 |
 | `2024-01-01` | Japanese | Reiwa | 6 | 2024 |
 | `2024-01-01` | Minguo | ROC | 113 | 113 |
 | `2024-01-01` | ThaiBuddhist | BE | 2567 | 2567 |
 
-Trong lịch Nhật, `YEAR` và `YEAR_OF_ERA` dễ khác nhau nhiều. Khi định dạng niên hiệu, phải giữ `ERA`. Nếu chỉ lưu `YEAR_OF_ERA` vào một cột chung tên `year`, rất dễ làm hỏng báo cáo hoặc chuyển đổi năm.
+In the Japanese calendar, `YEAR` and `YEAR_OF_ERA` diverge widely. When formatting imperial era dates, retain `ERA`. Storing only `YEAR_OF_ERA` into a generic `year` column easily corrupts reports or year conversions.
 
-Đặc biệt, pattern `yyyy` trong `DateTimeFormatter` là **year-of-era**; `uuuu` là **proleptic year**. Khi parse STRICT mà không có era rõ ràng, `yyyy` có thể không resolve đủ dữ liệu. Với lịch Nhật, formatter niên hiệu cần **era** (chẳng hạn pattern `G y-MM-dd`), chronology và locale phù hợp.
+Specifically, pattern `yyyy` in `DateTimeFormatter` is **year-of-era**; `uuuu` is **proleptic year**. When parsing with `STRICT` without an explicit era, `yyyy` may lack sufficient information to resolve. For Japanese era dates, the formatter needs an **era** (e.g., pattern `G y-MM-dd`), chronology, and matching locale.
 
-`Chronology.eraOf(int)` có thể cung cấp Era từ mã số, nhưng ý nghĩa mã tùy chronology, không hoán đổi mã era giữa các lịch. Dùng enum/class era của chronology tương ứng hoặc API query theo đúng dữ liệu.
+`Chronology.eraOf(int)` retrieves an `Era` from a numeric code, yet numeric codes are chronology-specific and not interchangeable across calendars. Use each chronology's enum/era class or API queries matching the data.
 
-## 12. So sánh ngày khác chronology: `equals` không phải `isEqual`
+## 12. Comparing Dates Across Chronologies: `equals` Is Not `isEqual`
 
-Giả sử:
+Suppose we have:
 
 ```text
 ISO             2024-01-01
@@ -574,17 +574,17 @@ Minguo          ROC 113-01-01
 ThaiBuddhist    BE 2567-01-01
 ```
 
-Đó có thể là **cùng epoch day**, nhưng **không phải cùng object giá trị theo cùng chronology**.
+These represent the **same epoch day**, yet they are **not equal value objects in the same chronology**.
 
-- `ChronoLocalDate.equals(...)` xét cả ngày và chronology.
-- `ChronoLocalDate.isEqual(other)` xét **cùng epoch day** bất kể chronology.
-- `ChronoLocalDate.isBefore/isAfter` xét thứ tự ngày trên timeline.
-- `ChronoLocalDate.compareTo` so timeline trước, sau đó **chronology** để nhất quán với `equals`: hai lịch khác nhau cùng ngày có thể có kết quả `compareTo != 0`.
-- `ChronoLocalDate.timeLineOrder()` cung cấp Comparator chỉ xét **epoch day**.
+- `ChronoLocalDate.equals(...)` checks both the date and the chronology.
+- `ChronoLocalDate.isEqual(other)` checks **same epoch day** regardless of chronology.
+- `ChronoLocalDate.isBefore/isAfter` checks ordering on the timeline.
+- `ChronoLocalDate.compareTo` compares the timeline first, then **chronology** to stay consistent with `equals`: two different calendars on the same day can produce `compareTo != 0`.
+- `ChronoLocalDate.timeLineOrder()` provides a `Comparator` that considers **epoch day only**.
 
-Điều này ảnh hưởng `TreeSet`, `TreeMap`, sort và dedup. Nếu một tập cần giữ **cả hai biểu diễn** của cùng ngày, so sánh toàn bộ ngày/chronology. Nếu muốn **mỗi ngày thực chỉ một phần tử**, dùng `timeLineOrder()` hoặc chuẩn hóa `LocalDate` trước.
+This affects `TreeSet`, `TreeMap`, sorting, and deduplication. If a collection needs to retain **both representations** of the same day, compare full date+chronology. If you want **one entry per physical day**, use `timeLineOrder()` or normalize to `LocalDate` first.
 
-Lưu `ChronoDateComparisonDemo.java`:
+Save `ChronoDateComparisonDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -646,22 +646,22 @@ fullValueSize = 3
 epochDaySize = 1
 ```
 
-**Bẫy:** Nếu một ứng dụng lưu nhiều chronology trong `TreeMap<ChronoLocalDate, V>` mà dùng comparator timeLineOrder, các key khác lịch nhưng cùng epoch day được coi là **một key**. Đây là lựa chọn đúng nếu muốn gộp cùng ngày, nhưng có thể làm mất thông tin “nhãn lịch gốc” nếu nhu cầu là lưu cả hai phiên bản.
+**Pitfall:** If an application stores multiple chronologies in a `TreeMap<ChronoLocalDate, V>` with the `timeLineOrder` comparator, keys from different calendars with the same epoch day are treated as **one key**. This is right when deduplicating by physical date, yet can discard "original calendar label" info if both variants need to be retained.
 
-### 12.1. Tại sao không so sánh `YEAR`/`MONTH`/`DAY` trực tiếp?
+### 12.1. Why Not Compare `YEAR`/`MONTH`/`DAY` Directly?
 
-Vì `2024` trong ISO khác `2024` trong Buddhist/Minguo, và lịch Hijrah có mô hình tháng khác. Nếu muốn so **ngày vật lý**, dùng `EPOCH_DAY`/`isEqual`; nếu muốn so **các nhãn theo cùng một hệ lịch**, đảm bảo cả hai đối tượng có chronology giống nhau trước khi so các trường.
+Because `2024` in ISO differs from `2024` in Buddhist/Minguo, and Hijrah has a different month model. To compare **physical dates**, use `EPOCH_DAY`/`isEqual`; to compare **labels within the same calendar system**, ensure both objects share the same chronology before comparing fields.
 
-## 13. Làm toán với `ChronoLocalDate`: dùng quy tắc của đúng lịch
+## 13. Arithmetic with `ChronoLocalDate`: Using the Right Calendar's Rules
 
-`ChronoLocalDate.plus(amount, ChronoUnit.DAYS/MONTHS/YEARS)` thực hiện phép cộng theo chronology của object.
+`ChronoLocalDate.plus(amount, ChronoUnit.DAYS/MONTHS/YEARS)` performs addition according to the object's chronology.
 
-- Cộng một `DAYS` tiến một ngày trên timeline, nên epoch day tăng tương ứng.
-- Cộng `MONTHS`/`YEARS` dùng **độ dài tháng/năm theo calendar system**, khác nhau đặc biệt với Hijrah.
-- Khi muốn “cộng đúng 30 ngày thực” đừng dùng `plus(1, MONTHS)`, vì tháng ISO có 28–31 ngày, tháng Hijrah thông thường 29–30 ngày.
-- Khi muốn “cùng ngày tháng năm sau” phải xác định **lịch** nào là nguồn sự thật.
+- Adding one `DAYS` advances one day on the timeline, increasing epoch day accordingly.
+- Adding `MONTHS`/`YEARS` uses **month/year lengths of that calendar system**, which differs substantially for Hijrah.
+- To "add exactly 30 actual days", never use `plus(1, MONTHS)`, because ISO months have 28–31 days and Hijrah months typically have 29–30 days.
+- To get "the same month and day next year", establish **which calendar** is the source of truth.
 
-Lưu `ChronologyArithmeticDemo.java`:
+Save `ChronologyArithmeticDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -722,32 +722,32 @@ hijrahMonthLengthValid = true
 hijrahMonthSpanMatches = true
 ```
 
-**Lưu ý:** `HijrahDate` có thể có 29 hoặc 30 ngày trong tháng đang xét, tùy dữ liệu cấu hình. Ta kiểm tra tổng số epoch day từ đầu tháng hiện tại đến đầu tháng sau bằng `lengthOfMonth()`, chứ không hardcode 29/30 cố định cho tháng thứ sáu.
+**Note:** `HijrahDate` can have 29 or 30 days in the current month depending on configuration data. We check the epoch-day span from the first of this month to the first of next month against `lengthOfMonth()`, rather than hardcoding 29 or 30 for the sixth month.
 
-### 13.1. `ChronoPeriod` và đơn vị tháng/năm
+### 13.1. `ChronoPeriod` and Month/Year Units
 
-`ChronoPeriod` biểu diễn khoảng năm/tháng/ngày gắn với một chronology. Nó **không** tương đương một `Duration` cố định theo giây. Không dùng một khoảng “1 tháng Hijrah” để tính trên ngày ISO mà không xác định cách chuyển chronology.
+`ChronoPeriod` represents a years/months/days amount tied to a chronology. It is **not** equivalent to a fixed-seconds `Duration`. Do not apply a "1 Hijrah month" period to an ISO date without specifying how chronologies are handled.
 
-`Chronology.period(years,months,days)` sinh ra ChronoPeriod theo chronology cụ thể; khi cộng vào ngày, đảm bảo ngày và period dùng cùng hệ lịch. Các phép tính giữa hai ngày thuộc hai chronology khác nhau nên quy về một chronology/ISO trước để tránh assumptions sai.
+`Chronology.period(years,months,days)` creates a `ChronoPeriod` for that specific chronology; when adding to a date, ensure the date and period use the same calendar system. Calculations involving two dates from different chronologies should normalize to one chronology or ISO first to avoid wrong assumptions.
 
-## 14. Ngày theo chronology và giờ/múi giờ là hai lớp khác nhau
+## 14. Chronology Dates and Time/Time Zone Are Separate Layers
 
-Ngày Hijrah/Japanese/Minguo/ThaiBuddhist không tự xác định **một instant UTC**. Một `ChronoLocalDate` chỉ có ngày; muốn thành thời điểm phải bổ sung giờ và zone.
+A Hijrah/Japanese/Minguo/ThaiBuddhist date does not by itself define **a UTC instant**. A `ChronoLocalDate` holds only a date; to produce an instant, you must add a time of day and a zone.
 
-Một mô hình phù hợp là:
+A sound model is:
 
 ```text
 ChronoLocalDate (calendar-specific date)
        + LocalTime
-       -> ChronoLocalDateTime (chưa có ZoneId)
+       -> ChronoLocalDateTime (no ZoneId yet)
        + ZoneId / ZoneOffset
        -> ChronoZonedDateTime
        -> Instant (timeline)
 ```
 
-`ChronoZonedDateTime` dùng quy tắc `ZoneId`; vấn đề DST gap/overlap vẫn có thể xảy ra khi chọn local time, bất kể chronology. Đừng nhầm quy tắc âm lịch hoặc era với thay đổi UTC offset.
+`ChronoZonedDateTime` applies `ZoneId` rules; DST gaps/overlaps can still occur when picking a local time, regardless of chronology. Never confuse lunar/era rules with UTC offset changes.
 
-Lưu `ChronoZonedTimeDemo.java`:
+Save `ChronoZonedTimeDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -794,15 +794,15 @@ isoDate = 2024-01-01
 roundTripEpochDay = true
 ```
 
-Ngày `2024-01-01` lúc **12:00 ở Tokyo** có UTC offset `+09:00` tại ngày đó, vì vậy instant là `03:00Z`. Việc dùng JapaneseDate **không** tự mang zone Nhật; `ZoneId.of("Asia/Tokyo")` được cung cấp riêng. Nếu một sự kiện có cùng ngày âm/lịch Nhật nhưng diễn ra tại các vùng khác nhau, instant có thể khác vì giờ và zone khác.
+On `2024-01-01` at **12:00 in Tokyo**, the UTC offset is `+09:00`, so the instant is `03:00Z`. Using `JapaneseDate` does **not** automatically attach Japan's time zone; `ZoneId.of("Asia/Tokyo")` is supplied separately. If an event falls on the same lunar/Japanese date yet occurs in different regions, the instants can differ due to time and zone.
 
-## 15. Format/parse theo chronology: `DateTimeFormatter.withChronology`
+## 15. Formatting and Parsing by Chronology: `DateTimeFormatter.withChronology`
 
-`DateTimeFormatter` có phương thức `withChronology(Chronology)` để **ghi đè chronology dùng khi format/parse** theo hợp đồng formatter. `withLocale(Locale)` chọn ngôn ngữ cho tên era/tháng, không tự bảo đảm calendar system đổi theo ý bạn.
+`DateTimeFormatter` has `withChronology(Chronology)` to **override the chronology used when formatting/parsing** per the formatter contract. `withLocale(Locale)` selects the language for era/month names and does not guarantee switching the calendar system as you might expect.
 
-Ví dụ lịch Nhật cần **tên era + năm trong era**. Pattern `G y-MM-dd` dùng ký hiệu era `G` và year-of-era `y`. Với `ResolverStyle.STRICT`, việc cung cấp era rõ ràng là rất quan trọng: năm trong era mà không có era có thể không đủ để resolve ngày một cách chính xác.
+For example, the Japanese calendar needs **era name + year-of-era**. Pattern `G y-MM-dd` uses era symbol `G` and year-of-era `y`. With `ResolverStyle.STRICT`, providing the era explicitly is crucial: year-of-era without an era may not resolve unambiguously.
 
-Lưu `ChronologyFormatterDemo.java`:
+Save `ChronologyFormatterDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -853,31 +853,31 @@ isoAfter = 2019-05-01
 formatterChronology = Japanese
 ```
 
-**Vì sao không cố định chữ Nhật `令和` trong stdout?** Tên era và cách diễn đạt có thể phụ thuộc Locale, provider dữ liệu địa phương hóa và phiên bản Java. Đoạn test kiểm tra **round-trip chính xác** và ngày ISO sau khi parse, trong khi giao diện sản phẩm vẫn có thể hiển thị chuỗi đã format.
+**Why not hardcode the Japanese text `令和` in stdout?** Era names and rendering can depend on Locale, localization data providers, and Java versions. This test checks **exact round-trip** and the post-parse ISO date, while a production UI can still display the formatted string.
 
-### 15.1. Locale không tự nói hết nghiệp vụ
+### 15.1. Locale Does Not Specify All Business Semantics
 
-- `G` yêu cầu tên era có cách hiển thị hợp ngôn ngữ; `Locale.JAPAN` giúp tên era tiếng Nhật.
-- `y` là YEAR_OF_ERA; `u` là proleptic year; không tráo hai trường.
-- `DateTimeFormatter.withChronology` có thể ảnh hưởng cả format và parse; hãy xác định kết quả cần là `JapaneseDate` hay `LocalDate`.
-- `LocalDate.parse(text, japaneseFormatter)` nếu thành công sẽ convert các trường được resolve sang ngày ISO; nếu ý định giữ thông tin lịch Nhật và era, dùng `JapaneseDate.from(formatter.parse(text))`/`Chronology.date(...)`.
-- Cần test với ngày đầu/cuối era, năm nhuận và input không hợp lệ của chronology.
+- `G` requests localized era names; `Locale.JAPAN` yields Japanese era text.
+- `y` is `YEAR_OF_ERA`; `u` is proleptic year; never swap them.
+- `DateTimeFormatter.withChronology` affects both formatting and parsing; clarify whether the output should be `JapaneseDate` or `LocalDate`.
+- `LocalDate.parse(text, japaneseFormatter)` converts resolved fields to an ISO date if successful; if the goal is preserving Japanese calendar and era information, use `JapaneseDate.from(formatter.parse(text))` or `Chronology.date(...)`.
+- Test era start/end boundaries, leap years, and invalid chronology inputs.
 
-**Không coi `DateTimeFormatter.ISO_LOCAL_DATE` là formatter cho mọi calendar.** Một giá trị cần trình bày theo lịch Thái/Hijrah phải có chronology và format riêng; việc sử dụng ISO formatter là tốt khi muốn truyền **ngày ISO chuẩn**.
+**Do not treat `DateTimeFormatter.ISO_LOCAL_DATE` as the formatter for every calendar.** Values meant to be presented in Thai/Hijrah calendars need their own chronology and format; the ISO formatter is for transmitting **standard ISO dates**.
 
-## 16. Chuyển đổi dữ liệu để lưu trữ và giao tiếp
+## 16. Converting Data for Storage and Communication
 
-Giả sử giao diện cho người dùng chọn lịch Thái:
+Suppose a UI lets a user choose the Thai calendar:
 
-1. User nhập **2567-01-01** trong Phật lịch Thái, xác định rõ chronology và era.
-2. Ứng dụng resolve thành `ThaiBuddhistDate.of(2567,1,1)`.
-3. Chuyển về ISO `LocalDate.from(thaiDate)` để lưu ngày vật lý **2024-01-01**.
-4. Khi trả về giao diện, convert ISO date sang chronology đã chọn để hiển thị.
-5. Nếu cần giữ thông tin *người dùng đã chọn lịch gì*, lưu thêm ID chronology (và biến thể/metadata cần thiết) trong setting hoặc metadata nghiệp vụ.
+1. User enters **2567-01-01** in Thai Buddhist calendar, with chronology and era clearly identified.
+2. Application resolves it to `ThaiBuddhistDate.of(2567,1,1)`.
+3. Convert to ISO `LocalDate.from(thaiDate)` to store the physical date **2024-01-01**.
+4. When returning to the UI, convert the ISO date to the chosen chronology for display.
+5. If you need to remember *which calendar the user selected*, store the chronology ID (and required variant/metadata) in user settings or business metadata.
 
-Tương tự, với lịch Hijrah, phải biết **biến thể** đã dùng để nhập/chuyển. Chỉ gửi trường `year=1445,month=6,day=19` mà không ghi chronology ID có thể dẫn tới giải thích sai. Nếu data nằm ngoài phạm vi được JDK hỗ trợ, phải có chính sách báo lỗi/chọn nguồn lịch phù hợp, không âm thầm sử dụng ISO hoặc hệ lịch khác.
+Similarly, for Hijrah, you must track the **variant** used during input/conversion. Sending only `year=1445,month=6,day=19` without a chronology ID risks misinterpretation. If data lies outside the JDK's supported range, enforce a policy to report an error or consult an appropriate calendar source rather than silently falling back to ISO or another calendar.
 
-Lưu `CalendarPersistenceDemo.java`:
+Save `CalendarPersistenceDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -927,39 +927,39 @@ sameDayMinguo = true
 roundTrip = true
 ```
 
-Đây là **mẫu khái niệm cho date-only data**. Khi lưu timestamp một sự kiện thực, cần lưu `Instant` hoặc biểu diễn UTC có đầy đủ zone/offset; `LocalDate` không tự chỉ ra một instant. Nếu lưu lịch lặp lại (“mỗi tháng âm ngày 1”), phải giữ **quy tắc lịch** và zone, không chỉ chụp một ngày ISO của lần đầu.
+This is a **conceptual pattern for date-only data**. When storing timestamps of real events, store `Instant` or UTC representations with full zone/offset; `LocalDate` does not pinpoint an instant. When storing recurring schedules ("every 1st of the Hijrah month"), store the **calendar rule** and zone, not just a snapshot of the first ISO occurrence.
 
-### 16.1. Tránh mất dữ liệu era hoặc chronology khi xuất JSON
+### 16.1. Avoiding Loss of Era or Chronology Data in JSON Exports
 
-Có ít nhất ba thứ cần phân biệt:
+At least three pieces should be distinguished:
 
-- **Ngày timeline**: ví dụ `"2024-01-01"` theo ISO.
-- **Nhãn lịch**: `"ThaiBuddhist"`, `"Japanese"`, `"Hijrah-umalqura"`.
-- **Năm/era gốc**: ví dụ `"Reiwa 6"` hoặc `"ROC 113"` nếu cần hiển thị chính xác ý định ban đầu.
+- **Timeline date**: e.g., `"2024-01-01"` in ISO.
+- **Calendar label**: `"ThaiBuddhist"`, `"Japanese"`, `"Hijrah-umalqura"`.
+- **Original year/era**: e.g., `"Reiwa 6"` or `"ROC 113"` if the original entered intent must be displayed accurately.
 
-Khi API chỉ truyền `"year":113` mà không có chronology, phía nhận không thể biết đó là Minguo hay ISO. Khi chỉ lưu ISO date mà không lưu setting lịch của user, vẫn có thể tái dựng ngày theo lịch đích, nhưng không thể biết lịch nào user đã chọn trong giao diện nếu không có thông tin khác.
+When an API sends only `"year":113` with no chronology, the receiver cannot tell whether it is Minguo or ISO. When storing only the ISO date without the user's calendar preference, you can still reconstruct the date in a target calendar, yet you cannot tell which calendar the user chose in the UI without additional metadata.
 
-**Lịch Hijrah cần chú ý thêm:** để tái hiện chính xác một nhãn ngày âm theo lịch đã tính tại thời điểm giao dịch, có thể phải lưu variant và version của dữ liệu, vì cách ánh xạ có thể thay đổi khi nâng cấp dữ liệu nhà cung cấp.
+**Extra care for Hijrah:** to faithfully reproduce a lunar date label computed at transaction time, you may also need to persist the variant and data version, because mappings can shift when provider data is upgraded.
 
-## 17. Xử lý lỗi và giới hạn phạm vi
+## 17. Error Handling and Range Limits
 
-### 17.1. Ngày Nhật quá xa trong quá khứ
+### 17.1. Japanese Dates Too Far in the Past
 
-Oracle Java chỉ hỗ trợ Japanese chronology kể từ Meiji 6/1873 theo mô hình lịch Gregorian hiện hành. Đừng tự giả định dữ liệu cũ ở một era bất kỳ đều có thể tạo bằng `JapaneseDate.from(...)`.
+Oracle Java supports the Japanese chronology from Meiji 6 / 1873 onward under the modern Gregorian model. Do not assume historical data from arbitrary older eras can be instantiated via `JapaneseDate.from(...)`.
 
-### 17.2. Calendar ID không tồn tại
+### 17.2. Nonexistent Calendar ID
 
-`Chronology.of("UnknownCalendar")` không âm thầm trở về ISO; nó có thể ném `DateTimeException`. Tương tự, `Chronology.ofLocale(locale)` với calendar extension không được hỗ trợ có thể lỗi. Cần validate giá trị chọn từ API/UI, và trình bày danh sách lịch được hỗ trợ thay vì tự đoán.
+`Chronology.of("UnknownCalendar")` does not silently fall back to ISO; it throws `DateTimeException`. Likewise, `Chronology.ofLocale(locale)` with an unsupported calendar extension can fail. Validate selections from API/UI and present a list of supported calendars instead of guessing.
 
-### 17.3. Ngày Hijrah nằm ngoài phạm vi
+### 17.3. Hijrah Dates Outside Supported Range
 
-Một `HijrahDate` có thể thất bại do tháng/năm ngoài bảng dữ liệu của biến thể. Không tự diễn giải lỗi này thành “ngày không tồn tại ở mọi lịch Hồi giáo”; đúng hơn là **JDK/variant hiện dùng không thể tạo nó**.
+A `HijrahDate` can fail because the month/year lies outside the variant's data table. Do not interpret that error as "this date does not exist in any Islamic calendar"; accurately, **the active JDK/variant cannot construct it**.
 
-### 17.4. Đừng trộn chronology trong cùng phép toán
+### 17.4. Do Not Mix Chronologies in the Same Operation
 
-Một `ChronoPeriod` Minguo không tự trở thành `ChronoPeriod` ThaiBuddhist. Khi làm phép cộng/trừ trên ngày khác chronology, sẽ có bước kiểm tra tương thích. Chọn một chronology làm nguồn tính toán hoặc chuẩn hóa về ISO ngày trước.
+A Minguo `ChronoPeriod` does not automatically become a ThaiBuddhist `ChronoPeriod`. Arithmetic across dates in different chronologies triggers compatibility checks. Choose one chronology as the calculation authority or normalize to ISO dates first.
 
-Lưu `ChronologyValidationDemo.java`:
+Save `ChronologyValidationDemo.java`:
 
 ```java
 import java.time.DateTimeException;
@@ -1002,44 +1002,44 @@ unknown chronology rejected
 japaneseModern = 2024-01-01
 ```
 
-**Nguyên tắc xử lý exception:** phân biệt “đầu vào calendar ID không hỗ trợ”, “ngày ngoài phạm vi”, “ngày không hợp lệ trong era” và “sai format”. Không nên bắt mọi `DateTimeException` rồi thay bằng ngày hôm nay, vì có thể gây lỗi nghiệp vụ khó phát hiện.
+**Exception handling principle:** distinguish "unsupported calendar ID input", "date out of range", "invalid date within era", and "malformed format". Never catch every `DateTimeException` and substitute today's date, which creates silent business bugs.
 
-## 18. Chọn cách biểu diễn theo yêu cầu sản phẩm
+## 18. Choosing Representations by Product Requirement
 
-| Yêu cầu | Kiểu nên ưu tiên | Ghi chú |
+| Requirement | Preferred Type | Notes |
 | --- | --- | --- |
-| Ngày sinh, ngày xuất hóa đơn chỉ cần một ngày | `LocalDate` ISO | Nếu UI dùng lịch khác, convert lúc nhập/xuất |
-| Một sự kiện đã xảy ra tại thời điểm cụ thể | `Instant` | Calendar không thay thế timestamp |
-| Ngày theo niên hiệu Nhật | `JapaneseDate` và `JapaneseEra` | Era start/end phải hợp lệ |
-| Số năm Dân Quốc | `MinguoDate` | 2024 ISO = ROC 113 |
-| Ngày Phật lịch Thái | `ThaiBuddhistDate` | ISO year +543 theo API |
-| Ngày Hijrah Umm al-Qura | `HijrahDate` | Dữ liệu theo variant, cần xét phạm vi |
-| UI tự chọn nhiều loại lịch | `Chronology` + `ChronoLocalDate` | Chỉ mở rộng generic khi thật sự cần |
-| Ghi vào DB/nói chuyện giữa services | `LocalDate`/`Instant` ISO | Ghi thêm metadata chronology nếu cần |
-| Lịch hàng tháng theo calendar không ISO | Lưu chronology ID + quy tắc + zone | Không giả định mỗi tháng là 30 ngày |
-| So “cùng một ngày” qua nhiều lịch | `toEpochDay()`, `isEqual()` | Không so số YEAR/MONTH trực tiếp |
-| So “hai object lịch có cùng cấu trúc/nhãn” | `equals()` | Xét cả chronology |
-| In tên era bằng locale | `DateTimeFormatter.withChronology` | Kiểm chứng locale và formatter |
+| Date of birth, invoice date needing only a date | ISO `LocalDate` | If UI uses another calendar, convert at input/output |
+| An event that occurred at a specific instant | `Instant` | Calendars do not replace timestamps |
+| Date in Japanese imperial era | `JapaneseDate` and `JapaneseEra` | Era start/end must be valid |
+| Republic of China year numbering | `MinguoDate` | 2024 ISO = ROC 113 |
+| Thai Buddhist date | `ThaiBuddhistDate` | ISO year +543 per API |
+| Hijrah Umm al-Qura date | `HijrahDate` | Variant-driven data; check range |
+| UI letting user pick among multiple calendars | `Chronology` + `ChronoLocalDate` | Generalize only when genuinely needed |
+| Persistence in DB / inter-service communication | ISO `LocalDate`/`Instant` | Store chronology metadata if needed |
+| Monthly schedule in a non-ISO calendar | Store chronology ID + rule + zone | Never assume every month is 30 days |
+| Comparing "same physical day" across calendars | `toEpochDay()`, `isEqual()` | Do not compare `YEAR`/`MONTH` numbers directly |
+| Comparing "two calendar objects with same notation" | `equals()` | Checks chronology as well |
+| Printing era names by locale | `DateTimeFormatter.withChronology` | Verify locale and formatter |
 
-Một tiêu chí thiết kế quan trọng: **nhu cầu hiển thị** khác **nhu cầu tính toán**. Có thể hỗ trợ lịch Nhật/Thái/Hijrah ở giao diện mà vẫn dùng `LocalDate` ISO làm dữ liệu nền. Chỉ khi nghiệp vụ thật sự tính lịch theo tháng/ngày/era khác ISO mới nên giữ chronology ở domain logic.
+An important design criterion: **display needs** differ from **calculation needs**. You can support Japanese/Thai/Hijrah calendars in the UI while keeping ISO `LocalDate` as the underlying data. Keep non-ISO chronologies in domain logic only when the business genuinely calculates dates according to non-ISO months, days, or eras.
 
-## 19. Bài tập thực hành có lời giải
+## 19. Practice Exercises with Solutions
 
-**Bài 1.** Lấy `LocalDate.of(2024,1,1)`. Convert sang `JapaneseDate`, `MinguoDate` và `ThaiBuddhistDate`. In `YEAR_OF_ERA` và xác nhận cả ba có cùng `toEpochDay()`.
+**Exercise 1.** Take `LocalDate.of(2024,1,1)`. Convert to `JapaneseDate`, `MinguoDate`, and `ThaiBuddhistDate`. Print `YEAR_OF_ERA` and verify all three share the same `toEpochDay()`.
 
-**Bài 2.** Với `JapaneseDate` 30/04/2019 và 01/05/2019, giải thích vì sao `YEAR_OF_ERA` chuyển từ 31 sang 1 nhưng ngày thực vẫn tăng liên tiếp một ngày. Có hợp lệ nếu tạo Reiwa 1 vào 30/04/2019 không?
+**Exercise 2.** For `JapaneseDate` 2019-04-30 and 2019-05-01, explain why `YEAR_OF_ERA` jumps from 31 to 1 while the physical date advances by one consecutive day. Is it valid to create Reiwa 1 on 2019-04-30?
 
-**Bài 3.** Tạo ngày Hijrah tương ứng ISO `2024-01-01`, kiểm tra `lengthOfMonth()` là 29 hoặc 30, convert trở lại ISO. Vì sao không nên hardcode “mọi tháng Hijrah luôn 30 ngày”?
+**Exercise 3.** Create the Hijrah date corresponding to ISO `2024-01-01`, verify `lengthOfMonth()` is 29 or 30, and convert back to ISO. Why should you never hardcode "every Hijrah month is always 30 days"?
 
-**Bài 4.** Dùng `Chronology.ofLocale(Locale.forLanguageTag("th-TH-u-ca-buddhist"))` và so với `ThaiBuddhistChronology.INSTANCE`.
+**Exercise 4.** Use `Chronology.ofLocale(Locale.forLanguageTag("th-TH-u-ca-buddhist"))` and compare with `ThaiBuddhistChronology.INSTANCE`.
 
-**Bài 5.** Đưa một `JapaneseDate` và một `MinguoDate` cùng epoch day vào `TreeSet` mặc định, sau đó vào `TreeSet` dùng `ChronoLocalDate.timeLineOrder()`. Giải thích vì sao kích thước tập có thể khác nhau.
+**Exercise 5.** Insert a `JapaneseDate` and a `MinguoDate` with the same epoch day into a default `TreeSet`, and then into a `TreeSet` using `ChronoLocalDate.timeLineOrder()`. Explain why the set sizes differ.
 
-**Bài 6.** Chọn thiết kế lưu trữ cho app lịch lặp lại “ngày 1 tháng Hijrah” và một event đã xảy ra. Nêu khi nào cần lưu variant, zone hoặc Instant thay vì chỉ LocalDate.
+**Exercise 6.** Choose a storage design for an app with a recurring schedule "1st day of the Hijrah month" and a historical event. State when you need to store variant, zone, or `Instant` instead of just `LocalDate`.
 
-### 19.1. Lời giải Java
+### 19.1. Java Solution
 
-Lưu `ChronologyPractice.java`:
+Save `ChronologyPractice.java`:
 
 ```java
 import java.time.LocalDate;
@@ -1100,33 +1100,33 @@ selectedCalendar = ThaiBuddhist
 backToISO = 2024-01-01
 ```
 
-Gợi ý bài 5: `TreeSet` mặc định so `ChronoLocalDate.compareTo()` có tie-break theo chronology, nên có thể giữ hai đối tượng cùng epoch day. `timeLineOrder()` bỏ tie-break, nên gộp chúng thành một ngày. Bài 6 cần tách **ngày event đã xảy ra** (Instant/timeline) khỏi **quy tắc lịch lặp lại** (chronology variant, local day/month, zone và policy).
+Hint for Exercise 5: a default `TreeSet` compares via `ChronoLocalDate.compareTo()`, which tie-breaks by chronology, so it retains both objects sharing the same epoch day. `timeLineOrder()` omits that tie-break, merging them into one day. Exercise 6 requires separating **when an event occurred** (`Instant`/timeline) from **the recurring calendar rule** (chronology variant, local day/month, zone, and policy).
 
-## 20. Checklist kiểm tra code
+## 20. Code Review Checklist
 
-- Tôi đang làm việc với **ISO LocalDate** hay một `ChronoLocalDate` lịch khác? Có suy luận sai từ tên trường `YEAR` không?
-- Có dùng **epoch day** hoặc `isEqual()` khi so ngày khác chronology không?
-- Có phân biệt `YEAR_OF_ERA` và `YEAR`, lưu `ERA` khi cần không?
-- Với lịch Nhật, có kiểm tra ngày bắt đầu era và giới hạn lịch sử của API không?
-- Với Minguo, đã áp dụng năm ROC đúng theo API, không nhầm `1912 = ROC 1` với `1911 = ROC 1`?
-- Với Thái, đã dùng chronology thay vì tự cộng `+543` ở nhiều nơi rồi làm rơi era/ngày ISO?
-- Với Hijrah, đã xác định rõ biến thể Umm al-Qura hoặc lịch được tổ chức công nhận, phạm vi và version dữ liệu?
-- Có giả định tháng Hijrah cũng 28–31 ngày như ISO không? Nếu có, phải sửa.
-- Formatter có được cấu hình `withChronology`, `Locale` và era phù hợp không?
-- `Chronology.ofLocale` có thật sự nhận extension `u-ca` mong muốn không?
-- Với JSON/DB, đã thống nhất ngày **ISO** và giữ calendar ID/variant metadata khi cần chưa?
-- Khi ghép giờ và zone, có kiểm tra DST gap/overlap riêng không?
-- Khi dùng `ChronoPeriod`, ngày và period có cùng calendar không?
-- Có dùng `TreeSet`/`TreeMap` comparator timeLineOrder làm mất biểu diễn khác chronology ngoài ý muốn?
-- Các sample/test có output ổn định, không hardcode những ngày Hijrah mà JDK data có thể thay đổi không?
-- Có tránh các lớp ngày giờ legacy và dùng API `java.time` hiện hành không?
+- Am I working with an **ISO `LocalDate`** or a `ChronoLocalDate` from another calendar? Am I misinterpreting the `YEAR` field?
+- Am I using **epoch day** or `isEqual()` when comparing dates across chronologies?
+- Am I distinguishing `YEAR_OF_ERA` from `YEAR`, and storing `ERA` when required?
+- For the Japanese calendar, am I validating era start dates and the API's historical range?
+- For Minguo, am I applying ROC years via the API, without confusing `1912 = ROC 1` and `1911 = ROC 1`?
+- For Thai Buddhist, am I using the chronology instead of scattering `+543` arithmetic that drops era or ISO dates?
+- For Hijrah, have I specified the Umm al-Qura variant or officially recognized calendar, its range, and data version?
+- Am I assuming Hijrah months have 28–31 days like ISO? If so, fix it.
+- Is the formatter configured with the proper `withChronology`, `Locale`, and era?
+- Does `Chronology.ofLocale` actually recognize the intended `u-ca` extension?
+- For JSON/DB, have we standardized on **ISO dates** and kept calendar ID/variant metadata when needed?
+- When combining time and zone, are DST gaps/overlaps checked separately?
+- When using `ChronoPeriod`, do the date and period belong to the same calendar?
+- Could a `TreeSet`/`TreeMap` with `timeLineOrder` unintentionally collapse distinct chronology representations?
+- Are samples/tests deterministic without hardcoding Hijrah dates that JDK data updates could shift?
+- Are legacy date-time classes avoided in favor of current `java.time` APIs?
 
-## 21. Nguồn tài liệu chính thức
+## 21. Official Documentation Sources
 
 - Oracle Java SE 26 — `Chronology`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/Chronology.html
 - Oracle Java SE 26 — `ChronoLocalDate`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/ChronoLocalDate.html
 - Oracle Java SE 26 — `IsoChronology`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/IsoChronology.html
-- Oracle Java SE 26 — `JapaneseChronology` và `JapaneseDate`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/JapaneseChronology.html
+- Oracle Java SE 26 — `JapaneseChronology` and `JapaneseDate`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/JapaneseChronology.html
 - Oracle Java SE 26 — `JapaneseEra`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/JapaneseEra.html
 - Oracle Java SE 26 — `HijrahChronology`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/HijrahChronology.html
 - Oracle Java SE 26 — `MinguoChronology`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/MinguoChronology.html
@@ -1135,4 +1135,4 @@ Gợi ý bài 5: `TreeSet` mặc định so `ChronoLocalDate.compareTo()` có ti
 - Oracle Java SE 26 — `DateTimeFormatter`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html
 - Oracle Java SE 26 — `java.time` package: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html
 
-**Kết luận:** `Chronology` không tạo một timeline thứ hai; nó đưa ra **quy tắc đặt tên và chia các ngày**. ISO, Nhật, Hijrah, Minguo và Thái có thể biểu diễn cùng một `EPOCH_DAY` dù năm/era/tháng khác nhau. Ưu tiên `LocalDate`/`Instant` ISO ở ranh giới lưu trữ và mạng; dùng chronology cụ thể ở nơi có yêu cầu rõ về lịch, kèm era, variant và dữ liệu cần thiết. Khi so ngày khác lịch, hỏi “**cùng ngày vật lý hay cùng biểu diễn?**” trước khi chọn `isEqual` hoặc `equals`.
+**Conclusion:** `Chronology` does not create a second timeline; it provides **rules for naming and partitioning days**. ISO, Japanese, Hijrah, Minguo, and Thai can all represent the exact same `EPOCH_DAY` despite differing years, eras, or months. Prefer ISO `LocalDate`/`Instant` at storage and network boundaries; use specific chronologies where calendar requirements explicitly demand them, alongside the necessary era, variant, and metadata. When comparing dates across calendars, ask "**same physical day or same representation?**" before choosing `isEqual` or `equals`.

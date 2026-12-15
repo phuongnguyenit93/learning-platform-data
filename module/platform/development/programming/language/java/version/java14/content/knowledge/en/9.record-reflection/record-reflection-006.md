@@ -1,26 +1,26 @@
-# Tìm canonical constructor của record từ dãy kiểu thành phần
+# Finding a Record's Canonical Constructor from Its Component Type Sequence
 
-Khi làm việc với **reflection** trong Java, đôi khi bạn chỉ có đối tượng `Class<?>` của một record và cần tìm đúng **canonical constructor** để tạo instance, sinh mã ánh xạ dữ liệu hoặc kiểm tra metadata. Cách đáng tin cậy là lấy **record components theo đúng thứ tự khai báo**, trích xuất kiểu `Class<?>` của từng component, rồi truyền dãy kiểu đó vào `Class.getDeclaredConstructor(...)`.
+When working with **reflection** in Java, sometimes you only have a `Class<?>` object for a record and need to find its exact **canonical constructor** to instantiate objects, generate data-mapping code, or inspect metadata. The reliable approach is to retrieve the **record components in exact declaration order**, extract each component's `Class<?>` type, and pass that type sequence to `Class.getDeclaredConstructor(...)`.
 
-Không nên giả định constructor đầu tiên trả về từ `getDeclaredConstructors()` là canonical constructor. Record có thể khai báo thêm constructor nạp chồng, còn thứ tự phần tử trong mảng constructor trả về từ reflection không phải cơ chế xác định canonical constructor.
+Do not assume the first constructor returned by `getDeclaredConstructors()` is the canonical constructor. A record can declare overloaded constructors, and element ordering in the constructor array returned by reflection is not a mechanism for identifying the canonical constructor.
 
-Từ Java 16, record là tính năng chính thức; các API `Class.isRecord()`, `Class.getRecordComponents()` và `java.lang.reflect.RecordComponent` vẫn được dùng trên Java hiện đại. Các ví dụ dưới đây biên dịch và chạy trên **JDK 17+**, không cần chế độ preview.
+Since Java 16, records have been an official feature; `Class.isRecord()`, `Class.getRecordComponents()`, and `java.lang.reflect.RecordComponent` remain standard in modern Java. The examples below compile and run on **JDK 17+**, without preview mode.
 
-## 1. Canonical constructor là gì?
+## 1. What Is the Canonical Constructor?
 
-Xét khai báo:
+Consider the declaration:
 
 ~~~java
 record Order(String code, int quantity, java.util.List<String> labels) {}
 ~~~
 
-Record có ba **record components**, lần lượt:
+The record has three **record components**, in order:
 
-1. `code` có kiểu khai báo `String`.
-2. `quantity` có kiểu khai báo `int`.
-3. `labels` có kiểu khai báo `List<String>`.
+1. `code` with declared type `String`.
+2. `quantity` with declared type `int`.
+3. `labels` with declared type `List<String>`.
 
-**Canonical constructor** nhận một tham số cho **mỗi component**, theo **đúng thứ tự của record header**. Vì Java dùng type erasure trong chữ ký JVM, có thể biểu diễn dãy kiểu tham số bằng các `Class<?>` sau:
+The **canonical constructor** takes one parameter for **each component**, in **exact record-header order**. Because Java uses type erasure in JVM signatures, the parameter type sequence can be represented by these `Class<?>` objects:
 
 ~~~java
 Class<?>[] parameterTypes = {
@@ -30,46 +30,46 @@ Class<?>[] parameterTypes = {
 };
 ~~~
 
-Đó là dãy kiểu để tra cứu constructor tương ứng với:
+That is the type sequence to look up the constructor matching:
 
 ~~~java
 Order(String code, int quantity, java.util.List<String> labels)
 ~~~
 
-Đây là **chữ ký minh họa** của canonical constructor, không phải một phương thức Java độc lập. Kiểu `List<String>` tại mức source tương ứng `List.class` khi tìm constructor qua reflection; không tồn tại cú pháp `List<String>.class` hợp lệ.
+This is an **illustrative signature** of the canonical constructor, not a standalone Java method. The `List<String>` type in source corresponds to `List.class` when looking up a constructor via reflection; there is no valid `List<String>.class` syntax.
 
-Record có thể có:
+A record can have:
 
-- **Canonical constructor ngầm định**, khi không viết constructor chính.
-- **Compact canonical constructor**, ví dụ `Order { ... }`, có tham số ngầm định theo record header.
-- **Canonical constructor viết đầy đủ**, khai báo các tham số và tự khởi tạo component fields.
-- **Constructor nạp chồng** nhận dãy tham số khác, nhưng theo quy tắc record, constructor không phải canonical phải ủy quyền cho constructor khác của cùng record bằng `this(...)` để cuối cùng tới canonical constructor.
+- An **implicit canonical constructor**, when no primary constructor is written.
+- A **compact canonical constructor**, e.g. `Order { ... }`, which has implicit parameters matching the record header.
+- An **explicit canonical constructor**, declaring the parameters and initializing the component fields itself.
+- **Overloaded constructors** taking a different parameter sequence, though per record rules, a non-canonical constructor must delegate to another constructor of the same record via `this(...)` so it ultimately reaches the canonical constructor.
 
-Ba hình thức đầu đều biểu thị **một vai trò canonical** cho record, không phải ba constructor khác nhau có thể đồng thời tồn tại cùng chữ ký.
+The first three forms all denote **the single canonical role** for the record, not three distinct constructors that can coexist with the same signature.
 
-### Quan hệ giữa component và tham số
+### Relationship Between Components and Parameters
 
-| Metadata | Ý nghĩa | Ví dụ cho `Order` |
+| Metadata | Meaning | Example for `Order` |
 |---|---|---|
-| `RecordComponent.getName()` | Tên component trong record header | `code`, `quantity`, `labels` |
-| `RecordComponent.getType()` | Kiểu thành phần sau erasure, dưới dạng `Class<?>` | `String.class`, `int.class`, `List.class` |
-| `RecordComponent.getGenericType()` | Thông tin kiểu khai báo có generic, dưới dạng `Type` | `List<String>` có thể được phản ánh là `ParameterizedType` |
-| `Class.getDeclaredConstructor(Class<?>...)` | Tìm constructor có dãy kiểu tham số đúng thứ tự | Ba kiểu `String, int, List` |
-| `Constructor.getParameterCount()` | Số lượng tham số của constructor đã tìm | `3` |
+| `RecordComponent.getName()` | Component name in the record header | `code`, `quantity`, `labels` |
+| `RecordComponent.getType()` | Component type after erasure, as `Class<?>` | `String.class`, `int.class`, `List.class` |
+| `RecordComponent.getGenericType()` | Declared type info with generics, as `Type` | `List<String>` may be reflected as `ParameterizedType` |
+| `Class.getDeclaredConstructor(Class<?>...)` | Finds constructor with matching parameter type sequence in order | Three types: `String, int, List` |
+| `Constructor.getParameterCount()` | Number of parameters of the found constructor | `3` |
 
-Tên component được dùng để làm việc với dữ liệu và tài liệu hóa, nhưng **không phải tham số đầu vào của `getDeclaredConstructor`**; việc tra cứu ở API này căn cứ dãy **kiểu**.
+Component names are used when working with data and documentation, but **are not input arguments to `getDeclaredConstructor`**; lookup in this API relies on the **type** sequence.
 
-## 2. Quy trình tìm canonical constructor qua reflection
+## 2. Five-Step Process to Find the Canonical Constructor via Reflection
 
-Thực hiện năm bước:
+Follow five steps:
 
-1. Nhận một `Class<?> recordClass` và kiểm tra khác `null`.
-2. Kiểm tra `recordClass.isRecord()` để chắc chắn đây là record. Đối với lớp thông thường, khái niệm “canonical constructor của record” không áp dụng.
-3. Gọi `recordClass.getRecordComponents()`. Với một record, kết quả là mảng các `RecordComponent` theo **đúng thứ tự được khai báo trong record header**.
-4. Lấy `getType()` cho từng phần tử để tạo `Class<?>[]` đúng thứ tự. Không sắp xếp theo tên và không dùng dãy field tự lấy từ `getDeclaredFields()`.
-5. Gọi `recordClass.getDeclaredConstructor(parameterTypes)`. Kết quả là `Constructor<?>` đại diện cho canonical constructor nếu tìm thấy.
+1. Accept a `Class<?> recordClass` and check that it is non-`null`.
+2. Check `recordClass.isRecord()` to be sure it is a record. For regular classes, the concept of a "record canonical constructor" does not apply.
+3. Call `recordClass.getRecordComponents()`. For a record, the result is an array of `RecordComponent` in **exact declaration order in the record header**.
+4. Call `getType()` on each element to build `Class<?>[]` in exact order. Do not sort by name and do not use a field list obtained from `getDeclaredFields()`.
+5. Call `recordClass.getDeclaredConstructor(parameterTypes)`. The result is the `Constructor<?>` representing the canonical constructor if found.
 
-Hàm tiện ích:
+Utility function:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -103,13 +103,13 @@ public final class RecordConstructorLookup {
 }
 ~~~
 
-Lớp trên **độc lập và biên dịch được**, nhưng chưa có `main`; nó là utility được gọi từ chương trình khác. Giữ hàm `findCanonical` đủ hẹp: hàm chỉ tìm metadata, không tự mở quyền truy cập và không khởi tạo instance.
+The class above is **standalone and compilable**, though it lacks `main`; it is a utility called from another program. Keep `findCanonical` narrow: it only looks up metadata, without bypassing access checks or instantiating objects.
 
-**Tại sao dùng `getDeclaredConstructor`?** API này tìm cả constructor được khai báo với mức truy cập không công khai. Ngược lại, `getConstructor(...)` chỉ tìm các constructor `public`. Khả năng **tìm thấy** một constructor không đồng nghĩa được phép **gọi** constructor đó từ mọi package hay module.
+**Why use `getDeclaredConstructor`?** This API finds constructors declared with non-public access levels as well. Conversely, `getConstructor(...)` finds only `public` constructors. Being able to **find** a constructor does not guarantee permission to **invoke** it from every package or module.
 
-## 3. Ví dụ Java 17+ đầy đủ: tìm, phân biệt overload và tạo record
+## 3. Complete Java 17+ Example: Finding, Distinguishing Overloads, and Instantiating a Record
 
-Tạo file **`CanonicalRecordLookupDemo.java`**:
+Create **`CanonicalRecordLookupDemo.java`**:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -135,7 +135,7 @@ public class CanonicalRecordLookupDemo {
             labels = List.copyOf(labels);
         }
 
-        // Constructor nạp chồng: không phải canonical constructor.
+        // Overloaded constructor: not the canonical constructor.
         public Order(String code) {
             this(code, 1, List.of());
         }
@@ -206,14 +206,14 @@ public class CanonicalRecordLookupDemo {
 }
 ~~~
 
-Chạy trong thư mục chứa file, dùng JDK 17 hoặc mới hơn có hỗ trợ `--release 17`:
+Run in the directory containing the file, using JDK 17 or newer supporting `--release 17`:
 
 ~~~bash
 javac --release 17 CanonicalRecordLookupDemo.java
 java CanonicalRecordLookupDemo
 ~~~
 
-**Standard output dự kiến chính xác:**
+**Exact expected standard output:**
 
 ~~~text
 isRecord=true
@@ -227,58 +227,58 @@ created=Order[code=A-7, quantity=2, labels=[java, record]]
 invalid=IllegalArgumentException:code is blank
 ~~~
 
-### Giải thích kết quả từng bước
+### Step-by-Step Result Explanation
 
-- `Order.class.isRecord()` trả `true` vì `Order` là một record.
-- `getRecordComponents()` trả ba component đúng thứ tự header. `getType().getTypeName()` in `java.lang.String`, `int` và `java.util.List`. Tham số generic `String` trong `List<String>` không làm dãy kiểu Class chứa một kiểu `List<String>.class`.
-- `findCanonical` dùng ba kiểu đó để tìm constructor `Order(String, int, List)`, dù phần triển khai của nó viết dạng **compact constructor**.
-- `canonical.getParameterCount()` là `3`; `Modifier.isPublic(...)` là `true` vì ví dụ chủ động khai báo `public Order { ... }`.
-- Constructor nạp chồng `Order(String)` nhận một tham số và được tìm bằng một chữ ký khác; nó không phải canonical constructor.
-- `canonical.newInstance(...)` **thực thi constructor thật sự**. Chuỗi mã được `strip()` thành `A-7`; danh sách được sao chép bằng `List.copyOf`; record tạo thành công nên `toString()` in các component đã lưu.
-- Lần tạo thứ hai dùng `"   "`. Compact constructor phát hiện mã rỗng sau `strip()` và ném `IllegalArgumentException`. Khi đi qua `Constructor.newInstance`, ngoại lệ do constructor ném được bọc trong `InvocationTargetException`; `getCause()` cung cấp lỗi gốc.
+- `Order.class.isRecord()` returns `true` because `Order` is a record.
+- `getRecordComponents()` returns three components in exact header order. `getType().getTypeName()` prints `java.lang.String`, `int`, and `java.util.List`. The generic argument `String` in `List<String>` does not put a `List<String>.class` type into the `Class` sequence.
+- `findCanonical` uses those three types to find constructor `Order(String, int, List)`, even though its implementation is written as a **compact constructor**.
+- `canonical.getParameterCount()` is `3`; `Modifier.isPublic(...)` is `true` because the example explicitly declared `public Order { ... }`.
+- The overloaded constructor `Order(String)` accepts one parameter and is found by a different signature; it is not the canonical constructor.
+- `canonical.newInstance(...)` **executes the real constructor**. The code string is stripped to `A-7`; the list is copied via `List.copyOf`; the record is created successfully so `toString()` prints the stored components.
+- The second creation uses `"   "`. The compact constructor detects a blank code after `strip()` and throws `IllegalArgumentException`. Through `Constructor.newInstance`, the exception thrown by the constructor is wrapped in `InvocationTargetException`; `getCause()` provides the underlying error.
 
-**Hai khái niệm khác nhau:** `getDeclaredConstructor(...)` chỉ lấy đối tượng metadata của constructor; `newInstance(...)` mới thực sự gọi constructor và tạo đối tượng (hoặc ném ngoại lệ). Phép tra cứu không tự chạy validation hoặc các tác dụng phụ trong constructor.
+**Two distinct concepts:** `getDeclaredConstructor(...)` only retrieves the constructor's metadata object; `newInstance(...)` actually invokes the constructor and creates an object (or throws an exception). The lookup itself does not run validation or constructor side effects.
 
-## 4. Tại sao phải dùng đúng thứ tự component?
+## 4. Why Must Exact Component Order Be Used?
 
-Chữ ký constructor dựa trên **dãy có thứ tự**, không dựa trên tập kiểu không có thứ tự. Ví dụ:
+A constructor signature is based on an **ordered sequence**, not an unordered set of types. For example:
 
 ~~~java
 record Position(int x, long y) {}
 ~~~
 
-Canonical constructor có dãy tham số `(int, long)`. Dãy sau là chính xác:
+The canonical constructor has parameter sequence `(int, long)`. The following sequence is exact:
 
 ~~~java
 Position.class.getDeclaredConstructor(int.class, long.class);
 ~~~
 
-Nhưng dãy này không phải cùng chữ ký:
+Whereas this sequence does not match the signature:
 
 ~~~java
-// Nếu không khai báo constructor khác phù hợp, sẽ ném NoSuchMethodException.
+// Unless another matching constructor is declared, throws NoSuchMethodException.
 Position.class.getDeclaredConstructor(long.class, int.class);
 ~~~
 
-Ba đoạn trên là **đoạn minh họa**; trong chương trình hoàn chỉnh cần xử lý hoặc khai báo ngoại lệ reflection phù hợp.
+The three snippets above are **illustrative snippets**; a complete program must handle or declare appropriate reflection exceptions.
 
-Ngay cả khi hai component có **cùng kiểu**, thứ tự vẫn mang ý nghĩa dữ liệu:
+Even when two components share the **same type**, order still carries data meaning:
 
 ~~~java
 record Range(int start, int end) {}
 ~~~
 
-Ở đây dãy kiểu là `(int, int)`. Reflection tìm đúng constructor bằng dãy kiểu nhưng **không biết** đối số đầu đang có ý nghĩa “start” hay “end”. Tầng ánh xạ dữ liệu phải gắn giá trị theo **tên và thứ tự component**; nếu truyền `end` trước `start`, việc tra cứu vẫn thành công nhưng đối tượng có thể sai nghiệp vụ.
+Here the type sequence is `(int, int)`. Reflection finds the right constructor by type sequence, yet **does not know** whether the first argument means "start" or "end". The data-mapping layer must bind values by **component name and order**; if you pass `end` before `start`, the lookup still succeeds, but the object can be semantically wrong.
 
-**Không dùng `getDeclaredFields()` để suy ra chữ ký.** Một record có thể khai báo các trường `static` bổ sung và hệ thống reflection cho field không phải API được thiết kế để mô tả thứ tự record components. `getRecordComponents()` mới là nguồn dành riêng cho record header.
+**Do not use `getDeclaredFields()` to infer the signature.** A record can declare additional `static` fields, and field reflection is not an API designed to describe record-component order. `getRecordComponents()` is the dedicated source for the record header.
 
-Cũng không được tự sắp xếp các component theo bảng chữ cái hay thứ tự field; thứ tự record header là hợp đồng của canonical constructor.
+Likewise, never sort components alphabetically or by field order; the record header order is the canonical constructor's contract.
 
-## 5. Vì sao `getType()` chứ không phải `getGenericType()`?
+## 5. Why `getType()` Instead of `getGenericType()`?
 
-`RecordComponent.getType()` trả về `Class<?>` biểu thị kiểu **sau erasure**. `RecordComponent.getGenericType()` trả về `java.lang.reflect.Type`, có thể phản ánh tham số kiểu như `List<String>`.
+`RecordComponent.getType()` returns `Class<?>`, representing the **erased** type. `RecordComponent.getGenericType()` returns `java.lang.reflect.Type`, which can reflect type arguments like `List<String>`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -286,13 +286,13 @@ import java.util.List;
 record Labels(List<String> values) {}
 ~~~
 
-Với component `values`:
+For component `values`:
 
 - `getName()` → `"values"`.
 - `getType()` → `List.class`.
-- `getGenericType()` biểu diễn `List<String>`, thường dưới dạng một `ParameterizedType`.
+- `getGenericType()` represents `List<String>`, typically as a `ParameterizedType`.
 
-`Class.getDeclaredConstructor(...)` đòi các đối tượng `Class<?>`; không nhận `ParameterizedType` hoặc chuỗi mô tả generic. Vì vậy mã đúng là:
+`Class.getDeclaredConstructor(...)` requires `Class<?>` objects; it does not accept `ParameterizedType` or generic descriptor strings. Therefore, the correct code is:
 
 ~~~java
 RecordComponent[] components = Labels.class.getRecordComponents();
@@ -302,51 +302,51 @@ Class<?>[] signature = {
 Constructor<?> ctor = Labels.class.getDeclaredConstructor(signature);
 ~~~
 
-Đoạn này minh họa nơi đã import `java.lang.reflect.Constructor` và `RecordComponent`, và cần xử lý `NoSuchMethodException`. Nó tra cứu constructor có một tham số `List`.
+This snippet illustrates code where `java.lang.reflect.Constructor` and `RecordComponent` are imported, and `NoSuchMethodException` must be handled. It looks up the constructor taking one `List` parameter.
 
-Với record generic:
+With generic records:
 
 ~~~java
 record Box<T>(T value) {}
 record NumberBox<T extends Number>(T value) {}
 ~~~
 
-Dãy `Class<?>` dùng cho canonical constructor lần lượt chứa `Object.class` (vì `T` không có bound tường minh) và `Number.class` (vì `T extends Number`). Đây là hệ quả của erasure; không dùng `T.class` hay lớp của dữ liệu thực tế bên trong instance để đoán chữ ký.
+The `Class<?>` sequence for the canonical constructor contains `Object.class` (because `T` has no explicit bound) and `Number.class` (because `T extends Number`), respectively. This is a consequence of erasure; do not use `T.class` or the runtime class of an actual value inside an instance to guess the signature.
 
-**Ứng dụng thực tế:** Khi cần biết cấu trúc generic để deserialize dữ liệu, dùng `getGenericType()` làm thông tin bổ sung. Khi cần **tìm constructor**, dùng `getType()`. Hai API phục vụ hai công việc khác nhau.
+**Practical application:** When you need the generic structure to deserialize data, use `getGenericType()` as supplementary info. When you need to **look up the constructor**, use `getType()`. The two APIs serve two different tasks.
 
-## 6. Những trường hợp đặc biệt vẫn áp dụng cùng thuật toán
+## 6. Special Cases That Follow the Same Algorithm
 
-### 6.1. Record không có component
+### 6.1. Record with No Components
 
 ~~~java
 record Empty() {}
 ~~~
 
-`getRecordComponents()` trả một mảng có độ dài `0`. Dãy kiểu constructor là mảng rỗng; canonical constructor không có tham số. Có thể gọi:
+`getRecordComponents()` returns a 0-length array. The constructor type sequence is an empty array; the canonical constructor takes zero parameters. You can call:
 
 ~~~java
 Constructor<?> ctor =
         Empty.class.getDeclaredConstructor(new Class<?>[0]);
 ~~~
 
-Đây là đoạn minh họa đã import `Constructor` và có xử lý ngoại lệ phù hợp. Không cần trường hợp đặc biệt khi xây dựng `Class<?>[]` bằng stream: stream rỗng sẽ tạo mảng rỗng.
+This illustrative snippet assumes `Constructor` is imported and appropriate exceptions are handled. No special case is needed when building `Class<?>[]` via a stream: an empty stream produces an empty array.
 
-### 6.2. Component có kiểu nguyên thủy
+### 6.2. Component with a Primitive Type
 
 ~~~java
 record Temperature(int degrees) {}
 ~~~
 
-`getType()` trả `int.class`, không phải `Integer.class`. `getDeclaredConstructor(Integer.class)` sẽ không khớp chữ ký canonical `(int)` nếu record chỉ có constructor đó. Khi gọi `Constructor.newInstance` với đối số kiểu `Integer` được boxing từ một literal `int`, reflection có thể thực hiện chuyển đổi unboxing phù hợp; **chữ ký tra cứu** vẫn là `int.class`.
+`getType()` returns `int.class`, not `Integer.class`. `getDeclaredConstructor(Integer.class)` will not match the `(int)` canonical signature if the record only has that constructor. When calling `Constructor.newInstance` with an `Integer` argument boxed from an `int` literal, reflection can perform the appropriate unboxing conversion; the **lookup signature** remains `int.class`.
 
-### 6.3. Component là mảng hoặc varargs
+### 6.3. Array or Varargs Component
 
 ~~~java
 record Names(String... values) {}
 ~~~
 
-Record component `values` có kiểu mảng `String[]`. `getType()` trả `String[].class`; canonical constructor tại bytecode nhận một tham số kiểu `String[]`. Vì vậy:
+Record component `values` has array type `String[]`. `getType()` returns `String[].class`; the canonical constructor at bytecode level takes one `String[]` parameter. Therefore:
 
 ~~~java
 Constructor<?> ctor =
@@ -356,9 +356,9 @@ Object result = ctor.newInstance(
 );
 ~~~
 
-Đoạn này minh họa với import `Constructor` và xử lý ngoại lệ phù hợp. Ép `(Object)` giúp truyền cả `String[]` như **một đối số** cho phương thức varargs `Constructor.newInstance(Object...)`, tránh trình biên dịch hiểu các phần tử mảng thành các đối số phản chiếu riêng.
+This illustrative snippet assumes `Constructor` is imported and exceptions are handled appropriately. Casting to `(Object)` passes the whole `String[]` as **a single argument** to the varargs method `Constructor.newInstance(Object...)`, preventing the compiler from unpacking the array elements into separate reflective arguments.
 
-### 6.4. Record có constructor nạp chồng
+### 6.4. Record with Overloaded Constructors
 
 ~~~java
 record Money(long cents, String currency) {
@@ -368,9 +368,9 @@ record Money(long cents, String currency) {
 }
 ~~~
 
-Canonical constructor có chữ ký `(long, String)`; constructor nạp chồng có chữ ký `(long)`. `getDeclaredConstructors()` có thể trả cả hai nhưng thứ tự của mảng không phải chỉ báo cái nào là canonical. Lấy components `cents` và `currency` rồi tra dãy `long.class`, `String.class` sẽ xác định đúng constructor chính.
+The canonical constructor has signature `(long, String)`; the overloaded constructor has signature `(long)`. `getDeclaredConstructors()` can return both, yet array ordering is not an indicator of which one is canonical. Taking components `cents` and `currency` and looking up `long.class`, `String.class` identifies the exact primary constructor.
 
-### 6.5. Record có compact constructor
+### 6.5. Record with a Compact Constructor
 
 ~~~java
 record Count(int value) {
@@ -382,58 +382,58 @@ record Count(int value) {
 }
 ~~~
 
-Dù constructor chỉ khai báo `Count { ... }`, canonical constructor vẫn có một tham số `int`. `Count.class.getDeclaredConstructor(int.class)` tìm thấy constructor đó. Khi gọi phản chiếu với giá trị âm, validation vẫn chạy và có thể ném ngoại lệ.
+Even though the constructor is declared only as `Count { ... }`, the canonical constructor still takes one `int` parameter. `Count.class.getDeclaredConstructor(int.class)` finds that constructor. When invoked reflectively with a negative value, validation still runs and can throw an exception.
 
-## 7. Phân biệt tìm constructor và quyền gọi constructor
+## 7. Distinguishing Constructor Lookup from Invocation Permission
 
-Hai API quan trọng:
+Two key APIs:
 
-| API | Phạm vi tra cứu | Lưu ý khi sử dụng |
+| API | Lookup scope | Note when using |
 |---|---|---|
-| `getDeclaredConstructor(parameterTypes)` | Constructor **khai báo trong chính class**, gồm cả không public | Tìm được đối tượng `Constructor` không có nghĩa luôn được phép gọi |
-| `getConstructor(parameterTypes)` | Constructor `public` có chữ ký tương ứng | Không phù hợp để xác định canonical constructor không public |
+| `getDeclaredConstructor(parameterTypes)` | Constructors **declared in the class itself**, including non-public ones | Finding a `Constructor` object does not mean you are always permitted to invoke it |
+| `getConstructor(parameterTypes)` | `public` constructors with matching signature | Unsuitable for identifying non-public canonical constructors |
 
-Trong thiết kế thư viện/API công khai, ưu tiên record công khai và canonical constructor công khai khi ứng dụng bên ngoài cần tạo instance qua reflection. Nếu record là lớp lồng không public hoặc thuộc module không mở quyền phản chiếu, `getDeclaredConstructor` có thể tìm thấy metadata nhưng `newInstance` vẫn gặp vấn đề quyền truy cập.
+In public library/API design, prefer public records and public canonical constructors when external applications need to instantiate them via reflection. If a record is a non-public nested class or belongs to a module not opened for reflection, `getDeclaredConstructor` may find the metadata while `newInstance` still hits access-permission failures.
 
-Khi xử lý dữ liệu ngoài module, không xem `setAccessible(true)` là giải pháp chung: từ cơ chế module Java hiện đại, yêu cầu mở quyền có thể bị từ chối. Hãy dùng API công khai, cân nhắc cấu hình `opens` có chủ đích khi thực sự cần deep reflection, và xử lý lỗi truy cập một cách minh bạch.
+When handling data across modules, do not treat `setAccessible(true)` as a universal solution: under the modern Java module system, access requests can be rejected. Use public APIs, consider intentional `opens` configuration when deep reflection is truly required, and handle access errors transparently.
 
-Reflection cũng không thay quy tắc kiểm tra dữ liệu trong constructor. Một canonical/compact constructor có thể từ chối đầu vào sai bằng ngoại lệ; dùng reflection không bỏ qua validation.
+Reflection also does not bypass constructor validation rules. A canonical/compact constructor can reject invalid inputs with exceptions; using reflection does not skip validation.
 
-## 8. Các lỗi phổ biến và cách sửa
+## 8. Common Mistakes and How to Fix Them
 
-| Lỗi | Vì sao | Cách sửa |
+| Mistake | Why | Fix |
 |---|---|---|
-| Lấy `getDeclaredConstructors()[0]` làm canonical | Thứ tự constructor reflection không phải hợp đồng để xác định constructor chính | Lấy dãy kiểu từ `getRecordComponents()` rồi gọi `getDeclaredConstructor(...)` |
-| Sắp xếp components theo tên | Chữ ký phụ thuộc thứ tự header, không phụ thuộc bảng chữ cái | Giữ nguyên thứ tự mảng trả về |
-| Dùng `getDeclaredFields()` thay `getRecordComponents()` | Có thể gặp field khác hoặc suy luận sai thứ tự/ý nghĩa | Dùng metadata chuyên biệt cho record |
-| Dùng `getGenericType()` làm tham số tra cứu | Trả `Type`, không nhất thiết là `Class<?>`; chữ ký JVM đã erasure | Dùng `getType()` để xây `Class<?>[]` |
-| Dùng `Integer.class` cho component `int` | `Class<?>` sai với chữ ký `int` | Dùng đúng `int.class` do `getType()` cung cấp |
-| Dùng `List<String>.class` | Java không có class literal cho kiểu generic tham số hóa | Dùng `List.class` |
-| Quên record không có component | Canonical constructor vẫn tồn tại với 0 tham số | Truyền mảng `Class<?>[0]` |
-| Xem constructor nạp chồng là canonical | Chữ ký nạp chồng có thể có số/thứ tự kiểu khác | Khớp chính xác tất cả component types |
-| Cho rằng tìm được là gọi được | Kiểm soát truy cập ở reflection/module vẫn áp dụng | Xác định quyền gọi, dùng API công khai hoặc mở module có chủ đích |
-| Quên xử lý ngoại lệ do constructor ném | `newInstance` bọc lỗi của constructor trong `InvocationTargetException` | Kiểm tra `getCause()` và phân biệt lỗi dữ liệu với lỗi reflection |
-| Truyền mảng vào `newInstance` thiếu ép kiểu | Varargs có thể bị trải thành nhiều đối số | Ép `(Object)` khi muốn một tham số mảng |
+| Taking `getDeclaredConstructors()[0]` as canonical | Reflection constructor order is not a contract for identifying the primary constructor | Extract type sequence from `getRecordComponents()` and call `getDeclaredConstructor(...)` |
+| Sorting components by name | Signature depends on header order, not alphabetical order | Keep the returned array order unchanged |
+| Using `getDeclaredFields()` instead of `getRecordComponents()` | May encounter extra fields or infer wrong order/meaning | Use dedicated record metadata |
+| Using `getGenericType()` as lookup parameter | Returns `Type`, not necessarily `Class<?>`; JVM signatures are erased | Use `getType()` to build `Class<?>[]` |
+| Using `Integer.class` for an `int` component | Wrong `Class<?>` for the `int` signature | Use the exact `int.class` provided by `getType()` |
+| Using `List<String>.class` | Java has no class literal for parameterized generic types | Use `List.class` |
+| Forgetting records with no components | Canonical constructor still exists with 0 parameters | Pass an empty `Class<?>[0]` array |
+| Treating an overloaded constructor as canonical | Overloaded signatures can have different parameter counts/type order | Match all component types exactly |
+| Assuming finding means being able to invoke | Reflection/module access controls still apply | Verify invocation permissions, use public APIs, or open modules intentionally |
+| Forgetting to handle exceptions thrown by the constructor | `newInstance` wraps constructor errors in `InvocationTargetException` | Check `getCause()` and distinguish data errors from reflection errors |
+| Passing an array to `newInstance` without casting | Varargs may unpack it into multiple arguments | Cast to `(Object)` when you want a single array argument |
 
-### Khi bị `NoSuchMethodException`, hãy kiểm tra
+### When `NoSuchMethodException` Occurs, Check
 
-1. Lớp đích có đúng là record được xác nhận bằng `isRecord()` không?
-2. Dãy kiểu có đủ số components và đúng thứ tự không?
-3. Kiểu primitive có đúng `int.class`/`long.class`, hay nhầm với wrapper?
-4. Generic đã được xử lý erasure đúng chưa?
-5. Mảng/varargs đã dùng kiểu array thay vì element type chưa?
-6. Bạn đang gọi `getConstructor` (chỉ public) hay `getDeclaredConstructor`?
+1. Is the target class confirmed to be a record via `isRecord()`?
+2. Does the type sequence have all components in exact order?
+3. Are primitive types `int.class`/`long.class`, rather than mistakenly using wrappers?
+4. Have generics been properly erased?
+5. Are arrays/varargs using the array type instead of the element type?
+6. Are you calling `getConstructor` (public only) or `getDeclaredConstructor`?
 
-Nếu lấy dãy kiểu trực tiếp từ `getRecordComponents()` của **chính record class** rồi dùng `getDeclaredConstructor(...)`, các lỗi về thứ tự, erasure và thiếu tham số thường được tránh hoàn toàn. Nếu việc tra cứu vẫn thất bại, cần ghi nhận và kiểm tra nguyên nhân thực tế; không nên tự ý chọn constructor khác.
+If you derive the type sequence directly from `getRecordComponents()` of **the record class itself** and then call `getDeclaredConstructor(...)`, ordering, erasure, and missing-parameter errors are usually avoided completely. If the lookup still fails, log and investigate the actual cause rather than arbitrarily picking another constructor.
 
-## 9. Ứng dụng: dựng dữ liệu đầu vào theo thứ tự component
+## 9. Application: Preparing Input Data in Component Order
 
-Một framework ánh xạ dữ liệu thường làm hai việc khác nhau:
+A data-mapping framework usually performs two distinct tasks:
 
-- **Xác định constructor đúng:** lấy `Class<?>[]` từ `getRecordComponents()` và gọi `getDeclaredConstructor(...)`.
-- **Chuẩn bị đối số đúng:** lấy tên `getName()` cùng kiểu `getType()` để ánh xạ từng trường dữ liệu vào **đúng vị trí** trong mảng `Object[]`.
+- **Identifying the right constructor:** extract `Class<?>[]` from `getRecordComponents()` and call `getDeclaredConstructor(...)`.
+- **Preparing the right arguments:** use `getName()` along with `getType()` to map each data field into the **exact position** in an `Object[]` array.
 
-Ví dụ minh họa cho record `Order(String code, int quantity, List<String> labels)` ở phần trước:
+Illustrative example for `Order(String code, int quantity, List<String> labels)` from earlier:
 
 ~~~java
 Object[] arguments = {
@@ -444,49 +444,49 @@ Object[] arguments = {
 Object created = findCanonical(Order.class).newInstance(arguments);
 ~~~
 
-Đây là **đoạn mã minh họa**: `Order`, `findCanonical` phải nằm trong phạm vi và phải xử lý các ngoại lệ reflection. Dãy `arguments` phải khớp với thứ tự `code`, `quantity`, `labels` trong record header.
+This is an **illustrative code snippet**: `Order` and `findCanonical` must be in scope and reflection exceptions must be handled. The `arguments` sequence must match the `code`, `quantity`, `labels` order in the record header.
 
-Điểm quan trọng là bước “tìm constructor” và bước “chuẩn bị giá trị” không được trộn lẫn. Bạn có thể tìm đúng canonical constructor nhưng vẫn tạo đối tượng sai nếu đưa dữ liệu vào sai vị trí, truyền nhầm loại giá trị, không xử lý `null` hoặc không tôn trọng validation của record.
+Crucially, the "find constructor" step and "prepare values" step must not be conflated. You can find the exact canonical constructor and still create an invalid object if you place data at the wrong index, pass the wrong value type, fail to handle `null`, or violate record validation.
 
-Với lớp generic, thông tin `getGenericType()` có thể hỗ trợ framework giải mã kiểu phần tử, song đối số cuối đưa cho reflection vẫn phải tương thích với các kiểu tham số runtime. Với trường phức tạp, cần quy tắc chuyển đổi dữ liệu riêng; `Constructor.newInstance` không tự parse JSON hay tự biến mọi chuỗi thành số/collection.
+For generic classes, `getGenericType()` can help a framework decode element types, though the final arguments passed to reflection must still be compatible with runtime parameter types. For complex fields, dedicated data-conversion rules are needed; `Constructor.newInstance` does not automatically parse JSON or convert strings into numbers/collections.
 
-## 10. Bài tập và tự kiểm tra
+## 10. Exercises and Self-Check
 
-**Câu 1.** Record sau có chữ ký canonical constructor nào?
+**Question 1.** What canonical constructor signature does the following record have?
 
 ~~~java
 record Event(long id, String type, boolean active) {}
 ~~~
 
-**Đáp án:** `(long, String, boolean)`; mảng kiểu dùng để tra là `{long.class, String.class, boolean.class}`, đúng thứ tự trong header.
+**Answer:** `(long, String, boolean)`; the lookup type array is `{long.class, String.class, boolean.class}`, in exact header order.
 
-**Câu 2.** Record `record Tags(java.util.List<String> values) {}` cần truyền `List<String>.class` hay `List.class` vào `getDeclaredConstructor`?
+**Question 2.** For `record Tags(java.util.List<String> values) {}`, should you pass `List<String>.class` or `List.class` to `getDeclaredConstructor`?
 
-**Đáp án:** `List.class`. `getType()` trả `Class<?>` sau erasure, còn thông tin `List<String>` có thể đọc bằng `getGenericType()`.
+**Answer:** `List.class`. `getType()` returns the erased `Class<?>`, whereas `List<String>` info can be read using `getGenericType()`.
 
-**Câu 3.** Một record có constructor `R(String, int)` và `R(String)`. Có nên lấy constructor đầu tiên của `getDeclaredConstructors()` không?
+**Question 3.** A record has constructors `R(String, int)` and `R(String)`. Should you take the first constructor from `getDeclaredConstructors()`?
 
-**Đáp án:** Không. Lấy kiểu của từng record component theo thứ tự rồi tìm bằng `getDeclaredConstructor(...)`. Constructor nạp chồng không được mặc định xem là canonical.
+**Answer:** No. Extract each record component's type in order and look it up via `getDeclaredConstructor(...)`. Overloaded constructors must not be assumed to be canonical.
 
-**Câu 4.** Nếu `getDeclaredConstructor` trả về constructor `private`, có chắc `newInstance` gọi được ở mọi nơi không?
+**Question 4.** If `getDeclaredConstructor` returns a `private` constructor, is `newInstance` guaranteed to be callable everywhere?
 
-**Đáp án:** Không. Reflection vẫn chịu quy tắc truy cập và ràng buộc module. Khả năng đọc metadata khác với quyền thực thi constructor.
+**Answer:** No. Reflection is still subject to access rules and module constraints. Reading metadata is distinct from permission to execute the constructor.
 
-**Câu 5.** `record Empty() {}` có canonical constructor không?
+**Question 5.** Does `record Empty() {}` have a canonical constructor?
 
-**Đáp án:** Có, canonical constructor không tham số. `getRecordComponents()` là mảng rỗng và `getDeclaredConstructor()` tìm constructor không tham số.
+**Answer:** Yes, a zero-parameter canonical constructor. `getRecordComponents()` is an empty array and `getDeclaredConstructor()` finds the zero-parameter constructor.
 
-**Câu 6.** Nếu gọi canonical constructor của `Order` qua reflection và constructor ném `IllegalArgumentException` thì bên gọi thường nhận loại ngoại lệ phản chiếu nào?
+**Question 6.** If you invoke `Order`'s canonical constructor via reflection and the constructor throws `IllegalArgumentException`, what reflection exception does the caller normally catch?
 
-**Đáp án:** `InvocationTargetException` bao quanh ngoại lệ thực tế; dùng `getCause()` để xác định `IllegalArgumentException` và thông điệp kiểm tra dữ liệu.
+**Answer:** `InvocationTargetException` wrapping the actual exception; use `getCause()` to inspect the `IllegalArgumentException` and validation message.
 
-**Câu 7.** Với `record Point(int x, int y) {}`, reflection có đủ thông tin để xác định đối số nào là `x` và đối số nào là `y` không?
+**Question 7.** With `record Point(int x, int y) {}`, does reflection have enough information to determine which argument is `x` and which is `y`?
 
-**Đáp án:** Có thể lấy tên và thứ tự từ `RecordComponent[]` để ánh xạ dữ liệu; chỉ dãy kiểu `(int, int)` thì **không đủ** để phân biệt ý nghĩa hai tham số khi chuẩn bị giá trị.
+**Answer:** You can obtain names and order from `RecordComponent[]` to map data; the type sequence `(int, int)` alone is **not enough** to distinguish the meaning of the two parameters when preparing values.
 
-## 11. Quy tắc ghi nhớ
+## 11. Rule to Remember
 
-**Thuật toán chuẩn:**
+**Standard algorithm:**
 
 ~~~java
 RecordComponent[] components = recordClass.getRecordComponents();
@@ -497,14 +497,14 @@ Constructor<?> canonical =
         recordClass.getDeclaredConstructor(parameterTypes);
 ~~~
 
-Đây là đoạn mã **trong ngữ cảnh** đã kiểm tra `recordClass.isRecord()`, có import `RecordComponent`, `Arrays`, `Constructor` và xử lý `NoSuchMethodException`. Không sắp xếp components, không suy chữ ký từ fields, không chọn constructor theo vị trí trong mảng, và dùng `getType()` thay cho `getGenericType()` khi gọi `getDeclaredConstructor`.
+This snippet is **in context**, assuming `recordClass.isRecord()` has been checked, `RecordComponent`, `Arrays`, and `Constructor` are imported, and `NoSuchMethodException` is handled. Do not sort components, do not infer the signature from fields, do not pick a constructor by array position, and use `getType()` rather than `getGenericType()` when calling `getDeclaredConstructor`.
 
-### Tài liệu tham khảo
+### References
 
-- [Java SE 17 API — `Class.isRecord()` và `getRecordComponents()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): API nhận diện và lấy metadata record components.
-- [Java SE 17 API — `RecordComponent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/RecordComponent.html): tên, kiểu, generic type và accessor của mỗi component.
-- [Java SE 17 API — `Class.getDeclaredConstructor(...)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getDeclaredConstructor(java.lang.Class...)): phương thức tìm constructor theo dãy kiểu.
-- [Java Language Specification 17 — Record Constructors, `8.10.4](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.4): định nghĩa canonical constructor và compact constructor.
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): record là tính năng chính thức từ Java 16.
+- [Java SE 17 API — `Class.isRecord()` and `getRecordComponents()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html): APIs for identifying records and reading component metadata.
+- [Java SE 17 API — `RecordComponent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/RecordComponent.html): name, type, generic type, and accessor of each component.
+- [Java SE 17 API — `Class.getDeclaredConstructor(...)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getDeclaredConstructor(java.lang.Class...)): method for looking up a constructor by type sequence.
+- [Java Language Specification 17 — Record Constructors, §8.10.4](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10.4): definitions of canonical constructors and compact constructors.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): records standardized as an official feature in Java 16.
 
-Chỉ cần nhớ rằng **dãy kiểu component từ record header chính là chữ ký để tìm canonical constructor**. Reflection tìm chính xác constructor theo dãy `Class<?>` có thứ tự; việc kiểm tra đầu vào, quyền gọi và tạo instance là những bước riêng cần xử lý sau đó.
+Simply remember that **the component type sequence from the record header is the exact signature for finding the canonical constructor**. Reflection locates the exact constructor using an ordered `Class<?>` array; input validation, invocation permissions, and instance creation are separate concerns to handle afterward.

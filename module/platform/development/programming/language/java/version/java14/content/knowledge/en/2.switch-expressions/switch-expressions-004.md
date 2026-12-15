@@ -1,24 +1,24 @@
-# Nhãn `case` có nhiều hằng phân tách bằng dấu phẩy trong `switch` biểu thức (Java 14+)
+# Comma-Separated Multi-Constant `case` Labels in `switch` Expressions (Java 14+)
 
-## 1. Ý nghĩa và cú pháp
+## 1. Purpose and Syntax
 
-Trong `switch` biểu thức, một nhãn `case` có thể chứa **nhiều hằng số, ngăn cách bằng dấu phẩy**. Chỉ cần giá trị đang xét khớp **một** trong các hằng đó thì cùng một nhánh được chọn. Cú pháp này đã là tính năng chính thức từ Java 14 và vẫn dùng được trong các phiên bản Java hiện đại.
+In a `switch` expression, a single `case` label can contain **multiple constants separated by commas**. As long as the tested value matches **one** of those constants, the same branch is selected. This syntax has been an official feature since Java 14 and remains usable in modern Java versions.
 
 ```java
 String result = switch (code) {
-    case 1, 2, 3 -> "Nhóm A";
-    case 4, 5    -> "Nhóm B";
-    default      -> "Nhóm khác";
+    case 1, 2, 3 -> "Group A";
+    case 4, 5    -> "Group B";
+    default      -> "Other group";
 };
 ```
 
-Ở đây, `code` bằng `1`, `2` **hoặc** `3` đều trả về `"Nhóm A"`. Dấu phẩy là phần của **một nhãn `case`**, không phải phép toán OR (||), không phải khoảng số, và không tạo ra nhiều lượt thực thi. Mỗi nhánh dạng `->` cho ra một kết quả; không cần `break` và không xảy ra hiện tượng chạy xuyên sang nhánh kế tiếp (*fall-through*).
+Here, when `code` equals `1`, `2`, **or** `3`, it returns `"Group A"`. The comma is part of **a single `case` label**, not a logical OR (`||`) operator, not a numeric range, and it does not cause multiple executions. Each `->` branch produces a single result; no `break` is needed and there is no *fall-through* to the next branch.
 
-Mô hình tổng quát: `case HANG_1, HANG_2, ... -> gia_tri;`. Các hằng trong cùng nhóm phải tương thích với kiểu biểu thức sau `switch (...)` và cùng được xử lý một cách.
+General pattern: `case CONST_1, CONST_2, ... -> value;`. All constants in the same group must be compatible with the type of the expression inside `switch (...)` and share the same handling.
 
-## 2. Ví dụ hoàn chỉnh: gom ngày và tháng
+## 2. Complete Example: Grouping Days and Months
 
-Lưu mã sau vào **`Main.java`**:
+Save the following code to **`Main.java`**:
 
 ```java
 public class Main {
@@ -30,9 +30,9 @@ public class Main {
     static String dayType(Day day) {
         return switch (day) {
             case MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY
-                -> "Ngày làm việc";
+                -> "Weekday";
             case SATURDAY, SUNDAY
-                -> "Cuối tuần";
+                -> "Weekend";
         };
     }
 
@@ -43,7 +43,7 @@ public class Main {
             case 7, 8, 9   -> 3;
             case 10, 11, 12 -> 4;
             default -> throw new IllegalArgumentException(
-                "Tháng không hợp lệ: " + month
+                "Invalid month: " + month
             );
         };
     }
@@ -57,46 +57,46 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 14 trở lên (ví dụ JDK 17 hoặc 21):
+Compile and run with JDK 14 or newer (such as JDK 17 or 21):
 
 ```bash
 javac Main.java
 java Main
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
-Ngày làm việc
-Cuối tuần
+Weekday
+Weekend
 1
 4
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- Với `Day.MONDAY`, hằng `MONDAY` nằm trong danh sách của nhãn đầu tiên nên `switch` trả về `"Ngày làm việc"`. Với `SUNDAY`, nhánh thứ hai trả về `"Cuối tuần"`.
-- Hai nhãn `case` của `dayType` đã liệt kê đủ cả bảy giá trị `Day`, vì vậy biểu thức `switch` trên `enum` này không cần `default`. Nếu thêm một hằng `Day` mới, cần xem lại độ bao phủ của các nhánh khi biên dịch.
-- Với `quarter`, mỗi nhóm ba số nguyên dẫn tới một giá trị quý. Vì `int` còn vô số giá trị khác ngoài 1–12, nhánh `default` xử lý đầu vào không hợp lệ. `throw` ở nhánh này kết thúc bằng ngoại lệ thay vì trả về số quý.
-- `return switch (...) { ... };` là một **biểu thức có giá trị**, nên có dấu chấm phẩy sau dấu `}` cuối cùng. Mỗi nhánh cần tạo ra giá trị phù hợp với kiểu kết quả của phương thức.
+- With `Day.MONDAY`, the constant `MONDAY` is in the first label's list, so `switch` returns `"Weekday"`. With `SUNDAY`, the second branch returns `"Weekend"`.
+- The two `case` labels of `dayType` list all seven `Day` values, so this `enum` `switch` expression does not need `default`. If a new `Day` constant is added later, branch coverage must be revisited upon compilation.
+- With `quarter`, each group of three integers maps to a quarter number. Because `int` has infinitely many other values outside 1–12, the `default` branch handles invalid inputs. `throw` in this branch terminates with an exception instead of returning a quarter number.
+- `return switch (...) { ... };` is a **value-producing expression**, so there is a semicolon after the closing `}`. Every branch must produce a value compatible with the method's return type.
 
-## 3. Nhiều hằng dùng được với những giá trị nào?
+## 3. What Values Can Be Used with Multiple Constants?
 
-Ví dụ trên dùng hằng số `int` và hằng `enum`. Với `String`, có thể nhóm nhiều chuỗi cố định:
+The example above uses `int` constants and `enum` constants. With `String`, multiple fixed strings can be grouped:
 
 ```java
 static String handleCommand(String command) {
     return switch (command) {
-        case "start", "run"  -> "Bắt đầu";
-        case "stop", "quit"  -> "Kết thúc";
-        default              -> "Lệnh không xác định";
+        case "start", "run"  -> "Starting";
+        case "stop", "quit"  -> "Stopping";
+        default              -> "Unknown command";
     };
 }
 ```
 
-Đây là **đoạn phương thức** để thêm vào một lớp Java, không phải chương trình độc lập. `handleCommand("run")` trả về `"Bắt đầu"`; `handleCommand("RUN")` trả về `"Lệnh không xác định"` vì việc so khớp chuỗi phân biệt chữ hoa/chữ thường.
+This is a **method snippet** to add inside a Java class, not a standalone program. `handleCommand("run")` returns `"Starting"`; `handleCommand("RUN")` returns `"Unknown command"` because string matching is case-sensitive.
 
-Các phần tử trong danh sách phải là **hằng hợp lệ tại thời điểm biên dịch** đối với kiểu selector. Có thể dùng literal hoặc biến hằng `static final` được khởi tạo bằng biểu thức hằng:
+The elements in the list must be **valid compile-time constants** for the selector type. You can use literals or `static final` constant variables initialized with constant expressions:
 
 ```java
 static final int CODE_OK = 200;
@@ -104,113 +104,113 @@ static final int CODE_CREATED = 201;
 
 static String statusName(int status) {
     return switch (status) {
-        case CODE_OK, CODE_CREATED -> "Thành công";
-        default -> "Trạng thái khác";
+        case CODE_OK, CODE_CREATED -> "Success";
+        default -> "Other status";
     };
 }
 ```
 
-`CODE_OK` và `CODE_CREATED` được xác định ngay khi biên dịch. Một biến thông thường được gán giá trị lúc chạy không thể thay cho một hằng trong danh sách `case`. Với `enum`, dùng tên hằng trực tiếp theo ngữ cảnh `switch`, như `case SATURDAY, SUNDAY`.
+`CODE_OK` and `CODE_CREATED` are known at compile time. A regular variable assigned at runtime cannot stand in for a constant in a `case` list. For an `enum`, use the constant names directly according to the `switch` context, such as `case SATURDAY, SUNDAY`.
 
-## 4. Cách thực thi và sự khác nhau với cú pháp cũ
+## 4. Execution Behavior and Differences from Legacy Syntax
 
-Hai cách sau cho cùng kết quả khi `code` là `1` hoặc `2`:
+These two forms produce the same result when `code` is `1` or `2`:
 
 ```java
-// Gom các hằng vào một nhãn
-case 1, 2 -> "Cơ bản";
+// Grouping constants into one label
+case 1, 2 -> "Basic";
 
-// Cách viết tương đương khi nằm ở hai nhánh riêng
-case 1 -> "Cơ bản";
-case 2 -> "Cơ bản";
+// Equivalent way written as two separate branches
+case 1 -> "Basic";
+case 2 -> "Basic";
 ```
 
-Đây là **hai phương án thay thế**, không được đặt cả hai vào cùng một `switch` vì sẽ lặp hằng `1` và `2`. Việc gom hằng giúp tránh lặp nội dung nhánh và giảm khả năng sửa một nhánh mà quên nhánh còn lại.
+These are **two alternative forms**; you must not place both in the same `switch` because that would duplicate constants `1` and `2`. Grouping constants avoids repeating the branch body and reduces the risk of updating one branch while forgetting the other.
 
-Có thể dùng danh sách hằng với nhãn kiểu dấu hai chấm trong `switch` biểu thức:
+You can also use a comma-separated list of constants with colon-style labels in a `switch` expression:
 
 ```java
 static String category(int code) {
     return switch (code) {
         case 1, 2:
-            yield "Nhóm A";
+            yield "Group A";
         case 3, 4:
-            yield "Nhóm B";
+            yield "Group B";
         default:
-            yield "Khác";
+            yield "Other";
     };
 }
 ```
 
-Đây là một phương thức hoàn chỉnh khi đặt trong lớp Java. Với cú pháp `case ...:`, `yield` chuyển **giá trị** ra khỏi `switch` biểu thức. Cú pháp dấu hai chấm có quy tắc điều khiển luồng phức tạp hơn; nếu các trường hợp chỉ có cùng một kết quả, dạng `case A, B -> value` dễ đọc hơn và tránh fall-through.
+This is a complete method when placed inside a Java class. With the `case ...:` syntax, `yield` transfers **the value** out of the `switch` expression. Colon syntax has more complex control-flow rules; when cases simply share a single result, `case A, B -> value` is easier to read and avoids fall-through.
 
-Với nhánh cần thực hiện vài bước trước khi cho ra giá trị, dùng khối lệnh và `yield`, vẫn có thể nhóm nhiều hằng:
+For a branch that needs several steps before producing a value, use a block and `yield`; multiple constants can still be grouped:
 
 ```java
 static String levelText(int level) {
     return switch (level) {
         case 1, 2 -> {
-            String prefix = "Mức ";
-            yield prefix + "cơ bản";
+            String prefix = "Level ";
+            yield prefix + "basic";
         }
-        case 3, 4 -> "Mức trung cấp";
-        default -> "Mức khác";
+        case 3, 4 -> "Level intermediate";
+        default -> "Level other";
     };
 }
 ```
 
-Nhánh `case 1, 2` trả về `"Mức cơ bản"` nhờ `yield`. `yield` được dùng để cho kết quả của **khối trong `switch` biểu thức**; đừng dùng `break` để thay thế `yield`.
+The `case 1, 2` branch returns `"Level basic"` via `yield`. `yield` is used to supply the result of a **block inside a `switch` expression**; do not use `break` as a replacement for `yield`.
 
-## 5. Các quy tắc và lỗi dễ gặp
+## 5. Rules and Common Pitfalls
 
-| Tình huống | Điều đúng cần nhớ |
+| Situation | Key rule to remember |
 | --- | --- |
-| `case 1, 2, 3 -> ...` | Một nhãn khớp một trong ba giá trị, không phải khoảng 1 đến 3. |
-| `case "a", "b" -> ...` | So khớp chính xác từng chuỗi, có phân biệt hoa/thường. |
-| `case 1, 1 -> ...` | Không hợp lệ: lặp giá trị hằng trong cùng `switch`. |
-| Một hằng xuất hiện ở hai nhánh khác nhau | Không hợp lệ: nhãn trùng giá trị, dù viết thành hai nhánh. |
-| `case 1 || 2 -> ...` | Sai: `||` là toán tử logic cho boolean, không phải cách liệt kê nhãn `case`. |
-| `case 1, threshold -> ...` khi `threshold` là biến runtime | Sai: nhãn giá trị cần hằng hợp lệ lúc biên dịch. |
-| `switch` biểu thức trên `int` chỉ có vài nhánh `case` | Cần bao phủ các giá trị còn lại, thường bằng `default`. |
-| Cú pháp `->` | Không fall-through; không cần `break` giữa các nhánh. |
+| `case 1, 2, 3 -> ...` | One label matches any one of the three values, not the range 1 through 3. |
+| `case "a", "b" -> ...` | Matches each string exactly, case-sensitively. |
+| `case 1, 1 -> ...` | Invalid: duplicate constant value within the same `switch`. |
+| Same constant in two different branches | Invalid: duplicate label values, even across separate branches. |
+| `case 1 || 2 -> ...` | Wrong: `||` is a boolean logical operator, not a way to list `case` labels. |
+| `case 1, threshold -> ...` when `threshold` is a runtime variable | Wrong: label values must be valid compile-time constants. |
+| `switch` expression on `int` with only a few `case` branches | Must cover the remaining values, typically with `default`. |
+| `->` syntax | No fall-through; no `break` needed between branches. |
 
-Các ví dụ dưới đây **cố ý sai** để minh họa lỗi biên dịch; không chép chúng vào một chương trình cần chạy:
+The examples below are **intentionally invalid** to demonstrate compile errors; do not copy them into a runnable program:
 
 ```java
-// Sai: giá trị 2 xuất hiện hai lần
+// Invalid: value 2 appears twice
 return switch (number) {
     case 1, 2 -> "A";
     case 2, 3 -> "B";
     default -> "C";
 };
 
-// Sai: biến thường không phải hằng compile-time
+// Invalid: regular variable is not a compile-time constant
 int threshold = calculateThreshold();
 return switch (number) {
-    case 1, threshold -> "Nhóm A";
-    default -> "Khác";
+    case 1, threshold -> "Group A";
+    default -> "Other";
 };
 ```
 
-Với đoạn thứ hai, giả định `calculateThreshold()` là một phương thức tính lúc chạy. Lỗi nằm ở việc `threshold` không phải hằng tại thời điểm biên dịch, chứ không phải ở dấu phẩy.
+In the second snippet, assume `calculateThreshold()` is a method evaluated at runtime. The error is that `threshold` is not a compile-time constant, not the comma itself.
 
-Đối với `switch` trên giá trị tham chiếu (như `String` hoặc `enum`), việc nhóm nhiều hằng **không tự động xử lý `null`**. Khi cần chạy tương thích với Java 14/17, có thể kiểm tra hoặc chuẩn hóa đầu vào trước `switch`. Những mở rộng xử lý `null` ở các phiên bản Java mới là một chủ đề riêng.
+For a `switch` on a reference value (such as `String` or an `enum`), grouping multiple constants **does not automatically handle `null`**. When targeting compatibility with Java 14/17, validate or normalize the input before `switch`. `null`-handling extensions in newer Java releases are a separate topic.
 
-## 6. Khi nào nên dùng?
+## 6. When Should You Use It?
 
-Nên dùng `case A, B, C -> result` khi **nhiều giá trị rời rạc có cùng nghiệp vụ và cùng kết quả**, chẳng hạn hai ngày cuối tuần, các mã trạng thái cùng cách xử lý, hoặc các lệnh đồng nghĩa. Nếu các giá trị cần xử lý khác nhau thì nên tách thành nhánh riêng. Nếu yêu cầu là kiểm tra một **khoảng** liên tục hoặc điều kiện phức tạp, dấu phẩy không thay thế phép so sánh: hãy dùng cấu trúc điều kiện thích hợp trước khi chọn cách viết `switch`.
+Use `case A, B, C -> result` when **multiple discrete values share the same business rule and the same result**, such as two weekend days, status codes handled identically, or synonymous commands. If the values need different handling, split them into separate branches. If the requirement is to check a continuous **range** or a compound condition, commas do not replace comparisons: choose an appropriate conditional construct before deciding on `switch`.
 
-Ví dụ ngắn để tự kiểm tra:
+Short self-check example:
 
 ```java
 static String grade(int score) {
     return switch (score) {
-        case 0, 1, 2 -> "Thấp";
-        case 3, 4    -> "Trung bình";
-        case 5       -> "Cao";
-        default     -> "Ngoài thang";
+        case 0, 1, 2 -> "Low";
+        case 3, 4    -> "Medium";
+        case 5       -> "High";
+        default     -> "Out of scale";
     };
 }
 ```
 
-`grade(2)` là `"Thấp"`, `grade(4)` là `"Trung bình"`, còn `grade(6)` là `"Ngoài thang"`. Bài học cốt lõi: **dấu phẩy gộp các hằng có cùng hành vi vào đúng một nhãn `case`; mỗi giá trị chỉ được khai báo một lần, và toàn bộ `switch` biểu thức vẫn phải cho ra kết quả hoặc ném ngoại lệ trên mọi đường đi**.
+`grade(2)` is `"Low"`, `grade(4)` is `"Medium"`, and `grade(6)` is `"Out of scale"`. Core takeaway: **commas combine constants sharing the same behavior into a single `case` label; each value can be declared only once, and the entire `switch` expression must still produce a result or throw an exception on every path**.

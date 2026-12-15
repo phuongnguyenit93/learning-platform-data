@@ -1,49 +1,49 @@
-# ExecutorService, Future và lập lịch với ScheduledExecutorService
+# ExecutorService, Future, and Scheduling with ScheduledExecutorService
 
-## 1. Vấn đề cần giải quyết: ai quản lý công việc chạy đồng thời?
+## 1. The problem to solve: who manages concurrently running work?
 
-Trong ứng dụng Java, không phải mọi công việc đều nên chạy trực tiếp trên thread đang xử lý yêu cầu. Đọc dữ liệu từ nhiều nguồn, xử lý các tác vụ nền, gửi thông báo hoặc thực thi công việc theo lịch có thể yêu cầu một bộ phận chịu trách nhiệm **nhận tác vụ, phân phối việc thực thi, trả kết quả và quản lý vòng đời thread**.
+In Java applications, not all work should execute directly on the thread handling an incoming request. Reading data from multiple sources, processing background tasks, sending notifications, or running scheduled jobs often requires a component responsible for **accepting tasks, dispatching execution, returning results, and managing thread lifecycles**.
 
-**ExecutorService** giải quyết phần lớn những việc này mà không buộc mỗi tác vụ tự tạo và quản lý một Thread. **Future** đại diện cho kết quả hoặc trạng thái của công việc được gửi đi. **ScheduledExecutorService** bổ sung khả năng chạy một công việc sau một khoảng trì hoãn hoặc thực hiện định kỳ.
+**ExecutorService** addresses most of these needs without forcing each task to create and manage a `Thread` manually. **Future** represents the result or status of submitted work. **ScheduledExecutorService** adds the ability to run work after a delay or periodically.
 
 ~~~mermaid
 flowchart LR
-    A["Luồng gọi: submit / schedule"] --> B["ExecutorService"]
-    B --> C["Hàng đợi / chính sách lập lịch"]
-    C --> D["Worker thread thực hiện Callable/Runnable"]
-    D --> E["Kết quả / exception"]
-    E --> F["Future hoặc ScheduledFuture"]
+    A["Caller: submit / schedule"] --> B["ExecutorService"]
+    B --> C["Queue / scheduling policy"]
+    C --> D["Worker thread runs Callable/Runnable"]
+    D --> E["Result / exception"]
+    E --> F["Future or ScheduledFuture"]
     F --> G["Caller: get, timeout, cancel"]
-    B --> H["shutdown / close: quản lý vòng đời"]
+    B --> H["shutdown / close: lifecycle management"]
 ~~~
 
-Mục tiêu của bài là lựa chọn đúng API cho từng yêu cầu, phân biệt **đã gửi tác vụ** với **đã hoàn tất**, xử lý thất bại và hủy có kiểm soát, đồng thời tránh các lỗi vận hành như tạo quá nhiều thread, chờ vô hạn hoặc chạy lịch sai ý nghĩa thời gian.
+The goal of this lesson is to select the right API for each requirement, distinguish **submitted task** from **completed task**, handle failures and controlled cancellation, and avoid operational pitfalls such as creating too many threads, waiting forever, or misinterpreting periodic schedule timing.
 
-**Phạm vi phiên bản:** Những API được trình bày đã là thành phần chính thức của Java SE và tiếp tục áp dụng trong **Java 27**. ExecutorService là AutoCloseable từ Java 19; virtual thread executor là API chính thức từ Java 21. Bài không phụ thuộc vào các API preview hoặc cơ chế cũ không còn được khuyến nghị.
+**Version scope:** The APIs presented here are official Java SE components that continue to apply in **Java 27**. `ExecutorService` has been `AutoCloseable` since Java 19; the virtual-thread executor has been an official API since Java 21. This lesson does not depend on preview APIs or deprecated legacy mechanisms.
 
-## 2. Phân biệt Executor, ExecutorService, ScheduledExecutorService và Future
+## 2. Distinguishing Executor, ExecutorService, ScheduledExecutorService, and Future
 
-| Interface / lớp | Vai trò | Điểm cần nhớ |
+| Interface / Class | Role | Key Points to Remember |
 |---|---|---|
-| **Executor** | Nhận một Runnable bằng **execute(Runnable)** | Không tự cung cấp Future hoặc API shutdown |
-| **ExecutorService** | Nhận Runnable/Callable, quản lý vòng đời, thực hiện nhóm tác vụ | Có **submit**, **invokeAll**, **invokeAny**, **shutdown**, **close** |
-| **ScheduledExecutorService** | ExecutorService hỗ trợ trì hoãn và tác vụ định kỳ | Có **schedule**, **scheduleAtFixedRate**, **scheduleWithFixedDelay** |
-| **Future<V>** | Tay nắm để chờ kết quả, kiểm tra hoàn tất, hủy | Có **get**, **cancel**, **isDone**, **isCancelled** |
-| **ScheduledFuture<V>** | Future của tác vụ đã được lập lịch | Kết hợp Future với thông tin trì hoãn |
-| **Executors** | Lớp factory để tạo các executor thường dùng | Lựa chọn factory tùy tải và chính sách tài nguyên |
-| **ThreadPoolExecutor** | Lớp triển khai thread pool có thể cấu hình chi tiết | Pool size, queue, rejection policy |
-| **ScheduledThreadPoolExecutor** | Lớp triển khai scheduler có thể cấu hình | Chính sách giữ/xóa các tác vụ theo lịch |
+| **Executor** | Accepts a Runnable via **execute(Runnable)** | Does not provide Future or shutdown APIs itself |
+| **ExecutorService** | Accepts Runnable/Callable, manages lifecycle, runs task groups | Has **submit**, **invokeAll**, **invokeAny**, **shutdown**, **close** |
+| **ScheduledExecutorService** | ExecutorService supporting delayed and periodic tasks | Has **schedule**, **scheduleAtFixedRate**, **scheduleWithFixedDelay** |
+| **Future<V>** | Handle for awaiting results, checking completion, canceling | Has **get**, **cancel**, **isDone**, **isCancelled** |
+| **ScheduledFuture<V>** | Future of a scheduled task | Combines Future with delay information |
+| **Executors** | Factory class for creating common executors | Choose factories based on load and resource policies |
+| **ThreadPoolExecutor** | Finely configurable thread pool implementation | Pool size, queue, rejection policy |
+| **ScheduledThreadPoolExecutor** | Configurable scheduler implementation | Policies for retaining/removing scheduled tasks |
 
-**Quan hệ kế thừa**: ScheduledExecutorService **extends ExecutorService**, còn ExecutorService **extends Executor**. **ScheduledFuture** extends Future và Delayed; nó không phải chính ExecutorService.
+**Inheritance relationships**: `ScheduledExecutorService` **extends ExecutorService**, and `ExecutorService` **extends Executor**. **ScheduledFuture** extends `Future` and `Delayed`; it is not an `ExecutorService` itself.
 
-Một executor **không phải** một thread. Nó là bộ phận điều phối thực thi, có thể sử dụng một thread, nhiều platform threads hoặc tạo virtual thread cho mỗi tác vụ, tùy implementation.
+An executor is **not** a thread. It is an execution coordinator that may use a single thread, multiple platform threads, or create a virtual thread per task, depending on the implementation.
 
-## 3. Task là Runnable hoặc Callable
+## 3. Tasks as Runnable or Callable
 
-Hai dạng công việc phổ biến:
+Two common task forms:
 
-- **Runnable**: có phương thức **void run()**, không trả giá trị; không khai báo checked exception.
-- **Callable<V>**: có phương thức **V call() throws Exception**, trả giá trị kiểu V và có thể khai báo checked exception.
+- **Runnable**: has method **void run()**, returns no value, and declares no checked exceptions.
+- **Callable<V>**: has method **V call() throws Exception**, returns a value of type `V`, and may declare checked exceptions.
 
 ~~~java
 import java.util.concurrent.Callable;
@@ -54,13 +54,13 @@ Runnable notifyUser = () ->
 Callable<Integer> calculate = () -> 7 * 7;
 ~~~
 
-Dùng Runnable khi kết quả của tác vụ không cần trả về qua Future. Dùng Callable khi cần một giá trị, hoặc muốn exception được ghi nhận trong kết quả bất đồng bộ.
+Use `Runnable` when no task result needs to be returned through a `Future`. Use `Callable` when a return value is needed, or when checked exceptions should be captured in the asynchronous result.
 
-Không nên suy ra Runnable luôn có tác dụng phụ và Callable luôn thuần khiết. Cả hai đều là code Java bình thường; chúng có thể đọc/ghi trạng thái, gọi I/O và ném các unchecked exceptions.
+Do not assume `Runnable` always has side effects and `Callable` is always pure. Both are ordinary Java code; both can read/write state, perform I/O, and throw unchecked exceptions.
 
-## 4. Tạo ExecutorService bằng Executors
+## 4. Creating an ExecutorService with Executors
 
-Một số lựa chọn hiện hành:
+Common current options:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -71,23 +71,23 @@ ExecutorService sequential = Executors.newSingleThreadExecutor();
 ExecutorService virtual = Executors.newVirtualThreadPerTaskExecutor();
 ~~~
 
-Các factory phục vụ mô hình khác nhau:
+Factories serve different models:
 
-| Factory | Đặc tính | Phù hợp khi |
+| Factory | Characteristics | Suitable When |
 |---|---|---|
-| **newFixedThreadPool(n)** | Có n platform threads hoạt động tối đa; hàng đợi tác vụ có thể tăng | Muốn giới hạn số worker cho tải tương đối kiểm soát được |
-| **newSingleThreadExecutor()** | Thực hiện các tác vụ tuần tự qua một worker | Cần thứ tự xử lý và không muốn hai tác vụ cùng chạy |
-| **newCachedThreadPool()** | Tái sử dụng thread rảnh, có thể tạo thêm rất nhiều platform threads khi tải cao | Chỉ khi kiểm soát nguồn phát sinh công việc và hiểu rõ rủi ro |
-| **newVirtualThreadPerTaskExecutor()** | Tạo virtual thread cho mỗi tác vụ, không phải fixed-size pool | Nhiều tác vụ chờ I/O, có cấu trúc tài nguyên hợp lý |
-| **newScheduledThreadPool(n)** | Pool gồm các worker để thực thi tác vụ theo thời điểm trì hoãn/định kỳ | Scheduler có nhiều công việc cần lập lịch |
+| **newFixedThreadPool(n)** | Up to `n` active platform threads; task queue can grow | You want to cap worker count for relatively controlled load |
+| **newSingleThreadExecutor()** | Executes tasks sequentially through one worker | Ordering is required and two tasks must not overlap |
+| **newCachedThreadPool()** | Reuses idle threads; can spawn very many platform threads under high load | Only when work generation is controlled and risks are understood |
+| **newVirtualThreadPerTaskExecutor()** | Creates a virtual thread per task, not a fixed-size pool | Many I/O-waiting tasks with proper resource limits |
+| **newScheduledThreadPool(n)** | Pool of workers executing delayed/periodic tasks | Schedulers with multiple tasks to run on schedule |
 
-**Lưu ý về tải:** Fixed thread pool thường dùng hàng đợi **không giới hạn dung lượng**; nó giới hạn số worker nhưng không tự giới hạn số tác vụ đang chờ. Cached thread pool không cung cấp giới hạn thread nghiêm ngặt. Cần đặt giới hạn từ tầng tiếp nhận hoặc dùng ThreadPoolExecutor cấu hình queue và rejection policy khi tải có thể bùng nổ.
+**Load note:** Fixed thread pools typically use an **unbounded capacity** queue; they bound the number of workers, not the number of queued tasks. Cached thread pools impose no strict thread limit. Place bounds at the ingestion layer or use `ThreadPoolExecutor` configured with a bounded queue and rejection policy when load can spike.
 
-Trong Java hiện đại, nên dùng **try-with-resources** với ExecutorService có vòng đời ngắn, hoặc quản lý rõ ràng ở lifecycle của ứng dụng. Không nên để executor được tạo mới trên mỗi request mà không đóng.
+In modern Java, prefer **try-with-resources** for short-lived `ExecutorService` instances, or manage them explicitly at the application lifecycle level. Do not create a fresh executor per request without closing it.
 
-## 5. execute khác submit như thế nào?
+## 5. How does execute differ from submit?
 
-**execute(Runnable)** là phương thức của Executor: gửi việc để thực hiện, không trả tay nắm Future.
+**execute(Runnable)** is a method on `Executor`: it submits work to run without returning a `Future` handle.
 
 ~~~java
 import java.util.concurrent.*;
@@ -99,7 +99,7 @@ try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
 }
 ~~~
 
-**submit(...)** là phương thức của ExecutorService: trả **Future** để caller có thể chờ, lấy kết quả, kiểm tra hoặc yêu cầu hủy.
+**submit(...)** is a method on `ExecutorService`: it returns a **Future** so callers can wait, retrieve results, inspect status, or request cancellation.
 
 ~~~java
 import java.util.concurrent.*;
@@ -110,7 +110,7 @@ try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
 }
 ~~~
 
-Các overload quan trọng:
+Key overloads:
 
 ~~~java
 Future<?> first = workers.submit(
@@ -127,44 +127,44 @@ Future<Integer> third = workers.submit(
 );
 ~~~
 
-- **submit(Runnable)** có Future với kết quả bình thường là **null**.
-- **submit(Runnable, result)** trả về đối tượng **result** khi Runnable hoàn tất bình thường.
-- **submit(Callable<V>)** trả về giá trị từ **call()**.
+- **submit(Runnable)** returns a `Future` whose normal completion value is **null**.
+- **submit(Runnable, result)** returns the **result** object once the `Runnable` completes normally.
+- **submit(Callable<V>)** returns the value from **call()**.
 
-Cả **execute** và **submit** đều có thể ném **RejectedExecutionException** khi executor từ chối tác vụ, ví dụ sau khi shutdown hoặc khi pool có chính sách từ chối do quá tải.
+Both **execute** and **submit** can throw **RejectedExecutionException** when the executor rejects a task, such as after shutdown or when a pool's overload rejection policy triggers.
 
-**Quan sát lỗi:** Với task gửi bằng submit, một unchecked exception thường được lưu trong Future và lộ ra khi gọi **get()**. Nếu bỏ quên Future, lỗi có thể không được quan sát ở điểm mong muốn. Đừng giả định rằng một **UncaughtExceptionHandler** sẽ tự xử lý mọi lỗi từ các task được submit.
+**Observing errors:** For tasks submitted via `submit`, an unchecked exception is normally captured inside the `Future` and surfaced when calling **get()**. If you discard the `Future`, failures can go unobserved where expected. Do not assume an **UncaughtExceptionHandler** will automatically handle every error from submitted tasks.
 
-## 6. Future: kết quả có thể chưa sẵn sàng
+## 6. Future: results may not be ready yet
 
-**Future<V>** đại diện cho một computation đã được gửi đi. Sau submit, việc tạo Future **không chứng minh** code của Callable đã chạy hoặc hoàn thành.
+**Future<V>** represents a submitted computation. Right after `submit`, creating a `Future` **does not prove** the `Callable`'s code has run or finished.
 
 ~~~java
 Future<String> result = workers.submit(() -> "completed");
 
-System.out.println(result.isDone()); // Có thể true hoặc false
-System.out.println(result.get());    // Chờ rồi trả "completed"
+System.out.println(result.isDone()); // May be true or false
+System.out.println(result.get());    // Waits, then returns "completed"
 ~~~
 
-Các API chính:
+Key APIs:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| **get()** | Chờ đến khi hoàn thành rồi nhận kết quả; có thể chờ không giới hạn |
-| **get(timeout, unit)** | Chờ tối đa khoảng thời gian quy định |
-| **cancel(mayInterruptIfRunning)** | Cố yêu cầu hủy tác vụ |
-| **isDone()** | Future đã vào trạng thái hoàn tất, bao gồm thành công, lỗi hoặc bị hủy |
-| **isCancelled()** | Future bị hủy trước khi hoàn thành bình thường |
-| **state()** | Trạng thái computation qua API Future hiện hành |
-| **resultNow()**, **exceptionNow()** | Đọc kết quả/lỗi ngay khi trạng thái phù hợp, không chờ |
+| **get()** | Waits until completion and retrieves the result; can wait indefinitely |
+| **get(timeout, unit)** | Waits at most the specified duration |
+| **cancel(mayInterruptIfRunning)** | Attempts to request task cancellation |
+| **isDone()** | Future has entered a terminal state, including success, failure, or cancellation |
+| **isCancelled()** | Future was canceled before completing normally |
+| **state()** | Computation status via current Future API |
+| **resultNow()**, **exceptionNow()** | Reads result/error immediately when in the matching state, without waiting |
 
-**isDone() == true không đồng nghĩa thành công.** Future có thể hoàn thành thất bại hoặc bị hủy. **isCancelled() == true** cho biết trạng thái Future đã bị hủy, nhưng không nhất thiết chứng minh mọi side effect của task đã dừng hoàn toàn.
+**isDone() == true does not imply success.** A `Future` may have finished by failing or being canceled. **isCancelled() == true** indicates the `Future` state is canceled, yet does not necessarily prove all side effects of the task have stopped completely.
 
-Với **Future.state()**, trạng thái thuộc **Future.State** như RUNNING, SUCCESS, FAILED, CANCELLED. **resultNow()** chỉ phù hợp khi task đã thành công; **exceptionNow()** chỉ phù hợp khi task đã thất bại. Gọi không đúng trạng thái có thể ném **IllegalStateException**.
+With **Future.state()**, states belong to **Future.State** such as `RUNNING`, `SUCCESS`, `FAILED`, `CANCELLED`. **resultNow()** is valid only when the task succeeded; **exceptionNow()** is valid only when the task failed. Calling them in the wrong state throws **IllegalStateException**.
 
-## 7. Lấy kết quả có timeout
+## 7. Retrieving results with a timeout
 
-**get()** không có giới hạn thời gian có thể khiến thread gọi chờ mãi khi công việc bị kẹt. Với các request hoặc tác vụ có thời hạn, dùng overload có timeout:
+Unbounded **get()** can make the calling thread wait forever if work gets stuck. For requests or time-bounded tasks, use the timeout overload:
 
 ~~~java
 import java.util.concurrent.*;
@@ -177,7 +177,7 @@ try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
 }
 ~~~
 
-Nếu không kịp hoàn thành, **get(timeout, unit)** ném **TimeoutException**. Điều này có nghĩa **caller hết thời gian chờ**, **không tự động hủy** công việc đã gửi. Future có thể tiếp tục chạy và thực hiện side effects sau khi caller đã từ bỏ việc chờ.
+If not finished in time, **get(timeout, unit)** throws **TimeoutException**. This means **the caller's wait timed out**, **not that submitted work was automatically canceled**. The task may keep running and producing side effects after the caller abandons waiting.
 
 ~~~java
 Future<String> future = workers.submit(this::callRemoteService);
@@ -186,23 +186,23 @@ try {
     String value = future.get(500, TimeUnit.MILLISECONDS);
     use(value);
 } catch (TimeoutException timeout) {
-    future.cancel(true); // Yêu cầu hủy, không bảo đảm task dừng ngay
+    future.cancel(true); // Requests cancellation; does not guarantee immediate stop
     handleTimeout(timeout);
 }
 ~~~
 
-Trong đoạn trên, **callRemoteService**, **use** và **handleTimeout** là các phương thức minh họa của ứng dụng, không phải API JDK. Thao tác thật cần có hợp đồng hủy và giới hạn thời gian của I/O tương ứng; chỉ **Future.get(timeout)** không tạo timeout cho mọi API được gọi bên trong task.
+Above, **callRemoteService**, **use**, and **handleTimeout** are illustrative application methods, not JDK APIs. Real operations need cancellation contracts and timeouts on the underlying I/O itself; **Future.get(timeout)** alone does not impose timeouts on every API called inside the task.
 
-## 8. Ba nhánh lỗi khi Future.get
+## 8. Three error branches in Future.get
 
-Một phương thức chờ Future thường cần phân biệt:
+A method awaiting a `Future` typically needs to distinguish:
 
-- **InterruptedException**: thread đang chờ bị yêu cầu ngắt.
-- **ExecutionException**: computation thất bại; dùng **getCause()** để lấy nguyên nhân.
-- **TimeoutException**: vượt thời gian chờ do caller đặt.
-- Ngoài ra **CancellationException** là unchecked exception khi Future đã bị hủy.
+- **InterruptedException**: the waiting thread was interrupted.
+- **ExecutionException**: the computation failed; use **getCause()** to inspect the cause.
+- **TimeoutException**: the caller's wait budget expired.
+- Additionally, **CancellationException** is an unchecked exception thrown when the `Future` was canceled.
 
-Ví dụ có chiến lược rõ ràng:
+Example with an explicit strategy:
 
 ~~~java
 import java.util.concurrent.*;
@@ -226,29 +226,29 @@ static <T> T await(Future<T> future, long timeoutMillis) {
 }
 ~~~
 
-Việc chuyển checked exception thành unchecked ở đây là **một lựa chọn của adapter**, không phải luật bắt buộc. Nếu caller cần tự xử lý InterruptedException hoặc TimeoutException, tốt hơn có thể cho phương thức khai báo **throws** tương ứng.
+Converting checked exceptions to unchecked here is **an adapter choice**, not a mandatory rule. If callers need to handle `InterruptedException` or `TimeoutException` directly, declaring matching **throws** clauses on the method is often cleaner.
 
-**Không nuốt InterruptedException.** Khi không truyền nó lên dưới dạng checked exception, thường nên khôi phục cờ interrupt bằng **Thread.currentThread().interrupt()** trước khi kết thúc luồng điều khiển đang chờ.
+**Do not swallow InterruptedException.** When not propagating it as a checked exception, normally restore the interrupt flag via **Thread.currentThread().interrupt()** before exiting the waiting control flow.
 
-**Không đổi mọi lỗi task thành null hoặc giá trị mặc định.** Cách làm đó dễ khiến lỗi hạ tầng bị hiểu nhầm là một kết quả nghiệp vụ hợp lệ.
+**Do not turn every task error into null or a default value.** Doing so easily causes infrastructure failures to be misinterpreted as valid business outcomes.
 
-## 9. cancel(false), cancel(true) và hủy hợp tác
+## 9. cancel(false), cancel(true), and cooperative cancellation
 
-**Future.cancel(boolean mayInterruptIfRunning)** yêu cầu hủy execution. Hành vi:
+**Future.cancel(boolean mayInterruptIfRunning)** requests execution cancellation. Behavior:
 
-| Lời gọi | Ý định | Giới hạn |
+| Call | Intent | Limitation |
 |---|---|---|
-| **cancel(false)** | Hủy tác vụ chưa chạy; nếu đang chạy thì không cố interrupt thread | Task đang chạy có thể hoàn tất code của nó |
-| **cancel(true)** | Hủy, đồng thời cố interrupt thread đang thực thi nếu biết thread | Task có thể bỏ qua interrupt hoặc đang ở thao tác không phản ứng tức thì |
+| **cancel(false)** | Cancel an unstarted task; if running, do not attempt to interrupt the thread | An already running task may finish executing its code |
+| **cancel(true)** | Cancel and attempt to interrupt the executing thread if known | The task may ignore interrupts or be in an uninterruptible operation |
 
-**cancel(true) không phải “kill thread”**. Java không cung cấp cơ chế an toàn tổng quát để cưỡng bức dừng mọi phép tính. Interruption là tín hiệu hợp tác; task phải viết code biết quan sát và xử lý nó.
+**cancel(true) is not "kill thread"**. Java provides no general safe mechanism to forcibly abort arbitrary computations. Interruption is a cooperative signal; tasks must be written to observe and handle it.
 
 ~~~java
 Callable<Integer> cooperativeTask = () -> {
     int processed = 0;
 
     while (!Thread.currentThread().isInterrupted()) {
-        // Mô phỏng công việc có khả năng bị ngắt.
+        // Simulate interruptible work.
         Thread.sleep(50);
         processed++;
 
@@ -261,20 +261,20 @@ Callable<Integer> cooperativeTask = () -> {
 };
 ~~~
 
-**Thread.sleep** có thể ném InterruptedException và xóa interrupted status khi ném; trong task được phép khai báo **throws Exception** như Callable, có thể truyền tiếp exception này để việc hủy không bị nuốt.
+**Thread.sleep** can throw `InterruptedException` and clears the interrupted status when throwing; inside a task allowed to declare **throws Exception** like `Callable`, propagating this exception ensures cancellation is not swallowed.
 
-Khi đã có side effect như ghi vào DB hoặc gửi request, hủy Future không đồng nghĩa những side effect ấy được rollback. Cần transaction, idempotency hoặc cơ chế phục hồi riêng.
+Once side effects such as DB writes or external requests have occurred, canceling a `Future` does not roll them back. Dedicated transactions, idempotency, or recovery mechanisms are needed.
 
-## 10. Quan hệ happens-before và an toàn dữ liệu
+## 10. Happens-before relationships and data safety
 
-Java Memory Model quy định một số bảo đảm quan trọng:
+The Java Memory Model specifies several key guarantees:
 
-1. Những hành động trong một thread **trước khi gửi Runnable/Callable** vào ExecutorService *happen-before* hành động của task đó.
-2. Những hành động của task **happen-before** caller nhận thành công kết quả qua **Future.get()** tương ứng.
+1. Actions in a thread **prior to submitting a Runnable/Callable** to an `ExecutorService` *happen-before* the execution of that task.
+2. Actions of a task **happen-before** the caller successfully retrieves the result via the corresponding **Future.get()**.
 
-Điều này giúp việc công bố dữ liệu qua submit/get có ngữ nghĩa bộ nhớ xác định, nhưng **không biến mọi truy cập đồng thời thành thread-safe**.
+This gives data publication across `submit`/`get` deterministic memory semantics, yet **does not make arbitrary concurrent accesses thread-safe**.
 
-Ví dụ một **AtomicInteger** cho phép nhiều task cập nhật bộ đếm với tính nguyên tử:
+For example, an **AtomicInteger** lets multiple tasks increment a counter atomically:
 
 ~~~java
 import java.util.concurrent.*;
@@ -293,49 +293,49 @@ try (ExecutorService workers = Executors.newFixedThreadPool(4)) {
 System.out.println(counter.get()); // 2
 ~~~
 
-Nếu thay AtomicInteger bằng một biến int mutable dùng chung và cho nhiều task tăng bằng **counter++** mà không đồng bộ, có thể xảy ra **data race** và mất cập nhật. ExecutorService chỉ điều phối thực thi, không tự bảo vệ trạng thái dùng chung.
+If you replace `AtomicInteger` with a shared mutable `int` variable and let multiple tasks execute **counter++** without synchronization, **data races** and lost updates can occur. `ExecutorService` only schedules execution; it does not protect shared mutable state on its own.
 
-## 11. Quản lý vòng đời: shutdown, shutdownNow và awaitTermination
+## 11. Lifecycle management: shutdown, shutdownNow, and awaitTermination
 
-Một ứng dụng phải xác định **ai sở hữu executor** và khi nào cần đóng nó.
+An application must define **who owns the executor** and when to close it.
 
 ~~~text
 RUNNING
   | shutdown()
   v
-SHUTDOWN (không nhận task mới, xử lý task đã nhận)
-  | tất cả task hoàn tất
+SHUTDOWN (rejects new tasks, processes already submitted tasks)
+  | all tasks complete
   v
 TERMINATED
 ~~~
 
-Các phương thức:
+Methods:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 |---|---|
-| **shutdown()** | Bắt đầu dừng có trật tự, không nhận task mới; không chờ |
-| **shutdownNow()** | Cố ngắt các task đang chạy, lấy các task chưa bắt đầu ra khỏi hàng đợi; không chờ |
-| **awaitTermination(timeout, unit)** | Chờ executor chấm dứt hoặc hết thời gian chờ |
-| **isShutdown()** | Đã nhận yêu cầu shutdown chưa |
-| **isTerminated()** | Đã hoàn tất việc chấm dứt chưa |
-| **close()** | Đóng ExecutorService, bắt đầu orderly shutdown và chờ chấm dứt |
+| **shutdown()** | Initiates orderly shutdown, rejects new tasks; does not wait |
+| **shutdownNow()** | Attempts to interrupt running tasks and drains unstarted queued tasks; does not wait |
+| **awaitTermination(timeout, unit)** | Waits for executor termination or timeout expiry |
+| **isShutdown()** | Whether shutdown has been requested |
+| **isTerminated()** | Whether termination has completed |
+| **close()** | Closes ExecutorService, initiating orderly shutdown and awaiting termination |
 
-**shutdownNow() là best effort**. Nó không bảo đảm mọi task thực sự dừng; những task không phản ứng với interrupt có thể tiếp tục chạy. Danh sách trả về là các tác vụ chưa bắt đầu; cần quyết định rõ có hủy, lưu lại hay xử lý lại chúng không.
+**shutdownNow() is best effort**. It does not guarantee every task actually stops; tasks that ignore interrupts may keep running. The returned list contains tasks that never started; decide explicitly whether to cancel, persist, or reprocess them.
 
-**close()** trên ExecutorService là API chính thức từ Java 19. Với **try-with-resources**, nó đợi tác vụ hoàn tất trước khi rời phạm vi:
+**close()** on `ExecutorService` has been an official API since Java 19. With **try-with-resources**, it awaits task completion before leaving the scope:
 
 ~~~java
 try (ExecutorService workers = Executors.newFixedThreadPool(3)) {
     workers.submit(() -> System.out.println("task A"));
     workers.submit(() -> System.out.println("task B"));
-} // close() chờ executor kết thúc
+} // close() waits for executor to terminate
 ~~~
 
-Không dùng **close()** như một cơ chế timeout. Nếu task bị kẹt hoặc không bao giờ kết thúc, **close() cũng có thể chờ rất lâu**. Với periodic task không được hủy, càng phải đặc biệt chú ý vòng đời trước khi đóng scheduler.
+Do not use **close()** as a timeout mechanism. If tasks hang or never terminate, **close() can wait indefinitely** as well. With uncanceled periodic tasks, pay extra attention to lifecycle before closing the scheduler.
 
-## 12. Ví dụ shutdown có timeout và phản ứng với interrupt
+## 12. Example shutdown with timeout and interrupt handling
 
-Với executor sống theo vòng đời một ứng dụng dài hạn, có thể chủ động dừng bằng quy trình rõ ràng:
+For an executor living across a long-running application's lifecycle, stop it proactively with an explicit sequence:
 
 ~~~java
 import java.util.concurrent.*;
@@ -358,13 +358,13 @@ static void stopExecutor(ExecutorService executor) {
 }
 ~~~
 
-Đây là ví dụ chiến lược lifecycle: sau khi yêu cầu shutdown và hết budget, thử shutdownNow; khi thread chờ bị interrupt, yêu cầu dừng mạnh hơn rồi khôi phục interrupted status.
+This illustrates a lifecycle strategy: after requesting `shutdown` and exhausting the budget, try `shutdownNow`; if the waiting thread is interrupted, escalate to `shutdownNow` and restore the interrupted status.
 
-Nếu các tác vụ quản lý dữ liệu quan trọng, phải xác định chính sách hoàn tất/rollback/checkpoint trước khi yêu cầu hủy. Không áp dụng ngẫu nhiên thời hạn 5 giây cho mọi hệ thống: con số thích hợp phụ thuộc yêu cầu và SLA.
+If tasks manage critical data, define completion/rollback/checkpoint policies before requesting cancellation. Do not blindly copy a 5-second deadline into every system: appropriate durations depend on requirements and SLAs.
 
-## 13. invokeAll: chạy một nhóm tác vụ rồi nhận danh sách Future
+## 13. invokeAll: running a batch of tasks and receiving a Future list
 
-**invokeAll(tasks)** gửi toàn bộ nhóm Callable và chờ chúng hoàn tất. Kết quả là **List<Future<T>>** theo **thứ tự danh sách task đầu vào**, không theo thứ tự kết thúc thực tế.
+**invokeAll(tasks)** submits the entire collection of `Callable`s and waits for all to finish. It returns a **List<Future<T>>** in **the order of the input task list**, not actual completion order.
 
 ~~~java
 import java.util.List;
@@ -385,15 +385,15 @@ try (ExecutorService workers = Executors.newFixedThreadPool(3)) {
 }
 ~~~
 
-Kết quả có thứ tự **11, 22, 33**, dù ba công việc có thể chạy trên các worker khác nhau.
+Results print in order **11, 22, 33**, even though the three tasks may run on different workers.
 
-Overload **invokeAll(tasks, timeout, unit)** chờ đến khi toàn bộ hoàn tất hoặc hết budget chung; các tác vụ chưa hoàn tất sẽ bị hủy trước khi phương thức trả về. Cần kiểm tra **isCancelled** trên từng Future trước khi lấy kết quả.
+The **invokeAll(tasks, timeout, unit)** overload waits until all finish or the shared budget expires; incomplete tasks are canceled before returning. Check **isCancelled** on each `Future` before retrieving its result.
 
-**Một task ném exception không khiến invokeAll tự ném ExecutionException ngay tại lệnh invokeAll.** Exception của task sẽ được quan sát qua **get()** của Future tương ứng.
+**A task throwing an exception does not make invokeAll throw ExecutionException immediately at the invokeAll call.** The task's exception is observed when calling **get()** on its corresponding `Future`.
 
-## 14. invokeAny: lấy kết quả thành công đầu tiên
+## 14. invokeAny: retrieving the first successful result
 
-**invokeAny(tasks)** trả về kết quả của **một tác vụ hoàn thành thành công**, không phải nhất thiết là tác vụ kết thúc đầu tiên nếu tác vụ đó thất bại.
+**invokeAny(tasks)** returns the result of **one task that completed successfully**, not necessarily the first task to finish if that earlier task failed.
 
 ~~~java
 import java.util.List;
@@ -411,39 +411,39 @@ try (ExecutorService workers = Executors.newFixedThreadPool(3)) {
 }
 ~~~
 
-Kết quả là một trong ba chuỗi, thứ tự phụ thuộc thời gian thực thi và scheduling. Khi có kết quả hợp lệ, các tác vụ còn lại được hủy theo hợp đồng invokeAny; tương tự, nếu không tác vụ nào thành công, API có thể ném **ExecutionException**.
+The result is one of the three strings, depending on execution timing and scheduling. Once a valid result is obtained, remaining tasks are canceled per `invokeAny`'s contract; similarly, if no task succeeds, the API throws **ExecutionException**.
 
-Overload có timeout cho phép đặt tổng ngân sách chờ. Không dùng invokeAny cho những tác vụ có side effects không thể lặp hoặc không thể hủy, ví dụ ba thao tác ghi thanh toán vào ba hệ thống, vì việc nhận một kết quả không tự rollback những thao tác khác.
+The timed overload lets you set an overall wait budget. Never use `invokeAny` for tasks with non-idempotent or uncancellable side effects—such as three payment-charging calls to three systems—because receiving one result does not automatically roll back the others.
 
-**Nên dùng invokeAny** khi thật sự muốn lấy một kết quả từ những nguồn tương đương và đã thiết kế hủy/giải phóng tài nguyên an toàn.
+**Use invokeAny** when you genuinely want one result from equivalent sources and have designed safe cancellation and resource cleanup.
 
-## 15. Saturation, backpressure và hàng đợi không giới hạn
+## 15. Saturation, backpressure, and unbounded queues
 
-Thread pool cố định chỉ giới hạn **số tác vụ chạy đồng thời**, không tự giới hạn số tác vụ nằm chờ. Nếu tốc độ gửi công việc vượt tốc độ xử lý trong thời gian dài, hàng đợi có thể tăng và tiêu thụ bộ nhớ.
+A fixed thread pool bounds only **concurrently executing tasks**, not tasks waiting in the queue. If submission rate exceeds processing rate over time, the queue can grow and consume memory.
 
 ~~~text
 Producer: 2000 jobs/s
         |
         v
-Queue tăng liên tục
+Queue grows continuously
         |
         v
-4 workers: chỉ xử lý 100 jobs/s
+4 workers: process only 100 jobs/s
         |
         v
-Latency và bộ nhớ tăng
+Latency and memory increase
 ~~~
 
-Những cơ chế cần cân nhắc:
+Mechanisms to consider:
 
-1. **Giới hạn lượng việc nhận vào** tại API/consumer trước khi submit.
-2. **Bounded queue** với ThreadPoolExecutor để kiểm soát backlog.
-3. **RejectedExecutionHandler** có chính sách rõ ràng khi bão hòa.
-4. **Metrics** theo số lượng task đang đợi, đang chạy, latency và rejection.
-5. **Cancellation và timeout** cho những việc không còn có giá trị.
-6. **Phân chia pool theo loại workload** nếu task chậm có thể làm đói những task quan trọng.
+1. **Limit accepted work** at the API/consumer boundary before submission.
+2. **Bounded queue** with `ThreadPoolExecutor` to cap backlog.
+3. **RejectedExecutionHandler** with an explicit policy on saturation.
+4. **Metrics** for queued tasks, active tasks, latency, and rejections.
+5. **Cancellation and timeouts** for work that no longer has value.
+6. **Separate pools by workload type** if slow tasks could starve critical tasks.
 
-Ví dụ cấu hình pool giới hạn queue:
+Example configuring a queue-bounded pool:
 
 ~~~java
 import java.util.concurrent.*;
@@ -461,13 +461,13 @@ try (workers) {
 }
 ~~~
 
-Với **AbortPolicy**, khi pool không còn khả năng nhận việc, **RejectedExecutionException** được ném để caller có thể thực hiện backpressure, trả lỗi phù hợp hoặc điều phối retry có kiểm soát.
+With **AbortPolicy**, when the pool can no longer accept work, **RejectedExecutionException** is thrown so the caller can apply backpressure, return an appropriate error, or coordinate controlled retries.
 
-**CallerRunsPolicy** là một lựa chọn khác: khi executor chưa shutdown và từ chối vì bão hòa, task có thể chạy ngay trên thread gửi, tạo hiệu ứng làm chậm producer. Nhưng điều này làm thay đổi độ trễ của caller, và chính sách đó bỏ tác vụ khi executor đã shutdown; phải hiểu kỹ hợp đồng trước khi áp dụng.
+**CallerRunsPolicy** is another option: when the executor has not shut down and rejects due to saturation, the task runs directly on the submitting thread, throttling the producer. However, this alters caller latency, and the policy discards tasks once the executor has shut down; understand the full contract before applying it.
 
-## 16. Đặt tên worker và phân chia trách nhiệm
+## 16. Naming workers and separating responsibilities
 
-Trong môi trường production, tên thread có thể giúp chẩn đoán thread dump và log. Java có API tạo ThreadFactory hiện đại:
+In production, thread names aid diagnosing thread dumps and logs. Java provides a modern `ThreadFactory` builder API:
 
 ~~~java
 import java.util.concurrent.*;
@@ -486,48 +486,48 @@ try (ExecutorService workers =
 }
 ~~~
 
-Đặt tên theo trách nhiệm nghiệp vụ thay vì một tên chung cho toàn bộ tác vụ nền. Điều này không thay thế tracing hoặc request ID: thread pool có thể tái sử dụng cùng worker cho nhiều yêu cầu khác nhau.
+Name threads after their business responsibility rather than one generic label for all background work. This does not replace tracing or request IDs: a thread pool reuses the same worker across many distinct requests.
 
-Cân nhắc pool chuyên biệt cho các loại việc có đặc tính tài nguyên khác nhau; tránh dùng một pool nhỏ cho tác vụ khóa dài rồi gửi các task ngắn phụ thuộc vào chính pool đó.
+Consider dedicated pools for workloads with different resource profiles; avoid sharing a small pool between long-blocking tasks and short tasks that depend on that same pool.
 
-## 17. Lỗi deadlock khi chờ Future trong cùng một pool quá nhỏ
+## 17. Deadlock when awaiting a Future inside a pool that is too small
 
-Một tình huống nguy hiểm:
+A dangerous situation:
 
 ~~~java
-// Anti-pattern: không chạy đoạn này.
+// Anti-pattern: do not run this snippet.
 ExecutorService single = Executors.newSingleThreadExecutor();
 
 Future<Integer> parent = single.submit(() -> {
     Future<Integer> child = single.submit(() -> 42);
-    return child.get(); // Parent giữ worker; child không có worker để chạy
+    return child.get(); // Parent occupies the worker; child has no worker to run
 });
 
-System.out.println(parent.get()); // Có thể chờ mãi
+System.out.println(parent.get()); // May wait forever
 ~~~
 
-Vì chỉ có một worker, task cha giữ worker trong lúc chờ task con; task con lại phải đợi worker rảnh. Đó là **thread-starvation deadlock**.
+Because there is only one worker, the parent task holds that worker while waiting for the child task, while the child waits in the queue for an idle worker. This is **thread-starvation deadlock**.
 
-Cách xử lý phụ thuộc bài toán:
+Fixes depend on the problem:
 
-- Nếu task con chỉ là tính toán nhỏ, gọi trực tiếp thay vì submit lại vào cùng pool.
-- Nếu cần nhiều tác vụ độc lập, sắp xếp luồng điều phối để không giữ worker trong khi chờ một tác vụ phụ thuộc vào chính pool đó.
-- Nếu workload có nhiều lời gọi I/O, cân nhắc virtual threads hoặc một cấu trúc concurrency phù hợp, nhưng vẫn phải kiểm soát số kết nối và trạng thái phụ thuộc.
+- If the child task is just a small computation, call it directly instead of submitting it to the same pool.
+- If multiple independent tasks are needed, structure coordination so a worker is never held blocked waiting on a task queued in the exact same pool.
+- If the workload involves many I/O calls, consider virtual threads or an appropriate concurrency structure, while still bounding connections and dependent state.
 
-Không chỉ tăng pool size lên 2 rồi coi vấn đề đã được giải quyết vĩnh viễn: nếu độ sâu lồng nhau hoặc số task đồng thời tăng, deadlock/starvation có thể tái xuất hiện.
+Do not simply bump pool size to 2 and consider the bug permanently solved: if nesting depth or concurrent task count increases, deadlock/starvation can reappear.
 
-## 18. ScheduledExecutorService: trì hoãn và lập lịch định kỳ
+## 18. ScheduledExecutorService: delays and periodic scheduling
 
-**ScheduledExecutorService** mở rộng ExecutorService để hỗ trợ chạy việc sau khoảng trì hoãn hoặc lặp lại theo chu kỳ. Các phương thức chính:
+**ScheduledExecutorService** extends `ExecutorService` to run work after a delay or repeatedly at intervals. Main methods:
 
-| Phương thức | Tác dụng | Giá trị trả về |
+| Method | Effect | Return Value |
 |---|---|---|
-| **schedule(Runnable, delay, unit)** | Chạy Runnable một lần sau khoảng trì hoãn | ScheduledFuture<?> |
-| **schedule(Callable<V>, delay, unit)** | Chạy Callable một lần rồi trả kết quả | ScheduledFuture<V> |
-| **scheduleAtFixedRate(Runnable, initialDelay, period, unit)** | Lặp với nhịp bắt đầu được tính từ mốc đầu | ScheduledFuture<?> |
-| **scheduleWithFixedDelay(Runnable, initialDelay, delay, unit)** | Lặp với khoảng chờ tính từ khi lần trước kết thúc | ScheduledFuture<?> |
+| **schedule(Runnable, delay, unit)** | Runs Runnable once after a delay | `ScheduledFuture<?>` |
+| **schedule(Callable<V>, delay, unit)** | Runs Callable once and returns result | `ScheduledFuture<V>` |
+| **scheduleAtFixedRate(Runnable, initialDelay, period, unit)** | Repeats with start cadence anchored from initial start | `ScheduledFuture<?>` |
+| **scheduleWithFixedDelay(Runnable, initialDelay, delay, unit)** | Repeats with wait interval measured from previous completion | `ScheduledFuture<?>` |
 
-Tạo scheduler:
+Creating a scheduler:
 
 ~~~java
 import java.util.concurrent.*;
@@ -536,13 +536,13 @@ ScheduledExecutorService scheduler =
     Executors.newScheduledThreadPool(2);
 ~~~
 
-Một scheduler có thể có nhiều worker để thực hiện nhiều tác vụ độc lập. Nó không bảo đảm chính xác đến từng nano giây: thời điểm chạy thực tế phụ thuộc worker rảnh, hệ điều hành, độ trễ thực thi và tải máy.
+A scheduler can have multiple workers to run independent tasks. It does not guarantee nanosecond precision: actual execution time depends on worker availability, the OS, execution latency, and machine load.
 
-**Các tham số delay/period thuộc kiểu tương đối**, không phải mốc ngày giờ trên đồng hồ. Scheduling này không trực tiếp thay thế hệ thống lịch việc “09:00 sáng mỗi ngày theo múi giờ” khi cần xử lý DST và thay đổi quy tắc thời gian.
+**Delay and period arguments are relative durations**, not wall-clock calendar timestamps. This scheduling does not directly replace a "09:00 AM daily by time zone" job scheduler when DST transitions and calendar-rule changes must be handled.
 
-## 19. Chạy tác vụ một lần sau thời gian chờ
+## 19. Running a task once after a delay
 
-Một-shot scheduling:
+One-shot scheduling:
 
 ~~~java
 import java.util.concurrent.*;
@@ -560,15 +560,15 @@ try (ScheduledExecutorService scheduler =
 }
 ~~~
 
-**schedule** trả Future ngay; việc xử lý thực tế chỉ được lên lịch để chạy sau delay tối thiểu trong điều kiện thông thường. Delay bằng 0 hoặc âm được coi là yêu cầu chạy ngay. Số period/delay âm hoặc bằng 0 **không hợp lệ** ở hai phương thức lập lịch định kỳ.
+**schedule** returns a `Future` immediately; actual execution is scheduled to run after at least the specified delay under normal conditions. Zero or negative delays request immediate execution. Zero or negative periods/delays are **invalid** on the two periodic scheduling methods.
 
-**ScheduledFuture.getDelay(unit)** có thể dùng để xem khoảng trì hoãn còn lại theo đơn vị mong muốn. Kết quả này có thể đổi theo thời gian và thậm chí âm khi tác vụ đã đến hạn nhưng chưa được chạy; không dùng nó làm đồng hồ tuyệt đối.
+**ScheduledFuture.getDelay(unit)** can inspect the remaining delay in the desired unit. This value changes over time and can even be negative when a task is overdue and not yet executed; do not treat it as an absolute clock.
 
-Nếu tác vụ chỉ cần chạy một lần, hãy dùng **schedule**, không dùng periodic method rồi tự thiết kế biến đếm để hủy sau lần đầu trừ khi có lý do đặc biệt.
+If a task only needs to run once, use **schedule** rather than scheduling a periodic task and maintaining a manual counter to cancel after the first run unless there is a special reason.
 
-## 20. scheduleAtFixedRate: cố duy trì nhịp bắt đầu
+## 20. scheduleAtFixedRate: aiming to preserve start cadence
 
-Cú pháp:
+Syntax:
 
 ~~~java
 ScheduledFuture<?> periodic = scheduler.scheduleAtFixedRate(
@@ -579,25 +579,25 @@ ScheduledFuture<?> periodic = scheduler.scheduleAtFixedRate(
 );
 ~~~
 
-Ở đây **pollStatus()** là phương thức minh họa. Các mốc đủ điều kiện chạy được định nghĩa gần như:
+Here **pollStatus()** is an illustrative method. Eligible execution targets are defined roughly as:
 
 ~~~text
-lần 1: initialDelay
-lần 2: initialDelay + period
-lần 3: initialDelay + 2 * period
-lần 4: initialDelay + 3 * period
+run 1: initialDelay
+run 2: initialDelay + period
+run 3: initialDelay + 2 * period
+run 4: initialDelay + 3 * period
 ...
 ~~~
 
-Nếu task chạy lâu hơn period, lần sau có thể bắt đầu muộn. **Các lần thực thi của cùng một tác vụ định kỳ không chồng lên nhau**, dù executor có nhiều worker; nhưng các task định kỳ *khác nhau* có thể chạy đồng thời.
+If a task takes longer than `period`, subsequent runs start late. **Executions of the same periodic task never overlap concurrently**, even when the executor has multiple workers; however, *different* periodic tasks may execute concurrently.
 
-Ví dụ period 5 giây mà một lần xử lý kéo dài 8 giây: lịch bắt đầu lần tiếp theo bị trễ, không có bảo đảm rằng số lần chạy bám đúng tần suất lý tưởng. Phương thức này phù hợp khi mục tiêu là **duy trì nhịp kiểm tra** và thời gian chạy thông thường nhỏ so với period.
+For example, with a 5-second period and an 8-second run, the next start is delayed, with no guarantee that run counts keep up with the ideal rate. This method fits when the goal is **maintaining a polling cadence** and typical execution time is small compared to `period`.
 
-**Không đồng nhất fixed rate với exactly-once scheduling**. Nó không tự lưu trạng thái lịch bền vững; tiến trình dừng/restart có thể làm mất các lần chạy, và việc gọi hàm trong task có thể thất bại.
+**Do not equate fixed rate with exactly-once scheduling**. It does not persist schedule state durably; process stops/restarts lose scheduled runs, and task execution itself can fail.
 
-## 21. scheduleWithFixedDelay: đợi sau khi lần trước kết thúc
+## 21. scheduleWithFixedDelay: waiting after the previous run ends
 
-Cú pháp:
+Syntax:
 
 ~~~java
 ScheduledFuture<?> periodic = scheduler.scheduleWithFixedDelay(
@@ -608,29 +608,29 @@ ScheduledFuture<?> periodic = scheduler.scheduleWithFixedDelay(
 );
 ~~~
 
-Ở đây **refreshCache()** là phương thức minh họa. Phương thức này tính khoảng trì hoãn giữa:
+Here **refreshCache()** is an illustrative method. This method measures delay between:
 
-**Thời điểm kết thúc một lần chạy → thời điểm đủ điều kiện bắt đầu lần tiếp theo.**
+**Completion of one run → eligibility to start the next run.**
 
 ~~~text
-Task bắt đầu ── chạy 8 giây ── kết thúc
-                               └── đợi 5 giây ── task tiếp theo
+Task starts ── runs 8 seconds ── finishes
+                                 └── waits 5 seconds ── next task
 ~~~
 
-Khác với fixed-rate, fixed-delay không cố bám các mốc **initialDelay + n × period**. Nó phù hợp với việc cần **thời gian nghỉ sau mỗi lần chạy**, như quét hàng đợi hoặc đồng bộ cache để tránh hai lần xử lý quá sát nhau.
+Unlike fixed-rate, fixed-delay does not attempt to hit **initialDelay + n × period** targets. It fits tasks needing **a cooldown interval after each execution**, such as queue scanning or cache syncing so consecutive runs do not crowd together.
 
-Tương tự fixed-rate, các lần chạy của **cùng một periodic task** không chồng lên nhau. Những tác vụ khác vẫn có thể chạy trên thread khác nếu executor có tài nguyên.
+Like fixed-rate, executions of **the same periodic task** never overlap. Other tasks may still run on other threads if executor capacity permits.
 
-| Thuộc tính | Fixed rate | Fixed delay |
+| Property | Fixed rate | Fixed delay |
 |---|---|---|
-| Mốc tính lần tiếp theo | Từ lịch bắt đầu lý tưởng | Từ lúc lần trước kết thúc |
-| Task chạy chậm | Có thể gây lần sau bắt đầu muộn, sát lần trước | Luôn có khoảng đợi sau khi hoàn tất |
-| Các lần chạy cùng task chồng lên nhau | Không | Không |
-| Phù hợp | Kiểm tra theo nhịp cố định | Polling/cập nhật cần khoảng nghỉ |
+| Next-run calculation anchor | Ideal start schedule | Previous completion time |
+| Slow task execution | Next run may start late, back-to-back | Always preserves wait gap after finishing |
+| Overlapping runs of same task | No | No |
+| Best fit | Fixed-cadence checks | Polling/syncing needing a rest interval |
 
-## 22. Ngoại lệ trong periodic task có thể dừng cả lịch
+## 22. Exceptions in periodic tasks stop the entire schedule
 
-Một điểm đặc biệt quan trọng: nếu Runnable được lập lịch bằng **scheduleAtFixedRate** hoặc **scheduleWithFixedDelay** ném exception không được xử lý, **các lần thực thi tiếp theo của cùng periodic task bị ngừng**.
+A critical detail: if a `Runnable` scheduled via **scheduleAtFixedRate** or **scheduleWithFixedDelay** throws an unhandled exception, **subsequent executions of that periodic task are canceled**.
 
 ~~~java
 ScheduledFuture<?> periodic = scheduler.scheduleAtFixedRate(
@@ -641,9 +641,9 @@ ScheduledFuture<?> periodic = scheduler.scheduleAtFixedRate(
 );
 ~~~
 
-Sau lần đầu thất bại, **periodic.isDone()** trở thành true và **periodic.get()** ném **ExecutionException** chứa lỗi gốc. **Future.get() của một periodic task bình thường không bao giờ trả về thành công**, vì đó là tác vụ không được xác định điểm kết thúc; nó chỉ chấm dứt do hủy, executor dừng hoặc lỗi.
+After the first failure, **periodic.isDone()** becomes `true` and **periodic.get()** throws **ExecutionException** wrapping the root cause. **Future.get() on a healthy periodic task never returns normally**, because it is an open-ended task; it terminates only on cancellation, executor shutdown, or error.
 
-Nếu yêu cầu hệ thống là tiếp tục chạy sau **lỗi dự kiến có thể phục hồi**, hãy xử lý chúng bên trong task và ghi nhận tín hiệu vận hành:
+If the system requirement is to continue running after **expected recoverable errors**, handle them inside the task and emit operational signals:
 
 ~~~java
 Runnable resilientPolling = () -> {
@@ -655,13 +655,13 @@ Runnable resilientPolling = () -> {
 };
 ~~~
 
-Trong ví dụ, **pollOnce**, **recordFailure** và **TemporaryDependencyException** là thành phần giả định của ứng dụng. Chỉ nên catch những lỗi đã có chính sách phục hồi; không dùng **catch (Throwable)** để nuốt cả lỗi nghiêm trọng hoặc tiếp tục chạy trên trạng thái hỏng.
+In this example, **pollOnce**, **recordFailure**, and **TemporaryDependencyException** are assumed application components. Catch only errors with defined recovery policies; never use **catch (Throwable)** to swallow critical errors or keep running over corrupted state.
 
-Khi lỗi không thể phục hồi, dừng tác vụ và báo động thường đúng hơn là lặp vô hạn mà không có observability.
+When errors are unrecoverable, stopping the task and alerting is usually better than looping forever without observability.
 
-## 23. Hủy lịch và chính sách shutdown của scheduler
+## 23. Canceling schedules and scheduler shutdown policies
 
-Một periodic task thường phải được hủy chủ động:
+Periodic tasks typically require explicit cancellation:
 
 ~~~java
 ScheduledFuture<?> handle = scheduler.scheduleAtFixedRate(
@@ -669,19 +669,19 @@ ScheduledFuture<?> handle = scheduler.scheduleAtFixedRate(
     0, 1, TimeUnit.SECONDS
 );
 
-// Sau khi đạt điều kiện dừng:
+// Once stop condition is met:
 handle.cancel(false);
 ~~~
 
-Với phương thức **cancel(false)**, lần chạy đang thực hiện có thể tiếp tục tới khi kết thúc; các lần được lên lịch sau đó sẽ bị ngừng theo hợp đồng Future. Với **cancel(true)**, executor cố interrupt một lần chạy đang hoạt động.
+With **cancel(false)**, an in-progress run may finish; future scheduled runs stop per `Future`'s contract. With **cancel(true)**, the executor attempts to interrupt an active run.
 
-**Quan trọng khi đóng scheduler:**
+**Important when closing a scheduler:**
 
-- Với ScheduledThreadPoolExecutor, các periodic tasks **không tiếp tục lặp sau shutdown theo chính sách mặc định**.
-- Các tác vụ one-shot đã được trì hoãn nhưng chưa đến hạn **có thể vẫn được thực hiện sau shutdown** theo chính sách mặc định.
-- **close()** đợi executor chấm dứt; nếu còn delayed task rất xa trong tương lai và chính sách cho phép nó chạy, close có thể chờ lâu.
+- On `ScheduledThreadPoolExecutor`, periodic tasks **do not continue repeating after shutdown under the default policy**.
+- One-shot delayed tasks whose delay has not yet expired **may still execute after shutdown** under the default policy.
+- **close()** waits for executor termination; if a delayed task sits far in the future and policy allows it to run, `close` can wait a long time.
 
-Nếu bạn sở hữu ScheduledThreadPoolExecutor và cần thay chính sách, có thể cấu hình:
+If you own a `ScheduledThreadPoolExecutor` and need to adjust policies, configure:
 
 ~~~java
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -694,26 +694,26 @@ timer.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
 timer.setRemoveOnCancelPolicy(true);
 ~~~
 
-- **setExecuteExistingDelayedTasksAfterShutdownPolicy(false)**: không tiếp tục những one-shot delayed tasks chưa đến hạn sau shutdown.
-- **setContinueExistingPeriodicTasksAfterShutdownPolicy(false)**: không tiếp tục periodic tasks sau shutdown.
-- **setRemoveOnCancelPolicy(true)**: xóa các tác vụ đã hủy khỏi delayed queue sớm hơn, giúp hạn chế giữ tham chiếu khi hủy số lượng lớn lịch xa tương lai.
+- **setExecuteExistingDelayedTasksAfterShutdownPolicy(false)**: do not run pending one-shot delayed tasks after shutdown.
+- **setContinueExistingPeriodicTasksAfterShutdownPolicy(false)**: do not continue periodic tasks after shutdown.
+- **setRemoveOnCancelPolicy(true)**: removes canceled tasks from the delayed queue promptly, avoiding retaining references when canceling many far-future tasks.
 
-Chỉ cấu hình những chính sách bạn thật sự cần; các giá trị mặc định và tác động phải được xem trong tài liệu của implementation tương ứng.
+Configure only the policies you genuinely need; verify defaults and effects in the corresponding implementation's documentation.
 
-## 24. Không dùng fixed-rate 24 giờ cho lịch 09:00 mỗi ngày
+## 24. Do not use a 24-hour fixed rate for a daily 09:00 schedule
 
-Một nhiệm vụ “gửi báo cáo lúc 09:00 hằng ngày theo múi giờ của người dùng” **không đồng nhất** với “chạy mỗi 24 giờ”, đặc biệt khi có thay đổi DST.
+A job to "send a report at 09:00 daily in the user's time zone" is **not equivalent** to "run every 24 hours," especially across DST transitions.
 
-**ScheduledExecutorService** nhận delay tương đối. Để lập lịch theo thời gian dân sự:
+**ScheduledExecutorService** takes relative delays. To schedule by civil calendar time:
 
-1. Xác định **ZoneId**, **LocalTime**, quy tắc ngày được phép chạy và chính sách DST.
-2. Tính lần chạy **ZonedDateTime** kế tiếp theo quy tắc lịch.
-3. Đổi thành **Instant** rồi tính delay từ đồng hồ hiện tại.
-4. Gọi **schedule** cho đúng một lần chạy.
-5. Sau khi xử lý, tính lại lần chạy tiếp theo từ quy tắc lịch (không cộng 24 giờ vào Instant cũ).
-6. Xử lý restart và missed executions theo yêu cầu nghiệp vụ.
+1. Identify the **ZoneId**, **LocalTime**, eligible day rules, and DST policy.
+2. Compute the next **ZonedDateTime** run per calendar rules.
+3. Convert to an **Instant** and compute the delay from the current clock.
+4. Call **schedule** for a single run.
+5. After execution, recompute the next run from the calendar rules (never add 24 hours to the old `Instant`).
+6. Handle restarts and missed executions per business requirements.
 
-Ví dụ xác định ngày/giờ kế tiếp ở một vùng:
+Example computing the next run date/time in a zone:
 
 ~~~java
 import java.time.*;
@@ -736,7 +736,7 @@ static ZonedDateTime nextDailyRun(
 }
 ~~~
 
-Khi có giá trị **candidate**, có thể lấy delay:
+Once **candidate** is computed, obtain the delay:
 
 ~~~java
 Instant current = Instant.now(clock);
@@ -751,11 +751,11 @@ ScheduledFuture<?> alarm = scheduler.schedule(
 );
 ~~~
 
-Đây là khung minh họa; **runDailyJob()** là hàm nghiệp vụ. Với hệ thống thực tế, phải định nghĩa **gap/overlap DST**, cách xử lý độ phân giải làm tròn, lịch bỏ lỡ, thay đổi múi giờ và chênh lệch đồng hồ. Nếu lịch yêu cầu bảo đảm bền vững qua restart, chỉ một in-memory scheduler là chưa đủ: cần lưu lịch và trạng thái thực thi hoặc dùng hệ thống job scheduler phù hợp.
+This is an illustrative skeleton; **runDailyJob()** is the business function. Real systems must define **DST gaps/overlaps**, rounding resolution handling, missed runs, time-zone changes, and clock drift. If schedules must survive restarts, an in-memory scheduler alone is insufficient: persist schedules and execution state or use a dedicated job scheduler.
 
-## 25. Virtual threads và ExecutorService trong Java 27
+## 25. Virtual threads and ExecutorService in Java 27
 
-**Executors.newVirtualThreadPerTaskExecutor()** là API chính thức từ Java 21. Nó tạo một virtual thread riêng cho mỗi tác vụ được gửi, không phải một pool platform threads cố định.
+**Executors.newVirtualThreadPerTaskExecutor()** has been an official API since Java 21. It creates a dedicated virtual thread for each submitted task, rather than a fixed pool of platform threads.
 
 ~~~java
 import java.util.concurrent.*;
@@ -764,7 +764,7 @@ try (ExecutorService tasks =
          Executors.newVirtualThreadPerTaskExecutor()) {
 
     Future<String> result = tasks.submit(() -> {
-        // Minh họa: tác vụ chờ I/O có thể sử dụng virtual thread.
+        // Illustration: I/O-waiting task can use a virtual thread.
         return "done";
     });
 
@@ -772,17 +772,17 @@ try (ExecutorService tasks =
 }
 ~~~
 
-Virtual threads đặc biệt hữu ích khi có nhiều tác vụ **chờ I/O**. Không nên hiểu rằng chúng làm tác vụ **CPU-bound** nhanh hơn theo cùng một tỷ lệ hoặc loại bỏ nhu cầu giới hạn kết nối DB/API. Tài nguyên hữu hạn nằm ở database connections, network, memory và downstream rate limits vẫn cần được bảo vệ.
+Virtual threads are especially helpful when there are many **I/O-waiting** tasks. Do not assume they speed up **CPU-bound** tasks proportionally or remove the need to bound DB/API connections. Finite resources in database connections, network, memory, and downstream rate limits still require protection.
 
-**Không có một API chuẩn tương đương “newScheduledVirtualThreadPerTaskExecutor” trong các factory thông dụng.** Có thể dùng một ScheduledExecutorService để kích hoạt việc theo lịch, sau đó chuyển tác vụ I/O sang virtual-thread executor có vòng đời riêng nếu thật sự cần. Khi làm vậy, phải thiết kế kỹ việc hủy, ngắt và đóng cả hai executor.
+**There is no standard equivalent like "newScheduledVirtualThreadPerTaskExecutor" among the common factories.** You can use a `ScheduledExecutorService` to trigger scheduled work and then dispatch I/O tasks to a virtual-thread executor with its own lifecycle if truly needed. When doing so, carefully design cancellation, interruption, and closing of both executors.
 
-Không sử dụng preview structured-concurrency API chỉ để giải bài toán ExecutorService/Future cơ bản khi các API ổn định ở đây đã đáp ứng yêu cầu.
+Do not pull in preview structured-concurrency APIs just to solve basic `ExecutorService`/`Future` problems when stable APIs here already meet the requirements.
 
-## 26. Future khác CompletableFuture ở điểm nào?
+## 26. How does Future differ from CompletableFuture?
 
-**Future** là một tay nắm đơn giản để kiểm tra/hủy/chờ một công việc. Nó không cung cấp chuỗi callback biến đổi kết quả theo kiểu pipeline làm mục tiêu chính.
+**Future** is a simple handle to check, cancel, or await a single piece of work. Its primary design is not pipeline-style callback chaining to transform results.
 
-**CompletableFuture** bổ sung các phương thức như **thenApply**, **thenCompose**, **thenCombine**, **exceptionally** và **handle**:
+**CompletableFuture** adds methods such as **thenApply**, **thenCompose**, **thenCombine**, **exceptionally**, and **handle**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -794,17 +794,17 @@ CompletableFuture<Integer> answer =
 System.out.println(answer.join()); // 42
 ~~~
 
-Cần phân biệt:
+Distinguish:
 
-- **ExecutorService + Future**: dễ hiểu khi muốn chủ động quản lý worker, submit nhiều Callable và chờ kết quả.
-- **CompletableFuture**: thuận tiện khi muốn kết hợp các bước bất đồng bộ hoặc đăng ký hành động khi kết quả đến.
-- **ScheduledExecutorService**: phù hợp khi cần thời điểm trì hoãn hoặc thực thi định kỳ.
+- **ExecutorService + Future**: straightforward when actively managing workers, submitting multiple Callables, and awaiting results.
+- **CompletableFuture**: convenient for composing asynchronous stages or registering actions upon result arrival.
+- **ScheduledExecutorService**: suitable when delayed triggers or periodic execution are needed.
 
-CompletableFuture không tự thay thế scheduler và không tự bảo đảm tác vụ chạy trong thread pool có giới hạn. Với **supplyAsync** không truyền Executor, phải hiểu rõ executor mặc định được sử dụng và tác động đến tải chung.
+`CompletableFuture` does not replace a scheduler and does not automatically ensure tasks run in a bounded thread pool. With **supplyAsync** without passing an `Executor`, understand which default executor is used and its impact on overall load.
 
-## 27. Ví dụ hoàn chỉnh: executor, Future và scheduler
+## 27. Complete example: executor, Future, and scheduler
 
-Ví dụ độc lập **ExecutorAndSchedulerDemo.java** kết hợp Callable, kết quả có timeout, one-shot schedule và periodic task với hủy rõ ràng.
+Standalone example **ExecutorAndSchedulerDemo.java** combining `Callable`, timed results, one-shot scheduling, and a periodic task with explicit cancellation.
 
 ~~~java
 import java.util.concurrent.*;
@@ -856,7 +856,7 @@ public class ExecutorAndSchedulerDemo {
                 System.out.println("Observed three ticks: " + completed);
 
             } finally {
-                // Hủy lịch định kỳ để close() không phải chờ vô hạn.
+                // Cancel periodic schedule so close() does not wait forever.
                 periodic.cancel(false);
             }
         }
@@ -864,14 +864,14 @@ public class ExecutorAndSchedulerDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ExecutorAndSchedulerDemo.java
 java ExecutorAndSchedulerDemo
 ~~~
 
-Đầu ra điển hình:
+Typical output:
 
 ~~~text
 Results: 49, 121
@@ -882,83 +882,83 @@ Tick 3
 Observed three ticks: true
 ~~~
 
-**Thứ tự và thời điểm thực tế của log có thể thay đổi.** Không viết unit test phụ thuộc vào việc các thread in ra theo trình tự chính xác nếu hợp đồng không yêu cầu thứ tự đó. Trên máy quá tải, một thao tác có timeout cũng có thể thất bại; khi đó chương trình minh họa sẽ ném exception theo **throws Exception** của main.
+**Actual log order and timing can vary.** Never write unit tests depending on threads printing in an exact sequence unless required by contract. On an overloaded machine, a timed operation may also time out; in that case this demo propagates the exception via `main`'s **throws Exception**.
 
-**Vì sao demo có thể kết thúc?** Future.get chờ các Callable hoàn thành; one-shot scheduled task có kết quả; CountDownLatch chờ đủ ba lần chạy; khối finally **cancel(false)** dừng các lần chạy periodic tiếp theo; try-with-resources đóng executor và scheduler.
+**Why can the demo terminate cleanly?** `Future.get` awaits the Callables; the one-shot scheduled task produces a result; `CountDownLatch` awaits three executions; `finally` calls **cancel(false)** to stop further periodic runs; try-with-resources closes both executor and scheduler.
 
-## 28. Các lỗi phổ biến và cách phòng tránh
+## 28. Common mistakes and how to prevent them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Request xử lý chậm dù đã submit task | Caller gọi **get()** ngay và chờ | Chỉ block khi cần, dùng timeout hoặc mô hình khác |
-| Future.isDone() true nhưng không có kết quả | Task lỗi hoặc bị cancel | Kiểm tra trạng thái; xử lý ExecutionException/CancellationException |
-| **get(timeout)** hết hạn nhưng task vẫn chạy | Timeout chỉ giới hạn thời gian chờ | Xem xét cancel(true), timeout của I/O và hủy hợp tác |
-| **cancel(true)** không dừng công việc | Task không phản ứng với interrupt | Thiết kế interruption, resource timeout, idempotency |
-| Executor không tắt sau khi main xong | Pool còn hoạt động hoặc task không kết thúc | close/shutdown và lifecycle rõ ràng |
-| close() chờ rất lâu | Task kẹt hoặc delayed task còn lâu mới chạy | Giới hạn task và chính sách shutdown scheduler |
-| Fixed pool bị tăng RAM | Hàng đợi không giới hạn, producer nhanh hơn consumer | Bounded queue, backpressure, rejection |
-| Cached pool tạo nhiều thread | Không có giới hạn hợp lý từ workload | Kiểm soát tải, chọn pool/virtual threads phù hợp |
-| Nested Future.get bị treo trong single-thread pool | Task cha chờ task con cùng pool | Đổi cấu trúc phụ thuộc hoặc executor |
-| Periodic task tự nhiên ngừng chạy | Một lần chạy ném exception | Quan sát ScheduledFuture; xử lý lỗi dự kiến |
-| **periodicFuture.get()** không trả về | Tác vụ định kỳ không có kết quả thành công cuối cùng | Không dùng get để đợi “một tick”; dùng latch/metric/event |
-| Fixed rate bị trễ khi task chạy chậm | Lần chạy lâu hơn period | Đánh giá fixed-delay, giảm workload, mở rộng năng lực có kiểm soát |
-| Báo cáo hằng ngày lệch 1 giờ khi DST | Sử dụng fixed-rate 24 giờ | Tính lại giờ địa phương theo ZoneId |
-| Shutdown không nhận task mới | Executor đã shutdown | Quản lý lifecycle và xử lý RejectedExecutionException |
-| Dữ liệu bị mất khi nhiều task tăng counter | Trạng thái dùng chung không có đồng bộ | AtomicInteger, lock hoặc concurrent collections |
-| Lỗi task không xuất hiện trong log | Future từ submit không được quan sát | Lưu và xử lý Future, có chính sách logging |
-| Tưởng virtual threads là vô hạn tài nguyên | I/O/downstream vẫn có giới hạn | Semaphore/rate limit/connection pool |
-| Tác vụ bị hủy nhưng side effect vẫn xảy ra | Hủy không rollback tác vụ đã chạy | Idempotency và transaction phù hợp |
+| Request handles slowly despite submitting tasks | Caller immediately calls **get()** and blocks | Block only when necessary; use timeouts or another model |
+| Future.isDone() is true but no result exists | Task failed or was canceled | Inspect state; handle ExecutionException/CancellationException |
+| **get(timeout)** expires yet task keeps running | Timeout bounds only the wait | Consider cancel(true), I/O timeouts, and cooperative cancellation |
+| **cancel(true)** does not stop work | Task ignores interrupts | Design interruption checks, resource timeouts, idempotency |
+| Executor does not exit after main finishes | Pool still active or task never ends | Explicit close/shutdown and clear lifecycle |
+| close() hangs a very long time | Stuck task or far-future delayed task | Bound tasks and configure scheduler shutdown policies |
+| Fixed pool RAM usage grows | Unbounded queue, producer faster than consumer | Bounded queue, backpressure, rejection |
+| Cached pool spawns too many threads | Unbounded workload ingestion | Control load; pick bounded pool or virtual threads appropriately |
+| Nested Future.get hangs in single-thread pool | Parent task awaits child task in same pool | Restructure dependencies or change executors |
+| Periodic task silently stops running | One run threw an exception | Observe ScheduledFuture; handle expected errors |
+| **periodicFuture.get()** never returns | Periodic tasks have no final success value | Do not use get to await "one tick"; use latches/metrics/events |
+| Fixed rate falls behind on slow tasks | Execution exceeds period | Evaluate fixed-delay, shrink work, scale capacity carefully |
+| Daily report shifts by 1 hour on DST | Used 24-hour fixed-rate | Recompute local civil time using ZoneId |
+| Shutdown rejects new tasks | Executor already shut down | Manage lifecycle and handle RejectedExecutionException |
+| Data lost when tasks increment a counter | Unsynchronized shared state | AtomicInteger, locks, or concurrent collections |
+| Task errors missing from logs | Future from submit was ignored | Retain and observe Futures with a logging policy |
+| Assuming virtual threads grant infinite resources | I/O/downstream limits still exist | Semaphores/rate limits/connection pools |
+| Task canceled yet side effects still happened | Cancellation does not roll back prior work | Idempotency and proper transactions |
 
-## 29. Bài tập thực hành
+## 29. Practice exercises
 
-**Bài tập 1 — Callable và Future:** Dùng fixed thread pool ba worker để tính bình phương các số 1 đến 10. Thu Future theo thứ tự và in kết quả; giải thích thứ tự kết quả có thể khác thứ tự hoàn tất task.
+**Exercise 1 — Callable and Future:** Use a three-worker fixed thread pool to compute squares of numbers 1 through 10. Collect Futures in order and print results; explain why result order can differ from task completion order.
 
-**Bài tập 2 — Timeout và interruption:** Tạo một Callable ngủ khoảng một giây và gọi get với timeout 100 ms. Bắt TimeoutException, gọi cancel(true), rồi cho task phản ứng đúng với InterruptedException. Không dựa vào kiểm tra isDone để suy ra mọi side effect chắc chắn đã dừng.
+**Exercise 2 — Timeout and interruption:** Create a Callable sleeping for one second and call `get` with a 100 ms timeout. Catch `TimeoutException`, call `cancel(true)`, and have the task respond properly to `InterruptedException`. Do not rely on `isDone` alone to infer all side effects stopped.
 
-**Bài tập 3 — invokeAll/invokeAny:** Mô phỏng ba nguồn cung cấp dữ liệu có thời gian phản hồi khác nhau. So sánh invokeAll và invokeAny về thời điểm trả kết quả, thứ tự và cách hủy các tác vụ còn lại. Thêm trường hợp một nguồn lỗi.
+**Exercise 3 — invokeAll/invokeAny:** Simulate three data sources with different response times. Compare `invokeAll` and `invokeAny` regarding return timing, ordering, and how remaining tasks are canceled. Add a case where one source fails.
 
-**Bài tập 4 — Hai kiểu lịch định kỳ:** Với một Runnable xử lý trong 250 ms và khoảng lập lịch 100 ms, quan sát fixed-rate và fixed-delay. Dùng System.nanoTime để đo **khoảng cách các lần bắt đầu**, không suy ra deadline từ log thời gian tường.
+**Exercise 4 — Two periodic modes:** With a Runnable taking 250 ms and a 100 ms schedule interval, observe fixed-rate vs. fixed-delay. Use `System.nanoTime` to measure **intervals between starts** rather than deriving deadlines from wall-clock timestamps.
 
-**Bài tập 5 — Periodic exception:** Lập lịch một Runnable ném RuntimeException ở lần thứ ba. Quan sát **isDone**, **get** và việc những lần chạy sau bị ngừng. Đề xuất chính sách retry hoặc cách chuyển sang dừng và cảnh báo.
+**Exercise 5 — Periodic exception:** Schedule a Runnable that throws `RuntimeException` on its third run. Observe **isDone**, **get**, and how subsequent executions stop. Propose a retry policy or transition to stopping and alerting.
 
-**Bài tập 6 — Bounded pool:** Dùng ThreadPoolExecutor với hai worker, hàng đợi nhỏ và AbortPolicy. Gửi nhiều task chậm rồi kiểm tra RejectedExecutionException. Xác định cách caller trả lời khi quá tải thay vì retry vô hạn.
+**Exercise 6 — Bounded pool:** Use `ThreadPoolExecutor` with two workers, a small queue, and `AbortPolicy`. Submit many slow tasks and inspect `RejectedExecutionException`. Define how callers respond under overload instead of retrying forever.
 
-**Bài tập 7 — Daily schedule:** Thiết kế lần chạy kế tiếp lúc 09:00 theo America/New_York cho ngày trước và sau DST. Trình bày cách tính delay từ Instant hiện tại và cách lên lịch lại sau mỗi lần hoàn tất.
+**Exercise 7 — Daily schedule:** Design computing the next 09:00 run in `America/New_York` for days before and after DST. Show how delay is computed from current `Instant` and how to reschedule after each completion.
 
-**Bài tập 8 — Vòng đời:** Viết một service sở hữu ExecutorService, có phương thức start/stop. Khi stop, ngừng nhận task, cho task cũ một thời hạn hoàn tất, sau đó yêu cầu hủy và ghi metric. Kiểm thử riêng trường hợp thread chờ bị interrupt.
+**Exercise 8 — Lifecycle:** Write a service owning an `ExecutorService` with `start`/`stop` methods. On stop, reject new tasks, give existing tasks a deadline to finish, then request cancellation and emit metrics. Separately test the case where the waiting thread is interrupted.
 
-## 30. Checklist khi dùng ExecutorService trong Java 27
+## 30. Checklist for using ExecutorService in Java 27
 
-- [ ] Chọn **Runnable** khi không cần giá trị trả về, **Callable** khi cần result/checked exception.
-- [ ] Biết rõ khác biệt giữa **execute** và **submit**.
-- [ ] Không coi **submit** là bằng chứng tác vụ đã hoàn thành.
-- [ ] Dùng **get(timeout, unit)** hoặc ngân sách chờ có ý nghĩa thay vì chờ vô hạn khi cần deadline.
-- [ ] Phân biệt **ExecutionException**, **TimeoutException**, **InterruptedException** và **CancellationException**.
-- [ ] Không nuốt interrupt; khôi phục interrupted status khi không truyền checked exception lên caller.
-- [ ] Hiểu rằng **cancel(true)** chỉ cố gắng interrupt, không rollback side effect.
-- [ ] Đảm bảo shared mutable state có cơ chế đồng bộ phù hợp.
-- [ ] Tách vòng đời của executor khỏi vòng đời từng request khi cần.
-- [ ] Dùng try-with-resources hoặc shutdown/awaitTermination với owner rõ ràng.
-- [ ] Không coi **shutdownNow** là bảo đảm cưỡng bức chấm dứt mọi task.
-- [ ] Giới hạn backlog hoặc có backpressure/rejection policy khi tải có thể tăng mạnh.
-- [ ] Tránh deadlock khi một task chờ task con chạy trong cùng pool nhỏ.
-- [ ] Chọn **schedule** cho one-shot, **fixed-rate** cho nhịp, **fixed-delay** cho khoảng nghỉ sau xử lý.
-- [ ] Không gọi **get()** trên periodic future để đợi một lần chạy bình thường.
-- [ ] Quan sát lỗi định kỳ; một lần ném exception có thể dừng cả lịch.
-- [ ] Hủy periodic tasks và hiểu chính sách delayed tasks khi shutdown scheduler.
-- [ ] Không dùng chu kỳ 24 giờ thay cho lịch 09:00 hằng ngày nếu có ZoneId/DST.
-- [ ] Dùng virtual threads khi mô hình nhiều I/O-waiting tasks phù hợp, nhưng vẫn giới hạn tài nguyên ngoài.
-- [ ] Viết test cho shutdown, cancel, timeout, rejection, interruption và lỗi định kỳ.
+- [ ] Choose **Runnable** when no return value is needed, **Callable** when a result or checked exception is needed.
+- [ ] Clearly distinguish **execute** from **submit**.
+- [ ] Never treat **submit** as proof that a task has completed.
+- [ ] Use **get(timeout, unit)** or meaningful wait budgets instead of waiting indefinitely when deadlines exist.
+- [ ] Distinguish **ExecutionException**, **TimeoutException**, **InterruptedException**, and **CancellationException**.
+- [ ] Never swallow interrupts; restore interrupted status when not propagating checked exceptions to callers.
+- [ ] Understand that **cancel(true)** only attempts interruption and does not roll back side effects.
+- [ ] Ensure shared mutable state has appropriate synchronization.
+- [ ] Decouple executor lifecycle from individual request lifecycles where needed.
+- [ ] Use try-with-resources or `shutdown`/`awaitTermination` with clear ownership.
+- [ ] Never treat **shutdownNow** as a guarantee of forcibly terminating every task.
+- [ ] Bound backlogs or apply backpressure/rejection policies when load can surge.
+- [ ] Avoid deadlocks where a task awaits subtasks running in the same small pool.
+- [ ] Choose **schedule** for one-shot, **fixed-rate** for cadence, and **fixed-delay** for post-completion intervals.
+- [ ] Never call **get()** on a periodic future to wait for a normal run.
+- [ ] Monitor periodic errors; a single unhandled exception cancels the whole schedule.
+- [ ] Cancel periodic tasks and understand delayed-task policies on scheduler shutdown.
+- [ ] Never substitute a 24-hour period for a daily 09:00 schedule when `ZoneId`/DST applies.
+- [ ] Use virtual threads when many I/O-waiting tasks fit, while still bounding external resources.
+- [ ] Write tests for shutdown, cancellation, timeouts, rejection, interruption, and periodic errors.
 
-**Kết luận:** ExecutorService giúp tách hành vi “cần làm gì” khỏi quyết định “chạy ở thread nào và quản lý nó ra sao”. Future cung cấp kênh quan sát, chờ và yêu cầu hủy một công việc. ScheduledExecutorService bổ sung trì hoãn và thực thi định kỳ, nhưng không tự bảo đảm tính bền vững, chính xác theo lịch dân sự hoặc dừng task đã có side effect. Trong Java 27, cách dùng đáng tin cậy là định nghĩa rõ **vòng đời**, **giới hạn tài nguyên**, **hợp đồng lỗi**, **cơ chế hủy** và **ngữ nghĩa của lịch chạy**.
+**Conclusion:** `ExecutorService` separates "what work to do" from "which thread runs it and how to manage it." `Future` provides a channel to observe, await, and request cancellation of work. `ScheduledExecutorService` adds delays and periodic execution, though it does not automatically guarantee durability, civil-calendar accuracy, or stopping tasks that already caused side effects. In Java 27, reliable usage comes from explicitly defining **lifecycle**, **resource bounds**, **error contracts**, **cancellation mechanisms**, and **schedule semantics**.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit, invokeAll/invokeAny, shutdown, close và happens-before.
+- [Java SE 27 — ExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit, invokeAll/invokeAny, shutdown, close, and happens-before.
 - [Java SE 27 — Future](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Future.html): get, cancel, isDone, isCancelled, state, resultNow.
 - [Java SE 27 — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): schedule, scheduleAtFixedRate, scheduleWithFixedDelay.
-- [Java SE 27 — ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html): hủy lịch và chính sách shutdown.
-- [Java SE 27 — Executors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): factory methods, fixed pools và virtual-thread-per-task executor.
-- [Java SE 27 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queue, thread count và rejection policies.
-- [Java SE 27 — TimeUnit](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/TimeUnit.html): đơn vị thời gian cho timeout/scheduling.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads là tính năng chính thức từ Java 21.
+- [Java SE 27 — ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html): schedule cancellation and shutdown policies.
+- [Java SE 27 — Executors](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/Executors.html): factory methods, fixed pools, and virtual-thread-per-task executor.
+- [Java SE 27 — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queues, thread counts, and rejection policies.
+- [Java SE 27 — TimeUnit](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/TimeUnit.html): time units for timeouts/scheduling.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads as an official feature since Java 21.

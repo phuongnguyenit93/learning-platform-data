@@ -1,27 +1,27 @@
-# Kiểm thử khởi động lại, client song song và peer bị dừng đột ngột
+# Testing Restarts, Concurrent Clients, and Abrupt Peer Termination
 
-Unix-domain socket là kênh giao tiếp giữa các tiến trình trên cùng máy. Khi vận hành dịch vụ thật, các ca lỗi quan trọng thường không xuất hiện trong một lần request đơn giản: server có thể phải khởi động lại trên cùng pathname, nhiều client có thể kết nối cùng lúc, hoặc một peer có thể bị kết thúc mà không gửi thông điệp đóng ứng dụng.
+Unix-domain sockets serve as a communication channel between processes on the same machine. When operating a real service, critical failure cases rarely appear during a single simple request: the server may need to restart on the same pathname, multiple clients may connect simultaneously, or a peer may terminate without sending an application close message.
 
-Các bài kiểm thử cho những tình huống này cần xác nhận cả dữ liệu giao thức lẫn vòng đời socket. Hãy kiểm tra rằng server có thể bind lại pathname sau khi cleanup, request của các client không trộn lẫn, và phía còn sống nhận biết peer đã đóng kết nối. Bài học sử dụng API Unix-domain socket được chuẩn hóa từ Java 16 và các công cụ kiểm thử vẫn phù hợp trên JDK hiện đại.
+Tests for these scenarios must verify both protocol data and socket lifecycle. Verify that the server can rebind the pathname after cleanup, concurrent client requests do not interleave, and the surviving side detects when the peer closes the connection. This lesson uses the Unix-domain socket API standardized in Java 16 and testing practices that remain relevant on modern JDKs.
 
-## 1. Những hành vi cần kiểm thử
+## 1. Behaviors to test
 
-| Kịch bản | Điều cần xác nhận | Lỗi thường gặp |
+| Scenario | What to verify | Common bug |
 |---|---|---|
-| Server khởi động lại | Server mới bind được cùng pathname sau khi instance cũ đóng và xóa socket file | Chỉ đóng channel nhưng quên xóa pathname |
-| Client đang kết nối khi server dừng | Client cũ nhận biết kết nối đã kết thúc; server mới phục vụ kết nối mới | Tái sử dụng channel cũ hoặc giữ connection state từ instance trước |
-| Nhiều client đồng thời | Mỗi client nhận đúng response tương ứng với request của mình | Chia sẻ ByteBuffer, ghi lẫn dữ liệu hoặc xử lý client tuần tự ngoài ý muốn |
-| Peer đóng kết nối | Server nhận EOF hoặc lỗi I/O phù hợp và giải phóng client channel | Vòng lặp đọc vô hạn, không xóa SelectionKey hoặc không đóng channel |
-| Peer process bị kill | Tiến trình còn sống phát hiện peer đã biến mất dù không có thông điệp ứng dụng báo trước | Chờ một thông điệp shutdown không bao giờ đến |
-| Server crash | Socket pathname cũ được xử lý theo chính sách recovery có kiểm soát | Xóa pathname đang được server khác sở hữu |
+| Server restart | New server can bind the same pathname after old instance closes and deletes the socket file | Closing only the channel while forgetting to delete the pathname |
+| Client connected when server stops | Old client detects connection ended; new server serves new connections | Reusing an old channel or keeping connection state from the previous instance |
+| Multiple concurrent clients | Each client receives the exact response matching its own request | Sharing a ByteBuffer, interleaving writes, or accidentally processing clients sequentially |
+| Peer closes connection | Server receives EOF or appropriate I/O error and releases client channel | Infinite read loop, failing to remove SelectionKey, or failing to close channel |
+| Peer process killed | Surviving process detects peer disappeared despite no prior application message | Waiting forever for a shutdown message that never arrives |
+| Server crash | Old socket pathname is handled under a controlled recovery policy | Deleting a pathname owned by another running server |
 
-Nên tách test đơn vị cho parser/giao thức khỏi test tích hợp mở socket thật. Test tích hợp xác nhận hành vi của operating system, channel và selector; test đơn vị xác nhận cách ứng dụng xử lý frame thiếu, dữ liệu sai hoặc trạng thái kết nối.
+Separate unit tests for parsers/protocols from integration tests that open real sockets. Integration tests verify operating system, channel, and selector behavior; unit tests verify how the application handles incomplete frames, invalid data, or connection states.
 
-## 2. Chuẩn bị môi trường kiểm thử
+## 2. Preparing the test environment
 
-Unix-domain socket channel được thêm vào Java 16. Test cần chạy bằng JDK 16 trở lên và trên hệ điều hành/JDK provider hỗ trợ protocol family UNIX. Nếu môi trường không hỗ trợ, hãy đánh dấu test tích hợp là skipped bằng assumption của JUnit thay vì giả lập thành công.
+Unix-domain socket channels were added in Java 16. Tests must run on JDK 16 or later and on an OS/JDK provider that supports the UNIX protocol family. If the environment lacks support, mark integration tests as skipped using a JUnit assumption rather than faking success.
 
-Ví dụ kiểm tra khả năng mở channel:
+Example checking channel open capability:
 
 ~~~java
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -39,7 +39,7 @@ final class UnixSocketTestSupport {
     static void requireUnixDomainSocketSupport() {
         try (ServerSocketChannel ignored =
                      ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
-            // Provider hỗ trợ mở Unix-domain server channel.
+            // Provider supports opening Unix-domain server channels.
         } catch (UnsupportedOperationException | IOException e) {
             assumeTrue(false,
                     "Unix-domain socket channels are not available: " + e);
@@ -48,23 +48,23 @@ final class UnixSocketTestSupport {
 }
 ~~~
 
-Một số hệ điều hành giới hạn độ dài pathname của Unix-domain socket. Giới hạn phụ thuộc nền tảng và thường xấp xỉ 100 byte. Khi dùng JUnit TempDir, hãy giữ tên file và thư mục con ngắn; nếu bind thất bại vì pathname quá dài, rút ngắn đường dẫn test thay vì tăng giới hạn trong code.
+Some operating systems limit Unix-domain socket pathname length. The limit is platform-dependent and typically around 100 bytes. When using JUnit `TempDir`, keep filenames and subdirectories short; if binding fails because the pathname is too long, shorten the test path rather than increasing limits in code.
 
-Mỗi test nên dùng một pathname riêng trong thư mục tạm. Không dùng một socket path cố định chung cho toàn bộ test suite vì test song song có thể bind trùng nhau.
+Each test should use its own pathname inside a temporary directory. Do not share one fixed socket path across the entire test suite because parallel tests can collide on bind.
 
-## 3. Giao thức test đơn giản: client gửi rồi half-close output
+## 3. Simple test protocol: client sends then half-closes output
 
-Để test echo server dễ dự đoán, có thể dùng giao thức nhỏ:
+To test an echo server predictably, you can use a minimal protocol:
 
-1. Client kết nối.
-2. Client ghi toàn bộ payload.
-3. Client gọi shutdownOutput() để báo rằng không gửi thêm byte nào.
-4. Server đọc đến EOF, sau đó phản hồi payload đã nhận.
-5. Client đọc response đến EOF.
+1. Client connects.
+2. Client writes the entire payload.
+3. Client calls `shutdownOutput()` to signal no further bytes will be sent.
+4. Server reads until EOF, then echoes back the received payload.
+5. Client reads the response until EOF.
 
-shutdownOutput() đóng nửa chiều gửi của client nhưng vẫn cho phép client đọc response. Đây là cách tạo ranh giới request rõ ràng cho ví dụ kiểm thử; ứng dụng thực tế thường dùng length prefix, delimiter hoặc framing theo giao thức riêng.
+`shutdownOutput()` closes the client's sending half while still allowing the client to read the response. This creates a clean request boundary for test examples; real applications typically use length prefixes, delimiters, or custom protocol framing.
 
-Phương thức exchange sau được đặt trong cùng lớp UnixSocketTestSupport:
+The following `exchange` method belongs in the same `UnixSocketTestSupport` class:
 
 ~~~java
 static String exchange(Path socketPath, String message)
@@ -96,13 +96,13 @@ static String exchange(Path socketPath, String message)
 }
 ~~~
 
-Client channel được đóng bởi try-with-resources kể cả khi connect, write hoặc read thất bại. Vòng lặp write xử lý partial write; vòng lặp read không giả định một lần read nhận đủ response.
+The client channel is closed by `try-with-resources` even if connect, write, or read fails. The write loop handles partial writes; the read loop does not assume a single read receives the entire response.
 
-Trong ví dụ, response bị giới hạn ở 8192 byte để test không phải cấp phát bộ nhớ không giới hạn. Giao thức production cần có giới hạn kích thước frame, chính sách từ chối payload quá lớn và xử lý dữ liệu UTF-8 bị chia giữa các lần đọc.
+In the example, the response is capped at 8192 bytes so the test does not allocate unbounded memory. Production protocols need frame size limits, policies to reject oversized payloads, and handling for UTF-8 sequences split across reads.
 
-## 4. Server fixture xử lý nhiều client
+## 4. Server fixture handling multiple clients
 
-Để kiểm thử nhiều client đồng thời, server fixture cần một accept loop và khả năng xử lý mỗi client độc lập. Ví dụ sau dùng một executor cho accept loop và một executor cho các handler. Đây là fixture cho test, không phải cấu hình thread pool production.
+To test multiple concurrent clients, the server fixture needs an accept loop and the ability to handle each client independently. The following example uses one executor for the accept loop and one executor for handlers. This is a test fixture, not a production thread pool configuration.
 
 ~~~java
 import java.io.IOException;
@@ -204,7 +204,7 @@ final class EchoServer implements AutoCloseable {
                 client.write(request);
             }
         } catch (IOException ignored) {
-            // Client có thể đã ngắt kết nối hoặc server đang shutdown.
+            // Client may have disconnected or server is shutting down.
         } finally {
             clients.remove(client);
         }
@@ -292,15 +292,15 @@ final class EchoServer implements AutoCloseable {
 }
 ~~~
 
-Fixture này giữ một tập client channel đang mở để có thể đóng chúng khi server dừng. Accept loop được dừng bằng cách đóng listening channel, nhờ đó lời gọi accept() đang block được đánh thức. Sau khi acceptor dừng, fixture đóng các client còn lại, dừng handler executor và xóa pathname đã bind.
+This fixture tracks open client channels so it can close them when the server stops. The accept loop is stopped by closing the listening channel, which wakes up the blocking `accept()` call. After the acceptor stops, the fixture closes remaining clients, shuts down the handler executor, and deletes the bound pathname.
 
-Trong production, không nên dùng cached thread pool không giới hạn nếu số client có thể tăng lớn. Hãy đặt giới hạn tài nguyên, queue policy, timeout, giới hạn kết nối và chiến lược backpressure phù hợp. Một selector event loop hoặc kiến trúc xử lý kết nối khác có thể phù hợp hơn tùy tải.
+In production, do not use an unbounded cached thread pool if client counts can grow large. Set resource limits, queue policies, timeouts, connection limits, and backpressure strategies appropriately. A selector event loop or another connection-handling architecture may be more suitable depending on load.
 
-## 5. Kiểm thử server khởi động lại trên cùng pathname
+## 5. Testing server restart on the same pathname
 
-Khi bind một Unix-domain server socket vào pathname, hệ điều hành tạo một socket file. Socket file vẫn tồn tại sau khi channel đóng và phải được xóa trước khi một server khác bind cùng tên. Đây là khác biệt quan trọng so với suy nghĩ rằng đóng ServerSocketChannel tự giải phóng cả tên pathname.
+When binding a Unix-domain server socket to a pathname, the operating system creates a socket file. The socket file persists after the channel closes and must be deleted before another server binds the same name. This is an important difference from assuming closing `ServerSocketChannel` automatically frees the pathname as well.
 
-Test restart cơ bản:
+Basic restart test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -337,13 +337,13 @@ class UnixSocketRestartTest {
 }
 ~~~
 
-Test này xác nhận ba điều: server đầu tiên phục vụ request, fixture đóng listener và xóa socket file, server thứ hai bind lại cùng pathname và phục vụ request mới. Mỗi instance có channel và executor riêng.
+This test verifies three things: the first server serves a request, the fixture closes the listener and deletes the socket file, and the second server rebinds the same pathname and serves a new request. Each instance has its own channel and executors.
 
-Nếu server đóng channel nhưng không xóa socket file, lần bind thứ hai thường thất bại vì tên đã tồn tại. Vì vậy, test nên kiểm tra Files.exists(socketPath) sau shutdown thay vì chỉ kiểm tra isOpen() của channel.
+If a server closes its channel without deleting the socket file, the second bind typically fails because the name already exists. Therefore, tests should check `Files.exists(socketPath)` after shutdown rather than only checking `isOpen()` on the channel.
 
-## 6. Kiểm thử client cũ khi server restart
+## 6. Testing old clients when the server restarts
 
-Một client đã kết nối với server cũ không tự chuyển sang server mới khi pathname được bind lại. SocketChannel đang giữ kết nối tới endpoint cũ; ứng dụng cần nhận biết disconnect và chủ động tạo kết nối mới.
+A client already connected to the old server does not automatically switch over to the new server when the pathname is rebound. The `SocketChannel` holds a connection to the old endpoint; the application must detect disconnection and actively open a new connection.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -384,7 +384,7 @@ class UnixSocketClientRestartTest {
                 int count = oldClient.read(oneByte);
                 assertEquals(-1, count);
             } catch (IOException disconnected) {
-                // Provider có thể báo lỗi I/O khi peer đã bị đóng.
+                // Provider may report an I/O error when the peer has been closed.
             }
         } finally {
             oldClient.close();
@@ -400,13 +400,13 @@ class UnixSocketClientRestartTest {
 }
 ~~~
 
-Test xác nhận client cũ không được xem là đã kết nối với server mới. Sau khi server đầu tiên đóng accepted channel và dọn pathname, client mới tạo SocketChannel mới để kết nối tới instance thứ hai.
+The test verifies that the old client is not treated as connected to the new server. After the first server closes accepted channels and cleans up the pathname, a new client opens a fresh `SocketChannel` to connect to the second instance.
 
-Trong ứng dụng, logic reconnect cần có deadline, backoff có giới hạn, xử lý hủy request và quy tắc retry theo tính idempotent của operation. Không retry vô hạn hoặc tự gửi lại lệnh ghi dữ liệu có thể đã được server cũ xử lý nhưng client chưa nhận response.
+In applications, reconnect logic needs deadlines, bounded backoff, request cancellation handling, and retry rules aligned with operation idempotency. Do not retry infinitely or automatically resend write commands that might already have been processed by the old server before the client received a response.
 
-## 7. Kiểm thử nhiều client kết nối đồng thời
+## 7. Testing multiple clients connecting concurrently
 
-Để test thực sự tạo cạnh tranh, dùng CountDownLatch cho các client chờ ở vạch xuất phát rồi cùng bắt đầu. Không dùng Thread.sleep() để cố tạo đồng thời vì thời điểm chạy phụ thuộc scheduler và tải máy.
+To make a test truly create contention, use `CountDownLatch` so clients wait at the starting line and start together. Do not use `Thread.sleep()` to try creating concurrency because execution timing depends on the scheduler and machine load.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -473,15 +473,15 @@ class UnixSocketConcurrentClientTest {
 }
 ~~~
 
-Mỗi task tạo SocketChannel riêng và gửi một chuỗi có ID riêng. Test kiểm tra response của từng Future theo đúng ID. Nếu server dùng chung một buffer mutable cho nhiều client hoặc gắn nhầm state giữa các connection, test có thể phát hiện response bị trộn.
+Each task creates its own `SocketChannel` and sends a string with a distinct ID. The test checks each `Future` response against the corresponding ID. If the server shares a single mutable buffer across multiple clients or mixes up state between connections, the test can catch mixed responses.
 
-Trong fixture, mỗi client được xử lý bởi một handler độc lập. Nếu server production dùng Selector, mỗi SelectionKey nên có attachment hoặc connection state riêng. Không chia sẻ ByteBuffer đang được đọc/ghi giữa các client nếu không có đồng bộ hóa và ownership rõ ràng.
+In the fixture, each client is handled by an independent handler. If a production server uses `Selector`, each `SelectionKey` should have its own attachment or connection state. Do not share a `ByteBuffer` being read/written across clients without clear synchronization and ownership.
 
-## 8. Kiểm thử peer đóng channel bình thường
+## 8. Testing normal peer channel close
 
-Khi peer gọi close() hoặc shutdownOutput(), phía còn lại sẽ đọc dữ liệu đã được gửi trước đó rồi nhận EOF. Với SocketChannel dạng stream, read() trả về -1 khi đầu vào đã kết thúc sau khi dữ liệu đệm được tiêu thụ.
+When a peer calls `close()` or `shutdownOutput()`, the other side reads any previously sent data and then receives EOF. With a stream-oriented `SocketChannel`, `read()` returns `-1` when input has ended after buffered data is consumed.
 
-Ví dụ ở phía server:
+Server-side example:
 
 ~~~java
 try (SocketChannel client = server.accept()) {
@@ -495,27 +495,27 @@ try (SocketChannel client = server.accept()) {
     }
 
     buffer.flip();
-    // Xử lý phần dữ liệu đã nhận trước EOF.
+    // Process data received before EOF.
 }
 ~~~
 
-Nếu channel ở non-blocking mode, read() có thể trả 0 khi hiện tại chưa có dữ liệu; 0 không có nghĩa peer đã đóng. Chỉ -1 mới biểu thị EOF. Vì vậy, không được viết điều kiện kiểu count <= 0 rồi đóng client ngay trong non-blocking event loop.
+If the channel is in non-blocking mode, `read()` can return `0` when no data is currently available; `0` does not mean the peer closed. Only `-1` indicates EOF. Therefore, never write a condition like `count <= 0` and immediately close the client in a non-blocking event loop.
 
-Khi nhận EOF, server cần:
+Upon receiving EOF, the server needs to:
 
-1. Hoàn tất xử lý dữ liệu đã nhận nếu giao thức cho phép.
-2. Hủy SelectionKey hoặc bỏ interest operation không còn cần.
-3. Đóng SocketChannel.
-4. Xóa connection khỏi registry.
-5. Giải phóng buffer và trạng thái ứng dụng gắn với connection.
+1. Finish processing already-received data if the protocol permits.
+2. Cancel the `SelectionKey` or clear unneeded interest operations.
+3. Close the `SocketChannel`.
+4. Remove the connection from the registry.
+5. Release buffers and application state attached to the connection.
 
-Nếu giao thức yêu cầu frame hoàn chỉnh nhưng peer đóng giữa chừng, hãy phân biệt EOF tại ranh giới frame với EOF khi frame chưa đủ byte. Trường hợp thứ hai là truncated request và thường phải bị từ chối hoặc ghi log như một protocol error.
+If the protocol requires complete frames yet the peer closes partway through, distinguish EOF at a frame boundary from EOF when a frame has incomplete bytes. The latter is a truncated request and generally must be rejected or logged as a protocol error.
 
-## 9. Kiểm thử tiến trình peer bị kill đột ngột
+## 9. Testing a peer process killed abruptly
 
-Đóng SocketChannel trong cùng JVM kiểm tra đường xử lý disconnect ở cấp channel. Để kiểm tra trường hợp peer process biến mất, có thể khởi chạy một JVM con, cho nó kết nối và chờ, sau đó gọi destroyForcibly() từ test process.
+Closing a `SocketChannel` inside the same JVM tests the channel-level disconnect path. To test the case where a peer process disappears, you can launch a child JVM, have it connect and wait, and then call `destroyForcibly()` from the test process.
 
-Tiến trình con:
+Child process:
 
 ~~~java
 import java.net.StandardProtocolFamily;
@@ -535,14 +535,14 @@ public final class PeerProcessMain {
             System.out.println("CONNECTED");
             System.out.flush();
 
-            // Chờ server; test process sẽ kết thúc JVM này cưỡng bức.
+            // Wait on server; the test process will forcibly terminate this JVM.
             peer.read(ByteBuffer.allocate(1));
         }
     }
 }
 ~~~
 
-Lưu lớp này trong file PeerProcessMain.java thuộc test source set. Đặt nó cùng package với test class để JVM con có thể tải class này từ test runtime classpath.
+Save this class in `PeerProcessMain.java` in the test source set. Place it in the same package as the test class so the child JVM can load this class from the test runtime classpath.
 
 Test process:
 
@@ -645,31 +645,31 @@ class UnixSocketPeerProcessTest {
 }
 ~~~
 
-Test này dùng một tiến trình Java độc lập để tạo peer thật. Dòng CONNECTED trên stdout xác nhận child đã connect trước khi parent chấp nhận và kill process. Sau khi process bị kết thúc, server-side channel phải nhận biết kết nối đã đóng; thông thường read() trả -1, một số tình huống/provider có thể biểu diễn disconnect bằng IOException.
+This test uses an independent Java process to create a real peer. The `CONNECTED` line on stdout confirms the child connected before the parent accepts and kills the process. After the process terminates, the server-side channel must detect the closed connection; typically `read()` returns `-1`, while some scenarios/providers may represent disconnection with an `IOException`.
 
-Đoạn test là mẫu tích hợp: classpath của tiến trình con phải chứa test class và dependency cần thiết. Một số build runner dùng classpath launcher riêng; khi đó hãy truyền test runtime classpath do build tool cung cấp thay cho java.class.path của JVM cha.
+This test is an integration pattern: the child process's classpath must contain the test classes and required dependencies. Some build runners use a custom launcher classpath; in that case pass the test runtime classpath provided by the build tool instead of the parent JVM's `java.class.path`.
 
-Không nên khẳng định mọi peer crash luôn tạo ra cùng một exception. Dữ liệu đã được kernel buffer trước khi peer chết có thể vẫn được đọc trước EOF. Với lỗi kết nối khi ghi, ứng dụng có thể nhận IOException. Code production nên xử lý EOF và IOException như các tín hiệu connection termination, đồng thời ghi nhận nguyên nhân phù hợp.
+Do not assert that every peer crash always produces the exact same exception. Data already buffered by the kernel before the peer died can still be read before EOF. On write errors, the application may receive an `IOException`. Production code should handle both EOF and `IOException` as connection termination signals and log the cause appropriately.
 
-## 10. Server crash và socket pathname còn sót lại
+## 10. Server crash and leftover socket pathnames
 
-Khi server bind một pathname, socket file được tạo trên filesystem. File này vẫn tồn tại sau khi ServerSocketChannel đóng và cũng có thể còn lại nếu process bị kill trước khi chạy cleanup. Vì vậy, restart sau crash cần một chính sách xử lý stale socket path.
+When a server binds a pathname, a socket file is created on the filesystem. This file persists after `ServerSocketChannel` closes and can also remain if the process is killed before running cleanup. Therefore, restarting after a crash needs a policy for handling stale socket paths.
 
-Không được xóa pathname chỉ vì lần bind mới nhận lỗi "đã tồn tại". Có thể một server instance khác vẫn đang chạy và sở hữu endpoint đó. Một chiến lược an toàn hơn:
+Never delete a pathname just because a new bind receives an "already exists" error. Another server instance might still be running and own that endpoint. A safer strategy:
 
-1. Dùng process supervisor hoặc lock file để xác định instance sở hữu endpoint.
-2. Khi khởi động, kiểm tra owner/lease metadata mà ứng dụng quản lý.
-3. Nếu xác nhận instance cũ đã kết thúc, thử kết nối hoặc kiểm tra trạng thái endpoint theo chính sách của hệ thống.
-4. Chỉ xóa socket file khi đã xác định đó là pathname stale thuộc dịch vụ này.
-5. Bind server mới và ghi nhận owner/instance mới.
+1. Use a process supervisor or lock file to determine which instance owns the endpoint.
+2. On startup, inspect application-managed owner/lease metadata.
+3. If the old instance is confirmed dead, attempt to connect or inspect endpoint state per system policy.
+4. Delete the socket file only after confirming it is a stale pathname belonging to this service.
+5. Bind the new server and record the new owner/instance.
 
-Thử connect thất bại một mình chưa đủ chứng minh socket file stale: lỗi có thể do quyền truy cập, giới hạn hệ điều hành hoặc server đang trong quá trình khởi động. Không xóa file của tiến trình khác.
+A failed connect attempt alone does not prove a socket file is stale: the failure could be due to access permissions, OS limits, or the server still starting up. Never delete another process's file.
 
-Với server shutdown bình thường, hãy đóng listener trước rồi gọi Files.deleteIfExists(path). Đưa cleanup vào finally hoặc resource quản lý pathname để nó chạy khi có exception. Với process crash hoặc máy mất điện, finally không chạy; cần startup recovery có kiểm soát.
+During normal server shutdown, close the listener first and then call `Files.deleteIfExists(path)`. Put cleanup in `finally` or a resource managing the pathname so it runs when exceptions occur. On process crashes or power loss, `finally` does not run; controlled startup recovery is needed.
 
-## 11. Kiểm thử retry và reconnect có giới hạn
+## 11. Testing bounded retries and reconnects
 
-Client có thể cần kết nối lại khi server restart. Retry nên có giới hạn thời gian và backoff thay vì vòng lặp vô hạn:
+A client may need to reconnect when the server restarts. Retries should have a time limit and backoff instead of an infinite loop:
 
 ~~~java
 static SocketChannel connectWithRetry(
@@ -711,21 +711,21 @@ static SocketChannel connectWithRetry(
 }
 ~~~
 
-Đây là ví dụ đơn giản chỉ giới hạn số lần thử; một blocking connect vẫn có thể mất thời gian theo hành vi của hệ điều hành. Production cần deadline thực sự cho toàn bộ quá trình, chẳng hạn dùng non-blocking connect với Selector và đo bằng System.nanoTime(), kết hợp exponential backoff có jitter và cancellation. Không dùng thời gian wall-clock để đo timeout vì đồng hồ hệ thống có thể thay đổi.
+This is a simple example that only limits the number of attempts; a blocking connect can still take time depending on OS behavior. Production needs a true deadline for the entire process, such as using non-blocking connect with `Selector` and measuring with `System.nanoTime()`, combined with exponential backoff with jitter and cancellation. Do not use wall-clock time to measure timeouts because the system clock can change.
 
-Chỉ retry operation an toàn. Với request ghi dữ liệu, nếu client mất kết nối trước khi nhận response thì không biết server đã xử lý request hay chưa. Giao thức cần request ID/idempotency key hoặc cơ chế tra cứu kết quả để tránh thực hiện trùng.
+Only retry safe operations. For write requests, if the client loses connection before receiving a response, it does not know whether the server processed the request. The protocol needs a request ID/idempotency key or result-lookup mechanism to prevent duplicate execution.
 
-## 12. Kiểm thử server xử lý nhiều client nhưng một peer bị mất
+## 12. Testing a server handling multiple clients when one peer is lost
 
-Một tình huống quan trọng là nhiều client đang hoạt động, một client bị kill, các client còn lại vẫn phải nhận đúng response. Test nên xác minh server cô lập lỗi theo connection:
+An important scenario is having multiple active clients, killing one client, and verifying the remaining clients still receive proper responses. Tests should verify the server isolates errors per connection:
 
-- Mỗi client có SocketChannel và buffer riêng.
-- EOF hoặc IOException ở một client chỉ đóng connection đó.
-- Selector tiếp tục phục vụ các key hợp lệ khác.
-- Registry loại bỏ đúng client đã kết thúc.
-- Server không dừng toàn bộ event loop chỉ vì một peer bị mất, trừ khi đó là chính sách đã chọn.
+- Each client has its own `SocketChannel` and buffers.
+- EOF or `IOException` on one client closes only that connection.
+- `Selector` continues serving other valid keys.
+- The registry removes only the terminated client.
+- The server does not halt the entire event loop just because one peer was lost, unless that is the chosen policy.
 
-Có thể kiểm tra isolation ngay trong cùng JVM bằng cách đóng một client đang mở rồi gửi request từ client khác:
+You can test isolation right inside the same JVM by closing one open client and then sending a request from another client:
 
 ~~~java
 @Test
@@ -751,105 +751,105 @@ void oneDisconnectedClientDoesNotAffectAnotherClient()
 }
 ~~~
 
-Test này xác nhận server vẫn nhận và phản hồi request mới sau khi một connection bị đóng. Có thể đặt method trong một test class có field TempDir như các ví dụ trước.
+This test verifies the server still accepts and responds to new requests after one connection is closed. You can place this method inside a test class with a `TempDir` field like the earlier examples.
 
-Trong selector loop, tránh catch IOException ở phạm vi toàn bộ server rồi đóng listener ngay lập tức nếu lỗi chỉ thuộc một client. Hãy xử lý lỗi theo key:
+In a selector loop, avoid catching `IOException` at the entire server scope and immediately closing the listener if the error belongs to just one client. Handle errors per key:
 
 ~~~java
 try {
     readClient(key);
 } catch (IOException clientFailure) {
     closeClient(key);
-    // Ghi log theo connection; tiếp tục vòng selector nếu server còn chạy.
+    // Log per connection; continue the selector loop if the server is still running.
 }
 ~~~
 
-Các thao tác đóng connection thường gồm cancel key, close channel và xóa attachment/registry entry. Nếu Selector bị đóng hoặc listener gặp lỗi nghiêm trọng, đó mới là trạng thái cần shutdown server.
+Closing a connection typically involves canceling the key, closing the channel, and removing the attachment/registry entry. Only when the `Selector` is closed or the listener encounters a fatal error does the server need to shut down.
 
-## 13. Không dựa vào sleep để đồng bộ test
+## 13. Do not rely on sleep to synchronize tests
 
-Các cách sau thường tạo test chập chờn:
+The following practices often create flaky tests:
 
-- Khởi động server rồi Thread.sleep(500) để đoán rằng server đã bind.
-- Cho client chạy rồi sleep để đoán rằng request đã đến server.
-- Kill child process rồi sleep để đoán rằng EOF đã xuất hiện.
-- Khởi động nhiều client bằng các sleep khác nhau để tạo tải đồng thời.
+- Starting the server and calling `Thread.sleep(500)` to guess that the server has bound.
+- Letting a client run and sleeping to guess that the request reached the server.
+- Killing a child process and sleeping to guess that EOF has appeared.
+- Starting multiple clients with different sleeps to simulate concurrent load.
 
-Hãy đồng bộ theo sự kiện:
+Synchronize on events instead:
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable tool |
 |---|---|
-| Server đã bind | Constructor/start method chỉ trả về sau khi bind thành công |
-| Server đã accept client | CountDownLatch hoặc Future |
-| Tất cả client đã sẵn sàng | CountDownLatch |
-| Bắt đầu đồng thời | CountDownLatch hoặc CyclicBarrier |
-| Child process đã connect | Marker qua stdout/pipe hoặc handshake trên socket |
-| Child process đã chết | Process.waitFor(timeout, unit) |
-| Peer đã đóng | read() EOF hoặc Future có timeout |
-| Server đã dừng | Future.get(timeout) hoặc awaitTermination |
+| Server has bound | Constructor/start method returns only after bind succeeds |
+| Server has accepted client | `CountDownLatch` or `Future` |
+| All clients are ready | `CountDownLatch` |
+| Simultaneous start | `CountDownLatch` or `CyclicBarrier` |
+| Child process connected | Marker over stdout/pipe or socket handshake |
+| Child process exited | `Process.waitFor(timeout, unit)` |
+| Peer closed | `read()` EOF or `Future` with timeout |
+| Server stopped | `Future.get(timeout)` or `awaitTermination` |
 
-Mọi wait trong test nên có timeout. Timeout giúp test thất bại rõ ràng thay vì treo toàn bộ build. Khi test thất bại, finally phải đóng socket, dừng executor và kết thúc child process.
+Every wait in a test should have a timeout. Timeouts ensure tests fail clearly rather than hanging the entire build. When a test fails, `finally` must close sockets, stop executors, and terminate child processes.
 
-## 14. Ma trận kiểm thử đề xuất
+## 14. Recommended test matrix
 
-| Nhóm | Trường hợp | Kỳ vọng |
+| Group | Case | Expectation |
 |---|---|---|
-| Startup | Bind pathname chưa tồn tại | Server start thành công |
-| Restart graceful | Đóng server, xóa path, bind lại | Instance mới start thành công |
-| Restart cleanup | Server đóng nhưng path còn | Test phát hiện cleanup thiếu |
-| Existing connection | Client đang nối khi server đóng | Client nhận EOF hoặc IOException |
-| New connection | Client mới sau restart | Kết nối vào instance mới |
-| Concurrent clients | Nhiều client gửi ID riêng cùng lúc | Response khớp ID từng client |
-| Partial write | Client ghi payload qua nhiều lần write | Server nhận đủ frame |
-| Partial read | Server đọc response qua nhiều lần read | Client ghép đủ response |
-| Peer close | Client close hoặc shutdownOutput | Server nhận EOF và dọn connection |
-| Peer crash | Child process bị destroyForcibly | Server nhận biết connection termination |
-| Truncated frame | Peer dừng giữa frame | Parser từ chối request chưa hoàn chỉnh |
-| One peer fails | Một client bị mất trong khi client khác hoạt động | Các connection còn lại tiếp tục |
-| Server crash | Process chết và socket file còn lại | Recovery chỉ xóa path khi xác nhận stale |
-| Retry | Server tạm thời chưa sẵn sàng | Client retry trong deadline, không lặp vô hạn |
+| Startup | Bind non-existent pathname | Server starts successfully |
+| Graceful restart | Close server, delete path, rebind | New instance starts successfully |
+| Restart cleanup | Server closes but path remains | Test detects missing cleanup |
+| Existing connection | Client connected when server closes | Client receives EOF or IOException |
+| New connection | New client after restart | Connects to the new instance |
+| Concurrent clients | Multiple clients send distinct IDs concurrently | Responses match each client's ID |
+| Partial write | Client writes payload across multiple write calls | Server receives full frame |
+| Partial read | Server reads response across multiple read calls | Client reassembles full response |
+| Peer close | Client closes or calls shutdownOutput | Server receives EOF and cleans up connection |
+| Peer crash | Child process destroyed with destroyForcibly | Server detects connection termination |
+| Truncated frame | Peer stops mid-frame | Parser rejects incomplete request |
+| One peer fails | One client drops while other clients stay active | Remaining connections continue |
+| Server crash | Process dies and socket file remains | Recovery deletes path only after confirming stale |
+| Retry | Server temporarily unready | Client retries within deadline, no infinite loop |
 
-Không phải test nào cũng cần chạy trong mọi commit. Có thể chạy test unit nhanh thường xuyên và giữ child-process/crash integration test trong profile CI phù hợp, nhưng các kịch bản restart và concurrent client nên có coverage ổn định.
+Not every test needs to run on every commit. Fast unit tests can run frequently while child-process/crash integration tests live in an appropriate CI profile, but restart and concurrent-client scenarios should have steady coverage.
 
-## 15. Checklist review
+## 15. Review checklist
 
-- [ ] Mỗi test dùng pathname riêng và ngắn.
-- [ ] Test chỉ chạy khi provider hỗ trợ StandardProtocolFamily.UNIX.
-- [ ] Server chỉ báo ready sau khi bind thành công.
-- [ ] Socket file được xóa sau shutdown bình thường.
-- [ ] Test restart bind lại cùng pathname sau cleanup.
-- [ ] Không xóa pathname cũ nếu chưa xác định ownership.
-- [ ] Client cũ được xem là disconnected sau khi server instance cũ dừng.
-- [ ] Mỗi client đồng thời có channel, buffer và connection state riêng.
-- [ ] Test concurrency dùng latch/barrier thay vì sleep.
-- [ ] Partial read/write được xử lý bằng vòng lặp.
-- [ ] EOF được phân biệt với read() trả 0 trong non-blocking mode.
-- [ ] Một peer lỗi không làm dừng các client khác ngoài chính sách đã định.
-- [ ] Child process test có timeout và cleanup trong finally.
-- [ ] Test chấp nhận EOF hoặc IOException phù hợp khi peer biến mất.
-- [ ] Retry có deadline/backoff và chỉ áp dụng cho operation an toàn.
-- [ ] Truncated frame được phân biệt với request hoàn chỉnh.
+- [ ] Each test uses its own short pathname.
+- [ ] Tests run only when the provider supports `StandardProtocolFamily.UNIX`.
+- [ ] Server reports ready only after bind succeeds.
+- [ ] Socket file is deleted after normal shutdown.
+- [ ] Restart test rebinds the same pathname after cleanup.
+- [ ] Old pathnames are not deleted without determining ownership.
+- [ ] Old clients are treated as disconnected after the old server instance stops.
+- [ ] Each concurrent client has its own channel, buffer, and connection state.
+- [ ] Concurrency tests use latches/barriers instead of sleep.
+- [ ] Partial reads/writes are handled via loops.
+- [ ] EOF is distinguished from `read()` returning `0` in non-blocking mode.
+- [ ] One failing peer does not stop other clients outside defined policy.
+- [ ] Child process tests have timeouts and cleanup in `finally`.
+- [ ] Tests accept EOF or appropriate `IOException` when a peer disappears.
+- [ ] Retries have deadlines/backoff and apply only to safe operations.
+- [ ] Truncated frames are distinguished from complete requests.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- Java 16 bổ sung Unix-domain socket channel qua StandardProtocolFamily.UNIX và UnixDomainSocketAddress.
-- Socket pathname tồn tại sau khi channel đóng; xóa nó trước khi bind lại cùng tên.
-- Client cũ không tự chuyển sang server mới sau restart; phải tạo SocketChannel mới.
-- Dùng request ID riêng để phát hiện response bị trộn giữa các client đồng thời.
-- Mỗi connection cần sở hữu channel, buffer và trạng thái giao thức riêng.
-- Với stream socket, đọc đến EOF; trong non-blocking mode, read() trả 0 chỉ có nghĩa hiện chưa có dữ liệu.
-- Khi peer process chết, dữ liệu đã được kernel buffer có thể vẫn đến trước EOF; write có thể thất bại bằng IOException.
-- Không giả định một exception cụ thể cho mọi kiểu peer termination.
-- Test đồng bộ bằng latch, barrier, Future và timeout thay vì Thread.sleep().
-- Process crash có thể để lại socket file; recovery phải xác nhận ownership trước khi xóa.
-- Retry cần deadline, backoff và idempotency phù hợp.
+- Java 16 adds Unix-domain socket channels via `StandardProtocolFamily.UNIX` and `UnixDomainSocketAddress`.
+- Socket pathnames persist after the channel closes; delete them before rebinding the same name.
+- Old clients do not automatically switch to a new server after a restart; a new `SocketChannel` must be created.
+- Use distinct request IDs to detect mixed responses across concurrent clients.
+- Each connection must own its own channel, buffers, and protocol state.
+- With stream sockets, read until EOF; in non-blocking mode, `read()` returning `0` only means no data is currently available.
+- When a peer process dies, data already buffered by the kernel may still arrive before EOF; writes may fail with `IOException`.
+- Do not assume a single specific exception for every kind of peer termination.
+- Synchronize tests with latches, barriers, `Future`, and timeouts instead of `Thread.sleep()`.
+- Process crashes can leave socket files behind; recovery must verify ownership before deleting.
+- Retries need appropriate deadlines, backoff, and idempotency.
 
-Kiểm thử restart, concurrency và peer termination giúp xác nhận hệ thống xử lý được những thay đổi vòng đời thường gặp của IPC. Khi test pathname cleanup, dữ liệu từng client, EOF và process death bằng đồng bộ có timeout, ứng dụng Unix-domain socket sẽ dễ vận hành và phục hồi hơn trên các JDK hiện đại.
+Testing restarts, concurrency, and peer termination confirms that the system handles common IPC lifecycle changes. By testing pathname cleanup, per-client data, EOF, and process death using timeout-bounded synchronization, Unix-domain socket applications become easier to operate and recover on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — chuẩn hóa Unix-domain socket channels trong Java 16.
-- [Java SE 26 ServerSocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — bind pathname, backlog và socket file tồn tại sau khi channel đóng.
-- [Java SE 26 SocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html) — connect, shutdownOutput, read, write và EOF.
-- [Java SE 26 Selector API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html) — readiness, selected keys và wakeup.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — TempDir, assumptions, assertions và test lifecycle.
+- [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — standardizes Unix-domain socket channels in Java 16.
+- [Java SE 26 ServerSocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html) — pathname bind, backlog, and socket files persisting after channel close.
+- [Java SE 26 SocketChannel API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html) — connect, shutdownOutput, read, write, and EOF.
+- [Java SE 26 Selector API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/Selector.html) — readiness, selected keys, and wakeup.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — TempDir, assumptions, assertions, and test lifecycle.

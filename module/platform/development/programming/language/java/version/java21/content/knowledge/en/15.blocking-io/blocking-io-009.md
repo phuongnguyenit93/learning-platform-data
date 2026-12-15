@@ -1,63 +1,63 @@
-# Tránh chặn nhầm event-loop khi kết hợp với thư viện bất đồng bộ
+# Avoiding accidental event-loop blocking when integrating asynchronous libraries
 
-Trong ứng dụng Java 21, một thư viện bất đồng bộ thường dùng một hoặc một nhóm nhỏ **event-loop threads** để nhận sự kiện I/O, xử lý callback và chuyển tiếp kết quả. Các thread này cần quay lại scheduler nhanh để tiếp tục phục vụ kết nối khác. Nếu một callback gọi nhầm API blocking như JDBC, đọc file đồng bộ, `Future.get()` hoặc `Thread.sleep()`, event-loop có thể bị giữ lại và làm chậm nhiều request không liên quan.
+In Java 21 applications, an asynchronous library typically uses one or a small group of **event-loop threads** to receive I/O events, run callbacks, and forward results. These threads need to return to the scheduler quickly to keep serving other connections. If a callback accidentally calls a blocking API such as JDBC, synchronous file reads, `Future.get()`, or `Thread.sleep()`, the event loop can stall and slow down many unrelated requests.
 
-Nguyên tắc quan trọng là giữ event-loop cho công việc ngắn, không blocking; dùng API bất đồng bộ khi có; và chuyển phần blocking không tránh được sang executor hoặc scheduler riêng có giới hạn. Virtual threads giúp viết mã blocking theo mô hình thread-per-task, nhưng không biến một lời gọi blocking thành non-blocking và không cho phép chặn event-loop.
+The key rule is to reserve the event loop for short, non-blocking work; use asynchronous APIs when available; and offload unavoidable blocking work to a separate bounded executor or scheduler. Virtual threads make it practical to write blocking code in a thread-per-task style, but they do not turn a blocking call into a non-blocking one and do not permit blocking the event loop.
 
-## 1. Event-loop hoạt động như thế nào?
+## 1. How does an event loop work?
 
-Event-loop là mô hình thực thi thường gặp trong thư viện mạng và framework bất đồng bộ. Một event-loop thread thường đảm nhiệm việc nhận sự kiện từ socket, gọi handler, chạy callback đã sẵn sàng và gửi dữ liệu đi. Một số framework có nhiều event-loop threads, mỗi thread quản lý một nhóm channel hoặc connection.
+An event loop is a common execution model in networking libraries and asynchronous frameworks. An event-loop thread typically handles receiving socket events, invoking handlers, running ready callbacks, and sending data. Some frameworks run multiple event-loop threads, each managing a subset of channels or connections.
 
-Một event-loop thường cần xử lý nhanh rồi quay lại chờ sự kiện tiếp theo:
+An event loop normally needs to process quickly and return to wait for the next event:
 
 ```text
 Event-loop thread:
-  nhận event A -> handler A -> trả về scheduler
-  nhận event B -> handler B -> trả về scheduler
-  nhận event C -> handler C -> trả về scheduler
+  receive event A -> handler A -> return to scheduler
+  receive event B -> handler B -> return to scheduler
+  receive event C -> handler C -> return to scheduler
 
-Nếu handler B blocking:
-  nhận event A -> handler A -> trả về scheduler
-  nhận event B -> chờ database -------------------->
-  event C và các event khác phải chờ event-loop rảnh
+If handler B blocks:
+  receive event A -> handler A -> return to scheduler
+  receive event B -> waiting on database -------------------->
+  event C and other events must wait for event loop to become free
 ```
 
-Một callback blocking có thể ảnh hưởng đến tất cả connection được quản lý bởi cùng event-loop. Nếu framework có một nhóm event-loop, chỉ những connection gắn với thread bị chặn có thể chịu ảnh hưởng trực tiếp, nhưng mức độ vẫn có thể lớn.
+One blocking callback can impact all connections managed by that same event loop. If a framework uses a group of event loops, only connections bound to the blocked thread may be affected directly, yet the blast radius can still be significant.
 
-Tên và cách cấu hình event-loop phụ thuộc thư viện. Netty dùng `EventLoop`/`EventLoopGroup`; các framework reactive thường dùng scheduler và event-loop nội bộ. Cần đọc tài liệu của đúng framework để biết callback hiện tại chạy trên thread nào và API nào cho phép chuyển scheduler.
+Event-loop naming and configuration depend on the library. Netty uses `EventLoop`/`EventLoopGroup`; reactive frameworks use internal schedulers and event loops. Read the exact framework documentation to know which thread runs a callback and which APIs switch schedulers.
 
-## 2. Những thao tác vô tình blocking event-loop
+## 2. Operations that accidentally block the event loop
 
-Các thao tác sau cần được xem xét kỹ nếu được gọi bên trong handler hoặc callback của event-loop:
+Review the following operations carefully if called inside an event-loop handler or callback:
 
-- Gọi JDBC đồng bộ như `Connection`, `PreparedStatement.executeQuery()` hoặc `executeUpdate()`.
-- Dùng HTTP client đồng bộ hoặc gọi một SDK chỉ có API blocking.
-- Đọc/ghi file bằng API đồng bộ khi file có thể lớn hoặc thiết bị có độ trễ cao.
-- Gọi `Future.get()`, `CompletableFuture.join()`, `CountDownLatch.await()`, `Semaphore.acquire()` hoặc chờ queue.
-- Dùng `Thread.sleep()` để trì hoãn xử lý hoặc retry.
-- Chờ monitor/lock đang bị thread khác giữ trong thời gian dài.
-- Gọi native method hoặc thư viện bên ngoài có thể chờ I/O.
-- Thực hiện xử lý CPU nặng, nén/giải mã lớn hoặc parse dữ liệu quá lớn ngay trong callback.
-- Ghi log hoặc truy cập hệ thống phụ trợ theo cách đồng bộ có thể chờ lâu.
+- Calling synchronous JDBC such as `Connection`, `PreparedStatement.executeQuery()`, or `executeUpdate()`.
+- Using a synchronous HTTP client or calling an SDK that only exposes blocking APIs.
+- Reading/writing files via synchronous APIs when files may be large or storage has high latency.
+- Calling `Future.get()`, `CompletableFuture.join()`, `CountDownLatch.await()`, `Semaphore.acquire()`, or waiting on queues.
+- Using `Thread.sleep()` to delay processing or retries.
+- Waiting on a monitor/lock held by another thread for a long time.
+- Calling native methods or external libraries that may wait on I/O.
+- Performing heavy CPU work, large compression/decryption, or parsing oversized payloads directly inside a callback.
+- Writing logs or accessing auxiliary systems synchronously in ways that can stall.
 
-Không phải mọi thao tác tốn CPU đều là blocking I/O, nhưng một tác vụ CPU dài cũng chiếm event-loop và ngăn nó xử lý event khác. Vì vậy, event-loop cần tránh cả blocking wait lẫn công việc đồng bộ quá nặng.
+Not every CPU-intensive operation is blocking I/O, yet a long CPU task also occupies the event loop and prevents it from handling other events. Therefore, event loops must avoid both blocking waits and overly heavy synchronous computation.
 
-## 3. Không gọi get() hoặc join() để chờ trong callback
+## 3. Do not call get() or join() to wait inside callbacks
 
-Một lỗi phổ biến là gọi API bất đồng bộ rồi lập tức chờ kết quả của nó:
+A common mistake is calling an asynchronous API and immediately waiting for its result:
 
 ```java
-// Không làm như vậy bên trong event-loop callback.
+// Do not do this inside an event-loop callback.
 void onRequest(Request request) {
     CompletableFuture<Response> future = remoteClient.sendAsync(request);
-    Response response = future.join(); // Chặn event-loop nếu kết quả chưa sẵn sàng.
+    Response response = future.join(); // Blocks the event loop if the result is not ready.
     writeResponse(response);
 }
 ```
 
-Việc dùng một API có hậu tố `Async` không bảo đảm toàn bộ đoạn code phía sau cũng bất đồng bộ. `join()` vẫn chờ thread gọi cho đến khi future hoàn tất. `get()` cũng chặn và còn yêu cầu xử lý checked exceptions.
+Calling an API with an `Async` suffix does not guarantee the subsequent code is asynchronous. `join()` still blocks the calling thread until the future completes. `get()` also blocks and additionally requires handling checked exceptions.
 
-Hãy nối tiếp computation bằng các stage:
+Chain computations using stages instead:
 
 ```java
 CompletionStage<Response> responseStage = remoteClient.sendAsync(request);
@@ -65,11 +65,11 @@ CompletionStage<Response> responseStage = remoteClient.sendAsync(request);
 responseStage.thenAccept(response -> writeResponse(response));
 ```
 
-Handler đăng ký callback rồi trả quyền điều khiển về event-loop. Khi kết quả sẵn sàng, stage tiếp theo được thực thi theo quy tắc executor của thư viện/future đó. Nếu callback cần thao tác với channel hoặc context có thread affinity, hãy chuyển về executor/event-loop được framework chỉ định trước khi cập nhật trạng thái hoặc gửi response.
+The handler registers a callback and returns control to the event loop. When the result is ready, the next stage runs according to the library/future's executor rules. If the callback needs to interact with a channel or context having thread affinity, switch back to the framework-designated executor/event loop before updating state or writing the response.
 
-## 4. Ưu tiên API bất đồng bộ xuyên suốt chuỗi xử lý
+## 4. Prefer asynchronous APIs throughout the processing chain
 
-Nếu thư viện cung cấp API bất đồng bộ, hãy giữ kiểu bất đồng bộ xuyên suốt thay vì chuyển sang blocking giữa chừng. Ví dụ với `java.net.http.HttpClient`:
+If a library provides an asynchronous API, stay asynchronous throughout rather than switching to blocking mid-chain. Example using `java.net.http.HttpClient`:
 
 ```java
 import java.net.URI;
@@ -92,9 +92,9 @@ CompletionStage<String> fetchText(URI uri) {
 }
 ```
 
-`sendAsync(...)` trả về `CompletableFuture` để caller nối tiếp xử lý mà không phải chờ response ngay trong event-loop. `HttpRequest.timeout(...)` đặt timeout cho request HTTP; timeout này là chính sách của HTTP client, không phải một bảo đảm chung cho mọi stage trong pipeline.
+`sendAsync(...)` returns a `CompletableFuture` so the caller can chain further work without waiting on the response inside the event loop. `HttpRequest.timeout(...)` sets a timeout for the HTTP request; this timeout is an HTTP client policy, not a general guarantee for every stage in the pipeline.
 
-Nếu cần gọi thêm một API trả về `CompletionStage`, dùng `thenCompose` để nối stage mà không tạo cấu trúc `CompletionStage<CompletionStage<T>>`:
+To call another API returning a `CompletionStage`, use `thenCompose` to chain stages without creating a nested `CompletionStage<CompletionStage<T>>`:
 
 ```java
 CompletionStage<Order> loadOrder(String id) {
@@ -103,30 +103,30 @@ CompletionStage<Order> loadOrder(String id) {
 }
 ```
 
-`thenApply` phù hợp với phép biến đổi đồng bộ, nhanh trên kết quả. `thenCompose` phù hợp khi phép biến đổi tiếp tục trả về một stage bất đồng bộ khác. Không gọi `get()` hoặc `join()` bên trong lambda chỉ để làm phẳng stage.
+`thenApply` suits fast, synchronous transformations on results. `thenCompose` suits transformations that return another asynchronous stage. Do not call `get()` or `join()` inside a lambda merely to flatten stages.
 
-## 5. Hiểu callback chạy trên thread nào
+## 5. Understand which thread runs a callback
 
-Không phải callback nào cũng tự động chạy trên event-loop, và cũng không phải callback nào tự động được chuyển sang worker thread. Với `CompletableFuture`:
+Not every callback automatically runs on the event loop, nor does every callback automatically shift to a worker thread. With `CompletableFuture`:
 
-- Các phương thức không có hậu tố `Async`, như `thenApply` hoặc `thenAccept`, có thể chạy trên thread hoàn tất stage trước đó hoặc thread gọi đăng ký callback nếu stage đã hoàn tất.
-- Các phương thức có hậu tố `Async` nhưng không truyền executor thường dùng `ForkJoinPool.commonPool()` (theo quy tắc của `CompletableFuture`).
-- Các phương thức có hậu tố `Async` và truyền executor sẽ gửi callback đến executor đó.
+- Methods without an `Async` suffix, like `thenApply` or `thenAccept`, may execute on the thread that completed the previous stage or on the thread registering the callback if the stage is already complete.
+- Methods with an `Async` suffix without an explicit executor typically use `ForkJoinPool.commonPool()` (per `CompletableFuture` rules).
+- Methods with an `Async` suffix accepting an executor submit the callback to that executor.
 
-Vì vậy, không giả định `thenApply(...)` luôn chạy trên một worker riêng. Nếu stage trước được hoàn tất ngay trên event-loop, callback có thể chạy trên event-loop. Giữ callback mặc định thật ngắn và không blocking.
+Hence, never assume `thenApply(...)` always runs on a separate worker. If the previous stage completed directly on the event loop, the callback can run on the event loop. Keep default callbacks very short and non-blocking.
 
-Ví dụ chuyển một phép tính CPU nặng sang executor CPU riêng:
+Example offloading a heavy CPU computation to a dedicated CPU executor:
 
 ```java
 CompletionStage<Result> resultStage = responseStage
         .thenApplyAsync(this::expensiveParse, cpuExecutor);
 ```
 
-Phép tính `expensiveParse` không còn chạy trực tiếp trên thread hoàn tất stage trước đó. Chọn executor phù hợp với workload; đừng mặc định dùng common pool cho blocking I/O hoặc phép tính CPU dài trong một dịch vụ có yêu cầu tài nguyên rõ ràng.
+`expensiveParse` no longer executes directly on the thread that completed the prior stage. Choose an executor suited to the workload; avoid defaulting to the common pool for blocking I/O or long CPU computations in services with explicit resource requirements.
 
-## 6. Offload blocking I/O sang executor riêng có giới hạn
+## 6. Offloading blocking I/O to a separate bounded executor
 
-Nếu thư viện chỉ cung cấp API blocking, chuyển lời gọi đó ra khỏi event-loop. Ví dụ, JDBC đồng bộ có thể được gọi bên trong `CompletableFuture.supplyAsync(...)` với executor dành riêng:
+If a library exposes only a blocking API, move that call off the event loop. For example, synchronous JDBC can be invoked inside `CompletableFuture.supplyAsync(...)` with a dedicated executor:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -159,17 +159,17 @@ CompletionStage<Order> loadOrderAsync(String id) {
 }
 ```
 
-Khi `loadOrderAsync(...)` được gọi từ event-loop, lời gọi `supplyAsync` chỉ lên lịch công việc và trả stage. `repository.findOrder(id)` chạy trên worker thread của `blockingIoExecutor`, không chạy trên event-loop.
+When `loadOrderAsync(...)` is called from the event loop, `supplyAsync` simply schedules the work and returns a stage. `repository.findOrder(id)` runs on a worker thread of `blockingIoExecutor`, not on the event loop.
 
-Executor trong ví dụ có số worker cố định và hàng đợi hữu hạn. Khi worker cùng queue đã đầy, `AbortPolicy` từ chối tác vụ bằng `RejectedExecutionException`. Có thể chuyển lỗi này thành response quá tải hoặc retry có giới hạn theo chính sách ứng dụng.
+The executor in this example has a fixed worker count and a bounded queue. When both workers and queue are full, `AbortPolicy` rejects tasks with `RejectedExecutionException`. This failure can be mapped to an overload response or bounded retry according to application policy.
 
-Không dùng `CallerRunsPolicy` cho executor này nếu nó được submit từ event-loop: khi pool và queue đầy, policy đó có thể chạy tác vụ blocking ngay trên thread gọi, tức event-loop lại bị chặn. Hàng đợi không giới hạn cũng nguy hiểm vì tải tăng có thể làm queue và latency tăng mãi, tiêu thụ bộ nhớ.
+Do not use `CallerRunsPolicy` for this executor if submitted from an event loop: when the pool and queue are full, that policy executes the blocking task directly on the calling thread—meaning the event loop gets blocked again. An unbounded queue is also dangerous because rising load can grow the queue and latency indefinitely while consuming memory.
 
-Executor phải được quản lý theo vòng đời ứng dụng và đóng khi ứng dụng dừng. Kích thước worker và queue cần dựa trên thời gian I/O, giới hạn database, throughput mong muốn và kết quả load test; các số 16 và 200 chỉ là giá trị minh họa.
+The executor must be managed with the application lifecycle and closed on shutdown. Worker and queue sizes should be tuned based on I/O duration, database limits, desired throughput, and load test results; 16 and 200 are illustrative values only.
 
-## 7. Dùng virtual threads khi API chỉ có dạng blocking
+## 7. Using virtual threads when APIs are blocking-only
 
-Java 21 cung cấp virtual threads chính thức. Chúng hữu ích khi muốn giữ cách viết tuần tự cho tác vụ blocking mà không cần giữ một platform thread cho mỗi lần chờ I/O. Có thể offload một thao tác blocking từ event-loop sang virtual thread và tiếp tục bằng stage:
+Java 21 provides virtual threads as a standard feature. They are useful for keeping sequential code for blocking tasks without dedicating a platform thread per I/O wait. You can offload a blocking operation from the event loop to a virtual thread and continue with stages:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -186,28 +186,28 @@ CompletionStage<Order> loadOrder(String id) {
 }
 ```
 
-`virtualExecutor` là tài nguyên cấp ứng dụng; hãy đóng nó từ lifecycle/shutdown hook của ứng dụng, không đóng ngay sau mỗi request và không gọi `close()` trên event-loop. `ExecutorService.close()` chờ các task đã submit kết thúc, vì vậy việc đóng executor trên event-loop cũng có thể gây blocking.
+`virtualExecutor` is an application-level resource; close it from the application's lifecycle/shutdown hook, not after every request and never call `close()` on the event loop. `ExecutorService.close()` waits for submitted tasks to finish, so closing an executor on the event loop can also block.
 
-Event-loop không chờ `loadOrder(...)`; nó nhận lại một stage và tiếp tục xử lý event khác. Virtual thread thực hiện lời gọi blocking. Cách này hữu ích khi thư viện chưa có API bất đồng bộ và thao tác blocking tương thích với virtual threads.
+The event loop does not wait for `loadOrder(...)`; it receives a stage and continues handling other events. The virtual thread executes the blocking call. This approach is helpful when a library lacks an asynchronous API and its blocking operations are virtual-thread compatible.
 
-Virtual threads không làm cho JDBC hoặc lời gọi file trở thành non-blocking. Chúng cũng không tăng giới hạn kết nối database, quota HTTP hay dung lượng bộ nhớ. Nếu có nhiều request cùng chờ database, vẫn phải giới hạn concurrency ở tài nguyên thực sự khan hiếm, ví dụ connection pool hoặc semaphore. Đừng gọi `join()` ngay sau khi submit virtual task từ event-loop; làm vậy vẫn chặn event-loop.
+Virtual threads do not turn JDBC or file calls into non-blocking operations. Nor do they increase database connection limits, HTTP quotas, or memory capacity. If many requests wait on the database concurrently, you must still bound concurrency at the truly scarce resource, such as a connection pool or semaphore. Never call `join()` immediately after submitting a virtual task from the event loop; doing so still blocks the event loop.
 
-Khi một virtual thread đang chờ một API blocking được JVM hỗ trợ, nó thường có thể unmount khỏi carrier. Tuy nhiên, native calls hoặc một số tình huống pinning vẫn có thể giữ carrier; cần xem xét đặc tính thư viện native và phiên bản JDK khi có dấu hiệu nghẽn.
+When a virtual thread waits on a JVM-supported blocking API, it can normally unmount from its carrier. However, native calls or certain pinning conditions can still hold the carrier; inspect native library characteristics and JDK version if bottlenecks appear.
 
-## 8. Giới hạn tài nguyên và backpressure
+## 8. Resource limits and backpressure
 
-Offload công việc ra khỏi event-loop không có nghĩa là có thể nhận vô hạn công việc. Nếu request đến nhanh hơn tốc độ database hoặc dịch vụ bên ngoài xử lý, hàng đợi sẽ tăng. Cần có một cơ chế kiểm soát tải:
+Offloading work off the event loop does not mean unlimited work can be accepted. If requests arrive faster than the database or external services can handle them, queues will grow. Put load-control mechanisms in place:
 
-- Dùng queue hữu hạn và xử lý trường hợp executor từ chối tác vụ.
-- Tôn trọng backpressure của framework reactive nếu framework cung cấp.
-- Giới hạn số lời gọi đồng thời đến database hoặc dịch vụ ngoài bằng connection pool, semaphore hoặc quota tương ứng.
-- Đặt timeout cho từng API I/O và deadline cho toàn bộ request.
-- Tránh retry không giới hạn vì retry có thể làm tải lên downstream nặng hơn.
-- Theo dõi queue depth, số task đang chạy, thời gian chờ worker, timeout và rejection.
+- Use bounded queues and handle executor rejections.
+- Respect the reactive framework's backpressure if provided.
+- Limit concurrent calls to databases or external services with connection pools, semaphores, or matching quotas.
+- Set timeouts for each I/O API and deadlines for overall requests.
+- Avoid unbounded retries, as retries can worsen downstream load.
+- Monitor queue depth, active tasks, worker wait time, timeouts, and rejections.
 
-Không đặt semaphore blocking acquire ngay trên event-loop. Nếu cần dùng semaphore để giới hạn tài nguyên, thực hiện việc chờ ở worker/virtual thread hoặc dùng cơ chế async permit phù hợp với framework. Nếu event-loop phải chờ permit bằng `acquire()`, vấn đề blocking ban đầu vẫn còn.
+Never place a blocking semaphore `acquire()` directly on the event loop. If a semaphore is needed to constrain resources, wait on a worker/virtual thread or use a framework-compatible asynchronous permit mechanism. If the event loop blocks waiting for a permit via `acquire()`, the original blocking problem remains.
 
-Ví dụ giới hạn lời gọi downstream trong phần blocking worker:
+Example bounding downstream calls inside the blocking worker portion:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -221,7 +221,7 @@ CompletionStage<Response> callDownstreamAsync(Request request) {
         try {
             if (!permits.tryAcquire(500, TimeUnit.MILLISECONDS)) {
                 throw new java.util.concurrent.CompletionException(
-                        new java.util.concurrent.TimeoutException("Downstream đang quá tải"));
+                        new java.util.concurrent.TimeoutException("Downstream is overloaded"));
             }
             acquired = true;
             return blockingClient.call(request);
@@ -237,11 +237,11 @@ CompletionStage<Response> callDownstreamAsync(Request request) {
 }
 ```
 
-Semaphore ở ví dụ này chờ trên worker thread chứ không phải event-loop. Giá trị 30 cần phù hợp với quota downstream. Trong hệ thống thực tế, nên ưu tiên giới hạn đã có trong connection pool/client nếu chúng đáp ứng cùng mục tiêu để tránh nhiều tầng queue chồng lên nhau.
+The semaphore here waits on a worker thread, not the event loop. The limit of 30 should match the downstream quota. In real systems, prefer existing limits in connection pools/clients if they serve the same purpose to avoid stacking multiple queues.
 
-## 9. Xử lý lỗi, timeout và cancellation trong pipeline
+## 9. Error handling, timeouts, and cancellation in pipelines
 
-Một pipeline bất đồng bộ cần xác định rõ lỗi được chuyển tiếp như thế nào. `CompletionStage` cho phép xử lý lỗi mà không gọi `get()`:
+An asynchronous pipeline must clearly define how errors propagate. `CompletionStage` supports handling errors without calling `get()`:
 
 ```java
 CompletionStage<Response> responseStage = client.sendAsync(request)
@@ -249,24 +249,24 @@ CompletionStage<Response> responseStage = client.sendAsync(request)
         .exceptionally(error -> fallbackResponse(error));
 ```
 
-`exceptionally(...)` tạo kết quả thay thế khi stage trước hoàn tất exceptional. Nếu cần xử lý cả thành công lẫn thất bại, dùng `handle(...)` hoặc `whenComplete(...)` theo mục đích. Không che tất cả lỗi bằng một response thành công giả nếu client cần phân biệt timeout, lỗi nghiệp vụ và lỗi hệ thống.
+`exceptionally(...)` produces a fallback result when the preceding stage completes exceptionally. To handle both success and failure, use `handle(...)` or `whenComplete(...)` as needed. Do not mask all errors with a fake success response if callers need to distinguish timeouts, business errors, and system errors.
 
-Đặt timeout ở đúng tầng:
+Configure timeouts at the proper layers:
 
-- Cấu hình timeout trong HTTP client, JDBC driver, socket hoặc API I/O đang được gọi.
-- Có thể dùng `orTimeout(...)` hoặc `completeOnTimeout(...)` trên `CompletableFuture` để giới hạn thời gian hoàn tất stage.
-- Timeout của future không nhất thiết dừng công việc nền hoặc hủy request I/O; kiểm tra hợp đồng cancellation của thư viện.
-- Nếu request bị client ngắt kết nối, cân nhắc hủy các stage/tác vụ downstream khi việc hủy an toàn và được hỗ trợ.
+- Set timeouts in the HTTP client, JDBC driver, socket, or I/O API being invoked.
+- `orTimeout(...)` or `completeOnTimeout(...)` on `CompletableFuture` can bound stage completion time.
+- Future timeouts do not necessarily stop background work or cancel I/O requests; check the library's cancellation contract.
+- If a client disconnects, consider canceling downstream stages/tasks when cancellation is safe and supported.
 
-Với `Future` nhận từ `ExecutorService.submit(...)`, `cancel(true)` yêu cầu interrupt thread đang chạy task. Thư viện blocking hoặc native không nhất thiết phản hồi interrupt, vì vậy timeout ở API I/O vẫn cần thiết. Với `CompletableFuture`, có giới hạn riêng như sau:
+For a `Future` obtained from `ExecutorService.submit(...)`, `cancel(true)` requests interrupting the thread running the task. Blocking or native libraries do not necessarily respond to interrupts, so I/O API timeouts remain essential. With `CompletableFuture`, note the following specific limitation:
 
-Lưu ý riêng với `CompletableFuture`: `cancel(true)` không bảo đảm interrupt thread đang chạy supplier; tham số `mayInterruptIfRunning` không được dùng để điều khiển việc thực thi trong implementation này. Nếu cần cancellation có khả năng interrupt worker, quản lý tác vụ bằng `Future` trả về từ `ExecutorService.submit(...)` hoặc dùng cơ chế hủy riêng do thư viện I/O cung cấp. Dù vậy, interrupt vẫn chỉ là yêu cầu hợp tác; API I/O cần timeout riêng.
+Specific note on `CompletableFuture`: `cancel(true)` does not guarantee interrupting the thread executing the supplier; the `mayInterruptIfRunning` parameter is unused for controlling execution in this implementation. If you need cancellation capable of interrupting the worker, manage the task with a `Future` returned from `ExecutorService.submit(...)` or use a dedicated cancellation mechanism provided by the I/O library. Even then, interrupts remain cooperative requests; the I/O API still needs its own timeouts.
 
-## 10. Giữ đúng thread affinity của framework
+## 10. Preserving framework thread affinity
 
-Một số đối tượng chỉ được truy cập từ event-loop hoặc executor mà framework chỉ định. Khi offload công việc, không giả định mọi API của channel, session, UI hoặc transaction context đều thread-safe.
+Some objects may only be accessed from a framework-designated event loop or executor. When offloading work, do not assume every channel, session, UI, or transaction context API is thread-safe.
 
-Ví dụ với Netty, nếu cần ghi response sau khi xử lý ở worker thread, có thể đưa thao tác ghi về event-loop của channel:
+For example, with Netty, if you need to write a response after worker-thread processing, dispatch the write back to the channel's event loop:
 
 ```java
 ctx.executor().execute(() -> {
@@ -274,13 +274,13 @@ ctx.executor().execute(() -> {
 });
 ```
 
-Chỉ dùng cách chuyển thread theo API chính thức của framework. Không giữ lock hoặc mutable state dùng chung trong lúc chờ stage nếu có thể tránh; truyền dữ liệu bất biến giữa các stage sẽ dễ quản lý hơn.
+Switch threads only through official framework APIs. Avoid holding locks or shared mutable state across stages whenever possible; passing immutable data between stages is far easier to manage.
 
-Context như transaction, security identity, tracing span hoặc request metadata có thể không tự truyền qua mọi executor. Dùng cơ chế context propagation được framework hoặc thư viện tracing hỗ trợ thay vì giả định `ThreadLocal` sẽ luôn có cùng giá trị trên worker khác. Với virtual threads, mỗi virtual thread có context riêng theo quy tắc thread-local, nhưng việc chuyển từ callback này sang executor khác vẫn cần được thiết kế rõ.
+Contexts such as transactions, security identity, tracing spans, or request metadata might not automatically propagate across all executors. Use context propagation mechanisms supported by your framework or tracing library rather than assuming `ThreadLocal` retains the same value on another worker. With virtual threads, each virtual thread has its own thread-local context per standard rules, yet handing off from a callback to another executor still requires explicit design.
 
-## 11. Ví dụ tổng hợp: event-loop gọi async API và offload JDBC
+## 11. Combined example: event loop calling async API and offloading JDBC
 
-Giả sử một handler nhận request, gọi một dịch vụ HTTP bất đồng bộ, rồi cần đọc dữ liệu bổ sung từ JDBC đồng bộ. HTTP call được giữ ở dạng async; JDBC được chuyển sang executor blocking riêng:
+Suppose a handler receives a request, calls an asynchronous HTTP service, and then needs supplementary data from synchronous JDBC. The HTTP call stays async; JDBC is offloaded to a dedicated blocking executor:
 
 ```java
 CompletionStage<ApiResponse> handle(Request request) {
@@ -293,56 +293,56 @@ CompletionStage<ApiResponse> handle(Request request) {
 }
 ```
 
-Trong thiết kế này:
+In this design:
 
-1. `fetchAsync(...)` trả stage mà không buộc handler chờ response.
-2. `loadOrderAsync(...)` submit JDBC blocking call vào `blockingIoExecutor` và trả stage ngay.
-3. `thenCompose(...)` nối hai stage mà không gọi `get()` hoặc `join()`.
-4. `thenApply(...)` chỉ nên chứa phép biến đổi ngắn. Nếu `combine(...)` hoặc `toApiResponse(...)` nặng CPU, chuyển chúng sang CPU executor bằng `thenApplyAsync(..., cpuExecutor)`.
-5. `exceptionally(...)` chuyển lỗi thành kết quả theo hợp đồng API; cần giữ log và phân loại nguyên nhân để quan sát.
+1. `fetchAsync(...)` returns a stage without forcing the handler to wait for the response.
+2. `loadOrderAsync(...)` submits the blocking JDBC call to `blockingIoExecutor` and immediately returns a stage.
+3. `thenCompose(...)` chains the two stages without calling `get()` or `join()`.
+4. `thenApply(...)` should contain only brief transformations. If `combine(...)` or `toApiResponse(...)` is CPU-heavy, offload it to a CPU executor via `thenApplyAsync(..., cpuExecutor)`.
+5. `exceptionally(...)` maps failures into results per the API contract; preserve logging and cause classification for observability.
 
-Đoạn code là cấu trúc minh họa; `httpClient`, repository và kiểu dữ liệu thuộc ứng dụng. Điểm cốt lõi là không gọi JDBC trực tiếp trong callback event-loop và không chặn để đợi stage hoàn tất.
+This snippet shows the structural pattern; `httpClient`, repository, and data types belong to the application. The core principle is never calling JDBC directly in an event-loop callback and never blocking to wait for a stage to complete.
 
-## 12. Quan sát và chẩn đoán event-loop bị chặn
+## 12. Observing and diagnosing a blocked event loop
 
-Khi nghi ngờ event-loop bị blocking, theo dõi cả dấu hiệu trong ứng dụng lẫn tài nguyên bên ngoài:
+When suspecting event-loop blocking, monitor both application symptoms and external resources:
 
-- Đo thời gian callback/handler chạy trên event-loop; callback dài bất thường là dấu hiệu cần điều tra.
-- Theo dõi event-loop lag hoặc thời gian xử lý event nếu framework cung cấp metric.
-- Quan sát thread dump để tìm event-loop thread đang ở `SocketRead`, JDBC, file I/O, `Future.get`, `CompletableFuture.join`, `LockSupport.park` hoặc stack trace blocking khác.
-- Theo dõi queue depth, thời gian chờ executor, số worker đang bận và số task bị reject.
-- Đối chiếu p95/p99 latency, throughput, timeout và error rate.
-- Dùng profiler hoặc JFR để tìm callback CPU-bound hoặc blocking path; với native library, cần công cụ quan sát native phù hợp.
+- Measure execution duration of callbacks/handlers on the event loop; abnormally long callbacks warrant investigation.
+- Track event-loop lag or event processing times if the framework exposes metrics.
+- Inspect thread dumps for event-loop threads inside `SocketRead`, JDBC, file I/O, `Future.get`, `CompletableFuture.join`, `LockSupport.park`, or other blocking stack traces.
+- Monitor queue depth, executor wait times, busy workers, and rejected task counts.
+- Correlate p95/p99 latency, throughput, timeouts, and error rates.
+- Use a profiler or JFR to spot CPU-bound callbacks or blocking paths; for native libraries, use appropriate native observability tools.
 
-Thread dump là ảnh chụp tại một thời điểm. Một dump không thấy blocking không chứng minh callback không bao giờ bị block. Khi vấn đề xuất hiện theo tải, thu thập nhiều mẫu và metric theo thời gian.
+A thread dump is a point-in-time snapshot. One dump showing no blocking does not prove callbacks never block. When issues appear under load, collect multiple samples and time-series metrics.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common mistakes and fixes
 
-| Lỗi | Vì sao gây vấn đề | Cách xử lý |
+| Mistake | Why it causes problems | Fix |
 |---|---|---|
-| Gọi `Future.get()` hoặc `join()` trong event-loop | Thread xử lý event phải chờ kết quả | Nối tiếp bằng `CompletionStage` hoặc chuyển việc chờ sang worker |
-| Gọi JDBC/HTTP client đồng bộ trong callback | I/O chờ giữ event-loop | Dùng API async hoặc offload sang executor riêng |
-| Dùng `thenApply(...)` cho công việc blocking | Callback có thể chạy trên thread hoàn tất stage, bao gồm event-loop | Dùng `thenApplyAsync(..., executor)` hoặc tách blocking call sang executor |
-| Dùng `supplyAsync(...)` mặc định cho blocking I/O | Common pool không được thiết kế như pool chuyên dụng cho I/O blocking | Truyền executor được cấu hình cho workload |
-| Dùng `CallerRunsPolicy` trong executor offload | Khi quá tải, task có thể chạy ngay trên event-loop submit task | Dùng chính sách từ chối và xử lý overload ở tầng gọi |
-| Dùng queue không giới hạn | Tải tăng làm queue, bộ nhớ và latency tăng | Dùng queue hữu hạn, backpressure và rejection handling |
-| Chặn event-loop khi chờ semaphore | Event-loop vẫn bị giữ dù công việc đã được offload một phần | Chờ permit ở worker hoặc dùng API async permit |
-| Giả định virtual threads biến JDBC thành async | Virtual thread vẫn thực thi lời gọi blocking | Offload khỏi event-loop và giới hạn connection/resource riêng |
-| Cập nhật channel/context từ worker không đúng thread | Framework có thể yêu cầu thread affinity | Chuyển thao tác về event-loop bằng API framework |
-| Chỉ đặt timeout trên CompletableFuture | Task hoặc I/O nền có thể tiếp tục chạy | Cấu hình timeout/cancellation tại API I/O và quản lý task lifecycle |
+| Calling `Future.get()` or `join()` on event loop | Event-processing thread must block waiting for result | Chain with `CompletionStage` or move waiting to a worker |
+| Calling synchronous JDBC/HTTP client in callback | Waiting on I/O holds the event loop | Use async API or offload to a separate executor |
+| Using `thenApply(...)` for blocking work | Callback may run on the thread completing the stage, including the event loop | Use `thenApplyAsync(..., executor)` or offload blocking calls to an executor |
+| Using default `supplyAsync(...)` for blocking I/O | Common pool is not designed as a dedicated blocking I/O pool | Pass an executor configured for the workload |
+| Using `CallerRunsPolicy` on offload executor | Under overload, tasks may run directly on the submitting event loop | Use a rejection policy and handle overload at the calling layer |
+| Using unbounded queues | Rising load grows queues, memory, and latency | Use bounded queues, backpressure, and rejection handling |
+| Blocking event loop while waiting on semaphore | Event loop stays held even though work was partially offloaded | Wait for permits on workers or use an async permit API |
+| Assuming virtual threads make JDBC async | Virtual thread still executes a blocking call | Offload off the event loop and bound connections/resources separately |
+| Updating channel/context from wrong worker thread | Framework may require thread affinity | Dispatch operation back to event loop using framework API |
+| Setting timeout only on CompletableFuture | Background tasks or I/O may keep running | Configure timeouts/cancellation at the I/O API and manage task lifecycles |
 
-## 14. Checklist trước khi triển khai
+## 14. Pre-deployment checklist
 
-- Xác định chính xác thread nào chạy handler và callback của thư viện bất đồng bộ.
-- Giữ event-loop callback ngắn; không gọi API blocking, chờ lock lâu hoặc làm CPU work nặng tại đó.
-- Ưu tiên API bất đồng bộ và nối tiếp bằng `CompletionStage`/API reactive của framework.
-- Kiểm tra callback không có hậu tố `Async` có thể chạy trên thread hoàn tất stage trước đó.
-- Truyền executor tường minh cho công việc CPU nặng hoặc blocking.
-- Dùng executor blocking có worker/queue giới hạn và chính sách overload không chạy task trên event-loop.
-- Cấu hình timeout/cancellation tại HTTP, JDBC, socket hoặc thư viện I/O thực tế.
-- Giới hạn tài nguyên downstream và tôn trọng backpressure; không dùng blocking acquire trên event-loop.
-- Dùng virtual threads như lựa chọn tổ chức blocking work sau khi offload, không xem chúng là non-blocking I/O.
-- Giữ đúng thread affinity và context propagation của framework.
-- Theo dõi event-loop lag, queue, throughput, latency, timeout và rejection dưới tải thực tế.
+- Identify the exact threads running handlers and callbacks of your asynchronous library.
+- Keep event-loop callbacks short; avoid blocking APIs, long lock waits, or heavy CPU work there.
+- Prefer asynchronous APIs and chain with `CompletionStage`/framework reactive APIs.
+- Check whether callbacks without the `Async` suffix may run on the thread completing the prior stage.
+- Pass an explicit executor for CPU-heavy or blocking work.
+- Use a blocking executor with bounded workers/queues and an overload policy that never runs tasks on the event loop.
+- Configure timeouts/cancellation at the actual HTTP, JDBC, socket, or I/O library.
+- Constrain downstream resources and respect backpressure; avoid blocking acquires on the event loop.
+- Use virtual threads as an option for structuring offloaded blocking work, not as non-blocking I/O.
+- Preserve framework thread affinity and context propagation.
+- Monitor event-loop lag, queues, throughput, latency, timeouts, and rejections under realistic load.
 
-Khi kết hợp thư viện bất đồng bộ với API blocking, điều quan trọng nhất là biết callback đang chạy ở đâu. Giữ event-loop không bị chặn, offload phần blocking sang executor phù hợp có giới hạn, và kiểm soát timeout/backpressure ở tài nguyên thực sự bị giới hạn. Cách tổ chức này giúp ứng dụng Java 21 giữ được lợi ích của I/O bất đồng bộ mà vẫn tích hợp được những thư viện đồng bộ hiện có.
+When integrating asynchronous libraries with blocking APIs, the most important rule is knowing where callbacks run. Keep the event loop unblocked, offload blocking work to an appropriately bounded executor, and enforce timeouts/backpressure at the truly constrained resources. This structure lets Java 21 applications retain the benefits of asynchronous I/O while integrating existing synchronous libraries.

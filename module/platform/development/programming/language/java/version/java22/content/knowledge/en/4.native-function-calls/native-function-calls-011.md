@@ -1,52 +1,52 @@
-# Thu thập trạng thái lời gọi như `errno` và diễn giải quy ước báo lỗi của thư viện
+# Capturing Call State Such as `errno` and Interpreting Library Error Reporting Conventions
 
-Khi gọi hàm native từ Java, kết quả trả về thường chưa đủ để giải thích vì sao thao tác thất bại. Một hàm C có thể trả về `NULL`, `-1`, `EOF` hoặc `NaN`, rồi ghi thêm mã lỗi vào trạng thái thread-local như `errno`. API Win32 có thể dùng `GetLastError`, Winsock dùng `WSAGetLastError`, còn một thư viện khác có thể trả mã lỗi trực tiếp hoặc duy trì hàng đợi lỗi riêng.
+When calling a native function from Java, the return value alone is often insufficient to explain why an operation failed. A C function might return `NULL`, `-1`, `EOF`, or `NaN`, and then record an error code in thread-local state such as `errno`. Win32 APIs may use `GetLastError`, Winsock uses `WSAGetLastError`, and another library might return an error code directly or maintain its own error queue.
 
-Foreign Function & Memory API (FFM API) cung cấp `Linker.Option.captureCallState(...)` để chụp các phần trạng thái native ngay sau một downcall. Tính năng này có từ Java 22, khi FFM API được chuẩn hóa theo JEP 454. API hiện nằm trong `java.lang.foreign` thuộc module `java.base`; mã Java 22 dùng API này không cần `--enable-preview` hay module incubator cũ. Các tài liệu Java SE 27 vẫn có FFM API và `captureCallState`.
+The Foreign Function & Memory API (FFM API) provides `Linker.Option.captureCallState(...)` to capture parts of native state immediately after a downcall. This feature has existed since Java 22, when the FFM API was standardized under JEP 454. The API resides in `java.lang.foreign` within the `java.base` module; Java 22 code using this API does not require `--enable-preview` or the old incubator module. Java SE 27 documentation continues to include the FFM API and `captureCallState`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết thư viện native đang dùng quy ước báo lỗi nào.
-- Cấu hình downcall để chụp `errno` hoặc trạng thái lỗi được nền tảng hỗ trợ.
-- Đọc trường lỗi từ capture-state segment bằng `StructLayout` và `VarHandle`.
-- Diễn giải mã lỗi đúng thời điểm và theo hợp đồng của hàm native.
-- Tránh các lỗi phổ biến như đọc `errno` sau một lời gọi khác hoặc coi mọi giá trị `errno` khác 0 là lỗi.
+- Identify which error reporting convention a native library uses.
+- Configure a downcall to capture `errno` or platform-supported error state.
+- Read the error field from the capture-state segment using `StructLayout` and `VarHandle`.
+- Interpret error codes at the right time and according to the native function's contract.
+- Avoid common mistakes such as reading `errno` after another call or treating every non-zero `errno` value as an error.
 
-## 1. Kết quả trả về và trạng thái lỗi là hai phần khác nhau
+## 1. Return Value and Error State Are Two Separate Things
 
-FFM API không tự biến mã lỗi native thành Java exception. Một downcall trả về giá trị theo chữ ký C đã mô tả trong `FunctionDescriptor`. Ứng dụng phải đọc kết quả và áp dụng quy ước lỗi mà tài liệu của hàm quy định.
+The FFM API does not automatically convert native error codes into Java exceptions. A downcall returns a value according to the C signature described in `FunctionDescriptor`. The application must inspect the result and apply the error convention specified by the function's documentation.
 
-Các kiểu quy ước thường gặp:
+Common convention styles:
 
-| Quy ước | Ví dụ | Cách diễn giải |
+| Convention | Example | How to Interpret |
 |---|---|---|
-| Giá trị đặc biệt kèm `errno` | `fopen` trả `NULL` khi mở file thất bại và đặt `errno` | Kiểm tra giá trị trả về trước; nếu thất bại, đọc `errno` đã chụp. |
-| Mã lỗi nằm ngay trong giá trị trả về | Một số API trả `0` khi thành công và mã lỗi khác `0` khi thất bại | Diễn giải mã trả về theo tài liệu; không tự động đọc `errno`. |
-| Giá trị đặc biệt kèm trạng thái riêng của hệ điều hành | Một số hàm Win32 báo lỗi qua `GetLastError`; Winsock dùng `WSAGetLastError` | Kiểm tra sentinel trước, rồi đọc đúng trường trạng thái tương ứng. |
-| Hàng đợi hoặc đối tượng lỗi riêng | Một số thư viện duy trì error queue hoặc error object | Gọi API truy vấn lỗi riêng của thư viện theo đúng thứ tự được tài liệu chỉ dẫn. |
-| Tham số đầu ra | Hàm trả status và ghi chi tiết vào con trỏ đầu ra | Đọc status trước, rồi đọc tham số đầu ra nếu hợp đồng cho phép. |
+| Sentinel value paired with `errno` | `fopen` returns `NULL` when opening a file fails and sets `errno` | Check the return value first; if it failed, read the captured `errno`. |
+| Error code directly in the return value | Some APIs return `0` on success and a non-zero error code on failure | Interpret the return code per the documentation; do not automatically read `errno`. |
+| Sentinel value paired with OS-specific state | Some Win32 functions report errors via `GetLastError`; Winsock uses `WSAGetLastError` | Check the sentinel first, then read the corresponding state field. |
+| Dedicated error queue or error object | Some libraries maintain an error queue or error object | Call the library's dedicated error query API in the exact order instructed by the docs. |
+| Output parameter | The function returns a status and writes details into an output pointer | Read status first, then read the output parameter if the contract allows. |
 
-Không phải mọi hàm native đều dùng `errno`. Ví dụ, nhiều hàm POSIX thuộc nhóm pthread trả trực tiếp mã lỗi thay vì đặt `errno`. Nếu kiểm tra `errno` sau những hàm đó, chương trình có thể đọc một giá trị cũ và hiểu nhầm rằng lời gọi vừa rồi thất bại.
+Not every native function uses `errno`. For example, many POSIX functions in the pthread family return an error code directly instead of setting `errno`. If you inspect `errno` after those functions, the program may read a stale value and mistakenly conclude the call failed.
 
-## 2. `errno` là gì và vì sao cần chụp ngay sau downcall?
+## 2. What Is `errno` and Why Must It Be Captured Immediately After the Downcall?
 
-`errno` là macro của C standard library, biểu diễn trạng thái lỗi gắn với thread hiện tại. Hàm native có thể đặt giá trị này khi gặp lỗi. Mã số thường được định nghĩa bằng các hằng như `ENOENT`, `EACCES`, `EINVAL`, `ENOMEM` hoặc `ERANGE` trong header của nền tảng.
+`errno` is a C standard library macro representing error state tied to the current thread. A native function may set this value when an error occurs. Numeric codes are typically defined by constants such as `ENOENT`, `EACCES`, `EINVAL`, `ENOMEM`, or `ERANGE` in platform headers.
 
-Giá trị số của các hằng lỗi có thể khác giữa hệ điều hành và C runtime. Ví dụ, `ENOENT` thường có giá trị `2` trên nhiều môi trường Unix-like, nhưng không nên viết logic nghiệp vụ dựa trên con số `2`. Hãy dùng hằng được sinh từ header phù hợp với nền tảng hoặc thông tin mà thư viện cung cấp.
+The numeric values of error constants can differ across operating systems and C runtimes. For example, `ENOENT` often has the value `2` on many Unix-like environments, but you should not write business logic based on the number `2`. Use constants generated from headers matching the platform or information provided by the library.
 
-`errno` không phải một kết quả trả về độc lập. Theo quy ước C, trước tiên phải kiểm tra hàm có báo thất bại bằng sentinel hay không. Khi hàm thành công, `errno` có thể vẫn giữ mã lỗi của một lời gọi trước đó; không phải mọi hàm đều đặt nó về `0` khi thành công. Vì vậy, không viết logic kiểu `if (errno != 0) { ... }` nếu tài liệu của hàm không quy định cách dùng như vậy.
+`errno` is not an independent return result. By C convention, you must first check whether the function signaled failure via a sentinel. When a function succeeds, `errno` may still retain the error code from an earlier call; not every function resets it to `0` on success. Therefore, do not write logic like `if (errno != 0) { ... }` unless the function's documentation explicitly specifies that usage.
 
-Ngay cả khi đã biết hàm thất bại, hãy đọc trạng thái lỗi ngay sau lời gọi native. Một downcall khác hoặc một thao tác runtime có thể làm thay đổi trạng thái thread-local. `Linker.Option.captureCallState("errno")` yêu cầu linker sao chép `errno` ngay sau khi hàm native kết thúc vào một `MemorySegment` do ứng dụng cung cấp. Java có thể đọc bản sao này sau đó mà không phụ thuộc vào giá trị `errno` hiện tại của thread.
+Even when you know the function failed, read the error state right after the native call. Another downcall or a runtime operation can overwrite thread-local state. `Linker.Option.captureCallState("errno")` instructs the linker to copy `errno` immediately after the native function finishes into an application-supplied `MemorySegment`. Java can read this copy afterward without depending on the thread's current `errno` value.
 
-## 3. Dùng `captureCallState("errno")` trong Java 22
+## 3. Using `captureCallState("errno")` in Java 22
 
-Ba thành phần cần thiết là:
+The three required components are:
 
-1. `Linker.Option.captureCallState("errno")` yêu cầu chụp trường trạng thái có tên `errno` khi tạo downcall handle.
-2. `Linker.Option.captureStateLayout()` trả về `StructLayout` mô tả capture-state segment. Layout phụ thuộc nền tảng và có trường được đặt tên cho trạng thái có thể chụp.
-3. `VarHandle` được tạo từ layout để đọc trường `errno` sau khi gọi native function.
+1. `Linker.Option.captureCallState("errno")` requests capturing the state field named `errno` when creating the downcall handle.
+2. `Linker.Option.captureStateLayout()` returns the `StructLayout` describing the capture-state segment. The layout is platform-dependent and contains named fields for capturable state.
+3. A `VarHandle` derived from the layout to read the `errno` field after calling the native function.
 
-Khi một downcall handle được liên kết với tùy chọn này, chữ ký lời gọi được bổ sung một tham số `MemorySegment` để nhận trạng thái. Nếu symbol đã được gắn vào handle khi tạo bằng `downcallHandle(symbol, descriptor, options...)`, tham số capture-state đứng trước các tham số của hàm native. Segment phải có kích thước và alignment tương thích với `captureStateLayout()`; `Arena.allocate(layout)` đáp ứng yêu cầu đó.
+When a downcall handle is linked with this option, the call signature gains an extra `MemorySegment` parameter to receive the state. If the symbol was already bound into the handle when created via `downcallHandle(symbol, descriptor, options...)`, the capture-state parameter precedes the native function's parameters. The segment must have size and alignment compatible with `captureStateLayout()`; `Arena.allocate(layout)` satisfies that requirement.
 
 ```java
 import java.lang.foreign.Arena;
@@ -65,15 +65,15 @@ VarHandle errnoHandle = stateLayout.varHandle(groupElement("errno"));
 try (Arena arena = Arena.ofConfined()) {
     MemorySegment state = arena.allocate(stateLayout);
 
-    // Truyền state vào downcall handle đã được liên kết với captureErrno.
-    // Sau lời gọi, đọc errno từ bản sao trong state.
+    // Pass state into a downcall handle linked with captureErrno.
+    // After the call, read errno from the copy in state.
     int errno = (int) errnoHandle.get(state, 0L);
 }
 ```
 
-`0L` là base offset của `VarHandle` được tạo từ memory layout. Không tự tính offset của trường `errno` bằng cách giả định nó luôn nằm ở byte đầu tiên; layout có thể chứa các trường khác hoặc padding tùy nền tảng.
+`0L` is the base offset of the `VarHandle` created from the memory layout. Do not calculate the offset of the `errno` field yourself by assuming it always sits at the first byte; the layout may contain other fields or padding depending on the platform.
 
-Nếu tên trạng thái không được hỗ trợ trên hệ điều hành hiện tại, `captureCallState(...)` ném `IllegalArgumentException`. Có thể liệt kê tên các trường capture-state mà linker công bố:
+If a state name is not supported on the current operating system, `captureCallState(...)` throws `IllegalArgumentException`. You can list the capture-state field names advertised by the linker:
 
 ```java
 var supportedNames = Linker.Option.captureStateLayout()
@@ -86,13 +86,13 @@ var supportedNames = Linker.Option.captureStateLayout()
 System.out.println(supportedNames);
 ```
 
-Trên Windows, layout có thể chứa các trường `GetLastError`, `WSAGetLastError` và `errno`. Không giả định mọi hệ điều hành đều hỗ trợ cùng một tập trường hoặc cùng một quy ước báo lỗi.
+On Windows, the layout may include the fields `GetLastError`, `WSAGetLastError`, and `errno`. Do not assume every operating system supports the same set of fields or the same error reporting convention.
 
-## 4. Ví dụ thực tế: mở file bằng `fopen`
+## 4. Practical Example: Opening a File with `fopen`
 
-Hàm C `fopen(const char *filename, const char *mode)` trả về con trỏ `FILE*` khi mở file thành công. Nếu thất bại, hàm trả về con trỏ null và đặt `errno`. Hàm `strerror(int)` chuyển mã `errno` thành chuỗi mô tả cho con người đọc.
+The C function `fopen(const char *filename, const char *mode)` returns a `FILE*` pointer when opening a file succeeds. If it fails, it returns a null pointer and sets `errno`. The `strerror(int)` function converts an `errno` code into a human-readable description string.
 
-Ví dụ dưới đây gọi `fopen`, chụp `errno` ngay trong downcall và chỉ đọc mã lỗi khi con trỏ trả về là null. Nếu mở thành công, chương trình đóng file bằng `fclose`.
+The example below calls `fopen`, captures `errno` directly during the downcall, and reads the error code only when the returned pointer is null. If opening succeeds, the program closes the file with `fclose`.
 
 ```java
 import java.lang.foreign.*;
@@ -176,79 +176,79 @@ public class NativeOpenCheck {
 }
 ```
 
-Khi file không tồn tại trên hệ thống kiểu POSIX, kết quả thường có dạng:
+When the file does not exist on a POSIX-like system, the output typically looks like:
 
 ```text
 fopen failed: errno=2 (No such file or directory)
 ```
 
-Số `2` và thông điệp trên chỉ là ví dụ thường gặp; mã và câu chữ thực tế phụ thuộc C runtime, hệ điều hành và locale. `fopen` trả về null mới là dấu hiệu thất bại. `errno` cung cấp chi tiết cho thất bại đó.
+The number `2` and the message above are only common examples; actual codes and wording depend on the C runtime, operating system, and locale. `fopen` returning null is what signals failure. `errno` supplies the details for that failure.
 
-Trong ví dụ, `strerror` trả về con trỏ tới chuỗi C kết thúc bằng byte NUL. Con trỏ native trả về ban đầu có kích thước segment bằng 0 vì FFM không tự biết vùng nhớ đằng sau địa chỉ dài bao nhiêu. `reinterpret(Long.MAX_VALUE)` là thao tác restricted để gán giới hạn đọc cho con trỏ; chỉ dùng kiểu đọc này khi hợp đồng native bảo đảm con trỏ hợp lệ và chuỗi có ký tự kết thúc NUL. Với API sản xuất trả về vùng nhớ có kích thước xác định, ưu tiên dùng kích thước đó hoặc viết native wrapper sao chép dữ liệu vào buffer có giới hạn rõ ràng. Đọc chuỗi `strerror` ngay sau khi gọi vì thư viện có thể tái sử dụng vùng nhớ chứa thông điệp ở lần gọi sau.
+In the example, `strerror` returns a pointer to a NUL-terminated C string. The returned native pointer initially has segment size 0 because FFM cannot automatically know how long the memory region behind that address is. `reinterpret(Long.MAX_VALUE)` is a restricted operation that assigns a read bound to the pointer; only use this style of read when the native contract guarantees the pointer is valid and the string is NUL-terminated. For production APIs returning memory of a known size, prefer using that exact size or writing a native wrapper that copies data into a bounded buffer. Read the `strerror` string immediately after the call because the library may reuse the buffer holding the message on subsequent calls.
 
-## 5. Đọc đúng quy ước báo lỗi của từng nền tảng
+## 5. Reading the Right Error Reporting Convention for Each Platform
 
-`captureCallState` nhận tên trạng thái được linker hỗ trợ trên nền tảng hiện tại. Với các API Windows, trường cần chụp có thể khác `errno`:
+`captureCallState` accepts state names supported by the linker on the current platform. For Windows APIs, the field to capture may differ from `errno`:
 
-| Nhóm API | Trạng thái thường dùng | Dấu hiệu thất bại cần kiểm tra |
+| API Group | Commonly Used State | Failure Indicator to Check |
 |---|---|---|
-| C standard library | `errno` | Theo hợp đồng từng hàm, chẳng hạn `fopen` trả null. |
-| Win32 | `GetLastError` | Theo hợp đồng hàm, thường là `FALSE`, `NULL` hoặc một giá trị sentinel khác. |
-| Winsock | `WSAGetLastError` | Theo hợp đồng socket API, thường là `SOCKET_ERROR` hoặc giá trị thất bại được mô tả. |
-| Thư viện có error queue riêng | API truy vấn lỗi của thư viện | Theo quy ước của thư viện; không thay thế bằng `errno` nếu thư viện không đặt nó. |
+| C standard library | `errno` | Per each function's contract, such as `fopen` returning null. |
+| Win32 | `GetLastError` | Per the function's contract, typically `FALSE`, `NULL`, or another sentinel value. |
+| Winsock | `WSAGetLastError` | Per the socket API contract, typically `SOCKET_ERROR` or a documented failure value. |
+| Library with its own error queue | Library's error query API | Per the library's convention; do not substitute `errno` if the library does not set it. |
 
-Ví dụ, khi linker công bố trường `GetLastError`, có thể liên kết handle với:
+For instance, when the linker advertises the `GetLastError` field, you can link a handle with:
 
 ```java
 Linker.Option captureWindowsError =
         Linker.Option.captureCallState("GetLastError");
 ```
 
-Sau đó lấy `VarHandle` từ `Linker.Option.captureStateLayout()` bằng tên trường tương ứng và đọc sau khi hàm Win32 báo thất bại. Với Winsock, dùng `WSAGetLastError` nếu đó là trạng thái mà hàm quy định. Đừng gọi một API truy vấn trạng thái lỗi sau downcall rồi mới đọc trạng thái, vì chính lời gọi truy vấn hoặc một lời gọi native khác có thể làm mất thông tin mà bạn muốn giữ.
+Then obtain the `VarHandle` from `Linker.Option.captureStateLayout()` using the corresponding field name and read it after a Win32 function reports failure. For Winsock, use `WSAGetLastError` if that is the state specified by the function. Do not invoke an error-querying API after the downcall and only then read the state, because the query call itself or another native call could overwrite the information you want to preserve.
 
-Nếu API trả trực tiếp mã lỗi, hãy giữ nguyên mã đó. Ví dụ, nhiều hàm pthread trả `0` khi thành công và một mã lỗi khác `0` khi thất bại; tài liệu yêu cầu diễn giải giá trị trả về, không phải đọc `errno`. Với thư viện có error queue, phải truy vấn queue đúng thời điểm và đúng thread theo hợp đồng của thư viện.
+If an API returns an error code directly, keep that code. For example, many pthread functions return `0` on success and a non-zero error code on failure; the documentation requires interpreting the return value, not reading `errno`. For libraries with an error queue, you must query the queue at the right time and on the right thread per the library's contract.
 
-## 6. Khác biệt giữa Java 22 và JDK hiện hành
+## 6. Differences Between Java 22 and Current JDKs
 
-FFM API được chuẩn hóa trong Java 22 theo JEP 454. `Linker.Option.captureCallState(String...)` và `captureStateLayout()` đều có từ Java 22. Các ví dụ dùng `java.lang.foreign`, `Arena`, `MemorySegment`, `FunctionDescriptor` và `Linker`; chúng không dùng API preview cũ trong package `jdk.incubator.foreign`.
+The FFM API was standardized in Java 22 under JEP 454. Both `Linker.Option.captureCallState(String...)` and `captureStateLayout()` have been available since Java 22. The examples use `java.lang.foreign`, `Arena`, `MemorySegment`, `FunctionDescriptor`, and `Linker`; they do not use the old preview APIs in `jdk.incubator.foreign`.
 
-Có một thay đổi tài liệu cần lưu ý khi chạy mã trên JDK mới:
+There is one documentation change to keep in mind when running code on newer JDKs:
 
-| Phiên bản | Hành vi được mô tả cho `captureCallState` |
+| Version | Documented Behavior for `captureCallState` |
 |---|---|
-| Java 22 đến Java 26 | Chụp trạng thái ngay sau downcall và ghi vào capture-state segment. |
-| JDK 27 | Khởi tạo phần trạng thái được chọn từ capture-state segment trước downcall, sau đó chụp lại trạng thái ngay sau downcall. |
+| Java 22 through Java 26 | Captures state immediately after the downcall and writes it into the capture-state segment. |
+| JDK 27 | Initializes the selected state parts from the capture-state segment before the downcall, then captures the state again immediately after the downcall. |
 
-Vì vậy, trong JDK 27, nếu hàm cần trạng thái ban đầu cụ thể, hãy khởi tạo trường tương ứng trong segment trước lời gọi. Ví dụ, đặt `errno` về `0` bằng `ERRNO.set(state, 0L, 0)` trước downcall. Trong Java 22, thao tác này chỉ đặt giá trị ban đầu cho buffer Java; chức năng chụp `errno` sau lời gọi vẫn hoạt động như bình thường. Không dựa vào giá trị buffer chưa khởi tạo khi chuyển chương trình sang JDK mới.
+Therefore, in JDK 27, if a function requires a specific initial state, initialize the corresponding field in the segment before the call. For example, set `errno` to `0` via `ERRNO.set(state, 0L, 0)` before the downcall. In Java 22, this operation merely sets the initial value of the Java buffer; capturing `errno` after the call still works as normal. Do not rely on uninitialized buffer values when migrating programs to newer JDKs.
 
-## 7. Quy tắc thực hành để không đọc nhầm lỗi
+## 7. Practical Rules to Avoid Misreading Errors
 
-- **Đọc hợp đồng của hàm trước khi liên kết.** Xác định kiểu trả về, sentinel, trạng thái phụ và điều kiện nào khiến trạng thái lỗi có ý nghĩa.
-- **Kiểm tra kết quả trước khi đọc trạng thái.** Chỉ đọc `errno` sau khi hàm đã báo thất bại theo hợp đồng.
-- **Chụp trạng thái trong chính downcall.** Gắn `captureCallState` khi tạo handle để giữ giá trị trước khi lời gọi khác có thể ghi đè.
-- **Dùng layout do linker cung cấp.** Không tự định nghĩa struct, offset, kích thước hoặc alignment của capture-state segment.
-- **Kiểm tra trường được hỗ trợ.** Tên như `errno`, `GetLastError` và `WSAGetLastError` phụ thuộc nền tảng; tên không hỗ trợ sẽ gây `IllegalArgumentException`.
-- **Không ghép `captureCallState` với `Linker.Option.critical(...)`.** Hai linker option này không thể kết hợp trên cùng downcall handle.
-- **Giữ mã lỗi gốc trong Java exception hoặc log.** Ghi cả tên hàm, mã số và ngữ cảnh thao tác; thông điệp văn bản chỉ là phần diễn giải bổ sung.
-- **Không phân tích chuỗi lỗi để quyết định logic.** Chuỗi từ `strerror` hoặc API hệ điều hành có thể thay đổi theo locale và phiên bản. Dùng mã lỗi hoặc hằng tương ứng để xử lý.
-- **Giới hạn vùng nhớ native.** Các con trỏ trả về từ thư viện cần quy tắc rõ về kích thước và vòng đời. Các thao tác như `MemorySegment.reinterpret` là restricted và phải dùng đúng hợp đồng native.
+- **Read the function's contract before linking.** Identify the return type, sentinel, auxiliary state, and the conditions under which error state is meaningful.
+- **Check the result before reading state.** Only read `errno` after the function has reported failure per its contract.
+- **Capture state in the downcall itself.** Attach `captureCallState` when creating the handle so the value is preserved before another call can overwrite it.
+- **Use the linker-provided layout.** Do not manually define the struct, offsets, size, or alignment of the capture-state segment.
+- **Check supported fields.** Names like `errno`, `GetLastError`, and `WSAGetLastError` are platform-dependent; an unsupported name throws `IllegalArgumentException`.
+- **Do not combine `captureCallState` with `Linker.Option.critical(...)`.** These two linker options cannot be combined on the same downcall handle.
+- **Preserve the original error code in Java exceptions or logs.** Record the function name, numeric code, and operation context; the text message is only supplementary explanation.
+- **Do not parse error strings to drive logic.** Strings from `strerror` or OS APIs can vary by locale and version. Use numeric error codes or corresponding constants for handling.
+- **Bound native memory regions.** Pointers returned by libraries require clear size and lifetime rules. Operations like `MemorySegment.reinterpret` are restricted and must follow the native contract.
 
-Để gọi các restricted method của FFM API, hãy bật native access cho module chứa mã gọi. Với ứng dụng trên classpath:
+To call restricted methods of the FFM API, enable native access for the module containing the calling code. For applications on the classpath:
 
 ```bash
 javac NativeOpenCheck.java
 java --enable-native-access=ALL-UNNAMED NativeOpenCheck
 ```
 
-Với ứng dụng dùng named module, thay `ALL-UNNAMED` bằng tên module, ví dụ `--enable-native-access=com.example.nativebridge`. Tùy chọn này cấp quyền gọi các API native bị giới hạn của JVM; nó không tự cấp quyền truy cập file hoặc quyền hệ điều hành cho thư viện C. Đặc biệt, `Linker.downcallHandle(...)` và `MemorySegment.reinterpret(...)` là các thao tác restricted vì linker không thể xác minh hoàn toàn chữ ký hàm hoặc kích thước thật của con trỏ native.
+For applications using named modules, replace `ALL-UNNAMED` with the module name, such as `--enable-native-access=com.example.nativebridge`. This option grants permission to call the JVM's restricted native APIs; it does not grant file permissions or OS privileges to the C library. In particular, `Linker.downcallHandle(...)` and `MemorySegment.reinterpret(...)` are restricted operations because the linker cannot fully verify function signatures or the real size of a native pointer.
 
-## 8. Kết luận
+## 8. Conclusion
 
-`Linker.Option.captureCallState(...)` là cơ chế FFM API chuẩn để giữ trạng thái native như `errno` ngay sau một downcall. Tuy nhiên, việc đọc trạng thái chỉ đúng khi hàm thực sự dùng trạng thái đó và kết quả trả về đã chỉ ra lỗi. Với các API trả mã lỗi trực tiếp, trạng thái riêng của Windows hoặc error queue của thư viện, hãy tuân thủ đúng hợp đồng tương ứng.
+`Linker.Option.captureCallState(...)` is the standard FFM API mechanism for preserving native state such as `errno` immediately after a downcall. However, reading that state is only valid when the function actually uses that state and the return value has already indicated an error. For APIs that return error codes directly, Windows-specific states, or library error queues, follow the corresponding contract.
 
-Khi triển khai, dùng `captureStateLayout()` để cấp phát segment đúng kích thước và alignment, đọc trường bằng `VarHandle`, kiểm tra trạng thái được hỗ trợ trên hệ điều hành và giữ lại mã lỗi gốc để chẩn đoán. FFM API là API chính thức từ Java 22 và vẫn được duy trì trong JDK 27; không cần quay lại các bản FFM incubator hoặc preview cũ.
+When implementing, use `captureStateLayout()` to allocate a segment with the right size and alignment, read fields with `VarHandle`, check which states are supported on the OS, and preserve the original error code for diagnostics. The FFM API has been official since Java 22 and continues to be maintained in JDK 27; there is no need to fall back to old incubator or preview FFM versions.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [Oracle Java SE 22: Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/22/core/foreign-function-and-memory-api.html)

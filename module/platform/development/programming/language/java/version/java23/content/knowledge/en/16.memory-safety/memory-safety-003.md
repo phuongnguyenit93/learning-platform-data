@@ -1,61 +1,61 @@
-# Chọn VarHandle cho truy cập biến có quy tắc bộ nhớ
+# Choosing VarHandle for Variable Access with Memory Rules
 
-**VarHandle** là API chuẩn trong package **java.lang.invoke** để đọc, ghi và cập nhật biến với quy tắc bộ nhớ được chọn rõ ràng. Một VarHandle có thể trỏ tới field instance, field static hoặc phần tử array. Access mode của nó bao gồm đọc/ghi plain, opaque, acquire/release, volatile và các phép cập nhật nguyên tử như compare-and-set hoặc get-and-add.
+**VarHandle** is the standard API in the **java.lang.invoke** package for reading, writing, and updating variables with explicitly chosen memory rules. A VarHandle can point to an instance field, a static field, or an array element. Its access modes include plain, opaque, acquire/release, and volatile reads/writes, as well as atomic update operations such as compare-and-set or get-and-add.
 
-VarHandle được chuẩn hóa từ Java 9 theo JEP 193 và tiếp tục là API ổn định trong các JDK hiện hành. Đây không phải preview hay incubator feature. Bài viết tập trung vào cách chọn access mode để bảo đảm visibility, ordering và atomicity đúng với mục tiêu đồng bộ của ứng dụng.
+VarHandle has been standardized since Java 9 under JEP 193 and remains a stable API in current JDKs. It is not a preview or incubator feature. This article focuses on how to choose access modes to ensure visibility, ordering, and atomicity matching the application's synchronization goals.
 
-## 1. Khi nào nên dùng VarHandle?
+## 1. When Should You Use VarHandle?
 
-Trong chương trình đa luồng, nhiều thread có thể cùng đọc hoặc cập nhật một biến. Nếu không có quan hệ đồng bộ phù hợp, thread đọc có thể không nhìn thấy giá trị mới hoặc các thao tác có thể được quan sát theo thứ tự khác với thứ tự trong mã nguồn.
+In a multithreaded program, multiple threads may read or update the same variable concurrently. Without an appropriate synchronization relationship, a reading thread may fail to see new values, or operations may be observed in an order different from the source code order.
 
-VarHandle cho phép chỉ định rõ cách truy cập biến:
+VarHandle allows you to specify explicitly how a variable is accessed:
 
-- Đọc hoặc ghi thông thường khi biến chỉ được dùng trong một thread hoặc đã có cơ chế đồng bộ khác.
-- Đọc acquire và ghi release để công bố dữ liệu giữa các thread với ordering cần thiết.
-- Đọc/ghi volatile khi cần ordering mạnh hơn giữa các thao tác volatile.
-- Cập nhật nguyên tử khi cần tránh lost update mà không khóa toàn bộ đoạn mã.
+- Plain read or write when the variable is used in only one thread or already protected by another synchronization mechanism.
+- Acquire read and release write to publish data between threads with the required ordering.
+- Volatile read/write when stronger ordering among volatile operations is needed.
+- Atomic updates when lost updates must be avoided without locking an entire block of code.
 
-VarHandle không tự làm cho mọi thao tác trên object trở nên thread-safe. Chương trình vẫn phải chọn đúng access mode và thiết kế giao thức đồng bộ cho toàn bộ trạng thái liên quan.
+VarHandle does not automatically make every operation on an object thread-safe. The program must still choose the right access modes and design a synchronization protocol for all related state.
 
-## 2. Chọn công cụ đồng bộ phù hợp
+## 2. Choosing the Right Synchronization Tool
 
-VarHandle là công cụ mức thấp và linh hoạt. Không phải trường hợp nào cũng cần dùng nó.
+VarHandle is a low-level and flexible tool. Not every scenario requires using it.
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable Choice | Reason |
 |---|---|---|
-| Biến chỉ được truy cập từ một thread | Field thông thường | Không cần chi phí hoặc độ phức tạp của đồng bộ |
-| Chỉ cần công bố một giá trị đơn giản giữa các thread | volatile hoặc VarHandle acquire/release | API ngắn gọn, thể hiện rõ quan hệ visibility |
-| Bộ đếm hoặc tham chiếu cần cập nhật nguyên tử đơn giản | AtomicInteger, AtomicLong, AtomicReference | Dễ đọc và diễn đạt trực tiếp ý định |
-| Cần atomic access tới field có sẵn hoặc phần tử array | VarHandle | Không cần bọc biến trong một object Atomic riêng |
-| Cần chọn riêng memory ordering cho từng lần truy cập | VarHandle | Có plain, opaque, acquire/release và volatile modes |
-| Cần bảo vệ invariant liên quan tới nhiều biến hoặc nhiều bước | synchronized hoặc Lock | Khóa bảo vệ toàn bộ critical section, không chỉ một biến |
+| Variable accessed from only one thread | Ordinary field | No synchronization overhead or complexity needed |
+| Only need to publish a single simple value between threads | volatile or VarHandle acquire/release | Concise API, clearly expressing the visibility relationship |
+| Counter or reference needing simple atomic updates | AtomicInteger, AtomicLong, AtomicReference | Easy to read and directly expresses intent |
+| Need atomic access to an existing field or array element | VarHandle | Avoids wrapping the variable in a separate Atomic object |
+| Need to choose memory ordering individually per access | VarHandle | Provides plain, opaque, acquire/release, and volatile modes |
+| Need to protect invariants involving multiple variables or multiple steps | synchronized or Lock | Locks protect the entire critical section, not just a single variable |
 
-Ví dụ, nếu chỉ cần một bộ đếm độc lập, **AtomicInteger** thường đơn giản hơn. VarHandle phù hợp khi bộ đếm là field của một object hiện có, là một phần tử array hoặc cần phối hợp với các access mode khác trên cùng biến.
+For example, if only a standalone counter is needed, **AtomicInteger** is usually simpler. VarHandle fits when the counter is a field of an existing object, is an array element, or must coordinate with other access modes on the same variable.
 
-## 3. Cấu trúc của một VarHandle
+## 3. Structure of a VarHandle
 
-VarHandle là một tham chiếu có kiểu mạnh tới một biến hoặc một họ biến. Nó có hai thành phần kiểu quan trọng:
+VarHandle is a strongly typed reference to a variable or a family of variables. It has two key type components:
 
-- **Variable type**: kiểu dữ liệu của biến mà handle truy cập.
-- **Coordinate types**: các kiểu tham số xác định chính xác biến cần truy cập.
+- **Variable type**: the data type of the variable accessed by the handle.
+- **Coordinate types**: the parameter types that identify the exact variable to access.
 
-| Loại biến | Variable type | Coordinate types |
+| Variable Kind | Variable Type | Coordinate Types |
 |---|---|---|
-| Field instance int value của Counter | int | Counter |
-| Field static long total của Statistics | long | Không có |
-| Phần tử của int[] | int | int[], int (array và index) |
+| Instance field int value of Counter | int | Counter |
+| Static field long total of Statistics | long | None |
+| Element of int[] | int | int[], int (array and index) |
 
-VarHandle là immutable và không có trạng thái quan sát được. Vì vậy, thông thường nên tạo handle một lần ở field static final, sau đó tái sử dụng.
+VarHandle is immutable and has no observable state. Therefore, handles are normally created once in a static final field and then reused.
 
-Các phương thức varType(), coordinateTypes() và accessModeType(...) giúp kiểm tra kiểu biến, kiểu tọa độ và chữ ký của một access mode. isAccessModeSupported(...) cho biết handle có hỗ trợ access mode cụ thể hay không.
+The methods varType(), coordinateTypes(), and accessModeType(...) help inspect the variable type, coordinate types, and signature of an access mode. isAccessModeSupported(...) indicates whether a handle supports a specific access mode.
 
-## 4. Tạo VarHandle cho field
+## 4. Creating a VarHandle for a Field
 
-VarHandle được tạo qua MethodHandles.Lookup. Lookup kiểm tra quyền truy cập ngay tại thời điểm tạo handle.
+VarHandle is created via MethodHandles.Lookup. Lookup checks access permissions at the time the handle is created.
 
-### Field instance
+### Instance Field
 
-findVarHandle(...) tạo handle cho field không static:
+findVarHandle(...) creates a handle for a non-static field:
 
     import java.lang.invoke.MethodHandles;
     import java.lang.invoke.VarHandle;
@@ -77,11 +77,11 @@ findVarHandle(...) tạo handle cho field không static:
         }
     }
 
-MethodHandles.lookup() được gọi bên trong Counter, vì vậy lookup có quyền truy cập field private của chính lớp đó. Handle VALUE có variable type là int và coordinate type là Counter; khi dùng handle, truyền instance cần truy cập làm tham số đầu tiên.
+MethodHandles.lookup() is called inside Counter, so the lookup has access to private fields of that same class. The handle VALUE has variable type int and coordinate type Counter; when using the handle, pass the instance to access as the first argument.
 
-### Field static
+### Static Field
 
-Với field static, dùng findStaticVarHandle(...):
+For a static field, use findStaticVarHandle(...):
 
     final class Statistics {
         private static long total;
@@ -108,52 +108,52 @@ Với field static, dùng findStaticVarHandle(...):
         }
     }
 
-Handle của field static không có coordinate type, vì không cần truyền instance. Các access mode chỉ nhận giá trị cần ghi hoặc các tham số của phép cập nhật.
+A handle for a static field has no coordinate types because no instance needs to be passed. The access modes take only the value to write or the arguments of the update operation.
 
-### Truy cập field của lớp khác
+### Accessing Fields of Another Class
 
-Nếu field không public nằm trong lớp khác, lookup phải có quyền truy cập field đó. Với module hóa, MethodHandles.privateLookupIn(...) chỉ hoạt động khi các điều kiện readability và package openness phù hợp. Cơ chế này tuân theo quy tắc module; nó không phải cách vượt qua strong encapsulation.
+If a non-public field resides in another class, the lookup must have permission to access that field. With modularization, MethodHandles.privateLookupIn(...) works only when appropriate readability and package openness conditions are met. This mechanism follows module rules; it is not a way to bypass strong encapsulation.
 
-Access check diễn ra khi tạo VarHandle, không lặp lại như reflection ở mỗi lần gọi. Một handle tới field private vì vậy cũng là một capability. Không chuyển handle có quyền truy cập nhạy cảm cho code không đáng tin cậy.
+Access checking occurs when the VarHandle is created, rather than being repeated on every call like reflection. A handle to a private field is therefore also a capability. Do not pass handles with sensitive access permissions to untrusted code.
 
-## 5. Bốn nhóm memory ordering chính
+## 5. Four Main Memory Ordering Groups
 
-Các access mode quy định cách thao tác đọc/ghi được quan sát giữa các thread. Cùng một field có thể được truy cập bằng những mode khác nhau, nhưng phải thiết kế giao thức nhất quán.
+Access modes govern how read/write operations are observed across threads. The same field can be accessed using different modes, but a consistent protocol must be designed.
 
-| Mode | Đọc | Ghi | Ý nghĩa |
+| Mode | Read | Write | Meaning |
 |---|---|---|---|
-| Plain | get | set | Không tạo ordering liên thread; phù hợp khi đã có đồng bộ khác hoặc dữ liệu thread-confined |
-| Opaque | getOpaque | setOpaque | Atomic và có coherence đối với cùng biến, nhưng không tạo ordering giữa các biến khác |
-| Acquire / Release | getAcquire | setRelease | Acquire đọc phối hợp với release ghi để công bố các thao tác trước đó |
-| Volatile | getVolatile | setVolatile | Ordering volatile mạnh hơn; các volatile operations có thứ tự tổng thể với nhau |
+| Plain | get | set | Creates no inter-thread ordering; suitable when other synchronization exists or data is thread-confined |
+| Opaque | getOpaque | setOpaque | Atomic and coherent for the same variable, but creates no ordering across other variables |
+| Acquire / Release | getAcquire | setRelease | Acquire read pairs with release write to publish prior operations |
+| Volatile | getVolatile | setVolatile | Stronger volatile ordering; volatile operations have a total order among themselves |
 
 ### Plain
 
-get và set có semantics như đọc/ghi một biến không volatile. Chúng không tạo happens-before giữa các thread. Không dùng plain access như cơ chế đồng bộ nếu thread khác cần quan sát thay đổi.
+get and set have the semantics of reading/writing a non-volatile variable. They create no happens-before relationship between threads. Do not use plain access as a synchronization mechanism if other threads need to observe changes.
 
-Plain read/write vẫn có bảo đảm atomicity bitwise cho reference và phần lớn primitive; tuy nhiên long và double có ngoại lệ trên nền tảng 32-bit. Không nên dựa vào atomicity này để thay thế một giao thức đồng bộ.
+Plain read/write still guarantees bitwise atomicity for references and most primitives; however, long and double have exceptions on 32-bit platforms. Do not rely on this atomicity to replace a synchronization protocol.
 
 ### Opaque
 
-getOpaque và setOpaque cung cấp atomic access cùng coherence đối với các truy cập tới chính biến đó. Chúng không tạo ordering với những biến khác. Opaque có thể hữu ích trong cấu trúc dữ liệu mức thấp khi chỉ cần các thread quan sát các cập nhật của cùng một biến theo một trật tự nhất quán.
+getOpaque and setOpaque provide atomic access and coherence for accesses to that variable itself. They create no ordering with other variables. Opaque can be useful in low-level data structures when threads only need to observe updates to the same variable in a consistent order.
 
-Không chọn opaque chỉ vì tên gọi nghe có vẻ nhẹ hơn volatile. Chỉ dùng khi thuật toán không cần công bố hoặc sắp thứ tự dữ liệu khác thông qua biến đó.
+Do not choose opaque just because its name sounds lighter than volatile. Use it only when the algorithm does not need to publish or order other data through that variable.
 
-### Acquire và Release
+### Acquire and Release
 
-setRelease đảm bảo các thao tác đọc/ghi xảy ra trước nó trong thread ghi được sắp trước release write. getAcquire đảm bảo các thao tác đọc/ghi theo sau nó trong thread đọc không bị quan sát như thể đã xảy ra trước acquire read.
+setRelease ensures that reads and writes occurring before it in the writing thread are ordered before the release write. getAcquire ensures that reads and writes following it in the reading thread are not observed as if they occurred before the acquire read.
 
-Khi acquire read quan sát giá trị do release write công bố trên cùng biến, các thao tác trước release write trở nên visible và ordered đối với các thao tác sau acquire read. Đây là cách công bố payload bằng một cờ trạng thái mà không cần dùng volatile ordering mạnh hơn cho mọi thao tác.
+When an acquire read observes a value published by a release write on the same variable, the operations before the release write become visible and ordered relative to the operations after the acquire read. This is a way to publish a payload via a status flag without using stronger volatile ordering for every operation.
 
 ### Volatile
 
-getVolatile và setVolatile có semantics volatile. Các volatile operations có thứ tự tổng thể với nhau; một volatile write được đồng bộ hóa với các volatile read tương ứng theo Java Memory Model.
+getVolatile and setVolatile have volatile semantics. Volatile operations have a total order among themselves; a volatile write synchronizes-with corresponding volatile reads under the Java Memory Model.
 
-Volatile hữu ích cho flag hoặc trạng thái đơn giản. Tuy nhiên, volatile không biến phép đọc-sửa-ghi như count++ thành atomic. Nếu cần cập nhật nguyên tử, hãy dùng CAS hoặc numeric atomic update mode.
+Volatile is useful for simple flags or states. However, volatile does not make a read-modify-write operation like count++ atomic. If an atomic update is needed, use CAS or a numeric atomic update mode.
 
-## 6. Ví dụ công bố dữ liệu bằng release/acquire
+## 6. Example: Publishing Data Using Release/Acquire
 
-Giả sử một thread ghi payload rồi công bố rằng dữ liệu đã sẵn sàng. Thread khác chờ cờ này rồi đọc payload. Có thể dùng setRelease và getAcquire:
+Suppose one thread writes a payload and then publishes that the data is ready. Another thread waits on this flag and then reads the payload. setRelease and getAcquire can be used:
 
     import java.lang.invoke.MethodHandles;
     import java.lang.invoke.VarHandle;
@@ -194,22 +194,22 @@ Giả sử một thread ghi payload rồi công bố rằng dữ liệu đã s�
         }
     }
 
-Trong ví dụ này:
+In this example:
 
-1. Producer ghi payload bằng plain write.
-2. Producer ghi ready = true bằng release write.
-3. Consumer lặp lại acquire read cho tới khi quan sát ready == true.
-4. Khi acquire read quan sát giá trị được release write công bố, consumer có thể đọc payload đã được ghi trước đó.
+1. Producer writes payload using a plain write.
+2. Producer writes ready = true using a release write.
+3. Consumer loops with an acquire read until it observes ready == true.
+4. Once the acquire read observes the value published by the release write, the consumer can read the payload written earlier.
 
-Ví dụ minh họa giao thức công bố một lần, với một producer và một consumer. Nó dùng spin-wait để làm rõ quan hệ bộ nhớ; ứng dụng cần chờ lâu hoặc chờ theo sự kiện nên cân nhắc CountDownLatch, BlockingQueue, Condition hoặc một cơ chế chờ phù hợp để tránh tiêu thụ CPU liên tục.
+The example illustrates a one-shot publication protocol with one producer and one consumer. It uses spin-waiting to highlight the memory relationship; applications that need to wait for long periods or wait on events should consider CountDownLatch, BlockingQueue, Condition, or an appropriate waiting mechanism to avoid continuous CPU consumption.
 
-Không tùy tiện đặt lại ready rồi tái sử dụng cùng payload cho nhiều chu kỳ. Giao thức nhiều lần công bố cần sequence/version hoặc cơ chế đồng bộ khác để tránh consumer đọc nhầm payload thuộc chu kỳ khác.
+Do not arbitrarily reset ready and reuse the same payload across multiple cycles. A multi-publication protocol needs a sequence/version or another synchronization mechanism to prevent the consumer from reading a payload from the wrong cycle.
 
-## 7. Cập nhật nguyên tử bằng compare-and-set và get-and-add
+## 7. Atomic Updates with Compare-and-Set and Get-and-Add
 
-VarHandle cung cấp các atomic update access mode. Các thao tác này đọc và cập nhật biến như một thao tác nguyên tử, tránh tình trạng hai thread cùng đọc một giá trị cũ rồi ghi đè kết quả của nhau.
+VarHandle provides atomic update access modes. These operations read and update a variable as a single atomic action, preventing two threads from reading the same old value and overwriting each other's results.
 
-Ví dụ bộ đếm:
+Counter example:
 
     final class AtomicCounter {
         private int value;
@@ -240,23 +240,23 @@ Ví dụ bộ đếm:
         }
     }
 
-getAndAdd(this, 1) trả về giá trị trước khi tăng. Vì vậy, incrementAndGet() cộng thêm 1 vào kết quả trả về. compareAndSet(...) chỉ ghi giá trị mới nếu giá trị hiện tại khớp với expected value; thao tác này trả về true nếu cập nhật thành công.
+getAndAdd(this, 1) returns the value before incrementing. Therefore, incrementAndGet() adds 1 to the returned result. compareAndSet(...) writes the new value only if the current value matches the expected value; this operation returns true if the update succeeds.
 
-### compareAndSet và compareAndExchange
+### compareAndSet and compareAndExchange
 
-| Phương thức | Kết quả | Khi nào dùng |
+| Method | Result | When to Use |
 |---|---|---|
-| compareAndSet(expected, update) | boolean | Chỉ cần biết cập nhật có thành công hay không |
-| compareAndExchange(expected, update) | Giá trị witness đang quan sát | Cần biết giá trị thực tế tại thời điểm thử cập nhật |
-| getAndSet(newValue) | Giá trị cũ | Cần thay thế và lấy lại giá trị trước đó |
-| getAndAdd(delta) | Giá trị cũ | Cần tăng/giảm số nguyên hoặc kiểu số được hỗ trợ |
-| getAndBitwiseOr(mask), getAndBitwiseAnd(mask), getAndBitwiseXor(mask) | Giá trị cũ | Cập nhật atomically các bit của biến được hỗ trợ |
+| compareAndSet(expected, update) | boolean | Only need to know whether the update succeeded |
+| compareAndExchange(expected, update) | Observed witness value | Need to know the actual value at the time of the update attempt |
+| getAndSet(newValue) | Old value | Need to replace and retrieve the previous value |
+| getAndAdd(delta) | Old value | Need to increment/decrement an integer or supported numeric type |
+| getAndBitwiseOr(mask), getAndBitwiseAnd(mask), getAndBitwiseXor(mask) | Old value | Atomically update bits of a supported variable |
 
-Với biến tham chiếu, compare-and-set so sánh theo identity (==), không gọi equals(). Nếu trạng thái nghiệp vụ được so sánh theo nội dung, hãy dùng một representation bất biến và quản lý đúng tham chiếu expected.
+For reference variables, compare-and-set compares by identity (==), not by calling equals(). If business state is compared by content, use an immutable representation and manage the expected reference properly.
 
-### CAS loop
+### CAS Loop
 
-Khi phép cập nhật cần tính giá trị mới dựa trên giá trị hiện tại, có thể dùng vòng lặp CAS:
+When an update must compute a new value based on the current value, a CAS loop can be used:
 
     int addIfBelowLimit(int delta, int limit) {
         for (;;) {
@@ -272,15 +272,15 @@ Khi phép cập nhật cần tính giá trị mới dựa trên giá trị hiệ
         }
     }
 
-Nếu một thread khác thay đổi value trước khi compare-and-set, phép cập nhật thất bại và vòng lặp đọc lại giá trị mới. CAS chỉ bảo vệ biến đang được cập nhật; nếu điều kiện nghiệp vụ liên quan tới nhiều field, cần một thiết kế đồng bộ bao quát các field đó.
+If another thread changes value before compare-and-set, the update fails and the loop reads the new value again. CAS protects only the variable being updated; if the business condition involves multiple fields, a synchronization design covering those fields is needed.
 
-Ví dụ giả định phép cộng không tràn miền int. Nếu giá trị có thể đạt giới hạn kiểu, hãy kiểm tra overflow bằng Math.addExact hoặc dùng miền số phù hợp trước khi quyết định cập nhật.
+The example assumes the addition does not overflow the int range. If values can reach type limits, check for overflow with Math.addExact or use an appropriate numeric range before deciding to update.
 
-Các phương thức weakCompareAndSet... có thể thất bại giả (spurious failure) ngay cả khi expected value khớp. Chỉ dùng chúng trong vòng lặp có khả năng thử lại và khi thuật toán cho phép; với code thông thường, compareAndSet dễ hiểu hơn.
+The weakCompareAndSet... methods can fail spuriously even when the expected value matches. Use them only inside loops capable of retrying and when permitted by the algorithm; for normal code, compareAndSet is easier to understand.
 
-## 8. Truy cập phần tử array
+## 8. Accessing Array Elements
 
-VarHandle không chỉ dành cho field. Có thể tạo handle cho phần tử array bằng MethodHandles.arrayElementVarHandle(...).
+VarHandle is not just for fields. You can create a handle for array elements with MethodHandles.arrayElementVarHandle(...).
 
     import java.lang.invoke.MethodHandles;
     import java.lang.invoke.VarHandle;
@@ -294,15 +294,15 @@ VarHandle không chỉ dành cho field. Có thể tạo handle cho phần tử a
         }
     }
 
-Coordinate types của handle này là int[] và int: tham số đầu là array, tham số thứ hai là index. getAndAdd(...) cập nhật nguyên tử phần tử tại index đã chọn.
+The coordinate types of this handle are int[] and int: the first parameter is the array, and the second parameter is the index. getAndAdd(...) atomically updates the element at the chosen index.
 
-Array reference null sẽ gây NullPointerException; index ngoài phạm vi sẽ gây ArrayIndexOutOfBoundsException. Các access mode numeric và bitwise còn phụ thuộc kiểu component của array; kiểm tra tài liệu factory nếu dùng kiểu khác int.
+A null array reference throws NullPointerException; an out-of-range index throws ArrayIndexOutOfBoundsException. Numeric and bitwise access modes also depend on the array's component type; check the factory documentation if using a type other than int.
 
-## 9. Access mode có thể ghi đè khai báo volatile
+## 9. Access Modes Can Override the volatile Declaration
 
-Đây là một điểm rất quan trọng: **access mode của VarHandle quyết định memory semantics của lần truy cập**. Nếu field được khai báo volatile nhưng code gọi handle.get(...), lần đọc đó vẫn dùng plain semantics của get, không tự động trở thành volatile read.
+This is a very important point: **the VarHandle access mode determines the memory semantics of the access**. If a field is declared volatile, but code calls handle.get(...), that read still uses plain semantics of get and does not automatically become a volatile read.
 
-Ví dụ:
+Example:
 
     private volatile int state;
     private static final VarHandle STATE = ...;
@@ -315,116 +315,116 @@ Ví dụ:
         return (int) STATE.getVolatile(this);
     }
 
-Không trộn plain, opaque, acquire/release và volatile access trên cùng biến nếu chưa chứng minh được quan hệ memory ordering. Khi nhiều nơi truy cập cùng field, hãy thống nhất một giao thức và ghi rõ mode nào được phép dùng.
+Do not mix plain, opaque, acquire/release, and volatile accesses on the same variable without proving the memory ordering relationships. When multiple places access the same field, agree on a single protocol and document which modes are allowed.
 
-Nếu đã chọn VarHandle cho một biến, không nên vừa truy cập field bằng cú pháp Java thông thường vừa truy cập bằng mode yếu hơn mà không có lý do rõ ràng. Điều này dễ làm người đọc tưởng mọi lần đọc/ghi đều có semantics của volatile.
+Once VarHandle is chosen for a variable, you should not access the field using ordinary Java syntax in some places while accessing it with weaker modes in others without a clear reason. Doing so easily misleads readers into thinking every read/write has volatile semantics.
 
-## 10. Kiểm tra access mode và kiểu của handle
+## 10. Checking Access Modes and Handle Types
 
-VarHandle hỗ trợ các phương thức introspection:
+VarHandle supports introspection methods:
 
     VALUE.varType();
     VALUE.coordinateTypes();
     VALUE.accessModeType(VarHandle.AccessMode.GET_AND_ADD);
     VALUE.isAccessModeSupported(VarHandle.AccessMode.GET_AND_ADD);
 
-isAccessModeSupported(...) hữu ích khi handle được tạo từ kiểu field hoặc cấu trúc dữ liệu tổng quát. Ví dụ:
+isAccessModeSupported(...) is useful when a handle is created from a generic field type or data structure. For example:
 
-- Field final hỗ trợ đọc nhưng không hỗ trợ write hoặc atomic update.
-- Numeric atomic update chỉ hỗ trợ các kiểu số được API quy định.
-- Bitwise atomic update chỉ hỗ trợ một tập kiểu primitive nhất định.
-- Factory method có thể giới hạn access mode theo đặc tính của biến.
+- Final fields support reads but do not support writes or atomic updates.
+- Numeric atomic updates support only the numeric types specified by the API.
+- Bitwise atomic updates support only a specific set of primitive types.
+- Factory methods may restrict access modes according to the variable's characteristics.
 
-Nếu gọi access mode không được hỗ trợ, runtime ném UnsupportedOperationException. Hãy kiểm tra tài liệu của factory method tạo handle, thay vì giả định mọi VarHandle đều hỗ trợ mọi operation.
+Calling an unsupported access mode throws UnsupportedOperationException at runtime. Check the documentation of the factory method creating the handle rather than assuming every VarHandle supports every operation.
 
-### Signature-polymorphic và lỗi kiểu
+### Signature-Polymorphic Methods and Type Errors
 
-Các access mode như get, set, compareAndSet và getAndAdd là signature-polymorphic. Kiểu tham số và kiểu trả về tại call site phải khớp với access mode type của handle.
+Access modes such as get, set, compareAndSet, and getAndAdd are signature-polymorphic. Parameter types and return types at the call site must match the handle's access mode type.
 
-Ví dụ với field int, kết quả cần cast rõ:
+For example, with an int field, the result must be explicitly cast:
 
     int current = (int) VALUE.getVolatile(this);
     int previous = (int) VALUE.getAndAdd(this, 1);
 
-Nếu kiểu tọa độ, kiểu giá trị hoặc kiểu trả về không khớp, runtime có thể ném WrongMethodTypeException hoặc ClassCastException. Giữ các kiểu primitive/reference đúng với variable type và coordinate types của handle.
+If coordinate types, value types, or return types do not match, runtime may throw WrongMethodTypeException or ClassCastException. Keep primitive/reference types aligned with the handle's variable type and coordinate types.
 
-## 11. Field final và giới hạn quyền ghi
+## 11. Final Fields and Write Restrictions
 
-VarHandle có thể đọc field final, nhưng các access mode ghi, atomic update, numeric atomic update và bitwise atomic update không được hỗ trợ cho field final thông thường. Không dùng VarHandle để cố thay đổi final field sau khi object đã được khởi tạo.
+VarHandle can read final fields, but write, atomic update, numeric atomic update, and bitwise atomic update access modes are not supported for ordinary final fields. Do not use VarHandle to try to modify a final field after an object has been constructed.
 
-Nếu một giá trị cần được cập nhật trong suốt vòng đời object, hãy thiết kế field mutable ngay từ đầu hoặc thay thế toàn bộ immutable state bằng một tham chiếu mới thông qua CAS. Đừng phá vỡ invariant của object bằng cách cố sửa field final.
+If a value needs to be updated over an object's lifetime, design the field as mutable from the start or replace the entire immutable state with a new reference via CAS. Do not break object invariants by attempting to mutate final fields.
 
-## 12. Memory fence methods
+## 12. Memory Fence Methods
 
-Ngoài access mode, VarHandle cung cấp các static fence methods:
+In addition to access modes, VarHandle provides static fence methods:
 
-| Fence | Tác dụng chính |
+| Fence | Primary Effect |
 |---|---|
-| acquireFence() | Ngăn load trước fence bị sắp sau các load/store sau fence |
-| releaseFence() | Ngăn load/store trước fence bị sắp sau store sau fence |
-| fullFence() | Ngăn load/store trước fence bị sắp sau load/store sau fence |
-| loadLoadFence() | Ngăn load trước fence bị sắp sau load sau fence |
-| storeStoreFence() | Ngăn store trước fence bị sắp sau store sau fence |
+| acquireFence() | Prevents loads before the fence from being reordered after loads/stores following the fence |
+| releaseFence() | Prevents loads/stores before the fence from being reordered after stores following the fence |
+| fullFence() | Prevents loads/stores before the fence from being reordered after loads/stores following the fence |
+| loadLoadFence() | Prevents loads before the fence from being reordered after loads following the fence |
+| storeStoreFence() | Prevents stores before the fence from being reordered after stores following the fence |
 
-Fence là công cụ mức thấp để xây dựng thuật toán memory ordering chuyên biệt. Với phần lớn ứng dụng, nên dùng trực tiếp getAcquire, setRelease, getVolatile, setVolatile hoặc atomic update mode vì chúng gắn semantics với chính biến được truy cập.
+Fences are low-level tools for building specialized memory ordering algorithms. For most applications, use getAcquire, setRelease, getVolatile, setVolatile, or atomic update modes directly because they tie semantics to the variable being accessed.
 
-Không thêm fence theo cảm tính để “cho chắc”. Fence phải nằm đúng vị trí và được ghép với thao tác đọc/ghi tương ứng; đặt sai vị trí không sửa được data race hoặc invariant sai.
+Do not add fences by gut feeling "just to be safe." A fence must be placed in the exact right position and paired with corresponding read/write operations; a misplaced fence does not fix a data race or broken invariant.
 
-## 13. Khi nào cần khóa thay vì VarHandle?
+## 13. When Are Locks Needed Instead of VarHandle?
 
-VarHandle phù hợp cho đồng bộ ở mức một biến. Nếu logic cần cập nhật nhiều field như balance và version, hoặc cần bảo đảm nhiều điều kiện cùng đúng trong một critical section, CAS trên từng field riêng lẻ không tự bảo vệ toàn bộ invariant.
+VarHandle is suitable for single-variable synchronization. If logic needs to update multiple fields such as balance and version, or ensure multiple conditions hold together in a critical section, CAS on each individual field does not automatically protect the whole invariant.
 
-Ví dụ chuyển tiền giữa hai tài khoản cần giảm số dư tài khoản A và tăng số dư tài khoản B như một nghiệp vụ nguyên tử. Dùng hai VarHandle độc lập có thể để thread khác quan sát trạng thái trung gian. Dùng một lock chung hoặc transaction phù hợp thường dễ chứng minh đúng hơn.
+For example, transferring money between two accounts requires decreasing account A's balance and increasing account B's balance as an atomic business operation. Using two independent VarHandles can allow another thread to observe an intermediate state. Using a shared lock or an appropriate transaction is usually easier to prove correct.
 
-| Dấu hiệu | Nên cân nhắc |
+| Indicator | What to Consider |
 |---|---|
-| Chỉ cập nhật một counter hoặc state reference | VarHandle hoặc Atomic* |
-| Công bố payload qua một flag | volatile hoặc release/acquire |
-| Cập nhật nhiều biến như một đơn vị | synchronized hoặc Lock |
-| Cần chờ/đánh thức thread | Condition, CountDownLatch, Semaphore, queue hoặc API concurrency cấp cao |
-| Cần quản lý nhiều tác vụ và kết quả đồng thời | ExecutorService hoặc Structured Concurrency phù hợp JDK mục tiêu |
+| Updating only a single counter or state reference | VarHandle or Atomic* |
+| Publishing a payload via a flag | volatile or release/acquire |
+| Updating multiple variables as one unit | synchronized or Lock |
+| Needing to wait/notify threads | Condition, CountDownLatch, Semaphore, queue, or high-level concurrency APIs |
+| Managing multiple concurrent tasks and results | ExecutorService or Structured Concurrency suitable for the target JDK |
 
-Mức abstraction cao hơn thường giúp code dễ đọc và dễ kiểm thử hơn. Chỉ dùng VarHandle khi cần quyền kiểm soát memory semantics hoặc truy cập trực tiếp field/array mà API cấp cao không diễn đạt phù hợp.
+Higher-level abstractions usually make code easier to read and test. Use VarHandle only when you need control over memory semantics or direct field/array access that higher-level APIs do not express appropriately.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng get/set plain để trao đổi dữ liệu giữa thread | Không có ordering liên thread | Dùng acquire/release, volatile hoặc lock |
-| Nghĩ field volatile làm mọi VarHandle access đều volatile | Có thể vô tình dùng plain mode | Chọn getVolatile/setVolatile rõ ràng |
-| Dùng getAndAdd như thể trả về giá trị sau cập nhật | Tính kết quả sai một đơn vị | Nhớ rằng phương thức trả giá trị cũ |
-| Dùng CAS trên nhiều field để bảo vệ một invariant | Thread khác có thể thấy trạng thái trung gian | Dùng lock hoặc gom state bất biến vào một reference rồi CAS |
-| Dùng weak CAS mà không retry | Cập nhật có thể thất bại giả | Dùng compareAndSet hoặc vòng lặp retry |
-| Truyền handle tới private field cho code không tin cậy | Bên nhận có thể sử dụng quyền truy cập đã cấp | Giữ handle private hoặc chỉ chia sẻ capability có chủ đích |
-| Gọi access mode với kiểu không khớp | WrongMethodTypeException hoặc ClassCastException | Kiểm tra variable type và coordinate types |
-| Gọi write/CAS trên final field | UnsupportedOperationException | Dùng thiết kế mutable hoặc immutable replacement |
-| Tự thêm fence mà không hiểu quan hệ happens-before | Không sửa được race và làm code khó chứng minh | Ưu tiên access mode có semantics trực tiếp |
+| Using plain get/set to exchange data between threads | No inter-thread ordering | Use acquire/release, volatile, or locks |
+| Thinking a volatile field makes every VarHandle access volatile | May accidentally use plain mode | Choose getVolatile/setVolatile explicitly |
+| Treating getAndAdd as returning the post-update value | Result is off by one | Remember the method returns the old value |
+| Using CAS across multiple fields to protect one invariant | Other threads may see intermediate states | Use a lock or group immutable state into one reference and CAS it |
+| Using weak CAS without retrying | Updates can fail spuriously | Use compareAndSet or a retry loop |
+| Passing a handle to a private field to untrusted code | Recipient can use the granted access permission | Keep handles private or share capabilities intentionally |
+| Calling an access mode with mismatched types | WrongMethodTypeException or ClassCastException | Check variable type and coordinate types |
+| Calling write/CAS on a final field | UnsupportedOperationException | Use a mutable design or immutable replacement |
+| Adding fences without understanding happens-before relationships | Fails to fix races and makes code hard to prove | Prefer access modes with direct semantics |
 
-## 15. Quy trình chọn VarHandle
+## 15. Process for Choosing VarHandle
 
-1. Xác định biến được chia sẻ là field instance, field static hay array element.
-2. Xác định coordinate types và variable type của biến.
-3. Xác định yêu cầu chính: visibility, ordering, atomicity hay cả ba.
-4. Chọn plain, opaque, acquire/release hoặc volatile mode theo yêu cầu đó.
-5. Nếu cần read-modify-write, chọn CAS, compare-and-exchange, get-and-add hoặc bitwise update.
-6. Kiểm tra access mode được hỗ trợ, đặc biệt với final field và kiểu dữ liệu không phải số nguyên.
-7. Tạo handle bằng Lookup có quyền truy cập phù hợp và cache ở static final.
-8. Thống nhất access mode giữa mọi thread truy cập biến.
-9. Kiểm thử thuật toán với nhiều thread; không chỉ kiểm tra kết quả trong một thread.
-10. Nếu invariant trải qua nhiều biến, xem xét lock hoặc abstraction đồng bộ cấp cao hơn.
+1. Identify whether the shared variable is an instance field, static field, or array element.
+2. Identify the variable's coordinate types and variable type.
+3. Identify the primary requirement: visibility, ordering, atomicity, or all three.
+4. Select plain, opaque, acquire/release, or volatile mode based on that requirement.
+5. If read-modify-write is needed, choose CAS, compare-and-exchange, get-and-add, or bitwise update.
+6. Check supported access modes, especially for final fields and non-integer data types.
+7. Create the handle using a Lookup with appropriate access rights and cache it in static final.
+8. Standardize access modes across all threads accessing the variable.
+9. Test the algorithm with multiple threads; do not use tests that appear stable on one machine as sole proof of correctness.
+10. If invariants span multiple variables, consider locks or higher-level synchronization abstractions.
 
-## 16. Trạng thái API và khả năng tương thích
+## 16. API Status and Compatibility
 
-VarHandle là API ổn định trong java.lang.invoke từ Java 9 (JEP 193). Nó có sẵn trong java.base, không cần module bổ sung, preview flag hoặc incubator module. Các ví dụ trong bài sử dụng API công khai hiện hành và có thể biên dịch trên JDK 9 trở lên; khi chạy trên JDK hiện đại, nên tham chiếu Javadoc của đúng phiên bản mục tiêu.
+VarHandle has been a stable API in java.lang.invoke since Java 9 (JEP 193). It is included in java.base, requiring no additional modules, preview flags, or incubator modules. The examples in this article use current public APIs and compile on JDK 9 and later; when running on modern JDKs, refer to the Javadoc for the exact target version.
 
-VarHandle thay thế được nhiều nhu cầu truy cập field/array nguyên tử và memory ordering từng cần thao tác mức thấp. Nó không phải API cấp phát native memory hay thay thế toàn bộ mọi thao tác pointer; với vùng nhớ native, dùng Foreign Function & Memory API và quản lý lifetime bằng Arena/MemorySegment.
+VarHandle replaces many atomic field/array access and memory ordering needs that once required low-level operations. It is not a native memory allocation API or a replacement for all pointer operations; for native memory regions, use the Foreign Function & Memory API and manage lifetimes with Arena/MemorySegment.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [JEP 193: Variable Handles](https://openjdk.org/jeps/193) — mục tiêu thiết kế và chuẩn hóa VarHandle trong Java 9.
-2. [Oracle Java SE 27 — VarHandle API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, memory semantics, atomic update, fences và kiểu tọa độ.
-3. [Oracle Java SE 27 — MethodHandles.Lookup API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — findVarHandle, findStaticVarHandle, access checking và module access.
-4. [Oracle Java SE 27 — MethodHandles API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.html) — arrayElementVarHandle và các factory cho VarHandle.
-5. [Oracle Java SE 27 — java.util.concurrent package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html) — memory consistency properties và happens-before.
-6. [Java Language Specification, Java SE 27 — Chapter 17](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-17.html) — Java Memory Model, synchronization order và happens-before.
-7. [Oracle Java SE 27 — AtomicInteger API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — lựa chọn cấp cao cho bộ đếm nguyên tử.
+1. [JEP 193: Variable Handles](https://openjdk.org/jeps/193) — design goals and standardization of VarHandle in Java 9.
+2. [Oracle Java SE 27 — VarHandle API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, memory semantics, atomic updates, fences, and coordinate types.
+3. [Oracle Java SE 27 — MethodHandles.Lookup API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — findVarHandle, findStaticVarHandle, access checking, and module access.
+4. [Oracle Java SE 27 — MethodHandles API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.html) — arrayElementVarHandle and VarHandle factories.
+5. [Oracle Java SE 27 — java.util.concurrent package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/package-summary.html) — memory consistency properties and happens-before.
+6. [Java Language Specification, Java SE 27 — Chapter 17](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-17.html) — Java Memory Model, synchronization order, and happens-before.
+7. [Oracle Java SE 27 — AtomicInteger API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — high-level alternative for atomic counters.

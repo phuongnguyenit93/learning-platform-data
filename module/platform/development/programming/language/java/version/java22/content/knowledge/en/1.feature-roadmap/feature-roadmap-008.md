@@ -1,113 +1,113 @@
-# Đọc JEP và tài liệu API theo phiên bản để tránh sao chép cú pháp preview đã thay đổi
+# Reading JEPs and Versioned API Documentation to Avoid Copying Changed Preview Syntax
 
-Java 22 giới thiệu nhiều tính năng có trạng thái khác nhau: một số đã trở thành tính năng chính thức, một số chỉ ở giai đoạn preview, một số nằm trong incubator. Trong các phiên bản tiếp theo, một tính năng có thể được hoàn thiện, đổi thiết kế, tiếp tục preview, vẫn ở incubator hoặc bị rút lại. Vì vậy, khi học một tính năng Java 22 để dùng trong ứng dụng hiện đại, cần tra cứu theo đúng phiên bản JDK và xác minh trạng thái hiện tại trước khi sao chép ví dụ.
+Java 22 introduced many features with different statuses: some became final features, some were only at the preview stage, and some resided in incubator modules. In subsequent releases, a feature may be finalized, redesigned, continue in preview, stay in incubator, or be withdrawn. Therefore, when learning a Java 22 feature for use in modern applications, look up documentation by exact JDK version and verify its current status before copying examples.
 
-Bài này hướng dẫn cách đọc JEP, release notes, Java Language Updates và API Specification để xác định một tính năng có thể dùng ở JDK nào, cần cờ biên dịch nào và ví dụ cũ còn đúng hay không. Mốc đối chiếu hiện tại là ngày 24/11/2026; JDK 27 là phiên bản Java SE mới nhất đã phát hành tại thời điểm này.
+This lesson explains how to read JEPs, release notes, Java Language Updates, and API Specifications to determine which JDK supports a feature, which compiler flags are needed, and whether older examples remain valid. The current reference point is November 24, 2026; JDK 27 is the latest released Java SE version at this time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tính năng final, preview, incubator, deprecated và withdrawn.
-- Lần theo lịch sử một tính năng qua các JEP và phiên bản JDK.
-- Chọn đúng tài liệu ngôn ngữ, API và release notes cho phiên bản cần triển khai.
-- Biết khi nào cần `--enable-preview`, `--add-modules` hoặc không cần cờ đặc biệt.
-- Kiểm tra lại ví dụ trước khi đưa vào mã nguồn, build pipeline hoặc tài liệu nội bộ.
+- Distinguish final, preview, incubator, deprecated, and withdrawn features.
+- Trace a feature's history across JEPs and JDK versions.
+- Select the right language docs, API docs, and release notes for your deployment version.
+- Know when `--enable-preview`, `--add-modules`, or no special flag is needed.
+- Verify examples before adding them to source code, build pipelines, or internal documentation.
 
-## 1. Vì sao phải đọc tài liệu theo phiên bản?
+## 1. Why Must Documentation Be Read by Version?
 
-Tên một tính năng có thể giữ nguyên trong nhiều phiên bản, trong khi cú pháp, chữ ký API, cách cấu hình hoặc trạng thái phát hành đã thay đổi. Một bài viết được viết cho JDK 22 có thể mô tả đúng trạng thái ở JDK 22 nhưng không còn là hướng dẫn đúng cho JDK 27.
+A feature's name can stay the same across multiple releases while its syntax, API signatures, configuration flags, or release status have changed. An article written for JDK 22 might accurately describe JDK 22's status yet no longer serve as a valid guide for JDK 27.
 
-Ví dụ, trong JDK 22:
+For example, in JDK 22:
 
-- Unnamed Variables and Patterns đã là tính năng chính thức, dùng được mà không bật preview.
-- Stream Gatherers và Class-File API mới ở giai đoạn preview.
-- Scoped Values ở lần preview thứ hai.
-- Vector API vẫn là incubator.
-- String Templates ở lần preview thứ hai, nhưng sau đó bị rút khỏi kế hoạch phát hành.
+- Unnamed Variables and Patterns was already a final feature, usable without enabling preview.
+- Stream Gatherers and the Class-File API were still in preview.
+- Scoped Values was in its second preview.
+- The Vector API remained an incubator.
+- String Templates was in its second preview, yet was later withdrawn from the release plan.
 
-Đến các JDK sau, Stream Gatherers và Class-File API đã trở thành API chính thức; Scoped Values và Flexible Constructor Bodies cũng đã final. String Templates không được phát hành trong JDK 23. Một đoạn code chỉ được gắn nhãn “Java 22 feature” vì thế chưa đủ thông tin để quyết định có thể dùng nó ở hiện tại.
+By later JDKs, Stream Gatherers and the Class-File API became final APIs; Scoped Values and Flexible Constructor Bodies also became final. String Templates was not delivered in JDK 23. A snippet labeled merely as a "Java 22 feature" therefore does not give enough information to decide whether it can be used today.
 
-Hãy luôn tách ba câu hỏi:
+Always separate three questions:
 
-1. **Tính năng được giới thiệu ở đâu?** Tìm JEP và phiên bản đầu tiên có tính năng đó.
-2. **Tính năng ở trạng thái nào trong phiên bản cần dùng?** Kiểm tra JEP tiếp theo, release notes và danh sách preview/incubator của đúng JDK.
-3. **Cú pháp và API chính xác hiện tại là gì?** Đọc Java Language Updates, API Specification và ví dụ gắn với phiên bản đích.
+1. **Where was the feature introduced?** Find the JEP and the first version containing that feature.
+2. **What status does the feature have in the version you need?** Check follow-up JEPs, release notes, and the preview/incubator lists of that exact JDK.
+3. **What are the exact current syntax and API?** Read Java Language Updates, the API Specification, and examples tied to the target version.
 
-## 2. Hiểu đúng các trạng thái của tính năng
+## 2. Understanding Feature Statuses Correctly
 
-JEP (JDK Enhancement Proposal) mô tả mục tiêu, phạm vi, thiết kế và tiến trình của một thay đổi trong OpenJDK. JEP giúp lần theo quá trình phát triển, nhưng để xác nhận tính năng đã có trong một bản JDK phát hành hay chưa, hãy đối chiếu thêm release notes và tài liệu của bản đó.
+A JEP (JDK Enhancement Proposal) describes the goals, scope, design, and progress of a change in OpenJDK. JEPs help trace development history, but to confirm whether a feature is actually included in a released JDK, cross-check the release notes and documentation of that build.
 
-| Trạng thái | Ý nghĩa thực tế | Cách sử dụng và kiểm tra |
+| Status | Practical Meaning | How to Use and Verify |
 |---|---|---|
-| Final / permanent | Tính năng đã trở thành một phần chính thức của Java SE hoặc JDK tương ứng. | Dùng theo API Specification và ngôn ngữ của phiên bản đích; không cần cờ preview cho tính năng đó. |
-| Preview | Thiết kế và triển khai được cung cấp để thử nghiệm, nhưng chưa phải tính năng cố định. Nó có thể tiếp tục thay đổi hoặc bị rút. | Phải bật preview khi biên dịch và chạy bằng JDK của chính release chứa preview đó. Kiểm tra JEP và tài liệu preview của từng release. |
-| Incubator | API thử nghiệm, thường được cung cấp trong một module riêng để nhận phản hồi và tiếp tục phát triển. | Kiểm tra module và tài liệu incubator; thường cần thêm module bằng `--add-modules`. Không giả định API đã ổn định. |
-| Deprecated | API hoặc tính năng vẫn tồn tại nhưng đã được đánh dấu không nên tiếp tục dùng; tài liệu thường nêu lý do và hướng thay thế. | Đọc thông tin `since`, `forRemoval` và API thay thế. Deprecated không tự động có nghĩa là đã bị xóa. |
-| Withdrawn / removed | Đề xuất bị rút trước khi phát hành, hoặc tính năng/API đã bị loại khỏi JDK. | Không dùng mã từ bản preview cũ làm hướng dẫn cho JDK hiện tại. Tìm thông báo rút lại và giải pháp thay thế được hỗ trợ. |
+| Final / permanent | The feature has become an official part of Java SE or the corresponding JDK. | Use according to the API Specification and language docs of the target version; no preview flag is needed for that feature. |
+| Preview | Design and implementation are delivered for experimentation, not yet a permanent feature. It may continue changing or be withdrawn. | Must enable preview at compile time and runtime using the JDK of the exact release containing that preview. Check each release's JEP and preview docs. |
+| Incubator | An experimental API, usually delivered in a separate module to gather feedback and continue evolving. | Check the module and incubator docs; usually requires adding the module with `--add-modules`. Do not assume the API is stable. |
+| Deprecated | The API or feature still exists but is marked as discouraged for continued use; docs typically state the reason and replacement. | Read `since`, `forRemoval`, and replacement API notes. Deprecated does not automatically mean removed. |
+| Withdrawn / removed | The proposal was withdrawn before release, or the feature/API was removed from the JDK. | Do not use code from old preview releases as guidance for current JDKs. Look for the withdrawal notice and supported alternatives. |
 
-### Preview không phải incubator
+### Preview Is Not Incubator
 
-Preview được định nghĩa trong JEP 12. Một preview có thể là thay đổi ngôn ngữ, JVM hoặc API. Nó được bật tường minh, có thể được điều chỉnh qua nhiều vòng preview, trở thành final hoặc bị loại bỏ. Mỗi phiên bản preview là một mục tiêu riêng; code dùng preview của release cũ không được bảo đảm sẽ biên dịch hoặc chạy trên release mới.
+Preview is defined in JEP 12. A preview may be a language, JVM, or API change. It is explicitly enabled, may be adjusted across multiple preview rounds, become final, or be removed. Each preview version is a distinct target; code using an older release's preview is not guaranteed to compile or run on a newer release.
 
-Incubator được mô tả trong JEP 11. Một incubator API thường được đưa vào module riêng và có thể thay đổi đáng kể hoặc bị xóa trong phiên bản sau. Ví dụ quen thuộc là `jdk.incubator.vector`. Incubator không đồng nghĩa với preview language feature và không dùng `--enable-preview` để thay cho việc thêm module.
+Incubator is described in JEP 11. An incubator API is typically placed in a separate module and may change substantially or be removed in a later version. A familiar example is `jdk.incubator.vector`. Incubator does not equate to a preview language feature and does not use `--enable-preview` in place of adding the module.
 
-### Deprecated không đồng nghĩa với legacy đã bị xóa
+### Deprecated Does Not Mean Removed Legacy
 
-Khi thấy API bị deprecated, hãy mở trang API của chính lớp hoặc phương thức đó để xem ghi chú thay thế. Nếu có `forRemoval=true`, việc loại bỏ được dự kiến trong một phiên bản tương lai; nếu không, API vẫn có thể còn trong JDK nhưng không nên chọn cho mã mới khi đã có phương án thay thế phù hợp. Không dùng API đã bị xóa chỉ vì một tutorial cũ vẫn còn hiển thị trên Internet.
+When you see an API marked deprecated, open the API page of that exact class or method to read its replacement note. If `forRemoval=true` is present, removal is planned for a future release; otherwise, the API may still exist in the JDK, though it should not be chosen for new code when a suitable replacement exists. Never use a removed API merely because an old tutorial still appears on the Internet.
 
-## 3. Quy trình tra cứu một tính năng Java 22
+## 3. Process for Looking Up a Java 22 Feature
 
-### Bước 1: Xác định phiên bản đích
+### Step 1: Identify Target Versions
 
-Ghi rõ phiên bản dùng cho từng môi trường:
+Specify the versions used in each environment:
 
-- JDK dùng để biên dịch.
-- JDK chạy trong môi trường phát triển và CI.
-- JDK chạy trên production.
-- Phiên bản Java mà thư viện hoặc ứng dụng cần hỗ trợ.
+- The JDK used for compilation.
+- The JDK running in development and CI environments.
+- The JDK running in production.
+- The Java version that the library or application must support.
 
-Các phiên bản này có thể khác nhau. Nếu cần tương thích với Java 22, hãy xác định rõ mục tiêu Java 22 trong build. Nếu dự án chạy trên JDK 27, hãy kiểm tra trạng thái của tính năng trên JDK 27 thay vì dựa vào tài liệu JDK 22.
+These versions can differ. If Java 22 compatibility is required, declare Java 22 explicitly in your build target. If the project runs on JDK 27, verify the feature's status on JDK 27 rather than relying on JDK 22 documentation.
 
-Kiểm tra toolchain thực tế:
+Check your actual toolchain:
 
 ```bash
 java --version
 javac --version
 ```
 
-Nếu IDE, Maven hoặc Gradle chọn một JDK khác với terminal, kết quả kiểm tra trong terminal chưa đủ. Hãy xác minh toolchain, compiler và runtime mà build pipeline thực sự sử dụng.
+If your IDE, Maven, or Gradle picks a different JDK than the terminal, checking in the terminal alone is insufficient. Verify the toolchain, compiler, and runtime that the build pipeline actually uses.
 
-### Bước 2: Mở JEP gốc và đọc lịch sử của tính năng
+### Step 2: Open the Original JEP and Read the Feature's History
 
-Tìm JEP theo số hoặc tên tính năng tại [OpenJDK JEP Index](https://openjdk.org/jeps/0). Đọc ít nhất:
+Look up the JEP by number or feature name at the [OpenJDK JEP Index](https://openjdk.org/jeps/0). Read at least:
 
-- **Summary / Goals:** tính năng giải quyết vấn đề gì và phạm vi đến đâu.
-- **Motivation:** vì sao thay đổi được đề xuất.
-- **Description:** cú pháp, API, quy tắc và hành vi được mô tả.
-- **Risks and Assumptions:** giới hạn hoặc rủi ro đã biết.
-- **Status / Release:** tình trạng và phiên bản liên quan được ghi trên JEP.
+- **Summary / Goals:** what problem the feature solves and its scope.
+- **Motivation:** why the change was proposed.
+- **Description:** syntax, API, rules, and described behavior.
+- **Risks and Assumptions:** known limitations or risks.
+- **Status / Release:** current status and associated release listed on the JEP.
 
-Sau đó tìm các JEP tiếp theo có cùng tên tính năng. Một tính năng được preview nhiều lần thường có JEP riêng cho mỗi lần; JEP mới có thể ghi rõ điểm khác so với vòng trước. Đừng chỉ đọc JEP đầu tiên rồi cho rằng cú pháp vẫn giữ nguyên.
+Then search for subsequent JEPs sharing the same feature name. A feature previewed multiple times usually has a separate JEP for each round; newer JEPs often call out differences from the previous round. Never read only the first JEP and assume the syntax stayed unchanged.
 
-### Bước 3: Đối chiếu release notes của JDK
+### Step 3: Cross-Check JDK Release Notes
 
-Release notes cho biết thay đổi nào thực sự có trong bản phát hành, gồm tính năng mới, preview, incubator, deprecated và removed. Tài liệu này giúp phát hiện trường hợp một đề xuất từng được nhắc đến nhưng không có mặt trong bản phát hành cuối cùng.
+Release notes state which changes are actually present in a release, including new features, previews, incubators, deprecations, and removals. This documentation catches cases where a proposed idea was mentioned earlier but omitted from the final release.
 
-Với Java 22, bắt đầu từ [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) hoặc [JDK 22 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-22.html). Khi cần dùng phiên bản mới hơn, mở release notes và migration guide tương ứng của phiên bản đó.
+For Java 22, start with the [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) or the [JDK 22 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-22.html). When targeting a newer version, open the corresponding release notes and migration guide for that version.
 
-### Bước 4: Đọc tài liệu ngôn ngữ hoặc API đúng phiên bản
+### Step 4: Read Version-Matched Language or API Documentation
 
-Chọn tài liệu theo loại thay đổi:
+Choose documentation by change category:
 
-| Bạn đang tra cứu | Tài liệu nên mở |
+| What You Are Looking Up | Documentation to Open |
 |---|---|
-| Cú pháp, quy tắc kiểu, constructor, pattern hoặc `switch` | Java Language Updates và Java Language Specification (JLS) của đúng release. |
-| Lớp, interface, method, tham số và ngoại lệ | API Specification của đúng release. |
-| API preview | Trang Preview API và trang API có nhãn `PREVIEW` của đúng release. |
-| Module incubator | Module Summary và package documentation của module trong JDK đích. |
-| Cờ compiler hoặc launcher | `javac` và `java` command specifications của đúng JDK. |
-| Thay đổi khi nâng cấp | Release Notes, Migration Guide, Deprecated API và Removed Features của release đích. |
+| Syntax, type rules, constructors, patterns, or `switch` | Java Language Updates and Java Language Specification (JLS) for the exact release. |
+| Classes, interfaces, methods, parameters, and exceptions | API Specification for the exact release. |
+| Preview APIs | The Preview API page and API pages labeled `PREVIEW` for the exact release. |
+| Incubator modules | Module Summary and package documentation of the module in the target JDK. |
+| Compiler or launcher flags | `javac` and `java` command specifications for the exact JDK. |
+| Upgrade changes | Release Notes, Migration Guide, Deprecated API, and Removed Features for the target release. |
 
-Các trang tài liệu Oracle có đường dẫn theo phiên bản. Ví dụ:
+Oracle documentation pages use versioned URLs. For example:
 
 - [Java SE 22 API Specification](https://docs.oracle.com/en/java/javase/22/docs/api/index.html)
 - [Java SE 22 Preview API](https://docs.oracle.com/en/java/javase/22/docs/api/preview-list.html)
@@ -116,105 +116,105 @@ Các trang tài liệu Oracle có đường dẫn theo phiên bản. Ví dụ:
 - [Java SE 27 Preview API](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html)
 - [Java Language Changes by Release — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html)
 
-Đừng bỏ qua phần Preview API trong Javadoc. Trang này liệt kê các API preview và nhắc rằng chúng có thể bị loại bỏ trong các bản triển khai sau. Trang New API cho biết API mới được thêm vào release; trang Deprecated API giúp phát hiện API không còn được khuyến nghị.
+Do not overlook the Preview API section in Javadoc. That page lists preview APIs and reminds readers that they may be removed in future implementations. The New API page shows newly added APIs in the release; the Deprecated API page helps spot APIs that are no longer recommended.
 
-### Bước 5: Kiểm tra cờ biên dịch và chạy
+### Step 5: Verify Compilation and Runtime Flags
 
-Preview language/API feature và incubator module có cách bật khác nhau.
+Preview language/API features and incubator modules are enabled differently.
 
-**Ví dụ với preview feature của JDK 22:** dùng `javac` và `java` thuộc JDK 22:
+**Example for a JDK 22 preview feature:** use `javac` and `java` from JDK 22:
 
 ```bash
 javac --enable-preview --release 22 -d out src/Main.java
 java --enable-preview -cp out Main
 ```
 
-`--enable-preview` cần có ở bước biên dịch và bước chạy. Theo quy tắc của preview, compiler phải thuộc đúng release chứa preview; runtime cũng phải là JDK của release đó. Không thể dùng `--enable-preview` của JDK 27 để bật một preview chỉ tồn tại trong JDK 22.
+`--enable-preview` is required at both compile time and runtime. Under preview rules, the compiler must belong to the exact release containing the preview; the runtime must also be the JDK of that release. You cannot use JDK 27's `--enable-preview` to enable a preview that only existed in JDK 22.
 
-**Ví dụ với incubator module Vector API của JDK 22:**
+**Example for the JDK 22 Vector API incubator module:**
 
 ```bash
 javac --add-modules jdk.incubator.vector -d out src/VectorDemo.java
 java --add-modules jdk.incubator.vector -cp out VectorDemo
 ```
 
-`--add-modules` yêu cầu module được phân giải khi biên dịch và chạy. Với named module, kiểm tra tài liệu module để khai báo dependency tương ứng trong `module-info.java`. Không thêm `--enable-preview` chỉ vì API mang nhãn incubator.
+`--add-modules` requests the module to be resolved during compilation and execution. For named modules, check the module documentation to declare the corresponding dependency in `module-info.java`. Do not add `--enable-preview` simply because an API is labeled incubator.
 
-Nếu chương trình dùng cả preview feature lẫn incubator module, cần truyền cả hai loại cờ ở những bước tương ứng. Cấu hình trong IDE phải được phản ánh ở Maven/Gradle và CI; nếu chỉ bật trong IDE, bản build hoặc production có thể thất bại.
+If a program uses both a preview feature and an incubator module, pass both sets of flags at the appropriate steps. IDE configuration must be mirrored in Maven/Gradle and CI; enabling flags only in the IDE can cause builds or production runs to fail.
 
-Với tính năng đã final, không cần bật preview cho tính năng đó. Nếu dùng `--release`, tùy chọn này giúp biên dịch theo quy tắc ngôn ngữ và tập API công khai của phiên bản mục tiêu; nó không biến một preview cũ thành API final và cũng không thay thế việc chọn đúng JDK khi thử preview.
+For finalized features, preview does not need to be enabled for that feature. When using `--release`, this option compiles against the language rules and public API surface of the target version; it does not turn an old preview into a final API, nor does it replace selecting the matching JDK when testing a preview.
 
-### Bước 6: Biên dịch, chạy và xác minh trên JDK đích
+### Step 6: Compile, Run, and Verify on the Target JDK
 
-Sau khi đọc tài liệu, tạo ví dụ tối thiểu và kiểm tra trên JDK cần hỗ trợ. Đừng chỉ dựa vào syntax highlighting hoặc code completion của IDE. Hãy xác nhận:
+After reading the documentation, build a minimal example and test it on the JDK you need to support. Do not rely solely on IDE syntax highlighting or code completion. Confirm that:
 
-- Mã biên dịch với đúng compiler và đúng cờ.
-- Mã chạy với đúng runtime và đúng cờ.
-- Chữ ký method, package và module tồn tại trong phiên bản đó.
-- Kết quả và hành vi đúng như tài liệu mô tả.
-- Không có API deprecated hoặc removed bị dùng nhầm từ tutorial cũ.
+- Code compiles with the right compiler and the right flags.
+- Code runs with the right runtime and the right flags.
+- Method signatures, packages, and modules exist in that version.
+- Output and behavior match what the documentation describes.
+- No deprecated or removed APIs were accidentally copied from an old tutorial.
 
-Khi nâng cấp JDK, biên dịch lại và chạy test trên phiên bản mới. Nếu tính năng từng ở preview/incubator, xem lại toàn bộ lịch sử JEP và thay đổi API trước khi sửa code.
+When upgrading JDKs, recompile and run tests on the new version. If a feature was previously preview/incubator, review the entire JEP history and API changes before modifying code.
 
-## 4. Ví dụ về vòng đời của các tính năng Java 22
+## 4. Examples of Java 22 Feature Lifecycles
 
-Bảng sau cho thấy cùng một tính năng có thể đi qua nhiều trạng thái. Các mốc này giúp xác định tài liệu cần mở khi chuyển từ JDK 22 sang JDK mới hơn.
+The table below shows how the same feature can transition through multiple statuses. These milestones help identify which documentation to open when moving from JDK 22 to a newer JDK.
 
-| Tính năng | Trạng thái ở JDK 22 | Diễn biến sau đó | Cách hiểu khi dùng hiện nay |
+| Feature | Status in JDK 22 | Subsequent Progression | How to Interpret Today |
 |---|---|---|---|
-| Unnamed Variables and Patterns | Final — [JEP 456](https://openjdk.org/jeps/456) | Đã là tính năng chính thức trong Java 22. | Dùng theo ngôn ngữ hiện hành; không cần bật preview. |
-| Foreign Function & Memory API | Final — [JEP 454](https://openjdk.org/jeps/454) | Hoàn tất sau các vòng incubator/preview trước JDK 22. | Dùng API final trong tài liệu của JDK mục tiêu; không sao chép các ví dụ FFM từ vòng incubator cũ. |
-| Stream Gatherers | Preview — [JEP 461](https://openjdk.org/jeps/461) | Preview lần hai ở JDK 23 ([JEP 473](https://openjdk.org/jeps/473)), final ở JDK 24 ([JEP 485](https://openjdk.org/jeps/485)). | Nếu target JDK 24 trở lên, đọc API final của phiên bản đích; không bật preview theo hướng dẫn JDK 22. |
-| Class-File API | Preview — [JEP 457](https://openjdk.org/jeps/457) | Preview lần hai ở JDK 23 ([JEP 466](https://openjdk.org/jeps/466)), final ở JDK 24 ([JEP 484](https://openjdk.org/jeps/484)). | Dùng package và chữ ký API final theo JDK đích; ví dụ JDK 22 có thể khác. |
-| Scoped Values | Preview lần hai — [JEP 464](https://openjdk.org/jeps/464) | Preview lần ba ở JDK 23 ([JEP 481](https://openjdk.org/jeps/481)), lần bốn ở JDK 24 ([JEP 487](https://openjdk.org/jeps/487)), final ở JDK 25 ([JEP 506](https://openjdk.org/jeps/506)). | Dùng API final từ JDK 25 trở lên; không bê nguyên mẫu preview JDK 22. |
-| Flexible Constructor Bodies | Preview — [JEP 447](https://openjdk.org/jeps/447), tên ban đầu là Statements before `super(...)` | Preview lần hai ở JDK 23 ([JEP 482](https://openjdk.org/jeps/482)), lần ba ở JDK 24 ([JEP 492](https://openjdk.org/jeps/492)), final ở JDK 25 ([JEP 513](https://openjdk.org/jeps/513)). | Dùng quy tắc final theo JDK 25 trở lên; khi đọc bài JDK 22, nhận diện đây chỉ là preview đầu tiên. |
-| String Templates | Preview lần hai — [JEP 459](https://openjdk.org/jeps/459) | Đề xuất preview lần ba [JEP 465](https://openjdk.org/jeps/465) bị rút; tính năng không được phát hành trong JDK 23. | Không sử dụng cú pháp hoặc API preview cũ trong code hiện đại. Đọc thông báo rút lại trước khi tham khảo tutorial. |
-| Vector API | Incubator lần thứ bảy — [JEP 460](https://openjdk.org/jeps/460) | Vẫn ở incubator; JDK 27 có vòng thứ mười hai theo [JEP 537](https://openjdk.org/jeps/537). | Đây vẫn là API incubator ở mốc hiện tại; kiểm tra module, JEP và tài liệu của JDK đang triển khai. |
+| Unnamed Variables and Patterns | Final — [JEP 456](https://openjdk.org/jeps/456) | Already a final feature in Java 22. | Use under current language rules; no preview flag needed. |
+| Foreign Function & Memory API | Final — [JEP 454](https://openjdk.org/jeps/454) | Finalized after incubator/preview rounds prior to JDK 22. | Use the final API in your target JDK's docs; do not copy FFM examples from old incubator rounds. |
+| Stream Gatherers | Preview — [JEP 461](https://openjdk.org/jeps/461) | Second preview in JDK 23 ([JEP 473](https://openjdk.org/jeps/473)), final in JDK 24 ([JEP 485](https://openjdk.org/jeps/485)). | If targeting JDK 24 or later, read the target version's final API; do not enable preview per JDK 22 guides. |
+| Class-File API | Preview — [JEP 457](https://openjdk.org/jeps/457) | Second preview in JDK 23 ([JEP 466](https://openjdk.org/jeps/466)), final in JDK 24 ([JEP 484](https://openjdk.org/jeps/484)). | Use the final package and API signatures for your target JDK; JDK 22 examples may differ. |
+| Scoped Values | Second preview — [JEP 464](https://openjdk.org/jeps/464) | Third preview in JDK 23 ([JEP 481](https://openjdk.org/jeps/481)), fourth in JDK 24 ([JEP 487](https://openjdk.org/jeps/487)), final in JDK 25 ([JEP 506](https://openjdk.org/jeps/506)). | Use the final API from JDK 25 onward; do not copy JDK 22 preview patterns verbatim. |
+| Flexible Constructor Bodies | Preview — [JEP 447](https://openjdk.org/jeps/447), originally named Statements before `super(...)` | Second preview in JDK 23 ([JEP 482](https://openjdk.org/jeps/482)), third in JDK 24 ([JEP 492](https://openjdk.org/jeps/492)), final in JDK 25 ([JEP 513](https://openjdk.org/jeps/513)). | Use the final rules from JDK 25 onward; when reading JDK 22 articles, recognize this was only the first preview. |
+| String Templates | Second preview — [JEP 459](https://openjdk.org/jeps/459) | Proposed third preview [JEP 465](https://openjdk.org/jeps/465) was withdrawn; feature was not released in JDK 23. | Do not use the old preview syntax or API in modern code. Read the withdrawal notice before referencing tutorials. |
+| Vector API | Seventh incubator — [JEP 460](https://openjdk.org/jeps/460) | Still incubating; JDK 27 contains the twelfth round under [JEP 537](https://openjdk.org/jeps/537). | Still an incubator API as of today; verify the module, JEP, and docs of the deployed JDK. |
 
-Các ví dụ này thể hiện những kết quả khác nhau của quá trình phát triển:
+These examples illustrate different outcomes of the development process:
 
-- **Final ngay ở Java 22:** JEP 454 và JEP 456 đã hoàn tất; không cần bật preview chỉ vì bài học nói về Java 22.
-- **Preview rồi final:** Stream Gatherers, Class-File API, Scoped Values và Flexible Constructor Bodies đã đi qua nhiều vòng. Hãy đọc JEP cuối cùng và API docs final trước khi dùng.
-- **Preview bị rút:** String Templates cho thấy một preview không bảo đảm sẽ trở thành tính năng chính thức. JEP 465 từng được dự kiến cho JDK 23 nhưng đã bị rút trước khi phát hành.
-- **Incubator tiếp tục kéo dài:** Vector API vẫn cần được xem như API đang thử nghiệm, dù đã có mặt trong nhiều phiên bản JDK.
+- **Final right in Java 22:** JEP 454 and JEP 456 were completed; do not enable preview merely because a lesson mentions Java 22.
+- **Preview then final:** Stream Gatherers, Class-File API, Scoped Values, and Flexible Constructor Bodies went through multiple rounds. Read the latest JEP and final API docs before using them.
+- **Withdrawn preview:** String Templates demonstrates that a preview is not guaranteed to become a final feature. JEP 465 was once targeted for JDK 23 but withdrawn prior to release.
+- **Extended incubation:** The Vector API must still be treated as an experimental API even though it has been present across many JDK releases.
 
-## 5. Ví dụ thực hành: xác minh một đoạn code trước khi sử dụng
+## 5. Practical Example: Verifying a Code Snippet Before Use
 
-Giả sử bạn tìm thấy một ví dụ Stream Gatherers trong bài viết nói về Java 22. Trước khi đưa vào dự án chạy JDK 27, hãy làm theo trình tự:
+Suppose you find a Stream Gatherers example in an article about Java 22. Before adding it to a project running JDK 27, follow this sequence:
 
-1. Xác định ví dụ gắn với JEP 461, tức Stream Gatherers preview trong JDK 22.
-2. Mở JEP 473 để xem vòng preview thứ hai ở JDK 23 và JEP 485 để xem phiên bản final ở JDK 24.
-3. Mở tài liệu API JDK 27, tìm `java.util.stream.Gatherer`, `Gatherers` và `Stream.gather`.
-4. So sánh chữ ký method và hành vi trong Javadoc JDK 27 với đoạn code cũ.
-5. Biên dịch bằng JDK 27 mà không bật preview cho Stream Gatherers, sau đó chạy test.
+1. Identify that the example corresponds to JEP 461, i.e., Stream Gatherers preview in JDK 22.
+2. Open JEP 473 to review the second preview in JDK 23 and JEP 485 to review the final version in JDK 24.
+3. Open the JDK 27 API documentation and look up `java.util.stream.Gatherer`, `Gatherers`, and `Stream.gather`.
+4. Compare the method signatures and behavior in the JDK 27 Javadoc against the old snippet.
+5. Compile with JDK 27 without enabling preview for Stream Gatherers, then run tests.
 
-Một ví dụ khác là String Templates. Nếu một tutorial Java 22 hướng dẫn bật preview và dùng cú pháp template, đừng coi đó là tính năng đã được giữ lại. Hãy kiểm tra JEP 459, JEP 465 và Java Language Changes của JDK 23 trở đi. Tài liệu Oracle xác nhận đề xuất đã bị rút và JDK 23 không bao gồm tính năng này.
+Another example is String Templates. If a Java 22 tutorial instructs enabling preview and using template syntax, do not assume it is a retained feature. Check JEP 459, JEP 465, and Java Language Changes from JDK 23 onward. Oracle documentation confirms the proposal was withdrawn and JDK 23 does not include this feature.
 
-Hai tình huống trên nhắc rằng số phiên bản trong tiêu đề bài viết không thay thế việc xác minh trạng thái của tính năng ở môi trường triển khai.
+These two scenarios underscore that a version number in an article title does not replace verifying a feature's status in your deployment environment.
 
-## 6. Checklist trước khi sao chép một ví dụ Java
+## 6. Checklist Before Copying a Java Example
 
-- [ ] Xác định JDK mục tiêu của dự án và JDK thực sự dùng để biên dịch/chạy.
-- [ ] Tìm JEP gốc và các JEP tiếp theo của cùng tính năng.
-- [ ] Đọc release notes để xác nhận tính năng có trong bản phát hành.
-- [ ] Phân loại chính xác: final, preview, incubator, deprecated hay withdrawn/removed.
-- [ ] Mở Java Language Updates hoặc API Specification đúng phiên bản.
-- [ ] Kiểm tra Preview API, module và package nếu tính năng chưa final.
-- [ ] Xác định cờ compiler/runtime cần thiết; không nhầm `--enable-preview` với `--add-modules`.
-- [ ] Biên dịch và chạy ví dụ trên JDK đích, sau đó chạy test.
-- [ ] Ghi rõ phiên bản JDK và trạng thái tính năng trong tài liệu nội bộ để người đọc biết phạm vi áp dụng.
+- [ ] Identify the project's target JDK and the JDK actually used to compile/run.
+- [ ] Find the original JEP and subsequent JEPs for the same feature.
+- [ ] Read release notes to confirm the feature is included in the release.
+- [ ] Classify accurately: final, preview, incubator, deprecated, or withdrawn/removed.
+- [ ] Open the version-matched Java Language Updates or API Specification.
+- [ ] Check Preview APIs, modules, and packages if the feature is not yet final.
+- [ ] Determine required compiler/runtime flags; do not confuse `--enable-preview` with `--add-modules`.
+- [ ] Compile and run the example on the target JDK, then run tests.
+- [ ] Document the JDK version and feature status in internal docs so readers know the scope of applicability.
 
-## 7. Nguồn tài liệu chính thức nên lưu lại
+## 7. Official Documentation Resources to Bookmark
 
-- [OpenJDK JEP Index](https://openjdk.org/jeps/0) — tra cứu đề xuất và lịch sử phát triển.
-- [JEP 11: Incubator Modules](https://openjdk.org/jeps/11) — trạng thái và mục đích của incubator module.
-- [JEP 12: Preview Features](https://openjdk.org/jeps/12) — vòng đời và cách bật preview.
-- [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — những gì được phát hành trong JDK 22.
-- [Java SE 22 Preview API](https://docs.oracle.com/en/java/javase/22/docs/api/preview-list.html) — danh sách API preview trong JDK 22.
-- [Java SE 27 Preview API](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) — danh sách API preview trong JDK 27.
-- [Java Language Changes by Release — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — trạng thái tính năng ngôn ngữ theo release.
-- [Java SE Specifications](https://docs.oracle.com/javase/specs/index.html) — JLS và JVMS theo phiên bản.
-- [JDK 22 `javac` Command](https://docs.oracle.com/en/java/javase/22/docs/specs/man/javac.html) và [JDK 22 `java` Command](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html) — tùy chọn biên dịch và chạy.
-- [JDK 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — API của phiên bản mới nhất đã phát hành tại ngày 24/11/2026.
+- [OpenJDK JEP Index](https://openjdk.org/jeps/0) — look up proposals and development history.
+- [JEP 11: Incubator Modules](https://openjdk.org/jeps/11) — status and purpose of incubator modules.
+- [JEP 12: Preview Features](https://openjdk.org/jeps/12) — lifecycle and how to enable preview.
+- [JDK 22 Release Notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — what was released in JDK 22.
+- [Java SE 22 Preview API](https://docs.oracle.com/en/java/javase/22/docs/api/preview-list.html) — list of preview APIs in JDK 22.
+- [Java SE 27 Preview API](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) — list of preview APIs in JDK 27.
+- [Java Language Changes by Release — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — language feature status by release.
+- [Java SE Specifications](https://docs.oracle.com/javase/specs/index.html) — JLS and JVMS by version.
+- [JDK 22 `javac` Command](https://docs.oracle.com/en/java/javase/22/docs/specs/man/javac.html) and [JDK 22 `java` Command](https://docs.oracle.com/en/java/javase/22/docs/specs/man/java.html) — compilation and execution options.
+- [JDK 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/index.html) — API of the latest version released as of November 24, 2026.
 
-Khi đọc tài liệu Java 22, hãy giữ nguyên bối cảnh lịch sử của release đó, sau đó kiểm tra lại tính năng trên JDK đích. Một JEP cho biết tính năng được đề xuất và phát triển ra sao; release notes xác nhận nội dung của bản phát hành; tài liệu ngôn ngữ và API xác định cú pháp, chữ ký và hành vi mà chương trình có thể dựa vào. Kết hợp cả ba nguồn giúp tránh dùng nhầm cú pháp preview đã đổi, API incubator đã thay đổi hoặc tính năng đã bị rút khỏi Java.
+When reading Java 22 documentation, keep the historical context of that release in mind, then re-verify the feature on your target JDK. A JEP shows how a feature was proposed and evolved; release notes confirm what shipped in a release; language and API documentation define the exact syntax, signatures, and behavior your program can rely on. Combining all three sources helps avoid using changed preview syntax, altered incubator APIs, or features withdrawn from Java.

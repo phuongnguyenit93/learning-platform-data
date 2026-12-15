@@ -1,27 +1,27 @@
-# Tên, kiểu và accessor trong `RecordComponent` (Java 16+)
+# Name, Type, and Accessor in `RecordComponent` (Java 16+)
 
-## 1. `RecordComponent` dùng để làm gì?
+## 1. What Is `RecordComponent` Used For?
 
-Một **record** khai báo các thành phần dữ liệu (*record components*) ngay trong phần đầu của kiểu:
+A **record** declares its data components (*record components*) directly in the type header:
 
 ```java
 public record OrderLine(String sku, int count, java.util.List<String> tags) {}
 ```
 
-Ba component lần lượt là `sku`, `count` và `tags`. Từ thông tin này, Java cung cấp các trường thành viên tương ứng, canonical constructor, accessor `sku()`, `count()`, `tags()` và những phương thức theo giá trị như `equals`/`hashCode`.
+The three components are `sku`, `count`, and `tags` in order. From this information, Java provides the corresponding member fields, the canonical constructor, the accessors `sku()`, `count()`, `tags()`, and value-based methods such as `equals`/`hashCode`.
 
-Khi cần **đọc cấu trúc record lúc chạy**, API reflection cung cấp lớp **`java.lang.reflect.RecordComponent`**. Mỗi `RecordComponent` là *metadata cho một component được khai báo trong record header*: tên, kiểu, kiểu generic, accessor, annotation và lớp record sở hữu nó.
+When you need to **read record structure at runtime**, the reflection API provides the **`java.lang.reflect.RecordComponent`** class. Each `RecordComponent` is *metadata for one component declared in the record header*: name, type, generic type, accessor, annotations, and the owning record class.
 
-Phân biệt rõ:
+Make a clear distinction:
 
-- `RecordComponent` **không phải là giá trị của một component** trong một đối tượng `OrderLine` cụ thể.
-- `RecordComponent` **không phải** `Field` hay `Method`, dù nó có quan hệ với trường lưu dữ liệu và accessor của record.
-- Muốn **đọc giá trị** từ một instance, lấy `Method` bằng `getAccessor()`, rồi gọi phương thức trên **instance hợp lệ**; hoặc, nếu đã biết kiểu tại compile time, gọi trực tiếp `orderLine.sku()`.
-- Reflection giúp các công cụ như mapper, serializer, schema generator hay bộ kiểm tra metadata nhận biết thành phần của record mà không phải viết tên component cố định.
+- `RecordComponent` **is not the value of a component** in a specific `OrderLine` object.
+- `RecordComponent` **is not** a `Field` or a `Method`, even though it relates to the backing field and the record's accessor.
+- To **read the value** from an instance, get the `Method` via `getAccessor()`, then invoke the method on a **valid instance**; or, if the type is already known at compile time, call `orderLine.sku()` directly.
+- Reflection helps tools such as mappers, serializers, schema generators, or metadata validators recognize a record's components without hardcoding component names.
 
-**Phạm vi phiên bản:** Record được giới thiệu ở dạng preview trong Java 14 và chính thức từ **Java 16** ([JEP 395](https://openjdk.org/jeps/395)). Các API `Class.isRecord()`, `Class.getRecordComponents()` và `RecordComponent` là cách làm **hiện hành**, sử dụng với Java 16+ mà không cần preview flag. Ví dụ thực hành dùng `--release 17` để phù hợp JDK 17 trở lên.
+**Version scope:** Records were introduced in preview in Java 14 and finalized in **Java 16** ([JEP 395](https://openjdk.org/jeps/395)). The `Class.isRecord()`, `Class.getRecordComponents()`, and `RecordComponent` APIs are the **current** approach, usable in Java 16+ without a preview flag. Practical examples use `--release 17` to target JDK 17 and later.
 
-## 2. Bắt đầu từ `Class`: kiểm tra record và lấy danh sách component
+## 2. Starting from `Class`: Checking for Record and Retrieving the Component List
 
 ```java
 Class<OrderLine> type = OrderLine.class;
@@ -34,12 +34,12 @@ if (type.isRecord()) {
 }
 ```
 
-Đây là **đoạn mã minh họa**, yêu cầu import `java.lang.reflect.RecordComponent` và định nghĩa `OrderLine` như trên. Hai phương thức quan trọng của `java.lang.Class` là:
+This is an **illustrative code snippet**, requiring `import java.lang.reflect.RecordComponent` and `OrderLine` defined as above. Two important methods of `java.lang.Class` are:
 
-1. **`isRecord()`**: trả `true` nếu lớp được khai báo là record. Một class thông thường, kể cả có các trường `final` và tự viết accessor tương tự record, không trở thành record chỉ vì có cấu trúc giống.
-2. **`getRecordComponents()`**: nếu lớp là record, trả mảng `RecordComponent[]`, **giữ nguyên thứ tự khai báo trong record header**. Record không có component trả **mảng rỗng**. Với lớp không phải record, phương thức trả **`null`**, không phải mảng rỗng.
+1. **`isRecord()`**: returns `true` if the class is declared as a record. A regular class, even with `final` fields and manually written record-like accessors, does not become a record merely by having a similar structure.
+2. **`getRecordComponents()`**: if the class is a record, returns a `RecordComponent[]` array, **preserving declaration order in the record header**. A record with no components returns an **empty array**. For a non-record class, the method returns **`null`**, not an empty array.
 
-Ví dụ:
+Example:
 
 ```java
 record Empty() {}
@@ -50,67 +50,67 @@ System.out.println(String.class.isRecord());                // false
 System.out.println(String.class.getRecordComponents() == null); // true
 ```
 
-Đoạn trên là minh họa trong thân phương thức; `Empty` cần được khai báo tại nơi hợp lệ. Vì mảng trả về có thể là `null` khi không phải record, luôn kiểm tra `isRecord()` hoặc giá trị `null` trước khi duyệt.
+The snippet above illustrates code inside a method body; `Empty` must be declared in a valid scope. Because the returned array can be `null` for non-records, always check `isRecord()` or `null` before iterating.
 
-**Thứ tự có ý nghĩa:** `getRecordComponents()` giữ thứ tự từ record header, vốn cũng xác định thứ tự tham số của canonical constructor. Không dùng thứ tự từ `getDeclaredFields()` hoặc `getDeclaredMethods()` để suy ra thứ tự component; các API đó có ngữ nghĩa và hợp đồng khác.
+**Order matters:** `getRecordComponents()` preserves the order from the record header, which also determines the parameter order of the canonical constructor. Do not use the order from `getDeclaredFields()` or `getDeclaredMethods()` to infer component order; those APIs have different semantics and contracts.
 
-## 3. Các phương thức cần biết của `RecordComponent`
+## 3. Essential Methods of `RecordComponent`
 
-| API | Kiểu kết quả | Câu hỏi nó trả lời |
+| API | Return type | Question it answers |
 | --- | --- | --- |
-| `getName()` | `String` | Component tên gì trong record header? |
-| `getType()` | `Class<?>` | Kiểu ở mức runtime/erasure của component là gì? |
-| `getGenericType()` | `Type` | Kiểu khai báo, bao gồm thông tin generic như `List<String>` hoặc biến kiểu `T`, là gì? |
-| `getAccessor()` | `Method` | Method nào là accessor tương ứng với component? |
-| `getDeclaringRecord()` | `Class<?>` | Record nào đã khai báo component này? |
-| `getGenericSignature()` | `String` | Chữ ký generic theo biểu diễn của JVM là gì? |
-| `getAnnotatedType()` | `AnnotatedType` | Các type-use annotation trên kiểu của component là gì? |
-| `getAnnotation(...)` và `getAnnotations()` | Annotation / mảng annotation | Annotation khai báo có retention phù hợp được gắn trên component là gì? |
+| `getName()` | `String` | What is the component's name in the record header? |
+| `getType()` | `Class<?>` | What is the component's type at the runtime/erasure level? |
+| `getGenericType()` | `Type` | What is the declared type, including generic info like `List<String>` or type variable `T`? |
+| `getAccessor()` | `Method` | Which method is the accessor corresponding to the component? |
+| `getDeclaringRecord()` | `Class<?>` | Which record declared this component? |
+| `getGenericSignature()` | `String` | What is the generic signature in JVM representation? |
+| `getAnnotatedType()` | `AnnotatedType` | What are the type-use annotations on the component's type? |
+| `getAnnotation(...)` and `getAnnotations()` | Annotation / annotation array | What declaration annotations with appropriate retention are attached to the component? |
 
-Bài học tập trung ba nhóm thông tin **tên – kiểu – accessor**; những phương thức bổ trợ ở cuối bảng giúp hiểu các tình huống reflection thực tế.
+This lesson focuses on the three core groups **name – type – accessor**; the auxiliary methods at the bottom of the table help cover real-world reflection scenarios.
 
-### `getName()`: tên từ khai báo, không phải tên getter JavaBeans
+### `getName()`: Name from the Declaration, Not JavaBeans Getter Names
 
-Với:
+With:
 
 ```java
 record Person(String fullName, boolean active) {}
 ```
 
-tên các component là `fullName` và `active`. Accessor do record cung cấp là `fullName()` và `active()`. Nó **không tự động sinh** `getFullName()` hoặc `isActive()`.
+the component names are `fullName` and `active`. The accessors provided by the record are `fullName()` and `active()`. It **does not automatically generate** `getFullName()` or `isActive()`.
 
-`getName()` trả chính tên trong header, nên rất hữu ích để xây tên trường JSON, tên cột dữ liệu hoặc nhãn hiển thị, nhưng công cụ cần có quy tắc ánh xạ riêng nếu muốn đổi tên.
+`getName()` returns the exact name in the header, making it very useful for building JSON field names, data column names, or display labels, though a tool needs its own mapping rules if renaming is desired.
 
-### `getType()`: kiểu ở mức `Class<?>`
+### `getType()`: Type at the `Class<?>` Level
 
-- Với `String sku`: `getType()` là `String.class`.
-- Với `int count`: `getType()` là `int.class`, không phải `Integer.class`.
-- Với `List<String> tags`: `getType()` là `List.class`, **không phải** “`List<String>.class`”, vì generic type arguments bị erasure khi biểu diễn dưới dạng `Class`.
+- For `String sku`: `getType()` is `String.class`.
+- For `int count`: `getType()` is `int.class`, not `Integer.class`.
+- For `List<String> tags`: `getType()` is `List.class`, **not** "`List<String>.class`", because generic type arguments are erased when represented as a `Class`.
 
-Có thể dùng `getType().getTypeName()` để in tên dễ đọc, chẳng hạn `java.lang.String`, `int` hoặc `java.util.List`.
+You can use `getType().getTypeName()` to print a readable name, such as `java.lang.String`, `int`, or `java.util.List`.
 
-### `getGenericType()`: giữ thông tin generic ở mức khai báo
+### `getGenericType()`: Preserving Generic Information at the Declaration Level
 
-`getGenericType()` trả một `java.lang.reflect.Type`. Khi component được khai báo là `List<String>`, kết quả có thể là `ParameterizedType` mô tả đối số kiểu `String`, và `getTypeName()` sẽ thể hiện `java.util.List<java.lang.String>`.
+`getGenericType()` returns a `java.lang.reflect.Type`. When a component is declared as `List<String>`, the result can be a `ParameterizedType` describing the type argument `String`, and `getTypeName()` will render `java.util.List<java.lang.String>`.
 
-Với record generic `record Holder<T>(T value) {}`, component `value` có `getType() == Object.class` nếu `T` không có bound, trong khi `getGenericType().getTypeName()` trả `T`.
+For a generic record `record Holder<T>(T value) {}`, the `value` component has `getType() == Object.class` if `T` is unbounded, whereas `getGenericType().getTypeName()` returns `T`.
 
-**Không nhầm generic declaration với kiểu thực tế của một instance.** Nếu gọi reflection trên `Holder.class`, metadata cho `T` vẫn là **biến kiểu `T`**, kể cả tại một vị trí mã có đối tượng `Holder<String>`; Java không lưu mỗi tham số generic đã thay thế của từng instance theo cách làm `getGenericType()` tự thành `String.class`.
+**Do not confuse the generic declaration with the actual type of an instance.** If you invoke reflection on `Holder.class`, the metadata for `T` remains **type variable `T`**, even at a code site that holds a `Holder<String>` object; Java does not store each substituted generic parameter per instance in a way that turns `getGenericType()` into `String.class`.
 
-### `getAccessor()`: tìm phương thức truy cập đúng của component
+### `getAccessor()`: Finding the Component's Exact Accessor Method
 
-`getAccessor()` trả `java.lang.reflect.Method` tương ứng với accessor của component:
+`getAccessor()` returns the `java.lang.reflect.Method` corresponding to the component's accessor:
 
-- Với component `sku`, accessor là `sku()`, không phải `getSku()`.
-- Với `count`, accessor là `count()`, trả `int`.
-- Accessor không nhận tham số (`getParameterCount() == 0`); kiểu trả về thể hiện kiểu component phù hợp.
-- Phương thức có thể do compiler tạo hoặc do người viết record định nghĩa tường minh. Trong trường hợp người viết định nghĩa accessor, việc gọi accessor vẫn thực thi logic của phương thức đó.
+- For component `sku`, the accessor is `sku()`, not `getSku()`.
+- For `count`, the accessor is `count()`, returning `int`.
+- An accessor takes no parameters (`getParameterCount() == 0`); its return type reflects the appropriate component type.
+- The method may be compiler-generated or explicitly defined by the record author. When explicitly defined by the author, invoking the accessor still executes that method's logic.
 
-Có thể lấy giá trị bằng `accessor.invoke(recordInstance)`. `Method.invoke` trả `Object`; kết quả primitive như `int` được **boxing** thành wrapper như `Integer`. Nếu gọi với sai instance hoặc thiếu quyền truy cập, reflection có thể phát sinh exception.
+You can retrieve the value via `accessor.invoke(recordInstance)`. `Method.invoke` returns `Object`; primitive results such as `int` are **boxed** into wrappers such as `Integer`. If called with the wrong instance or lacking access rights, reflection can throw exceptions.
 
-## 4. Ví dụ hoàn chỉnh: đọc tên, kiểu và gọi accessor
+## 4. Complete Example: Reading Name, Type, and Invoking the Accessor
 
-Tạo tệp **`RecordComponentDemo.java`** sau. Ví dụ dùng một record có ba component, một record generic và annotation riêng trên component. Toàn bộ nằm trong một tệp, có thể biên dịch/chạy bằng JDK 17+:
+Create the following **`RecordComponentDemo.java`** file. The example uses a three-component record, a generic record, and a custom annotation on a component. Everything is in one file and can be compiled/run with JDK 17+:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -129,12 +129,12 @@ public class RecordComponentDemo {
     }
 
     public record OrderLine(
-            @Label("Mã hàng") String sku,
+            @Label("Item code") String sku,
             int count,
             List<String> tags) {
         public OrderLine {
             if (sku == null || sku.isBlank()) {
-                throw new IllegalArgumentException("sku không hợp lệ");
+                throw new IllegalArgumentException("invalid sku");
             }
             tags = List.copyOf(tags);
         }
@@ -180,16 +180,16 @@ public class RecordComponentDemo {
 }
 ```
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ```bash
 javac --release 17 -encoding UTF-8 RecordComponentDemo.java
 java RecordComponentDemo
 ```
 
-Cờ `--release 17` thích hợp khi dùng một `javac` đủ mới để biên dịch theo Java 17. Record và reflection API dùng ở đây đều là tính năng chính thức; không cần `--enable-preview`.
+The `--release 17` flag is appropriate when using a recent enough `javac` to compile targeting Java 17. Both records and the reflection API used here are official features; `--enable-preview` is not needed.
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 record=true
@@ -197,44 +197,44 @@ sku | raw=java.lang.String | generic=java.lang.String | accessor=sku() | arity=0
 count | raw=int | generic=int | accessor=count() | arity=0
 tags | raw=java.util.List | generic=java.util.List<java.lang.String> | accessor=tags() | arity=0
 tags=[gift, new]
-label=Mã hàng
+label=Item code
 declares=true
 holderRaw=java.lang.Object
 holderGeneric=T
 nonRecord=true
 ```
 
-### Giải thích từng phần của kết quả
+### Line-by-Line Explanation of the Output
 
-1. `record=true` vì `OrderLine` được khai báo bằng từ khóa `record`.
-2. Ba dòng đầu tiên xuất hiện theo đúng thứ tự trong header: `sku`, `count`, `tags`. `getName()` cho tên, `getType()` cho kiểu erasure, `getGenericType()` cho kiểu khai báo và `getAccessor()` cho phương thức không tham số.
-3. Ở `tags`, kiểu `Class<?>` là `java.util.List` nhưng kiểu generic là `java.util.List<java.lang.String>`. Đây là ví dụ trực tiếp vì sao `getType()` và `getGenericType()` không thay thế hoàn toàn cho nhau.
-4. `tags=[gift, new]` là **giá trị của component từ một instance `OrderLine` cụ thể**, thu được bằng `Method.invoke(value)`. Metadata không tự chứa danh sách giá trị.
-5. `label=Mã hàng` vì annotation `@Label` có `RetentionPolicy.RUNTIME` và được phép áp dụng cho `ElementType.RECORD_COMPONENT`. `getAnnotation(Label.class)` đọc annotation trên component `sku`.
-6. `declares=true` vì `getDeclaringRecord()` của `sku` trả `OrderLine.class`.
-7. `holderRaw=java.lang.Object` nhưng `holderGeneric=T` là biểu hiện của erasure đối với biến kiểu không có bound trong `Holder<T>`.
-8. `nonRecord=true`: đối với `String.class`, `getRecordComponents()` là `null` vì `String` không phải record.
+1. `record=true` because `OrderLine` is declared with the `record` keyword.
+2. The first three lines appear in exact header order: `sku`, `count`, `tags`. `getName()` gives the name, `getType()` the erased type, `getGenericType()` the declared type, and `getAccessor()` the zero-parameter method.
+3. On `tags`, the `Class<?>` type is `java.util.List`, whereas the generic type is `java.util.List<java.lang.String>`. This is a direct example of why `getType()` and `getGenericType()` are not completely interchangeable.
+4. `tags=[gift, new]` is the **component value from a specific `OrderLine` instance**, obtained via `Method.invoke(value)`. Metadata does not hold value lists on its own.
+5. `label=Item code` because `@Label` has `RetentionPolicy.RUNTIME` and is permitted on `ElementType.RECORD_COMPONENT`. `getAnnotation(Label.class)` reads the annotation on the `sku` component.
+6. `declares=true` because `getDeclaringRecord()` of `sku` returns `OrderLine.class`.
+7. `holderRaw=java.lang.Object` while `holderGeneric=T` demonstrates erasure for an unbounded type variable in `Holder<T>`.
+8. `nonRecord=true`: for `String.class`, `getRecordComponents()` is `null` because `String` is not a record.
 
-Phần này thể hiện **metadata reflection** và **đọc giá trị thật** trong cùng một ví dụ nhưng qua hai thao tác khác nhau: `getRecordComponents()` và `getAccessor().invoke(instance)`.
+This section demonstrates both **metadata reflection** and **reading real values** in the same example, via two distinct operations: `getRecordComponents()` and `getAccessor().invoke(instance)`.
 
-## 5. Phân biệt `getType()` và `getGenericType()` chi tiết
+## 5. Detailed Comparison of `getType()` and `getGenericType()`
 
-Hai API này cùng mô tả **kiểu được khai báo của record component**, nhưng trả về hai mô hình khác nhau.
+These two APIs both describe the **declared type of a record component**, yet return two different models.
 
-| Khai báo component | `getType().getTypeName()` | `getGenericType().getTypeName()` |
+| Component declaration | `getType().getTypeName()` | `getGenericType().getTypeName()` |
 | --- | --- | --- |
 | `int count` | `int` | `int` |
 | `String sku` | `java.lang.String` | `java.lang.String` |
 | `List<String> tags` | `java.util.List` | `java.util.List<java.lang.String>` |
-| `T value` trong `record Holder<T>(T value)` | `java.lang.Object` | `T` |
-| `T value` trong `record Numeric<T extends Number>(T value)` | `java.lang.Number` | `T` |
+| `T value` in `record Holder<T>(T value)` | `java.lang.Object` | `T` |
+| `T value` in `record Numeric<T extends Number>(T value)` | `java.lang.Number` | `T` |
 
-Với thành phần có wildcard như `List<? extends Number>`, `getGenericType()` cho phép xử lý `ParameterizedType` và đối số kiểu `WildcardType` ở mức reflection, thay vì chỉ thấy raw `List.class`.
+For components with wildcards such as `List<? extends Number>`, `getGenericType()` lets you work with `ParameterizedType` and `WildcardType` type arguments at the reflection level, rather than seeing only raw `List.class`.
 
-Có thể kiểm tra loại metadata nếu cần xây schema:
+You can inspect the metadata kind if needed to build a schema:
 
 ```java
-// Đoạn nằm trong phương thức có biến c kiểu RecordComponent.
+// Snippet inside a method that has variable c of type RecordComponent.
 java.lang.reflect.Type declared = c.getGenericType();
 if (declared instanceof java.lang.reflect.ParameterizedType p) {
     System.out.println(p.getRawType());
@@ -245,17 +245,17 @@ if (declared instanceof java.lang.reflect.ParameterizedType p) {
 }
 ```
 
-Đoạn trên **không tự chạy độc lập**; nó dùng biến `c` từ lần duyệt component. Chỉ truy cập `getActualTypeArguments()` khi thực sự là `ParameterizedType`; nếu kiểu là `Class`, `TypeVariable` hoặc kiểu phản chiếu khác, cần xử lý trường hợp đó.
+The snippet above **does not run standalone**; it uses variable `c` from iterating over components. Only access `getActualTypeArguments()` when it is actually a `ParameterizedType`; if the type is a `Class`, `TypeVariable`, or another reflection type, handle those cases separately.
 
-**`getGenericSignature()` khác `getGenericType()`:** signature biểu diễn kiểu generic theo quy ước ở mức JVM class file và thích hợp cho công cụ chuyên phân tích bytecode. Nếu cần xử lý kiểu bằng Java reflection bình thường, ưu tiên `getGenericType()`, `ParameterizedType` và các kiểu con của `Type` thay vì tự phân tích chuỗi signature theo quy tắc thủ công.
+**`getGenericSignature()` differs from `getGenericType()`:** the signature represents the generic type according to JVM class-file conventions and is suited for specialized bytecode-analysis tools. When handling types with standard Java reflection, prefer `getGenericType()`, `ParameterizedType`, and subtypes of `Type` rather than manually parsing signature strings.
 
-**Đừng dùng `getType()` để xác nhận phần tử danh sách là `String`**: `List<String>` và `List<Integer>` đều có raw type `List.class`. Mặt khác, dữ liệu thực tế vẫn phải được validate; chỉ biết kiểu khai báo không bảo đảm danh sách đầu vào lúc runtime không chứa dữ liệu sai nếu có raw-type/unchecked operations.
+**Do not use `getType()` to confirm list elements are `String`**: both `List<String>` and `List<Integer>` have raw type `List.class`. Moreover, actual data must still be validated; knowing only the declared type does not guarantee an input list at runtime contains no invalid data if raw types or unchecked operations occurred.
 
-## 6. Accessor trong reflection: method nào, gọi ra sao?
+## 6. Accessors in Reflection: Which Method and How to Invoke It
 
-### 6.1. Truy cập thông thường so với truy cập động
+### 6.1. Direct Access vs. Dynamic Access
 
-Khi đã biết record tại compile time:
+When the record is already known at compile time:
 
 ```java
 OrderLine line = new OrderLine("SKU-7", 2, List.of("gift"));
@@ -263,40 +263,40 @@ System.out.println(line.sku());  // SKU-7
 System.out.println(line.count()); // 2
 ```
 
-Đây là đoạn minh họa trong phạm vi có thể tham chiếu `RecordComponentDemo.OrderLine` (hoặc import kiểu nested `OrderLine`). Gọi trực tiếp accessor thường rõ ràng, an toàn kiểu và đơn giản hơn.
+This is an illustrative snippet in a scope that can reference `RecordComponentDemo.OrderLine` (or import the nested `OrderLine` type). Calling the accessor directly is usually clearer, type-safe, and simpler.
 
-Khi mã phải xử lý một loại record **chỉ được biết ở runtime**, dùng:
+When code must handle a record type **only known at runtime**, use:
 
 ```java
-// Giả định đã có: RecordComponent component và Object recordInstance.
-// recordInstance phải là instance của record phù hợp, với quyền truy cập cho phép.
+// Assumes: RecordComponent component and Object recordInstance already exist.
+// recordInstance must be an instance of the matching record, with permitted access.
 java.lang.reflect.Method accessor = component.getAccessor();
 Object result = accessor.invoke(recordInstance);
 ```
 
-Lệnh `invoke` thực thi phương thức accessor. Kết quả trả về là `Object`:
+The `invoke` call executes the accessor method. The return value is `Object`:
 
-- `String` giữ dạng `String`.
-- `List<String>` là instance danh sách; generic type arguments không được phản chiếu thành một object “`List<String>`” riêng ở runtime.
-- `int` được boxing thành `Integer` khi trả qua `Method.invoke`.
-- Nếu accessor được viết tường minh để thực thi logic bổ sung, lệnh reflection **cũng thực thi logic đó**, kể cả ngoại lệ/tác dụng phụ nếu có.
+- `String` stays a `String`.
+- `List<String>` is a list instance; generic type arguments are not reflected as a separate "`List<String>`" runtime object.
+- `int` is boxed into `Integer` when returned through `Method.invoke`.
+- If the accessor is explicitly written to execute extra logic, the reflection call **also executes that logic**, including any exceptions or side effects.
 
-**Quan trọng:** `getAccessor()` là phương thức của `RecordComponent` để tìm accessor tương ứng; không nhầm với `Class.getDeclaredField(component.getName())`. Reflection trên `Field` đòi hỏi quy tắc quyền truy cập riêng, và `RecordComponent` không có API trực tiếp trả về `Field`. Ưu tiên public accessor để làm việc với record như một giá trị.
+**Important:** `getAccessor()` is a method on `RecordComponent` for finding the corresponding accessor; do not confuse it with `Class.getDeclaredField(component.getName())`. Reflection on `Field` involves separate access-control rules, and `RecordComponent` has no API that directly returns a `Field`. Prefer public accessors when working with records as values.
 
-### 6.2. Kiểm tra điều kiện trước khi gọi accessor
+### 6.2. Checking Conditions Before Invoking an Accessor
 
-Khi nhận một `Object` chưa biết kiểu:
+When receiving an `Object` of unknown type:
 
 ```java
 static void printComponentValues(Object object)
         throws ReflectiveOperationException {
     if (object == null) {
-        throw new IllegalArgumentException("object là null");
+        throw new IllegalArgumentException("object is null");
     }
 
     Class<?> type = object.getClass();
     if (!type.isRecord()) {
-        throw new IllegalArgumentException("Yêu cầu một record");
+        throw new IllegalArgumentException("A record is required");
     }
 
     for (java.lang.reflect.RecordComponent component
@@ -308,20 +308,20 @@ static void printComponentValues(Object object)
 }
 ```
 
-Đây là **đoạn phương thức minh họa** để đặt trong một class; nó không phải tệp độc lập. Nó hữu ích khi quan sát các record **có kiểu truy cập công khai trong ngữ cảnh gọi**. Nếu record/class hoặc accessor không thể truy cập do giới hạn Java access control hay module boundary, `invoke` có thể ném `IllegalAccessException` hoặc lỗi truy cập liên quan. Không mặc định gọi `setAccessible(true)` để vượt quyền trong ứng dụng.
+This is an **illustrative method snippet** to place inside a class; it is not a standalone file. It is useful when inspecting records **with public accessibility in the calling context**. If the record/class or accessor is inaccessible due to Java access control or module boundaries, `invoke` may throw `IllegalAccessException` or related access errors. Do not call `setAccessible(true)` by default to bypass access checks in applications.
 
-Khi gọi qua `Method.invoke`, cần tính đến:
+When invoking via `Method.invoke`, account for:
 
-- **`IllegalAccessException`** nếu caller không có quyền truy cập phương thức.
-- **`IllegalArgumentException`** nếu instance truyền vào không đúng kiểu khai báo của method hoặc đối số không phù hợp.
-- **`InvocationTargetException`** nếu accessor thực thi và ném ngoại lệ; nguyên nhân thực sự nằm trong `getCause()` của exception này.
-- **`NullPointerException`** nếu gọi instance method với receiver `null`.
+- **`IllegalAccessException`** if the caller lacks permission to access the method.
+- **`IllegalArgumentException`** if the passed instance does not match the method's declaring type or the arguments are inappropriate.
+- **`InvocationTargetException`** if the accessor executes and throws an exception; the actual cause is in this exception's `getCause()`.
+- **`NullPointerException`** if invoking an instance method with a `null` receiver.
 
-Trong ví dụ hoàn chỉnh, cả record nested và accessor đều là `public`; `main` gọi chúng trong cùng class, nên đường gọi hợp lệ. Khi triển khai cho thư viện tổng quát, cần kiểm tra khả năng truy cập, yêu cầu bảo mật và chính sách xử lý ngoại lệ phù hợp.
+In the complete example, both the nested record and the accessor are `public`; `main` calls them within the same class, so the call path is valid. When implementing a general-purpose library, verify accessibility, security requirements, and appropriate exception-handling policies.
 
-### 6.3. Accessor do người viết định nghĩa vẫn là accessor
+### 6.3. Author-Defined Accessors Are Still Accessors
 
-Một record có thể tự định nghĩa accessor với chữ ký phù hợp:
+A record can define its own accessor with a matching signature:
 
 ```java
 public record DisplayName(String value) {
@@ -332,13 +332,13 @@ public record DisplayName(String value) {
 }
 ```
 
-Khi gọi `getAccessor()` của component `value`, Java trả `Method` mô tả `value()` hiện hữu, không nhất thiết là một accessor compiler tự tạo. Gọi `invoke` sẽ nhận kết quả của logic `strip()`.
+When calling `getAccessor()` for the `value` component, Java returns the `Method` describing the existing `value()`, not necessarily a compiler-generated accessor. Calling `invoke` receives the result of the `strip()` logic.
 
-**Lưu ý thiết kế:** Với record, việc biến đổi giá trị ở accessor có thể làm **copy invariant** (xây lại record từ các accessor phải giữ equality) không còn đúng nếu accessor trả dữ liệu khác component field thực tế. Nếu cần chuẩn hóa, nên làm trong canonical/compact constructor để mọi instance giữ dữ liệu đã chuẩn hóa ngay từ lúc tạo. Metadata reflection không tự sửa được một accessor có thiết kế không phù hợp.
+**Design note:** With records, transforming a value in an accessor can violate the **copy invariant** (reconstructing a record from its accessors should preserve equality) if the accessor returns data different from the actual component field. If normalization is needed, do it in the canonical/compact constructor so every instance holds normalized data from creation. Metadata reflection cannot fix an improperly designed accessor on its own.
 
-## 7. Annotation của component và annotated type
+## 7. Component Annotations and Annotated Types
 
-Ngoài tên/kiểu/accessor, `RecordComponent` triển khai `AnnotatedElement`. Ví dụ từ chương trình chính:
+Besides name/type/accessor, `RecordComponent` implements `AnnotatedElement`. Example from the main program:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -348,73 +348,73 @@ public @interface Label {
 }
 
 public record OrderLine(
-        @Label("Mã hàng") String sku,
+        @Label("Item code") String sku,
         int count,
         List<String> tags) { /* ... */ }
 ```
 
-Đoạn trên được **trích để giải thích** từ tệp đầy đủ, không phải một chương trình độc lập. `@Target(ElementType.RECORD_COMPONENT)` nói rằng annotation áp dụng cho phần khai báo record component, còn `RetentionPolicy.RUNTIME` cho phép reflection đọc tại runtime.
+The snippet above is **excerpted for explanation** from the complete file, not a standalone program. `@Target(ElementType.RECORD_COMPONENT)` specifies that the annotation applies to a record component declaration, while `RetentionPolicy.RUNTIME` allows reflection to read it at runtime.
 
-`component.getAnnotation(Label.class)` trả annotation của component nếu có, hoặc `null` nếu không có. Đừng gọi `.value()` khi chưa kiểm tra `null` trong công cụ xử lý record tùy ý.
+`component.getAnnotation(Label.class)` returns the component's annotation if present, or `null` if absent. Do not call `.value()` without checking for `null` in tools handling arbitrary records.
 
-**Phân biệt annotation khai báo và annotation trên phần sử dụng kiểu:**
+**Distinguishing declaration annotations from type-use annotations:**
 
-- `getAnnotation(...)` trên `RecordComponent` tìm annotation khai báo của component.
-- `getAnnotatedType()` dành cho thông tin `TYPE_USE` trên **kiểu được khai báo**, chẳng hạn nếu API muốn biết annotation đặt trên kiểu hoặc type argument.
-- `getAnnotations()` trả các annotation khai báo mà reflection nhìn thấy theo retention; nó không tự thay thế `getAnnotatedType()` khi cần biết annotation của kiểu con trong generic.
-- Cùng tên annotation nhưng `@Target`/`@Retention` không phù hợp thì không thể mặc định quan sát qua API mong muốn.
+- `getAnnotation(...)` on `RecordComponent` looks for declaration annotations on the component.
+- `getAnnotatedType()` is for `TYPE_USE` information on the **declared type**, for instance if an API needs annotations placed on a type or type argument.
+- `getAnnotations()` returns declaration annotations visible to reflection according to retention; it does not substitute for `getAnnotatedType()` when you need annotations on nested types within generics.
+- With the same annotation name, an unsuitable `@Target`/`@Retention` prevents observing it through the expected API.
 
-Các framework sinh schema/validation thường cần xử lý đúng loại annotation, cùng cơ chế runtime retention, thay vì chỉ quét `Field` hoặc chỉ đọc `Method`.
+Schema-generation and validation frameworks typically must handle the right annotation kind along with runtime retention, rather than scanning only `Field` or reading only `Method`.
 
-## 8. Những lỗi phổ biến và cách khắc phục
+## 8. Common Mistakes and How to Fix Them
 
-| Lỗi thường gặp | Vì sao sai | Cách đúng |
+| Common mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Gọi `getRecordComponents()` rồi duyệt mảng trên class thường | Kết quả là `null`, gây `NullPointerException` | Kiểm tra `isRecord()` hoặc `null` |
-| Cho rằng record rỗng trả `null` | Record vẫn là record, chỉ không có component | Dùng mảng rỗng và `length == 0` |
-| Tìm accessor bằng tên `getSku` | Record không tự sinh getter JavaBeans | Dùng `component.getAccessor()`; accessor là `sku()` |
-| Dùng `getType()` để biết `List<String>` | `getType()` trả raw `List.class` | Dùng `getGenericType()` và xử lý `ParameterizedType` |
-| Cho rằng `getGenericType()` trên `Holder<T>` biết `T=String` của một instance | Phản chiếu kiểu khai báo, không suy ra tự động type argument của từng instance | Truyền type metadata riêng nếu ứng dụng cần |
-| Xem `RecordComponent` như một `Field` có thể đọc trực tiếp giá trị | Component là metadata, không chứa giá trị instance | Dùng accessor `Method.invoke(instance)` khi thực sự cần giá trị |
-| Gọi accessor bằng sai đối tượng hoặc không có quyền truy cập | Reflection áp dụng quy tắc type/access control | Kiểm tra instance, public API/module boundaries và xử lý ngoại lệ |
-| Tưởng `Method.invoke` không thực thi logic của accessor viết tay | Nó thực thi phương thức thực tế | Xem accessor như một lời gọi phương thức có thể phát sinh lỗi |
-| Giả định có annotation runtime khi chưa đặt `@Retention(RUNTIME)` | Annotation có thể không tồn tại ở runtime | Chọn retention/target phù hợp và kiểm tra `null` |
-| Lấy thứ tự component bằng cách duyệt `getDeclaredFields()` | Field reflection không phải hợp đồng thứ tự record header | Dùng `getRecordComponents()` |
-| Dùng `getGenericSignature()` như một chuỗi kiểu Java thân thiện người đọc | Đây là chữ ký biểu diễn theo JVM | Dùng `getGenericType().getTypeName()` cho mục đích hiển thị cơ bản |
-| Cho rằng đọc accessor giống truy cập field private trực tiếp | Accessor là method, chịu quy tắc gọi phương thức và có thể tùy biến | Dùng contract public và xử lý kết quả/exception của method |
+| Calling `getRecordComponents()` and iterating over the array on a regular class | The result is `null`, causing `NullPointerException` | Check `isRecord()` or `null` |
+| Assuming an empty record returns `null` | It is still a record, just without components | Expect an empty array and `length == 0` |
+| Looking up the accessor by name `getSku` | Records do not auto-generate JavaBeans getters | Use `component.getAccessor()`; the accessor is `sku()` |
+| Using `getType()` to see `List<String>` | `getType()` returns raw `List.class` | Use `getGenericType()` and handle `ParameterizedType` |
+| Assuming `getGenericType()` on `Holder<T>` knows `T=String` of an instance | It reflects the declared type, not automatically inferring per-instance type arguments | Pass separate type metadata if the application needs it |
+| Treating `RecordComponent` like a `Field` whose value can be read directly | A component is metadata, not an instance value holder | Use accessor `Method.invoke(instance)` when values are actually needed |
+| Calling the accessor with the wrong object or without access rights | Reflection enforces type and access control rules | Check the instance, public API/module boundaries, and handle exceptions |
+| Thinking `Method.invoke` skips hand-written accessor logic | It executes the actual method | Treat the accessor as a method call that can throw errors |
+| Assuming runtime annotations exist without `@Retention(RUNTIME)` | The annotation may not exist at runtime | Choose appropriate retention/target and check for `null` |
+| Obtaining component order by iterating `getDeclaredFields()` | Field reflection is not a record-header order contract | Use `getRecordComponents()` |
+| Treating `getGenericSignature()` as a human-friendly Java type string | It is a JVM-level signature representation | Use `getGenericType().getTypeName()` for basic display |
+| Treating accessor invocation like direct private field access | An accessor is a method subject to method invocation rules and customization | Use the public contract and handle method results/exceptions |
 
-## 9. Checklist để triển khai công cụ xử lý record bằng reflection
+## 9. Implementation Checklist for Reflection-Based Record Tools
 
-1. **Đầu vào:** `Class<?>` hay instance? Nếu có instance, kiểm tra không `null`.
-2. **Nhận diện:** chỉ xử lý khi `isRecord()` là `true`; đừng suy diễn từ tên class hoặc việc có phương thức `componentName()`.
-3. **Danh sách:** gọi `getRecordComponents()`, giữ đúng thứ tự trong record header và xử lý trường hợp mảng rỗng.
-4. **Tên:** dùng `getName()` cho định danh component; nếu xuất JSON/schema cần một chính sách đổi tên riêng.
-5. **Kiểu:** dùng `getType()` cho raw runtime type; dùng `getGenericType()` nếu cần generic type arguments; xem xét `getAnnotatedType()` nếu cần type-use annotation.
-6. **Accessor:** dùng `getAccessor()` để lấy `Method` đúng; kiểm tra instance/quyền gọi; nếu chỉ cần compile-time access thì ưu tiên gọi trực tiếp.
-7. **Ngoại lệ:** xử lý `ReflectiveOperationException` và các lỗi truy cập/đối số thích hợp; nếu `InvocationTargetException`, phân biệt nguyên nhân trong accessor với lỗi reflection.
-8. **Mô hình dữ liệu:** không mặc định accessor do compiler sinh hoặc không có side effect; không mặc định dữ liệu collection bất biến sâu.
-9. **Kiểm chứng:** thử với record có primitive, generic, annotation, record rỗng và class không phải record; xác nhận đúng tên, thứ tự, kiểu và giá trị thật từ accessor.
+1. **Input:** `Class<?>` or instance? If an instance, verify non-`null`.
+2. **Identification:** process only when `isRecord()` is `true`; do not infer from class name or having a `componentName()` method.
+3. **Listing:** call `getRecordComponents()`, preserve exact record-header order, and handle empty arrays.
+4. **Name:** use `getName()` for component identifiers; if exporting JSON/schema, maintain an explicit renaming policy.
+5. **Type:** use `getType()` for the raw runtime type; use `getGenericType()` if generic type arguments are needed; check `getAnnotatedType()` if type-use annotations are needed.
+6. **Accessor:** use `getAccessor()` to obtain the right `Method`; verify instance/invocation permissions; if compile-time access suffices, prefer direct calls.
+7. **Exceptions:** handle `ReflectiveOperationException` and appropriate access/argument errors; for `InvocationTargetException`, distinguish causes inside the accessor from reflection failures.
+8. **Data model:** do not assume accessors are compiler-generated or side-effect free; do not assume collection data is deeply immutable.
+9. **Verification:** test with records having primitives, generics, annotations, empty records, and non-record classes; confirm exact names, order, types, and actual values from accessors.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**1. `RecordComponent.getName()` của `record Task(String title)` trả gì, accessor tên gì?** Trả `title`, accessor là `title()`; Java không tự tạo `getTitle()`.
+**1. What do `RecordComponent.getName()` and the accessor name return for `record Task(String title)`?** Returns `title`, and the accessor is `title()`; Java does not auto-generate `getTitle()`.
 
-**2. Vì sao `getType()` của `List<String>` chỉ ra `List.class`?** Vì nó trả `Class<?>` theo kiểu ở mức runtime/erasure. Cần `getGenericType()` để đọc type argument `String` trong khai báo.
+**2. Why does `getType()` of `List<String>` only give `List.class`?** Because it returns `Class<?>` at the runtime/erasure level. You need `getGenericType()` to read the `String` type argument in the declaration.
 
-**3. `getRecordComponents()` trên `String.class` và `record Empty()` khác nhau thế nào?** `String.class` không phải record nên trả `null`. `Empty.class` là record không có component nên trả mảng có độ dài 0.
+**3. How does `getRecordComponents()` differ between `String.class` and `record Empty()`?** `String.class` is not a record, so it returns `null`. `Empty.class` is a record with no components, so it returns a 0-length array.
 
-**4. Có thể lấy giá trị của component từ `RecordComponent` mà không có instance không?** `RecordComponent` chỉ có metadata; gọi accessor instance cần một đối tượng phù hợp. Nếu chỉ xem tên/kiểu, không cần instance.
+**4. Can you obtain a component's value from `RecordComponent` without an instance?** `RecordComponent` holds metadata only; invoking an instance accessor requires a suitable object. If you only need name/type, no instance is needed.
 
-**5. Với `record Holder<T>(T value)`, vì sao `getGenericType()` ra `T` còn `getType()` ra `Object`?** Vì `T` là biến kiểu không có bound; erasure của nó là `Object`, trong khi generic metadata vẫn ghi khai báo `T`.
+**5. For `record Holder<T>(T value)`, why does `getGenericType()` yield `T` while `getType()` yields `Object`?** Because `T` is an unbounded type variable; its erasure is `Object`, whereas generic metadata still records the declaration `T`.
 
-**6. `component.getAccessor().invoke(obj)` có luôn trả đúng field thô không?** Nó trả kết quả của *phương thức accessor*; accessor viết tường minh có thể xử lý dữ liệu, nên không được tự ý đồng nhất kết quả với cách đọc trực tiếp field.
+**6. Does `component.getAccessor().invoke(obj)` always return the exact raw field?** It returns the result of the *accessor method*; an explicitly written accessor can transform data, so you must not arbitrarily equate its result with reading a field directly.
 
-### Nguồn chính thức, hiện còn áp dụng
+### Still-Applicable Official Sources
 
-- [Oracle Java 25 API — `java.lang.reflect.RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html): `getName`, `getType`, `getGenericType`, `getAccessor` và API phụ trợ.
-- [Oracle Java 25 API — `java.lang.Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isRecord`, `getRecordComponents` và quy tắc trả mảng/`null`.
-- [Dev.java — Working with Records through Reflection](https://dev.java/learn/reflection/records/): hướng dẫn thực hành reflection trên record.
-- [Oracle Java 25 API — `java.lang.reflect.Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `invoke`, quyền truy cập và xử lý ngoại lệ.
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): ngôn ngữ record được chuẩn hóa từ Java 16.
+- [Oracle Java 25 API — `java.lang.reflect.RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html): `getName`, `getType`, `getGenericType`, `getAccessor`, and supporting APIs.
+- [Oracle Java 25 API — `java.lang.Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isRecord`, `getRecordComponents`, and array/`null` return rules.
+- [Dev.java — Working with Records through Reflection](https://dev.java/learn/reflection/records/): practical guide to reflection on records.
+- [Oracle Java 25 API — `java.lang.reflect.Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `invoke`, access permissions, and exception handling.
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395): the record language feature standardized in Java 16.
 
-**Ghi nhớ:** `RecordComponent` mô tả **component**, `getName()` trả **tên**, `getType()`/`getGenericType()` mô tả **kiểu**, và `getAccessor()` trả **Method để đọc giá trị từ một instance**. Luôn phân biệt metadata, giá trị thực, kiểu generic và quyền gọi reflection.
+**Takeaway:** `RecordComponent` describes a **component**, `getName()` returns its **name**, `getType()`/`getGenericType()` describe its **type**, and `getAccessor()` returns the **`Method` to read the value from an instance**. Always distinguish metadata, actual values, generic types, and reflection invocation permissions.

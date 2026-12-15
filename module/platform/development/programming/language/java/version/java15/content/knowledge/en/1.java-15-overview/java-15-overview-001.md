@@ -1,27 +1,27 @@
-# Những năng lực Java 15 còn được dùng trong Java hiện đại
+# Java 15 Capabilities Still Used in Modern Java
 
-> **Mục tiêu:** Nhận diện những năng lực xuất hiện, được hoàn thiện hoặc đạt mốc quan trọng ở JDK 15 (09/2020) mà lập trình viên vẫn nên hiểu và áp dụng trên JDK hiện đại. Trọng tâm là **cách dùng đã ổn định ngày nay**, không học lại cú pháp thử nghiệm hoặc API đã bị thay thế.
+> **Goal:** Identify capabilities that appeared, were finalized, or reached important milestones in JDK 15 (09/2020) that developers should still understand and apply on modern JDKs. The focus is on **usage that is stable today**, without re-learning experimental syntax or superseded APIs.
 
-## 1. Đặt Java 15 vào đúng vị trí
+## 1. Putting Java 15 in the Right Context
 
-Java 15 là một bản phát hành sáu tháng, không phải bản LTS để chọn triển khai dự án mới. Giá trị của nó là những thay đổi đã trở thành nền tảng cho Java 17, Java 21, Java 25 và các phiên bản mới hơn. Cần phân biệt **đã có ở Java 15** với **đã là tính năng chính thức trong Java 15**.
+Java 15 is a six-month feature release, not an LTS release to choose for deploying new projects. Its value lies in the changes that became the foundation for Java 17, Java 21, Java 25, and newer versions. It is important to distinguish between **what was present in Java 15** and **what was already a finalized feature in Java 15**.
 
-| Năng lực vẫn hữu ích | Trạng thái ở Java 15 | Cách tiếp cận hiện đại |
+| Still-Useful Capability | Status in Java 15 | Modern Approach |
 | --- | --- | --- |
-| Text blocks (`"""`) | Chính thức từ JDK 15 (JEP 378) | Dùng trực tiếp để biểu diễn chuỗi nhiều dòng |
-| Records | Bản preview thứ hai ở JDK 15 | Chính thức từ JDK 16; dùng cho dữ liệu có cấu trúc |
-| Pattern matching cho `instanceof` | Bản preview thứ hai ở JDK 15 | Chính thức từ JDK 16; kiểm tra kiểu và lấy biến cùng lúc |
-| Sealed classes/interfaces | Preview lần đầu ở JDK 15 | Chính thức từ JDK 17; giới hạn tập kiểu con |
-| ZGC và Shenandoah | Đạt mốc sử dụng production ở JDK 15 | Các lựa chọn GC độ trễ thấp, phải đo thực tế và kiểm tra JDK đang dùng |
-| EdDSA (`Ed25519`, `Ed448`) | Hỗ trợ chuẩn hóa trong JDK 15 (JEP 339) | Ký/xác minh chữ ký số qua Java Cryptography Architecture |
-| Hidden classes | API nền tảng trong JDK 15 (JEP 371) | Phục vụ framework sinh bytecode khi chạy |
-| Truy cập bộ nhớ ngoài heap | API đang incubate ở JDK 15 | Học **Foreign Function & Memory API** chính thức từ JDK 22, gói `java.lang.foreign` |
+| Text blocks (`"""`) | Finalized since JDK 15 (JEP 378) | Use directly to represent multi-line strings |
+| Records | Second preview in JDK 15 | Finalized since JDK 16; use for structured data |
+| Pattern matching for `instanceof` | Second preview in JDK 15 | Finalized since JDK 16; check type and bind a variable at the same time |
+| Sealed classes/interfaces | First preview in JDK 15 | Finalized since JDK 17; restrict the set of subtypes |
+| ZGC and Shenandoah | Reached production-ready milestone in JDK 15 | Low-latency GC options; must be benchmarked in practice and checked against the JDK in use |
+| EdDSA (`Ed25519`, `Ed448`) | Standardized support in JDK 15 (JEP 339) | Sign/verify digital signatures via Java Cryptography Architecture |
+| Hidden classes | Foundational API in JDK 15 (JEP 371) | Intended for frameworks generating bytecode at runtime |
+| Off-heap memory access | Incubating API in JDK 15 | Learn the finalized **Foreign Function & Memory API** from JDK 22+, package `java.lang.foreign` |
 
-**Định hướng học:** Bắt đầu với text blocks, records, `instanceof` pattern và sealed types vì trực tiếp tác động đến code ứng dụng. Tiếp theo học lựa chọn garbage collector và chữ ký số theo nhu cầu hệ thống. Hidden classes và FFM dành cho tình huống chuyên sâu. Mọi ví dụ Java 17+ bên dưới dùng **cú pháp đã chính thức**, không yêu cầu bật preview.
+**Learning path:** Start with text blocks, records, `instanceof` patterns, and sealed types because they directly affect application code. Next, learn garbage collector selection and digital signatures based on system requirements. Hidden classes and FFM are for specialized scenarios. All Java 17+ examples below use **finalized syntax**, with no preview flags required.
 
-## 2. Text blocks: chuỗi nhiều dòng dễ đọc
+## 2. Text Blocks: Readable Multi-Line Strings
 
-Text block dùng dấu phân cách ba dấu nháy kép. Nó hữu ích với JSON, SQL, HTML, thông báo nhiều dòng và dữ liệu kiểm thử. Nội dung vẫn là một đối tượng `String` thông thường, vì vậy có thể kết hợp với `formatted`, `strip` hoặc các API xử lý chuỗi khác.
+A text block uses triple double-quote delimiters. It is useful for JSON, SQL, HTML, multi-line messages, and test data. The result is still an ordinary `String` object, so it can be combined with `formatted`, `strip`, or other string-processing APIs.
 
 ~~~java
 String json = """
@@ -34,9 +34,9 @@ String json = """
 System.out.print(json);
 ~~~
 
-Giá trị của `json` gồm các dòng được thể hiện trong ví dụ và có ký tự xuống dòng ở cuối. Trình biên dịch loại bỏ **khoảng thụt lề chung** theo quy tắc text block; việc đặt vị trí dấu `"""` đóng ảnh hưởng đến khoảng thụt lề còn lại. Nếu không muốn ký tự xuống dòng cuối, có thể gọi `stripTrailing()` (đồng thời xóa whitespace ở cuối) hoặc chủ động xử lý chuỗi theo yêu cầu dữ liệu.
+The value of `json` contains the lines shown in the example and has a trailing newline character. The compiler strips **common incidental indentation** according to text block rules; the placement of the closing `"""` affects the remaining indentation. If you do not want the trailing newline, you can call `stripTrailing()` (which also removes trailing whitespace) or explicitly process the string according to your data requirements.
 
-Đặc biệt, **text block không tự biến SQL thành truy vấn an toàn**. Giá trị đến từ người dùng vẫn phải được truyền qua tham số của `PreparedStatement`. Text block chỉ giúp câu SQL tĩnh dễ đọc:
+In particular, **a text block does not automatically make SQL a safe query**. User-supplied values must still be passed via `PreparedStatement` parameters. Text blocks only make static SQL statements easier to read:
 
 ~~~java
 String sql = """
@@ -47,11 +47,11 @@ String sql = """
         """;
 ~~~
 
-**Khi nên dùng:** nội dung nhiều dòng có bố cục rõ. **Khi không nên dùng:** chuỗi một dòng ngắn hoặc nội dung cần tạo động bằng logic phức tạp; khi đó hãy dùng công cụ sinh JSON/HTML/SQL thích hợp.
+**When to use:** multi-line content with a clear layout. **When not to use:** short single-line strings or content that must be dynamically built with complex logic; in those cases, use an appropriate JSON/HTML/SQL builder tool.
 
-## 3. Records: mô hình dữ liệu ít mã lặp
+## 3. Records: Data Models with Less Boilerplate
 
-`record` tự sinh constructor, các phương thức truy cập thành phần (`name()` thay vì bắt buộc phải là `getName()`), `equals`, `hashCode` và `toString`. Nó biểu diễn **giá trị dữ liệu** rõ ràng, thường phù hợp với DTO, kết quả xử lý và thông điệp bất biến ở mức cấu trúc.
+A `record` automatically generates a constructor, component accessor methods (`name()` instead of requiring `getName()`), `equals`, `hashCode`, and `toString`. It clearly represents **data values**, typically suited for DTOs, processing results, and structurally immutable messages.
 
 ~~~java
 record Point(int x, int y) {}
@@ -61,7 +61,7 @@ System.out.println(point.x());  // 3
 System.out.println(point);      // Point[x=3, y=4]
 ~~~
 
-Records **không bảo đảm bất biến sâu**: nếu một thành phần chứa danh sách có thể thay đổi, dữ liệu bên trong danh sách vẫn có thể bị sửa ở nơi khác. Có thể bảo vệ dữ liệu khi khởi tạo bằng compact constructor:
+Records **do not guarantee deep immutability**: if a component holds a mutable list, the data inside that list can still be modified elsewhere. You can protect data at initialization time using a compact constructor:
 
 ~~~java
 import java.util.List;
@@ -76,13 +76,13 @@ record Course(String name, List<String> topics) {
 }
 ~~~
 
-Đoạn `Course` minh họa một khai báo record độc lập trong tệp có import tương ứng. `List.copyOf` tạo danh sách không cho phép sửa qua tham chiếu trả về; đây vẫn là **bất biến nông** nếu các phần tử tự chúng là đối tượng có thể thay đổi. `List.copyOf` cũng từ chối phần tử `null`.
+The `Course` snippet illustrates a standalone record declaration in a file with the corresponding import. `List.copyOf` creates a list that cannot be modified through the returned reference; this is still **shallow immutability** if the elements themselves are mutable objects. `List.copyOf` also rejects `null` elements.
 
-**Phân biệt:** record là một kiểu class `final`, không kế thừa class khác và không thích hợp khi đối tượng có danh tính thay đổi, vòng đời phức tạp hoặc cần kế thừa từ lớp cha nghiệp vụ. Đừng chuyển mọi entity/database model sang record chỉ vì cú pháp ngắn.
+**Distinction:** a record is a `final` class type, cannot extend another class, and is unsuitable when an object has mutable identity, a complex lifecycle, or needs to inherit from a business superclass. Do not convert every entity or database model into a record just because the syntax is concise.
 
-## 4. Pattern matching cho `instanceof`: kiểm tra và lấy kiểu an toàn
+## 4. Pattern Matching for `instanceof`: Safe Type Checking and Extraction
 
-Trước đây, kiểm tra kiểu thường đi kèm một lần ép kiểu lặp lại. Cú pháp ổn định hiện nay giúp tạo biến có đúng kiểu ngay khi điều kiện thành công:
+Previously, a type check was usually followed by a repetitive cast. Today's stable syntax lets you bind a variable of the exact type as soon as the condition succeeds:
 
 ~~~java
 static int lengthIfText(Object value) {
@@ -93,13 +93,13 @@ static int lengthIfText(Object value) {
 }
 ~~~
 
-Biến `text` chỉ dùng được tại những nhánh mà trình biên dịch chứng minh phép kiểm tra kiểu thành công (*flow scoping*). Khi `value` là `null`, điều kiện `instanceof` trả về `false`; không cần ép kiểu thủ công. Kết hợp điều kiện bằng `&&` như trên là an toàn vì vế phải chỉ chạy nếu đã khớp kiểu.
+The variable `text` is only in scope on branches where the compiler proves the type test succeeded (*flow scoping*). When `value` is `null`, the `instanceof` condition evaluates to `false`; no manual cast is needed. Combining conditions with `&&` as above is safe because the right-hand side only runs if the type matched.
 
-**Ứng dụng:** xử lý đầu vào có nhiều kiểu, tích hợp API cũ trả về `Object`, hoặc phân nhánh theo kiểu trong một hệ phân cấp. Không thay thế thiết kế đa hình tốt bằng chuỗi `instanceof` rất dài nếu mỗi kiểu có thể tự triển khai hành vi của nó.
+**Use cases:** handling multi-type input, integrating legacy APIs that return `Object`, or branching by type within a hierarchy. Do not replace good polymorphic design with very long chains of `instanceof` if each type can implement its own behavior.
 
-## 5. Sealed types: kiểm soát tập kiểu được phép mở rộng
+## 5. Sealed Types: Controlling Which Types May Extend
 
-Một `sealed interface` hoặc `sealed class` liệt kê rõ các kiểu con trực tiếp được phép. Điều này hữu ích với mô hình có **tập trường hợp hữu hạn**: thành công/thất bại, trạng thái nghiệp vụ, biến thể lệnh, cây biểu thức. Java 17 đã chuẩn hóa tính năng này.
+A `sealed interface` or `sealed class` explicitly lists the permitted direct subtypes. This is useful for models with a **finite set of cases**: success/failure, business states, command variants, or expression trees. Java 17 standardized this feature.
 
 ~~~java
 sealed interface PaymentResult permits Paid, Declined {}
@@ -108,13 +108,13 @@ record Paid(String transactionId) implements PaymentResult {}
 record Declined(String reason) implements PaymentResult {}
 ~~~
 
-Các kiểu con trực tiếp phải xác định được cách tiếp tục mở rộng: `final`, `sealed` hoặc `non-sealed`. Record vốn là `final` nên `Paid` và `Declined` đáp ứng hợp đồng đó.
+Direct subtypes must specify how they can be extended further: `final`, `sealed`, or `non-sealed`. Records are implicitly `final`, so `Paid` and `Declined` satisfy that contract.
 
-**Nên dùng:** domain đóng mà mọi biến thể thuộc quyền kiểm soát của cùng API. **Không nên dùng:** điểm mở rộng plugin mà ứng dụng bên ngoài phải tự thêm implementation mới, vì `sealed` sẽ cố ý ngăn việc đó. Đừng xem `sealed` là cơ chế bảo mật hoặc xác thực dữ liệu; nó chỉ ràng buộc cấu trúc kế thừa tại compile time và runtime.
+**When to use:** closed domains where all variants are under the control of the same API. **When not to use:** plugin extension points where external applications must add new implementations, because `sealed` intentionally prevents that. Do not treat `sealed` as a security or data-validation mechanism; it only constrains the inheritance structure at compile time and runtime.
 
-## 6. Ví dụ chạy hoàn chỉnh: bốn năng lực ngôn ngữ phối hợp
+## 6. Complete Runnable Example: Four Language Capabilities Working Together
 
-Tạo file **Java15Today.java** với nội dung sau. Chương trình dùng text block, record, `instanceof` pattern và sealed interface theo cú pháp **Java 17+**:
+Create a file named **Java15Today.java** with the following content. The program uses text blocks, records, `instanceof` patterns, and a sealed interface with **Java 17+** syntax:
 
 ~~~java
 public class Java15Today {
@@ -125,70 +125,70 @@ public class Java15Today {
     static String describe(Object value) {
         if (value instanceof Success success) {
             return """
-                    Trạng thái: thành công
-                    Chi tiết: %s
+                    Status: success
+                    Details: %s
                     """.formatted(success.message()).strip();
         }
         if (value instanceof Failure failure) {
-            return "Lỗi: " + failure.reason();
+            return "Error: " + failure.reason();
         }
-        return "Không xác định";
+        return "Unknown";
     }
 
     public static void main(String[] args) {
-        Result result = new Success("đã lưu");
+        Result result = new Success("saved");
         System.out.println(describe(result));
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 Java15Today.java
 java Java15Today
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
-Trạng thái: thành công
-Chi tiết: đã lưu
+Status: success
+Details: saved
 ~~~
 
-**Đọc luồng:** `Result` định nghĩa tập kết quả; `Success` và `Failure` là các record mang dữ liệu. `describe` dùng pattern matching để lấy đúng kiểu của dữ liệu đầu vào, rồi text block để định dạng đầu ra. `formatted` thay dấu `%s` bằng thông điệp, còn `strip` bỏ khoảng trắng đầu/cuối, bao gồm xuống dòng cuối của text block. Mỗi thành phần có nhiệm vụ riêng; không cần cờ preview.
+**Reading the flow:** `Result` defines the set of outcomes; `Success` and `Failure` are records carrying data. `describe` uses pattern matching to obtain the exact type of the input value, and a text block to format the output. `formatted` replaces `%s` with the message, while `strip` removes leading/trailing whitespace, including the trailing newline of the text block. Each component has its own role; no preview flags are needed.
 
-**Thử mở rộng:** thay `new Success("đã lưu")` bằng `new Failure("không có quyền")`; chương trình sẽ in `Lỗi: không có quyền`. Sau đó thử thêm một kiểu con hợp lệ vào `permits` và quyết định cách xử lý trong `describe`.
+**Try extending:** replace `new Success("saved")` with `new Failure("unauthorized")`; the program will print `Error: unauthorized`. Then try adding another valid subtype to `permits` and deciding how to handle it in `describe`.
 
-## 7. Garbage collector độ trễ thấp: ZGC và Shenandoah
+## 7. Low-Latency Garbage Collectors: ZGC and Shenandoah
 
-JDK 15 đánh dấu việc ZGC (JEP 377) và Shenandoah (JEP 379) sẵn sàng cho production. Năng lực cần nắm ngày nay là **lựa chọn GC theo đặc tính ứng dụng**, không ghi nhớ các cờ thử nghiệm của thời kỳ cũ.
+JDK 15 marked ZGC (JEP 377) and Shenandoah (JEP 379) as ready for production. What matters today is **choosing a GC based on application characteristics**, rather than memorizing experimental flags from the past.
 
-- **ZGC:** thực hiện phần lớn công việc đồng thời với luồng ứng dụng để giảm thời gian dừng (*pause*). Trên JDK hiện đại, ZGC là collector theo thế hệ (*generational*); cờ kích hoạt vẫn là `-XX:+UseZGC`.
-- **Shenandoah:** cũng tập trung giảm pause bằng cơ chế thu gom đồng thời; mức hỗ trợ phụ thuộc bản phân phối JDK, nền tảng và phiên bản triển khai.
-- **GC mặc định:** vẫn là điểm xuất phát hợp lý nếu ứng dụng chưa có yêu cầu độ trễ đặc biệt; collector độ trễ thấp có thể đánh đổi throughput, CPU hoặc tài nguyên khác.
+- **ZGC:** performs most of its work concurrently with application threads to reduce pause times. On modern JDKs, ZGC is a *generational* collector; the activation flag remains `-XX:+UseZGC`.
+- **Shenandoah:** also focuses on reducing pauses via concurrent collection; support depends on the JDK distribution, platform, and deployment version.
+- **Default GC:** remains a sensible starting point if the application has no special latency requirements; low-latency collectors can trade off throughput, CPU, or other resources.
 
-Ví dụ chạy ứng dụng thực với ZGC và bật log GC:
+Example running a real application with ZGC and GC logging enabled:
 
 ~~~bash
 java -XX:+UseZGC -Xmx2g -Xlog:gc -jar app.jar
 ~~~
 
-Nếu bản JDK có hỗ trợ Shenandoah, có thể đánh giá riêng:
+If your JDK build supports Shenandoah, you can evaluate it separately:
 
 ~~~bash
 java -XX:+UseShenandoahGC -Xmx2g -Xlog:gc -jar app.jar
 ~~~
 
-`app.jar` là tên ví dụ của một file JAR thực tế. Chỉ sử dụng cờ được JDK đang chạy chấp nhận; không sao chép các cờ GC cũ giữa phiên bản một cách máy móc.
+`app.jar` is an example filename for a real JAR file. Only use flags accepted by the JDK you are running; do not mechanically copy old GC flags across versions.
 
-**Phương pháp chọn:** (1) chạy tải đại diện với cấu hình mặc định, (2) đo p95/p99 latency, throughput, thời gian GC, CPU và bộ nhớ, (3) thử ZGC/Shenandoah khi có vấn đề về pause, (4) so sánh trong cùng điều kiện tải và giới hạn heap. `-Xmx` phải đủ cho dữ liệu đang sống và không gian phân bổ trong lúc collector hoạt động. Không có collector nào luôn tối ưu cho mọi ứng dụng; giảm GC pause cũng không đồng nghĩa toàn bộ request latency tự động giảm.
+**Selection methodology:** (1) run a representative workload with the default configuration, (2) measure p95/p99 latency, throughput, GC time, CPU, and memory, (3) try ZGC/Shenandoah when pauses are an issue, (4) compare under identical load conditions and heap limits. `-Xmx` must be large enough for live data plus allocation headroom while the collector is running. No collector is always optimal for every application; reducing GC pauses does not automatically reduce overall request latency.
 
-## 8. EdDSA: ký và xác minh chữ ký số
+## 8. EdDSA: Signing and Verifying Digital Signatures
 
-Java 15 bổ sung hỗ trợ chuẩn cho **EdDSA**, thường dùng thuật toán **Ed25519** hoặc **Ed448**, qua Java Cryptography Architecture (JCA). Đây là chữ ký số bất đối xứng: khóa riêng ký dữ liệu, khóa công khai xác minh chữ ký. Nó giúp phát hiện nội dung bị thay đổi và xác nhận chữ ký đến từ bên sở hữu khóa riêng; **không dùng để mã hóa dữ liệu**.
+Java 15 added standard support for **EdDSA**, commonly using **Ed25519** or **Ed448**, through the Java Cryptography Architecture (JCA). This is an asymmetric digital signature: the private key signs data, and the public key verifies the signature. It helps detect tampering and confirms the signature came from the holder of the private key; **it is not used to encrypt data**.
 
-Tạo file **EdDsaDemo.java**:
+Create the file **EdDsaDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -201,7 +201,7 @@ public class EdDsaDemo {
     public static void main(String[] args) throws GeneralSecurityException {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
         KeyPair keys = generator.generateKeyPair();
-        byte[] message = "Java hiện đại".getBytes(StandardCharsets.UTF_8);
+        byte[] message = "Modern Java".getBytes(StandardCharsets.UTF_8);
 
         Signature signer = Signature.getInstance("Ed25519");
         signer.initSign(keys.getPrivate());
@@ -221,25 +221,25 @@ javac -encoding UTF-8 EdDsaDemo.java
 java EdDsaDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 ~~~
 
-Trong hệ thống thật, bên xác minh phải lấy khóa công khai qua kênh đáng tin cậy; chữ ký hợp lệ với một khóa công khai tùy ý **không tự chứng minh danh tính**. Khóa riêng cần được bảo vệ và xoay vòng theo chính sách; cùng một bộ byte và đúng thuật toán phải được sử dụng khi xác minh. Trước khi áp dụng, kiểm tra sự hỗ trợ của provider JCA và định dạng khóa trong hệ sinh thái tích hợp.
+In a real system, the verifier must obtain the public key over a trusted channel; a signature that validates against an arbitrary public key **does not by itself prove identity**. Private keys must be protected and rotated according to policy; the exact same byte sequence and algorithm must be used when verifying. Before adopting it, check JCA provider support and key formats in your integration ecosystem.
 
-## 9. Hidden classes: hiểu năng lực nền tảng, không lạm dụng
+## 9. Hidden Classes: Understand the Foundational Capability, Do Not Overuse It
 
-JEP 371 đưa vào khái niệm *hidden class*: class được định nghĩa động tại runtime, không được thiết kế để code thông thường tham chiếu bằng tên nhị phân như class ứng dụng. API nền tảng liên quan là `MethodHandles.Lookup#defineHiddenClass`.
+JEP 371 introduced the concept of a *hidden class*: a class defined dynamically at runtime that is not designed for ordinary code to reference by binary name like a normal application class. The corresponding foundational API is `MethodHandles.Lookup#defineHiddenClass`.
 
-Điều này hữu ích khi **framework** cần sinh bytecode hoặc cấu trúc thực thi động, chẳng hạn cơ chế triển khai lambda, proxy hay công cụ ngôn ngữ. Người viết code nghiệp vụ thường **không cần tự tạo hidden class**. Nếu cần mô hình hóa dữ liệu, hành vi hoặc điểm mở rộng, hãy ưu tiên class/interface/record bình thường. Hidden classes không thay thế cơ chế quản lý quyền, không biến code tải động trở nên đáng tin và không có nghĩa một class sẽ được giải phóng bộ nhớ ngay lập tức.
+This is useful when **frameworks** need to generate bytecode or dynamic execution structures, such as lambda implementation mechanisms, proxies, or language tools. Developers writing business code usually **do not need to create hidden classes themselves**. When modeling data, behavior, or extension points, prefer normal classes, interfaces, or records. Hidden classes do not replace permission management, do not make dynamically loaded code trustworthy, and do not mean a class will be immediately reclaimed from memory.
 
-## 10. Foreign Function & Memory API: chỉ dùng dạng chuẩn hiện đại
+## 10. Foreign Function & Memory API: Use Only the Modern Standard Form
 
-Ở JDK 15, truy cập bộ nhớ bên ngoài Java heap vẫn là hướng phát triển theo cơ chế incubator. Khái niệm còn hữu ích ngày nay là **quản lý vùng nhớ ngoài heap có phạm vi sống rõ ràng và tương tác với mã native**. API đã chính thức từ **JDK 22 (JEP 454)** với gói `java.lang.foreign`; hãy học API này khi thực sự cần làm việc với native library hay dữ liệu ngoài heap.
+In JDK 15, accessing memory outside the Java heap was still evolving under the incubator mechanism. The concept that remains useful today is **managing off-heap memory regions with explicit lifetimes and interacting with native code**. The API became standard in **JDK 22 (JEP 454)** with the `java.lang.foreign` package; learn this API when you genuinely need to work with native libraries or off-heap data.
 
-Ví dụ **chỉ chạy trên JDK 22+**, file **ForeignMemoryDemo.java**:
+Example **that only runs on JDK 22+**, file **ForeignMemoryDemo.java**:
 
 ~~~java
 import java.lang.foreign.Arena;
@@ -262,51 +262,51 @@ javac -encoding UTF-8 ForeignMemoryDemo.java
 java ForeignMemoryDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 42
 ~~~
 
-`Arena` quản lý vòng đời cấp phát, `MemorySegment` biểu diễn vùng nhớ và `ValueLayout` mô tả cách đọc/ghi dữ liệu. Sau khi `arena` đóng, không tiếp tục truy cập segment do arena đó quản lý. Với chương trình chỉ xử lý object Java thông thường, không cần dùng FFM; heap, collections và API chuẩn sẽ đơn giản hơn. Khi gọi hàm native thực, còn phải hiểu ABI, bố cục bộ nhớ, quyền truy cập và chính sách native access của JDK đang sử dụng.
+`Arena` manages the allocation lifecycle, `MemorySegment` represents the memory region, and `ValueLayout` describes how to read and write data. Once `arena` closes, do not continue accessing segments managed by that arena. For programs that only process regular Java objects, FFM is unnecessary; the heap, collections, and standard APIs are simpler. When calling real native functions, you also need to understand the ABI, memory layout, access permissions, and native access policies of the JDK in use.
 
-## 11. Chọn năng lực theo bài toán thực tế
+## 11. Choosing Capabilities for Real-World Problems
 
-| Nhu cầu | Ưu tiên học và áp dụng | Câu hỏi tự kiểm tra |
+| Need | Priority to Learn and Apply | Self-Check Question |
 | --- | --- | --- |
-| JSON/SQL/mẫu nhiều dòng | Text blocks | Có giữ đúng newline, indentation và tách dữ liệu đầu vào khỏi câu SQL tĩnh không? |
-| DTO/response/value object | Records | Dữ liệu có thực sự mang ngữ nghĩa giá trị và đã xử lý bất biến nông chưa? |
-| Phân nhánh theo kiểu | `instanceof` pattern | Scope của biến pattern có được trình biên dịch chứng minh an toàn không? |
-| Domain có biến thể hữu hạn | Sealed interfaces/classes kết hợp records | Tập kiểu con có thực sự đóng và thuộc quyền kiểm soát của API không? |
-| Service nhạy với pause | ZGC hoặc Shenandoah khi được hỗ trợ | Có số đo latency, throughput, CPU và heap để so sánh chưa? |
-| Chữ ký cho thông điệp/artifact | Ed25519/Ed448 qua JCA | Khóa công khai có được xác thực nguồn gốc và khóa riêng có được bảo vệ không? |
-| Framework sinh bytecode | Hidden classes | Có nhu cầu runtime code generation thật sự không? |
-| Tích hợp native/bộ nhớ ngoài heap | FFM chuẩn trên JDK 22+ | Có kiểm soát vòng đời bộ nhớ và ranh giới native an toàn không? |
+| JSON/SQL/multi-line templates | Text blocks | Are newlines and indentation preserved properly, and is user input separated from static SQL? |
+| DTO/response/value object | Records | Does the data truly have value semantics, and has shallow immutability been addressed? |
+| Branching by type | `instanceof` pattern | Is the pattern variable's scope proven safe by the compiler? |
+| Domain with finite variants | Sealed interfaces/classes combined with records | Is the set of subtypes genuinely closed and controlled by the API? |
+| Pause-sensitive service | ZGC or Shenandoah when supported | Do you have latency, throughput, CPU, and heap measurements to compare? |
+| Signing messages/artifacts | Ed25519/Ed448 via JCA | Is the public key's origin authenticated and the private key protected? |
+| Bytecode-generating framework | Hidden classes | Is there a genuine need for runtime code generation? |
+| Native integration/off-heap memory | Standard FFM on JDK 22+ | Are memory lifetimes and native boundaries safely controlled? |
 
-## 12. Lỗi hiểu sai dễ gặp
+## 12. Common Misconceptions
 
-1. **Thấy một feature ở JDK 15 và cho rằng phải bật preview hôm nay.** Records, `instanceof` pattern và sealed types đã được chuẩn hóa ở các bản sau; khi dùng Java 17+ hãy viết cú pháp ổn định.
-2. **Cho rằng record bất biến sâu.** Component reference là final nhưng phần tử của collection hoặc đối tượng được tham chiếu vẫn có thể thay đổi nếu không thiết kế phòng vệ.
-3. **Dùng sealed types cho API cần mở rộng tự do.** Bộ kiểu con bị giới hạn là một cam kết thiết kế, không phù hợp mọi plugin.
-4. **Dùng text block rồi ghép trực tiếp input vào SQL.** Dù chuỗi dễ đọc, nguy cơ SQL injection vẫn tồn tại; dùng tham số truy vấn.
-5. **Mặc định ZGC/Shenandoah luôn nhanh hơn.** Chúng tối ưu mục tiêu pause trong những điều kiện nhất định; phải đo trên workload thật.
-6. **Nhầm EdDSA với mã hóa hoặc tin chữ ký chỉ vì xác minh ra `true`.** Cần quản lý và xác thực khóa công khai.
-7. **Dùng API incubator lịch sử cho code mới.** Với bộ nhớ ngoài heap, dùng gói `java.lang.foreign` đã chuẩn hóa và đúng mức JDK hiện hành.
-8. **Cố sử dụng hidden classes trong mô hình domain.** Đây là công cụ hạ tầng, không phải kiểu dữ liệu thay thế class thường.
+1. **Seeing a feature in JDK 15 and assuming preview flags are still required today.** Records, `instanceof` patterns, and sealed types were standardized in later releases; on Java 17+, write the stable syntax.
+2. **Assuming records are deeply immutable.** Component references are final, but elements of a collection or referenced objects can still be mutated without defensive design.
+3. **Using sealed types for APIs that need free extensibility.** A restricted set of subtypes is a design commitment that does not fit every plugin model.
+4. **Using a text block and concatenating user input directly into SQL.** Even if the string is readable, SQL injection risks remain; use query parameters.
+5. **Assuming ZGC/Shenandoah is always faster.** They optimize pause targets under specific conditions; always measure on real workloads.
+6. **Confusing EdDSA with encryption, or trusting a signature merely because verification returns `true`.** Public keys must be managed and authenticated.
+7. **Using historical incubator APIs for new code.** For off-heap memory, use the standardized `java.lang.foreign` package matching your current JDK.
+8. **Trying to use hidden classes in domain models.** This is an infrastructure tool, not a data type replacement for ordinary classes.
 
-## 13. Bài tự luyện và tiêu chí đạt
+## 13. Self-Practice Exercises and Passing Criteria
 
-- **Bài 1 (Java 17+):** Viết record `OrderItem(String sku, int quantity)`, từ chối `quantity <= 0`, sau đó in một danh sách item dưới dạng text block hoặc chuỗi được format. Đạt khi giá trị không hợp lệ bị chặn ở constructor và code chạy không cần preview.
-- **Bài 2 (Java 17+):** Mô hình hóa `sealed interface ApiResult` gồm `Ok` và `Error` (dùng records), viết hàm nhận `Object` và xử lý bằng `instanceof` pattern. Đạt khi mọi nhánh trả về thông tin đúng và không có cast thủ công.
-- **Bài 3 (JDK hiện đại):** Chạy cùng một ứng dụng dưới GC mặc định và ZGC, lưu p95/p99, throughput, CPU, heap và GC log. Đạt khi đưa ra lựa chọn dựa trên số liệu, kể cả trường hợp giữ nguyên GC mặc định.
-- **Bài 4 (Java 17+):** Sửa một byte của thông điệp ở ví dụ Ed25519 sau bước ký rồi xác minh lại. Kết quả kỳ vọng là `false`; nêu lý do chữ ký không còn khớp.
+- **Exercise 1 (Java 17+):** Write a record `OrderItem(String sku, int quantity)` that rejects `quantity <= 0`, then print a list of items as a text block or formatted string. Passing criterion: invalid values are blocked in the constructor and the code runs without preview flags.
+- **Exercise 2 (Java 17+):** Model `sealed interface ApiResult` containing `Ok` and `Error` (using records), and write a method taking `Object` and handling it with `instanceof` patterns. Passing criterion: every branch returns accurate information with no manual casts.
+- **Exercise 3 (Modern JDK):** Run the same application under the default GC and ZGC, saving p95/p99 latency, throughput, CPU, heap, and GC logs. Passing criterion: make a data-driven decision, including cases where keeping the default GC is best.
+- **Exercise 4 (Java 17+):** Modify one byte of the message in the Ed25519 example after signing and verify again. The expected result is `false`; explain why the signature no longer matches.
 
-**Kết quả học tập mong đợi:** Có thể phân loại chính xác trạng thái của từng năng lực ở JDK 15 và hiện tại; áp dụng bốn công cụ ngôn ngữ đã ổn định; biết khi nào cần GC độ trễ thấp, chữ ký số, hidden classes hoặc FFM; tránh phụ thuộc vào cơ chế thử nghiệm đã thay đổi theo thời gian.
+**Expected learning outcomes:** Accurately classify the status of each capability in JDK 15 and today; apply the four stabilized language tools; know when low-latency GCs, digital signatures, hidden classes, or FFM are needed; avoid relying on experimental mechanisms that have changed over time.
 
-## Nguồn chính thống để tra cứu tiếp
+## Official References for Further Reading
 
-- [Oracle: Java SE 15 Language Changes](https://docs.oracle.com/en/java/javase/15/language/java-language-changes.html) — trạng thái tính năng ở JDK 15.
-- [Oracle: Java SE 17 Language Changes](https://docs.oracle.com/en/java/javase/17/language/java-language-changes-release.html) — mốc chuẩn hóa records, `instanceof` pattern và sealed types.
+- [Oracle: Java SE 15 Language Changes](https://docs.oracle.com/en/java/javase/15/language/java-language-changes.html) — feature status in JDK 15.
+- [Oracle: Java SE 17 Language Changes](https://docs.oracle.com/en/java/javase/17/language/java-language-changes-release.html) — standardization milestone for records, `instanceof` patterns, and sealed types.
 - [JEP 378 — Text Blocks](https://openjdk.org/jeps/378); [JEP 395 — Records](https://openjdk.org/jeps/395); [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394); [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409).
 - [JEP 377 — ZGC Production](https://openjdk.org/jeps/377); [JEP 379 — Shenandoah Production](https://openjdk.org/jeps/379); [Oracle: Garbage Collection Tuning Guide, JDK 25](https://docs.oracle.com/en/java/javase/25/gctuning/index.html).
 - [JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339); [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371); [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454).

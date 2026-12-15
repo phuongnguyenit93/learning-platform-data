@@ -1,16 +1,16 @@
-# Quy ước tiền tệ tường minh trong hiển thị số — Locale và Currency (Java 10+)
+# Explicit currency conventions in number display — Locale and Currency (Java 10+)
 
-## 1. Tình huống: cùng số tiền nhưng cách hiển thị khác nhau
+## 1. Scenario: same monetary amount, different display formats
 
-Một hệ thống có thể lưu **1.234.567,89 USD** dưới dạng số tiền có mã tiền tệ `USD`, rồi hiển thị cho người dùng tại Hoa Kỳ, Đức và Việt Nam. Ba giao diện có thể cần các dấu phân nhóm, dấu thập phân, vị trí ký hiệu và dấu cách khác nhau:
+A system may store **1,234,567.89 USD** as an amount with currency code `USD`, and then display it to users in the United States, Germany, and Vietnam. The three interfaces may require different grouping separators, decimal marks, symbol placements, and whitespace:
 
-- Theo quy ước `en-US`: `$1,234,567.89`.
-- Theo quy ước `de-DE`: có thể là `1.234.567,89 $`.
-- Theo quy ước `vi-VN`: có thể là `1.234.567,89 US$`.
+- Per `en-US` conventions: `$1,234,567.89`.
+- Per `de-DE` conventions: possibly `1.234.567,89 $`.
+- Per `vi-VN` conventions: possibly `1.234.567,89 US$`.
 
-Đây chỉ là **các cách biểu diễn** của **cùng một số tiền bằng USD**, không phải ba giá trị hoặc ba phép quy đổi ngoại tệ. Dấu cách trước ký hiệu trong một số locale có thể là **U+00A0 NO-BREAK SPACE** hoặc một ký tự không tách dòng khác; dữ liệu locale từ JDK có thể thay đổi giữa phiên bản hoặc nhà cung cấp.
+These are merely **different representations** of **the same amount in USD**, not three values or three foreign-exchange conversions. The space before a symbol in some locales may be **U+00A0 NO-BREAK SPACE** or another non-breaking space character; locale data from the JDK can change across versions or providers.
 
-Lỗi dễ gặp là để locale tự động quyết định **cả cách hiển thị lẫn đồng tiền**, hoặc chỉ đổi mã currency mà quên chính sách số chữ số thập phân:
+A common mistake is letting the locale automatically determine **both the presentation style and the currency**, or changing only the currency code while forgetting the fraction-digit policy:
 
 ```java
 var formatter = java.text.NumberFormat.getCurrencyInstance(
@@ -18,32 +18,32 @@ var formatter = java.text.NumberFormat.getCurrencyInstance(
 
 formatter.setCurrency(java.util.Currency.getInstance("VND"));
 
-// Không thể suy luận formatter đã tự đổi số lẻ từ 2 sang 0!
+// You cannot assume the formatter automatically changed fraction digits from 2 to 0!
 ```
 
-Theo Javadoc Java SE hiện hành, `setCurrency(Currency)` **không cập nhật** `minimumFractionDigits`/`maximumFractionDigits`. Nếu nghiệp vụ cần in VND không có chữ số lẻ, phải cấu hình tường minh.
+Per current Java SE Javadoc, `setCurrency(Currency)` **does not update** `minimumFractionDigits`/`maximumFractionDigits`. If business logic requires printing VND with zero decimal digits, it must be configured explicitly.
 
-Mục tiêu bài:
+Lesson objectives:
 
-1. Tách bạch **Locale hiển thị**, **Currency của khoản tiền**, **số tiền** và **quy tắc làm tròn/độ chính xác**.
-2. Sử dụng `NumberFormat.getCurrencyInstance(Locale)` và `Currency.getInstance("USD")`/`"VND"` đúng cách.
-3. Định nghĩa số chữ số thập phân và `RoundingMode` khi đổi currency hoặc khi có yêu cầu nghiệp vụ.
-4. Dùng `BigDecimal` để lưu/tính số tiền, không đưa lỗi floating-point vào dữ liệu tiền.
-5. Kiểm thử nhiều locale, nhiều mã tiền, ký hiệu không duy nhất, khoảng trắng Unicode và thay đổi dữ liệu locale theo JDK.
-6. Thiết kế boundary API an toàn: không dùng chuỗi đã format để làm dữ liệu tiền gốc; không chia sẻ mutable `NumberFormat` bừa bãi giữa các thread.
+1. Separate the **display Locale**, **Currency of the amount**, **monetary value**, and **rounding/precision policy**.
+2. Use `NumberFormat.getCurrencyInstance(Locale)` and `Currency.getInstance("USD")`/`"VND"` properly.
+3. Define fraction digits and `RoundingMode` when changing currency or when required by business rules.
+4. Use `BigDecimal` to store/compute monetary amounts without introducing floating-point errors into financial data.
+5. Test multiple locales, multiple currency codes, non-unique symbols, Unicode whitespace, and JDK locale data changes.
+6. Design safe API boundaries: do not use formatted strings as source financial data; do not indiscriminately share mutable `NumberFormat` instances across threads.
 
-Những API và nguyên tắc sau **vẫn áp dụng trong Java hiện đại**. Chương trình đầy đủ ở mục 12 được biên dịch bằng `javac --release 10`, không dựa vào tính năng Java được giới thiệu sau Java 10.
+The following APIs and principles **still apply in modern Java**. The complete program in Section 12 compiles with `javac --release 10` and does not rely on Java features introduced after Java 10.
 
-## 2. Bốn lớp thông tin phải tách biệt
+## 2. Four layers of information that must stay separate
 
-| Thành phần | Đại diện trong Java | Trả lời câu hỏi |
+| Component | Java representation | Answers the question |
 | --- | --- | --- |
-| Giá trị số tiền | `BigDecimal` | “Bao nhiêu?” |
-| Đơn vị tiền tệ | `Currency`, thường xác định bằng mã ISO 4217 | “USD, VND, EUR hay JPY?” |
-| Quy ước trình bày | `Locale` | “Dùng dấu nào, ký hiệu ở đâu, biểu diễn theo ngôn ngữ/khu vực nào?” |
-| Chính sách chữ số/làm tròn | `fractionDigits`, `RoundingMode` | “Hiển thị mấy chữ số lẻ, xử lý phần dư thế nào?” |
+| Monetary amount | `BigDecimal` | "How much?" |
+| Currency unit | `Currency`, typically identified by ISO 4217 code | "USD, VND, EUR, or JPY?" |
+| Presentation convention | `Locale` | "Which separators, where is the symbol, which language/region formatting?" |
+| Digit/rounding policy | `fractionDigits`, `RoundingMode` | "How many decimal digits to display, how to handle remainders?" |
 
-Ví dụ một giá trị trong hệ thống:
+Example of a value in the system:
 
 ```java
 java.math.BigDecimal amount = new java.math.BigDecimal("1234567.89");
@@ -51,18 +51,18 @@ java.util.Currency currency = java.util.Currency.getInstance("USD");
 java.util.Locale viewerLocale = java.util.Locale.forLanguageTag("vi-VN");
 ```
 
-Ở đây:
+Here:
 
-- `amount` không mang ký hiệu `$` hay dấu phân nhóm.
-- `currency` là **USD** dù người xem ở Việt Nam.
-- `viewerLocale` quyết định **quy ước hiển thị** cho người dùng, không làm số tiền “thành VND”.
-- Formatter có thể hiện mã hoặc ký hiệu bản địa hóa phù hợp với sự kết hợp locale–currency.
+- `amount` carries no `$` symbol or grouping separator.
+- `currency` is **USD** even though the viewer is in Vietnam.
+- `viewerLocale` determines **display conventions** for the user; it does not turn the amount "into VND."
+- The formatter can display a localized code or symbol suited to the locale–currency combination.
 
-**Không lấy vị trí địa lý/ngôn ngữ của người dùng làm bằng chứng đơn vị tiền của giao dịch.** Người Việt có thể xem giá bằng USD; người dùng ở Đức có thể xem cùng số tiền USD bằng cách viết theo quy ước Đức.
+**Do not treat the user's geographic location or language as proof of the transaction's currency.** A Vietnamese user may view prices in USD; a user in Germany may view the same USD amount formatted according to German conventions.
 
-## 3. Locale được chọn tường minh
+## 3. Explicitly selected Locale
 
-Trong Java, `Locale` mô tả thông tin ngôn ngữ và vùng/biến thể có ý nghĩa cho bản địa hóa. Một cách khai báo còn áp dụng từ trước Java 10 đến nay:
+In Java, `Locale` describes language and region/variant information meaningful for localization. One declaration style applicable from before Java 10 through today:
 
 ```java
 java.util.Locale viVN = java.util.Locale.forLanguageTag("vi-VN");
@@ -70,28 +70,28 @@ java.util.Locale enUS = java.util.Locale.forLanguageTag("en-US");
 java.util.Locale deDE = java.util.Locale.forLanguageTag("de-DE");
 ```
 
-Tại biên giao diện, có thể lấy locale từ tùy chọn người dùng, nội dung request đã được xác thực hoặc chính sách ứng dụng; sau đó **truyền trực tiếp vào formatter**.
+At the UI boundary, you can obtain the locale from user preferences, validated request contents, or application policy, and then **pass it directly into the formatter**.
 
-Không dựa vào:
+Do not rely on:
 
 ```java
-// Có thể lấy locale mặc định của tiến trình, không đúng ý người xem:
+// May pick the process default locale, not the viewer's preference:
 java.text.NumberFormat.getCurrencyInstance();
 ```
 
-Lời gọi không có `Locale` sử dụng locale mặc định liên quan đến **FORMAT** của JVM, có thể không giống preference của từng người dùng. Một server xử lý hàng nghìn request từ nhiều quốc gia không thể xem default locale của process là locale chính xác cho mọi request.
+The no-argument call uses the JVM's default **FORMAT** locale, which may not match each user's preference. A server handling thousands of requests from many countries cannot treat the process default locale as accurate for every request.
 
-**Không đổi `Locale.setDefault(...)` theo từng request.** Đây là trạng thái cấp tiến trình, có thể ảnh hưởng đồng thời đến những request/đoạn code khác. Hãy truyền `Locale` như một tham số ở đúng tầng trình bày.
+**Do not mutate `Locale.setDefault(...)` per request.** It is process-wide state that can concurrently affect other requests or code paths. Pass `Locale` as an argument at the appropriate presentation layer.
 
-### Locale không nhất thiết có quốc gia
+### A Locale does not necessarily have a country
 
-Một `Locale` chỉ có ngôn ngữ, ví dụ `"vi"`, chưa đủ để suy ra chắc chắn một quốc gia hoặc đồng tiền giao dịch. Một số extension Unicode cũng có thể ảnh hưởng lựa chọn định dạng trên các provider hỗ trợ. Khi đơn vị tiền đã biết, **chọn `Currency` từ mã của giao dịch**, không suy luận từ người xem.
+A language-only `Locale` such as `"vi"` is insufficient to reliably infer a country or transaction currency. Certain Unicode extensions can also influence formatting choices on supporting providers. When the currency is known, **select `Currency` from the transaction's code**, rather than inferring it from the viewer.
 
-Nếu locale đến từ chuỗi ngoài, cần validate/canonicalize theo những locale hệ thống thực sự hỗ trợ. `Locale.forLanguageTag` không phải công cụ xác thực tuyệt đối mọi tag đầu vào và có thể chấp nhận/chuẩn hóa các phần hợp lệ; đừng âm thầm dùng một locale sai chỉ vì parser trả một object.
+If a locale arrives from an external string, validate/canonicalize it against the locales the system actually supports. `Locale.forLanguageTag` is not an absolute validator for every input tag and may accept/normalize valid portions; do not silently use a wrong locale just because the parser returned an object.
 
-## 4. Currency là đơn vị tiền, không phải một kiểu tỷ giá
+## 4. Currency is a monetary unit, not an exchange-rate type
 
-`java.util.Currency` biểu diễn currency code theo quy tắc ISO 4217 được JDK hỗ trợ:
+`java.util.Currency` represents currency codes according to the ISO 4217 rules supported by the JDK:
 
 ```java
 java.util.Currency usd = java.util.Currency.getInstance("USD");
@@ -102,17 +102,17 @@ System.out.println(usd.getCurrencyCode()); // USD
 System.out.println(vnd.getCurrencyCode()); // VND
 ```
 
-Với một mã không được nhận dạng/hợp lệ theo cơ sở dữ liệu currency của JDK, `Currency.getInstance(String)` có thể ném `IllegalArgumentException`. Cần có lớp validation riêng nếu mã currency đến từ người dùng hoặc bên thứ ba.
+For an unrecognized/invalid code in the JDK's currency database, `Currency.getInstance(String)` may throw `IllegalArgumentException`. A dedicated validation layer is needed if currency codes come from users or third parties.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `Currency.getInstance("USD")`: chọn đơn vị tiền USD.
-- `Currency.getInstance(Locale.US)`: hỏi đơn vị tiền gắn với một quốc gia/locale theo dữ liệu hiện hành; **không phải nguồn chân lý cho currency của giao dịch**.
-- `currency.getSymbol(locale)`: lấy một **ký hiệu để hiển thị** theo locale; ký hiệu không phải mã định danh toàn cầu duy nhất.
+- `Currency.getInstance("USD")`: selects the USD currency unit.
+- `Currency.getInstance(Locale.US)`: queries the currency associated with a country/locale in current data; **not the source of truth for a transaction's currency**.
+- `currency.getSymbol(locale)`: obtains a **display symbol** for a locale; symbols are not globally unique identifiers.
 
-Ví dụ ký hiệu `$` có thể liên quan nhiều đơn vị tiền khác nhau; một locale có thể hiển thị `US$` để phân biệt USD. Vì vậy API, database, thông điệp thanh toán và log nghiệp vụ nên giữ **mã currency độc lập**.
+For instance, the `$` symbol can pertain to many different currencies; a locale may render `US$` to distinguish USD. Therefore APIs, databases, payment messages, and business logs should keep **independent currency codes**.
 
-### Đổi Currency không quy đổi amount
+### Changing Currency does not convert the amount
 
 ```java
 var f = java.text.NumberFormat.getCurrencyInstance(
@@ -121,13 +121,13 @@ var f = java.text.NumberFormat.getCurrencyInstance(
 f.setCurrency(java.util.Currency.getInstance("EUR"));
 ```
 
-Hai dòng trên chỉ đổi quy ước/ký hiệu tiền hiển thị trên formatter. Chúng **không tính tỷ giá** từ USD sang EUR và **không thay đổi amount**.
+These two lines only change the currency convention/symbol displayed by the formatter. They **do not compute an exchange rate** from USD to EUR and **do not change the amount**.
 
-Nếu một giao dịch USD thật sự cần chuyển sang EUR, ứng dụng phải có một bước tính toán riêng với tỷ giá, thời điểm áp dụng, nguồn dữ liệu đáng tin, quy tắc làm tròn và nghĩa vụ lưu vết của nghiệp vụ. Không gọi `setCurrency("EUR")` rồi công bố rằng số USD đã được chuyển đổi.
+If a USD transaction truly needs to be converted to EUR, the application must have a separate calculation step with an exchange rate, effective timestamp, trusted data source, rounding rules, and business audit trail. Never call `setCurrency("EUR")` and report that the USD amount has been converted.
 
-## 5. Dùng đúng NumberFormat.getCurrencyInstance(Locale)
+## 5. Proper use of `NumberFormat.getCurrencyInstance(Locale)`
 
-Cách cơ bản:
+Basic usage:
 
 ```java
 var usFormat = java.text.NumberFormat.getCurrencyInstance(
@@ -135,12 +135,12 @@ var usFormat = java.text.NumberFormat.getCurrencyInstance(
 
 System.out.println(
         usFormat.format(new java.math.BigDecimal("1234567.89"))
-); // Ví dụ với locale en-US thường: $1,234,567.89
+); // e.g., with typical en-US locale: $1,234,567.89
 ```
 
-`NumberFormat.getCurrencyInstance(locale)` cung cấp một formatter theo quy ước currency của locale. Nó có thể mang một đơn vị tiền mặc định được suy ra từ locale, nhưng **không nên dựa vào suy luận đó nếu amount đã có mã tiền riêng**.
+`NumberFormat.getCurrencyInstance(locale)` provides a formatter matching the currency conventions of the locale. It may carry a default currency inferred from the locale, but **you should not rely on that inference if the amount already has its own currency code**.
 
-Cách khai báo tường minh hơn:
+More explicit setup:
 
 ```java
 java.util.Locale locale =
@@ -155,28 +155,28 @@ java.text.NumberFormat formatter =
 formatter.setCurrency(currency);
 ```
 
-Thứ tự chính:
+Proper sequence:
 
-1. Tạo formatter theo **locale trình bày**.
-2. Chọn currency theo **dữ liệu khoản tiền**.
-3. Cấu hình **số chữ số thập phân** theo currency và chính sách nghiệp vụ.
-4. Cấu hình **quy tắc làm tròn** theo yêu cầu ứng dụng.
-5. Gọi `format(amount)` chỉ ở ranh giới hiển thị.
+1. Create the formatter according to the **presentation locale**.
+2. Select the currency according to the **amount's data**.
+3. Configure **fraction digits** per currency and business policy.
+4. Configure **rounding rules** per application requirements.
+5. Call `format(amount)` only at the display boundary.
 
-Formatter thường trả chuỗi có dấu phân nhóm, dấu thập phân và vị trí currency marker theo locale. **Không tự chèn dấu chấm, dấu phẩy hoặc nối chuỗi `"$" + amount`** để định dạng tiền quốc tế.
+The formatter typically produces strings with grouping separators, decimal points, and currency marker placement per locale. **Do not manually insert dots, commas, or concatenate `"$" + amount`** for international currency formatting.
 
-### Không dùng NumberFormat.getNumberInstance cho currency
+### Do not use `NumberFormat.getNumberInstance` for currency
 
-`NumberFormat.getNumberInstance(locale)` dùng cho số thường, không phải currency style. Chỉ `setCurrency` lên một formatter bất kỳ không bảo đảm nó tự đổi sang currency pattern nếu ban đầu được tạo để format số thường. Khi muốn biểu diễn tiền, bắt đầu từ `getCurrencyInstance(locale)`.
+`NumberFormat.getNumberInstance(locale)` is for general numbers, not currency styling. Simply calling `setCurrency` on an arbitrary formatter does not guarantee it switches to a currency pattern if it was originally created for plain numbers. When representing money, start from `getCurrencyInstance(locale)`.
 
-## 6. Bẫy quan trọng: setCurrency không sửa số chữ số phần thập phân
+## 6. Critical pitfall: `setCurrency` does not modify fraction digits
 
-Javadoc của `NumberFormat.setCurrency` và `DecimalFormat.setCurrency` quy định rõ rằng việc đặt currency **không cập nhật**:
+The Javadoc for `NumberFormat.setCurrency` and `DecimalFormat.setCurrency` explicitly states that setting the currency **does not update**:
 
 - `minimumFractionDigits`;
 - `maximumFractionDigits`.
 
-Ví dụ chạy trên formatter US tiêu chuẩn:
+Example run on a standard US formatter:
 
 ```java
 var formatter = java.text.NumberFormat.getCurrencyInstance(
@@ -189,9 +189,9 @@ System.out.println(formatter.getMinimumFractionDigits());     // 2
 System.out.println(formatter.getMaximumFractionDigits());     // 2
 ```
 
-VND có **0** chữ số lẻ theo default fraction digits của ISO 4217, nhưng formatter vừa được tạo bằng locale US có thể tiếp tục giữ **2** chữ số lẻ từ pattern ban đầu. Đây không phải phép làm tròn chuẩn cho tất cả nhu cầu VND.
+VND has **0** fraction digits per ISO 4217 default fraction digits, yet the formatter created with the US locale can continue keeping **2** fraction digits from its initial pattern. This is not standard rounding for all VND needs.
 
-**Cách đúng:** sau khi chọn currency, cấu hình fraction digits chủ động:
+**Correct approach:** after selecting the currency, actively configure fraction digits:
 
 ```java
 var format = java.text.NumberFormat.getCurrencyInstance(
@@ -200,7 +200,7 @@ var format = java.text.NumberFormat.getCurrencyInstance(
 var vnd = java.util.Currency.getInstance("VND");
 format.setCurrency(vnd);
 
-int digits = vnd.getDefaultFractionDigits(); // Thông thường 0 đối với VND.
+int digits = vnd.getDefaultFractionDigits(); // Normally 0 for VND.
 if (digits < 0) {
     throw new IllegalArgumentException(
             "Currency requires an explicit fraction policy");
@@ -209,72 +209,72 @@ format.setMinimumFractionDigits(digits);
 format.setMaximumFractionDigits(digits);
 ```
 
-Cả `setMinimumFractionDigits` và `setMaximumFractionDigits` cần được đặt để có số lẻ **cố định** khi chính sách mong muốn là hiển thị đúng N chữ số.
+Both `setMinimumFractionDigits` and `setMaximumFractionDigits` must be set to get a **fixed** number of fractional digits when the desired policy is to display exactly N digits.
 
-Đối với các pseudo-currency đặc biệt, `Currency.getDefaultFractionDigits()` có thể trả **-1**. Không đưa -1 thẳng vào setter rồi ngầm hiểu đó là một chính sách tiền hợp lệ. Hãy định nghĩa quy tắc của ứng dụng cho trường hợp ấy.
+For special pseudo-currencies, `Currency.getDefaultFractionDigits()` can return **-1**. Do not pass -1 directly into setters and implicitly assume that is a valid monetary policy. Define your application's rules for those cases.
 
-## 7. Số chữ số mặc định của currency không phải toàn bộ luật nghiệp vụ
+## 7. A currency's default digits are not the entire business rule
 
-`Currency.getDefaultFractionDigits()` cho số chữ số lẻ mặc định/đơn vị phụ của currency theo dữ liệu ISO 4217 được JDK sử dụng.
+`Currency.getDefaultFractionDigits()` gives the default minor/fraction digits of a currency according to the ISO 4217 data used by the JDK.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Currency code | Default fraction digits | Ý nghĩa hiển thị phổ biến |
+| Currency code | Default fraction digits | Common display meaning |
 | --- | ---: | --- |
-| `USD` | 2 | Hai chữ số cent |
-| `EUR` | 2 | Hai chữ số |
-| `VND` | 0 | Thường không hiển thị số lẻ |
-| `JPY` | 0 | Thường không hiển thị số lẻ |
-| Pseudo-currency như `XXX` | -1 | Không có chính sách default fraction digits thông thường |
+| `USD` | 2 | Two cent digits |
+| `EUR` | 2 | Two digits |
+| `VND` | 0 | Usually displayed without decimals |
+| `JPY` | 0 | Usually displayed without decimals |
+| Pseudo-currency like `XXX` | -1 | No standard default fraction-digit policy |
 
-Đây là **metadata**, không phải quy tắc xử lý mọi giao dịch. Một số tình huống có thể cần nhiều hoặc ít chữ số hơn:
+This is **metadata**, not a processing rule for every transaction. Certain situations require more or fewer digits:
 
-- Giá đơn vị trong tính toán nội bộ có thể có nhiều chữ số hơn giá thanh toán cuối.
-- Phí, lãi hoặc tỷ giá có thể dùng độ chính xác cao để tránh cộng dồn sai số.
-- Thanh toán thực tế có thể có quy tắc làm tròn tiền mặt khác số chữ số hiển thị.
-- Dữ liệu lịch sử có thể chịu chính sách tiền tệ tại thời điểm giao dịch.
-- Hệ thống thanh toán có thể có quy ước minor unit riêng đối với sản phẩm/giao dịch.
+- Unit prices in internal calculations may carry more digits than final payment totals.
+- Fees, interest, or exchange rates may use high precision to avoid accumulated error.
+- Actual settlement may have cash rounding rules that differ from display digits.
+- Historical data may be governed by currency policies in effect at the time of the transaction.
+- Payment gateways may have their own minor-unit conventions per product or transaction.
 
-Do đó, có thể dùng `getDefaultFractionDigits()` làm **mặc định hiển thị**, nhưng business rule cần rõ ràng hơn khi hệ thống thanh toán, kế toán hoặc đối soát yêu cầu.
+Therefore, `getDefaultFractionDigits()` can serve as a **display default**, while business rules must be made explicit when payment, accounting, or reconciliation systems require it.
 
-Không ép một khoản tiền nội bộ có độ chính xác cao về số lẻ hiển thị ngay khi lưu dữ liệu. **Làm tròn để format text** và **làm tròn giá trị giao dịch** là hai operation khác nhau.
+Do not force a high-precision internal amount down to display fraction digits as soon as you store the data. **Rounding for text formatting** and **rounding a transaction value** are two distinct operations.
 
-## 8. BigDecimal để bảo toàn giá trị tiền
+## 8. `BigDecimal` to preserve monetary values
 
-Các kiểu `float`/`double` biểu diễn nhị phân, không thể giữ chính xác mọi phân số thập phân. Ví dụ `0.1` không có biểu diễn binary floating point hoàn toàn chính xác.
+`float`/`double` types use binary representation and cannot accurately represent every decimal fraction. For instance, `0.1` has no exact binary floating-point representation.
 
-Để lưu/tính giá trị tiền, ưu tiên `BigDecimal`:
+To store/compute monetary values, prefer `BigDecimal`:
 
 ```java
 java.math.BigDecimal price =
         new java.math.BigDecimal("1234567.895");
 ```
 
-Không nên tạo từ một decimal `double` bằng constructor:
+Avoid constructing from a decimal `double` via the constructor:
 
 ```java
-// Có thể mang sai số nhị phân của literal:
+// Can capture binary error of the literal:
 java.math.BigDecimal risky = new java.math.BigDecimal(0.1);
 
-// Đúng theo chuỗi decimal gốc:
+// Exact from the original decimal string:
 java.math.BigDecimal exact = new java.math.BigDecimal("0.1");
 
-// Nếu dữ liệu ban đầu đã là double:
+// If the initial data is already a double:
 java.math.BigDecimal fromDouble =
         java.math.BigDecimal.valueOf(0.1);
 ```
 
-`BigDecimal.valueOf(double)` thường dùng cách biểu diễn decimal chuẩn của double, ít gây bất ngờ hơn constructor nhận double; nhưng nếu số đã bị làm tròn/mất thông tin **trước đó**, không có cách tự khôi phục lại giá trị gốc chỉ bằng `BigDecimal`.
+`BigDecimal.valueOf(double)` uses the canonical string representation of `double` and is less surprising than the `double` constructor; however, if the number was already rounded or lost precision **earlier**, `BigDecimal` alone cannot recover the original value.
 
-Dữ liệu tiền tối thiểu nên lưu **amount + ISO code** thành hai trường có kiểu rõ ràng, không chỉ lưu text định dạng như `"$1,000.00"`.
+Monetary data should at minimum store **amount + ISO code** as two explicitly typed fields, not merely formatted text like `"$1,000.00"`.
 
-`NumberFormat.format(amount)` tạo chuỗi trình bày, không mutate `BigDecimal` gốc. Nhưng nó **có thể làm tròn cách hiển thị**, khiến một phần lẻ không xuất hiện trên màn hình. Đó là lý do các phép tính quan trọng phải làm trên amount gốc với chính sách số học riêng.
+`NumberFormat.format(amount)` produces a presentation string without mutating the underlying `BigDecimal`. However, it **can round the displayed text**, hiding fractional digits on screen. That is why critical calculations must operate on the original amount under an explicit arithmetic policy.
 
-## 9. Cấu hình rounding rõ ràng
+## 9. Explicit rounding configuration
 
-Sau khi quyết định số chữ số lẻ, phải xác định điều gì xảy ra nếu amount có nhiều chữ số hơn. Các lựa chọn của `java.math.RoundingMode` gồm `HALF_EVEN`, `HALF_UP`, `DOWN`, `CEILING`, `FLOOR`, v.v.
+Once the number of fraction digits is decided, you must specify what happens if the amount has more digits. Options in `java.math.RoundingMode` include `HALF_EVEN`, `HALF_UP`, `DOWN`, `CEILING`, `FLOOR`, etc.
 
-Ví dụ đúng điểm hòa (*tie*):
+Example at an exact *tie* point:
 
 ```java
 var amount = new java.math.BigDecimal("1.005");
@@ -293,50 +293,50 @@ format.setRoundingMode(java.math.RoundingMode.HALF_UP);
 System.out.println(format.format(amount)); // $1.01
 ```
 
-- `HALF_EVEN` là kiểu làm tròn về chữ số chẵn ở trường hợp hòa. Với `1.005` và 2 chữ số lẻ, giá trị hiển thị là `1.00`.
-- `HALF_UP` làm tròn lên khi ở điểm hòa theo hướng xa 0, cho `1.01` ở ví dụ này.
-- Khi nghiệp vụ chọn một quy tắc làm tròn, **ghi rõ ở code và test**; không lấy “máy tôi thấy đúng” làm hợp đồng.
+- `HALF_EVEN` rounds toward the nearest even digit on ties. With `1.005` and 2 fraction digits, the displayed value is `1.00`.
+- `HALF_UP` rounds ties away from zero, yielding `1.01` in this example.
+- When business rules choose a rounding policy, **state it clearly in code and tests**; do not treat "it looks right on my machine" as a contract.
 
-Các formatter thông thường trả về từ `NumberFormat.getCurrencyInstance` trên JDK hỗ trợ `setRoundingMode` như ví dụ chạy. Về mặt API, một số subclass `NumberFormat` do provider tùy biến có thể không hỗ trợ các operation nhất định; khi tích hợp provider tùy biến hãy kiểm tra hợp đồng implementation.
+Standard formatters returned by `NumberFormat.getCurrencyInstance` on the JDK support `setRoundingMode` as shown in the runnable example. At the API level, some custom provider `NumberFormat` subclasses may not support certain operations; verify the implementation contract when integrating custom providers.
 
-**Quan trọng:** `RoundingMode` áp dụng khi biểu diễn hoặc thực hiện phép tính có làm tròn. Nếu người dùng cần thanh toán theo một mức đơn vị khác (ví dụ quy tắc làm tròn tiền mặt theo bội số cụ thể), việc đặt 0 hay 2 chữ số của NumberFormat **không đủ** để triển khai toàn bộ quy tắc đó.
+**Important:** `RoundingMode` applies when rendering or performing rounding operations. If users must pay in another unit increment (for example, cash rounding rules to a specific multiple), setting 0 or 2 digits on `NumberFormat` is **not enough** to implement that full rule.
 
-## 10. Ký hiệu, dấu phân nhóm, dấu thập phân và khoảng trắng
+## 10. Symbols, grouping separators, decimal marks, and whitespace
 
-Cách hiển thị currency có nhiều phần độc lập:
+Currency display has several independent parts:
 
-| Khía cạnh | Có thể thay đổi theo locale? | Tác động |
+| Aspect | Can vary by locale? | Impact |
 | --- | --- | --- |
-| Dấu phân nhóm hàng nghìn | Có | `1,234,567` hay `1.234.567` |
-| Dấu thập phân | Có | `1,234.56` hay `1.234,56` |
-| Vị trí ký hiệu | Có | Ký hiệu trước hoặc sau số |
-| Dấu cách giữa số và currency | Có | Space thường, NBSP hoặc dạng khác |
-| Ký hiệu currency | Có | `$`, `US$`, `₫` hay dạng khác |
-| Chữ số phần lẻ | Theo formatter và policy | Không tự thay khi `setCurrency` |
-| Kiểu hiển thị số âm | Có | Dấu trừ hoặc pattern khác tùy locale |
-| Các chữ số dùng để in | Có thể | Một số locale có cách chọn numbering system khác |
+| Thousands grouping separator | Yes | `1,234,567` vs. `1.234.567` |
+| Decimal separator | Yes | `1,234.56` vs. `1.234,56` |
+| Symbol position | Yes | Symbol before or after the number |
+| Spacing between number and currency | Yes | Regular space, NBSP, or other form |
+| Currency symbol | Yes | `$`, `US$`, `₫`, or other form |
+| Fraction digits | Per formatter and policy | Not auto-updated by `setCurrency` |
+| Negative number format | Yes | Minus sign or another pattern per locale |
+| Digits used for printing | Possibly | Some locales select a different numbering system |
 
-**Không tự tách chuỗi format dựa vào dấu phẩy**, và không xây dựng regex đơn giản kiểu chỉ cho phép `[0-9,.$]` để xử lý mọi locale. Chữ số, dấu cách không tách dòng, dấu tiền và thứ tự có thể khác giữa các hệ thống.
+**Do not split formatted strings on commas**, and do not build simple regexes such as allowing only `[0-9,.$]` for all locales. Digits, non-breaking spaces, currency signs, and ordering can vary across systems.
 
-### NBSP và NNBSP trong unit test
+### NBSP and NNBSP in unit tests
 
-Dữ liệu locale có thể chứa các dấu cách:
+Locale data can contain these space characters:
 
-- `U+0020`: space thường.
+- `U+0020`: regular space.
 - `U+00A0`: NO-BREAK SPACE (NBSP).
 - `U+202F`: NARROW NO-BREAK SPACE (NNBSP).
 
-Nhìn bằng mắt chúng khá giống nhau. Test so sánh một string chứa space thường với một string chứa NBSP có thể thất bại dù ảnh giao diện có vẻ giống.
+Visually they look very similar. A test comparing a string with a regular space against a string with NBSP can fail even if screenshots look identical.
 
-Trong ví dụ đầy đủ, hàm `showSpaces` thay các dấu cách đặc biệt bằng marker `<NBSP>` hoặc `<NNBSP>` **chỉ để in ra console dễ đọc**. Không nên thay chúng khi xuất chính chuỗi đã format cho UI nếu mục tiêu là tôn trọng quy tắc locale.
+In the complete example, `showSpaces` replaces special spaces with `<NBSP>` or `<NNBSP>` markers **solely for readable console output**. You should not replace them when emitting actual formatted strings to a UI if the goal is to honor locale rules.
 
-### Ký hiệu không phải mã định danh
+### Symbols are not identifiers
 
-`Currency.getSymbol(locale)` có thể trả ký hiệu phụ thuộc locale; nếu không có symbol phù hợp, nó có thể trả mã ISO. Không dùng string ký hiệu để xác định chính xác currency đầu vào. Nếu sản phẩm hiển thị nhiều đồng tiền có thể gây nhầm, cần thiết kế cách thể hiện **mã ISO** hoặc nhãn rõ ràng cùng giá, theo yêu cầu giao diện.
+`Currency.getSymbol(locale)` may return a locale-dependent symbol; if no suitable symbol is available, it may return the ISO code. Do not use a symbol string to uniquely identify an input currency. If a product displays multiple currencies that could be confused, design the UI to show the **ISO code** or a clear label alongside the price, per UI requirements.
 
-## 11. Hàm helper tường minh dùng trong ứng dụng
+## 11. Explicit helper function for applications
 
-Một helper đơn giản:
+A simple helper:
 
 ```java
 static java.text.NumberFormat newMoneyFormat(
@@ -359,9 +359,9 @@ static java.text.NumberFormat newMoneyFormat(
 }
 ```
 
-Đây là phương thức có thể đặt trong một class Java; ví dụ hoàn chỉnh có validation chặt hơn ở mục 12.
+This method can live in a Java class; the complete example in Section 12 includes stricter validation.
 
-Tại ranh giới API:
+At the API boundary:
 
 ```java
 var amount = new java.math.BigDecimal("1200.50");
@@ -373,19 +373,19 @@ String display = newMoneyFormat(
         java.math.RoundingMode.HALF_EVEN).format(amount);
 ```
 
-**Các yêu cầu để helper an toàn**:
+**Requirements to keep the helper safe**:
 
-1. `locale` phải do người dùng hoặc chính sách hiển thị xác định; không tự thay bằng `Locale.getDefault()`.
-2. `currency` phải xuất phát từ mã tiền của giao dịch, không phải từ locale hiển thị.
-3. `fractionDigits` phải xuất phát từ policy rõ ràng, có thể khởi tạo từ `currency.getDefaultFractionDigits()` khi phù hợp.
-4. `roundingMode` do nghiệp vụ xác định.
-5. Với concurrent request, **tạo formatter theo lời gọi hoặc per-thread**, không dùng một singleton mutable dùng chung mà không đồng bộ.
-6. Không cache formatter bằng một key thiếu currency/fractionDigits/roundingMode: hai request cùng locale nhưng dùng các đơn vị tiền khác nhau **không được dùng cấu hình lẫn nhau**.
-7. Không dùng text output để tính lại amount hoặc quy đổi currency.
+1. `locale` must be determined by the user or display policy; never substitute `Locale.getDefault()`.
+2. `currency` must come from the transaction's currency code, not from the display locale.
+3. `fractionDigits` must come from an explicit policy, initialized from `currency.getDefaultFractionDigits()` when appropriate.
+4. `roundingMode` is defined by business rules.
+5. For concurrent requests, **create a formatter per call or per thread**; do not share a single mutable singleton without synchronization.
+6. Do not cache formatters using a key that omits currency/fractionDigits/roundingMode: two requests with the same locale but different currencies **must not overwrite or reuse each other's configuration**.
+7. Do not use text output to recalculate amounts or convert currencies.
 
-## 12. Chương trình Java 10+ hoàn chỉnh đã biên dịch và chạy
+## 12. Complete Java 10+ program compiled and run
 
-Tạo tệp **`ExplicitCurrencyLocaleDemo.java`** (lưu source dưới UTF-8):
+Create the file **`ExplicitCurrencyLocaleDemo.java`** (save source as UTF-8):
 
 ```java
 import java.math.BigDecimal;
@@ -483,14 +483,14 @@ public final class ExplicitCurrencyLocaleDemo {
 }
 ```
 
-Biên dịch và chạy với JDK có hỗ trợ `--release 10`:
+Compile and run with a JDK supporting `--release 10`:
 
 ```bash
 javac -encoding UTF-8 --release 10 ExplicitCurrencyLocaleDemo.java
 java ExplicitCurrencyLocaleDemo
 ```
 
-Stdout **đã kiểm chứng trên môi trường Java của bài**, với NBSP được thay thành marker khi in:
+Stdout **verified on this lesson's Java environment**, with NBSP replaced by markers when printing:
 
 ```text
 usdIso=USD, defaultDigits=2
@@ -507,22 +507,22 @@ sameAmount=true
 sameCodeDifferentLocale=true
 ```
 
-**Đừng xem các dấu phân nhóm, symbol và marker khoảng trắng trong stdout là hợp đồng cứng cho mọi JDK/provider locale.** JDK/CLDR có thể cập nhật dữ liệu localization. Những giá trị được kỳ vọng bền vững về mặt ý nghĩa là *amount không đổi*, *currency code được chọn đúng*, *số chữ số lẻ khi cấu hình tường minh*, và *kết quả số học theo chính sách rounding*.
+**Do not treat the grouping separators, symbols, and space markers in stdout as a hard contract across every JDK/locale provider.** JDK/CLDR may update localization data. What should remain semantically stable are *unchanged amount*, *correctly selected currency code*, *fraction digits when explicitly configured*, and *arithmetic results per rounding policy*.
 
-Giải thích các nhóm:
+Explanation of the groups:
 
-1. `USD` báo 2 và `VND` báo 0 fraction digits mặc định, phù hợp dữ liệu currency ở môi trường đã test.
-2. Ba dòng `USD/...` đều dùng **một amount BigDecimal và currency code USD** nhưng cách hiển thị khác nhau theo locale; không có chuyển đổi ngoại tệ.
-3. `VND/vi-VN` cấu hình 0 chữ số lẻ và `HALF_UP` nên `1234567.5` hiển thị thành `1.234.568` cùng ký hiệu VND phù hợp locale.
-4. `switchCurrencyCode=VND` nhưng `fractionDigitsAfterSwitch=2/2` cho thấy chỉ dùng `setCurrency(VND)` **không cập nhật** chữ số thập phân của formatter US đã tạo.
-5. `HALF_EVEN=$1.00` và `HALF_UP=$1.01` xác nhận rounding khác nhau ở điểm tie `1.005`. Dữ liệu gốc `BigDecimal` không đổi.
-6. `sameAmount=true` chứng minh code trình bày không thay đổi amount; `sameCodeDifferentLocale=true` cho thấy cùng currency có thể có chuỗi hiển thị khác nhau.
+1. `USD` reports 2 and `VND` reports 0 default fraction digits, matching currency data in the tested environment.
+2. The three `USD/...` lines all use **one BigDecimal amount and currency code USD** while displaying differently by locale; no FX conversion occurs.
+3. `VND/vi-VN` configures 0 fraction digits and `HALF_UP`, so `1234567.5` displays as `1.234.568` with the locale-appropriate VND symbol.
+4. `switchCurrencyCode=VND` while `fractionDigitsAfterSwitch=2/2` demonstrates that calling only `setCurrency(VND)` **does not update** the fraction digits of a formatter created for US.
+5. `HALF_EVEN=$1.00` and `HALF_UP=$1.01` confirm different rounding at the tie point `1.005`. The original `BigDecimal` data is unchanged.
+6. `sameAmount=true` proves presentation code does not mutate the amount; `sameCodeDifferentLocale=true` shows the same currency can yield different display strings.
 
-Lưu ý ví dụ hạn chế `fractionDigits` từ 0 đến 12 bằng **quy tắc minh họa của ứng dụng**, không phải giới hạn chung của `NumberFormat` hoặc ISO 4217. Hệ thống thực tế cần giới hạn theo domain và kiểu dữ liệu đang xử lý.
+Note that the example restricts `fractionDigits` to 0 through 12 as an **illustrative application rule**, not a general limit of `NumberFormat` or ISO 4217. Real systems should set bounds based on domain and data types.
 
-## 13. Khi nào chọn chính sách số lẻ mặc định và khi nào cần override?
+## 13. When to use default fraction digits and when to override?
 
-Có thể thiết kế helper lấy mặc định từ metadata:
+You can write a helper that pulls the default from metadata:
 
 ```java
 static int defaultDigitsFor(java.util.Currency currency) {
@@ -536,7 +536,7 @@ static int defaultDigitsFor(java.util.Currency currency) {
 }
 ```
 
-Rồi dùng:
+And use it as:
 
 ```java
 int digits = defaultDigitsFor(currency);
@@ -545,19 +545,19 @@ var fmt = newMoneyFormat(
         java.math.RoundingMode.HALF_EVEN);
 ```
 
-Ưu điểm là giảm cấu hình lặp cho USD/VND/EUR/JPY. Nhưng hãy cân nhắc những trường hợp cần override có chủ đích:
+The benefit is reducing repetitive configuration for USD/VND/EUR/JPY. However, consider cases where an intentional override is needed:
 
-- Giới hạn thập phân theo loại chứng từ hoặc quy định ngành.
-- Giá trên mỗi đơn vị hàng hóa có thập phân cao hơn số tiền thanh toán.
-- Mức phí/tỷ giá dùng độ chính xác nội bộ cao hơn.
-- Đối tác thanh toán yêu cầu định dạng minor unit khác dữ liệu ISO trong một bối cảnh cụ thể.
-- Dữ liệu lịch sử theo một thời điểm mà chính sách đang dùng hiện tại không còn phản ánh chính xác.
+- Decimal limits dictated by document type or industry regulation.
+- Per-unit item prices carrying more decimal places than the final payment total.
+- Fees or exchange rates using higher internal precision.
+- A payment partner requiring a minor-unit format different from ISO data in a specific context.
+- Historical data from a point in time that current policies no longer accurately reflect.
 
-Khi đã override, ghi policy cùng quy tắc tính toán/hiển thị và test. Đừng rải hằng số 0, 2, 3 ở nhiều chỗ khác nhau rồi khó giải thích nguồn gốc.
+When overriding, document the policy alongside calculation/display rules and tests. Avoid scattering magic constants 0, 2, 3 across different places where their origin is hard to explain.
 
-## 14. Số âm, giá trị 0 và số rất lớn
+## 14. Negative numbers, zero, and very large numbers
 
-UI tiền tệ thường phải xử lý:
+Monetary UIs often have to handle:
 
 ```java
 var negative = new java.math.BigDecimal("-1250.50");
@@ -565,19 +565,19 @@ var zero = java.math.BigDecimal.ZERO;
 var large = new java.math.BigDecimal("12345678901234567890.123456");
 ```
 
-Khi kiểm thử, cần chú ý:
+When testing, pay attention to:
 
-- **Số âm:** có thể dùng dấu trừ hoặc một pattern khác theo locale. Đừng tự nối `"-"` phía trước một chuỗi đã có currency symbol, vì thứ tự và dấu có thể sai.
-- **Zero:** chính sách fraction digits có thể dẫn đến `$0.00` hoặc biểu diễn tương ứng theo locale. Không coi số 0 là “không có tiền tệ”.
-- **Số lớn:** tránh ép `BigDecimal` sang `double` trước khi format. Một số số nguyên lớn không thể giữ chính xác trong kiểu double.
-- **Số lẻ nhỏ:** `0.004` có thể hiển thị thành `0.00` nếu chỉ hiện hai chữ số. Điều này **không chứng minh giá trị lưu là 0**.
-- **Âm không hoặc số học chuyên biệt:** chính sách hiển thị số âm rất nhỏ được làm tròn về 0 cần được thống nhất với quy tắc kế toán và trình bày.
+- **Negative numbers:** may use a minus sign or another pattern depending on locale. Do not manually prepend `"-"` before a string that already includes a currency symbol, as sign ordering and placement can be wrong.
+- **Zero:** the fraction-digits policy may yield `$0.00` or its locale equivalent. Do not treat zero as "no currency."
+- **Large numbers:** avoid coercing `BigDecimal` to `double` before formatting. Many large integers cannot be represented exactly in `double`.
+- **Small fractional amounts:** `0.004` may display as `0.00` if only two digits are shown. This **does not prove the stored value is 0**.
+- **Negative zero or specialized arithmetic:** display policies for very small negative numbers that round to 0 must align with accounting and presentation rules.
 
-Đừng test số âm bằng cách kiểm tra nhất thiết có dấu ASCII `'-'` ở ký tự đầu. Thứ tự prefix/suffix và ký hiệu trừ có thể là một phần dữ liệu locale.
+Do not test negative numbers by requiring an ASCII `'-'` as the very first character. Prefix/suffix order and negative signs can come from locale data.
 
-## 15. Formatting không phải persistence hoặc validation tiền tệ
+## 15. Formatting is neither persistence nor currency validation
 
-Chuỗi được format có mục tiêu **trình bày cho con người**:
+Formatted strings are meant for **human presentation**:
 
 ```text
 $1,234.50
@@ -585,11 +585,11 @@ $1,234.50
 1.234,50 $
 ```
 
-Nó không phải dạng lưu trữ canonical độc lập với locale, và không phải chứng từ đủ để phân biệt mọi đồng tiền.
+They are not a locale-independent canonical storage form, nor sufficient proof to distinguish every currency.
 
-### Lưu trữ/truyền dữ liệu
+### Storage and data transport
 
-Ưu tiên một cấu trúc như:
+Prefer a structure like:
 
 ```json
 {
@@ -598,45 +598,45 @@ Nó không phải dạng lưu trữ canonical độc lập với locale, và kh�
 }
 ```
 
-Dạng JSON này chỉ là **ví dụ thiết kế payload**, không phải định dạng bắt buộc của Java SE. `amount` là chuỗi thập phân canonical để tránh rủi ro số dấu phẩy động trong các hệ thống có JSON number; mã currency tách riêng.
+This JSON form is only an **example payload design**, not a format mandated by Java SE. `amount` is a canonical decimal string to avoid floating-point risks in systems with JSON numbers; the currency code is separate.
 
-Nếu hệ thống dùng “minor units” dưới dạng integer, phải định nghĩa rõ scale của từng currency/giao dịch. Không giả định mọi currency đều có hai minor digits.
+If a system uses integer "minor units," it must explicitly define the scale for each currency/transaction. Never assume every currency has two minor digits.
 
-### Input/parsing
+### Input and parsing
 
-`NumberFormat.parse(...)` có thể đọc một số dạng chuỗi theo locale, nhưng không nên dùng nó như **bộ xác thực duy nhất** cho nghiệp vụ tiền hoặc suy ra mã ISO an toàn từ ký hiệu `$`.
+`NumberFormat.parse(...)` can read certain locale-formatted strings, but should not be used as the **sole validator** for financial logic or to safely infer an ISO code from the `$` symbol.
 
-Có thể có các vấn đề:
+Potential pitfalls include:
 
-- Parser mặc định có thể chấp nhận một **prefix hợp lệ** của string rồi bỏ phần dư theo quy tắc parse lenient.
-- Cùng một ký tự phân cách mang nghĩa thập phân hoặc hàng nghìn tùy locale.
-- Ký hiệu `$` không xác định duy nhất currency.
-- Khi parse về `Number` thông thường, phải kiểm tra kiểu/độ chính xác của kết quả trước khi đưa vào `BigDecimal` hoặc hệ thống tiền.
+- The default parser may accept a **valid prefix** of a string and ignore the trailing remainder due to lenient parsing rules.
+- The same separator character can mean decimal or thousands depending on the locale.
+- The `$` symbol does not uniquely identify a currency.
+- When parsing to a generic `Number`, you must verify the result type and precision before feeding it into `BigDecimal` or financial logic.
 
-Nếu form cho phép nhập số tiền từ người dùng, nên nhận **currency code riêng** và parse/validate amount theo một locale/contract xác định, kiểm tra toàn bộ input được tiêu thụ, range và scale; khi truyền qua API máy–máy, ưu tiên định dạng decimal canonical thay vì chuỗi trình bày locale.
+If a form allows users to enter monetary amounts, collect a **separate currency code** and parse/validate the amount against a defined locale/contract, verifying that the entire input is consumed as well as range and scale; for machine-to-machine APIs, prefer canonical decimal formats over locale presentation strings.
 
-## 16. Kiểm thử: những gì nên assert, những gì không nên đóng đinh
+## 16. Testing: what to assert and what not to hardcode
 
-Một bộ test tốt tách **hành vi ổn định** khỏi **thông tin localization có thể cập nhật**.
+A good test suite separates **stable behavior** from **updatable localization data**.
 
-| Ca | Input | Điều cần kiểm tra |
+| Case | Input | What to verify |
 | --- | --- | --- |
-| T1 | USD + en-US | Currency code đúng, số lẻ và rounding đúng |
-| T2 | USD + de-DE | Amount/currency giữ nguyên, pattern theo locale Đức |
-| T3 | USD + vi-VN | Không tự đổi USD thành VND chỉ vì locale |
-| T4 | VND + vi-VN | 0 chữ số lẻ theo policy, giá trị hiển thị được làm tròn |
-| T5 | `setCurrency(VND)` trên format US | Fraction digits **không tự đổi** |
-| T6 | `1.005 USD` với HALF_EVEN/HALF_UP | Kết quả làm tròn khác nhau có chủ đích |
-| T7 | Giá trị BigDecimal lớn | Không mất precision do ép double |
-| T8 | Số âm/0/giá trị nhỏ | Không tự ghép prefix/suffix, format đúng |
-| T9 | Currency code không hợp lệ | Validation báo lỗi rõ, không tự gán mã khác |
-| T10 | Currency có default fraction digits -1 | Policy riêng, không đưa -1 làm số lẻ |
-| T11 | Chuỗi chứa NBSP/NNBSP | UI vẫn đúng; test không nhầm với U+0020 |
-| T12 | Nhiều request đồng thời | Không dùng chung formatter mutable bị ghi cấu hình qua lại |
-| T13 | Locale format thay đổi theo JDK/CLDR | Test contract quan trọng không phụ thuộc chuỗi symbol rập khuôn |
-| T14 | Payload amount + currency | Tái dựng đúng amount/code mà không phải parse chuỗi tiền format |
+| T1 | USD + en-US | Correct currency code, fraction digits, and rounding |
+| T2 | USD + de-DE | Amount/currency unchanged; pattern follows German locale |
+| T3 | USD + vi-VN | Does not auto-switch USD to VND just because of locale |
+| T4 | VND + vi-VN | 0 fraction digits per policy, displayed value rounded |
+| T5 | `setCurrency(VND)` on US format | Fraction digits **do not auto-change** |
+| T6 | `1.005 USD` with HALF_EVEN/HALF_UP | Intentional difference in rounding results |
+| T7 | Large BigDecimal value | No precision loss from `double` coercion |
+| T8 | Negative/zero/small values | No manual prefix/suffix concatenation; formatted properly |
+| T9 | Invalid currency code | Validation reports a clear error; does not silently substitute another code |
+| T10 | Currency with -1 default fraction digits | Explicit policy applied; -1 is not passed as fraction digits |
+| T11 | String containing NBSP/NNBSP | UI renders properly; tests do not confuse with U+0020 |
+| T12 | Multiple concurrent requests | No shared mutable formatter overwritten across requests |
+| T13 | Locale formatting changes across JDK/CLDR | Key contract tests do not depend on rigid symbol strings |
+| T14 | Amount + currency payload | Reconstructs amount/code accurately without parsing formatted currency text |
 
-### Ví dụ assert về số lẻ sau khi set currency
+### Example assertion on fraction digits after setting currency
 
 ```java
 var f = java.text.NumberFormat.getCurrencyInstance(
@@ -656,158 +656,158 @@ if (f.getMinimumFractionDigits() != 0
 }
 ```
 
-Phần assert về `2/2` trong ví dụ này kiểm tra **môi trường được biết đang dùng pattern US thông thường**. Với các locale provider tùy biến hoặc dữ liệu locale khác, không nên biến con số khởi tạo đó thành invariant cho mọi implementation. Bất biến quan trọng là **`setCurrency` không được định nghĩa để tự cập nhật min/max fraction digits**; sau khi đặt policy 0/0, formatter phải phản ánh cấu hình đó trên implementation phù hợp.
+The `2/2` assertion in this example checks an **environment known to use a typical US pattern**. With custom locale providers or different locale data, do not turn that initial number into a universal invariant across all implementations. The critical invariant is that **`setCurrency` is not defined to automatically update min/max fraction digits**; after applying the 0/0 policy, the formatter must reflect that configuration on compliant implementations.
 
-### Kỳ vọng locale output phải được quản lý theo môi trường
+### Locale output expectations must be managed per environment
 
-Có thể làm golden-output tests cho một JDK và cấu hình locale-provider được cố định trong build. Nếu nâng JDK/CLDR, các dạng symbol, spacing hoặc negative pattern có thể thay đổi mà không phải lỗi của nghiệp vụ. Tách test logic tiền (code, amount, scale, rounding) khỏi snapshot hiển thị theo locale, hoặc cập nhật fixture có kiểm soát khi thay data version.
+Golden-output tests can be written for a pinned JDK and locale-provider configuration in the build. If you upgrade JDK/CLDR, symbols, spacing, or negative patterns may change without indicating a business-logic bug. Separate monetary logic tests (code, amount, scale, rounding) from locale display snapshots, or update fixtures deliberately when data versions change.
 
-Trong test hiển thị, nếu cần biết chính xác dấu cách đang có, in code point của chuỗi thay vì chỉ dựa vào mắt nhìn.
+In display tests, when you need to know the exact space character present, print the string's code points rather than relying on visual inspection.
 
-## 17. Thread safety và lifecycle của NumberFormat
+## 17. Thread safety and lifecycle of `NumberFormat`
 
-`NumberFormat` và các implementation như `DecimalFormat` là **mutable**; Javadoc khuyến nghị không chia sẻ chúng đồng thời nếu không có đồng bộ hóa phù hợp.
+`NumberFormat` and implementations such as `DecimalFormat` are **mutable**; the Javadoc recommends against sharing them concurrently without external synchronization.
 
-Đây là lỗi dễ gặp trên web server:
+This is a common web-server bug:
 
 ```java
-// Không an toàn khi nhiều request ghi currency/locale khác nhau:
+// Unsafe when multiple requests write different currencies/locales:
 static final java.text.NumberFormat SHARED =
         java.text.NumberFormat.getCurrencyInstance(
                 java.util.Locale.US);
 ```
 
-Một request có thể đổi `SHARED.setCurrency(USD)`, request khác đổi sang VND, request thứ ba đổi fraction digits. Chuỗi format có thể lấy cấu hình của request khác hoặc gặp race condition.
+One request may call `SHARED.setCurrency(USD)`, another switches to VND, and a third changes fraction digits. Formatted strings may pick up another request's settings or hit race conditions.
 
-Các lựa chọn tốt hơn:
+Better options:
 
-1. **Tạo formatter mới** cho mỗi operation hoặc request (mẫu dễ hiểu nhất).
-2. Khi phải tối ưu, quản lý formatter **theo thread** hoặc sử dụng pool với ownership và reset cấu hình chính xác; đây là bài toán concurrency phải kiểm chứng, không nên tối ưu sớm.
-3. Không đặt `NumberFormat` mutable vào singleton rồi tự đổi cấu hình theo từng người xem.
-4. Cache **định nghĩa policy bất biến** (locale tag, currency code, fraction digits, rounding mode) rồi tạo instance formatter từ policy đó nếu cần.
-5. Nếu có cache formatter thật sự, cơ chế đồng bộ và invalidation phải bảo đảm không chia sẻ mutable state sai cách.
+1. **Create a new formatter** per operation or request (the clearest pattern).
+2. When optimization is genuinely needed, manage formatters **per thread** or via a pool with proper ownership and configuration reset; this is a concurrency problem that must be verified rather than prematurely optimized.
+3. Never place a mutable `NumberFormat` in a singleton and mutate it per viewer.
+4. Cache **immutable policy definitions** (locale tag, currency code, fraction digits, rounding mode) and instantiate formatters from that policy when needed.
+5. If a formatter cache is truly used, synchronization and invalidation must ensure mutable state is never improperly shared.
 
-Tương tự, thay đổi `Locale.setDefault` ở request thread không phải một chiến lược tách biệt locale. Default locale là **trạng thái chung của JVM**.
+Similarly, mutating `Locale.setDefault` on request threads is not a valid locale isolation strategy. The default locale is **JVM-wide state**.
 
-## 18. Những sai lầm điển hình
+## 18. Typical mistakes
 
-**Sai lầm 1 — Nghĩ Locale.VIETNAM luôn có nghĩa VND.** Locale chỉ mô tả quy ước hiển thị/ngôn ngữ/vùng của người xem. Amount giao dịch có thể là USD, EUR hay đơn vị khác.
+**Mistake 1 — Thinking Locale.VIETNAM always means VND.** Locale describes only the viewer's display conventions/language/region. Transaction amounts can be USD, EUR, or other units.
 
-**Sai lầm 2 — Gọi `NumberFormat.getCurrencyInstance()` không tham số trên server đa quốc gia.** Không bảo đảm dùng locale của người xem; nó dựa vào mặc định của process.
+**Mistake 2 — Calling no-arg `NumberFormat.getCurrencyInstance()` on a multi-country server.** It does not ensure using the viewer's locale; it relies on the process default.
 
-**Sai lầm 3 — Chỉ gọi `setCurrency(VND)` rồi kỳ vọng tự giảm từ 2 chữ số lẻ còn 0.** Javadoc nói không cập nhật min/max fraction digits. Cần đặt tường minh.
+**Mistake 3 — Calling only `setCurrency(VND)` and expecting fraction digits to drop from 2 to 0.** The Javadoc states min/max fraction digits are not automatically updated. Set them explicitly.
 
-**Sai lầm 4 — Coi `Currency.getDefaultFractionDigits()` là luật giao dịch tuyệt đối.** Đây là metadata mặc định; yêu cầu kế toán, thanh toán hoặc lịch sử có thể khác.
+**Mistake 4 — Treating `Currency.getDefaultFractionDigits()` as an absolute transaction rule.** It is default metadata; accounting, payment, or historical requirements may differ.
 
-**Sai lầm 5 — Trộn `double` và `BigDecimal` tùy tiện.** Có thể gây sai số thập phân; dùng BigDecimal từ String/canonical input khi làm việc với tiền.
+**Mistake 5 — Mixing `double` and `BigDecimal` carelessly.** This can introduce decimal errors; use `BigDecimal` from `String`/canonical input when handling money.
 
-**Sai lầm 6 — Cho rằng format bằng EUR nghĩa là đã quy đổi từ USD.** Currency chỉ là đơn vị hiển thị; phải có phép FX riêng nếu cần đổi giá trị tiền.
+**Mistake 6 — Assuming formatting as EUR converts from USD.** Currency is only the display unit; a separate FX calculation is required to convert monetary values.
 
-**Sai lầm 7 — Lấy dấu `$` làm mã định danh.** Ký hiệu có thể dùng chung hoặc phụ thuộc locale; mã ISO là dữ liệu nghiệp vụ cần giữ riêng.
+**Mistake 7 — Using `$` as an identifier.** Symbols can be shared or locale-dependent; the ISO code is the business data to preserve separately.
 
-**Sai lầm 8 — Tự ghép `"$" + String.format("%.2f", ...)`.** Vị trí, group, decimal, dấu âm và currency symbol khác nhau theo locale. Dùng currency formatter.
+**Mistake 8 — Manually concatenating `"$" + String.format("%.2f", ...)`.** Symbol placement, grouping, decimal marks, negative signs, and currency symbols differ by locale. Use a currency formatter.
 
-**Sai lầm 9 — So sánh output có space thường với output chứa NBSP/NNBSP.** Nhìn giống nhưng Unicode khác. Test phải phân biệt chính xác ký tự.
+**Mistake 9 — Comparing output containing regular spaces with output containing NBSP/NNBSP.** They look alike, but their Unicode code points differ. Tests must distinguish characters accurately.
 
-**Sai lầm 10 — Ép kết quả format trở lại BigDecimal để lưu số tiền.** Đây là text dành cho UI, không phải canonical representation. Lưu amount và ISO code riêng.
+**Mistake 10 — Parsing formatted output back to `BigDecimal` for storage.** That is UI text, not a canonical representation. Store amount and ISO code separately.
 
-**Sai lầm 11 — Dùng chung formatter mutable giữa các request.** Có nguy cơ race/cấu hình chéo; tạo formatter mới hoặc quản lý ownership rõ.
+**Mistake 11 — Sharing a mutable formatter across requests.** This risks races and cross-request configuration bleed; create a new formatter or manage ownership explicitly.
 
-**Sai lầm 12 — Test chỉ với USD/en-US.** Không phát hiện sai dấu phân nhóm, vị trí currency và ngữ cảnh đa tiền. Cần ít nhất một locale khác và một đồng tiền có số lẻ mặc định khác.
+**Mistake 12 — Testing only with USD/en-US.** This misses grouping errors, currency placement bugs, and multi-currency issues. Test at least one additional locale and one currency with different default fraction digits.
 
-**Sai lầm 13 — Nhầm hai loại làm tròn.** Format rounded text không đồng nghĩa khoản tiền giao dịch đã được làm tròn theo chính sách kế toán; hai bước có thể phải tách.
+**Mistake 13 — Confusing two kinds of rounding.** Formatting rounded text does not mean the transaction amount was rounded per accounting policy; the two steps may need to be separated.
 
-**Sai lầm 14 — Cho rằng ký hiệu và dấu cách giữ nguyên mãi qua mọi JDK.** Dữ liệu locale có thể được cập nhật; golden tests cần scope cụ thể.
+**Mistake 14 — Assuming symbols and spacing stay identical across all JDKs.** Locale data can be updated; golden tests need a specific scope.
 
-**Sai lầm 15 — Quên xử lý mã currency không hợp lệ hoặc currency đặc biệt có `-1` default fraction digits.** Không ngầm đổi sang USD hay dùng -1 làm số chữ số lẻ.
+**Mistake 15 — Forgetting to handle invalid currency codes or special currencies with `-1` default fraction digits.** Never silently fall back to USD or pass -1 as fraction digits.
 
-## 19. Checklist code review
+## 19. Code review checklist
 
-- [ ] Số tiền được lưu/tính dưới dạng decimal chính xác (ví dụ BigDecimal), không phải text đã có dấu tiền.
-- [ ] Mã currency là dữ liệu rõ ràng đi kèm amount, không được suy từ locale người xem.
-- [ ] Locale được lấy từ preference/request đã validate và truyền trực tiếp vào `NumberFormat.getCurrencyInstance(locale)`.
-- [ ] Không dùng `Locale.setDefault` để đổi locale theo request.
-- [ ] Formatter đặt `Currency` từ mã ISO 4217 của giao dịch.
-- [ ] Fraction digits được chọn tường minh: theo metadata currency hoặc policy nghiệp vụ có thể kiểm chứng.
-- [ ] Xử lý trường hợp `getDefaultFractionDigits() == -1`.
-- [ ] `RoundingMode` được quyết định và được test, nhất là với số nằm ở điểm hòa.
-- [ ] Không nhầm format currency với phép quy đổi tỷ giá.
-- [ ] Không ép BigDecimal sang double khi format giá trị lớn hoặc chính xác cao.
-- [ ] Mã currency và amount được serialize riêng khi giao tiếp giữa hệ thống.
-- [ ] Với nhiều currency, ký hiệu có thể gây nhầm đã được xử lý ở thiết kế UI.
-- [ ] Các test bao gồm USD, VND, các locale en-US/de-DE/vi-VN hoặc tương đương.
-- [ ] Test không phụ thuộc một cách mù quáng vào U+0020, U+00A0 hoặc U+202F.
-- [ ] NumberFormat mutable không bị chia sẻ không đồng bộ.
-- [ ] Có test số âm, số 0, số nhỏ, số lớn, locale/provider và currency code không hợp lệ.
-- [ ] Giới hạn số chữ số của helper là business rule minh bạch, không gán nhầm cho giới hạn Java SE.
-- [ ] Nếu format output được dùng cho tài liệu pháp lý/kế toán, versioning chính sách và locale data được quản lý tương ứng.
+- [ ] Monetary amounts are stored/computed using exact decimal types (e.g., `BigDecimal`), not text with currency signs.
+- [ ] Currency codes are explicit data paired with amounts, never inferred from the viewer's locale.
+- [ ] Locale is taken from validated preferences/requests and passed directly to `NumberFormat.getCurrencyInstance(locale)`.
+- [ ] `Locale.setDefault` is never used to change locale per request.
+- [ ] Formatter sets `Currency` from the transaction's ISO 4217 code.
+- [ ] Fraction digits are chosen explicitly: from currency metadata or a verifiable business policy.
+- [ ] The `getDefaultFractionDigits() == -1` case is handled.
+- [ ] `RoundingMode` is decided and tested, especially on tie values.
+- [ ] Currency formatting is not confused with exchange-rate conversion.
+- [ ] `BigDecimal` is not coerced to `double` when formatting large or high-precision values.
+- [ ] Currency code and amount are serialized separately when communicating between systems.
+- [ ] For multi-currency displays, potentially ambiguous symbols are addressed in UI design.
+- [ ] Tests cover USD, VND, and locales like en-US/de-DE/vi-VN or equivalents.
+- [ ] Tests do not blindly depend on U+0020, U+00A0, or U+202F.
+- [ ] Mutable `NumberFormat` instances are not shared without synchronization.
+- [ ] Tests cover negative values, zero, small values, large values, locale/provider variations, and invalid currency codes.
+- [ ] Digit limits in helpers are transparent business rules, not misattributed to Java SE limits.
+- [ ] If formatted output is used for legal/accounting documents, policy versioning and locale data are managed accordingly.
 
-## 20. Câu hỏi tự kiểm tra và đáp án
+## 20. Self-check questions and answers
 
-**1.** Người dùng ở Việt Nam xem đơn hàng USD. Chỉ truyền `Locale.forLanguageTag("vi-VN")` cho currency formatter có đảm bảo hiển thị đúng USD không?
+**1.** A user in Vietnam views a USD order. Does passing only `Locale.forLanguageTag("vi-VN")` to the currency formatter guarantee displaying USD correctly?
 
-**Đáp án:** Không. Locale vi-VN có thể gắn với currency mặc định khác. Phải đặt `Currency.getInstance("USD")` từ dữ liệu giao dịch.
+**Answer:** No. Locale `vi-VN` may be tied to another default currency. You must set `Currency.getInstance("USD")` from the transaction data.
 
-**2.** `setCurrency(VND)` trên currency formatter US có tự chuyển fraction digits 2 thành 0 không?
+**2.** Does `setCurrency(VND)` on a US currency formatter automatically change fraction digits from 2 to 0?
 
-**Đáp án:** Không. Javadoc quy định `setCurrency` không tự cập nhật min/max fraction digits. Phải đặt `setMinimumFractionDigits(0)` và `setMaximumFractionDigits(0)` theo policy nếu muốn 0 chữ số.
+**Answer:** No. The Javadoc states `setCurrency` does not automatically update min/max fraction digits. Call `setMinimumFractionDigits(0)` and `setMaximumFractionDigits(0)` per policy if 0 digits are desired.
 
-**3.** Dùng cùng amount `1234.50` và cùng USD, nhưng hiển thị theo en-US/de-DE có thể tạo hai chuỗi khác nhau không?
+**3.** Using the same amount `1234.50` and the same USD, can displaying in `en-US` vs. `de-DE` produce two different strings?
 
-**Đáp án:** Có. Dấu phân nhóm, dấu thập phân, vị trí và hình thức ký hiệu tiền có thể khác. Amount và currency không đổi.
+**Answer:** Yes. Grouping separators, decimal separators, symbol placement, and symbol rendering can differ. The amount and currency do not change.
 
-**4.** Lấy ký hiệu `$` từ UI có thể suy ra duy nhất đó là USD không?
+**4.** Can extracting a `$` symbol from the UI uniquely identify USD?
 
-**Đáp án:** Không. Nhiều currency có ký hiệu tương tự, và cùng currency có thể được thể hiện khác theo locale. Giữ ISO currency code.
+**Answer:** No. Many currencies use similar symbols, and the same currency may render differently across locales. Keep the ISO currency code.
 
-**5.** `new BigDecimal(0.1)` có giống `new BigDecimal("0.1")` không?
+**5.** Is `new BigDecimal(0.1)` the same as `new BigDecimal("0.1")`?
 
-**Đáp án:** Không nhất thiết. Constructor nhận double có thể ghi lại sai số biểu diễn nhị phân; constructor nhận String giữ nguyên decimal chính xác.
+**Answer:** Not necessarily. The `double` constructor can capture binary representation error; the `String` constructor preserves the exact decimal value.
 
-**6.** Với `1.005 USD`, hai chính sách `HALF_EVEN` và `HALF_UP` có thể cho hai chuỗi hiển thị khác nhau không?
+**6.** With `1.005 USD`, can `HALF_EVEN` and `HALF_UP` produce two different displayed strings?
 
-**Đáp án:** Có. Ví dụ 2 chữ số lẻ lần lượt là `$1.00` và `$1.01` trên locale US trong demo đã chạy.
+**Answer:** Yes. For example, with 2 fraction digits they produce `$1.00` and `$1.01` respectively for the US locale in the demo that was run.
 
-**7.** `Currency.getDefaultFractionDigits()` trả -1 thì có nên đặt cả min/max fraction digits bằng -1 không?
+**7.** If `Currency.getDefaultFractionDigits()` returns -1, should you set both min and max fraction digits to -1?
 
-**Đáp án:** Không. Đó là trường hợp metadata không cung cấp số lẻ thông thường cho pseudo-currency; cần business policy rõ ràng.
+**Answer:** No. That indicates metadata does not supply standard fraction digits for a pseudo-currency; an explicit business policy is needed.
 
-**8.** `NumberFormat.format(BigDecimal)` có tự thay đổi số tiền trong object BigDecimal không?
+**8.** Does `NumberFormat.format(BigDecimal)` modify the numeric value inside the `BigDecimal` object?
 
-**Đáp án:** Không. Nó tạo chuỗi hiển thị; nếu formatter làm tròn chữ số, giá trị gốc vẫn giữ nguyên.
+**Answer:** No. It creates a display string; even if the formatter rounds digits, the underlying value remains unchanged.
 
-**9.** Một test hiển thị tiền gặp khác biệt `U+00A0` và `U+0020`, phải làm gì?
+**9.** A display test encounters a difference between `U+00A0` and `U+0020`; what should you do?
 
-**Đáp án:** Xác định quy tắc locale/provider đã dùng, inspect code point khi debug; không tự thay đổi chuỗi format nếu UI cần giữ khoảng trắng không ngắt dòng. Golden-output test phải tương ứng môi trường được quản lý.
+**Answer:** Identify the locale/provider rules in use and inspect code points when debugging; do not alter the formatted string if the UI needs to preserve non-breaking spaces. Golden-output tests must correspond to a controlled environment.
 
-**10.** Hai request dùng chung một NumberFormat, một request đổi USD, một request đổi VND. Có an toàn không?
+**10.** Two requests share one `NumberFormat`—one switches to USD, the other to VND. Is this safe?
 
-**Đáp án:** Không nếu không đồng bộ hoặc tách ownership. NumberFormat mutable và không được bảo đảm thread-safe; nên tạo formatter riêng cho mỗi operation/request.
+**Answer:** Not without synchronization or separate ownership. `NumberFormat` is mutable and not guaranteed thread-safe; create a separate formatter per operation/request.
 
-**11.** Dùng `setCurrency(EUR)` khi amount thực tế là USD có thực hiện đổi USD→EUR không?
+**11.** Does calling `setCurrency(EUR)` when the actual amount is USD convert USD→EUR?
 
-**Đáp án:** Không. Nó chỉ thay đơn vị/ký hiệu format; đổi ngoại tệ cần phép tính tỷ giá độc lập và policy làm tròn giao dịch.
+**Answer:** No. It only changes the formatting unit/symbol; currency conversion requires an independent FX calculation and transaction rounding policy.
 
-**12.** Currency formatter có phù hợp để lưu amount trong database như một chuỗi `"1.234,50 €"` không?
+**12.** Is a currency formatter suitable for storing amounts in a database as a string like `"1.234,50 €"`?
 
-**Đáp án:** Không nên. Lưu amount decimal canonical và mã currency riêng; chuỗi theo locale chỉ dùng cho trình bày, không phải định dạng máy–máy ổn định.
+**Answer:** No. Store a canonical decimal amount and a separate currency code; locale-formatted strings are for presentation, not stable machine-to-machine formats.
 
-**13.** Khi một hệ thống chỉ có `Locale.forLanguageTag("vi")`, có thể lấy `Currency.getInstance(locale)` và coi là VND không?
+**13.** When a system only has `Locale.forLanguageTag("vi")`, can it call `Currency.getInstance(locale)` and treat it as VND?
 
-**Đáp án:** Không nên. Locale chỉ có ngôn ngữ không gắn chắc với một quốc gia/đơn vị tiền. Dùng mã currency từ giao dịch.
+**Answer:** No. A language-only locale does not reliably bind to a country or currency unit. Use the currency code from the transaction.
 
-**14.** Muốn giảm thiểu test hỏng khi nâng JDK, nên assert điều gì?
+**14.** To minimize test breakage when upgrading JDKs, what should you assert?
 
-**Đáp án:** Test riêng invariants của amount, currency code, fraction digits, rounding và không đổi dữ liệu gốc; giữ golden-output tests theo locale với JDK/CLDR version cố định, có quy trình cập nhật khi dữ liệu bản địa hóa thay đổi.
+**Answer:** Test invariants of amount, currency code, fraction digits, rounding, and unchanged source data separately; keep locale golden-output tests tied to a pinned JDK/CLDR version with an update process when localization data changes.
 
-## 21. Tài liệu Java chính thức còn hiệu lực
+## 21. Valid official Java documentation
 
-- [Java SE 25 — NumberFormat](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): `getCurrencyInstance(Locale)`, chọn locale, `setCurrency`, fraction digits, rounding mode và tính đồng bộ.
-- [Java SE 25 — DecimalFormat](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DecimalFormat.html): chi tiết pattern, ký hiệu và đặc biệt việc `setCurrency` **không tự cập nhật số lẻ**.
-- [Java SE 25 — Currency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): ISO currency code, ký hiệu bản địa hóa, `getDefaultFractionDigits` có thể trả -1, gợi ý BigDecimal.
-- [Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): ngôn ngữ/khu vực, language tag, FORMAT locale và Unicode locale extensions.
-- [Java SE 25 — BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html): decimal arithmetic và xử lý chính xác/làm tròn.
-- [Java SE 25 — RoundingMode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/RoundingMode.html): quy tắc `HALF_EVEN`, `HALF_UP` và các mode khác.
-- [Java SE 25 — DecimalFormatSymbols](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DecimalFormatSymbols.html): dấu phân nhóm, dấu thập phân và ký hiệu currency theo locale.
+- [Java SE 25 — NumberFormat](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): `getCurrencyInstance(Locale)`, locale selection, `setCurrency`, fraction digits, rounding mode, and synchronization.
+- [Java SE 25 — DecimalFormat](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DecimalFormat.html): pattern details, symbols, and specifically that `setCurrency` **does not automatically update fraction digits**.
+- [Java SE 25 — Currency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): ISO currency codes, localized symbols, `getDefaultFractionDigits` possibly returning -1, and `BigDecimal` guidance.
+- [Java SE 25 — Locale](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): language/region, language tags, FORMAT locale, and Unicode locale extensions.
+- [Java SE 25 — BigDecimal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html): decimal arithmetic and precision/rounding handling.
+- [Java SE 25 — RoundingMode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/RoundingMode.html): `HALF_EVEN`, `HALF_UP`, and other modes.
+- [Java SE 25 — DecimalFormatSymbols](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/DecimalFormatSymbols.html): grouping separators, decimal marks, and currency symbols by locale.
 
-**Kết luận:** Một chuỗi tiền tệ đúng phải được tạo từ **amount chính xác + currency code của giao dịch + locale của người xem + chính sách số lẻ/làm tròn**. `NumberFormat.getCurrencyInstance(locale)` và `Currency.getInstance(code)` cung cấp những phần đó trong Java 10+; việc đặt currency **không tự cập nhật độ chính xác** và **không thực hiện quy đổi tỷ giá**. Thiết kế tường minh giúp hiển thị đúng với nhiều quốc gia, tránh sai số và có bài test đáng tin cậy.
+**Conclusion:** A correct currency string must be produced from **exact amount + transaction currency code + viewer locale + fraction/rounding policy**. `NumberFormat.getCurrencyInstance(locale)` and `Currency.getInstance(code)` provide those pieces in Java 10+; setting a currency **does not automatically update precision** and **does not perform exchange-rate conversion**. Explicit design ensures accurate display across countries, avoids numeric errors, and yields reliable tests.

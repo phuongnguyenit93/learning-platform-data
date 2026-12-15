@@ -1,18 +1,18 @@
-# Unicode 15.0 trong Java 21 và giới hạn của xử lý theo char
+# Unicode 15.0 in Java 21 and the Limitations of char-Based Processing
 
-Java 21 sử dụng dữ liệu ký tự Unicode 15.0 trong API `Character`. Tuy nhiên, `char` trong Java là một đơn vị mã UTF-16 16 bit, không phải lúc nào cũng là một ký tự Unicode hoàn chỉnh. Các ký tự ngoài Basic Multilingual Plane (BMP), chẳng hạn nhiều emoji và chữ viết bổ sung, được biểu diễn bằng **hai `char`** gọi là surrogate pair.
+Java 21 uses Unicode 15.0 character data in the `Character` API. However, `char` in Java is a 16-bit UTF-16 code unit, which is not always a complete Unicode character. Characters outside the Basic Multilingual Plane (BMP), such as many emojis and supplementary scripts, are represented by **two `char`s** called a surrogate pair.
 
-Vì vậy, các thao tác như `length()`, `charAt()` và vòng lặp tăng chỉ số từng đơn vị có thể không tương ứng với số lượng ký tự Unicode mà người dùng nhìn thấy. Khi cần xử lý theo code point, hãy dùng các API nhận `int` như `codePointAt`, `codePoints`, `codePointCount` và `offsetByCodePoints`. Nếu cần xử lý ký tự hiển thị, còn phải tính đến grapheme cluster, normalization và quy tắc locale.
+Therefore, operations such as `length()`, `charAt()`, and loops incrementing indices by one unit at a time may not match the number of Unicode characters a user sees. When you need to process by code point, use APIs accepting `int` such as `codePointAt`, `codePoints`, `codePointCount`, and `offsetByCodePoints`. If you need to handle displayed characters, you must also account for grapheme clusters, normalization, and locale rules.
 
-## 1. Unicode 15.0 trong Java 21
+## 1. Unicode 15.0 in Java 21
 
-Unicode là chuẩn gán mã và thuộc tính cho ký tự của nhiều hệ chữ viết, dấu kết hợp, ký hiệu, emoji và các ký tự điều khiển. Mỗi giá trị mã được gọi là **code point**, ký hiệu thường viết `U+XXXX`.
+Unicode is a standard that assigns codes and properties to characters across writing systems, combining marks, symbols, emojis, and control characters. Each code value is called a **code point**, commonly written as `U+XXXX`.
 
-Java 21 dựa trên Unicode 15.0 cho các thuộc tính ký tự mà `Character` cung cấp, chẳng hạn phân loại chữ cái, chữ số, dấu kết hợp và chuyển đổi hoa/thường ở mức ký tự. Điều này có nghĩa một code point mới được bổ sung trong Unicode 15.0 có thể được nhận diện theo các thuộc tính tương ứng trong JDK 21.
+Java 21 is based on Unicode 15.0 for the character properties provided by `Character`, such as classifying letters, digits, combining marks, and character-level case conversion. This means a new code point added in Unicode 15.0 can be recognized according to its corresponding properties in JDK 21.
 
-Không nên hiểu Unicode 15.0 là “Java chỉ lưu được ký tự đến phiên bản 15”. `String` lưu các đơn vị mã UTF-16; dữ liệu ký tự và thuộc tính Unicode được dùng bởi các API là một vấn đề khác. Cũng cần phân biệt phiên bản Unicode với charset như UTF-8: Unicode xác định tập ký tự và thuộc tính, còn UTF-8/UTF-16 xác định cách mã hóa code point thành byte hoặc code unit.
+Do not misunderstand Unicode 15.0 as meaning "Java can only store characters up to version 15." `String` stores UTF-16 code units; the Unicode character data and properties used by APIs are a separate matter. Also distinguish the Unicode version from a charset such as UTF-8: Unicode defines the character set and properties, whereas UTF-8/UTF-16 defines how code points are encoded into bytes or code units.
 
-Ví dụ kiểm tra một số thuộc tính:
+Example checking several properties:
 
 ```java
 public class UnicodeVersionDemo {
@@ -28,41 +28,41 @@ public class UnicodeVersionDemo {
 }
 ```
 
-`Character` có overload nhận `int` để xử lý code point. Với ký tự supplementary, hãy ưu tiên overload `int`; overload chỉ nhận `char` không thể biểu diễn một code point nằm ngoài BMP.
+`Character` has overloads taking `int` to handle code points. For supplementary characters, prefer the `int` overloads; overloads taking only `char` cannot represent a code point outside the BMP.
 
-## 2. Phân biệt char, code unit, code point và grapheme cluster
+## 2. Distinguishing char, code unit, code point, and grapheme cluster
 
-Các khái niệm này giải quyết những lớp khác nhau của văn bản:
+These concepts address different layers of text:
 
-- **`char` / UTF-16 code unit:** kiểu nguyên thủy 16 bit trong Java. Một `char` có thể biểu diễn một code point thuộc BMP không nằm trong vùng surrogate, hoặc một nửa của surrogate pair.
-- **Code point:** một giá trị Unicode từ `U+0000` đến `U+10FFFF`, ngoại trừ vùng surrogate không phải scalar value hợp lệ để mã hóa văn bản Unicode.
-- **Surrogate pair:** hai code unit UTF-16, một high surrogate và một low surrogate, cùng mã hóa một code point supplementary.
-- **Grapheme cluster:** một chuỗi code point được xem là một đơn vị ký tự hiển thị theo quy tắc phân đoạn văn bản. Một cluster có thể gồm nhiều code point, ví dụ chữ cái và combining mark hoặc emoji ghép bằng ZWJ.
+- **`char` / UTF-16 code unit:** a 16-bit primitive type in Java. One `char` can represent a BMP code point outside the surrogate range, or one half of a surrogate pair.
+- **Code point:** a Unicode value from `U+0000` to `U+10FFFF`, excluding the surrogate range which is not a valid scalar value for encoding Unicode text.
+- **Surrogate pair:** two UTF-16 code units, one high surrogate and one low surrogate, together encoding a supplementary code point.
+- **Grapheme cluster:** a sequence of code points treated as a single displayed character unit according to text segmentation rules. A cluster can consist of multiple code points, such as a base letter and combining mark or an emoji joined by ZWJ.
 
-Ví dụ về số lượng khác nhau:
+Examples of differing counts:
 
-| Nội dung | Số code point | Số UTF-16 code unit (`String.length()`) | Ghi chú |
+| Content | Number of code points | Number of UTF-16 code units (`String.length()`) | Notes |
 |---|---:|---:|---|
-| `A` | 1 | 1 | Ký tự BMP |
-| `🚀` | 1 | 2 | Code point supplementary |
-| `e` + dấu sắc kết hợp (`e\u0301`) | 2 | 2 | Thường hiển thị như một grapheme cluster |
-| Emoji gia đình có ZWJ | Nhiều | Nhiều | Có thể hiển thị như một grapheme cluster |
+| `A` | 1 | 1 | BMP character |
+| `🚀` | 1 | 2 | Supplementary code point |
+| `e` + combining acute accent (`e\u0301`) | 2 | 2 | Typically rendered as one grapheme cluster |
+| Family emoji with ZWJ | Multiple | Multiple | Can render as one grapheme cluster |
 
-Không có một phép đếm duy nhất phù hợp cho mọi mục đích. Giới hạn độ dài cột trong database có thể tính theo byte hoặc code unit; giới hạn giao diện có thể tính theo grapheme cluster; thuật toán phân loại Unicode thường làm việc theo code point. Hãy xác định đơn vị cần đo trước khi chọn API.
+No single count suits every purpose. A database column length limit may be measured in bytes or code units; a UI limit may be measured in grapheme clusters; Unicode classification algorithms typically operate on code points. Determine the unit to measure before choosing an API.
 
-## 3. Vì sao xử lý từng char có thể sai?
+## 3. Why processing char by char can fail
 
-`String.length()` trả về số UTF-16 code unit, còn `charAt(index)` trả về một code unit. Với chuỗi có emoji, hai chỉ số liên tiếp có thể là hai nửa của cùng một code point.
+`String.length()` returns the number of UTF-16 code units, while `charAt(index)` returns a single code unit. In a string containing an emoji, two consecutive indices can be the two halves of the same code point.
 
 ```java
 String text = "A🚀B";
 
 System.out.println(text.length()); // 4 code units
-System.out.println(text.charAt(1)); // high surrogate, không phải rocket hoàn chỉnh
+System.out.println(text.charAt(1)); // high surrogate, not the complete rocket
 System.out.println(text.charAt(2)); // low surrogate
 ```
 
-Vòng lặp kiểu sau không xử lý đúng mọi code point:
+A loop like the following does not handle every code point properly:
 
 ```java
 for (int i = 0; i < text.length(); i++) {
@@ -71,7 +71,7 @@ for (int i = 0; i < text.length(); i++) {
 }
 ```
 
-Với `🚀`, vòng lặp nhìn thấy hai surrogate riêng. Các hàm nhận `char` không thể nhận biết đó là một code point supplementary. Nếu cần phân loại Unicode, duyệt theo code point:
+For `🚀`, the loop sees two separate surrogates. Methods taking `char` cannot recognize that they form a supplementary code point. If Unicode classification is needed, iterate by code point:
 
 ```java
 text.codePoints().forEach(codePoint -> {
@@ -80,13 +80,13 @@ text.codePoints().forEach(codePoint -> {
 });
 ```
 
-Kết quả code point của chuỗi `A🚀B` lần lượt là `U+0041`, `U+1F680` và `U+0042`.
+The code points of the string `A🚀B` are `U+0041`, `U+1F680`, and `U+0042`, respectively.
 
-## 4. Duyệt String theo code point
+## 4. Iterating over a String by code point
 
-### Dùng codePoints()
+### Using codePoints()
 
-`String.codePoints()` trả về `IntStream` chứa code point được giải mã từ UTF-16. Đây là lựa chọn gọn khi cần lọc, đếm hoặc biến đổi theo code point:
+`String.codePoints()` returns an `IntStream` containing code points decoded from UTF-16. This is a concise option when you need to filter, count, or transform by code point:
 
 ```java
 String text = "A🚀B";
@@ -100,11 +100,11 @@ text.codePoints()
         .forEach(cp -> System.out.print(Character.toString(cp)));
 ```
 
-`codePoints()` tạo stream theo thứ tự chuỗi. Một surrogate pair hợp lệ được đưa ra như một code point; surrogate đơn lẻ không ghép thành pair vẫn được đưa ra như giá trị code unit tương ứng. Nếu dữ liệu có thể chứa UTF-16 không hợp lệ, cần quyết định rõ cách kiểm tra hoặc từ chối.
+`codePoints()` streams in string order. A valid surrogate pair is emitted as a single code point; an unpaired surrogate that does not form a pair is still emitted as its corresponding code unit value. If the input can contain invalid UTF-16, decide explicitly how to validate or reject it.
 
-### Dùng codePointAt() và offsetByCodePoints()
+### Using codePointAt() and offsetByCodePoints()
 
-Khi cần duyệt bằng vòng lặp hoặc thao tác tại một vị trí cụ thể, dùng `codePointAt` và `Character.charCount` để tăng chỉ số đúng số code unit:
+When you need to iterate using a loop or operate at a specific index, use `codePointAt` and `Character.charCount` to advance the index by the proper number of code units:
 
 ```java
 String text = "A🚀B";
@@ -116,9 +116,9 @@ for (int index = 0; index < text.length();) {
 }
 ```
 
-`Character.charCount(codePoint)` trả về 1 với code point BMP và 2 với code point supplementary. Cách này giúp không tách surrogate pair hợp lệ.
+`Character.charCount(codePoint)` returns `1` for BMP code points and `2` for supplementary code points. This approach avoids splitting a valid surrogate pair.
 
-Nếu cần tính vị trí code unit tương ứng với một số lượng code point tính từ đầu:
+If you need to compute the code unit position corresponding to a given number of code points from the start:
 
 ```java
 String text = "A🚀B";
@@ -128,11 +128,11 @@ System.out.println(indexAfterTwoCodePoints); // 3 UTF-16 code units
 System.out.println(text.charAt(indexAfterTwoCodePoints)); // B
 ```
 
-`offsetByCodePoints` trả về chỉ số UTF-16, không phải chỉ số code point. Điều này hữu ích khi một API khác yêu cầu index theo `String`, nhưng cần nhớ hai hệ chỉ số khác nhau.
+`offsetByCodePoints` returns a UTF-16 index, not a code point index. This is useful when another API requires a `String` index, while remembering that the two indexing systems differ.
 
-## 5. Đếm code point và tạo chuỗi từ code point
+## 5. Counting code points and creating strings from code points
 
-`codePointCount(beginIndex, endIndex)` đếm số code point trong đoạn UTF-16 được chỉ định:
+`codePointCount(beginIndex, endIndex)` counts the number of code points in the specified UTF-16 range:
 
 ```java
 String text = "A🚀B";
@@ -141,7 +141,7 @@ int codePoints = text.codePointCount(0, text.length());
 System.out.println(codePoints); // 3
 ```
 
-Để tạo chuỗi từ một code point, dùng `Character.toChars` hoặc `StringBuilder.appendCodePoint`:
+To build a string from a code point, use `Character.toChars` or `StringBuilder.appendCodePoint`:
 
 ```java
 int rocket = 0x1F680;
@@ -157,7 +157,7 @@ builder.appendCodePoint('B');
 System.out.println(builder); // A🚀B
 ```
 
-Trước khi nhận một giá trị `int` không tin cậy làm code point, có thể kiểm tra bằng `Character.isValidCodePoint`. Lưu ý vùng surrogate `U+D800`–`U+DFFF` nằm trong khoảng số mà `isValidCodePoint` chấp nhận, nhưng không phải Unicode scalar value hợp lệ. Nếu cần bảo đảm scalar value, hãy từ chối các giá trị surrogate:
+Before accepting an untrusted `int` value as a code point, you can check it with `Character.isValidCodePoint`. Note that the surrogate range `U+D800`–`U+DFFF` falls within the numeric range accepted by `isValidCodePoint`, but it is not a valid Unicode scalar value. If scalar values must be guaranteed, reject surrogate values:
 
 ```java
 static boolean isUnicodeScalarValue(int codePoint) {
@@ -167,14 +167,14 @@ static boolean isUnicodeScalarValue(int codePoint) {
 }
 ```
 
-## 6. Surrogate pair và UTF-16
+## 6. Surrogate pairs and UTF-16
 
-UTF-16 dùng một code unit cho code point trong BMP ngoài vùng surrogate, và hai code unit cho code point supplementary. Hai vùng surrogate được chia như sau:
+UTF-16 uses one code unit for BMP code points outside the surrogate range, and two code units for supplementary code points. The two surrogate ranges are divided as follows:
 
-- High surrogate: `U+D800` đến `U+DBFF`.
-- Low surrogate: `U+DC00` đến `U+DFFF`.
+- High surrogate: `U+D800` to `U+DBFF`.
+- Low surrogate: `U+DC00` to `U+DFFF`.
 
-Một pair hợp lệ gồm high surrogate đứng trước low surrogate. Java cung cấp API để kiểm tra và kết hợp:
+A valid pair consists of a high surrogate followed by a low surrogate. Java provides APIs to check and combine them:
 
 ```java
 char high = '\uD83D';
@@ -187,13 +187,13 @@ int codePoint = Character.toCodePoint(high, low);
 System.out.printf("U+%04X%n", codePoint); // U+1F680
 ```
 
-Không tự ghép hai `char` bằng phép cộng hoặc tự tính surrogate nếu không có lý do đặc biệt. `Character.toCodePoint`, `Character.toChars`, `codePointAt` và `appendCodePoint` đã cung cấp các phép chuyển đổi chuẩn.
+Do not combine two `char`s via addition or calculate surrogates manually without a specific reason. `Character.toCodePoint`, `Character.toChars`, `codePointAt`, and `appendCodePoint` already provide the standard conversions.
 
-Một `String` Java có thể chứa surrogate không ghép cặp vì UTF-16 code unit có thể được tạo trực tiếp từ `char` hoặc đến từ nguồn dữ liệu không hợp lệ. Các API code point không tự động biến mọi chuỗi thành dữ liệu Unicode hợp lệ; nếu yêu cầu đầu vào phải là Unicode scalar values, cần xác thực surrogate pair trước khi lưu hoặc truyền đi.
+A Java `String` can contain unpaired surrogates because UTF-16 code units can be constructed directly from `char` values or come from invalid data sources. Code point APIs do not automatically turn arbitrary strings into valid Unicode data; if inputs are required to be Unicode scalar values, validate surrogate pairs before storing or transmitting them.
 
-## 7. Dùng Character API nhận int thay vì char
+## 7. Using Character APIs that take int instead of char
 
-Nhiều phương thức `Character` có overload nhận `char` và overload nhận `int`. Khi xử lý toàn bộ Unicode, chọn overload `int`:
+Many `Character` methods have an overload taking `char` and an overload taking `int`. When handling full Unicode, choose the `int` overload:
 
 ```java
 String text = "A中🚀";
@@ -208,25 +208,25 @@ text.codePoints().forEach(cp -> {
 });
 ```
 
-Một số phương thức hữu ích:
+Some useful methods:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `Character.isLetter(int)` | Kiểm tra code point thuộc nhóm chữ cái |
-| `Character.isDigit(int)` | Kiểm tra chữ số theo thuộc tính Unicode |
-| `Character.isWhitespace(int)` | Kiểm tra ký tự được phân loại là whitespace theo định nghĩa Java |
-| `Character.getType(int)` | Lấy general category của code point |
-| `Character.toUpperCase(int)` / `toLowerCase(int)` | Chuyển đổi hoa/thường ở mức một code point |
-| `Character.isValidCodePoint(int)` | Kiểm tra giá trị nằm trong khoảng code point Unicode |
-| `Character.charCount(int)` | Số UTF-16 code unit cần để biểu diễn code point |
+| `Character.isLetter(int)` | Checks whether the code point belongs to the letter category |
+| `Character.isDigit(int)` | Checks for a digit according to Unicode properties |
+| `Character.isWhitespace(int)` | Checks whether the character is classified as whitespace by Java's definition |
+| `Character.getType(int)` | Gets the general category of the code point |
+| `Character.toUpperCase(int)` / `toLowerCase(int)` | Single-code-point case conversion |
+| `Character.isValidCodePoint(int)` | Checks whether the value is within the Unicode code point range |
+| `Character.charCount(int)` | Number of UTF-16 code units needed to represent the code point |
 
-Không dùng `Character.isWhitespace` như một phép kiểm tra mọi ký tự trông giống khoảng trắng trong mọi ngôn ngữ. Unicode có nhiều separator và format character với ý nghĩa khác nhau; hãy chọn thuộc tính phù hợp với yêu cầu đầu vào.
+Do not use `Character.isWhitespace` as a check for every whitespace-looking character across all languages. Unicode has many separators and format characters with distinct semantics; choose the property matching the input requirements.
 
-## 8. Code point và ký tự hiển thị (grapheme cluster)
+## 8. Code points and display characters (grapheme clusters)
 
-Ngay cả khi duyệt đúng code point, chương trình vẫn chưa chắc đang thao tác theo ký tự mà người dùng nhìn thấy. Một chữ có dấu kết hợp có thể gồm chữ cái cơ sở và combining mark. Một emoji có thể gồm nhiều code point nối với nhau bằng ZWJ hoặc có variation selector và modifier.
+Even when iterating code points accurately, a program is not necessarily operating on the characters a user sees. An accented letter can consist of a base letter and a combining mark. An emoji can consist of multiple code points joined by ZWJ or accompanied by variation selectors and modifiers.
 
-Ví dụ:
+Example:
 
 ```java
 String composed = "é";       // U+00E9
@@ -239,9 +239,9 @@ System.out.println(composed.codePointCount(0, composed.length()));   // 1
 System.out.println(decomposed.codePointCount(0, decomposed.length())); // 2
 ```
 
-Hai chuỗi có thể hiển thị giống nhau nhưng có cách mã hóa khác nhau. Cả hai trường hợp thường được người dùng cảm nhận như một grapheme cluster.
+Two strings can look identical yet have different encodings. Both cases are typically perceived by users as a single grapheme cluster.
 
-Java cung cấp `BreakIterator.getCharacterInstance(...)` để tìm ranh giới ký tự theo locale:
+Java provides `BreakIterator.getCharacterInstance(...)` to find character boundaries according to a locale:
 
 ```java
 import java.text.BreakIterator;
@@ -258,17 +258,17 @@ for (int end = iterator.next(); end != BreakIterator.DONE;
 }
 ```
 
-`BreakIterator` trả về các ranh giới theo dữ liệu và quy tắc phân đoạn của JDK. Nếu ứng dụng cần tuân thủ chính xác phiên bản mới nhất của Unicode Extended Grapheme Cluster (UAX #29), đặc biệt với chuỗi emoji phức tạp, hãy xác minh hành vi của JDK mục tiêu hoặc dùng thư viện Unicode chuyên dụng như ICU4J. Không giả định một code point tương đương một grapheme cluster.
+`BreakIterator` returns boundaries according to the JDK's segmentation data and rules. If an application requires strict compliance with the latest Unicode Extended Grapheme Cluster rules (UAX #29), especially for complex emoji sequences, verify the behavior on the target JDK or use a dedicated Unicode library such as ICU4J. Do not assume one code point equals one grapheme cluster.
 
-## 9. Chuẩn hóa Unicode trước khi so sánh
+## 9. Unicode normalization before comparison
 
-Hai chuỗi có thể hiển thị giống nhau nhưng có dãy code point khác nhau. Unicode normalization cung cấp các dạng chuẩn hóa để biểu diễn những chuỗi tương đương theo quy tắc chuẩn hóa:
+Two strings can look identical yet have different code point sequences. Unicode normalization provides standard forms to represent strings that are equivalent under normalization rules:
 
-- **NFC:** canonical decomposition rồi canonical composition khi có thể; thường tạo dạng ghép.
-- **NFD:** canonical decomposition; biểu diễn ký tự ghép thành ký tự cơ sở và dấu kết hợp khi áp dụng.
-- **NFKC/NFKD:** ngoài canonical equivalence còn áp dụng compatibility mappings; có thể làm mất các khác biệt định dạng hoặc ý nghĩa cần giữ.
+- **NFC:** canonical decomposition followed by canonical composition where possible; typically produces composed forms.
+- **NFD:** canonical decomposition; decomposes composed characters into base characters and combining marks where applicable.
+- **NFKC/NFKD:** in addition to canonical equivalence, applies compatibility mappings; may discard formatting or semantic distinctions that should be preserved.
 
-Ví dụ dùng `Normalizer`:
+Example using `Normalizer`:
 
 ```java
 import java.text.Normalizer;
@@ -282,15 +282,15 @@ String normalizedB = Normalizer.normalize(decomposed, Normalizer.Form.NFC);
 System.out.println(normalizedA.equals(normalizedB)); // true
 ```
 
-Nếu nghiệp vụ cần so sánh chuỗi theo canonical equivalence, chuẩn hóa cả hai về cùng một form trước khi so sánh. Không áp dụng NFKC/NFKD một cách tùy tiện cho nội dung hiển thị, mật khẩu hoặc định danh nếu chưa xác định rõ chính sách, vì compatibility normalization có thể gộp những ký tự vốn được phân biệt.
+If business logic requires comparing strings under canonical equivalence, normalize both to the same form before comparing. Do not apply NFKC/NFKD indiscriminately to display content, passwords, or identifiers without a clearly defined policy, as compatibility normalization can merge characters that were meant to remain distinct.
 
-Normalization không phải phép chuyển mã hóa byte. Nó biến đổi chuỗi code point theo quy tắc Unicode; việc encode thành UTF-8 là bước riêng.
+Normalization is not a byte encoding conversion. It transforms code point sequences according to Unicode rules; encoding to UTF-8 is a separate step.
 
-## 10. Chuyển đổi hoa/thường và locale
+## 10. Case conversion and locale
 
-Chuyển đổi hoa/thường có thể phụ thuộc ngôn ngữ. Ví dụ chữ `I` có quy tắc khác nhau trong tiếng Thổ Nhĩ Kỳ và một số locale khác. Không dùng default locale của máy chủ để chuẩn hóa khóa giao thức hoặc identifier mà yêu cầu không phụ thuộc ngôn ngữ.
+Case conversion can be language-dependent. For example, the letter `I` has different rules in Turkish and certain other locales. Do not use the server's default locale to normalize protocol keys or identifiers that must be language-independent.
 
-Với chuỗi dùng trong giao thức hoặc phép chuyển đổi trung lập locale, chỉ định `Locale.ROOT`:
+For strings used in protocols or locale-neutral conversions, specify `Locale.ROOT`:
 
 ```java
 import java.util.Locale;
@@ -300,7 +300,7 @@ String normalized = headerName.toUpperCase(Locale.ROOT);
 System.out.println(normalized); // CONTENT-TYPE
 ```
 
-Với nội dung hiển thị cho người dùng, truyền locale phù hợp với ngôn ngữ giao diện:
+For user-facing text, pass the locale matching the UI language:
 
 ```java
 String text = "istanbul";
@@ -308,11 +308,11 @@ String turkishUpper = text.toUpperCase(Locale.forLanguageTag("tr"));
 System.out.println(turkishUpper);
 ```
 
-`Character.toUpperCase(int)` chỉ chuyển đổi một code point và không thể biểu diễn các trường hợp chuyển đổi một-nhiều code point. `String.toUpperCase(Locale)` và `toLowerCase(Locale)` làm việc ở mức chuỗi và có thể thay đổi độ dài. Với so sánh không phân biệt hoa/thường theo ngôn ngữ, cần xác định rõ quy tắc locale và Unicode; `equalsIgnoreCase` không phải một triển khai đầy đủ của mọi quy tắc linguistic collation hoặc Unicode full case folding.
+`Character.toUpperCase(int)` converts only a single code point and cannot represent one-to-many code point mappings. `String.toUpperCase(Locale)` and `toLowerCase(Locale)` operate at the string level and can change string length. For language-sensitive case-insensitive comparisons, define the locale and Unicode rules explicitly; `equalsIgnoreCase` is not a complete implementation of all linguistic collation rules or Unicode full case folding.
 
-## 11. So sánh và sắp xếp chuỗi theo ngôn ngữ
+## 11. Comparing and sorting strings by language
 
-`String.compareTo()` so sánh theo thứ tự từ điển của các đơn vị UTF-16, không phải quy tắc sắp xếp tự nhiên của mọi ngôn ngữ. Khi sắp xếp tên người hoặc văn bản hiển thị, dùng `Collator` với locale phù hợp:
+`String.compareTo()` compares by the lexicographical order of UTF-16 code units, not the natural sorting rules of every language. When sorting people's names or display text, use `Collator` with the appropriate locale:
 
 ```java
 import java.text.Collator;
@@ -327,11 +327,11 @@ names.sort(collator);
 System.out.println(names);
 ```
 
-Kết quả sắp xếp phụ thuộc dữ liệu locale và phiên bản thư viện/JDK. Không dùng thứ tự `compareTo()` thay cho collation theo ngôn ngữ khi sản phẩm cần thứ tự từ điển phù hợp với người dùng.
+Sorting results depend on locale data and the JDK/library version. Do not use `compareTo()` ordering in place of language-specific collation when the product requires user-appropriate alphabetical ordering.
 
-## 12. Charset và dữ liệu đầu vào
+## 12. Charsets and input data
 
-`String` lưu nội dung theo UTF-16, nhưng dữ liệu từ file, mạng hoặc database thường đi qua byte stream. Khi chuyển byte thành text, hãy chỉ định charset rõ ràng:
+`String` stores content as UTF-16, whereas data from files, networks, or databases usually travels through byte streams. When converting bytes to text, specify the charset explicitly:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -342,9 +342,9 @@ String text = new String(bytes, StandardCharsets.UTF_8);
 System.out.println(text);
 ```
 
-JDK 18 trở lên dùng UTF-8 làm default charset trong phần lớn môi trường chuẩn theo JEP 400, nhưng vẫn nên chỉ định charset ở ranh giới file/network để hợp đồng dữ liệu rõ ràng và không phụ thuộc cấu hình môi trường.
+JDK 18 and later use UTF-8 as the default charset in most standard environments under JEP 400, yet specifying the charset at file/network boundaries keeps data contracts explicit and independent of environment configuration.
 
-Nếu cần từ chối dữ liệu UTF-8 malformed thay vì thay bằng ký tự thay thế, dùng decoder với `CodingErrorAction.REPORT`:
+If malformed UTF-8 data must be rejected instead of replaced with a replacement character, use a decoder with `CodingErrorAction.REPORT`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -361,33 +361,33 @@ static String decodeUtf8Strict(byte[] bytes) throws CharacterCodingException {
 }
 ```
 
-Đối với dữ liệu không tin cậy, chọn chính sách rõ ràng: thay thế dữ liệu lỗi, từ chối, hoặc ghi nhận để xử lý. Đừng giả định mọi `String` đều được tạo từ một byte sequence UTF-8 hợp lệ; mã Java có thể tạo chuỗi chứa surrogate đơn lẻ.
+For untrusted data, choose an explicit policy: replace invalid data, reject it, or log it for handling. Never assume every `String` was constructed from a valid UTF-8 byte sequence; Java code can construct strings containing lone surrogates.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common mistakes and how to fix them
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Solution |
 |---|---|---|
-| `length()` lớn hơn số ký tự hiển thị | `length()` đếm UTF-16 code unit | Dùng `codePointCount` nếu cần đếm code point; dùng grapheme segmentation nếu cần ký tự hiển thị |
-| `charAt()` trả về ký tự lạ khi đọc emoji | Chỉ lấy một nửa surrogate pair | Dùng `codePointAt` hoặc `codePoints()` |
-| `Character.isLetter(char)` không nhận diện ký tự supplementary | Overload `char` không thể chứa code point đó | Dùng `Character.isLetter(int)` trên code point |
-| Hai chuỗi nhìn giống nhau nhưng `equals()` trả false | Hai chuỗi có thể dùng canonical representations khác nhau | Chuẩn hóa về NFC/NFD theo chính sách dữ liệu trước khi so sánh |
-| Chuyển hoa/thường khác nhau giữa máy chủ | Dùng default locale không cố định | Chỉ định `Locale.ROOT` hoặc locale nghiệp vụ |
-| Sắp xếp tên không đúng thứ tự ngôn ngữ | `String.compareTo()` không phải linguistic collation | Dùng `Collator` với locale phù hợp |
-| Tách sai emoji hoặc chữ có dấu | Đang tách theo `char` hoặc code point trong khi cần grapheme cluster | Dùng character boundary iterator hoặc thư viện Unicode chuyên dụng |
-| Byte đọc vào thành ký tự thay thế | Charset không đúng hoặc dữ liệu malformed | Chỉ định UTF-8/charset đúng và chọn chính sách decoder rõ ràng |
+| `length()` is larger than the number of displayed characters | `length()` counts UTF-16 code units | Use `codePointCount` when counting code points; use grapheme segmentation when counting displayed characters |
+| `charAt()` returns strange characters when reading an emoji | Only retrieves half of a surrogate pair | Use `codePointAt` or `codePoints()` |
+| `Character.isLetter(char)` fails to recognize supplementary characters | The `char` overload cannot hold that code point | Use `Character.isLetter(int)` on the code point |
+| Two identical-looking strings return `false` for `equals()` | The two strings may use different canonical representations | Normalize to NFC/NFD according to the data policy before comparing |
+| Case conversion differs across servers | Relying on an unfixed default locale | Specify `Locale.ROOT` or the business locale |
+| Name sorting does not match language order | `String.compareTo()` is not linguistic collation | Use `Collator` with the appropriate locale |
+| Splitting emojis or accented letters incorrectly | Splitting by `char` or code point when grapheme clusters are needed | Use a character boundary iterator or a dedicated Unicode library |
+| Bytes read in become replacement characters | Wrong charset or malformed data | Specify UTF-8/the correct charset and choose an explicit decoder policy |
 
-## 14. Checklist xử lý Unicode trong Java 21
+## 14. Checklist for handling Unicode in Java 21
 
-- Nhớ dữ liệu thuộc tính `Character` trong Java 21 dựa trên Unicode 15.0.
-- Không đồng nhất `char`, UTF-16 code unit, code point và grapheme cluster.
-- Dùng `codePoints()` hoặc `codePointAt()` khi xử lý toàn bộ Unicode.
-- Dùng overload `Character` nhận `int` cho các thao tác theo code point.
-- Dùng `offsetByCodePoints()` khi cần chuyển số lượng code point thành chỉ số UTF-16.
-- Kiểm tra surrogate pair nếu đầu vào cần là Unicode scalar values hợp lệ.
-- Dùng `BreakIterator` hoặc thư viện Unicode phù hợp khi cần phân đoạn ký tự hiển thị.
-- Chuẩn hóa NFC/NFD khi nghiệp vụ cần canonical equivalence; thận trọng với NFKC/NFKD.
-- Chỉ định locale cho chuyển đổi hoa/thường và collation.
-- Chỉ định charset rõ ràng khi đọc/ghi byte; dùng decoder strict khi cần từ chối dữ liệu lỗi.
-- Đo độ dài theo đúng đơn vị nghiệp vụ: byte, UTF-16 code unit, code point hay grapheme cluster.
+- Remember that `Character` property data in Java 21 is based on Unicode 15.0.
+- Do not equate `char`, UTF-16 code unit, code point, and grapheme cluster.
+- Use `codePoints()` or `codePointAt()` when processing full Unicode.
+- Use `Character` overloads taking `int` for code-point-level operations.
+- Use `offsetByCodePoints()` when converting a number of code points into a UTF-16 index.
+- Validate surrogate pairs if inputs must be valid Unicode scalar values.
+- Use `BreakIterator` or an appropriate Unicode library when segmenting displayed characters.
+- Normalize with NFC/NFD when business rules require canonical equivalence; be cautious with NFKC/NFKD.
+- Specify locales for case conversions and collation.
+- Specify charsets explicitly when reading/writing bytes; use a strict decoder when rejecting malformed data.
+- Measure lengths in the exact unit required by business rules: bytes, UTF-16 code units, code points, or grapheme clusters.
 
-Java 21 hỗ trợ Unicode 15.0 trong các thuộc tính ký tự, nhưng `char` vẫn chỉ là một UTF-16 code unit. Để xử lý văn bản quốc tế chính xác, hãy chọn đúng tầng biểu diễn: code unit cho thao tác UTF-16, code point cho thuộc tính Unicode, grapheme cluster cho đơn vị hiển thị, và normalization/locale cho so sánh hoặc trình bày theo ngôn ngữ.
+Java 21 supports Unicode 15.0 in character properties, yet `char` remains a single UTF-16 code unit. To process international text accurately, choose the right representation layer: code units for UTF-16 operations, code points for Unicode properties, grapheme clusters for display units, and normalization/locale for language-aware comparison or presentation.

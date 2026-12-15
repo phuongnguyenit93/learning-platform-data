@@ -1,86 +1,86 @@
-# Canonical constructor tường minh khi khởi tạo record trong Java
+# Explicit Canonical Constructor When Constructing a Record in Java
 
-> **Phạm vi:** Java 14 – *Khởi tạo record* – **Canonical constructor tường minh**. `record` được giới thiệu dưới dạng preview từ Java 14, nhưng **đã trở thành tính năng chính thức từ Java 16**. Bài này sử dụng **ngữ nghĩa và cú pháp record hiện hành**, chạy với Java 17+ mà không cần `--enable-preview`. Không sử dụng quy tắc của những phiên bản preview đã thay đổi.
+> **Scope:** Java 14 – *Record construction* – **Explicit canonical constructor**. `record` was introduced as a preview feature in Java 14, but **became a standard feature in Java 16**. This article uses **current record semantics and syntax**, running on Java 17+ without `--enable-preview`. Do not use rules from preview versions that have since changed.
 
-## 1. Canonical constructor là gì?
+## 1. What is a canonical constructor?
 
-Một `record` mô tả một nhóm dữ liệu với các thành phần (*record components*) được khai báo trong phần đầu:
+A `record` describes a group of data with components (*record components*) declared in the header:
 
 ~~~java
 record Point(int x, int y) {}
 ~~~
 
-Ở đây, `x` và `y` là **record components**. Compiler tạo các thành phần hỗ trợ theo hợp đồng của record, bao gồm:
+Here, `x` and `y` are **record components**. The compiler generates the supporting members according to the record contract, including:
 
-- Trường lưu dữ liệu `private final` tương ứng với mỗi component.
-- Accessor `x()` và `y()` (không phải `getX()`/`getY()` theo quy ước JavaBean).
-- Các phương thức `equals`, `hashCode` và `toString` dựa trên thành phần record.
-- Một **canonical constructor** nhận **đúng một tham số cho mỗi component theo đúng thứ tự và kiểu**, ví dụ `Point(int x, int y)`.
+- A `private final` backing field corresponding to each component.
+- Accessors `x()` and `y()` (not `getX()`/`getY()` per the JavaBean convention).
+- `equals`, `hashCode`, and `toString` methods based on the record components.
+- A **canonical constructor** accepting **exactly one parameter for each component in the exact order and type**, for example `Point(int x, int y)`.
 
-Khi không khai báo constructor, compiler tạo canonical constructor **ngầm định**, tương đương về ý nghĩa với việc nhận các giá trị và gán cho trường tương ứng. Chẳng hạn `new Point(2, 3)` tạo một `Point` có `x() == 2`, `y() == 3`.
+When no constructor is declared, the compiler generates an **implicit** canonical constructor, semantically equivalent to taking the values and assigning them to the corresponding fields. For instance, `new Point(2, 3)` creates a `Point` with `x() == 2`, `y() == 3`.
 
-**Canonical constructor tường minh** (*explicit canonical constructor*, dạng thông thường hay *normal canonical constructor*) là constructor do lập trình viên viết với **đầy đủ danh sách tham số**, cho phép kiểm tra và chuẩn hóa dữ liệu, rồi **tự gán các trường final của record**.
+An **explicit canonical constructor** (the normal form, or *normal canonical constructor*) is a constructor written by the programmer with the **full parameter list**, allowing data validation and normalization, and then **explicitly assigning the record's final fields**.
 
-Ví dụ tối thiểu, đặt trong một file Java cùng khai báo record:
+Minimal example, placed in a Java file with the record declaration:
 
 ~~~java
 record Point(int x, int y) {
-    Point(int x, int y) { // canonical constructor tường minh
+    Point(int x, int y) { // explicit canonical constructor
         this.x = x;
         this.y = y;
     }
 }
 ~~~
 
-Điểm phân biệt cốt lõi: trong constructor **tường minh dạng đầy đủ**, Java **không tự thêm các phép gán component ở cuối thân hàm**. Người viết phải bảo đảm mỗi trường của component được khởi tạo trên mọi đường đi kết thúc constructor bình thường. Trái lại, **compact canonical constructor** có cơ chế gán tự động ở cuối; xem mục 5.
+Key distinction: in a **normal explicit** constructor, Java **does not automatically append component assignments at the end of the body**. The author must ensure every component field is initialized on every normal completion path of the constructor. In contrast, a **compact canonical constructor** has an automatic assignment mechanism at the end; see section 5.
 
-## 2. Khi nào cần tự viết canonical constructor?
+## 2. When should you write a canonical constructor yourself?
 
-Hãy viết constructor tường minh khi việc tạo record phải thỏa **bất biến dữ liệu** (*invariant*) hoặc cần quyết định giá trị nào thực sự lưu vào các trường:
+Write an explicit constructor when record creation must satisfy **data invariants** or when you need to decide what values are actually stored in the fields:
 
-1. **Kiểm tra đầu vào:** tên không null/rỗng, số lượng phải dương, khoảng giá trị hợp lệ.
-2. **Chuẩn hóa:** bỏ khoảng trắng đầu/cuối, chuẩn hóa định dạng theo quy tắc miền dữ liệu.
-3. **Sao chép phòng vệ:** tránh bên gọi sửa dữ liệu của record qua `List`/mảng mutable sau khi khởi tạo.
-4. **Gán rõ ràng từng trường:** cần thấy rành mạch giá trị cuối cùng của từng component.
-5. **Thực thi một điểm khởi tạo thống nhất:** các constructor overload phải đi qua canonical constructor, tránh tạo record không hợp lệ.
+1. **Input validation:** non-null/non-empty name, positive quantity, valid value range.
+2. **Normalization:** stripping leading/trailing whitespace, normalizing formats according to domain rules.
+3. **Defensive copying:** preventing callers from mutating the record's data through a mutable `List`/array after construction.
+4. **Explicit assignment per field:** needing to clearly see the final value of each component.
+5. **Enforcing a single unified construction point:** overloaded constructors must go through the canonical constructor, avoiding invalid record creation.
 
-Record là kiểu phù hợp với **đối tượng dữ liệu có cấu trúc ổn định**, không tự biến một thiết kế phức tạp nhiều trạng thái thay đổi thành bất biến. Một record không được khai báo thêm trường instance thông thường ngoài những trường được sinh từ components; vẫn có thể khai báo phương thức, constructor overload, static fields/static methods và triển khai interface. Record ngầm định là `final`; không kế thừa một lớp tùy ý.
+A record is suitable for **data objects with a stable structure**, not for turning a complex design with lots of mutable state into an immutable one by itself. A record cannot declare additional ordinary instance fields beyond those generated from its components; it can still declare methods, overloaded constructors, static fields/static methods, and implement interfaces. A record is implicitly `final`; it cannot extend an arbitrary class.
 
-## 3. Cú pháp và các ràng buộc bắt buộc
+## 3. Syntax and mandatory constraints
 
-Với record sau:
+Given the following record:
 
 ~~~java
 public record Product(String sku, int quantity) {
     public Product(String sku, int quantity) {
-        // Kiểm tra, chuẩn hóa...
+        // Validation, normalization...
         this.sku = sku;
         this.quantity = quantity;
     }
 }
 ~~~
 
-Hãy nhớ những quy tắc **đang áp dụng trong Java hiện đại**:
+Remember the rules **that apply in modern Java**:
 
-| Thành phần | Quy tắc của explicit canonical constructor |
+| Element | Rule for an explicit canonical constructor |
 | --- | --- |
-| Tên | Trùng chính xác tên record, ở đây là `Product` |
-| Danh sách tham số | **Tên, kiểu và thứ tự** tương ứng với toàn bộ record components: `String sku, int quantity` |
-| `varargs` | Nếu component dùng `...` thì tham số canonical tương ứng cũng phải là varargs |
-| Quyền truy cập | Constructor phải có mức truy cập **ít nhất bằng record**; `public record` đòi hỏi canonical constructor `public` |
-| Type parameters | Constructor canonical **không được tự khai báo tham số kiểu generic**; record có thể generic |
-| `throws` | Canonical constructor **không được có `throws` clause** |
-| `this(...)` / `super(...)` | Thân canonical constructor **không được có explicit constructor invocation** |
-| Khởi tạo trường | Mọi component field `final` phải được gán đúng quy tắc definite assignment trước khi constructor hoàn tất bình thường |
-| Số lượng canonical constructor | Chỉ có thể có **một** canonical constructor; không khai báo cùng lúc bản đầy đủ và bản compact |
+| Name | Matches the record name exactly, here `Product` |
+| Parameter list | **Names, types, and order** correspond to all record components: `String sku, int quantity` |
+| `varargs` | If a component uses `...`, the corresponding canonical parameter must also be varargs |
+| Access level | The constructor must have at least the access level **of the record**; a `public record` requires a `public` canonical constructor |
+| Type parameters | A canonical constructor **must not declare its own generic type parameters**; the record itself can be generic |
+| `throws` | A canonical constructor **must not have a `throws` clause** |
+| `this(...)` / `super(...)` | The body of a canonical constructor **must not contain an explicit constructor invocation** |
+| Field initialization | Every `final` component field must be assigned according to definite assignment rules before the constructor completes normally |
+| Number of canonical constructors | There can be **only one** canonical constructor; you cannot declare both the normal form and the compact form at the same time |
 
-**Giải thích về tên tham số:** riêng canonical constructor, không thể đổi `sku` thành `code` dù cả hai là `String`. Điều kiện khớp tên là quy tắc cụ thể của record, chặt hơn phần lớn constructor của lớp thường.
+**Explanation of parameter names:** specifically for a canonical constructor, you cannot rename `sku` to `code` even though both are `String`. The name-matching condition is a record-specific rule, stricter than most ordinary class constructors.
 
-**Giải thích về visibility:** với `public record Product(...)` ở trên, constructor phải là `public Product(...)`. Với record package-private, constructor canonical có thể package-private hoặc `public` nhưng không thể `private`. Tính năng records ổn định từ Java 16; không dùng quy định cũ của Java 14 preview để quyết định access modifier.
+**Explanation of visibility:** for `public record Product(...)` above, the constructor must be `public Product(...)`. For a package-private record, the canonical constructor can be package-private or `public`, but cannot be `private`. Records have been stable since Java 16; do not use the old Java 14 preview rules to decide access modifiers.
 
-**Về ngoại lệ:** lệnh `throw new IllegalArgumentException(...)` hoặc `throw new NullPointerException(...)` **vẫn hợp lệ** trong constructor. Cấm `throws` clause không có nghĩa là không thể ném unchecked exception. Nếu phải đọc file/gọi API có checked exception, cân nhắc **static factory** bên ngoài canonical constructor (mục 7).
+**About exceptions:** `throw new IllegalArgumentException(...)` or `throw new NullPointerException(...)` statements **are still valid** inside the constructor. Forbidding a `throws` clause does not mean you cannot throw unchecked exceptions. If you must read a file or call an API that throws a checked exception, consider a **static factory** outside the canonical constructor (section 7).
 
-### Record generic vẫn có canonical constructor không generic
+### A generic record still has a non-generic canonical constructor
 
 ~~~java
 record Pair<L, R>(L left, R right) {
@@ -91,18 +91,18 @@ record Pair<L, R>(L left, R right) {
 }
 ~~~
 
-Đây là đoạn khai báo record độc lập hợp lệ: `L` và `R` là **tham số kiểu của record**, không phải type parameters mới do constructor tự khai báo. Constructor có đúng hai tham số từ record header.
+This is a valid standalone record declaration: `L` and `R` are the **record's type parameters**, not new type parameters declared by the constructor itself. The constructor has the exact two parameters from the record header.
 
-## 4. Chương trình hoàn chỉnh: kiểm tra, chuẩn hóa và sao chép phòng vệ
+## 4. Complete program: validation, normalization, and defensive copying
 
-Ví dụ thực tế: record `Member` lưu tên, cấp độ và danh sách vai trò. Hợp đồng đầu vào:
+Practical example: the `Member` record stores a name, level, and list of roles. Input contract:
 
-- `name` không null, không chỉ chứa khoảng trắng; giá trị lưu được chuẩn hóa bằng `strip()`.
+- `name` is non-null and not just whitespace; the stored value is normalized with `strip()`.
 - `level >= 1`.
-- `roles` không null và không bị bên gọi sửa ngầm sau khi khởi tạo.
-- Constructor một tham số `Member(String name)` cấp giá trị mặc định hợp lệ bằng cách **gọi canonical constructor**.
+- `roles` is non-null and cannot be silently mutated by the caller after construction.
+- The single-parameter constructor `Member(String name)` supplies valid defaults by **calling the canonical constructor**.
 
-Lưu nguyên chương trình vào **`RecordCanonicalDemo.java`**:
+Save the entire program to **`RecordCanonicalDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -113,7 +113,7 @@ public class RecordCanonicalDemo {
 
     public record Member(String name, int level, List<String> roles) {
 
-        // Canonical constructor TƯỜNG MINH: đủ tên/kiểu/thứ tự.
+        // EXPLICIT canonical constructor: full names/types/order.
         public Member(String name, int level, List<String> roles) {
             String normalizedName =
                     Objects.requireNonNull(name, "name").strip();
@@ -129,13 +129,13 @@ public class RecordCanonicalDemo {
             List<String> copy = List.copyOf(
                     Objects.requireNonNull(roles, "roles"));
 
-            // Mỗi trường final được gán đúng một lần.
+            // Each final field is assigned exactly once.
             this.name = normalizedName;
             this.level = level;
             this.roles = copy;
         }
 
-        // Constructor overload: phải ủy quyền tới canonical.
+        // Overloaded constructor: must delegate to the canonical constructor.
         public Member(String name) {
             this(name, 1, List.of("USER"));
         }
@@ -145,7 +145,7 @@ public class RecordCanonicalDemo {
         List<String> source = new ArrayList<>(List.of("READER"));
 
         Member member = new Member("  An  ", 2, source);
-        source.add("WRITER"); // sửa danh sách ban đầu
+        source.add("WRITER"); // modify the original list
 
         System.out.println(member);
         System.out.println(member.roles());
@@ -168,14 +168,14 @@ public class RecordCanonicalDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 RecordCanonicalDemo.java
 java RecordCanonicalDemo
 ~~~
 
-**Stdout trong OpenJDK 17+:**
+**Stdout on OpenJDK 17+:**
 
 ~~~text
 Member[name=An, level=2, roles=[READER]]
@@ -186,26 +186,26 @@ empty name
 immutable list
 ~~~
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-1. `"  An  "` được chuẩn hóa thành `"An"` **trước khi** lưu vào `this.name`. Accessor `name()` vì vậy trả tên đã chuẩn hóa.
-2. `List.copyOf(source)` tạo/sử dụng một danh sách **không cho sửa** với snapshot nội dung ban đầu. Việc thêm `"WRITER"` vào `source` sau đó không làm thay đổi `member.roles()`.
-3. Constructor overload `new Member("Mai")` gọi `this(name, 1, List.of("USER"))`, nên đi qua cùng kiểm tra và khởi tạo.
-4. `equals` được compiler cung cấp cho record dựa trên các component; hai `Member` có cùng giá trị được đánh giá bằng nhau. Với `List` chứa các chuỗi, phép so sánh dựa vào nội dung danh sách.
-5. Đầu vào tên chỉ có khoảng trắng gây `IllegalArgumentException`; danh sách từ `List.copyOf` gây `UnsupportedOperationException` khi cố sửa.
-6. `toString` của record thường hiển thị tên record và component theo dạng trong stdout, hữu ích để debug. Không nên dùng **chuỗi kết quả của `toString`** làm định dạng lưu trữ/giao tiếp ổn định vì nó không phải schema trao đổi dữ liệu.
+1. `"  An  "` is normalized to `"An"` **before** being stored in `this.name`. The `name()` accessor therefore returns the normalized name.
+2. `List.copyOf(source)` creates/uses an **unmodifiable** list with a snapshot of the original contents. Adding `"WRITER"` to `source` afterward does not change `member.roles()`.
+3. The overloaded constructor `new Member("Mai")` calls `this(name, 1, List.of("USER"))`, so it goes through the same validation and initialization.
+4. The compiler-provided `equals` for records is based on the components; two `Member` instances with the same values are evaluated as equal. For a `List` containing strings, the comparison is based on the list contents.
+5. A whitespace-only name triggers `IllegalArgumentException`; the list from `List.copyOf` throws `UnsupportedOperationException` when a modification is attempted.
+6. A record's `toString` typically displays the record name and components in the format shown in stdout, which is useful for debugging. You should not use the **resulting `toString` string** as a stable storage/interchange format because it is not a data exchange schema.
 
-**Lưu ý về bất biến:** record chỉ có các trường tham chiếu `final`, điều đó **không tự làm đối tượng được tham chiếu bất biến sâu**. `List.copyOf` bảo vệ cấu trúc danh sách; nếu các phần tử là object có thể thay đổi, chúng vẫn có thể bị sửa qua tham chiếu khác. Mảng còn cần xử lý riêng: nếu component là `byte[]`, sao chép trong constructor và khi trả qua accessor nếu muốn chống sửa dữ liệu; ngoài ra, `equals` mặc định của record với component mảng không so sánh nội dung mảng như `Arrays.equals`. Ưu tiên kiểu biểu diễn phù hợp với giá trị nghiệp vụ.
+**Note on immutability:** a record only has `final` reference fields, which **does not automatically make the referenced objects deeply immutable**. `List.copyOf` protects the list structure; if the elements are mutable objects, they can still be modified through other references. Arrays also need special handling: if a component is `byte[]`, copy it in the constructor and when returning from the accessor if you want to prevent modification; furthermore, the default `equals` of a record with an array component does not compare array contents like `Arrays.equals`. Prefer representations that match your business value semantics.
 
-## 5. So sánh ba hình thức canonical constructor
+## 5. Comparing the three canonical constructor forms
 
-| Hình thức | Cú pháp | Ai gán component fields? | Khi nên dùng |
+| Form | Syntax | Who assigns component fields? | When to use |
 | --- | --- | --- | --- |
-| **Ngầm định** | `record Point(int x, int y) {}` | Compiler | Chỉ cần mang giá trị, không cần xác thực/chuẩn hóa |
-| **Compact tường minh** | `Point { ... }` | Compiler gán từ tham số **sau thân khối** | Validate/normalize ngắn gọn |
-| **Normal tường minh** | `Point(int x, int y) { ... }` | **Lập trình viên phải tự gán** | Muốn chỉ rõ từng phép gán, luồng tạo dữ liệu và bản sao phòng vệ |
+| **Implicit** | `record Point(int x, int y) {}` | Compiler | Only carrying values, no validation/normalization needed |
+| **Explicit compact** | `Point { ... }` | Compiler assigns from parameters **after the block body** | Concise validation/normalization |
+| **Explicit normal** | `Point(int x, int y) { ... }` | **Programmer must assign manually** | Want to explicitly specify each assignment, data creation flow, and defensive copies |
 
-Ví dụ **compact canonical constructor**:
+Example of a **compact canonical constructor**:
 
 ~~~java
 import java.util.Objects;
@@ -216,12 +216,12 @@ record Label(String value) {
         if (value.isBlank()) {
             throw new IllegalArgumentException("value is blank");
         }
-        // Không viết this.value = value; trong compact constructor.
+        // Do not write this.value = value; in a compact constructor.
     }
 }
 ~~~
 
-Ở cuối thân `Label { ... }`, compiler gán trường `this.value` từ tham số `value` đã được chuẩn hóa. Vì vậy, **không được gán trực tiếp vào component field trong compact constructor**. Ví dụ tương đương về ý định bằng **normal explicit canonical constructor**:
+At the end of the `Label { ... }` body, the compiler assigns the `this.value` field from the normalized `value` parameter. Therefore, **you must not assign directly to a component field inside a compact constructor**. Semantically equivalent example using a **normal explicit canonical constructor**:
 
 ~~~java
 import java.util.Objects;
@@ -232,18 +232,18 @@ record FullLabel(String value) {
         if (cleaned.isBlank()) {
             throw new IllegalArgumentException("value is blank");
         }
-        this.value = cleaned; // bắt buộc tự gán trong dạng đầy đủ
+        this.value = cleaned; // manual assignment required in the normal form
     }
 }
 ~~~
 
-Hai record trong các ví dụ có **tên khác nhau** để minh họa độc lập. Trong **cùng một record**, không được khai báo cả `Label(String value)` và `Label { ... }`: đó là hai cách khai báo cùng một canonical constructor, gây lỗi biên dịch.
+The two records in the examples have **different names** to illustrate them independently. Inside **the same record**, you cannot declare both `Label(String value)` and `Label { ... }`: those are two ways of declaring the same canonical constructor, which causes a compile-time error.
 
-Dạng compact không “kém hiện đại” hay “kém an toàn” hơn dạng đầy đủ; chọn dạng giúp thể hiện bất biến dễ đọc nhất. Mục tiêu của bài này là hiểu sâu **normal explicit canonical constructor**.
+The compact form is not "less modern" or "less safe" than the normal form; choose whichever makes the invariants clearest to read. The goal of this article is to deeply understand the **normal explicit canonical constructor**.
 
-## 6. Constructor overload luôn phải đi qua canonical
+## 6. Overloaded constructors must always go through the canonical constructor
 
-Với record có các components `name`, `level`, `roles`, mọi constructor **không canonical** phải có lời gọi **`this(...)`** dẫn đến một constructor khác của cùng record, rồi cuối cùng đi đến canonical constructor:
+For a record with components `name`, `level`, `roles`, every **non-canonical** constructor must contain a **`this(...)`** call leading to another constructor of the same record, which ultimately reaches the canonical constructor:
 
 ~~~java
 record Access(String code, int ttlSeconds) {
@@ -260,21 +260,21 @@ record Access(String code, int ttlSeconds) {
     }
 
     Access(String code) {
-        this(code, 60); // Java 17–24 cần đặt đầu; Java 25+ cho phép prologue hợp lệ trước this(...)
+        this(code, 60); // Java 17–24 requires it first; Java 25+ allows a valid prologue before this(...)
     }
 }
 ~~~
 
-Đoạn trên là khai báo record độc lập dùng được với Java 16+. `new Access("ABC")` tạo giá trị với `ttlSeconds = 60`. Không thể viết overload chỉ gán một số trường, vì các trường của record phải được khởi tạo thống nhất.
+The snippet above is a standalone record declaration usable with Java 16+. `new Access("ABC")` creates a value with `ttlSeconds = 60`. You cannot write an overload that assigns only some fields, because all record fields must be initialized uniformly.
 
-**Phân biệt hai quy tắc quan trọng:**
+**Distinguish two important rules:**
 
-- Trong **canonical constructor**, không được gọi `this(...)` hay `super(...)` một cách tường minh.
-- Trong **noncanonical constructor**, bắt buộc có lời gọi `this(...)` dẫn đến canonical. Đừng nhầm đó là hạn chế chung của **mọi** constructor trong record.
+- In a **canonical constructor**, you must not explicitly call `this(...)` or `super(...)`.
+- In a **noncanonical constructor**, a `this(...)` call leading to the canonical constructor is mandatory. Do not mistake that restriction as applying to **every** constructor in a record.
 
-Cách thiết kế này tránh những đường khởi tạo bỏ qua bất biến do canonical constructor xác lập.
+This design prevents construction paths that bypass the invariants established by the canonical constructor.
 
-**Cập nhật cho Java 25+ (JEP 513 — Flexible Constructor Bodies):** Trong noncanonical record constructor, lời gọi `this(...)` vẫn **bắt buộc**, nhưng từ Java 25 nó không còn bắt buộc là câu lệnh đầu tiên. Ta được phép thực hiện các lệnh kiểm tra và chuẩn bị tham số trong *prologue* trước `this(...)`, miễn tuân thủ các hạn chế về đối tượng chưa khởi tạo (không truy cập trạng thái instance/`this` ở đó). Với Java 17–24, `this(...)` phải là câu lệnh đầu tiên như ví dụ `Access(String code)` phía trên. Ví dụ sau chỉ biên dịch với mức ngôn ngữ **Java 25 trở lên**:
+**Update for Java 25+ (JEP 513 — Flexible Constructor Bodies):** In a noncanonical record constructor, the `this(...)` call is still **mandatory**, but starting in Java 25 it is no longer required to be the first statement. You are allowed to perform validation and parameter preparation statements in a *prologue* before `this(...)`, provided you obey the restrictions on uninitialized objects (no accessing instance state/`this` there). On Java 17–24, `this(...)` must be the first statement as in the `Access(String code)` example above. The following example compiles only at language level **Java 25 or higher**:
 
 ~~~java
 record ValidatedAccess(String code, int ttlSeconds) {
@@ -284,19 +284,19 @@ record ValidatedAccess(String code, int ttlSeconds) {
     }
 
     ValidatedAccess(String source) {
-        String clean = source == null ? "" : source.strip(); // prologue Java 25+
-        this(clean, 60); // ủy quyền tới canonical constructor
+        String clean = source == null ? "" : source.strip(); // Java 25+ prologue
+        this(clean, 60); // delegates to canonical constructor
     }
 }
 ~~~
 
-`javac --release 17` sẽ không chấp nhận prologue trước `this(...)`; muốn kiểm chứng ví dụ này, dùng JDK 25+ với `--release 25` (hoặc phiên bản sau tương ứng). Nguồn: https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html.
+`javac --release 17` will reject a prologue before `this(...)`; to verify this example, use JDK 25+ with `--release 25` (or the corresponding later version). Source: https://docs.oracle.com/en/java/javase/25/language/flexible-constructor-bodies.html.
 
-## 7. Xử lý dữ liệu đầu vào, checked exception và static factory
+## 7. Input handling, checked exceptions, and static factories
 
-Canonical constructor không được khai báo `throws IOException`, `throws SQLException` hoặc bất kỳ `throws` clause nào. Khi nhận dữ liệu có thể gây lỗi bên ngoài, hãy cân nhắc **static factory** thực hiện I/O và chuyển kết quả vào canonical constructor để xác thực. Không biến checked exception thành unchecked chỉ để lách giới hạn mà không có hợp đồng lỗi rõ ràng.
+A canonical constructor cannot declare `throws IOException`, `throws SQLException`, or any `throws` clause. When receiving data that may fail externally, consider a **static factory** that performs I/O and passes the result to the canonical constructor for validation. Do not turn a checked exception into an unchecked one merely to bypass the restriction without a clear error contract.
 
-Ví dụ **khai báo record độc lập**, dùng các import trong chú thích:
+Example of a **standalone record declaration**, using the imports shown:
 
 ~~~java
 import java.io.IOException;
@@ -324,79 +324,79 @@ record Config(String value) {
 }
 ~~~
 
-`Config.fromFile(path)` có thể khai báo checked exception từ I/O, còn mọi đối tượng `Config` hợp lệ vẫn được tạo qua canonical constructor. `Files.readString` phù hợp với file cấu hình nhỏ; file lớn nên đọc theo dòng hoặc theo luồng để tránh giữ toàn bộ nội dung trong bộ nhớ. Static factory là **phương thức thông thường**, không bị hạn chế `throws` như canonical constructor.
+`Config.fromFile(path)` can declare checked I/O exceptions, while every valid `Config` object is still created through the canonical constructor. `Files.readString` is suitable for small configuration files; large files should be read line by line or streamed to avoid holding the entire content in memory. A static factory is an **ordinary method**, not subject to the `throws` restriction of a canonical constructor.
 
-Ngoại lệ trong constructor nên mang ý nghĩa rõ: `Objects.requireNonNull` biểu thị một giá trị bị thiếu trái hợp đồng; `IllegalArgumentException` biểu thị dữ liệu có giá trị nhưng vi phạm quy tắc (ví dụ chuỗi rỗng hoặc số âm). Với API công khai, hãy ghi rõ hợp đồng và lỗi có thể xảy ra.
+Exceptions in a constructor should carry clear meaning: `Objects.requireNonNull` indicates a missing value violating the contract; `IllegalArgumentException` indicates data that has a value but violates a rule (for example an empty string or negative number). For public APIs, document the contract and possible errors clearly.
 
-## 8. Các lỗi biên dịch thường gặp
+## 8. Common compile-time errors
 
-Những đoạn dưới **cố ý sai** để đọc quy tắc của ngôn ngữ; không phải chương trình có thể chạy.
+The snippets below are **intentionally wrong** to study the language rules; they are not runnable programs.
 
-### 8.1. Quên gán một trường
+### 8.1. Forgetting to assign a field
 
 ~~~java
 record BadPoint(int x, int y) {
     BadPoint(int x, int y) {
         this.x = x;
-        // LỖI: trường final y chưa được khởi tạo
+        // ERROR: final field y has not been initialized
     }
 }
 ~~~
 
-**Vì sao sai:** compiler không tự điền `this.y = y` cho dạng canonical đầy đủ. Mọi đường đi hoàn tất bình thường phải khởi tạo `y` đúng quy tắc. Sửa bằng cách thêm `this.y = y;` sau khi kiểm tra các điều kiện liên quan.
+**Why it fails:** the compiler does not auto-fill `this.y = y` for the normal canonical form. Every normal completion path must initialize `y` according to the rules. Fix by adding `this.y = y;` after checking the relevant conditions.
 
-### 8.2. Tham số không cùng tên component
+### 8.2. Parameter does not share the component name
 
 ~~~java
 record BadName(String name) {
     BadName(String other) {
         this.name = other;
     }
-    // LỖI: tham số canonical phải tên là name
+    // ERROR: canonical parameter must be named name
 }
 ~~~
 
-Chữ ký tương ứng với component `String name` nhưng **tên** formal parameter lại khác, nên không hợp lệ. Sửa thành `BadName(String name)`.
+The signature matches component `String name`, but the formal parameter **name** differs, so it is invalid. Fix to `BadName(String name)`.
 
-### 8.3. Visibility yếu hơn public record
+### 8.3. Weaker visibility than a public record
 
 ~~~java
 public record PublicId(String value) {
-    PublicId(String value) { // LỖI: phải public
+    PublicId(String value) { // ERROR: must be public
         this.value = value;
     }
 }
 ~~~
 
-Với record public, sửa thành `public PublicId(String value)`. Trong một file Java thực, record top-level public phải được lưu với tên tương ứng, ví dụ `PublicId.java`.
+For a public record, fix to `public PublicId(String value)`. In a real Java file, a top-level public record must be saved with the matching filename, e.g., `PublicId.java`.
 
-### 8.4. Khai báo `throws` trên canonical constructor
+### 8.4. Declaring `throws` on a canonical constructor
 
 ~~~java
 record BadConfig(String value) {
     BadConfig(String value) throws java.io.IOException {
         this.value = value;
     }
-    // LỖI: canonical constructor không được có throws clause
+    // ERROR: canonical constructor cannot have a throws clause
 }
 ~~~
 
-Đưa thao tác có checked exception ra phương thức factory, như ví dụ mục 7.
+Move the checked-exception operation out to a factory method, as in the example in section 7.
 
-### 8.5. Gán trường hai lần hoặc khai báo hai canonical constructor
+### 8.5. Assigning a field twice or declaring two canonical constructors
 
 ~~~java
 record BadAssignment(int count) {
     BadAssignment(int count) {
         this.count = count;
-        this.count = 10; // LỖI: final field đã được gán
+        this.count = 10; // ERROR: final field already assigned
     }
 }
 ~~~
 
-Một record cũng không được khai báo **cả** `BadAssignment(int count) { ... }` và `BadAssignment { ... }`. Giữ đúng **một** hình thức canonical constructor.
+A record also cannot declare **both** `BadAssignment(int count) { ... }` and `BadAssignment { ... }`. Keep exactly **one** canonical constructor form.
 
-### 8.6. Quên ủy quyền trong constructor overload
+### 8.6. Forgetting to delegate in an overloaded constructor
 
 ~~~java
 record BadOverload(String code, int ttl) {
@@ -406,16 +406,16 @@ record BadOverload(String code, int ttl) {
     }
 
     BadOverload(String code) {
-        // LỖI: thiếu this(code, giá trị_mặc_định)
+        // ERROR: missing this(code, default_value)
     }
 }
 ~~~
 
-Sửa thành `BadOverload(String code) { this(code, 60); }`. Không có constructor rỗng mặc định tự động trừ khi record không có component hoặc bạn tự định nghĩa overload hợp lệ.
+Fix to `BadOverload(String code) { this(code, 60); }`. There is no automatic default no-arg constructor unless the record has no components or you define a valid overload yourself.
 
-## 9. Những chi tiết dễ nhầm khi thiết kế record
+## 9. Subtle details often confused when designing records
 
-### 9.1. `final` là cố định tham chiếu, không phải bất biến sâu
+### 9.1. `final` fixes the reference, not deep immutability
 
 ~~~java
 import java.util.List;
@@ -423,11 +423,11 @@ import java.util.List;
 record UnsafeRoles(List<String> roles) {}
 ~~~
 
-Nếu truyền vào `new ArrayList<>(...)` rồi sửa danh sách đó, thành phần `roles()` có thể thay đổi nội dung dù trường của record là `final`. Điều này làm `equals`, `hashCode` và hành vi quan sát thay đổi theo thời gian. Cách làm hiện đại là quyết định rõ có cần snapshot bất biến hay không, ví dụ sao chép bằng `List.copyOf` trong canonical constructor. `List.copyOf` không cho phép phần tử `null`; phải xét ràng buộc này khi thiết kế dữ liệu. Với phần tử mutable, chỉ sao chép danh sách **không tạo bản sao sâu**.
+If you pass in `new ArrayList<>(...)` and then mutate that list, the `roles()` component can change its contents even though the record's field is `final`. This causes `equals`, `hashCode`, and observable behavior to change over time. Modern practice is to explicitly decide whether an immutable snapshot is needed, such as copying with `List.copyOf` in the canonical constructor. `List.copyOf` disallows `null` elements; you must account for this constraint when designing the data. With mutable elements, copying only the list **does not create a deep copy**.
 
-### 9.2. Validate rồi mới lưu
+### 9.2. Validate before storing
 
-Trong explicit canonical constructor, dễ kiểm soát khi tạo **biến cục bộ đã chuẩn hóa**, validate mọi giá trị, sau đó mới gán các trường một lần:
+In an explicit canonical constructor, it is easy to control by creating **normalized local variables**, validating all values, and then assigning the fields once:
 
 ~~~java
 record UserName(String value) {
@@ -443,49 +443,49 @@ record UserName(String value) {
 }
 ~~~
 
-Nếu thao tác validate ném ngoại lệ, đối tượng không được tạo thành công. Tránh gán giá trị chưa hợp lệ rồi viết thêm các phép gán để “sửa lại” trường `final`, vì như vậy vi phạm definite assignment.
+If validation throws an exception, the object is not constructed successfully. Avoid assigning an unvalidated value and then writing further assignments to "fix" the `final` field, as that violates definite assignment.
 
-### 9.3. Record không thay thế mọi lớp
+### 9.3. Records do not replace every class
 
-Record thích hợp với *value carrier* có trạng thái đại diện bằng các components. Nếu thực thể có vòng đời thay đổi thường xuyên (ví dụ một entity cần identity ổn định và cập nhật nhiều field) thì một lớp thông thường có thể phù hợp hơn. Đừng chọn record chỉ vì muốn tự động có `toString`/`equals` nếu mô hình dữ liệu cần các invariant, setter, lifecycle hoặc identity khác biệt.
+Records fit *value carriers* whose state is represented by their components. If an entity has a lifecycle that changes frequently (for example, an entity needing stable identity and updates to many fields), an ordinary class may be a better fit. Do not choose a record just to get `toString`/`equals` automatically if the data model requires different invariants, setters, lifecycles, or identity.
 
-### 9.4. Dùng công cụ biên dịch đúng phiên bản
+### 9.4. Use the right compiler version
 
-Dùng **JDK 17 hoặc mới hơn** cho những ví dụ ở đây, vì record đã ổn định:
+Use **JDK 17 or newer** for the examples here, because records are already stabilized:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 RecordCanonicalDemo.java
 java RecordCanonicalDemo
 ~~~
 
-`--release 17` giúp compiler dùng tập API/cú pháp tương thích Java 17, nhưng bạn vẫn cần JDK có thể thực thi phiên bản class file sinh ra. Không dùng `--enable-preview`: đó không phải yêu cầu của record hiện hành. Nếu một dự án buộc dùng Java 14, record thời đó là preview; không nên trình bày bản preview ấy như một lựa chọn production hiện tại.
+`--release 17` makes the compiler use the API/syntax set compatible with Java 17, though you still need a JDK capable of executing the generated class file version. Do not use `--enable-preview`: that is not a requirement of current records. If a project is forced to use Java 14, records were a preview feature back then; you should not present that preview version as a current production choice.
 
-## 10. Checklist trước khi viết explicit canonical constructor
+## 10. Checklist before writing an explicit canonical constructor
 
-- [ ] Record header có đúng các components, kiểu, thứ tự và ý nghĩa dữ liệu mong muốn.
-- [ ] Constructor đầy đủ có **cùng tên record**, cùng tên/kiểu/thứ tự tham số; visibility hợp lệ.
-- [ ] Không có type parameters riêng, `throws` clause hay explicit `this(...)`/`super(...)` trong **canonical** constructor.
-- [ ] Đầu vào cần thiết được validate/normalize theo quy tắc nghiệp vụ hiện hành.
-- [ ] Từng component field `final` được gán đúng một lần trên mọi đường đi hoàn tất bình thường.
-- [ ] Mọi constructor overload đều ủy quyền qua `this(...)` đến canonical constructor.
-- [ ] Với `List`, mảng hoặc đối tượng mutable, đã quyết định phòng vệ dữ liệu đầu vào/đầu ra và ngữ nghĩa `equals`.
-- [ ] Không khai báo cùng lúc canonical dạng đầy đủ và dạng compact.
-- [ ] Các ví dụ biên dịch với Java 17+ mà không yêu cầu preview.
+- [ ] The record header has the right components, types, order, and intended data semantics.
+- [ ] The normal constructor has the **same name as the record**, matching parameter names/types/order, and valid visibility.
+- [ ] No separate type parameters, `throws` clause, or explicit `this(...)`/`super(...)` in the **canonical** constructor.
+- [ ] Required inputs are validated/normalized according to current business rules.
+- [ ] Every `final` component field is assigned exactly once on every normal completion path.
+- [ ] All overloaded constructors delegate via `this(...)` to the canonical constructor.
+- [ ] For `List`, arrays, or mutable objects, inbound/outbound data defense and `equals` semantics have been decided.
+- [ ] Both normal and compact canonical constructors are not declared at the same time.
+- [ ] Examples compile on Java 17+ without requiring preview.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-1. Tạo `record Temperature(double celsius)` với canonical constructor tường minh chỉ chấp nhận giá trị `Double.isFinite(celsius)` và cao hơn độ không tuyệt đối (`-273.15` °C). Kiểm tra các tình huống `Double.NaN`, vô cực và `-300`.
-2. Tạo `record Email(String value)`; kiểm tra null, blank và chuẩn hóa khoảng trắng theo hợp đồng. Cần phân biệt **validate** với **tự đổi toàn bộ thành chữ thường**, vì phần địa chỉ email phía trước `@` có thể có ngữ nghĩa phân biệt hoa/thường theo hệ thống nhận thư.
-3. Thêm overload `Member(String name)` cho record 3 components và giải thích vì sao phải gọi `this(name, 1, List.of("USER"))`.
-4. Chuyển canonical constructor tường minh của `Label` thành compact constructor, rồi viết ngược lại. Chỉ ra ai chịu trách nhiệm gán `this.value` ở mỗi dạng.
-5. Tạo record chứa `List<String>`, so sánh hành vi **không sao chép**, `List.copyOf` và thử chỉnh sửa danh sách gốc sau khi tạo.
-6. Thử bỏ phép gán `this.y = y` trong `Point(int x, int y)` rồi đọc lỗi compiler. Thử đổi tham số `y` thành `other` và quan sát lỗi khác.
-7. Viết static factory `fromFile(Path) throws IOException` cho một record; để canonical constructor chỉ validate dữ liệu đã đọc.
+1. Create `record Temperature(double celsius)` with an explicit canonical constructor that accepts only `Double.isFinite(celsius)` values strictly above absolute zero (`-273.15` °C). Test `Double.NaN`, infinity, and `-300`.
+2. Create `record Email(String value)`; check for null, blank, and normalize whitespace according to a contract. Distinguish **validating** from **automatically lowercasing everything**, because the local part before `@` may have case-sensitive semantics depending on the mail system.
+3. Add an overload `Member(String name)` for the 3-component record and explain why it must call `this(name, 1, List.of("USER"))`.
+4. Convert `Label`'s explicit canonical constructor to a compact constructor, then rewrite it back. Point out who is responsible for assigning `this.value` in each form.
+5. Create a record holding a `List<String>`, compare behavior **without copying** vs. `List.copyOf`, and try modifying the original list after creation.
+6. Try removing the `this.y = y` assignment in `Point(int x, int y)` and read the compiler error. Try renaming parameter `y` to `other` and observe the different error.
+7. Write a static factory `fromFile(Path) throws IOException` for a record; keep the canonical constructor focused solely on validating the read data.
 
-### Tham khảo chuẩn Java
+### Java standard references
 
 - [Java Language Specification – Record Classes, `8.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10)
 - [Java Language Specification – Normal Canonical Constructors, `8.10.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.4.1)
 - [Java Language Specification – Compact Canonical Constructors, `8.10.4.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10.4.2)
 
-**Ghi nhớ:** canonical constructor là điểm khởi tạo chuẩn của record. Khi khai báo **tường minh dạng đầy đủ**, bạn phải giữ đúng chữ ký component, kiểm tra/chuẩn hóa dữ liệu và **tự khởi tạo đầy đủ các trường `final`**. Mọi overload phải đi qua nó; compact constructor là dạng ngắn hơn có cơ chế gán tự động.
+**Takeaway:** the canonical constructor is the standard initialization point of a record. When declaring the **explicit normal form**, you must keep the exact component signature, validate/normalize data, and **manually initialize all `final` fields**. Every overload must pass through it; the compact constructor is the shorter form with automatic field assignment.

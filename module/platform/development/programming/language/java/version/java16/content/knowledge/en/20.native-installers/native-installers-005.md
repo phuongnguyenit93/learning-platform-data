@@ -1,29 +1,29 @@
-# Cấu hình --install-dir và dữ liệu ứng dụng theo quyền người dùng
+# Configuring --install-dir and Application Data by User Permissions
 
-Khi đóng gói ứng dụng Java bằng **jpackage**, cần xác định rõ hai vị trí: nơi cài các file chương trình và nơi ứng dụng lưu dữ liệu khi chạy. Tùy chọn **--install-dir** điều chỉnh thư mục cài đặt trên các nền tảng và loại package hỗ trợ tùy chọn này. Nó không phải cấu hình cho thư mục chứa dữ liệu người dùng, cấu hình, cache hay log.
+When packaging a Java application with **jpackage**, two locations must be clearly distinguished: where program files are installed and where the application stores data at runtime. The **--install-dir** option adjusts the installation directory on platforms and package types that support this option. It does not configure the directory for user data, preferences, caches, or logs.
 
-Phân biệt hai vùng này giúp ứng dụng nâng cấp an toàn, không làm mất dữ liệu khi gỡ cài đặt và không yêu cầu người dùng có quyền quản trị chỉ để lưu tùy chọn cá nhân. Windows, Linux và macOS có quy ước riêng cho cài đặt per-user, cài đặt toàn máy và thư mục dữ liệu.
+Separating these two areas helps the application upgrade safely, prevents data loss during uninstallation, and avoids requiring users to hold administrative privileges just to save personal preferences. Windows, Linux, and macOS each have their own conventions for per-user installations, machine-wide installations, and data directories.
 
-Trong module Java 16, **jpackage** là công cụ đóng gói đã được hoàn thiện và tiếp tục phù hợp với quy trình phát hành Java hiện đại. Bài này tập trung vào **--install-dir**, lựa chọn phạm vi cài đặt và cách tổ chức dữ liệu theo quyền người dùng hoặc toàn hệ thống. Các hướng dẫn chỉ sử dụng cơ chế nền tảng còn được hỗ trợ; không lưu dữ liệu thay đổi thường xuyên bên trong thư mục cài chương trình.
+In the Java 16 module, **jpackage** is a finalized packaging tool and continues to fit modern Java release workflows. This lesson focuses on **--install-dir**, choosing the installation scope, and organizing data by user permissions or system-wide scope. The guidelines rely solely on supported platform mechanisms; never store frequently changing data inside the program installation directory.
 
-## 1. Phân biệt thư mục cài đặt và thư mục dữ liệu
+## 1. Distinguishing Installation Directories from Data Directories
 
-Một ứng dụng desktop thường có ít nhất hai nhóm file:
+A desktop application typically has at least two groups of files:
 
-| Nhóm | Ví dụ | Đặc điểm |
+| Group | Examples | Characteristics |
 |---|---|---|
-| File chương trình | Launcher, JAR, runtime image, thư viện, icon và resource bất biến | Được cài đặt hoặc thay thế khi nâng cấp ứng dụng. |
-| Dữ liệu người dùng | Cấu hình cá nhân, database cục bộ, file làm việc, trạng thái phiên, cache và log | Được tạo hoặc thay đổi trong lúc ứng dụng chạy; thường thuộc quyền của người dùng. |
+| Program files | Launcher, JARs, runtime image, libraries, icons, and immutable resources | Installed or replaced when upgrading the application. |
+| User data | Personal settings, local databases, working files, session state, caches, and logs | Created or modified while the application runs; typically owned by the user. |
 
-Thư mục cài đặt nên chứa các file do bộ cài quản lý. Thư mục dữ liệu nên nằm ở vị trí dành riêng cho ứng dụng trong profile người dùng hoặc vùng dữ liệu toàn hệ thống.
+The installation directory should contain files managed by the installer. The data directory should reside in an application-specific location inside the user's profile or a system-wide data area.
 
-Ví dụ, ứng dụng InventoryApp có thể được cài tại một vị trí dưới /opt trên Linux, trong Program Files trên Windows hoặc dưới Applications trên macOS. Cấu hình cá nhân và dữ liệu làm việc của từng người dùng nên nằm trong thư mục dữ liệu riêng của họ.
+For example, InventoryApp might be installed under /opt on Linux, in Program Files on Windows, or under Applications on macOS. Each user's personal configuration and working data should reside in their own data directory.
 
-Không nên lưu database, file cấu hình người dùng hoặc file tải xuống vào thư mục cài đặt. Package manager có thể thay thế file ở đó khi nâng cấp; quyền ghi cũng thường bị giới hạn đối với người dùng thông thường.
+Do not store databases, user configuration files, or downloaded files inside the installation directory. Package managers may overwrite files there during upgrades, and write permissions are typically restricted for standard users.
 
-## 2. --install-dir có vai trò gì?
+## 2. What Does --install-dir Do?
 
-Tùy chọn **--install-dir** chỉ định thư mục cài đặt cơ sở cho các loại package và nền tảng hỗ trợ tùy chọn này. Ví dụ trên Linux:
+The **--install-dir** option specifies the base installation directory for package types and platforms that support it. Example on Linux:
 
 ~~~bash
 jpackage \
@@ -34,64 +34,64 @@ jpackage \
   --dest dist
 ~~~
 
-Trong ví dụ, /opt là thư mục cài đặt cơ sở được yêu cầu. Đường dẫn cuối cùng của ứng dụng còn phụ thuộc cách jpackage tạo package và tên ứng dụng; hãy kiểm tra nội dung package hoặc cài thử để xác nhận vị trí thực tế.
+In the example, /opt is the requested base installation directory. The final path of the application also depends on how jpackage builds the package and the application name; inspect the package contents or perform a test install to confirm the actual path.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **--install-dir** điều khiển vị trí file chương trình được cài, trong phạm vi nền tảng và loại package hỗ trợ.
-- Nó không đặt user.home, APPDATA, XDG_DATA_HOME hay thư mục dữ liệu ứng dụng.
-- Nó không tự tạo chính sách phân quyền cho database hoặc file cấu hình do ứng dụng sinh ra.
-- Khả năng áp dụng và ý nghĩa chi tiết có thể khác theo OS, loại installer và phiên bản JDK. Kiểm tra **jpackage --help** của đúng JDK trên runner đích.
+- **--install-dir** controls where program files are installed, within the scope supported by the platform and package type.
+- It does not set user.home, APPDATA, XDG_DATA_HOME, or the application data directory.
+- It does not automatically create permission policies for databases or configuration files generated by the application.
+- Applicability and exact semantics may vary by OS, installer type, and JDK version. Check **jpackage --help** for the exact JDK on the target runner.
 
-Không nên giả định **--install-dir** có cùng hành vi trên EXE, MSI, DEB, RPM, DMG và PKG. Hãy xác nhận loại package cụ thể và kiểm tra artifact sau khi cài.
+Do not assume **--install-dir** behaves identically across EXE, MSI, DEB, RPM, DMG, and PKG. Verify the specific package type and inspect the artifact after installation.
 
-## 3. Chọn cài đặt per-user hay per-machine
+## 3. Choosing Per-User vs. Per-Machine Installation
 
-**Per-user** cài ứng dụng cho một tài khoản người dùng. Cách này thường giảm nhu cầu quyền quản trị và phù hợp với ứng dụng desktop cá nhân.
+**Per-user** installs the application for a single user account. This approach typically reduces administrative privilege requirements and suits personal desktop applications.
 
-**Per-machine** cài ứng dụng dùng chung trên máy. Cách này phù hợp khi bộ phận IT quản lý thiết bị, nhiều tài khoản cần dùng cùng ứng dụng hoặc ứng dụng là dịch vụ hệ thống. Cài đặt thường cần quyền quản trị.
+**Per-machine** installs the application shared across the machine. This approach is appropriate when IT manages devices, multiple accounts need to use the same application, or the application acts as a system service. Installation typically requires administrative privileges.
 
-| Tiêu chí | Per-user | Per-machine |
+| Criterion | Per-User | Per-Machine |
 |---|---|---|
-| Phạm vi | Một tài khoản người dùng | Toàn máy hoặc nhiều tài khoản |
-| Quyền cài đặt | Thường không cần quyền quản trị | Thường cần quyền quản trị |
-| File chương trình | Nằm trong vùng cài đặt của người dùng | Nằm trong vùng cài đặt hệ thống |
-| Dữ liệu cá nhân | Profile của người dùng đó | Vẫn nên lưu riêng trong profile từng người dùng |
-| Dữ liệu chia sẻ | Không phải mục tiêu chính | Có thể dùng vùng dữ liệu toàn hệ thống với ACL/quyền phù hợp |
-| Quản trị | Người dùng tự cài và cập nhật | IT hoặc công cụ quản trị phần mềm có thể triển khai |
+| Scope | Single user account | Entire machine or multiple accounts |
+| Install permissions | Typically does not require administrative rights | Typically requires administrative rights |
+| Program files | Located in user's installation area | Located in system installation area |
+| Personal data | That user's profile | Should still be stored separately in each user's profile |
+| Shared data | Not the primary goal | Can use a system-wide data area with appropriate ACLs/permissions |
+| Administration | Users install and update themselves | IT or software management tools can deploy |
 
-Cài ứng dụng toàn máy không có nghĩa mọi dữ liệu ứng dụng phải được chia sẻ. Nếu nhiều tài khoản cùng chạy ứng dụng, cấu hình và dữ liệu cá nhân vẫn nên tách riêng theo từng tài khoản, trừ khi nghiệp vụ yêu cầu một kho dữ liệu chung.
+Installing an application machine-wide does not mean all application data must be shared. If multiple accounts run the application, personal settings and data should still be separated by account unless business requirements call for a shared data store.
 
-## 4. Windows: thư mục chương trình và dữ liệu
+## 4. Windows: Program and Data Directories
 
-### Vị trí cài đặt
+### Installation Locations
 
-Với cài đặt toàn máy, ứng dụng thường nằm trong Program Files. Với cài đặt theo người dùng, ứng dụng có thể được cài dưới vùng LocalAppData của người dùng. Vị trí thực tế phụ thuộc loại installer và cấu hình jpackage.
+For machine-wide installations, applications typically reside in Program Files. For per-user installations, applications may be installed under the user's LocalAppData area. The exact location depends on the installer type and jpackage configuration.
 
-Tùy chọn Windows thường liên quan:
+Commonly related Windows options:
 
-- **--win-per-user-install**: yêu cầu cài đặt theo người dùng cho installer Windows hỗ trợ tùy chọn này.
-- **--win-dir-chooser**: cho phép người dùng chọn thư mục cài đặt trong quy trình installer hỗ trợ.
-- **--win-menu** và **--win-shortcut**: tạo shortcut/menu theo lựa chọn của ứng dụng và installer.
+- **--win-per-user-install**: requests a per-user installation for Windows installers that support this option.
+- **--win-dir-chooser**: lets the user choose the installation directory in supported installer flows.
+- **--win-menu** and **--win-shortcut**: create shortcuts/menus depending on the application and installer options.
 
-Ví dụ tạo MSI cài theo người dùng:
+Example of creating a per-user MSI:
 
 ~~~powershell
 jpackage --type msi --name InventoryApp --app-version 1.4.0 --app-image build\app-image\InventoryApp --win-per-user-install --dest dist
 ~~~
 
-Tùy chọn **--win-per-user-install** điều khiển phạm vi cài đặt; nó không chỉ định nơi lưu dữ liệu của ứng dụng. Kiểm tra **jpackage --help** và thử MSI trên Windows sạch để xác nhận hành vi của JDK đang dùng.
+The **--win-per-user-install** option controls installation scope; it does not specify where the application stores its data. Check **jpackage --help** and test the MSI on a clean Windows machine to verify the active JDK's behavior.
 
-### Dữ liệu theo người dùng
+### Per-User Data
 
-Windows cung cấp các biến môi trường thường dùng:
+Windows provides commonly used environment variables:
 
-- **%LOCALAPPDATA%**: dữ liệu cục bộ của ứng dụng cho người dùng hiện tại, phù hợp với database cục bộ, cache hoặc trạng thái không cần roaming.
-- **%APPDATA%**: dữ liệu roaming của người dùng, phù hợp với cấu hình nhỏ cần đi theo profile nếu môi trường tổ chức hỗ trợ roaming.
-- **%USERPROFILE%**: thư mục profile của người dùng; không nên tự đặt mọi loại dữ liệu trực tiếp tại đây.
-- **%PROGRAMDATA%**: dữ liệu dùng chung toàn máy, thường cần chính sách ACL rõ ràng.
+- **%LOCALAPPDATA%**: local application data for the current user, suitable for local databases, caches, or state that does not need roaming.
+- **%APPDATA%**: roaming user data, suitable for small configuration files that should follow the profile if the organization's environment supports roaming.
+- **%USERPROFILE%**: the user's profile directory; do not place all types of data directly here on your own.
+- **%PROGRAMDATA%**: machine-wide shared data, which typically requires clear ACL policies.
 
-Ví dụ vị trí dữ liệu:
+Example data locations:
 
 ~~~text
 %LOCALAPPDATA%\ExampleVendor\InventoryApp\
@@ -103,62 +103,62 @@ Ví dụ vị trí dữ liệu:
     preferences\
 ~~~
 
-Không lưu database lớn hoặc cache có thể tái tạo trong vùng roaming nếu điều đó làm profile đồng bộ quá nặng. Với dữ liệu dùng chung, có thể cân nhắc **%PROGRAMDATA%\ExampleVendor\InventoryApp**, nhưng cần xác định tài khoản nào được đọc/ghi và tạo ACL thích hợp.
+Do not store large databases or regenerable caches in the roaming area if doing so makes profile synchronization too heavy. For shared data, consider **%PROGRAMDATA%\ExampleVendor\InventoryApp**, but determine which accounts may read/write and configure appropriate ACLs.
 
-## 5. Linux: thư mục cài đặt và XDG Base Directory
+## 5. Linux: Installation Directories and the XDG Base Directory
 
-Với DEB/RPM, file chương trình thường được cài vào vùng hệ thống và package manager quản lý vòng đời file. **--install-dir** có thể dùng để chọn thư mục cài đặt cơ sở cho package được hỗ trợ, ví dụ **/opt**. Cài package toàn hệ thống thường cần quyền quản trị.
+For DEB/RPM, program files are typically installed into system areas and the package manager manages file lifecycles. **--install-dir** can be used to choose a base installation directory for supported packages, such as **/opt**. System-wide package installation generally requires administrative privileges.
 
-Đối với dữ liệu người dùng, nên tuân theo XDG Base Directory Specification:
+For user data, follow the XDG Base Directory Specification:
 
-| Biến | Giá trị mặc định nếu chưa đặt | Mục đích |
+| Variable | Default Value if Unset | Purpose |
 |---|---|---|
-| XDG_CONFIG_HOME | $HOME/.config | Cấu hình người dùng. |
-| XDG_DATA_HOME | $HOME/.local/share | Dữ liệu lâu dài của ứng dụng. |
-| XDG_CACHE_HOME | $HOME/.cache | Cache có thể tạo lại. |
-| XDG_STATE_HOME | $HOME/.local/state | Trạng thái thay đổi theo thời gian, ví dụ log hoặc lịch sử cục bộ. |
+| XDG_CONFIG_HOME | $HOME/.config | User configuration. |
+| XDG_DATA_HOME | $HOME/.local/share | Persistent application data. |
+| XDG_CACHE_HOME | $HOME/.cache | Regenerable cache. |
+| XDG_STATE_HOME | $HOME/.local/state | State changing over time, such as local logs or history. |
 
-Ví dụ:
+Example:
 
 ~~~text
-~/.config/inventory-app/       # cấu hình
-~/.local/share/inventory-app/  # database và dữ liệu lâu dài
+~/.config/inventory-app/       # configuration
+~/.local/share/inventory-app/  # database and persistent data
 ~/.cache/inventory-app/        # cache
-~/.local/state/inventory-app/  # trạng thái và log
+~/.local/state/inventory-app/  # state and logs
 ~~~
 
-Không hardcode đường dẫn /home/ten-nguoi-dung. Dùng biến XDG nếu có và fallback theo giá trị mặc định từ home directory. Tôn trọng quyền truy cập của người dùng hiện tại.
+Do not hardcode paths like /home/username. Use XDG variables when set and fall back to default values relative to the home directory. Respect the current user's access permissions.
 
-### Dữ liệu toàn hệ thống trên Linux
+### System-Wide Data on Linux
 
-Với ứng dụng chạy như service hoặc có dữ liệu chia sẻ, các vị trí thường dùng gồm:
+For applications running as a service or maintaining shared data, common locations include:
 
-- **/etc/<app>**: cấu hình quản trị toàn hệ thống.
-- **/var/lib/<app>**: dữ liệu trạng thái lâu dài của service.
-- **/var/log/<app>**: log của service nếu không dùng journald hoặc hệ thống log tập trung.
-- **/var/cache/<app>**: cache toàn hệ thống có thể tái tạo.
+- **/etc/<app>**: system-wide administrative configuration.
+- **/var/lib/<app>**: persistent state data for services.
+- **/var/log/<app>**: service logs if not using journald or a centralized logging system.
+- **/var/cache/<app>**: regenerable system-wide cache.
 
-Các thư mục này thuộc phạm vi quản trị hệ thống. Package hoặc service setup cần tạo chúng với owner/group và mode phù hợp. Không cấp quyền ghi rộng cho mọi người dùng chỉ để tránh lỗi permission.
+These directories fall under system administration scope. The package or service setup must create them with appropriate owner/group and mode. Do not grant broad write permissions to all users simply to avoid permission errors.
 
-## 6. macOS: Application Support, Preferences và Caches
+## 6. macOS: Application Support, Preferences, and Caches
 
-Trên macOS, ứng dụng dạng bundle thường được đặt trong /Applications khi cài cho toàn máy hoặc vị trí ứng dụng theo người dùng nếu quy trình phân phối cho phép. DMG thường cung cấp bundle để người dùng kéo vào Applications; PKG dùng macOS Installer theo cấu hình package.
+On macOS, application bundles are typically placed in /Applications when installed machine-wide or in a user-level application location if allowed by the distribution workflow. DMG typically provides a bundle for users to drag into Applications; PKG uses macOS Installer according to package configuration.
 
-Các vùng dữ liệu phổ biến:
+Common data areas:
 
-| Phạm vi | Vị trí | Mục đích |
+| Scope | Location | Purpose |
 |---|---|---|
-| Theo người dùng | ~/Library/Application Support/<Vendor>/<App> | Database, file làm việc và dữ liệu lâu dài. |
-| Theo người dùng | ~/Library/Preferences | Preferences; có thể dùng Java Preferences API cho thiết lập dạng key/value. |
-| Theo người dùng | ~/Library/Caches/<Vendor>/<App> | Cache có thể tạo lại. |
-| Theo người dùng | ~/Library/Logs/<App> | Log cục bộ của ứng dụng. |
-| Toàn hệ thống | /Library/Application Support/<Vendor>/<App> | Dữ liệu dùng chung cần quyền quản trị và quyền truy cập rõ ràng. |
+| Per-user | ~/Library/Application Support/<Vendor>/<App> | Databases, working files, and persistent data. |
+| Per-user | ~/Library/Preferences | Preferences; the Java Preferences API can be used for key/value settings. |
+| Per-user | ~/Library/Caches/<Vendor>/<App> | Regenerable cache. |
+| Per-user | ~/Library/Logs/<App> | Local application logs. |
+| System-wide | /Library/Application Support/<Vendor>/<App> | Shared data requiring administrative rights and explicit access permissions. |
 
-Không ghi dữ liệu thay đổi thường xuyên vào bên trong bundle .app. Bundle là phần chương trình được phân phối và có thể bị thay thế khi nâng cấp. Người dùng cũng có thể không có quyền ghi vào ứng dụng nằm trong /Applications.
+Do not write frequently changing data inside the .app bundle. The bundle is the distributed program and may be replaced during upgrades. Users may also lack write permissions to an application located in /Applications.
 
-## 7. Ví dụ Java tạo thư mục dữ liệu theo nền tảng
+## 7. Java Example for Creating Platform-Specific Data Directories
 
-Đoạn mã sau chọn thư mục dữ liệu theo người dùng cho Windows, macOS và Linux. Ví dụ ưu tiên biến môi trường chuẩn, sau đó dùng fallback hợp lý:
+The following code selects a per-user data directory for Windows, macOS, and Linux. The example prioritizes standard environment variables and then applies reasonable fallbacks:
 
 ~~~java
 import java.io.IOException;
@@ -197,13 +197,13 @@ public final class AppDirectories {
 }
 ~~~
 
-Phương thức này tạo thư mục nếu chưa tồn tại và trả về đường dẫn. Ứng dụng nên gọi nó khi cần lưu dữ liệu lần đầu, xử lý IOException phù hợp và không giả định người dùng luôn có quyền ghi ở mọi vị trí.
+This method creates the directory if it does not yet exist and returns its path. The application should invoke it when saving data for the first time, handle IOException appropriately, and avoid assuming the user always has write permissions everywhere.
 
-Đây là ví dụ cho vùng dữ liệu lâu dài. Trong ứng dụng hoàn chỉnh, nên tách hàm riêng cho configuration, cache và state để dùng đúng vùng XDG hoặc thư mục tương ứng trên Windows/macOS. Không nên gom tất cả loại dữ liệu vào một thư mục nếu chính sách backup, roaming hoặc retention khác nhau.
+This is an example for the persistent data area. In a complete application, separate helper methods for configuration, cache, and state should be provided to use the proper XDG areas or corresponding Windows/macOS folders. Do not lump all data types into a single folder if backup, roaming, or retention policies differ.
 
-## 8. Dùng Java Preferences API cho thiết lập nhỏ
+## 8. Using the Java Preferences API for Small Settings
 
-Với các thiết lập dạng key/value như ngôn ngữ, giao diện hoặc tùy chọn người dùng, có thể dùng **java.util.prefs.Preferences**:
+For key/value settings such as language, theme, or user options, you can use **java.util.prefs.Preferences**:
 
 ~~~java
 import java.util.prefs.Preferences;
@@ -225,94 +225,94 @@ public final class UserSettings {
 }
 ~~~
 
-**Preferences.userNodeForPackage** cung cấp node preferences cho người dùng hiện tại. Cách lưu trữ cụ thể phụ thuộc nền tảng và implementation của Java. API này phù hợp cho preferences nhỏ; không dùng thay cho database, file làm việc hoặc kho dữ liệu lớn.
+**Preferences.userNodeForPackage** provides a preferences node for the current user. The underlying storage mechanism depends on the platform and Java implementation. This API is suitable for small preferences; do not use it as a replacement for databases, working files, or large data stores.
 
-Nếu ứng dụng cần đồng bộ hoặc backup preferences, hãy thiết kế cơ chế export/import riêng thay vì giả định vị trí lưu nội bộ của Preferences là giống nhau trên mọi hệ điều hành.
+If the application needs to sync or back up preferences, design a dedicated export/import mechanism rather than assuming the internal storage location of Preferences is the same across every operating system.
 
-## 9. Quyền ghi và bảo vệ dữ liệu
+## 9. Write Permissions and Data Protection
 
-Quyền truy cập cần phù hợp với phạm vi dữ liệu:
+Access permissions must align with the data's scope:
 
-- Dữ liệu cá nhân chỉ nên cho tài khoản sở hữu và các tiến trình được phép truy cập.
-- Dữ liệu toàn hệ thống cần owner/group hoặc ACL xác định; chỉ cấp quyền ghi cho tài khoản hoặc service cần thiết.
-- File chương trình trong thư mục cài đặt nên được bảo vệ khỏi việc sửa đổi bởi người dùng thông thường.
-- Cache có thể tái tạo, nhưng vẫn không nên cho người dùng khác ghi tùy tiện nếu có nguy cơ thay thế file hoặc chèn nội dung độc hại.
-- Secret như token, khóa API hoặc thông tin xác thực cần kho lưu trữ an toàn của nền tảng; không xem thư mục cấu hình thông thường là secret vault.
+- Personal data should only be accessible to the owning account and authorized processes.
+- System-wide data requires an explicit owner/group or ACL; grant write access only to required accounts or services.
+- Program files in the installation directory should be protected against modification by standard users.
+- Caches can be regenerated, but still should not be arbitrarily writable by other users if there is a risk of file replacement or malicious content injection.
+- Secrets such as tokens, API keys, or credentials need the platform's secure storage; do not treat standard configuration directories as a secret vault.
 
-Trên Linux/macOS, có thể dùng quyền POSIX phù hợp khi tạo file hoặc thư mục. Trên Windows, cần dùng ACL của NTFS và không giả định permission POSIX áp dụng giống nhau. Java NIO hỗ trợ một số thuộc tính permission theo provider; kiểm tra khả năng hỗ trợ trước khi dựa vào chúng.
+On Linux/macOS, appropriate POSIX permissions can be used when creating files or directories. On Windows, NTFS ACLs must be used, and you should not assume POSIX permissions apply identically. Java NIO supports some permission attributes per provider; verify support before relying on them.
 
-Không giải quyết lỗi ghi file bằng cách cấp quyền 777 cho thư mục cài đặt hoặc dữ liệu. Hãy xác định đúng tài khoản chạy ứng dụng và cấp quyền tối thiểu cần thiết.
+Do not resolve file write errors by granting 777 permissions to installation or data directories. Identify the exact account running the application and grant the minimum required permissions.
 
-## 10. Dữ liệu của service và dữ liệu của desktop app
+## 10. Service Data vs. Desktop App Data
 
-Ứng dụng desktop thường chạy dưới tài khoản đăng nhập. Dữ liệu cá nhân nên nằm trong profile người dùng để các tài khoản không ghi đè dữ liệu của nhau.
+Desktop applications typically run under the logged-in user account. Personal data should reside inside the user profile so different accounts do not overwrite each other's data.
 
-Service hoặc daemon thường chạy bằng tài khoản dịch vụ riêng. Dữ liệu cần tồn tại qua lần restart có thể đặt trong vùng trạng thái toàn hệ thống, chẳng hạn /var/lib/<app> trên Linux hoặc vùng dữ liệu chương trình tương ứng trên Windows/macOS. Cấu hình quản trị nên được tách khỏi dữ liệu runtime nếu cần phân quyền khác nhau.
+Services or daemons typically run under a dedicated service account. Data that needs to persist across restarts can be placed in a system-wide state area, such as /var/lib/<app> on Linux or the corresponding program data area on Windows/macOS. Administrative configuration should be separated from runtime data if different permissions are needed.
 
-Không dùng home directory của người cài đặt để lưu dữ liệu của service. Installer có thể chạy dưới quyền administrator/root, còn service chạy dưới tài khoản khác; nếu lưu nhầm vào profile của người cài, service có thể không đọc được hoặc dữ liệu bị gắn với tài khoản sai.
+Do not use the installer runner's home directory to store service data. An installer may run under administrator/root privileges while the service runs under a different account; mistakenly saving into the installer's profile can prevent the service from reading it or tie data to the wrong account.
 
-## 11. Nâng cấp và gỡ cài đặt mà không làm mất dữ liệu
+## 11. Upgrading and Uninstalling Without Data Loss
 
-Tách file chương trình và dữ liệu cho phép cập nhật installer mà vẫn giữ thông tin người dùng. Tuy nhiên, việc giữ dữ liệu cần được thiết kế rõ ràng:
+Separating program files and data allows installers to be updated while retaining user information. However, data preservation must be explicitly designed:
 
-1. **Lưu dữ liệu ngoài install directory:** package manager có thể thay thế hoặc xóa file trong thư mục cài đặt.
-2. **Giữ schema có phiên bản:** khi database thay đổi, thực hiện migration có kiểm soát và backup trước thao tác rủi ro.
-3. **Ghi file an toàn:** với file cấu hình quan trọng, ghi vào file tạm cùng filesystem rồi thay thế nguyên tử khi nền tảng hỗ trợ.
-4. **Không xóa dữ liệu cá nhân mặc định:** uninstall nên gỡ file chương trình; chỉ xóa dữ liệu người dùng khi có chính sách rõ ràng hoặc người dùng xác nhận.
-5. **Xử lý dữ liệu dùng chung riêng:** nếu gỡ cài đặt toàn máy, xác định service, tài khoản và các ứng dụng khác còn phụ thuộc vùng dữ liệu chung hay không.
-6. **Có phương án backup/restore:** cung cấp cách sao lưu hoặc xuất dữ liệu quan trọng trước khi nâng cấp/gỡ cài đặt.
+1. **Store data outside the install directory:** package managers may replace or delete files inside the installation directory.
+2. **Keep schemas versioned:** when the database changes, run controlled migrations and back up before risky operations.
+3. **Write files safely:** for critical configuration files, write to a temporary file on the same filesystem and perform an atomic replacement when supported by the platform.
+4. **Do not delete personal data by default:** uninstall should remove program files; only remove user data when there is an explicit policy or user confirmation.
+5. **Handle shared data separately:** when uninstalling machine-wide, determine whether services, accounts, or other applications still depend on the shared data area.
+6. **Provide a backup/restore option:** provide a way to back up or export important data before upgrading/uninstalling.
 
-Không dựa vào việc installer luôn chạy dưới cùng tài khoản với người dùng. Bước cài đặt nâng quyền có thể chạy dưới administrator hoặc root, nên không phù hợp để tự ý tạo, sửa hoặc xóa dữ liệu trong profile của một người dùng cụ thể.
+Do not rely on the installer always running under the same account as the user. Elevated installation steps may run under administrator or root, making them unsuitable for arbitrarily creating, modifying, or deleting data in a specific user's profile.
 
-## 12. Bảng lựa chọn nhanh
+## 12. Quick Selection Table
 
-| Nhu cầu | Windows | Linux | macOS |
+| Requirement | Windows | Linux | macOS |
 |---|---|---|---|
-| File chương trình toàn máy | Program Files | Vùng cài đặt package, có thể chọn base bằng --install-dir khi hỗ trợ | /Applications hoặc vị trí do installer chọn |
-| File chương trình theo người dùng | Vùng cài đặt user-level; xem --win-per-user-install | Thường dùng gói/triển khai riêng theo user nếu hệ thống cho phép | Có thể cài bundle trong vùng ứng dụng của user |
-| Cấu hình cá nhân | %APPDATA% hoặc %LOCALAPPDATA% | $XDG_CONFIG_HOME | ~/Library/Preferences hoặc Application Support tùy loại dữ liệu |
-| Dữ liệu lâu dài cá nhân | %LOCALAPPDATA% | $XDG_DATA_HOME | ~/Library/Application Support |
-| Cache cá nhân | %LOCALAPPDATA% | $XDG_CACHE_HOME | ~/Library/Caches |
-| Dữ liệu toàn máy | %PROGRAMDATA% | /var/lib, /etc, /var/log theo mục đích | /Library/Application Support, /Library/Logs |
+| Machine-wide program files | Program Files | Package install area, base selectable via --install-dir where supported | /Applications or location chosen by installer |
+| Per-user program files | User-level install area; see --win-per-user-install | Typically separate user-level package/deployment if system permits | Bundle can be installed in user's Applications area |
+| Personal configuration | %APPDATA% or %LOCALAPPDATA% | $XDG_CONFIG_HOME | ~/Library/Preferences or Application Support depending on data type |
+| Persistent personal data | %LOCALAPPDATA% | $XDG_DATA_HOME | ~/Library/Application Support |
+| Personal cache | %LOCALAPPDATA% | $XDG_CACHE_HOME | ~/Library/Caches |
+| Machine-wide data | %PROGRAMDATA% | /var/lib, /etc, /var/log by purpose | /Library/Application Support, /Library/Logs |
 
-Đây là các vị trí theo quy ước nền tảng. Hãy kiểm tra biến môi trường, quyền thực tế và chính sách của tổ chức trước khi sử dụng.
+These locations follow platform conventions. Verify environment variables, actual permissions, and organizational policies before use.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Ứng dụng không lưu được cấu hình sau cài | Cố ghi vào thư mục cài đặt được bảo vệ | Chuyển cấu hình sang vùng dữ liệu người dùng. |
-| Nâng cấp làm mất database | Database đặt trong install directory bị thay thế | Di chuyển dữ liệu lâu dài ra vùng user data hoặc system data. |
-| Người dùng A đọc được dữ liệu riêng của B | Dữ liệu nhiều user đặt chung và quyền quá rộng | Tách thư mục theo user và giới hạn ACL/mode. |
-| Service không đọc được dữ liệu sau cài | Dữ liệu được tạo trong home của administrator/root | Dùng vùng dữ liệu service và gán owner/group đúng. |
-| --install-dir không thay đổi nơi lưu cấu hình | Nhầm install directory với app data directory | Tạo đường dẫn dữ liệu trong ứng dụng theo quy ước OS. |
-| Gỡ ứng dụng xóa nhầm file người dùng | Uninstall script xóa toàn bộ vùng dữ liệu không phân biệt | Tách file package và data; yêu cầu xác nhận trước khi xóa dữ liệu cá nhân. |
-| Cache đồng bộ qua roaming profile gây chậm | Lưu cache vào vùng roaming | Chuyển cache sang vùng local/cache phù hợp. |
+| App fails to save config after install | Attempts to write into protected install directory | Move configuration to the user data area. |
+| Upgrade loses database | Database placed inside install directory was replaced | Move persistent data to user data or system data area. |
+| User A can read User B's private data | Multi-user data placed together with overly broad permissions | Separate directories per user and restrict ACL/mode. |
+| Service cannot read data after install | Data created in administrator/root's home | Use a service data area and assign proper owner/group. |
+| --install-dir does not change where config is stored | Confused install directory with app data directory | Construct data paths in the app following OS conventions. |
+| Uninstalling deletes user files by mistake | Uninstall script deletes entire data area indiscriminately | Separate package files and data; require confirmation before deleting personal data. |
+| Cache syncing over roaming profile causes slowness | Stored cache in roaming area | Move cache to the appropriate local/cache area. |
 
-## 14. Quy trình kiểm thử
+## 14. Testing Workflow
 
-Trước khi phát hành, kiểm tra cả vị trí cài đặt lẫn vùng dữ liệu:
+Before release, verify both the installation location and the data area:
 
-1. Cài ứng dụng theo phạm vi per-user hoặc per-machine dự kiến.
-2. Xác nhận launcher và runtime nằm trong vùng cài đặt đúng.
-3. Chạy ứng dụng bằng tài khoản thường và tạo cấu hình, dữ liệu, cache.
-4. Đăng nhập bằng tài khoản khác để xác nhận dữ liệu cá nhân được tách biệt.
-5. Kiểm tra quyền đọc/ghi của thư mục dữ liệu và thư mục chương trình.
-6. Nâng cấp từ phiên bản trước và xác nhận dữ liệu còn nguyên hoặc được migration đúng.
-7. Gỡ cài đặt và xác nhận file chương trình được gỡ, dữ liệu được giữ/xóa theo chính sách.
-8. Với service, kiểm tra bằng đúng tài khoản dịch vụ sau khi restart máy hoặc service.
+1. Install the application using the intended per-user or per-machine scope.
+2. Confirm the launcher and runtime reside in the right installation area.
+3. Run the application with a standard account and generate configuration, data, and caches.
+4. Log in with another account to confirm personal data is isolated.
+5. Check read/write permissions on the data directory and program directory.
+6. Upgrade from a previous version and confirm data remains intact or migrates properly.
+7. Uninstall and confirm program files are removed and data is preserved/deleted per policy.
+8. For services, test using the exact service account after rebooting the machine or restarting the service.
 
-Kiểm tra trên máy sạch hoặc máy ảo có baseline hệ điều hành được hỗ trợ. Không chỉ kiểm tra bằng tài khoản administrator vì tài khoản này có thể che khuất lỗi quyền mà người dùng thông thường sẽ gặp.
+Test on a clean machine or VM with a supported operating system baseline. Do not test only with an administrator account because it can mask permission errors that standard users will encounter.
 
-## 15. Cách áp dụng trong ứng dụng Java hiện đại
+## 15. Applying This in Modern Java Applications
 
-- Dùng **--install-dir** để điều chỉnh vị trí cài chương trình trên loại package và nền tảng hỗ trợ; xác nhận kết quả bằng cách cài thử.
-- Trên Windows, phân biệt **--win-per-user-install** với thư mục dữ liệu trong AppData.
-- Trên Linux, tuân theo XDG cho dữ liệu cá nhân và dùng vùng /etc, /var/lib, /var/log cho dữ liệu quản trị/service theo đúng mục đích.
-- Trên macOS, đặt dữ liệu người dùng trong Library và giữ bundle ứng dụng không chứa dữ liệu thay đổi.
-- Dùng Java Preferences API cho thiết lập nhỏ; dùng file hoặc database riêng cho dữ liệu lớn.
-- Tách cấu hình, dữ liệu lâu dài, cache và log vì chúng có chính sách backup/retention khác nhau.
-- Không yêu cầu quyền quản trị để ghi dữ liệu cá nhân; giới hạn quyền cho dữ liệu toàn hệ thống.
-- Thiết kế nâng cấp và gỡ cài đặt để không xóa dữ liệu người dùng ngoài ý muốn.
+- Use **--install-dir** to adjust the program installation location on supported package types and platforms; verify the result with a test install.
+- On Windows, distinguish **--win-per-user-install** from data directories in AppData.
+- On Linux, follow XDG for personal data and use /etc, /var/lib, and /var/log for administrative/service data as intended.
+- On macOS, place user data in Library and keep the application bundle free of mutable data.
+- Use the Java Preferences API for small settings; use separate files or databases for larger data.
+- Separate configuration, persistent data, caches, and logs because they have different backup/retention policies.
+- Do not require administrative privileges to write personal data; restrict permissions for system-wide data.
+- Design upgrades and uninstallation so they do not unintentionally delete user data.
 
-**--install-dir** quản lý vị trí của chương trình được cài đặt. Dữ liệu phát sinh khi chạy cần được đặt riêng theo người dùng hoặc toàn hệ thống, dựa trên quy ước và quyền của Windows, Linux hoặc macOS. Tách hai vùng này giúp bộ cài dễ quản trị, ứng dụng an toàn hơn khi chạy bằng tài khoản thường và dữ liệu được bảo toàn qua các lần nâng cấp.
+**--install-dir** manages the location of the installed program. Data generated at runtime must be placed separately per user or system-wide, based on Windows, Linux, or macOS conventions and permissions. Separating these two areas makes the installer easier to manage, makes the application safer when run under standard accounts, and preserves data across upgrades.

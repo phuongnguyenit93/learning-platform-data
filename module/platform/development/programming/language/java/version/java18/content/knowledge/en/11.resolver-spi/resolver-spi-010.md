@@ -1,134 +1,134 @@
-# `Configuration.lookupLocalHostName()`: đọc hostname cục bộ và xác định khi nào cần dùng
+# `Configuration.lookupLocalHostName()`: Reading the Local Hostname and Knowing When to Use It
 
-> **Phạm vi:** Chương **Resolver SPI** của Java 18 (JEP 418). Bài giải thích `InetAddressResolverProvider.Configuration.lookupLocalHostName()`, API công khai vẫn được hỗ trợ trên JDK hiện đại. Phương thức đọc hostname cục bộ từ cấu hình hệ thống và trả về `String`; nó hữu ích khi custom resolver cần nhận diện hoặc xử lý riêng tên máy local. Bài cũng phân biệt phương thức này với `builtinResolver()`, `InetAddress.getLocalHost()` và địa chỉ loopback.
+> **Scope:** **Resolver SPI** chapter of Java 18 (JEP 418). This lesson explains `InetAddressResolverProvider.Configuration.lookupLocalHostName()`, a public API still supported on modern JDKs. The method reads the local hostname from system configuration and returns a `String`; it is useful when a custom resolver needs to recognize or handle the local machine name specially. The lesson also distinguishes this method from `builtinResolver()`, `InetAddress.getLocalHost()`, and loopback addresses.
 
-## 1. Hostname cục bộ là gì?
+## 1. What Is the Local Hostname?
 
-Một máy tính có thể có nhiều khái niệm tên và địa chỉ khác nhau:
+A computer can involve several distinct name and address concepts:
 
-- **Hostname của máy:** tên hệ điều hành hoặc cấu hình mạng gán cho máy, ví dụ `dev-box` hoặc `dev-box.example.test`.
-- **Tên loopback:** tên quy ước `localhost` thường được ánh xạ đến địa chỉ loopback.
-- **Địa chỉ IP cục bộ:** địa chỉ IPv4/IPv6 được gán cho một hay nhiều giao diện mạng.
-- **Địa chỉ loopback:** địa chỉ nội bộ của ngăn xếp mạng, thường là `127.0.0.1` hoặc `::1`.
+- **Machine hostname:** the name assigned to the machine by the operating system or network configuration, e.g., `dev-box` or `dev-box.example.test`.
+- **Loopback name:** the conventional name `localhost`, typically mapped to a loopback address.
+- **Local IP address:** an IPv4/IPv6 address assigned to one or more network interfaces.
+- **Loopback address:** the network stack's internal address, usually `127.0.0.1` or `::1`.
 
-Các giá trị trên liên quan với nhau nhưng không đồng nghĩa. Hostname máy có thể là tên ngắn, tên đầy đủ hoặc tên được cấu hình riêng; nó không phải một địa chỉ IP.
+These values are related but not synonymous. A machine's hostname may be a short name, a fully qualified name, or a custom-configured name; it is not an IP address.
 
-JEP 418 bổ sung Internet-Address Resolution SPI để `InetAddress` sử dụng resolver tùy biến. Khi JDK gọi `InetAddressResolverProvider.get(Configuration)`, provider nhận một đối tượng cấu hình có hai phương thức:
+JEP 418 adds the Internet-Address Resolution SPI so `InetAddress` can use a custom resolver. When the JDK calls `InetAddressResolverProvider.get(Configuration)`, the provider receives a configuration object with two methods:
 
 ~~~java
 InetAddressResolver builtinResolver();
 String lookupLocalHostName();
 ~~~
 
-- `builtinResolver()` trả về resolver tích hợp của JDK.
-- `lookupLocalHostName()` đọc hostname cục bộ từ cấu hình hệ thống và trả về `String`.
+- `builtinResolver()` returns the JDK's built-in resolver.
+- `lookupLocalHostName()` reads the local hostname from system configuration and returns a `String`.
 
-Bài này tập trung vào phương thức thứ hai. Nó cung cấp **tên máy local**, không cung cấp danh sách địa chỉ IP, không trả về `InetAddress` và không tự thực hiện forward lookup cho tên đó.
+This lesson focuses on the second method. It supplies the **local machine name**; it does not supply a list of IP addresses, does not return an `InetAddress`, and does not perform a forward lookup for that name itself.
 
-## 2. Hợp đồng của lookupLocalHostName()
+## 2. Contract of lookupLocalHostName()
 
-Chữ ký:
+Signature:
 
 ~~~java
 String lookupLocalHostName();
 ~~~
 
-Javadoc mô tả phương thức là đọc tên localhost từ cấu hình hệ thống. Phương thức không nhận tham số và không khai báo checked exception.
+The Javadoc describes the method as reading the localhost name from system configuration. The method takes no parameters and declares no checked exceptions.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| Kiểu trả về | `String` hostname cục bộ. |
-| Nguồn | Cấu hình hệ thống/nền tảng. |
-| Tra cứu IP? | Không. Phương thức chỉ trả về tên. |
-| Trả về resolver? | Không. Resolver được lấy qua `builtinResolver()`. |
-| Dùng ở đâu? | Trong provider, thường là lúc triển khai `get(Configuration)`. |
-| Phiên bản | Có từ Java 18, tiếp tục có trong JDK hiện đại. |
+| Return type | `String` local hostname. |
+| Source | System/platform configuration. |
+| Performs IP lookup? | No. The method only returns a name. |
+| Returns a resolver? | No. The resolver is obtained via `builtinResolver()`. |
+| Where used? | Inside the provider, typically when implementing `get(Configuration)`. |
+| Version | Available since Java 18, continues in modern JDKs. |
 
-Không nên tự giả định giá trị trả về luôn là một FQDN có dấu chấm, luôn là `localhost`, hoặc luôn trùng với tên reverse DNS của một địa chỉ. API chỉ cam kết trả về hostname local theo cấu hình hệ thống. Cách đặt tên phụ thuộc môi trường chạy.
+Do not assume the returned value is always a dotted FQDN, always `localhost`, or always identical to the reverse DNS name of an address. The API only promises to return the local hostname per system configuration. Naming depends on the runtime environment.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
 public InetAddressResolver get(Configuration configuration) {
     String localHostName = configuration.lookupLocalHostName();
 
-    // Có thể dùng localHostName để nhận diện tên máy local
-    // trong chính sách phân giải của ứng dụng.
+    // Can use localHostName to recognize the local machine name
+    // in the application's resolution policy.
     ...
 }
 ~~~
 
-Nếu custom resolver không cần xử lý hostname local theo cách riêng, không cần gọi phương thức này. Có thể chỉ dùng `configuration.builtinResolver()` để ủy quyền lookup.
+If a custom resolver has no need to handle the local hostname specially, you do not need to call this method. You can simply use `configuration.builtinResolver()` to delegate lookups.
 
-## 3. Phân biệt ba API thường bị nhầm
+## 3. Distinguishing Three Commonly Confused APIs
 
-### 3.1. lookupLocalHostName(): lấy tên máy
+### 3.1. lookupLocalHostName(): Obtaining the Machine Name
 
 ~~~java
 String localName = configuration.lookupLocalHostName();
 ~~~
 
-Kết quả là một chuỗi hostname từ cấu hình hệ thống. Ví dụ, giá trị có thể là `build-agent-07`. Từ chuỗi đó, resolver có thể quyết định dùng nguồn dữ liệu nào hoặc có ánh xạ đặc biệt nào.
+The result is a hostname string from system configuration. For example, the value might be `build-agent-07`. From that string, the resolver can decide which data source or special mapping to use.
 
-### 3.2. InetAddress.getLocalHost(): lấy địa chỉ của máy local
+### 3.2. InetAddress.getLocalHost(): Obtaining the Local Machine's Address
 
 ~~~java
 InetAddress localAddress = InetAddress.getLocalHost();
 System.out.println(localAddress.getHostAddress());
 ~~~
 
-Đây là API cấp cao trả về một đối tượng `InetAddress` đại diện cho máy cục bộ. Việc lấy địa chỉ liên quan đến phân giải tên máy; nếu hostname local không phân giải được thành địa chỉ, lời gọi có thể ném `UnknownHostException`.
+This is a high-level API that returns an `InetAddress` representing the local machine. Obtaining the address involves name resolution; if the local hostname cannot resolve to an address, the call may throw `UnknownHostException`.
 
-Nó không phải API thay thế cho `lookupLocalHostName()`: một bên trả về tên, bên kia trả về đối tượng địa chỉ.
+It is not a replacement for `lookupLocalHostName()`: one returns a name, while the other returns an address object.
 
-### 3.3. InetAddress.getLoopbackAddress(): lấy địa chỉ loopback
+### 3.3. InetAddress.getLoopbackAddress(): Obtaining the Loopback Address
 
 ~~~java
 InetAddress loopback = InetAddress.getLoopbackAddress();
 System.out.println(loopback.getHostAddress());
 ~~~
 
-Phương thức này trả về địa chỉ loopback, không phải địa chỉ LAN hoặc địa chỉ có thể truy cập từ máy khác. Nó không đọc hostname của hệ điều hành.
+This method returns the loopback address, not a LAN address or an address reachable from other machines. It does not read the operating system's hostname.
 
-Bảng so sánh:
+Comparison table:
 
-| API | Kết quả | Dùng khi |
+| API | Result | When to Use |
 |---|---|---|
-| `Configuration.lookupLocalHostName()` | `String` hostname | Cần biết tên máy local từ cấu hình hệ thống. |
-| `InetAddress.getLocalHost()` | `InetAddress` | Cần địa chỉ được phân giải cho máy local. |
-| `InetAddress.getLoopbackAddress()` | `InetAddress` loopback | Cần địa chỉ loopback để giao tiếp nội bộ trong máy. |
-| `Configuration.builtinResolver()` | `InetAddressResolver` | Cần ủy quyền lookup cho resolver tích hợp. |
+| `Configuration.lookupLocalHostName()` | `String` hostname | Need the local machine name from system configuration. |
+| `InetAddress.getLocalHost()` | `InetAddress` | Need a resolved address for the local machine. |
+| `InetAddress.getLoopbackAddress()` | Loopback `InetAddress` | Need the loopback address for local machine-internal communication. |
+| `Configuration.builtinResolver()` | `InetAddressResolver` | Need to delegate lookups to the built-in resolver. |
 
-Đừng coi `localhost`, hostname local và địa chỉ loopback là cùng một giá trị. Chúng có thể cùng trỏ về một máy trong một cấu hình, nhưng vai trò API khác nhau.
+Do not treat `localhost`, the local hostname, and the loopback address as the same value. They may point to the same host in one setup, yet their API roles differ.
 
-## 4. Khi nào custom resolver cần hostname cục bộ?
+## 4. When Does a Custom Resolver Need the Local Hostname?
 
-`lookupLocalHostName()` hữu ích khi custom resolver cần biết tên mà nền tảng đang dùng để gọi chính máy đó. Một số tình huống:
+`lookupLocalHostName()` is useful when a custom resolver needs to know the name the platform uses to refer to the current machine itself. Common scenarios:
 
-1. **Ánh xạ local theo cấu hình ứng dụng:** resolver có danh mục địa chỉ riêng và cần gắn hostname local với địa chỉ do ứng dụng quản lý.
-2. **Chính sách cho hostname local:** tên local được xử lý theo một nguồn dữ liệu hoặc quy tắc khác với hostname bên ngoài.
-3. **Kiểm thử môi trường:** bài test muốn nhận diện hostname hiện tại mà không hard-code tên máy của người chạy.
-4. **Tích hợp service discovery:** resolver cần đánh dấu một node local trong danh mục node, sau đó dùng địa chỉ từ inventory hoặc registry của ứng dụng.
+1. **Application-configured local mapping:** the resolver has a private address catalog and needs to bind the local hostname to addresses managed by the application.
+2. **Local hostname policy:** the local name is handled by a different data source or rule than external hostnames.
+3. **Environment testing:** a test wants to recognize the current hostname without hardcoding the runner's machine name.
+4. **Service discovery integration:** the resolver needs to flag the local node in a node catalog, then use addresses from the application's inventory or registry.
 
-Ví dụ, một ứng dụng có bảng dữ liệu:
+For example, an application has a data table:
 
 ~~~text
-hostname hệ thống: build-agent-07
-địa chỉ ứng dụng quản lý:
+system hostname: build-agent-07
+application-managed addresses:
   IPv4: 192.0.2.70
   IPv6: 2001:db8::70
 ~~~
 
-Resolver có thể dùng hostname được đọc từ hệ thống để tìm bản ghi tương ứng trong bảng cấu hình của ứng dụng.
+The resolver can use the hostname read from the system to look up the corresponding record in the application's configuration table.
 
-**Phương thức này không tự tìm ra địa chỉ IP của máy.** Nếu resolver cần trả IP, nó vẫn phải lấy địa chỉ từ nguồn phù hợp hoặc ủy quyền cho resolver tích hợp. Không được tự tạo một địa chỉ tùy ý chỉ vì đã biết hostname.
+**This method does not find the machine's IP address on its own.** If the resolver needs to return an IP, it must still obtain the address from an appropriate source or delegate to the built-in resolver. Never fabricate an arbitrary address solely because the hostname is known.
 
-Nếu ứng dụng không có quy tắc riêng cho hostname local, hãy để resolver tích hợp xử lý tên đó như các hostname khác.
+If the application has no special rule for the local hostname, let the built-in resolver handle that name like any other hostname.
 
-## 5. Đọc hostname một lần trong get(Configuration)
+## 5. Reading the Hostname Once in get(Configuration)
 
-Provider nhận cấu hình khi JDK cài đặt resolver toàn JVM. Cách làm thông thường là đọc hostname trong `get(Configuration)`, sau đó lưu chuỗi vào biến bất biến mà resolver sử dụng:
+The provider receives configuration when the JDK installs the JVM-wide resolver. The standard practice is to read the hostname inside `get(Configuration)`, then store the string in an immutable variable used by the resolver:
 
 ~~~java
 @Override
@@ -142,31 +142,31 @@ public InetAddressResolver get(Configuration configuration) {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Resolver có sẵn tên local khi xử lý lookup.
-- Không cần gọi lại cấu hình ở mỗi truy vấn.
-- Không phụ thuộc hostname hard-code trong source.
-- Dễ kiểm thử bằng cách truyền một giá trị hostname vào constructor của resolver.
+- The resolver already has the local name ready when handling lookups.
+- No need to re-query configuration on every lookup.
+- Does not depend on a hostname hardcoded in source.
+- Easy to unit-test by passing a hostname value into the resolver's constructor.
 
-Nên giữ khởi tạo provider đơn giản. Không gọi các API phân giải tên như `InetAddress.getByName()` hoặc `InetAddress.getLocalHost()` trong constructor/provider initialization chỉ để tìm hostname; `Configuration` đã cung cấp phương thức dành riêng cho thông tin này. Việc khởi tạo phức tạp có thể làm tăng nguy cơ vòng lặp nạp lớp hoặc deadlock khi JDK đang cài đặt resolver.
+Keep provider initialization simple. Do not call name resolution APIs such as `InetAddress.getByName()` or `InetAddress.getLocalHost()` during constructor/provider initialization just to find the hostname; `Configuration` already provides a dedicated method for this information. Complex initialization can increase the risk of class-loading cycles or deadlocks while the JDK is installing the resolver.
 
-### Xử lý hostname rỗng hoặc không dùng được
+### Handling Empty or Unusable Hostnames
 
-Javadoc mô tả giá trị trả về là hostname local nhưng không đưa ra quy tắc để ứng dụng suy ra một tên cố định. Nếu resolver có nhánh xử lý riêng cho local name, nên kiểm tra giá trị trước khi dùng:
+The Javadoc describes the return value as the local hostname, but does not mandate rules allowing an application to assume a fixed format. If the resolver has a special branch for the local name, validate the value before using it:
 
 ~~~java
 boolean hasLocalHostName =
         localHostName != null && !localHostName.isBlank();
 ~~~
 
-Nếu không có giá trị phù hợp để nhận diện local name, có thể bỏ qua nhánh đặc biệt và ủy quyền cho resolver tích hợp. Không tự gán hostname giả cho máy.
+If no suitable value is available to identify the local name, skip the special branch and delegate to the built-in resolver. Do not assign a fake hostname to the machine.
 
-## 6. Ví dụ Java 18+: resolver nhận diện hostname local
+## 6. Java 18+ Example: A Resolver Aware of the Local Hostname
 
-Ví dụ sau minh họa một resolver có ánh xạ riêng cho hostname do hệ điều hành cung cấp. Địa chỉ `192.0.2.70` và `2001:db8::70` thuộc dải dành cho tài liệu, chỉ dùng làm dữ liệu minh họa; thay chúng bằng địa chỉ từ inventory hoặc cấu hình thực tế của ứng dụng.
+The example below illustrates a resolver with custom mappings for the OS-provided hostname. The addresses `192.0.2.70` and `2001:db8::70` belong to documentation ranges and serve purely as illustrative data; replace them with addresses from your application's actual inventory or configuration.
 
-Provider lấy hostname local qua `lookupLocalHostName()` và resolver tích hợp qua `builtinResolver()`:
+The provider obtains the local hostname via `lookupLocalHostName()` and the built-in resolver via `builtinResolver()`:
 
 ~~~java
 package demo.resolver;
@@ -208,10 +208,10 @@ public final class LocalHostAwareProvider
     public InetAddressResolver get(Configuration configuration) {
         Objects.requireNonNull(configuration, "configuration");
 
-        // Đọc hostname local từ cấu hình hệ thống.
+        // Read local hostname from system configuration.
         String localHostName = configuration.lookupLocalHostName();
 
-        // Giữ resolver tích hợp để xử lý các tên/địa chỉ còn lại.
+        // Keep built-in resolver to handle remaining names/addresses.
         InetAddressResolver builtin = configuration.builtinResolver();
 
         return new InetAddressResolver() {
@@ -222,8 +222,8 @@ public final class LocalHostAwareProvider
                 Objects.requireNonNull(host, "host");
                 Objects.requireNonNull(policy, "policy");
 
-                // Không có local name hoặc hostname không khớp:
-                // ủy quyền trực tiếp cho resolver tích hợp.
+                // Missing local name or non-matching hostname:
+                // delegate directly to the built-in resolver.
                 if (localHostName == null
                         || localHostName.isBlank()
                         || !localHostName.equalsIgnoreCase(host)) {
@@ -261,7 +261,7 @@ public final class LocalHostAwareProvider
                     result.addAll(ipv6);
                     result.addAll(ipv4);
                 } else {
-                    // Thứ tự nguồn mặc định của dữ liệu demo: IPv4 rồi IPv6.
+                    // Default source order for demo data: IPv4 then IPv6.
                     result.addAll(ipv4);
                     result.addAll(ipv6);
                 }
@@ -300,88 +300,88 @@ public final class LocalHostAwareProvider
 }
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-- `lookupLocalHostName()` được gọi trong `get(Configuration)`, không gọi trong từng lần lookup.
-- Resolver dùng tên này để nhận diện hostname local.
-- Khi hostname trùng, resolver dùng dữ liệu riêng và vẫn lọc theo `LookupPolicy`.
-- Với hostname khác, resolver chuyển nguyên hostname và policy cho resolver tích hợp.
-- Reverse lookup của hai địa chỉ demo trả lại local hostname.
-- Địa chỉ không thuộc dữ liệu riêng được chuyển cho resolver tích hợp.
-- `InetAddress.getByAddress(host, bytes)` tạo đối tượng từ byte đã biết; nó không thực hiện DNS lookup.
+- `lookupLocalHostName()` is called inside `get(Configuration)`, not per lookup.
+- The resolver uses this name to recognize the local hostname.
+- When the hostname matches, the resolver uses its custom data and still filters per `LookupPolicy`.
+- For other hostnames, the resolver forwards the hostname and policy unchanged to the built-in resolver.
+- Reverse lookups for the two demo addresses return the local hostname.
+- Addresses outside the custom data are delegated to the built-in resolver.
+- `InetAddress.getByAddress(host, bytes)` constructs objects from known bytes; it does not perform a DNS lookup.
 
-Ví dụ chỉ mô tả cách nối hostname hệ thống với dữ liệu ứng dụng. Hai địa chỉ tài liệu không phải địa chỉ thật của máy đang chạy. Trong triển khai thực tế, phải thay chúng bằng địa chỉ do hệ thống quản lý và xác minh rằng chúng thực sự thuộc hostname local.
+The example only illustrates how to connect the system hostname with application data. The two documentation addresses are not real addresses of the running machine. In a production deployment, replace them with system-managed addresses and verify they genuinely belong to the local hostname.
 
-## 7. Phân biệt với việc gọi getLocalHost() trong provider
+## 7. Contrast with Calling getLocalHost() Inside the Provider
 
-`InetAddress.getLocalHost()` là API cấp cao để lấy địa chỉ của máy cục bộ. Nó không chỉ trả về chuỗi hostname. Để có một `InetAddress`, JVM cần xác định tên máy và phân giải tên đó thành địa chỉ.
+`InetAddress.getLocalHost()` is a high-level API for obtaining the local machine's address. It does not merely return a hostname string. To produce an `InetAddress`, the JVM must determine the machine's name and resolve that name into an address.
 
-Trong quá trình khởi tạo custom resolver, gọi thêm các API phân giải của `InetAddress` có thể kích hoạt cơ chế resolver toàn JVM trong lúc resolver đang được cài đặt. Đây là một thời điểm nhạy cảm về khởi tạo. Provider nên dùng thông tin trực tiếp được `Configuration` cung cấp khi chỉ cần hostname local.
+During custom resolver initialization, calling additional `InetAddress` resolution APIs can trigger the JVM-wide resolver mechanism while the resolver is still being installed. This is a sensitive initialization window. A provider should use the information supplied directly by `Configuration` when it only needs the local hostname.
 
-Phân biệt cách dùng:
+Usage contrast:
 
 ~~~java
-// Lấy tên máy từ cấu hình được JDK cung cấp:
+// Obtain machine name from JDK-supplied configuration:
 String hostName = configuration.lookupLocalHostName();
 
-// Lấy resolver tích hợp để thực hiện lookup:
+// Obtain built-in resolver to perform lookups:
 InetAddressResolver builtin = configuration.builtinResolver();
 
-// Không dùng API phân giải cấp cao để tự tìm tên trong lúc cài provider:
+// Do not use high-level resolution APIs to look up the name while installing the provider:
 InetAddress local = InetAddress.getLocalHost();
 ~~~
 
-Nếu cần địa chỉ local thật, hãy thiết kế nguồn dữ liệu và luồng phân giải riêng phù hợp; đừng nhầm rằng `lookupLocalHostName()` đã trả về địa chỉ đó. Trong resolver, khi cần fallback cho hostname hoặc địa chỉ không quản lý, gọi trực tiếp `builtinResolver()` thay vì gọi vòng lại `InetAddress.getByName()` hay `getCanonicalHostName()`.
+If you need the real local address, design an appropriate data source and resolution flow; do not mistake `lookupLocalHostName()` for having returned that address. Inside the resolver, when fallback is needed for unmanaged hostnames or addresses, call `builtinResolver()` directly instead of looping back through `InetAddress.getByName()` or `getCanonicalHostName()`.
 
-## 8. Các giới hạn và lưu ý vận hành
+## 8. Limitations and Operational Notes
 
-| Điều cần lưu ý | Cách xử lý |
+| Consideration | How to Handle |
 |---|---|
-| Hostname local có thể không phải FQDN | Không tự nối domain hoặc giả định có dấu chấm. |
-| `localhost` không nhất thiết là hostname hệ thống | So sánh với giá trị đọc từ cấu hình; xử lý alias riêng nếu ứng dụng cần. |
-| Hostname không phải địa chỉ IP | Cần nguồn ánh xạ hoặc resolver để lấy IP. |
-| Một máy có thể có nhiều địa chỉ/giao diện | Dùng inventory hoặc cấu hình đáng tin cậy để cung cấp danh sách IP. |
-| Hostname có thể thay đổi theo môi trường | Đọc từ Configuration khi tạo resolver; kiểm thử trên từng môi trường. |
-| Reverse DNS không nhất thiết trả cùng hostname | Không coi reverse lookup là xác thực danh tính. |
-| Local hostname không chứng minh máy chủ đáng tin | Vẫn xác thực kết nối bằng cơ chế bảo mật phù hợp. |
-| Provider được khởi tạo ở cấp JVM | Không giả định thay hostname giữa tiến trình sẽ tự cập nhật resolver đang chạy. |
+| Local hostname may not be an FQDN | Do not append a domain or assume a dot is present. |
+| `localhost` is not necessarily the system hostname | Compare against the value read from configuration; handle aliases separately if needed. |
+| A hostname is not an IP address | Need a mapping source or resolver to obtain IPs. |
+| A machine can have multiple addresses/interfaces | Use a reliable inventory or configuration to supply the IP list. |
+| Hostname can vary across environments | Read from Configuration when creating the resolver; test per environment. |
+| Reverse DNS may not return the same hostname | Do not treat reverse lookup as identity verification. |
+| Local hostname does not prove host trustworthiness | Still authenticate connections using proper security mechanisms. |
+| Provider is initialized JVM-wide | Do not assume changing the hostname mid-process updates the running resolver. |
 
-Đặc biệt, tên local lấy từ cấu hình hệ thống chỉ là dữ liệu nhận diện. Nó không phải bằng chứng mật mã về danh tính máy, không xác nhận địa chỉ IP đang được dùng bởi tiến trình và không thay thế kiểm tra chứng thư TLS.
+In particular, the local name read from system configuration is merely an identifier. It is not cryptographic proof of machine identity, does not confirm which IP address the process is using, and does not replace TLS certificate verification.
 
-## 9. Checklist kiểm chứng
+## 9. Verification Checklist
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Configuration trả hostname local hợp lệ | Provider giữ đúng giá trị để resolver sử dụng. |
-| Hostname truy vấn trùng local name | Nhánh xử lý local được chọn. |
-| Hostname khác local name | Gọi resolver tích hợp với nguyên policy. |
-| Local name null hoặc blank | Không dùng nhánh local đặc biệt; fallback theo thiết kế. |
-| Policy chỉ IPv4 | Chỉ trả địa chỉ IPv4 local. |
-| Policy chỉ IPv6 | Chỉ trả địa chỉ IPv6 local. |
-| Policy có FIRST | Thứ tự nhóm địa chỉ tuân theo cờ. |
-| Reverse lookup địa chỉ local | Trả hostname local theo mapping. |
-| Reverse lookup địa chỉ ngoài phạm vi | Ủy quyền cho resolver tích hợp. |
-| `InetAddress.getLocalHost()` | Kiểm thử riêng kết quả phân giải hostname local thành địa chỉ. |
-| JVM mới | Kiểm thử lại sau khi thay đổi provider hoặc cấu hình hostname. |
+| Configuration returns a valid local hostname | Provider preserves the exact value for the resolver to use. |
+| Queried hostname matches local name | Local handling branch is selected. |
+| Hostname differs from local name | Calls the built-in resolver with policy unchanged. |
+| Local name is null or blank | Does not enter the special local branch; falls back per design. |
+| IPv4-only policy | Returns only local IPv4 addresses. |
+| IPv6-only policy | Returns only local IPv6 addresses. |
+| Policy has FIRST | Address group ordering obeys the flag. |
+| Reverse lookup of local address | Returns local hostname per mapping. |
+| Reverse lookup of out-of-scope address | Delegates to the built-in resolver. |
+| `InetAddress.getLocalHost()` | Separately tests resolving the local hostname to an address. |
+| Fresh JVM | Re-test after changing provider or hostname configuration. |
 
-Khi unit test, nên tách phần logic resolver ra một lớp nhận `localHostName` và `builtinResolver` qua constructor. Nhờ vậy có thể kiểm thử hostname cố định mà không phụ thuộc hostname của máy chạy test. Bài kiểm thử tích hợp provider cần chạy trong JVM mới vì resolver được cài ở phạm vi toàn tiến trình.
+When unit testing, separate the resolver logic into a class accepting `localHostName` and `builtinResolver` via its constructor. That allows testing with fixed hostnames without depending on the test runner machine's hostname. Provider integration tests should run in a fresh JVM because the resolver is installed process-wide.
 
-## 10. Câu hỏi tự đánh giá
+## 10. Self-Assessment Questions
 
-1. `lookupLocalHostName()` trả về hostname hay địa chỉ IP?
-2. `lookupLocalHostName()` khác `builtinResolver()` ở điểm nào?
-3. Vì sao không thể dùng `localhost` làm giá trị thay thế cho mọi hostname local?
-4. Khi nào custom resolver nên đọc hostname local từ Configuration?
-5. Nếu biết hostname local nhưng chưa có IP, resolver cần lấy địa chỉ từ đâu?
-6. Vì sao `InetAddress.getLocalHost()` không phải API thay thế cho `lookupLocalHostName()`?
-7. Vì sao không nên gọi các API phân giải cấp cao trong quá trình provider đang được khởi tạo?
-8. Hostname local có đủ chứng minh danh tính của một máy chủ khi kết nối TLS không?
+1. Does `lookupLocalHostName()` return a hostname or an IP address?
+2. How does `lookupLocalHostName()` differ from `builtinResolver()`?
+3. Why cannot `localhost` be used as a substitute for every local hostname?
+4. When should a custom resolver read the local hostname from Configuration?
+5. If you know the local hostname but not its IP, where must the resolver obtain the address?
+6. Why is `InetAddress.getLocalHost()` not a replacement for `lookupLocalHostName()`?
+7. Why should you not call high-level resolution APIs while the provider is being initialized?
+8. Is a local hostname sufficient to prove a server's identity during a TLS connection?
 
-**Ghi nhớ:** `Configuration.lookupLocalHostName()` đọc hostname cục bộ từ cấu hình hệ thống và trả về `String`. Dùng nó khi custom resolver cần nhận diện hoặc xử lý riêng tên máy local. Phương thức không trả IP, không thay thế `builtinResolver()` và không tương đương `InetAddress.getLocalHost()`. Nếu cần địa chỉ, resolver phải dùng dữ liệu ứng dụng hoặc ủy quyền lookup phù hợp; luôn tránh gọi vòng lại API phân giải `InetAddress` trong lúc cài resolver.
+**Takeaway:** `Configuration.lookupLocalHostName()` reads the local hostname from system configuration and returns a `String`. Use it when a custom resolver needs to recognize or handle the local machine name specially. The method does not return an IP, does not replace `builtinResolver()`, and is not equivalent to `InetAddress.getLocalHost()`. If addresses are needed, the resolver must use application data or delegate lookups appropriately; always avoid calling back into `InetAddress` resolution APIs while installing the resolver.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
-- [Java SE 26: `InetAddressResolverProvider.Configuration` – `lookupLocalHostName()` và `builtinResolver()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html).
-- [Java SE 26: `InetAddressResolverProvider` – khởi tạo resolver toàn JVM](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
-- [Java SE 26: `InetAddress` – `getLocalHost()` và các API địa chỉ local](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html).
+- [Java SE 26: `InetAddressResolverProvider.Configuration` – `lookupLocalHostName()` and `builtinResolver()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html).
+- [Java SE 26: `InetAddressResolverProvider` – JVM-wide resolver initialization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
+- [Java SE 26: `InetAddress` – `getLocalHost()` and local address APIs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/InetAddress.html).

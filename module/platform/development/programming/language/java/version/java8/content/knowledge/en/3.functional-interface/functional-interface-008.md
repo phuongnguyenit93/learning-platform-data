@@ -1,14 +1,14 @@
-# Chọn functional interface chuẩn hay tự định nghĩa interface theo nghiệp vụ
+# Choosing a Standard Functional Interface vs. Defining a Domain-Specific Interface
 
-Khi truyền lambda hoặc method reference trong Java, câu hỏi thực tế không chỉ là “dùng cú pháp `->` như thế nào?” mà còn là **nên dùng functional interface có sẵn trong JDK hay tạo một interface riêng?** Cả hai lựa chọn đều hợp lệ trong Java hiện đại. Lựa chọn tốt phụ thuộc vào chữ ký phương thức, kiểu trả về, ý nghĩa nghiệp vụ, hợp đồng checked exception và mức độ rõ ràng của API đối với người sử dụng.
+When passing a lambda or method reference in Java, the practical question is not only "how do I use the `->` syntax?" but also **should I use a built-in functional interface from the JDK or create a custom interface?** Both options are valid in modern Java. The better choice depends on the method signature, return type, business semantics, checked-exception contract, and clarity of the API for callers.
 
-**Nguyên tắc nền tảng:** ưu tiên functional interface chuẩn khi nó biểu diễn **đúng hành vi cần truyền** và tên kiểu không làm mất ý nghĩa quan trọng. Tự định nghĩa functional interface khi bạn cần một **hợp đồng chuyên biệt** mà interface chuẩn không diễn đạt đủ rõ, chẳng hạn có tên nghiệp vụ, tham số kiểu primitive đặc biệt, quy tắc checked exception hoặc ràng buộc quan trọng thuộc API. Không cần tạo interface mới chỉ để đổi tên một `Function` trong mọi tình huống.
+**Foundational principle:** prefer a standard functional interface when it expresses **the exact behavior to be passed** and the type name does not obscure important meaning. Define a custom functional interface when you need a **specialized contract** that standard interfaces do not express clearly enough—such as a domain-specific name, special primitive parameter types, checked-exception rules, or critical API constraints. You do not need to create a new interface just to rename `Function` in every situation.
 
-Bài học tập trung vào quyết định thiết kế, ví dụ sử dụng và các đánh đổi vẫn còn áp dụng với Java 8 trở lên.
+This lesson focuses on design decisions, usage examples, and trade-offs that continue to apply from Java 8 onward.
 
-## 1. Functional interface là kiểu đích của lambda
+## 1. A functional interface is the target type of a lambda
 
-Functional interface là interface có **một phương thức trừu tượng** theo quy tắc xác định *single abstract method* (SAM) của Java. Nó có thể có thêm phương thức `default`, `static` và những phương thức có chữ ký tương ứng với `Object` mà không làm mất tính chất functional interface. Annotation `@FunctionalInterface` là cách nên dùng để compiler kiểm tra ý định, dù không bắt buộc để interface được coi là functional.
+A functional interface is an interface with **one abstract method** according to Java's *single abstract method* (SAM) rules. It may also contain `default` methods, `static` methods, and methods whose signatures match `Object` without losing its functional interface status. The `@FunctionalInterface` annotation is the recommended way to let the compiler check your intent, even though it is not required for an interface to count as functional.
 
 ```java
 @FunctionalInterface
@@ -25,50 +25,50 @@ interface NameFormatter {
 }
 ```
 
-`NameFormatter` vẫn là functional interface vì chỉ `format` là phương thức trừu tượng cần triển khai. Lambda tương thích:
+`NameFormatter` remains a functional interface because only `format` is an abstract method requiring implementation. Compatible lambda:
 
 ```java
 NameFormatter formatter = rawName -> rawName.trim();
 String value = formatter.format("  Java  ");
 ```
 
-Trong đoạn minh họa trên, `value` bằng `"Java"`. Interface được gán cho lambda chính là **kiểu đích** (*target type*), cho compiler biết tham số, kết quả và ngoại lệ được phép.
+In the snippet above, `value` equals `"Java"`. The interface assigned to the lambda is the **target type**, telling the compiler the parameters, result, and permitted exceptions.
 
-Đừng tự thêm một phương thức trừu tượng khác vào một interface đang dùng với lambda mà không đánh giá tác động: nếu có hai phương thức trừu tượng độc lập, nó không còn đáp ứng hợp đồng functional interface. Nếu đối tượng thực sự phải thực hiện nhiều trách nhiệm khác nhau, có thể cần một interface thông thường hoặc nhiều interface nhỏ.
+Do not casually add another abstract method to an interface already used with lambdas without evaluating the impact: if it has two independent abstract methods, it no longer satisfies the functional interface contract. If an object genuinely has multiple distinct responsibilities, you may need an ordinary interface or multiple small interfaces.
 
-## 2. Bắt đầu từ chữ ký và ý nghĩa hành vi
+## 2. Start from the signature and behavioral semantics
 
-Trước khi chọn interface, trả lời lần lượt:
+Before choosing an interface, answer these questions in order:
 
-1. **Có bao nhiêu đầu vào?** Không, một, hai, hay một đối tượng chứa dữ liệu đầu vào phức tạp?
-2. **Có cần kết quả không?** Kết quả dạng dữ liệu, cờ `boolean` hay không trả về (`void`)?
-3. **Có quan hệ đặc biệt giữa kiểu vào/ra không?** Ví dụ biến đổi `T -> T` thường hợp với `UnaryOperator<T>` hơn `Function<T,T>`.
-4. **Đầu vào/đầu ra là primitive?** Dùng các interface chuyên biệt nếu việc tránh boxing có ý nghĩa.
-5. **Thân callback có thể ném checked exception không?** Chữ ký `throws` của SAM là ràng buộc thật, không chỉ thông tin tài liệu.
-6. **Hành vi có một tên nghiệp vụ rõ ràng cần xuất hiện trong API không?** Ví dụ `ShippingFeePolicy.calculateFee` có thể rõ hơn `BiFunction<Integer,Boolean,Integer>.apply` tại ranh giới public API.
+1. **How many inputs are there?** Zero, one, two, or a composite input object holding multiple fields?
+2. **Is a result needed?** A data value, a `boolean` flag, or no return value (`void`)?
+3. **Is there a special relationship between input and output types?** For instance, a `T -> T` transformation fits `UnaryOperator<T>` better than `Function<T,T>`.
+4. **Are inputs/outputs primitive?** Use specialized interfaces when avoiding boxing is meaningful.
+5. **Can the callback body throw a checked exception?** The SAM's `throws` signature is a real constraint, not mere documentation.
+6. **Does the behavior have a clear domain name that should appear in the API?** For example, `ShippingFeePolicy.calculateFee` can be clearer than `BiFunction<Integer,Boolean,Integer>.apply` at a public API boundary.
 
-Không có quy tắc “interface chuẩn luôn tốt hơn” hoặc “interface riêng luôn tốt hơn”. Nếu cả hai giải được bài toán, ưu tiên cách giúp **người đọc hiểu hợp đồng** và **người gọi sử dụng an toàn**.
+There is no rule stating "standard interfaces are always better" or "custom interfaces are always better." When both solve the problem, prefer the one that helps **readers understand the contract** and **callers use it safely**.
 
-## 3. Những interface chuẩn quan trọng trong JDK
+## 3. Key standard interfaces in the JDK
 
-Phần lớn các kiểu dưới đây thuộc `java.util.function`, được giới thiệu từ Java 8 và vẫn sử dụng rộng rãi. `Runnable` thuộc `java.lang`, `Callable` thuộc `java.util.concurrent`, `Comparator` thuộc `java.util`.
+Most of the types below belong to `java.util.function`, introduced in Java 8 and still widely used. `Runnable` is in `java.lang`, `Callable` is in `java.util.concurrent`, and `Comparator` is in `java.util`.
 
-| Hành vi | Functional interface | SAM chính | Khi nào chọn |
+| Behavior | Functional interface | Primary SAM | When to choose |
 | --- | --- | --- | --- |
-| Không đầu vào, tạo kết quả | `Supplier<T>` | `T get()` | Lazy value, factory, giá trị dự phòng |
-| Một đầu vào, biến đổi thành kết quả | `Function<T,R>` | `R apply(T)` | Chuyển đổi, ánh xạ, xử lý dữ liệu |
-| Một đầu vào và một đầu ra cùng kiểu | `UnaryOperator<T>` | `T apply(T)` | Chuẩn hóa, cập nhật giá trị cùng kiểu |
-| Hai đầu vào, tạo kết quả | `BiFunction<T,U,R>` | `R apply(T,U)` | Kết hợp hai giá trị |
-| Hai đầu vào cùng kiểu, kết quả cùng kiểu | `BinaryOperator<T>` | `T apply(T,T)` | Gộp, cộng, chọn max/min cùng kiểu |
-| Một đầu vào, không trả kết quả | `Consumer<T>` | `void accept(T)` | Logging, gửi thông báo, hành động phụ |
-| Hai đầu vào, không trả kết quả | `BiConsumer<T,U>` | `void accept(T,U)` | Xử lý cặp khóa/giá trị |
-| Một đầu vào, trả điều kiện | `Predicate<T>` | `boolean test(T)` | Lọc, xác thực điều kiện, kiểm tra quy tắc |
-| Hai đầu vào, trả điều kiện | `BiPredicate<T,U>` | `boolean test(T,U)` | Điều kiện phụ thuộc hai giá trị |
-| Không đầu vào, không trả kết quả | `Runnable` | `void run()` | Tác vụ hoặc callback không tạo kết quả |
-| Không đầu vào, có kết quả, cho phép checked exception | `Callable<V>` | `V call() throws Exception` | Tác vụ có kết quả khi API nhận Callable |
-| So sánh hai đối tượng | `Comparator<T>` | `int compare(T,T)` | Sắp xếp, lựa chọn thứ tự |
+| No input, produces a result | `Supplier<T>` | `T get()` | Lazy value, factory, fallback value |
+| One input, transforms to a result | `Function<T,R>` | `R apply(T)` | Conversion, mapping, data transformation |
+| One input and output of the same type | `UnaryOperator<T>` | `T apply(T)` | Normalization, updating a value of the same type |
+| Two inputs, produces a result | `BiFunction<T,U,R>` | `R apply(T,U)` | Combining two values |
+| Two inputs of the same type, same-type result | `BinaryOperator<T>` | `T apply(T,T)` | Merging, summing, picking max/min of the same type |
+| One input, returns no result | `Consumer<T>` | `void accept(T)` | Logging, sending notifications, side-effect actions |
+| Two inputs, returns no result | `BiConsumer<T,U>` | `void accept(T,U)` | Processing key/value pairs |
+| One input, returns a condition | `Predicate<T>` | `boolean test(T)` | Filtering, validating conditions, checking rules |
+| Two inputs, returns a condition | `BiPredicate<T,U>` | `boolean test(T,U)` | Condition depending on two values |
+| No input, returns no result | `Runnable` | `void run()` | Task or callback producing no result |
+| No input, produces a result, allows checked exceptions | `Callable<V>` | `V call() throws Exception` | Value-returning task when an API accepts `Callable` |
+| Compares two objects | `Comparator<T>` | `int compare(T,T)` | Sorting, defining ordering |
 
-Ví dụ cú pháp (đoạn minh họa cần import các interface tương ứng):
+Syntax examples (illustrative snippets requiring imports of the corresponding interfaces):
 
 ```java
 Supplier<String> greeting = () -> "Xin chào";
@@ -83,41 +83,41 @@ Runnable task = () -> System.out.println("Đã chạy");
 Comparator<String> byLength = Comparator.comparingInt(String::length);
 ```
 
-Các đoạn này minh họa lựa chọn theo chữ ký; chương trình hoàn chỉnh ở mục 8.
+These snippets illustrate selection by signature; a complete program appears in Section 8.
 
-### 3.1. Chọn interface theo ý định, không chỉ vì các kiểu đều biên dịch
+### 3.1. Choose interfaces by intent, not merely because types compile
 
-Với biến đổi chuỗi sang chuỗi, `Function<String,String>` có thể chạy đúng. Nhưng `UnaryOperator<String>` biểu đạt trực tiếp “nhận và trả về cùng kiểu”:
+For a string-to-string transformation, `Function<String,String>` works. However, `UnaryOperator<String>` directly expresses "takes and returns the same type":
 
 ```java
 UnaryOperator<String> normalize = s -> s.trim().toLowerCase();
 ```
 
-Với một điều kiện, dùng `Predicate<String>` thay cho `Function<String,Boolean>` nếu đó là phép kiểm tra:
+For a condition, use `Predicate<String>` instead of `Function<String,Boolean>` when it is a test:
 
 ```java
 Predicate<String> present = s -> !s.trim().isEmpty();
 ```
 
-`Predicate.test` cho kết quả primitive `boolean` và có các phép kết hợp `and`, `or`, `negate`. `Function<String,Boolean>` có thể biểu đạt cùng phép tính nhưng không nói rõ đây là một predicate và có thể kéo theo boxing của Boolean.
+`Predicate.test` returns primitive `boolean` and provides combinators `and`, `or`, and `negate`. `Function<String,Boolean>` can express the same computation, yet it does not communicate that it is a predicate and can incur `Boolean` boxing.
 
-Với một tác vụ không có kết quả, dùng `Consumer<T>` hoặc `Runnable` thay vì ép hành động vào `Function<T,Void>` rồi trả `null`. Cách dùng `Void` thường khiến chữ ký khó hiểu và kết quả không có ý nghĩa.
+For a task with no result, use `Consumer<T>` or `Runnable` instead of forcing the action into `Function<T,Void>` and returning `null`. Using `Void` generally makes signatures harder to read and yields a meaningless return value.
 
-### 3.2. Phân biệt `Supplier`, `Runnable` và `Callable`
+### 3.2. Distinguishing `Supplier`, `Runnable`, and `Callable`
 
-Cả ba đều có thể dùng lambda không có tham số nhưng có hợp đồng khác nhau:
+All three accept zero-parameter lambdas yet carry different contracts:
 
 ```java
-Supplier<Integer> counter = () -> 10; // Có kết quả; không khai báo checked exception.
+Supplier<Integer> counter = () -> 10; // Returns a result; no checked exceptions declared.
 Runnable log = () -> System.out.println("Start"); // void.
-Callable<Integer> task = () -> 10; // Có kết quả; call() throws Exception.
+Callable<Integer> task = () -> 10; // Returns a result; call() throws Exception.
 ```
 
-Không thay `Callable` cho `Supplier` chỉ vì thân có I/O, nếu API hiện tại chỉ nhận `Supplier`. Kiểu đích được API quyết định. Khi thiết kế API mới, chọn `Callable` nếu ngữ cảnh là tác vụ và hợp đồng `throws Exception` thực sự phù hợp; nếu cần checked exception chuyên biệt, một interface riêng có thể chính xác hơn.
+Do not substitute `Callable` for `Supplier` just because the body performs I/O if the existing API only accepts `Supplier`. The target type is dictated by the API. When designing a new API, pick `Callable` if the context is a task and `throws Exception` truly fits; if a specific checked exception is needed, a custom interface may be more precise.
 
-### 3.3. `Comparator` đã là functional interface
+### 3.3. `Comparator` is already a functional interface
 
-Không cần khai báo một interface `CompareItems` chỉ để truyền quy tắc sắp xếp:
+You do not need to declare a `CompareItems` interface just to pass a sorting rule:
 
 ```java
 Comparator<String> order =
@@ -125,13 +125,13 @@ Comparator<String> order =
                   .thenComparing(Comparator.naturalOrder());
 ```
 
-`Comparator` cung cấp nhiều công cụ như `comparing`, `thenComparing`, `reversed`, `nullsFirst` và `nullsLast`. Dù nó có các phương thức khác, hợp đồng SAM dùng cho lambda là `compare`. Các phương thức kế thừa/khai báo tương đương phương thức của `Object` không làm nó mất tính chất functional.
+`Comparator` provides rich helpers such as `comparing`, `thenComparing`, `reversed`, `nullsFirst`, and `nullsLast`. Even though it has other methods, the SAM contract used for lambdas is `compare`. Inherited methods or declarations matching `Object` methods do not take away its functional nature.
 
-## 4. Primitive-specialized interface: tránh boxing không cần thiết
+## 4. Primitive-specialized interfaces: avoiding unnecessary boxing
 
-`Function<Integer,Integer>` có thể dùng trong nhiều trường hợp. Nhưng khi lặp rất nhiều lần trên dữ liệu primitive, auto-boxing/unboxing có thể tạo chi phí không cần thiết. JDK có các interface chuyên biệt:
+`Function<Integer,Integer>` works in many situations. However, when iterating heavily over primitive data, auto-boxing/unboxing can introduce unnecessary overhead. The JDK provides specialized interfaces:
 
-| Nhu cầu | Kiểu nên cân nhắc | SAM |
+| Need | Type to consider | SAM |
 | --- | --- | --- |
 | `int -> int` | `IntUnaryOperator` | `int applyAsInt(int)` |
 | `int,int -> int` | `IntBinaryOperator` | `int applyAsInt(int,int)` |
@@ -142,7 +142,7 @@ Comparator<String> order =
 | `int -> R` | `IntFunction<R>` | `R apply(int)` |
 | `T,int -> void` | `ObjIntConsumer<T>` | `void accept(T,int)` |
 
-JDK còn có các họ tương ứng cho `long` và `double`; chọn theo chữ ký thực, không suy đoán rằng mọi tổ hợp kiểu đều có một interface dựng sẵn.
+The JDK also includes corresponding families for `long` and `double`; choose based on the actual signature rather than assuming every type combination has a built-in interface.
 
 ```java
 IntUnaryOperator doubleValue = n -> n * 2;
@@ -150,13 +150,13 @@ ToIntFunction<String> textLength = String::length;
 IntPredicate positive = n -> n > 0;
 ```
 
-Các interface primitive chuyên biệt dùng được từ Java 8. **Đừng tuyên bố mặc định chúng luôn nhanh hơn trong mọi ứng dụng**: với mã thông thường, trước hết chọn API rõ ràng, còn lợi ích hiệu năng nên đo khi cần.
+Primitive-specialized interfaces have been available since Java 8. **Do not claim by default that they are always faster in every application**: for ordinary code, prioritize API clarity first, and measure performance gains when needed.
 
-## 5. Khi nào nên ưu tiên interface chuẩn?
+## 5. When should you prefer standard interfaces?
 
-### 5.1. Biến đổi dữ liệu, lọc và xử lý có ngữ nghĩa phổ quát
+### 5.1. Data transformation, filtering, and processing with universal semantics
 
-Stream API là ví dụ điển hình. `map` nhận `Function`, `filter` nhận `Predicate`, `forEach` nhận `Consumer`. Việc dùng các kiểu chuẩn cho phép kết nối trực tiếp với hệ sinh thái JDK:
+The Stream API is a classic example. `map` accepts `Function`, `filter` accepts `Predicate`, and `forEach` accepts `Consumer`. Using standard types enables direct interoperability with the JDK ecosystem:
 
 ```java
 UnaryOperator<String> normalize =
@@ -169,33 +169,33 @@ List<String> cleaned = source.stream()
         .collect(Collectors.toList());
 ```
 
-Đoạn trên giả định `source` có kiểu `List<String>` và đã import `Locale`, `List`, `Collectors`. Đây là đoạn minh họa, không phải file độc lập.
+The snippet above assumes `source` has type `List<String>` and that `Locale`, `List`, and `Collectors` are imported. It is an illustrative snippet, not a standalone file.
 
-Không cần một interface `MyMapper` hoặc `MyFilter` có cùng chữ ký, rồi viết adapter chỉ để truyền vào `map` và `filter`. Nếu kiểu riêng không bổ sung thông tin hợp đồng thực sự, nó chỉ làm mã rườm rà.
+There is no need for a custom `MyMapper` or `MyFilter` with the exact same signature, forcing you to write adapters just to pass them into `map` and `filter`. If a custom type adds no real contract information, it only adds boilerplate.
 
-### 5.2. Muốn dùng phép kết hợp có sẵn
+### 5.2. Wanting built-in composition methods
 
-Nhiều interface chuẩn có phương thức `default`/`static` rất hữu ích:
+Many standard interfaces provide very handy `default`/`static` methods:
 
 ```java
 Function<String, String> trim = String::trim;
 Function<String, Integer> length = String::length;
 
 Function<String, Integer> normalizedLength =
-        trim.andThen(length); // trim trước, length sau.
+        trim.andThen(length); // trim first, length second.
 
 Predicate<String> hasText = s -> !s.trim().isEmpty();
 Predicate<String> shortEnough = s -> s.length() <= 20;
 Predicate<String> acceptable = hasText.and(shortEnough);
 ```
 
-`Function.andThen` thực hiện hàm hiện tại rồi mới áp dụng hàm tiếp theo; `compose` thực hiện hàm được truyền vào trước. `Predicate.and`/`or` sử dụng logic ngắn mạch theo ngữ nghĩa Java. Đặt tên các bước rõ ràng giúp ít nhầm thứ tự.
+`Function.andThen` applies the current function first and the next function afterward; `compose` runs the passed-in function first. `Predicate.and`/`or` use short-circuit logic following Java semantics. Naming each step clearly helps avoid ordering mistakes.
 
-`Consumer.andThen` cũng hỗ trợ ghép hai hành động theo thứ tự, nhưng với hành động có side effect cần hiểu ngoại lệ có thể khiến bước sau không được thực hiện.
+`Consumer.andThen` also supports chaining two actions in sequence, though with side-effecting actions remember that an exception in the first step may prevent the second step from running.
 
-### 5.3. Callback chỉ là một chính sách kỹ thuật nội bộ
+### 5.3. When the callback is purely an internal technical policy
 
-Nếu phương thức chỉ cần callback để chọn cách tính hoặc điều kiện trong một luồng xử lý nội bộ, chữ ký chuẩn thường là đủ:
+If a method only needs a callback to choose a calculation or condition within an internal pipeline, a standard signature usually suffices:
 
 ```java
 static <T> List<T> retain(List<T> input, Predicate<T> criterion) {
@@ -205,15 +205,15 @@ static <T> List<T> retain(List<T> input, Predicate<T> criterion) {
 }
 ```
 
-`retain` là đoạn khai báo minh họa cần `java.util.List`, `java.util.function.Predicate` và `java.util.stream.Collectors`. Phương thức mô tả một thao tác lọc phổ quát; tên `Predicate` đã đủ rõ.
+`retain` is an illustrative declaration requiring `java.util.List`, `java.util.function.Predicate`, and `java.util.stream.Collectors`. The method describes a general filtering operation; the name `Predicate` is already clear enough.
 
-**Tiêu chí kiểm tra:** nếu người sử dụng nhìn `Function<T,R>`, `Predicate<T>`, `Consumer<T>` và hiểu chính xác vai trò của callback mà không cần quy tắc phụ, không có lý do mạnh để tạo interface mới.
+**Litmus test:** if users look at `Function<T,R>`, `Predicate<T>`, or `Consumer<T>` and immediately understand the callback's exact role without extra rules, there is no strong reason to invent a new interface.
 
-## 6. Khi nào nên định nghĩa functional interface riêng?
+## 6. When should you define a custom functional interface?
 
-### 6.1. Cần tên nghiệp vụ và hành vi có ý nghĩa cụ thể
+### 6.1. Needing a domain name and specific meaningful behavior
 
-Giả sử API tính phí vận chuyển nhận trọng lượng và lựa chọn giao nhanh:
+Suppose a shipping-fee calculation API takes weight and an express-delivery flag:
 
 ```java
 BiFunction<Integer, Boolean, Integer> calculator =
@@ -221,12 +221,12 @@ BiFunction<Integer, Boolean, Integer> calculator =
                 10 + weightKg * 2 + (express ? 15 : 0);
 ```
 
-Code chạy được, nhưng chữ ký `BiFunction<Integer,Boolean,Integer>` không cho biết **đơn vị phí**, ý nghĩa hai đối số hay chính sách áp dụng. Một interface riêng thể hiện rõ hợp đồng hơn:
+This code runs, yet the signature `BiFunction<Integer,Boolean,Integer>` does not tell you **the fee unit**, the meaning of the two arguments, or the policy being applied. A dedicated interface communicates the contract much better:
 
 ```java
 @FunctionalInterface
 interface ShippingFeePolicy {
-    // Kết quả tính bằng đơn vị phí nguyên của ứng dụng.
+    // Result is in the application's integer fee units.
     int calculateFee(int weightKg, boolean express);
 
     default String policyName() {
@@ -235,7 +235,7 @@ interface ShippingFeePolicy {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 ShippingFeePolicy feePolicy =
@@ -245,13 +245,13 @@ ShippingFeePolicy feePolicy =
 int fee = feePolicy.calculateFee(3, true); // 31
 ```
 
-Tên `ShippingFeePolicy` và `calculateFee` giúp API diễn đạt rõ hơn. Chữ ký dùng `int` và `boolean` trực tiếp, tránh boxing của `Integer`/`Boolean`. Phương thức `default` không làm mất tính chất functional.
+The names `ShippingFeePolicy` and `calculateFee` make the API much more expressive. The signature uses `int` and `boolean` directly, avoiding `Integer`/`Boolean` boxing. The `default` method does not affect its functional status.
 
-Đây là công thức mô phỏng để học thiết kế callback, không phải quy tắc tính phí áp dụng ngoài đời. Hệ thống tiền tệ thật thường cần một kiểu giá trị tiền/đơn vị rõ ràng, quy tắc làm tròn và kiểm tra tính hợp lệ của đầu vào.
+This formula is a simplified model for learning callback design, not a real-world pricing rule. Real monetary systems normally require explicit money/currency types, rounding rules, and input validation.
 
-### 6.2. Cần checked exception cụ thể trong hợp đồng
+### 6.2. Needing a specific checked exception in the contract
 
-Các interface phổ biến `Function`, `Consumer`, `Supplier`, `Predicate` **không khai báo checked exception** ở SAM. Nếu callback được phép đưa `IOException` ra caller, hãy cân nhắc một hợp đồng tự định nghĩa khi bạn kiểm soát API:
+Common interfaces like `Function`, `Consumer`, `Supplier`, and `Predicate` **do not declare checked exceptions** on their SAMs. If a callback is permitted to propagate `IOException` to its caller, consider a custom contract when you control the API:
 
 ```java
 @FunctionalInterface
@@ -260,7 +260,7 @@ interface FileContentReader {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 FileContentReader reader =
@@ -269,55 +269,55 @@ FileContentReader reader =
                 StandardCharsets.UTF_8);
 ```
 
-Hai đoạn trên minh họa, cần import `Path`, `Files`, `IOException` và `StandardCharsets`. `Files.readAllBytes` là API còn được hỗ trợ. Nội dung bị lỗi đọc có thể ném `IOException` theo hợp đồng `read`, để caller có trách nhiệm bắt/khai báo phù hợp.
+These two snippets are illustrative and require importing `Path`, `Files`, `IOException`, and `StandardCharsets`. `Files.readAllBytes` remains a supported API. Read failures can throw `IOException` under the `read` contract, making the caller responsible for catching or declaring it appropriately.
 
-Ngược lại, khai báo sau **không biên dịch** nếu không bắt checked exception ngay trong lambda:
+Conversely, the following declaration **does not compile** unless the checked exception is caught inside the lambda:
 
 ```java
-// SAI: Function.apply không khai báo IOException.
+// INVALID: Function.apply does not declare IOException.
 // Function<Path, String> reader = path ->
 //         new String(Files.readAllBytes(path),
 //                 StandardCharsets.UTF_8);
 ```
 
-Không thể khắc phục bằng cách thêm `throws IOException` cho phương thức **tạo ra** `Function`: quy tắc kiểm tra checked exception dựa vào **SAM đích**. Nếu bị ràng buộc bởi API bắt buộc nhận `Function`, phải xử lý lỗi trong thân hoặc chuyển thành unchecked exception có ngữ nghĩa phù hợp như `UncheckedIOException` và giữ nguyên `cause`.
+You cannot fix this by adding `throws IOException` to the method that **creates** the `Function`: checked-exception validation depends on the **target SAM**. If constrained by an API that requires `Function`, handle the error inside the body or convert it into an appropriate unchecked exception such as `UncheckedIOException` while preserving the `cause`.
 
-### 6.3. Hợp đồng nghiệp vụ có quy tắc riêng, cần đặt tên để người gọi không nhầm
+### 6.3. Business contracts with custom rules requiring clear naming so callers are not misled
 
-Các ví dụ hợp lý:
+Reasonable examples:
 
-- `AccessPolicy` với phương thức `boolean mayAccess(User user, Resource resource)`, khi quyền truy cập là một khái niệm riêng của hệ thống.
-- `RetryDecision` với `boolean shouldRetry(Failure failure, int attempt)`, khi cần một hợp đồng policy rõ ràng.
-- `ValidationRule` với `ValidationResult validate(Command command)` nếu kết quả cần thông tin lỗi phong phú, không chỉ `boolean`.
-- `FileContentReader` với `throws IOException`, khi người gọi phải thấy rõ lỗi I/O là một phần hợp đồng.
+- `AccessPolicy` with `boolean mayAccess(User user, Resource resource)`, when access control is a core domain concept.
+- `RetryDecision` with `boolean shouldRetry(Failure failure, int attempt)`, when an explicit policy contract is needed.
+- `ValidationRule` with `ValidationResult validate(Command command)` if the result needs rich error details rather than just `boolean`.
+- `FileContentReader` with `throws IOException`, when callers must explicitly see I/O errors as part of the contract.
 
-Những kiểu `User`, `Resource`, `Failure`, `Command`, `ValidationResult` ở đây là **tên kiểu giả định thuộc một ứng dụng**, không phải lớp có sẵn trong Java SDK. Chúng minh họa cách đặt tên API; chưa tạo ra chương trình Java độc lập.
+Types like `User`, `Resource`, `Failure`, `Command`, and `ValidationResult` here are **hypothetical application types**, not built-in classes in the Java SDK. They illustrate API naming; they do not form a standalone Java program.
 
-Nếu API thực sự yêu cầu một **đối tượng có nhiều phương thức bắt buộc**, nên dùng interface thông thường thay vì ép mọi trách nhiệm thành một SAM duy nhất.
+If an API truly requires an **object with multiple mandatory methods**, use a regular interface instead of cramming unrelated responsibilities into one SAM.
 
-### 6.4. Cần giữ API ổn định và dễ giải thích
+### 6.4. Keeping public APIs stable and self-explanatory
 
-Với một callback công khai trong thư viện/framework nội bộ, interface riêng giúp gắn Javadoc, xác định ý nghĩa đối số, đơn vị kết quả, chính sách null, điều kiện trước/sau, quy tắc lỗi và tên phương thức dễ đọc.
+For a public callback in a library or internal framework, a dedicated interface lets you attach Javadoc specifying argument semantics, result units, null policies, pre/postconditions, error rules, and readable method names.
 
-Ví dụ tên `FeePolicy.calculateFee(Shipment)` có thể giàu ngữ nghĩa hơn `Function<Shipment, BigDecimal>.apply`. Nhưng **việc tạo interface riêng không tự động kiểm tra tất cả điều kiện nghiệp vụ**: bạn vẫn phải kiểm tra input, viết tài liệu, lựa chọn kiểu dữ liệu đúng và triển khai chính sách thống nhất.
+For instance, `FeePolicy.calculateFee(Shipment)` can be richer in meaning than `Function<Shipment, BigDecimal>.apply`. Still, **creating a custom interface does not automatically enforce all business rules**: you must still validate inputs, write documentation, pick proper data types, and implement policies consistently.
 
-## 7. Khi nào KHÔNG nên tạo interface riêng?
+## 7. When should you NOT create a custom interface?
 
-Tránh các trường hợp sau nếu không có yêu cầu bổ sung:
+Avoid creating one in the following cases unless there is an extra requirement:
 
-- Một `MyFunction<T,R>` chỉ khai báo `R apply(T input)` giống `Function<T,R>` và không mang hợp đồng khác.
-- Một `MyPredicate<T>` chỉ để dùng với `Stream.filter`, buộc bạn viết adapter `rule::test` mà không tạo thêm ý nghĩa.
-- Một interface riêng cho mỗi lambda sử dụng một lần trong method nội bộ.
-- Một interface có quá nhiều type parameter hoặc phương thức `apply` mơ hồ trong khi tên nghiệp vụ có thể rõ hơn.
-- Tự viết `TriFunction` chỉ vì có ba đối số, dù nhiều đối số thực tế mô tả một đối tượng đầu vào kết hợp có ý nghĩa.
+- A `MyFunction<T,R>` that merely declares `R apply(T input)` identical to `Function<T,R>` with no additional contract.
+- A `MyPredicate<T>` used solely with `Stream.filter`, forcing you to write adapters like `rule::test` without adding meaning.
+- A dedicated interface for every one-off lambda inside an internal method.
+- An interface with too many type parameters or a vague `apply` method where a domain name would be clearer.
+- Writing a custom `TriFunction` just because there are three arguments, when those arguments actually describe one meaningful composite input object.
 
-**Không có `TriFunction` phổ quát trong `java.util.function`.** Nếu logic thật sự cần ba đối số độc lập, có thể tạo interface riêng; nếu các tham số cùng mô tả một yêu cầu nghiệp vụ, cân nhắc đóng gói thành kiểu dữ liệu `Request` rồi dùng `Function<Request,Result>` hoặc một interface mang tên nghiệp vụ. Không cố gom mọi API thành `Object[]` để tránh khai báo kiểu: điều này làm mất kiểm tra kiểu và gây lỗi thời gian chạy.
+**There is no universal `TriFunction` in `java.util.function`.** If logic genuinely needs three independent arguments, a custom interface can make sense; if those parameters collectively describe a single business request, consider encapsulating them into a `Request` type and using `Function<Request,Result>` or a domain-named interface. Do not pack everything into `Object[]` to avoid declaring types: that destroys type checking and causes runtime errors.
 
-## 8. Chương trình Java hoàn chỉnh: kết hợp kiểu chuẩn và kiểu nghiệp vụ
+## 8. Complete Java program: combining standard and domain types
 
-Ví dụ dưới đây dùng **Java 8-compatible syntax/API**, biên dịch được trên JDK 17+ và tương thích với mức nguồn Java 8. Chương trình minh họa khi nào nên chọn `UnaryOperator`, `Predicate`, `Function`, `Supplier`, `BiPredicate`, `IntUnaryOperator`, `Consumer` và khi nào interface nghiệp vụ `ShippingFeePolicy` tạo thêm giá trị.
+The example below uses **Java 8-compatible syntax/APIs**, compiles on JDK 17+, and is compatible with Java 8 source level. It demonstrates when to pick `UnaryOperator`, `Predicate`, `Function`, `Supplier`, `BiPredicate`, `IntUnaryOperator`, and `Consumer`, and when the domain interface `ShippingFeePolicy` adds value.
 
-Tạo tệp **`FunctionalInterfaceChoiceDemo.java`**:
+Create the file **`FunctionalInterfaceChoiceDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -394,14 +394,14 @@ public class FunctionalInterfaceChoiceDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FunctionalInterfaceChoiceDemo.java
 java FunctionalInterfaceChoiceDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 Danh sách: [java, lambda]
@@ -414,31 +414,31 @@ Cước gấp đôi: 62
 Audit: đã tính cước
 ```
 
-**Giải thích kết quả:**
+**Output explanation:**
 
-1. `UnaryOperator<String>` biến đổi chuỗi thành chuỗi, còn `Predicate<String>` loại chuỗi rỗng sau khi `trim`; kết quả là `[java, lambda]`.
-2. `normalize.andThen(length)` áp dụng chuẩn hóa trước khi tính độ dài; `"  Java  "` thành `"java"`, độ dài bằng 4.
-3. Không có chuỗi bắt đầu bằng `"z"`, nên `Optional.orElseGet` gọi `Supplier` để lấy `"không có"`. Giá trị dự phòng chỉ được tạo khi `Optional` rỗng.
-4. `BiPredicate` kiểm tra `"lambda".length() >= 5`, kết quả `true`.
-5. `ShippingFeePolicy` diễn đạt cách tính cước theo trọng lượng và giao nhanh. Với 3 kg giao nhanh: `10 + 3 * 2 + 15 = 31`; phương thức `default policyName()` trả `standard`.
-6. `IntUnaryOperator` nhân đôi giá trị `int` từ 31 thành 62.
-7. `Consumer` thực hiện hành động in thông báo, không trả về dữ liệu. Với hệ thống thật, tác dụng phụ nên được kiểm soát để có thể kiểm thử và quan sát.
+1. `UnaryOperator<String>` transforms a string into a string, while `Predicate<String>` drops empty strings after `trim`; the result is `[java, lambda]`.
+2. `normalize.andThen(length)` applies normalization before computing length; `"  Java  "` becomes `"java"`, whose length is 4.
+3. No string starts with `"z"`, so `Optional.orElseGet` invokes the `Supplier` to obtain `"không có"`. The fallback value is only produced when the `Optional` is empty.
+4. `BiPredicate` checks `"lambda".length() >= 5`, yielding `true`.
+5. `ShippingFeePolicy` models fee calculation by weight and express delivery. For 3 kg with express: `10 + 3 * 2 + 15 = 31`; the `default policyName()` method returns `standard`.
+6. `IntUnaryOperator` doubles the `int` value from 31 to 62.
+7. `Consumer` performs the action of printing a message, returning nothing. In real systems, side effects should be controlled so they remain testable and observable.
 
-Chỉ có **một** interface tự định nghĩa, dành cho hợp đồng mang ngữ nghĩa nghiệp vụ. Các thao tác phổ quát khác được biểu diễn trực tiếp bằng JDK functional interfaces.
+Only **one** custom interface is defined, dedicated to the contract carrying business semantics. Other general operations are expressed directly using JDK functional interfaces.
 
-## 9. Một ví dụ thiết kế API: kiểu chuẩn hay hợp đồng nghiệp vụ?
+## 9. An API design example: standard type or domain contract?
 
-Giả sử hệ thống cần kiểm tra đơn hàng có đủ điều kiện hưởng ưu đãi. Nếu chỉ lọc danh sách theo một điều kiện đơn giản, `Predicate<Order>` phù hợp:
+Suppose a system needs to check whether an order qualifies for a promotion. If you are simply filtering a list by a straightforward condition, `Predicate<Order>` fits well:
 
 ```java
-// Order là kiểu của ứng dụng; đoạn này chỉ minh họa.
+// Order is an application type; this snippet is illustrative only.
 Predicate<Order> eligible =
         order -> order.totalAmount() >= 100;
 ```
 
-Giả định `totalAmount()` là phương thức do ứng dụng định nghĩa, trả về một số theo đơn vị đã quy định. Trong hệ thống xử lý tiền thật, nên sử dụng kiểu tiền có độ chính xác thích hợp.
+Assume `totalAmount()` is an application-defined method returning a number in a defined unit. In real monetary systems, use a numeric/money type with appropriate precision.
 
-Nếu điều kiện này trở thành **chính sách nghiệp vụ** dùng bởi nhiều module, cần lý do từ chối, ngữ cảnh người dùng, phiên bản chính sách hoặc hợp đồng kiểm thử riêng, một interface có tên như `PromotionEligibilityPolicy` có thể tốt hơn. Chẳng hạn:
+If this condition becomes a **business policy** shared across modules—needing rejection reasons, customer context, policy versioning, or a dedicated test contract—a named interface such as `PromotionEligibilityPolicy` may be better. For example:
 
 ```java
 @FunctionalInterface
@@ -447,15 +447,15 @@ interface PromotionEligibilityPolicy {
 }
 ```
 
-`Order` và `Customer` trong ví dụ này là lớp của ứng dụng cần định nghĩa thêm. Khi API chỉ cần cặp đầu vào trả về boolean mà không có ngữ nghĩa bổ sung, `BiPredicate<Order,Customer>` vẫn là lựa chọn hợp lệ. **Tên nghiệp vụ chỉ thực sự có ích khi nó ghi nhận một hợp đồng cần bảo vệ**, không phải vì interface riêng tự động tốt hơn.
+`Order` and `Customer` in this example are application classes that must be defined separately. When an API simply needs a pair of inputs returning a boolean with no extra semantics, `BiPredicate<Order,Customer>` remains a valid choice. **A domain name only helps when it captures a contract worth protecting**, not because custom interfaces are inherently superior.
 
-Có thể chọn giải pháp trung gian: giữ phép toán nội bộ dưới dạng `Predicate`/`Function` chuẩn và chỉ tạo interface riêng tại ranh giới API nơi tên/hợp đồng nghiệp vụ mang giá trị.
+You can also choose a middle ground: keep internal operations as standard `Predicate`/`Function` types and introduce a custom interface only at API boundaries where domain naming/contracts add value.
 
-## 10. Những đánh đổi khi công khai API
+## 10. Trade-offs when publishing an API
 
-### 10.1. Khả năng tương thích với API của thư viện
+### 10.1. Compatibility with library APIs
 
-`java.util.function.Function`, `Predicate` và `Consumer` được nhận trực tiếp bởi nhiều API chuẩn; interface tự định nghĩa thường không thay thế tự động dù SAM có cùng chữ ký:
+`java.util.function.Function`, `Predicate`, and `Consumer` are accepted directly by many standard APIs; a custom interface is generally not interchangeable automatically even if its SAM has the same signature:
 
 ```java
 @FunctionalInterface
@@ -465,106 +465,106 @@ interface TextTransform {
 
 TextTransform transform = String::trim;
 
-// Function<String, String> function = transform; // SAI: khác kiểu.
-Function<String, String> adapted = transform::change; // Hợp lệ.
+// Function<String, String> function = transform; // INVALID: different types.
+Function<String, String> adapted = transform::change; // Valid.
 ```
 
-Hai interface có thể chấp nhận lambda tương đương nhưng **không tự động là kiểu con của nhau**. Adapter method reference `transform::change` chuyển hành vi theo đúng target type; đó là một bước thiết kế có chi phí nhỏ nhưng có thật.
+Two interfaces may accept equivalent lambdas yet **are not automatically subtypes of one another**. The method reference adapter `transform::change` converts the behavior to the right target type; that is a small but real design cost.
 
-Không nên tạo interface riêng chỉ để rồi adapter qua lại ở từng lời gọi Stream khi interface đó không mang thông tin bổ sung.
+Do not create a custom interface only to adapt it back and forth at every Stream call when that interface adds no extra information.
 
-### 10.2. Generic và suy luận kiểu
+### 10.2. Generics and type inference
 
-Các interface chuẩn dùng generic để hỗ trợ nhiều kiểu:
+Standard interfaces use generics to support multiple types:
 
 ```java
 Function<String, Integer> countCharacters = String::length;
 Predicate<Integer> positive = n -> n > 0;
 ```
 
-Khai báo quá tổng quát như `Function<Object,Object>` làm mất thông tin kiểu hữu ích. Ở chiều ngược lại, interface nghiệp vụ quá cụ thể cho một hành vi kỹ thuật phổ biến có thể hạn chế tái sử dụng.
+Overly broad declarations such as `Function<Object,Object>` throw away useful type information. Conversely, an overly narrow domain interface for a common technical operation can hinder reuse.
 
-Lambda thường cần ngữ cảnh kiểu đích rõ ràng:
+Lambdas normally require an explicit target-type context:
 
 ```java
 Function<String, Integer> f = String::length;
 
-// SAI: Không thể suy luận target functional interface chỉ từ lambda.
+// INVALID: Cannot infer target functional interface from a lambda alone.
 // var f2 = text -> text.length();
 ```
 
-Dòng `var` minh họa lỗi: `var` cho biến cục bộ có từ Java 10, nhưng phép khởi tạo **bằng lambda trần không có kiểu đích** vẫn không hợp lệ. Java 11+ có cú pháp `(var x) -> ...` trong **danh sách tham số lambda**, đó là khái niệm khác với `var local = lambda`.
+The `var` line illustrates an error: `var` for local variables was introduced in Java 10, yet initializing it **with a bare lambda lacking a target type** remains invalid. Java 11+ has `(var x) -> ...` inside a **lambda parameter list**, which is a different concept from `var local = lambda`.
 
-### 10.3. Overload với functional interface
+### 10.3. Overloading with functional interfaces
 
-Khi có hai overload nhận các functional interface khác nhau nhưng lambda tương thích cả hai, lời gọi có thể nhập nhằng. Tránh công khai API có nhiều overload khó phân biệt chỉ bằng callback.
+When two overloads accept different functional interfaces and a lambda is compatible with both, the call can become ambiguous. Avoid exposing public APIs with multiple overloads distinguished only by similar callbacks.
 
-Ví dụ minh họa (không phải chương trình độc lập):
+Illustrative snippet (not a standalone program):
 
 ```java
 static void process(Predicate<String> p) { }
 static void process(Function<String, Boolean> f) { }
 
-// Lời gọi sau có thể không xác định được overload:
+// The following call may fail overload resolution:
 // process(s -> s.isEmpty());
 ```
 
-Có thể đặt hai tên phương thức rõ ràng theo hành vi, hoặc khai báo biến lambda có kiểu cụ thể trước:
+You can give the two methods distinct behavior-driven names, or declare a lambda variable with a concrete type beforehand:
 
 ```java
 Predicate<String> empty = String::isEmpty;
 process(empty);
 ```
 
-Cách dùng biến trung gian giúp compiler và người đọc thấy rõ API đích. Cũng không thể overload hai phương thức chỉ khác type argument generic mà có cùng erasure như `Function<String,String>` và `Function<Integer,Integer>`: hai chữ ký đó bị xung đột do type erasure.
+Using an intermediate variable makes the target API clear to both the compiler and readers. You also cannot overload two methods differing only by generic type arguments that share the same erasure, such as `Function<String,String>` and `Function<Integer,Integer>`: those two signatures collide due to type erasure.
 
-### 10.4. Null, thread safety và side effect
+### 10.4. Nulls, thread safety, and side effects
 
-Functional interface không tự bảo đảm callback là **pure**, **thread-safe**, **non-null** hay **idempotent**. Ngay cả `Function`/`Predicate` có thể capture và thay đổi trạng thái bên ngoài; `Consumer` thường biểu đạt side effect nhưng không có cơ chế tự đồng bộ.
+A functional interface does not automatically guarantee that a callback is **pure**, **thread-safe**, **non-null**, or **idempotent**. Even `Function`/`Predicate` can capture and mutate external state; `Consumer` typically expresses side effects yet offers no built-in synchronization.
 
-Nếu dùng callback trong xử lý song song hoặc bất đồng bộ, hãy ghi rõ hợp đồng và kiểm tra trạng thái chung. Biến cục bộ được lambda capture phải `final` hoặc *effectively final*, nhưng điều đó không làm trạng thái của đối tượng được capture trở nên bất biến.
+When using callbacks in parallel or asynchronous processing, document the contract clearly and inspect shared state. Captured local variables must be `final` or *effectively final*, yet that does not make the state of a captured object immutable.
 
-Việc dùng interface nghiệp vụ có thể giúp **mô tả** ràng buộc trong tên/Javadoc, nhưng không thay thế kiểm thử, kiểm tra runtime hoặc thiết kế dữ liệu bất biến khi cần.
+Using a domain interface can help **document** constraints in names and Javadoc, though it does not replace testing, runtime validation, or immutable data design where needed.
 
-## 11. Checklist lựa chọn trước khi thiết kế callback
+## 11. Selection checklist before designing a callback
 
-| Câu hỏi | Nếu câu trả lời là… | Lựa chọn nên xem xét |
+| Question | If the answer is… | Option to consider |
 | --- | --- | --- |
-| Chỉ tạo giá trị khi được yêu cầu? | Không có đầu vào, có kết quả | `Supplier<T>` |
-| Đang lọc/kiểm tra một điều kiện? | `T -> boolean` | `Predicate<T>` |
-| Đang biến đổi dữ liệu? | `T -> R` | `Function<T,R>` |
-| Biến đổi cùng kiểu? | `T -> T` | `UnaryOperator<T>` |
-| Ghi nhận sự kiện/thực hiện hành động? | `T -> void` | `Consumer<T>` |
-| Thao tác số primitive trong đường nóng? | `int`/`long`/`double` | Họ primitive-specialized phù hợp |
-| Đang sắp xếp? | Hai giá trị cùng kiểu cần quy tắc thứ tự | `Comparator<T>` |
-| Thực thi tác vụ có kết quả và API nhận Callable? | `() -> V`, có thể phát sinh checked exception | `Callable<V>` |
-| Cần tên policy nghiệp vụ rõ? | Public API có quy tắc cụ thể | Functional interface có tên nghiệp vụ |
-| Cần checked exception chính xác? | SAM chuẩn không khai báo `throws` mong muốn | Interface riêng với `throws` phù hợp |
-| Cần nhiều hành vi trừu tượng bắt buộc? | Không còn một SAM | Interface/lớp thông thường |
-| Có nhiều tham số ràng buộc lẫn nhau? | Các đầu vào tạo thành yêu cầu nghiệp vụ | Cân nhắc input object được đặt tên |
+| Only produce a value on demand? | No inputs, produces a result | `Supplier<T>` |
+| Filtering/testing a condition? | `T -> boolean` | `Predicate<T>` |
+| Transforming data? | `T -> R` | `Function<T,R>` |
+| Same-type transformation? | `T -> T` | `UnaryOperator<T>` |
+| Recording an event/performing an action? | `T -> void` | `Consumer<T>` |
+| Operating on primitives on a hot path? | `int`/`long`/`double` | Matching primitive-specialized family |
+| Sorting? | Two same-type values need an ordering rule | `Comparator<T>` |
+| Running a result-returning task with an API taking `Callable`? | `() -> V`, may raise checked exceptions | `Callable<V>` |
+| Need a clear domain policy name? | Public API with specific business rules | Domain-named functional interface |
+| Need exact checked exceptions? | Standard SAM does not declare the desired `throws` | Custom interface with suitable `throws` |
+| Need multiple mandatory abstract behaviors? | No longer one SAM | Regular interface/class |
+| Multiple interdependent parameters? | Inputs form a cohesive business request | Consider a named input object |
 
-### Những lỗi nên tránh
+### Mistakes to avoid
 
-1. **Tạo interface riêng không có giá trị hợp đồng:** chỉ sao chép `Function.apply` hoặc `Predicate.test` khiến API khó tích hợp.
-2. **Dùng kiểu chuẩn sai ý nghĩa:** biến hành động `void` thành `Function<T,Void>` hoặc biến điều kiện thành `Function<T,Boolean>` mà không có lý do.
-3. **Cho rằng SAM cùng chữ ký sẽ tự tương thích:** hai interface độc lập không tự chuyển kiểu cho nhau.
-4. **Dùng `Callable` để né `throws` của `Function`:** nếu API nhận `Function`, phải tuân thủ chính interface đó.
-5. **Bọc checked exception rồi bỏ nguyên nhân:** khi cần adapter, giữ `cause` và tài liệu hóa kiểu unchecked có thể phát sinh.
-6. **Cố dùng boxed generics ở nơi primitive mới là hợp đồng rõ:** cân nhắc primitive-specialized interface khi cần.
-7. **Thêm nhiều abstract method vào `@FunctionalInterface`:** khiến compiler báo lỗi và lambda không còn target SAM hợp lệ.
-8. **Định nghĩa contract quá mơ hồ:** tên `apply` trong API nghiệp vụ công khai có thể kém rõ ràng hơn `calculateFee` hoặc `isEligible`.
-9. **Quá tối ưu hiệu năng dựa trên giả định:** nếu ảnh hưởng boxing chưa được đo, ưu tiên thiết kế đúng và dễ bảo trì.
-10. **Thiết kế callback mà không nói rõ null, lỗi và side effect:** interface chuẩn lẫn interface riêng đều cần hợp đồng sử dụng rõ ràng.
+1. **Creating a custom interface with no contract value:** merely duplicating `Function.apply` or `Predicate.test` makes APIs harder to integrate.
+2. **Using standard types against their intended semantics:** turning a `void` action into `Function<T,Void>` or a condition into `Function<T,Boolean>` without reason.
+3. **Assuming SAMs with identical signatures are automatically compatible:** two independent interfaces do not convert to each other implicitly.
+4. **Using `Callable` to dodge `Function`'s lack of `throws`:** if an API requires `Function`, you must satisfy that interface.
+5. **Wrapping a checked exception and discarding the cause:** when an adapter is needed, preserve `cause` and document which unchecked exception may be thrown.
+6. **Forcing boxed generics where primitives are the clear contract:** consider primitive-specialized interfaces when appropriate.
+7. **Adding multiple abstract methods to a `@FunctionalInterface`:** triggers a compile error and leaves lambdas without a valid target SAM.
+8. **Defining overly vague contracts:** a method named `apply` in a public domain API can be far less clear than `calculateFee` or `isEligible`.
+9. **Prematurely micro-optimizing based on assumptions:** if boxing impact has not been measured, prioritize clean, maintainable design first.
+10. **Designing callbacks without specifying nulls, errors, and side effects:** both standard and custom interfaces need explicit usage contracts.
 
-## 12. Kết luận thực hành
+## 12. Practical conclusion
 
-Hãy chọn **interface chuẩn** khi hành vi có chữ ký phổ quát và được dùng như một phép biến đổi, điều kiện, nhà cung cấp giá trị hoặc hành động. Điều này tận dụng API `java.util.function`, Stream và khả năng kết hợp sẵn có.
+Choose a **standard interface** when the behavior has a general-purpose signature and acts as a transformation, predicate, value supplier, or action. This leverages `java.util.function`, Streams, and built-in combinators.
 
-Hãy tạo **functional interface riêng** khi quyết định đó làm rõ một ranh giới nghiệp vụ: tên phương thức có ý nghĩa, kiểu primitive cụ thể, quy tắc lỗi `throws`, điều kiện tham số hoặc một hợp đồng cần được duy trì ổn định cho caller. Chỉ nên thêm interface nếu nó thực sự bổ sung sự rõ ràng hoặc khả năng biểu đạt.
+Create a **custom functional interface** when doing so clarifies a domain boundary: a meaningful method name, concrete primitive types, `throws` failure rules, parameter constraints, or a contract that must remain stable for callers. Only introduce a new interface when it genuinely adds clarity or expressive power.
 
-Dù chọn cách nào, lambda vẫn được kiểm tra theo **SAM của target type**: kiểu tham số, kiểu kết quả, checked exception và tính tương thích đều phải hợp lệ. Đây là kiến thức tiếp tục áp dụng trong Java hiện đại, không dựa vào thư viện đã lỗi thời.
+Either way, lambdas are checked against the **target type's SAM**: parameter types, return type, checked exceptions, and compatibility must all hold. This knowledge continues to apply in modern Java and does not rely on obsolete libraries.
 
-### Tài liệu tra cứu chuẩn
+### Standard reference documentation
 
 - Java SE API: `java.util.function` — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html
 - Java SE API: `Comparator` — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html

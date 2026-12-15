@@ -1,69 +1,69 @@
-# Đo heap, metaspace, RSS và CPU khi đánh giá Garbage Collection (Java 15+)
+# Measuring Heap, Metaspace, RSS, and CPU When Evaluating Garbage Collection (Java 15+)
 
-## 1. Mục tiêu: đo đúng thứ cần đo
+## 1. Objective: Measure the Right Quantities
 
-Khi một ứng dụng Java gặp **GC pause dài, tăng bộ nhớ, CPU cao hoặc bị container OOMKilled**, có ít nhất bốn đại lượng cần tách riêng:
+When a Java application experiences **long GC pauses, rising memory, high CPU, or container OOMKilled**, at least four quantities must be separated:
 
-1. **Java heap:** vùng bộ nhớ JVM dùng chủ yếu để chứa các Java objects/arrays; được quản lý bởi garbage collector.
-2. **Metaspace:** bộ nhớ phục vụ metadata của lớp trong HotSpot; thuộc phạm vi **non-heap** của JVM, không phải heap chứa đối tượng thông thường.
-3. **RSS (Resident Set Size):** lượng trang bộ nhớ vật lý đang thường trú được hệ điều hành tính cho **process**, có thể bao gồm cả phần Java heap, code, thread stacks, native memory và các trang ánh xạ khác.
-4. **CPU:** lượng thời gian CPU mà tiến trình/luồng dùng trong một khoảng; cần phân biệt **CPU của JVM process**, **CPU toàn hệ thống/container** và **thời gian tạm dừng do GC**.
+1. **Java heap:** the JVM memory region used primarily to store Java objects/arrays; managed by the garbage collector.
+2. **Metaspace:** memory for class metadata in HotSpot; part of JVM **non-heap** memory, not the regular object heap.
+3. **RSS (Resident Set Size):** the physical memory pages currently resident and accounted by the OS to the **process**, which can include Java heap, code, thread stacks, native memory, and other mapped pages.
+4. **CPU:** the amount of CPU time used by the process/threads over an interval; distinguish **JVM process CPU**, **system/container-wide CPU**, and **GC pause time**.
 
-Bốn chỉ số trả lời **những câu hỏi khác nhau**. Chẳng hạn, **heap used** có thể ổn định nhưng **RSS** vẫn tăng do direct buffers, native allocations hoặc nhiều thread. **GC pause** nhỏ không có nghĩa API p99 tốt nếu GC worker hoặc application threads đang tranh CPU.
+These four metrics answer **different questions**. For example, **heap used** may stay flat while **RSS** keeps rising due to direct buffers, native allocations, or many threads. Low **GC pauses** do not guarantee good API p99 if GC workers or application threads are contending for CPU.
 
-Bài này thuộc nhóm **Đo lường GC** trong Java 15, sử dụng API vẫn còn được hỗ trợ trong Java hiện đại: `MemoryMXBean`, `MemoryPoolMXBean`, `OperatingSystemMXBean`, `GarbageCollectorMXBean`, `jcmd`, Native Memory Tracking (NMT), JFR và công cụ hệ điều hành. Ví dụ đầy đủ được biên dịch ở mức **Java 17** và chạy kiểm chứng trên **Azul Zulu JDK 24**.
+This lesson belongs to the **GC Measurement** topic in Java 15, using APIs still supported in modern Java: `MemoryMXBean`, `MemoryPoolMXBean`, `OperatingSystemMXBean`, `GarbageCollectorMXBean`, `jcmd`, Native Memory Tracking (NMT), JFR, and OS tools. The complete example is compiled targeting **Java 17** and verified on **Azul Zulu JDK 24**.
 
-**Quy tắc quan trọng:** luôn ghi **JDK build, vendor, GC, OS/container, kích thước heap, mốc thời gian và workload** cùng số đo. Không so các số đo tại thời điểm hoặc phạm vi khác nhau rồi kết luận nguyên nhân tăng bộ nhớ/CPU.
+**Key rule:** always record **JDK build, vendor, GC, OS/container, heap size, timestamps, and workload** alongside measurements. Do not compare measurements from different times or scopes and conclude a cause for memory/CPU growth.
 
-## 2. Bảng phân biệt các đại lượng
+## 2. Comparison Table of Metrics
 
-| Chỉ số | Phạm vi | Đơn vị thường gặp | Lấy bằng gì? | Không phải là gì? |
+| Metric | Scope | Typical unit | How to obtain | What it is NOT |
 | --- | --- | --- | --- | --- |
-| **Heap used** | Java heap đã dùng ở thời điểm snapshot | bytes / MiB | `MemoryMXBean.getHeapMemoryUsage().getUsed()` | Không phải toàn bộ RAM tiến trình |
-| **Heap committed** | Heap được JVM bảo đảm sẵn để dùng | bytes / MiB | `getCommitted()` | Không phải RSS và không phải số object còn sống |
-| **Heap max** | Giới hạn quản lý heap mà JVM biết | bytes / MiB hoặc `-1` | `getMax()`, cấu hình `-Xmx` | Không phải giới hạn tổng memory container |
-| **Non-heap used** | Những pool JVM không thuộc heap | bytes / MiB | `getNonHeapMemoryUsage()` | Không bao gồm mọi native allocation |
-| **Metaspace used** | Pool metadata lớp của HotSpot | bytes / MiB | `MemoryPoolMXBean` tên `Metaspace` | Không phải kích thước toàn bộ non-heap |
-| **RSS** | Bộ nhớ vật lý thường trú của process theo OS | KiB / MiB | `ps`, `/proc`, công cụ process OS | Không bằng heap used/committed |
-| **Process CPU time** | Tổng CPU time của JVM process (cộng nhiều thread) | nanoseconds | `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` | Không phải wall-clock duration |
-| **Process CPU load** | CPU activity gần đây của process | tỷ lệ 0–1 hoặc giá trị âm nếu không hỗ trợ | `getProcessCpuLoad()` | Không phải chỉ phần CPU của GC |
-| **GC pause** | Thời gian ứng dụng bị dừng vì hoạt động GC tương ứng | ms / histogram | `-Xlog:gc*`, JFR | Không phải process CPU time |
+| **Heap used** | Java heap in use at snapshot time | bytes / MiB | `MemoryMXBean.getHeapMemoryUsage().getUsed()` | Not total process RAM |
+| **Heap committed** | Heap guaranteed ready by JVM | bytes / MiB | `getCommitted()` | Not RSS and not live object size |
+| **Heap max** | Heap management ceiling known to JVM | bytes / MiB or `-1` | `getMax()`, `-Xmx` setting | Not container total memory limit |
+| **Non-heap used** | JVM pools outside Java heap | bytes / MiB | `getNonHeapMemoryUsage()` | Does not include all native allocations |
+| **Metaspace used** | HotSpot class metadata pool | bytes / MiB | `MemoryPoolMXBean` named `Metaspace` | Not total non-heap size |
+| **RSS** | Process resident physical memory per OS | KiB / MiB | `ps`, `/proc`, OS process tools | Not equal to heap used/committed |
+| **Process CPU time** | Total CPU time of JVM process (across threads) | nanoseconds | `com.sun.management.OperatingSystemMXBean.getProcessCpuTime()` | Not wall-clock duration |
+| **Process CPU load** | Recent CPU activity of the process | ratio 0–1 or negative if unsupported | `getProcessCpuLoad()` | Not GC-only CPU share |
+| **GC pause** | Time application threads are paused for GC | ms / histogram | `-Xlog:gc*`, JFR | Not process CPU time |
 
-**Chú ý về phạm vi:** NMT (HotSpot) cho thấy bộ nhớ **reserved/committed** theo các subsystem của JVM; **NMT không phải bộ đo RSS** và không bao quát mọi thư viện native bên thứ ba. Với container, số `memory.current` của cgroup v2 cũng **không phải RSS riêng một process**: nó phản ánh mức sử dụng bộ nhớ được cgroup hạch toán, có thể bao gồm page cache và nhiều tiến trình.
+**Scope note:** NMT (HotSpot) reports **reserved/committed** memory by JVM subsystem; **NMT is not an RSS meter** and does not cover all third-party native libraries. For containers, cgroup v2 `memory.current` is **also not single-process RSS**: it reflects cgroup-charged memory usage, which may include page cache and multiple processes.
 
-## 3. Hiểu `MemoryUsage`: used, committed, max, init
+## 3. Understanding `MemoryUsage`: used, committed, max, init
 
-API `java.lang.management.MemoryUsage` có bốn số đo:
+The `java.lang.management.MemoryUsage` API exposes four measures:
 
 ```text
-init       : kích thước ban đầu JVM yêu cầu (có thể không xác định)
-used       : lượng đang dùng
-committed  : lượng được bảo đảm sẵn để JVM sử dụng
-max        : giới hạn quản lý bộ nhớ (có thể không xác định)
+init       : initial size requested by JVM (may be undefined)
+used       : amount currently used
+committed  : amount guaranteed available for JVM use
+max        : memory management limit (may be undefined)
 ```
 
-Theo hợp đồng API, `used <= committed` và khi `max` được định nghĩa, `committed <= max`. Giá trị `init` hoặc `max` **có thể bằng `-1`**, nghĩa là không xác định; **không lấy `-1` chia cho MiB rồi in thành bộ nhớ âm**.
+By API contract, `used <= committed`, and when `max` is defined, `committed <= max`. `init` or `max` **may be `-1`**, meaning undefined; **do not divide `-1` by MiB and print negative memory**.
 
-Các chỉ số này thuộc **phạm vi vùng bộ nhớ JVM đang được báo cáo**. Không áp công thức `RSS = heap committed + non-heap committed`: bộ nhớ vật lý có thể khác committed memory do page residency, shared pages, stacks, direct buffers và nhiều phần cấp phát native.
+These values are scoped to the **reported JVM memory region**. Never apply `RSS = heap committed + non-heap committed`: physical memory differs from committed memory due to page residency, shared pages, stacks, direct buffers, and various native allocations.
 
-### 3.1. Heap usage không nhất thiết bằng “live objects”
+### 3.1. Heap Usage Does Not Necessarily Equal "Live Objects"
 
-`heap.used` là snapshot lượng đang chiếm trong vùng heap. Nó có thể chứa object **chưa thể thu hồi tại thời điểm lấy mẫu**, kể cả những object sẽ được GC thu dọn trong một chu kỳ sau.
+`heap.used` is a snapshot of occupied space in the heap. It can include objects **not yet reclaimed at sample time**, including dead objects that a future GC cycle will collect.
 
-Không nên khẳng định `heap.used` chính xác là “live set” nếu không có định nghĩa phép đo phù hợp. Để xem xu hướng live set, có thể so heap used **sau các collection tương đương**, kết hợp GC log, allocation rate và load profile. **Đừng ép `System.gc()` trên production chỉ để tạo một số đo đẹp**: explicit GC có thể gây ảnh hưởng hiệu năng và không nhất thiết phản ánh hành vi thật.
+Do not claim `heap.used` is the exact "live set" without an appropriate measurement definition. To inspect live-set trends, compare heap used **after equivalent collections**, combined with GC logs, allocation rate, and load profile. **Do not force `System.gc()` in production just to make a clean chart**: explicit GC impacts performance and may not reflect real behavior.
 
-### 3.2. Heap committed và heap max
+### 3.2. Heap Committed and Heap Max
 
-- `-Xms` ảnh hưởng heap initial/minimum theo cấu hình VM.
-- `-Xmx` là cấu hình giới hạn heap tối đa cho HotSpot.
-- `heap.max` thường phản ánh trần heap mà VM sử dụng trong cấu hình đang chạy.
-- `heap.committed` có thể mở rộng hoặc thu hẹp tùy collector, flags và áp lực bộ nhớ.
+- `-Xms` affects initial/minimum heap according to VM configuration.
+- `-Xmx` configures maximum heap limit for HotSpot.
+- `heap.max` generally reflects the heap ceiling used by the running VM configuration.
+- `heap.committed` can expand or shrink depending on collector, flags, and memory pressure.
 
-Ví dụ ở một process được chạy với `-Xms64m -Xmx128m`, `heap.max` quan sát được là khoảng **128 MiB**. Nhưng **container memory limit 256 MiB không đồng nghĩa `-Xmx256m` luôn an toàn**, bởi còn non-heap và native memory.
+For example, in a process launched with `-Xms64m -Xmx128m`, observed `heap.max` is around **128 MiB**. Yet a **256 MiB container memory limit does not mean `-Xmx256m` is safe**, because non-heap and native memory still require space.
 
-## 4. Đo heap và non-heap qua API chuẩn Java
+## 4. Measuring Heap and Non-Heap via Standard Java APIs
 
-`MemoryMXBean` thuộc module `java.management`, là API chính thức của Java SE. Trong method Java:
+`MemoryMXBean` belongs to the `java.management` module and is a standard Java SE API. Inside a Java method:
 
 ```java
 MemoryMXBean memory = ManagementFactory.getMemoryMXBean();
@@ -76,7 +76,7 @@ long heapMaxBytes = heap.getMax();
 long nonHeapUsedBytes = nonHeap.getUsed();
 ```
 
-Các import:
+Imports:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -84,39 +84,39 @@ import java.lang.management.MemoryMXBean;
 import java.lang.management.MemoryUsage;
 ```
 
-Đây là **snippet**; chương trình chạy hoàn chỉnh nằm ở phần 8.
+This is a **snippet**; the full runnable program is in Section 8.
 
-Muốn in MiB, dùng:
+To print in MiB:
 
 ```java
 double usedMiB = heapUsedBytes / 1024.0 / 1024.0;
 ```
 
-**1 MiB = 1.048.576 bytes**; không nhầm với MB thập phân (1.000.000 bytes). Trong báo cáo, ghi rõ **MiB/KiB** hoặc **MB/kB**, tránh chỉ ghi số `256` không đơn vị.
+**1 MiB = 1,048,576 bytes**; do not confuse it with decimal MB (1,000,000 bytes). In reports, write **MiB/KiB** or **MB/kB** explicitly instead of unitless numbers like `256`.
 
-### 4.1. Tại sao non-heap không phải toàn bộ native memory?
+### 4.1. Why Is Non-Heap Not All Native Memory?
 
-`MemoryMXBean.getNonHeapMemoryUsage()` tổng hợp các non-heap memory pools mà JVM công bố. Ở HotSpot, các pool có thể bao gồm Metaspace, Compressed Class Space và các vùng CodeHeap/Code Cache.
+`MemoryMXBean.getNonHeapMemoryUsage()` sums the non-heap memory pools exposed by the JVM. On HotSpot, pools can include Metaspace, Compressed Class Space, and CodeHeap/Code Cache areas.
 
-Nhiều native allocations khác (ví dụ direct buffers, JNI/native library, native thread stacks hay cấu trúc GC) không nhất thiết được tổng hợp vào con số này. Do đó một tình huống **heap used = 100 MiB, non-heap used = 30 MiB, RSS = 500 MiB** không tự động là “JVM báo sai”. Nó cho biết cần đo thêm các thành phần ngoài heap/non-heap pools.
+Many other native allocations (such as direct buffers, JNI/native libraries, native thread stacks, or GC structures) are not necessarily included in this figure. Therefore, a situation with **heap used = 100 MiB, non-heap used = 30 MiB, RSS = 500 MiB** does not automatically mean "the JVM is misreporting". It indicates you must measure components outside the heap/non-heap pools.
 
-## 5. Đo Metaspace chính xác hơn
+## 5. Measuring Metaspace Accurately
 
-### 5.1. Metaspace là gì?
+### 5.1. What Is Metaspace?
 
-Trong HotSpot hiện đại, **Metaspace** quản lý metadata gắn với classes/classloaders. Khác với Java objects thông thường, class metadata nằm ở phần quản lý bộ nhớ ngoài Java object heap. Áp lực Metaspace có thể tăng khi:
+In modern HotSpot, **Metaspace** manages metadata tied to classes and classloaders. Unlike regular Java objects, class metadata resides in memory managed outside the Java object heap. Metaspace pressure can rise when:
 
-- Load nhiều lớp trong một tiến trình.
-- Sinh lớp động, proxy hoặc bytecode runtime.
-- Có nhiều classloader có vòng đời dài.
-- Classloader bị giữ tham chiếu, gây **classloader leak** và ngăn unloading.
-- Mở rộng ứng dụng làm tăng số classes/classloaders theo thiết kế.
+- Loading many classes in one process.
+- Dynamically generating classes, proxies, or runtime bytecode.
+- Having many long-lived classloaders.
+- Retaining references to a classloader, causing a **classloader leak** and preventing unloading.
+- Expanding the application, increasing class/classloader counts by design.
 
-**Không suy ra ngay “Metaspace leak” từ một vài lần tăng.** JVM có thể cache metadata và tăng pool lúc warmup. Cần xem xu hướng ổn định của class count, class unloading, classloader lifecycle và mức memory sau tải lặp lại.
+**Do not immediately infer a "Metaspace leak" from a few increases.** The JVM may cache metadata and grow the pool during warm-up. Check steady trends in class counts, class unloading, classloader lifecycles, and memory levels under repeated load.
 
-### 5.2. Dùng `MemoryPoolMXBean` thay vì cộng nhầm
+### 5.2. Use `MemoryPoolMXBean` Instead of Guessing Totals
 
-`MemoryPoolMXBean` mô tả từng pool heap hoặc non-heap. Trên **HotSpot**, có thể tìm pool có tên `Metaspace`:
+`MemoryPoolMXBean` describes individual heap or non-heap pools. On **HotSpot**, look for the pool named `Metaspace`:
 
 ```java
 for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
@@ -130,96 +130,96 @@ for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
 }
 ```
 
-Đoạn này là snippet trong method có import và xử lý phù hợp.
+This is a snippet inside a method with appropriate imports and handling.
 
-**Tên pool là thông tin implementation-specific:** nếu runtime không có pool tên `Metaspace` (ví dụ VM khác), đừng tự tạo số `0` hoặc coi không có Metaspace là lỗi dữ liệu. Hãy ghi **not available for this VM** và tham khảo công cụ quản trị tương ứng.
+**Pool names are implementation-specific:** if a runtime has no pool named `Metaspace` (e.g., another VM), do not fabricate `0` or treat the absence of Metaspace as a data error. Report **not available for this VM** and consult that runtime's management tools.
 
-### 5.3. Phân biệt Metaspace với Compressed Class Space
+### 5.3. Distinguishing Metaspace from Compressed Class Space
 
-HotSpot có thể công bố riêng `Metaspace` và `Compressed Class Space`. Chúng không phải cùng một pool và không nên đếm trùng khi lập báo cáo. Nếu muốn quan sát **tổng native memory liên quan classes**, nên dùng thêm `jcmd <PID> VM.metaspace` hoặc NMT `Class` category (khi được bật), thay vì cộng các số đo không rõ phạm vi.
+HotSpot can report `Metaspace` and `Compressed Class Space` separately. They are not the same pool and must not be double-counted in reports. To observe **total class-related native memory**, additionally use `jcmd <PID> VM.metaspace` or NMT's `Class` category (when enabled), rather than summing metrics of unclear scope.
 
-`MaxMetaspaceSize` là một tùy chọn HotSpot còn được hỗ trợ nhưng **không phải giải pháp mặc định cho mọi leak**. Giới hạn quá chặt có thể dẫn tới `OutOfMemoryError: Metaspace`; muốn sửa memory leak cần xử lý classloader lifecycle hoặc nguyên nhân cấp phát metadata.
+`MaxMetaspaceSize` is a supported HotSpot option, yet **is not a default fix for every leak**. Too tight a cap can trigger `OutOfMemoryError: Metaspace`; fixing a leak requires fixing classloader lifecycles or metadata allocation causes.
 
-## 6. RSS: bộ nhớ vật lý của tiến trình, không phải JVM heap
+## 6. RSS: Physical Process Memory, Not JVM Heap
 
-### 6.1. RSS đo cái gì?
+### 6.1. What Does RSS Measure?
 
-**Resident Set Size (RSS)** là lượng trang bộ nhớ thường trú mà hệ điều hành hạch toán cho process ở thời điểm đo. Nó khác:
+**Resident Set Size (RSS)** is the amount of resident memory pages charged by the OS to a process at measurement time. It differs from:
 
-- **Heap used:** object footprint được JVM báo cáo.
-- **Heap committed:** dung lượng heap JVM đã cam kết.
-- **Virtual memory size (VSZ/VIRT):** không gian địa chỉ ảo, có thể lớn hơn rất nhiều RSS.
-- **NMT reserved:** vùng địa chỉ JVM đặt trước; không đồng nghĩa toàn bộ đã cư trú trong RAM.
-- **Container memory usage:** hạch toán của cgroup, không nhất thiết trùng RSS riêng một PID.
+- **Heap used:** object footprint reported by the JVM.
+- **Heap committed:** heap capacity committed by the JVM.
+- **Virtual memory size (VSZ/VIRT):** virtual address space, which can be much larger than RSS.
+- **NMT reserved:** address space reserved by the JVM; not all of it necessarily resides in RAM.
+- **Container memory usage:** cgroup accounting, not necessarily identical to one PID's RSS.
 
-RSS có thể bao gồm những phần không nhìn thấy trong `MemoryMXBean`: native allocations, thread stacks, direct buffers, JIT-compiled code, GC metadata, loaded libraries và file mappings. Các trang được chia sẻ có thể được hạch toán theo cơ chế của OS; không cộng RSS các process một cách máy móc để suy ra RAM vật lý duy nhất đang dùng.
+RSS can include parts invisible to `MemoryMXBean`: native allocations, thread stacks, direct buffers, JIT-compiled code, GC metadata, loaded libraries, and file mappings. Shared pages can be accounted according to OS policy; do not mechanically sum RSS across processes to deduce unique physical RAM used.
 
-### 6.2. Đo RSS trên Linux
+### 6.2. Measuring RSS on Linux
 
-Với PID thực tế lấy từ `ProcessHandle.current().pid()` hoặc `ps`, trong shell Linux:
+With the actual PID from `ProcessHandle.current().pid()` or `ps`, in a Linux shell:
 
 ```bash
 ps -o pid,rss,%cpu -p 12345
 ```
 
-Trên nhiều Linux `ps`, cột `RSS` tính bằng **KiB**; cột `%CPU` của `ps` thường là mức đo trong phạm vi đời sống process hoặc thống kê do công cụ định nghĩa, **không mặc nhiên là mức CPU tức thời trong 1 giây**.
+On many Linux `ps` implementations, the `RSS` column is in **KiB**; `ps`'s `%CPU` column is typically a process-lifetime average or tool-defined metric, **not automatically instantaneous 1-second CPU**.
 
-Có thể kiểm tra:
+You can also inspect:
 
 ```bash
 grep -E 'VmRSS|VmHWM|VmSize' /proc/12345/status
 ```
 
-- `VmRSS`: RSS được kernel báo cho process, thường tính kB/KiB theo giao diện Linux.
-- `VmHWM`: mức resident peak (*high-water mark*) nếu kernel công bố.
-- `VmSize`: kích thước không gian địa chỉ ảo; **không** phải RSS.
+- `VmRSS`: RSS reported by the kernel for the process, typically displayed in kB/KiB per Linux interface.
+- `VmHWM`: peak resident size (*high-water mark*) if reported by the kernel.
+- `VmSize`: virtual address space size; **not** RSS.
 
-Khi cần số đo chi tiết hơn và quyền truy cập cho phép, Linux có thể có `/proc/12345/smaps_rollup` với trường `Rss:`, nhưng đọc vùng này có thể đắt hơn và phụ thuộc kernel/permission. Không poll `smaps_rollup` tần suất quá cao trên production nếu chưa đánh giá overhead.
+When finer detail is needed and permissions allow, Linux may provide `/proc/12345/smaps_rollup` with `Rss:`, though reading it can be costlier and depends on kernel/permissions. Do not poll `smaps_rollup` at high frequency in production without evaluating overhead.
 
-**PID thay đổi theo từng lần chạy.** Không sao chép PID `12345` nguyên xi; nó chỉ là minh họa cú pháp.
+**PIDs change on every run.** Do not copy `12345` literally; it is solely a syntax placeholder.
 
-### 6.3. Đo working set trên Windows
+### 6.3. Measuring Working Set on Windows
 
-Với PowerShell và PID thực của Java process:
+With PowerShell and the Java process's actual PID:
 
 ```powershell
 Get-Process -Id 12345 | Select-Object Id, ProcessName, WorkingSet64, PrivateMemorySize64
 ```
 
-- `WorkingSet64` báo kích thước working set theo bytes, một khái niệm tương tự resident memory trên Windows.
-- `PrivateMemorySize64` báo **private memory** theo nghĩa Windows; **không phải** Java heap used và không thay cho working set.
-- Một phép so RSS Linux với Windows Working Set cần ghi rõ công cụ/định nghĩa và không giả định chúng tuyệt đối giống nhau trên mọi OS.
+- `WorkingSet64` reports working set size in bytes, a concept analogous to resident memory on Windows.
+- `PrivateMemorySize64` reports **private memory** in Windows terminology; it is **not** Java heap used and does not replace working set.
+- Any comparison between Linux RSS and Windows Working Set must state tools/definitions explicitly and not assume exact cross-OS equivalence.
 
-Nếu chỉ cần xem tổng quan, Task Manager/Process Explorer có thể cho process memory, nhưng khi làm phân tích nhiều lần nên thu số liệu có timestamp và đơn vị rõ ràng.
+For quick visual inspection, Task Manager/Process Explorer shows process memory, while multi-sample analysis should record timestamped data with explicit units.
 
-### 6.4. Đo trên macOS
+### 6.4. Measuring on macOS
 
-Một lựa chọn quan sát process:
+One option for observing a process:
 
 ```bash
 ps -o pid,rss,%cpu -p 12345
 ```
 
-Đơn vị/cách trình bày cần đọc theo `man ps` của macOS; không mặc định các công cụ trên mọi hệ điều hành có định nghĩa giống hệt Linux.
+Check units/formatting in macOS `man ps`; do not assume tools across all operating systems share identical definitions with Linux.
 
-## 7. CPU: không nhầm elapsed time và CPU time
+## 7. CPU: Do Not Confuse Elapsed Time with CPU Time
 
-### 7.1. CPU time của JVM process
+### 7.1. JVM Process CPU Time
 
-`com.sun.management.OperatingSystemMXBean` (module **`jdk.management`**, phần mở rộng quản trị được cung cấp ở các OpenJDK/HotSpot JDK hiện đại) có:
+`com.sun.management.OperatingSystemMXBean` (module **`jdk.management`**, a management extension provided in modern OpenJDK/HotSpot JDKs) offers:
 
 ```java
 long cpuNanoseconds = osBean.getProcessCpuTime();
 double recentProcessCpuLoad = osBean.getProcessCpuLoad();
 ```
 
-`getProcessCpuTime()` trả tổng thời gian CPU process đã dùng, **đơn vị nanoseconds**, hoặc `-1` nếu nền tảng không hỗ trợ. Độ phân giải biểu diễn nanoseconds **không có nghĩa kết quả chính xác tới 1 ns**. CPU process bao gồm **application threads và JVM internal threads**, trong đó có GC/JIT threads.
+`getProcessCpuTime()` returns total CPU time consumed by the process in **nanoseconds**, or `-1` if unsupported by the platform. Nanosecond unit representation **does not imply 1 ns precision**. Process CPU includes **application threads and JVM internal threads**, including GC/JIT threads.
 
-`getProcessCpuLoad()` phản ánh mức sử dụng CPU gần đây theo định nghĩa của implementation, có thể trả **giá trị âm** khi chưa có số liệu. Đặc biệt, lần gọi đầu tiên hoặc sampling ngắn có thể không đại diện. Không diễn giải một số `0.00` đơn lẻ thành “GC không dùng CPU”.
+`getProcessCpuLoad()` reflects recent process CPU usage as defined by the implementation, and may return a **negative value** when no data is available yet. In particular, the first call or very short intervals may not be representative. Do not interpret a single `0.00` as "GC uses zero CPU".
 
-### 7.2. Tính CPU bằng hai snapshot
+### 7.2. Computing CPU from Two Snapshots
 
-Lấy các mốc:
+Capture two timestamps:
 
 ```text
 wallDeltaNs = wallEndNs - wallStartNs
@@ -229,29 +229,29 @@ cpuCoreEquivalents = cpuDeltaNs / wallDeltaNs
 cpuPercentOfAvailable = 100 * cpuCoreEquivalents / availableProcessors
 ```
 
-Cần `wallDeltaNs > 0`, CPU time không âm và CPU delta hợp lệ. **`cpuCoreEquivalents` có thể lớn hơn 1** nếu process dùng nhiều core song song. Ví dụ nếu trong 1 giây wall time, process dùng tổng cộng 2 giây CPU time từ nhiều thread, giá trị gần **2 core-equivalents**.
+Requires `wallDeltaNs > 0`, non-negative CPU times, and a valid CPU delta. **`cpuCoreEquivalents` can exceed 1** if the process uses multiple cores in parallel. For example, if in 1 second of wall time a process consumes 2 total seconds of CPU time across threads, the value is near **2 core-equivalents**.
 
-`cpuPercentOfAvailable` là một cách **chuẩn hóa tham khảo** với `OperatingSystemMXBean.getAvailableProcessors()`, không nhất thiết giống `%CPU` của `top`, Task Manager hoặc phần trăm CPU quota của container. HotSpot có tính container-awareness trong những cấu hình được hỗ trợ, nhưng behavior của CPU quota/cpuset có thể khác giữa JVM build, cgroups và flags.
+`cpuPercentOfAvailable` is a **reference normalization** against `OperatingSystemMXBean.getAvailableProcessors()`, not necessarily identical to `top`'s `%CPU`, Task Manager, or container CPU quota percentage. HotSpot has container-awareness in supported configurations, yet CPU quota/cpuset behavior can vary across JVM builds, cgroups, and flags.
 
-### 7.3. CPU process không phải CPU GC
+### 7.3. Process CPU Is Not GC CPU
 
-Dù CPU process lên 80%, chưa thể kết luận **GC tiêu thụ 80%**. CPU có thể đến từ:
+Even if process CPU hits 80%, you cannot conclude **GC consumes 80%**. CPU may come from:
 
-- Application threads xử lý request.
+- Application threads handling requests.
 - GC worker threads.
 - JIT compiler.
 - Framework/background workers.
 - Native libraries/JNI.
 
-Muốn phân tích phần GC cụ thể, dùng **GC unified logging**, **JFR** và khi phù hợp CPU profiling. Tránh suy luận từ một số liệu tổng CPU của toàn JVM.
+To isolate GC's specific share, use **unified GC logging**, **JFR**, and CPU profiling when appropriate. Avoid guessing from a single process-wide CPU total.
 
-## 8. Chương trình Java 17+ chạy được: heap, non-heap, metaspace và CPU
+## 8. Runnable Java 17+ Program: Heap, Non-Heap, Metaspace, and CPU
 
-Ví dụ này chỉ dùng các API công khai còn được hỗ trợ. Phần `java.management` là Java SE API; riêng `com.sun.management.OperatingSystemMXBean` là **API mở rộng JDK**, vì thế chương trình kiểm tra `instanceof` và xử lý tình huống VM không cung cấp.
+This example uses only supported public APIs. `java.management` is standard Java SE API; `com.sun.management.OperatingSystemMXBean` is a **JDK extension API**, so the program checks `instanceof` and handles VMs that do not provide it.
 
-**Lưu ý:** Không có một lời gọi chuẩn `MemoryMXBean.getRSS()` trong Java SE; chương trình **cố ý in `rss=OS_TOOL_REQUIRED`** để nhắc phải đo RSS bằng OS/cgroup monitoring. Nó không bịa RSS bằng cách cộng heap với non-heap.
+**Note:** there is no standard `MemoryMXBean.getRSS()` call in Java SE; the program **intentionally prints `rss=OS_TOOL_REQUIRED`** as a reminder to measure RSS via OS/cgroup monitoring. It does not fake RSS by summing heap and non-heap.
 
-Tạo file **`MemoryCpuProbe.java`**:
+Create **`MemoryCpuProbe.java`**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -331,16 +331,16 @@ public class MemoryCpuProbe {
 }
 ```
 
-Biên dịch với JDK 17 trở lên:
+Compile with JDK 17 or newer:
 
 ```bash
 javac --release 17 MemoryCpuProbe.java
 java -Xms64m -Xmx128m MemoryCpuProbe
 ```
 
-### 8.1. Stdout từ một lần chạy kiểm chứng
+### 8.1. Stdout from a Verified Run
 
-Mã đã được **biên dịch bằng `javac --release 17` và chạy trên Azul Zulu JDK 24**. Đây là **stdout chính xác của một lần chạy**, không phải giá trị cố định cần trùng trên mọi máy:
+The code was **compiled with `javac --release 17` and run on Azul Zulu JDK 24**. This is the **exact stdout of one run**, not fixed values expected to match on every machine:
 
 ```text
 heap.usedMiB=2.11 committedMiB=66.00 maxMiB=128.00
@@ -356,23 +356,23 @@ gcBeanCount=3
 rss=OS_TOOL_REQUIRED
 ```
 
-Ở lần chạy khác, **heap, metaspace, CPU, GC beans, PID, processors và non-heap values đều có thể thay đổi** do JDK, GC, nền tảng, cgroup, thời điểm chụp và công việc nền. Ví dụ trên chạy rất ngắn và có `Thread.sleep(250)`, vì vậy CPU time delta gần 0 là bình thường; **đừng dùng kết quả này để benchmark CPU dưới tải thực tế**.
+On another run, **heap, metaspace, CPU, GC beans, PID, processors, and non-heap values can all change** depending on JDK, GC, platform, cgroup, capture timing, and background work. The example runs very briefly and calls `Thread.sleep(250)`, so a CPU time delta near 0 is normal; **do not use this output to benchmark CPU under real load**.
 
-Đặc biệt:
-- `maxMiB=undefined` xuất hiện vì một số memory pools báo `getMax() == -1`, **không đồng nghĩa max = 0**.
-- `metaspaceFound=true` là quan sát của HotSpot trong ví dụ; một VM khác có thể dùng tên pool khác.
-- `rss=OS_TOOL_REQUIRED` là lời nhắc cố ý: Java API này không trực tiếp cho RSS process.
-- `gcBeanCount=3` tùy collector; **không phải số lần GC đã chạy**. Để đếm collection hãy dùng các `GarbageCollectorMXBean` và hiểu đúng counters.
+Specifically:
+- `maxMiB=undefined` appears because some memory pools report `getMax() == -1`, which **does not mean max = 0**.
+- `metaspaceFound=true` is a HotSpot observation in this example; another VM may use different pool names.
+- `rss=OS_TOOL_REQUIRED` is an intentional reminder: these Java APIs do not directly report process RSS.
+- `gcBeanCount=3` depends on collector; **it is not the number of GC runs executed**. To count collections, query `GarbageCollectorMXBean` instances and understand their counters.
 
-### 8.2. Giữ tiến trình sống để lấy RSS từ công cụ OS
+### 8.2. Keeping the Process Alive to Measure RSS via OS Tools
 
-Chương trình hỗ trợ tùy chọn `--hold` để giữ process thêm **20 giây**, đủ cho một lần quan sát OS trong môi trường thông thường:
+The program supports `--hold` to keep the process alive for **20 seconds**, enough for a quick OS inspection in typical environments:
 
 ```bash
 java -Xms64m -Xmx128m MemoryCpuProbe --hold
 ```
 
-Khi thấy dòng `pid=...`, dùng PID đó trong **terminal thứ hai**:
+When `pid=...` appears, use that PID in a **second terminal**:
 
 Linux:
 
@@ -387,13 +387,13 @@ Windows PowerShell:
 Get-Process -Id 12345 | Select-Object Id, WorkingSet64, PrivateMemorySize64
 ```
 
-Thay `12345` bằng PID chương trình in ra. Mỗi lần chạy sẽ có PID khác nhau. Nếu process đã thoát trước khi đo, chạy lại với `--hold` hoặc đo trên tiến trình service chạy dài hạn; không dùng PID cũ của một process khác.
+Replace `12345` with the PID printed by the program. Every run has a different PID. If the process exits before measurement, re-run with `--hold` or measure a long-running service process; never query a stale PID from another process.
 
-**Lưu ý quyền truy cập:** một số container/sandbox không cho đọc `/proc/<pid>/status` hoặc truy vấn process khác user. Khi đó dùng process/container monitoring có sẵn, không tự ý nới quyền hệ thống production.
+**Permission note:** some containers/sandboxes disallow reading `/proc/<pid>/status` or querying another user's processes. In that case, use available process/container monitoring rather than relaxing production system permissions.
 
-## 9. Đo trên JVM đang chạy bằng `jcmd`
+## 9. Measuring a Running JVM with `jcmd`
 
-Với **HotSpot JDK có công cụ `jcmd` và quyền attach**, chạy:
+With a **HotSpot JDK providing `jcmd` and attach permissions**, run:
 
 ```text
 jcmd <PID> GC.heap_info
@@ -402,34 +402,34 @@ jcmd <PID> VM.flags
 jcmd <PID> VM.command_line
 ```
 
-- `GC.heap_info`: tổng quan heap và GC layout tùy collector.
-- `VM.metaspace`: thông tin Metaspace theo HotSpot implementation, hữu ích khi điều tra class metadata.
-- `VM.flags` và `VM.command_line`: xác nhận JVM startup flags và runtime thực tế.
-- Độ chi tiết của output có thể khác theo JDK/GC; kiểm tra `jcmd <PID> help` để biết commands hiện có.
+- `GC.heap_info`: overview of heap and GC layout by collector.
+- `VM.metaspace`: HotSpot-specific Metaspace details, useful when investigating class metadata.
+- `VM.flags` and `VM.command_line`: verifies effective runtime and startup JVM flags.
+- Output detail varies by JDK/GC; check `jcmd <PID> help` for available commands.
 
-**Không dùng `GC.class_histogram` hoặc heap dump liên tục như một công cụ metrics nhẹ**: chúng có thể tiêu tốn tài nguyên, ảnh hưởng độ trễ và có thể chứa dữ liệu nhạy cảm. Đối với metrics liên tục, ưu tiên MXBeans/JMX, JFR hoặc exporter được vận hành có kiểm soát.
+**Do not run `GC.class_histogram` or heap dumps continuously as lightweight metrics**: they can consume significant resources, impact latency, and capture sensitive data. For continuous metrics, prefer MXBeans/JMX, JFR, or a properly operated exporter.
 
-## 10. Native Memory Tracking: khi RSS tăng nhưng heap ổn định
+## 10. Native Memory Tracking: When RSS Rises While Heap Stays Flat
 
-### 10.1. Bật NMT khi khởi động HotSpot
+### 10.1. Enabling NMT at HotSpot Startup
 
-Native Memory Tracking (NMT) vẫn là công cụ hỗ trợ chẩn đoán trong HotSpot hiện đại. Phải bật ngay khi khởi động JVM:
+Native Memory Tracking (NMT) remains a diagnostic tool in modern HotSpot. It must be enabled at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -Xms256m -Xmx512m -jar app.jar
 ```
 
-Các mức chính:
+Main levels:
 
-- `off`: không theo dõi (mặc định nếu không bật).
-- `summary`: tổng hợp JVM native memory theo subsystem như Java Heap, Class, Thread, Code, GC.
-- `detail`: thêm thông tin vùng/call sites (chi tiết và overhead cao hơn).
+- `off`: no tracking (default if omitted).
+- `summary`: summarizes JVM native memory by subsystem such as Java Heap, Class, Thread, Code, and GC.
+- `detail`: adds region/call-site details (more detail and higher overhead).
 
-NMT có overhead; chỉ bật mức cần thiết và xác nhận khả năng vận hành, nhất là ở service nhạy CPU/latency.
+NMT incurs overhead; enable only the necessary level and verify operational impact, especially on CPU/latency-sensitive services.
 
-### 10.2. Chụp baseline và so thay đổi
+### 10.2. Capturing a Baseline and Diffing Changes
 
-Sau khi ứng dụng warmup, dùng:
+After application warm-up, run:
 
 ```text
 jcmd <PID> VM.native_memory summary
@@ -437,26 +437,26 @@ jcmd <PID> VM.native_memory baseline
 jcmd <PID> VM.native_memory summary.diff
 ```
 
-Thực hiện `baseline` một lần tại mốc đã xác định, sau đó gọi `summary.diff` vào các thời điểm sau để thấy **mức thay đổi kể từ baseline**. Nếu bật mức `detail`, có thể dùng `detail` hoặc `detail.diff` tương ứng. Không so số chụp trước warmup với trạng thái full load rồi tự kết luận leak.
+Take `baseline` once at a known point, then invoke `summary.diff` later to see **changes since the baseline**. If `detail` is enabled, you can use `detail` or `detail.diff` accordingly. Do not compare a pre-warm-up snapshot with full load and automatically conclude a leak.
 
-**Giới hạn quan trọng của NMT:**
+**Important NMT limitations:**
 
-- `reserved`: không gian địa chỉ ảo JVM đặt trước.
-- `committed`: vùng JVM đã cam kết; **không bằng RSS**.
-- NMT theo dõi bộ nhớ mà HotSpot/JVM quản lý; có thể **không theo dõi tất cả allocations của thư viện native bên ngoài**.
-- Output có thể không phản ánh đầy đủ shared mappings, file-backed pages và mọi thứ mà OS/cgroup tính.
+- `reserved`: virtual address space reserved by the JVM.
+- `committed`: space committed by the JVM; **not equal to RSS**.
+- NMT tracks memory managed by HotSpot/JVM; it may **not track all allocations made by external native libraries**.
+- Output may not fully reflect shared mappings, file-backed pages, and everything accounted by the OS/cgroup.
 
-Vì vậy nếu **RSS vẫn tăng nhưng các category NMT tương đối ổn định**, cần phân tích thêm `/proc`, direct buffers, JNI, native libraries, threads, memory mappings hoặc công cụ OS. **Đừng lấy `RSS - heap.used` rồi kết luận đó chính xác là “native leak”.**
+Therefore, if **RSS continues to grow while NMT categories stay relatively stable**, investigate `/proc`, direct buffers, JNI, native libraries, threads, memory mappings, or OS tools. **Do not compute `RSS - heap.used` and declare it an exact "native leak".**
 
-## 11. Đo memory và CPU của container: đừng nhầm process với cgroup
+## 11. Measuring Container Memory and CPU: Do Not Confuse Process with Cgroup
 
-Trong Docker/Kubernetes chạy Linux, có ít nhất **ba lớp metric**:
+In Linux Docker/Kubernetes environments, there are at least **three metric layers**:
 
 1. **JVM metrics:** heap, metaspace, GC pauses, Java threads.
 2. **Process metrics:** RSS, process CPU time, file descriptors, process memory maps.
-3. **Cgroup/container metrics:** tổng memory/CPU mà cgroup hạch toán, quota, throttling; có thể chứa nhiều process và page cache.
+3. **Cgroup/container metrics:** total memory/CPU charged to the cgroup, quotas, throttling; may include multiple processes and page cache.
 
-Với **cgroups v2**, trong môi trường nơi các đường dẫn tương ứng đúng với cgroup của process, có thể kiểm tra:
+With **cgroups v2**, in environments where these paths correspond to the process's cgroup, you can inspect:
 
 ```bash
 cat /sys/fs/cgroup/memory.current
@@ -466,23 +466,23 @@ cat /sys/fs/cgroup/cpu.stat
 cat /sys/fs/cgroup/cpu.max
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `memory.current`: lượng memory cgroup đang sử dụng, **bytes**; không phải RSS riêng JVM.
-- `memory.max`: giới hạn cứng của memory cgroup, hoặc `max` nếu không giới hạn tại mức này.
-- `memory.events`: counters liên quan ngưỡng và OOM.
-- `cpu.stat`: CPU usage theo microseconds và những counters khác; khi controller phù hợp còn có throttle stats.
-- `cpu.max`: quota/period, có thể chứa `max` nếu không giới hạn tại cgroup đó.
+- `memory.current`: memory currently used by the cgroup in **bytes**; not JVM-only RSS.
+- `memory.max`: cgroup hard memory limit, or `max` if unlimited at this level.
+- `memory.events`: threshold and OOM counters.
+- `cpu.stat`: CPU usage in microseconds and other counters; when the controller is active, includes throttle stats.
+- `cpu.max`: quota/period, or `max` if unlimited at that cgroup.
 
-Đường dẫn và khả năng đọc khác giữa cgroups v1/v2, nested cgroups và container runtime. **Không tự khẳng định** `/sys/fs/cgroup/` luôn là cgroup của Java process trên mọi máy. Với Kubernetes, nên dùng metrics collector/container monitoring được cấu hình chính thức, đồng bộ thời gian với JMX/JFR.
+Paths and readability vary between cgroups v1/v2, nested cgroups, and container runtimes. **Do not assume** `/sys/fs/cgroup/` is always the Java process's cgroup on every host. On Kubernetes, use official metrics collectors/container monitoring aligned in time with JMX/JFR.
 
-Một container có `memory.current` cao nhưng process RSS không cao tương ứng có thể do page cache hoặc process khác trong cgroup. Ngược lại, RSS tăng cùng `memory.events` và OOMKilled dù heap used ổn định gợi ý xem **native memory**, không chỉ điều chỉnh Java heap GC.
+A container with high `memory.current` while process RSS is modest may be explained by page cache or other processes in the cgroup. Conversely, rising RSS alongside `memory.events` and OOMKilled while heap used stays flat points toward **native memory**, not simply tuning Java heap GC.
 
-### 11.1. CPU trong container
+### 11.1. CPU in Containers
 
-CPU process có thể được biểu diễn như **core-equivalents** trong một khoảng thời gian, còn metric cgroup biểu diễn CPU usage và CPU throttling theo giới hạn/quota. Một JVM chạy trên host 32 core nhưng được quota 2 CPU không nên kết luận “CPU còn trống 30 core” chỉ vì host utilization thấp.
+Process CPU can be expressed as **core-equivalents** over an interval, while cgroup metrics report CPU usage and throttling against limits/quotas. A JVM on a 32-core host with a 2-CPU quota should not conclude "30 cores are still free" just because host utilization is low.
 
-Khi đo, cần ghi các cột riêng:
+When measuring, record separate columns:
 
 ```text
 process_cpu_cores
@@ -492,146 +492,146 @@ container_cpu_throttled_periods_or_time
 host_cpu_utilization
 ```
 
-Không trộn lẫn `getProcessCpuLoad()` với số `%CPU` từ `ps` hoặc `cpu.stat` nếu chưa chuẩn hóa đơn vị, số CPU và khoảng thời gian đo.
+Do not mix `getProcessCpuLoad()` with `%CPU` from `ps` or `cpu.stat` without normalizing units, CPU counts, and measurement windows.
 
-## 12. Ghép số liệu GC để tìm nguyên nhân
+## 12. Correlating GC Metrics to Find Root Causes
 
-### 12.1. Trường hợp A — heap used tăng mãi
+### 12.1. Case A — Heap Used Keeps Growing
 
-Nếu heap used sau các chu kỳ GC tương đương vẫn tăng theo thời gian, kết hợp:
+If heap used after equivalent GC cycles keeps rising over time, combine:
 
 - Allocation rate.
 - GC pause/cycle counts.
-- Class histogram/heap dump **khi được phép và phù hợp**.
+- Class histogram/heap dump **when authorized and appropriate**.
 - Reference retention, cache growth, queue/buffer backlog.
-- Biểu đồ heap used và heap committed cùng thời điểm.
+- Time-aligned plots of heap used and heap committed.
 
-Không chỉ nhìn heap used một lần rồi gọi là memory leak. Một số cache có thể tăng đến kích thước ổn định theo thiết kế.
+Do not look at heap used once and call it a memory leak. Some caches grow up to a bounded steady size by design.
 
-### 12.2. Trường hợp B — heap ổn nhưng Metaspace tăng
+### 12.2. Case B — Heap Is Flat, Metaspace Grows
 
-Kiểm tra:
+Inspect:
 
 - Metaspace pool used/committed.
-- Số class đã load/unload (`ClassLoadingMXBean`).
-- Classloader lifecycle và các framework tạo class động.
-- `jcmd VM.metaspace`, NMT `Class` category khi đã bật.
-- Xu hướng qua warmup, tải cao và sau khi ngưng tải.
+- Loaded/unloaded class counts (`ClassLoadingMXBean`).
+- Classloader lifecycles and dynamic class-generating frameworks.
+- `jcmd VM.metaspace` and NMT `Class` category when enabled.
+- Trends across warm-up, high load, and after load subsides.
 
-Nếu metadata tăng vì một framework tải thêm class trong giai đoạn khởi động, đó có thể là bình thường. **Classloader leak** cần thêm bằng chứng classloader không được thu hồi và objects liên quan còn bị giữ.
+If metadata grows because a framework loads more classes during startup, that may be normal. A **classloader leak** requires evidence that classloaders are not reclaimed and their associated objects remain referenced.
 
-### 12.3. Trường hợp C — RSS tăng nhưng heap/metaspace ổn
+### 12.3. Case C — RSS Grows While Heap/Metaspace Stay Flat
 
-Cần tìm thành phần ngoài object heap:
+Look for components outside the object heap:
 
 - Direct/native buffers.
 - JNI/native libraries.
-- Thread count và native stack reservation/commit.
+- Thread count and native stack reservation/commit.
 - JVM code cache, GC structures, allocator fragmentation.
-- File mappings, shared libraries và OS-specific page accounting.
-- NMT `Thread`, `Code`, `GC` và các category khác; `/proc/<pid>/smaps_rollup` nếu được phép.
+- File mappings, shared libraries, and OS-specific page accounting.
+- NMT `Thread`, `Code`, `GC`, and other categories; `/proc/<pid>/smaps_rollup` if permitted.
 
-Đừng vội tăng `-Xmx`: heap không nhất thiết là nguyên nhân. Cũng không mặc định mọi chênh lệch RSS là leak; một số bộ cấp phát có thể giữ memory để tái sử dụng.
+Do not rush to raise `-Xmx`: heap is not necessarily the cause. Likewise, do not assume every RSS gap is a leak; allocators may retain memory for reuse.
 
-### 12.4. Trường hợp D — CPU cao, GC pause thấp
+### 12.4. Case D — High CPU, Low GC Pauses
 
-Kiểm tra process CPU, CPU throttling container, app profiling, JFR GC events và GC threads. Với các GC đồng thời như ZGC/Shenandoah, **một phần GC work chạy concurrent** nên CPU overhead có thể tăng dù GC pauses ngắn.
+Inspect process CPU, container CPU throttling, app profiling, JFR GC events, and GC threads. With concurrent GCs such as ZGC/Shenandoah, **part of GC work runs concurrently**, so CPU overhead can rise even when GC pauses stay short.
 
-Cần so **p99 request latency**, throughput, CPU, RSS và allocation stalls trước khi kết luận collector mới tốt hoặc xấu.
+Compare **p99 request latency**, throughput, CPU, RSS, and allocation stalls before judging a new collector better or worse.
 
-### 12.5. Trường hợp E — container OOMKilled dù `heap.max < memory.limit`
+### 12.5. Case E — Container OOMKilled Despite `heap.max < memory.limit`
 
-Container memory limit bao trùm hơn Java heap. Có thể có Metaspace, code cache, direct buffers, thread stacks, native allocations và page cache. `heap.max` thấp hơn limit vẫn **không bảo đảm** process/container không OOM.
+Container memory limits encompass more than Java heap: Metaspace, code cache, direct buffers, thread stacks, native allocations, and page cache may all contribute. A `heap.max` below the limit **does not guarantee** the process/container will not OOM.
 
-Điều tra bằng timeline: heap/non-heap pools, process RSS, cgroup `memory.current`, `memory.events`, NMT nếu có, và số thread/direct buffers theo workload. Kiểm tra cấu hình `-Xmx` với memory budget của **toàn bộ** container.
+Investigate on a shared timeline: heap/non-heap pools, process RSS, cgroup `memory.current`, `memory.events`, NMT if available, and thread/direct buffer counts under workload. Check `-Xmx` sizing against the **entire** container memory budget.
 
-## 13. Phương pháp sampling và cảnh báo
+## 13. Sampling and Alerting Practices
 
-Đo một snapshot là hữu ích để debug nhưng **không đủ** để kết luận nguyên nhân. Một dashboard nên có ít nhất:
+A single snapshot helps debugging, yet **is insufficient** to prove a root cause. A dashboard should include at least:
 
-| Metric | Phạm vi | Chu kỳ/loại dữ liệu |
+| Metric | Scope | Period / data type |
 | --- | --- | --- |
-| JVM heap used/committed/max | JVM | Gauge, theo chu kỳ |
-| Metaspace used/committed | JVM pool | Gauge, theo chu kỳ |
-| Process RSS/working set | OS process | Gauge, theo chu kỳ |
+| JVM heap used/committed/max | JVM | Gauge, periodic |
+| Metaspace used/committed | JVM pool | Gauge, periodic |
+| Process RSS / working set | OS process | Gauge, periodic |
 | Container memory current/limit | Cgroup | Gauge |
-| Process CPU time | OS/JVM | **Counter tích lũy**; lấy rate từ delta |
-| Container CPU usage + throttling | Cgroup | Counter; lấy rate/delta |
+| Process CPU time | OS/JVM | **Cumulative counter**; compute rate from delta |
+| Container CPU usage + throttling | Cgroup | Counter; compute rate/delta |
 | GC pause durations | JVM GC | Event/histogram |
-| GC collection count/time | JVM GC beans | Counter, semantics tùy collector |
+| GC collection count/time | JVM GC beans | Counter, collector-dependent semantics |
 | Class count, live threads | JVM | Gauge |
-| Request p95/p99/p99.9 latency | Ứng dụng | Histogram/summary |
+| Request p95/p99/p99.9 latency | Application | Histogram/summary |
 
-**Đồng bộ thời gian sampling** và ghi version/GC flags. Không so RSS lúc spike với heap snapshot lấy 10 phút trước rồi gán nguyên nhân.
+**Synchronize sampling timestamps** and record versions/GC flags. Do not compare RSS during a spike against a heap snapshot taken 10 minutes earlier and claim causation.
 
-Đối với cảnh báo:
+For alerting:
 
-- Cảnh báo **memory headroom** theo container usage/limit và xu hướng RSS, không chỉ heap used%.
-- Cảnh báo **CPU throttling** đi cùng request p99 và process CPU rate.
-- Cảnh báo **Metaspace tăng dài hạn** theo classloader/class count, không chỉ một lần vượt ngưỡng.
-- Với collector đồng thời, theo dõi **allocation stalls** và GC cycle metrics, không chỉ pause duration.
-- Hạn chế cardinality của labels; không gắn PID hoặc request ID vào mọi time series dài hạn nếu gây nổ số series.
+- Alert on **memory headroom** using container usage/limit and RSS trends, not just heap used%.
+- Alert on **CPU throttling** alongside request p99 and process CPU rate.
+- Alert on **long-term Metaspace growth** alongside classloader/class counts, not a single threshold crossing.
+- For concurrent collectors, monitor **allocation stalls** and GC cycle metrics, not only pause duration.
+- Control label cardinality; do not attach PID or request ID to every long-term time series if it causes series explosion.
 
-### 13.1. Những công cụ nên dùng ở mức độ phù hợp
+### 13.1. Using Tools at Appropriate Levels
 
-- **JMX/MXBeans:** API nhẹ, phù hợp metric định kỳ.
-- **JFR:** quan sát phân phối event GC, allocation, CPU/JVM activity theo profile hiện hành.
-- **`jcmd`:** kiểm tra heap/metaspace/NMT khi cần điều tra có kiểm soát.
+- **JMX/MXBeans:** lightweight APIs suitable for periodic metrics.
+- **JFR:** observes GC, allocation, CPU/JVM activity distributions under current profiles.
+- **`jcmd`:** inspects heap/metaspace/NMT during controlled investigations.
 - **OS process tools:** RSS/working set, process CPU, memory maps.
 - **Container monitoring:** cgroup memory/CPU/throttling, OOM metrics.
-- **Application telemetry:** p99 latency, throughput và error rate.
+- **Application telemetry:** p99 latency, throughput, and error rate.
 
-Không dùng heap dump, class histogram chi tiết hoặc NMT `detail` với tần suất cao trên production mà không đánh giá overhead và rủi ro dữ liệu nhạy cảm.
+Do not run heap dumps, detailed class histograms, or NMT `detail` at high frequency in production without evaluating overhead and sensitive-data risk.
 
-## 14. Những nhầm lẫn phổ biến
+## 14. Common Misconceptions
 
-1. **“`-Xmx` là giới hạn RAM toàn process.”** Sai: đó là trần heap theo JVM; native memory và non-heap vẫn tồn tại.
-2. **“Heap used chính là RSS.”** Sai: khác phạm vi và cách hạch toán.
-3. **“NMT committed bằng RSS.”** Sai: committed không đồng nghĩa trang đang resident.
-4. **“Non-heap used bằng toàn bộ native memory.”** Sai: nhiều allocation không nằm trong memory pools của `MemoryMXBean`.
-5. **“Metaspace tăng nghĩa chắc chắn classloader leak.”** Sai: có thể là class loading bình thường; cần bằng chứng vòng đời.
-6. **“Giá trị `getMax() == -1` là -1 byte đang dùng.”** Sai: là không xác định.
-7. **“Heap used giảm sau mỗi GC nên RSS phải giảm ngay.”** Sai: JVM/allocator/OS có thể giữ committed/resident pages để tái sử dụng.
-8. **“`getProcessCpuTime()` là wall time.”** Sai: là tổng CPU time, có thể vượt wall delta khi nhiều threads chạy song song.
-9. **“`getProcessCpuLoad()` âm nghĩa CPU âm.”** Sai: dữ liệu chưa khả dụng hoặc không được hỗ trợ.
-10. **“Process CPU cao chắc chắn do GC.”** Sai: còn app threads, JIT, native code.
-11. **“Cgroup `memory.current` là RSS của JVM.”** Sai: là memory được cgroup hạch toán, có thể tính cả cache và process khác.
-12. **“`ps %CPU` luôn bằng CPU ratio trong Java.”** Sai: khác cửa sổ sampling và chuẩn hóa.
-13. **“RSS tăng trong một thời điểm chứng minh memory leak.”** Sai: cần xu hướng, phân tích mappings và workload.
-14. **“Heap dump liên tục không ảnh hưởng sản xuất.”** Sai: có thể tốn thời gian, I/O và chứa dữ liệu bí mật.
-15. **“Một GC có pause thấp thì request p99 luôn thấp.”** Sai: phải đo CPU, throughput, stalls và contention.
-16. **“Một số đo trên laptop đủ cho container production.”** Sai: cần cùng JDK build, OS, limits và workload.
+1. **"`-Xmx` is the RAM limit for the entire process."** False: it is the JVM heap ceiling; native memory and non-heap still exist.
+2. **"Heap used equals RSS."** False: different scopes and accounting.
+3. **"NMT committed equals RSS."** False: committed does not mean pages are resident.
+4. **"Non-heap used equals all native memory."** False: many allocations do not live inside `MemoryMXBean` pools.
+5. **"Rising Metaspace definitely means a classloader leak."** False: it may be normal class loading; lifecycle evidence is needed.
+6. **"`getMax() == -1` means -1 bytes in use."** False: it means undefined.
+7. **"Heap used drops after every GC, so RSS must drop immediately."** False: the JVM/allocator/OS may keep committed/resident pages for reuse.
+8. **"`getProcessCpuTime()` is wall time."** False: it is cumulative CPU time, which can exceed wall delta when multiple threads run in parallel.
+9. **"Negative `getProcessCpuLoad()` means negative CPU."** False: data is not yet available or unsupported.
+10. **"High process CPU is definitely caused by GC."** False: app threads, JIT, and native code also consume CPU.
+11. **"Cgroup `memory.current` is JVM RSS."** False: it is cgroup-charged memory, which may include cache and other processes.
+12. **"`ps %CPU` always equals the Java CPU ratio."** False: sampling windows and normalization differ.
+13. **"RSS rising at one point in time proves a memory leak."** False: trends, mappings, and workload context are required.
+14. **"Continuous heap dumps do not affect production."** False: they can cost time, I/O, and contain secrets.
+15. **"A GC with low pauses always gives low request p99."** False: you must measure CPU, throughput, stalls, and contention.
+16. **"A single measurement on a laptop suffices for production containers."** False: you need the same JDK build, OS, limits, and workload.
 
-## 15. Checklist thực hành trước khi kết luận GC/memory
+## 15. Practical Checklist Before Drawing GC/Memory Conclusions
 
-- [ ] Xác định đúng **JDK version/build, vendor, GC, OS, PID, container image, heap flags**.
-- [ ] Đã đo heap **used/committed/max** và xử lý `max == -1`?
-- [ ] Đã đo non-heap và tách riêng **Metaspace** trên HotSpot?
-- [ ] Có số **RSS process hoặc Windows Working Set**, không tự suy ra từ heap?
-- [ ] Có số container `memory.current`, limit và OOM events nếu chạy trong cgroup?
-- [ ] CPU time đo qua ít nhất hai snapshot với **wall-time delta** phù hợp?
-- [ ] Có phân biệt process CPU, GC CPU, host CPU và container throttling?
-- [ ] Metrics có đồng bộ timestamp, cùng workload và thời điểm warmup?
-- [ ] Đã xem GC pauses, allocation stalls và request p99/p99.9?
-- [ ] Khi RSS cao nhưng heap ổn, đã kiểm tra NMT/native buffers/thread stacks?
-- [ ] Khi Metaspace tăng, đã kiểm tra class count và classloader lifecycle?
-- [ ] Đã tránh dùng công cụ nặng trên production không có kế hoạch?
-- [ ] Có ghi rõ **MiB/bytes**, PID, CPU ratio và cửa sổ đo?
-- [ ] Các nhận định đều dựa trên **chuỗi số đo** chứ không chỉ một lần snapshot?
+- [ ] Identified the exact **JDK version/build, vendor, GC, OS, PID, container image, and heap flags**.
+- [ ] Measured heap **used/committed/max** and handled `max == -1`?
+- [ ] Measured non-heap and isolated **Metaspace** on HotSpot?
+- [ ] Obtained **process RSS or Windows Working Set**, rather than guessing from heap?
+- [ ] Obtained container `memory.current`, limit, and OOM events if running in a cgroup?
+- [ ] Measured CPU time across at least two snapshots with an appropriate **wall-time delta**?
+- [ ] Distinguished process CPU, GC CPU, host CPU, and container throttling?
+- [ ] Aligned metric timestamps, workload, and warm-up timing?
+- [ ] Inspected GC pauses, allocation stalls, and request p99/p99.9?
+- [ ] When RSS is high while heap is flat, checked NMT/native buffers/thread stacks?
+- [ ] When Metaspace grows, checked class counts and classloader lifecycles?
+- [ ] Avoided running heavy tools in production without a plan?
+- [ ] Explicitly recorded **MiB/bytes**, PID, CPU ratios, and measurement windows?
+- [ ] Based conclusions on **time-series measurements** rather than a single snapshot?
 
-**Kết luận:** Đo lường GC hiệu quả không chỉ là lấy `heap.used`. Cần đồng thời quan sát **heap, metaspace, RSS và CPU** với đúng phạm vi và đơn vị; đối chiếu GC logs, NMT/JFR và cgroup metrics khi cần. **Không coi committed memory hoặc container memory usage là RSS của JVM**, không coi process CPU time là CPU của GC, và không kết luận leak từ một snapshot riêng lẻ. Đây là những nguyên tắc còn áp dụng cho Java 15+ và các JDK hiện đại.
+**Conclusion:** Effective GC measurement is more than reading `heap.used`. You must observe **heap, metaspace, RSS, and CPU** together with accurate scopes and units, correlating GC logs, NMT/JFR, and cgroup metrics when needed. **Never treat committed memory or container memory usage as JVM RSS**, never treat process CPU time as GC CPU, and never diagnose a leak from a single isolated snapshot. These principles remain applicable to Java 15+ and modern JDKs.
 
-## 16. Tài liệu chính thức còn hiệu lực
+## 16. Current Official Documentation
 
 - [Oracle Java SE 27 — MemoryMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html): `getHeapMemoryUsage()`, `getNonHeapMemoryUsage()`.
-- [Oracle Java SE 27 — MemoryUsage](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryUsage.html): `init`, `used`, `committed`, `max`, giá trị `-1`.
-- [Oracle Java SE 27 — MemoryPoolMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html): quan sát từng memory pool, peak usage.
-- [Oracle Java SE 27 — OperatingSystemMXBean extension](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): `getProcessCpuTime()`, `getProcessCpuLoad()` và phạm vi thông tin OS/JVM.
+- [Oracle Java SE 27 — MemoryUsage](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryUsage.html): `init`, `used`, `committed`, `max`, `-1` values.
+- [Oracle Java SE 27 — MemoryPoolMXBean](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html): per-pool monitoring and peak usage.
+- [Oracle Java SE 27 — OperatingSystemMXBean extension](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): `getProcessCpuTime()`, `getProcessCpuLoad()`, and OS/JVM metric scopes.
 - [Oracle JDK 27 — jcmd reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html): `GC.heap_info`, `VM.metaspace`, `VM.native_memory`.
-- [Oracle JDK 27 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/27/vm/native-memory-tracking.html): phạm vi theo dõi, baseline, categories và hạn chế NMT.
-- [Oracle JDK 27 — Troubleshooting Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): phân tích JVM/native memory, công cụ chẩn đoán.
-- [Oracle JDK 27 — java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:NativeMemoryTracking`, `-Xms`, `-Xmx`, logging và JVM settings.
-- [Linux Kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `memory.current`, `memory.max`, `cpu.stat`, `cpu.max` và các đơn vị.
-- [Docker — Container runtime metrics](https://docs.docker.com/engine/containers/runmetrics/): memory/CPU metrics và lưu ý khác nhau giữa cgroups.
+- [Oracle JDK 27 — Native Memory Tracking](https://docs.oracle.com/en/java/javase/27/vm/native-memory-tracking.html): tracking scope, baselines, categories, and NMT limitations.
+- [Oracle JDK 27 — Troubleshooting Diagnostic Tools](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): analyzing JVM/native memory and diagnostic tools.
+- [Oracle JDK 27 — java command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:NativeMemoryTracking`, `-Xms`, `-Xmx`, logging, and JVM settings.
+- [Linux Kernel — Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `memory.current`, `memory.max`, `cpu.stat`, `cpu.max`, and units.
+- [Docker — Container runtime metrics](https://docs.docker.com/engine/containers/runmetrics/): memory/CPU metrics and cgroup differences.
 
-Bài học chỉ dùng API Java chính thức và công cụ còn được hỗ trợ, đồng thời phân biệt rõ API Java SE với phần mở rộng JDK và các chỉ số phụ thuộc hệ điều hành; không sử dụng cơ chế legacy hay các phương pháp GC lỗi thời.
+This lesson uses only official Java APIs and supported tools, clearly distinguishing Java SE APIs from JDK extensions and OS-dependent metrics; it avoids legacy mechanisms and obsolete GC approaches.

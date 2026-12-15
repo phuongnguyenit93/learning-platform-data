@@ -1,43 +1,43 @@
-# Các thao tác tùy chọn và `UnsupportedOperationException`
+# Optional operations and `UnsupportedOperationException`
 
-## 1. Sequenced Collections không đồng nghĩa với collection có thể thay đổi
+## 1. Sequenced Collections does not mean modifiable collections
 
-Java 21 bổ sung các interface `SequencedCollection`, `SequencedSet` và `SequencedMap` để mô tả những collection có **encounter order** rõ ràng và hỗ trợ truy cập phần tử ở hai đầu theo thứ tự đó. Các interface này cung cấp những thao tác như `getFirst()`, `getLast()`, `addFirst()`, `addLast()`, `removeFirst()`, `removeLast()` hoặc `putFirst()` và `putLast()`.
+Java 21 introduces the `SequencedCollection`, `SequencedSet`, and `SequencedMap` interfaces to describe collections that have a clear **encounter order** and support accessing elements at both ends according to that order. These interfaces provide operations such as `getFirst()`, `getLast()`, `addFirst()`, `addLast()`, `removeFirst()`, `removeLast()`, or `putFirst()` and `putLast()`.
 
-Việc một đối tượng triển khai `SequencedCollection` hay `SequencedMap` chỉ cho biết nó có thứ tự và cung cấp API theo thứ tự. Điều đó **không đảm bảo mọi thao tác thay đổi đều được hỗ trợ**. Một implementation có thể cho phép đọc nhưng không cho phép thêm, xóa hoặc di chuyển phần tử. Đây là lý do các API Java Collections sử dụng khái niệm *optional operation* (thao tác tùy chọn).
+The fact that an object implements `SequencedCollection` or `SequencedMap` only indicates that it has an order and provides an ordered API. It **does not guarantee that every mutating operation is supported**. An implementation may allow reading while disallowing adding, removing, or repositioning elements. This is why Java Collections APIs use the concept of an *optional operation*.
 
-Ví dụ, cả `ArrayList` có thể thay đổi và list được tạo bằng `List.of(...)` đều là `List`, do đó cũng là `SequencedCollection`. Tuy nhiên, chúng có khả năng thay đổi khác nhau:
+For example, both a modifiable `ArrayList` and a list created by `List.of(...)` are `List` instances, and thus also `SequencedCollection` instances. However, they have different mutability capabilities:
 
 ```java
 List<String> editable = new ArrayList<>(List.of("A", "B"));
-editable.addFirst("START"); // Được hỗ trợ
+editable.addFirst("START"); // Supported
 
 List<String> readOnly = List.of("A", "B");
-readOnly.addFirst("START"); // Ném UnsupportedOperationException
+readOnly.addFirst("START"); // Throws UnsupportedOperationException
 ```
 
-Để dùng các thao tác đầu/cuối đúng cách, cần kiểm tra hợp đồng của implementation cụ thể thay vì chỉ nhìn vào kiểu interface.
+To use first/last operations properly, check the contract of the concrete implementation rather than looking only at the interface type.
 
-## 2. Thao tác tùy chọn là gì?
+## 2. What is an optional operation?
 
-Một thao tác tùy chọn là thao tác mà hợp đồng interface cho phép implementation không hỗ trợ. Nếu không hỗ trợ, implementation có thể ném `UnsupportedOperationException` (UOE) khi caller yêu cầu thực hiện thao tác đó.
+An optional operation is an operation that an interface contract allows an implementation not to support. If unsupported, the implementation can throw `UnsupportedOperationException` (UOE) when a caller requests that operation.
 
-Trong Collections Framework, các thao tác thay đổi thường là optional operations. Ví dụ ở `Collection` có `add`, `remove`, `addAll`, `removeAll`, `retainAll`, `clear` và thao tác xóa qua iterator. Với các sequenced interface, những thao tác bổ sung làm thay đổi thứ tự hoặc nội dung ở hai đầu cũng có thể là optional operations.
+In the Collections Framework, mutating operations are typically optional operations. For example, on `Collection`, there are `add`, `remove`, `addAll`, `removeAll`, `retainAll`, `clear`, and removal through an iterator. With the sequenced interfaces, the additional operations that modify order or content at both ends can also be optional operations.
 
-| Interface | Thao tác có thể là optional operation | Ý nghĩa |
+| Interface | Operations that may be optional | Meaning |
 |---|---|---|
-| `SequencedCollection` | `addFirst`, `addLast`, `removeFirst`, `removeLast` | Thêm hoặc xóa phần tử ở đầu/cuối encounter order |
-| `SequencedSet` | `addFirst`, `addLast` và các thao tác xóa kế thừa | Thêm/xóa phần tử có ảnh hưởng đến tập hợp và thứ tự |
-| `SequencedMap` | `putFirst`, `putLast`, `pollFirstEntry`, `pollLastEntry` | Thêm/cập nhật entry ở đầu/cuối hoặc lấy và xóa entry ở hai đầu |
-| Các collection view | `add`, `remove`, `clear`, `Iterator.remove` và các thao tác thay đổi khác | Phụ thuộc view có cho phép thay đổi collection nền hay không |
+| `SequencedCollection` | `addFirst`, `addLast`, `removeFirst`, `removeLast` | Add or remove elements at the beginning/end of encounter order |
+| `SequencedSet` | `addFirst`, `addLast`, and inherited removal operations | Add/remove elements affecting the set and its order |
+| `SequencedMap` | `putFirst`, `putLast`, `pollFirstEntry`, `pollLastEntry` | Add/update entries at the beginning/end or retrieve and remove entries at both ends |
+| Collection views | `add`, `remove`, `clear`, `Iterator.remove`, and other mutating operations | Depends on whether the view allows modifying the backing collection |
 
-Không phải mọi method trong các interface này đều là thao tác tùy chọn. Các method truy vấn như `getFirst()`, `getLast()`, `firstEntry()` và `lastEntry()` không thay đổi collection. Chúng thường trả về phần tử/entry đầu hoặc cuối; nếu collection rỗng, `getFirst()` và `getLast()` ném `NoSuchElementException`, còn `firstEntry()` và `lastEntry()` của `SequencedMap` trả về `null`.
+Not every method in these interfaces is an optional operation. Query methods such as `getFirst()`, `getLast()`, `firstEntry()`, and `lastEntry()` do not mutate the collection. They normally return the first or last element/entry; if the collection is empty, `getFirst()` and `getLast()` throw `NoSuchElementException`, whereas `firstEntry()` and `lastEntry()` on `SequencedMap` return `null`.
 
-## 3. `UnsupportedOperationException` biểu thị điều gì?
+## 3. What does `UnsupportedOperationException` indicate?
 
-`UnsupportedOperationException` là unchecked exception trong Java, kế thừa `RuntimeException`. Nó cho biết đối tượng được gọi không hỗ trợ thao tác được yêu cầu. Vì là unchecked exception, method không cần khai báo UOE trong `throws` và caller không bắt buộc phải catch.
+`UnsupportedOperationException` is an unchecked exception in Java that extends `RuntimeException`. It indicates that the target object does not support the requested operation. Because it is an unchecked exception, methods do not need to declare UOE in `throws` and callers are not required to catch it.
 
-Ví dụ:
+Example:
 
 ```java
 SequencedCollection<String> values = List.of("first", "second");
@@ -46,31 +46,31 @@ System.out.println(values.getFirst()); // first
 values.addLast("third");               // UnsupportedOperationException
 ```
 
-Đọc phần tử vẫn hợp lệ; thêm phần tử không được hỗ trợ bởi list không thể thay đổi này. UOE không có nghĩa toàn bộ object không thể sử dụng, mà chỉ cho biết thao tác cụ thể không được implementation hỗ trợ.
+Reading elements remains valid; adding elements is not supported by this unmodifiable list. UOE does not mean the entire object is unusable—only that the specific operation is unsupported by the implementation.
 
-### 3.1. Phân biệt UOE với exception do trạng thái dữ liệu
+### 3.1. Distinguishing UOE from data-state exceptions
 
-Không nên nhầm UOE với các exception khác:
+Do not confuse UOE with other exceptions:
 
-| Exception | Ý nghĩa điển hình | Ví dụ |
+| Exception | Typical meaning | Example |
 |---|---|---|
-| `UnsupportedOperationException` | Implementation không hỗ trợ thao tác | Gọi `addFirst` trên sequenced collection không cho phép thêm |
-| `NoSuchElementException` | Không có phần tử để lấy/xóa bằng thao tác yêu cầu phần tử tồn tại | Gọi `getFirst()` trên collection rỗng |
-| `NullPointerException` | Đầu vào `null` không được implementation chấp nhận | Thêm key hoặc element `null` vào collection không cho phép null |
-| `ClassCastException` | Giá trị có kiểu không phù hợp với giới hạn kiểu của collection | Thêm object không tương thích vào collection có kiểm tra kiểu runtime |
+| `UnsupportedOperationException` | Implementation does not support the operation | Calling `addFirst` on a sequenced collection that disallows addition |
+| `NoSuchElementException` | No element to retrieve/remove for an operation requiring an existing element | Calling `getFirst()` on an empty collection |
+| `NullPointerException` | `null` input is not accepted by the implementation | Adding a `null` key or element to a collection that disallows null |
+| `ClassCastException` | Value type is incompatible with the collection's type constraints | Adding an incompatible object to a collection with runtime type checking |
 
-Một collection có thể hỗ trợ `removeFirst()` nhưng ném `NoSuchElementException` khi rỗng. Một collection khác có thể không hỗ trợ xóa và ném UOE cho thao tác đó. Nguyên nhân khác nhau nên cách xử lý cũng khác nhau.
+A collection may support `removeFirst()` yet throw `NoSuchElementException` when empty. Another collection may not support removal and throw UOE for that operation. Because the causes differ, the handling differs as well.
 
-## 4. Khả năng thay đổi của `SequencedCollection`
+## 4. Mutability of `SequencedCollection`
 
-`SequencedCollection` bổ sung các method đầu/cuối cho collection có thứ tự:
+`SequencedCollection` adds first/last methods for ordered collections:
 
-- `getFirst()` và `getLast()` đọc phần tử ở hai đầu.
-- `addFirst(element)` và `addLast(element)` thêm phần tử ở hai đầu nếu implementation hỗ trợ.
-- `removeFirst()` và `removeLast()` lấy ra đồng thời xóa phần tử ở hai đầu nếu implementation hỗ trợ.
-- `reversed()` trả về một view có encounter order đảo ngược.
+- `getFirst()` and `getLast()` read elements at both ends.
+- `addFirst(element)` and `addLast(element)` add elements at both ends if supported by the implementation.
+- `removeFirst()` and `removeLast()` retrieve and remove elements at both ends if supported by the implementation.
+- `reversed()` returns a view with reversed encounter order.
 
-Ví dụ với list có thể thay đổi:
+Example with a modifiable list:
 
 ```java
 List<String> tasks = new ArrayList<>(List.of("review", "build"));
@@ -86,34 +86,34 @@ String first = tasks.removeFirst();
 String last = tasks.removeLast();
 ```
 
-Các thao tác trên thay đổi nội dung list. Với implementation không hỗ trợ thêm hoặc xóa, method tương ứng có thể ném UOE.
+The operations above modify the list's contents. With an implementation that does not support addition or removal, the corresponding method may throw UOE.
 
-### 4.1. Thao tác đầu/cuối không nhất thiết được hỗ trợ đồng nhất
+### 4.1. First/last operations are not necessarily supported uniformly
 
-Khả năng hỗ trợ từng thao tác phụ thuộc vào cấu trúc collection. Ví dụ, `SortedSet` là một sequenced set nhưng thứ tự của nó được xác định bởi thứ tự tự nhiên hoặc comparator. Caller không thể ép một phần tử vào đầu/cuối nếu điều đó vi phạm thứ tự sắp xếp. Vì vậy, các method `addFirst()` và `addLast()` được `SortedSet` cung cấp dưới dạng thao tác không hỗ trợ và ném UOE.
+Whether each operation is supported depends on the collection structure. For example, `SortedSet` is a sequenced set, but its order is determined by natural ordering or a comparator. Callers cannot force an element to the beginning/end if doing so violates the sorted order. Therefore, `addFirst()` and `addLast()` are provided on `SortedSet` as unsupported operations that throw UOE.
 
 ```java
 SequencedSet<Integer> sorted = new TreeSet<>();
-sorted.add(10); // Được hỗ trợ
-sorted.add(5);  // Được hỗ trợ; thứ tự vẫn do comparator quyết định
+sorted.add(10); // Supported
+sorted.add(5);  // Supported; order is still decided by the comparator
 
 sorted.addFirst(20); // UnsupportedOperationException
 sorted.addLast(30);  // UnsupportedOperationException
 ```
 
-`TreeSet` vẫn cho phép thêm/xóa theo hợp đồng `Set`, nhưng không cho caller điều khiển vị trí đầu/cuối trái với thứ tự sắp xếp. Đây là ví dụ cho thấy một implementation có thể hỗ trợ một số thao tác thay đổi và từ chối các thao tác khác.
+`TreeSet` still allows adding/removing per the `Set` contract, but it does not let callers control first/last positions contrary to the sorted order. This is an example of an implementation supporting some mutating operations while rejecting others.
 
-## 5. Thao tác tùy chọn trên `SequencedMap`
+## 5. Optional operations on `SequencedMap`
 
-`SequencedMap` cung cấp API làm việc với entry ở đầu/cuối encounter order:
+`SequencedMap` provides an API for working with entries at the beginning/end of encounter order:
 
-- `firstEntry()` và `lastEntry()` đọc entry đầu/cuối mà không xóa.
-- `pollFirstEntry()` và `pollLastEntry()` lấy và xóa entry đầu/cuối nếu implementation hỗ trợ xóa.
-- `putFirst(key, value)` và `putLast(key, value)` đặt entry ở đầu/cuối nếu implementation hỗ trợ điều khiển thứ tự.
-- `reversed()` tạo view của map với thứ tự entry đảo ngược.
-- `sequencedKeySet()`, `sequencedValues()` và `sequencedEntrySet()` cung cấp các view có thứ tự tương ứng.
+- `firstEntry()` and `lastEntry()` read the first/last entry without removing it.
+- `pollFirstEntry()` and `pollLastEntry()` retrieve and remove the first/last entry if the implementation supports removal.
+- `putFirst(key, value)` and `putLast(key, value)` place an entry at the beginning/end if the implementation supports order control.
+- `reversed()` creates a map view with reversed entry order.
+- `sequencedKeySet()`, `sequencedValues()`, and `sequencedEntrySet()` provide the corresponding ordered views.
 
-Ví dụ với `LinkedHashMap`:
+Example with `LinkedHashMap`:
 
 ```java
 SequencedMap<String, Integer> scores = new LinkedHashMap<>();
@@ -128,25 +128,25 @@ System.out.println(scores.lastEntry());  // Binh=9
 var reverseView = scores.reversed();
 System.out.println(reverseView);         // Binh, An, Chi
 
-var removed = scores.pollFirstEntry();   // Lấy và xóa Chi=10
+var removed = scores.pollFirstEntry();   // Retrieves and removes Chi=10
 ```
 
-`LinkedHashMap` duy trì encounter order và hỗ trợ các thao tác định vị entry ở hai đầu. Ngược lại, `SortedMap` xác định thứ tự bằng comparator hoặc thứ tự tự nhiên; các thao tác `putFirst()` và `putLast()` không được hỗ trợ vì chúng sẽ đi ngược thứ tự đã xác định.
+`LinkedHashMap` maintains encounter order and supports operations that position entries at both ends. Conversely, `SortedMap` determines order by a comparator or natural ordering; `putFirst()` and `putLast()` are unsupported because they would run counter to the defined order.
 
 ```java
 SequencedMap<String, Integer> sortedMap = new TreeMap<>();
-sortedMap.put("B", 2); // Được hỗ trợ
-sortedMap.put("A", 1); // Được hỗ trợ; thứ tự theo key
+sortedMap.put("B", 2); // Supported
+sortedMap.put("A", 1); // Supported; ordered by key
 
 sortedMap.putFirst("Z", 26); // UnsupportedOperationException
 sortedMap.putLast("C", 3);   // UnsupportedOperationException
 ```
 
-Các thao tác `put` thông thường vẫn được hỗ trợ. Chỉ các thao tác cố tình đặt entry ở vị trí đầu/cuối trái với thứ tự sắp xếp mới bị từ chối.
+Normal `put` operations remain supported. Only operations that intentionally try to place an entry at a first/last position against the sorted order are rejected.
 
-## 6. `reversed()` là view, không phải bản sao độc lập
+## 6. `reversed()` is a view, not an independent copy
 
-`reversed()` trả về một view có encounter order ngược với collection hoặc map ban đầu. Nó không mặc định tạo một bản sao mới. Thay đổi được hỗ trợ thông qua view có thể tác động đến collection nền và ngược lại.
+`reversed()` returns a view whose encounter order is the reverse of the original collection or map. It does not create a new copy by default. Supported modifications through the view can affect the backing collection and vice versa.
 
 ```java
 List<String> original = new ArrayList<>(List.of("A", "B", "C"));
@@ -158,17 +158,17 @@ reversed.addFirst("D");
 System.out.println(original); // [A, B, C, D]
 ```
 
-`addFirst("D")` trên view đảo ngược tương ứng với việc thêm ở cuối collection ban đầu. Nếu collection nền không hỗ trợ thao tác thêm, view đảo ngược cũng không thể biến thao tác đó thành được hỗ trợ.
+`addFirst("D")` on the reversed view corresponds to adding at the end of the original collection. If the backing collection does not support the add operation, the reversed view cannot make that operation supported either.
 
-Đối với map, `reversed()` cũng là view có thứ tự entry đảo ngược. `putFirst` trên reversed view tương ứng với đặt entry ở cuối map gốc nếu implementation hỗ trợ thao tác đó.
+For maps, `reversed()` is also a view with reversed entry order. `putFirst` on the reversed view corresponds to placing the entry at the end of the original map if the implementation supports that operation.
 
-Không nên coi `reversed()` là cơ chế tạo snapshot bất biến. Nếu cần một bản sao độc lập, hãy tạo collection mới từ view và chọn rõ chính sách có thể thay đổi hay không.
+Do not treat `reversed()` as an immutable snapshot mechanism. If you need an independent copy, create a new collection from the view and explicitly choose whether it is modifiable.
 
-## 7. Unmodifiable collection và các thao tác bị từ chối
+## 7. Unmodifiable collections and rejected operations
 
-Java cung cấp các factory như `List.of(...)`, `Set.of(...)`, `Map.of(...)`, `List.copyOf(...)` và các wrapper trong `Collections` để tạo collection không thể thay đổi qua API được trả về. Java 21 bổ sung wrapper theo sequenced interface, chẳng hạn `Collections.unmodifiableSequencedCollection(...)`, `Collections.unmodifiableSequencedSet(...)` và `Collections.unmodifiableSequencedMap(...)`.
+Java provides factories such as `List.of(...)`, `Set.of(...)`, `Map.of(...)`, `List.copyOf(...)`, and wrappers in `Collections` to create collections that cannot be modified through the returned API. Java 21 adds wrappers for the sequenced interfaces, such as `Collections.unmodifiableSequencedCollection(...)`, `Collections.unmodifiableSequencedSet(...)`, and `Collections.unmodifiableSequencedMap(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> source = new ArrayList<>(List.of("draft", "published"));
@@ -179,18 +179,18 @@ System.out.println(view.getFirst()); // draft
 view.addLast("archived");           // UnsupportedOperationException
 ```
 
-Wrapper cho phép đọc thông qua view nhưng từ chối các thao tác làm thay đổi collection qua chính view đó.
+The wrapper allows reading through the view while rejecting operations that mutate the collection through that view.
 
-### 7.1. Unmodifiable view và immutable value
+### 7.1. Unmodifiable view vs. immutable value
 
-Hai khái niệm này liên quan nhưng không hoàn toàn giống nhau:
+These two concepts are related but not identical:
 
-| Loại | Đặc điểm | Ví dụ |
+| Kind | Characteristics | Examples |
 |---|---|---|
-| Unmodifiable view | Không thể sửa qua view; thay đổi trên collection nền vẫn có thể được nhìn thấy | `Collections.unmodifiableSequencedCollection(source)` |
-| Collection không thể thay đổi được tạo từ factory/copy | Không cung cấp cách thay đổi cấu trúc collection qua API trả về; không có collection nền do caller giữ để cập nhật view | `List.of(...)`, `List.copyOf(...)` |
+| Unmodifiable view | Cannot be modified through the view; changes to the backing collection may still be visible | `Collections.unmodifiableSequencedCollection(source)` |
+| Unmodifiable collection created from factory/copy | Provides no way to structurally modify the collection through the returned API; no caller-held backing collection updates it | `List.of(...)`, `List.copyOf(...)` |
 
-Ví dụ view phản ánh thay đổi từ collection nền:
+Example of a view reflecting changes from the backing collection:
 
 ```java
 List<String> source = new ArrayList<>(List.of("A", "B"));
@@ -201,21 +201,21 @@ source.addFirst("START");
 System.out.println(view); // [START, A, B]
 ```
 
-View không cho phép caller thêm hoặc xóa phần tử thông qua `view`, nhưng owner vẫn có thể thay đổi `source`. Vì thế, nếu cần bảo vệ trạng thái khỏi mọi thay đổi bên ngoài, cần kiểm soát cả quyền truy cập đến collection nền.
+The view prevents callers from adding or removing elements through `view`, yet the owner can still mutate `source`. Thus, if state must be protected from all external modifications, access to the backing collection must also be controlled.
 
-Ngoài ra, unmodifiable collection thường chỉ đảm bảo cấu trúc collection không bị thay đổi qua API của nó. Nếu phần tử bên trong là object mutable, trạng thái của các phần tử vẫn có thể thay đổi. Đây là tính bất biến nông (shallow immutability), không phải bất biến sâu của toàn bộ object graph.
+In addition, unmodifiable collections typically only guarantee that the collection structure cannot be changed through its API. If the contained elements are mutable objects, the state of those elements can still change. This is shallow immutability, not deep immutability of the entire object graph.
 
-## 8. Cách xử lý `UnsupportedOperationException`
+## 8. How to handle `UnsupportedOperationException`
 
-Khi nhận một `SequencedCollection` hoặc `SequencedMap` từ code khác, không thể chỉ dựa vào kiểu interface để kết luận thao tác thay đổi sẽ thành công. Có một số cách thiết kế an toàn:
+When receiving a `SequencedCollection` or `SequencedMap` from other code, you cannot rely solely on the interface type to conclude that mutating operations will succeed. There are several safe design approaches:
 
-1. **Quy định rõ hợp đồng đầu vào**: nếu method cần thêm/xóa phần tử, mô tả rõ rằng collection truyền vào phải hỗ trợ thao tác tương ứng.
-2. **Tạo bản sao có thể thay đổi khi cần quyền sở hữu riêng**: dùng `new ArrayList<>(source)` hoặc `new LinkedHashMap<>(source)` rồi thay đổi bản sao.
-3. **Trả về kiểu không thể thay đổi khi chỉ muốn cung cấp dữ liệu đọc**: dùng `List.copyOf`, `Collections.unmodifiableSequencedCollection` hoặc wrapper tương ứng.
-4. **Dùng cấu trúc phù hợp với thứ tự**: nếu cần điều khiển đầu/cuối, chọn implementation hỗ trợ thứ tự có thể cập nhật như `ArrayList`, `LinkedList`, `LinkedHashSet` hoặc `LinkedHashMap`; nếu cần thứ tự sắp xếp, dùng `TreeSet`/`TreeMap` và không gọi thao tác định vị đầu/cuối.
-5. **Không dùng exception làm phép thử khả năng hỗ trợ**: hiểu hợp đồng của implementation và thiết kế API theo yêu cầu thay đổi ngay từ đầu.
+1. **Specify the input contract clearly**: if a method needs to add/remove elements, clearly document that the passed collection must support the corresponding operations.
+2. **Create a modifiable copy when private ownership is needed**: use `new ArrayList<>(source)` or `new LinkedHashMap<>(source)` and mutate the copy.
+3. **Return an unmodifiable type when only providing read-only data**: use `List.copyOf`, `Collections.unmodifiableSequencedCollection`, or the corresponding wrapper.
+4. **Use a structure suited to the ordering**: if you need first/last control, choose an implementation supporting updatable order such as `ArrayList`, `LinkedList`, `LinkedHashSet`, or `LinkedHashMap`; if you need sorted order, use `TreeSet`/`TreeMap` and do not call first/last positioning operations.
+5. **Do not use exceptions to probe capability**: understand the implementation's contract and design the API around mutability requirements up front.
 
-Ví dụ tạo bản sao có thể thay đổi trước khi thêm phần tử:
+Example of creating a modifiable copy before adding an element:
 
 ```java
 static <E> List<E> withMarker(SequencedCollection<E> input, E marker) {
@@ -225,43 +225,43 @@ static <E> List<E> withMarker(SequencedCollection<E> input, E marker) {
 }
 ```
 
-Method trên không cố thay đổi collection mà caller truyền vào. Nó tạo một list mới, sở hữu riêng, rồi thêm marker vào đầu. Cách này phù hợp khi API chỉ cần tạo kết quả mới và không có yêu cầu cập nhật collection nguồn.
+This method does not attempt to modify the collection passed by the caller. It creates a new, privately owned list and adds the marker at the beginning. This approach is appropriate when an API only needs to produce a new result and is not required to update the source collection.
 
-### 8.1. Có nên catch `UnsupportedOperationException` không?
+### 8.1. Should you catch `UnsupportedOperationException`?
 
-Chỉ catch UOE khi chương trình có một cách xử lý hợp lệ cho trường hợp implementation không hỗ trợ thao tác. Ví dụ, một adapter có thể chuyển sang tạo bản sao nếu việc thay đổi tại chỗ chỉ là tối ưu. Không nên catch UOE một cách tổng quát rồi bỏ qua, vì thao tác quan trọng có thể đã không được thực hiện và trạng thái chương trình sẽ sai.
+Only catch UOE when the program has a valid fallback for the case where the implementation does not support the operation. For example, an adapter might fall back to creating a copy if in-place mutation is purely an optimization. Do not catch UOE broadly and ignore it, because a critical operation may have failed to run and leave program state inconsistent.
 
 ```java
-// Không nên: che giấu việc cập nhật không thành công.
+// Avoid: hiding a failed update.
 try {
     collection.addLast(value);
 } catch (UnsupportedOperationException ignored) {
-    // Bỏ qua khiến caller tưởng rằng value đã được thêm.
+    // Ignoring this makes callers assume value was added.
 }
 ```
 
-Nếu thao tác là yêu cầu bắt buộc, hãy để lỗi được truyền lên hoặc chuyển sang một chiến lược được xác định rõ, chẳng hạn tạo và trả về bản sao mới.
+If the operation is mandatory, let the error propagate or switch to a well-defined strategy, such as creating and returning a new copy.
 
-## 9. Những điều cần kiểm tra trước khi gọi thao tác
+## 9. Things to check before calling an operation
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 |---|---|
-| Collection có encounter order rõ ràng không? | Các thao tác đầu/cuối dựa trên thứ tự đó |
-| Implementation có hỗ trợ thêm/xóa không? | Các method mutator có thể là optional operations |
-| Thứ tự có bị cố định bởi comparator không? | `SortedSet`/`SortedMap` không cho phép ép vị trí đầu/cuối tùy ý |
-| Đối tượng là collection mutable, unmodifiable view hay collection không thể thay đổi? | Quyết định thao tác nào có thể thành công và thay đổi có phản ánh qua view không |
-| Collection có đang được chia sẻ giữa nhiều thành phần không? | Thay đổi có thể ảnh hưởng đến các caller khác; cần quy định quyền sở hữu và đồng bộ phù hợp |
-| Collection có rỗng không? | Các method yêu cầu phần tử như `getFirst`/`removeFirst` có thể ném `NoSuchElementException` |
+| Does the collection have a clear encounter order? | First/last operations depend on that order |
+| Does the implementation support add/remove? | Mutator methods may be optional operations |
+| Is the order fixed by a comparator? | `SortedSet`/`SortedMap` do not allow forcing arbitrary first/last positions |
+| Is the object a mutable collection, an unmodifiable view, or an unmodifiable collection? | Determines which operations can succeed and whether changes reflect through views |
+| Is the collection shared across multiple components? | Mutations can affect other callers; clear ownership and synchronization must be defined |
+| Is the collection empty? | Methods requiring elements such as `getFirst`/`removeFirst` may throw `NoSuchElementException` |
 
-Đừng suy luận khả năng thay đổi chỉ từ `SequencedCollection`, `SequencedSet` hoặc `SequencedMap`. Hãy dựa trên hợp đồng của implementation, wrapper và view thực tế đang sử dụng.
+Do not infer mutability solely from `SequencedCollection`, `SequencedSet`, or `SequencedMap`. Rely on the contract of the actual implementation, wrapper, and view in use.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official references
 
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): thao tác đầu/cuối, `reversed()` và optional operations.
-- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced set và các thao tác vị trí.
-- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): thao tác entry ở đầu/cuối và các sequenced views.
-- [Java SE 21 API — `SortedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html) và [ `SortedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html): các thao tác đầu/cuối không được hỗ trợ khi thứ tự do sắp xếp quyết định.
-- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): các wrapper unmodifiable cho sequenced collection, set và map.
-- [Java SE 21 API — `UnsupportedOperationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/UnsupportedOperationException.html): ý nghĩa của exception khi thao tác không được hỗ trợ.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): first/last operations, `reversed()`, and optional operations.
+- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced set and positioning operations.
+- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): first/last entry operations and sequenced views.
+- [Java SE 21 API — `SortedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedSet.html) and [`SortedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SortedMap.html): unsupported first/last operations when order is determined by sorting.
+- [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable wrappers for sequenced collections, sets, and maps.
+- [Java SE 21 API — `UnsupportedOperationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/UnsupportedOperationException.html): meaning of the exception when an operation is not supported.
 
-Khi sử dụng Sequenced Collections, hãy phân biệt rõ thao tác truy vấn và thao tác thay đổi. Interface cung cấp cách làm việc thống nhất với thứ tự, còn khả năng thêm, xóa hoặc di chuyển phần tử phụ thuộc vào implementation. `UnsupportedOperationException` là tín hiệu rằng thao tác cụ thể không được hỗ trợ; hãy thiết kế hợp đồng và quyền sở hữu collection rõ ràng để tránh phụ thuộc vào khả năng thay đổi không được bảo đảm.
+When using Sequenced Collections, clearly distinguish query operations from mutating operations. The interfaces provide a unified way to work with order, whereas the ability to add, remove, or move elements depends on the implementation. `UnsupportedOperationException` is the signal that a specific operation is not supported; design contracts and collection ownership explicitly to avoid relying on unguaranteed mutability.

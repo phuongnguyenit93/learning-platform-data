@@ -1,14 +1,14 @@
-# Kiểm thử tài nguyên HttpClient, Unicode và biên của API mới
+# Testing HttpClient Resources, Unicode, and New API Boundaries
 
-Java 21 bổ sung các API vòng đời cho `java.net.http.HttpClient`, gồm `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, `isTerminated()` và `close()`. Khi kiểm thử client, cần xác nhận request đang chạy được xử lý theo chính sách shutdown, request mới bị từ chối sau shutdown, body stream được tiêu thụ hoặc đóng đúng cách và tài nguyên test được giải phóng. Với dữ liệu Unicode, cần kiểm tra byte encoding, code point và normalization riêng biệt; một chuỗi nhìn giống nhau chưa chắc có cùng biểu diễn UTF-8 hoặc cùng dãy code point.
+Java 21 adds lifecycle APIs to `java.net.http.HttpClient`, including `shutdown()`, `shutdownNow()`, `awaitTermination(Duration)`, `isTerminated()`, and `close()`. When testing clients, verify that in-flight requests are handled per the shutdown policy, new requests are rejected after shutdown, body streams are consumed or closed properly, and test resources are released. For Unicode data, test byte encoding, code points, and normalization separately; two visually identical strings do not necessarily share the same UTF-8 representation or code point sequence.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), bài học tập trung vào kiểm thử các API ổn định, đặc biệt là lifecycle API của HttpClient được thêm từ Java 21. Ví dụ dùng JUnit Jupiter và `com.sun.net.httpserver.HttpServer` làm server cục bộ để không phụ thuộc dịch vụ bên ngoài. `jdk.httpserver` là module JDK; nếu dự án dùng `module-info.java`, test source cần quyền đọc module này. Các ví dụ không cần bật preview.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), this lesson focuses on testing finalized APIs, especially the `HttpClient` lifecycle APIs added in Java 21. The examples use JUnit Jupiter and `com.sun.net.httpserver.HttpServer` as a local server to avoid external service dependencies. `jdk.httpserver` is a JDK module; if a project uses `module-info.java`, test sources need read access to this module. None of the examples require preview features.
 
-## Tổ chức tài nguyên trong test
+## Organizing Resources in Tests
 
-Một test HTTP nên tạo server cục bộ trên cổng động, tạo `HttpClient` riêng cho test và đóng cả hai sau khi assertion hoàn tất. Cổng `0` yêu cầu hệ điều hành chọn cổng trống, tránh xung đột giữa test chạy song song hoặc giữa các lần chạy.
+An HTTP test should start a local server on a dynamic port, create an isolated `HttpClient` for the test, and close both after assertions finish. Port `0` asks the operating system to choose a free port, preventing collisions between parallel tests or repeated runs.
 
-Ví dụ fixture JUnit Jupiter:
+JUnit Jupiter fixture example:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -86,15 +86,15 @@ abstract class HttpClientTestSupport {
 }
 ```
 
-Trong một dự án thực tế, fixture thường là lớp cha test hoặc extension để các test class tái sử dụng. Mỗi test vẫn cần sở hữu rõ client/server của nó. Nếu `@AfterEach` gọi `client.close()`, test có thể đã gọi `shutdown()` trước đó; `close()` là thao tác an toàn sau khi client đã terminated.
+In a real project, the fixture is often a test superclass or extension reused across test classes. Each test must still own its client and server cleanly. If `@AfterEach` calls `client.close()`, a test may already have called `shutdown()` earlier; calling `close()` on an already-terminated client is safe.
 
-`HttpClient` nên được tái sử dụng trong phạm vi component hoặc test case. Không tạo và đóng client sau từng request trong production chỉ để kiểm thử được cleanup. Test cần xác minh ranh giới sở hữu: component nào tạo client thì component đó chịu trách nhiệm đóng client.
+`HttpClient` should be reused within the scope of a component or test case. Do not create and close a client for every request in production solely to test cleanup. Tests should verify ownership boundaries: whichever component creates a client is responsible for closing it.
 
-## Kiểm thử shutdown và awaitTermination
+## Testing shutdown and awaitTermination
 
-`shutdown()` bắt đầu orderly shutdown. Các request đã được gửi bằng `send()` hoặc `sendAsync()` được phép chạy đến hoàn tất; request mới không được chấp nhận. Phương thức không đợi các request cũ hoàn tất. `awaitTermination(Duration)` chờ tối đa thời lượng chỉ định và trả về `true` nếu mọi hoạt động đã kết thúc, `false` nếu hết thời gian trước khi client terminated.
+`shutdown()` initiates an orderly shutdown. Requests already submitted via `send()` or `sendAsync()` are allowed to run to completion; new requests are rejected. The method does not wait for existing requests to finish. `awaitTermination(Duration)` waits up to the specified duration and returns `true` if all operations completed, or `false` if the timeout expired before termination.
 
-Test quan trọng là giữ một request đang hoạt động, gọi shutdown, xác nhận client chưa terminated, sau đó giải phóng server và chờ client kết thúc:
+An important test holds an in-flight request open, calls `shutdown()`, confirms the client has not yet terminated, then releases the server and waits for the client to terminate:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -155,13 +155,13 @@ class HttpClientLifecycleTest extends HttpClientTestSupport {
 }
 ```
 
-`CountDownLatch` làm cho test kiểm soát được thời điểm server đã nhận request. Không dùng `Thread.sleep()` để đoán request đã bắt đầu hay chưa vì cách đó dễ tạo test chập chờn. Timeout ngắn trong `awaitTermination()` chỉ kiểm tra rằng exchange đang bị giữ chưa thể kết thúc; sau khi mở latch, test chờ response và termination với giới hạn rõ ràng.
+`CountDownLatch` gives the test control over when the server receives the request. Do not use `Thread.sleep()` to guess whether the request has started, as that makes tests flaky. The short timeout in `awaitTermination()` only confirms the held exchange has not finished yet; once the latch opens, the test waits for the response and termination with clear bounds.
 
-`isTerminated()` không phải cờ “đã gọi shutdown”. API `HttpClient` không có `isShutdown()` tương tự `ExecutorService`. `isTerminated()` chỉ trả `true` sau khi đã gọi shutdown hoặc shutdownNow và tất cả hoạt động liên quan đã hoàn tất. Vì vậy, đừng dùng `isTerminated()` để phân biệt client đang hoạt động với client vừa bắt đầu shutdown nhưng vẫn còn request.
+`isTerminated()` is not a "shutdown was called" flag. The `HttpClient` API has no `isShutdown()` method like `ExecutorService`. `isTerminated()` returns `true` only after `shutdown` or `shutdownNow` has been called and all associated operations have completed. Do not use `isTerminated()` to distinguish an active client from a client that just started shutting down while requests remain active.
 
-## Kiểm thử request mới sau shutdown
+## Testing New Requests After Shutdown
 
-Sau `shutdown()`, request mới không được chấp nhận. Với JDK built-in HttpClient, các phương thức gửi request thể hiện lỗi này qua `IOException` (đối với `sendAsync()`, future hoàn tất exceptional). Test nên xác nhận lỗi ở ranh giới public API:
+After `shutdown()`, new requests are rejected. With the JDK built-in `HttpClient`, submission methods surface this error via `IOException` (for `sendAsync()`, the future completes exceptionally). Tests should verify the failure at the public API boundary:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -192,13 +192,13 @@ class HttpClientRejectAfterShutdownTest extends HttpClientTestSupport {
 }
 ```
 
-Nếu dùng `join()` thay cho `get()`, lỗi được bọc trong `CompletionException` thay vì `ExecutionException`. Test cần kiểm tra cause thay vì phụ thuộc vào cách wrapper được chọn. Không bắt buộc kiểm tra chính xác message vì message có thể thay đổi giữa các bản JDK/provider.
+If using `join()` instead of `get()`, the error is wrapped in `CompletionException` rather than `ExecutionException`. Tests should check the cause rather than depending on which wrapper is chosen. Checking exact message text is unnecessary because messages can vary across JDK releases or providers.
 
-## Kiểm thử shutdownNow mà không giả định dừng tức thời
+## Testing shutdownNow Without Assuming Instant Stopping
 
-`shutdownNow()` cố gắng khởi tạo immediate shutdown. Implementation có thể thử interrupt các operation đang hoạt động, nhưng đặc tả không bảo đảm chúng sẽ kết thúc hoặc thread đang chờ chúng sẽ luôn được thông báo. Vì vậy, test không nên khẳng định mọi future bị hủy ngay lập tức hoặc mọi request phía server đã rollback.
+`shutdownNow()` attempts to initiate an immediate shutdown. Implementations may attempt to interrupt active operations, though the specification does not guarantee they will stop or that threads waiting on them will always be notified. Therefore, tests must not assert that every future is cancelled immediately or that every server-side request rolled back.
 
-Với client không còn request đang chạy, có thể kiểm tra trạng thái kết thúc:
+For a client with no active requests, you can verify termination state:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -217,13 +217,13 @@ class HttpClientShutdownNowTest extends HttpClientTestSupport {
 }
 ```
 
-Đây là test cho JDK built-in implementation khi client idle. Với request đang chạy, chỉ kiểm tra các bảo đảm được tài liệu hóa và chấp nhận rằng việc dừng là best effort. Nếu nghiệp vụ cần biết server đã thực hiện side effect hay chưa, phải kiểm tra trạng thái nghiệp vụ hoặc dùng idempotency key; trạng thái future ở client không chứng minh server đã rollback.
+This tests the JDK built-in implementation when the client is idle. For in-flight requests, verify only documented guarantees and treat stopping as best effort. If business logic must know whether the server applied a side effect, check business state or use idempotency keys; client-side future state does not prove server rollback.
 
-## Kiểm thử close và quyền sở hữu tài nguyên
+## Testing close and Resource Ownership
 
-`HttpClient` triển khai `AutoCloseable` trong Java 21. `close()` bắt đầu orderly shutdown và chờ các hoạt động đã gửi hoàn tất. Nếu thread gọi bị interrupt trong khi close đang chờ, implementation có thể gọi `shutdownNow()`, tiếp tục chờ hoạt động đang chạy kết thúc và khôi phục interrupt status trước khi trả về.
+`HttpClient` implements `AutoCloseable` in Java 21. `close()` starts an orderly shutdown and waits for submitted operations to complete. If the calling thread is interrupted while `close()` is waiting, the implementation may invoke `shutdownNow()`, continue waiting for running operations to finish, and restore the interrupt status before returning.
 
-Với client có vòng đời ngắn và chỉ phục vụ một thao tác, try-with-resources giúp thể hiện quyền sở hữu:
+For short-lived clients serving a single operation, try-with-resources clearly expresses ownership:
 
 ```java
 import java.net.URI;
@@ -244,13 +244,13 @@ static int fetchStatus() throws Exception {
 }
 ```
 
-Với client dùng chung cho toàn service, không đặt client trong try-with-resources của mỗi request. Hãy đóng nó ở lifecycle của service. Test nên xác nhận service gọi close khi dừng và không đóng client dùng chung trong lúc request khác còn cần sử dụng.
+For a client shared across an entire service, do not wrap the client in try-with-resources per request. Close it in the service's lifecycle instead. Tests should confirm the service calls `close()` when stopping and does not close a shared client while other requests still need it.
 
-## Kiểm thử response body stream để không làm shutdown bị treo
+## Testing Response Body Streams So Shutdown Does Not Hang
 
-JDK built-in HttpClient cần request được xem là hoàn tất trước khi orderly shutdown có thể kết thúc. Khi dùng `BodyHandlers.ofInputStream()`, `ofLines()` hoặc publisher/streaming subscriber, ứng dụng phải đọc body đến hết, đóng stream hoặc hủy subscription. Nếu bỏ quên, request có thể vẫn mở và `awaitTermination()` có thể chờ lâu.
+The JDK built-in `HttpClient` considers a request complete before orderly shutdown can finish. When using `BodyHandlers.ofInputStream()`, `ofLines()`, or streaming publishers/subscribers, the application must consume the body fully, close the stream, or cancel the subscription. Neglecting this can leave the request open and cause `awaitTermination()` to wait a long time.
 
-Ví dụ đọc stream và đóng tài nguyên:
+Example reading a stream and closing the resource:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -283,11 +283,11 @@ class HttpClientBodyResourceTest extends HttpClientTestSupport {
 }
 ```
 
-Với `BodyHandlers.ofString()` hoặc `ofByteArray()`, body được thu thập trước khi response hoàn tất, nên không có stream mà caller phải đóng. Với `ofLines()`, dùng try-with-resources cho `Stream<String>`. Với custom `BodySubscriber`, phải request dữ liệu cho đến `onComplete()`/`onError()` hoặc cancel subscription khi không cần nữa.
+With `BodyHandlers.ofString()` or `ofByteArray()`, the body is collected before the response completes, so there is no stream for the caller to close. With `ofLines()`, use try-with-resources on `Stream<String>`. With a custom `BodySubscriber`, request data until `onComplete()`/`onError()` or cancel the subscription when no longer needed.
 
-## Kiểm thử Unicode qua HTTP
+## Testing Unicode Over HTTP
 
-HTTP truyền byte; `String` trong Java biểu diễn chuỗi bằng UTF-16 code unit. Khi gửi hoặc nhận text, test cần xác định charset ở cả hai phía. UTF-8 là lựa chọn phổ biến và nên được ghi rõ trong `BodyPublisher`, `BodyHandler` và `Content-Type`.
+HTTP transmits bytes; Java's `String` represents text as UTF-16 code units. When sending or receiving text, tests must specify charsets on both sides. UTF-8 is the common choice and should be stated explicitly in `BodyPublisher`, `BodyHandler`, and `Content-Type`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -329,13 +329,13 @@ class HttpClientUnicodeTest extends HttpClientTestSupport {
 }
 ```
 
-Test này xác nhận server echo trả lại đúng chuỗi sau khi encode UTF-8 và decode UTF-8. Hai chuỗi `é` dạng NFC và `e` cộng combining acute dạng NFD nhìn có thể giống nhau nhưng `String.equals()` trả về `false` vì dãy code unit khác nhau. Java không tự động normalize Unicode khi gửi HTTP; nếu hợp đồng nghiệp vụ yêu cầu canonical equivalence, ứng dụng phải normalize rõ ràng và test riêng.
+This test confirms the echo server returns the exact string after UTF-8 encoding and decoding. The two forms of `é`—NFC and `e` plus combining acute in NFD—look identical visually, yet `String.equals()` returns `false` because their code unit sequences differ. Java does not automatically normalize Unicode over HTTP; if business contracts require canonical equivalence, the application must normalize explicitly and test it separately.
 
-Ký tự ngoài Basic Multilingual Plane như emoji được biểu diễn bằng surrogate pair trong UTF-16, nên `String.length()` đếm hai code unit trong khi `codePointCount()` đếm một code point. Không dùng `length()` như số ký tự hiển thị cho mọi văn bản Unicode.
+Characters outside the Basic Multilingual Plane, such as emoji, are represented by surrogate pairs in UTF-16, so `String.length()` counts two code units whereas `codePointCount()` counts one code point. Do not use `length()` as a visual character count for general Unicode text.
 
-## Kiểm thử mã hóa query parameter
+## Testing Query Parameter Encoding
 
-Khi đưa text Unicode vào query string, cần percent-encode giá trị theo UTF-8 thay vì nối chuỗi thô. `URLEncoder` và `URLDecoder` dùng quy tắc form encoding, trong đó dấu cách được biểu diễn bằng `+`; chúng phù hợp cho query/form value nhưng không phải encoder chung cho path segment.
+When placing Unicode text into a query string, percent-encode values as UTF-8 instead of raw concatenation. `URLEncoder` and `URLDecoder` follow form encoding rules, representing spaces as `+`; they suit query/form values but are not general-purpose encoders for path segments.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -377,21 +377,21 @@ class UnicodeQueryTest extends HttpClientTestSupport {
 }
 ```
 
-Test integration trên kiểm tra cả raw query được tạo ra lẫn round-trip qua HTTP server. Handler chỉ decode phần value sau tiền tố `q=`; với query có nhiều tham số, cần tách từng cặp key/value trước khi decode. Không decode toàn bộ raw query trước khi tách cặp vì ký tự `&` đã encode trong value phải được giữ như dữ liệu.
+The integration test above verifies both the constructed raw query and the HTTP server round-trip. The handler decodes only the value after the `q=` prefix; for queries with multiple parameters, split each key/value pair before decoding. Do not decode the entire raw query prior to splitting pairs, because encoded `&` characters inside values must remain data.
 
-## Kiểm thử Unicode normalization và dữ liệu không hợp lệ
+## Testing Unicode Normalization and Invalid Data
 
-Unicode có thể có nhiều biểu diễn cho cùng nội dung nhìn thấy. Ví dụ NFC dùng ký tự dựng sẵn, còn NFD dùng base character cộng combining mark. Nếu API lưu hoặc so sánh định danh, cần xác định hợp đồng:
+Unicode can represent the same visible content in multiple ways. For example, NFC uses precomposed characters, whereas NFD uses a base character plus combining marks. If an API stores or compares identifiers, clarify the contract:
 
-- Nếu API bảo toàn nguyên văn, test phải xác nhận code point sequence được round-trip mà không tự normalize.
-- Nếu API yêu cầu canonical equivalence, normalize ở ranh giới được chỉ định, thường là NFC, rồi test cả NFC và NFD cho cùng kết quả nghiệp vụ.
-- Nếu API từ chối chuỗi có surrogate không hợp lệ, kiểm tra trước khi encode và trả lỗi validation rõ ràng.
+- If the API preserves text verbatim, tests must verify code point sequences round-trip without automatic normalization.
+- If the API requires canonical equivalence, normalize at a designated boundary—typically to NFC—and test both NFC and NFD yielding the same business result.
+- If the API rejects strings with invalid surrogates, validate before encoding and return a clear validation error.
 
-Java `String` có thể chứa unpaired surrogate dù đó không phải chuỗi Unicode scalar hợp lệ. Các tiện ích chuyển đổi như `String.getBytes(UTF_8)` thay thế input malformed bằng replacement bytes; nếu hợp đồng cần từ chối dữ liệu đó, dùng `CharsetEncoder` với `CodingErrorAction.REPORT` và kiểm thử validation riêng. Không giả định `String.getBytes(UTF_8)` luôn ném lỗi với mọi malformed surrogate.
+A Java `String` can hold unpaired surrogates even though it is not a valid sequence of Unicode scalar values. Conversion utilities like `String.getBytes(UTF_8)` substitute malformed input with replacement bytes; if the contract requires rejecting such data, use `CharsetEncoder` with `CodingErrorAction.REPORT` and test validation separately. Do not assume `String.getBytes(UTF_8)` throws on every malformed surrogate.
 
-## Kiểm thử biên của HttpRequest.Builder
+## Testing Boundaries of HttpRequest.Builder
 
-API mới hoặc API có nhiều overload cần được test ở ranh giới hợp đồng: URI phải hợp lệ, timeout phải dương và header phải có tên/giá trị hợp lệ. Các trường hợp sai nên được kiểm tra tại nơi builder tạo request, thay vì chờ gửi mạng mới phát hiện.
+New APIs or APIs with multiple overloads should be tested at contract boundaries: URIs must be valid, timeouts must be positive, and headers must have valid names and values. Invalid inputs should be caught when the builder constructs the request rather than waiting for network dispatch.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -426,11 +426,11 @@ class HttpRequestBoundaryTest {
 }
 ```
 
-Các test trên kiểm tra các input không hợp lệ của builder. Với request hợp lệ, hãy kiểm thử thêm timeout, method, header và body theo hợp đồng API của ứng dụng. Không phụ thuộc vào message exception; chỉ kiểm tra loại exception hoặc kết quả đã được tài liệu hóa.
+These tests check invalid builder inputs. For valid requests, also test timeout, method, headers, and body per the application's API contract. Do not depend on exception message text; check only documented exception types or outcomes.
 
-## Phân biệt HTTP status với lỗi transport
+## Distinguishing HTTP Statuses from Transport Errors
 
-`HttpClient.send()` không tự ném exception chỉ vì server trả HTTP 4xx hoặc 5xx. Đó vẫn là một `HttpResponse`; ứng dụng phải kiểm tra `statusCode()` theo chính sách. Exception thường phản ánh lỗi gửi/nhận như I/O, timeout hoặc interruption.
+`HttpClient.send()` does not automatically throw an exception merely because the server returns HTTP 4xx or 5xx. That is still an `HttpResponse`; the application must inspect `statusCode()` according to policy. Exceptions typically reflect send/receive failures such as I/O, timeout, or interruption.
 
 ```java
 HttpResponse<String> response = client.send(
@@ -439,9 +439,9 @@ HttpResponse<String> response = client.send(
 assertEquals(404, response.statusCode());
 ```
 
-Test nên tách ít nhất ba nhóm: response HTTP thành công, response HTTP lỗi nhưng transport hoàn tất, và lỗi transport/timeout. Nếu gộp tất cả thành “request thất bại”, test có thể bỏ sót khác biệt quan trọng giữa server từ chối request và client không nhận được response.
+Tests should separate at least three groups: successful HTTP responses, error HTTP responses where transport succeeded, and transport/timeout failures. Collapsing everything into "request failed" can miss crucial differences between a server rejecting a request and a client receiving no response.
 
-Ví dụ, server cục bộ không có context `/missing` sẽ trả 404; client vẫn nhận một response bình thường:
+For example, a local server without a `/missing` context returns 404; the client still receives a normal response:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -466,40 +466,40 @@ class HttpClientStatusTest extends HttpClientTestSupport {
 }
 ```
 
-## Kiểm thử HttpClient API với custom implementation
+## Testing HttpClient APIs with Custom Implementations
 
-`HttpClient` là abstract class. Các lifecycle method có implementation mặc định trong lớp cơ sở; một số mặc định không thực hiện shutdown thực sự (`shutdown()` mặc định không làm gì, `awaitTermination()` mặc định trả `true`, `isTerminated()` mặc định trả `false`, `shutdownNow()` mặc định gọi `shutdown()`). JDK built-in implementation override các method này để cung cấp hành vi thực tế.
+`HttpClient` is an abstract class. Its lifecycle methods have default implementations in the base class; some defaults perform no actual shutdown (`shutdown()` defaults to a no-op, `awaitTermination()` defaults to `true`, `isTerminated()` defaults to `false`, and `shutdownNow()` defaults to calling `shutdown()`). The JDK built-in implementation overrides these methods to provide real behavior.
 
-Nếu ứng dụng hoặc test framework tạo custom subclass/fake của `HttpClient`, đừng giả định các lifecycle method mặc định mô phỏng được hành vi của client JDK. Fake cần override các method liên quan nếu test đang kiểm tra lifecycle. Với test integration về shutdown, ưu tiên client thật từ `HttpClient.newBuilder().build()` và server cục bộ.
+If an application or test framework creates a custom subclass or fake of `HttpClient`, do not assume the default lifecycle methods mimic the JDK client's behavior. Fakes must override the relevant methods if tests verify lifecycle behavior. For shutdown integration tests, prefer a real client from `HttpClient.newBuilder().build()` against a local server.
 
-## Những lỗi test thường gặp
+## Common Testing Mistakes
 
-- **Dùng server internet công cộng:** test phụ thuộc DNS, mạng, TLS và trạng thái dịch vụ; ưu tiên server loopback cho test chức năng.
-- **Dùng sleep để chờ request:** tạo race condition; dùng `CountDownLatch` hoặc một tín hiệu đồng bộ rõ ràng.
-- **Không đóng client:** có thể để lại hoạt động nền và làm chậm hoặc treo quá trình test.
-- **Không đọc/đóng streaming body:** có thể khiến request chưa hoàn tất và `awaitTermination()` không kết thúc.
-- **Giả định shutdownNow chắc chắn dừng mọi request:** đặc tả chỉ đảm bảo nỗ lực best-effort đối với operation đang chạy.
-- **Chỉ kiểm tra Unicode bằng mắt:** NFC/NFD hoặc surrogate pair có thể không được phân biệt bằng cách nhìn chuỗi.
-- **Dùng `String.length()` làm số ký tự:** đây là số UTF-16 code unit, không phải số code point hay grapheme cluster.
-- **Giả định 4xx/5xx là exception:** đó là HTTP response; phải assert status code.
-- **Dựa vào exception message:** message có thể khác theo JDK/provider; kiểm tra loại exception và cause.
+- **Using public internet servers:** tests depend on DNS, networking, TLS, and external service availability; prefer a loopback server for functional tests.
+- **Using sleep to wait for requests:** introduces race conditions; use `CountDownLatch` or an explicit sync signal.
+- **Failing to close clients:** can leave background activity running and slow down or hang test runs.
+- **Not reading or closing streaming bodies:** can leave requests incomplete so `awaitTermination()` never finishes.
+- **Assuming `shutdownNow` always stops every request:** the specification guarantees only best-effort attempts on active operations.
+- **Inspecting Unicode only visually:** NFC/NFD differences or surrogate pairs may not be distinguishable by eye.
+- **Treating `String.length()` as character count:** it counts UTF-16 code units, not code points or grapheme clusters.
+- **Assuming 4xx/5xx throws an exception:** those are HTTP responses; assert the status code.
+- **Relying on exception messages:** messages can change across JDKs/providers; check exception types and causes.
 
-## Quy trình kiểm thử trong dự án Java 21
+## Testing Workflow in Java 21 Projects
 
-1. **Tạo fixture độc lập.** Dùng HttpServer loopback với cổng động và một HttpClient riêng cho test.
-2. **Đóng tài nguyên có chủ đích.** Dừng server, shutdown executor test và close client trong lifecycle hook.
-3. **Kiểm tra graceful shutdown.** Giữ request đang chạy bằng latch, gọi `shutdown()`, xác nhận chưa terminated rồi giải phóng request và chờ `awaitTermination()`.
-4. **Kiểm tra request mới bị từ chối.** Sau shutdown, xác nhận `sendAsync()` hoàn tất exceptional với lỗi I/O theo hợp đồng JDK built-in.
-5. **Kiểm tra shutdownNow theo best effort.** Không khẳng định operation đang chạy chắc chắn dừng ngay hoặc server rollback side effect.
-6. **Kiểm tra body resource.** Đọc đến hết hoặc đóng InputStream/Stream; custom subscriber phải request dữ liệu hoặc cancel.
-7. **Kiểm tra Unicode theo byte và code point.** Chỉ định UTF-8 ở request/response, kiểm tra round-trip, NFC/NFD và supplementary code point.
-8. **Kiểm tra API boundary.** Bao phủ URI, timeout, header, status code và lỗi transport.
-9. **Tách test đơn vị và integration.** Test builder/normalization không cần mạng; test lifecycle và encoding dùng server loopback.
-10. **Chạy với JDK 21.** Dùng API ổn định của Java 21; không bật preview cho các nội dung trong bài.
+1. **Create isolated fixtures.** Use a loopback `HttpServer` on a dynamic port and a dedicated `HttpClient` per test.
+2. **Close resources intentionally.** Stop the server, shut down the test executor, and close the client in lifecycle hooks.
+3. **Test graceful shutdown.** Hold a running request via a latch, call `shutdown()`, confirm not terminated yet, then release the request and await `awaitTermination()`.
+4. **Test new request rejection.** After shutdown, verify `sendAsync()` completes exceptionally with an I/O error per the JDK built-in contract.
+5. **Test `shutdownNow` as best effort.** Do not assert in-flight operations stop immediately or the server rolls back side effects.
+6. **Test body resources.** Read to completion or close `InputStream`/`Stream`; custom subscribers must request data or cancel.
+7. **Test Unicode by bytes and code points.** Specify UTF-8 on request and response, testing round-trips, NFC/NFD, and supplementary code points.
+8. **Test API boundaries.** Cover URIs, timeouts, headers, status codes, and transport errors.
+9. **Separate unit and integration tests.** Builder/normalization tests need no network; lifecycle and encoding tests use a loopback server.
+10. **Run on JDK 21.** Use Java 21 stable APIs; do not enable preview features for the topics in this lesson.
 
-Kiểm thử tốt cho `HttpClient` không chỉ xác nhận status code. Nó còn xác nhận ai sở hữu client, request nào được phép hoàn tất khi shutdown, body stream có được giải phóng, và test có tự dọn server/executor hay không. Với Unicode, cần kiểm tra đúng charset, byte sequence, code point và normalization theo hợp đồng. Tách các ranh giới này giúp test ổn định, không phụ thuộc mạng ngoài và phát hiện lỗi tài nguyên trước khi triển khai.
+Good `HttpClient` testing goes beyond checking status codes. It verifies client ownership, which requests are allowed to finish during shutdown, whether body streams are released, and whether tests clean up their own server and executor. For Unicode, verify exact charsets, byte sequences, code points, and normalization per contract. Separating these boundaries yields stable tests free from external network dependencies and catches resource leaks before deployment.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java 21 API: HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Oracle Java 21 API: HttpRequest](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.html)

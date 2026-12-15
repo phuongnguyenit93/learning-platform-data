@@ -1,61 +1,61 @@
-# `floorDiv` và `floorMod` với toán hạng `long`, `int`
+# `floorDiv` and `floorMod` with `long` and `int` Operands
 
-Từ Java 9, `java.lang.Math` có thêm các overload nhận một toán hạng `long` và một toán hạng `int`: `floorDiv(long, int)` và `floorMod(long, int)`. Chúng đặc biệt hữu ích khi tử số hoặc chỉ số là `long`, còn số chia là `int`, chẳng hạn chia số lượng lớn thành nhóm hoặc tính vị trí trong một mảng có kích thước kiểu `int`.
+Starting in Java 9, `java.lang.Math` includes overloads that take one `long` operand and one `int` operand: `floorDiv(long, int)` and `floorMod(long, int)`. They are especially useful when the dividend or index is a `long` while the divisor is an `int`, such as partitioning large counts into groups or computing positions in an array with an `int`-sized length.
 
-`floorDiv` thực hiện phép chia nguyên làm tròn xuống phía âm vô cùng (floor). `floorMod` trả về phần dư tương ứng với phép chia đó. Hai phương thức giúp xử lý đúng các trường hợp có số âm, nơi toán tử `/` và `%` của Java cho kết quả khác.
+`floorDiv` performs integer division rounded down toward negative infinity (floor). `floorMod` returns the remainder corresponding to that division. Both methods help handle cases involving negative numbers properly, where Java's `/` and `%` operators produce different results.
 
-## 1. Khác biệt giữa phép chia nguyên thông thường và floor division
+## 1. Difference between standard integer division and floor division
 
-Với hai toán hạng nguyên, toán tử `/` của Java cắt phần thập phân về phía 0 (truncation toward zero). `Math.floorDiv` làm tròn thương xuống số nguyên nhỏ hơn hoặc bằng thương toán học.
+With two integer operands, Java's `/` operator truncates the fractional part toward zero. `Math.floorDiv` rounds the quotient down to the largest integer less than or equal to the mathematical quotient.
 
-Ví dụ với `-7` và `3`:
+Example with `-7` and `3`:
 
 ```java
 System.out.println(-7 / 3);
 System.out.println(Math.floorDiv(-7, 3));
 ```
 
-Kết quả:
+Output:
 
 ```text
 -2
 -3
 ```
 
-`-7 / 3` cắt về 0 nên bằng `-2`; `floorDiv(-7, 3)` làm tròn xuống nên bằng `-3`. Khi thương là số nguyên chính xác, hai cách cho cùng kết quả. Khác biệt xuất hiện khi phép chia không hết và thương âm.
+`-7 / 3` truncates toward zero to `-2`; `floorDiv(-7, 3)` rounds down to `-3`. When the quotient is an exact integer, both produce the same result. The difference appears when the division has a remainder and the quotient is negative.
 
-## 2. Các overload và kiểu trả về
+## 2. Overloads and return types
 
-`Math` cung cấp các overload sau:
+`Math` provides the following overloads:
 
-| Phương thức | Kiểu trả về | Ghi chú |
+| Method | Return type | Notes |
 | --- | --- | --- |
-| `floorDiv(int x, int y)` | `int` | Phép chia floor với hai toán hạng `int`; có từ Java 8. |
-| `floorDiv(long x, int y)` | `long` | Overload hỗn hợp được bổ sung từ Java 9. |
-| `floorDiv(long x, long y)` | `long` | Phép chia floor với hai toán hạng `long`. |
-| `floorMod(int x, int y)` | `int` | Phần dư floor với hai toán hạng `int`; có từ Java 8. |
-| `floorMod(long x, int y)` | `int` | Overload hỗn hợp được bổ sung từ Java 9; phần dư luôn vừa kiểu `int`. |
-| `floorMod(long x, long y)` | `long` | Phần dư floor với hai toán hạng `long`. |
+| `floorDiv(int x, int y)` | `int` | Floor division with two `int` operands; available since Java 8. |
+| `floorDiv(long x, int y)` | `long` | Mixed overload added in Java 9. |
+| `floorDiv(long x, long y)` | `long` | Floor division with two `long` operands. |
+| `floorMod(int x, int y)` | `int` | Floor modulus with two `int` operands; available since Java 8. |
+| `floorMod(long x, int y)` | `int` | Mixed overload added in Java 9; the remainder always fits in `int`. |
+| `floorMod(long x, long y)` | `long` | Floor modulus with two `long` operands. |
 
-Điểm cần nhớ là hai overload hỗn hợp không có cùng kiểu trả về: `floorDiv(long, int)` trả về `long`, còn `floorMod(long, int)` trả về `int`.
+An important point to remember is that the two mixed overloads do not have the same return type: `floorDiv(long, int)` returns `long`, whereas `floorMod(long, int)` returns `int`.
 
 ```java
 long quotient = Math.floorDiv(-7L, 3);
 int remainder = Math.floorMod(-7L, 3);
 ```
 
-Không cần ép kiểu thủ công cho hai kết quả này. Kiểu trả về đã được xác định trong chữ ký của overload Java 9.
+No manual casting is needed for these two results. The return types are already defined in the Java 9 overload signatures.
 
-## 3. Quy tắc chọn overload
+## 3. Overload resolution rules
 
-Java chọn overload dựa trên kiểu tĩnh của các đối số tại thời điểm biên dịch:
+Java selects the overload based on the static types of the arguments at compile time:
 
-- `int, int` chọn `floorDiv(int, int)` hoặc `floorMod(int, int)`.
-- `long, int` chọn overload hỗn hợp Java 9 `floorDiv(long, int)` hoặc `floorMod(long, int)`.
-- `long, long` chọn overload nhận hai `long`.
-- `int, long` không có overload chuyên biệt tương ứng; đối số `int` được mở rộng thành `long`, nên chọn overload `long, long`.
+- `int, int` selects `floorDiv(int, int)` or `floorMod(int, int)`.
+- `long, int` selects the Java 9 mixed overload `floorDiv(long, int)` or `floorMod(long, int)`.
+- `long, long` selects the overload taking two `long` arguments.
+- `int, long` has no dedicated overload; the `int` argument is widened to `long`, so the `long, long` overload is selected.
 
-Ví dụ:
+Example:
 
 ```java
 int a = 7;
@@ -67,23 +67,23 @@ int r3 = Math.floorMod(7L, 3);      // long, int -> int (Java 9+)
 long r4 = Math.floorMod(7L, 3L);    // long, long -> long
 ```
 
-Chữ `L` trong literal có ý nghĩa: `7` là `int`, còn `7L` là `long`. Overload được chọn theo kiểu đối số, không dựa trên giá trị số của chúng.
+The `L` suffix on literals matters: `7` is `int`, while `7L` is `long`. Overload resolution depends on argument types, not on their numeric values.
 
-### Khác biệt với Java 8
+### Difference from Java 8
 
-Trước Java 9, khi gọi `Math.floorMod(longValue, intValue)`, đối số `int` được mở rộng thành `long` và overload `floorMod(long, long)` được dùng, nên kết quả có kiểu `long`. Java 9 bổ sung `floorMod(long, int)` trả về `int`, phù hợp với miền giá trị của phần dư theo số chia `int`.
+Before Java 9, calling `Math.floorMod(longValue, intValue)` widened the `int` argument to `long` and invoked `floorMod(long, long)`, so the result had type `long`. Java 9 added `floorMod(long, int)` returning `int`, matching the value range of a remainder for an `int` divisor.
 
-Vì vậy, mã gán trực tiếp `Math.floorMod(longValue, intValue)` vào biến `int` cần API Java 9 trở lên. Nếu dự án còn biên dịch với Java 8, phải giữ kiểu kết quả `long` hoặc nâng mức API đích.
+Therefore, code that directly assigns `Math.floorMod(longValue, intValue)` to an `int` variable requires Java 9 or later APIs. If the project still compiles against Java 8, keep the result type as `long` or raise the target API level.
 
-## 4. Ý nghĩa của `floorDiv`
+## 4. Meaning of `floorDiv`
 
-`Math.floorDiv(x, y)` trả về thương nguyên được làm tròn xuống. Với `y` khác `0`, có thể hiểu là:
+`Math.floorDiv(x, y)` returns the integer quotient rounded down. For `y` other than `0`, it can be understood as:
 
 \[q = \lfloor x / y \rfloor\]
 
-Ví dụ:
+Examples:
 
-| `x` | `y` | `x / y` trong Java | `floorDiv(x, y)` |
+| `x` | `y` | `x / y` in Java | `floorDiv(x, y)` |
 | ---: | ---: | ---: | ---: |
 | 7 | 3 | 2 | 2 |
 | -7 | 3 | -2 | -3 |
@@ -91,33 +91,33 @@ Ví dụ:
 | -7 | -3 | 2 | 2 |
 | 6 | -3 | -2 | -2 |
 
-Với số âm, cần chú ý chiều làm tròn. `floorDiv(7, -3)` là `-3` vì thương toán học xấp xỉ `-2,333...` và số nguyên floor của nó là `-3`.
+With negative numbers, pay attention to the rounding direction. `floorDiv(7, -3)` is `-3` because the mathematical quotient is approximately `-2.333...` and its floor integer is `-3`.
 
-## 5. Ý nghĩa của `floorMod`
+## 5. Meaning of `floorMod`
 
-`Math.floorMod(x, y)` trả về phần dư tương ứng với `floorDiv`. Với `y` khác `0`, trong các trường hợp thương biểu diễn được:
+`Math.floorMod(x, y)` returns the remainder corresponding to `floorDiv`. For `y` other than `0`, in cases where the quotient is representable:
 
 \[x = floorDiv(x, y) \times y + floorMod(x, y)\]
 
-Phần dư có cùng dấu với số chia `y`, hoặc bằng `0`. Vì vậy:
+The remainder has the same sign as the divisor `y`, or equals `0`. Therefore:
 
-- Nếu `y > 0`, phần dư nằm trong khoảng `0 <= r < y`.
-- Nếu `y < 0`, phần dư nằm trong khoảng `y < r <= 0`.
+- If `y > 0`, the remainder lies in `0 <= r < y`.
+- If `y < 0`, the remainder lies in `y < r <= 0`.
 
-Ví dụ:
+Examples:
 
-| `x` | `y` | `x % y` trong Java | `floorMod(x, y)` |
+| `x` | `y` | `x % y` in Java | `floorMod(x, y)` |
 | ---: | ---: | ---: | ---: |
 | 7 | 3 | 1 | 1 |
 | -7 | 3 | -1 | 2 |
 | 7 | -3 | 1 | -2 |
 | -7 | -3 | -1 | -1 |
 
-Với `-7` và `3`, `floorDiv` trả `-3`, nên phần dư là `-7 - (-3 * 3) = 2`. Phần dư `2` có cùng dấu với số chia dương `3`.
+With `-7` and `3`, `floorDiv` returns `-3`, so the remainder is `-7 - (-3 * 3) = 2`. The remainder `2` has the same sign as the positive divisor `3`.
 
-### So sánh `%` và `floorMod`
+### Comparing `%` and `floorMod`
 
-Toán tử `%` tính phần dư dựa trên phép chia cắt về 0. Vì thế phần dư khác `0` có cùng dấu với số bị chia. `floorMod` dùng thương floor, nên phần dư khác `0` có cùng dấu với số chia.
+The `%` operator computes the remainder based on division truncated toward zero. Hence a non-zero remainder has the same sign as the dividend. `floorMod` uses the floor quotient, so a non-zero remainder has the same sign as the divisor.
 
 ```java
 System.out.println(-7 % 3);
@@ -127,7 +127,7 @@ System.out.println(7 % -3);
 System.out.println(Math.floorMod(7, -3));
 ```
 
-Kết quả:
+Output:
 
 ```text
 -1
@@ -136,13 +136,13 @@ Kết quả:
 -2
 ```
 
-Không thay `%` bằng `floorMod` một cách máy móc nếu chương trình đang dựa vào quy tắc phần dư cũ. Hãy chọn phép toán theo quy ước dấu mà nghiệp vụ cần.
+Do not mechanically replace `%` with `floorMod` if the program relies on the legacy remainder rule. Choose the operation according to the sign convention required by your business logic.
 
-## 6. Vì sao overload `long, int` hữu ích?
+## 6. Why are the `long, int` overloads useful?
 
-Trong nhiều API, dữ liệu tích lũy hoặc vị trí có thể cần kiểu `long`, trong khi kích thước nhóm, số bucket hoặc độ dài mảng vẫn là `int`.
+In many APIs, accumulated data or positions may require type `long`, while group sizes, bucket counts, or array lengths remain `int`.
 
-Ví dụ, một số thứ tự bản ghi rất lớn cần ánh xạ vào một bucket trong mảng có số bucket kiểu `int`:
+For example, a very large record number needs to be mapped into a bucket in an array whose bucket count is `int`:
 
 ```java
 long recordNumber = -7L;
@@ -152,13 +152,13 @@ long groupNumber = Math.floorDiv(recordNumber, bucketCount);
 int bucketIndex = Math.floorMod(recordNumber, bucketCount);
 ```
 
-`floorDiv(long, int)` giữ thương ở kiểu `long`, còn `floorMod(long, int)` trả trực tiếp chỉ số phần dư kiểu `int`. Khi `bucketCount` dương, `bucketIndex` luôn thuộc `[0, bucketCount)`.
+`floorDiv(long, int)` keeps the quotient as `long`, while `floorMod(long, int)` directly returns an `int` remainder index. When `bucketCount` is positive, `bucketIndex` always lies in `[0, bucketCount)`.
 
-Điều kiện quan trọng: `bucketCount` phải lớn hơn `0` nếu dùng kết quả như một chỉ số mảng. Nếu bằng `0`, phép chia ném `ArithmeticException`; nếu âm, phần dư có thể âm nên không phù hợp làm chỉ số mảng.
+Important condition: `bucketCount` must be greater than `0` if the result is used as an array index. If it is `0`, division throws `ArithmeticException`; if negative, the remainder can be negative and is unsuitable as an array index.
 
-## 7. Ví dụ hoàn chỉnh chạy với Java 9 trở lên
+## 7. Complete runnable example for Java 9 and later
 
-Chương trình sau thể hiện kiểu trả về của các overload `int, int`, `long, int` và `long, long`; đồng thời kiểm tra số chia âm, chia cho 0 và trường hợp tràn đặc biệt.
+The following program demonstrates the return types of the `int, int`, `long, int`, and `long, long` overloads, while also checking negative divisors, division by zero, and the special overflow case.
 
 ```java
 public class Main {
@@ -197,14 +197,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, sau đó biên dịch và chạy bằng JDK 9 trở lên:
+Save as `Main.java`, then compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 int,int: floorDiv=-3, floorMod=2
@@ -216,11 +216,11 @@ int overflow quotient: -2147483648
 int overflow remainder: 0
 ```
 
-## 8. Chia cho 0 và trường hợp tràn số
+## 8. Division by zero and overflow cases
 
-Cả `floorDiv` và `floorMod` đều ném `ArithmeticException` khi số chia bằng `0`. Kiểm tra số chia trước nếu API của bạn cần trả về một lỗi nghiệp vụ khác.
+Both `floorDiv` and `floorMod` throw `ArithmeticException` when the divisor is `0`. Check the divisor beforehand if your API needs to return a different business error.
 
-Một trường hợp đặc biệt là giá trị nhỏ nhất chia cho `-1`: thương toán học vượt quá miền biểu diễn của kiểu số nguyên tương ứng.
+A special case is the minimum value divided by `-1`: the mathematical quotient exceeds the representable range of the corresponding integer type.
 
 ```java
 Math.floorDiv(Integer.MIN_VALUE, -1);
@@ -230,15 +230,15 @@ Math.floorDiv(Long.MIN_VALUE, -1);
 Math.floorMod(Long.MIN_VALUE, -1);
 ```
 
-Do kết quả thương không biểu diễn được, `floorDiv` trả về giá trị nhỏ nhất của kiểu (`Integer.MIN_VALUE` hoặc `Long.MIN_VALUE`) theo hành vi tràn của phép chia nguyên Java. Phần dư tương ứng là `0`. Nếu miền nghiệp vụ không chấp nhận tình huống này, hãy kiểm tra riêng trước khi thực hiện phép chia.
+Because the quotient is not representable, `floorDiv` returns the minimum value of the type (`Integer.MIN_VALUE` or `Long.MIN_VALUE`), following Java integer division overflow behavior. The corresponding remainder is `0`. If your business domain does not permit this situation, check for it separately before performing the division.
 
-Không nên suy luận rằng `floorDiv` phát hiện mọi trường hợp tràn và ném exception; hành vi của trường hợp nhỏ nhất chia `-1` là ngoại lệ đặc biệt được quy định cho phép chia nguyên.
+Do not assume `floorDiv` detects every overflow case and throws an exception; the behavior of minimum value divided by `-1` is a specified exception for integer division.
 
-## 9. Ứng dụng thực tế
+## 9. Practical applications
 
-### Chia dữ liệu thành các nhóm
+### Partitioning data into groups
 
-Với một vị trí hoặc số thứ tự kiểu `long`, có thể tính nhóm theo kích thước nhóm kiểu `int`:
+Given a `long` position or sequence number, you can compute the group for an `int` group size:
 
 ```java
 long position = 1_000_000_005L;
@@ -248,11 +248,11 @@ long pageNumber = Math.floorDiv(position, pageSize);
 int offset = Math.floorMod(position, pageSize);
 ```
 
-Ví dụ này phù hợp khi `position` có thể âm theo quy ước dữ liệu. Nếu vị trí phải không âm, nên xác thực điều kiện đó theo hợp đồng API.
+This example fits cases where `position` may be negative according to data conventions. If positions must be non-negative, validate that condition per the API contract.
 
-### Tính chỉ số vòng lặp
+### Computing wrap-around indices
 
-Để ánh xạ một số thứ tự `long` vào một mảng có kích thước dương `int`, `floorMod` giúp kết quả luôn không âm:
+To map a `long` sequence number into an array of positive `int` size, `floorMod` keeps the result non-negative:
 
 ```java
 long sequence = -7L;
@@ -260,29 +260,29 @@ int capacity = 5;
 int slot = Math.floorMod(sequence, capacity);
 ```
 
-Với `capacity > 0`, `slot` luôn nằm từ `0` đến `capacity - 1`, kể cả khi `sequence` âm. Cách này hữu ích cho vòng đệm (circular buffer), bucket hoặc vị trí quay vòng.
+With `capacity > 0`, `slot` is always between `0` and `capacity - 1`, even when `sequence` is negative. This is useful for circular buffers, buckets, or wrap-around positions.
 
-Không gọi phép tính này khi `capacity` bằng `0`; và không dùng capacity âm nếu kết quả được dùng làm chỉ số.
+Do not call this calculation when `capacity` is `0`; and do not use a negative capacity if the result is used as an index.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-1. **Dùng `/` khi cần làm tròn xuống.** Với thương âm không nguyên, `/` cắt về 0; dùng `Math.floorDiv` nếu hợp đồng yêu cầu floor.
-2. **Dùng `%` khi cần phần dư cùng dấu với số chia.** `%` theo quy tắc chia cắt về 0; dùng `Math.floorMod` cho quy tắc floor.
-3. **Nghĩ `floorMod(long, int)` trả về `long`.** Overload Java 9 này trả về `int`; còn `floorMod(long, long)` trả về `long`.
-4. **Bỏ qua kiểu literal.** `7` là `int`, `7L` là `long`; kiểu đối số quyết định overload.
-5. **Cho rằng có overload `(int, long)`.** Không có overload chuyên biệt này; `int` được mở rộng thành `long` và overload `(long, long)` được chọn.
-6. **Giả định phần dư luôn không âm.** `floorMod` trả phần dư cùng dấu với số chia; nếu số chia âm, phần dư có thể âm.
-7. **Không kiểm tra số chia bằng 0.** Cả hai phương thức đều ném `ArithmeticException` khi số chia bằng `0`.
-8. **Bỏ qua `MIN_VALUE / -1`.** Thương không biểu diễn được và trả về giá trị MIN của kiểu; phần dư là `0`.
-9. **Dùng `floorMod` với capacity không dương làm chỉ số mảng.** Hãy xác thực capacity lớn hơn `0` trước khi dùng kết quả làm chỉ số.
-10. **Dùng `Math.floor(x / y)` với hai toán hạng nguyên.** Phép chia nguyên đã cắt về 0 trước khi `Math.floor` nhận kết quả; dùng trực tiếp `Math.floorDiv`.
+1. **Using `/` when rounding down is required.** For non-integer negative quotients, `/` truncates toward zero; use `Math.floorDiv` if the contract requires floor.
+2. **Using `%` when the remainder must share the divisor's sign.** `%` follows truncation-toward-zero division rules; use `Math.floorMod` for floor rules.
+3. **Thinking `floorMod(long, int)` returns `long`.** This Java 9 overload returns `int`; `floorMod(long, long)` returns `long`.
+4. **Ignoring literal types.** `7` is `int`, `7L` is `long`; argument types determine overload selection.
+5. **Assuming an `(int, long)` overload exists.** There is no dedicated overload for that; `int` is widened to `long` and `(long, long)` is selected.
+6. **Assuming the remainder is always non-negative.** `floorMod` returns a remainder with the same sign as the divisor; if the divisor is negative, the remainder can be negative.
+7. **Failing to check for a zero divisor.** Both methods throw `ArithmeticException` when the divisor is `0`.
+8. **Overlooking `MIN_VALUE / -1`.** The quotient is not representable and returns the type's `MIN_VALUE`; the remainder is `0`.
+9. **Using `floorMod` with non-positive capacity as an array index.** Validate that capacity is greater than `0` before using the result as an index.
+10. **Using `Math.floor(x / y)` with two integer operands.** Integer division already truncates toward zero before `Math.floor` receives the value; use `Math.floorDiv` directly.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-1. `floorDiv` làm tròn thương xuống phía âm vô cùng; `/` của Java cắt thương về 0.
-2. `floorMod` là phần dư tương ứng với `floorDiv`; phần dư cùng dấu với số chia hoặc bằng `0`.
-3. Java 9 bổ sung `floorDiv(long, int)` trả về `long` và `floorMod(long, int)` trả về `int`.
-4. Overload được chọn theo kiểu tĩnh của đối số; `int, long` được mở rộng thành `long, long`.
-5. Số chia bằng `0` gây `ArithmeticException`.
-6. `MIN_VALUE` chia `-1` tạo thương tràn về `MIN_VALUE`, phần dư bằng `0`.
-7. Với capacity dương kiểu `int`, `floorMod(longValue, capacity)` là cách hữu ích để tính chỉ số vòng lặp kiểu `int`.
+1. `floorDiv` rounds the quotient down toward negative infinity; Java's `/` truncates the quotient toward zero.
+2. `floorMod` is the remainder corresponding to `floorDiv`; the remainder shares the sign of the divisor or is `0`.
+3. Java 9 added `floorDiv(long, int)` returning `long` and `floorMod(long, int)` returning `int`.
+4. Overloads are selected by the static types of the arguments; `int, long` widens to `long, long`.
+5. A divisor of `0` causes `ArithmeticException`.
+6. `MIN_VALUE` divided by `-1` overflows the quotient to `MIN_VALUE`, with remainder `0`.
+7. With a positive `int` capacity, `floorMod(longValue, capacity)` is a useful way to compute an `int` wrap-around index.

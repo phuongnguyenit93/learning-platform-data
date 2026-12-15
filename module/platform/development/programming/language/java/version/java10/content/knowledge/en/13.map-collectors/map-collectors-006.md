@@ -1,28 +1,28 @@
-# Hợp đồng kết hợp của hàm hợp nhất khi xử lý song song
+# Associativity Contract of the Merge Function in Parallel Processing
 
-## 1. Bối cảnh: Collector bản đồ trong Java 10
+## 1. Context: Map Collectors in Java 10
 
-`Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)`, được bổ sung từ **Java 10**, gom phần tử của một `Stream` thành một **`Map` không thể sửa đổi**. Khi nhiều phần tử nguồn tạo ra **cùng một key**, `mergeFunction` quyết định cách kết hợp những value xung đột.
+`Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)`, added in **Java 10**, collects elements of a `Stream` into an **unmodifiable `Map`**. When multiple source elements produce **the same key**, `mergeFunction` determines how conflicting values are combined.
 
-Với Stream tuần tự, ta dễ hình dung các value được xử lý lần lượt. Nhưng **parallel Stream** có thể phân chia dữ liệu thành nhiều nhánh, tích lũy các map trung gian rồi hợp nhất các nhánh. Nếu `mergeFunction` phụ thuộc cách nhóm phép tính, số thread hoặc một trạng thái mutable bên ngoài, kết quả có thể khác nhau giữa cách chạy tuần tự và song song.
+With a sequential Stream, it is easy to picture values being processed one after another. However, a **parallel Stream** can split data into multiple branches, accumulate intermediate maps, and combine those branches. If `mergeFunction` depends on how computations are grouped, the number of threads, or external mutable state, results can differ between sequential and parallel runs.
 
-**Ý chính:** Để kết quả gộp value theo từng key tương thích với hợp đồng của `Collector`, hàm gộp nên **kết hợp được** (*associative*), **không phụ thuộc trạng thái ngoài**, và thỏa chính sách về thứ tự, null, miền giá trị của ứng dụng.
+**Key takeaway:** For per-key value merging to comply with the `Collector` contract, the merge function must be **associative**, **independent of external state**, and satisfy the application's policies on ordering, nulls, and numeric domains.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Hiểu chữ ký `toUnmodifiableMap` ba đối số và vai trò `BinaryOperator<U>`.
-- Phân biệt `mergeFunction` xử lý value cùng key với `Collector.combiner` hợp nhất **hai container tích lũy**.
-- Kiểm tra tính **kết hợp**, phân biệt với tính **giao hoán** (*commutativity*).
-- Giải thích vì sao phép trừ, trung bình từng đôi, cộng `double` có thể không bảo đảm kết quả khi chia nhiều partition.
-- Viết merger thuần, an toàn với parallel stream; chọn `Integer::sum`, `Integer::max`, `BigDecimal::add` đúng hoàn cảnh.
-- Hiểu `Map.merge`, xử lý duplicate key, null và các giới hạn của unmodifiable map.
-- Chạy chương trình Java 17+ có stdout chính xác và những phép thử kiểm tra hợp đồng.
+- Understand the three-argument `toUnmodifiableMap` signature and the role of `BinaryOperator<U>`.
+- Distinguish `mergeFunction` (combining values with the same key) from `Collector.combiner` (merging **two accumulator containers**).
+- Check **associativity**, and distinguish it from **commutativity**.
+- Explain why subtraction, pairwise averaging, and `double` addition may not yield identical results across arbitrary partitions.
+- Write pure, parallel-safe mergers; choose `Integer::sum`, `Integer::max`, or `BigDecimal::add` in the right scenarios.
+- Understand `Map.merge`, handling duplicate keys, nulls, and the limitations of unmodifiable maps.
+- Run a complete Java 17+ program with exact stdout and contract checks.
 
-Bài chỉ dùng kiến thức **vẫn áp dụng trong Java hiện đại**, không sử dụng API lỗi thời hoặc chi tiết triển khai JDK làm quy tắc ngôn ngữ.
+This lesson uses only knowledge that **still applies in modern Java**, without relying on deprecated APIs or JDK implementation details as language rules.
 
-## 2. Cú pháp chính xác của collector
+## 2. Exact Syntax of the Collector
 
-Chữ ký tổng quát:
+General signature:
 
 ~~~java
 public static <T, K, U> Collector<T, ?, Map<K, U>> toUnmodifiableMap(
@@ -31,18 +31,18 @@ public static <T, K, U> Collector<T, ?, Map<K, U>> toUnmodifiableMap(
         BinaryOperator<U> mergeFunction)
 ~~~
 
-| Đối số | Chức năng | Ví dụ |
+| Argument | Function | Example |
 | --- | --- | --- |
-| `keyMapper` | Tạo key kiểu `K` từ mỗi phần tử nguồn `T`. | `Sale::category` |
-| `valueMapper` | Tạo value kiểu `U` từ phần tử nguồn. | `Sale::quantity` |
-| `mergeFunction` | Kết hợp **hai value cùng key**, trả về một value kiểu `U`. | `Integer::sum` |
+| `keyMapper` | Produces key of type `K` from each source element `T`. | `Sale::category` |
+| `valueMapper` | Produces value of type `U` from each source element. | `Sale::quantity` |
+| `mergeFunction` | Combines **two values with the same key**, returning one value of type `U`. | `Integer::sum` |
 
-Ví dụ minh họa đặt `record` ở vị trí định nghĩa kiểu hợp lệ:
+Illustrative example placing `record` in a valid type-declaration position:
 
 ~~~java
 record Sale(String category, int quantity) {}
 
-// Trong một phương thức:
+// Inside a method:
 var sales = java.util.List.of(
         new Sale("books", 4),
         new Sale("games", 8),
@@ -59,82 +59,82 @@ System.out.println(totals.get("books")); // 7
 System.out.println(totals.get("games")); // 8
 ~~~
 
-`"books"` xuất hiện hai lần, nên hai value `4` và `3` được gộp bằng `Integer::sum`.
+`"books"` appears twice, so the two values `4` and `3` are merged with `Integer::sum`.
 
-Đừng nhầm hai overload:
+Do not confuse the two overloads:
 
 ~~~java
-// Bản 2 tham số: key trùng sẽ gây IllegalStateException.
+// 2-argument version: duplicate keys throw IllegalStateException.
 Collectors.toUnmodifiableMap(keyMapper, valueMapper);
 
-// Bản 3 tham số: key trùng được xử lý bằng mergeFunction.
+// 3-argument version: duplicate keys are handled by mergeFunction.
 Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction);
 ~~~
 
-Trong cả hai trường hợp, kết quả cuối là `Map` không thể sửa đổi qua API của chính nó. Việc Map không sửa được **không chứng minh** merger đã đáp ứng tính kết hợp.
+In both cases, the final result is a `Map` that cannot be modified via its own API. The Map being unmodifiable **does not prove** that the merger satisfies associativity.
 
-## 3. Vì sao parallel reduction cần hợp nhất kết quả từng phần?
+## 3. Why Does Parallel Reduction Need to Combine Partial Results?
 
-### 3.1. Tích lũy tuần tự
+### 3.1. Sequential accumulation
 
-Giả sử ba giao dịch cùng key `"books"` có value `10`, `5`, `2`. Một quá trình tuần tự có thể hình dung:
+Suppose three transactions with the same key `"books"` have values `10`, `5`, and `2`. A sequential process can be visualized as:
 
 ~~~text
-Map rỗng
-  nhận (books,10)  -> books = 10
-  nhận (books,5)   -> books = merge(10, 5)
-  nhận (books,2)   -> books = merge(merge(10,5),2)
+Empty Map
+  gets (books,10)  -> books = 10
+  gets (books,5)   -> books = merge(10, 5)
+  gets (books,2)   -> books = merge(merge(10,5),2)
 ~~~
 
-Điểm khác biệt là parallel reduction **không nhất thiết** gộp đúng theo cách đặt ngoặc của ví dụ tuần tự này.
+The difference is that parallel reduction **does not necessarily** group parentheses the same way as this sequential example.
 
-### 3.2. Phân đoạn khi chạy song song
+### 3.2. Partitioning in parallel execution
 
 ~~~text
-Đầu vào:       (books,10)    (books,5)    (books,2)
+Input:         (books,10)    (books,5)    (books,2)
                    |            \          /
 Partition A:  {books=10}    Partition B: {books=merge(5,2)}
                    \                /
 Combiner:            {books=merge(10,merge(5,2))}
                                |
-                          Map cuối
+                          Final Map
 ~~~
 
-Một phân đoạn khác có thể dẫn tới:
+Another partitioning could lead to:
 
 ~~~text
 books = merge(merge(10,5),2)
 ~~~
 
-Java Stream API có quyền quyết định cách phân đoạn và gộp phù hợp với collector; nó không hứa một cây reduction cố định. Vì thế, **các cách nhóm hợp lệ cần cho kết quả tương đương**.
+The Java Stream API reserves the right to choose how to partition and combine according to the collector; it does not promise a fixed reduction tree. Therefore, **all valid groupings must produce equivalent results**.
 
-### 3.3. `mergeFunction` và `combiner()` không giống nhau
+### 3.3. `mergeFunction` and `combiner()` are not the same
 
-`Collector<T,A,R>` có bốn hàm chính:
+`Collector<T,A,R>` has four main functions:
 
-1. **`supplier()`** tạo container tích lũy tạm.
-2. **`accumulator()`** thêm một phần tử nguồn vào container.
-3. **`combiner()`** gộp hai container đã tích lũy.
-4. **`finisher()`** chuyển container thành kết quả.
+1. **`supplier()`** creates a temporary accumulator container.
+2. **`accumulator()`** adds one source element into the container.
+3. **`combiner()`** merges two accumulated containers.
+4. **`finisher()`** transforms the container into the final result.
 
-Trong `toUnmodifiableMap`:
+In `toUnmodifiableMap`:
 
-- `mergeFunction` do bạn cung cấp gộp **hai value `U` khi key trùng**.
-- `combiner()` của collector hợp nhất **hai map trung gian**. Khi cả hai map có một key, việc hợp nhất value cần tuân theo chính sách merger.
+- `mergeFunction` supplied by you combines **two `U` values when keys collide**.
+- `combiner()` of the collector merges **two intermediate maps**. When both maps contain a key, merging their values must follow the merger's policy.
 
-Điều này có nghĩa `mergeFunction` có thể nhận **hai value tổng hợp đã gộp từ nhiều bản ghi**, chứ không nhất thiết là đúng hai value gốc từ `valueMapper`. Một merger chỉ đúng với hai bản ghi đơn lẻ nhưng sai với các kết quả trung gian không thích hợp để song song hóa.
+This means `mergeFunction` can receive **two aggregated values already merged from multiple records**, rather than strictly two raw values directly from `valueMapper`. A merger that only works for two individual records but fails on intermediate results is unsuitable for parallelization.
 
-## 4. Tính kết hợp: hợp đồng toán học của phép gộp
+## 4. Associativity: The Mathematical Contract of Merging
 
-Một `BinaryOperator<U> op` được gọi là **có tính kết hợp** nếu với mọi bộ ba giá trị hợp lệ `a`, `b`, `c`:
+A `BinaryOperator<U> op` is called **associative** if for any triple of valid values `a`, `b`, `c`:
 
 ~~~text
 op(op(a,b),c) = op(a,op(b,c))
 ~~~
 
-Đây là yêu cầu **tương đương về kết quả**, không phải bắt buộc dùng cùng một tham chiếu object trong bộ nhớ.
+This is a requirement for **equivalence of results**, not necessarily the exact same object reference in memory.
 
-### 4.1. Phép cộng số nguyên: ví dụ kết hợp
+### 4.1. Integer addition: an associative example
 
 ~~~java
 java.util.function.BinaryOperator<Integer> sum = Integer::sum;
@@ -143,11 +143,11 @@ int left = sum.apply(sum.apply(10, 5), 2);  // 17
 int right = sum.apply(10, sum.apply(5, 2)); // 17
 ~~~
 
-Phép cộng `int` của Java có tính kết hợp trong số học `int` 32 bit (giá trị có thể wrap nếu tràn), dù **không cam kết tổng toán học chính xác khi vượt phạm vi `int`**.
+Java's `int` addition is associative in 32-bit `int` arithmetic (values may wrap on overflow), although **exact mathematical sums are not guaranteed beyond the `int` range**.
 
-Nếu cần phát hiện overflow, có thể dùng `Math.addExact` với chính sách xử lý ngoại lệ; nếu cần tổng không giới hạn, dùng `BigInteger` hoặc miền số thích hợp. Tính kết hợp của phép cộng không đồng nghĩa kết quả không bị tràn.
+If overflow detection is needed, you can use `Math.addExact` with an exception-handling policy; if unbounded sums are needed, use `BigInteger` or an appropriate numeric domain. Associativity of addition does not imply the result cannot overflow.
 
-### 4.2. `min` và `max`
+### 4.2. `min` and `max`
 
 ~~~java
 java.util.function.BinaryOperator<Integer> max = Integer::max;
@@ -156,9 +156,9 @@ int left = max.apply(max.apply(4, 9), 3);  // 9
 int right = max.apply(4, max.apply(9, 3)); // 9
 ~~~
 
-`Integer::max` và `Integer::min` kết hợp được. Chúng thường thích hợp khi cần giá trị lớn nhất/nhỏ nhất theo mỗi key.
+`Integer::max` and `Integer::min` are associative. They are well suited when you need the largest/smallest value per key.
 
-### 4.3. Nối chuỗi theo thứ tự
+### 4.3. Ordered string concatenation
 
 ~~~java
 java.util.function.BinaryOperator<String> join =
@@ -167,39 +167,39 @@ java.util.function.BinaryOperator<String> join =
 String left = join.apply(join.apply("A", "B"), "C");
 String right = join.apply("A", join.apply("B", "C"));
 
-// Cả hai là "A|B|C".
+// Both are "A|B|C".
 ~~~
 
-Phép nối chuỗi với delimiter `"|"` là **kết hợp**: nhóm khác nhau không làm thay đổi chuỗi cuối, nếu thứ tự các value vẫn giữ nguyên. Nhưng nó **không giao hoán** vì `"A|B"` khác `"B|A"`.
+String concatenation with delimiter `"|"` is **associative**: different groupings do not alter the final string, provided the order of values is preserved. However, it is **not commutative** because `"A|B"` differs from `"B|A"`.
 
-## 5. Kết hợp khác giao hoán: khi nào thứ tự quan trọng?
+## 5. Associativity vs. Commutativity: When Does Order Matter?
 
-Hai khái niệm:
+Two concepts:
 
 ~~~text
-Kết hợp:  op(op(a,b),c) = op(a,op(b,c))
-Giao hoán: op(a,b)    = op(b,a)
+Associativity:  op(op(a,b),c) = op(a,op(b,c))
+Commutativity:  op(a,b)       = op(b,a)
 ~~~
 
-| Phép gộp | Kết hợp | Giao hoán | Lưu ý |
+| Merge Operation | Associative | Commutative | Notes |
 | --- | --- | --- | --- |
-| `Integer::sum` | Có trong số học `int` | Có | Coi chừng overflow nếu muốn tổng chính xác. |
-| `Integer::max` | Có | Có | Chọn giá trị lớn nhất. |
-| `Integer::min` | Có | Có | Chọn giá trị nhỏ nhất. |
-| `BigInteger::add` | Có | Có | Cộng số nguyên chính xác. |
-| `BigDecimal::add`, không làm tròn mỗi bước | Có về giá trị | Có | Cộng thập phân chính xác. |
-| `(a,b) -> a + "|" + b` | Có | **Không** | Chỉ giữ chuỗi đúng thứ tự khi nguồn/collector có hợp đồng thứ tự. |
-| `(a,b) -> a - b` | **Không** | Không | Phân đoạn khác có thể ra giá trị khác. |
-| `(a,b) -> (a+b)/2` | **Không** | Có | Không đại diện đúng phép tính trung bình cả nhóm. |
-| `Double::sum` | **Không luôn có** | Không đủ để bảo đảm kết quả | Floating-point rounding có thể làm các nhóm khác nhau cho kết quả khác. |
+| `Integer::sum` | Yes in `int` arithmetic | Yes | Watch out for overflow if exact sum is needed. |
+| `Integer::max` | Yes | Yes | Selects largest value. |
+| `Integer::min` | Yes | Yes | Selects smallest value. |
+| `BigInteger::add` | Yes | Yes | Exact integer addition. |
+| `BigDecimal::add`, without per-step rounding | Yes in value | Yes | Exact decimal addition. |
+| `(a,b) -> a + "|" + b` | Yes | **No** | Preserves order only when source/collector guarantees order. |
+| `(a,b) -> a - b` | **No** | No | Different partitions can yield different values. |
+| `(a,b) -> (a+b)/2` | **No** | Yes | Does not represent the true mean of the group. |
+| `Double::sum` | **Not always** | Insufficient to guarantee result | Floating-point rounding can cause different groupings to produce different results. |
 
-**Kết hợp** xử lý vấn đề **cách nhóm** phép toán; **giao hoán** xử lý vấn đề **đổi thứ tự** các giá trị.
+**Associativity** governs **grouping** of operations; **commutativity** governs **swapping the order** of operands.
 
-Với `List.parallelStream()` có encounter order, một collector giữ thứ tự có thể gộp chuỗi theo thứ tự phần tử, dù bên trong được thực thi song song. Nếu nguồn **unordered** (ví dụ `HashSet`) hoặc pipeline có `unordered()`, không nên dựa vào thứ tự đưa value vào merger; với phép nối chuỗi, kết quả có thể thay đổi theo thứ tự.
+With `List.parallelStream()`, which has an encounter order, an order-preserving collector can concatenate strings in element order even when executed in parallel internally. If the source is **unordered** (such as `HashSet`) or the pipeline has `unordered()`, you should not rely on the order in which values enter the merger; for string concatenation, the output can vary with order.
 
-**Bản thân Map kết quả không cam kết thứ tự duyệt các entry.** Đừng lấy `map.toString()` làm căn cứ kiểm thử thứ tự; hãy kiểm tra value của key cụ thể hoặc sắp xếp key trước khi in.
+**The resulting Map itself does not guarantee entry iteration order.** Do not use `map.toString()` to test order; verify the value of specific keys or sort keys before printing.
 
-## 6. Phép trừ là phản ví dụ trực quan
+## 6. Subtraction as an Intuitive Counterexample
 
 ~~~java
 java.util.function.BinaryOperator<Integer> subtract =
@@ -212,14 +212,14 @@ System.out.println(left);  // 3
 System.out.println(right); // 7
 ~~~
 
-Vì:
+Because:
 
 ~~~text
 (10 - 5) - 2 = 3
 10 - (5 - 2) = 7
 ~~~
 
-nên `subtract` **không kết hợp**. Dùng merger như sau có thể tạo kết quả phụ thuộc cây phân đoạn:
+`subtract` is **not associative**. Using a merger like the following can produce results depending on the partition tree:
 
 ~~~java
 var result = java.util.List.of(10, 5, 2)
@@ -231,15 +231,15 @@ var result = java.util.List.of(10, 5, 2)
         ));
 ~~~
 
-Không thể bảo đảm giá trị tại `"total"` luôn là `3` hoặc `7` trong mọi cách chạy và implementation. Không dùng một lần chạy tình cờ cho kết quả mong muốn để chứng minh phép trừ là một merger song song đúng.
+You cannot guarantee that the value at `"total"` will always be `3` or `7` across all runs and implementations. Never use one run that happened to yield the expected value to prove subtraction is a valid parallel merger.
 
-Nếu nghiệp vụ cần **chênh lệch giữa các tổng**, hãy tạo các tổng của từng nhóm bằng một phép gộp kết hợp trước, rồi thực hiện phép trừ một lần tại bước có ý nghĩa rõ ràng. Nếu quy trình thực sự là một chuỗi thao tác tuần tự không kết hợp, hãy mô hình hóa nó rõ ràng thay vì kỳ vọng parallel reduction giữ nguyên cách tính trái sang phải.
+If business logic needs the **difference between sums**, first compute each group's sum using an associative merge, and then subtract once at an explicit step. If the process is truly a sequential chain of non-associative operations, model it explicitly instead of expecting parallel reduction to preserve left-to-right evaluation.
 
-**Thêm `synchronized` không chữa được tính không kết hợp.** Mutex chỉ giới hạn truy cập đồng thời, không làm thay đổi đẳng thức toán học.
+**Adding `synchronized` does not fix non-associativity.** A mutex only serializes concurrent access; it does not change mathematical identities.
 
-## 7. Cộng `double` không bảo đảm kết hợp tuyệt đối
+## 7. `double` Addition Does Not Guarantee Strict Associativity
 
-Ở số thực toán học, phép cộng là kết hợp. Nhưng `double` sử dụng dấu phẩy động hữu hạn: **mỗi phép cộng có thể làm tròn**, làm cho cách nhóm ảnh hưởng kết quả.
+In mathematical real numbers, addition is associative. However, `double` uses finite-precision floating point: **each addition can round**, making grouping affect the outcome.
 
 ~~~java
 java.util.function.BinaryOperator<Double> add = Double::sum;
@@ -253,35 +253,35 @@ System.out.println(left);  // 1.0
 System.out.println(right); // 0.0
 ~~~
 
-Giải thích:
+Explanation:
 
-- Nhóm trái: `(1e16 + -1e16) + 1` → `0 + 1` → `1.0`.
-- Nhóm phải: `1e16 + (-1e16 + 1)` → phép cộng `-1e16 + 1` bị mất phần đơn vị do giới hạn độ chính xác, kết quả cuối là `0.0`.
+- Left grouping: `(1e16 + -1e16) + 1` → `0 + 1` → `1.0`.
+- Right grouping: `1e16 + (-1e16 + 1)` → adding `-1e16 + 1` loses the units digit due to precision limits, giving `0.0`.
 
-Vì vậy, một Map chứa tổng `double` theo mỗi key thu được từ parallel reduction có thể khác vài đơn vị làm tròn so với tính tuần tự. Sai khác đôi khi nhỏ, nhưng phải được hiểu trong các ứng dụng cần tính toán chính xác.
+Consequently, a Map holding `double` totals per key obtained from a parallel reduction can differ by a few rounding units from a sequential calculation. Differences are sometimes small, yet must be understood in applications requiring precision.
 
-Các lựa chọn:
+Options:
 
-- Thống kê chấp nhận sai số: dùng dung sai có lý do rõ ràng trong kiểm thử.
-- Tính toán tiền tệ/decimal chính xác: `BigDecimal` với nguồn decimal phù hợp, dùng `BigDecimal::add` **không áp dụng `MathContext` làm tròn từng bước**.
-- Tính toán số thực lớn: chọn thuật toán số phù hợp, tránh khẳng định `Double::sum` luôn cho kết quả bit-for-bit giống tuần tự.
+- Statistics tolerating error: use a justified tolerance in tests.
+- Exact monetary/decimal arithmetic: `BigDecimal` from an appropriate decimal source, using `BigDecimal::add` **without applying a rounding `MathContext` on each step**.
+- Large floating-point computations: choose an appropriate numerical algorithm and avoid asserting `Double::sum` always produces bit-for-bit identical results to sequential execution.
 
-`BigDecimal` cũng không tự sửa mọi bài toán nếu bạn tạo nó từ `double` đã sai biểu diễn; với giá trị tiền tệ, thường nên đọc từ chuỗi decimal hoặc từ số nguyên biểu diễn đơn vị nhỏ nhất theo thiết kế.
+`BigDecimal` also cannot fix problems if constructed from an already-imprecise `double`; for monetary values, typically parse from decimal strings or integers representing minor units by design.
 
-## 8. Không dùng merger có side effect hoặc shared mutable state
+## 8. Do Not Use Mergers with Side Effects or Shared Mutable State
 
-Stream API giả định các hành vi trong pipeline phù hợp với **stateless, non-interfering**. Với merger, nên ưu tiên hàm thuần:
+The Stream API expects behaviors in the pipeline to be **stateless and non-interfering**. For mergers, prefer pure functions:
 
-- Cùng hai value đầu vào → cùng kết quả về giá trị.
-- Không phụ thuộc thời gian, thread ID, scheduler, biến toàn cục, counter hoặc Random không kiểm soát.
-- Không sửa nguồn Stream hay một Map chia sẻ từ bên ngoài.
-- Không mutate trực tiếp các value của bản ghi khác nếu không có thiết kế quyền sở hữu chặt chẽ.
-- Không coi số lần gọi merger là một chỉ số nghiệp vụ xác định.
+- Same two input values → same resulting value.
+- No dependence on time, thread ID, scheduler, global variables, counters, or uncontrolled `Random`.
+- Do not modify the Stream source or an external shared Map.
+- Do not mutate values of other records in place without a strict ownership design.
+- Do not treat the number of merger invocations as a deterministic business metric.
 
-### Phản mẫu: thêm counter vào merger
+### Anti-pattern: adding a counter inside a merger
 
 ~~~java
-// PHẢN MẪU: dùng side effect để đếm invocation.
+// ANTI-PATTERN: using a side effect to count invocations.
 var calls = new java.util.concurrent.atomic.AtomicInteger();
 java.util.function.BinaryOperator<Integer> bad =
         (a, b) -> {
@@ -290,49 +290,49 @@ java.util.function.BinaryOperator<Integer> bad =
         };
 ~~~
 
-Dù `AtomicInteger.incrementAndGet()` là thao tác atomic, merger **không còn thuần**. Số lần và thời điểm gọi có thể phụ thuộc phân đoạn hoặc cách triển khai. Nếu biến counter tham gia quyết định kết quả, logic càng không ổn định. Dùng `Integer::sum` cho giá trị nghiệp vụ, quan sát metrics ở lớp riêng.
+Even though `AtomicInteger.incrementAndGet()` is atomic, the merger **is no longer pure**. How many times and when it is called can depend on partitioning or implementation details. If the counter influences the returned value, the logic becomes even less stable. Use `Integer::sum` for business values and observe metrics in a separate layer.
 
-### Phản mẫu: mutate `StringBuilder` được chia sẻ
+### Anti-pattern: mutating a shared `StringBuilder`
 
 ~~~java
-// PHẢN MẪU khi không chứng minh được ownership và tính an toàn:
+// ANTI-PATTERN unless ownership and safety are proven:
 (a, b) -> {
     a.append(b);
     return a;
 }
 ~~~
 
-Một mutable value có thể bị các nhánh truy cập hoặc được tái sử dụng ở nơi khác. Nếu tự thiết kế mutable reduction, phải bảo đảm container tách biệt, combiner đúng, không rò rỉ trạng thái. Với nối chuỗi dữ liệu nhỏ, một phép merge tạo value immutable `(a,b) -> a + "|" + b` dễ kiểm tra hơn.
+A mutable value could be accessed by multiple branches or reused elsewhere. If you design a custom mutable reduction, you must ensure isolated containers, a valid combiner, and no state leakage. For small string concatenation, a merge returning immutable values `(a,b) -> a + "|" + b` is easier to verify.
 
-Không nhầm **kết quả cuối là Map unmodifiable** với việc **mọi hoạt động trung gian và các value đều thread-safe**.
+Do not confuse **the final result being an unmodifiable Map** with **all intermediate operations and values being thread-safe**.
 
-## 9. Identity constraint thuộc Collector, không phải một value giả cho merger
+## 9. The Identity Constraint Belongs to the Collector, Not a Dummy Value for the Merger
 
-Theo `Collector` JavaDoc, hai tính chất quan trọng là:
+According to the `Collector` Javadoc, two important properties are:
 
-1. **Identity constraint:** kết hợp một kết quả tích lũy với một container rỗng không làm đổi ý nghĩa kết quả.
-2. **Associativity constraint:** chia công việc thành nhiều phần rồi gộp phải tương đương với việc không chia.
+1. **Identity constraint:** combining an accumulated result with an empty container does not change the result's meaning.
+2. **Associativity constraint:** splitting work into multiple parts and combining them must be equivalent to not splitting.
 
-Mô tả identity:
+Identity description:
 
 ~~~text
 combine(partialMap, emptyMap) ≈ partialMap
 ~~~
 
-Với Map collector, phần tử trung hòa của container là **map rỗng**, không phải một value `U` bắt buộc như `0` cho mọi phép merge. Do đó bạn không cần tìm một “value identity” cho `Integer::max` khi dùng `toUnmodifiableMap`.
+For Map collectors, the container identity element is the **empty map**, not a required `U` value like `0` for every merge operation. Thus, you do not need to invent an "identity value" for `Integer::max` when using `toUnmodifiableMap`.
 
-Một key được tạo khi có value đầu tiên; `mergeFunction` giải quyết các lần va chạm value. Điều quan trọng là **kết quả Map sau nhiều cách tích lũy và gộp tương đương**, không phải merger luôn được gọi từ value trung hòa.
+A key is created on its first value; `mergeFunction` resolves subsequent value collisions. What matters is that **resulting Maps across different accumulation and combination paths are equivalent**, not that the merger is always seeded from a neutral value.
 
-Sự tương đương của các Map thông thường nên kiểm tra bằng `Map.equals`, không bằng reference identity hay thứ tự duyệt.
+Equivalence of regular Maps should be checked with `Map.equals`, not reference identity or iteration order.
 
-## 10. Chính sách duplicate, null và `Map.merge`
+## 10. Duplicate, Null, and `Map.merge` Policies
 
-### 10.1. Duplicate key
+### 10.1. Duplicate keys
 
 ~~~java
 var numbers = java.util.List.of(1, 2, 3);
 
-// Có merger:
+// With merger:
 var sum = numbers.stream().collect(
         java.util.stream.Collectors.toUnmodifiableMap(
                 value -> "total",
@@ -342,27 +342,27 @@ var sum = numbers.stream().collect(
 System.out.println(sum.get("total")); // 6
 ~~~
 
-Nếu bỏ `Integer::sum` và dùng overload hai mapper, key `"total"` bị trùng; collector ném **`IllegalStateException`**. Một mapper tạo key không duy nhất cần chính sách gộp rõ ràng.
+If `Integer::sum` is omitted and the two-mapper overload is used, key `"total"` collides; the collector throws **`IllegalStateException`**. A mapper producing non-unique keys requires an explicit merge policy.
 
-### 10.2. Mapped key/value `null` bị từ chối
+### 10.2. Mapped `null` keys/values are rejected
 
-`toUnmodifiableMap` tạo Map không cho `null` làm key hoặc value. Nếu `keyMapper` hay `valueMapper` trả `null`, thao tác collect ném **`NullPointerException`**. Điều này khác với Map thông thường có thể cho key/value `null` tùy implementation.
+`toUnmodifiableMap` creates a Map that forbids `null` keys and `null` values. If `keyMapper` or `valueMapper` returns `null`, `collect` throws **`NullPointerException`**. This differs from ordinary Maps that may permit `null` keys/values depending on implementation.
 
-Dữ liệu thiếu cần xử lý tại mapper/pipeline hoặc validation có chủ đích. Đừng lặng lẽ biến mọi `null` thành chuỗi rỗng nếu như thế làm mất khác biệt nghiệp vụ.
+Missing data should be handled in the mapper/pipeline or through intentional validation. Do not silently turn every `null` into an empty string if doing so erases a business distinction.
 
-### 10.3. Merger trả về `null` có ý nghĩa đặc biệt
+### 10.3. Merger returning `null` has special meaning
 
-Theo hợp đồng `Map.merge`, nếu remapping function trả về `null`, mapping hiện tại **bị xóa**. Một merger cho `null` vì muốn “tạm thời chưa có kết quả” có thể làm mất key rồi các value đến sau có thể thêm key lại.
+Under the `Map.merge` contract, if the remapping function returns `null`, the current mapping **is removed**. A merger returning `null` to mean "temporarily no result" can delete the key, and later values can re-insert it.
 
-Trong phép tổng hợp số học, **nên dùng merger trả về value khác `null`** trên miền giá trị hợp lệ. Không nên lợi dụng xóa mapping do null nếu chưa chứng minh quy tắc đó kết hợp được và phù hợp với cách parallel combiner hoạt động.
+In numeric aggregations, **use a merger that returns a non-null value** over valid inputs. Do not exploit null-removal unless you have proven the rule is associative and compatible with how the parallel combiner operates.
 
-### 10.4. Không đoán số lần gọi merger
+### 10.4. Do not guess merger invocation counts
 
-Một key chỉ xuất hiện một lần thì không nhất thiết có lời gọi merger. Với parallel Stream, một key có thể được gộp trong từng partition và lại được gộp khi combiner hợp nhất Map. Số lần gọi, thread gọi và thứ tự thực thi callback không nên là một phần của logic nghiệp vụ.
+A key appearing only once may never trigger the merger. In a parallel Stream, a key may be merged within each partition and merged again when the combiner combines Maps. Call count, calling thread, and callback execution order must not be part of business logic.
 
-## 11. Ordered/unordered và Map kết quả
+## 11. Ordered/Unordered Streams and the Resulting Map
 
-Ví dụ nối nhãn theo thứ tự đầu vào:
+Example of joining labels in input order:
 
 ~~~java
 record LogEvent(String category, String label) { }
@@ -382,29 +382,29 @@ var labels = logs.parallelStream().collect(
 System.out.println(labels.get("books")); // A|B|C
 ~~~
 
-Với Stream từ List có thứ tự và collector giữ encounter order, value được kết hợp theo chuỗi ban đầu cho mỗi key. Nhưng khi nguồn không có encounter order hoặc gọi `unordered()`, không thể giả định `A` sẽ đến trước `B`. Nếu yêu cầu độc lập thứ tự, cần phép merge giao hoán hoặc sắp xếp dữ liệu trước.
+With a Stream from an ordered `List` and an order-preserving collector, values are combined in initial sequence order per key. However, when the source lacks an encounter order or `unordered()` is called, you cannot assume `A` precedes `B`. If order-independence is required, use a commutative merge or sort the data first.
 
-Ngoài ra, **Map unmodifiable không đồng nghĩa Map có thứ tự duyệt**. Đối với `Collectors.toUnmodifiableMap`, không nên yêu cầu `map.keySet().iterator().next()` trả một key cụ thể. Khi cần kiểm tra, gọi `map.get(key)` hoặc sắp xếp entry trước khi hiển thị.
+Additionally, **an unmodifiable Map does not mean an ordered-iteration Map**. For `Collectors.toUnmodifiableMap`, do not expect `map.keySet().iterator().next()` to return a specific key. When asserting, call `map.get(key)` or sort entries before printing.
 
-## 12. Parallel Stream không đồng nghĩa concurrent collector
+## 12. Parallel Stream Does Not Mean Concurrent Collector
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `parallelStream()` | Cho phép chia pipeline thành các công việc song song. |
-| `Collector.combiner()` | Hợp nhất kết quả trung gian thành kết quả cuối. |
-| `Collectors.toUnmodifiableMap(...)` | Tạo Map không sửa đổi; sử dụng merger để xử lý key trùng. |
-| `Collectors.toConcurrentMap(...)` | Collector cho mục tiêu concurrent accumulation, có hợp đồng khác. |
-| `Collections.unmodifiableMap(existing)` | View chặn sửa qua view nhưng có thể theo thay đổi của backing map. |
+| `parallelStream()` | Allows the pipeline to split work into parallel tasks. |
+| `Collector.combiner()` | Merges intermediate results into the final result. |
+| `Collectors.toUnmodifiableMap(...)` | Produces an unmodifiable Map; uses a merger to resolve duplicate keys. |
+| `Collectors.toConcurrentMap(...)` | Collector designed for concurrent accumulation, with a different contract. |
+| `Collections.unmodifiableMap(existing)` | View blocking mutation through the view, yet reflecting changes in the backing map. |
 
-Parallel reduction với collector không concurrent thường sử dụng **container riêng cho từng nhánh** rồi kết hợp bằng combiner. Nó không có nghĩa bạn có quyền ghi vào một `HashMap` hoặc `ArrayList` toàn cục từ mọi lambda song song.
+Parallel reduction with a non-concurrent collector typically uses **separate containers per branch** and combines them via `combiner`. It does not give you permission to write to a global `HashMap` or `ArrayList` from parallel lambdas.
 
-Không nên thay `toUnmodifiableMap` bằng `toConcurrentMap` chỉ vì thêm `parallel()`. Hãy chọn dựa trên yêu cầu đầu ra: Map không sửa được hay Map hỗ trợ cập nhật đồng thời; đồng thời xem xét ordering và các đặc tính collector.
+Do not replace `toUnmodifiableMap` with `toConcurrentMap` just because you added `parallel()`. Choose based on the output requirement: an unmodifiable Map or a Map supporting concurrent updates, while also considering ordering and collector characteristics.
 
-**Tính đúng đắn trước hiệu năng:** với số lượng phần tử nhỏ hoặc merge map tốn chi phí, parallel có thể chậm hơn tuần tự. Nếu hiệu năng quan trọng, đo bằng benchmark trên dữ liệu thực tế.
+**Correctness before performance:** for small element counts or costly map merges, parallel execution can be slower than sequential. If performance matters, benchmark with realistic data.
 
-## 13. Chọn chiến lược gộp theo bài toán
+## 13. Choosing a Merge Strategy for the Problem
 
-### 13.1. Đếm số lượng theo từng key
+### 13.1. Counting occurrences per key
 
 ~~~java
 var counts = events.parallelStream().collect(
@@ -416,9 +416,9 @@ var counts = events.parallelStream().collect(
 );
 ~~~
 
-Đây là đoạn minh họa khi lớp `Event`/biến `events` đã tồn tại. Với miền đếm nhỏ trong `int`, `Integer::sum` là merger gọn, kết hợp, không có side effect. Với số phần tử vượt giới hạn `int`, chọn miền rộng hơn hoặc cơ chế đếm chính xác.
+This is an illustrative snippet assuming `Event` and `events` exist. For small counts within `int`, `Integer::sum` is a concise, associative, side-effect-free merger. For counts exceeding `int`, choose a wider range or exact counting mechanism.
 
-### 13.2. Lấy max/min theo key
+### 13.2. Taking max/min per key
 
 ~~~java
 var maximum = sales.parallelStream().collect(
@@ -430,9 +430,9 @@ var maximum = sales.parallelStream().collect(
 );
 ~~~
 
-Nếu value là object nghiệp vụ và cần chọn object lớn nhất theo điểm, hãy định nghĩa **tie-break** rõ ràng khi hai object có cùng điểm; nếu không, bạn có thể nhận một trong nhiều object “cùng lớn nhất” mà không mong muốn.
+If values are business objects and you need the highest-scoring object, define an explicit **tie-breaker** when two objects have equal scores; otherwise, you may get an arbitrary one among tied objects.
 
-### 13.3. Tổng decimal chính xác
+### 13.3. Exact decimal sum
 
 ~~~java
 var totals = payments.parallelStream().collect(
@@ -444,9 +444,9 @@ var totals = payments.parallelStream().collect(
 );
 ~~~
 
-Đoạn này giả định domain `Payment.amount()` trả `BigDecimal` hợp lệ, không null. `BigDecimal::add` không áp dụng làm tròn mỗi bước là phép cộng chính xác phù hợp. Với dữ liệu tiền tệ, nên dùng chuỗi decimal hoặc lượng đơn vị nhỏ nhất, tránh tạo `BigDecimal` từ giá trị `double` đã không chính xác.
+This assumes `Payment.amount()` returns valid non-null `BigDecimal` values. `BigDecimal::add` without per-step rounding is an appropriate exact addition. For monetary data, use decimal strings or minor integer units, avoiding constructing `BigDecimal` from imprecise `double` values.
 
-### 13.4. Tính trung bình: không dùng trung bình từng đôi
+### 13.4. Computing averages: do not use pairwise averaging
 
 ~~~text
 merge(a,b) = (a+b)/2
@@ -455,11 +455,11 @@ merge(merge(2,4),10) = merge(3,10) = 6.5
 merge(2,merge(4,10)) = merge(2,7) = 4.5
 ~~~
 
-Vì vậy đây **không** là merger đúng cho mean cả nhóm. Cách đúng là lưu trạng thái trung gian **`(sum,count)`**, kết hợp hai trạng thái bằng phép cộng `sum` và `count`, rồi tính `sum/count` ở bước cuối. Nếu phù hợp, có thể sử dụng collector thống kê có sẵn (`averagingInt`/`averagingLong` trong grouping), hiểu chính sách floating-point của kết quả.
+Thus, this is **not** a valid merger for a group mean. The right way is to store intermediate state **`(sum,count)`**, combine two states by adding `sum` and `count`, and compute `sum/count` at the end. Where appropriate, use built-in statistical collectors (`averagingInt`/`averagingLong` with grouping), understanding their floating-point policy.
 
-## 14. Kiểm thử hợp đồng một cách có hệ thống
+## 14. Testing the Contract Systematically
 
-Một phép thử đơn giản cho bộ ba:
+A simple triple check:
 
 ~~~java
 static <T> boolean associative(
@@ -471,16 +471,16 @@ static <T> boolean associative(
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(associative(Integer::sum, 10, 5, 2)); // true
 System.out.println(associative((a, b) -> a - b, 10, 5, 2)); // false
 ~~~
 
-Phép thử trên chỉ **phát hiện một phản ví dụ**, không chứng minh kết hợp cho mọi value. Hãy mở rộng bằng các bộ dữ liệu nhiều kích thước, giá trị biên, âm, 0, số lớn, trường hợp null, duplicate key và các tổ hợp ordered/unordered mà ứng dụng hỗ trợ.
+This check only **finds a counterexample**; it does not prove associativity for all values. Expand testing across varied dataset sizes, boundary values, negatives, zero, large numbers, nulls, duplicate keys, and the ordered/unordered combinations your application supports.
 
-Đối với một merger đã được thiết kế đúng:
+For a properly designed merger:
 
 ~~~java
 var seq = sales.stream().collect(
@@ -494,20 +494,20 @@ var par = sales.parallelStream().collect(
 System.out.println(seq.equals(par)); // true
 ~~~
 
-`Map.equals` kiểm tra các ánh xạ key/value chứ không phụ thuộc thứ tự entry. Nếu dùng phép gộp không kết hợp, việc `seq.equals(par)` tình cờ đúng ở một lần chạy **không** chứng minh merger an toàn.
+`Map.equals` compares key/value mappings without depending on entry order. With a non-associative merge, `seq.equals(par)` happening to be true on a single run **does not** prove the merger is safe.
 
-Các kiểm tra tốt khác:
+Other good checks:
 
-- **Associativity** với nhiều bộ ba `a,b,c`.
-- Hàm mapper/merger không mutate source hay state dùng chung.
-- Xử lý rõ `null` và ngoại lệ.
-- Nếu value chứa cấu trúc mutable, bảo đảm quyền sở hữu và bất biến ở mức mong muốn.
-- Không giả định tốc độ, lớp runtime hay thứ tự duyệt Map.
-- Nếu dùng số thực, nêu rõ độ chính xác/dung sai hoặc dùng kiểu tính toán phù hợp.
+- **Associativity** across multiple triples `a,b,c`.
+- Mappers and merger do not mutate the source or shared state.
+- Explicit handling of `null` and exceptions.
+- If values contain mutable structures, verify ownership and desired immutability level.
+- Do not assume speed, runtime class, or Map iteration order.
+- If using floating-point numbers, specify precision/tolerance or use an appropriate numeric type.
 
-## 15. Chương trình Java 17+ hoàn chỉnh, đã kiểm chứng
+## 15. Complete Verified Java 17+ Program
 
-Tạo tệp **`ParallelMapMergeDemo.java`** với nội dung:
+Create the file **`ParallelMapMergeDemo.java`** with the following contents:
 
 ~~~java
 import java.math.BigDecimal;
@@ -603,14 +603,14 @@ public class ParallelMapMergeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 ParallelMapMergeDemo.java
 java ParallelMapMergeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 sum=equivalent
@@ -628,109 +628,109 @@ exact=10000000000000000005
 duplicate key rejected
 ~~~
 
-### 15.1. Giải thích kết quả
+### 15.1. Result Explanation
 
-1. **`sum=equivalent`**: `sequential.equals(parallel)` đúng với dữ liệu và `Integer::sum`; kiểm tra theo Map value, không theo thứ tự duyệt.
-2. **`books=9`, `games=8`**: `books` cộng `4+3+2`; `games` có một value `8`.
-3. **`map update blocked`**: `toUnmodifiableMap` chặn `put` bằng `UnsupportedOperationException`.
-4. **`max books=4`**: phép chọn cực đại có tính kết hợp và không phụ thuộc cách nhóm.
-5. **`labels books=A|B|C`**: phép nối chuỗi kết hợp nhưng không giao hoán; nguồn `List` có thứ tự.
-6. **`subtract left=3` và `subtract right=7`**: phản ví dụ không kết hợp, được tính trực tiếp thay vì dựa vào một partition parallel không ổn định.
-7. **`double left=1.0` và `double right=0.0`**: làm tròn floating-point làm kết quả phụ thuộc cách nhóm.
-8. **`even=500, odd=500`**: song song với 1000 phần tử và merger `Integer::sum` tạo kết quả đếm đúng.
-9. **`exact=10000000000000000005`**: phép `BigDecimal::add` không làm tròn cho giá trị decimal chính xác.
-10. **`duplicate key rejected`**: overload hai mapper không chấp nhận va chạm key.
+1. **`sum=equivalent`**: `sequential.equals(parallel)` holds for this data and `Integer::sum`; verified by Map entries, not iteration order.
+2. **`books=9`, `games=8`**: `books` sums `4+3+2`; `games` has a single value `8`.
+3. **`map update blocked`**: `toUnmodifiableMap` rejects `put` with `UnsupportedOperationException`.
+4. **`max books=4`**: max selection is associative and independent of grouping.
+5. **`labels books=A|B|C`**: string concatenation is associative though not commutative; the `List` source is ordered.
+6. **`subtract left=3` and `subtract right=7`**: non-associative counterexample computed directly rather than relying on an unstable parallel partition.
+7. **`double left=1.0` and `double right=0.0`**: floating-point rounding makes the outcome depend on grouping.
+8. **`even=500, odd=500`**: parallel run over 1000 elements with `Integer::sum` produces exact counts.
+9. **`exact=10000000000000000005`**: `BigDecimal::add` without rounding gives the exact decimal value.
+10. **`duplicate key rejected`**: the two-mapper overload rejects key collisions.
 
-Để giữ stdout ổn định, chương trình **không in** một phép trừ được thực hiện bằng parallel map collector hay thứ tự duyệt Map kết quả. Nó chỉ in các điều kiện thuộc hợp đồng hoặc giá trị phản ví dụ được tính tường minh.
+To keep stdout deterministic, the program **does not print** subtraction run through a parallel map collector or the iteration order of resulting Maps. It only prints contract conditions or explicitly calculated counterexample values.
 
-## 16. Sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| Merger có hai tham số là mặc nhiên an toàn parallel | Không chứng minh tính kết hợp. | Kiểm tra `op(op(a,b),c) == op(a,op(b,c))`. |
-| Dùng phép trừ trong `mergeFunction` rồi tin kết quả luôn đúng | Cách nhóm có thể đổi kết quả. | Gộp các tổng bằng phép cộng, trừ ở bước cuối có ý nghĩa. |
-| Dùng `(a+b)/2` để tính mean nhiều bản ghi | Không kết hợp; bỏ trọng số của các phần. | Gộp `sum/count` rồi chia một lần. |
-| Dùng `Double::sum` mà yêu cầu kết quả bit-for-bit bất biến | Rounding phụ thuộc nhóm. | Xác định dung sai hoặc dùng mô hình chính xác khác. |
-| Đồng nhất kết hợp với giao hoán | Nối chuỗi kết hợp nhưng nhạy thứ tự. | Dùng ordered stream khi cần, hoặc phép giao hoán. |
-| Giả định merger chỉ nhận value ban đầu | Parallel combiner có thể gộp các tổng trung gian. | Thiết kế merger chấp nhận mọi kết quả tích lũy hợp lệ. |
-| Merger ghi counter/Map ngoài để “ghi log” nghiệp vụ | Side effect phụ thuộc cách chạy. | Hàm thuần và metrics riêng. |
-| Merger trả `null` để “bỏ qua” | `Map.merge` có thể xóa key. | Chính sách loại bỏ rõ ràng, tránh null mơ hồ. |
-| Quên overload ba đối số khi key trùng | `IllegalStateException`. | Xác định merge policy khi có duplicate. |
-| Nghĩ Map unmodifiable làm tất cả value immutable | Value mutable vẫn bị sửa được. | Thiết kế value bất biến/defensive copy. |
-| So sánh Map bằng `toString()` | Thứ tự key không cam kết. | Dùng `Map.equals`, `get(key)`. |
-| Cho rằng parallel luôn nhanh hơn | Phân đoạn/gộp map có chi phí. | Benchmark theo workload thực tế. |
+| Any two-arg merger is automatically parallel-safe | Does not prove associativity. | Check `op(op(a,b),c) == op(a,op(b,c))`. |
+| Using subtraction in `mergeFunction` and trusting the result | Grouping can change the result. | Aggregate sums by addition, subtract once at a meaningful final step. |
+| Using `(a+b)/2` for group means | Non-associative; drops partition weights. | Combine `(sum,count)` and divide once. |
+| Using `Double::sum` while expecting bit-identical results | Rounding depends on grouping. | Define tolerance or use an exact model. |
+| Confusing associativity with commutativity | String joining is associative yet order-sensitive. | Use an ordered stream when needed, or a commutative operation. |
+| Assuming merger only receives raw initial values | Parallel combiner may merge intermediate totals. | Design mergers to accept any valid accumulated results. |
+| Merger increments an external counter/Map for "logging" | Side effects depend on execution schedule. | Use pure functions and separate metrics. |
+| Merger returns `null` to "ignore" | `Map.merge` may delete the key. | Use explicit exclusion policies, avoid ambiguous nulls. |
+| Forgetting the 3-arg overload on duplicate keys | `IllegalStateException`. | Define a merge policy when duplicates exist. |
+| Thinking an unmodifiable Map makes all values immutable | Mutable values can still be modified. | Design immutable values / defensive copies. |
+| Comparing Maps via `toString()` | Key order is not guaranteed. | Use `Map.equals`, `get(key)`. |
+| Assuming parallel is always faster | Splitting/merging maps has overhead. | Benchmark on realistic workloads. |
 
-## 17. Bài tập và đáp án
+## 17. Exercises and Answers
 
-**Câu 1.** Hai merger sau có tính kết hợp không?
+**Question 1.** Are the following two mergers associative?
 
 ~~~java
 BinaryOperator<Integer> plus = Integer::sum;
 BinaryOperator<Integer> minus = (a, b) -> a - b;
 ~~~
 
-**Đáp án:** `plus` có tính kết hợp trong số học `int` Java (dù có thể overflow về giá trị). `minus` không, với bộ ba `10,5,2` đã cho kết quả `3` và `7`.
+**Answer:** `plus` is associative in Java `int` arithmetic (though values can overflow). `minus` is not; the triple `10,5,2` yielded `3` and `7`.
 
-**Câu 2.** `(a,b)->a+"|"+b` có kết hợp và giao hoán không?
+**Question 2.** Is `(a,b)->a+"|"+b` associative and commutative?
 
-**Đáp án:** Có tính kết hợp nhưng không giao hoán. Muốn chuỗi theo thứ tự nguồn, cần contract encounter order của pipeline/collector. Với unordered source, không nên đoán thứ tự các giá trị.
+**Answer:** It is associative but not commutative. To keep strings in source order, you need the pipeline/collector's encounter-order contract. With an unordered source, do not assume a fixed value order.
 
-**Câu 3.** Vì sao `mergeFunction` có thể nhận một value đã tổng hợp nhiều bản ghi?
+**Question 3.** Why might `mergeFunction` receive a value already aggregated from multiple records?
 
-**Đáp án:** Parallel Stream tạo các map trung gian theo partition, rồi `Collector.combiner` hợp nhất chúng. Value của một key trong map trung gian có thể đã qua nhiều lần merge.
+**Answer:** Parallel Streams build intermediate maps per partition, and `Collector.combiner` merges them. A key's value in an intermediate map may already have been merged multiple times.
 
-**Câu 4.** Có cần khai báo một value identity bằng 0 khi dùng `Integer::max` không?
+**Question 4.** Do you need to declare an identity value of `0` when using `Integer::max`?
 
-**Đáp án:** Không. `toUnmodifiableMap` tích lũy trên container Map, với map rỗng là trạng thái trung hòa ở mức container; merger giải quyết va chạm value, không nhận identity value tường minh.
+**Answer:** No. `toUnmodifiableMap` accumulates into a Map container, where the empty map is the container-level identity; the merger resolves value collisions and takes no explicit identity value.
 
-**Câu 5.** Vì sao `Double::sum` không bảo đảm cùng kết quả khi thay cây reduction?
+**Question 5.** Why does `Double::sum` not guarantee the same result across different reduction trees?
 
-**Đáp án:** Floating-point làm tròn theo từng phép cộng. `(1e16-1e16)+1` và `1e16+(-1e16+1)` có thể lần lượt là `1.0` và `0.0`.
+**Answer:** Floating-point arithmetic rounds on each addition. `(1e16-1e16)+1` and `1e16+(-1e16+1)` evaluate to `1.0` and `0.0` respectively.
 
-**Câu 6.** Có nên dùng `AtomicInteger` trong merger để quyết định ưu tiên bản ghi theo số lần gọi không?
+**Question 6.** Should you use `AtomicInteger` in a merger to prioritize records by call count?
 
-**Đáp án:** Không. Atomic chỉ giúp thao tác cập nhật counter an toàn, còn số lần gọi/thứ tự gọi không thuộc hợp đồng reduction.
+**Answer:** No. Atomic only makes counter updates thread-safe, whereas invocation count and call order are not part of the reduction contract.
 
-**Câu 7.** Khi mapped key trùng và không truyền merger vào `toUnmodifiableMap` thì sao?
+**Question 7.** What happens when mapped keys collide and no merger is passed to `toUnmodifiableMap`?
 
-**Đáp án:** Collector hai tham số ném `IllegalStateException`. Nếu key trùng hợp lệ, chọn overload ba đối số và merger có tính kết hợp.
+**Answer:** The two-argument collector throws `IllegalStateException`. If duplicate keys are valid, use the three-argument overload with an associative merger.
 
-**Câu 8.** Nếu merger trả `null` thì value `null` được ghi vào Map kết quả không?
+**Question 8.** If the merger returns `null`, is a `null` value written into the resulting Map?
 
-**Đáp án:** Không. Theo ngữ nghĩa `Map.merge`, `null` từ remapping function có thể xóa mapping; không nên dùng như một cách “giữ value null” trong Map unmodifiable.
+**Answer:** No. Under `Map.merge` semantics, `null` from the remapping function can delete the mapping; do not use it as a way to "store a null value" in an unmodifiable Map.
 
-**Câu 9.** Kiểm tra nào đúng khi đối chiếu tuần tự/song song?
+**Question 9.** What checks are valid when comparing sequential vs. parallel execution?
 
-**Đáp án:** `seq.equals(par)` và kiểm tra từng key/value, kèm property tests cho associativity. Không so sánh chuỗi hiển thị Map hoặc reference identity.
+**Answer:** `seq.equals(par)` and per-key/value checks, alongside property tests for associativity. Do not compare Map string representations or reference identity.
 
-**Câu 10.** Vì sao `parallelStream()` không đồng nghĩa phải dùng `toConcurrentMap`?
+**Question 10.** Why does `parallelStream()` not mean you must use `toConcurrentMap`?
 
-**Đáp án:** Parallel reduction có thể dùng container độc lập rồi gọi combiner; collector concurrent có hợp đồng khác. Nếu yêu cầu kết quả Map unmodifiable, `toUnmodifiableMap` vẫn phù hợp miễn merger đúng.
+**Answer:** Parallel reduction can use independent containers and invoke `combiner`; concurrent collectors have a different contract. If an unmodifiable Map result is required, `toUnmodifiableMap` remains suitable as long as the merger is sound.
 
-## 18. Checklist áp dụng vào dự án
+## 18. Project Adoption Checklist
 
-- [ ] Tôi đã chọn overload ba tham số khi mapped keys có thể trùng.
-- [ ] Merger nhận được **hai value trung gian**, không chỉ các bản ghi gốc.
-- [ ] Tôi đã kiểm tra tính **kết hợp** trong miền dữ liệu hợp lệ.
-- [ ] Tôi phân biệt **kết hợp** với **giao hoán** và hiểu yêu cầu encounter order.
-- [ ] Key/value mappers và merger không có side effect nguy hiểm, không sửa Stream source.
-- [ ] Tôi không dựa vào số lần gọi merger, thread hay thứ tự scheduling.
-- [ ] Tôi biết các giá trị `null` bị từ chối và `Map.merge` xử lý null do merger trả về ra sao.
-- [ ] Tôi có chính sách cho integer overflow và floating-point rounding.
-- [ ] Tôi biết Map kết quả không sửa được nhưng các value mutable vẫn có thể thay đổi.
-- [ ] Tôi không dùng thứ tự duyệt Map hay `toString()` làm test kết quả.
-- [ ] Nếu cần exact decimal, tôi xem xét `BigDecimal` và tránh làm tròn ở từng lần merge.
-- [ ] Tôi đã thử cả tuần tự và song song với dữ liệu nhiều duplicate key, giá trị biên.
-- [ ] Tôi chỉ dùng parallel sau khi kiểm tra correctness và đo hiệu năng trên dữ liệu phù hợp.
+- [ ] I chose the three-argument overload when mapped keys can collide.
+- [ ] The merger handles **two intermediate values**, not only raw original records.
+- [ ] I verified **associativity** over the valid data domain.
+- [ ] I distinguished **associativity** from **commutativity** and checked encounter-order requirements.
+- [ ] Key/value mappers and the merger have no unsafe side effects and do not mutate the Stream source.
+- [ ] I do not depend on merger call counts, threads, or scheduling order.
+- [ ] I know `null` values are rejected and how `Map.merge` handles a `null` returned by the merger.
+- [ ] I have policies for integer overflow and floating-point rounding.
+- [ ] I understand the resulting Map is unmodifiable, yet mutable values inside can still be modified.
+- [ ] I do not use Map iteration order or `toString()` in result assertions.
+- [ ] If exact decimals are required, I considered `BigDecimal` and avoided rounding on each merge step.
+- [ ] I tested both sequential and parallel runs with heavy duplicate keys and boundary values.
+- [ ] I only enable parallel execution after verifying correctness and benchmarking on realistic data.
 
-## 19. Tài liệu tham khảo chính thức (còn hiệu lực)
+## 19. Current Official References
 
-- [Java SE 26 — `Collectors.toUnmodifiableMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): overload ba tham số, duplicate key, mergeFunction và chính sách null; API ra đời từ Java 10.
-- [Java SE 25 — `Collector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html): supplier, accumulator, combiner, finisher; identity và associativity constraints.
-- [Java SE 26 — Stream package, Associativity](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html#Associativity): lý do reduction cần tính kết hợp để phân đoạn song song.
-- [Java SE 26 — `Map.merge`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#merge(K,V,java.util.function.BiFunction)): hợp đồng merge và trường hợp merger trả về null.
+- [Java SE 26 — `Collectors.toUnmodifiableMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): three-argument overload, duplicate keys, `mergeFunction`, and null policy; API introduced in Java 10.
+- [Java SE 25 — `Collector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html): supplier, accumulator, combiner, finisher; identity and associativity constraints.
+- [Java SE 26 — Stream package, Associativity](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html#Associativity): why reduction requires associativity for parallel partitioning.
+- [Java SE 26 — `Map.merge`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html#merge(K,V,java.util.function.BiFunction)): merge contract and the case where the merger returns null.
 - [Java SE 26 — `Stream`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): encounter order, parallel, stateless/non-interfering.
-- [Java SE 26 — `BigDecimal`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html): arithmetic exact decimal và MathContext khi cần.
-- [Java SE 26 — `Collectors.toConcurrentMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): collector concurrent với mục đích khác Map unmodifiable.
+- [Java SE 26 — `BigDecimal`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html): exact decimal arithmetic and `MathContext` when needed.
+- [Java SE 26 — `Collectors.toConcurrentMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): concurrent collector with a different purpose than an unmodifiable Map.
 
-**Ghi nhớ:** Trong Collector bản đồ của Java, parallel Stream được phép **chia rồi kết hợp** các kết quả trung gian. Một `mergeFunction` đáng tin phải **kết hợp được**, không có side effect gây phụ thuộc lịch chạy, xử lý đúng thứ tự khi cần và tuân thủ chính sách `null`/duplicate/kiểu số. Đừng coi một lần chạy có kết quả đúng là bằng chứng hợp đồng gộp đã đúng.
+**Remember:** In Java Map Collectors, a parallel Stream is free to **split and combine** intermediate results. A reliable `mergeFunction` must be **associative**, free of schedule-dependent side effects, handle order properly when needed, and obey policies on `null`, duplicates, and numeric types. Never treat a single run returning the right value as proof that the merge contract is sound.

@@ -1,62 +1,62 @@
-# LinkedBlockingDeque có giới hạn dung lượng
+# Capacity-Bounded LinkedBlockingDeque
 
-## 1. Vì sao một deque đồng thời cần giới hạn?
+## 1. Why does a concurrent deque need a bound?
 
-`LinkedBlockingDeque<E>` là một hàng đợi hai đầu, hỗ trợ nhiều luồng thêm/lấy phần tử và có các thao tác chờ khi chưa thể thực hiện ngay.
+`LinkedBlockingDeque<E>` is a double-ended queue that supports multiple threads adding/removing elements and provides waiting operations when an operation cannot proceed immediately.
 
-Nếu bên tạo công việc nhanh hơn bên xử lý, số công việc đang chờ có thể tăng liên tục. Đặt giới hạn dung lượng giúp ứng dụng kiểm soát lượng **phần tử nằm trong deque**, rồi chọn cách phản ứng khi hết chỗ:
+If the work producer is faster than the processor, the number of pending work items can grow continuously. Setting a capacity bound helps the application control the number of **elements residing in the deque**, and then choose how to react when space runs out:
 
-- Không chờ và báo không nhận được phần tử.
-- Chờ đến khi có chỗ.
-- Chờ trong một thời hạn rồi báo thất bại.
-- Xem đầy là trạng thái lỗi và ném ngoại lệ.
+- Do not wait and report that the element could not be accepted.
+- Wait until space becomes available.
+- Wait for a time limit and then report failure.
+- Treat being full as an error state and throw an exception.
 
-Giới hạn dung lượng là một phần của cơ chế phản hồi áp lực tải (backpressure): tốc độ nhận thêm việc phải gắn với khả năng giải phóng chỗ trống. Nó không tự làm bên xử lý nhanh hơn.
+Capacity bounding is part of a backpressure mechanism: the rate of accepting new work must be tied to the ability to free space. It does not by itself make the processor faster.
 
-Đây vẫn là API hiện hành; xem [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+This remains a current API; see [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-## 2. Tạo deque có dung lượng cố định
+## 2. Creating a fixed-capacity deque
 
 ```java
 BlockingDeque<String> jobs = new LinkedBlockingDeque<>(100);
 ```
 
-Đoạn minh họa tạo deque chứa tối đa 100 phần tử tại một thời điểm.
+This snippet creates a deque holding at most 100 elements at a time.
 
-- Tham số capacity phải lớn hơn 0.
-- Dung lượng là giới hạn cố định của đối tượng, không phải “sức chứa ban đầu rồi tự tăng”.
-- Hai đầu dùng chung một giới hạn; không phải 100 phần tử mỗi đầu.
-- Phần tử null không được chấp nhận.
-- `clear()` xóa dữ liệu nhưng không đổi giới hạn đã cấu hình.
+- The `capacity` parameter must be greater than 0.
+- Capacity is a fixed limit of the object, not an "initial capacity that automatically grows."
+- Both ends share a single limit; it is not 100 elements per end.
+- `null` elements are not accepted.
+- `clear()` removes data but does not change the configured limit.
 
-Constructor không truyền dung lượng dùng `Integer.MAX_VALUE`. Đây là một giới hạn rất lớn, không phải một chính sách bảo vệ bộ nhớ phù hợp cho mọi ứng dụng.
+The no-argument constructor uses `Integer.MAX_VALUE`. That is a very large limit, not a memory-protection policy suitable for every application.
 
-Constructor nhận một collection cũng dùng dung lượng `Integer.MAX_VALUE`, không tự biến kích thước collection đầu vào thành giới hạn nhỏ. Nếu muốn giới hạn rõ, tạo bằng constructor nhận capacity rồi nạp dữ liệu theo quy tắc đã chọn. Xem [các constructor LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+The constructor taking a collection also uses a capacity of `Integer.MAX_VALUE`; it does not turn the input collection's size into a small limit. If you want an explicit bound, create the deque with the capacity constructor and populate it according to your chosen rule. See [LinkedBlockingDeque constructors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-Lớp dùng các nút liên kết được tạo khi chèn. Đặt capacity không có nghĩa đã đặt trước toàn bộ bộ nhớ cho capacity đối tượng công việc.
+The class uses linked nodes allocated on insertion. Setting a capacity does not preallocate memory for `capacity` job objects.
 
-## 3. Chọn phương thức theo cách xử lý khi đầy
+## 3. Choosing methods by how fullness is handled
 
-Hai đầu có các họ phương thức tương ứng:
+Both ends have corresponding method families:
 
-| Khi thêm mà deque đầy | Đầu trước | Đầu sau |
+| When adding while deque is full | Front end | Back end |
 | --- | --- | --- |
-| Ném `IllegalStateException` | `addFirst(e)` | `addLast(e)` |
-| Báo false, không chờ có chỗ | `offerFirst(e)` | `offerLast(e)` |
-| Chờ có chỗ | `putFirst(e)` | `putLast(e)` |
-| Chờ có chỗ với thời hạn | `offerFirst(e, t, unit)` | `offerLast(e, t, unit)` |
+| Throw `IllegalStateException` | `addFirst(e)` | `addLast(e)` |
+| Return `false`, without waiting for space | `offerFirst(e)` | `offerLast(e)` |
+| Wait for space | `putFirst(e)` | `putLast(e)` |
+| Wait for space with a timeout | `offerFirst(e, t, unit)` | `offerLast(e, t, unit)` |
 
-`putFirst/putLast` và các overload có thời hạn có thể ném `InterruptedException`. Khi thời hạn chờ thêm kết thúc mà chưa chèn được, timed offer trả false.
+`putFirst`/`putLast` and the timed overloads can throw `InterruptedException`. When the wait timeout expires without inserting, a timed `offer` returns `false`.
 
-Đây là khác biệt về **chính sách chờ chỗ trống**. Không nên dùng từ “không bao giờ chặn” cho offer rồi suy rằng nó không có bất kỳ tranh chấp nội bộ nào. Xem [bảng hợp đồng BlockingDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+This is a difference in **waiting policy for free space**. You should not describe `offer` as "never blocks" and infer that it has no internal contention whatsoever. See the [BlockingDeque contract table](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-Khi lấy dữ liệu cũng có các lựa chọn tương ứng: remove ném ngoại lệ nếu rỗng, poll trả null, take chờ có phần tử, timed poll chờ trong thời hạn. Trong bài, chúng chủ yếu được dùng để giải phóng chỗ cho bên thêm.
+Removal also has corresponding options: `remove` throws an exception if empty, `poll` returns `null`, `take` waits for an element, and timed `poll` waits up to a timeout. In this article, they are primarily used to free space for the inserting side.
 
-## 4. Ví dụ đầy đủ chạy trên Java 17+
+## 4. Complete example runnable on Java 17+
 
-Chương trình kiểm tra trạng thái đầy theo cách xác định, sau đó dùng một bên tạo và một bên tiêu thụ để chuyển ba công việc qua deque dung lượng 2.
+The program tests the full state deterministically, then uses one producer and one consumer to transfer three jobs through a capacity-2 deque.
 
-Tệp `BoundedDequeDemo.java`:
+File `BoundedDequeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -123,14 +123,14 @@ public class BoundedDequeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 BoundedDequeDemo.java
 java BoundedDequeDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 full=[A, B]
@@ -148,147 +148,147 @@ final remaining=2
 capacity zero=IllegalArgumentException
 ```
 
-## 5. Điều gì diễn ra khi đã đầy?
+## 5. What happens when full?
 
-### Hai đầu không có hai kho chỗ trống riêng
+### Both ends do not have separate capacity pools
 
-Sau khi thêm A và B vào cuối, dung lượng 2 đã đầy. `offerFirst("C")` vẫn thất bại dù đang thêm ở đầu khác.
+After adding `A` and `B` at the tail, capacity 2 is full. `offerFirst("C")` still fails even though it inserts at the other end.
 
-Dung lượng xét toàn deque. Thêm đầu hay thêm cuối chỉ quyết định vị trí trong dãy, không tạo thêm chỗ.
+Capacity applies to the entire deque. Inserting at the front or back only determines position in the sequence, not extra capacity.
 
-### add và offer biểu diễn thất bại khác nhau
+### add and offer express failure differently
 
-`addLast("C")` ném `IllegalStateException`; `offerFirst("C")` trả false. Không được bỏ qua false rồi coi công việc đã được nhận.
+`addLast("C")` throws `IllegalStateException`; `offerFirst("C")` returns `false`. Do not ignore `false` and treat the job as accepted.
 
-Chương trình bắt đúng loại ngoại lệ mong đợi. Nếu add không ném lỗi khi đầy, nó chủ động ném `AssertionError` để ca kiểm tra thất bại.
+The program catches the expected exception type. If `add` does not throw when full, it actively throws `AssertionError` so the check fails.
 
-### Timed offer không tự xóa phần tử cũ
+### Timed offer does not evict old elements
 
-Trong giai đoạn kiểm tra đầy chưa có luồng tiêu thụ. Vì không ai giải phóng chỗ, timed offer trả false sau khi không chèn được trong thời hạn.
+During the fullness check there is no consumer thread. Since no one frees space, timed `offer` returns `false` after failing to insert within the timeout.
 
-Nó không bỏ A hoặc B để lấy chỗ cho C. Giới hạn dung lượng không tự chọn chính sách loại bỏ việc cũ hay việc mới.
+It does not drop `A` or `B` to make room for `C`. Capacity limits do not automatically choose an eviction policy for old or new work.
 
-Mốc 20 mili giây trong ví dụ chỉ là thời hạn yêu cầu của API. Không dùng stdout để suy rằng thời gian thực tế luôn chính xác 20 mili giây trên mọi máy và lịch chạy.
+The 20-millisecond mark in the example is only the timeout requested from the API. Do not use stdout to infer that actual elapsed time is always exactly 20 milliseconds on every machine and schedule.
 
-### Lấy ra một phần tử tạo lại chỗ trống
+### Removing one element recreates free space
 
-`removeFirst()` trả A, còn `[B]`. `offerFirst("C")` sau đó thành công, dãy là `[C, B]`.
+`removeFirst()` returns `A`, leaving `[B]`. `offerFirst("C")` then succeeds, resulting in `[C, B]`.
 
-Ví dụ này cho thấy thứ tự hai đầu hoạt động độc lập với giới hạn dung lượng: khi có chỗ, có thể thêm đúng phía cần dùng.
+This example shows that double-ended ordering works independently of the capacity limit: once space exists, you can insert at whichever end is needed.
 
-## 6. put và take phối hợp qua khả năng chờ
+## 6. put and take coordinate through waiting
 
-Giai đoạn thứ hai bắt đầu sau `clear()`, với dung lượng còn lại là 2.
+The second phase starts after `clear()`, with remaining capacity 2.
 
-Luồng chính gọi `putLast` cho job-1, job-2 và job-3. Luồng consumer gọi `takeFirst` ba lần.
+The main thread calls `putLast` for `job-1`, `job-2`, and `job-3`. The consumer thread calls `takeFirst` three times.
 
-- Khi deque rỗng, consumer có thể chờ ở take.
-- Khi deque đầy, bên tạo có thể chờ ở put.
-- Một lần lấy giải phóng chỗ cho bên thêm.
-- Một lần thêm cung cấp dữ liệu cho bên lấy.
+- When the deque is empty, the consumer can wait in `take`.
+- When the deque is full, the producer can wait in `put`.
+- A removal frees space for the inserter.
+- An insertion supplies data for the taker.
 
-Lịch chạy thực tế quyết định lời gọi nào đã phải đợi và đợi bao lâu. Chương trình không dùng sleep và không giả định put thứ ba chắc chắn phải bị chặn trong mọi lần chạy.
+The actual runtime schedule decides which calls wait and for how long. The program uses no `sleep` and does not assume the third `put` is guaranteed to block on every run.
 
-Với một bên tạo thêm cuối theo thứ tự cố định và một bên lấy đầu, kết quả được tiêu thụ là FIFO: `job-1, job-2, job-3`. Nếu có nhiều bên tạo, thứ tự xen kẽ giữa các bên phụ thuộc những lần chèn thực sự thành công; không suy ra thứ tự từ tên luồng.
+With a single producer appending in fixed order and a single consumer taking from the head, the consumed result is FIFO: `job-1, job-2, job-3`. With multiple producers, interleaving between them depends on which insertions actually succeed; do not infer ordering from thread names.
 
-Danh sách `consumed` trong ví dụ chỉ được consumer sửa. Luồng chính đọc nó sau `join()`, khi consumer đã kết thúc, nên không có truy cập sửa/đọc đồng thời vào `ArrayList` đó.
+The `consumed` list in the example is modified only by the consumer. The main thread reads it after `join()`, once the consumer has finished, so there is no concurrent write/read access to that `ArrayList`.
 
-Khả năng bàn giao dữ liệu giữa các luồng là một phần của hợp đồng `BlockingDeque`; xem [BlockingDeque: memory consistency effects](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+Handing off data between threads is part of the `BlockingDeque` contract; see [BlockingDeque: memory consistency effects](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-## 7. remainingCapacity không phải một quyền đặt chỗ
+## 7. remainingCapacity is not a reservation
 
-Với deque dung lượng C và một trạng thái ổn định:
+For a deque of capacity `C` in a stable state:
 
 ```text
-remainingCapacity = C - số phần tử hiện có
+remainingCapacity = C - current element count
 ```
 
-Nhưng trong mã nhiều luồng, quan sát chỗ trống rồi chèn là hai thao tác riêng:
+In multithreaded code, however, observing free space and inserting are two separate operations:
 
 ```java
-// Khong dung de bao dam chac chan lan them se thanh cong.
+// Do not use this to guarantee that the add will succeed.
 if (jobs.remainingCapacity() > 0) {
     jobs.addLast(job);
 }
 ```
 
-Một luồng khác có thể lấy mất chỗ trống trước lần add. Mỗi phép gọi vẫn đúng hợp đồng, nhưng chuỗi quyết định của ứng dụng chưa nguyên tử.
+Another thread can take the free slot before the `add` call. Each individual call obeys its contract, but the application's decision sequence is not atomic.
 
-Hãy gọi trực tiếp phương thức có chính sách mong muốn:
+Call the method with the desired policy directly:
 
 ```java
-// jobs la BlockingDeque<Job>, job la mot cong viec hop le.
+// jobs is BlockingDeque<Job>, job is a valid work item.
 boolean accepted = jobs.offerLast(job);
 if (!accepted) {
-    // Xu ly viec khong duoc nhan theo chinh sach cua ung dung.
+    // Handle unaccepted work according to application policy.
 }
 ```
 
-Đây là mã minh họa, không phải chương trình độc lập.
+This is an illustrative snippet, not a standalone program.
 
-Dùng `remainingCapacity` hoặc `size` để quan sát, giám sát và chẩn đoán; không coi số vừa đọc là một suất trống đã được giữ riêng cho luồng đó. Xem [BlockingQueue.remainingCapacity](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+Use `remainingCapacity` or `size` for observation, monitoring, and diagnostics; do not treat the value read as a slot reserved exclusively for that thread. See [BlockingQueue.remainingCapacity](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
 
-## 8. Giới hạn số phần tử không phải giới hạn toàn bộ bộ nhớ
+## 8. Bounding element count is not bounding all memory
 
-Capacity đếm các phần tử còn nằm trong deque. Nó không đo:
+Capacity counts the elements still residing in the deque. It does not measure:
 
-- Kích thước dữ liệu mà từng phần tử tham chiếu tới.
-- Công việc đã được lấy ra nhưng vẫn đang xử lý.
-- Candidate mà các luồng tạo đã dựng xong và đang giữ trong lúc chờ put.
-- Công việc được lưu ở bộ đệm khác hoặc hàng đợi khác của hệ thống.
+- The size of data each element references.
+- Work already taken out and still being processed.
+- Candidates that producer threads have already constructed and are holding while waiting to `put`.
+- Work stored in other buffers or other queues in the system.
 
-Vì vậy capacity 100 không chứng minh ứng dụng chỉ dùng bộ nhớ cho đúng 100 công việc. Nếu cần kiểm soát cả số công việc đang xử lý, kích thước tải hoặc tổng tài nguyên, phải thiết kế thêm cơ chế quản lý phù hợp.
+Therefore, a capacity of 100 does not prove the application uses memory for only 100 jobs. If you need to control in-flight job count, payload sizes, or total resources, you must design additional management mechanisms.
 
-Tương tự, nhận thành công vào deque chỉ nghĩa là phần tử đã được xếp vào đó. Nó không có nghĩa công việc đã xử lý xong, đã lưu bền hay có thể phục hồi sau khi tiến trình dừng.
+Similarly, successfully accepting an item into the deque only means the element has been placed there. It does not mean the job has finished processing, been durably persisted, or can be recovered after the process stops.
 
-## 9. Chọn phản ứng khi hết chỗ
+## 9. Choosing how to react when space runs out
 
-### Chờ bằng put
+### Waiting with put
 
-Phù hợp khi bên tạo có thể chậm lại và có một bên khác chắc chắn tiếp tục giải phóng chỗ. Cần có chính sách ngắt/hủy và theo dõi thời gian chờ nếu nghiệp vụ yêu cầu.
+Appropriate when the producer can slow down and another party is guaranteed to keep freeing space. You need an interruption/cancellation policy and wait-time monitoring if business logic requires it.
 
-Không gọi put vô thời hạn trên một luồng không được phép chờ lâu mà chưa thiết kế rõ hậu quả.
+Do not call `put` indefinitely on a thread that is not allowed to wait long without explicitly designing for the consequences.
 
-### Offer không chờ hoặc có thời hạn
+### Non-blocking or timed offer
 
-Phù hợp khi nơi gọi phải đưa ra quyết định tiếp nhận trong một thời gian giới hạn. Khi nhận false, ứng dụng phải chủ động chọn báo bận, thử lại theo chính sách, chuyển hướng hoặc một hành vi khác.
+Appropriate when the caller must make an admission decision within a bounded time. Upon receiving `false`, the application must actively choose to report busy, retry by policy, reroute, or take another defined action.
 
-Đừng thử lại ngay trong vòng lặp nóng vô hạn khi consumer đang quá tải. Bounded deque chỉ hữu ích nếu nơi gọi xử lý kết quả tiếp nhận một cách có ý nghĩa.
+Do not retry immediately in a hot infinite loop while the consumer is overloaded. A bounded deque is only useful if the caller handles the admission result meaningfully.
 
-### Add khi đầy là lỗi theo giả định chương trình
+### add when full is an error under program assumptions
 
-Add hợp lý nếu hợp đồng của đoạn mã cho rằng chắc chắn còn chỗ và đầy là một sai lệch cần phát hiện. Nếu đầy là trạng thái bình thường của tải, offer thường biểu diễn nhánh ấy rõ hơn việc dùng ngoại lệ làm luồng điều khiển chính.
+`add` makes sense if the code's contract assumes space is guaranteed and fullness is a defect that must be detected. If being full is a normal load state, `offer` usually expresses that branch more clearly than using exceptions for primary control flow.
 
-Không tự động xóa dữ liệu cũ để “chữa đầy” trừ khi nghiệp vụ đã định nghĩa rõ chính sách loại bỏ.
+Do not automatically delete old data to "fix being full" unless the business logic explicitly defines an eviction policy.
 
-## 10. Vòng đời luồng và ngắt
+## 10. Thread lifecycle and interruption
 
-Dung lượng hữu hạn tạo ra khả năng chờ, nên cũng có thể làm lộ lỗi phối hợp:
+Finite capacity introduces waiting, so it can also expose coordination bugs:
 
-- Một luồng tự thêm nhiều hơn capacity mà không có ai lấy có thể dừng ở put.
-- Nếu chỉ khởi động producer, chờ producer xong rồi mới chạy consumer, producer có thể không bao giờ xong.
-- Nếu mọi worker trong một nhóm đều đang chờ thêm và không còn worker lấy, hệ thống không tiến triển.
-- Giữ một khóa ngoài trong lúc chờ put, trong khi consumer cần khóa ấy để lấy hoặc xử lý, có thể tạo vòng chờ.
+- A single thread adding more items than capacity with no taker can stall in `put`.
+- If you start the producer, wait for the producer to finish, and only then start the consumer, the producer may never finish.
+- If every worker in a pool is waiting to add and no worker is taking, the system makes no progress.
+- Holding an external lock while waiting in `put`, when the consumer needs that lock to take or process, can create a wait cycle.
 
-Ví dụ khởi động consumer trước khi luồng chính đưa ba việc vào. Số lần lấy được thỏa thuận trước là ba; không giả vờ rằng deque tự biết khi nào đã hết công việc của toàn hệ thống.
+The example starts the consumer before the main thread puts three items in. The number of items to take is agreed in advance as three; do not pretend the deque knows on its own when the entire system is out of work.
 
-`BlockingQueue/BlockingDeque` không tự có một thao tác đóng tổng quát để báo không còn phần tử nào được thêm nữa. Ứng dụng thực tế cần quy tắc kết thúc/hủy phù hợp; xem [BlockingQueue và vòng đời](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+`BlockingQueue`/`BlockingDeque` does not provide a general close operation to signal no more elements will be added. Real applications need proper termination/cancellation rules; see [BlockingQueue and lifecycle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
 
-Khi bắt `InterruptedException` mà không truyền tiếp, cần có chính sách hủy và thường khôi phục trạng thái ngắt bằng `Thread.currentThread().interrupt()`. Ví dụ minh họa đường chạy bình thường không phát sinh ngắt; hệ thống thật còn cần phối hợp hủy producer và consumer để không để một phía chờ mãi.
+When catching `InterruptedException` without propagating it, you need a cancellation policy and should typically restore the interrupt state with `Thread.currentThread().interrupt()`. The example demonstrates the normal path without interruption; real systems also need coordinated cancellation of producers and consumers so neither side waits forever.
 
-## 11. Chọn dung lượng và kiểm thử
+## 11. Choosing capacity and testing
 
-Dung lượng nên dựa trên nhịp tạo/tiêu thụ, mức tăng tải ngắn hạn có thể chấp nhận, độ trễ chờ và giới hạn tài nguyên. Dung lượng lớn có thể giữ được đợt tăng tải lâu hơn nhưng cũng giữ nhiều công việc chờ hơn; nó không giải quyết một tình trạng bên tạo luôn nhanh hơn bên xử lý trong dài hạn.
+Capacity should be based on production/consumption rates, acceptable short-term load bursts, wait latency, and resource limits. Larger capacity can absorb longer bursts but holds more queued work; it does not solve a situation where the producer is persistently faster than the processor over the long run.
 
-Các ca kiểm thử cần có:
+Test cases should cover:
 
-1. Capacity bằng 1 hoặc 2 để dễ đi qua trạng thái rỗng/đầy.
-2. Thêm ở cả hai đầu khi giới hạn chung đã đầy.
-3. Offer false, add đúng ngoại lệ và timed offer hết thời hạn.
-4. Lấy một phần tử rồi thêm lại thành công.
-5. Clear giữ nguyên khả năng chứa tối đa đã cấu hình.
-6. Producer và consumer cùng tiến triển, kiểm tra số lượng/thứ tự theo mô hình sử dụng.
-7. Ngắt hoặc hủy khi đang chờ, với chính sách kết thúc rõ ràng.
-8. Khởi tạo capacity không dương bị từ chối.
+1. Capacity of 1 or 2 to easily exercise empty/full transitions.
+2. Adding at both ends when the shared bound is full.
+3. `offer` returning `false`, `add` throwing the right exception, and timed `offer` expiring.
+4. Removing one element and then successfully adding again.
+5. `clear` preserving the configured maximum capacity.
+6. Producer and consumer making progress together, verifying counts/order according to the usage model.
+7. Interrupting or cancelling while waiting, with a clear shutdown policy.
+8. Non-positive capacity rejected at construction.
 
-Bài tập: đổi capacity của ví dụ từ 2 xuống 1, cập nhật phần chuẩn bị dữ liệu đầy cho phù hợp rồi chạy lại giai đoạn producer–consumer. Giải thích vì sao vẫn có thể chuyển ba công việc nhưng không bao giờ cần chứa đồng thời cả ba trong deque.
+Exercise: change the example's capacity from 2 down to 1, update the full-state setup accordingly, and rerun the producer–consumer phase. Explain why three jobs can still be transferred even though all three never need to reside in the deque simultaneously.

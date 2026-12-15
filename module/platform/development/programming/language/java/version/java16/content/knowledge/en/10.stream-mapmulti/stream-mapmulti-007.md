@@ -1,18 +1,18 @@
-# Tách mapper thành method reference có chữ ký rõ ràng
+# Extracting the Mapper into a Method Reference with a Clear Signature
 
-Mapper của `Stream.mapMulti` có nhiệm vụ nhận một phần tử nguồn và phát không, một hoặc nhiều giá trị xuống pipeline bằng một `Consumer`. Khi logic phát kết quả ngắn, lambda trực tiếp thường dễ đọc. Khi logic dài hơn, được dùng lại hoặc thuộc về kiểu dữ liệu nguồn, ta có thể tách nó thành một phương thức riêng rồi truyền method reference vào `mapMulti`.
+The mapper of `Stream.mapMulti` is responsible for taking a source element and emitting zero, one, or many values downstream using a `Consumer`. When emission logic is short, an inline lambda is usually easy to read. When the logic is longer, reused, or belongs to the source data type, you can extract it into a separate method and pass a method reference to `mapMulti`.
 
-Điều quan trọng là chữ ký phương thức được tham chiếu phải tương thích với functional interface `BiConsumer` mà `mapMulti` yêu cầu. Với Stream nguồn kiểu `T` và Stream kết quả kiểu `R`, dạng chữ ký dễ nhận biết nhất là:
+The key is that the referenced method's signature must be compatible with the `BiConsumer` functional interface required by `mapMulti`. For a source Stream of type `T` and a resulting Stream of type `R`, the most recognizable signature form is:
 
 ```java
 void emitResults(T source, Consumer<R> downstream)
 ```
 
-Phương thức nhận phần tử nguồn trước, Consumer phát kết quả sau và gọi `accept` cho từng giá trị cần gửi xuống pipeline.
+The method receives the source element first, the emitting Consumer second, and calls `accept` for each value to send downstream.
 
-## 1. Nhắc lại chữ ký mapper của mapMulti
+## 1. Reviewing the Mapper Signature of mapMulti
 
-Phương thức generic trên `Stream<T>` có chữ ký:
+The generic method on `Stream<T>` has the signature:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -20,12 +20,12 @@ Phương thức generic trên `Stream<T>` có chữ ký:
 )
 ```
 
-Mapper là một `BiConsumer`, vì vậy nó nhận hai đối số và không trả về kết quả trực tiếp:
+The mapper is a `BiConsumer`, so it takes two arguments and returns no result directly:
 
-1. Đối số thứ nhất là phần tử nguồn kiểu `T`.
-2. Đối số thứ hai là Consumer dùng để phát phần tử kết quả kiểu `R`.
+1. The first argument is the source element of type `T`.
+2. The second argument is the Consumer used to emit result elements of type `R`.
 
-Một lambda tương ứng có dạng (đoạn mã minh họa bên trong một pipeline):
+A corresponding lambda looks like this (illustrative snippet inside a pipeline):
 
 ```java
 source.<String>mapMulti((element, emit) -> {
@@ -33,11 +33,11 @@ source.<String>mapMulti((element, emit) -> {
 });
 ```
 
-Ta có thể chuyển phần thân lambda thành một phương thức có cùng hai tham số, sau đó thay lambda bằng method reference. Cách này giữ nguyên cách hoạt động của pipeline; chỉ thay đổi nơi đặt logic mapper.
+You can move the lambda body into a method with the same two parameters, then replace the lambda with a method reference. This preserves the pipeline's behavior; only the location of the mapper logic changes.
 
-## 2. Tách mapper thành static method
+## 2. Extracting the Mapper into a Static Method
 
-Ví dụ, mỗi đơn hàng có nhiều dòng hàng và ta muốn phát SKU của những dòng có số lượng dương. Logic này có thể được đặt trong một static method:
+For example, each order has multiple line items and we want to emit the SKUs of items with positive quantities. This logic can be placed in a static method:
 
 ```java
 import java.util.List;
@@ -66,19 +66,19 @@ class OrderMapper {
 }
 ```
 
-Method reference:
+The method reference:
 
 ```java
 OrderMapper::emitAvailableSkus
 ```
 
-được dùng ở vị trí mapper của `mapMulti`. Chữ ký phương thức `emitAvailableSkus(Order, Consumer<String>)` tương thích với mapper nhận một `Order` và một Consumer phát `String`.
+is used as the mapper for `mapMulti`. The method signature `emitAvailableSkus(Order, Consumer<String>)` is compatible with a mapper receiving an `Order` and a Consumer emitting `String`.
 
-Với mỗi đơn hàng, Stream gọi phương thức này một lần. Phương thức duyệt các dòng hàng và gọi `emit.accept` cho từng SKU hợp lệ. Đơn hàng không có dòng hàng hợp lệ sẽ không phát phần tử đầu ra.
+For each order, the Stream calls this method once. The method iterates through the line items and calls `emit.accept` for each valid SKU. Orders without valid line items emit no output elements.
 
-## 3. Chữ ký phương thức phải khớp thứ tự tham số
+## 3. Method Signature Must Match Parameter Order
 
-Thứ tự tham số rất quan trọng. `mapMulti` truyền phần tử nguồn trước và Consumer sau. Vì vậy, helper method cũng nên nhận tham số theo thứ tự đó:
+Parameter order matters. `mapMulti` passes the source element first and the Consumer second. Therefore, the helper method should also accept its parameters in that order:
 
 ```java
 import java.util.List;
@@ -103,19 +103,19 @@ class ProductMapper {
 }
 ```
 
-Một phương thức chỉ nhận Consumer mà không nhận phần tử nguồn không thể thay thế trực tiếp mapper theo dạng static reference này. Tương tự, phương thức nhận Consumer trước rồi mới nhận phần tử nguồn không khớp thứ tự tham số của functional descriptor.
+A method that takes only a Consumer without the source element cannot directly replace the mapper in this static reference form. Likewise, a method taking the Consumer first and the source element second does not match the parameter order of the functional descriptor.
 
-Hãy kiểm tra ba điểm khi tạo helper method:
+Check three points when creating a helper method:
 
-- Tham số thứ nhất nhận được kiểu phần tử nguồn.
-- Tham số thứ hai nhận được Consumer tương thích với kiểu phần tử đầu ra.
-- Phương thức thực hiện việc phát kết quả bằng `accept`.
+- The first parameter accepts the source element type.
+- The second parameter accepts a Consumer compatible with the output element type.
+- The method emits results by calling `accept`.
 
-## 4. Dùng unbound instance method reference
+## 4. Using an Unbound Instance Method Reference
 
-Nếu logic phát kết quả thuộc về chính đối tượng nguồn, ta có thể định nghĩa phương thức trên kiểu của phần tử đó. Khi ấy method reference dạng `TypeName::instanceMethod` có thể dùng trực tiếp.
+If the emission logic belongs to the source object itself, you can define the method on that element's type. Then a method reference of the form `TypeName::instanceMethod` can be used directly.
 
-Ví dụ, mỗi bài viết tự biết cách phát các thẻ hợp lệ của nó:
+For example, each article knows how to emit its own valid tags:
 
 ```java
 import java.util.List;
@@ -140,22 +140,22 @@ class ArticleSearch {
 }
 ```
 
-Ở đây, `Article::emitTags` là unbound instance method reference. Đối số thứ nhất do Stream truyền vào trở thành đối tượng nhận lời gọi phương thức; đối số thứ hai được truyền vào tham số `emit`.
+Here, `Article::emitTags` is an unbound instance method reference. The first argument passed by the Stream becomes the receiver of the method call; the second argument is passed into the `emit` parameter.
 
-Có thể hiểu cách ánh xạ như sau:
+The mapping works as follows:
 
-| Mapper cần nhận | Phương thức trên Article |
+| What the mapper expects | Method on Article |
 |---|---|
-| `Article article` | Receiver của `article.emitTags(...)` |
-| `Consumer<String> emit` | Tham số của `emitTags` |
+| `Article article` | Receiver of `article.emitTags(...)` |
+| `Consumer<String> emit` | Parameter of `emitTags` |
 
-Cách viết này phù hợp khi việc phát các giá trị con là trách nhiệm tự nhiên của đối tượng nguồn. Nếu quy tắc phát kết quả thuộc về một lớp xử lý riêng, static helper hoặc mapper object có thể thể hiện trách nhiệm rõ hơn.
+This style fits well when emitting child values is a natural responsibility of the source object. If the emission rule belongs to a separate processor class, a static helper or mapper object may express responsibility more clearly.
 
-## 5. Dùng bound instance method reference
+## 5. Using a Bound Instance Method Reference
 
-Một lựa chọn khác là đặt logic trong một đối tượng xử lý riêng và truyền method reference gắn với instance đó bằng cú pháp `this::methodName` hoặc `mapper::methodName`.
+Another option is to place the logic in a separate handler object and pass a method reference bound to that instance using `this::methodName` or `mapper::methodName`.
 
-Ví dụ, một chính sách cảnh báo quyết định các thông báo cần phát cho từng phép đo:
+For example, an alert policy decides which messages to emit for each measurement:
 
 ```java
 import java.util.List;
@@ -189,31 +189,31 @@ class AlertPolicy {
 }
 ```
 
-`this::emitAlerts` giữ lại đối tượng `AlertPolicy` hiện tại làm receiver. Mỗi lần mapper được gọi, Stream truyền `Measurement` và Consumer vào phương thức đó.
+`this::emitAlerts` retains the current `AlertPolicy` object as the receiver. Each time the mapper is invoked, the Stream passes a `Measurement` and the Consumer into that method.
 
-Bound method reference hữu ích khi helper cần sử dụng cấu hình hoặc trạng thái bất biến của một đối tượng xử lý. Nếu đối tượng giữ trạng thái mutable, hãy cân nhắc việc Stream có thể chạy song song và gọi mapper đồng thời trên nhiều phần tử nguồn.
+A bound method reference is useful when the helper needs to use configuration or immutable state from a handler object. If the object holds mutable state, keep in mind that the Stream might run in parallel and invoke the mapper concurrently on multiple source elements.
 
-## 6. So sánh ba cách viết method reference
+## 6. Comparing the Three Method Reference Forms
 
-Cùng một chữ ký mapper có thể được kết nối theo những cách khác nhau:
+The same mapper signature can be connected in different ways:
 
-| Cách viết | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `OrderMapper::emitAvailableSkus` | Tham chiếu static method; hai tham số được truyền trực tiếp |
-| `Article::emitTags` | Unbound instance method; phần tử nguồn làm receiver |
-| `this::emitAlerts` | Bound instance method; đối tượng hiện tại làm receiver |
+| `OrderMapper::emitAvailableSkus` | Static method reference; both parameters are passed directly |
+| `Article::emitTags` | Unbound instance method; the source element acts as the receiver |
+| `this::emitAlerts` | Bound instance method; the current object acts as the receiver |
 
-Cả ba đều có thể phù hợp với vị trí mapper nếu chữ ký thực tế tương thích với `BiConsumer<T, Consumer<R>>`.
+All three can fit the mapper slot if the effective signature is compatible with `BiConsumer<T, Consumer<R>>`.
 
-Chọn cách đặt logic dựa trên trách nhiệm của nó:
+Choose where to place the logic based on its responsibility:
 
-- Dùng static method khi quy tắc không cần trạng thái instance.
-- Dùng unbound instance method khi đối tượng nguồn tự chịu trách nhiệm phát dữ liệu của nó.
-- Dùng bound instance method khi một đối tượng xử lý giữ chính sách hoặc cấu hình cần thiết để phát kết quả.
+- Use a static method when the rule needs no instance state.
+- Use an unbound instance method when the source object itself is responsible for emitting its data.
+- Use a bound instance method when a handler object holds policy or configuration needed to emit results.
 
-## 7. Khi nào nên giữ lambda trực tiếp?
+## 7. When Should You Keep an Inline Lambda?
 
-Không cần tách mọi mapper thành phương thức riêng. Với logic ngắn, chỉ dùng một lần và dễ hiểu, lambda trực tiếp thường giúp người đọc nắm được toàn bộ pipeline tại cùng một vị trí:
+You do not need to extract every mapper into a separate method. For short, one-off, easy-to-understand logic, an inline lambda usually lets the reader grasp the entire pipeline in one place:
 
 ```java
 import java.util.List;
@@ -235,21 +235,21 @@ List<String> names = users.stream()
     .toList();
 ```
 
-Nên cân nhắc method reference khi:
+Consider a method reference when:
 
-- Mapper có nhiều dòng xử lý hoặc nhiều nhánh.
-- Cùng quy tắc phát kết quả được dùng trong nhiều pipeline.
-- Logic phát dữ liệu có tên nghiệp vụ riêng.
-- Muốn kiểm tra hoặc đọc riêng quy tắc phát kết quả.
-- Kiểu của tham số nguồn và Consumer cần được thể hiện rõ qua chữ ký phương thức.
+- The mapper has many lines of processing or multiple branches.
+- The same emission rule is used across multiple pipelines.
+- The emission logic has a distinct domain name.
+- You want to test or read the emission rule separately.
+- The types of the source parameter and Consumer should be shown explicitly through a method signature.
 
-Nếu tách phương thức làm người đọc phải nhảy qua nhiều lớp mà không tăng khả năng hiểu, lambda ngắn có thể là lựa chọn tốt hơn.
+If extracting a method forces readers to jump across multiple layers without improving comprehension, a short lambda may be the better choice.
 
-## 8. Kết hợp method reference với type witness
+## 8. Combining Method References with a Type Witness
 
-Khi kiểu đầu ra cần được chỉ rõ, có thể đặt type witness ngay trước `mapMulti` dù mapper được truyền bằng method reference:
+When the output type needs to be stated explicitly, you can place a type witness right before `mapMulti` even when the mapper is passed as a method reference:
 
-Tiếp tục dùng kiểu `Order` và `OrderMapper` đã khai báo ở mục 2:
+Continuing with the `Order` and `OrderMapper` types declared in section 2:
 
 ```java
 List<Order> orders = List.of(
@@ -262,13 +262,13 @@ List<String> skus = orders.stream()
     .toList();
 ```
 
-Ở đây, `<String>` xác định kiểu phần tử của Stream kết quả. Nó cũng giúp chữ ký mục tiêu của method reference rõ ràng hơn: phương thức được tham chiếu cần tương thích với mapper nhận `Order` và `Consumer<String>`.
+Here, `<String>` determines the element type of the resulting Stream. It also makes the target signature of the method reference clearer: the referenced method must be compatible with a mapper receiving `Order` and `Consumer<String>`.
 
-Không phải lúc nào cũng cần type witness. Nếu kiểu kết quả được suy luận rõ từ chữ ký phương thức và ngữ cảnh, có thể bỏ nó. Hãy dùng chỉ định kiểu tường minh khi trình biên dịch cần thêm thông tin hoặc khi muốn hợp đồng kiểu dễ đọc hơn.
+A type witness is not always needed. If the result type is clearly inferred from the method signature and context, you can omit it. Use an explicit type specification when the compiler needs extra information or when you want the type contract to be easier to read.
 
-## 9. Chọn kiểu kết quả chung khi phát nhiều kiểu con
+## 9. Choosing a Common Result Type When Emitting Multiple Subtypes
 
-Khi helper phát các giá trị thuộc nhiều kiểu con, hãy khai báo Consumer theo kiểu chung phù hợp. Chẳng hạn, cả `String` và `StringBuilder` đều có thể được phát qua `Consumer<CharSequence>`:
+When a helper emits values of multiple subtypes, declare the Consumer with an appropriate common type. For instance, both `String` and `StringBuilder` can be emitted through `Consumer<CharSequence>`:
 
 ```java
 import java.util.List;
@@ -293,31 +293,30 @@ class ArticleMapper {
 }
 ```
 
-`<CharSequence>` xác định kiểu phần tử của Stream kết quả. Khi dùng helper generic hoặc có overload, hãy cân nhắc chỉ định type witness để xác định `R`. Nếu có nhiều phương thức cùng tên, chữ ký overload cần được phân biệt rõ. Tên helper riêng cho từng quy tắc thường giúp tránh mơ hồ tốt hơn việc dựa vào suy luận phức tạp.
+`<CharSequence>` determines the element type of the resulting Stream. When using generic or overloaded helpers, consider specifying a type witness to fix `R`. If there are multiple methods with the same name, overload signatures must be clearly distinguishable. Dedicated helper names per rule usually avoid ambiguity better than relying on complex inference.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-**Sai thứ tự tham số.** Mapper nhận phần tử nguồn trước, Consumer sau. Hãy khai báo helper method theo đúng thứ tự này.
+**Wrong parameter order.** The mapper receives the source element first and the Consumer second. Declare helper methods in this exact order.
 
-**Trả về Stream thay vì phát qua Consumer.** Mapper của `mapMulti` là `BiConsumer`. Helper được dùng làm mapper nên thực hiện việc phát giá trị qua `accept`, không cần tạo Stream con và trả về.
+**Returning a Stream instead of emitting via Consumer.** The mapper of `mapMulti` is a `BiConsumer`. A helper used as a mapper should emit values through `accept`, without creating and returning a nested Stream.
 
-**Dùng nhầm method reference của Consumer.** `Consumer::accept` tham chiếu đến phương thức nhận một giá trị trên một Consumer đã có. Nó không tự trở thành mapper nhận phần tử nguồn cùng Consumer downstream. Hãy tham chiếu đến helper method có đủ hai tham số tương ứng.
+**Misusing Consumer's own method reference.** `Consumer::accept` references a method taking one value on an existing Consumer. It does not automatically become a mapper taking a source element and a downstream Consumer. Reference a helper method with the two corresponding parameters.
 
-**Không khớp kiểu đầu ra.** Nếu Stream kết quả là `Stream<String>`, tham số Consumer của helper phải nhận được Consumer tương thích với `String`, và các giá trị phát ra phải tương thích với kiểu đó.
+**Output type mismatch.** If the resulting Stream is `Stream<String>`, the helper's Consumer parameter must accept a Consumer compatible with `String`, and emitted values must be compatible with that type.
 
-**Overload gây mơ hồ.** Nhiều helper cùng tên nhưng khác kiểu tham số có thể làm method reference khó được phân giải. Dùng tên riêng hoặc chỉ định kiểu kết quả rõ ràng khi cần.
+**Ambiguous overloads.** Multiple helpers with the same name but different parameter types can make method reference resolution difficult. Use distinct names or explicitly specify the result type when needed.
 
-**Dùng bound reference với trạng thái mutable không an toàn.** Nếu parallel Stream gọi mapper đồng thời, instance được capture bởi `this::method` có thể được nhiều lần gọi dùng chung. Tránh thay đổi trạng thái chung trong helper hoặc bảo đảm việc truy cập được thiết kế an toàn.
+**Using a bound reference with unsafe mutable state.** If a parallel Stream invokes the mapper concurrently, the instance captured by `this::method` may be shared across multiple invocations. Avoid mutating shared state inside the helper or ensure access is designed safely.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- Mapper của `mapMulti` tương thích với `BiConsumer<T, Consumer<R>>`.
-- Chữ ký helper dễ đọc nhất thường là `void method(T source, Consumer<R> emit)`.
-- Static method reference dùng dạng `ClassName::method`.
-- Unbound instance method reference có thể dùng phần tử nguồn làm receiver, ví dụ `Article::emitTags`.
-- Bound instance method reference giữ receiver cụ thể, ví dụ `this::emitAlerts`.
-- Type witness `.<String>mapMulti(...)` có thể kết hợp với method reference để làm rõ kiểu kết quả.
-- Chỉ tách mapper khi tên phương thức, khả năng tái sử dụng hoặc độ phức tạp làm mã dễ hiểu hơn.
+- The `mapMulti` mapper is compatible with `BiConsumer<T, Consumer<R>>`.
+- The most readable helper signature is usually `void method(T source, Consumer<R> emit)`.
+- A static method reference uses the form `ClassName::method`.
+- An unbound instance method reference can use the source element as the receiver, such as `Article::emitTags`.
+- A bound instance method reference retains a specific receiver, such as `this::emitAlerts`.
+- A type witness `.<String>mapMulti(...)` can be combined with a method reference to clarify the result type.
+- Extract the mapper only when the method name, reusability, or complexity makes the code easier to understand.
 
-Khi chữ ký helper khớp với mapper của `mapMulti`, method reference giúp pipeline gọn hơn và đặt quy tắc phát dữ liệu vào một phương thức có tên rõ ràng, dễ đọc và dễ tái sử dụng.
-
+When a helper's signature matches the `mapMulti` mapper, method references make pipelines cleaner and place emission rules into a clearly named, readable, and reusable method.

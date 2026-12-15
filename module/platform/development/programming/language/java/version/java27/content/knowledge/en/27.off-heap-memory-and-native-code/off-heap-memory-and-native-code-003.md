@@ -1,62 +1,62 @@
-# MemoryLayout, ValueLayout và căn chỉnh dữ liệu trong Java 27
+# MemoryLayout, ValueLayout, and Data Alignment in Java 27
 
-Khi ứng dụng Java đọc một tệp nhị phân, trao đổi dữ liệu với thư viện C hoặc lưu cấu trúc trong bộ nhớ **ngoài Java heap** (*off-heap*), chỉ biết “cần 12 byte” chưa đủ. Ta còn phải biết **mỗi trường nằm ở byte nào, rộng bao nhiêu byte, được đọc theo byte order nào và địa chỉ có thỏa điều kiện căn chỉnh hay không**.
+When a Java application reads a binary file, exchanges data with a C library, or stores structures in memory **outside the Java heap** (*off-heap*), knowing only "12 bytes are needed" is not enough. You must also know **which bytes each field occupies, how wide it is, which byte order it uses, and whether the address satisfies alignment constraints**.
 
-API **Foreign Function & Memory (FFM)** ổn định trong Java SE 27 cung cấp hai lớp trừu tượng nền tảng:
+The stable **Foreign Function & Memory (FFM)** API in Java SE 27 provides these foundational abstractions:
 
-- `MemoryLayout`: **bản mô tả cấu trúc** bộ nhớ — kích thước, alignment, tên trường, các phần tử lồng nhau. Nó không tự chứa dữ liệu.
-- `ValueLayout`: một loại `MemoryLayout` mô tả cách đọc/ghi **một giá trị cơ bản**, như `int`, `long`, `float`, `double`, `byte` hoặc địa chỉ.
-- `MemorySegment`: **vùng bộ nhớ thực tế** được truy cập; có kích thước, ranh giới, vòng đời và chính sách truy cập theo thread.
-- `Arena`: cơ chế **cấp phát và quản lý vòng đời** vùng native memory.
+- `MemoryLayout`: a **structural description** of memory — size, alignment, field names, and nested elements. It does not contain data itself.
+- `ValueLayout`: a type of `MemoryLayout` describing how to read/write **a basic value**, such as `int`, `long`, `float`, `double`, `byte`, or an address.
+- `MemorySegment`: the **actual memory region** being accessed; it has size, bounds, lifecycle, and thread-access policies.
+- `Arena`: the mechanism for **allocating and managing the lifecycle** of native memory regions.
 
-Đây là bài thuộc chương **Bộ nhớ ngoài heap và mã native** trong module **Java 27 và các kiến thức liên quan**. Các API `java.lang.foreign` được dùng là tính năng chuẩn hiện hành; những ví dụ truy cập bộ nhớ trong bài **không cần preview** và không yêu cầu gọi hàm native. Khi tích hợp thư viện C thực tế, vẫn phải kiểm tra **ABI** của hệ điều hành, kiến trúc CPU và compiler.
+This lesson belongs to the **Off-Heap Memory and Native Code** chapter in the **Java 27 and Related Knowledge** module. The `java.lang.foreign` APIs used are current standard features; the memory-access examples in this lesson **do not require preview** and do not require calling native functions. When integrating with an actual C library, you must still verify the **ABI** of the operating system, CPU architecture, and compiler.
 
-## 1. Phân biệt layout, segment và arena
+## 1. Distinguishing Layout, Segment, and Arena
 
-Hãy hình dung một bản ghi có ba trường:
+Imagine a record with three fields:
 
 ```text
 ┌─────────┬───────────────┬───────────┐
 │ type    │ value         │ flags     │
-│ 1 byte  │ 4 byte        │ 2 byte    │
+│ 1 byte  │ 4 bytes       │ 2 bytes   │
 └─────────┴───────────────┴───────────┘
 ```
 
-Chỉ cộng 1 + 4 + 2 rồi kết luận bản ghi dài 7 byte có thể **không đúng**. Nếu `value` yêu cầu địa chỉ chia hết cho 4, nó không thể đặt trực tiếp tại offset 1 theo layout được căn chỉnh tự nhiên. Có thể cần **3 byte padding** trước `value` và padding ở cuối cấu trúc khi lưu thành mảng.
+Simply adding 1 + 4 + 2 and concluding the record is 7 bytes long can be **incorrect**. If `value` requires an address divisible by 4, it cannot be placed directly at offset 1 in a naturally aligned layout. You may need **3 bytes of padding** before `value`, plus trailing padding at the end of the structure when storing it in an array.
 
-Ba vai trò:
+The roles:
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| `MemoryLayout` | Byte nào thuộc trường nào, kích thước và alignment là bao nhiêu? | `structLayout(...)` |
-| `ValueLayout` | Một giá trị được biểu diễn bằng bao nhiêu byte, kiểu Java nào, thứ tự byte nào? | `JAVA_INT.withOrder(BIG_ENDIAN)` |
-| `MemorySegment` | Đọc/ghi trên vùng bộ nhớ thực tế nào và phạm vi hợp lệ là gì? | `segment.get(JAVA_INT, 4)` |
-| `Arena` | Ai cấp phát và khi nào vùng native memory được giải phóng? | `try (Arena arena = Arena.ofConfined())` |
+| `MemoryLayout` | Which bytes belong to which field, and what are the size and alignment? | `structLayout(...)` |
+| `ValueLayout` | How many bytes represent one value, which Java type, and which byte order? | `JAVA_INT.withOrder(BIG_ENDIAN)` |
+| `MemorySegment` | Which actual memory region is being read/written and what are its valid bounds? | `segment.get(JAVA_INT, 4)` |
+| `Arena` | Who allocates native memory and when is it freed? | `try (Arena arena = Arena.ofConfined())` |
 
-Một `MemoryLayout` có thể được **tái sử dụng** để mô tả nhiều segment hoặc nhiều phần tử cùng cấu trúc. Tạo layout không cấp phát bộ nhớ; cấp phát segment không tự xác định ý nghĩa các byte trong đó.
+A `MemoryLayout` can be **reused** to describe many segments or many elements of the same structure. Creating a layout does not allocate memory; allocating a segment does not automatically assign meaning to the bytes inside it.
 
-### 1.1. Phạm vi của FFM API
+### 1.1. Scope of the FFM API
 
-`java.lang.foreign` được chuẩn hóa từ Java 22 và tiếp tục có mặt trong Java 27. API này hướng tới truy cập dữ liệu và hàm bên ngoài Java runtime với các kiểm tra an toàn về **kích thước, vòng đời và ràng buộc thread**.
+`java.lang.foreign` has been standardized since Java 22 and continues to be available in Java 27. This API aims to access data and functions outside the Java runtime with safety checks for **size, lifetime, and thread confinement**.
 
-Không cần sử dụng `sun.misc.Unsafe`, phép cộng địa chỉ thủ công hoặc truy cập vùng nhớ không kiểm soát để học cách mô tả layout. Với giao tiếp native thực sự, phải phân biệt việc **mô tả bộ nhớ** (các ví dụ ở đây) với việc **gọi hàm C qua Linker**, vốn có các điều kiện truy cập native riêng.
+You do not need `sun.misc.Unsafe`, manual address arithmetic, or unchecked memory access to learn how to describe layouts. For actual native interoperability, distinguish between **describing memory** (the examples here) and **calling C functions via Linker**, which carries separate native-access conditions.
 
-## 2. Cấu trúc các loại MemoryLayout
+## 2. Hierarchy of MemoryLayout Types
 
-`MemoryLayout` là sealed interface với các loại con chính:
+`MemoryLayout` is a sealed interface with these primary subtypes:
 
-| Loại layout | Dữ liệu được mô tả | Cách tạo |
+| Layout Type | Data Described | How to Create |
 | --- | --- | --- |
-| `ValueLayout` | Một giá trị cơ bản | `ValueLayout.JAVA_INT`, `JAVA_SHORT`... |
-| `AddressLayout` | Giá trị địa chỉ/con trỏ | `ValueLayout.ADDRESS` |
-| `PaddingLayout` | Các byte không mang giá trị nghiệp vụ | `MemoryLayout.paddingLayout(3)` |
-| `SequenceLayout` | N phần tử cùng layout | `MemoryLayout.sequenceLayout(10, element)` |
-| `StructLayout` | Các thành viên được đặt **lần lượt** | `MemoryLayout.structLayout(a, b, ...)` |
-| `UnionLayout` | Các thành viên dùng chung **offset bắt đầu** | `MemoryLayout.unionLayout(a, b, ...)` |
+| `ValueLayout` | A single basic value | `ValueLayout.JAVA_INT`, `JAVA_SHORT`... |
+| `AddressLayout` | An address/pointer value | `ValueLayout.ADDRESS` |
+| `PaddingLayout` | Bytes carrying no business value | `MemoryLayout.paddingLayout(3)` |
+| `SequenceLayout` | N elements of the same layout | `MemoryLayout.sequenceLayout(10, element)` |
+| `StructLayout` | Members placed **sequentially** | `MemoryLayout.structLayout(a, b, ...)` |
+| `UnionLayout` | Members sharing the same **starting offset** | `MemoryLayout.unionLayout(a, b, ...)` |
 
-`StructLayout` và `UnionLayout` đều là các biến thể của `GroupLayout`.
+`StructLayout` and `UnionLayout` are both variants of `GroupLayout`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -71,33 +71,33 @@ System.out.println(pair.byteSize());      // 8
 System.out.println(pair.byteAlignment()); // 4
 ```
 
-Hai trường `int` có kích thước 4 byte, bắt đầu tại offset 0 và 4. Cấu trúc có tổng kích thước 8 byte và natural alignment 4 byte.
+Two `int` fields are 4 bytes each, starting at offsets 0 and 4. The structure has a total size of 8 bytes and a natural alignment of 4 bytes.
 
-### 2.1. Layout là giá trị bất biến
+### 2.1. Layouts Are Immutable Values
 
-Các layout là những đối tượng **immutable, thread-safe, value-based**. Khi viết:
+Layouts are **immutable, thread-safe, value-based** objects. When you write:
 
 ```java
 ValueLayout.OfInt bigEndian =
         ValueLayout.JAVA_INT.withOrder(java.nio.ByteOrder.BIG_ENDIAN);
 ```
 
-Java tạo một layout với byte order mong muốn; nó **không thay đổi** hằng `JAVA_INT` dùng ở nơi khác.
+Java creates a layout with the desired byte order; it **does not mutate** the `JAVA_INT` constant used elsewhere.
 
-Không dùng `==` để kiểm tra nội dung hai layout. Nếu cần so sánh mô tả, dùng `equals` theo hợp đồng API.
+Do not use `==` to compare the contents of two layouts. If you need to compare descriptions, use `equals` per the API contract.
 
-## 3. ValueLayout: kiểu Java mang giá trị, kích thước và byte order
+## 3. ValueLayout: Carrier Type, Size, and Byte Order
 
-Mỗi `ValueLayout` có ít nhất bốn thông tin:
+Every `ValueLayout` carries at least four pieces of information:
 
-1. `carrier()` — kiểu Java dùng để đọc/ghi, như `int.class` hoặc `long.class`.
-2. `byteSize()` — số byte của một giá trị.
-3. `byteAlignment()` — ràng buộc địa chỉ tính theo byte.
-4. `order()` — thứ tự byte của giá trị đa byte.
+1. `carrier()` — the Java type used for reading/writing, such as `int.class` or `long.class`.
+2. `byteSize()` — the number of bytes for one value.
+3. `byteAlignment()` — the address alignment constraint in bytes.
+4. `order()` — the byte order of a multi-byte value.
 
-Các hằng thường dùng:
+Common constants:
 
-| Layout | Carrier | Kích thước (byte) | Alignment chuẩn (byte) |
+| Layout | Carrier | Size (bytes) | Standard Alignment (bytes) |
 | --- | --- | ---: | ---: |
 | `JAVA_BYTE` | `byte` | 1 | 1 |
 | `JAVA_BOOLEAN` | `boolean` | 1 | 1 |
@@ -107,9 +107,9 @@ Các hằng thường dùng:
 | `JAVA_FLOAT` | `float` | 4 | 4 |
 | `JAVA_LONG` | `long` | 8 | 8 |
 | `JAVA_DOUBLE` | `double` | 8 | 8 |
-| `ADDRESS` | `MemorySegment` | Phụ thuộc độ rộng địa chỉ của nền tảng | Phụ thuộc nền tảng |
+| `ADDRESS` | `MemorySegment` | Depends on platform address width | Platform-dependent |
 
-Với các layout Java dựng sẵn, byte order mặc định là `ByteOrder.nativeOrder()`. Đừng suy ra mọi máy đều là little-endian hoặc mọi định dạng tệp đều dùng native order.
+For built-in Java layouts, the default byte order is `ByteOrder.nativeOrder()`. Do not assume every machine is little-endian or every file format uses native order.
 
 ```java
 import java.lang.foreign.ValueLayout;
@@ -119,83 +119,83 @@ System.out.println(ValueLayout.JAVA_INT.byteSize());      // 4
 System.out.println(ValueLayout.JAVA_INT.byteAlignment()); // 4
 ```
 
-### 3.1. Hằng _UNALIGNED để đọc dữ liệu packed
+### 3.1. _UNALIGNED Constants for Reading Packed Data
 
-Với các kiểu nhiều byte còn có biến thể `JAVA_SHORT_UNALIGNED`, `JAVA_INT_UNALIGNED`, `JAVA_LONG_UNALIGNED`, `JAVA_FLOAT_UNALIGNED`, `JAVA_DOUBLE_UNALIGNED` và các biến thể tương ứng khác.
+For multi-byte types, there are also `JAVA_SHORT_UNALIGNED`, `JAVA_INT_UNALIGNED`, `JAVA_LONG_UNALIGNED`, `JAVA_FLOAT_UNALIGNED`, `JAVA_DOUBLE_UNALIGNED`, and corresponding variants.
 
 ```java
 System.out.println(ValueLayout.JAVA_INT_UNALIGNED.byteSize());      // 4
 System.out.println(ValueLayout.JAVA_INT_UNALIGNED.byteAlignment()); // 1
 ```
 
-Đây vẫn là số `int` **4 byte**, chỉ giảm ràng buộc căn chỉnh của địa chỉ xuống 1 byte. Unaligned **không có nghĩa** bộ dữ liệu tự được chuyển thành một kiểu “nén” khác, và cũng không thay đổi byte order.
+This is still a **4-byte** `int`; it only lowers the address alignment constraint to 1 byte. Unaligned **does not mean** the data is automatically converted to another "compressed" type, nor does it alter byte order.
 
-## 4. Alignment là gì?
+## 4. What Is Alignment?
 
-**Alignment** là yêu cầu địa chỉ bắt đầu của giá trị/cấu trúc phải chia hết cho một số byte nhất định. Nếu giá trị cần alignment 4, những địa chỉ 0, 4, 8, 12... (xét theo điểm bắt đầu vùng bộ nhớ được căn chỉnh) là phù hợp; offset 1, 2, 3 không phù hợp.
+**Alignment** is the requirement that the starting address of a value or structure be divisible by a specific number of bytes. If a value requires 4-byte alignment, addresses 0, 4, 8, 12... (relative to an aligned memory start) are suitable; offsets 1, 2, 3 are not.
 
 ```text
 Offset:     0   1   2   3   4   5   6   7
             ├───┬───┬───┬───┬───┬───┬───┤
-int A       [======= 4 byte =======]
-int B                       [======= 4 byte =======]
+int A       [====== 4 bytes ======]
+int B                       [====== 4 bytes ======]
                                 ↑
-                      offset 4 chia hết cho 4
+                      offset 4 is divisible by 4
 ```
 
-Ví dụ `JAVA_INT`:
+Example with `JAVA_INT`:
 
 ```java
 long size = ValueLayout.JAVA_INT.byteSize();         // 4
 long align = ValueLayout.JAVA_INT.byteAlignment();  // 4
 ```
 
-### 4.1. byteAlignment phải là lũy thừa của 2
+### 4.1. byteAlignment Must Be a Power of 2
 
-Có thể thay đổi ràng buộc alignment bằng `withByteAlignment(long)`:
+You can adjust the alignment constraint with `withByteAlignment(long)`:
 
 ```java
 ValueLayout.OfInt unaligned = ValueLayout.JAVA_INT.withByteAlignment(1);
 ValueLayout.OfInt moreStrict = ValueLayout.JAVA_INT.withByteAlignment(8);
 ```
 
-Các giá trị 1, 2, 4, 8, 16... là lũy thừa của 2 hợp lệ. Một giá trị như 3 bị từ chối bằng `IllegalArgumentException`.
+Values 1, 2, 4, 8, 16... are valid powers of 2. A value like 3 is rejected with `IllegalArgumentException`.
 
-Tăng alignment không làm `int` từ 4 byte thành 8 byte; đó chỉ là yêu cầu **địa chỉ căn chỉnh nghiêm ngặt hơn**. Nếu một định dạng yêu cầu 4 byte dữ liệu cộng 4 byte padding, phải mô tả 4 byte padding **riêng**, không sửa `byteAlignment` rồi cho rằng kích thước tự tăng.
+Increasing alignment does not turn a 4-byte `int` into 8 bytes; it only enforces a **stricter address alignment requirement**. If a format requires 4 bytes of data plus 4 bytes of padding, you must describe the 4 bytes of padding **separately**, not modify `byteAlignment` assuming the size grows automatically.
 
-### 4.2. Kiểm tra địa chỉ thực, không chỉ offset
+### 4.2. Checking the Actual Address, Not Just the Offset
 
-Với native segment, địa chỉ truy cập hợp lệ phải tuân theo:
+For a native segment, a valid access address must satisfy:
 
 ```text
 (segment.address() + offset) % layout.byteAlignment() == 0
 ```
 
-Với heap segment, không thể dựa vào địa chỉ vật lý như native memory; API có ràng buộc alignment lớn nhất theo kiểu vùng backing. `segment.maxByteAlignment()` cho biết alignment tối đa được hỗ trợ ở điểm bắt đầu của segment.
+For a heap segment, you cannot rely on a physical address like native memory; the API imposes a maximum alignment constraint based on the backing array type. `segment.maxByteAlignment()` reports the maximum alignment supported at the start of the segment.
 
 ```java
 if (segment.maxByteAlignment() < layout.byteAlignment()) {
-    throw new IllegalArgumentException("Segment chưa được căn chỉnh đủ");
+    throw new IllegalArgumentException("Segment is not sufficiently aligned");
 }
 ```
 
-Đây là fragment trong ngữ cảnh có `segment` và `layout`. Nó kiểm tra alignment của **segment start**; khi truy cập trường ở offset khác, offset đó cũng phải tương thích alignment của value layout.
+This is a fragment in a context where `segment` and `layout` are defined. It checks alignment of the **segment start**; when accessing fields at other offsets, those offsets must also be compatible with the value layout's alignment.
 
-## 5. Padding là byte có vị trí nhưng không dùng làm giá trị
+## 5. Padding: Positioned Bytes Not Used as Values
 
-**Padding** giữ chỗ để trường phía sau nằm đúng vị trí yêu cầu hoặc để một cấu trúc có stride đúng khi lặp trong mảng.
+**Padding** reserves space so that subsequent fields sit at required positions or so that a structure has the right stride when repeated in an array.
 
-Ví dụ minh họa cho cấu trúc có 1 byte `kind` và 4 byte `value`:
+Illustrative example for a structure with a 1-byte `kind` and a 4-byte `value`:
 
 ```text
 byte offset    0        1   2   3        4   5   6   7
               ┌───────┬────────────┬────────────────────┐
               │ kind  │  padding   │       value        │
-              │1 byte │  3 byte    │       4 byte       │
+              │1 byte │  3 bytes   │       4 bytes      │
               └───────┴────────────┴────────────────────┘
 ```
 
-Tạo bằng API:
+Created via the API:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -211,25 +211,25 @@ System.out.println(tagged.byteSize());      // 8
 System.out.println(tagged.byteAlignment()); // 4
 ```
 
-**Đơn vị của `paddingLayout(3)` trong Java 27 là 3 byte.** Không nhầm với ba bit hoặc ba phần tử `int`.
+**The unit of `paddingLayout(3)` in Java 27 is 3 bytes.** Do not confuse it with three bits or three `int` elements.
 
-Padding không phải một trường dữ liệu nghiệp vụ; không nên phụ thuộc vào nội dung bit của những byte padding để so sánh object, mã hóa dữ liệu hay tính checksum nếu protocol không có quy tắc rõ ràng.
+Padding is not a business data field; you should not depend on the bit contents of padding bytes when comparing objects, encoding data, or computing checksums unless the protocol defines explicit rules.
 
-### 5.1. structLayout không tự chèn padding
+### 5.1. structLayout Does Not Insert Padding Automatically
 
-Lệnh sau **không hợp lệ**:
+The following call is **invalid**:
 
 ```java
-// IllegalArgumentException: JAVA_INT bắt đầu ở offset 1.
+// IllegalArgumentException: JAVA_INT starts at offset 1.
 // MemoryLayout bad = MemoryLayout.structLayout(
 //         ValueLayout.JAVA_BYTE,
 //         ValueLayout.JAVA_INT
 // );
 ```
 
-Vì `JAVA_INT` có alignment 4 nhưng theo phép ghép tuần tự nó bắt đầu ở offset 1, factory từ chối cấu trúc.
+Because `JAVA_INT` has alignment 4, yet sequential placement puts it at offset 1, the factory rejects the structure.
 
-Cách đúng khi cần layout căn chỉnh:
+The proper way when an aligned layout is needed:
 
 ```java
 MemoryLayout aligned = MemoryLayout.structLayout(
@@ -239,7 +239,7 @@ MemoryLayout aligned = MemoryLayout.structLayout(
 );
 ```
 
-Cách đúng khác, **nếu định dạng thực sự packed**, là sử dụng layout unaligned:
+Another proper approach, **if the format is genuinely packed**, is to use unaligned layouts:
 
 ```java
 MemoryLayout packed = MemoryLayout.structLayout(
@@ -251,13 +251,13 @@ System.out.println(packed.byteSize());      // 5
 System.out.println(packed.byteAlignment()); // 1
 ```
 
-Đừng chọn bản packed chỉ để né ngoại lệ nếu đang mô tả một C struct căn chỉnh theo ABI. Layout phải **khớp dữ liệu thật**, không phải chỉ “chạy được”.
+Do not pick the packed version just to dodge an exception if you are describing an ABI-aligned C struct. The layout must **match the real data**, not merely "run without throwing."
 
-## 6. StructLayout: các field có offset cộng dồn
+## 6. StructLayout: Fields with Cumulative Offsets
 
-`MemoryLayout.structLayout(...)` đặt các member **liền nhau theo đúng thứ tự** đã khai báo; tổng kích thước bằng tổng `byteSize()` của các member.
+`MemoryLayout.structLayout(...)` places members **contiguously in the exact order** declared; total size equals the sum of the members' `byteSize()`.
 
-Một layout bản ghi 12 byte:
+A 12-byte header layout:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -276,7 +276,7 @@ System.out.println(header.byteSize());      // 12
 System.out.println(header.byteAlignment()); // 4
 ```
 
-Biểu diễn:
+Representation:
 
 ```text
 Offset:   0     1 2 3      4 5 6 7         8 9       10 11
@@ -287,11 +287,11 @@ Offset:   0     1 2 3      4 5 6 7         8 9       10 11
                            size = 12B; alignment = 4B
 ```
 
-**Tail padding** ở cuối giúp kích thước 12 chia hết cho alignment 4, để các phần tử liên tiếp trong mảng có cùng căn chỉnh. Với một kiểu khác, hãy tính padding từ dữ liệu/ABI thật, không mặc định “mọi struct đều bội số 8”.
+**Tail padding** at the end makes the size 12 divisible by alignment 4, so consecutive elements in an array maintain the same alignment. For another type, compute padding from the real data/ABI rather than assuming "every struct is a multiple of 8."
 
-### 6.1. Offset từng trường được tính từ layout
+### 6.1. Computing Field Offsets from the Layout
 
-Không nên rải các con số 4, 8 trong mã nếu đã có layout:
+Do not scatter hardcoded numbers like 4 and 8 throughout your code once you have a layout:
 
 ```java
 import static java.lang.foreign.MemoryLayout.PathElement.groupElement;
@@ -305,11 +305,11 @@ System.out.println(lengthOffset); // 4
 System.out.println(flagsOffset);  // 8
 ```
 
-Khi sửa mô tả layout, cách tra offset từ `groupElement(...)` giúp giảm nguy cơ dùng hằng số cũ.
+When you modify the layout definition, looking up offsets via `groupElement(...)` reduces the risk of stale constants.
 
-`groupElement("length")` chọn member theo **tên layout**, không phải tên biến Java. Nếu chưa gọi `withName("length")` cho field, không có tên này để tra.
+`groupElement("length")` selects a member by **layout name**, not by Java variable name. If `withName("length")` was not called on the field, that name does not exist to look up.
 
-### 6.2. Tạo dữ liệu bằng Arena.allocate(layout)
+### 6.2. Allocating Data with Arena.allocate(layout)
 
 ```java
 import java.lang.foreign.Arena;
@@ -321,23 +321,23 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-`arena.allocate(header)` dùng thông tin kích thước và alignment của layout để yêu cầu một vùng native memory phù hợp. **Layout vẫn chỉ là bản mô tả**, còn `memory` là vùng ghi/đọc thực tế. `Arena.ofConfined()` cung cấp vòng đời đóng rõ ràng cho segment.
+`arena.allocate(header)` uses the layout's size and alignment information to request an appropriate native memory region. **The layout remains just a description**, while `memory` is the actual read/write region. `Arena.ofConfined()` provides an explicit closing lifecycle for the segment.
 
-## 7. ValueLayout.withOrder: byte order độc lập với alignment
+## 7. ValueLayout.withOrder: Byte Order Is Independent of Alignment
 
-Với giá trị gồm nhiều byte, có hai byte order thường gặp:
+For multi-byte values, there are two common byte orders:
 
-- `ByteOrder.BIG_ENDIAN`: byte có trọng số cao ở trước.
-- `ByteOrder.LITTLE_ENDIAN`: byte có trọng số thấp ở trước.
+- `ByteOrder.BIG_ENDIAN`: most significant byte first.
+- `ByteOrder.LITTLE_ENDIAN`: least significant byte first.
 
-Ví dụ số hex `0x01020304` chiếm 4 byte:
+For example, hex `0x01020304` occupies 4 bytes:
 
 ```text
 BIG_ENDIAN:       01 02 03 04
 LITTLE_ENDIAN:    04 03 02 01
 ```
 
-Tạo layout cụ thể:
+Creating specific layouts:
 
 ```java
 import java.lang.foreign.ValueLayout;
@@ -350,22 +350,22 @@ ValueLayout.OfInt littleInt =
         ValueLayout.JAVA_INT.withOrder(ByteOrder.LITTLE_ENDIAN);
 ```
 
-`withOrder(...)` không thay kích thước 4 byte hay alignment 4 byte. Nó thay cách giải thích thứ tự byte khi đọc/ghi.
+`withOrder(...)` does not alter the 4-byte size or 4-byte alignment. It changes how byte ordering is interpreted during reads and writes.
 
-### 7.1. Không dựa vào nativeOrder cho định dạng wire
+### 7.1. Do Not Rely on nativeOrder for Wire Formats
 
-Nếu một tệp hoặc protocol quy định big-endian, hãy viết tường minh:
+If a file or protocol specifies big-endian, write it explicitly:
 
 ```java
 ValueLayout.OfInt lengthField =
         ValueLayout.JAVA_INT.withOrder(ByteOrder.BIG_ENDIAN);
 ```
 
-Dùng `JAVA_INT` mặc định có thể tạo dữ liệu khác nhau khi chạy trên máy có native byte order khác. Ngược lại, khi mô tả vùng nhớ do một ABI native xác định, `ByteOrder.nativeOrder()` thường có ý nghĩa, nhưng vẫn phải xác minh layout của kiểu C và padding.
+Using default `JAVA_INT` can produce different bytes when run on machines with a different native byte order. Conversely, when describing memory defined by a native ABI, `ByteOrder.nativeOrder()` is usually meaningful, though you must still verify C type layouts and padding.
 
-### 7.2. Signed và unsigned
+### 7.2. Signed and Unsigned
 
-`JAVA_INT` dùng carrier `int` của Java, nên giá trị nhận về là **signed 32-bit**. Một trường C `uint32_t` cũng có 32 bit nhưng được hiểu như unsigned.
+`JAVA_INT` uses Java's `int` carrier, so retrieved values are **signed 32-bit**. A C `uint32_t` field is also 32 bits but interpreted as unsigned.
 
 ```java
 int raw = 0xFFFFFFFF;
@@ -374,11 +374,11 @@ long unsigned = Integer.toUnsignedLong(raw);
 System.out.println(unsigned); // 4294967295
 ```
 
-Không thay đổi `byteSize()` hoặc `byteOrder()` chỉ vì muốn đọc unsigned; hãy diễn giải **bit pattern** theo đúng miền giá trị. Với `uint16_t`, có thể dùng `Short.toUnsignedInt(shortValue)`.
+Do not alter `byteSize()` or `byteOrder()` just because you want an unsigned interpretation; interpret the **bit pattern** according to the proper value domain. For `uint16_t`, you can use `Short.toUnsignedInt(shortValue)`.
 
-## 8. Truy cập trực tiếp qua MemorySegment.get/set
+## 8. Direct Access via MemorySegment.get/set
 
-Đối với giá trị đơn, không nhất thiết phải tạo `VarHandle`:
+For single values, creating a `VarHandle` is not strictly necessary:
 
 ```java
 import java.lang.foreign.Arena;
@@ -405,11 +405,11 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Cấp phát 8 byte với alignment 4 đáp ứng hai thao tác `int` tại offset 0 và 4.
+Allocating 8 bytes with 4-byte alignment satisfies two `int` operations at offsets 0 and 4.
 
-**Đừng đọc padding chưa khởi tạo rồi cho rằng nội dung là zero.** Hãy khởi tạo vùng dữ liệu hoặc các trường cần thiết theo contract, nhất là khi xuất bytes ra ngoài hệ thống.
+**Do not read uninitialized padding assuming its contents are zero.** Initialize the memory region or required fields per contract, especially before exporting bytes outside the system.
 
-### 8.1. Đọc packed int tại offset lẻ
+### 8.1. Reading a Packed int at an Odd Offset
 
 ```java
 import java.lang.foreign.Arena;
@@ -429,13 +429,13 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Ở offset 1, `JAVA_INT` alignment 4 không phù hợp, nhưng `JAVA_INT_UNALIGNED` alignment 1 được phép đọc/ghi thông thường.
+At offset 1, `JAVA_INT` with alignment 4 does not fit, whereas `JAVA_INT_UNALIGNED` with alignment 1 permits ordinary reads and writes.
 
-**Không suy luận** mọi thao tác atomic hoặc volatile đều hoạt động trên layout unaligned; khả năng hỗ trợ các access mode của `VarHandle` còn phụ thuộc alignment.
+**Do not assume** all atomic or volatile operations work on unaligned layouts; `VarHandle` access-mode support depends on alignment.
 
-## 9. VarHandle: truy cập trường theo một layout path
+## 9. VarHandle: Accessing Fields by Layout Path
 
-Khi có nhiều trường trong một struct, có thể tạo `VarHandle` từ layout path thay vì tính offset bằng tay:
+When a struct has multiple fields, you can derive `VarHandle` instances from layout paths instead of computing offsets manually:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -450,7 +450,7 @@ MemoryLayout record = MemoryLayout.structLayout(
 );
 ```
 
-**Đoạn trên chưa đúng nếu tạo trực tiếp:** `JAVA_LONG` có alignment 8, nhưng nằm ở offset 4. Cần sửa bằng padding:
+**The snippet above is incorrect if constructed directly:** `JAVA_LONG` has alignment 8, yet it lies at offset 4. Fix it with padding:
 
 ```java
 MemoryLayout record = MemoryLayout.structLayout(
@@ -463,14 +463,14 @@ VarHandle idHandle = record.varHandle(groupElement("id"));
 VarHandle tsHandle = record.varHandle(groupElement("timestamp"));
 ```
 
-Hai handle dùng loại tọa độ cơ bản:
+Both handles use the basic coordinate signature:
 
 ```text
 VarHandle.get(MemorySegment segment, long baseOffset)
-VarHandle.set(MemorySegment segment, long baseOffset, <giá trị đúng carrier>)
+VarHandle.set(MemorySegment segment, long baseOffset, <value of matching carrier>)
 ```
 
-Ví dụ truy cập:
+Access example:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -486,23 +486,23 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-`baseOffset` là vị trí bắt đầu của một instance layout trong segment. Handle tự cộng offset của trường `id` hoặc `timestamp`.
+`baseOffset` is the starting position of a layout instance within the segment. The handle automatically adds the offset of the `id` or `timestamp` field.
 
-### 9.1. Vì sao dùng VarHandle thay vì chỉ get/set?
+### 9.1. Why Use VarHandle Instead of Just get/set?
 
-- Mô tả cấu trúc dữ liệu **ở một chỗ**.
-- Dùng tên trường thay vì số offset lặp lại.
-- Có thể dùng các **layout paths** đi qua struct, union, sequence.
-- Có thể dùng một handle với nhiều bản ghi tương tự trong cùng segment.
-- Với layout căn chỉnh đủ, một số VarHandle access modes mạnh hơn `get/set` có thể khả dụng, tùy ràng buộc API và nền tảng.
+- Describes the data structure **in one place**.
+- Uses field names instead of repeating numeric offsets.
+- Supports **layout paths** traversing structs, unions, and sequences.
+- Can reuse one handle across many similar records in the same segment.
+- With sufficiently aligned layouts, stronger `VarHandle` access modes beyond plain `get/set` may be available, depending on API and platform constraints.
 
-Không nên tự động dùng `compareAndSet` trên mọi layout; **unaligned VarHandle** chỉ hỗ trợ các access modes phù hợp và có thể không hỗ trợ thao tác atomic.
+Do not blindly use `compareAndSet` on every layout; an **unaligned VarHandle** only supports suitable access modes and may not support atomic operations.
 
-## 10. SequenceLayout: mảng các phần tử cùng layout
+## 10. SequenceLayout: Arrays of Elements with the Same Layout
 
-Khi có N phần tử giống nhau, dùng `MemoryLayout.sequenceLayout(N, elementLayout)`.
+When you have N identical elements, use `MemoryLayout.sequenceLayout(N, elementLayout)`.
 
-Ví dụ mảng ba điểm 2D:
+Example array of three 2D points:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -523,11 +523,11 @@ System.out.println(points.byteSize());   // 24
 System.out.println(points.byteAlignment()); // 4
 ```
 
-Mỗi điểm chiếm 8 byte, nên các điểm bắt đầu ở offset 0, 8, 16.
+Each point occupies 8 bytes, so points start at offsets 0, 8, and 16.
 
-### 10.1. Layout paths với sequenceElement cố định
+### 10.1. Layout Paths with Fixed sequenceElement
 
-`PathElement.sequenceElement(i)` chọn phần tử cụ thể trong mảng:
+`PathElement.sequenceElement(i)` selects a specific element in the array:
 
 ```java
 import static java.lang.foreign.MemoryLayout.PathElement.*;
@@ -540,11 +540,11 @@ long secondY = points.byteOffset(
 System.out.println(secondY); // 12
 ```
 
-Vì phần tử thứ hai (index 1) bắt đầu tại offset 8, còn trường `y` ở offset 4 trong một `point`, tổng offset là 12.
+Because the second element (index 1) starts at offset 8 and the `y` field is at offset 4 inside a `point`, the total offset is 12.
 
-### 10.2. Open sequenceElement và tọa độ động của VarHandle
+### 10.2. Open sequenceElement and Dynamic VarHandle Coordinates
 
-Có thể tạo một handle dùng chung cho mọi điểm:
+You can create a shared handle for all points:
 
 ```java
 VarHandle xHandle = points.varHandle(
@@ -558,14 +558,14 @@ VarHandle yHandle = points.varHandle(
 );
 ```
 
-Một **open path element** thêm một tọa độ `long` động cho chỉ số phần tử. Vì vậy:
+An **open path element** adds a dynamic `long` coordinate for the element index. Thus:
 
 ```text
 xHandle.get(segment, baseOffset, elementIndex)
 xHandle.set(segment, baseOffset, elementIndex, intValue)
 ```
 
-Ví dụ thực hiện đầy đủ:
+Complete runnable snippet:
 
 ```java
 import java.lang.foreign.Arena;
@@ -584,15 +584,15 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Chỉ số `1L` ở đây chọn **điểm thứ hai**, không phải byte offset 1. Layout đã biết stride 8 byte nên handle tính đúng địa chỉ.
+Index `1L` here selects **the second point**, not byte offset 1. The layout knows the 8-byte stride, so the handle calculates the exact address.
 
-`byteOffset(...)` chỉ có thể trả một offset cố định khi path **không chứa open path element**. Nếu cần địa chỉ phụ thuộc index, dùng `VarHandle` hoặc `byteOffsetHandle(...)` phù hợp.
+`byteOffset(...)` can only return a fixed offset when the path **contains no open path elements**. If you need an index-dependent address, use `VarHandle` or `byteOffsetHandle(...)` as appropriate.
 
-### 10.3. Stride phải tương thích alignment
+### 10.3. Stride Must Be Compatible with Alignment
 
-Với `sequenceLayout(N, elementLayout)`, kích thước một phần tử (stride) phải chia hết cho alignment của chính element layout. Nếu không, các phần tử kế tiếp có thể không được căn chỉnh.
+For `sequenceLayout(N, elementLayout)`, an element's size (stride) must be divisible by the element layout's own alignment. Otherwise, subsequent elements would not be aligned.
 
-Ví dụ `structLayout(JAVA_INT, JAVA_BYTE)` có size 5 và alignment 4: có thể mô tả một struct duy nhất, nhưng không thể dùng trực tiếp làm một sequence của nhiều struct có stride 5 và yêu cầu căn chỉnh 4. Cần **tail padding** để size thành bội số 4:
+For instance, `structLayout(JAVA_INT, JAVA_BYTE)` has size 5 and alignment 4: it can describe a single struct, but cannot directly serve as a sequence of multiple structs with stride 5 and 4-byte alignment requirement. You need **tail padding** to make the size a multiple of 4:
 
 ```java
 StructLayout element = MemoryLayout.structLayout(
@@ -607,11 +607,11 @@ System.out.println(element.byteSize()); // 8
 System.out.println(many.byteSize());    // 80
 ```
 
-Nếu định dạng **packed** thật sự quy định stride 5, cần giảm alignment của các member và/hoặc layout một cách có chủ đích, đồng thời xác minh khả năng đọc/ghi hợp lệ và tính tương thích với nguồn dữ liệu.
+If a **packed** format genuinely specifies a stride of 5, deliberately reduce the alignment of the members and/or layout, while verifying valid read/write behavior and compatibility with the data source.
 
-## 11. UnionLayout: nhiều cách hiểu trên cùng một vùng byte
+## 11. UnionLayout: Multiple Interpretations Over the Same Bytes
 
-`MemoryLayout.unionLayout(...)` đặt mọi member tại **offset 0** của group. Kích thước union là kích thước **lớn nhất** trong các member.
+`MemoryLayout.unionLayout(...)` places all members at **offset 0** of the group. The size of the union is the size of its **largest** member.
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -627,7 +627,7 @@ System.out.println(raw32.byteSize());      // 4
 System.out.println(raw32.byteAlignment()); // 4
 ```
 
-Hai field có cùng offset:
+Both fields share the same offset:
 
 ```java
 import static java.lang.foreign.MemoryLayout.PathElement.groupElement;
@@ -636,17 +636,17 @@ System.out.println(raw32.byteOffset(groupElement("integerValue"))); // 0
 System.out.println(raw32.byteOffset(groupElement("floatValue")));   // 0
 ```
 
-Điều này không có nghĩa có hai giá trị độc lập nằm ở hai địa chỉ khác nhau. Viết vào member này sẽ thay **cùng các byte** mà member kia đọc.
+This does not mean two independent values reside at two different addresses. Writing to one member alters **the exact same bytes** read by the other member.
 
-### 11.1. Union trong dữ liệu native có thể cần tag
+### 11.1. Unions in Native Data May Require a Tag
 
-Nếu C API dùng union gồm nhiều biến thể, thông thường sẽ có một trường `tag` cho biết biến thể hiện tại. Hãy kiểm tra tag trước khi đọc các byte union bằng layout của biến thể tương ứng.
+If a C API uses a union with multiple variants, there is usually a `tag` field indicating the active variant. Check the tag before reading the union's bytes with the corresponding variant layout.
 
-Cẩn thận với alignment, kích thước, padding của union; cách biểu diễn cụ thể phụ thuộc ABI và kiểu C thực tế. Không suy ra một C union tùy ý chỉ từ tên `UnionLayout` mà không xác minh header/ABI.
+Be careful with union alignment, size, and padding; exact representation depends on the ABI and actual C types. Do not infer an arbitrary C union purely from the name `UnionLayout` without verifying the header/ABI.
 
-## 12. Padding giữa trường và padding cuối struct là hai mục đích khác nhau
+## 12. Inter-Field Padding vs. Struct Tail Padding Serve Two Purposes
 
-Xét một C struct phổ biến:
+Consider a common C struct:
 
 ```c
 struct Message {
@@ -656,7 +656,7 @@ struct Message {
 };
 ```
 
-Trên **một ABI cụ thể** nơi `unsigned int` là 4 byte/alignment 4 và `unsigned short` là 2 byte/alignment 2, bố cục thường là:
+On a **specific ABI** where `unsigned int` is 4 bytes / alignment 4 and `unsigned short` is 2 bytes / alignment 2, the typical layout is:
 
 ```text
 type   : offset 0, size 1
@@ -667,12 +667,12 @@ padding: offset 10, size 2  ← tail padding
 total  : size 12, alignment 4
 ```
 
-Phân biệt:
+Distinction:
 
-- **Internal padding:** đảm bảo member kế tiếp đặt đúng địa chỉ (ba byte trước `length`).
-- **Tail padding:** đảm bảo khi mảng chứa nhiều `Message`, phần tử thứ hai bắt đầu tại offset phù hợp (hai byte sau `flags`).
+- **Internal padding:** ensures the next member is placed at a properly aligned address (three bytes before `length`).
+- **Tail padding:** ensures that in an array of multiple `Message` structs, the second element starts at a valid aligned offset (two bytes after `flags`).
 
-Trong Java:
+In Java:
 
 ```java
 StructLayout message = MemoryLayout.structLayout(
@@ -684,15 +684,15 @@ StructLayout message = MemoryLayout.structLayout(
 );
 ```
 
-Đây là bố cục **minh họa đã xác định rõ giả thiết**, không phải cam kết mọi compiler C, ABI hoặc tùy chọn `#pragma pack` đều tạo cùng layout.
+This is an **illustrative layout with explicitly stated assumptions**, not a promise that every C compiler, ABI, or `#pragma pack` option produces the exact same layout.
 
-Không tự động thêm tail padding vào mọi struct khi không cần. Khi truyền data qua FFM cho hàm C, mô tả phải **khớp tuyệt đối** với layout mà thư viện native thực sự mong đợi.
+Do not blindly append tail padding to every struct when unnecessary. When passing data via FFM to a C function, the description must **match precisely** the layout the native library actually expects.
 
-## 13. Heap segment và native segment: khác nhau về alignment
+## 13. Heap Segments and Native Segments: Differences in Alignment
 
-`MemorySegment` có thể được hỗ trợ bởi **Java heap** hoặc bộ nhớ **native**.
+A `MemorySegment` can be backed by the **Java heap** or **native** memory.
 
-Tạo heap segment:
+Creating a heap segment:
 
 ```java
 import java.lang.foreign.MemorySegment;
@@ -700,30 +700,30 @@ import java.lang.foreign.MemorySegment;
 MemorySegment heapBytes = MemorySegment.ofArray(new byte[16]);
 ```
 
-Một vùng backing `byte[]` có giới hạn alignment tối đa tương ứng 1 byte theo quy tắc FFM. Vì vậy, với mặc định `JAVA_INT` alignment 4, lời gọi sau **không hợp lệ** ngay cả ở offset 0:
+A `byte[]` backing region has a maximum alignment limit of 1 byte under FFM rules. Therefore, with the default 4-byte-aligned `JAVA_INT`, the following call is **invalid** even at offset 0:
 
 ```java
-// Có thể gây IllegalArgumentException về alignment.
+// May throw IllegalArgumentException due to alignment.
 // int value = heapBytes.get(ValueLayout.JAVA_INT, 0);
 ```
 
-Dùng bản unaligned:
+Use the unaligned variant:
 
 ```java
 heapBytes.set(ValueLayout.JAVA_INT_UNALIGNED, 0, 27);
 System.out.println(heapBytes.get(ValueLayout.JAVA_INT_UNALIGNED, 0)); // 27
 ```
 
-Hoặc dùng một heap segment từ backing array có alignment tối đa lớn hơn:
+Or use a heap segment backed by an array with a higher maximum alignment:
 
 ```java
 MemorySegment heapLongs = MemorySegment.ofArray(new long[2]);
 heapLongs.set(ValueLayout.JAVA_INT, 0, 27);
 ```
 
-**Lưu ý:** `maxByteAlignment()` cho biết ràng buộc lớn nhất của segment; nó không đảm bảo một layout có kích thước phù hợp nếu segment quá nhỏ. Luôn kiểm tra cả size và alignment.
+**Note:** `maxByteAlignment()` reports the segment's maximum alignment constraint; it does not guarantee a layout fits in size if the segment is too small. Always check both size and alignment.
 
-### 13.1. Native segment cần cấp phát có alignment
+### 13.1. Native Segments Require Aligned Allocation
 
 ```java
 import java.lang.foreign.Arena;
@@ -739,20 +739,20 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-`arena.allocate(16, 8)` yêu cầu một vùng native memory dài 16 byte, bắt đầu tại địa chỉ phù hợp alignment 8. Với `arena.allocate(layout)`, allocator có thể lấy alignment trực tiếp từ layout.
+`arena.allocate(16, 8)` requests a 16-byte native memory region starting at an address compatible with 8-byte alignment. With `arena.allocate(layout)`, the allocator obtains alignment directly from the layout.
 
-## 14. Vòng đời Arena: tránh truy cập sau khi giải phóng
+## 14. Arena Lifecycle: Avoiding Use-After-Free
 
-Có bốn loại arena thường gặp:
+There are four common arena types:
 
-| Arena | Thời gian sống | Đóng tường minh? | Truy cập đa thread? |
+| Arena | Lifetime | Explicit Close? | Multi-Thread Access? |
 | --- | --- | --- | --- |
-| `Arena.ofConfined()` | Bounded | Có | Chỉ thread sở hữu |
-| `Arena.ofShared()` | Bounded | Có | Các thread phù hợp |
-| `Arena.ofAuto()` | Do GC quản lý | Không | Có |
-| `Arena.global()` | Không có điểm đóng thông thường | Không | Có |
+| `Arena.ofConfined()` | Bounded | Yes | Owner thread only |
+| `Arena.ofShared()` | Bounded | Yes | Eligible threads |
+| `Arena.ofAuto()` | Managed by GC | No | Yes |
+| `Arena.global()` | No normal close point | No | Yes |
 
-Ví dụ đúng:
+Proper example:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -760,59 +760,59 @@ try (Arena arena = Arena.ofConfined()) {
     segment.set(ValueLayout.JAVA_INT, 0, 27);
 
     System.out.println(segment.get(ValueLayout.JAVA_INT, 0)); // 27
-} // Đóng arena, invalidates những native segments thuộc scope này.
+} // Closes the arena, invalidating native segments in this scope.
 ```
 
-Truy cập một segment đã bị invalidated do đóng arena sẽ bị từ chối (thường `IllegalStateException`), thay vì cho phép đọc vùng nhớ đã giải phóng.
+Accessing a segment invalidated by closing its arena is rejected (typically `IllegalStateException`), rather than allowing reads from freed memory.
 
-### 14.1. Không đưa confined segment sang thread khác
+### 14.1. Do Not Pass a Confined Segment to Another Thread
 
-Một segment cấp phát từ `Arena.ofConfined()` chỉ được phép truy cập bởi thread tạo arena. Dùng segment đó từ một virtual thread khác hoặc platform thread khác **không tự hợp lệ**:
+A segment allocated from `Arena.ofConfined()` may only be accessed by the thread that created the arena. Using that segment from another virtual thread or platform thread **is not automatically valid**:
 
 ```java
-// Pseudocode: segment tạo từ Arena.ofConfined() ở thread A.
+// Pseudocode: segment created from Arena.ofConfined() on thread A.
 // Thread.ofVirtual().start(() -> segment.get(JAVA_INT, 0));
-// Có thể ném WrongThreadException.
+// May throw WrongThreadException.
 ```
 
-Nếu cần chia sẻ, cân nhắc `Arena.ofShared()` và thiết kế **đồng bộ hóa các thao tác ghi/đọc**. Shared arena cho phép nhiều thread truy cập hợp lệ, nhưng **không tự biến mọi cập nhật thành atomic** và không ngăn data race.
+If sharing is required, consider `Arena.ofShared()` and design **synchronization for read/write operations**. A shared arena permits valid access from multiple threads, but **does not automatically make updates atomic** and does not prevent data races.
 
-### 14.2. Không dùng Arena.global cho bộ nhớ cần giải phóng sớm
+### 14.2. Do Not Use Arena.global for Memory Needing Early Release
 
-`Arena.global()` cho native memory có vòng đời không được thu hồi bởi một lời gọi `close()` bình thường. Dùng nó một cách không kiểm soát có thể khiến dữ liệu tồn tại tới cuối tiến trình.
+`Arena.global()` provides native memory whose lifetime is not reclaimed by a normal `close()` call. Uncontrolled use can keep data alive until the process terminates.
 
-Đối với công việc có phạm vi xác định, ưu tiên `try-with-resources` với confined/shared arena, và đảm bảo native library **không giữ con trỏ** vượt quá lifetime của segment được cấp phát.
+For bounded work, prefer `try-with-resources` with a confined/shared arena, and ensure native libraries **do not retain pointers** beyond the allocated segment's lifetime.
 
-## 15. Các kiểm tra an toàn khi truy cập MemorySegment
+## 15. Safety Checks When Accessing MemorySegment
 
-FFM thực hiện kiểm tra về:
+FFM performs checks on:
 
-1. **Spatial bounds:** offset và kích thước truy cập phải nằm trong segment.
-2. **Temporal bounds:** scope của segment còn sống.
-3. **Thread confinement:** thread truy cập được phép theo arena/scope.
-4. **Read-only state:** không ghi qua segment chỉ đọc.
-5. **Alignment:** địa chỉ truy cập đáp ứng layout.
+1. **Spatial bounds:** access offset and size must lie within the segment.
+2. **Temporal bounds:** segment scope must be alive.
+3. **Thread confinement:** accessing thread must be allowed by the arena/scope.
+4. **Read-only state:** no writes through a read-only segment.
+5. **Alignment:** access address satisfies the layout.
 
-Các lỗi điển hình:
+Typical errors:
 
-| Vấn đề | Kết quả thường gặp |
+| Issue | Typical Outcome |
 | --- | --- |
-| Đọc ở ngoài giới hạn segment | `IndexOutOfBoundsException` |
-| Đọc sau khi arena đã đóng | `IllegalStateException` |
-| Dùng confined segment từ thread khác | `WrongThreadException` |
-| Ghi qua read-only segment | `IllegalArgumentException` theo contract của access operation |
-| Không đáp ứng byteAlignment | `IllegalArgumentException` |
-| Tạo struct có member nằm ở offset không căn chỉnh | `IllegalArgumentException` ngay khi tạo layout |
-| Truy cập `VarHandle` bằng sai loại/số tọa độ | `WrongMethodTypeException` hoặc lỗi kiểu tương ứng |
-| Dùng atomic access mode trên unaligned var handle | `UnsupportedOperationException` nếu mode không được hỗ trợ |
+| Reading outside segment bounds | `IndexOutOfBoundsException` |
+| Reading after arena is closed | `IllegalStateException` |
+| Using confined segment from another thread | `WrongThreadException` |
+| Writing through a read-only segment | `IllegalArgumentException` per access operation contract |
+| Failing `byteAlignment` | `IllegalArgumentException` |
+| Creating a struct with a member at an unaligned offset | `IllegalArgumentException` immediately on layout creation |
+| Accessing `VarHandle` with wrong coordinate type/count | `WrongMethodTypeException` or corresponding type error |
+| Using atomic access mode on an unaligned var handle | `UnsupportedOperationException` if mode is unsupported |
 
-Kiểm tra của Java bảo vệ phạm vi **segment mà runtime biết**. Nó không xác minh rằng mọi pointer do mã native đưa vào thực sự trỏ tới dữ liệu còn sống hoặc có kích thước như ứng dụng tuyên bố. Khi liên kết với C, phải đặc biệt nghiêm ngặt với **quyền sở hữu native memory** và độ dài vùng được truyền.
+Java's checks protect the bounds of **segments known to the runtime**. They do not verify that every pointer provided by native code actually points to live memory or has the size claimed by the application. When linking with C, be especially strict about **native memory ownership** and passed region lengths.
 
-## 16. Căn chỉnh và khả năng truy cập nguyên tử bằng VarHandle
+## 16. Alignment and Atomic Access Capabilities with VarHandle
 
-`VarHandle` hỗ trợ các access mode với mức bảo đảm bộ nhớ khác nhau, nhưng không phải **mọi var handle từ layout** đều hỗ trợ tất cả access mode.
+`VarHandle` supports access modes with varying memory guarantees, though not **every var handle from a layout** supports every access mode.
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.invoke.VarHandle;
@@ -821,19 +821,19 @@ VarHandle alignedInt = ValueLayout.JAVA_INT.varHandle();
 VarHandle unalignedInt = ValueLayout.JAVA_INT_UNALIGNED.varHandle();
 ```
 
-Các access mode thông thường `get` và `set` có thể dùng với cả hai theo các điều kiện về phạm vi, alignment, read-only và lifetime của segment. Tuy nhiên:
+Ordinary `get` and `set` access modes can be used with both, subject to segment bounds, alignment, read-only, and lifetime checks. However:
 
-- Với layout unaligned, `VarHandle` chỉ bảo đảm các access mode thông thường `get`/`set`; các mode khác như CAS/volatile có thể không được hỗ trợ.
-- Với layout được căn chỉnh đầy đủ, các mode mạnh hơn có thể được hỗ trợ theo contract.
-- Chỉ chọn memory ordering và atomic semantics khi mô hình đồng thời thật sự cần; không dùng `getVolatile`, `compareAndSet` chỉ vì chúng “mạnh hơn”.
+- With an unaligned layout, `VarHandle` only guarantees ordinary `get`/`set` access modes; other modes such as CAS/volatile may not be supported.
+- With a fully aligned layout, stronger modes may be supported per contract.
+- Choose memory-ordering and atomic semantics only when the concurrency model genuinely requires them; do not use `getVolatile` or `compareAndSet` just because they sound "stronger."
 
-**Rủi ro word tearing:** truy cập nhiều byte không được căn chỉnh có thể không atomic; một thread khác có thể nhìn thấy phần dữ liệu cập nhật không đồng nhất nếu bạn cho phép truy cập đồng thời thiếu đồng bộ.
+**Word-tearing risk:** unaligned multi-byte accesses may not be atomic; another thread could observe partially updated inconsistent data if you permit concurrent access without synchronization.
 
-Thực tế tốt: xem xét kích thước/alignment từ ABI, chọn layout phù hợp, và xác định quyền truy cập giữa các thread trước khi gọi access mode nâng cao.
+Good practice: check size/alignment against the ABI, pick the right layout, and determine cross-thread access rules before invoking advanced access modes.
 
-## 17. Tính offset cho cấu trúc lồng nhau
+## 17. Computing Offsets for Nested Structures
 
-Giả sử một bản ghi gồm `header` và một mảng điểm:
+Suppose a record contains a `header` and an array of points:
 
 ```java
 import java.lang.foreign.MemoryLayout;
@@ -862,7 +862,7 @@ StructLayout packet = MemoryLayout.structLayout(
 System.out.println(packet.byteSize()); // 8 + 3 * 8 = 32
 ```
 
-Muốn lấy offset `y` của điểm thứ ba (index 2):
+To get the `y` offset of the third point (index 2):
 
 ```java
 import static java.lang.foreign.MemoryLayout.PathElement.*;
@@ -876,9 +876,9 @@ long offset = packet.byteOffset(
 System.out.println(offset); // 8 + 16 + 4 = 28
 ```
 
-Đây là cách để **layout tính offset thay bạn**; không phải dùng `sizeof` tự viết rồi cộng tay trong mọi nơi của dự án.
+This lets the **layout compute offsets for you** instead of writing custom `sizeof` calculations and summing manually across the project.
 
-### 17.1. Truy cập mảng lồng nhau bằng VarHandle
+### 17.1. Accessing Nested Arrays with VarHandle
 
 ```java
 VarHandle y = packet.varHandle(
@@ -888,13 +888,13 @@ VarHandle y = packet.varHandle(
 );
 ```
 
-Handle có tọa độ:
+The handle takes coordinates:
 
 ```text
 (MemorySegment segment, long baseOffset, long pointIndex)
 ```
 
-Trong một đoạn mã có Arena phù hợp:
+In a snippet with an appropriate `Arena`:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
@@ -904,18 +904,18 @@ try (Arena arena = Arena.ofConfined()) {
 }
 ```
 
-Tham số `2L` chọn phần tử thứ ba; byte offset thật được tính từ layout path.
+Argument `2L` selects the third element; the actual byte offset is calculated from the layout path.
 
-## 18. Tương thích C ABI: không đồng nhất JAVA_LONG với C long
+## 18. C ABI Compatibility: Do Not Equate JAVA_LONG with C long
 
-Các hằng `ValueLayout.JAVA_INT` và `ValueLayout.JAVA_LONG` mô tả **kích thước kiểu Java**. Chúng không tự xác nhận rằng `C int`/`C long` có cùng kích thước và alignment trên mọi hệ điều hành.
+`ValueLayout.JAVA_INT` and `ValueLayout.JAVA_LONG` describe **Java type sizes**. They do not guarantee that `C int` / `C long` share the same size and alignment on every operating system.
 
-Ví dụ **C long**:
+Example **C long**:
 
-- Trên một số ABI 64-bit dạng LP64, `long` thường là 8 byte.
-- Trên ABI Windows/x64 dạng LLP64, `long` thường là 4 byte dù con trỏ là 8 byte.
+- On some 64-bit LP64 ABIs, `long` is typically 8 bytes.
+- On the Windows/x64 LLP64 ABI, `long` is typically 4 bytes even though pointers are 8 bytes.
 
-Khi tích hợp với hàm native, Java FFM cung cấp:
+When integrating with native functions, Java FFM provides:
 
 ```java
 import java.lang.foreign.Linker;
@@ -925,26 +925,26 @@ MemoryLayout cLong =
         Linker.nativeLinker().canonicalLayouts().get("long");
 ```
 
-`Linker.canonicalLayouts()` là bảng mapping theo **ABI của native linker hiện hành**. Nó hữu ích để chọn đúng layout cho các kiểu scalar C, đặc biệt `long`, `size_t`, `wchar_t` và pointer.
+`Linker.canonicalLayouts()` is a mapping table according to **the current native linker's ABI**. It helps select accurate layouts for C scalar types, especially `long`, `size_t`, `wchar_t`, and pointers.
 
-**Lưu ý:** Mô tả struct/union còn phụ thuộc lựa chọn packing, bit-field rules, alignment override, compiler ABI và cách định nghĩa trong native header. Không suy đoán chúng chỉ từ một bản Java record. Với struct phức tạp, xác minh `sizeof` và `offsetof` ở phía C hoặc dùng công cụ sinh binding/layout thích hợp đã được kiểm chứng.
+**Note:** Struct/union descriptions also depend on packing options, bit-field rules, alignment overrides, compiler ABI, and definitions in native headers. Do not infer them solely from a Java record. For complex structs, verify `sizeof` and `offsetof` on the C side or use a vetted binding/layout generator.
 
-### 18.1. Địa chỉ và AddressLayout
+### 18.1. Addresses and AddressLayout
 
-`ValueLayout.ADDRESS` mô tả một giá trị địa chỉ/con trỏ, có kích thước phụ thuộc nền tảng. Carrier khi đọc bằng layout này là `MemorySegment`, không phải `int` hoặc `long` thuần.
+`ValueLayout.ADDRESS` describes an address/pointer value whose size depends on the platform. The carrier when reading with this layout is `MemorySegment`, not a raw `int` or `long`.
 
-Không biến số nguyên bất kỳ thành con trỏ rồi đọc dữ liệu với kích thước tự đoán. Những con trỏ do mã native trả về có thể gắn với vòng đời riêng của thư viện, và FFM không thể tự xác minh toàn bộ vùng dữ liệu phía native.
+Do not turn arbitrary integers into pointers and read data with a guessed size. Pointers returned by native code may be tied to the library's internal lifecycle, and FFM cannot independently validate the entire native memory region.
 
-## 19. Ví dụ Java 27 hoàn chỉnh: layout bản ghi 12 byte
+## 19. Complete Java 27 Example: 12-Byte Record Layout
 
-Ví dụ sau có thể biên dịch bằng JDK 27, dùng API chuẩn và không gọi C. Ta thiết kế một header gồm ba trường:
+The following example compiles with JDK 27, uses standard APIs, and makes no C calls. We design a header with three fields:
 
 - `type` — 1 byte.
-- `value` — 4 byte, **big-endian**.
-- `flags` — 2 byte, **big-endian**.
-- Padding bảo đảm offset và stride phù hợp layout có alignment 4.
+- `value` — 4 bytes, **big-endian**.
+- `flags` — 2 bytes, **big-endian**.
+- Padding ensuring offsets and stride match a 4-byte aligned layout.
 
-Tạo file `MemoryLayoutDemo.java`:
+Create `MemoryLayoutDemo.java`:
 
 ```java
 import java.lang.foreign.Arena;
@@ -992,7 +992,7 @@ public class MemoryLayoutDemo {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment data = arena.allocate(HEADER);
 
-            // Tọa độ 0L là base offset của toàn bộ struct.
+            // Coordinate 0L is the base offset of the entire struct.
             TYPE.set(data, 0L, (byte) 7);
             VALUE.set(data, 0L, 0x01020304);
             FLAGS.set(data, 0L, (short) 42);
@@ -1015,14 +1015,14 @@ public class MemoryLayoutDemo {
 }
 ```
 
-Chạy với JDK 27:
+Run with JDK 27:
 
 ```bash
 javac -encoding UTF-8 MemoryLayoutDemo.java
 java MemoryLayoutDemo
 ```
 
-Kết quả xác định:
+Deterministic output:
 
 ```text
 Size: 12
@@ -1034,70 +1034,70 @@ flags: 42
 value bytes: 01 02 03 04
 ```
 
-Giải thích:
+Explanation:
 
-1. `structLayout` ghép các member theo thứ tự; padding được khai báo **tường minh**, không tự sinh.
-2. Alignment của toàn struct là 4 vì thành viên có yêu cầu lớn nhất là `JAVA_INT` alignment 4.
-3. Offset của `type`, `value`, `flags` lần lượt là 0, 4, 8.
-4. `arena.allocate(HEADER)` cấp phát segment native có size/alignment theo layout.
-5. Các `VarHandle` truy cập trường qua `groupElement("...")` và base offset 0.
-6. `withOrder(BIG_ENDIAN)` bảo đảm bytes của `0x01020304` tại các offset 4..7 là `01 02 03 04` dù native byte order của máy chủ khác.
-7. Khi ra khỏi `try-with-resources`, Arena đóng và vùng native memory không còn được truy cập hợp lệ.
-8. Padding không được đọc, không được so sánh hay đưa vào checksum; chỉ các field đã định nghĩa được sử dụng.
+1. `structLayout` lays out members sequentially; padding is declared **explicitly**, never auto-generated.
+2. Overall struct alignment is 4 because the member with the largest requirement is 4-byte-aligned `JAVA_INT`.
+3. Offsets of `type`, `value`, and `flags` are 0, 4, and 8 respectively.
+4. `arena.allocate(HEADER)` allocates a native segment matching the layout's size and alignment.
+5. `VarHandle` instances access fields via `groupElement("...")` and base offset 0.
+6. `withOrder(BIG_ENDIAN)` ensures the bytes of `0x01020304` at offsets 4..7 are `01 02 03 04` even if the host machine's native byte order differs.
+7. Upon exiting `try-with-resources`, the arena closes and the native memory is no longer validly accessible.
+8. Padding is never read, compared, or included in checksums; only defined fields are used.
 
-## 20. Lỗi thường gặp với layout và alignment
+## 20. Common Mistakes with Layouts and Alignment
 
-| Sai lầm | Hệ quả | Cách phù hợp |
+| Mistake | Consequence | Appropriate Approach |
 | --- | --- | --- |
-| Nghĩ `MemoryLayout` chứa dữ liệu | Không có vùng nhớ để đọc/ghi | Cấp phát/lấy `MemorySegment` riêng |
-| Gọi `structLayout(JAVA_BYTE, JAVA_INT)` | Field `int` bắt đầu ở offset 1 không align 4 | Thêm `paddingLayout(3)` hoặc dùng layout unaligned nếu định dạng packed |
-| Nghĩ `structLayout` tự thêm padding | Size/offset sai hoặc factory ném exception | Mô tả padding tường minh theo ABI |
-| Cho rằng `byteAlignment(8)` đồng nghĩa 8 byte dữ liệu | Nhầm size với alignment | Kiểm tra cả `byteSize()` và `byteAlignment()` |
-| Dùng `paddingLayout(24)` để chèn 3 byte | Thực tế chèn 24 **byte** | Dùng `paddingLayout(3)` |
-| Dùng `JAVA_INT` đọc `byte[]` heap segment | Alignment của heap backing không đủ | Dùng `JAVA_INT_UNALIGNED` hoặc backing segment khác phù hợp |
-| Dùng `JAVA_INT` tại offset 1 của native segment | Truy cập không căn chỉnh | Căn lại offset hoặc dùng unaligned layout đúng định dạng |
-| Dùng `nativeOrder()` cho dữ liệu network big-endian | Wire bytes khác khi đổi nền tảng | Dùng `withOrder(BIG_ENDIAN)` |
-| Tự tính mọi offset bằng hằng số | Dễ sai khi layout đổi | Dùng `byteOffset`/layout paths |
-| Dùng `byteOffset` với open `sequenceElement()` | Offset chưa có index cụ thể | Dùng `VarHandle`/`byteOffsetHandle` |
-| Quên tail padding rồi tạo sequence của struct size 5/alignment 4 | Stride không căn chỉnh | Bổ sung tail padding hoặc mô tả packed đúng |
-| Ghi/đọc segment sau khi arena đóng | Không còn lifetime hợp lệ | Giữ dữ liệu trong scope của Arena |
-| Đưa confined segment sang thread khác | Vi phạm thread-confinement | Dùng shared arena hoặc chuyển dữ liệu qua API phù hợp |
-| Cho rằng shared arena làm data race biến mất | Vẫn có cạnh tranh ghi/đọc | Đồng bộ hóa hoặc dùng access mode đúng |
-| Dùng atomic access mode cho unaligned VarHandle | Mode không hỗ trợ | Dùng căn chỉnh thích hợp và đọc contract |
-| Coi `JAVA_LONG` luôn tương đương `C long` | Sai trên một số ABI | Dùng canonical layouts/ABI metadata |
-| Truy cập memory theo pointer do native cung cấp mà không kiểm tra | Có thể mất an toàn native memory | Xác minh kích thước, ownership và lifetime |
-| Nhầm `JAVA_CHAR` với C `char` | Java char 2 byte, C char thường 1 byte | Chọn layout theo C ABI và mã hóa ký tự |
-| Dùng `==` để so layout | So sánh identity thay vì đặc điểm layout | Dùng `equals` |
+| Thinking `MemoryLayout` holds data | No memory region to read/write | Allocate/obtain a separate `MemorySegment` |
+| Calling `structLayout(JAVA_BYTE, JAVA_INT)` | `int` field starts at offset 1, not 4-byte aligned | Add `paddingLayout(3)` or use unaligned layout if format is packed |
+| Assuming `structLayout` adds padding automatically | Wrong size/offset or factory throws exception | Declare padding explicitly per ABI |
+| Thinking `byteAlignment(8)` means 8 bytes of data | Confusing size with alignment | Check both `byteSize()` and `byteAlignment()` |
+| Using `paddingLayout(24)` to insert 3 bytes | Actually inserts 24 **bytes** | Use `paddingLayout(3)` |
+| Using `JAVA_INT` to read a `byte[]` heap segment | Heap backing alignment is insufficient | Use `JAVA_INT_UNALIGNED` or a suitable backing segment |
+| Using `JAVA_INT` at offset 1 of a native segment | Unaligned access | Realign the offset or use an unaligned layout matching the format |
+| Using `nativeOrder()` for big-endian network data | Wire bytes differ across platforms | Use `withOrder(BIG_ENDIAN)` |
+| Hardcoding all offsets as constants | Error-prone when layouts change | Use `byteOffset`/layout paths |
+| Using `byteOffset` with an open `sequenceElement()` | Offset has no concrete index | Use `VarHandle`/`byteOffsetHandle` |
+| Forgetting tail padding when creating a sequence of a 5-byte/align-4 struct | Stride is not aligned | Add tail padding or describe packed layout properly |
+| Reading/writing a segment after the arena closes | No longer has a valid lifetime | Keep data within the arena's scope |
+| Passing a confined segment to another thread | Violates thread confinement | Use a shared arena or transfer data via suitable APIs |
+| Assuming a shared arena eliminates data races | Competing reads/writes still occur | Synchronize or use appropriate access modes |
+| Using atomic access modes on an unaligned VarHandle | Mode unsupported | Use proper alignment and read the contract |
+| Treating `JAVA_LONG` as always equivalent to `C long` | Wrong on certain ABIs | Use canonical layouts / ABI metadata |
+| Accessing memory via a native-provided pointer without checks | Can compromise native memory safety | Verify size, ownership, and lifetime |
+| Confusing `JAVA_CHAR` with C `char` | Java char is 2 bytes; C char is typically 1 byte | Choose layout per C ABI and character encoding |
+| Using `==` to compare layouts | Compares identity instead of layout characteristics | Use `equals` |
 
-## 21. Checklist trước khi dùng FFM MemoryLayout trong dự án
+## 21. Pre-Project Checklist for Using FFM MemoryLayout
 
-1. **Vùng dữ liệu đến từ đâu?** Java heap, native arena, memory-mapped file hay con trỏ từ thư viện C?
-2. **Có layout chính thức của dữ liệu không?** Lấy từ protocol specification, native header hoặc schema đã kiểm chứng.
-3. **Kiểu mỗi trường và số byte?** Phân biệt Java primitive và C scalar type theo ABI.
-4. **Byte order có được quy định không?** Chọn `withOrder(...)` cho dữ liệu trao đổi nếu cần.
-5. **Alignment của từng trường?** Tính theo byte và lũy thừa của 2; không tự giả định mọi trường packed.
-6. **Struct cần internal/tail padding không?** Khai báo `paddingLayout(n)` đúng số byte.
-7. **Có mảng nhiều struct không?** Đảm bảo stride chia hết cho alignment của element layout.
-8. **Có thể dùng `byteOffset(...)` không?** Với index động, dùng layout path open và `VarHandle`.
-9. **Tài nguyên được cấp phát và giải phóng bởi ai?** Định nghĩa owner/lifetime bằng Arena hoặc contract của native library.
-10. **Có dùng qua nhiều thread không?** Confined hay shared arena; cần synchronization không?
-11. **Truy cập có nằm trong bounds không?** Kiểm tra kích thước segment và chỉ số mảng.
-12. **Có yêu cầu atomic không?** Xem alignment và access mode được hỗ trợ, không mặc định unaligned atomic.
-13. **Có dữ liệu unsigned không?** Diễn giải giá trị đúng, ví dụ `Integer.toUnsignedLong`.
-14. **Có đang dùng native pointer không?** Xác minh ownership, ABI và độ dài thật của vùng nhớ.
-15. **Đã thử trên nền tảng mục tiêu chưa?** Kiểm tra size/offset/alignment với nguồn C hoặc protocol và chạy integration test.
+1. **Where does the memory come from?** Java heap, native arena, memory-mapped file, or a pointer from a C library?
+2. **Is there an official data layout?** Obtained from a protocol specification, native header, or vetted schema.
+3. **What are each field's type and byte count?** Distinguish Java primitives from C scalar types per ABI.
+4. **Is byte order specified?** Use `withOrder(...)` for exchanged data if needed.
+5. **What is each field's alignment?** Measured in bytes and powers of 2; do not assume every field is packed.
+6. **Does the struct need internal/tail padding?** Declare `paddingLayout(n)` with the exact byte count.
+7. **Is there an array of structs?** Ensure stride is divisible by the element layout's alignment.
+8. **Can `byteOffset(...)` be used?** For dynamic indices, use open layout paths and `VarHandle`.
+9. **Who allocates and frees the resource?** Define owner/lifetime with an Arena or the native library's contract.
+10. **Is it used across multiple threads?** Confined or shared arena; is synchronization needed?
+11. **Are accesses within bounds?** Check segment size and array indices.
+12. **Are atomic operations required?** Check alignment and supported access modes; do not assume unaligned atomics.
+13. **Is there unsigned data?** Interpret values properly, e.g., `Integer.toUnsignedLong`.
+14. **Are native pointers used?** Verify ownership, ABI, and true length of the memory region.
+15. **Has it been tested on the target platform?** Check size/offset/alignment against C sources or protocol and run integration tests.
 
-**Ghi nhớ:** `MemoryLayout` mô tả **hình dạng các byte**; `ValueLayout` mô tả **một giá trị và cách giải mã byte**; `byteAlignment` ràng buộc **vị trí địa chỉ**; `paddingLayout` đưa vào **các byte trống cần thiết**; `MemorySegment` mới là **vùng dữ liệu thật**. Trong Java 27, sử dụng các thành phần này cùng `Arena` giúp diễn đạt bố cục off-heap rõ ràng mà vẫn có kiểm tra bounds và lifetime.
+**Remember:** `MemoryLayout` describes **the shape of bytes**; `ValueLayout` describes **one value and how to decode its bytes**; `byteAlignment` constrains **address placement**; `paddingLayout` inserts **necessary empty bytes**; `MemorySegment` is the **actual data region**. In Java 27, combining these with `Arena` expresses off-heap layouts clearly while maintaining bounds and lifetime checks.
 
-## 22. Tài liệu chính thức Java SE 27
+## 22. Official Java SE 27 Documentation
 
-- [`MemoryLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemoryLayout.html): cấu trúc layout, size, alignment, path, struct/union/sequence/padding và VarHandle.
+- [`MemoryLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemoryLayout.html): layout structure, size, alignment, paths, struct/union/sequence/padding, and VarHandle.
 - [`ValueLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/ValueLayout.html): carrier, byte order, built-in aligned/unaligned layouts.
-- [`StructLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/StructLayout.html): nhóm trường tuần tự, names và byte alignment.
-- [`SequenceLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/SequenceLayout.html): element count/stride và truy cập theo sequence.
-- [`UnionLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/UnionLayout.html): các member dùng chung offset bắt đầu.
-- [`MemorySegment` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): get/set, alignment, maxByteAlignment, bounds và scope.
-- [`Arena` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): cấp phát native memory và quản lý lifetime/confinement.
-- [`Linker` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): ABI, canonical layouts, C scalar types và native linking.
-- [`VarHandle` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html): cách truy cập dữ liệu và các access mode.
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): mục tiêu và tính năng FFM đã chính thức hóa.
+- [`StructLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/StructLayout.html): sequential field groups, names, and byte alignment.
+- [`SequenceLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/SequenceLayout.html): element count/stride and sequential access.
+- [`UnionLayout` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/UnionLayout.html): members sharing the same starting offset.
+- [`MemorySegment` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html): get/set, alignment, maxByteAlignment, bounds, and scope.
+- [`Arena` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html): allocating native memory and managing lifetime/confinement.
+- [`Linker` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html): ABI, canonical layouts, C scalar types, and native linking.
+- [`VarHandle` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html): data access and access modes.
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454): goals and finalized FFM features.

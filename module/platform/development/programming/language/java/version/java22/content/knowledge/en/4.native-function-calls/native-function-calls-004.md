@@ -1,18 +1,18 @@
-# Tạo downcall handle và gọi hàm native qua MethodHandle
+# Creating Downcall Handles and Calling Native Functions via MethodHandle
 
-Foreign Function & Memory API (FFM) cho phép Java gọi trực tiếp hàm được viết bằng C hoặc ngôn ngữ native tương thích mà không cần khai báo `native` method theo JNI. Cơ chế gọi từ Java sang mã native được gọi là **downcall**. FFM tạo một `MethodHandle` đại diện cho lời gọi đó; khi gọi handle, JVM và native linker chuyển các tham số Java sang dạng phù hợp với ABI của nền tảng rồi gọi hàm native.
+The Foreign Function & Memory API (FFM) lets Java directly call functions written in C or a compatible native language without declaring `native` methods via JNI. Calling from Java into native code is known as a **downcall**. FFM creates a `MethodHandle` representing that call; when the handle is invoked, the JVM and native linker convert Java arguments into the representation required by the platform's ABI and invoke the native function.
 
-FFM được chuẩn hóa trong Java 22 theo JEP 454, thuộc package `java.lang.foreign`. API này đã final, vì vậy không cần bật preview. Bài học tập trung vào cách tìm địa chỉ hàm, mô tả chữ ký bằng `FunctionDescriptor`, tạo downcall handle và gọi nó bằng `MethodHandle.invokeExact`.
+FFM was standardized in Java 22 under JEP 454 in the `java.lang.foreign` package. This API is final, so preview flags do not need to be enabled. This lesson focuses on finding a function's address, describing its signature with `FunctionDescriptor`, creating a downcall handle, and invoking it with `MethodHandle.invokeExact`.
 
-## 1. Luồng tạo và gọi downcall handle
+## 1. Workflow for Creating and Calling a Downcall Handle
 
-Một lời gọi native điển hình gồm các bước:
+A typical native call consists of the following steps:
 
-1. Lấy `Linker` phù hợp với hệ điều hành và kiến trúc CPU đang chạy.
-2. Tìm symbol của hàm native trong thư viện đã nạp.
-3. Mô tả kiểu trả về và các tham số của hàm bằng `FunctionDescriptor`.
-4. Gọi `Linker.downcallHandle(...)` để tạo `MethodHandle`.
-5. Gọi handle bằng các đối số có kiểu Java khớp với chữ ký đã mô tả.
+1. Obtain the `Linker` matching the running operating system and CPU architecture.
+2. Look up the native function's symbol in a loaded library.
+3. Describe the function's return type and parameters using `FunctionDescriptor`.
+4. Call `Linker.downcallHandle(...)` to create a `MethodHandle`.
+5. Invoke the handle with arguments whose Java types match the described signature.
 
 ```mermaid
 flowchart TD
@@ -26,20 +26,20 @@ flowchart TD
     H --> I[Return value to Java]
 ```
 
-Các lớp API chính:
+Key API classes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Linker` | Biết ABI của nền tảng và tạo liên kết giữa Java với hàm native |
-| `SymbolLookup` | Tìm địa chỉ symbol trong thư viện native |
-| `MemorySegment` | Biểu diễn địa chỉ hàm hoặc vùng nhớ native |
-| `FunctionDescriptor` | Mô tả kiểu trả về và kiểu các tham số của hàm native |
-| `MethodHandle` | Đại diện cho lời gọi native đã được liên kết |
-| `Arena` | Quản lý vòng đời bộ nhớ native và vòng đời thư viện được nạp qua `libraryLookup` |
+| `Linker` | Knows the platform ABI and creates links between Java and native functions |
+| `SymbolLookup` | Looks up symbol addresses in native libraries |
+| `MemorySegment` | Represents a function address or a native memory region |
+| `FunctionDescriptor` | Describes the return type and parameter types of a native function |
+| `MethodHandle` | Represents the linked native call |
+| `Arena` | Manages native memory lifetimes and the lifetime of libraries loaded via `libraryLookup` |
 
-## 2. Tạo một hàm C để Java gọi
+## 2. Creating a C Function for Java to Call
 
-Ta tạo một thư viện native nhỏ có hàm `add_ints`, nhận hai số nguyên C và trả về tổng của chúng.
+We create a small native library containing an `add_ints` function that takes two C integers and returns their sum.
 
 ```c
 // native_math.c
@@ -54,17 +54,17 @@ EXPORT int add_ints(int left, int right) {
 }
 ```
 
-Hàm có chữ ký C:
+The function has the C signature:
 
 ```c
 int add_ints(int left, int right);
 ```
 
-Đây là hàm đơn giản để minh họa. Trong ứng dụng thực tế, hàm native có thể xử lý ảnh, tính toán số học, gọi thư viện hệ thống hoặc tái sử dụng một thư viện C đã có.
+This is a simple function for illustration. In real applications, a native function may process images, perform numerical computations, call system libraries, or reuse an existing C library.
 
-### 2.1. Biên dịch thư viện native
+### 2.1. Compiling the Native Library
 
-Tên và định dạng thư viện phụ thuộc hệ điều hành. Có thể dùng GCC hoặc Clang trên Linux/macOS và MSVC trên Windows.
+Library names and formats depend on the operating system. You can use GCC or Clang on Linux/macOS and MSVC on Windows.
 
 **Linux:**
 
@@ -78,17 +78,17 @@ cc -fPIC -shared native_math.c -o libnative_math.so
 cc -dynamiclib native_math.c -o libnative_math.dylib
 ```
 
-**Windows, từ Developer Command Prompt của Visual Studio:**
+**Windows, from the Visual Studio Developer Command Prompt:**
 
 ```bat
 cl /LD native_math.c /Fe:native_math.dll
 ```
 
-Sau bước này, thư mục làm việc có file thư viện tương ứng với hệ điều hành. Thư viện phải được biên dịch cho cùng kiến trúc mà JVM đang chạy, ví dụ x64 với JVM x64.
+After this step, the working directory contains the library file for your operating system. The library must be compiled for the same architecture the JVM is running on, such as x64 for an x64 JVM.
 
-## 3. Tìm symbol và tạo downcall handle trong Java
+## 3. Finding the Symbol and Creating a Downcall Handle in Java
 
-Đoạn mã sau nạp thư viện theo đường dẫn được truyền vào chương trình, tìm symbol `add_ints`, tạo function descriptor và gọi hàm native.
+The following code loads the library from a path passed to the program, looks up the `add_ints` symbol, creates a function descriptor, and calls the native function.
 
 ```java
 // Main.java
@@ -105,41 +105,41 @@ public class Main {
     public static void main(String[] args) throws Throwable {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                    "Truyền đường dẫn đến thư viện native làm tham số đầu tiên");
+                    "Pass the path to the native library as the first argument");
         }
 
-        // Lấy linker theo ABI của hệ điều hành và CPU hiện tại.
+        // Obtain the linker for the current OS and CPU ABI.
         Linker linker = Linker.nativeLinker();
 
-        // Lấy layout chuẩn của kiểu int theo C ABI trên nền tảng hiện tại.
+        // Obtain the canonical layout of C int for the current platform ABI.
         MemoryLayout cInt = linker.canonicalLayouts().get("int");
         if (cInt == null) {
-            throw new IllegalStateException("Native linker không cung cấp layout C int");
+            throw new IllegalStateException("Native linker does not provide C int layout");
         }
 
-        // Arena quản lý vòng đời thư viện và symbol được lấy từ thư viện đó.
+        // Arena manages the lifetime of the library and symbols obtained from it.
         try (Arena arena = Arena.ofConfined()) {
             Path libraryPath = Path.of(args[0]).toAbsolutePath();
             SymbolLookup library = SymbolLookup.libraryLookup(libraryPath, arena);
 
-            // Tìm địa chỉ của hàm C có tên add_ints.
+            // Look up the address of the C function named add_ints.
             MemorySegment addAddress = library.find("add_ints")
                     .orElseThrow(() -> new IllegalStateException(
-                            "Không tìm thấy symbol add_ints trong thư viện"));
+                            "Symbol add_ints not found in library"));
 
-            // Hàm C: int add_ints(int left, int right)
+            // C function: int add_ints(int left, int right)
             FunctionDescriptor descriptor = FunctionDescriptor.of(
-                    cInt,   // Kiểu trả về: int
-                    cInt,   // Tham số thứ nhất: int
-                    cInt    // Tham số thứ hai: int
+                    cInt,   // Return type: int
+                    cInt,   // First parameter: int
+                    cInt    // Second parameter: int
             );
 
-            // Tạo MethodHandle gắn với địa chỉ hàm native cụ thể.
+            // Create a MethodHandle bound to the specific native function address.
             MethodHandle addInts = linker.downcallHandle(addAddress, descriptor);
 
             System.out.println("MethodHandle type: " + addInts.type());
 
-            // Chữ ký Java tương ứng là (int, int) -> int.
+            // Corresponding Java signature is (int, int) -> int.
             int result = (int) addInts.invokeExact(20, 22);
             System.out.println("20 + 22 = " + result);
         }
@@ -147,37 +147,37 @@ public class Main {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 MethodHandle type: (int,int)int
 20 + 22 = 42
 ```
 
-### 3.1. Lấy native linker
+### 3.1. Obtaining the Native Linker
 
 ```java
 Linker linker = Linker.nativeLinker();
 ```
 
-`Linker.nativeLinker()` trả về linker phù hợp với ABI của hệ điều hành và bộ xử lý mà JVM hiện tại đang chạy. ABI (Application Binary Interface) quy định cách truyền tham số, nhận giá trị trả về, căn chỉnh dữ liệu và các quy ước gọi hàm.
+`Linker.nativeLinker()` returns the linker matching the ABI of the operating system and processor on which the current JVM is running. The ABI (Application Binary Interface) defines argument passing, return value handling, data alignment, and calling conventions.
 
-Không thể dùng một linker để gọi tùy ý thư viện được biên dịch cho kiến trúc khác. Thư viện native phải tương thích với nền tảng của JVM.
+You cannot use a linker to arbitrarily call a library compiled for a different architecture. The native library must be compatible with the JVM's platform.
 
-### 3.2. Tìm symbol của hàm native
+### 3.2. Finding the Native Function Symbol
 
 ```java
 SymbolLookup library = SymbolLookup.libraryLookup(libraryPath, arena);
 MemorySegment addAddress = library.find("add_ints").orElseThrow();
 ```
 
-`SymbolLookup.libraryLookup(Path, Arena)` nạp thư viện từ đường dẫn và tạo bộ tra cứu symbol trong thư viện đó. Phương thức `find` trả về `Optional<MemorySegment>`; segment tìm được biểu diễn địa chỉ của symbol.
+`SymbolLookup.libraryLookup(Path, Arena)` loads the library from the path and creates a symbol lookup for that library. The `find` method returns an `Optional<MemorySegment>`; the found segment represents the symbol's address.
 
-Nếu không tìm thấy tên symbol, `find` trả về `Optional.empty()`. Nguyên nhân thường gặp là tên hàm không khớp, thư viện không export hàm, hoặc mã C++ đã thay đổi tên symbol do name mangling. Khi export hàm C từ C++, cần khai báo hàm với `extern "C"` để giữ tên symbol theo C linkage.
+If the symbol name is not found, `find` returns `Optional.empty()`. Common causes are mismatched function names, the library not exporting the function, or C++ code altering the symbol name due to name mangling. When exporting C functions from C++, declare the function with `extern "C"` to preserve the symbol name with C linkage.
 
-Đối với các thư viện hệ thống phổ biến đã được nạp cùng JVM, `linker.defaultLookup()` cung cấp một symbol lookup mặc định. Với thư viện do ứng dụng tự phân phối, `libraryLookup` theo đường dẫn giúp chỉ rõ thư viện cần nạp.
+For common system libraries already loaded with the JVM, `linker.defaultLookup()` provides a default symbol lookup. For libraries distributed by the application itself, `libraryLookup` by path explicitly specifies the library to load.
 
-### 3.3. Mô tả chữ ký bằng FunctionDescriptor
+### 3.3. Describing the Signature with FunctionDescriptor
 
 ```java
 FunctionDescriptor descriptor = FunctionDescriptor.of(
@@ -187,80 +187,80 @@ FunctionDescriptor descriptor = FunctionDescriptor.of(
 );
 ```
 
-`FunctionDescriptor` mô tả chữ ký của hàm native theo thứ tự:
+`FunctionDescriptor` describes the signature of a native function in the order:
 
 ```text
 FunctionDescriptor.of(returnLayout, argumentLayout1, argumentLayout2, ...)
 ```
 
-Với hàm `int add_ints(int left, int right)`, descriptor có một layout trả về và hai layout tham số. Nếu hàm C trả về `void`, dùng `FunctionDescriptor.ofVoid(...)`:
+For `int add_ints(int left, int right)`, the descriptor has one return layout and two parameter layouts. If the C function returns `void`, use `FunctionDescriptor.ofVoid(...)`:
 
 ```java
 FunctionDescriptor resetDescriptor = FunctionDescriptor.ofVoid(cInt);
 ```
 
-Không được đoán kiểu C chỉ từ tên biến hoặc kiểu Java. Cùng một kiểu C có thể được ánh xạ khác nhau tùy ABI. Ví dụ, C `long` là 64 bit trên Linux/x64 nhưng thường là 32 bit trên Windows/x64; `size_t` cũng phụ thuộc data model. `linker.canonicalLayouts()` cung cấp layout chuẩn của các kiểu C mà linker hỗ trợ, chẳng hạn `int`, `long`, `size_t`, `float`, `double` và `void*`.
+Do not guess C types solely from variable names or Java types. The same C type can map differently depending on the ABI. For example, C `long` is 64-bit on Linux/x64 but typically 32-bit on Windows/x64; `size_t` also depends on the data model. `linker.canonicalLayouts()` provides canonical layouts for C types supported by the linker, such as `int`, `long`, `size_t`, `float`, `double`, and `void*`.
 
-Một số ánh xạ phổ biến:
+Some common mappings:
 
-| Kiểu C | Layout FFM thường dùng | Kiểu Java carrier |
+| C Type | Common FFM Layout | Java Carrier Type |
 | --- | --- | --- |
 | `int` | `ValueLayout.JAVA_INT` | `int` |
 | `short` | `ValueLayout.JAVA_SHORT` | `short` |
 | `float` | `ValueLayout.JAVA_FLOAT` | `float` |
 | `double` | `ValueLayout.JAVA_DOUBLE` | `double` |
 | `char*`, `void*` | `ValueLayout.ADDRESS` | `MemorySegment` |
-| `size_t`, `long` | Layout lấy từ `canonicalLayouts()` | Phụ thuộc ABI |
+| `size_t`, `long` | Layout retrieved from `canonicalLayouts()` | ABI-dependent |
 
-Đối với cấu trúc C (`struct`), cần mô tả bằng `MemoryLayout.structLayout(...)` và tính đúng padding, alignment, thứ tự trường. Không được thay một cấu trúc native bằng danh sách field Java tùy ý rồi giả định bộ nhớ có cùng bố cục.
+For C structs (`struct`), you must describe them using `MemoryLayout.structLayout(...)` and calculate padding, alignment, and field order accurately. Never replace a native struct with an arbitrary list of Java fields and assume the memory layout is identical.
 
-### 3.4. Tạo downcall handle
+### 3.4. Creating a Downcall Handle
 
 ```java
 MethodHandle addInts = linker.downcallHandle(addAddress, descriptor);
 ```
 
-Lời gọi này kết hợp địa chỉ hàm và descriptor để tạo một `MethodHandle`. Kiểu của handle được suy ra từ descriptor. Với ví dụ trên, kiểu handle là:
+This call combines the function address and descriptor to create a `MethodHandle`. The handle's type is inferred from the descriptor. In the example above, the handle type is:
 
 ```text
 (int, int) -> int
 ```
 
-Có hai overload thường gặp:
+There are two common overloads:
 
-| Cách tạo | Chữ ký handle | Cách dùng |
+| Creation method | Handle signature | Usage |
 | --- | --- | --- |
-| `downcallHandle(address, descriptor)` | Chỉ gồm các tham số của hàm native | Địa chỉ hàm đã được gắn vào handle |
-| `downcallHandle(descriptor)` | Có thêm `MemorySegment` ở vị trí đầu tiên | Truyền địa chỉ hàm mỗi lần gọi handle |
+| `downcallHandle(address, descriptor)` | Includes only the native function's parameters | The function address is bound directly into the handle |
+| `downcallHandle(descriptor)` | Adds `MemorySegment` as the first parameter | Pass the function address each time the handle is invoked |
 
-Ví dụ với overload thứ hai:
+Example with the second overload:
 
 ```java
 MethodHandle genericAdd = linker.downcallHandle(descriptor);
 int result = (int) genericAdd.invokeExact(addAddress, 20, 22);
 ```
 
-Handle này có thể được dùng với nhiều symbol khác nhau miễn là chúng có cùng chữ ký ABI. Trong mã ứng dụng, overload gắn sẵn địa chỉ thường dễ đọc hơn khi chỉ gọi một hàm cụ thể.
+This handle can be used with different symbols as long as they share the same ABI signature. In application code, the overload with a bound address is usually easier to read when calling a specific function.
 
-### 3.5. Gọi MethodHandle bằng invokeExact
+### 3.5. Invoking a MethodHandle with invokeExact
 
 ```java
 int result = (int) addInts.invokeExact(20, 22);
 ```
 
-`invokeExact` gọi handle với chữ ký chính xác. Các kiểu đối số và kiểu kết quả tại điểm gọi phải khớp với `MethodType` của handle. Nếu handle yêu cầu `int`, hãy truyền giá trị `int`; không tự thay bằng `long`, `Integer` hoặc kiểu khác.
+`invokeExact` invokes the handle with an exact signature. The argument types and result type at the call site must match the handle's `MethodType`. If the handle expects `int`, pass an `int` value; do not substitute `long`, `Integer`, or another type.
 
-Với `MethodHandle`, biểu thức gọi được kiểm tra theo kiểu tĩnh tại điểm gọi. Ép kiểu kết quả `(int)` trong ví dụ giúp trình biên dịch xác định kiểu trả về của lời gọi `invokeExact`. Phương thức này khai báo ném `Throwable`, vì vậy ví dụ cho phép `main` khai báo `throws Throwable`; ứng dụng thực tế có thể bắt và chuyển đổi lỗi theo quy tắc của ứng dụng.
+With `MethodHandle`, the invocation expression is statically type-checked at the call site. The `(int)` cast in the example helps the compiler determine the return type of the `invokeExact` call. This method is declared to throw `Throwable`, so the example allows `main` to declare `throws Throwable`; real applications can catch and translate errors according to application rules.
 
-## 4. Biên dịch và chạy chương trình Java
+## 4. Compiling and Running the Java Program
 
-Sau khi đã tạo thư viện native phù hợp với hệ điều hành, biên dịch lớp Java:
+After building the native library for your operating system, compile the Java class:
 
 ```bash
 javac Main.java
 ```
 
-Khi chạy mã dùng FFM, nên bật quyền native access cho module chứa mã gọi restricted methods. Với chương trình chạy trên class path:
+When running code that uses FFM, enable native access for the module containing code that calls restricted methods. For programs running on the classpath:
 
 **Linux:**
 
@@ -280,77 +280,77 @@ java --enable-native-access=ALL-UNNAMED -cp . Main ./libnative_math.dylib
 java --enable-native-access=ALL-UNNAMED -cp . Main .\native_math.dll
 ```
 
-`ALL-UNNAMED` áp dụng cho mã chạy trên class path. Nếu ứng dụng dùng named module, nên bật quyền cho đúng module, ví dụ:
+`ALL-UNNAMED` applies to code running on the classpath. If the application uses named modules, enable access for the specific module, for example:
 
 ```bash
 java --enable-native-access=com.example.nativeapp -m com.example.nativeapp/com.example.Main ./libnative_math.so
 ```
 
-Tùy chọn `--enable-native-access` khác với `--enable-preview`: FFM đã final từ Java 22, còn native access là quyền cần thiết để gọi một số API bị giới hạn vì chúng có thể thực thi mã native hoặc tạo liên kết không an toàn.
+The `--enable-native-access` option is different from `--enable-preview`: FFM has been final since Java 22, whereas native access is a permission required to call certain restricted APIs because they can execute native code or create unsafe links.
 
-## 5. Quản lý vòng đời thư viện và địa chỉ native
+## 5. Managing the Lifetime of Libraries and Native Addresses
 
-Trong ví dụ, cả `SymbolLookup` và symbol segment được tạo trong `Arena`:
+In the example, both `SymbolLookup` and the symbol segment are created inside an `Arena`:
 
 ```java
 try (Arena arena = Arena.ofConfined()) {
     SymbolLookup library = SymbolLookup.libraryLookup(libraryPath, arena);
     MemorySegment address = library.find("add_ints").orElseThrow();
-    // Tạo handle và gọi hàm ở đây.
+    // Create the handle and call the function here.
 }
 ```
 
-Vòng đời của thư viện được nạp bằng `libraryLookup` gắn với arena truyền vào. Khi arena đóng, thư viện được giải phóng khỏi lookup đó và các symbol segment liên quan hết hiệu lực. Vì vậy:
+The lifetime of a library loaded via `libraryLookup` is tied to the passed-in arena. When the arena is closed, the library is released from that lookup and associated symbol segments become invalid. Therefore:
 
-- Hãy tạo và sử dụng downcall handle trong thời gian arena còn mở.
-- Không lưu handle hoặc địa chỉ để gọi sau khi arena đã đóng.
-- Không đóng arena trong khi một lời gọi native còn đang thực thi.
-- `Arena.ofConfined()` phù hợp khi arena và tài nguyên của nó chỉ được dùng trên một thread. Nếu nhiều thread cần truy cập đồng thời, hãy chọn arena có phạm vi chia sẻ và thiết kế đồng bộ phù hợp.
+- Create and use downcall handles while the arena remains open.
+- Do not store handles or addresses to invoke after the arena has closed.
+- Do not close the arena while a native call is still executing.
+- `Arena.ofConfined()` is suitable when the arena and its resources are used on a single thread. If multiple threads need concurrent access, choose a shared-scope arena and design appropriate synchronization.
 
-Việc đóng arena quản lý tài nguyên phía Java, nhưng không tự giải phóng các vùng nhớ mà hàm C đã tự cấp phát bằng `malloc`. Nếu native function trả về con trỏ đến vùng nhớ do C quản lý, ứng dụng phải tuân theo hợp đồng sở hữu bộ nhớ của thư viện, xác định ai giải phóng và khi nào được phép truy cập. Không dùng `MemorySegment.reinterpret` để tự đoán kích thước con trỏ.
+Closing an arena manages Java-side resources, but does not automatically free memory regions that a C function allocated with `malloc`. If a native function returns a pointer to C-managed memory, the application must follow the library's memory ownership contract, determining who frees it and when access is allowed. Do not use `MemorySegment.reinterpret` to guess a pointer's size.
 
-## 6. Yêu cầu native access trên JDK hiện đại
+## 6. Native Access Requirements on Modern JDKs
 
-`Linker.downcallHandle(...)` và `SymbolLookup.libraryLookup(...)` là các restricted methods. Những phương thức này có thể tạo liên kết sai với hàm native; nếu descriptor không khớp chữ ký thật, hậu quả có thể là JVM crash hoặc hỏng bộ nhớ.
+`Linker.downcallHandle(...)` and `SymbolLookup.libraryLookup(...)` are restricted methods. These methods can create invalid links to native functions; if the descriptor does not match the real signature, the consequence may be a JVM crash or memory corruption.
 
-Từ Java 22, runtime cảnh báo khi mã gọi restricted methods mà chưa bật native access. JEP 472 điều chỉnh cơ chế cảnh báo trong Java 24 để JNI và FFM có chính sách nhất quán hơn. Trên JDK hiện đại, hãy bật native access một cách có chủ đích:
+Since Java 22, the runtime warns when code calls restricted methods without native access enabled. JEP 472 adjusts the warning mechanism in Java 24 so that JNI and FFM have a more consistent policy. On modern JDKs, enable native access intentionally:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -cp . Main ./libnative_math.so
 ```
 
-Với ứng dụng modular, ưu tiên chỉ cấp quyền cho module thực sự cần gọi native. JDK hiện tại vẫn cảnh báo theo chế độ mặc định khi ứng dụng gọi restricted native operations mà không bật quyền; các bản JDK tương lai dự kiến sẽ siết chặt và từ chối thao tác đó theo mặc định. Vì vậy, cấu hình native access ngay trong quá trình phát triển giúp ứng dụng sẵn sàng cho thay đổi này.
+For modular applications, prefer granting permission only to modules that genuinely need to call native code. Current JDKs still warn by default when applications invoke restricted native operations without enabling permission; future JDK releases are expected to tighten this and deny those operations by default. Therefore, configuring native access during development prepares the application for this change.
 
-## 7. Các lỗi thường gặp khi gọi native
+## 7. Common Errors When Calling Native Code
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `find` không tìm thấy symbol | Sai tên hàm, symbol không được export, hoặc C++ name mangling | Kiểm tra tên export; với C++ dùng `extern "C"` khi cần C linkage |
-| Không nạp được thư viện | Sai đường dẫn, sai định dạng thư viện, thiếu dependency native hoặc sai kiến trúc | Kiểm tra đường dẫn tuyệt đối, dependency và kiến trúc của JVM/thư viện |
-| Cảnh báo hoặc `IllegalCallerException` liên quan native access | Module chưa được cấp quyền native access | Dùng `--enable-native-access=ALL-UNNAMED` cho class path hoặc chỉ định đúng tên module |
-| `WrongMethodTypeException` | Kiểu đối số hoặc kiểu trả về ở `invokeExact` không khớp MethodHandle | Xem `handle.type()` và truyền đúng kiểu primitive/reference |
-| JVM crash hoặc dữ liệu hỏng | Function descriptor sai, ABI không khớp, pointer không hợp lệ hoặc vi phạm vòng đời bộ nhớ | Đối chiếu chữ ký C và ABI, dùng canonical layouts, kiểm tra ownership và scope của pointer |
-| Lỗi truy cập sau khi arena đóng | Dùng symbol hoặc tài nguyên gắn với arena đã hết hiệu lực | Giữ arena mở trong toàn bộ thời gian gọi native |
+| `find` does not locate symbol | Wrong function name, symbol not exported, or C++ name mangling | Check export name; with C++ use `extern "C"` when C linkage is needed |
+| Unable to load library | Wrong path, wrong library format, missing native dependency, or wrong architecture | Check absolute path, dependencies, and architecture of JVM/library |
+| Warning or `IllegalCallerException` related to native access | Module not granted native access permission | Use `--enable-native-access=ALL-UNNAMED` for classpath or specify exact module name |
+| `WrongMethodTypeException` | Argument or return type at `invokeExact` does not match MethodHandle | Inspect `handle.type()` and pass exact primitive/reference types |
+| JVM crash or corrupted data | Wrong function descriptor, ABI mismatch, invalid pointer, or memory lifecycle violation | Verify C signature and ABI, use canonical layouts, check pointer ownership and scope |
+| Access error after arena closes | Using a symbol or resource tied to an expired arena | Keep arena open for the entire duration of native calls |
 
-## 8. Nguyên tắc an toàn khi tạo downcall handle
+## 8. Safety Principles When Creating Downcall Handles
 
-Downcall handle không tự phát hiện đầy đủ chữ ký thật của hàm C. Nhà phát triển phải cung cấp descriptor chính xác. Trước khi gọi một hàm native, cần kiểm tra:
+Downcall handles do not automatically discover the full true signature of a C function. Developers must supply an accurate descriptor. Before calling a native function, verify:
 
-1. Tên symbol có đúng với hàm được export không.
-2. Kiểu trả về, số lượng và thứ tự tham số có khớp khai báo native không.
-3. Layout có đúng ABI, alignment và padding của nền tảng không.
-4. Mọi con trỏ truyền vào có địa chỉ, kích thước, quyền truy cập và vòng đời hợp lệ không.
-5. Thư viện có đáng tin cậy và được biên dịch cho đúng nền tảng không.
+1. Does the symbol name match the exported function?
+2. Do the return type, parameter count, and parameter order match the native declaration?
+3. Do the layouts match the platform's ABI, alignment, and padding?
+4. Do all passed-in pointers have valid addresses, sizes, access permissions, and lifetimes?
+5. Is the library from a trusted source and compiled for the right platform?
 
-Chỉ nạp thư viện native từ nguồn tin cậy. Hàm native chạy trong cùng tiến trình với JVM; lỗi truy cập bộ nhớ hoặc hành vi không hợp lệ trong thư viện có thể làm dừng toàn bộ tiến trình Java.
+Only load native libraries from trusted sources. Native functions run in the same process as the JVM; memory access errors or invalid behavior in the library can terminate the entire Java process.
 
-## 9. Tóm tắt
+## 9. Summary
 
-Để gọi một hàm native qua FFM, hãy lấy `Linker`, tìm địa chỉ hàm bằng `SymbolLookup`, mô tả ABI bằng `FunctionDescriptor`, tạo `MethodHandle` bằng `downcallHandle` rồi gọi bằng `invokeExact`. Hãy giữ thư viện và symbol trong vòng đời của `Arena`, ánh xạ kiểu C theo ABI thực tế và bật native access cho module cần sử dụng.
+To call a native function via FFM, obtain a `Linker`, find the function address with `SymbolLookup`, describe the ABI with `FunctionDescriptor`, create a `MethodHandle` with `downcallHandle`, and invoke it with `invokeExact`. Keep libraries and symbols within the lifetime of an `Arena`, map C types according to the actual ABI, and enable native access for modules that require it.
 
-FFM là API chuẩn từ Java 22 trong `java.lang.foreign`. Khi viết mã hiện nay, dùng API final này và tránh các ví dụ cũ dựa trên những phiên bản incubator trước Java 22 hoặc package `jdk.incubator.foreign`.
+FFM is a standard API since Java 22 in `java.lang.foreign`. When writing code today, use this final API and avoid old examples based on pre-Java 22 incubator releases or the `jdk.incubator.foreign` package.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
 - [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [Package java.lang.foreign — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/package-summary.html)

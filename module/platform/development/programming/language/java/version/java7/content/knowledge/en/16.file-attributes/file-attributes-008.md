@@ -1,17 +1,17 @@
-# Danh sách kiểm soát truy cập với `AclFileAttributeView` trong Java
+# Access Control Lists with `AclFileAttributeView` in Java
 
-## 1. ACL dùng để làm gì?
+## 1. What Are ACLs Used For?
 
-File và thư mục có **chủ sở hữu** (*owner*), nhưng việc xác định **ai có quyền đọc, ghi, xóa, thay thuộc tính hoặc quản lý quyền truy cập** còn phụ thuộc vào cơ chế kiểm soát truy cập của hệ điều hành/file system. Một mô hình thường gặp là *Access Control List* (**ACL**), gồm một **danh sách có thứ tự** các *Access Control Entry* (**ACE**). Mỗi ACE liên kết một danh tính (principal) với loại quy tắc, những quyền liên quan và cờ kế thừa.
+Files and directories have an **owner**, yet determining **who has permission to read, write, delete, alter attributes, or manage access rights** also depends on the operating system / file system's access-control mechanism. A common model is the *Access Control List* (**ACL**), consisting of an **ordered list** of *Access Control Entries* (**ACEs**). Each ACE binds an identity (principal) to a rule type, associated permissions, and inheritance flags.
 
-Ví dụ trong một hệ thống quản lý tài liệu:
+For example, in a document management system:
 
-- Tài khoản dịch vụ đọc các file nhưng không được đổi ACL.
-- Người phụ trách được chỉnh sửa nội dung trong thư mục dự án.
-- Nhóm khác chỉ được xem metadata.
-- Một số quy tắc quyền có thể được thư mục cha truyền xuống các mục con.
+- A service account reads files but cannot modify ACLs.
+- Project leads can edit contents inside project directories.
+- Another group can only view metadata.
+- Certain permission rules may propagate down from a parent directory to child entries.
 
-Java NIO.2 có interface `java.nio.file.attribute.AclFileAttributeView` để **đọc hoặc yêu cầu thay thế** ACL của tệp, trên filesystem hỗ trợ view này. API có từ Java 7 và vẫn hoạt động trên Java 21 và các JDK hiện đại; bài này không dùng API legacy.
+Java NIO.2 provides `java.nio.file.attribute.AclFileAttributeView` to **read or request replacing** a file's ACL on file systems supporting this view. The API dates from Java 7 and still works on Java 21 and modern JDKs; this lesson uses no legacy APIs.
 
 ~~~java
 AclFileAttributeView view = Files.getFileAttributeView(
@@ -19,77 +19,77 @@ AclFileAttributeView view = Files.getFileAttributeView(
 
 if (view != null) {
     List<AclEntry> current = view.getAcl();
-    // Chỉ đang đọc; file chưa bị sửa quyền.
+    // Reading only; file permissions are unchanged.
 }
 ~~~
 
-Đoạn trên là **minh họa** với `Path path` có trước; cần import `Files`, `AclFileAttributeView`, `AclEntry`, `List` và xử lý `IOException`. `view` có thể là `null` nếu provider không cung cấp ACL view, không có nghĩa file không có một cơ chế phân quyền nào khác.
+This snippet is **illustrative** with an existing `Path path`; it requires imports for `Files`, `AclFileAttributeView`, `AclEntry`, `List`, and `IOException` handling. `view` can be `null` if the provider does not offer an ACL view, which does not mean the file lacks any other permission mechanism.
 
-**Mục tiêu học tập:** nắm `AclFileAttributeView`, cấu trúc `AclEntry`, `AclEntryType` / `AclEntryPermission` / `AclEntryFlag`, đọc và xây ACL có thứ tự, hiểu `setAcl()` thay toàn bộ danh sách, lookup đúng `UserPrincipal`, kiểm soát quyền khi ghi, xử lý provider khác nhau, inheritance, symlinks và các lỗi quyền truy cập.
+**Learning objectives:** master `AclFileAttributeView`, `AclEntry` structure, `AclEntryType` / `AclEntryPermission` / `AclEntryFlag`, reading and building ordered ACLs, understanding `setAcl()` replaces the whole list, looking up `UserPrincipal` properly, controlling write permissions, handling provider differences, inheritance, symlinks, and access-control errors.
 
-**Nguyên tắc xuyên suốt:** đọc ACL để hiểu metadata là an toàn hơn thử thay quyền tùy tiện. `setAcl(...)` là hành động bảo mật có thể làm mất quyền truy cập; chỉ gọi khi được ủy quyền và đã kiểm tra đầy đủ chính sách.
+**Guiding principle:** reading ACLs to inspect metadata is much safer than modifying permissions arbitrarily. `setAcl(...)` is a security-sensitive action that can break access; invoke it only when authorized and after full policy review.
 
-## 2. Các thành phần của một ACE
+## 2. Components of an ACE
 
-`AclEntry` là một đối tượng immutable gồm bốn thành phần:
+`AclEntry` is an immutable object with four components:
 
-| Thành phần | Cách đọc | Ý nghĩa |
+| Component | Accessor | Meaning |
 | --- | --- | --- |
-| `type` | `entry.type()` | Loại quy tắc ALLOW, DENY, AUDIT, ALARM |
-| `principal` | `entry.principal()` | Danh tính `UserPrincipal` mà entry áp dụng |
-| `permissions` | `entry.permissions()` | Tập các `AclEntryPermission` |
-| `flags` | `entry.flags()` | Tập các `AclEntryFlag` phục vụ kế thừa/propagation |
+| `type` | `entry.type()` | Rule type: ALLOW, DENY, AUDIT, ALARM |
+| `principal` | `entry.principal()` | `UserPrincipal` identity the entry applies to |
+| `permissions` | `entry.permissions()` | Set of `AclEntryPermission` values |
+| `flags` | `entry.flags()` | Set of `AclEntryFlag` values for inheritance/propagation |
 
-ACL là một **`List<AclEntry>` có thứ tự**, không phải `Set`. Đừng tự ý sắp xếp các ACE theo tên account, loại quy tắc hoặc quyền. Trong những mô hình ACL có luật đánh giá theo thứ tự, thay vị trí ALLOW/DENY có thể làm thay đổi ý nghĩa. Provider có thể dịch mô hình NFSv4 của Java sang mô hình bản địa khác nên hiệu lực cụ thể phải kiểm tra theo file system đích.
+An ACL is an **ordered `List<AclEntry>`**, not a `Set`. Do not casually sort ACEs by account name, rule type, or permissions. In ACL models evaluated in order, changing the relative position of ALLOW/DENY entries changes meaning. Providers may also translate Java's NFSv4-based model into a native model, so actual enforcement must be verified on the target file system.
 
 ### 2.1. `AclEntryType`
 
-| Hằng số | Vai trò | Cảnh báo |
+| Constant | Role | Warning |
 | --- | --- | --- |
-| `AclEntryType.ALLOW` | Mô tả quyền cho phép | Có entry ALLOW không bảo đảm truy cập được nếu các chính sách khác chặn |
-| `AclEntryType.DENY` | Mô tả quyền từ chối | Không xem mọi ACL như một boolean AND/OR không có thứ tự |
-| `AclEntryType.AUDIT` | Mô tả nhu cầu audit theo mô hình ACL | Nhà cung cấp có thể không ánh xạ xuống auditing của OS |
-| `AclEntryType.ALARM` | Mô tả alarm theo mô hình ACL | Không bảo đảm chức năng cảnh báo của hệ điều hành |
+| `AclEntryType.ALLOW` | Describes allowed permissions | Having an ALLOW entry does not guarantee access if other policies block it |
+| `AclEntryType.DENY` | Describes denied permissions | Do not treat every ACL as an unordered boolean AND/OR |
+| `AclEntryType.AUDIT` | Describes auditing intent in the ACL model | Provider may not map this to OS auditing |
+| `AclEntryType.ALARM` | Describes alarm intent in the ACL model | Does not guarantee OS alarm functionality |
 
-Theo Javadoc `AclFileAttributeView`, khi provider không có ánh xạ cho `AUDIT` hoặc `ALARM`, `setAcl` **có thể bỏ qua** các entry này. Đừng suy ra rằng tạo `AUDIT` trong Java là đã bật log bảo mật.
+According to the `AclFileAttributeView` Javadoc, when a provider has no mapping for `AUDIT` or `ALARM`, `setAcl` **may ignore** those entries. Do not infer that creating an `AUDIT` entry in Java enables security logging.
 
-### 2.2. Các `AclEntryPermission` thường gặp
+### 2.2. Common `AclEntryPermission` Constants
 
-| Hằng số | Mục đích khái quát |
+| Constant | General Purpose |
 | --- | --- |
-| `READ_DATA` | Đọc nội dung file |
-| `WRITE_DATA` | Ghi nội dung file |
-| `APPEND_DATA` | Thêm dữ liệu vào cuối file |
-| `READ_ATTRIBUTES` | Đọc metadata cơ bản |
-| `WRITE_ATTRIBUTES` | Thay metadata cơ bản |
-| `READ_NAMED_ATTRS` | Đọc named attributes nếu có |
-| `WRITE_NAMED_ATTRS` | Ghi named attributes nếu có |
-| `READ_ACL` | Đọc danh sách ACL |
-| `WRITE_ACL` | Thay ACL |
-| `WRITE_OWNER` | Yêu cầu thay chủ sở hữu |
-| `DELETE` | Xóa đối tượng theo quyền tương ứng |
-| `DELETE_CHILD` | Xóa mục con theo ngữ nghĩa directory |
-| `EXECUTE` | Thực thi hoặc traverse tùy loại đối tượng |
-| `SYNCHRONIZE` | Đồng bộ truy cập theo mô hình ACL |
+| `READ_DATA` | Read file contents |
+| `WRITE_DATA` | Write file contents |
+| `APPEND_DATA` | Append data to end of file |
+| `READ_ATTRIBUTES` | Read basic metadata |
+| `WRITE_ATTRIBUTES` | Modify basic metadata |
+| `READ_NAMED_ATTRS` | Read named attributes if available |
+| `WRITE_NAMED_ATTRS` | Write named attributes if available |
+| `READ_ACL` | Read the ACL list |
+| `WRITE_ACL` | Modify the ACL |
+| `WRITE_OWNER` | Request changing the owner |
+| `DELETE` | Delete the object per applicable permissions |
+| `DELETE_CHILD` | Delete a child entry per directory semantics |
+| `EXECUTE` | Execute or traverse depending on entry type |
+| `SYNCHRONIZE` | Synchronize access under the ACL model |
 
-Một `AclEntryPermission` là **điều kiện trong ACE**, không phải giấy chứng nhận cuối cùng rằng tài khoản đã có quyền hiệu lực. Để đọc file, ngoài `READ_DATA` còn có thể cần quyền traverse thư mục cha, account membership phù hợp, không bị quy tắc DENY hoặc OS policy chặn, và file còn tồn tại khi mở.
+An `AclEntryPermission` is a **condition within an ACE**, not a final certificate that an account holds effective access. Reading a file can also require parent-directory traverse rights, proper account membership, absence of DENY rules or blocking OS policies, and the file still existing when opened.
 
-**Nguyên tắc quyền tối thiểu:** chỉ cho những permission thực sự cần. Đặc biệt tránh thêm `WRITE_ACL`, `WRITE_OWNER`, `DELETE` hoặc `DELETE_CHILD` chỉ vì muốn cho người dùng đọc một tài liệu.
+**Principle of least privilege:** grant only permissions genuinely required. Especially avoid adding `WRITE_ACL`, `WRITE_OWNER`, `DELETE`, or `DELETE_CHILD` just to let a user read a document.
 
-### 2.3. `AclEntryFlag` và kế thừa
+### 2.3. `AclEntryFlag` and Inheritance
 
-| Cờ | Ý nghĩa khái quát |
+| Flag | General Meaning |
 | --- | --- |
-| `AclEntryFlag.FILE_INHERIT` | File được tạo bên trong thư mục có thể kế thừa ACE |
-| `AclEntryFlag.DIRECTORY_INHERIT` | Directory con có thể kế thừa ACE |
-| `AclEntryFlag.NO_PROPAGATE_INHERIT` | Hạn chế truyền tiếp xuống các mức sâu hơn |
-| `AclEntryFlag.INHERIT_ONLY` | Entry hướng tới inheritance, không nhất thiết áp dụng trực tiếp cho thư mục hiện tại |
+| `AclEntryFlag.FILE_INHERIT` | Files created inside the directory can inherit the ACE |
+| `AclEntryFlag.DIRECTORY_INHERIT` | Child directories can inherit the ACE |
+| `AclEntryFlag.NO_PROPAGATE_INHERIT` | Limits further propagation to deeper levels |
+| `AclEntryFlag.INHERIT_ONLY` | Entry targets inheritance, not necessarily applying directly to the current directory |
 
-Các cờ này **không làm một entry tự động được ghi vào file con ngay khi xây ACE trong bộ nhớ**. Kế thừa thực tế phụ thuộc provider, native ACL và cách tạo file. Với ứng dụng yêu cầu chắc chắn một file con đã được cấp quyền, phải đọc lại **ACL của chính file con** và kiểm tra quyền hiệu lực trong môi trường đích.
+These flags **do not automatically write an entry into child files when building an ACE in memory**. Actual inheritance depends on the provider, native ACLs, and file creation. When an application must ensure a child file received permissions, re-read **the child file's own ACL** and verify effective permissions in the target environment.
 
-## 3. `AclFileAttributeView` là attribute view gì?
+## 3. What Kind of Attribute View Is `AclFileAttributeView`?
 
-`AclFileAttributeView` mở rộng `FileOwnerAttributeView`:
+`AclFileAttributeView` extends `FileOwnerAttributeView`:
 
 ~~~text
 FileAttributeView
@@ -99,17 +99,17 @@ FileOwnerAttributeView
 AclFileAttributeView
 ~~~
 
-Các phương thức chính:
+Key methods:
 
-- `getAcl()`: đọc **danh sách có thứ tự** các ACE.
-- `setAcl(List<AclEntry>)`: **thay thế ACL hiện tại** bằng danh sách được cung cấp.
-- `getOwner()`: đọc `UserPrincipal` của chủ file.
-- `setOwner(UserPrincipal)`: cập nhật owner nếu filesystem và quyền cho phép.
-- `name()`: tên view là `"acl"`.
+- `getAcl()`: reads the **ordered list** of ACEs.
+- `setAcl(List<AclEntry>)`: **replaces the current ACL** with the supplied list.
+- `getOwner()`: reads the `UserPrincipal` of the file's owner.
+- `setOwner(UserPrincipal)`: updates owner if file system and privileges allow.
+- `name()`: view name is `"acl"`.
 
-**Owner và ACL là hai khái niệm khác nhau.** Owner xác định chủ sở hữu file; ACL mô tả nhiều rule về principal và access. Việc có quyền sửa nội dung file không đồng nghĩa có quyền `setAcl()`; việc thay owner cũng không tự động tạo đúng ACL mà bạn mong muốn.
+**Owner and ACL are two distinct concepts.** Owner identifies who owns the file; ACL describes multiple rules about principals and access. Having permission to edit file contents does not mean having permission to call `setAcl()`; changing owner also does not automatically create the ACL you might expect.
 
-### 3.1. Lấy view và xử lý thiếu hỗ trợ
+### 3.1. Obtaining the View and Handling Missing Support
 
 ~~~java
 AclFileAttributeView view = Files.getFileAttributeView(
@@ -121,13 +121,13 @@ if (view == null) {
 List<AclEntry> entries = view.getAcl();
 ~~~
 
-Đây là đoạn minh họa cần `Path file` và xử lý `IOException`. `getFileAttributeView` trả `null` nếu loại attribute view không được hỗ trợ. Kể cả khi `view != null`, `getAcl` vẫn có thể thất bại do file bị xóa, quyền truy cập bị từ chối, I/O hoặc provider lỗi.
+This is an illustrative snippet requiring `Path file` and `IOException` handling. `getFileAttributeView` returns `null` if the attribute view type is unsupported. Even when `view != null`, `getAcl` can still fail due to file deletion, denied access, I/O failure, or provider errors.
 
-Có thể hỏi khả năng của `FileStore` qua `supportsFileAttributeView(...)`, nhưng một kiểm tra hỗ trợ không thay cho việc **bắt lỗi ở chính thao tác đọc/ghi**. File system có thể thay đổi và quyền access thực phụ thuộc ngữ cảnh.
+You can query `FileStore` capabilities via `supportsFileAttributeView(...)`, yet support checks do not replace **catching errors on the actual read/write calls**. The file system can change and real access permissions depend on context.
 
-### 3.2. `getAcl()` trả List có thể sửa — nhưng chưa đổi quyền thật
+### 3.2. `getAcl()` Returns a Modifiable List — Without Changing Real Permissions Yet
 
-Javadoc mô tả `getAcl()` trả danh sách **modifiable** để thuận tiện xây bản ACL đề xuất:
+The Javadoc states `getAcl()` returns a **modifiable** list for convenience in building a proposed ACL:
 
 ~~~java
 List<AclEntry> current = view.getAcl();
@@ -135,15 +135,15 @@ List<AclEntry> proposed = new ArrayList<>(current);
 proposed.add(0, newRule);
 ~~~
 
-Đây là đoạn minh họa cần `AclEntry newRule` và import `ArrayList`. Ba dòng chỉ biến đổi **dữ liệu trong bộ nhớ**. Không có thay đổi ACL trên filesystem cho đến khi gọi `view.setAcl(proposed)`.
+This is an illustrative snippet requiring `AclEntry newRule` and import `ArrayList`. These three lines mutate **in-memory data only**. No ACL changes occur on the file system until `view.setAcl(proposed)` is called.
 
-Sao chép sang `ArrayList` giúp bảo toàn snapshot ban đầu phục vụ so sánh. Tuy nhiên nó **không khóa ACL**; actor khác có thể chỉnh file giữa lần `getAcl` và lần `setAcl`, tạo race *read-modify-write*.
+Copying into an `ArrayList` preserves the initial snapshot for comparison. However, it **does not lock the ACL**; another actor can modify the file between `getAcl` and `setAcl`, causing a *read-modify-write* race.
 
-### 3.3. Đọc ACL qua dynamic attribute
+### 3.3. Reading ACLs via Dynamic Attributes
 
-Tên view chuẩn là `"acl"`. Các thuộc tính dynamic được hỗ trợ:
+The standard view name is `"acl"`. Supported dynamic attributes:
 
-| Thuộc tính | Kiểu thực tế | Phương thức type-safe tương đương |
+| Attribute | Actual Type | Type-Safe Equivalent Method |
 | --- | --- | --- |
 | `"acl:acl"` | `List<AclEntry>` | `getAcl()` |
 | `"acl:owner"` | `UserPrincipal` | `getOwner()` |
@@ -151,17 +151,17 @@ Tên view chuẩn là `"acl"`. Các thuộc tính dynamic được hỗ trợ:
 ~~~java
 Object raw = Files.getAttribute(path, "acl:acl");
 if (raw instanceof List<?>) {
-    // Đã nhận một danh sách; hãy xác minh phần tử nếu cần.
+    // Received a list; verify elements if needed.
 }
 ~~~
 
-Đây là đoạn minh họa trong phương thức xử lý `IOException`. `Files.getAttribute` trả `Object` nên phải kiểm tra/ép kiểu đúng. Với bài toán ACL rõ ràng, `AclFileAttributeView.getAcl()` thường dễ hiểu và được compiler kiểm tra kiểu tốt hơn.
+This is an illustrative snippet inside a method handling `IOException`. `Files.getAttribute` returns `Object`, so proper type checking/casting is required. For clear ACL tasks, `AclFileAttributeView.getAcl()` is generally clearer and compiler-checked.
 
-`Files.setAttribute(path, "acl:acl", newList)` cũng là một đường để yêu cầu thay ACL bằng tên thuộc tính; **không an toàn hơn** `setAcl(newList)`, và vẫn cần phân quyền, xử lý lỗi cùng kiểm soát danh sách đầy đủ.
+`Files.setAttribute(path, "acl:acl", newList)` is also a path to request replacing the ACL by attribute name; it **is no safer** than `setAcl(newList)`, and still requires authorization, error handling, and full-list review.
 
-## 4. Tạo `AclEntry` bằng Builder, không sửa đối tượng đã build
+## 4. Building `AclEntry` via Builder Without Mutating Built Objects
 
-Tạo một ACE chỉ cho đọc dữ liệu và thuộc tính:
+Creating an ACE allowing only reading data and attributes:
 
 ~~~java
 AclEntry readRule = AclEntry.newBuilder()
@@ -173,9 +173,9 @@ AclEntry readRule = AclEntry.newBuilder()
         .build();
 ~~~
 
-Đây là **đoạn minh họa**; `UserPrincipal principal` phải được lấy hoặc phân giải từ provider phù hợp. Cần xác định rõ danh tính nào được phép nhận quyền. Không dùng một principal không được ủy quyền do client tùy ý cung cấp.
+This is an **illustrative snippet**; `UserPrincipal principal` must be obtained or resolved from the matching provider. Determine clearly which identities are authorized to receive permissions. Never use an unauthorized principal supplied arbitrarily by a client.
 
-`AclEntry` là immutable. Muốn xây một bản khác có inheritance flags, dùng builder sao chép:
+`AclEntry` is immutable. To construct another entry with inheritance flags, use the copy builder:
 
 ~~~java
 AclEntry inheritable = AclEntry.newBuilder(readRule)
@@ -185,9 +185,9 @@ AclEntry inheritable = AclEntry.newBuilder(readRule)
         .build();
 ~~~
 
-`AclEntry.newBuilder(readRule)` sao chép bốn thành phần hiện tại vào builder mới. `setFlags` thay phần flags; `build()` trả entry khác. `readRule` không thay đổi.
+`AclEntry.newBuilder(readRule)` copies the four current components into a new builder. `setFlags` replaces the flags component; `build()` returns a distinct entry. `readRule` remains unchanged.
 
-Có thể kiểm tra các thành phần:
+Inspecting components:
 
 ~~~java
 boolean allows = readRule.type() == AclEntryType.ALLOW;
@@ -196,23 +196,23 @@ boolean hasReadData = readRule.permissions()
 boolean hasNoFlags = readRule.flags().isEmpty();
 ~~~
 
-Ba giá trị nói về **entry Java trong bộ nhớ**, không phải “đã cấp quyền đọc thật”. Chỉ những thao tác được ủy quyền và được provider thực hiện mới có thể cập nhật ACL của file.
+These three checks describe **the in-memory Java entry**, not “real read access was granted”. Only authorized operations executed by the provider can update a file's ACL.
 
-## 5. Chương trình Java 21 đầy đủ: đọc ACL và dựng ACE mẫu, không thay quyền
+## 5. Complete Java 21 Program: Reading ACLs and Building Sample ACEs Without Changing Permissions
 
-Để ví dụ chạy trên các hệ điều hành khác nhau, ta **không cố gán ACL** trên file thật. Chương trình tự tạo file tạm, lấy ACL view, đọc owner và ACL, tạo vài ACE trong bộ nhớ, kiểm tra các thuộc tính qua boolean, rồi xóa tài nguyên do chính nó tạo.
+To ensure the example runs across operating systems, we **do not attempt to set ACLs** on real files. The program creates an isolated temp file, obtains the ACL view, reads owner and ACL, builds a few ACEs in memory, checks properties via booleans, and deletes only the resources it created.
 
-Các điểm kiểm thử:
+Checks performed:
 
 1. `view.name()`.
-2. `view.getAcl()` trả List gồm các `AclEntry`.
-3. `Files.getAttribute(file, "acl:acl")` trả danh sách.
-4. Đọc owner qua `view.getOwner()` và `Files.getOwner`.
-5. Tạo ACE `ALLOW` có `READ_DATA`/`READ_ATTRIBUTES`.
-6. `AclEntry.newBuilder(existing).build()` cho entry tương đương.
-7. Thêm `FILE_INHERIT`/`DIRECTORY_INHERIT` vào ACE mới **mà không cập nhật filesystem**.
+2. `view.getAcl()` returns a `List` of `AclEntry`.
+3. `Files.getAttribute(file, "acl:acl")` returns a list.
+4. Reading owner via `view.getOwner()` and `Files.getOwner`.
+5. Building an `ALLOW` ACE with `READ_DATA`/`READ_ATTRIBUTES`.
+6. `AclEntry.newBuilder(existing).build()` produces an equal entry.
+7. Adding `FILE_INHERIT`/`DIRECTORY_INHERIT` to a new ACE **without updating the file system**.
 
-Tạo file `src/main/java/demo/AclAttributeViewExample.java`:
+Create `src/main/java/demo/AclAttributeViewExample.java`:
 
 ~~~java
 package demo;
@@ -298,14 +298,14 @@ public final class AclAttributeViewExample {
 }
 ~~~
 
-Lệnh Java 21 từ thư mục chứa `src/`:
+Java 21 commands from the directory containing `src/`:
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -Xlint:all -d out src/main/java/demo/AclAttributeViewExample.java
 java -cp out demo.AclAttributeViewExample
 ~~~
 
-**Stdout chính xác trên Windows default file system đã kiểm thử:**
+**Exact stdout verified on the Windows default file system:**
 
 ~~~text
 acl-view=acl
@@ -321,41 +321,41 @@ copy-identical=true
 inherit-rule-has-directory-flag=true
 ~~~
 
-**Trường hợp filesystem không cung cấp ACL view**, chương trình có thể in:
+**On a file system not providing an ACL view**, the program can print:
 
 ~~~text
 acl-view=unsupported
 ~~~
 
-Nhánh `unsupported` được viết để code chạy theo khả năng filesystem; **không** tuyên bố nó đã xảy ra trên máy thử Windows. Nếu quyền bị từ chối hoặc I/O lỗi, chương trình có thể ném `IOException`; đó không phải cùng tình huống thiếu hỗ trợ view.
+The `unsupported` branch exists so the code runs according to file-system capabilities; we do **not** claim it occurred on the Windows test machine. If permission is denied or I/O fails, the program can throw `IOException`; that is not the same situation as lacking view support.
 
-### 5.1. Giải thích kết quả
+### 5.1. Explaining the Results
 
-- `acl-view=acl`: tên view chính thức là `"acl"`.
-- `acl-snapshot-readable=true`: `getAcl()` trả List; không in số ACE vì các filesystem có policy khác nhau.
-- `acl-entries-valid=true`: các entry trong List có thành phần type/principal/permissions/flags. Nếu List rỗng, `allMatch` vẫn là true; nó không chứng minh hệ thống có một ACE nhất định.
-- `owner-name-present=true`: owner của file tạm trên môi trường thử có tên không rỗng. Code không tiết lộ tên account thật trong stdout.
-- `owner-matches-files=true`: `view.getOwner` và `Files.getOwner` phù hợp trong tình huống file không thay đổi giữa hai lần đọc.
-- `dynamic-is-list=true`: `Files.getAttribute(..., "acl:acl")` expose ACL dưới dạng List.
-- `sample-type=ALLOW`: entry được tạo bằng Builder với type ALLOW.
-- `sample-has-read=true`: permissions của sample chứa `READ_DATA`.
-- `sample-flags-empty=true`: rule mẫu chưa đặt inheritance flag.
-- `copy-identical=true`: builder sao chép tạo entry bằng bản gốc.
-- `inherit-rule-has-directory-flag=true`: bản mới có `DIRECTORY_INHERIT`.
+- `acl-view=acl`: the official view name is `"acl"`.
+- `acl-snapshot-readable=true`: `getAcl()` returns a `List`; ACE count is not printed because file systems have varying policies.
+- `acl-entries-valid=true`: entries in the `List` have type/principal/permissions/flags components. If the `List` is empty, `allMatch` is still true; it does not prove the system contains any specific ACE.
+- `owner-name-present=true`: the temp file's owner in the test environment has a non-empty name. Code avoids exposing real account names in stdout.
+- `owner-matches-files=true`: `view.getOwner` and `Files.getOwner` match when the file does not change between reads.
+- `dynamic-is-list=true`: `Files.getAttribute(..., "acl:acl")` exposes the ACL as a `List`.
+- `sample-type=ALLOW`: entry built via Builder has type `ALLOW`.
+- `sample-has-read=true`: `sample`'s permissions contain `READ_DATA`.
+- `sample-flags-empty=true`: the sample rule sets no inheritance flags.
+- `copy-identical=true`: the copy builder creates an entry equal to the original.
+- `inherit-rule-has-directory-flag=true`: the new entry includes `DIRECTORY_INHERIT`.
 
-Helper `replaceAclIfAuthorized` được **compiler kiểm tra cú pháp** nhưng **không gọi trong main**. Vì vậy không có `setAcl` nào thực thi trong bài test, không sửa ACL của file tạm hoặc file người học.
+The `replaceAclIfAuthorized` helper is **syntax-checked by the compiler** yet **not called in `main`**. Thus no `setAcl` runs in this test, leaving temp and user file ACLs untouched.
 
-## 6. `setAcl`: thay thế danh sách, không phải “thêm một entry”
+## 6. `setAcl`: Replaces the List, Not “Adds One Entry”
 
-Một nguy cơ thường gặp là thấy `getAcl()` trả List rồi nghĩ `setAcl` hoạt động như `addPermission`. Trên thực tế:
+A common danger is seeing `getAcl()` return a `List` and thinking `setAcl` acts like `addPermission`. In fact:
 
 ~~~java
 view.setAcl(proposed);
 ~~~
 
-Phương thức này **cập nhật/thay thế danh sách ACL của file** theo hợp đồng API. Nếu chỉ gửi `List.of(newRule)`, các rule cũ có thể bị thay mất. Điều này có thể làm người sử dụng mất quyền, cấp quyền ngoài ý muốn hoặc làm hỏng chính sách bảo mật.
+This method **updates/replaces the file's entire ACL list** per the API contract. Sending only `List.of(newRule)` can wipe out existing rules. That can lock users out, grant unintended access, or break security policies.
 
-**Không chạy thao tác cập nhật thật chỉ để thử cú pháp.** Một đoạn minh họa đầy đủ về luồng quản trị:
+**Do not execute real updates just to test syntax.** A fuller illustration of an administrative workflow:
 
 ~~~java
 AclFileAttributeView view = Files.getFileAttributeView(
@@ -366,48 +366,48 @@ if (view == null) {
 
 List<AclEntry> previous = view.getAcl();
 List<AclEntry> proposed = new ArrayList<>(previous);
-proposed.add(0, approvedReadRule); // Vị trí chỉ là ví dụ, phải review.
-view.setAcl(proposed);             // Cập nhật TOÀN BỘ ACL.
+proposed.add(0, approvedReadRule); // Position is only an example; must be reviewed.
+view.setAcl(proposed);             // Updates the ENTIRE ACL.
 ~~~
 
-Đây là **mẫu minh họa có tác động bảo mật**, giả sử code đã xác thực caller, file target và `approvedReadRule`. Không dùng như một API public cho phép người dùng không được tin cậy tự thêm rule; vị trí `0` cũng không phải đúng cho mọi ACL.
+This is a **security-sensitive illustration**, assuming code has already authenticated the caller, `path`, and `approvedReadRule`. Never expose it as a public API allowing untrusted users to insert rules arbitrarily; index `0` is also not appropriate for every ACL.
 
-### 6.1. Quy trình kiểm soát khi bắt buộc cập nhật
+### 6.1. Controlled Workflow When Updates Are Required
 
-Trước khi gọi `setAcl` trong hệ thống thực tế:
+Before calling `setAcl` in a real system:
 
-1. Kiểm tra người yêu cầu **được ủy quyền** sửa ACL của file/thư mục nào, mức quyền tối đa được cấp.
-2. Xác định file target, provider và chính sách symbolic link; không đơn thuần nhận một path từ client rồi dùng quyền cao ghi.
-3. Lookup principal từ filesystem đích, không tự tạo một account bằng chuỗi tùy ý.
-4. Đọc ACL hiện tại và chụp snapshot để review/rollback khi chính sách cho phép.
-5. Định nghĩa điều muốn thêm/bớt với *least privilege*: ví dụ không thêm `WRITE_ACL` hoặc `WRITE_OWNER` nếu chỉ cần đọc.
-6. Giữ thứ tự ACE có chủ đích; xem xét rule DENY, cờ inheritance và các mục đang có.
-7. Xem toàn bộ danh sách đề xuất trước khi set; **không chỉ review entry mới**.
-8. Gọi `setAcl` và xử lý lỗi I/O/provider/quyền một cách tường minh.
-9. Đọc lại ACL bằng `getAcl` để kiểm tra provider đã lưu/ánh xạ những gì.
-10. Test access hiệu lực bằng tài khoản thử hợp lệ nếu nghiệp vụ yêu cầu, và ghi audit log theo chính sách.
+1. Verify which files/directories the requester **is authorized** to modify ACLs on, and the maximum permissions allowed.
+2. Verify the target file, provider, and symbolic-link policy; never simply accept a client path and write with high privileges.
+3. Look up principals from the target file system rather than constructing accounts from arbitrary strings.
+4. Read the current ACL and capture a snapshot for review or rollback when policy allows.
+5. Specify additions/removals using *least privilege*: for example, do not add `WRITE_ACL` or `WRITE_OWNER` if only reading is needed.
+6. Preserve ACE ordering intentionally; examine `DENY` rules, inheritance flags, and existing entries.
+7. Review the entire proposed list before setting; **do not review only the new entry**.
+8. Call `setAcl` and handle I/O/provider/permission errors explicitly.
+9. Read back the ACL with `getAcl` to inspect what the provider stored/mapped.
+10. Test effective access using a valid test account if required by business rules, and record an audit log per policy.
 
-### 6.2. Không có compare-and-swap ACL phổ quát
+### 6.2. No Universal Compare-and-Swap for ACLs
 
-Nếu hai tiến trình cùng làm:
+If two processes run concurrently:
 
 ~~~text
-T1: đọc ACL [A]
-T2: đọc ACL [A]
-T1: thêm B -> setAcl([A,B])
-T2: thêm C -> setAcl([A,C])
-Kết quả sau cùng có thể không còn B.
+T1: reads ACL [A]
+T2: reads ACL [A]
+T1: adds B -> setAcl([A,B])
+T2: adds C -> setAcl([A,C])
+Final result may lose B.
 ~~~
 
-Đây là sơ đồ race. `getAcl` → sửa List → `setAcl` không phải một giao dịch nguyên tử có kiểm tra phiên bản. Không nên giải quyết bằng việc retry trên ACL cũ; có thể ghi đè thay đổi mới của quản trị viên. Cần phối hợp writer, xác định phiên bản/snapshot và review lại trước khi ghi tùy cơ chế ngoài API này.
+This is a race diagram. `getAcl` -> modify `List` -> `setAcl` is not an atomic version-checked transaction. Do not fix it by blindly retrying over a stale ACL; that can overwrite newer administrative changes. Coordinate writers, track versions/snapshots, and re-review before writing via mechanisms outside this API.
 
-### 6.3. Không giả định `setAcl` chính là transaction
+### 6.3. Do Not Assume `setAcl` Is a Transaction
 
-Java không hứa `setAcl` có thể tự rollback mọi trạng thái nếu gặp lỗi giữa chừng. Việc cập nhật ACL còn có thể làm thay đổi những thuộc tính bảo mật liên quan theo file system. Khi rất quan trọng về độ an toàn, cần thử trên provider/OS đích và có kế hoạch khôi phục, không tự hứa rằng có thể ghi lại snapshot với kết quả giống nguyên xi trong mọi môi trường.
+Java does not promise `setAcl` will roll back all state if an error occurs mid-way. Updating an ACL can also affect related security attributes depending on the file system. Where safety is critical, test on the target provider/OS and have a recovery plan rather than promising snapshot restoration produces an exact byte-for-byte identical result in every environment.
 
-## 7. Phân giải principal cho đúng filesystem
+## 7. Resolving Principals for the Exact File System
 
-Nếu nghiệp vụ yêu cầu thêm quyền cho account được xác thực, dùng `UserPrincipalLookupService`:
+When business logic requires adding permissions for an authenticated account, use `UserPrincipalLookupService`:
 
 ~~~java
 UserPrincipalLookupService lookup =
@@ -416,39 +416,39 @@ UserPrincipalLookupService lookup =
 UserPrincipal user = lookup.lookupPrincipalByName(accountName);
 ~~~
 
-Đoạn này là minh họa với `Path path` và `String accountName`. Lấy lookup service từ **`path.getFileSystem()`**, vì account của provider A có thể không sử dụng được trên provider B.
+This snippet is illustrative with `Path path` and `String accountName`. Obtain the lookup service from **`path.getFileSystem()`**, because an account from provider A may be unusable on provider B.
 
-- `UserPrincipalNotFoundException` nếu không có principal theo tên.
-- `IOException` khác khi hệ thống danh tính/I/O lỗi.
-- `UnsupportedOperationException` nếu provider không triển khai lookup.
-- `ProviderMismatchException` khi ACE chứa principal không thuộc cùng provider như ACL view cần ghi.
+- `UserPrincipalNotFoundException` if no principal matches the name.
+- Other `IOException` if the identity system/I/O fails.
+- `UnsupportedOperationException` if the provider does not implement lookup.
+- `ProviderMismatchException` when an ACE contains a principal not belonging to the same provider as the ACL view being written.
 
-`GroupPrincipal` kế thừa `UserPrincipal`, biểu diễn **nhóm** và có `lookupPrincipalByGroupName(...)`. Không thể cho rằng mọi OS/provider dùng cùng định dạng tên group hoặc phân giải được cùng account. `UserPrincipal.getName()` là tên do implementation cung cấp, **không phải ID phổ quát** dùng cho authorization cross-platform.
+`GroupPrincipal` extends `UserPrincipal`, represents a **group**, and has `lookupPrincipalByGroupName(...)`. Do not assume every OS/provider uses the same group name format or can resolve the same accounts. `UserPrincipal.getName()` is an implementation-supplied name, **not a universal ID** for cross-platform authorization.
 
-### 7.1. Vì sao không in danh sách ACL thật ra stdout?
+### 7.1. Why Not Print Real ACL Lists to Stdout?
 
-ACL có thể chứa tên user, nhóm doanh nghiệp hoặc danh tính dịch vụ. Trong môi trường thật, in toàn bộ principal và permissions vào log công khai có thể tiết lộ thông tin quản trị. Ví dụ ở phần 5 chỉ kiểm tra boolean và không đưa tên account thật vào tài liệu.
+ACLs can contain user names, corporate groups, or service identities. In production environments, printing all principals and permissions to public logs can leak administrative information. The example in Section 5 checks only booleans and keeps real account names out of the documentation.
 
-Khi cần audit, phải log actor/đối tượng/thay đổi theo chính sách bảo mật và dữ liệu cá nhân của hệ thống, không dùng cách in console tùy tiện.
+When auditing is required, log actor/target/changes per the system's security and personal-data policies rather than arbitrary console output.
 
-## 8. Tính phụ thuộc provider và mapping từ NFSv4 ACL
+## 8. Provider Dependency and Mapping from NFSv4 ACLs
 
-Mô hình `AclEntry` dựa trên ACL NFSv4, nhưng Windows, POSIX hoặc filesystem khác có thể dùng biểu diễn riêng. `AclFileAttributeView` chỉ áp dụng khi file system hỗ trợ NFSv4 ACL hoặc có ánh xạ hợp lý.
+The `AclEntry` model is based on NFSv4 ACLs, though Windows, POSIX, or other file systems may use their own native representations. `AclFileAttributeView` applies only when the file system supports NFSv4 ACLs or an appropriate mapping.
 
-| Trường hợp | Cần nhớ |
+| Case | Keep in Mind |
 | --- | --- |
-| Windows provider hỗ trợ ACL view | Có thể đọc ACL, nhưng các entry được dịch từ native security model |
-| Filesystem chỉ hỗ trợ POSIX owner/group/mode | Không tự suy ra nó hỗ trợ `AclFileAttributeView` |
-| ZIP hoặc provider chuyên dụng | `getFileAttributeView` có thể trả null |
-| Native ACL có rule không ánh xạ hoàn toàn | `getAcl` / `setAcl` phụ thuộc provider; có thể từ chối cập nhật |
-| `AUDIT` hoặc `ALARM` không có ánh xạ | `setAcl` có thể bỏ qua entry đó |
-| ACL mới ảnh hưởng metadata quyền khác | Quyền hoặc thuộc tính liên quan có thể thay đổi |
+| Windows provider supporting ACL view | Can read ACLs, though entries are translated from the native security model |
+| File system supporting only POSIX owner/group/mode | Do not infer it supports `AclFileAttributeView` |
+| ZIP or specialized providers | `getFileAttributeView` may return `null` |
+| Native ACL containing rules without full mapping | `getAcl` / `setAcl` depend on provider; updates may be rejected |
+| `AUDIT` or `ALARM` lacking mapping | `setAcl` may ignore those entries |
+| New ACL affects other permission metadata | Related permissions or attributes may change |
 
-Javadoc nêu rằng khi không thể dịch một ACL theo cách bảo đảm mức độ an toàn được yêu cầu, provider nên từ chối bằng `IOException`. Vì thế **đừng nghĩ một danh sách Java đã tạo đúng cú pháp chắc chắn được filesystem lưu y nguyên**.
+The Javadoc notes that when an ACL cannot be translated in a way guaranteeing the requested level of security, the provider should reject it with `IOException`. Hence, **never assume a syntactically valid Java list will definitely be stored verbatim by the file system**.
 
-### 8.1. POSIX permissions không phải ACL đầy đủ
+### 8.1. POSIX Permissions Are Not Full ACLs
 
-`PosixFileAttributeView` cung cấp owner, group và mode permissions theo mô hình POSIX. Nó khác với `AclFileAttributeView`. Chẳng hạn:
+`PosixFileAttributeView` provides owner, group, and mode permissions under the POSIX model. It differs from `AclFileAttributeView`. For example:
 
 ~~~java
 PosixFileAttributeView posix = Files.getFileAttributeView(
@@ -459,13 +459,13 @@ if (posix != null) {
 }
 ~~~
 
-Đây là đoạn minh họa, cần import `PosixFileAttributeView` / `PosixFileAttributes`, xử lý `IOException`. Nếu `posix == null`, không được cho là máy không có bất kỳ kiểm soát quyền nào; có thể provider hỗ trợ ACL theo mô hình khác.
+This is an illustrative snippet requiring imports `PosixFileAttributeView` / `PosixFileAttributes` and `IOException` handling. If `posix == null`, do not assume the machine has no access control at all; the provider may support ACLs under a different model.
 
-Không cố chuyển tất cả ACL thành một con số mode như `0644` rồi nghĩ không mất ý nghĩa — các entry allow/deny, inheritance và principal cụ thể thường phức tạp hơn.
+Do not try to collapse every ACL into a single mode number like `0644` and think nothing is lost—allow/deny entries, inheritance, and specific principals are usually richer.
 
-## 9. Symbolic link và `LinkOption.NOFOLLOW_LINKS`
+## 9. Symbolic Links and `LinkOption.NOFOLLOW_LINKS`
 
-Mặc định, `Files.getFileAttributeView(path, AclFileAttributeView.class)` theo symbolic link khi path là link tới target. Nếu muốn yêu cầu view liên quan đến bản thân link:
+By default, `Files.getFileAttributeView(path, AclFileAttributeView.class)` follows symbolic links when `path` points to a target. To request a view relating to the link itself:
 
 ~~~java
 AclFileAttributeView linkView = Files.getFileAttributeView(
@@ -474,168 +474,168 @@ AclFileAttributeView linkView = Files.getFileAttributeView(
         LinkOption.NOFOLLOW_LINKS);
 ~~~
 
-Đây là đoạn minh họa; filesystem có thể không cho truy cập ACL riêng của symlink hoặc không hỗ trợ một số thao tác theo link option này.
+This is an illustrative snippet; a file system may disallow accessing a symlink's own ACL or disallow certain operations under this link option.
 
-Không suy luận rằng `NOFOLLOW_LINKS` tạo sandbox tuyệt đối. Khi file/link/directory có thể thay đổi giữa lúc kiểm tra và lúc thao tác, vẫn tồn tại **TOCTOU** (*time-of-check to time-of-use*). `getAcl` chỉ là metadata đọc ở thời điểm đó; `setAcl` sau đó có thể chạm vào đối tượng khác nếu path bị thay.
+Do not infer that `NOFOLLOW_LINKS` creates an absolute sandbox. Whenever files/links/directories can change between check and operation, **TOCTOU** (*time-of-check to time-of-use*) still exists. `getAcl` is only metadata read at that instant; a later `setAcl` can hit a different object if the path was swapped.
 
-Trong công cụ quản trị nhạy cảm, phải phối hợp OS permissions, xác minh đối tượng file, xử lý symlink và cơ chế truy cập phù hợp với filesystem. Đừng xây một hệ thống phân quyền chỉ bằng `Path.normalize()` hoặc `startsWith(root)` trên chuỗi tên rồi tin rằng không thể thoát root.
+In sensitive administrative tools, combine OS permissions, file-object verification, symlink handling, and file-system-appropriate access primitives. Never build authorization solely from `Path.normalize()` or `startsWith(root)` string checks and believe escaping the root is impossible.
 
-## 10. Quyền hiệu lực không thể suy ra từ một ACE
+## 10. Effective Permissions Cannot Be Inferred from One ACE
 
-Một tình huống dễ hiểu sai:
+An easily misunderstood scenario:
 
 ~~~text
 ACE: ALLOW READ_DATA for user A
-Thực tế: user A vẫn không đọc được file.
+Reality: user A still cannot read the file.
 ~~~
 
-Điều đó không tự mâu thuẫn. Có thể có:
+There is no contradiction. Possible reasons:
 
-- Entry DENY hoặc rule khác theo mô hình native.
-- Không có quyền duyệt parent directory.
-- User process không thuộc đúng group/principal được nghĩ tới.
-- Chính sách OS, mức đặc quyền hoặc security context ngăn truy cập.
-- File/symlink bị thay đổi trước khi mở.
-- Mapping provider không diễn giải được entry như dự kiến.
+- A `DENY` entry or another rule in the native model.
+- Missing traverse permission on parent directories.
+- The user's process does not hold the expected group/principal membership.
+- OS policies, privilege levels, or security contexts block access.
+- The file/symlink changed before opening.
+- Provider mapping did not interpret the entry as expected.
 
-`Files.isReadable(file)` là kiểm tra best-effort dưới danh tính hiện tại, cũng **không** tính một cách đầy đủ quyền hiệu lực của một principal khác. Để xác nhận chính sách bảo mật, cần dùng tài khoản thử có quyền hợp lệ, kiểm tra việc mở file/ghi file thật trong môi trường test và xử lý lỗi của thao tác đó.
+`Files.isReadable(file)` is a best-effort check under the current identity and likewise **does not** compute effective access for another principal. To verify security policies, test opening/writing the real file in a test environment with valid test accounts and handle failures of those operations.
 
-ACL view còn có `getOwner()` vì kế thừa `FileOwnerAttributeView`, nhưng owner không đồng nghĩa ACL và `view.setOwner(...)` cũng khác `view.setAcl(...)`.
+The ACL view also provides `getOwner()` because it extends `FileOwnerAttributeView`, yet owner does not equal ACL, and `view.setOwner(...)` differs from `view.setAcl(...)`.
 
-## 11. Những lỗi và ngoại lệ quan trọng
+## 11. Important Errors and Exceptions
 
-| Tình huống | Biểu hiện | Xử lý phù hợp |
+| Scenario | Symptom | Appropriate Handling |
 | --- | --- | --- |
-| Không hỗ trợ ACL view | `getFileAttributeView(...) == null` | Dừng ACL workflow hoặc dùng mô hình hỗ trợ khác theo đặc tả |
-| File bị xóa / đường dẫn thay đổi | `NoSuchFileException` hoặc `IOException` | Không tin vào kết quả kiểm tra trước |
-| Không đủ quyền đọc/ghi ACL | `AccessDeniedException` hoặc `IOException` | Báo lỗi và không leo thang quyền tùy tiện |
-| Principal không tồn tại | `UserPrincipalNotFoundException` | Kiểm tra account/domain/lookup |
-| Principal thuộc provider khác | `ProviderMismatchException` | Lookup ở filesystem đích |
-| ACL không hợp lệ, mapping không bảo đảm đúng | `IOException` khi `setAcl` | Không ghi đè mù; kiểm tra policy/native ACL |
-| Lookup không hỗ trợ | `UnsupportedOperationException` | Xử lý giới hạn provider |
-| Writer khác thay ACL sau khi đọc | Xung đột logic hoặc mất cập nhật | Phối hợp concurrency, không chỉ retry ACL cũ |
-| Không hỗ trợ flags/loại ACE cụ thể | Ánh xạ hoặc bỏ qua tùy contract | Kiểm tra lại ACL và quyền thật trên OS |
+| ACL view unsupported | `getFileAttributeView(...) == null` | Stop ACL workflow or use another supported model per spec |
+| File deleted / path changed | `NoSuchFileException` or `IOException` | Do not trust prior check results |
+| Insufficient permission to read/write ACL | `AccessDeniedException` or `IOException` | Report error and do not escalate privileges arbitrarily |
+| Principal does not exist | `UserPrincipalNotFoundException` | Verify account/domain/lookup |
+| Principal belongs to another provider | `ProviderMismatchException` | Look up on the target file system |
+| Invalid ACL; mapping cannot guarantee semantics | `IOException` on `setAcl` | Do not overwrite blindly; check policy/native ACL |
+| Lookup unsupported | `UnsupportedOperationException` | Handle provider limitation |
+| Another writer changes ACL after read | Logical conflict or lost update | Coordinate concurrency; do not blindly retry stale ACL |
+| Specific flags/ACE types unsupported | Mapped or ignored per contract | Re-read ACL and verify real OS permissions |
 
-Lưu ý lỗi có thể xuất hiện tại **thời điểm gọi API**, không phải chỉ ở bước lấy view. Ví dụ `view != null` nhưng `getAcl()` ném `IOException` vì thiếu quyền, filesystem vừa thay đổi hoặc I/O lỗi.
+Note that errors can happen at **API invocation time**, not only when obtaining the view. For example, `view != null`, yet `getAcl()` throws `IOException` because of missing permissions, a changed file system, or I/O errors.
 
-Bắt `Exception` rồi trả danh sách trống là một anti-pattern nguy hiểm: một ACL thật không đọc được do lỗi quyền không đồng nghĩa file **không có ACE**. Cần thông báo đầy đủ để quyết định nghiệp vụ không bị xây trên một trạng thái giả.
+Catching `Exception` and returning an empty list is a dangerous anti-pattern: an ACL unreadable due to permission denial does not mean the file **has zero ACEs**. Report errors accurately so business decisions are never built on fake state.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-**Sai lầm 1: “Sửa List trả từ getAcl sẽ tự thay file.”**  
-Không; List là dữ liệu trong bộ nhớ. Chỉ khi được ủy quyền và gọi `setAcl` thành công mới yêu cầu ghi ACL thật.
+**Mistake 1: “Modifying the `List` returned by `getAcl` automatically changes the file.”**  
+No; the `List` is in-memory data. Only an authorized and successful `setAcl` call requests writing the real ACL.
 
-**Sai lầm 2: “`setAcl(List.of(newRule))` thêm quyền mà giữ nguyên rule cũ.”**  
-Không. `setAcl` thay thế ACL, có thể xóa entry cũ; rất nguy hiểm khi quản trị file dùng chung.
+**Mistake 2: “`setAcl(List.of(newRule))` adds a permission while keeping old rules.”**  
+No. `setAcl` replaces the ACL, potentially wiping existing entries; very dangerous on shared files.
 
-**Sai lầm 3: “ACL có thể sort theo account để dễ nhìn.”**  
-Không tự sort danh sách sẽ ghi lại. ACL là ordered list và thứ tự có thể ảnh hưởng quyền hiệu lực.
+**Mistake 3: “ACLs can be sorted by account to look nicer.”**  
+Never sort the list you are about to write back. An ACL is an ordered list and ordering can change effective access.
 
-**Sai lầm 4: “ALLOW READ_DATA nghĩa là chắc chắn đọc file được.”**  
-Không. Quyền parent directory, DENY, account và OS policy có thể ngăn.
+**Mistake 4: “`ALLOW READ_DATA` guarantees the file can be read.”**  
+No. Parent directory permissions, `DENY` entries, account state, and OS policies can still block it.
 
-**Sai lầm 5: “Có FileOwnerAttributeView là chắc chắn có AclFileAttributeView.”**  
-Không. ACL view mở rộng owner view, nhưng provider chỉ có owner không nhất thiết hỗ trợ ACL.
+**Mistake 5: “Having `FileOwnerAttributeView` guarantees having `AclFileAttributeView`.”**  
+No. ACL view extends owner view, yet a provider with owner support need not support ACLs.
 
-**Sai lầm 6: “Tất cả Linux/Windows/ZIP providers đều triển khai ACL giống nhau.”**  
-Không. Phải kiểm tra view, ánh xạ native và policy mỗi filesystem.
+**Mistake 6: “All Linux/Windows/ZIP providers implement ACLs identically.”**  
+No. Inspect views, native mappings, and policies on each file system.
 
-**Sai lầm 7: “AclEntry.Builder tạo rule là đã cấp quyền.”**  
-Không. Builder chỉ tạo đối tượng Java. Chưa có write operation trên file.
+**Mistake 7: “Building a rule with `AclEntry.Builder` grants the permission.”**  
+No. The builder only creates a Java object. No file write operation has occurred.
 
-**Sai lầm 8: “Inheritance flags chắc chắn áp dụng ngay cho mọi file con đã tồn tại.”**  
-Không. Inheritance phụ thuộc việc tạo/nhận ACL ở filesystem và policy của OS.
+**Mistake 8: “Inheritance flags immediately apply to every existing child file.”**  
+No. Inheritance follows file-system semantics, may apply only when creating new objects, and depends on the provider. Read the child file's actual ACL when verification is needed.
 
-**Sai lầm 9: “AUDIT/ALARM chắc chắn ghi log bảo mật.”**  
-Không. Provider có thể bỏ qua khi không có mapping.
+**Mistake 9: “`AUDIT`/`ALARM` definitely writes security logs.”**  
+No. Providers can ignore them when no mapping exists.
 
-**Sai lầm 10: “Nhận một account name string là đủ để set ACL.”**  
-Không. Cần lookup principal đúng provider và ủy quyền người yêu cầu.
+**Mistake 10: “Accepting an account name string is enough to set an ACL.”**  
+No. You must resolve the principal on the right provider and authorize the requester.
 
-**Sai lầm 11: “Nếu đọc ACL được thì set ACL chắc chắn được.”**  
-Không. Đọc metadata và thay quyền là hai mức đặc quyền khác nhau.
+**Mistake 11: “If reading the ACL succeeds, setting the ACL will surely succeed.”**  
+No. Reading metadata and modifying permissions require different privilege levels.
 
-**Sai lầm 12: “`NOFOLLOW_LINKS` loại hết mọi rủi ro security.”**  
-Không. Nó chỉ thay cách xử lý link trong một API; TOCTOU và quyền hệ điều hành cần giải quyết riêng.
+**Mistake 12: “`NOFOLLOW_LINKS` eliminates all security risks.”**  
+No. It only alters link handling in one API call; TOCTOU and OS permissions must be addressed separately.
 
-## 13. Bài tập thực hành có đáp án
+## 13. Practice Exercises with Answers
 
-**Câu 1.** `AclFileAttributeView` có những phương thức chính nào?
+**Question 1.** What are the main methods of `AclFileAttributeView`?
 
-**Đáp án:** `getAcl()` và `setAcl(List<AclEntry>)`; vì mở rộng `FileOwnerAttributeView` nên có cả `getOwner()` và `setOwner()`.
+**Answer:** `getAcl()` and `setAcl(List<AclEntry>)`; because it extends `FileOwnerAttributeView`, it also has `getOwner()` and `setOwner()`.
 
-**Câu 2.** `AclEntry` gồm bốn thành phần gì?
+**Question 2.** What are the four components of an `AclEntry`?
 
-**Đáp án:** `type`, `principal`, `permissions`, `flags`.
+**Answer:** `type`, `principal`, `permissions`, `flags`.
 
-**Câu 3.** Có thể gọi `new AclEntry()` để tạo entry không?
+**Question 3.** Can you call `new AclEntry()` to create an entry?
 
-**Đáp án:** Không. Dùng `AclEntry.newBuilder()`, cấu hình các thành phần rồi `build()`. Entry được tạo là immutable.
+**Answer:** No. Use `AclEntry.newBuilder()`, configure its components, and call `build()`. The built entry is immutable.
 
-**Câu 4.** Một ACE `AclEntryType.ALLOW` chứa `READ_DATA`; có bảo đảm tất cả các chương trình của user đó đọc được file không?
+**Question 4.** An `AclEntryType.ALLOW` ACE includes `READ_DATA`; does that guarantee every program of that user can read the file?
 
-**Đáp án:** Không; policy và những rule khác, quyền parent directory, security context và trạng thái filesystem có thể ảnh hưởng.
+**Answer:** No; policies and other rules, parent directory permissions, security contexts, and file-system state can affect access.
 
-**Câu 5.** Khi gọi `Files.getAttribute(file, "acl:acl")`, kiểu trả về ở compile time là gì?
+**Question 5.** When calling `Files.getAttribute(file, "acl:acl")`, what is the compile-time return type?
 
-**Đáp án:** `Object`. `getAcl()` có kiểu `List<AclEntry>` nên rõ ràng hơn khi làm việc trực tiếp với ACL.
+**Answer:** `Object`. `getAcl()` is typed as `List<AclEntry>`, making it clearer when working directly with ACLs.
 
-**Câu 6.** `getAcl()` trả List có thể sửa. `entries.add(rule)` đã đổi quyền file chưa?
+**Question 6.** `getAcl()` returns a modifiable `List`. Has `entries.add(rule)` changed file permissions yet?
 
-**Đáp án:** Chưa. Cần `setAcl(entries)` thành công nếu thực sự có quyền và yêu cầu thay ACL.
+**Answer:** Not yet. A successful `setAcl(entries)` call is required if actually permitted and intended to replace the ACL.
 
-**Câu 7.** Vì sao không nên gọi `view.setAcl(List.of(rule))` để “chỉ thêm quyền đọc”?
+**Question 7.** Why shouldn't you call `view.setAcl(List.of(rule))` to “just add read permission”?
 
-**Đáp án:** Vì API **thay toàn bộ ACL** bằng danh sách cung cấp. Việc này có thể làm mất những entry quan trọng đang có.
+**Answer:** Because the API **replaces the entire ACL** with the supplied list. This can erase critical existing entries.
 
-**Câu 8.** Vì sao cần `UserPrincipalLookupService` từ `path.getFileSystem()`?
+**Question 8.** Why obtain `UserPrincipalLookupService` from `path.getFileSystem()`?
 
-**Đáp án:** Principal và cách phân giải tên phụ thuộc provider; một principal của provider khác có thể dẫn đến `ProviderMismatchException` khi ghi.
+**Answer:** Principals and name resolution depend on the provider; a principal from another provider can cause `ProviderMismatchException` on write.
 
-**Câu 9.** Trong ví dụ, vì sao không gọi helper `replaceAclIfAuthorized`?
+**Question 9.** In the example, why was the `replaceAclIfAuthorized` helper not invoked?
 
-**Đáp án:** Để không thay quyền truy cập thật trong một bài học, nhất là khi chưa được cấp quyền thay đổi ACL. Code đã được compiler xác nhận, còn thực thi cần quy trình quản trị được phép.
+**Answer:** To avoid modifying real access permissions in a lesson, especially without authorization to alter ACLs. The code is verified by the compiler, while execution belongs in an authorized administrative workflow.
 
-**Câu 10.** `AclEntryFlag.FILE_INHERIT` bảo đảm mọi file con hiện tại đều đã nhận rule đó chưa?
+**Question 10.** Does `AclEntryFlag.FILE_INHERIT` guarantee all existing child files already received that rule?
 
-**Đáp án:** Chưa. Inheritance là ngữ nghĩa filesystem, có thể chỉ áp dụng khi tạo đối tượng mới và phụ thuộc provider. Phải đọc ACL thực của file con khi cần xác minh.
+**Answer:** Not necessarily. Inheritance follows file-system semantics, may apply only at creation of new objects, and depends on the provider. Read the child file's actual ACL when verification is needed.
 
-**Câu 11.** Một filesystem chỉ có POSIX mode bits nhưng không có ACL view. Có nghĩa nó không thể chặn truy cập không?
+**Question 11.** A file system has only POSIX mode bits and no ACL view. Does that mean it cannot restrict access?
 
-**Đáp án:** Không. POSIX permissions là một mô hình kiểm soát quyền khác. Không hỗ trợ `AclFileAttributeView` không có nghĩa thiếu mọi cơ chế access control.
+**Answer:** No. POSIX permissions are another access-control model. Lacking `AclFileAttributeView` does not mean lacking access control.
 
-**Câu 12.** Hai writer đọc ACL cùng lúc rồi mỗi bên thêm một entry và gọi `setAcl`. Có thể mất cập nhật không?
+**Question 12.** Two writers read the ACL concurrently, each adds an entry, and both call `setAcl`. Can an update be lost?
 
-**Đáp án:** Có. API không cung cấp compare-and-swap cho cả quy trình read-modify-write; writer sau có thể thay toàn bộ danh sách bằng snapshot cũ đã sửa.
+**Answer:** Yes. The API does not provide compare-and-swap over the read-modify-write sequence; the second writer can overwrite the list with a modified stale snapshot.
 
-## 14. Checklist và nguồn chính thức
+## 14. Checklist and Official Sources
 
-- [ ] Xác định ACL view có được provider hỗ trợ và kiểm tra `view != null`.
-- [ ] Nhớ ACL là **danh sách `List<AclEntry>` có thứ tự**, không phải set không thứ tự.
-- [ ] Phân biệt `AclEntryType.ALLOW`, `AclEntryType.DENY`, `AUDIT` và `ALARM`.
-- [ ] Kiểm tra `AclEntryPermission` theo nguyên tắc **least privilege**.
-- [ ] Hiểu `AclEntryFlag` là cờ inheritance và propagation phụ thuộc provider.
-- [ ] Dùng `AclEntry.newBuilder()` hoặc `newBuilder(existing)` để tạo immutable ACE.
-- [ ] `getAcl()` chỉ đọc; `setAcl(list)` **thay toàn bộ** ACL thực.
-- [ ] Không dùng `getAcl()` + `setAcl()` như một transaction có CAS.
-- [ ] Lookup principal từ đúng filesystem, không tự đoán account OS.
-- [ ] Khi phải ghi, có authorization, backup/snapshot, review thứ tự, xác nhận hiệu lực và audit.
-- [ ] Đọc lại ACL để kiểm tra mapping, nhưng không cho rằng quyền thật chỉ phụ thuộc vào metadata đọc được.
-- [ ] Với symlink, đặt chính sách `NOFOLLOW_LINKS` và xét race/TOCTOU.
-- [ ] Nếu ACL view không hỗ trợ, không tự coi mọi file đều không có security.
-- [ ] Không dùng ví dụ học Java để thay ACL file người dùng hoặc file hệ thống.
-- [ ] Chỉ sử dụng API hiện vẫn được hỗ trợ trên JDK hiện đại, tránh kiến thức legacy.
+- [ ] Verify the ACL view is supported by the provider and check `view != null`.
+- [ ] Remember an ACL is an **ordered `List<AclEntry>`**, not an unordered set.
+- [ ] Distinguish `AclEntryType.ALLOW`, `AclEntryType.DENY`, `AUDIT`, and `ALARM`.
+- [ ] Review `AclEntryPermission` under the **least privilege** principle.
+- [ ] Understand `AclEntryFlag` represents provider-dependent inheritance and propagation flags.
+- [ ] Use `AclEntry.newBuilder()` or `newBuilder(existing)` to construct immutable ACEs.
+- [ ] `getAcl()` only reads; `setAcl(list)` **replaces the entire** real ACL.
+- [ ] Do not treat `getAcl()` + `setAcl()` as a CAS transaction.
+- [ ] Look up principals from the exact file system; never guess OS accounts.
+- [ ] When writes are necessary, include authorization, backup/snapshot, order review, effective verification, and auditing.
+- [ ] Re-read the ACL to inspect mapping, while not assuming real access depends solely on readable metadata.
+- [ ] With symlinks, set the `NOFOLLOW_LINKS` policy and evaluate races/TOCTOU.
+- [ ] If ACL view is unsupported, never assume files lack all security.
+- [ ] Never use Java tutorial examples to modify ACLs on user or system files.
+- [ ] Use only APIs still supported on modern JDKs, avoiding legacy approaches.
 
-**Javadoc Java SE 21:**
+**Java SE 21 Javadoc:**
 
-- [AclFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): đọc/thay ACL, kế thừa owner view, mapping và dynamic attributes.
-- [AclEntry](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntry.html): bốn thành phần của ACE, builder, tính immutable.
-- [AclEntryType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntryType.html): ALLOW, DENY, AUDIT, ALARM.
-- [AclEntryPermission](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntryPermission.html): các quyền có thể mô tả trong entry.
+- [AclFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html): reading/replacing ACLs, inheriting owner view, mapping, and dynamic attributes.
+- [AclEntry](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntry.html): four ACE components, builder, immutability.
+- [AclEntryType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntryType.html): `ALLOW`, `DENY`, `AUDIT`, `ALARM`.
+- [AclEntryPermission](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntryPermission.html): permissions expressible in an entry.
 - [AclEntryFlag](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/AclEntryFlag.html): inheritance flags.
-- [UserPrincipalLookupService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipalLookupService.html): lookup user/group theo provider.
-- [Files.getFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#getFileAttributeView(java.nio.file.Path,java.lang.Class,java.nio.file.LinkOption...)): lấy view và tùy chọn symlink.
-- [PosixFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): mô hình POSIX liên quan.
-- [LinkOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): chính sách `NOFOLLOW_LINKS`.
+- [UserPrincipalLookupService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/UserPrincipalLookupService.html): looking up users/groups per provider.
+- [Files.getFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#getFileAttributeView(java.nio.file.Path,java.lang.Class,java.nio.file.LinkOption...)): obtaining the view and symlink options.
+- [PosixFileAttributeView](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/PosixFileAttributeView.html): related POSIX model.
+- [LinkOption](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` policy.
 
-**Kết luận:** `AclFileAttributeView` giúp chương trình Java đọc và quản lý danh sách **ACE có thứ tự** khi filesystem hỗ trợ. Muốn làm đúng, không chỉ biết cú pháp `getAcl` / `setAcl` mà còn phải hiểu danh tính principal, quyền, thứ tự, inheritance, provider mapping và quyền quản trị. Bài học nên bắt đầu bằng đọc ACL và tạo rule trong bộ nhớ; mọi thao tác ghi ACL thật phải đi qua chính sách an toàn được ủy quyền.
+**Conclusion:** `AclFileAttributeView` lets Java programs read and manage **ordered ACE lists** when supported by the file system. Doing it right requires more than `getAcl` / `setAcl` syntax—it requires understanding principal identity, permissions, ordering, inheritance, provider mappings, and administrative privileges. Learning should start with reading ACLs and building rules in memory; every real ACL write must pass through an authorized security workflow.

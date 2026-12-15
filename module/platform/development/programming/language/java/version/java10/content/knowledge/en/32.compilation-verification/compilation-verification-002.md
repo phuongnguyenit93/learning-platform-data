@@ -1,45 +1,45 @@
-# Biên dịch tính năng Java 10 với phiên bản nguồn phù hợp
+# Compiling Java 10 Features with the Appropriate Source Version
 
-## 1. Mục tiêu và kết luận quan trọng
+## 1. Goal and Key Conclusion
 
-Khi viết ứng dụng có sử dụng **tính năng ngôn ngữ hoặc API được đưa vào Java 10**, cần cấu hình **compiler** sao cho mã nguồn được kiểm tra theo đúng phiên bản Java định hỗ trợ, tạo **class files** phù hợp và không vô tình gọi các API chỉ tồn tại ở JDK mới hơn.
+When writing an application that uses **language features or APIs introduced in Java 10**, you must configure the **compiler** so that source code is checked against the intended Java version, produces the appropriate **class files**, and does not accidentally call APIs that exist only in newer JDKs.
 
-**Cấu hình nên ưu tiên cho mã nguồn hướng tới Java 10, khi compiler hiện tại hỗ trợ release 10:**
+**Preferred configuration for source targeting Java 10, when the current compiler supports release 10:**
 
 ~~~bash
 javac --release 10 -encoding UTF-8 -d out10 SourceTenDemo.java
 ~~~
 
-Ý nghĩa của `--release 10` theo tài liệu `javac` hiện hành:
+What `--release 10` means according to current `javac` documentation:
 
-1. **Ngữ pháp và quy tắc ngôn ngữ** tương ứng Java SE 10.
-2. **Định dạng bytecode/class file** có target Java 10 (**major version 54**).
-3. **Bề mặt Java SE và JDK platform APIs** khả dụng cho release 10, tránh gọi nhầm API chỉ xuất hiện trong JDK 11 trở lên.
+1. **Grammar and language rules** matching Java SE 10.
+2. **Bytecode/class-file format** targeting Java 10 (**major version 54**).
+3. **Java SE and JDK platform API surface** available for release 10, preventing accidental calls to APIs introduced in JDK 11 or later.
 
-**Không coi `-source 10 -target 10` là tương đương với `--release 10`.** Hai tùy chọn cũ chỉ ràng buộc ngôn ngữ và mục tiêu bytecode; nếu dùng JDK mới để compile, chúng có thể vẫn cho phép gọi API Java mới mà JVM Java 10 không có. Đây là một nguyên nhân của `NoSuchMethodError` hoặc `NoClassDefFoundError` khi triển khai.
+**Do not treat `-source 10 -target 10` as equivalent to `--release 10`.** The two older options only constrain language syntax and bytecode target; if compiled with a newer JDK, they may still allow calls to newer Java APIs that do not exist in a Java 10 JVM. This is a common cause of `NoSuchMethodError` or `NoClassDefFoundError` at deployment time.
 
-**Không có nghĩa phải cài JDK 10 để chạy `javac --release 10`.** Một JDK mới hơn có thể biên dịch nhắm đến Java 10 **nếu** release này còn thuộc các giá trị nó hỗ trợ. Trên JDK 24.0.2 được kiểm thử, `--release 10` hoạt động. Với JDK khác, xem `javac --help` thay vì giả định mọi bản phát hành tương lai đều giữ mọi target cũ.
+**This does not mean you must install JDK 10 to run `javac --release 10`.** A newer JDK can compile targeting Java 10 **if** that release is still among its supported values. On the tested JDK 24.0.2, `--release 10` works. For other JDKs, check `javac --help` rather than assuming every future release retains all older targets.
 
-Mục tiêu bài học: hiểu chính xác cách chọn source/release, phân biệt **compiler JDK**, **language level**, **target bytecode**, **API level**, **runtime JDK**, kiểm thử `var` của Java 10 và cấu hình Maven/Gradle hiện hành.
+Lesson objective: accurately understand how to choose source/release, distinguish **compiler JDK**, **language level**, **target bytecode**, **API level**, and **runtime JDK**, test Java 10's `var`, and configure modern Maven/Gradle builds.
 
-## 2. Năm khái niệm phiên bản phải tách biệt
+## 2. Five Version Concepts That Must Be Separated
 
-Giả sử máy build có JDK 24, code sử dụng `var` và mong muốn ứng dụng chạy được trên JVM Java 10.
+Suppose a build machine has JDK 24, the code uses `var`, and the application is expected to run on a Java 10 JVM.
 
-| Khái niệm | Câu hỏi thực tế | Ví dụ |
+| Concept | Practical Question | Example |
 | --- | --- | --- |
-| **Compiler JDK** | `javac` thực sự được gọi từ JDK nào? | JDK 24 |
-| **Source/language level** | Các cấu trúc cú pháp của release nào hợp lệ? | Java 10 |
-| **Target class-file level** | `.class` có major version tương thích JVM nào? | Major **54** |
-| **Platform API level** | Compiler cho phép gọi những lớp/phương thức JDK của release nào? | Java 10 với `--release 10` |
-| **Runtime JDK** | JVM nào thật sự tải và chạy ứng dụng? | JVM 10 hoặc JVM mới hơn tương thích |
+| **Compiler JDK** | Which JDK is actually providing `javac`? | JDK 24 |
+| **Source/language level** | Which release's syntax constructs are valid? | Java 10 |
+| **Target class-file level** | Which JVM supports the `.class` major version? | Major **54** |
+| **Platform API level** | Which release's JDK classes/methods does the compiler allow calling? | Java 10 with `--release 10` |
+| **Runtime JDK** | Which JVM actually loads and executes the application? | JVM 10 or a compatible newer JVM |
 
-**Sai lầm thường gặp:** thấy `major version: 54` rồi tuyên bố mọi API trong chương trình “chắc chắn chạy được ở Java 10”. **Class-file version chỉ giải quyết một phần tương thích**; vẫn cần kiểm soát Java platform APIs, thư viện bên thứ ba, module boundaries và hành vi runtime.
+**Common mistake:** seeing `major version: 54` and claiming every API in the program "is guaranteed to run on Java 10." **The class-file version addresses only part of compatibility**; you must still control Java platform APIs, third-party libraries, module boundaries, and runtime behavior.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Machine build: JDK 24
+Build machine: JDK 24
         |
         v
 javac --release 10
@@ -51,20 +51,20 @@ javac --release 10
         v
 SourceTenDemo.class
         |
-        +-- JVM 10: class format có thể đọc được
-        +-- JVM 11, 17, 21, 24, 26: class format thường được hỗ trợ
+        +-- JVM 10: class format can be read
+        +-- JVM 11, 17, 21, 24, 26: class format is normally supported
         |
         v
-Thực tế chạy còn phụ thuộc thư viện, APIs và môi trường
+Actual execution still depends on libraries, APIs, and environment
 ~~~
 
-JDK mới thường hỗ trợ bytecode của JDK cũ, nhưng **đừng biến sơ đồ thành bảo đảm mọi ứng dụng Java 10 hoạt động không đổi trên mọi JVM mới**: thư viện, system properties, native code, phản chiếu, security policies và môi trường vẫn có thể tạo khác biệt.
+Newer JDKs normally support bytecode from older JDKs, but **do not turn this diagram into a guarantee that every Java 10 application behaves identically on every newer JVM**: libraries, system properties, native code, reflection, security policies, and the environment can still cause differences.
 
-## 3. Java 10 bổ sung những gì quan trọng cho bài compile này?
+## 3. What Important Features Did Java 10 Add for This Compilation Lesson?
 
-### 3.1. `var` cho biến cục bộ (JEP 286)
+### 3.1. `var` for Local Variables (JEP 286)
 
-Java 10 đưa **Local-Variable Type Inference** vào ngôn ngữ. Có thể viết:
+Java 10 introduced **Local-Variable Type Inference** into the language. You can write:
 
 ~~~java
 var title = "Java 10";
@@ -72,153 +72,153 @@ var count = 3;
 var names = new java.util.ArrayList<String>();
 ~~~
 
-Compiler suy ra **kiểu tĩnh tại compile time** từ biểu thức khởi tạo. `var` **không phải dynamic typing** và không biến Java thành một ngôn ngữ chạy không kiểm tra kiểu.
+The compiler infers a **static type at compile time** from the initializer expression. `var` **is not dynamic typing** and does not turn Java into an untyped runtime language.
 
-Ví dụ, biến `title` ở trên có kiểu `String`, không thể tùy tiện gán một đối tượng `Integer` khác kiểu vào sau đó.
+For example, the variable `title` above has type `String`, so you cannot arbitrarily assign an `Integer` object of a different type to it later.
 
-Theo tài liệu Java hiện hành, `var` là **restricted type name**, không phải Java keyword tổng quát. Nó có những vị trí được phép và không được phép.
+According to current Java documentation, `var` is a **restricted type name**, not a general Java keyword. It has permitted positions and disallowed positions.
 
-### 3.2. Các vị trí `var` dùng được trong Java 10
+### 3.2. Positions Where `var` Can Be Used in Java 10
 
 ~~~java
-// Biến cục bộ có initializer
+// Local variable with initializer
 var amount = 100;
 
-// Biến điều khiển vòng for truyền thống
+// Traditional for-loop control variable
 for (var i = 0; i < 3; i++) {
     System.out.println(i);
 }
 
-// Biến của enhanced for
+// Enhanced-for variable
 for (var item : java.util.List.of("A", "B")) {
     System.out.println(item);
 }
 ~~~
 
-Có thể dùng `var` ở một số vị trí local khác với initializer, chẳng hạn tài nguyên trong `try-with-resources` theo ngữ nghĩa hỗ trợ của Java 10.
+`var` can be used in certain other local positions with an initializer, such as resources in `try-with-resources` according to Java 10's supported semantics.
 
-### 3.3. Các vị trí không hợp lệ đối với `var` ở Java 10
+### 3.3. Positions Invalid for `var` in Java 10
 
 ~~~java
-// KHÔNG phải khai báo hợp lệ:
-var field = "x";                  // field của lớp
-var compute() { return 1; }      // kiểu trả về phương thức
-void take(var param) { }         // tham số phương thức
-var missing;                      // thiếu initializer
-var unknown = null;              // không đủ kiểu để suy ra
+// NOT valid declarations:
+var field = "x";                  // class field
+var compute() { return 1; }      // method return type
+void take(var param) { }         // method parameter
+var missing;                      // missing initializer
+var unknown = null;              // insufficient type to infer
 ~~~
 
-Đây là **các đoạn phản ví dụ có chủ ý**, không phải code để ghép vào chương trình biên dịch thành công.
+These are **intentional counterexamples**, not code to paste into a compilable program.
 
-### 3.4. `var` trong tham số lambda là tính năng Java 11, không phải Java 10
+### 3.4. `var` in Lambda Parameters Is a Java 11 Feature, Not Java 10
 
-Cú pháp:
+The syntax:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
         (var text) -> text.length();
 ~~~
 
-được hỗ trợ từ **Java 11 theo JEP 323**, **không phải Java 10**. Vì thế `javac --release 10` phải từ chối cú pháp này, còn `javac --release 11` có thể biên dịch.
+has been supported since **Java 11 under JEP 323**, **not Java 10**. Therefore, `javac --release 10` must reject this syntax, whereas `javac --release 11` can compile it.
 
-**Không được nhầm mọi cách dùng `var` đều xuất hiện ở Java 10 chỉ vì JEP 286 được phát hành năm đó.** Dùng `--release 10` để tự động phát hiện ranh giới này.
+**Do not assume every use of `var` appeared in Java 10 just because JEP 286 was released then.** Use `--release 10` to detect this boundary automatically.
 
-## 4. API mới Java 10 cũng thuộc yêu cầu tương thích
+## 4. New Java 10 APIs Are Also Part of Compatibility Requirements
 
-Ngoài cú pháp, Java 10 còn có những API mà bài compile cần minh họa:
+Beyond syntax, Java 10 also added APIs that a compilation lesson needs to illustrate:
 
 ~~~java
 var snapshot = java.util.List.copyOf(source);
 var selected = java.util.Optional.of("ready").orElseThrow();
 ~~~
 
-- `List.copyOf(Collection)`: từ **Java 10**, tạo `List` không thể thay đổi qua các mutator của `List`, không nhận phần tử `null`.
-- `Optional.orElseThrow()` không có tham số: từ **Java 10**, lấy giá trị nếu có, nếu không ném `NoSuchElementException`.
+- `List.copyOf(Collection)`: since **Java 10**, creates a `List` unmodifiable via `List` mutators and disallowing `null` elements.
+- No-arg `Optional.orElseThrow()`: since **Java 10**, returns the value if present or otherwise throws `NoSuchElementException`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 "   ".isBlank();
 ~~~
 
-là API **String.isBlank() từ Java 11**. Nếu biên dịch nhắm đến Java 10, compiler phải phát hiện không có API đó.
+is the **`String.isBlank()` API from Java 11**. When compiling for Java 10, the compiler must detect that this API is absent.
 
-Điểm này cho thấy bài học **không chỉ cần khóa cú pháp `var`**. Một chương trình không sử dụng bất kỳ cú pháp Java 11 nào vẫn có thể gọi nhầm **API Java 11** và gây lỗi trên runtime Java 10.
+This shows that the lesson **must not lock down only `var` syntax**. A program that uses no Java 11 syntax at all can still accidentally call a **Java 11 API** and fail on a Java 10 runtime.
 
-## 5. `javac --release 10`: lựa chọn phù hợp nhất
+## 5. `javac --release 10`: The Most Suitable Choice
 
-Lệnh:
+The command:
 
 ~~~bash
 javac --release 10 -encoding UTF-8 -d out10 SourceTenDemo.java
 ~~~
 
-đưa ra ba loại ràng buộc đồng thời:
+enforces three constraints simultaneously:
 
-- **Language**: cú pháp Java 10 và các tính năng đã có trước đó.
-- **Class-file target**: phát hành bytecode cho Java 10.
-- **Java platform APIs**: chỉ sử dụng API của Java SE/JDK được định nghĩa và xuất ra theo release 10.
+- **Language**: Java 10 syntax and earlier features.
+- **Class-file target**: emits bytecode for Java 10.
+- **Java platform APIs**: allows only Java SE/JDK APIs defined and exported for release 10.
 
-Tài liệu `javac` của Oracle Java SE 26 nêu rõ các API được kiểm tra theo release chỉ định; `--release` **không cho phép dùng tùy chọn phá encapsulation để truy cập các JDK internal packages không được export trong release đích**.
+The Oracle Java SE 26 `javac` documentation specifies that APIs are checked against the indicated release; `--release` **does not allow using options that break encapsulation to access JDK internal packages not exported in the target release**.
 
-### Kiểm tra compiler có hỗ trợ `--release 10` hay không
+### Checking Whether the Compiler Supports `--release 10`
 
 ~~~bash
 javac -version
 javac --help
 ~~~
 
-Tìm dòng **Supported releases** trong output `--help`. Với JDK 24.0.2 trong môi trường kiểm thử, release 10 được hỗ trợ.
+Look for the **Supported releases** line in the `--help` output. On JDK 24.0.2 in the test environment, release 10 is supported.
 
-**Không mặc định rằng target “10” chắc chắn được mọi `javac` đời mới hỗ trợ mãi mãi.** Tài liệu Java SE 26 nói compiler hiện hành hỗ trợ release hiện tại và **một số release trước đó**, danh sách cụ thể lấy từ command-line help.
+**Do not assume target "10" will be supported forever by every newer `javac`.** The Java SE 26 documentation states that the current compiler supports the current release and **a limited number of previous releases**, with the exact list obtained from command-line help.
 
-### Tại sao không dùng `-source 1.10`?
+### Why Not Use `-source 1.10`?
 
-Từ Java 9, các phiên bản phát hành được ghi theo số như **9, 10, 11, 17**. Cấu hình hiện hành nên là:
+Since Java 9, releases are written as numbers like **9, 10, 11, 17**. Current configuration should be:
 
 ~~~text
 --release 10
 ~~~
 
-Không sử dụng các string version cũ hay công thức tự chế kiểu `1.10` để nhắm đến Java 10. Những cú pháp phiên bản trước Java 9 không phải hướng dẫn phù hợp cho release này.
+Do not use old version strings or invented forms like `1.10` to target Java 10. Pre-Java 9 version syntax is not appropriate for this release.
 
-### Không trộn với `--source` hoặc `--target`
+### Do Not Mix with `--source` or `--target`
 
 ~~~bash
 javac --release 10 --source 10 SourceTenDemo.java
 ~~~
 
-Với `javac` hiện hành, đây là **lỗi tùy chọn**: `--release` không được dùng cùng `--source` hoặc `--target`.
+With current `javac`, this is an **option error**: `--release` cannot be used together with `--source` or `--target`.
 
-Chọn **một cách**:
+Pick **one approach**:
 
 ~~~text
-Ưu tiên:
+Preferred:
     --release 10
 
-Chỉ khi có lý do đặc biệt, dùng:
+Only when there is a special reason, use:
     --source 10 --target 10
-    + ràng buộc đúng Java 10 platform libraries
+    + bind the exact Java 10 platform libraries
 ~~~
 
-Nếu có `--release 10` thì không cần và không được thêm `--target 10` chỉ để “chắc chắn bytecode đúng”.
+If `--release 10` is specified, you neither need nor are allowed to add `--target 10` just to "make sure the bytecode is right."
 
-## 6. So sánh `--release 10` với `--source 10 --target 10`
+## 6. Comparing `--release 10` with `--source 10 --target 10`
 
-| Tính năng | `--release 10` | `--source 10 --target 10` |
+| Feature | `--release 10` | `--source 10 --target 10` |
 | --- | --- | --- |
-| Chỉ chấp nhận cú pháp Java 10 trở xuống | Có | Có |
-| Tạo class-file target Java 10 | Có | Có |
-| Giới hạn Java SE/JDK API theo release 10 | **Có** | **Không đủ bảo đảm**, nếu dùng platform API mới |
-| Ngăn `String.isBlank()` từ Java 11 | **Có** | Không nếu compiler đang dùng APIs của JDK mới |
-| Phù hợp cross-compilation hiện hành | **Khuyến nghị** | Chỉ dùng khi có nhu cầu riêng và kiểm soát platform libraries |
-| Cần `--source`/`--target` đi kèm | Không, thậm chí xung đột | Hai flag xác định hai trục riêng |
-| Ngăn mọi thư viện bên thứ ba không tương thích | **Không** | Không |
-| Tự kiểm thử trên JVM 10 thật | **Không** | Không |
+| Accepts only Java 10 syntax or older | Yes | Yes |
+| Produces Java 10 target class files | Yes | Yes |
+| Restricts Java SE/JDK APIs to release 10 | **Yes** | **Not guaranteed**, if newer platform APIs are visible |
+| Prevents `String.isBlank()` from Java 11 | **Yes** | No, if the compiler uses a newer JDK's APIs |
+| Suitable for modern cross-compilation | **Recommended** | Only for special needs with explicit platform library control |
+| Requires `--source`/`--target` alongside | No; in fact they conflict | Two flags specify two separate axes |
+| Prevents all incompatible third-party libraries | **No** | No |
+| Automatically tests on a real JVM 10 | **No** | No |
 
-### Cơ chế “API leak” khi chỉ đặt source/target
+### Mechanism of "API Leak" When Setting Only Source/Target
 
-Giả sử compile trên JDK 24 và dùng `String.isBlank()` (Java 11):
+Suppose you compile on JDK 24 and use `String.isBlank()` (Java 11):
 
 ~~~java
 public final class ApiElevenDemo {
@@ -229,21 +229,21 @@ public final class ApiElevenDemo {
 }
 ~~~
 
-- `javac --release 10 ApiElevenDemo.java`: **không biên dịch**, vì platform API Java 10 không có `String.isBlank()`.
-- `javac --source 10 --target 10 ApiElevenDemo.java` trên JDK 24: **có thể biên dịch thành công**, vì source Java 10 cho phép `var`, còn compiler có thể nhìn thấy `String.isBlank()` từ platform libraries của JDK 24.
-- Class file từ cách thứ hai vẫn có **major version 54**.
-- Chạy trên **JDK 24**, nó in `blank=true`.
-- Chạy trên **JVM Java 10 thực sự** mà mã đi đến lời gọi `String.isBlank()`, phương thức không có, dẫn đến lỗi linkage điển hình như `NoSuchMethodError`.
+- `javac --release 10 ApiElevenDemo.java`: **does not compile**, because the Java 10 platform API lacks `String.isBlank()`.
+- `javac --source 10 --target 10 ApiElevenDemo.java` on JDK 24: **can compile successfully**, because Java 10 source allows `var`, and the compiler sees `String.isBlank()` from JDK 24's platform libraries.
+- The class file from the second command still has **major version 54**.
+- Running on **JDK 24**, it prints `blank=true`.
+- Running on an **actual Java 10 JVM** when execution reaches the `String.isBlank()` call, the method does not exist, leading to a typical linkage error such as `NoSuchMethodError`.
 
-**Đã kiểm thử phần compile trên JDK 24.0.2 và chạy trên chính JDK 24. Không có JVM 10 trong phép thử, nên lỗi runtime trên Java 10 được giải thích bằng sự khác biệt API/linkage, không giả vờ đã quan sát trực tiếp lỗi từ JDK 10.**
+**The compilation was tested on JDK 24.0.2 and run on JDK 24 itself. No JVM 10 was present in the test, so the runtime failure on Java 10 is explained by the API/linkage difference rather than claiming direct observation on JDK 10.**
 
-`javac` cũng đưa cảnh báo khi dùng source 10 mà **không chỉ định đúng system modules/platform classes**: có nguy cơ tạo class files không chạy đúng JDK 10.
+`javac` also emits a warning when source 10 is used **without specifying matching system modules/platform classes**: there is a risk of generating class files that do not run properly on JDK 10.
 
-Với Java 9+ module system, tùy trường hợp có thể cung cấp bộ platform classes phù hợp cho `--source`/`--target` qua `--system`, nhưng **`--release` đơn giản và ít sai hơn** khi mục tiêu chỉ là tương thích Java 10.
+With the Java 9+ module system, where appropriate you can supply matching platform classes for `--source`/`--target` via `--system`, but **`--release` is simpler and less error-prone** when the goal is simply Java 10 compatibility.
 
-## 7. Ví dụ Java 10 hoàn chỉnh, biên dịch và chạy được
+## 7. Complete, Compilable, and Runnable Java 10 Example
 
-Lưu tệp **`SourceTenDemo.java`** với nội dung:
+Save the file **`SourceTenDemo.java`** with the following content:
 
 ~~~java
 import java.util.ArrayList;
@@ -261,7 +261,7 @@ public final class SourceTenDemo {
         // Java 10 API: unmodifiable snapshot.
         var snapshot = List.copyOf(source);
 
-        // Thay đổi source không thay đổi phần tử trong snapshot.
+        // Mutating source does not change elements in snapshot.
         source.set(0, "Changed");
 
         var chars = 0;
@@ -281,29 +281,29 @@ public final class SourceTenDemo {
 }
 ~~~
 
-### Bước 1 — tạo thư mục đầu ra
+### Step 1 — Create the Output Directory
 
 ~~~bash
 mkdir out10
 ~~~
 
-Lệnh trên phù hợp trong bash/zsh và PowerShell khi thư mục chưa tồn tại. `javac -d` nên trỏ đến thư mục output thích hợp đã chuẩn bị.
+This command works in bash/zsh and PowerShell when the directory does not yet exist. `javac -d` should point to the prepared output directory.
 
-### Bước 2 — biên dịch bằng compiler mới có hỗ trợ release 10
+### Step 2 — Compile with a Newer Compiler Supporting Release 10
 
 ~~~bash
 javac --release 10 -encoding UTF-8 -d out10 SourceTenDemo.java
 ~~~
 
-**Kết quả mong đợi:** biên dịch thành công, file `out10/SourceTenDemo.class` được tạo. `-encoding UTF-8` giúp source encoding ổn định ở các máy/CI. Code minh họa này chỉ dùng ASCII trong string literals, nhưng với code Việt hóa cần khai báo encoding rõ ràng.
+**Expected result:** compilation succeeds and `out10/SourceTenDemo.class` is created. `-encoding UTF-8` keeps source encoding consistent across machines and CI. This demo uses only ASCII in string literals, but Vietnamese or non-ASCII code requires declaring encoding explicitly.
 
-### Bước 3 — chạy bằng JVM đang cài
+### Step 3 — Run with the Installed JVM
 
 ~~~bash
 java -cp out10 SourceTenDemo
 ~~~
 
-**`stdout` đã được kiểm thử thực tế trên JDK 24.0.2:**
+**`stdout` actually verified on JDK 24.0.2:**
 
 ~~~text
 snapshot=Java 10
@@ -312,57 +312,57 @@ optional=ready
 elements=2
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `List.copyOf(source)` tạo một danh sách không thể thay đổi qua các mutators của chính nó; `source.set(0, ...)` sau đó không làm `snapshot` đổi từ "Java" thành "Changed".
-2. `chars=6` vì `"Java".length()==4` và `"10".length()==2`. Đây là số UTF-16 code units; trong dữ liệu ASCII thì trùng số ký tự nhìn thấy.
-3. `Optional.of("ready").orElseThrow()` trả về `ready`.
+1. `List.copyOf(source)` creates a list unmodifiable via its own mutators; calling `source.set(0, ...)` afterward does not change `snapshot` from `"Java"` to `"Changed"`.
+2. `chars=6` because `"Java".length()==4` and `"10".length()==2`. This counts UTF-16 code units; for ASCII data it matches visible characters.
+3. `Optional.of("ready").orElseThrow()` returns `ready`.
 4. `snapshot.size()==2`.
 
-**Không khẳng định ví dụ đã chạy trên một JVM Java 10 thật:** thí nghiệm được thực hiện với **compiler và runtime JDK 24**. Lệnh `--release 10` tạo output nhắm Java 10; yêu cầu tương thích chặt cần thêm bước integration test trên runtime đích.
+**Do not claim the example ran on a real Java 10 JVM:** the experiment used **compiler and runtime JDK 24**. `--release 10` produces output targeting Java 10; strict compatibility requirements need an additional integration test on the target runtime.
 
-### Bước 4 — kiểm tra class-file version
+### Step 4 — Inspect the Class-File Version
 
 ~~~bash
 javap -verbose -classpath out10 SourceTenDemo
 ~~~
 
-Tìm dòng:
+Look for the line:
 
 ~~~text
 major version: 54
 ~~~
 
-**Đã kiểm thử trực tiếp:** lệnh trên cho **major version 54** sau khi `javac --release 10` biên dịch.
+**Directly verified:** this command showed **major version 54** after compiling with `javac --release 10`.
 
-Theo Java Virtual Machine Specification **Java SE 26**, Java 10 gắn với **class file major 54**; Java 11 tương ứng 55, Java 17 là 61, Java 21 là 65, Java 24 là 68 và Java 26 là 70.
+According to the Java Virtual Machine Specification **Java SE 26**, Java 10 maps to **class file major 54**; Java 11 corresponds to 55, Java 17 to 61, Java 21 to 65, Java 24 to 68, and Java 26 to 70.
 
-**Cảnh báo:** file `.class` phiên bản 54 có thể chứa lời gọi một API chỉ có ở Java 11 nếu bạn chỉ dùng `-source/-target`. Vì vậy **kiểm tra major version không đủ để chứng minh tương thích API**; dùng `--release` và kiểm thử runtime đích.
+**Warning:** a `.class` file of version 54 can still call an API available only in Java 11 if you only used `-source/-target`. Therefore, **checking the major version alone is not enough to prove API compatibility**; use `--release` and test on the target runtime.
 
-## 8. Test âm tính: `--release 9` phải từ chối mã Java 10
+## 8. Negative Test: `--release 9` Must Reject Java 10 Code
 
-Thử với chính `SourceTenDemo.java`:
+Test with the same `SourceTenDemo.java`:
 
 ~~~bash
 javac --release 9 SourceTenDemo.java
 ~~~
 
-Trên JDK 24.0.2 được kiểm thử, compiler **trả lỗi**. Các nguyên nhân bao gồm:
+On the tested JDK 24.0.2, the compiler **returns an error**. Reasons include:
 
-- Dùng `var` trong local declarations, cú pháp mới từ Java 10.
-- Gọi `List.copyOf` và `Optional.orElseThrow()` (không tham số), APIs mới từ Java 10.
+- Using `var` in local declarations, new syntax from Java 10.
+- Calling `List.copyOf` and no-arg `Optional.orElseThrow()`, new APIs from Java 10.
 
-Tùy JDK/compiler, diagnostic có thể là warning về `var` được xem như type name trong ngữ cảnh Java 9, sau đó lỗi `cannot find symbol`; **không sao chép một log tuyệt đối duy nhất** để mọi phiên bản compiler phải in giống nhau. Điều chắc chắn cần test là **exit code khác 0**.
+Depending on the JDK/compiler, diagnostics may include a warning about `var` being treated as a type name in a Java 9 context, followed by `cannot find symbol` errors; **do not copy a single verbatim log** expecting every compiler version to print identically. What you must assert is a **non-zero exit code**.
 
-### Vì sao test này có giá trị?
+### Why Is This Test Valuable?
 
-Nó xác nhận rằng code thật sự phụ thuộc vào **mốc Java 10**. Nếu chương trình cũng compile thành công với `--release 9`, có thể source của bạn chỉ dùng tính năng cũ hơn (điều đó không sai, nhưng không chứng minh Java 10 là release tối thiểu cần thiết).
+It confirms that the code genuinely depends on the **Java 10 milestone**. If the program also compiled successfully with `--release 9`, your source might only use older features (which is not wrong, but does not prove Java 10 is the minimum required release).
 
-Mặt khác, khi đang target Java 10 mà vô tình dùng cú pháp Java 11, `--release 10` sẽ chặn từ thời điểm biên dịch.
+On the other hand, when targeting Java 10 and accidentally using Java 11 syntax, `--release 10` blocks it at compile time.
 
-## 9. Test âm tính: API Java 11 không được lọt vào release 10
+## 9. Negative Test: Java 11 APIs Must Not Leak into Release 10
 
-Lưu **`ApiElevenDemo.java`**:
+Save **`ApiElevenDemo.java`**:
 
 ~~~java
 public final class ApiElevenDemo {
@@ -374,52 +374,52 @@ public final class ApiElevenDemo {
 }
 ~~~
 
-**Dùng cách đúng:**
+**Using the right approach:**
 
 ~~~bash
 javac --release 10 ApiElevenDemo.java
 ~~~
 
-**Kết quả mong đợi:** compiler từ chối vì không tìm thấy phương thức `String.isBlank()` trong API Java 10.
+**Expected result:** the compiler rejects it because `String.isBlank()` is not found in the Java 10 API.
 
-**Dùng cách thiếu ràng buộc API:**
+**Using the approach lacking API constraints:**
 
 ~~~bash
 mkdir outLeak
 javac --source 10 --target 10 -d outLeak ApiElevenDemo.java
 ~~~
 
-Trên JDK 24.0.2, cách thứ hai **biên dịch thành công** với warning về system modules. Kiểm tra:
+On JDK 24.0.2, the second command **compiles successfully** with a warning about system modules. Inspecting it:
 
 ~~~bash
 javap -verbose -classpath outLeak ApiElevenDemo
 ~~~
 
-thấy:
+shows:
 
 ~~~text
 major version: 54
 ~~~
 
-Khi chạy **JDK 24**:
+When run on **JDK 24**:
 
 ~~~bash
 java -cp outLeak ApiElevenDemo
 ~~~
 
-thu được:
+produces:
 
 ~~~text
 blank=true
 ~~~
 
-**Bài học:** compiler chấp nhận source syntax Java 10 và tạo class-file version 54, nhưng **không khóa platform API**. Nếu deploy bytecode ấy lên JVM Java 10, method `String.isBlank()` không tồn tại. Dùng `--release 10` để ngăn lỗi ngay trong build.
+**Lesson:** the compiler accepts Java 10 source syntax and emits class-file version 54, but **does not lock down the platform API**. If that bytecode is deployed onto a Java 10 JVM, `String.isBlank()` does not exist. Use `--release 10` to prevent this error during the build.
 
-**Không khuyến khích compile cách thứ hai trong dự án mới.** Nó chỉ là negative/contrast lab để thấy `--source/-target` chưa đủ.
+**Do not recommend the second compilation approach in new projects.** It is strictly a negative/contrast lab to demonstrate that `--source/-target` is insufficient.
 
-## 10. Test biên giới Java 10 và Java 11: lambda có `var`
+## 10. Java 10 vs. Java 11 Boundary Test: Lambda with `var`
 
-Lưu **`LambdaVarDemo.java`**:
+Save **`LambdaVarDemo.java`**:
 
 ~~~java
 import java.util.function.Function;
@@ -435,15 +435,15 @@ public final class LambdaVarDemo {
 }
 ~~~
 
-Với Java 10:
+With Java 10:
 
 ~~~bash
 javac --release 10 LambdaVarDemo.java
 ~~~
 
-**Kết quả mong đợi:** compile thất bại, vì cú pháp `var` ở tham số lambda được bổ sung ở **Java 11**, không phải Java 10.
+**Expected result:** compilation fails, because `var` in lambda parameters was added in **Java 11**, not Java 10.
 
-Với Java 11:
+With Java 11:
 
 ~~~bash
 mkdir out11
@@ -451,33 +451,33 @@ javac --release 11 -d out11 LambdaVarDemo.java
 java -cp out11 LambdaVarDemo
 ~~~
 
-**`stdout` đã kiểm thử trên JDK 24:**
+**`stdout` verified on JDK 24:**
 
 ~~~text
 length=4
 ~~~
 
-**Không suy “Java 11 có `var` trong lambda” thành “Java 10 cũng cho phép `var` ở mọi tham số”.** Java 10 cho phép suy luận kiểu **biến cục bộ**; hỗ trợ tham số lambda là một JEP khác, thuộc release khác.
+**Do not infer from "Java 11 has `var` in lambdas" that "Java 10 also allows `var` in all parameters."** Java 10 allows **local-variable** type inference; lambda parameter support is a separate JEP in a different release.
 
-## 11. Vì sao không dùng `--enable-preview` cho Java 10?
+## 11. Why Not Use `--enable-preview` for Java 10?
 
-Một số tính năng Java hiện đại được phát hành ở trạng thái **preview** rồi sau đó có thể chính thức hóa. Tuy nhiên, **Local Variable Type Inference (`var`) trong Java 10 là tính năng chuẩn**; không cần preview flag.
+Some modern Java features are released in **preview** state and later finalized. However, **Local Variable Type Inference (`var`) in Java 10 is a standard feature**; no preview flag is needed.
 
-Câu lệnh:
+The command:
 
 ~~~bash
 javac --release 10 --enable-preview SourceTenDemo.java
 ~~~
 
-trên JDK 24.0.2 được kiểm thử **bị từ chối**. Với compiler đó, preview chỉ được hỗ trợ cho **current release 24**, không phải một target cũ như 10.
+on the tested JDK 24.0.2 **was rejected**. With that compiler, preview is only supported for the **current release 24**, not an older target like 10.
 
-**Không dùng preview flags để “mở khóa tất cả tính năng ở những release cũ”.** Hãy biên dịch với đúng `--release` cần hỗ trợ và chỉ dùng preview cho current JDK khi có chủ đích, có quản lý rủi ro và cùng release trên runtime.
+**Do not use preview flags to "unlock all features in older releases."** Compile with the exact `--release` you need to support and only use preview for the current JDK intentionally, with managed risk and the matching release at runtime.
 
-Khi học Java 10, chỉ cần `--release 10` để dùng những tính năng/ APIs đã chuẩn hóa ở release đó.
+When studying Java 10, `--release 10` alone suffices to use the features and APIs standardized in that release.
 
-## 12. Bytecode compatibility khác API compatibility như thế nào?
+## 12. How Does Bytecode Compatibility Differ from API Compatibility?
 
-Một class-file có phần header gồm **major/minor version**. JVM dùng phần này để biết nó có hỗ trợ định dạng class hay không.
+A class file has a header containing **major/minor versions**. The JVM uses this to know whether it supports the class format.
 
 | Java release | Class-file major |
 | --- | --- |
@@ -490,74 +490,74 @@ Một class-file có phần header gồm **major/minor version**. JVM dùng ph�
 | Java 24 | 68 |
 | Java 26 | 70 |
 
-**Trên JVM cũ hơn:** một class file major 54 không thể tải bằng JVM Java 9 vốn chỉ hỗ trợ đến major 53. Lỗi thường gặp là `UnsupportedClassVersionError`.
+**On an older JVM:** a major 54 class file cannot be loaded by a Java 9 JVM, which supports at most major 53. The typical error is `UnsupportedClassVersionError`.
 
-**Trên JVM mới hơn:** JVM thường đọc được class file major 54, nhưng chương trình vẫn có thể thất bại bởi thư viện, native dependencies, internal APIs, security policy hoặc hành vi runtime khác.
+**On a newer JVM:** the JVM can usually read a major 54 class file, but the program can still fail due to libraries, native dependencies, internal APIs, security policies, or changed runtime behavior.
 
-**Nếu dùng `-source 10 -target 10` trên JDK mới:** compiler vẫn tạo major 54 nhưng **có thể đưa reference tới method Java 11**. Khi JVM Java 10 cố liên kết method không tồn tại, lỗi là **linkage error** dù class-file header được chấp nhận.
+**If using `-source 10 -target 10` on a newer JDK:** the compiler still produces major 54, yet **may emit a reference to a Java 11 method**. When a Java 10 JVM tries to link the nonexistent method, it fails with a **linkage error** even though the class-file header was accepted.
 
-Vì thế cần ba lớp kiểm chứng:
+Therefore, three layers of verification are needed:
 
-1. Compiler report dùng **`--release 10`**.
-2. `javap` xác nhận **major 54**.
-3. Kiểm thử **trên runtime Java 10 thật** nếu đây là điều kiện tương thích bắt buộc, cùng dependencies và workload phù hợp.
+1. Compiler reports using **`--release 10`**.
+2. `javap` confirms **major 54**.
+3. Testing **on an actual Java 10 runtime** if that is a mandatory compatibility requirement, together with appropriate dependencies and workload.
 
-## 13. Biên dịch bằng JDK mới có phải là dùng tính năng mới không?
+## 13. Does Compiling with a Newer JDK Mean Using New Features?
 
-**Không nhất thiết.** Có thể cài JDK 17, 21, 24 hoặc 26 để chạy build, nhưng vẫn yêu cầu language/API target 10.
+**Not necessarily.** You can have JDK 17, 21, 24, or 26 installed to run builds while still enforcing language/API target 10.
 
-Ví dụ:
+Example:
 
 ~~~bash
 javac --release 10 SourceTenDemo.java
 ~~~
 
-Nếu compiler hỗ trợ release 10, nó sẽ kiểm tra theo Java 10, không vì đang chạy JDK 24 mà cho phép `String.isBlank()` hay cú pháp lambda `(var x) -> ...` từ Java 11.
+If the compiler supports release 10, it validates against Java 10 rather than allowing `String.isBlank()` or `(var x) -> ...` lambda syntax from Java 11 just because it runs on JDK 24.
 
-Điều này rất hữu ích khi:
+This is very useful when:
 
-- Dự án thư viện vẫn cần phát hành artifact tương thích một runtime cũ.
-- CI đang sử dụng JDK mới, có bảo trì/bản vá hiện hành.
-- Cần ngăn dev vô tình dùng APIs mới hơn mức compatibility contract.
+- A library project still needs to publish artifacts compatible with an older runtime.
+- CI runs on a newer JDK with active maintenance/security patches.
+- You need to prevent developers from accidentally using APIs newer than the compatibility contract.
 
-**Nhưng compiler JDK và runtime JDK vẫn là hai thành phần khác.** Sử dụng JDK 24 để biên dịch `--release 10` không tương đương với chạy unit/integration tests bằng JVM Java 10.
+**However, the compiler JDK and runtime JDK remain two different components.** Using JDK 24 to compile with `--release 10` is not equivalent to running unit/integration tests on a Java 10 JVM.
 
-### Không cố chạy Java 10 trong production chỉ vì bài học
+### Do Not Force Java 10 into Production Just for This Lesson
 
-Java 10 là một release lịch sử không phải nhánh LTS hiện hành. Với ứng dụng mới nên chọn một **JDK được hỗ trợ và cập nhật bảo mật** làm runtime mục tiêu theo chính sách tổ chức.
+Java 10 is a historical release, not a current LTS branch. For new applications, choose a **supported, security-patched JDK** as the target runtime according to organizational policy.
 
-Chỉ đặt `--release 10` khi yêu cầu tương thích Java 10 là thật, được quản trị và có kế hoạch thử nghiệm. Nếu sản phẩm yêu cầu Java 17 hoặc 21 trở lên, việc cố “ép xuống Java 10” có thể ngăn sử dụng API hiện đại cần thiết và tạo rủi ro hỗ trợ.
+Only set `--release 10` when Java 10 compatibility is a genuine, governed requirement with a testing plan. If a product requires Java 17 or 21+, trying to "force down to Java 10" prevents using needed modern APIs and creates support risks.
 
-**Mục tiêu bài:** cách biên dịch đúng **khi cần** tương thích Java 10, không cổ vũ triển khai một runtime đã lỗi thời.
+**Lesson goal:** how to compile properly **when** Java 10 compatibility is needed, not to promote deploying an obsolete runtime.
 
-## 14. Các API bị chặn và giới hạn `--release`
+## 14. Blocked APIs and the Limits of `--release`
 
-`--release` giới hạn **Java platform APIs** theo phiên bản. Tài liệu Oracle Java SE 26 mô tả có những API trong Java SE và các JDK modules đã export tương ứng release đích; một số internal/undocumented packages không được cho phép chỉ vì compiler đang chạy trên JDK mới.
+`--release` restricts **Java platform APIs** by version. The Oracle Java SE 26 documentation describes APIs in Java SE and JDK modules exported for the target release; internal/undocumented packages are not permitted simply because the compiler runs on a newer JDK.
 
-Ví dụ:
+Example:
 
 ~~~java
-// API Java 11:
-"  ".isBlank();    // bị từ chối khi --release 10
+// Java 11 API:
+"  ".isBlank();    // rejected under --release 10
 ~~~
 
-### Cảnh báo về Java internals
+### Warning About Java Internals
 
-Các packages nội bộ như `sun.*` hoặc các `jdk.internal.*` packages không phải public contract để tùy tiện import. Một số lệnh `--add-exports` có thể phá encapsulation khi compile theo current release, nhưng **`--release` của một release có module system không cho phép dùng `--add-exports` để mở rộng các packages được export bởi Java SE/JDK modules của release đích**.
+Internal packages such as `sun.*` or `jdk.internal.*` are not public contracts to import arbitrarily. Certain `--add-exports` flags can break encapsulation when compiling for the current release, but **`--release` targeting a modular release does not permit using `--add-exports` to widen the packages exported by the target release's Java SE/JDK modules**.
 
-**Không giải quyết lỗi compile target Java 10 bằng cách bỏ hết kiểm tra module boundaries hoặc thêm lệnh mở internal packages một cách không kiểm soát.** Nếu cần một public API, tìm lựa chọn được hỗ trợ trong Java 10 hoặc nâng declared minimum release.
+**Do not resolve a Java 10 compile error by bypassing module boundary checks or indiscriminately opening internal packages.** If a public API is needed, find an option supported in Java 10 or raise the declared minimum release.
 
-### Một dependency không phải Java platform API
+### A Dependency Is Not a Java Platform API
 
-`--release 10` **không tự kiểm chứng toàn bộ các thư viện bên thứ ba** có class files và API tương thích Java 10. Nếu dependency build bằng Java 17, app có thể không load được nó trên JVM10 dù source chính đã compile bằng `--release 10`.
+`--release 10` **does not automatically verify that all third-party libraries** have class files and APIs compatible with Java 10. If a dependency was built for Java 17, the app may fail to load it on JVM 10 even if your own source compiled with `--release 10`.
 
-**Vì thế cần kiểm tra dependencies** (transitive dependencies, classifiers, shaded JARs), class-file major, compatibility matrix và runtime tests. Có thể dùng `jdeps` như công cụ bổ sung, nhưng nó không bao phủ mọi đường gọi qua reflection, service loading hoặc JNI.
+**Therefore, inspect dependencies** (transitive dependencies, classifiers, shaded JARs), class-file major versions, compatibility matrices, and runtime tests. You can use `jdeps` as an additional check, though it does not cover every call path via reflection, service loading, or JNI.
 
-## 15. Java Platform Module System khi target Java 10
+## 15. Java Platform Module System When Targeting Java 10
 
-Java 9 giới thiệu **Java Platform Module System (JPMS)**. Vì Java 10 có JPMS, một ứng dụng Java 10 có thể dùng `module-info.java`, module path và `requires` cho các modules phù hợp release.
+Java 9 introduced the **Java Platform Module System (JPMS)**. Because Java 10 includes JPMS, a Java 10 application can use `module-info.java`, module path, and `requires` for modules appropriate to the release.
 
-Ví dụ **mô hình**:
+**Illustrative** example:
 
 ~~~java
 module example.demo {
@@ -565,24 +565,24 @@ module example.demo {
 }
 ~~~
 
-Đây chỉ là **mảnh `module-info.java`**, không phải chương trình gồm các classes/package có thể chạy ngay. `java.base` được đọc ngầm bởi các modules, nên dòng `requires java.base` không bắt buộc; nó chỉ minh họa cú pháp JPMS.
+This is only a **`module-info.java` fragment**, not a runnable program with classes and packages. `java.base` is implicitly read by modules, so `requires java.base` is not required; it merely illustrates JPMS syntax.
 
-### Các vấn đề khi compile modular app
+### Issues When Compiling a Modular App
 
-- Module platform xuất hiện **sau Java 10** sẽ không sẵn có khi dùng `--release 10`.
-- `--module-path` dùng cho những dependencies được công bố qua modules; `--class-path` dành cho dependencies kiểu classpath truyền thống.
-- Một module cần truy cập internal JDK package không export sẽ bị kiểm tra theo module boundaries.
-- Phải test cả **module graph**, packaging và startup command; có file major 54 chưa chứng minh module dependencies phù hợp.
+- Platform modules introduced **after Java 10** will not be available under `--release 10`.
+- `--module-path` is for dependencies distributed as modules; `--class-path` is for traditional classpath dependencies.
+- A module trying to access an unexported internal JDK package will be checked against module boundaries.
+- You must test the **module graph**, packaging, and startup command; having a major 54 file does not prove module dependencies fit.
 
-**Không dùng các flags cũ của pre-module JDK** như bootclasspath tricks để ép platform APIs, vì Java 10 thuộc môi trường modules. Nếu dùng `--source/--target` vì lý do đặc biệt, tài liệu `javac` Java SE 26 hướng dẫn `--system` cho platform classes tương ứng JDK 9+; cách đơn giản hơn vẫn là `--release 10`.
+**Do not use legacy pre-module JDK flags** like bootclasspath tricks to force platform APIs, because Java 10 belongs to the modular era. If using `--source`/`--target` for a special reason, the Java SE 26 `javac` documentation prescribes `--system` for JDK 9+ platform classes; the simpler option remains `--release 10`.
 
-## 16. Maven: khai báo đúng release mục tiêu
+## 16. Maven: Declaring the Right Target Release
 
-Trong dự án Maven dùng **Maven Compiler Plugin** hiện hành, cách rõ ràng nhất là đặt thuộc tính `maven.compiler.release`:
+In a Maven project using the modern **Maven Compiler Plugin**, the clearest approach is setting the `maven.compiler.release` property:
 
 ~~~xml
 <project>
-  <!-- Các phần project/model/dependencies khác theo dự án -->
+  <!-- Other project/model/dependencies sections per project -->
   <properties>
     <maven.compiler.release>10</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -600,17 +600,17 @@ Trong dự án Maven dùng **Maven Compiler Plugin** hiện hành, cách rõ rà
 </project>
 ~~~
 
-Đây là **đoạn cấu hình minh họa cấu trúc `pom.xml`**, không phải một POM độc lập đầy đủ để build nếu chưa có metadata cơ bản, dependencies và source files. Version plugin `3.16.0` là ví dụ theo tài liệu Maven Compiler Plugin được đối chiếu; khi dùng thực tế, chọn phiên bản plugin đáp ứng chính sách dự án và kiểm tra tài liệu hiện hành.
+This is a **configuration snippet illustrating `pom.xml` structure**, not a complete standalone POM ready to build without basic metadata, dependencies, and source files. Plugin version `3.16.0` is an example based on referenced Maven Compiler Plugin documentation; in real use, choose a plugin version meeting project policy and verify current documentation.
 
-### Vì sao dùng `maven.compiler.release=10`?
+### Why Use `maven.compiler.release=10`?
 
-Với `javac` hỗ trợ release 10, Maven Compiler Plugin truyền cấu hình tương ứng để:
+With a `javac` that supports release 10, the Maven Compiler Plugin passes the corresponding configuration to:
 
-- Chỉ cho phép cú pháp/source level Java 10.
-- Sinh bytecode target 10.
-- Dùng Java 10 platform API surface.
+- Allow only Java 10 syntax/source level.
+- Emit target 10 bytecode.
+- Use the Java 10 platform API surface.
 
-Nếu thay bằng:
+Replacing it with:
 
 ~~~xml
 <properties>
@@ -619,21 +619,21 @@ Nếu thay bằng:
 </properties>
 ~~~
 
-thì chỉ đặt language/bytecode level, **không đủ để ngăn API leak từ JDK mới**. Tài liệu Maven khuyến nghị dùng `release` thay cho source/target khi khả dụng.
+sets only language/bytecode level and **is insufficient to prevent API leaks from a newer JDK**. Maven documentation recommends `release` over `source`/`target` when available.
 
-### Phân biệt Maven JVM và Java compiler/toolchain
+### Distinguishing the Maven JVM from the Java Compiler/Toolchain
 
-- `mvn -version` cho biết JVM đang chạy Maven và thông tin môi trường.
-- Compiler Plugin có thể dùng `javac` của JDK khác khi được cấu hình toolchain/fork.
-- `maven.compiler.release=10` chỉ ràng buộc source/API/bytecode, **không tự thay đổi JVM Maven đang chạy** và không tự tạo runtime Java 10 để test.
+- `mvn -version` shows the JVM running Maven and environment info.
+- The Compiler Plugin can invoke another JDK's `javac` when configured with toolchains or fork.
+- `maven.compiler.release=10` only constrains source/API/bytecode; **it does not change the JVM running Maven** and does not create a Java 10 runtime for testing.
 
-**Không mặc định những thay đổi plugin sẽ xác minh các dependencies tương thích.** Sử dụng các bước dependency checks và integration tests phù hợp.
+**Do not assume plugin changes verify compatible dependencies.** Use appropriate dependency checks and integration tests.
 
-## 17. Gradle: toolchain và `options.release` phục vụ hai mục tiêu khác nhau
+## 17. Gradle: Toolchains and `options.release` Serve Two Different Goals
 
-Gradle hiện hành đề xuất dùng **Java toolchain** để chọn compiler/runtime tools, và **`options.release`** để enforce một release API/language/bytecode cụ thể.
+Modern Gradle recommends using a **Java toolchain** to select compiler/runtime tools, and **`options.release`** to enforce a specific API/language/bytecode release.
 
-Ví dụ **`build.gradle.kts`**:
+Example **`build.gradle.kts`**:
 
 ~~~kotlin
 plugins {
@@ -652,157 +652,157 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Toolchain **JDK 17** dùng compiler từ JDK 17 (khi môi trường/Gradle cấu hình phù hợp).
-- `options.release.set(10)` biên dịch source/API/bytecode theo Java 10, nếu `javac` đó hỗ trợ target 10.
-- Gradle build/test tasks có thể dùng toolchain được cấu hình, nhưng **các test chạy bằng JDK 17 không thay thế test trên JVM Java 10**.
+- Toolchain **JDK 17** uses the compiler from JDK 17 (when environment/Gradle is configured accordingly).
+- `options.release.set(10)` compiles source/API/bytecode for Java 10, provided that `javac` supports target 10.
+- Gradle build/test tasks can use the configured toolchain, but **tests run on JDK 17 do not replace tests on a Java 10 JVM**.
 
-**Dùng đúng phiên bản Gradle hỗ trợ JDK chạy build và cú pháp Kotlin DSL của project.** Đoạn trên là cấu hình minh họa cho Gradle Java plugin, không phải một project đầy đủ tự chạy khi chưa có source files.
+**Use a Gradle version that supports the build JDK and the project's Kotlin DSL syntax.** The snippet above illustrates configuration for the Gradle Java plugin, not a standalone runnable project without source files.
 
-### Vì sao `sourceCompatibility/targetCompatibility` chưa đủ?
+### Why `sourceCompatibility/targetCompatibility` Are Not Enough
 
 ~~~groovy
 sourceCompatibility = '10'
 targetCompatibility = '10'
 ~~~
 
-Đây là cách compatibility historically supported trong Gradle, nhưng tài liệu Gradle hiện hành nhấn mạnh nó **không chặn việc dùng JDK APIs mới hơn**. Trong project mới, `options.release = 10` (hoặc Kotlin DSL `options.release.set(10)`) được ưu tiên cho kiểm soát release.
+This is the historically supported compatibility style in Gradle, yet current Gradle documentation emphasizes that it **does not block using newer JDK APIs**. In new projects, `options.release = 10` (or Kotlin DSL `options.release.set(10)`) is preferred for release control.
 
-**Không tự giả định toolchain Java 17 sẽ build được mọi dependency/plugin** của project. Toolchain kiểm soát compiler; compatibility của plugins, build JVM và thư viện vẫn phải được xác minh.
+**Do not assume a Java 17 toolchain can build every dependency/plugin** of the project. Toolchains control the compiler; compatibility of plugins, build JVM, and libraries must still be verified.
 
-## 18. CI: quy trình build có thể tái lập
+## 18. CI: A Reproducible Build Pipeline
 
-Một pipeline cần xác minh **target release**, **compiler JDK** và **runtime tests**:
+A pipeline should verify **target release**, **compiler JDK**, and **runtime tests**:
 
 ~~~text
-1. Pin JDK compiler version/build + build tool version
-2. Resolve và pin/lock dependencies
-3. Compile với --release 10
-4. Run compile-negative tests cho feature/API >10 (nếu xây bài lab)
+1. Pin compiler JDK version/build + build tool version
+2. Resolve and pin/lock dependencies
+3. Compile with --release 10
+4. Run compile-negative tests for features/APIs >10 (if building lab checks)
 5. Inspect class major=54
 6. Scan dependency bytecode/API compatibility
-7. Run unit tests trên JDK đang build
-8. Run integration/smoke tests trên runtime đích nếu yêu cầu
-9. Package, lưu metadata build/manifest
-10. Deploy với runtime được hỗ trợ và quan sát logs
+7. Run unit tests on the build JDK
+8. Run integration/smoke tests on the target runtime if required
+9. Package, store build metadata/manifest
+10. Deploy with a supported runtime and monitor logs
 ~~~
 
-Với **sản phẩm có compatibility contract Java 10**, việc chạy test trên một JVM Java 10 có thể cần môi trường cách ly và được tổ chức phê duyệt vì runtime cũ không có cập nhật bảo mật hiện hành. **Không dùng runtime cũ không được hỗ trợ trên môi trường production public chỉ để làm xong compatibility test**.
+For **products with a Java 10 compatibility contract**, running tests on a Java 10 JVM may require an isolated environment approved by the organization because the older runtime lacks current security updates. **Do not use an unsupported old runtime in a public production environment just to satisfy a compatibility test**.
 
-### Cần ghi lại những gì trong build report?
+### What Should Be Recorded in the Build Report?
 
-- `javac -version` của compiler.
-- `javac --help` nếu phải xác minh target release.
-- Command/Gradle/Maven effective `release`.
-- `javap -verbose` cho class-file major.
-- Dependency graph/version lock.
-- JDK dùng để chạy test.
-- Kết quả smoke/integration tests trên runtime đích.
-- Artifact checksum, timestamp hoặc build metadata cần thiết cho reproducibility.
+- `javac -version` of the compiler.
+- `javac --help` if target release support must be verified.
+- Effective `release` from CLI/Gradle/Maven.
+- `javap -verbose` class-file major output.
+- Dependency graph / version lock.
+- JDK used to run tests.
+- Smoke/integration test results on the target runtime.
+- Artifact checksum, timestamp, or build metadata required for reproducibility.
 
-Không chỉ ghi “đã build trên JDK 24” rồi suy ra “ứng dụng yêu cầu Java 24”; một compiler JDK 24 hoàn toàn có thể **target Java 10**.
+Do not merely log "built on JDK 24" and infer "the app requires Java 24"; a JDK 24 compiler can perfectly well **target Java 10**.
 
-## 19. Khi nào `--release 10` vẫn chưa đủ bảo đảm tương thích?
+## 19. When Is `--release 10` Still Not Enough to Guarantee Compatibility?
 
-### 19.1. Third-party libraries
+### 19.1. Third-Party Libraries
 
-Bạn có thể compile source chính theo Java 10 nhưng dependency `some-library.jar` được biên dịch với class major 61 (Java 17). Khi Java 10 load class đó, runtime có thể ném `UnsupportedClassVersionError`.
+Your main source may compile for Java 10 while a dependency `some-library.jar` was compiled with class major 61 (Java 17). When Java 10 loads that class, the runtime can throw `UnsupportedClassVersionError`.
 
-Kiểm tra cả **direct và transitive dependencies**. Không chỉ kiểm tra class chính.
+Inspect both **direct and transitive dependencies**. Do not inspect only your main class.
 
-### 19.2. Reflection và dynamic linking
+### 19.2. Reflection and Dynamic Linking
 
-Mã có thể gọi `Class.forName("...")`, dùng reflection để truy cập một class, hoặc tải plugin qua `ServiceLoader`. Những dependencies chỉ xuất hiện khi chạy có thể không được `javac --release` hoặc một static scan tìm thấy.
+Code may call `Class.forName("...")`, use reflection to access a class, or load plugins via `ServiceLoader`. Dependencies discovered only at runtime may not be caught by `javac --release` or a static scan.
 
-### 19.3. Native code/JNI
+### 19.3. Native Code / JNI
 
-Bản binary native, DLL/SO, CPU architecture và OS version có thể khác. `--release 10` không khiến native dependencies tương thích với mọi runtime.
+Native binaries, DLL/SO files, CPU architecture, and OS version may differ. `--release 10` does not make native dependencies compatible across runtimes.
 
-### 19.4. Security and truststore changes
+### 19.4. Security and Truststore Changes
 
-TLS cipher suites, `cacerts`, provider policies và algorithm restrictions có thể thay đổi theo JDK. Bytecode target 10 không khóa được những hành vi runtime đó.
+TLS cipher suites, `cacerts`, provider policies, and algorithm restrictions can change across JDKs. Bytecode target 10 does not freeze those runtime behaviors.
 
-### 19.5. Multi-release JARs
+### 19.5. Multi-Release JARs
 
-JAR có thể chứa các class ở `META-INF/versions/...` với bytecode khác nhau. Kiểm tra main classes và **version-specific classes** nếu cần. Không kết luận chỉ từ một file đã được kiểm tra.
+A JAR may contain classes under `META-INF/versions/...` with different bytecode targets. Inspect main classes and **version-specific classes** when needed. Do not conclude from a single checked file.
 
-### 19.6. Annotation processing và code generation
+### 19.6. Annotation Processing and Code Generation
 
-Generated sources có thể chứa syntax hoặc API mới hơn Java 10. Hãy compile generated output bằng cùng release constraints, và nhớ annotation processor tự nó có thể cần một JVM compiler mới để chạy.
+Generated sources may contain syntax or APIs newer than Java 10. Compile generated output under the same release constraints, and remember an annotation processor itself might require a newer compiler JVM to run.
 
-### 19.7. Module graph và ServiceLoader
+### 19.7. Module Graph and `ServiceLoader`
 
-Một runtime đích có thể thiếu modules/dependencies phù hợp hoặc có cấu trúc đóng gói khác. Kiểm tra module graph và startup thực tế, không chỉ build.
+A target runtime may lack suitable modules/dependencies or have a different packaging structure. Test the module graph and actual startup, not only the build.
 
-**Quy tắc:** `--release 10` là **rào chắn rất mạnh cho Java platform compatibility**, nhưng **không phải bằng chứng hoàn chỉnh rằng toàn bộ artifact và deployment chạy được trên mọi JVM Java 10**.
+**Rule of thumb:** `--release 10` is a **very strong guardrail for Java platform compatibility**, but **not complete proof that the entire artifact and deployment will run on every Java 10 JVM**.
 
-## 20. Lỗi compile hay gặp và cách xử lý
+## 20. Common Compile Errors and How to Handle Them
 
-| Hiện tượng | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `var` không nhận ra khi `--release 9` | Java 9 chưa có local-variable inference | Nếu yêu cầu Java 10, dùng `--release 10` |
-| `cannot find symbol: isBlank()` với `--release 10` | `String.isBlank` từ Java 11 | Dùng API Java 10 phù hợp hoặc nâng minimum release |
-| Lambda `(var x) -> ...` bị từ chối ở release 10 | `var` cho lambda parameters từ Java 11 | Dùng `x -> ...` hoặc nâng target nếu được phép |
-| `--release` cùng `--source`/`--target` bị lỗi | Tùy chọn xung đột | Giữ một `--release 10` |
-| `--enable-preview` cùng `--release 10` bị từ chối trên JDK mới | Preview chỉ dành current release của compiler | Không dùng preview cho Java 10 |
-| `javap` cho major 68 thay vì 54 | Compile theo JDK 24 mặc định hoặc sai cấu hình | Xác minh effective `--release 10` và output directory |
-| Runtime Java 9 báo `UnsupportedClassVersionError` | Class major 54 không được JVM9 đọc | Chạy trên JVM10+ theo yêu cầu, hoặc compile mã tương thích 9 |
-| Runtime Java 10 báo `NoSuchMethodError` | API mới lọt vào qua source/target hoặc dependency | Biên dịch với `--release 10`, kiểm tra dependencies |
-| `java -cp out10 ...` báo `ClassNotFoundException` | Sai classpath, package name hoặc output directory | Kiểm tra `-d`, package và `-cp` |
-| Compiler báo release 10 không được hỗ trợ | Target đã không còn trong bộ release của compiler/JDK chọn | Dùng toolchain có hỗ trợ, xem `javac --help` |
-| IDE compile được nhưng CI thất bại | IDE và CI dùng JDK/release khác nhau | Pin project SDK, compiler release và build tool config |
-| CI thành công nhưng production fail | Runtime/dependencies không được kiểm tra | Smoke test trên target + dependency scan |
+| `var` unrecognized with `--release 9` | Java 9 lacks local-variable inference | If Java 10 is required, use `--release 10` |
+| `cannot find symbol: isBlank()` with `--release 10` | `String.isBlank` is from Java 11 | Use an appropriate Java 10 API or raise minimum release |
+| Lambda `(var x) -> ...` rejected on release 10 | `var` for lambda parameters is from Java 11 | Use `x -> ...` or raise target if allowed |
+| `--release` with `--source`/`--target` fails | Conflicting options | Keep only `--release 10` |
+| `--enable-preview` with `--release 10` rejected on newer JDK | Preview applies only to the compiler's current release | Do not use preview for Java 10 |
+| `javap` shows major 68 instead of 54 | Compiled with default JDK 24 or wrong config | Verify effective `--release 10` and output directory |
+| Java 9 runtime reports `UnsupportedClassVersionError` | Class major 54 cannot be read by JVM 9 | Run on JVM 10+ as required, or compile 9-compatible code |
+| Java 10 runtime reports `NoSuchMethodError` | Newer API leaked via source/target or dependency | Compile with `--release 10` and inspect dependencies |
+| `java -cp out10 ...` reports `ClassNotFoundException` | Wrong classpath, package name, or output directory | Check `-d`, package, and `-cp` |
+| Compiler reports release 10 not supported | Target retired from selected compiler/JDK | Use a supporting toolchain, check `javac --help` |
+| IDE compiles but CI fails | IDE and CI use different JDK/release | Pin project SDK, compiler release, and build tool config |
+| CI passes but production fails | Runtime/dependencies were not verified | Smoke test on target + dependency scan |
 
-**Không sửa lỗi “API không tồn tại ở Java 10” bằng cách bỏ `--release 10`.** Cách đó chỉ giấu lỗi compile và đẩy rủi ro ra runtime.
+**Do not fix "API does not exist in Java 10" by removing `--release 10`.** That only hides the compile error and pushes the risk to runtime.
 
-## 21. Phân biệt compiler error, class loading error và API linkage error
+## 21. Distinguishing Compiler Errors, Class Loading Errors, and API Linkage Errors
 
-### Compiler error
+### Compiler Error
 
-Ví dụ `String.isBlank()` dưới `--release 10`:
+For example, `String.isBlank()` under `--release 10`:
 
 ~~~text
 Compilation failed
 cannot find symbol: method isBlank()
 ~~~
 
-Đây là **mẫu mô tả bản chất lỗi**, không phải bản chép chính xác mọi ký tự compiler in ra. Cần kiểm tra exit code và diagnostic của JDK đang chạy.
+This is an **illustrative error pattern**, not a character-for-character transcript of every compiler. Check the exit code and diagnostics of the running JDK.
 
-### Class format loading error
+### Class Format Loading Error
 
-Nếu JVM không hỗ trợ major version của `.class`:
+If the JVM does not support the `.class` major version:
 
 ~~~text
 java.lang.UnsupportedClassVersionError
 ~~~
 
-Đây là lỗi tương thích **định dạng bytecode**, có thể xảy ra trước khi một phương thức được gọi.
+This is a **bytecode format** compatibility error and can occur before any method is invoked.
 
-### Method linkage error
+### Method Linkage Error
 
-Nếu class-format phù hợp nhưng bytecode gọi một method **không có trên runtime**:
+If the class format is acceptable but bytecode calls a method **absent at runtime**:
 
 ~~~text
 java.lang.NoSuchMethodError
 ~~~
 
-Có thể xảy ra khi code được compile bằng source/target cũ nhưng API mới lọt vào. Lỗi có thể xuất hiện **khi code path thực thi và method được liên kết**, không nhất thiết ngay lúc JVM bắt đầu tải class.
+This can happen when code is compiled with older source/target and a newer API leaks in. The error may appear **when the code path executes and the method is linked**, not necessarily when the JVM first loads the class.
 
-### Nhìn nhận đúng các lỗi
+### Interpreting the Errors Correctly
 
-- `UnsupportedClassVersionError`: lớp biên dịch cho phiên bản JVM quá mới.
-- `NoSuchMethodError`: tại runtime thiếu phương thức mong đợi.
-- `NoClassDefFoundError`: một class mà bytecode cần không có/không khởi tạo được trong điều kiện thích hợp.
-- `ClassNotFoundException`: đường tìm kiếm class (qua API load) không tìm thấy tên yêu cầu.
+- `UnsupportedClassVersionError`: class compiled for a JVM version that is too new.
+- `NoSuchMethodError`: expected method is missing at runtime.
+- `NoClassDefFoundError`: a class required by bytecode is unavailable or could not be initialized properly.
+- `ClassNotFoundException`: class lookup (via reflective loading APIs) did not find the requested name.
 
-**Không dùng một tên lỗi để suy toàn bộ nguyên nhân.** Cần kiểm tra JVM version, classpath/module path, dependencies và source/release config.
+**Do not infer the entire root cause from a single error name.** Check JVM version, classpath/module path, dependencies, and source/release configuration.
 
-## 22. Một quy trình xác minh hoàn chỉnh trên máy của bạn
+## 22. A Complete Verification Workflow on Your Machine
 
-Trên hệ thống đã cài JDK mới có hỗ trợ release 10:
+On a system with a newer JDK installed that supports release 10:
 
-**Bước 1 — xác nhận công cụ:**
+**Step 1 — Verify tools:**
 
 ~~~bash
 javac -version
@@ -810,28 +810,28 @@ java -version
 javac --help
 ~~~
 
-**Bước 2 — tạo `SourceTenDemo.java` như mục 7, rồi biên dịch:**
+**Step 2 — Create `SourceTenDemo.java` as in section 7, then compile:**
 
 ~~~bash
 mkdir out10
 javac --release 10 -encoding UTF-8 -d out10 SourceTenDemo.java
 ~~~
 
-**Bước 3 — chạy bằng JVM hiện có:**
+**Step 3 — Run with the current JVM:**
 
 ~~~bash
 java -cp out10 SourceTenDemo
 ~~~
 
-**Bước 4 — kiểm tra bytecode:**
+**Step 4 — Inspect bytecode:**
 
 ~~~bash
 javap -verbose -classpath out10 SourceTenDemo
 ~~~
 
-Tìm `major version: 54`.
+Locate `major version: 54`.
 
-**Bước 5 — negative test syntax/API:**
+**Step 5 — Negative tests for syntax/API:**
 
 ~~~bash
 javac --release 9 SourceTenDemo.java
@@ -839,15 +839,15 @@ javac --release 10 ApiElevenDemo.java
 javac --release 10 LambdaVarDemo.java
 ~~~
 
-Ba lệnh trên **được thiết kế để trả lỗi**. Đừng coi chúng là bước “cần sửa để build thành công”; đây là kiểm thử các ranh giới Java 9/10/11.
+These three commands **are designed to fail**. Do not treat them as something to "fix so the build goes green"; they verify the Java 9/10/11 boundaries.
 
-**Bước 6 — kiểm tra build tool:** Maven dùng `maven.compiler.release=10`, Gradle dùng `options.release.set(10)`.
+**Step 6 — Check build tools:** Maven uses `maven.compiler.release=10`, Gradle uses `options.release.set(10)`.
 
-**Bước 7 — runtime compatibility:** kiểm tra dependencies và chạy kiểm thử trên runtime đích phù hợp; đây là bước thêm ngoài `javac`.
+**Step 7 — Runtime compatibility:** inspect dependencies and run tests on the appropriate target runtime; this is an additional step beyond `javac`.
 
-### Tách output directory của các phiên bản
+### Separate Output Directories by Version
 
-Nếu bạn đang compile cùng tên class bằng nhiều release, hãy dùng:
+If compiling the same class name under multiple releases, use:
 
 ~~~text
 out9/
@@ -855,141 +855,141 @@ out10/
 out11/
 ~~~
 
-Tránh để class files cũ ở cùng thư mục rồi vô tình chạy sai artifact. Với Maven/Gradle, quy trình `clean`, source sets và test tasks phải đảm bảo output không chứa lớp từ build config khác.
+Avoid leaving stale class files in the same directory and accidentally running the wrong artifact. In Maven/Gradle, `clean`, source sets, and test tasks must ensure output does not retain classes from another build config.
 
-**Không cần xóa toàn bộ repository** để kiểm tra class-file version; chỉ làm sạch đúng build output được quản lý.
+**You do not need to delete the entire repository** to inspect class-file versions; clean only the managed build output.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-### Câu 1 — công cụ đúng
+### Q1 — Right Tool
 
-**Hỏi:** Trên JDK 24 muốn compile mã dùng `var` và giới hạn API theo Java 10 nên dùng flag nào?
+**Question:** On JDK 24, which flag should you use to compile code that uses `var` and restricts APIs to Java 10?
 
-**Đáp án:** `javac --release 10` nếu compiler hỗ trợ. Nó kiểm tra cú pháp, target class file và platform APIs của Java 10.
+**Answer:** `javac --release 10` if supported by the compiler. It enforces Java 10 syntax, target class file, and platform APIs.
 
-### Câu 2 — `--source` có đủ không?
+### Q2 — Is `--source` Enough?
 
-**Hỏi:** `javac --source 10 --target 10` tạo class major 54; có chắc không gọi API Java 11?
+**Question:** `javac --source 10 --target 10` produces class major 54; does that guarantee no Java 11 APIs are called?
 
-**Đáp án:** Không. Hai flag này không ràng buộc platform API theo release 10; cần `--release 10` hoặc phương án platform libraries chính xác.
+**Answer:** No. Those two flags do not constrain platform APIs to release 10; `--release 10` or explicit matching platform libraries are needed.
 
-### Câu 3 — kiểu của `var`
+### Q3 — Type of `var`
 
-**Hỏi:** `var total = 5;` có thể đổi kiểu thành `String` ở assignment sau không?
+**Question:** After `var total = 5;`, can its type be changed to `String` in a later assignment?
 
-**Đáp án:** Không. Compiler đã suy ra kiểu tĩnh `int` cho biến tại declaration, không có dynamic typing.
+**Answer:** No. The compiler inferred static type `int` at declaration; there is no dynamic typing.
 
-### Câu 4 — lambda
+### Q4 — Lambda
 
-**Hỏi:** Vì sao `(var value) -> value.length()` không hợp lệ khi `--release 10`?
+**Question:** Why is `(var value) -> value.length()` invalid under `--release 10`?
 
-**Đáp án:** `var` trong lambda parameter là **Java 11**, theo JEP 323.
+**Answer:** `var` in lambda parameters is **Java 11**, from JEP 323.
 
-### Câu 5 — Java 10 API
+### Q5 — Java 10 APIs
 
-**Hỏi:** `List.copyOf` và `Optional.orElseThrow()` không tham số có được dùng khi `--release 10` không?
+**Question:** Can `List.copyOf` and no-arg `Optional.orElseThrow()` be used under `--release 10`?
 
-**Đáp án:** Có; chúng được đưa vào Java 10.
+**Answer:** Yes; both were introduced in Java 10.
 
-### Câu 6 — Java 11 API
+### Q6 — Java 11 APIs
 
-**Hỏi:** `String.isBlank()` có được dùng khi target Java 10 không?
+**Question:** Can `String.isBlank()` be used when targeting Java 10?
 
-**Đáp án:** Không. API này có từ Java 11, `--release 10` sẽ ngăn từ compile.
+**Answer:** No. That API appeared in Java 11, so `--release 10` blocks it at compile time.
 
-### Câu 7 — bytecode
+### Q7 — Bytecode
 
-**Hỏi:** Class file major version nào tương ứng Java 10?
+**Question:** Which class file major version corresponds to Java 10?
 
-**Đáp án:** **54**.
+**Answer:** **54**.
 
-### Câu 8 — runtime Java 9
+### Q8 — Java 9 Runtime
 
-**Hỏi:** Một class file major 54 có chạy trên JVM 9 không?
+**Question:** Can a major 54 class file run on JVM 9?
 
-**Đáp án:** Không; JVM 9 chỉ hỗ trợ tối đa class major 53.
+**Answer:** No; JVM 9 supports at most class major 53.
 
-### Câu 9 — flag conflict
+### Q9 — Flag Conflict
 
-**Hỏi:** Có nên đặt `--release 10 --source 10 --target 10` để “chắc chắn” không?
+**Question:** Should you specify `--release 10 --source 10 --target 10` "to be sure"?
 
-**Đáp án:** Không. `--release` xung đột với `--source/--target`, chỉ cần `--release 10`.
+**Answer:** No. `--release` conflicts with `--source/--target`; `--release 10` alone suffices.
 
-### Câu 10 — build tool
+### Q10 — Build Tools
 
-**Hỏi:** Maven/Gradle nên dùng cấu hình nào để chặn API Java mới khi target 10?
+**Question:** What configuration should Maven/Gradle use to block newer Java APIs when targeting 10?
 
-**Đáp án:** Maven `maven.compiler.release=10`; Gradle `options.release.set(10)` với toolchain phù hợp.
+**Answer:** Maven `maven.compiler.release=10`; Gradle `options.release.set(10)` with an appropriate toolchain.
 
-### Câu 11 — dependency mới
+### Q11 — Newer Dependency
 
-**Hỏi:** Source chính compile `--release 10` nhưng dependency dùng major 61. Có an toàn trên JVM10 không?
+**Question:** Main source compiles with `--release 10`, but a dependency uses major 61. Is it safe on JVM 10?
 
-**Đáp án:** Không. JVM10 không đọc được dependency class major 61, cần dependency tương thích hoặc thay minimum runtime.
+**Answer:** No. JVM 10 cannot read major 61 dependency classes; you need a compatible dependency or a higher minimum runtime.
 
-### Câu 12 — runtime testing
+### Q12 — Runtime Testing
 
-**Hỏi:** Biên dịch `--release 10` bằng JDK24 và chạy thành công trên JDK24 đã chứng minh chạy được JVM10 thật chưa?
+**Question:** Does compiling `--release 10` on JDK 24 and running successfully on JDK 24 prove it runs on a real JVM 10?
 
-**Đáp án:** Chưa. Compiler đã kiểm tra Java platform API/language/bytecode, nhưng vẫn cần runtime tests và dependency checks nếu Java10 compatibility là cam kết.
+**Answer:** Not yet. The compiler checked Java platform APIs/language/bytecode, but runtime tests and dependency checks are still required if Java 10 compatibility is guaranteed.
 
-### Câu 13 — preview
+### Q13 — Preview
 
-**Hỏi:** Muốn dùng `var` của Java10 có cần `--enable-preview` không?
+**Question:** Do you need `--enable-preview` to use Java 10's `var`?
 
-**Đáp án:** Không; local-variable type inference là tính năng chuẩn từ Java10.
+**Answer:** No; local-variable type inference has been a standard feature since Java 10.
 
-### Câu 14 — class-major-only
+### Q14 — Class-Major-Only
 
-**Hỏi:** Vì sao `javap major version: 54` không đủ chứng minh ứng dụng thực sự tương thích Java10?
+**Question:** Why isn't `javap major version: 54` enough to prove the application is truly Java 10 compatible?
 
-**Đáp án:** Method references tới API Java11 hoặc dependency mới vẫn có thể xuất hiện dù file có major54 nếu compile không khóa API bằng `--release`.
+**Answer:** Method references to Java 11 APIs or newer dependencies can still appear even in a major 54 file if compilation did not lock APIs with `--release`.
 
-### Câu 15 — CI
+### Q15 — CI
 
-**Hỏi:** CI build qua JDK21, local qua JDK17, đều khai báo `--release 10`. Có cần lưu JDK version thực tế không?
+**Question:** CI builds with JDK 21, local builds with JDK 17, both declaring `--release 10`. Is it still necessary to record the actual JDK version?
 
-**Đáp án:** Có. Pin toolchain/build, kiểm tra các target supported và dependency/tool behavior để pipeline tái lập và kết quả kiểm thử rõ ràng.
+**Answer:** Yes. Pin toolchains/builds, verify supported targets and dependency/tool behavior so pipelines are reproducible and test results are unambiguous.
 
-## 24. Checklist trước khi phát hành artifact nhắm Java 10
+## 24. Checklist Before Publishing an Artifact Targeting Java 10
 
-- [ ] Đã xác nhận **compatibility requirement Java 10** là nhu cầu thật, không chỉ copy một cấu hình cũ.
-- [ ] Sử dụng compiler JDK có hỗ trợ `--release 10`.
-- [ ] Có `--release 10` trong `javac` hoặc effective Maven/Gradle build config.
-- [ ] Không trộn `--release` với `--source` hoặc `--target`.
-- [ ] Đã dùng `var` đúng những vị trí Java 10 cho phép.
-- [ ] Không vô tình dùng `var` cho lambda parameters (Java 11) hoặc APIs mới hơn.
-- [ ] Đã xác nhận `List.copyOf` và `Optional.orElseThrow()` được dùng đúng API Java10.
-- [ ] Build không chứa `String.isBlank()` hoặc class/module Java11+ ngoài compat contract.
-- [ ] Kiểm tra `javap` thấy class major **54**.
-- [ ] Kiểm tra **toàn bộ dependencies** (bao gồm transitive, generated code, shaded JARs).
-- [ ] Kiểm tra module graph/classpath và JPMS constraints khi dùng modules.
-- [ ] Dùng source encoding thống nhất, ví dụ UTF-8.
-- [ ] Không để class files cũ lẫn vào output sau khi đổi release.
-- [ ] CI ghi lại compiler version, build tool version và effective release.
-- [ ] Unit tests chạy với build artifact thật.
-- [ ] Runtime/integration tests trên target JDK nếu đây là yêu cầu tương thích chặt.
-- [ ] Không phụ thuộc vào JDK internals hoặc API bị cấm của release đích.
-- [ ] Không đánh đồng thành công compile với thành công ở runtime và production.
-- [ ] Nếu triển khai mới, cân nhắc một **JDK được hỗ trợ hiện hành** thay cho Java10 runtime cũ.
+- [ ] Confirmed that the **Java 10 compatibility requirement** is genuine, not copied from an old config.
+- [ ] Using a compiler JDK that supports `--release 10`.
+- [ ] `--release 10` is present in `javac` or effective Maven/Gradle build config.
+- [ ] Not mixing `--release` with `--source` or `--target`.
+- [ ] Used `var` only in positions permitted in Java 10.
+- [ ] Did not accidentally use `var` for lambda parameters (Java 11) or newer APIs.
+- [ ] Verified `List.copyOf` and `Optional.orElseThrow()` are used per Java 10 APIs.
+- [ ] Build contains no `String.isBlank()` or Java 11+ classes/modules outside the compatibility contract.
+- [ ] Verified with `javap` that class major is **54**.
+- [ ] Checked **all dependencies** (including transitive, generated code, shaded JARs).
+- [ ] Checked module graph/classpath and JPMS constraints if using modules.
+- [ ] Using consistent source encoding, e.g., UTF-8.
+- [ ] No stale class files left in output after changing release.
+- [ ] CI records compiler version, build tool version, and effective release.
+- [ ] Unit tests run against the real build artifact.
+- [ ] Runtime/integration tests run on the target JDK if strict compatibility is required.
+- [ ] Not relying on JDK internals or APIs disallowed in the target release.
+- [ ] Not equating compile success with runtime and production success.
+- [ ] For new deployments, considered a **currently supported JDK** instead of the old Java 10 runtime.
 
-## 25. Tổng kết và tài liệu chính thức
+## 25. Summary and Official Documentation
 
-**Để biên dịch các tính năng Java 10 đúng với ranh giới source/API/bytecode của Java 10, hãy ưu tiên `javac --release 10` trên compiler có hỗ trợ release 10.** `var` của Java 10 (JEP 286), `List.copyOf` và `Optional.orElseThrow()` không tham số được chấp nhận. Cú pháp `(var x) -> ...` trong lambda và `String.isBlank()` thuộc Java 11 nên bị chặn khi target Java 10.
+**To compile Java 10 features strictly within Java 10's source/API/bytecode boundaries, prefer `javac --release 10` on a compiler that supports release 10.** Java 10's `var` (JEP 286), `List.copyOf`, and no-arg `Optional.orElseThrow()` are accepted. Lambda `(var x) -> ...` syntax and `String.isBlank()` belong to Java 11 and are blocked when targeting Java 10.
 
-**`--release 10` sinh class-file major 54**, nhưng vẫn phải xét third-party dependencies và runtime tests. `--source 10 --target 10` không đủ bảo đảm API tương thích. Trong Maven/Gradle hiện đại, hãy dùng các thuộc tính **release** thay vì chỉ đặt source/target.
+**`--release 10` produces class-file major 54**, yet third-party dependencies and runtime tests must still be considered. `--source 10 --target 10` is insufficient to guarantee API compatibility. In modern Maven/Gradle, use the **release** properties instead of setting only source/target.
 
-### Nguồn chính thức còn phù hợp
+### Still-Applicable Official Sources
 
-1. [Oracle Java SE 26 — `javac` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `--release`, `--source`, `--target`, support các release cũ và giới hạn Java platform API.
-2. [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` cho local declarations từ Java 10.
-3. [OpenJDK — JEP 323: Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): bổ sung `var` ở lambda parameters từ Java 11.
-4. [Oracle Java SE 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): kiểu tĩnh suy luận và phạm vi `var`.
-5. [Oracle Java SE 26 — JVMS, Java 10 class major 54](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html): mapping release/class-file versions.
+1. [Oracle Java SE 26 — `javac` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `--release`, `--source`, `--target`, support for older releases, and Java platform API restrictions.
+2. [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` for local declarations since Java 10.
+3. [OpenJDK — JEP 323: Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): adding `var` in lambda parameters in Java 11.
+4. [Oracle Java SE 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): inferred static types and scope of `var`.
+5. [Oracle Java SE 26 — JVMS, Java 10 class major 54](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html): mapping between release and class-file versions.
 6. [Oracle Java SE 26 — `List.copyOf` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)): "Since: 10".
 7. [Oracle Java SE 26 — `Optional.orElseThrow()` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html#orElseThrow()): "Since: 10".
 8. [Oracle Java SE 26 — `String.isBlank()` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#isBlank()): "Since: 11".
-9. [Apache Maven Compiler Plugin — Set Compiler Release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): `maven.compiler.release` và lý do ưu tiên release.
-10. [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): source/target vs release và compatibility.
-11. [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): tách compiler toolchain và `options.release`.
-12. [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): sourceCompatibility/targetCompatibility không khóa JDK APIs cũ.
+9. [Apache Maven Compiler Plugin — Set Compiler Release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): `maven.compiler.release` and why release is preferred.
+10. [Apache Maven — Guide to Targeting a Java Version](https://maven.apache.org/guides/mini/guide-java-target.html): source/target vs. release and compatibility.
+11. [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): separating compiler toolchain and `options.release`.
+12. [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): `sourceCompatibility`/`targetCompatibility` do not lock down old JDK APIs.

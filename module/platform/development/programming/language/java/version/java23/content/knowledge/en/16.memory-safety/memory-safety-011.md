@@ -1,206 +1,206 @@
-# Rà soát dependency dùng API nội bộ và chọn bản thay thế
+# Auditing Dependencies Using Internal APIs and Choosing Replacements
 
-Một thư viện có thể chạy ổn trên JDK hiện tại nhưng vẫn phụ thuộc vào package hoặc class chỉ dành cho phần triển khai bên trong JDK. Các phụ thuộc này có thể bị đóng gói module, đổi cấu trúc hoặc loại bỏ khi JDK nâng cấp. Nếu một thư viện trong dependency tree sử dụng chúng, ứng dụng cũng chịu rủi ro dù mã nguồn ứng dụng không gọi API đó trực tiếp.
+A library may run fine on the current JDK while still depending on packages or classes intended solely for internal JDK implementation. Those dependencies can become module-encapsulated, restructured, or removed when upgrading the JDK. If a library in the dependency tree uses them, the application still carries the risk even when application source code does not call those APIs directly.
 
-Quy trình an toàn là kiểm kê dependency, quét class file bằng công cụ của JDK, kiểm tra thêm các đường truy cập động, xác định API thay thế theo mục đích sử dụng rồi kiểm thử trên JDK mục tiêu. Đặc biệt, không nên đánh đồng mọi package bắt đầu bằng `com.sun` với API nội bộ và cũng không nên xem mọi API nằm trong package `sun.misc` là đã bị xóa.
+The safe workflow is to inventory dependencies, scan class files with JDK tools, inspect additional dynamic access paths, identify replacement APIs by intended purpose, and test on the target JDK. In particular, do not equate every package starting with `com.sun` with an internal API, and do not assume every API inside the `sun.misc` package has already been removed.
 
-## 1. API nội bộ của JDK là gì?
+## 1. What Are JDK Internal APIs?
 
-JDK có các API công khai được đặc tả trong Java SE, các API mở rộng được tài liệu hóa riêng và nhiều package chỉ phục vụ việc triển khai bên trong. Một dependency có thể truy cập được một class ở runtime không có nghĩa class đó là API được hỗ trợ cho ứng dụng.
+The JDK contains public APIs specified in Java SE, separately documented extended APIs, and many packages serving internal implementation only. The fact that a dependency can access a class at runtime does not mean that class is a supported API for applications.
 
-| Nhóm API | Đặc điểm | Cách xử lý |
+| API Category | Characteristics | How to Handle |
 |---|---|---|
-| Java SE API | Được đặc tả và công bố trong Java SE, ví dụ `java.util`, `java.lang.invoke` | Ưu tiên sử dụng |
-| JDK-specific public API | Có Javadoc và được export trong module JDK nhưng không thuộc Java SE | Chỉ dùng khi chấp nhận phụ thuộc vào JDK cụ thể |
-| Internal JDK API | Package không được export hoặc class/method chỉ phục vụ triển khai, thường gặp ở `jdk.internal.*` và một số package `sun.*` | Loại bỏ phụ thuộc và chuyển sang API được hỗ trợ |
-| API đã deprecated for removal | Có thể vẫn còn tồn tại nhưng được đánh dấu sẽ loại bỏ | Lập kế hoạch thay thế trước khi bị xóa |
-| API bên thứ ba | Thuộc thư viện ứng dụng hoặc framework, không phải JDK | Kiểm tra phiên bản, hợp đồng và chính sách hỗ trợ của nhà cung cấp |
+| Java SE API | Specified and published in Java SE, e.g., `java.util`, `java.lang.invoke` | Prefer using |
+| JDK-specific public API | Has Javadoc and is exported in a JDK module, though not part of Java SE | Use only when accepting dependency on a specific JDK |
+| Internal JDK API | Unexported packages or implementation-only classes/methods, commonly under `jdk.internal.*` and some `sun.*` packages | Remove dependency and migrate to supported APIs |
+| API deprecated for removal | May still exist but marked to be removed | Plan replacement before removal |
+| Third-party API | Belongs to application libraries or frameworks, not the JDK | Check version, contract, and vendor support policy |
 
-Không nên chỉ nhìn vào tiền tố package để kết luận. Ví dụ, `com.sun.net.httpserver` là API được tài liệu hóa trong module `jdk.httpserver`; nó không cùng loại với package triển khai nội bộ như `jdk.internal.*`. Hãy kiểm tra Javadoc, module descriptor và kết quả `jdeps` thay vì áp dụng quy tắc máy móc cho mọi tên bắt đầu bằng `com.sun`.
+Do not draw conclusions solely from the package prefix. For example, `com.sun.net.httpserver` is a documented API in the `jdk.httpserver` module; it is not in the same category as internal implementation packages like `jdk.internal.*`. Check Javadoc, module descriptors, and `jdeps` output rather than applying a mechanical rule to every name starting with `com.sun`.
 
-### Strong encapsulation trong các JDK hiện đại
+### Strong Encapsulation in Modern JDKs
 
-Từ Java 9, Java Platform được chia thành các module. Package không được module export sẽ không thể được truy cập như API thông thường từ module khác. JDK 16 chuyển sang strong encapsulation mặc định; JDK 17 hoàn tất việc đóng gói mạnh các thành phần nội bộ theo JEP 403.
+Since Java 9, the Java Platform has been divided into modules. Packages not exported by a module cannot be accessed as ordinary APIs from other modules. JDK 16 switched to strong encapsulation by default; JDK 17 completed strong encapsulation of internal components under JEP 403.
 
-Hệ quả thường gặp:
+Common consequences:
 
-- Mã nguồn tham chiếu trực tiếp package nội bộ có thể không biên dịch được.
-- Reflection truy cập field hoặc method không public trong package `java.*` có thể ném `InaccessibleObjectException`.
-- Thư viện cũ có thể chạy trên một phiên bản JDK nhưng lỗi khi chạy trên JDK mới hơn.
-- Một số API nội bộ quan trọng vẫn còn tồn tại vì lý do tương thích, nhưng sự tồn tại đó không tạo ra cam kết ổn định.
+- Source code referencing internal packages directly may fail to compile.
+- Reflection accessing non-public fields or methods in `java.*` packages can throw `InaccessibleObjectException`.
+- Legacy libraries may run on one JDK version yet fail on a newer JDK.
+- Some major internal APIs remain present for compatibility reasons, but their presence creates no stability commitment.
 
-Tùy tình huống, `--add-exports` cho phép module đích truy cập các kiểu public trong package được chỉ định; `--add-opens` cho phép reflection truy cập thành viên không public trong package đó. Đây là cơ chế mở quyền truy cập có phạm vi cụ thể để hỗ trợ chuyển đổi tạm thời. Chúng không biến API nội bộ thành API được hỗ trợ và không ngăn JDK thay đổi hoặc xóa API đó.
+Depending on the situation, `--add-exports` allows target modules to access public types in the specified package; `--add-opens` allows reflection to access non-public members in that package. These are scoped access-opening mechanisms to support temporary migration. They do not turn internal APIs into supported APIs and do not prevent the JDK from changing or removing those APIs.
 
-Tùy chọn `--illegal-access` đã lỗi thời và không còn tác dụng từ JDK 17. Không thêm tùy chọn này vào cấu hình chạy mới.
+The `--illegal-access` option is obsolete and has no effect starting in JDK 17. Do not add this option to new runtime configurations.
 
-## 2. Riêng với sun.misc.Unsafe: vẫn tồn tại nhưng các memory-access methods đã bị terminally deprecated
+## 2. Specifically for sun.misc.Unsafe: Still Present, but Memory-Access Methods Are Terminally Deprecated
 
-`sun.misc.Unsafe` là trường hợp cần phân biệt rõ. Package này không bị strong encapsulation giống các package nội bộ khác, nên class `Unsafe` vẫn có thể được tìm thấy trên các JDK hiện đại. Tuy nhiên, nhiều memory-access methods của nó là API không được hỗ trợ.
+`sun.misc.Unsafe` is a case requiring clear distinction. This package is not strongly encapsulated like other internal packages, so the `Unsafe` class can still be found on modern JDKs. However, many of its memory-access methods are unsupported APIs.
 
-| Phiên bản | Thay đổi |
+| Version | Change |
 |---|---|
-| Java 9 | VarHandle được chuẩn hóa theo JEP 193 |
-| Java 17 | JEP 403 hoàn tất strong encapsulation mặc định cho phần lớn JDK internals; `sun.misc.Unsafe` là ngoại lệ quan trọng |
-| Java 22 | Foreign Function & Memory API được chuẩn hóa theo JEP 454 |
-| Java 23 | Các memory-access methods của `sun.misc.Unsafe` bị terminally deprecated for removal theo JEP 471 |
-| Java 24 trở lên | JEP 498 phát cảnh báo runtime ở lần đầu gọi memory-access method của `Unsafe` |
-| Java 27 | Các memory-access methods vẫn có thể còn trong JDK nhưng không nên dùng trong mã mới; runtime mặc định cảnh báo |
+| Java 9 | VarHandle standardized under JEP 193 |
+| Java 17 | JEP 403 completes default strong encapsulation for most JDK internals; `sun.misc.Unsafe` is an important exception |
+| Java 22 | Foreign Function & Memory API standardized under JEP 454 |
+| Java 23 | Memory-access methods of `sun.misc.Unsafe` terminally deprecated for removal under JEP 471 |
+| Java 24 and later | JEP 498 emits a runtime warning on the first call to an `Unsafe` memory-access method |
+| Java 27 | Memory-access methods may still exist in the JDK, but should not be used in new code; runtime warns by default |
 
-Trên JDK 27, tùy chọn runtime `--sun-misc-unsafe-memory-access` hỗ trợ bốn chế độ:
+On JDK 27, the runtime option `--sun-misc-unsafe-memory-access` supports four modes:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `allow` | Cho phép gọi mà không phát cảnh báo |
-| `warn` | Cho phép gọi và phát tối đa một cảnh báo |
-| `debug` | Cho phép gọi, phát cảnh báo và stack trace |
-| `deny` | Từ chối mỗi lần gọi bằng `UnsupportedOperationException` |
+| `allow` | Allows calls without emitting warnings |
+| `warn` | Allows calls and emits at most one warning |
+| `debug` | Allows calls, emits a warning and a stack trace |
+| `deny` | Rejects each call with `UnsupportedOperationException` |
 
-Giá trị mặc định là `warn`. Trong môi trường kiểm thử sau khi đã cập nhật các thư viện, có thể chạy:
+The default value is `warn`. In a test environment after updating libraries, you can run:
 
     java --sun-misc-unsafe-memory-access=debug -jar target/app.jar
 
-Để kiểm tra chặt hơn trong CI hoặc staging, có thể chạy:
+For stricter verification in CI or staging, you can run:
 
     java --sun-misc-unsafe-memory-access=deny -jar target/app.jar
 
-Chế độ `deny` có thể làm lộ ngay dependency chưa di chuyển. Hãy dùng nó như một phép kiểm tra có chủ đích sau khi đã chuẩn bị phiên bản thư viện phù hợp; không dùng `allow` để che cảnh báo trong cấu hình production lâu dài.
+The `deny` mode can immediately expose unmigrated dependencies. Use it as an intentional check after preparing suitable library versions; do not use `allow` to silence warnings in long-term production configurations.
 
-Lưu ý: tùy chọn trên chỉ kiểm soát nhóm memory-access methods của `sun.misc.Unsafe`. Nó không thay thế việc rà soát các JDK internals khác, reflection hoặc native code.
+Note: the option above controls only the memory-access methods group of `sun.misc.Unsafe`. It does not replace auditing other JDK internals, reflection, or native code.
 
-## 3. Lập danh sách dependency trực tiếp và gián tiếp
+## 3. Listing Direct and Transitive Dependencies
 
-Trước khi tìm API nội bộ, cần biết ứng dụng thực sự chạy với những thư viện nào. Một dependency gián tiếp có thể kéo theo framework hoặc thư viện bytecode cũ dù mã nguồn ứng dụng không khai báo trực tiếp.
+Before searching for internal APIs, you need to know which libraries the application actually runs with. A transitive dependency can pull in legacy frameworks or bytecode libraries even if application source code does not declare them directly.
 
-Với Maven:
+With Maven:
 
     mvn dependency:tree -Dscope=runtime
 
-Với Gradle:
+With Gradle:
 
     gradlew.bat dependencies --configuration runtimeClasspath
 
-Đối chiếu danh sách với các JAR được đóng gói trong artifact triển khai. Một dependency chỉ xuất hiện trong test scope có thể không nằm trong runtime production, nhưng vẫn cần kiểm tra nếu nó chạy trong pipeline kiểm thử hoặc công cụ build.
+Cross-check the list with the JARs packaged in the deployment artifact. A dependency appearing only in test scope may not end up in the production runtime, yet still needs checking if it runs in the test pipeline or build tooling.
 
-Với từng thư viện có rủi ro:
+For each risky library:
 
-1. Xác định dependency nào kéo thư viện vào graph.
-2. Kiểm tra version đang dùng và version mới nhất có hỗ trợ JDK mục tiêu.
-3. Đọc release notes để xem nhà cung cấp đã thay API nội bộ hay chưa.
-4. Xác định thư viện có được đóng gói lại hoặc shade vào JAR khác không.
-5. Ghi nhận phiên bản thay thế và kiểm thử tương thích trước khi nâng cấp.
+1. Identify which dependency pulls the library into the graph.
+2. Check the current version and the latest version supporting the target JDK.
+3. Read release notes to see whether the vendor has replaced internal APIs.
+4. Check whether the library is repackaged or shaded into another JAR.
+5. Record the replacement version and test compatibility before upgrading.
 
-Không chỉ kiểm tra tên artifact. Hai version của cùng một thư viện có thể dùng cách triển khai rất khác nhau.
+Do not inspect artifact names alone. Two versions of the same library can use very different implementations.
 
-## 4. Quét class file bằng jdeps
+## 4. Scanning Class Files with jdeps
 
-`jdeps` là Java Dependency Analysis Tool đi kèm JDK. Công cụ phân tích dependency ở mức package hoặc class của file `.class`, thư mục class và JAR. Để tìm dependency tới JDK internal APIs, dùng `--jdk-internals` hoặc dạng ngắn `-jdkinternals`.
+`jdeps` is the Java Dependency Analysis Tool included with the JDK. It analyzes dependencies at the package or class level for `.class` files, class directories, and JARs. To find dependencies on JDK internal APIs, use `--jdk-internals` or its short form `-jdkinternals`.
 
-Ví dụ trên Windows, giả sử ứng dụng có class đã biên dịch trong `target/classes` và các dependency runtime trong `lib`:
+Example on Windows, assuming the application has compiled classes in `target/classes` and runtime dependencies in `lib`:
 
     jdeps --jdk-internals --recursive --multi-release 27 --class-path "target/classes;lib/*" target/app.jar
 
-Trên Linux hoặc macOS, dấu phân cách class path là dấu hai chấm:
+On Linux or macOS, the class path separator is a colon:
 
     jdeps --jdk-internals --recursive --multi-release 27 --class-path "target/classes:lib/*" target/app.jar
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| `--jdk-internals` | Tìm tham chiếu tới JDK internal APIs |
-| `--recursive` | Duyệt các dependency runtime một cách đệ quy |
-| `--class-path` | Cung cấp thư mục và JAR cần thiết để phân giải dependency |
-| `--multi-release 27` | Chọn nội dung phù hợp của multi-release JAR cho JDK 27 |
+| `--jdk-internals` | Finds references to JDK internal APIs |
+| `--recursive` | Recursively traverses runtime dependencies |
+| `--class-path` | Provides directories and JARs needed to resolve dependencies |
+| `--multi-release 27` | Selects the appropriate content of multi-release JARs for JDK 27 |
 
-Nếu dự án dùng module path, cung cấp dependency bằng `--module-path` thay cho `--class-path`. Với multi-release JAR, chọn đúng version runtime mục tiêu; nếu không cần phân tích entry theo version, có thể bỏ `--multi-release`.
+If the project uses the module path, provide dependencies with `--module-path` instead of `--class-path`. For multi-release JARs, pick the exact target runtime version; if per-version entry analysis is unnecessary, `--multi-release` can be omitted.
 
-`jdeps` có thể phân tích các class được chỉ định trong input và classpath. Hãy cung cấp đầy đủ dependency runtime để kết quả có ý nghĩa; nếu thiếu JAR, công cụ có thể không phân giải được một số class. Khi dùng `--recursive`, công cụ tiếp tục duyệt dependency runtime.
+`jdeps` analyzes the classes specified in the input and classpath. Provide full runtime dependencies for meaningful results; if JARs are missing, the tool may fail to resolve some classes. When `--recursive` is used, the tool continues traversing runtime dependencies.
 
-### Đọc kết quả và tìm đúng chủ sở hữu
+### Reading Results and Finding the True Owner
 
-Khi `jdeps` phát hiện một tham chiếu:
+When `jdeps` detects a reference:
 
-1. Xác định class trong ứng dụng hay class trong JAR bên thứ ba tạo tham chiếu.
-2. Nếu tham chiếu đến từ JAR, dùng dependency tree để tìm thư viện cha kéo nó vào.
-3. Kiểm tra xem tham chiếu có nằm trong code path đang chạy hay chỉ nằm ở một adapter tùy chọn.
-4. Tìm version mới của thư viện đã chuyển sang API công khai.
-5. Nếu không có bản thay thế, đánh giá việc đổi thư viện hoặc cô lập phần phụ thuộc trong một module riêng.
+1. Determine whether an application class or a third-party JAR class makes the reference.
+2. If the reference comes from a JAR, use the dependency tree to find the parent library pulling it in.
+3. Check whether the reference lies in an executed code path or only in an optional adapter.
+4. Look for a newer version of the library that has migrated to public APIs.
+5. If no replacement exists, evaluate switching libraries or isolating the dependency in a separate module.
 
-Không nên chỉ xóa JAR bị báo cáo khi chưa hiểu vai trò của nó. Dependency đó có thể cung cấp chức năng mà ứng dụng vẫn cần.
+Do not simply delete a reported JAR without understanding its role. That dependency may provide functionality the application still needs.
 
-## 5. Những giới hạn của jdeps
+## 5. Limitations of jdeps
 
-`jdeps` là công cụ phân tích tĩnh. Nó phát hiện tham chiếu class-level trong bytecode nhưng không thể lập danh sách đầy đủ mọi cách chương trình truy cập một API nội bộ.
+`jdeps` is a static analysis tool. It detects class-level references in bytecode but cannot exhaustively list every way a program accesses an internal API.
 
-Các trường hợp có thể bị bỏ sót:
+Cases that may be missed:
 
-- Reflection với tên class hoặc tên member được tạo từ chuỗi.
-- `Class.forName(...)` hoặc `MethodHandles` nhận tên động.
-- Cấu hình XML, properties hoặc service metadata chứa tên class.
-- JNI hoặc thư viện native gọi trực tiếp tới mã bên ngoài JVM.
-- Dependency chỉ được tải trong một plugin hoặc profile triển khai không có trong classpath đã quét.
+- Reflection with class or member names constructed from strings.
+- `Class.forName(...)` or `MethodHandles` receiving dynamic names.
+- XML, properties, or service metadata configurations containing class names.
+- JNI or native libraries calling directly into code outside the JVM.
+- Dependencies loaded only in a deployment plugin or profile absent from the scanned classpath.
 
-Do đó, kết quả không có cảnh báo không đồng nghĩa hệ thống hoàn toàn không phụ thuộc vào JDK internals.
+Therefore, a result with zero warnings does not guarantee the system is completely free of JDK internals dependencies.
 
-### Rà soát bổ sung trong source và cấu hình
+### Supplemental Audit in Source Code and Configurations
 
-Tìm những điểm truy cập reflection và tên package đáng ngờ:
+Search for reflection entry points and suspicious package names:
 
     rg -n "setAccessible|trySetAccessible|getDeclaredField|getDeclaredMethod|Class[.]forName|jdk[.]internal|sun[.]" src
 
-Kiểm tra thêm:
+Check additionally:
 
-- Các chỗ gọi `MethodHandles.privateLookupIn(...)`.
-- Cấu hình JVM có `--add-opens`, `--add-exports`, `--patch-module` hoặc `--illegal-access`.
-- Tên class trong file properties, XML, JSON, service loader và plugin descriptor.
-- Các đoạn code dùng JNI hoặc nạp thư viện native.
-- Log runtime khi chạy trên đúng JDK mục tiêu.
+- Calls to `MethodHandles.privateLookupIn(...)`.
+- JVM configurations containing `--add-opens`, `--add-exports`, `--patch-module`, or `--illegal-access`.
+- Class names in properties files, XML, JSON, service loaders, and plugin descriptors.
+- Code using JNI or loading native libraries.
+- Runtime logs when running on the exact target JDK.
 
-Không phải mọi lần dùng reflection đều là vấn đề. Reflection trên class của ứng dụng hoặc API công khai có thể hợp lệ. Mục tiêu là xác định code đang truy cập thành viên không public hoặc package nội bộ của JDK.
+Not every use of reflection is a problem. Reflection on application classes or public APIs can be valid. The goal is to identify code accessing non-public members or internal JDK packages.
 
-## 6. Dùng jdeprscan để kiểm tra API deprecated for removal
+## 6. Using jdeprscan to Check APIs Deprecated for Removal
 
-`jdeprscan` là công cụ bổ sung cho `jdeps`. Nó quét các class file và JAR để tìm API Java SE đã deprecated. Với JDK 27, có thể tập trung vào API bị đánh dấu để loại bỏ:
+`jdeprscan` is a complementary tool to `jdeps`. It scans class files and JARs for deprecated Java SE APIs. With JDK 27, you can focus on APIs marked for removal:
 
     jdeprscan --for-removal --class-path "target/classes;lib/*" target/app.jar
 
-Trên Linux/macOS, thay dấu phân cách class path bằng dấu hai chấm.
+On Linux/macOS, replace the class path separator with a colon.
 
-Phân biệt hai công cụ:
+Distinguishing the two tools:
 
-| Công cụ | Phát hiện |
+| Tool | Detects |
 |---|---|
-| `jdeps --jdk-internals` | Tham chiếu tới JDK internal APIs |
-| `jdeprscan --for-removal` | API Java SE được đánh dấu deprecated for removal |
+| `jdeps --jdk-internals` | References to JDK internal APIs |
+| `jdeprscan --for-removal` | Java SE APIs marked deprecated for removal |
 
-`jdeprscan` không báo các API deprecated chỉ thuộc thư viện bên thứ ba và cũng không thay thế `jdeps`. Hai công cụ giải quyết hai câu hỏi khác nhau; nên chạy cả hai trong một đợt rà soát nâng cấp JDK.
+`jdeprscan` does not report deprecated APIs belonging solely to third-party libraries and does not replace `jdeps`. The two tools answer different questions; run both during a JDK upgrade audit.
 
-## 7. Chọn API thay thế theo mục đích sử dụng
+## 7. Choosing Replacement APIs by Intended Use
 
-Không có một API duy nhất thay thế toàn bộ `sun.*`, `jdk.internal.*` hoặc mọi phương thức của `Unsafe`. Hãy xác định thao tác mà dependency cần thực hiện rồi chọn abstraction công khai tương ứng.
+There is no single API replacing all `sun.*`, `jdk.internal.*`, or every `Unsafe` method. Identify the operation the dependency needs to perform and choose the corresponding public abstraction.
 
-| Cách dùng nội bộ thường gặp | API thay thế được hỗ trợ | Ghi chú |
+| Common Internal Usage | Supported Replacement API | Notes |
 |---|---|---|
-| Mã hóa hoặc giải mã Base64 qua `sun.misc.BASE64Encoder` / `BASE64Decoder` | `java.util.Base64` | Có encoder/decoder cho basic, URL-safe và MIME |
-| Truy cập field hoặc phần tử array bằng offset và thao tác atomic | `VarHandle`, `AtomicInteger`, `AtomicLong`, `AtomicReference` | Ưu tiên lớp atomic cấp cao nếu đủ nhu cầu |
-| Đọc/ghi volatile, compare-and-set hoặc memory fence | `VarHandle` | Có các access mode như `getVolatile`, `setRelease`, `compareAndSet` và fence methods |
-| Cấp phát và giải phóng vùng nhớ native | `MemorySegment` và `Arena` | Arena quản lý lifetime và deallocation |
-| Truy cập struct, layout hoặc vùng nhớ mapped file | `MemoryLayout`, `MemorySegment`, `Arena` | Có kiểm tra bounds, alignment và lifetime |
-| Gọi hàm C hoặc trao đổi function pointer | FFM `Linker`, `FunctionDescriptor`, `MemorySegment` | Các downcall/upcall là restricted methods, cần native access |
-| Chờ hoặc đánh thức thread bằng `Unsafe.park/unpark` | `LockSupport.park/unpark` | Dùng API concurrency công khai |
-| Định nghĩa class động | `ClassLoader.defineClass(...)` hoặc `MethodHandles.Lookup.defineClass(...)` | Chọn theo class loader và package cần định nghĩa |
-| Dọn tài nguyên khi object không còn được tham chiếu | `java.lang.ref.Cleaner` hoặc `AutoCloseable` | Ưu tiên đóng tài nguyên tường minh bằng try-with-resources |
-| Reflection vào implementation class của JDK | API công khai được tài liệu hóa | Không có cách mở quyền truy cập nào biến member nội bộ thành hợp đồng ổn định |
+| Base64 encoding or decoding via `sun.misc.BASE64Encoder` / `BASE64Decoder` | `java.util.Base64` | Provides encoders/decoders for basic, URL-safe, and MIME |
+| Accessing fields or array elements by offset and atomic operations | `VarHandle`, `AtomicInteger`, `AtomicLong`, `AtomicReference` | Prefer high-level atomic classes if sufficient |
+| Volatile read/write, compare-and-set, or memory fences | `VarHandle` | Provides access modes such as `getVolatile`, `setRelease`, `compareAndSet`, and fence methods |
+| Allocating and freeing native memory regions | `MemorySegment` and `Arena` | Arena manages lifetime and deallocation |
+| Accessing structs, layouts, or mapped file memory | `MemoryLayout`, `MemorySegment`, `Arena` | Enforces bounds, alignment, and lifetime checks |
+| Calling C functions or exchanging function pointers | FFM `Linker`, `FunctionDescriptor`, `MemorySegment` | Downcalls/upcalls are restricted methods, requiring native access |
+| Parking or unparking threads via `Unsafe.park/unpark` | `LockSupport.park/unpark` | Use the public concurrency API |
+| Defining classes dynamically | `ClassLoader.defineClass(...)` or `MethodHandles.Lookup.defineClass(...)` | Choose based on the target class loader and package |
+| Cleaning up resources when objects are no longer referenced | `java.lang.ref.Cleaner` or `AutoCloseable` | Prefer explicit resource closing with try-with-resources |
+| Reflecting into JDK implementation classes | Documented public APIs | No access-opening flag turns internal members into a stable contract |
 
-Nếu một thư viện dùng `Unsafe.allocateInstance(...)` để tạo object mà không chạy constructor, không có một thay thế tổng quát an toàn cho mọi trường hợp. Hãy xem lại mô hình khởi tạo, factory, serialization framework hoặc đổi thư viện. Không nên thay bằng reflection để vượt qua constructor mà không hiểu invariant của object.
+If a library uses `Unsafe.allocateInstance(...)` to instantiate objects without running constructors, there is no single safe general replacement for all cases. Review the initialization model, factories, serialization framework, or change libraries. Do not replace it with reflection to bypass constructors without understanding object invariants.
 
-`ClassLoader.defineClass(...)` là phương thức protected, thường được dùng qua một class loader tùy biến. `MethodHandles.Lookup.defineClass(...)` định nghĩa class trong cùng runtime package với lookup class và vẫn tuân theo quyền truy cập của Lookup. Chọn cơ chế theo class loader, package và module của class được sinh ra.
+`ClassLoader.defineClass(...)` is a protected method, typically used through a custom class loader. `MethodHandles.Lookup.defineClass(...)` defines a class in the same runtime package as the lookup class and still obeys Lookup access permissions. Choose the mechanism based on the class loader, package, and module of the generated class.
 
-## 8. VarHandle thay cho thao tác field và array cấp thấp
+## 8. VarHandle Instead of Low-Level Field and Array Operations
 
-VarHandle được chuẩn hóa từ Java 9 theo JEP 193. Nó cung cấp một tham chiếu có kiểu tới field instance, static field, phần tử array hoặc một vùng dữ liệu được mô hình hóa. Các access mode bao gồm đọc/ghi thường, volatile, acquire/release và atomic update.
+VarHandle has been standardized since Java 9 under JEP 193. It provides a typed reference to an instance field, static field, array element, or modeled data region. Access modes include plain, volatile, acquire/release, and atomic updates.
 
-Ví dụ, thay một đoạn thao tác kiểu `Unsafe.getAndAddInt(object, offset, delta)` bằng VarHandle:
+For example, replacing an operation like `Unsafe.getAndAddInt(object, offset, delta)` with VarHandle:
 
     import java.lang.invoke.MethodHandles;
     import java.lang.invoke.VarHandle;
@@ -230,28 +230,28 @@ Ví dụ, thay một đoạn thao tác kiểu `Unsafe.getAndAddInt(object, offse
         }
     }
 
-Lookup ở đây được thực hiện trong chính lớp Counter nên có quyền truy cập field private của lớp đó. VarHandle giữ kiểu dữ liệu và kiểm tra access mode; không cần tự tính offset field.
+The Lookup here is performed inside the Counter class itself, so it has permission to access that class's private field. VarHandle preserves data types and checks access modes; there is no need to calculate field offsets manually.
 
-Nếu chỉ cần bộ đếm hoặc tham chiếu atomic đơn giản, hãy cân nhắc `AtomicInteger`, `AtomicLong` hoặc `AtomicReference` trước. VarHandle phù hợp hơn khi cần kiểm soát memory ordering hoặc truy cập field/array trực tiếp.
+If only a simple atomic counter or reference is needed, consider `AtomicInteger`, `AtomicLong`, or `AtomicReference` first. VarHandle is better suited when you need control over memory ordering or direct field/array access.
 
-Không trộn lẫn các access mode có memory semantics khác nhau một cách tùy tiện. Ví dụ, `getAcquire` và `setRelease` có hợp đồng ordering khác với `getVolatile` và `setVolatile`; hãy chọn theo Java Memory Model và thuật toán đồng bộ thực tế.
+Do not arbitrarily mix access modes with different memory semantics. For example, `getAcquire` and `setRelease` have a different ordering contract than `getVolatile` and `setVolatile`; choose according to the Java Memory Model and the actual synchronization algorithm.
 
-## 9. Foreign Function & Memory API thay cho quản lý native memory bằng Unsafe
+## 9. Foreign Function & Memory API Instead of Managing Native Memory with Unsafe
 
-Foreign Function & Memory API (FFM) được chuẩn hóa từ Java 22 theo JEP 454. API nằm trong `java.lang.foreign` của `java.base`, không cần module incubator hoặc preview flag trên JDK 22 trở lên.
+The Foreign Function & Memory API (FFM) has been standardized since Java 22 under JEP 454. The API resides in `java.lang.foreign` of `java.base`, needing no incubator module or preview flag on JDK 22 and later.
 
-Các abstraction chính:
+Main abstractions:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `MemorySegment` | Đại diện cho một vùng nhớ liên tục trong heap hoặc ngoài heap |
-| `Arena` | Quản lý vòng đời và việc giải phóng vùng nhớ native |
-| `MemoryLayout` | Mô tả kích thước, alignment và cấu trúc dữ liệu |
-| `ValueLayout` | Mô tả giá trị primitive như int, long, float và double |
-| `Linker` | Kết nối Java với foreign function theo ABI của nền tảng |
-| `FunctionDescriptor` | Mô tả kiểu tham số và kiểu trả về của native function |
+| `MemorySegment` | Represents a contiguous memory region on-heap or off-heap |
+| `Arena` | Manages lifecycle and deallocation of native memory |
+| `MemoryLayout` | Describes size, alignment, and data structures |
+| `ValueLayout` | Describes primitive values such as int, long, float, and double |
+| `Linker` | Connects Java with foreign functions per platform ABI |
+| `FunctionDescriptor` | Describes parameter types and return type of a native function |
 
-Ví dụ cấp phát vùng nhớ native, ghi và đọc một số nguyên:
+Example allocating native memory, writing, and reading integers:
 
     import java.lang.foreign.Arena;
     import java.lang.foreign.MemorySegment;
@@ -277,160 +277,160 @@ Ví dụ cấp phát vùng nhớ native, ghi và đọc một số nguyên:
         }
     }
 
-Khi khối try kết thúc, Arena đóng và vùng nhớ được giải phóng. Các MemorySegment gắn với arena đó không còn được truy cập sau khi scope hết hiệu lực. Cơ chế này giúp quản lý lifetime rõ ràng hơn việc gọi allocateMemory/freeMemory thủ công.
+When the try block exits, the Arena closes and the memory is freed. MemorySegments tied to that arena can no longer be accessed after the scope expires. This mechanism manages lifetimes more explicitly than calling allocateMemory/freeMemory manually.
 
-MemorySegment có spatial bounds và temporal bounds. Truy cập vượt kích thước hoặc truy cập sau khi arena đóng sẽ bị phát hiện. Arena confined giới hạn truy cập vào thread sở hữu; Arena shared dành cho trường hợp cần chia sẻ segment giữa nhiều thread.
+MemorySegment has spatial bounds and temporal bounds. Out-of-bounds access or access after the arena closes is detected. A confined arena restricts access to the owning thread; a shared arena is for sharing segments across multiple threads.
 
-### Gọi native function bằng Linker
+### Calling Native Functions with Linker
 
-Nếu dependency dùng native function pointer hoặc JNI để gọi hàm C, FFM Linker có thể cung cấp downcall handle và upcall stub theo ABI. Khi dùng các restricted methods như `Linker.downcallHandle(...)` hoặc `Linker.upcallStub(...)`, module phải được cấp native access.
+If a dependency uses native function pointers or JNI to call C functions, the FFM Linker can provide downcall handles and upcall stubs matching the ABI. When using restricted methods such as `Linker.downcallHandle(...)` or `Linker.upcallStub(...)`, the module must be granted native access.
 
-Ví dụ ứng dụng chạy trên classpath:
+Example for an application running on the classpath:
 
     java --enable-native-access=ALL-UNNAMED -jar target/app.jar
 
-Trong ứng dụng module hóa, nên chỉ cấp native access cho module thực sự cần nó thay vì mở cho toàn bộ classpath. Cần kiểm tra đúng function descriptor, calling convention, layout và lifetime của pointer. Native access được bật không đồng nghĩa lời gọi native đã an toàn; descriptor sai vẫn có thể làm hỏng bộ nhớ hoặc crash JVM.
+In modular applications, grant native access only to modules that genuinely need it rather than opening it for the entire classpath. Verify the exact function descriptor, calling convention, layout, and pointer lifetimes. Enabling native access does not mean the native call itself is safe; a wrong descriptor can still corrupt memory or crash the JVM.
 
-## 10. Reflection và MethodHandles: không dùng quyền mở module làm API
+## 10. Reflection and MethodHandles: Do Not Use Module-Opening Flags as an API
 
-Một số dependency cũ dùng `setAccessible(true)` để đọc private field hoặc gọi method nội bộ trong JDK. Trước khi thêm `--add-opens`, hãy tìm API công khai thực hiện cùng mục đích.
+Some legacy dependencies use `setAccessible(true)` to read private fields or call internal methods in the JDK. Before adding `--add-opens`, search for a public API serving the same purpose.
 
-Ví dụ:
+For example:
 
-- Dùng `java.lang.management` thay cho implementation class của HotSpot nếu chỉ cần thông tin quản lý JVM được chuẩn hóa.
-- Dùng JCA/JCE như `java.security` và `javax.crypto` thay vì gọi trực tiếp class triển khai provider.
-- Dùng `MethodHandles.Lookup` hoặc `VarHandle` cho member thuộc class của ứng dụng mà caller có quyền truy cập.
-- Dùng API logging, file, network hoặc process công khai thay cho helper nội bộ trong JDK.
+- Use `java.lang.management` instead of HotSpot implementation classes when only standardized JVM management information is needed.
+- Use JCA/JCE such as `java.security` and `javax.crypto` instead of calling provider implementation classes directly.
+- Use `MethodHandles.Lookup` or `VarHandle` for members belonging to application classes that the caller has permission to access.
+- Use public logging, file, network, or process APIs instead of internal JDK helpers.
 
-`MethodHandles.privateLookupIn(...)` vẫn tuân theo quyền truy cập của module. Nó không phải cách vượt qua strong encapsulation. Nếu module không mở package cho caller, thao tác lookup sẽ thất bại thay vì cấp quyền truy cập tùy ý.
+`MethodHandles.privateLookupIn(...)` still obeys module access permissions. It is not a way to bypass strong encapsulation. If a module does not open a package to the caller, the lookup operation will fail rather than granting arbitrary access.
 
-Với framework cần truy cập class của ứng dụng, cấu hình module có thể chủ động export hoặc open package ứng dụng cho framework. Điều này khác với việc mở package nội bộ của JDK.
+For frameworks that need to access application classes, module configuration can intentionally export or open application packages to the framework. This differs from opening internal JDK packages.
 
-## 11. Phân biệt workaround với migration hoàn chỉnh
+## 11. Distinguishing Workarounds from Complete Migration
 
-Các tùy chọn module có thể giúp thư viện cũ chạy tạm thời:
+Module flags can help legacy libraries run temporarily:
 
     --add-exports java.management/sun.management=ALL-UNNAMED
     --add-opens java.base/java.lang=ALL-UNNAMED
 
-Hai ví dụ trên chỉ minh họa cú pháp, không phải cấu hình nên sao chép cho mọi ứng dụng. Chúng mở rộng quyền truy cập tới package cụ thể và làm tăng phụ thuộc vào cấu trúc JDK.
+The two examples above only illustrate syntax, not configurations to copy into every application. They widen access to specific packages and increase dependence on JDK structure.
 
-| Cơ chế | Dùng khi | Giới hạn |
+| Mechanism | When to Use | Limitations |
 |---|---|---|
-| `--add-exports` | Tạm thời cho phép truy cập public type trong package chưa export | Không làm API nội bộ trở thành API ổn định |
-| `--add-opens` | Tạm thời cho phép reflection vào member không public | Không giải quyết việc API bị đổi hoặc xóa |
-| `--sun-misc-unsafe-memory-access=debug` | Tìm call site của memory-access methods Unsafe | Chỉ bao phủ nhóm method Unsafe tương ứng |
-| `--sun-misc-unsafe-memory-access=deny` | Kiểm tra rằng không còn code path gọi nhóm method đó | Có thể làm ứng dụng lỗi nếu dependency chưa di chuyển |
-| Nâng version dependency | Dùng bản thư viện đã chuyển sang API công khai | Cần kiểm tra thay đổi behavior và binary compatibility |
+| `--add-exports` | Temporarily permit access to public types in unexported packages | Does not make internal APIs stable |
+| `--add-opens` | Temporarily permit reflection into non-public members | Does not solve API changes or removals |
+| `--sun-misc-unsafe-memory-access=debug` | Locate call sites of Unsafe memory-access methods | Covers only the corresponding Unsafe method group |
+| `--sun-misc-unsafe-memory-access=deny` | Verify no code paths still call that method group | Can cause application failures if dependencies have not migrated |
+| Upgrade dependency version | Use a library release that migrated to public APIs | Must check behavioral changes and binary compatibility |
 
-Nếu bắt buộc phải giữ workaround trong một giai đoạn chuyển tiếp:
+If a workaround must be kept during a transition period:
 
-1. Chỉ mở đúng module/package và target module cần thiết.
-2. Ghi rõ dependency và version nào yêu cầu quyền đó.
-3. Đặt thời hạn loại bỏ và issue theo dõi.
-4. Chạy test với JDK mới nhất trong CI.
-5. Không thêm `--illegal-access`; tùy chọn này đã không còn hiệu lực từ JDK 17.
+1. Open only the exact module/package and target module needed.
+2. Document which dependency and version require that permission.
+3. Set a removal deadline and tracking issue.
+4. Run tests against the latest JDK in CI.
+5. Do not add `--illegal-access`; that option has had no effect since JDK 17.
 
-## 12. Quy trình migration đề xuất
+## 12. Recommended Migration Workflow
 
-### Bước 1: Chọn JDK mục tiêu
+### Step 1: Choose the Target JDK
 
-Ghi rõ JDK production, JDK tối thiểu mà thư viện hỗ trợ và các phiên bản cần kiểm thử. JDK 27 hiện cung cấp công cụ và tài liệu để rà soát; nếu sản phẩm vẫn phải chạy trên JDK LTS cũ hơn, hãy kiểm tra API thay thế có tồn tại ở phiên bản đó hay không.
+Specify the production JDK, the minimum JDK supported by libraries, and the versions to test. JDK 27 currently provides tools and documentation for auditing; if the product must still run on an older LTS JDK, check whether the replacement API exists in that version.
 
-### Bước 2: Thu thập dependency graph
+### Step 2: Collect the Dependency Graph
 
-Xuất dependency tree runtime của Maven hoặc Gradle. Lưu danh sách JAR triển khai thực tế, kể cả plugin và thư viện được shade.
+Export the Maven or Gradle runtime dependency tree. Save the list of actually deployed JARs, including plugins and shaded libraries.
 
-### Bước 3: Quét bằng jdeps
+### Step 3: Scan with jdeps
 
-Chạy `jdeps --jdk-internals` trên artifact ứng dụng, cung cấp đầy đủ classpath hoặc module path. Với multi-release JAR, chọn đúng version. Ghi nhận class tham chiếu và artifact sở hữu nó.
+Run `jdeps --jdk-internals` on the application artifact, supplying the full classpath or module path. For multi-release JARs, select the matching version. Record the referencing class and the artifact owning it.
 
-### Bước 4: Quét API deprecated for removal
+### Step 4: Scan APIs Deprecated for Removal
 
-Chạy `jdeprscan --for-removal` để phát hiện các Java SE API đã bị đánh dấu loại bỏ. Phân loại riêng kết quả này với kết quả JDK internal APIs.
+Run `jdeprscan --for-removal` to detect Java SE APIs marked for removal. Classify these results separately from JDK internal APIs results.
 
-### Bước 5: Rà soát dynamic access
+### Step 5: Audit Dynamic Access
 
-Tìm `setAccessible`, `trySetAccessible`, `getDeclaredField`, `getDeclaredMethod`, `Class.forName`, tên package `sun.*` và `jdk.internal.*` trong source, resource, plugin descriptor và cấu hình. Đọc log khi chạy test trên JDK mục tiêu.
+Search for `setAccessible`, `trySetAccessible`, `getDeclaredField`, `getDeclaredMethod`, `Class.forName`, and package names `sun.*` and `jdk.internal.*` across source, resources, plugin descriptors, and configs. Inspect logs when running tests on the target JDK.
 
-### Bước 6: Chọn replacement theo semantics
+### Step 6: Choose Replacements by Semantics
 
-- Field/array/atomic access: ưu tiên API atomic cấp cao; nếu cần kiểm soát chi tiết, dùng VarHandle.
-- Native/off-heap memory: dùng MemorySegment, Arena và MemoryLayout.
-- Native function: dùng FFM Linker và bật native access cho module cần thiết.
-- Reflection vào JDK: tìm API công khai hoặc nâng cấp framework.
-- Utility đã có Java SE replacement: dùng API chuẩn như Base64.
-- Không có replacement trực tiếp: thay đổi thiết kế hoặc thay dependency.
+- Field/array/atomic access: prefer high-level atomic APIs; if fine-grained control is needed, use VarHandle.
+- Native/off-heap memory: use MemorySegment, Arena, and MemoryLayout.
+- Native functions: use FFM Linker and enable native access for required modules.
+- Reflection into the JDK: find a public API or upgrade the framework.
+- Utilities with Java SE replacements: use standard APIs like Base64.
+- No direct replacement: change design or replace the dependency.
 
-### Bước 7: Nâng dependency trước khi tự vá
+### Step 7: Upgrade Dependencies Before Patching Yourself
 
-Nếu thư viện bên thứ ba đang dùng API nội bộ, ưu tiên nâng lên version đã hỗ trợ JDK mục tiêu. Nếu không có bản mới, liên hệ nhà cung cấp, chọn thư viện thay thế hoặc cô lập chức năng trong adapter có phạm vi nhỏ.
+If a third-party library uses internal APIs, prioritize upgrading to a version supporting the target JDK. If no newer version exists, contact the vendor, pick an alternative library, or isolate the functionality in a narrowly scoped adapter.
 
-Không nên fork một thư viện lớn chỉ để sửa một dòng Unsafe nếu bản mới đã giải quyết vấn đề. Ngược lại, cũng không nên nâng dependency mà không đọc release notes và kiểm thử compatibility.
+Do not fork a large library just to patch one line of Unsafe if a newer release already resolves the issue. Conversely, do not upgrade dependencies without reading release notes and testing compatibility.
 
-### Bước 8: Kiểm thử trên JDK mới
+### Step 8: Test on the New JDK
 
-Biên dịch bằng compiler mới và dùng `--release` để xác định rõ Java SE API mục tiêu:
+Compile with the new compiler and use `--release` to specify the target Java SE API explicitly:
 
     javac --release 27 -d out @sources.txt
 
-`--release` giúp kiểm soát API Java SE mà source được phép tham chiếu. Nó không quét reflection, không phân tích toàn bộ dependency binary và không thay thế `jdeps`.
+`--release` controls the Java SE APIs that source code is allowed to reference. It does not scan reflection, does not analyze all binary dependencies, and does not replace `jdeps`.
 
-Chạy test tích hợp trên JDK production và JDK mới nhất. Trong CI/staging, có thể chạy thêm với:
+Run integration tests on both the production JDK and the latest JDK. In CI/staging, you can additionally run with:
 
     java --sun-misc-unsafe-memory-access=deny -jar target/app.jar
 
-Nếu dùng FFM restricted methods, cấu hình native access có chủ đích và kiểm thử cả đường native.
+If using FFM restricted methods, configure native access intentionally and test native paths as well.
 
-### Bước 9: Xóa workaround
+### Step 9: Remove Workarounds
 
-Khi dependency đã được thay thế và test đạt:
+Once dependencies have been replaced and tests pass:
 
-- Xóa các cờ `--add-opens` và `--add-exports` không còn cần.
-- Xóa tùy chọn `--illegal-access` cũ.
-- Không dùng `--sun-misc-unsafe-memory-access=allow` để tắt cảnh báo.
-- Giữ báo cáo jdeps và jdeprscan trong quy trình nâng cấp JDK định kỳ.
+- Remove `--add-opens` and `--add-exports` flags that are no longer needed.
+- Remove legacy `--illegal-access` options.
+- Do not use `--sun-misc-unsafe-memory-access=allow` to suppress warnings.
+- Keep jdeps and jdeprscan reports in the periodic JDK upgrade process.
 
-## 13. Tiêu chí hoàn tất rà soát
+## 13. Audit Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Dependency graph đã được kiểm kê | Báo cáo Maven/Gradle runtime dependency |
-| Không còn tham chiếu JDK internals đã biết | Báo cáo `jdeps --jdk-internals` được xử lý |
-| API deprecated for removal đã được đánh giá | Báo cáo `jdeprscan --for-removal` |
-| Reflection và dynamic loading đã được kiểm tra | Kết quả source/config review và test runtime |
-| Unsafe memory access đã được xử lý | Test trên JDK 27 với chế độ debug hoặc deny sau migration |
-| Replacement đúng semantics | Unit/integration tests và benchmark khi có yêu cầu hiệu năng |
-| Không còn module-opening workaround thừa | Danh sách JVM flags sau migration |
-| Dependency hỗ trợ JDK mục tiêu | Release notes và compatibility matrix của nhà cung cấp |
+| Dependency graph inventoried | Maven/Gradle runtime dependency report |
+| No remaining known JDK internals references | `jdeps --jdk-internals` report addressed |
+| APIs deprecated for removal evaluated | `jdeprscan --for-removal` report |
+| Reflection and dynamic loading audited | Source/config review results and runtime tests |
+| Unsafe memory access addressed | Tested on JDK 27 with debug or deny mode after migration |
+| Replacements preserve semantics | Unit/integration tests and benchmarks when performance is required |
+| No leftover unnecessary module-opening workarounds | Post-migration JVM flags list |
+| Dependencies support target JDK | Vendor release notes and compatibility matrix |
 
-Không nên đánh giá migration chỉ bằng việc ứng dụng khởi động thành công. Một nhánh code ít chạy, plugin tùy chọn hoặc đường xử lý lỗi có thể vẫn gọi API nội bộ. Hãy kết hợp static scan với kiểm thử trên các chức năng thực tế.
+Do not judge a migration solely by whether the application starts successfully. An infrequently executed branch, optional plugin, or error-handling path may still invoke an internal API. Combine static scanning with testing across real functionality.
 
-## 14. Những sai lầm cần tránh
+## 14. Pitfalls to Avoid
 
-- Cho rằng package `sun.*` hoặc `com.sun.*` đều có cùng trạng thái hỗ trợ.
-- Cho rằng `sun.misc.Unsafe` đã bị xóa khỏi JDK 23; các memory-access methods bị terminally deprecated, còn runtime JDK 24+ phát cảnh báo khi được gọi.
-- Chỉ quét source code mà bỏ qua JAR dependency gián tiếp.
-- Xem `jdeps` không có kết quả là bằng chứng không có reflection hoặc dynamic access.
-- Dùng `--add-opens` hoặc `--add-exports` như giải pháp lâu dài.
-- Dùng `--illegal-access` trên JDK 17 trở lên.
-- Thay toàn bộ Unsafe bằng FFM dù thao tác thực tế chỉ cần VarHandle hoặc AtomicInteger.
-- Dùng FFM mà bỏ qua lifetime của Arena, alignment, bounds và restricted methods.
-- Chọn API thay thế chỉ vì tên tương tự mà không giữ nguyên memory ordering, atomicity hoặc semantics của code cũ.
+- Assuming `sun.*` or `com.sun.*` packages all share the same support status.
+- Assuming `sun.misc.Unsafe` was removed from JDK 23; its memory-access methods are terminally deprecated, and JDK 24+ runtimes emit warnings when called.
+- Scanning only source code while ignoring transitive JAR dependencies.
+- Treating an empty `jdeps` result as proof there is no reflection or dynamic access.
+- Using `--add-opens` or `--add-exports` as permanent solutions.
+- Using `--illegal-access` on JDK 17 and later.
+- Replacing all Unsafe usage with FFM even when the actual operation only needs VarHandle or AtomicInteger.
+- Using FFM while ignoring Arena lifetimes, alignment, bounds, and restricted methods.
+- Choosing a replacement API merely because its name looks similar without preserving the old code's memory ordering, atomicity, or semantics.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-1. [JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — strong encapsulation mặc định từ JDK 17.
-2. [JEP 471: Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471) — trạng thái memory-access methods của Unsafe từ JDK 23.
-3. [JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — cảnh báo runtime từ JDK 24.
-4. [JEP 193: Variable Handles](https://openjdk.org/jeps/193) — VarHandle ổn định từ Java 9.
-5. [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM API ổn định từ Java 22.
-6. [Oracle JDK 27 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html) — quy trình nâng cấp dependency, biên dịch và chạy jdeps.
-7. [Oracle JDK 27 Migration Guide — Strong Encapsulation and Unsafe](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html) — giới hạn truy cập JDK internals và kế hoạch loại bỏ Unsafe methods.
-8. [Oracle JDK 27 — jdeps command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — `--jdk-internals`, classpath/module path, recursive scan và multi-release JAR.
-9. [Oracle JDK 27 — jdeprscan command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html) — quét API Java SE deprecated.
-10. [Oracle Java SE 27 — VarHandle API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, atomic update và memory fences.
-11. [Oracle Java SE 27 — Arena API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html) và [MemorySegment API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html) — quản lý native memory với lifetime và bounds.
-12. [Oracle Java SE 27 — Linker API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html) — downcall/upcall và function descriptors.
-13. [Oracle JDK 27 — Restricted Methods](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html) — native access và các FFM methods có giới hạn.
-14. [Oracle Java SE 27 — Base64 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Base64.html) — encoder/decoder Java SE thay thế helper Base64 nội bộ.
+1. [JEP 403: Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403) — default strong encapsulation since JDK 17.
+2. [JEP 471: Deprecate the Memory-Access Methods in sun.misc.Unsafe for Removal](https://openjdk.org/jeps/471) — status of Unsafe memory-access methods since JDK 23.
+3. [JEP 498: Warn upon Use of Memory-Access Methods in sun.misc.Unsafe](https://openjdk.org/jeps/498) — runtime warnings starting in JDK 24.
+4. [JEP 193: Variable Handles](https://openjdk.org/jeps/193) — VarHandle stable since Java 9.
+5. [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454) — FFM API stable since Java 22.
+6. [Oracle JDK 27 Migration Guide — Preparing for Migration](https://docs.oracle.com/en/java/javase/27/migrate/preparing-migration.html) — workflow for upgrading dependencies, compiling, and running jdeps.
+7. [Oracle JDK 27 Migration Guide — Strong Encapsulation and Unsafe](https://docs.oracle.com/en/java/javase/27/migrate/migrating-from-jdk-8-later-jdk-releases.html) — restrictions on accessing JDK internals and plan for removing Unsafe methods.
+8. [Oracle JDK 27 — jdeps command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html) — `--jdk-internals`, classpath/module path, recursive scan, and multi-release JARs.
+9. [Oracle JDK 27 — jdeprscan command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeprscan.html) — scanning deprecated Java SE APIs.
+10. [Oracle Java SE 27 — VarHandle API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html) — access modes, atomic updates, and memory fences.
+11. [Oracle Java SE 27 — Arena API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html) and [MemorySegment API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/MemorySegment.html) — managing native memory with lifetimes and bounds.
+12. [Oracle Java SE 27 — Linker API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html) — downcalls/upcalls and function descriptors.
+13. [Oracle JDK 27 — Restricted Methods](https://docs.oracle.com/en/java/javase/27/core/restricted-methods.html) — native access and restricted FFM methods.
+14. [Oracle Java SE 27 — Base64 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Base64.html) — Java SE encoder/decoder replacing internal Base64 helpers.

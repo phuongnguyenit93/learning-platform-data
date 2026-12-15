@@ -1,12 +1,12 @@
-# Quan hệ static final, constant folding và tối ưu truy cập
+# Relationship Between static final, Constant Folding, and Access Optimization
 
-`static final` và *constant folding* thường được nhắc cùng nhau, nhưng chúng không đồng nghĩa. Một trường `static final` có thể giữ tham chiếu ổn định đến một object mà không phải là hằng compile-time. Với **Lazy Constants** trong Java 26, ứng dụng có thể trì hoãn việc tạo nội dung đến lần truy cập đầu tiên, sau đó cho JVM biết nội dung ấy không thể thay đổi. Khi cấu trúc tham chiếu đáp ứng điều kiện của API, JVM có thể tối ưu các lần đọc tiếp theo như đọc một hằng.
+`static final` and *constant folding* are often mentioned together, yet they are not synonymous. A `static final` field can hold a stable reference to an object without being a compile-time constant. With **Lazy Constants** in Java 26, an application can defer creating content until first access and then inform the JVM that the content cannot change. When the reference structure satisfies the API's conditions, the JVM can optimize subsequent reads like reading a constant.
 
-Chủ đề này thuộc chương Hằng khởi tạo trễ và gắn với mục tiêu tối ưu khởi động, khởi tạo object theo nhu cầu, đồng thời giữ khả năng tối ưu truy cập sau khi giá trị đã được tạo. Cần phân biệt rõ tối ưu ở compile time với tối ưu của JIT tại runtime.
+This topic belongs to the Lazy Constants chapter and connects to goals of optimizing startup, initializing objects on demand, while preserving access optimization potential after a value is created. Compile-time optimizations must be clearly distinguished from runtime JIT optimizations.
 
-## 1. `static final` không phải lúc nào cũng là hằng compile-time
+## 1. `static final` Is Not Always a Compile-Time Constant
 
-Trong Java, một *constant variable* theo JLS là biến `final` có kiểu primitive hoặc `String`, được khởi tạo bằng một constant expression. Trường `static final` là cách khai báo phổ biến, nhưng điều kiện kiểu và biểu thức khởi tạo mới quyết định nó có phải constant variable hay không.
+In Java, a *constant variable* per the JLS is a `final` variable of primitive type or `String` initialized with a constant expression. A `static final` field is a common declaration form, yet the type and initializer expression requirements determine whether it is a constant variable.
 
 ```java
 static final int MAX_RETRIES = 3;
@@ -17,36 +17,36 @@ static final URI ENDPOINT = URI.create("https://api.example.com");
 static final Logger LOGGER = Logger.getLogger("application");
 ```
 
-| Khai báo | Constant variable theo JLS? | Ý nghĩa |
+| Declaration | Constant Variable per JLS? | Meaning |
 | --- | --- | --- |
-| `static final int MAX_RETRIES = 3` | Có | Primitive `final`, khởi tạo bằng constant expression |
-| `static final String DEFAULT_SCHEME = "https"` | Có | `String final`, khởi tạo bằng constant expression |
-| `static final Integer RETRIES = Integer.valueOf(3)` | Không | Wrapper object, không phải primitive hoặc `String` |
-| `static final URI ENDPOINT = URI.create(...)` | Không | Giá trị được tính bằng lời gọi method lúc khởi tạo lớp |
-| `static final Logger LOGGER = ...` | Không | Object reference được gán khi lớp khởi tạo |
+| `static final int MAX_RETRIES = 3` | Yes | Primitive `final`, initialized with a constant expression |
+| `static final String DEFAULT_SCHEME = "https"` | Yes | `String final`, initialized with a constant expression |
+| `static final Integer RETRIES = Integer.valueOf(3)` | No | Wrapper object, not primitive or `String` |
+| `static final URI ENDPOINT = URI.create(...)` | No | Value computed via a method call during class initialization |
+| `static final Logger LOGGER = ...` | No | Object reference assigned when the class initializes |
 
-Với constant variable, compiler có thể dùng giá trị hằng ngay tại nơi tham chiếu; class file của bên sử dụng có thể chứa giá trị đã được inline. Vì vậy, thay đổi giá trị `public static final` dạng constant variable trong thư viện rồi chỉ thay JAR mà không biên dịch lại consumer có thể để consumer tiếp tục dùng giá trị cũ.
+For constant variables, the compiler can inline the constant value directly at reference sites; the consumer's class file may contain the inlined value. Consequently, changing a `public static final` constant variable in a library and swapping only the JAR without recompiling consumers can leave consumers using the old value.
 
-Một trường `static final` tham chiếu object có ý nghĩa khác: sau khi trường được gán, reference không thể trỏ sang object khác, nhưng object mà nó trỏ đến vẫn có thể mutable. Trường đó không trở thành constant expression chỉ vì có từ khóa `final`. JIT vẫn có thể tối ưu một số truy cập final field khi đủ điều kiện, nhưng đó là tối ưu runtime và không giống việc javac inline constant variable.
+A `static final` field referencing an object has a different meaning: once the field is assigned, the reference cannot point to another object, yet the object it points to can still be mutable. That field does not become a constant expression merely by having the `final` keyword. The JIT may still optimize certain final field accesses when eligible, but that is a runtime optimization and differs from `javac` inlining constant variables.
 
-## 2. Constant folding có hai ngữ cảnh
+## 2. Constant Folding Has Two Contexts
 
-**Compile-time constant evaluation** xảy ra khi compiler có thể tính một constant expression theo JLS. Ví dụ:
+**Compile-time constant evaluation** occurs when the compiler can evaluate a constant expression per the JLS. Example:
 
 ```java
 static final int BUFFER_SIZE = 1024 * 8;
 static final String API_PREFIX = "https" + "://api.example.com";
 ```
 
-Các biểu thức này có thể được tính khi biên dịch vì chỉ dùng hằng hợp lệ. Chúng không cần đợi chương trình chạy.
+These expressions can be evaluated at compile time because they use only valid constants. They do not need to wait for program execution.
 
-**JIT constant folding** xảy ra khi JVM biên dịch mã nóng thành machine code. Nếu JVM chứng minh một giá trị không thay đổi, nó có thể thay các lần đọc lặp lại bằng giá trị đã biết, loại bỏ thao tác đọc qua bộ nhớ và mở đường cho các tối ưu tiếp theo. Đây là ngữ cảnh mà tài liệu `LazyConstant` dùng thuật ngữ *constant folding*.
+**JIT constant folding** occurs when the JVM compiles hot code into machine code. If the JVM proves a value does not change, it can replace repeated reads with the known value, eliminating memory loads and enabling further optimizations. This is the context in which `LazyConstant` documentation uses the term *constant folding*.
 
-Với Lazy Constant, supplier không được javac thực thi trước. Nội dung được tính lần đầu khi gọi `get()`. Sau khi nội dung đã được khởi tạo, JVM *có thể* tối ưu các lần đọc tương lai nếu reference đến Lazy Constant nằm trong cấu trúc được API cho phép. Việc tối ưu phụ thuộc implementation, JIT, profile và trạng thái biên dịch; API không bảo đảm mọi lần `get()` đều bị loại bỏ.
+With a Lazy Constant, the supplier is not executed upfront by `javac`. Content is computed for the first time when `get()` is called. Once the content is initialized, the JVM *may* optimize future reads if the reference to the Lazy Constant lies within a structure permitted by the API. Optimization depends on implementation, JIT, profiling, and compilation state; the API does not guarantee every `get()` is eliminated.
 
-## 3. LazyConstant kết hợp khởi tạo trễ với tính ổn định
+## 3. LazyConstant Combines Lazy Initialization with Stability
 
-Từ JDK 26, Java cung cấp preview API `java.lang.LazyConstant<T>`. Đây là một holder có nội dung được gán tối đa một lần. `LazyConstant.of(Supplier)` tạo holder và lưu cách tính giá trị; lời gọi `get()` đầu tiên thực hiện phép tính, lưu kết quả và trả về. Các lần gọi sau nhận cùng nội dung đó.
+Starting in JDK 26, Java provides the preview API `java.lang.LazyConstant<T>`. It is a holder whose content is assigned at most once. `LazyConstant.of(Supplier)` creates the holder and stores how to compute the value; the first `get()` call performs the computation, stores the result, and returns it. Subsequent calls receive that same content.
 
 ```java
 public class LazyConfigDemo {
@@ -72,7 +72,7 @@ public class LazyConfigDemo {
 }
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Application started
@@ -81,31 +81,31 @@ https://api.example.com
 https://api.example.com
 ```
 
-Trong ví dụ, khi lớp `LazyConfigDemo` được khởi tạo, JVM tạo LazyConstant và lưu supplier `Config::load`. `Config.load()` chưa chạy ở thời điểm đó. Nó chỉ chạy khi ứng dụng gọi `config()` lần đầu. Lần gọi tiếp theo nhận cùng `Config` đã được tạo.
+In this example, when class `LazyConfigDemo` is initialized, the JVM creates the `LazyConstant` and stores supplier `Config::load`. `Config.load()` does not run at that moment. It runs only when the application calls `config()` for the first time. The next call receives the same `Config` already created.
 
-Điểm quan trọng là **holder** và **nội dung** có thời điểm khởi tạo khác nhau:
+The key point is that the **holder** and the **content** have different initialization times:
 
-1. Khởi tạo lớp: tạo trường `static final CONFIG` và LazyConstant chưa có nội dung.
-2. Truy cập lần đầu: `CONFIG.get()` chạy supplier và lưu nội dung.
-3. Truy cập tiếp theo: trả về nội dung đã lưu; supplier không chạy lại.
-4. Sau khi nội dung ổn định: JVM có thể áp dụng constant folding nếu đường tham chiếu đáp ứng điều kiện tối ưu.
+1. Class initialization: creates the `static final CONFIG` field and an unpopulated `LazyConstant`.
+2. First access: `CONFIG.get()` runs the supplier and stores the content.
+3. Subsequent accesses: returns the stored content; the supplier does not run again.
+4. Once content is stable: the JVM may apply constant folding if the reference path satisfies optimization conditions.
 
-`static final` ở đây là một phần của cấu trúc tham chiếu mà JVM có thể tin cậy. Nó không có nghĩa `Config.load()` được tính tại compile time.
+`static final` here is part of a reference structure the JVM can trust. It does not mean `Config.load()` is evaluated at compile time.
 
-## 4. Vì sao static final là điểm neo cho constant folding?
+## 4. Why Is static final the Anchor for Constant Folding?
 
-JVM chỉ được phép coi nội dung LazyConstant là ổn định khi có thể chứng minh đường tham chiếu đến holder không bị thay đổi. Theo API Specification, constant folding có thể được áp dụng khi:
+The JVM is permitted to treat `LazyConstant` content as stable only when it can prove the reference path to the holder cannot change. Per the API Specification, constant folding may be applied when:
 
-- Có tham chiếu trực tiếp từ một trường `static final` đến LazyConstant; hoặc
-- Có một chuỗi tham chiếu bắt đầu từ trường `static final`, đi qua một hay nhiều trusted fields rồi đến LazyConstant.
+- There is a direct reference from a `static final` field to the `LazyConstant`; or
+- There is a reference chain starting from a `static final` field, passing through one or more trusted fields to the `LazyConstant`.
 
-Các trusted fields được API nêu rõ gồm:
+Trusted fields explicitly noted by the API include:
 
-- Trường `static final`.
-- Các trường thành phần của `record` (record component fields).
-- Trường instance `final` trong hidden class.
+- `static final` fields.
+- `record` component fields.
+- `final` instance fields in hidden classes.
 
-Ví dụ trực tiếp:
+Direct example:
 
 ```java
 static final LazyConstant<Config> CONFIG = LazyConstant.of(Config::load);
@@ -115,7 +115,7 @@ static String endpoint() {
 }
 ```
 
-Ví dụ có trusted chain qua record:
+Example with a trusted chain through a record:
 
 ```java
 record ConfigHolder(LazyConstant<Config> config) {}
@@ -128,62 +128,62 @@ static String endpoint() {
 }
 ```
 
-Đường tham chiếu trong ví dụ thứ hai là `static final HOLDER` → record component `config` → `LazyConstant`. Record component là final field do record tạo ra, nên đây là một trusted chain được tài liệu API mô tả.
+The reference path in the second example is `static final HOLDER` → record component `config` → `LazyConstant`. A record component is a final field generated by the record, so this is a trusted chain described by the API documentation.
 
-Không nên suy rộng rằng mọi trường instance `final` đều là trusted field. API nêu trường instance `final` của hidden class; trường instance `final` trong một class thông thường không tự động thuộc danh sách trusted fields cho điều kiện constant folding này.
+Do not overgeneralize that every `final` instance field is a trusted field. The API specifies `final` instance fields of hidden classes; a `final` instance field in an ordinary class does not automatically belong to the trusted fields list for this constant folding condition.
 
-Nếu reference LazyConstant được lưu trong trường có thể thay đổi, ví dụ:
+If the `LazyConstant` reference is stored in a mutable field, for example:
 
 ```java
 static LazyConstant<Config> currentConfig = LazyConstant.of(Config::load);
 ```
 
-thì đường tham chiếu không còn có điểm neo `static final` như yêu cầu. LazyConstant vẫn giữ tính chất nội dung chỉ khởi tạo một lần và `get()` vẫn hoạt động, nhưng không thể dựa vào điều kiện constant folding nêu trên.
+then the reference path no longer has the required `static final` anchor. `LazyConstant` still preserves the property that content initializes at most once and `get()` still works, yet you cannot rely on the constant folding conditions described above.
 
-## 5. LazyConstant và static final eager initialization khác nhau thế nào?
+## 5. How Do LazyConstant and static final Eager Initialization Differ?
 
-| Cách lưu giá trị | Thời điểm tính nội dung | Có thể thay đổi nội dung sau khi tạo? | Cơ hội tối ưu |
+| Value Storage Approach | When Content Is Computed | Can Content Change After Creation? | Optimization Opportunity |
 | --- | --- | --- | --- |
-| `static final` primitive/String constant variable | Compile time nếu là constant expression | Không | Compiler có thể inline giá trị; JIT có thể tối ưu tiếp |
-| `static final` object reference | Khi lớp khởi tạo và initializer chạy | Reference không đổi; object có thể mutable | JIT có thể tối ưu final field khi đủ điều kiện |
-| `static final LazyConstant<T>` | Khi `get()` đầu tiên | Holder không cho thay nội dung sau khi khởi tạo | JVM có thể constant-fold nội dung qua đường tham chiếu tin cậy |
-| Trường mutable chứa LazyConstant | Khi `get()` đầu tiên | Nội dung LazyConstant vẫn chỉ khởi tạo một lần | Không đáp ứng điểm neo `static final` cho tối ưu được mô tả |
+| `static final` primitive/String constant variable | Compile time if it is a constant expression | No | Compiler can inline the value; JIT can optimize further |
+| `static final` object reference | When the class initializes and initializer runs | Reference is immutable; object may be mutable | JIT can optimize final fields when eligible |
+| `static final LazyConstant<T>` | On the first `get()` | Holder forbids replacing content after initialization | JVM can constant-fold content across a trusted reference path |
+| Mutable field holding `LazyConstant` | On the first `get()` | `LazyConstant` content still initializes only once | Does not satisfy the `static final` anchor for the described optimization |
 
-Ví dụ eager initialization:
+Eager initialization example:
 
 ```java
 static final RoutingTable ROUTING_TABLE = RoutingTable.load();
 ```
 
-`RoutingTable.load()` chạy khi lớp khai báo trường được khởi tạo. Nếu ứng dụng chỉ dùng routing table ở một luồng xử lý hiếm gặp, thời gian khởi tạo này có thể làm tăng startup hoặc làm công việc không cần thiết.
+`RoutingTable.load()` runs when the declaring class is initialized. If the application uses the routing table only in a rare execution path, this initialization time can increase startup or perform unnecessary work.
 
-Ví dụ lazy initialization:
+Lazy initialization example:
 
 ```java
 static final LazyConstant<RoutingTable> ROUTING_TABLE =
         LazyConstant.of(RoutingTable::load);
 ```
 
-Lớp chỉ tạo holder ban đầu; `RoutingTable.load()` chờ đến lần `get()` đầu tiên. Sau khi nội dung được tạo, holder vẫn giữ một giá trị ổn định và có thể đủ điều kiện để JIT tối ưu các lần truy cập sau.
+The class only creates the holder initially; `RoutingTable.load()` waits until the first `get()` call. Once the content is created, the holder still retains a stable value and may qualify for JIT optimization on subsequent accesses.
 
-## 6. Thread safety và an toàn công bố
+## 6. Thread Safety and Safe Publication
 
-LazyConstant đảm bảo khởi tạo nguyên tử và tối đa một lần. Nếu nhiều thread cùng gọi `get()` khi holder chưa được khởi tạo:
+`LazyConstant` guarantees atomic, at-most-once initialization. If multiple threads call `get()` concurrently while the holder is uninitialized:
 
-- Chỉ một thread được chọn để chạy computing function.
-- Các thread còn lại chờ cho đến khi quá trình khởi tạo hoàn tất hoặc thất bại.
-- Sau khi khởi tạo thành công, mọi thread nhận cùng nội dung.
-- Việc chạy computing function và khởi tạo nội dung có quan hệ *happens-before* với lần đọc nội dung đã khởi tạo, nên object được safe publication, bao gồm các `final` fields của object mới tạo.
+- Only one thread is selected to run the computing function.
+- Remaining threads wait until initialization completes or fails.
+- After successful initialization, all threads receive the same content.
+- Running the computing function and initializing the content has a *happens-before* relationship with reading the initialized content, so the object is safely published, including `final` fields of the newly created object.
 
-Supplier chạy trên thread được chọn để thực hiện lần khởi tạo, không phải một background executor do LazyConstant tự tạo. Nếu supplier chặn vô thời hạn, các thread đang chờ cùng holder cũng có thể chờ vô thời hạn. API không cung cấp timeout hoặc cancellation cho việc khởi tạo. Interrupt của computing thread không hủy quá trình khởi tạo và `get()` không ném `InterruptedException`.
+The supplier runs on the thread selected to perform initialization, not on a background executor spawned by `LazyConstant`. If the supplier blocks indefinitely, other threads waiting on the same holder may also wait indefinitely. The API provides no timeout or cancellation for initialization. Interrupting the computing thread does not cancel initialization and `get()` does not throw `InterruptedException`.
 
-Vì vậy, supplier nên có thời gian thực thi có thể dự đoán, tránh phụ thuộc vòng và không nên thực hiện công việc có thể treo vô thời hạn. Nếu nội dung cần I/O hoặc kết nối mạng, hãy cân nhắc rõ tác động khi thread đầu tiên truy cập phải chờ công việc đó.
+Therefore, the supplier should have predictable execution time, avoid circular dependencies, and avoid tasks that could hang indefinitely. If the content requires I/O or network connections, weigh the impact when the first accessing thread must wait for that work.
 
-## 7. Nội dung không đổi không đồng nghĩa object bất biến sâu
+## 7. Immutable Content Does Not Mean a Deeply Immutable Object
 
-LazyConstant bảo đảm **nội dung được giữ trong holder không thể thay bằng nội dung khác** sau khi đã khởi tạo. Điều đó không tự làm object được giữ trở thành immutable.
+`LazyConstant` guarantees **the content held in the holder cannot be replaced with another content** once initialized. That does not automatically make the held object immutable.
 
-Ví dụ:
+Example:
 
 ```java
 static final LazyConstant<List<String>> NAMES =
@@ -194,56 +194,56 @@ static void addName(String name) {
 }
 ```
 
-Reference đến `ArrayList` không đổi, nhưng các phần tử bên trong vẫn thay đổi. Vì thế không nên xem `LazyConstant<List<String>>` là immutable collection chỉ vì holder là lazy constant. LazyConstant cũng không tự đồng bộ hóa những lần sửa object sau khi công bố; nếu nhiều thread cùng thay đổi nội dung, object đó vẫn cần cơ chế thread safety riêng. Nếu cần dữ liệu bất biến, hãy tạo collection không sửa được hoặc dùng kiểu dữ liệu immutable phù hợp.
+The reference to `ArrayList` never changes, yet the elements inside still change. Thus, a `LazyConstant<List<String>>` should not be regarded as an immutable collection simply because the holder is a lazy constant. `LazyConstant` also does not synchronize modifications to the object after publication; if multiple threads mutate the content concurrently, that object still needs its own thread-safety mechanism. If immutable data is needed, create an unmodifiable collection or use an appropriate immutable data type.
 
-Đặt một array trong LazyConstant cũng chỉ làm ổn định reference đến array; nó không biến từng phần tử thành hằng và không tự tăng tốc việc đọc phần tử. Khi cần khởi tạo từng phần tử theo nhu cầu, hãy xem các lazy collection như `List.ofLazy(...)` thay vì kỳ vọng một `LazyConstant<T[]>` tối ưu nội dung array.
+Putting an array in a `LazyConstant` also only stabilizes the reference to the array; it does not turn individual elements into constants and does not automatically speed up element reads. When per-element on-demand initialization is needed, evaluate lazy collections such as `List.ofLazy(...)` instead of expecting a `LazyConstant<T[]>` to optimize array elements.
 
-Khi nội dung đã được khởi tạo, LazyConstant giữ tham chiếu mạnh đến nó và không có thao tác reset hoặc clear. Nếu holder sống suốt vòng đời class loader, object được giữ cũng có thể sống suốt khoảng thời gian đó. Đưa cache lớn, object gắn với request hoặc tài nguyên cần đóng vào một static LazyConstant có thể gây giữ bộ nhớ ngoài dự kiến.
+Once content is initialized, `LazyConstant` holds a strong reference to it and has no reset or clear operation. If the holder lives for the lifetime of the class loader, the held object can live just as long. Placing large caches, request-bound objects, or resources needing closing into a static `LazyConstant` can cause unexpected memory retention.
 
-Một LazyConstant không phải `Serializable`. Sử dụng trong static initializer cũng cần chú ý thứ tự khởi tạo lớp; dependency vòng có thể gây lỗi khởi tạo. Ví dụ `A` tạo lazy `B`, trong constructor `B` lại gọi lazy `A`, sẽ tạo vòng tính toán đệ quy.
+A `LazyConstant` is not `Serializable`. Using it inside static initializers also requires attention to class initialization order; circular dependencies can cause initialization errors. For example, `A` lazily creating `B` while `B`'s constructor lazily calls `A` creates a recursive computation loop.
 
-## 8. Hành vi lỗi và thay đổi API giữa JDK 26 và JDK 27
+## 8. Error Behavior and API Changes Between JDK 26 and JDK 27
 
-Lazy Constants vẫn là preview trong cả JDK 26 lẫn JDK 27, nhưng API đã có thay đổi. Không nên sao chép ví dụ của JDK 26 rồi giả định chúng compile nguyên trạng trên JDK 27.
+Lazy Constants remain preview in both JDK 26 and JDK 27, yet the API has changed. Do not copy JDK 26 examples and assume they compile verbatim on JDK 27.
 
-| Nội dung | JDK 26 — JEP 526, Second Preview | JDK 27 — JEP 531, Third Preview |
+| Item | JDK 26 — JEP 526, Second Preview | JDK 27 — JEP 531, Third Preview |
 | --- | --- | --- |
-| Khởi tạo | `LazyConstant.of(Supplier)`; nội dung tính ở `get()` | Giữ mô hình `of` và `get` |
-| Kiểm tra trạng thái | Có `isInitialized()` | Đã bỏ `isInitialized()` |
-| Đọc nếu đã có nội dung | Có `orElse(other)` | Đã bỏ `orElse(other)` |
-| Supplier ném unchecked exception | Exception được truyền cho caller; holder vẫn chưa khởi tạo và lần `get()` sau có thể thử lại | Holder chuyển sang error state; lần đầu ném `NoSuchElementException` có cause, các lần sau tiếp tục ném `NoSuchElementException` và không chạy supplier lại |
-| Supplier trả `null` | Ném `NullPointerException`; holder không có nội dung | Chuyển sang error state và ném `NoSuchElementException` với `NullPointerException` làm cause |
-| Factory nhận một LazyConstant làm Supplier | Implementation được phép trả lại LazyConstant đó | `of` luôn tạo LazyConstant mới |
+| Initialization | `LazyConstant.of(Supplier)`; content computed in `get()` | Keeps the `of` and `get` model |
+| State check | Has `isInitialized()` | Removed `isInitialized()` |
+| Read if already populated | Has `orElse(other)` | Removed `orElse(other)` |
+| Supplier throws unchecked exception | Exception propagated to caller; holder stays uninitialized and a later `get()` can retry | Holder transitions to error state; first call throws `NoSuchElementException` with cause, later calls keep throwing `NoSuchElementException` without rerunning supplier |
+| Supplier returns `null` | Throws `NullPointerException`; holder has no content | Transitions to error state and throws `NoSuchElementException` with `NullPointerException` as cause |
+| Factory receives a `LazyConstant` as `Supplier` | Implementation permitted to return that `LazyConstant` | `of` always creates a new `LazyConstant` |
 
-Trong JDK 27, hãy thiết kế computing function sao cho lỗi là tình huống cần xử lý rõ ràng. Đừng dựa vào việc gọi `get()` lần nữa để thử lại sau một lỗi khởi tạo. Nếu cần retry, hãy đặt chính sách retry ở một tầng khác và tạo một lần thử/holder mới theo thiết kế của ứng dụng.
+In JDK 27, design computing functions so that errors are handled explicitly. Do not rely on calling `get()` again to retry after an initialization error. If retry is needed, place the retry policy in another layer and create a new attempt/holder per application design.
 
-JDK 27 cũng bổ sung `Set.ofLazy(...)` trong nhóm lazy collections; `List.ofLazy(...)` và `Map.ofLazy(...)` đã có từ JDK 26. Đây là các API preview liên quan, không phải cách thay thế cho một `LazyConstant` đơn lẻ trong mọi trường hợp.
+JDK 27 also adds `Set.ofLazy(...)` to the lazy collections group; `List.ofLazy(...)` and `Map.ofLazy(...)` have existed since JDK 26. These are related preview APIs, not replacements for a standalone `LazyConstant` in every scenario.
 
-## 9. Bật preview trên JDK 26 và JDK 27
+## 9. Enabling Preview on JDK 26 and JDK 27
 
-`LazyConstant` là preview API, không phải API permanent. Phải bật preview khi biên dịch và khi chạy, đồng thời dùng cùng phiên bản JDK cho hai bước.
+`LazyConstant` is a preview API, not a permanent API. Preview must be enabled at both compile time and runtime, using the same JDK version for both steps.
 
-Với JDK 26:
+With JDK 26:
 
 ```bash
 javac --enable-preview --release 26 -d out src/LazyConfigDemo.java
 java --enable-preview -cp out LazyConfigDemo
 ```
 
-Với JDK 27:
+With JDK 27:
 
 ```bash
 javac --enable-preview --release 27 -d out src/LazyConfigDemo.java
 java --enable-preview -cp out LazyConfigDemo
 ```
 
-Không biên dịch bằng JDK 26 rồi chạy class file preview đó trên JDK 27. Preview class file gắn với phiên bản phát hành đã biên dịch; khi nâng JDK, hãy đọc API Specification của bản đích và biên dịch lại. Mã dùng `isInitialized()` hoặc `orElse()` trong JDK 26 cần được sửa trước khi chuyển sang JDK 27.
+Do not compile with JDK 26 and run those preview class files on JDK 27. Preview class files are tied to the release they were compiled with; when upgrading the JDK, read the target release's API Specification and recompile. Code using `isInitialized()` or `orElse()` in JDK 26 needs updating before moving to JDK 27.
 
-## 10. Khi nào nên dùng và khi nào nên chọn cách ổn định?
+## 10. When to Use It and When to Choose a Stable Approach?
 
-Lazy Constants phù hợp để thử nghiệm khi ứng dụng có object dùng chung, chi phí tạo đáng kể, chỉ một phần luồng thực thi cần đến object và muốn giữ một nội dung ổn định sau lần tạo đầu tiên. Ví dụ gồm bảng định tuyến, parser/configuration dùng chung, metadata được tính từ môi trường và thành phần service chỉ một số endpoint mới sử dụng.
+Lazy Constants are suited for experimentation when an application has shared objects with significant creation cost needed by only a subset of execution flows and needing stable content after first creation. Examples include routing tables, shared parsers/configurations, environment-derived metadata, and service components used by only some endpoints.
 
-Tuy nhiên, LazyConstant vẫn preview ở JDK 27. Nếu production cần API đã final, có thể dùng initialization-on-demand holder idiom:
+However, `LazyConstant` remains preview in JDK 27. If production requires finalized APIs, you can use the initialization-on-demand holder idiom:
 
 ```java
 public final class RoutingTables {
@@ -259,29 +259,29 @@ public final class RoutingTables {
 }
 ```
 
-Class `Holder` chỉ được khởi tạo khi `get()` được gọi lần đầu. Cơ chế khởi tạo lớp của JVM bảo đảm an toàn luồng và `INSTANCE` là `static final`. Đây là kỹ thuật Java hiện hành, không cần preview flag; đổi lại, nó tạo singleton theo class initialization và không có mô hình API LazyConstant để kết hợp các holder theo dependency graph.
+Class `Holder` is initialized only when `get()` is called for the first time. The JVM's class initialization mechanism guarantees thread safety and `INSTANCE` is `static final`. This is a current, standard Java technique requiring no preview flags; in return, it builds a singleton tied to class initialization and lacks the `LazyConstant` API model for composing holders in a dependency graph.
 
-Không nên thay mọi `static final` bằng LazyConstant. Hãy giữ constant variable cho giá trị compile-time đơn giản, dùng `static final` eager khi object luôn cần ngay lúc lớp được khởi tạo, và chỉ dùng LazyConstant khi việc trì hoãn nội dung có lợi ích rõ ràng, có thể chấp nhận preview API và hiểu chính sách lỗi/giữ bộ nhớ của nó.
+Do not replace every `static final` with `LazyConstant`. Keep constant variables for simple compile-time values, use eager `static final` when the object is always needed upon class initialization, and use `LazyConstant` only when deferring content brings clear benefits, preview APIs are acceptable, and its error/memory-retention semantics are understood.
 
-## Ghi nhớ
+## Key Points to Remember
 
-- `static final` không tự động là constant variable; JLS chỉ coi biến `final` primitive hoặc `String` được khởi tạo bằng constant expression là constant variable.
-- `static final` object reference không phải hằng compile-time; object có thể mutable dù reference không đổi.
-- LazyConstant tạo holder trước, tính nội dung ở lần `get()` đầu tiên và chỉ khởi tạo nội dung tối đa một lần.
-- JIT constant folding của LazyConstant là tối ưu runtime, không phải javac thực thi supplier lúc biên dịch.
-- Để đủ điều kiện folding, cần đường tham chiếu từ `static final` trực tiếp hoặc qua trusted fields như `static final`, record fields hay final instance fields trong hidden classes.
-- JVM có thể tối ưu các lần đọc sau, nhưng không có bảo đảm mọi lần `get()` đều được loại bỏ.
-- LazyConstant thread-safe và safe publication, nhưng supplier có thể làm các thread chờ; không có timeout/cancellation.
-- JDK 26 dùng JEP 526 Second Preview; JDK 27 dùng JEP 531 Third Preview. API JDK 27 đã bỏ `isInitialized()` và `orElse()` và thay đổi cách xử lý lỗi.
-- Khi production yêu cầu API ổn định, initialization-on-demand holder idiom vẫn là lựa chọn hợp lệ không cần preview.
+- `static final` does not automatically mean a constant variable; the JLS treats only `final` primitives or `String` initialized with a constant expression as constant variables.
+- A `static final` object reference is not a compile-time constant; the object can be mutable even though the reference cannot change.
+- `LazyConstant` creates the holder upfront, computes content on the first `get()`, and initializes content at most once.
+- JIT constant folding of `LazyConstant` is a runtime optimization, not `javac` executing the supplier at compile time.
+- To qualify for folding, a reference path from `static final` directly or through trusted fields such as `static final`, record fields, or final instance fields in hidden classes is required.
+- The JVM may optimize subsequent reads, yet there is no guarantee every `get()` is eliminated.
+- `LazyConstant` provides thread safety and safe publication, though the supplier can make threads wait; there is no timeout/cancellation.
+- JDK 26 uses JEP 526 Second Preview; JDK 27 uses JEP 531 Third Preview. The JDK 27 API removed `isInitialized()` and `orElse()` and changed error handling.
+- When production requires stable APIs, the initialization-on-demand holder idiom remains a valid option without preview.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526) — mục tiêu và thiết kế trong JDK 26.
-- [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531) — các thay đổi của preview trong JDK 27.
-- [LazyConstant, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html) — `of`, `get`, thread safety, failure behavior và điều kiện constant folding.
-- [LazyConstant, Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html) — API hiện tại, trusted fields và error state.
-- [Lazy Constants, Java SE 26 Core Libraries](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html) — so sánh eager/lazy initialization, constant folding và lazy collections.
-- [Lazy Constants, Java SE 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html) — API preview hiện hành và các lazy collection.
-- [JLS 26 §4.12.4 — final Variables](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.12.4) và [JLS 26 §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.29) — định nghĩa constant variable và constant expression.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) và [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — xác nhận trạng thái preview của Lazy Constants trong từng bản JDK.
+- [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526) — goals and design in JDK 26.
+- [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531) — preview changes in JDK 27.
+- [LazyConstant, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html) — `of`, `get`, thread safety, failure behavior, and constant folding conditions.
+- [LazyConstant, Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html) — current API, trusted fields, and error state.
+- [Lazy Constants, Java SE 26 Core Libraries](https://docs.oracle.com/en/java/javase/26/core/lazy-constants.html) — comparison of eager/lazy initialization, constant folding, and lazy collections.
+- [Lazy Constants, Java SE 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/lazy-constants.html) — current preview API and lazy collections.
+- [JLS 26 §4.12.4 — final Variables](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.12.4) and [JLS 26 §15.29 — Constant Expressions](https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.29) — definitions of constant variable and constant expression.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) and [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — confirming preview status of Lazy Constants in each JDK release.

@@ -1,10 +1,10 @@
-# Điều kiện tài nguyên triển khai `AutoCloseable` để dùng trong `try-with-resources` (Java)
+# Requirement for Resources to Implement `AutoCloseable` in `try-with-resources` (Java)
 
-## 1. Mục tiêu: giải phóng tài nguyên đúng lúc, kể cả khi có lỗi
+## 1. Goal: Releasing Resources on Time, Even on Errors
 
-Trong Java, một số đối tượng đại diện cho **tài nguyên phải được đóng** sau khi dùng: luồng đọc/ghi tệp, reader/writer, socket, kết nối cơ sở dữ liệu, statement/result set và một số tài nguyên do thư viện hoặc ứng dụng tự định nghĩa. Nếu không đóng đúng lúc, chương trình có thể giữ file descriptor, kết nối hoặc bộ nhớ native lâu hơn dự kiến.
+In Java, certain objects represent **resources that must be closed** after use: file read/write streams, readers/writers, sockets, database connections, statements/result sets, and custom resources defined by libraries or applications. If not closed on time, the program can hold onto file descriptors, connections, or native memory longer than intended.
 
-Từ **Java 7**, cú pháp **try-with-resources** giúp xác định một vùng sử dụng tài nguyên và yêu cầu Java tự gọi phương thức `close()` khi rời vùng đó:
+Since **Java 7**, the **try-with-resources** syntax defines a resource-usage block and instructs Java to automatically invoke `close()` when leaving that block:
 
 ```java
 import java.io.BufferedReader;
@@ -12,19 +12,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Đặt trong một phương thức có khai báo throws IOException.
+// Placed inside a method declaring throws IOException.
 try (BufferedReader reader = Files.newBufferedReader(Path.of("data.txt"))) {
     System.out.println(reader.readLine());
 }
 ```
 
-Đây là đoạn minh họa bên trong phương thức, không phải tệp Java chạy độc lập. Đường dẫn `data.txt` phải trỏ đến tệp thực tế. `Files.newBufferedReader` trả về `BufferedReader`, một tài nguyên có thể đóng; Java tự gọi `reader.close()` khi khối `try` kết thúc, dù kết thúc bình thường hay xảy ra ngoại lệ.
+This is an illustrative snippet inside a method, not a standalone runnable Java file. The path `data.txt` must point to an actual file. `Files.newBufferedReader` returns a `BufferedReader`, a closeable resource; Java automatically calls `reader.close()` when the `try` block exits, whether normally or due to an exception.
 
-**Điều kiện cốt lõi:** Kiểu tài nguyên được đặt trong phần khai báo tài nguyên của `try (...)` phải là kiểu **triển khai giao diện `java.lang.AutoCloseable` hoặc kiểu con của nó**. Đây là điều kiện ở thời điểm biên dịch, không chỉ là đối tượng “có một phương thức tên `close`”.
+**Core requirement:** A resource type placed in the resource specification of `try (...)` must be a type that **implements the `java.lang.AutoCloseable` interface or a subtype of it**. This is a compile-time requirement, not merely having an object “with a method named `close`”.
 
-## 2. `AutoCloseable` là gì?
+## 2. What Is `AutoCloseable`?
 
-`AutoCloseable` là một giao diện trong `java.lang`, nên không cần `import` riêng. Hợp đồng phương thức chính có dạng:
+`AutoCloseable` is an interface in `java.lang`, so no separate `import` is needed. Its primary method contract has the form:
 
 ```java
 public interface AutoCloseable {
@@ -32,16 +32,16 @@ public interface AutoCloseable {
 }
 ```
 
-Dòng trên minh họa chữ ký quan trọng của giao diện, không phải mã người học cần tự khai báo lại. Trong một lớp triển khai, `close()` phải là phương thức **`public`**, trả về `void` và không có tham số.
+The lines above illustrate the interface's key signature, not code learners need to redeclare. In an implementing class, `close()` must be a **`public`** method returning `void` with no parameters.
 
-Một đối tượng được chấp nhận làm tài nguyên trong `try-with-resources` khi **kiểu tĩnh** của khai báo hoặc biểu thức tài nguyên tương thích với `AutoCloseable`. Các trường hợp hợp lệ:
+An object is accepted as a resource in `try-with-resources` when the **static type** of the resource declaration or expression is compatible with `AutoCloseable`. Valid cases:
 
-- Lớp khai báo `implements AutoCloseable` trực tiếp.
-- Lớp triển khai một giao diện con của `AutoCloseable`, ví dụ `java.io.Closeable`.
-- Lớp kế thừa từ một lớp đã triển khai `AutoCloseable`.
-- Biến được khai báo bằng `AutoCloseable`, `Closeable` hoặc một kiểu con phù hợp và có đối tượng tương thích.
+- A class directly declares `implements AutoCloseable`.
+- A class implements a subinterface of `AutoCloseable`, such as `java.io.Closeable`.
+- A class extends a class that already implements `AutoCloseable`.
+- A variable is declared as `AutoCloseable`, `Closeable`, or a suitable subtype and holds a compatible object.
 
-Các trường hợp **không đủ điều kiện**:
+**Ineligible** cases:
 
 ```java
 class HasCloseMethod {
@@ -50,22 +50,22 @@ class HasCloseMethod {
     }
 }
 
-// Không biên dịch: HasCloseMethod không triển khai AutoCloseable.
+// Does not compile: HasCloseMethod does not implement AutoCloseable.
 // try (HasCloseMethod resource = new HasCloseMethod()) {
 //     System.out.println("work");
 // }
 ```
 
-Chỉ sở hữu một phương thức `close()` giống chữ ký không khiến lớp tự động là `AutoCloseable`. Java dùng **kiểu định danh** cho interface: lớp phải có quan hệ `implements`/`extends` phù hợp. Tương tự, nếu một đối tượng thực tế là `AutoCloseable` nhưng bạn lưu nó trong biến kiểu `Object`, biến đó không tự được phép đưa vào phần tài nguyên mà không biểu diễn đúng kiểu. Giải pháp tốt hơn là khai báo biến/kiểu API bằng `AutoCloseable` hay một kiểu con ngay từ đầu, thay vì ép kiểu thiếu an toàn.
+Merely having a `close()` method with a matching signature does not automatically make a class `AutoCloseable`. Java uses **nominal typing** for interfaces: the class must have an appropriate `implements`/`extends` relationship. Similarly, if an object actually is an `AutoCloseable` at runtime but you store it in a variable of type `Object`, that variable cannot be placed in the resource list without representing the proper type. A better solution is to declare the variable/API type as `AutoCloseable` or a subtype from the start, rather than performing unsafe casts.
 
-## 3. Tự viết lớp triển khai `AutoCloseable`
+## 3. Writing Your Own Class Implementing `AutoCloseable`
 
-Giả sử một đối tượng quản lý tài nguyên có thể đóng, cần làm hai việc:
+Suppose an object manages a closeable resource; two things are needed:
 
-1. Khai báo `implements AutoCloseable` và triển khai `public void close()`.
-2. Trong `close()`, **thực sự giải phóng hoặc hoàn tất** tài nguyên do đối tượng chịu trách nhiệm quản lý; chỉ in thông điệp không đủ cho một lớp quản lý tài nguyên thật.
+1. Declare `implements AutoCloseable` and implement `public void close()`.
+2. Inside `close()`, **actually release or finalize** the resources the object is responsible for managing; merely printing a message is not enough for a real resource-managing class.
 
-Ví dụ tối giản dùng để quan sát thứ tự hoạt động:
+Minimal example used to observe execution order:
 
 ```java
 class TrackedResource implements AutoCloseable {
@@ -87,17 +87,17 @@ class TrackedResource implements AutoCloseable {
 }
 ```
 
-Đây là **lớp minh họa**, chưa phải chương trình chạy độc lập; chương trình hoàn chỉnh xuất hiện ở mục 6. Vì `close()` trong ví dụ không ném checked exception, lớp có thể **không khai báo `throws Exception`** dù chữ ký của `AutoCloseable.close()` có khai báo.
+This is an **illustrative class**, not yet a standalone runnable program; a complete program appears in section 6. Because `close()` in the example throws no checked exceptions, the class can **omit `throws Exception`** even though `AutoCloseable.close()` declares it.
 
-Dùng lớp trong `try-with-resources`:
+Using the class in `try-with-resources`:
 
 ```java
 try (TrackedResource resource = new TrackedResource("A")) {
     resource.work();
-} // Java tự gọi resource.close() ở đây
+} // Java automatically calls resource.close() here
 ```
 
-Đầu ra:
+Output:
 
 ```text
 open A
@@ -105,42 +105,42 @@ work A
 close A
 ```
 
-Từ khóa `@Override` giúp compiler xác nhận bạn đang triển khai phương thức giao diện đúng chữ ký. `close()` nên được thiết kế rõ ràng: nếu không thể giải phóng tài nguyên, nên biểu đạt lỗi theo hợp đồng API thay vì âm thầm che giấu. Giao diện `AutoCloseable` **không tự triển khai hành vi đóng**; nhà phát triển lớp vẫn phải cài đặt đúng.
+The `@Override` annotation lets the compiler verify you are implementing the interface method with the exact signature. `close()` should be designed clearly: if releasing the resource fails, express the error per the API contract rather than silently hiding it. The `AutoCloseable` interface **does not implement closing behavior itself**; the class author must still implement it properly.
 
-### `close()` không bắt buộc ném `Exception`
+### `close()` Is Not Required to Throw `Exception`
 
-Ba kiểu triển khai sau đều có thể hợp lệ về chữ ký, với yêu cầu là phần thân đúng:
+All three implementations below can be signature-valid, provided their bodies are correct:
 
 ```java
 class SilentClose implements AutoCloseable {
     @Override
     public void close() {
-        // Đóng tài nguyên mà không khai báo checked exception.
+        // Close the resource without declaring checked exceptions.
     }
 }
 
 class FileLikeClose implements AutoCloseable {
     @Override
     public void close() throws java.io.IOException {
-        // Khi thất bại có thể ném IOException.
+        // On failure, can throw IOException.
     }
 }
 
 class BroadClose implements AutoCloseable {
     @Override
     public void close() throws Exception {
-        // Cho phép báo lỗi checked Exception theo hợp đồng rộng.
+        // Allows reporting checked Exception under a broad contract.
     }
 }
 ```
 
-Một phương thức override được phép khai báo **ít loại checked exception hơn**, hoặc không khai báo checked exception nào, so với `AutoCloseable.close()`. Khi thiết kế API, nên dùng loại ngoại lệ càng cụ thể càng tốt. Không cần ghi `throws Exception` chỉ vì giao diện gốc khai báo như vậy.
+An overriding method is allowed to declare **fewer checked exception types**, or no checked exceptions at all, compared to `AutoCloseable.close()`. When designing an API, use the most specific exception type possible. You do not need to write `throws Exception` just because the base interface declares it.
 
-## 4. Điều kiện của phần tài nguyên trong `try (...)`
+## 4. Requirements for the Resource Section in `try (...)`
 
-### 4.1. Khai báo và khởi tạo tài nguyên ngay trong ngoặc
+### 4.1. Declaring and Initializing a Resource Directly in Parentheses
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 try (TrackedResource resource = new TrackedResource("A")) {
@@ -148,13 +148,13 @@ try (TrackedResource resource = new TrackedResource("A")) {
 }
 ```
 
-Tài nguyên được tạo **trước khi chạy thân `try`**, rồi tự động được đóng khi vùng tài nguyên kết thúc. Khi khai báo như vậy, biến tài nguyên trong phạm vi quản lý được xem là `final`: không thể gán lại `resource` sang đối tượng khác bên trong khối. Tuy nhiên, đối tượng mà `resource` trỏ đến vẫn có thể có trạng thái thay đổi và có thể thực hiện các phương thức hợp lệ.
+The resource is created **before the `try` body runs**, then automatically closed when the resource block exits. When declared this way, the resource variable in the managed scope is treated as `final`: you cannot reassign `resource` to another object inside the block. However, the object that `resource` points to can still have mutable state and execute valid methods.
 
-Một biểu thức bình thường không được coi là khai báo tài nguyên nếu nó không đúng dạng cú pháp của phần tài nguyên. Ví dụ `try (new TrackedResource("A"))` không phải cú pháp khai báo tài nguyên hợp lệ cho trường hợp này: hãy dùng biến tài nguyên `try (TrackedResource r = new TrackedResource("A"))`.
+An ordinary expression is not treated as a resource declaration if it does not match the syntax of the resource specification. For example, `try (new TrackedResource("A"))` is not valid resource-declaration syntax here: use a resource variable `try (TrackedResource r = new TrackedResource("A"))`.
 
-### 4.2. Dùng nhiều tài nguyên
+### 4.2. Using Multiple Resources
 
-Các khai báo được ngăn bằng **dấu chấm phẩy `;`**, không dùng dấu phẩy:
+Declarations are separated by a **semicolon `;`**, not a comma:
 
 ```java
 try (TrackedResource first = new TrackedResource("A");
@@ -163,7 +163,7 @@ try (TrackedResource first = new TrackedResource("A");
 }
 ```
 
-Các tài nguyên được **khởi tạo từ trái sang phải** và **đóng theo thứ tự ngược lại**: đóng `B` trước, rồi đóng `A`. Điều này hữu ích khi tài nguyên phía sau phụ thuộc vào tài nguyên phía trước.
+Resources are **initialized from left to right** and **closed in reverse order**: `B` closes first, then `A` closes. This is helpful when a later resource depends on an earlier resource.
 
 ```text
 open A
@@ -173,11 +173,11 @@ close B
 close A
 ```
 
-Nếu khởi tạo tài nguyên thứ hai thất bại, những tài nguyên trước đó đã khởi tạo thành công vẫn được hệ thống đóng. Một đối tượng mà quá trình khởi tạo chưa thành công sẽ không được tự động đóng như một tài nguyên đã khai báo thành công; constructor/factory phải quản lý việc dọn dẹp phần tài nguyên nội bộ mà nó đã lấy được trước khi thất bại.
+If initializing the second resource fails, earlier resources that initialized successfully are still closed by the runtime. An object whose initialization did not complete is not automatically closed as a successfully declared resource; the constructor/factory must manage cleaning up any internal resources it acquired before failing.
 
-### 4.3. Dùng biến có sẵn (Java 9+)
+### 4.3. Using Existing Variables (Java 9+)
 
-Từ Java 9, có thể đưa **biến tài nguyên đã tồn tại** vào ngoặc `try` nếu đó là biến `final` hoặc *effectively final* (được gán giá trị theo cách thỏa quy tắc, và không bị gán lại):
+Since Java 9, an **already-existing resource variable** can be placed in the `try` parentheses if it is `final` or *effectively final* (assigned in a way that satisfies the rules and never reassigned):
 
 ```java
 TrackedResource existing = new TrackedResource("C");
@@ -187,13 +187,13 @@ try (existing) {
 }
 ```
 
-Biến `existing` được khai báo trước và không bị gán lại, nên hợp lệ trên Java 9+. Sau khi kết thúc `try`, biến vẫn tồn tại nếu còn trong phạm vi, nhưng **đối tượng đã được đóng**; không được giả định có thể dùng lại tài nguyên đang mở. Nếu bạn gán lại `existing` trước hoặc sau `try` theo cách khiến nó không còn effectively final, cú pháp này có thể không biên dịch.
+The variable `existing` is declared beforehand and never reassigned, so it is valid on Java 9+. After `try` finishes, the variable still exists if it remains in scope, yet **the object has already been closed**; do not assume you can continue using an open resource. If you reassign `existing` before or after `try` such that it is no longer effectively final, this syntax will fail to compile.
 
-**Phân biệt phiên bản:** Java 7 giới thiệu `try-with-resources` với khai báo tài nguyên trong ngoặc. Cú pháp viết ngắn `try (existing)` được bổ sung ở Java 9. Cả hai đều còn được dùng trên Java 17+ và các phiên bản Java hiện đại.
+**Version distinction:** Java 7 introduced `try-with-resources` with resource declarations inside the parentheses. The shorthand `try (existing)` syntax was added in Java 9. Both remain supported on Java 17+ and modern Java versions.
 
-### 4.4. Dùng `var` (Java 10+)
+### 4.4. Using `var` (Java 10+)
 
-Khi kiểu có thể suy luận rõ ràng, biến cục bộ khai báo trong ngoặc có thể dùng `var`:
+When the type can be clearly inferred, a local variable declared in the parentheses can use `var`:
 
 ```java
 try (var resource = new TrackedResource("D")) {
@@ -201,11 +201,11 @@ try (var resource = new TrackedResource("D")) {
 }
 ```
 
-`var` không làm thay đổi điều kiện kiểu: kiểu được suy luận vẫn phải là `AutoCloseable` hoặc kiểu con, và đối tượng vẫn được đóng tự động. Nên giữ tên biến và kiểu rõ ràng nếu điều đó giúp người đọc hiểu API hơn.
+`var` does not change the type requirement: the inferred type must still be `AutoCloseable` or a subtype, and the object is still closed automatically. Keep variable names and types explicit when doing so helps readers understand the API better.
 
-### 4.5. Tài nguyên bằng `null`
+### 4.5. A `null` Resource
 
-Một biến tài nguyên được khởi tạo `null` **không bị gọi `close()`**, nên chỉ riêng cơ chế đóng này không ném `NullPointerException`:
+A resource variable initialized to `null` **does not have `close()` called on it**, so the closing mechanism alone does not throw `NullPointerException`:
 
 ```java
 try (TrackedResource resource = null) {
@@ -213,11 +213,11 @@ try (TrackedResource resource = null) {
 }
 ```
 
-Đoạn trên in `body` rồi thoát; không có dòng `close ...`. Nhưng nếu thân `try` cố gọi `resource.work()` thì vẫn có `NullPointerException` như mọi tham chiếu `null` khác. Trong thiết kế thông thường, nên kiểm tra/đảm bảo tài nguyên không `null` thay vì dựa vào ngoại lệ đặc biệt này.
+The snippet above prints `body` and exits; there is no `close ...` line. However, if the `try` body attempts to call `resource.work()`, a `NullPointerException` still occurs just like with any other `null` reference. In normal design, validate/ensure resources are non-null rather than relying on this special-case behavior.
 
-## 5. `AutoCloseable` và `Closeable`: quan hệ kiểu và checked exception
+## 5. `AutoCloseable` and `Closeable`: Type Relationship and Checked Exceptions
 
-`java.io.Closeable` **kế thừa `AutoCloseable`**, với hợp đồng `close()` thường hẹp hơn:
+`java.io.Closeable` **extends `AutoCloseable`**, typically with a narrower `close()` contract:
 
 ```java
 public interface Closeable extends AutoCloseable {
@@ -226,39 +226,39 @@ public interface Closeable extends AutoCloseable {
 }
 ```
 
-Đây là **minh họa chữ ký**, không phải mã tự khai báo lại interface tiêu chuẩn.
+This is a **signature illustration**, not code to redeclare the standard interface.
 
-| Đặc điểm | `AutoCloseable` | `java.io.Closeable` |
+| Feature | `AutoCloseable` | `java.io.Closeable` |
 | --- | --- | --- |
-| Gói | `java.lang` | `java.io` |
-| Phương thức chính | `void close() throws Exception` | `void close() throws IOException` |
-| Tương thích `try-with-resources` | Có | Có vì kế thừa `AutoCloseable` |
-| Hành vi gọi `close()` lặp | Giao diện không bắt buộc idempotent | Hợp đồng `Closeable` quy định đóng lại sau khi đã đóng không có tác dụng |
-| Định hướng dùng | Giao diện tổng quát cho mọi loại tài nguyên | Đặc biệt phù hợp với tài nguyên I/O |
+| Package | `java.lang` | `java.io` |
+| Primary method | `void close() throws Exception` | `void close() throws IOException` |
+| `try-with-resources` compatible | Yes | Yes, because it extends `AutoCloseable` |
+| Repeated `close()` calls | Interface does not require idempotence | The `Closeable` contract specifies closing an already-closed resource has no effect |
+| Intended usage | General-purpose interface for all resource types | Specifically suited for I/O resources |
 
-Ví dụ các đối tượng đủ điều kiện thực tế trong JDK:
+Examples of eligible real-world types in the JDK:
 
-- `BufferedReader`, `InputStream`, `OutputStream`, `Reader`, `Writer`, `ZipFile` là các kiểu có thể đóng trong nhóm I/O (trực tiếp hoặc qua `Closeable`).
-- `java.sql.Connection`, `Statement` và `ResultSet` đều tương thích `AutoCloseable`; tùy API, `close()` có thể khai báo `SQLException`.
-- `java.util.stream.Stream` cũng hỗ trợ đóng, nhưng **không phải mọi Stream đều sở hữu tài nguyên cần đóng**. Một stream tạo từ nguồn I/O như `Files.lines(...)` cần được quản lý theo hợp đồng API.
+- `BufferedReader`, `InputStream`, `OutputStream`, `Reader`, `Writer`, and `ZipFile` are closeable types in the I/O group (directly or via `Closeable`).
+- `java.sql.Connection`, `Statement`, and `ResultSet` are all `AutoCloseable`-compatible; depending on the API, `close()` may declare `SQLException`.
+- `java.util.stream.Stream` also supports closing, though **not every Stream owns a resource requiring closing**. A stream created from an I/O source such as `Files.lines(...)` must be managed according to its API contract.
 
-Khi khai báo kiểu tĩnh rất rộng như `AutoCloseable`, compiler phải xét rằng `close()` **có thể ném `Exception`**:
+When declaring a very broad static type like `AutoCloseable`, the compiler must account for the fact that `close()` **may throw `Exception`**:
 
 ```java
 static void broadType(AutoCloseable resource) throws Exception {
-    try (resource) { // Java 9+, resource là tham số effectively final.
+    try (resource) { // Java 9+, resource is an effectively final parameter.
         System.out.println("using");
     }
 }
 ```
 
-Nếu biết tài nguyên chỉ có khả năng ném `IOException` khi đóng, sử dụng kiểu có chữ ký hẹp phù hợp sẽ cho hợp đồng checked exception rõ hơn. Không nên ép kiểu tùy tiện chỉ để bỏ kiểm tra checked exception; hãy chọn kiểu và phương thức `close()` chính xác ngay khi thiết kế lớp.
+If you know the resource can only throw `IOException` on close, using a type with an appropriately narrow signature provides a clearer checked-exception contract. Do not cast arbitrarily just to suppress checked-exception checks; choose the right type and `close()` signature when designing the class.
 
-## 6. Ví dụ đầy đủ Java 17+: thứ tự đóng và suppressed exception
+## 6. Complete Java 17+ Example: Close Order and Suppressed Exceptions
 
-Chương trình sau kết hợp **hai tài nguyên được đóng theo thứ tự ngược**, **tài nguyên có sẵn**, và **tình huống thân `try` cùng `close()` đều thất bại**. Phần `Tracked` chỉ in trạng thái nhằm quan sát hành vi, còn `Faulty` cố tình ném `IOException` để minh họa cách Java giữ nguyên nhân.
+The following program combines **two resources closed in reverse order**, **an existing resource**, and **a scenario where both the `try` body and `close()` fail**. `Tracked` merely prints state to observe behavior, while `Faulty` intentionally throws `IOException` to illustrate how Java preserves causes.
 
-Tạo tệp **`AutoCloseableDemo.java`**:
+Create the file **`AutoCloseableDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -319,14 +319,14 @@ public class AutoCloseableDemo {
 }
 ```
 
-Chạy bằng JDK 17+:
+Run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 AutoCloseableDemo.java
 java AutoCloseableDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 open A
@@ -342,43 +342,43 @@ primary: work failed
 suppressed: close failed
 ```
 
-Phân tích:
+Analysis:
 
-1. `first` rồi `second` được tạo theo thứ tự; khi thoát khối, `second.close()` được gọi trước `first.close()`.
-2. Biến `reused` tạo ngoài ngoặc và không bị gán lại. `try (reused)` hợp lệ vì Java 9+ cho phép biến tài nguyên existing effectively final.
-3. `faulty.work()` ném `IOException("work failed")`. Khi rời thân `try`, Java **vẫn gọi `faulty.close()`**, và `close()` tiếp tục ném `IOException("close failed")`.
-4. Trong trường hợp này, lỗi ở thân `try` được giữ làm ngoại lệ **chính**; lỗi khi đóng được đính kèm vào danh sách **suppressed exceptions** của lỗi chính. Phương thức `ex.getSuppressed()` trả những ngoại lệ bị đính kèm.
-5. Nếu thân `try` thành công nhưng `close()` thất bại, lỗi khi đóng có thể trở thành ngoại lệ thoát ra chính, chứ không nhất thiết là suppressed.
+1. `first` then `second` are created in order; upon exiting the block, `second.close()` is called before `first.close()`.
+2. The variable `reused` is created outside the parentheses and never reassigned. `try (reused)` is valid because Java 9+ allows existing effectively final resource variables.
+3. `faulty.work()` throws `IOException("work failed")`. When leaving the `try` body, Java **still calls `faulty.close()`**, and `close()` throws `IOException("close failed")`.
+4. In this case, the error in the `try` body is kept as the **primary** exception; the error on close is attached to the **suppressed exceptions** list of the primary error. `ex.getSuppressed()` returns those attached exceptions.
+5. If the `try` body succeeds but `close()` fails, the closing error can become the primary thrown exception rather than suppressed.
 
-Chương trình cố tình không mở tệp thật hoặc kết nối thật, để bạn có thể biên dịch và chạy ở bất kỳ môi trường JDK 17+ nào mà không cần cấu hình bên ngoài.
+The program intentionally opens no real files or connections so you can compile and run it in any JDK 17+ environment without external setup.
 
-## 7. Khi nào `close()` được gọi và thứ tự xử lý lỗi?
+## 7. When Is `close()` Called and in What Order Are Errors Handled?
 
-`try-with-resources` bảo đảm theo ngữ nghĩa Java thông thường rằng khi điều khiển rời khỏi thân `try`, hệ thống thực hiện việc đóng tài nguyên đã khởi tạo thành công:
+`try-with-resources` guarantees under normal Java semantics that when control leaves the `try` body, the runtime closes any successfully initialized resources:
 
-- Thân `try` chạy hết bình thường.
-- Thân `try` ném exception.
-- Thân `try` thực hiện `return`, `break` hoặc `continue` hợp lệ theo cấu trúc điều khiển.
-- Khởi tạo một tài nguyên **sau** thất bại: những tài nguyên trước đó đã khởi tạo thành công được đóng.
-- Có nhiều tài nguyên: chúng được đóng từ phải sang trái.
+- The `try` body completes normally.
+- The `try` body throws an exception.
+- The `try` body executes a valid `return`, `break`, or `continue` per control-flow rules.
+- Initialization of a **later** resource fails: earlier successfully initialized resources are closed.
+- There are multiple resources: they are closed from right to left.
 
-Quy tắc áp dụng trong luồng thực thi bình thường của JVM. Không nên diễn giải thành “luôn đóng ngay cả khi tiến trình bị hệ điều hành giết, JVM bị chấm dứt cưỡng bức hoặc máy mất điện”. Đó là lý do tài nguyên quan trọng vẫn cần cơ chế khôi phục hệ thống khi cần.
+These rules apply during normal JVM execution. They should not be interpreted as “always closes even if the process is killed by the OS, the JVM is forcibly terminated, or the machine loses power.” That is why critical resources still need system recovery mechanisms when required.
 
-### Ngoại lệ từ thân `try` và từ `close()`
+### Exceptions from the `try` Body and from `close()`
 
-| Tình huống | Ngoại lệ chính | Ngoại lệ suppressed |
+| Scenario | Primary Exception | Suppressed Exceptions |
 | --- | --- | --- |
-| Thân và `close` đều thành công | Không có | Không có |
-| Thân ném lỗi, `close` thành công | Lỗi từ thân | Không có do đóng |
-| Thân thành công, `close` ném lỗi | Lỗi từ `close` | Thường không có do thân |
-| Thân và `close` đều ném lỗi | Lỗi từ thân | Lỗi từ `close` |
-| Đóng nhiều tài nguyên và có nhiều lỗi đóng | Lỗi phát sinh đầu tiên trong quá trình đóng, nếu không có lỗi từ thân | Lỗi đóng tiếp theo được đính kèm |
+| Body and `close` both succeed | None | None |
+| Body throws error, `close` succeeds | Error from body | None from closing |
+| Body succeeds, `close` throws error | Error from `close` | Usually none from body |
+| Both body and `close` throw errors | Error from body | Error from `close` |
+| Closing multiple resources with multiple close errors | First error encountered during closing, if no body error | Subsequent close errors are attached |
 
-Bạn có thể đọc `Throwable.getSuppressed()` để phân biệt lỗi xuất hiện khi đóng. Trong ứng dụng thực tế, logging framework có thể in chuỗi suppressed khi hiển thị stack trace, nhưng đừng giả định mọi hệ thống log đều hiện các lỗi đó nếu không kiểm tra cấu hình.
+You can read `Throwable.getSuppressed()` to identify errors that occurred during closing. In real applications, logging frameworks may print suppressed chains when displaying a stack trace, though you should not assume every logging setup shows them without checking its configuration.
 
-### `catch` và `finally` diễn ra sau khi đóng
+### `catch` and `finally` Execute After Closing
 
-Với dạng:
+With the form:
 
 ```java
 try (Tracked r = new Tracked("X")) {
@@ -390,56 +390,56 @@ try (Tracked r = new Tracked("X")) {
 }
 ```
 
-Java gọi `r.close()` **trước khi** thực thi `catch`/`finally` gắn với câu lệnh `try-with-resources` đó. Vì vậy, khi cần log trạng thái lỗi đóng, `catch` đã nhận được ngoại lệ chính và danh sách suppressed nếu có. Đoạn minh họa trên phải được đặt trong cùng lớp có định nghĩa `Tracked`.
+Java calls `r.close()` **before** executing the `catch`/`finally` attached to that `try-with-resources` statement. Thus, when logging close failures, `catch` already has the primary exception and any suppressed list. The illustrative snippet above must be placed in a class that defines `Tracked`.
 
-### Trường hợp có ngoại lệ trong lúc tạo tài nguyên
+### When an Exception Occurs While Creating Resources
 
 ```text
-Khởi tạo A thành công
-Khởi tạo B thành công
-Khởi tạo C thất bại
+Initialize A succeeds
+Initialize B succeeds
+Initialize C fails
     |
-    +--> đóng B
-    +--> đóng A
-    +--> chuyển lỗi ra catch/điểm gọi
+    +--> close B
+    +--> close A
+    +--> propagate error to catch/caller
 ```
 
-Khối thân `try` không bắt đầu nếu một trong các tài nguyên chưa tạo được, nhưng các tài nguyên đã tạo trước đó vẫn được xử lý đóng. Nếu constructor của chính đối tượng C đã mở một tài nguyên nội bộ rồi ném lỗi *trước khi hoàn tất tạo đối tượng*, constructor đó phải chủ động dọn dẹp phần đã mở; không thể dựa vào `close()` của một đối tượng chưa được đăng ký thành công trong phần tài nguyên.
+The `try` body does not start if one of the resources cannot be created, yet previously created resources are still closed. If C's constructor itself opened an internal resource and then threw an error *before finishing object creation*, that constructor must proactively clean up what it opened; you cannot rely on `close()` of an object that was never successfully registered in the resource list.
 
-## 8. Điều kiện biên dịch và các lỗi thường gặp
+## 8. Compilation Requirements and Common Mistakes
 
-| Cách viết / giả định | Kết quả | Cách đúng |
+| Pattern / Assumption | Result | Correct Approach |
 | --- | --- | --- |
-| `try (String s = "text") { ... }` | Không biên dịch: `String` không phải `AutoCloseable` | Chọn lớp triển khai `AutoCloseable` |
-| Lớp chỉ có phương thức `close` nhưng không `implements AutoCloseable` | Không đủ điều kiện kiểu | Triển khai `AutoCloseable` hoặc dùng kiểu con |
-| `class X implements AutoCloseable` nhưng quên triển khai `close()` ở lớp cụ thể | Không biên dịch, trừ khi là lớp `abstract` hoặc kế thừa triển khai hợp lệ | Thêm `public void close()` |
-| `close()` không `public` | Không thể thực hiện đúng phương thức giao diện `public` | Khai báo `public void close()` |
-| `try (int number = 1)` | `int` không phải tài nguyên đóng được | Đưa biến số thông thường vào thân `try`, không đặt ở phần tài nguyên |
-| `try (first, second)` | Dấu phẩy không phải dấu phân tách tài nguyên | Dùng `;` giữa các khai báo/biểu thức tài nguyên |
-| `try (resource)` với biến bị gán lại | Có thể không biên dịch vì biến không effectively final | Dùng biến ổn định hoặc khai báo tài nguyên mới trong `try (...)` |
-| Không bắt/khai báo `Exception` khi resource có kiểu `AutoCloseable` chung | Compiler có thể báo checked exception từ `close()` | Xử lý/khai báo đúng các lỗi của `close()` theo kiểu tĩnh |
-| Cho rằng `close()` được gọi theo thứ tự khai báo | Sai khi có nhiều tài nguyên | Đóng theo thứ tự ngược |
-| Chỉ ghi log ngoại lệ chính, bỏ qua suppressed | Mất thông tin lỗi khi đóng | Kiểm tra `getSuppressed()` khi chẩn đoán |
-| Dùng `List` hoặc `String` như tài nguyên vì “có dữ liệu” | Collection/chuỗi thường không quản lý tài nguyên cần đóng | Chỉ đưa đối tượng đóng được theo hợp đồng `AutoCloseable` |
-| Giả định `AutoCloseable.close()` luôn idempotent | Giao diện tổng quát không yêu cầu | Thiết kế cụ thể phải định nghĩa hành vi đóng lặp |
+| `try (String s = "text") { ... }` | Does not compile: `String` is not `AutoCloseable` | Choose a class implementing `AutoCloseable` |
+| Class has a `close` method without `implements AutoCloseable` | Fails type requirement | Implement `AutoCloseable` or use a subtype |
+| `class X implements AutoCloseable` but forgets `close()` on a concrete class | Does not compile unless `abstract` or inheriting a valid implementation | Add `public void close()` |
+| Non-`public` `close()` | Cannot properly implement a `public` interface method | Declare `public void close()` |
+| `try (int number = 1)` | `int` is not a closeable resource | Place ordinary numeric variables in the `try` body, not in the resource header |
+| `try (first, second)` | Comma is not a resource separator | Use `;` between resource declarations/expressions |
+| `try (resource)` with a reassigned variable | May fail to compile because the variable is not effectively final | Use a stable variable or declare a new resource inside `try (...)` |
+| Failing to catch/declare `Exception` when the resource has generic `AutoCloseable` type | Compiler may report a checked exception from `close()` | Handle/declare `close()` errors properly based on static type |
+| Assuming `close()` is called in declaration order | Wrong when there are multiple resources | Closes in reverse order |
+| Logging only the primary exception, ignoring suppressed | Loses closing failure details | Inspect `getSuppressed()` when diagnosing |
+| Using `List` or `String` as resources because they “hold data” | Collections/strings usually do not manage closeable resources | Only include objects closeable under the `AutoCloseable` contract |
+| Assuming `AutoCloseable.close()` is always idempotent | The general interface does not require it | Concrete designs must define repeated-close behavior |
 
-**Lưu ý quan trọng về checked exception:** Dù `AutoCloseable.close()` khai báo `throws Exception`, lớp của bạn có thể override với `throws IOException` hoặc không `throws`. Compiler xét kiểu của biến tài nguyên và chữ ký `close()` của kiểu đó. Vì thế, khi thiết kế kiểu riêng, khai báo ngoại lệ hẹp vừa đủ thường giúp code sử dụng `try-with-resources` dễ kiểm tra hơn.
+**Important note on checked exceptions:** Even though `AutoCloseable.close()` declares `throws Exception`, your class can override it with `throws IOException` or no `throws` at all. The compiler checks the resource variable's type and that type's `close()` signature. Therefore, when designing custom types, declaring a suitably narrow exception type generally makes code using `try-with-resources` easier to verify.
 
-Không nên thay try-with-resources bằng việc dựa vào `finalize()` hoặc chờ bộ thu gom rác: thu gom rác không có nghĩa việc đóng tài nguyên sẽ diễn ra đúng thời điểm, còn finalization là cơ chế không thích hợp cho quản lý tài nguyên hiện đại. Cách quản lý rõ ràng là đóng có cấu trúc qua `try-with-resources`.
+Never replace `try-with-resources` by relying on `finalize()` or waiting for the garbage collector: garbage collection does not mean resources will close on time, and finalization is unsuitable for modern resource management. The clear approach is structured closing via `try-with-resources`.
 
-## 9. Thiết kế `AutoCloseable` đúng cho tài nguyên thật
+## 9. Designing `AutoCloseable` Properly for Real Resources
 
-Khi tạo lớp quản lý socket, giao dịch, stream hoặc một phiên làm việc, việc `implements AutoCloseable` mới là **điều kiện cú pháp**. Phần quan trọng hơn là **hợp đồng vòng đời**:
+When building a class that manages a socket, transaction, stream, or session, `implements AutoCloseable` is only the **syntactic requirement**. More important is the **lifecycle contract**:
 
-1. **Quyền sở hữu rõ ràng:** đối tượng `close()` được quyền giải phóng những tài nguyên nào? Nếu nhiều đối tượng cùng chia sẻ một tài nguyên, không để một phía đóng bất ngờ khiến phía kia hỏng.
-2. **Đóng đúng thứ tự:** nếu một tài nguyên bao bọc tài nguyên khác, quy định đối tượng nào chịu trách nhiệm đóng đối tượng bên dưới. Tránh đóng trùng khi đã giao ownership cho wrapper.
-3. **Giới hạn sử dụng sau đóng:** đa số tài nguyên có trạng thái "closed"; các phương thức sử dụng cần kiểm tra trạng thái và báo lỗi phù hợp. Giao diện `AutoCloseable` không tự bảo vệ đối tượng khỏi bị gọi sau đóng.
-4. **Đóng lại:** cân nhắc cài đặt idempotent để tránh giải phóng lặp hoặc phát sinh lỗi khó đoán. Đây là *khuyến nghị thiết kế*, không phải yêu cầu bắt buộc của `AutoCloseable`.
-5. **Báo lỗi đúng kiểu:** nếu đóng thất bại, chọn checked/unchecked exception phù hợp; giữ ngữ cảnh để có thể chẩn đoán, nhưng không lạm dụng `throws Exception` quá rộng.
-6. **An toàn luồng:** `try-with-resources` tự quản lý phạm vi một lời gọi, **không tự làm đối tượng thread-safe**. Nếu tài nguyên được chia sẻ giữa các luồng, cần quy tắc phối hợp và ownership riêng.
-7. **Khởi tạo thất bại:** nếu constructor/factory chiếm giữ nhiều tài nguyên rồi thất bại giữa chừng, phải dọn dẹp phần đã mở trước khi ném lỗi; không giao trách nhiệm này cho `try` khi chưa trả về tài nguyên thành công.
+1. **Clear ownership:** which resources is `close()` permitted to release? If multiple objects share a resource, prevent one side from unexpectedly closing it and breaking the other.
+2. **Proper close order:** if one resource wraps another, specify which object is responsible for closing the underlying one. Avoid duplicate closes once ownership has been handed to the wrapper.
+3. **Restrict post-close usage:** most resources have a "closed" state; operational methods should check state and report appropriate errors. `AutoCloseable` does not automatically protect an object from calls after closing.
+4. **Re-closing:** consider making `close()` idempotent to avoid duplicate releases or unpredictable errors. This is a *design recommendation*, not a mandatory requirement of `AutoCloseable`.
+5. **Typed error reporting:** if closing fails, choose appropriate checked/unchecked exceptions; preserve context for diagnosis, but avoid overusing overly broad `throws Exception`.
+6. **Thread safety:** `try-with-resources` manages the scope of a single execution path and **does not automatically make objects thread-safe**. If a resource is shared across threads, separate coordination and ownership rules are needed.
+7. **Initialization failure:** if a constructor/factory acquires multiple resources and fails partway through, it must clean up already-opened parts before throwing; do not delegate that responsibility to `try` when a resource was never successfully returned.
 
-Mẫu triển khai trạng thái đơn giản:
+Simple stateful implementation template:
 
 ```java
 class SessionResource implements AutoCloseable {
@@ -449,7 +449,7 @@ class SessionResource implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("Resource already closed");
         }
-        // Xử lý tài nguyên thực tế.
+        // Perform actual resource work.
     }
 
     @Override
@@ -458,16 +458,16 @@ class SessionResource implements AutoCloseable {
             return;
         }
         closed = true;
-        // Giải phóng tài nguyên do đối tượng sở hữu.
+        // Release resources owned by this object.
     }
 }
 ```
 
-Đoạn trên là **khung minh họa**, chưa quản lý tài nguyên I/O thực. Trạng thái `closed` giúp thể hiện vòng đời; khi làm việc với tài nguyên thật, cần quyết định khi nào đánh dấu đã đóng, xử lý lỗi giải phóng từng bước, và đồng bộ truy cập nếu có nhiều luồng. Không nên dùng đoạn này như thư viện tài nguyên hoàn chỉnh nếu chưa triển khai chính sách đóng cụ thể.
+The snippet above is an **illustrative skeleton**, not yet managing real I/O resources. The `closed` state represents the lifecycle; when working with real resources, you must decide when to mark closed, handle step-by-step release errors, and synchronize access if multiple threads are involved. Do not use this snippet as a complete resource library without implementing a concrete closing policy.
 
-## 10. Bài tập thực hành và đáp án
+## 10. Practice Exercises and Answers
 
-**Bài 1.** Lớp sau có đủ điều kiện dùng trong try-with-resources không?
+**Exercise 1.** Is the following class eligible for use in try-with-resources?
 
 ```java
 class Timer {
@@ -477,9 +477,9 @@ class Timer {
 }
 ```
 
-**Bài 2.** Viết lớp `TimerResource` đủ điều kiện dùng trong `try (...)`, tự in `"closed"` khi đóng và không khai báo checked exception.
+**Exercise 2.** Write a `TimerResource` class eligible for use in `try (...)` that prints `"closed"` on close and declares no checked exceptions.
 
-**Bài 3.** Đoán thứ tự đầu ra:
+**Exercise 3.** Predict the output order:
 
 ```java
 try (Tracked a = new Tracked("A");
@@ -488,16 +488,16 @@ try (Tracked a = new Tracked("A");
 }
 ```
 
-**Bài 4.** Tại sao một tài nguyên có kiểu khai báo `AutoCloseable` có thể khiến compiler yêu cầu `throws Exception`, trong khi cùng đối tượng đó được truy cập qua kiểu cụ thể có `close()` không khai báo checked exception thì không?
+**Exercise 4.** Why can a resource declared with type `AutoCloseable` cause the compiler to require `throws Exception`, whereas accessing the same object via a concrete type whose `close()` declares no checked exceptions does not?
 
-**Bài 5.** Thân `try` ném `IOException("read failed")`, còn `close()` ném `IOException("close failed")`. Lỗi nào là ngoại lệ chính? Tìm lỗi còn lại bằng phương thức nào?
+**Exercise 5.** The `try` body throws `IOException("read failed")`, while `close()` throws `IOException("close failed")`. Which error is the primary exception? Which method retrieves the remaining error?
 
-**Bài 6.** Có thể dùng `try (existing)` với biến local đã tạo trước khối `try` trên Java 17 không? Điều kiện về phép gán lại là gì?
+**Exercise 6.** Can `try (existing)` be used with a local variable created before the `try` block on Java 17? What is the rule regarding reassignment?
 
-### Đáp án
+### Answers
 
-1. **Không.** Lớp `Timer` chỉ có phương thức tên `close` mà không triển khai `AutoCloseable` hay kiểu con; điều kiện kiểu không được đáp ứng.
-2. Ví dụ:
+1. **No.** `Timer` merely has a method named `close` without implementing `AutoCloseable` or a subtype; the type requirement is not satisfied.
+2. Example:
 
    ```java
    class TimerResource implements AutoCloseable {
@@ -508,10 +508,10 @@ try (Tracked a = new Tracked("A");
    }
    ```
 
-   Dùng `try (TimerResource timer = new TimerResource()) { ... }` để Java tự gọi `close()`.
-3. `open A`, `open B`, `body`, `close B`, `close A` theo đúng thứ tự tạo trái–phải và đóng phải–trái của lớp `Tracked` trong ví dụ hoàn chỉnh.
-4. Compiler xét **kiểu tĩnh** của tài nguyên. `AutoCloseable.close()` khai báo `throws Exception`, nhưng override ở lớp cụ thể có thể hẹp hơn hoặc không ném checked exception.
-5. `read failed` là ngoại lệ chính; `close failed` được đính kèm, xem qua `ex.getSuppressed()`.
-6. **Có từ Java 9 trở lên** (Java 17 đáp ứng). Biến có sẵn phải là `final` hoặc *effectively final*, nghĩa là không bị gán lại theo cách làm mất điều kiện của biến tài nguyên.
+   Use `try (TimerResource timer = new TimerResource()) { ... }` so Java automatically invokes `close()`.
+3. `open A`, `open B`, `body`, `close B`, `close A` following the left-to-right creation and right-to-left closing order of the `Tracked` class in the full example.
+4. The compiler checks the **static type** of the resource. `AutoCloseable.close()` declares `throws Exception`, whereas an override in a concrete class may be narrower or throw no checked exceptions.
+5. `read failed` is the primary exception; `close failed` is attached and inspected via `ex.getSuppressed()`.
+6. **Yes, from Java 9 onward** (Java 17 qualifies). The existing variable must be `final` or *effectively final*, meaning it is never reassigned in a way that invalidates it as a resource variable.
 
-**Tổng kết:** Tài nguyên của `try-with-resources` phải có kiểu triển khai `AutoCloseable` (hoặc kiểu con), chứ không chỉ có phương thức tên `close()`. Phương thức `close()` thực sự phải quản lý vòng đời tài nguyên. Java tự đóng các tài nguyên đã khởi tạo thành công khi rời vùng `try`, theo thứ tự ngược, và giữ lỗi đóng trong **suppressed exceptions** khi phù hợp. Từ Java 7 đến Java hiện đại, đây vẫn là cách chuẩn, rõ ràng để quản lý vòng đời tài nguyên có thể đóng.
+**Summary:** A `try-with-resources` resource must have a type implementing `AutoCloseable` (or a subtype), not merely a method named `close()`. The `close()` method must genuinely manage the resource lifecycle. Java automatically closes successfully initialized resources upon exiting the `try` block, in reverse order, and preserves closing errors in **suppressed exceptions** when appropriate. From Java 7 through modern Java, this remains the standard, clear way to manage closeable resource lifecycles.

@@ -1,31 +1,31 @@
-# Channel, ByteBuffer và truy cập tệp theo vị trí
+# Channels, ByteBuffer, and Positional File Access
 
-Khi làm việc với tệp trong Java 27, không phải lúc nào ứng dụng cũng chỉ đọc toàn bộ tệp rồi ghi lại từ đầu. Các hệ thống lưu bản ghi nhị phân, bộ chỉ mục, dữ liệu dung lượng lớn hoặc cấu trúc có *header* thường cần đọc và sửa **một vùng byte tại offset cụ thể**. Java NIO cung cấp `FileChannel` và `ByteBuffer` cho nhu cầu này.
+When working with files in Java 27, an application does not always read an entire file and rewrite it from scratch. Systems storing binary records, indexes, large datasets, or structures with *headers* often need to read and modify **a byte region at a specific offset**. Java NIO provides `FileChannel` and `ByteBuffer` for this purpose.
 
-Bài học thuộc chương **Tệp và nhập xuất** của module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung tập trung vào API chính thức và còn được hỗ trợ trong Java SE 27, tránh các kỹ thuật I/O đã lỗi thời. Bạn sẽ học cách quản lý trạng thái buffer, phân biệt truy cập tuần tự và truy cập theo vị trí (*positional I/O*), đọc/ghi đủ byte, và xử lý tài nguyên, độ bền dữ liệu một cách có chủ đích.
+This lesson belongs to the **File and I/O** chapter of the **JAVA_VERSION_JAVA27 — Java 27 and Related Topics** module. It focuses on official, supported APIs in Java SE 27, avoiding obsolete I/O techniques. You will learn how to manage buffer state, distinguish sequential access from *positional I/O*, read and write complete byte counts, and handle resources and data durability deliberately.
 
-## 1. Từ `Path` đến `FileChannel` và `ByteBuffer`
+## 1. From `Path` to `FileChannel` and `ByteBuffer`
 
-Ba thành phần giữ ba trách nhiệm khác nhau:
+Three components hold three distinct responsibilities:
 
-- **`Path`** thuộc `java.nio.file`, mô tả vị trí tệp trong hệ thống tệp.
-- **`FileChannel`** thuộc `java.nio.channels`, kết nối với tệp để đọc, ghi, thay đổi vị trí, kiểm tra kích thước, khóa vùng, ánh xạ hoặc chuyển dữ liệu.
-- **`ByteBuffer`** thuộc `java.nio`, giữ các byte dùng làm nguồn của thao tác ghi hoặc đích của thao tác đọc. Buffer có các chỉ số `position` và `limit` của **chính buffer**.
+- **`Path`** in `java.nio.file`, describing the file's location in the file system.
+- **`FileChannel`** in `java.nio.channels`, connecting to the file to read, write, change position, check size, lock regions, map regions, or transfer data.
+- **`ByteBuffer`** in `java.nio`, holding bytes used as the source of a write or the destination of a read. A buffer maintains its **own** `position` and `limit` indices.
 
 ```mermaid
 flowchart LR
-    A["Path: vị trí tệp"] --> B["FileChannel: kết nối I/O"]
-    B <-->|"read / write"| C["ByteBuffer: vùng byte"]
-    B <-->|"offset byte"| D["Tệp trên đĩa"]
+    A["Path: file location"] --> B["FileChannel: I/O connection"]
+    B <-->|"read / write"| C["ByteBuffer: byte region"]
+    B <-->|"byte offset"| D["File on disk"]
 ```
 
-Luồng thường gặp khi đọc: `FileChannel.read(buffer)` chuyển dữ liệu **từ tệp vào buffer**, rồi chương trình lấy byte từ buffer bằng `get()`. Khi ghi: chương trình đưa byte vào buffer bằng `put()`, chuyển buffer sang chế độ đọc bằng `flip()`, rồi gọi `FileChannel.write(buffer)`.
+Typical reading flow: `FileChannel.read(buffer)` transfers data **from the file into the buffer**, then the program retrieves bytes from the buffer via `get()`. When writing: the program places bytes into the buffer via `put()`, switches the buffer to read mode via `flip()`, and calls `FileChannel.write(buffer)`.
 
-Nếu chỉ cần xử lý tệp văn bản nhỏ, `Files.readString(path)` và `Files.writeString(path, text)` thường đơn giản, dễ bảo trì hơn. Chọn `FileChannel` khi có yêu cầu thực sự về **offset, bản ghi nhị phân, chuyển dữ liệu, dung lượng hoặc kiểm soát I/O**.
+If you only need to handle small text files, `Files.readString(path)` and `Files.writeString(path, text)` are usually simpler and easier to maintain. Choose `FileChannel` when you genuinely require **offsets, binary records, data transfers, large volumes, or fine-grained I/O control**.
 
-## 2. Mở và đóng `FileChannel` đúng cách
+## 2. Opening and Closing `FileChannel` Properly
 
-Tạo channel qua `FileChannel.open(Path, OpenOption...)`, chỉ rõ quyền đọc/ghi và chính sách tạo hoặc cắt ngắn tệp:
+Create a channel via `FileChannel.open(Path, OpenOption...)`, explicitly specifying read/write access and creation or truncation policies:
 
 ```java
 import java.nio.channels.FileChannel;
@@ -40,41 +40,41 @@ try (FileChannel channel = FileChannel.open(
         StandardOpenOption.WRITE,
         StandardOpenOption.CREATE)) {
 
-    System.out.println("Kích thước: " + channel.size());
-    System.out.println("Vị trí: " + channel.position());
+    System.out.println("Size: " + channel.size());
+    System.out.println("Position: " + channel.position());
 }
 ```
 
-`try-with-resources` tự đóng channel dù thân khối kết thúc bình thường hoặc ném ngoại lệ. Các thao tác I/O có thể ném `IOException`; phương thức chứa ví dụ cần khai báo `throws IOException` hoặc xử lý ngoại lệ đúng ngữ cảnh.
+`try-with-resources` closes the channel automatically whether the block finishes normally or throws an exception. I/O operations can throw `IOException`; the enclosing method must declare `throws IOException` or handle exceptions appropriately for its context.
 
-| Tùy chọn | Ý nghĩa | Điểm cần lưu ý |
+| Option | Meaning | Points to note |
 |---|---|---|
-| `READ` | Mở để đọc | Không cho phép ghi nếu không có quyền tương ứng |
-| `WRITE` | Mở để ghi | Không mặc nhiên cho phép đọc |
-| `CREATE` | Tạo tệp nếu chưa tồn tại | Không xóa dữ liệu của tệp đã tồn tại |
-| `CREATE_NEW` | Chỉ tạo nếu chưa có tệp | Báo lỗi khi tệp đã tồn tại; thích hợp để tránh ghi đè vô ý |
-| `TRUNCATE_EXISTING` | Cắt tệp đã tồn tại về 0 byte khi mở để ghi | **Mất nội dung cũ**; không dùng khi muốn sửa một vùng |
-| `APPEND` | Ghi thêm ở cuối tệp | Không phù hợp cho cập nhật offset tùy ý |
-| `SYNC` / `DSYNC` | Yêu cầu đồng bộ nội dung và/hoặc metadata theo hợp đồng API | Có thể tăng chi phí I/O |
+| `READ` | Open for reading | Does not allow writing without the corresponding option |
+| `WRITE` | Open for writing | Does not implicitly allow reading |
+| `CREATE` | Create the file if it does not exist | Does not erase existing file data |
+| `CREATE_NEW` | Create only if no file exists | Fails if the file already exists; useful to prevent accidental overwrites |
+| `TRUNCATE_EXISTING` | Truncate an existing file to 0 bytes when opened for writing | **Loses old content**; do not use when modifying a region in place |
+| `APPEND` | Append writes at the end of the file | Unsuitable for arbitrary offset updates |
+| `SYNC` / `DSYNC` | Request synchronization of content and/or metadata per the API contract | May increase I/O overhead |
 
-Khi không truyền tùy chọn cho `FileChannel.open(path)`, hành vi mặc định là mở tệp hiện có để đọc. Trong mã dễ bảo trì, chỉ rõ `READ` hoặc `WRITE` theo mục đích.
+When no options are passed to `FileChannel.open(path)`, the default behavior opens an existing file for reading. In maintainable code, specify `READ` or `WRITE` explicitly according to intent.
 
-**Chú ý:** hiệu ứng của `write(buffer, position)` trong chế độ `APPEND` là *unspecified* theo đặc tả `FileChannel`. Không kết hợp lối ghi append với một thuật toán sửa bản ghi theo vị trí.
+**Note:** the effect of `write(buffer, position)` in `APPEND` mode is *unspecified* per the `FileChannel` specification. Do not combine append mode with positional record updates.
 
-## 3. ByteBuffer có `capacity`, `position` và `limit`
+## 3. ByteBuffer Has `capacity`, `position`, and `limit`
 
-Một `ByteBuffer` không chỉ là `byte[]`. Buffer có ba chỉ số cơ bản:
+A `ByteBuffer` is more than a `byte[]`. It has three fundamental indices:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `capacity` | Sức chứa cố định, tính bằng byte |
-| `position` | Vị trí byte kế tiếp sẽ được đọc/ghi bằng thao tác *relative* |
-| `limit` | Biên trên, không được đọc/ghi bằng thao tác relative tại hoặc vượt quá giá trị này |
-| `remaining()` | `limit - position`: số byte còn lại trong vùng đang hoạt động |
-| `hasRemaining()` | Có byte chưa xử lý giữa position và limit hay không |
-| `mark` | Vị trí tùy chọn để có thể `reset()`; không phải dữ liệu của tệp |
+| `capacity` | Fixed storage capacity, in bytes |
+| `position` | Index of the next byte to be read or written by a *relative* operation |
+| `limit` | Upper bound; relative operations cannot read or write at or beyond this index |
+| `remaining()` | `limit - position`: number of remaining bytes in the active region |
+| `hasRemaining()` | Whether unprocessed bytes exist between position and limit |
+| `mark` | Optional saved position for `reset()`; not part of the file's data |
 
-Điều kiện luôn được duy trì: `0 <= position <= limit <= capacity`.
+Invariant always maintained: `0 <= position <= limit <= capacity`.
 
 ```java
 import java.nio.ByteBuffer;
@@ -92,9 +92,9 @@ System.out.println(buffer.position());  // 2
 System.out.println(buffer.remaining()); // 6
 ```
 
-Sau hai lần `put`, vùng đã có dữ liệu nằm ở các chỉ số 0 và 1, nhưng `position` hiện là 2. Nếu gọi `get()` ngay, thao tác sẽ đọc byte ở vị trí 2, **không tự quay về byte đầu**.
+After two `put` calls, populated data sits at indices 0 and 1, while `position` is now 2. Calling `get()` immediately would read the byte at index 2 rather than **automatically returning to the first byte**.
 
-### 3.1. `flip()`, `clear()` và `rewind()`
+### 3.1. `flip()`, `clear()`, and `rewind()`
 
 ```java
 ByteBuffer data = ByteBuffer.allocate(8);
@@ -106,61 +106,61 @@ data.flip(); // position = 0, limit = 2.
 System.out.println(data.get()); // 10
 System.out.println(data.get()); // 20
 
-data.rewind(); // position = 0, giữ nguyên limit = 2.
+data.rewind(); // position = 0, keeps limit = 2.
 System.out.println(data.get()); // 10
 
 data.clear();  // position = 0, limit = capacity = 8.
 ```
 
-**Ý nghĩa các thao tác:**
+**Meaning of these operations:**
 
-- `flip()`: chuyển sau bước **đổ dữ liệu vào** buffer sang bước **đọc dữ liệu hiện có**. Nó đặt `limit = position` cũ, rồi `position = 0`.
-- `clear()`: chuẩn bị buffer để **nhận dữ liệu mới**, đặt `position = 0` và `limit = capacity`.
-- `rewind()`: đặt `position = 0` nhưng giữ `limit`, phù hợp khi cần đọc lại cùng nội dung.
-- Cả ba không tự đọc/ghi tệp; chỉ thay đổi **trạng thái chỉ số** của buffer.
-- `clear()` **không xóa dữ liệu vật lý** đang nằm trong vùng nhớ. Không dùng nó như một thao tác bảo mật để xóa byte nhạy cảm.
+- `flip()`: switches from **filling data into** the buffer to **reading existing data**. It sets `limit` to the previous `position`, then sets `position = 0`.
+- `clear()`: prepares the buffer to **receive new data**, setting `position = 0` and `limit = capacity`.
+- `rewind()`: sets `position = 0` while keeping `limit`, useful when re-reading the same content.
+- None of the three reads or writes the file itself; they only change the buffer's **index state**.
+- `clear()` **does not erase physical bytes** in memory. Never use it as a security measure to wipe sensitive bytes.
 
-### 3.2. `compact()` giữ phần chưa tiêu thụ
+### 3.2. `compact()` Preserves Unconsumed Bytes
 
-`compact()` đặc biệt hữu ích khi một lần xử lý hoặc ghi chưa dùng hết dữ liệu trong buffer. Nó đưa các byte từ `position` hiện tại đến `limit` về đầu buffer, đặt `position` bằng số byte được giữ, rồi `limit = capacity`.
+`compact()` is especially useful when a processing or write step did not consume all bytes in the buffer. It copies bytes from the current `position` up to `limit` to the start of the buffer, sets `position` to the number of preserved bytes, and sets `limit = capacity`.
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(6);
 buffer.put(new byte[] {1, 2, 3, 4});
 buffer.flip();                  // position=0, limit=4.
 
-buffer.get();                   // Đã đọc 1.
-buffer.get();                   // Đã đọc 2; position=2.
-buffer.compact();               // Giữ [3, 4] ở đầu, position=2, limit=6.
+buffer.get();                   // Read 1.
+buffer.get();                   // Read 2; position=2.
+buffer.compact();               // Keep [3, 4] at start, position=2, limit=6.
 
 buffer.put((byte) 5);
-buffer.flip();                  // Chuẩn bị đọc [3, 4, 5].
+buffer.flip();                  // Prepare to read [3, 4, 5].
 
 while (buffer.hasRemaining()) {
     System.out.println(buffer.get());
 }
-// In lần lượt 3, 4, 5.
+// Prints 3, 4, 5 in order.
 ```
 
-Không dùng `clear()` nếu vẫn cần các byte chưa tiêu thụ; thao tác đó chỉ đặt lại các con trỏ và sẽ cho phép ghi đè vùng còn dữ liệu chưa xử lý.
+Do not call `clear()` if unconsumed bytes are still needed; doing so resets pointers and allows overwriting unprocessed data.
 
-### 3.3. Relative và absolute `get`/`put`
+### 3.3. Relative vs. Absolute `get`/`put`
 
-`get()`/`put(value)` **thay đổi buffer position**. Ngược lại, `get(index)`/`put(index, value)` truy cập theo chỉ số tuyệt đối trong **buffer**, không làm thay đổi position.
+`get()`/`put(value)` **advance the buffer position**. By contrast, `get(index)`/`put(index, value)` access an absolute index within the **buffer** without modifying `position`.
 
 ```java
 ByteBuffer flags = ByteBuffer.allocate(4);
-flags.put(0, (byte) 7);       // Absolute put; position vẫn bằng 0.
+flags.put(0, (byte) 7);       // Absolute put; position stays 0.
 
-System.out.println(flags.get(0));  // 7; position vẫn bằng 0.
+System.out.println(flags.get(0));  // 7; position stays 0.
 System.out.println(flags.position()); // 0
 ```
 
-**Phân biệt:** `buffer.get(index)` dùng **offset trong buffer**; `channel.read(buffer, filePosition)` dùng **offset trong tệp**. Hai hệ tọa độ hoàn toàn độc lập.
+**Distinction:** `buffer.get(index)` uses an **offset inside the buffer**; `channel.read(buffer, filePosition)` uses an **offset inside the file**. These two coordinate systems are completely independent.
 
-## 4. Đọc và ghi tuần tự theo vị trí hiện hành
+## 4. Sequential Reading and Writing at the Current Position
 
-`FileChannel` giữ một **current file position**. Các thao tác không truyền offset như `read(dst)` và `write(src)` bắt đầu tại vị trí đó, rồi cập nhật nó theo **số byte thực tế** đã đọc hoặc ghi.
+`FileChannel` maintains a **current file position**. Operations without an offset argument—such as `read(dst)` and `write(src)`—start at that position and advance it by the **actual number of bytes** read or written.
 
 ```java
 import java.nio.ByteBuffer;
@@ -174,26 +174,26 @@ try (FileChannel input = FileChannel.open(Path.of("data.bin"), READ)) {
 
     while ((count = input.read(chunk)) != -1) {
         if (count == 0) {
-            continue; // Không giả định mỗi lần đọc đều có tiến triển.
+            continue; // Do not assume every read makes progress.
         }
 
         chunk.flip();
         while (chunk.hasRemaining()) {
             byte value = chunk.get();
-            // Xử lý byte value theo định dạng nhị phân đã xác định.
+            // Process byte value according to the defined binary format.
         }
         chunk.clear();
     }
 }
 ```
 
-Luồng trạng thái là **read → flip → consume → clear → read tiếp**. Với tệp lớn, cách đọc theo từng đoạn này không buộc phải tải toàn bộ nội dung lên heap.
+The state lifecycle is **read → flip → consume → clear → read next**. For large files, reading in chunks avoids loading the entire file onto the heap.
 
-### 4.1. Đọc/ghi một lần không bảo đảm xử lý hết buffer
+### 4.1. A Single Read/Write Does Not Guarantee Processing the Entire Buffer
 
-`read(ByteBuffer)` trả về số byte thực sự đọc, có thể nhỏ hơn `remaining()` ban đầu, hoặc `-1` tại EOF. `write(ByteBuffer)` cũng có thể ghi ít hơn số byte đang còn; không được giả định một lần gọi là đủ.
+`read(ByteBuffer)` returns the actual number of bytes read, which may be less than the initial `remaining()`, or `-1` at EOF. `write(ByteBuffer)` can likewise write fewer bytes than remaining; never assume one call suffices.
 
-Một vòng ghi tương đối an toàn:
+A relatively safe write loop:
 
 ```java
 static void writeAll(FileChannel channel, ByteBuffer src)
@@ -201,67 +201,67 @@ static void writeAll(FileChannel channel, ByteBuffer src)
     while (src.hasRemaining()) {
         int n = channel.write(src);
         if (n == 0) {
-            throw new java.io.IOException("Ghi tệp không có tiến triển");
+            throw new java.io.IOException("File write made no progress");
         }
     }
 }
 ```
 
-Đây là ví dụ cho **blocking file channel** thông thường; báo lỗi khi không có tiến triển thay vì mắc kẹt trong vòng lặp bận. Với loại channel khác hoặc mô hình non-blocking, chính sách retry cần thiết kế riêng.
+This example targets a typical **blocking file channel**, throwing an error when no progress is made instead of spinning in a busy loop. For other channel types or non-blocking models, retry policies must be designed separately.
 
-Khi ghi dữ liệu, sau khi đã `put` vào buffer, cần gọi `flip()` để `write` thấy chính vùng byte đã chuẩn bị; nếu quên, channel có thể ghi các byte rác/chưa chủ đích hoặc không ghi đúng vùng dữ liệu.
+When writing data, after putting bytes into the buffer, call `flip()` so `write` sees the prepared byte region; forgetting to flip may cause the channel to write unintended/garbage bytes or miss the target region.
 
-## 5. Truy cập tệp theo vị trí: hai họ API
+## 5. Positional File Access: Two Families of APIs
 
-Để đọc/ghi ở vị trí cụ thể, `FileChannel` có hai cách tiếp cận. Cả hai dùng **byte offset từ đầu tệp**, bắt đầu tại 0.
+To read or write at a specific location, `FileChannel` offers two approaches. Both use a **byte offset from the start of the file**, beginning at 0.
 
-| Cách gọi | Vị trí bắt đầu | Có đổi `channel.position()`? | Có đổi `buffer.position()`? |
+| Call pattern | Starting position | Changes `channel.position()`? | Changes `buffer.position()`? |
 |---|---|---|---|
-| `channel.read(dst)` | Current file position | **Có**, theo byte đã đọc | **Có**, theo byte đã đọc |
-| `channel.write(src)` | Current file position | **Có**, theo byte đã ghi | **Có**, theo byte đã ghi |
-| `channel.position(offset); channel.read(dst)` | Offset vừa đặt | **Có** | **Có** |
-| `channel.position(offset); channel.write(src)` | Offset vừa đặt | **Có** | **Có** |
-| `channel.read(dst, offset)` | Offset truyền vào | **Không** | **Có** |
-| `channel.write(src, offset)` | Offset truyền vào | **Không** | **Có** |
+| `channel.read(dst)` | Current file position | **Yes**, by bytes read | **Yes**, by bytes read |
+| `channel.write(src)` | Current file position | **Yes**, by bytes written | **Yes**, by bytes written |
+| `channel.position(offset); channel.read(dst)` | Newly set offset | **Yes** | **Yes** |
+| `channel.position(offset); channel.write(src)` | Newly set offset | **Yes** | **Yes** |
+| `channel.read(dst, offset)` | Supplied offset | **No** | **Yes** |
+| `channel.write(src, offset)` | Supplied offset | **No** | **Yes** |
 
-**Cách 1 — di chuyển vị trí của channel**:
+**Approach 1 — moving the channel's position**:
 
 ```java
 channel.position(128);
 int read = channel.read(buffer);
-// channel.position() tăng theo số byte thực sự đọc.
+// channel.position() increases by the number of bytes actually read.
 ```
 
-**Cách 2 — positional I/O tường minh**:
+**Approach 2 — explicit positional I/O**:
 
 ```java
 int read = channel.read(buffer, 128);
-// channel.position() không đổi, nhưng buffer.position() tăng.
+// channel.position() does not change, while buffer.position() increases.
 ```
 
-Positional I/O giúp thuật toán truy cập bản ghi tại địa chỉ rõ ràng mà không cần tạm đặt lại vị trí toàn cục của channel. Nó còn giúp giảm nguy cơ các thao tác cùng chia sẻ channel vô tình làm thay đổi current file position của nhau. Tuy nhiên, **không** có nghĩa mỗi thao tác là một giao dịch nguyên tử hay mọi hệ điều hành đều cho chạy các yêu cầu song song thực sự.
+Positional I/O lets algorithms access records at explicit addresses without temporarily mutating the channel's global position. It also reduces the risk of operations sharing a channel accidentally altering each other's current file position. However, it **does not** mean each operation is an atomic transaction or that every OS executes concurrent calls truly in parallel.
 
-### 5.1. Vị trí tệp và kích thước tệp
+### 5.1. File Position and File Size
 
 ```java
 long currentOffset = channel.position();
 long bytesInFile = channel.size();
 
 channel.position(1_000_000L);
-// Nếu tệp nhỏ hơn 1.000.000 byte, việc đặt position chưa làm tệp dài ra.
+// If the file is smaller than 1,000,000 bytes, setting position does not extend the file.
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- File position là kiểu `long` và phải **không âm**.
-- `position(long)` vượt EOF **không tự mở rộng tệp**. Đọc tiếp sẽ cho dấu hiệu EOF.
-- Ghi vượt kích thước hiện tại có thể làm tệp dài ra; các byte trong khoảng trống giữa EOF cũ và vùng vừa ghi có giá trị **không được đặc tả** theo hợp đồng `FileChannel`. Không dựa vào giả định rằng chúng luôn bằng 0.
-- `truncate(newSize)` cắt ngắn tệp nếu `newSize < size()`; không mở rộng tệp khi `newSize` lớn hơn kích thước hiện tại.
-- Sau khi cắt ngắn tệp, nếu current position vượt kích thước mới, position được điều chỉnh theo quy tắc API.
+- File position is a `long` and must be **non-negative**.
+- Setting `position(long)` beyond EOF **does not automatically extend the file**. Subsequent reads will indicate EOF.
+- Writing beyond the current size extends the file; bytes in the gap between the previous EOF and the newly written region have **unspecified** values under the `FileChannel` contract. Do not rely on them being zero-filled.
+- `truncate(newSize)` shortens the file if `newSize < size()`; it does not extend the file when `newSize` exceeds the current size.
+- After truncating, if the current position exceeds the new size, the position is adjusted according to API rules.
 
-## 6. Đọc và ghi đủ byte ở một offset xác định
+## 6. Reading and Writing Complete Bytes at a Specified Offset
 
-Khi ứng dụng yêu cầu một bản ghi **đủ N byte**, một lời gọi `read(dst, offset)` không đáp ứng trọn vẹn hợp đồng nghiệp vụ. Cần lặp lại và tăng offset theo **số byte thực sự xử lý**. Sau đây là hai helper cho FileChannel đã mở đúng quyền:
+When an application requires an **exact N-byte** record, a single `read(dst, offset)` call does not fulfill the full business contract. You must loop and advance the offset by the **actual number of bytes processed**. Below are two helpers for a `FileChannel` opened with appropriate permissions:
 
 ```java
 import java.io.EOFException;
@@ -272,15 +272,15 @@ import java.nio.channels.FileChannel;
 static void readFullyAt(FileChannel channel, ByteBuffer dst, long offset)
         throws IOException {
     if (offset < 0) {
-        throw new IllegalArgumentException("Offset không được âm");
+        throw new IllegalArgumentException("Offset must not be negative");
     }
     while (dst.hasRemaining()) {
         int n = channel.read(dst, offset);
         if (n < 0) {
-            throw new EOFException("Tệp kết thúc trước khi đủ bản ghi");
+            throw new EOFException("File ended before record was complete");
         }
         if (n == 0) {
-            throw new IOException("Đọc không có tiến triển");
+            throw new IOException("Read made no progress");
         }
         offset = Math.addExact(offset, n);
     }
@@ -289,32 +289,32 @@ static void readFullyAt(FileChannel channel, ByteBuffer dst, long offset)
 static void writeFullyAt(FileChannel channel, ByteBuffer src, long offset)
         throws IOException {
     if (offset < 0) {
-        throw new IllegalArgumentException("Offset không được âm");
+        throw new IllegalArgumentException("Offset must not be negative");
     }
     while (src.hasRemaining()) {
         int n = channel.write(src, offset);
         if (n == 0) {
-            throw new IOException("Ghi không có tiến triển");
+            throw new IOException("Write made no progress");
         }
         offset = Math.addExact(offset, n);
     }
 }
 ```
 
-Sau mỗi lần gọi thành công:
+After each successful call:
 
-1. Channel chuyển dữ liệu giữa tệp và buffer.
-2. `buffer.position()` tiến lên theo số byte `n`.
-3. Offset **cục bộ của helper** tiến lên theo `n`, để phần còn lại bắt đầu ngay sau đoạn đã xử lý.
-4. `channel.position()` giữ nguyên vì dùng overload có offset.
+1. The channel transfers data between the file and the buffer.
+2. `buffer.position()` advances by `n` bytes.
+3. The **helper's local** `offset` advances by `n`, so the remainder starts right after the processed portion.
+4. `channel.position()` stays unchanged because the offset-taking overload is used.
 
-Nếu gặp EOF trước khi đủ N byte, helper đọc ném `EOFException` thay vì trả về một bản ghi thiếu dữ liệu. Tùy nghiệp vụ, bạn có thể chọn trả về số byte đã nhận cho một thao tác đọc tự do, thay vì dùng helper “phải đủ byte”. Hai hợp đồng đó không nên bị lẫn.
+If EOF is reached before N bytes are read, the read helper throws `EOFException` instead of returning an incomplete record. Depending on business rules, you might return the byte count received for a variable-length read instead of using an "all-or-nothing" helper. Those two contracts should never be confused.
 
-## 7. Ví dụ hoàn chỉnh: ghi rồi sửa một vùng byte
+## 7. Complete Example: Writing and Patching a Byte Region
 
-Ví dụ sau tạo một tệp tạm, ghi chuỗi ASCII gồm 10 byte, đọc 4 byte từ offset 2, thay 2 byte tại offset 4, rồi đọc toàn bộ để kiểm tra. Nó dùng positional I/O để chứng minh **current file position không đổi**.
+The following example creates a temporary file, writes a 10-byte ASCII string, reads 4 bytes starting at offset 2, replaces 2 bytes at offset 4, and reads the whole file to verify. It uses positional I/O to prove **the current file position does not change**.
 
-Lưu là `PositionalFileDemo.java` và chạy với JDK 27:
+Save as `PositionalFileDemo.java` and run with JDK 27:
 
 ```java
 import java.io.EOFException;
@@ -334,10 +334,10 @@ public class PositionalFileDemo {
         while (dst.hasRemaining()) {
             int n = ch.read(dst, offset);
             if (n < 0) {
-                throw new EOFException("Không đủ byte");
+                throw new EOFException("Insufficient bytes");
             }
             if (n == 0) {
-                throw new IOException("Đọc không có tiến triển");
+                throw new IOException("Read made no progress");
             }
             offset = Math.addExact(offset, n);
         }
@@ -348,7 +348,7 @@ public class PositionalFileDemo {
         while (src.hasRemaining()) {
             int n = ch.write(src, offset);
             if (n == 0) {
-                throw new IOException("Ghi không có tiến triển");
+                throw new IOException("Write made no progress");
             }
             offset = Math.addExact(offset, n);
         }
@@ -365,28 +365,28 @@ public class PositionalFileDemo {
                 while (initial.hasRemaining()) {
                     int n = ch.write(initial);
                     if (n == 0) {
-                        throw new IOException("Ghi không có tiến triển");
+                        throw new IOException("Write made no progress");
                     }
                 }
 
-                System.out.println("Position đầu: " + ch.position());
+                System.out.println("Initial position: " + ch.position());
 
                 ByteBuffer segment = ByteBuffer.allocate(4);
                 readFullyAt(ch, segment, 2);
                 segment.flip();
-                System.out.println("Đọc @2: "
+                System.out.println("Read @2: "
                         + StandardCharsets.US_ASCII.decode(segment));
 
                 ByteBuffer replacement = ByteBuffer.wrap(
                         "XY".getBytes(StandardCharsets.US_ASCII));
                 writeFullyAt(ch, replacement, 4);
 
-                System.out.println("Position sau: " + ch.position());
+                System.out.println("Position after: " + ch.position());
 
                 ByteBuffer whole = ByteBuffer.allocate(10);
                 readFullyAt(ch, whole, 0);
                 whole.flip();
-                System.out.println("Nội dung: "
+                System.out.println("Content: "
                         + StandardCharsets.US_ASCII.decode(whole));
             }
         } finally {
@@ -396,35 +396,35 @@ public class PositionalFileDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java PositionalFileDemo.java
 ```
 
-Kết quả:
+Output:
 
 ```text
-Position đầu: 10
-Đọc @2: 2345
-Position sau: 10
-Nội dung: 0123XY6789
+Initial position: 10
+Read @2: 2345
+Position after: 10
+Content: 0123XY6789
 ```
 
-Điều đáng chú ý: lần ghi đầu dùng `write(buffer)` nên current file position tăng từ 0 lên 10. Các lần `read(buffer, offset)` và `write(buffer, offset)` sau đó không đổi current file position; chỉ có buffer position và biến offset cục bộ thay đổi. `Files.deleteIfExists` chạy sau khi channel đã được đóng. Ví dụ **có tạo rồi xóa tệp tạm khi bạn tự chạy**, vì vậy chỉ chạy ở môi trường cho phép ghi tệp tạm.
+Notable detail: the initial write uses `write(buffer)`, so the current file position increases from 0 to 10. Subsequent `read(buffer, offset)` and `write(buffer, offset)` calls leave the current file position unchanged; only the buffer position and local offset variable advance. `Files.deleteIfExists` runs after the channel has been closed. This example **creates and deletes a temporary file when run**, so only execute it in environments where writing temporary files is allowed.
 
-## 8. Mô hình bản ghi nhị phân kích thước cố định
+## 8. Fixed-Size Binary Record Model
 
-Positional I/O đặc biệt hữu ích khi mỗi bản ghi có kích thước cố định. Giả sử mỗi bản ghi có:
+Positional I/O is especially useful when each record has a fixed size. Suppose each record consists of:
 
-| Trường | Kiểu nhị phân | Số byte |
+| Field | Binary type | Bytes |
 |---|---|---:|
-| Mã đơn | `int` | 4 |
-| Số tiền đơn vị nhỏ nhất | `long` | 8 |
-| Số lượng | `int` | 4 |
-| **Tổng** | | **16** |
+| Order ID | `int` | 4 |
+| Amount in smallest unit | `long` | 8 |
+| Quantity | `int` | 4 |
+| **Total** | | **16** |
 
-Offset của bản ghi thứ `index` (đếm từ 0) là `index * 16`. Khi tính offset với chỉ số lớn, hãy dùng `long` và `Math.multiplyExact` để phát hiện overflow thay vì âm thầm truy cập sai vùng.
+The offset of the `index`-th record (0-based) is `index * 16`. When computing offsets for large indices, use `long` and `Math.multiplyExact` to detect overflow rather than silently accessing the wrong region.
 
 ```java
 import java.io.IOException;
@@ -438,7 +438,7 @@ static final int RECORD_BYTES = Integer.BYTES + Long.BYTES + Integer.BYTES;
 
 static long recordOffset(long index) {
     if (index < 0) {
-        throw new IllegalArgumentException("Index không được âm");
+        throw new IllegalArgumentException("Index must not be negative");
     }
     return Math.multiplyExact(index, (long) RECORD_BYTES);
 }
@@ -463,10 +463,10 @@ static OrderRecord decode(ByteBuffer buffer) {
 }
 ```
 
-Sau khi tạo buffer bằng `encode(record)`, gọi `writeFullyAt(ch, buffer, recordOffset(index))`. Để đọc, tạo buffer có capacity 16, dùng `readFullyAt` tại offset rồi `flip()` trước khi `decode`.
+After constructing a buffer with `encode(record)`, call `writeFullyAt(ch, buffer, recordOffset(index))`. To read, allocate a 16-byte buffer, call `readFullyAt` at the offset, and `flip()` before calling `decode`.
 
 ```java
-// Trong phương thức đã có FileChannel ch mở READ + WRITE:
+// Inside a method with FileChannel ch opened for READ + WRITE:
 OrderRecord input = new OrderRecord(101, 250_000L, 3);
 writeFullyAt(ch, encode(input), recordOffset(2));
 
@@ -477,21 +477,21 @@ OrderRecord restored = decode(bytes);
 System.out.println(restored);
 ```
 
-Ví dụ này ghi bản ghi tại vị trí thứ 3 trong tệp. Nếu tệp chưa có các bản ghi trước, nó sẽ tạo khoảng trống; **đừng giả định các byte trong vùng trống mang giá trị hợp lệ**. Với định dạng lưu trữ thực tế, nên ghi header (version, kích thước bản ghi, số bản ghi), quản lý việc cấp phát và kiểm tra offset dựa trên `channel.size()` trước khi đọc.
+This example writes the record at position index 2 (the 3rd record) in the file. If preceding records do not yet exist, it leaves a gap; **do not assume bytes in uninitialized gaps contain valid values**. In real storage formats, write a header (version, record size, record count), manage allocation, and check offsets against `channel.size()` before reading.
 
-**Byte order (endianness):** `ByteBuffer` mặc định dùng `BIG_ENDIAN`. Nếu định dạng yêu cầu `LITTLE_ENDIAN`, cần đặt thống nhất ở cả bước ghi lẫn bước đọc. Đổi byte order giữa hai bước sẽ diễn giải sai `int` và `long` dù số byte vẫn đúng.
+**Byte order (endianness):** `ByteBuffer` uses `BIG_ENDIAN` by default. If a format requires `LITTLE_ENDIAN`, configure it consistently on both writing and reading. Changing byte order between steps misinterprets `int` and `long` values even when the byte count is right.
 
-## 9. ByteBuffer heap, direct và mapped
+## 9. Heap, Direct, and Mapped ByteBuffers
 
-Ba kiểu sử dụng thường gặp:
+Three common buffer types:
 
-| Kiểu buffer | Cách tạo | Đặc điểm và khi dùng |
+| Buffer type | How created | Characteristics and when to use |
 |---|---|---|
-| Heap buffer | `ByteBuffer.allocate(size)` hoặc `ByteBuffer.wrap(byte[])` | Dễ tạo, phù hợp cho các đoạn I/O nhỏ/vừa và tương tác với mảng byte |
-| Direct buffer | `ByteBuffer.allocateDirect(size)` | JVM cố gắng thực hiện native I/O trực tiếp, tránh một số bước sao chép trung gian |
-| Mapped buffer | `FileChannel.map(mode, offset, length)` | Ánh xạ một vùng tệp vào bộ nhớ để truy cập kiểu buffer |
+| Heap buffer | `ByteBuffer.allocate(size)` or `ByteBuffer.wrap(byte[])` | Easy to allocate; suited for small/medium I/O chunks and byte-array interop |
+| Direct buffer | `ByteBuffer.allocateDirect(size)` | JVM attempts direct native I/O, avoiding certain intermediate copies |
+| Mapped buffer | `FileChannel.map(mode, offset, length)` | Maps a file region into memory for buffer-style access |
 
-`allocateDirect` không đồng nghĩa **luôn nhanh hơn**. Việc cấp phát và giải phóng direct buffer thường tốn kém hơn heap buffer; memory footprint có thể khó nhìn thấy nếu chỉ theo dõi heap. Nó phù hợp khi có buffer lớn, dùng lâu hoặc tái sử dụng nhiều lần cho I/O, **sau khi benchmark** chứng minh lợi ích.
+`allocateDirect` does **not automatically mean faster**. Allocating and freeing direct buffers is typically more expensive than heap buffers, and their memory footprint may be harder to spot if monitoring only the Java heap. They suit large, long-lived, or heavily reused I/O buffers **after benchmarks** demonstrate a benefit.
 
 ### 9.1. MappedByteBuffer
 
@@ -512,15 +512,15 @@ try (FileChannel channel = FileChannel.open(Path.of("data.bin"), READ)) {
 }
 ```
 
-Ánh xạ tệp thích hợp khi truy cập ngẫu nhiên hoặc lặp lại nhiều lần vào một vùng dữ liệu lớn. Tuy nhiên, mapped memory có vòng đời khác với một `ByteBuffer.allocate` thường: việc đóng channel **không đồng nghĩa** lập tức giải phóng vùng ánh xạ. Không giả định có thể đổi/truncate/xóa file tùy ý khi vẫn còn buffer đã map, đặc biệt trên các hệ điều hành khác nhau.
+Memory mapping works well for random or repeated access over a large file region. However, mapped memory has a different lifecycle from a regular `ByteBuffer.allocate`: closing the channel **does not immediately unmap** the mapped region. Do not assume you can freely modify, truncate, or delete a file while a mapped buffer remains alive, especially across different operating systems.
 
-Khi sử dụng chế độ `MapMode.READ_WRITE` và thay đổi dữ liệu qua `MappedByteBuffer`, có thể dùng `mapped.force()` để yêu cầu đẩy thay đổi của mapped buffer xuống storage. `FileChannel.force(...)` **không phải bảo đảm tổng quát** rằng mọi cập nhật qua mapped buffer đã được ghi bền vững; tài liệu yêu cầu xem xét cơ chế `MappedByteBuffer.force()` cho trường hợp đó.
+When using `MapMode.READ_WRITE` and modifying data via a `MappedByteBuffer`, call `mapped.force()` to request flushing mapped changes to storage. `FileChannel.force(...)` **is not a general guarantee** that updates made through a mapped buffer are persisted; the documentation directs using `MappedByteBuffer.force()` for that case.
 
-## 10. Sao chép tệp với `transferTo` và `transferFrom`
+## 10. Copying Files with `transferTo` and `transferFrom`
 
-`FileChannel.transferTo(position, count, target)` và `transferFrom(source, position, count)` truyền byte giữa channel và có thể được hệ điều hành tối ưu, giảm sao chép qua vùng heap của ứng dụng.
+`FileChannel.transferTo(position, count, target)` and `transferFrom(source, position, count)` transfer bytes between channels and can be optimized by the OS to reduce copying through the application's heap.
 
-Nhưng một lần gọi **có thể truyền ít hơn `count`**. Ví dụ minh họa sao chép toàn bộ một tệp vào tệp mới:
+However, a single call **may transfer fewer than `count` bytes**. Example copying an entire file to a new file:
 
 ```java
 import java.io.IOException;
@@ -539,7 +539,7 @@ static void copyFile(Path source, Path target) throws IOException {
         while (offset < size) {
             long n = from.transferTo(offset, size - offset, to);
             if (n == 0) {
-                throw new IOException("Sao chép không có tiến triển");
+                throw new IOException("Copy made no progress");
             }
             offset = Math.addExact(offset, n);
         }
@@ -547,15 +547,15 @@ static void copyFile(Path source, Path target) throws IOException {
 }
 ```
 
-`transferTo` không làm thay đổi current position của **source channel**; target có thể tiến vị trí của nó. Với tệp có thể thay đổi đồng thời trong lúc sao chép, việc lấy `size` một lần không tạo snapshot nguyên tử: cần cơ chế kiểm soát cập nhật nếu yêu cầu tính nhất quán.
+`transferTo` does not change the **source channel's** current position; the target channel may advance its position. For a file that could change concurrently while copying, reading `size` once does not produce an atomic snapshot: update coordination is required if consistency is needed.
 
-Trong trường hợp thông thường không cần can thiệp bằng channel, `Files.copy(source, target)` cũng là một lựa chọn API mức cao phù hợp và dễ đọc hơn.
+In ordinary cases where channel-level control is unnecessary, `Files.copy(source, target)` is also an appropriate, more readable high-level API.
 
-## 11. Ghi bền vững: `force()`, `SYNC`, `DSYNC`
+## 11. Durable Writes: `force()`, `SYNC`, and `DSYNC`
 
-Một lệnh `write(...)` kết thúc không đồng nghĩa hệ thống đã ghi mọi byte xuống thiết bị lưu trữ vật lý. Tùy hệ điều hành và cơ chế cache, dữ liệu có thể còn trong bộ đệm.
+Returning from a `write(...)` call does not mean the system has written every byte to physical storage. Depending on OS and caching behavior, data may still reside in buffers.
 
-`FileChannel.force(boolean metaData)` yêu cầu đồng bộ các thay đổi của tệp xuống thiết bị lưu trữ theo hợp đồng Java:
+`FileChannel.force(boolean metaData)` requests synchronizing file updates to the storage device per Java's contract:
 
 ```java
 try (FileChannel channel = FileChannel.open(
@@ -563,41 +563,41 @@ try (FileChannel channel = FileChannel.open(
     ByteBuffer data = ByteBuffer.wrap(new byte[] {1, 2, 3});
     while (data.hasRemaining()) {
         int n = channel.write(data);
-        if (n == 0) throw new java.io.IOException("Ghi không tiến triển");
+        if (n == 0) throw new java.io.IOException("Write made no progress");
     }
     channel.force(true);
 }
 ```
 
-- `force(false)` yêu cầu đồng bộ nội dung tệp; metadata có thể không được đồng bộ đầy đủ.
-- `force(true)` yêu cầu đồng bộ cả nội dung và metadata theo khả năng/hợp đồng của nền tảng.
-- `SYNC`/`DSYNC` là các tùy chọn yêu cầu ghi đồng bộ ở mỗi thao tác cập nhật, phù hợp khi cần tính bền vững cao và chấp nhận chi phí I/O lớn hơn.
-- Tính bảo đảm có thể phụ thuộc việc tệp nằm trên **thiết bị lưu trữ cục bộ** hay loại filesystem khác; không suy ra bảo đảm tuyệt đối cho mọi network filesystem và thiết bị.
+- `force(false)` requests syncing file content; metadata may not be fully synced.
+- `force(true)` requests syncing both content and metadata within platform capabilities/contracts.
+- `SYNC`/`DSYNC` are open options requesting synchronous writes on each update, suitable when high durability is required and higher I/O cost is acceptable.
+- Guarantees may depend on whether the file resides on **local storage** or another filesystem type; do not extrapolate absolute guarantees to all network filesystems and hardware.
 
-Lời gọi `force` cũng không làm một loạt thao tác ghi trở thành **transaction**. Để cập nhật dữ liệu quan trọng chịu lỗi tốt, thiết kế còn cần chiến lược ghi tệp tạm, thay thế nguyên tử khi filesystem hỗ trợ, journal hoặc cơ chế phục hồi thích hợp.
+Calling `force` also does not turn a series of writes into a **transaction**. For fault-tolerant updates to critical data, designs still need temporary-file staging, atomic replacement where supported, journaling, or proper recovery mechanisms.
 
-## 12. Khóa tệp và truy cập đồng thời
+## 12. File Locking and Concurrent Access
 
-`FileChannel.lock(position, size, shared)` hoặc `tryLock(...)` cho phép yêu cầu khóa một vùng tệp:
+`FileChannel.lock(position, size, shared)` or `tryLock(...)` lets you request a lock on a region of a file:
 
 ```java
 import java.nio.channels.FileLock;
 
 try (FileLock lock = channel.lock(0, 16, false)) {
-    // Thao tác trên vùng 16 byte được bảo vệ theo cơ chế khóa của nền tảng.
+    // Operate on the 16-byte region protected by the platform's locking mechanism.
 }
 ```
 
-- Khóa có thể là **exclusive** hoặc **shared** khi hệ thống hỗ trợ. Việc hệ điều hành thực thi mandatory hay advisory locks, cũng như một số chi tiết tính tương thích, có tính phụ thuộc nền tảng.
-- `tryLock` thử lấy khóa ngay; có thể trả `null` nếu một chương trình khác giữ khóa không tương thích. Các khóa chồng lấn trong cùng JVM có thể làm ném `OverlappingFileLockException`.
-- `FileLock` là tài nguyên `AutoCloseable` nên nên được đóng bằng `try-with-resources`.
-- Channel cho phép nhiều thread sử dụng theo hợp đồng API, nhưng **không** bảo đảm mọi thao tác theo vị trí chạy song song hay các chuỗi read-modify-write là nguyên tử. Những thao tác liên quan current position hoặc đổi kích thước tệp có giới hạn đồng thời riêng.
+- Locks can be **exclusive** or **shared** when supported by the system. Whether the OS enforces mandatory or advisory locks, as well as compatibility details, is platform-dependent.
+- `tryLock` attempts to acquire the lock immediately; it may return `null` if another program holds an incompatible lock. Overlapping locks within the same JVM can throw `OverlappingFileLockException`.
+- `FileLock` is `AutoCloseable`, so it should be closed with `try-with-resources`.
+- Channels allow multi-threaded use under the API contract, yet **do not** guarantee that concurrent positional operations run in parallel or that read-modify-write sequences are atomic. Operations involving the current position or file size changes have separate concurrency constraints.
 
-Một positional read hoặc write giúp tránh sửa current position, **không thay thế** chiến lược phối hợp khi nhiều thread/process cùng ghi vào những vùng byte chồng lấn. Với dữ liệu yêu cầu nhất quán, cần thiết kế vùng khóa, phân chia offset, thứ tự ghi và phương án phục hồi lỗi rõ ràng.
+A positional read or write avoids mutating the current position, **not replacing** coordination strategies when multiple threads or processes write to overlapping byte ranges. For data requiring consistency, design explicit lock regions, offset partitioning, write ordering, and error recovery.
 
-## 13. Tệp là byte, không phải chỉ số ký tự
+## 13. Files Are Bytes, Not Character Indices
 
-Một lỗi rất dễ gặp: nhầm `file position` với vị trí ký tự trong chuỗi. Với UTF-8, một ký tự có thể chiếm nhiều byte:
+A very common mistake: confusing `file position` with character index in a string. In UTF-8, a single character can occupy multiple bytes:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -606,94 +606,94 @@ byte[] bytes = "Tiếng Việt".getBytes(StandardCharsets.UTF_8);
 System.out.println(bytes.length);
 ```
 
-`offset=5` trong `channel.read(buffer, 5)` nghĩa là **byte thứ 6**, không phải ký tự thứ 6. Nếu đọc từng chunk và giải mã bằng `new String(chunk, UTF_8)`, ranh giới chunk có thể cắt đôi một chuỗi byte mã hóa Unicode, gây lỗi thay thế ký tự hoặc giải mã sai.
+`offset=5` in `channel.read(buffer, 5)` means the **6th byte**, not the 6th character. If you read chunks and decode each with `new String(chunk, UTF_8)`, chunk boundaries can split a multi-byte Unicode sequence, producing replacement characters or decoding corruption.
 
-Với văn bản theo dòng, ưu tiên `Files.newBufferedReader(path, StandardCharsets.UTF_8)` hoặc `Files.lines(path, UTF_8)` khi thích hợp. Nếu cần streaming text qua `FileChannel`, dùng `CharsetDecoder` và giữ các byte chưa hoàn thành một ký tự qua các lần đọc, chẳng hạn dùng quy trình `compact()` có kiểm soát.
+For line-oriented text, prefer `Files.newBufferedReader(path, StandardCharsets.UTF_8)` or `Files.lines(path, UTF_8)` when appropriate. If you need streaming text via `FileChannel`, use `CharsetDecoder` and retain incomplete character bytes across reads—for example, using a controlled `compact()` loop.
 
-Với định dạng nhị phân, cần quy định rõ **byte order, độ dài trường, phiên bản định dạng, checksum và ý nghĩa của offset**. Đừng dùng một chuỗi ký tự như thể nó có số byte cố định mà không chỉ định charset.
+For binary formats, explicitly specify **byte order, field lengths, format version, checksums, and offset semantics**. Do not treat a character string as if it had a fixed byte count without specifying a charset.
 
-## 14. Hiệu năng và lựa chọn công cụ
+## 14. Performance and Tool Selection
 
-| Nhu cầu | API thường phù hợp | Lý do |
+| Need | Commonly suitable API | Reason |
 |---|---|---|
-| Đọc/ghi cả tệp văn bản nhỏ | `Files.readString` / `Files.writeString` | Ít mã, có charset rõ ràng |
-| Đọc tệp lớn tuần tự theo chunk | `FileChannel` + `ByteBuffer` hoặc buffered stream | Tránh tải toàn bộ tệp |
-| Cập nhật bản ghi nhị phân theo offset | `FileChannel.read/write(buffer, position)` | Không cần thay đổi current file position |
-| Di chuyển qua lại trong tệp | `FileChannel.position(...)` | Dễ biểu đạt truy cập tuần tự có seek |
-| Sao chép tệp thông thường | `Files.copy` | API mức cao đơn giản |
-| Truyền dữ liệu giữa các channel | `transferTo` / `transferFrom` | Có cơ hội tối ưu I/O ở tầng OS |
-| Truy cập nhiều lần một vùng tệp lớn | `FileChannel.map` | Memory-mapped I/O khi phù hợp |
-| Thao tác native I/O lặp lại với buffer lớn | `allocateDirect` (khi đo có lợi) | Có thể giảm sao chép trung gian |
+| Read/write an entire small text file | `Files.readString` / `Files.writeString` | Less code, explicit charset |
+| Read a large file sequentially in chunks | `FileChannel` + `ByteBuffer` or buffered stream | Avoids loading the whole file |
+| Update binary records by offset | `FileChannel.read/write(buffer, position)` | Avoids mutating current file position |
+| Seek back and forth in a file | `FileChannel.position(...)` | Cleanly expresses seekable sequential access |
+| Ordinary file copy | `Files.copy` | Simple high-level API |
+| Transfer data between channels | `transferTo` / `transferFrom` | Opportunity for OS-level I/O optimization |
+| Repeated access to a large file region | `FileChannel.map` | Memory-mapped I/O when appropriate |
+| Repeated native I/O with large buffers | `allocateDirect` (when measured beneficial) | May reduce intermediate copies |
 
-**Đừng tối ưu theo cảm giác.** Heap buffer có thể tốt hơn direct buffer ở các tác vụ ngắn. Memory mapping có chi phí quản lý riêng và rủi ro khi file bị thay đổi/truncate. So sánh trên workload thật bằng kích thước tệp, loại filesystem, độ trễ, throughput và mức cấp phát bộ nhớ.
+**Do not optimize by guesswork.** Heap buffers can outperform direct buffers for short-lived tasks. Memory mapping introduces its own lifecycle costs and risks when files are modified or truncated. Compare on real workloads using actual file sizes, filesystem types, latency, throughput, and memory allocation metrics.
 
-Ngoài ra, giảm số lần system call bằng kích thước buffer phù hợp có thể quan trọng hơn việc chọn một kỹ thuật I/O “thấp tầng” phức tạp. Kiểm thử nên có cả tệp nhỏ, lớn, đầy đủ và lỗi.
+Furthermore, reducing system calls via an appropriate buffer size often matters more than choosing complex "low-level" I/O techniques. Testing should cover small, large, complete, and malformed files.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| `put(...)` xong gọi `channel.write(buffer)` mà quên `flip()` | Ghi sai vùng, có thể ghi byte không mong muốn | `flip()` trước khi tiêu thụ buffer |
-| Dùng `clear()` để giữ byte chưa xử lý | Phần còn lại bị ghi đè trong lần đọc tiếp | Dùng `compact()` khi cần giữ phần chưa tiêu thụ |
-| Cho rằng `clear()` xóa dữ liệu trong bộ nhớ | Dữ liệu cũ vẫn còn trong vùng nhớ | Không dùng `clear()` như thao tác xóa bảo mật |
-| Chỉ gọi `write` hoặc `read` một lần cho bản ghi cố định | Có thể ghi/đọc thiếu byte | Lặp tới khi `!hasRemaining()`; xử lý EOF/0 byte |
-| Nhầm `buffer.position()` với `channel.position()` | Tính offset sai hoặc ghi đè dữ liệu | Theo dõi hai hệ vị trí độc lập |
-| Dùng `channel.position(offset)` trong code chia sẻ channel không đồng bộ | Thread khác có thể tác động luồng tuần tự | Cân nhắc positional I/O và đồng bộ phù hợp |
-| Ghi theo offset khi mở `APPEND` | Hiệu ứng không được đặc tả | Không dùng APPEND cho cập nhật ngẫu nhiên |
-| Ghi vượt EOF rồi trông đợi khoảng trống toàn byte 0 | Không được bảo đảm | Khởi tạo/kiểm soát vùng trống theo định dạng |
-| Thấy `write` thành công và coi như đã có durability tuyệt đối | Cache và filesystem có thể chưa bền vững | Xem xét `force`, cơ chế transaction/recovery |
-| Dùng `allocateDirect` cho mọi buffer | Có thể tăng chi phí bộ nhớ và cấp phát | Benchmark, tái sử dụng khi phù hợp |
-| Giải mã từng chunk UTF-8 độc lập | Có thể cắt đôi chuỗi byte của một ký tự | Dùng text API hoặc `CharsetDecoder` theo trạng thái |
-| Nhiều thread sửa cùng một vùng byte không phối hợp | Mất dữ liệu, trạng thái không nhất quán | Khóa hoặc phân chia vùng ghi và kiểm soát truy cập |
-| Không đóng channel/lock | Rò tài nguyên, giữ tệp hoặc khóa quá lâu | `try-with-resources` |
+| Calling `put(...)` then `channel.write(buffer)` without `flip()` | Writes the wrong region, potentially writing unintended bytes | Call `flip()` before consuming the buffer |
+| Using `clear()` to keep unprocessed bytes | Remaining bytes are overwritten on the next read | Use `compact()` when preserving unconsumed bytes |
+| Assuming `clear()` erases memory | Old data remains in memory | Never use `clear()` as a security wipe |
+| Calling `write` or `read` only once for a fixed record | Can read/write fewer bytes than required | Loop until `!hasRemaining()`; handle EOF / 0 bytes |
+| Confusing `buffer.position()` with `channel.position()` | Wrong offset calculation or corrupted data | Track the two coordinate systems independently |
+| Using `channel.position(offset)` on an unsynchronized shared channel | Another thread can disturb sequential flow | Consider positional I/O and proper synchronization |
+| Writing by offset when opened with `APPEND` | Unspecified effect | Do not combine `APPEND` with random-offset updates |
+| Writing past EOF and expecting zero-filled gaps | Not guaranteed | Explicitly initialize/manage gaps per format |
+| Assuming `write` success guarantees absolute durability | Caches and filesystems may not be flushed | Consider `force`, transaction/recovery mechanisms |
+| Using `allocateDirect` for every buffer | Can increase memory and allocation overhead | Benchmark and reuse buffers where appropriate |
+| Decoding each UTF-8 chunk independently | Can split multi-byte character sequences | Use text APIs or stateful `CharsetDecoder` |
+| Uncoordinated concurrent writes to overlapping byte ranges | Data loss, inconsistent state | Lock or partition write regions and control access |
+| Forgetting to close channels/locks | Resource leaks, files or locks held too long | Use `try-with-resources` |
 
-## 16. Kiểm thử truy cập theo vị trí và giá trị biên
+## 16. Testing Positional Access and Edge Cases
 
-Khi viết ứng dụng file record, tối thiểu nên kiểm tra:
+When building record-based file applications, test at least:
 
-| Trường hợp | Kỳ vọng |
+| Test case | Expected behavior |
 |---|---|
-| Đọc đủ N byte tại offset hợp lệ | Nhận đúng N byte và buffer position tiến N |
-| Positional read và write | `channel.position()` không đổi |
-| Đọc bắt đầu đúng EOF | Trả về `-1` nếu buffer còn chỗ và đã ở cuối tệp |
-| Đọc bản ghi chỉ còn một phần trước EOF | Helper `readFullyAt` báo `EOFException` |
-| Offset âm | Bị từ chối |
-| Offset vượt kích thước tệp | Đọc EOF; ghi có thể mở rộng tệp |
-| Ghi với buffer có `remaining()` nhỏ hơn capacity | Chỉ ghi phần dữ liệu trong khoảng position đến limit |
-| Byte order không trùng | Phát hiện diễn giải sai dữ liệu nhị phân |
-| Truncate tệp | Nội dung và kích thước mới đúng, không giả định truncate mở rộng tệp |
-| Tệp đã bị chương trình khác khóa hoặc thay đổi | Xử lý lỗi và tính nhất quán theo hợp đồng |
-| Chuyển dữ liệu lớn bằng `transferTo` | Vòng lặp xử lý short transfer, không bỏ sót byte |
+| Read N complete bytes at a valid offset | Receives N bytes and `buffer.position()` advances by N |
+| Positional read and write | `channel.position()` remains unchanged |
+| Read starting exactly at EOF | Returns `-1` if buffer has space and channel is at EOF |
+| Read a record truncated before EOF | `readFullyAt` helper throws `EOFException` |
+| Negative offset | Rejected |
+| Offset beyond file size | Reads return EOF; writes can extend the file |
+| Write with buffer `remaining()` smaller than capacity | Writes only bytes between `position` and `limit` |
+| Mismatched byte order | Detects misinterpretation of binary fields |
+| File truncation | Content and new size match; do not assume `truncate` extends a file |
+| File locked or modified by another program | Errors and consistency handled per contract |
+| Large transfer via `transferTo` | Loop handles short transfers without dropping bytes |
 
-**Bài tự luyện 1:** Sửa `PositionalFileDemo` để ghi hai ký tự ASCII `"AB"` ở offset 0 và chứng minh lần đọc positional không đổi current position. Hãy kiểm tra chuỗi cuối cùng và kích thước tệp.
+**Self-practice 1:** Modify `PositionalFileDemo` to write the two ASCII characters `"AB"` at offset 0 and prove that a positional read does not alter the current position. Verify the final string and file size.
 
-**Bài tự luyện 2:** Viết bộ đọc bản ghi gồm `int id`, `long amount` và `int quantity`. Tính offset bằng `Math.multiplyExact(index, 16L)`, từ chối index âm, đọc đủ 16 byte và giải mã cùng byte order đã dùng khi ghi.
+**Self-practice 2:** Write a record reader for `int id`, `long amount`, and `int quantity`. Compute offset with `Math.multiplyExact(index, 16L)`, reject negative indices, read all 16 bytes, and decode with the same byte order used during writing.
 
-**Bài tự luyện 3:** Một protocol text UTF-8 gửi dữ liệu thành nhiều chunk. Hãy giải thích vì sao `new String(chunk)` ở mỗi chunk có thể lỗi, và thiết kế cách dùng `CharsetDecoder` giữ byte chưa hoàn chỉnh qua ranh giới chunk.
+**Self-practice 3:** A UTF-8 text protocol sends data across multiple chunks. Explain why calling `new String(chunk)` per chunk can fail, and design a `CharsetDecoder` approach that preserves incomplete bytes across chunk boundaries.
 
-## 17. Checklist khi dùng FileChannel trong Java 27
+## 17. Checklist for Using FileChannel in Java 27
 
-1. Tệp có thực sự cần truy cập ngẫu nhiên theo byte offset, hay `Files` mức cao là đủ?
-2. Các `OpenOption` đã phản ánh đúng **READ/WRITE/CREATE/TRUNCATE**? Có nguy cơ xóa tệp cũ không?
-3. Mọi channel và lock có được đóng bằng `try-with-resources`?
-4. Đã phân biệt **buffer position** và **channel/file position**?
-5. Sau khi ghi vào buffer, có gọi `flip()` trước khi đọc/ghi ra channel?
-6. Khi dữ liệu chưa được tiêu thụ hết, có dùng `compact()` thay vì `clear()`?
-7. Khi cần chính xác N byte, vòng lặp có xử lý **partial I/O, 0 byte, EOF và offset tăng dần**?
-8. Với positional I/O, có biết `channel.position()` không đổi nhưng `buffer.position()` vẫn đổi?
-9. Offset có không âm, không tràn `long` và đúng **đơn vị byte**?
-10. Có xác định rõ byte order, charset và kích thước bản ghi?
-11. Nếu có cập nhật đồng thời, có cơ chế khóa/đồng bộ và phục hồi thích hợp, thay vì dựa vào positional I/O như transaction?
-12. Độ bền dữ liệu có yêu cầu `force`/`SYNC`/`DSYNC` hoặc giao thức commit rõ ràng?
+1. Does the file genuinely require random access by byte offset, or are high-level `Files` APIs sufficient?
+2. Do `OpenOption` flags accurately reflect **READ/WRITE/CREATE/TRUNCATE**? Is there any risk of wiping existing files?
+3. Are all channels and locks closed with `try-with-resources`?
+4. Have you clearly distinguished **buffer position** from **channel/file position**?
+5. After writing into a buffer, is `flip()` called before reading from or writing to a channel?
+6. When data is partially consumed, is `compact()` used instead of `clear()`?
+7. When exactly N bytes are needed, does the loop handle **partial I/O, 0 bytes, EOF, and advancing offsets**?
+8. With positional I/O, are you accounting for the fact that `channel.position()` stays fixed while `buffer.position()` advances?
+9. Are offsets non-negative, free of `long` overflow, and strictly in **byte units**?
+10. Are byte order, charset, and record sizes explicitly defined?
+11. If concurrent updates occur, are proper locking/synchronization and recovery mechanisms in place rather than treating positional I/O as a transaction?
+12. Does data durability require `force`/`SYNC`/`DSYNC` or an explicit commit protocol?
 
-**Kết luận:** `FileChannel` quản lý thao tác trên tệp và có current file position, còn `ByteBuffer` quản lý một vùng byte với position/limit riêng. `read(buffer, offset)` và `write(buffer, offset)` là công cụ chính để truy cập ngẫu nhiên mà không làm đổi vị trí hiện hành của channel. Để mã an toàn trong Java 27, cần phối hợp đúng **vòng đời buffer, vòng đọc/ghi đủ byte, offset, tài nguyên và yêu cầu về tính nhất quán**.
+**Conclusion:** `FileChannel` manages file operations and tracks the current file position, while `ByteBuffer` manages a byte region with its own position and limit. `read(buffer, offset)` and `write(buffer, offset)` are the primary tools for random access without changing the channel's current position. Safe Java 27 code coordinates **buffer lifecycles, complete-byte read/write loops, offsets, resource management, and consistency requirements**.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Java SE 27 — FileChannel API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/FileChannel.html): current file position, positional read/write, `force`, `transferTo`, `map` và khóa vùng.
-- [Java SE 27 — ByteBuffer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/ByteBuffer.html): `allocate`, `allocateDirect`, `wrap`, `flip`, `clear`, `compact`, `get`, `put` và `order`.
-- [Java SE 27 — Buffer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/Buffer.html): vị trí, giới hạn, dung lượng và các thao tác thay đổi trạng thái.
-- [Java SE 27 — StandardOpenOption API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardOpenOption.html): các lựa chọn mở tệp và tính bền vững.
-- [Java SE 27 — Files API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): API đọc/ghi tệp mức cao, tệp tạm, buffered reader và thao tác hệ thống tệp.
-- [Java SE 27 — MappedByteBuffer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/MappedByteBuffer.html): quản lý vùng ánh xạ và yêu cầu ghi bền dữ liệu qua `force()`.
-- [Java SE 27 — CharsetDecoder API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): giải mã theo trạng thái qua nhiều chunk byte.
+- [Java SE 27 — FileChannel API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/channels/FileChannel.html): current file position, positional read/write, `force`, `transferTo`, `map`, and region locking.
+- [Java SE 27 — ByteBuffer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/ByteBuffer.html): `allocate`, `allocateDirect`, `wrap`, `flip`, `clear`, `compact`, `get`, `put`, and `order`.
+- [Java SE 27 — Buffer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/Buffer.html): position, limit, capacity, and state-mutating operations.
+- [Java SE 27 — StandardOpenOption API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardOpenOption.html): file open options and durability flags.
+- [Java SE 27 — Files API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): high-level file reading/writing, temporary files, buffered readers, and file system operations.
+- [Java SE 27 — MappedByteBuffer API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/MappedByteBuffer.html): managing mapped regions and forcing durable writes via `force()`.
+- [Java SE 27 — CharsetDecoder API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html): stateful decoding across multiple byte chunks.

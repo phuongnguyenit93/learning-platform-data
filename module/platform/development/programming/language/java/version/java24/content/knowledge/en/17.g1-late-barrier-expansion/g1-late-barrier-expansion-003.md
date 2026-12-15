@@ -1,18 +1,18 @@
-# Thời điểm mở rộng barrier trong pipeline C2 trước và sau thay đổi
+# Barrier Expansion Timing in the C2 Pipeline Before and After the Change
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Tối ưu barrier của G1.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** Optimizing G1 Barriers.
 >
-> **Mục tiêu:** xác định đúng nơi C2 mở rộng các GC barrier trước JDK 24 và từ JDK 24; giải thích vì sao để muộn đến *code emission* giảm chi phí biên dịch mà vẫn giữ ngữ nghĩa G1; phân biệt tối ưu compiler với thời gian GC và hiệu năng ứng dụng; biết cách đo, kiểm thử và vận hành trên JDK mới.
+> **Objectives:** pinpoint exactly where C2 expands GC barriers before JDK 24 and from JDK 24 onward; explain why deferring expansion until *code emission* lowers compilation cost while preserving G1 semantics; distinguish compiler optimizations from GC pause time and application performance; and learn how to measure, test, and operate on modern JDKs.
 
-**Trạng thái tính năng (29/11/2026):** **JEP 475 — Late Barrier Expansion for G1** đã được tích hợp vào **JDK 24** như một **thay đổi triển khai HotSpot/C2**, không phải API preview, incubator hay cú pháp Java mới. Cơ chế này còn phù hợp khi chạy JDK 25–27. Ứng dụng thông thường **không cần đổi source, không cần `--enable-preview` và không cần một flag riêng để “bật JEP 475”**. Các ví dụ về *early expansion* chỉ được dùng để hiểu đường xử lý **trước thay đổi**, không phải hướng dẫn cấu hình lại JVM hiện nay.
+**Feature status (November 29, 2026):** **JEP 475 — Late Barrier Expansion for G1** was integrated into **JDK 24** as a **HotSpot/C2 implementation change**, not a preview API, incubator feature, or new Java syntax. This mechanism remains relevant on JDK 25–27. Normal applications **do not need source changes, `--enable-preview`, or any flag to “enable JEP 475.”** Discussions of *early expansion* are included only to understand the **pre-change** pipeline, not as instructions for reconfiguring modern JVMs.
 
-**Điểm quan trọng:** “Barrier expansion” ở đây là **biến một thao tác barrier GC trừu tượng thành mã máy thực hiện barrier**; không phải “mở rộng vùng heap”, không phải `synchronized`, và cũng không phải **GC pause**. JEP 475 dịch chuyển công việc trong **pipeline tối ưu của trình biên dịch JIT C2**, không xóa G1 write barrier hay thay đổi cách Java đồng bộ hóa bộ nhớ.
+**Key takeaway:** “Barrier expansion” here means **turning an abstract GC barrier operation into the machine instructions that implement the barrier**; it does not mean “expanding the heap,” it is not `synchronized`, and it is not a **GC pause**. JEP 475 shifts work inside the **C2 JIT compiler optimization pipeline**; it does not remove G1 write barriers or alter Java memory synchronization.
 
-## 1. G1 cần barrier để làm gì?
+## 1. Why Does G1 Need Barriers?
 
-HotSpot **G1 (Garbage-First Garbage Collector)** quản lý heap theo các **region** và có cơ chế đánh dấu/thu gom đồng thời với chương trình. Để biết những tham chiếu quan trọng mà application vừa thay đổi, collector cần hợp tác với mã đang chạy (*mutator*). **GC barrier** là những đoạn mã bổ sung quanh một số lần đọc/ghi vào bộ nhớ nhằm duy trì thông tin phục vụ GC.
+The HotSpot **G1 (Garbage-First Garbage Collector)** manages the heap in **regions** and performs marking/collection concurrently with the running program. To track critical reference updates made by the application, the collector must cooperate with running code (*mutators*). **GC barriers** are extra code sequences around certain memory reads/writes that maintain metadata required by the GC.
 
-Ví dụ mã Java rất bình thường:
+A completely ordinary Java example:
 
 ```java
 class Node {
@@ -24,94 +24,94 @@ static void link(Node head, Node tail) {
 }
 ```
 
-Câu `head.next = tail` là một **reference store**: thay tham chiếu trong một field của đối tượng. Khi chạy với G1, mã máy thực hiện store này có thể cần thêm logic cập nhật thông tin đánh dấu hoặc remembered sets. **Không phải mọi store đều dẫn đến toàn bộ barrier code chạy**, vì JVM có nhiều fast-path và điều kiện loại trừ.
+The statement `head.next = tail` is a **reference store**: updating a reference in an object field. Under G1, the machine code executing this store may need extra logic to update marking state or remembered sets. **Not every store executes full barrier code**, as the JVM uses fast paths and exclusion conditions.
 
-### 1.1. Pre-barrier và post-barrier của G1
+### 1.1. G1 Pre-Barriers and Post-Barriers
 
-| Thành phần | Vị trí logic | Mục đích chính | Lưu ý |
+| Component | Logical position | Primary purpose | Notes |
 | --- | --- | --- | --- |
-| **Pre-write barrier** (SATB) | Trước khi giá trị tham chiếu cũ bị ghi đè | Hỗ trợ *Snapshot-At-The-Beginning* trong quá trình concurrent marking: bảo toàn thông tin cần thiết về tham chiếu cũ | Chỉ làm phần việc cần thiết khi đánh dấu liên quan đang hoạt động; có fast path |
-| **Post-write barrier** | Sau khi ghi tham chiếu mới | Cập nhật tracking các tham chiếu giữa region/remembered sets thông qua card marking và thông tin liên quan | Có thể bỏ qua/đơn giản hóa khi biết giá trị null, không có cross-region cần ghi nhận, v.v. |
+| **Pre-write barrier** (SATB) | Before the old reference value is overwritten | Supports *Snapshot-At-The-Beginning* during concurrent marking: preserves necessary information about the old reference | Only does required work when relevant marking is active; has a fast path |
+| **Post-write barrier** | After writing the new reference | Updates cross-region / remembered-set tracking via card marking and related metadata | Can be omitted/simplified when the value is known null, no cross-region tracking is needed, etc. |
 
-Mô hình ý nghĩa, **không phải assembler hay thuật toán G1 hoàn chỉnh**:
+Conceptual semantic model, **not actual assembly or the complete G1 algorithm**:
 
 ```text
 oldReference = object.field
        │
-       ├── [G1 pre-barrier nếu cần]
-       │       └── ghi nhận thông tin tham chiếu cũ cho concurrent marking
+       ├── [G1 pre-barrier if needed]
+       │       └── record old reference info for concurrent marking
        │
 object.field = newReference       ← Java reference store
        │
-       └── [G1 post-barrier nếu cần]
-               └── card/remembered-set information cho G1
+       └── [G1 post-barrier if needed]
+               └── card / remembered-set information for G1
 ```
 
-**Không được loại bỏ barrier chỉ để giảm thời gian chạy.** G1 dựa vào các bất biến của metadata để đánh dấu và theo dõi tham chiếu. Mọi tối ưu compiler được phép *lược bỏ barrier thật sự không cần thiết* hoặc *chọn fast path* phải chứng minh tương đương ngữ nghĩa; đó là trách nhiệm của HotSpot, không phải một thủ thuật ở mã ứng dụng.
+**Barriers must never be removed simply to reduce runtime.** G1 relies on metadata invariants for marking and reference tracking. Any compiler optimization permitted to *elide a genuinely unnecessary barrier* or *select a fast path* must prove semantic equivalence; that is HotSpot's responsibility, not a trick for application code.
 
-### 1.2. Phân biệt barrier GC với các loại “barrier” khác
+### 1.2. Distinguishing GC Barriers from Other “Barriers”
 
-- **GC barrier**: duy trì metadata cho collector quanh các truy cập heap.
-- **Memory fence / memory-order barrier**: ràng buộc việc sắp thứ tự hoặc khả năng quan sát bộ nhớ theo kiến trúc CPU và Java Memory Model.
-- **Synchronization barrier / `synchronized`**: khái niệm khóa/đồng bộ hóa giữa các thread.
-- **Safepoint**: điểm mà JVM có thể thực hiện các hoạt động cần phối hợp với các thread.
+- **GC barrier**: maintains collector metadata around heap accesses.
+- **Memory fence / memory-order barrier**: enforces memory ordering or visibility constraints per CPU architecture and the Java Memory Model.
+- **Synchronization barrier / `synchronized`**: locking and coordination between threads.
+- **Safepoint**: a point where the JVM can perform operations requiring thread coordination.
 
-Chúng có thể tương tác trong mã máy nhưng **không phải một khái niệm**. JEP 475 nói về **G1 GC barriers trong C2**, không có nghĩa các memory fences hoặc monitor locks của Java bị loại bỏ.
+These can interact in machine code, but they are **not the same concept**. JEP 475 concerns **G1 GC barriers in C2**, not the removal of Java memory fences or monitor locks.
 
-## 2. Vai trò của trình biên dịch C2 trong HotSpot
+## 2. Role of the C2 Compiler in HotSpot
 
-Một phương thức Java khi chạy có thể được thực thi bởi **interpreter**, được biên dịch ở một tầng JIT ban đầu như **C1**, rồi được **C2** biên dịch/tối ưu khi phù hợp. **C2** là optimizing JIT compiler của HotSpot; nó không chạy trên mọi method và không phải mọi lần ứng dụng thực thi bytecode đều qua C2.
+At runtime, a Java method may be executed by the **interpreter**, compiled at an initial JIT tier such as **C1**, and then compiled/optimized by **C2** when appropriate. **C2** is HotSpot's optimizing JIT compiler; it does not run on every method, and not every bytecode execution goes through C2.
 
-Mô hình giản lược pipeline C2:
+Simplified model of the C2 pipeline:
 
 ```text
 Java bytecode
       │
       ▼
-Parse bytecode → IR (Intermediate Representation, dạng graph)
+Parse bytecode → IR (Intermediate Representation, graph form)
       │
       ▼
-Phân tích + tối ưu độc lập nền tảng
+Platform-independent analyses + optimizations
 (inlining, type reasoning, loop transforms, escape analysis, ...)
       │
       ▼
-Instruction selection / matching theo architecture
+Instruction selection / architecture matching
       │
       ▼
-Instruction scheduling và register allocation
+Instruction scheduling and register allocation
       │
       ▼
-Code emission: sinh machine code (x64, AArch64, ...)
+Code emission: generate machine code (x64, AArch64, ...)
       │
       ▼
-JIT-compiled method mà JVM thực thi
+JIT-compiled method executed by the JVM
 ```
 
-Đây là **sơ đồ khái niệm**, không liệt kê mọi C2 phase hay mọi chi tiết scheduling và safepoint. Mục tiêu là định vị **chỗ nào thông tin barrier trở thành một chuỗi lệnh cụ thể**.
+This is a **conceptual diagram**, not an exhaustive list of every C2 phase or every scheduling and safepoint detail. The purpose is to pinpoint **where barrier information becomes a concrete instruction sequence**.
 
-### 2.1. IR dạng đồ thị và chi phí mở rộng sớm
+### 2.1. Graph-Based IR and the Cost of Early Expansion
 
-C2 sử dụng IR kiểu **sea of nodes**: graph mô tả phụ thuộc dữ liệu và điều khiển, cho phép tối ưu nhiều phép toán cùng nhau. Cơ chế này hiệu quả với logic ứng dụng nhưng có giá phải trả: **càng nhiều IR nodes thì càng nhiều việc cần phân tích, biến đổi, đặt lịch và cấp phát register**.
+C2 uses a **sea-of-nodes** IR: a graph representing data and control dependencies, enabling joint optimization across operations. This works well for application logic, but at a cost: **more IR nodes mean more work for analysis, transformation, scheduling, and register allocation**.
 
-Trong cách cũ, chỉ một store tham chiếu có thể bổ sung một lượng lớn IR cho G1 barrier. Thông tin từ bài nghiên cứu tiền triển khai của tác giả JEP cho thấy **một write barrier G1 có thể biểu diễn bằng hơn 100 IR operations và dẫn đến khoảng 50 x64 instructions**. Đây là một ví dụ về độ phức tạp của barrier, **không phải định mức cố định cho mọi store hoặc mọi nền tảng**.
+Under the old design, a single reference store could add a large amount of IR for G1 barriers. Findings from pre-implementation research by the JEP authors show that **a single G1 write barrier can expand into over 100 IR operations and result in roughly 50 x64 instructions**. This is an example of barrier complexity, **not a fixed quota for every store or every platform**.
 
-## 3. **Trước JDK 24:** mở rộng barrier sớm khi dựng C2 IR
+## 3. **Before JDK 24:** Early Barrier Expansion When Building C2 IR
 
-Ở thiết kế cũ, ngay khi parse bytecode và tạo IR cho thao tác truy cập heap, C2 **mở rộng các barrier G1 thành những node điều khiển/dữ liệu cụ thể** trong đồ thị IR. Cả logic ứng dụng lẫn chi tiết của barrier cùng đi qua phần lớn pipeline C2.
+In the old design, as soon as bytecode was parsed and IR was constructed for heap accesses, C2 **expanded G1 barriers into concrete control/data nodes** inside the IR graph. Both application logic and barrier details traveled together through most of the C2 pipeline.
 
 ```text
-                    EARLY EXPANSION — trước JDK 24
+                    EARLY EXPANSION — before JDK 24
 Java bytecode
       │
       ▼
-Parse / xây dựng IR
+Parse / build IR
       ├── application load/store nodes
-      └── G1 barrier expansion NGAY TẠI ĐÂY
+      └── G1 barrier expansion RIGHT HERE
                   │
-                  └── pre/post barrier trở thành nhiều IR nodes
+                  └── pre/post barriers become many IR nodes
       │
       ▼
-IR lớn: app nodes + expanded barrier nodes
+Large IR: app nodes + expanded barrier nodes
       │
       ▼
 C2 platform-independent optimizations
@@ -120,125 +120,125 @@ C2 platform-independent optimizations
 Instruction selection / scheduling / register allocation
       │
       ▼
-Code emission → mã máy cho app + G1 barrier
+Code emission → machine code for app + G1 barrier
 ```
 
-**Lợi ích lý thuyết của early expansion:**
+**Theoretical benefits of early expansion:**
 
-1. Compiler nhìn thấy chi tiết của barrier như các thao tác IR khác, có cơ hội dùng optimizer chung để đơn giản hóa chúng.
-2. Một biểu diễn barrier độc lập nền tảng có thể dùng chung phần đáng kể của các bước tối ưu.
+1. The compiler sees barrier details just like other IR operations, giving general optimizers a chance to simplify them.
+2. A platform-independent barrier representation can share much of the optimization pipeline.
 
-**Những vấn đề thực tế với G1:**
+**Practical issues for G1:**
 
-- IR bị **phình to** bởi các branch, memory operations và chi tiết card/SATB update.
-- C2 phải tối ưu, phân tích phụ thuộc, sắp lịch và cấp register cho rất nhiều barrier nodes dù nhiều đường barrier hiếm chạy.
-- Logic GC phụ thuộc chặt vào cấu trúc C2, khiến thay đổi thuật toán barrier khó bảo trì và kiểm chứng.
-- Việc đảm bảo đúng **thứ tự tương đối giữa memory accesses, safepoints và barrier** rất phức tạp khi compiler tự do biến đổi/sắp lịch các nodes.
+- The IR suffers **bloat** from branches, memory operations, and card/SATB update logic.
+- C2 must optimize, track dependencies, schedule, and allocate registers for many barrier nodes even though many barrier paths rarely execute.
+- GC logic is tightly coupled to C2 internals, making barrier algorithm changes harder to maintain and verify.
+- Preserving exact **relative ordering among memory accesses, safepoints, and barriers** is complex when the compiler freely transforms and schedules nodes.
 
-**Lưu ý:** early expansion không nhất thiết tạo mã máy chậm; thậm chí việc nhìn thấy IR chi tiết có thể giúp loại bỏ operations dư thừa. Nhưng với G1, lợi ích tối ưu bổ sung **không bù** được mức tăng độ phức tạp và chi phí biên dịch.
+**Note:** early expansion does not necessarily produce slow machine code; seeing detailed IR can even eliminate redundant operations. For G1, however, the additional optimization payoff **did not outweigh** the added complexity and compilation cost.
 
-### 3.1. Chi phí không chỉ nằm ở mã máy cuối
+### 3.1. The Cost Is Not Just in the Final Machine Code
 
-Nếu tại bước parse một barrier được mở rộng thành hàng trăm IR nodes, toàn bộ các phase sau cần duy trì graph lớn hơn ngay cả khi đầu ra cuối tương tự mã assembler viết tay. Đó là **chi phí tại lúc JIT biên dịch**, chiếm CPU/bộ nhớ compilation threads và có thể ảnh hưởng đến startup/warmup của ứng dụng.
+If parsing turns one barrier into a hundred IR nodes, every downstream phase must carry a larger graph even if the final output resembles hand-written assembly. That is a **JIT compile-time cost**, consuming compilation-thread CPU and memory and potentially affecting application startup/warm-up.
 
-**Không nhầm “biên dịch chậm hơn” với “mỗi GC pause dài hơn”.** GC pause là giai đoạn thu gom và quản lý heap; compile-time overhead là phần tài nguyên dùng cho **trình biên dịch C2**. Chúng có thể tác động cùng ứng dụng nhưng phải đo riêng.
+**Do not confuse “slower compilation” with “longer GC pauses.”** A GC pause is time spent collecting and managing the heap; compile-time overhead is resources consumed by the **C2 compiler**. Both can affect the same application, but they must be measured separately.
 
-## 4. **Từ JDK 24:** giữ barrier trừu tượng và chỉ mở rộng lúc code emission
+## 4. **From JDK 24 Onward:** Keep Barriers Abstract and Expand Only at Code Emission
 
-**JEP 475** dịch chuyển công việc mở rộng G1 barrier đến thời điểm **sinh mã máy cuối cùng**. C2 không cần đưa toàn bộ chi tiết của barrier thành hàng loạt IR nodes từ lúc parse.
+**JEP 475** shifts G1 barrier expansion to the **final machine-code generation stage**. C2 no longer has to materialize all barrier details as large clusters of IR nodes during parsing.
 
 ```text
                    LATE EXPANSION — JDK 24+
 Java bytecode
       │
       ▼
-Parse / xây dựng IR
+Parse / build IR
       ├── application memory-access nodes
-      └── gắn BARRIER METADATA cần thiết vào access node
-          (chưa phát sinh toàn bộ pre/post barrier nodes)
+      └── attach required BARRIER METADATA to access node
+          (full pre/post barrier nodes not yet generated)
       │
       ▼
-IR gọn hơn → phân tích / tối ưu độc lập nền tảng
+More compact IR → platform-independent analysis / optimization
       │
       ▼
 Instruction selection
-      └── memory access có chỉ dẫn GC/platform phù hợp;
-          chuẩn bị thông tin/temp registers cho barrier
+      └── memory access with appropriate GC/platform hints;
+          prepare temp register info/needs for barrier
       │
       ▼
 Instruction scheduling / register allocation
       │
       ▼
 Code emission
-      ├── phát memory instruction
-      └── mở rộng G1 pre/post barrier thành machine code tại đây
-          (dùng platform-specific assembler/stubs khi cần)
+      ├── emit memory instruction
+      └── expand G1 pre/post barrier into machine code here
+          (reusing platform-specific assembler/stubs as needed)
       │
       ▼
-JIT-compiled method với nghĩa GC tương đương thiết kế cũ
+JIT-compiled method with GC semantics equivalent to the old design
 ```
 
-> **Quan trọng về thời điểm:** “late” không đơn thuần có nghĩa “sau khi code đã chạy” hay “chỉ sau optimizer một chút”. Trong thiết kế JEP 475, **code emission** là thời điểm các thao tác memory mang metadata được biến thành các lệnh máy cùng G1 barrier; việc chọn instruction/register đã có phần chuẩn bị từ trước. Đừng mô tả rằng compiler “quên hẳn barrier cho tới sau register allocation”; nó **biết barrier sẽ cần gì**, nhưng trì hoãn việc sinh chuỗi lệnh chi tiết.
+> **Important timing nuance:** “late” does not simply mean “after the code runs” or “just slightly after the optimizer.” In JEP 475's design, **code emission** is the point where metadata-bearing memory operations are turned into machine instructions together with G1 barriers; instruction selection and register reservation are already prepared earlier. Never say the compiler “forgets about barriers until after register allocation”; it **knows what the barrier will need**, while deferring emission of the detailed instruction sequence.
 
-### 4.1. Ba bước kỹ thuật theo JEP 475
+### 4.1. Three Technical Steps per JEP 475
 
-1. **Parse bytecode và ghi metadata.** Các memory accesses được gắn thông tin đủ để xác định barrier cần sinh về sau. Các chi tiết đó **không bị bày ra** thành một graph lớn cho các optimizer tổng quát.
-2. **Instruction selection.** Các memory accesses trở thành instructions phù hợp nền tảng/collector; barrier vẫn chủ yếu **ẩn/implicit**, nhưng compiler có thể tạo chỉ dẫn phụ hoặc dự trù temporary registers để register allocator không làm mất tài nguyên cần dùng.
-3. **Code emission.** Generator phát memory instruction và **mã barrier thật** theo metadata. HotSpot tận dụng các assembler-level barrier implementations đã phục vụ interpreter, kết hợp các **assembler stubs** cho đường gọi vào runtime khi cần.
+1. **Parse bytecode and attach metadata.** Memory accesses carry enough metadata to determine which barriers must be emitted later. Those details are **not exposed** as a large graph to general optimizers.
+2. **Instruction selection.** Memory accesses become platform/collector-appropriate instructions; barriers remain largely **implicit**, though the compiler can attach auxiliary hints or reserve temporary registers so the register allocator preserves required scratch resources.
+3. **Code emission.** The generator emits the memory instruction and **the actual barrier code** based on metadata. HotSpot reuses assembler-level barrier implementations already used by the interpreter, along with **assembler stubs** for runtime calls when needed.
 
-Giải pháp này tách rõ trách nhiệm:
+This design cleanly separates responsibilities:
 
-| Thành phần | Việc quan tâm nhất |
+| Component | Primary concern |
 | --- | --- |
-| C2 optimizer | Chương trình, quan hệ phụ thuộc và các tối ưu có giá trị |
-| Metadata trên memory access | Cần barrier nào/điều kiện nào đã được chứng minh |
-| Instruction selection & register allocation | Chọn instructions và dự phòng registers cần cho barrier |
-| GC-specific assembler/code emission | Thực thi barrier đúng với G1 và target CPU/OS |
+| C2 optimizer | Program logic, dependencies, and high-value optimizations |
+| Metadata on memory access | Which barrier is needed / which conditions have already been proven |
+| Instruction selection & register allocation | Selecting instructions and reserving registers needed for barriers |
+| GC-specific assembler / code emission | Implementing barriers accurately for G1 and the target CPU/OS |
 
-Không có nghĩa mọi kiến trúc CPU có một chuỗi assembly giống nhau. Đặc thù của platform vẫn được xử lý ở lớp sinh mã, nơi HotSpot đã có nhiều hỗ trợ cho interpreter.
+This does not mean every CPU architecture emits the same assembly sequence. Platform specifics are handled at the code-emission layer, where HotSpot already has extensive interpreter support.
 
-### 4.2. Điều không thay đổi sau JEP 475
+### 4.2. What Does Not Change After JEP 475
 
-- G1 **vẫn cần** các pre/post write barriers để duy trì những thông tin cần thiết.
-- Mã Java `holder.ref = value` vẫn có cùng ngữ nghĩa; **không có cú pháp mới**.
-- C2 vẫn có thể tối ưu loại bỏ stores/barriers **khi chứng minh an toàn**.
-- Interpreter và C1 vẫn có cơ chế barrier riêng; JEP 475 chủ yếu thay đổi **C2 G1 barrier generation**.
-- Không phải mọi workload chạy qua C2 hay tạo đủ reference stores để thấy cải thiện lớn.
-- Các ràng buộc về ordering giữa store, barrier và safepoints **phải được bảo toàn**.
+- G1 **still requires** pre/post write barriers to maintain required tracking data.
+- Java code `holder.ref = value` keeps the exact same semantics; **there is no new syntax**.
+- C2 can still eliminate stores/barriers **when proven safe**.
+- The interpreter and C1 retain their own barrier mechanisms; JEP 475 primarily changes **C2 G1 barrier generation**.
+- Not every workload runs hot through C2 or performs enough reference stores to show dramatic gains.
+- Ordering constraints among stores, barriers, and safepoints **must be preserved**.
 
-## 5. So sánh trực tiếp hai vị trí mở rộng barrier
+## 5. Direct Comparison of the Two Expansion Points
 
-| Tiêu chí | Trước JDK 24: early expansion | Từ JDK 24: late expansion |
+| Criterion | Before JDK 24: early expansion | From JDK 24: late expansion |
 | --- | --- | --- |
-| **Điểm mở rộng đầy đủ** | Khi parse bytecode thành C2 IR | **Lúc code emission** |
-| **Biểu diễn trung gian** | IR gồm app nodes và rất nhiều barrier nodes | Memory access giữ metadata, barrier vẫn ở mức trừu tượng |
-| **Optimizer tổng quát thấy gì?** | Có thể phân tích chi tiết barrier nodes | Chủ yếu tối ưu app graph, không xử lý một graph barrier lớn |
-| **Instruction selection** | Chọn instruction cho cả graph barrier đã mở rộng | Chọn memory instruction phù hợp và chuẩn bị resources cho barrier |
-| **Register allocation** | Chịu chi phí của nhiều node/nhánh barrier | Dự phòng registers được yêu cầu; không mang đầy đủ graph barrier |
-| **Sinh mã cuối** | Mã hóa graph đã chứa barrier | Mở rộng barrier assembly **ở bước cuối** |
-| **Gánh nặng compile time / IR size** | Lớn hơn khi nhiều reference stores | Thường giảm nhờ graph gọn hơn |
-| **Cơ hội tối ưu generic barrier IR** | Nhiều hơn về lý thuyết | Giảm; dùng metadata và tối ưu có chủ đích |
-| **Kiểm soát thứ tự barrier** | Phức tạp hơn do transformations/scheduling | Dễ duy trì invariant hơn ở đoạn code emission |
-| **Phụ thuộc kiến trúc** | Logic IR trung gian tương đối portable | Barrier assembly có phần platform-specific, nhưng tái sử dụng code hiện có |
-| **Đòi thay mã Java?** | Không | **Không** |
-| **G1 correctness** | Bắt buộc | **Vẫn bắt buộc và tương đương** |
+| **Point of full expansion** | When parsing bytecode into C2 IR | **At code emission** |
+| **Intermediate representation** | IR contains app nodes plus many barrier nodes | Memory accesses carry metadata; barriers stay abstract |
+| **What does the general optimizer see?** | Can analyze barrier nodes in detail | Optimizes mainly the app graph without a huge barrier graph |
+| **Instruction selection** | Selects instructions for the entire expanded barrier graph | Selects appropriate memory instructions and prepares barrier resources |
+| **Register allocation** | Bears the cost of many barrier nodes/branches | Reserves required registers; does not carry the full barrier graph |
+| **Final code generation** | Encodes the graph already containing barriers | Expands barrier assembly **in the final step** |
+| **Compile-time / IR-size burden** | Higher when many reference stores exist | Typically lower thanks to a leaner graph |
+| **Generic barrier IR optimization** | Higher in theory | Reduced; relies on metadata and targeted optimizations |
+| **Barrier ordering control** | More complex across transformations/scheduling | Easier to uphold invariants at code emission |
+| **Architecture dependence** | Intermediate IR logic relatively portable | Barrier assembly is partly platform-specific, reusing existing code |
+| **Requires Java code changes?** | No | **No** |
+| **G1 correctness** | Mandatory | **Still mandatory and equivalent** |
 
-### 5.1. Những điểm mở rộng *có thể có* nhưng không phải cách JEP 475 chọn
+### 5.1. *Possible* Expansion Points That JEP 475 Did Not Choose
 
-Về thiết kế compiler, có thể thử đưa expansion:
+In compiler design, expansion could hypothetically be placed:
 
-- Sau **platform-independent optimizations** nhưng trước phần xử lý instruction cụ thể.
-- Sau **instruction scheduling** nhưng trước **register allocation**.
-- Sau **register allocation** nhưng trước **code emission**.
-- Ngay lúc **code emission**.
+- After **platform-independent optimizations** but before instruction matching.
+- After **instruction scheduling** but before **register allocation**.
+- After **register allocation** but before **code emission**.
+- Directly at **code emission**.
 
-JEP 475 chọn **code emission** để giảm chi phí C2 và giảm yêu cầu can thiệp sâu vào C2 cho người bảo trì G1. Không mô tả một vị trí trung gian kể trên là “cách JDK 24 thực hiện” chỉ vì nó cũng được gọi chung là “late”.
+JEP 475 chose **code emission** to minimize C2 overhead and reduce how deeply G1 maintainers must touch C2 internals. Never describe any of the intermediate positions above as “how JDK 24 does it” merely because they are also broadly called “late.”
 
-## 6. Làm sao sinh code tốt khi không mở rộng barrier trong IR sớm?
+## 6. How Does C2 Still Generate Good Code Without Early IR Expansion?
 
-Giảm chi phí compile có thể đánh đổi việc **optimizer không thấy toàn bộ barrier code**. Vì vậy thiết kế mới cần những cách khai thác thông tin rẻ hơn. JEP 475 nêu một số **cơ hội tối ưu**; đây là hướng thiết kế và thực hiện có điều kiện, **không nên hứa mỗi pattern lúc chạy đều được tối ưu theo một công thức bất biến trên mọi JDK**.
+Lowering compile cost can trade off against **the optimizer not seeing every barrier instruction**. Thus, the new design needs cheaper ways to exploit facts. JEP 475 identifies several **optimization opportunities**; these are conditional design and implementation techniques, **not an invariant promise that every pattern at runtime optimizes identically across all JDKs**.
 
-### 6.1. Store vào đối tượng mới được cấp phát
+### 6.1. Stores to Newly Allocated Objects
 
 ```java
 static Node makeNode(Node next) {
@@ -248,11 +248,11 @@ static Node makeNode(Node next) {
 }
 ```
 
-Nếu C2 chứng minh việc store xảy ra trên đối tượng vừa cấp phát và **không có safepoint xen giữa theo điều kiện tối ưu**, một số barrier có thể không cần. Trước đây việc bỏ barrier có thể thông qua tối ưu IR cụ thể; trong mô hình late expansion, compiler có thể chuyển kết quả chứng minh đó thành **metadata** để code emission quyết định không sinh phần barrier không cần thiết.
+If C2 proves a store targets a newly allocated object and **no intervening safepoint violates the optimization conditions**, some barrier work may be unnecessary. Previously, barrier elision could happen via specific IR optimizations; in the late-expansion model, the compiler can record that proof in **metadata** so code emission omits the unnecessary barrier logic.
 
-**Không mặc định mọi store trong constructor hoặc vào object mới đều được bỏ barrier**. Nếu có safepoint, escape, kiểu store khác hoặc đường code không chứng minh được, JVM phải giữ điều kiện an toàn.
+**Do not assume every store in a constructor or to a new object skips barriers.** If there is a safepoint, escape, a different store pattern, or an unproven path, the JVM must preserve safety checks.
 
-### 6.2. Tận dụng thông tin `null` và type
+### 6.2. Leveraging `null` and Type Information
 
 ```java
 static void clear(Node node) {
@@ -260,70 +260,70 @@ static void clear(Node node) {
 }
 ```
 
-Khi giá trị mới **chắc chắn null**, một số điều kiện của post-barrier trở nên đơn giản hơn. Tương tự, nếu C2 chứng minh giá trị mới **chắc chắn khác null**, generator có thể tránh một số kiểm tra. Metadata giữ những kết luận đã chứng minh mà không cần “bung” toàn bộ barrier nodes để optimizer xét lại.
+When the new value is **provably null**, certain post-barrier checks simplify. Similarly, if C2 proves the new value is **provably non-null**, the generator can skip certain checks. Metadata carries these proven facts without exploding full barrier nodes for the optimizer to re-analyze.
 
-**Lưu ý:** post-barrier có thể đơn giản hơn khi ghi null, nhưng **pre-barrier SATB vẫn có thể quan trọng** trong một số trạng thái concurrent marking vì tham chiếu cũ đang bị ghi đè. Vì vậy không suy từ `node.next = null` rằng **mọi barrier đều biến mất**.
+**Note:** a post-barrier may be simplified when writing `null`, but the **SATB pre-barrier may still matter** under concurrent marking because an old reference is being overwritten. Never conclude from `node.next = null` that **all barriers vanish**.
 
-### 6.3. Compressed object references
+### 6.3. Compressed Object References
 
-Trong các cấu hình JVM sử dụng **compressed object pointers**, representation của reference trong heap và dạng reference cần bởi barrier có thể khác nhau. Mở rộng sớm giúp compiler tối ưu chung các phép **compress/decompress**. Late expansion cần tận dụng thông tin về việc store đã compress reference, để tránh phát sinh một phép decompress dư thừa.
+In JVM configurations using **compressed object pointers**, how a reference is represented in the heap and what representation a barrier needs can differ. Early expansion allowed the compiler to jointly optimize **compress/decompress** operations. Late expansion must carry information indicating that the store already compressed the reference, avoiding emitting a redundant decompression.
 
-Đây là tối ưu **của compiler/runtime**, không phải lý do để ứng dụng tự thay đổi kiểu reference Java. Cờ liên quan object-pointer compression còn thay đổi theo JDK và kích thước heap; không hướng dẫn tắt/bật các cờ nội bộ chỉ để “thử JEP 475”.
+This is a **compiler/runtime optimization**, not a reason for applications to alter Java reference types. Flags for object-pointer compression also vary by JDK and heap size; do not instruct users to toggle internal flags merely to “test JEP 475.”
 
-### 6.4. Hot path và slow path
+### 6.4. Hot Path and Slow Path
 
-Nhiều lần truy cập heap chỉ cần kiểm tra nhanh rằng barrier chưa phải làm thêm việc. Trường hợp cần báo GC hoặc cập nhật cấu trúc phức tạp có thể được đưa tới **slow path / stub** nằm ngoài đường đi nóng, giúp giữ code path phổ biến gọn hơn.
+Many heap accesses only need a quick check showing the barrier has no extra work to do. Cases requiring GC notification or complex structure updates can branch to a **slow path / stub** outside the hot path, keeping the common path compact.
 
-Việc tái sử dụng những assembler stubs và barrier helpers đã có ở HotSpot là điểm quan trọng: late expansion **không buộc viết lại từ đầu** toàn bộ barrier bằng C2 IR cho từng CPU.
+Reusing existing HotSpot assembler stubs and barrier helpers is key: late expansion **avoids rewriting all barriers from scratch** in C2 IR for every CPU.
 
-## 7. Thứ tự memory access, safepoint và barrier là bất biến bắt buộc
+## 7. Ordering of Memory Accesses, Safepoints, and Barriers Is a Mandatory Invariant
 
-Giả sử JVM cần ghi lại tham chiếu **cũ** trước khi một reference store cập nhật field. Nếu optimizer di chuyển pre-barrier **sau** store hoặc thay đổi quan hệ với safepoint, nó có thể ghi sai dữ liệu cho concurrent marking. Tương tự, post-barrier phải phản ánh reference **mới**, đúng điều kiện cho remembered sets.
+Suppose the JVM must record the **old** reference before a reference store updates a field. If the optimizer moved the pre-barrier **after** the store, or broke its relationship to a safepoint, concurrent marking could record wrong data. Likewise, the post-barrier must reflect the **new** reference properly for remembered sets.
 
 ```text
-Thứ tự logic bắt buộc (minh họa):
-     đọc/ghi nhận ref cũ cho pre-barrier nếu cần
+Required logical order (illustrative):
+     read/record old ref for pre-barrier if needed
                          │
                  reference store
                          │
-     thông tin ref mới cho post-barrier nếu cần
+     new ref info for post-barrier if needed
 ```
 
-Với early expansion, rất nhiều node và control-flow edges phải giữ quan hệ ordering qua các pha tối ưu/scheduling. Trong late expansion, code emission có thể đặt chuỗi barrier **xung quanh memory instruction** theo hợp đồng của GC và platform, giảm lớp vấn đề khó duy trì.
+With early expansion, numerous nodes and control-flow edges had to maintain ordering constraints through optimization and scheduling passes. Under late expansion, code emission emits the barrier sequence **around the memory instruction** according to the GC and platform contract, reducing a whole class of fragile maintenance issues.
 
-Đây là **mục tiêu correctness của HotSpot**, không phải lời cho phép lập trình viên bỏ `volatile`, lock hoặc happens-before synchronization trong mã Java. **G1 barrier không thay thế Java Memory Model**.
+This is a **HotSpot correctness goal**, not permission for developers to drop `volatile`, locks, or happens-before synchronization in Java code. **G1 barriers do not replace the Java Memory Model.**
 
-## 8. Lợi ích hiệu năng: hiểu đúng mẫu số
+## 8. Performance Gains: Understanding the Right Denominator
 
-JEP 475 viện dẫn thử nghiệm trước triển khai: **early barrier expansion làm tăng chi phí thực thi C2 khoảng 10–20% tùy workload**; nghiên cứu minh họa ghi nhận IR của barrier có thể chiếm một phần đáng kể thời gian biên dịch. Bài phân tích Inside Java về JDK 24 ghi nhận **giảm đáng kể thời gian và memory overhead của C2 compilation**, có ích cho giai đoạn startup/warmup.
+JEP 475 cites pre-implementation experiments: **early barrier expansion added roughly 10–20% to C2 execution cost depending on the workload**; research illustrations noted that barrier IR could represent a substantial share of compilation time. An Inside Java analysis of JDK 24 reported **notable reductions in C2 compilation time and memory overhead**, aiding startup and warm-up.
 
-**Không diễn giải thành “Java 24 chạy ứng dụng nhanh hơn 10–20%”** hoặc “GC pause giảm 20%”. Mẫu số đang nói đến là **khối lượng công việc của C2 khi biên dịch**, không phải tổng CPU process, throughput của server hay wall-clock request latency.
+**Do not misinterpret this as “Java 24 runs applications 10–20% faster”** or “GC pauses drop by 20%.” The denominator here is **C2 compilation work**, not total process CPU, server throughput, or wall-clock request latency.
 
-| Metric | JEP 475 có thể ảnh hưởng? | Diễn giải |
+| Metric | Can JEP 475 affect it? | Interpretation |
 | --- | --- | --- |
-| **C2 compilation CPU time** | **Có**, mục tiêu chính | Ít nodes/ít tối ưu barrier hơn |
-| **C2 compilation memory** | **Có** | IR/scratch data có thể giảm |
-| **Application startup/warmup** | **Có thể** | Biên dịch bớt tốn tài nguyên trong quá trình làm nóng |
-| **Peak throughput** | Có thể thay đổi theo chất lượng mã máy | Không có bảo đảm luôn tăng |
-| **GC pause p95/p99** | Chịu nhiều yếu tố khác | JEP không được định nghĩa là một pause-time tuner |
-| **Young/old GC frequency** | Phụ thuộc allocation/heap/config | Không suy trực tiếp từ vị trí expansion |
-| **Compiled code size** | Có thể thay đổi | Mục tiêu giữ chất lượng, phải đo |
-| **Hiệu năng G1 với non-C2 code** | Không phải lợi ích trực tiếp cốt lõi | Interpreter, C1 có đường barrier riêng |
+| **C2 compilation CPU time** | **Yes**, primary goal | Fewer nodes / less barrier optimization work |
+| **C2 compilation memory** | **Yes** | IR / scratch allocations can drop |
+| **Application startup / warm-up** | **Potentially** | Compilation consumes fewer resources during warm-up |
+| **Peak throughput** | Can vary with final machine-code quality | No guarantee it always increases |
+| **GC pause p95/p99** | Governed by many other factors | This JEP is not defined as a pause-time tuner |
+| **Young/old GC frequency** | Depends on allocation / heap / config | Cannot be inferred directly from expansion timing |
+| **Compiled code size** | May change | Goal is preserving quality; must be measured |
+| **G1 performance in non-C2 code** | Not a direct core target | Interpreter and C1 have separate barrier paths |
 
-### 8.1. Khi nào kỳ vọng thấy ảnh hưởng rõ hơn?
+### 8.1. When Is an Effect More Likely to Be Visible?
 
-Tác động compile-time có thể dễ thấy khi:
+Compile-time impact is easier to observe when:
 
-- Nhiều method nóng chứa **reference stores** và được C2 tối ưu.
-- Tải có **nhiều lần khởi động, build/test JVM ngắn hạn**, hoặc codebase có nhiều phương thức cần JIT warmup.
-- C2 compilation threads cạnh tranh CPU với application threads trong các container nhỏ.
-- Code chứa nhiều cập nhật đối tượng, mảng reference hoặc biến đổi graph.
+- Many hot methods contain **reference stores** and are optimized by C2.
+- Workloads involve **frequent restarts, short-lived build/test JVMs**, or large codebases requiring extensive JIT warm-up.
+- C2 compiler threads compete for CPU with application threads in small containers.
+- Code performs many object updates, reference-array writes, or graph mutations.
 
-Tác động có thể **rất nhỏ** khi ứng dụng chủ yếu chờ network/database, code path đã warmed-up lâu, ít C2 compilation, hoặc JIT chỉ biên dịch một tập method nhỏ. Mọi kết luận cần dựa trên **cùng workload và JDK builds được kiểm thử**.
+Impact may be **negligible** when the application mostly waits on network/databases, hot paths are already long warmed up, little C2 compilation occurs, or the JIT compiles only a small set of methods. All conclusions must rely on **testing the same workload and JDK builds**.
 
-## 9. Thực hành: workload Java có reference stores
+## 9. Practice: A Java Workload with Reference Stores
 
-Ví dụ sau **không dùng API preview** và không cố “điều khiển barrier” từ Java. Mục tiêu là tạo một số reference stores có thể quan sát trong chương trình, sau đó thử theo dõi **compilation/GC** trên những JDK khác nhau.
+The following example **uses no preview APIs** and does not try to “control barriers” from Java. Its purpose is to perform observable reference stores in a program so you can inspect **compilation/GC** across different JDKs.
 
 ```java
 public class BarrierPipelineDemo {
@@ -333,7 +333,7 @@ public class BarrierPipelineDemo {
         Object value;
     }
 
-    // Giữ một tham chiếu ở static volatile để mảng không chỉ tồn tại cục bộ.
+    // Retain a reference in a static volatile field so arrays do not stay purely local.
     static volatile Box[] retained;
 
     static long exercise(int rounds) {
@@ -347,7 +347,7 @@ public class BarrierPipelineDemo {
 
         for (int r = 0; r < rounds; r++) {
             for (int i = 0; i < SIZE; i++) {
-                // Có reference store non-null và null để xét nhiều đường.
+                // Include both non-null and null reference stores to exercise multiple paths.
                 Object next = (((r + i) & 7) == 0)
                         ? null
                         : pool[(r + i) & (SIZE - 1)];
@@ -374,29 +374,29 @@ public class BarrierPipelineDemo {
 }
 ```
 
-Nếu số vòng lặp dương và `SIZE` chia hết cho 8, số phần tử `non-null` sau vòng cuối là **7/8 × 8192 = 7168**. Đây là phép kiểm tra **tính đúng đắn đầu ra**, không phải bằng chứng chắc chắn barrier nào đã được phát. Việc C2 tối ưu một store cụ thể hay compiler cấp nào thực thi một method là quyết định của HotSpot theo thực tế runtime.
+If `rounds` is positive and `SIZE` is divisible by 8, the `non-null` count after the final round is **7/8 × 8192 = 7168**. This checks **output correctness**, not proof of which barriers were emitted. Whether C2 optimizes out a particular store or which compiler tier runs a method is decided by HotSpot at runtime.
 
-### 9.1. Biên dịch theo ngôn ngữ ổn định để chạy nhiều JDK
+### 9.1. Compile to a Stable Target to Run Across Multiple JDKs
 
 ```bash
-# Dùng JDK compiler 24 hoặc mới hơn, nhắm Java 21 để so sánh runtime.
+# Use JDK compiler 24 or newer, targeting Java 21 for runtime comparisons.
 javac --release 21 BarrierPipelineDemo.java
 ```
 
-Cùng `BarrierPipelineDemo.class` (class file 65.0) có thể chạy bằng JDK 21, 23, 24, 25 hoặc 27 phù hợp. Để so sánh, sử dụng **một Java class file giống nhau**, rồi cố định heap, CPU limits và workload; tránh khác biệt source/API là nhiễu.
+The exact same `BarrierPipelineDemo.class` (class file version 65.0) can run on compatible JDK 21, 23, 24, 25, or 27 builds. For comparisons, run **the exact same Java class file** and hold heap, CPU limits, and workload constant so source/API differences do not introduce noise.
 
-### 9.2. Thử trên JDK 24+ với G1 rõ ràng
+### 9.2. Running on JDK 24+ Explicitly with G1
 
 ```bash
-# Giả sử PATH đang trỏ tới đúng JDK 24 hoặc mới hơn.
+# Assuming PATH points to JDK 24 or newer.
 java --version
 java -XX:+UseG1GC -Xms512m -Xmx512m -XX:+CITime \
      BarrierPipelineDemo 500
 ```
 
-`-XX:+CITime` là một công cụ của HotSpot để quan sát tổng thời gian biên dịch. Nó **không** đếm riêng từng pre/post barrier và một lần chạy không đủ tạo kết luận so sánh. `-XX:+UseG1GC` bảo đảm đang thử G1 thay vì phụ thuộc default có thể khác theo release/môi trường.
+`-XX:+CITime` is a HotSpot diagnostic flag for viewing total compilation time. It **does not** count pre/post barriers individually, and a single run cannot establish a valid comparison. `-XX:+UseG1GC` ensures G1 is tested rather than relying on defaults that may vary across releases or environments.
 
-Thêm GC logging nếu cần:
+Add GC logging if needed:
 
 ```bash
 java -XX:+UseG1GC -Xms512m -Xmx512m \
@@ -404,11 +404,11 @@ java -XX:+UseG1GC -Xms512m -Xmx512m \
      BarrierPipelineDemo 500
 ```
 
-**Log GC không hiển thị “barrier expanded early/late”** và số lần GC không tự chỉ ra thời gian C2. Dùng log này để biết GC activity có làm benchmark lệch hay không, rồi xem compiler metrics riêng.
+**GC logs do not report “barrier expanded early/late,”** and GC count does not tell you C2 time. Use GC logs to verify whether GC activity skews the benchmark, and check compiler metrics separately.
 
-### 9.3. Quan sát biên dịch với JFR
+### 9.3. Observing Compilation with JFR
 
-Một cách khác là ghi **Java Flight Recorder** (JFR):
+Another approach is recording with **Java Flight Recorder** (JFR):
 
 ```bash
 java -XX:+UseG1GC \
@@ -418,116 +418,116 @@ java -XX:+UseG1GC \
 jfr print --events jdk.Compilation compiler.jfr
 ```
 
-Việc có xuất hiện event và mức chi tiết phụ thuộc configuration, JDK build và điều kiện workload. Có thể cần tăng thời lượng/chọn JFR settings phù hợp. Đừng diễn giải **không có event** thành “C2 không tồn tại” hoặc “JEP 475 không hoạt động”.
+Whether events appear and how detailed they are depends on configuration, JDK build, and workload duration. You may need to lengthen the run or tune JFR settings. Never interpret **an absence of events** as “C2 did not run” or “JEP 475 is inactive.”
 
-### 9.4. Phân tích sâu dành cho người phát triển HotSpot
+### 9.4. Deep Analysis for HotSpot Developers
 
-Muốn xác minh chính xác **machine code placement** của barrier, cần công cụ/đặc quyền chẩn đoán phù hợp:
+Verifying exact **machine-code placement** of barriers requires appropriate diagnostic tools and privileges:
 
-- `-XX:+PrintCompilation` có thể cho biết JVM đang compile method nào, **không** liệt kê từng GC barrier.
-- `-XX:+UnlockDiagnosticVMOptions -XX:+PrintAssembly` cần khả năng disassemble thích hợp (`hsdis` trên nhiều bản build); output có thể rất lớn, phụ thuộc CPU/JDK.
-- Compiler IR dumps, IGV, assembly dumps hoặc **OpenJDK debug builds** phù hợp có thể giúp nghiên cứu vị trí metadata, register use và stub calls. Đây là tool nội bộ/phát triển JVM, không phải yêu cầu cho ứng dụng production.
+- `-XX:+PrintCompilation` shows which methods the JVM compiles, **not** individual GC barriers.
+- `-XX:+UnlockDiagnosticVMOptions -XX:+PrintAssembly` requires an appropriate disassembler (`hsdis` on many builds); output can be huge and depends on CPU/JDK.
+- Compiler IR dumps, IGV, assembly dumps, or **OpenJDK debug builds** can help study metadata, register usage, and stub calls. These are JVM development/internal tools, not requirements for production applications.
 
-**Không có cách API Java chuẩn nào** để yêu cầu C2 “mở rộng barrier ngay khi parse bytecode” trên JDK 24+ nhằm tái tạo thiết kế cũ. JEP 475 cố ý không giữ **early expansion làm một legacy execution mode**.
+**There is no standard Java API** to tell C2 to “expand barriers during bytecode parsing” on JDK 24+ to recreate the old design. JEP 475 intentionally does not keep **early expansion as a legacy execution mode**.
 
-## 10. Một thử nghiệm so sánh JDK 23 và JDK 24 cần những điều kiện gì?
+## 10. Requirements for a Fair JDK 23 vs. JDK 24 Comparison
 
-Nên chia thành hai nhóm khác nhau:
+Separate comparisons into two distinct categories:
 
-**A. So sánh cấu trúc pipeline (học thuật/kỹ thuật JVM)**
+**A. Pipeline structure comparison (JVM architecture / academic)**
 
-- JDK 23 là bản trước JEP 475; JDK 24 là bản có JEP 475.
-- Dùng OpenJDK/HotSpot tương thích OS/CPU, bật G1 và quan sát compile/assembly khi có công cụ.
-- Kỳ vọng về **vị trí code expansion** là khác; không cần kỳ vọng từng assembler instruction hoặc tổng code size giống hệt.
-- Không chạy lại những code snippets G1 internal từ phiên bản cũ như một “API” cho lập trình viên.
+- JDK 23 predates JEP 475; JDK 24 includes JEP 475.
+- Use compatible OpenJDK/HotSpot builds for the OS/CPU, enable G1, and inspect compilation/assembly where tools are available.
+- Expect **where code expansion happens** to differ; do not expect identical assembly instructions or identical total code size.
+- Do not reuse old internal G1 code snippets as a developer “API.”
 
-**B. So sánh hiệu năng (nghiệp vụ)**
+**B. Performance comparison (production / engineering)**
 
-- Dùng cùng tập request/data, số vòng warmup, heap size, CPU quota, số lần lặp, tải I/O và JDK vendor/architecture phù hợp.
-- Đo **C2 compile CPU/time và memory**, **startup-to-ready**, **warmup throughput**, **p95/p99 request latency**, **GC pause** và **CPU tổng** riêng.
-- JDK 24 có nhiều thay đổi khác ngoài JEP 475 (AOT class loading/linking, cải tiến virtual threads, String intrinsics, GC/runtime), nên **không quy toàn bộ chênh lệch cho một JEP**.
-- Với nghiên cứu cô lập nguyên nhân, cần controlled builds hoặc baseline có kiểm soát tại cấp HotSpot; không suy từ “JDK 24 hơn JDK 23” rằng 100% khác biệt do barrier expansion.
+- Keep the same request/data set, warm-up iterations, heap size, CPU quota, iteration count, I/O load, and compatible JDK vendor/architecture.
+- Measure **C2 compile CPU/time and memory**, **startup-to-ready**, **warm-up throughput**, **p95/p99 request latency**, **GC pauses**, and **total CPU** separately.
+- JDK 24 contains many changes beyond JEP 475 (AOT class loading/linking, virtual-thread improvements, String intrinsics, GC/runtime), so **never attribute the entire difference to one JEP**.
+- Causal isolation requires controlled HotSpot builds or controlled compiler baselines; do not infer from “JDK 24 beat JDK 23” that 100% of the difference came from barrier expansion.
 
-### 10.1. Ghi nhận hiệu năng sai cách thường gặp
+### 10.1. Common Invalid Performance Claims
 
 ```text
-SAI: "Trước có 20% overhead C2, nên sau JEP 475 throughput tăng 20%."
-SAI: "GC log ít pause hơn, chứng tỏ late barrier expansion làm G1 quét nhanh."
-SAI: "Không thấy PrintCompilation của một method, vậy JVM đã bỏ GC barrier."
-SAI: "G1 mặc định nên tôi không cần xác nhận collector khi benchmark."
+WRONG: "C2 had 20% overhead before, so throughput increases 20% after JEP 475."
+WRONG: "GC logs show fewer pauses, proving late barrier expansion made G1 scan faster."
+WRONG: "PrintCompilation didn't list a method, so the JVM skipped GC barriers."
+WRONG: "G1 is default, so I don't need to verify the collector when benchmarking."
 ```
 
-Thay bằng kết luận có điều kiện: “Trong workload và JVM build cụ thể, **C2 compilation** giảm X% và startup-to-ready thay đổi Y%, trong khi peak throughput/GC pauses có mức thay đổi Z; cần phân tích thêm để xác định phần đóng góp của JEP 475.”
+Replace them with qualified statements: “On this specific workload and JVM build, **C2 compilation** changed by X% and startup-to-ready changed by Y%, while peak throughput/GC pauses changed by Z; further isolated analysis is needed to determine JEP 475's contribution.”
 
-## 11. Tình trạng ở các JDK mới: tránh dùng lại suy luận lỗi thời
+## 11. Status in Newer JDKs: Avoiding Outdated Reasoning
 
-| Bản JDK | Điều liên quan trực tiếp đến bài | Lời khuyên |
+| JDK release | Direct relevance to this lesson | Recommendation |
 | --- | --- | --- |
-| **JDK 21–23** | Chưa có JEP 475; C2/G1 dùng cách mở rộng barrier sớm hơn | Chỉ dùng làm **baseline lịch sử**, không phải lựa chọn mặc định cho code mới chỉ vì muốn có early expansion |
-| **JDK 24** | **JEP 475 delivered**; late expansion ở code emission | Có trong HotSpot, không bật preview hoặc config riêng |
-| **JDK 25–26** | Kế thừa thay đổi C2/G1; có thêm cải tiến runtime/GC khác | Đo theo đúng JDK và tài liệu của bản đích |
-| **JDK 27** | **JEP 523: G1 mặc định trên mọi môi trường HotSpot**, kể cả constrained environments trước đây có thể chọn Serial GC | Xác nhận collector thực sự; JEP 523 **khác** JEP 475, không phải lần “bật” late barrier expansion |
+| **JDK 21–23** | Predates JEP 475; C2/G1 expanded barriers earlier | Use only as a **historical baseline**, not as a default target for new code merely to keep early expansion |
+| **JDK 24** | **JEP 475 delivered**; late expansion at code emission | Built into HotSpot; no preview or separate config needed |
+| **JDK 25–26** | Inherits the C2/G1 change; adds other runtime/GC improvements | Measure against the exact target JDK and its documentation |
+| **JDK 27** | **JEP 523: G1 is the default in all HotSpot environments**, including constrained environments that previously selected Serial GC | Verify the active collector explicitly; JEP 523 is **distinct from** JEP 475, not an “activation” of late barrier expansion |
 
-Khi cần chọn một JDK để triển khai, ưu tiên bản có hỗ trợ và bản vá bảo mật phù hợp chính sách tổ chức. **JDK 24 là bản phát hành không LTS** và có thể không còn được vendor đang dùng bảo trì; bài này giải thích một cải tiến **đã được đưa vào JDK mới**, không khuyến khích giữ môi trường ở JDK 24 chỉ để dùng tính năng.
+When selecting a JDK for deployment, prioritize supported releases with security patches matching organizational policy. **JDK 24 is a non-LTS release** and may no longer be maintained by your vendor; this lesson explains an improvement **carried forward into newer JDKs**, not a reason to stay on JDK 24 just for this feature.
 
-Nếu muốn dùng G1 ở các bản có cơ chế default khác nhau, chọn **tường minh** bằng `-XX:+UseG1GC` khi benchmark, và ghi lại JVM build. Không mặc định mọi Java runtime có C2 (ví dụ một số build cấu hình tối giản hoặc JVM khác HotSpot có pipeline khác).
+When running across releases with different default collector rules, select G1 **explicitly** with `-XX:+UseG1GC` in benchmarks and record the exact JVM build. Never assume every Java runtime uses C2 (for example, minimal builds or non-HotSpot JVMs have different pipelines).
 
-## 12. Checklist kỹ thuật trước khi kết luận một tối ưu có ích
+## 12. Technical Checklist Before Concluding an Optimization Helps
 
-1. **Phạm vi đúng chưa?** Đang nói về **G1 + C2 JIT** chứ không phải interpreter, C1, ZGC hoặc memory fence của Java?
-2. **Vị trí expansion đúng chưa?** Early = parse bytecode thành IR; late = **code emission**, sau khi C2 giữ metadata, matching và chuẩn bị registers.
-3. **Bất biến GC còn đúng?** Pre/post barriers, ordering, safepoint, card/remembered-set updates không bị suy diễn là “đã bỏ”.
-4. **Số liệu đúng mẫu số?** 10–20% ở nghiên cứu đầu liên quan **overhead C2**, không phải toàn hệ thống.
-5. **Workload đủ C2 activity?** Có method đủ nóng và reference stores để quan sát, hay phần lớn thời gian chỉ chờ I/O?
-6. **Bản JDK tương thích?** Java version/vendor, OS/arch, heap, CPU quota, flags, GC và JIT configuration có được ghi lại?
-7. **Kết quả functional được kiểm tra?** Concurrent workloads, object graph updates, null/new objects và long-running stress không phát sinh lỗi?
-8. **Compiler cost đo riêng?** Sử dụng `CITime`, JFR compilation events hoặc profiler phù hợp thay vì chỉ xem GC logs.
-9. **Application quality cũng được đo?** Startup, warmup, latency, throughput, code-cache usage và memory footprint.
-10. **Có đủ lần chạy và baseline hợp lệ?** Loại bỏ bias do warmup, compilation tier, filesystem cache, GC layout và các JDK changes khác.
+1. **Right scope?** Are you analyzing **G1 + C2 JIT** rather than the interpreter, C1, ZGC, or Java memory fences?
+2. **Right expansion point?** Early = bytecode parsing into IR; late = **code emission**, after C2 preserves metadata, matches instructions, and reserves registers.
+3. **GC invariants intact?** Pre/post barriers, ordering, safepoints, and card/remembered-set updates are not assumed “removed.”
+4. **Right denominator?** The early study's 10–20% refers to **C2 overhead**, not the entire system.
+5. **Enough C2 activity?** Are methods actually hot with reference stores, or is the workload mostly waiting on I/O?
+6. **Comparable JDKs?** Are Java version/vendor, OS/arch, heap, CPU quota, flags, GC, and JIT settings recorded?
+7. **Functional correctness verified?** Concurrent workloads, object-graph mutations, null/new objects, and long-running stress tests pass cleanly?
+8. **Compiler cost measured separately?** Using `CITime`, JFR compilation events, or an appropriate profiler rather than GC logs alone.
+9. **Application quality measured too?** Startup, warm-up, latency, throughput, code-cache usage, and memory footprint.
+10. **Enough runs and valid baseline?** Eliminating bias from warm-up, compilation tiers, filesystem caches, GC layout, and unrelated JDK changes.
 
-## 13. Bài tập và câu hỏi tự kiểm tra
+## 13. Exercises and Self-Check Questions
 
-### Bài 1 — định vị hai cách mở rộng
+### Exercise 1 — Locate Both Expansion Points
 
-Vẽ hai pipeline trên giấy: một pipeline **trước JDK 24** và một pipeline **từ JDK 24**, ghi vị trí khi mã barrier trở thành IR chi tiết và khi barrier trở thành machine instructions. Chỉ ra phần nào đi qua các platform-independent optimizations và register allocation.
+Draw two pipelines on paper: one **before JDK 24** and one **from JDK 24**, marking where barrier logic becomes detailed IR and where it becomes machine instructions. Identify which parts pass through platform-independent optimizations and register allocation.
 
-### Bài 2 — giải thích compiler IR bloat
+### Exercise 2 — Explain Compiler IR Bloat
 
-Vì sao một reference store có thể làm graph C2 phình lên rất lớn với early expansion? Phân biệt **100+ IR nodes trong ví dụ nghiên cứu** với **số lệnh CPU thật thực thi ở mỗi reference store**.
+Why can a single reference store cause the C2 graph to grow dramatically under early expansion? Distinguish **100+ IR nodes in a research example** from **the actual CPU instructions executed per reference store**.
 
-### Bài 3 — đúng ngữ nghĩa GC
+### Exercise 3 — GC Semantic Correctness
 
-Với `node.next = null`, giải thích vì sao post-barrier có thể được đơn giản hóa, nhưng pre-barrier có thể vẫn cần ghi nhận giá trị cũ khi concurrent marking phù hợp. Tại sao không thể bỏ mọi barrier chỉ vì giá trị mới là null?
+For `node.next = null`, explain why the post-barrier can be simplified while the pre-barrier may still need to record the old value under relevant concurrent marking conditions. Why can't all barriers be removed just because the new value is `null`?
 
-### Bài 4 — rủi ro instruction ordering
+### Exercise 4 — Instruction Ordering Risks
 
-Nêu một lỗi có thể xảy ra nếu pre-barrier bị chuyển **sau store** hoặc một safepoint được đặt sai tương đối với barrier. Giải thích vì sao late code emission giúp JVM dễ duy trì các bất biến hơn.
+Give one bug that can occur if a pre-barrier is moved **after the store** or a safepoint is misplaced relative to a barrier. Explain why late code emission makes maintaining these invariants easier for the JVM.
 
-### Bài 5 — thí nghiệm với `BarrierPipelineDemo`
+### Exercise 5 — Experiment with `BarrierPipelineDemo`
 
-Biên dịch dùng `--release 21`, chạy trên ít nhất một JDK 23 và một JDK 24+ với `-XX:+UseG1GC`. Ghi `CITime`, GC logs và output `notNull=7168` (nếu số rounds dương). Không suy diễn đã chứng minh chính xác bao nhiêu barrier bị xóa.
+Compile with `--release 21` and run on at least one JDK 23 and one JDK 24+ build using `-XX:+UseG1GC`. Record `CITime`, GC logs, and the `notNull=7168` output (for positive rounds). Do not claim this proves an exact count of elided barriers.
 
-### Bài 6 — diễn giải số liệu
+### Exercise 6 — Interpret Metrics
 
-Một benchmark thấy **C2 compilation CPU time** giảm 15% nhưng **throughput** gần như không đổi. Điều này có mâu thuẫn với JEP 475 không? Vì sao ứng dụng lâu sống vẫn có thể hưởng ít lợi ích tại steady state?
+A benchmark shows **C2 compilation CPU time** dropped 15% while **throughput** stayed nearly flat. Does this contradict JEP 475? Why might a long-running application see modest steady-state impact?
 
-### Bài 7 — thay đổi JDK 27
+### Exercise 7 — JDK 27 Changes
 
-Một service container nhỏ trước đây không đặt GC flag và đôi khi chọn Serial GC. Khi chuyển JDK 27 nó mặc định chọn G1 theo JEP 523. Cần thay đổi gì trong benchmark để so sánh công bằng với phiên bản trước? Vì sao điều này **không** thay đổi vị trí late expansion được JEP 475 mô tả?
+A small container service previously set no GC flag and sometimes selected Serial GC. When upgraded to JDK 27 it defaults to G1 under JEP 523. What must change in the benchmark for a fair comparison with the previous release? Why does this **not** change the late-expansion point described by JEP 475?
 
-### Bài 8 — quyết định vận hành
+### Exercise 8 — Operational Decision
 
-Nếu một service chủ yếu chờ database và không có dấu hiệu C2 compilation bottleneck, có cần điều chỉnh code Java để “khai thác late barrier expansion” không? Nêu các phép đo có giá trị hơn trước khi tối ưu.
+If a service is mostly waiting on a database and shows no C2 compilation bottleneck, should you rewrite Java code to “leverage late barrier expansion”? List more valuable measurements to take before optimizing.
 
-## 14. Nguồn chính thức và tài liệu chuyên sâu
+## 14. Official Sources and Further Reading
 
-- [OpenJDK JEP 475 — Late Barrier Expansion for G1](https://openjdk.org/jeps/475): thiết kế, mục tiêu/non-goals, so sánh vị trí expansion, ba bước thực thi ở IR/matching/code emission, cơ hội tối ưu và kiểm thử.
-- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): JEP 475 là cải tiến runtime/HotSpot chuẩn trong Java 24, không phải preview API.
-- [Oracle JDK 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): ghi nhận JEP 475 tại bản phát hành 24.
-- [Inside Java — Performance Improvements in JDK 24](https://inside.java/2025/03/19/performance-improvements-in-jdk24/): ảnh hưởng tới thời gian và bộ nhớ của C2 compilation, khác với các cải tiến GC/runtime khác.
-- [Roberto Castañeda Lozano — When should a compiler expand garbage collection barriers?](https://robcasloz.github.io/blog/2024/02/14/when-should-a-compiler-expand-garbage-collection-barriers.html): giải thích IR bloat, lợi ích/trade-off của late expansion; tác giả đồng tác giả JEP.
-- [Oracle JDK 24 — The `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): cờ `UseG1GC`, `CITime`, `PrintCompilation`, `PrintAssembly`, log compilation.
-- [Oracle JDK 24 — G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-first-garbage-collector.html): nguyên tắc G1, region, concurrent marking và các vấn đề cần đo.
-- [OpenJDK JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523) và [Inside Java — JDK 27 Performance Improvements](https://inside.java/2026/09/28/performance-update-jdk27/): cập nhật mặc định G1 trên JDK 27, **độc lập** với JEP 475.
+- [OpenJDK JEP 475 — Late Barrier Expansion for G1](https://openjdk.org/jeps/475): design, goals/non-goals, expansion-point comparison, the three execution steps across IR/matching/code emission, optimization opportunities, and testing.
+- [Oracle JDK 24 — Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): JEP 475 is a standard runtime/HotSpot enhancement in Java 24, not a preview API.
+- [Oracle JDK 24 — Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): records JEP 475 in the JDK 24 release.
+- [Inside Java — Performance Improvements in JDK 24](https://inside.java/2025/03/19/performance-improvements-in-jdk24/): impact on C2 compilation time and memory, distinct from other GC/runtime enhancements.
+- [Roberto Castañeda Lozano — When should a compiler expand garbage collection barriers?](https://robcasloz.github.io/blog/2024/02/14/when-should-a-compiler-expand-garbage-collection-barriers.html): explains IR bloat and late-expansion benefits/trade-offs; written by a JEP co-author.
+- [Oracle JDK 24 — The `java` Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): `UseG1GC`, `CITime`, `PrintCompilation`, `PrintAssembly`, and compilation logging flags.
+- [Oracle JDK 24 — G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-first-garbage-collector.html): G1 principles, regions, concurrent marking, and what to measure.
+- [OpenJDK JEP 523 — Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523) and [Inside Java — JDK 27 Performance Improvements](https://inside.java/2026/09/28/performance-update-jdk27/): G1 default update in JDK 27, **independent** of JEP 475.
 
-**Kết luận:** trước JDK 24, C2 **mở rộng G1 barrier ngay khi parse bytecode**, khiến nhiều barrier IR nodes đi qua toàn bộ pipeline. Từ JDK 24, C2 **giữ thông tin barrier dưới dạng metadata** khi tối ưu/matching, chuẩn bị nguồn lực cần thiết rồi **chỉ sinh barrier machine code lúc code emission**. Đây là cải tiến về **chi phí và tính duy trì của C2**, đồng thời phải giữ correctness của G1. Hãy sử dụng runtime được bảo trì, benchmark có kiểm soát, và phân biệt compiler-time savings với GC pauses cũng như throughput thực tế.
+**Conclusion:** prior to JDK 24, C2 **expanded G1 barriers immediately when parsing bytecode**, sending many barrier IR nodes through the entire pipeline. From JDK 24 onward, C2 **keeps barrier information as metadata** through optimization and matching, reserves needed resources, and **emits barrier machine code only at code emission**. This is an improvement in **C2 cost and maintainability**, while preserving G1 correctness. Use a maintained runtime, run controlled benchmarks, and distinguish compiler-time savings from GC pauses and real application throughput.

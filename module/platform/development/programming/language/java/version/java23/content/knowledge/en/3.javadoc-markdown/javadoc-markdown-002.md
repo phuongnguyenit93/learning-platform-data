@@ -1,190 +1,190 @@
-# Cú pháp /// và vị trí gắn comment với khai báo
+# `///` Syntax and Attaching Comments to Declarations
 
-> **Module:** `JAVA_VERSION_JAVA23` · **Chương:** Javadoc Markdown.
+> **Module:** `JAVA_VERSION_JAVA23` · **Chapter:** Javadoc Markdown.
 >
-> **Mục tiêu:** viết đúng **Markdown documentation comments** bằng `///`, hiểu chính xác **comment nào gắn với khai báo nào**, nhận diện lỗi khi đặt comment trước `package`/`import`, sau annotation hoặc modifier, giữa nhiều nhóm comment, và kiểm tra kết quả bằng `javac` / `javadoc` trên JDK hiện đại.
+> **Objective:** write valid **Markdown documentation comments** using `///`, understand accurately **which comment attaches to which declaration**, recognize mistakes when placing comments before `package`/`import`, after annotations or modifiers, or between multiple comment groups, and verify results with `javac` / `javadoc` on a modern JDK.
 
-**Phiên bản và mức ổn định (29/11/2026):** **JEP 467 — Markdown Documentation Comments** là tính năng **chuẩn từ JDK 23**, tiếp tục được tài liệu **JDK 27** hỗ trợ. Không cần `--enable-preview` để dùng `///`. Đây là cú pháp **documentation comment** và cách xử lý của công cụ `javadoc`, **không phải** tính năng preview như một số ngôn ngữ/API khác từng giới thiệu ở Java 23. Các ví dụ trong bài dùng **Java 23 standard**; nên kiểm tra lại bằng `javadoc` của **JDK đang dùng trong sản phẩm**.
+**Version and stability (29/11/2026):** **JEP 467 — Markdown Documentation Comments** is a **standard feature since JDK 23**, continuing to be supported in **JDK 27** documentation. No `--enable-preview` is needed to use `///`. This is **documentation comment** syntax and `javadoc` tool handling, **not** a preview feature like some other language/API additions introduced in Java 23. Examples in this lesson use **Java 23 standard**; verify with the `javadoc` of the **JDK used in production**.
 
-**Thông điệp chính:** một nhóm `///` không có nghĩa là “bất kỳ ghi chú nào nằm gần source”. Nó chỉ được công nhận là **Javadoc comment của một khai báo** khi xuất hiện ở **vị trí đúng, ngay trước phần bắt đầu của khai báo ấy**. Phần bắt đầu có thể là **annotation**, **modifier**, **keyword** hoặc tên phần tử; đặt comment sau đó thường khiến Javadoc **bỏ qua**.
+**Key takeaway:** a `///` group does not mean “any note sitting near source code.” It is only recognized as a **Javadoc comment for a declaration** when it appears in the **right position, immediately before the start of that declaration**. The start can be an **annotation**, **modifier**, **keyword**, or element name; placing the comment after that usually causes Javadoc to **ignore** it.
 
-## 1. Phân biệt comment thông thường với Markdown Javadoc
+## 1. Distinguishing Regular Comments from Markdown Javadoc
 
-Java có nhiều cách ghi chú:
+Java has several comment styles:
 
-| Cú pháp | Ví dụ | Công dụng |
+| Syntax | Example | Purpose |
 | --- | --- | --- |
-| `//` | `// ghi chú triển khai` | Comment thông thường; **không** tạo API documentation |
-| `/* ... */` | `/* ghi chú nhiều dòng */` | Comment thông thường; **không** phải Javadoc |
-| `/** ... */` | `/** Mô tả API. */` | Javadoc kiểu truyền thống; vẫn được hỗ trợ |
-| **`///`** | `/// Mô tả API bằng Markdown.` | **Markdown Javadoc** từ JDK 23 |
+| `//` | `// implementation note` | Ordinary comment; **does not** generate API documentation |
+| `/* ... */` | `/* multi-line note */` | Ordinary comment; **not** Javadoc |
+| `/** ... */` | `/** API description. */` | Traditional Javadoc; still supported |
+| **`///`** | `/// API description in Markdown.` | **Markdown Javadoc** from JDK 23 |
 
-Ví dụ đơn giản và hợp lệ trên JDK 23:
+A simple, valid example on JDK 23:
 
 ~~~java
-/// Trả về tên tài khoản đã được chuẩn hóa.
+/// Returns a normalized account name.
 public final class AccountName {
     private AccountName() { }
 }
 ~~~
 
-Khi chạy `javadoc`, phần mô tả đứng sau `///` sẽ được xử lý như **documentation cho class `AccountName`**. Nó không phải một chú thích nằm trong thân class, cũng không phải một câu lệnh Java được thực thi.
+When running `javadoc`, the description after `///` is processed as **documentation for class `AccountName`**. It is neither a comment inside the class body nor an executable Java statement.
 
-**Điều không thay đổi:** từ lâu Javadoc đã hỗ trợ `/** ... */`. Bạn vẫn có thể trộn hai loại documentation comment trong **cùng một tệp nguồn** khi cần migration từng bước; không phải đổi toàn bộ source cùng lúc. Tuy nhiên, **chỉ một documentation comment được dùng cho mỗi khai báo**, không gộp hai nhóm thành một.
+**What has not changed:** Javadoc has long supported `/** ... */`. You can still mix both documentation comment styles in **the same source file** for gradual migration; you do not have to convert the entire source at once. However, **only one documentation comment is used per declaration**—two groups are never merged into one.
 
-### 1.1. Mục đích của JEP 467
+### 1.1. Purpose of JEP 467
 
-JEP 467 giúp tài liệu trong Java source dễ viết và đọc bằng **CommonMark**:
+JEP 467 makes documentation in Java source easier to write and read using **CommonMark**:
 
-- Dùng danh sách `-` và dấu **nhấn mạnh** `**...**`.
-- Viết tiêu đề bằng `#` và bảng Markdown đơn giản.
-- Dùng **fenced code blocks** để chứa Java ví dụ, kể cả chuỗi `*/` vốn làm kết thúc `/** ... */`.
-- Vẫn hỗ trợ **Javadoc inline tags** và **block tags** như `{@link ...}`, `{@code ...}`, `@param`, `@return`, `@throws`.
-- Tạo trang HTML bằng **standard doclet** của `javadoc`, không phải trình Markdown độc lập.
+- Use `-` lists and `**...**` **emphasis**.
+- Write headings with `#` and simple Markdown tables.
+- Use **fenced code blocks** to hold Java examples, including `*/` sequences that would terminate `/** ... */`.
+- Still support **Javadoc inline tags** and **block tags** such as `{@link ...}`, `{@code ...}`, `@param`, `@return`, `@throws`.
+- Generate HTML pages using `javadoc`'s **standard doclet**, not a standalone Markdown processor.
 
-**Giới hạn cần nhớ:** không phải mọi dialect Markdown đều hỗ trợ như GitHub README. Standard doclet dùng **CommonMark và một số mở rộng** (ví dụ bảng pipe theo GitHub Flavored Markdown, links tới Java elements). Hãy dựa vào **JavaDoc Specification của JDK đang dùng** thay vì plugin Markdown của IDE bất kỳ.
+**Limitation to remember:** not every Markdown dialect is supported like a GitHub README. The standard doclet uses **CommonMark plus certain extensions** (for example GitHub Flavored Markdown pipe tables, links to Java elements). Rely on the **JavaDoc Specification of the target JDK** rather than an arbitrary IDE Markdown plugin.
 
-## 2. Quy tắc nhận diện nhóm `///`
+## 2. Rules for Recognizing a `///` Group
 
-Một **Markdown documentation comment** là **chuỗi các dòng liên tiếp**, mỗi dòng:
+A **Markdown documentation comment** is a **sequence of consecutive lines**, each line:
 
-1. Có thể có **khoảng trắng trước**.
-2. Sau đó bắt đầu bằng đúng **`///`**.
-3. Phần còn lại của dòng là nội dung comment.
+1. May have **leading whitespace**.
+2. Then starts with exact **`///`**.
+3. The rest of the line is the comment content.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-[whitespace tùy chọn] /// [nội dung Markdown]
-[whitespace tùy chọn] /// [nội dung Markdown]
-[whitespace tùy chọn] /// [nội dung Markdown]
-                    └─ 1 nhóm Javadoc duy nhất
+[optional whitespace] /// [Markdown content]
+[optional whitespace] /// [Markdown content]
+[optional whitespace] /// [Markdown content]
+                      └─ 1 single Javadoc group
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Một đối tượng đơn hàng.
+/// Represents an order summary.
 ///
-/// Đây là mô tả bổ sung của cùng **một** comment.
+/// This is additional description in the **same** comment.
 ///
-/// - Mã đơn không được rỗng.
-/// - Ngày tạo phải hợp lệ.
+/// - Order code must not be empty.
+/// - Creation date must be valid.
 public record OrderSummary(String code, java.time.LocalDate createdAt) { }
 ~~~
 
-Ba dòng có chữ và hai dòng chỉ chứa `///` đều thuộc một comment liên tục. Khi kết hợp Markdown, dòng chỉ có `///` tạo **dòng trống trong nội dung**, thường ngăn các đoạn hoặc danh sách.
+The three lines with text and two lines containing only `///` all belong to one contiguous comment. When processed as Markdown, a `///`-only line produces a **blank line in the content**, typically separating paragraphs or lists.
 
-### 2.1. Dòng trống bên trong bắt buộc có `///`
+### 2.1. Internal Blank Lines Must Have `///`
 
-**ĐÚNG**:
+**CORRECT**:
 
 ~~~java
-/// Mô tả đoạn đầu.
+/// First paragraph description.
 ///
-/// Mô tả đoạn thứ hai.
+/// Second paragraph description.
 public class GoodDocumentation { }
 ~~~
 
-**SAI VỀ Ý ĐỊNH**:
+**WRONG RELATIVE TO INTENT**:
 
 ~~~java
-/// Đoạn đầu đáng lẽ thuộc cùng comment.
+/// First paragraph meant to belong to the same comment.
 
-/// Đoạn hai trở thành comment khác.
+/// Second paragraph becomes a separate comment.
 public class SplitDocumentation { }
 ~~~
 
-Ở ví dụ thứ hai, dòng **thật sự trống** chấm dứt nhóm đầu. Nhóm `///` sau là documentation comment **gần khai báo hơn**; nhóm đầu trở thành **dangling/unattached** và sẽ không được gộp vào phần mô tả của `SplitDocumentation`.
+In the second example, the **truly blank** line terminates the first group. The later `///` group is the documentation comment **closer to the declaration**; the first group becomes **dangling/unattached** and will not be merged into `SplitDocumentation`'s description.
 
-Tương tự, một dòng `// ghi chú` chen vào giữa hai nhóm `///` cũng **chấm dứt** nhóm trước. Đừng cố gộp nội dung bằng một formatter chỉ xóa/di chuyển prefix `///`.
+Similarly, a `// note` line inserted between two `///` groups also **terminates** the preceding group. Do not try to merge content with a formatter that simply deletes or moves `///` prefixes.
 
-### 2.2. Khoảng trắng, lùi đầu dòng và Markdown indentation
+### 2.2. Whitespace, Indentation, and Markdown Indentation
 
-Standard doclet xử lý nội dung như sau:
+The standard doclet processes content as follows:
 
-1. Bỏ toàn bộ whitespace đứng **trước** ba dấu slash và bỏ ba dấu `/`.
-2. **Căn trái phần nội dung** bằng cách xóa lượng whitespace đầu dòng chung nhỏ nhất của các dòng không trống.
-3. Giữ **indent bổ sung** và khoảng trắng cuối dòng có ý nghĩa Markdown.
+1. Remove all whitespace **before** the three slashes and remove the three `/` characters.
+2. **Left-align the content** by removing the smallest common amount of leading whitespace across non-blank lines.
+3. Preserve **additional indentation** and trailing whitespace that has Markdown significance.
 
-Ví dụ:
+Example:
 
 ~~~java
-    /// Công thức áp dụng:
+    /// Formula applied:
     ///
     ///     int total = price * quantity;
     ///
-    /// Đây là câu kết.
+    /// This is the closing sentence.
     class Example { }
 ~~~
 
-Bốn dấu cách trước `///` là indentation Java, không phải một code block của nội dung Markdown. Bốn dấu cách **sau `///`** ở dòng `int total...` có thể biểu thị **indented Markdown code block** sau khi trừ indentation chung.
+The four spaces before `///` are Java indentation, not a code block inside the Markdown content. The four spaces **after `///`** on the `int total...` line can denote an **indented Markdown code block** after subtracting common indentation.
 
-**Không căn lề tùy tiện các phần sau `///`** nếu tài liệu chứa code block, nested list hoặc bảng: một công cụ format thay đổi indentation có thể làm output HTML đổi mà source vẫn biên dịch bình thường.
+**Do not arbitrarily re-indent content after `///`** if the documentation contains code blocks, nested lists, or tables: a formatter that changes indentation can alter the HTML output while the source still compiles normally.
 
-### 2.3. `///` phải đứng đầu một dòng comment
+### 2.3. `///` Must Start a Comment Line
 
-**ĐÚNG**:
+**CORRECT**:
 
 ~~~java
-/// Mô tả trường.
-/// Được dùng để đo thời gian chờ.
+/// Describes the field.
+/// Used to measure timeout duration.
 private int timeoutSeconds;
 ~~~
 
-**KHÔNG phải documentation comment cho field**:
+**NOT a documentation comment for the field**:
 
 ~~~java
-private int timeoutSeconds; /// chú giải cuối dòng
+private int timeoutSeconds; /// end-of-line annotation
 ~~~
 
-Quy tắc Javadoc Markdown nói tới **các end-of-line comments ở trên dòng riêng** và đứng trước declaration. Kiểu chú giải ở **cuối dòng code** có thể là một comment Java nhưng không được dùng như Javadoc attached to field. Không chuyển cú pháp của ngôn ngữ khác như `///<` vào Java.
+The Javadoc Markdown rule refers to **end-of-line comments on their own lines** placed before a declaration. A comment at the **end of a code line** may be a valid Java comment, but is not used as Javadoc attached to the field. Do not bring syntax from other languages like `///<` into Java.
 
-## 3. Gắn comment đúng: đứng trước **token đầu tiên** của declaration
+## 3. Attaching Comments Properly: Before the **First Token** of a Declaration
 
-Javadoc nhận documentation comment khi nó **đứng ngay trước phần bắt đầu của khai báo**. Phần bắt đầu có thể là:
+Javadoc recognizes a documentation comment when it stands **immediately before the start of the declaration**. The start can be:
 
-- Annotation như `@Deprecated`, `@Override`, `@FunctionalInterface`.
-- Modifier như `public`, `protected`, `private`, `static`, `final`, `sealed`.
-- Keyword như `class`, `interface`, `enum`, `record`, `module`, `package`.
-- Tên của constructor, method, field hoặc enum constant, nếu không có thành phần mở đầu khác.
+- An annotation such as `@Deprecated`, `@Override`, `@FunctionalInterface`.
+- A modifier such as `public`, `protected`, `private`, `static`, `final`, `sealed`.
+- A keyword such as `class`, `interface`, `enum`, `record`, `module`, `package`.
+- The name of a constructor, method, field, or enum constant, if no other opening token is present.
 
 ~~~text
-ĐÚNG:
-  /// tài liệu của khai báo X
+CORRECT:
+  /// documentation for declaration X
   @SomeAnnotation
   public final class X { }
 
-SAI:
+INCORRECT:
   @SomeAnnotation
-  /// tài liệu đặt SAU token đầu tiên của khai báo
+  /// documentation placed AFTER the first token of the declaration
   public final class X { }
 ~~~
 
-Nói cách khác: **comment phải đứng trước annotation đầu tiên nếu có annotation**. Một block tài liệu đặt **giữa annotation và modifier**, hay **giữa các modifiers**, thường được xem là **misplaced/dangling documentation**.
+In other words: **the comment must precede the first annotation if any annotation exists**. A documentation block placed **between an annotation and a modifier**, or **between modifiers**, is typically treated as **misplaced/dangling documentation**.
 
-### 3.1. Lý do quy tắc này quan trọng
+### 3.1. Why This Rule Matters
 
-Bạn có thể viết class đúng cú pháp Java, biên dịch thành công, nhưng `javadoc` **không hiển thị phần mô tả như mong muốn** vì comment đặt sai chỗ. Lỗi này dễ xuất hiện khi:
+You can write a syntactically valid Java class that compiles successfully, yet `javadoc` **does not display the description as intended** because the comment is misplaced. This error easily occurs when:
 
-- Công cụ refactor tự thêm annotation ở trước nhóm `///`.
-- Người viết thêm modifier `public` rồi đặt `///` giữa các thành phần.
-- Comment của class được đặt **trên đầu file trước các `import`**.
-- Có hai nhóm Javadoc liên tiếp và người viết tưởng chúng hợp lại.
-- Comment dành cho method vô tình nằm trong method body, không nằm trước method declaration.
+- Refactoring tools automatically insert an annotation before the `///` group.
+- An author adds the `public` modifier and places `///` between tokens.
+- A class comment is placed **at the top of the file before `import` statements**.
+- Two consecutive Javadoc groups exist and the author assumes they combine.
+- A comment intended for a method accidentally sits inside the method body instead of before the method declaration.
 
-Giải pháp không phải thêm flag preview mà là **đưa comment về đúng vị trí** và bật cảnh báo compiler về tài liệu lạc chỗ.
+The fix is not adding a preview flag, but **moving the comment to the right position** and enabling compiler warnings for misplaced documentation.
 
-## 4. Ví dụ gắn với class, interface, enum và record
+## 4. Attachment Examples with Class, Interface, Enum, and Record
 
-Các ví dụ sau dùng cú pháp Java chuẩn có sẵn trên JDK 23. **Không cần `--enable-preview`**.
+The following examples use standard Java syntax available on JDK 23. **No `--enable-preview` needed**.
 
 ### 4.1. Class
 
 ~~~java
-/// Biểu diễn một kết quả đã được kiểm tra.
+/// Represents a validated result.
 ///
-/// Class này không chứa dữ liệu phiên làm việc.
+/// This class holds no session state.
 public final class ValidationResult {
     private final boolean valid;
 
@@ -198,90 +198,90 @@ public final class ValidationResult {
 }
 ~~~
 
-Documentation của class gắn với `ValidationResult` vì comment đứng trước `public final class`. Những thành viên public ở trong class **chưa tự động có mô tả riêng**; nên thêm Javadoc cho public constructor/method nếu xây dựng API thực tế.
+The class documentation attaches to `ValidationResult` because the comment sits before `public final class`. Public members inside the class **do not automatically have their own descriptions**; add Javadoc for public constructors/methods when building a real API.
 
-### 4.2. Interface có annotation
+### 4.2. Interface with Annotation
 
 ~~~java
-/// Một hàm kiểm tra đầu vào đơn giản.
+/// A simple input predicate.
 ///
-/// @param <T> kiểu dữ liệu được kiểm tra
+/// @param <T> the type of data being checked
 @FunctionalInterface
 public interface Validator<T> {
-    /// Xác định đối tượng có hợp lệ hay không.
+    /// Determines whether the object is valid.
     ///
-    /// @param value dữ liệu cần kiểm tra
-    /// @return `true` nếu dữ liệu đáp ứng quy tắc
+    /// @param value data to check
+    /// @return `true` if data satisfies the rules
     boolean isValid(T value);
 }
 ~~~
 
-**ĐÚNG:** `///` đứng trước `@FunctionalInterface`.
+**CORRECT:** `///` precedes `@FunctionalInterface`.
 
-**SAI VỀ VỊ TRÍ** (dù compiler Java có thể chấp nhận annotation/khai báo):
+**WRONG PLACEMENT** (even though the Java compiler accepts the annotation/declaration):
 
 ~~~java
 @FunctionalInterface
-/// Dòng mô tả nằm SAU annotation, không ở đầu khai báo.
+/// Description line placed AFTER the annotation, not at the start of the declaration.
 public interface MisplacedValidator {
     boolean test(String input);
 }
 ~~~
 
-Hãy dùng `javac -Xlint:dangling-doc-comments` để tìm các trường hợp như vậy.
+Use `javac -Xlint:dangling-doc-comments` to catch cases like this.
 
-### 4.3. Enum và enum constant
+### 4.3. Enum and Enum Constants
 
 ~~~java
-/// Mức độ nghiêm trọng của một sự kiện.
+/// Severity level of an event.
 public enum Severity {
-    /// Thông tin vận hành thông thường.
+    /// Normal operational information.
     INFO,
 
-    /// Cảnh báo có thể cần theo dõi.
+    /// Warning that may need monitoring.
     WARN,
 
-    /// Lỗi cần xử lý.
+    /// Error requiring action.
     ERROR
 }
 ~~~
 
-Mỗi `///` đứng **trước chính enum constant** mà nó mô tả. Một comment đặt sau `INFO,` sẽ không thể được hiểu là tài liệu đặt ở đầu declaration của `INFO`.
+Each `///` sits **before the exact enum constant** it describes. A comment placed after `INFO,` cannot be interpreted as documentation at the start of `INFO`'s declaration.
 
-### 4.4. Record và record components
+### 4.4. Record and Record Components
 
 ~~~java
-/// Dữ liệu cần thiết của một sản phẩm.
+/// Required data for a product.
 ///
-/// @param sku mã hàng
-/// @param quantity số lượng, không âm
+/// @param sku item code
+/// @param quantity quantity, non-negative
 public record StockItem(String sku, int quantity) {
 
-    /// Xác định mặt hàng có còn trong kho hay không.
+    /// Determines whether the item is in stock.
     ///
-    /// @return `true` khi số lượng lớn hơn 0
+    /// @return `true` when quantity is greater than 0
     public boolean inStock() {
         return quantity > 0;
     }
 }
 ~~~
 
-**Phân biệt:** documentation trước `record StockItem(...)` mô tả **record**; dùng `@param sku` và `@param quantity` để mô tả **record components**. Viết `///` xen giữa các component tokens trong header **không phải** cách thay thế cho quy tắc documentation của record.
+**Distinction:** documentation before `record StockItem(...)` describes the **record**; use `@param sku` and `@param quantity` to describe **record components**. Writing `///` interleaved among component tokens in the header is **not** a substitute for record documentation rules.
 
-## 5. Vị trí với method và constructor
+## 5. Placement with Methods and Constructors
 
-### 5.1. Method không có annotation
+### 5.1. Method Without Annotations
 
 ~~~java
 public final class Prices {
     private Prices() { }
 
-    /// Tính tổng chi phí từ giá và số lượng.
+    /// Computes total cost from unit price and quantity.
     ///
-    /// @param unitPrice đơn giá, không âm
-    /// @param quantity số lượng, không âm
-    /// @return tổng chi phí
-    /// @throws IllegalArgumentException nếu giá hoặc số lượng âm
+    /// @param unitPrice unit price, non-negative
+    /// @param quantity quantity, non-negative
+    /// @return total cost
+    /// @throws IllegalArgumentException if price or quantity is negative
     public static long total(long unitPrice, int quantity) {
         if (unitPrice < 0 || quantity < 0) {
             throw new IllegalArgumentException("negative input");
@@ -291,33 +291,33 @@ public final class Prices {
 }
 ~~~
 
-Các tag `@param`, `@return` và `@throws` vẫn là **Javadoc tags** hợp lệ trong `///` Markdown. Khi đặt doc cho **method**, đưa comment **trước modifiers** và ghi rõ contract của method.
+`@param`, `@return`, and `@throws` remain valid **Javadoc tags** inside `///` Markdown. When documenting a **method**, put the comment **before modifiers** and state the method contract clearly.
 
-### 5.2. Method có annotation
+### 5.2. Method with Annotation
 
-**ĐÚNG**:
+**CORRECT**:
 
 ~~~java
 public class Handler {
-    /// Xử lý dữ liệu đầu vào ở dạng UTF-8.
+    /// Processes UTF-8 input data.
     ///
-    /// @param data dữ liệu
+    /// @param data the data
     @Deprecated(since = "23")
     public void handle(byte[] data) { }
 }
 ~~~
 
-**SAI VỀ VỊ TRÍ**:
+**WRONG PLACEMENT**:
 
 ~~~java
 public class HandlerBad {
     @Deprecated(since = "23")
-    /// Comment không đứng ở đầu declaration.
+    /// Comment does not stand at the start of the declaration.
     public void handle(byte[] data) { }
 }
 ~~~
 
-`@Deprecated` trong ví dụ là **annotation thực** trên method. `@param` ở trong `///` lại là **Javadoc block tag**; đừng trộn hai vai trò. Lưu ý `@Deprecated(since = "23")` trong bài là **ví dụ cú pháp annotation**, không có nghĩa method được deprecate thật trong sản phẩm nào.
+`@Deprecated` in the example is a **real annotation** on the method. `@param` inside `///` is a **Javadoc block tag**; do not mix the two roles. Note that `@Deprecated(since = "23")` here is an **annotation syntax example**, not a statement that a method is actually deprecated in any product.
 
 ### 5.3. Constructor
 
@@ -325,10 +325,10 @@ public class HandlerBad {
 public class RetryPolicy {
     private final int attempts;
 
-    /// Tạo chính sách thử lại.
+    /// Creates a retry policy.
     ///
-    /// @param attempts số lần thử, ít nhất 1
-    /// @throws IllegalArgumentException nếu `attempts` nhỏ hơn 1
+    /// @param attempts number of attempts, at least 1
+    /// @throws IllegalArgumentException if `attempts` is less than 1
     public RetryPolicy(int attempts) {
         if (attempts < 1) {
             throw new IllegalArgumentException("attempts must be >= 1");
@@ -336,74 +336,74 @@ public class RetryPolicy {
         this.attempts = attempts;
     }
 
-    /// Trả về số lần thử được cấu hình.
+    /// Returns the configured number of attempts.
     ///
-    /// @return số lần thử
+    /// @return number of attempts
     public int attempts() {
         return attempts;
     }
 }
 ~~~
 
-Comment của constructor đứng trước **tên constructor** (vì không có annotation/modifier khác); comment của method đứng trước `public`. Không đặt documentation giữa parameter list hoặc bên trong constructor body rồi kỳ vọng Javadoc gắn với constructor.
+The constructor's comment sits before the **constructor name** (since there are no other annotations/modifiers); the method's comment sits before `public`. Do not place documentation inside the parameter list or constructor body expecting Javadoc to attach it to the constructor.
 
-## 6. Field, constant và tài liệu ở trong class
+## 6. Fields, Constants, and Documentation Inside a Class
 
 ~~~java
-/// Thông số giới hạn của bộ lọc.
+/// Limit parameters for the filter.
 public final class FilterLimits {
 
-    /// Số mục tối đa có thể xử lý mỗi lần.
+    /// Maximum number of items that can be processed per batch.
     public static final int MAX_ITEMS = 500;
 
-    /// Mã lỗi mặc định.
+    /// Default error code.
     public static final String DEFAULT_ERROR = "UNKNOWN";
 
     private FilterLimits() { }
 }
 ~~~
 
-Hai comment thành viên gắn với **hai field riêng**. Nếu chỉ có comment trên class, Javadoc **không tự coi đó là documentation của từng field**.
+The two member comments attach to **two separate fields**. Having only a comment on the class **does not automatically make it documentation for individual fields**.
 
-**Lưu ý visibility:** mặc định `javadoc` tạo tài liệu cho **public/protected API**, không nhất thiết hiển thị private members. Nếu comment cho `private` field mà không thấy trên HTML, không vội kết luận placement sai: thử `javadoc -private` trong môi trường thực hành nếu muốn xuất tài liệu implementation, hoặc xem JavaDoc tool options.
+**Visibility note:** by default `javadoc` generates documentation for **public/protected APIs**, not necessarily displaying private members. If you comment a `private` field and do not see it in HTML, do not immediately assume wrong placement: try `javadoc -private` in a practice environment to export implementation docs, or check JavaDoc tool options.
 
-### 6.1. Dùng Markdown Javadoc cạnh annotation của field
+### 6.1. Using Markdown Javadoc Beside Field Annotations
 
 ~~~java
 public class FeatureSwitch {
 
-    /// Tên tính năng được triển khai.
+    /// Name of the deployed feature.
     @Deprecated(since = "23")
     public static final String LEGACY_NAME = "old";
 
 }
 ~~~
 
-**Quy tắc:** nếu cần ghi chú annotation ở cùng element, đặt `///` **trước annotation**; không chen `///` giữa `@Deprecated` và `public static final`.
+**Rule:** if documenting an annotated element, place `///` **before the annotation**; do not insert `///` between `@Deprecated` and `public static final`.
 
-## 7. Comment ở đầu file: khác nhau giữa class, package và module
+## 7. Comments at the Top of a File: Differences Between Class, Package, and Module
 
-Đây là lỗi placement phổ biến nhất khi bắt đầu dùng `///`.
+This is the most common placement mistake when starting with `///`.
 
-### 7.1. Comment của **top-level class** phải sau `package` và `import`
+### 7.1. **Top-Level Class** Comment Must Come After `package` and `import`
 
-**ĐÚNG — `src/main/java/com/example/api/Invoice.java`:**
+**CORRECT — `src/main/java/com/example/api/Invoice.java`:**
 
 ~~~java
 package com.example.api;
 
 import java.time.LocalDate;
 
-/// Hóa đơn được gắn với một ngày phát hành.
+/// An invoice associated with an issue date.
 ///
-/// @param issuedAt ngày phát hành hóa đơn
+/// @param issuedAt the invoice issue date
 public record Invoice(LocalDate issuedAt) { }
 ~~~
 
-**SAI nếu mong tài liệu thuộc `Invoice`:**
+**INCORRECT if meant to document `Invoice`:**
 
 ~~~java
-/// Đây KHÔNG phải chỗ mô tả Invoice khi còn package/import bên dưới.
+/// This is NOT where to describe Invoice when package/import sit below.
 package com.example.api;
 
 import java.time.LocalDate;
@@ -411,223 +411,223 @@ import java.time.LocalDate;
 public record Invoice(LocalDate issuedAt) { }
 ~~~
 
-Nhóm `///` trước `package` ở ví dụ sai **có thể được hiểu là tài liệu của package**, hoặc dẫn đến cảnh báo khi bạn định dùng nó để mô tả class. Nó **không** vượt qua `package` và `import` để tự gắn với `Invoice`.
+The `///` group before `package` in the incorrect example **may be interpreted as package documentation**, or trigger a warning when you meant it to describe the class. It does **not** jump over `package` and `import` to attach to `Invoice`.
 
-**Quy tắc nhớ:** mô tả **class** đặt sát khai báo class, **sau các declarations và imports đứng trước class**. Khi muốn mô tả **package**, dùng `package-info.java` dành riêng cho package.
+**Rule of thumb:** place **class** documentation right next to the class declaration, **after the declarations and imports preceding the class**. To document a **package**, use a dedicated `package-info.java`.
 
-### 7.2. Comment của **package** trong `package-info.java`
+### 7.2. **Package** Comment in `package-info.java`
 
-**Tệp:** `src/main/java/com/example/api/package-info.java`
+**File:** `src/main/java/com/example/api/package-info.java`
 
 ~~~java
-/// Các kiểu dữ liệu API cho hệ thống hóa đơn.
+/// API data types for the invoicing system.
 ///
-/// Package này chứa những thành phần công khai có contract ổn định.
+/// This package contains public components with a stable contract.
 package com.example.api;
 ~~~
 
-Nhóm comment đứng **ngay trước khai báo `package`**, nên gắn với **package**. Đây là cấu trúc **được khuyến nghị hiện nay**; không cần dùng file `package.html` thuộc cơ chế lịch sử.
+The comment group stands **immediately before the `package` declaration**, so it attaches to the **package**. This is the **currently recommended structure**; there is no need to use the historical `package.html` file.
 
-Nếu `package-info.java` có annotation package-level, đặt comment **trước annotation đầu tiên**:
+If `package-info.java` has a package-level annotation, place the comment **before the first annotation**:
 
 ~~~java
-/// Gói dữ liệu kiểm tra đầu vào.
+/// Input validation package.
 @Deprecated
 package com.example.legacy;
 ~~~
 
-`@Deprecated` được phép dùng ở package declaration trong ví dụ trên; đây là ví dụ minh họa placement, **không khuyến khích deprecate package tùy tiện**.
+`@Deprecated` is allowed on a package declaration in the example above; this illustrates placement, **not a recommendation to deprecate packages lightly**.
 
-### 7.3. Comment của **module** trong `module-info.java`
+### 7.3. **Module** Comment in `module-info.java`
 
-**Tệp:** `src/main/java/module-info.java`
+**File:** `src/main/java/module-info.java`
 
 ~~~java
-/// Module cung cấp API hóa đơn cho ứng dụng.
+/// Module providing invoicing APIs for the application.
 ///
-/// - Export các kiểu có hợp đồng công khai.
-/// - Không export các gói triển khai nội bộ.
+/// - Exports types with public contracts.
+/// - Does not export internal implementation packages.
 module com.example.billing {
     exports com.example.api;
 }
 ~~~
 
-Cấu trúc đúng: comment **đứng trước `module com.example.billing`**, không đặt bên trong block `module { ... }` để mong nó mô tả module. Một tài liệu module thường có phần lớn ngữ cảnh hơn tài liệu class, nhưng vẫn theo cú pháp `///`.
+Correct structure: the comment **stands before `module com.example.billing`**, not inside the `module { ... }` block expecting it to describe the module. Module documentation usually provides broader context than class documentation, while still following `///` syntax.
 
-**Điều kiện để ví dụ module build được:** package `com.example.api` phải tồn tại và có source types tương ứng trong module source tree. Đây là **cấu trúc ví dụ**, không phải tuyên bố chỉ file `module-info.java` đơn lẻ với package chưa tồn tại sẽ tạo một module đủ chạy.
+**Condition for the module example to build:** package `com.example.api` must exist and contain corresponding source types in the module source tree. This is a **structural example**, not a claim that a standalone `module-info.java` with a nonexistent package creates a runnable module.
 
-### 7.4. Ba câu hỏi xác định comment sẽ gắn với đâu
+### 7.4. Three Questions to Determine Where a Comment Attaches
 
-Với bất kỳ nhóm `///` nào:
+For any `///` group:
 
-1. **Token khai báo nào xuất hiện gần nhất phía sau comment?**
-2. **Có `package/import` hoặc một khai báo khác chen vào trước element mình muốn mô tả không?**
-3. **Comment có ở trước annotation/modifier đầu tiên của chính element đó không?**
+1. **Which declaration token appears closest after the comment?**
+2. **Do `package/import` or another declaration intervene before the element you want to describe?**
+3. **Is the comment before the first annotation/modifier of that exact element?**
 
-Nếu trả lời không rõ, chạy `javac -Xlint:dangling-doc-comments` và mở HTML Javadoc được sinh. Đừng dựa vào màu syntax highlighting trong IDE để kết luận nó đã gắn đúng.
+If the answer is unclear, run `javac -Xlint:dangling-doc-comments` and open the generated Javadoc HTML. Do not rely on IDE syntax highlighting colors to conclude it attached properly.
 
-## 8. Hai nhóm documentation comment trước cùng một khai báo
+## 8. Two Documentation Comment Groups Before the Same Declaration
 
-Java cho phép trong cùng tệp có `/** ... */` lẫn `///`, nhưng **không cộng dồn** chúng cho cùng một declaration.
+Java allows both `/** ... */` and `///` in the same file, but **does not accumulate** them for the same declaration.
 
 ~~~java
-/** Ghi chú cũ. */
-/// Ghi chú mới là phần được dùng.
+/** Old note. */
+/// New note is the one used.
 public class OnlyOneDoc { }
 ~~~
 
-Theo JavaDoc Specification: **chỉ một doc comment trên mỗi khai báo được nhận diện**, và nếu có nhiều comment trước khai báo thì comment **gần phần bắt đầu khai báo nhất** được dùng. Ví dụ trên, phần `Ghi chú mới` thuộc `OnlyOneDoc`; `/** Ghi chú cũ. */` bị bỏ qua trong tài liệu class.
+Per the JavaDoc Specification: **only one doc comment per declaration is recognized**, and if multiple comments precede a declaration, the comment **closest to the start of the declaration** is used. Above, `New note` belongs to `OnlyOneDoc`; `/** Old note. */` is ignored in the class documentation.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-/// Phần Markdown bị bỏ qua.
-/** Phần traditional comment gần class hơn. */
+/// Markdown part is ignored.
+/** Traditional comment is closer to the class. */
 public class TraditionalWins { }
 ~~~
 
-Cách sửa đúng là **gộp nội dung vào một comment hợp lệ**, không hi vọng `javadoc` tự nối hai nguồn.
+The proper fix is to **merge the content into one valid comment**, rather than hoping `javadoc` concatenates two sources.
 
-### 8.1. Khi có comment thường chen giữa
+### 8.1. When a Regular Comment Intervenes
 
 ~~~java
-/// Đoạn đầu tài liệu API.
-// TODO: kiểm tra lại hợp đồng API.
-/// Đoạn sau gần khai báo hơn.
+/// First part of API documentation.
+// TODO: recheck API contract.
+/// Later part closer to declaration.
 public class DifferentGroups { }
 ~~~
 
-`// TODO` **chấm dứt** nhóm `///` trước. Nếu muốn giữ `TODO` là ghi chú triển khai, chuyển nó ra ngoài nhóm tài liệu; nếu cần xuất hiện trong API docs, viết **một dòng bắt đầu bằng `///`** và bảo đảm không lộ thông tin nội bộ.
+`// TODO` **terminates** the preceding `///` group. If you want to keep `TODO` as an implementation note, move it outside the documentation group; if it should appear in API docs, write a **line starting with `///`** and ensure no internal details leak.
 
-## 9. Markdown syntax bên trong nhóm `///`
+## 9. Markdown Syntax Inside a `///` Group
 
-JEP 467 dùng **CommonMark**, hỗ trợ nhiều cấu trúc phổ biến. Một ví dụ:
+JEP 467 uses **CommonMark**, supporting many common constructs. Example:
 
 ~~~java
-/// Tính điểm cho một giỏ hàng.
+/// Computes points for a shopping cart.
 ///
-/// # Quy tắc
+/// # Rules
 ///
-/// - Điểm tối thiểu là `0`.
-/// - Khách hàng có đơn hợp lệ mới được tính điểm.
+/// - Minimum score is `0`.
+/// - Only customers with valid orders earn points.
 ///
-/// | Hạng | Điểm cộng |
-/// |------|-----------|
-/// | Cơ bản | 10 |
-/// | Vàng | 20 |
+/// | Tier  | Bonus Points |
+/// |-------|--------------|
+/// | Basic | 10           |
+/// | Gold  | 20           |
 ///
-/// Ví dụ:
+/// Example:
 ///
 /// ```java
 /// int points = 10;
 /// System.out.println(points);
 /// ```
 ///
-/// @return điểm thưởng
+/// @return reward points
 int rewardPoints() {
     return 10;
 }
 ~~~
 
-**Giải thích các lớp cú pháp:**
+**Explanation of syntax layers:**
 
-- Các `///` thuộc **Java source**.
-- `# Quy tắc`, `- Điểm...`, `| Hạng |...`, ````java` thuộc **Markdown content**.
-- `@return` thuộc **Javadoc block tag**, không phải Markdown list.
-- `int rewardPoints()` là **Java declaration** được comment mô tả.
+- The `///` markers belong to **Java source**.
+- `# Rules`, `- Minimum...`, `| Tier |...`, ````java` belong to **Markdown content**.
+- `@return` is a **Javadoc block tag**, not a Markdown list.
+- `int rewardPoints()` is the **Java declaration** being documented.
 
-Vì comment là các dòng `///`, bên trong fenced code block có thể viết các ký tự như `/*`, `*/` và `//` mà không phải thoát để tránh kết thúc traditional Javadoc comment.
+Because the comments are `///` lines, inside a fenced code block you can write characters like `/*`, `*/`, and `//` without escaping them to avoid prematurely closing a traditional Javadoc comment.
 
-### 9.1. Đặt dòng `@param` và `@return` đúng vị trí
+### 9.1. Placing `@param` and `@return` Lines Properly
 
-Javadoc có hai phần chính:
+Javadoc has two main sections:
 
-1. **Main description**: bắt đầu comment đến trước block tag đầu tiên.
-2. **Block tags**: `@param`, `@return`, `@throws`, `@since`... ở đầu dòng (sau whitespace và prefix comment).
+1. **Main description**: from the start of the comment up to before the first block tag.
+2. **Block tags**: `@param`, `@return`, `@throws`, `@since`, etc., at the start of a line (after whitespace and comment prefix).
 
-Ví dụ:
+Example:
 
 ~~~java
-/// Chọn tên hiển thị cho người dùng.
+/// Selects a display name for the user.
 ///
-/// Tên dự phòng chỉ được dùng nếu tên chính rỗng.
+/// The fallback name is used only if the primary name is blank.
 ///
-/// @param primary tên chính
-/// @param fallback tên dự phòng
-/// @return tên được chọn
+/// @param primary primary name
+/// @param fallback fallback name
+/// @return selected name
 String displayName(String primary, String fallback) {
     return primary == null || primary.isBlank() ? fallback : primary;
 }
 ~~~
 
-Không đặt thêm mô tả **main description** sau các block tags rồi mong `javadoc` gom vào đầu. Dòng tiếp theo sau `@param` có thể được hiểu là **nội dung tiếp theo của chính tag đó** cho đến block tag kế tiếp.
+Do not place additional **main description** text after block tags expecting `javadoc` to merge it back at the top. Lines following `@param` may be interpreted as **continuations of that tag's content** until the next block tag.
 
-### 9.2. Inline tags vẫn dùng được
+### 9.2. Inline Tags Still Work
 
 ~~~java
-/// Chuẩn hóa tên theo quy tắc của [String].
+/// Normalizes a name following [String] rules.
 ///
-/// Xem thêm: {@link java.lang.String#strip()}.
+/// See also: {@link java.lang.String#strip()}.
 ///
-/// @param raw chuỗi cần loại bỏ khoảng trắng đầu/cuối
-/// @return kết quả chuẩn hóa
+/// @param raw string to trim leading/trailing whitespace from
+/// @return normalized result
 String normalize(String raw) {
     return raw.strip();
 }
 ~~~
 
-Link `[String]` là **mở rộng JavaDoc cho Markdown reference** để liên kết tới Java element; `{@link ...}` là cú pháp Javadoc inline tag truyền thống. Cả hai đều còn được hỗ trợ.
+The `[String]` link is **JavaDoc's Markdown reference extension** for linking to a Java element; `{@link ...}` is the traditional Javadoc inline tag syntax. Both remain supported.
 
-**Đừng suy tất cả `[name]` là link external URL.** Trong Markdown documentation comments, JavaDoc có quy tắc resolve type/module/package/member; tên không resolve hoặc viết sai dễ dẫn đến lỗi `reference` của DocLint. Dùng fully qualified names khi ambiguity.
+**Do not assume every `[name]` is an external URL link.** Inside Markdown documentation comments, JavaDoc has rules for resolving types/modules/packages/members; unresolved or misspelled names easily trigger DocLint `reference` errors. Use fully qualified names when ambiguous.
 
-### 9.3. JavaDoc tags trong code spans/blocks là chữ thường
+### 9.3. JavaDoc Tags Inside Code Spans/Blocks Are Plain Text
 
 ~~~java
-/// Viết `@param` trong tài liệu, không phải mọi ký tự @ đều thành tag.
+/// Write `@param` in documentation; not every @ character becomes a tag.
 ///
-/// Ví dụ một đoạn literal:
+/// Literal example:
 ///
 /// ```java
-/// // @Override ở đây chỉ là nội dung ví dụ.
+/// // @Override here is just example content.
 /// String text = "{@link String}";
 /// ```
 int answer() { return 42; }
 ~~~
 
-Bên trong **inline code span** hoặc **fenced code block**, các chuỗi `@param`, `{@link ...}` được xem là **literal text** thay vì Javadoc tags. Do đó, muốn link thật, đặt tag **ngoài** code span/fence.
+Inside an **inline code span** or **fenced code block**, strings like `@param` and `{@link ...}` are treated as **literal text** instead of Javadoc tags. Thus, to create a real link, place the tag **outside** the code span/fence.
 
-## 10. Ví dụ ứng dụng đầy đủ: một tệp có cả class, record, field, constructor và method
+## 10. Full Application Example: One File with Class, Record, Field, Constructor, and Method
 
-**Tệp:** `Shipment.java` · **JDK:** 23+ · **Trạng thái:** Standard Javadoc Markdown, không preview.
+**File:** `Shipment.java` · **JDK:** 23+ · **Status:** Standard Javadoc Markdown, no preview.
 
 ~~~java
 import java.time.LocalDate;
 import java.util.Objects;
 
-/// Một lô hàng có ngày gửi và mã định danh.
+/// A shipment with a shipping date and tracking identifier.
 ///
-/// # Hợp đồng dữ liệu
+/// # Data Contract
 ///
-/// - `trackingId` không rỗng.
-/// - `shippedOn` không được `null`.
+/// - `trackingId` is non-blank.
+/// - `shippedOn` must not be `null`.
 ///
-/// Xem thêm [LocalDate] để biểu diễn ngày lịch.
+/// See also [LocalDate] for representing calendar dates.
 ///
 /// @since 23
 public final class Shipment {
 
-    /// Mã theo dõi lô hàng.
+    /// Shipment tracking code.
     private final String trackingId;
 
-    /// Ngày bắt đầu vận chuyển.
+    /// Date shipping started.
     private final LocalDate shippedOn;
 
-    /// Tạo một lô hàng.
+    /// Creates a shipment.
     ///
-    /// @param trackingId mã không rỗng
-    /// @param shippedOn ngày bắt đầu vận chuyển
-    /// @throws IllegalArgumentException nếu mã rỗng
-    /// @throws NullPointerException nếu ngày là `null`
+    /// @param trackingId non-blank code
+    /// @param shippedOn shipping start date
+    /// @throws IllegalArgumentException if code is blank
+    /// @throws NullPointerException if date is `null`
     public Shipment(String trackingId, LocalDate shippedOn) {
         if (trackingId == null || trackingId.isBlank()) {
             throw new IllegalArgumentException("trackingId is blank");
@@ -636,152 +636,152 @@ public final class Shipment {
         this.shippedOn = Objects.requireNonNull(shippedOn);
     }
 
-    /// Trả về mã theo dõi đã kiểm tra.
+    /// Returns the validated tracking code.
     ///
-    /// @return mã theo dõi
+    /// @return tracking code
     public String trackingId() {
         return trackingId;
     }
 
-    /// Trả về ngày bắt đầu vận chuyển.
+    /// Returns the shipping start date.
     ///
-    /// @return ngày bắt đầu
+    /// @return start date
     public LocalDate shippedOn() {
         return shippedOn;
     }
 
-    /// Xác định lô hàng đã được gửi trước ngày cho trước hay chưa.
+    /// Determines whether the shipment was sent before a given date.
     ///
-    /// @param referenceDate ngày để đối chiếu
-    /// @return `true` nếu `shippedOn` đứng trước ngày này
-    /// @throws NullPointerException nếu `referenceDate` là `null`
+    /// @param referenceDate date to compare against
+    /// @return `true` if `shippedOn` is before this date
+    /// @throws NullPointerException if `referenceDate` is `null`
     public boolean shippedBefore(LocalDate referenceDate) {
         return shippedOn.isBefore(
                 Objects.requireNonNull(referenceDate));
     }
 
-    /// Loại dịch vụ vận chuyển.
+    /// Shipping service type.
     public enum Service {
-        /// Dịch vụ thông thường.
+        /// Standard service.
         STANDARD,
 
-        /// Dịch vụ ưu tiên.
+        /// Priority service.
         EXPRESS
     }
 }
 ~~~
 
-**Giải thích vị trí:**
+**Placement explanation:**
 
-| Comment | Khai báo mà nó mô tả |
+| Comment | Declaration It Describes |
 | --- | --- |
-| `/// Một lô hàng...` ngay trước `public final class` | Class `Shipment` |
-| `/// Mã theo dõi...` ngay trước `private final String` | Field `trackingId` |
-| `/// Ngày bắt đầu...` ngay trước `private final LocalDate` | Field `shippedOn` |
-| `/// Tạo một lô hàng...` ngay trước `public Shipment(...)` | Constructor |
-| `/// Trả về mã...` ngay trước `public String trackingId()` | Method |
-| `/// Xác định lô hàng...` ngay trước `public boolean shippedBefore(...)` | Method |
-| `/// Loại dịch vụ...` ngay trước `public enum Service` | Nested enum |
-| `/// Dịch vụ thông thường...` ngay trước `STANDARD` | Enum constant |
+| `/// A shipment...` right before `public final class` | Class `Shipment` |
+| `/// Shipment tracking code.` right before `private final String` | Field `trackingId` |
+| `/// Date shipping started.` right before `private final LocalDate` | Field `shippedOn` |
+| `/// Creates a shipment.` right before `public Shipment(...)` | Constructor |
+| `/// Returns the validated...` right before `public String trackingId()` | Method |
+| `/// Determines whether...` right before `public boolean shippedBefore(...)` | Method |
+| `/// Shipping service type.` right before `public enum Service` | Nested enum |
+| `/// Standard service.` right before `STANDARD` | Enum constant |
 
-**Đầu ra tài liệu:** nếu chạy `javadoc` ở chế độ mặc định, private fields thường không được đưa vào HTML công khai. Đừng đánh giá sai việc gắn comment chỉ vì những field này không hiển thị; dùng `-private` để khảo sát toàn bộ thành viên trong thực hành.
+**Documentation output:** if running `javadoc` in default mode, private fields are normally excluded from public HTML. Do not misjudge comment attachment just because these fields are hidden; use `-private` to inspect all members during practice.
 
-### 10.1. Lệnh biên dịch và tạo Javadoc
+### 10.1. Compile and Javadoc Generation Commands
 
-Với **full JDK 23+**, trong thư mục chứa `Shipment.java`:
+With a **full JDK 23+**, in the directory containing `Shipment.java`:
 
 ~~~bash
 java --version
 javac --version
 
-# Biên dịch Java 23 standard, bật cảnh báo vị trí comment.
+# Compile standard Java 23, enable comment placement warnings.
 javac --release 23 -encoding UTF-8 -Xlint:dangling-doc-comments Shipment.java
 
-# Tạo HTML và kiểm tra documentation.
+# Generate HTML and check documentation.
 javadoc -encoding UTF-8 -d docs -Xdoclint:all Shipment.java
 ~~~
 
-**Không cần `--enable-preview`**. Lệnh `javac --release 23` cần compiler **JDK 23 hoặc mới hơn có hỗ trợ target 23**; lệnh `javadoc` dùng tool của **JDK hiện có**, có thể xử lý tài liệu theo rules của tool đó. Muốn tái hiện **hành vi JDK 23 chính xác**, dùng `javadoc` của chính JDK 23.
+**No `--enable-preview` needed**. `javac --release 23` requires a **JDK 23 or newer compiler supporting target 23**; the `javadoc` command uses the tool from the **current JDK**, processing documentation per that tool's rules. To reproduce **exact JDK 23 behavior**, use JDK 23's own `javadoc`.
 
-### 10.2. Với Maven/Gradle/CI
+### 10.2. With Maven/Gradle/CI
 
-Một quy trình bảo trì phù hợp:
+A practical maintenance workflow:
 
-1. Chọn **JDK 25 LTS (nếu được vendor hỗ trợ)** hoặc JDK được duy trì theo policy để chạy build/CI; dùng source target thích hợp với dự án.
-2. Bật compiler lint `-Xlint:dangling-doc-comments` cho code Java 23+ khi muốn bắt comment đặt sai vị trí.
-3. Chạy `javadoc` với `-Xdoclint:all` theo scope công khai cần publish.
-4. Mở HTML để kiểm tra **comment gắn đúng phần tử**, link Java API, headings, code blocks và bảng hiển thị.
-5. Không tắt DocLint hàng loạt chỉ để pipeline xanh nếu có lỗi docs thực sự cần sửa.
+1. Choose **JDK 25 LTS (if vendor-supported)** or a maintained JDK per policy to run builds/CI; use an appropriate source target for the project.
+2. Enable compiler lint `-Xlint:dangling-doc-comments` for Java 23+ code when wanting to catch misplaced comments.
+3. Run `javadoc` with `-Xdoclint:all` according to the public scope to publish.
+4. Open HTML to check **comments attach to the right elements**, Java API links, headings, code blocks, and rendered tables.
+5. Do not disable DocLint wholesale just to make the pipeline green if real doc errors need fixing.
 
-**Lưu ý:** `-Xdoclint:all` có thể báo thiếu tài liệu ở nhiều public members trong dự án cũ; điều chỉnh scope hoặc remediation plan theo thực tế, không hiểu đó là lỗi riêng của cú pháp `///`.
+**Note:** `-Xdoclint:all` may report missing documentation across many public members in legacy projects; adjust scope or remediation plans realistically rather than treating it as a defect specific to `///` syntax.
 
-## 11. Bắt lỗi vị trí bằng `javac -Xlint:dangling-doc-comments`
+## 11. Catching Placement Errors with `javac -Xlint:dangling-doc-comments`
 
-**Tính năng hiện hành của JDK 23:** `-Xlint:dangling-doc-comments` được bổ sung theo **JDK-8303689**; đây là **compiler lint cho vị trí documentation comment**, không phải JEP 467 preview flag.
+**Current JDK 23 feature:** `-Xlint:dangling-doc-comments` was added via **JDK-8303689**; it is a **compiler lint for documentation comment placement**, not a JEP 467 preview flag.
 
-Lệnh:
+Command:
 
 ~~~bash
 javac -Xlint:dangling-doc-comments Shipment.java
 ~~~
 
-Nó có thể cảnh báo cho những trường hợp:
+It can warn for cases such as:
 
-- Documentation comment dành cho **class** bị đặt trước `package`/`import`.
-- Documentation comment đặt **sau annotation hoặc modifier** của declaration.
-- Có **nhiều documentation comments** sát một declaration, trong đó comment không phải comment được chọn.
-- Một nhóm `///` bị tách bởi blank line/comment và trở thành tài liệu **lạc chỗ**.
+- A documentation comment intended for a **class** placed before `package`/`import`.
+- A documentation comment placed **after an annotation or modifier** of a declaration.
+- **Multiple documentation comments** adjacent to one declaration, where a comment is not the one selected.
+- A `///` group split by a blank line/comment and becoming **dangling** documentation.
 
-JDK 23 release notes xác nhận danh mục cảnh báo này và khuyến nghị `-Xlint` hoặc `-Xlint:all`. Các comment trang trí kiểu `/*** ... ***/` cũng có thể bị coi là doc comment ngoài ý muốn; sửa thành comment thông thường thay vì suppress mọi warning.
+The JDK 23 release notes confirm this warning category and recommend `-Xlint` or `-Xlint:all`. Decorative comments like `/*** ... ***/` can also be flagged as unintended doc comments; change them to regular comments instead of suppressing all warnings.
 
-### 11.1. Phân biệt hai loại kiểm tra
+### 11.1. Distinguishing Two Kinds of Checks
 
-| Công cụ | Lỗi chủ yếu | Ví dụ |
+| Tool | Primary Issues | Example |
 | --- | --- | --- |
-| **`javac -Xlint:dangling-doc-comments`** | **Vị trí** comment lạc/chèn sai | `///` sau `@Deprecated`, doc class trước `import` |
-| **`javadoc -Xdoclint:all`** | **Nội dung và tham chiếu** trong tài liệu | `@param` thiếu, `{@link ...}` không resolve, HTML lỗi |
-| **Đọc HTML thật** | Layout, ý nghĩa, khả năng sử dụng | Heading sai bậc, bảng khó đọc, comment gắn nhầm |
+| **`javac -Xlint:dangling-doc-comments`** | **Placement** of dangling/misplaced comments | `///` after `@Deprecated`, class doc before `import` |
+| **`javadoc -Xdoclint:all`** | **Content and references** in documentation | Missing `@param`, unresolved `{@link ...}`, bad HTML |
+| **Inspecting real HTML** | Layout, meaning, usability | Wrong heading level, hard-to-read table, comment attached to wrong item |
 
-**Không** cho rằng `-Xdoclint:all` tự thay compiler lint ở mọi trường hợp lạc comment: hãy dùng **cả hai** trong quy trình review documentation.
+**Do not** assume `-Xdoclint:all` automatically replaces the compiler lint for all dangling comment cases: use **both** in your documentation review workflow.
 
-### 11.2. Có nên dùng `@SuppressWarnings("dangling-doc-comments")`?
+### 11.2. Should You Use `@SuppressWarnings("dangling-doc-comments")`?
 
-Compiler có hỗ trợ suppression trong phạm vi phù hợp, nhưng **không khuyến khích** dùng nó để che lỗi phân bố comments khi viết API docs mới. Sửa vị trí đúng sẽ dễ hiểu và an toàn hơn:
+The compiler supports suppression in appropriate scopes, but **using it to mask comment placement mistakes when writing new API docs is discouraged**. Fixing the placement is clearer and safer:
 
 ~~~java
-// Sai ý định: mô tả class đứng trước import.
-/// Đây là API.
+// Wrong intent: class description sits before import.
+/// This is the API.
 import java.util.List;
 public class Example { }
 
-// Đúng: import trước, documentation sát class.
+// Correct: import first, documentation adjacent to class.
 import java.util.List;
-/// Đây là API.
+/// This is the API.
 public class Example { }
 ~~~
 
-Hai phần trên là **các đoạn minh họa riêng**; không phải gộp vào cùng một tệp rồi biên dịch vì có declarations/imports lặp. Nếu cần ví dụ chạy được, đặt một trong hai vào file tương ứng.
+The two snippets above are **separate illustrations**; do not paste both into one file and compile due to duplicate declarations/imports. To test a runnable example, place one of them into an appropriate file.
 
-## 12. Checklist đặt comment trước khai báo
+## 12. Checklist for Placing Comments Before Declarations
 
-| Kiểu khai báo | Vị trí đúng của `///` | Ví dụ cần tránh |
+| Declaration Type | Correct Position for `///` | Examples to Avoid |
 | --- | --- | --- |
-| **Top-level class/interface/record/enum** | Sau `package` và `import`, trước annotation/modifier/keyword | Đặt doc class trước `package` |
-| **Nested class/interface/enum/record** | Ngay trước nested declaration trong type bao ngoài | Đặt doc trong thân nested type |
-| **Field** | Trước modifier/annotation của field | Trailing `///` sau dấu `;` |
-| **Constructor** | Trước annotation/modifier hoặc tên constructor | `///` trong parameter list |
-| **Method** | Trước annotation/modifier của method | `///` sau `@Override` |
-| **Enum constant** | Trước tên constant | `///` sau dấu phẩy của constant |
-| **Record** | Trước keyword `record`, component docs qua `@param` | Chèn doc comment tùy ý giữa các components |
-| **Package** | Trong `package-info.java`, trước `package` hoặc annotation package | Viết class docs ở đầu tệp rồi tưởng là package docs |
-| **Module** | Trong `module-info.java`, trước `module`/annotation module | Đặt documentation trong block `module { }` |
-| **Annotation interface element** | Trước declaration của element | Chèn `///` sau modifier |
+| **Top-level class/interface/record/enum** | After `package` and `import`, before annotations/modifiers/keyword | Placing class doc before `package` |
+| **Nested class/interface/enum/record** | Immediately before nested declaration inside outer type | Placing doc inside nested type body |
+| **Field** | Before field's modifiers/annotations | Trailing `///` after `;` |
+| **Constructor** | Before annotations/modifiers or constructor name | `///` inside parameter list |
+| **Method** | Before method's annotations/modifiers | `///` after `@Override` |
+| **Enum constant** | Before constant name | `///` after constant's comma |
+| **Record** | Before `record` keyword; component docs via `@param` | Inserting doc comments arbitrarily between components |
+| **Package** | In `package-info.java`, before `package` or package annotation | Writing class docs at top of file thinking they are package docs |
+| **Module** | In `module-info.java`, before `module`/module annotation | Placing documentation inside `module { }` block |
+| **Annotation interface element** | Before element declaration | Inserting `///` after modifier |
 
-**Không có kiểu gắn Javadoc vào một câu lệnh bình thường** như `if`, `for`, `return` hay biến local trong method. Chúng không nằm trong danh mục các khai báo API mà standard doclet nhận diện để xuất tài liệu. Dùng `//` để giải thích logic nội bộ nếu cần.
+**There is no way to attach Javadoc to an ordinary statement** such as `if`, `for`, `return`, or a local variable inside a method. They are not among the API declarations recognized by the standard doclet for exporting documentation. Use `//` to explain internal logic if needed.
 
-## 13. Tình huống debugging: tại sao tài liệu không xuất hiện?
+## 13. Debugging Scenarios: Why Did Documentation Not Appear?
 
-### Tình huống A — nhóm `///` bị đứt vì dòng trống
+### Scenario A — `///` Group Split by a Blank Line
 
 ~~~java
 /// Summary intended for class.
@@ -790,61 +790,61 @@ Hai phần trên là **các đoạn minh họa riêng**; không phải gộp và
 public class MissingSummary { }
 ~~~
 
-**Triệu chứng:** HTML chỉ hiện đoạn `Additional details`, không có summary mong muốn.
+**Symptom:** HTML only shows `Additional details`, missing the intended summary.
 
-**Khắc phục:** thay blank line thật bằng `///` để giữ thành **một nhóm liên tiếp**.
+**Fix:** replace the true blank line with `///` to keep it as **one contiguous group**.
 
-### Tình huống B — annotation đứng trước comment
+### Scenario B — Annotation Preceding the Comment
 
 ~~~java
 @Deprecated
-/// Tài liệu này đặt quá muộn.
+/// This documentation is placed too late.
 public class AnnotationFirst { }
 ~~~
 
-**Triệu chứng:** compiler lint cảnh báo hoặc Javadoc bỏ qua comment.
+**Symptom:** compiler lint warns or Javadoc ignores the comment.
 
-**Khắc phục:** chuyển `///` lên trước `@Deprecated`.
+**Fix:** move `///` above `@Deprecated`.
 
-### Tình huống C — class docs nằm ở đầu file, phía trên import
+### Scenario C — Class Docs at Top of File, Above Imports
 
 ~~~java
-/// Tài liệu dành cho Demo nhưng đặt trước import.
+/// Documentation intended for Demo but placed before import.
 import java.util.List;
 
 public class Demo { }
 ~~~
 
-**Triệu chứng:** class `Demo` không nhận đoạn documentation ở đầu file.
+**Symptom:** class `Demo` does not receive the documentation at the top of the file.
 
-**Khắc phục:** chuyển đoạn `///` xuống ngay trước `public class Demo`.
+**Fix:** move the `///` block down immediately before `public class Demo`.
 
-### Tình huống D — hai docs cùng một element
+### Scenario D — Two Docs for the Same Element
 
 ~~~java
-/// Bản đầu.
-/** Bản thứ hai. */
+/// First version.
+/** Second version. */
 public class DuplicateDocs { }
 ~~~
 
-**Triệu chứng:** chỉ một phần tài liệu xuất hiện.
+**Symptom:** only one part of the documentation appears.
 
-**Khắc phục:** gộp thành **một** block comment; nếu cần Markdown, chuyển cả nội dung sang `///`.
+**Fix:** merge into **one** comment block; if Markdown is needed, convert all content to `///`.
 
-### Tình huống E — output không có mô tả private field
+### Scenario E — Output Missing Private Field Description
 
 ~~~java
 public class HiddenField {
-    /// Dữ liệu chỉ dùng nội bộ.
+    /// Internal-only data.
     private int secretCounter;
 }
 ~~~
 
-**Triệu chứng:** trang HTML mặc định không thấy `secretCounter`.
+**Symptom:** default HTML page does not show `secretCounter`.
 
-**Khắc phục:** kiểm tra mức visibility của `javadoc`; dùng `-private` cho bài thực hành nếu muốn xem implementation docs. **Không** đổi private thành public chỉ để làm documentation hiển thị.
+**Fix:** check `javadoc` visibility level; use `-private` in labs if you want to see implementation docs. **Do not** change private to public just to make documentation visible.
 
-### Tình huống F — Markdown syntax không như README
+### Scenario F — Markdown Syntax Differs from README
 
 ~~~java
 /// | Key | Value |
@@ -853,141 +853,141 @@ public class HiddenField {
 public class TableDemo { }
 ~~~
 
-**Triệu chứng:** bảng Markdown render khác thư viện GitHub hoặc thiếu caption.
+**Symptom:** Markdown table renders differently from GitHub libraries or lacks a caption.
 
-**Khắc phục:** kiểm tra khả năng của **standard doclet**. Simple pipe tables được hỗ trợ; nếu bảng cần caption hoặc accessibility markup phức tạp, dùng HTML thích hợp hoặc chia lại nội dung.
+**Fix:** check **standard doclet** capabilities. Simple pipe tables are supported; if a table needs a caption or complex accessibility markup, use appropriate HTML or restructure the content.
 
-## 14. Khác biệt giữa tài liệu `///` gắn khai báo và Markdown độc lập
+## 14. Difference Between Declaration-Attached `///` Docs and Standalone Markdown
 
-Có hai trường hợp **đều còn được Javadoc hỗ trợ**:
+Two cases are **both supported by Javadoc**:
 
-| Hình thức | Đặt ở đâu | Vai trò |
+| Form | Where It Lives | Role |
 | --- | --- | --- |
-| **`///` comment** | Trước declaration trong `*.java` | Gắn với Java element cụ thể |
-| **`doc-files/*.md`** | Trong thư mục `doc-files` của package | Trang thông tin bổ sung, **không gắn một declaration bằng cú pháp `///`** |
+| **`///` comment** | Before a declaration in `*.java` | Attaches to a specific Java element |
+| **`doc-files/*.md`** | In the package's `doc-files` directory | Supplemental info page, **not attached to a declaration via `///` syntax** |
 
-Ví dụ **file nội dung Markdown bổ sung**:
+Example **supplemental Markdown content file**:
 
 ~~~text
 src/main/java/com/example/api/doc-files/migration.md
 ~~~
 
-Bên trong có thể đặt heading, link và Javadoc tags theo quy tắc của standard doclet. Nhưng không cần đặt `///` ở đầu từng dòng trong file `.md`: **`///` dành cho comment nằm trong Java source file**.
+Inside it you can place headings, links, and Javadoc tags per standard doclet rules. However, do not put `///` at the start of every line in a `.md` file: **`///` is for comments inside Java source files**.
 
-Một cơ chế lịch sử như `package.html` vẫn được công cụ nhận cho compatibility, nhưng tài liệu mới nên dùng **`package-info.java`** và `///`. Đây là cách tiếp cận phù hợp yêu cầu **không lấy kiến thức legacy làm khuyến nghị hiện hành**.
+A historical mechanism like `package.html` is still accepted by tools for compatibility, but new documentation should use **`package-info.java`** and `///`. This aligns with the goal of **not treating legacy mechanisms as current recommendations**.
 
-## 15. Bảo trì khi nâng JDK: không dùng nhầm preview flags
+## 15. Maintenance Across JDK Upgrades: Do Not Misuse Preview Flags
 
-| JDK | Trạng thái `///` Markdown Javadoc | Cách dùng |
+| JDK | Status of `///` Markdown Javadoc | Usage |
 | --- | --- | --- |
-| **JDK 22 trở về trước** | Chưa có JEP 467 standard | Giữ `/** ... */` nếu cần tương thích công cụ Javadoc cũ |
-| **JDK 23** | **JEP 467 final/standard** | Viết `///`, chạy `javadoc` không preview |
-| **JDK 24** | Tiếp tục standard | Dùng `///` và các cải tiến tool khác, không đổi cú pháp chỉ để “lên 24” |
-| **JDK 25/26/27** | Tiếp tục standard | Kiểm tra docs và output bằng tool thực tế, duy trì lint/doclint |
+| **JDK 22 and earlier** | JEP 467 standard not yet present | Keep `/** ... */` if compatibility with older Javadoc tools is needed |
+| **JDK 23** | **JEP 467 final/standard** | Write `///`, run `javadoc` without preview |
+| **JDK 24** | Continues standard | Use `///` and other tool improvements; do not alter syntax just to “move to 24” |
+| **JDK 25/26/27** | Continues standard | Verify docs and output with actual tools, maintain lint/doclint |
 
-**Nếu project compile target Java 17 nhưng chạy build bằng JDK 25/27:**
+**If a project compiles targeting Java 17 while running builds on JDK 25/27:**
 
-- Source Java 17 có thể vẫn được biên dịch với `javac --release 17` khi không dùng API/ngôn ngữ mới, nhưng cú pháp documentation `///` liên quan **tooling JDK 23+**.
-- Không mặc định tool `javadoc` JDK 17 hiểu `///`. Nếu documentation của project còn phải build bằng JDK 17, dùng `/** ... */` cho code cần hỗ trợ đường build đó hoặc nâng chính toolchain Javadoc.
-- Không chỉ dựa vào `java --version`: kiểm tra **`javadoc --version`** và phiên bản compiler thật trong IDE/CI.
-- Các JEP preview khác của Java 23 không biến `///` thành preview. Ngược lại, `///` standard không làm một source sử dụng preview khác được miễn flag.
+- Java 17 source can still be compiled with `javac --release 17` when not using newer APIs/language features, but `///` documentation syntax relates to **JDK 23+ tooling**.
+- Do not assume a JDK 17 `javadoc` tool understands `///`. If project docs must still be built by JDK 17, use `/** ... */` for code supporting that build path or upgrade the Javadoc toolchain itself.
+- Do not rely only on `java --version`: check **`javadoc --version`** and the actual compiler version in IDE/CI.
+- Other Java 23 preview JEPs do not make `///` a preview feature. Conversely, standard `///` does not exempt source using other preview features from preview flags.
 
-**Khuyến nghị:** với ứng dụng và thư viện mới đang nhắm Java hiện đại, dùng phiên bản JDK có chính sách hỗ trợ phù hợp, bật Javadoc lint trong CI và review HTML đầu ra. Java 23 là mốc bắt đầu cú pháp, không cần giữ Java 23 làm runtime production chỉ để dùng `///`.
+**Recommendation:** for new applications and libraries targeting modern Java, use a JDK version with an appropriate support policy, enable Javadoc lint in CI, and review output HTML. Java 23 is the starting milestone for the syntax; you do not need to stay on Java 23 as a production runtime just to use `///`.
 
-## 16. Quy trình kiểm tra trong CI và code review
+## 16. CI and Code Review Verification Workflow
 
-Một chu trình nhẹ nhưng có tác dụng lâu dài:
+A lightweight but durable workflow:
 
 ~~~text
 Source .java
    │
-   ├── Kiểm tra compiler warning:
+   ├── Check compiler warnings:
    │      javac -Xlint:dangling-doc-comments
    │
-   ├── Kiểm tra Javadoc content:
+   ├── Check Javadoc content:
    │      javadoc -Xdoclint:all
    │
-   ├── Mở trang HTML:
+   ├── Open HTML pages:
    │      class / member / package / module pages
    │
-   └── Review hợp đồng tài liệu:
+   └── Review doc contract:
           parameters, return values, exceptions, links, visibility
 ~~~
 
-**Checklist review:**
+**Review checklist:**
 
-1. JDK toolchain ≥23 cho file sử dụng `///`.
-2. Comment nằm đúng ngay trước **token đầu của element**.
-3. Nếu có annotation, comment nằm **trên annotation đầu tiên**.
-4. Mọi dòng trống nằm trong nhóm có prefix `///`.
-5. Không chèn `//` hoặc `/** ... */` vào giữa một nhóm mà mong chúng nối lại.
-6. Class documentation đặt **sau `package/import`**, package docs dùng `package-info.java`.
-7. Module docs trong `module-info.java` ngay trước declaration.
-8. Mỗi public method có `@param`/`@return`/`@throws` đúng theo API contract.
-9. Link `[Type]`, `{@link ...}` resolve đúng trong output.
-10. Có kiểm tra Markdown fenced blocks, headings, tables và khả năng đọc HTML.
-11. Không public hóa private fields chỉ để nhìn thấy docs.
-12. Không nhầm compiler lint và DocLint hoặc coi source compile sạch là docs hoàn hảo.
+1. JDK toolchain ≥23 for files using `///`.
+2. Comment sits immediately before the **first token of the element**.
+3. If annotations exist, the comment sits **above the first annotation**.
+4. All internal blank lines in the group carry the `///` prefix.
+5. No `//` or `/** ... */` is inserted inside a group expecting them to join.
+6. Class documentation sits **after `package/import`**; package docs use `package-info.java`.
+7. Module docs in `module-info.java` sit immediately before the declaration.
+8. Every public method has `@param`/`@return`/`@throws` matching the API contract.
+9. `[Type]` and `{@link ...}` links resolve properly in output.
+10. Markdown fenced blocks, headings, tables, and HTML readability are checked.
+11. Do not make private fields public just to see their docs.
+12. Do not confuse compiler lint with DocLint, or assume clean source compilation means perfect docs.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — nhóm liên tiếp.** Viết một `///` comment ba đoạn. Thử dùng blank line thật giữa đoạn 1 và 2; so output và sau đó sửa bằng dòng `///`.
+**Exercise 1 — Contiguous group.** Write a three-paragraph `///` comment. Try a true blank line between paragraphs 1 and 2; compare output, then fix it with a `///` line.
 
-**Bài 2 — trước annotation.** Tạo một method có `@Deprecated(since="23")`; cố đặt `///` sau annotation, bật `-Xlint:dangling-doc-comments`, rồi chuyển lên trước annotation.
+**Exercise 2 — Before annotation.** Create a method with `@Deprecated(since="23")`; intentionally place `///` after the annotation, enable `-Xlint:dangling-doc-comments`, then move it above the annotation.
 
-**Bài 3 — class sau imports.** Tạo `package com.example.api;` và `import java.util.List;`; thử đặt documentation comment của class lên đầu tệp, rồi chuyển xuống ngay trước class. So sánh HTML.
+**Exercise 3 — Class after imports.** Create `package com.example.api;` and `import java.util.List;`; try placing the class documentation comment at the top of the file, then move it down immediately before the class. Compare HTML.
 
-**Bài 4 — record.** Tạo `record Customer(String id, String fullName)` có `///` trước declaration và `@param id`, `@param fullName`. Tạo thêm method được documented riêng.
+**Exercise 4 — Record.** Create `record Customer(String id, String fullName)` with `///` before the declaration and `@param id`, `@param fullName`. Add a separately documented method.
 
-**Bài 5 — enum.** Tạo `enum Priority { LOW, NORMAL, HIGH }`; đặt một nhóm `///` trước từng enum constant. Kiểm tra trang HTML có mô tả từng constant không.
+**Exercise 5 — Enum.** Create `enum Priority { LOW, NORMAL, HIGH }`; place a `///` group before each enum constant. Check whether the HTML page describes each constant.
 
-**Bài 6 — constructor.** Tạo class có constructor validate đầu vào, `@param` và `@throws`. Đặt comment trước constructor và thử di chuyển vào parameter list để quan sát sai vị trí.
+**Exercise 6 — Constructor.** Create a class with a constructor that validates inputs, `@param`, and `@throws`. Place the comment before the constructor, then try moving it into the parameter list to observe misplacement.
 
-**Bài 7 — hai doc comments.** Đặt `/** ... */` ngay trước một nhóm `///` rồi khai báo class; dự đoán đoạn nào được dùng. Đổi thứ tự và chạy lại.
+**Exercise 7 — Two doc comments.** Place `/** ... */` immediately before a `///` group and then a class declaration; predict which block is used. Swap their order and run again.
 
-**Bài 8 — package-info và module-info.** Tạo project module tối giản, đặt `///` trước `package` và trước `module` ở các file đúng tên. Tạo docs cho package và module, kiểm tra mô tả xuất hiện trên trang phù hợp.
+**Exercise 8 — `package-info` and `module-info`.** Create a minimal modular project, placing `///` before `package` and before `module` in the properly named files. Generate docs for the package and module, and verify descriptions appear on the right pages.
 
-**Bài 9 — Markdown code.** Bên trong `///` dùng Markdown fence chứa `/*...*/`, dấu `*/` và lời gọi `System.out.println`. Giải thích vì sao `///` có thể chứa các ký tự đó mà không đóng comment.
+**Exercise 9 — Markdown code.** Inside `///`, use a Markdown fence containing `/*...*/`, `*/`, and a `System.out.println` call. Explain why `///` can hold those characters without closing the comment.
 
-**Bài 10 — JavaDoc tags.** Viết comment sử dụng `[String]`, `{@link java.lang.String#strip()}`, `@param`, `@return` và inline code span chứa chuỗi literal `@param`. Kiểm tra link và tag.
+**Exercise 10 — JavaDoc tags.** Write a comment using `[String]`, `{@link java.lang.String#strip()}`, `@param`, `@return`, and an inline code span containing literal `@param`. Check links and tags.
 
-**Bài 11 — visibility.** Tạo public class có private field và public getter. So `javadoc` mặc định với `javadoc -private`; phân biệt lỗi visibility với lỗi placement.
+**Exercise 11 — Visibility.** Create a public class with a private field and a public getter. Compare default `javadoc` with `javadoc -private`; distinguish visibility issues from placement issues.
 
-**Bài 12 — CI.** Viết kế hoạch kiểm tra bằng `javac -Xlint:dangling-doc-comments` và `javadoc -Xdoclint:all`, yêu cầu kiểm tra HTML cho API docs công khai. Đề xuất cách xử lý warnings của code cũ mà không suppress toàn bộ.
+**Exercise 12 — CI.** Write a verification plan using `javac -Xlint:dangling-doc-comments` and `javadoc -Xdoclint:all`, requiring HTML inspection for public API docs. Propose how to handle warnings in legacy code without suppressing everything.
 
-**Bài 13 — JDK cũ.** Một repo dùng JDK 17 để sinh HTML nhưng muốn thêm `///`. Đánh giá hai phương án: duy trì `/** ... */` hoặc nâng toolchain Javadoc trong CI và kiểm thử kết quả; không gắn `--enable-preview` như workaround.
+**Exercise 13 — Older JDK.** A repo uses JDK 17 to build HTML but wants to add `///`. Evaluate two options: maintaining `/** ... */` or upgrading the Javadoc toolchain in CI and testing output; do not attach `--enable-preview` as a workaround.
 
-## 18. Câu hỏi kiểm tra nhanh
+## 18. Quick Check Questions
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| JEP nào đưa Markdown Javadoc vào Java? | **JEP 467, JDK 23, standard** |
-| `///` có cần `--enable-preview` trên JDK 23? | **Không** |
-| Một dòng trống hoàn toàn giữa các `///` thì sao? | **Chia comment thành hai nhóm** |
-| Muốn một dòng trống bên trong comment phải viết gì? | Một dòng chỉ chứa **`///`** (có thể đứng sau indentation) |
-| `///` sau `@Override` có gắn đúng method không? | **Không;** phải đặt trước annotation |
-| Class docs nên đặt ở đâu nếu có imports? | **Sau imports**, ngay trước class |
-| Tài liệu package nên đặt ở file nào? | **`package-info.java`**, trước `package` |
-| Tài liệu module nên đặt ở file nào? | **`module-info.java`**, trước `module` |
-| Hai doc comments cùng trước class có cộng dồn? | **Không, comment gần declaration nhất được chọn** |
-| Tool nào bắt doc comments lạc vị trí? | **`javac -Xlint:dangling-doc-comments`** |
-| Tool nào kiểm tra tham chiếu/tag Javadoc? | **`javadoc -Xdoclint:all`** |
-| `///` có thể chứa Markdown bảng và code fences không? | **Có**, theo cú pháp standard doclet hỗ trợ |
-| Comment `///` bên trong method body có trở thành API docs không? | **Không**, không đứng trước declaration được Javadoc nhận |
-| `doc-files/help.md` có phải thêm `///` trước từng dòng không? | **Không**, là standalone Markdown file |
-| Code nhắm JDK 27 có thể dùng `///` không? | **Có**, đã standard từ JDK 23 |
+| Which JEP introduced Markdown Javadoc to Java? | **JEP 467, JDK 23, standard** |
+| Does `///` require `--enable-preview` on JDK 23? | **No** |
+| What happens with a completely blank line between `///` lines? | **Splits the comment into two groups** |
+| What must you write for an internal blank line inside a comment? | A line containing only **`///`** (which may follow indentation) |
+| Does `///` after `@Override` attach to the method properly? | **No;** it must be placed before the annotation |
+| Where should class docs be placed if imports exist? | **After imports**, immediately before the class |
+| Which file holds package documentation? | **`package-info.java`**, before `package` |
+| Which file holds module documentation? | **`module-info.java`**, before `module` |
+| Do two doc comments before a class stack together? | **No, the comment closest to the declaration is chosen** |
+| Which tool catches misplaced doc comments? | **`javac -Xlint:dangling-doc-comments`** |
+| Which tool checks Javadoc references/tags? | **`javadoc -Xdoclint:all`** |
+| Can `///` contain Markdown tables and code fences? | **Yes**, per syntax supported by the standard doclet |
+| Does a `///` comment inside a method body become API docs? | **No**, it does not precede a Javadoc-recognized declaration |
+| Must `doc-files/help.md` add `///` before each line? | **No**, it is a standalone Markdown file |
+| Can code targeting JDK 27 use `///`? | **Yes**, standard since JDK 23 |
 
-## 19. Những nguồn chính thức nên đọc
+## 19. Official Resources Worth Reading
 
-1. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): mục tiêu, giới thiệu cú pháp `///` và trạng thái chuẩn từ JDK 23.
-2. [Oracle JDK 23 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): điều kiện nhận diện comment, **đặt trước phần đầu declaration**, nhóm liên tiếp, chú thích đa loại và vị trí package/module.
-3. [Oracle JDK 27 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): đối chiếu quy tắc `///` tiếp tục có hiệu lực ở JDK mới.
-4. [Oracle JDK 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html): hướng dẫn thực hành CommonMark, Markdown links, tables, Javadoc tags, code fences và `doc-files/*.md`.
-5. [Oracle JDK 23 — `javadoc` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): placement, `-Xdoclint`, visibility/output và tương tác với compiler lint.
-6. [Oracle JDK 23 — `javac` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `-Xlint:dangling-doc-comments` và `-Xdoclint`.
-7. [Oracle JDK 23 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): thay đổi **JDK-8303689** bổ sung cảnh báo comment lạc chỗ.
-8. [Oracle JDK 27 — `javadoc` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): kiểm tra chức năng `javadoc` trên JDK hiện hành.
-9. [Java SE 23 — `Elements.getDocCommentKind`](https://docs.oracle.com/en/java/javase/23/docs/api/java.compiler/javax/lang/model/util/Elements.html): compiler API phân biệt doc comment và cách xử lý `///`.
-10. [CommonMark Specification](https://spec.commonmark.org/): cơ sở cú pháp Markdown mà standard doclet sử dụng (kèm mở rộng riêng cho Javadoc).
+1. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): goals, introduction of `///` syntax, and standard status from JDK 23.
+2. [Oracle JDK 23 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/23/docs/specs/javadoc/doc-comment-spec.html): recognition conditions, **placement before the start of a declaration**, contiguous groups, multiple comment types, and package/module placement.
+3. [Oracle JDK 27 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html): cross-check that `///` rules remain in effect on newer JDKs.
+4. [Oracle JDK 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html): practical guide to CommonMark, Markdown links, tables, Javadoc tags, code fences, and `doc-files/*.md`.
+5. [Oracle JDK 23 — `javadoc` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javadoc.html): placement, `-Xdoclint`, visibility/output, and interaction with compiler lint.
+6. [Oracle JDK 23 — `javac` Command](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html): `-Xlint:dangling-doc-comments` and `-Xdoclint`.
+7. [Oracle JDK 23 — Consolidated Release Notes](https://www.oracle.com/java/technologies/javase/23all-relnotes.html): change **JDK-8303689** adding misplaced comment warnings.
+8. [Oracle JDK 27 — `javadoc` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): verifying `javadoc` functionality on current JDKs.
+9. [Java SE 23 — `Elements.getDocCommentKind`](https://docs.oracle.com/en/java/javase/23/docs/api/java.compiler/javax/lang/model/util/Elements.html): compiler API distinguishing doc comments and `///` handling.
+10. [CommonMark Specification](https://spec.commonmark.org/): Markdown syntax foundation used by the standard doclet (with Javadoc-specific extensions).
 
-**Ghi nhớ:** `///` là **Markdown Javadoc standard từ JDK 23**, không cần preview. Mỗi dòng của cùng comment phải **liên tiếp**; muốn dòng trống trong nội dung, viết một dòng `///`. Comment phải đứng **trước annotation/modifier/token đầu tiên của khai báo**, không nằm sau một phần của declaration. Class docs đặt sau package/import; package docs ở `package-info.java` và module docs ở `module-info.java`; nếu có nhiều comments, chỉ **comment gần khai báo nhất** được dùng. Để phát hiện lỗi thật, dùng **`javac -Xlint:dangling-doc-comments`**, **`javadoc -Xdoclint:all`** và **kiểm tra trang HTML sinh ra**. Đây đều là kiến thức còn áp dụng với JDK mới, không phụ thuộc vào những tính năng preview đã thay đổi.
+**Remember:** `///` is **standard Markdown Javadoc from JDK 23**, requiring no preview. Every line of the same comment must be **contiguous**; for an internal blank line, write a `///` line. The comment must stand **before the first annotation/modifier/token of the declaration**, not after part of the declaration. Class docs go after package/import; package docs belong in `package-info.java` and module docs in `module-info.java`; if multiple comments exist, only the **comment closest to the declaration** is used. To catch real bugs, use **`javac -Xlint:dangling-doc-comments`**, **`javadoc -Xdoclint:all`**, and **inspect the generated HTML pages**. All of this remains applicable to modern JDKs and does not depend on preview features that have since changed.

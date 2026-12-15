@@ -1,31 +1,31 @@
-# `createFileServer()`: khởi tạo máy chủ và gọi `start()` tường minh
+# `createFileServer()`: Creating the Server and Calling `start()` Explicitly
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** `JAVA_VERSION_JAVA18` — các thay đổi từ Java 18 còn hữu ích trên JDK hiện đại.  
-> **Phạm vi bài:** Tìm hiểu hợp đồng `SimpleFileServer.createFileServer(...)`, ý nghĩa của server **đã tạo nhưng chưa khởi động**, cách gọi `start()` đúng thứ tự và quản lý vòng đời của `HttpServer`. `SimpleFileServer` xuất hiện từ Java 18; những API nền tảng như `HttpServer.start()` đã có từ trước và vẫn được sử dụng trên JDK hiện đại.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** `JAVA_VERSION_JAVA18` — changes from Java 18 that remain useful on modern JDKs.  
+> **Lesson scope:** Understand the `SimpleFileServer.createFileServer(...)` contract, the meaning of a server that is **created but not yet started**, how to call `start()` in the right order, and `HttpServer` lifecycle management. `SimpleFileServer` was introduced in Java 18; foundational APIs like `HttpServer.start()` existed earlier and remain in use on modern JDKs.
 
-## 1. Vì sao `createFileServer()` và `start()` là hai bước?
+## 1. Why are `createFileServer()` and `start()` two steps?
 
-Trong lúc phát triển ứng dụng Java, ta có thể cần mở nhanh một thư mục chứa tài nguyên HTML, CSS hoặc tệp mẫu để thử nghiệm qua HTTP. Từ Java 18, `SimpleFileServer` cho phép tạo máy chủ phục vụ tệp trực tiếp bằng một factory method. Tuy nhiên, **việc tạo đối tượng server không đồng nghĩa với việc server đã xử lý request**.
+During Java application development, you may need to quickly expose a directory containing HTML, CSS, or sample files for HTTP testing. Starting in Java 18, `SimpleFileServer` lets you create a file-serving server directly with a single factory method. However, **creating the server object does not mean the server is already processing requests**.
 
 ```java
 HttpServer server = SimpleFileServer.createFileServer(
-        address, rootDirectory, OutputLevel.INFO); // Bước 1: tạo và cấu hình
+        address, rootDirectory, OutputLevel.INFO); // Step 1: create and configure
 
-server.start();                                     // Bước 2: bắt đầu phục vụ
+server.start();                                     // Step 2: start serving
 ```
 
-Giữa hai lệnh này có một ranh giới vòng đời quan trọng:
+Between these two statements lies an important lifecycle boundary:
 
-- `createFileServer(...)` tạo và **bind** một `HttpServer` vào địa chỉ đã cho, đồng thời đăng ký sẵn `HttpContext` tại `/` với file handler. Cổng có thể đã được chiếm giữ cho server này, nhưng luồng xử lý HTTP **chưa khởi chạy**.
-- `start()` bắt đầu server trong một luồng nền, tiếp nhận và điều phối các request đến handler đã cấu hình.
-- Khoảng thời gian trước `start()` là lúc thích hợp để thực hiện những tùy chỉnh cần hoàn tất trước khi chạy, chẳng hạn gán `Executor` hoặc đăng ký context bổ sung.
+- `createFileServer(...)` creates and **binds** an `HttpServer` to the given address, and pre-registers an `HttpContext` at `/` with the file handler. The port may already be reserved for this server, but the HTTP processing thread has **not started yet**.
+- `start()` starts the server in a background thread, accepting and dispatching requests to the configured handler.
+- The window before `start()` is the right time to perform customizations that must be completed prior to running, such as setting an `Executor` or registering additional contexts.
 
-**Điểm cần nhớ:** Javadoc của `SimpleFileServer.createFileServer` ghi rõ đối tượng trả về **chưa được start**. Nếu quên gọi `start()`, chương trình có thể tạo server thành công nhưng client vẫn không nhận được nội dung tệp.
+**Key takeaway:** The `SimpleFileServer.createFileServer` Javadoc explicitly states that the returned object is **not started**. If you forget to call `start()`, the program may create the server successfully, yet clients still will not receive file contents.
 
-## 2. Hợp đồng API hiện hành
+## 2. Current API contract
 
-Phương thức nằm trong package `com.sun.net.httpserver`, module `jdk.httpserver`:
+The method resides in the `com.sun.net.httpserver` package, `jdk.httpserver` module:
 
 ```java
 public static HttpServer createFileServer(
@@ -34,26 +34,26 @@ public static HttpServer createFileServer(
         SimpleFileServer.OutputLevel outputLevel)
 ```
 
-| Tham số | Kiểu | Ý nghĩa và yêu cầu |
+| Parameter | Type | Meaning and requirements |
 | --- | --- | --- |
-| `addr` | `InetSocketAddress` | IP và cổng mà máy chủ HTTP bind vào; chỉ định loopback khi chỉ cần truy cập cục bộ. |
-| `rootDirectory` | `Path` | Thư mục gốc được chia sẻ; phải là **đường dẫn tuyệt đối**, tồn tại, là thư mục và đọc được. |
-| `outputLevel` | `SimpleFileServer.OutputLevel` | Chọn mức log gửi tới `System.out`: `NONE`, `INFO` hoặc `VERBOSE`. |
-| **Kết quả** | `HttpServer` | Server đã cấu hình file handler ở context `/` nhưng **chưa chạy**. |
+| `addr` | `InetSocketAddress` | IP and port to which the HTTP server binds; specify loopback when only local access is needed. |
+| `rootDirectory` | `Path` | Root directory being shared; must be an **absolute path** that exists, is a directory, and is readable. |
+| `outputLevel` | `SimpleFileServer.OutputLevel` | Selects the log level sent to `System.out`: `NONE`, `INFO`, or `VERBOSE`. |
+| **Result** | `HttpServer` | Server configured with a file handler at context `/` that is **not yet running**. |
 
-Khi request được xử lý sau `start()`, file handler ánh xạ URL đến tài nguyên nằm trong thư mục gốc và các thư mục con. Nó hỗ trợ `GET`/`HEAD`; phương thức HTTP khác nhận phản hồi `405 Method Not Allowed`. Nếu path trỏ tới một thư mục, handler có thể trả danh sách tệp dạng HTML.
+When requests are handled after `start()`, the file handler maps URLs to resources under the root directory and its subdirectories. It supports `GET`/`HEAD`; other HTTP methods receive a `405 Method Not Allowed` response. If the path points to a directory, the handler can return an HTML listing of files.
 
-### Các lỗi được định nghĩa trong Javadoc
+### Exceptions defined in the Javadoc
 
-| Trường hợp | Ngoại lệ |
+| Case | Exception |
 | --- | --- |
-| `rootDirectory` tương đối, không tồn tại, không phải thư mục hoặc không đọc được | `IllegalArgumentException` |
-| Bất kỳ tham số nào là `null` | `NullPointerException` |
-| Lỗi I/O khi tạo hoặc bind server (ví dụ cổng không khả dụng) | `UncheckedIOException` |
+| `rootDirectory` is relative, does not exist, is not a directory, or is not readable | `IllegalArgumentException` |
+| Any parameter is `null` | `NullPointerException` |
+| I/O error when creating or binding the server (e.g., port unavailable) | `UncheckedIOException` |
 
-Vì factory có thể bind vào cổng ngay khi được gọi, **cổng đã bị chiếm có thể làm hỏng bước khởi tạo**, trước khi chương trình tới `start()`. Đừng diễn giải mọi lỗi kết nối là do thiếu `start()`; cần xem nguyên nhân phát sinh ở giai đoạn nào.
+Because the factory can bind to the port immediately when called, **an already-occupied port can cause initialization to fail** before the program ever reaches `start()`. Do not assume every connection error is caused by a missing `start()`; check which stage raised the failure.
 
-Đối với ứng dụng có `module-info.java`, khai báo:
+For applications with `module-info.java`, declare:
 
 ```java
 module demo.file.server {
@@ -61,46 +61,46 @@ module demo.file.server {
 }
 ```
 
-Hai package `com.sun.net.httpserver` và `com.sun.net.httpserver.spi` là những package công khai được module `jdk.httpserver` export. Chúng là API đặc thù của JDK, khác với các lớp nội bộ không được export. Trong một ứng dụng chạy trên classpath, các import tương ứng sử dụng bình thường nếu JDK/runtime image có `jdk.httpserver`.
+Both `com.sun.net.httpserver` and `com.sun.net.httpserver.spi` are public packages exported by the `jdk.httpserver` module. They are JDK-specific APIs, unlike unexported internal classes. In an application running on the classpath, the corresponding imports work normally if the JDK/runtime image includes `jdk.httpserver`.
 
-## 3. Sơ đồ vòng đời và thời điểm cấu hình
+## 3. Lifecycle diagram and configuration timing
 
 ```text
-Chưa có server
+No server yet
       │
       ▼
 SimpleFileServer.createFileServer(addr, root, level)
-      │  • bind địa chỉ/cổng
-      │  • gắn HttpContext("/") với file handler
+      │  • binds address/port
+      │  • attaches HttpContext("/") with file handler
       ▼
-ĐÃ TẠO — CHƯA START
-      │  • có thể đăng ký thêm context
-      │  • có thể setExecutor(...) nếu cần
+CREATED — NOT STARTED
+      │  • can register additional contexts
+      │  • can call setExecutor(...) if needed
       ▼
-server.start()                     ← phải gọi tường minh
+server.start()                     ← must be called explicitly
       │
       ▼
-ĐANG CHẠY
-      │  • nhận và xử lý HTTP exchanges
-      │  • có thể GET/HEAD tệp đã cho phép
+RUNNING
+      │  • accepts and processes HTTP exchanges
+      │  • can GET/HEAD allowed files
       ▼
-server.stop(delay)                 ← chủ động dừng
+server.stop(delay)                 ← explicitly stopped
       │
       ▼
-ĐÃ DỪNG — không thể start() lại cùng đối tượng
+STOPPED — cannot start() the same instance again
 ```
 
-**Bind và start không giống nhau.** Bind gắn socket với một địa chỉ mạng; start bắt đầu luồng phục vụ các kết nối. Khi cấu hình trước `start()`, bạn có thể phát hiện lỗi thư mục/cổng sớm, đăng ký thêm handler cần thiết và chọn cơ chế thực thi request.
+**Binding and starting are not the same.** Binding attaches a socket to a network address; starting launches the thread that serves connections. By configuring before `start()`, you can catch directory/port errors early, register any additional handlers needed, and choose the request execution mechanism.
 
-`HttpServer.setExecutor(Executor)` phải được gọi **trước** `start()`. Nếu gọi sau khi server đã chạy, phương thức ném `IllegalStateException`. Nếu không đặt executor, server dùng cơ chế thực thi mặc định của `HttpServer`; không nên giả định đây là một thread pool có kích thước tự động phù hợp cho tải lớn.
+`HttpServer.setExecutor(Executor)` must be called **before** `start()`. If called after the server is already running, the method throws `IllegalStateException`. If no executor is set, the server uses `HttpServer`'s default execution mechanism; do not assume this is a thread pool automatically sized for heavy load.
 
-## 4. Ví dụ đầy đủ: tạo, start, truy cập và stop
+## 4. Complete example: create, start, access, and stop
 
-Ví dụ sau tập trung vào đúng vòng đời của `createFileServer()`. Nó sử dụng loopback `127.0.0.1` để thử nghiệm trên máy hiện tại, kiểm tra thư mục gốc trước khi tạo server, gọi `start()` đúng chỗ, sau đó dừng bằng `stop(2)` khi người chạy nhấn Enter.
+The following example focuses specifically on the lifecycle of `createFileServer()`. It uses loopback `127.0.0.1` for local testing, checks the root directory before creating the server, calls `start()` at the right point, and then stops with `stop(2)` when the runner presses Enter.
 
-**Bước chuẩn bị:** trong thư mục nơi chạy Java, tạo thư mục `public` với một tệp `hello.txt`, chẳng hạn nội dung `Xin chào từ Java HTTP server!`. Cần thực hiện bước này trước vì `createFileServer()` không tạo hộ thư mục còn thiếu.
+**Preparation step:** in the directory where Java runs, create a `public` directory with a `hello.txt` file, for example containing `Hello from Java HTTP server!`. Perform this step first because `createFileServer()` does not create missing directories for you.
 
-Lưu mã thành `StartFileServerDemo.java`:
+Save the code as `StartFileServerDemo.java`:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -114,45 +114,45 @@ import java.nio.file.Path;
 
 public class StartFileServerDemo {
     public static void main(String[] args) throws IOException {
-        // 1. Chuyển path tương đối thành path tuyệt đối.
+        // 1. Convert relative path to absolute path.
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
             throw new IllegalArgumentException(
-                    "Thư mục public không tồn tại hoặc không đọc được: " + root);
+                    "public directory does not exist or is not readable: " + root);
         }
 
-        // 2. Chỉ lắng nghe trên máy cục bộ, cổng 8000.
+        // 2. Listen only on the local machine, port 8000.
         InetSocketAddress address = new InetSocketAddress("127.0.0.1", 8000);
 
-        // 3. Tạo server: đã bind và gắn handler ở "/", CHƯA start.
+        // 3. Create server: bound and handler attached at "/", NOT yet started.
         HttpServer server = SimpleFileServer.createFileServer(
                 address, root, OutputLevel.INFO);
-        System.out.println("Server đã khởi tạo ở: " + server.getAddress());
+        System.out.println("Server initialized at: " + server.getAddress());
 
-        // 4. Bắt đầu nhận và xử lý request HTTP.
+        // 4. Begin accepting and handling HTTP requests.
         server.start();
-        System.out.println("Đang phục vụ: http://127.0.0.1:8000/hello.txt");
-        System.out.println("Nhấn Enter để dừng server...");
+        System.out.println("Serving: http://127.0.0.1:8000/hello.txt");
+        System.out.println("Press Enter to stop the server...");
 
         try {
             System.in.read();
         } finally {
-            // 5. Dừng nhận kết nối mới và chờ request đang xử lý tối đa 2 giây.
+            // 5. Stop accepting new connections and wait up to 2 seconds for active requests.
             server.stop(2);
-            System.out.println("Server đã dừng.");
+            System.out.println("Server stopped.");
         }
     }
 }
 ```
 
-Đây là Java thuần, không cần Gradle/Maven hoặc thư viện HTTP server bên thứ ba. Biên dịch và chạy bằng **JDK 18 trở lên**:
+This is plain Java—no Gradle/Maven or third-party HTTP server libraries required. Compile and run with **JDK 18 or later**:
 
 ```bash
 javac StartFileServerDemo.java
 java StartFileServerDemo
 ```
 
-Giữ chương trình đang chạy. Mở terminal khác để thử HTTP request:
+Keep the program running. Open another terminal to test HTTP requests:
 
 ```bash
 curl -i http://127.0.0.1:8000/hello.txt
@@ -161,34 +161,34 @@ curl -i -X POST http://127.0.0.1:8000/hello.txt
 curl -i http://127.0.0.1:8000/not-found.txt
 ```
 
-Trên **Windows PowerShell 5.1**, nên dùng `curl.exe` thay vì `curl` để gọi đúng chương trình curl (vì `curl` có thể là alias của PowerShell). Chẳng hạn:
+On **Windows PowerShell 5.1**, use `curl.exe` instead of `curl` to invoke the actual curl executable (since `curl` may be a PowerShell alias). For example:
 
 ```powershell
 curl.exe -i http://127.0.0.1:8000/hello.txt
 curl.exe -I http://127.0.0.1:8000/hello.txt
 ```
 
-| Yêu cầu | Kết quả mong đợi | Điều cần quan sát |
+| Request | Expected result | What to observe |
 | --- | --- | --- |
-| `GET /hello.txt` | `200 OK` nếu tệp tồn tại và đọc được | Có nội dung file trong response body. |
-| `HEAD /hello.txt` | `200 OK` nếu tệp tồn tại và đọc được | Có response headers, **không gửi body**. |
-| `POST /hello.txt` | `405 Method Not Allowed` | File handler không xử lý upload hoặc thay đổi tệp. |
-| `GET /not-found.txt` | Thường `404 Not Found` | Tệp không tồn tại dưới thư mục gốc. |
-| `GET /` | HTML liệt kê thư mục | File handler có khả năng trả directory listing. |
+| `GET /hello.txt` | `200 OK` if the file exists and is readable | File content appears in the response body. |
+| `HEAD /hello.txt` | `200 OK` if the file exists and is readable | Response headers are present, **no body sent**. |
+| `POST /hello.txt` | `405 Method Not Allowed` | The file handler does not process uploads or file modifications. |
+| `GET /not-found.txt` | Usually `404 Not Found` | File does not exist under the root directory. |
+| `GET /` | HTML directory listing | The file handler can return a directory listing. |
 
-Sau khi thử các yêu cầu, quay lại terminal chạy Java và **nhấn Enter**. `System.in.read()` trả về, `finally` gọi `server.stop(2)`, rồi chương trình thoát. Ví dụ dựa vào stdin tương tác; nếu chạy trong môi trường đã đóng stdin, nó có thể dừng ngay. Với ứng dụng service chạy lâu dài, dùng cơ chế quản lý vòng đời phù hợp thay cho việc đợi Enter.
+After testing the requests, return to the terminal running Java and **press Enter**. `System.in.read()` returns, `finally` calls `server.stop(2)`, and the program exits. The example relies on interactive stdin; if run in an environment with stdin closed, it may exit immediately. For long-running service applications, use an appropriate lifecycle management mechanism instead of waiting for Enter.
 
-## 5. `OutputLevel` ảnh hưởng gì đến lúc server chạy?
+## 5. How does `OutputLevel` affect the running server?
 
-Factory nhận một trong ba giá trị enum:
+The factory accepts one of three enum values:
 
-| Giá trị | Hành vi khi sử dụng với `createFileServer()` |
+| Value | Behavior when used with `createFileServer()` |
 | --- | --- |
-| `OutputLevel.NONE` | Không in log trao đổi HTTP tự động. |
-| `OutputLevel.INFO` | In các thông tin cơ bản theo kiểu Common Logfile Format: client, thời điểm, request, status; một số trường không được thu thập. |
-| `OutputLevel.VERBOSE` | Ngoài thông tin mức INFO còn in request/response headers và đường dẫn tuyệt đối của tài nguyên được phục vụ. |
+| `OutputLevel.NONE` | Does not print automatic HTTP exchange logs. |
+| `OutputLevel.INFO` | Prints basic information in Common Logfile Format style: client, timestamp, request, status; some fields are not collected. |
+| `OutputLevel.VERBOSE` | In addition to INFO details, prints request/response headers and the absolute path of the served resource. |
 
-Ví dụ chỉ thay đổi mức log, giữ nguyên vòng đời:
+Example changing only the log level while keeping the lifecycle identical:
 
 ```java
 HttpServer server = SimpleFileServer.createFileServer(
@@ -196,15 +196,15 @@ HttpServer server = SimpleFileServer.createFileServer(
 server.start();
 ```
 
-Chọn `NONE` khi không cần log từ file server, `INFO` để xem request khi thử nghiệm, và `VERBOSE` khi cần tìm nguyên nhân lỗi. Với `VERBOSE`, header hoặc đường dẫn tuyệt đối có thể chứa thông tin nhạy cảm; tránh ghi dữ liệu thật hoặc chia sẻ log rộng rãi.
+Choose `NONE` when no file server logs are needed, `INFO` to inspect requests during testing, and `VERBOSE` when troubleshooting errors. With `VERBOSE`, headers or absolute paths can contain sensitive information; avoid logging real data or sharing logs broadly.
 
-`OutputLevel.NONE` **hợp lệ** với `createFileServer()`. Tuy nhiên, nó **không hợp lệ** với `SimpleFileServer.createOutputFilter(out, OutputLevel.NONE)`: factory filter sẽ ném `IllegalArgumentException`. Hai factory có hợp đồng khác nhau; khi không cần output filter, chỉ cần không thêm filter.
+`OutputLevel.NONE` is **valid** with `createFileServer()`. However, it is **invalid** with `SimpleFileServer.createOutputFilter(out, OutputLevel.NONE)`: the filter factory throws `IllegalArgumentException`. The two factories have different contracts; when no output filter is needed, simply do not add one.
 
-## 6. Những cấu hình có thể thêm trước khi `start()`
+## 6. Configurations you can add before `start()`
 
-### 6.1. Thêm endpoint HTTP riêng
+### 6.1. Adding a custom HTTP endpoint
 
-Đối tượng nhận được là `HttpServer` thật, nên bạn có thể thêm `HttpContext` trước khi start. Ví dụ, chèn khối mã này **sau `createFileServer(...)` nhưng trước `server.start()`**:
+The returned object is a real `HttpServer`, so you can add an `HttpContext` before starting. For example, insert this block **after `createFileServer(...)` but before `server.start()`**:
 
 ```java
 server.createContext("/health", exchange -> {
@@ -218,16 +218,16 @@ server.createContext("/health", exchange -> {
 });
 ```
 
-Khi server chạy, `GET /health` sẽ được xử lý bởi handler vừa thêm; context `/` vẫn phục vụ tệp cho những đường dẫn tương ứng. Đây là ví dụ tối giản về cách kết hợp file server với API HTTP server công khai. Để xây endpoint thực tế, handler nên kiểm tra HTTP method và phân quyền nếu cần.
+When the server runs, `GET /health` is handled by the newly added handler; the `/` context continues serving files for matching paths. This is a minimal example of combining the file server with the public HTTP server API. To build a real endpoint, the handler should check the HTTP method and permissions if needed.
 
-### 6.2. Gắn một executor để xử lý song song
+### 6.2. Attaching an executor for concurrent handling
 
-Với ứng dụng cần chủ động quản lý số luồng xử lý request, có thể cấu hình một `ExecutorService` **trước `start()`**. Trong đoạn này, `server` là đối tượng được tạo bởi `createFileServer(...)`:
+For applications that need explicit control over the number of request-handling threads, you can configure an `ExecutorService` **before `start()`**. In this snippet, `server` is the object created by `createFileServer(...)`:
 
 ```java
 java.util.concurrent.ExecutorService pool =
         java.util.concurrent.Executors.newFixedThreadPool(4);
-server.setExecutor(pool); // Phải trước server.start().
+server.setExecutor(pool); // Must be before server.start().
 server.start();
 
 try {
@@ -238,65 +238,65 @@ try {
 }
 ```
 
-Đây là **đoạn thay thế** phần `start()` và `stop()` trong ví dụ đầy đủ, không phải đoạn cần gọi thêm sau khi server đã start. `pool.shutdown()` dừng việc nhận task mới của executor do ứng dụng tự tạo; `server.stop(2)` giải phóng tài nguyên của HTTP server. Khi không cần tùy chỉnh, việc bỏ `setExecutor` là hợp lệ.
+This is a **replacement snippet** for the `start()` and `stop()` section in the full example, not code to call afterward once the server has started. `pool.shutdown()` stops the application-created executor from accepting new tasks; `server.stop(2)` releases HTTP server resources. When no customization is needed, omitting `setExecutor` is valid.
 
-### 6.3. Cho hệ điều hành cấp cổng tự do
+### 6.3. Letting the OS assign a free port
 
-Trong bài thử nghiệm tự động, không nên giả định cổng `8000` luôn rảnh. `InetSocketAddress` với cổng `0` cho phép hệ điều hành chọn một cổng khả dụng khi bind:
+In automated tests, do not assume port `8000` is always free. `InetSocketAddress` with port `0` lets the operating system choose an available port at bind time:
 
 ```java
 InetSocketAddress address = new InetSocketAddress("127.0.0.1", 0);
 HttpServer server = SimpleFileServer.createFileServer(
         address, root, OutputLevel.NONE);
-int actualPort = server.getAddress().getPort(); // Đọc cổng đã được cấp.
+int actualPort = server.getAddress().getPort(); // Read the assigned port.
 server.start();
 System.out.println("http://127.0.0.1:" + actualPort + "/hello.txt");
 ```
 
-Nên lấy cổng thực tế qua `server.getAddress().getPort()` **sau khi factory đã bind**; đừng tự ghép URL với cổng `0`. Cũng cần chủ động dừng server khi hoàn thành bài test.
+You should retrieve the actual port via `server.getAddress().getPort()` **after the factory has bound**; do not construct URLs using port `0`. You must also explicitly stop the server when the test finishes.
 
-## 7. Những sai sót thường gặp và cách xác định nguyên nhân
+## 7. Common pitfalls and root-cause diagnosis
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/xử lý |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| Chương trình in “đã tạo server” nhưng không phục vụ request | Quên `server.start()` | Đặt `start()` sau tất cả bước cấu hình và trước khi gửi thử request. |
-| `IllegalArgumentException` khi tạo server | Path tương đối, thư mục không tồn tại/không có quyền đọc | In `root.toAbsolutePath()`; kiểm tra `Files.isDirectory`, `Files.isReadable`. |
-| `UncheckedIOException` khi tạo server | Lỗi I/O/bind, có thể do cổng đã được sử dụng | Xem nguyên nhân gốc của ngoại lệ; thử cổng trống hoặc cổng `0`. |
-| `NullPointerException` tại factory | Một trong ba đối số `null` | Kiểm tra `addr`, `rootDirectory` và `outputLevel`. |
-| `IllegalStateException` khi gán executor | `server.setExecutor` gọi sau `start()` | Chuyển lệnh `setExecutor` lên trước `start()`. |
-| Server chạy nhưng `GET` trả `404` | URL không trỏ tới tệp có trong thư mục gốc | Kiểm tra tệp và working directory lúc khởi chạy. |
-| `POST` trả `405` | Hợp đồng file handler chỉ hỗ trợ `GET` và `HEAD` | Viết `HttpHandler` riêng nếu có nghiệp vụ cần phương thức khác. |
-| Không thể khởi động lại sau `stop(delay)` | Một `HttpServer` đã dừng không thể tái sử dụng | Tạo `HttpServer` mới nếu cần phục vụ tiếp. |
+| Program prints "server created" but does not serve requests | Forgot `server.start()` | Place `start()` after all configuration steps and before sending test requests. |
+| `IllegalArgumentException` when creating server | Relative path, directory missing or unreadable | Print `root.toAbsolutePath()`; check `Files.isDirectory`, `Files.isReadable`. |
+| `UncheckedIOException` when creating server | I/O/bind failure, possibly port already in use | Inspect the root cause of the exception; try a free port or port `0`. |
+| `NullPointerException` at factory | One of the three arguments is `null` | Check `addr`, `rootDirectory`, and `outputLevel`. |
+| `IllegalStateException` when setting executor | `server.setExecutor` called after `start()` | Move `setExecutor` before `start()`. |
+| Server runs but `GET` returns `404` | URL does not point to an existing file under root directory | Check the file and working directory at launch time. |
+| `POST` returns `405` | File handler contract supports only `GET` and `HEAD` | Write a custom `HttpHandler` if business logic requires other methods. |
+| Cannot restart after `stop(delay)` | A stopped `HttpServer` cannot be reused | Create a new `HttpServer` if you need to keep serving. |
 
-Đừng nhầm `start()` với cơ chế sẵn sàng của một ứng dụng production: API chỉ đảm nhận vòng đời HTTP server tối giản. Nếu ứng dụng cần kiểm soát trạng thái phức tạp, bạn phải chủ động xây kiểm tra health/readiness và cơ chế shutdown.
+Do not confuse `start()` with readiness of a production application: the API handles only a minimal HTTP server lifecycle. If an application requires complex state control, you must explicitly build health/readiness checks and shutdown handling.
 
-## 8. Ranh giới sử dụng và tính an toàn
+## 8. Usage boundaries and safety
 
-- **Dùng đúng mục đích:** Javadoc xác định `SimpleFileServer` dành cho **testing, development và debugging**. Nó không tự cung cấp kiến trúc quản lý xác thực, phân quyền, HTTPS hay các tính năng vận hành chuyên sâu cho production.
-- **Giới hạn phạm vi truy cập:** bind `127.0.0.1` nếu chỉ thử nội bộ. Không đổi sang `0.0.0.0` nếu chưa xác định ai có thể truy cập dịch vụ qua mạng.
-- **Chỉ chia sẻ thư mục chủ động lựa chọn:** file handler có thể cho xem danh sách thư mục; không trỏ `rootDirectory` đến thư mục chứa mật khẩu, khóa API, mã nguồn riêng hoặc dữ liệu khách hàng.
-- **Không dùng như API ghi file:** file handler chỉ đọc tệp qua `GET`/`HEAD`. Muốn xử lý `POST`, `PUT`, `DELETE` cần handler riêng có kiểm tra dữ liệu và quyền truy cập phù hợp.
-- **Quản lý vòng đời:** gọi `start()` một lần, chuẩn bị cách dừng tiến trình và `stop(delay)` ở luồng shutdown; tránh để server chạy ngoài ý muốn.
+- **Use for the intended purpose:** The Javadoc specifies `SimpleFileServer` for **testing, development, and debugging**. It does not out-of-the-box provide authentication, authorization, HTTPS, or advanced operational features for production.
+- **Limit access scope:** bind to `127.0.0.1` for local testing. Do not change to `0.0.0.0` without determining who can reach the service over the network.
+- **Share only an intentionally chosen directory:** the file handler can display directory listings; never point `rootDirectory` to a directory containing passwords, API keys, proprietary source code, or customer data.
+- **Do not use as a file-writing API:** the file handler only reads files via `GET`/`HEAD`. Supporting `POST`, `PUT`, or `DELETE` requires a custom handler with proper input validation and access control.
+- **Manage lifecycle:** call `start()` once, provide a way to stop the process, and call `stop(delay)` during shutdown; avoid leaving servers running unintentionally.
 
-Khi chỉ muốn phục vụ thư mục mà không viết Java, công cụ `jwebserver` đi kèm JDK hiện đại là một lựa chọn khác. Tuy nhiên, khi viết Java để cấu hình `HttpServer`, **phải gọi `start()` trên đối tượng đã tạo**.
+When you only want to serve a directory without writing Java, the `jwebserver` tool bundled with modern JDKs is an alternative. However, when writing Java to configure an `HttpServer`, **you must call `start()` on the created object**.
 
-## 9. Câu hỏi tự kiểm tra và bài tập
+## 9. Self-check questions and exercises
 
-1. `createFileServer()` trả về kiểu gì? Nó đã bind địa chỉ/cổng và đã đăng ký context nào?
-2. Vì sao một đoạn mã chỉ gọi `createFileServer(...)` vẫn chưa phục vụ được HTTP request?
-3. Khi cần `setExecutor`, phải gọi trước hay sau `start()`? Điều gì xảy ra nếu gọi sai thời điểm?
-4. Vì sao `rootDirectory = Path.of("public")` có thể gây lỗi, còn `Path.of("public").toAbsolutePath().normalize()` thường phù hợp hơn?
-5. Khi `GET /hello.txt` thành công nhưng `POST /hello.txt` nhận `405`, đó có phải lỗi của `start()` không?
-6. Sự khác nhau giữa `OutputLevel.NONE`, `INFO` và `VERBOSE` là gì? Mức nào có thể in headers?
-7. `server.stop(2)` hoạt động thế nào và có cho phép gọi lại `start()` trên cùng đối tượng không?
-8. Nếu cấu hình địa chỉ với cổng `0`, làm thế nào lấy đúng URL để dùng `curl`?
+1. What type does `createFileServer()` return? Has it already bound the address/port, and which context has it registered?
+2. Why does code that only calls `createFileServer(...)` still not serve HTTP requests?
+3. When `setExecutor` is needed, must it be called before or after `start()`? What happens if called at the wrong time?
+4. Why might `rootDirectory = Path.of("public")` fail, while `Path.of("public").toAbsolutePath().normalize()` is usually appropriate?
+5. When `GET /hello.txt` succeeds but `POST /hello.txt` receives `405`, is that a bug in `start()`?
+6. What are the differences between `OutputLevel.NONE`, `INFO`, and `VERBOSE`? Which level can print headers?
+7. How does `server.stop(2)` work, and does it allow calling `start()` again on the same object?
+8. If configured with port `0`, how do you get the right URL to use with `curl`?
 
-**Bài thực hành:** chạy `StartFileServerDemo`, thử `GET`/`HEAD`/`POST`, quan sát log `INFO` và dừng bằng Enter. Sau đó lần lượt thử đổi `INFO` sang `NONE`, đổi cổng `8000` sang `0` (nhớ in cổng thực tế), và thêm endpoint `/health` trước `start()`. Ghi lại thay đổi quan sát được ở từng lần chạy.
+**Hands-on exercise:** run `StartFileServerDemo`, try `GET`/`HEAD`/`POST`, observe the `INFO` logs, and stop with Enter. Then try changing `INFO` to `NONE`, changing port `8000` to `0` (remember to print the actual port), and adding a `/health` endpoint before `start()`. Record the observed differences in each run.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): hợp đồng `createFileServer()`, trạng thái chưa start, các ngoại lệ và file handler.
-- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `start()`, `stop(delay)`, `setExecutor`, `getAddress()` và `createContext()`.
-- [Oracle JDK 27 — `SimpleFileServer.OutputLevel`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.OutputLevel.html): mức độ logging và thông tin được ghi.
-- [Oracle JDK 27 — module `jdk.httpserver`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module và các package HTTP Server API được export.
-- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): đối chiếu API được giới thiệu từ Java 18.
+- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileServer()` contract, unstarted state, exceptions, and file handler.
+- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): `start()`, `stop(delay)`, `setExecutor`, `getAddress()`, and `createContext()`.
+- [Oracle JDK 27 — `SimpleFileServer.OutputLevel`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.OutputLevel.html): logging levels and recorded information.
+- [Oracle JDK 27 — `jdk.httpserver` module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module and exported HTTP Server API packages.
+- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): cross-reference for the API introduced in Java 18.

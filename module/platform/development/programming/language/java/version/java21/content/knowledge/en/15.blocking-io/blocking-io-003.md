@@ -1,19 +1,19 @@
-# Thiết kế xử lý request theo phong cách tuần tự với blocking API
+# Designing sequential request handling with blocking APIs
 
-Java 21 cho phép viết một request handler theo luồng tuần tự quen thuộc: đọc dữ liệu, truy vấn database, gọi dịch vụ HTTP, xử lý kết quả rồi trả response. Mỗi request có thể chạy trên một virtual thread riêng, vì vậy lời gọi blocking vẫn giữ được cách viết tuần tự mà không cần dành một platform thread cho toàn bộ thời gian chờ.
+Java 21 allows writing a request handler in a familiar sequential flow: read data, query the database, call an HTTP service, process the result, and return a response. Each request can run on its own virtual thread, so blocking calls retain a sequential style without dedicating a platform thread for the entire wait duration.
 
-Mô hình này thường được gọi là *thread-per-request*. Nó giúp code dễ đọc, dễ gỡ lỗi và sử dụng trực tiếp các API đồng bộ như JDBC hoặc HTTP Client. Virtual thread làm cho việc có nhiều request cùng chờ I/O trở nên khả thi hơn; nó không làm cho database, API bên ngoài, CPU hoặc bộ nhớ trở nên vô hạn.
+This model is commonly called *thread-per-request*. It makes code easier to read and debug, and directly uses synchronous APIs like JDBC or HTTP Client. Virtual threads make having many requests waiting on I/O concurrently more feasible; they do not make databases, external APIs, CPU, or memory infinite.
 
-## 1. Luồng tuần tự bên trong một request
+## 1. Sequential flow inside a request
 
-Một request thường có các bước phụ thuộc nhau:
+A request typically has interdependent steps:
 
-1. Kiểm tra dữ liệu đầu vào và xác thực.
-2. Đọc hoặc ghi dữ liệu trong database.
-3. Gọi dịch vụ bên ngoài dựa trên kết quả database.
-4. Kết hợp dữ liệu và tạo response.
+1. Validate input data and authenticate.
+2. Read or write data in the database.
+3. Call an external service based on the database result.
+4. Combine data and build the response.
 
-Với blocking API, mỗi bước có thể gọi trực tiếp bước tiếp theo. Khi một lời gọi chờ I/O, virtual thread có thể unmount khỏi carrier nếu thao tác đó được runtime hỗ trợ. Carrier được giải phóng để chạy virtual thread khác.
+With blocking APIs, each step can call the next directly. When a call waits on I/O, the virtual thread can unmount from its carrier if that operation is supported by the runtime. The carrier is released to run other virtual threads.
 
 ~~~text
 Request A                         Request B
@@ -42,24 +42,24 @@ Build response
     v
 Complete
 
-        Virtual threads được lập lịch trên
-             một nhóm carrier threads
+        Virtual threads scheduled across
+             a pool of carrier threads
 ~~~
 
-Hai request có thể tiến triển độc lập. Khi Request A chờ database hoặc HTTP, carrier có thể thực thi Request B. Nhưng các bước bên trong cùng Request A vẫn chạy tuần tự nếu code gọi chúng tuần tự.
+Two requests can progress independently. While Request A waits on the database or HTTP, the carrier can execute Request B. However, steps within Request A itself still run sequentially if the code invokes them sequentially.
 
-Virtual thread không tự biến một chuỗi lời gọi đồng bộ thành các phép tính song song. Nếu hai lời gọi HTTP độc lập và muốn chạy đồng thời, ứng dụng phải chủ động thiết kế fan-out/concurrency cho hai lời gọi đó.
+Virtual threads do not automatically turn a sequence of synchronous calls into parallel computations. If two HTTP calls are independent and you want them to run concurrently, the application must explicitly design fan-out/concurrency for those two calls.
 
-## 2. Gắn một virtual thread với mỗi request
+## 2. Assigning one virtual thread per request
 
-Java 21 hỗ trợ virtual thread như một tính năng chính thức. Có thể tạo một executor tạo virtual thread cho mỗi task:
+Java 21 supports virtual threads as a standard feature. You can create an executor that spawns a virtual thread per task:
 
 ~~~java
 ExecutorService requestExecutor =
     Executors.newVirtualThreadPerTaskExecutor();
 ~~~
 
-Nếu web server hoặc framework cho phép cấu hình executor, có thể dùng executor này làm nơi chạy request handler. Ví dụ với JDK HttpServer:
+If a web server or framework allows configuring the executor, this executor can be used to run request handlers. For example, with the JDK HttpServer:
 
 ~~~java
 HttpServer server = HttpServer.create(
@@ -72,30 +72,30 @@ ExecutorService requestExecutor =
 
 server.setExecutor(requestExecutor);
 server.createContext("/users", exchange -> {
-    // Handler chạy trên virtual thread do executor tạo.
+    // Handler runs on a virtual thread created by the executor.
     handleUserRequest(exchange);
 });
 
 server.start();
 ~~~
 
-Executor tạo một virtual thread mới cho mỗi task được giao. Nó không phải pool gồm một số virtual thread cố định để tái sử dụng. Khi ứng dụng dừng server, cần dừng nhận request và đóng executor theo vòng đời của ứng dụng.
+The executor creates a new virtual thread for each submitted task. It is not a pool of a fixed number of virtual threads to reuse. When the application shuts down the server, stop accepting requests and close the executor according to the application lifecycle.
 
-Trong ứng dụng dùng framework web, hãy dùng cơ chế cấu hình request executor hoặc virtual-thread support mà framework và phiên bản đang dùng cung cấp. Không cần tự tạo một thread thủ công ở mọi tầng service; request đã chạy trên virtual thread thì các lời gọi đồng bộ bên dưới tiếp tục chạy trên cùng virtual thread cho tới khi nó kết thúc hoặc bị tạm dừng.
+In applications using a web framework, use the request executor configuration or virtual-thread support provided by that framework and version. There is no need to manually spawn a thread at every service layer; once a request is running on a virtual thread, synchronous calls beneath it continue running on that same virtual thread until it finishes or suspends.
 
-Có thể kiểm tra thread hiện tại trong lúc chẩn đoán:
+You can check the current thread during diagnostics:
 
 ~~~java
 if (Thread.currentThread().isVirtual()) {
-    logger.debug("Request đang chạy trên virtual thread");
+    logger.debug("Request is running on a virtual thread");
 }
 ~~~
 
-Không nên dùng kiểm tra này để rẽ nhánh logic nghiệp vụ. Code xử lý request nên có cùng ngữ nghĩa dù được gọi từ virtual thread hay platform thread, trừ khi có yêu cầu vận hành cụ thể.
+Do not use this check to branch business logic. Request-handling code should have the same semantics whether invoked from a virtual thread or a platform thread, unless there is a specific operational requirement.
 
-## 3. Viết service bằng blocking API theo thứ tự nghiệp vụ
+## 3. Writing services with blocking APIs in business order
 
-Ví dụ dưới đây đọc thông tin người dùng bằng JDBC, đóng tài nguyên database rồi mới gọi một dịch vụ HTTP. Các lời gọi đều là blocking API, nhưng code vẫn tuần tự và dễ theo dõi.
+The example below reads user details via JDBC, closes database resources, and then calls an HTTP service. All calls use blocking APIs, yet the code remains sequential and easy to follow.
 
 ~~~java
 static String handleRequest(
@@ -107,7 +107,7 @@ static String handleRequest(
 
     String userName;
 
-    // Bước 1: truy vấn database.
+    // Step 1: query the database.
     try (Connection connection = dataSource.getConnection();
          PreparedStatement statement = connection.prepareStatement(
              "select name from users where id = ?")) {
@@ -118,7 +118,7 @@ static String handleRequest(
         try (ResultSet result = statement.executeQuery()) {
             if (!result.next()) {
                 throw new NoSuchElementException(
-                    "Không tìm thấy người dùng: " + userId
+                    "User not found: " + userId
                 );
             }
 
@@ -126,9 +126,9 @@ static String handleRequest(
         }
     }
 
-    // Connection và statement đã được đóng trước khi gọi HTTP.
+    // Connection and statement are closed before the HTTP call.
 
-    // Bước 2: gọi dịch vụ profile.
+    // Step 2: call the profile service.
     HttpRequest request = HttpRequest.newBuilder(profileServiceUri)
         .timeout(Duration.ofSeconds(2))
         .GET()
@@ -141,24 +141,24 @@ static String handleRequest(
 
     if (response.statusCode() != 200) {
         throw new IOException(
-            "Profile service trả HTTP " + response.statusCode()
+            "Profile service returned HTTP " + response.statusCode()
         );
     }
 
-    // Bước 3: kết hợp dữ liệu và tạo kết quả.
+    // Step 3: combine data and produce the result.
     return userName + " | " + response.body();
 }
 ~~~
 
-Một số chi tiết đáng chú ý:
+Several details are worth noting:
 
-- JDBC vẫn được gọi đồng bộ qua DataSource, Connection, PreparedStatement và ResultSet.
-- HTTP Client dùng phương thức send, phương thức này chờ response trước khi trả về.
-- try-with-resources bảo đảm tài nguyên JDBC được đóng khi thành công hoặc khi exception xảy ra.
-- Connection database được đóng trước lời gọi HTTP. Nhờ vậy request không giữ connection trong suốt thời gian chờ dịch vụ ngoài.
-- Thứ tự xử lý thể hiện trực tiếp quan hệ phụ thuộc: cần có user trước khi tạo kết quả cuối.
+- JDBC is still called synchronously via DataSource, Connection, PreparedStatement, and ResultSet.
+- HttpClient uses the send method, which waits for the response before returning.
+- try-with-resources ensures JDBC resources are closed on success or when an exception occurs.
+- The database connection is closed before the HTTP call. As a result, the request does not hold a connection for the entire duration of waiting on the external service.
+- The processing order directly expresses dependencies: the user must be retrieved before building the final result.
 
-Tạo HttpClient dùng chung cho ứng dụng thay vì tạo client mới cho từng request:
+Create a shared HttpClient for the application instead of creating a new client per request:
 
 ~~~java
 static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
@@ -166,36 +166,36 @@ static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
     .build();
 ~~~
 
-HttpClient có thể được dùng lại cho nhiều request. Còn connection JDBC nên được lấy từ DataSource/connection pool và trả về pool sau khi hoàn tất giao dịch ngắn.
+HttpClient can be reused across many requests. Meanwhile, JDBC connections should be obtained from a DataSource/connection pool and returned to the pool after short transactions complete.
 
-## 4. Blocking không đồng nghĩa với chiếm carrier trong toàn bộ thời gian chờ
+## 4. Blocking does not mean occupying a carrier for the entire wait
 
-Khi một platform thread gọi API blocking, OS thread thường vẫn bị giữ trong lúc chờ. Với virtual thread, nhiều thao tác blocking của JDK được triển khai để virtual thread unmount khỏi carrier trong khi chờ.
+When a platform thread calls a blocking API, the OS thread usually remains occupied while waiting. With virtual threads, many JDK blocking operations are implemented so the virtual thread unmounts from the carrier while waiting.
 
-Ví dụ thường gặp là socket I/O, một số thao tác đồng bộ trong các API networking, chờ trên các synchronizer của Java và các cấu trúc như BlockingQueue. Khi thao tác hoàn tất, virtual thread được scheduler đưa trở lại để tiếp tục trên một carrier.
+Common examples include socket I/O, certain synchronous operations in networking APIs, waiting on Java synchronizers, and structures such as BlockingQueue. When the operation finishes, the scheduler brings the virtual thread back to resume on a carrier.
 
-Điều này không có nghĩa mọi lời gọi blocking trong mọi thư viện đều chắc chắn unmount. Cần xét cách thư viện và driver thực hiện I/O:
+This does not mean every blocking call in every library is guaranteed to unmount. You need to consider how libraries and drivers perform I/O:
 
-- HTTP Client của JDK tích hợp với runtime và phù hợp để sử dụng từ virtual thread.
-- JDBC là một API đồng bộ; mức độ thân thiện với virtual thread còn phụ thuộc driver, cách driver thực hiện socket/native I/O và connection pool.
-- Thư viện gọi native method hoặc foreign function có thể giữ virtual thread trên carrier trong lúc thực thi.
-- Một lời gọi blocking có thể chờ trên tài nguyên bên ngoài dù carrier đã được giải phóng; virtual thread và dữ liệu request vẫn còn sống.
+- The JDK's HttpClient integrates with the runtime and is suitable for use from virtual threads.
+- JDBC is a synchronous API; its virtual-thread friendliness also depends on the driver, how the driver performs socket/native I/O, and the connection pool.
+- Libraries calling native methods or foreign functions can hold the virtual thread on a carrier during execution.
+- A blocking call may wait on an external resource even though the carrier has been released; the virtual thread and request data remain alive.
 
-Với thư viện quan trọng trong hệ thống, hãy thử nghiệm trên đúng phiên bản driver và JDK, đo số virtual thread bị pin và kiểm tra khả năng phục hồi khi tải cao.
+For critical libraries in your system, test on the exact driver and JDK versions, measure pinned virtual threads, and verify recovery under high load.
 
-## 5. Đặt timeout cho từng ranh giới I/O
+## 5. Setting timeouts at each I/O boundary
 
-Virtual thread giúp quản lý nhiều request đang chờ, nhưng nó không tự đặt deadline cho các lời gọi blocking. Mỗi ranh giới I/O cần timeout phù hợp để request không chờ vô hạn.
+Virtual threads help manage many waiting requests, but they do not impose deadlines on blocking calls automatically. Each I/O boundary needs appropriate timeouts so requests do not wait indefinitely.
 
-| Ranh giới | Cơ chế cần cấu hình |
+| Boundary | Mechanism to configure |
 |---|---|
-| Kết nối HTTP | Connect timeout của HttpClient |
-| Một HTTP request | Timeout của HttpRequest |
-| Lấy connection từ pool | Connection acquisition timeout do pool cung cấp |
-| Truy vấn JDBC | Query timeout của Statement và timeout mạng phù hợp với driver |
-| Toàn bộ request | Deadline/request timeout ở tầng server hoặc ứng dụng |
+| HTTP connection | HttpClient connect timeout |
+| Single HTTP request | HttpRequest timeout |
+| Acquiring connection from pool | Connection acquisition timeout provided by the pool |
+| JDBC query | Statement query timeout and driver-appropriate network timeouts |
+| Entire request | Request deadline/timeout at the server or application layer |
 
-Ví dụ với HTTP Client:
+Example with HttpClient:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -213,36 +213,36 @@ HttpResponse<String> response = client.send(
 );
 ~~~
 
-Connect timeout giới hạn thời gian thiết lập kết nối; request timeout giới hạn thời gian chờ cho request. Đây là hai phạm vi khác nhau.
+Connect timeout limits connection establishment time; request timeout limits wait time for the request. These are two distinct scopes.
 
-Với JDBC, có thể dùng query timeout:
+With JDBC, query timeout can be used:
 
 ~~~java
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setQueryTimeout(3);
-    // bind parameters và thực thi query
+    // bind parameters and execute query
 }
 ~~~
 
-Query timeout có hành vi chi tiết phụ thuộc JDBC driver và database. Hãy kiểm tra tài liệu driver, đặc biệt nếu cần timeout cho việc lấy connection, socket read hoặc hủy câu lệnh. Không nên giả định Thread.interrupt() sẽ hủy mọi truy vấn JDBC một cách tức thời.
+Query timeout behavior in detail depends on the JDBC driver and database. Check the driver documentation, especially if you need timeouts for connection acquisition, socket reads, or statement cancellation. Do not assume Thread.interrupt() will cancel every JDBC query instantaneously.
 
-Timeout từng bước nên nằm trong ngân sách deadline tổng thể của request. Nếu request chỉ còn 500 ms, không nên bắt đầu một lời gọi downstream với timeout 5 giây.
+Step-level timeouts should fit within the overall request deadline budget. If a request only has 500 ms remaining, do not start a downstream call with a 5-second timeout.
 
-## 6. Giới hạn tài nguyên mà request sử dụng
+## 6. Limiting resources used by requests
 
-Virtual thread cho phép có nhiều request chờ cùng lúc, nhưng không tăng số connection database hoặc khả năng xử lý của API bên ngoài.
+Virtual threads allow many requests to wait concurrently, but they do not increase the number of database connections or the throughput capacity of external APIs.
 
-Ví dụ, nếu connection pool chỉ có 30 connection, request thứ 31 có thể phải chờ connection. Nếu mỗi request giữ một connection trong khi gọi tiếp dịch vụ HTTP, pool sẽ bị chiếm lâu hơn cần thiết và các request khác phải chờ.
+For example, if a connection pool only has 30 connections, the 31st request may have to wait for a connection. If each request holds a connection while making a subsequent HTTP service call, the pool stays occupied longer than necessary and other requests must wait.
 
-Thiết kế tốt nên:
+Good design should:
 
-- Chỉ lấy connection khi cần truy cập database.
-- Giữ transaction ngắn và đóng/trả connection sớm.
-- Không giữ connection database trong lúc gọi dịch vụ HTTP độc lập.
-- Đặt giới hạn connection và timeout chờ connection ở pool.
-- Đặt rate limit hoặc semaphore cho dịch vụ downstream nếu cần bảo vệ giới hạn của dịch vụ đó.
+- Acquire connections only when database access is needed.
+- Keep transactions short and close/return connections early.
+- Avoid holding a database connection while calling an independent HTTP service.
+- Configure connection limits and connection wait timeouts on the pool.
+- Apply rate limits or semaphores for downstream services if needed to protect their limits.
 
-Có thể dùng Semaphore để giới hạn số lời gọi đồng thời đến một dịch vụ bên ngoài:
+A Semaphore can be used to limit concurrent calls to an external service:
 
 ~~~java
 private static final Semaphore API_LIMIT = new Semaphore(25);
@@ -258,52 +258,52 @@ static Result callService(Request request)
 }
 ~~~
 
-Nếu thao tác chờ semaphore unmount virtual thread, carrier được giải phóng trong lúc chờ. Tuy nhiên, mỗi request đang đợi permit vẫn là một virtual thread còn sống và có thể giữ request body, context hoặc dữ liệu khác.
+If waiting on the semaphore unmounts the virtual thread, the carrier is released during the wait. However, each request waiting for a permit is still a live virtual thread that may hold the request body, context, or other data.
 
-Semaphore bên trong handler giới hạn số lời gọi đang chạy, nhưng không giới hạn tổng số request đã được nhận và chuyển thành virtual thread. Nếu lượng request đến vượt quá khả năng hệ thống trong thời gian dài, cần thêm admission control/backpressure ở tầng tiếp nhận: hàng đợi có giới hạn, giới hạn số request đang xử lý, từ chối sớm hoặc phản hồi quá tải.
+A semaphore inside the handler limits running calls, but does not limit the total number of requests already accepted and turned into virtual threads. If incoming traffic exceeds system capacity for a sustained period, add admission control/backpressure at the ingress layer: bounded queues, maximum in-flight request limits, early rejection, or overload responses.
 
-Không tạo một virtual thread pool để giới hạn số request. Hãy tách hai việc: virtual thread biểu diễn mỗi tác vụ; cơ chế admission control và giới hạn tài nguyên quyết định hệ thống nhận bao nhiêu tác vụ cùng lúc.
+Do not create a pool of virtual threads to limit request concurrency. Separate the two concerns: virtual threads represent individual tasks; admission control and resource limits determine how many tasks the system accepts simultaneously.
 
-## 7. Xử lý exception và interruption
+## 7. Exception handling and interruption
 
-Code tuần tự giúp exception đi theo call stack tự nhiên. Một lỗi JDBC có thể là SQLException; lỗi HTTP có thể là IOException; lời gọi blocking có thể bị ngắt và ném InterruptedException.
+Sequential code allows exceptions to follow the call stack naturally. A JDBC error can be a SQLException; an HTTP error can be an IOException; a blocking call can be interrupted and throw InterruptedException.
 
-Không nên bắt mọi exception rồi trả về một response thành công giả. Hãy phân loại lỗi theo ranh giới:
+Do not catch all exceptions and return a fake success response. Classify errors by boundary:
 
-- Lỗi đầu vào hoặc không tìm thấy dữ liệu: trả response nghiệp vụ tương ứng.
-- Timeout hoặc lỗi dịch vụ downstream: ánh xạ sang lỗi tạm thời hoặc gateway timeout theo hợp đồng API.
-- Lỗi không mong đợi: ghi log kèm request/correlation ID và chuyển tới error handler chung.
-- Interruption: giữ đúng tín hiệu hủy tác vụ.
+- Invalid input or missing data: return the corresponding business error response.
+- Downstream timeout or service error: map to a transient error or gateway timeout per the API contract.
+- Unexpected errors: log with request/correlation ID and pass to a global error handler.
+- Interruption: preserve the task cancellation signal properly.
 
-Nếu phải bắt InterruptedException mà không thể truyền tiếp, hãy khôi phục interrupt status:
+If you must catch InterruptedException without propagating it, restore the interrupt status:
 
 ~~~java
 try {
     return client.send(request, HttpResponse.BodyHandlers.ofString());
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    throw new CancellationException("Request bị hủy");
+    throw new CancellationException("Request canceled");
 }
 ~~~
 
-Nếu method có thể khai báo throws InterruptedException, thường nên truyền exception lên tầng gọi để tầng đó quyết định việc hủy và phản hồi. Tránh nuốt exception hoặc tiếp tục xử lý như thể request vẫn còn hợp lệ.
+If a method can declare throws InterruptedException, it is usually best to propagate the exception to the caller so the caller can decide on cancellation and response handling. Avoid swallowing the exception or continuing as if the request were still valid.
 
-Future.cancel(true) yêu cầu task bị interrupt, nhưng việc lời gọi blocking thực sự dừng nhanh hay không còn phụ thuộc API, driver và thư viện. Vì thế timeout ở API, database và tầng request vẫn cần được cấu hình riêng.
+Future.cancel(true) requests interrupting the task, but whether a blocking call actually stops quickly depends on the API, driver, and library. Therefore, timeouts at the API, database, and request levels must still be configured independently.
 
-## 8. Không giữ monitor trong lúc chờ I/O trên Java 21
+## 8. Do not hold monitors while waiting on I/O on Java 21
 
-Trên Java 21 đến Java 23, virtual thread có thể bị pin vào carrier nếu nó thực hiện blocking operation trong khi đang giữ intrinsic monitor, ví dụ bên trong một vùng synchronized. Khi đó carrier không được giải phóng trong thời gian chờ và khả năng mở rộng có thể giảm.
+On Java 21 through Java 23, a virtual thread can be pinned to its carrier if it performs a blocking operation while holding an intrinsic monitor, such as inside a synchronized block. When that happens, the carrier is not released during the wait and scalability can suffer.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
 synchronized (lock) {
-    // Gọi mạng hoặc database trong khi vẫn giữ monitor.
+    // Calling network or database while still holding the monitor.
     callBlockingService();
 }
 ~~~
 
-Hãy thu hẹp vùng đồng bộ để chỉ bảo vệ trạng thái dùng chung:
+Narrow the synchronized region so it protects only shared state:
 
 ~~~java
 RequestData snapshot;
@@ -312,40 +312,40 @@ synchronized (lock) {
     snapshot = copyRequiredState();
 }
 
-// I/O thực hiện ngoài monitor.
+// Perform I/O outside the monitor.
 callBlockingService(snapshot);
 ~~~
 
-Nếu cần đồng bộ hóa trong khi một tác vụ có thể chờ, có thể xem xét ReentrantLock và thiết kế vùng khóa ngắn, nhưng chỉ thay khóa khi ngữ nghĩa đồng bộ và yêu cầu bảo vệ dữ liệu cho phép. Không cần thay tất cả synchronized trong ứng dụng.
+If synchronization is needed while a task may wait, consider ReentrantLock and keep locked sections short, but replace locks only when synchronization semantics and data protection requirements allow. There is no need to replace every synchronized block across the application.
 
-Từ Java 24, JEP 491 thay đổi cách virtual thread tương tác với monitor để blocking bên trong synchronized không còn gây monitor-related pinning như Java 21–23. Native method và foreign function vẫn có thể pin virtual thread. Khi ứng dụng triển khai trên JDK khác Java 21, hãy kiểm tra hành vi theo đúng phiên bản runtime.
+Starting in Java 24, JEP 491 changes how virtual threads interact with monitors so that blocking inside synchronized no longer causes monitor-related pinning as in Java 21–23. Native methods and foreign functions can still pin virtual threads. When deploying on a JDK other than Java 21, verify behavior according to the target runtime version.
 
-## 9. Khi nào nên dùng phong cách tuần tự?
+## 9. When should the sequential style be used?
 
-Phong cách tuần tự với blocking API phù hợp khi:
+The sequential style with blocking APIs fits well when:
 
-- Các bước trong một request phụ thuộc kết quả của bước trước.
-- Thư viện đang dùng cung cấp API đồng bộ ổn định, ví dụ JDBC.
-- Muốn dùng try-with-resources, exception handling và call stack thông thường.
-- Nhiều request có thể chờ I/O độc lập với nhau.
-- Đội ngũ cần code dễ đọc và dễ gỡ lỗi theo luồng nghiệp vụ.
+- Steps within a request depend on results from previous steps.
+- Libraries in use provide stable synchronous APIs, such as JDBC.
+- You want to use try-with-resources, standard exception handling, and normal call stacks.
+- Many requests can wait on I/O independently of one another.
+- The team needs code that is easy to read and debug along the business flow.
 
-Nó không tự tạo lợi thế khi tác vụ chủ yếu là CPU-bound. Nếu một request cần chạy nhiều phép tính nặng, số carrier/CPU vẫn là giới hạn. Nếu nhiều lời gọi độc lập trong cùng request có thể chạy song song để giảm latency, hãy thiết kế concurrency có chủ đích thay vì giả định virtual thread tự song song hóa các lệnh tuần tự.
+It does not inherently provide an advantage when tasks are primarily CPU-bound. If a request requires heavy computation, the number of carriers/CPUs remains the limit. If multiple independent calls within the same request can run in parallel to reduce latency, design explicit concurrency rather than assuming virtual threads automatically parallelize sequential statements.
 
-## 10. Checklist cho request handler dùng blocking API
+## 10. Checklist for request handlers using blocking APIs
 
-- [ ] Mỗi request chạy trên một virtual thread nếu workload và server/framework hỗ trợ mô hình này.
-- [ ] Dùng API blocking trực tiếp theo thứ tự nghiệp vụ.
-- [ ] Tạo và tái sử dụng HttpClient; dùng DataSource/connection pool cho JDBC.
-- [ ] Đóng connection và statement sớm, không giữ database connection qua lời gọi HTTP không liên quan.
-- [ ] Đặt connect timeout, request timeout, query timeout và deadline tổng thể.
-- [ ] Giới hạn tài nguyên downstream bằng connection pool, semaphore hoặc rate limiter.
-- [ ] Có admission control/backpressure để giới hạn tổng request đang sống.
-- [ ] Xử lý exception theo đúng loại lỗi và không nuốt interruption.
-- [ ] Trên Java 21–23, tránh blocking I/O khi đang giữ intrinsic monitor.
-- [ ] Đo heap, số virtual thread đang sống, thời gian chờ, connection pool và sự kiện pinning dưới tải thực tế.
+- [ ] Run each request on a virtual thread if the workload and server/framework support this model.
+- [ ] Use blocking APIs directly in business order.
+- [ ] Create and reuse HttpClient; use a DataSource/connection pool for JDBC.
+- [ ] Close connections and statements early; do not hold database connections across unrelated HTTP calls.
+- [ ] Set connect timeouts, request timeouts, query timeouts, and overall deadlines.
+- [ ] Bound downstream resources with connection pools, semaphores, or rate limiters.
+- [ ] Implement admission control/backpressure to limit total live requests.
+- [ ] Handle exceptions according to error type and do not swallow interruption.
+- [ ] On Java 21–23, avoid blocking I/O while holding an intrinsic monitor.
+- [ ] Measure heap usage, live virtual thread counts, wait times, connection pools, and pinning events under realistic load.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
 - [Java SE 21 API — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html)
@@ -356,4 +356,3 @@ Nó không tự tạo lợi thế khi tác vụ chủ yếu là CPU-bound. Nếu
 - [Java SE 21 API — DataSource](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/DataSource.html)
 - [Java SE 21 API — Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html)
 - [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491)
-

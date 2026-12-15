@@ -1,55 +1,55 @@
-# Phân loại retry theo lỗi và tính lặp an toàn của giao dịch JDBC
+# Retry Classification by Error and Safe Repeatability of JDBC Transactions
 
-## 1. Câu hỏi quan trọng: SQLException nào có thể retry?
+## 1. The Crucial Question: Which SQLExceptions Can Be Retried?
 
-Khi thao tác JDBC thất bại, phản ứng "bắt `SQLException` rồi gọi lại ngay" có thể làm hệ thống **ghi dữ liệu trùng, trừ tiền hai lần, gửi email hai lần, tạo hai đơn hàng hoặc làm tăng tải khi database đang sự cố**. Ngược lại, một số lỗi do tranh chấp giao dịch như serialization failure lại **được thiết kế để ứng dụng retry toàn bộ transaction**.
+When a JDBC operation fails, the knee-jerk reaction of "catch `SQLException` and immediately call it again" can cause the system to **write duplicate data, charge twice, send emails twice, create two orders, or amplify load during a database outage**. Conversely, certain concurrency errors such as serialization failures are **designed for the application to retry the entire transaction**.
 
-Để xử lý đúng, phải trả lời **ba câu hỏi độc lập**:
+To handle this properly, answer **three independent questions**:
 
-1. **Lỗi thuộc nhóm nào?** SQLState, subclass của `SQLException`, mã lỗi của database/driver, ngữ cảnh và nguyên nhân.
-2. **Lỗi xảy ra ở giai đoạn nào?** Mở connection, thực hiện câu SQL, kết thúc transaction bằng `COMMIT`, hoặc cleanup.
-3. **Việc phát lại có an toàn không?** Có biết transaction cũ chắc chắn rollback không? Có side effect bên ngoài DB không? Có idempotency key/deduplication và cách reconcile khi không rõ commit đã thành công?
+1. **What category is the error?** SQLState, subclass of `SQLException`, database/driver error code, context, and cause.
+2. **At which phase did the error occur?** Opening connection, executing SQL statements, ending the transaction with `COMMIT`, or cleanup.
+3. **Is replaying safe?** Do we know for certain the old transaction rolled back? Are there side effects outside the DB? Are there idempotency keys/deduplication and a reconciliation mechanism when it is unclear whether commit succeeded?
 
-Một hướng xử lý an toàn phải kết hợp **classification + transaction phase + replay-safety**. Không có một danh sách SQLState ngắn nào tự giải quyết được cả ba.
+A safe handling strategy must combine **classification + transaction phase + replay-safety**. No short SQLState list can solve all three on its own.
 
 ~~~text
 SQLException
      |
      v
-Lấy SQLState / subclass / vendor code
+Read SQLState / subclass / vendor code
      |
      v
-Xác định phase: CONNECT / WORK / COMMIT
+Determine phase: CONNECT / WORK / COMMIT
      |
-     +--> Transaction chắc chắn aborted (ví dụ PostgreSQL 40001)?
+     +--> Transaction definitely aborted (e.g. PostgreSQL 40001)?
      |        |
      |        v
-     |   Rollback/khởi tạo transaction mới
-     |   Re-run TOÀN BỘ quyết định và SQL
-     |   Chỉ khi side effects cho phép replay
+     |   Rollback/start new transaction
+     |   Re-run ALL decisions and SQL
+     |   Only when side effects allow replay
      |
-     +--> Lỗi kết nối trước khi bắt đầu transaction?
+     +--> Connection error before starting transaction?
      |        |
      |        v
-     |   Có thể mượn connection mới với retry budget
+     |   May borrow new connection with retry budget
      |
-     +--> Không rõ COMMIT đã thành công?
+     +--> Unclear whether COMMIT succeeded?
      |        |
      |        v
-     |   KHÔNG replay mù quáng
-     |   Reconcile bằng business key/idempotency key
+     |   DO NOT replay blindly
+     |   Reconcile by business key/idempotency key
      |
-     +--> Constraint/syntax/permission cố định?
+     +--> Fixed constraint/syntax/permission?
               |
               v
-           Fail fast, sửa dữ liệu hoặc cấu hình
+           Fail fast, fix data or configuration
 ~~~
 
-Trong bài này, ta dùng **Java 17+**, các JDBC exceptions vẫn có hiệu lực hiện nay và ví dụ PostgreSQL được phân biệt rõ với quy tắc portable. Một chương trình Java SE độc lập sẽ chạy unit-style retry policy không cần database; mẫu JDBC thật được biên dịch riêng nhưng chỉ thực thi được khi có driver và DB.
+In this lesson, we use **Java 17+**, JDBC exceptions that remain current today, and PostgreSQL examples clearly distinguished from portable rules. A standalone Java SE program runs unit-style retry policy checks without a database; a real JDBC template compiles separately but can execute only when a driver and DB are present.
 
-## 2. Hiểu `SQLException` trước khi phân loại
+## 2. Understanding `SQLException` Before Classifying
 
-`java.sql.SQLException` có các trường và method quan trọng:
+`java.sql.SQLException` provides key fields and methods:
 
 ~~~java
 String sqlState = error.getSQLState();
@@ -59,39 +59,39 @@ SQLException next = error.getNextException();
 Throwable cause = error.getCause();
 ~~~
 
-Đây là **snippet** trong scope có `SQLException error`, không phải chương trình hoàn chỉnh.
+This is a **snippet** inside a scope with `SQLException error`, not a complete program.
 
-| Thành phần | Ý nghĩa | Khi dùng |
+| Component | Meaning | When Used |
 | --- | --- | --- |
-| `getSQLState()` | SQLState chuẩn hoặc vendor-specific, **có thể null** | Phân loại theo error class / code |
-| `getErrorCode()` | Mã số **vendor-specific**, có thể 0 | Tra tài liệu DBMS/driver |
-| `getMessage()` | Văn bản chẩn đoán, phụ thuộc phiên bản và ngôn ngữ | Log có redaction, không làm điều kiện retry |
-| `getNextException()` | Chuỗi exceptions JDBC bổ sung | Driver/batch errors, tìm nguyên nhân đầy đủ |
-| `getCause()` | Nguyên nhân Java bên dưới | Network/driver diagnostics |
-| `getSuppressed()` | Lỗi khi cleanup trong `try-with-resources` | Phân biệt lỗi SQL chính và lỗi close/rollback |
+| `getSQLState()` | Standard or vendor-specific SQLState, **may be null** | Classify by error class / code |
+| `getErrorCode()` | **Vendor-specific** numeric code, may be 0 | Consult DBMS/driver documentation |
+| `getMessage()` | Diagnostic text, dependent on version and locale | Log with redaction; never use as retry condition |
+| `getNextException()` | Chain of additional JDBC exceptions | Driver/batch errors, finding full cause |
+| `getCause()` | Underlying Java cause | Network/driver diagnostics |
+| `getSuppressed()` | Cleanup errors inside `try-with-resources` | Distinguish primary SQL error from close/rollback error |
 
-**Không phân loại bằng `message.contains("deadlock")` hoặc các chuỗi do driver trả về.** Error message có thể thay đổi giữa driver versions, ngôn ngữ hoặc cấu hình. Ưu tiên SQLState cùng vendor code đã được tài liệu hóa, subclass và phase.
+**Do not classify using `message.contains("deadlock")` or driver-returned strings.** Error messages can change across driver versions, languages, or configurations. Prefer documented SQLState alongside vendor code, subclass, and phase.
 
-### 2.1. SQLState thường có 5 ký tự
+### 2.1. SQLState Typically Has 5 Characters
 
-Các SQLState quan trọng:
+Important SQLStates:
 
-| SQLState / class | Ý nghĩa | Hành động gợi ý |
+| SQLState / Class | Meaning | Suggested Action |
 | --- | --- | --- |
-| `40001` | Serialization failure (trên PostgreSQL) | Retry **whole transaction** sau khi đảm bảo transaction bị rollback và side effects an toàn |
-| `40P01` | PostgreSQL deadlock detected | Thường retry whole transaction theo policy và ngân sách |
-| Class `08` (ví dụ `08006`) | Connection exception | Cần xem phase, hủy connection hỏng; tại COMMIT có thể **unknown outcome** |
-| `23505` | PostgreSQL unique violation | Mặc định **không retry**; có thể cần reconcile idempotency key |
-| `23P01` | PostgreSQL exclusion constraint violation | Mặc định fail/đánh giá; chỉ retry trong tình huống nghiệp vụ xác định |
-| Class `42` (ví dụ `42601`) | SQL syntax hoặc schema/privilege-related trong PostgreSQL | Sửa code/schema/quyền; không retry mù quáng |
-| `57014` | PostgreSQL query canceled | Không đồng nghĩa transaction chưa có side effects; cần xét ngữ cảnh |
-| Không có SQLState | Driver không cung cấp đủ metadata | Dùng subclass/cause/vendor docs; mặc định bảo thủ |
+| `40001` | Serialization failure (on PostgreSQL) | Retry **whole transaction** after ensuring transaction rolled back and side effects are safe |
+| `40P01` | PostgreSQL deadlock detected | Usually retry whole transaction per policy and budget |
+| Class `08` (e.g. `08006`) | Connection exception | Check phase, discard broken connection; at COMMIT may be **unknown outcome** |
+| `23505` | PostgreSQL unique violation | By default **do not retry**; may need to reconcile idempotency key |
+| `23P01` | PostgreSQL exclusion constraint violation | Default fail/evaluate; retry only in explicitly defined business scenarios |
+| Class `42` (e.g. `42601`) | SQL syntax or schema/privilege-related in PostgreSQL | Fix code/schema/privileges; do not blind-retry |
+| `57014` | PostgreSQL query canceled | Does not mean transaction had no side effects; evaluate context |
+| Missing SQLState | Driver did not supply enough metadata | Use subclass/cause/vendor docs; conservative default |
 
-JavaDoc `SQLTransactionRollbackException` mô tả subclass gắn với SQLState class `40` **hoặc điều kiện riêng do vendor định nghĩa**. Tuy nhiên driver có thể trả một `SQLException` chung với `getSQLState()=="40001"` thay vì subclass cụ thể. Ngược lại, không nên coi mọi lỗi class `40` trên mọi hệ quản trị là hoàn toàn giống PostgreSQL.
+JavaDoc for `SQLTransactionRollbackException` states the subclass is associated with SQLState class `40` **or vendor-defined conditions**. However, a driver may return a generic `SQLException` with `getSQLState()=="40001"` instead of the specific subclass. Conversely, do not treat every class `40` error across all DBMSs as identical to PostgreSQL.
 
-### 2.2. Đừng bỏ qua chuỗi `getNextException`
+### 2.2. Do Not Ignore the `getNextException` Chain
 
-Với JDBC batch hoặc một số driver, lỗi gốc có thể nằm ở `getNextException()`. Một thao tác có thể có nhiều lỗi, nên lựa chọn policy cần **quan sát tất cả lỗi liên quan** chứ không lấy trạng thái đầu tiên rồi bỏ qua phần còn lại.
+In JDBC batches or certain drivers, the root error may sit in `getNextException()`. An operation can produce multiple errors, so policy selection must **inspect all relevant errors** rather than taking only the first state and ignoring the rest.
 
 ~~~java
 for (SQLException current = error;
@@ -102,59 +102,59 @@ for (SQLException current = error;
 }
 ~~~
 
-Đây là snippet chẩn đoán. Trong code production, chú ý exception chain có thể chứa lỗi không cùng ý nghĩa; **đừng thấy một lỗi 40001 ở phía sau rồi bỏ qua một lỗi COMMIT ambiguous hoặc authentication error ở phía trước**. Tạo classifier phù hợp driver và kiểm thử với exception fixtures.
+This is a diagnostic snippet. In production code, note that an exception chain can hold errors with different meanings; **do not see a 40001 later in the chain and ignore an ambiguous COMMIT or authentication error earlier in the chain**. Build a driver-appropriate classifier and test with exception fixtures.
 
-## 3. JDBC exception hierarchy vẫn còn áp dụng
+## 3. JDBC Exception Hierarchy Still Applies
 
-JDBC cung cấp những subclass nhằm phân biệt khả năng recovery:
+JDBC provides subclasses to distinguish recoverability:
 
-| Class | Ý nghĩa của JavaDoc | Cách hiểu đúng |
+| Class | JavaDoc Meaning | Right Interpretation |
 | --- | --- | --- |
-| `SQLTransientException` | Một operation trước đó **có thể** thành công nếu thử lại không cần can thiệp ở mức ứng dụng | Chưa đủ để kết luận việc phát lại **giao dịch** an toàn |
-| `SQLTransactionRollbackException` | Statement/transaction bị database rollback do deadlock hoặc serialization failure | Có thể thử lại **toàn bộ transaction**, với policy/side effects phù hợp |
-| `SQLTransientConnectionException` | Lỗi connection tạm thời | Nếu chưa có transaction, có thể retry kết nối; nếu tại COMMIT, phải reconcile |
-| `SQLTimeoutException` | Timeout do query/login timeout | Có thể đã có tác động tại server; **không blind retry write** |
-| `SQLNonTransientException` | Lỗi có thể không tự khắc phục nếu thử lại ngay | Thường fail fast/sửa nguyên nhân |
-| `SQLIntegrityConstraintViolationException` | Constraint bị vi phạm (SQLState class `23` hoặc vendor) | Mặc định fail, nhưng có ngoại lệ nghiệp vụ đặc biệt |
-| `SQLSyntaxErrorException` | Syntax/query/schema error (SQLState class `42` hoặc vendor) | Mặc định fail fast |
-| `SQLNonTransientConnectionException` | Lỗi connection không dự kiến tự khỏi nếu retry giống cũ | Thay connection/chẩn đoán, không tự replay transaction |
-| `SQLRecoverableException` | Có thể phục hồi sau khi ứng dụng **đóng connection và tạo connection mới**, sau đó thử lại toàn transaction/branch | Recovery của connection khác với việc biết transaction trước đã commit hay chưa |
+| `SQLTransientException` | A previously failed operation **might** succeed if retried without application-level intervention | Not sufficient to conclude replaying a **transaction** is safe |
+| `SQLTransactionRollbackException` | Statement/transaction rolled back by DB due to deadlock or serialization failure | May retry **entire transaction**, with proper policy/side effects |
+| `SQLTransientConnectionException` | Temporary connection error | Before any transaction, may retry connecting; at COMMIT, must reconcile |
+| `SQLTimeoutException` | Query/login timeout | May have already taken effect on server; **no blind write retry** |
+| `SQLNonTransientException` | Error not expected to clear automatically if retried immediately | Typically fail fast/fix root cause |
+| `SQLIntegrityConstraintViolationException` | Constraint violated (SQLState class `23` or vendor) | Default fail, with narrow business exceptions |
+| `SQLSyntaxErrorException` | Syntax/query/schema error (SQLState class `42` or vendor) | Default fail fast |
+| `SQLNonTransientConnectionException` | Connection error not expected to resolve by retrying unchanged | Replace connection/diagnose; do not auto-replay transaction |
+| `SQLRecoverableException` | May recover after application **closes connection and creates a new connection**, then retries entire transaction/branch | Connection recovery differs from knowing whether the previous transaction committed |
 
-**Điểm then chốt:** `SQLTimeoutException` là subclass của `SQLTransientException`, nhưng một timeout nhận phản hồi không có nghĩa server đã hủy thành công câu lệnh. `SQLRecoverableException` gợi ý cách phục hồi tài nguyên, **không phải giấy phép tự chạy lại mọi thao tác ghi**.
+**Key takeaway:** `SQLTimeoutException` is a subclass of `SQLTransientException`, yet receiving a timeout response does not mean the server successfully cancelled the command. `SQLRecoverableException` describes how to recover resources, **not permission to automatically re-run every write operation**.
 
-### 3.1. Subclass không chứng minh phase và outcome
+### 3.1. Subclass Does Not Prove Phase and Outcome
 
-Giả sử cùng một `SQLTransientConnectionException("connection lost","08006")`:
+Consider the same `SQLTransientConnectionException("connection lost","08006")`:
 
-- Xảy ra ở **lúc mượn connection**, trước mọi SQL: có thể retry mở connection.
-- Xảy ra ở **giữa transaction**: connection có thể hỏng, phải xác định transaction và side effects; không tái dùng connection cũ.
-- Xảy ra khi **đợi phản hồi COMMIT**: server có thể đã commit, nhưng client chưa nhận acknowledgment; trạng thái **unknown**. Tự chạy lại lệnh chuyển tiền là nguy hiểm.
+- Occurs **when borrowing a connection**, before any SQL: connection opening may be retried.
+- Occurs **mid-transaction**: connection may be broken; evaluate transaction and side effects; do not reuse the old connection.
+- Occurs **waiting for COMMIT reply**: server may have committed, yet client missed acknowledgment; status is **unknown**. Re-running a money transfer is dangerous.
 
-Vì thế classifier cần nhận **phase** bên cạnh exception.
+Therefore, the classifier needs **phase** alongside the exception.
 
-## 4. Phân loại retry theo lỗi PostgreSQL
+## 4. Retry Classification for PostgreSQL Errors
 
-Tài liệu PostgreSQL hiện hành dành riêng một mục cho **Serialization Failure Handling**:
+Current PostgreSQL documentation dedicates a section to **Serialization Failure Handling**:
 
-- SQLSTATE **`40001`** là `serialization_failure`. Ứng dụng nên retry **complete transaction**, bao gồm các bước quyết định câu SQL nào cần thực thi và các giá trị sử dụng. PostgreSQL không cung cấp cách tự replay transaction thay ứng dụng, vì không thể đảm bảo giữ đúng logic nghiệp vụ.
-- SQLSTATE **`40P01`** là `deadlock_detected`. Retry có thể thích hợp sau khi transaction bị rollback.
-- SQLSTATE **`23505`** là `unique_violation` và **`23P01`** là `exclusion_violation`. Tài liệu nêu **một số trường hợp cụ thể** chúng thực chất liên quan tới cạnh tranh đồng thời và có thể retry, nhưng đây **không phải quy tắc mặc định**: lỗi có thể là constraint violation bền vững.
+- SQLSTATE **`40001`** is `serialization_failure`. The application should retry the **complete transaction**, including steps that decide which SQL statements to run and what values to use. PostgreSQL provides no automatic replay on behalf of the application because it cannot guarantee business logic correctness.
+- SQLSTATE **`40P01`** is `deadlock_detected`. Retrying may be appropriate after the transaction rolls back.
+- SQLSTATE **`23505`** is `unique_violation` and **`23P01`** is `exclusion_violation`. Docs mention **certain specific cases** where they actually arise from concurrent contention and can be retried, but this is **not the default rule**: the error can be a persistent constraint violation.
 
-| Lỗi PostgreSQL | Mặc định cho bài học | Vì sao |
+| PostgreSQL Error | Lesson Default | Why |
 | --- | --- | --- |
-| `40001` | Retry whole transaction có giới hạn | Transaction không đạt serializable outcome; thực hiện lại theo snapshot mới |
-| `40P01` | Có thể retry whole transaction | Deadlock victim/rollback; đợi jitter tránh lặp xung đột |
-| `23505` | Không tự retry; kiểm tra duplicate/idempotency | Phần tử trùng có thể là lỗi data thực |
-| `23P01` | Không tự retry; xem constraint và nguyên nhân | Exclusion constraint có thể phản ánh xung đột nghiệp vụ thật |
-| `08006` khi CONNECT | Mượn connection khác có giới hạn | Chưa phát hành SQL work |
-| `08006` khi COMMIT | **Reconcile trước** | Có thể không biết COMMIT đã hoàn thành |
-| `42601` | Fail fast | SQL syntax sai sẽ không tự sửa bằng retry |
+| `40001` | Bounded whole-transaction retry | Transaction failed serializable outcome; re-run under new snapshot |
+| `40P01` | May retry whole transaction | Deadlock victim/rollback; wait with jitter to avoid repeat collision |
+| `23505` | Do not auto-retry; check duplicate/idempotency | Duplicate key may be a real data error |
+| `23P01` | Do not auto-retry; inspect constraint and cause | Exclusion constraint may reflect a real business conflict |
+| `08006` at CONNECT | Borrow another connection with bounds | No SQL work issued yet |
+| `08006` at COMMIT | **Reconcile first** | Unknown whether COMMIT completed |
+| `42601` | Fail fast | Invalid SQL syntax will not heal via retry |
 
-**Không áp dụng bảng PostgreSQL nguyên xi cho SQL Server, Oracle hoặc MySQL.** Mỗi vendor có tập mã, chính sách rollback và retry semantics khác nhau. Ví dụ deadlock của SQL Server có vendor error code riêng; phải ánh xạ dựa trên tài liệu driver.
+**Do not apply the PostgreSQL table verbatim to SQL Server, Oracle, or MySQL.** Each vendor has distinct codes, rollback policies, and retry semantics. For instance, SQL Server deadlocks have their own vendor error code; map according to driver documentation.
 
-### 4.1. Vì sao cần retry cả transaction?
+### 4.1. Why Retry the Entire Transaction?
 
-Giả sử transaction:
+Suppose a transaction:
 
 ~~~sql
 BEGIN;
@@ -164,63 +164,63 @@ INSERT INTO reservation_audit (...);
 COMMIT;
 ~~~
 
-Đây là **mã SQL khái niệm**, không phải script portable chạy độc lập (cột audit/table chưa được định nghĩa). Nếu serialization failure xảy ra, **không** chỉ chạy lại câu `UPDATE` cuối. Các dữ liệu đọc ban đầu và mọi quyết định (điều kiện đủ hàng, giá, khóa, batch size) đều có thể thay đổi sau khi transaction khác đã commit.
+This is **conceptual SQL**, not a standalone portable script (audit/table columns are undefined). If a serialization failure occurs, **do not** re-run only the final `UPDATE`. Initial reads and every decision (stock sufficiency, price, locks, batch size) may have changed after another transaction committed.
 
-**Retry toàn bộ unit**: lấy **connection/transaction mới**, đọc lại dữ liệu, tính lại quyết định, chạy lại tất cả SQL và commit. Tránh giữ state cũ từ attempt trước làm cho retry quyết định dựa trên snapshot lỗi thời.
+**Retry the entire unit**: acquire a **new connection/transaction**, re-read data, recompute decisions, re-run all SQL, and commit. Avoid carrying over stale state from the prior attempt that causes the retry to decide based on an outdated snapshot.
 
-### 4.2. Retry transaction không đồng nghĩa mọi SQL bên trong phải là idempotent
+### 4.2. Retrying a Transaction Does Not Mean Every SQL Statement Inside Must Be Idempotent
 
-Nếu PostgreSQL **chắc chắn rollback** attempt bị `40001`, một câu `UPDATE count=count+1` của attempt đó **không để lại database effect đã commit**, nên thực hiện lại **toàn transaction** có thể an toàn trong DB.
+If PostgreSQL **definitely rolled back** an attempt that hit `40001`, an `UPDATE count=count+1` in that attempt **left no committed database effect**, so re-running the **entire transaction** can be DB-safe.
 
-Tuy nhiên, nếu code bên trong transaction đã gọi API thanh toán, gửi email, publish message hoặc sửa file **ngoài DB**, những side effects có thể đã thành công dù DB rollback. Khi retry transaction, các side effects đó sẽ bị lặp.
+However, if code inside the transaction called a payment API, sent an email, published a message, or modified a file **outside the DB**, those side effects may have succeeded despite DB rollback. When retrying the transaction, those side effects will repeat.
 
-Vì vậy hãy phân biệt:
+Therefore, distinguish:
 
-- **Database-only atomic transaction đã được chứng minh rollback:** SQL bên trong có thể phát lại toàn unit theo policy; không đòi từng SQL tự idempotent.
-- **External side effects nằm trong callback transaction:** không tự replay trừ khi có cơ chế idempotency/deduplication mạnh và thiết kế cụ thể.
-- **COMMIT outcome unknown:** kể cả database-only writes có thể đã commit; không phát lại mù quáng.
+- **Database-only atomic transaction proven rolled back:** SQL inside can replay as a whole unit per policy; each SQL statement need not be individually idempotent.
+- **External side effects inside the transaction callback:** do not auto-replay unless strong idempotency/deduplication and specific design exist.
+- **COMMIT outcome unknown:** even database-only writes may have committed; never replay blindly.
 
-Đây là nguồn gốc khác nhau của **transaction replay safety** và **business request idempotency**.
+This is the root distinction between **transaction replay safety** and **business request idempotency**.
 
-## 5. Mất kết nối lúc COMMIT: tình huống nguy hiểm nhất
+## 5. Connection Loss at COMMIT: The Most Dangerous Scenario
 
-Hãy xét timeline:
+Consider the timeline:
 
 ~~~text
-Client JDBC                  Database
+JDBC Client                  Database
      |                          |
      +---- UPDATE ... --------->|
      |<---- success ------------+
      +---- COMMIT ------------->|
-     |                          +--- có thể đã ghi commit log
+     |                          +--- may have written commit log
      X  network lost            |
      |                          |
      +--- SQLException 08006    |
      |
      v
- Không biết: COMMIT thành công hay chưa
+ Unknown: did COMMIT succeed or not?
 ~~~
 
-Khi nhận `SQLException` sau `commit()`, **không suy ra transaction đã rollback chỉ từ việc client không nhận phản hồi**. Một lỗi mạng/timeout khi COMMIT có thể để lại trạng thái **unknown outcome**. Gọi `rollback()` trên cùng connection sau đó cũng **không thể đảo ngược một transaction đã commit trước đó**.
+When receiving `SQLException` after `commit()`, **do not infer the transaction rolled back solely because the client received no response**. A network/timeout error during COMMIT can leave an **unknown outcome**. Calling `rollback()` on the same connection afterward also **cannot undo a transaction that already committed**.
 
-Nếu request là “trừ 100 nghìn đồng và tạo giao dịch thanh toán”, retry vô điều kiện có thể trừ hai lần.
+If the request is “deduct 100k VND and create a payment”, unconditional retry can deduct twice.
 
-### 5.1. Reconcile nghĩa là gì?
+### 5.1. What Does Reconcile Mean?
 
-Reconciliation là xác minh kết quả **bằng khóa nghiệp vụ ổn định** trước khi quyết định thực hiện thao tác lại. Chẳng hạn request có `transfer_request_id` do client/backend tạo **một lần** và giữ nguyên qua retries:
+Reconciliation means verifying the outcome **using a stable business key** before deciding to re-execute. For example, a request has a `transfer_request_id` generated **once** by the client/backend and preserved across retries:
 
-1. Truy vấn record `payment_requests`/`transfers` theo request ID bằng connection mới.
-2. Kiểm tra trạng thái và dữ liệu đã lưu, không chỉ kiểm tra một số dư tổng quát.
-3. Nếu record thể hiện giao dịch hoàn tất cùng input, trả lại kết quả cũ.
-4. Nếu record đang pending/unknown, chạy quy trình reconcile theo DB/payment provider.
-5. Nếu chắc chắn chưa tồn tại và nghiệp vụ cho phép, mới khởi tạo transaction mới **với cùng idempotency key**.
-6. Tránh tạo request ID mới khi caller retry cùng một yêu cầu.
+1. Query `payment_requests`/`transfers` by request ID on a new connection.
+2. Inspect stored status and data, not merely a general account balance.
+3. If the record shows the transaction completed with matching input, return the previous result.
+4. If the record is pending/unknown, run a reconciliation flow against DB/payment provider.
+5. Only if proven absent and permitted by business rules, initiate a new transaction **with the same idempotency key**.
+6. Never generate a new request ID when a caller retries the same request.
 
-**Không** dùng transaction ID mới cho mỗi attempt nếu mục tiêu là chống trùng lặp nghiệp vụ. Một request business logical phải có key ổn định.
+**Do not** use a new transaction ID per attempt if the goal is preventing business duplicates. A logical business request must have a stable key.
 
-### 5.2. Unique key giúp deduplicate, nhưng không phải toàn bộ giải pháp
+### 5.2. Unique Keys Help Deduplicate, But Are Not the Entire Solution
 
-Một schema khái niệm:
+A conceptual schema:
 
 ~~~sql
 CREATE TABLE transfer_requests (
@@ -232,52 +232,52 @@ CREATE TABLE transfer_requests (
 );
 ~~~
 
-Đây là DDL khái niệm, cần tùy chỉnh DBMS. Khi ghi giao dịch, bản ghi idempotency và tác động database nên nằm trong **cùng một transaction** nếu có thể. Unique constraint trên `request_id` ngăn hai transaction cùng commit một key, nhưng ứng dụng vẫn cần kiểm tra **input fingerprint**, status và trả kết quả cũ; không coi mọi `23505` đều thành công hoặc đều được phép retry.
+This is conceptual DDL; adapt for your DBMS. When recording a transaction, the idempotency row and database effects should share **the same transaction** if possible. A unique constraint on `request_id` stops two transactions from committing the same key, yet the application still needs to verify **input fingerprint**, status, and return the previous result; never treat every `23505` as success or retryable.
 
-Với payment provider hoặc message broker nằm ngoài cùng DB transaction, cần **idempotency phía provider**, transactional outbox/inbox hoặc dedupe bằng event ID. Một database unique constraint không tự undo một HTTP call đã hoàn thành.
+For payment providers or message brokers outside the DB transaction, you need **provider-side idempotency**, transactional outbox/inbox, or event ID deduplication. A database unique constraint does not undo an already completed HTTP call.
 
-## 6. Các quyết định retry nên mô hình hóa rõ ràng
+## 6. Retry Decisions Should Be Modeled Explicitly
 
-Bốn quyết định mang ý nghĩa khác nhau:
+Four decisions carry distinct meanings:
 
-| Decision | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 | --- | --- | --- |
-| `RETRY_WHOLE_TRANSACTION` | Transaction cũ chắc chắn aborted; mở transaction mới và chạy lại toàn unit, nếu side effects cho phép | PostgreSQL `40001`/`40P01` |
-| `RETRY_CONNECTION` | Retry **mượn/mở connection** trước khi có SQL work | Lỗi connection tạm thời tại ACQUIRE |
-| `RECONCILE_FIRST` | Chưa biết kết quả hoặc connection hỏng; không replay mù quáng | Timeout ở WORK, mất phản hồi COMMIT |
-| `FAIL_FAST` | Không dự kiến retry tự sửa được lỗi | Syntax `42601`, constraint `23505` không có ngữ cảnh đặc biệt |
+| `RETRY_WHOLE_TRANSACTION` | Old transaction definitely aborted; open a new transaction and re-run the whole unit, if side effects allow | PostgreSQL `40001`/`40P01` |
+| `RETRY_CONNECTION` | Retry **borrowing/opening a connection** before any SQL work | Transient connection error at ACQUIRE |
+| `RECONCILE_FIRST` | Outcome unknown or connection broken; do not replay blindly | Timeout in WORK, lost COMMIT reply |
+| `FAIL_FAST` | Retry not expected to fix the error | Syntax `42601`, constraint `23505` without special context |
 
-Một retry engine production nên biết **phase**:
+A production retry engine should know the **phase**:
 
 ~~~text
 ACQUIRE -> BEGIN -> WORK -> COMMIT -> SUCCESS
               |       |        |
               |       |        +--> SQLException:
-              |       |             có thể unknown outcome
+              |       |             possible unknown outcome
               |       +--> SQLException:
-              |             xét rollback/side effects
+              |             check rollback/side effects
               +--> SQLException:
-                    chưa bắt đầu work hoặc chưa rõ BEGIN
+                    no work started or BEGIN unclear
 ~~~
 
-Giai đoạn `CLOSE/RETURN_TO_POOL` cũng cần được theo dõi: **lỗi đóng connection sau khi `commit()` đã trả về thành công không có nghĩa transaction phải được replay**. Đừng vô tình retry cả request chỉ vì exception từ resource cleanup che khuất một commit thành công.
+The `CLOSE/RETURN_TO_POOL` phase must also be tracked: **an error closing a connection after `commit()` returned successfully does not mean the transaction must be replayed**. Do not accidentally retry the whole request just because a resource-cleanup exception obscures a successful commit.
 
-## 7. Retry budget, exponential backoff và jitter
+## 7. Retry Budget, Exponential Backoff, and Jitter
 
-Ngay cả `40001` hợp lệ vẫn không nên retry vô hạn. Các xung đột đồng thời có thể kéo dài; nhiều clients retry tức thời có thể tăng tranh chấp.
+Even a legitimate `40001` must not retry infinitely. Concurrent contention can persist; many clients retrying immediately can worsen contention.
 
-Một retry policy nên đặt:
+A retry policy should define:
 
-- **`maxAttempts`**: ví dụ 3 lần, **bao gồm attempt đầu tiên**.
-- **Deadline tổng**: giới hạn thời gian request còn được phép chi cho retry; không chỉ đếm attempts.
-- **Backoff có jitter**: delay ngẫu nhiên trong một giới hạn để tránh nhiều clients đồng bộ retry.
-- **Per-query/login/network timeouts**: phối hợp với deadline của request và JDBC pool.
-- **Cancellation**: khi thread bị interrupt, giữ `Thread.currentThread().interrupt()` và dừng; không nuốt interruption.
-- **Circuit breaker/bulkhead** ở service layer khi DB đang outage diện rộng; tránh mọi thread cùng chiếm pool slots.
+- **`maxAttempts`**: e.g. 3 tries, **including the initial attempt**.
+- **Overall deadline**: limit on total time the request may spend retrying; do not count attempts alone.
+- **Backoff with jitter**: randomized delay within a bound to prevent synchronized retries across clients.
+- **Per-query/login/network timeouts**: coordinated with request deadline and JDBC pool.
+- **Cancellation**: when a thread is interrupted, preserve `Thread.currentThread().interrupt()` and stop; never swallow interruption.
+- **Circuit breaker/bulkhead** at the service layer during broad DB outages; prevent all threads from saturating pool slots.
 - **Metrics**: attempts, SQLState, phase, retry reason, terminal outcome, replays refused, latency.
-- **Idempotency/reconciliation**: bắt buộc với requests có thể bị gọi lại bởi HTTP clients/jobs/queues.
+- **Idempotency/reconciliation**: mandatory for requests that HTTP clients/jobs/queues may resend.
 
-Ví dụ thuật toán delay có giới hạn:
+Example of a bounded delay algorithm:
 
 ~~~java
 long capMs = Math.min(200L, 25L * attempt);
@@ -285,27 +285,27 @@ long jitterMs = ThreadLocalRandom.current().nextLong(capMs + 1);
 Thread.sleep(jitterMs);
 ~~~
 
-Đây là snippet Java, cần import `java.util.concurrent.ThreadLocalRandom` và xử lý `InterruptedException`; `attempt` là số lần retry hiện tại, không phải biến toàn JVM. Delay này đơn giản cho mục đích học; production có thể dùng exponential backoff với jitter, max elapsed time và retry budget theo service SLO.
+This is a Java snippet needing `import java.util.concurrent.ThreadLocalRandom` and `InterruptedException` handling; `attempt` is the current retry number, not a JVM-wide variable. This delay is kept simple for learning; production can use exponential backoff with jitter, max elapsed time, and a retry budget aligned with the service SLO.
 
-**Không sleep trong khi đang giữ connection hỏng hoặc transaction lock**. Thoát/đóng connection attempt cũ, rồi mới backoff trước khi mượn connection mới.
+**Do not sleep while holding a broken connection or transaction lock.** Exit/close the old attempt's connection first, then back off before borrowing a new connection.
 
-## 8. Ví dụ Java 17+ tự chạy: SQLState + phase + transaction replay safety
+## 8. Self-Running Java 17+ Example: SQLState + Phase + Transaction Replay Safety
 
-### 8.1. Tính trung thực của ví dụ
+### 8.1. Fidelity of the Example
 
-Chương trình `JdbcRetryDemo.java` dùng:
+`JdbcRetryDemo.java` uses:
 
-- Các subclass `SQLException` thực sự thuộc Java SE.
-- SQLState giả lập `40001`, `40P01`, `23505`, `08006` và `42601`.
-- Một **classifier bảo thủ** trả bốn decisions.
-- Dynamic proxy triển khai các method của `Connection` cần để quan sát `setAutoCommit(false)`, `rollback`, `commit` và `close`.
-- Hai attempts: attempt 1 ném `SQLTransactionRollbackException("40001")`, attempt 2 thành công.
-- Một test với flag `replaySafe=false` để từ chối phát lại khi callback có side effects bên ngoài.
-- Một test mô phỏng lỗi connection trong WORK và xác nhận không replay mù quáng.
+- Real `SQLException` subclasses from Java SE.
+- Simulated SQLStates `40001`, `40P01`, `23505`, `08006`, and `42601`.
+- A **conservative classifier** returning four decisions.
+- Dynamic proxy implementing `Connection` methods needed to observe `setAutoCommit(false)`, `rollback`, `commit`, and `close`.
+- Two attempts: attempt 1 throws `SQLTransactionRollbackException("40001")`, attempt 2 succeeds.
+- A test with `replaySafe=false` to refuse replay when a callback has unprotected external side effects.
+- A test simulating connection failure during WORK and confirming no blind replay.
 
-**Đây là in-memory test double; nó KHÔNG mở JDBC connection tới DB, không phát hành SQL và không khẳng định database nào đã rollback thật.** Các phase và SQLState là fixture do test tạo. Mã nhằm dạy logic ra quyết định và kiểm soát lifecycle trên Java 17+.
+**This is an in-memory test double; it DOES NOT open a JDBC connection to a DB, does not issue SQL, and does not prove any database rolled back in reality.** Phases and SQLStates are test fixtures. The code teaches decision logic and lifecycle control on Java 17+.
 
-### 8.2. Mã hoàn chỉnh: `JdbcRetryDemo.java`
+### 8.2. Complete Source: `JdbcRetryDemo.java`
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -491,16 +491,16 @@ public final class JdbcRetryDemo {
 }
 ~~~
 
-### 8.3. Lệnh biên dịch/chạy và stdout chuẩn xác
+### 8.3. Compile/Run Commands and Exact Stdout
 
-Lưu source với đúng tên `JdbcRetryDemo.java`. Tại thư mục chứa file:
+Save source with exact name `JdbcRetryDemo.java`. In the directory containing the file:
 
 ~~~sh
 javac --release 17 JdbcRetryDemo.java
 java JdbcRetryDemo
 ~~~
 
-Chương trình chỉ dùng Java SE, không cần JDBC driver JAR hoặc database. Đã biên dịch bằng `javac --release 17` và chạy trên JDK 24, nhận **stdout chính xác**:
+The program uses only Java SE, requiring no JDBC driver JAR or database. Compiled with `javac --release 17` and run on JDK 24, yielding **exact stdout**:
 
 ~~~text
 Serialization 40001: RETRY_WHOLE_TRANSACTION
@@ -520,43 +520,43 @@ Unknown outcome: reconcile, do not replay
 Test double only (no database): true
 ~~~
 
-### 8.4. Giải thích các điểm quan trọng
+### 8.4. Explaining Key Points
 
-- `40001` và `40P01` dẫn đến `RETRY_WHOLE_TRANSACTION` vì policy mô phỏng **PostgreSQL**. Driver có thể dùng subclass hoặc `SQLException` chung nên classifier xét cả hai.
-- `23505` và `42601` mặc định `FAIL_FAST`: unique violation/syntax thường không tự biến mất chỉ vì gọi lại.
-- `RETRY_CONNECTION` chỉ dành cho phase **ACQUIRE**, khi chưa bắt đầu công việc. Demo **chỉ phân loại** nhóm này, không xây retry loop cho việc mở connection.
-- `SQLTimeoutException` tại WORK được xếp `RECONCILE_FIRST` vì subtype transient **không chứng minh statement chưa có side effect**.
-- `SQLTransientConnectionException` tại COMMIT cũng được xếp `RECONCILE_FIRST` vì client có thể không biết outcome.
-- `SQLRecoverableException` gợi ý đóng connection cũ và tạo connection mới; không được tự diễn dịch thành replay-safe.
-- `Connection lifecycle` cho thấy attempt thất bại gọi rollback, đóng handle, rồi attempt thành công bắt đầu trên **connection mới**.
-- `replaySafe=false` là **cổng an toàn** cho công việc có external side effects chưa được bảo vệ. Điều này không có nghĩa SQL `UPDATE` trong một transaction đã rollback luôn phải idempotent ở mức statement.
-- Mã `runTransaction` mô phỏng đơn giản: nó **không** implement retry acquisition, jitter, retry deadline, hay phương thức xử lý connection-close failure sau successful commit. Đó là những yêu cầu của production ở các mục tiếp theo.
-- `fakeConnection` không kết nối server và không thực thi statement SQL nào. Output chỉ phản ánh thứ tự method gọi trong test double.
+- `40001` and `40P01` lead to `RETRY_WHOLE_TRANSACTION` because the policy models **PostgreSQL**. Drivers may use a subclass or generic `SQLException`, so the classifier checks both.
+- `23505` and `42601` default to `FAIL_FAST`: unique violations/syntax errors usually do not vanish simply by calling again.
+- `RETRY_CONNECTION` applies only to phase **ACQUIRE**, before work starts. The demo **only classifies** this group and does not build a connection-opening retry loop.
+- `SQLTimeoutException` during WORK is classified as `RECONCILE_FIRST` because a transient subtype **does not prove the statement caused no side effects**.
+- `SQLTransientConnectionException` at COMMIT is also classified as `RECONCILE_FIRST` because the client may not know the outcome.
+- `SQLRecoverableException` suggests closing the old connection and creating a new one; it must not be automatically interpreted as replay-safe.
+- `Connection lifecycle` shows the failed attempt calling rollback, closing the handle, and the successful attempt starting on a **new connection**.
+- `replaySafe=false` is a **safety gate** for work with unprotected external side effects. This does not mean SQL `UPDATE`s inside a rolled-back transaction must always be statement-level idempotent.
+- `runTransaction` is a simplified simulation: it **does not** implement acquisition retries, jitter, retry deadline, or handling connection-close failures after a successful commit. Those are production requirements covered in subsequent sections.
+- `fakeConnection` connects to no server and executes no SQL statements. Output reflects only method call ordering in the test double.
 
-### 8.5. Không bê classifier minh họa vào production mà không bổ sung context
+### 8.5. Do Not Copy the Illustrative Classifier Into Production Without Adding Context
 
-Classifier trong demo cố ý bảo thủ nhưng vẫn thiếu những thuộc tính mà production cần: SQLState/vendor map của driver thật, nested SQLExceptions, rollback outcome, auto-commit mode, trace ID, external side effects, operation type, cancellation và budget. Một `SQLTransactionRollbackException` với SQLState null vẫn được demo xếp retry; khi triển khai thật cần xác nhận vendor mapping và **transaction-aborted semantics**.
+The classifier in the demo is intentionally conservative yet still lacks attributes needed in production: real driver SQLState/vendor maps, nested SQLExceptions, rollback outcomes, auto-commit mode, trace IDs, external side effects, operation type, cancellation, and budgets. An `SQLTransactionRollbackException` with null SQLState is still classified for retry by the demo; in real deployment, confirm vendor mappings and **transaction-aborted semantics**.
 
-Đặc biệt, demo gọi `c.rollback()` trong catch rồi quyết định retry dựa vào error type, chứ **không kiểm tra rollback có thành công hay không**. Mẫu integration ở mục 9 xử lý lỗi rollback chặt hơn. Một sự cố network làm rollback không xác nhận có thể tạo tình huống unknown outcome cần đánh giá thêm.
+Specifically, the demo calls `c.rollback()` in catch and then decides retry based on error type, **without checking whether rollback succeeded**. The integration template in section 9 handles rollback failures more strictly. A network failure leaving rollback unconfirmed can create an unknown outcome requiring further evaluation.
 
-## 9. Mẫu Java 17+ với JDBC thật (PostgreSQL)
+## 9. Java 17+ Template with Real JDBC (PostgreSQL)
 
-### 9.1. Vì sao retry loop phải bao quanh cả transaction?
+### 9.1. Why Must the Retry Loop Wrap the Entire Transaction?
 
-Đây là class Java với `runTransaction`:
+This Java class with `runTransaction`:
 
-- Mở **connection mới cho mỗi attempt**.
-- Đặt `autoCommit=false` trước công việc.
-- Thực thi callback chứa toàn bộ các bước đọc/ghi SQL cần replay.
-- Commit khi thành công, trả kết quả.
-- Nếu `SQLException` là PostgreSQL `40001` hoặc `40P01`, cố rollback rồi bỏ connection cũ; chỉ retry nếu rollback thành công và còn budget.
-- Nếu rollback thất bại, exception khác hoặc đã hết attempts: **không retry**.
-- Backoff với jitter sau khi connection attempt cũ được đóng.
-- Giữ trạng thái interrupted khi sleep bị hủy.
+- Opens a **new connection per attempt**.
+- Sets `autoCommit=false` before work.
+- Executes a callback containing all SQL read/write steps to replay.
+- Commits on success and returns the result.
+- If `SQLException` is PostgreSQL `40001` or `40P01`, attempts rollback and discards the old connection; retries only if rollback succeeded and budget remains.
+- If rollback fails, another exception occurs, or attempts are exhausted: **does not retry**.
+- Backs off with jitter after the old attempt's connection is closed.
+- Preserves interrupted status if sleep is cancelled.
 
-**Giới hạn thiết kế:** callback chỉ được chứa **database-only work** hoặc các side effects đã bảo vệ đúng cách; không đặt email/payment HTTP call vào bên trong rồi retry vô thức. Mẫu **không tự retry lỗi tại `DriverManager.getConnection`** và **không retry lỗi COMMIT mất kết nối/timeout**, vì chỉ hai SQLStates PostgreSQL đã biết transaction bị abort mới được retry.
+**Design limitation:** the callback must contain only **database-only work** or properly protected side effects; never place email/payment HTTP calls inside and blindly retry. The template **does not automatically retry errors at `DriverManager.getConnection`** and **does not retry COMMIT connection-loss/timeout errors**, because only the two PostgreSQL SQLStates known to abort the transaction are retried.
 
-### 9.2. Source hoàn chỉnh: `JdbcRetryRealTemplate.java`
+### 9.2. Complete Source: `JdbcRetryRealTemplate.java`
 
 ~~~java
 import java.sql.Connection;
@@ -660,106 +660,106 @@ public final class JdbcRetryRealTemplate {
 }
 ~~~
 
-### 9.3. Biên dịch, guard và chạy với DB thật
+### 9.3. Compile, Guard, and Run Against a Real DB
 
 ~~~sh
 javac --release 17 JdbcRetryRealTemplate.java
 java JdbcRetryRealTemplate
 ~~~
 
-Đã biên dịch thành công trên JDK 24. Khi chưa cấu hình `JDBC_URL`, stdout chính xác:
+Compiled successfully on JDK 24. When `JDBC_URL` is not configured, exact stdout:
 
 ~~~text
 Set JDBC_URL and install a PostgreSQL JDBC driver.
 ~~~
 
-Đây là **nhánh guard đã chạy**; không tác động tới database. Để chạy thao tác thật, cần:
+This is the **executed guard branch**; it makes no database changes. To run real operations, you need:
 
-- PostgreSQL JDBC driver JAR tương thích JDK 17+ được đưa vào runtime classpath.
-- PostgreSQL database và biến môi trường `JDBC_URL`, `JDBC_USER`, `JDBC_PASSWORD`.
-- Bảng **`inventory(sku, quantity)`** có dữ liệu test thích hợp; `UPDATE` là operation **ghi dữ liệu thật**, nên chỉ chạy trên môi trường thử nghiệm mà bạn có quyền thay đổi.
-- Transaction policy, isolation level và pool phù hợp; `40001` thường gắn với transaction isolation của PostgreSQL như Repeatable Read/Serializable.
-- Không đặt external HTTP side effects trong callback.
+- A JDK 17+ compatible PostgreSQL JDBC driver JAR on the runtime classpath.
+- A PostgreSQL database and `JDBC_URL`, `JDBC_USER`, `JDBC_PASSWORD` environment variables.
+- An **`inventory(sku, quantity)`** table with appropriate test data; `UPDATE` is a **real data-mutating** operation, so run only in a test environment you are authorized to modify.
+- Suitable transaction policy, isolation level, and pool; `40001` typically corresponds to PostgreSQL transaction isolation levels such as Repeatable Read/Serializable.
+- No external HTTP side effects inside the callback.
 
-Ví dụ URL PostgreSQL:
+Example PostgreSQL URL:
 
 ~~~text
 jdbc:postgresql://localhost:5432/appdb
 ~~~
 
-Đây là **ví dụ cú pháp**, không có server được bảo đảm ở địa chỉ ấy.
+This is a **syntax example**, with no server guaranteed at that address.
 
-Lệnh Linux/macOS với JAR có thật:
+Linux/macOS command with a real JAR:
 
 ~~~sh
 java -cp ".:/path/to/postgresql.jar" JdbcRetryRealTemplate
 ~~~
 
-Với Windows dùng classpath separator `;`:
+On Windows, use classpath separator `;`:
 
 ~~~text
 java -cp ".;C:\drivers\postgresql.jar" JdbcRetryRealTemplate
 ~~~
 
-**Không có stdout cố định nào được cam kết cho nhánh database thật**, vì số dòng được update, retries và locks phụ thuộc trạng thái DB. Bài đã test compile và guard nhưng **không chạy UPDATE trên DB thật** (không có driver/server/credentials được cung cấp). Nếu table không tồn tại hoặc driver chưa được thêm vào classpath, `SQLException` là kết quả có thể xảy ra.
+**No fixed stdout is guaranteed for the real-database branch**, because updated row counts, retries, and locks depend on DB state. This lesson tested compilation and the guard branch, and **did not run UPDATE against a real DB** (no driver/server/credentials provided). If the table does not exist or the driver is missing from the classpath, `SQLException` is an expected outcome.
 
-### 9.4. Giới hạn an toàn của mẫu real-JDBC
+### 9.4. Safety Limitations of the Real-JDBC Template
 
-Mẫu là **điểm bắt đầu có kiểm soát**, không phải thư viện transaction production hoàn chỉnh:
+The template is a **controlled starting point**, not a complete production transaction library:
 
-- Nó xác minh rollback operation trả về bình thường trước khi retry PostgreSQL `40001/40P01`. Nếu rollback fail, nó dừng.
-- Dù rollback thành công, **một lỗi không phải known abort sẽ bị từ chối retry**, bao gồm lỗi mất kết nối tại COMMIT.
-- Một failure từ `connection.close()` sau commit **không tự bị retry**; caller cần phân biệt cleanup failure với outcome transaction.
-- Mã chỉ xét SQLState đầu tiên, không có vendor-specific error chain classifier. Hãy bổ sung theo driver.
-- Có tối đa 3 attempts nhưng chưa có **request deadline tổng** hoặc metrics/logging; cần thêm trước khi áp dụng production.
-- Không có idempotency key; nếu cùng một HTTP request được gửi lại ngoài retry loop (ví dụ client timeout), code vẫn có thể UPDATE thêm lần nữa. Cần business-level idempotency riêng.
-- `DriverManager` phù hợp minh họa; ứng dụng server thường dùng `DataSource`/pool và một connection cho mỗi transaction attempt.
-- Không dùng trên DBMS khác bằng cách copy `knownPostgresAbort`; tạo policy khác theo vendor.
+- It verifies the rollback operation returns normally before retrying PostgreSQL `40001/40P01`. If rollback fails, it stops.
+- Even if rollback succeeds, **any error other than a known abort is refused retry**, including connection loss at COMMIT.
+- A failure from `connection.close()` after commit **is not automatically retried**; callers must distinguish cleanup failures from transaction outcomes.
+- The code inspects only the first SQLState and has no vendor-specific error chain classifier. Add one per driver.
+- It has at most 3 attempts without an **overall request deadline** or metrics/logging; add these before production use.
+- No idempotency key; if the same HTTP request is resent outside the retry loop (e.g., client timeout), the code can still UPDATE again. Separate business-level idempotency is needed.
+- `DriverManager` suits illustration; server apps typically use a `DataSource`/pool and one connection per transaction attempt.
+- Do not use on other DBMSs by copying `knownPostgresAbort`; create separate per-vendor policies.
 
-## 10. Phân biệt ba mức idempotency
+## 10. Distinguishing Three Levels of Idempotency
 
-### 10.1. Idempotent operation
+### 10.1. Idempotent Operation
 
-Một operation là **idempotent** nếu thực hiện nó nhiều lần với cùng input tạo cùng trạng thái nghiệp vụ cuối.
+An operation is **idempotent** if executing it multiple times with the same input produces the same final business state.
 
-Ví dụ có điều kiện:
+Conditional example:
 
 ~~~sql
 UPDATE orders SET status = 'CONFIRMED' WHERE id = ?;
 ~~~
 
-Nếu không có trigger/side effects và context khác thay đổi, việc đặt cùng status lặp lại có thể có tính idempotent về trạng thái. Nhưng nếu trigger phát sự kiện mỗi lần UPDATE hoặc hệ thống ghi audit row, kết quả tổng thể có thể **không idempotent**. Đừng xét SQL text đơn độc.
+Assuming no triggers/side effects and no other changing context, setting the same status repeatedly can be state-idempotent. However, if a trigger emits an event on every UPDATE or the system writes an audit row, the overall result may **not be idempotent**. Do not judge from SQL text alone.
 
-Một lệnh sau rõ ràng **không idempotent** khi được commit lặp lại:
+The following statement is clearly **not idempotent** when committed repeatedly:
 
 ~~~sql
 UPDATE inventory SET quantity = quantity - 1 WHERE sku = ?;
 ~~~
 
-Nếu chạy và commit hai lần cho cùng request, số lượng giảm hai đơn vị.
+If run and committed twice for the same request, quantity decreases by two units.
 
-### 10.2. Safe transaction replay
+### 10.2. Safe Transaction Replay
 
-Khi một transaction chắc chắn bị rollback vì serialization/deadlock, việc chạy lại toàn bộ transaction có thể không tạo duplicate **database commit** dù bên trong dùng lệnh `quantity=quantity-1`. Nhưng điều kiện là không có side effects bên ngoài DB không được rollback.
+When a transaction is guaranteed to have rolled back due to serialization/deadlock, re-running the entire transaction may avoid duplicate **database commits** even when using `quantity=quantity-1` inside. But the condition is that there are no non-DB side effects that fail to roll back.
 
-Trước mỗi retry, cần kiểm soát:
+Before each retry, check:
 
-- Transaction cũ đã bị DB abort theo known semantics?
-- Connection đã được dispose/rollback đúng?
-- Có email/payment/cache mutation hoặc queue publish từ attempt cũ không?
-- Logic quyết định đã được **tính lại** khi mở transaction mới?
-- Có max attempts, deadline và jitter không?
-- Cancellation có được tôn trọng không?
+- Was the old transaction aborted by the DB under known semantics?
+- Was the connection properly disposed/rolled back?
+- Were there any emails/payments/cache mutations or queue publishes from the old attempt?
+- Is decision logic **recomputed** when opening the new transaction?
+- Are max attempts, deadline, and jitter present?
+- Is cancellation respected?
 
-### 10.3. Business request idempotency
+### 10.3. Business Request Idempotency
 
-Ngay cả khi retry loop đúng, HTTP client hoặc message broker có thể gửi **cùng request nhiều lần**, có thể vào các instances khác nhau. Đây là lý do cần một business idempotency key, ví dụ `order_request_id`, tồn tại **qua retries và retries ở lớp transport**.
+Even when the retry loop is correct, an HTTP client or message broker can send the **same request multiple times**, possibly to different instances. That is why a business idempotency key, such as `order_request_id`, must persist **across retries and transport-level retries**.
 
-**Chỉ cho retry loop có giới hạn không đủ để chống trùng request.** Một transaction đã commit có thể bị client coi thất bại do mất phản hồi; lần request sau phải có cách nhận ra kết quả cũ.
+**A bounded retry loop alone cannot prevent duplicate requests.** A committed transaction may look failed to a client due to a lost response; the subsequent request needs a way to recognize the prior result.
 
-## 11. Transactional outbox khi có side effects ngoài DB
+## 11. Transactional Outbox When Non-DB Side Effects Exist
 
-Ví dụ nghiệp vụ tạo đơn hàng và gửi email/queue:
+Example business flow creating an order and sending an email/queue message:
 
 ~~~text
 BEGIN TRANSACTION
@@ -768,42 +768,42 @@ BEGIN TRANSACTION
 COMMIT
          |
          v
-Outbox worker đọc event đã commit
+Outbox worker reads committed event
          |
          v
-Publish message / gửi notification
+Publish message / send notification
          |
          v
 Consumer deduplicates event_id
 ~~~
 
-Đây là thiết kế **transactional outbox**. Transaction trong DB ghi order và một outbox row cùng lúc. Khi DB báo serialization failure, cả order và outbox row của attempt bị rollback, nên retry toàn bộ transaction không gửi event ra ngoài trong lúc chưa commit.
+This is the **transactional outbox** design. The DB transaction writes the order and an outbox row together. When the DB reports a serialization failure, both the order and outbox row of that attempt roll back, so retrying the entire transaction never emits external events before commit.
 
-Publisher ngoài transaction có thể phát trùng khi gặp lỗi network; consumer phải xử lý idempotency/deduplication theo `event_id` hoặc cơ chế tương ứng. Outbox không mặc nhiên bảo đảm exactly-once delivery trên mọi hệ thống.
+The outbox publisher outside the transaction may emit duplicates on network errors; consumers must handle idempotency/deduplication by `event_id` or equivalent. Outbox does not automatically guarantee end-to-end exactly-once delivery across all systems.
 
-**Không** thực hiện `sendEmail()` hoặc gọi payment API trực tiếp giữa các câu SQL trong callback transaction rồi tự retry `40001` mà không có sự bảo vệ.
+**Never** call `sendEmail()` or a payment API directly between SQL statements inside a transaction callback and automatically retry `40001` without protection.
 
-## 12. Các lỗi khác không được retry mù quáng
+## 12. Other Errors That Must Not Be Retried Blindly
 
-### 12.1. Unique violation `23505`
+### 12.1. Unique Violation `23505`
 
-Lỗi unique có thể xuất hiện khi:
+Unique errors can occur when:
 
-- Một người dùng nhập username đã tồn tại.
-- Cùng idempotency key được submit lại.
-- Hai transactions đồng thời cố tạo một key được chọn sau khi đọc trạng thái trước.
+- A user enters an already existing username.
+- The same idempotency key is resubmitted.
+- Two concurrent transactions try to create a key chosen after reading prior state.
 
-Tài liệu PostgreSQL nói có **một số tình huống** unique violation phát sinh từ cạnh tranh có thể retry, nhưng cần **logic nghiệp vụ đủ thông tin**. Mặc định `23505` không phải transient error chung. Nếu dùng idempotency key, thay vì retry insert vô hạn, hãy **lookup request_id đã tồn tại và so sánh payload/result**.
+PostgreSQL docs note there are **some situations** where unique violations arising from concurrency contention can be retried, yet that requires **well-informed business logic**. By default, `23505` is not a general transient error. When using an idempotency key, instead of infinitely retrying inserts, **look up the existing request_id and compare payload/result**.
 
-### 12.2. Syntax, schema, permission
+### 12.2. Syntax, Schema, Permissions
 
-Lỗi cú pháp, bảng không tồn tại, quyền thiếu hoặc kiểu dữ liệu không tương thích không tự biến mất khi thử lại nhiều lần. Khi deploy/schema migration đang diễn ra, một số lỗi có thể hết sau khi thao tác quản trị hoàn thành, nhưng policy chung vẫn nên fail/alert thay vì saturate database với retries.
+Syntax errors, missing tables, missing privileges, or incompatible data types do not go away on repeated retries. During an active deploy/schema migration, some errors might clear once administrative steps finish, yet the general policy should still fail/alert instead of saturating the database with retries.
 
 ### 12.3. Timeout
 
-`SQLTimeoutException` có thể xảy ra khi query timeout hoặc login timeout. Với login chưa mở connection và chưa chạy SQL, có thể retry **connection acquisition** có giới hạn. Với write/commit, timeout có thể làm **không rõ outcome**.
+`SQLTimeoutException` can occur on query timeout or login timeout. On login before opening a connection or running SQL, you can retry **connection acquisition** with bounds. On writes/commits, timeouts can leave an **unknown outcome**.
 
-Không viết một rule kiểu:
+Do not write a rule like:
 
 ~~~java
 if (e instanceof SQLTransientException) {
@@ -811,56 +811,56 @@ if (e instanceof SQLTransientException) {
 }
 ~~~
 
-Đây là **anti-pattern**: `SQLTimeoutException` và `SQLTransientConnectionException` cũng là transient subclasses. Loại lỗi chỉ cho biết khả năng transient, **không phải chứng chỉ an toàn để phát lại transaction**.
+This is an **anti-pattern**: `SQLTimeoutException` and `SQLTransientConnectionException` are also transient subclasses. The exception type indicates only potential transience, **not a certificate that replaying the transaction is safe**.
 
 ### 12.4. `SQLRecoverableException`
 
-JavaDoc `SQLRecoverableException` yêu cầu recovery tối thiểu **đóng current connection và lấy connection mới** trước khi thử lại transaction/branch. Điều này khác với lời hứa rằng **transaction trước chắc chắn chưa commit**. Nếu failure xảy ra gần COMMIT hoặc có side effects không rõ, cần reconcile; không reuse một `Connection` đã bị driver xem là unrecoverable.
+`SQLRecoverableException` JavaDoc requires recovery at minimum by **closing the current connection and acquiring a new connection** before retrying the transaction/branch. That differs from a promise that **the previous transaction definitely did not commit**. If the failure occurred near COMMIT or involves unclear side effects, reconcile; never reuse a `Connection` deemed unrecoverable by the driver.
 
-### 12.5. Connection pool và stale connections
+### 12.5. Connection Pool and Stale Connections
 
-Một pool hiện đại thường dùng `Connection.isValid(timeout)` để kiểm tra connection trước khi mượn/tái sử dụng khi cần. Tuy nhiên connection có thể mất sau kiểm tra; ứng dụng vẫn phải xử lý `SQLException` tại SQL operation.
+A modern pool typically uses `Connection.isValid(timeout)` to check connections before lending/reusing when needed. However, a connection can drop after the check; applications must still handle `SQLException` at SQL operations.
 
-Nếu lỗi xảy ra khi mượn connection mà chưa có SQL work, có thể retry acquisition với backoff/deadline. Đừng chia sẻ cùng một `Connection` giữa nhiều transaction attempts; pooled connection bị lỗi cần được trả/discard theo pool policy.
+If an error occurs while borrowing a connection before any SQL work, acquisition can be retried with backoff/deadline. Never share the same `Connection` across multiple transaction attempts; broken pooled connections must be returned/discarded per pool policy.
 
-## 13. Vòng đời transaction và các trường hợp cần thận trọng
+## 13. Transaction Lifecycle and Edge Cases Requiring Caution
 
-### 13.1. Thời điểm rõ ràng rollback
+### 13.1. Clear Rollback Moments
 
-Với PostgreSQL serialization failure, DB transaction bị abort theo contract cụ thể. Đây là tình huống có thể retry whole transaction. Dù vậy nên gọi rollback/close phù hợp để đưa JDBC connection vào trạng thái sạch trước khi trả về pool; không tái sử dụng connection đang ở aborted transaction.
+For a PostgreSQL serialization failure, the DB transaction aborts per explicit contract. This is a scenario where whole-transaction retry is viable. Even then, call rollback/close appropriately to leave the JDBC connection clean before returning it to the pool; never reuse a connection stuck in an aborted transaction.
 
-### 13.2. Khi rollback cũng lỗi
+### 13.2. When Rollback Also Fails
 
-Giả sử `work.execute` ném `SQLException`, rồi `connection.rollback` ném thêm `SQLException`:
+Suppose `work.execute` throws `SQLException`, and `connection.rollback` throws another `SQLException`:
 
 ~~~java
 try {
     connection.rollback();
 } catch (SQLException rollbackFailure) {
     originalFailure.addSuppressed(rollbackFailure);
-    // Đừng coi rollback đã được xác nhận.
+    // Do not assume rollback was confirmed.
 }
 ~~~
 
-Đây là snippet. Việc rollback không trả về bình thường khiến transaction outcome/connection health không rõ; đừng dựa vào một biến `retryable=true` cũ rồi tự phát lại. Bỏ connection hỏng và áp recovery theo DB semantics.
+This is a snippet. Rollback failing to return normally leaves transaction outcome/connection health unknown; do not rely on a stale `retryable=true` flag to auto-replay. Discard the broken connection and apply recovery per DB semantics.
 
-### 13.3. Lỗi đóng connection sau commit
+### 13.3. Connection Close Error After Commit
 
-`try-with-resources` đóng connection khi rời scope. Nếu `commit()` đã trả về thành công, rồi `close()` thất bại, **không tự chạy lại toàn transaction**. Commit success và cleanup failure là hai sự kiện khác nhau. Khi caller nhận exception nhưng không biết phase, cần telemetry/response logic để tránh tự replay một yêu cầu đã thành công.
+`try-with-resources` closes the connection upon leaving scope. If `commit()` returned successfully and then `close()` fails, **do not re-run the entire transaction**. Commit success and cleanup failure are two separate events. When a caller receives an exception without knowing the phase, telemetry/response logic is needed to prevent replaying an already succeeded request.
 
-### 13.4. Auto-commit mode
+### 13.4. Auto-Commit Mode
 
-Nếu dùng `Connection` với `autoCommit=true`, mỗi statement có thể commit khi hoàn thành tùy JDBC contract. Không thể tự tạo một retry loop cho nhiều statements mà vẫn gọi đó là "retry whole transaction".
+When using a `Connection` with `autoCommit=true`, each statement may commit upon completion per the JDBC contract. You cannot wrap multiple statements in a retry loop and still call it "retry whole transaction".
 
-Với unit cần atomicity, đặt `connection.setAutoCommit(false)`, thực thi toàn unit, `commit/rollback` rồi đóng/trả connection. Trong connection pool, framework transaction manager có thể đã kiểm soát auto-commit và boundaries; không tự quản lý đồng thời với `@Transactional` nếu framework đã là owner.
+For a unit needing atomicity, set `connection.setAutoCommit(false)`, execute the entire unit, `commit/rollback`, then close/return the connection. In a connection pool, a framework transaction manager may already control auto-commit and boundaries; do not manage them manually alongside `@Transactional` when the framework is the owner.
 
-### 13.5. Nested retry từ framework
+### 13.5. Nested Retries from Frameworks
 
-Một framework hoặc driver có thể có retry/failover semantics riêng. Nếu cả repository, service layer, HTTP client và message consumer đều tự retry 3 lần, tổng số attempts có thể bị nhân lên rất lớn. Xác định **một lớp sở hữu transaction retry**, giới hạn tổng budget và đặt idempotency ở biên nghiệp vụ.
+A framework or driver may have its own retry/failover semantics. If repository, service layer, HTTP client, and message consumer each independently retry 3 times, total attempts can multiply enormously. Designate **one layer owning transaction retries**, cap the total budget, and enforce idempotency at business boundaries.
 
-## 14. Observability: biết retry có thật sự giúp không
+## 14. Observability: Knowing Whether Retries Actually Help
 
-Một sự kiện chẩn đoán hữu ích có thể ghi:
+A useful diagnostic event can record:
 
 ~~~text
 operation_name
@@ -877,73 +877,73 @@ pool_name / db_role
 final_outcome = COMMITTED | ABORTED | UNKNOWN
 ~~~
 
-Đây là **schema telemetry minh họa**, không phải fields mà `SQLException` tự lưu sẵn. Không log credentials, toàn bộ SQL parameters, thông tin cá nhân hoặc raw connection string có secret.
+This is an **illustrative telemetry schema**, not fields built into `SQLException`. Do not log credentials, full SQL parameters, personal data, or raw connection strings containing secrets.
 
-Các chỉ số quan trọng:
+Key metrics:
 
-- Transaction retry success rate và attempts distribution.
-- Số lỗi `40001` và `40P01` theo operation, DB role, deployment.
-- Timeout, connection acquisition failures, pool active/pending, saturation.
-- Tỷ lệ unknown-commit cases cần reconciliation.
-- Số duplicate requests được idempotency key ngăn chặn.
-- Retry exhausted, cancellation và rollback failures.
-- Độ trễ p95/p99 tính **cả** thời gian backoff và attempts.
+- Transaction retry success rate and attempt distribution.
+- Counts of `40001` and `40P01` by operation, DB role, and deployment.
+- Timeouts, connection acquisition failures, pool active/pending counts, saturation.
+- Ratio of unknown-commit cases requiring reconciliation.
+- Duplicate requests prevented by idempotency keys.
+- Exhausted retries, cancellations, and rollback failures.
+- p95/p99 latency **including** backoff time and retry attempts.
 
-Nếu retry attempts tăng, có thể cần cải thiện transaction isolation/workload, lock ordering, index, transaction duration hoặc pool sizing; không chỉ tăng maxRetries.
+If retry attempts climb, you may need to improve transaction isolation/workload, lock ordering, indexes, transaction duration, or pool sizing rather than merely increasing maxRetries.
 
-## 15. Kế hoạch integration testing
+## 15. Integration Testing Plan
 
-### 15.1. Unit tests cho classifier
+### 15.1. Classifier Unit Tests
 
-Dùng fixtures rõ SQLState và phase:
+Use fixtures with explicit SQLState and phase:
 
-| Test | Phase | Kỳ vọng |
+| Test | Phase | Expected |
 | --- | --- | --- |
 | `SQLTransactionRollbackException` / `40001` | WORK | `RETRY_WHOLE_TRANSACTION` |
 | `SQLException("40P01")` | WORK | `RETRY_WHOLE_TRANSACTION` |
-| `SQLException("23505")` | WORK | `FAIL_FAST` theo default |
+| `SQLException("23505")` | WORK | `FAIL_FAST` by default |
 | `SQLTransientConnectionException("08006")` | ACQUIRE | `RETRY_CONNECTION` |
 | `SQLTimeoutException` | WORK | `RECONCILE_FIRST` |
 | `SQLTransientConnectionException("08006")` | COMMIT | `RECONCILE_FIRST` |
 | `SQLRecoverableException` | WORK | `RECONCILE_FIRST` |
 | `SQLException("42601")` | WORK | `FAIL_FAST` |
-| Generic `SQLTransientException` không có SQLState | WORK | `FAIL_FAST` cho policy bảo thủ |
-| `40001` nhưng `replaySafe=false` | WORK | Không tự replay |
-| `40001` đã hết retry budget | WORK | Propagate original SQLException |
-| `40001` và rollback fail | WORK | Không retry, lưu suppressed rollback error |
+| Generic `SQLTransientException` without SQLState | WORK | `FAIL_FAST` for conservative policy |
+| `40001` with `replaySafe=false` | WORK | No auto-replay |
+| `40001` with exhausted retry budget | WORK | Propagate original SQLException |
+| `40001` with rollback failure | WORK | Do not retry; attach suppressed rollback error |
 
-### 15.2. Integration tests với PostgreSQL
+### 15.2. Integration Tests with PostgreSQL
 
-Trong test DB có quyền điều khiển dữ liệu/transaction:
+In a test DB where you control data/transactions:
 
-1. Tạo scenario **serialization failure** có thể tái hiện với hai concurrent transactions và xác minh `40001`.
-2. Đảm bảo callback thực hiện lại **cả read-and-decision logic**, không chỉ câu UPDATE cuối.
-3. Kiểm chứng mỗi retry dùng **transaction mới** và attempt lỗi không để lại committed DB effects.
-4. Tạo deadlock trong môi trường thử nếu phù hợp; xác nhận `40P01` và bounded retry.
-5. Test unique constraint `23505` không bị retry vô hạn.
-6. Mô phỏng network drop tại **COMMIT** và xác minh service trả **unknown/reconcile**, không tự tạo thêm business side effect.
-7. Test cùng idempotency key được gửi hai lần đồng thời; DB chỉ có **một logical result**.
-8. Test rollback failure/close failure, connection pool exhaustion và driver SQLState mapping.
-9. Test cancellation, deadline và thundering herd để hiệu chỉnh jitter.
-10. Test duplicate delivery từ queue/webhook và consumer dedupe khi có outbox.
+1. Create a reproducible **serialization failure** scenario with two concurrent transactions and verify `40001`.
+2. Ensure the callback re-runs **all read-and-decision logic**, not only the final UPDATE.
+3. Verify each retry uses a **new transaction** and failed attempts leave no committed DB effects.
+4. Induce a deadlock in the test environment if appropriate; verify `40P01` and bounded retries.
+5. Test that unique constraint `23505` is not retried infinitely.
+6. Simulate network drop at **COMMIT** and verify the service returns **unknown/reconcile** without creating extra business side effects.
+7. Test sending the same idempotency key twice concurrently; DB has only **one logical result**.
+8. Test rollback failures/close failures, connection pool exhaustion, and driver SQLState mappings.
+9. Test cancellation, deadlines, and thundering herd to calibrate jitter.
+10. Test duplicate delivery from queues/webhooks and consumer deduplication when using an outbox.
 
-Không chạy fault injection, kill connection hoặc deadlock stress trên production chỉ để minh họa học tập.
+Never run fault injection, connection kills, or deadlock stress tests on production just for learning exercises.
 
-## 16. Bài toán thực tế: tạo đơn hàng và giảm tồn kho
+## 16. Real-World Case: Order Creation and Inventory Decrement
 
-Giả sử business operation:
+Suppose a business operation:
 
 ~~~text
 REQUEST (stable request_id)
     |
     v
-Check request_id đã xử lý?
+Check if request_id already processed?
     |
-    +--> Đã commit, cùng payload -> return stored result
+    +--> Committed, matching payload -> return stored result
     |
-    +--> Đang pending/unknown -> reconcile theo policy
+    +--> Pending/unknown -> reconcile per policy
     |
-    +--> Chưa tồn tại -> BEGIN TRANSACTION
+    +--> Does not exist -> BEGIN TRANSACTION
           |
           +--> Check inventory and business constraints
           +--> Decrement inventory
@@ -952,116 +952,116 @@ Check request_id đã xử lý?
           |
           +--> COMMIT
                 |
-                +--> Success -> trả order id
+                +--> Success -> return order id
                 |
-                +--> 40001 -> rollback, retry toàn unit
+                +--> 40001 -> rollback, retry whole unit
                 |
-                +--> 08006 -> outcome unknown, reconcile bằng request_id
+                +--> 08006 -> outcome unknown, reconcile by request_id
 ~~~
 
-Điều đáng lưu ý:
+Key points to note:
 
-- Retry toàn unit nếu PostgreSQL abort với `40001`; **các quyết định về tồn kho phải tính lại**.
-- Side effects như publish event được đưa vào **outbox**, không gửi ra broker trước commit.
-- Có một request ID ổn định và unique constraint, giúp nhận diện request lặp từ client/worker.
-- Nếu kết nối mất lúc COMMIT, query request ID từ một connection mới trước khi làm lại.
-- Nếu request ID đã tồn tại với payload khác, đây là conflict cần xử lý, không coi là duplicate thành công.
-- Nếu tồn kho không đủ, đó là business outcome, **không retry** chỉ vì muốn thành công.
+- Retry the whole unit if PostgreSQL aborts with `40001`; **inventory decisions must be recomputed**.
+- Side effects like publishing events go into an **outbox**, never sent to the broker before commit.
+- A stable request ID and unique constraint identify duplicate requests from clients/workers.
+- If connection drops at COMMIT, query the request ID from a new connection before re-attempting.
+- If the request ID already exists with a different payload, treat it as a conflict to handle, not a duplicate success.
+- If inventory is insufficient, that is a business outcome; **do not retry** just hoping it succeeds.
 
-## 17. Lỗi phổ biến và cách sửa
+## 17. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `catch(SQLException) -> retry` | Ghi trùng, load storm, lỗi logic bị che | Classify SQLState/subclass/phase và side effects |
-| `instanceof SQLTransientException` là đủ | Timeout/connection lost có thể có unknown outcome | Không đồng nghĩa replay-safe |
-| Retry chỉ câu SQL thất bại sau `40001` | Dùng snapshot và quyết định cũ | Retry **entire transaction** |
-| Retry trên cùng Connection đang aborted | Driver/session state có thể hỏng | Rollback/close, transaction mới |
-| `COMMIT` ném `08006` thì mặc định rollback | Server có thể đã commit | Reconcile bằng business idempotency key |
-| `23505` luôn là transient | Có thể là duplicate thật | Fail fast hoặc policy nghiệp vụ cụ thể |
-| Bỏ qua rollback error | Không biết transaction đã rollback chưa | Attach suppressed, stop retry |
-| Gửi email trong transaction callback rồi retry | Email gửi hai lần | Transactional outbox/idempotent consumers |
-| Dùng request ID mới mỗi attempt | Mất khả năng deduplicate | Stable request ID qua toàn bộ retries |
-| Retry không giới hạn | Saturate pool/DB | Max attempts, deadline, jitter |
-| Sleep khi vẫn giữ connection/lock | Kéo dài contention | Đóng attempt trước khi backoff |
-| Nuốt `InterruptedException` | Không thể cancel request | Re-interrupt và dừng |
-| Dựa vào exception message text | Fragile, localized/vendor-specific | SQLState + vendor code + phase |
-| Áp `40P01` cho mọi DBMS | SQLState/vendor mapping khác nhau | Driver-specific policy |
-| Retry ở 3-4 tầng cùng lúc | Attempts nhân lên | Một retry owner và tổng budget |
-| Coi `isValid(true)` đảm bảo commit | Network có thể ngắt sau check | Xử lý SQL thực, unknown commit |
-| Rely vào một unit mock như DB thật | Không có transaction/server thật | Integration tests có rollback/commit thực |
-| Không ghi metrics retries | Không biết khi nào policy hỏng | Quan sát phase, SQLState, attempts, outcome |
+| `catch(SQLException) -> retry` | Duplicate writes, load storm, hidden logic bugs | Classify SQLState/subclass/phase and side effects |
+| `instanceof SQLTransientException` is enough | Timeouts/dropped connections can have unknown outcomes | Not synonymous with replay-safe |
+| Retrying only the failing SQL after `40001` | Uses stale snapshot and old decisions | Retry **entire transaction** |
+| Retrying on the same aborted Connection | Driver/session state may be corrupted | Roll back/close, new transaction |
+| `COMMIT` throwing `08006` assumed to be rollback | Server may have committed | Reconcile by business idempotency key |
+| Treating `23505` as always transient | Can be a genuine duplicate | Fail fast or apply explicit business policy |
+| Ignoring rollback error | Unknown whether transaction rolled back | Attach suppressed, stop retrying |
+| Sending email inside transaction callback then retrying | Email sent twice | Transactional outbox/idempotent consumers |
+| Using a new request ID per attempt | Loses deduplication capability | Keep stable request ID across all retries |
+| Unbounded retries | Saturates pool/DB | Max attempts, deadline, jitter |
+| Sleeping while holding connection/locks | Prolongs contention | Close attempt before backing off |
+| Swallowing `InterruptedException` | Cannot cancel request | Re-interrupt and stop |
+| Relying on exception message text | Fragile, localized/vendor-specific | SQLState + vendor code + phase |
+| Applying `40P01` to all DBMSs | SQLState/vendor mappings differ | Driver-specific policy |
+| Retrying across 3–4 layers simultaneously | Attempts multiply | Single retry owner and total budget |
+| Treating `isValid(true)` as commit guarantee | Network can drop after check | Handle real SQL and unknown commit |
+| Relying on a unit mock as real DB proof | Lacks real transactions/server | Integration tests with real rollback/commit |
+| Not recording retry metrics | Blind to broken policies | Track phase, SQLState, attempts, outcome |
 
-## 18. Câu hỏi kiểm tra kiến thức
+## 18. Knowledge Check Questions
 
-**Câu 1.** `SQLTransientException` có nghĩa thao tác ghi SQL chắc chắn có thể chạy lại không?
+**Question 1.** Does `SQLTransientException` mean an SQL write operation can definitely be re-run?
 
-**Trả lời:** Không. Đây là phân loại lỗi có thể tạm thời theo JDBC. Một timeout hoặc mất kết nối ở COMMIT có thể có outcome không rõ; cần phase, semantics và idempotency.
+**Answer:** No. It is a JDBC classification of potentially temporary errors. A timeout or connection loss at COMMIT can have an unknown outcome; phase, semantics, and idempotency are required.
 
-**Câu 2.** PostgreSQL trả `40001`. Nên retry câu UPDATE cuối hay toàn bộ transaction?
+**Question 2.** PostgreSQL returns `40001`. Should you retry the final UPDATE or the entire transaction?
 
-**Trả lời:** **Toàn bộ transaction**, gồm đọc dữ liệu và logic quyết định SQL/giá trị. Retry có budget, connection/transaction mới, không phát lại side effects bên ngoài không an toàn.
+**Answer:** **The entire transaction**, including reading data and logic deciding SQL/values. Retry with a budget, new connection/transaction, and without replaying unsafe external side effects.
 
-**Câu 3.** PostgreSQL `40P01` là gì?
+**Question 3.** What is PostgreSQL `40P01`?
 
-**Trả lời:** Deadlock detected; có thể retry whole transaction sau khi rollback, tùy chính sách và max attempts.
+**Answer:** Deadlock detected; can retry the whole transaction after rollback, subject to policy and max attempts.
 
-**Câu 4.** Vì sao `23505` không được retry mặc định?
+**Question 4.** Why isn't `23505` retried by default?
 
-**Trả lời:** Unique violation có thể là dữ liệu trùng thật. Một số concurrency cases có thể retry theo tài liệu PostgreSQL, nhưng cần business-specific rule hoặc idempotency reconciliation.
+**Answer:** A unique violation can be a real duplicate data error. Certain concurrency cases may be retried per PostgreSQL docs, but require a business-specific rule or idempotency reconciliation.
 
-**Câu 5.** Khi `connection.commit()` mất phản hồi mạng, có thể kết luận chưa commit không?
+**Question 5.** When `connection.commit()` loses network reply, can you conclude it did not commit?
 
-**Trả lời:** Không. Server có thể đã commit; nếu lỗi connection/timeout không bảo đảm abort, phải reconcile với stable business key, không replay mù quáng.
+**Answer:** No. The server may have committed; if a connection/timeout error does not guarantee abort, reconcile using a stable business key instead of blind replay.
 
-**Câu 6.** `SQLRecoverableException` đòi hỏi điều gì?
+**Question 6.** What does `SQLRecoverableException` require?
 
-**Trả lời:** Tối thiểu đóng connection hiện tại và tạo connection mới trước khi retry theo recovery contract; không có nghĩa transaction trước chắc chắn chưa commit.
+**Answer:** At minimum closing the current connection and creating a new connection before retrying per the recovery contract; it does not mean the previous transaction definitely did not commit.
 
-**Câu 7.** Retry transaction đã rollback có cần mọi SQL statement là idempotent không?
+**Question 7.** Does retrying a rolled-back transaction require every SQL statement inside to be idempotent?
 
-**Trả lời:** Không nhất thiết với database-only atomic effects khi đã chứng minh rollback; tuy nhiên side effects ngoài database không được rollback nên phải idempotent hoặc chuyển sang outbox.
+**Answer:** Not necessarily for database-only atomic effects when rollback is proven; however, side effects outside the database are not rolled back and must be idempotent or moved to an outbox.
 
-**Câu 8.** Vì sao không dùng `error.getMessage().contains("deadlock")`?
+**Question 8.** Why avoid `error.getMessage().contains("deadlock")`?
 
-**Trả lời:** Message thay đổi theo vendor, driver, ngôn ngữ và version. Dùng SQLState, vendor code và subclass đã kiểm chứng.
+**Answer:** Messages vary across vendors, drivers, languages, and versions. Use verified SQLState, vendor code, and subclass.
 
-**Câu 9.** Idempotency key phải thay đổi hay giữ nguyên qua retries?
+**Question 9.** Should an idempotency key change or stay the same across retries?
 
-**Trả lời:** **Giữ nguyên** cho cùng logical business request. Kết quả cũ có thể được lấy lại bằng key khi response bị mất.
+**Answer:** **Stay the same** for the same logical business request. The previous result can be retrieved via the key when a response is lost.
 
-**Câu 10.** Nếu `rollback()` ném SQLException, có nên retry ngay không?
+**Question 10.** If `rollback()` throws SQLException, should you retry immediately?
 
-**Trả lời:** Không mặc định. Chưa xác nhận rollback/connection health; ghi suppressed exception và dừng hoặc áp recovery theo DB semantics.
+**Answer:** Not by default. Rollback/connection health is unconfirmed; attach suppressed exception and stop or apply recovery per DB semantics.
 
-**Câu 11.** Timeout ở ACQUIRE khác timeout ở COMMIT thế nào?
+**Question 11.** How does a timeout at ACQUIRE differ from a timeout at COMMIT?
 
-**Trả lời:** Tại ACQUIRE chưa có transaction work nên có thể thử mượn connection mới trong budget. Tại COMMIT có thể đã có committed effects nhưng client không nhận kết quả, nên cần reconcile.
+**Answer:** At ACQUIRE no transaction work has started, so borrowing a new connection within budget is possible. At COMMIT, committed effects may exist while the client missed the reply, requiring reconciliation.
 
-**Câu 12.** Tại sao không sleep giữa retries khi đang giữ transaction cũ?
+**Question 12.** Why not sleep between retries while still holding the old transaction?
 
-**Trả lời:** Có thể giữ locks/connection pool slot, làm tranh chấp tăng. Đóng/rollback attempt cũ rồi backoff với jitter.
+**Answer:** It can hold locks/connection pool slots and worsen contention. Close/roll back the old attempt first, then back off with jitter.
 
-**Câu 13.** Unit test JDBC retry qua dynamic proxy chứng minh điều gì?
+**Question 13.** What does a JDBC retry unit test using dynamic proxies prove?
 
-**Trả lời:** Chứng minh logic phân loại và thứ tự gọi Java methods theo fixture. Nó **không** chứng minh PostgreSQL/driver thật đã rollback, commit hay mất mạng.
+**Answer:** It proves classification logic and Java method call order per fixture. It **does not** prove real PostgreSQL/driver rollback, commit, or network drops.
 
-**Câu 14.** Nếu callback transaction gọi HTTP payment API, retry `40001` có an toàn không?
+**Question 14.** If a transaction callback calls an HTTP payment API, is retrying `40001` safe?
 
-**Trả lời:** Không tự động. DB rollback không đảo ngược HTTP payment. Cần provider idempotency key, outbox/saga hoặc thiết kế side effects được bảo vệ.
+**Answer:** Not automatically. DB rollback does not undo HTTP payments. You need a provider idempotency key, outbox/saga, or protected side-effect design.
 
-**Câu 15.** Tại sao driver close error sau successful commit không nên kích hoạt retry?
+**Question 15.** Why shouldn't a driver close error after a successful commit trigger a retry?
 
-**Trả lời:** Commit có thể đã thành công; lỗi cleanup không đồng nghĩa work thất bại. Cần track phase và outcome thay vì dùng catch toàn bộ resource scope để replay.
+**Answer:** Commit may have succeeded; a cleanup failure does not mean work failed. Track phase and outcome rather than using a catch over the whole resource scope to replay.
 
-**Ghi nhớ:** **Retry JDBC an toàn = lỗi + thời điểm xảy ra + khả năng phát lại nghiệp vụ**. PostgreSQL `40001` và nhiều `40P01` cho phép retry **whole transaction** sau rollback với budget; `23505` thường cần fail/reconcile; mất kết nối/timeout tại COMMIT là **unknown outcome** và phải kiểm tra bằng stable idempotency key. Tách DB transaction effects khỏi side effects ngoài DB, dùng outbox khi cần, luôn mở transaction mới và không retry mù quáng.
+**Remember:** **Safe JDBC retry = error + timing/phase + business replayability**. PostgreSQL `40001` and many `40P01` cases allow retrying the **whole transaction** after rollback with a budget; `23505` usually requires failing/reconciling; connection loss/timeout at COMMIT is an **unknown outcome** and must be checked via a stable idempotency key. Separate DB transaction effects from non-DB side effects, use an outbox when needed, always open a new transaction, and never retry blindly.
 
-### Tài liệu chính thức và hiện hành
+### Current and Official Documentation
 
 - [Oracle Java SE 26 — SQLException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, nextException, causes.
-- [Oracle Java SE 26 — SQLTransientException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTransientException.html): nhóm lỗi tạm thời và các subclass.
+- [Oracle Java SE 26 — SQLTransientException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTransientException.html): transient error group and subclasses.
 - [Oracle Java SE 26 — SQLTransactionRollbackException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTransactionRollbackException.html): SQLState class 40, deadlock/serialization.
-- [Oracle Java SE 26 — SQLRecoverableException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLRecoverableException.html): recovery cần connection mới.
-- [Oracle Java SE 26 — SQLTimeoutException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTimeoutException.html): timeout là transient subclass nhưng không tự xác nhận transaction outcome.
+- [Oracle Java SE 26 — SQLRecoverableException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLRecoverableException.html): recovery requiring a new connection.
+- [Oracle Java SE 26 — SQLTimeoutException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTimeoutException.html): timeout is a transient subclass but does not confirm transaction outcome.
 - [Oracle Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): autoCommit, commit, rollback, close.
-- [PostgreSQL 18 — Serialization Failure Handling](https://www.postgresql.org/docs/18/mvcc-serialization-failure-handling.html): 40001, 40P01, 23505 và yêu cầu retry complete transaction.
-- [PostgreSQL 18 — Error Codes](https://www.postgresql.org/docs/18/errcodes-appendix.html): SQLState codes và error classes.
+- [PostgreSQL 18 — Serialization Failure Handling](https://www.postgresql.org/docs/18/mvcc-serialization-failure-handling.html): 40001, 40P01, 23505, and requirement to retry the complete transaction.
+- [PostgreSQL 18 — Error Codes](https://www.postgresql.org/docs/18/errcodes-appendix.html): SQLState codes and error classes.

@@ -1,12 +1,12 @@
-# Tách mã thành lớp, package và module khi chương trình lớn lên
+# Splitting Code Into Classes, Packages, and Modules as a Program Grows
 
-Compact source file giúp bắt đầu một chương trình Java chỉ với các lệnh và phương thức, không cần tự khai báo lớp bao quanh. Cách viết này phù hợp với ví dụ nhỏ hoặc bài thực hành tập trung vào cú pháp. Khi chương trình cần chia sẻ kiểu dữ liệu, tái sử dụng nghiệp vụ hoặc được nhiều người cùng phát triển, ta cần tổ chức mã thành các lớp, package và khi có nhu cầu đóng gói mạnh hơn thì thành các module.
+Compact source files help start a Java program with only statements and methods, without declaring an enclosing class yourself. This style fits small examples or exercises focused on syntax. When a program needs to share data types, reuse business logic, or be developed by multiple contributors, code should be organized into classes, packages, and—when stronger encapsulation boundaries are needed—modules.
 
-Về trạng thái tính năng, Java 23 giới thiệu lần preview thứ ba của implicit classes và instance `main` methods qua JEP 477. Tính năng được hoàn tất trong Java 25 với tên Compact Source Files and Instance `main` Methods (JEP 512). Vì vậy, trên JDK 25 trở lên có thể dùng compact source file như tính năng ổn định; phần hướng dẫn tổ chức ứng dụng bên dưới sử dụng lớp, package và Java Platform Module System (JPMS) theo cách ổn định.
+Regarding feature status, Java 23 introduced the third preview of implicit classes and instance `main` methods via JEP 477. The feature was finalized in Java 25 under the name Compact Source Files and Instance `main` Methods (JEP 512). Therefore, on JDK 25 and later you can use compact source files as a stable feature; the application organization guide below uses classes, packages, and the Java Platform Module System (JPMS) in their stable forms.
 
-## Từ compact source file sang lớp tường minh
+## From Compact Source File to Explicit Class
 
-Một compact source file có thể bắt đầu rất ngắn:
+A compact source file can start very briefly:
 
 ```java
 void main() {
@@ -14,9 +14,9 @@ void main() {
 }
 ```
 
-Trình biên dịch tạo một lớp top-level ngầm định để chứa các thành viên được viết trực tiếp trong file. Lớp này thuộc unnamed package và không thể được tham chiếu bằng tên từ mã nguồn khác. Compact source file cũng không khai báo package riêng. Vì vậy, đây là điểm khởi đầu thuận tiện cho một chương trình độc lập, nhưng không phải ranh giới phù hợp để xây dựng một ứng dụng nhiều thành phần.
+The compiler generates an implicitly declared top-level class to contain members written directly in the file. This class belongs to the unnamed package and cannot be referenced by name from other source code. A compact source file also cannot declare its own package. Thus, it is a convenient starting point for a standalone program, yet not the right boundary for building a multi-component application.
 
-Khi cần một điểm vào có thể được gọi, kiểm thử và mở rộng cùng các lớp khác, hãy chuyển sang lớp tường minh:
+When needing an entry point that can be called, tested, and extended alongside other classes, move to an explicit class:
 
 ```java
 public class Main {
@@ -26,11 +26,11 @@ public class Main {
 }
 ```
 
-Lớp `Main` có tên rõ ràng, có thể được tham chiếu từ lớp khác và có thể nằm trong một package có tên. Đây là bước chuyển tự nhiên khi chương trình không còn là một ví dụ một file.
+Class `Main` has a clear name, can be referenced from other classes, and can live inside a named package. This is a natural transition once a program is no longer a single-file example.
 
-## Chia trách nhiệm thành các lớp
+## Separating Responsibilities Into Classes
 
-Một lớp nên đại diện cho một khái niệm hoặc một trách nhiệm có thể mô tả rõ. Chẳng hạn, chương trình bán hàng có thể tách dữ liệu đơn hàng khỏi logic tạo đơn hàng:
+A class should represent a single concept or a clearly describable responsibility. For instance, a sales program can separate order data from order-creation logic:
 
 ```java
 // Order.java
@@ -67,7 +67,7 @@ public class Main {
 }
 ```
 
-Các file được đặt theo cấu trúc package tương ứng:
+The files are placed according to the matching package structure:
 
 ```text
 src/
@@ -80,7 +80,7 @@ src/
                 └── OrderService.java
 ```
 
-Với cấu trúc này, có thể biên dịch các file từ thư mục gốc dự án và đặt class file vào thư mục đầu ra:
+With this layout, the files can be compiled from the project root directory and class files placed into an output directory:
 
 ```bash
 javac -d out \
@@ -91,40 +91,40 @@ javac -d out \
 java -cp out com.example.sales.Main
 ```
 
-Việc tách lớp đem lại một số lợi ích thực tế:
+Splitting into classes brings practical benefits:
 
-- Mỗi lớp có một vai trò dễ hiểu, nên thay đổi một quy tắc nghiệp vụ ít ảnh hưởng đến phần khác.
-- Nhiều thành phần có thể dùng chung một kiểu dữ liệu hoặc dịch vụ thông qua API của lớp.
-- Có thể kiểm thử từng lớp độc lập bằng cách truyền các phụ thuộc cần thiết vào constructor hoặc phương thức.
-- Modifier như `private`, `protected` và `public` kiểm soát thành viên nào được truy cập.
+- Each class has an understandable role, so changing one business rule has minimal impact on other parts.
+- Multiple components can share the same data type or service through the class's API.
+- Each class can be tested independently by passing required dependencies into constructors or methods.
+- Modifiers such as `private`, `protected`, and `public` control which members are accessible.
 
-Không nên tạo một lớp cho mọi vài dòng lệnh. Chỉ tách khi một nhóm dữ liệu và hành vi có tên gọi, trách nhiệm hoặc vòng đời riêng; một lớp quá nhỏ và không có ý nghĩa độc lập có thể làm mã khó lần theo hơn.
+Do not create a separate class for every few lines of statements. Extract only when a group of data and behavior has its own name, responsibility, or lifecycle; overly tiny classes without independent meaning can make code harder to trace.
 
-## Dùng package để tạo namespace và ranh giới truy cập
+## Using Packages to Create Namespaces and Access Boundaries
 
-Package nhóm các lớp và interface có liên quan dưới một namespace. Hai lớp có cùng tên đơn giản vẫn có thể tồn tại ở hai package khác nhau, ví dụ `com.example.sales.Order` và `com.example.shipping.Order`. Package cũng hỗ trợ đóng gói: thành viên không ghi modifier truy cập có package access, nghĩa là chỉ mã trong đúng package đó truy cập được.
+Packages group related classes and interfaces under a namespace. Two classes with the same simple name can coexist in different packages, such as `com.example.sales.Order` and `com.example.shipping.Order`. Packages also support encapsulation: members with no access modifier have package access, meaning only code within that exact package can access them.
 
-Một số quy ước hữu ích:
+Several useful conventions:
 
-- Dùng tên chữ thường, thường dựa trên tên miền đảo ngược của tổ chức, chẳng hạn `com.example.sales`.
-- Đặt khai báo `package` ở đầu file nguồn và sắp xếp thư mục theo các thành phần của tên package.
-- Nhóm theo năng lực nghiệp vụ khi các lớp cùng phục vụ một chức năng, ví dụ `com.example.sales.order` và `com.example.sales.invoice`.
-- Giữ API được dùng từ bên ngoài tách biệt với chi tiết triển khai khi có nhu cầu kiểm soát truy cập.
+- Use lowercase names, typically based on the organization's reversed domain name, e.g. `com.example.sales`.
+- Place the `package` declaration at the top of the source file and mirror package name segments in the directory layout.
+- Group by business capability when classes serve the same feature, e.g. `com.example.sales.order` and `com.example.sales.invoice`.
+- Keep externally used APIs separate from implementation details when access control is needed.
 
-Package con không phải là một phần mở rộng quyền truy cập của package cha. Ví dụ, `com.example.sales` và `com.example.sales.order` là hai package riêng; thành viên package access trong package thứ nhất không tự động truy cập được từ package thứ hai.
+A subpackage is not an access extension of its parent package. For example, `com.example.sales` and `com.example.sales.order` are two distinct packages; package-access members in the first are not automatically accessible from the second.
 
-Có thể tổ chức theo lớp kỹ thuật như `controller`, `service`, `repository`, nhưng khi ứng dụng lớn lên, cấu trúc theo năng lực nghiệp vụ thường giúp tìm các phần liên quan dễ hơn. Dù chọn cách nào, hãy giữ các lớp có quan hệ chặt chẽ gần nhau và tránh tạo package chỉ để chứa một vài file không liên quan.
+You can organize by technical layers like `controller`, `service`, `repository`, though as an application grows, structuring by business capability often makes finding related pieces easier. Whichever you choose, keep tightly coupled classes close together and avoid creating packages merely to hold a couple of unrelated files.
 
-## Khi nào cần Java module (JPMS)?
+## When Are Java Modules (JPMS) Needed?
 
-Package tạo namespace và nhóm các kiểu. Java module gom một hoặc nhiều package thành một đơn vị có tên, khai báo rõ phụ thuộc và quyết định package nào được cung cấp cho module khác. JPMS được đưa vào Java từ Java 9 và vẫn là cơ chế ổn định để thiết lập ranh giới phụ thuộc và đóng gói ở cấp ứng dụng hoặc thư viện.
+Packages provide namespaces and group types. A Java module bundles one or more packages into a named unit, explicitly declares dependencies, and decides which packages are exposed to other modules. JPMS was introduced in Java 9 and remains the stable mechanism for enforcing dependency and encapsulation boundaries at application or library scale.
 
-Một module có tên được mô tả bằng file `module-info.java`. Hai chỉ thị quan trọng nhất khi bắt đầu là:
+A named module is described by a `module-info.java` file. The two most important directives when starting are:
 
-- `requires`: khai báo module hiện tại phụ thuộc vào module nào.
-- `exports`: công khai một package để module khác có thể dùng các kiểu `public` và `protected` trong package đó.
+- `requires`: declares which modules the current module depends on.
+- `exports`: exposes a package so other modules can use `public` and `protected` types inside that package.
 
-Ví dụ, tách dịch vụ đơn hàng thành một module và ứng dụng chạy nó thành module khác:
+For example, separating the order service into one module and the application running it into another:
 
 ```text
 modules/
@@ -138,7 +138,7 @@ modules/
     └── com/example/app/Main.java
 ```
 
-Module `com.example.orders` chỉ xuất package API:
+Module `com.example.orders` exports only the API package:
 
 ```java
 // modules/com.example.orders/module-info.java
@@ -147,7 +147,7 @@ module com.example.orders {
 }
 ```
 
-Lớp API có thể sử dụng lớp triển khai trong package nội bộ của cùng module:
+The API class can use the implementation class in the internal package of the same module:
 
 ```java
 // OrderService.java
@@ -175,7 +175,7 @@ public final class OrderRepository {
 }
 ```
 
-Module ứng dụng khai báo phụ thuộc vào module đơn hàng:
+The application module declares its dependency on the orders module:
 
 ```java
 // modules/com.example.app/module-info.java
@@ -197,9 +197,9 @@ public class Main {
 }
 ```
 
-Trong ví dụ này, `com.example.app` có thể dùng `OrderService` vì package `com.example.orders.api` được xuất. Package `com.example.orders.internal` không được xuất nên module ứng dụng không thể truy cập nó, dù lớp `OrderRepository` được khai báo `public`. Bên trong `com.example.orders`, các lớp vẫn có thể dùng package nội bộ đó. Đây là ranh giới đóng gói ở cấp module; `public` tự nó không vượt qua chỉ thị `exports`.
+In this example, `com.example.app` can use `OrderService` because package `com.example.orders.api` is exported. Package `com.example.orders.internal` is not exported, so the application module cannot access it, even though class `OrderRepository` is declared `public`. Inside `com.example.orders`, classes can still use that internal package. This is module-level encapsulation; `public` alone does not bypass the `exports` directive.
 
-Có thể biên dịch và chạy ví dụ bằng module path:
+The example can be compiled and run using the module path:
 
 ```bash
 javac --module-source-path modules -d out \
@@ -209,39 +209,39 @@ java --module-path out \
   -m com.example.app/com.example.app.Main
 ```
 
-Module không cần khai báo `requires java.base` vì mọi module Java thông thường đều có phụ thuộc ngầm định vào module nền tảng này. Chỉ thêm `requires` cho các module mà mã thực sự sử dụng.
+Modules do not need to declare `requires java.base` because every ordinary Java module has an implicit dependency on this foundational module. Only add `requires` for modules that the code actually uses.
 
-`exports` dành cho API mà module khác được phép gọi. `opens` phục vụ quyền truy cập phản chiếu lúc chạy, thường chỉ cần khi framework hoặc thư viện cần đọc thành viên qua reflection. Không nên mở toàn bộ module hoặc xuất package nội bộ nếu ứng dụng không có nhu cầu cụ thể.
+`exports` is for APIs that other modules are allowed to call. `opens` grants reflective access at runtime, usually needed only when frameworks or libraries must inspect members via reflection. Avoid opening an entire module or exporting internal packages unless the application has a specific need.
 
-## Package, module và module của build tool
+## Packages, Modules, and Build-Tool Modules
 
-Ba khái niệm này giải quyết các vấn đề ở những cấp độ khác nhau:
+These three concepts solve problems at different levels:
 
-| Thành phần | Vai trò | Cơ chế chính |
+| Construct | Role | Primary Mechanism |
 | --- | --- | --- |
-| Lớp | Mô hình hóa dữ liệu và hành vi, kiểm soát truy cập thành viên | `class`, `record`, `interface`, modifier truy cập |
-| Package | Tạo namespace, nhóm kiểu liên quan và phạm vi package access | `package`, `import` |
-| Java module (JPMS) | Gom package, khai báo phụ thuộc và kiểm soát API giữa các module | `module-info.java`, `requires`, `exports`, `opens` |
+| Class | Models data and behavior, controls member access | `class`, `record`, `interface`, access modifiers |
+| Package | Creates namespaces, groups related types, and defines package access | `package`, `import` |
+| Java module (JPMS) | Bundles packages, declares dependencies, and controls inter-module APIs | `module-info.java`, `requires`, `exports`, `opens` |
 
-Một module JPMS có thể chứa nhiều package. Ngược lại, một package không phải là module. Ngoài ra, từ “module” trong Maven hoặc Gradle thường chỉ một project con của hệ thống build; project con đó không tự động trở thành named module của JPMS. Chỉ khi có module descriptor và được biên dịch/chạy theo quy tắc module thì nó mới là named module Java.
+A JPMS module can contain multiple packages. Conversely, a package is not a module. Furthermore, the word “module” in Maven or Gradle usually denotes a subproject of the build system; such a subproject does not automatically become a named JPMS module. Only when it has a module descriptor and is compiled/run under module rules is it a named Java module.
 
-Ứng dụng nhỏ vẫn có thể dùng package và chạy trên classpath mà không cần `module-info.java`. Khi không khai báo module descriptor, mã ứng dụng thông thường thuộc unnamed module. Đây là cách chạy hợp lệ hiện nay; không cần thêm JPMS chỉ vì số lượng file tăng lên.
+Small applications can still use packages and run on the classpath without `module-info.java`. When no module descriptor is declared, regular application code belongs to the unnamed module. This remains a valid way to run today; there is no need to add JPMS merely because file counts increase.
 
-## Lộ trình tổ chức khi ứng dụng phát triển
+## Organization Roadmap as an Application Grows
 
-Có thể tiến hành theo từng bước, dựa trên vấn đề thực tế của mã nguồn:
+You can progress step by step, driven by the actual needs of the codebase:
 
-1. **Một chương trình nhỏ:** dùng compact source file nếu mục tiêu là thử ý tưởng hoặc học cú pháp; giữ chương trình độc lập và đơn giản.
-2. **Bắt đầu có nhiều trách nhiệm:** tạo lớp tường minh cho điểm vào, dữ liệu và nghiệp vụ; tách file khi một kiểu cần được tham chiếu hoặc kiểm thử độc lập.
-3. **Bắt đầu có nhiều nhóm chức năng:** đặt các lớp vào package theo namespace và năng lực nghiệp vụ; xác định API cần công khai và giữ chi tiết triển khai ở phạm vi phù hợp.
-4. **Cần ranh giới giữa các thành phần lớn:** nhóm các package liên quan thành named module, khai báo `requires` và chỉ `exports` API cần dùng từ bên ngoài.
-5. **Kiểm tra ranh giới:** biên dịch và chạy trên classpath hoặc module path đúng với cách đóng gói đã chọn; kiểm tra rằng mã tiêu thụ chỉ phụ thuộc vào API được công khai.
+1. **A small program:** use a compact source file if the goal is testing an idea or learning syntax; keep the program standalone and simple.
+2. **Beginning to have multiple responsibilities:** create explicit classes for the entry point, data, and business logic; split files when a type needs to be referenced or tested independently.
+3. **Beginning to have multiple feature groups:** organize classes into packages by namespace and business capability; define APIs to expose publicly and keep implementation details appropriately scoped.
+4. **Needing boundaries between large components:** group related packages into named modules, declare `requires`, and `exports` only APIs intended for external use.
+5. **Verifying boundaries:** compile and run on the classpath or module path matching your chosen packaging; verify that consumer code depends only on exposed APIs.
 
-Không nên tạo một module cho từng lớp hoặc từng package. Một module có ý nghĩa khi nó gom được một nhóm package có tính gắn kết, có API tương đối ổn định và có thể quản lý phụ thuộc như một đơn vị. Nếu chưa cần tính năng đóng gói của JPMS, package cùng classpath thường đã đủ.
+Avoid creating a module per class or per package. A module makes sense when it bundles a cohesive set of packages with a relatively stable API and manageable dependencies as a unit. If JPMS encapsulation features are not yet required, packages with the classpath are usually sufficient.
 
-## Tài liệu tham khảo
+## References
 
-- [Compact Source Files and Instance main Methods — Java SE 25 Language Guide](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): hành vi của compact source file, lớp được khai báo ngầm định và giới hạn của unnamed package/module.
-- [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): trạng thái hoàn tất tính năng trong Java 25.
-- [JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477): trạng thái preview của tính năng trong Java 23.
-- [Java Language Specification, Java SE 25 — Chapter 7: Packages and Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): quy tắc ngôn ngữ cho package và module, gồm `requires`, `exports` và `opens`.
+- [Compact Source Files and Instance main Methods — Java SE 25 Language Guide](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): behavior of compact source files, implicitly declared classes, and unnamed package/module limitations.
+- [JEP 512: Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): finalized feature status in Java 25.
+- [JEP 477: Implicitly Declared Classes and Instance Main Methods (Third Preview)](https://openjdk.org/jeps/477): preview status of the feature in Java 23.
+- [Java Language Specification, Java SE 25 — Chapter 7: Packages and Modules](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): language rules for packages and modules, including `requires`, `exports`, and `opens`.

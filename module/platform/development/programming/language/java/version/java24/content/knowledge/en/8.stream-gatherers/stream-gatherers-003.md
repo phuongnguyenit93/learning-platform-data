@@ -1,18 +1,18 @@
-# Mô hình `Gatherer<T, A, R>` cùng `initializer`, `integrator`, `combiner` và `finisher`
+# The `Gatherer<T, A, R>` Model with `initializer`, `integrator`, `combiner`, and `finisher`
 
-> **Chương: Stream Gatherers — Java 24.** `java.util.stream.Gatherer` và `Stream.gather(...)` được **chuẩn hóa trong Java 24 theo JEP 485**. Chúng tiếp tục có mặt trong API Java 25 và các JDK mới hơn: **không cần `--enable-preview`** để sử dụng Stream Gatherers trên JDK 24+. Bài tập trung vào hợp đồng của bốn thành phần cấu thành một gatherer, cách xử lý trạng thái, dừng sớm, kết hợp kết quả song song và kiểm thử. Tại thời điểm 29/11/2026, JDK 24 non-LTS đã qua giai đoạn cập nhật phổ biến; khi xây dựng dịch vụ mới, nên chọn một bản JDK còn được hỗ trợ (ví dụ JDK 25 LTS) và kiểm thử trên đúng bản phân phối triển khai.
+> **Chapter: Stream Gatherers — Java 24.** `java.util.stream.Gatherer` and `Stream.gather(...)` were **standardized in Java 24 under JEP 485**. They remain present in Java 25 and newer JDK APIs: **`--enable-preview` is not needed** to use Stream Gatherers on JDK 24+. This lesson focuses on the contract of the four components that make up a gatherer, state management, early termination, parallel result combining, and testing. As of 2026-11-29, non-LTS JDK 24 has passed its regular update window; when building new services, choose a still-supported JDK (such as JDK 25 LTS) and test on the exact deployment distribution.
 
-## 1. Gatherer là gì và giải quyết vấn đề nào?
+## 1. What Is a Gatherer and What Problem Does It Solve?
 
-Các thao tác `map`, `filter` và `flatMap` thường đáp ứng tốt việc biến đổi từng phần tử. Nhưng một số phép biến đổi phải **nhớ phần tử đã đọc**, **tạo nhiều hoặc ít đầu ra hơn đầu vào**, **đệm dữ liệu** hoặc **phát kết quả khi nguồn kết thúc**. Stream Gatherers mở rộng chuỗi xử lý bằng một **intermediate operation** có thể tùy biến:
+Operations such as `map`, `filter`, and `flatMap` generally handle per-element transformations well. However, some transformations must **remember previously seen elements**, **produce more or fewer outputs than inputs**, **buffer data**, or **emit results when the source ends**. Stream Gatherers extend the processing pipeline with a customizable **intermediate operation**:
 
 ```java
 Stream<R> result = source.gather(gatherer);
 ```
 
-`gather(...)` trả về một `Stream<R>` mới; nó **không phải terminal operation**. Như các intermediate operation khác, công việc thường được trì hoãn cho tới khi có terminal operation như `toList()`, `count()` hoặc `forEach(...)`.
+`gather(...)` returns a new `Stream<R>`; it is **not a terminal operation**. Like other intermediate operations, work is typically deferred until a terminal operation such as `toList()`, `count()`, or `forEach(...)` runs.
 
-Ví dụ tính năng đã chuẩn hóa:
+Example of the standardized feature:
 
 ```java
 import java.util.List;
@@ -27,37 +27,37 @@ System.out.println(batches);
 // [[1, 2, 3], [4, 5, 6], [7]]
 ```
 
-`windowFixed(3)` phải gom và giữ tối đa ba phần tử trước khi phát một danh sách. Đây là ví dụ rõ ràng về phép biến đổi có **trạng thái và tỉ lệ đầu vào/đầu ra không cố định**.
+`windowFixed(3)` must collect and retain up to three elements before emitting a list. This is a clear example of a transformation with **state and variable input-to-output cardinality**.
 
-### So với các thao tác Stream quen thuộc
+### Comparison with Familiar Stream Operations
 
-| Công cụ | Bản chất | Khi phù hợp |
+| Tool | Nature | When Appropriate |
 | --- | --- | --- |
-| `map` | Thường một đầu vào → một đầu ra | Đổi kiểu, ánh xạ từng giá trị độc lập |
-| `filter` | Giữ hoặc bỏ phần tử | Điều kiện không cần trạng thái giữa các phần tử |
-| `mapMulti` / `flatMap` | Một đầu vào → không/nhiều đầu ra | Mở rộng từng phần tử; không cần trạng thái tích lũy giữa các phần tử |
-| `gather` | Intermediate operation tùy biến; có thể có trạng thái, đệm, dừng sớm, tạo đầu ra cuối | Cửa sổ, prefix scan, batch, xử lý theo chuỗi sự kiện |
-| `collect` / `reduce` | **Terminal operation** | Thu kết quả sau khi kết thúc một stream |
+| `map` | Usually one input → one output | Type conversion, mapping each value independently |
+| `filter` | Keep or drop elements | Conditions requiring no state across elements |
+| `mapMulti` / `flatMap` | One input → zero/many outputs | Expanding each element; no accumulated cross-element state |
+| `gather` | Customizable intermediate operation; can hold state, buffer, stop early, emit final output | Windows, prefix scans, batching, event-sequence processing |
+| `collect` / `reduce` | **Terminal operation** | Gathering results after concluding a stream |
 
-**Nguyên tắc chọn:** nếu `map`/`filter` hoặc một `Gatherers.*` có sẵn đã diễn tả đúng phép biến đổi, ưu tiên chúng. Tự xây dựng `Gatherer` khi cần một quy tắc trung gian đặc thù.
+**Selection rule:** if `map`/`filter` or a built-in `Gatherers.*` already expresses the transformation cleanly, prefer it. Build a custom `Gatherer` when a specialized intermediate rule is required.
 
-## 2. Đọc kiểu generic `Gatherer<T, A, R>`
+## 2. Reading the Generic Type `Gatherer<T, A, R>`
 
-Khai báo API:
+API declaration:
 
 ```java
 public interface Gatherer<T, A, R>
 ```
 
-| Tham số | Nghĩa | Ví dụ khi gom ba số thành một danh sách |
+| Parameter | Meaning | Example Grouping Three Numbers into a List |
 | --- | --- | --- |
-| `T` | Kiểu **phần tử đầu vào** nhận từ upstream | `Integer` |
-| `A` | Kiểu **trạng thái trung gian** của gatherer, có thể mutable | `ArrayList<Integer>` |
-| `R` | Kiểu **phần tử đầu ra** đẩy xuống downstream | `List<Integer>` |
+| `T` | Type of **input elements** received from upstream | `Integer` |
+| `A` | Type of **intermediate state** of the gatherer, may be mutable | `ArrayList<Integer>` |
+| `R` | Type of **output elements** pushed downstream | `List<Integer>` |
 
-Ở đây `A` không phải accumulator của `Collector` và **không mặc định là kết quả cuối**. Nó là dữ liệu nội bộ mà các hàm của gatherer phối hợp sử dụng.
+Here `A` is not the accumulator of a `Collector` and is **not by default the final result**. It is internal data used cooperatively by the gatherer's functions.
 
-Các phương thức cốt lõi và chữ ký khái niệm:
+Core methods and conceptual signatures:
 
 ```java
 Supplier<A> initializer();
@@ -69,32 +69,32 @@ BinaryOperator<A> combiner();
 BiConsumer<A, Gatherer.Downstream<? super R>> finisher();
 ```
 
-`integrator()` là thành phần **bắt buộc**. Ba thành phần còn lại có giá trị mặc định hợp lệ cho một số loại gatherer: **không có trạng thái**, **không cho xử lý song song** hoặc **không cần đầu ra cuối**.
+`integrator()` is the **required** component. The other three have valid defaults for certain gatherer kinds: **stateless**, **sequential-only**, or **no final output needed**.
 
-### Bốn thành phần phối hợp
+### How the Four Components Work Together
 
 ```mermaid
 flowchart LR
-    S["Nguồn Stream<T>"] --> INI["initializer()<br/>Tạo trạng thái A"]
-    INI --> INT["integrator(A, T, downstream)<br/>Nhận từng phần tử; có thể push R"]
-    INT --> CMB["combiner(A, A)<br/>Chỉ khi có kết hợp các phân vùng"]
-    CMB --> FIN["finisher(A, downstream)<br/>Xử lý state cuối"]
+    S["Source Stream<T>"] --> INI["initializer()<br/>Create state A"]
+    INI --> INT["integrator(A, T, downstream)<br/>Receive each element; may push R"]
+    INT --> CMB["combiner(A, A)<br/>Only when combining partitions"]
+    CMB --> FIN["finisher(A, downstream)<br/>Handle final state"]
     FIN --> OUT["Stream<R> → terminal operation"]
 ```
 
-Sơ đồ minh họa **vai trò logic**, không khẳng định mọi lần chạy đều gọi đúng một lần mỗi hàm. Trong xử lý tuần tự, không cần gọi `combiner`; trong xử lý song song có thể có nhiều lần `initializer`/`integrator`/`combiner`; một số thành phần mặc định có thể được bỏ qua.
+The diagram illustrates **logical roles**, not a claim that every execution calls each function exactly once. In sequential execution, `combiner` need not be called; in parallel execution, there may be multiple calls to `initializer`/`integrator`/`combiner`; default components may be skipped.
 
-## 3. `initializer()`: tạo trạng thái độc lập
+## 3. `initializer()`: Creating Independent State
 
-Chữ ký:
+Signature:
 
 ```java
 Supplier<A> initializer()
 ```
 
-Hàm này tạo **trạng thái ban đầu** cho phép gather. Với gatherer có trạng thái, kết quả từ `Supplier.get()` phải là một state mới, độc lập cho mỗi lần khởi tạo mà runtime yêu cầu.
+This function creates the **initial state** for a gather operation. For stateful gatherers, the result of `Supplier.get()` must be a fresh, independent state for every initialization requested by the runtime.
 
-Ví dụ:
+Example:
 
 ```java
 final class RunningState {
@@ -105,25 +105,25 @@ final class RunningState {
 java.util.function.Supplier<RunningState> initializer = RunningState::new;
 ```
 
-Khi xử lý luồng tuần tự, một state có thể được dùng xuyên suốt các lần `integrate`. Khi xử lý song song, có thể có **nhiều state**, mỗi state được dùng để xử lý một phân vùng độc lập.
+When processing a stream sequentially, a single state may be used across `integrate` calls. When processing in parallel, **multiple states** may exist, each used to process an independent partition.
 
-### State có thể chứa gì?
+### What Can State Contain?
 
-- Dữ liệu đếm, tổng, accumulator, bộ đệm cửa sổ.
-- Bản ghi các giá trị gần nhất cần cho logic dựa trên lịch sử.
-- Bất kỳ dữ liệu cần tồn tại **giữa các lần `integrate` của cùng một phân vùng**.
+- Counters, totals, accumulators, window buffers.
+- Records of recent values needed for history-based logic.
+- Any data that needs to persist **between `integrate` calls within the same partition**.
 
-Các thực hành cần tránh:
+Practices to avoid:
 
-- **Không trả về cùng một `ArrayList` hoặc state singleton** cho tất cả lần gọi initializer: như vậy các phân vùng có thể dùng chung bộ nhớ mutable.
-- **Không lưu state vào field toàn cục** để các lần gọi `stream.gather(...)` sau tiếp tục dùng lại một cách vô tình.
-- **Không giữ tham chiếu state mà runtime cung cấp** để một thread bên ngoài truy cập. Hợp đồng Gatherer yêu cầu các state được quản lý nội bộ qua callback.
+- **Do not return the same `ArrayList` or singleton state** across all initializer calls: doing so lets partitions share mutable memory.
+- **Do not store state in global fields** so subsequent `stream.gather(...)` calls unintentionally reuse it.
+- **Do not retain references to runtime-provided state** for external thread access. The Gatherer contract requires state to be managed internally via callbacks.
 
-Nếu phép biến đổi **không cần trạng thái**, `defaultInitializer()` trả về cơ chế mặc định đánh dấu gatherer là *stateless*. Các factory `Gatherer.of(...) / ofSequential(...)` dạng không có `Supplier` sử dụng kiểu state `Void`, thường được biểu diễn bằng `null` và có thể tối ưu bỏ thao tác khởi tạo.
+If the transformation is **stateless**, `defaultInitializer()` returns the default mechanism marking the gatherer as *stateless*. Factories `Gatherer.of(...)` / `ofSequential(...)` without a `Supplier` use state type `Void`, typically represented as `null`, allowing initialization overhead to be optimized away.
 
-## 4. `integrator()`: nhận đầu vào, cập nhật state, phát đầu ra
+## 4. `integrator()`: Receiving Input, Updating State, Emitting Output
 
-Chữ ký trọng tâm:
+Core signature:
 
 ```java
 boolean integrate(
@@ -132,55 +132,55 @@ boolean integrate(
         Gatherer.Downstream<? super R> downstream);
 ```
 
-`integrator` được gọi khi gatherer nhận một phần tử `T`. Mỗi lần gọi có thể:
+`integrator` is called when the gatherer receives an element `T`. Each invocation can:
 
-1. Đọc/cập nhật `state`.
-2. **Không phát, phát một, hoặc phát nhiều** phần tử `R` bằng `downstream.push(...)`.
-3. Trả về `true` nếu sẵn sàng nhận thêm đầu vào, hoặc **`false` nếu muốn dừng việc tiêu thụ upstream**.
+1. Read/update `state`.
+2. Emit **zero, one, or many** elements `R` via `downstream.push(...)`.
+3. Return `true` if ready for more input, or **`false` to stop consuming from upstream**.
 
-Đây là khác biệt quan trọng với `map`: một lần `integrate` không nhất thiết tương ứng một giá trị đầu ra.
+This is an important distinction from `map`: one `integrate` call does not necessarily correspond to one output value.
 
-### Hai giá trị `boolean` rất dễ nhầm
+### Two Easily Confused `boolean` Values
 
-| Vị trí | `true` | `false` |
+| Location | `true` | `false` |
 | --- | --- | --- |
-| Giá trị trả về từ **`integrator.integrate(...)`** | Gatherer vẫn muốn nhận thêm đầu vào | Yêu cầu dừng đọc thêm upstream (short-circuit) |
-| Giá trị trả về từ **`downstream.push(value)`** | Downstream còn nhận thêm kết quả | Downstream không nhận thêm kết quả; cần ngừng push |
+| Return value from **`integrator.integrate(...)`** | Gatherer still wants more input | Requests stopping upstream consumption (short-circuit) |
+| Return value from **`downstream.push(value)`** | Downstream still accepts more results | Downstream accepts no more results; stop pushing |
 
-Cách viết thường dùng với một đầu ra:
+Common idiom for a single output:
 
 ```java
 return downstream.push(value);
 ```
 
-Nhờ đó, nếu downstream đã đủ dữ liệu (ví dụ `limit(2)`), integrator có thể dừng tiêu thụ upstream. Nếu chưa có đầu ra cần phát, thường trả về `true`.
+Thus, if downstream already has enough data (e.g., `limit(2)`), the integrator can stop consuming upstream. When no output needs to be emitted yet, it typically returns `true`.
 
-**`downstream.isRejecting()`** là phép kiểm tra *best-effort* để biết downstream đã từ chối kết quả chưa. Giá trị `true` có thể dùng để tránh công việc thừa; `false` **không cam kết** rằng lần `push` kế tiếp chắc chắn được nhận.
+**`downstream.isRejecting()`** is a *best-effort* check for whether downstream has already rejected further results. Returning `true` can help skip unnecessary work; `false` **does not guarantee** the next `push` call will be accepted.
 
-### Không được cất giữ `Downstream`
+### Do Not Retain `Downstream`
 
-Tham số `downstream` chỉ hợp lệ trong callback đang thực thi. Không giữ nó trong state để phát kết quả bất đồng bộ sau khi callback đã trả về; không cung cấp tham chiếu này cho thread khác. Dùng `finisher` khi cần phát phần còn lại **sau khi upstream kết thúc**.
+The `downstream` parameter is valid only during the active callback. Do not store it in state to push results asynchronously after the callback returns; do not pass this reference to another thread. Use `finisher` when remaining output must be emitted **after upstream ends**.
 
-### `Integrator.Greedy` khác gì integrator thông thường?
+### How Does `Integrator.Greedy` Differ from a Regular Integrator?
 
-`Gatherer.Integrator.ofGreedy(...)` đánh dấu một integrator **không tự tạo điều kiện dừng upstream**, ngoài việc chuyển tiếp việc downstream từ chối nhận kết quả. Runtime có thể tối ưu nhờ hợp đồng này.
+`Gatherer.Integrator.ofGreedy(...)` marks an integrator that **never initiates upstream termination itself**, beyond propagating downstream's refusal of further results. The runtime can optimize based on this contract.
 
-- **Phù hợp:** tích lũy tổng, tính prefix scan tiếp tục cho tới khi downstream dừng.
-- **Không phù hợp:** “dừng khi gặp bản ghi lỗi”, “chỉ lấy các phần tử trước dấu kết thúc”. Trong hai tình huống đó, dùng integrator thường để chủ động trả `false`.
+- **Suitable:** summing totals, computing prefix scans continuing until downstream stops.
+- **Unsuitable:** “stop when hitting an error record”, “take elements only before a sentinel”. In those cases, use a standard integrator so it can actively return `false`.
 
-Không được đánh dấu `Greedy` cho một integrator chủ ý dừng trước khi hết dữ liệu, vì runtime được phép **bỏ qua giá trị trả về** của greedy integrator.
+Never mark an integrator as `Greedy` if it intends to stop before exhausting input, because the runtime is permitted to **ignore the return value** of a greedy integrator.
 
-## 5. `combiner()`: kết hợp hai state khi thực thi song song
+## 5. `combiner()`: Merging Two States in Parallel Execution
 
-Chữ ký:
+Signature:
 
 ```java
 BinaryOperator<A> combiner()
 ```
 
-Khi stream được chia thành nhiều phân vùng, mỗi phân vùng có state `A` riêng. `combiner` nhận **hai state đã được tích lũy** và trả về một state đại diện cho kết quả tổng hợp.
+When a stream is split into multiple partitions, each partition has its own state `A`. `combiner` receives **two accumulated states** and returns one state representing the combined result.
 
-Ví dụ với state chứa `sum` và `count`:
+Example with state holding `sum` and `count`:
 
 ```java
 (left, right) -> {
@@ -190,41 +190,41 @@ Ví dụ với state chứa `sum` và `count`:
 }
 ```
 
-Đây là phép kết hợp phù hợp cho phép tính **tổng và số lượng** khi không tràn số: kết quả không phụ thuộc cách nhóm các phân vùng. `combiner` chỉ ghép **state**, không nhận `Downstream` nên **không phát đầu ra trực tiếp**.
+This is a valid combine operation for **sum and count** assuming no overflow: the result does not depend on how partitions were grouped. `combiner` only merges **state**, receives no `Downstream`, and therefore **cannot emit output directly**.
 
-### Quy tắc an toàn của combiner
+### Safety Rules for Combiners
 
-1. **Tính kết hợp (*associativity*)**: phép ghép phải giữ cùng kết quả khi thay đổi cách nhóm. Nên có một state trung tính từ `initializer`.
-2. **Bảo toàn ý nghĩa thứ tự** nếu nghiệp vụ phụ thuộc encounter order. Ghép sai thứ tự có thể làm lệch cửa sổ hoặc chuỗi thời gian.
-3. **Không giả định kích thước hoặc số phân vùng**: số lần gọi `combiner` là lựa chọn của runtime.
-4. **Không dùng shared mutable state** giữa các phân vùng. Phép ghép có thể sửa `left` rồi trả nó về, miễn không để trạng thái thoát ra ngoài.
-5. **Không tự gán combiner giả** chỉ để bật parallel. Nếu không có quy tắc ghép đúng, hãy dùng gatherer tuần tự.
+1. **Associativity:** merging must yield the same result regardless of parenthesization across three partitions. There should be an identity state produced by `initializer`.
+2. **Preserve ordering semantics** if business logic depends on encounter order. Wrong merge order can skew windows or time series.
+3. **Never assume partition sizes or counts:** how many times `combiner` is invoked is up to the runtime.
+4. **Avoid shared mutable state** across partitions. Merging may mutate `left` and return it, provided state does not escape.
+5. **Do not supply a dummy combiner** just to enable parallelism. If no valid merge rule exists, use a sequential gatherer.
 
-Nếu `combiner()` trả về **`Gatherer.defaultCombiner()`**, runtime **chỉ được thực thi gatherer đó theo chế độ tuần tự**. Lệnh `source.parallel().gather(sequentialGatherer)` **không làm gatherer tự trở nên parallelizable**. Toàn pipeline vẫn có các đặc điểm riêng; điều cốt lõi là giai đoạn gather có hợp đồng tuần tự.
+If `combiner()` returns **`Gatherer.defaultCombiner()`**, the runtime **must execute that gatherer sequentially**. Calling `source.parallel().gather(sequentialGatherer)` **does not automatically make the gatherer parallelizable**. The pipeline as a whole still has its own characteristics; the key point is that the gather stage has a sequential contract.
 
-Đó là lý do Java cung cấp hai hướng factory rõ ràng:
+That is why Java provides two distinct factory directions:
 
 ```java
 Gatherer.ofSequential(initializer, integrator, finisher);
-// Không cung cấp combiner; gatherer phải xử lý tuần tự.
+// No combiner provided; the gatherer must execute sequentially.
 
 Gatherer.of(initializer, integrator, combiner, finisher);
-// Có combiner; có thể đánh giá gatherer theo các phân vùng song song.
+// Combiner provided; the gatherer can be evaluated across parallel partitions.
 ```
 
-**Có combiner không bảo đảm nhanh hơn.** Việc chia dữ liệu, giữ state riêng và ghép lại đều tốn chi phí. Đo hiệu năng bằng dữ liệu thật trước khi chọn parallel.
+**Having a combiner does not guarantee faster execution.** Splitting data, maintaining separate states, and merging them all incur overhead. Benchmark on real data before choosing parallel execution.
 
-## 6. `finisher()`: xử lý state cuối và phát dữ liệu còn lại
+## 6. `finisher()`: Handling Final State and Flushing Remaining Data
 
-Chữ ký:
+Signature:
 
 ```java
 BiConsumer<A, Gatherer.Downstream<? super R>> finisher()
 ```
 
-Một integrator có thể **giữ lại đầu ra trong buffer** cho đến khi đủ điều kiện. Khi upstream kết thúc hoặc giai đoạn gather hoàn tất, `finisher` cho phép xử lý state cuối và phát phần còn lại.
+An integrator may **buffer output** until a condition is met. When upstream ends or the gather stage completes, `finisher` handles the final state and emits remaining elements.
 
-Ví dụ logic:
+Example logic:
 
 ```java
 (state, downstream) -> {
@@ -234,15 +234,15 @@ Ví dụ logic:
 }
 ```
 
-Nếu đầu vào có 7 phần tử và kích thước batch là 3, integrator phát hai batch `[1,2,3]`, `[4,5,6]`, còn `finisher` phát `[7]`.
+If input has 7 elements and batch size is 3, integrator emits two batches `[1,2,3]` and `[4,5,6]`, while `finisher` emits `[7]`.
 
-**Finisher không phải `collect`:** `gather` vẫn là intermediate operation; đầu ra từ finisher đi vào các giai đoạn Stream phía sau. Finisher chỉ chạy khi pipeline thực sự được đánh giá, và đầu ra có thể bị downstream từ chối nếu một thao tác như `limit` đã đủ kết quả. Không dùng side effect ở finisher làm tín hiệu chắc chắn rằng tất cả nguồn đã được tiêu thụ.
+**Finisher is not `collect`:** `gather` remains an intermediate operation; outputs from finisher flow into downstream Stream stages. Finisher runs only if the pipeline is actually evaluated, and its output may be rejected by downstream if an operation like `limit` already has enough elements. Do not use side effects in finisher as proof that all source elements were consumed.
 
-Khi không cần hành động cuối, `Gatherer.defaultFinisher()` là cơ chế mặc định; runtime có thể bỏ qua bước gọi finisher đó. Với gatherer song song, finisher nhận **state cuối sau các bước kết hợp**.
+When no final action is needed, `Gatherer.defaultFinisher()` serves as the default; the runtime may skip invoking that finisher. For parallel gatherers, finisher receives the **final state after all combine steps**.
 
-## 7. Ví dụ 1 — Gom batch: initializer, integrator và finisher
+## 7. Example 1 — Batching: Initializer, Integrator, and Finisher
 
-Tạo **`BatchGathererDemo.java`**. Mục tiêu: tự viết một gatherer tuần tự để nhìn rõ vòng đời của state. Trong ứng dụng thật, `Gatherers.windowFixed(...)` thường là cách ngắn gọn hơn.
+Create **`BatchGathererDemo.java`**. Goal: write a sequential gatherer manually to observe the state lifecycle clearly. In real applications, `Gatherers.windowFixed(...)` is usually more concise.
 
 ```java
 import java.util.ArrayList;
@@ -254,23 +254,23 @@ public class BatchGathererDemo {
 
     static Gatherer<Integer, ArrayList<Integer>, List<Integer>> batches(int size) {
         if (size < 1) {
-            throw new IllegalArgumentException("size phải >= 1");
+            throw new IllegalArgumentException("size must be >= 1");
         }
 
         return Gatherer
                 .<Integer, ArrayList<Integer>, List<Integer>>ofSequential(
-                ArrayList::new, // initializer: một buffer riêng
+                ArrayList::new, // initializer: a dedicated buffer
 
                 (buffer, value, downstream) -> { // integrator
                     buffer.add(value);
 
                     if (buffer.size() == size) {
                         List<Integer> snapshot = List.copyOf(buffer);
-                        buffer.clear(); // buffer vẫn thuộc state nội bộ
+                        buffer.clear(); // buffer stays internal state
                         return downstream.push(snapshot);
                     }
 
-                    return true; // chưa đủ một batch
+                    return true; // batch not yet full
                 },
 
                 (buffer, downstream) -> { // finisher
@@ -292,51 +292,51 @@ public class BatchGathererDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 24**:
+Compile and run with **JDK 24**:
 
 ```sh
 javac --release 24 BatchGathererDemo.java
 java BatchGathererDemo
 ```
 
-Hoặc dùng **JDK 25**, vẫn không cần preview:
+Or using **JDK 25**, still without preview flags:
 
 ```sh
 javac --release 25 BatchGathererDemo.java
 java BatchGathererDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3], [4, 5, 6], [7]]
 ```
 
-### Đọc lại quá trình thực thi
+### Tracing Execution
 
-| Phần tử đầu vào | Nội dung buffer sau xử lý | Kết quả mới được phát |
+| Input Element | Buffer Contents After Step | Newly Emitted Result |
 | --- | --- | --- |
-| 1 | `[1]` | Chưa phát |
-| 2 | `[1,2]` | Chưa phát |
-| 3 | Xóa sau khi chụp `[1,2,3]` | `[1,2,3]` |
-| 4 | `[4]` | Chưa phát |
-| 5 | `[4,5]` | Chưa phát |
-| 6 | Xóa sau khi chụp `[4,5,6]` | `[4,5,6]` |
-| 7 | `[7]` | Chưa phát |
-| Kết thúc | Finisher chụp buffer còn lại | `[7]` |
+| 1 | `[1]` | None yet |
+| 2 | `[1,2]` | None yet |
+| 3 | Cleared after snapshotting `[1,2,3]` | `[1,2,3]` |
+| 4 | `[4]` | None yet |
+| 5 | `[4,5]` | None yet |
+| 6 | Cleared after snapshotting `[4,5,6]` | `[4,5,6]` |
+| 7 | `[7]` | None yet |
+| End | Finisher snapshots remaining buffer | `[7]` |
 
-- **`initializer`**: cấp `ArrayList` riêng cho lần gather.
-- **`integrator`**: gom dữ liệu, phát một `List<Integer>` mỗi khi đủ `size`.
-- **`combiner`**: **không có** (factory `ofSequential`), vì việc tạo batch phụ thuộc thứ tự và ranh giới của dữ liệu đầu vào.
-- **`finisher`**: phát batch cuối còn thiếu phần tử.
+- **`initializer`**: allocates an independent `ArrayList` for the gather execution.
+- **`integrator`**: collects elements and emits a `List<Integer>` whenever `size` is reached.
+- **`combiner`**: **absent** (`ofSequential` factory), because batching depends on input order and boundaries.
+- **`finisher`**: emits the final incomplete batch.
 
-`List.copyOf(buffer)` tạo snapshot không thể chỉnh sửa, tránh lỗi **đầu ra trỏ vào cùng buffer đã bị `clear()`**. Dữ liệu ví dụ đều không `null`; `List.copyOf` không chấp nhận phần tử `null`.
+`List.copyOf(buffer)` creates an unmodifiable snapshot, preventing the bug where **emitted output points to the same buffer that subsequently gets `clear()`ed**. Sample inputs are non-null; `List.copyOf` rejects `null` elements.
 
-## 8. Ví dụ 2 — Đủ bốn thành phần để chạy song song
+## 8. Example 2 — All Four Components for Parallel Execution
 
-Một phép **đếm + tính tổng** là ứng viên minh họa phù hợp cho gatherer song song vì state của các phân vùng có thể ghép đúng bằng phép cộng.
+A **count + sum** operation is a good candidate to demonstrate a parallel gatherer because partition states merge cleanly via addition.
 
-Tạo **`StatsGathererDemo.java`**:
+Create **`StatsGathererDemo.java`**:
 
 ```java
 import java.util.List;
@@ -355,21 +355,21 @@ public class StatsGathererDemo {
                 Stats::new, // 1. initializer
 
                 Gatherer.Integrator.ofGreedy((state, value, downstream) -> {
-                    // 2. integrator: tích lũy, chưa phát dữ liệu
+                    // 2. integrator: accumulate, emit nothing yet
                     state.count++;
                     state.sum += value;
-                    return true; // không tự short-circuit
+                    return true; // do not self short-circuit
                 }),
 
                 (left, right) -> {
-                    // 3. combiner: ghép state của hai phân vùng
+                    // 3. combiner: merge two partition states
                     left.count += right.count;
                     left.sum += right.sum;
                     return left;
                 },
 
                 (state, downstream) -> {
-                    // 4. finisher: phát kết quả từ state đã hợp nhất
+                    // 4. finisher: emit result from merged state
                     if (!downstream.isRejecting()) {
                         downstream.push("count=" + state.count + ", sum=" + state.sum);
                     }
@@ -389,26 +389,26 @@ public class StatsGathererDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 24 trở lên:
+Compile/run with JDK 24 or later:
 
 ```sh
 javac --release 24 StatsGathererDemo.java
 java StatsGathererDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 [count=5, sum=15]
 ```
 
-Số phân vùng và thứ tự gọi `combiner` **không cố định**; phép cộng count/sum cho ra cùng giá trị. Vì dữ liệu được phát **một lần trong finisher** trên state cuối, kết quả là một chuỗi tổng hợp. Nếu đây là bài toán chỉ cần một aggregate terminal, `summaryStatistics()`, `reduce` hoặc `collect` có thể ngắn hơn; mục đích ví dụ là giải thích đầy đủ **bốn callback** của Gatherer.
+Partition count and `combiner` invocation order are **unspecified**; count/sum addition yields the same value regardless. Because data is emitted **once in finisher** from the final state, the result is one summary string. If only a single terminal aggregate is needed, `summaryStatistics()`, `reduce`, or `collect` can be shorter; this example's goal is to explain all **four callbacks** of a Gatherer.
 
-**Giới hạn kiểu số:** `long sum` có thể tràn với dữ liệu cực lớn. Nếu bài toán yêu cầu tổng chính xác trong mọi miền đầu vào, dùng `Math.addExact` kèm xử lý lỗi hoặc kiểu `BigInteger`.
+**Numeric type limits:** `long sum` can overflow on extremely large inputs. If exact sums across arbitrary input ranges are required, use `Math.addExact` with error handling or `BigInteger`.
 
-## 9. Ví dụ 3 — Dừng sớm và cách `integrator` trả `false`
+## 9. Example 3 — Early Termination and How `integrator` Returns `false`
 
-Với bài toán “lấy tất cả giá trị không âm **cho đến giá trị âm đầu tiên**”, có thể tạo gatherer không có trạng thái:
+For the task “take all non-negative values **until the first negative value**”, you can create a stateless gatherer:
 
 ```java
 import java.util.List;
@@ -420,7 +420,7 @@ public class StopGathererDemo {
         return Gatherer.<Integer, Integer>ofSequential(
                 (unused, number, downstream) -> {
                     if (number < 0) {
-                        return false; // chủ động dừng upstream
+                        return false; // actively stop upstream
                     }
                     return downstream.push(number);
                 }
@@ -437,42 +437,42 @@ public class StopGathererDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [2, 4]
 ```
 
-- `A = Void` vì không cần state tích lũy.
-- `ofSequential` áp dụng đúng thứ tự gặp phần tử (*encounter order*), cần thiết để xác định “âm đầu tiên”.
-- Integrator thông thường được phép trả `false` **do điều kiện nghiệp vụ**. **Không dùng `ofGreedy`** cho trường hợp này.
+- `A = Void` because no accumulated state is needed.
+- `ofSequential` follows *encounter order*, required to identify “the first negative”.
+- A regular integrator is allowed to return `false` **on a business condition**. **Do not use `ofGreedy`** here.
 
-`filter(n -> n >= 0)` không tương đương: `filter` sẽ bỏ `-1` rồi vẫn nhận `8, 10`, còn gatherer dừng toàn bộ phép tiêu thụ tại `-1`.
+`filter(n -> n >= 0)` is not equivalent: `filter` skips `-1` and still accepts `8, 10`, whereas the gatherer stops consumption altogether at `-1`.
 
-## 10. Chọn `ofSequential`, `of` và API dựng sẵn
+## 10. Choosing `ofSequential`, `of`, and Built-in APIs
 
-| Cách tạo | Trạng thái | Song song hóa gatherer | Dùng khi |
+| Creation Method | State | Parallelizes Gatherer? | When to Use |
 | --- | --- | --- | --- |
-| `Gatherer.ofSequential(integrator)` | Không cần state (`Void`) | Không | Điều kiện dừng sớm theo thứ tự |
-| `Gatherer.ofSequential(initializer, integrator)` | Có state | Không | Prefix scan, phép biến đổi cần lịch sử |
-| `Gatherer.ofSequential(initializer, integrator, finisher)` | Có state; có đầu ra cuối | Không | Window/batch có phần dư |
-| `Gatherer.of(integrator)` | Không cần state | Có thể | Phép biến đổi stateless, phù hợp xử lý phân vùng |
-| `Gatherer.of(initializer, integrator, combiner, finisher)` | Có state; có phép ghép hợp lệ | Có thể | Aggregate song song phát kết quả cuối |
-| `Gatherers.*` | Do thư viện quản lý | Theo từng gatherer | Khi đã có chức năng đúng nhu cầu |
+| `Gatherer.ofSequential(integrator)` | Stateless (`Void`) | No | Ordered early-stop conditions |
+| `Gatherer.ofSequential(initializer, integrator)` | Stateful | No | Prefix scans, history-dependent transforms |
+| `Gatherer.ofSequential(initializer, integrator, finisher)` | Stateful; final output | No | Windows/batches with trailing remainder |
+| `Gatherer.of(integrator)` | Stateless | Possible | Stateless transformations suited for partition processing |
+| `Gatherer.of(initializer, integrator, combiner, finisher)` | Stateful; valid merge | Possible | Parallel aggregates emitting final results |
+| `Gatherers.*` | Library-managed | Per gatherer | Whenever built-in functionality matches the need |
 
-Từ Java 24, `java.util.stream.Gatherers` cung cấp:
+Since Java 24, `java.util.stream.Gatherers` provides:
 
-- **`windowFixed(n)`**: các batch kích thước cố định; batch cuối có thể nhỏ hơn `n`.
-- **`windowSliding(n)`**: các cửa sổ trượt theo encounter order.
-- **`scan(initial, scanner)`**: tích lũy prefix, phát kết quả sau mỗi phần tử.
-- **`fold(initial, folder)`**: tích lũy như reduction, phát kết quả của phép fold ở cuối.
-- **`mapConcurrent(maxConcurrency, mapper)`**: biến đổi đồng thời bằng **virtual threads** với giới hạn concurrency, đồng thời duy trì encounter order của stream theo hợp đồng API.
+- **`windowFixed(n)`**: fixed-size batches; the last batch may be smaller than `n`.
+- **`windowSliding(n)`**: sliding windows in encounter order.
+- **`scan(initial, scanner)`**: prefix accumulation emitting a result after each element.
+- **`fold(initial, folder)`**: reduction-like accumulation emitting the folded result at the end.
+- **`mapConcurrent(maxConcurrency, mapper)`**: executes mappers concurrently using **virtual threads** with bounded concurrency while maintaining the stream's encounter order per the API contract.
 
-Đừng nhầm **`mapConcurrent`** (thực thi mapper đồng thời với virtual threads) với việc chỉ gọi **`parallel()`** trên stream. Đây là hai cơ chế khác nhau. Chỉ dùng mapper có hành vi an toàn khi chạy đồng thời; giới hạn `maxConcurrency` tránh tạo tải ngoài dự kiến, và cần xác minh khả năng hủy, lỗi và thứ tự kết quả khi tích hợp I/O.
+Do not confuse **`mapConcurrent`** (concurrent mapper execution with virtual threads) with simply calling **`parallel()`** on a stream. They are two distinct mechanisms. Use only concurrency-safe mappers; bound `maxConcurrency` to avoid unexpected load, and verify cancellation, errors, and result ordering when integrating I/O.
 
-### Kết hợp Gatherer
+### Composing Gatherers
 
-Có thể tạo chuỗi biến đổi:
+You can chain transformations:
 
 ```java
 var output = Stream.of(1, 2, 3, 4)
@@ -483,68 +483,68 @@ var output = Stream.of(1, 2, 3, 4)
 // [[1, 3], [6, 10]]
 ```
 
-Hoặc xây một gatherer tổng hợp bằng `gatherer1.andThen(gatherer2)` nếu kiểu đầu ra của bước 1 tương thích đầu vào bước 2. Runtime **có thể**, nhưng không bắt buộc, gộp các giai đoạn liên tiếp để tối ưu. Không dựa vào việc callback được gọi số lần cố định để xác định đúng sai.
+Or build a composite gatherer via `gatherer1.andThen(gatherer2)` if the output type of step 1 matches the input type of step 2. The runtime **may**, though is not required to, fuse consecutive stages for optimization. Never rely on a fixed number of callback invocations to determine correctness.
 
-## 11. Quy tắc tương thích và an toàn triển khai
+## 11. Compatibility and Deployment Safety Rules
 
-### API chuẩn và giới hạn phiên bản
+### Standard API and Version Boundaries
 
-**JEP 485 là tính năng final trong Java 24.** Những phiên bản trước đó có các đợt **preview** (Java 22, Java 23), nhưng cờ preview của các bản cũ không phải yêu cầu của API chính thức Java 24. Trên JDK 24, 25, 26 và 27, `Gatherer` là API chuẩn; không cần `javac --enable-preview` hoặc `java --enable-preview` **chỉ để gọi `Stream.gather`**.
+**JEP 485 is a final feature in Java 24.** Earlier releases had **preview** rounds (Java 22, Java 23), but those older preview flags are not required by the official Java 24 API. On JDK 24, 25, 26, and 27, `Gatherer` is a standard API; neither `javac --enable-preview` nor `java --enable-preview` is needed **just to call `Stream.gather`**.
 
-Một số trang nội dung hướng dẫn JDK 24 có thể vẫn gắn nhãn “preview” do chưa cập nhật câu chú thích; khi phân biệt trạng thái, **ưu tiên JEP 485, release notes và Javadoc Java SE 24**. Các trang Javadoc chính thức ghi `Since: 24` cho API final.
+Some JDK 24 tutorial pages may still display a “preview” label due to unupdated notes; when verifying status, **prioritize JEP 485, release notes, and Java SE 24 Javadoc**. Official Javadoc pages mark the final API with `Since: 24`.
 
-**Đừng suy ra khả năng chạy từ JDK biên dịch:** mã có `Stream.gather` không thể chạy trên một runtime Java 21 chưa có API đó. Nếu ứng dụng bắt buộc chạy Java 21, hãy duy trì giải pháp tương thích như `map`/`flatMap`/`Collector` hoặc biến đổi tuần tự rõ ràng; `javac --release 21` sẽ giúp phát hiện việc gọi API chưa xuất hiện trong Java 21.
+**Do not infer runtime capability from the compiler JDK:** code using `Stream.gather` cannot run on a Java 21 runtime lacking that API. If an application must run on Java 21, maintain a compatible solution such as `map`/`flatMap`/`Collector` or explicit sequential transforms; `javac --release 21` will catch calls to APIs not yet present in Java 21.
 
-### Giữ hợp đồng callback
+### Upholding Callback Contracts
 
-- **Mỗi state thuộc một lần đánh giá/phân vùng** và phải được quản lý bởi Gatherer; không giữ nó ngoài callback.
-- **Không giữ `Downstream`** hoặc đẩy kết quả từ thread riêng sau khi `integrate`/`finish` kết thúc.
-- **Không chia sẻ mutable buffer** giữa các kết quả đầu ra; chụp snapshot khi phát dữ liệu.
-- **Không dựa vào số lần gọi `initializer`/`combiner`** hoặc giả định input luôn được đọc hết. `limit`, `findFirst` và integrator có thể dừng sớm.
-- **Không dùng combiner thiếu tính kết hợp** chỉ để “ép” chạy song song.
-- **Không dùng `Greedy` khi có điều kiện dừng nghiệp vụ**.
-- **Xử lý ngoại lệ** trong callback có chủ đích. Nếu `integrator` hoặc `finisher` ném ngoại lệ, pipeline có thể kết thúc trước khi phát hết kết quả.
+- **Each state belongs to a single evaluation/partition** and must be managed by the Gatherer; do not retain it outside callbacks.
+- **Do not keep `Downstream`** or push results from a separate thread after `integrate`/`finish` completes.
+- **Do not share mutable buffers** across emitted outputs; take a snapshot before emitting.
+- **Do not rely on `initializer`/`combiner` call counts** or assume all inputs are read. `limit`, `findFirst`, and integrators can stop early.
+- **Do not use a non-associative combiner** just to “force” parallel execution.
+- **Do not use `Greedy`** when business stopping conditions exist.
+- **Handle exceptions** in callbacks intentionally. If `integrator` or `finisher` throws an exception, the pipeline may terminate before emitting all results.
 
-## 12. Ma trận kiểm thử có ý nghĩa
+## 12. Meaningful Test Matrix
 
-| Trường hợp | Phép thử | Điều cần quan sát |
+| Case | Test | What to Observe |
 | --- | --- | --- |
-| Luồng rỗng | `Stream.<Integer>empty().gather(batches(3)).toList()` | Danh sách rỗng, không phát batch giả |
-| Dưới kích thước batch | `[1,2]`, batch 3 | `[[1,2]]` nhờ finisher |
-| Vừa đủ batch | `[1,2,3]`, batch 3 | `[[1,2,3]]`; không có batch rỗng ở cuối |
-| Nhiều batch có phần dư | `[1..7]`, batch 3 | `[[1,2,3],[4,5,6],[7]]` |
-| Dừng sớm | `[2,4,-1,8]` với `nonNegativePrefix` | `[2,4]`, không phát `8` |
-| Downstream từ chối | `gather(batches(3)).limit(1)` | Chỉ một batch; không cố `push` thêm khi downstream đã từ chối |
-| Song song | `parallel().gather(summarize())` với nhiều kích thước dữ liệu | Tổng và count khớp cách tính tuần tự |
-| Tính cô lập | Tái sử dụng **đối tượng gatherer** cho nhiều stream độc lập | State không bị rò từ lần này sang lần khác |
-| Di trú JDK | Build/run trên JDK 25 LTS và runtime triển khai | Không dùng preview, kết quả và hiệu năng phù hợp |
+| Empty stream | `Stream.<Integer>empty().gather(batches(3)).toList()` | Empty list, no spurious batches emitted |
+| Below batch size | `[1,2]`, batch 3 | `[[1,2]]` thanks to finisher |
+| Exact batch multiple | `[1,2,3]`, batch 3 | `[[1,2,3]]`; no trailing empty batch |
+| Multiple batches with remainder | `[1..7]`, batch 3 | `[[1,2,3],[4,5,6],[7]]` |
+| Early stop | `[2,4,-1,8]` with `nonNegativePrefix` | `[2,4]`, does not emit `8` |
+| Downstream rejection | `gather(batches(3)).limit(1)` | Only one batch; no further `push` attempts after downstream rejects |
+| Parallel | `parallel().gather(summarize())` across various sizes | Sum and count match sequential computation |
+| Isolation | Reuse the **same gatherer instance** across multiple independent streams | No state leaks from one run to the next |
+| JDK migration | Build/run on JDK 25 LTS and target deployment runtime | No preview flag, expected results and performance |
 
-Với gatherer song song, nên thêm kiểm thử kích thước dữ liệu lớn, tính kết hợp khi thay đổi số phân vùng, luồng có thứ tự/không thứ tự và lỗi trong callback. Đối với `mapConcurrent`, kiểm thử cả mapper trả về ngoại lệ, hủy tác vụ và giới hạn số thao tác đồng thời.
+For parallel gatherers, add tests for large dataset sizes, associativity under varying partition counts, ordered/unordered streams, and callback failures. For `mapConcurrent`, also test mappers throwing exceptions, task cancellation, and concurrent execution bounds.
 
-## 13. Checklist khi viết Gatherer trong hệ thống thực tế
+## 13. Checklist for Writing Gatherers in Real Systems
 
-1. Viết rõ **`T`, `A`, `R`** trước khi triển khai: input gì, state nào, output gì?
-2. Xác định thao tác là **stateless** hay cần `initializer`; luôn tạo state độc lập.
-3. Quy định `integrator` **khi nào push**, **khi nào dừng**; kiểm tra `downstream.push`.
-4. Nếu không thể tạo combiner đúng, dùng **`ofSequential`** và kiểm thử theo encounter order.
-5. Khi có combiner, chứng minh tính kết hợp và kết quả dưới nhiều cách chia phân vùng.
-6. Chỉ dùng `finisher` để phát kết quả/hoàn thiện state cuối; không xem nó là dấu hiệu chắc chắn mọi upstream element đã được đọc.
-7. Kiểm thử luồng rỗng, phần tử cuối chưa đủ batch, short-circuit, parallel, lỗi callback và kiểm soát bộ nhớ.
-8. Khóa bản phân phối JDK, bản vá và CI runtime, ưu tiên bản còn nhận cập nhật; Java 24 đã qua giai đoạn cập nhật thông thường.
-9. Đối chiếu `Gatherers` dựng sẵn trước khi bảo trì một gatherer tùy biến.
-10. Dùng `--release` để kiểm soát API đích; **không gắn cờ preview** cho Gatherer đã final từ Java 24.
+1. Write down **`T`, `A`, `R`** clearly before implementing: what input, what state, what output?
+2. Decide if the operation is **stateless** or needs `initializer`; always create independent state.
+3. Specify in `integrator` **when to push** and **when to stop**; check `downstream.push`.
+4. If no valid combiner can be constructed, use **`ofSequential`** and test against encounter order.
+5. When providing a combiner, prove associativity and consistent results across arbitrary partition splits.
+6. Use `finisher` only to emit/finalize ending state; do not treat it as a guarantee that every upstream element was read.
+7. Test empty streams, partial final batches, short-circuiting, parallelism, callback exceptions, and memory bounds.
+8. Pin JDK distribution, patches, and CI runtime, favoring actively maintained releases; Java 24 has passed its standard update period.
+9. Check built-in `Gatherers` before maintaining a custom gatherer.
+10. Use `--release` to enforce the target API; **never attach preview flags** for Gatherers finalized in Java 24.
 
-**Kết luận kỹ thuật:** `Gatherer<T,A,R>` tách rõ bốn trách nhiệm: **cấp state**, **tiêu thụ/phát phần tử**, **ghép state song song** và **hoàn tất đầu ra**. Khi từng callback giữ đúng hợp đồng của API, Gatherer là một extension point chuẩn giúp viết các intermediate operation có trạng thái mà vẫn tận dụng được mô hình Stream của Java hiện đại.
+**Technical conclusion:** `Gatherer<T,A,R>` cleanly separates four responsibilities: **allocating state**, **consuming/emitting elements**, **merging parallel states**, and **finalizing output**. When each callback honors the API contract, Gatherer provides a standard extension point for writing stateful intermediate operations while leveraging the modern Java Stream model.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): quá trình đưa API thành final trong Java 24.
-- [Java SE 24 API — `Gatherer<T,A,R>`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html): bốn callback, `ofSequential`, `of`, hợp đồng combiner/finisher.
-- [Java SE 24 API — `Gatherer.Integrator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.html): `integrate`, `ofGreedy`, dừng sớm.
+- [JEP 485 — Stream Gatherers](https://openjdk.org/jeps/485): standardization process into Java 24.
+- [Java SE 24 API — `Gatherer<T,A,R>`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html): four callbacks, `ofSequential`, `of`, combiner/finisher contracts.
+- [Java SE 24 API — `Gatherer.Integrator`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Integrator.html): `integrate`, `ofGreedy`, early termination.
 - [Java SE 24 API — `Gatherer.Downstream`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Downstream.html): `push`, `isRejecting`.
 - [Java SE 24 API — `Gatherers`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html): `windowFixed`, `windowSliding`, `scan`, `fold`, `mapConcurrent`.
-- [Java SE 24 API — `Stream.gather`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)): intermediate operation và cách tương tác với parallel stream.
-- [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): JEP 485 thuộc nhóm cải tiến thư viện đã phát hành.
-- [Java SE 25 API — `Gatherer<T,A,R>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherer.html): xác nhận API hiện diện trong JDK LTS mới hơn.
-- [Java SE 27 — API New List](https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html): đối chiếu thời điểm chuẩn hóa API (Java 24).
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): lựa chọn vòng đời JDK phù hợp khi triển khai và duy trì.
+- [Java SE 24 API — `Stream.gather`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)): intermediate operation and interaction with parallel streams.
+- [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): JEP 485 under released library enhancements.
+- [Java SE 25 API — `Gatherer<T,A,R>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherer.html): confirms API availability in newer LTS JDKs.
+- [Java SE 27 — API New List](https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html): verifying API standardization milestone (Java 24).
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): choosing an appropriate JDK lifecycle for deployment and maintenance.

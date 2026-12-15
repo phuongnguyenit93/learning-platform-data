@@ -1,36 +1,36 @@
-# Phân biệt `OutOfMemoryError` với tiến trình Java bị hệ điều hành chấm dứt vì thiếu bộ nhớ
+# Distinguishing `OutOfMemoryError` from OS Termination of a Java Process Due to Out-of-Memory
 
-**Chủ đề:** Bộ nhớ trong container — Java 10 trở lên.
+**Topic:** Container Memory — Java 10 and later.
 
-Trong một Java service chạy trong Docker hoặc Kubernetes, câu “ứng dụng bị OOM” có thể chỉ **hai cơ chế hoàn toàn khác nhau**:
+In a Java service running inside Docker or Kubernetes, the phrase "the app ran out of memory (OOM)" can refer to **two completely different mechanisms**:
 
-1. **`java.lang.OutOfMemoryError` (Java OOME):** JVM hoặc thư viện phát sinh một **`Error` của Java** khi một yêu cầu cấp phát tài nguyên không thực hiện được. Thông thường có thể xuất hiện stack trace và thông điệp như `Java heap space`, `Metaspace`, `Direct buffer memory` hoặc `unable to create native thread`. Tùy trường hợp, code có thể bắt được Error; JVM có thể tiếp tục hoặc tự thoát vì policy riêng.
-2. **Tiến trình bị hệ điều hành chấm dứt (kernel/cgroup OOM kill):** Linux kernel chọn process làm nạn nhân khi thiếu bộ nhớ theo chính sách hệ thống hoặc cgroup. Kernel gửi **`SIGKILL`**, process bị hủy **bên ngoài cơ chế Java exception**. JVM không có cơ hội catch `OutOfMemoryError`, chạy `finally`/shutdown hook hoặc mặc định tạo Java heap dump từ chính sự kiện SIGKILL đó.
+1. **`java.lang.OutOfMemoryError` (Java OOME):** The JVM or a library throws a **Java `Error`** when a resource allocation request cannot be fulfilled. Usually a stack trace and message such as `Java heap space`, `Metaspace`, `Direct buffer memory`, or `unable to create native thread` may appear. Depending on the situation, code might catch the Error; the JVM may continue or exit per its own policy.
+2. **Process terminated by the operating system (kernel/cgroup OOM kill):** The Linux kernel selects the process as a victim when out of memory under system or cgroup policy. The kernel sends **`SIGKILL`**, destroying the process **outside Java's exception mechanism**. The JVM has no chance to catch `OutOfMemoryError`, run `finally`/shutdown hooks, or automatically produce a Java heap dump from that `SIGKILL` event itself.
 
-**Điểm nhận diện quan trọng:** Trong Kubernetes, một container có trạng thái kết thúc `reason: OOMKilled` là dấu hiệu hệ điều hành/runtime báo nó bị OOM kill. **Exit code 137** thường là `128 + 9` (signal 9 = `SIGKILL`), nhưng **137 một mình không chứng minh OOMKilled**: một người vận hành hoặc công cụ khác cũng có thể gửi `SIGKILL`. Ngược lại, một Java `OutOfMemoryError` **không bắt buộc** đi kèm trạng thái `OOMKilled` hoặc mã 137.
+**Key identification point:** In Kubernetes, a container with termination status `reason: OOMKilled` is the OS/runtime signal that it was OOM-killed. **Exit code 137** is typically `128 + 9` (signal 9 = `SIGKILL`), yet **137 alone does not prove `OOMKilled`**: an operator or another tool could also send `SIGKILL`. Conversely, a Java `OutOfMemoryError` is **not required** to be accompanied by `OOMKilled` status or exit code 137.
 
-Bài giải thích cơ chế, dấu hiệu chẩn đoán, ảnh hưởng của `-Xmx`/native memory/cgroups, cách thu thập bằng chứng trong Kubernetes, các cờ JVM còn được hỗ trợ và cách xây budget an toàn. Sáu chương trình Java mẫu đã được biên dịch với `javac --release 10` và chạy trong môi trường thử riêng trên **OpenJDK 21**. Thử nghiệm gửi `SIGKILL` bên ngoài chỉ chứng minh **hành vi signal 9**, **không phải một cgroup OOM kill thực tế**; tài liệu Linux/Kubernetes được dùng để giải thích phần kernel.
+This lesson explains the mechanisms, diagnostic signals, effects of `-Xmx`/native memory/cgroups, collecting evidence in Kubernetes, still-supported JVM flags, and building safe budgets. Six sample Java programs were compiled with `javac --release 10` and run in a dedicated test environment on **OpenJDK 21**. The external `SIGKILL` experiment demonstrates only **signal 9 behavior**, **not an actual cgroup OOM kill**; Linux/Kubernetes documentation is used for the kernel side.
 
-## 1. Đặt hai nguyên nhân cạnh nhau
+## 1. Placing the Two Causes Side by Side
 
-| Câu hỏi | `OutOfMemoryError` do Java/JVM | Kernel/cgroup OOM kill |
+| Question | Java/JVM `OutOfMemoryError` | Kernel/cgroup OOM kill |
 | --- | --- | --- |
-| Ai phát hiện và quyết định? | JVM/Java runtime hoặc thư viện trong quá trình cấp phát | **Linux kernel**, dựa trên memory pressure/cgroup và chính sách OOM |
-| Bản chất | Một `java.lang.OutOfMemoryError` thuộc hệ thống `Throwable` | **Tín hiệu `SIGKILL`** chấm dứt process |
-| Có Java stack trace? | **Có thể có**, tùy nguồn Error, JVM/logging | **Không có Java OOME stack trace do chính SIGKILL tạo ra** |
-| Java `catch (OutOfMemoryError)` có chạy? | Có thể, nếu luồng thực thi và VM chưa bị buộc thoát | **Không**; kernel không ném Java exception |
-| `finally` và shutdown hooks | Có thể chạy theo control flow và chính sách thoát | **Không chạy do `SIGKILL`** |
-| `-XX:+HeapDumpOnOutOfMemoryError` | Có thể tạo `.hprof` với **Java heap OOME đủ điều kiện** | **Không tự kích hoạt chỉ vì `SIGKILL`** |
-| Exit code điển hình | Tùy app, uncaught Error, policy JVM; ví dụ 1/3 ở môi trường kiểm thử | Thường **137** nếu process bị SIGKILL trong quy ước shell/container |
-| Kubernetes `reason` | Không bắt buộc là `OOMKilled` | Có thể được ghi **`OOMKilled`** khi container bị kernel OOM kill |
-| Hướng điều tra | Heap, direct buffers, metaspace, thread/native allocations, GC, heap dump/logs | Cgroup memory usage/events, `OOMKilled` status, RSS/native/page cache, kernel logs |
-| Có thể xảy ra đồng thời? | **Có** | **Có** — cùng một workload có thể lần lượt tạo Java OOME rồi bị kill |
+| Who detects and decides? | JVM/Java runtime or library during allocation | **Linux kernel**, based on memory pressure/cgroup and OOM policy |
+| Nature | A `java.lang.OutOfMemoryError` in the `Throwable` hierarchy | **`SIGKILL` signal** terminating the process |
+| Java stack trace present? | **Possible**, depending on Error source, JVM/logging | **No Java OOME stack trace produced by `SIGKILL` itself** |
+| Does Java `catch (OutOfMemoryError)` run? | Possible, if execution thread and VM have not been forced to exit | **No**; the kernel does not throw a Java exception |
+| `finally` and shutdown hooks | Can run per control flow and exit policy | **Do not run on `SIGKILL`** |
+| `-XX:+HeapDumpOnOutOfMemoryError` | Can create `.hprof` for **eligible Java heap OOMEs** | **Not automatically triggered solely by `SIGKILL`** |
+| Typical exit code | Depends on app, uncaught Error, JVM policy; e.g., 1/3 in test environment | Usually **137** if process received `SIGKILL` per shell/container convention |
+| Kubernetes `reason` | Not necessarily `OOMKilled` | May record **`OOMKilled`** when container is kernel OOM-killed |
+| Investigation direction | Heap, direct buffers, metaspace, thread/native allocations, GC, heap dump/logs | Cgroup memory usage/events, `OOMKilled` status, RSS/native/page cache, kernel logs |
+| Can both happen together? | **Yes** | **Yes** — the same workload can trigger a Java OOME and then get killed |
 
-**Không dùng một trường duy nhất để phân loại.** Kết luận tốt dựa trên nhiều bằng chứng được sắp theo thời gian: trạng thái container, exit code, log trước khi chết, dữ liệu cgroup và memory/GC diagnostics.
+**Do not use a single field to classify.** A sound conclusion rests on multiple pieces of evidence ordered by time: container status, exit code, pre-death logs, cgroup data, and memory/GC diagnostics.
 
-## 2. Java `OutOfMemoryError` là gì?
+## 2. What Is a Java `OutOfMemoryError`?
 
-Theo Oracle Javadoc, `java.lang.OutOfMemoryError` kế thừa `VirtualMachineError`, được phát sinh khi JVM không thể cấp phát object vì không đủ memory và garbage collector không giải phóng đủ không gian. Các runtime còn có thể phát sinh những thông điệp OutOfMemoryError liên quan tài nguyên/native allocations ngoài Java heap.
+According to Oracle Javadoc, `java.lang.OutOfMemoryError` extends `VirtualMachineError` and is thrown when the JVM cannot allocate an object because it is out of memory and the garbage collector cannot free enough space. Runtimes can also emit `OutOfMemoryError` messages relating to resources/native allocations outside the Java heap.
 
 ~~~text
 java.lang.Object
@@ -40,126 +40,126 @@ java.lang.Object
            -> java.lang.OutOfMemoryError
 ~~~
 
-Đặc điểm quan trọng:
+Important characteristics:
 
-- **`OutOfMemoryError` không phải checked exception**. Java không bắt buộc programmer khai báo hoặc catch nó.
-- JVM có thể tạo `OutOfMemoryError` với stack trace không ghi được hoặc suppression bị vô hiệu để giảm yêu cầu cấp phát trong tình huống bộ nhớ cạn kiệt; **đừng mặc định stack trace lúc nào cũng đầy đủ**.
-- `catch (OutOfMemoryError e)` là **cú pháp Java hợp lệ**, nhưng không phải chiến lược chữa cháy an toàn cho mọi ứng dụng. VM có thể không còn đủ tài nguyên để log hoặc xử lý nghiệp vụ nhất quán.
-- Một OOME không tự có nghĩa **có memory leak**. Có thể chỉ là heap cấu hình quá nhỏ, một batch quá lớn, buffer native vượt limit, quá nhiều threads hoặc lỗi lập kế hoạch dung lượng.
-- Một Java OOME có thể phát sinh **ngay cả khi container còn memory headroom**. Ví dụ `-Xmx32m` với yêu cầu cấp phát 128 MiB trên máy còn rất nhiều RAM.
+- **`OutOfMemoryError` is not a checked exception**. Java does not require programmers to declare or catch it.
+- The JVM may create an `OutOfMemoryError` without a recorded stack trace or with suppression disabled to reduce allocation needs under memory exhaustion; **do not assume a full stack trace is always present**.
+- `catch (OutOfMemoryError e)` is **valid Java syntax**, yet not a safe recovery strategy for every application. The VM may lack resources to log or process business logic consistently.
+- An OOME does not automatically mean **a memory leak exists**. It could simply be an undersized heap, an oversized batch, native buffers exceeding limits, too many threads, or capacity planning errors.
+- A Java OOME can occur **even when the container still has memory headroom**. For example, `-Xmx32m` with a 128 MiB allocation request on a host with abundant RAM.
 
-### Những thông điệp OOME cần phân biệt
+### OOME Messages to Distinguish
 
-| Thông điệp hoặc loại tình huống | Phạm vi thường liên quan | Cách điều tra |
+| Message or situation type | Usually involved scope | How to investigate |
 | --- | --- | --- |
-| `Java heap space` | Không cấp phát được Java object/array trong giới hạn heap | Heap usage, `-Xmx`, allocation rate, retention, heap dump |
-| `GC overhead limit exceeded` | Quá nhiều công sức GC với rất ít bộ nhớ được thu hồi, trong cấu hình collector hỗ trợ | GC log và live heap, leak/heap sizing; **không mặc định mọi GC đều phát sinh thông điệp này** |
-| `Metaspace` | Class metadata / native metaspace | Số class/class loader, leak của loader, `MaxMetaspaceSize` nếu có |
-| Direct buffer memory, hoặc `Cannot reserve ... direct buffer memory` | Giới hạn direct buffers/off-heap ByteBuffer | `MaxDirectMemorySize`, number/lifetime of buffers, native memory |
-| `unable to create native thread` / thông điệp tương tự | OS thread creation, native stack, process/thread limits hoặc tài nguyên OS | Thread count, thread stack, cgroup pids, ulimit, native memory |
-| `Requested array size exceeds VM limit` | Vượt giới hạn kích thước một Java array | Thu nhỏ data chunk; không đồng nhất với container memory limit |
+| `Java heap space` | Cannot allocate Java object/array within heap limit | Heap usage, `-Xmx`, allocation rate, retention, heap dump |
+| `GC overhead limit exceeded` | Excessive GC effort reclaiming very little memory, in supporting collectors | GC logs and live heap, leaks/heap sizing; **do not assume every GC emits this exact message** |
+| `Metaspace` | Class metadata / native metaspace | Class/class loader counts, loader leaks, `MaxMetaspaceSize` if set |
+| Direct buffer memory, or `Cannot reserve ... direct buffer memory` | Direct buffer / off-heap `ByteBuffer` limit | `MaxDirectMemorySize`, buffer count/lifetime, native memory |
+| `unable to create native thread` / similar message | OS thread creation, native stacks, process/thread limits, or OS resources | Thread count, thread stack, cgroup pids, `ulimit`, native memory |
+| `Requested array size exceeds VM limit` | Exceeds size limit of a single Java array | Reduce data chunk size; not synonymous with container memory limit |
 
-**Không suy luận mọi OOME đều thuộc Java heap.** Với lỗi native thread có thể phải kiểm tra cả `pids.max`/OS thread limits, không chỉ `-Xmx`. Với direct memory, một ứng dụng có thể còn Java heap khả dụng nhưng vẫn gặp OutOfMemoryError.
+**Do not infer every OOME belongs to the Java heap.** Native thread errors may require checking `pids.max`/OS thread limits, not just `-Xmx`. With direct memory, an application can still have Java heap available and yet hit `OutOfMemoryError`.
 
-## 3. Cơ chế Linux/cgroup OOM kill khác hẳn
+## 3. Linux/Cgroup OOM Kill Mechanism Is Completely Different
 
-Linux quản lý bộ nhớ theo process, trang ẩn danh, file-backed pages, page cache và các tài nguyên kernel. Trong container, một **memory cgroup** có thể áp giới hạn tổng bộ nhớ của nhóm process, trong khi Java heap chỉ là **một phần** sử dụng của JVM.
+Linux manages memory across processes, anonymous pages, file-backed pages, page cache, and kernel resources. Inside a container, a **memory cgroup** can enforce a cap on the total memory of a process group, whereas the Java heap is only **one part** of the JVM's usage.
 
-Với **cgroups v2**, các tệp tiêu biểu:
+With **cgroups v2**, typical files:
 
-| Tệp | Ý nghĩa | Điểm cần nhớ |
+| File | Meaning | Key point |
 | --- | --- | --- |
-| `memory.max` | Hard memory limit (hoặc `max` nếu không giới hạn) | Khi đến ngưỡng và không thể reclaim, **OOM killer có thể được kích hoạt** |
-| `memory.current` | Memory hiện được tính cho cgroup | Không phải chỉ Java heap |
-| `memory.peak` | Đỉnh memory usage ghi nhận, nếu kernel hỗ trợ | Dùng để tìm spike mà metric sampling bỏ sót |
-| `memory.events` | Các bộ đếm sự kiện, có tính phân cấp | `oom` và `oom_kill` có ý nghĩa khác nhau |
-| `memory.events.local` | Bộ đếm event ở cgroup hiện tại | Hữu ích khi cần tránh gộp toàn bộ subtree |
-| `memory.stat` | Phân rã anon/file/kernel... | Giúp phân biệt nguồn tiêu thụ |
-| `memory.swap.max` | Giới hạn swap cho cgroup trên hệ thống có hỗ trợ | Không đồng nhất với RAM hard limit |
+| `memory.max` | Hard memory limit (or `max` if unlimited) | When reached and reclaim cannot reduce usage, the **OOM killer may be triggered** |
+| `memory.current` | Memory currently charged to the cgroup | Not just the Java heap |
+| `memory.peak` | Peak memory usage recorded, if supported by kernel | Useful for catching spikes missed by metric sampling |
+| `memory.events` | Event counters, hierarchical | `oom` and `oom_kill` have different meanings |
+| `memory.events.local` | Event counters for the current cgroup | Useful when avoiding summing the entire subtree |
+| `memory.stat` | Breakdown of anon/file/kernel... | Helps distinguish consumption sources |
+| `memory.swap.max` | Swap limit for the cgroup on supporting systems | Not identical to the RAM hard limit |
 
-**`memory.events` không phải một boolean**. Ví dụ `oom_kill 2` là **số lần process thuộc cgroup bị OOM killer chấm dứt**, không nói rằng pod đang sống vừa bị kill đúng hai lần, cũng không trực tiếp chỉ ra một Java allocation nào. Bộ đếm có thể là dữ liệu phân cấp; xem thêm `memory.events.local` nếu điều tra cgroup cụ thể.
+**`memory.events` is not a boolean**. For instance, `oom_kill 2` is the **number of times processes in the cgroup were terminated by the OOM killer**; it does not mean the currently live pod was just killed twice, nor does it point directly to a Java allocation. Counters may be hierarchical; also check `memory.events.local` when investigating a specific cgroup.
 
-**`oom` khác `oom_kill`:** counter `oom` ghi một số tình huống cấp phát đến giới hạn/khả năng thất bại; `oom_kill` ghi số process thực sự bị OOM killer kill. Không đọc hai counter như đồng nghĩa.
+**`oom` differs from `oom_kill`:** the `oom` counter records allocation conditions hitting the limit/potential failure; `oom_kill` records processes actually killed by the OOM killer. Do not treat the two counters as synonymous.
 
 ~~~text
-Linux cgroup có memory.max = 512 MiB
+Linux cgroup with memory.max = 512 MiB
                       |
 JVM heap + non-heap + direct buffers + native memory
- + thread stacks + file cache được tính cho cgroup
+ + thread stacks + file cache charged to cgroup
                       |
-             Vượt giới hạn?
+               Exceeds limit?
                   /       \
-               Chưa        Có
-                |           |
-          Tiếp tục chạy   Kernel thử reclaim
-                            |
-                    Không đủ để giảm dùng
-                            |
-                    OOM killer chọn nạn nhân
-                            |
+                No        Yes
+                 |         |
+          Keep running   Kernel attempts reclaim
+                           |
+                    Insufficient to reduce usage
+                           |
+                    OOM killer selects victim
+                           |
                        SIGKILL (9)
-                            |
-                Process biến mất, không có
-                Java catch/finally để xử lý
+                           |
+               Process vanishes, no Java
+               catch/finally to handle it
 ~~~
 
-Đây là **mô hình cơ chế phổ biến**, không phải khẳng định Linux kill ngay khoảnh khắc một lần ghi vượt `memory.max`. Theo tài liệu Kubernetes, memory limit được áp dụng **theo phản ứng** khi có memory pressure; kernel có thể reclaim trước khi kill, và một số trường hợp vượt tạm thời vẫn có thể diễn ra.
+This is a **general mechanism model**, not a claim that Linux kills the exact microsecond a single write crosses `memory.max`. Per Kubernetes documentation, memory limits are enforced **reactively** under memory pressure; the kernel can reclaim before killing, and brief temporary excursions can occur.
 
-### Node-wide OOM và cgroup OOM
+### Node-Wide OOM and Cgroup OOM
 
-- **Cgroup OOM:** cgroup đang chịu hard memory limit có thể kích hoạt OOM killer; nạn nhân thuộc phạm vi cgroup theo quy tắc kernel.
-- **System-wide OOM:** toàn node thiếu memory; kernel có thể chọn process dựa trên các yếu tố như mức tiêu thụ và `oom_score_adj`.
-- **Kubernetes Evicted:** kubelet cũng có thể evict pod do node memory pressure, khác với một container được báo `OOMKilled` vì kernel kill.
+- **Cgroup OOM:** a cgroup under a hard memory limit can trigger the OOM killer; victims belong to the cgroup scope per kernel rules.
+- **System-wide OOM:** the entire node runs out of memory; the kernel selects processes based on factors such as consumption and `oom_score_adj`.
+- **Kubernetes Evicted:** `kubelet` can also evict pods due to node memory pressure, distinct from a container reported `OOMKilled` due to a kernel kill.
 
-**Không gộp mọi trường hợp pod biến mất thành “vượt container memory limit”.** Đọc `reason` và event thực tế; `OOMKilled` không tự cho bạn toàn bộ nguyên nhân gốc (quota container hay áp lực node, source of memory, thời điểm spike).
+**Do not lump every disappearing pod into "exceeded container memory limit".** Read the actual `reason` and events; `OOMKilled` alone does not tell you the whole root cause (container quota vs. node pressure, memory source, spike timing).
 
-## 4. Vì sao `-Xmx` không phải giới hạn memory của container?
+## 4. Why Is `-Xmx` Not the Container's Memory Limit?
 
-Một JVM sử dụng bộ nhớ ngoài Java heap:
+A JVM uses memory outside the Java heap:
 
 ~~~text
 Container memory limit: 512 MiB
     |
-    +-- Java heap (giới hạn riêng bởi -Xmx)
+    +-- Java heap (bounded separately by -Xmx)
     +-- Metaspace/class metadata
     +-- Code cache/JIT compiler
-    +-- Thread stacks và native runtime
+    +-- Thread stacks and native runtime
     +-- Direct ByteBuffer / off-heap allocations
     +-- JVM native allocations / JNI libraries
-    +-- Memory mappings / tài nguyên kernel/file cache được tính
-    +-- Các process phụ nếu chung memory cgroup
+    +-- Memory mappings / charged kernel/file cache resources
+    +-- Sidecar processes if sharing the memory cgroup
 ~~~
 
-**`-Xmx384m` không đồng nghĩa “process luôn chỉ dùng tối đa 384 MiB”.** Nó kiểm soát **giới hạn tối đa Java heap**. JVM vẫn cần bộ nhớ khác; container có thể bị kernel kill trước khi Java heap chạm `-Xmx` nếu non-heap/native/cache làm tổng memory vượt hard limit.
+**`-Xmx384m` does not mean "the process always uses at most 384 MiB".** It controls the **maximum Java heap limit**. The JVM still needs other memory; the container can be kernel-killed before the Java heap reaches `-Xmx` if non-heap/native/cache push total memory past the hard limit.
 
-Ngược lại, `-Xmx32m` đặt thấp có thể làm một Java object allocation ném `OutOfMemoryError` **dù container limit là 512 MiB và cgroup vẫn còn room**.
+Conversely, setting `-Xmx32m` low can cause a Java object allocation to throw `OutOfMemoryError` **even when the container limit is 512 MiB and the cgroup still has room**.
 
-### Một ví dụ budget
+### A Budget Example
 
-| Khoản mục | Giá trị giả định |
+| Item | Hypothetical value |
 | --- | ---: |
 | Container hard memory limit | 512 MiB |
 | `-Xmx` | 384 MiB |
-| Chênh lệch trên giấy | 128 MiB |
-| Metaspace, code cache, thread stacks, direct/native, page cache... | **Phải đo** |
-| “128 MiB chắc chắn đủ cho mọi ứng dụng” | **Không thể kết luận** |
+| Difference on paper | 128 MiB |
+| Metaspace, code cache, thread stacks, direct/native, page cache... | **Must measure** |
+| "128 MiB is definitely enough for every app" | **Cannot conclude** |
 
-Chênh lệch `512 - 384 = 128 MiB` là **budget lý thuyết còn lại trước các thành phần khác**, không phải memory headroom được kernel bảo đảm ở mọi thời điểm. Một ứng dụng dùng nhiều native threads hoặc direct buffers có thể cần đáng kể hơn. Hãy đo **peak** cùng GC/native/container metrics và đặt margin dựa trên workload.
+The difference `512 - 384 = 128 MiB` is **theoretical remaining budget before other components**, not memory headroom guaranteed by the kernel at all times. An application using many native threads or direct buffers may need substantially more. Measure **peak** alongside GC/native/container metrics and size margins based on workload.
 
-### `Runtime.maxMemory()` không đo container limit
+### `Runtime.maxMemory()` Does Not Measure Container Limit
 
-Các API `Runtime`:
+The `Runtime` APIs:
 
-- `Runtime.getRuntime().maxMemory()`: lượng memory tối đa JVM cố gắng cấp cho **Java heap**.
-- `Runtime.getRuntime().totalMemory()`: tổng bộ nhớ heap hiện JVM cấp/committed theo hợp đồng API.
-- `Runtime.getRuntime().freeMemory()`: vùng trống trong heap đã cấp/committed.
-- Chúng **không phải** cách đọc `memory.max` hoặc toàn bộ RSS/container working set.
+- `Runtime.getRuntime().maxMemory()`: maximum memory the JVM will attempt to allocate for the **Java heap**.
+- `Runtime.getRuntime().totalMemory()`: total heap memory currently allocated/committed by the JVM per API contract.
+- `Runtime.getRuntime().freeMemory()`: free space inside already-allocated/committed heap.
+- They are **not** ways to read `memory.max` or total RSS/container working set.
 
-Nếu cần chi tiết heap/non-heap, dùng `MemoryMXBean`, GC metrics, JFR và Native Memory Tracking phù hợp; nếu cần kết luận kernel OOMKill, đọc **cgroup/container status**.
+When heap/non-heap details are needed, use `MemoryMXBean`, GC metrics, JFR, and Native Memory Tracking as appropriate; when diagnosing kernel OOMKill, read **cgroup/container status**.
 
-## 5. Chương trình chạy được 1 — OOME của Java heap vẫn có thể được catch
+## 5. Runnable Program 1 — Java Heap OOME Can Still Be Caught
 
-Tạo file **`HeapOomeCaughtDemo.java`**:
+Create file **`HeapOomeCaughtDemo.java`**:
 
 ~~~java
 public class HeapOomeCaughtDemo {
@@ -178,19 +178,19 @@ public class HeapOomeCaughtDemo {
 }
 ~~~
 
-**Biên dịch với Java 10 API:**
+**Compile with Java 10 API:**
 
 ~~~bash
 javac --release 10 HeapOomeCaughtDemo.java
 ~~~
 
-**Chạy trong một tiến trình JVM thử nghiệm có heap 32 MiB:**
+**Run in a test JVM process with a 32 MiB heap:**
 
 ~~~bash
 java -Xmx32m HeapOomeCaughtDemo
 ~~~
 
-**Stdout đã kiểm thử trên OpenJDK 21:**
+**Stdout verified on OpenJDK 21:**
 
 ~~~text
 main-started=true
@@ -199,23 +199,23 @@ heap-space-message=true
 after-catch=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Chương trình cố cấp phát array **128 MiB** trong Java heap bị giới hạn ở **32 MiB**.
-2. JVM phát sinh `OutOfMemoryError` liên quan `Java heap space`.
-3. Đoạn `catch` nhận được Java `Error`; đoạn code sau `catch` vẫn chạy, vì ví dụ không đặt chính sách JVM buộc thoát.
-4. **Không có bằng chứng kernel OOM killer** từ thí nghiệm này. Đây là giới hạn **heap JVM**, không phải kiểm thử memory limit của Docker/Kubernetes.
-5. Catch thành công **không có nghĩa ứng dụng production luôn phục hồi an toàn** sau bất kỳ OOME nào. Đây là demo trong process riêng với lỗi cấp phát dự đoán được.
+1. The program attempts to allocate a **128 MiB** array in a Java heap capped at **32 MiB**.
+2. The JVM throws `OutOfMemoryError` with `Java heap space`.
+3. The `catch` block catches the Java `Error`; code after `catch` continues running because this example sets no forced-exit JVM policy.
+4. **There is no evidence of kernel OOM killer** from this experiment. This is a **JVM heap** limit, not a Docker/Kubernetes memory limit test.
+5. Catching successfully **does not mean a production application always recovers safely** from any OOME. This is an isolated-process demo with a predictable allocation error.
 
-**Quan trọng:** Đừng đưa đoạn tạo array 128 MiB vào service thật để “kiểm tra OOM”; chỉ chạy trong môi trường kiểm thử với heap nhỏ và kiểm soát.
+**Important:** Do not put a 128 MiB array allocation into a real service to "test OOM"; run only in a controlled test environment with a small heap.
 
-### Phân biệt Java OOME và exit code
+### Distinguishing Java OOME and Exit Code
 
-Trong ví dụ trên, vì error được catch và `main` kết thúc bình thường, JVM có thể trả **exit code 0**. Một uncaught OOME thường làm main thread thất bại và process có thể kết thúc nonzero, nhưng hành vi cuối phụ thuộc việc còn non-daemon threads hay policy JVM. **Không lấy riêng exit code bằng 0 để khẳng định chưa từng có `OutOfMemoryError`.**
+In the example above, because the error is caught and `main` finishes normally, the JVM can return **exit code 0**. An uncaught OOME usually fails the main thread and the process may exit non-zero, though final behavior depends on non-daemon threads or JVM policies. **Do not use exit code 0 alone to claim an `OutOfMemoryError` never occurred.**
 
-## 6. Chương trình chạy được 2 — Direct memory OOME dù heap còn trống
+## 6. Runnable Program 2 — Direct Memory OOME Even While Heap Has Space
 
-Lỗi cấp phát **off-heap direct buffer** có thể tạo OOME riêng, không đồng nghĩa heap cạn. Tạo file **`DirectMemoryOomeDemo.java`**:
+An **off-heap direct buffer** allocation failure can trigger its own OOME without the heap being exhausted. Create file **`DirectMemoryOomeDemo.java`**:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -246,14 +246,14 @@ public class DirectMemoryOomeDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 10 DirectMemoryOomeDemo.java
 java -Xmx64m -XX:MaxDirectMemorySize=16m DirectMemoryOomeDemo
 ~~~
 
-**Stdout đã kiểm chứng với OpenJDK 21:**
+**Stdout verified with OpenJDK 21:**
 
 ~~~text
 direct-error-type=OutOfMemoryError
@@ -262,18 +262,18 @@ buffers-kept=2
 heap-still-allocatable=1024
 ~~~
 
-Ba yêu cầu buffer 8 MiB vượt giới hạn direct-buffer memory 16 MiB, vì hai buffer đầu còn được giữ trong `List`. Trên runtime kiểm thử, JVM ném `OutOfMemoryError` ở lần cấp phát thứ ba; code bắt được error và vẫn tạo được một Java array 1 KiB.
+Three 8 MiB buffer requests exceed the 16 MiB direct-buffer memory limit because the first two buffers remain held in the `List`. On the tested runtime, the JVM threw `OutOfMemoryError` on the third allocation; code caught the error and still allocated a 1 KiB Java array.
 
-**Hai bài học quan trọng:**
+**Two key lessons:**
 
-- **Java heap còn đủ** không chứng minh mọi vùng memory native/direct đều đủ.
-- Giới hạn `MaxDirectMemorySize` **khác** `-Xmx` và **khác** hard memory limit của cgroup. Thay đổi trực tiếp một giới hạn có thể thay kiểu lỗi nhưng chưa giải quyết áp lực tổng memory.
+- **Sufficient Java heap** does not prove all native/direct memory regions are sufficient.
+- The `MaxDirectMemorySize` limit **differs from** `-Xmx` and **differs from** the cgroup hard memory limit. Directly adjusting one limit can shift the error mode without solving total memory pressure.
 
-Không cố ý dùng giá trị `MaxDirectMemorySize` cực thấp trong production chỉ để “phòng OOMKilled” nếu chưa hiểu yêu cầu direct I/O của thư viện. Các framework networking có thể cần nhiều direct buffers và có chính sách pool riêng.
+Do not intentionally set an ultra-low `MaxDirectMemorySize` in production just to "prevent OOMKilled" without understanding your libraries' direct I/O needs. Networking frameworks can require substantial direct buffers and have their own pool policies.
 
-## 7. Chương trình chạy được 3 — Đọc `Runtime` đúng phạm vi
+## 7. Runnable Program 3 — Reading `Runtime` in the Right Scope
 
-Lưu **`MemoryScopeDemo.java`**:
+Save **`MemoryScopeDemo.java`**:
 
 ~~~java
 public class MemoryScopeDemo {
@@ -297,14 +297,14 @@ public class MemoryScopeDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 10 MemoryScopeDemo.java
 java -Xmx64m MemoryScopeDemo
 ~~~
 
-**Stdout ở OpenJDK 21 trong thí nghiệm:**
+**Stdout on OpenJDK 21 in the experiment:**
 
 ~~~text
 heap-max-mib=64
@@ -314,13 +314,13 @@ heap-used-not-negative=true
 this-is-container-limit=false
 ~~~
 
-Kết quả minh họa **giới hạn heap JVM** với `-Xmx64m` và quan hệ các số heap. `heap-max-mib` có thể chịu alignment/ergonomics theo runtime; trong thử nghiệm đúng bằng 64. **Dòng `this-is-container-limit=false` là thông báo chủ động của chương trình**, không phải phép tự phát hiện cgroup. Nó nhắc rằng `Runtime.maxMemory()` không phải hard limit Linux cgroup.
+The output illustrates the **JVM heap limit** with `-Xmx64m` and the relationships among heap values. `heap-max-mib` can undergo runtime alignment/ergonomics; in the test it equaled 64. **The `this-is-container-limit=false` line is an explicit program message**, not cgroup auto-detection. It reminds you that `Runtime.maxMemory()` is not the Linux cgroup hard limit.
 
-Nếu muốn xem container limit trên Linux, phải đọc **cgroup** hoặc công cụ container orchestration, không dùng `Runtime.maxMemory()` rồi nhầm nó với `memory.max`.
+To inspect container limits on Linux, read **cgroups** or container orchestration tools; do not use `Runtime.maxMemory()` and mistake it for `memory.max`.
 
-## 8. OOME có thể làm JVM tự thoát vì cờ cấu hình
+## 8. OOME Can Make the JVM Exit Voluntarily via Configuration Flags
 
-Một Java `OutOfMemoryError` bình thường vẫn là một `Error` theo flow Java, nhưng JVM có **các chính sách tùy chọn**.
+A normal Java `OutOfMemoryError` is still an `Error` in Java control flow, yet the JVM provides **optional policies**.
 
 ### `-XX:+ExitOnOutOfMemoryError`
 
@@ -328,16 +328,16 @@ Một Java `OutOfMemoryError` bình thường vẫn là một `Error` theo flow 
 java -Xmx32m -XX:+ExitOnOutOfMemoryError HeapOomeCaughtDemo
 ~~~
 
-Khi HotSpot nhận sự kiện OOME thuộc phạm vi cờ này, JVM **chủ động thoát**; chương trình không tiếp tục `after-catch=true` như trường hợp chỉ có `-Xmx32m`. Trong thử nghiệm OpenJDK 21, command kết thúc **exit code 3**, có:
+When HotSpot hits an OOME covered by this flag, the JVM **voluntarily exits**; the program does not proceed to `after-catch=true` as it did with `-Xmx32m` alone. In the OpenJDK 21 test, the command exited with **exit code 3**, printing:
 
 ~~~text
 main-started=true
 Terminating due to java.lang.OutOfMemoryError: Java heap space
 ~~~
 
-và **không có dòng `after-catch=true`**.
+and **without `after-catch=true`**.
 
-Đừng dùng exit code 3 như một quy tắc portable cho mọi JDK; đây chỉ là số quan sát trong một test cụ thể. **Cờ do JVM tự thoát vì OOME không phải `SIGKILL` của kernel**.
+Do not treat exit code 3 as a portable rule across all JDKs; it is simply the number observed in one specific test. **A JVM exiting on OOME via this flag is not kernel `SIGKILL`**.
 
 ### `-XX:+HeapDumpOnOutOfMemoryError`
 
@@ -345,23 +345,23 @@ và **không có dòng `after-catch=true`**.
 java -Xmx32m -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=./dumps HeapOomeCaughtDemo
 ~~~
 
-Khi được kích hoạt bởi một **Java heap exhaustion thuộc phạm vi hỗ trợ**, HotSpot tạo heap dump `.hprof` vào vị trí đã định. Với thử nghiệm không đặt `ExitOnOutOfMemoryError`, heap dump có thể được tạo ngay khi phát sinh OOME, **kể cả khi code sau đó bắt được Error**.
+When triggered by a **supported Java heap exhaustion**, HotSpot writes an `.hprof` heap dump to the configured path. In a test without `ExitOnOutOfMemoryError`, the heap dump can be generated as soon as the OOME occurs, **even if code subsequently catches the Error**.
 
-Trong thử nghiệm OpenJDK 21 với một chương trình tạo uncaught Java heap OOME, file `.hprof` được sinh thành công (khoảng 3,5 MB ở workload cực nhỏ). **Không hứa rằng mọi loại OutOfMemoryError đều tạo heap dump**: theo tài liệu Oracle `java`, `HeapDumpOnOutOfMemoryError` áp dụng cho **Java heap exhaustion do JVM phát sinh**, không áp dụng cho mọi native-thread error hay OOME do Java code tự `throw`.
+In an OpenJDK 21 test with a program producing an uncaught Java heap OOME, the `.hprof` file was created successfully (about 3.5 MB on a tiny workload). **Do not promise every `OutOfMemoryError` creates a heap dump**: per Oracle `java` documentation, `HeapDumpOnOutOfMemoryError` applies to **JVM-generated Java heap exhaustion**, not every native-thread error or an OOME manually thrown by Java code.
 
-**Đừng áp dụng `HeapDumpOnOutOfMemoryError` như công cụ duy nhất để bắt OOMKilled.** Khi kernel gửi `SIGKILL`, JVM không được thông báo bằng một Java OOME nên **không thể tự chạy heap-dump hook chỉ vì tín hiệu đó**.
+**Do not rely on `HeapDumpOnOutOfMemoryError` as the sole tool to catch `OOMKilled`.** When the kernel sends `SIGKILL`, the JVM is not notified with a Java OOME and **cannot run heap-dump hooks just from that signal**.
 
-### `-XX:+CrashOnOutOfMemoryError` và `-XX:OnOutOfMemoryError`
+### `-XX:+CrashOnOutOfMemoryError` and `-XX:OnOutOfMemoryError`
 
-Những tùy chọn này thuộc nhóm xử lý khi JVM phát hiện OOME, nhưng có **tác dụng và giới hạn riêng**. `OnOutOfMemoryError` có thể chạy command khi **Java heap OOME do JVM phát sinh**; nó không tự động áp dụng mọi trường hợp native/thread resource exhaustion. `CrashOnOutOfMemoryError` chuyển một số tình huống thành VM fatal error và có thể sinh crash diagnostics.
+These options belong to the group handling JVM-detected OOMEs, each with **specific effects and limitations**. `OnOutOfMemoryError` can execute a command on **JVM-generated Java heap OOME**; it does not automatically apply to all native/thread resource exhaustion. `CrashOnOutOfMemoryError` turns certain situations into a VM fatal error and can produce crash diagnostics.
 
-**Không bật cờ crash hoặc command tùy ý trong production chỉ vì muốn tránh OOMKilled**, khi chưa xác định nhu cầu, quyền thực thi, rủi ro bảo mật và tác động tới thời gian phục hồi.
+**Do not enable crash or arbitrary command flags in production merely hoping to avoid `OOMKilled`**, without evaluating requirements, execution permissions, security risks, and recovery time impact.
 
-## 9. Chương trình chạy được 4 — Đọc bằng chứng thay vì suy luận từ exit code
+## 9. Runnable Program 4 — Reading Evidence Instead of Guessing from Exit Code
 
-Một utility nhỏ có thể biểu diễn cách phân loại **dựa trên nhiều bằng chứng**, không tự coi exit 137 là OOMKill.
+A small utility can model classification **based on multiple pieces of evidence**, without automatically equating exit 137 to OOMKill.
 
-Tạo **`OomEvidenceDemo.java`**:
+Create **`OomEvidenceDemo.java`**:
 
 ~~~java
 public class OomEvidenceDemo {
@@ -392,14 +392,14 @@ public class OomEvidenceDemo {
 }
 ~~~
 
-Lệnh:
+Commands:
 
 ~~~bash
 javac --release 10 OomEvidenceDemo.java
 java OomEvidenceDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 k8s-oom=container-reported-oomkill
@@ -408,31 +408,31 @@ java-stacktrace=java-oome-observed
 only-exit-one=insufficient-evidence
 ~~~
 
-Hàm `diagnose` chỉ là **mô hình giải thích** dùng các bằng chứng được truyền vào, không tự truy cập Kubernetes và **không đủ làm thuật toán incident response hoàn chỉnh**.
+The `diagnose` method is only an **explanatory model** over supplied evidence; it does not query Kubernetes and **is insufficient as a complete incident response algorithm**.
 
-Đặc biệt:
+Specifically:
 
-- `reason="OOMKilled"` là tín hiệu orchestrator báo container bị OOM kill; cần kiểm tra container đúng tên, đúng lần restart và thời gian.
-- `exitCode==137` mà không có reason/host event chỉ nói đây là **mã thường gắn với SIGKILL**, không đủ xác nhận bộ nhớ là nguyên nhân.
-- `javaOomeSeen=true` xác nhận đã **quan sát một Java OOME trong log**; nó không loại trừ có kill bên ngoài về sau.
-- `exitCode==1` đơn độc có thể là uncaught exception, validation failure hoặc rất nhiều lỗi khác, không riêng OOME.
+- `reason="OOMKilled"` is the orchestrator signal reporting the container was OOM-killed; check the exact container name, restart instance, and timestamp.
+- `exitCode==137` without a reason/host event only says this is a **code commonly associated with `SIGKILL`**, insufficient to confirm memory as the cause.
+- `javaOomeSeen=true` confirms a **Java OOME was observed in logs**; it does not rule out a subsequent external kill.
+- `exitCode==1` alone could be an uncaught exception, validation failure, or many other errors, not exclusively OOME.
 
-### Không gộp sự kiện theo thứ tự sai
+### Do Not Merge Events Out of Order
 
-Một tiến trình có thể ghi:
+A process might record:
 
 ~~~text
 12:00:01 java.lang.OutOfMemoryError: Java heap space
-12:00:02 app handler ghi log hoặc container vẫn chạy
-12:00:05 container memory usage tiếp tục tăng
-12:00:06 Kubernetes báo OOMKilled, exit 137
+12:00:02 app handler logs or container keeps running
+12:00:05 container memory usage continues climbing
+12:00:06 Kubernetes reports OOMKilled, exit 137
 ~~~
 
-Đây là **timeline giả định**, không phải log của test. Trường hợp này **cả hai sự kiện có thể đã xảy ra**, và chỉ đọc dòng cuối hoặc dòng đầu sẽ dẫn tới kết luận thiếu.
+This is a **hypothetical timeline**, not a test log. Here **both events could have occurred**, and reading only the last line or only the first line leads to an incomplete conclusion.
 
-## 10. Chương trình chạy được 5 — Budget non-heap không phải “lấy Xmx bằng limit”
+## 10. Runnable Program 5 — Non-Heap Budgeting Is Not "Set `Xmx` Equal to Limit"
 
-Tệp **`MemoryBudgetDemo.java`**:
+File **`MemoryBudgetDemo.java`**:
 
 ~~~java
 public class MemoryBudgetDemo {
@@ -460,14 +460,14 @@ public class MemoryBudgetDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 10 MemoryBudgetDemo.java
 java MemoryBudgetDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 container-mib=512
@@ -477,15 +477,15 @@ buffer-risk-if-no-headroom=true
 mib-512-bytes=536870912
 ~~~
 
-Đây là **phép tính số học giả định**, không phải số memory được kernel đo. Nó cho thấy một `-Xmx500m` trong container `512MiB` chỉ để lại **12 MiB** trên giấy cho mọi thành phần khác, một cấu hình rất dễ rủi ro. Không tự kết luận “`-Xmx384m` luôn an toàn” chỉ vì còn 128 MiB; Java memory overhead phải được đo.
+This is a **hypothetical arithmetic calculation**, not memory measured by the kernel. It shows that `-Xmx500m` in a `512MiB` container leaves only **12 MiB** on paper for everything else, a very risky configuration. Do not automatically conclude "`-Xmx384m` is always safe" just because 128 MiB remain; Java memory overhead must be measured.
 
-Lưu ý **MiB** (`1 MiB = 1.048.576 bytes`) khác với **MB** theo thập phân. Kubernetes resource syntax thường dùng `Mi`, `Gi`; hãy phân biệt unit khi tính budget.
+Note that **MiB** (`1 MiB = 1,048,576 bytes`) differs from decimal **MB**. Kubernetes resource syntax normally uses `Mi`, `Gi`; keep units distinct when budgeting.
 
-## 11. Chương trình chạy được 6 — `SIGKILL` không chạy Java `finally`
+## 11. Runnable Program 6 — `SIGKILL` Does Not Run Java `finally`
 
-Bộ thử nghiệm này cho thấy **process bị kết thúc từ bên ngoài JVM** khác Java `OutOfMemoryError`, nhưng **không tạo kernel/cgroup memory pressure** và **không mô phỏng được nguyên nhân OOMKill**.
+This experiment shows **external process termination outside the JVM** differs from Java `OutOfMemoryError`, yet **creates no kernel/cgroup memory pressure** and **does not simulate the cause of an OOMKill**.
 
-Tạo file **`SigkillWitnessDemo.java`**:
+Create file **`SigkillWitnessDemo.java`**:
 
 ~~~java
 public class SigkillWitnessDemo {
@@ -502,44 +502,44 @@ public class SigkillWitnessDemo {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac --release 10 SigkillWitnessDemo.java
 ~~~
 
-Chỉ trong **terminal Linux có GNU coreutils `timeout`**, chạy trên **tiến trình thử nghiệm riêng**:
+Only in a **Linux terminal with GNU coreutils `timeout`**, run on a **dedicated test process**:
 
 ~~~bash
 timeout -s KILL 1s java SigkillWitnessDemo
 echo $?
 ~~~
 
-**Thử nghiệm trên Linux với OpenJDK 21:** process in `started=true`, sau đó nhận `SIGKILL`; không thấy `finally-ran=true`. Shell báo **exit code 137** theo quy ước `128 + SIGKILL(9)`. Shell có thể đồng thời in thông báo `Killed`, cách trình bày tùy shell.
+**Tested on Linux with OpenJDK 21:** the process printed `started=true`, then received `SIGKILL`; `finally-ran=true` did not appear. The shell reported **exit code 137** per the `128 + SIGKILL(9)` convention. Shells may also print `Killed`, with formatting varying by shell.
 
-**Cảnh báo phạm vi:**
+**Scope warnings:**
 
-- Lệnh này **cố ý kill một process test** sau một giây, không chạy với PID của service thực.
-- Nó **không gây thiếu bộ nhớ**, không tăng `memory.events: oom_kill` và **không chứng minh pod bị OOMKilled**.
-- Nó chỉ minh họa rằng **SIGKILL** khiến JVM không xử lý `finally` hoặc shutdown logic thông thường.
-- `timeout -s KILL` là utility bên ngoài Java, không phải API Java 10 và không có sẵn theo cùng cú pháp trên Windows.
-- Không chạy thử nghiệm kernel OOM bằng cách cố cấp phát memory đến giới hạn của host/container dùng chung; điều đó có thể làm gián đoạn workload khác.
+- This command **intentionally kills a test process** after one second; never run it against a real service PID.
+- It **causes no memory shortage**, does not increment `memory.events: oom_kill`, and **does not prove a pod was OOMKilled**.
+- It only demonstrates that **`SIGKILL`** prevents the JVM from executing `finally` or normal shutdown logic.
+- `timeout -s KILL` is an external utility outside Java, not a Java 10 API and not available with the same syntax on Windows.
+- Do not test kernel OOM by allocating memory up to the limit on shared hosts/containers; doing so can disrupt other workloads.
 
-**Bài học:** `exit 137` phù hợp với một tiến trình bị `SIGKILL`, nhưng nguyên nhân có thể là kernel OOM, `kill -9`, công cụ timeout hoặc một controller khác. Để xác định **OOM**, cần chứng cứ độc lập.
+**Takeaway:** `exit 137` fits a process killed by `SIGKILL`, yet the cause could be kernel OOM, `kill -9`, a timeout utility, or another controller. To establish **OOM**, independent evidence is required.
 
-## 12. Thu thập bằng chứng trong Kubernetes
+## 12. Gathering Evidence in Kubernetes
 
-Khi một pod restart không rõ nguyên nhân, hãy điều tra **container cụ thể** và **lần kết thúc cụ thể**.
+When a pod restarts unexpectedly, investigate the **specific container** and the **specific termination**.
 
-### Bước 1 — Đọc trạng thái của pod/container
+### Step 1 — Read Pod/Container Status
 
 ~~~bash
 kubectl describe pod my-pod -n my-namespace
 ~~~
 
-Tìm phần **Containers**, `Last State`, `Reason`, `Exit Code`, `Restart Count` và events.
+Look for the **Containers** section, `Last State`, `Reason`, `Exit Code`, `Restart Count`, and events.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Last State:
@@ -549,49 +549,49 @@ Last State:
 Restart Count: 3
 ~~~
 
-Đây là **ví dụ cấu trúc trạng thái**, không phải output của một cluster đã được truy cập. Nếu có `Reason: OOMKilled`, orchestrator báo một container đã bị OOM-killed; **đừng chỉ lấy `RestartCount` rồi mặc định tất cả ba lần restart đều cùng nguyên nhân**.
+This is a **status structure example**, not output from an accessed cluster. If `Reason: OOMKilled` appears, the orchestrator reports a container was OOM-killed; **do not look at `RestartCount` alone and assume all three restarts shared the same cause**.
 
-Có thể xuất dữ liệu dưới dạng JSONPath (khi pod và containerStatuses được giữ trong API):
+You can query fields via JSONPath (while the pod and `containerStatuses` remain in the API):
 
 ~~~bash
 kubectl get pod my-pod -n my-namespace -o jsonpath='{range .status.containerStatuses[*]}{.name}{" reason="}{.lastState.terminated.reason}{" exit="}{.lastState.terminated.exitCode}{" restarts="}{.restartCount}{"\n"}{end}'
 ~~~
 
-**Lưu ý:** `lastState.terminated` có thể vắng nếu container chưa từng restart; giá trị phụ thuộc pod đang được Kubernetes lưu. Nếu pod đã bị xóa và tạo mới với tên khác, cần tìm event/log lịch sử từ công cụ giám sát.
+**Note:** `lastState.terminated` may be absent if the container has never restarted; values depend on the pod retained by Kubernetes. If the pod was deleted and recreated with a new name, check historical events/logs in monitoring tools.
 
-### Bước 2 — Đọc log của container **trước khi restart**
+### Step 2 — Read Container Logs **Before Restart**
 
 ~~~bash
 kubectl logs my-pod -n my-namespace -c my-container --previous
 ~~~
 
-Nếu thấy Java stack trace `OutOfMemoryError`, đó là bằng chứng Java Error từng được ghi; nếu log đột ngột dừng và container `OOMKilled`, phù hợp với kill từ bên ngoài. Nhưng:
+If a Java `OutOfMemoryError` stack trace appears, that is evidence a Java Error was logged; if logs stop abruptly and the container was `OOMKilled`, that matches an external kill. However:
 
-- **Không có `OutOfMemoryError` trong log không chứng minh heap chưa bao giờ bị cạn**. Log có thể chưa flush trước `SIGKILL`.
-- **Không có heap dump không chứng minh không có memory pressure**. Kernel SIGKILL không phải Java heap OOME hook.
-- `--previous` thường đọc log của **container instance trước** khi restart; với nhiều lần restart, không đảm bảo lấy được đầy đủ toàn bộ lịch sử.
-- Phải đọc đúng tên container; một pod nhiều container có thể chỉ có **sidecar** bị kill, không phải JVM chính.
+- **Absence of `OutOfMemoryError` in logs does not prove the heap was never exhausted**. Logs may not have flushed before `SIGKILL`.
+- **Absence of a heap dump does not prove there was no memory pressure**. Kernel `SIGKILL` is not a Java heap OOME hook.
+- `--previous` usually reads logs of the **previous container instance** before restart; across multiple restarts, complete history is not guaranteed.
+- Read the right container name; in a multi-container pod, only a **sidecar** may have been killed rather than the main JVM.
 
-### Bước 3 — Quan sát memory limit/requests thực tế
+### Step 3 — Observe Actual Memory Limits/Requests
 
 ~~~bash
 kubectl describe pod my-pod -n my-namespace
 kubectl top pod my-pod -n my-namespace --containers
 ~~~
 
-Kubernetes **memory request** phục vụ resource scheduling; **memory limit** là hard limit được kernel cgroup thực thi trên Linux. `kubectl top` cho số liệu theo nhịp lấy mẫu; **không thay thế memory peak** khi spike ngắn dẫn tới kill.
+Kubernetes **memory request** serves resource scheduling; **memory limit** is the hard limit enforced by Linux cgroups. `kubectl top` reports sampled metrics; **it does not substitute for memory peak** when a brief spike triggers a kill.
 
-**Một pod `OOMKilled` có thể có biểu đồ memory trung bình trông thấp** nếu spike xảy ra giữa hai điểm metric. Dùng `memory.peak`, telemetry độ phân giải cao và container runtime/kernel events khi có thể.
+**An `OOMKilled` pod can show a low-looking average memory graph** if a spike happened between two metric samples. Use `memory.peak`, high-resolution telemetry, and container runtime/kernel events when available.
 
-### Bước 4 — Phân biệt `Evicted`
+### Step 4 — Distinguish `Evicted`
 
-Trong `kubectl describe pod`, một pod `Evicted` do node memory pressure được **kubelet quyết định loại bỏ**; khác với một container `Last State: OOMKilled` khi kernel giết process. Có thể cùng gây gián đoạn dịch vụ, nhưng điều tra nguyên nhân, QoS và resource policy khác nhau.
+In `kubectl describe pod`, a pod `Evicted` due to node memory pressure is **removed by `kubelet`**; that differs from a container with `Last State: OOMKilled` where the kernel killed a process. Both disrupt service, yet root cause, QoS, and resource policies differ.
 
-**Không viết runbook “cứ exit 137 thì tăng `-Xmx`”.** Nếu vấn đề là kernel memory limit, tăng heap có thể khiến tình huống **tệ hơn**.
+**Never write a runbook saying "if exit 137, increase `-Xmx`".** If the issue is a kernel memory limit, increasing heap can make things **worse**.
 
-## 13. Thu thập bằng chứng ở cgroups v2 trên Linux
+## 13. Gathering Evidence in Linux cgroups v2
 
-Trong **Linux container có mount cgroups v2** tại đường dẫn điển hình `/sys/fs/cgroup`, có thể đọc:
+In a **Linux container with cgroups v2 mounted** at the typical `/sys/fs/cgroup` path, you can read:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.max
@@ -602,23 +602,23 @@ cat /sys/fs/cgroup/memory.events.local
 cat /sys/fs/cgroup/memory.stat
 ~~~
 
-**Không phải mọi file đều có** trên mọi kernel/cgroup mount; đặc biệt `memory.peak` phụ thuộc phiên bản kernel. Đường mount có thể khác trong container runtime; xác nhận qua mount/cgroup namespace hiện tại trước khi kết luận file không tồn tại có nghĩa không có limit.
+**Not every file exists** on every kernel/cgroup mount; in particular, `memory.peak` depends on kernel version. Mount paths may differ across container runtimes; verify via the current mount/cgroup namespace before concluding a missing file means no limit.
 
-Ví dụ `memory.max` có thể là:
+For example, `memory.max` may be:
 
 ~~~text
 536870912
 ~~~
 
-Nghĩa là giới hạn khoảng **512 MiB**. Nếu file chứa:
+Meaning a limit around **512 MiB**. If the file contains:
 
 ~~~text
 max
 ~~~
 
-thì **không áp memory.max hard limit ở cấp cgroup đang đọc**; vẫn có thể có giới hạn tại cgroup cha hoặc thiếu memory ở host. Đừng mặc định “max” đồng nghĩa không có mọi ràng buộc.
+then **no `memory.max` hard limit is enforced at the inspected cgroup level**; parent cgroup limits or host memory scarcity can still apply. Do not assume `max` means zero constraints anywhere.
 
-Ví dụ `memory.events` có thể chứa:
+For example, `memory.events` may contain:
 
 ~~~text
 low 0
@@ -629,11 +629,11 @@ oom_kill 1
 oom_group_kill 0
 ~~~
 
-**Đây là dữ liệu giả định.** `oom_kill 1` là bằng chứng đã có một OOM kill được kernel ghi nhận trong phạm vi cgroup (theo quy tắc hierarchical/local), nhưng **không tự định danh process nào** hoặc chính xác lúc nào nếu không có metric theo thời gian. Nên so bộ đếm **trước/sau incident** hoặc dùng telemetry giám sát.
+**This is hypothetical data.** `oom_kill 1` is evidence that an OOM kill was recorded by the kernel within the cgroup scope (per hierarchical/local rules), yet **does not by itself identify which process** or exact time without time-series metrics. Compare counters **before/after the incident** or use monitoring telemetry.
 
 ### Cgroups v1
 
-Hệ thống cũ có thể dùng cgroups v1 với các file kiểu:
+Older systems may use cgroups v1 with files such as:
 
 ~~~text
 memory.limit_in_bytes
@@ -642,274 +642,274 @@ memory.failcnt
 memory.oom_control
 ~~~
 
-Đường đầy đủ và mount layout tùy môi trường. `memory.failcnt` đếm sự kiện giới hạn, **không là số process OOMKilled**. Nếu đang dùng cgroups v1, đừng yêu cầu `memory.events` như v2 rồi kết luận container không có OOM telemetry.
+Full paths and mount layouts depend on the environment. `memory.failcnt` counts limit events, **not the number of OOMKilled processes**. When running cgroups v1, do not expect v2 `memory.events` and conclude the container lacks OOM telemetry.
 
-**Mốc lịch sử còn quan trọng:** HotSpot Java 10 cải thiện container resource awareness trên Linux; hỗ trợ cgroups v2 xuất hiện ở các JDK sau và đã được backport vào một số dòng update. Với ứng dụng hiện nay, kiểm tra **JDK build và cgroup mode**, không mặc định Java 10 đời đầu đọc cgroups v2 đúng.
+**Still-important historical milestone:** Java 10 HotSpot improved Linux container resource awareness; cgroups v2 support arrived in later JDKs and was backported into certain update lines. For current apps, check **JDK build and cgroup mode**, rather than assuming early Java 10 reads cgroups v2 properly.
 
-## 14. Các công cụ JVM còn hữu ích hiện nay
+## 14. JVM Tools Still Useful Today
 
-| Công cụ / flag | Dùng khi nào? | Không thể kết luận |
+| Tool / flag | When to use? | Cannot conclude |
 | --- | --- | --- |
-| `-Xmx<size>` | Đặt maximum **Java heap** | Không đặt total process/container memory |
-| `-XX:MaxRAMPercentage=<percent>` | Cấu hình heap ergonomic theo memory JVM phát hiện | Không giới hạn toàn bộ native memory |
-| `-XX:+UseContainerSupport` | Container awareness trong **HotSpot Linux** | Không phải flag chạy giống nhau trên mọi OS |
-| `-XshowSettings:system` | Xem giới hạn host/container trên Linux JVM có hỗ trợ | Không phải bằng chứng heap OOME hay kernel kill riêng |
-| `-Xlog:os+container=info` / `trace` | Debug nhận diện cgroups/limits | Trace có overhead và output tùy JDK |
-| `-XX:+HeapDumpOnOutOfMemoryError` | Java **heap** OOME đủ điều kiện | Không tự có heap dump khi kernel SIGKILL |
-| `-XX:HeapDumpPath=<path>` | Kiểm soát vị trí file dump | Không bảo đảm dump thành công nếu không có chỗ ghi |
-| `-XX:+ExitOnOutOfMemoryError` | Chính sách JVM tự thoát do OOME | Không giống OOMKilled/SIGKILL |
-| `-XX:NativeMemoryTracking=summary` | Theo dõi nhóm native allocations do HotSpot NMT quản lý | Không bao phủ mọi native memory của mọi thư viện |
-| `jcmd <pid> VM.native_memory summary` | Xem NMT từ process đang sống, khi bật NMT | Không thể attach vào process đã SIGKILL |
-| `-Xlog:gc*` | Phân tích GC/heap pressure khi có log | Không giải thích mọi native/cgroup kill |
-| `jcmd <pid> GC.heap_dump <file>` | Lấy heap dump chủ động nếu VM còn sống và có quyền | Có overhead và yêu cầu dung lượng; không áp dụng sau kill |
-| Container `memory.current/peak/events` | Quan sát memory cgroup và OOM activity | Không thay thế Java heap analysis |
-| Kubernetes `lastState.terminated.reason` | Xác định lý do runtime báo container kết thúc | Không tự nói được object/library gây tăng memory |
+| `-Xmx<size>` | Sets maximum **Java heap** | Does not set total process/container memory |
+| `-XX:MaxRAMPercentage=<percent>` | Configures ergonomic heap from JVM-detected memory | Does not limit total native memory |
+| `-XX:+UseContainerSupport` | Container awareness in **Linux HotSpot** | Not a flag behaving identically across all OSes |
+| `-XshowSettings:system` | View host/container limits on supporting Linux JVMs | Not evidence of heap OOME or kernel kill by itself |
+| `-Xlog:os+container=info` / `trace` | Debug cgroup/limit detection | Trace adds overhead and output varies by JDK |
+| `-XX:+HeapDumpOnOutOfMemoryError` | Eligible Java **heap** OOMEs | Does not produce heap dump on kernel `SIGKILL` |
+| `-XX:HeapDumpPath=<path>` | Controls dump file location | Does not guarantee dump succeeds without disk/space |
+| `-XX:+ExitOnOutOfMemoryError` | JVM policy to exit on OOME | Not identical to `OOMKilled`/`SIGKILL` |
+| `-XX:NativeMemoryTracking=summary` | Tracks native allocation groups managed by HotSpot NMT | Does not cover all native memory of every library |
+| `jcmd <pid> VM.native_memory summary` | Inspect NMT on live process when NMT is enabled | Cannot attach to a process already killed by `SIGKILL` |
+| `-Xlog:gc*` | Analyze GC/heap pressure when logging is enabled | Does not explain all native/cgroup kills |
+| `jcmd <pid> GC.heap_dump <file>` | Proactively capture heap dump if VM is alive and permitted | Incurs overhead and requires space; unusable post-kill |
+| Container `memory.current`/`peak`/`events` | Observe cgroup memory and OOM activity | Does not replace Java heap analysis |
+| Kubernetes `lastState.terminated.reason` | Determine runtime-reported container termination reason | Does not identify the object/library causing memory growth |
 
-### Một cách đặt heap phù hợp
+### An Appropriate Way to Set Heap
 
-Ví dụ resource limit giả định `512Mi` và policy heap budget `60%`:
+Hypothetical example with resource limit `512Mi` and heap budget policy `60%`:
 
 ~~~bash
 java -XX:MaxRAMPercentage=60 -jar app.jar
 ~~~
 
-JVM HotSpot trên Linux khi nhận diện giới hạn container sẽ có xu hướng tính heap max theo tỷ lệ đó, subject to JVM ergonomics/giới hạn nhỏ. **Không giả định heap max chính xác bằng 307,2 MiB ở mọi JDK**; kiểm tra thực tế qua flags/runtime. Hoặc đặt explicit:
+HotSpot JVM on Linux, when detecting the container limit, will tend to calculate max heap at that percentage, subject to JVM ergonomics/small-heap rules. **Do not assume max heap equals exactly 307.2 MiB on every JDK**; verify via flags/runtime. Or set explicitly:
 
 ~~~bash
 java -Xmx384m -jar app.jar
 ~~~
 
-Trong cả hai trường hợp, **phần ngoài heap vẫn phải có budget** và có thể rất khác theo service.
+In either case, **off-heap memory must still be budgeted** and can vary greatly by service.
 
 ### Native Memory Tracking
 
-Có thể bật NMT (cần cân nhắc overhead):
+NMT can be enabled (weighing overhead):
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar app.jar
 ~~~
 
-Khi process còn sống, một operator có quyền attach có thể chạy:
+While the process is alive, an operator with attach permissions can run:
 
 ~~~bash
 jcmd 12345 VM.native_memory summary
 ~~~
 
-Đây là ví dụ với PID **12345** cần thay bằng PID thực. NMT giúp tìm các nhóm memory mà HotSpot theo dõi; **không phải bảng tổng chính xác toàn bộ bộ nhớ kernel tính vào cgroup**, và không thu được từ JVM đã bị SIGKILL. Khi chỉ thấy heap nhỏ mà container memory cao, NMT cùng memory.stat là hai nguồn **bổ sung**, không thay thế nhau.
+This example uses PID **12345**, which must be replaced with the real PID. NMT helps locate memory groups tracked by HotSpot; it **is not an exact ledger of all memory charged to the cgroup by the kernel**, and cannot be collected from a JVM already terminated by `SIGKILL`. When heap looks small while container memory is high, NMT and `memory.stat` are **complementary**, not interchangeable.
 
-## 15. Vì sao heap dump có thể thiếu khi Kubernetes báo `OOMKilled`?
+## 15. Why Might a Heap Dump Be Missing When Kubernetes Reports `OOMKilled`?
 
-Quy trình:
+Flow:
 
 ~~~text
-JVM được chạy với -XX:+HeapDumpOnOutOfMemoryError
+JVM launched with -XX:+HeapDumpOnOutOfMemoryError
                   |
-             Có Java heap OOME?
-                /       \
-              Có         Không
-               |           |
-        HotSpot có thể      |
-        tạo .hprof theo     |
-        điều kiện hỗ trợ    |
-               |           |
-               +-----------+
+           Java heap OOME?
+              /       \
+            Yes        No
+             |          |
+      HotSpot may       |
+      write .hprof per  |
+      support rules     |
+             |          |
+             +----------+
                   |
-        Kernel cgroup OOM killer gửi SIGKILL?
-                    |
-                  Có
-                    |
-           Process dừng ngay lập tức
-           Không chạy Java heap-dump hook
-           chỉ vì SIGKILL xảy ra
+       Kernel cgroup OOM killer sends SIGKILL?
+                  |
+                 Yes
+                  |
+         Process halts immediately
+         Java heap-dump hook does NOT run
+         just because SIGKILL occurred
 ~~~
 
-Điều cần nhấn mạnh: **thiếu heap dump sau `OOMKilled` là điều thường có thể xảy ra**, bởi vì sự kiện fatal đến từ kernel chứ không phải OOME của JVM. Nếu trước `SIGKILL` JVM đã có **Java heap OOME**, dump **có thể** đã được tạo; vì vậy đừng nói “OOMKilled thì không bao giờ có heap dump”. Hai cơ chế có thể xuất hiện cùng một chuỗi sự kiện.
+Point to emphasize: **a missing heap dump after `OOMKilled` is completely normal**, because the fatal event came from the kernel rather than a JVM OOME. If a **Java heap OOME** happened prior to `SIGKILL`, a dump **may** already have been written; thus never claim "`OOMKilled` never produces a heap dump". Both mechanisms can occur in the same event sequence.
 
-### Thư mục dump có thể là một phần vấn đề
+### The Dump Directory Can Be Part of the Problem
 
-Heap dump có thể rất lớn và chứa dữ liệu nhạy cảm. Trong container:
+Heap dumps can be huge and contain sensitive data. Inside a container:
 
-- Phải có **quyền ghi** tại `HeapDumpPath`.
-- Nếu đường dump là file system/tmpfs tính vào memory cgroup, việc tạo dump có thể **làm tăng áp lực memory**.
-- Nếu dump vào ephemeral disk, hãy kiểm tra **ephemeral storage quota**, không cho phép dump làm đầy node.
-- Đặt giới hạn thời gian/lưu trữ và kiểm soát truy cập. `.hprof` có thể chứa strings, secrets hoặc dữ liệu khách hàng từ heap.
-- Nếu cần phân tích sau khi process đã chết, hãy **xuất heap dump khỏi container** hoặc dùng cơ chế lưu trữ có kiểm soát trước khi pod bị thay thế.
+- **Write permissions** are required at `HeapDumpPath`.
+- If the dump path sits on a filesystem/`tmpfs` charged to the memory cgroup, writing a dump can **increase memory pressure**.
+- If dumping to ephemeral disk, check **ephemeral storage quota** so dumps do not fill the node.
+- Enforce retention limits and access controls. `.hprof` files can contain strings, secrets, or customer data from the heap.
+- If post-mortem analysis is needed, **export the heap dump out of the container** or use controlled persistent storage before the pod is replaced.
 
-Không bật heap dumps không giới hạn trong production mà không có kế hoạch bảo mật và dung lượng.
+Do not enable unbounded heap dumps in production without a security and capacity plan.
 
-## 16. Decision tree khi một Java pod tự restart
+## 16. Decision Tree When a Java Pod Restarts Unexpectedly
 
 ~~~text
-Pod/container bị restart hoặc process biến mất
+Pod/container restarted or process vanished
                      |
                      v
-      Xem lastState.terminated.reason
-                     |
-       +-------------+--------------+
+      Check lastState.terminated.reason
+                    |
+       +------------+---------------+
        |                            |
-    OOMKilled                     Khác / không rõ
+    OOMKilled                     Other / unclear
        |                            |
        v                            v
-  Điều tra kernel:             Đọc exit code,
-  cgroup memory.max,           events và log.
-  memory.events oom_kill,      Có Java OOME?
+  Investigate kernel:          Check exit code,
+  cgroup memory.max,           events, and logs.
+  memory.events oom_kill,      Java OOME present?
   node logs, native/RSS             |
        |                        +---+---+
        |                        |       |
-       |                       Có      Không
+       |                       Yes      No
        |                        |       |
        v                        v       v
-  Phân tích tổng          Heap/direct/  Có SIGKILL
-  memory của cgroup.      meta/thread    hay eviction/
-  Không tăng Xmx          diagnostics.   shutdown?
-  theo phản xạ.                         Cần thêm evidence.
+  Analyze total           Heap/direct/  SIGKILL or
+  cgroup memory.          meta/thread   eviction/
+  Do not raise Xmx        diagnostics.  shutdown?
+  reflexively.                          Need more evidence.
 ~~~
 
-**Nếu `reason=OOMKilled`:** kiểm tra container memory limit, memory usage/peak, memory events, các khoản JVM native, direct buffer và page cache. Java heap OOME logs có thể vắng hoàn toàn.
+**If `reason=OOMKilled`:** check container memory limit, memory usage/peak, memory events, JVM native components, direct buffers, and page cache. Java heap OOME logs may be completely absent.
 
-**Nếu log có `OutOfMemoryError: Java heap space` mà không có `OOMKilled`:** kiểm tra `-Xmx`, heap dump, GC logs, retention/leak, batch size. Tăng limit container **không tự tăng `-Xmx` đã đặt tường minh**; đồng thời cần xem JVM container-aware defaults.
+**If logs show `OutOfMemoryError: Java heap space` without `OOMKilled`:** check `-Xmx`, heap dump, GC logs, retention/leak, batch size. Raising the container limit **does not automatically raise an explicitly set `-Xmx`**; also review JVM container-aware defaults.
 
-**Nếu exit 137 mà reason trống/khác:** kiểm tra có `kill -9`, timeout operator, lệnh orchestration, host OOM, cgroup event và node logs. Không ghi “OOMKilled” chỉ dựa vào 137.
+**If exit 137 with empty/other reason:** check for `kill -9`, operator timeout, orchestration commands, host OOM, cgroup events, and node logs. Do not label "OOMKilled" solely from 137.
 
-**Nếu `reason=Evicted`:** điều tra pod/node eviction pressure, QoS/requests và kubelet events; đây không phải cùng một trạng thái với `OOMKilled`.
+**If `reason=Evicted`:** investigate pod/node eviction pressure, QoS/requests, and `kubelet` events; this is not the same state as `OOMKilled`.
 
-**Nếu nhiều dấu hiệu cùng xuất hiện:** tạo timeline chính xác, xem cái nào xảy ra trước. Java OOME **có thể** đã xảy ra trước kernel kill; không buộc chọn một trong hai khi có bằng chứng cho cả hai.
+**If multiple signals appear together:** build an accurate timeline to see which happened first. A Java OOME **could** have happened before the kernel kill; do not force choosing one when evidence supports both.
 
-## 17. Các kiểu sửa sai phổ biến
+## 17. Common Misguided Fixes
 
-| Tình huống | Cách xử lý có cơ sở | Lỗi nên tránh |
+| Situation | Grounded handling | Mistake to avoid |
 | --- | --- | --- |
-| Java heap OOME, container vẫn còn headroom | Phân tích heap dump/GC, retention, sizing, batch/queue | Tăng container limit mà quên `-Xmx` |
-| Direct buffer OOME | Phân tích `MaxDirectMemorySize`, buffer pool, lifecycle, off-heap | Tăng `-Xmx` như phản xạ |
-| Metaspace OOME | Phân tích class loader count, class metadata, leak; flags phù hợp | Chỉ phân tích Java object heap |
-| Native thread OOME | Thread counts, stack size, pids/ulimit, memory native | Coi mọi thread failure là Java heap leak |
-| Kubernetes `OOMKilled`, heap không đầy | Điều tra tổng memory cgroup, native/direct/threads, cache | Khẳng định JVM báo sai vì heap chưa chạm max |
-| `OOMKilled`, `-Xmx` gần bằng limit | Giảm heap ratio hoặc tăng limit có căn cứ; đo native overhead | Đặt `-Xmx` bằng 100% limit |
-| Exit 137 không có `OOMKilled` | Tìm nguồn SIGKILL, node/kube events | Gọi đó là OOM kill chắc chắn |
-| Log có OOME nhưng process sau đó exit 137 | Đọc timeline/log và kernel events | Giả định chỉ có một nguyên nhân |
-| Bật `HeapDumpOnOutOfMemoryError` nhưng không có dump | Xác định OOME đúng phạm vi hay SIGKILL, quyền/path/disk | Khẳng định không có memory pressure |
-| Heapdump/GC logs bình thường trước kill | Xem direct/native, page cache, cgroup accounting và peak | Kết luận “không có vấn đề memory” |
-| CPU/memory autoscaling liên tục | Theo dõi resource limits và sizing, tạo baseline đáng tin cậy | Dùng metrics sampling thưa như bằng chứng duy nhất |
-| Pod `Evicted` | Điều tra kubelet memory pressure và QoS | Gắn nhãn `OOMKilled` sai |
-| Container nhiều process | Xác định process nào bị kernel kill, PID1/supervisor behavior | Cho rằng mọi OOM event đều do JVM |
-| OOME bị catch và log rồi app tiếp tục | Xem xét fail fast/restart policy, tính nhất quán trạng thái | Coi catch OOME là recovery đáng tin cậy |
+| Java heap OOME, container still has headroom | Analyze heap dump/GC, retention, sizing, batch/queue | Raising container limit while forgetting `-Xmx` |
+| Direct buffer OOME | Analyze `MaxDirectMemorySize`, buffer pools, lifecycle, off-heap | Raising `-Xmx` reflexively |
+| Metaspace OOME | Analyze class loader count, class metadata, leaks; proper flags | Analyzing only the Java object heap |
+| Native thread OOME | Thread counts, stack size, pids/`ulimit`, native memory | Treating every thread failure as a Java heap leak |
+| Kubernetes `OOMKilled`, heap not full | Investigate total cgroup memory, native/direct/threads, cache | Claiming JVM reported wrong because heap hadn't hit max |
+| `OOMKilled`, `-Xmx` near limit | Lower heap ratio or raise limit with evidence; measure native overhead | Setting `-Xmx` to 100% of limit |
+| Exit 137 without `OOMKilled` | Find `SIGKILL` source, node/kube events | Calling it a guaranteed OOM kill |
+| Logs show OOME then process exits 137 | Read timeline/logs and kernel events | Assuming only one cause |
+| `HeapDumpOnOutOfMemoryError` enabled but no dump | Check OOME scope vs. `SIGKILL`, permissions/path/disk | Claiming there was no memory pressure |
+| Heapdump/GC logs look normal before kill | Check direct/native, page cache, cgroup accounting, and peak | Concluding "no memory issue" |
+| Continuous CPU/memory autoscaling | Track resource limits and sizing, build reliable baselines | Using sparse metric sampling as sole proof |
+| Pod `Evicted` | Investigate `kubelet` memory pressure and QoS | Mislabeling as `OOMKilled` |
+| Multi-process container | Identify which process the kernel killed, PID1/supervisor behavior | Assuming every OOM event comes from the JVM |
+| OOME caught and logged while app keeps running | Review fail-fast/restart policy and state consistency | Treating caught OOME as reliable recovery |
 
-### Nếu cần tăng `-Xmx`, hãy kiểm tra hai giới hạn
+### If You Need to Raise `-Xmx`, Check Both Limits
 
-Giả sử container memory limit 512MiB, `-Xmx384m`. Tăng `-Xmx` lên 480MiB có thể giảm một kiểu Java heap OOME nhưng để lại quá ít khoảng trống cho non-heap và làm tăng nguy cơ **cgroup OOMKilled**. Ngược lại, giảm `-Xmx` quá thấp có thể tăng GC pressure và Java heap OOME dù container chưa đầy.
+Suppose container memory limit is 512 MiB and `-Xmx384m`. Raising `-Xmx` to 480 MiB might reduce one form of Java heap OOME yet leave too little space for non-heap and raise **cgroup `OOMKilled`** risk. Conversely, lowering `-Xmx` too far can increase GC pressure and Java heap OOME even when the container is not full.
 
-**Phương pháp tốt:** xác định nguyên nhân, đo peak heap/nonheap/native/container, thử nhiều cấu hình trên workload tương đương, rồi chọn mức heap và hard limit có margin rõ. Không có tỷ lệ `-Xmx / containerLimit` nào đúng cho mọi Java service.
+**Good practice:** identify the cause, measure peak heap/nonheap/native/container, test multiple configurations on an equivalent workload, then select heap and hard limits with clear margins. No `-Xmx / containerLimit` ratio fits every Java service.
 
-## 18. Kiểm tra logging và chính sách khởi động JVM
+## 18. Checking Logging and JVM Startup Policies
 
-Một cấu hình **minh họa** cho dịch vụ muốn ghi GC logs và heap dumps khi xảy ra Java heap OOME:
+An **illustrative** configuration for a service wanting GC logs and heap dumps on Java heap OOME:
 
 ~~~bash
 java -Xmx384m -Xlog:gc*:file=gc.log:time,level,tags -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=./dumps -jar app.jar
 ~~~
 
-**Không sao chép nguyên vào production nếu chưa kiểm tra path, rotate/retention, dung lượng và bảo mật.** Logging GC có thể giúp xác định heap bị đầy/GC pressure, còn container metrics xác định tổng memory mà kernel nhìn thấy. Cả hai cần thiết khi phân biệt hai nguồn lỗi.
+**Do not copy verbatim into production without checking path, rotation/retention, storage space, and security.** GC logging helps identify heap exhaustion/GC pressure, while container metrics identify total memory seen by the kernel. Both are needed to tell the two error sources apart.
 
-Khi cần dump tự động, hãy nhớ:
+When automatic dumps are needed, remember:
 
-- `-XX:+HeapDumpOnOutOfMemoryError` **không bảo đảm dump khi `SIGKILL`**.
-- Không phải mọi OOME đều do heap exhaustion; đặc biệt native thread/direct memory cần công cụ khác.
-- Có thể không kịp flush log trước kill. Sử dụng log streaming/collector ổn định.
-- Khi kernel kill, shutdown hook **không chạy**. Không đặt xử lý bắt buộc như commit dữ liệu trong shutdown hook rồi trông chờ OOM kill vẫn thực hiện.
-- Với `-XX:+ExitOnOutOfMemoryError`, JVM tự thoát vì OOME và log/exit code có thể khác thông thường; cần tách khỏi container OOMKilled khi phân tích.
+- `-XX:+HeapDumpOnOutOfMemoryError` **does not guarantee a dump on `SIGKILL`**.
+- Not every OOME is caused by heap exhaustion; native thread/direct memory in particular require different tools.
+- Logs may fail to flush before a kill. Use reliable log streaming/collectors.
+- On a kernel kill, shutdown hooks **do not run**. Never put mandatory actions such as data commits in a shutdown hook expecting them to execute on an OOM kill.
+- With `-XX:+ExitOnOutOfMemoryError`, the JVM exits voluntarily due to OOME and logs/exit codes may differ from normal; separate this from container `OOMKilled` during analysis.
 
-### Những thông số liên quan cần đọc
+### Related Information Worth Reading
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version
 java -XshowSettings:vm -version
 ~~~
 
-Các lệnh này có thể in thông tin JVM nhưng **đừng mặc định cả danh sách flags ổn định giữa các JDK**. Khi nghi JVM nhận sai container memory limit trên Linux, dùng `java -XshowSettings:system -version` và `-Xlog:os+container=info` nếu runtime hỗ trợ. Cờ container detection trong HotSpot Linux không nhất thiết hợp lệ trên HotSpot Windows.
+These commands print JVM details, yet **do not assume the entire flag list is identical across JDKs**. When suspecting the JVM sees the wrong container memory limit on Linux, run `java -XshowSettings:system -version` and `-Xlog:os+container=info` if supported by the runtime. Container detection flags in Linux HotSpot are not necessarily valid on Windows HotSpot.
 
-## 19. Checklist QA cho sự cố memory trong container
+## 19. QA Checklist for Container Memory Incidents
 
-1. **Xác định đúng container** trong pod, không nhầm sidecar và Java process chính.
-2. Ghi **timestamp và restart instance** tương ứng, tránh gộp events khác thời điểm.
-3. Lấy `lastState.terminated.reason` và `exitCode`; nếu `OOMKilled`, ghi rõ đó là kết luận orchestrator.
-4. **Không quy exit 137 mặc định là OOMKilled**; kiểm tra nguồn SIGKILL.
-5. Lấy log `--previous` nếu có, không kết luận quá mạnh khi log vắng.
-6. Tìm `java.lang.OutOfMemoryError`, loại message và stack trace nếu xuất hiện.
-7. Kiểm tra JVM `-Xmx`, `MaxRAMPercentage` và `Runtime.maxMemory()`.
-8. Kiểm tra `MaxDirectMemorySize`, metaspace, code cache, threads và native memory.
-9. Kiểm tra `memory.max`, `memory.current`, `memory.peak` và `memory.events` của đúng cgroup.
-10. Phân biệt counter `oom`, `oom_kill` và `oom_group_kill`.
-11. Xem `memory.stat` để hiểu anon/file/kernel; page cache có thể được tính vào cgroup.
-12. Có hard limit hay chỉ memory request? Mức request **không phải hard cap**.
-13. Có node eviction hoặc pressure khác không? Đừng gộp `Evicted` với `OOMKilled`.
-14. Kiểm tra Java heap dump được tạo hay không và **có thuộc đúng lần OOME** không.
-15. Nếu không có dump, không loại trừ `SIGKILL` hoặc native memory pressure.
-16. Xem GC logs và NMT đã bật nếu cần; NMT không bao phủ tất cả native allocations.
-17. Tính tổng memory budget với **headroom cho non-heap**, không đặt `-Xmx` bằng container limit.
-18. Kiểm tra peak memory và p95/p99, tránh chỉ tin metrics sampling thưa.
-19. Nếu thay `-Xmx` hoặc container limit, chạy lại workload có đối chứng, không chỉ “hết lỗi trong một lần”.
-20. Lưu thông tin JDK build, Linux kernel/cgroup version và container runtime để tái lập.
-21. Không cố ý gây kernel OOM trên node production để thử runbook; dùng environment cô lập có safety limits.
-22. Khi đã có đủ bằng chứng, ghi rõ “Java OOME”, “kernel/cgroup OOM kill”, “external SIGKILL khác” hoặc “chưa đủ bằng chứng” thay vì dùng một nhãn OOM mơ hồ.
+1. **Identify the exact container** in the pod; do not confuse a sidecar with the main Java process.
+2. Record **timestamps and the matching restart instance**; avoid mixing events from different times.
+3. Retrieve `lastState.terminated.reason` and `exitCode`; if `OOMKilled`, note that it is the orchestrator's determination.
+4. **Do not default exit 137 to `OOMKilled`**; verify the `SIGKILL` source.
+5. Retrieve `--previous` logs if available; avoid over-concluding when logs are absent.
+6. Search for `java.lang.OutOfMemoryError`, message type, and stack trace if present.
+7. Check JVM `-Xmx`, `MaxRAMPercentage`, and `Runtime.maxMemory()`.
+8. Check `MaxDirectMemorySize`, metaspace, code cache, threads, and native memory.
+9. Check `memory.max`, `memory.current`, `memory.peak`, and `memory.events` for the exact cgroup.
+10. Distinguish `oom`, `oom_kill`, and `oom_group_kill` counters.
+11. Inspect `memory.stat` for anon/file/kernel; page cache can be charged to the cgroup.
+12. Is there a hard limit or only a memory request? Request **is not a hard cap**.
+13. Was there node eviction or other pressure? Do not conflate `Evicted` with `OOMKilled`.
+14. Check whether a Java heap dump was created and **belongs to the exact OOME instance**.
+15. If no dump exists, do not rule out `SIGKILL` or native memory pressure.
+16. Check GC logs and NMT (if enabled); NMT does not cover all native allocations.
+17. Compute total memory budget with **headroom for non-heap**, never setting `-Xmx` equal to container limit.
+18. Check peak memory and p95/p99, avoiding relying solely on coarse metric sampling.
+19. If changing `-Xmx` or container limits, re-run controlled workloads rather than trusting a single error-free run.
+20. Save JDK build, Linux kernel/cgroup version, and container runtime info for reproducibility.
+21. Do not intentionally trigger kernel OOM on production nodes to test runbooks; use isolated environments with safety limits.
+22. Once enough evidence is gathered, explicitly record "Java OOME", "kernel/cgroup OOM kill", "other external `SIGKILL`", or "insufficient evidence" instead of a vague "OOM" label.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. `OutOfMemoryError` là `Throwable` của Java hay kernel signal?
-2. Một `OutOfMemoryError: Java heap space` có thể xảy ra khi container chưa chạm memory limit không?
-3. Nếu process nhận `SIGKILL`, `catch (OutOfMemoryError)` và `finally` có xử lý được không?
-4. `exitCode=137` đã đủ chứng minh Kubernetes `OOMKilled` chưa?
-5. `reason=OOMKilled` có khác `reason=Evicted` không?
-6. `-Xmx` có giới hạn tổng native memory của process không?
-7. Direct ByteBuffer có thể gây `OutOfMemoryError` dù Java heap còn trống không?
-8. `Runtime.maxMemory()` là Java heap max hay memory.max của cgroup?
-9. Tại sao `-XX:+HeapDumpOnOutOfMemoryError` có thể không tạo file khi process bị kernel kill?
-10. Có phải mọi `OutOfMemoryError` đều tạo heap dump nếu bật flag không?
-11. `-XX:+ExitOnOutOfMemoryError` có nghĩa JVM bị Linux SIGKILL không?
-12. `memory.events oom_kill` đo những gì, có đồng nghĩa `oom` không?
-13. Trong cgroups v2, `memory.max=max` có nghĩa không có bất kỳ giới hạn memory nào không?
-14. Vì sao container `512Mi` và `-Xmx500m` có rủi ro?
-15. Nếu heap dump nhỏ và ổn nhưng pod `OOMKilled`, cần tìm thêm ở đâu?
-16. Nếu JVM báo heap OOME trong log rồi container có `exit 137`, có thể cả hai sự kiện cùng xảy ra không?
-17. `kubectl top pod` có đủ để loại trừ một memory spike cực ngắn không?
-18. Vì sao bắt OOME trong một chương trình thử nhỏ không đồng nghĩa production phục hồi an toàn?
-19. Cgroups v1 và v2 có tên file memory event giống nhau không?
-20. Lệnh `timeout -s KILL` chứng minh điều gì và **không** chứng minh điều gì?
+1. Is `OutOfMemoryError` a Java `Throwable` or a kernel signal?
+2. Can an `OutOfMemoryError: Java heap space` occur before the container touches its memory limit?
+3. If a process receives `SIGKILL`, can `catch (OutOfMemoryError)` and `finally` handle it?
+4. Is `exitCode=137` enough to prove Kubernetes `OOMKilled`?
+5. Does `reason=OOMKilled` differ from `reason=Evicted`?
+6. Does `-Xmx` limit the process's total native memory?
+7. Can a direct `ByteBuffer` cause `OutOfMemoryError` even when the Java heap has free space?
+8. Is `Runtime.maxMemory()` the Java heap max or the cgroup's `memory.max`?
+9. Why might `-XX:+HeapDumpOnOutOfMemoryError` fail to produce a file when the process is kernel-killed?
+10. Does every `OutOfMemoryError` produce a heap dump when the flag is enabled?
+11. Does `-XX:+ExitOnOutOfMemoryError` mean the JVM received Linux `SIGKILL`?
+12. What does `memory.events oom_kill` measure, and is it synonymous with `oom`?
+13. In cgroups v2, does `memory.max=max` mean there are no memory limits whatsoever?
+14. Why is a `512Mi` container with `-Xmx500m` risky?
+15. If heap dumps are small and healthy yet the pod is `OOMKilled`, where else should you look?
+16. If the JVM logs a heap OOME and then the container exits with `137`, could both events have occurred?
+17. Is `kubectl top pod` sufficient to rule out a very brief memory spike?
+18. Why does catching OOME in a small test program not mean production recovers safely?
+19. Do cgroups v1 and v2 share identical memory event filenames?
+20. What does `timeout -s KILL` prove and what does it **not** prove?
 
-**Đáp án:**
+**Answers:**
 
-1. `OutOfMemoryError` là Java `Error`, không phải signal.
-2. Có, nếu giới hạn Java heap hoặc tài nguyên JVM cụ thể nhỏ hơn memory còn lại của container.
-3. Không; `SIGKILL` kết thúc process bên ngoài Java flow, không chạy Java cleanup hooks.
-4. Chưa. 137 thường là SIGKILL, có nhiều nguyên nhân khác OOM.
-5. Có; `OOMKilled` thường là kernel OOM kill, `Evicted` là kubelet eviction trong tình huống resource pressure.
-6. Không. `-Xmx` chỉ giới hạn Java heap.
-7. Có. Direct memory limit/native allocation khác Java heap.
-8. Giới hạn Java heap, không phải cgroup `memory.max`.
-9. Kernel kill không phát sinh Java heap OOME để trigger JVM hook; JVM mất quyền thực thi.
-10. Không. Oracle giới hạn cơ chế đối với Java heap exhaustion thuộc phạm vi hỗ trợ.
-11. Không. Đây là chính sách JVM tự thoát vì OOME, khác kernel SIGKILL.
-12. `oom_kill` đếm process bị OOM killer kill, `oom` là những sự kiện áp lực/khả năng cấp phát lỗi; không đồng nghĩa.
-13. Không. Cgroup cha và node-wide memory pressure vẫn có thể áp giới hạn.
-14. Chỉ còn 12MiB lý thuyết cho mọi non-heap/native/file cache, dễ bị cgroup OOM kill.
-15. Native/direct/metaspace/thread memory, file cache, cgroup stats, kernel logs và resource limits.
-16. Có. Cần timeline, không ép chọn một.
-17. Không; metrics sampling có thể bỏ qua peak ngắn.
-18. Tài nguyên có thể còn rất ít và trạng thái service có thể không nhất quán; nên dùng chính sách fail/restart và tìm root cause.
-19. Không. File giao diện khác nhau; phải xác định cgroups version đang sử dụng.
-20. Chứng minh **external SIGKILL** không chạy `finally` và thường tạo exit 137; không chứng minh **memory limit bị vượt** hoặc kernel OOM killer được kích hoạt.
+1. `OutOfMemoryError` is a Java `Error`, not a signal.
+2. Yes, if the Java heap limit or specific JVM resource is smaller than the container's remaining memory.
+3. No; `SIGKILL` terminates the process outside Java control flow and runs no Java cleanup hooks.
+4. Not yet. 137 usually indicates `SIGKILL`, which has multiple causes besides OOM.
+5. Yes; `OOMKilled` is typically a kernel OOM kill, while `Evicted` is `kubelet` eviction under resource pressure.
+6. No. `-Xmx` limits only the Java heap.
+7. Yes. Direct memory limits/native allocations are separate from the Java heap.
+8. The Java heap limit, not cgroup `memory.max`.
+9. A kernel kill does not raise a Java heap OOME to trigger the JVM hook; the JVM loses execution immediately.
+10. No. Oracle scopes the mechanism to supported Java heap exhaustion.
+11. No. That is a JVM policy to exit on OOME, distinct from kernel `SIGKILL`.
+12. `oom_kill` counts processes killed by the OOM killer, while `oom` counts pressure/potential allocation failure events; not synonymous.
+13. No. Parent cgroups and node-wide memory pressure can still impose limits.
+14. Only 12 MiB theoretically remains for all non-heap/native/file cache, making a cgroup OOM kill likely.
+15. Native/direct/metaspace/thread memory, file cache, cgroup stats, kernel logs, and resource limits.
+16. Yes. You need a timeline rather than forcing a single choice.
+17. No; metric sampling can miss brief peaks.
+18. Resources may be severely depleted and service state inconsistent; use fail/restart policies and fix the root cause.
+19. No. Interface files differ; identify which cgroups version is active.
+20. It proves **external `SIGKILL`** skips `finally` and normally yields exit 137; it does not prove a **memory limit was exceeded** or that the kernel OOM killer fired.
 
-## 21. Nguồn chính thức còn áp dụng
+## 21. Still-Applicable Official Sources
 
-- **Oracle Java SE 25 `OutOfMemoryError` — hợp đồng class và quan hệ `VirtualMachineError`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/OutOfMemoryError.html
-- **Oracle Java SE 26 `OutOfMemoryError` — xác nhận API hiện hành:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/OutOfMemoryError.html
+- **Oracle Java SE 25 `OutOfMemoryError` — class contract and `VirtualMachineError` relationship:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/OutOfMemoryError.html
+- **Oracle Java SE 26 `OutOfMemoryError` — confirmation of current API:** https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/OutOfMemoryError.html
 - **Oracle Java SE 25 `Runtime.maxMemory()/totalMemory()/freeMemory()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Runtime.html
 - **Oracle JDK 25 `java` command — `-Xmx`, `MaxRAMPercentage`, `HeapDumpOnOutOfMemoryError`, `HeapDumpPath`, `ExitOnOutOfMemoryError`, `NativeMemoryTracking`:** https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
-- **Oracle Java SE 25 Troubleshooting Guide — OutOfMemoryError, native memory, heap dumps:** https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshooting-guide.pdf
+- **Oracle Java SE 25 Troubleshooting Guide — `OutOfMemoryError`, native memory, heap dumps:** https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshooting-guide.pdf
 - **Linux kernel documentation — Control Group v2: `memory.max`, `memory.events`, `oom_kill`, `memory.stat`:** https://docs.kernel.org/admin-guide/cgroup-v2.html
-- **Kubernetes documentation — Resource Management for Pods and Containers: requests, limits và reactive OOM killing:** https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+- **Kubernetes documentation — Resource Management for Pods and Containers: requests, limits, and reactive OOM killing:** https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 - **Kubernetes documentation — Debug Running Pods:** https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
-- **Kubernetes documentation — Pod Quality of Service Classes và OOM eviction:** https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
-- **OpenJDK — Container resource detection, Java 10 cải tiến Linux container support:** https://bugs.openjdk.org/browse/JDK-8146115
+- **Kubernetes documentation — Pod Quality of Service Classes and OOM eviction:** https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
+- **OpenJDK — Container resource detection, Java 10 Linux container support improvements:** https://bugs.openjdk.org/browse/JDK-8146115
 - **OpenJDK — Native Memory Tracking (NMT) guide:** https://docs.oracle.com/en/java/javase/25/vm/native-memory-tracking.html
 
-**Ghi nhớ:** **Java `OutOfMemoryError`** là một sự kiện cấp phát tài nguyên ở **JVM/Java**, có thể xuất hiện Java stack trace và (với heap OOME phù hợp) heap dump. **Kernel/cgroup OOM kill** là hành động **`SIGKILL` từ bên ngoài process**, không chạy Java catch/finally/shutdown hooks hoặc tự sinh heap dump. Trong Kubernetes, **`OOMKilled` là bằng chứng mạnh hơn exit 137**; riêng 137 không đủ xác định nguyên nhân. **`-Xmx` chỉ giới hạn Java heap, không giới hạn toàn bộ container memory**. Chẩn đoán đúng cần đối chiếu **log Java, container reason/exit code, cgroup memory events/peak, JVM heap/non-heap và timeline**; sau đó điều chỉnh memory budget, không tăng `-Xmx` theo phản xạ.
+**Remember:** **Java `OutOfMemoryError`** is a **JVM/Java** resource allocation event that can emit a Java stack trace and (for eligible heap OOMEs) a heap dump. **Kernel/cgroup OOM kill** is an **external `SIGKILL`** on the process that runs no Java `catch`/`finally`/shutdown hooks and does not automatically generate a heap dump. In Kubernetes, **`OOMKilled` is stronger evidence than exit 137**; 137 alone is insufficient to identify the cause. **`-Xmx` limits only the Java heap, not total container memory**. Accurate diagnosis requires comparing **Java logs, container reason/exit code, cgroup memory events/peak, JVM heap/non-heap, and timeline**; then adjust the memory budget rather than raising `-Xmx` reflexively.

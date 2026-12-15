@@ -1,14 +1,14 @@
-# `newIncompleteFuture` và `defaultExecutor` khi mở rộng lớp
+# `newIncompleteFuture` and `defaultExecutor` When Extending the Class
 
-Từ Java 9, `CompletableFuture` cung cấp hai phương thức có thể override để lớp con kiểm soát cách các stage phụ thuộc được tạo ra và cách các tác vụ bất đồng bộ được lập lịch: `newIncompleteFuture()` và `defaultExecutor()`. Hai hook này giải quyết hai vấn đề khác nhau. Một hook quyết định **kiểu đối tượng của stage mới**; hook còn lại quyết định **executor mặc định cho các phương thức async không truyền executor riêng**.
+Since Java 9, `CompletableFuture` provides two overridable methods so subclasses can control how dependent stages are created and how asynchronous tasks are scheduled: `newIncompleteFuture()` and `defaultExecutor()`. These two hooks solve two different problems. One hook determines **the object type of a new stage**; the other determines **the default executor for async methods without an explicit executor**.
 
-Khi xây dựng một subclass có cấu hình riêng, chẳng hạn một executor chuyên dụng hoặc metadata đi kèm future, thường cần override cả hai. Nếu chỉ override một phương thức, chuỗi stage có thể mất kiểu subclass hoặc chuyển sang executor mặc định của `CompletableFuture` ở một bước tiếp theo.
+When building a subclass with custom configuration, such as a dedicated executor or metadata attached to the future, you usually need to override both. If you override only one method, the stage chain can lose the subclass type or fall back to `CompletableFuture`'s default executor at a later step.
 
-## 1. Bối cảnh: `CompletableFuture` tạo ra nhiều stage
+## 1. Context: `CompletableFuture` Creates Many Stages
 
-`CompletableFuture<T>` vừa là `Future<T>` có thể hoàn tất, vừa triển khai `CompletionStage<T>`. Các phương thức như `thenApply`, `thenCompose`, `handle` và `whenComplete` tạo ra stage phụ thuộc để biểu diễn bước xử lý tiếp theo.
+`CompletableFuture<T>` is both a completable `Future<T>` and an implementation of `CompletionStage<T>`. Methods such as `thenApply`, `thenCompose`, `handle`, and `whenComplete` create a dependent stage to represent the next processing step.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> result = CompletableFuture
@@ -17,23 +17,23 @@ CompletableFuture<String> result = CompletableFuture
     .thenApply(Object::toString);
 ```
 
-Mỗi bước trả về một future mới. Nếu ứng dụng mở rộng `CompletableFuture` thành một lớp riêng nhưng các bước tiếp theo lại trở về kiểu `CompletableFuture` cơ sở, cấu hình hoặc hành vi riêng của lớp con có thể không còn được duy trì trong toàn bộ chuỗi.
+Each step returns a new future. If an application extends `CompletableFuture` into a custom class, yet subsequent steps revert to the base `CompletableFuture` type, the subclass's custom configuration or behavior may no longer be preserved across the entire chain.
 
-Java 9 cung cấp `newIncompleteFuture()` để lớp con kiểm soát việc tạo stage mới. `defaultExecutor()` cho phép lớp con chọn executor dùng bởi các phương thức async không nhận tham số executor.
+Java 9 provides `newIncompleteFuture()` so subclasses can control the creation of new stages. `defaultExecutor()` lets subclasses choose the executor used by async methods that do not take an executor parameter.
 
-## 2. `newIncompleteFuture()` — giữ kiểu lớp con cho stage mới
+## 2. `newIncompleteFuture()` — Preserving the Subclass Type for New Stages
 
-Chữ ký:
+Signature:
 
 ```java
 public <U> CompletableFuture<U> newIncompleteFuture()
 ```
 
-Phương thức này tạo một `CompletableFuture<U>` mới ở trạng thái chưa hoàn tất. Các phương thức instance của `CompletionStage` cần tạo stage phụ thuộc sử dụng hook này để lấy đối tượng kết quả.
+This method creates a new `CompletableFuture<U>` in the incomplete state. Instance methods of `CompletionStage` that need to create a dependent stage use this hook to obtain the result object.
 
-Triển khai mặc định của `CompletableFuture` tạo một `CompletableFuture` cơ sở. Lớp con có thể override để trả về một instance của chính lớp con, nhờ đó các thao tác tiếp theo tiếp tục sử dụng implementation mở rộng.
+The default implementation of `CompletableFuture` creates a base `CompletableFuture`. A subclass can override it to return an instance of the subclass itself, ensuring subsequent operations continue using the extended implementation.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 class AppFuture<T> extends CompletableFuture<T> {
@@ -44,24 +44,24 @@ class AppFuture<T> extends CompletableFuture<T> {
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 AppFuture<Integer> source = new AppFuture<>();
 CompletableFuture<String> next = source.thenApply(Object::toString);
 ```
 
-`next` được tạo thông qua `newIncompleteFuture()`, vì vậy nó cũng là một `AppFuture`. Kiểu biến khai báo vẫn có thể là `CompletableFuture<String>`, nhưng object thực tế giữ implementation của lớp con.
+`next` is created via `newIncompleteFuture()`, so it is also an `AppFuture`. The declared variable type can remain `CompletableFuture<String>`, while the actual object retains the subclass implementation.
 
-### Vì sao phải trả về một future chưa hoàn tất?
+### Why must it return an incomplete future?
 
-`newIncompleteFuture()` cung cấp container cho kết quả của một stage mới. Chính logic của thao tác như `thenApply` hoặc `thenCompose` sẽ hoàn tất container đó khi điều kiện phụ thuộc được thỏa mãn.
+`newIncompleteFuture()` provides the container for a new stage's result. The logic of the operation itself—such as `thenApply` or `thenCompose`—will complete that container when the dependency condition is satisfied.
 
-Không trả về `this`, một future đã hoàn tất hoặc một future đang được dùng chung cho nhiều stage. Mỗi dependent stage cần một kết quả độc lập; dùng chung object có thể làm các nhánh ghi đè hoặc quan sát cùng một completion ngoài ý muốn.
+Do not return `this`, an already completed future, or a future shared across multiple stages. Each dependent stage needs an independent result; sharing an object can cause branches to overwrite or observe the same completion unexpectedly.
 
-### Mang cấu hình của lớp con sang stage mới
+### Carrying subclass configuration to new stages
 
-Nếu subclass chứa cấu hình bất biến như executor, trace context hoặc chính sách xử lý, override nên chuyển cấu hình cần thiết sang instance mới:
+If a subclass holds immutable configuration such as an executor, trace context, or processing policy, the override should pass the required configuration to the new instance:
 
 ```java
 class AppFuture<T> extends CompletableFuture<T> {
@@ -78,19 +78,19 @@ class AppFuture<T> extends CompletableFuture<T> {
 }
 ```
 
-Ví dụ này giữ cùng executor cho stage mới. Nếu subclass có thêm cấu hình khác, hãy xác định rõ cấu hình nào cần được kế thừa và truyền nó qua constructor. Tránh tạo executor mới bên trong mỗi lần gọi hook vì một chuỗi dài có thể tạo ra rất nhiều stage.
+This example keeps the same executor for the new stage. If the subclass has additional configuration, clearly identify which configuration needs to be inherited and pass it via the constructor. Avoid creating a new executor inside every hook invocation, as a long chain can create many stages.
 
-## 3. `defaultExecutor()` — chọn executor cho các phương thức async
+## 3. `defaultExecutor()` — Choosing the Executor for Async Methods
 
-Chữ ký:
+Signature:
 
 ```java
 public Executor defaultExecutor()
 ```
 
-Phương thức trả về executor mặc định được dùng bởi các phương thức bất đồng bộ không nhận executor riêng. `CompletableFuture` cơ sở sử dụng `ForkJoinPool.commonPool()` khi common pool hỗ trợ parallelism ít nhất là hai; nếu không, nó dùng executor tạo thread mới cho mỗi tác vụ. Lớp con có thể override để chọn executor khác.
+This method returns the default executor used by asynchronous methods that do not accept an explicit executor. The base `CompletableFuture` uses `ForkJoinPool.commonPool()` when the common pool supports parallelism of at least two; otherwise, it uses an executor that creates a new thread per task. Subclasses can override it to select a different executor.
 
-Ví dụ:
+Example:
 
 ```java
 class AppFuture<T> extends CompletableFuture<T> {
@@ -107,11 +107,11 @@ class AppFuture<T> extends CompletableFuture<T> {
 }
 ```
 
-Khi gọi một phương thức như `thenApplyAsync(function)` trên instance này, tác vụ async dùng executor do `defaultExecutor()` trả về.
+When calling a method such as `thenApplyAsync(function)` on this instance, the async task uses the executor returned by `defaultExecutor()`.
 
-### Những phương thức nào sử dụng executor mặc định?
+### Which methods use the default executor?
 
-Các phương thức async không truyền executor, ví dụ:
+Async methods without an executor argument, for example:
 
 - `thenApplyAsync(...)`
 - `thenAcceptAsync(...)`
@@ -120,13 +120,13 @@ Các phương thức async không truyền executor, ví dụ:
 - `thenComposeAsync(...)`
 - `handleAsync(...)`
 - `whenCompleteAsync(...)`
-- `exceptionallyAsync(...)` trong các phiên bản Java có cung cấp phương thức này.
+- `exceptionallyAsync(...)` in Java versions that provide this method.
 
-Phương thức đồng bộ như `thenApply(...)`, `thenCompose(...)` hoặc `whenComplete(...)` không được lập lịch thông qua `defaultExecutor()`. Hành động đồng bộ có thể chạy trên thread hoàn tất stage trước hoặc thread kích hoạt việc đăng ký khi stage đã hoàn tất; không nên dựa vào một thread cụ thể.
+Synchronous methods such as `thenApply(...)`, `thenCompose(...)`, or `whenComplete(...)` are not scheduled via `defaultExecutor()`. Synchronous actions may run on the thread completing the previous stage or the thread triggering registration if the stage is already completed; do not rely on a specific thread.
 
-### Khi truyền executor tường minh
+### When passing an executor explicitly
 
-Overload có tham số executor sử dụng executor được truyền vào:
+Overloads with an executor parameter use the passed executor:
 
 ```java
 CompletableFuture<String> result = source.thenApplyAsync(
@@ -135,28 +135,28 @@ CompletableFuture<String> result = source.thenApplyAsync(
 );
 ```
 
-Trong trường hợp này, `dedicatedExecutor` quyết định nơi thực thi callback. `defaultExecutor()` không thay thế executor được truyền tường minh.
+In this case, `dedicatedExecutor` determines where the callback executes. `defaultExecutor()` does not override an explicitly passed executor.
 
-## 4. Phân biệt trách nhiệm của hai hook
+## 4. Distinguishing the Responsibilities of the Two Hooks
 
-| Hook | Quyết định | Không quyết định |
+| Hook | Determines | Does not determine |
 | --- | --- | --- |
-| `newIncompleteFuture()` | Implementation/kiểu object của dependent future mới | Thread chạy callback |
-| `defaultExecutor()` | Executor mặc định cho phương thức async không truyền executor | Kiểu object của dependent future |
+| `newIncompleteFuture()` | Implementation/object type of a new dependent future | Thread running callbacks |
+| `defaultExecutor()` | Default executor for async methods without an executor argument | Object type of a dependent future |
 
-Hai hook bổ sung cho nhau:
+The two hooks complement each other:
 
-1. Override `newIncompleteFuture()` để các stage mới tiếp tục là instance của subclass.
-2. Override `defaultExecutor()` để các lời gọi async không truyền executor dùng đúng executor đã cấu hình.
-3. Khi stage mới tiếp tục tạo stage khác, hook của subclass vẫn có thể giữ cả kiểu object và cấu hình executor trong chuỗi.
+1. Override `newIncompleteFuture()` so new stages continue to be instances of the subclass.
+2. Override `defaultExecutor()` so async calls without an executor argument use the configured executor.
+3. When the new stage creates further stages, the subclass hooks continue preserving both the object type and executor configuration down the chain.
 
-Nếu chỉ override `defaultExecutor()`, một async callback có thể chạy đúng executor nhưng future kết quả vẫn là `CompletableFuture` cơ sở theo triển khai mặc định của `newIncompleteFuture()`. Những stage tiếp theo trên future cơ sở đó có thể dùng common pool thay vì executor tùy chỉnh.
+If you override only `defaultExecutor()`, an async callback may run on the right executor, yet the resulting future will still be a base `CompletableFuture` per the default `newIncompleteFuture()` implementation. Subsequent stages on that base future may use the common pool instead of the custom executor.
 
-Nếu chỉ override `newIncompleteFuture()`, kiểu subclass được giữ lại, nhưng các phương thức async không truyền executor vẫn dùng chính sách executor mặc định của lớp cơ sở trừ khi lớp con override `defaultExecutor()`.
+If you override only `newIncompleteFuture()`, the subclass type is preserved, but async methods without an executor argument still use the base class's default executor policy unless the subclass overrides `defaultExecutor()`.
 
-## 5. Ví dụ subclass kết hợp cả hai phương thức
+## 5. Subclass Example Combining Both Methods
 
-Ví dụ sau tạo `RoutedFuture<T>`. Mọi dependent stage mới tiếp tục là `RoutedFuture`, đồng thời các phương thức async không truyền executor sử dụng executor được truyền vào constructor.
+The following example creates `RoutedFuture<T>`. Every new dependent stage continues to be a `RoutedFuture`, while async methods without an executor argument use the executor passed to the constructor.
 
 ```java
 import java.util.Objects;
@@ -182,7 +182,7 @@ class RoutedFuture<T> extends CompletableFuture<T> {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Executor executor = Executors.newFixedThreadPool(4);
@@ -196,22 +196,22 @@ source.complete(41);
 System.out.println(result.join());
 ```
 
-Kết quả:
+Output:
 
 ```text
 42
 ```
 
-Stage được tạo từ `thenApply` vẫn là `RoutedFuture`; lời gọi `thenApplyAsync` tiếp theo trên stage đó tiếp tục dùng executor mặc định đã cấu hình. Trong ứng dụng thật, executor cần được quản lý vòng đời rõ ràng và shutdown khi chủ sở hữu không còn cần dùng.
+The stage created from `thenApply` remains a `RoutedFuture`; the subsequent `thenApplyAsync` call on that stage continues using the configured default executor. In a real application, the executor must have clear lifecycle management and be shut down when its owner no longer needs it.
 
-## 6. Chương trình hoàn chỉnh kiểm tra kiểu stage và thread thực thi
+## 6. Complete Program Testing Stage Types and Execution Threads
 
-Chương trình dưới đây kiểm tra bốn điều:
+The program below verifies four things:
 
-1. Stage đồng bộ giữ kiểu subclass.
-2. Stage async không truyền executor giữ kiểu subclass và chạy trên executor mặc định tùy chỉnh.
-3. Stage async có executor tường minh vẫn giữ kiểu subclass nhưng chạy trên executor tường minh đó.
-4. Một chuỗi stage tiếp tục giữ executor mặc định sau khi đi qua dependent stage trung gian.
+1. Synchronous stages preserve the subclass type.
+2. Async stages without an executor preserve the subclass type and run on the custom default executor.
+3. Async stages with an explicit executor still preserve the subclass type while running on that explicit executor.
+4. A stage chain continues preserving the default executor after passing through an intermediate dependent stage.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -311,14 +311,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 dependent stages preserve subclass: true
@@ -329,69 +329,69 @@ chained default async callback thread: routed-default
 all stage results: sync-7, async-7, explicit-7, chain-16
 ```
 
-Trong chương trình này, `source.complete(7)` được gọi trên thread `main`, vì vậy callback đồng bộ quan sát được thread đó. Callback async không có executor riêng chạy trên `routed-default`; callback async có executor riêng chạy trên `routed-explicit`. Kết quả thread này là của chương trình kiểm thử với hai single-thread executor được đặt tên rõ ràng, không phải cam kết rằng mọi callback đồng bộ trong mọi ứng dụng luôn chạy trên thread gọi `complete`.
+In this program, `source.complete(7)` is called on the `main` thread, so the synchronous callback observes that thread. The async callback without an explicit executor runs on `routed-default`; the async callback with an explicit executor runs on `routed-explicit`. This thread observation belongs to this test program with two explicitly named single-thread executors, not a guarantee that every synchronous callback in every application always runs on the thread calling `complete`.
 
-## 7. Những điều hai hook không thay đổi
+## 7. What the Two Hooks Do Not Change
 
-### Phương thức đồng bộ không dùng `defaultExecutor()`
+### Synchronous methods do not use `defaultExecutor()`
 
-`thenApply`, `thenAccept`, `thenRun`, `thenCompose`, `handle` và `whenComplete` không trở thành async chỉ vì subclass override `defaultExecutor()`. Nếu cần tách công việc khỏi thread hoàn tất stage, hãy gọi biến thể `...Async`.
+`thenApply`, `thenAccept`, `thenRun`, `thenCompose`, `handle`, and `whenComplete` do not become async simply because a subclass overrides `defaultExecutor()`. If you need to offload work from the stage-completing thread, call the `...Async` variant.
 
-### Executor truyền tường minh được ưu tiên
+### Explicitly passed executors take precedence
 
-Ví dụ `thenApplyAsync(action, executor)` dùng executor ở tham số. Override `defaultExecutor()` không ghi đè lựa chọn này. Điều đó cho phép một chuỗi có executor mặc định nhưng một số bước riêng dùng executor chuyên biệt.
+For example, `thenApplyAsync(action, executor)` uses the executor in the parameter. Overriding `defaultExecutor()` does not override that choice. That allows a chain to have a default executor while specific steps use a specialized executor.
 
-### Static factory không lấy hook từ instance subclass
+### Static factories do not pick up hooks from a subclass instance
 
-Các factory tĩnh như `CompletableFuture.supplyAsync(...)` và `CompletableFuture.runAsync(...)` không được gọi trên instance subclass, nên không sử dụng override `defaultExecutor()` hoặc `newIncompleteFuture()` của một object cụ thể. Nếu cần điều khiển executor cho factory tĩnh, truyền executor qua overload tương ứng; nếu cần một root future thuộc subclass, hãy tạo instance subclass theo thiết kế của ứng dụng.
+Static factories such as `CompletableFuture.supplyAsync(...)` and `CompletableFuture.runAsync(...)` are not called on a subclass instance, so they do not use a specific object's `defaultExecutor()` or `newIncompleteFuture()` override. If you need executor control for static factories, pass an executor via the corresponding overload; if you need a root future of the subclass type, construct the subclass instance according to the application's design.
 
-### Không tự quản lý vòng đời executor thay cho caller
+### They do not manage executor lifecycle on behalf of the caller
 
-`defaultExecutor()` trả về executor được dùng để thực thi tác vụ; nó không làm cho `CompletableFuture` sở hữu hoặc tự shutdown executor đó. Chủ sở hữu executor phải quyết định lúc shutdown, chờ hoàn tất và xử lý tác vụ bị từ chối.
+`defaultExecutor()` returns the executor used to run tasks; it does not make `CompletableFuture` own or automatically shut down that executor. The executor's owner must decide when to shut down, await termination, and handle rejected tasks.
 
-## 8. Thiết kế subclass an toàn
+## 8. Safe Subclass Design
 
-- **Giữ cấu hình ổn định:** lưu executor trong field `final` và truyền cùng cấu hình sang dependent stage mới.
-- **Trả về object mới:** mỗi lần `newIncompleteFuture()` nên tạo một future chưa hoàn tất, riêng cho stage mới.
-- **Không tạo pool trong hook:** hook có thể được gọi thường xuyên khi xây dựng chuỗi stage; tạo pool mỗi lần sẽ gây rò rỉ thread và tài nguyên.
-- **Không shutdown executor trong `newIncompleteFuture()` hoặc `defaultExecutor()`:** nhiều stage có thể còn đang dùng chung executor.
-- **Chọn pool phù hợp:** tác vụ CPU-bound và I/O blocking có đặc tính khác nhau. Dùng executor riêng khi cần cô lập tải hoặc tránh làm nghẽn common pool.
-- **Giới hạn tài nguyên:** thread pool, queue và chính sách từ chối cần phù hợp với tải. `CompletableFuture` không tự cung cấp backpressure cho một hệ thống tạo tác vụ không giới hạn.
-- **Xử lý rejection:** nếu executor từ chối tác vụ, stage async có thể hoàn tất exceptionally. Hãy xử lý lỗi bằng `exceptionally`, `handle` hoặc cơ chế báo lỗi của ứng dụng.
-- **Không dựa vào thứ tự callback đồng bộ:** khi nhiều completion phụ thuộc nhau, thứ tự thực thi có thể phụ thuộc trạng thái hoàn tất và thread kích hoạt. Chỉ dùng quan hệ stage để mô tả thứ tự nghiệp vụ cần thiết.
+- **Keep configuration stable:** store the executor in a `final` field and pass the same configuration to new dependent stages.
+- **Return a new object:** each `newIncompleteFuture()` call should create a fresh incomplete future dedicated to the new stage.
+- **Do not create pools inside the hook:** the hook may be called frequently when building stage chains; creating a pool each time will leak threads and resources.
+- **Do not shut down the executor inside `newIncompleteFuture()` or `defaultExecutor()`:** multiple stages may still be sharing the executor.
+- **Choose an appropriate pool:** CPU-bound and blocking I/O tasks have different characteristics. Use a dedicated executor when you need load isolation or to avoid stalling the common pool.
+- **Bound resources:** thread pools, queues, and rejection policies must fit the workload. `CompletableFuture` does not provide automatic backpressure for an unbounded task producer.
+- **Handle rejection:** if an executor rejects a task, the async stage may complete exceptionally. Handle errors with `exceptionally`, `handle`, or the application's error-reporting mechanism.
+- **Do not rely on synchronous callback ordering:** when multiple completions depend on one another, execution order can depend on completion state and the triggering thread. Use stage relationships alone to express required business ordering.
 
-## 9. Khi nào nên override?
+## 9. When Should You Override?
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 | --- | --- |
-| Muốn dependent stage vẫn là subclass | Override `newIncompleteFuture()` |
-| Muốn async method không truyền executor dùng pool riêng | Override `defaultExecutor()` |
-| Muốn cả kiểu stage và executor được giữ xuyên suốt chuỗi | Override cả hai |
-| Chỉ một tác vụ cần executor đặc biệt | Dùng overload async có tham số executor |
-| Chỉ cần chuỗi future thông thường | Dùng `CompletableFuture` cơ sở, không cần subclass |
+| Want dependent stages to remain the subclass | Override `newIncompleteFuture()` |
+| Want async methods without an executor argument to use a custom pool | Override `defaultExecutor()` |
+| Want both stage type and executor preserved throughout the chain | Override both |
+| Only one task needs a special executor | Use the async overload with an executor parameter |
+| Only need an ordinary future chain | Use base `CompletableFuture`; no subclass needed |
 
-Không cần tạo subclass chỉ để đổi executor cho một thao tác đơn lẻ; overload có executor tường minh thường dễ đọc hơn. Subclass hữu ích khi đây là chính sách mặc định nhất quán cho nhiều stage hoặc khi stage cần giữ một implementation/cấu hình riêng.
+There is no need to create a subclass just to switch the executor for a single operation; an overload with an explicit executor is usually easier to read. Subclassing is useful when it establishes a consistent default policy across many stages or when stages need to carry a custom implementation or configuration.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Chỉ override `defaultExecutor()`.** Callback async đầu tiên có thể chạy đúng pool, nhưng dependent future vẫn có thể là `CompletableFuture` cơ sở; các stage sau mất chính sách của subclass.
-2. **Chỉ override `newIncompleteFuture()`.** Kiểu subclass được giữ nhưng async method không truyền executor vẫn dùng executor mặc định của lớp cơ sở.
-3. **Trả về `this` từ `newIncompleteFuture()`.** Nhiều stage sẽ dùng chung một future, làm sai mô hình completion độc lập.
-4. **Trả về một future đã hoàn tất.** Stage phụ thuộc cần một future mới ở trạng thái chưa hoàn tất để logic completion gắn kết quả.
-5. **Tạo executor mới trong mỗi lần gọi hook.** Mỗi stage có thể tạo thêm thread pool; cấu hình executor nên được tạo và quản lý ở cấp ứng dụng hoặc đối tượng sở hữu.
-6. **Nghĩ `defaultExecutor()` ảnh hưởng đến `thenApply`.** Chỉ các phương thức async không truyền executor dùng hook này.
-7. **Nghĩ executor mặc định ghi đè executor tường minh.** Overload nhận executor luôn dùng executor được truyền vào.
-8. **Nghĩ static `supplyAsync` dùng cấu hình của subclass.** Factory tĩnh không chạy trên instance subclass; truyền executor tường minh hoặc tự tạo root subclass.
-9. **Shutdown pool quá sớm.** Nếu executor bị shutdown khi dependent stage còn cần lập lịch, tác vụ có thể bị từ chối.
-10. **Dựa vào tên thread để định nghĩa tính đúng đắn nghiệp vụ.** Tên thread chỉ hữu ích cho quan sát và kiểm thử routing; hãy kiểm tra kết quả và quan hệ stage bằng `join`, `get` hoặc composition phù hợp.
+1. **Overriding only `defaultExecutor()`.** The first async callback may run on the right pool, yet the dependent future can still be a base `CompletableFuture`; later stages lose the subclass policy.
+2. **Overriding only `newIncompleteFuture()`.** The subclass type is preserved, but async methods without an executor argument still use the base class's default executor.
+3. **Returning `this` from `newIncompleteFuture()`.** Multiple stages will share a single future, breaking the independent completion model.
+4. **Returning an already completed future.** A dependent stage needs a new future in the incomplete state so completion logic can attach the result.
+5. **Creating a new executor on every hook call.** Each stage can spawn another thread pool; executor configuration should be created and managed at the application or owning-object level.
+6. **Thinking `defaultExecutor()` affects `thenApply`.** Only async methods without an executor argument use this hook.
+7. **Thinking the default executor overrides an explicit executor.** Overloads taking an executor always use the passed executor.
+8. **Thinking static `supplyAsync` uses the subclass configuration.** Static factories do not run on a subclass instance; pass the executor explicitly or construct the root subclass yourself.
+9. **Shutting down the pool too early.** If the executor is shut down while dependent stages still need to be scheduled, tasks can be rejected.
+10. **Relying on thread names to define business correctness.** Thread names are only useful for observation and routing tests; verify results and stage relationships with `join`, `get`, or proper composition.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-1. `newIncompleteFuture()` được bổ sung từ Java 9 và tạo future chưa hoàn tất cho dependent stage.
-2. Override `newIncompleteFuture()` để các stage mới tiếp tục dùng subclass và giữ cấu hình cần thiết.
-3. `defaultExecutor()` được bổ sung từ Java 9 và trả executor mặc định cho các phương thức async không truyền executor.
-4. Phương thức đồng bộ không dùng `defaultExecutor()`; overload async có executor riêng dùng executor được truyền vào.
-5. Muốn giữ cả kiểu subclass lẫn executor mặc định xuyên suốt chuỗi, thường cần override cả hai hook.
-6. Mỗi dependent stage cần future mới; không trả về `this` hoặc một future dùng chung.
-7. Chủ sở hữu ứng dụng quản lý vòng đời executor; subclass chỉ cung cấp executor cho các thao tác async.
-8. Kiểm thử riêng kiểu stage, thread thực thi, executor tường minh và chuỗi stage nhiều bước.
+1. `newIncompleteFuture()` was added in Java 9 and creates an incomplete future for dependent stages.
+2. Override `newIncompleteFuture()` so new stages keep using the subclass and retain required configuration.
+3. `defaultExecutor()` was added in Java 9 and returns the default executor for async methods without an explicit executor.
+4. Synchronous methods do not use `defaultExecutor()`; async overloads with an explicit executor use the passed executor.
+5. To preserve both subclass type and default executor across a chain, you usually need to override both hooks.
+6. Every dependent stage needs a new future; never return `this` or a shared future.
+7. The application owner manages the executor lifecycle; the subclass only supplies the executor for async operations.
+8. Separately test stage types, execution threads, explicit executors, and multi-step stage chains.

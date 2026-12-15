@@ -1,33 +1,33 @@
-# Upcall, callback và quản lý vòng đời con trỏ hàm trong Java 27
+# Upcalls, Callbacks, and Function Pointer Lifecycle Management in Java 27
 
-Một thư viện native không chỉ được **Java gọi sang C**. Nhiều API native còn muốn **gọi ngược mã ứng dụng** bằng cách nhận một *function pointer* làm tham số, lưu nó để gọi khi có sự kiện, hoặc dùng nó để so sánh các phần tử trong thuật toán như `qsort`.
+Native libraries are not only **called from Java into C**. Many native APIs also need to **call back into application code** by accepting a *function pointer* as an argument, storing it to invoke when an event occurs, or using it to compare elements in algorithms like `qsort`.
 
-Với **Foreign Function & Memory API (FFM)** đã được chuẩn hóa, Java có thể chuyển một `MethodHandle` đại diện cho phương thức Java thành **upcall stub** — một điểm vào native có địa chỉ giống con trỏ hàm C — thông qua `Linker.upcallStub(...)`. Điểm khó không nằm ở vài dòng tạo stub, mà ở **hợp đồng ABI, quyền truy cập native, vòng đời `Arena`, callback chạy trên thread nào và thời điểm nào native thực sự ngừng sử dụng con trỏ**.
+With the standardized **Foreign Function & Memory API (FFM)**, Java can turn a `MethodHandle` representing a Java method into an **upcall stub** — a native entry point whose address looks like a C function pointer — via `Linker.upcallStub(...)`. The hard part is not the few lines creating the stub, but **the ABI contract, native access permissions, `Arena` lifecycle, which thread invokes the callback, and when native code genuinely stops using the pointer**.
 
-Bài thuộc chương **Bộ nhớ ngoài heap và mã native**, trong module **Java 27 và các kiến thức liên quan**. Nội dung chỉ sử dụng API hiện hành của `java.lang.foreign`, `java.lang.invoke` và những cơ chế C/ABI cần thiết để hiểu tương tác; không dùng các API nội bộ hoặc biến thể preview đã lỗi thời. Mọi ví dụ truy cập native chỉ nên chạy trong môi trường tin cậy vì một sai sót về con trỏ có thể làm tiến trình JVM gặp sự cố.
+This lesson belongs to the **Off-Heap Memory and Native Code** chapter in the **Java 27 and Related Knowledge** module. It uses only current APIs in `java.lang.foreign`, `java.lang.invoke`, and the C/ABI mechanisms necessary to understand interoperability; no internal APIs or obsolete preview variants are used. Any native-access examples should only be run in trusted environments because a pointer bug can crash the JVM process.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **downcall**, **upcall**, callback và function pointer.
-2. Diễn giải một kiểu hàm C thành `FunctionDescriptor` và `MethodHandle` tương thích.
-3. Tạo upcall stub bằng `Linker.upcallStub(target, descriptor, arena)`.
-4. Cấp quyền native access tường minh cho mã dùng API FFM bị hạn chế.
-5. Phân biệt callback **được gọi ngay** trong một downcall với callback **được native lưu giữ** để gọi sau.
-6. Chọn `Arena.ofConfined()` hoặc `Arena.ofShared()` theo vòng đời và thread gọi callback.
-7. Thiết kế trình tự **unregister → đợi callback đang chạy hoàn tất → close arena**.
-8. Không để Java exception thoát khỏi callback vào native.
-9. Nhận diện pointer có kích thước 0, ABI mismatch, callback có trạng thái và rủi ro use-after-free.
-10. Tự xây và chạy một ví dụ Java–C hoàn chỉnh, kiểm tra lỗi và đề xuất biện pháp an toàn cho production.
+1. Distinguish **downcalls**, **upcalls**, callbacks, and function pointers.
+2. Translate a C function pointer type into a compatible `FunctionDescriptor` and `MethodHandle`.
+3. Create an upcall stub using `Linker.upcallStub(target, descriptor, arena)`.
+4. Explicitly grant native access permission for code using restricted FFM APIs.
+5. Distinguish callbacks **invoked immediately** during a downcall from callbacks **retained by native code** for later invocation.
+6. Choose `Arena.ofConfined()` or `Arena.ofShared()` based on callback lifetime and calling threads.
+7. Design the teardown sequence: **unregister → wait for in-flight callbacks to finish → close arena**.
+8. Prevent Java exceptions from escaping a callback into native code.
+9. Identify zero-length pointers, ABI mismatches, stateful callbacks, and use-after-free risks.
+10. Build and run a complete Java–C example, check errors, and propose production safety measures.
 
-## 2. Bức tranh tổng thể: Java gọi native và native gọi lại Java
+## 2. The Big Picture: Java Calls Native and Native Calls Back into Java
 
 ```text
                   DOWNCALL
 Java application  --------------------> C / native library
     |                                      |
-    |                                      | Gọi tham số kiểu
+    |                                      | Invokes parameter of type
     |                                      | int (*cb)(int)
     |              UPCALL                  |
 Java callback     <-------------------- upcall stub
@@ -37,36 +37,36 @@ MethodHandle <--- Linker.upcallStub() ---> MemorySegment
                    (function pointer)
 ```
 
-- **Downcall**: Java gọi một hàm native thông qua `MethodHandle` được tạo từ `Linker.downcallHandle(...)`.
-- **Callback**: hàm mà native gọi khi cần kết quả hoặc khi một sự kiện xảy ra.
-- **Upcall**: chiều native gọi vào một target method handle Java thông qua mã cầu nối do linker tạo.
-- **Upcall stub**: vùng mã/cầu nối có địa chỉ native; API Java biểu diễn nó bằng `MemorySegment`.
-- **Arena**: chủ sở hữu vòng đời các allocation liên quan, bao gồm upcall stub.
+- **Downcall**: Java invokes a native function via a `MethodHandle` created by `Linker.downcallHandle(...)`.
+- **Callback**: a function native code invokes when it needs a result or when an event occurs.
+- **Upcall**: the reverse direction where native code calls into a Java target method handle through bridge code generated by the linker.
+- **Upcall stub**: a code/bridge stub with a native address; the Java API represents it as a `MemorySegment`.
+- **Arena**: the lifecycle owner of related allocations, including the upcall stub.
 
-Một upcall stub **không phải** đối tượng `Runnable` hay `Consumer` được chuyển trực tiếp sang C. Native nhìn thấy **địa chỉ con trỏ hàm** theo ABI, còn JVM chịu trách nhiệm điều phối từ địa chỉ đó đến Java method handle tương ứng.
+An upcall stub is **not** a `Runnable` or `Consumer` object passed directly to C. Native code sees a **function pointer address** per the ABI, while the JVM handles dispatching from that address to the corresponding Java method handle.
 
-## 3. Hai kiểu callback: synchronous và retained
+## 3. Two Callback Patterns: Synchronous and Retained
 
-| Mẫu | Native làm gì với callback? | Yêu cầu vòng đời |
+| Pattern | What Does Native Do with the Callback? | Lifetime Requirement |
 |---|---|---|
-| **Synchronous callback** | Gọi một hoặc nhiều lần trước khi hàm native hiện tại trả về; không lưu lại | Stub phải sống ít nhất cho đến khi downcall kết thúc |
-| **Retained callback** | Lưu con trỏ hàm trong registry, object hoặc thư viện; có thể gọi lại về sau | Stub, trạng thái Java và thư viện phải sống đến khi unregister và các callback đang chạy kết thúc |
-| **Asynchronous callback** | Gọi từ thread khác, sau một sự kiện hoặc ở thời điểm chưa biết | Ngoài lifetime còn cần giải quyết thread affinity, đồng bộ hóa, shutdown và reentrancy |
+| **Synchronous callback** | Invokes once or multiple times before the current native function returns; does not retain it | The stub must stay alive at least until the downcall finishes |
+| **Retained callback** | Stores the function pointer in a registry, object, or library; may call back later | The stub, Java state, and library must stay alive until unregister and all running callbacks finish |
+| **Asynchronous callback** | Invokes from another thread, after an event, or at an unknown time | Beyond lifetime, you must also address thread affinity, synchronization, shutdown, and reentrancy |
 
-Một native API có thể **synchronous về lời gọi đăng ký** nhưng **asynchronous về việc gọi callback**. Ví dụ `register_listener(cb)` trả về ngay **không chứng minh** `cb` đã hết được sử dụng.
+A native API can be **synchronous in its registration call** yet **asynchronous in callback invocation**. For instance, `register_listener(cb)` returning immediately **does not prove** `cb` is no longer in use.
 
-Đọc đặc tả của thư viện native để trả lời trước khi tạo stub:
+Consult the native library specification before creating a stub:
 
-- Native chỉ dùng pointer trong lời gọi hiện tại hay giữ lại?
-- Ai phát lệnh unregister?
-- Unregister có đợi những callback đang thực thi không?
-- Callback có thể được gọi từ nhiều thread không?
-- Native có được gọi callback sau khi bắt đầu shutdown không?
-- Ai sở hữu bộ nhớ đối số và kết quả callback?
+- Does native code only use the pointer within the current call or retain it?
+- Who triggers unregister?
+- Does unregister wait for currently executing callbacks?
+- Can the callback be invoked from multiple threads?
+- Can native code invoke the callback after shutdown begins?
+- Who owns the memory of callback arguments and return values?
 
-## 4. Kiểu hàm C là hợp đồng ABI, không chỉ kiểu Java
+## 4. C Function Types Are ABI Contracts, Not Just Java Types
 
-Xét khai báo C:
+Consider the C declaration:
 
 ```c
 typedef int (*int_callback)(int);
@@ -74,34 +74,34 @@ typedef int (*int_callback)(int);
 int apply_twice(int_callback callback, int value);
 ```
 
-`int_callback` là con trỏ tới hàm **nhận một `int` và trả một `int`**. Hàm `apply_twice` lại nhận **một function pointer và một `int`**, trả `int`.
+`int_callback` is a pointer to a function that **takes an `int` and returns an `int`**. `apply_twice` takes **a function pointer and an `int`**, and returns an `int`.
 
-Với ABI phổ biến có C `int` 32-bit, mô hình FFM:
+On a common ABI where C `int` is 32-bit, the FFM model is:
 
-| C | Mô tả FFM | Carrier Java |
+| C | FFM Description | Java Carrier |
 |---|---|---|
 | `int` | `ValueLayout.JAVA_INT` | `int` |
-| `int (*)(int)` | `ValueLayout.ADDRESS` khi truyền con trỏ | `MemorySegment` |
-| `void` | `FunctionDescriptor.ofVoid(...)` khi mô tả hàm | `void` |
-| `int_callback` | `FunctionDescriptor.of(JAVA_INT, JAVA_INT)` khi mô tả chữ ký callback | `(int)int` |
+| `int (*)(int)` | `ValueLayout.ADDRESS` when passing the pointer | `MemorySegment` |
+| `void` | `FunctionDescriptor.ofVoid(...)` when describing a void function | `void` |
+| `int_callback` | `FunctionDescriptor.of(JAVA_INT, JAVA_INT)` when describing the callback signature | `(int)int` |
 | `apply_twice` | `FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT)` | `(MemorySegment, int)int` |
 
-Chú ý: **`ADDRESS` biểu diễn con trỏ được truyền vào hàm**, còn **descriptor của callback** mô tả chính hàm mà con trỏ trỏ tới. Nếu chỉ khai báo `ADDRESS` mà không biết chữ ký hàm thật, bạn chưa có một giao thức an toàn.
+Note: **`ADDRESS` represents the pointer passed into the function**, while the **callback descriptor** describes the function the pointer points to. Declaring `ADDRESS` alone without knowing the true function signature does not form a safe protocol.
 
-### 4.1. Không đồng nhất C long với Java long
+### 4.1. Do Not Equate C long with Java long
 
-Mapping C ABI phụ thuộc OS/kiến trúc. Trên một số nền tảng 64-bit, C `long` dài 64-bit; trên Windows x64, C `long` thường là 32-bit. Kiểu `size_t` cũng tùy kiến trúc.
+C ABI mappings depend on OS and architecture. On some 64-bit platforms, C `long` is 64 bits; on Windows x64, C `long` is typically 32 bits. The `size_t` type also varies by architecture.
 
-Khi binding thật:
+When writing real bindings:
 
-- Xem header và calling convention của thư viện.
-- Đối chiếu `Linker.nativeLinker().canonicalLayouts()` cho những kiểu C tiêu chuẩn như `int`, `long`, `size_t`.
-- Dùng layout phù hợp với ABI và kích cỡ/độ căn chỉnh thực tế.
-- Không tự đổi function descriptor vì lỗi compiler Java rồi hy vọng bên native tự hiểu.
+- Inspect the library's headers and calling conventions.
+- Check `Linker.nativeLinker().canonicalLayouts()` for standard C types such as `int`, `long`, and `size_t`.
+- Use layouts matching the actual ABI and size/alignment.
+- Do not change a function descriptor just to silence a Java compiler error hoping the native side will figure it out.
 
-Các ví dụ C/Java chính dùng `int` (32-bit trên các ABI phổ biến được ví dụ). Một mục riêng sẽ mô tả `qsort` với giả định Linux x64.
+The main C/Java examples here use `int` (32-bit on the common ABIs illustrated). A dedicated section illustrates `qsort` assuming Linux x64.
 
-## 5. Bốn thành phần FFM cần biết
+## 5. Four FFM Components to Know
 
 ```java
 import java.lang.foreign.Arena;
@@ -115,20 +115,20 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 ```
 
-| API | Trách nhiệm |
+| API | Responsibility |
 |---|---|
-| `Linker.nativeLinker()` | Tạo linker theo ABI của nền tảng đang chạy |
-| `SymbolLookup.libraryLookup(path, arena)` | Tải/tìm symbol trong thư viện native theo vòng đời arena |
-| `Linker.downcallHandle(address, descriptor)` | Tạo `MethodHandle` để Java gọi hàm C |
-| `MethodHandles.lookup().findStatic(...)` | Lấy target `MethodHandle` của phương thức Java |
-| `FunctionDescriptor` | Mô tả loại tham số và kết quả theo FFM layout |
-| `Linker.upcallStub(target, descriptor, arena)` | Tạo một con trỏ hàm để native gọi Java |
-| `MemorySegment` | Đại diện bộ nhớ/con trỏ native cùng các thuộc tính scope, size |
-| `Arena.ofConfined()` / `Arena.ofShared()` | Xác định thread access và thời điểm giải phóng |
+| `Linker.nativeLinker()` | Creates a linker for the running platform's ABI |
+| `SymbolLookup.libraryLookup(path, arena)` | Loads/looks up symbols in a native library scoped to the arena's lifetime |
+| `Linker.downcallHandle(address, descriptor)` | Creates a `MethodHandle` for Java to call a C function |
+| `MethodHandles.lookup().findStatic(...)` | Obtains the target `MethodHandle` of a Java method |
+| `FunctionDescriptor` | Describes parameter and return types using FFM layouts |
+| `Linker.upcallStub(target, descriptor, arena)` | Creates a function pointer for native code to call Java |
+| `MemorySegment` | Represents native memory/pointers along with scope and size attributes |
+| `Arena.ofConfined()` / `Arena.ofShared()` | Controls thread access and release timing |
 
-### 5.1. Chữ ký upcall phải tương thích chính xác
+### 5.1. Upcall Signatures Must Match Exactly
 
-Với C callback `int callback(int value)`, target Java có thể là:
+For the C callback `int callback(int value)`, the Java target can be:
 
 ```java
 private static int addOne(int value) {
@@ -152,46 +152,46 @@ FunctionDescriptor callbackDescriptor =
         );
 ```
 
-`MyClass` đại diện cho class chứa phương thức `addOne`; đoạn trên là minh họa đặt trong class thích hợp.
+`MyClass` represents the class holding `addOne`; this snippet is an illustration to place inside an appropriate class.
 
-`target.type()` phải tương thích với method type do `callbackDescriptor` suy ra. Không được đưa `FunctionDescriptor.ofVoid(...)` cho một callback C thực sự trả `int`. Việc mismatch có thể gây `IllegalArgumentException` khi liên kết hoặc nguy cơ hành vi không xác định ở native nếu chữ ký khai báo sai nhưng linker không phát hiện được.
+`target.type()` must be compatible with the method type derived from `callbackDescriptor`. Never supply `FunctionDescriptor.ofVoid(...)` for a C callback that actually returns `int`. A mismatch can throw `IllegalArgumentException` during linking or cause undefined behavior in native code if a wrong signature goes undetected by the linker.
 
-## 6. Quyền native access trong Java hiện hành
+## 6. Native Access Permissions in Current Java
 
-Một số method của FFM là **restricted methods**, trong đó có:
+Certain FFM methods are **restricted methods**, including:
 
 - `Linker.upcallStub(...)`.
 - `Linker.downcallHandle(...)`.
 - `SymbolLookup.libraryLookup(...)`.
-- Một số dạng `MemorySegment.reinterpret(...)` và phép thao tác địa chỉ có quyền đặc biệt.
+- Certain forms of `MemorySegment.reinterpret(...)` and privileged address operations.
 
-Các method này có thể làm JVM crash hoặc gây memory corruption nếu được sử dụng sai, nên ứng dụng cần **cho phép native access theo module**.
+Because these methods can crash the JVM or corrupt memory if misused, the application must **enable native access per module**.
 
-Nếu class chạy trên class path:
+If classes run on the class path:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED MyMain
 ```
 
-Nếu mã dùng FFM nằm trong named module `com.example.nativebridge`:
+If code using FFM resides in the named module `com.example.nativebridge`:
 
 ```bash
 java --enable-native-access=com.example.nativebridge --module-path mods --module com.example.nativebridge/com.example.nativebridge.Main
 ```
 
-Trên Java 27, cơ chế `--illegal-native-access` cho phép kiểm tra phản ứng khi chưa cấp quyền. Ví dụ:
+On Java 27, `--illegal-native-access` lets you verify behavior when permission is omitted. For example:
 
 ```bash
 java --illegal-native-access=deny --enable-native-access=ALL-UNNAMED MyMain
 ```
 
-Không nên phụ thuộc vào chính sách **cảnh báo nhưng vẫn cho chạy** của các bản JDK như một bảo đảm lâu dài. Đối với ứng dụng triển khai, cần cấp native access rõ ràng. `--enable-preview` **không cần** cho FFM API đã chuẩn hóa.
+Do not depend on the **warn-yet-allow** policy of JDK releases as a long-term guarantee. For deployed applications, explicitly grant native access. `--enable-preview` is **not required** for the standardized FFM API.
 
-**An toàn hơn cho production:** chỉ bật native access cho những named module thực sự cần, thay vì toàn bộ `ALL-UNNAMED`, nếu kiến trúc module của ứng dụng hỗ trợ.
+**Safer for production:** only enable native access for the specific named modules that truly need it, rather than all of `ALL-UNNAMED`, if your application's module architecture supports it.
 
-## 7. Native library mẫu cho hai dạng callback
+## 7. Sample Native Library for Both Callback Patterns
 
-Để học trọn luồng, tạo tệp nguồn C tên `callback_bridge.c`. Đây là mã native **dùng để học**, chỉ giả định một thread thao tác với biến đăng ký toàn cục và **không cung cấp đồng bộ cho callback từ nhiều native threads**.
+To study the full flow, create a C source file named `callback_bridge.c`. This is **educational** native code that assumes only a single thread accesses the global registration variable and **provides no synchronization for callbacks from multiple native threads**.
 
 ```c
 #if defined(_WIN32)
@@ -202,7 +202,7 @@ Không nên phụ thuộc vào chính sách **cảnh báo nhưng vẫn cho chạ
 
 typedef int (*int_callback)(int);
 
-/* Chỉ gọi callback trong thời gian apply_twice chạy. */
+/* Invokes callback only during apply_twice execution. */
 EXPORT int apply_twice(int_callback callback, int value) {
     if (callback == 0) {
         return -1;
@@ -212,15 +212,15 @@ EXPORT int apply_twice(int_callback callback, int value) {
     return callback(intermediate);
 }
 
-/* Demo đăng ký: dùng một thread duy nhất, không thread-safe. */
+/* Registration demo: single-threaded only, not thread-safe. */
 static int_callback saved_callback = 0;
 
-/* Native giữ lại con trỏ sau khi register_callback trả về. */
+/* Native retains the pointer after register_callback returns. */
 EXPORT void register_callback(int_callback callback) {
     saved_callback = callback;
 }
 
-/* Giả lập sự kiện dùng callback đã đăng ký. */
+/* Simulates an event invoking the registered callback. */
 EXPORT int dispatch_callback(int value) {
     if (saved_callback == 0) {
         return -1;
@@ -228,57 +228,57 @@ EXPORT int dispatch_callback(int value) {
     return saved_callback(value);
 }
 
-/* Native ngừng giữ con trỏ; bản demo không có callback in-flight. */
+/* Native stops retaining the pointer; demo assumes no in-flight callbacks. */
 EXPORT void unregister_callback(void) {
     saved_callback = 0;
 }
 ```
 
-### 7.1. Sự khác nhau giữa hai API C
+### 7.1. Difference Between the Two C APIs
 
-`apply_twice` **không giữ** function pointer sau khi nó trả về. Do đó Java có thể tạo một arena sống trong lời gọi downcall, rồi đóng sau khi downcall kết thúc.
+`apply_twice` **does not retain** the function pointer after returning. Thus Java can create an arena scoped to the downcall and close it once the downcall ends.
 
-`register_callback` lưu pointer vào `saved_callback`. Sau khi method đăng ký trả về, con trỏ **vẫn còn trong native**. Nếu Java đóng arena ngay lúc này, những lần gọi `dispatch_callback` sau đó có thể đi vào một địa chỉ đã bị giải phóng.
+`register_callback` stores the pointer in `saved_callback`. After the registration function returns, the pointer **remains in native memory**. If Java closed the arena right then, subsequent calls to `dispatch_callback` could jump to a freed address.
 
-### 7.2. Tại sao ví dụ native không thread-safe?
+### 7.2. Why Is This Native Example Not Thread-Safe?
 
-Các phép ghi/đọc `saved_callback` không có khóa hay atomic theo mô hình bộ nhớ C. Nếu một thread unregister trong khi thread khác dispatch, có thể tồn tại data race, đọc pointer cũ và lỗi vòng đời.
+Reads and writes to `saved_callback` have no locks or atomics under the C memory model. If one thread unregisters while another thread dispatches, data races, stale pointer reads, and lifetime errors can occur.
 
-**Không dùng ví dụ C này để minh họa callback đa luồng an toàn.** Các phần sau nêu quy trình đăng ký, ngắt nhận sự kiện và đợi callback đang chạy hoàn tất trong một API native được thiết kế đúng.
+**Do not use this C example to represent thread-safe multi-threaded callbacks.** Subsequent sections describe proper registration, stopping event emission, and waiting for in-flight callbacks to finish in a properly designed native API.
 
-## 8. Biên dịch thư viện C cho nền tảng của bạn
+## 8. Compiling the C Library for Your Platform
 
-Cần bộ biên dịch C phù hợp với OS, kiến trúc và ABI của JVM. Ví dụ:
+You need a C compiler matching the OS, architecture, and ABI of the JVM. Examples:
 
-### Linux với GCC hoặc Clang
+### Linux with GCC or Clang
 
 ```bash
 cc -std=c11 -O2 -fPIC -shared callback_bridge.c -o libcallback_bridge.so
 ```
 
-### macOS với Clang
+### macOS with Clang
 
 ```bash
 cc -std=c11 -O2 -dynamiclib callback_bridge.c -o libcallback_bridge.dylib
 ```
 
-### Windows với MSVC Developer Command Prompt
+### Windows with MSVC Developer Command Prompt
 
 ```bat
 cl /LD /W4 callback_bridge.c /Fecallback_bridge.dll
 ```
 
-Sau khi build, file có thể là:
+After building, the file will be:
 
 - Linux: `libcallback_bridge.so`.
 - macOS: `libcallback_bridge.dylib`.
 - Windows: `callback_bridge.dll`.
 
-Không đưa một DLL Windows vào JVM Linux hoặc một binary khác kiến trúc. Những câu lệnh trên chỉ mô tả cách người học build **thư viện mẫu**; bài viết không tự chạy chúng trên workspace.
+Do not feed a Windows DLL into a Linux JVM or a binary built for a different architecture. These commands only describe how learners build the **sample library**; this lesson does not run them on the workspace itself.
 
-## 9. Ví dụ Java hoàn chỉnh: callback synchronous
+## 9. Complete Java Example: Synchronous Callback
 
-Tạo file `SynchronousUpcallDemo.java`:
+Create `SynchronousUpcallDemo.java`:
 
 ```java
 import java.lang.foreign.Arena;
@@ -295,7 +295,7 @@ import java.nio.file.Path;
 public class SynchronousUpcallDemo {
 
     private static int addOne(int value) {
-        // Số học int có thể wrap; method không ném exception.
+        // int arithmetic can wrap; method throws no exception.
         return value + 1;
     }
 
@@ -351,47 +351,47 @@ public class SynchronousUpcallDemo {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac SynchronousUpcallDemo.java
 ```
 
-Ví dụ chạy Linux (đường dẫn tùy thư mục đặt thư viện):
+Example run on Linux (adjust path to where the library was placed):
 
 ```bash
 java --enable-native-access=ALL-UNNAMED SynchronousUpcallDemo ./libcallback_bridge.so
 ```
 
-Với macOS thay đường dẫn bằng `./libcallback_bridge.dylib`, Windows dùng đường dẫn tới `callback_bridge.dll` tương ứng.
+On macOS replace the path with `./libcallback_bridge.dylib`, and on Windows use the corresponding path to `callback_bridge.dll`.
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Result: 42
 ```
 
-### 9.1. Đọc từng bước của lệnh gọi
+### 9.1. Step-by-Step Trace of the Call
 
-1. `Linker.nativeLinker()` chọn ABI của nền tảng.
-2. `SymbolLookup.libraryLookup(..., arena)` nạp/tìm `apply_twice` trong thư viện native.
-3. `downcallHandle` tạo entry Java → C cho chữ ký `int apply_twice(int (*)(int), int)`.
-4. `findStatic` tìm Java target `addOne(int) -> int`.
-5. `upcallStub` tạo địa chỉ con trỏ hàm native theo descriptor `(int) -> int`.
-6. `applyTwice.invokeExact(callbackPointer, 40)` gọi C.
-7. C gọi callback với 40; Java trả 41. C gọi lần nữa với 41; Java trả 42.
-8. C trả 42 về Java.
-9. Lời gọi đã kết thúc, sau đó `arena.close()` giải phóng stub và tài nguyên liên quan.
+1. `Linker.nativeLinker()` selects the platform ABI.
+2. `SymbolLookup.libraryLookup(..., arena)` loads/finds `apply_twice` in the native library.
+3. `downcallHandle` creates a Java → C entry point for `int apply_twice(int (*)(int), int)`.
+4. `findStatic` locates the Java target `addOne(int) -> int`.
+5. `upcallStub` creates a native function pointer address matching descriptor `(int) -> int`.
+6. `applyTwice.invokeExact(callbackPointer, 40)` calls C.
+7. C invokes the callback with 40; Java returns 41. C invokes it again with 41; Java returns 42.
+8. C returns 42 to Java.
+9. The call has finished, and then `arena.close()` frees the stub and associated resources.
 
-### 9.2. Vì sao dùng ofConfined ở đây?
+### 9.2. Why Use ofConfined Here?
 
-Thư viện C mẫu chạy callback **ngay trong lời gọi trên thread hiện tại** và không giữ lại pointer. Thời gian sống của arena trùm toàn bộ downcall.
+The sample C library invokes the callback **immediately inside the call on the current thread** and retains no pointer. The arena's lifetime spans the entire downcall.
 
-`Arena.ofConfined()` phù hợp trong kịch bản đó; tuy nhiên **không tự suy ra callback nào cũng chạy trên chính thread Java gọi native**. Nếu thư viện C chuyển việc gọi callback sang một native worker khác, cần xét lại thread confinement và chọn arena tương ứng.
+`Arena.ofConfined()` fits that scenario; however, **do not assume every callback runs on the same Java thread that called native code**. If a C library dispatches callbacks onto a separate native worker thread, re-evaluate thread confinement and choose the arena accordingly.
 
-## 10. Vòng đời upcall stub gắn với Arena
+## 10. Upcall Stub Lifetime Is Bound to the Arena
 
-`Linker.upcallStub(...)` trả một `MemorySegment` có địa chỉ của function pointer. Segment này thường có **kích thước bằng 0**: nó đại diện địa chỉ code native, không phải vùng dữ liệu mà chương trình được đọc/ghi tùy ý.
+`Linker.upcallStub(...)` returns a `MemorySegment` holding the function pointer's address. This segment typically has **size 0**: it represents a native code address, not a data region the program may read/write freely.
 
 ```java
 MemorySegment pointer = linker.upcallStub(
@@ -400,64 +400,64 @@ MemorySegment pointer = linker.upcallStub(
         arena
 );
 
-// pointer.address() có thể cung cấp địa chỉ dưới dạng long,
-// nhưng không được dùng địa chỉ sau khi arena hết vòng đời.
+// pointer.address() can yield the address as a long,
+// but the address must not be used after the arena expires.
 ```
 
-**Điều kiện an toàn quan trọng:**
+**Critical safety condition:**
 
-> Mọi lời gọi native tới function pointer phải kết thúc **trước khi** arena sở hữu stub bị đóng.
+> Every native invocation of the function pointer must finish **before** the arena owning the stub is closed.
 
-Đóng `Arena` giúp runtime quản lý vùng do FFM cấp phát, nhưng **không kiểm soát được một thư viện C đã lén lưu địa chỉ đó trong biến global hoặc một cấu trúc native khác**.
+Closing the `Arena` lets the runtime manage FFM-allocated regions, yet **cannot control a C library that secretly saved that address in a global variable or another native structure**.
 
-### 10.1. Điều gì xảy ra nếu native gọi pointer sau close?
+### 10.1. What Happens if Native Calls the Pointer After Close?
 
-Đó là lỗi **use-after-free** ở ranh giới native. Không nên kỳ vọng một Java exception an toàn sẽ được ném: native có thể nhảy vào vùng code đã được giải phóng, dẫn đến crash hoặc hành vi không xác định.
+That is a **use-after-free** bug at the native boundary. Never expect a safe Java exception to be thrown: native code may jump into freed code space, causing a crash or undefined behavior.
 
-### 10.2. Giữ lại giá trị address() không cứu được pointer
+### 10.2. Saving address() Does Not Rescue the Pointer
 
-`long address = pointer.address()` chỉ là một số nguyên địa chỉ, không kéo dài vòng đời stub. Biến `long` vẫn có thể chứa giá trị cũ sau khi arena bị đóng, nhưng dùng nó như function pointer thì không an toàn.
+`long address = pointer.address()` is merely an integer address; it does not extend the stub's lifetime. The `long` variable can still hold the old value after the arena closes, yet using it as a function pointer is unsafe.
 
-### 10.3. Vòng đời của native library cũng quan trọng
+### 10.3. Native Library Lifetime Matters Too
 
-`SymbolLookup.libraryLookup(path, arena)` gắn việc tra cứu/thư viện native với arena. Nếu thư viện bị unload trong khi downcall hoặc callback liên quan còn sử dụng code của nó, hậu quả cũng có thể nghiêm trọng.
+`SymbolLookup.libraryLookup(path, arena)` ties the lookup/native library to the arena. If the library is unloaded while related downcalls or callbacks are still using its code, consequences can likewise be severe.
 
-Một session đúng nên đảm bảo:
+A proper session should ensure:
 
 ```text
-Tải native library
-   -> tạo downcall handles
-   -> tạo upcall stub
-   -> gửi pointer sang native
-   -> thực hiện callback
-   -> native dừng mọi lần gọi tương lai
-   -> giải phóng stub / thư viện khi an toàn
+Load native library
+   -> create downcall handles
+   -> create upcall stub
+   -> pass pointer to native
+   -> execute callbacks
+   -> native stops all future invocations
+   -> release stub / library when safe
 ```
 
-## 11. Bốn loại Arena và hệ quả đối với callback
+## 11. Four Arena Types and Consequences for Callbacks
 
-| Arena | Có đóng chủ động? | Thread access | Dùng cho callback |
+| Arena | Explicitly Closeable? | Thread Access | Use for Callbacks |
 |---|---|---|---|
-| `Arena.ofConfined()` | Có, do owner thread | Chỉ owner thread | Callback ngắn đồng bộ, có bảo đảm thread phù hợp |
-| `Arena.ofShared()` | Có | Nhiều thread | Callback có thể được native gọi từ thread khác, có cơ chế unregister/drain rõ |
-| `Arena.ofAuto()` | Không đóng thủ công | Nhiều thread | Vòng đời phụ thuộc khả năng reachability/GC; khó kiểm soát đăng ký retained |
-| `Arena.global()` | Không đóng thủ công | Nhiều thread | Dữ liệu/stub có vòng đời gắn với tiến trình; không phù hợp nếu cần release định kỳ |
+| `Arena.ofConfined()` | Yes, by owner thread | Owner thread only | Short synchronous callbacks with guaranteed thread match |
+| `Arena.ofShared()` | Yes | Multiple threads | Callbacks potentially invoked from other native threads, with clear unregister/drain mechanism |
+| `Arena.ofAuto()` | Not manually closeable | Multiple threads | Lifetime depends on reachability/GC; hard to coordinate retained registrations |
+| `Arena.global()` | Not manually closeable | Multiple threads | Data/stubs with process-wide lifetime; unsuitable when periodic release is needed |
 
-### 11.1. Arena shared không làm callback tự thread-safe
+### 11.1. A Shared Arena Does Not Make Callbacks Automatically Thread-Safe
 
-`Arena.ofShared()` cho phép access segment từ nhiều thread, nhưng không khiến các field mutable Java, listener, trạng thái native registry hoặc hàm callback tự được đồng bộ hóa.
+`Arena.ofShared()` allows accessing the segment from multiple threads, but does not automatically synchronize mutable Java fields, listeners, native registry state, or callback functions.
 
-### 11.2. ofAuto không thay thế giao thức unregister
+### 11.2. ofAuto Does Not Replace an Unregister Protocol
 
-Nếu native giữ một **địa chỉ raw** mà không còn strong reference Java thích hợp tới session/arena, garbage collector không hiểu đó là cam kết sử dụng callback của bên native. Với retained callback, ưu tiên arena có **lifetime do ứng dụng quyết định** và một registration object giữ tham chiếu cần thiết.
+If native code holds a **raw address** while Java no longer keeps an appropriate strong reference to the session/arena, the garbage collector does not know native code is still committed to using the callback. For retained callbacks, prefer an arena with **application-controlled lifetime** and a registration object retaining the needed references.
 
-### 11.3. ofGlobal dễ che lỗi tài nguyên
+### 11.3. ofGlobal Easily Hides Resource Bugs
 
-Giữ callback bằng `Arena.global()` có thể làm pointer tồn tại rất lâu, nhưng giải pháp đó không tự giải quyết callback đang chạy, vấn đề shutdown, state Java và memory footprint. Không dùng global chỉ để tránh phải thiết kế `close()`.
+Keeping callbacks in `Arena.global()` makes pointers live very long, yet that workaround does not solve in-flight callbacks, shutdown ordering, Java state, or memory footprint. Do not use global merely to avoid designing `close()`.
 
-## 12. Retained callback: native lưu con trỏ sau khi đăng ký
+## 12. Retained Callbacks: Native Retains the Pointer After Registration
 
-Trở lại thư viện C mẫu:
+Returning to the sample C library:
 
 ```c
 static int_callback saved_callback = 0;
@@ -478,24 +478,24 @@ EXPORT void unregister_callback(void) {
 }
 ```
 
-Native không gọi callback khi `register_callback` chạy; nó **lưu lại con trỏ**. Java có trách nhiệm giữ stub còn sống cho đến khi native ngừng lưu/sử dụng.
+Native code does not invoke the callback while `register_callback` runs; it **saves the pointer**. Java is responsible for keeping the stub alive until native code stops retaining/using it.
 
-Một chuỗi không an toàn:
+An unsafe sequence:
 
 ```java
-// KHÔNG LÀM:
+// DO NOT DO THIS:
 // try (Arena arena = Arena.ofConfined()) {
 //     MemorySegment callback = linker.upcallStub(target, desc, arena);
 //     register.invokeExact(callback);
-// } // Arena đã đóng, nhưng native vẫn giữ callback!
-// fire.invokeExact(10); // Native có thể gọi pointer đã hết hiệu lực.
+// } // Arena closed, yet native still retains callback!
+// fire.invokeExact(10); // Native may call an expired pointer.
 ```
 
-Khi callback có thể tồn tại sau một lời gọi đăng ký, hãy tạo **vòng đời registration tường minh**, thay vì gắn arena vào khối quá hẹp.
+Whenever a callback can outlive a registration call, create an **explicit registration lifecycle**, rather than tying the arena to an overly narrow block.
 
-## 13. Ví dụ Java hoàn chỉnh: đăng ký, gọi, hủy đăng ký và đóng
+## 13. Complete Java Example: Register, Dispatch, Unregister, and Close
 
-Tạo file `RetainedUpcallDemo.java`. Ví dụ sử dụng cùng `callback_bridge.c` và chỉ chạy trên **một luồng điều phối** đúng như contract của native library mẫu. `Arena.ofShared()` được dùng để minh họa cách chọn arena cho session có thể mở rộng sang callback đa luồng; bản thân C demo vẫn **không thread-safe**.
+Create `RetainedUpcallDemo.java`. This example uses the same `callback_bridge.c` and runs on **a single coordinating thread** matching the sample native library's contract. `Arena.ofShared()` is used to illustrate selecting an arena for a session extensible to multi-threaded callbacks; the C demo itself remains **not thread-safe**.
 
 ```java
 import java.lang.foreign.Arena;
@@ -570,83 +570,83 @@ public class RetainedUpcallDemo {
                 int result = (int) dispatch.invokeExact(32);
                 System.out.println("Registered callback: " + result);
             } finally {
-                // Hợp đồng C demo: chỉ một thread, không callback in-flight.
+                // C demo contract: single thread only, no in-flight callbacks.
                 unregister.invokeExact();
             }
 
-            // Arena chỉ đóng sau khi native không giữ stub nữa.
+            // Arena closes only after native no longer retains the stub.
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RetainedUpcallDemo.java
 java --enable-native-access=ALL-UNNAMED RetainedUpcallDemo ./libcallback_bridge.so
 ```
 
-Ở macOS hoặc Windows, thay đường dẫn thư viện tương ứng. Kết quả dự kiến:
+On macOS or Windows, substitute the corresponding library path. Expected output:
 
 ```text
 Registered callback: 42
 ```
 
-### 13.1. Ý nghĩa của finally
+### 13.1. Purpose of finally
 
-Nếu `dispatch.invokeExact` ném `Throwable`, code vẫn **thử unregister** trước khi arena đóng. Trong native API demo, `unregister_callback` xóa biến toàn cục, nên sau đó native không còn pointer được đăng ký.
+If `dispatch.invokeExact` throws a `Throwable`, the code still **attempts to unregister** before the arena closes. In the demo native API, `unregister_callback` clears the global variable, leaving native with no registered pointer afterward.
 
-Tuy nhiên `finally` **không tự giải quyết race từ thread khác**. Thư viện C demo không có callback đang chạy ở thread song song; đối với thư viện đa luồng thực, cần thêm cơ chế ngừng phát và đợi những callback đang thực thi hoàn tất.
+However, `finally` **does not automatically solve races from other threads**. The C demo library has no callbacks executing on parallel threads; for real multi-threaded libraries, you must also stop dispatching and wait for running callbacks to finish.
 
-### 13.2. Đừng xem close arena là unregister
+### 13.2. Do Not Treat Closing the Arena as Unregistering
 
-`arena.close()` không thể gọi `unregister_callback` thay cho bạn. Đó là **hai hệ thống sở hữu tài nguyên khác nhau**:
+`arena.close()` cannot call `unregister_callback` for you. These are **two distinct resource ownership systems**:
 
-- Arena/JVM quản lý bộ nhớ của upcall stub.
-- Native registry quản lý việc còn giữ function pointer.
-- Ứng dụng kết nối chúng bằng một quy trình teardown có thứ tự.
+- The Arena/JVM manages the memory of the upcall stub.
+- The native registry manages whether the function pointer is still retained.
+- The application connects them via an ordered teardown sequence.
 
-## 14. State machine đề xuất cho registration thật
+## 14. Recommended State Machine for Real Registrations
 
-Đối với retained callback trong ứng dụng production, nên mô tả vòng đời bằng trạng thái:
+For retained callbacks in production applications, model the lifecycle with states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> NEW
-    NEW --> ACTIVE: Tạo stub và native register thành công
-    ACTIVE --> STOPPING: Yêu cầu close
-    STOPPING --> DRAINING: Native ngừng nhận callback mới
-    DRAINING --> CLOSED: Không còn callback in-flight, đóng arena
+    NEW --> ACTIVE: Stub created and native register succeeded
+    ACTIVE --> STOPPING: Close requested
+    STOPPING --> DRAINING: Native stops accepting new callbacks
+    DRAINING --> CLOSED: No in-flight callbacks remain, arena closed
     CLOSED --> [*]
 ```
 
-Một bản mô tả tối thiểu:
+Minimal description:
 
-| Trạng thái | Có thể native gọi callback? | Có được đóng arena? |
+| State | Can Native Invoke Callback? | Can Arena Be Closed? |
 |---|---|---|
-| NEW | Chưa đăng ký | Chỉ khi chưa trao pointer cho native |
-| ACTIVE | Có | Không |
-| STOPPING | Có thể còn lời gọi đã lên lịch | Không |
-| DRAINING | Không nhận lời gọi mới, nhưng có thể còn in-flight | Không |
-| CLOSED | Không | Đã đóng |
+| NEW | Not yet registered | Only if pointer has not been handed to native |
+| ACTIVE | Yes | No |
+| STOPPING | Previously scheduled calls may still exist | No |
+| DRAINING | No new calls accepted, yet in-flight calls may remain | No |
+| CLOSED | No | Already closed |
 
-### 14.1. Trình tự teardown an toàn
+### 14.1. Safe Teardown Sequence
 
-1. **Đánh dấu đóng** ở phía Java, không nhận yêu cầu registration hoặc dispatch mới.
-2. **Yêu cầu native unregister** và ngừng phát callback mới.
-3. **Đợi acknowledgment / drain** rằng mọi callback đã bắt đầu đều kết thúc.
-4. **Đóng arena sở hữu stub** và những native resources liên quan.
-5. **Giải phóng Java state** gắn với registration.
+1. **Mark closing** on the Java side, rejecting new registration or dispatch requests.
+2. **Request native unregister** and stop emitting new callbacks.
+3. **Await acknowledgment / drain** confirming every started callback has completed.
+4. **Close the arena owning the stub** and related native resources.
+5. **Release Java state** attached to the registration.
 
-Nếu API native không có bất kỳ cách nào đảm bảo bước 2–3, không thể chứng minh việc giải phóng pointer sớm là an toàn. Cần sửa contract native, thay đổi mô hình vòng đời hoặc chấp nhận giữ tài nguyên tới lúc tiến trình kết thúc theo thiết kế có kiểm soát.
+If a native API has no mechanism to guarantee steps 2–3, early pointer release cannot be proven safe. You must fix the native contract, alter the lifecycle model, or deliberately retain resources until process exit under a controlled design.
 
-### 14.2. Idempotent close ở tầng wrapper
+### 14.2. Idempotent Close at the Wrapper Layer
 
-`Arena.close()` trên arena đã đóng không mặc định idempotent. Một Java wrapper implementing `AutoCloseable` nên quản lý trạng thái để người dùng không vô tình unregister/close hai lần:
+`Arena.close()` on an already-closed arena is not idempotent by default. A Java wrapper implementing `AutoCloseable` should manage state so callers do not accidentally unregister/close twice:
 
 ```java
-// Pseudocode ở mức giao thức, chưa phải implementation đa luồng:
+// Protocol-level pseudocode, not a multi-threaded implementation:
 if (!closed) {
     closed = true;
     nativeUnregister();
@@ -655,20 +655,20 @@ if (!closed) {
 }
 ```
 
-Nếu nhiều thread được phép gọi `close()` đồng thời, cờ đơn giản không đủ; cần cơ chế đồng bộ/cancellation để bảo đảm chỉ một đường teardown và không race với callback.
+If multiple threads are allowed to call `close()` concurrently, a plain boolean flag is insufficient; use proper synchronization/cancellation so only one teardown path runs without racing with callbacks.
 
-## 15. Trình tự bắt đầu/đóng callback ở native đa luồng
+## 15. Start/Stop Sequence for Multi-Threaded Native Callbacks
 
-Một native implementation production có thể cần:
+A production native implementation may need:
 
-- Mutex hoặc cơ chế atomic để bảo vệ registry pointer.
-- Counter số callback **in-flight**.
-- Một cờ "stopping" để từ chối callback mới.
-- Condition variable hoặc tín hiệu tương đương để `unregister_and_wait` chỉ trả khi in-flight bằng 0.
-- Quy tắc không giữ mutex qua lời gọi vào Java, trừ khi đã chứng minh không thể deadlock/reentrancy.
-- Quy tắc tham chiếu tới session/state không bị giải phóng trước khi callback hoàn tất.
+- A mutex or atomic mechanism protecting the registry pointer.
+- An **in-flight** callback counter.
+- A "stopping" flag to reject new callbacks.
+- A condition variable or equivalent signal so `unregister_and_wait` returns only when in-flight reaches 0.
+- A rule against holding the mutex across calls into Java, unless deadlock/reentrancy impossibility is proven.
+- A rule ensuring references to session/state are not freed before callbacks complete.
 
-Ví dụ **luồng logic**, không phải mã C đa luồng hoàn chỉnh:
+Illustrative **logic flow**, not complete multi-threaded C code:
 
 ```text
 Native dispatch:
@@ -694,19 +694,19 @@ Native unregister_and_wait:
   return
 ```
 
-Đó mới là nền tảng để Java có thể đóng arena sau `unregister_and_wait` mà không bỏ sót một callback đang thực hiện. **Chỉ gán C pointer bằng null là chưa đủ** nếu thread khác đã đọc pointer cũ trước thời điểm unregister.
+Only with this foundation can Java safely close the arena after `unregister_and_wait` without cutting off an actively executing callback. **Merely setting a C pointer to null is not enough** if another thread already read the old pointer before unregistering.
 
-### 15.1. Không tự tạo deadlock khi teardown
+### 15.1. Avoid Self-Deadlock During Teardown
 
-Nếu một Java callback tự gọi `close()` và `close()` chờ "mọi callback đã hoàn tất", nó có thể **tự chờ chính mình**. Phải xác định API đóng có được gọi từ callback thread không; nhiều thiết kế nên chỉ phát tín hiệu shutdown trong callback, còn thread điều phối khác thực hiện unregister-and-wait.
+If a Java callback itself calls `close()` and `close()` waits for "all callbacks to finish," it can **deadlock waiting on itself**. Decide whether closing is permitted from callback threads; many designs should only signal shutdown from within a callback, letting another coordinator thread perform unregister-and-wait.
 
-## 16. Xử lý ngoại lệ: callback không được throw sang native
+## 16. Exception Handling: Callbacks Must Not Throw into Native Code
 
-Theo contract của `Linker.upcallStub`, target method handle **không được để exception thoát ra ngoài**. Nếu target ném exception không được xử lý trong khi native đang gọi stub, **JVM có thể kết thúc đột ngột**.
+Under the `Linker.upcallStub` contract, the target method handle **must not let an exception escape**. If the target throws an unhandled exception while native code is invoking the stub, **the JVM may terminate abruptly**.
 
-Đây là ranh giới nguy hiểm hơn một `Future` hoàn tất với exception bình thường.
+This boundary is far more hazardous than a `Future` completing exceptionally.
 
-**Không nên**:
+**Avoid**:
 
 ```java
 static int unsafeCallback(int value) {
@@ -718,11 +718,11 @@ static int unsafeCallback(int value) {
 }
 ```
 
-Nếu method này được native gọi qua upcall stub và exception thoát ra, bạn không thể trông đợi nó quay về C như một giá trị lỗi hợp lệ hoặc được caller Java bắt ở lời gọi downcall ngoài.
+If this method is invoked by native code via an upcall stub and an exception escapes, you cannot expect it to return to C as a valid error value or be caught by Java callers around the outer downcall.
 
-### 16.1. Bọc exception và đổi thành mã lỗi theo contract C
+### 16.1. Catch Exceptions and Convert to Error Codes per C Contract
 
-Ví dụ một target Java **không ném exception ra ranh giới callback**:
+Example Java target that **never throws exceptions across the callback boundary**:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -740,13 +740,13 @@ static int safeAddOne(
     } catch (Throwable unexpected) {
         callbackFailure.compareAndSet(null, unexpected);
 
-        // Sentinel được dành riêng trong giao thức ví dụ.
+        // Sentinel reserved in the example protocol.
         return Integer.MIN_VALUE;
     }
 }
 ```
 
-Để tạo handle có chữ ký `(int)int`, bind trước trạng thái tham chiếu:
+To produce a handle with signature `(int)int`, bind the reference state upfront:
 
 ```java
 AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -761,12 +761,12 @@ MethodHandle target = MethodHandles.lookup().findStatic(
         )
 ).bindTo(failure);
 
-// target.type() giờ là (int)int.
+// target.type() is now (int)int.
 ```
 
-`CallbackOwner` là tên class chứa static method `safeAddOne`. Đoạn này là snippet có thể đặt trong một class phù hợp, không phải file chạy độc lập.
+`CallbackOwner` is the class containing static method `safeAddOne`. This is a snippet to place in an appropriate class, not a standalone runnable file.
 
-Sau khi một downcall **đồng bộ** trả về, Java có thể kiểm tra:
+After a **synchronous** downcall returns, Java can inspect:
 
 ```java
 Throwable error = failure.get();
@@ -779,26 +779,26 @@ if (error != null) {
 }
 ```
 
-### 16.2. Không dùng sentinel tùy ý nếu native tiếp tục gọi callback
+### 16.2. Do Not Use Arbitrary Sentinels If Native Continues Calling the Callback
 
-Ví dụ C `apply_twice` gọi callback hai lần. Nếu lần đầu trả `Integer.MIN_VALUE`, native **vẫn gọi lần hai** với sentinel. Như vậy việc chuyển exception thành mã lỗi chỉ thực sự an toàn khi **hợp đồng C định nghĩa cách nhận lỗi và dừng/lan truyền lỗi**.
+The C example `apply_twice` invokes the callback twice. If the first call returns `Integer.MIN_VALUE`, native **still calls a second time** with the sentinel. Thus, converting exceptions to error codes is only truly safe when **the C contract defines how errors are recognized and stopped/propagated**.
 
-Trong production, tốt hơn thiết kế:
+In production, it is better to design:
 
-- Callback trả status code riêng.
-- Native kiểm tra status trước khi xử lý tiếp.
-- Kết quả thực tế được ghi qua out parameter có kích thước và quyền sở hữu rõ.
-- Phía Java lưu thông tin lỗi và giải quyết ở ranh giới thích hợp.
+- Callback returns an explicit status code.
+- Native checks the status before proceeding.
+- Actual output values are written via an out-parameter with clear size and ownership.
+- Java stores error details and resolves them at an appropriate boundary.
 
-### 16.3. Vì sao catch Throwable ở ranh giới này?
+### 16.3. Why Catch Throwable at This Boundary?
 
-Ở một callback native, một exception không được xử lý có thể làm JVM kết thúc, nên wrapper bảo vệ ranh giới có lý do để bắt `Throwable`. Tuy nhiên **không nên coi mọi `Error` là có thể phục hồi**: sau khi ghi nhận lỗi nghiêm trọng, cần áp dụng chính sách dừng/khôi phục phù hợp thay vì âm thầm tiếp tục trạng thái không đáng tin.
+In a native callback, an uncaught exception can terminate the JVM, so a boundary wrapper has reason to catch `Throwable`. However, **do not treat every `Error` as recoverable**: after recording a fatal error, apply an appropriate stop/recovery policy rather than silently continuing in an untrustworthy state.
 
-Không thực hiện logging phức tạp có thể tự ném exception trong khối catch mà không có biện pháp bảo vệ ranh giới.
+Do not perform complex logging inside the `catch` block that could itself throw an exception without boundary protection.
 
-## 17. Callback có trạng thái: bind receiver và giữ ownership
+## 17. Stateful Callbacks: Binding a Receiver and Preserving Ownership
 
-Callback Java thường cần cập nhật một object listener:
+Java callbacks often need to update a listener object:
 
 ```java
 final class EventCounter {
@@ -816,7 +816,7 @@ final class EventCounter {
 }
 ```
 
-Một `MethodHandle` cho instance method có thể bind receiver:
+A `MethodHandle` for an instance method can bind a receiver:
 
 ```java
 EventCounter listener = new EventCounter();
@@ -827,87 +827,87 @@ MethodHandle callback = MethodHandles.lookup().findVirtual(
         MethodType.methodType(int.class, int.class)
 ).bindTo(listener);
 
-// Sau bindTo(listener), callback.type() là (int)int.
+// After bindTo(listener), callback.type() is (int)int.
 ```
 
-Tuy nhiên khi đưa vào native:
+However, when passing to native code:
 
-- Cần session/registration Java sở hữu tham chiếu tới `listener` và arena.
-- Nếu listener được sửa từ nhiều thread, nó phải thread-safe hoặc có cơ chế điều phối.
-- Đừng trông đợi `ThreadLocal` từ thread đăng ký xuất hiện trong callback do native thread khác gọi.
-- Tránh giữ các object nghiệp vụ lớn vô hạn chỉ vì một registration chưa được unregister.
+- A Java session/registration must hold references to `listener` and the arena.
+- If `listener` is mutated from multiple threads, it must be thread-safe or properly coordinated.
+- Do not expect a `ThreadLocal` from the registering thread to appear in a callback invoked by another native thread.
+- Avoid retaining huge business objects indefinitely just because a registration was never unregistered.
 
-Đối với một listener cần teardown tường minh, có thể bao nó bằng một `AutoCloseable` registration object giữ strong references cho đến khi native xác nhận không còn sử dụng.
+For a listener needing explicit teardown, wrap it in an `AutoCloseable` registration object that holds strong references until native code confirms it is no longer in use.
 
-## 18. Callback chạy trên thread nào?
+## 18. Which Thread Runs the Callback?
 
-Có ba trường hợp cần phân biệt:
+Three cases must be distinguished:
 
-1. **Same-thread synchronous**: native gọi lại Java trong lúc thực thi downcall trên thread Java hiện tại.
-2. **Other-thread synchronous**: native tạo/điều phối một thread khác, gọi callback rồi chờ nó xong.
-3. **Asynchronous native event**: một thread native gọi callback sau thời điểm đăng ký.
+1. **Same-thread synchronous**: native calls back into Java during downcall execution on the current Java thread.
+2. **Other-thread synchronous**: native creates/dispatches another thread, invokes the callback, and waits for it to finish.
+3. **Asynchronous native event**: a native thread invokes the callback after registration time.
 
-FFM làm cầu nối để một native thread có thể đi vào Java theo contract. Nhưng điều đó **không có nghĩa** callback được chạy trên UI/event thread hoặc executor do ứng dụng muốn.
+FFM bridges native threads into Java per contract. Yet that **does not mean** callbacks execute on the application's UI/event thread or desired executor.
 
-### 18.1. Khi có thể gọi từ nhiều thread, dùng shared arena
+### 18.1. When Invocable from Multiple Threads, Use a Shared Arena
 
-Một stub được cấp phát trong `Arena.ofConfined()` đi kèm ràng buộc quyền truy cập thread. Đối với callback native có thể thực thi từ nhiều thread hoặc không kiểm soát thread owner, **`Arena.ofShared()` là lựa chọn thông thường hơn**.
+A stub allocated in `Arena.ofConfined()` carries thread-access restrictions. For native callbacks that may run from multiple threads or an uncontrolled owner thread, **`Arena.ofShared()` is the usual choice**.
 
-Tuy vậy, lựa chọn shared **không** giải quyết:
+Still, choosing `shared` **does not** solve:
 
-- Race condition ở biến callback registry trong C.
-- Race giữa `close` và callback in-flight.
-- Shared mutable state trong Java listener.
-- Deadlock khi callback gọi lại một hàm native đang giữ mutex.
-- Thời gian dừng khi shutdown.
+- Race conditions on the callback registry variable in C.
+- Races between `close` and in-flight callbacks.
+- Shared mutable state inside Java listeners.
+- Deadlocks when a callback calls back into a native function holding a mutex.
+- Drain times during shutdown.
 
-### 18.2. Không tạo thread mới chỉ để "an toàn hơn"
+### 18.2. Do Not Spawn a New Thread Just to "Be Safer"
 
-Trong nhiều API native, callback cần trả kết quả ngay để native tiếp tục. Nếu Java chỉ gửi việc vào executor rồi trả một kết quả chưa sẵn sàng, bạn đã **đổi contract** của callback.
+In many native APIs, the callback must return a result immediately so native execution can continue. If Java simply offloads work to an executor and returns an unready result, you have **broken the callback's contract**.
 
-Có thể enqueue công việc sang Java executor nếu native API cho phép callback fire-and-forget hoặc có cơ chế trả kết quả bất đồng bộ riêng. Không áp dụng điều này một cách cơ học cho comparator hay validation callback cần trả `int` ngay.
+You can enqueue work to a Java executor if the native API supports fire-and-forget callbacks or has an explicit asynchronous completion mechanism. Do not apply that mechanically to a comparator or validation callback that must return an `int` immediately.
 
-## 19. Reentrancy, callback lồng nhau và deadlock
+## 19. Reentrancy, Nested Callbacks, and Deadlocks
 
-**Reentrancy** xảy ra khi callback đi vào một thành phần có thể đang được sử dụng bởi chính downcall/native call chưa kết thúc.
+**Reentrancy** occurs when a callback enters a component that may already be in use by the unfinished outer downcall/native call.
 
-Ví dụ nguy hiểm:
+Dangerous scenario:
 
 ```text
 Java -> native.do_work()
-          native giữ mutex M
-          native gọi Java callback
-                  Java callback gọi native.other_work()
-                  native.other_work() đòi mutex M
-          callback không trả được
-      do_work() không nhả mutex M
+          native holds mutex M
+          native invokes Java callback
+                  Java callback calls native.other_work()
+                  native.other_work() requests mutex M
+          callback cannot return
+      do_work() never releases mutex M
 ```
 
-Nếu mutex native không cho phép reentrant acquire, tiến trình có thể deadlock.
+If the native mutex does not allow reentrant acquisition, the process can deadlock.
 
-Biện pháp:
+Mitigations:
 
-- Native ưu tiên **không giữ lock qua upcall** khi có thể.
-- Thiết kế rõ callback có được phép gọi lại native API nào.
-- Tránh gọi `close()` hoặc `unregister_and_wait()` ngay từ callback đang in-flight nếu có thể tự chờ.
-- Không gọi `Future.join()` hoặc chờ task cần cùng native resource theo chu trình.
-- Định nghĩa hành vi nếu callback được gọi đệ quy: bảo vệ recursion depth hoặc dùng state machine phù hợp.
+- Native code should prefer **not holding locks across upcalls** whenever possible.
+- Clearly specify which native APIs a callback is allowed to call back into.
+- Avoid calling `close()` or `unregister_and_wait()` directly from an in-flight callback if it could wait on itself.
+- Do not call `Future.join()` or wait on a task requiring the same native resource in a cycle.
+- Define behavior if a callback is invoked recursively: guard recursion depth or use an appropriate state machine.
 
-## 20. Callback nhận con trỏ dữ liệu: zero-length segment
+## 20. Callbacks Receiving Data Pointers: Zero-Length Segments
 
-Một callback native có thể nhận `void*` hoặc `int*`. FFM biểu diễn đối số pointer qua `MemorySegment`, nhưng **địa chỉ và kích thước vùng đích không tự được suy ra một cách an toàn**.
+A native callback may receive `void*` or `int*`. FFM represents pointer arguments as `MemorySegment`, yet **the address and target region size cannot be safely inferred automatically**.
 
-Theo contract `upcallStub`, đối số kiểu address layout thường được biểu diễn bằng segment có **kích thước 0** thuộc global scope. Không được giả định `MemorySegment` đó có sẵn kích thước đủ để gọi `get` ở offset mong muốn.
+Per the `upcallStub` contract, an address-layout argument is normally represented as a **0-byte segment** in the global scope. Never assume that `MemorySegment` already has enough size to call `get` at an arbitrary offset.
 
-### 20.1. Dùng target layout khi biết kích thước tĩnh
+### 20.1. Using a Target Layout When Size Is Statically Known
 
-Ví dụ C comparator:
+C comparator example:
 
 ```c
 int compare(const void *left, const void *right);
 ```
 
-Với hai con trỏ thực sự trỏ tới các C `int` hợp lệ, có thể mô tả:
+When both pointers genuinely point to valid C `int` values, you can describe:
 
 ```java
 FunctionDescriptor comparatorDescriptor = FunctionDescriptor.of(
@@ -917,7 +917,7 @@ FunctionDescriptor comparatorDescriptor = FunctionDescriptor.of(
 );
 ```
 
-Nhờ target layout, segment đối số có kích thước tương ứng khi callback được gọi, cho phép đọc một `int`:
+With the target layout, argument segments receive the corresponding size when the callback is invoked, allowing an `int` read:
 
 ```java
 static int compareInts(MemorySegment left, MemorySegment right) {
@@ -927,19 +927,19 @@ static int compareInts(MemorySegment left, MemorySegment right) {
 }
 ```
 
-### 20.2. Cảnh báo: target layout cũng là trách nhiệm native
+### 20.2. Warning: Target Layouts Are Also a Native Responsibility
 
-Việc khai báo target layout **không xác minh được** con trỏ native có hợp lệ, còn sống và trỏ tới bộ nhớ đủ dài. Nếu thư viện native truyền địa chỉ sai hoặc dangling pointer, Java vẫn có thể crash hoặc đọc dữ liệu không đáng tin cậy.
+Declaring a target layout **does not verify** that the native pointer is valid, alive, or points to sufficiently large memory. If the native library passes a bad address or dangling pointer, Java can still crash or read untrustworthy data.
 
-Các phương thức liên quan đến reinterpret/bind target layout là restricted khi chúng cho phép truy cập ngoài phạm vi an toàn mà JVM có thể xác minh. Không tự mở rộng segment tùy ý chỉ để loại bỏ lỗi bounds checking.
+Methods related to reinterpreting or binding target layouts are restricted because they enable accesses beyond safe bounds the JVM can verify. Never expand segments arbitrarily just to silence bounds-checking errors.
 
-### 20.3. Không giữ pointer dữ liệu qua callback khi không có contract
+### 20.3. Do Not Retain Data Pointers Past the Callback Without a Contract
 
-Nếu native cung cấp pointer tới buffer tạm và tuyên bố chỉ hợp lệ trong thời gian callback, Java không được lưu `MemorySegment` hoặc `address()` rồi dùng sau callback. Nếu cần giữ nội dung, **copy dữ liệu** sang bộ nhớ do Java sở hữu trong phạm vi còn hợp lệ, với độ dài được kiểm tra.
+If native code supplies a pointer to a temporary buffer stated to be valid only during the callback, Java must not save the `MemorySegment` or `address()` for use afterward. If you need to keep the contents, **copy the data** into Java-owned memory while still valid, using a verified length.
 
-## 21. Ví dụ ngắn: comparator upcall cho qsort
+## 21. Short Example: Comparator Upcall for qsort
 
-C standard library thường có hàm:
+The C standard library typically provides:
 
 ```c
 void qsort(
@@ -950,9 +950,9 @@ void qsort(
 );
 ```
 
-Bên dưới là ví dụ **dành cho Linux x64 theo ABI thông dụng**: C `size_t` được biểu diễn bằng `JAVA_LONG`, `int` bằng `JAVA_INT`, symbol `qsort` có trong default symbol lookup của nền tảng. **Không coi những layout này là đa nền tảng**.
+Below is an example **for Linux x64 under common ABI assumptions**: C `size_t` is represented by `JAVA_LONG`, `int` by `JAVA_INT`, and symbol `qsort` exists in the platform's default symbol lookup. **Do not treat these layouts as cross-platform.**
 
-Tệp `QsortUpcallDemo.java`:
+File `QsortUpcallDemo.java`:
 
 ```java
 import java.lang.foreign.Arena;
@@ -1035,59 +1035,59 @@ public class QsortUpcallDemo {
 }
 ```
 
-Chạy trên môi trường Linux x64 đáp ứng giả định:
+Run on a Linux x64 environment matching the assumptions:
 
 ```bash
 javac QsortUpcallDemo.java
 java --enable-native-access=ALL-UNNAMED QsortUpcallDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [1, 2, 4, 7, 9]
 ```
 
-### 21.1. Vì sao comparator trả int?
+### 21.1. Why Does the Comparator Return int?
 
-C `qsort` cần một giá trị:
+C `qsort` expects a value:
 
-- Nhỏ hơn 0 nếu `left < right`.
-- Bằng 0 nếu hai giá trị được xem là bằng nhau.
-- Lớn hơn 0 nếu `left > right`.
+- Less than 0 if `left < right`.
+- Equal to 0 if both values are considered equal.
+- Greater than 0 if `left > right`.
 
-`Integer.compare` cung cấp kết quả đúng mà không có nguy cơ tràn do tự lấy `a - b`.
+`Integer.compare` produces the right result without overflow risk from subtracting `a - b`.
 
-### 21.2. Vì sao upcall không giữ lại sau qsort?
+### 21.2. Why Is the Upcall Not Retained After qsort?
 
-Hàm `qsort` thông thường chỉ gọi comparator trong lúc sắp xếp, và không giữ function pointer sau khi kết thúc. Do đó arena có vòng đời của lời gọi đủ để giữ stub hợp lệ.
+Standard `qsort` only invokes the comparator during sorting and does not retain the function pointer after returning. Thus, an arena scoped to the call suffices to keep the stub valid.
 
-Nếu C API tương tự **lưu** comparator cho lần gọi sau, phải chuyển sang mô hình retained registration ở mục 12–15.
+If a similar C API **stores** the comparator for later invocations, switch to the retained registration pattern in Sections 12–15.
 
-## 22. Bốn vòng đời thường cần đồng bộ cùng lúc
+## 22. Four Lifecycles That Often Need Joint Coordination
 
-Một native callback an toàn phụ thuộc không chỉ một arena:
+A safe native callback depends on more than one arena:
 
-| Thành phần | Ai quản lý? | Điều kiện giải phóng |
+| Component | Managed By Whom? | Release Condition |
 |---|---|---|
-| **Upcall stub** | Arena / Java FFM | Native không còn gọi hoặc giữ pointer |
-| **Native library** | Symbol lookup/loader và OS | Không còn downcall/callback sử dụng mã hoặc data của thư viện |
-| **Java listener/context** | Registration object / garbage collector | Không còn callback hoặc task cần tham chiếu tới object |
-| **Native user data/buffer** | Native API hoặc arena được chỉ định | Không còn lời gọi nào sử dụng vùng dữ liệu |
+| **Upcall stub** | Arena / Java FFM | Native no longer invokes or retains the pointer |
+| **Native library** | Symbol lookup/loader and OS | No downcalls/callbacks still use the library's code or data |
+| **Java listener/context** | Registration object / garbage collector | No callbacks or tasks still need references to the object |
+| **Native user data/buffer** | Native API or designated arena | No calls still use the data region |
 
-Ví dụ một native callback nhận `void* user_data` thì **không** nên giả định địa chỉ Java heap object có thể được đưa trực tiếp cho C như một pointer ổn định. Phải dùng cơ chế dữ liệu native/handle ID phù hợp, cùng quy tắc giữ object Java sống và giải phóng handle khi unregister.
+For example, when a native callback takes `void* user_data`, **never** assume a Java heap object address can be handed directly to C as a stable pointer. Use an appropriate native data / handle ID mechanism, with rules keeping the Java object alive and freeing the handle upon unregistering.
 
-### 22.1. Lifetime của function pointer khác lifetime của handle Java
+### 22.1. Function Pointer Lifetime Differs from Java Handle Lifetime
 
-Một `MethodHandle` Java có thể vẫn tồn tại dù stub đã bị giải phóng. Ngược lại, pointer trong C có thể vẫn chứa địa chỉ dù Java wrapper không còn dùng nó.
+A Java `MethodHandle` can still exist after its stub has been freed. Conversely, a pointer in C can still hold an address after the Java wrapper stops using it.
 
-Bởi vậy, **GC reachability không thay cho giao thức ownership** khi native đã giữ con trỏ raw.
+Therefore, **GC reachability does not replace an ownership protocol** once native code retains a raw pointer.
 
-## 23. Thiết kế API wrapper: registration là AutoCloseable
+## 23. Wrapper API Design: Registration as AutoCloseable
 
-Khi cung cấp thư viện Java cho các module ứng dụng khác, nên ẩn `MemorySegment` và `MethodHandle` khỏi API nghiệp vụ nếu không cần thiết.
+When exposing a Java library to other application modules, hide `MemorySegment` and `MethodHandle` from business APIs unless required.
 
-Hợp đồng mong muốn:
+Desired contract:
 
 ```java
 interface CallbackRegistration extends AutoCloseable {
@@ -1096,197 +1096,197 @@ interface CallbackRegistration extends AutoCloseable {
 }
 ```
 
-Caller sử dụng:
+Caller usage:
 
 ```java
-// Mẫu ý tưởng; nativeBridge là service do ứng dụng cung cấp.
+// Conceptual pattern; nativeBridge is an application-provided service.
 //
 // try (CallbackRegistration registration =
 //         nativeBridge.registerListener(listener)) {
-//     // Các event native được xử lý trong phạm vi session.
+//     // Native events are handled within the session scope.
 // }
 ```
 
-Một implementation tốt cần đảm bảo:
+A solid implementation should ensure:
 
-1. **Ownership rõ ràng**: registration giữ arena và callback target còn sống.
-2. **Registration thành công mới ACTIVE**: nếu native register lỗi, cleanup phần đã cấp phát.
-3. **Thread safety**: callbacks/close tuân theo một protocol xác định.
-4. **Idempotency**: gọi `close()` nhiều lần không tạo double-unregister/double-close.
-5. **Quiescence**: chỉ đóng arena sau khi native cam kết không còn callback in-flight.
-6. **Error propagation**: callback error được chuyển qua status/result queue, không throw vào C.
-7. **Visibility**: callback thread khác phải thấy trạng thái stop và dữ liệu liên quan theo Java Memory Model.
+1. **Clear ownership**: registration keeps the arena and callback target alive.
+2. **ACTIVE only after registration succeeds**: if native register fails, clean up allocated resources.
+3. **Thread safety**: callbacks and close follow a deterministic protocol.
+4. **Idempotency**: calling `close()` multiple times does not trigger double-unregister/double-close.
+5. **Quiescence**: close the arena only after native guarantees no in-flight callbacks remain.
+6. **Error propagation**: callback errors are routed via status/result queues, never thrown into C.
+7. **Visibility**: other callback threads observe stop state and related data per the Java Memory Model.
 
-Đây là **hợp đồng thiết kế**, không phải tự nhiên được `AutoCloseable` cung cấp. `AutoCloseable` chỉ chuẩn hóa điểm gọi `close()`; bạn phải thực hiện phần còn lại.
+This is a **design contract**, not something automatically provided by `AutoCloseable`. `AutoCloseable` merely standardizes the `close()` entry point; you must implement the rest.
 
-## 24. Tài nguyên và hiệu năng
+## 24. Resources and Performance
 
-### 24.1. Chi phí qua biên Java/native
+### 24.1. Cost of Crossing the Java/Native Boundary
 
-Mỗi callback có chi phí cầu nối ABI, thiết lập ngữ cảnh và kiểm tra thích hợp. Một callback cho mỗi số nguyên trong vòng lặp hàng tỷ phần tử có thể rất tốn so với xử lý theo khối.
+Each callback incurs ABI bridge overhead, context setup, and appropriate checks. Invoking a callback per integer inside a loop of billions of elements can be very costly compared to batch processing.
 
-Nếu native API cho phép, cân nhắc:
+If the native API allows, consider:
 
-- **Batching**: gọi callback theo batch thay vì từng phần tử.
-- Truyền buffer có kích thước rõ, không truyền địa chỉ trần không có length.
-- Tránh allocation/format log trong callback nóng.
-- Không giữ lock Java/native quá lâu.
-- Đo trên OS/JVM/CPU thực tế; không kết luận FFM luôn nhanh hơn mọi JNI hoặc pure Java approach.
+- **Batching**: invoke callbacks in batches instead of per element.
+- Pass sized buffers rather than bare addresses without lengths.
+- Avoid allocations or log formatting inside hot callbacks.
+- Do not hold Java/native locks for extended periods.
+- Measure on real OS/JVM/CPU targets; never assume FFM is always faster than every JNI or pure Java approach.
 
-### 24.2. Không đưa công việc blocking dài vào native callback
+### 24.2. Do Not Perform Long Blocking Work Inside Native Callbacks
 
-Nếu callback cần kết quả ngay mà lại gọi HTTP/database hoặc `Future.join()`, bạn có thể giữ native thread và lock lâu, gây deadlock hoặc nghẽn luồng event.
+If a callback must return a result immediately yet performs HTTP/database calls or `Future.join()`, you can stall native threads and hold locks for long durations, causing deadlocks or event-loop starvation.
 
-Nếu cần kết quả chậm, nên xem API native có cơ chế **asynchronous completion** riêng hay không. Không gửi callback vào executor rồi trả về một giá trị tùy ý trái hợp đồng.
+If slow results are needed, check whether the native API offers an explicit **asynchronous completion** mechanism. Never offload a callback to an executor and return an arbitrary placeholder violating the contract.
 
-### 24.3. Memory leak và registration leak
+### 24.3. Memory Leaks and Registration Leaks
 
-Native listener không unregister có thể giữ pointer, arena và Java context vô thời hạn. Nếu ứng dụng register lại nhiều lần mà quên close, lượng native stubs và object liên quan có thể tăng.
+Unregistered native listeners can retain pointers, arenas, and Java contexts indefinitely. If an application registers repeatedly while forgetting to close, native stubs and associated objects will accumulate.
 
-Cần metrics: số registration đang active, callback in-flight, số lần unregister, lỗi callback, thời gian drain và số session còn sống.
+Track metrics: active registrations, in-flight callbacks, unregister counts, callback errors, drain durations, and live sessions.
 
-## 25. Cảnh báo bảo mật và tính ổn định
+## 25. Security and Stability Warnings
 
-FFM cho phép Java tương tác native hiệu quả hơn, nhưng **không biến mã C thành memory-safe**. Những rủi ro chính:
+FFM lets Java interoperate with native code more effectively, yet **does not make C memory-safe**. Key risks:
 
-- Gọi nhầm function pointer hoặc sử dụng sai calling convention.
-- Truyền sai kích cỡ C type, struct layout hoặc alignment.
-- Native giữ pointer đã bị deallocate.
-- MemorySegment được suy kích thước quá lớn so với vùng dữ liệu thực.
-- Callback ném exception không được bắt.
-- Native data race trong registry hoặc Java listener không thread-safe.
-- Native library chứa mã không đáng tin cậy có thể thực thi ngay khi load.
-- Callback gọi vào API chưa cho phép reentrant.
+- Invoking the wrong function pointer or using the wrong calling convention.
+- Passing wrong C type sizes, struct layouts, or alignments.
+- Native retaining a pointer that was already deallocated.
+- `MemorySegment` reinterpreted with a size larger than the actual data region.
+- Callback throwing an uncaught exception.
+- Native data races in registries or non-thread-safe Java listeners.
+- Untrusted native library code executing immediately upon load.
+- Callbacks calling into non-reentrant APIs.
 
-Nên xem FFM boundary giống một **trust boundary**: kiểm tra input, pin rõ phiên bản thư viện, kiểm soát binary architecture, quản lý native access có chọn lọc, xác định ownership và có khả năng khôi phục khi native library thất bại.
+Treat the FFM boundary as a **trust boundary**: validate inputs, pin library versions, verify binary architecture, grant native access selectively, define ownership, and plan recovery if native code fails.
 
-Với thư viện không đáng tin cậy hoặc có rủi ro crash cao, **tách thành process riêng** có IPC và cơ chế giám sát có thể phù hợp hơn việc tải trực tiếp vào cùng JVM.
+For untrusted or crash-prone libraries, **isolating into a separate process** with IPC and supervision may be better than loading directly into the same JVM.
 
-## 26. So sánh ngắn với JNI và Java-only callback
+## 26. Brief Comparison with JNI and Java-Only Callbacks
 
-| Phương án | Khi phù hợp | Điều phải lưu ý |
+| Approach | When Suitable | Things to Watch |
 |---|---|---|
-| Java `Consumer`/`Function` | Cả bên gọi và callback đều là Java | Không cần function pointer native |
-| FFM `Linker.upcallStub` | Native C ABI nhận function pointer, Java cung cấp callback | ABI, Arena lifetime, native access, exception boundary |
-| JNI | Thư viện đã có contract JNI riêng hoặc cần cơ chế JNI đặc thù | Phải quản lý reference/thread/exception theo JNI |
-| IPC tới process native | Muốn cách ly rủi ro crash, ngôn ngữ/ABI phức tạp | Chi phí serialization, giám sát process và protocol |
+| Java `Consumer`/`Function` | Both caller and callback are Java | No native function pointer needed |
+| FFM `Linker.upcallStub` | Native C ABI takes a function pointer, Java provides callback | ABI, Arena lifetime, native access, exception boundary |
+| JNI | Library already has a JNI contract or needs JNI-specific mechanisms | Must manage references/threads/exceptions per JNI rules |
+| IPC to a native process | Want to isolate crash risk or complex languages/ABIs | Serialization overhead, process supervision, and protocol |
 
-FFM là API chuẩn hiện hành từ Java 22 trở đi; không cần quay lại các API nội bộ đã lỗi thời để tạo function pointer. Nhưng JNI vẫn có các trường hợp sử dụng hợp lệ: bài này không khẳng định JNI đã bị xóa hoặc mọi thư viện đều nên đổi ngay sang FFM.
+FFM is the current standard API from Java 22 onward; there is no need to fall back to deprecated internal APIs to create function pointers. Yet JNI retains valid use cases: this lesson does not claim JNI has been removed or that every library should immediately migrate to FFM.
 
-## 27. Bảng xử lý sự cố
+## 27. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `IllegalCallerException` khi tạo stub/lookup | Chưa cấp native access với chế độ deny hoặc chính sách tương ứng | `--enable-native-access` đúng module |
-| `UnsatisfiedLinkError` hoặc không tìm symbol | Path thư viện sai, binary sai OS/arch, symbol không export | Kiểm tra file native và tên symbol |
-| `IllegalArgumentException` ở `upcallStub` | Descriptor/method type không tương thích | In `target.type()` và `descriptor.toMethodType()` |
-| `WrongMethodTypeException` ở `invokeExact` | Carrier/return type hoặc call-site signature sai | Kiểm tra `downcall.type()`; cast return rõ |
-| `WrongThreadException` | Arena confined được dùng ngoài owner thread | Kiểm tra contract callback/thread; cân nhắc shared |
-| JVM crash sau khi đóng arena | Native còn giữ/call pointer đã hết hiệu lực | Unregister, drain, sau đó mới close |
-| JVM kết thúc đột ngột khi callback lỗi | Exception thoát khỏi Java target | Bọc callback boundary trong try/catch |
-| Kết quả callback sai | Nhầm ABI, calling convention, layout hoặc overflow | So sánh header C và descriptor; test đơn vị |
-| Callback không chạy | Chưa register, native chưa phát event hoặc đã unregister | Tracing sự kiện và registration state |
-| Callback chạy sau `close()` | Race với native in-flight callback | Thiết kế native unregister-and-wait |
-| Deadlock khi callback gọi native | Native giữ lock khi upcall, callback lại đòi lock | Thiết kế lại reentrancy/lock order |
-| Phình bộ nhớ native | Quên unregister/close arena; registration leak | Metrics tài nguyên, ownership review |
+| `IllegalCallerException` creating stub/lookup | Native access not granted under deny mode or corresponding policy | `--enable-native-access` for the right module |
+| `UnsatisfiedLinkError` or symbol not found | Wrong library path, wrong OS/arch binary, symbol not exported | Inspect native file and exported symbol names |
+| `IllegalArgumentException` in `upcallStub` | Incompatible descriptor/method type | Print `target.type()` and `descriptor.toMethodType()` |
+| `WrongMethodTypeException` in `invokeExact` | Wrong carrier/return type or call-site signature | Check `downcall.type()`; cast return explicitly |
+| `WrongThreadException` | Confined arena used outside owner thread | Check callback/thread contract; consider shared |
+| JVM crash after closing arena | Native still retained/called expired pointer | Unregister, drain, and only then close |
+| JVM terminates abruptly on callback error | Exception escaped Java target | Wrap callback boundary in try/catch |
+| Wrong callback result | Wrong ABI, calling convention, layout, or overflow | Compare C header and descriptor; unit test |
+| Callback never runs | Not registered, native hasn't emitted events, or already unregistered | Trace events and registration state |
+| Callback runs after `close()` | Race with in-flight native callback | Design native unregister-and-wait |
+| Deadlock when callback calls native | Native holds lock across upcall; callback requests lock | Redesign reentrancy/lock order |
+| Native memory growth | Missing unregister/arena close; registration leak | Resource metrics, ownership review |
 
-### 27.1. Vì sao lỗi native khó khôi phục hơn lỗi Java?
+### 27.1. Why Are Native Bugs Harder to Recover From Than Java Errors?
 
-Đối với nhiều lỗi Java, bạn có thể bắt exception. Nhưng **ABI mismatch hoặc use-after-free ở C** có thể làm tiến trình crash trước khi Java có cơ hội catch. Do đó ưu tiên **thiết kế phòng lỗi trước khi chạy**, không dựa hoàn toàn vào exception handling.
+For many Java errors, you can catch exceptions. However, **an ABI mismatch or C use-after-free** can crash the process before Java ever gets a chance to catch. Therefore, prioritize **preventative design before runtime**, rather than relying solely on exception handling.
 
-## 28. Checklist trước khi đưa callback vào production
+## 28. Pre-Production Callback Checklist
 
-### 28.1. Kiểm tra chữ ký và ABI
+### 28.1. Signature and ABI Checks
 
-- Header C xác định chính xác callback type, return type và calling convention chưa?
-- `FunctionDescriptor` có đúng thứ tự tham số và layout?
-- `MethodHandle.type()` có tương thích với `descriptor.toMethodType()`?
-- Những con trỏ dữ liệu có length và ownership rõ ràng không?
-- Native library có cùng OS/architecture và export đúng symbol không?
+- Does the C header confirm the exact callback type, return type, and calling convention?
+- Does `FunctionDescriptor` have the exact parameter order and layouts?
+- Is `MethodHandle.type()` compatible with `descriptor.toMethodType()`?
+- Do data pointers have explicit lengths and ownership?
+- Does the native library match the OS/architecture and export the exact symbols?
 
-### 28.2. Kiểm tra vòng đời
+### 28.2. Lifecycle Checks
 
-- Native gọi callback trong downcall hay giữ pointer?
-- Nếu native giữ pointer, có API unregister và xác nhận hết callback in-flight không?
-- Arena sống lâu hơn mọi lần native có thể gọi pointer không?
-- Native library và Java target context còn sống đến khi teardown hoàn tất không?
-- Có thể unregister thất bại không, và nếu thất bại thì có được close arena không?
-- `close()` có idempotent và thread-safe ở wrapper không?
+- Does native invoke the callback within the downcall or retain the pointer?
+- If retained, are there APIs to unregister and confirm no in-flight callbacks remain?
+- Does the arena outlive every possible native invocation of the pointer?
+- Do the native library and Java target context stay alive until teardown finishes?
+- Can unregister fail, and if it fails, is closing the arena safe?
+- Is `close()` idempotent and thread-safe in the wrapper?
 
-### 28.3. Kiểm tra hành vi runtime
+### 28.3. Runtime Behavior Checks
 
-- Callback có bắt mọi exception ở boundary và trả lỗi theo contract không?
-- Callback có thể chạy từ native thread khác không?
-- Listener Java có thread-safe hay cần serialization không?
-- Có thể xảy ra reentrancy hoặc self-deadlock khi shutdown không?
-- Có giới hạn thời gian callback và cơ chế xử lý khi nó treo không?
-- Application có cấp native access đúng module, và không phụ thuộc warning-mode không?
+- Does the callback catch every exception at the boundary and return errors per contract?
+- Can the callback run from another native thread?
+- Is the Java listener thread-safe, or does it need serialization?
+- Can reentrancy or self-deadlock occur during shutdown?
+- Are callback execution times bounded, with handling if one hangs?
+- Does the application grant native access to the exact module without relying on warning mode?
 
-## 29. Bài tập thực hành
+## 29. Hands-On Exercises
 
-### Bài 1. Nhận diện downcall/upcall
+### Exercise 1. Identifying Downcalls and Upcalls
 
-Với hàm C `int apply_twice(int (*cb)(int), int value)`, xác định chính xác phần nào là downcall, phần nào là upcall, và Java truyền những kiểu carrier nào khi gọi qua FFM.
+For the C function `int apply_twice(int (*cb)(int), int value)`, identify precisely which part is the downcall, which part is the upcall, and which Java carrier types are passed when calling via FFM.
 
-### Bài 2. Tự viết callback nhân đôi
+### Exercise 2. Writing a Doubling Callback
 
-Sửa `SynchronousUpcallDemo` để callback `multiplyByTwo(int)` trả `value * 2`. Gọi `apply_twice` với input 3 và dự đoán kết quả 12. Giải thích xử lý overflow khi không muốn phép nhân kiểu `int` tự wrap.
+Modify `SynchronousUpcallDemo` so the callback `multiplyByTwo(int)` returns `value * 2`. Call `apply_twice` with input 3 and predict the output 12. Explain how to handle overflow if you do not want `int` multiplication to silently wrap.
 
-### Bài 3. So sánh descriptor
+### Exercise 3. Comparing Descriptors
 
-Tạo một descriptor sai (ví dụ callback trả `void` trong khi C kỳ vọng `int`) rồi phân tích loại lỗi có thể xuất hiện ở liên kết và nguy cơ nếu native gọi một pointer có ABI sai. Không chạy thử các mismatch có thể làm JVM crash trên máy quan trọng.
+Construct a mismatched descriptor (for instance, callback returning `void` when C expects `int`), analyze what error can happen during linking, and the risk if native calls a pointer with the wrong ABI. Do not run tests with mismatches that might crash the JVM on important machines.
 
-### Bài 4. Confined và shared
+### Exercise 4. Confined vs. Shared
 
-Giả sử native gọi callback từ thread do C tự tạo. Vì sao arena confined từ main có thể không phù hợp? `Arena.ofShared()` giải quyết vấn đề gì, và những race nào nó vẫn không giải quyết?
+Suppose native invokes a callback from a thread created by C itself. Why might a confined arena from `main` be unsuitable? What does `Arena.ofShared()` solve, and which races does it still leave unsolved?
 
-### Bài 5. Retained callback
+### Exercise 5. Retained Callbacks
 
-Dùng `RetainedUpcallDemo`, vẽ timeline đăng ký, dispatch, unregister và close. Giải thích vì sao đóng arena ngay sau register là sai. **Không cố ý gọi pointer sau close để quan sát crash.**
+Using `RetainedUpcallDemo`, draw the timeline of register, dispatch, unregister, and close. Explain why closing the arena right after registering is wrong. **Do not intentionally call a pointer after close just to observe a crash.**
 
-### Bài 6. Native unregister-and-wait
+### Exercise 6. Native unregister-and-wait
 
-Thiết kế C API dạng `register_callback`/`unregister_and_wait`, dùng cờ stopping và in-flight counter trong pseudocode. Chỉ ra thời điểm Java được phép close arena.
+Design a C API like `register_callback`/`unregister_and_wait`, using a `stopping` flag and an `in_flight` counter in pseudocode. Indicate the exact point when Java is permitted to close the arena.
 
-### Bài 7. Callback lỗi
+### Exercise 7. Failing Callbacks
 
-Viết một callback có thể ném `ArithmeticException` ở phép tính. Tạo wrapper bắt exception, lưu lỗi vào `AtomicReference` và trả error code. Tại sao phải thiết kế C caller dừng sau khi nhận error code?
+Write a callback that can throw `ArithmeticException` in its calculation. Build a wrapper that catches the exception, stores the failure in an `AtomicReference`, and returns an error code. Why must the C caller be designed to stop upon receiving that error code?
 
-### Bài 8. Callback có receiver
+### Exercise 8. Callbacks with a Receiver
 
-Tạo `EventCounter` với method `onEvent(int)`, dùng `findVirtual` và `bindTo` để tạo handle `(int)int`. Giải thích object nào giữ listener sống khi native giữ pointer.
+Create `EventCounter` with method `onEvent(int)`, and use `findVirtual` and `bindTo` to produce a `(int)int` handle. Explain which object keeps the listener alive while native retains the pointer.
 
-### Bài 9. qsort và pointer data
+### Exercise 9. qsort and Pointer Data
 
-Trên Linux x64, hoàn thành `QsortUpcallDemo`, giải thích vì sao cần `ADDRESS.withTargetLayout(JAVA_INT)` để đọc đối số comparator. Không tự ý giữ pointer đó sau khi comparator trả về.
+On Linux x64, complete `QsortUpcallDemo` and explain why `ADDRESS.withTargetLayout(JAVA_INT)` is needed to read comparator arguments. Never retain those pointers after the comparator returns.
 
-### Bài 10. Reentrancy
+### Exercise 10. Reentrancy
 
-Một native callback được gọi khi thư viện C đang giữ mutex, và callback Java lại gọi xuống C để thay đổi đăng ký. Hãy mô tả đường deadlock và đề xuất một giao thức không giữ mutex trong khi gọi Java.
+A native callback is invoked while the C library holds a mutex, and the Java callback calls back down into C to modify registration. Describe the deadlock path and propose a protocol that avoids holding the mutex while calling into Java.
 
-### Bài 11. Tối ưu callback
+### Exercise 11. Optimizing Callbacks
 
-Một thư viện native muốn callback 10 triệu lần để truyền từng `int`. So sánh chiến lược callback mỗi phần tử với truyền một batch buffer có length; liệt kê các kiểm soát về ownership và độ dài cần có khi batch.
+A native library wants to invoke a callback 10 million times to pass one `int` at a time. Compare the per-element callback strategy against passing a sized batch buffer; list the ownership and length checks needed for batching.
 
-### Bài 12. Thiết kế API hoàn chỉnh
+### Exercise 12. Complete API Design
 
-Đề xuất một wrapper `NativeSubscription implements AutoCloseable` có các trạng thái NEW, ACTIVE, STOPPING, DRAINING, CLOSED, strong reference tới listener, shared arena và lỗi callback. Mô tả cách xử lý đồng thời `close()` và callback in-flight, cách ngăn double close và điều kiện cuối cùng để giải phóng stub.
+Propose a `NativeSubscription implements AutoCloseable` wrapper having states `NEW`, `ACTIVE`, `STOPPING`, `DRAINING`, `CLOSED`, a strong reference to the listener, a shared arena, and callback error tracking. Describe how to handle concurrent `close()` and in-flight callbacks, prevent double close, and satisfy the final condition to free the stub.
 
-## 30. Tóm tắt
+## 30. Summary
 
-**Upcall** là chiều **native gọi ngược Java**, được thực hiện trong FFM bằng `Linker.upcallStub(MethodHandle, FunctionDescriptor, Arena)`. Stub tạo ra một **function pointer native**, được biểu diễn như `MemorySegment`, để truyền qua downcall tới thư viện C.
+An **upcall** is the direction where **native calls back into Java**, implemented in FFM via `Linker.upcallStub(MethodHandle, FunctionDescriptor, Arena)`. The stub produces a **native function pointer**, represented as a `MemorySegment`, to pass via a downcall to a C library.
 
-Ba ràng buộc quan trọng nhất:
+The three most important constraints:
 
-1. **ABI đúng:** descriptor phải khớp hàm C và target `MethodHandle`, cả ở parameter/return type và calling convention.
-2. **Lifetime đúng:** native phải ngừng dùng pointer **trước khi arena bị đóng**. Với callback được lưu giữ, thứ tự phải là unregister, chờ hết callback in-flight, rồi mới close.
-3. **Exception boundary đúng:** **không để Java exception thoát từ callback sang native**, vì JVM có thể kết thúc đột ngột; cần error protocol tường minh.
+1. **Exact ABI:** the descriptor must match both the C function and the target `MethodHandle`, in parameter/return types and calling convention.
+2. **Exact lifetime:** native code must stop using the pointer **before the arena is closed**. For retained callbacks, the order must be unregister, wait for in-flight callbacks to finish, and only then close.
+3. **Exact exception boundary:** **never let Java exceptions escape from a callback into native code**, as the JVM may terminate abruptly; use an explicit error protocol.
 
-`Arena.ofConfined()` có thể phù hợp với callback đồng bộ trên owner thread, còn `Arena.ofShared()` thường phù hợp hơn cho callback đến từ nhiều thread. Nhưng shared arena không sửa được race ở C registry, lỗi reentrancy hay callback đang chạy trong lúc close.
+`Arena.ofConfined()` can suit synchronous callbacks on the owner thread, whereas `Arena.ofShared()` is typically more appropriate for callbacks arriving from multiple threads. Yet a shared arena does not fix races in a C registry, reentrancy bugs, or callbacks running during `close`.
 
-Với Java 27, hãy sử dụng FFM API ổn định và cấp native access có chủ đích; không dựa vào API legacy hoặc warning-mode của restricted access. Khi thiết kế upcall an toàn, **vòng đời con trỏ và giao thức hủy đăng ký quan trọng ngang với đoạn code tạo stub**.
+With Java 27, use the stable FFM API and grant native access intentionally; do not rely on legacy APIs or restricted-access warning mode. When designing safe upcalls, **pointer lifetimes and the unregistration protocol are just as important as the code creating the stub**.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — Linker](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html)
 - [Java SE 27 API — Arena](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Arena.html)

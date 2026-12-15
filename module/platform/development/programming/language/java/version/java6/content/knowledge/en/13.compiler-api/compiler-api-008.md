@@ -1,10 +1,10 @@
-# Tái sử dụng file manager và đóng tài nguyên trong Java Compiler API
+# Reusing the File Manager and Closing Resources in the Java Compiler API
 
-## 1. Vì sao file manager quan trọng khi biên dịch nhiều lần?
+## 1. Why Is the File Manager Important When Compiling Multiple Times?
 
-Trong Java Compiler API (`javax.tools`), `JavaCompiler` chịu trách nhiệm tạo và chạy tác vụ biên dịch, còn `JavaFileManager` chịu trách nhiệm tìm, đọc và ghi các đối tượng file liên quan đến quá trình biên dịch: file nguồn, class file, dependency trong thư mục/JAR, module path và file đầu ra.
+In the Java Compiler API (`javax.tools`), `JavaCompiler` is responsible for creating and running compilation tasks, while `JavaFileManager` is responsible for locating, reading, and writing file objects involved in compilation: source files, class files, dependencies in directories/JARs, the module path, and output files.
 
-Khi dùng trình biên dịch hệ thống, ứng dụng thường lấy một `StandardJavaFileManager`:
+When using the system compiler, an application typically obtains a `StandardJavaFileManager`:
 
 ~~~java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
@@ -15,75 +15,75 @@ StandardJavaFileManager files =
         compiler.getStandardFileManager(null, Locale.ROOT, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn trên là **snippet** nằm trong một phương thức Java; cần import `javax.tools.*`, `java.util.Locale` và `java.nio.charset.StandardCharsets`. Khi dùng trong ứng dụng thật, hãy đặt `files` trong `try-with-resources` như ví dụ hoàn chỉnh bên dưới.
+The snippet above is a **code fragment** inside a Java method; it requires importing `javax.tools.*`, `java.util.Locale`, and `java.nio.charset.StandardCharsets`. In a real application, place `files` in a `try-with-resources` block as shown in the complete example below.
 
-**Ý chính:** một `StandardJavaFileManager` có thể được **tái sử dụng qua nhiều tác vụ biên dịch chạy tuần tự**, thay vì tạo và đóng một file manager cho mỗi tác vụ. Theo tài liệu `JavaCompiler` hiện hành, điều đó *có thể* giảm chi phí quét hệ thống file và đọc các JAR do file manager có thể giữ trạng thái/cache; không có cam kết mọi trường hợp sẽ chạy nhanh hơn. Mặt khác, file manager quản lý tài nguyên nên phải được đóng đúng thời điểm.
+**Main point:** a `StandardJavaFileManager` can be **reused across multiple compilation tasks running sequentially**, instead of creating and closing a file manager for every task. According to current `JavaCompiler` documentation, doing so *may* reduce filesystem scanning and JAR-reading overhead because the file manager may retain state/caches; there is no guarantee that every case will run faster. On the other hand, the file manager manages resources and therefore must be closed at the right time.
 
-Sơ đồ vòng đời phù hợp:
+Appropriate lifecycle diagram:
 
 ~~~text
 JavaCompiler
   └── getStandardFileManager(...) -> 1 file manager
-        ├── Task #1: tạo CompilationTask mới, call() xong
-        ├── Task #2: tạo CompilationTask mới, call() xong
-        ├── Task #3: tạo CompilationTask mới, call() xong
-        └── close() một lần ở cuối vòng đời sở hữu
+        ├── Task #1: create new CompilationTask, call() completes
+        ├── Task #2: create new CompilationTask, call() completes
+        ├── Task #3: create new CompilationTask, call() completes
+        └── close() once at the end of the ownership lifecycle
 ~~~
 
-Ở đây **file manager được chia sẻ**, còn **mỗi lần biên dịch phải có một `CompilationTask` riêng**. Việc dùng lại file manager **không có nghĩa** dùng lại `CompilationTask` đã gọi `call()`.
+Here **the file manager is shared**, while **each compilation must have its own `CompilationTask`**. Reusing the file manager **does not mean** reusing a `CompilationTask` on which `call()` has already been called.
 
-## 2. Phân biệt vai trò của compiler, task và file manager
+## 2. Distinguishing the Roles of Compiler, Task, and File Manager
 
-| Thành phần | Vai trò | Chiến lược vòng đời |
+| Component | Role | Lifecycle strategy |
 | --- | --- | --- |
-| `JavaCompiler` | API tạo các tác vụ biên dịch | Lấy từ `ToolProvider.getSystemJavaCompiler()` nếu runtime có compiler |
-| `StandardJavaFileManager` | Quản lý file đầu vào/đầu ra, location và các nguồn như JAR | Tạo một instance cho một chuỗi tác vụ tuần tự; đóng khi xong |
-| `JavaCompiler.CompilationTask` | Một lần biên dịch với source/options cụ thể | Tạo mới cho **mỗi** lần; gọi `call()` một lần |
-| `DiagnosticCollector<JavaFileObject>` | Thu thập diagnostic do một lần biên dịch gửi ra | Tạo mới cho mỗi task khi muốn tách lỗi và cảnh báo |
-| `JavaFileObject` | Đại diện source/class được compiler đọc/ghi | Tạo hoặc lấy từ file manager theo input của mỗi task |
-| `StandardLocation.CLASS_PATH` | Nơi tìm các lớp và dependency trên classpath | Cấu hình đúng theo yêu cầu của mỗi chuỗi compile |
-| `StandardLocation.CLASS_OUTPUT` | Nơi lưu `.class` sinh ra | Chọn thư mục hợp lệ; không tự xóa khi đóng file manager |
+| `JavaCompiler` | API that creates compilation tasks | Obtain via `ToolProvider.getSystemJavaCompiler()` if the runtime includes a compiler |
+| `StandardJavaFileManager` | Manages input/output files, locations, and sources like JARs | Create one instance for a sequential series of tasks; close when finished |
+| `JavaCompiler.CompilationTask` | One compilation run with specific sources/options | Create a fresh instance for **each** run; invoke `call()` once |
+| `DiagnosticCollector<JavaFileObject>` | Collects diagnostics emitted by a single compilation run | Create a new one for each task when isolating errors and warnings |
+| `JavaFileObject` | Represents a source/class read or written by the compiler | Create or obtain from the file manager per task input |
+| `StandardLocation.CLASS_PATH` | Where classes and dependencies on the classpath are found | Configure properly for each compilation sequence's requirements |
+| `StandardLocation.CLASS_OUTPUT` | Where emitted `.class` files are stored | Choose a valid directory; not automatically deleted when closing the file manager |
 
-**Một file manager không phải là một kết quả biên dịch.** Các tùy chọn/nguồn truyền vào `compiler.getTask(...)` thuộc task cụ thể. Trạng thái location hoặc nguồn tài nguyên do file manager quản lý có thể tiếp tục có hiệu lực giữa các task; cần kiểm soát rõ khi tái sử dụng.
+**A file manager is not a compilation result.** Options/sources passed to `compiler.getTask(...)` belong to that specific task. Location state or resources managed by the file manager may remain active across tasks; manage this explicitly when reusing it.
 
-## 3. Khi nào nên tái sử dụng, khi nào nên tạo mới?
+## 3. When to Reuse vs. When to Create a New One
 
-### Tái sử dụng trong chuỗi biên dịch tuần tự
+### Reusing Across Sequential Compilations
 
-Tình huống phù hợp là một ứng dụng/build tool cần biên dịch nhiều bộ nguồn liên tiếp với classpath, module path hoặc thư viện chung. Mỗi lượt là một task mới, nhưng có thể dùng chung một file manager còn mở:
+A suitable scenario is an application/build tool needing to compile multiple source sets consecutively with a shared classpath, module path, or libraries. Each pass is a new task, yet can share one open file manager:
 
 ~~~text
-Tạo file manager
-  -> cấu hình CLASS_PATH, CLASS_OUTPUT
-  -> getTask(sourceA, optionsA).call()  -> xong
-  -> getTask(sourceB, optionsB).call()  -> xong
+Create file manager
+  -> configure CLASS_PATH, CLASS_OUTPUT
+  -> getTask(sourceA, optionsA).call()  -> done
+  -> getTask(sourceB, optionsB).call()  -> done
   -> close file manager
 ~~~
 
-Tài liệu `JavaCompiler` xác định `StandardJavaFileManager` **phải hoạt động với nhiều lần biên dịch tuần tự**. Đây là cơ sở API cho mẫu sử dụng trên, khác với việc dựa vào hành vi nội bộ riêng của một bản JDK.
+The `JavaCompiler` documentation specifies that `StandardJavaFileManager` **must work across multiple sequential compilations**. This is the API basis for the usage pattern above, rather than relying on internal behavior of a specific JDK release.
 
-Điều có thể được tối ưu là việc quét đường dẫn, tìm class và đọc JAR; **không nên khẳng định file manager luôn cache mọi dependency** hoặc giảm thời gian một tỉ lệ cố định. Nếu có nhu cầu tối ưu, hãy đo thời gian/CPU/I/O trên workload thực tế.
+What can be optimized is path scanning, class lookup, and JAR reading; **do not claim the file manager always caches every dependency** or reduces time by a fixed percentage. If optimization is needed, measure time/CPU/I/O on actual workloads.
 
-### Tạo file manager mới cho vòng đời độc lập
+### Creating a New File Manager for Independent Lifecycles
 
-Nên tách file manager khi các job có classpath/module path khác nhau đáng kể, yêu cầu cô lập tài nguyên khác nhau, có dependency được cập nhật, hoặc các job biên dịch chạy đồng thời mà chưa có hợp đồng thread-safety phù hợp. Cùng một file manager được bảo đảm cho **các compilation tuần tự**; **không tự suy diễn** nó an toàn nếu nhiều task gọi đồng thời trên một instance.
+Separate file managers when jobs have substantially different classpaths/module paths, require distinct resource isolation, have updated dependencies, or run concurrently without an appropriate thread-safety contract. The same file manager is guaranteed for **sequential compilations**; **do not infer** it is safe when multiple tasks run concurrently on one instance.
 
-Nếu cần biên dịch nhiều job song song, một thiết kế dễ kiểm soát là mỗi job có file manager riêng, hoặc xếp hàng tuần tự các task dùng chung manager dưới một owner. Chia sẻ file manager qua các luồng mà không kiểm soát có thể gây cạnh tranh location, stream và cache.
+If multiple jobs must compile in parallel, an easy-to-control design is one file manager per job, or serializing tasks sharing a manager under a single owner. Sharing a file manager across threads without synchronization can cause contention over locations, streams, and caches.
 
-### Không dùng file manager như bộ nhớ kết quả build
+### Do Not Treat the File Manager as a Build Result Cache
 
-`StandardJavaFileManager` không phải hệ thống incremental build hoàn chỉnh. Nó không tự tính đồ thị phụ thuộc để quyết định class nào cần biên dịch lại, không tự đồng bộ module path sau khi dependency ngoài thay đổi và không tự làm sạch class file cũ. Nếu ứng dụng có incremental build, logic phát hiện nguồn thay đổi, dọn output, version dependency và tính tái lập là trách nhiệm riêng.
+`StandardJavaFileManager` is not a complete incremental build system. It does not compute dependency graphs to decide which classes need recompiling, automatically synchronize the module path after external dependency changes, or automatically clean stale class files. If an application supports incremental builds, change detection, output cleaning, dependency versioning, and reproducibility are separate responsibilities.
 
-## 4. Ví dụ Java 17+ hoàn chỉnh: một file manager, hai lần biên dịch
+## 4. Complete Java 17+ Example: One File Manager, Two Compilations
 
-Ví dụ sau thực hiện **hai compilation tuần tự**:
+The following example performs **two sequential compilations**:
 
-1. Biên dịch `First` với phương thức `value()` trả về `7`.
-2. Biên dịch `Second`, trong đó source tham chiếu `First.value()`.
-3. Dùng **chung `StandardJavaFileManager`**, cấu hình `CLASS_OUTPUT` là thư mục tạm và `CLASS_PATH` trỏ tới thư mục ấy để task thứ hai thấy class tạo từ task đầu.
-4. Đóng file manager tự động khi rời `try-with-resources`, kể cả khi có ngoại lệ trong khối.
+1. Compiles `First` with a `value()` method returning `7`.
+2. Compiles `Second`, whose source references `First.value()`.
+3. Shares **the same `StandardJavaFileManager`**, configures `CLASS_OUTPUT` as a temporary directory, and sets `CLASS_PATH` to point to that directory so the second task sees the class produced by the first task.
+4. Closes the file manager automatically upon leaving `try-with-resources`, even if an exception occurs inside the block.
 
-Lưu thành tệp **`FileManagerReuseDemo.java`** (chương trình độc lập đầy đủ):
+Save as **`FileManagerReuseDemo.java`** (complete standalone program):
 
 ~~~java
 import java.net.URI;
@@ -183,14 +183,14 @@ public class FileManagerReuseDemo {
 }
 ~~~
 
-Trong thư mục chứa `FileManagerReuseDemo.java`, chạy:
+In the directory containing `FileManagerReuseDemo.java`, run:
 
 ~~~sh
 javac --release 17 FileManagerReuseDemo.java
 java FileManagerReuseDemo
 ~~~
 
-Kết quả chuẩn (đã biên dịch và chạy thực tế trên JDK 24):
+Standard output (compiled and executed on JDK 24):
 
 ~~~text
 First compilation: true
@@ -199,135 +199,135 @@ Both class files exist: true
 File manager closed
 ~~~
 
-**Giải thích cơ chế:**
+**Mechanism explanation:**
 
-- `ToolProvider.getSystemJavaCompiler()` có thể trả `null` khi runtime không chứa system compiler. Chương trình dừng bằng thông điệp rõ ràng thay vì gọi trên giá trị `null`.
-- `Files.createTempDirectory(...)` tạo thư mục output có tên riêng để không nhầm với class file của lượt chạy trước. Hai task ghi vào **cùng** thư mục này.
-- `setLocationFromPaths(CLASS_OUTPUT, ...)` xác định nơi ghi `First.class` và `Second.class`. Đường dẫn phải tồn tại trước khi cấu hình; `Files.createTempDirectory` đã bảo đảm điều đó.
-- `setLocationFromPaths(CLASS_PATH, ...)` giúp task thứ hai tìm thấy `First.class` từ task thứ nhất. Nếu ứng dụng cần thư viện ngoài, cần đưa các thư mục/JAR phù hợp vào classpath chứ không chỉ đặt một output folder như ví dụ.
-- `compile(...)` tạo **một collector và một task mới** cho mỗi nguồn, nhưng nhận lại cùng `files`; thứ tự hai lời gọi là tuần tự vì task đầu đã trả kết quả trước khi task sau bắt đầu.
-- `List.of("--release", "17", "-proc:none")` chọn target Java 17 và tắt annotation processing cho ví dụ đơn giản. Trong ứng dụng thật, quyết định processor/options theo hợp đồng build.
-- Khi rời khối `try`, `files.close()` được gọi tự động. Dòng `File manager closed` ở cuối minh họa việc chương trình đã thoát bình thường khỏi khối. Nó không phải phép kiểm tra bằng API trạng thái “đã đóng” và không thay thế xử lý `IOException` nếu `close()` gặp lỗi.
-- Hai file `.class` vẫn tồn tại sau khi file manager đóng. Ví dụ giữ thư mục tạm để minh họa; ứng dụng thực tế phải quyết định lưu hoặc dọn artifact tạm bằng chính sách riêng.
+- `ToolProvider.getSystemJavaCompiler()` can return `null` when the runtime lacks a system compiler. The program stops with a clear message instead of dereferencing `null`.
+- `Files.createTempDirectory(...)` creates a uniquely named output directory so class files from prior runs are not confused with current ones. Both tasks write to **this same** directory.
+- `setLocationFromPaths(CLASS_OUTPUT, ...)` specifies where `First.class` and `Second.class` are written. The path must exist before configuration; `Files.createTempDirectory` guarantees that.
+- `setLocationFromPaths(CLASS_PATH, ...)` allows the second task to find `First.class` from the first task. If an application needs external libraries, add the appropriate directories/JARs to the classpath rather than only an output folder as in this example.
+- `compile(...)` creates **a fresh collector and a fresh task** for each source, yet receives the same `files`; the two calls are sequential because the first task finishes before the second starts.
+- `List.of("--release", "17", "-proc:none")` selects Java 17 target and disables annotation processing for a simple example. In a real application, decide processor/options according to the build contract.
+- Upon exiting the `try` block, `files.close()` is invoked automatically. The `File manager closed` line at the end illustrates that the program exited the block normally. It is not an API check of a "closed" state and does not replace handling `IOException` if `close()` fails.
+- Both `.class` files remain on disk after the file manager closes. The example retains the temporary directory for illustration; a real application must decide whether to keep or clean up temporary artifacts under its own policy.
 
-**Không sử dụng lại `CompilationTask`:** gọi `getTask(...)` lần thứ hai để tạo một task mới. Một đối tượng `CompilationTask` đại diện cho một lượt biên dịch; `call()` được thiết kế để gọi một lần cho task ấy.
+**Do not reuse `CompilationTask`:** call `getTask(...)` a second time to create a new task. One `CompilationTask` object represents a single compilation run; `call()` is designed to be called once on that task.
 
-## 5. `close()`, `flush()` và điều gì xảy ra sau khi đóng
+## 5. `close()`, `flush()`, and What Happens After Closing
 
-### `close()`: giải phóng tài nguyên của file manager
+### `close()`: Releasing the File Manager's Resources
 
-`JavaFileManager.close()` được định nghĩa để **giải phóng tài nguyên được file manager mở trực tiếp hoặc gián tiếp**. Tùy implementation và hành vi đã thực hiện, tài nguyên có thể gồm stream, handle tới archive/JAR, filesystem cache, bộ đệm liên quan đến thao tác file. `close()` **không đồng nghĩa** xóa file nguồn, JAR hay output `.class` trên ổ đĩa.
+`JavaFileManager.close()` is defined to **release resources opened directly or indirectly by the file manager**. Depending on the implementation and operations performed, resources may include streams, handles to archives/JARs, filesystem caches, and buffers tied to file operations. `close()` **does not mean** deleting source files, JARs, or `.class` outputs on disk.
 
-`StandardJavaFileManager` mở rộng `Closeable`/`AutoCloseable` nên có thể dùng `try-with-resources`:
+`StandardJavaFileManager` extends `Closeable`/`AutoCloseable`, so `try-with-resources` can be used:
 
 ~~~java
 try (StandardJavaFileManager files =
              compiler.getStandardFileManager(null, null, null)) {
-    // Tạo nhiều task biên dịch tuần tự qua files.
-} // close() tự được gọi kể cả khi một thao tác trong khối ném ngoại lệ.
+    // Create multiple sequential compilation tasks using files.
+} // close() is called automatically even if an operation inside throws an exception.
 ~~~
 
-Đây là snippet cần một biến `compiler` hợp lệ. Đưa code sử dụng file manager **vào bên trong phạm vi `try`**; không trả tham chiếu `files` ra ngoài rồi tiếp tục dùng không kiểm soát.
+This snippet requires a valid `compiler` variable. Keep code using the file manager **inside the `try` scope**; do not leak the `files` reference outside and continue using it uncontrolled.
 
-Khi `close()` ném `IOException`, `try-with-resources` chuyển ngoại lệ cho cơ chế xử lý thông thường; nếu trong khối `try` đã có một ngoại lệ khác, ngoại lệ từ `close()` có thể được ghi trong `getSuppressed()` của ngoại lệ chính. Điều này tránh bỏ qua lỗi cleanup một cách âm thầm.
+When `close()` throws `IOException`, `try-with-resources` propagates the exception through normal handling; if another exception was already thrown inside the `try` block, the exception from `close()` is recorded in `getSuppressed()` of the primary exception. This prevents cleanup errors from being silently ignored.
 
-### `flush()`: đẩy dữ liệu đầu ra, vẫn đang sở hữu manager
+### `flush()`: Flushing Output Data While Still Owning the Manager
 
-`JavaFileManager.flush()` dùng để **flush các tài nguyên mở cho việc ghi**. `flush()` không phải một thao tác thay thế bảo đảm cho `close()` ở cuối vòng đời. Ví dụ, các archive/stream được mở để đọc không nhất thiết được giải phóng chỉ vì bạn gọi `flush()`.
+`JavaFileManager.flush()` is used to **flush resources opened for writing**. `flush()` is not a guaranteed replacement for `close()` at the end of the lifecycle. For example, archives/streams opened for reading are not necessarily released merely because you called `flush()`.
 
-Một chuỗi sử dụng hợp lý là:
+A sensible usage sequence is:
 
 ~~~text
-Tạo và cấu hình file manager
+Create and configure file manager
  -> compile task A
  -> compile task B
- -> (flush nếu hợp đồng thao tác yêu cầu)
- -> close khi toàn bộ chuỗi công việc kết thúc
+ -> (flush if required by the operation contract)
+ -> close when the entire sequence of work finishes
 ~~~
 
-Sau khi `CompilationTask.call()` trả về, compiler đã hoàn tất lượt biên dịch tương ứng; trong trường hợp thông thường không cần tự gọi `flush()` sau từng task chỉ để có thể gọi task sau. Nếu dùng file manager tùy biến với buffering đặc biệt thì cần tuân thủ hợp đồng của implementation đó.
+After `CompilationTask.call()` returns, the compiler has completed that compilation pass; normally there is no need to call `flush()` manually after each task just to run the next task. If using a custom file manager with special buffering, follow that implementation's contract.
 
-### Chi tiết API dễ bỏ sót: standard file manager có thể tự mở lại
+### An Easy-to-Miss API Detail: Standard File Manager Can Reopen Automatically
 
-Tài liệu `JavaCompiler.getStandardFileManager(...)` quy định **standard file manager được tự động mở lại nếu bị truy cập sau `flush()` hoặc `close()`**. Vì vậy, **không khẳng định `close()` vĩnh viễn vô hiệu hóa mọi lệnh dùng lại trên `StandardJavaFileManager` do compiler cung cấp**.
+The `JavaCompiler.getStandardFileManager(...)` documentation specifies that **the standard file manager is automatically reopened if accessed after `flush()` or `close()`**. Therefore, **do not claim `close()` permanently disables every subsequent use of a compiler-provided `StandardJavaFileManager`**.
 
-Điều đó không làm thay đổi mẫu quản lý vòng đời nên dùng: **đóng một lần khi kết thúc phạm vi sở hữu**. Nếu lại truy cập đối tượng đã đóng, implementation có thể mở tài nguyên lần nữa, làm mất ý nghĩa giải phóng tài nguyên ở ranh giới logic trước đó. Ngoài ra, **file manager tùy biến** không đương nhiên có cùng hành vi tự mở lại; phải xem hợp đồng của nó. Nếu bước sau là một phiên công việc độc lập, chủ động tạo một file manager mới thường dễ quản lý hơn.
+That does not change the recommended lifecycle pattern: **close once at the end of the ownership scope**. If a closed object is accessed again, the implementation may reopen resources, defeating the purpose of releasing resources at the previous logical boundary. Furthermore, **custom file managers** do not automatically share the same reopening behavior; check their contracts. If the next step is an independent work session, explicitly creating a new file manager is usually easier to manage.
 
-## 6. File manager phải sống bao lâu trong một hệ thống thực tế?
+## 6. How Long Should a File Manager Live in a Real System?
 
-| Phạm vi sở hữu | Ví dụ | Hướng xử lý |
+| Ownership scope | Example | Handling strategy |
 | --- | --- | --- |
-| **Một lượt compile độc lập** | Công cụ nhỏ gọi compiler một lần | Tạo manager trong `try-with-resources` và đóng ngay sau task |
-| **Một batch tuần tự** | Compile nhiều tệp/job có dependency chung | Tạo một manager cho batch, một task cho từng lần compile, đóng cuối batch |
-| **Dịch vụ chạy lâu** | Hàng đợi các yêu cầu build liên tục | Quản lý owner, giới hạn thời gian sống/tài nguyên, phân batch và dọn định kỳ; tránh manager mở vô hạn |
-| **Các job song song** | Nhiều yêu cầu compile đồng thời | Mỗi job dùng manager riêng hoặc có cơ chế tuần tự hóa; không giả định một manager chia sẻ an toàn |
-| **Dependency thay đổi** | JAR/classpath được thay giữa các job | Xác định lại location, invalidation và output; tạo manager mới khi cần trạng thái sạch |
+| **Single independent compile** | Small tool invoking the compiler once | Create manager in `try-with-resources` and close immediately after the task |
+| **Sequential batch** | Compiling multiple files/jobs with shared dependencies | Create one manager for the batch, one task per compile, close at end of batch |
+| **Long-running service** | Queue of continuous build requests | Manage owner, cap lifetime/resources, batch appropriately, and clean periodically; avoid an unbounded open manager |
+| **Parallel jobs** | Multiple concurrent compilation requests | One manager per job or explicit serialization; do not assume one shared manager is safe |
+| **Changing dependencies** | JARs/classpath modified between jobs | Re-evaluate locations, invalidation, and outputs; create a new manager when clean state is needed |
 
-Điểm quyết định là **ranh giới tài nguyên**: manager giữ trạng thái cần thiết cho những compilation liên quan, rồi được đóng. Không nên dùng một biến static `StandardJavaFileManager` tồn tại suốt tiến trình chỉ vì nghĩ “cache luôn nhanh hơn”; thiết kế ấy có thể giữ handle/JAR lâu hơn nhu cầu và làm khó xử lý dependency thay đổi.
+The deciding factor is **resource boundaries**: the manager holds state needed for related compilations and is then closed. Do not keep a `static StandardJavaFileManager` alive for the lifetime of the process merely thinking "caching is always faster"; that design can hold JAR/file handles longer than needed and complicate handling changed dependencies.
 
-Một số `StandardJavaFileManager` có khả năng cache việc đọc các JAR; nếu xóa/ghi đè dependency trong lúc manager còn dùng, kết quả phụ thuộc implementation và cơ chế cache. Thực tế an toàn là **xem dependency của một batch là bất biến**, hoặc đóng scope cũ và tạo scope/manager mới khi hệ dependency thay đổi.
+Some `StandardJavaFileManager` implementations may cache JAR reads; if dependencies are deleted/overwritten while the manager is still in use, behavior depends on the implementation and caching mechanism. A safe practice is to **treat a batch's dependencies as immutable**, or close the old scope and create a new scope/manager when dependencies change.
 
-## 7. Diagnostics và cleanup khi một task thất bại
+## 7. Diagnostics and Cleanup When a Task Fails
 
-Tái sử dụng file manager không có nghĩa dùng chung một `DiagnosticCollector` rồi bỏ mặc danh sách diagnostic cũ. Nếu cần báo cáo theo từng lần compile, tạo một collector mới cho từng task (như `compile(...)` trong ví dụ), rồi:
+Reusing a file manager does not mean sharing one `DiagnosticCollector` and ignoring stale diagnostics. When reporting per compilation, create a fresh collector for each task (like `compile(...)` in the example), then:
 
-1. Gọi `compiler.getTask(..., diagnostics, ...).call()` và kiểm tra `Boolean.TRUE.equals(result)`.
-2. Khi thất bại, đọc `diagnostics.getDiagnostics()`; mỗi `Diagnostic` có thể cho biết loại lỗi (`getKind()`), dòng (`getLineNumber()`), mã (`getCode()`) và thông điệp.
-3. Báo cho caller lỗi của **task hiện tại**, không đánh đồng với lỗi của task trước.
-4. Đảm bảo file manager vẫn được đóng ở ranh giới `try-with-resources`, kể cả khi trả lỗi sớm hoặc ném ngoại lệ.
+1. Call `compiler.getTask(..., diagnostics, ...).call()` and check `Boolean.TRUE.equals(result)`.
+2. On failure, read `diagnostics.getDiagnostics()`; each `Diagnostic` can indicate kind (`getKind()`), line (`getLineNumber()`), code (`getCode()`), and message.
+3. Report to the caller the errors of **the current task**, without conflating them with previous tasks.
+4. Ensure the file manager is still closed at the `try-with-resources` boundary, even when returning early or throwing an exception.
 
-Không nên suy luận rằng `call() == false` tức file manager bị hỏng: nguồn có thể sai cú pháp, thiếu classpath hoặc option. Ngược lại, `getTask()` có thể ném `IllegalArgumentException` khi option không hợp lệ, và thao tác file manager có thể ném `IOException`. Các nhánh lỗi cần được xử lý theo nguyên nhân.
+Do not conclude that `call() == false` means the file manager is corrupted: the source may have syntax errors, a missing classpath entry, or bad options. Conversely, `getTask()` may throw `IllegalArgumentException` on invalid options, and file manager operations may throw `IOException`. Each failure path should be handled according to its cause.
 
-Trong ví dụ trên, khi task đầu thất bại thì chương trình ném `IllegalStateException` **trong khối `try`**; `try-with-resources` vẫn gọi `files.close()`. Đây là lợi ích lớn so với chỉ gọi `files.close()` ở cuối phương thức: nếu gặp return/throw trước đó, lệnh close thủ công ở cuối có thể không chạy.
+In the example above, when the first task fails, the program throws `IllegalStateException` **inside the `try` block**; `try-with-resources` still invokes `files.close()`. This is a major advantage over calling `files.close()` only at the end of the method: if an earlier return or throw happens, a manual close at the bottom might never execute.
 
-Nếu phải quản lý tài nguyên ngoài file manager (ví dụ tự mở `InputStream`, `FileSystem`, custom file object, thư mục build tạm hoặc class loader tải artifact), đừng mặc định `files.close()` sẽ thay bạn đóng/xóa tất cả. Mỗi tài nguyên cần owner và cleanup riêng theo hợp đồng của chính nó.
+If you must manage resources outside the file manager (for example, manually opened `InputStream`s, `FileSystem`s, custom file objects, temporary build directories, or class loaders loading artifacts), do not assume `files.close()` closes or deletes all of them for you. Each resource needs its own owner and cleanup per its own contract.
 
-## 8. Với file manager tùy biến: đóng đúng đối tượng sở hữu
+## 8. With Custom File Managers: Close the Right Owner
 
-`JavaCompiler` có thể nhận một `JavaFileManager` không phải manager chuẩn, ví dụ bọc manager chuẩn bằng `ForwardingJavaFileManager` để thay đổi cơ chế đọc/ghi file. Khi đó:
+`JavaCompiler` can accept a non-standard `JavaFileManager`, such as wrapping the standard manager with `ForwardingJavaFileManager` to customize file reading/writing. In that case:
 
-- Xác định **đối tượng nào sở hữu tài nguyên nền** (standard manager, archive FS, stream, cache).
-- Khi dùng wrapper, bảo đảm `close()` được chuyển tiếp hoặc xử lý đúng để tài nguyên nền thực sự được giải phóng.
-- Không để compiler task đang chạy mà đóng file manager từ một luồng khác.
-- Không dựa vào việc manager tùy biến tự mở lại sau `close()`; khả năng tự mở lại là một quy định cụ thể được nói đến cho **standard file manager** nhận từ `JavaCompiler`.
-- Tránh đóng file manager do thành phần khác sở hữu, trừ khi hợp đồng ownership quy định thành phần của bạn phải đóng nó.
+- Identify **which object owns the underlying resources** (standard manager, archive FS, streams, caches).
+- When using a wrapper, ensure `close()` is forwarded or handled properly so underlying resources are actually released.
+- Do not close the file manager from another thread while a compiler task is running.
+- Do not rely on a custom file manager automatically reopening after `close()`; auto-reopening is specifically documented for **the standard file manager** obtained from `JavaCompiler`.
+- Avoid closing a file manager owned by another component unless the ownership contract specifies that your component must close it.
 
-Nếu đã cung cấp một file manager tùy biến cho `getTask(...)`, hãy đảm bảo nó xử lý các `StandardLocation` mà compiler yêu cầu, bao gồm nguồn/classpath/output/module path phù hợp. Nếu chỉ muốn biên dịch nguồn `String` nhưng ghi class file ra đĩa, dùng `SimpleJavaFileObject` để chứa source **không bắt buộc** phải tự viết một file manager từ đầu; ví dụ mục 4 đã minh họa đường đi đơn giản.
+If you supply a custom file manager to `getTask(...)`, ensure it handles the `StandardLocation`s the compiler requires, including appropriate source/classpath/output/module path locations. If you only need to compile `String` sources while writing class files to disk, using `SimpleJavaFileObject` for sources **does not require** writing a file manager from scratch; the example in section 4 illustrates the simpler path.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Tạo manager mới cho mọi tệp trong một batch:** không sai về tính đúng đắn, nhưng bỏ qua cơ hội chia sẻ cache/scan/JAR giữa các task có liên quan. Hãy đo hiệu năng trước khi tối ưu quá mức.
-2. **Gọi `getTask(...)` một lần rồi gọi `call()` lặp lại:** `CompilationTask` là một lần biên dịch; muốn lần nữa phải tạo task mới.
-3. **Dùng cùng manager cho các task đang chạy đồng thời:** tài liệu bảo đảm chuỗi compilation **tuần tự**, không bảo đảm thread safety của cách chia sẻ đồng thời.
-4. **Quên `close()` hoặc không dùng `try-with-resources`:** có thể giữ handle JAR/file, gây giữ tài nguyên lâu và khó thay/xóa file trong một số môi trường.
-5. **Tưởng `flush()` là đủ để dọn mọi tài nguyên:** flush dữ liệu đầu ra không thay thế close ở cuối vòng đời.
-6. **Tưởng close xóa class file hoặc thư mục tạm:** artifact đã ghi vẫn là file trên hệ thống; cần một bước cleanup có chủ đích.
-7. **Tưởng manager sau close luôn bị vô hiệu vĩnh viễn:** standard manager có quy định tự mở lại khi được truy cập; tránh dùng lại ngoài scope ownership dù kỹ thuật này có thể hoạt động.
-8. **Tưởng task thứ hai nhìn thấy tự động mọi class vừa compile:** cần cấu hình `CLASS_PATH`/`MODULE_PATH` và `CLASS_OUTPUT` rõ ràng. Ví dụ chỉ hoạt động vì đã đặt `CLASS_PATH` vào đúng thư mục output của task thứ nhất.
-9. **Đọc diagnostics lẫn giữa các lượt:** collector dùng chung sẽ tiếp tục giữ bản ghi cũ; tạo collector riêng cho mỗi task để tránh báo lỗi nhầm.
-10. **Đưa mã không tin cậy vào compiler trong tiến trình chính:** compiler, processor và plugin có thể tiêu tốn tài nguyên hoặc chạy logic mở rộng. `-proc:none` chỉ tắt annotation processing, không phải sandbox; hãy cô lập nguồn không tin cậy theo yêu cầu an toàn của hệ thống.
+1. **Creating a new manager for every file in a batch:** not incorrect in behavior, yet misses the opportunity to share caches/scans/JARs across related tasks. Measure performance before over-optimizing.
+2. **Calling `getTask(...)` once and calling `call()` repeatedly:** `CompilationTask` is single-use; to compile again, create a new task.
+3. **Using the same manager for concurrently running tasks:** the documentation guarantees **sequential** compilations, not thread safety under concurrent sharing.
+4. **Forgetting `close()` or omitting `try-with-resources`:** may retain JAR/file handles, holding resources too long and making file replacement/deletion difficult in some environments.
+5. **Thinking `flush()` suffices to clean up all resources:** flushing output data does not replace closing at the end of the lifecycle.
+6. **Thinking `close()` deletes class files or temporary directories:** written artifacts remain files on the filesystem; an explicit cleanup step is needed.
+7. **Thinking a closed manager is always permanently disabled:** the standard manager specifies auto-reopening when accessed; avoid reusing outside the ownership scope even though it may technically work.
+8. **Thinking the second task automatically sees every newly compiled class:** `CLASS_PATH`/`MODULE_PATH` and `CLASS_OUTPUT` must be configured explicitly. The example works only because `CLASS_PATH` was set to the first task's output directory.
+9. **Reading diagnostics mixed across runs:** a shared collector keeps prior records; create a separate collector per task to avoid misreporting errors.
+10. **Feeding untrusted code to the compiler in the main process:** the compiler, processors, and plugins can consume resources or run extension logic. `-proc:none` only disables annotation processing, not a sandbox; isolate untrusted sources according to system security requirements.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1:** Có hai tập nguồn cần biên dịch tuần tự cùng classpath, một manager có dùng được cho cả hai không?  
-**Trả lời:** Có. `StandardJavaFileManager` được thiết kế để hoạt động qua nhiều compilation tuần tự; mỗi compilation vẫn cần một `CompilationTask` riêng.
+**Question 1:** Two source sets need to be compiled sequentially with the same classpath—can one manager be used for both?  
+**Answer:** Yes. `StandardJavaFileManager` is designed to work across multiple sequential compilations; each compilation still needs its own `CompilationTask`.
 
-**Câu 2:** Sau task thứ nhất, tại sao task thứ hai báo không tìm thấy `First` dù `First.class` đã tồn tại trong thư mục output?  
-**Trả lời:** Compiler không nhất thiết tìm dependency ở mọi nơi trên ổ đĩa. Hãy kiểm tra và cấu hình `StandardLocation.CLASS_PATH` (hoặc module path nếu thích hợp) để thấy nơi chứa class từ task đầu.
+**Question 2:** After the first task, why does the second task report it cannot find `First` even though `First.class` exists in the output directory?  
+**Answer:** The compiler does not automatically search everywhere on disk for dependencies. Check and configure `StandardLocation.CLASS_PATH` (or module path if appropriate) so it includes where classes from the first task were placed.
 
-**Câu 3:** Nên gọi `flush()` thay cho `close()` khi kết thúc batch?  
-**Trả lời:** Không. `flush()` đẩy dữ liệu output; `close()` mới biểu thị kết thúc vòng đời và giải phóng tài nguyên được quản lý. Dùng `try-with-resources` để đóng ngay cả khi lỗi.
+**Question 3:** Should you call `flush()` instead of `close()` at the end of a batch?  
+**Answer:** No. `flush()` pushes buffered output data; `close()` marks the end of the lifecycle and releases managed resources. Use `try-with-resources` to close even on error.
 
-**Câu 4:** Nếu gọi lại standard file manager sau `close()`, Java bắt buộc phải ném lỗi “closed” đúng không?  
-**Trả lời:** Không. Tài liệu `JavaCompiler.getStandardFileManager(...)` nói standard manager **tự mở lại khi được truy cập sau `flush` hoặc `close`**. Tuy nhiên đây không phải lý do để mở rộng lifetime của manager không kiểm soát.
+**Question 4:** If you call a standard file manager again after `close()`, must Java throw a "closed" error?  
+**Answer:** No. The `JavaCompiler.getStandardFileManager(...)` documentation states that the standard manager **reopens automatically when accessed after `flush` or `close`**. However, this is no reason to extend the manager's lifetime uncontrolled.
 
-**Câu 5:** Nếu biên dịch theo hai job song song và muốn tăng hiệu năng, có thể chia sẻ cùng một manager mà không đồng bộ không?  
-**Trả lời:** Không nên. Hợp đồng nêu rõ tái sử dụng qua các lượt tuần tự; song song cần thiết kế quản lý riêng hoặc mỗi job một manager.
+**Question 5:** When compiling two jobs in parallel and wanting higher throughput, can you share one manager without synchronization?  
+**Answer:** Do not do that. The contract explicitly specifies reuse across sequential runs; parallel work requires separate management or one manager per job.
 
-**Ghi nhớ:** **Tái sử dụng `StandardJavaFileManager` trong một batch compile tuần tự** có thể tiết kiệm chi phí đọc thư viện; **mỗi lần biên dịch tạo `CompilationTask` và diagnostics riêng**, đồng thời **đóng file manager đúng ranh giới sở hữu** bằng `try-with-resources`. `flush`, `close`, cache và output artifact là các khái niệm khác nhau, cần phân biệt để không rò rỉ tài nguyên hay phụ thuộc vào trạng thái cũ.
+**Key takeaway:** **Reusing `StandardJavaFileManager` across a sequential compilation batch** can save library-reading overhead; **create a separate `CompilationTask` and diagnostics per compilation**, and **close the file manager at its ownership boundary** using `try-with-resources`. `flush`, `close`, caches, and output artifacts are distinct concepts that must be kept separate to avoid resource leaks or reliance on stale state.
 
-### Tài liệu API hiện hành
+### Current API Documentation
 
-- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): hợp đồng tái sử dụng standard file manager qua nhiều compilation tuần tự và quy tắc tự mở lại.
-- [Java SE 26 — `StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): location, `Path`, file objects và vòng đời.
-- [Java SE 26 — `JavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileManager.html): `close()`, `flush()` và quản lý file.
+- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): contract for reusing the standard file manager across sequential compilations and auto-reopening rules.
+- [Java SE 26 — `StandardJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): locations, `Path`, file objects, and lifecycle.
+- [Java SE 26 — `JavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileManager.html): `close()`, `flush()`, and file management.

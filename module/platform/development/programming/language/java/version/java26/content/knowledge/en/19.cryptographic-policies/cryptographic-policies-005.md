@@ -1,33 +1,33 @@
-# Ký và xác minh bằng jarsigner hoặc JarSigner API
+# Signing and Verifying with jarsigner or the JarSigner API
 
-Ký JAR tạo chữ ký số gắn với nội dung các entry trong archive. Người ký dùng private key để ký; bên nhận dùng public key trong certificate để kiểm tra chữ ký và phát hiện nội dung bị sửa sau khi ký. Quy trình phát hành an toàn cần chuẩn bị private key/certificate chain, ký sau khi JAR đã hoàn tất, thêm timestamp từ TSA và xác minh cả tính toàn vẹn lẫn danh tính/trust của signer.
+JAR signing creates a digital signature bound to the contents of entries in the archive. The signer uses a private key to sign; the recipient uses the public key in the certificate to verify the signature and detect contents modified after signing. A secure release process requires preparing a private key/certificate chain, signing after the JAR is finalized, adding a timestamp from a TSA, and verifying both integrity and signer identity/trust.
 
-Trên JDK 26/27, có hai cách ký chính thức: công cụ dòng lệnh `jarsigner` và API `jdk.security.jarsigner.JarSigner`. `JarSigner` API có từ JDK 9, nằm trong module JDK `jdk.jartool`; đây không phải preview/incubator. JDK 26 bổ sung hỗ trợ ký và xác minh JAR bằng hậu lượng tử **ML-DSA** qua cả công cụ và API. Bài này dùng keystore PKCS12, chữ ký mặc định theo key/provider và security policy hiện hành; tránh các định dạng/thuật toán đã lỗi thời.
+On JDK 26/27, there are two official ways to sign: the `jarsigner` command-line tool and the `jdk.security.jarsigner.JarSigner` API. The `JarSigner` API has existed since JDK 9 and resides in the JDK module `jdk.jartool`; it is neither preview nor incubator. JDK 26 adds support for signing and verifying JARs with post-quantum **ML-DSA** via both the tool and the API. This lesson uses PKCS12 keystores, default signatures based on key/provider, and current security policies; avoid outdated formats and algorithms.
 
-## 1. Chữ ký JAR bảo vệ điều gì?
+## 1. What Does JAR Signing Protect?
 
-JAR là một ZIP archive có thể chứa class, resource, manifest và metadata. Khi ký bằng `jarsigner`, công cụ cập nhật `META-INF/MANIFEST.MF` và thêm hai loại file:
+A JAR is a ZIP archive that can contain classes, resources, a manifest, and metadata. When signing with `jarsigner`, the tool updates `META-INF/MANIFEST.MF` and adds two types of files:
 
-- **Signature file (`.SF`)**: chứa digest của các section trong manifest và thông tin digest của manifest.
-- **Signature block (`.RSA`, `.DSA`, `.EC`)**: chứa chữ ký số trên file `.SF` cùng certificate hoặc certificate chain của signer. Phần mở rộng phụ thuộc loại key/signature; JDK 26 cũng hỗ trợ ML-DSA theo quy tắc block-file tương ứng.
+- **Signature file (`.SF`)**: contains digests of sections in the manifest and digest information of the manifest itself.
+- **Signature block (`.RSA`, `.DSA`, `.EC`)**: contains the digital signature over the `.SF` file along with the signer's certificate or certificate chain. The extension depends on the key/signature type; JDK 26 also supports ML-DSA according to the corresponding block-file rules.
 
-Quá trình xác minh kiểm tra chữ ký trên `.SF`, digest của các section manifest và digest của từng entry đã được ký. Nếu nội dung entry thay đổi sau khi ký, việc xác minh sẽ thất bại khi entry được đọc.
+The verification process checks the signature on `.SF`, digests of the manifest sections, and digests of each signed entry. If an entry's content changes after signing, verification fails when the entry is read.
 
-Chữ ký JAR cung cấp:
+JAR signing provides:
 
-- **Integrity**: nội dung các entry được ký không bị thay đổi mà không bị phát hiện.
-- **Signer authentication**: chữ ký khớp với private key tương ứng public key trong certificate.
-- **Certificate metadata**: archive mang theo certificate/chain để bên nhận có thể kiểm tra danh tính và trust.
+- **Integrity**: signed entry contents cannot be altered without detection.
+- **Signer authentication**: the signature matches the private key corresponding to the public key in the certificate.
+- **Certificate metadata**: the archive carries the certificate/chain so the recipient can check identity and trust.
 
-Chữ ký JAR không mã hóa nội dung, không che giấu source/class/resource và không tự quyết định certificate có đáng tin hay không. Bên nhận vẫn cần trust policy để xác định certificate thuộc signer được chấp nhận.
+JAR signing does not encrypt content, hide source/classes/resources, or determine on its own whether a certificate is trustworthy. The recipient still needs a trust policy to decide whether the certificate belongs to an accepted signer.
 
-## 2. Chuẩn bị key và certificate bằng keytool
+## 2. Preparing Keys and Certificates with keytool
 
-`keytool` quản lý public/private key và certificate trong keystore. JDK 26 đặt mặc định keystore type là **PKCS12**. JKS và JCEKS vẫn có thể xuất hiện trong hệ thống cũ, nhưng JDK 26 cảnh báo khi dùng chúng vì các định dạng này dùng thuật toán bảo vệ đã cũ và được dự kiến loại bỏ trong một bản phát hành tương lai. Hãy dùng PKCS12 cho quy trình mới.
+`keytool` manages public/private keys and certificates in a keystore. JDK 26 sets the default keystore type to **PKCS12**. JKS and JCEKS may still appear in legacy systems, but JDK 26 warns when using them because these formats rely on outdated protection algorithms and are planned for removal in a future release. Use PKCS12 for new workflows.
 
-### Tạo key pair để thử nghiệm
+### Creating a Key Pair for Testing
 
-Ví dụ tạo RSA key pair trong PKCS12:
+Example creating an RSA key pair in PKCS12:
 
 ```bash
 keytool -genkeypair \
@@ -40,45 +40,45 @@ keytool -genkeypair \
   -keystore release.p12
 ```
 
-`keytool` sẽ hỏi password cho keystore và private key. Không đặt password trực tiếp trên command line trong script dùng chung hoặc môi trường CI có log lệnh. Ví dụ này tạo certificate tự ký để thử nghiệm; certificate tự ký không đại diện cho danh tính nhà phát hành đã được CA tin cậy.
+`keytool` prompts for passwords for the keystore and private key. Do not put passwords directly on the command line in shared scripts or CI environments that log commands. This example creates a self-signed certificate for testing; a self-signed certificate does not represent a publisher identity trusted by a CA.
 
-Kiểm tra entry:
+Inspect the entry:
 
 ```bash
 keytool -list -v -keystore release.p12 -storetype PKCS12 -alias release
 ```
 
-Đảm bảo entry là `PrivateKeyEntry`, có certificate chain phù hợp và certificate còn hiệu lực. Với code signing production, certificate cần được cấp cho đúng nhà phát hành và có KeyUsage/ExtendedKeyUsage cho phép code signing theo yêu cầu của CA và hệ thống nhận.
+Ensure the entry is a `PrivateKeyEntry`, has a suitable certificate chain, and the certificate is within its validity period. For production code signing, the certificate should be issued to the proper publisher and carry `KeyUsage`/`ExtendedKeyUsage` allowing code signing as required by the CA and consuming systems.
 
-### Dùng certificate do CA cấp trong production
+### Using a CA-Issued Certificate in Production
 
-Quy trình phổ biến:
+Common workflow:
 
 ```bash
-# Tạo Certificate Signing Request (CSR) từ private key đã nằm trong keystore.
+# Create a Certificate Signing Request (CSR) from the private key already in the keystore.
 keytool -certreq -alias release -keystore release.p12 -storetype PKCS12 -file release.csr
 
-# Sau khi CA cấp certificate/chain, import CA root/intermediate nếu cần.
+# After the CA issues the certificate/chain, import the CA root/intermediate if needed.
 keytool -importcert -alias signing-root -keystore release.p12 -storetype PKCS12 -file signing-root.pem
 
-# Import certificate reply/chain cho alias chứa private key.
+# Import the certificate reply/chain for the alias holding the private key.
 keytool -importcert -alias release -keystore release.p12 -storetype PKCS12 -file release-chain.pem
 ```
 
-File `release-chain.pem` do CA cung cấp cần chứa certificate reply và các intermediate certificate theo định dạng được `keytool` hỗ trợ. Khi import reply vào alias đã có private key, `keytool` thay certificate tự ký ban đầu bằng chain mới. Xác minh lại bằng `keytool -list -v`.
+The `release-chain.pem` file provided by the CA should contain the certificate reply and intermediate certificates in a format supported by `keytool`. When importing a reply into an alias that already holds a private key, `keytool` replaces the initial self-signed certificate with the new chain. Re-verify using `keytool -list -v`.
 
-Không tự tạo một certificate tự ký rồi coi nó là certificate production. Certificate tự ký chỉ có thể được tin cậy khi bên nhận chủ động pin hoặc cài nó làm trust anchor theo một chính sách riêng.
+Do not generate a self-signed certificate and treat it as a production certificate. A self-signed certificate can only be trusted when recipients actively pin or install it as a trust anchor under a dedicated policy.
 
-## 3. Ký JAR bằng công cụ jarsigner
+## 3. Signing a JAR with the jarsigner Tool
 
-Giả sử:
+Assume:
 
-- `app.jar` là artifact đã build và kiểm thử xong.
-- `release.p12` là PKCS12 keystore có `PrivateKeyEntry` tên `release`.
-- `app-signed.jar` là file đầu ra.
-- TSA là dịch vụ timestamp theo RFC 3161 do tổ chức phát hành lựa chọn.
+- `app.jar` is the built and tested artifact.
+- `release.p12` is a PKCS12 keystore with a `PrivateKeyEntry` named `release`.
+- `app-signed.jar` is the output file.
+- The TSA is an RFC 3161 timestamping service chosen by the publishing organization.
 
-Ký JAR và thêm timestamp:
+Sign the JAR and add a timestamp:
 
 ```bash
 jarsigner \
@@ -89,64 +89,64 @@ jarsigner \
   app.jar release
 ```
 
-Thay URL ví dụ bằng endpoint TSA được tổ chức phát hành phê duyệt. Nếu bỏ `-tsa`, chữ ký không có timestamp. Công cụ sẽ hỏi password khi cần; không cần truyền `-storepass`/`-keypass` trực tiếp trên command line.
+Replace the example URL with a TSA endpoint approved by the publishing organization. If `-tsa` is omitted, the signature has no timestamp. The tool will prompt for passwords when needed; there is no need to pass `-storepass`/`-keypass` directly on the command line.
 
-Không chỉ định `-sigalg` hoặc `-digestalg` trong ví dụ cơ bản. `jarsigner` tự chọn digest và signature algorithm theo key, key size, provider và chính sách của JDK. JDK 26/27 dùng SHA-384 làm digest mặc định cho JAR entry; signature algorithm mặc định được chọn phù hợp với loại key. Các mặc định có thể được nâng cấp ở những JDK release sau. Chỉ chỉ định thuật toán tường minh khi có yêu cầu tương thích đã được xác nhận với tất cả hệ thống xác minh.
+Neither `-sigalg` nor `-digestalg` is specified in the basic example. `jarsigner` automatically picks the digest and signature algorithm based on the key, key size, provider, and JDK policy. JDK 26/27 uses SHA-384 as the default digest for JAR entries; the default signature algorithm is chosen to suit the key type. Defaults may be upgraded in future JDK releases. Specify algorithms explicitly only when there is a confirmed compatibility requirement across all verifying systems.
 
-Nếu không dùng `-signedjar`, `jarsigner` ghi chữ ký trực tiếp vào file đầu vào. Trong pipeline release, nên tạo output riêng để giữ artifact chưa ký làm đầu vào tái lập và tránh ghi đè ngoài ý muốn.
+If `-signedjar` is omitted, `jarsigner` writes the signature directly into the input file. In release pipelines, create a separate output file to preserve the unsigned artifact as a reproducible input and avoid unintended overwrites.
 
-## 4. Timestamp có ý nghĩa gì?
+## 4. What Does a Timestamp Mean?
 
-Certificate signer thường có thời hạn. Nếu chỉ ký mà không có timestamp, sau khi certificate hết hạn hoặc bị thu hồi trong tương lai, bên nhận có thể không xác minh được chữ ký theo chính sách hiện hành.
+A signer certificate typically has a validity period. If you sign without a timestamp, once the certificate expires or is revoked in the future, recipients may be unable to verify the signature under current policy.
 
-Khi dùng `-tsa`, `jarsigner` gửi yêu cầu đến Time-Stamp Authority theo **RFC 3161**. TSA trả token có chữ ký của TSA, được lưu trong signature block. Token chứng minh chữ ký JAR đã tồn tại tại một thời điểm do TSA xác nhận.
+When `-tsa` is used, `jarsigner` sends a request to a Time-Stamp Authority per **RFC 3161**. The TSA returns a token signed by the TSA, which is stored in the signature block. The token proves the JAR signature existed at a point in time attested by the TSA.
 
-Timestamp giúp bên xác minh đánh giá certificate signer theo thời điểm ký, thay vì yêu cầu certificate còn hiệu lực tại thời điểm kiểm tra hiện tại. Tuy nhiên:
+A timestamp lets the verifier evaluate the signer certificate as of the signing time, rather than requiring the certificate to still be valid at the current verification time. However:
 
-- TSA phải được tin cậy và certificate chain của TSA phải xác minh được.
-- Timestamp phải hợp lệ, còn nằm trong chính sách chấp nhận và không bị vô hiệu hóa bởi policy.
-- Timestamp không biến một certificate đã bị thu hồi trước thời điểm ký thành hợp lệ.
-- Timestamp không thay thế certificate chain của signer hoặc trust policy của tổ chức.
+- The TSA must be trusted and the TSA's certificate chain must be verifiable.
+- The timestamp must be valid, still within acceptance policy, and not disabled by policy.
+- A timestamp does not turn a certificate already revoked prior to the signing time into a valid one.
+- A timestamp does not replace the signer's certificate chain or the organization's trust policy.
 
-Có thể dùng `-tsacert alias` thay `-tsa URL` nếu certificate TSA trong keystore có Subject Information Access extension chứa địa chỉ TSA. `-tsapolicyid` chỉ định TSA policy OID; `-tsadigestalg` chọn digest cho message imprint, mặc định là SHA-384.
+You can use `-tsacert alias` instead of `-tsa URL` if the TSA certificate in the keystore contains a Subject Information Access extension with the TSA address. `-tsapolicyid` specifies a TSA policy OID; `-tsadigestalg` selects the digest for the message imprint, defaulting to SHA-384.
 
-## 5. Xác minh bằng jarsigner
+## 5. Verifying with jarsigner
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 jarsigner -verify app-signed.jar
 ```
 
-Để kiểm tra chi tiết certificate và từng entry, dùng:
+To inspect certificate details and individual entries, use:
 
 ```bash
 jarsigner -verify -verbose -certs app-signed.jar
 ```
 
-Trong CI/release gate, nên dùng `-strict`:
+In CI/release gates, use `-strict`:
 
 ```bash
 jarsigner -verify -strict -verbose -certs app-signed.jar
 ```
 
-`-strict` làm cho severe warnings ảnh hưởng exit code. Khi không có lỗi, nhưng có severe warning, lệnh không strict vẫn có thể trả exit code `0`; vì vậy không nên chỉ kiểm tra dòng `jar verified` hoặc chạy lệnh thiếu `-strict` trong release gate.
+`-strict` makes severe warnings affect the exit code. When there are no errors but severe warnings exist, a non-strict command can still return exit code `0`; therefore, do not rely solely on checking the `jar verified` line or running without `-strict` in a release gate.
 
-Một số severe warning thường gặp:
+Some common severe warnings:
 
-| Warning | Ý nghĩa |
+| Warning | Meaning |
 | --- | --- |
-| `hasExpiredCert` / `notYetValidCert` | Certificate signer không hợp lệ theo thời điểm xác minh |
-| `chainNotValidated` | Không xây dựng/xác minh được certificate chain đến trust anchor |
-| `signerSelfSigned` | Certificate signer tự ký; không có trust anchor được chấp nhận |
-| `disabledAlg` | Chữ ký dùng thuật toán bị security policy vô hiệu hóa |
-| `badKeyUsage` / `badExtendedKeyUsage` | Certificate không cho phép mục đích code signing |
-| `hasUnsignedEntry` | Archive có entry chưa được chữ ký bảo vệ |
-| `tsaChainNotValidated` | Timestamp hoặc certificate chain TSA không hợp lệ |
+| `hasExpiredCert` / `notYetValidCert` | Signer certificate is not valid at the verification time |
+| `chainNotValidated` | Cannot build/verify a certificate chain to a trust anchor |
+| `signerSelfSigned` | Signer certificate is self-signed; no accepted trust anchor |
+| `disabledAlg` | Signature uses an algorithm disabled by security policy |
+| `badKeyUsage` / `badExtendedKeyUsage` | Certificate does not permit code signing |
+| `hasUnsignedEntry` | Archive contains entries not protected by a signature |
+| `tsaChainNotValidated` | Timestamp or TSA certificate chain is invalid |
 
-Các informational warning như `legacyAlg` hoặc `noTimestamp` vẫn cần được đọc và xử lý, dù `-strict` không nhất thiết biến chúng thành lỗi. `noTimestamp` đặc biệt cần được xem xét nếu JAR phải tiếp tục được xác minh sau khi certificate signer hết hạn.
+Informational warnings such as `legacyAlg` or `noTimestamp` still need to be read and addressed, even though `-strict` does not necessarily turn them into errors. `noTimestamp` especially needs review if the JAR must remain verifiable after the signer certificate expires.
 
-Nếu muốn so khớp signer với một alias cụ thể trong keystore/truststore:
+If you want to match the signer against a specific alias in a keystore/truststore:
 
 ```bash
 jarsigner -verify -strict -verbose -certs \
@@ -154,23 +154,23 @@ jarsigner -verify -strict -verbose -certs \
   app-signed.jar release
 ```
 
-Alias giúp kiểm tra certificate signer có khớp entry mong đợi trong keystore được chỉ định hay không. Đây là một phần của kiểm tra danh tính; vẫn cần hiểu trust anchor, certificate path và chính sách revocation của hệ thống.
+The alias checks whether the signer certificate matches the expected entry in the specified keystore. This is one part of identity checking; you still need to understand the system's trust anchors, certificate paths, and revocation policy.
 
-## 6. Bật kiểm tra thu hồi certificate khi cần
+## 6. Enabling Certificate Revocation Checking When Needed
 
-`jarsigner` không bật kiểm tra revocation mặc định. Tùy chọn `-revCheck` yêu cầu công cụ truy cập OCSP responder hoặc CRL Distribution Point để kiểm tra trạng thái thu hồi của certificate chain:
+`jarsigner` does not enable revocation checking by default. The `-revCheck` option instructs the tool to contact an OCSP responder or CRL Distribution Point to check the revocation status of the certificate chain:
 
 ```bash
 jarsigner -verify -strict -verbose -certs -revCheck app-signed.jar
 ```
 
-Lệnh này có thể cần kết nối mạng đến OCSP/CRL endpoint. Trong CI kín mạng, cần quyết định rõ chính sách: cung cấp dữ liệu revocation phù hợp, dùng trust service nội bộ hoặc không bật revocation online theo chính sách được phê duyệt. Không được diễn giải “không kiểm tra revocation” thành “certificate chắc chắn chưa bị thu hồi”.
+This command may require network connectivity to OCSP/CRL endpoints. In air-gapped CI environments, define a clear policy: supply appropriate revocation data, use an internal trust service, or disable online revocation only under an approved policy. Do not interpret "revocation not checked" as "certificate is definitely not revoked."
 
-## 7. Ký bằng JarSigner API
+## 7. Signing with the JarSigner API
 
-Nếu ứng dụng cần tích hợp ký JAR vào quy trình Java, dùng `jdk.security.jarsigner.JarSigner`. API này thuộc module JDK **`jdk.jartool`**, package `jdk.security.jarsigner`; nó có từ JDK 9 và tiếp tục có trên JDK 26/27. Vì module không thuộc `java.base`, ứng dụng classpath cần thêm module khi compile/run; ứng dụng modular khai báo `requires jdk.jartool`.
+If an application needs to integrate JAR signing into a Java workflow, use `jdk.security.jarsigner.JarSigner`. This API belongs to the JDK module **`jdk.jartool`**, package `jdk.security.jarsigner`; it has existed since JDK 9 and continues in JDK 26/27. Because this module is not in `java.base`, classpath applications must add the module at compile/run time; modular applications declare `requires jdk.jartool`.
 
-Ví dụ dùng `KeyStore.PrivateKeyEntry` từ PKCS12:
+Example using `KeyStore.PrivateKeyEntry` from PKCS12:
 
 ```java
 import java.io.InputStream;
@@ -218,10 +218,10 @@ public final class SignJar {
             builder.tsa(tsaUri);
         }
 
-        // Mặc định digest/signature algorithm theo JDK và private key.
+        // Default digest/signature algorithm based on JDK and private key.
         JarSigner signer = builder.build();
 
-        // Dùng file đầu ra riêng; không ghi đè input JAR.
+        // Use a separate output file; do not overwrite the input JAR.
         try (ZipFile input = new ZipFile(inputJar.toFile());
              OutputStream output = Files.newOutputStream(
                      outputJar,
@@ -233,20 +233,20 @@ public final class SignJar {
 }
 ```
 
-`JarSigner` là immutable; `JarSigner.Builder` cấu hình key/certificate chain, digest, signature algorithm, signer name và TSA trước khi gọi `build()`. `sign(ZipFile, OutputStream)` không tự đóng input hoặc output stream. Nếu lỗi I/O hoặc lỗi ký xảy ra sau khi đã ghi một phần dữ liệu, output có thể không nhất quán; hãy đóng và loại bỏ file đầu ra lỗi, sau đó ký lại vào file mới.
+`JarSigner` is immutable; `JarSigner.Builder` configures the key/certificate chain, digest, signature algorithm, signer name, and TSA before calling `build()`. `sign(ZipFile, OutputStream)` does not close the input or output stream itself. If an I/O error or signing error occurs after partial data has been written, the output may be inconsistent; close and discard the failed output file, then re-sign into a new file.
 
-Không cần chỉ định `.digestAlgorithm("SHA-256")` hoặc `.signatureAlgorithm("SHA256withRSA")` cho mọi key. Builder có mặc định digest SHA-384 và chọn signature algorithm dựa trên private key. Nếu đặt thuật toán thủ công, cần xác minh thuật toán tương thích key, provider và security policy ở mọi JDK đích.
+You do not need to specify `.digestAlgorithm("SHA-256")` or `.signatureAlgorithm("SHA256withRSA")` for every key. The builder defaults to SHA-384 digest and selects a signature algorithm based on the private key. If setting algorithms manually, verify compatibility with the key, provider, and security policy across all target JDKs.
 
-### Biên dịch và chạy JarSigner API
+### Compiling and Running with the JarSigner API
 
-Ứng dụng classpath:
+Classpath application:
 
 ```bash
 javac --add-modules jdk.jartool -d out src/SignJar.java
 java --add-modules jdk.jartool -cp out SignJar
 ```
 
-Ứng dụng dùng module-info:
+Application using `module-info`:
 
 ```java
 module com.example.signer {
@@ -254,11 +254,11 @@ module com.example.signer {
 }
 ```
 
-Nếu tạo custom runtime image bằng `jlink`, image phải chứa module `jdk.jartool` để ứng dụng dùng API này. Nếu chỉ chạy công cụ `jarsigner` từ JDK, không cần viết code hoặc thêm module vào ứng dụng.
+If creating a custom runtime image with `jlink`, the image must include the `jdk.jartool` module for the application to use this API. If you only run the `jarsigner` CLI tool from the JDK, you do not need to write code or add the module to the application.
 
-## 8. Xác minh bằng JarFile API
+## 8. Verifying with the JarFile API
 
-`JarSigner` API chuyên ký, không cung cấp method verify đối xứng. Để xác minh entry trong ứng dụng, dùng `java.util.jar.JarFile` với `verify=true`. JVM xác minh digest/chữ ký khi nội dung entry được đọc đến hết. Sau đó, `JarEntry.getCodeSigners()` trả các signer của entry.
+The `JarSigner` API is dedicated to signing and does not provide a symmetric verify method. To verify entries in an application, use `java.util.jar.JarFile` with `verify=true`. The JVM verifies digests/signatures when entry contents are read completely to the end. Afterward, `JarEntry.getCodeSigners()` returns the entry's signers.
 
 ```java
 import java.io.InputStream;
@@ -283,7 +283,7 @@ public final class VerifyJarEntries {
                     continue;
                 }
 
-                // Phải đọc hết entry để kích hoạt kiểm tra chữ ký/digest.
+                // Must read the entire entry to trigger signature/digest checking.
                 try (InputStream in = jar.getInputStream(entry)) {
                     in.transferTo(OutputStream.nullOutputStream());
                 }
@@ -318,11 +318,11 @@ public final class VerifyJarEntries {
 }
 ```
 
-Nếu một entry đã ký bị sửa, việc đọc stream có thể ném `SecurityException`. Sau khi đọc hết, `getCodeSigners()` mới có kết quả; nếu entry không được ký, method trả `null`. Ví dụ trên cũng từ chối entry payload chưa ký, vì một JAR có chữ ký hợp lệ cho một số entry nhưng còn entry không được ký không đồng nghĩa toàn bộ archive đã được bảo vệ.
+If a signed entry has been altered, reading the stream can throw `SecurityException`. Only after reading the entire stream does `getCodeSigners()` return a result; if the entry is unsigned, the method returns `null`. The example above also rejects unsigned payload entries, because a JAR with valid signatures on some entries plus unsigned entries does not mean the entire archive is protected.
 
-**Giới hạn quan trọng:** `JarFile` xác minh tính toàn vẹn và chữ ký mật mã của entry, nhưng không tự xác minh hoặc thiết lập trust cho certificate signer. Nếu ứng dụng cần quyết định signer có được tin hay không, hãy lấy `CodeSigner.getSignerCertPath()` và xác minh bằng `CertPathValidator`/PKIX với tập `TrustAnchor` do ứng dụng quản lý. Kiểm tra revocation, policy OID, thời điểm timestamp và danh tính signer theo yêu cầu nghiệp vụ. Đừng coi việc `getCodeSigners()` khác `null` là bằng chứng certificate đáng tin.
+**Important limitation:** `JarFile` verifies the integrity and cryptographic signatures of entries, but does not verify or establish trust in the signer's certificate. If the application needs to decide whether a signer is trusted, retrieve `CodeSigner.getSignerCertPath()` and validate it using `CertPathValidator`/PKIX against a set of `TrustAnchor`s managed by the application. Check revocation, policy OIDs, timestamp time, and signer identity per business requirements. Do not treat `getCodeSigners()` returning non-`null` as proof that the certificate is trusted.
 
-Ví dụ phần xác minh certificate path sau khi entry đã được đọc hết:
+Example certificate path validation after an entry has been read completely:
 
 ```java
 import java.security.CodeSigner;
@@ -352,63 +352,63 @@ static void validateSignerTrust(
 }
 ```
 
-`trustedRoots` phải được tạo từ trust anchor mà ứng dụng chủ động chấp nhận; không lấy certificate bất kỳ trong JAR rồi tự coi nó là trust anchor. Với chữ ký có timestamp, ví dụ đặt ngày xác minh signer certificate theo thời điểm TSA ghi nhận; ứng dụng vẫn phải xác minh certificate path của TSA và tính hợp lệ của timestamp token theo chính sách riêng. PKIX validation cũng chịu `jdk.certpath.disabledAlgorithms` và có thể cần truy cập OCSP/CRL khi bật revocation.
+`trustedRoots` must be constructed from trust anchors the application explicitly accepts; do not take an arbitrary certificate out of the JAR and treat it as a trust anchor. For timestamped signatures, the example sets the signer certificate validation date to the time recorded by the TSA; the application must still validate the TSA's certificate path and the validity of the timestamp token under a dedicated policy. PKIX validation is also subject to `jdk.certpath.disabledAlgorithms` and may require OCSP/CRL access when revocation is enabled.
 
-## 9. Chính sách thuật toán ảnh hưởng đến ký và xác minh
+## 9. Algorithm Policies Affecting Signing and Verification
 
-`jarsigner` sử dụng các security properties trong `<java-home>/conf/security/java.security` để quyết định thuật toán nào bị chặn hoặc bị coi là legacy.
+`jarsigner` uses security properties in `<java-home>/conf/security/java.security` to determine which algorithms are blocked or considered legacy.
 
-| Security property | Phạm vi | Tác động |
+| Security Property | Scope | Impact |
 | --- | --- | --- |
-| `jdk.jar.disabledAlgorithms` | Thuật toán/key dùng trong chữ ký JAR | Nếu chữ ký dùng thuật toán bị disabled, JAR bị coi như unsigned khi xác minh |
-| `jdk.security.legacyAlgorithms` | Thuật toán bị đánh giá là legacy | Vẫn có thể được chấp nhận nhưng phát informational warning; có thể bị disable trong JDK tương lai |
-| `jdk.certpath.disabledAlgorithms` | Xây dựng và xác minh certificate path | Chặn certificate chain có thuật toán/key size không đáp ứng policy |
-| `jdk.crypto.disabledAlgorithms` | Dịch vụ JCE/JCA như Cipher, KeyStore, MessageDigest, Signature | Property mới từ JDK 26; phạm vi khác với policy riêng của JAR và CertPath |
+| `jdk.jar.disabledAlgorithms` | Algorithms/keys used in JAR signatures | If a signature uses a disabled algorithm, the JAR is treated as unsigned during verification |
+| `jdk.security.legacyAlgorithms` | Algorithms evaluated as legacy | May still be accepted, but emits an informational warning; may be disabled in future JDKs |
+| `jdk.certpath.disabledAlgorithms` | Building and validating certificate paths | Blocks certificate chains with algorithms/key sizes violating policy |
+| `jdk.crypto.disabledAlgorithms` | JCE/JCA services such as Cipher, KeyStore, MessageDigest, Signature | New property since JDK 26; scope differs from dedicated JAR and CertPath policies |
 
-Không sao chép một giá trị `jdk.jar.disabledAlgorithms` từ blog hoặc JDK cũ sang hệ thống hiện hành. Danh sách có thể thay đổi theo JDK update và policy của tổ chức. Hãy đọc file `java.security` của đúng JDK chạy ký/xác minh và đối chiếu với policy release của hệ thống nhận.
+Do not copy a `jdk.jar.disabledAlgorithms` value from a blog or older JDK to a current system. Lists can change across JDK updates and organizational policies. Read the `java.security` file of the exact JDK running signing/verification and cross-check against the release policies of receiving systems.
 
-Để debug thuật toán bị chặn:
+To debug blocked algorithms:
 
 ```bash
 jarsigner -verify -J-Djava.security.debug=jar -verbose -certs app-signed.jar
 ```
 
-Nếu gặp `disabledAlg` hoặc `legacyAlg`, hãy tạo lại chữ ký bằng thuật toán/key còn được chấp nhận, thay certificate nếu cần và cập nhật hệ thống nhận. Không gỡ thuật toán khỏi disabled list chỉ để một JAR cũ tiếp tục được chấp nhận. Việc nới policy làm giảm mức bảo vệ của toàn bộ runtime.
+If you encounter `disabledAlg` or `legacyAlg`, re-create the signature with a currently accepted algorithm/key, replace the certificate if needed, and update receiving systems. Do not remove an algorithm from the disabled list just to let an old JAR continue passing. Relaxing policy lowers protection for the entire runtime.
 
-## 10. Thuật toán chữ ký và ML-DSA trên JDK 26/27
+## 10. Signature Algorithms and ML-DSA on JDK 26/27
 
-JDK 26/27 chọn signature algorithm mặc định theo loại và kích thước private key. Các nhóm thuật toán được tài liệu hiện hành nêu gồm:
+JDK 26/27 selects a default signature algorithm based on private key type and size. Algorithm groups noted in current documentation include:
 
-| Loại private key | Signature algorithm mặc định | Ghi chú |
+| Private Key Type | Default Signature Algorithm | Notes |
 | --- | --- | --- |
-| RSA | SHA-256/384/512 with RSA tùy key size | Dùng key size đáp ứng policy và yêu cầu tương thích |
-| EC | SHA-384 hoặc SHA-512 with ECDSA tùy curve/key size | Chọn named curve được provider và hệ thống nhận hỗ trợ |
-| RSASSA-PSS | RSASSA-PSS với hash/MGF tương ứng tham số/key size | Tham số PSS phải tương thích cả hai phía |
-| EdDSA | `EdDSA` | Dùng parameter set của key như Ed25519 hoặc Ed448 |
-| ML-DSA | `ML-DSA` | Chữ ký hậu lượng tử; JDK 26 bổ sung hỗ trợ ký/xác minh JAR qua PKCS #7/RFC 9882 |
+| RSA | SHA-256/384/512 with RSA depending on key size | Use a key size meeting policy and compatibility requirements |
+| EC | SHA-384 or SHA-512 with ECDSA depending on curve/key size | Choose a named curve supported by the provider and receiving systems |
+| RSASSA-PSS | RSASSA-PSS with hash/MGF matching parameters/key size | PSS parameters must be compatible on both sides |
+| EdDSA | `EdDSA` | Uses the key's parameter set such as Ed25519 or Ed448 |
+| ML-DSA | `ML-DSA` | Post-quantum signature; JDK 26 adds JAR signing/verification support via PKCS #7/RFC 9882 |
 
-JDK 26 Release Notes xác nhận ML-DSA JAR signing hoạt động qua cả `jarsigner` và `JarSigner` API. JDK 27 tiếp tục có thuật toán ML-DSA trong bảng lựa chọn mặc định của `jarsigner`. Khi chọn ML-DSA, cần kiểm tra cả certificate issuance, provider, hệ thống phân phối và mọi runtime xác minh đều hỗ trợ; không phải mọi nền tảng hoặc công cụ bên ngoài đều đã hỗ trợ cùng mức.
+JDK 26 Release Notes confirm ML-DSA JAR signing works through both `jarsigner` and the `JarSigner` API. JDK 27 continues to include `ML-DSA` in `jarsigner`'s default selection table. When choosing ML-DSA, verify that certificate issuance, providers, distribution systems, and all verifying runtimes support it; not every external platform or tool supports it at the same level yet.
 
-Không chọn SHA-1, MD5 hoặc DSA cho quy trình ký mới. Một chữ ký có thể được tạo bởi provider nhưng vẫn bị policy của JDK xác minh từ chối. Khả năng gọi được thuật toán không đồng nghĩa thuật toán đó được chấp nhận để ký code.
+Do not choose SHA-1, MD5, or DSA for new signing workflows. A signature might be created by a provider yet still rejected by the verifying JDK's policy. Being able to invoke an algorithm does not mean it is accepted for code signing.
 
-## 11. Tác động của việc sửa JAR sau khi ký
+## 11. Impact of Modifying a JAR After Signing
 
-Ký phải là một trong các bước cuối cùng của pipeline:
+Signing must be one of the final pipeline steps:
 
-1. Build class/resource.
-2. Đóng gói JAR.
-3. Chạy test, kiểm tra dependency và nội dung archive.
-4. Ký artifact cuối cùng và thêm timestamp.
-5. Xác minh bằng `jarsigner -verify -strict`.
-6. Tính checksum/SHA-256 của artifact đã ký và phát hành đúng file đó.
+1. Build classes/resources.
+2. Package the JAR.
+3. Run tests and inspect dependencies and archive contents.
+4. Sign the final artifact and add a timestamp.
+5. Verify with `jarsigner -verify -strict`.
+6. Compute checksum/SHA-256 of the signed artifact and publish that exact file.
 
-Không chạy lại `jar`, zip tool, repackage plugin hoặc bước chỉnh sửa manifest sau khi ký. Nếu thay đổi entry đã ký, digest không còn khớp. Nếu thêm entry mới sau khi ký, entry mới không được chữ ký hiện tại bảo vệ và `jarsigner` có thể báo `hasUnsignedEntry`.
+Do not re-run `jar`, zip tools, repackage plugins, or manifest-editing steps after signing. Modifying a signed entry breaks the digest match. Adding a new entry after signing leaves it unprotected by the existing signature, and `jarsigner` may report `hasUnsignedEntry`.
 
-Nếu cần nhiều signer, có thể ký cùng một JAR lần lượt bằng nhiều alias. Mỗi signer có cặp `.SF` và signature block riêng. Khi đó, policy xác minh cần quy định signer nào bắt buộc; không chỉ kiểm tra có ít nhất một chữ ký hợp lệ.
+If multiple signers are required, you can sign the same JAR sequentially with multiple aliases. Each signer gets its own `.SF` and signature block pair. In that case, the verification policy must specify which signers are mandatory; do not simply check that at least one valid signature exists.
 
-## 12. Dùng HSM hoặc PKCS #11
+## 12. Using an HSM or PKCS #11
 
-Với private key production, có thể lưu khóa trong HSM/token thay vì file PKCS12. `jarsigner` hỗ trợ PKCS #11 thông qua provider SunPKCS11:
+For production private keys, you can store keys in an HSM/token instead of a PKCS12 file. `jarsigner` supports PKCS #11 via the `SunPKCS11` provider:
 
 ```bash
 jarsigner \
@@ -421,68 +421,68 @@ jarsigner \
   app.jar release
 ```
 
-`token.cfg` là file cấu hình provider theo HSM/token đang sử dụng; alias `release` phải là key entry có certificate chain phù hợp. PIN nên được nhập qua protected authentication path hoặc cơ chế quản lý bí mật của HSM. Không đưa PIN vào script hoặc log.
+`token.cfg` is the provider configuration file for the HSM/token in use; alias `release` must be a key entry with an appropriate certificate chain. The PIN should be supplied via a protected authentication path or HSM secret management mechanism. Do not put the PIN in scripts or logs.
 
-Với `JarSigner` API, ứng dụng có thể nạp `KeyStore` từ provider PKCS #11 rồi lấy `PrivateKeyEntry` để truyền vào `JarSigner.Builder`. Provider và HSM phải hỗ trợ signature algorithm được chọn; hãy chạy integration test trên chính thiết bị và policy production.
+With the `JarSigner` API, an application can load a `KeyStore` from a PKCS #11 provider and retrieve a `PrivateKeyEntry` to pass into `JarSigner.Builder`. Both the provider and the HSM must support the chosen signature algorithm; run integration tests against the actual production device and policy.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `keystore was tampered with, or password was incorrect` | Sai password hoặc sai keystore type | Xác nhận PKCS12/JKS đúng loại, alias và password |
-| `alias does not exist` hoặc không tìm thấy private key | Alias sai hoặc entry chỉ chứa trusted certificate | Dùng alias có `PrivateKeyEntry`; kiểm tra bằng `keytool -list -v` |
-| `NoSuchAlgorithmException` khi ký | Provider không có signature/digest algorithm | Kiểm tra provider, JDK và algorithm name; không ép dùng thuật toán yếu |
-| `disabledAlg` | Security property chặn digest/signature/key size | Ký lại bằng thuật toán/key còn được phép; giữ nguyên policy |
-| `legacyAlg` | Thuật toán vẫn dùng được nhưng bị coi là legacy | Lập kế hoạch thay key/certificate và ký lại bằng thuật toán hiện hành |
-| `chainNotValidated` | Thiếu intermediate, root chưa được tin hoặc certificate path lỗi | Import chain đúng, cấu hình trust anchor và kiểm tra validity/usage |
-| `badKeyUsage` hoặc `badExtendedKeyUsage` | Certificate không cho phép code signing | Yêu cầu CA cấp certificate có usage phù hợp |
-| `noTimestamp` | Chữ ký không có timestamp | Ký lại với TSA RFC 3161 được tin cậy |
-| `tsaChainNotValidated` | TSA token hoặc certificate chain TSA không hợp lệ | Kiểm tra endpoint TSA, chain, timestamp policy và truststore |
-| `hasUnsignedEntry` | Có entry chưa được ký hoặc được thêm sau khi ký | Tạo lại JAR hoàn chỉnh rồi ký lại artifact cuối |
-| `JarFile.getCodeSigners()` trả `null` | Entry chưa được đọc hết hoặc không được ký | Đọc stream đến EOF; kiểm tra unsigned payload entry |
-| `JarFile` báo signature hợp lệ nhưng ứng dụng không tin signer | `JarFile` không xác minh trust chain | Dùng PKIX `CertPathValidator` với trust anchors rõ ràng |
+| `keystore was tampered with, or password was incorrect` | Wrong password or wrong keystore type | Verify PKCS12/JKS type, alias, and password |
+| `alias does not exist` or private key not found | Wrong alias or entry contains only a trusted certificate | Use an alias with a `PrivateKeyEntry`; inspect with `keytool -list -v` |
+| `NoSuchAlgorithmException` when signing | Provider lacks signature/digest algorithm | Check provider, JDK, and algorithm name; do not force weak algorithms |
+| `disabledAlg` | Security property blocks digest/signature/key size | Re-sign using a permitted algorithm/key; keep policy intact |
+| `legacyAlg` | Algorithm still works but is considered legacy | Plan key/certificate replacement and re-sign with a current algorithm |
+| `chainNotValidated` | Missing intermediate, untrusted root, or invalid certificate path | Import proper chain, configure trust anchor, and check validity/usage |
+| `badKeyUsage` or `badExtendedKeyUsage` | Certificate does not allow code signing | Request a certificate with appropriate usage from the CA |
+| `noTimestamp` | Signature lacks a timestamp | Re-sign with a trusted RFC 3161 TSA |
+| `tsaChainNotValidated` | TSA token or TSA certificate chain is invalid | Check TSA endpoint, chain, timestamp policy, and truststore |
+| `hasUnsignedEntry` | Unsigned entries exist or were added after signing | Rebuild complete JAR and re-sign the final artifact |
+| `JarFile.getCodeSigners()` returns `null` | Entry was not read completely or is unsigned | Read stream to EOF; check for unsigned payload entries |
+| `JarFile` reports valid signature but app does not trust signer | `JarFile` does not validate trust chains | Use PKIX `CertPathValidator` with explicit trust anchors |
 
-## 14. Checklist release
+## 14. Release Checklist
 
-- [ ] Dùng PKCS12 hoặc HSM/PKCS #11 cho private key; không tạo keystore JKS/JCEKS mới.
-- [ ] Certificate signer có chain, validity, KeyUsage và ExtendedKeyUsage phù hợp cho code signing.
-- [ ] Public key/certificate được phân phối qua trust channel; bên nhận có trust anchor đúng.
-- [ ] Dùng thuật toán và key size đáp ứng `jdk.jar.disabledAlgorithms`, `jdk.security.legacyAlgorithms` và policy của tổ chức.
-- [ ] Dùng TSA RFC 3161 đáng tin cậy để tạo timestamp khi artifact cần xác minh lâu dài.
-- [ ] Ký sau khi build/repackage/manifest/resource đã hoàn tất.
-- [ ] Chạy `jarsigner -verify -strict -verbose -certs` và xử lý mọi severe warning.
-- [ ] Xem xét `-revCheck` theo chính sách revocation và khả năng truy cập OCSP/CRL.
-- [ ] Nếu dùng API, đọc hết mọi entry bằng `JarFile(..., true)`; kiểm tra unsigned entries.
-- [ ] Xác minh certificate path và trust độc lập khi dùng `JarFile` API.
-- [ ] Tính checksum và phát hành chính xác artifact đã ký, đã xác minh.
-- [ ] Bảo vệ keystore/password/PIN, giới hạn quyền truy cập và audit hoạt động ký.
+- [ ] Use PKCS12 or HSM/PKCS #11 for private keys; do not create new JKS/JCEKS keystores.
+- [ ] Signer certificate has valid chain, validity period, `KeyUsage`, and `ExtendedKeyUsage` for code signing.
+- [ ] Public key/certificate distributed via a trusted channel; recipients have the right trust anchor.
+- [ ] Algorithms and key sizes satisfy `jdk.jar.disabledAlgorithms`, `jdk.security.legacyAlgorithms`, and organizational policy.
+- [ ] Use a trusted RFC 3161 TSA to create a timestamp when artifacts need long-term verification.
+- [ ] Sign only after build/repackaging/manifest/resources are finalized.
+- [ ] Run `jarsigner -verify -strict -verbose -certs` and resolve all severe warnings.
+- [ ] Consider `-revCheck` based on revocation policy and OCSP/CRL reachability.
+- [ ] If using the API, read all entries to EOF with `JarFile(..., true)`; check for unsigned entries.
+- [ ] Validate certificate path and trust independently when using the `JarFile` API.
+- [ ] Compute checksums and publish the exact signed and verified artifact.
+- [ ] Protect keystores/passwords/PINs, restrict access permissions, and audit signing operations.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `jarsigner` ký và xác minh JAR; `keytool` tạo/quản lý key pair, certificate và keystore.
-- JDK 26/27 mặc định dùng PKCS12; JKS/JCEKS phát cảnh báo legacy và được khuyến nghị chuyển đổi.
-- Ký JAR tạo manifest digest, `.SF` và signature block chứa chữ ký cùng certificate chain.
-- Dùng `-tsa` để thêm timestamp RFC 3161; timestamp giúp đánh giá chữ ký tại thời điểm ký nhưng không thay thế trust/revocation policy.
-- Dùng `jarsigner -verify -strict -verbose -certs` làm release gate; `-strict` biến severe warnings thành exit code khác 0.
-- `jdk.jar.disabledAlgorithms` chặn chữ ký yếu; `jdk.security.legacyAlgorithms` cảnh báo thuật toán legacy; không nới policy để chấp nhận JAR cũ.
-- `JarSigner` API thuộc module JDK `jdk.jartool`; builder dùng `PrivateKeyEntry`, ký `ZipFile` sang `OutputStream`.
-- `JarFile(..., true)` xác minh entry khi đọc hết; `getCodeSigners()` chỉ có kết quả sau khi entry được đọc hoàn tất.
-- `JarFile` không xác minh trust của certificate; ứng dụng phải dùng PKIX/trust anchor riêng.
-- JDK 26 bổ sung hỗ trợ ký JAR bằng ML-DSA qua cả CLI và API; JDK 27 tiếp tục hỗ trợ.
-- Ký là bước cuối sau khi JAR đã hoàn chỉnh; mọi thay đổi payload sau ký cần ký lại.
+- `jarsigner` signs and verifies JARs; `keytool` generates/manages key pairs, certificates, and keystores.
+- JDK 26/27 defaults to PKCS12; JKS/JCEKS emit legacy warnings and migration is recommended.
+- JAR signing creates manifest digests, `.SF`, and a signature block containing the signature and certificate chain.
+- Use `-tsa` to add an RFC 3161 timestamp; timestamps allow evaluating signatures at signing time but do not replace trust/revocation policies.
+- Use `jarsigner -verify -strict -verbose -certs` as a release gate; `-strict` turns severe warnings into a non-zero exit code.
+- `jdk.jar.disabledAlgorithms` blocks weak signatures; `jdk.security.legacyAlgorithms` warns on legacy algorithms; do not relax policies to accept old JARs.
+- The `JarSigner` API resides in the `jdk.jartool` JDK module; the builder takes a `PrivateKeyEntry` and signs a `ZipFile` to an `OutputStream`.
+- `JarFile(..., true)` verifies entries when read to completion; `getCodeSigners()` has results only after the entry is completely read.
+- `JarFile` does not verify certificate trust; applications must use PKIX/trust anchors separately.
+- JDK 26 adds ML-DSA JAR signing support via both CLI and API; JDK 27 continues support.
+- Signing is the final step once the JAR is complete; any payload modification after signing requires re-signing.
 
-## Tài liệu tham khảo
+## References
 
-- [The `jarsigner` Command, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jarsigner.html) — ký, xác minh, thuật toán, timestamp, `-strict`, `-revCheck` và cảnh báo.
-- [The `jarsigner` Command, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jarsigner.html) — xác nhận quy trình và thuật toán tiếp tục được hỗ trợ trong JDK 27.
-- [JarSigner, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jartool/jdk/security/jarsigner/JarSigner.html) — API ký JAR.
-- [JarSigner.Builder, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jartool/jdk/security/jarsigner/JarSigner.Builder.html) — `PrivateKeyEntry`, thuật toán, TSA và cấu hình signer.
-- [Module `jdk.jartool`, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jartool/module-summary.html) — module cung cấp công cụ `jarsigner` và API ký JAR.
-- [The `keytool` Command, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html) — tạo key pair, CSR, import certificate và quản lý PKCS12.
-- [JarFile, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarFile.html) — xác minh entry trong signed JAR.
-- [JarEntry, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarEntry.html) — `getCodeSigners()` và giới hạn xác minh trust.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) — hỗ trợ ML-DSA cho signed JAR và cảnh báo JKS/JCEKS.
-- [Java Security Overview, Java SE 26](https://docs.oracle.com/en/java/javase/26/security/java-security-overview1.html) — quy trình keytool → jar → jarsigner/JarSigner API và timestamp.
-- [Security Properties File, Java SE 26](https://docs.oracle.com/en/java/javase/26/security/security-properties-file.html) — vị trí và cơ chế security properties.
-- [RFC 3161 — Internet X.509 Public Key Infrastructure Time-Stamp Protocol](https://www.rfc-editor.org/rfc/rfc3161) — timestamp token.
-- [RFC 9882 — Use of the ML-DSA Signature Algorithm in the Cryptographic Message Syntax (CMS)](https://www.rfc-editor.org/rfc/rfc9882) — định dạng chữ ký ML-DSA dùng cho JAR.
+- [The `jarsigner` Command, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jarsigner.html) — signing, verification, algorithms, timestamps, `-strict`, `-revCheck`, and warnings.
+- [The `jarsigner` Command, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jarsigner.html) — confirms workflow and algorithms continue to be supported in JDK 27.
+- [JarSigner, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jartool/jdk/security/jarsigner/JarSigner.html) — JAR signing API.
+- [JarSigner.Builder, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jartool/jdk/security/jarsigner/JarSigner.Builder.html) — `PrivateKeyEntry`, algorithms, TSA, and signer configuration.
+- [Module `jdk.jartool`, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/jdk.jartool/module-summary.html) — module providing the `jarsigner` tool and JAR signing API.
+- [The `keytool` Command, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/keytool.html) — generating key pairs, CSRs, importing certificates, and managing PKCS12.
+- [JarFile, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarFile.html) — verifying entries in a signed JAR.
+- [JarEntry, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarEntry.html) — `getCodeSigners()` and trust verification limits.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html) — ML-DSA support for signed JARs and JKS/JCEKS warnings.
+- [Java Security Overview, Java SE 26](https://docs.oracle.com/en/java/javase/26/security/java-security-overview1.html) — `keytool` → `jar` → `jarsigner`/`JarSigner` API workflow and timestamping.
+- [Security Properties File, Java SE 26](https://docs.oracle.com/en/java/javase/26/security/security-properties-file.html) — location and mechanics of security properties.
+- [RFC 3161 — Internet X.509 Public Key Infrastructure Time-Stamp Protocol](https://www.rfc-editor.org/rfc/rfc3161) — timestamp tokens.
+- [RFC 9882 — Use of the ML-DSA Signature Algorithm in the Cryptographic Message Syntax (CMS)](https://www.rfc-editor.org/rfc/rfc9882) — ML-DSA signature format used for JARs.

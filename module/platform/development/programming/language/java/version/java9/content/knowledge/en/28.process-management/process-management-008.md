@@ -1,12 +1,12 @@
-# Yêu cầu kết thúc bằng destroy hoặc destroyForcibly
+# Requesting Termination with destroy or destroyForcibly
 
-Khi Java khởi chạy tiến trình con bằng `ProcessBuilder`, ứng dụng nhận được một đối tượng `Process` để theo dõi và điều khiển tiến trình đó. Khi không cần tiến trình chạy tiếp, có thể yêu cầu kết thúc bằng `destroy()` hoặc yêu cầu chấm dứt cưỡng bức bằng `destroyForcibly()`.
+When Java launches a child process with `ProcessBuilder`, the application receives a `Process` object to monitor and control that process. When the process no longer needs to continue running, you can request termination with `destroy()` or request forcible termination with `destroyForcibly()`.
 
-Hai phương thức có mục đích khác nhau, nhưng đều cần được kết hợp với việc chờ tiến trình thực sự kết thúc. Lời gọi yêu cầu dừng không đồng nghĩa tiến trình đã kết thúc ngay tại thời điểm phương thức trả về.
+The two methods have different purposes, yet both must be combined with waiting for the process to actually terminate. Calling a stop request does not mean the process has already terminated when the method returns.
 
-## 1. Hai phương thức kết thúc tiến trình
+## 1. Two Process Termination Methods
 
-API trên `Process` có hai phương thức chính:
+The API on `Process` has two primary methods:
 
 ~~~java
 void destroy()
@@ -15,17 +15,17 @@ Process destroyForcibly()
 
 **`destroy()`**
 
-Yêu cầu kết thúc tiến trình con. Cách hệ điều hành và implementation thực hiện yêu cầu này có thể khác nhau; không nên giả định nó luôn tương đương với một tín hiệu kết thúc nhẹ nhàng hoặc luôn cho phép tiến trình hoàn tất mọi công việc dọn dẹp.
+Requests termination of the child process. How the operating system and implementation carry out this request can vary; do not assume it always corresponds to a gentle termination signal or always allows the process to finish all cleanup work.
 
 **`destroyForcibly()`**
 
-Yêu cầu chấm dứt tiến trình một cách cưỡng bức. Phương thức trả về đối tượng `Process` để thuận tiện nối tiếp thao tác. Tuy vậy, tiến trình có thể chưa biến mất ngay khi lời gọi trả về.
+Requests forcible termination of the process. The method returns the `Process` object for convenient chaining of subsequent operations. Even so, the process may not have disappeared immediately when the call returns.
 
-Vì việc kết thúc có thể diễn ra bất đồng bộ, hãy kiểm tra bằng `isAlive()` hoặc chờ bằng `waitFor()` trước khi giả định tiến trình đã dừng.
+Because termination can occur asynchronously, check with `isAlive()` or wait with `waitFor()` before assuming the process has stopped.
 
-## 2. Chờ tiến trình kết thúc
+## 2. Waiting for the Process to Terminate
 
-Các phương thức thường được dùng cùng với hai cách yêu cầu kết thúc:
+Methods commonly used alongside the two termination requests:
 
 ~~~java
 boolean isAlive()
@@ -35,12 +35,12 @@ boolean waitFor(long timeout, TimeUnit unit)
 int exitValue()
 ~~~
 
-- `isAlive()` cho biết tiến trình còn đang chạy hay không.
-- `waitFor()` chờ vô thời hạn đến khi tiến trình kết thúc, rồi trả về exit code.
-- `waitFor(timeout, unit)` chờ tối đa khoảng thời gian chỉ định; trả về `true` nếu tiến trình đã kết thúc, `false` nếu hết thời gian mà tiến trình vẫn chạy.
-- `exitValue()` lấy exit code, nhưng ném `IllegalThreadStateException` nếu tiến trình chưa kết thúc.
+- `isAlive()` indicates whether the process is still running.
+- `waitFor()` waits indefinitely until the process terminates, then returns the exit code.
+- `waitFor(timeout, unit)` waits at most the specified duration; returns `true` if the process has terminated, `false` if the time elapsed while the process is still running.
+- `exitValue()` retrieves the exit code, throwing `IllegalThreadStateException` if the process has not yet terminated.
 
-Ví dụ:
+Example:
 
 ~~~java
 process.destroy();
@@ -53,25 +53,25 @@ if (!process.waitFor(3, TimeUnit.SECONDS)) {
 int exitCode = process.exitValue();
 ~~~
 
-Cách làm này dành một khoảng thời gian cho yêu cầu kết thúc đầu tiên. Nếu tiến trình vẫn chạy sau timeout, ứng dụng gửi yêu cầu cưỡng bức rồi chờ đến khi nó kết thúc.
+This approach gives a grace period for the first termination request. If the process is still running after the timeout, the application sends a forcible request and then waits until it terminates.
 
-Không gọi `waitFor()` vô thời hạn ngay sau `destroy()` nếu ứng dụng cần bảo đảm thời gian chờ có giới hạn. Nếu implementation hoặc tiến trình không kết thúc, luồng gọi có thể chờ rất lâu.
+Do not call `waitFor()` indefinitely right after `destroy()` if the application must guarantee a bounded wait time. If the implementation or process does not terminate, the calling thread may wait for a very long time.
 
-## 3. Quy trình kết thúc có timeout
+## 3. Termination Procedure with Timeout
 
-Một quy trình thực tế thường gồm các bước:
+A practical workflow typically consists of these steps:
 
-1. Ngừng gửi thêm công việc cho tiến trình con.
-2. Nếu giao thức của tiến trình dùng EOF trên stdin để báo hết dữ liệu, đóng `process.getOutputStream()` sau khi gửi xong đầu vào.
-3. Gọi `destroy()` để yêu cầu kết thúc.
-4. Chờ một khoảng thời gian hữu hạn bằng `waitFor(timeout, unit)`.
-5. Nếu tiến trình vẫn còn sống, gọi `destroyForcibly()`.
-6. Chờ xác nhận kết thúc và lấy exit code nếu cần.
-7. Đóng các stream mà ứng dụng sở hữu và hoàn tất xử lý tài nguyên.
+1. Stop sending additional work to the child process.
+2. If the process's protocol uses EOF on stdin to signal end of input, close `process.getOutputStream()` after sending all input.
+3. Call `destroy()` to request termination.
+4. Wait for a finite duration using `waitFor(timeout, unit)`.
+5. If the process is still alive, call `destroyForcibly()`.
+6. Wait to confirm termination and retrieve the exit code if needed.
+7. Close streams owned by the application and complete resource cleanup.
 
-Không phải chương trình con nào cũng dùng EOF trên stdin làm tín hiệu dừng. Chỉ đóng stream đầu vào khi điều đó phù hợp với giao thức của tiến trình.
+Not every child program uses EOF on stdin as a stop signal. Only close the input stream when doing so fits the process's protocol.
 
-Ví dụ một helper:
+Example helper:
 
 ~~~java
 static int terminate(Process process, long timeout, TimeUnit unit)
@@ -88,34 +88,34 @@ static int terminate(Process process, long timeout, TimeUnit unit)
 }
 ~~~
 
-Sau khi helper trả về, tiến trình đã kết thúc và exit code có thể được đọc. Timeout chỉ giới hạn giai đoạn chờ sau `destroy()`; thời gian chấm dứt cưỡng bức còn phụ thuộc hệ điều hành và implementation.
+Once the helper returns, the process has terminated and the exit code can be read. The timeout only bounds the waiting phase after `destroy()`; how long forcible termination takes still depends on the operating system and implementation.
 
-## 4. destroyForcibly không đồng nghĩa đã dừng ngay
+## 4. destroyForcibly Does Not Mean Immediately Stopped
 
-`destroyForcibly()` là yêu cầu chấm dứt cưỡng bức. API không bảo đảm tiến trình đã chết ngay tại thời điểm phương thức trả về.
+`destroyForcibly()` is a request for forcible termination. The API does not guarantee the process is already dead at the moment the method returns.
 
-Vì vậy, đoạn code sau chưa đủ nếu bước tiếp theo phụ thuộc vào việc tiến trình đã dừng:
+Therefore, the following code is insufficient if the next step depends on the process already having stopped:
 
 ~~~java
 process.destroyForcibly();
-// Không giả định tiến trình chắc chắn đã kết thúc ở đây.
+// Do not assume the process has definitely terminated here.
 ~~~
 
-Hãy chờ hoặc kiểm tra trạng thái:
+Wait or check status instead:
 
 ~~~java
 process.destroyForcibly();
 process.waitFor();
-System.out.println(process.isAlive()); // false sau khi waitFor hoàn tất bình thường
+System.out.println(process.isAlive()); // false after waitFor completes normally
 ~~~
 
-Nếu không muốn chờ vô hạn, có thể dùng `waitFor(timeout, unit)` và xử lý trường hợp vẫn còn sống. Không nên lặp vô hạn chỉ để chờ `isAlive()` chuyển thành false vì cách đó có thể tiêu tốn CPU.
+If you do not want to wait indefinitely, you can use `waitFor(timeout, unit)` and handle the case where it is still alive. Do not spin in an infinite loop just waiting for `isAlive()` to turn `false`, as that can waste CPU.
 
-## 5. Exit code và lỗi khi đọc quá sớm
+## 5. Exit Code and Reading Too Early Errors
 
-Exit code cho biết kết quả kết thúc theo quy ước của chương trình con hoặc hệ điều hành. Thông thường, 0 được dùng để biểu thị thành công, nhưng ý nghĩa cụ thể do chương trình con định nghĩa.
+The exit code indicates the termination outcome according to the child program's or operating system's convention. Normally, 0 is used to indicate success, though the specific meaning is defined by the child program.
 
-Chỉ đọc exit code sau khi tiến trình đã kết thúc:
+Only read the exit code after the process has terminated:
 
 ~~~java
 if (!process.waitFor(5, TimeUnit.SECONDS)) {
@@ -126,13 +126,13 @@ if (!process.waitFor(5, TimeUnit.SECONDS)) {
 int code = process.exitValue();
 ~~~
 
-Nếu gọi `exitValue()` khi tiến trình còn chạy, Java ném `IllegalThreadStateException`. Không dùng exit code để suy luận tiến trình đã kết thúc thành công nếu chưa biết hợp đồng mã thoát của chương trình con.
+If `exitValue()` is called while the process is still running, Java throws `IllegalThreadStateException`. Do not use the exit code to infer that the process finished successfully without knowing the child program's exit-code contract.
 
-## 6. destroy không tự động kết thúc mọi tiến trình con cháu
+## 6. destroy Does Not Automatically Terminate All Descendant Processes
 
-Một đối tượng `Process` đại diện cho một tiến trình cụ thể. Yêu cầu `destroy()` hoặc `destroyForcibly()` trên đối tượng đó không nên được xem là cam kết toàn bộ cây tiến trình do nó tạo ra sẽ tự động kết thúc.
+A `Process` object represents one specific process. Calling `destroy()` or `destroyForcibly()` on that object should not be treated as a guarantee that the entire process tree it spawned will automatically terminate.
 
-Từ Java 9, `ProcessHandle` cung cấp API để quan sát và điều khiển tiến trình theo handle, gồm:
+Since Java 9, `ProcessHandle` provides APIs to observe and control processes by handle, including:
 
 ~~~java
 ProcessHandle handle = process.toHandle();
@@ -141,34 +141,34 @@ handle.destroy();
 handle.destroyForcibly();
 ~~~
 
-`descendants()` trả về các tiến trình con cháu có thể quan sát được tại thời điểm truy vấn. Nếu ứng dụng cần dọn dẹp cả cây tiến trình, phải xác định rõ phạm vi tiến trình cần kết thúc và xử lý từng handle phù hợp. Danh sách tiến trình có thể thay đổi trong lúc ứng dụng đang xử lý, nên cần thiết kế cho trường hợp tiến trình mới được tạo hoặc đã tự kết thúc.
+`descendants()` returns the descendant processes observable at query time. If the application needs to clean up the whole process tree, it must clearly define the scope of processes to terminate and handle each handle appropriately. The process list can change while the application is processing it, so design for cases where new processes are spawned or existing ones have already exited on their own.
 
-Không kết thúc mọi tiến trình hệ thống theo tên chương trình hoặc theo một PID không được xác minh. Chỉ điều khiển tiến trình mà ứng dụng có quyền sở hữu hoặc được phép quản lý.
+Do not terminate arbitrary system processes by program name or by an unverified PID. Only control processes that the application owns or is authorized to manage.
 
-## 7. Quản lý stdin, stdout và stderr
+## 7. Managing stdin, stdout, and stderr
 
-Một tiến trình có thể bị treo dù ứng dụng đã gọi `waitFor()` nếu hai bên không xử lý luồng dữ liệu đúng cách.
+A process can hang even after the application calls `waitFor()` if the two sides do not handle data streams properly.
 
-- `process.getOutputStream()` là luồng ghi từ tiến trình cha vào stdin của tiến trình con.
-- `process.getInputStream()` là luồng đọc stdout của tiến trình con.
-- `process.getErrorStream()` là luồng đọc stderr của tiến trình con.
+- `process.getOutputStream()` is the stream writing from the parent process into the child process's stdin.
+- `process.getInputStream()` is the stream reading the child process's stdout.
+- `process.getErrorStream()` is the stream reading the child process's stderr.
 
-Nếu tiến trình con ghi nhiều dữ liệu vào stdout hoặc stderr nhưng tiến trình cha không đọc, pipe có thể đầy và tiến trình con bị chặn khi ghi. Khi đó, tiến trình cha chờ kết thúc trong khi tiến trình con chờ được đọc dữ liệu.
+If the child process writes large amounts of data to stdout or stderr while the parent process does not read, the pipe can fill up and the child process blocks on write. Then the parent waits for termination while the child waits for its data to be read.
 
-Giải pháp tùy nhu cầu:
+Solutions depending on requirements:
 
-- Đọc stdout và stderr đồng thời trong các tác vụ phù hợp.
-- Gộp stderr vào stdout bằng `redirectErrorStream(true)` nếu không cần phân biệt hai luồng.
-- Chuyển output sang file hoặc một đích phù hợp bằng `ProcessBuilder.Redirect`.
-- Nếu không cần dữ liệu đầu ra, cấu hình redirect phù hợp thay vì để pipe không được tiêu thụ.
+- Read stdout and stderr concurrently in appropriate tasks.
+- Merge stderr into stdout using `redirectErrorStream(true)` if distinguishing the two streams is unnecessary.
+- Redirect output to a file or an appropriate destination using `ProcessBuilder.Redirect`.
+- If output data is not needed, configure an appropriate redirect rather than leaving an unconsumed pipe.
 
-Đóng stream của tiến trình không thay thế `destroy()`. Tương tự, gọi `destroy()` không thay thế việc thu thập output nếu ứng dụng cần nội dung đó.
+Closing a process's streams does not replace `destroy()`. Likewise, calling `destroy()` does not replace collecting output if the application needs that content.
 
-## 8. Xử lý InterruptedException và dọn dẹp
+## 8. Handling InterruptedException and Cleanup
 
-`waitFor()` và `waitFor(timeout, unit)` có thể ném `InterruptedException`. Khi luồng đang chờ bị interrupt, ứng dụng cần có chính sách dọn dẹp và giữ lại trạng thái interrupt nếu không xử lý tiếp exception ở tầng trên.
+`waitFor()` and `waitFor(timeout, unit)` can throw `InterruptedException`. When the waiting thread is interrupted, the application needs a cleanup policy and must preserve the interrupt status if not handling the exception further up.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -186,13 +186,13 @@ try {
 }
 ~~~
 
-Trong code sản phẩm, nên cân nhắc chờ có giới hạn cả sau yêu cầu cưỡng bức, ghi log PID/exit code phù hợp và đóng các stream. Nếu cần bảo đảm dọn dẹp trong mọi nhánh, đặt logic kết thúc trong `finally` hoặc một abstraction quản lý vòng đời tiến trình.
+In production code, consider a bounded wait even after a forcible request, log the PID/exit code appropriately, and close streams. If cleanup must be guaranteed across all branches, place termination logic in `finally` or a process lifecycle management abstraction.
 
-Không nuốt `InterruptedException` rồi tiếp tục chờ như không có gì xảy ra. Việc đó làm mất tín hiệu hủy tác vụ của ứng dụng.
+Do not swallow `InterruptedException` and keep waiting as if nothing happened. Doing so loses the application's task cancellation signal.
 
-## 9. Ví dụ chạy được với Java 17+
+## 9. Runnable Example with Java 17+
 
-Tạo file **ProcessTerminationDemo.java**:
+Create file **ProcessTerminationDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -252,64 +252,64 @@ public class ProcessTerminationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ProcessTerminationDemo.java
 java ProcessTerminationDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 destroy(): child exited
 destroyForcibly(): child exited
 ~~~
 
-Ví dụ tạo hai tiến trình con chạy liên tục. Với tiến trình đầu, chương trình yêu cầu kết thúc bằng `destroy()`, chờ tối đa ba giây rồi mới dùng `destroyForcibly()` nếu cần. Với tiến trình thứ hai, chương trình yêu cầu chấm dứt cưỡng bức ngay và vẫn gọi `waitFor()` để xác nhận tiến trình đã kết thúc.
+The example creates two continuously running child processes. For the first process, the program requests termination with `destroy()`, waits up to three seconds, and only uses `destroyForcibly()` if needed. For the second process, the program immediately requests forcible termination and still calls `waitFor()` to confirm the process has terminated.
 
-Output không in exit code vì mã thoát của tiến trình bị dừng có thể khác nhau theo hệ điều hành và cách implementation thực hiện yêu cầu kết thúc.
+The output does not print the exit code because the exit code of a terminated process can vary across operating systems and how the implementation carries out the termination request.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-**Cho rằng destroy luôn là kết thúc nhẹ nhàng**
+**Assuming destroy is always a graceful termination**
 
-Cách yêu cầu được hệ điều hành thực hiện phụ thuộc implementation. Không dựa vào `destroy()` như một cam kết tiến trình sẽ hoàn tất mọi bước cleanup.
+How the request is executed by the operating system depends on the implementation. Do not rely on `destroy()` as a guarantee that the process will complete all cleanup steps.
 
-**Cho rằng destroyForcibly kết thúc ngay lập tức**
+**Assuming destroyForcibly terminates immediately**
 
-Phương thức có thể trả về trước khi tiến trình thực sự kết thúc. Dùng `waitFor()` hoặc kiểm tra trạng thái sau đó.
+The method can return before the process has actually exited. Use `waitFor()` or check status afterward.
 
-**Gọi exitValue khi tiến trình còn sống**
+**Calling exitValue while the process is still alive**
 
-Lệnh này ném `IllegalThreadStateException`. Chờ tiến trình kết thúc trước khi đọc exit code.
+This call throws `IllegalThreadStateException`. Wait for the process to terminate before reading the exit code.
 
-**Chờ vô thời hạn mà không có chính sách timeout**
+**Waiting indefinitely without a timeout policy**
 
-Nếu tiến trình không phản hồi yêu cầu kết thúc, ứng dụng có thể bị treo. Dùng `waitFor(timeout, unit)` rồi quyết định có cần chấm dứt cưỡng bức hay không.
+If the process does not respond to the termination request, the application can hang. Use `waitFor(timeout, unit)` and then decide whether forcible termination is needed.
 
-**Giả định destroy dừng cả cây tiến trình**
+**Assuming destroy stops the entire process tree**
 
-Process đại diện cho một tiến trình cụ thể. Nếu cần quản lý tiến trình con cháu, dùng `ProcessHandle` và xác định rõ phạm vi cần dọn dẹp.
+`Process` represents one specific process. If you need to manage descendant processes, use `ProcessHandle` and clearly define the cleanup scope.
 
-**Không đọc stdout hoặc stderr**
+**Not reading stdout or stderr**
 
-Pipe đầy có thể khiến tiến trình con bị chặn. Thu thập output hoặc redirect theo nhu cầu trước khi chờ tiến trình.
+Full pipes can cause the child process to block. Collect output or redirect as needed before waiting on the process.
 
-**Bỏ qua InterruptedException**
+**Ignoring InterruptedException**
 
-Hãy dọn dẹp tiến trình theo chính sách của ứng dụng và khôi phục interrupt flag hoặc truyền exception lên tầng gọi.
+Clean up the process according to application policy and restore the interrupt flag or propagate the exception to the caller.
 
-## 11. Checklist kết thúc tiến trình
+## 11. Process Termination Checklist
 
-- Xác định tiến trình nào thuộc quyền quản lý của ứng dụng.
-- Ngừng gửi công việc mới và hoàn tất giao thức stdin nếu cần.
-- Gọi `destroy()` để yêu cầu kết thúc.
-- Dùng `waitFor(timeout, unit)` để giới hạn thời gian chờ.
-- Nếu vẫn chạy, gọi `destroyForcibly()` rồi chờ xác nhận kết thúc.
-- Chỉ đọc `exitValue()` sau khi tiến trình đã dừng.
-- Xử lý stdout/stderr để tránh pipe đầy.
-- Dọn dẹp stream và xử lý `InterruptedException`.
-- Dùng `ProcessHandle` nếu nghiệp vụ cần quản lý tiến trình con cháu.
+- Identify which processes fall under the application's management.
+- Stop sending new work and complete the stdin protocol if needed.
+- Call `destroy()` to request termination.
+- Use `waitFor(timeout, unit)` to bound the wait time.
+- If still running, call `destroyForcibly()` and wait to confirm termination.
+- Only read `exitValue()` after the process has stopped.
+- Handle stdout/stderr to prevent full pipes.
+- Clean up streams and handle `InterruptedException`.
+- Use `ProcessHandle` if business requirements need management of descendant processes.
 
-`destroy()` và `destroyForcibly()` là hai mức yêu cầu kết thúc tiến trình con. Thiết kế an toàn cần kết hợp yêu cầu dừng, timeout, xác nhận bằng `waitFor()`, xử lý exit code và dọn dẹp tài nguyên theo đúng vòng đời tiến trình.
+`destroy()` and `destroyForcibly()` are two levels of child process termination requests. A safe design must combine termination requests, timeouts, confirmation via `waitFor()`, exit code handling, and resource cleanup aligned with the process lifecycle.

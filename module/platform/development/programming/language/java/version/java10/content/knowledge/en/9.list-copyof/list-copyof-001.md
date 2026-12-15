@@ -1,22 +1,22 @@
-# Chữ ký generic và nguồn `Collection` của `List.copyOf`
+# Generic Signature and `Collection` Sources of `List.copyOf`
 
-*Chủ đề: `List.copyOf` trong Java 10 trở đi. Bài học tập trung vào chữ ký generic `Collection<? extends E>`, cách chọn nguồn dữ liệu, suy luận kiểu và các bảo đảm API vẫn còn áp dụng trong Java hiện đại. Các chương trình đầy đủ dưới đây dùng JDK 17+.*
+*Topic: `List.copyOf` in Java 10 and later. This lesson focuses on the generic signature `Collection<? extends E>`, choosing data sources, type inference, and API guarantees that still apply in modern Java. The complete programs below use JDK 17+.*
 
-## 1. Mục tiêu và bản chất của `List.copyOf`
+## 1. Objectives and the Nature of `List.copyOf`
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc đúng chữ ký `public static <E> List<E> copyOf(Collection<? extends E> coll)`.
-2. Giải thích `E` và wildcard `? extends E`; biết vì sao nguồn có phần tử là kiểu con được phép truyền vào.
-3. Phân tích kiểu trả về khi dùng `var`, khi có kiểu đích tường minh và khi nguồn có kiểu wildcard.
-4. Phân biệt `Collection`, `List`, `Set`, `Queue` với `Iterable`, array, `Map` và `Stream` khi gọi `List.copyOf`.
-5. Giải thích thứ tự phần tử, phần tử trùng, xử lý `null`, danh sách không cho sửa, bản sao nông và ảnh hưởng của việc sửa nguồn.
-6. Chọn đúng giữa `List.copyOf`, `List.of`, `new ArrayList<>(source)` và `Collections.unmodifiableList` theo hợp đồng mong muốn.
-7. Dùng `List.copyOf` để tạo defensive copy ở ranh giới API mà không hiểu nhầm đó là deep copy hay giải pháp thread-safety tự động.
+1. Correctly read the signature `public static <E> List<E> copyOf(Collection<? extends E> coll)`.
+2. Explain `E` and the wildcard `? extends E`; understand why sources with subtype elements are allowed to be passed in.
+3. Analyze the return type when using `var`, when there is an explicit target type, and when the source has a wildcard type.
+4. Distinguish `Collection`, `List`, `Set`, and `Queue` from `Iterable`, arrays, `Map`, and `Stream` when calling `List.copyOf`.
+5. Explain element order, duplicate elements, `null` handling, unmodifiable lists, shallow copies, and the effect of modifying the source.
+6. Choose properly among `List.copyOf`, `List.of`, `new ArrayList<>(source)`, and `Collections.unmodifiableList` based on the desired contract.
+7. Use `List.copyOf` to create a defensive copy at API boundaries without mistaking it for a deep copy or an automatic thread-safety solution.
 
-`List.copyOf` là phương thức static của `java.util.List`, được bổ sung từ **Java 10** và vẫn được sử dụng trong Java hiện đại. Nó nhận một `Collection` và trả về một `List` **không cho phép sửa cấu trúc/phần tử thông qua các phương thức thay đổi danh sách**. Thứ tự phần tử trong danh sách trả về theo **thứ tự iterator của nguồn** ở thời điểm tạo kết quả; nguồn chứa `null` hoặc chính nguồn là `null` sẽ dẫn đến `NullPointerException`.
+`List.copyOf` is a static method on `java.util.List`, added in **Java 10** and still used in modern Java. It takes a `Collection` and returns a `List` **that does not allow structural or element modifications via list mutator methods**. The element order in the returned list follows **the source's iteration order** at the time the result is created; a source containing `null` or a `null` source itself will result in a `NullPointerException`.
 
-Ví dụ nhanh:
+Quick example:
 
 ```java
 var mutableNames = new java.util.ArrayList<>(
@@ -24,58 +24,58 @@ var mutableNames = new java.util.ArrayList<>(
 var names = java.util.List.copyOf(mutableNames); // List<String>
 mutableNames.add("Binh");
 
-// names vẫn biểu diễn [Lan, An], không nhận phần tử mới.
+// names still represents [Lan, An], and does not receive the new element.
 // names.add("Chi"); // Runtime: UnsupportedOperationException
 ```
 
-Đoạn trên là minh họa bên trong một phương thức. `List.copyOf` tạo một danh sách kết quả có thể dùng độc lập với những thay đổi về **các vị trí phần tử trong collection nguồn** sau đó. Tuy nhiên, bản thân đối tượng phần tử có thể vẫn được chia sẻ: điều này sẽ được kiểm tra ở phần sau.
+The snippet above is an illustration inside a method. `List.copyOf` creates a resulting list that can be used independently of subsequent changes to **the element positions in the source collection**. However, the element objects themselves may still be shared: this will be examined in a later section.
 
-## 2. Đọc chữ ký generic chính xác
+## 2. Reading the Generic Signature Accurately
 
-Chữ ký API:
+API signature:
 
 ```java
 public static <E> List<E> copyOf(Collection<? extends E> coll)
 ```
 
-Đây là **chữ ký phương thức minh họa từ API**, không phải một khai báo được phép đặt ngoài interface/class của riêng bạn.
+This is an **illustrative method signature from the API**, not a declaration allowed outside your own interface/class.
 
-Giải mã từng thành phần:
+Breaking down each part:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `public static` | Gọi bằng `List.copyOf(...)`, không cần đối tượng List |
-| `<E>` trước kiểu trả về | Khai báo tham số kiểu generic **của phương thức** |
-| `List<E>` | Kiểu trả về: danh sách có kiểu phần tử `E` |
-| `Collection<? extends E>` | Tham số nhận một collection mà kiểu phần tử có thể là `E` **hoặc kiểu con của `E`** |
-| `coll` | Nguồn để đọc các phần tử theo iterator |
-| `? extends E` | Wildcard giới hạn trên: nguồn **cung cấp** các phần tử có thể xem như `E` |
+| `public static` | Called via `List.copyOf(...)`, without needing a List object |
+| `<E>` before the return type | Declares the generic type parameter **of the method** |
+| `List<E>` | Return type: a list with element type `E` |
+| `Collection<? extends E>` | Parameter accepting a collection whose element type can be `E` **or a subtype of `E`** |
+| `coll` | Source from which elements are read via its iterator |
+| `? extends E` | Upper-bounded wildcard: the source **supplies** elements that can be viewed as `E` |
 
-Ví dụ `Integer` kế thừa `Number`. Một `Collection<Integer>` có thể được dùng làm nguồn để tạo `List<Number>`:
+For example, `Integer` extends `Number`. A `Collection<Integer>` can be used as a source to create a `List<Number>`:
 
 ```java
 java.util.Collection<Integer> integerSource = java.util.List.of(1, 2);
 java.util.List<Number> numbers = java.util.List.copyOf(integerSource);
 ```
 
-Điều này hợp lệ nhờ tham số nguồn là `Collection<? extends E>`. Nếu chỉ khai báo `Collection<E>`, trong trường hợp `E = Number` thì Java sẽ yêu cầu `Collection<Number>`; `Collection<Integer>` không thể tự đổi thành nó.
+This is valid because the source parameter is `Collection<? extends E>`. If it were only declared as `Collection<E>`, in the case of `E = Number` Java would require `Collection<Number>`; `Collection<Integer>` cannot automatically convert to it.
 
-### 2.1. Vì sao Java không coi `List<Integer>` là `List<Number>`?
+### 2.1. Why Doesn't Java Treat `List<Integer>` as `List<Number>`?
 
-Generics Java **bất biến (invariant)**. Dù `Integer` là một `Number`, nhưng `List<Integer>` không phải kiểu con của `List<Number>`:
+Java generics are **invariant**. Even though `Integer` is a `Number`, `List<Integer>` is not a subtype of `List<Number>`:
 
 ```java
 java.util.List<Integer> integers = java.util.List.of(1, 2);
-// java.util.List<Number> numbers = integers; // Lỗi biên dịch
+// java.util.List<Number> numbers = integers; // Compile error
 ```
 
-Nếu cho phép phép gán đó, code cầm `List<Number>` có thể thêm `Double` vào danh sách vốn dành cho `Integer`. API `copyOf` giải quyết nhu cầu **đọc** từ nhiều loại collection bằng wildcard, còn **tạo kết quả** có kiểu `List<E>` phù hợp với ngữ cảnh gọi.
+If that assignment were allowed, code holding `List<Number>` could add a `Double` into a list intended for `Integer`. The `copyOf` API solves the need to **read** from many kinds of collections using a wildcard, while **producing a result** of type `List<E>` appropriate for the calling context.
 
-Đây là một ứng dụng quy tắc **PECS — Producer Extends, Consumer Super**: nguồn `coll` đóng vai trò cung cấp (producer) các giá trị cho danh sách kết quả. `copyOf` không định sửa collection nguồn; việc sử dụng `? extends E` cho phép nhận dữ liệu từ các kiểu con mà vẫn an toàn kiểu.
+This is an application of the **PECS — Producer Extends, Consumer Super** rule: the source `coll` acts as a producer supplying values for the resulting list. `copyOf` does not intend to modify the source collection; using `? extends E` allows accepting data from subtypes while remaining type-safe.
 
-### 2.2. Wildcard ảnh hưởng quyền đọc/ghi ở compile time
+### 2.2. Wildcards Affect Read/Write Permissions at Compile Time
 
-Giả sử:
+Suppose:
 
 ```java
 java.util.Collection<? extends Number> source =
@@ -85,16 +85,16 @@ for (Number value : source) {
     System.out.println(value.intValue());
 }
 
-// source.add(4); // Lỗi biên dịch: không biết kiểu con Number cụ thể
+// source.add(4); // Compile error: concrete Number subtype is unknown
 ```
 
-Với `Collection<? extends Number>`, bạn có thể đọc phần tử dưới dạng `Number`. Nhưng không thể tự ý thêm `Integer`, vì collection thực tế có thể là collection của một kiểu con khác.
+With `Collection<? extends Number>`, you can read elements as `Number`. However, you cannot arbitrarily add an `Integer`, because the actual collection might be a collection of a different subtype.
 
-Lưu ý: **không được nhầm “không thể thêm” do wildcard trong kiểu của nguồn với “không cho sửa” của danh sách `List.copyOf` ở runtime.** Đó là hai bảo đảm khác nhau.
+Note: **do not confuse "cannot add" due to the wildcard in the source's type with "unmodifiable" of the `List.copyOf` list at runtime.** Those are two different guarantees.
 
-## 3. Suy luận `E`: `var`, kiểu đích và nguồn wildcard
+## 3. Inferring `E`: `var`, Target Types, and Wildcard Sources
 
-### 3.1. `var` với nguồn có kiểu phần tử cụ thể
+### 3.1. `var` with a Source Having a Concrete Element Type
 
 ```java
 java.util.Collection<Integer> source = java.util.List.of(1, 2, 3);
@@ -106,87 +106,87 @@ java.util.List<Number> widened = java.util.List.copyOf(source);
 // widened: List<Number>
 ```
 
-Khi khai báo `var inferred`, không có kiểu đích viết tường minh cho toàn bộ phép gọi; trình biên dịch dựa vào biểu thức và suy luận `E` là `Integer`, nên kết quả là `List<Integer>`.
+When declaring `var inferred`, there is no explicitly written target type for the entire call; the compiler relies on the expression and infers `E` as `Integer`, so the result is `List<Integer>`.
 
-Với `List<Number> widened`, kiểu đích cung cấp ngữ cảnh để suy luận `E = Number`. `Collection<Integer>` tương thích `Collection<? extends Number>`, do đó kết quả là `List<Number>`. **Không có chuyển đổi hay biến đổi phần tử `Integer` thành một đối tượng `Number` khác**; vẫn là các giá trị số ban đầu được nhìn qua kiểu `Number`.
+With `List<Number> widened`, the target type provides context to infer `E = Number`. `Collection<Integer>` is compatible with `Collection<? extends Number>`, therefore the result is `List<Number>`. **There is no conversion or transformation of `Integer` elements into another `Number` object**; they remain the original numeric values viewed through the `Number` type.
 
-Có thể chỉ rõ tham số kiểu:
+You can specify the type argument explicitly:
 
 ```java
 var explicit = java.util.List.<Number>copyOf(source);
 // explicit: List<Number>
 ```
 
-Chữ ký generic được áp dụng khi biên dịch. `var` không làm generic trở thành “kiểu động”, và kiểu kết quả vẫn xác định trước khi chương trình chạy.
+The generic signature is applied at compile time. `var` does not turn generics into a "dynamic type," and the resulting type is still determined before the program runs.
 
-### 3.2. Với `Collection<? extends Number>`, `var` giữ wildcard
+### 3.2. With `Collection<? extends Number>`, `var` Preserves the Wildcard
 
-Đây là trường hợp khác với nguồn đã biết chính xác `Integer`:
+This is a different case from a source whose exact type is known to be `Integer`:
 
 ```java
 java.util.Collection<? extends Number> source =
         java.util.List.of(1, 2, 3);
 
 var inferred = java.util.List.copyOf(source);
-// Kiểu suy luận: List<? extends Number>
+// Inferred type: List<? extends Number>
 
 Number first = inferred.get(0);
-// java.util.List<Number> wrong = inferred; // Lỗi biên dịch
+// java.util.List<Number> wrong = inferred; // Compile error
 
 java.util.List<Number> asNumbers = java.util.List.copyOf(source);
-// Hợp lệ: kiểu đích Number cung cấp ngữ cảnh cho copyOf
+// Valid: target type Number provides context for copyOf
 ```
 
-`inferred` có kiểu `List<? extends Number>` trong ngữ cảnh này; phép gán trực tiếp từ biến đó sang `List<Number>` không hợp lệ vì bất biến generic. Nhưng **gọi lại** phương thức với kiểu đích `List<Number>` cho phép suy luận `E` rộng thành `Number`.
+`inferred` has type `List<? extends Number>` in this context; assigning directly from that variable to `List<Number>` is invalid due to generic invariance. However, **calling** the method again with a target type of `List<Number>` allows `E` to be inferred widened to `Number`.
 
-Bạn có thể viết rõ khi muốn:
+You can write it explicitly when desired:
 
 ```java
 var asNumbers = java.util.List.<Number>copyOf(source);
 // asNumbers: List<Number>
 ```
 
-Đây là điểm quan trọng khi kết hợp `var` với wildcard. Nếu IDE hiển thị `List<? extends Number>`, hãy đọc đúng kiểu của biến; không tự rút gọn thành `List<Number>`.
+This is an important point when combining `var` with wildcards. If your IDE displays `List<? extends Number>`, read the variable's type accurately; do not mentally simplify it to `List<Number>`.
 
-### 3.3. Không thể thu hẹp bất kỳ collection nào xuống một kiểu con tùy ý
+### 3.3. You Cannot Narrow an Arbitrary Collection Down to an Arbitrary Subtype
 
 ```java
 java.util.Collection<Number> numbers =
         java.util.List.of(1, 2.5);
 
 // java.util.List<Integer> ints = java.util.List.copyOf(numbers);
-// Lỗi biên dịch: Number không bảo đảm mọi phần tử là Integer
+// Compile error: Number does not guarantee every element is an Integer
 ```
 
-`copyOf` bảo toàn giá trị phần tử, không ép kiểu chúng. `Collection<Number>` có thể chứa `Double`; không thể dùng generic inference để tự biến chúng thành `Integer`. Đừng thêm raw type hoặc cast không kiểm tra chỉ để bỏ lỗi kiểu.
+`copyOf` preserves element values; it does not cast them. A `Collection<Number>` can contain a `Double`; generic inference cannot be used to automatically turn them into `Integer`. Do not add raw types or unchecked casts just to bypass a type error.
 
-## 4. “Nguồn `Collection`” có nghĩa gì?
+## 4. What Does "a `Collection` Source" Mean?
 
-Tham số được khai báo là `Collection<? extends E>`. Vì vậy **mọi implementation phù hợp của `Collection`** đều có thể làm nguồn. Không bắt buộc phải là `List`.
+The parameter is declared as `Collection<? extends E>`. Therefore **any compatible implementation of `Collection`** can serve as the source. It does not have to be a `List`.
 
-| Nguồn | Gọi `List.copyOf` trực tiếp? | Điều cần nhớ |
+| Source | Call `List.copyOf` directly? | Things to remember |
 | --- | --- | --- |
-| `List<E>`, `ArrayList<E>` | Có | Giữ thứ tự iterator; phần tử trùng được giữ |
-| `Set<E>`, `LinkedHashSet<E>` | Có | Không có phần tử trùng do Set; thứ tự phụ thuộc implementation |
-| `Queue<E>` / `ArrayDeque<E>` | Có | Dựa trên thứ tự iterator, không thay đổi hàng đợi nguồn |
-| `Collection<E>`, `Collection<? extends E>` | Có | Khớp đúng ràng buộc của tham số |
-| `Map<K,V>` | Không | Map không mở rộng Collection; dùng `keySet()`, `values()` hoặc `entrySet()` nếu phù hợp |
-| `Stream<E>` | Không | Stream không phải Collection; dùng terminal operation tạo collection nếu cần |
-| `Iterable<E>` thông thường | Không mặc định | Chỉ gọi trực tiếp nếu đối tượng/kiểu tĩnh cũng triển khai `Collection` |
-| Array `E[]` | Không | Array không phải Collection; có thể dùng `Arrays.asList(array)` với mảng đối tượng |
-| Một đối tượng đơn `E` | Không | `copyOf` nhận collection, không nhận một phần tử đơn |
+| `List<E>`, `ArrayList<E>` | Yes | Preserves iterator order; duplicate elements are kept |
+| `Set<E>`, `LinkedHashSet<E>` | Yes | No duplicate elements due to Set; order depends on the implementation |
+| `Queue<E>` / `ArrayDeque<E>` | Yes | Based on iterator order, does not mutate the source queue |
+| `Collection<E>`, `Collection<? extends E>` | Yes | Directly matches the parameter constraint |
+| `Map<K,V>` | No | Map does not extend Collection; use `keySet()`, `values()`, or `entrySet()` if appropriate |
+| `Stream<E>` | No | Stream is not a Collection; use a terminal operation to produce a collection if needed |
+| Plain `Iterable<E>` | Not by default | Only call directly if the object/static type also implements `Collection` |
+| Array `E[]` | No | An array is not a Collection; `Arrays.asList(array)` can be used for object arrays |
+| A single object `E` | No | `copyOf` accepts a collection, not a single element |
 
-### 4.1. Vì sao `Set` hợp lệ dù kết quả là `List`?
+### 4.1. Why Is `Set` Valid Even Though the Result Is a `List`?
 
-`Set` là interface con của `Collection`. `List.copyOf(set)` duyệt các phần tử từ iterator của `Set` và tạo List theo thứ tự đó.
+`Set` is a subinterface of `Collection`. `List.copyOf(set)` iterates over the elements from the `Set`'s iterator and creates a `List` in that order.
 
-- Với `LinkedHashSet` thông thường, thứ tự iterator theo thứ tự chèn; do vậy có thể dự đoán kết quả từ một ví dụ chèn tuần tự.
-- Với `HashSet`, không nên giả định thứ tự iterator cố định hoặc được sắp xếp. `List.copyOf` **không tự sắp xếp**.
-- Nếu nguồn Set loại bỏ phần tử trùng, kết quả không thể phục hồi những phần tử đã bị Set loại bỏ. `List.copyOf` tự nó không phải thao tác `distinct()`.
+- With a typical `LinkedHashSet`, the iterator order follows insertion order; thus you can predict the result from a sequential insertion example.
+- With a `HashSet`, you should not assume a fixed or sorted iterator order. `List.copyOf` **does not sort automatically**.
+- If the source `Set` deduplicated elements, the result cannot recover elements already dropped by the `Set`. `List.copyOf` itself is not a `distinct()` operation.
 
-### 4.2. `Map.values()` là collection nhưng `Map` không phải
+### 4.2. `Map.values()` Is a Collection, Whereas `Map` Is Not
 
-Ví dụ:
+Example:
 
 ```java
 var scoresByName = java.util.Map.of(
@@ -198,15 +198,15 @@ var scores = java.util.List.copyOf(scoresByName.values());
 // scores: List<Integer>
 ```
 
-`values()` trả về một `Collection<Integer>`, vì vậy phù hợp chữ ký. Tuy nhiên, **thứ tự duyệt từ `Map.of` không được bảo đảm**; không viết bài kiểm tra phụ thuộc thứ tự hai điểm số khi không có bước sắp xếp hoặc cấu trúc giữ thứ tự.
+`values()` returns a `Collection<Integer>`, so it matches the signature. However, **iteration order from `Map.of` is not guaranteed**; do not write tests that depend on the order of the two scores without a sorting step or an order-preserving structure.
 
-Tương tự, `keySet()` cho collection các khóa, `entrySet()` cho collection các `Map.Entry<K,V>`. Chọn nguồn theo **giá trị bạn muốn sao chép** thay vì tùy tiện đổi Map thành List.
+Similarly, `keySet()` provides a collection of keys, and `entrySet()` provides a collection of `Map.Entry<K,V>`. Choose the source based on **the values you want to copy** rather than arbitrarily converting a Map into a List.
 
-### 4.3. `Stream` và array cần chuyển sang Collection theo cách có chủ đích
+### 4.3. `Stream` and Arrays Need Intentional Conversion to a Collection
 
 ```java
 var stream = java.util.stream.Stream.of("A", "B");
-// java.util.List.copyOf(stream); // Lỗi biên dịch: Stream không phải Collection
+// java.util.List.copyOf(stream); // Compile error: Stream is not a Collection
 
 var fromStream = stream.toList();       // List<String>, Java 16+
 var copied = java.util.List.copyOf(fromStream); // List<String>
@@ -216,13 +216,13 @@ var fromArray = java.util.List.copyOf(
         java.util.Arrays.asList(namesArray)); // List<String>
 ```
 
-`Stream.toList()` đã tạo một danh sách không cho sửa ở Java hiện đại; có thể **không cần** `List.copyOf` lần nữa nếu hợp đồng của bạn chỉ cần danh sách đó. Nếu pipeline có thể sinh `null`, cần nhớ `Stream.toList()` có thể chứa `null`, trong khi `List.copyOf` từ chối `null`.
+`Stream.toList()` already creates an unmodifiable list in modern Java; calling `List.copyOf` again may be **unnecessary** if your contract only requires that list. If the pipeline can produce `null`, keep in mind that `Stream.toList()` can contain `null`, whereas `List.copyOf` rejects `null`.
 
-Với mảng primitive như `int[]`, `Arrays.asList(intArray)` **không** tạo `List<Integer>` từ từng số; nó tạo danh sách có một phần tử là cả mảng `int[]`. Muốn `List<Integer>` từ mảng `int[]`, cần chuyển từng phần tử qua `IntStream.of(array).boxed().toList()` hoặc cách biến đổi tương đương.
+For primitive arrays such as `int[]`, `Arrays.asList(intArray)` does **not** create a `List<Integer>` of individual numbers; it creates a list with one element, which is the entire `int[]` array. To get a `List<Integer>` from an `int[]` array, you must convert each element via `IntStream.of(array).boxed().toList()` or an equivalent transformation.
 
-## 5. Thứ tự và phần tử trùng: nhìn iterator của nguồn
+## 5. Order and Duplicate Elements: Looking at the Source Iterator
 
-Tạo tệp **`CollectionSourcesDemo.java`**:
+Create the file **`CollectionSourcesDemo.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -248,14 +248,14 @@ public class CollectionSourcesDemo {
 }
 ```
 
-Biên dịch và chạy (JDK 17+):
+Compile and run (JDK 17+):
 
 ```bash
 javac --release 17 CollectionSourcesDemo.java
 java CollectionSourcesDemo
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 list=[Lan, An, Lan]
@@ -263,18 +263,18 @@ set=[Lan, An]
 queue=[first, second]
 ```
 
-Giải thích:
+Explanation:
 
-1. `ArrayList` lưu các phần tử theo thứ tự chèn, có cả hai lần xuất hiện của `"Lan"`. `List.copyOf` giữ cả hai.
-2. `LinkedHashSet` bỏ phần tử trùng và giữ thứ tự chèn từ dữ liệu nguồn; danh sách tạo từ nó có `[Lan, An]`.
-3. `ArrayDeque` trong ví dụ duyệt theo thứ tự của các thao tác `addLast`; List kết quả chứa hai phần tử cùng thứ tự.
-4. Không có câu lệnh nào lấy dữ liệu ra khỏi queue hoặc sửa các collection nguồn.
+1. `ArrayList` stores elements in insertion order, including both occurrences of `"Lan"`. `List.copyOf` keeps both.
+2. `LinkedHashSet` removes duplicates and preserves insertion order from the source data; the list created from it has `[Lan, An]`.
+3. `ArrayDeque` in the example iterates in the order of the `addLast` operations; the resulting List contains the two elements in the same order.
+4. None of the statements dequeue elements from the queue or modify the source collections.
 
-**Quy tắc:** `List.copyOf` bảo toàn *thứ tự lặp của Collection*, không “sửa” thứ tự vốn không được bảo đảm. Nếu thứ tự là một phần hợp đồng ứng dụng, hãy chọn collection nguồn có thứ tự được định nghĩa hoặc sắp xếp trước khi sao chép.
+**Rule:** `List.copyOf` preserves *the iteration order of the Collection*, rather than "fixing" an order that is not guaranteed. If order is part of the application contract, choose a source collection with a defined order or sort before copying.
 
-## 6. Chương trình generic: `var` và kiểu đích khác nhau thế nào?
+## 6. Generic Program: How Do `var` and Target Types Differ?
 
-Tạo **`CopyOfGenericDemo.java`**:
+Create **`CopyOfGenericDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -305,7 +305,7 @@ public class CopyOfGenericDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CopyOfGenericDemo.java
@@ -322,11 +322,11 @@ numbers=[1, 2, 3, 4]
 wildcard=[1, 2, 3, 4]
 ```
 
-Cần phân biệt **hai giai đoạn tạo bản sao**. `inferred` và `widened` được tạo *trước* `source.add(4)`, nên không có phần tử `4`; `asNumbers` và `fromWildcard` được tạo *sau*, nên có `4`.
+You need to distinguish **two copy creation stages**. `inferred` and `widened` are created *before* `source.add(4)`, so they do not have element `4`; `asNumbers` and `fromWildcard` are created *after*, so they have `4`.
 
-Điều quan trọng hơn stdout là **kiểu biên dịch**:
+More important than stdout is the **compile-time type**:
 
-| Biến | Kiểu tĩnh |
+| Variable | Static type |
 | --- | --- |
 | `source` | `Collection<Integer>` |
 | `inferred` | `List<Integer>` |
@@ -335,47 +335,47 @@ Cần phân biệt **hai giai đoạn tạo bản sao**. `inferred` và `widened
 | `asNumbers` | `List<Number>` |
 | `fromWildcard` | `List<? extends Number>` |
 
-Bạn có thể dùng hover trong IDE hoặc JShell `/vars` để kiểm tra các kiểu. Hai danh sách cùng in ra những số như nhau **không có nghĩa** hai biến có cùng generic type; generics được kiểm tra lúc biên dịch, còn thông tin tham số kiểu không làm đổi giá trị phần tử được in ra.
+You can use hover in your IDE or JShell `/vars` to inspect the types. Two lists printing the same numbers **does not mean** the two variables have the same generic type; generics are checked at compile time, and type argument information does not change the printed element values.
 
-## 7. Những bảo đảm và giới hạn của kết quả `List.copyOf`
+## 7. Guarantees and Limitations of the `List.copyOf` Result
 
-### 7.1. Danh sách kết quả không cho phép sửa
+### 7.1. The Resulting List Cannot Be Modified
 
-`List.copyOf` trả `List<E>` không hỗ trợ các thao tác thay đổi danh sách, như `add`, `remove`, `clear`, `set`. Chúng gây `UnsupportedOperationException` lúc chạy.
+`List.copyOf` returns a `List<E>` that does not support list-modifying operations such as `add`, `remove`, `clear`, and `set`. They throw `UnsupportedOperationException` at runtime.
 
 ```java
 var snapshot = java.util.List.copyOf(
         java.util.List.of("A", "B"));
-// snapshot.add("C"); // Biên dịch được nếu gọi trên List<String>, nhưng ném
-// UnsupportedOperationException khi chạy.
+// snapshot.add("C"); // Compiles if called on List<String>, but throws
+// UnsupportedOperationException at runtime.
 ```
 
-Đừng nhầm điều này với việc biến là `final`. `final` chỉ giới hạn gán lại biến; tính không cho sửa nội dung danh sách xuất phát từ **hợp đồng của danh sách trả về**, bất kể khai báo `var` hay `List<String>`.
+Do not confuse this with a variable being `final`. `final` only restricts reassigning the variable; the unmodifiability of the list's contents comes from **the contract of the returned list**, regardless of whether it is declared with `var` or `List<String>`.
 
-### 7.2. Các phần tử `null` và nguồn `null` đều bị từ chối
+### 7.2. Both `null` Elements and a `null` Source Are Rejected
 
-`List.copyOf` không chấp nhận collection đầu vào `null` và không cho phần tử `null` trong collection. Ví dụ:
+`List.copyOf` does not accept a `null` input collection and does not allow `null` elements inside the collection. Example:
 
 ```java
 var listWithNull = java.util.Arrays.asList("A", null);
 // var copied = java.util.List.copyOf(listWithNull);
-// Khi thực thi sẽ ném NullPointerException.
+// At runtime, this will throw NullPointerException.
 ```
 
-Không sửa một dữ liệu nullable bằng cách cast hoặc ép generic type rồi gọi `copyOf`; phải quyết định hợp đồng: loại `null`, thay giá trị phù hợp, hoặc dùng cấu trúc/API cho phép `null` nếu nghiệp vụ thực sự cần.
+Do not try to fix nullable data by casting or forcing generic types before calling `copyOf`; you must decide the contract: filter out `null`, substitute an appropriate value, or use a structure/API that allows `null` if the business logic genuinely requires it.
 
-### 7.3. Thay đổi cấu trúc nguồn sau khi sao chép không phản ánh sang kết quả
+### 7.3. Structural Changes to the Source After Copying Are Not Reflected in the Result
 
-Với `ArrayList` hay các mutable collection, sau `List.copyOf`, thêm/xóa/thay vị trí phần tử ở nguồn không tự cập nhật vào danh sách kết quả. Điều này cho phép xây dựng **defensive snapshot** của các tham chiếu phần tử hiện có tại lúc sao chép.
+For `ArrayList` or other mutable collections, after `List.copyOf`, adding, removing, or replacing element positions in the source does not automatically update the resulting list. This enables building a **defensive snapshot** of the element references present at the time of copying.
 
-Tuy nhiên, nếu một collection bị sửa **đồng thời trong chính lúc** đang sao chép, không được giả định `copyOf` tạo ra một “ảnh chụp nguyên tử” với bảo đảm đồng bộ. Đảm bảo thread-safety/snapshot đồng nhất là trách nhiệm của cách phối hợp truy cập nguồn.
+However, if a collection is modified **concurrently at the exact time** it is being copied, do not assume `copyOf` creates an "atomic snapshot" with synchronization guarantees. Ensuring thread safety or a consistent snapshot is the responsibility of how access to the source is coordinated.
 
-### 7.4. `List.copyOf` là bản sao nông (shallow), không deep copy
+### 7.4. `List.copyOf` Is a Shallow Copy, Not a Deep Copy
 
-Danh sách kết quả giữ **các đối tượng phần tử** được đọc từ nguồn; nó không tự tạo bản sao sâu của từng đối tượng. Nếu phần tử là mutable, thay đổi chính đối tượng có thể quan sát được qua danh sách kết quả.
+The resulting list holds **the element objects** read from the source; it does not automatically create deep copies of each object. If an element is mutable, modifications to the object itself can be observed through the resulting list.
 
 ```java
-// Đoạn minh họa bên trong method:
+// Illustrative snippet inside a method:
 var element = new StringBuilder("draft");
 var snapshot = java.util.List.copyOf(
         java.util.List.of(element));
@@ -384,51 +384,51 @@ element.append("-edited");
 System.out.println(snapshot.get(0)); // draft-edited
 ```
 
-`snapshot` không hỗ trợ `set(0, ...)`, nhưng đối tượng `StringBuilder` trong phần tử vẫn được sửa bên ngoài. Do đó “unmodifiable list” **không đồng nghĩa** “toàn bộ đồ thị đối tượng bất biến”. Với phần tử mutable, nếu cần bất biến sâu hoặc an toàn luồng, hãy thiết kế kiểu phần tử, sao chép hoặc đồng bộ phù hợp.
+`snapshot` does not support `set(0, ...)`, yet the `StringBuilder` object inside the element is still modified externally. Therefore "unmodifiable list" **does not mean** "the entire object graph is immutable." For mutable elements, if deep immutability or thread safety is needed, design the element type, copying, or synchronization appropriately.
 
-### 7.5. Không dựa vào danh tính implementation hoặc `==`
+### 7.5. Do Not Rely on Implementation Identity or `==`
 
-Một số implementation có thể tái sử dụng đối tượng List nguồn nếu nó đã đáp ứng hợp đồng không cho sửa. API không bảo đảm mọi lần gọi `copyOf` đều tạo một object mới, hoặc luôn trả về đúng cùng instance. Tránh viết:
+Some implementations may reuse the source List object if it already satisfies the unmodifiable contract. The API does not guarantee that every call to `copyOf` creates a new object, or always returns the exact same instance. Avoid writing:
 
 ```java
-// Không dựa vào kết quả so sánh danh tính:
+// Do not rely on identity comparison results:
 var source = java.util.List.of("A");
 var copied = java.util.List.copyOf(source);
-// boolean sameObject = source == copied; // Không dùng làm hợp đồng
+// boolean sameObject = source == copied; // Do not use as a contract
 ```
 
-Khi cần so nội dung, dùng `equals`. Khi cần đảm bảo tính độc lập của các đối tượng phần tử mutable, phải xử lý riêng chứ không dựa vào việc danh sách trả về có identity khác.
+When you need to compare contents, use `equals`. When you need to guarantee independence of mutable element objects, handle that separately rather than relying on whether the returned list has a different identity.
 
-## 8. So sánh với những API Collection còn dùng hiện nay
+## 8. Comparison with Collection APIs Still Used Today
 
-| Cách tạo | Đầu vào | Sửa danh sách kết quả? | Ghi chú |
+| Creation approach | Input | Modify resulting list? | Notes |
 | --- | --- | --- | --- |
-| `List.copyOf(collection)` | Một `Collection<? extends E>` | Không | Giữ thứ tự iterator; từ chối `null`; bản sao nông |
-| `List.of(e1, e2, ...)` | Các phần tử hoặc varargs | Không | Không nhận `null`; không có nghĩa là sao chép từ Collection |
-| `new ArrayList<>(collection)` | Một `Collection<? extends E>` | Có | Danh sách mới mutable, có thể chứa `null` nếu nguồn cho phép |
-| `Collections.unmodifiableList(list)` | Một `List<? extends E>` phù hợp | Không qua view | Trả **view không cho sửa**, có thể phản ánh thay đổi từ List nền |
-| `stream.toList()` | Một `Stream<E>` (Java 16+) | Không | Terminal operation, có thể chứa `null` |
-| `Collectors.toUnmodifiableList()` | Collector cho Stream (Java 10+) | Không | Từ chối phần tử `null`, dùng trong `collect` |
+| `List.copyOf(collection)` | A `Collection<? extends E>` | No | Preserves iterator order; rejects `null`; shallow copy |
+| `List.of(e1, e2, ...)` | Elements or varargs | No | Rejects `null`; does not mean copying from a Collection |
+| `new ArrayList<>(collection)` | A `Collection<? extends E>` | Yes | New mutable list, can contain `null` if source allows |
+| `Collections.unmodifiableList(list)` | A suitable `List<? extends E>` | Not via the view | Returns an **unmodifiable view**, which can reflect changes from the backing List |
+| `stream.toList()` | A `Stream<E>` (Java 16+) | No | Terminal operation, can contain `null` |
+| `Collectors.toUnmodifiableList()` | Collector for Stream (Java 10+) | No | Rejects `null` elements, used in `collect` |
 
-### 8.1. `List.of(sourceCollection)` không đồng nghĩa `List.copyOf(sourceCollection)`
+### 8.1. `List.of(sourceCollection)` Does Not Mean `List.copyOf(sourceCollection)`
 
-Ví dụ:
+Example:
 
 ```java
 var source = java.util.List.of("A", "B");
 
 var nested = java.util.List.of(source);
-// nested: List<List<String>> — một phần tử là toàn bộ source
+// nested: List<List<String>> — a single element which is the entire source
 
 var copied = java.util.List.copyOf(source);
-// copied: List<String> — hai phần tử "A" và "B"
+// copied: List<String> — two elements "A" and "B"
 ```
 
-`List.of` nhận **các phần tử**; khi bạn truyền một đối tượng `List` làm một đối số, nó tạo danh sách gồm chính đối tượng List đó (một phần tử). `List.copyOf` nhận một **Collection nguồn** và đưa *từng phần tử của collection* vào kết quả. Hai cách có ý nghĩa khác nhau.
+`List.of` takes **elements**; when you pass a `List` object as a single argument, it creates a list containing that `List` object itself (one element). `List.copyOf` takes a **source Collection** and puts *each element of the collection* into the result. The two approaches have different meanings.
 
-### 8.2. `Collections.unmodifiableList` là view; `copyOf` dùng khi cần snapshot
+### 8.2. `Collections.unmodifiableList` Is a View; `copyOf` Is Used When a Snapshot Is Needed
 
-Giả sử:
+Suppose:
 
 ```java
 var mutable = new java.util.ArrayList<>(
@@ -437,17 +437,17 @@ var view = java.util.Collections.unmodifiableList(mutable);
 var snapshot = java.util.List.copyOf(mutable);
 mutable.add("C");
 
-// view chứa [A, B, C]
-// snapshot chứa [A, B]
+// view contains [A, B, C]
+// snapshot contains [A, B]
 ```
 
-Đây là khác biệt thiết kế quan trọng khi nhận dữ liệu đầu vào từ code khác. `Collections.unmodifiableList` vẫn là API hợp lệ hiện nay, nhưng một **view** phụ thuộc nguồn bên dưới; nếu muốn giao một danh sách độc lập với thao tác thêm/xóa sau đó, `copyOf` thường dễ diễn đạt hợp đồng hơn.
+This is an important design distinction when receiving input data from other code. `Collections.unmodifiableList` is still a valid API today, but it is a **view** dependent on the underlying source; if you want to hand over a list independent of later additions/removals, `copyOf` usually expresses the contract more clearly.
 
-`new ArrayList<>(source)` cũng tạo bản sao cấu trúc lúc tạo, nhưng cho phép sửa nội dung danh sách kết quả. Hãy chọn dựa vào nhu cầu sử dụng, không dùng `copyOf` khi thực sự cần thêm/xóa phần tử về sau.
+`new ArrayList<>(source)` also creates a structural copy at creation time, but allows modifying the contents of the resulting list. Choose based on usage needs; do not use `copyOf` when you genuinely need to add/remove elements later.
 
-## 9. Chương trình thực hành về snapshot, null và shallow copy
+## 9. Hands-On Program on Snapshots, `null`, and Shallow Copies
 
-Tạo tệp **`CopySemanticsDemo.java`**:
+Create the file **`CopySemanticsDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -488,7 +488,7 @@ public class CopySemanticsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 CopySemanticsDemo.java
@@ -506,17 +506,17 @@ null-element=blocked
 shared-object=draft-edited
 ```
 
-Ba thông điệp cần nhớ từ ví dụ:
+Three takeaways to remember from the example:
 
-1. **Snapshot cấu trúc:** thêm `"C"` vào nguồn không ảnh hưởng danh sách `snapshot`.
-2. **Hợp đồng API:** sửa trực tiếp danh sách kết quả và sao chép nguồn chứa `null` đều bị từ chối bằng ngoại lệ rõ ràng.
-3. **Shallow copy:** đối tượng `StringBuilder` bị sửa vẫn hiển thị trạng thái mới qua danh sách chứa tham chiếu đến nó.
+1. **Structural snapshot:** adding `"C"` to the source does not affect the `snapshot` list.
+2. **API contract:** directly modifying the resulting list and copying a source containing `null` are both rejected with clear exceptions.
+3. **Shallow copy:** the modified `StringBuilder` object still displays its new state through the list holding a reference to it.
 
-## 10. Dùng `List.copyOf` ở ranh giới API/constructor
+## 10. Using `List.copyOf` at API/Constructor Boundaries
 
-Một công dụng thực tế là **defensive copy** của đầu vào khi tạo đối tượng không muốn lộ collection mutable ra bên ngoài. Với Java 17+, có thể dùng `record` và compact constructor.
+A practical use is **defensive copying** of inputs when creating objects that should not expose a mutable collection externally. With Java 17+, you can use a `record` and a compact constructor.
 
-Tạo **`PolicyCopyDemo.java`**:
+Create **`PolicyCopyDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -542,7 +542,7 @@ public class PolicyCopyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 PolicyCopyDemo.java
@@ -556,43 +556,43 @@ source=[READ, WRITE, ADMIN]
 policy=[READ, WRITE]
 ```
 
-Trong compact constructor của record, tham số `roles` được gán bằng danh sách trả về từ `List.copyOf`; trường của record được khởi tạo từ tham số đó sau phần thân constructor. Vì vậy thêm role vào `sourceRoles` không đổi `policy.roles()`.
+In the record's compact constructor, the `roles` parameter is assigned the list returned by `List.copyOf`; the record's field is initialized from that parameter after the constructor body. Therefore adding a role to `sourceRoles` does not change `policy.roles()`.
 
-Lợi ích:
+Benefits:
 
-- Bảo vệ cấu trúc danh sách lưu trong đối tượng khỏi việc caller thêm/xóa phần tử bằng tham chiếu nguồn.
-- Không cho người gọi `policy.roles().add(...)` sửa danh sách được trả về.
-- Từ chối `null` trong danh sách role hoặc chính đối số `roles` ngay khi tạo bản sao.
-- Dùng kiểu interface `List<String>` làm hợp đồng, không phụ thuộc lớp cụ thể của danh sách nguồn.
+- Protects the structure of the list stored in the object from callers adding/removing elements via the source reference.
+- Prevents callers invoking `policy.roles().add(...)` from modifying the returned list.
+- Rejects `null` in the roles list or the `roles` argument itself immediately when creating the copy.
+- Uses the `List<String>` interface type as the contract, without depending on the concrete class of the source list.
 
-**Giới hạn:** Ví dụ dùng phần tử `String` là immutable. Nếu đối tượng chứa `List<MutableRole>`, `List.copyOf` sẽ vẫn giữ tham chiếu đến từng `MutableRole`. Khi cần bảo vệ nội dung sâu của các phần tử, phải thiết kế và sao chép riêng.
+**Limitation:** The example uses `String` elements, which are immutable. If the object holds a `List<MutableRole>`, `List.copyOf` will still keep references to each `MutableRole`. When deep protection of element contents is needed, you must design and copy them separately.
 
-## 11. Lỗi thường gặp khi đọc signature và chọn source
+## 11. Common Mistakes When Reading the Signature and Choosing a Source
 
-| Lỗi/nhầm lẫn | Nguyên nhân và cách sửa |
+| Mistake / misconception | Cause and fix |
 | --- | --- |
-| “`copyOf` chỉ nhận `List<E>`.” | Sai: tham số là `Collection<? extends E>`; `Set`, `Queue` cũng hợp lệ |
-| “`List<Integer>` là `List<Number>` vì `Integer extends Number`.” | Sai do generic invariance; dùng `List<Number> result = List.copyOf(integerSource)` khi muốn danh sách kết quả kiểu Number |
-| “Dùng `var` với wildcard luôn tạo `List<Number>`.” | Sai: từ `Collection<? extends Number>`, `var copy = List.copyOf(source)` suy luận `List<? extends Number>` |
-| “`copyOf` chuyển kiểu mọi phần tử về `E`.” | Không: type inference không ép/chuyển giá trị runtime |
-| “`copyOf` tự sắp xếp Set.” | Không: giữ iterator order của nguồn; chọn ordered collection nếu cần thứ tự |
-| “`copyOf` loại trùng trong List.” | Không: các phần tử trùng của List được giữ; Set loại trùng theo quy tắc của Set trước đó |
-| “Danh sách không cho sửa thì phần tử cũng bất biến.” | Sai: bản sao nông, đối tượng mutable vẫn có thể thay đổi |
-| “`copyOf` cho phép `null` vì Collection cho phép.” | Không: nguồn/phần tử `null` gây `NullPointerException` |
-| “`List.of(existingList)` sao chép các phần tử.” | Không: là List chứa một phần tử List, khác `List.copyOf(existingList)` |
-| “`Collections.unmodifiableList` tạo snapshot.” | Không: là view nên có thể phản ánh thay đổi của List nền |
-| “`copyOf` luôn cấp phát instance mới.” | Không có bảo đảm danh tính như vậy; đừng so sánh `==` để dựa vào nó |
-| “Đầu vào đã typed là `Iterable<E>` thì gọi thẳng `copyOf` được.” | Chữ ký cần `Collection`; phải có kiểu/đối tượng phù hợp hoặc chuyển đổi |
+| "`copyOf` only accepts `List<E>`." | False: the parameter is `Collection<? extends E>`; `Set` and `Queue` are also valid |
+| "`List<Integer>` is a `List<Number>` because `Integer extends Number`." | False due to generic invariance; use `List<Number> result = List.copyOf(integerSource)` when you want a resulting list of type `Number` |
+| "Using `var` with a wildcard always produces `List<Number>`." | False: from `Collection<? extends Number>`, `var copy = List.copyOf(source)` infers `List<? extends Number>` |
+| "`copyOf` converts every element to `E`." | No: type inference does not cast/convert runtime values |
+| "`copyOf` sorts a Set automatically." | No: it preserves the source's iterator order; choose an ordered collection if order is needed |
+| "`copyOf` removes duplicates in a List." | No: duplicate elements of a List are kept; a Set removes duplicates according to the Set's rules beforehand |
+| "If the list is unmodifiable, its elements are also immutable." | False: it is a shallow copy, so mutable objects can still be changed |
+| "`copyOf` allows `null` because Collection allows it." | No: a `null` source or element throws `NullPointerException` |
+| "`List.of(existingList)` copies the elements." | No: that creates a List containing one List element, unlike `List.copyOf(existingList)` |
+| "`Collections.unmodifiableList` creates a snapshot." | No: it is a view and can reflect changes to the backing List |
+| "`copyOf` always allocates a new instance." | There is no such identity guarantee; do not use `==` to rely on it |
+| "An input typed as `Iterable<E>` can be passed directly to `copyOf`." | The signature requires `Collection`; you need a compatible type/object or a conversion |
 
-### 11.1. Một số lỗi biên dịch mẫu
+### 11.1. Sample Compile Errors
 
-Các dòng chú thích sau **không phải chương trình chạy độc lập**:
+The following commented lines **are not a standalone runnable program**:
 
 ```java
 java.util.Map<String, Integer> map =
         java.util.Map.of("a", 1);
 
-// java.util.List.copyOf(map); // Map không phải Collection
+// java.util.List.copyOf(map); // Map is not a Collection
 var values = java.util.List.copyOf(map.values()); // List<Integer>
 
 var numbers = java.util.List.of(1, 2);
@@ -600,36 +600,36 @@ var numbers = java.util.List.of(1, 2);
 java.util.List<Number> valid = java.util.List.copyOf(numbers);
 
 // var streamCopy = java.util.List.copyOf(numbers.stream());
-// Stream không implement Collection
+// Stream does not implement Collection
 var streamResult = numbers.stream().toList(); // List<Integer>
 ```
 
-Với các ví dụ có `var`, kiểu kết quả được suy luận từ initializer; dùng IDE hover hoặc `javac` để đọc lỗi thay vì suy đoán.
+For examples with `var`, the resulting type is inferred from the initializer; use IDE hover or `javac` to read errors rather than guessing.
 
-## 12. Hiệu năng và an toàn khi dùng Collection lớn
+## 12. Performance and Safety with Large Collections
 
-`List.copyOf` phải tạo kết quả biểu diễn các phần tử hiện tại của collection, trừ trường hợp implementation có thể tái sử dụng một List không cho sửa phù hợp. **Không giả định luôn tạo mới hoặc luôn tái sử dụng**.
+`List.copyOf` must produce a result representing the collection's current elements, unless the implementation can reuse a suitable unmodifiable List. **Do not assume it always creates a new instance or always reuses one**.
 
-- Sao chép một collection lớn có chi phí duyệt/chuẩn bị dữ liệu; cân nhắc khi gọi nhiều lần trong đường xử lý nóng.
-- Không dựa vào chi tiết lớp implementation của kết quả (ví dụ ép về `ArrayList`); chỉ dựa vào hợp đồng `List<E>`.
-- Trong môi trường nhiều thread, không cho rằng `copyOf` tự khóa nguồn mutable và chụp snapshot nguyên tử. Phối hợp truy cập hoặc tạo dữ liệu ổn định trước khi sao chép khi cần tính nhất quán.
-- Danh sách không cho sửa không làm cho một phần tử mutable trở nên thread-safe.
-- Nguồn có thứ tự không được bảo đảm sẽ làm kết quả có thứ tự tùy nguồn; khi ứng dụng cần thứ tự xác định, hãy áp dụng quy tắc sort hoặc chọn collection duy trì thứ tự ngay từ đầu.
+- Copying a large collection has iteration and data-preparation overhead; consider this when calling it repeatedly on hot paths.
+- Do not rely on the concrete implementation class of the result (such as casting to `ArrayList`); rely only on the `List<E>` contract.
+- In multithreaded environments, do not assume `copyOf` automatically locks a mutable source and takes an atomic snapshot. Coordinate access or build stable data before copying when consistency is needed.
+- An unmodifiable list does not make a mutable element thread-safe.
+- A source with no guaranteed order will produce a result whose order depends on the source; when the application needs deterministic order, apply a sort rule or choose an order-preserving collection from the start.
 
-Đây là các điểm thiết kế và đo đạc của ứng dụng hiện đại; không cần dựa vào chi tiết triển khai JVM của một phiên bản cụ thể.
+These are design and measurement considerations in modern applications; there is no need to rely on JVM implementation details of a specific version.
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-**Bài 1 — Đọc generic.** Với:
+**Exercise 1 — Reading generics.** Given:
 
 ```java
 java.util.Collection<Integer> source = java.util.List.of(1, 2);
 java.util.List<Number> copied = java.util.List.copyOf(source);
 ```
 
-Vì sao hợp lệ? **Đáp án:** đặt `E = Number`; `Collection<Integer>` tương thích với `Collection<? extends Number>`. Danh sách kết quả có kiểu `List<Number>` và chứa hai giá trị số ban đầu.
+Why is this valid? **Answer:** setting `E = Number`, `Collection<Integer>` is compatible with `Collection<? extends Number>`. The resulting list has type `List<Number>` and contains the two original numeric values.
 
-**Bài 2 — Suy luận bằng `var`.**
+**Exercise 2 — Inference with `var`.**
 
 ```java
 java.util.Collection<? extends Number> source =
@@ -637,9 +637,9 @@ java.util.Collection<? extends Number> source =
 var copied = java.util.List.copyOf(source);
 ```
 
-Kiểu của `copied`? **Đáp án:** `List<? extends Number>`. Biến có thể đọc phần tử như `Number`; không gán trực tiếp nó cho `List<Number>`. Nếu cần `List<Number>`, dùng kiểu đích rõ lúc gọi `copyOf`.
+What is the type of `copied`? **Answer:** `List<? extends Number>`. The variable can read elements as `Number`; you cannot assign it directly to `List<Number>`. If `List<Number>` is needed, provide an explicit target type when calling `copyOf`.
 
-**Bài 3 — Nguồn Set và thứ tự.**
+**Exercise 3 — Set source and order.**
 
 ```java
 var names = new java.util.LinkedHashSet<>(
@@ -647,11 +647,11 @@ var names = new java.util.LinkedHashSet<>(
 var output = java.util.List.copyOf(names);
 ```
 
-`output` là gì? **Đáp án:** `List<String>` chứa `[A, B]`. Set đã loại trùng, LinkedHashSet giữ thứ tự chèn; `copyOf` không tự loại trùng hoặc sắp xếp.
+What is `output`? **Answer:** `List<String>` containing `[A, B]`. The Set already removed duplicates and `LinkedHashSet` preserved insertion order; `copyOf` does not deduplicate or sort by itself.
 
-**Bài 4 — Nguồn Map.** Vì sao `List.copyOf(map)` sai nhưng `List.copyOf(map.values())` có thể hợp lệ? **Đáp án:** `Map` không phải `Collection`; `values()` trả một Collection các giá trị. Thứ tự duyệt tùy hợp đồng của implementation Map.
+**Exercise 4 — Map source.** Why is `List.copyOf(map)` invalid while `List.copyOf(map.values())` can be valid? **Answer:** `Map` is not a `Collection`; `values()` returns a `Collection` of values. Iteration order depends on the contract of the Map implementation.
 
-**Bài 5 — Mutable source.**
+**Exercise 5 — Mutable source.**
 
 ```java
 var source = new java.util.ArrayList<>(
@@ -660,9 +660,9 @@ var copy = java.util.List.copyOf(source);
 source.add("c");
 ```
 
-`copy` và `source` lần lượt là gì? **Đáp án:** `copy` có `[a, b]`; `source` có `[a, b, c]`. Không thể sửa `copy` bằng `add`.
+What are `copy` and `source` respectively? **Answer:** `copy` has `[a, b]`; `source` has `[a, b, c]`. You cannot modify `copy` using `add`.
 
-**Bài 6 — Phần tử mutable.**
+**Exercise 6 — Mutable element.**
 
 ```java
 var buffer = new StringBuilder("a");
@@ -671,9 +671,9 @@ var copy = java.util.List.copyOf(
 buffer.append("b");
 ```
 
-`copy.get(0).toString()` là gì? **Đáp án:** `"ab"`. `copyOf` là bản sao nông, vẫn chia sẻ đối tượng `StringBuilder`.
+What is `copy.get(0).toString()`? **Answer:** `"ab"`. `copyOf` is a shallow copy and still shares the `StringBuilder` object.
 
-**Bài 7 — So sánh factory.**
+**Exercise 7 — Comparing factories.**
 
 ```java
 var source = java.util.List.of("A", "B");
@@ -681,21 +681,21 @@ var a = java.util.List.of(source);
 var b = java.util.List.copyOf(source);
 ```
 
-Kiểu và nội dung? **Đáp án:** `a` có kiểu `List<List<String>>` và một phần tử chính là `source`; `b` có kiểu `List<String>` chứa hai chuỗi `A`, `B`.
+What are their types and contents? **Answer:** `a` has type `List<List<String>>` with one element being `source` itself; `b` has type `List<String>` containing the two strings `A` and `B`.
 
-## 14. Checklist áp dụng trong dự án
+## 14. Project Adoption Checklist
 
-Trước khi dùng `List.copyOf`, tự kiểm tra:
+Before using `List.copyOf`, check:
 
-1. **Nguồn có phải `Collection`?** Nếu là Map/Stream/array/Iterable, chọn cách chuyển dữ liệu hợp lý.
-2. **Kiểu phần tử là gì?** Xác định `E`, nguồn `? extends E` và kiểu của biến trả về; lưu ý khác biệt giữa `var` và kiểu đích tường minh.
-3. **Có thể có `null` không?** Nếu có, cân nhắc hợp đồng dữ liệu thay vì trông chờ copyOf chấp nhận.
-4. **Thứ tự có quan trọng không?** Đừng dựa vào thứ tự của Set/Map không có bảo đảm.
-5. **Có cần sửa danh sách sau đó không?** Nếu cần, dùng một collection mutable phù hợp, chẳng hạn `new ArrayList<>(source)`.
-6. **Có cần snapshot hay chỉ read-only view?** `copyOf` thích hợp khi muốn tránh thay đổi về cấu trúc nguồn sau đó.
-7. **Phần tử có mutable không?** Nếu có, `copyOf` chưa tạo bất biến sâu.
-8. **Nguồn có bị truy cập/sửa đồng thời không?** Không tự coi `copyOf` là cơ chế đồng bộ hóa.
-9. **Có đang phụ thuộc danh tính object hoặc lớp triển khai không?** Tránh `==` và cast implementation.
-10. **Ví dụ có được biên dịch theo JDK dự án không?** Java 17+ chạy toàn bộ các chương trình hoàn chỉnh ở trên; `Stream.toList()` yêu cầu Java 16 trở lên.
+1. **Is the source a `Collection`?** If it is a Map/Stream/array/Iterable, choose an appropriate way to convert the data.
+2. **What is the element type?** Determine `E`, the `? extends E` source, and the return variable's type; note the difference between `var` and an explicit target type.
+3. **Can `null` be present?** If so, consider the data contract rather than expecting `copyOf` to accept it.
+4. **Does order matter?** Do not rely on the order of Sets/Maps that provide no ordering guarantee.
+5. **Does the list need to be modified later?** If so, use an appropriate mutable collection, such as `new ArrayList<>(source)`.
+6. **Do you need a snapshot or just a read-only view?** `copyOf` is suitable when you want to avoid subsequent structural changes from the source.
+7. **Are the elements mutable?** If so, `copyOf` does not provide deep immutability.
+8. **Is the source accessed/modified concurrently?** Do not treat `copyOf` as a synchronization mechanism.
+9. **Are you relying on object identity or the implementation class?** Avoid `==` and casting to an implementation.
+10. **Do the examples compile under the project's JDK?** Java 17+ runs all the complete programs above; `Stream.toList()` requires Java 16 or later.
 
-**Ghi nhớ:** `List.copyOf` có chữ ký `<E> List<E> copyOf(Collection<? extends E>)` để nhận nhiều loại nguồn `Collection` an toàn kiểu. Nó trả một `List` không cho sửa và không chứa `null`, theo thứ tự iterator nguồn, với các tham chiếu phần tử được sao chép nông. Đọc đúng generic type, chọn nguồn có thứ tự phù hợp và hiểu ranh giới giữa snapshot cấu trúc với tính mutable của phần tử là nền tảng để sử dụng API này chính xác.
+**Remember:** `List.copyOf` has the signature `<E> List<E> copyOf(Collection<? extends E>)` to accept many kinds of `Collection` sources in a type-safe manner. It returns an unmodifiable `List` without `null`s, in the source's iterator order, with element references shallow-copied. Reading the generic type correctly, choosing a source with appropriate ordering, and understanding the boundary between a structural snapshot and element mutability are the foundation for using this API accurately.

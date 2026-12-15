@@ -1,21 +1,21 @@
-# Phân biệt equality theo giá trị và identity của instance record
+# Distinguishing Value Equality from Record Instance Identity
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record được thiết kế để biểu diễn dữ liệu bằng các component có tên và có thể tự sinh `equals(Object)`, `hashCode()` và `toString()`. Với `equals` mặc định, hai record cùng lớp và có các component bằng nhau được xem là bằng nhau về **giá trị**. Tuy nhiên, record vẫn là đối tượng Java: mỗi instance vẫn có **identity** riêng và toán tử `==` vẫn kiểm tra hai tham chiếu có trỏ đến đúng cùng một đối tượng hay không.
+Records are designed to represent data via named components and automatically generate `equals(Object)`, `hashCode()`, and `toString()`. Under the default `equals`, two records of the same class with equal components are considered equal by **value**. However, a record is still a Java object: each instance still has its own **identity**, and the `==` operator still checks whether two references point to the exact same object.
 
-Phân biệt hai khái niệm này giúp chọn đúng cách so sánh, tránh lỗi khi dùng record trong collection, và hiểu những API cố ý làm việc theo identity như `IdentityHashMap` hoặc `System.identityHashCode`.
+Distinguishing these two concepts helps choose the right comparison method, avoid bugs when using records in collections, and understand APIs that intentionally operate on identity such as `IdentityHashMap` or `System.identityHashCode`.
 
-## 1. Value equality và object identity là gì?
+## 1. What Are Value Equality and Object Identity?
 
-Hai khái niệm trả lời hai câu hỏi khác nhau:
+The two concepts answer two different questions:
 
-- **Value equality (bằng nhau theo giá trị):** hai đối tượng có đại diện cho cùng dữ liệu theo quy tắc `equals` hay không?
-- **Object identity (đồng nhất đối tượng):** hai biến tham chiếu có cùng trỏ đến một instance cụ thể hay không?
+- **Value equality:** do two objects represent the same data according to the `equals` rule?
+- **Object identity:** do two reference variables point to the exact same specific instance?
 
-Ví dụ:
+Example:
 
 ```java
 record Point(int x, int y) {}
@@ -31,9 +31,9 @@ System.out.println(first == alias);       // true
 System.out.println(first.equals(alias));  // true
 ```
 
-`first` và `second` là hai instance được tạo độc lập. Chúng không đồng nhất vì hai tham chiếu khác nhau, nhưng bằng nhau theo giá trị vì cùng lớp record `Point` và cùng component `x`, `y`. `alias` chỉ là một tham chiếu khác cùng trỏ đến instance của `first`, nên cả identity và value equality đều đúng.
+`first` and `second` are two independently created instances. They are not identical because the two references differ, yet they are equal by value because they share the record class `Point` and equal `x`, `y` components. `alias` is simply another reference pointing to `first`'s instance, so both identity and value equality are true.
 
-Có thể mô tả bằng hình dung sau:
+This can be visualized as follows:
 
 ```text
 first  ─────┐
@@ -46,16 +46,16 @@ A == B          : false
 A.equals(B)     : true
 ```
 
-Hai đối tượng có cùng nội dung không có nghĩa chúng là một đối tượng.
+Two objects having the same content does not mean they are the same object.
 
-## 2. `==` và `equals` có vai trò khác nhau
+## 2. `==` and `equals` Have Different Roles
 
-Đối với kiểu tham chiếu:
+For reference types:
 
-- `a == b` kiểm tra hai tham chiếu có cùng chỉ đến một đối tượng hay không.
-- `a.equals(b)` gọi phương thức `equals` của đối tượng bên trái để kiểm tra bình đẳng theo hợp đồng của lớp đó.
+- `a == b` checks whether two references point to the exact same object.
+- `a.equals(b)` calls the `equals` method of the left-hand object to check equality under that class's contract.
 
-Với record không ghi đè `equals`, compiler cung cấp implementation so sánh cùng lớp record và các component. Vì vậy record mặc định phù hợp với cách so sánh theo giá trị:
+For a record that does not override `equals`, the compiler provides an implementation comparing the record class and components. Hence records default to value-based comparison:
 
 ```java
 record UserId(String value) {}
@@ -64,23 +64,23 @@ UserId idFromRequest = new UserId("u-100");
 UserId idFromDatabase = new UserId("u-100");
 
 if (idFromRequest.equals(idFromDatabase)) {
-    System.out.println("Cùng mã người dùng");
+    System.out.println("Same user ID");
 }
 
 if (idFromRequest == idFromDatabase) {
-    System.out.println("Cùng một instance");
+    System.out.println("Same instance");
 } else {
-    System.out.println("Hai instance riêng biệt");
+    System.out.println("Two separate instances");
 }
 ```
 
-Trong ứng dụng nghiệp vụ, hai ID được tạo từ hai nguồn khác nhau thường cần được so sánh theo giá trị. Dùng `==` trong tình huống đó sẽ cho kết quả sai với mục đích kiểm tra mã định danh.
+In business applications, two IDs created from different sources usually need to be compared by value. Using `==` in that scenario produces the wrong result for checking identifiers.
 
-Không nên dùng `==` để thay thế `equals` chỉ vì record có các component `final` hoặc được dùng như value object. `final` ngăn thay thế giá trị trường sau khi khởi tạo; nó không biến hai instance thành cùng identity.
+Do not use `==` instead of `equals` just because a record has `final` components or is used as a value object. `final` prevents reassigning field values after initialization; it does not merge two instances into the same identity.
 
-## 3. Hai record cùng giá trị nhưng khác lớp vẫn không bằng nhau
+## 3. Two Records with Equal Values but Different Classes Are Still Not Equal
 
-`equals` mặc định của record yêu cầu đối tượng bên phải thuộc chính xác cùng lớp record tại runtime. Các component giống nhau không đủ để làm hai kiểu record khác nhau bằng nhau:
+A record's default `equals` requires the right-hand object to belong to the exact same record class at runtime. Identical components are not enough to make two distinct record types equal:
 
 ```java
 record CustomerId(String value) {}
@@ -93,13 +93,13 @@ System.out.println(customer.value().equals(order.value())); // true
 System.out.println(customer.equals(order));                  // false
 ```
 
-Đây là điểm có ích trong thiết kế domain: mã khách hàng và mã đơn hàng có thể cùng biểu diễn bằng chuỗi nhưng mang ý nghĩa khác nhau. Record giúp giữ ranh giới kiểu; phép so sánh giá trị không vô tình gộp hai khái niệm nghiệp vụ.
+This is helpful in domain design: a customer ID and an order ID might both be represented as strings yet carry different meanings. Records preserve type boundaries; value comparison will not accidentally conflate two domain concepts.
 
-Một record cũng có thể triển khai interface. Hai instance của hai record khác nhau cùng triển khai một interface vẫn không tự động bằng nhau theo `equals` mặc định. Kiểu khai báo của biến không thay đổi lớp runtime của đối tượng.
+A record can also implement an interface. Two instances of two different records implementing the same interface are still not automatically equal under the default `equals`. The variable's declared type does not change the object's runtime class.
 
-## 4. Record vẫn có identity như mọi object Java
+## 4. Records Still Have Identity Like Any Java Object
 
-Record là một dạng class đặc biệt, không phải primitive type. Vì vậy các thao tác kiểm tra identity vẫn có ý nghĩa:
+A record is a special kind of class, not a primitive type. Therefore identity checks still make sense:
 
 ```java
 record Coordinate(int x, int y) {}
@@ -114,17 +114,17 @@ System.out.println(System.identityHashCode(a));
 System.out.println(System.identityHashCode(b));
 ```
 
-`System.identityHashCode` trả về mã băm identity của một đối tượng, không phụ thuộc implementation `hashCode()` mà lớp ghi đè. Hai instance khác nhau có thể nhận cùng mã băm identity vì va chạm vẫn có thể xảy ra. Do đó, mã băm identity không phải ID duy nhất và không thay thế phép so sánh `==`.
+`System.identityHashCode` returns an object's identity hash code, independent of any `hashCode()` implementation overridden by the class. Two different instances can receive the same identity hash code because collisions can still occur. Thus, an identity hash code is not a unique ID and does not replace `==`.
 
-Nếu hai biến trỏ đến cùng một instance, lời gọi `System.identityHashCode` cho đối tượng đó trong cùng lần chạy sẽ trả về cùng giá trị. Không có bảo đảm rằng hai instance khác nhau luôn có giá trị khác nhau.
+If two variables point to the same instance, calling `System.identityHashCode` on that object within the same run returns the same value. There is no guarantee that two distinct instances always have distinct values.
 
-### Identity không đồng nghĩa với địa chỉ bộ nhớ
+### Identity Is Not a Memory Address
 
-Không nên hiểu identity là một địa chỉ vật lý có thể đọc hoặc lưu lại. JVM có thể quản lý, di chuyển hoặc tối ưu hóa cách lưu trữ đối tượng. Java cung cấp các phép toán identity ở mức ngôn ngữ và API; ứng dụng không nên suy luận địa chỉ bộ nhớ từ `==` hoặc `identityHashCode`.
+Do not interpret identity as a physical memory address that can be read or persisted. The JVM may manage, move, or optimize object storage. Java provides identity operations at the language and API level; applications should not infer memory addresses from `==` or `identityHashCode`.
 
-## 5. Collection nào so sánh theo giá trị, collection nào theo identity?
+## 5. Which Collections Compare by Value and Which by Identity?
 
-Các collection thông thường như `HashMap` và `HashSet` dùng hợp đồng `equals`/`hashCode`. Vì vậy hai record khác instance nhưng bằng nhau theo giá trị được xem là cùng một khóa hoặc phần tử.
+Standard collections such as `HashMap` and `HashSet` use the `equals`/`hashCode` contract. Consequently, two distinct record instances that are value-equal are treated as the same key or element.
 
 ```java
 import java.util.HashMap;
@@ -149,9 +149,9 @@ System.out.println(map.size()); // 1
 System.out.println(map.get(first)); // Updated label
 ```
 
-Hai khóa `ProductKey` bằng nhau theo giá trị. Lần `put` thứ hai thay giá trị ánh xạ cho khóa tương đương, nên `HashMap` vẫn có một entry.
+The two `ProductKey` keys are value-equal. The second `put` updates the mapped value for the equivalent key, so `HashMap` still has one entry.
 
-`IdentityHashMap` là ngoại lệ có chủ đích: nó so sánh khóa bằng identity (`==`), không dùng `equals` để xác định hai khóa giống nhau.
+`IdentityHashMap` is an intentional exception: it compares keys by identity (`==`), not using `equals` to decide whether two keys match.
 
 ```java
 import java.util.IdentityHashMap;
@@ -173,29 +173,29 @@ System.out.println(byIdentity.get(first));  // First instance
 System.out.println(byIdentity.get(second)); // Second instance
 ```
 
-Đây là khác biệt chủ đích của API:
+This is an intentional API difference:
 
-| Collection | Cách xác định khóa/phần tử trùng | Hai record khác instance nhưng `equals` là `true` |
+| Collection | How duplicate keys/elements are determined | Two distinct record instances where `equals` is `true` |
 | --- | --- | --- |
-| `HashMap`, `HashSet` | `hashCode()` kết hợp `equals()` | Được xem là cùng khóa/phần tử. |
-| `LinkedHashMap`, `LinkedHashSet` | Cùng hợp đồng equality với các collection hash tương ứng | Được xem là cùng khóa/phần tử. |
-| `TreeMap`, `TreeSet` | Thứ tự do `Comparator` hoặc `Comparable` xác định | Được xem là cùng khóa/phần tử nếu so sánh cho kết quả `0`. |
-| `IdentityHashMap` | So sánh tham chiếu bằng `==` | Được xem là hai khóa khác nhau. |
+| `HashMap`, `HashSet` | `hashCode()` combined with `equals()` | Treated as the same key/element. |
+| `LinkedHashMap`, `LinkedHashSet` | Same equality contract as corresponding hash collections | Treated as the same key/element. |
+| `TreeMap`, `TreeSet` | Order defined by `Comparator` or `Comparable` | Treated as the same key/element if comparison returns `0`. |
+| `IdentityHashMap` | Reference comparison using `==` | Treated as two different keys. |
 
-Với collection có thứ tự như `TreeMap`/`TreeSet`, tiêu chí trùng là kết quả so sánh bằng `0`; tiêu chí này cần nhất quán với `equals` nếu muốn collection tuân thủ đầy đủ hợp đồng `Set`/`Map`.
+With ordered collections like `TreeMap`/`TreeSet`, the duplicate criterion is a comparison result of `0`; this criterion should be consistent with `equals` if the collection is to fully uphold the `Set`/`Map` contract.
 
-## 6. Khi nào nên quan tâm đến identity?
+## 6. When Should You Care About Identity?
 
-Trong phần lớn mô hình dữ liệu, record được dùng để diễn tả một giá trị. So sánh bằng `equals` là lựa chọn tự nhiên khi cần biết hai dữ liệu có cùng nội dung hay không.
+In most data models, records are used to express values. Comparing with `equals` is the natural choice when checking whether two data items have the same contents.
 
-Identity hữu ích khi bài toán thực sự cần phân biệt từng instance, ví dụ:
+Identity is useful when a problem genuinely needs to distinguish individual instances, for example:
 
-- Theo dõi từng node/object riêng trong một đồ thị có thể chứa nhiều node cùng dữ liệu.
-- Ghi nhận việc đã thăm đúng instance nào khi duyệt cấu trúc đối tượng có chu trình.
-- Duy trì metadata gắn với vòng đời của một object cụ thể.
-- Dùng `IdentityHashMap` trong một số công cụ framework, bộ chuyển đổi object graph hoặc cơ chế sao chép/tuần tự hóa cần nhận biết tham chiếu.
+- Tracking individual nodes/objects in a graph that may contain multiple nodes with the same data.
+- Recording exactly which instances have been visited when traversing cyclic object structures.
+- Maintaining metadata attached to the lifecycle of a specific object.
+- Using `IdentityHashMap` in frameworks, object graph mappers, or copying/serialization mechanisms that need reference tracking.
 
-Ví dụ: hai node có cùng nhãn nhưng vẫn là hai node khác nhau trong đồ thị:
+Example: two nodes with the same label are still two separate nodes in a graph:
 
 ```java
 record NodeLabel(String value) {}
@@ -207,13 +207,13 @@ System.out.println(leftNode.equals(rightNode)); // true
 System.out.println(leftNode == rightNode);      // false
 ```
 
-Nếu bài toán chỉ cần tập hợp các nhãn duy nhất, `HashSet` là phù hợp. Nếu bài toán cần ghi nhận đã thăm từng instance node, dùng `IdentityHashMap` hoặc một cấu trúc identity-based tương ứng. Cần chọn theo ý nghĩa dữ liệu, không theo việc một API có vẻ tiện hơn.
+If the problem only needs a set of unique labels, `HashSet` fits. If the problem needs to record which node instances were visited, use `IdentityHashMap` or an appropriate identity-based structure. Choose based on the meaning of the data, not because an API seems convenient.
 
-Thông thường không cần dùng record làm node có identity riêng. Nếu identity của một thực thể là trọng tâm nghiệp vụ (ví dụ một phiên làm việc, kết nối, tiến trình hoặc entity có vòng đời), một class thông thường với ID riêng có thể thể hiện ý nghĩa đó rõ hơn.
+Usually there is no need to use a record as a node with its own identity. If an entity's identity is central to the domain (such as a session, connection, process, or lifecycle-managed entity), a regular class with its own ID may express that meaning more clearly.
 
-## 7. Identity trong đồng bộ hóa và khóa
+## 7. Identity in Synchronization and Locking
 
-Mỗi object Java có monitor riêng; `synchronized(object)` khóa monitor gắn với **instance cụ thể**. Việc hai record bằng nhau theo `equals` không khiến chúng dùng chung monitor:
+Every Java object has its own monitor; `synchronized(object)` locks the monitor attached to that **specific instance**. Two records being equal under `equals` does not make them share a monitor:
 
 ```java
 record LockKey(String name) {}
@@ -224,53 +224,53 @@ LockKey second = new LockKey("cache");
 System.out.println(first.equals(second)); // true
 System.out.println(first == second);      // false
 
-// synchronized(first) và synchronized(second) dùng hai monitor khác nhau.
+// synchronized(first) and synchronized(second) use two different monitors.
 ```
 
-Đừng dùng record được tạo mới ở nhiều nơi làm khóa đồng bộ chỉ vì chúng có cùng component. Hai luồng có thể khóa hai monitor khác nhau và không bảo vệ cùng một vùng dữ liệu.
+Do not use newly constructed records in different places as synchronization locks just because they share the same components. Two threads could lock two different monitors and fail to protect the same region of data.
 
-Nếu cần đồng bộ hóa, hãy dùng một lock object ổn định, có vòng đời và quyền sở hữu rõ ràng, chẳng hạn một trường `private final Object lock = new Object()` trong đối tượng quản lý. Không nên khóa trên một record value được tái tạo theo nội dung.
+If synchronization is needed, use a dedicated lock object with clear lifecycle and ownership, such as a `private final Object lock = new Object()` field in the managing object. Do not lock on a record value reconstructed from contents.
 
-## 8. Có thể tùy chỉnh `equals` để chuyển từ value equality sang identity không?
+## 8. Can You Customize `equals` to Switch from Value Equality to Identity?
 
-Java cho phép khai báo tường minh `equals(Object)` và `hashCode()` trong record, nhưng việc tùy chỉnh phải giữ hợp đồng `Object` và bất biến sao chép của record: nếu tạo một record mới bằng cách truyền kết quả các accessor của record cũ vào canonical constructor, record mới phải bằng record cũ theo `equals`. Một `equals` chỉ kiểm tra `this == other` sẽ vi phạm bất biến này vì bản sao là instance khác. Vì vậy không thể biến record thành kiểu identity-equality thuần túy bằng cách ghi đè `equals`.
+Java allows explicitly declaring `equals(Object)` and `hashCode()` in a record, yet customization must preserve the `Object` contract and the record copy invariant: if a new record is created by passing the results of the old record's accessors to the canonical constructor, the new record must equal the old record under `equals`. An `equals` that only checks `this == other` violates this invariant because the copy is a different instance. Therefore, you cannot turn a record into a pure identity-equality type by overriding `equals`.
 
-Record được thiết kế để component xác định giá trị biểu diễn. Nếu ứng dụng cần identity equality làm ý nghĩa chính, hãy cân nhắc dùng class thông thường kế thừa hành vi `Object.equals`/`Object.hashCode` hoặc dùng một collection identity-based tại nơi cần thiết. Nếu chỉ cần một thuật toán cụ thể phân biệt instance, có thể giữ record bình thường và dùng `==` hoặc `IdentityHashMap` tại đúng vị trí đó.
+Records are designed so that components determine the represented value. If an application needs identity equality as its primary semantics, consider using a regular class inheriting `Object.equals`/`Object.hashCode` behavior or using an identity-based collection where needed. If only one specific algorithm needs to distinguish instances, keep the record as normal and use `==` or `IdentityHashMap` at that exact spot.
 
-Tách rõ hai nhu cầu:
+Separate the two needs clearly:
 
-- Muốn hai đối tượng cùng dữ liệu được xem là một giá trị: giữ `equals`/`hashCode` mặc định của record.
-- Muốn phân biệt hai instance cụ thể dù nội dung giống nhau: dùng `==`, `IdentityHashMap` hoặc một class có identity semantics phù hợp.
+- Want two objects with the same data treated as one value: keep the record's default `equals`/`hashCode`.
+- Want to distinguish two specific instances despite identical contents: use `==`, `IdentityHashMap`, or a class with appropriate identity semantics.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| Hai record có cùng component thì `==` trả về `true`. | **Sai** | `==` kiểm tra cùng instance, không so sánh component. |
-| Hai record cùng lớp và component bằng nhau thì `equals` mặc định có thể trả về `true` dù là hai instance khác nhau. | **Đúng** | Đây là value equality. |
-| Record không có identity vì được thiết kế làm value object. | **Sai** | Record vẫn là object Java và vẫn có identity. |
-| `System.identityHashCode` là mã duy nhất của instance. | **Sai** | Identity hash có thể va chạm. |
-| `HashMap` và `IdentityHashMap` xem hai record bằng nhau theo cùng cách. | **Sai** | `HashMap` dùng `equals`/`hashCode`; `IdentityHashMap` dùng `==`. |
-| Hai record bằng nhau theo `equals` thì dùng chung monitor `synchronized`. | **Sai** | Monitor gắn với từng instance. |
-| Nếu cần identity trong một thuật toán, có thể dùng `IdentityHashMap`. | **Đúng** | Đây là collection chuyên biệt cho so sánh tham chiếu. |
+| Two records with the same components make `==` return `true`. | **False** | `==` checks same instance, not component equality. |
+| Two records of the same class with equal components can have default `equals` return `true` even if different instances. | **True** | This is value equality. |
+| Records have no identity because they are designed as value objects. | **False** | Records are still Java objects and still have identity. |
+| `System.identityHashCode` is a unique ID of an instance. | **False** | Identity hashes can collide. |
+| `HashMap` and `IdentityHashMap` treat two records as equal in the same way. | **False** | `HashMap` uses `equals`/`hashCode`; `IdentityHashMap` uses `==`. |
+| Two records equal under `equals` share the same `synchronized` monitor. | **False** | Monitors are attached to individual instances. |
+| If identity is needed in an algorithm, `IdentityHashMap` can be used. | **True** | It is a collection specialized for reference comparison. |
 
-## 10. Checklist lựa chọn equality
+## 10. Equality Selection Checklist
 
-Trước khi chọn cách so sánh record, hãy xác định:
+Before choosing how to compare records, determine:
 
-1. Bài toán hỏi hai dữ liệu có cùng giá trị hay hai biến có cùng tham chiếu?
-2. Có cần gộp các instance khác nhau nhưng có component bằng nhau trong `Set` hoặc `Map` không?
-3. Có cần phân biệt các node/object riêng biệt dù dữ liệu giống nhau không?
-4. Collection đang dùng equality thông thường, comparator hay identity?
-5. Có đang dùng record làm monitor đồng bộ hóa hoặc khóa identity không? Nếu có, vòng đời instance đã ổn định chưa?
-6. Component có `equals` theo đúng ý nghĩa nghiệp vụ hay không?
+1. Is the problem asking whether two pieces of data have the same value or whether two variables hold the same reference?
+2. Do distinct instances with equal components need to be merged in a `Set` or `Map`?
+3. Do distinct nodes/objects need to be distinguished even when their data matches?
+4. Is the collection using ordinary equality, a comparator, or identity?
+5. Is a record being used as a synchronization monitor or identity key? If so, is the instance lifecycle stable?
+6. Do components have `equals` matching the business meaning?
 
-**Ghi nhớ:** Record mặc định cung cấp value equality qua `equals`, nhưng không xóa identity của object. `==` kiểm tra cùng instance; `equals` kiểm tra bình đẳng theo giá trị component. `HashMap`/`HashSet` dùng equality thông thường, còn `IdentityHashMap` dùng identity. Chọn cơ chế phù hợp với câu hỏi mà thuật toán thực sự cần trả lời.
+**Key Takeaway:** Records provide value equality by default via `equals`, without erasing object identity. `==` checks same instance; `equals` checks equality by component values. `HashMap`/`HashSet` use ordinary equality, whereas `IdentityHashMap` uses identity. Choose the mechanism that matches the question your algorithm actually needs to answer.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, hợp đồng `equals` và `hashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.lang.Record`, `equals` and `hashCode` contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
 - [Java SE 26 API — `java.util.IdentityHashMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IdentityHashMap.html).
 - [Java SE 26 API — `java.lang.System.identityHashCode`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object)).
 - [Java Language Specification, §8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

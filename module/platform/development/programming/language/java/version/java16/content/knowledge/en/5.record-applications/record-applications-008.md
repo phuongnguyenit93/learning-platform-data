@@ -1,22 +1,22 @@
-# Thiết kế component collection với hợp đồng null và quyền sửa rõ ràng
+# Designing Collection Components with Clear Null and Mutability Contracts
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record phù hợp để mô tả snapshot và value object có cấu trúc dữ liệu rõ ràng. Khi component là `List`, `Set` hoặc `Map`, chỉ khai báo trường `final` chưa đủ để bảo vệ dữ liệu: collection có thể vẫn mutable, có thể chứa phần tử mutable và có quy tắc riêng về `null`. Bài học này hướng dẫn thiết kế hợp đồng collection rõ ràng về giá trị null, quyền sửa, thứ tự và cách ly tham chiếu.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records are well-suited for describing snapshots and value objects with explicit data structures. When a component is a `List`, `Set`, or `Map`, declaring a `final` field alone is not enough to protect the data: the collection may still be mutable, may contain mutable elements, and has specific rules for `null`. This lesson explains how to design clear collection contracts covering null values, mutability, ordering, and reference isolation.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt collection reference `null`, collection rỗng và phần tử `null`.
-- Chọn giữa `List.copyOf`, `Set.copyOf`, `Map.copyOf` và các wrapper `Collections.unmodifiable...`.
-- Hiểu khác biệt giữa view không sửa được và snapshot không sửa được.
-- Bảo vệ component collection trong compact constructor của record.
-- Cung cấp bản sao mutable khi caller cần chỉnh sửa dữ liệu.
-- Xử lý collection có thứ tự và collection lồng nhau.
-- Tránh nhầm lẫn giữa unmodifiable, immutable sâu và thread-safe.
+- Distinguish a `null` collection reference, an empty collection, and a `null` element.
+- Choose between `List.copyOf`, `Set.copyOf`, `Map.copyOf`, and `Collections.unmodifiable...` wrappers.
+- Understand the difference between an unmodifiable view and an unmodifiable snapshot.
+- Protect collection components inside a record's compact constructor.
+- Provide mutable copies when callers need to edit data.
+- Handle ordered collections and nested collections.
+- Avoid confusing unmodifiable, deeply immutable, and thread-safe.
 
-## 1. Vì sao collection trong record cần hợp đồng rõ ràng?
+## 1. Why Do Collections in Records Need Explicit Contracts?
 
-Xét record:
+Consider the record:
 
 ```java
 import java.util.List;
@@ -24,7 +24,7 @@ import java.util.List;
 public record Team(String name, List<String> members) {}
 ```
 
-Các component của record được lưu trong trường `private final`. Điều đó ngăn gán lại tham chiếu `members` sau khi khởi tạo, nhưng không ngăn nội dung danh sách thay đổi:
+Record components are stored in `private final` fields. That prevents reassigning the `members` reference after initialization, but does not prevent the list's contents from changing:
 
 ```java
 List<String> source = new ArrayList<>(List.of("An", "Bình"));
@@ -34,7 +34,7 @@ source.add("Chi");
 System.out.println(team.members()); // [An, Bình, Chi]
 ```
 
-Record giữ cùng tham chiếu tới danh sách đầu vào. Caller còn có thể sửa danh sách qua accessor nếu danh sách đó mutable:
+The record holds the exact same reference to the input list. Callers can also modify the list through the accessor if that list is mutable:
 
 ```java
 import java.util.ArrayList;
@@ -42,33 +42,33 @@ import java.util.List;
 
 List<String> source = new ArrayList<>(List.of("An", "Bình"));
 Team team = new Team("Platform", source);
-team.members().add("Dũng"); // Có thể sửa nếu danh sách đang mutable
+team.members().add("Dũng"); // Modifies the list if it is mutable
 ```
 
-Vì vậy, thiết kế component collection phải trả lời bốn câu hỏi:
+Therefore, designing a collection component must answer four questions:
 
-1. **Collection có được phép null không?** Giá trị `members == null` có nghĩa là chưa tải dữ liệu, hay tương đương danh sách rỗng?
-2. **Phần tử có được phép null không?** Một thành viên null có ý nghĩa nghiệp vụ hay là dữ liệu lỗi?
-3. **Ai được phép sửa?** Caller chỉ đọc snapshot, hay cần một bản sao để chỉnh sửa?
-4. **Thứ tự có ý nghĩa không?** Danh sách có giữ thứ tự đầu vào? Tập hợp hoặc map có cần giữ thứ tự chèn/sắp xếp?
+1. **Is the collection allowed to be null?** Does `members == null` mean data has not been loaded yet, or is it equivalent to an empty list?
+2. **Are null elements allowed?** Does a null member carry business meaning, or is it invalid input?
+3. **Who is allowed to mutate?** Do callers only read a snapshot, or do they need a separate copy to edit?
+4. **Does order matter?** Does the list preserve input order? Do sets or maps need to preserve insertion or sorted order?
 
-Nếu không quy định rõ, người dùng kiểu dữ liệu phải đoán cách xử lý và có thể vô tình làm thay đổi trạng thái đã được chia sẻ.
+Without explicit rules, consumers of the type must guess how to handle it and can inadvertently mutate shared state.
 
-## 2. Phân biệt ba trường hợp null và rỗng
+## 2. Distinguishing the Three Null and Empty Cases
 
-Ba tình huống sau có ngữ nghĩa khác nhau:
+These three cases have distinct semantics:
 
-| Giá trị | Ý nghĩa có thể có | Cần quyết định |
+| Value | Possible meaning | Decision needed |
 |---|---|---|
-| Collection reference là `null` | Chưa biết, chưa tải, không được cung cấp hoặc lỗi đầu vào | Có cho phép trạng thái này không? |
-| Collection rỗng | Đã biết nhưng hiện không có phần tử | Có phải trạng thái hợp lệ không? |
-| Collection chứa phần tử `null` | Có một vị trí nhưng giá trị chưa biết/không tồn tại | Có ý nghĩa nghiệp vụ cụ thể không? |
+| Collection reference is `null` | Unknown, not loaded, not provided, or input error | Should this state be allowed? |
+| Empty collection | Known, currently has zero elements | Is this a valid state? |
+| Collection containing a `null` element | Slot exists with unknown/absent value | Does this carry specific business meaning? |
 
-Đừng dùng cả ba trạng thái thay thế cho nhau mà không có quy tắc.
+Do not treat all three states as interchangeable without explicit rules.
 
-### 2.1. Chính sách thường dùng: collection bắt buộc, rỗng nếu không có phần tử
+### 2.1. Common Policy: Required Collection, Empty When Zero Elements
 
-Với DTO hoặc snapshot, lựa chọn dễ dùng là từ chối collection reference null và biểu diễn “không có phần tử” bằng collection rỗng:
+For DTOs or snapshots, a straightforward policy is to reject `null` collection references and represent "no elements" with an empty collection:
 
 ```java
 import java.util.List;
@@ -83,19 +83,19 @@ public record Team(String name, List<String> members) {
 }
 ```
 
-Kết quả:
+Result:
 
-- Truyền `null` cho `members` sẽ ném `NullPointerException`.
-- Truyền danh sách rỗng là hợp lệ.
-- Phần tử `null` trong danh sách sẽ bị từ chối bởi `List.copyOf`.
-- Danh sách lưu trong record không thể bị sửa qua accessor.
-- Thay đổi cấu trúc danh sách nguồn sau khi tạo Team không ảnh hưởng Team.
+- Passing `null` for `members` throws `NullPointerException`.
+- Passing an empty list is valid.
+- Any `null` element inside the list is rejected by `List.copyOf`.
+- The list stored in the record cannot be mutated via the accessor.
+- Structural changes to the source list after creating `Team` do not affect `Team`.
 
-Chính sách này phù hợp khi danh sách luôn có mặt trong hợp đồng, nhưng số phần tử có thể bằng không.
+This policy fits well when the list is always present in the contract, while its element count may be zero.
 
-### 2.2. Khi nào nên chuẩn hóa null thành collection rỗng?
+### 2.2. When Should Null Be Normalized to an Empty Collection?
 
-Nếu hợp đồng đầu vào định nghĩa rõ “không truyền danh sách” tương đương “không có phần tử”, có thể chuẩn hóa null thành rỗng:
+If the input contract explicitly defines "omitted list" as equivalent to "no elements", you can normalize `null` to empty:
 
 ```java
 import java.util.List;
@@ -111,15 +111,15 @@ public record Team(String name, List<String> members) {
 }
 ```
 
-Sau constructor, accessor luôn trả một danh sách không null. Cách này giúp caller đơn giản hơn vì không cần kiểm tra null mỗi lần duyệt.
+After the constructor runs, the accessor always returns a non-`null` list. This simplifies callers since they do not need null checks before iterating.
 
-Tuy nhiên, không nên chuẩn hóa nếu null mang nghĩa riêng như “chưa tải danh sách”, “không được phép xem” hoặc “không được cung cấp”. Khi ba trạng thái có ý nghĩa khác nhau, hãy biểu diễn chúng rõ ràng bằng một kiểu trạng thái hoặc kiểu kết quả riêng.
+However, do not normalize if `null` has a distinct meaning such as "list not loaded", "not permitted to view", or "not provided". When the three states mean different things, represent them explicitly using a status type or dedicated result type.
 
-### 2.3. Phần tử null có được phép không?
+### 2.3. Should Null Elements Be Allowed?
 
-`List.copyOf` từ chối phần tử null. Nếu null không có ý nghĩa hợp lệ, đây là hành vi hữu ích: lỗi được phát hiện ngay khi tạo record.
+`List.copyOf` rejects `null` elements. When `null` has no valid meaning, this is helpful: errors are caught immediately upon record creation.
 
-Nếu hợp đồng thực sự cần giữ phần tử null, có thể tạo bản sao cấu trúc rồi bọc bằng wrapper không sửa được:
+If the contract genuinely requires preserving `null` elements, create a structural copy and wrap it with an unmodifiable wrapper:
 
 ```java
 import java.util.ArrayList;
@@ -135,11 +135,11 @@ public record ImportedValues(List<String> values) {
 }
 ```
 
-Cách này tạo danh sách mới, không giữ alias tới danh sách nguồn, chặn sửa cấu trúc qua accessor và giữ nguyên phần tử null nếu nguồn có null.
+This creates a new list, avoids retaining an alias to the source list, blocks structural mutation through the accessor, and preserves `null` elements if present in the source.
 
-Chỉ dùng cách này khi null là một phần có chủ đích của hợp đồng. Trong nhiều mô hình miền, một giá trị null trong danh sách khó hiểu hơn một kiểu biểu diễn rõ ràng, ví dụ `Optional<String>` hoặc record mô tả trạng thái chưa biết.
+Use this only when `null` is an intentional part of the contract. In many domain models, a `null` value inside a list is less clear than an explicit representation such as `Optional<String>` or a record representing an unknown state.
 
-Ví dụ dùng Optional để phân biệt giá trị có mặt và vắng mặt:
+Example using `Optional` to distinguish present and absent values:
 
 ```java
 import java.util.List;
@@ -150,21 +150,21 @@ public record ImportedValues(List<Optional<String>> values) {
     public ImportedValues {
         Objects.requireNonNull(values, "values");
         values = List.copyOf(values);
-        // List.copyOf từ chối phần tử Optional null.
-        // Optional.empty() biểu diễn một giá trị vắng mặt có chủ đích.
+        // List.copyOf rejects null Optional elements.
+        // Optional.empty() represents an intentionally absent value.
     }
 }
 ```
 
-`Optional.empty()` không giống phần tử null: bản thân Optional là một object hợp lệ, diễn tả rõ trạng thái vắng mặt. Chỉ dùng Optional trong component khi hợp đồng thực sự cần biểu diễn trạng thái đó; với API JSON hoặc framework serialization, hãy kiểm tra cách thư viện đang dùng ánh xạ Optional.
+`Optional.empty()` is not the same as a `null` element: the `Optional` itself is a valid object explicitly representing absence. Only use `Optional` in components when the contract genuinely needs that distinction; for JSON APIs or serialization frameworks, check how your library maps `Optional`.
 
-## 3. Snapshot không sửa được: copyOf
+## 3. Unmodifiable Snapshots: `copyOf`
 
-Các factory `List.copyOf`, `Set.copyOf` và `Map.copyOf` có từ Java 10; chúng vẫn là API chuẩn, phù hợp trong Java hiện đại và rất hữu ích cho component của record. Riêng `Stream.toList()` được bổ sung từ Java 16 và sẽ được trình bày ở phần 8.
+The factories `List.copyOf`, `Set.copyOf`, and `Map.copyOf` have existed since Java 10; they remain standard, idiomatic APIs in modern Java and are highly useful for record components. `Stream.toList()` was added in Java 16 and is covered in section 8.
 
-### 3.1. List.copyOf
+### 3.1. `List.copyOf`
 
-`List.copyOf` tạo danh sách không sửa được, giữ thứ tự duyệt của nguồn và cho phép phần tử trùng lặp. Nó từ chối collection null và phần tử null.
+`List.copyOf` creates an unmodifiable list, preserves the source's iteration order, and allows duplicate elements. It rejects `null` collections and `null` elements.
 
 ```java
 import java.util.List;
@@ -178,11 +178,11 @@ public record Playlist(String title, List<String> tracks) {
 }
 ```
 
-Nếu nguồn là `ArrayList` và sau đó caller thêm/xóa phần tử, danh sách trong Playlist không phản ánh thay đổi cấu trúc đó.
+If the source is an `ArrayList` and the caller later adds or removes elements, the list inside `Playlist` does not reflect those structural changes.
 
-### 3.2. Set.copyOf
+### 3.2. `Set.copyOf`
 
-`Set.copyOf` tạo Set không sửa được và từ chối collection null hoặc phần tử null. Set không giữ phần tử trùng theo equality; nếu nguồn có các phần tử bằng nhau, kết quả chỉ giữ một trong số đó. Không dựa vào instance cụ thể được giữ lại hoặc thứ tự duyệt.
+`Set.copyOf` creates an unmodifiable `Set` and rejects `null` collections or `null` elements. Sets do not retain duplicate elements under equality; if the source contains equal elements, the result keeps only one of them. Do not rely on which specific equal instance is retained or on iteration order.
 
 ```java
 import java.util.Objects;
@@ -195,11 +195,11 @@ public record Permissions(Set<String> roles) {
 }
 ```
 
-Không dựa vào thứ tự duyệt của Set tạo bởi `Set.copyOf`. Nếu thứ tự chèn là một phần hợp đồng, dùng `LinkedHashSet` rồi bọc một bản sao bằng `Collections.unmodifiableSet`.
+Do not rely on the iteration order of a `Set` created by `Set.copyOf`. If insertion order is part of the contract, use a `LinkedHashSet` copy wrapped with `Collections.unmodifiableSet`.
 
-### 3.3. Map.copyOf
+### 3.3. `Map.copyOf`
 
-`Map.copyOf` tạo Map không sửa được và từ chối map nguồn null, key null hoặc value null:
+`Map.copyOf` creates an unmodifiable `Map` and rejects `null` source maps, `null` keys, or `null` values:
 
 ```java
 import java.util.Map;
@@ -212,23 +212,23 @@ public record UserSettings(Map<String, String> options) {
 }
 ```
 
-`Map.copyOf` không cam kết thứ tự duyệt. Nếu cần giữ thứ tự chèn, dùng `LinkedHashMap` làm bản sao rồi bọc bằng `Collections.unmodifiableMap`. Nếu cần thứ tự theo comparator, dùng `TreeMap` và `Collections.unmodifiableSortedMap`.
+`Map.copyOf` does not guarantee iteration order. If insertion order must be preserved, make a `LinkedHashMap` copy and wrap it with `Collections.unmodifiableMap`. If comparator ordering is required, use `TreeMap` and `Collections.unmodifiableSortedMap`.
 
-### 3.4. Bảng lựa chọn nhanh
+### 3.4. Quick Selection Table
 
-| Factory | Cho phép phần tử trùng? | Cho phép null? | Thứ tự |
+| Factory | Allows duplicates? | Allows null? | Ordering |
 |---|---|---|---|
-| `List.copyOf` | Có | Không nhận collection null hoặc phần tử null | Giữ thứ tự duyệt của nguồn |
-| `Set.copyOf` | Không, phần tử bằng nhau được gộp | Không nhận collection null hoặc phần tử null | Không cam kết thứ tự |
-| `Map.copyOf` | Key là duy nhất theo Map | Không nhận map, key hoặc value null | Không cam kết thứ tự |
+| `List.copyOf` | Yes | Rejects null collection or null elements | Preserves source iteration order |
+| `Set.copyOf` | No, equal elements are deduplicated | Rejects null collection or null elements | No guaranteed order |
+| `Map.copyOf` | Keys are unique per Map | Rejects null map, keys, or values | No guaranteed order |
 
-Các phương thức trên tạo collection không sửa được. Chúng không làm cho object mutable nằm bên trong collection trở thành immutable sâu.
+These methods create unmodifiable collections. They do not make mutable objects held inside the collection deeply immutable.
 
-## 4. Unmodifiable view khác snapshot như thế nào?
+## 4. How Is an Unmodifiable View Different from a Snapshot?
 
-`Collections.unmodifiableList`, `unmodifiableSet` và `unmodifiableMap` tạo một **view không sửa được** trên collection nền. Wrapper chặn thao tác sửa thông qua chính view, nhưng nếu một tham chiếu khác còn sửa được collection nền thì view vẫn nhìn thấy thay đổi đó.
+`Collections.unmodifiableList`, `unmodifiableSet`, and `unmodifiableMap` create an **unmodifiable view** over a backing collection. The wrapper blocks mutation through the view itself, yet if another reference can still mutate the backing collection, the view observes those changes.
 
-### 4.1. Bọc trực tiếp collection nguồn: chỉ tạo view
+### 4.1. Wrapping the Source Collection Directly: View Only
 
 ```java
 import java.util.ArrayList;
@@ -244,24 +244,24 @@ System.out.println(view); // [A, B, C]
 view.add("D");             // UnsupportedOperationException
 ```
 
-`view` không thể bị sửa qua accessor, nhưng nó phản ánh thay đổi được thực hiện qua `source`. Đây không phải snapshot độc lập.
+`view` cannot be mutated through its own reference, yet it reflects changes made via `source`. This is not an isolated snapshot.
 
-### 4.2. Sao chép trước, sau đó bọc: snapshot có thứ tự
+### 4.2. Copy First, Then Wrap: Ordered Snapshot
 
-Nếu cần giữ thứ tự chèn và đồng thời cách ly với collection nguồn:
+To preserve insertion order while isolating from the source collection:
 
 ```java
 List<String> snapshot = Collections.unmodifiableList(
         new ArrayList<>(source));
 ```
 
-Bản sao `ArrayList` được tạo riêng, sau đó wrapper chặn sửa qua tham chiếu trả ra. Không có tham chiếu mutable nào tới bản sao được giữ lại, nên cấu trúc snapshot không thể bị sửa từ bên ngoài.
+A dedicated `ArrayList` copy is created, and the wrapper blocks mutation through the returned reference. No mutable reference to the copy is retained, so the snapshot structure cannot be modified from outside.
 
-Với nhu cầu thông thường, `List.copyOf(source)` ngắn gọn hơn và thường là lựa chọn nên ưu tiên. Cặp “copy rồi wrap” hữu ích khi cần giữ đặc điểm của collection cụ thể hoặc cần chính sách null khác với `copyOf`.
+For typical needs, `List.copyOf(source)` is shorter and generally preferred. The "copy then wrap" pair is useful when you must preserve specific collection characteristics or need a different `null` policy than `copyOf`.
 
-### 4.3. Chọn wrapper có thứ tự phù hợp
+### 4.3. Choosing an Ordered Wrapper Appropriately
 
-Ví dụ giữ thứ tự chèn của Set:
+Example preserving insertion order of a `Set`:
 
 ```java
 import java.util.Collections;
@@ -274,7 +274,7 @@ Set<String> orderedRoles = Collections.unmodifiableSet(
         new LinkedHashSet<>(sourceRoles));
 ```
 
-Ví dụ giữ thứ tự comparator của SortedMap:
+Example preserving the comparator order of a `SortedMap`:
 
 ```java
 import java.util.Comparator;
@@ -290,13 +290,13 @@ SortedMap<String, Integer> sorted = Collections.unmodifiableSortedMap(
         new TreeMap<>(sourceScores));
 ```
 
-Trong cả hai ví dụ, bản sao được tạo trước khi bọc. Constructor `TreeMap(SortedMap)` giữ comparator của nguồn `SortedMap`. Nếu chỉ viết `Collections.unmodifiableSet(sourceRoles)` hoặc `unmodifiableSortedMap(sourceScores)`, wrapper vẫn nhìn thấy thay đổi từ tham chiếu mutable tới collection nguồn.
+In both examples, a copy is created before wrapping. The `TreeMap(SortedMap)` constructor preserves the source `SortedMap`'s comparator. Writing only `Collections.unmodifiableSet(sourceRoles)` or `unmodifiableSortedMap(sourceScores)` leaves the wrapper exposed to mutations via the mutable source reference.
 
-## 5. Quyền sửa trong API: chỉ đọc hay cần bản sao mutable?
+## 5. Mutability in the API: Read-Only or Mutable Copy?
 
-Một record thường đại diện giá trị hoặc snapshot. Hợp đồng đơn giản nhất là accessor trả collection không sửa được. Nếu caller cần thao tác, có thể cung cấp một phương thức tạo **bản sao mutable** với tên gọi thể hiện rõ điều đó.
+A record typically represents a value or snapshot. The simplest contract is for accessors to return unmodifiable collections. If callers need to edit, you can provide a method returning a **mutable copy** whose name clearly communicates that behavior.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.ArrayList;
@@ -319,7 +319,7 @@ public record Course(String code, List<String> topics) {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 Course original = new Course(
@@ -332,29 +332,29 @@ draft.add("pattern matching");
 Course revised = original.withTopics(draft);
 ```
 
-`original` không thay đổi. `draft` là bản sao mutable để caller thao tác; `revised` là một giá trị mới, constructor lại tạo snapshot không sửa được.
+`original` does not change. `draft` is a mutable copy for the caller to manipulate; `revised` is a new value whose constructor again produces an unmodifiable snapshot.
 
-Đặt tên như `newMutableTopicsCopy()` giúp caller hiểu rõ quyền sở hữu và quyền sửa. Tránh trả trực tiếp collection nội bộ nếu mục tiêu là giữ snapshot ổn định.
+Names like `newMutableTopicsCopy()` clarify ownership and mutability for callers. Avoid returning internal collections directly when the goal is maintaining a stable snapshot.
 
-### 5.1. Khi API thật sự cần trả collection mutable
+### 5.1. When an API Genuinely Needs to Return a Mutable Collection
 
-Nếu yêu cầu nghiệp vụ là caller được quyền sửa một bản làm việc, hãy trả bản sao mutable. Đừng làm accessor `topics()` trả một collection mutable dùng chung chỉ để thuận tiện.
+If business requirements dictate that callers should be able to edit a working copy, return a mutable copy. Never have the `topics()` accessor return a shared mutable collection merely for convenience.
 
-Một cách phân chia rõ ràng:
+A clean separation:
 
-| API | Hợp đồng |
+| API | Contract |
 |---|---|
-| `topics()` | Trả snapshot không sửa được |
-| `newMutableTopicsCopy()` | Trả bản sao riêng, caller được phép sửa |
-| `withTopics(newTopics)` | Tạo Course mới từ dữ liệu mới |
+| `topics()` | Returns an unmodifiable snapshot |
+| `newMutableTopicsCopy()` | Returns a dedicated copy the caller is allowed to mutate |
+| `withTopics(newTopics)` | Creates a new `Course` from new data |
 
-Cách này tránh hai caller vô tình cùng sửa một collection đang được chia sẻ.
+This prevents two callers from accidentally mutating a shared collection at the same time.
 
-### 5.2. Không nhầm collection unmodifiable với collection immutable sâu
+### 5.2. Do Not Confuse Unmodifiable Collections with Deeply Immutable Collections
 
-Collection không sửa được có nghĩa caller không thể thay đổi cấu trúc collection qua các phương thức mutator. Nó không có nghĩa mọi phần tử đều bất biến.
+An unmodifiable collection means callers cannot alter the collection's structure through mutator methods. It does not mean every element is immutable.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -382,7 +382,7 @@ record LabelGroup(List<MutableLabel> labels) {
 }
 ```
 
-Caller không thể thêm hoặc xóa phần tử khỏi `labels`, nhưng vẫn có thể gọi `labels.get(0).rename(...)`. Nếu cần snapshot bất biến sâu, hãy chuyển từng phần tử mutable thành record/value object bất biến khi tạo:
+Callers cannot add or remove elements from `labels`, yet can still call `labels.get(0).rename(...)`. If a deeply immutable snapshot is required, convert each mutable element into an immutable record/value object upon construction:
 
 ```java
 record LabelSnapshot(String value) {}
@@ -394,13 +394,13 @@ public record LabelGroup(List<LabelSnapshot> labels) {
 }
 ```
 
-Bản sao sâu cần hiểu cấu trúc và ý nghĩa của từng loại phần tử. Java không cung cấp một phép deep-copy tổng quát an toàn cho mọi object graph.
+Deep copying requires understanding the structure and semantics of each element type. Java does not provide a general-purpose deep copy that is safe for arbitrary object graphs.
 
-## 6. Hợp đồng collection lồng nhau
+## 6. Contracts for Nested Collections
 
-Một record có thể chứa Map của List, List của record khác hoặc cấu trúc nhiều tầng. Cần bảo vệ từng tầng mà API cho phép truy cập.
+A record may hold a `Map` of `List`s, a `List` of other records, or multi-level structures. Every level exposed by the API must be protected.
 
-Ví dụ cấu hình nhóm:
+Example feature configuration:
 
 ```java
 public record FeatureConfig(Map<String, List<String>> flagsByModule) {
@@ -419,26 +419,26 @@ public record FeatureConfig(Map<String, List<String>> flagsByModule) {
 }
 ```
 
-Đoạn code giả định đã import `java.util.Collections`, `java.util.LinkedHashMap`, `java.util.List`, `java.util.Map` và `java.util.Objects`. Chính sách:
+This snippet assumes imports for `java.util.Collections`, `java.util.LinkedHashMap`, `java.util.List`, `java.util.Map`, and `java.util.Objects`. Policy:
 
-- Map ngoài không được null.
-- Key module không được null.
-- Mỗi danh sách flags không được null.
-- Phần tử null trong từng danh sách bị `List.copyOf` từ chối.
-- Mỗi danh sách con là snapshot không sửa được.
-- Map ngoài là bản sao giữ thứ tự chèn và không sửa được.
+- The outer map must not be null.
+- Module keys must not be null.
+- Each flags list must not be null.
+- Null elements in each list are rejected by `List.copyOf`.
+- Each child list is an unmodifiable snapshot.
+- The outer map is an unmodifiable copy preserving insertion order.
 
-Nếu chỉ dùng `Map.copyOf(flagsByModule)`, map ngoài được bảo vệ nhưng các list con vẫn có thể mutable và vẫn bị thay đổi qua tham chiếu nguồn. Vì vậy, phải copy từng tầng collection có thể quan sát từ bên ngoài.
+Using only `Map.copyOf(flagsByModule)` protects the outer map, while child lists remain mutable and still open to mutation via source references. Therefore, copy every collection level observable from outside.
 
-### 6.1. Map key và value cũng cần ổn định
+### 6.1. Map Keys and Values Must Also Be Stable
 
-Khi Map nằm trong record, không chỉ value mà cả key có thể là object mutable. Nếu key thay đổi `equals()`/`hashCode()` sau khi được dùng trong map, việc tra cứu có thể hỏng. Dùng key bất biến như `String`, enum hoặc record có component bất biến.
+When a `Map` sits inside a record, not only values but keys too can be mutable objects. If a key changes its `equals()`/`hashCode()` after insertion into the map, lookups can break. Use immutable keys such as `String`, enums, or records with immutable components.
 
-Nếu value là collection, sao chép từng collection con. Nếu value là object mutable, chuyển thành snapshot hoặc áp dụng chính sách sở hữu rõ ràng.
+If values are collections, copy each inner collection. If values are mutable objects, convert them to snapshots or establish an explicit ownership policy.
 
-### 6.2. Cập nhật một nhánh của cấu trúc lồng nhau
+### 6.2. Updating One Branch of a Nested Structure
 
-Để thêm flag vào một module, tạo Map mới, tạo List mới cho nhánh được cập nhật và dựng FeatureConfig mới:
+To add a flag to one module, create a new `Map`, create a new `List` for the updated branch, and construct a new `FeatureConfig`:
 
 ```java
 public FeatureConfig withFlag(String module, String newFlag) {
@@ -456,32 +456,32 @@ public FeatureConfig withFlag(String module, String newFlag) {
 }
 ```
 
-Đây là phương thức bổ sung bên trong record `FeatureConfig` ở ví dụ trước. Cần import `java.util.ArrayList`. Constructor của FeatureConfig sẽ sao chép lại map và các list con, nên instance cũ không bị thay đổi.
+This is an additional method inside `FeatureConfig` from the previous example. It requires importing `java.util.ArrayList`. `FeatureConfig`'s constructor copies the map and inner lists again, leaving the old instance untouched.
 
-Nếu cần tránh thêm flag trùng, hãy kiểm tra trước bằng `contains` hoặc chuyển cấu trúc sang Set nếu ngữ nghĩa miền không cho phép trùng lặp.
+If duplicate flags must be prevented, check with `contains` first or switch the structure to a `Set` if domain semantics disallow duplicates.
 
-## 7. Thứ tự và loại collection là một phần hợp đồng
+## 7. Collection Type and Ordering Are Part of the Contract
 
-Chọn List, Set hoặc Map không chỉ là chọn API thao tác; mỗi loại có semantics khác nhau:
+Choosing `List`, `Set`, or `Map` is not merely picking an API; each carries different semantics:
 
-| Loại | Đặc điểm | Khi phù hợp |
+| Type | Characteristics | When suitable |
 |---|---|---|
-| `List<T>` | Có thứ tự, cho phép trùng | Thứ tự hiển thị hoặc vị trí có ý nghĩa |
-| `Set<T>` | Không giữ phần tử trùng theo equality | Tập giá trị duy nhất |
-| `Map<K,V>` | Key duy nhất, ánh xạ tới value | Tra cứu theo định danh |
+| `List<T>` | Ordered, allows duplicates | Display order or position matters |
+| `Set<T>` | Deduplicates by equality | Collection of unique values |
+| `Map<K,V>` | Unique keys mapped to values | Lookup by identifier |
 
-Nếu thứ tự là một phần hợp đồng:
+If order is part of the contract:
 
-- Dùng `List.copyOf` khi cần giữ thứ tự duyệt và cho phép phần tử trùng.
-- Dùng bản sao `LinkedHashSet` cùng `Collections.unmodifiableSet` khi cần loại trùng nhưng vẫn giữ thứ tự chèn.
-- Dùng bản sao `LinkedHashMap` cùng `Collections.unmodifiableMap` khi cần giữ thứ tự chèn của entry.
-- Dùng `TreeSet` hoặc `TreeMap` cùng wrapper sorted tương ứng khi cần thứ tự theo comparator.
+- Use `List.copyOf` when iteration order must be preserved and duplicates are allowed.
+- Use a `LinkedHashSet` copy with `Collections.unmodifiableSet` when deduplication is needed while keeping insertion order.
+- Use a `LinkedHashMap` copy with `Collections.unmodifiableMap` when entry insertion order must be preserved.
+- Use `TreeSet` or `TreeMap` with the corresponding sorted wrapper when comparator ordering is required.
 
-`Set.copyOf` và `Map.copyOf` không cam kết thứ tự duyệt. Đừng dựa vào thứ tự quan sát được trong một lần chạy nếu API không cam kết điều đó.
+`Set.copyOf` and `Map.copyOf` do not guarantee iteration order. Never depend on observed order from one run if the API does not guarantee it.
 
-## 8. Collection từ Stream và hợp đồng quyền sửa
+## 8. Collections from Streams and Mutability Contracts
 
-Từ Java 16, `Stream.toList()` trả về danh sách unmodifiable. API này phù hợp khi muốn kết quả pipeline là một snapshot không cho thêm, xóa hoặc thay thế phần tử:
+Since Java 16, `Stream.toList()` returns an unmodifiable list. This API fits well when a pipeline result should be a snapshot disallowing adding, removing, or replacing elements:
 
 ```java
 import java.util.List;
@@ -494,7 +494,7 @@ List<String> names = users.stream()
         .toList();
 ```
 
-Nếu cần danh sách mutable, hãy yêu cầu điều đó rõ ràng:
+If a mutable list is needed, request it explicitly:
 
 ```java
 import java.util.ArrayList;
@@ -506,58 +506,58 @@ List<String> editableNames = users.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Hoặc:
+Or:
 
 ```java
 List<String> editableNames = new ArrayList<>(
         users.stream().map(User::name).toList());
 ```
 
-Không dựa vào `Collectors.toList()` để đảm bảo collection mutable cụ thể; API không cam kết implementation hoặc khả năng sửa cụ thể. `Collectors.toUnmodifiableList()`, `toUnmodifiableSet()` và `toUnmodifiableMap()` cung cấp kết quả unmodifiable; các collector unmodifiable từ chối null theo hợp đồng của chúng.
+Do not rely on `Collectors.toList()` to guarantee a specific mutable collection; the API makes no guarantee on concrete implementation or mutability. `Collectors.toUnmodifiableList()`, `toUnmodifiableSet()`, and `toUnmodifiableMap()` produce unmodifiable results; these unmodifiable collectors reject `null`s per their contract.
 
-Dù dùng API nào, quyền sửa của collection đầu ra cần được thể hiện rõ trong chữ ký, tên phương thức hoặc tài liệu API.
+Regardless of which API is chosen, the mutability of returned collections should be made clear in the method signature, method name, or API documentation.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ khai báo component `final` và giữ collection nguồn | Caller có thể sửa nội dung record gián tiếp | Defensive copy trong constructor |
-| Dùng `Collections.unmodifiableList(source)` trực tiếp | View vẫn phản ánh thay đổi từ source | Copy trước rồi wrap, hoặc dùng `List.copyOf` |
-| Dùng `List.copyOf` khi null element là hợp lệ | Constructor ném `NullPointerException` | Quy định null rõ ràng; chọn kiểu biểu diễn hoặc wrapper phù hợp |
-| Chuẩn hóa mọi collection null thành rỗng | Mất khác biệt giữa chưa biết và không có phần tử | Chỉ chuẩn hóa khi hợp đồng xác định hai trạng thái tương đương |
-| Nghĩ `Map.copyOf` giữ thứ tự chèn | Caller phụ thuộc vào thứ tự không được cam kết | Dùng LinkedHashMap copy và unmodifiable wrapper |
-| Chỉ copy collection ngoài | Collection con vẫn mutable | Copy từng tầng có thể quan sát |
-| Dùng unmodifiable list chứa object mutable rồi gọi là deep immutable | Phần tử vẫn có thể đổi trạng thái | Chuyển phần tử thành snapshot bất biến |
-| Trả collection nội bộ để caller chỉnh sửa | Các caller có thể cùng sửa trạng thái chia sẻ | Trả bản sao mutable có tên rõ ràng |
-| Nghĩ `Stream.toList()` trả danh sách mutable | Có thể gặp `UnsupportedOperationException` khi sửa | Tạo `ArrayList` riêng nếu cần chỉnh sửa |
+| Declaring only a `final` component and keeping the source collection | Callers can mutate record contents indirectly | Defensive copy in constructor |
+| Calling `Collections.unmodifiableList(source)` directly | View still reflects changes from `source` | Copy first then wrap, or use `List.copyOf` |
+| Using `List.copyOf` when null elements are valid | Constructor throws `NullPointerException` | Define null rules explicitly; pick a suitable representation or wrapper |
+| Normalizing every null collection to empty | Loses distinction between unknown and zero elements | Normalize only when the contract defines both states as equivalent |
+| Assuming `Map.copyOf` preserves insertion order | Callers rely on unguaranteed ordering | Use a `LinkedHashMap` copy and unmodifiable wrapper |
+| Copying only the outer collection | Inner collections remain mutable | Copy every observable layer |
+| Calling an unmodifiable list of mutable objects deeply immutable | Elements can still mutate state | Convert elements into immutable snapshots |
+| Returning an internal collection for callers to edit | Multiple callers can mutate shared state concurrently | Return a clearly named mutable copy |
+| Assuming `Stream.toList()` returns a mutable list | Can hit `UnsupportedOperationException` on edit | Create a separate `ArrayList` if editing is needed |
 
-## 10. Checklist thiết kế component collection
+## 10. Checklist for Designing Collection Components
 
-Trước khi đưa collection vào record, hãy kiểm tra:
+Before putting a collection into a record, check:
 
-1. Collection reference có bắt buộc khác null không?
-2. Collection rỗng có khác về ý nghĩa với collection chưa được cung cấp không?
-3. Phần tử null có được phép không? Nếu có, nó mang ý nghĩa gì?
-4. Constructor có tạo defensive copy không?
-5. Collection trả qua accessor có unmodifiable không?
-6. Các phần tử bên trong có mutable không?
-7. Nếu collection lồng nhau, từng tầng có được bảo vệ không?
-8. Thứ tự chèn/thứ tự sắp xếp có phải một phần của hợp đồng không?
-9. Caller có cần bản sao mutable riêng không?
-10. Record có được dùng làm key trong Map/Set với component ổn định không?
+1. Must the collection reference be non-null?
+2. Does an empty collection differ in meaning from an unprovided collection?
+3. Are null elements allowed? If so, what do they mean?
+4. Does the constructor create a defensive copy?
+5. Is the collection returned by the accessor unmodifiable?
+6. Are the contained elements mutable?
+7. If collections are nested, is every layer protected?
+8. Is insertion order or sort order part of the contract?
+9. Do callers need a dedicated mutable copy?
+10. Is the record used as a `Map`/`Set` key with stable components?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Danh sách thành viên:** Tạo `Team(String name, List<String> members)`. Từ chối collection null và phần tử null, nhưng cho phép danh sách rỗng. Chứng minh thay đổi danh sách nguồn không ảnh hưởng Team.
+**Exercise 1 — Team members list:** Create `Team(String name, List<String> members)`. Reject null collections and null elements, while allowing an empty list. Prove that mutating the source list does not affect `Team`.
 
-**Bài 2 — Dữ liệu nhập có null:** Tạo record nhận danh sách giá trị từ nguồn import, trong đó null có ý nghĩa “không xác định”. Dùng defensive copy và wrapper unmodifiable cho phép null. So sánh với cách biểu diễn bằng `Optional<String>`.
+**Exercise 2 — Imported data with nulls:** Create a record accepting imported values where `null` means "unspecified". Use defensive copying and an unmodifiable wrapper that permits nulls. Compare with representing absence via `Optional<String>`.
 
-**Bài 3 — Giữ thứ tự:** Tạo `OrderedRoles` dùng LinkedHashSet để loại trùng và giữ thứ tự chèn. Bọc bản sao để caller chỉ đọc. Kiểm tra thứ tự sau khi tạo.
+**Exercise 3 — Preserving order:** Create `OrderedRoles` using `LinkedHashSet` to deduplicate while keeping insertion order. Wrap a copy so callers get read-only access. Verify order after creation.
 
-**Bài 4 — Map lồng nhau:** Tạo `FeatureConfig` chứa Map của List. Sao chép map ngoài và từng list con. Thử sửa map nguồn, list nguồn, map qua accessor và list con qua accessor.
+**Exercise 4 — Nested map:** Create `FeatureConfig` holding a `Map` of `List`s. Copy the outer map and each inner list. Test mutating the source map, source lists, map via accessor, and inner lists via accessor.
 
-**Bài 5 — API mutable copy:** Tạo record `Course` có accessor chỉ đọc và phương thức `newMutableTopicsCopy()`. Chỉnh sửa bản sao rồi tạo instance mới bằng `withTopics`. Chứng minh instance cũ vẫn nguyên vẹn.
+**Exercise 5 — Mutable copy API:** Create a `Course` record with a read-only accessor and a `newMutableTopicsCopy()` method. Edit the copy and construct a new instance using `withTopics`. Demonstrate that the old instance remains intact.
 
 ---
 
-**Ghi nhớ:** Component collection trong record cần một hợp đồng rõ ràng về null, thứ tự và quyền sửa. Dùng defensive copy để tách khỏi dữ liệu nguồn, dùng collection unmodifiable cho snapshot chỉ đọc, và chỉ trả bản sao mutable khi caller thật sự cần chỉnh sửa. Hãy kiểm tra cả phần tử bên trong collection vì unmodifiable ở lớp ngoài chưa bảo đảm bất biến sâu.
+**Remember:** Collection components in records need an explicit contract for nulls, ordering, and mutability. Use defensive copying to isolate from source data, use unmodifiable collections for read-only snapshots, and return mutable copies only when callers genuinely need to edit. Inspect contained elements too, because unmodifiability at the outer layer does not guarantee deep immutability.

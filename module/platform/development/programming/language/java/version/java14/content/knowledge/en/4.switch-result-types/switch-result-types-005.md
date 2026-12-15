@@ -1,24 +1,24 @@
-# Nhánh có `null` và ảnh hưởng tới kiểu suy luận của `switch` expression
+# `null` Branches and Their Effect on Type Inference in `switch` Expressions
 
-**Ngữ cảnh:** *Java 14 → Kiểu kết quả switch*. Bài này phân tích trường hợp một nhánh của **`switch` expression trả về `null`**, cách Java quyết định kiểu kết quả tại thời điểm biên dịch, và sự khác biệt với **`null` ở biểu thức chọn nhánh**. Các quy tắc về `switch` expression đã ổn định từ Java 14; phần `case null` dành riêng cho Java 21+ là tính năng chính thức, không phải preview.
+**Context:** *Java 14 → Switch result types*. This lesson analyzes the case where a branch of a **`switch` expression returns `null`**, how Java decides the result type at compile time, and how that differs from **`null` in the selector expression**. The `switch` expression rules have been stable since Java 14; the `case null` syntax specific to Java 21+ is a standard feature, not preview.
 
-## 1. Phân biệt hai vị trí của `null`
+## 1. Distinguishing two positions of `null`
 
-| Tình huống | Ví dụ | Ý nghĩa |
+| Situation | Example | Meaning |
 | --- | --- | --- |
-| **Kết quả của nhánh là `null`** | `case 0 -> null;` | `switch` chọn được nhánh và **trả về tham chiếu null**; có thể hợp lệ nếu kiểu đích phù hợp |
-| **Giá trị đem ra chọn nhánh là `null`** | `switch (name)` khi `name == null` | Java 14 không hỗ trợ `case null`, nên sẽ ném `NullPointerException`; Java 21+ có thể xử lý bằng `case null` |
-| **Nhãn `case null`** | `case null -> "MISSING";` | So khớp đầu vào null, **khác hẳn** một nhánh trả về null; chỉ hợp lệ với kiểu tham chiếu và dùng được từ Java 21+ |
+| **Branch result is `null`** | `case 0 -> null;` | `switch` matches the branch and **returns a null reference**; valid if the target type allows it |
+| **Selector value is `null`** | `switch (name)` when `name == null` | Java 14 does not support `case null`, so it throws `NullPointerException`; Java 21+ can handle it with `case null` |
+| **`case null` label** | `case null -> "MISSING";` | Matches a null input, **completely different** from a branch returning null; only valid for reference selector types and available from Java 21+ |
 
-Ba tình huống trên thuộc các giai đoạn khác nhau. Compiler kiểm tra **kiểu của mọi biểu thức kết quả** (`"text"`, `null`, số...), còn lúc chạy chỉ đánh giá **nhánh được chọn**. Vì vậy, một nhánh `null` có thể khiến đoạn mã **không biên dịch được** ngay cả khi bạn nghĩ sẽ không bao giờ chọn nhánh đó.
+These three situations belong to different stages. The compiler checks the **types of all result expressions** (`"text"`, `null`, numbers, etc.), whereas at runtime only the **selected branch** is evaluated. Therefore, a `null` branch can cause code to **fail compilation** even if you believe that branch will never be taken.
 
-### Ví dụ đầu tiên: trả về null là hợp lệ
+### First example: returning null is valid
 
 ~~~java
 int state = 0;
 
 String label = switch (state) {
-    case 0 -> null;       // kết quả là tham chiếu null
+    case 0 -> null;       // result is a null reference
     case 1 -> "READY";
     default -> "UNKNOWN";
 };
@@ -26,20 +26,20 @@ String label = switch (state) {
 System.out.println(label == null); // true
 ~~~
 
-Đây là **đoạn mã đặt trong phương thức**, dùng cú pháp `switch` expression Java 14+. Kiểu đích `String` chấp nhận `null`, nên mã biên dịch. Không có `case null` trong ví dụ: `state` là một `int`, không thể mang `null`.
+This is a **code snippet inside a method**, using Java 14+ `switch` expression syntax. The target type `String` accepts `null`, so the code compiles. There is no `case null` in this example: `state` is an `int`, which cannot hold `null`.
 
-Một `switch` **expression** phải bao phủ mọi giá trị của selector ở mức quy tắc exhaustiveness (thường dùng `default`, hoặc đủ hằng enum); những nhánh tạo ra kết quả phải trả một giá trị thông qua `-> biểu_thức` hoặc `yield` trong khối. Đây là khác biệt quan trọng so với `switch` statement chỉ thực thi lệnh.
+A `switch` **expression** must cover all values of the selector under exhaustiveness rules (typically using `default`, or listing all enum constants); branches that produce results must return a value via `-> expression` or `yield` in a block. This is an important difference from a `switch` statement that only executes statements.
 
-## 2. Quy tắc kiểu: poly expression và standalone expression
+## 2. Typing rules: poly expressions and standalone expressions
 
-Theo *Java Language Specification* (JLS), `switch` expression có hai chế độ:
+According to the *Java Language Specification* (JLS), a `switch` expression has two modes:
 
-1. **Poly expression** khi đứng trong **ngữ cảnh gán** hoặc **ngữ cảnh tham số gọi phương thức**. Kiểu mục tiêu `T` được truyền xuống các biểu thức kết quả; tất cả nhánh phải tương thích với `T`. Kiểu của `switch` chính là `T`.
-2. **Standalone expression** trong các ngữ cảnh còn lại, nổi bật là khởi tạo biến bằng **`var`**. Compiler xác định kiểu từ **toàn bộ các nhánh kết quả**, không được cung cấp sẵn kiểu đích từ `var`.
+1. **Poly expression** when appearing in an **assignment context** or a **method invocation context**. The target type `T` is propagated to the result expressions; every branch must be compatible with `T`. The type of `switch` itself is `T`.
+2. **Standalone expression** in all other contexts, notably variable initialization with **`var`**. The compiler determines the type from **all result branches**, without a pre-supplied target type from `var`.
 
-Điều này giải thích vì sao đổi `String` hoặc `Boolean` thành `var` đôi khi **không chỉ làm mã ngắn hơn** mà còn làm thay đổi **kiểu biểu thức và chuyển đổi boxing/unboxing**.
+This explains why replacing `String` or `Boolean` with `var` sometimes **does more than shorten code**—it can change **the expression's type and boxing/unboxing conversions**.
 
-### 2.1. Khi đã khai báo kiểu đích
+### 2.1. When a target type is declared
 
 ~~~java
 int code = 0;
@@ -56,26 +56,26 @@ Integer count = switch (code) {
 
 Number amount = switch (code) {
     case 0 -> null;
-    case 1 -> 42;       // int có thể được boxing thành Integer
-    default -> 2.5;     // double có thể được boxing thành Double
+    case 1 -> 42;       // int can be boxed to Integer
+    default -> 2.5;     // double can be boxed to Double
 };
 ~~~
 
-Tất cả các đoạn trên **biên dịch được** trong Java 14+: `String`, `Integer`, `Number` đều là kiểu tham chiếu và chấp nhận giá trị `null`. Các nhánh số được chuyển đổi để tương thích với kiểu đích khi cần. Đặc biệt, `null` **không mang một kiểu lớp cố định như `String` hoặc `Integer`**: literal `null` có *null type* và có thể được chuyển đến kiểu tham chiếu phù hợp.
+All snippets above **compile** in Java 14+: `String`, `Integer`, and `Number` are all reference types and accept `null`. The numeric branches are converted to match the target type as needed. Specifically, `null` **does not carry a fixed class type like `String` or `Integer`**: the `null` literal has the *null type* and can convert to any suitable reference type.
 
-Ngược lại, ví dụ **cố ý không biên dịch**:
+Conversely, an example that **intentionally fails to compile**:
 
 ~~~java
 int code = 0;
 int count = switch (code) {
-    case 0 -> null; // LỖI BIÊN DỊCH: null không thể gán cho int
+    case 0 -> null; // COMPILE ERROR: null cannot be assigned to int
     default -> 42;
 };
 ~~~
 
-`int` là primitive, không biểu diễn sự thiếu vắng bằng `null`. Nếu có nhánh thực sự mang nghĩa “không có số lượng”, cần kiểu kết quả cho phép vắng giá trị (`Integer`, `OptionalInt`, hoặc kiểu kết quả nghiệp vụ khác); nếu đó là trạng thái không hợp lệ, nên ném ngoại lệ có ý nghĩa.
+`int` is a primitive and cannot represent absence with `null`. If a branch genuinely means "no count available," use a result type that represents absence (`Integer`, `OptionalInt`, or another domain result type); if it is an invalid state, throw a meaningful exception.
 
-### 2.2. Khi dùng `var`: compiler tự tính kiểu của mọi nhánh
+### 2.2. When using `var`: the compiler computes a type across all branches
 
 ~~~java
 int code = 0;
@@ -84,59 +84,59 @@ var message = switch (code) {
     case 0 -> null;
     default -> "READY";
 };
-// message có kiểu String và giá trị hiện tại là null
+// message has type String and its current value is null
 
 var count = switch (code) {
     case 0 -> null;
     default -> 42;
 };
-// count có kiểu Integer (không phải int), giá trị hiện tại là null
+// count has type Integer (not int), and its current value is null
 ~~~
 
-Vì `var` không cung cấp kiểu mục tiêu, compiler sử dụng quy tắc tính kiểu *standalone switch*:
+Because `var` supplies no target type, the compiler applies the *standalone switch* typing rules:
 
-- Nếu các kết quả đều cùng một kiểu, dùng kiểu đó.
-- Nếu tất cả kiểu kết quả là `boolean`/`Boolean`, dùng `boolean` (có thể **unboxing**).
-- Nếu tất cả kết quả chuyển được thành kiểu số, dùng quy tắc **numeric promotion**.
-- Các trường hợp còn lại: boxing các primitive khi cần, rồi tính **cận trên chung nhỏ nhất** (*least upper bound – LUB*) của các kiểu tham chiếu. Nhánh literal `null` có thể nằm trong nhóm này; `String` cùng `null` dẫn tới `String`, `Integer` cùng `null` dẫn tới `Integer`.
+- If all results have the same type, use that type.
+- If all result types are `boolean`/`Boolean`, use `boolean` (with possible **unboxing**).
+- If all results are convertible to numeric types, apply **numeric promotion**.
+- Otherwise: box primitives as needed, then compute the **least upper bound (LUB)** of the reference types. A `null` literal branch can participate in this group; `String` with `null` yields `String`, and `Integer` with `null` yields `Integer`.
 
-Trong hai ví dụ trên, `message` được suy ra `String`; `count` được suy ra `Integer`. **Suy luận kiểu không tự xóa khả năng kết quả là null.** Không có phép kiểm tra runtime hay `Optional` tự động nào được thêm vào.
+In the two examples above, `message` is inferred as `String`; `count` is inferred as `Integer`. **Type inference does not remove the possibility of a null result.** No automatic runtime check or `Optional` wrapping is inserted.
 
-### 2.3. Tất cả các nhánh đều trả `null`
+### 2.3. All branches return `null`
 
 ~~~java
 int code = 0;
 
-// HỢP LỆ: đã cung cấp kiểu đích String
+// VALID: target type String is provided
 String text = switch (code) {
     case 0 -> null;
     default -> null;
 };
 ~~~
 
-Trong ngữ cảnh gán `String`, mọi nhánh đều tương thích với kiểu đích. Nhưng đổi thành `var` như sau là **lỗi biên dịch**:
+In a `String` assignment context, every branch is compatible with the target type. Changing it to `var` as below is a **compile error**:
 
 ~~~java
 int code = 0;
 
-// KHÔNG BIÊN DỊCH: chỉ suy ra null type, var không nhận kiểu này
+// DOES NOT COMPILE: infers only the null type, which var cannot take
 var text = switch (code) {
     case 0 -> null;
     default -> null;
 };
 ~~~
 
-Hãy chỉ rõ kiểu cần biểu diễn hoặc thiết kế lại hợp đồng. Không nên viết `var` rồi mong compiler tự chọn `Object` hay `String` khi không có nhánh nào cung cấp thông tin kiểu.
+Specify the intended type explicitly or redesign the contract. Do not write `var` expecting the compiler to pick `Object` or `String` when no branch provides type information.
 
-### 2.4. Khác nhau giữa `var` và kiểu đích có thể gây lỗi lúc chạy
+### 2.4. Differences between `var` and a target type can cause runtime errors
 
-Xét một giá trị `Boolean` có thể là null:
+Consider a nullable `Boolean` value:
 
 ~~~java
 Boolean maybeEnabled = null;
 int code = 0;
 
-// HỢP LỆ, an toàn khi lưu null vào biến Boolean:
+// VALID, safe when storing null in a Boolean variable:
 Boolean boxed = switch (code) {
     case 0 -> maybeEnabled;
     default -> true;
@@ -144,121 +144,121 @@ Boolean boxed = switch (code) {
 System.out.println(boxed == null); // true
 ~~~
 
-Nhưng thay `Boolean boxed` bằng `var enabled`:
+Now replace `Boolean boxed` with `var enabled`:
 
 ~~~java
 Boolean maybeEnabled = null;
 int code = 0;
 
-// BIÊN DỊCH ĐƯỢC, nhưng có thể NPE lúc chạy:
+// COMPILES, but can throw NPE at runtime:
 var enabled = switch (code) {
     case 0 -> maybeEnabled;
     default -> true;
 };
 ~~~
 
-Vì đây là standalone switch và mọi kết quả là `Boolean`/`boolean`, **kiểu suy ra là primitive `boolean`**. Đánh giá nhánh `maybeEnabled == null` sẽ cố **unbox** và gây `NullPointerException`. Đây là lỗi rất dễ bỏ sót: sự xuất hiện của một giá trị **có kiểu `Boolean`** khác với một nhánh là literal `null`.
+Because this is a standalone switch and all results are `Boolean`/`boolean`, **the inferred type is primitive `boolean`**. Evaluating the `maybeEnabled == null` branch attempts to **unbox** and throws `NullPointerException`. This bug is easy to miss: the presence of an expression **of type `Boolean`** behaves differently from a branch that is a `null` literal.
 
-**Cách viết rõ ý định:** khai báo `Boolean` nếu null là kết quả hợp lệ; hoặc loại bỏ null trước khi trả về `boolean`, ví dụ `Boolean.TRUE.equals(maybeEnabled)` nếu quy tắc nghiệp vụ coi null là false.
+**Clearer way to express intent:** declare `Boolean` if null is a valid result; or eliminate null before returning `boolean`, such as `Boolean.TRUE.equals(maybeEnabled)` if domain rules treat null as false.
 
-## 3. Bảng phân tích những tổ hợp thường gặp
+## 3. Analysis table of common combinations
 
-Giả sử selector là `int code` và `default` luôn có mặt. Các ví dụ chỉ minh họa **kiểu của biểu thức kết quả**, không yêu cầu chạy cả bảng:
+Assume selector `int code` and that `default` is always present. The examples illustrate only the **type of the result expression**, without requiring the whole table to run:
 
-| Biểu thức kết quả ở các nhánh | Cách nhận kết quả | Kết luận |
+| Branch result expressions | How result is received | Conclusion |
 | --- | --- | --- |
-| `null` và `"OK"` | `String x = switch (...)` | Hợp lệ; nhánh null cho `x == null` |
-| `null` và `"OK"` | `var x = switch (...)` | Suy ra `String`; có thể null |
-| `null` và `42` | `Integer x = switch (...)` | Hợp lệ; boxing nhánh số khi cần |
-| `null` và `42` | `var x = switch (...)` | Suy ra `Integer`, không phải `int` |
-| `null` và `42` | `int x = switch (...)` | **Lỗi biên dịch:** literal null không tương thích `int` |
-| `null` và `null` | `String x = switch (...)` | Hợp lệ do có kiểu đích |
-| `null` và `null` | `var x = switch (...)` | **Lỗi biên dịch:** không suy ra kiểu hợp lệ cho `var` |
-| `10` và `20L` | `var x = switch (...)` | Suy ra `long` do numeric promotion |
-| `Boolean` và `boolean` | `var x = switch (...)` | Suy ra `boolean`; có rủi ro unbox null |
-| `1` và `"one"` | `var x = switch (...)` | Suy ra một **kiểu chung rộng** từ các nhánh (qua boxing/LUB); API cụ thể của `Integer`/`String` không tự được đảm bảo |
+| `null` and `"OK"` | `String x = switch (...)` | Valid; null branch yields `x == null` |
+| `null` and `"OK"` | `var x = switch (...)` | Infers `String`; can be null |
+| `null` and `42` | `Integer x = switch (...)` | Valid; numeric branch boxed as needed |
+| `null` and `42` | `var x = switch (...)` | Infers `Integer`, not `int` |
+| `null` and `42` | `int x = switch (...)` | **Compile error:** null literal incompatible with `int` |
+| `null` and `null` | `String x = switch (...)` | Valid because target type is provided |
+| `null` and `null` | `var x = switch (...)` | **Compile error:** no valid type inferred for `var` |
+| `10` and `20L` | `var x = switch (...)` | Infers `long` via numeric promotion |
+| `Boolean` and `boolean` | `var x = switch (...)` | Infers `boolean`; risks null unboxing |
+| `1` and `"one"` | `var x = switch (...)` | Infers a **broad common type** from the branches (via boxing/LUB); `Integer`/`String`-specific APIs are not guaranteed |
 
-**Chủ đích thiết kế:** nếu các nhánh đại diện cho các loại kết quả khác nhau, đừng dựa mù vào một kiểu chung được suy ra khó hiểu. Cân nhắc một kiểu `Object` tường minh chỉ khi thật sự xử lý nhiều loại; thường tốt hơn là các nhánh có cùng kiểu nghiệp vụ hoặc một kiểu kết quả rõ ràng.
+**Design intent:** if branches represent different kinds of results, do not rely blindly on an obscure inferred common type. Consider an explicit `Object` type only when genuinely handling heterogeneous values; usually it is better for branches to share a domain type or a dedicated result type.
 
-## 4. `yield null`, khối nhánh và ngoại lệ
+## 4. `yield null`, branch blocks, and exceptions
 
-Khi một nhánh cần nhiều câu lệnh, dùng khối `{ ... yield kết_quả; }`. `yield` truyền giá trị ra **switch expression**, và `yield null;` cũng là một giá trị hợp lệ nếu kiểu của switch cho phép.
+When a branch needs multiple statements, use a block `{ ... yield result; }`. `yield` passes a value out to the **`switch` expression**, and `yield null;` is also a valid value if the switch type permits it.
 
 ~~~java
 int code = 0;
 String label = switch (code) {
     case 0 -> {
-        System.out.println("Chưa có dữ liệu");
+        System.out.println("No data yet");
         yield null;
     }
     case 1 -> "READY";
-    default -> throw new IllegalArgumentException("Trạng thái không hợp lệ");
+    default -> throw new IllegalArgumentException("Invalid state");
 };
 ~~~
 
-Đây là **đoạn đặt trong phương thức**, có kết quả `null` khi `code == 0`. Nhánh `default -> throw ...` **không tạo biểu thức kết quả để suy kiểu** vì kết thúc bằng ngoại lệ; nó vẫn là một cách hợp lệ để xử lý trường hợp không thể trả giá trị. Không dùng `return` bên trong khối `switch` expression để trả giá trị từ nhánh; dùng `yield`.
+This is a **snippet placed inside a method**, returning `null` when `code == 0`. The `default -> throw ...` branch **does not produce a result expression for type inference** because it completes abruptly via an exception; it remains a valid way to handle a case that cannot return a value. Do not use `return` inside a `switch` expression block to yield a branch value; use `yield`.
 
-Nếu ý nghĩa nhánh “không có dữ liệu” là hợp lệ, `yield null` có thể phù hợp theo hợp đồng; nếu đó là lỗi, dùng `throw`. Tránh biến một lỗi dữ liệu thành `null` khiến tầng gọi phải đoán nguyên nhân.
+If "no data" is a valid branch meaning, `yield null` may fit the contract; if it is an error, use `throw`. Avoid turning a data error into `null` that forces callers to guess the cause.
 
-## 5. `null` của selector: sự khác biệt giữa Java 14 và Java 21+
+## 5. Selector `null`: differences between Java 14 and Java 21+
 
-Phần này nói về **đầu vào để chọn nhánh**, hoàn toàn độc lập với việc một nhánh có thể trả về null.
+This section concerns the **input used to pick a branch**, which is completely independent of whether a branch can return null.
 
-### 5.1. Cách viết dùng được với Java 14–20
+### 5.1. Approach compatible with Java 14–20
 
 ~~~java
 String status = null;
 
 String label = switch (status) {
-    case "READY" -> "Sẵn sàng";
-    default -> "Khác";
+    case "READY" -> "Ready";
+    default -> "Other";
 };
-// Nếu status == null thì ném NullPointerException.
-// default KHÔNG phải nhánh xử lý null.
+// If status == null, throws NullPointerException.
+// default is NOT a null-handling branch.
 ~~~
 
-Trong Java 14, **không thể khai báo `case null`**. Vì thế, nếu `status` có thể là null và bạn cần biên dịch cho Java 14/17, xử lý trước switch:
+In Java 14, **`case null` cannot be declared**. Therefore, if `status` may be null and you must compile for Java 14/17, handle it before the switch:
 
 ~~~java
 static String label14(String status) {
     if (status == null) {
-        return "Chưa có trạng thái";
+        return "No status";
     }
     return switch (status) {
-        case "READY" -> "Sẵn sàng";
-        default -> "Khác";
+        case "READY" -> "Ready";
+        default -> "Other";
     };
 }
 ~~~
 
-Phương thức minh họa trên thuộc một lớp Java. Dùng `Objects.requireNonNull(status, "status")` thay kiểm tra nếu **hợp đồng cấm null** và cần báo lỗi rõ ràng; không tự gán nghĩa mặc định cho mọi null.
+The illustrative method above belongs inside a Java class. Use `Objects.requireNonNull(status, "status")` instead of an `if` check if **the contract forbids null** and requires a clear error; do not assign a default meaning to every null automatically.
 
-### 5.2. Cách viết gọn hơn với Java 21+ (đã ổn định)
+### 5.2. Cleaner syntax in Java 21+ (standard)
 
-Từ Java 21, **pattern matching for switch** đã chính thức hỗ trợ `case null`:
+Since Java 21, **pattern matching for switch** officially supports `case null`:
 
 ~~~java
 static String label21(String status) {
     return switch (status) {
-        case null -> "Chưa có trạng thái";
-        case "READY" -> "Sẵn sàng";
-        default -> "Khác";
+        case null -> "No status";
+        case "READY" -> "Ready";
+        default -> "Other";
     };
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `case null` phù hợp khi **selector là kiểu tham chiếu** (như `String`, wrapper, enum...), không phải `int` primitive.
-- `default` **không tự bắt null**; nếu không có nhãn phù hợp với selector null, vẫn ném `NullPointerException`.
-- Có thể dùng nhãn kết hợp `case null, default -> "Khác hoặc null";` trong Java 21+ khi cả hai trường hợp có cùng xử lý. Nhãn kết hợp này phải nằm **cuối** phần case.
-- Dù selector có được xử lý null hay không, **kiểu kết quả** của các nhánh vẫn tuân theo quy tắc poly/standalone trong mục 2.
+- `case null` applies when **the selector has a reference type** (such as `String`, wrappers, enums, etc.), not primitive `int`.
+- `default` **does not catch null automatically**; if no label matches a null selector, `NullPointerException` is still thrown.
+- A combined label `case null, default -> "Other or null";` can be used in Java 21+ when both cases share the same handling. This combined label must appear **last** among the cases.
+- Whether the selector handles null or not, the **result type** of the branches still follows the poly/standalone rules in section 2.
 
-Không sử dụng cú pháp `case null` nếu dự án còn biên dịch với `--release 14` hoặc `--release 17`. Đây là khác biệt **phiên bản ngôn ngữ**, không phải lý do dùng API cũ.
+Do not use `case null` if the project still compiles with `--release 14` or `--release 17`. This is a **language version** difference, not a reason to keep legacy APIs.
 
-## 6. Chương trình hoàn chỉnh Java 14+: nhánh null và kiểu suy luận
+## 6. Complete Java 14+ program: null branches and inferred types
 
-Lưu với tên **`SwitchNullTypesDemo.java`**, chạy trên JDK 14+; câu lệnh dùng JDK 17+ minh họa cách đặt source compatibility Java 14:
+Save as **`SwitchNullTypesDemo.java`** and run on JDK 14+; the command uses JDK 17+ to demonstrate setting Java 14 source compatibility:
 
 ~~~java
 public class SwitchNullTypesDemo {
@@ -300,7 +300,7 @@ public class SwitchNullTypesDemo {
         System.out.println(label(1));
         System.out.println(label(2));
 
-        // Một Integer được ép null rồi tự unbox thành int:
+        // An Integer cast from null then auto-unboxed to int:
         try {
             int primitive = switch (0) {
                 case 0 -> (Integer) null;
@@ -331,18 +331,18 @@ UNKNOWN
 UNBOX_NPE
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. `direct` là `String` có giá trị `"READY"`.
-2. `inferredText` là `String`, nhưng nhánh được chọn trả `null`; biểu thức so sánh in `true`.
-3. `maybeCount` là `Integer`, được phép nhận `null`.
-4. `inferredCount` cũng là `Integer`, vì nhánh số `10` được boxing trong quá trình tính kiểu chung với `null`.
-5. `label(1)` trả `"READY"`; `label(2)` trả `"UNKNOWN"`.
-6. Nhánh `(Integer) null` khác với literal `null`: nó **có kiểu `Integer`**, nên tương thích với đích `int` qua unboxing. Code biên dịch nhưng ném `NullPointerException` khi chạy. `try/catch` cuối **chỉ để quan sát lỗi trong bài học**, không phải cách xử lý null được khuyến nghị cho nghiệp vụ.
+1. `direct` is a `String` with value `"READY"`.
+2. `inferredText` is `String`, and the selected branch returns `null`; the comparison prints `true`.
+3. `maybeCount` is `Integer`, which is allowed to receive `null`.
+4. `inferredCount` is also `Integer`, because the numeric branch `10` is boxed while computing the common type with `null`.
+5. `label(1)` returns `"READY"`; `label(2)` returns `"UNKNOWN"`.
+6. The `(Integer) null` branch differs from a `null` literal: it **has type `Integer`**, so it is compatible with target `int` via unboxing. The code compiles but throws `NullPointerException` at runtime. The final `try/catch` **is only for observing the error in this lesson**, not a recommended null-handling pattern for production logic.
 
-## 7. Chương trình Java 21+: `case null` cho selector
+## 7. Java 21+ program: `case null` for the selector
 
-Lưu thành **`SwitchNullSelector21Demo.java`**, yêu cầu JDK 21+ và biên dịch với `--release 21` (không cần preview):
+Save as **`SwitchNullSelector21Demo.java`**, requiring JDK 21+ and compiling with `--release 21` (no preview needed):
 
 ~~~java
 public class SwitchNullSelector21Demo {
@@ -376,13 +376,13 @@ READY
 OTHER
 ~~~
 
-Đây là **null trong selector**; mỗi nhánh trả về một `String` không null. Ví dụ chứng minh hai lựa chọn độc lập: bạn có thể **bắt null đầu vào** mà vẫn **không trả null đầu ra**, hoặc ngược lại.
+This is **null in the selector**; every branch returns a non-null `String`. The example proves the two choices are independent: you can **catch a null input** while still **never returning a null output**, or vice versa.
 
-## 8. Cách thiết kế kết quả khi một nhánh “không có giá trị”
+## 8. Designing the result when a branch has "no value"
 
-Có thể dùng `null` nếu hợp đồng API công khai và bên gọi xử lý đúng; nhưng nên chọn rõ ý nghĩa thay vì cho compiler tự đoán:
+You can use `null` if the public API contract makes it explicit and callers handle it properly; however, it is better to express intent clearly instead of letting the compiler guess:
 
-**Trường hợp A – null là một kết quả có thể xảy ra:**
+**Case A – null is a possible outcome:**
 
 ~~~java
 String label = switch (code) {
@@ -392,67 +392,67 @@ String label = switch (code) {
 };
 
 if (label == null) {
-    System.out.println("Không có nhãn");
+    System.out.println("No label");
 } else {
     System.out.println(label);
 }
 ~~~
 
-**Trường hợp B – muốn báo rõ sự vắng mặt bằng kiểu:**
+**Case B – make absence explicit in the type:**
 
 ~~~java
 import java.util.Optional;
 
-// Các dòng dưới đặt trong phương thức:
+// The lines below go inside a method:
 Optional<String> label = switch (code) {
     case 0 -> Optional.empty();
     case 1 -> Optional.of("READY");
     default -> Optional.of("UNKNOWN");
 };
 
-System.out.println(label.orElse("Không có nhãn"));
+System.out.println(label.orElse("No label"));
 ~~~
 
-`Optional<String>` là kiểu kết quả tham chiếu rõ ràng và các nhánh tạo cùng loại kết quả. `Optional` hữu ích ở **ranh giới API** khi absence là một trạng thái hợp lệ; không cần biến **mọi biến cục bộ** thành `Optional`. Tránh đặt chính biến `Optional` bằng null. Với số nguyên, `OptionalInt` có thể là lựa chọn khi API cần diễn đạt việc thiếu một `int`.
+`Optional<String>` is a clear reference result type, and all branches produce the same kind of result. `Optional` is useful at **API boundaries** when absence is a valid state; there is no need to turn **every local variable** into `Optional`. Avoid setting an `Optional` variable itself to null. For integers, `OptionalInt` can be an option when an API needs to express an absent `int`.
 
-**Trường hợp C – không thể có null theo hợp đồng:** xử lý đầu vào tại ranh giới và dùng `throw new IllegalArgumentException(...)`, `Objects.requireNonNull(...)` hoặc kiểm tra tương đương có thông điệp rõ. Không dùng giá trị `0`, chuỗi rỗng, `false` để “nuốt” dữ liệu thiếu nếu những giá trị đó có ý nghĩa nghiệp vụ riêng.
+**Case C – null is forbidden by contract:** validate inputs at the boundary and use `throw new IllegalArgumentException(...)`, `Objects.requireNonNull(...)`, or an equivalent check with a clear message. Do not use `0`, an empty string, or `false` to "swallow" missing data if those values carry their own domain meaning.
 
-## 9. Lỗi phổ biến và cách tự kiểm tra
+## 9. Common errors and self-check checklist
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `case 0 -> null` không gán được cho `int` | Literal null không chuyển thành primitive | Dùng kiểu tham chiếu hoặc đổi thiết kế nhánh |
-| `var x = switch(...) { ... null ... null ... }` không biên dịch | Standalone chỉ có null type | Khai báo kiểu đích rõ ràng hoặc trả giá trị có kiểu |
-| Có một `Boolean` nullable, dùng `var` rồi NPE | Quy tắc standalone cho `Boolean`/`boolean` suy ra `boolean` và unboxing | Chọn kiểu đích `Boolean` hoặc xử lý null trước |
-| Dùng `default` để mong bắt selector null | `default` không khớp null | Với Java 14–20 kiểm tra trước; Java 21+ dùng `case null` |
-| `case null` không biên dịch khi `--release 14` | Cú pháp chỉ ổn định từ Java 21 | Chuyển null-check ra ngoài switch cho Java 14 |
-| Sau switch gọi `result.length()` và NPE | Nhánh hợp lệ đã trả null, kiểu `String` không bảo đảm non-null | Kiểm tra/đổi hợp đồng kết quả trước khi truy cập |
-| Các nhánh trả kiểu quá khác nhau, `var` khó dùng | LUB suy ra kiểu chung rộng | Dùng cùng kiểu nghiệp vụ hoặc khai báo kiểu đích |
-| `case null -> ...` và `case 0 -> null` bị nhầm | Nhãn **chọn đầu vào** khác biểu thức **trả đầu ra** | Đọc từng phía dấu `->` đúng vai trò |
+| `case 0 -> null` cannot be assigned to `int` | Null literal does not convert to primitive | Use a reference type or redesign the branch |
+| `var x = switch(...) { ... null ... null ... }` fails to compile | Standalone only has the null type | Declare an explicit target type or return a typed value |
+| Nullable `Boolean` with `var` causes NPE | Standalone `Boolean`/`boolean` rule infers `boolean` and unboxes | Choose target type `Boolean` or handle null beforehand |
+| Using `default` expecting to catch null selector | `default` does not match null | Check before switch in Java 14–20; use `case null` in Java 21+ |
+| `case null` fails to compile under `--release 14` | Syntax only standard from Java 21 | Move the null-check outside the switch for Java 14 |
+| Calling `result.length()` after switch throws NPE | A valid branch returned null; `String` does not guarantee non-null | Check or revise the result contract before accessing |
+| Branches return overly disparate types; `var` is awkward | LUB infers a broad common type | Use a unified domain type or declare an explicit target type |
+| Confusing `case null -> ...` with `case 0 -> null` | **Input matching** label vs. **output** expression | Read each side of `->` according to its role |
 
-Checklist khi đọc code:
+Checklist when reading code:
 
-1. Selector có thể là `null` không? Dự án dùng mức `--release` nào?
-2. `null` xuất hiện **bên trái** hay **bên phải** dấu `->`?
-3. Switch nằm trong phép gán/call có **kiểu đích tường minh**, hay `var` phải tự suy luận?
-4. **Tất cả** nhánh trả kiểu gì? Có boxing/unboxing, promotion, LUB hoặc `yield null` không?
-5. Kết quả được gán vào primitive, wrapper, hay kiểu tham chiếu? Null có hợp lệ theo **nghiệp vụ** không?
-6. Bên gọi có kiểm tra kết quả trước khi dereference/unbox không?
+1. Can the selector be `null`? Which `--release` level does the project target?
+2. Does `null` appear on the **left** or **right** of `->`?
+3. Is the switch in an assignment/call with an **explicit target type**, or must `var` infer it?
+4. What types do **all** branches return? Is there boxing/unboxing, promotion, LUB, or `yield null`?
+5. Is the result assigned to a primitive, wrapper, or reference type? Is null valid under the **business rules**?
+6. Does the caller check the result before dereferencing or unboxing?
 
-## 10. Bài tập và câu hỏi tự đánh giá
+## 10. Exercises and self-assessment questions
 
-1. Dự đoán kiểu và giá trị của `var x = switch (0) { case 0 -> null; default -> "A"; };`. Vì sao `x` có thể là null dù kiểu đã suy ra?
-2. Dự đoán kết quả biên dịch của `int x = switch (0) { case 0 -> null; default -> 5; };`. Thử thay `int` bằng `Integer`.
-3. Cho `Boolean b = null`. So sánh `Boolean x = switch(i) { case 0 -> b; default -> true; };` và `var x = switch(i) { case 0 -> b; default -> true; };` khi `i == 0`. Phân biệt lỗi compile-time và runtime.
-4. So sánh `String x = switch(i) { case 0 -> null; default -> null; };` với phiên bản dùng `var`. Giải thích bằng poly/standalone.
-5. Viết một nhánh khối có kiểm tra dữ liệu rồi `yield null`; dùng `throw` trong nhánh còn lại. Loại nào đóng góp vào kiểu kết quả của switch?
-6. Viết `switch` xử lý `String status == null` theo hai cách: tương thích Java 14 (null-check trước) và Java 21+ (`case null`). Thử bỏ `case null` rồi quan sát `default` không thay thế được nó.
-7. Refactor API trả `String` nullable thành `Optional<String>` ở một ranh giới phù hợp; so sánh mức độ rõ ràng của cách gọi.
+1. Predict the type and value of `var x = switch (0) { case 0 -> null; default -> "A"; };`. Why can `x` be null despite having an inferred type?
+2. Predict the compilation result of `int x = switch (0) { case 0 -> null; default -> 5; };`. Try replacing `int` with `Integer`.
+3. Given `Boolean b = null`, compare `Boolean x = switch(i) { case 0 -> b; default -> true; };` and `var x = switch(i) { case 0 -> b; default -> true; };` when `i == 0`. Distinguish compile-time errors from runtime errors.
+4. Compare `String x = switch(i) { case 0 -> null; default -> null; };` with the `var` version. Explain using poly/standalone rules.
+5. Write a block branch that validates data and executes `yield null`; use `throw` in the remaining branch. Which one contributes to the switch's result type?
+6. Write a `switch` handling `String status == null` in two ways: Java 14 compatible (prior null-check) and Java 21+ (`case null`). Try removing `case null` and observe that `default` does not replace it.
+7. Refactor an API returning a nullable `String` into `Optional<String>` at a suitable boundary; compare call-site clarity.
 
-### Tài liệu chuẩn để đối chiếu
+### Standard reference materials
 
-- [Java SE 14 JLS §15.28 – Switch Expressions](https://docs.oracle.com/javase/specs/jls/se14/html/jls-15.html#jls-15.28): nền tảng phân loại poly/standalone và tính kiểu.
-- [Java SE 21 JLS §15.28 – Switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28): quy tắc kiểu hiện hành sau khi hỗ trợ pattern matching.
-- [Java SE 21 JLS §14.11 – Switch Blocks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): điều kiện `case null`, exhaustiveness và cách chọn nhánh.
+- [Java SE 14 JLS §15.28 – Switch Expressions](https://docs.oracle.com/javase/specs/jls/se14/html/jls-15.html#jls-15.28): foundation for poly/standalone classification and typing.
+- [Java SE 21 JLS §15.28 – Switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28): current typing rules after adding pattern matching support.
+- [Java SE 21 JLS §14.11 – Switch Blocks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): `case null` conditions, exhaustiveness, and branch selection.
 
-**Điểm cần nhớ:** `case 0 -> null` có thể là nhánh hợp lệ của `switch` expression; kiểu đích tường minh giúp compiler kiểm tra tương thích, còn `var` buộc compiler suy luận từ mọi nhánh và đôi khi sinh unboxing bất ngờ. `case null` dùng để xử lý **đầu vào** null chỉ từ Java 21+; nó không quyết định kiểu **đầu ra** của switch.
+**Key takeaway:** `case 0 -> null` can be a valid branch of a `switch` expression; an explicit target type lets the compiler check compatibility, whereas `var` forces inference across all branches and can sometimes introduce unexpected unboxing. `case null` handles a null **input** only from Java 21+ onward; it does not determine the **output** type of the switch.

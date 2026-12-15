@@ -1,485 +1,484 @@
-# Kiểm thử cài đặt trên máy sạch có quyền người dùng hạn chế
+# Testing Installation on a Clean Machine with Restricted User Permissions
 
-> **Chương:** Bộ cài ứng dụng  
-> **Phạm vi:** Kiểm thử cài đặt, chạy lần đầu, nâng cấp và gỡ ứng dụng Java trên máy chưa có môi trường phát triển, bằng tài khoản không có quyền quản trị. Bài tập trung vào native installer được tạo bằng jpackage, sự khác nhau giữa cài theo người dùng và cài toàn máy trên Windows, macOS, Linux, cùng tiêu chí xác nhận ứng dụng không yêu cầu quyền vượt quá thiết kế.
+> **Chapter:** Native Installers  
+> **Scope:** Testing installation, first launch, upgrade, and uninstallation of Java applications on a machine without a development environment, using an account without administrative privileges. The lesson focuses on native installers created with jpackage, differences between per-user and per-machine installations on Windows, macOS, and Linux, and criteria to confirm the application does not demand privileges beyond its design.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chuẩn bị máy ảo sạch và tài khoản standard user để kiểm thử bộ cài.
-2. Phân biệt application image, native installer và phạm vi cài đặt per-user/per-machine.
-3. Chọn kịch bản kiểm thử phù hợp cho Windows, macOS và Linux.
-4. Xác minh ứng dụng chạy với runtime được đóng gói mà không cần cài JDK riêng.
-5. Kiểm tra quyền ghi, shortcut, file association, dữ liệu người dùng và cập nhật.
-6. Xác nhận bộ cài yêu cầu quyền quản trị đúng lúc và thất bại an toàn khi thiếu quyền.
-7. Lập ma trận kiểm thử sạch, có thể lặp lại trong CI hoặc trước khi phát hành.
+1. Prepare a clean virtual machine and a standard user account for installer testing.
+2. Distinguish application images, native installers, and per-user/per-machine installation scopes.
+3. Choose suitable test scenarios for Windows, macOS, and Linux.
+4. Verify the application runs using its bundled runtime without requiring a separate JDK installation.
+5. Check write permissions, shortcuts, file associations, user data, and updates.
+6. Confirm the installer requests administrative privileges only when appropriate and fails safely when privileges are lacking.
+7. Build a repeatable clean-machine test matrix for CI or pre-release verification.
 
-## 1. Vì sao phải kiểm thử trên máy sạch?
+## 1. Why Must You Test on a Clean Machine?
 
-Máy phát triển thường đã có JDK, thư viện native, biến môi trường, quyền admin, công cụ build và nhiều ứng dụng phụ trợ. Một ứng dụng có thể chạy tốt trên máy đó dù bộ cài thiếu file, cấu hình sai hoặc vô tình phụ thuộc vào môi trường đã tồn tại.
+Developer machines typically already have JDKs, native libraries, environment variables, admin rights, build tools, and auxiliary software installed. An application can run smoothly on that machine even if the installer is missing files, misconfigured, or accidentally depends on pre-existing environment state.
 
-Máy sạch giúp phát hiện các lỗi mà máy phát triển che giấu:
+A clean machine uncovers bugs masked by developer environments:
 
-- Ứng dụng gọi nhầm Java từ PATH thay vì runtime đi kèm.
-- Bộ cài thiếu JAR, module, resource, icon hoặc thư viện native.
-- Ứng dụng ghi cấu hình vào thư mục cài đặt chỉ đọc.
-- Shortcut hoặc file association được tạo ở phạm vi toàn máy dù người dùng chỉ cài cho tài khoản của mình.
-- Script cài đặt cố ghi vào thư mục hệ thống hoặc registry cần quyền quản trị.
-- Cập nhật/gỡ cài đặt thất bại khi tài khoản không phải administrator.
-- Ứng dụng cần mạng hoặc package hệ thống nhưng không thông báo rõ khi máy bị giới hạn.
-- Bộ cài chỉ chạy được khi máy có sẵn JDK hoặc một runtime bên ngoài.
+- The application mistakenly invokes Java from `PATH` instead of the bundled runtime.
+- The installer is missing JARs, modules, resources, icons, or native libraries.
+- The application writes configuration into a read-only installation directory.
+- Shortcuts or file associations are created machine-wide even when the user installed only for their own account.
+- Installation scripts try to write to system directories or registry hives requiring administrative rights.
+- Updates/uninstallation fail when the account is not an administrator.
+- The application needs network access or system packages but fails silently on restricted machines.
+- The installer only works when the machine already has a JDK or external runtime installed.
 
-Kiểm thử với tài khoản hạn chế còn xác minh nguyên tắc đặc quyền tối thiểu: ứng dụng desktop thông thường nên chạy bằng quyền người dùng đang đăng nhập, không yêu cầu nâng quyền chỉ để ghi log, lưu cấu hình hoặc cập nhật dữ liệu riêng của tài khoản.
+Testing with a restricted account also validates the principle of least privilege: a typical desktop application should run under the logged-in user's permissions, without requiring elevation just to write logs, save settings, or update that account's own data.
 
-## 2. Phân biệt application image và native installer
+## 2. Distinguishing Application Images from Native Installers
 
-jpackage là công cụ đóng gói ứng dụng Java thành application image tự chứa hoặc bộ cài native theo nền tảng. Công cụ có thể tạo runtime bằng jlink và đưa runtime đó vào gói ứng dụng, giúp người dùng không phải cài JDK riêng.
+`jpackage` packages Java applications into self-contained application images or platform-native installers. It can build a runtime with `jlink` and bundle that runtime into the application package, freeing users from installing a separate JDK.
 
-Các loại đầu ra thường dùng:
+Common output types:
 
-| Nền tảng | Native installer/package | Application image |
+| Platform | Native Installer/Package | Application Image |
 | --- | --- | --- |
-| Windows | exe, msi | Thư mục ứng dụng có launcher và runtime |
-| macOS | dmg, pkg | Bundle .app |
-| Linux | deb, rpm | Thư mục ứng dụng có launcher và runtime |
+| Windows | `exe`, `msi` | Application directory with launcher and runtime |
+| macOS | `dmg`, `pkg` | `.app` bundle |
+| Linux | `deb`, `rpm` | Application directory with launcher and runtime |
 
-Application image là thư mục ứng dụng có thể chạy sau khi đặt vào vị trí phù hợp. Nó không tự cung cấp toàn bộ trải nghiệm cài đặt như đăng ký package, shortcut, file association hay uninstall entry.
+An application image is a runnable application directory once placed in an appropriate location. It does not by itself deliver the full installation experience such as package registration, shortcuts, file associations, or uninstall entries.
 
-Native installer tích hợp với cơ chế phân phối của hệ điều hành. Tuy nhiên, phạm vi cài đặt phụ thuộc loại package, đường dẫn đích và quyền của tài khoản.
+Native installers integrate with the operating system's distribution mechanisms. However, installation scope depends on package type, destination path, and account privileges.
 
-### jpackage trong JDK hiện đại
+### jpackage in Modern JDKs
 
-jpackage được hoàn thiện thành công cụ tiêu chuẩn trong JDK 16 theo JEP 392. Khi xây dựng bài kiểm thử hiện nay, dùng tài liệu và runtime JDK còn được hỗ trợ; không phụ thuộc vào bản thử nghiệm hoặc cách đóng gói cũ đã lỗi thời.
+`jpackage` was finalized as a standard tool in JDK 16 via JEP 392. When designing tests today, rely on documentation and runtimes of supported JDKs; do not depend on preview builds or obsolete legacy packaging methods.
 
-Một điểm quan trọng của jpackage là package native phải được tạo trên nền tảng đích. Muốn phát hành Windows, macOS và Linux, cần pipeline build tương ứng trên từng hệ điều hành. Không tạo một gói Windows trên Linux rồi xem đó là artifact Windows có thể phát hành.
+A key rule of `jpackage` is that native packages must be built on the target platform. To release for Windows, macOS, and Linux, you need corresponding build pipelines on each OS. Never build a Windows package on Linux and treat it as a releasable Windows artifact.
 
-### Runtime đi kèm không loại bỏ mọi phụ thuộc hệ điều hành
+### A Bundled Runtime Does Not Eliminate All OS Dependencies
 
-Runtime Java được đóng gói giải quyết phụ thuộc vào một JDK/JRE cài sẵn. Ứng dụng vẫn có thể cần thư viện native hoặc thành phần hệ điều hành khác, ví dụ thư viện đồ họa, codec, driver, certificate store hay package hệ thống.
+Bundling a Java runtime eliminates the dependency on a pre-installed JDK/JRE. The application may still require native libraries or other OS components, such as graphics libraries, codecs, drivers, certificate stores, or system packages.
 
-Vì vậy, máy sạch phải không có JDK riêng để kiểm tra đúng runtime đi kèm, nhưng vẫn cần có phiên bản hệ điều hành và thư viện nền nằm trong ma trận hỗ trợ của sản phẩm.
+Therefore, the clean machine must have no external JDK to properly test the bundled runtime, yet still have the OS version and base libraries within the product's supported matrix.
 
-## 3. Hiểu phạm vi cài đặt và quyền người dùng
+## 3. Understanding Installation Scope and User Permissions
 
-Có hai phạm vi chính:
+There are two primary scopes:
 
-| Phạm vi | Vị trí điển hình | Ai nhìn thấy ứng dụng? | Quyền thường cần |
+| Scope | Typical Location | Who Sees the Application? | Typical Permissions Needed |
 | --- | --- | --- | --- |
-| Per-user | Thư mục thuộc hồ sơ người dùng | Tài khoản hiện tại | Có thể cài bằng standard user nếu đích và installer hỗ trợ |
-| Per-machine | Thư mục hệ thống hoặc vị trí dùng chung | Nhiều tài khoản trên máy | Thường cần administrator/root hoặc cơ chế cấp quyền tương đương |
+| Per-user | Directory under user profile | Current account | Can be installed by a standard user if destination and installer support it |
+| Per-machine | System directory or shared location | Multiple accounts on the machine | Usually requires administrator/root or equivalent elevation |
 
-Không nên chỉ nhìn tên file cài đặt để kết luận nó là per-user. Hãy xác minh option build, đường dẫn thực tế, shortcut, registry/package database và hành vi khi chạy dưới tài khoản standard user.
+Do not judge whether an installer is per-user solely from its filename. Verify build options, actual install paths, shortcuts, registry/package database state, and behavior when running under a standard user account.
 
-### Vị trí mặc định thường gặp của jpackage
+### Common Default Locations of jpackage
 
-| Hệ điều hành | Vị trí cài mặc định điển hình |
+| Operating System | Typical Default Install Location |
 | --- | --- |
-| Windows | C:\Program Files\<application> |
-| Windows với --win-per-user-install | %LOCALAPPDATA%\<application> |
-| macOS | /Applications/<application>.app |
-| Linux | /opt/<application> |
+| Windows | `C:\Program Files\<application>` |
+| Windows with `--win-per-user-install` | `%LOCALAPPDATA%\<application>` |
+| macOS | `/Applications/<application>.app` |
+| Linux | `/opt/<application>` |
 
-Các vị trí hệ thống thường không cho standard user ghi. Có thể cấu hình --install-dir, nhưng thay đường dẫn không tự động biến mọi loại installer thành gói per-user. Cần kiểm tra hành vi của package và quyền thư mục trên hệ điều hành thật.
+System locations usually disallow writes by standard users. `--install-dir` can be configured, yet changing a path does not automatically turn every installer type into a per-user package. Check actual package behavior and directory permissions on real operating systems.
 
-## 4. Chuẩn bị máy sạch và tài khoản thử nghiệm
+## 4. Preparing a Clean Machine and Test Accounts
 
-### Tạo baseline có thể khôi phục
+### Creating a Restorable Baseline
 
-Dùng máy ảo hoặc thiết bị kiểm thử riêng có thể khôi phục snapshot. Mỗi lượt test cài mới nên bắt đầu từ baseline giống nhau.
+Use a VM or dedicated test device capable of restoring snapshots. Every fresh install test run should start from the same baseline.
 
-Baseline cần ghi nhận:
+Record in the baseline:
 
-- Hệ điều hành, phiên bản, bản cập nhật và kiến trúc CPU.
-- Ngôn ngữ, locale, múi giờ và định dạng vùng.
-- Loại tài khoản: standard user hay administrator.
-- Trạng thái JDK/JRE: không cài Java ngoài nếu đang kiểm tra runtime đóng gói.
-- Trạng thái mạng: online, proxy, firewall hoặc offline theo kịch bản.
-- Dung lượng đĩa trống.
-- Chính sách bảo mật có ảnh hưởng tới cài đặt, chạy file tải về hoặc đăng ký shortcut.
-- Không có bản cũ của ứng dụng, file cấu hình hay thư mục dữ liệu còn sót.
+- Operating system, version, patch level, and CPU architecture.
+- Language, locale, time zone, and regional formats.
+- Account type: standard user or administrator.
+- JDK/JRE state: no external Java installed when testing the bundled runtime.
+- Network state: online, proxy, firewall, or offline per scenario.
+- Free disk space.
+- Security policies affecting installation, running downloaded files, or shortcut registration.
+- Absence of any leftover older app versions, config files, or data directories.
 
-Không dùng tài khoản administrator rồi chỉ bỏ qua hộp thoại UAC để giả lập standard user. Tài khoản kiểm thử phải thực sự không thuộc nhóm quản trị và không có quyền nâng quyền trong kịch bản đang đánh giá.
+Do not use an administrator account and simply dismiss UAC prompts to simulate a standard user. Test accounts must genuinely not belong to administrative groups and must lack elevation rights during evaluated scenarios.
 
-### Hai tài khoản nên có
+### Two Accounts to Maintain
 
-- **Standard user:** không có quyền quản trị; dùng để kiểm thử cài đặt per-user, chạy, cập nhật và gỡ ứng dụng trong phạm vi tài khoản.
-- **Administrator/root:** dùng cho kịch bản cài đặt toàn máy, cập nhật/gỡ package hệ thống và xác minh quyền quản trị được yêu cầu đúng lúc.
+- **Standard user:** lacks administrative privileges; used to test per-user install, launch, updates, and uninstall within account scope.
+- **Administrator/root:** used for machine-wide installation scenarios, system package updates/removal, and verifying administrative privileges are requested when appropriate.
 
-Tách hai vai trò giúp xác định rõ chức năng nào phục vụ người dùng thông thường và chức năng nào cần quản trị viên.
+Separating both roles clarifies which workflows serve everyday users and which require administrators.
 
-### Ghi lại bằng chứng
+### Recording Evidence
 
-Mỗi lượt test nên lưu:
+For every test run, record:
 
-- Artifact chính xác và checksum.
-- Phiên bản ứng dụng, phiên bản installer và build ID.
-- Ảnh chụp màn hình các bước cài đặt và thông báo quyền.
-- Log installer và log ứng dụng.
-- Đường dẫn file được tạo/xóa.
-- Exit code của lệnh cài/gỡ nếu dùng command line.
-- Kết quả chạy lần đầu, nâng cấp và gỡ cài đặt.
-- Tài khoản và quyền đã dùng.
+- Exact artifact and checksum.
+- Application version, installer version, and build ID.
+- Screenshots of installation steps and permission prompts.
+- Installer logs and application logs.
+- Created/deleted file paths.
+- Exit codes of install/uninstall commands if run via CLI.
+- Outcomes of first launch, upgrade, and uninstallation.
+- Account and privileges used.
 
-## 5. Ma trận nền tảng và quyền hạn
+## 5. Platform and Permission Matrix
 
-Một ma trận cơ bản nên bao phủ ít nhất các trường hợp sau:
+A basic matrix should cover at least these cases:
 
-| Nền tảng | Tài khoản | Artifact | Kết quả cần xác minh |
+| Platform | Account | Artifact | Outcome to Verify |
 | --- | --- | --- | --- |
-| Windows | Standard user | MSI/EXE per-user | Cài vào profile, không cần admin, shortcut thuộc user |
-| Windows | Standard user | Installer per-machine | Yêu cầu nâng quyền hoặc từ chối rõ ràng; không để lại cài đặt dở |
-| Windows | Administrator | MSI/EXE per-machine | Cài vào vị trí hệ thống, nhiều user sử dụng theo thiết kế |
-| macOS | Standard user | DMG chứa .app | Sao chép vào thư mục user ghi được và chạy theo chính sách bảo mật |
-| macOS | Standard user | PKG cài vào vị trí hệ thống | Yêu cầu xác thực/quyền phù hợp; không ghi dở khi bị từ chối |
-| macOS | Administrator | PKG | Cài đặt và gỡ theo phạm vi hệ thống |
-| Linux | Standard user | DEB/RPM hệ thống | Package manager báo thiếu quyền; không tạo thay đổi hệ thống một phần |
-| Linux | Standard user | Application image dạng archive | Giải nén vào home và chạy không cần sudo |
-| Linux | Root/administrator | DEB/RPM | Cài vào /opt, đăng ký package và gỡ bằng package manager |
+| Windows | Standard user | Per-user MSI/EXE | Installs into profile, no admin needed, shortcuts belong to user |
+| Windows | Standard user | Per-machine installer | Prompts for elevation or declines cleanly; leaves no partial install |
+| Windows | Administrator | Per-machine MSI/EXE | Installs to system location, usable by multiple users per design |
+| macOS | Standard user | DMG containing `.app` | Copies to user-writable folder and runs per security policy |
+| macOS | Standard user | PKG installing to system location | Prompts for proper authentication/rights; leaves no partial writes if denied |
+| macOS | Administrator | PKG | Installs and removes within system scope |
+| Linux | Standard user | System DEB/RPM | Package manager reports insufficient permissions; makes no partial system changes |
+| Linux | Standard user | Archive application image | Extracts into home directory and runs without `sudo` |
+| Linux | Root/administrator | DEB/RPM | Installs into `/opt`, registers package, and removes via package manager |
 
-Không phải mọi sản phẩm cần phát hành cả hai phạm vi cài đặt. Ma trận phải phản ánh đúng mô hình phân phối đã chọn và phải xác minh trường hợp người dùng không có quyền đáp ứng yêu cầu đó.
+Not every product needs to ship both installation scopes. The matrix must reflect the chosen distribution model and verify scenarios where users lack required privileges.
 
-## 6. Windows: kiểm thử cài theo người dùng và toàn máy
+## 6. Windows: Testing Per-User and Per-Machine Installations
 
-### Cài per-user bằng jpackage
+### Per-User Installation with jpackage
 
-Trên Windows, --win-per-user-install yêu cầu cài đặt theo tài khoản hiện tại. Vị trí mặc định của ứng dụng khi dùng tùy chọn này là dưới %LOCALAPPDATA%.
+On Windows, `--win-per-user-install` requests installation for the current account. The default application location with this option is under `%LOCALAPPDATA%`.
 
-Ví dụ tạo MSI per-user:
+Example creating a per-user MSI:
 
 ```powershell
 jpackage --type msi --name SampleDesk --app-version 1.2.0 --input build\input --main-jar sample-desk.jar --main-class com.example.Main --win-per-user-install --win-menu --win-shortcut --dest dist
 ```
 
-Ví dụ chỉ minh họa các tùy chọn chính; thay tên JAR, main class và đường dẫn bằng artifact của ứng dụng. Tạo package trên Windows bằng JDK và công cụ đóng gói tương ứng.
+The example illustrates only key options; substitute your JAR name, main class, and paths with your application artifacts. Build the package on Windows using matching JDK and packaging tools.
 
-### Các bước test bằng standard user
+### Test Steps with Standard User
 
-1. Đăng nhập bằng tài khoản không thuộc nhóm Administrators.
-2. Chạy installer per-user.
-3. Xác nhận installer không yêu cầu quyền admin ngoài dự kiến.
-4. Kiểm tra ứng dụng nằm trong thư mục profile, không nằm trong Program Files.
-5. Kiểm tra Start Menu/Desktop shortcut chỉ thuộc tài khoản hiện tại.
-6. Khởi chạy ứng dụng bằng shortcut và launcher trực tiếp.
-7. Đăng xuất, đăng nhập tài khoản khác và xác nhận ứng dụng per-user không xuất hiện như ứng dụng dùng chung.
-8. Gỡ ứng dụng bằng tài khoản đã cài; kiểm tra chỉ xóa file thuộc ứng dụng và không xóa dữ liệu người dùng ngoài chính sách.
+1. Log in with an account not in the Administrators group.
+2. Run the per-user installer.
+3. Confirm the installer does not unexpectedly ask for admin rights.
+4. Confirm the app resides in the profile directory, not in Program Files.
+5. Confirm Start Menu/Desktop shortcuts belong only to the current account.
+6. Launch the application via shortcut and directly via launcher.
+7. Log out, log in with another account, and confirm the per-user app does not appear as a shared application.
+8. Uninstall using the installing account; verify only app files are removed and user data is kept per policy.
 
-### Kiểm tra các vị trí Windows
+### Checking Windows Locations
 
-Với cài đặt per-user, kiểm tra:
+For per-user installations, verify:
 
-- %LOCALAPPDATA% hoặc đường dẫn được cấu hình.
-- Shortcut trong Start Menu và Desktop của user.
-- Registry per-user nếu installer đăng ký thông tin ứng dụng.
-- Không ghi vào HKLM hoặc Program Files khi thiết kế không yêu cầu quyền quản trị.
-- Không sửa PATH, JAVA_HOME hoặc biến môi trường toàn máy nếu không có yêu cầu rõ ràng.
-- Log và cấu hình người dùng được ghi vào profile, không ghi vào thư mục cài đặt chỉ đọc.
+- `%LOCALAPPDATA%` or configured path.
+- Shortcuts in the user's Start Menu and Desktop.
+- Per-user registry entries if the installer registers app details.
+- No writes to `HKLM` or Program Files when the design requires no admin privileges.
+- No modifications to `PATH`, `JAVA_HOME`, or machine-wide environment variables unless explicitly required.
+- Logs and user config are written into the profile, not into a read-only install directory.
 
-### Cài per-machine và tình huống bị từ chối
+### Per-Machine Installation and Rejection Scenarios
 
-Chạy installer toàn máy bằng standard user. Kết quả hợp lệ là hệ điều hành yêu cầu quyền nâng cao hoặc installer từ chối cài đặt với thông báo rõ ràng. Sau khi người dùng hủy hoặc từ chối UAC:
+Run a machine-wide installer as a standard user. A valid outcome is either the OS requesting elevation or the installer declining cleanly with a clear message. After the user cancels or denies UAC:
 
-- Không còn shortcut giả hoặc uninstall entry mồ côi.
-- Không có thư mục cài đặt dở dang không thể gỡ.
-- Không có file hệ thống bị ghi một phần.
-- Có thông báo cho biết cần administrator để cài cho toàn máy.
+- No orphaned shortcuts or uninstall entries remain.
+- No broken partial installation folder left behind that cannot be removed.
+- No partial system files written.
+- A message explains that an administrator is required for machine-wide installation.
 
-Sau đó chạy lại bằng administrator và xác minh cài đặt toàn máy hoạt động đúng. Không dùng thành công của lượt admin để thay cho kết quả test standard user.
+Then re-run as administrator and confirm machine-wide installation works properly. Never substitute admin run success for standard user test results.
 
-## 7. macOS: phân biệt DMG và PKG
+## 7. macOS: Distinguishing DMG and PKG
 
-### DMG chứa ứng dụng
+### DMG Containing an Application
 
-DMG là ảnh đĩa dùng để phân phối bundle .app. Với kịch bản không có quyền admin, kiểm tra người dùng có thể mở DMG và sao chép ứng dụng vào một thư mục họ sở hữu, ví dụ ~/Applications, nếu chính sách thiết bị cho phép.
+DMG is a disk image used to distribute a `.app` bundle. For non-admin scenarios, verify users can open the DMG and copy the application into a directory they own, such as `~/Applications`, if device policies allow.
 
-Kiểm thử:
+Test:
 
-1. Dùng tài khoản standard user không có mật khẩu admin.
-2. Mở DMG đã phát hành.
-3. Sao chép .app vào thư mục user có quyền ghi.
-4. Eject DMG và chạy ứng dụng từ bản đã sao chép.
-5. Xác nhận ứng dụng vẫn chạy sau khi DMG được eject.
-6. Kiểm tra Gatekeeper, chữ ký code và trạng thái notarization của artifact phát hành.
-7. Xác nhận lần chạy đầu không yêu cầu ghi vào /Applications hoặc thư mục hệ thống.
+1. Use a standard user account without an admin password.
+2. Open the released DMG.
+3. Copy `.app` to a user-writable folder.
+4. Eject the DMG and launch the app from the copied location.
+5. Confirm the app still runs after ejecting the DMG.
+6. Inspect Gatekeeper, code signing, and notarization status of the released artifact.
+7. Confirm first launch does not require writing to `/Applications` or system folders.
 
-DMG không tự bảo đảm ứng dụng có thể chạy trên mọi máy. Chữ ký, notarization, quarantine, kiến trúc CPU và chính sách quản trị thiết bị đều có thể ảnh hưởng kết quả. Không bỏ qua Gatekeeper hoặc xóa thuộc tính quarantine để làm cho test vượt qua; hãy kiểm thử đúng artifact người dùng sẽ tải.
+DMG does not guarantee the app runs on every machine. Signatures, notarization, quarantine, CPU architecture, and device management policies can all affect behavior. Do not bypass Gatekeeper or strip quarantine attributes just to make tests pass; test the exact artifact users download.
 
-### PKG cài đặt vào vị trí hệ thống
+### PKG Installing to System Locations
 
-PKG thường dùng để cài ứng dụng vào vị trí như /Applications. Nếu package hoặc script cài đặt cần ghi vị trí hệ thống, standard user phải được yêu cầu xác thực/quyền phù hợp.
+PKGs commonly install applications into locations like `/Applications`. If the package or install scripts must write to system locations, standard users must be prompted for appropriate authentication/rights.
 
-Kiểm tra hai nhánh:
+Test both branches:
 
-- Người dùng cung cấp quyền hợp lệ: cài đặt hoàn tất và ứng dụng chạy.
-- Người dùng không có quyền hoặc hủy xác thực: installer dừng rõ ràng, không để lại bundle hoặc package receipt ở trạng thái không nhất quán.
+- User supplies valid credentials: installation completes and app runs.
+- User lacks privileges or cancels authentication: installer stops cleanly without leaving bundles or package receipts in an inconsistent state.
 
-Nếu sản phẩm cần hỗ trợ người dùng không có quyền admin, cân nhắc phân phối DMG để họ sao chép app vào thư mục cá nhân. Đừng tuyên bố PKG là per-user chỉ vì package có thể được mở bằng tài khoản thường.
+If the product must support users without admin rights, consider distributing a DMG so they can copy the app to personal folders. Never claim a PKG is per-user merely because a standard user can open the file.
 
-### Chữ ký và lần chạy đầu
+### Signatures and First Launch
 
-Nếu phát hành ứng dụng macOS cho người dùng bên ngoài, kiểm tra chữ ký code, chữ ký package và notarization theo quy trình phân phối của sản phẩm. jpackage --mac-sign hỗ trợ ký bundle/package khi có signing identity phù hợp; notarization là bước phân phối riêng và phải được xác minh trên artifact cuối cùng.
+When releasing macOS apps to external users, verify code signing, package signing, and notarization per product distribution workflows. `jpackage --mac-sign` supports signing bundles/packages when a matching signing identity exists; notarization is a separate distribution step and must be verified on the final artifact.
 
-Kiểm tra app không ghi dữ liệu vào chính bundle .app. Cấu hình, log, cache và dữ liệu người dùng nên nằm trong thư mục thuộc home của user, chẳng hạn ~/Library/Application Support, ~/Library/Preferences hoặc ~/Library/Caches.
+Confirm the app does not write data inside the `.app` bundle itself. Configuration, logs, caches, and user data belong in the user's home directories such as `~/Library/Application Support`, `~/Library/Preferences`, or `~/Library/Caches`.
 
-## 8. Linux: package hệ thống và cài trong home
+## 8. Linux: System Packages vs. Installing in Home
 
-### DEB/RPM là package hệ thống
+### DEB/RPM Are System Packages
 
-jpackage có thể tạo DEB hoặc RPM. Vị trí mặc định của ứng dụng là /opt/<application>, thuộc phạm vi hệ thống. Cài đặt package vào hệ thống qua package manager thông thường cần quyền root hoặc cơ chế cấp quyền quản trị tương đương.
+`jpackage` can generate DEB or RPM packages. The default application location is `/opt/<application>`, which is system-scoped. Installing system packages via a package manager typically requires `root` or equivalent elevation.
 
-Kiểm thử với standard user:
+Test with a standard user:
 
-1. Thử cài DEB/RPM theo quy trình được tài liệu hóa.
-2. Xác nhận package manager báo thiếu quyền.
-3. Xác nhận không có file trong /opt, /usr/share/applications hoặc database package bị thay đổi dở.
-4. Xác nhận thông báo hướng dẫn người dùng liên hệ administrator hoặc dùng phương án per-user nếu sản phẩm hỗ trợ.
+1. Attempt installing the DEB/RPM per documented steps.
+2. Confirm the package manager reports insufficient permissions.
+3. Confirm no files in `/opt`, `/usr/share/applications`, or the package database are partially altered.
+4. Confirm messaging instructs users to contact an administrator or use a per-user option if supported.
 
-Sau đó cài package bằng root/administrator trong lượt test riêng. Kiểm tra package database, launcher, shortcut và quy trình gỡ bằng package manager.
+Then install the package as root/administrator in a separate test pass. Check the package database, launcher, shortcuts, and removal via the package manager.
 
-### Cài per-user bằng application image
+### Per-User Installation with an Application Image
 
-Nếu Linux cần hỗ trợ người dùng không có sudo, có thể phân phối application image do jpackage --type app-image tạo ra dưới dạng archive. Đây là gói ứng dụng tự chứa để người dùng giải nén vào thư mục home; nó không phải DEB/RPM và không đăng ký package hệ thống.
+If Linux must support users without `sudo`, you can distribute the application image produced by `jpackage --type app-image` as an archive. This is a self-contained app bundle for users to extract into their home directory; it is not a DEB/RPM and does not register a system package.
 
-Ví dụ tạo application image:
+Example creating an application image:
 
 ```bash
 jpackage --type app-image --name SampleDesk --input build/input --main-jar sample-desk.jar --main-class com.example.Main --dest dist
 ```
 
-Người dùng có thể giải nén vào một thư mục do mình sở hữu, ví dụ ~/.local/opt/SampleDesk, rồi chạy launcher trong thư mục bin. Nếu muốn tích hợp menu desktop, tạo desktop entry ở ~/.local/share/applications theo quy ước desktop environment và trỏ Exec/Icon tới đường dẫn trong home.
+Users can extract it into a directory they own, such as `~/.local/opt/SampleDesk`, and run the launcher inside `bin`. For desktop menu integration, create a desktop entry in `~/.local/share/applications` per desktop environment conventions pointing `Exec`/`Icon` to paths in home.
 
-Nếu muốn launcher gọi từ terminal, có thể đặt wrapper hoặc symlink trong ~/.local/bin và thêm thư mục đó vào PATH của riêng user. Không sửa /usr/bin, /etc/profile hoặc PATH toàn máy trong luồng per-user.
+To invoke the launcher from a terminal, place a wrapper or symlink in `~/.local/bin` and add that folder to that user's own `PATH`. Never modify `/usr/bin`, `/etc/profile`, or machine-wide `PATH` in a per-user flow.
 
-### Kiểm tra trên nhiều môi trường desktop
+### Testing Across Desktop Environments
 
-Linux có nhiều package manager và desktop environment. Kiểm thử theo ma trận phân phối Linux mà sản phẩm cam kết hỗ trợ, ví dụ các bản Debian/Ubuntu dùng DEB và các bản Fedora/RHEL-compatible dùng RPM. Ngoài cài đặt, kiểm tra:
+Linux has diverse package managers and desktop environments. Test across the Linux distribution matrix the product commits to supporting, such as Debian/Ubuntu systems using DEB and Fedora/RHEL-compatible systems using RPM. Beyond installation, check:
 
-- Launcher chạy được từ terminal và menu.
-- File .desktop có đường dẫn Exec và Icon hợp lệ.
-- Ứng dụng không ghi vào /opt sau khi khởi chạy.
-- Dữ liệu user nằm trong XDG directories hoặc vị trí home phù hợp.
-- Package dependencies được khai báo đúng và có thông báo rõ nếu thiếu thư viện hệ thống.
+- Launcher starts from both terminal and menus.
+- `.desktop` file contains valid `Exec` and `Icon` paths.
+- Application does not write to `/opt` after launching.
+- User data resides in XDG directories or appropriate home paths.
+- Package dependencies are properly declared and clear messages appear if system libraries are missing.
 
-## 9. Kiểm tra runtime đóng gói trên máy không có Java
+## 9. Verifying the Bundled Runtime on a Machine Without Java
 
-Một mục tiêu của jpackage là tạo application image có runtime Java phù hợp. Máy sạch nên không cài JDK/JRE ngoài khi thực hiện kịch bản này.
+One goal of `jpackage` is creating an application image containing an appropriate Java runtime. The clean machine must have no external JDK/JRE installed when executing this scenario.
 
-Kiểm tra:
+Check:
 
-1. Xác nhận java -version không tìm thấy Java ngoài hoặc không có runtime được cấu hình.
-2. Cài hoặc giải nén ứng dụng theo đúng luồng.
-3. Khởi chạy bằng launcher do jpackage tạo.
-4. Xác nhận ứng dụng dùng runtime nằm trong application image.
-5. Kiểm tra module cần thiết, resource, provider, font và thư viện native.
-6. Chạy các luồng chức năng chính, không chỉ xác nhận cửa sổ ứng dụng xuất hiện.
-7. Xác minh log ghi nhận đúng phiên bản Java đi kèm nếu ứng dụng có chức năng chẩn đoán.
+1. Confirm `java -version` finds no external Java or configured runtime.
+2. Install or extract the application following the target flow.
+3. Launch using the `jpackage`-generated launcher.
+4. Confirm the app uses the runtime inside the application image.
+5. Verify required modules, resources, providers, fonts, and native libraries.
+6. Exercise primary functional flows rather than only checking that a window appears.
+7. Confirm logs report the bundled Java version if the app has diagnostic output.
 
-Không giả định runtime đóng gói bao gồm mọi thư viện native của hệ điều hành. Kiểm tra các prerequisite ngoài Java mà ứng dụng thật sự cần và ghi rõ trong tài liệu cài đặt.
+Do not assume the bundled runtime includes every OS native library. Verify non-Java prerequisites the app genuinely needs and document them clearly in installation guides.
 
-## 10. Kiểm tra quyền ghi và vị trí dữ liệu
+## 10. Verifying Write Permissions and Data Locations
 
-Ứng dụng desktop không nên ghi log, cache, cấu hình hoặc database người dùng vào thư mục cài đặt chỉ đọc. Điều này đặc biệt quan trọng khi cài vào Program Files, /Applications hoặc /opt.
+Desktop applications must never write logs, caches, configuration, or user databases into a read-only install directory. This is especially critical when installed to Program Files, `/Applications`, or `/opt`.
 
-| Hệ điều hành | Vị trí dữ liệu người dùng thường dùng |
+| Operating System | Typical User Data Locations |
 | --- | --- |
-| Windows | %APPDATA%, %LOCALAPPDATA% |
-| macOS | ~/Library/Application Support, ~/Library/Preferences, ~/Library/Caches |
-| Linux | XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME; mặc định thường dưới ~/.config, ~/.local/share, ~/.cache |
+| Windows | `%APPDATA%`, `%LOCALAPPDATA%` |
+| macOS | `~/Library/Application Support`, `~/Library/Preferences`, `~/Library/Caches` |
+| Linux | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`; defaults usually under `~/.config`, `~/.local/share`, `~/.cache` |
 
-Kiểm tra bằng tài khoản standard user:
+Test with a standard user account:
 
-- Khởi chạy ứng dụng sau khi cài.
-- Tạo cấu hình và dữ liệu người dùng.
-- Đóng ứng dụng, mở lại và xác nhận dữ liệu còn.
-- Đặt thư mục cài đặt ở trạng thái chỉ đọc nếu phù hợp với mô hình triển khai.
-- Xác nhận ứng dụng không cố ghi vào thư mục runtime hoặc thư mục cài.
-- Xác nhận một tài khoản khác không đọc được dữ liệu riêng nếu dữ liệu cần được bảo vệ.
+- Launch the app after installation.
+- Create user configuration and data.
+- Close the app, reopen it, and confirm data persists.
+- Set the installation directory read-only if aligned with the deployment model.
+- Confirm the app does not attempt writing into the runtime or install directory.
+- Confirm another account cannot read private data when protection is required.
 
-Nếu ứng dụng cần cập nhật file chương trình trong thư mục cài đặt, thiết kế updater phải có mô hình quyền riêng. Không yêu cầu ứng dụng desktop chạy elevated liên tục chỉ để tự thay file trong Program Files hoặc /opt.
+If the application must update program files inside the install directory, design the updater with its own privilege model. Never require a desktop application to run permanently elevated just to replace files inside Program Files or `/opt`.
 
-## 11. Kiểm thử cài đặt, nâng cấp và gỡ
+## 11. Testing Install, Upgrade, and Uninstall
 
-Máy sạch chỉ kiểm tra cài mới. Bộ cài phát hành còn phải được kiểm thử với trạng thái đã cài trước đó.
+Clean machines test only fresh installs. Release installers must also be tested against previously installed state.
 
-### Cài mới
+### Fresh Install
 
-- Không có thư mục hoặc package cũ.
-- Không có JDK ngoài.
-- Tài khoản đúng quyền.
-- Installer hoàn tất hoặc từ chối theo đúng phạm vi cài.
-- Launcher và shortcut hoạt động.
-- Ứng dụng chạy và tạo dữ liệu tại vị trí hợp lệ.
+- No old folders or packages present.
+- No external JDK present.
+- Account has appropriate privileges.
+- Installer completes or declines per intended scope.
+- Launcher and shortcuts work.
+- App runs and creates data in valid locations.
 
-### Nâng cấp cùng phạm vi
+### Same-Scope Upgrade
 
-Cài phiên bản cũ trước, sau đó nâng lên phiên bản mới bằng cùng tài khoản và phạm vi cài đặt.
+Install the older version first, then upgrade to the new version using the same account and installation scope.
 
-Kiểm tra:
+Check:
 
-- Installer nhận diện đúng sản phẩm cũ.
-- Không tạo hai bản cài ngoài chủ đích.
-- Shortcut vẫn trỏ tới launcher mới.
-- Runtime đi kèm được cập nhật đúng.
-- Cấu hình và dữ liệu người dùng được giữ theo chính sách.
-- Ứng dụng đang chạy được xử lý rõ ràng: yêu cầu đóng, trì hoãn cập nhật hoặc báo lỗi có thể khắc phục.
-- Nếu nâng cấp thất bại, phiên bản trước vẫn ở trạng thái xác định và có hướng phục hồi.
+- Installer accurately recognizes the old product.
+- No unintended duplicate installations are created.
+- Shortcuts continue pointing to the new launcher.
+- Bundled runtime is properly updated.
+- User config and data are preserved per policy.
+- Running app instances are handled cleanly: prompting to close, deferring updates, or reporting recoverable errors.
+- If upgrade fails, the previous version remains in a known state with a recovery path.
 
-Không coi cài per-user của tài khoản A và cài per-machine là cùng một phạm vi nâng cấp. Kiểm tra các chuyển đổi phạm vi riêng nếu sản phẩm hỗ trợ.
+Do not treat user A's per-user install and a per-machine install as the same upgrade scope. Test scope transitions separately if the product supports them.
 
-### Gỡ cài đặt
+### Uninstall
 
-Gỡ bằng đúng tài khoản/quyền đã dùng để cài. Xác nhận:
+Uninstall using the same account/privileges used to install. Verify:
 
-- Launcher, shortcut và file association được gỡ theo phạm vi.
-- Package database hoặc uninstall entry được cập nhật.
-- File chương trình và runtime được xóa.
-- Dữ liệu người dùng được giữ hoặc xóa theo lựa chọn đã công bố.
-- Không xóa file dùng chung hoặc dữ liệu của tài khoản khác.
-- Không để lại service, scheduled task, daemon hoặc background process ngoài chủ đích.
-- Gỡ cài đặt không cần quyền cao hơn phạm vi cài, trừ khi sản phẩm đã công bố yêu cầu đó.
+- Launchers, shortcuts, and file associations are removed per scope.
+- Package database or uninstall entries are updated.
+- Program files and runtime are removed.
+- User data is preserved or deleted per published options.
+- Shared files or another account's data are not deleted.
+- No unintended services, scheduled tasks, daemons, or background processes remain.
+- Uninstallation does not require higher privileges than installation, unless explicitly documented by the product.
 
-### Cài lại và rollback
+### Reinstall and Rollback
 
-Sau khi gỡ, thử cài lại cùng phiên bản và nâng từ bản cũ hơn. Nếu hỗ trợ rollback, xác minh dữ liệu và định dạng cấu hình tương thích với phiên bản được khôi phục.
+After uninstalling, test reinstalling the same version and upgrading from an older version. If rollback is supported, confirm data and config formats remain compatible with the restored version.
 
-## 12. Các kịch bản lỗi và giới hạn quyền
+## 12. Error Scenarios and Permission Boundaries
 
-Máy sạch cần kiểm tra cả đường đi thành công lẫn đường đi bị từ chối.
+Clean machines must test both success paths and permission-denied paths.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Standard user cài package per-user hợp lệ | Cài xong trong phạm vi tài khoản |
-| Standard user chạy installer per-machine | Yêu cầu quyền quản trị hoặc từ chối rõ ràng |
-| Người dùng hủy UAC/xác thực | Không có cài đặt dở hoặc thay đổi hệ thống không nhất quán |
-| Thư mục đích không có quyền ghi | Thông báo đúng vị trí bị chặn; không chuyển sang thư mục hệ thống khác ngoài ý muốn |
-| Không đủ dung lượng đĩa | Cài đặt thất bại có kiểm soát, không để lại package nửa vời |
-| Mạng bị chặn | Nếu installer không cần tải thêm thành phần, cài vẫn chạy; nếu có dependency mạng, thông báo rõ |
-| Thiếu thư viện native hệ thống | Lỗi được ghi nhận và có hướng dẫn prerequisite |
-| Installer bị hỏng hoặc checksum sai | Không tiếp tục cài artifact không hợp lệ |
-| Chữ ký không hợp lệ hoặc không tin cậy | Hệ điều hành hiển thị cảnh báo theo chính sách; không hướng dẫn người dùng bỏ qua kiểm tra |
-| Một tài khoản khác chạy ứng dụng per-user | Không thấy shortcut/cài đặt riêng của tài khoản trước |
-| Gỡ cài đặt khi ứng dụng đang chạy | Có hành vi xác định, không để file hoặc process ở trạng thái lửng |
+| Standard user installs valid per-user package | Installs cleanly within account scope |
+| Standard user runs per-machine installer | Prompts for admin rights or declines clearly |
+| User cancels UAC/authentication | No partial install or inconsistent system state |
+| Destination directory lacks write permission | Reports blocked path accurately; does not silently fall back to another system folder |
+| Insufficient disk space | Install fails cleanly, leaving no broken partial package |
+| Network blocked | If installer needs no extra downloads, install succeeds; if network dependency exists, reports clearly |
+| Missing system native library | Error is logged with prerequisite guidance |
+| Corrupted installer or checksum mismatch | Refuses to proceed installing invalid artifact |
+| Invalid or untrusted signature | OS shows warning per policy; do not instruct users to bypass checks |
+| Another account runs per-user app | Does not see first account's private shortcuts/install |
+| Uninstall while app is running | Defined behavior, leaving no dangling files or processes |
 
-Không cố vượt qua chính sách của hệ điều hành trong test. Mục tiêu là xác minh sản phẩm xử lý quyền thiếu một cách rõ ràng, an toàn và có thể hỗ trợ.
+Do not attempt bypassing OS policies during testing. The goal is verifying the product handles missing privileges clearly, safely, and supportably.
 
-## 13. Kiểm tra chữ ký, nguồn gốc và tính toàn vẹn
+## 13. Verifying Signatures, Origin, and Integrity
 
-Máy sạch là nơi tốt để kiểm tra trải nghiệm tin cậy của artifact tải về:
+Clean machines are the ideal place to verify the trust experience of downloaded artifacts:
 
-- Installer có chữ ký hợp lệ theo quy trình phát hành của nền tảng.
-- Publisher/Developer ID hiển thị đúng thương hiệu.
-- Checksum tải về khớp với artifact đã phát hành.
-- Package version và application version nhất quán.
-- Không có script cài đặt ghi file ngoài danh sách dự kiến.
-- Không tải và thực thi thành phần phụ mà không công bố.
-- Log cài đặt không chứa mật khẩu, token hoặc dữ liệu nhạy cảm.
+- Installer carries a valid signature per platform release processes.
+- Publisher/Developer ID displays the right brand.
+- Downloaded checksum matches the released artifact.
+- Package version and application version are consistent.
+- No install scripts write files outside the expected list.
+- No undeclared secondary components are downloaded and executed.
+- Installation logs contain no passwords, tokens, or sensitive data.
 
-Với Windows, kiểm tra chữ ký Authenticode và cảnh báo bảo vệ ứng dụng trên bản phát hành thật. Với macOS, kiểm tra code signing, package signing và notarization nếu phân phối ngoài App Store. Với Linux, kiểm tra checksum/chữ ký repository hoặc chữ ký package theo kênh phân phối.
+On Windows, check Authenticode signatures and app-protection prompts on real release builds. On macOS, check code signing, package signing, and notarization if distributed outside the App Store. On Linux, check repository checksums/signatures or package signatures per distribution channel.
 
-Chữ ký hợp lệ không thay thế kiểm thử quyền. Một package được ký vẫn có thể yêu cầu admin để cài toàn máy.
+A valid signature does not replace permission testing. A signed package may still require admin rights for machine-wide installation.
 
-## 14. Tự động hóa kiểm thử trong CI
+## 14. Automating Tests in CI
 
-Có thể chia pipeline thành các giai đoạn:
+Pipelines can be divided into stages:
 
 ```mermaid
 flowchart TD
-    A["Build ứng dụng"] --> B["Tạo runtime và application image bằng jpackage"]
-    B --> C["Tạo native package trên từng OS"]
-    C --> D["Kiểm tra chữ ký và checksum"]
-    D --> E["Khôi phục snapshot máy sạch"]
-    E --> F["Đăng nhập standard user"]
-    F --> G["Chạy kịch bản per-user hoặc thử cài per-machine"]
-    G --> H["Kiểm tra đường dẫn, quyền ghi và shortcut"]
-    H --> I["Chạy ứng dụng không có JDK ngoài"]
-    I --> J["Kiểm tra dữ liệu, nâng cấp và gỡ"]
-    J --> K["Lưu log, ảnh và kết quả"]
-    K --> L["Review tiêu chí phát hành"]
+    A["Build application"] --> B["Create runtime and application image with jpackage"]
+    B --> C["Create native package on each OS"]
+    C --> D["Verify signature and checksum"]
+    D --> E["Restore clean machine snapshot"]
+    E --> F["Log in as standard user"]
+    F --> G["Run per-user scenario or test per-machine install"]
+    G --> H["Check paths, write permissions, and shortcuts"]
+    H --> I["Run app without external JDK"]
+    I --> J["Verify data, upgrade, and uninstall"]
+    J --> K["Archive logs, screenshots, and results"]
+    K --> L["Review release criteria"]
 ```
 
-### Nguyên tắc tự động hóa
+### Automation Principles
 
-- Tạo snapshot riêng cho từng hệ điều hành, phiên bản và kiến trúc.
-- Khôi phục snapshot trước mỗi test cài mới.
-- Chạy test standard user bằng tài khoản thực sự không có quyền quản trị.
-- Chạy test admin riêng cho cài đặt toàn máy.
-- Không tái sử dụng profile user đã có dữ liệu cũ khi test fresh install.
-- Thu thập log installer, event log và file-system changes.
-- Dùng artifact phát hành đã ký, không chỉ dùng thư mục build nội bộ.
-- Lưu kết quả theo OS, kiến trúc, installer type và phạm vi cài đặt.
+- Maintain separate snapshots for each operating system, version, and architecture.
+- Restore snapshots before every fresh install test.
+- Run standard user tests under an account genuinely lacking administrative rights.
+- Run admin tests separately for machine-wide installations.
+- Never reuse a user profile containing stale data when testing fresh installs.
+- Collect installer logs, event logs, and filesystem diffs.
+- Test signed release artifacts, not just internal build folders.
+- Store results indexed by OS, architecture, installer type, and installation scope.
 
-Có thể dùng UI automation cho wizard cài đặt và shortcut; dùng script kiểm tra package database, quyền file và đường dẫn. Các bài test phụ thuộc UAC, Gatekeeper hoặc desktop environment nên có bước kiểm tra thủ công nếu môi trường CI không mô phỏng chính xác hành vi người dùng.
+UI automation can drive installer wizards and shortcuts; scripts can inspect package databases, file permissions, and paths. Tests relying on UAC, Gatekeeper, or desktop environments should include manual verification if CI cannot faithfully emulate real user behavior.
 
-## 15. Tiêu chí chấp nhận
+## 15. Acceptance Criteria
 
-Một bộ cài đạt yêu cầu máy sạch có quyền hạn chế khi:
+An installer passes clean-machine restricted-user verification when:
 
-1. Artifact đúng hệ điều hành và kiến trúc được hỗ trợ.
-2. Cài per-user thành công bằng standard user ở nền tảng có hỗ trợ.
-3. Cài toàn máy yêu cầu quyền phù hợp; khi bị từ chối không để lại trạng thái dở.
-4. Ứng dụng chạy được khi máy không có JDK/JRE ngoài nếu runtime đã được đóng gói.
-5. Ứng dụng không ghi dữ liệu người dùng vào thư mục cài đặt chỉ đọc.
-6. Shortcut, launcher, file association và uninstall entry thuộc đúng phạm vi.
-7. Nâng cấp giữ dữ liệu theo chính sách và không tạo bản cài trùng ngoài ý muốn.
-8. Gỡ cài đặt xóa đúng file chương trình nhưng xử lý dữ liệu người dùng theo lựa chọn đã công bố.
-9. Chữ ký, checksum và thông tin publisher được xác minh.
-10. Log và bằng chứng đủ để tái hiện lỗi trên đúng OS, tài khoản và artifact.
+1. The artifact matches a supported operating system and architecture.
+2. Per-user installation succeeds as a standard user on supporting platforms.
+3. Machine-wide installation demands appropriate rights; when denied, leaves no partial state.
+4. The app runs without an external JDK/JRE when the runtime is bundled.
+5. The app never writes user data into read-only installation directories.
+6. Shortcuts, launchers, file associations, and uninstall entries stay in the right scope.
+7. Upgrades preserve data per policy and create no unintended duplicate installations.
+8. Uninstallation removes program files properly while handling user data per published options.
+9. Signatures, checksums, and publisher information verify cleanly.
+10. Logs and evidence suffice to reproduce bugs on the exact OS, account, and artifact.
 
-## 16. Checklist phát hành
+## 16. Release Checklist
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Verification Question |
 | --- | --- |
-| Máy sạch | Test bắt đầu từ snapshot chưa cài ứng dụng và chưa có JDK ngoài chưa? |
-| Tài khoản | Đã chạy bằng standard user thực sự chưa? |
-| Runtime | Application image có runtime Java đúng module và kiến trúc chưa? |
-| Windows | Đã test --win-per-user-install, UAC, shortcut và uninstall chưa? |
-| macOS | Đã test DMG/PKG, quyền thư mục, Gatekeeper và chữ ký/notarization chưa? |
-| Linux | Đã test DEB/RPM với quyền root và app-image trong home chưa? |
-| Quyền ghi | Ứng dụng có ghi config/log/cache vào user data directory không? |
-| Phạm vi | Không ghi vào thư mục hoặc registry toàn máy trong luồng per-user chứ? |
-| Upgrade | Đã nâng từ phiên bản cũ bằng cùng phạm vi cài đặt chưa? |
-| Uninstall | Đã xác minh file chương trình và user data được xử lý đúng chưa? |
-| Lỗi quyền | Khi bị từ chối quyền, installer có dừng sạch và giải thích rõ không? |
-| Tính toàn vẹn | Chữ ký và checksum của artifact phát hành đã được xác minh chưa? |
-| CI | Ma trận OS, kiến trúc, tài khoản và installer type đã có kết quả lưu lại chưa? |
+| Clean machine | Did testing start from a snapshot with no app and no external JDK? |
+| Account | Did tests run under a genuine standard user account? |
+| Runtime | Does the application image bundle a Java runtime with exact modules and architecture? |
+| Windows | Were `--win-per-user-install`, UAC, shortcuts, and uninstall tested? |
+| macOS | Were DMG/PKG, directory permissions, Gatekeeper, and signing/notarization tested? |
+| Linux | Were DEB/RPM tested with root and `app-image` tested in home? |
+| Write permissions | Does the app write configs/logs/caches into user data directories? |
+| Scope | Were machine-wide folders and registry untouched during per-user flows? |
+| Upgrade | Was upgrading from an older version tested within the same install scope? |
+| Uninstall | Were program files and user data verified to follow policy? |
+| Permission errors | When privileges are denied, does the installer stop cleanly and explain clearly? |
+| Integrity | Were signatures and checksums verified on the released artifact? |
+| CI | Are results archived across the OS, architecture, account, and installer matrix? |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Tạo máy sạch
+### Exercise 1 — Preparing a Clean Machine
 
-Tạo máy ảo Windows hoặc Linux chưa cài JDK. Tạo tài khoản standard user, khôi phục snapshot trước mỗi lượt và ghi lại trạng thái baseline.
+Create a Windows or Linux VM without a JDK installed. Create a standard user account, revert to snapshot before each run, and document baseline state.
 
-### Bài 2 — Windows per-user
+### Exercise 2 — Windows Per-User
 
-Tạo MSI với --win-per-user-install. Cài bằng standard user, kiểm tra vị trí %LOCALAPPDATA%, shortcut và khả năng gỡ cài đặt.
+Build an MSI with `--win-per-user-install`. Install as a standard user, inspect `%LOCALAPPDATA%` location, shortcuts, and uninstallation.
 
-### Bài 3 — Windows per-machine bị từ chối
+### Exercise 3 — Windows Per-Machine Rejection
 
-Chạy installer toàn máy bằng standard user. Từ chối yêu cầu UAC và kiểm tra không còn file, shortcut hoặc uninstall entry dở dang.
+Run a machine-wide installer as a standard user. Deny the UAC prompt and verify no leftover files, shortcuts, or broken uninstall entries remain.
 
-### Bài 4 — macOS DMG
+### Exercise 4 — macOS DMG
 
-Mở DMG bằng standard user, sao chép .app vào thư mục cá nhân, eject DMG rồi chạy app. Ghi lại kết quả kiểm tra chữ ký và Gatekeeper.
+Open a DMG as a standard user, copy `.app` to a personal directory, eject the DMG, and launch the app. Record signature and Gatekeeper check outputs.
 
-### Bài 5 — Linux per-user
+### Exercise 5 — Linux Per-User
 
-Tạo application image, đóng thành archive, giải nén trong home và chạy launcher. Tạo desktop entry trong ~/.local/share/applications; xác nhận không cần sudo.
+Create an application image, archive it, extract into home, and run the launcher. Create a desktop entry under `~/.local/share/applications`; confirm `sudo` is not needed.
 
-### Bài 6 — Nâng cấp và gỡ
+### Exercise 6 — Upgrade and Uninstall
 
-Cài phiên bản cũ, nâng phiên bản mới rồi gỡ bằng cùng tài khoản. Kiểm tra dữ liệu người dùng được giữ hoặc xóa đúng chính sách.
+Install an older version, upgrade to the new version, then uninstall using the same account. Confirm user data is preserved or removed per policy.
 
-### Bài 7 — Máy không có Java ngoài
+### Exercise 7 — Machine Without External Java
 
-Gỡ hoặc dùng snapshot không có JDK/JRE hệ thống. Chạy ứng dụng đã đóng gói, xác nhận launcher sử dụng runtime đi kèm và chức năng chính hoạt động.
+Remove or use a snapshot without a system JDK/JRE. Run the packaged app and confirm the launcher uses the bundled runtime and primary features work.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — jpackage trở thành công cụ tiêu chuẩn trong JDK 16.
-- [Java SE 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) — loại package, tùy chọn theo nền tảng và --win-per-user-install.
-- [Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html) — yêu cầu build trên nền tảng đích và runtime đi kèm.
-- [Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html) — package type, vị trí cài mặc định và application image.
-- [Java SE 25 — Manage the Installation of Your Application](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html) — thư mục cài, shortcut và menu.
+- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` became a standard tool in JDK 16.
+- [Java SE 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) — package types, platform options, and `--win-per-user-install`.
+- [Java SE 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html) — target-platform build requirements and bundled runtime.
+- [Java SE 25 — Basic Packaging](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html) — package types, default install locations, and application images.
+- [Java SE 25 — Manage the Installation of Your Application](https://docs.oracle.com/en/java/javase/25/jpackage/manage-installation.html) — installation folders, shortcuts, and menus.
 
-**Nguyên tắc áp dụng:** Bắt đầu từ máy sạch và tài khoản standard user, xác minh đúng phạm vi cài đặt trên từng hệ điều hành, kiểm tra runtime đi kèm và vị trí dữ liệu người dùng. Với thao tác toàn máy, yêu cầu quyền quản trị phải rõ ràng; khi thiếu quyền, installer phải dừng sạch và không để lại thay đổi một phần.
-
+**Guiding Principle:** Start from a clean machine and a standard user account, verify installation scope on each operating system, and check the bundled runtime and user data locations. For machine-wide operations, elevation requests must be explicit; when privileges are lacking, installers must halt cleanly without leaving partial changes behind.

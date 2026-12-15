@@ -1,12 +1,12 @@
-# Giới hạn suy luận generic khi gán kết quả vào `List` của supertype
+# Generic Inference Limits When Assigning the Result to a Supertype `List`
 
-Khi một `Stream<Dog>` gọi `toList()`, kiểu kết quả là `List<Dog>`. Java không tự đổi nó thành `List<Animal>` chỉ vì biến nhận có kiểu `List<Animal>`, dù `Dog` kế thừa `Animal`. Nguyên nhân là generic `List<T>` có tính bất biến về tham số kiểu (*invariant*), còn `Stream.toList()` trả về `List<T>` theo đúng kiểu phần tử `T` của stream. Ở đây *invariant* mô tả quan hệ subtype của kiểu generic, không có nghĩa collection là immutable hoặc unmodifiable.
+When a `Stream<Dog>` calls `toList()`, the result type is `List<Dog>`. Java does not automatically convert it to `List<Animal>` merely because the receiving variable has type `List<Animal>`, even though `Dog` extends `Animal`. The reason is that the generic `List<T>` is *invariant* in its type parameter, while `Stream.toList()` returns `List<T>` matching the exact element type `T` of the stream. Here *invariant* describes the subtyping relationship of the generic type; it does not mean the collection is immutable or unmodifiable.
 
-Để nhận `List<Animal>`, hãy chuyển kiểu phần tử của stream sang `Animal` trước khi gọi `toList()`, hoặc dùng wildcard `List<? extends Animal>` nếu chỉ cần đọc các phần tử. `collect(Collectors.toList())` có thể suy luận kiểu đích khác trong một số phép gán vì `collect` là generic method nhận `Collector<? super T, A, R>`; điều này liên quan đến target type inference, không phải quy tắc chung rằng mọi `List<Dog>` đều có thể gán cho `List<Animal>`.
+To obtain a `List<Animal>`, widen the stream's element type to `Animal` before calling `toList()`, or use the wildcard `List<? extends Animal>` if you only need to read elements. `collect(Collectors.toList())` can infer a different target type in some assignments because `collect` is a generic method taking `Collector<? super T, A, R>`; this relates to target type inference, not a general rule that any `List<Dog>` can be assigned to `List<Animal>`.
 
-## 1. Vì sao phép gán `List<Dog>` sang `List<Animal>` không hợp lệ?
+## 1. Why is assigning `List<Dog>` to `List<Animal>` invalid?
 
-Giả sử có hệ thống kiểu đơn giản:
+Suppose we have a simple type hierarchy:
 
 ```java
 class Animal {}
@@ -14,73 +14,73 @@ class Dog extends Animal {}
 class Cat extends Animal {}
 ```
 
-Các ví dụ tiếp theo dùng lại ba class này.
+The following examples reuse these three classes.
 
-Một `Dog` là một `Animal`, vì vậy có thể gán biến kiểu `Dog` cho biến kiểu `Animal`:
+A `Dog` is an `Animal`, so a variable of type `Dog` can be assigned to a variable of type `Animal`:
 
 ```java
 Dog dog = new Dog();
-Animal animal = dog; // Hợp lệ
+Animal animal = dog; // Valid
 ```
 
-Nhưng quan hệ kế thừa giữa các kiểu phần tử không tự mở rộng sang generic type:
+However, the inheritance relationship between element types does not automatically extend to the generic type:
 
 ```java
 List<Dog> dogs = List.of(new Dog(), new Dog());
-List<Animal> animals = dogs; // Lỗi biên dịch
+List<Animal> animals = dogs; // Compile error
 ```
 
-`List<Dog>` không phải subtype của `List<Animal>`. Nếu phép gán trên được cho phép, đoạn mã sau sẽ có thể đưa một `Cat` vào danh sách vốn chỉ được thiết kế để chứa `Dog`:
+`List<Dog>` is not a subtype of `List<Animal>`. If that assignment were allowed, the following code could insert a `Cat` into a list designed to hold only `Dog`:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
 List<Dog> dogs = new ArrayList<>();
-// Nếu List<Dog> được xem là List<Animal>, dòng sau sẽ làm hỏng bảo đảm kiểu:
+// If List<Dog> were treated as List<Animal>, the next line would break type safety:
 // List<Animal> animals = dogs;
 // animals.add(new Cat());
 ```
 
-Vì vậy, Java giữ tính bất biến cho các kiểu generic như `List<T>`, `Collection<T>` và `Optional<T>`. Việc `Dog` kế thừa `Animal` không có nghĩa `List<Dog>` kế thừa `List<Animal>`.
+Therefore, Java keeps generic types such as `List<T>`, `Collection<T>`, and `Optional<T>` invariant. `Dog` extending `Animal` does not mean `List<Dog>` extends `List<Animal>`.
 
-## 2. `Stream.toList()` trả về đúng kiểu phần tử của stream
+## 2. `Stream.toList()` returns the exact element type of the stream
 
-Chữ ký của `Stream.toList()` là:
+The signature of `Stream.toList()` is:
 
 ```java
 default List<T> toList()
 ```
 
-`T` là tham số kiểu của `Stream<T>`. Phương thức `toList()` không khai báo một tham số kiểu mới để compiler có thể chọn một supertype dựa trên biến nhận.
+`T` is the type parameter of `Stream<T>`. The `toList()` method does not declare a new type parameter for the compiler to pick a supertype based on the receiving variable.
 
 ```java
 import java.util.List;
 
 List<Dog> dogs = List.of(new Dog(), new Dog());
-List<Dog> dogResult = dogs.stream().toList(); // Hợp lệ
+List<Dog> dogResult = dogs.stream().toList(); // Valid
 
 List<Animal> animalResult = dogs.stream().toList();
-// Lỗi biên dịch: List<Dog> không chuyển được thành List<Animal>
+// Compile error: List<Dog> cannot be converted to List<Animal>
 ```
 
-Kiểu của receiver đã là `Stream<Dog>`, nên kiểu trả về là `List<Dog>`. Kiểu đích `List<Animal>` không làm thay đổi tham số `T` của stream.
+The receiver's type is already `Stream<Dog>`, so the return type is `List<Dog>`. The target type `List<Animal>` does not change the stream's type parameter `T`.
 
-`var` cũng không tự mở rộng kiểu phần tử:
+`var` also does not widen the element type automatically:
 
 ```java
 var result = dogs.stream().toList();
-// Kiểu được suy luận là List<Dog>
+// Inferred type is List<Dog>
 
 var collected = dogs.stream().collect(java.util.stream.Collectors.toList());
-// Cũng suy luận List<Dog> vì không có target type List<Animal> ở đây.
+// Also infers List<Dog> because there is no target type List<Animal> here.
 ```
 
-`var` lấy kiểu tĩnh của biểu thức khởi tạo. Nó không yêu cầu compiler suy luận một supertype từ một khai báo biến có kiểu đích.
+`var` takes the static type of the initializer expression. It does not ask the compiler to infer a supertype from a variable declaration with a target type.
 
-## 3. Chuyển stream sang supertype trước khi gọi `toList()`
+## 3. Converting the stream to a supertype before calling `toList()`
 
-Cách rõ ràng nhất là dùng `map()` để tạo một stream có kiểu phần tử là supertype mong muốn:
+The clearest way is to use `map()` to produce a stream whose element type is the desired supertype:
 
 ```java
 import java.util.List;
@@ -92,9 +92,9 @@ List<Animal> animals = dogs.stream()
     .toList();
 ```
 
-`map()` là generic method có thể chọn kiểu kết quả `R`. Type witness `.<Animal>` nói rõ rằng pipeline sau phép ánh xạ là `Stream<Animal>`. Vì vậy, `toList()` trả về `List<Animal>`.
+`map()` is a generic method that can choose the result type `R`. The type witness `.<Animal>` explicitly states that the pipeline after mapping is `Stream<Animal>`. Consequently, `toList()` returns `List<Animal>`.
 
-Có thể viết bằng cast trong lambda để biểu đạt cùng ý định:
+You can also write a cast inside the lambda to express the same intent:
 
 ```java
 List<Animal> animals = dogs.stream()
@@ -102,9 +102,9 @@ List<Animal> animals = dogs.stream()
     .toList();
 ```
 
-Cast này là widening reference conversion an toàn vì mọi `Dog` đều là `Animal`. Cách dùng type witness thường dễ đọc hơn khi mục tiêu là điều khiển kiểu generic của `map()`.
+This cast is a safe widening reference conversion because every `Dog` is an `Animal`. Using a type witness is often easier to read when the goal is controlling the generic type of `map()`.
 
-Nếu đang tạo stream từ đầu, cũng có thể chỉ định kiểu phần tử ngay tại factory:
+If you are creating a stream from scratch, you can also specify the element type right at the factory:
 
 ```java
 Animal first = new Dog();
@@ -114,24 +114,11 @@ List<Animal> animals = java.util.stream.Stream.<Animal>of(first, second)
     .toList();
 ```
 
-Ở đây stream được tạo trực tiếp dưới kiểu `Stream<Animal>`, nên kết quả là `List<Animal>`.
+Here the stream is created directly as `Stream<Animal>`, so the result is `List<Animal>`.
 
-## 4. Dùng `List<? extends Animal>` khi chỉ cần đọc
+## 4. Using `List<? extends Animal>` when you only need to read
 
-Nếu mục đích là nhận một danh sách chứa các đối tượng thuộc `Animal` hoặc subtype của nó, và phương thức chỉ cần đọc phần tử, upper-bounded wildcard là lựa chọn phù hợp:
-
-```java
-import java.util.List;
-
-List<Dog> dogs = List.of(new Dog(), new Dog());
-List<? extends Animal> animals = dogs.stream().toList();
-
-Animal first = animals.get(0); // Hợp lệ
-```
-
-`List<? extends Animal>` có thể tham chiếu tới `List<Dog>`, `List<Cat>` hoặc `List<Animal>`. Khi đọc phần tử, kiểu an toàn mà compiler biết là `Animal`.
-
-Đổi lại, không thể thêm một `Dog` hay `Cat` tùy ý qua biến wildcard:
+If the goal is to accept a list containing objects of `Animal` or its subtypes, and the method only needs to read elements, an upper-bounded wildcard is the right choice:
 
 ```java
 import java.util.List;
@@ -139,33 +126,46 @@ import java.util.List;
 List<Dog> dogs = List.of(new Dog(), new Dog());
 List<? extends Animal> animals = dogs.stream().toList();
 
-animals.add(new Dog()); // Lỗi biên dịch
-animals.add(new Cat()); // Lỗi biên dịch
+Animal first = animals.get(0); // Valid
 ```
 
-Compiler không biết kiểu cụ thể của wildcard là `Dog`, `Cat` hay một subtype khác. Chỉ `null` có thể được truyền vào về mặt kiểu, nhưng danh sách tạo bởi `Stream.toList()` vẫn unmodifiable và sẽ ném `UnsupportedOperationException` khi gọi mutator.
+`List<? extends Animal>` can reference a `List<Dog>`, `List<Cat>`, or `List<Animal>`. When reading elements, the safe type known to the compiler is `Animal`.
 
-Lưu ý: wildcard chỉ giới hạn những thao tác mà compiler cho phép qua một tham chiếu. Nó không tự biến một collection mutable thành unmodifiable. Khả năng sửa đổi thực tế vẫn phụ thuộc vào object collection và hợp đồng API tạo ra nó.
+In return, you cannot add an arbitrary `Dog` or `Cat` through the wildcard variable:
 
-## 5. Vì sao `collect(Collectors.toList())` có thể gán vào `List<Animal>`?
+```java
+import java.util.List;
 
-Đây là điểm khác biệt về chữ ký generic giữa hai terminal operation.
+List<Dog> dogs = List.of(new Dog(), new Dog());
+List<? extends Animal> animals = dogs.stream().toList();
 
-`Stream.collect(Collector)` có chữ ký rút gọn:
+animals.add(new Dog()); // Compile error
+animals.add(new Cat()); // Compile error
+```
+
+The compiler does not know whether the specific type behind the wildcard is `Dog`, `Cat`, or another subtype. Only `null` is type-compatible as an argument, though a list created by `Stream.toList()` is still unmodifiable and will throw `UnsupportedOperationException` on mutator calls.
+
+Note: a wildcard only restricts which operations the compiler permits through a reference. It does not turn a mutable collection into an unmodifiable one. Actual mutability still depends on the collection object and the API contract that created it.
+
+## 5. Why can `collect(Collectors.toList())` be assigned to `List<Animal>`?
+
+This is a difference in generic signatures between the two terminal operations.
+
+`Stream.collect(Collector)` has the simplified signature:
 
 ```java
 <R, A> R collect(Collector<? super T, A, R> collector)
 ```
 
-Trong khi `Collectors.toList()` là generic method:
+Meanwhile, `Collectors.toList()` is a generic method:
 
 ```java
 static <T> Collector<T, ?, List<T>> toList()
 ```
 
-Với `Stream<Dog>`, tham số `? super T` của `collect` cho phép collector nhận `Dog` hoặc một supertype của `Dog`. Kiểu kết quả `R` của `collect` cũng là type parameter của generic method và có thể được suy luận theo target type của phép gán.
+With `Stream<Dog>`, the `? super T` parameter of `collect` allows the collector to accept `Dog` or a supertype of `Dog`. The result type `R` of `collect` is also a type parameter of the generic method and can be inferred from the assignment's target type.
 
-Vì vậy, ví dụ sau hợp lệ:
+Thus, the following example is valid:
 
 ```java
 import java.util.List;
@@ -176,7 +176,7 @@ List<Animal> animals = dogs.stream()
     .collect(Collectors.toList());
 ```
 
-Có thể tách collector ra để thấy kiểu đích rõ hơn:
+You can factor out the collector to see the target type more clearly:
 
 ```java
 import java.util.List;
@@ -189,9 +189,9 @@ Collector<Animal, ?, List<Animal>> collector = Collectors.toList();
 List<Animal> animals = dogs.stream().collect(collector);
 ```
 
-Collector có thể nhận các phần tử `Dog` vì `Dog` là `Animal`, rồi tích lũy chúng vào `List<Animal>`. Điểm này không làm thay đổi tính bất biến của `List<T>`; nó là khả năng contravariant ở kiểu đầu vào `? super T` của `Collector` kết hợp với target type inference của generic method `collect`.
+The collector can accept `Dog` elements because `Dog` is an `Animal`, and accumulate them into a `List<Animal>`. This does not change the invariance of `List<T>`; it is the contravariant input type `? super T` of `Collector` combined with target type inference on the generic `collect` method.
 
-Tuy nhiên, không nên chọn `Collectors.toList()` chỉ để có một danh sách mutable. Hợp đồng của collector này không bảo đảm kiểu triển khai hoặc khả năng sửa đổi. Nếu cần `ArrayList` mutable, dùng `Collectors.toCollection(ArrayList::new)` sau khi đã chuyển stream sang kiểu phần tử mong muốn:
+However, do not choose `Collectors.toList()` just to get a mutable list. That collector's contract does not guarantee the implementation type or mutability. If a mutable `ArrayList` is needed, use `Collectors.toCollection(ArrayList::new)` after converting the stream to the desired element type:
 
 ```java
 import java.util.ArrayList;
@@ -204,31 +204,31 @@ List<Animal> animals = dogs.stream()
     .<Animal>map(dog -> dog)
     .collect(Collectors.toCollection(ArrayList::new));
 
-animals.add(new Cat()); // Hợp lệ
+animals.add(new Cat()); // Valid
 ```
 
-## 6. Chọn cách khai báo theo cách sử dụng kết quả
+## 6. Choosing a declaration based on how the result is used
 
-| Nhu cầu | Kiểu khai báo hoặc cách chuyển đổi | Ý nghĩa |
+| Need | Declaration or conversion approach | Meaning |
 | --- | --- | --- |
-| Giữ đúng kiểu phần tử của stream | `List<Dog> dogs = dogStream.toList()` | Kết quả là `List<Dog>`. |
-| Chỉ đọc các phần tử như supertype | `List<? extends Animal> animals = dogStream.toList()` | Có thể đọc từng phần tử như `Animal`; không thể thêm subtype tùy ý. |
-| Cần chính xác `List<Animal>` và không cần sửa đổi | `dogStream.<Animal>map(dog -> dog).toList()` | Đổi kiểu phần tử của stream trước khi thu thập. |
-| Cần `List<Animal>` mutable | Widen bằng `map()` rồi `collect(toCollection(ArrayList::new))` | Tạo `ArrayList<Animal>` rõ ràng. |
-| Dùng collector và muốn target type inference | `dogStream.collect(Collectors.toList())` trong ngữ cảnh gán `List<Animal>` | Hợp lệ nhờ chữ ký generic của `collect`; không bảo đảm mutability. |
+| Keep the stream's exact element type | `List<Dog> dogs = dogStream.toList()` | Result is `List<Dog>`. |
+| Only read elements as the supertype | `List<? extends Animal> animals = dogStream.toList()` | Can read each element as `Animal`; cannot add arbitrary subtypes. |
+| Need exact `List<Animal>` without modification | `dogStream.<Animal>map(dog -> dog).toList()` | Changes the stream's element type before collecting. |
+| Need mutable `List<Animal>` | Widen with `map()` then `collect(toCollection(ArrayList::new))` | Explicitly creates `ArrayList<Animal>`. |
+| Use a collector and want target type inference | `dogStream.collect(Collectors.toList())` in a `List<Animal>` assignment context | Valid due to `collect`'s generic signature; does not guarantee mutability. |
 
-Không ép kiểu không kiểm tra để né lỗi generic:
+Do not use unchecked casts to bypass generic errors:
 
 ```java
-// Không dùng cast raw/unchecked để biến List<Dog> thành List<Animal>:
+// Do not use raw/unchecked casts to turn List<Dog> into List<Animal>:
 // List<Animal> animals = (List<Animal>) (List<?>) dogStream.toList();
 ```
 
-Cast này bỏ qua kiểm tra an toàn kiểu của compiler. Nó không chuyển đổi các phần tử hoặc tạo một collection có kiểu thực sự phù hợp; về sau, thao tác thêm và đọc có thể gây lỗi hoặc vi phạm hợp đồng của danh sách.
+This cast bypasses the compiler's type-safety checks. It does not convert elements or produce a collection of the truly compatible type; later, add and read operations can fail or violate the list's contract.
 
-## 7. Thiết kế phương thức nhận danh sách từ nhiều subtype
+## 7. Designing methods that accept lists from multiple subtypes
 
-Nếu phương thức chỉ đọc các đối tượng thuộc một hệ phân cấp, khai báo tham số với `? extends` để nhận được nhiều kiểu danh sách:
+If a method only reads objects belonging to a hierarchy, declare the parameter with `? extends` so it can accept multiple list types:
 
 ```java
 import java.util.List;
@@ -242,25 +242,25 @@ class AnimalPrinter {
 }
 ```
 
-Phương thức có thể nhận `List<Dog>`, `List<Cat>` hoặc `List<Animal>`. Nếu phương thức phải thêm một `Animal` bất kỳ vào danh sách, tham số `List<Animal>` là hợp đồng khác và caller cần cung cấp đúng kiểu đó.
+The method can accept `List<Dog>`, `List<Cat>`, or `List<Animal>`. If the method must add an arbitrary `Animal` to the list, a `List<Animal>` parameter is a different contract and callers must provide that exact type.
 
-Quy tắc thực hành thường dùng là PECS: *Producer Extends, Consumer Super*. Khi chỉ đọc giá trị do collection cung cấp, `? extends Animal` phù hợp. Khi ghi các giá trị `Animal` vào một cấu trúc generic đầu vào, `? super Animal` thường phù hợp hơn. Đây là quy tắc thiết kế wildcard tổng quát; nó không thay đổi kiểu trả về cố định `List<T>` của `Stream.toList()`.
+A common rule of thumb is PECS: *Producer Extends, Consumer Super*. When only reading values provided by a collection, `? extends Animal` fits. When writing `Animal` values into an input generic structure, `? super Animal` is usually more appropriate. This is a general wildcard design rule; it does not alter the fixed `List<T>` return type of `Stream.toList()`.
 
-## 8. Những điểm cần nhớ
+## 8. Key takeaways
 
-- `Dog` là subtype của `Animal`, nhưng `List<Dog>` không phải subtype của `List<Animal>`.
-- `Stream<Dog>.toList()` trả về `List<Dog>` vì `toList()` trả `List<T>` theo kiểu phần tử của receiver.
-- Target type của biến nhận không thể tự thay đổi `T` đã xác định trong `Stream<T>`.
-- Dùng `.<Animal>map(...)` hoặc ánh xạ từng phần tử sang `Animal` trước `toList()` khi cần `List<Animal>`.
-- Dùng `List<? extends Animal>` nếu chỉ cần đọc nhiều kiểu subtype qua một API chung.
-- `collect(Collectors.toList())` có thể suy luận kiểu kết quả theo target type nhờ chữ ký generic của `collect`; điều đó không bảo đảm collection mutable.
-- Không dùng raw type hoặc unchecked cast để vượt qua kiểm tra generic.
+- `Dog` is a subtype of `Animal`, but `List<Dog>` is not a subtype of `List<Animal>`.
+- `Stream<Dog>.toList()` returns `List<Dog>` because `toList()` returns `List<T>` matching the receiver's element type.
+- The target type of the receiving variable cannot automatically change the `T` already fixed in `Stream<T>`.
+- Use `.<Animal>map(...)` or map each element to `Animal` before `toList()` when `List<Animal>` is required.
+- Use `List<? extends Animal>` if you only need to read multiple subtype lists through a shared API.
+- `collect(Collectors.toList())` can infer the result type from the target type thanks to `collect`'s generic signature; that does not guarantee a mutable collection.
+- Do not use raw types or unchecked casts to bypass generic checks.
 
-Hãy phân biệt kiểu của phần tử trong stream, kiểu generic của collection và target type của phép gán. Khi cần một danh sách chứa supertype, cách rõ ràng và ổn định nhất là chuyển kiểu phần tử của stream trước khi thu thập; dùng wildcard khi API chỉ cần đọc các subtype.
+Distinguish between the element type in a stream, the generic type of a collection, and the target type of an assignment. When a list containing a supertype is needed, the clearest and most stable approach is converting the stream's element type before collecting; use wildcards when the API only needs to read subtypes.
 
-## Tài liệu tham khảo
+## References
 
-- [Stream – Java SE 26 API (`toList()` và `collect()`)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [Stream – Java SE 26 API (`toList()` and `collect()`)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Stream – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html)
 - [Collectors.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toList())
 - [Java Language Specification, §4.10 – Subtyping](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.10)

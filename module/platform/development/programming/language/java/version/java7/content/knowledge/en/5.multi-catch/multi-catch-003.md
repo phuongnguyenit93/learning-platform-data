@@ -1,19 +1,19 @@
-# Java 7 — Multi-catch: Giới hạn quan hệ cha con giữa các kiểu được kết hợp
+# Java 7 — Multi-catch: Parent–Child Relationship Restriction Between Combined Types
 
-## 1. Quy tắc cốt lõi
+## 1. Core rule
 
-Từ Java 7, một khối `catch` có thể xử lý **nhiều kiểu ngoại lệ** bằng cú pháp `catch (A | B | C e)`. Điều kiện quan trọng là **không có hai kiểu nào trong cùng danh sách alternatives mà một kiểu là kiểu con (subtype) của kiểu còn lại**.
+Since Java 7, a `catch` block can handle **multiple exception types** using the `catch (A | B | C e)` syntax. The critical condition is that **no two types in the same alternatives list may have one type be a subtype of the other**.
 
-Ví dụ:
+Examples:
 
-- **Hợp lệ:** `catch (IOException | SQLException e)` vì `IOException` và `SQLException` đều là các nhánh khác nhau của `Exception`; không kiểu nào kế thừa kiểu kia.
-- **Không hợp lệ:** `catch (FileNotFoundException | IOException e)` vì `FileNotFoundException extends IOException`.
-- **Không hợp lệ:** `catch (IOException | Exception e)` vì `IOException extends Exception`.
-- **Hợp lệ về quan hệ kiểu:** `catch (FileNotFoundException | EOFException e)` vì hai lớp này đều là con của `IOException` nhưng **không** phải cha/con của nhau. Việc khối `try` có thể ném cả hai ngoại lệ checked hay không là một kiểm tra khác.
+- **Valid:** `catch (IOException | SQLException e)` because `IOException` and `SQLException` are distinct branches under `Exception`; neither inherits from the other.
+- **Invalid:** `catch (FileNotFoundException | IOException e)` because `FileNotFoundException extends IOException`.
+- **Invalid:** `catch (IOException | Exception e)` because `IOException extends Exception`.
+- **Valid with respect to type relationship:** `catch (FileNotFoundException | EOFException e)` because both classes are children of `IOException` yet are **not** parent/child of one another. Whether the `try` block can actually throw both checked exceptions is a separate check.
 
-Đây là **quy tắc biên dịch**, có hiệu lực trong Java hiện đại, không phải hành vi chỉ tồn tại ở Java 7. Quy tắc này được mô tả tại [Java Language Specification §14.20 — The try statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20).
+This is a **compile-time rule**, in effect in modern Java and not behavior limited to Java 7. The rule is specified in [Java Language Specification §14.20 — The try statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20).
 
-### 1.1. Sơ đồ phân cấp để nhìn rõ quan hệ
+### 1.1. Hierarchy diagram to visualize relationships
 
 ```text
 Throwable
@@ -31,16 +31,16 @@ Throwable
 └── Error
 ```
 
-Đọc sơ đồ theo hai hướng:
+Read the diagram in two ways:
 
-1. **Một lớp con nằm trong phạm vi bắt của lớp cha.** `catch (IOException e)` đã bắt được `FileNotFoundException`, `EOFException` và `NoSuchFileException`.
-2. **Hai nhánh cùng có một tổ tiên không có nghĩa là chúng có quan hệ cha/con với nhau.** `FileNotFoundException` và `EOFException` đều kế thừa `IOException` nhưng không kế thừa nhau, nên có thể đứng chung trong multi-catch nếu cả hai là trường hợp có thể xảy ra.
+1. **A subclass falls within the catching scope of its superclass.** `catch (IOException e)` already catches `FileNotFoundException`, `EOFException`, and `NoSuchFileException`.
+2. **Two branches sharing an ancestor does not mean they have a parent/child relationship with each other.** `FileNotFoundException` and `EOFException` both extend `IOException` without extending each other, so they can appear together in a multi-catch if both can occur.
 
-Quy tắc áp dụng cho **quan hệ kế thừa gián tiếp**, không chỉ `extends` trực tiếp. Ví dụ `NoSuchFileException` là hậu duệ của `IOException` thông qua `FileSystemException`; vì thế `catch (NoSuchFileException | IOException e)` vẫn không hợp lệ.
+The rule applies to **indirect inheritance**, not only direct `extends`. For example, `NoSuchFileException` is a descendant of `IOException` via `FileSystemException`; therefore `catch (NoSuchFileException | IOException e)` is still invalid.
 
-## 2. Vì sao Java cấm cha và con trong cùng multi-catch?
+## 2. Why does Java forbid parent and child in the same multi-catch?
 
-Giả sử có code sau (cố ý **không biên dịch được**):
+Consider the following code (intentionally **not compiling**):
 
 ```java
 try {
@@ -50,9 +50,9 @@ try {
 }
 ```
 
-`FileNotFoundException` đã là một dạng `IOException`. Nếu ngoại lệ là `FileNotFoundException` thì nhánh `IOException` cũng khớp; khai báo hai alternative trong cùng một `catch` trở thành dư thừa theo quan hệ kiểu.
+`FileNotFoundException` is already a kind of `IOException`. If the exception is `FileNotFoundException`, the `IOException` branch matches too; declaring both alternatives in the same `catch` is redundant with respect to the type relationship.
 
-Trình biên dịch **từ chối ngay cả khi bạn đảo thứ tự**:
+The compiler **rejects it even if you reverse the order**:
 
 ```java
 try {
@@ -62,32 +62,32 @@ try {
 }
 ```
 
-Đổi thứ tự không làm mất quan hệ subtype. Bản thân cú pháp `|` ở đây biểu diễn **một hợp các kiểu ngoại lệ** (union), không phải một danh sách xử lý theo độ ưu tiên. Nếu muốn khác biệt hành vi theo từng subtype, phải dùng các `catch` tách biệt theo thứ tự thích hợp.
+Swapping the order does not eliminate the subtype relationship. Here, the `|` syntax itself represents **a union of exception types**, not a prioritized dispatch list. If you want different behavior per subtype, you must use separate `catch` clauses in the proper order.
 
-Thông báo compiler thường có nội dung gần như **“Alternatives in a multi-catch statement cannot be related by subclassing”**; từ ngữ cụ thể có thể khác theo phiên bản JDK. Đây là lỗi ở **compile-time**: chương trình không tạo class file hợp lệ để chạy.
+The compiler message typically reads something like **“Alternatives in a multi-catch statement cannot be related by subclassing”**; the exact wording varies by JDK version. This is a **compile-time** error: the program produces no valid class file to run.
 
-## 3. Phân biệt ba tình huống: cha-con, anh-em và không cùng nhánh gần
+## 3. Distinguishing three cases: parent–child, sibling, and unrelated branches
 
-| Alternative A | Alternative B | Trong cùng `catch (A | B e)`? | Lý do |
+| Alternative A | Alternative B | Together in `catch (A \| B e)`? | Reason |
 | --- | --- | --- | --- |
-| `FileNotFoundException` | `IOException` | **Không** | A là subtype của B. |
-| `IOException` | `Exception` | **Không** | A là subtype của B. |
-| `NoSuchFileException` | `IOException` | **Không** | A là subtype gián tiếp của B. |
-| `NumberFormatException` | `IllegalArgumentException` | **Không** | A là subtype của B. |
-| `IllegalArgumentException` | `RuntimeException` | **Không** | A là subtype của B. |
-| `IOException` | `SQLException` | **Có** | Hai nhánh khác nhau dưới `Exception`. |
-| `FileNotFoundException` | `EOFException` | **Có** | Cả hai dưới `IOException` nhưng không là subtype của nhau. |
-| `IllegalArgumentException` | `IllegalStateException` | **Có** | Hai nhánh khác nhau dưới `RuntimeException`. |
-| `IOException` | `SecurityException` | **Có** | Không có quan hệ cha/con; cân nhắc chính sách xử lý checked/unchecked cho phù hợp. |
-| `IOException` | `IOException` | **Không** | Lặp lại cùng một kiểu, không tạo thêm trường hợp mới. |
+| `FileNotFoundException` | `IOException` | **No** | A is a subtype of B. |
+| `IOException` | `Exception` | **No** | A is a subtype of B. |
+| `NoSuchFileException` | `IOException` | **No** | A is an indirect subtype of B. |
+| `NumberFormatException` | `IllegalArgumentException` | **No** | A is a subtype of B. |
+| `IllegalArgumentException` | `RuntimeException` | **No** | A is a subtype of B. |
+| `IOException` | `SQLException` | **Yes** | Two distinct branches under `Exception`. |
+| `FileNotFoundException` | `EOFException` | **Yes** | Both under `IOException`, but neither is a subtype of the other. |
+| `IllegalArgumentException` | `IllegalStateException` | **Yes** | Two distinct branches under `RuntimeException`. |
+| `IOException` | `SecurityException` | **Yes** | No parent/child relationship; evaluate checked/unchecked handling policy appropriately. |
+| `IOException` | `IOException` | **No** | Repeats the exact same type, adding no new cases. |
 
-**Lưu ý:** “Có” trong bảng chỉ có nghĩa **vượt qua điều kiện quan hệ kiểu**. Một chương trình còn phải vượt qua kiểm tra *checked exception*, phạm vi ngoại lệ có thể được ném trong `try`, và các `catch` trước đó. Ví dụ, nếu `try` hoàn toàn không có đường đi nào có thể ném `SQLException`, compiler có thể báo rằng `SQLException` checked không bao giờ được ném và từ chối multi-catch đó. Vì vậy **“hai kiểu không kế thừa nhau” là điều kiện cần chứ chưa đủ** để mọi đoạn mã biên dịch.
+**Note:** “Yes” in the table means only that it **passes the type-relationship condition**. A program must also pass *checked exception* analysis, the set of exceptions throwable inside `try`, and preceding `catch` clauses. For example, if `try` has no execution path capable of throwing `SQLException`, the compiler can report that the checked `SQLException` is never thrown and reject that multi-catch. Therefore, **“two types do not inherit from each other” is a necessary but not sufficient condition** for every snippet to compile.
 
-## 4. Các cách sửa đúng theo ý nghĩa nghiệp vụ
+## 4. Proper fixes aligned with business intent
 
-### Cách A — Nếu cùng cách xử lý, bắt một kiểu cha phù hợp
+### Option A — If handled identically, catch an appropriate parent type
 
-Khi các ngoại lệ con của `IOException` **đều cần cùng một chính sách**, chỉ bắt `IOException`:
+When child exceptions of `IOException` **all require the same policy**, catch only `IOException`:
 
 ```java
 try {
@@ -97,13 +97,13 @@ try {
 }
 ```
 
-Đoạn mã đặt trong một phương thức; tên tệp là ví dụ. Nó dùng `Files.readString` có trên JDK 17+. `IOException` bao phủ `NoSuchFileException`, `FileNotFoundException` và các hậu duệ khác trong nhóm I/O nếu chúng phát sinh. Không cần liệt kê `IOException | NoSuchFileException`.
+This snippet is placed inside a method; the filename is an example. It uses `Files.readString` available on JDK 17+. `IOException` covers `NoSuchFileException`, `FileNotFoundException`, and other descendants in the I/O family if they occur. There is no need to write `IOException | NoSuchFileException`.
 
-**Đổi lại:** kiểu cha rộng hơn có thể bắt cả các lỗi I/O mà lúc đầu bạn chưa nghĩ tới. Đây là quyết định chính sách: nếu mọi I/O failure đều được xử lý cùng cách, bắt cha hợp lý; nếu mỗi loại cần hành vi khác nhau, xem cách B.
+**Trade-off:** a broader parent type may catch I/O errors you did not initially anticipate. This is a policy decision: if every I/O failure is handled the same way, catching the parent makes sense; if each type needs different behavior, see Option B.
 
-### Cách B — Nếu cách xử lý khác nhau, dùng nhiều khối `catch`
+### Option B — If handled differently, use multiple `catch` blocks
 
-Có thể dùng **nhiều `catch` riêng**, đặt subtype cụ thể **trước** supertype:
+You can use **multiple separate `catch` clauses**, placing the specific subtype **before** the supertype:
 
 ```java
 try {
@@ -115,7 +115,7 @@ try {
 }
 ```
 
-Trường hợp tệp không tồn tại được xử lý chuyên biệt, các lỗi I/O khác được xử lý ở nhánh rộng hơn. Nếu đảo thứ tự:
+The missing-file case gets specialized handling, while other I/O errors are handled in the broader branch. If you reverse the order:
 
 ```java
 try {
@@ -127,9 +127,9 @@ try {
 }
 ```
 
-Đoạn thứ hai **cố ý không biên dịch** vì khối `catch (IOException)` trước đã bắt mọi `NoSuchFileException`. Đây là lỗi về **thứ tự giữa các khối catch**, khác với lỗi **cha/con bên trong một multi-catch**. Khi tách khối, subtype đứng trước supertype; khi gộp bằng `|`, subtype và supertype **không thể** đứng chung ở bất kỳ thứ tự nào.
+The second snippet **intentionally fails to compile** because the preceding `catch (IOException)` already catches every `NoSuchFileException`. This is an error in **ordering between catch blocks**, distinct from a **parent/child error inside a single multi-catch**. When splitting blocks, subtype precedes supertype; when combining with `|`, subtype and supertype **cannot** appear together in any order.
 
-### Cách C — Nếu hai ngoại lệ thuộc nhánh độc lập và xử lý giống nhau, dùng multi-catch
+### Option C — If two exceptions belong to independent branches and share handling, use multi-catch
 
 ```java
 try {
@@ -140,13 +140,13 @@ try {
 }
 ```
 
-Đây là **mã minh họa trong một phương thức** có `databaseOperation()` được định nghĩa ở dự án và có thể ném `SQLException`. Cả `IOException` và `SQLException` đều là checked exceptions không có quan hệ cha/con. Nếu hai lỗi có cùng hành vi (ví dụ log với mã lỗi nhất quán rồi trả failure), multi-catch giảm trùng lặp.
+This is **illustrative code inside a method** where `databaseOperation()` is project-defined and can throw `SQLException`. Both `IOException` and `SQLException` are checked exceptions with no parent/child relationship. If both errors share the same behavior (such as logging with a consistent error code and returning a failure), multi-catch reduces duplication.
 
-Trong ứng dụng thực tế, tránh gom một khối `try` quá dài nếu khó phân biệt thao tác nào thất bại. Dùng ngoại lệ cụ thể, có ngữ cảnh và thông báo thích hợp khi đi qua ranh giới service/API.
+In real applications, avoid wrapping an overly long `try` block if it becomes hard to tell which operation failed. Use specific exceptions with proper context and messages when crossing service/API boundaries.
 
-### Cách D — Muốn ghép các subtype anh-em thì kiểm tra cả khả năng ném exception
+### Option D — To combine sibling subtypes, verify exception throwability as well
 
-Hai lớp `FileNotFoundException` và `EOFException` đều dưới `IOException` nhưng không dưới nhau, nên có thể dùng:
+Both `FileNotFoundException` and `EOFException` sit under `IOException` rather than under each other, so you can write:
 
 ```java
 static void readSample(boolean missing)
@@ -166,13 +166,13 @@ static void handleSample(boolean missing) {
 }
 ```
 
-Đây là **hai phương thức cần đặt trong một lớp**, không phải file Java độc lập. Cả hai checked exception có thể được ném từ `readSample`, nên không bị loại bởi kiểm tra “không bao giờ ném”. Nếu nhiều subtype dùng chung cách xử lý và **không cần phân biệt chúng**, bắt `IOException` cũng là lựa chọn đơn giản; chỉ liệt kê subtype khi muốn giới hạn cụ thể tập lỗi được xử lý.
+These are **two methods to be placed inside a class**, not a standalone Java file. Both checked exceptions can be thrown by `readSample`, so neither is rejected by the “never thrown” check. If multiple subtypes share handling and **you do not need to distinguish them**, catching `IOException` is also a simple option; list subtypes only when you want to restrict the handled error set explicitly.
 
-## 5. Chương trình Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ program
 
-Ví dụ độc lập dưới đây có đúng hai nguồn lỗi checked: đọc tệp thất bại bằng một `FileNotFoundException` (một subtype của `IOException`) và lỗi thao tác dữ liệu bằng `SQLException` (nhánh khác của `Exception`). Hai loại được xử lý bằng một `catch` hợp lệ.
+The standalone example below has two checked error sources: a file-read failure via `FileNotFoundException` (a subtype of `IOException`) and a data-operation error via `SQLException` (another branch under `Exception`). Both are handled by one valid `catch`.
 
-Tạo file **`MultiCatchHierarchyDemo.java`**:
+Create the file **`MultiCatchHierarchyDemo.java`**:
 
 ```java
 import java.io.FileNotFoundException;
@@ -205,14 +205,14 @@ public class MultiCatchHierarchyDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 MultiCatchHierarchyDemo.java
 java MultiCatchHierarchyDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 read -> FileNotFoundException: report.csv
@@ -220,19 +220,19 @@ query -> SQLException: database unavailable
 other -> success
 ```
 
-Giải thích chi tiết:
+Detailed explanation:
 
-1. `perform` khai báo `throws IOException, SQLException`. Nhánh `"read"` ném một đối tượng `FileNotFoundException`, là con của `IOException`; nhánh `"query"` ném `SQLException`.
-2. Trong `run`, `catch (IOException | SQLException ex)` hợp lệ vì hai alternatives không có quan hệ subtype với nhau. `FileNotFoundException` được bắt thông qua kiểu cha `IOException`, còn `SQLException` được bắt trực tiếp.
-3. `ex.getClass().getSimpleName()` phản ánh **kiểu thực tế** của đối tượng lỗi ở runtime, nên dòng đầu có tên `FileNotFoundException`, dù không liệt kê subtype đó trong multi-catch.
-4. Nhánh `"other"` không ném ngoại lệ và phương thức trả `"success"`.
-5. Cú pháp switch arrow `->` được dùng cho ví dụ Java 17; nó được chuẩn hóa ở Java 14. **Quy tắc multi-catch về quan hệ kiểu vẫn là quy tắc từ Java 7 và còn áp dụng trên JDK hiện đại.**
+1. `perform` declares `throws IOException, SQLException`. The `"read"` branch throws a `FileNotFoundException` object, which is a child of `IOException`; the `"query"` branch throws `SQLException`.
+2. In `run`, `catch (IOException | SQLException ex)` is valid because the two alternatives have no subtype relationship with each other. `FileNotFoundException` is caught via the parent type `IOException`, while `SQLException` is caught directly.
+3. `ex.getClass().getSimpleName()` reflects the **actual runtime type** of the error object, so the first line displays `FileNotFoundException` even though that subtype is not listed in the multi-catch.
+4. The `"other"` branch throws no exception and the method returns `"success"`.
+5. The switch arrow syntax `->` is used for the Java 17 example; it was standardized in Java 14. **The multi-catch type-relationship rule is still the rule from Java 7 and applies on modern JDKs.**
 
-Ví dụ cố tình **ném ngoại lệ bằng mã** để kết quả có thể kiểm chứng mà không cần database hoặc file thật. Ứng dụng thực tế phải gắn các thao tác với I/O/DB thật và quản lý resource bằng try-with-resources khi phù hợp.
+The example intentionally **throws exceptions directly in code** so the results are deterministic without needing a real database or file. Real applications must connect operations to real I/O/DB and manage resources with try-with-resources where appropriate.
 
-## 6. Quy tắc kiểu của biến `catch` và ảnh hưởng của quan hệ kế thừa
+## 6. Type rules for the `catch` variable and inheritance impact
 
-Trong:
+In:
 
 ```java
 catch (IOException | SQLException ex) {
@@ -240,20 +240,20 @@ catch (IOException | SQLException ex) {
 }
 ```
 
-`ex` có **kiểu khai báo chung được trình biên dịch suy ra từ các alternative** (theo quy tắc *least upper bound*, LUB); đối tượng thực tế ở runtime vẫn có kiểu gốc. Vì thế:
+`ex` has a **common declared type inferred by the compiler from the alternatives** (following the *least upper bound*, LUB, rule); the actual runtime object still retains its original class. Therefore:
 
-- Các thao tác chung như `ex.getMessage()`, `ex.getCause()`, `ex.getClass()` hoặc `ex.printStackTrace()` sử dụng được.
-- Không thể giả định `ex` luôn là `SQLException` để gọi phương thức chỉ thuộc `SQLException` nếu chưa xác định kiểu. Nếu thật sự cần hành vi riêng, tách `catch` hoặc kiểm tra loại ở ranh giới thích hợp.
-- **Biến `ex` trong multi-catch là `final` ngầm định.** Viết `ex = new IOException();` trong khối `catch (IOException | SQLException ex)` là lỗi biên dịch. Quy tắc này không phụ thuộc quan hệ kiểu; nó là đặc tính chung của multi-catch.
-- Các alternative đều phải là kiểu ngoại lệ hợp lệ (`Throwable` hoặc subtype của `Throwable`). Không thể đặt `String`, kiểu primitive hoặc type variable bất kỳ vào vị trí kiểu bắt ngoại lệ.
+- Common operations such as `ex.getMessage()`, `ex.getCause()`, `ex.getClass()`, or `ex.printStackTrace()` work.
+- You cannot assume `ex` is always `SQLException` to call methods exclusive to `SQLException` without determining the type first. If specialized behavior is genuinely needed, split the `catch` or check the type at the appropriate boundary.
+- **The variable `ex` in a multi-catch is implicitly `final`.** Writing `ex = new IOException();` inside `catch (IOException | SQLException ex)` is a compile error. This rule does not depend on type relationships; it is a general property of multi-catch.
+- All alternatives must be valid exception types (`Throwable` or subtypes of `Throwable`). You cannot place `String`, primitive types, or arbitrary type variables in a catch parameter's type position.
 
-Không nên dùng `catch (Exception e)` chỉ để né lỗi quan hệ kiểu trong mọi trường hợp: `Exception` có thể bắt rộng hơn ý định, bao gồm nhiều `RuntimeException` phản ánh bug lập trình. Hãy chọn tầng xử lý và kiểu ngoại lệ theo hợp đồng.
+Do not use `catch (Exception e)` just to dodge type-relationship errors in every situation: `Exception` can catch much more broadly than intended, including many `RuntimeException`s that signal programming bugs. Choose the handling layer and exception types according to the contract.
 
-## 7. Hai kiểm tra biên dịch khác cần phân biệt
+## 7. Two other compile checks to distinguish
 
-### 7.1. Ngoại lệ checked có thật sự có thể được ném?
+### 7.1. Can the checked exception actually be thrown?
 
-Ví dụ sau **cố ý sai** vì `SQLException` là checked exception mà `try` không có thao tác nào có thể ném:
+The following example is **intentionally wrong** because `SQLException` is a checked exception and `try` has no operation capable of throwing it:
 
 ```java
 try {
@@ -263,13 +263,13 @@ try {
 }
 ```
 
-Đó là lỗi **khả năng ném exception** (*exception analysis*), không phải lỗi cha/con trong multi-catch. Nếu thêm `SQLException` vào một multi-catch mà `try` không thể ném nó, điều kiện quan hệ kiểu có thể vẫn đạt nhưng mã vẫn không được biên dịch.
+That is an **exception throwability** error (*exception analysis*), not a parent/child error in multi-catch. If you add `SQLException` to a multi-catch where `try` cannot throw it, the type-relationship check may still pass, yet the code still fails to compile.
 
-Với `RuntimeException` (unchecked), compiler không luôn yêu cầu chứng minh `try` có thể ném chính xác kiểu đó; nhưng bắt rộng các unchecked exception chỉ để tránh khai báo lỗi thường làm che nguyên nhân bug và giảm tính rõ ràng của thiết kế.
+For `RuntimeException` (unchecked), the compiler does not always require proving `try` can throw that exact type; however, broadly catching unchecked exceptions merely to avoid error declarations often hides root causes of bugs and reduces design clarity.
 
-### 7.2. Một khối `catch` trước đã bắt ngoại lệ chưa?
+### 7.2. Has a previous `catch` block already caught the exception?
 
-Một `try` có thể có nhiều `catch`. Compiler còn kiểm tra một alternative ở khối sau có bị khối trước bao phủ hay không. Ví dụ:
+A `try` can have multiple `catch` blocks. The compiler also checks whether an alternative in a later block is shadowed by an earlier block. Example:
 
 ```java
 try {
@@ -281,13 +281,13 @@ try {
 }
 ```
 
-Đoạn này **cố ý sai**: `IOException` ở catch trước đã bao phủ hai subtype ở catch sau. Dù `NoSuchFileException` và `EOFException` không có quan hệ subtype với nhau, khối sau vẫn không thể nhận các trường hợp đó sau catch cha.
+This snippet is **intentionally wrong**: `IOException` in the earlier catch already covers both subtypes in the later catch. Even though `NoSuchFileException` and `EOFException` have no subtype relationship with each other, the later block can never receive those cases after the parent catch.
 
-Khi kiểm tra multi-catch, hãy làm theo **thứ tự hai lớp**: (1) trong chính danh sách `A | B | C` có cặp cha/con nào không; (2) mỗi alternative có thể xuất hiện từ `try` và chưa bị catch trước chặn hết hay không.
+When checking a multi-catch, follow a **two-layer order**: (1) inside the `A | B | C` list itself, is there any parent/child pair; (2) can each alternative originate from `try` without already being completely intercepted by an earlier catch?
 
-## 8. Tự tạo exception trong dự án: quan hệ gián tiếp cũng tính
+## 8. Custom project exceptions: indirect relationships also count
 
-Giả sử ứng dụng có phân cấp ngoại lệ của mình:
+Suppose an application defines its own exception hierarchy:
 
 ```java
 class ApplicationException extends Exception {
@@ -315,66 +315,66 @@ class RemoteServiceException extends ApplicationException {
 }
 ```
 
-Đây là **các khai báo lớp minh họa**, đặt ở cùng tệp Java không có lớp `public` nếu muốn chạy thử. Xét các cách bắt:
+These are **illustrative class declarations**, placed in the same Java file without a `public` class if you want to test compiling them. Consider these catch combinations:
 
-| Kết hợp | Hợp lệ về subtype? | Giải thích |
+| Combination | Valid under subtype rules? | Explanation |
 | --- | --- | --- |
-| `ValidationException | PaymentValidationException` | **Không** | `PaymentValidationException` là subtype trực tiếp của `ValidationException`. |
-| `ApplicationException | PaymentValidationException` | **Không** | Có quan hệ subtype **gián tiếp**. |
-| `ValidationException | RemoteServiceException` | **Có** | Là hai nhánh khác nhau dưới `ApplicationException`. |
-| `PaymentValidationException | RemoteServiceException` | **Có** | Không lớp nào kế thừa lớp kia. |
+| `ValidationException \| PaymentValidationException` | **No** | `PaymentValidationException` is a direct subtype of `ValidationException`. |
+| `ApplicationException \| PaymentValidationException` | **No** | There is an **indirect** subtype relationship. |
+| `ValidationException \| RemoteServiceException` | **Yes** | Two distinct branches under `ApplicationException`. |
+| `PaymentValidationException \| RemoteServiceException` | **Yes** | Neither class inherits from the other. |
 
-Nếu tất cả lỗi `ApplicationException` cùng cần log và trả mã lỗi ứng dụng, chỉ `catch (ApplicationException e)` có thể là đủ. Nếu **lỗi validation** cần phản hồi khác **lỗi dịch vụ bên ngoài**, dùng các `catch` riêng (hoặc multi-catch giữa những kiểu không liên hệ nếu thực sự xử lý cùng cách).
+If all `ApplicationException` errors simply need to be logged and return an application error code, `catch (ApplicationException e)` alone may be enough. If **validation errors** require a different response from **external service errors**, use separate `catch` blocks (or a multi-catch among unrelated types if they genuinely share the same handling).
 
-Không tạo một “superclass chung” chỉ để làm multi-catch hợp lệ; phân cấp exception nên phản ánh ý nghĩa nghiệp vụ và hành vi thực sự, không chỉ phục vụ cú pháp.
+Do not invent a “common superclass” merely to make a multi-catch valid; an exception hierarchy should reflect real business semantics and behavior, not just syntax convenience.
 
-## 9. Quy trình sửa lỗi “Alternatives cannot be related by subclassing”
+## 9. Procedure to fix “Alternatives cannot be related by subclassing”
 
-Khi nhận lỗi biên dịch cho `catch (A | B | C e)`:
+When you get this compile error for `catch (A | B | C e)`:
 
-1. **Mở định nghĩa và sơ đồ phân cấp exception.** Tìm mọi cặp alternative mà một kiểu `extends` kiểu kia, kể cả qua nhiều cấp; đừng chỉ nhìn tên lớp.
-2. **Nếu cùng cách xử lý**, giữ kiểu cha phù hợp và loại kiểu con dư thừa khỏi union. Ví dụ `IOException | FileNotFoundException` → `IOException`.
-3. **Nếu cách xử lý khác**, tách thành nhiều `catch`; xếp các kiểu chuyên biệt trước kiểu tổng quát.
-4. **Nếu muốn giữ multi-catch**, chỉ kết hợp các kiểu không có quan hệ subtype với nhau. Các kiểu anh-em vẫn có thể kết hợp.
-5. **Kiểm tra khả năng ném checked exception** trong `try` và thứ tự với các catch đứng trước; đây là những lỗi độc lập với quan hệ cha/con.
-6. **Biên dịch trên JDK mục tiêu**, kiểm tra các nhánh lỗi bằng test và xác nhận exception được xử lý đúng mức nghiệp vụ. Chú ý giữ stack trace/cause khi chuyển ngoại lệ giữa các tầng thay vì chỉ ghi chuỗi lỗi.
+1. **Open the exception definitions and hierarchy.** Find every pair of alternatives where one `extends` the other, even across multiple levels; do not judge solely by class names.
+2. **If handled identically**, keep the appropriate parent type and remove the redundant child type from the union. For example, `IOException | FileNotFoundException` → `IOException`.
+3. **If handled differently**, split into multiple `catch` clauses; order specialized types before general types.
+4. **If you want to keep multi-catch**, combine only types that have no subtype relationship with each other. Sibling types can still be combined.
+5. **Check checked-exception throwability** in `try` and ordering against preceding catches; these are errors independent of parent/child relationships.
+6. **Compile on the target JDK**, test the error branches, and verify that exceptions are handled at the proper business level. Be sure to preserve stack trace/cause when translating exceptions across layers instead of logging only an error string.
 
-### Các lỗi hiểu sai thường gặp
+### Common misconceptions
 
-**“Đặt lớp con trước lớp cha trong `catch (Con | Cha e)` sẽ hợp lệ.”** Sai: điều kiện không phụ thuộc thứ tự trong union.
+**“Putting the child class before the parent class in `catch (Child | Parent e)` is valid.”** False: the condition does not depend on order inside the union.
 
-**“Hai lớp cùng kế thừa một cha thì không được multi-catch.”** Sai: chỉ cấm khi **một alternative là subtype của alternative kia**; hai kiểu anh-em vẫn hợp lệ.
+**“Two classes extending the same parent cannot be multi-caught.”** False: it is only forbidden when **one alternative is a subtype of another alternative**; sibling types remain valid.
 
-**“Cùng là checked exception thì có thể luôn kết hợp.”** Sai: phải kiểm tra quan hệ subtype, khả năng ném từ `try` và thứ tự catch trước.
+**“As long as they are checked exceptions, they can always be combined.”** False: you must first check subtype relationships, throwability from `try`, and catch ordering.
 
-**“`IOException | FileNotFoundException` giúp bắt nhiều lỗi hơn `IOException`.”** Sai: mọi `FileNotFoundException` vốn đã là `IOException`.
+**“`IOException | FileNotFoundException` catches more errors than `IOException`.”** False: every `FileNotFoundException` is already an `IOException`.
 
-**“Bắt `Exception` là cách sửa chuẩn cho mọi multi-catch lỗi.”** Không nên: nó mở rộng quá mức tập lỗi và có thể che đi bug nếu đặt sai tầng xử lý.
+**“Catching `Exception` is the standard fix for any broken multi-catch.”** Not recommended: it overly widens the caught error set and can hide bugs if placed at the wrong handling layer.
 
-**“Runtime luôn biến exception thành kiểu cha khi bị catch qua kiểu cha.”** Sai: `ex` vẫn trỏ tới đối tượng nguyên thủy; `getClass()` và stack trace phản ánh kiểu thực tế.
+**“The runtime always converts an exception to the parent type when caught via a parent type.”** False: `ex` still points to the original object; `getClass()` and the stack trace reflect the actual type.
 
-**“Sửa danh sách subtype là đủ, không cần kiểm tra `try`.”** Sai: compiler còn kiểm tra checked exceptions thực sự có thể được ném hay không.
+**“Fixing the subtype list is enough; there's no need to inspect `try`.”** False: the compiler also checks whether checked exceptions can actually be thrown.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**1.** `catch (IOException | NoSuchFileException e)` hợp lệ không? — **Không**. `NoSuchFileException` là subtype gián tiếp của `IOException`.
+**1.** Is `catch (IOException | NoSuchFileException e)` valid? — **No**. `NoSuchFileException` is an indirect subtype of `IOException`.
 
-**2.** `catch (FileNotFoundException | EOFException e)` có vượt qua điều kiện quan hệ kiểu không? — **Có**. Hai lớp là anh-em dưới `IOException`, nhưng `try` vẫn phải có khả năng ném cả hai checked exceptions.
+**2.** Does `catch (FileNotFoundException | EOFException e)` pass the type-relationship condition? — **Yes**. The two classes are siblings under `IOException`, though `try` must still be able to throw both checked exceptions.
 
-**3.** Đổi `catch (IOException | FileNotFoundException e)` thành `catch (FileNotFoundException | IOException e)` có sửa lỗi không? — **Không**, thứ tự không làm mất quan hệ kế thừa.
+**3.** Does changing `catch (IOException | FileNotFoundException e)` to `catch (FileNotFoundException | IOException e)` fix the error? — **No**, order does not remove the inheritance relationship.
 
-**4.** Một phương thức có `catch (FileNotFoundException e)` rồi `catch (IOException e)`, có đúng không? — **Có thể đúng** nếu phần `try` có thể ném những loại I/O exception phù hợp. Đây là cách bắt cụ thể trước và tổng quát sau.
+**4.** A method has `catch (FileNotFoundException e)` followed by `catch (IOException e)`; is that valid? — **It can be valid** if the `try` block can throw those I/O exception types. This catches the specific type first and the general type second.
 
-**5.** Với `catch (IOException | SQLException e)`, có được gán `e = new IOException()` trong khối không? — **Không**, biến multi-catch được khai báo `final` ngầm định.
+**5.** With `catch (IOException | SQLException e)`, can you assign `e = new IOException()` inside the block? — **No**, a multi-catch variable is implicitly declared `final`.
 
-**6.** `NumberFormatException | IllegalArgumentException` có hợp lệ không? — **Không**. `NumberFormatException extends IllegalArgumentException`.
+**6.** Is `NumberFormatException | IllegalArgumentException` valid? — **No**. `NumberFormatException extends IllegalArgumentException`.
 
-**7.** Nếu hai lỗi cần hai phản hồi khác nhau, có nên cố gộp vào một multi-catch? — **Không cần**. Dùng hai khối catch riêng hoặc thiết kế xử lý phân nhánh có chủ đích.
+**7.** If two errors require two different responses, should you force them into a single multi-catch? — **No need**. Use two separate catch blocks or design intentional branching logic.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [JLS Java 17 §14.20 — The try statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): định nghĩa multi-catch, ràng buộc cặp subtype và biến catch ngầm định `final`.
-- [JLS Java 17 §11.2 — Compile-time checking of exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html#jls-11.2): phân tích checked exception, loại ngoại lệ có thể bắt và các catch trước.
-- [dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): ví dụ multi-catch và quy tắc các alternative không được kế thừa nhau.
+- [JLS Java 17 §14.20 — The try statement](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): definition of multi-catch, subtype pair constraint, and implicitly `final` catch parameter.
+- [JLS Java 17 §11.2 — Compile-time checking of exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html#jls-11.2): checked exception analysis, catchable exception types, and preceding catches.
+- [dev.java — Catching and Handling Exceptions](https://dev.java/learn/catching-and-handling-exceptions/): multi-catch examples and the rule that alternatives must not inherit from one another.
 
-**Ghi nhớ:** Trong **cùng một multi-catch**, các kiểu ngoại lệ phải **không có quan hệ cha/con với nhau**, kể cả gián tiếp. Nếu một kiểu đã bao phủ kiểu khác, bắt kiểu cha; nếu cần xử lý chuyên biệt, tách thành nhiều catch đúng thứ tự; nếu các kiểu thuộc các nhánh độc lập và cùng cách xử lý, multi-catch là lựa chọn phù hợp.
+**Remember:** Within **the same multi-catch**, exception types must have **no parent/child relationship with one another**, even indirectly. If one type already covers another, catch the parent type; if specialized handling is needed, split into multiple catches in the right order; if types belong to independent branches and share the same handling, multi-catch is the right choice.

@@ -1,56 +1,56 @@
-# Stream.of, Stream.empty và Stream.builder trong Java
+# Stream.of, Stream.empty, and Stream.builder in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một chương trình Java không nhất thiết phải có sẵn **List** hay **Set** mới tạo được Stream. Java 8 cung cấp những cách tạo **Stream từ các giá trị trực tiếp**, phổ biến nhất là:
+A Java program does not necessarily need an existing **List** or **Set** to create a Stream. Java 8 provides ways to create **Streams directly from values**, most commonly:
 
-- **Stream.of(...)**: tạo Stream từ một giá trị hoặc một tập giá trị đã có.
-- **Stream.empty()**: tạo Stream không có phần tử nào.
-- **Stream.builder()**: tích lũy tuần tự các giá trị rồi tạo Stream từ một builder.
+- **Stream.of(...)**: creates a Stream from a single value or an existing set of values.
+- **Stream.empty()**: creates a Stream with no elements.
+- **Stream.builder()**: accumulates values sequentially and then creates a Stream from a builder.
 
-Ba cách này vẫn sử dụng bình thường trong Java hiện đại, gồm JDK 17+ và các bản mới hơn. Chúng cùng trả về Stream nhưng phù hợp những nhu cầu khác nhau: giá trị cố định, trường hợp không có dữ liệu, hay tập phần tử được quyết định dần bởi điều kiện nghiệp vụ.
+All three work normally in modern Java, including JDK 17+ and newer versions. They all return a Stream but fit different needs: fixed values, the no-data case, or a set of elements decided incrementally by business conditions.
 
-Sau bài học, bạn sẽ hiểu:
+After this lesson, you will understand:
 
-1. Cách chọn **of**, **empty** hay **builder** theo tình huống thực tế.
-2. Kiểu generic **Stream<T>**, cơ chế suy luận kiểu và những trường hợp cần viết rõ tham số kiểu.
-3. Khác biệt giữa **Stream.of(một mảng)**, **Arrays.stream(mảng)** và Stream chứa chính đối tượng mảng.
-4. Vì sao **Stream.of(null)** là một trường hợp dễ gây nhầm; cách phân biệt Stream chứa null với Stream rỗng.
-5. Cách sử dụng **Stream.Builder<T>.accept(...)**, **add(...)**, **build()**, cùng giới hạn vòng đời của builder.
-6. Tính **lazy**, **intermediate operations**, **terminal operations** và quy tắc Stream **chỉ dùng một lần**.
-7. Những cách viết mã an toàn, gọn, rõ kiểu và dễ kiểm thử.
+1. How to choose **of**, **empty**, or **builder** based on real scenarios.
+2. The generic type **Stream<T>**, type inference, and cases where explicit type arguments are needed.
+3. The difference between **Stream.of(an array)**, **Arrays.stream(array)**, and a Stream containing the array object itself.
+4. Why **Stream.of(null)** is an easy trap; how to distinguish a Stream containing null from an empty Stream.
+5. How to use **Stream.Builder<T>.accept(...)**, **add(...)**, **build()**, along with builder lifecycle limits.
+6. **Laziness**, **intermediate operations**, **terminal operations**, and the **single-use** Stream rule.
+7. Practices for writing safe, concise, well-typed, and testable code.
 
-Các chương trình độc lập có tên tệp, lệnh **javac**/**java**, và stdout cụ thể. Chúng chỉ dùng các API Java 8-compatible; những API được bổ sung sau Java 8 được ghi rõ để bạn không vô tình dùng chúng khi phải biên dịch bằng JDK 8.
+Standalone programs include file names, **javac**/**java** commands, and exact stdout. They only use Java 8-compatible APIs; APIs added after Java 8 are clearly marked so you do not accidentally use them when compiling with JDK 8.
 
 ---
 
-## 1. Tư duy nền tảng: nguồn Stream không phải Collection
+## 1. Core Mindset: Non-Collection Stream Sources
 
-**Stream<T>** biểu diễn một pipeline xử lý các phần tử kiểu T. Stream có thể được tạo từ Collection, mảng, generator, I/O hoặc từ những giá trị được cung cấp trực tiếp.
+**Stream<T>** represents a processing pipeline of elements of type T. A Stream can be created from a Collection, array, generator, I/O, or directly supplied values.
 
-Ví dụ tạo từ List:
+Example created from a List:
 
 ~~~java
 List<String> names = Arrays.asList("An", "Binh", "Chi");
 Stream<String> stream = names.stream();
 ~~~
 
-Còn tạo từ các giá trị:
+And created from values:
 
 ~~~java
 Stream<String> stream = Stream.of("An", "Binh", "Chi");
 ~~~
 
-Đây đều là các đoạn **minh họa** cần import các kiểu tương ứng và đặt trong method. Hai đoạn trông giống nhau khi tiêu thụ một lượt, nhưng mô hình nguồn không hoàn toàn giống nhau:
+These are **illustrative snippets** that require importing the corresponding types and placing them inside a method. Both look similar for a single consumption pass, but the source models are not completely identical:
 
-- Ở đoạn thứ nhất, đối tượng List có thể được giữ và dùng để tạo Stream mới bằng **names.stream()**.
-- Ở đoạn thứ hai, lời gọi **Stream.of(...)** tạo ngay một Stream cho các giá trị được truyền vào. Muốn xử lý lại, hãy gọi **Stream.of(...)** mới hoặc giữ nguồn có khả năng sử dụng lại.
-- Cả hai Stream đều chỉ được vận hành một lần theo hợp đồng Stream API.
-- Intermediate operations như **filter** và **map** thường tạo pipeline lazy; terminal operations như **count**, **collect**, **findFirst** sẽ tiêu thụ pipeline.
+- In the first snippet, the List object can be retained and used to create a new Stream via **names.stream()**.
+- In the second snippet, calling **Stream.of(...)** immediately creates a Stream for the passed values. To process again, call a new **Stream.of(...)** or keep a reusable source.
+- Both Streams can only be operated on once under the Stream API contract.
+- Intermediate operations such as **filter** and **map** typically build a lazy pipeline; terminal operations such as **count**, **collect**, and **findFirst** consume the pipeline.
 
-Không nên coi Stream là một Collection có thể gọi lại **iterator()** hay terminal operation tùy ý sau khi đã tiêu thụ.
+Do not treat a Stream like a Collection where you can freely call **iterator()** or a terminal operation again after it has been consumed.
 
-### Minh họa dòng xử lý
+### Processing Flow Illustration
 
 ~~~text
 "An", "Binh", "Chi"
@@ -72,19 +72,19 @@ Không nên coi Stream là một Collection có thể gọi lại **iterator()**
    [BINH, CHI]
 ~~~
 
-Phương thức **Stream.of(...)** cung cấp một nguồn hữu hạn cho pipeline. Sau khi collect hoàn thành, bạn có **List kết quả**, nhưng không được chạy terminal operation mới trên chính Stream đã tiêu thụ.
+**Stream.of(...)** supplies a finite source for the pipeline. After collect completes, you have the **resulting List**, but you cannot run a new terminal operation on the already consumed Stream.
 
-## 2. Stream.of(T): một phần tử
+## 2. Stream.of(T): Single Element
 
-Một overload quan trọng:
+An important overload:
 
 ~~~java
 public static <T> Stream<T> of(T t)
 ~~~
 
-Đây là chữ ký API để tham khảo, không phải method bạn cần tự viết. **of(T t)** tạo một sequential Stream chứa **đúng một phần tử** t.
+This is the API signature for reference, not a method you need to write yourself. **of(T t)** creates a sequential Stream containing **exactly one element** t.
 
-Ví dụ:
+Example:
 
 ~~~java
 Stream<String> one = Stream.of("Java");
@@ -92,7 +92,7 @@ Stream<String> one = Stream.of("Java");
 long count = Stream.of("Java").count(); // 1
 ~~~
 
-Nếu truyền một đối tượng có nhiều field hoặc một Collection vào overload một phần tử, Stream ấy vẫn có **một phần tử là đối tượng được truyền**, không tự chia nhỏ đối tượng:
+If you pass an object with multiple fields or a Collection into the single-element overload, that Stream still has **one element which is the passed object**, without automatically splitting the object apart:
 
 ~~~java
 List<String> values = Arrays.asList("A", "B");
@@ -102,22 +102,22 @@ Stream<List<String>> oneList = Stream.of(values);
 System.out.println(oneList.count()); // 1
 ~~~
 
-Đây là đoạn minh họa. **Stream.of(values)** không tương đương **values.stream()**:
+This is an illustrative snippet. **Stream.of(values)** is not equivalent to **values.stream()**:
 
-- **Stream.of(values)** có phần tử kiểu **List<String>**, số phần tử 1.
-- **values.stream()** có phần tử kiểu **String**, số phần tử 2.
+- **Stream.of(values)** has element type **List<String>**, element count 1.
+- **values.stream()** has element type **String**, element count 2.
 
-Khi học Stream, hãy luôn hỏi: **T của Stream<T> là gì?** Nếu T là List<String>, mỗi phần tử Stream chính là một List; nếu T là String, mỗi phần tử là một chuỗi.
+When learning Streams, always ask: **what is T in Stream<T>?** If T is List<String>, each Stream element is a List; if T is String, each element is a string.
 
-## 3. Stream.of(T... values): nhiều phần tử
+## 3. Stream.of(T... values): Multiple Elements
 
-Overload còn lại:
+The other overload:
 
 ~~~java
 public static <T> Stream<T> of(T... values)
 ~~~
 
-**Varargs** cho phép truyền các phần tử liệt kê trực tiếp:
+**Varargs** lets you pass elements listed directly:
 
 ~~~java
 Stream<String> words = Stream.of("Java", "Stream", "API");
@@ -125,15 +125,15 @@ Stream<String> words = Stream.of("Java", "Stream", "API");
 Stream<Integer> numbers = Stream.of(2, 4, 6, 8);
 ~~~
 
-Những lời gọi này tạo sequential Stream với encounter order tương ứng thứ tự các giá trị đầu vào.
+These calls create sequential Streams with encounter order matching the order of the input values.
 
-Ví dụ đếm số chuỗi:
+Example counting strings:
 
 ~~~java
 long count = Stream.of("A", "B", "C").count(); // 3
 ~~~
 
-Ví dụ lọc và chuyển đổi:
+Example filtering and transforming:
 
 ~~~java
 List<String> result = Stream.of("java", "api", "stream")
@@ -142,29 +142,29 @@ List<String> result = Stream.of("java", "api", "stream")
     .collect(Collectors.toList());
 ~~~
 
-Kết quả **[JAVA, STREAM]**. Đây là đoạn minh họa; cần import List, Stream và Collectors.
+Result **[JAVA, STREAM]**. This is an illustrative snippet; requires importing List, Stream, and Collectors.
 
-**Tại sao Integer chứ không phải int?** Java generic type argument phải là reference type. Với **Stream.of(2,4,6)**, các giá trị int được boxing thành Integer để dùng trong Stream<Integer>. Nếu xử lý nhiều số nguyên thủy, hãy cân nhắc **IntStream.of(2,4,6)** để tránh các chi phí boxing không cần thiết.
+**Why Integer instead of int?** Java generic type arguments must be reference types. With **Stream.of(2,4,6)**, the int values are boxed into Integer for use in Stream<Integer>. When processing many primitive numbers, consider **IntStream.of(2,4,6)** to avoid unnecessary boxing overhead.
 
-### Stream.of() không có tham số
+### Stream.of() with No Arguments
 
-Vì overload varargs có thể nhận **không đối số**, lời gọi này hợp lệ:
+Because the varargs overload can accept **zero arguments**, this call is valid:
 
 ~~~java
 Stream<String> none = Stream.of();
 ~~~
 
-Trong ngữ cảnh khai báo Stream<String>, trình biên dịch suy luận T phù hợp String. Nó là một Stream rỗng về mặt nội dung, tương đương mục tiêu sử dụng của **Stream.empty()**. Nhưng khi chủ đích là “không có phần tử”, **Stream.empty()** thường rõ nghĩa hơn.
+In a Stream<String> declaration context, the compiler infers T to match String. It is an empty Stream in content, equivalent in usage goal to **Stream.empty()**. However, when the intent is "no elements," **Stream.empty()** is usually clearer in meaning.
 
-## 4. Stream.empty(): biểu diễn không có phần tử
+## 4. Stream.empty(): Representing Zero Elements
 
-Chữ ký:
+Signature:
 
 ~~~java
 public static <T> Stream<T> empty()
 ~~~
 
-Nó trả một sequential Stream không chứa phần tử nào. Đây vẫn là một **đối tượng Stream hợp lệ**, không phải null.
+It returns a sequential Stream containing no elements. This is still a **valid Stream object**, not null.
 
 ~~~java
 Stream<String> missing = Stream.empty();
@@ -172,7 +172,7 @@ Stream<String> missing = Stream.empty();
 long count = Stream.<String>empty().count(); // 0
 ~~~
 
-Có thể dùng Stream.empty() trong một nhánh trả kết quả:
+You can use Stream.empty() in a return branch:
 
 ~~~java
 static Stream<String> tokens(boolean enabled) {
@@ -183,26 +183,26 @@ static Stream<String> tokens(boolean enabled) {
 }
 ~~~
 
-Đây là phương thức minh họa cần đặt trong lớp. Cả hai nhánh trả **Stream<String>** hợp lệ, giúp caller dùng một pipeline thống nhất:
+This is an illustrative method that needs to be placed in a class. Both branches return a valid **Stream<String>**, allowing callers to use a uniform pipeline:
 
 ~~~java
 long count = tokens(false).count(); // 0
 ~~~
 
-Không cần trả null cho “không có phần tử”. Nếu trả null, caller phải tự kiểm tra trước khi gọi filter, count hoặc collect; nếu quên có thể bị NullPointerException.
+There is no need to return null for "no elements." If null is returned, the caller must check before calling filter, count, or collect; forgetting risks a NullPointerException.
 
-### empty không đồng nghĩa Optional.empty()
+### empty Does Not Mean Optional.empty()
 
-**Stream.empty()** là một Stream có **0 phần tử**. **Optional.empty()** biểu diễn một Optional không chứa giá trị. Hai API thuộc những abstraction khác nhau:
+**Stream.empty()** is a Stream with **0 elements**. **Optional.empty()** represents an Optional containing no value. The two APIs belong to different abstractions:
 
-- Stream dùng cho **pipeline nhiều phần tử**, kể cả 0 phần tử.
-- Optional dùng cho **giá trị có thể có hoặc không**, không phải cách thay thế tổng quát cho Collection.
+- Stream is for **multi-element pipelines**, including 0 elements.
+- Optional is for **a value that may or may not be present**, not a general replacement for Collection.
 
-Java 8 có Optional và Stream, nhưng **Optional.stream()** chỉ được bổ sung ở Java 9. Nếu viết chương trình nhắm JDK 8, không gọi Optional.stream().
+Java 8 has Optional and Stream, but **Optional.stream()** was only added in Java 9. If writing a program targeting JDK 8, do not call Optional.stream().
 
-## 5. Generic type inference với of và empty
+## 5. Generic Type Inference with of and empty
 
-Với Stream.of(...), Java suy luận T từ các đối số và ngữ cảnh kiểu đích:
+With Stream.of(...), Java infers T from the arguments and target type context:
 
 ~~~java
 Stream<String> letters = Stream.of("A", "B");
@@ -210,9 +210,9 @@ Stream<Number> values = Stream.of(1, 2.5);
 Stream<String> nothing = Stream.empty();
 ~~~
 
-Các biểu thức trên là những ví dụ về việc Java tìm type argument phù hợp theo ngữ cảnh. Khi bạn đã biết rõ kiểu mong muốn, khai báo biến tường minh giúp người đọc và compiler.
+The expressions above are examples of Java finding the right type argument from context. When you already know the desired type, an explicit variable declaration helps both the reader and the compiler.
 
-Nếu cần, bạn có thể dùng **type witness**:
+If needed, you can use a **type witness**:
 
 ~~~java
 Stream.<String>empty();
@@ -220,9 +220,9 @@ Stream.<String>empty();
 Stream.<Number>of(1, 2.5);
 ~~~
 
-Đây là các expression minh họa. **Stream.<String>empty()** làm rõ rằng phần tử Stream thuộc String, dù không có giá trị nào để suy luận từ đối số.
+These are illustrative expressions. **Stream.<String>empty()** makes clear that the Stream elements are String, even though there are no values to infer from arguments.
 
-### Ví dụ lồng trong method generic
+### Example Nested in a Generic Method
 
 ~~~java
 static <T> Stream<T> zeroOrOne(T item, boolean included) {
@@ -230,13 +230,13 @@ static <T> Stream<T> zeroOrOne(T item, boolean included) {
 }
 ~~~
 
-Phương thức minh họa này trả Stream<T>. Kiểu generic T xuất hiện ở cả nhánh of và empty, nên caller có thể nhận một Stream với kiểu phần tử phù hợp.
+This illustrative method returns Stream<T>. The generic type T appears in both the of and empty branches, so callers can receive a Stream with the appropriate element type.
 
-Nếu dùng kết quả trong pipeline lớn, ưu tiên giữ type information thay vì ép sang raw Stream hoặc Stream<Object> quá sớm. Raw type làm giảm type safety, gây unchecked warnings và khiến nhiều lỗi bị phát hiện muộn.
+When using results in larger pipelines, prefer keeping type information rather than forcing to raw Stream or Stream<Object> prematurely. Raw types weaken type safety, cause unchecked warnings, and delay error detection.
 
-## 6. Chương trình hoàn chỉnh: of và empty
+## 6. Complete Program: of and empty
 
-Tạo tệp **StreamOfAndEmptyDemo.java**:
+Create file **StreamOfAndEmptyDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -267,7 +267,7 @@ public class StreamOfAndEmptyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamOfAndEmptyDemo.java
@@ -284,38 +284,38 @@ Disabled: 0
 Enabled: 3
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Stream.of ba chuỗi tạo pipeline nguồn cố định, không cần List trước.
-2. filter giữ Binh, Chi vì độ dài từ 3 trở lên; map chuyển thành chữ hoa.
-3. Stream.of("one") có một phần tử, nên count() là 1.
-4. Stream.<String>empty() có zero elements, nên count() là 0.
-5. tokens(false) trả Stream.empty(); tokens(true) trả Stream.of(...) với ba phần tử.
-6. Mỗi lệnh đếm trong main được thực hiện trên **Stream mới**, không tái sử dụng một Stream đã tiêu thụ.
+1. Stream.of with three strings creates a fixed-source pipeline without needing a List first.
+2. filter keeps Binh and Chi because their length is 3 or more; map converts to uppercase.
+3. Stream.of("one") has one element, so count() is 1.
+4. Stream.<String>empty() has zero elements, so count() is 0.
+5. tokens(false) returns Stream.empty(); tokens(true) returns Stream.of(...) with three elements.
+6. Each count call in main is performed on a **fresh Stream**, without reusing a consumed Stream.
 
-Điểm thiết kế quan trọng: method trả Stream rỗng khi không có dữ liệu giúp caller dùng pipeline trực tiếp mà không phải viết nhánh xử lý null.
+Important design point: a method returning an empty Stream when there is no data allows the caller to use the pipeline directly without writing null-handling branches.
 
 ---
 
-## 7. Stream.builder(): nguồn phần tử được quyết định dần
+## 7. Stream.builder(): Incrementally Decided Element Source
 
-Nếu các phần tử không được biết hết ngay tại một biểu thức Stream.of(...), bạn có thể dùng **Stream.builder()**.
+If all elements are not known immediately in a single Stream.of(...) expression, you can use **Stream.builder()**.
 
-Chữ ký tổng quát:
+General signature:
 
 ~~~java
 public static <T> Stream.Builder<T> builder()
 ~~~
 
-Builder này là một đối tượng tích lũy các phần tử kiểu T trước khi phát hành Stream.
+This builder is an object that accumulates elements of type T before producing the Stream.
 
-Quy trình thường có ba bước:
+The process typically has three steps:
 
-1. Tạo **Stream.Builder<T>**.
-2. Gọi **accept(T)** hoặc **add(T)** để thêm các phần tử theo thứ tự.
-3. Gọi **build()** **một lần** để nhận Stream<T>, rồi dùng pipeline như bình thường.
+1. Create a **Stream.Builder<T>**.
+2. Call **accept(T)** or **add(T)** to add elements in order.
+3. Call **build()** **once** to obtain Stream<T>, then use the pipeline as normal.
 
-Ví dụ:
+Example:
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -326,23 +326,23 @@ builder.accept("API");
 Stream<String> stream = builder.build();
 ~~~
 
-Đây là đoạn minh họa. Builder có hai phần tử theo thứ tự thêm, và Stream cuối cùng có thể được filter, map hoặc collect.
+This is an illustrative snippet. The builder has two elements in insertion order, and the final Stream can be filtered, mapped, or collected.
 
-### accept(T) và add(T) khác nhau thế nào?
+### How Do accept(T) and add(T) Differ?
 
-**Stream.Builder<T>** mở rộng **Consumer<T>**, nên có:
+**Stream.Builder<T>** extends **Consumer<T>**, so it has:
 
 ~~~java
 void accept(T t);
 ~~~
 
-Ngoài ra Builder cung cấp:
+In addition, Builder provides:
 
 ~~~java
 Stream.Builder<T> add(T t);
 ~~~
 
-**accept(t)** thêm phần tử nhưng trả void. **add(t)** thêm phần tử rồi trả về builder, nên có thể chain:
+**accept(t)** adds an element and returns void. **add(t)** adds an element and returns the builder, allowing chaining:
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -352,17 +352,17 @@ builder.add("A").add("B").add("C");
 Stream<String> result = builder.build();
 ~~~
 
-Nếu logic dùng vòng lặp hoặc callback Consumer<T>, accept thường tự nhiên hơn. Nếu muốn một chuỗi khai báo ngắn, add có thể dễ đọc.
+If the logic uses a loop or a Consumer<T> callback, accept is often more natural. If you want a short declarative chain, add can be easier to read.
 
-### Khi nào chọn builder thay vì of?
+### When to Choose builder Instead of of?
 
-Stream.of phù hợp nhất khi đã có sẵn một số giá trị cố định:
+Stream.of fits best when a fixed set of values is already available:
 
 ~~~java
 Stream.of("red", "green", "blue");
 ~~~
 
-Builder hữu ích khi tập phần tử phụ thuộc vào nhiều điều kiện:
+Builder is useful when the set of elements depends on multiple conditions:
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -380,13 +380,13 @@ if (includeAudit) {
 Stream<String> options = builder.build();
 ~~~
 
-Đây là đoạn minh họa, giả định includeDebug/includeAudit là boolean đã khai báo. Với số phần tử lớn hoặc dữ liệu thu thập qua nhiều phương thức, một Collection có thể là abstraction phù hợp hơn; builder không tự động là lựa chọn tốt nhất cho mọi việc.
+This is an illustrative snippet, assuming includeDebug/includeAudit are declared booleans. For large numbers of elements or data gathered across multiple methods, a Collection may be a better abstraction; a builder is not automatically the best choice for everything.
 
-## 8. Vòng đời của Stream.Builder
+## 8. Lifecycle of Stream.Builder
 
-Builder có một ranh giới quan trọng là **build()**.
+Builder has an important boundary: **build()**.
 
-Trước build:
+Before build:
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -394,35 +394,35 @@ builder.accept("first");
 builder.add("second");
 ~~~
 
-Sau build:
+After build:
 
 ~~~java
 Stream<String> stream = builder.build();
 ~~~
 
-Builder đã chuyển sang trạng thái **built**. Bạn không được coi nó như một container mutable có thể tiếp tục thêm giá trị hoặc xây một Stream mới từ chính builder đó.
+The builder has transitioned to the **built** state. You must not treat it as a mutable container where you can keep adding values or build a new Stream from that same builder.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~java
 builder.build();
-builder.accept("late");   // Không hợp lệ theo hợp đồng Builder.
+builder.accept("late");   // Invalid per the Builder contract.
 ~~~
 
-Các đoạn chỉ để minh họa. Builder sau build không phải một factory tái tạo Stream. Các lời gọi tiếp theo lên builder như accept/add/build không phải cách bắt đầu một lượt xử lý mới; implementation thông dụng báo **IllegalStateException**.
+These snippets are for illustration only. A builder after build is not a reusable Stream factory. Subsequent calls on the builder such as accept/add/build are not ways to start a new pass; standard implementations throw **IllegalStateException**.
 
-**Chú ý sự khác nhau giữa Builder và Stream:**
+**Note the difference between Builder and Stream:**
 
-- **Builder** được sử dụng để lắp nguồn trước khi build.
-- **Stream** được nhận từ build, dùng để thực hiện pipeline **một lần**.
-- Sau khi Stream đã có terminal operation, không được dùng lại Stream đó.
-- Muốn một Stream mới với cùng tập giá trị, hãy tạo **builder mới** và thêm dữ liệu lại, hoặc sử dụng một Collection có thể duyệt lại.
+- **Builder** is used to assemble the source before build.
+- **Stream** is obtained from build, used to execute the pipeline **once**.
+- Once the Stream has run a terminal operation, that Stream cannot be reused.
+- To get a new Stream with the same values, create a **new builder** and add the data again, or use a Collection that can be traversed repeatedly.
 
-Không nên giữ một builder dưới dạng field dùng chung cho nhiều request rồi liên tục gọi build. Thiết kế đúng cần tạo builder riêng cho mỗi lần muốn phát sinh một Stream.
+Do not keep a builder as a shared field across multiple requests and repeatedly call build. Proper design creates a dedicated builder each time a Stream is needed.
 
-## 9. Chương trình hoàn chỉnh: builder và vòng đời
+## 9. Complete Program: builder and Lifecycle
 
-Tạo tệp **StreamBuilderDemo.java**:
+Create file **StreamBuilderDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -473,14 +473,14 @@ public class StreamBuilderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamBuilderDemo.java
 java StreamBuilderDemo
 ~~~
 
-Stdout trên implementation Java Stream chuẩn của JDK:
+Stdout on a standard JDK Java Stream implementation:
 
 ~~~text
 All: [BASE, AUDIT, DEBUG]
@@ -489,22 +489,22 @@ Built count: 2
 Builder reuse: IllegalStateException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **create** tạo một Builder mới cho mỗi lần được gọi.
-- Nếu audit và debug đều true, builder thêm base, audit, debug theo đúng thứ tự.
-- Nếu cả hai false, Stream chỉ chứa base.
-- **build()** phát hành Stream; count() là terminal operation tiêu thụ Stream.
-- **builder.accept("late")** sau build vi phạm trạng thái builder, nên chương trình bắt IllegalStateException và in thông điệp do chúng ta định nghĩa. Không phụ thuộc vào text exception của JDK.
-- Cả **create(true,true)** và **create(false,false)** cho Stream riêng, không share một builder đã build.
+- **create** creates a new Builder for each call.
+- If audit and debug are both true, the builder adds base, audit, debug in exact order.
+- If both are false, the Stream contains only base.
+- **build()** emits the Stream; count() is a terminal operation consuming the Stream.
+- **builder.accept("late")** after build violates builder state, so the program catches IllegalStateException and prints our defined message without depending on JDK exception text.
+- Both **create(true,true)** and **create(false,false)** produce separate Streams without sharing a built builder.
 
-Đừng dùng Builder để tích lũy hàng triệu đối tượng mà không xem chi phí bộ nhớ. Stream.Builder về bản chất phải giữ các phần tử đã thêm trước khi bạn build và tiêu thụ; nó không phải cơ chế streaming I/O liên tục cho một nguồn vô hạn.
+Do not use Builder to accumulate millions of objects without considering memory cost. Stream.Builder inherently must retain added elements before you build and consume; it is not a continuous streaming I/O mechanism for an unbounded source.
 
-## 10. Builder và Collection: nên dùng cái nào?
+## 10. Builder and Collection: Which Should You Use?
 
-Hai cách thường tạo được cùng kết quả:
+Both approaches often produce the same result:
 
-**Cách A — Stream.Builder:**
+**Approach A — Stream.Builder:**
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -512,7 +512,7 @@ builder.add("A").add("B");
 Stream<String> result = builder.build();
 ~~~
 
-**Cách B — List:**
+**Approach B — List:**
 
 ~~~java
 List<String> data = new ArrayList<>();
@@ -521,31 +521,31 @@ data.add("B");
 Stream<String> result = data.stream();
 ~~~
 
-Đây là hai ví dụ **thay thế**, không đặt cùng tên result trong một block. Chọn theo nhu cầu:
+These are two **alternative** examples; do not declare result twice in the same block. Choose based on need:
 
-| Nhu cầu | Builder | Collection |
+| Need | Builder | Collection |
 | --- | --- | --- |
-| Thêm từng phần tử rồi tiêu thụ đúng một pipeline | Phù hợp | Phù hợp |
-| Có các nhánh if trước khi xử lý | Phù hợp | Phù hợp |
-| Cần xử lý lại cùng tập dữ liệu nhiều lần | Không trực tiếp | List/Collection phù hợp hơn |
-| Cần truy cập bằng index, sửa/xóa phần tử | Không cung cấp API này | List cung cấp |
-| Cần lưu dữ liệu lâu dài, đi qua nhiều phương thức | Thường không thuận tiện | Collection rõ ràng hơn |
-| Có sẵn 1–3 giá trị cố định | Có thể dùng nhưng dài dòng | Thường nên dùng Stream.of |
-| Không có phần tử | Builder rỗng rồi build | Stream.empty đơn giản hơn |
+| Add elements one by one then consume in a single pipeline | Suitable | Suitable |
+| Have if branches before processing | Suitable | Suitable |
+| Need to process the same dataset multiple times | Not directly | List/Collection is more suitable |
+| Need index access, update/remove elements | Does not provide this API | List provides this |
+| Need long-lived storage passed across multiple methods | Usually inconvenient | Collection is clearer |
+| Already have 1–3 fixed values | Usable but verbose | Usually prefer Stream.of |
+| No elements | Empty builder then build | Stream.empty is simpler |
 
-**Builder không phải List**. Nó được thiết kế để bổ sung phần tử cho đến khi build, không cung cấp các thao tác như get(index), remove, contains hoặc iterator() của Collection.
+**Builder is not a List**. It is designed for appending elements until build, and does not provide Collection operations like get(index), remove, contains, or iterator().
 
-### Không trộn nhầm quyền sở hữu
+### Do Not Mix Up Ownership
 
-Nếu một API nhận **Stream.Builder<T>** của bên gọi rồi tự gọi build(), bên gọi không thể tiếp tục xem builder đó là đối tượng đang mở. Hãy ghi rõ ownership của builder hoặc đơn giản hơn tạo builder ngay trong method và trả về Stream kết quả.
+If an API accepts a caller's **Stream.Builder<T>** and calls build() itself, the caller can no longer treat that builder as open. Document builder ownership clearly, or better yet, create the builder inside the method and return the resulting Stream.
 
 ---
 
-## 11. Of và mảng tham chiếu: điểm dễ suy luận sai
+## 11. Of and Reference Arrays: An Easy Inference Trap
 
-Java có varargs overload của Stream.of. Vì thế khi đối số là **mảng**, cần nhìn chính xác kiểu generic mong muốn và loại mảng.
+Java has a varargs overload for Stream.of. Therefore, when the argument is an **array**, pay close attention to the desired generic type and array kind.
 
-Với mảng tham chiếu:
+With a reference array:
 
 ~~~java
 String[] words = {"A", "B"};
@@ -553,64 +553,64 @@ String[] words = {"A", "B"};
 Stream<String> elements = Stream.of(words);
 ~~~
 
-Ở đây Java có thể dùng overload varargs để tạo Stream<String> với hai phần tử **"A"**, **"B"**.
+Here Java can use the varargs overload to create a Stream<String> with two elements **"A"**, **"B"**.
 
-Nhưng nếu bạn muốn **một phần tử duy nhất là đối tượng mảng**, bạn phải thể hiện mục đích rõ:
+But if you want **a single element that is the array object itself**, you must state your intent explicitly:
 
 ~~~java
 Stream<String[]> oneArray = Stream.<String[]>of(words);
 ~~~
 
-Ở đây type witness **String[]** chỉ rõ T là String[], và overload một giá trị cho phép Stream chứa một mảng String[] như một phần tử.
+Here the type witness **String[]** specifies T as String[], and the single-value overload allows the Stream to contain one String[] array as an element.
 
-Đối với những đoạn mã có thể gây nhầm, có thể xem trực tiếp generic type:
+For potentially confusing snippets, look directly at the generic type:
 
-- **Stream<String>**: mỗi phần tử là String.
-- **Stream<String[]>**: mỗi phần tử là mảng String[].
+- **Stream<String>**: each element is a String.
+- **Stream<String[]>**: each element is a String[] array.
 
-Ngoài ra:
+Also:
 
 ~~~java
 Stream<String> elements = Arrays.stream(words);
 ~~~
 
-**Arrays.stream(String[])** là API thể hiện ý định “duyệt từng phần tử mảng” rất rõ, và có overload cho primitive arrays.
+**Arrays.stream(String[])** is an API that expresses the intent "traverse each element of the array" very clearly, and has overloads for primitive arrays.
 
-### Of với mảng primitive khác mảng tham chiếu
+### Of with Primitive Arrays Differs from Reference Arrays
 
-Với:
+With:
 
 ~~~java
 int[] numbers = {1, 2, 3};
 ~~~
 
-lời gọi:
+the call:
 
 ~~~java
 Stream<int[]> one = Stream.of(numbers);
 ~~~
 
-tạo **Stream<int[]>** có một phần tử là toàn bộ mảng int[]. Primitive array **không** là một **Object[]** để varargs có thể mở rộng thành Stream<Integer>.
+creates a **Stream<int[]>** with one element that is the entire int[] array. A primitive array **is not** an **Object[]** that varargs can expand into Stream<Integer>.
 
-Muốn xử lý **từng số nguyên thủy**, dùng:
+To process **each primitive int**, use:
 
 ~~~java
 IntStream each = Arrays.stream(numbers);
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 IntStream each = IntStream.of(1, 2, 3);
 ~~~
 
-Đây là các đoạn minh họa thay thế (không dùng cùng tên each trong một block). IntStream giúp xử lý các giá trị int trực tiếp.
+These are alternative illustrative snippets (do not declare `each` twice in the same block). IntStream lets you process int values directly.
 
-**Không viết Stream<int>**, vì Java generics không chấp nhận primitive type arguments. Tùy mục đích, chọn Stream<Integer> hoặc IntStream.
+**Do not write Stream<int>**, because Java generics do not accept primitive type arguments. Depending on the goal, choose Stream<Integer> or IntStream.
 
-## 12. Chương trình hoàn chỉnh: mảng tham chiếu, mảng primitive
+## 12. Complete Program: Reference Arrays and Primitive Arrays
 
-Tạo tệp **StreamArraySourcesDemo.java**:
+Create file **StreamArraySourcesDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -647,7 +647,7 @@ public class StreamArraySourcesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamArraySourcesDemo.java
@@ -664,31 +664,31 @@ Primitive elements sum: 12
 Arrays.stream: [A, B, C]
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. **Stream.of(letters)** sử dụng phần tử String trong mảng tham chiếu theo dạng varargs.
-2. **Stream.<String[]>of(letters)** thể hiện rõ một phần tử kiểu String[] nên count là 1.
-3. **Stream.of(numbers)** có một phần tử kiểu int[] chứ không phải ba Integer.
-4. **Arrays.stream(numbers)** trả IntStream duyệt các phần tử primitive 2,4,6; sum() trả 12.
-5. **Arrays.stream(letters)** trả Stream<String> cho mảng tham chiếu, dễ đọc khi muốn duyệt mảng.
-6. Mỗi terminal operation được gọi trên một Stream mới.
+1. **Stream.of(letters)** uses the String elements in the reference array via varargs.
+2. **Stream.<String[]>of(letters)** explicitly specifies one element of type String[], so count is 1.
+3. **Stream.of(numbers)** has one element of type int[], rather than three Integers.
+4. **Arrays.stream(numbers)** returns an IntStream traversing primitive elements 2,4,6; sum() returns 12.
+5. **Arrays.stream(letters)** returns Stream<String> for the reference array, easy to read when you want to traverse the array.
+6. Each terminal operation is called on a fresh Stream.
 
-Khi generic inference của Stream.of gặp mảng phức tạp, hãy chọn **Arrays.stream(...)** hoặc type witness rõ ràng để tránh code có ngữ nghĩa khác với ý định.
+When Stream.of's generic inference meets complex arrays, choose **Arrays.stream(...)** or an explicit type witness to avoid code whose semantics differ from your intent.
 
 ---
 
-## 13. Null: một phần tử null không phải Stream rỗng
+## 13. Null: A Single Null Element Is Not an Empty Stream
 
-**Stream.empty()** có 0 phần tử. **Stream.of((String) null)** có một phần tử, và phần tử đó là null.
+**Stream.empty()** has 0 elements. **Stream.of((String) null)** has one element, and that element is null.
 
 ~~~java
 long emptyCount = Stream.<String>empty().count();     // 0
 long nullCount = Stream.of((String) null).count();   // 1
 ~~~
 
-Điều này có thể khiến bạn bất ngờ nếu coi null là “không có dữ liệu”. Java Stream có thể chứa null; nhưng nhiều intermediate operations hoặc terminal operations sẽ không xử lý null an toàn nếu lambda của bạn giả định phần tử không null.
+This can surprise you if you treat null as "no data." A Java Stream can contain null; however, many intermediate or terminal operations will not handle null safely if your lambdas assume non-null elements.
 
-Ví dụ:
+Example:
 
 ~~~java
 Stream.of((String) null)
@@ -696,9 +696,9 @@ Stream.of((String) null)
     .count();
 ~~~
 
-Đây là đoạn minh họa **không nên dùng làm phép kiểm tra null**. Ngoài nguy cơ NullPointerException ở phép gọi String::length nếu mapping thật sự thực thi, một số terminal operations có thể tối ưu hóa và không gọi mapper như người viết kỳ vọng. Đừng dựa vào side effect hay exception của map khi terminal operation có thể bỏ qua xử lý.
+This is an illustrative snippet that **should not be used as a null check**. Besides the risk of NullPointerException on calling String::length if mapping actually executes, some terminal operations can optimize and skip calling the mapper as the author expects. Do not rely on side effects or exceptions from map when a terminal operation can skip processing.
 
-Nếu muốn loại null, hãy lọc tường minh:
+If you want to exclude null, filter explicitly:
 
 ~~~java
 Stream.of("A", null, "B")
@@ -706,24 +706,24 @@ Stream.of("A", null, "B")
     .forEach(System.out::println);
 ~~~
 
-Đoạn minh họa trên in **A** rồi **B** trong pipeline tuần tự có encounter order. Nó loại null bằng một predicate rõ ràng.
+The illustrative snippet above prints **A** then **B** in a sequential pipeline with encounter order. It removes null using an explicit predicate.
 
-### Null tại vị trí varargs: một lưu ý khác
+### Null in Varargs Position: Another Note
 
-Lời gọi **Stream.of(null)** có thể gây cảnh báo hoặc chọn cách diễn giải liên quan tới overload varargs khi thiếu kiểu tường minh. Không nên viết như thế nếu ý định quan trọng. Thay vào đó:
+Calling **Stream.of(null)** may produce warnings or choose an interpretation involving the varargs overload when an explicit type is missing. Do not write it that way when intent matters. Instead:
 
-- Muốn Stream có **một phần tử null**: **Stream.of((String) null)** hoặc **Stream.<String>of((String) null)**.
-- Muốn Stream **không có phần tử**: **Stream.empty()**.
-- Muốn đưa mảng thành một phần tử: **Stream.<String[]>of(myArray)**.
-- Muốn duyệt các phần tử của mảng: **Arrays.stream(myArray)** khi mảng tồn tại và phù hợp.
+- Want a Stream with **one null element**: **Stream.of((String) null)** or **Stream.<String>of((String) null)**.
+- Want a Stream **with no elements**: **Stream.empty()**.
+- Want to put an array as a single element: **Stream.<String[]>of(myArray)**.
+- Want to traverse the elements of an array: **Arrays.stream(myArray)** when the array exists and is appropriate.
 
-Đây là vấn đề **lựa chọn overload và kiểu generic**, không phải chỉ khác cách format code.
+This is a matter of **overload selection and generic typing**, not merely code formatting.
 
-### Stream.ofNullable trên JDK mới
+### Stream.ofNullable on Newer JDKs
 
-Từ **Java 9**, API **Stream.ofNullable(T)** cung cấp Stream một phần tử nếu giá trị **khác null**, hoặc Stream rỗng nếu giá trị **null**. Đây là API hiện đại vẫn được dùng, nhưng **không có trong Java 8**.
+Since **Java 9**, **Stream.ofNullable(T)** provides a single-element Stream if the value is **non-null**, or an empty Stream if the value is **null**. This is a modern API still in use, but **does not exist in Java 8**.
 
-Trong chương trình phải biên dịch bằng Java 8, có thể viết factory tường minh:
+In a program that must compile with Java 8, you can write an explicit factory:
 
 ~~~java
 static <T> Stream<T> zeroOrOne(T value) {
@@ -731,13 +731,13 @@ static <T> Stream<T> zeroOrOne(T value) {
 }
 ~~~
 
-Đây là phương thức minh họa. Cách viết này diễn đạt rõ “null nghĩa là không có phần tử”. Nó khác **Stream.of((T) null)**, vốn tạo một phần tử null.
+This is an illustrative method. This style clearly expresses "null means no elements." It differs from **Stream.of((T) null)**, which creates a single null element.
 
-Không khẳng định Stream.ofNullable là lỗi thời: nó là bổ sung hữu ích cho Java hiện đại; điều cần nhớ chỉ là **mốc phiên bản**.
+Do not claim Stream.ofNullable is obsolete: it is a useful addition to modern Java; the only thing to keep in mind is the **version milestone**.
 
-## 14. Chương trình hoàn chỉnh: null và Stream.empty
+## 14. Complete Program: null and Stream.empty
 
-Tạo tệp **StreamNullSemanticsDemo.java**:
+Create file **StreamNullSemanticsDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -773,7 +773,7 @@ public class StreamNullSemanticsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamNullSemanticsDemo.java
@@ -790,19 +790,19 @@ Factory null: 0
 Factory value: 1
 ~~~
 
-Giải thích:
+Explanation:
 
-- Stream.empty() không có phần tử.
-- Stream.of((String) null) có một phần tử null và count là 1.
-- filter(Objects::nonNull) giữ lại hai chuỗi khác null.
-- zeroOrOne(null) chọn nhánh empty; zeroOrOne("ready") chọn nhánh of.
-- **Không có kiểm tra null tự phát sinh trong Stream.of**. Việc xem null như “không có giá trị” phải được thể hiện tường minh bằng nhánh kiểm tra hoặc dùng ofNullable trên JDK có hỗ trợ.
+- Stream.empty() has no elements.
+- Stream.of((String) null) has one null element and count is 1.
+- filter(Objects::nonNull) retains the two non-null strings.
+- zeroOrOne(null) takes the empty branch; zeroOrOne("ready") takes the of branch.
+- **No implicit null check occurs inside Stream.of**. Treating null as "no value" must be expressed explicitly via a check branch or using ofNullable on supported JDKs.
 
-## 15. Builder cũng có thể thêm null
+## 15. Builder Can Also Add null
 
-Vì **Stream.Builder<T>.accept(T)** và **add(T)** nhận một phần tử kiểu T, builder thông thường cho phép thêm null với T là reference type. Điều này không biến builder thành một công cụ tự lọc null.
+Because **Stream.Builder<T>.accept(T)** and **add(T)** accept an element of type T, a standard builder allows adding null when T is a reference type. This does not turn the builder into an automatic null filter.
 
-Ví dụ:
+Example:
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -811,46 +811,46 @@ builder.add("A").add(null).add("B");
 long count = builder.build().count(); // 3
 ~~~
 
-Đây là đoạn minh họa. Kết quả count là 3 vì có ba phần tử, trong đó một phần tử null. Nếu ứng dụng không muốn null, hãy:
+This is an illustrative snippet. The count result is 3 because there are three elements, one of which is null. If the application does not want null, do one of the following:
 
-- Kiểm tra trước khi thêm vào builder.
-- Hoặc sau khi build, dùng **filter(Objects::nonNull)** trước terminal operation.
-- Hoặc chọn phương thức zeroOrOne cho các phần tử có thể vắng mặt.
+- Check before adding to the builder.
+- Or after build, use **filter(Objects::nonNull)** before the terminal operation.
+- Or choose a zeroOrOne helper for potentially absent elements.
 
-Không nên đưa null vào pipeline rồi chỉ hy vọng mọi method reference đều xử lý được; ví dụ String::length không áp dụng cho null.
+Do not pass null into a pipeline and merely hope every method reference can handle it; for example, String::length does not apply to null.
 
-## 16. Stream nguồn cố định không phải Stream tái sử dụng
+## 16. A Fixed-Source Stream Is Not a Reusable Stream
 
-Xem:
+Look at:
 
 ~~~java
 Stream<String> stream = Stream.of("A", "B");
 
 long first = stream.count();
-long second = stream.count();  // Sai.
+long second = stream.count();  // Wrong.
 ~~~
 
-Sau terminal operation đầu tiên, Stream đã được tiêu thụ. Trên các implementation thông dụng, lần thứ hai thường ném IllegalStateException.
+After the first terminal operation, the Stream has been consumed. On standard implementations, the second call typically throws IllegalStateException.
 
-Cách đúng:
+Correct way:
 
 ~~~java
 long first = Stream.of("A", "B").count();
 long second = Stream.of("A", "B").count();
 ~~~
 
-Ở đây mỗi dòng tạo một Stream mới.
+Here each line creates a fresh Stream.
 
-**Lưu ý về Builder:** gọi **builder.build()** rồi thử dùng lại builder cũng không phải factory tạo Stream mới. Nếu cần nhiều Stream có cùng các giá trị:
+**Note on Builder:** calling **builder.build()** and trying to reuse the builder is also not a factory for creating new Streams. If you need multiple Streams with the same values:
 
 ~~~java
 Supplier<Stream<String>> factory =
     () -> Stream.of("A", "B");
 ~~~
 
-Đây là đoạn minh họa cần import java.util.function.Supplier. Mỗi lần **factory.get()** tạo Stream mới vì **Stream.of(...) nằm trong thân lambda**.
+This is an illustrative snippet requiring importing java.util.function.Supplier. Each **factory.get()** creates a fresh Stream because **Stream.of(...) is inside the lambda body**.
 
-Không nên:
+Do not write:
 
 ~~~java
 Stream<String> old = Stream.of("A", "B");
@@ -858,11 +858,11 @@ Stream<String> old = Stream.of("A", "B");
 Supplier<Stream<String>> broken = () -> old;
 ~~~
 
-broken.get() luôn trả cùng đối tượng Stream cũ. Bọc một Stream trong Supplier không làm nó reusable.
+broken.get() always returns the same old Stream object. Wrapping a Stream in a Supplier does not make it reusable.
 
-## 17. Chương trình hoàn chỉnh: tạo Stream mới cho mỗi lần dùng
+## 17. Complete Program: Creating a Fresh Stream for Each Use
 
-Tạo tệp **StreamSourceFactoryDemo.java**:
+Create file **StreamSourceFactoryDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -899,7 +899,7 @@ public class StreamSourceFactoryDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamSourceFactoryDemo.java
@@ -915,21 +915,21 @@ Built names: [ONE, TWO]
 Fresh builder count: 2
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. fixed.get() gọi lại **Stream.of(...)** và tạo một Stream mới ở mỗi lần.
-2. buildFresh() tạo một **Builder mới**, thêm dữ liệu, gọi build và trả một Stream mới.
-3. Việc main gọi buildFresh() hai lần hợp lệ vì mỗi lần có một Builder và Stream riêng.
-4. Nếu buildFresh() giữ builder trong một biến static rồi gọi build nhiều lần, thiết kế sẽ sai.
-5. Đây là cách đơn giản để xây API cần tạo Stream theo một quy trình cố định nhiều lần mà không tái sử dụng nguồn Stream đã tiêu thụ.
+1. fixed.get() calls **Stream.of(...)** again and creates a fresh Stream on each invocation.
+2. buildFresh() creates a **new Builder**, adds data, calls build, and returns a fresh Stream.
+3. Calling buildFresh() twice in main is valid because each call gets its own Builder and Stream.
+4. If buildFresh() stored the builder in a static variable and called build multiple times, the design would be broken.
+5. This is a simple way to build APIs that need to produce Streams following a fixed procedure multiple times without reusing a consumed Stream source.
 
 ---
 
-## 18. Khi nào nên dùng IntStream, LongStream và DoubleStream?
+## 18. When Should You Use IntStream, LongStream, and DoubleStream?
 
-**Stream.of(...)** tạo **Stream<T>** với các wrapper reference types khi truyền primitive values như int, long, double.
+**Stream.of(...)** creates **Stream<T>** with wrapper reference types when passing primitive values like int, long, double.
 
-Nếu làm các phép toán số, Java có primitive stream:
+When performing numeric operations, Java provides primitive streams:
 
 ~~~java
 IntStream.of(1, 2, 3).sum();
@@ -939,91 +939,91 @@ LongStream.of(10L, 20L).sum();
 DoubleStream.of(1.5, 2.5).average();
 ~~~
 
-Các đoạn này là minh họa cần import những primitive stream tương ứng.
+These snippets are illustrative and require importing the corresponding primitive stream types.
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Một vài String/object | Stream.of(...) |
-| Không có object elements | Stream.empty() |
-| Thêm Object phần tử dần rồi build | Stream.builder() |
-| Giá trị int, tính sum/min/max | IntStream.of(...) |
-| Giá trị long | LongStream.of(...) |
-| Giá trị double | DoubleStream.of(...) |
-| Duyệt primitive array | Arrays.stream(int[]/long[]/double[]) |
-| Duyệt object array | Arrays.stream(T[]) hoặc Stream.of(T[] varargs) |
+| A few Strings/objects | Stream.of(...) |
+| Zero object elements | Stream.empty() |
+| Add Object elements incrementally then build | Stream.builder() |
+| int values, compute sum/min/max | IntStream.of(...) |
+| long values | LongStream.of(...) |
+| double values | DoubleStream.of(...) |
+| Traverse primitive array | Arrays.stream(int[]/long[]/double[]) |
+| Traverse object array | Arrays.stream(T[]) or Stream.of(T[] varargs) |
 
-**Primitive streams cũng single-use.** Chúng không tự tái sử dụng được sau terminal operation.
+**Primitive streams are also single-use.** They do not become reusable after a terminal operation.
 
-Không có **Stream<int>** hợp lệ vì Java generics không nhận primitive type arguments. Tránh chuyển các primitive sang Integer rồi lại unbox không cần thiết nếu bài toán chỉ cần xử lý số nguyên thủy.
+There is no valid **Stream<int>** because Java generics do not accept primitive type arguments. Avoid boxing primitives into Integer only to unbox them unnecessarily when the task only needs primitive numeric processing.
 
-## 19. So sánh three factories theo trường hợp sử dụng
+## 19. Comparing the Three Factories by Use Case
 
-| Tiêu chí | Stream.of(...) | Stream.empty() | Stream.builder() |
+| Criterion | Stream.of(...) | Stream.empty() | Stream.builder() |
 | --- | --- | --- | --- |
-| Số phần tử | 1, nhiều, hoặc 0 qua varargs | Luôn 0 | Tùy số lần accept/add |
-| Nguồn đầu vào | Giá trị truyền ngay tại lời gọi | Không có giá trị | Các giá trị tích lũy trước build |
-| Kiểu kết quả | Stream<T> | Stream<T> | Stream<T> sau build |
-| Dùng cho điều kiện if | Có thể nhưng dễ dài | Tốt cho nhánh không dữ liệu | Tốt khi quyết định nhiều phần tử |
-| Có thể dùng lại Stream đã tiêu thụ? | Không | Không | Không |
-| Có thể dùng lại Builder sau build? | Không có Builder | Không có Builder | Không |
-| Null được xem là 0 phần tử? | Không; typed null có thể là 1 phần tử | Luôn 0 | Không tự loại null |
-| Dễ đọc nhất khi | Các giá trị có sẵn | Không có phần tử | Thêm phần tử theo từng điều kiện |
+| Element count | 1, many, or 0 via varargs | Always 0 | Depends on accept/add calls |
+| Input source | Values passed directly at call site | No values | Values accumulated before build |
+| Return type | Stream<T> | Stream<T> | Stream<T> after build |
+| Use with if conditions | Possible but can get verbose | Good for no-data branch | Good when deciding many elements |
+| Can reuse a consumed Stream? | No | No | No |
+| Can reuse Builder after build? | No Builder | No Builder | No |
+| Is null treated as 0 elements? | No; typed null can be 1 element | Always 0 | Does not automatically drop null |
+| Most readable when | Values are already known | Zero elements | Adding elements conditionally |
 
-### Cách chọn nhanh
+### Quick Selection Guide
 
-- Đã biết các phần tử: **Stream.of("A","B")**.
-- Không có phần tử: **Stream.empty()**.
-- Điều kiện quyết định thêm nhiều giá trị: **Stream.builder()**, tạo builder riêng.
-- Đã có List/Set: thường **collection.stream()** tự nhiên hơn.
-- Đã có mảng: **Arrays.stream(array)** rất rõ ý định duyệt từng phần tử.
-- Có số nguyên thủy: cân nhắc **IntStream.of(...)** và primitive stream khác.
-- Muốn xử lý cùng dữ liệu nhiều lượt: **tạo Stream mới** mỗi lần, không giữ một Stream cũ.
+- Already know the elements: **Stream.of("A","B")**.
+- Zero elements: **Stream.empty()**.
+- Conditions decide adding multiple values: **Stream.builder()**, creating a dedicated builder.
+- Already have a List/Set: **collection.stream()** is usually more natural.
+- Already have an array: **Arrays.stream(array)** clearly states the intent to traverse each element.
+- Have primitive numbers: consider **IntStream.of(...)** and other primitive streams.
+- Want to process the same data in multiple passes: **create a fresh Stream** each time, do not keep an old Stream.
 
 ---
 
-## 20. Những lỗi phổ biến
+## 20. Common Mistakes
 
-| Lỗi | Tại sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Nghĩ Stream.of(list) duyệt từng phần tử List | Nó có thể tạo Stream<List<T>> một phần tử | Dùng list.stream() |
-| Nghĩ Stream.of(int[]) cho nhiều Integer | int[] là một đối tượng mảng | Dùng Arrays.stream(int[]) |
-| Nghĩ Stream.of((String)null) là rỗng | Đây là Stream chứa một null | Dùng Stream.empty() hoặc zeroOrOne |
-| Dùng Stream.of(null) không làm rõ overload | Có thể gặp cảnh báo/nhầm varargs | Ép kiểu typed null hoặc dùng empty |
-| Gọi terminal operation hai lần | Stream single-use | Tạo Stream mới |
-| Tạo hai nhánh từ cùng Stream base | Không được fork một Stream tùy tiện | Gọi nguồn factory hai lần |
-| Gọi builder.accept sau build | Builder không tiếp tục nhận phần tử sau build | Tạo builder mới |
-| Gọi builder.build hai lần | Builder không phải Stream factory | Tạo Builder mới cho mỗi Stream |
-| Giữ builder dùng chung giữa nhiều request | Trạng thái builder không có hợp đồng reusable | Builder riêng, scoped cục bộ |
-| Dùng builder để giữ kho dữ liệu lâu dài | Builder không hỗ trợ Collection operations | Dùng Collection |
-| Dùng Stream.empty() rồi mong có dữ liệu về sau | Stream đã tạo với 0 phần tử | Tạo Stream mới khi dữ liệu có |
-| Quên type parameter cần thiết | Suy luận generic có thể không đúng ý | Khai báo Stream<T> hoặc type witness |
-| Dùng raw Stream để tránh lỗi generic | Mất type safety, cảnh báo unchecked | Dùng generic T cụ thể |
-| Dùng String::length trên phần tử null | Có thể NPE khi mapping thực thi | Lọc null hoặc thiết kế null policy |
-| Lạm dụng builder cho một literal | Dài dòng, khó đọc | Stream.of(literal) |
-| Nghĩ Stream.ofNullable có trong Java 8 | API xuất hiện từ Java 9 | Dùng nhánh empty/of khi JDK 8 |
-| Nghĩ Stream.toList() có trong Java 8 | API xuất hiện từ Java 16 | Dùng collect(Collectors.toList()) |
-| Dùng peek side effect để kiểm chứng số phần tử | Optimization có thể bỏ qua xử lý | Dùng terminal operation có hợp đồng |
-| Giả định mọi Stream đều chạy parallel | Các factories này tạo sequential streams | Chỉ chuyển parallel khi thật sự cần và đo đạc |
+| Thinking Stream.of(list) traverses List elements | It can create a single-element Stream<List<T>> | Use list.stream() |
+| Thinking Stream.of(int[]) produces multiple Integers | int[] is a single array object | Use Arrays.stream(int[]) |
+| Thinking Stream.of((String)null) is empty | It is a Stream containing one null | Use Stream.empty() or zeroOrOne |
+| Using Stream.of(null) without clarifying overload | May trigger warnings/varargs confusion | Cast to typed null or use empty |
+| Calling a terminal operation twice | Stream is single-use | Create a fresh Stream |
+| Forking two branches from the same base Stream | Cannot arbitrarily fork a Stream | Call the source factory twice |
+| Calling builder.accept after build | Builder does not accept more elements after build | Create a new builder |
+| Calling builder.build twice | Builder is not a Stream factory | Create a new Builder for each Stream |
+| Keeping a shared builder across requests | Builder state has no reusable contract | Dedicated, locally scoped Builder |
+| Using builder for long-term data storage | Builder does not support Collection operations | Use a Collection |
+| Using Stream.empty() and expecting data later | Stream was created with 0 elements | Create a fresh Stream when data arrives |
+| Omitting needed type parameter | Generic inference may not match intent | Declare Stream<T> or type witness |
+| Using raw Stream to avoid generic errors | Loses type safety, unchecked warnings | Use a concrete generic T |
+| Using String::length on null elements | Can throw NPE when mapping executes | Filter null or define a null policy |
+| Overusing builder for a single literal | Verbose, harder to read | Stream.of(literal) |
+| Thinking Stream.ofNullable exists in Java 8 | API was added in Java 9 | Use empty/of branch on JDK 8 |
+| Thinking Stream.toList() exists in Java 8 | API was added in Java 16 | Use collect(Collectors.toList()) |
+| Using peek side effects to verify element count | Optimization may skip processing | Use a contractual terminal operation |
+| Assuming every Stream runs in parallel | These factories create sequential streams | Switch to parallel only when genuinely needed and measured |
 
-## 21. Type erasure, nullability và an toàn kiểu
+## 21. Type Erasure, Nullability, and Type Safety
 
-Một Stream generic kiểm tra kiểu ở compile time nhưng Java generics vẫn chịu **type erasure** trong runtime. Viết **Stream<String>** không có nghĩa JVM tự cấm null hay sinh một runtime class đặc biệt cho mỗi type argument.
+A generic Stream checks types at compile time, but Java generics are still subject to **type erasure** at runtime. Writing **Stream<String>** does not mean the JVM automatically forbids null or generates a special runtime class for each type argument.
 
-Ví dụ:
+Example:
 
 ~~~java
 Stream<String> names = Stream.of("A", "B");
 ~~~
 
-trình biên dịch kiểm tra phần tử phù hợp String. Nếu code sử dụng raw types/unchecked casts, có thể phá vỡ tính an toàn kiểu và gặp ClassCastException trong đường thực thi về sau.
+The compiler verifies elements match String. If code uses raw types/unchecked casts, it can break type safety and hit a ClassCastException on a later execution path.
 
-**Null policy là một quyết định khác với generic type.** Một Stream<String> có thể chứa null. Nếu hợp đồng dữ liệu không cho phép null, hãy xử lý ở nguồn, filter hoặc validation; không suy luận rằng chữ String trong Stream<String> tự chặn null.
+**Null policy is a separate decision from generic type.** A Stream<String> can contain null. If the data contract disallows null, handle it at the source, filter, or validation; do not infer that the String type in Stream<String> blocks null on its own.
 
-**Stream.empty() vẫn là Stream<T>.** Nó không tương đương một biến null và có thể được truyền cho API nhận Stream<T> mà không cần nhánh null.
+**Stream.empty() is still Stream<T>.** It is not equivalent to a null variable and can be passed to APIs expecting Stream<T> without a null check branch.
 
-## 22. Tính lazy và những kỳ vọng sai về side effect
+## 22. Laziness and Wrong Expectations About Side Effects
 
-Các factories **of**, **empty**, **builder.build()** tạo nguồn Stream. Phần lớn intermediate operations không thực thi toàn bộ việc xử lý ngay tại lúc xây pipeline.
+The factories **of**, **empty**, and **builder.build()** create Stream sources. Most intermediate operations do not execute all processing immediately when the pipeline is constructed.
 
 ~~~java
 Stream<String> pipeline = Stream.of("A", "B", "C")
@@ -1033,39 +1033,39 @@ Stream<String> pipeline = Stream.of("A", "B", "C")
     });
 ~~~
 
-Đây là đoạn minh họa có side effect. Khi mới xây pipeline, phần filter chưa nhất thiết chạy. Khi gọi terminal operation, pipeline có thể được đánh giá; nhưng không nên dựa vào số lần side-effect chạy nếu Stream implementation có thể tối ưu dựa trên thông tin kích thước nguồn hoặc short-circuit.
+This is an illustrative snippet with a side effect. When just constructing the pipeline, the filter does not necessarily run yet. When a terminal operation is invoked, the pipeline can be evaluated; however, you should not depend on how many times a side effect runs if the Stream implementation can optimize based on source size information or short-circuiting.
 
-Ví dụ những lời gọi **count()** trên một số pipeline đã biết số lượng phần tử có thể được tối ưu mà không cần chạy tất cả intermediate operations, tùy đặc tính Stream và phiên bản JDK.
+For instance, **count()** calls on certain pipelines with a known element count may be optimized without running all intermediate operations, depending on Stream characteristics and JDK version.
 
-**Nguyên tắc:** ưu tiên lambdas không có side effect trong filter/map; nếu cần đếm thì dùng count(), nếu cần thu kết quả thì dùng collect, nếu cần xử lý từng phần tử thì dùng forEach/forEachOrdered theo hợp đồng thứ tự.
+**Principle:** prefer side-effect-free lambdas in filter/map; if you need a count use count(), if you need to gather results use collect, and if you need to process each element use forEach/forEachOrdered per ordering contract.
 
-Việc pipeline lazy không thay đổi quy tắc **Stream chỉ được vận hành một lần**. Ngay cả khi một terminal operation chỉ xem phần đầu dữ liệu, Stream vẫn đã được tiêu thụ.
+Pipeline laziness does not change the rule that **a Stream is operated on only once**. Even if a terminal operation only inspects the beginning of the data, the Stream has still been consumed.
 
-## 23. Bài tập thực hành có đáp án
+## 23. Practice Exercises with Answers
 
-### Bài 1 — Một giá trị hay Collection bên trong Stream?
+### Exercise 1 — Single Value or Collection Inside a Stream?
 
 ~~~java
 List<String> xs = Arrays.asList("X", "Y");
 long count = Stream.of(xs).count();
 ~~~
 
-**Đáp án:** count = **1** vì Stream có một phần tử là List<String>. Nếu muốn hai String, dùng xs.stream().
+**Answer:** count = **1** because the Stream has one element of type List<String>. If you want the two Strings, use xs.stream().
 
-### Bài 2 — Stream.empty hay Stream.of(null)?
+### Exercise 2 — Stream.empty or Stream.of(null)?
 
 ~~~java
 long a = Stream.<String>empty().count();
 long b = Stream.of((String) null).count();
 ~~~
 
-**Đáp án:** a = **0**, b = **1**. Null là giá trị phần tử chứ không tự biến thành Stream rỗng.
+**Answer:** a = **0**, b = **1**. Null is an element value and does not automatically become an empty Stream.
 
-### Bài 3 — Builder với hai điều kiện
+### Exercise 3 — Builder with Two Conditions
 
-Bạn muốn luôn thêm "base", thêm "audit" nếu bật audit, và "debug" nếu bật debug. Hãy dùng builder.
+You want to always add "base", add "audit" if audit is enabled, and "debug" if debug is enabled. Use builder.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 Stream.Builder<String> builder = Stream.builder();
@@ -1081,25 +1081,25 @@ if (debug) {
 Stream<String> result = builder.build();
 ~~~
 
-Đây là đoạn minh họa, cần khai báo audit/debug. Builder được build một lần.
+This is an illustrative snippet requiring audit/debug declarations. The builder is built once.
 
-### Bài 4 — Vì sao sau build không add tiếp?
+### Exercise 4 — Why Can't You Add More After build?
 
-**Đáp án:** Builder chuyển sang trạng thái built. Nó không phải Collection để thêm phần tử mãi mãi. Muốn có pipeline mới, tạo builder mới hoặc dùng Collection làm nguồn có thể duyệt lại.
+**Answer:** Builder transitions to the built state. It is not a Collection for adding elements indefinitely. To get a new pipeline, create a new builder or use a Collection as a re-traversable source.
 
-### Bài 5 — Array varargs
+### Exercise 5 — Array Varargs
 
-Cho **String[] words = {"A","B"}**. Hai lời gọi **Stream.of(words)** và **Stream.<String[]>of(words)** khác nhau thế nào?
+Given **String[] words = {"A","B"}**. How do **Stream.of(words)** and **Stream.<String[]>of(words)** differ?
 
-**Đáp án:** trong ngữ cảnh tương ứng, lời gọi thứ nhất có thể cung cấp Stream<String> gồm A và B; lời gọi có type witness String[] thể hiện Stream<String[]> chứa một mảng. Dùng Arrays.stream(words) nếu ý định là các String.
+**Answer:** in the appropriate context, the first call can supply a Stream<String> containing A and B; the call with type witness String[] expresses a Stream<String[]> containing one array. Use Arrays.stream(words) if the intent is the Strings.
 
-### Bài 6 — Mảng int
+### Exercise 6 — int Array
 
-Cho **int[] data = {1,2,3}**. **Stream.of(data).count()** trả bao nhiêu?
+Given **int[] data = {1,2,3}**. What does **Stream.of(data).count()** return?
 
-**Đáp án:** **1**; Stream chứa một int[]. Muốn sum các phần tử, dùng Arrays.stream(data).sum(), kết quả **6**.
+**Answer:** **1**; the Stream contains one int[]. To sum the elements, use Arrays.stream(data).sum(), which returns **6**.
 
-### Bài 7 — Tạo Stream mới hai lần
+### Exercise 7 — Creating a Fresh Stream Twice
 
 ~~~java
 Stream<String> s = Stream.of("A","B");
@@ -1107,85 +1107,85 @@ long first = s.count();
 long second = s.count();
 ~~~
 
-**Đáp án:** không hợp lệ về cách sử dụng Stream. Tạo Stream.of(...) riêng cho mỗi lượt; không gọi lại s.
+**Answer:** invalid Stream usage. Create a separate Stream.of(...) for each pass; do not reuse s.
 
-### Bài 8 — Supplier có tự tái tạo Stream không?
+### Exercise 8 — Does a Supplier Automatically Recreate a Stream?
 
 ~~~java
 Stream<String> old = Stream.of("A");
 Supplier<Stream<String>> supplier = () -> old;
 ~~~
 
-**Đáp án:** không. Mỗi get() trả cùng Stream cũ. Viết **() -> Stream.of("A")** mới thật sự tạo Stream mới.
+**Answer:** no. Each get() returns the same old Stream. Writing **() -> Stream.of("A")** actually creates a fresh Stream.
 
-### Bài 9 — Chọn primitive stream
+### Exercise 9 — Choosing a Primitive Stream
 
-Bạn muốn tổng các giá trị int 1,2,3 mà không tạo Stream<Integer>. Dùng gì?
+You want the sum of int values 1,2,3 without creating a Stream<Integer>. What should you use?
 
-**Đáp án:** **IntStream.of(1,2,3).sum()**, kết quả 6.
+**Answer:** **IntStream.of(1,2,3).sum()**, result 6.
 
-### Bài 10 — Dự án vẫn dùng JDK 8
+### Exercise 10 — Project Still Uses JDK 8
 
-Bạn có thể dùng Stream.ofNullable(value) và Stream.toList() trong code target JDK 8 không?
+Can you use Stream.ofNullable(value) and Stream.toList() in code targeting JDK 8?
 
-**Đáp án:** không. Stream.ofNullable có từ Java 9; Stream.toList từ Java 16. Với JDK 8, dùng nhánh **value == null ? Stream.empty() : Stream.of(value)** và **collect(Collectors.toList())** nếu cần List.
+**Answer:** no. Stream.ofNullable was added in Java 9; Stream.toList in Java 16. On JDK 8, use **value == null ? Stream.empty() : Stream.of(value)** and **collect(Collectors.toList())** if a List is needed.
 
-### Bài 11 — Empty branch
+### Exercise 11 — Empty Branch
 
-Một method trả Stream<String>. Khi không có dữ liệu, nên trả null hay Stream.empty()?
+A method returns Stream<String>. When there is no data, should it return null or Stream.empty()?
 
-**Đáp án:** Stream.empty() thường tốt hơn nếu hợp đồng là trả một pipeline hợp lệ. Caller không cần kiểm tra null trước khi filter, map hay count.
+**Answer:** Stream.empty() is usually better if the contract is to return a valid pipeline. Callers do not need to check for null before filter, map, or count.
 
-### Bài 12 — Khi nào nên tạo Collection?
+### Exercise 12 — When Should You Create a Collection?
 
-Dữ liệu được thêm dần và bạn muốn xử lý ba lần, đồng thời truy cập phần tử theo index. Dùng Stream.builder() hay List?
+Data is added incrementally and you want to process it three times, while also accessing elements by index. Use Stream.builder() or List?
 
-**Đáp án:** **List** phù hợp hơn. Sau khi xây xong, gọi list.stream() mới cho mỗi lượt.
+**Answer:** **List** is more suitable. Once built, call list.stream() fresh for each pass.
 
-## 24. Checklist áp dụng trong dự án
+## 24. Project Adoption Checklist
 
-**Trước khi chọn factory:**
+**Before choosing a factory:**
 
-- Các giá trị đã biết ngay chưa?
-- Trường hợp không dữ liệu có nên biểu diễn bằng Stream.empty()?
-- Có nhiều điều kiện quyết định phần tử nên dùng Stream.builder()?
-- Nguồn là một List hoặc mảng đã tồn tại, có nên stream() hay Arrays.stream() trực tiếp?
-- Phần tử là primitive hay reference type?
-- Null được phép xuất hiện trong Stream hay phải bị loại?
+- Are the values already known upfront?
+- Should the no-data case be represented by Stream.empty()?
+- Are there multiple conditions determining elements that justify Stream.builder()?
+- Is the source an existing List or array, so stream() or Arrays.stream() can be used directly?
+- Are elements primitive or reference types?
+- Is null allowed in the Stream or must it be excluded?
 
-**Khi xử lý generic và mảng:**
+**When handling generics and arrays:**
 
-- Stream<T> có T là phần tử thật hay T là một mảng/Collection?
-- Có cần type witness để tránh hiểu nhầm overload varargs?
-- Với mảng primitive, đã chọn Arrays.stream hoặc primitive stream chưa?
-- Có dùng raw type hoặc unchecked cast không cần thiết không?
+- Does Stream<T> have T as the actual element, or is T an array/Collection?
+- Is a type witness needed to avoid misinterpreting the varargs overload?
+- For primitive arrays, did you choose Arrays.stream or a primitive stream?
+- Are you using raw types or unnecessary unchecked casts?
 
-**Khi dùng builder:**
+**When using builder:**
 
-- Builder có được tạo mới cho mỗi lượt không?
-- Mọi lời gọi add/accept đã hoàn tất trước build chưa?
-- build() chỉ được gọi một lần trên builder?
-- Không có đoạn code cố sử dụng lại builder sau build?
+- Is a fresh Builder created for each use?
+- Have all add/accept calls completed before build?
+- Is build() called only once on the builder?
+- Is there any code trying to reuse the builder after build?
 
-**Khi chạy pipeline:**
+**When running the pipeline:**
 
-- Mỗi Stream có một terminal operation phù hợp?
-- Có vô tình dùng lại một Stream sau count/collect/findFirst/close không?
-- Có side effect ở filter/map gây phụ thuộc vào optimizer?
-- Nếu cần nhiều lượt, có factory tạo Stream mới hoặc Collection nguồn không?
+- Does each Stream have an appropriate terminal operation?
+- Is a Stream accidentally reused after count/collect/findFirst/close?
+- Are there side effects in filter/map that depend on optimizer behavior?
+- If multiple passes are needed, is there a factory creating fresh Streams or a Collection source?
 
-**Khi bảo trì phiên bản Java:**
+**When maintaining Java versions:**
 
-- API được dùng có tồn tại ở phiên bản JDK tối thiểu của dự án?
-- Stream.ofNullable và Stream.toList được phân biệt rõ với các API Java 8?
-- Test có kiểm tra số phần tử, kiểu phần tử và null policy?
+- Do the APIs used exist in the project's minimum JDK version?
+- Are Stream.ofNullable and Stream.toList clearly distinguished from Java 8 APIs?
+- Do tests verify element count, element types, and null policy?
 
-## Tổng kết
+## Summary
 
-**Stream.of(...)** tạo Stream từ các giá trị cụ thể; **Stream.empty()** tạo Stream không có phần tử; **Stream.builder()** thu thập giá trị theo từng bước trước khi trả Stream bằng **build()**. Cả ba là các nguồn Stream hợp lệ từ Java 8 và vẫn phù hợp trong Java hiện đại.
+**Stream.of(...)** creates a Stream from specific values; **Stream.empty()** creates a Stream with no elements; **Stream.builder()** collects values step by step before returning a Stream via **build()**. All three are valid Stream sources since Java 8 and remain relevant in modern Java.
 
-Hãy nhớ ba điểm dễ nhầm nhất: **Stream.of(collection)** thường chứa **một Collection** chứ không duyệt các phần tử bên trong; **Stream.of((String)null)** chứa **một null**, còn **Stream.empty()** chứa không phần tử; và **Stream.Builder** không phải đối tượng tái sử dụng sau build.
+Remember the three easiest points to confuse: **Stream.of(collection)** usually contains **one Collection** rather than traversing its inner elements; **Stream.of((String)null)** contains **one null**, whereas **Stream.empty()** contains zero elements; and **Stream.Builder** is not a reusable object after build.
 
-Với mảng, kiểm tra kỹ loại mảng và overload varargs; ưu tiên **Arrays.stream(...)** khi muốn duyệt từng phần tử. Với số nguyên thủy, chọn **IntStream/LongStream/DoubleStream** khi phù hợp. Với nhiều lượt xử lý, **tạo Stream mới** mỗi lần hoặc giữ Collection làm nguồn thay vì cố dùng lại Stream hoặc builder cũ.
+For arrays, carefully check the array kind and varargs overload; prefer **Arrays.stream(...)** when traversing each element. For primitive numbers, choose **IntStream/LongStream/DoubleStream** when appropriate. For multiple processing passes, **create a fresh Stream** each time or keep a Collection as the source instead of trying to reuse an old Stream or builder.
 
-Cuối cùng, các factories này **không tự thực thi validation**, không đảm bảo null-free và không thay đổi quy tắc pipeline lazy/single-use. Hiểu rõ kiểu phần tử, số phần tử, vòng đời builder và cách tạo nguồn mới sẽ giúp viết Java Stream chính xác, dễ đọc và bền vững.
+Finally, these factories **do not automatically perform validation**, do not guarantee null-freedom, and do not alter lazy/single-use pipeline rules. Understanding element types, element counts, builder lifecycle, and how to create fresh sources will help you write accurate, readable, and maintainable Java Streams.

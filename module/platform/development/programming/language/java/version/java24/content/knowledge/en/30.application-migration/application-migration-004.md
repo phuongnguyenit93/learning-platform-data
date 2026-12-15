@@ -1,90 +1,90 @@
-# Rà soát cờ JVM bị loại bỏ, obsolete hoặc thay đổi mặc định
+# Auditing Removed, Obsolete, and Default-Changed JVM Flags
 
-> **Chương:** Nâng cấp ứng dụng lên Java 24 — **JAVA_VERSION_JAVA24**. Bài học cung cấp quy trình rà soát **JVM startup options**, xử lý các cờ **removed**, **obsolete**, **deprecated** và các **giá trị mặc định đã đổi** khi chuyển ứng dụng từ JDK cũ lên Java 24, đồng thời chuẩn bị tương thích với các JDK hiện hành đến **JDK 27 (tháng 11/2026)**. Mục tiêu không phải sao chép nguyên bộ JVM tuning flags cũ, mà là giữ những cấu hình còn giá trị, kiểm tra tác động thực tế và xây dựng quy trình nâng cấp có thể lặp lại.
+> **Chapter:** Upgrading Applications to Java 24 — **JAVA_VERSION_JAVA24**. This lesson provides a workflow for auditing **JVM startup options**, handling **removed**, **obsolete**, **deprecated** flags, and **changed defaults** when migrating an application from an older JDK to Java 24, while preparing compatibility with current JDKs through **JDK 27 (November 2026)**. The goal is not to copy the old set of JVM tuning flags verbatim, but to retain settings that still add value, test real-world impact, and build a repeatable upgrade process.
 
-**Tình trạng cập nhật:** Java 24 loại bỏ các launcher options `-t`, `-tm`, `-checksource`, `-cs`, `-noasyncgc` và `-Xfuture`; **ZGC chỉ còn chế độ generational (JEP 490)**; **Security Manager không thể bật lại (JEP 486)**. Một nhóm tùy chọn khác chỉ **deprecated**, vẫn hoạt động trong JDK 24. Đến JDK 27, một số tùy chọn trong nhóm này đã bị xóa, `UseCompressedClassPointers` trở thành **obsolete** (được nhận diện nhưng bị bỏ qua), **G1** trở thành default GC trong mọi môi trường (JEP 523) và **Compact Object Headers** được bật mặc định (JEP 534). Các kết luận dưới đây dựa vào tài liệu Oracle/OpenJDK theo **đúng phiên bản**, không áp dụng một cách máy móc cho mọi nhà cung cấp JVM.
+**Update status:** Java 24 removes the launcher options `-t`, `-tm`, `-checksource`, `-cs`, `-noasyncgc`, and `-Xfuture`; **ZGC is now generational-only (JEP 490)**; **the Security Manager cannot be re-enabled (JEP 486)**. Another group of options is only **deprecated**, continuing to work in JDK 24. By JDK 27, some options in that group have been removed, `UseCompressedClassPointers` has become **obsolete** (recognized but ignored), **G1** has become the default GC in all environments (JEP 523), and **Compact Object Headers** are enabled by default (JEP 534). The conclusions below are grounded in **version-specific** Oracle/OpenJDK documentation and should not be applied mechanically to every JVM vendor.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **removed**, **obsolete**, **deprecated**, **deprecated for removal**, **experimental** và **default changed**.
-2. Rà soát **toàn bộ nguồn tạo dòng lệnh JVM**: startup script, `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `@argument-file`, container, test runner, IDE và Java child processes.
-3. Xác định những cờ được loại bỏ trong **JDK 24**, thay thế các launcher aliases đã deprecated và không nhầm **cảnh báo** với **lỗi startup**.
-4. Nhận diện những thay đổi bổ sung của **JDK 25–27**, đặc biệt `UseCompressedClassPointers`, cờ class verification và JVMCI.
-5. Hiểu các default changes liên quan **ZGC**, **G1**, **object headers**, **locking** và **Security Manager**.
-6. Dùng `java -XX:+PrintFlagsFinal -version`, `-XX:+PrintCommandLineFlags`, `jcmd ... VM.flags` và `VM.command_line` để kiểm tra JVM thực sự dùng cấu hình nào.
-7. Viết một chương trình Java đọc một số VM flags để xác minh, thay vì tin rằng tùy chọn trên giấy đã được áp dụng.
-8. Thiết kế CI smoke test, thử nghiệm A/B và kế hoạch rollback khi nâng một dịch vụ từ JDK 21/23 lên JDK 24 hoặc mới hơn.
-9. Tránh che giấu sai cấu hình bằng `-XX:+IgnoreUnrecognizedVMOptions` hoặc bật các cờ thử nghiệm tràn lan.
-10. Lập được bảng kiểm các flags cần xóa, thay thế, đo lại hoặc theo dõi trong những bản cập nhật sau.
+1. Distinguish **removed**, **obsolete**, **deprecated**, **deprecated for removal**, **experimental**, and **default changed**.
+2. Audit **all sources constructing the JVM command line**: startup scripts, `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `@argument-file`, containers, test runners, IDEs, and Java child processes.
+3. Identify flags removed in **JDK 24**, replace deprecated launcher aliases, and avoid confusing **warnings** with **startup failures**.
+4. Recognize additional **JDK 25–27** changes, especially `UseCompressedClassPointers`, class verification flags, and JVMCI.
+5. Understand default changes involving **ZGC**, **G1**, **object headers**, **locking**, and **Security Manager**.
+6. Use `java -XX:+PrintFlagsFinal -version`, `-XX:+PrintCommandLineFlags`, `jcmd ... VM.flags`, and `VM.command_line` to verify which configuration the JVM actually uses.
+7. Write a Java program to inspect select VM flags programmatically instead of assuming documented options took effect.
+8. Design CI smoke tests, A/B experiments, and a rollback plan when upgrading a service from JDK 21/23 to JDK 24 or later.
+9. Avoid masking misconfigurations with `-XX:+IgnoreUnrecognizedVMOptions` or enabling experimental flags indiscriminately.
+10. Build an audit table of flags to remove, replace, re-benchmark, or track in subsequent updates.
 
-**Yêu cầu:** Nắm `java` launcher và `-XX` options căn bản, có JDK 24 hoặc mới hơn. Các ví dụ là **lệnh minh họa để chạy trên môi trường thử nghiệm của bạn**, không phải số liệu đo sẵn; thay `app.jar`, `<PID>` và đường dẫn tùy hệ thống. Không cần công cụ ngoài JDK để học phần cốt lõi.
+**Prerequisites:** Familiarity with the `java` launcher and basic `-XX` options, plus access to JDK 24 or newer. Examples are **illustrative commands to run in your test environment**, not pre-measured benchmarks; replace `app.jar`, `<PID>`, and paths to match your system. No tools outside the JDK are required for the core workflow.
 
-## 2. Sáu trạng thái của JVM option: không được nhập làm một
+## 2. Six JVM Option States: Do Not Lump Them Together
 
-Oracle phân biệt rõ:
+Oracle clearly distinguishes:
 
-| Trạng thái | JVM khi nhận cờ | Rủi ro khi nâng JDK | Hành động |
+| State | JVM behavior when passed | Risk during JDK upgrade | Action |
 |---|---|---|---|
-| **Supported** | Nhận và thực thi cấu hình | Vẫn có thể đổi **default** hoặc hiệu quả | Giữ nếu có lý do và phép đo |
-| **Deprecated** | Thường vẫn nhận/thực thi, có warning | Có thể mất trong bản sau | Lên kế hoạch thay |
-| **Deprecated for removal** | Vẫn tồn tại ở bản đang xét nhưng đã nhắm loại bỏ | Có thể trở thành lỗi startup ở một bản tương lai | Ưu tiên bỏ sớm |
-| **Obsolete** | **Được chấp nhận nhưng bị bỏ qua**, thường có warning | Ứng dụng có thể chạy **khác kỳ vọng** | Xóa cờ; không coi nó đang có hiệu lực |
-| **Removed** | Thường báo **Unrecognized option/VM option** và process không khởi động | Mất tính sẵn sàng | Xóa hoặc thay bằng tùy chọn còn được hỗ trợ |
-| **Default changed** | Dòng lệnh không đổi, JVM **vẫn khởi động**, nhưng chọn chính sách khác | Thay đổi GC, heap footprint, CPU/latency, bảo mật | Đo baseline, xác minh giá trị đã chọn |
+| **Supported** | Recognized and applied | **Default** or effectiveness may still shift | Keep if backed by rationale and measurements |
+| **Deprecated** | Usually still accepted/applied, with warning | May disappear in a later release | Plan replacement |
+| **Deprecated for removal** | Still present in the release, slated for removal | Can become a startup error in a future release | Prioritize early removal |
+| **Obsolete** | **Accepted but ignored**, usually with warning | Application may behave **differently than expected** | Remove the flag; do not assume it takes effect |
+| **Removed** | Usually prints **Unrecognized option/VM option** and process fails to start | Loss of availability | Remove or replace with a supported option |
+| **Default changed** | Command line unchanged, JVM **still starts**, yet picks a different policy | Changes GC, heap footprint, CPU/latency, security | Measure baseline, verify effective values |
 
-**Điểm quan trọng:** Một option **obsolete** nguy hiểm theo cách khác với option **removed**. Removed gây lỗi dễ nhận biết tại startup; obsolete có thể **âm thầm vô hiệu hóa ý định tuning** nếu người vận hành chỉ xem process chạy được.
+**Key point:** An **obsolete** option is dangerous differently from a **removed** option. Removed causes an obvious startup failure; obsolete can **silently nullify tuning intent** if operators only check that the process started.
 
 ~~~mermaid
 flowchart TD
-    A["JVM nhận startup options"] --> B{"Tên option còn được công nhận?"}
-    B -->|"Không: removed/unknown"| C["Launcher/VM error → exit nonzero"]
-    B -->|"Có"| D{"Option obsolete?"}
-    D -->|"Có"| E["Cảnh báo và bỏ qua<br/>hành vi không như kỳ vọng cũ"]
-    D -->|"Không"| F{"Deprecated?"}
-    F -->|"Có"| G["Có thể vẫn thực thi + warning<br/>lên kế hoạch loại bỏ"]
-    F -->|"Không"| H["Thực thi option còn hỗ trợ"]
-    E --> I["Kiểm chứng flags/defaults thực tế"]
+    A["JVM receives startup options"] --> B{"Option name still recognized?"}
+    B -->|"No: removed/unknown"| C["Launcher/VM error → nonzero exit"]
+    B -->|"Yes"| D{"Option obsolete?"}
+    D -->|"Yes"| E["Warn and ignore<br/>behavior differs from old expectation"]
+    D -->|"No"| F{"Deprecated?"}
+    F -->|"Yes"| G["May still execute + warning<br/>plan removal"]
+    F -->|"No"| H["Execute supported option"]
+    E --> I["Verify effective flags/defaults"]
     G --> I
     H --> I
 ~~~
 
-Còn có những **system properties** bắt đầu bằng `-D`, **module options** như `--add-opens` và **GC-specific switches**. Một số thay đổi (ví dụ `-Djava.security.manager=allow` trong JDK 24) gây **VM initialization error** mặc dù cú pháp `-D` hợp lệ. Vì vậy, không chỉ dò danh sách `-XX`.
+There are also **system properties** starting with `-D`, **module options** like `--add-opens`, and **GC-specific switches**. Some changes (such as `-Djava.security.manager=allow` in JDK 24) trigger a **VM initialization error** despite valid `-D` syntax. Therefore, do not scan only `-XX` flags.
 
-### Câu hỏi kiểm chứng cho mỗi flag
+### Verification Questions for Every Flag
 
-Trước khi giữ một flag, hỏi:
+Before keeping a flag, ask:
 
-- Nó điều khiển tính năng **nào**, còn hiệu lực trên JDK đích không?
-- Bản JDK **vendor/build** nào nhận nó?
-- Default hiện tại đã đáp ứng nhu cầu chưa?
-- Nếu bỏ flag, **kết quả chức năng**, GC pauses, throughput, RSS, startup có thay đổi không?
-- Flag có thêm rủi ro vận hành/bảo mật hoặc làm ứng dụng mất khả năng nâng JDK không?
-- Có **owner và thời hạn** loại bỏ nếu chỉ là tùy chọn tạm?
+- **Which** feature does it control, and is it still valid on the target JDK?
+- Which JDK **vendor/build** accepts it?
+- Does the current default already satisfy the requirement?
+- If removed, do **functional outcomes**, GC pauses, throughput, RSS, or startup change?
+- Does the flag introduce operational/security risk or block future JDK upgrades?
+- Is there an **owner and removal deadline** if it is only temporary?
 
-**Không đánh đồng “JVM không báo lỗi” với “flag thực sự được áp dụng”.**
+**Never equate "JVM printed no error" with "flag was actually applied".**
 
-## 3. Kiểm kê chính xác dòng lệnh JVM từ đâu đến
+## 3. Inventorying Exactly Where the JVM Command Line Comes From
 
-Một ứng dụng có thể nhận cờ từ **nhiều nơi**, không chỉ lệnh `java` mà bạn thấy trong README hoặc shell.
+An application can receive flags from **many places**, not only the `java` command visible in a README or shell script.
 
-| Nguồn | Ví dụ | Điều cần kiểm |
+| Source | Example | What to check |
 |---|---|---|
-| Direct launcher | `java -Xmx512m -jar app.jar` | JVM options nằm **trước** `-jar app.jar` |
-| Environment JVM | `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` | Tùy chọn được chèn ngay cả khi lệnh không hiển thị |
-| Shell/service wrapper | `JAVA_OPTS`, `CATALINA_OPTS`, `ExecStart` | Script thực sự dùng biến nào |
-| Argument file | `java @jvm-options.txt -jar app.jar` | Mọi dòng/giá trị trong file được mở rộng |
-| Build/test | Maven Surefire `argLine`, Gradle `jvmArgs` | Test JVM và worker JVM có flags riêng |
-| Container/orchestrator | Docker `ENTRYPOINT`, Compose, Kubernetes `command/args`, Helm | Image/runtime thực có thể khác laptop |
-| Runtime image | `jlink` modules / JVM distribution | Collector hoặc management module có thể không hiện diện |
-| Child JVM | Job runner, compiler daemon, forked process | Mỗi JVM process cần kiểm tra riêng |
+| Direct launcher | `java -Xmx512m -jar app.jar` | JVM options must come **before** `-jar app.jar` |
+| JVM environment variables | `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` | Options are injected even when not shown on the command line |
+| Shell/service wrappers | `JAVA_OPTS`, `CATALINA_OPTS`, `ExecStart` | Which variables the script actually passes |
+| Argument files | `java @jvm-options.txt -jar app.jar` | Every line/value inside the file is expanded |
+| Build/test | Maven Surefire `argLine`, Gradle `jvmArgs` | Test JVMs and worker JVMs have their own flags |
+| Container/orchestrator | Docker `ENTRYPOINT`, Compose, Kubernetes `command/args`, Helm | Actual image/runtime may differ from a laptop |
+| Runtime image | `jlink` modules / JVM distribution | Specific collectors or management modules may be absent |
+| Child JVMs | Job runners, compiler daemons, forked processes | Each JVM process must be checked individually |
 
-**Lưu ý vị trí:** `java -XX:+UseG1GC -jar app.jar` chọn collector. `java -jar app.jar -XX:+UseG1GC` thường chỉ truyền chuỗi đó cho `main(String[] args)`, **không phải** VM flag.
+**Position note:** `java -XX:+UseG1GC -jar app.jar` selects the collector. `java -jar app.jar -XX:+UseG1GC` typically just passes that string to `main(String[] args)`, **not** as a VM flag.
 
-**Lưu ý biến môi trường:** `JAVA_OPTS` chỉ có tác dụng nếu launcher script tự đọc nó; `JDK_JAVA_OPTIONS` và `JAVA_TOOL_OPTIONS` có cơ chế JVM/launcher nhận trực tiếp. Không suy ra thứ tự ưu tiên giữa nhiều giá trị trùng lặp nếu chưa kiểm tra command line thực và output của JVM đích.
+**Environment variable note:** `JAVA_OPTS` only takes effect if a launcher script explicitly reads it; `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` are recognized directly by the JVM/launcher. Do not assume precedence rules across duplicate values without inspecting the actual command line and target JVM output.
 
-### Lệnh kiểm tra môi trường
+### Environment Inspection Commands
 
 ~~~shell
 java --version
@@ -93,7 +93,7 @@ java -XshowSettings:properties -version
 java -XshowSettings:system -version
 ~~~
 
-`-XshowSettings:system` có thể hữu ích khi chạy container/CPU quota; đầu ra hỗ trợ phụ thuộc OS/runtime. Trên Windows dùng PowerShell để xem các biến:
+`-XshowSettings:system` can be useful with containers/CPU quotas; output availability depends on OS/runtime. On Windows, inspect variables with PowerShell:
 
 ~~~powershell
 Write-Output "JDK_JAVA_OPTIONS=$env:JDK_JAVA_OPTIONS"
@@ -101,7 +101,7 @@ Write-Output "JAVA_TOOL_OPTIONS=$env:JAVA_TOOL_OPTIONS"
 Write-Output "JAVA_OPTS=$env:JAVA_OPTS"
 ~~~
 
-Trên Bash:
+In Bash:
 
 ~~~bash
 printf 'JDK_JAVA_OPTIONS=%s\n' "$JDK_JAVA_OPTIONS"
@@ -109,302 +109,302 @@ printf 'JAVA_TOOL_OPTIONS=%s\n' "$JAVA_TOOL_OPTIONS"
 printf 'JAVA_OPTS=%s\n' "$JAVA_OPTS"
 ~~~
 
-**Không ghi toàn bộ environment hoặc runtime arguments vào log công khai** nếu có password, token, secrets hoặc đường dẫn nhạy cảm. Thu thập cấu hình có **redaction**, quyền truy cập và thời hạn lưu phù hợp.
+**Do not dump entire environments or runtime arguments to public logs** if passwords, tokens, secrets, or sensitive paths may be present. Collect configs with proper **redaction**, access control, and retention limits.
 
-## 4. Những launcher options bị loại bỏ trong JDK 24
+## 4. Launcher Options Removed in JDK 24
 
-Oracle JDK 24 release notes ghi rõ các **launcher aliases sau không còn được `java` chấp nhận**:
+Oracle JDK 24 release notes explicitly state the following **launcher aliases are no longer accepted by `java`**:
 
-| Flag đã bị loại bỏ trong **JDK 24** | Ý nghĩa lịch sử | Hướng xử lý |
+| Flag removed in **JDK 24** | Historical meaning | How to handle |
 |---|---|---|
-| `-t` | Tùy chọn tracing/debug lịch sử | **Xóa**, chuyển sang công cụ chẩn đoán hiện hành |
-| `-tm` | Tùy chọn tracing/debug lịch sử | **Xóa**, dùng `-Xlog`/JFR/JDK tools tùy vấn đề |
-| `-checksource` | Kiểm tra nguồn theo cơ chế launcher rất cũ | **Xóa**; sử dụng build/`javac`/tests hiện hành |
-| `-cs` | Alias của `-checksource` | **Xóa** |
-| `-noasyncgc` | Tùy chọn về GC từ JVM đời cũ | **Xóa**; chọn collector được hỗ trợ và đo |
-| `-Xfuture` | Tùy chọn tăng cường class verification cũ | **Xóa**; nếu cần mức xác minh rõ ràng, có thể dùng `-Xverify:all` |
+| `-t` | Historical tracing/debug option | **Remove**, switch to modern diagnostic tools |
+| `-tm` | Historical tracing/debug option | **Remove**, use `-Xlog`/JFR/JDK tools as appropriate |
+| `-checksource` | Very old launcher source-check mechanism | **Remove**; rely on current build/`javac`/tests |
+| `-cs` | Alias of `-checksource` | **Remove** |
+| `-noasyncgc` | GC option from legacy JVMs | **Remove**; choose a supported collector and measure |
+| `-Xfuture` | Legacy strict class verification option | **Remove**; if explicit full verification is needed, `-Xverify:all` can be used |
 
-Những tên này **không nên giữ trong startup scripts** dù code ứng dụng đã nâng lên Java 24. Khi `java` từ chối option, ứng dụng **không có cơ hội vào `main`** để tự xử lý lỗi.
+These names **must not remain in startup scripts** even after application code upgrades to Java 24. When `java` rejects an option, the application **never reaches `main`** to handle the error itself.
 
-### Các tùy chọn đã bị loại bỏ trước đó nhưng hay còn trong tài liệu cũ
+### Options Removed Earlier That Still Linger in Old Docs
 
-Phần **Removed Java Options** của `java` manual JDK 24 còn liệt kê:
+The **Removed Java Options** section of the JDK 24 `java` manual also lists:
 
-| Flag không còn được hỗ trợ trên JDK 24 | Hướng thay thế |
+| Flag no longer supported on JDK 24 | Replacement |
 |---|---|
-| `-XX:InitialRAMFraction=N` | `-XX:InitialRAMPercentage=P` khi thật sự cần |
+| `-XX:InitialRAMFraction=N` | `-XX:InitialRAMPercentage=P` when genuinely needed |
 | `-XX:MaxRAMFraction=N` | `-XX:MaxRAMPercentage=P` |
 | `-XX:MinRAMFraction=N` | `-XX:MinRAMPercentage=P` |
-| `-XX:+ScavengeBeforeFullGC` | Bỏ tùy chọn cũ và đánh giá hành vi collector hiện tại |
+| `-XX:+ScavengeBeforeFullGC` | Drop old option and evaluate current collector behavior |
 
-**Không chuyển “Fraction=N” thành “Percentage=N” theo cách thay chuỗi**: hai tùy chọn có **đơn vị khác nhau**. Ví dụ ratio `4` tương ứng tỷ lệ `1/4` = **25%** chứ không phải `4%`. Tuy vậy, sizing heap hiện nay còn chịu tác động của container limit, `-Xmx`, ergonomics, compressed references và bản HotSpot; phải **đo lại heap thực**, không tự chốt `25%` nếu chưa hiểu workload.
+**Do not turn `"Fraction=N"` into `"Percentage=N"` via string replacement**: the two options use **different units**. For example, ratio `4` corresponds to `1/4` = **25%**, not `4%`. Even then, modern heap sizing also depends on container limits, `-Xmx`, ergonomics, compressed references, and HotSpot version; you must **re-measure actual heap behavior**, rather than locking `25%` without understanding the workload.
 
-### Hành vi chạy thử
+### Trial Execution Behavior
 
 ~~~shell
-# Negative test trên Java 24+; kỳ vọng JVM từ chối:
+# Negative test on Java 24+; expect JVM rejection:
 java -Xfuture -version
 
-# Dạng hợp lệ khi chủ động yêu cầu verify toàn bộ:
+# Valid form when explicitly requesting full verification:
 java -Xverify:all -version
 ~~~
 
-Khi chạy **negative test**, hãy ghi **exit code và stderr**. Thông báo có thể là `Unrecognized option` hoặc `Unrecognized VM option` theo loại cờ/bản JDK. Không dựa vào đúng một câu chữ thông báo để phân loại tất cả flags.
+When running a **negative test**, capture **exit code and stderr**. Messages may say `Unrecognized option` or `Unrecognized VM option` depending on option type/JDK build. Do not rely on one exact message phrasing to classify all flags.
 
-## 5. Những launcher aliases deprecated trong JDK 24
+## 5. Launcher Aliases Deprecated in JDK 24
 
-Không phải tất cả cờ “cũ” đều đã bị loại. **JDK 24 deprecated for removal** bảy launcher aliases dưới đây, nhưng **vẫn nhận** chúng tại phiên bản đó.
+Not every "old" flag is already gone. **JDK 24 deprecated for removal** the seven launcher aliases below, while **still accepting** them in that release.
 
-| Alias deprecated từ JDK 24 | Tùy chọn thay thế | Ghi chú |
+| Alias deprecated in JDK 24 | Replacement option | Notes |
 |---|---|---|
-| `-verbosegc` | `-verbose:gc`; thường ưu tiên `-Xlog:gc*` | Unified Logging linh hoạt hơn |
-| `-noclassgc` | `-Xnoclassgc` | Vẫn nên hỏi có cần vô hiệu hóa class unloading không |
-| `-verify` | `-Xverify:all` | Không phải cách bật preview |
-| `-verifyremote` | `-Xverify:remote` | **Alias cũ bị xóa trong JDK 27** |
-| `-ss1m` | `-Xss1m` | Kích thước stack một Java thread |
-| `-ms256m` | `-Xms256m` | Heap ban đầu |
-| `-mx2g` | `-Xmx2g` | Heap tối đa |
+| `-verbosegc` | `-verbose:gc`; usually prefer `-Xlog:gc*` | Unified Logging is more flexible |
+| `-noclassgc` | `-Xnoclassgc` | Still question whether disabling class unloading is needed |
+| `-verify` | `-Xverify:all` | Not a way to enable preview |
+| `-verifyremote` | `-Xverify:remote` | **Old alias removed in JDK 27** |
+| `-ss1m` | `-Xss1m` | Thread stack size |
+| `-ms256m` | `-Xms256m` | Initial heap size |
+| `-mx2g` | `-Xmx2g` | Maximum heap size |
 
-**Ví dụ đổi cấu hình startup:**
+**Example startup configuration update:**
 
 ~~~text
-Cũ:
+Old:
 java -ms256m -mx2g -verbosegc -jar app.jar
 
-Mới:
+New:
 java -Xms256m -Xmx2g -Xlog:gc*=info -jar app.jar
 ~~~
 
-**Không nhân bản option cũ và mới trong cùng lệnh**; việc hai cờ xung đột có thể dẫn tới giá trị không mong muốn. Với `-Xlog`, hãy xác minh cú pháp output/file rotation/format đúng phiên bản JDK. Nếu không muốn giữ GC logs ở mức chi tiết rộng, sử dụng mức log vừa đủ thay vì `gc*` cho mọi môi trường.
+**Do not duplicate old and new options in the same command**; conflicting flags can yield unintended values. With `-Xlog`, verify output/file rotation/format syntax against the exact JDK version. If broad GC detail is unnecessary, use an appropriate log level instead of `gc*` everywhere.
 
-### Deprecated không phải removed
+### Deprecated Does Not Mean Removed
 
-Trên **JDK 24–26**, `-noclassgc`/`-verifyremote` thường vẫn được nhận cùng warning. **JDK 27** xóa chính hai aliases này. Do đó một công việc migration nhắm JDK 24 nhưng đã biết sẽ chuyển lên 27 nên **thay chúng ngay**, tránh sửa lại hai lần.
+On **JDK 24–26**, `-noclassgc`/`-verifyremote` are usually still accepted with warnings. **JDK 27** removes both of those aliases. Therefore, migration work targeting JDK 24 when a later move to 27 is already planned should **replace them right away** to avoid fixing them twice.
 
-### LockingMode trong JDK 24
+### LockingMode in JDK 24
 
-JDK 24 cũng deprecate `-XX:LockingMode` cùng các mode **LM_LEGACY=1** và **LM_MONITOR=0**. HotSpot đã đổi **default sang LM_LIGHTWEIGHT=2 từ JDK 23**. Đây là chi tiết VM synchronization, không phải thuộc tính bảo đảm cho ứng dụng Java.
+JDK 24 also deprecates `-XX:LockingMode` along with modes **LM_LEGACY=1** and **LM_MONITOR=0**. HotSpot changed the **default to LM_LIGHTWEIGHT=2 in JDK 23**. This is an internal VM synchronization detail, not a behavioral guarantee for Java applications.
 
 ~~~text
-Không nên giữ lâu dài:
+Should not be retained long-term:
 -XX:LockingMode=0
 -XX:LockingMode=1
 ~~~
 
-Nếu từng ép một mode để né lỗi/performance regression, phải test lại `synchronized`, contention, virtual threads và GC trên JDK mới. **Đừng mặc định khóa Java đã thay đổi ngữ nghĩa**: các cam kết của Java monitor và Java Memory Model vẫn phải được VM bảo toàn.
+If a mode was previously forced to work around a bug or performance regression, re-test `synchronized`, contention, virtual threads, and GC on the new JDK. **Do not assume Java lock semantics changed**: Java monitor guarantees and the Java Memory Model must still be preserved by the VM.
 
-## 6. Tùy chọn obsolete: JVM chấp nhận nhưng không làm điều bạn muốn
+## 6. Obsolete Options: The JVM Accepts Them Without Doing What You Want
 
-Một số option **obsolete** trong `java` manual JDK 24:
+Some **obsolete** options in the JDK 24 `java` manual:
 
-| Option | Tình trạng | Vì sao nên xóa |
+| Option | Status | Why remove it |
 |---|---|---|
-| `--illegal-access=permit` / `=warn` / `=deny` | **Obsolete từ JDK 17** | Không còn bật relaxed strong encapsulation; phải dùng API public/module-specific remedy |
-| Nhóm `-XX:RTM*` và `-XX:+UseRTMLocking` | Được liệt kê là **obsolete** trong manual JDK 24 | RTM locking cũ không còn là cơ chế hữu ích/được đảm bảo; các cờ này bị loại bỏ trong bản tiếp theo |
+| `--illegal-access=permit` / `=warn` / `=deny` | **Obsolete since JDK 17** | No longer relaxes strong encapsulation; must use public APIs/module-specific remedies |
+| `-XX:RTM*` group and `-XX:+UseRTMLocking` | Listed as **obsolete** in JDK 24 manual | Legacy RTM locking is no longer useful/supported; these flags are removed in subsequent releases |
 
-Ví dụ:
+Example:
 
 ~~~shell
-# Ví dụ rà soát cờ cũ; không giữ trong cấu hình mới:
+# Example auditing an old flag; do not keep in new configs:
 java --illegal-access=permit -version
 ~~~
 
-Nếu JVM chỉ cảnh báo và bỏ qua, **đó không phải thành công của cơ chế mở quyền truy cập**. Với thư viện reflection cần truy cập package nội bộ, hướng đúng là cập nhật thư viện, sử dụng APIs được hỗ trợ hoặc mở **một package/module cụ thể** bằng `--add-opens` như một biện pháp tương thích có giới hạn và được đánh giá.
+If the JVM merely warns and ignores it, **that does not mean access relaxation succeeded**. For libraries needing reflective access to internal packages, the right approach is upgrading the library, using supported APIs, or opening **a specific package/module** with `--add-opens` as a bounded, reviewed compatibility measure.
 
-**Đừng đổi sang `jdk.internal.*` chỉ để né flag obsolete.** Điều đó tạo nợ kỹ thuật và có thể làm hỏng ứng dụng ở JDK sau.
+**Do not switch to `jdk.internal.*` just to dodge an obsolete flag.** That builds technical debt and can break the application on later JDKs.
 
-## 7. JDK 24: ZGC chuyển hẳn sang generational
+## 7. JDK 24: ZGC Moves Exclusively to Generational
 
-**JEP 490** loại bỏ **non-generational ZGC** trong JDK 24. Điều này ảnh hưởng cả **cờ lựa chọn mode** và **hành vi mặc định của collector**.
+**JEP 490** removes **non-generational ZGC** in JDK 24. This affects both **mode-selection flags** and **default collector behavior**.
 
 ~~~text
-Trước Java 24:
+Before Java 24:
 -XX:+UseZGC
 -XX:+ZGenerational
--XX:-ZGenerational  (để chọn non-generational mode ở những JDK cũ)
+-XX:-ZGenerational  (to select non-generational mode on older JDKs)
 
 Java 24+:
 -XX:+UseZGC
-# ZGC chỉ còn generational mode; không cần/còn ZGenerational option.
+# ZGC only has generational mode; ZGenerational option is no longer needed/supported.
 ~~~
 
-| Kịch bản | JDK 24+ |
+| Scenario | JDK 24+ |
 |---|---|
-| Chọn ZGC bằng `-XX:+UseZGC` | **Được hỗ trợ** trên build/nền tảng có ZGC |
-| Muốn non-generational bằng `-XX:-ZGenerational` | **Không thể**, mode này đã bị loại |
-| Cứ thêm `-XX:+ZGenerational` như config cũ | **Không nên**: cờ đã bị loại bỏ |
-| Muốn đánh giá hiệu năng | Giữ collector ZGC, đo CPU, heap headroom, throughput, p95/p99 và GC logs |
+| Select ZGC via `-XX:+UseZGC` | **Supported** on builds/platforms with ZGC |
+| Want non-generational via `-XX:-ZGenerational` | **Impossible**, that mode has been removed |
+| Keep `-XX:+ZGenerational` from old configs | **Avoid**: the flag has been removed |
+| Want to evaluate performance | Keep ZGC collector, measure CPU, heap headroom, throughput, p95/p99, and GC logs |
 
-**Không coi ZGC là default collector của mọi JDK.** Nó chỉ được chọn khi môi trường/JVM options yêu cầu hoặc theo cấu hình cụ thể của runtime. Chuyển mode của ZGC không đồng nghĩa chuyển default của **toàn JVM** từ G1 sang ZGC.
+**Do not assume ZGC is the default collector for every JDK.** It is only chosen when requested by the environment/JVM options or runtime-specific configuration. Changing ZGC's internal mode does not change the **JVM-wide default** from G1 to ZGC.
 
-### Cách xác minh collector thực
+### How to Verify the Active Collector
 
 ~~~shell
 java -XX:+UseZGC -Xlog:gc=info -version
 java -XX:+UseG1GC -Xlog:gc=info -version
 ~~~
 
-Lệnh `-version` kiểm tra JVM nhận collector, **không tạo workload đủ để so pause/throughput**. Muốn đánh giá tác động, chạy **cùng ứng dụng và cùng tải** với GC logs/JFR.
+`-version` verifies the JVM accepts the collector, **but creates no workload to compare pauses or throughput**. To evaluate impact, run **the same application under the same load** with GC logs/JFR.
 
-## 8. Security Manager: không phải một flag obsolete có thể bỏ qua
+## 8. Security Manager: Not an Ignorable Obsolete Flag
 
-**JEP 486** từ JDK 24 khiến Security Manager **bị vô hiệu hóa vĩnh viễn**. Cấu hình:
+**JEP 486** in JDK 24 **permanently disables the Security Manager**. Configurations such as:
 
 ~~~shell
-# Negative test trên JDK 24+: làm JVM dừng trước main().
+# Negative test on JDK 24+: halts JVM before main().
 java -Djava.security.manager=allow -version
 ~~~
 
-Những cách như `-Djava.security.manager` không giá trị, `=allow`, `=default` hoặc class name custom **đều có thể gây VM initialization error**. **`=disallow`** vẫn được phép nhưng **không bật bất kỳ sandbox nào**, và không cần giữ vì chức năng đã bị tắt.
+Settings like bare `-Djava.security.manager`, `=allow`, `=default`, or custom class names **all trigger a VM initialization error**. **`=disallow`** remains permitted yet **enables no sandbox**, and need not be kept since the feature is disabled.
 
-| Cấu hình | Kết quả từ JDK 24 |
+| Configuration | Result from JDK 24 |
 |---|---|
-| Không đặt `java.security.manager` | JVM chạy, không có Security Manager |
-| `-Djava.security.manager=disallow` | JVM chạy, vẫn không có Security Manager |
-| `-Djava.security.manager=allow` | **Fail lúc VM initialization** |
-| `-Djava.security.manager=default` | **Fail trước main** |
-| `-Djava.security.manager` (rỗng) | **Fail trước main** |
-| `-Djava.security.policy=...` | Không phục hồi Security Manager; policy cũ không còn sandbox |
+| Omit `java.security.manager` | JVM runs, no Security Manager |
+| `-Djava.security.manager=disallow` | JVM runs, still no Security Manager |
+| `-Djava.security.manager=allow` | **Fails at VM initialization** |
+| `-Djava.security.manager=default` | **Fails before main** |
+| `-Djava.security.manager` (empty) | **Fails before main** |
+| `-Djava.security.policy=...` | Does not restore Security Manager; old policy no longer enforces a sandbox |
 
-**Không chỉ xóa flag và tự coi sản phẩm đã an toàn.** Nếu ứng dụng từng dựa vào Security Manager để cô lập plugin, phải thiết kế lại bằng **process isolation, quyền hệ điều hành, container sandbox và business authorization** phù hợp. `--add-opens`, `--enable-preview` và thêm policy file **không khôi phục** Security Manager.
+**Do not just delete the flag and assume the product is still secure.** If the application previously relied on the Security Manager to isolate plugins, redesign around **process isolation, OS permissions, container sandboxing, and proper business authorization**. `--add-opens`, `--enable-preview`, and policy files **do not bring back** the Security Manager.
 
-## 9. Dòng thời gian sau Java 24: JDK 25, 26, 27
+## 9. Timeline After Java 24: JDK 25, 26, 27
 
-Từ góc nhìn “cờ JVM còn dùng được?”, các mốc sau quan trọng khi lập kế hoạch nâng cấp dài hạn.
+From the "are my JVM flags still valid?" viewpoint, these milestones matter for long-term upgrade planning.
 
-| Bản JDK | Thay đổi có ảnh hưởng flags hoặc defaults | Hành động |
+| JDK release | Changes affecting flags or defaults | Action |
 |---|---|---|
-| **24** | Xóa các launcher options cổ; ZGC chỉ generational; Security Manager disabled; launcher aliases cũ deprecated; Compact Object Headers **experimental, off** | Xóa cờ bị loại, thử startup, kiểm tra collector |
-| **25** | `-XX:[+/-]UseCompressedClassPointers` **deprecated**; Compact Object Headers trở thành product feature nhưng **tắt mặc định** | Không thiết kế dựa trên uncompressed class pointers |
-| **26** | Tiếp tục các cơ chế compact headers/product và các thay đổi GC/runtime của bản phát hành | So flags/defaults theo đúng build |
-| **27** | `UseCompressedClassPointers` **obsolete**; xóa một nhóm launcher/verification flags; G1 default **mọi môi trường**; Compact Object Headers **bật mặc định**; JVMCI bị loại | Loại bỏ flags bỏ qua/không nhận, chạy A/B về heap/GC/startup |
+| **24** | Removes ancient launcher options; ZGC generational-only; Security Manager disabled; old launcher aliases deprecated; Compact Object Headers **experimental, off** | Remove eliminated flags, test startup, check collector |
+| **25** | `-XX:[+/-]UseCompressedClassPointers` **deprecated**; Compact Object Headers becomes a product feature yet **off by default** | Do not design assumptions around uncompressed class pointers |
+| **26** | Continues compact headers/product features and release GC/runtime updates | Compare flags/defaults on the exact build |
+| **27** | `UseCompressedClassPointers` **obsolete**; removes additional launcher/verification flags; G1 default **in all environments**; Compact Object Headers **on by default**; JVMCI removed | Remove ignored/unrecognized flags, run A/B tests on heap/GC/startup |
 
-### 9.1. JDK 27 xóa thêm các tùy chọn cũ
+### 9.1. JDK 27 Removes More Legacy Options
 
-Theo Oracle release notes JDK 27:
+Per Oracle JDK 27 release notes:
 
-| Cờ bị xóa trong JDK 27 | Phương án |
+| Flag removed in JDK 27 | Alternative |
 |---|---|
-| `-noclassgc` | `-Xnoclassgc` nếu vẫn có nhu cầu (cân nhắc kỹ việc tắt class unloading) |
+| `-noclassgc` | `-Xnoclassgc` if genuinely required (think carefully before disabling class unloading) |
 | `-verifyremote` | `-Xverify:remote` |
-| `-noverify` | **Không có cách thay thế** để tiếp tục tắt verification như trước |
-| `-Xverify:none` | **Không có cách thay thế** để tắt toàn bộ verification |
+| `-noverify` | **No replacement** to continue disabling verification as before |
+| `-Xverify:none` | **No replacement** to disable all verification |
 
-Việc xóa `-noverify`/`-Xverify:none` hướng tới giữ xác minh class file. **Không** cố tìm một flag “mới hơn” làm VM bỏ qua kiểm tra an toàn tương đương.
+Removing `-noverify`/`-Xverify:none` preserves class-file verification. **Do not** hunt for a "newer" flag to make the VM skip equivalent safety checks.
 
-### 9.2. JDK 27: UseCompressedClassPointers obsolete
+### 9.2. JDK 27: `UseCompressedClassPointers` Obsolete
 
-Ở **JDK 25**, `-XX:+UseCompressedClassPointers` hoặc `-XX:-UseCompressedClassPointers` bị **deprecated**. Trong **JDK 27**, cả hai dạng đều **obsolete và bị bỏ qua**, với cảnh báo theo release notes; HotSpot dùng **compressed class pointers**.
+In **JDK 25**, `-XX:+UseCompressedClassPointers` and `-XX:-UseCompressedClassPointers` were **deprecated**. In **JDK 27**, both forms are **obsolete and ignored** with warnings per the release notes; HotSpot uses **compressed class pointers**.
 
 ~~~text
-Nên bỏ khỏi bộ flags cho JDK 27:
+Remove from flag sets for JDK 27:
 -XX:+UseCompressedClassPointers
 -XX:-UseCompressedClassPointers
 ~~~
 
-**Không dùng `-XX:-UseCompressedClassPointers` để “đưa object headers về bố cục cũ” trong JDK 27.** Flag đó không còn tác dụng. Nếu đang thực hiện A/B Compact Object Headers trong JDK 27, dùng `-XX:-UseCompactObjectHeaders` **chỉ ở bản hiện còn cho phép**, vì tùy chọn tắt này dự kiến sẽ bị deprecated/loại bỏ sau JDK 27.
+**Do not use `-XX:-UseCompressedClassPointers` to "revert object headers to the old layout" in JDK 27.** That flag no longer has any effect. When running an A/B test on Compact Object Headers in JDK 27, use `-XX:-UseCompactObjectHeaders` **only while the release still permits it**, since that disablement option is expected to be deprecated/removed after JDK 27.
 
-### 9.3. JDK 27: đổi tên một cờ của G1
+### 9.3. JDK 27: Renaming a G1 Flag
 
-`-XX:InitiatingHeapOccupancyPercent` đã được **đổi tên thành `-XX:G1IHOP`** vì nó thuộc G1. Trên **JDK 27**, tên cũ **vẫn được nhận nhưng đã deprecated**, nên có thể chuyển:
+`-XX:InitiatingHeapOccupancyPercent` has been **renamed to `-XX:G1IHOP`** because it is G1-specific. On **JDK 27**, the old name **is still recognized yet deprecated**, so you can migrate:
 
 ~~~text
-Cũ: -XX:InitiatingHeapOccupancyPercent=45
-Mới: -XX:G1IHOP=45
+Old: -XX:InitiatingHeapOccupancyPercent=45
+New: -XX:G1IHOP=45
 ~~~
 
-Dữ liệu `45` ở đây chỉ **minh họa cú pháp**, **không phải giá trị tuning được khuyến nghị** cho mọi hệ thống. Trước khi giữ một IHOP override, phải hỏi G1 adaptive heuristics hiện tại có phù hợp hơn không.
+The value `45` here only **illustrates syntax**, and is **not a recommended tuning value** for every system. Before keeping an IHOP override, verify whether G1's current adaptive heuristics perform better.
 
-### 9.4. JDK 27: JVMCI và UseGraalJIT không còn
+### 9.4. JDK 27: JVMCI and `UseGraalJIT` Are Gone
 
-JDK 27 loại bỏ **experimental JVM Compiler Interface (JVMCI)** khỏi HotSpot, gồm các module/cờ liên quan và `-XX:+UseGraalJIT`. Nếu hệ thống sử dụng tính năng JIT thông qua JVMCI hoặc cờ chứa `JVMCI`, đây là một **blocker nâng cấp cần giải quyết theo vendor/compiler architecture**, không chỉ “đổi tên flag”.
+JDK 27 removes the **experimental JVM Compiler Interface (JVMCI)** from HotSpot, including related modules/flags and `-XX:+UseGraalJIT`. If a system used JIT features via JVMCI or flags containing `JVMCI`, this is an **upgrade blocker requiring a vendor/compiler architecture decision**, not just a "flag rename".
 
-**Không suy ra Java JIT bình thường đã bị xóa**: HotSpot vẫn có JIT compiler được hỗ trợ. Tính năng bị xóa là **JVMCI experimental interface** cùng cơ chế dựa trên nó trong build được đề cập, không phải mọi tối ưu hóa runtime.
+**Do not infer that normal Java JIT was removed**: HotSpot still includes its supported JIT compiler. What was removed is the **experimental JVMCI interface** and mechanisms built upon it in that build, not all runtime optimizations.
 
-## 10. Default thay đổi: ứng dụng có thể chạy nhưng khác trước
+## 10. Changed Defaults: The App Starts Yet Behaves Differently
 
-Một ứng dụng có **cùng file JAR** và **cùng câu lệnh** vẫn có thể thay đổi hiệu năng, dung lượng hoặc hành vi khi nâng từ JDK 21/23 lên 24/27.
+An application with the **same JAR file** and **same command line** can still exhibit changed performance, footprint, or behavior when upgrading from JDK 21/23 to 24/27.
 
-### 10.1. Default GC khi không chỉ định -XX:+Use...GC
+### 10.1. Default GC When `-XX:+Use...GC` Is Omitted
 
-**JEP 523** khiến **JDK 27 chọn G1 mặc định trong mọi môi trường**, bao gồm container/máy hạn chế CPU/RAM. Trước đó, HotSpot thường chọn **G1** ở môi trường phổ biến, nhưng có thể chọn **Serial GC** khi chỉ có một CPU hoặc dung lượng bộ nhớ thấp.
+**JEP 523** makes **JDK 27 select G1 by default in all environments**, including constrained-CPU/RAM containers and machines. Previously, HotSpot generally chose **G1** on standard machines, yet could fall back to **Serial GC** with a single CPU or low memory.
 
-**Không nhầm:** JEP 523 **không xóa Serial GC**. Bạn vẫn có thể chọn `-XX:+UseSerialGC` nếu workload đo được tốt hơn với Serial. Nếu ứng dụng đã chọn collector rõ ràng, thay đổi **default** không tự thay collector.
+**Do not misunderstand:** JEP 523 **does not remove Serial GC**. You can still explicitly select `-XX:+UseSerialGC` if benchmarks show Serial fits your workload better. If the application already pins a collector explicitly, changing the **default** will not switch its collector.
 
 ~~~shell
-# Quan sát collector được HotSpot chọn tự động:
+# Observe the collector chosen automatically by HotSpot:
 java -Xlog:gc=info -version
 
-# Thử lựa chọn rõ ràng trên môi trường thử nghiệm:
+# Test explicit choices in a lab environment:
 java -XX:+UseSerialGC -Xlog:gc=info -version
 java -XX:+UseG1GC    -Xlog:gc=info -version
 ~~~
 
-**Không suy đoán default của toàn bộ JVM chỉ từ `-Xmx`**. Container CPU quota, memory limit và distribution cũng có thể ảnh hưởng lựa chọn và sizing.
+**Do not guess JVM-wide defaults from `-Xmx` alone**. Container CPU quotas, memory limits, and distribution builds can also influence collector selection and sizing.
 
-### 10.2. Compact Object Headers thay đổi default trong JDK 27
+### 10.2. Compact Object Headers Default Changes in JDK 27
 
-- **JDK 24 — JEP 450:** experimental, tắt mặc định; muốn thử phải dùng `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders`.
-- **JDK 25/26 — JEP 519:** product feature nhưng **tắt mặc định**; bật bằng `-XX:+UseCompactObjectHeaders`.
-- **JDK 27 — JEP 534:** **bật mặc định**; có thể **tạm** tắt bằng `-XX:-UseCompactObjectHeaders` để so sánh, với lưu ý flag tắt có thể bị loại trong tương lai.
+- **JDK 24 — JEP 450:** experimental, off by default; requires `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders` to test.
+- **JDK 25/26 — JEP 519:** product feature, yet **off by default**; enable with `-XX:+UseCompactObjectHeaders`.
+- **JDK 27 — JEP 534:** **on by default**; can be **temporarily** disabled with `-XX:-UseCompactObjectHeaders` for comparison, noting the disable flag may be removed in the future.
 
-Header nhỏ hơn có thể làm **footprint object nhỏ giảm**, nhưng hiệu quả với từng class còn phụ thuộc alignment/field layout. Không khẳng định toàn bộ heap/RSS giảm theo một tỷ lệ cố định, và cần kiểm tra serialization/native agents/JNI nếu thư viện giả định bố cục HotSpot nội bộ.
+Smaller headers can reduce **small-object footprint**, though per-class savings still depend on alignment/field layout. Do not claim total heap/RSS shrinks by a fixed percentage, and inspect serialization/native agents/JNI if libraries assume internal HotSpot layouts.
 
 ~~~shell
-# Trên JDK 27: so sánh thử nghiệm cùng một JVM/build và workload.
+# On JDK 27: A/B comparison on the same JVM/build and workload.
 java -Xlog:gc=info -jar app.jar
 java -XX:-UseCompactObjectHeaders -Xlog:gc=info -jar app.jar
 ~~~
 
-### 10.3. Lightweight locking và các chế độ cũ
+### 10.3. Lightweight Locking and Legacy Modes
 
-Từ **JDK 23**, default `LockingMode` là lightweight. JDK 24 deprecate modes cũ (`0`/`1`). Nên kiểm thử monitor contention, `synchronized` và virtual threads thay vì ép flag chỉ để tái tạo bố cục/khóa legacy.
+Since **JDK 23**, the default `LockingMode` is lightweight. JDK 24 deprecates legacy modes (`0`/`1`). Test monitor contention, `synchronized`, and virtual threads rather than forcing flags solely to reproduce legacy locking/layouts.
 
-### 10.4. Trạng thái tính năng theo phiên bản không đồng nhất với default
+### 10.4. Feature Status by Version Is Not Identical to Being Default
 
-| Tính năng | JDK 24 | JDK 25–26 | JDK 27 |
+| Feature | JDK 24 | JDK 25–26 | JDK 27 |
 |---|---|---|---|
-| **Generational Shenandoah** | **Experimental** — cần `UnlockExperimentalVMOptions`, build có Shenandoah | **Product**, vẫn chọn tường minh | **Product**, vẫn chọn tường minh; default mode của Shenandoah vẫn `satb` |
+| **Generational Shenandoah** | **Experimental** — needs `UnlockExperimentalVMOptions`, Shenandoah-enabled build | **Product**, still explicitly selected | **Product**, still explicitly selected; Shenandoah default mode remains `satb` |
 | **Compact headers** | Experimental, off | Product, off | Product, **on** |
-| **ZGC generational** | **Bắt buộc** (non-generational bị loại) | Tiếp tục | Tiếp tục |
-| **G1 GC default toàn JVM** | Thường G1, ngoại lệ môi trường nhỏ có thể Serial | Theo môi trường | **G1 mọi môi trường** |
-| **Security Manager** | Không thể bật | Không thể bật | Không thể bật |
+| **ZGC generational** | **Mandatory** (non-generational removed) | Continues | Continues |
+| **JVM-wide G1 GC default** | Usually G1, exceptions on small environments may pick Serial | Environment-dependent | **G1 in all environments** |
+| **Security Manager** | Cannot be enabled | Cannot be enabled | Cannot be enabled |
 
-Không lấy các hướng dẫn cho JDK 28 hoặc JEP chưa phát hành để nói default của JDK 27 đã đổi. Với tính năng thử nghiệm, luôn kiểm tra **cờ unlock và khả năng thực sự của bản phân phối**.
+Do not cite JDK 28 guidance or unshipped JEPs to claim JDK 27 defaults changed. For experimental features, always check **unlock flags and actual distribution support**.
 
-## 11. Kiểm tra flags đang được áp dụng bằng chính JVM
+## 11. Checking Effective Flags Using the JVM Itself
 
-### 11.1. PrintFlagsFinal và PrintCommandLineFlags
+### 11.1. `PrintFlagsFinal` and `PrintCommandLineFlags`
 
 ~~~shell
 java -XX:+PrintCommandLineFlags -version
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-`PrintCommandLineFlags` cho biết một số VM options xuất hiện trên dòng lệnh hoặc được chọn/thiết lập. `PrintFlagsFinal` in **danh sách rất dài** các HotSpot flags và giá trị **đang có hiệu lực**, cùng metadata như default/command-line/ergonomic tùy phiên bản.
+`PrintCommandLineFlags` shows select VM options supplied on the command line or chosen/set ergonomically. `PrintFlagsFinal` prints a **very long list** of HotSpot flags and their **effective values**, along with metadata like default/command-line/ergonomic depending on the version.
 
-Tìm flag quan trọng trên Bash:
+Find key flags in Bash:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version 2>&1 |
     grep -E 'UseG1GC|UseSerialGC|UseZGC|UseCompactObjectHeaders|MaxRAMPercentage'
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 java -XX:+PrintFlagsFinal -version 2>&1 |
     Select-String 'UseG1GC|UseSerialGC|UseZGC|UseCompactObjectHeaders|MaxRAMPercentage'
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- Một flag **không còn tồn tại hoặc đã obsolete** có thể **không xuất hiện** trong `PrintFlagsFinal`. Đừng diễn giải sự vắng mặt là `false`.
-- Flag experimental hoặc diagnostic có thể cần unlock tương ứng trước khi được nhìn thấy.
-- Giá trị default có thể đã thay đổi vì **vendor, CPU architecture, heap sizing, container** hoặc VM ergonomics.
-- Lệnh `-version` không đại diện đầy đủ hành vi của **ứng dụng dưới tải**; nó chỉ kiểm tra startup và giá trị cấu hình.
+- A flag that **no longer exists or is obsolete** may **not appear** in `PrintFlagsFinal`. Do not interpret absence as `false`.
+- Experimental or diagnostic flags may require their corresponding unlock option to become visible.
+- Default values may differ due to **vendor, CPU architecture, heap sizing, container**, or VM ergonomics.
+- `-version` does not fully represent **application behavior under load**; it only checks startup and configured values.
 
-### 11.2. jcmd trên JVM đang chạy
+### 11.2. `jcmd` on a Running JVM
 
 ~~~shell
 jcmd -l
@@ -413,13 +413,13 @@ jcmd <PID> VM.flags
 jcmd <PID> VM.flags -all
 ~~~
 
-Thay `<PID>` bằng process ID thực tế. `jcmd` phải được phép attach vào process đích; trên container có thể chịu hạn chế namespace, user và runtime image. `VM.command_line` hiển thị command line thực, còn `VM.flags` hiển thị các tùy chọn và giá trị hiện hành; kết hợp hai nguồn để phân biệt điều **được yêu cầu** với điều **được JVM áp dụng**.
+Replace `<PID>` with the actual process ID. `jcmd` must be permitted to attach to the target process; in containers, namespace, user, and runtime image restrictions may apply. `VM.command_line` displays the actual command line, while `VM.flags` displays active options and values; combine both to separate what was **requested** from what was **applied by the JVM**.
 
-**Không gửi nguyên output `VM.command_line` ra hệ thống log không tin cậy**: command line có thể chứa thông tin cấu hình nhạy cảm. Dùng quyền truy cập hạn chế, redaction, và bảo vệ artifacts từ CI.
+**Do not send raw `VM.command_line` output to untrusted logging systems**: command lines can contain sensitive configuration. Enforce restricted access, redaction, and secure CI artifact storage.
 
-### 11.3. Đọc HotSpot flags qua Java MXBean
+### 11.3. Reading HotSpot Flags via Java MXBean
 
-Tạo file **`JVMFlagProbe.java`**:
+Create file **`JVMFlagProbe.java`**:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -464,7 +464,7 @@ public final class JVMFlagProbe {
                 System.out.printf("%s=%s (origin=%s)%n",
                         name, option.getValue(), option.getOrigin());
             } catch (IllegalArgumentException ex) {
-                // Một flag có thể không tồn tại/không lộ diện ở JVM này.
+                // A flag may not exist or be exposed on this JVM.
                 System.out.println(name + "=<not available>");
             }
         }
@@ -472,7 +472,7 @@ public final class JVMFlagProbe {
 }
 ~~~
 
-Chạy trên **JDK 24+** HotSpot có module `jdk.management`:
+Run on **JDK 24+** HotSpot including the `jdk.management` module:
 
 ~~~shell
 javac JVMFlagProbe.java
@@ -480,48 +480,48 @@ java JVMFlagProbe
 java -XX:+UseG1GC JVMFlagProbe
 ~~~
 
-Nếu ứng dụng là **named module**, thêm `requires jdk.management;` trong `module-info.java` (và cần đúng runtime có module này). Đây là **ví dụ quan sát**, không thể diễn giải kết quả `<not available>` như một giá trị mặc định. Một số flags đã obsolete ở JDK 27 như `UseCompressedClassPointers` sẽ không còn được trình bày như flags có hiệu lực.
+If the application uses **named modules**, add `requires jdk.management;` to `module-info.java` (and ensure the runtime includes that module). This is an **observational example**; `<not available>` must not be interpreted as a default value. Flags already obsolete in JDK 27 like `UseCompressedClassPointers` will no longer be exposed as effective flags.
 
-**Không hard-code expected output của `PrintFlagsFinal` hoặc `getVMOption`**: các giá trị thay đổi theo JDK, máy và runtime options. Test kiểm tra loại dữ liệu, nguồn configuration và hành vi nghiệp vụ phù hợp.
+**Do not hardcode expected output of `PrintFlagsFinal` or `getVMOption`**: values vary by JDK, host, and runtime options. Tests should verify data types, configuration origin, and appropriate business behavior.
 
-## 12. Cách xử lý khi JVM báo lỗi startup
+## 12. Handling JVM Startup Failures
 
-Ví dụ một service thất bại ngay sau khi đổi base image từ Java 21 sang 24:
+Suppose a service fails immediately after updating the base image from Java 21 to 24:
 
 ~~~text
 Unrecognized option: -Xfuture
 Error: Could not create the Java Virtual Machine.
 ~~~
 
-Cách điều tra:
+Investigation steps:
 
-1. **Chụp lại JDK chính xác**: vendor, full version/build, Java home, OS/arch.
-2. **Lấy dòng lệnh thực tế** do wrapper và môi trường kết hợp, không chỉ chuỗi trong README.
-3. **Phân loại option** bằng Oracle `java` manual và release notes **đúng JDK đích**.
-4. **Xóa hoặc thay đúng option gây lỗi**; không xóa toàn bộ memory/GC tuning một cách ngẫu nhiên.
-5. Chạy lại **startup smoke test** và xem có **warning deprecated/obsolete khác** xuất hiện tiếp không.
-6. Sau khi process chạy, kiểm tra **flags thực**, readiness, GC logs và application behavior.
-7. Chỉ khi đạt smoke tests mới thực hiện benchmark/performance/security regression tests.
+1. **Capture the exact JDK**: vendor, full version/build, Java home, OS/arch.
+2. **Collect the actual command line** assembled by wrappers and environment variables, not just strings in the README.
+3. **Classify the option** using the Oracle `java` manual and release notes for the **exact target JDK**.
+4. **Remove or replace only the offending option**; do not delete all memory/GC tuning indiscriminately.
+5. Re-run the **startup smoke test** and watch for any **further deprecated/obsolete warnings**.
+6. Once the process starts, verify **effective flags**, readiness, GC logs, and application behavior.
+7. Only after smoke tests pass should benchmark/performance/security regression tests begin.
 
-### Không sử dụng IgnoreUnrecognizedVMOptions để che lỗi
+### Do Not Use `IgnoreUnrecognizedVMOptions` to Mask Errors
 
 ~~~shell
-# KHÔNG khuyến nghị như cách migration:
+# NOT recommended as a migration approach:
 java -XX:+IgnoreUnrecognizedVMOptions -Xfuture -jar app.jar
 ~~~
 
-`-XX:+IgnoreUnrecognizedVMOptions` có thể khiến một số VM options không nhận dạng được bị **bỏ qua**, nhưng nó **không sửa ý nghĩa** cấu hình cũ; lại có thể che các lỗi đánh máy ở `-Xmx`, GC flags hoặc cấu hình quan trọng. **Không bảo đảm** nó sẽ khiến mọi launcher error/property error trở thành hợp lệ (ví dụ Security Manager). Trong production nên **fail fast với flag sai** để lỗi không ẩn sau một hệ thống tưởng đang được giới hạn/tối ưu.
+`-XX:+IgnoreUnrecognizedVMOptions` can cause some unrecognized VM options to be **skipped**, yet it **does not fix the intent** of old configs; worse, it can hide typos in `-Xmx`, GC flags, or critical settings. Nor is it **guaranteed** to turn every launcher/property error into a pass (e.g., Security Manager). In production, **fail fast on bad flags** so errors are not concealed behind a system merely assumed to be bounded/tuned.
 
-### Phân biệt ba tín hiệu
+### Distinguishing Three Signals
 
-| Log / kết quả | Nghĩa | Điều cần làm |
+| Log / result | Meaning | Action required |
 |---|---|---|
-| `Unrecognized option / VM option`, exit nonzero | Option removed/unknown | Đối chiếu manual, xóa/thay |
-| `Ignoring option ... support was removed` | Option obsolete, thường JVM vẫn chạy | Xóa cờ và kiểm tra tác động |
-| `Option ... is deprecated` | Tùy chọn có thể còn thực thi nhưng sắp bị bỏ | Thay bằng API/flag còn hỗ trợ, không coi là lỗi fatal ngay |
-| Không warning, JVM chạy nhưng hiệu năng khác | Default/ergonomics changed, workload hoặc config thay | So `PrintFlagsFinal`/GC logs, đo A/B |
+| `Unrecognized option / VM option`, nonzero exit | Removed/unknown option | Check manual, remove/replace |
+| `Ignoring option ... support was removed` | Obsolete option, JVM usually still runs | Remove flag and verify impact |
+| `Option ... is deprecated` | Option may still execute yet will soon be dropped | Replace with supported API/flag, do not treat as immediately fatal |
+| No warning, JVM runs yet performance differs | Default/ergonomics changed, workload or config shifted | Compare `PrintFlagsFinal`/GC logs, run A/B test |
 
-## 13. Cách thử một bộ JVM flags trước khi chạy ứng dụng
+## 13. Pre-Flighting JVM Flags Before Running the App
 
 ### Bash/Linux/macOS
 
@@ -529,14 +529,14 @@ java -XX:+IgnoreUnrecognizedVMOptions -Xfuture -jar app.jar
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Chỉ minh họa: chọn flags còn hiệu lực trên JDK đích.
+# Illustration only: pick flags valid on the target JDK.
 java -Xms256m -Xmx1g -Xlog:gc=info -version
 
-# Chỉ chạy app khi bước preflight trước đó thành công.
+# Run the app only when the preceding preflight succeeds.
 java -Xms256m -Xmx1g -Xlog:gc=info -jar app.jar
 ~~~
 
-`app.jar` là tên file minh họa: thay bằng artifact đã xây dựng. `set -euo pipefail` khiến script dừng khi lệnh preflight trả nonzero trong ngữ cảnh đơn giản này; với script thật còn cần xử lý signals, logging và child process ownership.
+`app.jar` is a placeholder filename: substitute your built artifact. `set -euo pipefail` stops the script if preflight returns nonzero in this simple setup; production scripts also need signal handling, logging, and child process ownership.
 
 ### PowerShell
 
@@ -552,167 +552,167 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Lệnh `-version` chứng minh một phần cú pháp startup **được JVM chấp nhận**; nó **không** kiểm tra classpath, agents, CDS/AOT archive, service dependencies hoặc quyền truy cập. Phải chạy **toàn bộ bộ flags cuối cùng** trong smoke test gần production, rồi thực hiện readiness/integration tests.
+`-version` confirms part of the startup syntax **is accepted by the JVM**; it **does not** test classpath, agents, CDS/AOT archives, service dependencies, or permissions. Run the **complete final flag set** in a production-like smoke test, followed by readiness/integration tests.
 
-### Cờ cần quan sát nhưng không nên mặc định ép
+### Flags to Watch Without Forcing by Default
 
-**Không cần đưa một rừng `-XX` flags vào mọi Java service**. Nhiều giá trị HotSpot được tính bằng ergonomics và đã thay đổi cùng workload. Khởi đầu từ ít cờ, ví dụ `-Xmx` theo memory budget, GC logging hợp lý và collector nếu có yêu cầu rõ. Chỉ giữ các tuning overrides có **benchmark hợp lệ**.
+**You do not need a wall of `-XX` flags on every Java service**. Many HotSpot values are computed ergonomically and evolve alongside workloads. Start small — e.g., `-Xmx` per memory budget, sensible GC logging, and collector only if explicitly warranted. Retain only tuning overrides backed by **valid benchmarks**.
 
-## 14. So sánh hai JDK công bằng: tách phiên bản và flag
+## 14. Comparing Two JDKs Fairly: Separating Version and Flags
 
-**Lỗi đánh giá phổ biến:** Chạy bản cũ với 20 tuning flags và bản mới với default, thấy throughput chênh lệch rồi kết luận toàn bộ thay đổi do một flag.
+**Common evaluation flaw:** Running the old version with 20 tuning flags and the new version with defaults, seeing throughput change, and attributing the entire difference to a single flag.
 
-Thay vào đó thiết kế **hai phép so sánh riêng**:
+Instead, design **two separate comparisons**:
 
-1. **Tính tương thích:** Cùng app artifact và workload, kiểm tra JDK đích với **bộ flags hợp lệ**, so behavior/functional correctness.
-2. **Tuning trong một JDK:** Giữ **một JDK/build**, cùng host/CPU quota/heap/GC, chỉ đổi một flag để biết tác động riêng của nó.
+1. **Compatibility:** Same app artifact and workload, testing target JDK with a **valid flag set**, comparing behavior/functional correctness.
+2. **Tuning within one JDK:** Hold **a single JDK/build**, same host/CPU quota/heap/GC, and vary one flag at a time to measure its isolated effect.
 
 ~~~mermaid
 flowchart TD
-    A["Inventory app + vendor + flags"] --> B["Bỏ removed/obsolete và sửa deprecated"]
+    A["Inventory app + vendor + flags"] --> B["Remove removed/obsolete and fix deprecated"]
     B --> C["Startup smoke test + PrintFlagsFinal"]
     C --> D["Functional/security/integration tests"]
-    D --> E["Baseline trên JDK đích với defaults"]
-    E --> F["A/B từng override trên cùng JDK"]
-    F --> G["Quan sát heap/GC/CPU/latency/throughput"]
-    G --> H{"Đạt mục tiêu?"}
-    H -->|"Không"| I["Giữ default hoặc rollback flag"]
-    H -->|"Có"| J["Canary + theo dõi + document"]
+    D --> E["Baseline on target JDK with defaults"]
+    E --> F["A/B each override on the same JDK"]
+    F --> G["Monitor heap/GC/CPU/latency/throughput"]
+    G --> H{"Meets target?"}
+    H -->|"No"| I["Keep default or roll back flag"]
+    H -->|"Yes"| J["Canary + monitor + document"]
 ~~~
 
-### Các chỉ số nên so
+### Metrics to Compare
 
-| Chỉ số | Vì sao cần |
+| Metric | Why it matters |
 |---|---|
-| **Startup/ready-to-serve** | Cờ CDS/AOT/JIT hoặc GC có thể đổi thời gian khởi động |
-| **Heap used/live set** | Collector và compact headers thay footprint |
-| **RSS/native memory** | `-Xmx` không phải giới hạn toàn bộ process memory |
-| **GC pause p95/p99 và count** | Default collector/mode thay hành vi GC |
-| **Throughput và latency p95/p99** | Đánh giá ảnh hưởng trực tiếp đến người dùng |
-| **CPU throttling / CPU time** | Container quota/GC/JIT có thể đổi mức tiêu thụ |
-| **Error rate, OOM, startup failure** | Phân biệt hiệu năng với sự cố chức năng |
-| **Số class, thread và memory pressure** | Tìm ảnh hưởng không thể thấy chỉ ở heap |
-| **JVM warnings và actual flags** | Không được giữ obsolete options vô tác dụng |
+| **Startup/ready-to-serve** | CDS/AOT/JIT or GC flags can alter startup time |
+| **Heap used/live set** | Collector and compact headers affect footprint |
+| **RSS/native memory** | `-Xmx` is not the cap on total process memory |
+| **GC pause p95/p99 and count** | Default collector/mode changes GC behavior |
+| **Throughput and latency p95/p99** | Measures direct user impact |
+| **CPU throttling / CPU time** | Container quota/GC/JIT can shift consumption |
+| **Error rate, OOM, startup failure** | Separates performance from functional incidents |
+| **Class, thread count, and memory pressure** | Uncovers effects invisible in heap alone |
+| **JVM warnings and effective flags** | Ensures no dead obsolete options remain |
 
-**Không bịa kết quả benchmark.** Tất cả giá trị số trong bảng dưới đây phải đến từ CI/load test đã chạy thật trên môi trường xác định.
+**Do not fabricate benchmark results.** All numerical values in reports must come from actual CI/load tests executed in defined environments.
 
-## 15. Bảng audit flags có thể dùng trong dự án
+## 15. Flag Audit Table Reusable in Projects
 
-| Cờ trong script cũ | Trạng thái JDK 24 | Trạng thái JDK 27 | Hành động |
+| Flag in old script | JDK 24 status | JDK 27 status | Action |
 |---|---|---|---|
-| `-Xfuture` | Removed | Removed | Bỏ; khi cần dùng `-Xverify:all` |
-| `-t`, `-tm`, `-cs` | Removed | Removed | Bỏ |
-| `-noasyncgc` | Removed | Removed | Bỏ |
-| `-verbosegc` | Deprecated | Không nên dùng lâu dài | Dùng `-Xlog:gc` |
-| `-noclassgc` | Deprecated | **Removed** | Chỉ khi cần: `-Xnoclassgc` |
+| `-Xfuture` | Removed | Removed | Remove; use `-Xverify:all` if needed |
+| `-t`, `-tm`, `-cs` | Removed | Removed | Remove |
+| `-noasyncgc` | Removed | Removed | Remove |
+| `-verbosegc` | Deprecated | Avoid long-term | Use `-Xlog:gc` |
+| `-noclassgc` | Deprecated | **Removed** | Only if needed: `-Xnoclassgc` |
 | `-verifyremote` | Deprecated | **Removed** | `-Xverify:remote` |
-| `-noverify`, `-Xverify:none` | Legacy/đang tiến tới removal | **Removed** | Bỏ, không có bản thay thế tương đương |
-| `-ms`, `-mx`, `-ss` | Deprecated aliases | Tránh alias | `-Xms`, `-Xmx`, `-Xss` |
-| `--illegal-access=permit` | **Obsolete** | Không là giải pháp | Bỏ; sửa thư viện/module access |
-| `-XX:-ZGenerational` | Không còn hỗ trợ | Không còn hỗ trợ | Bỏ; ZGC chỉ generational |
-| `-Djava.security.manager=allow` | **Startup error** | **Startup error** | Bỏ, thay kiến trúc security |
-| `-XX:LockingMode=0/1` | Deprecated | Không dựa vào mode cũ | Bỏ override, test concurrency |
-| `-XX:-UseCompressedClassPointers` | Cần xem đúng build | **Obsolete, ignored** | Bỏ; không dùng để đổi header |
-| `-XX:InitiatingHeapOccupancyPercent=N` | Flag G1 cũ có hiệu lực | Deprecated alias | Ưu tiên `-XX:G1IHOP=N` nếu cần |
-| `-XX:+UseGraalJIT`/`JVMCI` flags | Tính năng experimental phụ thuộc build | **Removed JVMCI** | Phân tích compiler strategy/vendor |
-| Không chỉ định GC | HotSpot có thể chọn Serial ở môi trường nhỏ | **G1 mặc định mọi môi trường** | A/B hoặc chọn GC rõ ràng nếu cần |
-| Không chỉ định compact headers | **Off** | **On** | Benchmark và rà native agents |
+| `-noverify`, `-Xverify:none` | Legacy/heading to removal | **Removed** | Remove, no equivalent replacement |
+| `-ms`, `-mx`, `-ss` | Deprecated aliases | Avoid aliases | `-Xms`, `-Xmx`, `-Xss` |
+| `--illegal-access=permit` | **Obsolete** | Not a solution | Remove; fix library/module access |
+| `-XX:-ZGenerational` | No longer supported | No longer supported | Remove; ZGC is generational-only |
+| `-Djava.security.manager=allow` | **Startup error** | **Startup error** | Remove, redesign security architecture |
+| `-XX:LockingMode=0/1` | Deprecated | Do not rely on old mode | Remove override, test concurrency |
+| `-XX:-UseCompressedClassPointers` | Check exact build | **Obsolete, ignored** | Remove; do not use to alter headers |
+| `-XX:InitiatingHeapOccupancyPercent=N` | Old G1 flag active | Deprecated alias | Prefer `-XX:G1IHOP=N` if needed |
+| `-XX:+UseGraalJIT`/`JVMCI` flags | Build-dependent experimental feature | **Removed JVMCI** | Review compiler strategy/vendor |
+| No GC specified | HotSpot may pick Serial in small environments | **G1 default everywhere** | A/B test or choose GC explicitly if needed |
+| No compact headers flag | **Off** | **On** | Benchmark and check native agents |
 
-**Bảng này không phải danh mục đầy đủ mọi flag từng tồn tại.** Những flags còn lại phải được kiểm theo **Oracle `java` manual và release notes đúng phiên bản**, cùng behavior thực tế của JDK vendor/distribution.
+**This table is not an exhaustive catalog of every flag that ever existed.** Remaining flags must be verified against the **version-specific Oracle `java` manual and release notes**, plus actual JDK vendor/distribution behavior.
 
-## 16. Checklist triển khai và rollback
+## 16. Deployment and Rollback Checklist
 
-### Trước khi nâng JDK
+### Before Upgrading the JDK
 
-- [ ] Ghi **JDK vendor, full build, architecture**, container image digest và khả năng hỗ trợ của runtime.
-- [ ] Thu thập **tất cả** JVM startup flags từ CLI, môi trường, `@argfile`, test/worker JVMs và deployment manifests.
-- [ ] Phân loại từng cờ thành supported/deprecated/obsolete/removed/default-sensitive.
-- [ ] Xóa **removed/obsolete**; thay các alias deprecated có replacement còn hiệu lực.
-- [ ] Đánh giá cấu hình **ZGC**, **Security Manager**, **reflection/module access**, **LockingMode**, **JVMCI** nếu hiện diện.
-- [ ] Ghi lại các default-sensitive flags về GC, heap/compact headers, container/CPU quotas.
-- [ ] Không sử dụng `-XX:+IgnoreUnrecognizedVMOptions` để “chữa” lỗi startup.
+- [ ] Record **JDK vendor, full build, architecture**, container image digest, and runtime support status.
+- [ ] Collect **all** JVM startup flags from CLI, env, `@argfile`, test/worker JVMs, and deployment manifests.
+- [ ] Classify every flag as supported/deprecated/obsolete/removed/default-sensitive.
+- [ ] Remove **removed/obsolete** flags; replace deprecated aliases that have supported replacements.
+- [ ] Evaluate **ZGC**, **Security Manager**, **reflection/module access**, **LockingMode**, and **JVMCI** configs if present.
+- [ ] Record default-sensitive flags around GC, heap/compact headers, container/CPU quotas.
+- [ ] Do not use `-XX:+IgnoreUnrecognizedVMOptions` to "cure" startup failures.
 
-### Khi kiểm thử
+### During Testing
 
-- [ ] Chạy `java --version`, `-XX:+PrintFlagsFinal -version` và smoke test **bộ flags cuối cùng**.
-- [ ] Chạy main app, kiểm tra **readiness**, logs, exit status và integrations.
-- [ ] Thu `jcmd ... VM.command_line`/`VM.flags` nếu có quyền và runtime hỗ trợ.
-- [ ] Test **functional correctness**, security, serialization, native agents/JNI, GC và concurrency.
-- [ ] Chạy benchmark dưới workload đại diện với memory/CPU limit thực.
-- [ ] Xác định và document ngưỡng chấp nhận về latency, throughput, RSS, GC pauses.
+- [ ] Run `java --version`, `-XX:+PrintFlagsFinal -version`, and smoke test the **final flag set**.
+- [ ] Run the main app, checking **readiness**, logs, exit status, and integrations.
+- [ ] Collect `jcmd ... VM.command_line`/`VM.flags` where permissions and runtime allow.
+- [ ] Test **functional correctness**, security, serialization, native agents/JNI, GC, and concurrency.
+- [ ] Benchmark under representative workloads with real memory/CPU limits.
+- [ ] Define and document acceptance thresholds for latency, throughput, RSS, and GC pauses.
 
-### Khi rollout
+### During Rollout
 
-- [ ] Canary trên môi trường phù hợp; không nâng JDK, GC, heap và collector flags cùng một thời điểm nếu có thể tách.
-- [ ] Theo dõi **startup failures**, warnings, OOM, GC metrics, latency/throughput và CPU throttling.
-- [ ] Giữ **JDK/container image + bộ flags cũ đã kiểm thử** để rollback có kiểm soát.
-- [ ] Sau khi ổn định, **xóa hẳn các flags tạm** và cập nhật documentation/CI.
-- [ ] Định kỳ kiểm tra release notes mỗi khi nâng JDK update/minor/major mới.
+- [ ] Canary in an appropriate environment; avoid changing JDK, GC, heap, and collector flags simultaneously when separable.
+- [ ] Monitor **startup failures**, warnings, OOMs, GC metrics, latency/throughput, and CPU throttling.
+- [ ] Retain the **old tested JDK/container image + flag set** for controlled rollback.
+- [ ] Once stable, **permanently remove temporary flags** and update documentation/CI.
+- [ ] Periodically review release notes on every new JDK update/minor/major bump.
 
-**Điều kiện dừng rollout:** Có startup error, một flag quan trọng bị ignored, thiếu test coverage cho thay đổi security/GC, hoặc các chỉ số sản phẩm vượt ngưỡng đã chấp nhận.
+**Rollout stop conditions:** Any startup error, an important flag being ignored, missing test coverage for security/GC changes, or production metrics breaching accepted thresholds.
 
-## 17. Troubleshooting thường gặp
+## 17. Common Troubleshooting
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `Unrecognized option: -Xfuture` | Flag bị xóa trong JDK 24 | Bỏ; dùng `-Xverify:all` nếu cần kiểm tra bytecode |
-| `-noclassgc` dùng được trên JDK 24 nhưng lỗi JDK 27 | Deprecated rồi **removed** | Bỏ hoặc đổi `-Xnoclassgc` nếu vẫn thật sự cần |
-| `-Xverify:none` không khởi động JDK 27 | Đã bị xóa | Bỏ; không có cờ tắt verification tương đương |
-| Log `Ignoring option UseCompressedClassPointers` | Flag obsolete từ JDK 27 | Xóa; JVM luôn dùng compressed class pointers |
-| `-XX:-ZGenerational` không được nhận | Non-generational ZGC đã bị loại JDK 24 | Xóa flag, đo lại generational ZGC |
-| VM báo `Enabling a Security Manager is not supported` | `java.security.manager` cố bật/cho phép | Bỏ property; thiết kế security khác |
-| GC thay đổi dù không thêm flags | Default GC thay khi nâng JDK, nhất là JDK 27 container nhỏ | Xem `-Xlog:gc`, `PrintFlagsFinal`; benchmark G1/Serial |
-| Heap footprint thay khi lên JDK 27 | Compact headers được bật mặc định | Đo object histogram, heap/RSS; test agent assumptions |
-| Lỗi `UseGraalJIT` hoặc JVMCI flags trên 27 | JVMCI đã bị loại | Bỏ flags và đánh giá JIT thay thế phù hợp |
-| `PrintFlagsFinal` không có flag muốn tìm | Flag removed/obsolete, diagnostic/experimental bị khóa, khác JVM | Kiểm tra manual/vendor, thử startup cụ thể |
-| JVM chạy nhưng RSS cao hơn | Heap, native memory, GC, thread stacks, metaspace thay | Đo NMT/JFR/OS/container metrics; đừng quy ngay cho một flag |
-| Lỗi chỉ xảy ra ở container | Image, CPU quota, memory limit hoặc env vars khác | So runtime thực, command line, `XshowSettings:system` |
-| CI qua nhưng production fail | Test JVM thiếu flags/agents của production | Smoke test **cấu hình hợp nhất cuối cùng** và nested JVMs |
-| Không thấy warning dù có option lỗi thời | Có thể bị ignored, option chỉ chạy ở process khác hoặc output bị redirect | Dò stderr, exit status, effective flags |
-| Bật `IgnoreUnrecognizedVMOptions` khiến lỗi “biến mất” | Flag sai có thể bị âm thầm bỏ qua | Xóa masking, sửa root cause, thêm preflight gate |
+| `Unrecognized option: -Xfuture` | Flag removed in JDK 24 | Remove; use `-Xverify:all` if bytecode verification is needed |
+| `-noclassgc` works on JDK 24 yet fails on JDK 27 | Deprecated then **removed** | Remove or change to `-Xnoclassgc` if truly needed |
+| `-Xverify:none` fails to start JDK 27 | Removed | Remove; no equivalent verification-disabling flag exists |
+| Log `Ignoring option UseCompressedClassPointers` | Obsolete flag since JDK 27 | Remove; JVM always uses compressed class pointers |
+| `-XX:-ZGenerational` unrecognized | Non-generational ZGC removed in JDK 24 | Remove flag, re-measure generational ZGC |
+| VM prints `Enabling a Security Manager is not supported` | `java.security.manager` attempted enable/allow | Remove property; redesign security elsewhere |
+| GC changes even with no flags added | Default GC changed on JDK upgrade, especially small JDK 27 containers | Check `-Xlog:gc`, `PrintFlagsFinal`; benchmark G1/Serial |
+| Heap footprint shifts on JDK 27 | Compact headers enabled by default | Measure object histograms, heap/RSS; test agent assumptions |
+| `UseGraalJIT` or JVMCI flag error on 27 | JVMCI removed | Drop flags and evaluate alternative JIT options |
+| `PrintFlagsFinal` lacks the searched flag | Removed/obsolete flag, locked diagnostic/experimental flag, different JVM | Check manual/vendor, run specific startup check |
+| JVM runs yet RSS is higher | Heap, native memory, GC, thread stacks, metaspace changed | Measure NMT/JFR/OS/container metrics; do not blame one flag blindly |
+| Failure happens only in containers | Different image, CPU quota, memory limit, or env vars | Compare actual runtime, command line, `XshowSettings:system` |
+| CI passes yet production fails | Test JVM lacked production flags/agents | Smoke test the **final merged configuration** and nested JVMs |
+| No warning seen despite obsolete option | Ignored silently, option runs only in another process, or output redirected | Check stderr, exit status, effective flags |
+| Enabling `IgnoreUnrecognizedVMOptions` makes error "vanish" | Bad flag may be silently skipped | Remove masking, fix root cause, add preflight gate |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. **Phân loại:** Giải thích khác nhau giữa **deprecated**, **obsolete**, **removed** và **default changed** bằng một ví dụ JVM cho mỗi loại.
-2. **JDK 24 removed:** Cho một script chứa `-Xfuture -t -noasyncgc`. Sửa thành lệnh hợp lệ, nêu vì sao không có replacement 1:1 cho mọi flag.
-3. **Heap sizing:** Vì sao `-XX:MaxRAMFraction=4` không được thay máy móc bằng `-XX:MaxRAMPercentage=4`? Khi nào nên chọn `-Xmx` cố định?
-4. **Deprecated aliases:** Đổi `-ms256m -mx2g -ss1m -verbosegc` sang dạng chuẩn, giải thích mức logging phù hợp.
-5. **JDK 27 validation:** Một container image còn `-noclassgc -verifyremote -Xverify:none`. Cờ nào có replacement, cờ nào phải bỏ?
-6. **Obsolete:** Giải thích tại sao `-XX:-UseCompressedClassPointers` bị ignored ở JDK 27 nguy hiểm nếu người vận hành tưởng nó đã tắt compression.
-7. **ZGC:** So sánh cấu hình ZGC trước và sau JDK 24; vì sao `ZGenerational` không còn là công tắc mode?
-8. **Security Manager:** Một service dùng `-Djava.security.manager=allow`. Vì sao VM fail trước main? Bạn cần kiểm tra ranh giới bảo mật gì trước khi bỏ?
-9. **GC default:** Vì sao cùng app không đặt GC có thể chạy Serial trên container JDK 24 nhưng G1 trên JDK 27?
-10. **Compact headers:** Hãy lập thử nghiệm A/B trên **cùng JDK 27** để đánh giá `-XX:-UseCompactObjectHeaders` thay vì so giữa hai máy/phiên bản khác nhau.
-11. **PrintFlagsFinal:** Chạy `JVMFlagProbe` và `PrintFlagsFinal` trên runtime hiện có; đối chiếu `UseG1GC`, `UseCompactObjectHeaders`, `MaxRAMPercentage`.
-12. **Nguồn ẩn:** Vì sao lệnh `java -jar app.jar` có thể thất bại bởi một flag không xuất hiện trong shell command? Lập danh sách nơi kiểm `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` và `@argfile`.
-13. **Module internals:** Một thư viện cần `--illegal-access=permit` để chạy. Tại sao cờ obsolete không sửa được lỗi reflective access? Đề xuất phương án đúng.
-14. **JVMCI:** Dự án dùng `-XX:+UseGraalJIT` khi nâng JDK 27. Vì sao chỉ bỏ flag không đủ để khẳng định hiệu năng vẫn tương đương?
-15. **Tuning A/B:** Viết checklist giữ cố định JDK, CPU, memory, collector, load khi chỉ thử thay một flag G1.
-16. **CI gate:** Thiết kế job kiểm tra startup JVM flags và fail khi có warning obsolete, lỗi removed hoặc sự thay đổi default chưa được phê duyệt.
-17. **Incident:** Một service chạy được trên JDK 27 nhưng `VM.flags` không còn `UseCompressedClassPointers`. Hãy điều tra theo đúng nghĩa obsolete và đề xuất cách sửa cấu hình.
-18. **Rollback:** Nếu việc bật compact headers mặc định làm native agent lỗi, làm sao cô lập nguyên nhân và rollback có thời hạn thay vì duy trì `-XX:-UseCompactObjectHeaders` vĩnh viễn?
+1. **Classification:** Explain the difference between **deprecated**, **obsolete**, **removed**, and **default changed** with one JVM example each.
+2. **JDK 24 removed:** Given a script containing `-Xfuture -t -noasyncgc`, rewrite it into a valid command and explain why not every flag has a 1:1 replacement.
+3. **Heap sizing:** Why must `-XX:MaxRAMFraction=4` not be mechanically replaced with `-XX:MaxRAMPercentage=4`? When should fixed `-Xmx` be chosen?
+4. **Deprecated aliases:** Convert `-ms256m -mx2g -ss1m -verbosegc` to standard forms and explain choosing an appropriate logging level.
+5. **JDK 27 validation:** A container image still has `-noclassgc -verifyremote -Xverify:none`. Which flags have replacements and which must be removed?
+6. **Obsolete:** Explain why `-XX:-UseCompressedClassPointers` being ignored in JDK 27 is dangerous if operators believe it disabled compression.
+7. **ZGC:** Compare ZGC configuration before and after JDK 24; why is `ZGenerational` no longer a mode toggle?
+8. **Security Manager:** A service uses `-Djava.security.manager=allow`. Why does the VM fail before `main`? What security boundaries must you audit before removing it?
+9. **GC default:** Why can the same app with no explicit GC flag run Serial in a JDK 24 container yet G1 on JDK 27?
+10. **Compact headers:** Design an A/B experiment on the **same JDK 27** to evaluate `-XX:-UseCompactObjectHeaders` rather than comparing across different machines/versions.
+11. **PrintFlagsFinal:** Run `JVMFlagProbe` and `PrintFlagsFinal` on an available runtime; cross-check `UseG1GC`, `UseCompactObjectHeaders`, and `MaxRAMPercentage`.
+12. **Hidden sources:** Why can `java -jar app.jar` fail from a flag absent in the shell command? List locations to inspect for `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, and `@argfile`.
+13. **Module internals:** A library needs `--illegal-access=permit` to run. Why does the obsolete flag fail to resolve reflective access errors? Propose the proper fix.
+14. **JVMCI:** A project uses `-XX:+UseGraalJIT` when upgrading to JDK 27. Why is removing the flag alone insufficient to claim equivalent performance?
+15. **Tuning A/B:** Write a checklist keeping JDK, CPU, memory, collector, and load constant while testing a single G1 flag change.
+16. **CI gate:** Design a job validating JVM startup flags and failing on obsolete warnings, removed errors, or unapproved default changes.
+17. **Incident:** A service starts on JDK 27 yet `VM.flags` omits `UseCompressedClassPointers`. Investigate using the exact definition of obsolete and propose a configuration fix.
+18. **Rollback:** If enabling compact headers by default breaks a native agent, how do you isolate the cause and conduct a time-boxed rollback instead of keeping `-XX:-UseCompactObjectHeaders` permanently?
 
-**Tiêu chí hoàn thành:** Bạn có thể rà soát startup flags của một Java service, phân loại rõ **removed/obsolete/deprecated/default change**, loại bỏ cấu hình không còn hiệu lực trên **JDK 24–27**, xác minh bằng runtime tools và thực hiện A/B test có kiểm soát thay vì sao chép nguyên danh sách flags từ một JDK cũ.
+**Completion criteria:** You can audit startup flags of a Java service, clearly classify **removed/obsolete/deprecated/default change**, eliminate invalid configurations on **JDK 24–27**, verify via runtime tools, and execute controlled A/B tests instead of copying an old JDK's flag list verbatim.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. Oracle, [JDK 24 Migration Guide — Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-and-components.html) — danh sách thay đổi và launcher options JDK 24.
-2. Oracle, [`java` Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — **Deprecated / Obsolete / Removed Java Options**, `PrintFlagsFinal` và Unified Logging.
-3. Oracle, [Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) — launcher aliases deprecated, `LockingMode` và các thay đổi thực tế.
-4. Oracle, [Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — ZGC, Security Manager và các rủi ro migration.
-5. OpenJDK, [JEP 490: ZGC — Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — ZGC chỉ còn generational trên JDK 24+.
-6. Oracle, [The Z Garbage Collector — JDK 24](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — `ZGenerational` bị loại bỏ.
-7. OpenJDK, [JEP 486: Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — `-Djava.security.manager` không thể kích hoạt manager từ JDK 24.
-8. Oracle, [JDK 27 Migration Guide — Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — các cờ bị xóa trong JDK 27.
-9. Oracle, [Consolidated JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — obsolete `UseCompressedClassPointers`, removed verification options, JVMCI, compact headers mặc định.
-10. Inside Java, [JDK 27 Runtime Updates](https://inside.java/2026/09/12/jdk-27-runtime-updates/) — `G1IHOP` rename, deprecated/removed JVM flags và default implications.
-11. OpenJDK, [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523) — JDK 27 chọn G1 mặc định kể cả môi trường nhỏ.
-12. OpenJDK, [JEP 534: Compact Object Headers by Default](https://openjdk.org/jeps/534) — bật compact headers mặc định từ JDK 27.
-13. OpenJDK, [JEP 450: Compact Object Headers (Experimental)](https://openjdk.org/jeps/450) — experimental trên JDK 24.
-14. OpenJDK, [JEP 519: Compact Object Headers](https://openjdk.org/jeps/519) — product feature trên JDK 25.
-15. Oracle, [`jcmd` Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html) — `VM.flags` và `VM.command_line`.
-16. Oracle, [`HotSpotDiagnosticMXBean` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html) — đọc và quản lý HotSpot VM options.
-17. Oracle, [Preparing for Migration — JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html) — thử chạy trên JDK đích, nâng libraries và quét các tùy chọn obsolete.
-18. Oracle, [`java` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — xác nhận các cú pháp và nhóm options của bản đích.
+1. Oracle, [JDK 24 Migration Guide — Removed Tools and Components](https://docs.oracle.com/en/java/javase/24/migrate/removed-tools-and-components.html) — list of JDK 24 changes and launcher options.
+2. Oracle, [`java` Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html) — **Deprecated / Obsolete / Removed Java Options**, `PrintFlagsFinal`, and Unified Logging.
+3. Oracle, [Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) — deprecated launcher aliases, `LockingMode`, and practical changes.
+4. Oracle, [Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — ZGC, Security Manager, and migration risks.
+5. OpenJDK, [JEP 490: ZGC — Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — ZGC generational-only on JDK 24+.
+6. Oracle, [The Z Garbage Collector — JDK 24](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html) — `ZGenerational` removed.
+7. OpenJDK, [JEP 486: Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — `-Djava.security.manager` cannot enable the manager starting in JDK 24.
+8. Oracle, [JDK 27 Migration Guide — Removed Tools and Components](https://docs.oracle.com/en/java/javase/27/migrate/removed-tools-components.html) — flags removed in JDK 27.
+9. Oracle, [Consolidated JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html) — obsolete `UseCompressedClassPointers`, removed verification options, JVMCI, compact headers by default.
+10. Inside Java, [JDK 27 Runtime Updates](https://inside.java/2026/09/12/jdk-27-runtime-updates/) — `G1IHOP` rename, deprecated/removed JVM flags, and default implications.
+11. OpenJDK, [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523) — JDK 27 selects G1 by default even in small environments.
+12. OpenJDK, [JEP 534: Compact Object Headers by Default](https://openjdk.org/jeps/534) — enables compact headers by default starting in JDK 27.
+13. OpenJDK, [JEP 450: Compact Object Headers (Experimental)](https://openjdk.org/jeps/450) — experimental in JDK 24.
+14. OpenJDK, [JEP 519: Compact Object Headers](https://openjdk.org/jeps/519) — product feature in JDK 25.
+15. Oracle, [`jcmd` Command — JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jcmd.html) — `VM.flags` and `VM.command_line`.
+16. Oracle, [`HotSpotDiagnosticMXBean` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html) — reading and managing HotSpot VM options.
+17. Oracle, [Preparing for Migration — JDK 25](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html) — trial runs on target JDK, upgrading libraries, and scanning obsolete options.
+18. Oracle, [`java` Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — verifying syntax and option groups of the target release.
 
-> **Ghi nhớ:** Đừng giữ JVM options chỉ vì “chúng từng giúp Java 8/11/17 chạy nhanh”. **Removed** có thể khiến JVM không khởi động; **obsolete** bị bỏ qua; **deprecated** còn hoạt động nhưng không an toàn về tương thích lâu dài; **default changed** có thể đổi hành vi mà không tạo warning. Cần kiểm tra **toàn bộ lệnh JVM thực, runtime flags và workload**. Trên Java 24, đặc biệt chú ý launcher aliases bị xóa, **ZGC generational-only** và **Security Manager disabled**. Khi lên Java 27, kiểm tra **flags verification bị xóa, compressed class pointers obsolete, G1 default và compact headers mặc định bật**.
+> **Remember:** Never keep JVM options solely because "they used to make Java 8/11/17 fast". **Removed** options can prevent the JVM from starting; **obsolete** options are ignored; **deprecated** options still work yet lack long-term compatibility safety; **default changed** options can alter behavior without emitting warnings. You must inspect **the full real JVM command, effective runtime flags, and workload**. On Java 24, pay particular attention to removed launcher aliases, **generational-only ZGC**, and **disabled Security Manager**. When moving up to Java 27, check **removed verification flags, obsolete compressed class pointers, G1 default, and compact headers enabled by default**.

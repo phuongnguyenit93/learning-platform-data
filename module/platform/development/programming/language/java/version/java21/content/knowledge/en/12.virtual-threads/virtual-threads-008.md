@@ -1,113 +1,113 @@
-# Chi phí stack, đối tượng thread và số lượng tác vụ còn sống
+# Stack cost, thread objects, and number of live tasks
 
-Virtual thread nhẹ hơn platform thread vì nó không giữ riêng một OS thread cùng một native stack cố định trong suốt vòng đời. Tuy vậy, virtual thread không miễn phí: mỗi tác vụ vẫn có một đối tượng **Thread**, trạng thái scheduler/continuation, stack đang sử dụng và các object mà tác vụ còn tham chiếu.
+Virtual threads are lighter than platform threads because they do not hold a dedicated OS thread together with a fixed native stack throughout their lifetime. Even so, virtual threads are not free: each task still has a **Thread** object, scheduler/continuation state, an active stack, and objects referenced by the task.
 
-Khi đánh giá khả năng phục vụ nhiều request đồng thời, cần tính theo số tác vụ còn sống và dữ liệu mà mỗi tác vụ giữ lại, không chỉ đếm số carrier thread. Một triệu virtual thread có thể khả thi với tác vụ I/O đang chờ và giữ ít dữ liệu; cùng số lượng đó có thể vượt heap nếu mỗi request giữ payload lớn, cache riêng hoặc nhiều buffer.
+When evaluating capacity to serve many concurrent requests, calculate based on the number of live tasks and the data each task retains, not merely by counting carrier threads. One million virtual threads may be feasible for I/O tasks that are waiting and hold little data; the same number can exceed heap capacity if each request holds large payloads, private caches, or many buffers.
 
-## 1. Virtual thread và platform thread tiêu tốn tài nguyên khác nhau
+## 1. Virtual threads and platform threads consume resources differently
 
-Cả platform thread và virtual thread đều là instance của **java.lang.Thread**, nhưng cách chúng gắn với OS thread khác nhau.
+Both platform threads and virtual threads are instances of **java.lang.Thread**, but how they associate with OS threads differs.
 
-| Đặc điểm | Platform thread | Virtual thread |
+| Characteristic | Platform thread | Virtual thread |
 |---|---|---|
-| Đơn vị được OS lập lịch trực tiếp | OS thread tương ứng | Carrier là platform thread |
-| Liên kết với OS thread | Giữ OS thread trong suốt vòng đời | Có thể mount/unmount trên các carrier |
-| Stack | Native stack do runtime/OS quản lý, thường có dung lượng lớn và được cấp theo cấu hình thread | Stack frame được lưu thành các heap stack chunk khi virtual thread unmount; dung lượng tăng/giảm theo nhu cầu |
-| Đối tượng Java Thread | Có | Có |
-| Số lượng đồng thời | Thường bị giới hạn bởi chi phí OS thread và native stack | Có thể rất lớn, kể cả hàng trăm nghìn hoặc hàng triệu trong workload phù hợp |
-| Tác vụ phù hợp | CPU-bound hoặc tác vụ cần kiểm soát số worker | Nhiều tác vụ độc lập, phần lớn thời gian chờ I/O |
+| Unit scheduled directly by OS | Corresponding OS thread | Carrier is a platform thread |
+| Binding to OS thread | Holds an OS thread throughout its lifetime | Can mount/unmount across carriers |
+| Stack | Native stack managed by runtime/OS, typically large and allocated per thread configuration | Stack frames are stored as heap stack chunks when the virtual thread unmounts; capacity grows/shrinks as needed |
+| Java Thread object | Yes | Yes |
+| Concurrent count | Typically limited by OS thread and native stack cost | Can be very large, even hundreds of thousands or millions in suitable workloads |
+| Suitable tasks | CPU-bound or tasks needing worker count control | Many independent tasks, mostly waiting on I/O |
 
-Virtual thread vẫn chạy Java code trên một platform thread gọi là *carrier*. Khi virtual thread thực hiện một thao tác blocking được JDK hỗ trợ unmount, runtime có thể tạm dừng nó và giải phóng carrier để chạy virtual thread khác. Virtual thread đang chờ vẫn là một thread và tác vụ của nó vẫn còn sống.
+A virtual thread still runs Java code on a platform thread called a *carrier*. When a virtual thread performs a blocking operation for which the JDK supports unmounting, the runtime can suspend it and release the carrier to run another virtual thread. The waiting virtual thread remains a thread and its task remains live.
 
-Điều này giúp tăng số tác vụ có thể chờ đồng thời mà không cần tạo một OS thread cho mỗi tác vụ.
+This increases the number of tasks that can wait concurrently without creating an OS thread for each task.
 
-## 2. Chi phí stack: heap stack chunk thay cho native stack cố định
+## 2. Stack cost: heap stack chunks instead of a fixed native stack
 
-### Stack của platform thread
+### Platform thread stack
 
-Platform thread chạy trực tiếp trên OS thread của nó. Native stack được dành cho thread đó và thường có kích thước tương đối lớn theo cấu hình runtime hoặc hệ điều hành. Vì vậy, số platform thread đồng thời bị giới hạn bởi tổng tài nguyên native memory và giới hạn của hệ điều hành.
+A platform thread runs directly on its OS thread. A native stack is reserved for that thread and typically has a relatively large size according to runtime or operating system configuration. Consequently, concurrent platform threads are limited by total native memory resources and OS limits.
 
-### Stack của virtual thread
+### Virtual thread stack
 
-Trong triển khai Java 21, stack của virtual thread được biểu diễn bằng các đối tượng stack chunk trên Java heap khi thread unmount khỏi carrier. Các chunk có thể tăng hoặc giảm theo độ sâu lời gọi thực tế, thay vì mỗi virtual thread phải giữ một native stack lớn cố định như platform thread.
+In the Java 21 implementation, a virtual thread's stack is represented by stack chunk objects on the Java heap when the thread unmounts from its carrier. Chunks can grow or shrink according to actual call depth, rather than each virtual thread holding a large fixed native stack like a platform thread.
 
-Khi virtual thread được mount để chạy, runtime sử dụng carrier để thực thi. Khi nó unmount, các stack frame cần giữ lại được lưu trong heap stack chunks để có thể tiếp tục sau đó. Vì vậy:
+When a virtual thread is mounted to run, the runtime uses the carrier for execution. When it unmounts, the stack frames that need to be preserved are stored in heap stack chunks so execution can resume later. Thus:
 
-- Một tác vụ có call stack nông thường chỉ cần ít stack storage.
-- Một tác vụ gọi nhiều tầng phương thức hoặc giữ call stack sâu sẽ cần nhiều stack storage hơn.
-- Nhiều virtual thread đang chờ I/O vẫn giữ phần stack cần thiết để tiếp tục tác vụ.
-- Stack chunk nằm trong heap nên vẫn góp phần vào heap occupancy và hoạt động của garbage collector.
+- A task with a shallow call stack typically needs very little stack storage.
+- A task calling many layers of methods or keeping a deep call stack needs more stack storage.
+- Many virtual threads waiting on I/O still keep the stack needed to resume the task.
+- Stack chunks reside on the heap, so they still contribute to heap occupancy and garbage collector activity.
 
-Không có một con số byte cố định áp dụng cho mọi virtual thread. Chi phí phụ thuộc vào call stack tại thời điểm đo, dữ liệu được giữ trong các frame, cách runtime cấp phát chunk và workload thực tế.
+There is no fixed byte count applicable to every virtual thread. Cost depends on the call stack at the time of measurement, data held in frames, how the runtime allocates chunks, and the actual workload.
 
-Không nên ước tính bộ nhớ bằng phép nhân số virtual thread với Xss như thể mỗi virtual thread giữ một native stack có kích thước cố định. Thread.Builder.OfVirtual trong Java 21 cũng không cung cấp phương thức stackSize(); lựa chọn stackSize() thuộc builder dành cho platform thread.
+Do not estimate memory by multiplying the virtual thread count by Xss as though each virtual thread held a fixed-size native stack. `Thread.Builder.OfVirtual` in Java 21 also does not provide a `stackSize()` method; the `stackSize()` option belongs to the builder for platform threads.
 
-## 3. Mỗi virtual thread vẫn là một đối tượng Thread
+## 3. Each virtual thread is still a Thread object
 
-Virtual thread là một instance của Thread, có danh tính, trạng thái, tên (nếu được đặt), stack trace và các thông tin quản lý vòng đời. Runtime còn cần trạng thái continuation/scheduler để có thể tạm dừng và tiếp tục tác vụ.
+A virtual thread is an instance of `Thread`, with an identity, state, name (if set), stack trace, and lifecycle management information. The runtime also needs continuation/scheduler state to be able to suspend and resume the task.
 
-Do đó, tạo nhiều virtual thread vẫn tạo ra nhiều object. Ví dụ, một triệu tác vụ đồng thời sẽ cần một triệu virtual thread object, ngoài các object của chính tác vụ.
+Therefore, creating many virtual threads still creates many objects. For example, one million concurrent tasks will require one million virtual thread objects, in addition to the objects belonging to the tasks themselves.
 
-Một tác vụ thường còn có những object khác:
+A task typically also holds other objects:
 
-- Runnable hoặc Callable và các object bao quanh task.
-- Future nếu tác vụ được submit và cần lấy kết quả.
-- Request, response, DTO, buffer, chuỗi và dữ liệu đã parse.
-- Context của giao dịch, thông tin người dùng và tracing.
-- Các object mà biến local hoặc ThreadLocal còn tham chiếu.
+- `Runnable` or `Callable` and wrapper objects around the task.
+- `Future` if the task is submitted and a result is awaited.
+- Request, response, DTOs, buffers, strings, and parsed data.
+- Transaction context, user information, and tracing data.
+- Objects still referenced by local variables or `ThreadLocal`.
 
-Vì vậy, chi phí một tác vụ không chỉ là Thread object. Dữ liệu ứng dụng được giữ trong suốt thời gian chờ thường có thể chiếm nhiều bộ nhớ hơn metadata của thread.
+Thus, the cost of a task is not just the `Thread` object. Application data retained throughout the wait time can often consume more memory than thread metadata.
 
-## 4. Số lượng tác vụ còn sống khác số carrier đang chạy
+## 4. Live task count differs from running carrier count
 
-Giả sử server có 8 carrier thread và đang nhận 50.000 request. Mỗi request được xử lý bằng một virtual thread:
+Suppose a server has 8 carrier threads and is receiving 50,000 requests. Each request is handled by a virtual thread:
 
-- Một số virtual thread đang chạy trên carrier.
-- Nhiều virtual thread khác đang chờ socket, database, semaphore hoặc một thao tác blocking khác.
-- Các virtual thread đang chờ vẫn còn sống, vẫn giữ trạng thái và dữ liệu cần cho request.
+- Some virtual threads are running on carriers.
+- Many other virtual threads are waiting on sockets, a database, a semaphore, or another blocking operation.
+- Waiting virtual threads remain alive, still retaining the state and data needed for their requests.
 
-Số carrier cho biết khả năng thực thi Java code tại một thời điểm. Số virtual thread còn sống phản ánh số tác vụ đang được quản lý đồng thời. Hai con số này không bằng nhau.
+The carrier count indicates Java code execution capacity at a moment in time. The live virtual thread count reflects the number of tasks being managed concurrently. These two numbers are not equal.
 
 ~~~text
-50.000 request đang còn xử lý
+50,000 requests currently in progress
               |
               v
-      50.000 virtual threads
+      50,000 virtual threads
               |
        +------+------+
        |             |
        v             v
-  Đang runnable   Đang chờ I/O,
-  hoặc chạy trên  semaphore, DB...
-  carrier         (đã unmount nếu có thể)
+   Runnable or    Waiting on I/O,
+   running on     semaphore, DB...
+   carrier        (unmounted if possible)
        |             |
        +------+------+
               |
               v
-       Một nhóm carrier
+       A pool of carrier
        platform threads
-       thực thi Java code
+       executing Java code
 ~~~
 
-Khi request chờ database trong vài trăm mili giây, carrier có thể chạy request khác. Tuy nhiên, virtual thread của request đang chờ không tự biến mất: nó vẫn phải giữ trạng thái để tiếp tục khi database trả kết quả.
+When a request waits on a database for a few hundred milliseconds, the carrier can run another request. However, the waiting request's virtual thread does not vanish: it must still retain its state to resume when the database returns a result.
 
-Vì vậy, khả năng tạo hàng triệu virtual thread không có nghĩa ứng dụng có thể giữ hàng triệu request với payload tùy ý trong heap.
+Therefore, the ability to create millions of virtual threads does not mean an application can hold millions of requests with arbitrary payloads in the heap.
 
-## 5. Những yếu tố làm tăng bộ nhớ của mỗi tác vụ
+## 5. Factors that increase per-task memory
 
-### Call stack sâu và biến local còn được sử dụng
+### Deep call stacks and live local variables
 
-Stack frame có thể giữ reference đến request object, dữ liệu đã parse hoặc buffer. Khi tác vụ đang chờ, các reference còn cần thiết có thể làm object đó tiếp tục được giữ trong bộ nhớ.
+Stack frames can hold references to request objects, parsed data, or buffers. While a task is waiting, references that are still needed can keep those objects retained in memory.
 
-Ví dụ, nếu một request đọc toàn bộ nội dung file vào byte[], sau đó chờ một dịch vụ mạng, mảng byte vẫn có thể được giữ bởi biến local cho tới khi tác vụ hoàn tất hoặc không còn cần biến đó nữa.
+For example, if a request reads an entire file into a `byte[]` and then waits on a network service, the byte array may remain retained by the local variable until the task finishes or that variable is no longer needed.
 
-Hãy tránh giữ dữ liệu lớn xuyên suốt một khoảng chờ nếu có thể xử lý hoặc giải phóng nó trước khi chờ. Chỉ giữ trạng thái thực sự cần để tiếp tục tác vụ.
+Avoid holding large data across a wait period if it can be processed or released before waiting. Retain only the state actually needed to resume the task.
 
-### ThreadLocal và InheritableThreadLocal
+### ThreadLocal and InheritableThreadLocal
 
-Virtual thread hỗ trợ ThreadLocal và InheritableThreadLocal, nhưng mỗi virtual thread là một thread riêng. Nếu dùng ThreadLocal để cache một object đắt tiền, mỗi tác vụ có thể tạo một bản cache riêng thay vì tái sử dụng cache trên một nhóm worker được dùng lại.
+Virtual threads support `ThreadLocal` and `InheritableThreadLocal`, but each virtual thread is a distinct thread. If `ThreadLocal` is used to cache an expensive object, each task may create its own cache entry instead of reusing a cache across a reused group of workers.
 
-Ví dụ, cách cache formatter có trạng thái bằng ThreadLocal từng phù hợp với một số thread pool:
+For example, caching a stateful formatter using `ThreadLocal` used to suit some thread pools:
 
 ~~~java
 static final ThreadLocal<SimpleDateFormat> FORMATTER =
@@ -116,28 +116,28 @@ static final ThreadLocal<SimpleDateFormat> FORMATTER =
     );
 ~~~
 
-Nếu mỗi request chạy trên một virtual thread mới, nhiều request có thể tạo ra rất nhiều formatter riêng. Điều này làm tăng số object và bộ nhớ giữ lại, trong khi mục tiêu cache ban đầu là tái sử dụng một số ít formatter trên worker thread.
+If each request runs on a new virtual thread, many requests can create very many separate formatters. This increases object count and retained memory, whereas the original caching goal was to reuse a small number of formatters across worker threads.
 
-Với formatter ngày giờ, dùng DateTimeFormatter immutable để chia sẻ một instance:
+For date/time formatters, use immutable `DateTimeFormatter` to share a single instance:
 
 ~~~java
 static final DateTimeFormatter FORMATTER =
     DateTimeFormatter.ISO_LOCAL_DATE;
 ~~~
 
-ThreadLocal vẫn có thể hữu ích cho context gắn với một request hoặc giao dịch. Cần đánh giá kích thước object, vòng đời và việc kế thừa giá trị từ thread tạo virtual thread; tránh dùng nó làm kho cache các object lớn cần tái sử dụng giữa nhiều tác vụ.
+`ThreadLocal` can still be useful for context attached to a request or transaction. Evaluate object size, lifetime, and value inheritance from the thread creating the virtual thread; avoid using it as a cache store for large objects meant to be reused across many tasks.
 
-### Buffer và tài nguyên I/O
+### Buffers and I/O resources
 
-Một virtual thread có thể giữ socket, stream, JDBC connection, buffer hoặc handle tới tài nguyên khác trong khi chờ. Những tài nguyên này có giới hạn riêng và có thể tiêu tốn heap, native memory hoặc file descriptor.
+A virtual thread can hold sockets, streams, JDBC connections, buffers, or handles to other resources while waiting. These resources have their own limits and can consume heap, native memory, or file descriptors.
 
-Ví dụ, 100.000 virtual thread không có nghĩa database có thể phục vụ 100.000 connection đồng thời. Connection pool, giới hạn file descriptor và năng lực dịch vụ downstream vẫn là các giới hạn thực tế.
+For example, 100,000 virtual threads do not mean a database can serve 100,000 concurrent connections. Connection pools, file descriptor limits, and downstream service capacity remain real-world limits.
 
-## 6. Biểu diễn mỗi tác vụ bằng một virtual thread
+## 6. Representing each task with one virtual thread
 
-Virtual thread được thiết kế để đại diện cho một tác vụ, không phải một worker dùng chung cho nhiều tác vụ như platform thread pool.
+Virtual threads are designed to represent a single task, not a shared worker for multiple tasks like a platform thread pool.
 
-Java 21 cung cấp Executors.newVirtualThreadPerTaskExecutor(). Executor này tạo một virtual thread mới cho mỗi task được submit; nó không phải thread pool có số worker cố định.
+Java 21 provides `Executors.newVirtualThreadPerTaskExecutor()`. This executor creates a new virtual thread for each submitted task; it is not a thread pool with a fixed number of workers.
 
 ~~~java
 try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -156,15 +156,15 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-ExecutorService.close() được gọi tự động khi thoát try và chờ các task đã submit hoàn tất. Vì vậy, cần bảo đảm các task có timeout và khả năng kết thúc phù hợp; nếu một task bị mắc kẹt vô thời hạn, việc đóng executor cũng có thể phải chờ lâu.
+`ExecutorService.close()` is called automatically upon exiting `try` and waits for submitted tasks to complete. Therefore, ensure tasks have timeouts and proper termination capabilities; if a task gets stuck indefinitely, closing the executor can also wait indefinitely.
 
-Không nên tạo pool để tái sử dụng virtual thread. Pool làm mất mô hình một task/một thread và không cần thiết để giảm chi phí OS thread, vì virtual thread vốn được runtime quản lý nhẹ hơn platform thread.
+Do not create pools to reuse virtual threads. Pooling undermines the one-task/one-thread model and is unnecessary for reducing OS thread overhead, since virtual threads are already managed more lightly by the runtime than platform threads.
 
-## 7. Giới hạn tài nguyên bằng backpressure và Semaphore
+## 7. Limiting resources with backpressure and Semaphore
 
-Virtual thread giúp biểu diễn nhiều tác vụ đồng thời, nhưng không làm tăng dung lượng của database, API bên ngoài hoặc một dịch vụ có giới hạn kết nối.
+Virtual threads make it easy to represent many concurrent tasks, but they do not increase the capacity of a database, external API, or connection-limited service.
 
-Nếu dịch vụ downstream chỉ cho phép tối đa 20 request đồng thời, hãy giới hạn riêng tài nguyên đó bằng Semaphore:
+If a downstream service allows at most 20 concurrent requests, limit that resource separately using a `Semaphore`:
 
 ~~~java
 private static final Semaphore API_PERMITS = new Semaphore(20);
@@ -180,84 +180,84 @@ static Result callExternalApi(Request request)
 }
 ~~~
 
-Các virtual thread vượt quá 20 permit có thể chờ trên semaphore. Nếu thao tác chờ hỗ trợ unmount, carrier được giải phóng cho tác vụ khác. Tuy nhiên, những virtual thread đang đợi vẫn còn sống và vẫn giữ dữ liệu của request.
+Virtual threads beyond the 20 permits can wait on the semaphore. If the wait operation supports unmounting, the carrier is freed for other tasks. However, those waiting virtual threads remain alive and still hold the request's data.
 
-Vì vậy cần phân biệt hai giới hạn:
+Therefore, distinguish two limits:
 
-- **Giới hạn tài nguyên downstream:** dùng semaphore, connection pool hoặc rate limiter phù hợp.
-- **Giới hạn số tác vụ được nhận vào hệ thống:** dùng admission control, hàng đợi có giới hạn, từ chối request hoặc backpressure ở tầng tiếp nhận.
+- **Limiting downstream resources:** use semaphores, connection pools, or appropriate rate limiters.
+- **Limiting tasks admitted into the system:** use admission control, bounded queues, request rejection, or backpressure at the intake layer.
 
-Chỉ đặt semaphore bên trong task không giới hạn số virtual thread đã được tạo. Nếu hệ thống tiếp tục nhận request vô hạn rồi tạo virtual thread cho tất cả, hàng đợi các thread đang chờ vẫn có thể làm đầy heap.
+Placing a semaphore inside tasks alone does not limit the number of virtual threads already created. If the system keeps accepting requests without bound and creates virtual threads for all of them, the queue of waiting threads can still fill up the heap.
 
-Nếu đã có JDBC connection pool giới hạn số connection, pool đó thường đã đóng vai trò điều tiết việc truy cập database; không thêm semaphore trùng lặp nếu không có một giới hạn khác cần bảo vệ.
+If a JDBC connection pool already limits the number of connections, that pool usually already throttles database access; do not add a duplicate semaphore unless there is another limit to protect.
 
-## 8. Tách tác vụ I/O-bound và CPU-bound
+## 8. Separating I/O-bound and CPU-bound tasks
 
-Virtual thread phù hợp với nhiều tác vụ chờ I/O như gọi HTTP, đọc socket hoặc truy vấn database. Chúng không làm CPU chạy nhanh hơn và không tạo thêm lõi xử lý.
+Virtual threads are well suited for many I/O-waiting tasks such as HTTP calls, socket reads, or database queries. They do not make the CPU run faster and do not add processing cores.
 
-Với công việc CPU-bound kéo dài như nén dữ liệu, mã hóa hoặc tính toán lớn:
+For prolonged CPU-bound work such as data compression, encryption, or heavy computation:
 
-- Số tác vụ thực thi đồng thời vẫn bị giới hạn bởi số CPU khả dụng.
-- Tạo quá nhiều tác vụ CPU-bound có thể làm tăng tranh chấp CPU, bộ nhớ và chi phí lập lịch.
-- Dùng executor có parallelism được giới hạn theo tài nguyên CPU nếu cần kiểm soát số phép tính đang chạy.
+- Concurrent executing tasks remain limited by available CPUs.
+- Creating too many CPU-bound tasks can increase CPU contention, memory usage, and scheduling overhead.
+- Use an executor with parallelism bounded by CPU resources if you need to control the number of active computations.
 
-Có thể dùng virtual thread để điều phối một request gồm nhiều bước I/O và một bước tính toán, nhưng nên kiểm soát riêng phần tính toán nặng. Đừng kỳ vọng tăng số virtual thread sẽ làm throughput CPU-bound tăng tuyến tính.
+You can use a virtual thread to orchestrate a request composed of multiple I/O steps and a computation step, but control the heavy compute portion separately. Do not expect increasing virtual thread count to scale CPU-bound throughput linearly.
 
-## 9. Đo bộ nhớ và số tác vụ trong môi trường thực tế
+## 9. Measuring memory and task counts in realistic environments
 
-Không có công thức chung để suy ra chính xác số virtual thread tối đa chỉ từ heap size. Hãy đo với workload đại diện, gồm cả thời gian chờ, kích thước request, độ sâu call stack và số object được giữ trong lúc chờ.
+There is no universal formula to derive the exact maximum number of virtual threads from heap size alone. Measure with a representative workload, including wait times, request sizes, call stack depth, and objects retained while waiting.
 
-Các điểm nên quan sát:
+Items to observe:
 
-- Heap used, allocation rate, GC frequency và thời gian GC.
-- Số request đang được xử lý, số request đang chờ và thời gian sống trung bình của mỗi tác vụ.
-- Số kết nối database, socket, file descriptor và lượng buffer đang được giữ.
-- Các ThreadLocal hoặc context object được tạo theo từng virtual thread.
-- Sự kiện virtual thread start/end và lỗi khi submit/unpark.
+- Heap used, allocation rate, GC frequency, and GC pause times.
+- Active requests, waiting requests, and average task lifetime.
+- Database connections, sockets, file descriptors, and retained buffer volume.
+- `ThreadLocal` or context objects created per virtual thread.
+- Virtual thread start/end events and submit/unpark failures.
 
-Java Flight Recorder trong Java 21 có các sự kiện liên quan:
+Java Flight Recorder in Java 21 includes related events:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| jdk.VirtualThreadStart | Virtual thread bắt đầu |
-| jdk.VirtualThreadEnd | Virtual thread kết thúc |
-| jdk.VirtualThreadPinned | Virtual thread bị pin lâu hơn ngưỡng sự kiện |
-| jdk.VirtualThreadSubmitFailed | Không thể submit hoặc unpark virtual thread, thường do thiếu tài nguyên |
+| jdk.VirtualThreadStart | Virtual thread started |
+| jdk.VirtualThreadEnd | Virtual thread ended |
+| jdk.VirtualThreadPinned | Virtual thread pinned longer than the event threshold |
+| jdk.VirtualThreadSubmitFailed | Failed to submit or unpark a virtual thread, typically due to resource exhaustion |
 
-jdk.VirtualThreadStart và jdk.VirtualThreadEnd bị tắt mặc định. jdk.VirtualThreadPinned được bật mặc định với ngưỡng 20 ms trong cấu hình JFR tiêu chuẩn của Java 21.
+`jdk.VirtualThreadStart` and `jdk.VirtualThreadEnd` are disabled by default. `jdk.VirtualThreadPinned` is enabled by default with a 20 ms threshold in Java 21's standard JFR configuration.
 
-Có thể tạo thread dump chứa cả virtual thread bằng:
+You can generate a thread dump containing virtual threads with:
 
 ~~~bash
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ~~~
 
-Dùng thread dump để tìm tác vụ đang chờ, call stack sâu hoặc nhiều thread bị kẹt ở cùng một điểm. Kết hợp JFR và heap/GC metrics để biết bộ nhớ tăng do stack, task context, buffer hay object cache.
+Use thread dumps to find waiting tasks, deep call stacks, or many threads stuck at the same point. Combine JFR and heap/GC metrics to tell whether memory growth comes from stacks, task contexts, buffers, or object caches.
 
-Khi ước lượng năng lực, nên chạy thử theo từng mức tải tăng dần và ghi nhận heap tại trạng thái ổn định. Không dùng một con số “triệu virtual thread” làm cam kết capacity cho mọi ứng dụng.
+When estimating capacity, test across incrementally increasing load levels and record steady-state heap usage. Do not treat a "million virtual threads" figure as a capacity guarantee for every application.
 
-## 10. Lưu ý theo phiên bản runtime
+## 10. Runtime version notes
 
-Một số giới hạn lập lịch phụ thuộc phiên bản JDK đang chạy. Trên Java 21 đến Java 23, virtual thread thực hiện blocking operation trong synchronized block hoặc method có thể bị pin vào carrier, khiến carrier không được giải phóng trong lúc chờ. Điều này có thể làm giảm khả năng phục vụ nhiều tác vụ đồng thời nếu xảy ra thường xuyên và kéo dài.
+Certain scheduling limitations depend on the running JDK version. On Java 21 through Java 23, a virtual thread performing a blocking operation inside a `synchronized` block or method can be pinned to its carrier, preventing the carrier from being released while waiting. This can reduce the ability to serve many concurrent tasks if it happens frequently and lasts long.
 
-Từ Java 24, JEP 491 thay đổi việc quản lý monitor để virtual thread có thể unmount khi blocking bên trong synchronized. Vì vậy, cảnh báo pinning do synchronized là lưu ý cụ thể cho runtime Java 21–23, không phải quy tắc chung cho các JDK mới hơn. Native method và foreign function vẫn có thể giữ virtual thread trên carrier.
+Starting in Java 24, JEP 491 changes monitor management so virtual threads can unmount when blocking inside `synchronized`. Thus, the warning about pinning due to `synchronized` is specific to Java 21–23 runtimes, not a universal rule for newer JDKs. Native methods and foreign functions can still keep a virtual thread on its carrier.
 
-Nếu ứng dụng chạy đúng Java 21, hãy đo pinning bằng JFR và đánh giá những vùng synchronized có blocking kéo dài. Nếu chạy JDK mới hơn, áp dụng hướng dẫn theo tài liệu của đúng phiên bản runtime.
+If the application runs specifically on Java 21, measure pinning with JFR and evaluate `synchronized` regions that have prolonged blocking. If running a newer JDK, apply guidance from the documentation for that exact runtime version.
 
-## 11. Checklist thiết kế hệ thống nhiều virtual thread
+## 11. Checklist for designing high-virtual-thread systems
 
-- [ ] Xem mỗi virtual thread là một tác vụ riêng và tính số tác vụ còn sống, kể cả tác vụ đang chờ.
-- [ ] Không nhân số virtual thread với kích thước native stack của platform thread để ước tính heap.
-- [ ] Kiểm tra độ sâu call stack và dữ liệu mà biến local còn giữ khi tác vụ chờ.
-- [ ] Tránh cache object lớn hoặc đắt tiền trong ThreadLocal nếu mỗi task tạo một virtual thread mới.
-- [ ] Không tạo virtual thread pool; dùng executor một virtual thread cho mỗi task.
-- [ ] Giới hạn tài nguyên downstream bằng semaphore, connection pool hoặc rate limiter.
-- [ ] Đặt admission control/backpressure để không tạo số lượng tác vụ đang chờ vượt quá khả năng bộ nhớ.
-- [ ] Dùng giới hạn parallelism phù hợp cho công việc CPU-bound.
-- [ ] Đo heap, GC, task lifetime, JFR và thread dump dưới tải thực tế.
-- [ ] Kiểm tra hành vi pinning theo đúng phiên bản JDK đang triển khai.
+- [ ] Treat each virtual thread as an individual task and account for live tasks, including waiting tasks.
+- [ ] Do not multiply virtual thread count by platform thread native stack size to estimate heap.
+- [ ] Inspect call stack depth and data retained by local variables while tasks wait.
+- [ ] Avoid caching large or expensive objects in `ThreadLocal` when each task creates a new virtual thread.
+- [ ] Do not create virtual thread pools; use a one-virtual-thread-per-task executor.
+- [ ] Limit downstream resources with semaphores, connection pools, or rate limiters.
+- [ ] Put admission control/backpressure in place to avoid creating more waiting tasks than memory can hold.
+- [ ] Use appropriate parallelism limits for CPU-bound work.
+- [ ] Measure heap, GC, task lifetime, JFR, and thread dumps under realistic load.
+- [ ] Check pinning behavior according to the exact JDK version deployed.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
 - [Java SE 21 API — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html)
@@ -266,4 +266,3 @@ Nếu ứng dụng chạy đúng Java 21, hãy đo pinning bằng JFR và đánh
 - [Java SE 21 API — Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html)
 - [Oracle Java 21 Core Libraries — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491)
-

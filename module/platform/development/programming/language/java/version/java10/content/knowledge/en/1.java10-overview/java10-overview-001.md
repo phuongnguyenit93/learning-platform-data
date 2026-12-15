@@ -1,57 +1,57 @@
-# Vai trò của Java 10 trong ngôn ngữ và thư viện Java hiện đại
+# The Role of Java 10 in the Modern Java Language and Libraries
 
-## 1. Java 10 để lại điều gì cho Java hiện nay?
+## 1. What Did Java 10 Leave for Java Today?
 
-Java 10 phát hành tháng 3/2018, nằm trong nhịp phát hành tính năng sáu tháng một lần. Java 10 không phải phiên bản hỗ trợ dài hạn (LTS); khi xây dựng ứng dụng thực tế, hãy chọn một bản JDK hiện còn được nhà cung cấp hỗ trợ và đáp ứng yêu cầu của dự án. Tuy nhiên, các cải tiến hữu ích xuất hiện từ Java 10 vẫn nằm trong Java hiện đại và thường được dùng trong code Java 17, 21, 25 hoặc mới hơn.
+Java 10 was released in March 2018 as part of the six-month feature release cadence. Java 10 is not a Long-Term Support (LTS) release; when building real-world applications, choose a JDK distribution that is currently vendor-supported and meets your project requirements. However, the useful improvements introduced in Java 10 remain in modern Java and are commonly used in Java 17, 21, 25, or newer code.
 
-Điểm cần hiểu: **vai trò của Java 10 là đưa một số khả năng vào ngôn ngữ, thư viện chuẩn và cách đánh số phiên bản; không có nghĩa ngày nay phải chạy ứng dụng trên JDK 10**.
+Key point to understand: **Java 10's role was to introduce several capabilities into the language, the standard library, and the versioning scheme; it does not mean you must run applications on JDK 10 today**.
 
-| Khả năng xuất hiện ở Java 10 | Giá trị còn áp dụng |
+| Capability introduced in Java 10 | Lasting value |
 | --- | --- |
-| Suy luận kiểu biến cục bộ với `var` (JEP 286) | Giảm lặp lại tên kiểu trong những khai báo ngắn, rõ nghĩa mà vẫn được kiểm tra kiểu khi biên dịch. |
-| `List.copyOf`, `Set.copyOf`, `Map.copyOf` | Tạo bản sao collection không cho thay đổi cấu trúc từ dữ liệu đang có; hữu ích ở ranh giới API và cấu hình. |
-| `Collectors.toUnmodifiableList/Set/Map` | Kết thúc một luồng xử lý Stream bằng collection không cho sửa đổi. |
-| `Optional.orElseThrow()` không đối số | Trích giá trị bắt buộc từ `Optional`, hoặc ném `NoSuchElementException` khi không có giá trị. |
-| Quy ước đánh số phiên bản theo thời gian (JEP 322) | Giải thích các con số phiên bản và lựa chọn bản JDK đang được bảo trì. |
+| Local variable type inference with `var` (JEP 286) | Reduces repetition of type names in short, clear declarations while still preserving compile-time type checking. |
+| `List.copyOf`, `Set.copyOf`, `Map.copyOf` | Creates structurally unmodifiable collection copies from existing data; useful at API and configuration boundaries. |
+| `Collectors.toUnmodifiableList/Set/Map` | Terminates a Stream pipeline with an unmodifiable collection. |
+| Argumentless `Optional.orElseThrow()` | Extracts a required value from an `Optional`, or throws `NoSuchElementException` when no value is present. |
+| Time-based release versioning convention (JEP 322) | Explains version numbers and helps when choosing a maintained JDK distribution. |
 
-Phạm vi của bài là các kiến thức **vẫn có giá trị sử dụng**. Một số API gần giống được đưa ra trước Java 10, như `List.of`/`Set.of`/`Map.of` (Java 9), hoặc sau Java 10, như `Stream.toList()` (Java 16). Cần phân biệt nguồn gốc của chúng để hiểu đúng lịch sử API.
+The scope of this lesson covers knowledge that **still has practical value**. Some similar APIs were introduced before Java 10, such as `List.of`/`Set.of`/`Map.of` (Java 9), or after Java 10, such as `Stream.toList()` (Java 16). Distinguish their origins to understand the API history accurately.
 
-## 2. `var`: suy luận kiểu cục bộ, vẫn là Java định kiểu tĩnh
+## 2. `var`: Local Type Inference, Still Statically Typed Java
 
-### 2.1 Cơ chế
+### 2.1 Mechanism
 
-Trước Java 10, ta thường lặp tên kiểu ở vế trái và vế phải:
+Before Java 10, we often repeated the type name on both the left-hand and right-hand sides:
 
 ~~~java
 Map<String, List<Integer>> groups = new HashMap<String, List<Integer>>();
 ~~~
 
-Từ Java 10 có thể viết (ví dụ khai báo bên trong một phương thức):
+Starting in Java 10, you can write (for example, declared inside a method):
 
 ~~~java
 var groups = new HashMap<String, List<Integer>>();
 ~~~
 
-**Trình biên dịch** suy luận kiểu của `groups` là `HashMap<String, List<Integer>>` ngay tại khai báo. Từ đó Java tiếp tục kiểm tra kiểu chặt chẽ như khi ta viết tên kiểu tường minh. `var` không tạo biến kiểu động, không tương đương `var` trong JavaScript và không làm cho kiểu biến đổi theo giá trị gán sau này.
+**The compiler** infers the type of `groups` as `HashMap<String, List<Integer>>` right at the declaration. From then on, Java continues strict type checking just as if you had written the type name explicitly. `var` does not create a dynamically typed variable, is not equivalent to `var` in JavaScript, and does not allow the type to change based on later assignments.
 
 ~~~java
-var count = 10;          // suy luận int
-count = 20;              // hợp lệ
-// count = "hai mươi";   // lỗi biên dịch: String không gán được cho int
+var count = 10;          // inferred as int
+count = 20;              // valid
+// count = "twenty";     // compile error: String cannot be assigned to int
 
-var name = "Java";       // suy luận String
-name = null;             // hợp lệ về kiểu, dù cần cân nhắc nguy cơ NullPointerException
-// var unknown = null;   // lỗi: không suy luận được kiểu chỉ từ null
+var name = "Java";       // inferred as String
+name = null;             // valid for the type, though NullPointerException risk must be considered
+// var unknown = null;   // error: cannot infer type from null alone
 ~~~
 
-`var` là **tên kiểu được dành riêng** cho các vị trí cú pháp phù hợp, không phải từ khóa tổng quát có thể thay thế mọi tên kiểu.
+`var` is a **reserved type name** for valid syntactic positions, not a general keyword that can replace every type name.
 
-### 2.2 Dùng `var` ở đâu?
+### 2.2 Where Can `var` Be Used?
 
-Có thể dùng `var` cho biến cục bộ có giá trị khởi tạo, biến trong vòng lặp `for` thông thường, phần tử của `for-each` và tài nguyên được khai báo trong `try-with-resources`:
+You can use `var` for local variables with an initializer, variables in a traditional `for` loop, elements in a `for-each` loop, and resources declared in `try-with-resources`:
 
 ~~~java
-var values = List.of("A", "B");  // List.of được giới thiệu từ Java 9
+var values = List.of("A", "B");  // List.of was introduced in Java 9
 
 for (var index = 0; index < values.size(); index++) {
     System.out.println(values.get(index));
@@ -67,43 +67,43 @@ try (var reader = java.nio.file.Files.newBufferedReader(
 }
 ~~~
 
-Đây là **ví dụ cú pháp đặt trong thân phương thức**. Phần `try` cần một tệp `input.txt` tồn tại khi chạy; nó chỉ minh họa phạm vi dùng `var`, không phải chương trình độc lập để chạy ngay.
+This is a **syntax example placed inside a method body**. The `try` block requires an `input.txt` file to exist at runtime; it only illustrates the scope where `var` can be used, not a standalone runnable program.
 
-Các vị trí **không dùng được** `var` bao gồm trường của lớp (field), tham số phương thức thông thường, kiểu trả về của phương thức, khai báo thiếu giá trị khởi tạo, giá trị khởi tạo chỉ là `null` hoặc lambda chưa có kiểu đích:
+Positions where `var` **cannot be used** include class fields, regular method parameters, method return types, declarations without an initializer, initializers that are just `null`, or lambdas without a target type:
 
 ~~~java
-// Những khai báo sau cố ý SAI để minh họa giới hạn:
-// private var id = 1;                 // field: không được
-// public var find() { return 1; }     // kiểu trả về: không được
-// void process(var input) {}          // tham số phương thức: không được
-// var item;                           // thiếu initializer
-// var item = null;                    // không đủ dữ liệu suy luận kiểu
-// var fn = x -> x + 1;                // lambda thiếu target type
+// The following declarations are intentionally INVALID to illustrate the limits:
+// private var id = 1;                 // field: not allowed
+// public var find() { return 1; }     // return type: not allowed
+// void process(var input) {}          // method parameter: not allowed
+// var item;                           // missing initializer
+// var item = null;                    // not enough information to infer type
+// var fn = x -> x + 1;                // lambda lacks target type
 ~~~
 
-Trong Java 11, `var` còn được hỗ trợ ở tham số của **lambda được suy luận kiểu** (JEP 323), nhưng đó là thay đổi của Java 11, không phải Java 10. Chẳng hạn `(var a, var b) -> a + b` chỉ có ý nghĩa khi biểu thức lambda được đặt trong ngữ cảnh có kiểu hàm phù hợp.
+In Java 11, `var` also became supported in parameters of **implicitly typed lambda expressions** (JEP 323), but that is a Java 11 change, not Java 10. For instance, `(var a, var b) -> a + b` only makes sense when the lambda expression is placed in a context with an appropriate functional interface type.
 
-### 2.3 Quy tắc sử dụng để code dễ đọc
+### 2.3 Usage Rules for Readable Code
 
-- Dùng `var` khi vế phải làm kiểu hiển nhiên: `var names = new ArrayList<String>();`, `var input = Files.newBufferedReader(path);`.
-- Dùng kiểu tường minh khi kiểu là thông tin quan trọng để đọc code: `List<String> names = loadNames();` có thể rõ hơn `var names = loadNames();` nếu chưa biết phương thức trả về gì.
-- Không để `var` che khuất một kiểu quá cụ thể: `var items = new ArrayList<String>();` suy luận `ArrayList<String>`, trong khi `List<String> items = new ArrayList<>();` thể hiện rõ ý đồ lập trình theo interface.
-- Chỉ dùng toán tử diamond `<>` khi ngữ cảnh cung cấp đủ kiểu. `var items = new ArrayList<>();` thường suy luận `ArrayList<Object>`, **không** tự suy ra `ArrayList<String>` theo ý định của người viết.
-- Chú ý kiểu literal: `var total = 1;` là `int`, còn `var total = 1L;` là `long`. Chọn kiểu chủ đích khi phép tính cần độ rộng cụ thể.
+- Use `var` when the right-hand side makes the type obvious: `var names = new ArrayList<String>();`, `var input = Files.newBufferedReader(path);`.
+- Use an explicit type when the type is important information for reading the code: `List<String> names = loadNames();` can be clearer than `var names = loadNames();` if you do not already know what the method returns.
+- Do not let `var` obscure an overly concrete type: `var items = new ArrayList<String>();` infers `ArrayList<String>`, whereas `List<String> items = new ArrayList<>();` clearly communicates the intent to program to an interface.
+- Only use the diamond operator `<>` when the context supplies enough type information. `var items = new ArrayList<>();` typically infers `ArrayList<Object>`, **not** `ArrayList<String>` as the author might intend.
+- Pay attention to literal types: `var total = 1;` is `int`, whereas `var total = 1L;` is `long`. Choose the type intentionally when arithmetic requires a specific bit width.
 
-Quy tắc thực tế: **ưu tiên sự rõ ràng tại nơi khai báo hơn việc tiết kiệm vài ký tự**.
+Practical rule: **prioritize clarity at the declaration site over saving a few characters**.
 
-## 3. Bản sao collection không cho sửa đổi: `copyOf`
+## 3. Unmodifiable Collection Copies: `copyOf`
 
-### 3.1 Ba factory method xuất hiện từ Java 10
+### 3.1 Three Factory Methods Introduced in Java 10
 
-- `List.copyOf(Collection<? extends E>)` trả về một `List<E>` không cho thêm, xóa hay thay thế phần tử.
-- `Set.copyOf(Collection<? extends E>)` trả về một `Set<E>` không cho sửa đổi và không có phần tử trùng nhau.
-- `Map.copyOf(Map<? extends K, ? extends V>)` trả về một `Map<K,V>` không cho thêm, xóa hoặc thay đổi ánh xạ key/value.
+- `List.copyOf(Collection<? extends E>)` returns a `List<E>` that does not allow adding, removing, or replacing elements.
+- `Set.copyOf(Collection<? extends E>)` returns an unmodifiable `Set<E>` with no duplicate elements.
+- `Map.copyOf(Map<? extends K, ? extends V>)` returns a `Map<K,V>` that does not allow adding, removing, or modifying key/value mappings.
 
-Điểm chung: dữ liệu đầu vào không được `null` và **không được chứa phần tử `null`**; với `Map`, cả key lẫn value đều không được `null`. Vi phạm thường gây `NullPointerException`. Kết quả không cho thay đổi cấu trúc; thao tác như `add`, `remove` hoặc `put` sẽ bị từ chối, thông thường bằng `UnsupportedOperationException`.
+Common points: the input collection/map must not be `null` and **must not contain `null` elements**; for `Map`, neither keys nor values may be `null`. Violating this typically throws `NullPointerException`. The result is structurally unmodifiable; operations such as `add`, `remove`, or `put` are rejected, typically with `UnsupportedOperationException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> mutable = new ArrayList<>(List.of("red", "blue"));
@@ -115,14 +115,14 @@ mutable.add("green");
 // snapshot.add("yellow"); // UnsupportedOperationException
 ~~~
 
-`List.copyOf` bảo toàn thứ tự duyệt của collection đầu vào. `Set.copyOf` loại phần tử trùng theo quy tắc của `Set`; nếu nhiều phần tử được coi là bằng nhau, phần tử đại diện được chọn không xác định. **Không dựa vào thứ tự duyệt** của `Set.copyOf` hoặc `Map.copyOf` vì API không cam kết thứ tự đó.
+`List.copyOf` preserves the iteration order of the input collection. `Set.copyOf` eliminates duplicates according to `Set` rules; if multiple elements are considered equal, which representative element is kept is unspecified. **Do not rely on the iteration order** of `Set.copyOf` or `Map.copyOf` because the API makes no ordering guarantee.
 
-### 3.2 Khác biệt quan trọng: bản sao và view
+### 3.2 Key Difference: Copy vs. View
 
-`Collections.unmodifiableList(source)` tạo một **view chỉ đọc** nhìn vào danh sách nguồn. Nếu nguồn thay đổi qua tham chiếu khác, view cũng phản ánh thay đổi. Ngược lại, `List.copyOf(source)` tạo một snapshot về thành phần tại thời điểm gọi, nên thay đổi cấu trúc của danh sách nguồn sau đó không xuất hiện trong snapshot.
+`Collections.unmodifiableList(source)` creates a **read-only view** over the source list. If the source changes through another reference, the view reflects those changes as well. By contrast, `List.copyOf(source)` creates a snapshot of the elements at the time of the call, so subsequent structural modifications to the source list do not appear in the snapshot.
 
 ~~~java
-// Ví dụ nằm trong thân phương thức:
+// Example inside a method body:
 var source = new ArrayList<>(List.of("A"));
 var view = Collections.unmodifiableList(source);
 var snapshot = List.copyOf(source);
@@ -132,31 +132,31 @@ System.out.println(view);      // [A, B]
 System.out.println(snapshot);  // [A]
 ~~~
 
-Một chi tiết cần nhớ: **không cho sửa đổi collection không đồng nghĩa với bất biến sâu (deep immutability)**. Nếu các phần tử là đối tượng có thể thay đổi, cả source và snapshot vẫn có thể cùng tham chiếu đến một đối tượng đã đổi trạng thái. Hãy ưu tiên phần tử bất biến, bản sao phòng vệ phù hợp hoặc mô hình dữ liệu bất biến khi cần bất biến từ đầu đến cuối.
+One detail to remember: **an unmodifiable collection does not mean deep immutability**. If the elements are mutable objects, both the source and the snapshot can still reference the same object whose internal state has changed. Prefer immutable elements, appropriate defensive copies, or immutable data models when end-to-end immutability is needed.
 
-Không kiểm tra `source == snapshot` để xác định có sao chép hay không: triển khai được phép tái sử dụng một collection đã không cho sửa đổi. Ý nghĩa hợp đồng của API là tính không thể thay đổi cấu trúc và sự độc lập cần thiết với nguồn có thể sửa đổi, không phải luôn phải tạo đối tượng mới.
+Do not check `source == snapshot` to determine whether copying occurred: implementations are permitted to reuse an already unmodifiable collection. The API contract guarantees structural unmodifiability and the required independence from a mutable source, not that a brand-new object is always allocated.
 
-### 3.3 Trường hợp nên áp dụng
+### 3.3 When to Apply It
 
-- Trả collection từ public API mà không để caller sửa trực tiếp dữ liệu nội bộ.
-- Chốt tập quyền, danh mục hoặc cấu hình sau khi đọc/kiểm tra dữ liệu.
-- Truyền một snapshot của tập đầu vào giữa các lớp, tránh bị tác động khi danh sách gốc tiếp tục được thay đổi.
-- Tạo các giá trị chia sẻ đọc nhiều, cập nhật hiếm, với các phần tử có ngữ nghĩa phù hợp.
+- Returning a collection from a public API without letting callers directly mutate internal data.
+- Freezing sets of permissions, catalogs, or configurations after reading/validating the data.
+- Passing a snapshot of input items between layers to avoid side effects if the original list continues to be modified.
+- Creating shared values that are read frequently and updated rarely, with elements that have appropriate semantics.
 
-Ngược lại, nếu danh sách cần thêm/xóa liên tục, giữ `ArrayList`, `HashSet` hoặc `HashMap` có thể sửa đổi cho phần xử lý đó; chốt snapshot ở ranh giới hợp lý.
+Conversely, if a list needs frequent additions/removals, keep a mutable `ArrayList`, `HashSet`, or `HashMap` for that processing, and take a snapshot at an appropriate boundary.
 
-## 4. Thu kết quả Stream thành collection không cho sửa đổi
+## 4. Collecting Stream Results into Unmodifiable Collections
 
-Java 10 bổ sung trong `java.util.stream.Collectors`:
+Java 10 added the following to `java.util.stream.Collectors`:
 
-| Collector | Kết quả | Lưu ý |
+| Collector | Result | Notes |
 | --- | --- | --- |
-| `Collectors.toUnmodifiableList()` | `List` không sửa đổi, giữ thứ tự gặp phần tử nếu Stream có thứ tự. | Không chấp nhận `null`. |
-| `Collectors.toUnmodifiableSet()` | `Set` không sửa đổi. | Không chấp nhận `null`, loại phần tử trùng, không cam kết thứ tự duyệt. |
-| `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` | `Map` không sửa đổi. | Không chấp nhận key/value `null`; key trùng gây `IllegalStateException`. |
-| `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` | `Map` không sửa đổi và chủ động xử lý key trùng. | Hàm gộp phải phù hợp ngữ nghĩa dữ liệu; kết quả cuối không chứa `null`. |
+| `Collectors.toUnmodifiableList()` | Unmodifiable `List`, preserving encounter order if the Stream is ordered. | Rejects `null`. |
+| `Collectors.toUnmodifiableSet()` | Unmodifiable `Set`. | Rejects `null`, deduplicates elements, does not guarantee iteration order. |
+| `Collectors.toUnmodifiableMap(keyMapper, valueMapper)` | Unmodifiable `Map`. | Rejects `null` keys/values; duplicate keys throw `IllegalStateException`. |
+| `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` | Unmodifiable `Map` that explicitly handles duplicate keys. | The merge function must fit the data semantics; the final result contains no `null`. |
 
-Ví dụ tổng hợp tần suất chuỗi, xử lý key trùng bằng `Integer::sum`:
+Example aggregating string frequencies, handling duplicate keys with `Integer::sum`:
 
 ~~~java
 var counts = List.of("A", "B", "A").stream()
@@ -167,17 +167,17 @@ var counts = List.of("A", "B", "A").stream()
 // counts.get("A") == 2; counts.get("B") == 1
 ~~~
 
-Nếu bỏ `Integer::sum`, dữ liệu chứa hai phần tử `"A"` sẽ khiến overload hai tham số ném `IllegalStateException`. Đừng mặc định `toMap` hay `toUnmodifiableMap` tự quyết định bản ghi nào thắng khi key trùng.
+If `Integer::sum` is omitted, input containing two `"A"` elements causes the two-argument overload to throw `IllegalStateException`. Never assume `toMap` or `toUnmodifiableMap` automatically picks a winner when keys collide.
 
-Phân biệt các API dễ nhầm:
+Distinguish easily confused APIs:
 
-- `Collectors.toList()` **không cam kết** kết quả sửa đổi được hay không; nếu cần chắc chắn không sửa đổi thì dùng `toUnmodifiableList()`.
-- `Stream.toList()` được bổ sung sau đó, từ **Java 16**: trực tiếp trả về danh sách không cho sửa đổi, nhưng có khác biệt về xử lý `null` so với `Collectors.toUnmodifiableList()`. Đừng thay hai API một cách máy móc khi luồng dữ liệu có thể chứa `null`.
-- `List.of(...)` (Java 9) thích hợp khi biết ngay các phần tử lúc tạo; `List.copyOf(existing)` (Java 10) thích hợp khi đã có một collection; `collect(toUnmodifiableList())` thích hợp ở cuối pipeline Stream.
+- `Collectors.toList()` **makes no guarantee** about whether the result is mutable or unmodifiable; if you need guaranteed unmodifiability, use `toUnmodifiableList()`.
+- `Stream.toList()` was added later, in **Java 16**: it directly returns an unmodifiable list, but differs in `null` handling compared to `Collectors.toUnmodifiableList()`. Do not swap the two APIs mechanically when the data stream may contain `null`.
+- `List.of(...)` (Java 9) fits when elements are known at creation time; `List.copyOf(existing)` (Java 10) fits when you already have a collection; `collect(toUnmodifiableList())` fits at the end of a Stream pipeline.
 
-## 5. `Optional.orElseThrow()` không đối số
+## 5. Argumentless `Optional.orElseThrow()`
 
-`Optional<T>` biểu diễn khả năng có hoặc không có giá trị. Từ Java 10, ta có thể gọi trực tiếp `optional.orElseThrow()`:
+`Optional<T>` represents the presence or absence of a value. Since Java 10, you can call `optional.orElseThrow()` directly:
 
 ~~~java
 var first = List.of("java", "api").stream()
@@ -187,21 +187,21 @@ var first = List.of("java", "api").stream()
 // first == "api"
 ~~~
 
-Nếu `Optional` rỗng, phương thức ném `NoSuchElementException`. Điều này phù hợp khi ứng dụng **yêu cầu chắc chắn có dữ liệu** và sự vắng mặt là tình huống bất thường. Nếu thiếu dữ liệu là hợp lệ, dùng `map`/`flatMap`, `ifPresent`, `orElse` hoặc `orElseGet` theo nghiệp vụ thay vì ném lỗi không cần thiết.
+If the `Optional` is empty, the method throws `NoSuchElementException`. This fits when the application **strictly requires a value to be present** and its absence is an exceptional condition. If a missing value is valid, use `map`/`flatMap`, `ifPresent`, `orElse`, or `orElseGet` according to your business logic instead of throwing an unnecessary exception.
 
-Khi cần một lỗi có thông điệp nghiệp vụ, overload nhận supplier được dùng:
+When you need an exception with a business-specific message, use the overload that takes a supplier:
 
 ~~~java
-// Đoạn minh họa trong thân phương thức:
+// Illustrative snippet inside a method body:
 String role = Optional.ofNullable(config.get("role"))
         .orElseThrow(() -> new IllegalArgumentException("Missing role"));
 ~~~
 
-Ở đây `config` được giả định là một `Map<String, String>` đã khai báo. Overload có supplier đã tồn tại trước Java 10; **phần Java 10 bổ sung chính là `orElseThrow()` không đối số**. Đây cũng là lựa chọn có tên diễn đạt rõ ý định hơn `Optional.get()` khi bắt buộc phải lấy giá trị.
+Here `config` is assumed to be an already declared `Map<String, String>`. The supplier overload existed before Java 10; **what Java 10 added is the argumentless `orElseThrow()`**. It is also a name that expresses intent more clearly than `Optional.get()` when a value must be retrieved.
 
-## 6. Ví dụ thực hành tổng hợp — chạy từ Java 10 trở lên
+## 6. Combined Hands-On Example — Runs on Java 10 and Later
 
-Tạo tệp **`Java10RoleDemo.java`** sau. Chương trình chỉ dùng ngôn ngữ và API sẵn có ở Java 10 (cùng một số API cơ bản đã xuất hiện từ trước), nên có thể biên dịch/chạy bằng JDK hiện đại.
+Create the following **`Java10RoleDemo.java`** file. The program uses only language features and APIs available in Java 10 (along with a few basic APIs introduced earlier), so it can be compiled and run on any modern JDK.
 
 ~~~java
 import java.util.ArrayList;
@@ -214,7 +214,7 @@ public class Java10RoleDemo {
         var mutable = new ArrayList<>(List.of("java", "api", "java"));
         var snapshot = List.copyOf(mutable);
 
-        mutable.add("new"); // không thay đổi snapshot
+        mutable.add("new"); // does not modify snapshot
         System.out.println("Snapshot: " + snapshot);
 
         var frequencies = snapshot.stream()
@@ -236,14 +236,14 @@ public class Java10RoleDemo {
 }
 ~~~
 
-Biên dịch và chạy tại thư mục chứa tệp bằng JDK 10+:
+Compile and run from the directory containing the file using JDK 10+:
 
 ~~~bash
 javac Java10RoleDemo.java
 java Java10RoleDemo
 ~~~
 
-Kết quả chuẩn, không phụ thuộc vào thứ tự duyệt `Set` hay `Map`:
+Standard output, independent of `Set` or `Map` iteration order:
 
 ~~~text
 Snapshot: [java, api, java]
@@ -252,72 +252,72 @@ Unique count: 2
 Selected: api
 ~~~
 
-Giải thích theo trình tự:
+Step-by-step explanation:
 
-1. `var` suy luận kiểu các biến cục bộ mà không làm mất tính kiểm tra kiểu khi biên dịch.
-2. `List.copyOf` giữ một snapshot gồm ba phần tử, ngay cả khi `mutable` được thêm `"new"` sau đó.
-3. `Collectors.toUnmodifiableMap` tạo bảng đếm không sửa đổi; `Integer::sum` xử lý từ `"java"` xuất hiện hai lần.
-4. `Set.copyOf` loại trùng, do đó số phần tử duy nhất là 2.
-5. `findFirst().orElseThrow()` lấy `"api"`, hoặc sẽ ném lỗi nếu không tìm được.
+1. `var` infers local variable types without losing compile-time type checking.
+2. `List.copyOf` preserves a three-element snapshot, even after `"new"` is added to `mutable`.
+3. `Collectors.toUnmodifiableMap` builds an unmodifiable frequency map; `Integer::sum` handles `"java"` appearing twice.
+4. `Set.copyOf` removes duplicates, so the unique element count is 2.
+5. `findFirst().orElseThrow()` retrieves `"api"`, or throws an exception if it is not found.
 
-Nếu cần tạo bytecode tương thích với môi trường Java 10 từ JDK mới hơn, có thể sử dụng `javac --release 10 Java10RoleDemo.java` **khi phiên bản `javac` đang dùng hỗ trợ đích `10`**. Tùy chọn `--release` kiểm tra cả API và mức ngôn ngữ của phiên bản đích; chỉ sử dụng cú pháp `var` trong IDE không đủ để chứng minh cả ứng dụng tương thích Java 10 nếu thư viện khác đòi JDK mới hơn.
+If you need to produce bytecode compatible with a Java 10 environment from a newer JDK, you can use `javac --release 10 Java10RoleDemo.java` **when the `javac` version in use supports target `10`**. The `--release` option checks both the APIs and language level of the target release; merely using `var` syntax in an IDE is not enough to prove the whole application is Java 10 compatible if other libraries require a newer JDK.
 
-## 7. Java 10 và cách quản lý phiên bản trong thực tế
+## 7. Java 10 and Versioning in Practice
 
-JEP 322 điều chỉnh sơ đồ phiên bản cho mô hình phát hành theo thời gian. Một chuỗi phiên bản JDK có thể biểu diễn bằng `FEATURE.INTERIM.UPDATE.PATCH` (không nhất thiết in đủ các thành phần bằng 0). Ví dụ về mặt ý nghĩa: `21` là mức phát hành tính năng; `21.0.2` biểu thị một bản cập nhật của nhánh tính năng 21.
+JEP 322 aligned the version scheme with the time-based release model. A JDK version string can be represented as `FEATURE.INTERIM.UPDATE.PATCH` (trailing zero components are not necessarily printed). In terms of meaning: `21` is a feature release level; `21.0.2` indicates an update on the 21 feature branch.
 
-Khi chương trình thật sự cần kiểm tra phiên bản môi trường đang chạy, hãy dùng API có cấu trúc thay vì tách chuỗi `java.version` thủ công:
+When a program genuinely needs to inspect the running environment's version, use the structured API instead of manually splitting the `java.version` string:
 
 ~~~java
 int runningFeature = Runtime.version().feature();
 System.out.println("Running feature version: " + runningFeature);
 ~~~
 
-Đây là đoạn minh họa đặt trong một phương thức; kết quả phụ thuộc JDK đang chạy nên không có một dòng stdout cố định cho mọi máy.
+This snippet is placed inside a method; the output depends on the running JDK, so there is no single fixed stdout line across all machines.
 
-Trong dự án thực tế:
+In real-world projects:
 
-1. **Chọn JDK được hỗ trợ và nhận cập nhật bảo mật** theo nhà cung cấp, thay vì giữ bản Java 10 đã cũ chỉ vì bài học nói về Java 10.
-2. **Tách phiên bản chạy, phiên bản nguồn và đích biên dịch**: dự án dùng JDK mới để build có thể cần `--release` phù hợp nếu phải chạy trên nền tảng cũ; đồng thời xác minh phiên bản của dependencies.
-3. **Phân biệt xuất xứ tính năng**: Java 10 đưa vào `var` cho biến cục bộ và các factory/collector nêu trên; Java 9 có `List.of` và module system; Java 11 mở rộng cú pháp `var` cho lambda; Java 16 bổ sung `Stream.toList()`.
-4. **Ưu tiên đọc Javadoc của JDK mục tiêu** khi đánh giá hành vi API và điều kiện tương thích, thay vì suy đoán từ tên phương thức.
+1. **Choose a supported JDK receiving security updates** from your vendor rather than staying on an outdated Java 10 build just because a lesson discusses Java 10.
+2. **Separate runtime version, source version, and compile target**: a project built with a newer JDK may need an appropriate `--release` flag if it must run on an older platform; also verify the version requirements of dependencies.
+3. **Distinguish feature origins**: Java 10 introduced `var` for local variables and the factories/collectors above; Java 9 introduced `List.of` and the module system; Java 11 extended `var` syntax to lambdas; Java 16 added `Stream.toList()`.
+4. **Prefer reading the target JDK's Javadoc** when evaluating API behavior and compatibility requirements instead of guessing from method names.
 
-Như vậy, phần còn được dùng rộng rãi của Java 10 là **cách viết code rõ hơn, xử lý dữ liệu an toàn hơn ở ranh giới collection, và hiểu đúng vòng đời phiên bản JDK**.
+Thus, the widely used legacy of Java 10 is **cleaner code, safer data handling at collection boundaries, and an accurate understanding of the JDK version lifecycle**.
 
-## 8. Các lỗi và ngộ nhận thường gặp
+## 8. Common Mistakes and Misconceptions
 
-| Ngộ nhận/lỗi | Cách hiểu và xử lý đúng |
+| Misconception/mistake | Accurate understanding and handling |
 | --- | --- |
-| “`var` có thể đổi kiểu trong lúc chạy.” | Kiểu được suy luận ngay khi biên dịch và giữ nguyên; chỉ giá trị tương thích với kiểu đó mới gán được. |
-| “`var` dùng được cho mọi trường, tham số và kiểu trả về.” | Java 10 chỉ hỗ trợ những vị trí cục bộ theo quy tắc ngôn ngữ; chữ `var` không thay thế toàn bộ khai báo kiểu. |
-| “`var list = new ArrayList<>()` chắc chắn là `List<String>`.” | Không có ngữ cảnh xác định `String`: kiểu suy luận thường là `ArrayList<Object>`; viết generic rõ ràng. |
-| “`List.copyOf` là deep copy và làm bất biến mọi phần tử.” | Nó chặn sửa đổi cấu trúc collection, không tự sao chép sâu đối tượng bên trong. |
-| “`Collections.unmodifiableList` luôn là snapshot.” | Đây thường là view phản ánh thay đổi của collection nguồn; dùng `List.copyOf` khi cần snapshot. |
-| “Các `copyOf` chấp nhận `null`.” | Các factory method này từ chối `null` ở đầu vào/phần tử (hoặc key/value), cần làm sạch dữ liệu trước. |
-| “`Set.copyOf` giữ nguyên mọi phần tử và thứ tự duyệt.” | Nó loại phần tử trùng và không cam kết thứ tự; đừng dựa vào thứ tự trong logic. |
-| “`toUnmodifiableMap` tự chọn giá trị khi trùng key.” | Overload không có hàm gộp ném `IllegalStateException`; cung cấp `mergeFunction` nếu cần xử lý trùng. |
-| “`Optional.orElseThrow()` trả về `null` khi thiếu.” | Nó ném `NoSuchElementException`; chọn phương án mặc định hoặc ngoại lệ nghiệp vụ khi thích hợp. |
-| “Cần cài JDK 10 mới được dùng tính năng của Java 10.” | Những tính năng được duy trì ở các bản Java mới; chọn JDK còn được hỗ trợ cho ứng dụng. |
+| “`var` can change type at runtime.” | The type is inferred at compile time and remains fixed; only values compatible with that type can be assigned. |
+| “`var` works for all fields, parameters, and return types.” | Java 10 only supports local positions per language rules; `var` does not replace all type declarations. |
+| “`var list = new ArrayList<>()` is definitely a `List<String>`.” | Without context specifying `String`, the inferred type is usually `ArrayList<Object>`; write generic type arguments explicitly. |
+| “`List.copyOf` performs a deep copy and makes every element immutable.” | It prevents structural modification of the collection, not deep-copying internal objects. |
+| “`Collections.unmodifiableList` is always a snapshot.” | It is typically a view reflecting changes to the source collection; use `List.copyOf` when you need a snapshot. |
+| “The `copyOf` methods accept `null`.” | These factory methods reject `null` inputs/elements (or keys/values); sanitize data beforehand. |
+| “`Set.copyOf` keeps all elements and iteration order.” | It deduplicates elements and does not guarantee order; do not rely on order in logic. |
+| “`toUnmodifiableMap` automatically picks a value on duplicate keys.” | The overload without a merge function throws `IllegalStateException`; provide a `mergeFunction` if duplicates should be handled. |
+| “`Optional.orElseThrow()` returns `null` when empty.” | It throws `NoSuchElementException`; choose a default value or business exception when appropriate. |
+| “You must install JDK 10 to use Java 10 features.” | These features are retained in newer Java releases; choose a currently supported JDK for applications. |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Self-Check
 
-**Câu 1.** Với `var number = 1;`, câu lệnh `number = 1L;` có hợp lệ không?
+**Question 1.** Given `var number = 1;`, is the statement `number = 1L;` valid?
 
-**Đáp án:** Không; `number` suy luận là `int`, không thể gán giá trị `long` cho `int` mà không chuyển kiểu tường minh.
+**Answer:** No; `number` is inferred as `int`, and a `long` value cannot be assigned to `int` without an explicit cast.
 
-**Câu 2.** Tạo `var snapshot = List.copyOf(source);` rồi thêm phần tử vào `source`, `snapshot` có tự tăng kích thước không?
+**Question 2.** If you create `var snapshot = List.copyOf(source);` and then add an element to `source`, does `snapshot` automatically grow in size?
 
-**Đáp án:** Không, khi `source` là collection có thể thay đổi, `snapshot` độc lập đối với thay đổi cấu trúc sau thời điểm sao chép. Nhưng nếu phần tử là đối tượng mutable, trạng thái bên trong phần tử vẫn có thể thay đổi.
+**Answer:** No; when `source` is a mutable collection, `snapshot` is independent of structural changes made after copying. However, if the elements are mutable objects, their internal state can still change.
 
-**Câu 3.** Khi biến Stream thành `Map` mà có hai phần tử cùng key, cần làm gì để có một kết quả có chủ đích?
+**Question 3.** When collecting a Stream into a `Map` where two elements produce the same key, what must you do to get an intentional result?
 
-**Đáp án:** Dùng `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` với quy tắc gộp rõ ràng (như `Integer::sum` cho bài toán đếm); nếu không, overload không có hàm gộp sẽ ném lỗi.
+**Answer:** Use `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` with an explicit merge rule (such as `Integer::sum` for counting); otherwise, the overload without a merge function throws an exception.
 
-**Câu 4.** Vì sao mã Java có `List.of` không tự chứng minh `List.of` là tính năng Java 10?
+**Question 4.** Why does Java code containing `List.of` not by itself prove that `List.of` is a Java 10 feature?
 
-**Đáp án:** `List.of` có từ Java 9; Java 10 đưa vào `List.copyOf` và các collector `toUnmodifiable...`. Cần tách biệt phiên bản giới thiệu từng API.
+**Answer:** `List.of` has existed since Java 9; Java 10 introduced `List.copyOf` and the `toUnmodifiable...` collectors. Keep track of the release version in which each API was introduced.
 
-## 10. Tài liệu chính thống để tra cứu sâu hơn
+## 10. Official Documentation for Further Reference
 
 - [Oracle — Java Language Changes: Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html).
 - [Oracle — Creating Unmodifiable Lists, Sets, and Maps (JDK 25)](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html).
@@ -326,4 +326,4 @@ Như vậy, phần còn được dùng rộng rãi của Java 10 là **cách vi�
 - [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286).
 - [OpenJDK — JEP 322: Time-Based Release Versioning](https://openjdk.org/jeps/322).
 
-Các liên kết được đưa vào để tìm quy định gốc và Javadoc của những API còn sử dụng, không phải danh sách tính năng cũ cần áp dụng lại.
+These links are provided to look up the original specifications and Javadocs for APIs still in use, not as a list of legacy features to re-adopt.

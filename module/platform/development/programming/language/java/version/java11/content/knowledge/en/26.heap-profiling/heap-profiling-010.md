@@ -1,121 +1,121 @@
-# Đối chiếu dữ liệu mẫu với heap, GC và tải ứng dụng — Heap profiling bằng Java 11+
+# Correlating Sample Data with Heap, GC, and Application Load — Heap Profiling in Java 11+
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Khi một Java service có dấu hiệu tăng bộ nhớ hoặc độ trễ, **allocation samples**, **heap usage**, **garbage collection (GC)** và **tải ứng dụng** trả lời các câu hỏi khác nhau. Chỉ nhìn một biểu đồ heap tăng hoặc thấy nhiều allocation events **chưa đủ để kết luận memory leak**.
+When a Java service shows signs of rising memory or latency, **allocation samples**, **heap usage**, **garbage collection (GC)**, and **application load** answer different questions. Looking only at a rising heap chart or seeing many allocation events is **not enough to conclude a memory leak**.
 
-Bài này xây dựng cách đối chiếu bốn nguồn theo **cùng trục thời gian**:
+This lesson builds a method to correlate all four sources along the **same timeline**:
 
-- **Allocation profiling:** thread, class, method hoặc stack trace nào đang cấp phát nhiều object? Các sample chỉ phản ánh các điểm quan sát theo chính sách JFR, không phải bảng kê mọi object.
-- **Heap:** lượng bộ nhớ đã dùng thay đổi thế nào; có giảm sau GC không; đáy heap sau những lần GC tương đương có tăng trong lúc tải ổn định không?
-- **GC:** tần suất thu gom, heap trước/sau GC, thời lượng pause, impact đến CPU/latency ra sao?
-- **Application load:** requests/s, operations/s, concurrency, payload size, response latency p95/p99, retry/error rate và request mix có biến động không?
+- **Allocation profiling:** which threads, classes, methods, or stack traces are allocating many objects? Samples reflect observation points under JFR policy, not an inventory of every object.
+- **Heap:** how does used memory change; does it drop after GC; does the heap floor after comparable GCs climb under steady load?
+- **GC:** what are collection frequency, heap before/after GC, pause duration, and impact on CPU/latency?
+- **Application load:** are requests/s, operations/s, concurrency, payload size, p95/p99 response latency, retry/error rates, and request mix fluctuating?
 
-**Mục tiêu:** phân biệt *tăng allocation do tải* với *allocation regression*, *GC pressure* và *object retention/leak*. Ta dùng **JDK Flight Recorder (JFR)**, public API `jdk.jfr` và `java.lang.management`, cùng JDK Mission Control (JMC), đều còn áp dụng trong JDK hiện hành. Nội dung lập trình tương thích **Java 11+**, không dựa vào API hoặc công cụ legacy.
+**Goal:** distinguish *load-driven allocation growth* from an *allocation regression*, *GC pressure*, and *object retention/leak*. We use **JDK Flight Recorder (JFR)**, public `jdk.jfr` and `java.lang.management` APIs, and JDK Mission Control (JMC), all still applicable in current JDKs. Programming examples are **Java 11+ compatible** and do not rely on legacy APIs or tools.
 
-## 2. Ba phép đo quan trọng không được đánh đồng
+## 2. Three Key Measurements That Must Not Be Equated
 
-### 2.1. Allocation samples đo áp lực tạo object, không phải object còn sống
+### 2.1. Allocation Samples Measure Creation Pressure, Not Live Objects
 
-Một chương trình có thể cấp phát hàng triệu object tạm trong mỗi phút. Sau GC, hầu hết có thể đã chết. Phân tích allocation cho biết **vị trí tạo object và mức độ cấp phát**, nhưng không tự cho biết **object nào vẫn reachable**, vì vậy nó không phải phép đo live heap trực tiếp.
+A program can allocate millions of temporary objects per minute. After GC, most may already be dead. Allocation analysis tells you **where objects are created and how fast**, but does not by itself tell you **which objects remain reachable**, so it is not a direct measure of live heap.
 
-Một sample có thể được gắn với class, thread, stack trace và thông số byte tùy loại event. Không thể khẳng định:
+Depending on the event type, a sample may include class, thread, stack trace, and byte fields. You cannot assert:
 
 ```text
-1 allocation sample == 1 object được tạo.
-1000 samples == 1000 objects còn sống.
+1 allocation sample == 1 object created.
+1000 samples == 1000 live objects.
 sum of any allocationSize fields == exact heap allocated bytes.
 ```
 
-Những khẳng định trên thường sai vì **sampling strategy**, TLAB refill, sample weight và các event khác nhau. Khi cần allocation rate định lượng, phải dùng đúng **mô hình ước lượng** hoặc nguồn đo thực, không chỉ đếm events.
+These assertions are usually false because of **sampling strategies**, TLAB refills, sample weights, and event differences. When you need a quantitative allocation rate, use an appropriate **estimation model** or direct meter rather than merely counting events.
 
-### 2.2. Heap used và live set khác nhau
+### 2.2. Heap Used and Live Set Differ
 
-`MemoryMXBean.getHeapMemoryUsage()` trả một `MemoryUsage` chứa:
+`MemoryMXBean.getHeapMemoryUsage()` returns a `MemoryUsage` containing:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `used` | Bytes heap JVM đang dùng ở thời điểm snapshot |
-| `committed` | Bytes heap JVM đã cam kết, có thể vượt `used` |
-| `max` | Giới hạn heap nếu runtime biết được |
-| `init` | Heap size ban đầu được JVM cấu hình/yêu cầu |
+| `used` | Heap bytes currently used by the JVM at snapshot time |
+| `committed` | Heap bytes committed by the JVM, which may exceed `used` |
+| `max` | Heap limit if known by the runtime |
+| `init` | Initial heap size configured/requested by the JVM |
 
-**`used` không phải số bytes của những object sẽ sống mãi.** Nó chứa cả object có thể được thu hồi tại GC tiếp theo. Heap thường tăng dần khi cấp phát rồi giảm đột ngột khi GC hoàn tất, tạo đường **răng cưa**.
+**`used` is not the byte count of objects that will live forever.** It includes garbage eligible to be reclaimed at the next GC. Heap typically climbs during allocation and drops sharply when GC completes, forming a **sawtooth** curve.
 
-Muốn xem retention, thường phải quan sát các điểm **heap-after-GC** tương đương qua nhiều chu kỳ, kết hợp live-object analysis và đường tham chiếu giữ object. Hai snapshot `used` không cùng vị trí trong chu kỳ GC có thể gây kết luận sai.
+To examine retention, you normally observe comparable **heap-after-GC** points across multiple cycles, combined with live-object analysis and reference chains holding objects. Two `used` snapshots taken at different points within a GC cycle can mislead.
 
-**`committed` không phải live heap**, còn RSS của process cũng không phải chỉ Java heap: metaspace, code cache, native/direct buffers, thread stacks và JNI dùng memory ngoài heap.
+**`committed` is not live heap**, and process RSS is not just the Java heap either: metaspace, code cache, native/direct buffers, thread stacks, and JNI use memory outside the heap.
 
-### 2.3. GC activity có tác động nhưng không tự là lỗi
+### 2.3. GC Activity Has Impact Yet Is Not Automatically a Bug
 
-GC events giúp phân biệt allocation nhanh tạo nhiều garbage tạm với retained heap tăng. Quan sát:
+GC events help distinguish fast allocation creating temporary garbage from growing retained heap. Observe:
 
-- GC count/rate trong mỗi cửa sổ.
-- Heap before/after GC từ sự kiện phù hợp.
-- Pause time, max pause, tỉ lệ thời gian ứng dụng tạm dừng, p95/p99 latency.
-- Collector/phase: young, mixed, full, concurrent... có hợp đồng duration khác nhau.
+- GC count/rate per window.
+- Heap before/after GC from appropriate events.
+- Pause times, max pause, pause-time fraction, p95/p99 latency.
+- Collector/phase: young, mixed, full, concurrent... each has different duration contracts.
 
-**Không cộng mọi GC event duration rồi gọi kết quả là stop-the-world pause.** Concurrent phases có thể mất nhiều wall time mà ứng dụng không bị dừng toàn bộ khoảng đó. Muốn tính pause fraction phải dùng đúng các pause metrics/event fields theo collector.
+**Do not sum all GC event durations and call the total stop-the-world pause time.** Concurrent phases can span considerable wall-clock time without pausing the application for the entire duration. To compute pause fraction, use the collector's proper pause metrics/event fields.
 
-GC nhiều hơn khi requests/s tăng có thể là điều bình thường. Cần chuẩn hóa theo tải và xem tác động tới latency hoặc throughput.
+More frequent GC when requests/s increase can be completely normal. Normalize by load and check impact on latency or throughput.
 
-## 3. Những event hữu ích cho bài Heap profiling
+## 3. Useful Events for Heap Profiling
 
-JFR event types phải được kiểm tra ở **runtime và JFR configuration cụ thể**. Java 11 và những JDK hiện hành hỗ trợ các nhóm dữ liệu sau, nhưng cài đặt bật/tắt mặc định có thể khác theo vendor/version:
+JFR event types must be verified against the **specific runtime and JFR configuration**. Java 11 and modern JDKs support the following data sources, though default enablement varies by vendor/version:
 
-| Tên event / API | Nội dung | Hạn chế |
+| Event / API Name | Contents | Limitations |
 | --- | --- | --- |
-| `jdk.ObjectAllocationInNewTLAB` | Điểm cấp phát liên quan TLAB mới, class/stack/size theo schema | Không ghi mọi object cấp phát trong TLAB |
-| `jdk.ObjectAllocationOutsideTLAB` | Điểm cấp phát ngoài TLAB | Không cộng counts để suy ra tổng objects |
-| `jdk.GarbageCollection` | Sự kiện GC, tên/nhân tố/duration tùy GC | Không dùng tổng duration thay pause |
-| `jdk.GCHeapSummary` | Heap snapshots liên quan trước/sau GC | So đúng GC ID/phase trước–sau |
-| `jdk.CPULoad` | CPU load được lấy mẫu | Recording quá ngắn có thể cho count 0 |
-| `jdk.ThreadAllocationStatistics` | Số liệu cấp phát theo thread theo periodic/chunk settings | Không đại diện mỗi allocation |
-| `jdk.ObjectAllocationSample` nếu được runtime hỗ trợ | Event sampling cấp phát, có thể có `objectClass` và `weight` | Không giả định có trong **mọi Java 11** |
-| `MemoryMXBean` | Heap `used/committed/max` | Snapshot không nhất thiết là sau GC |
-| `GarbageCollectorMXBean` | GC collection count/time tùy runtime | Không thay thế JFR pause attribution |
-| Application metrics/custom JFR event | RPS, operations, phase, payload, p95 | Có mẫu số/dải thời gian và cardinality rõ |
+| `jdk.ObjectAllocationInNewTLAB` | Allocation point tied to a new TLAB, class/stack/size per schema | Does not record every object allocated inside the TLAB |
+| `jdk.ObjectAllocationOutsideTLAB` | Allocation point outside TLAB | Do not sum counts to infer total objects |
+| `jdk.GarbageCollection` | GC event, name/cause/duration depending on GC | Do not use total duration as pause time |
+| `jdk.GCHeapSummary` | Heap snapshots around before/after GC | Match by GC ID and before–after phase |
+| `jdk.CPULoad` | Sampled CPU load | Very short recordings may have count 0 |
+| `jdk.ThreadAllocationStatistics` | Per-thread allocation figures per periodic/chunk settings | Does not represent every allocation |
+| `jdk.ObjectAllocationSample` if supported by runtime | Sampled allocation event, may have `objectClass` and `weight` | Do not assume present in **every Java 11** |
+| `MemoryMXBean` | Heap `used/committed/max` | Snapshot is not necessarily post-GC |
+| `GarbageCollectorMXBean` | GC collection count/time depending on runtime | Does not replace JFR pause attribution |
+| Application metrics/custom JFR events | RPS, operations, phases, payloads, p95 | Provide explicit denominators, intervals, and cardinality |
 
-### 3.1. TLAB sampling khác `ObjectAllocationSample`
+### 3.1. TLAB Sampling Differs from `ObjectAllocationSample`
 
-Với hai event `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB`, một event được ghi tại **điểm quan sát cấp phát** theo cơ chế JVM. Một TLAB có thể chứa nhiều allocations, do đó một event không tương ứng mọi object.
+With `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB`, an event is recorded at an **allocation observation point** per JVM mechanics. A single TLAB can hold many allocations, so one event does not correspond to every object.
 
-Trên JDK có `jdk.ObjectAllocationSample`, trường `weight` là **trọng số tương đối của sample**; việc tổng hợp các weight theo class/thread/stack có thể dùng để ước lượng áp lực cấp phát theo mô hình của event đó. Đừng trộn `weight` với `allocationSize` hoặc `tlabSize` từ loại event khác như thể cùng ngữ nghĩa.
+On JDKs with `jdk.ObjectAllocationSample`, the `weight` field is a **relative sample weight**; summing weights by class/thread/stack can estimate allocation pressure under that event's model. Do not mix `weight` with `allocationSize` or `tlabSize` from other event types as if they shared identical semantics.
 
-**Tính tương thích:** không khẳng định `jdk.ObjectAllocationSample` chắc chắn tồn tại với một schema cụ thể trên tất cả JDK 11, vendor và bản update. Kiểm tra event types thực tế bằng `FlightRecorder.getFlightRecorder().getEventTypes()` hoặc metadata/summary file rồi mới sử dụng. Demo Java 11 ở phần sau dùng **hai event TLAB**, được kiểm thử đầy đủ.
+**Compatibility:** never assert `jdk.ObjectAllocationSample` definitely exists with a specific schema across all Java 11 vendors and updates. Inspect actual event types via `FlightRecorder.getFlightRecorder().getEventTypes()` or file metadata/summary before using. The Java 11 demo below uses **the two TLAB events**, verified thoroughly.
 
-### 3.2. Không có event không có nghĩa hiện tượng không xảy ra
+### 3.2. Absence of Events Does Not Mean the Phenomenon Did Not Occur
 
-Một recording rất ngắn có thể không có `jdk.CPULoad` vì sampling period. Một phase ít allocations có thể không có allocation sample. Điều đó **không chứng minh CPU idle hoặc không có allocation**.
+A very short recording may have zero `jdk.CPULoad` events due to its sampling period. A phase with few allocations may have zero allocation samples. That **does not prove CPU was idle or zero allocations occurred**.
 
-Trước khi kết luận cần hỏi:
+Before concluding, ask:
 
-1. Event type đã có trên runtime chưa?
-2. Recording thực sự đang chạy trong cửa sổ quan sát không?
-3. Event được bật với `enabled=true` và threshold/period phù hợp không?
-4. Có filter sai loại event, thread, category hoặc timestamp không?
-5. Workload có đủ dài và tạo đủ hoạt động để mẫu có ý nghĩa không?
+1. Does the event type exist on this runtime?
+2. Was the recording actually running during the observation window?
+3. Was the event enabled with `enabled=true` and an appropriate threshold/period?
+4. Were events misfiltered by type, thread, category, or timestamp?
+5. Was the workload long and active enough for meaningful samples?
 
-## 4. Đối chiếu theo cùng trục thời gian
+## 4. Correlating Along the Same Timeline
 
-Một cách nhìn phù hợp là chia thời gian thành các **cửa sổ có nhãn**, chẳng hạn baseline, warm-up, load ramp, steady high load, recovery:
+A solid approach is dividing time into **labeled windows**, such as baseline, warm-up, load ramp, steady high load, and recovery:
 
 ```text
 Timeline:      T0         T1          T2          T3
                |----------|-----------|-----------|
 Application    baseline   ramp-up     high load   recovery
-RPS            thấp       tăng        cao         giảm
+RPS            low        rising      high        falling
 Alloc samples  . .        .::::       ::::::::    . .
 Heap used      /\/\       /\/\/\      /\/\/\/\/\  /\/
 GC events      |          ||          ||||        |
 p95 latency    30 ms      35 ms       60 ms       30 ms
 ```
 
-Đây là **dữ liệu minh họa**, không phải kết quả benchmark thực. Trên một timeline, ta có thể kiểm tra GC/heap changes có xảy ra trong chính cửa sổ tải cao hay không.
+This is **illustrative data**, not real benchmark output. On a single timeline, we can check whether GC/heap changes occurred within the same high-load window.
 
-### 4.1. Các phép tính nên dùng
+### 4.1. Recommended Calculations
 
-Giả sử một cửa sổ dài `T` giây:
+Suppose a window lasts `T` seconds:
 
 ```text
 Throughput                 = completedOperations / T
@@ -125,48 +125,48 @@ GCs/minute                 = GCCount * 60 / T
 GC pause fraction          = sumOfMeasuredStopTheWorldPauses / T
 ```
 
-Đơn vị của mẫu số phải nhất quán. Số byte có nguồn sampling phải ghi là **estimated** và được tính theo weight/model phù hợp, không thay bằng `sampleCount * kích_thước_giả_định`. Khi tính bytes per request phải phân biệt request accepted/completed/retried và các loại payload.
+Denominator units must stay consistent. Byte figures derived from sampling must be labeled **estimated** and computed with an appropriate weight/model—never by substituting `sampleCount * assumed_size`. When computing bytes per request, distinguish accepted, completed, and retried requests as well as payload types.
 
-### 4.2. So cửa sổ tương đương mới đáng tin
+### 4.2. Only Comparable Windows Are Trustworthy
 
-Một hệ thống đang xử lý 50 requests/s không thể so nguyên tổng allocation bytes/s với hệ thống đang xử lý 500 requests/s rồi tuyên bố regression. Cần giữ tương đương về:
+A system serving 50 requests/s cannot have its raw allocation bytes/s compared directly against 500 requests/s and declared a regression. Keep equivalent:
 
 - JDK version/vendor, heap size, GC algorithm.
-- JFR event enablement, period, threshold, stack trace và cách ước lượng bytes.
-- Duration của cửa sổ, warm-up/JIT state.
-- Request mix, payload size, concurrency, traffic, retry.
-- SLO: p95/p99 latency, error/timeout rate.
+- JFR event enablement, period, threshold, stack traces, and byte estimation method.
+- Window duration, warm-up/JIT state.
+- Request mix, payload size, concurrency, traffic, retries.
+- SLOs: p95/p99 latency, error/timeout rates.
 
-Nếu khác biệt là chủ ý, phải **ghi rõ** và chuẩn hóa theo operation phù hợp.
+If differences are intentional, **document them explicitly** and normalize per operation appropriately.
 
-### 4.3. Dùng timestamps chính xác nhưng tránh giả quan hệ nhân quả
+### 4.3. Use Accurate Timestamps Without Assuming Causation
 
-JFR events có `Instant`; app metrics nên có timezone/clock offset rõ. Khi phân tích nhiều process, cần xử lý clock synchronization và timezone.
+JFR events carry `Instant`; application metrics should specify timezone/clock offsets clearly. When analyzing multiple processes, account for clock synchronization and timezones.
 
-Cùng một thời điểm GC tăng, p95 tăng và allocation tăng **là tương quan**, chưa tự chứng minh cái nào gây cái nào. Nên đặt giả thuyết, xem stack traces, thêm metrics và thực hiện thay đổi có kiểm soát.
+Simultaneous increases in GC, p95, and allocation **show correlation**, not which caused which. Formulate hypotheses, inspect stack traces, add metrics, and test controlled changes.
 
-## 5. Phân biệt áp lực cấp phát và giữ lại đối tượng
+## 5. Distinguishing Allocation Pressure from Object Retention
 
-| Hiện tượng | Allocation rate | Heap sau GC | GC / tải | Cách hiểu sơ bộ |
+| Phenomenon | Allocation Rate | Post-GC Heap | GC / Load | Initial Interpretation |
 | --- | --- | --- | --- | --- |
-| Traffic tăng bình thường | Tăng theo RPS | Phẳng | GC tăng cùng operations | Nhiều object tạm, chưa phải leak |
-| Regression sau deploy | Bytes/op tăng dù RPS ổn | Có thể phẳng | GC/CPU tăng | Code tạo object không cần thiết |
-| Retention/cache không giới hạn | Có thể tăng hoặc không | Đáy heap tăng dần | Old/mixed collections nặng hơn | Cần tìm retaining path |
-| Warm-up cache hợp lệ | Cao lúc đầu | Tăng rồi ổn định | GC thay đổi theo khởi động | Không gọi leak nếu cache có giới hạn |
-| CPU hoặc I/O bottleneck | Có thể không đổi | Phẳng | p95 tăng | Cần xem CPU, locks, network, downstream |
-| RSS tăng mà heap phẳng | Có thể không đổi | Phẳng | GC tương đối ổn | Kiểm tra native/off-heap memory |
+| Normal traffic increase | Scales with RPS | Flat | GC scales with operations | Temporary objects, not a leak |
+| Post-deploy regression | Bytes/op rises at steady RPS | May stay flat | GC/CPU rises | Code creating unnecessary objects |
+| Unbounded retention/cache | May rise or not | Heap floor climbs steadily | Old/mixed collections worsen | Find retaining path |
+| Valid cache warm-up | High initially | Rises then stabilizes | GC shifts during startup | Not a leak if cache is bounded |
+| CPU or I/O bottleneck | May stay unchanged | Flat | p95 rises | Check CPU, locks, network, downstream |
+| RSS rises while heap stays flat | May stay unchanged | Flat | GC fairly steady | Check native/off-heap memory |
 
-**Không tự chẩn đoán memory leak** chỉ từ số sample, heap peak hay GC count. Dấu hiệu retention mạnh hơn là **heap-after-GC liên tục tăng** trong các điều kiện so sánh hợp lý, sau đó được xác nhận bằng live objects và references.
+**Do not diagnose a memory leak** solely from sample counts, heap peaks, or GC counts. A stronger retention signal is **steadily rising heap-after-GC** under valid comparable conditions, then confirmed via live objects and references.
 
-### 5.1. Vì sao một heap snapshot chưa đủ?
+### 5.1. Why One Heap Snapshot Is Insufficient
 
-Giả sử `heapUsedAfter` cuối phase tăng. Điều đó có thể do chưa xảy ra GC, do cache warm-up hợp lệ, hoặc do object vẫn được giữ lại. Phải nhìn chuỗi các GC phù hợp và trạng thái load.
+Suppose `heapUsedAfter` at the end of a phase rises. That could be because GC had not occurred yet, because of valid cache warm-up, or because objects remained retained. You must inspect a sequence of appropriate GCs and load states.
 
-Với collectors concurrent, ranh giới trước/sau GC cũng phức tạp. Không tự ép `System.gc()` trong production chỉ để nhận một mốc “sau GC”, vì full/old GC hoặc heap statistics có thể gây pause và phá dữ liệu độ trễ đang muốn đo.
+With concurrent collectors, before/after GC boundaries are also subtle. Never force `System.gc()` in production just to obtain a "post-GC" reading, because a full/old GC or heap census can cause pauses and ruin the latency data you are trying to measure.
 
-## 6. Chuẩn bị JFR recording để thu dữ liệu
+## 6. Preparing a JFR Recording to Collect Data
 
-Một lệnh `jcmd` minh họa cho JVM đang chạy:
+An illustrative `jcmd` workflow for a running JVM:
 
 ```bash
 jcmd -l
@@ -174,9 +174,9 @@ jcmd 12345 JFR.start name=heapcheck settings=profile duration=120s filename=heap
 jcmd 12345 JFR.check
 ```
 
-Thay PID `12345` bằng PID thật; đường dẫn `filename` tương đối được diễn giải theo môi trường process đích. Trong container cần xác nhận PID namespace, disk mounts, quyền file.
+Replace PID `12345` with the real PID; relative `filename` paths resolve in the target process's environment. Inside containers, verify PID namespaces, disk mounts, and file permissions.
 
-Khi recording xong:
+Once the recording completes:
 
 ```bash
 jfr summary heapcheck.jfr
@@ -184,13 +184,13 @@ jfr metadata heapcheck.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary heapcheck.jfr
 ```
 
-`profile.jfc` thường bật nhiều dữ liệu hơn `default.jfc` và overhead có thể lớn hơn. Bật **có thời hạn**, theo dõi file size, chi phí sampling và tính nhạy cảm của thông tin. Đừng tự bật heap statistics/old-object analysis nặng trên hệ thống latency-sensitive khi chưa hiểu overhead.
+`profile.jfc` usually enables more data than `default.jfc` and can incur higher overhead. Enable **for a bounded duration**, monitoring file size, sampling cost, and data sensitivity. Never turn on heavy heap statistics/old-object analysis on latency-sensitive systems without understanding the overhead.
 
-### 6.1. Bật event cụ thể qua Java API
+### 6.1. Enabling Specific Events via the Java API
 
 ```java
-// Snippet minh họa, phải import Recording và Configuration.
-// Mục 8 có chương trình đầy đủ start/stop/dump.
+// Illustrative snippet; requires importing Recording and Configuration.
+// Section 8 has the complete start/stop/dump program.
 Recording r = new Recording(Configuration.getConfiguration("profile"));
 r.enable("jdk.ObjectAllocationInNewTLAB").withStackTrace();
 r.enable("jdk.ObjectAllocationOutsideTLAB").withStackTrace();
@@ -199,11 +199,11 @@ r.enable("jdk.GarbageCollection");
 r.enable("jdk.CPULoad");
 ```
 
-Không phải mọi JFR event type đều có schema/cấu hình mặc định bất biến. Một bản JDK mới có thể ưu tiên `jdk.ObjectAllocationSample` với trọng số khác. Luôn kiểm tra metadata runtime, không gộp mọi type có prefix `jdk.ObjectAllocation` vào một count định lượng.
+Not every JFR event type has an immutable schema or default setting. Newer JDKs may favor `jdk.ObjectAllocationSample` with different weights. Always inspect runtime metadata rather than lumping every `jdk.ObjectAllocation*` event into one quantitative count.
 
-## 7. Custom JFR marker gắn tải ứng dụng vào sampling timeline
+## 7. Custom JFR Markers Tying Application Load to the Sampling Timeline
 
-Để phân đoạn dữ liệu JFR có ý nghĩa, ta phát một custom event kéo dài suốt workload:
+To segment JFR data meaningfully, emit a custom event spanning each workload phase:
 
 ```java
 @Name("lesson.LoadPhase")
@@ -221,33 +221,33 @@ public static class LoadPhase extends Event {
 }
 ```
 
-Đây là **snippet nested class**, chương trình đầy đủ có imports.
+This is a **nested-class snippet**; the full program includes imports.
 
-Các fields được hiểu chính xác:
+Exact meaning of fields:
 
-| Field | Ý nghĩa | Không phải |
+| Field | Meaning | What It Is Not |
 | --- | --- | --- |
-| `phase` | Baseline/transient/retained, phân loại cửa sổ | Timestamp tuyệt đối |
-| `operations` | Số hoạt động do code đếm | Số object JVM tạo |
-| `requestedPayloadBytes` | Tổng kích thước payload của mảng mà code chủ ý yêu cầu | Số bytes JVM thực tế cấp phát chính xác |
-| `heapUsedBefore/After` | Snapshot `MemoryMXBean` tại đầu/cuối phase | Heap after full GC |
-| `gcCountBefore/After` | Tổng GC count từ management beans được hỗ trợ | Tổng pause time |
-| `retainedArrays` | Mảng cố tình còn strong reference trong demo | Toàn bộ live objects trong JVM |
+| `phase` | Baseline/transient/retained, window classification | Absolute timestamp |
+| `operations` | Operations counted by code | Number of JVM objects created |
+| `requestedPayloadBytes` | Total array payload size intentionally requested by code | Exact bytes actually allocated by the JVM |
+| `heapUsedBefore/After` | `MemoryMXBean` snapshot at phase start/end | Heap after full GC |
+| `gcCountBefore/After` | Total GC count from supported management beans | Total pause time |
+| `retainedArrays` | Arrays intentionally held via strong refs in the demo | Total live objects in the JVM |
 
-Dùng `begin()/end()` cho phase marker. Khi đọc lại `RecordedEvent.getStartTime()/getEndTime()`, có thể gán những allocation events có timestamp thuộc khoảng đó vào phase. Không để giá trị status/text có cardinality rất lớn hoặc bí mật người dùng trong custom events.
+Use `begin()`/`end()` for phase markers. When reading `RecordedEvent.getStartTime()`/`getEndTime()`, allocation events whose timestamps fall inside that window can be assigned to the phase. Never put high-cardinality status/text values or user secrets into custom events.
 
-## 8. Chương trình Java 11 hoàn chỉnh: transient vs retained và tương quan với GC
+## 8. Complete Java 11 Program: Transient vs Retained and GC Correlation
 
-Demo sau hoàn toàn chạy được trên JDK 11+ có JFR, không cần network hay dependency ngoài JDK.
+The demo below runs fully on JDK 11+ with JFR, requiring no network or external dependencies.
 
-- Phase **transient**: tạo **24.000 mảng 4.096 byte**, không giữ lâu phần lớn dữ liệu.
-- Phase **retained**: tạo **512 mảng 8.192 byte**, giữ **256** trong một `List` static.
-- Ghi snapshot heap/GC và số operations ở từng phase.
-- Đọc JFR và assert 2 phase markers đúng tên, đúng field, đúng thứ tự.
-- Đếm hai loại TLAB-related events **riêng biệt với `ObjectAllocationSample`** trong từng phase.
-- Đếm GC và GCHeapSummary events; **không yêu cầu số sample/GC chính xác** giữa các runtime.
+- **transient** phase: creates **24,000 4,096-byte arrays**, retaining almost none long-term.
+- **retained** phase: creates **512 8,192-byte arrays**, keeping **256** in a static `List`.
+- Records heap/GC snapshots and operation counts per phase.
+- Reads JFR and asserts 2 phase markers with expected names, fields, and ordering.
+- Counts both TLAB-related event types **separately from `ObjectAllocationSample`** per phase.
+- Counts GC and `GCHeapSummary` events; **does not require exact sample/GC counts** across runtimes.
 
-### 8.1. Tạo file `HeapLoadCorrelationDemo.java`
+### 8.1. Create File `HeapLoadCorrelationDemo.java`
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -442,7 +442,7 @@ public class HeapLoadCorrelationDemo {
 }
 ```
 
-### 8.2. Cách biên dịch/chạy
+### 8.2. How to Compile/Run
 
 Linux/macOS:
 
@@ -462,11 +462,11 @@ java -Xms32m -Xmx64m HeapLoadCorrelationDemo .\jfr-heap-output
 jfr summary .\jfr-heap-output\heap-load.jfr
 ```
 
-`-Xms32m -Xmx64m` là **cấu hình phòng lab** để kích thích GC, không phải heap size đề xuất cho production. Chương trình không gọi `System.gc()` vì ép GC làm thay đổi dữ liệu thời gian đang cần quan sát.
+`-Xms32m -Xmx64m` is a **lab configuration** to stimulate GC, not a recommended heap size for production. The program avoids `System.gc()` because forcing GC distorts the timing data being observed.
 
-### 8.3. Stdout đã kiểm thử
+### 8.3. Tested Stdout
 
-**Tám dòng đầu là các assertions về tính đúng của fixture:**
+**The first eight lines assert fixture correctness:**
 
 ```text
 phase markers: 2
@@ -479,7 +479,7 @@ retained arrays held: 256
 JFR file nonempty: true
 ```
 
-**Bốn dòng sau có số đếm phụ thuộc runtime. Một lần chạy thực tế:**
+**The next four lines have runtime-dependent counts. One actual run:**
 
 ```text
 TLAB-related samples during transient phase: 329
@@ -488,24 +488,24 @@ GC events: 7
 GC heap summary events: 14
 ```
 
-**Không hardcode 329/12/7/14** làm expected output mỗi lần chạy. Các con số đó có thể đổi khi JDK/vendor, GC, heap size, tốc độ CPU, JIT, TLAB hoặc scheduling thay đổi. Đo chính xác cần dùng methodology và thời lượng đủ dài.
+**Do not hardcode 329/12/7/14** as expected outputs across runs. Those counts can change with JDK/vendor, GC, heap size, CPU speed, JIT, TLABs, or scheduling. Accurate measurement requires proper methodology and sufficient duration.
 
-`jfr summary` trong một lần chạy nhận diện `lesson.LoadPhase` có 2 events, `jdk.GarbageCollection` có 7 events, `jdk.GCHeapSummary` có 14 events và nhiều TLAB-related samples. Số `jdk.CPULoad` có thể **0** ở một recording rất ngắn; không được diễn giải là CPU idle.
+`jfr summary` in one run identified 2 `lesson.LoadPhase` events, 7 `jdk.GarbageCollection` events, 14 `jdk.GCHeapSummary` events, and multiple TLAB-related samples. `jdk.CPULoad` count can be **0** in a very short recording; never interpret that as an idle CPU.
 
-### 8.4. Ý nghĩa của chương trình
+### 8.4. Meaning of the Program
 
-- `phase markers: 2`: file chứa cả cửa sổ transient và retained.
-- `payload plan correct`: các field ứng dụng chứa đúng `24000*4096` và `512*8192` **payload bytes đã yêu cầu**; chưa tính object headers/allocations phụ.
-- `retained arrays held: 256`: strong references trong static List còn giữ 256 mảng, không khẳng định đây là toàn bộ JVM live heap.
-- `heap snapshots valid`: số heap used lấy từ MemoryMXBean hợp lệ, nhưng test **không assert heapUsedAfter > heapUsedBefore**, vì GC có thể xảy ra xen giữa.
-- Hai sample counts là **số event thuộc hai loại TLAB được lọc theo timestamp phase**. Chúng không là tổng số object/bytes.
-- GC counts cho biết trong recording có hoạt động GC. Muốn phân tích pause cần xem chính những pause metrics, chứ không cộng tùy tiện event durations.
+- `phase markers: 2`: the file contains both transient and retained windows.
+- `payload plan correct`: application fields hold the exact `24000*4096` and `512*8192` **requested payload bytes**, excluding object headers and auxiliary allocations.
+- `retained arrays held: 256`: strong references in the static `List` still retain 256 arrays; this does not claim to be the entire JVM live heap.
+- `heap snapshots valid`: `heapUsed` from `MemoryMXBean` is valid, yet the test **does not assert `heapUsedAfter > heapUsedBefore`**, because GC may occur in between.
+- The two sample counts are **counts of events of the two TLAB types filtered by phase timestamps**. They are not total object/byte counts.
+- GC counts indicate GC activity occurred during the recording. To analyze pauses, inspect actual pause metrics rather than arbitrarily summing event durations.
 
-Trong source, `lastTransient` là tham chiếu volatile đến mảng mới gần nhất để công việc cấp phát hiện diện rõ trong demo; `RETAINED` giữ các mảng mạnh qua phase. Không lấy kỹ thuật tạo tải này làm mẫu code ứng dụng thực tế.
+In source, `lastTransient` is a volatile reference to the latest array so allocation work remains observable in the demo; `RETAINED` strongly holds arrays across phases. Do not adopt this load-generation trick as real application code.
 
-## 9. Đọc file JFR và tương quan trong JDK Mission Control
+## 9. Reading JFR Files and Correlating in JDK Mission Control
 
-Sau khi có `heap-load.jfr`, dùng CLI:
+Once `heap-load.jfr` exists, use the CLI:
 
 ```bash
 jfr summary jfr-heap-output/heap-load.jfr
@@ -515,23 +515,23 @@ jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary jfr-heap-output/heap-
 jfr print --events jdk.ObjectAllocationInNewTLAB,jdk.ObjectAllocationOutsideTLAB jfr-heap-output/heap-load.jfr
 ```
 
-`jfr summary` hiển thị event type counts và kích thước, `jfr metadata` cho biết schema thực tế; `jfr print --events` hữu ích để đọc một tập event hẹp. Không xuất toàn bộ .jfr của production vào console vì có thể chứa stack trace, đường dẫn, dữ liệu nhạy cảm.
+`jfr summary` shows event type counts and sizes; `jfr metadata` reveals the actual schema; `jfr print --events` helps inspect a narrow set of events. Do not dump entire production `.jfr` files to the console, as they may contain stack traces, paths, and sensitive data.
 
-Trong JMC (tên tab có thể thay đổi theo phiên bản):
+In JMC (tab names may vary by version):
 
-1. Mở file `.jfr` và tìm nhóm **Memory / Allocations** (hoặc Event Browser).
-2. Xem top classes, threads, allocation stack traces và loại sampling.
-3. Xem **Memory / Garbage Collections**, GC pause và heap usage before/after.
-4. Nếu recording đủ dài, so CPU load/CPU method samples.
-5. Đặt giai đoạn load của ứng dụng và các operation/request metrics lên cùng timeline.
-6. So baseline/peak/recovery theo traffic mix, không so hai cửa sổ khác độ dài và gọi đó là regression.
+1. Open the `.jfr` file and locate **Memory / Allocations** (or Event Browser).
+2. Inspect top classes, threads, allocation stack traces, and sampling types.
+3. Inspect **Memory / Garbage Collections**, GC pauses, and heap usage before/after.
+4. If the recording is long enough, compare CPU load/CPU method samples.
+5. Place application load phases and operation/request metrics on the same timeline.
+6. Compare baseline/peak/recovery with traffic mix; never compare two windows of different lengths and call the difference a regression.
 
-### 9.1. Tránh đọc sai schema event
+### 9.1. Avoiding Misreading Event Schemas
 
-Khi hỗ trợ nhiều JDK:
+When supporting multiple JDKs:
 
 ```java
-// Snippet: biến RecordedEvent event đã được đọc từ file.
+// Snippet: RecordedEvent event was read from the file.
 if (event.hasField("objectClass")) {
     jdk.jfr.consumer.RecordedClass clazz =
             event.getClass("objectClass");
@@ -541,142 +541,142 @@ if (event.hasField("objectClass")) {
 }
 if (event.hasField("weight")) {
     long sampleWeight = event.getLong("weight");
-    // Diễn giải theo đúng loại event và sampling model.
+    // Interpret according to the exact event type and sampling model.
 }
 ```
 
-Đây là **mã minh họa, không độc lập**. `hasField`/`getFields` là cách kiểm tra an toàn khi event schema có thể khác. Không lấy `weight` của `ObjectAllocationSample` để cộng với `allocationSize` của TLAB event.
+This is **illustrative code, not standalone**. `hasField`/`getFields` provides safe inspection when event schemas may differ. Never add `weight` from `ObjectAllocationSample` to `allocationSize` from a TLAB event.
 
-Với file lớn, tránh `RecordingFile.readAllEvents` vì nó tạo List giữ toàn bộ events; thay bằng `RecordingFile.hasMoreEvents()/readEvent()` trong vòng lặp để tổng hợp theo bucket và giải phóng memory.
+For large files, avoid `RecordingFile.readAllEvents` because it builds a `List` retaining every event; instead loop with `RecordingFile.hasMoreEvents()/readEvent()` to aggregate into buckets and free memory.
 
-## 10. Cách đọc các tình huống điển hình
+## 10. Interpreting Typical Scenarios
 
-### 10.1. Traffic cao, allocation và GC tăng, heap sau GC ổn định
+### 10.1. High Traffic, Rising Allocation and GC, Stable Post-GC Heap
 
-Đây có thể là **allocation pressure theo tải** chứ không phải leak. Xem bytes/request, top allocation stacks và GC pauses so với latency budget. Nếu code có nhiều copy/buffer tạm, tối ưu sau khi profiling xác định điểm nóng; đừng đổi collector trước khi có bằng chứng.
+This may simply be **load-proportional allocation pressure**, not a leak. Check bytes/request, top allocation stacks, and GC pauses relative to your latency budget. If code makes many temporary copies/buffers, optimize after profiling identifies hotspots; do not switch collectors before gathering evidence.
 
-### 10.2. RPS không đổi nhưng bytes/operation tăng sau deploy
+### 10.2. Flat RPS Yet Rising Bytes/Operation After a Deploy
 
-Nghi **allocation regression**: một endpoint tạo nhiều temporary String, boxing, DTO, buffer hoặc xử lý retry hơn. Dùng JFR stack traces và metrics per endpoint, so hai build dưới workload như nhau rồi thử sửa code.
+Suspect an **allocation regression**: an endpoint creating more temporary `String`s, boxing, DTOs, buffers, or retries. Use JFR stack traces and per-endpoint metrics, compare both builds under matched workloads, and test a code fix.
 
-### 10.3. Đáy heap sau GC liên tục tăng
+### 10.3. Steadily Rising Post-GC Heap Floor
 
-Có thể có **object retention**, nhưng vẫn phải tách cache warm-up hợp lệ và request backlog. Kiểm tra ownership, eviction policy, thread-local objects, unbounded collections, session buffers, retaining paths tới GC roots. Khi cần, dùng heap dump/live-object tools được phê duyệt. Heap statistics hoặc heap dump có thể gây pause, memory pressure và lộ dữ liệu nhạy cảm.
+Possible **object retention**, though still distinguish valid cache warm-up and request backlogs. Inspect ownership, eviction policies, thread-local objects, unbounded collections, session buffers, and retaining paths to GC roots. When necessary, use approved heap dumps/live-object tools. Heap statistics or heap dumps can cause pauses, memory pressure, and expose sensitive data.
 
-### 10.4. Heap ổn nhưng RSS tăng
+### 10.4. Stable Heap Yet Rising RSS
 
-Xem direct buffers, native memory, metaspace, code cache, thread stacks, JNI và container RSS. Có thể dùng `BufferPoolMXBean`/Native Memory Tracking theo cấu hình phù hợp; heap-only profile không chứng minh native leak.
+Inspect direct buffers, native memory, metaspace, code cache, thread stacks, JNI, and container RSS. Use `BufferPoolMXBean`/Native Memory Tracking as configured; a heap-only profile cannot prove a native leak.
 
-### 10.5. Latency xấu nhưng allocation samples ít
+### 10.5. Poor Latency Yet Few Allocation Samples
 
-Không mặc định heap là thủ phạm. Kiểm tra CPU scheduling, locks, I/O, downstream latency, thread pool saturation, retry amplification và request tracing. Sampling thiếu dữ liệu trong một cửa sổ ngắn cũng có thể giải thích số samples thấp.
+Do not automatically blame the heap. Inspect CPU scheduling, locks, I/O, downstream latency, thread pool saturation, retry amplification, and request tracing. Sparse sampling during a short window can also explain low sample counts.
 
-## 11. Bảng ví dụ minh họa cách chuẩn hóa
+## 11. Illustrative Table Showing How to Normalize
 
-Giả sử hai cửa sổ đều dài 60 giây, cùng cấu hình JFR và request mix:
+Suppose two 60-second windows share identical JFR settings and request mix:
 
-| Metric (giả định) | Baseline | High load |
+| Metric (hypothetical) | Baseline | High Load |
 | --- | ---: | ---: |
-| Completed operations | 6.000 | 18.000 |
+| Completed operations | 6,000 | 18,000 |
 | Throughput | 100 ops/s | 300 ops/s |
 | Estimated allocation | 120 MiB/s | 360 MiB/s |
-| Estimated allocation mỗi operation | ~1,2 MiB | ~1,2 MiB |
+| Estimated allocation per operation | ~1.2 MiB | ~1.2 MiB |
 | GC count | 4 | 12 |
-| Heap sau GC | 500 MiB | 510 MiB |
+| Post-GC heap | 500 MiB | 510 MiB |
 | p95 latency | 40 ms | 45 ms |
 
-**Các số trên chỉ là ví dụ giả định**, không phải output từ Java ở mục 8. Khi bytes/op không đổi, heap sau GC gần ổn và RPS tăng gấp ba, tổng allocation/s và GC count tăng ba lần có thể là điều hoàn toàn phù hợp.
+**The numbers above are hypothetical examples**, not output from the Java code in Section 8. When bytes/op stay constant, post-GC heap stays nearly flat, and RPS triples, seeing total allocation/s and GC count triple can be completely expected.
 
-Nếu 60 giây có **0,3 giây dừng stop-the-world được đo đúng**, pause fraction = `0.3/60 = 0.005 = 0.5%`. Không suy ra p99 latency chỉ tăng 0,5%: pause phân bố không đồng đều.
+If 60 seconds saw **0.3 seconds of properly measured stop-the-world pauses**, pause fraction = `0.3/60 = 0.005 = 0.5%`. Do not deduce that p99 latency only rises by 0.5%: pauses are not distributed uniformly.
 
-Nếu RPS ổn nhưng estimated bytes/operation tăng mạnh, xem regression; nếu đáy heap sau GC tăng đều, xem retention. **Kết luận phải dựa trên nhiều chỉ số, không chỉ một cột.**
+If RPS stays steady while estimated bytes/operation climbs sharply, suspect a regression; if the post-GC heap floor climbs steadily, investigate retention. **Conclusions must combine multiple metrics, never just a single column.**
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Sample count là object count | Sai mô hình sampling | Dùng weight/metrics đúng schema |
-| Tổng sample allocationSize là exact allocated bytes | Bỏ qua TLAB và sample bias | Tính estimate đúng hoặc dùng nguồn đo bổ sung |
-| Gộp ObjectAllocationSample và TLAB counts | Hai loại sampling khác nhau | Tách event types |
-| Không thấy CPULoad nghĩa CPU=0 | Recording ngắn/periodic event chưa phát | Ghi lâu hơn, xem hệ thống metrics |
-| Heap used cao = leak | Garbage có thể chưa GC | So heap-after-GC qua nhiều lần |
-| Heap committed = live set | Committed là capacity | Xem used/live evidence |
-| GC count cao = lỗi | Tải cao có thể tạo GC hợp lý | Chuẩn hóa theo operations và pause budget |
-| Tổng GC duration = STW pause | Concurrent GC không dừng toàn bộ app | Dùng đúng pause fields |
-| RSS tăng = heap leak | Có cả off-heap/native | Theo dõi heap và native riêng |
-| So mẫu khác JDK/template | Sampling policy thay đổi | Đồng nhất môi trường hoặc ghi khác biệt |
-| So raw bytes/s khi RPS khác | Không chuẩn hóa tải | Dùng bytes/op và request mix |
-| Bỏ warm-up | Cache/JIT tăng dữ liệu lúc khởi động | Phân tích steady state |
-| Ép System.gc trong benchmark | GC nhân tạo thay đổi latency | Không ép GC thường xuyên |
-| Bật Heap Statistics thường trực | Có thể gây GC nặng/overhead | Chỉ bật điều tra khi phù hợp |
-| Dùng .jfr như transaction log | Sampling/filter/retention không bảo đảm audit | Dùng audit log có durability |
-| Bỏ qua timezone | Sai phép gán event vào phase | Dùng Instant/UTC và clock sync |
-| Ghi token/PII trong JFR | Rò rỉ dữ liệu | Chỉ ghi metadata được phép |
-| Đọc toàn bộ file quá lớn vào RAM | OOM và memory pressure | Dùng RecordingFile streaming |
-| Kết luận nhân quả từ cùng timestamp | Chỉ là correlation | Thử nghiệm thay đổi có kiểm soát |
+| Treating sample count as object count | Breaks the sampling model | Use schema-appropriate weights/metrics |
+| Treating sum of sample `allocationSize` as exact allocated bytes | Ignores TLABs and sample bias | Compute proper estimates or use complementary meters |
+| Mixing `ObjectAllocationSample` and TLAB counts | Two different sampling schemes | Keep event types separate |
+| Seeing no `CPULoad` means CPU=0 | Short recording/periodic event not yet emitted | Record longer, check system metrics |
+| High heap used = leak | Garbage may simply await GC | Compare heap-after-GC across cycles |
+| Heap committed = live set | Committed is capacity | Check used/live evidence |
+| High GC count = bug | High load can legitimately drive GC | Normalize by operations and pause budget |
+| Total GC duration = STW pause | Concurrent GC does not pause the whole app | Use proper pause fields |
+| Rising RSS = heap leak | Includes off-heap/native | Monitor heap and native separately |
+| Comparing samples across different JDKs/templates | Sampling policies differ | Standardize environment or document differences |
+| Comparing raw bytes/s when RPS differs | Unnormalized for load | Use bytes/op and request mix |
+| Skipping warm-up | Startup caches/JIT skew data | Analyze steady state |
+| Forcing `System.gc` in benchmarks | Artificial GC alters latency | Do not force GC routinely |
+| Leaving Heap Statistics always on | Can cause heavy GC/overhead | Enable selectively for investigation |
+| Treating `.jfr` as a transaction log | Sampling/filtering/retention lack audit guarantees | Use durable audit logs |
+| Ignoring timezones | Misassigns events to phases | Use `Instant`/UTC and clock sync |
+| Recording tokens/PII in JFR | Data leak | Record only permitted metadata |
+| Loading oversized files wholly into RAM | OOM and memory pressure | Stream with `RecordingFile` |
+| Inferring causation from matching timestamps | Mere correlation | Test controlled changes |
 
-## 13. Checklist khi làm trên production hoặc CI
+## 13. Checklist for Production or CI
 
-- [ ] JDK/runtime, GC algorithm, heap limit và JFR settings được ghi rõ.
-- [ ] Event type và schema có thật bằng `jfr summary/metadata` hoặc JFR API.
-- [ ] Phân biệt TLAB events, ObjectAllocationSample/weight và measured bytes.
-- [ ] Có application throughput, concurrency, request mix, p95/p99 cùng window.
-- [ ] Có baseline, load ramp, steady-state và recovery (nếu phù hợp).
-- [ ] So allocation per operation, không chỉ tổng sample counts.
-- [ ] So heap-after-GC qua nhiều chu kỳ tương đương.
-- [ ] Phân biệt GC duration, pause, concurrent work và CPU utilization.
-- [ ] Giới hạn profiling duration, size và stack trace overhead.
-- [ ] Không ép full/old GC để tạo mốc số liệu production khi không cần.
-- [ ] Nếu nghi retention, xác nhận live objects và retaining paths.
-- [ ] Test canary/thay đổi code dưới tải kiểm soát trước khi chốt nguyên nhân.
-- [ ] Tệp JFR được lưu/anonymize/retention theo chính sách, không chứa secrets.
+- [ ] JDK/runtime, GC algorithm, heap limits, and JFR settings are explicitly recorded.
+- [ ] Event types and schemas verified with `jfr summary/metadata` or the JFR API.
+- [ ] TLAB events, `ObjectAllocationSample`/weight, and measured bytes kept distinct.
+- [ ] Application throughput, concurrency, request mix, and p95/p99 captured in the same window.
+- [ ] Baseline, load ramp, steady-state, and recovery windows included where applicable.
+- [ ] Compare allocation per operation, not merely raw sample counts.
+- [ ] Compare heap-after-GC across multiple equivalent cycles.
+- [ ] Distinguish GC duration, pauses, concurrent work, and CPU utilization.
+- [ ] Bound profiling duration, file size, and stack-trace overhead.
+- [ ] Avoid forcing full/old GCs for production metrics unless necessary.
+- [ ] If retention is suspected, confirm live objects and retaining paths.
+- [ ] Test canaries/code fixes under controlled load before finalizing root cause.
+- [ ] `.jfr` files stored/anonymized/retained per policy, free of secrets.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**1.** Allocation rate tăng gấp 3 khi throughput tăng gấp 3, chứng minh leak?  
-**Đáp án:** Không. Phải kiểm tra bytes/operation, heap sau GC và latency.
+**1.** Allocation rate triples when throughput triples; does that prove a leak?  
+**Answer:** No. Check bytes/operation, post-GC heap, and latency.
 
-**2.** Vì sao `jdk.ObjectAllocationInNewTLAB` không đếm mọi object?  
-**Đáp án:** Nhiều allocations được phục vụ trong một TLAB; đây là các điểm quan sát theo sampling/refill, không phải log mọi object.
+**2.** Why does `jdk.ObjectAllocationInNewTLAB` not count every object?  
+**Answer:** Many allocations are served within a single TLAB; these are sampling/refill observation points, not a log of every object.
 
-**3.** Có thể cộng `ObjectAllocationSample#weight` với `OutsideTLAB#allocationSize` rồi gọi tổng bytes?  
-**Đáp án:** Không, vì semantics và phương pháp sampling khác nhau.
+**3.** Can you sum `ObjectAllocationSample#weight` with `OutsideTLAB#allocationSize` and call it total bytes?  
+**Answer:** No, because their semantics and sampling methods differ.
 
-**4.** `MemoryMXBean.getHeapMemoryUsage().getUsed()` cuối phase là live set?  
-**Đáp án:** Không nhất thiết có GC trước đó.
+**4.** Is `MemoryMXBean.getHeapMemoryUsage().getUsed()` at the end of a phase the live set?  
+**Answer:** Not necessarily, as no GC may have occurred right before it.
 
-**5.** Một JFR recording ngắn không có `jdk.CPULoad` nghĩa CPU idle?  
-**Đáp án:** Không, event periodic có thể chưa được phát.
+**5.** Does a short JFR recording lacking `jdk.CPULoad` mean the CPU was idle?  
+**Answer:** No; the periodic event may simply not have fired yet.
 
-**6.** Khi nghi leak, chỉ xem top allocation stack là đủ?  
-**Đáp án:** Không. Phải xem object còn sống, retaining references và heap-after-GC trend.
+**6.** When suspecting a leak, is viewing only top allocation stacks enough?  
+**Answer:** No. You must check surviving objects, retaining references, and the heap-after-GC trend.
 
-**7.** Tại sao chương trình demo cần hai custom phase markers?  
-**Đáp án:** Để gắn sampling/heap/GC data với giai đoạn transient và retained trên cùng timeline.
+**7.** Why does the demo program need two custom phase markers?  
+**Answer:** To align sampling, heap, and GC data with the transient and retained phases on the same timeline.
 
-**8.** Khi heap phẳng nhưng RSS tăng, kiểm tra gì?  
-**Đáp án:** Native/off-heap buffers, thread stacks, metaspace, code cache và process/container metrics.
+**8.** When heap stays flat while RSS rises, what should you inspect?  
+**Answer:** Native/off-heap buffers, thread stacks, metaspace, code cache, and process/container metrics.
 
-**9.** Đã quan sát 7 GC events trong lab, có yêu cầu các máy khác phải đúng 7?  
-**Đáp án:** Không. Số GC và samples phụ thuộc runtime, JIT và workload timing.
+**9.** If 7 GC events were observed in the lab, must other machines show exactly 7?  
+**Answer:** No. GC and sample counts depend on runtime, JIT, and workload timing.
 
-**10.** Có nên dùng heap statistics nặng trong mọi production recording?  
-**Đáp án:** Không. Nó có thể ảnh hưởng chi phí và gây GC nặng; chỉ dùng khi mục đích live-set analysis đủ rõ.
+**10.** Should heavy heap statistics be enabled in every production recording?  
+**Answer:** No. It can hurt overhead and trigger heavy GCs; use only when live-set analysis clearly requires it.
 
-## 15. Ghi nhớ và tài liệu chính thức
+## 15. Takeaways and Official Documentation
 
-**Nguyên tắc vàng:** **Allocation samples chỉ vị trí tạo object; heap-after-GC cho biết xu hướng bộ nhớ còn giữ; GC events phản ánh công việc thu gom; tải ứng dụng đưa ra mẫu số và impact.** Muốn phân tích đúng phải nối bốn loại số liệu bằng timestamp, đúng sampling model và normalize theo operation.
+**Golden rule:** **Allocation samples point to where objects are created; heap-after-GC shows the trend of retained memory; GC events reflect collection work; application load provides the denominator and impact.** Sound analysis connects all four metrics by timestamp, uses the proper sampling model, and normalizes per operation.
 
-Chương trình `HeapLoadCorrelationDemo` dùng Java 11 JFR, `MemoryMXBean` và `GarbageCollectorMXBean`, đã biên dịch thành công với `--release 11` và đọc lại file có **2 custom phase markers**, **256 mảng giữ lại**, GC events và TLAB-related events. Những counts mang tính sampling phải được diễn giải theo JDK/GC thực tế.
+`HeapLoadCorrelationDemo` uses Java 11 JFR, `MemoryMXBean`, and `GarbageCollectorMXBean`, compiled cleanly with `--release 11`, and reads back a file containing **2 custom phase markers**, **256 retained arrays**, GC events, and TLAB-related events. Sampling-based counts must be interpreted in the context of the actual JDK and GC.
 
-**Nguồn chính thức còn áp dụng:**
+**Official, still-applicable sources:**
 
 1. [Oracle Java 11 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/11/troubleshoot/troubleshoot-performance-issues-using-jfr.html).
 2. [Oracle Java 11 — Diagnostic Tools / JDK Mission Control](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html).
 3. [Oracle Java 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html).
 4. [Oracle Java 11 — Configuration](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html).
 5. [Oracle Java 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html).
-6. [Oracle Java 11 — RecordedObject và hasField/getClass/getLong](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html).
+6. [Oracle Java 11 — RecordedObject and hasField/getClass/getLong](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html).
 7. [Oracle Java 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html).
 8. [Oracle Java 11 — MemoryMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/MemoryMXBean.html).
 9. [Oracle Java 11 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html).

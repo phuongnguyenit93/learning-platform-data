@@ -1,13 +1,13 @@
-# filterArguments() và filterReturnValue(): ghép bước chuyển đổi đầu vào hoặc đầu ra
+# `filterArguments()` and `filterReturnValue()`: Chaining Input or Output Transformation Steps
 
-## 1. Mục tiêu: tạo pipeline từ những MethodHandle nhỏ
+## 1. Goal: Building Pipelines From Small MethodHandles
 
-Trong Java 18 và các JDK hiện đại, `MethodHandle` không chỉ dùng để tìm và gọi method theo `Lookup`. Bạn còn có thể **ghép nhiều handle thành một adapter** giữ hợp đồng kiểu tĩnh chặt chẽ. Hai combinators cốt lõi là:
+In Java 18 and modern JDKs, `MethodHandle` is not only for looking up and invoking methods via `Lookup`. You can also **compose multiple handles into a single adapter** while maintaining a strict static type contract. Two core combinators are:
 
-- `MethodHandles.filterArguments(target, pos, filters...)`: biến đổi **các đối số đi vào**, rồi mới chuyển cho `target`.
-- `MethodHandles.filterReturnValue(target, filter)`: gọi `target` trước, lấy giá trị nó trả về (nếu có), sau đó chuyển qua một handle khác để **biến đổi kết quả**.
+- `MethodHandles.filterArguments(target, pos, filters...)`: transforms **incoming arguments** before forwarding them to `target`.
+- `MethodHandles.filterReturnValue(target, filter)`: invokes `target` first, takes its return value (if any), and passes it through another handle to **transform the result**.
 
-Ví dụ: ứng dụng nhận mã hàng và số lượng từ biểu mẫu dưới dạng chuỗi, nhưng nghiệp vụ thật cần `(String, int) -> String`. Ta muốn:
+Example: an application receives an item SKU and quantity from a form as strings, whereas business logic requires `(String, int) -> String`. We want:
 
 ```text
 raw SKU: "  pear  " ── normalize(String)->String ──┐
@@ -21,36 +21,36 @@ raw qty: "003"      ── parse(String)->int ─────┘
                                                  "<PEAR x 3>"
 ```
 
-Không cần thay đổi implementation của `createOrder`, không cần viết một lớp proxy riêng cho từng cặp chuyển đổi và cũng không dùng reflection `Method.invoke` cho mỗi bước. Các combinators tạo một `MethodHandle` mới có `MethodType` phù hợp với dữ liệu đầu vào và đầu ra thực tế.
+There is no need to modify `createOrder`'s implementation, write a custom proxy class for every conversion pair, or use `Method.invoke` reflection at every step. The combinators produce a new `MethodHandle` whose `MethodType` matches the actual input and output data.
 
-**Sau bài này, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-1. Đọc và dự đoán `MethodType` của target, từng filter và adapter cuối.
-2. Dùng `filterArguments` với `pos` và danh sách unary filters; chứng minh các filter chạy **từ trái sang phải**.
-3. Dùng `filterReturnValue` để chuyển một kết quả `String` sang `String`, `int` hoặc `void`.
-4. Xử lý trường hợp đặc biệt target trả `void` bằng output filter **không nhận tham số**.
-5. Hiểu vì sao phần tử `null` trong `filters` tương đương identity, còn filter có arity/return type sai bị từ chối.
-6. Phân biệt lỗi **lúc lắp adapter** (`IllegalArgumentException`) với lỗi **khi gọi adapter** (ví dụ `NumberFormatException` hoặc `WrongMethodTypeException`).
-7. Kiểm chứng thứ tự gọi và ngắt pipeline khi filter ném exception, dùng những API công khai vẫn còn được hỗ trợ.
+1. Read and predict the `MethodType` of the target, each filter, and the final adapter.
+2. Use `filterArguments` with `pos` and a list of unary filters; verify filters execute **left to right**.
+3. Use `filterReturnValue` to transform a `String` result into `String`, `int`, or `void`.
+4. Handle the special case of a `void`-returning target using a **zero-argument** output filter.
+5. Understand why a `null` element inside `filters` acts as identity, while filters with wrong arity or return type are rejected.
+6. Distinguish **adapter-assembly** errors (`IllegalArgumentException`) from **adapter-invocation** errors (such as `NumberFormatException` or `WrongMethodTypeException`).
+7. Verify execution order and pipeline short-circuiting when a filter throws an exception, using supported public APIs.
 
-Bài thuộc nhóm **Lookup và adapter** trong chương Java 18. Các quy tắc trình bày theo hợp đồng `java.lang.invoke.MethodHandles` đang còn hiệu lực trên Java SE 25; không dựa vào thủ thuật JDK nội bộ hay API đã legacy.
+This lesson belongs to the **Lookup and Adapters** group in the Java 18 chapter. The rules follow the `java.lang.invoke.MethodHandles` contract in force on Java SE 25, without relying on JDK-internal tricks or legacy APIs.
 
-## 2. Hợp đồng kiểu của filterArguments()
+## 2. Type Contract of `filterArguments()`
 
-Hãy gọi target là `T`, có type:
+Let the target be `T`, with type:
 
 ```text
 T: (A0, A1, A2, ...) -> R
 ```
 
-Giả sử chọn `pos = 1` và có hai filter:
+Suppose we choose `pos = 1` and have two filters:
 
 ```text
 F0: (B1) -> A1
 F1: (B2) -> A2
 ```
 
-Adapter thu được có type:
+The resulting adapter has type:
 
 ```text
 adapter: (A0, B1, B2, ...) -> R
@@ -59,16 +59,16 @@ adapter(a0, b1, b2, ...)
     = T(a0, F0(b1), F1(b2), ...)
 ```
 
-**Quan hệ type bắt buộc:**
+**Mandatory type relationships:**
 
-- Mỗi filter **không null** phải nhận **đúng một tham số**.
-- Return type của filter phải **bằng chính xác** parameter type tương ứng của target; ví dụ filter trả `int` cho target cần `int`, không thay bằng `Integer` rồi trông chờ automatic boxing.
-- Parameter type của filter trở thành parameter type ở vị trí tương ứng của **adapter mới**.
-- Những tham số không được lọc và **return type của target** giữ nguyên.
-- Các filter áp vào **các vị trí liên tiếp** tính từ `pos`; vị trí 0 là tham số đầu tiên của MethodHandle, không nhất thiết là tham số đầu tiên bạn thấy trong source Java (với virtual method handle, receiver cũng chiếm một vị trí).
-- Với nhiều filter, thao tác tiền xử lý diễn ra **theo thứ tự từ trái sang phải**.
+- Every **non-null** filter must accept **exactly one parameter**.
+- Each filter's return type must **match identically** the corresponding parameter type of `target`; for example, a filter returning `int` for a target expecting `int`—do not substitute `Integer` and expect auto-boxing.
+- The filter's parameter type becomes the parameter type at the corresponding position of the **new adapter**.
+- Unfiltered parameters and **the target's return type** remain unchanged.
+- Filters apply to **contiguous positions** starting at `pos`; position 0 is the `MethodHandle`'s first parameter, not necessarily the first parameter seen in Java source (for virtual method handles, the receiver also occupies a position).
+- With multiple filters, preprocessing executes **from left to right**.
 
-### 2.1. Ví dụ cụ thể
+### 2.1. Concrete Example
 
 ```java
 // Target: (String,int)String
@@ -86,31 +86,31 @@ MethodHandle parse = lookup.findStatic(
     Demo.class, "parseQuantity",
     MethodType.methodType(int.class, String.class));
 
-// Adapter mới: (String,String)String
+// New adapter: (String,String)String
 MethodHandle inputAdapter =
     MethodHandles.filterArguments(createOrder, 0, normalize, parse);
 ```
 
-Ở đây `normalize` nhận chuỗi SKU thô rồi trả chuỗi SKU chuẩn hóa cho parameter 0. `parse` nhận chuỗi số lượng thô rồi trả `int` cho parameter 1. Vì vậy `inputAdapter` nhận **hai chuỗi**, nhưng `createOrder` vẫn nhận `String` và `int` như ban đầu.
+Here `normalize` accepts a raw SKU string and returns a normalized SKU string for parameter 0. `parse` accepts a raw quantity string and returns an `int` for parameter 1. Thus `inputAdapter` accepts **two strings**, while `createOrder` still receives `String` and `int` as before.
 
-Điều quan trọng: tổ hợp này không sửa `createOrder`. Mỗi `MethodHandle` có kiểu bất biến; combinator trả về **một handle mới** với kiểu mới.
+Importantly, this composition does not mutate `createOrder`. Every `MethodHandle` has an immutable type; the combinator returns **a new handle** with a new type.
 
-### 2.2. Vai trò của pos và null filter
+### 2.2. Role of `pos` and `null` Filters
 
-| Cách ghép cho target `(String,int)String` | Adapter type | Ý nghĩa |
+| Composition for Target `(String,int)String` | Adapter Type | Meaning |
 | --- | --- | --- |
-| `filterArguments(target, 0, normalize, parse)` | `(String,String)String` | Lọc cả SKU và số lượng |
-| `filterArguments(target, 1, parse)` | `(String,String)String` | Giữ SKU nguyên vẹn, chỉ đổi số lượng |
-| `filterArguments(target, 0, new MethodHandle[]{null, parse})` | `(String,String)String` | Dùng identity tại vị trí 0, chỉ áp filter ở vị trí 1 |
-| `filterArguments(target, 0, normalize)` | `(String,int)String` | Chỉ chuẩn hóa SKU, số lượng vẫn là `int` |
+| `filterArguments(target, 0, normalize, parse)` | `(String,String)String` | Filter both SKU and quantity |
+| `filterArguments(target, 1, parse)` | `(String,String)String` | Leave SKU untouched, convert only quantity |
+| `filterArguments(target, 0, new MethodHandle[]{null, parse})` | `(String,String)String` | Identity at position 0, filter only at position 1 |
+| `filterArguments(target, 0, normalize)` | `(String,int)String` | Normalize only SKU; quantity remains `int` |
 
-`null` **là một phần tử hợp lệ bên trong mảng `filters`**: nó biểu thị identity tại vị trí đó. Nếu không có phần tử nào khác `null`, combinator trả lại target ban đầu. Ngược lại, **chính mảng `filters` bằng `null`** sẽ bị từ chối bằng `NullPointerException`. Mảng có nhiều phần tử hơn số parameter còn lại cũng không hợp lệ, kể cả khi phần tử dư là `null`.
+`null` **is a valid element inside the `filters` array**: it represents identity at that position. If all elements are `null`, the combinator returns the original target. Conversely, passing **`null` as the `filters` array itself** is rejected with `NullPointerException`. Passing more elements than remaining parameters is also invalid, even if trailing elements are `null`.
 
-## 3. Hợp đồng kiểu của filterReturnValue()
+## 3. Type Contract of `filterReturnValue()`
 
-`MethodHandles.filterReturnValue(target, outputFilter)` gọi `target` trước rồi chuyển giá trị trả về tới `outputFilter`. Có hai trường hợp.
+`MethodHandles.filterReturnValue(target, outputFilter)` invokes `target` first and forwards its return value to `outputFilter`. There are two cases.
 
-### 3.1. Target trả một giá trị
+### 3.1. Target Returns a Value
 
 ```text
 target:       (A, B) -> R
@@ -120,7 +120,7 @@ adapter:      (A, B) -> S
 adapter(a,b) = outputFilter(target(a,b))
 ```
 
-Filter đầu ra phải nhận **đúng một tham số có kiểu `R`**. Kiểu trả về của filter có thể khác `R`, và chính nó trở thành kiểu trả về của adapter. Vì vậy:
+The output filter must accept **exactly one parameter of type `R`**. The filter's return type may differ from `R`, and becomes the adapter's return type. Thus:
 
 ```java
 // inputAdapter: (String,String)String
@@ -135,11 +135,11 @@ MethodHandle measure =
 // measure:      (String,String)int
 ```
 
-Mọi tham số của target được giữ nguyên. `filterReturnValue` không thể tự sửa kiểu tham số của target và cũng không tự đảo thứ tự chúng.
+All parameters of `target` stay unchanged. `filterReturnValue` cannot alter `target`'s parameter types or reorder them.
 
-### 3.2. Target trả void
+### 3.2. Target Returns `void`
 
-Đây là ngoại lệ có chủ đích: khi `target` trả `void`, output filter phải **nhận 0 tham số**, không phải nhận một giá trị `void` (Java không có giá trị `void` để truyền).
+This is an intentional special case: when `target` returns `void`, the output filter must **take 0 parameters**, rather than taking a `void` value (Java has no `void` value to pass).
 
 ```text
 target:       (String) -> void
@@ -147,7 +147,7 @@ outputFilter: ()       -> String
 adapter:      (String) -> String
 ```
 
-Một cách dùng: ghi một sự kiện rồi sinh confirmation:
+One use case: record an event and produce a confirmation:
 
 ```java
 MethodHandle audit = lookup.findStatic(
@@ -162,27 +162,25 @@ MethodHandle confirmed =
 // confirmed: (String)String
 ```
 
-Ngược lại, khi target trả `String`, output filter `(String)void` cũng hợp lệ: adapter cuối có return type `void`, dùng để tiêu thụ/lưu log kết quả mà không trả giá trị ra caller.
+Conversely, when `target` returns `String`, an output filter `(String)void` is also valid: the final adapter has return type `void`, useful for consuming or logging the result without returning a value to the caller.
 
-### 3.3. Pipeline đầy đủ: input trước, output sau
-
-
+### 3.3. Complete Pipeline: Inputs First, Output Last
 
 ```mermaid
 flowchart LR
-    A["SKU thô: String"] --> B["normalizeSku: String → String"]
-    C["Qty thô: String"] --> D["parseQuantity: String → int"]
+    A["Raw SKU: String"] --> B["normalizeSku: String → String"]
+    C["Raw Qty: String"] --> D["parseQuantity: String → int"]
     B --> E["createOrder(String,int) → String"]
     D --> E
     E --> F["wrap: String → String"]
-    F --> G["Kết quả: String"]
+    F --> G["Result: String"]
 ```
 
-Thứ tự xử lý được bảo đảm là: **filter đầu vào từ trái qua phải → target → filter đầu ra**. Nếu một filter đầu vào ném exception, các bước kế tiếp không chạy. Nếu target ném exception, output filter không chạy. Combinator không nuốt exception hoặc tự retry.
+The guaranteed execution order is: **input filters left to right → target → output filter**. If an input filter throws an exception, downstream steps do not run. If the target throws an exception, the output filter does not run. Combinators neither swallow exceptions nor retry automatically.
 
-## 4. Ví dụ Java đầy đủ: FilterPipelineLab
+## 4. Complete Java Example: `FilterPipelineLab`
 
-Tạo duy nhất tệp `FilterPipelineLab.java`. Đây là chương trình thực hành tự chứa: dùng `MethodHandles.lookup().findStatic(...)` để lấy handle trỏ đến các static methods trong cùng lớp, ghép adapter, kiểm kiểu và ghi lại thứ tự gọi.
+Create a single file `FilterPipelineLab.java`. This is a self-contained hands-on program: it uses `MethodHandles.lookup().findStatic(...)` to obtain handles to static methods in the same class, composes adapters, checks types, and records invocation order.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -201,33 +199,33 @@ public final class FilterPipelineLab {
         EVENTS.add(stage);
     }
 
-    // Filter đầu vào 0: (String)String.
+    // Input filter 0: (String)String.
     private static String normalizeSku(String raw) {
         log("normalize");
         String result = raw.strip().toUpperCase(Locale.ROOT);
         if (result.isEmpty()) {
-            throw new IllegalArgumentException("SKU không được rỗng");
+            throw new IllegalArgumentException("SKU cannot be blank");
         }
         return result;
     }
 
-    // Filter đầu vào 1: (String)int.
+    // Input filter 1: (String)int.
     private static int parseQuantity(String raw) {
         log("parse");
         int result = Integer.parseInt(raw.strip());
         if (result <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         return result;
     }
 
-    // Target nghiệp vụ: (String,int)String.
+    // Business target: (String,int)String.
     private static String createOrder(String sku, int quantity) {
         log("target");
         return sku + " x " + quantity;
     }
 
-    // Các filter đầu ra: cùng input String nhưng có return type khác nhau.
+    // Output filters: same String input, different return types.
     private static String wrap(String value) {
         log("wrap");
         return "<" + value + ">";
@@ -242,7 +240,7 @@ public final class FilterPipelineLab {
         log("observe");
     }
 
-    // Target void và filter đầu ra không tham số.
+    // Void target and zero-argument output filter.
     private static void record(String text) {
         log("record");
     }
@@ -252,7 +250,7 @@ public final class FilterPipelineLab {
         return "ACK";
     }
 
-    // Hai method cố ý có MethodType không hợp lệ để ghép.
+    // Two methods intentionally having invalid MethodTypes for composition.
     private static String stringify(int number) {
         return Integer.toString(number);
     }
@@ -269,14 +267,14 @@ public final class FilterPipelineLab {
 
     private static void typeIs(MethodHandle handle, MethodType expected) {
         check(handle.type().equals(expected),
-                "Sai MethodType: actual=" + handle.type()
+                "Wrong MethodType: actual=" + handle.type()
                         + ", expected=" + expected);
     }
 
     private static void traceIs(String... expected) {
         List<String> expectedEvents = Arrays.asList(expected);
         check(EVENTS.equals(expectedEvents),
-                "Sai thứ tự gọi: actual=" + EVENTS
+                "Wrong call order: actual=" + EVENTS
                         + ", expected=" + expectedEvents);
         EVENTS.clear();
     }
@@ -288,26 +286,26 @@ public final class FilterPipelineLab {
 
     private static void expectIllegalArgument(
             String caseName, CheckedAction action) throws Throwable {
-        check(EVENTS.isEmpty(), "Phải reset trace trước phép thử sai kiểu");
+        check(EVENTS.isEmpty(), "Must reset trace before type-error test");
         try {
             action.run();
             throw new AssertionError(
-                    "Thiếu IllegalArgumentException: " + caseName);
+                    "Missing IllegalArgumentException: " + caseName);
         } catch (IllegalArgumentException expected) {
             check(EVENTS.isEmpty(),
-                    "Không được gọi target/filter khi lắp sai adapter");
+                    "Target/filter must not run on invalid adapter assembly");
             System.out.println("EXPECTED IAE: " + caseName);
         }
     }
 
     private static void expectNullPointer(
             String caseName, CheckedAction action) throws Throwable {
-        check(EVENTS.isEmpty(), "Phải reset trace trước ca null");
+        check(EVENTS.isEmpty(), "Must reset trace before null test");
         try {
             action.run();
-            throw new AssertionError("Thiếu NullPointerException: " + caseName);
+            throw new AssertionError("Missing NullPointerException: " + caseName);
         } catch (NullPointerException expected) {
-            check(EVENTS.isEmpty(), "Không được chạy filter khi lắp adapter");
+            check(EVENTS.isEmpty(), "Filter must not run during adapter assembly");
             System.out.println("EXPECTED NPE: " + caseName);
         }
     }
@@ -364,7 +362,7 @@ public final class FilterPipelineLab {
         typeIs(parse, MethodType.methodType(
                 int.class, String.class));
 
-        // A. Hai input filters liền nhau, chạy trái sang phải.
+        // A. Two adjacent input filters, running left to right.
         MethodHandle input = MethodHandles.filterArguments(
                 target, 0, normalize, parse);
         typeIs(input, MethodType.methodType(
@@ -375,39 +373,39 @@ public final class FilterPipelineLab {
                 String.class, String.class, String.class));
 
         String rendered = (String) display.invokeExact("  pear  ", "003");
-        check("<PEAR x 3>".equals(rendered), "Sai kết quả pipeline");
+        check("<PEAR x 3>".equals(rendered), "Wrong pipeline result");
         traceIs("normalize", "parse", "target", "wrap");
 
-        // B. Đổi đầu ra từ String sang int; giữ nguyên input type.
+        // B. Change output from String to int; keep input types intact.
         MethodHandle measure = MethodHandles.filterReturnValue(input, length);
         typeIs(measure, MethodType.methodType(
                 int.class, String.class, String.class));
 
         int size = (int) measure.invokeExact(" pear ", "003");
-        check(size == 8, "Sai độ dài chuỗi PEAR x 3");
+        check(size == 8, "Wrong length of string PEAR x 3");
         traceIs("normalize", "parse", "target", "length");
 
-        // C. pos=1: chỉ đổi quantity, SKU không qua normalize.
+        // C. pos=1: transform only quantity, SKU skips normalize.
         MethodHandle onlyQuantity =
                 MethodHandles.filterArguments(target, 1, parse);
         typeIs(onlyQuantity, MethodType.methodType(
                 String.class, String.class, String.class));
 
         String rawSku = (String) onlyQuantity.invokeExact("raw", "4");
-        check("raw x 4".equals(rawSku), "pos=1 phải giữ SKU nguyên vẹn");
+        check("raw x 4".equals(rawSku), "pos=1 must keep SKU untouched");
         traceIs("parse", "target");
 
-        // D. null element: identity ở vị trí 0, parse ở vị trí 1.
+        // D. null element: identity at position 0, parse at position 1.
         MethodHandle identityAtZero = MethodHandles.filterArguments(
                 target, 0, new MethodHandle[]{null, parse});
         typeIs(identityAtZero, MethodType.methodType(
                 String.class, String.class, String.class));
 
         String kept = (String) identityAtZero.invokeExact("plain", "5");
-        check("plain x 5".equals(kept), "null filter phải giữ nguyên SKU");
+        check("plain x 5".equals(kept), "null filter must preserve SKU");
         traceIs("parse", "target");
 
-        // E. Target String -> output filter String->void.
+        // E. String target -> String->void output filter.
         MethodHandle observed =
                 MethodHandles.filterReturnValue(input, observe);
         typeIs(observed, MethodType.methodType(
@@ -415,25 +413,25 @@ public final class FilterPipelineLab {
         observed.invokeExact("  plum ", "9");
         traceIs("normalize", "parse", "target", "observe");
 
-        // F. Target void -> output filter ()String.
+        // F. void target -> ()String output filter.
         MethodHandle confirmed =
                 MethodHandles.filterReturnValue(record, confirmation);
         typeIs(confirmed, MethodType.methodType(
                 String.class, String.class));
         String ack = (String) confirmed.invokeExact("submitted");
-        check("ACK".equals(ack), "Sai kết quả sau void target");
+        check("ACK".equals(ack), "Wrong result after void target");
         traceIs("record", "confirmation");
 
-        // G. Exception ở filter đầu vào dừng toàn bộ pipeline.
+        // G. Exception in input filter halts the entire pipeline.
         try {
             String ignored =
                     (String) display.invokeExact(" pear ", "not-a-number");
-            throw new AssertionError("Phải báo sai định dạng số");
+            throw new AssertionError("Should fail with number format error");
         } catch (NumberFormatException expected) {
             traceIs("normalize", "parse");
         }
 
-        // H. Không tự adapt kiểu khi filterArguments: dùng asType rõ ràng.
+        // H. No auto-adaptation in filterArguments: use explicit asType.
         MethodHandle parseObject = parse.asType(
                 MethodType.methodType(int.class, Object.class));
         MethodHandle objectInput =
@@ -443,10 +441,10 @@ public final class FilterPipelineLab {
 
         Object rawCount = "7";
         String wider = (String) objectInput.invokeExact("RAW", rawCount);
-        check("RAW x 7".equals(wider), "Sai asType cho Object input");
+        check("RAW x 7".equals(wider), "Wrong asType for Object input");
         traceIs("parse", "target");
 
-        // I. Sai cấu trúc filter bị từ chối NGAY KHI GHÉP adapter.
+        // I. Invalid filter shapes rejected IMMEDIATELY AT ADAPTER ASSEMBLY.
         expectIllegalArgument("filter accepts two inputs", () ->
                 MethodHandles.filterArguments(target, 0, combine));
 
@@ -462,25 +460,25 @@ public final class FilterPipelineLab {
         expectIllegalArgument("void target requires zero-argument output filter",
                 () -> MethodHandles.filterReturnValue(record, wrap));
 
-        // J. Null mảng filters khác null phần tử filters.
+        // J. Null filters array differs from null filter element.
         expectNullPointer("null filters array", () ->
                 MethodHandles.filterArguments(
                         target, 0, (MethodHandle[]) null));
         expectNullPointer("null return filter", () ->
                 MethodHandles.filterReturnValue(target, null));
 
-        // K. invokeExact yêu cầu đúng cả kiểu trả về ở call site.
+        // K. invokeExact requires exact call-site return type too.
         try {
-            display.invokeExact(" pear ", "3"); // Call site return void.
-            throw new AssertionError("Phải báo WrongMethodTypeException");
+            display.invokeExact(" pear ", "3"); // Call site returns void.
+            throw new AssertionError("Should throw WrongMethodTypeException");
         } catch (WrongMethodTypeException expected) {
             traceIs();
         }
 
-        // Combinators không làm thay đổi target đã cho.
+        // Combinators never mutate the given target.
         typeIs(target, MethodType.methodType(
                 String.class, String.class, int.class));
-        check(EVENTS.isEmpty(), "Không còn sự kiện thừa");
+        check(EVENTS.isEmpty(), "No leftover events");
 
         System.out.println("PASS: input filters run left-to-right");
         System.out.println("PASS: return filter runs after target");
@@ -494,41 +492,41 @@ public final class FilterPipelineLab {
 }
 ```
 
-### 4.1. Tại sao chương trình dùng invokeExact và cast cụ thể?
+### 4.1. Why Does the Program Use `invokeExact` and Specific Casts?
 
-Các `MethodHandle` là **signature-polymorphic** tại nơi gọi. `invokeExact` yêu cầu toàn bộ descriptor của call site trùng với `handle.type()`, gồm cả kiểu trả về.
+`MethodHandle` invocations are **signature-polymorphic** at the call site. `invokeExact` requires the entire call-site descriptor to match `handle.type()`, including the return type.
 
-Vì vậy các câu lệnh kiểm tra được viết đúng ngữ cảnh:
+Therefore the test assertions are written with matching return contexts:
 
 ```java
-String text = (String) display.invokeExact("pear", "3");  // return String
-int n = (int) measure.invokeExact("pear", "3");           // return int
-observed.invokeExact("pear", "3");                        // return void
+String text = (String) display.invokeExact("pear", "3");  // returns String
+int n = (int) measure.invokeExact("pear", "3");           // returns int
+observed.invokeExact("pear", "3");                        // returns void
 ```
 
-Nếu viết `display.invokeExact("pear", "3");` như một expression statement, call site sẽ yêu cầu return `void`; handle lại trả `String` nên `WrongMethodTypeException` xảy ra **trước khi pipeline chạy**. Đây là vấn đề khác với filter signature sai lúc ghép adapter.
+If you write `display.invokeExact("pear", "3");` as an expression statement, the call site expects return type `void`; since the handle returns `String`, `WrongMethodTypeException` occurs **before the pipeline runs**. That is a different issue from a mismatched filter signature during adapter assembly.
 
-### 4.2. Thứ tự và tác dụng phụ được test ra sao?
+### 4.2. How Are Execution Order and Side Effects Tested?
 
-Các methods `normalizeSku`, `parseQuantity`, `createOrder`, `wrap`, `length`, `record`, `confirmation` đều ghi sự kiện vào `EVENTS`. `traceIs(...)` đòi chính xác chuỗi sự kiện rồi làm sạch nhật ký trước ca tiếp theo.
+`normalizeSku`, `parseQuantity`, `createOrder`, `wrap`, `length`, `record`, and `confirmation` all record events into `EVENTS`. `traceIs(...)` asserts the exact event sequence and clears the log before the next test case.
 
-Ví dụ với hai input filters và một output filter:
+For example, with two input filters and one output filter:
 
 ```text
 normalize → parse → target → wrap
 ```
 
-Với dữ liệu số lượng không hợp lệ, `parseQuantity` ném `NumberFormatException` nên trace chỉ còn:
+With invalid quantity input, `parseQuantity` throws `NumberFormatException`, so the trace contains only:
 
 ```text
 normalize → parse
 ```
 
-Không có `target` hoặc `wrap` sau lỗi. Điều này vừa kiểm chứng thứ tự gọi, vừa chứng minh combinator **không nuốt exception** hay tự động gọi các bước còn lại.
+Neither `target` nor `wrap` runs after the failure. This verifies both invocation order and that combinators **do not swallow exceptions** or continue running downstream steps.
 
-## 5. Biên dịch, chạy và diễn giải kết quả
+## 5. Compiling, Running, and Interpreting Results
 
-Lưu toàn bộ lớp ở phần 4 thành `FilterPipelineLab.java`. Không cần dependency ngoài `java.base`, Gradle, Maven hay quyền truy cập module nội bộ.
+Save the entire class from section 4 as `FilterPipelineLab.java`. No dependencies beyond `java.base`, Gradle, Maven, or internal module access are needed.
 
 ### Windows PowerShell
 
@@ -546,9 +544,9 @@ javac --release 18 FilterPipelineLab.java
 java FilterPipelineLab
 ```
 
-`--release 18` buộc mã ví dụ chỉ sử dụng API và ngôn ngữ có trên Java 18. Bạn có thể chạy file `.class` với một JDK từ 18 trở lên, miễn runtime hỗ trợ class file và các API đã biên dịch. Không dùng `-source` mà bỏ `-target` để “giả lập” API cũ nếu đang thực sự kiểm tra tính tương thích Java 18.
+`--release 18` ensures the example uses only APIs and language features available in Java 18. You can run the `.class` file on any JDK 18 or later, provided the runtime supports the class file and compiled APIs. Do not use `-source` without `-target` to "simulate" an older API if you are genuinely testing Java 18 compatibility.
 
-### Kết quả console dự kiến
+### Expected Console Output
 
 ```text
 EXPECTED IAE: filter accepts two inputs
@@ -568,27 +566,27 @@ PASS: invalid adapter types rejected at composition
 PASS: invokeExact requires adapted MethodType
 ```
 
-Nếu một assertion thất bại, chương trình ném `AssertionError` thay vì in toàn bộ dòng PASS. Trường hợp `EXPECTED IAE` và `EXPECTED NPE` là kết quả **được chủ động kiểm tra**, không phải lỗi chưa xử lý của bài thực hành.
+If any assertion fails, the program throws `AssertionError` instead of printing all PASS lines. The `EXPECTED IAE` and `EXPECTED NPE` lines are **deliberately verified negative cases**, not unhandled errors in the lab.
 
-### Ma trận các pipeline đã kiểm tra
+### Matrix of Tested Pipelines
 
-| Adapter | Kiểu target/filter | Kiểu adapter nhận được | Output/trace |
+| Adapter | Target/Filter Types | Resulting Adapter Type | Output / Trace |
 | --- | --- | --- | --- |
-| `input` | target `(String,int)String`; filters `(String)String` và `(String)int` | `(String,String)String` | `normalize → parse → target` |
-| `display` | `input` rồi `(String)String` | `(String,String)String` | `<PEAR x 3>`, thêm `wrap` cuối |
-| `measure` | `input` rồi `(String)int` | `(String,String)int` | `8`, thêm `length` cuối |
-| `onlyQuantity` | target, `pos=1`, `(String)int` | `(String,String)String` | Giữ nguyên SKU, chỉ `parse → target` |
-| `identityAtZero` | target, `pos=0`, `null` và `(String)int` | `(String,String)String` | `null` không chạy filter; chỉ `parse → target` |
-| `observed` | `input` rồi `(String)void` | `(String,String)void` | `normalize → parse → target → observe` |
-| `confirmed` | `record(String)void` rồi `confirmation()String` | `(String)String` | `record → confirmation`, trả `ACK` |
+| `input` | target `(String,int)String`; filters `(String)String` and `(String)int` | `(String,String)String` | `normalize → parse → target` |
+| `display` | `input` then `(String)String` | `(String,String)String` | `<PEAR x 3>`, adds final `wrap` |
+| `measure` | `input` then `(String)int` | `(String,String)int` | `8`, adds final `length` |
+| `onlyQuantity` | target, `pos=1`, `(String)int` | `(String,String)String` | Keeps SKU intact, only `parse → target` |
+| `identityAtZero` | target, `pos=0`, `null` and `(String)int` | `(String,String)String` | `null` runs no filter; only `parse → target` |
+| `observed` | `input` then `(String)void` | `(String,String)void` | `normalize → parse → target → observe` |
+| `confirmed` | `record(String)void` then `confirmation()String` | `(String)String` | `record → confirmation`, returns `ACK` |
 
-Lưu ý chuỗi `<PEAR x 3>` bao gồm các dấu `<` và `>` do `wrap` thêm. Dấu này không xuất hiện trong giá trị target trả về, nên dễ quan sát vị trí biến đổi cuối.
+Note that `<PEAR x 3>` includes `<` and `>` added by `wrap`. Those angle brackets do not appear in the target's return value, making the final transformation step easy to spot.
 
-## 6. Đọc các biến thể type từng bước
+## 6. Reading Type Transformations Step by Step
 
-### 6.1. Từ target có kiểu String/int sang adapter String/String
+### 6.1. From a String/int Target to a String/String Adapter
 
-Chỉ cần nhìn chữ ký, không cần chạy thử:
+Read the signatures directly without even running the code:
 
 ```text
 createOrder  : (String, int) -> String
@@ -599,9 +597,9 @@ filterArguments(createOrder, 0, normalizeSku, parseQuantity)
              : (String, String) -> String
 ```
 
-Đối số thứ hai đã đổi từ `int` sang `String` trong **adapter**, vì `parseQuantity` nhận `String`. Nhưng `createOrder` không hề đổi signature và vẫn nhận `int` được trả về từ filter.
+The second parameter changed from `int` to `String` on the **adapter**, because `parseQuantity` accepts `String`. Yet `createOrder` never changed its signature and still receives the `int` returned by the filter.
 
-### 6.2. filterReturnValue chỉ thay kết quả cuối
+### 6.2. `filterReturnValue` Changes Only the Final Result
 
 ```text
 input            : (String, String) -> String
@@ -615,9 +613,9 @@ observe          : (String) -> void
 filterReturnValue: (String, String) -> void
 ```
 
-Ở cả ba trường hợp, **danh sách tham số không đổi**. Điều đó giúp ghép nhiều tầng, chẳng hạn các filter đầu vào chuẩn hóa dữ liệu, một target xử lý nghiệp vụ, rồi output filter quyết định loại kết quả xuất ra API.
+In all three cases, **the parameter list stays unchanged**. That makes multi-stage composition clean: input filters normalize data, a target performs business logic, and an output filter decides the API's return type.
 
-### 6.3. Trường hợp void target đảo vai trò của filterReturnValue
+### 6.3. A `void` Target Flips `filterReturnValue`'s Role
 
 ```text
 record        : (String) -> void
@@ -625,54 +623,54 @@ confirmation  : () -> String
 confirmed     : (String) -> String
 ```
 
-Không có giá trị `void` để đưa vào filter, nên filter cuối là hàm **zero-argument**. Điều kiện này được kiểm tra **ngay lúc gọi `filterReturnValue`**, trước khi gọi target.
+There is no `void` value to feed into a filter, so the final filter is a **zero-argument** function. This requirement is checked **right when calling `filterReturnValue`**, before invoking the target.
 
-Nếu muốn giữ return `void` và chỉ làm thêm một hành động hậu xử lý, filter zero-argument `()void` cũng hợp lệ.
+If you want to keep a `void` return and merely run a post-action, a zero-argument `()void` filter is also valid.
 
-### 6.4. Filter không phải converter tự động
+### 6.4. Filters Are Not Automatic Converters
 
-Một `filterArguments` không tự sửa sự khác nhau giữa `int` và `Integer`, hoặc `String` và `Object`. Kiểm tra kiểu diễn ra khi lắp adapter:
+`filterArguments` does not bridge differences between `int` and `Integer`, or `String` and `Object`. Type checks run at adapter assembly:
 
 ```java
-// target có tham số thứ hai là int.
-// stringify có type (int)String: return String không khớp int.
+// target has second parameter int.
+// stringify has type (int)String: String return does not match int.
 MethodHandles.filterArguments(target, 1, stringify);
-// IllegalArgumentException khi lắp adapter.
+// IllegalArgumentException at adapter assembly.
 ```
 
-Nếu có chủ đích chấp nhận kiểu rộng hơn, dùng một adapter tường minh trước:
+To intentionally accept a wider type, apply an explicit adapter first:
 
 ```java
-// parse có type (String)int.
+// parse has type (String)int.
 MethodHandle parseObject = parse.asType(
         MethodType.methodType(int.class, Object.class));
 
-// parseObject nhận Object, nhưng bên trong cần cast thành String.
+// parseObject accepts Object, casting internally to String.
 MethodHandle acceptsObject = MethodHandles.filterArguments(
         target, 1, parseObject);
 
-// acceptsObject có type (String,Object)String.
+// acceptsObject has type (String,Object)String.
 ```
 
-`asType` có các quy tắc chuyển đổi của riêng nó và vẫn có thể thất bại ở construction hoặc invocation khi chuyển đổi không hợp lệ. Đừng lẫn lộn việc **kiểu return của filter phải khớp chính xác target parameter** với khả năng `asType` tạo ra một filter có kiểu mới đã hợp lệ.
+`asType` has its own conversion rules and can still fail at construction or invocation when a conversion is invalid. Never confuse **the filter return type having to match the target parameter identically** with `asType` producing a new validly typed filter.
 
-## 7. Phân biệt combinators gần giống nhau
+## 7. Distinguishing Similar Combinators
 
-| Combinator | Điểm ghép | Kiểu filter | Mục đích chính |
+| Combinator | Attachment Point | Filter Shape | Primary Purpose |
 | --- | --- | --- | --- |
-| `filterArguments(target, pos, filters...)` | Trước target, trên từng parameter vị trí liên tiếp | Mỗi filter **một tham số** và trả đúng kiểu parameter tương ứng | Chuẩn hóa/parse độc lập từng đối số |
-| `filterReturnValue(target, filter)` | Sau target | Một tham số nếu target có return value; không tham số nếu target `void` | Định dạng, chuyển kiểu hoặc tiêu thụ kết quả |
-| `collectArguments(target, pos, filter)` | Trước target | Filter có thể nhận nhiều đối số, kết quả thay một parameter hoặc thực hiện side effect | Gom nhiều đối số thành một giá trị cho target |
-| `foldArguments(target, combiner)` | Trước target | Combiner phối hợp với đối số theo hợp đồng fold | Chèn bước tính toán từ những đối số liên quan |
-| `asType(newType)` | Tạo adapter chuyển đổi `MethodType` | Không nhận filter riêng | Adapt kiểu cặp tham số và kiểu trả về theo phép chuyển đổi cho phép |
+| `filterArguments(target, pos, filters...)` | Before target, on contiguous parameter positions | Each filter takes **one parameter** and returns the matching parameter type | Independently normalize/parse individual arguments |
+| `filterReturnValue(target, filter)` | After target | One parameter if target returns a value; zero parameters if target returns `void` | Format, transform, or consume return value |
+| `collectArguments(target, pos, filter)` | Before target | Filter may take multiple arguments, returning a value for one parameter or performing a side effect | Combine multiple arguments into one value for target |
+| `foldArguments(target, combiner)` | Before target | Combiner operates over parameters per fold contract | Insert a computation derived from existing arguments |
+| `asType(newType)` | Creates a `MethodType`-converting adapter | Takes no separate filter | Adapt parameter and return types via allowed conversions |
 
-Nếu một bước tiền xử lý cần **hai input** cùng lúc, ví dụ `(String first, String last) -> FullName`, đừng ép nó vào `filterArguments` (unary filter). `collectArguments` hoặc một composition khác phù hợp hơn, tùy đồ thị tham số muốn tạo.
+If a preprocessing step needs **two inputs** at once, such as `(String first, String last) -> FullName`, do not force it into `filterArguments` (which takes unary filters). `collectArguments` or another composition fits better depending on the parameter graph you want.
 
-Ngược lại, khi chỉ muốn dùng cùng một unary formatter cho kết quả trả về của target, `filterReturnValue` là lựa chọn trực tiếp hơn việc viết một method trung gian gọi target rồi xử lý kết quả bằng tay.
+Conversely, when you only want to apply a single unary formatter to the target's return value, `filterReturnValue` is much more direct than writing a wrapper method that calls the target and manually transforms its output.
 
-### 7.1. Vị trí filter trên virtual method handle
+### 7.1. Filter Positions on Virtual Method Handles
 
-Với `Lookup.findVirtual`, receiver là **parameter đầu tiên của MethodHandle**. Chẳng hạn:
+With `Lookup.findVirtual`, the receiver is **the `MethodHandle`'s first parameter**. For instance:
 
 ```java
 MethodHandle concat = MethodHandles.lookup().findVirtual(
@@ -683,112 +681,112 @@ MethodHandle concat = MethodHandles.lookup().findVirtual(
 // concat.type() = (String receiver, String suffix)String
 ```
 
-`pos=0` tác động vào receiver `String`; `pos=1` tác động vào suffix. Đừng đếm `pos` theo danh sách tham số hiển thị trong declaration của instance method mà quên receiver được đưa thành argument của handle.
+`pos=0` filters the `String` receiver; `pos=1` filters the suffix. Do not count `pos` using only the parameter list visible in the instance method declaration while forgetting that the receiver becomes a handle argument.
 
-### 7.2. null element là identity, không phải null value
+### 7.2. A `null` Element Means Identity, Not a `null` Value
 
 ```java
 MethodHandle partial = MethodHandles.filterArguments(
         target, 0, new MethodHandle[]{null, parse});
 ```
 
-Ở đây `null` nghĩa là **không có filter tại vị trí 0**. Nó không truyền giá trị `null` vào target, không thay `String` bằng `null` và không gọi một “null MethodHandle”. Giá trị mà caller truyền tại vị trí 0 vẫn đi thẳng tới target không đổi.
+Here `null` means **no filter at position 0**. It does not pass `null` into the target, replace `String` with `null`, or invoke a "null MethodHandle." Whatever value the caller passes at position 0 flows straight to the target untouched.
 
-Nếu muốn cố định một parameter là giá trị `null` hoặc một literal cụ thể, đó là bài toán **chèn/ghim đối số** như `insertArguments`; không phải ý nghĩa của null trong `filters`.
+To fix a parameter to `null` or a specific literal, use **argument binding** such as `insertArguments`; that is not what `null` inside `filters` means.
 
-## 8. Lỗi hay gặp và cách chẩn đoán
+## 8. Common Errors and How to Diagnose Them
 
-### 8.1. IllegalArgumentException khi tạo adapter
+### 8.1. `IllegalArgumentException` When Creating Adapters
 
-`IllegalArgumentException` ở `filterArguments` hoặc `filterReturnValue` thường xảy ra **trước khi target được gọi**, vì chữ ký không ghép được.
+`IllegalArgumentException` from `filterArguments` or `filterReturnValue` typically occurs **before the target is invoked**, because the signatures cannot compose.
 
-| Trường hợp | Vì sao không hợp lệ |
+| Case | Why Invalid |
 | --- | --- |
-| Filter đầu vào có 0 hoặc 2 tham số | `filterArguments` cần **unary** filter cho từng parameter |
-| Filter đầu vào trả `String` nhưng target cần `int` | Return type không trùng chính xác target parameter type |
-| `pos < 0` hoặc `pos + filters.length` vượt số parameter | Vị trí filter không tương ứng với tham số hợp lệ |
-| Target trả `String` nhưng return filter nhận `int` | Input type của output filter không trùng target return type |
-| Target trả `void` nhưng return filter cần một parameter | Không có giá trị return để truyền; filter phải zero-argument |
-| Tổng số parameter của adapter vượt giới hạn MethodHandle | Adapter không thể có type hợp lệ |
+| Input filter takes 0 or 2 parameters | `filterArguments` requires a **unary** filter per parameter |
+| Input filter returns `String` yet target expects `int` | Return type does not match target parameter type identically |
+| `pos < 0` or `pos + filters.length` exceeds parameter count | Filter positions do not map to valid parameters |
+| Target returns `String` yet return filter expects `int` | Output filter input type does not match target return type |
+| Target returns `void` yet return filter takes a parameter | No return value to pass; filter must be zero-argument |
+| Total adapter parameter count exceeds `MethodHandle` limits | Adapter cannot form a valid type |
 
-Mã `expectIllegalArgument` trong lab chứng minh năm trường hợp đầu, đồng thời xác nhận không có sự kiện nào trong `EVENTS` khi việc lắp adapter thất bại.
+`expectIllegalArgument` in the lab verifies the first five cases while confirming zero events in `EVENTS` when assembly fails.
 
-**Không sửa bằng cách bắt exception rồi lặp lại cùng một composition:** đó là lỗi thiết kế chữ ký, cần sửa `MethodType`, `pos`, chọn combinator khác hoặc dùng `asType` tường minh.
+**Do not fix by catching the exception and retrying the same composition:** it is a signature-design error—fix `MethodType`, `pos`, pick a different combinator, or apply an explicit `asType`.
 
-### 8.2. NullPointerException khi một đối tượng bắt buộc là null
+### 8.2. `NullPointerException` When a Required Object Is Null
 
-`filterArguments` cho phép **phần tử null** trong mảng `filters` vì đó là identity, nhưng không chấp nhận `target == null` hoặc **mảng filters == null**. `filterReturnValue` không chấp nhận `target == null` hoặc `filter == null`.
+`filterArguments` permits **null elements** inside the `filters` array as identity, yet rejects `target == null` or **`filters` array == null**. `filterReturnValue` rejects `target == null` or `filter == null`.
 
 ```java
-// Hợp lệ: một phần tử identity.
+// Valid: one identity element.
 MethodHandles.filterArguments(
         target, 0, new MethodHandle[]{null, parse});
 
-// Không hợp lệ: cả mảng filters là null.
+// Invalid: the filters array itself is null.
 MethodHandles.filterArguments(
         target, 0, (MethodHandle[]) null); // NullPointerException
 
-// Không hợp lệ: output filter bằng null.
+// Invalid: output filter is null.
 MethodHandles.filterReturnValue(
         target, null); // NullPointerException
 ```
 
-Khi cấu hình pipeline bằng mảng sinh động, kiểm tra null ở **hai tầng**: reference của mảng và từng phần tử (có muốn identity hay không). Không vô tình dùng `null` để thay thế filter bị lỗi mà không có chủ đích.
+When configuring pipelines from dynamically constructed arrays, check for `null` at **two levels**: the array reference and each element (whether identity was intended). Never accidentally leave `null` in place of a broken filter.
 
-### 8.3. NumberFormatException khi thực thi filter
+### 8.3. `NumberFormatException` During Filter Execution
 
-Nếu `parseQuantity` nhận `"not-a-number"`, lỗi `NumberFormatException` đến từ method filter thực sự được gọi. **Đây không phải lỗi lắp adapter.** Trace cho biết `normalize` và `parse` đã chạy, nhưng `target` và `wrap` chưa chạy.
+If `parseQuantity` receives `"not-a-number"`, `NumberFormatException` comes from the filter method actually running. **This is not an adapter-assembly error.** The trace shows `normalize` and `parse` ran, while `target` and `wrap` never ran.
 
-Tương tự, nếu target ném exception, output filter không được gọi. Nếu output filter ném exception thì target đã chạy rồi; hệ thống không tự rollback tác dụng phụ trước đó. Khi cần tính nguyên tử hoặc retry, phải thiết kế giao dịch/exception handling ở tầng nghiệp vụ, không kỳ vọng combinators tự cung cấp.
+Likewise, if the target throws an exception, the output filter is not invoked. If the output filter throws an exception, the target has already executed; the system does not roll back earlier side effects. When atomicity or retries are needed, build transaction/exception handling at the business layer rather than expecting combinators to supply it.
 
-### 8.4. WrongMethodTypeException ở invokeExact
+### 8.4. `WrongMethodTypeException` at `invokeExact`
 
-Sau khi adapter đã ghép đúng, caller vẫn phải gọi theo đúng `adapter.type()`. Ví dụ:
+Once the adapter is properly assembled, callers must still invoke it matching `adapter.type()`. For example:
 
 ```java
 // display.type(): (String,String)String.
 String ok = (String) display.invokeExact("pear", "3");
 
-// Lỗi runtime: expression statement yêu cầu return void,
-// nhưng display trả String.
+// Runtime error: expression statement expects void return,
+// whereas display returns String.
 display.invokeExact("pear", "3");
 ```
 
-`WrongMethodTypeException` tại vị trí gọi khác với `IllegalArgumentException` của việc ghép filter. Với `invokeExact`, lỗi sai kiểu xảy ra trước pipeline, nên `EVENTS` vẫn rỗng.
+`WrongMethodTypeException` at the call site differs from `IllegalArgumentException` during filter composition. With `invokeExact`, the type mismatch fails before the pipeline runs, so `EVENTS` stays empty.
 
-`var result = display.invokeExact("pear", "3")` cũng không tự suy ra `String` từ `display.type()`: nếu không có cast trực tiếp ở invocation, call site có thể yêu cầu `Object` theo quy tắc signature-polymorphic. Dùng `var result = (String) display.invokeExact("pear", "3")` để quy định return type chính xác.
+`var result = display.invokeExact("pear", "3")` also does not infer `String` from `display.type()`: without an explicit cast at the invocation, the call site may demand `Object` under signature-polymorphic rules. Use `var result = (String) display.invokeExact("pear", "3")` to specify the exact return type.
 
-### 8.5. Thứ tự và tác dụng phụ của nhiều filter
+### 8.5. Order and Side Effects of Multiple Filters
 
-Theo Javadoc, `filterArguments` chạy các filters từ trái qua phải. Tuy nhiên thứ tự này **không phải một hệ thống transaction**. Nếu filter đầu tiên đã ghi log, gọi API khác hoặc cập nhật dữ liệu, rồi filter thứ hai ném lỗi, tác dụng phụ của filter đầu không tự bị hoàn tác.
+According to Javadoc, `filterArguments` runs filters left to right. However, this order **is not a transaction system**. If the first filter wrote logs, called an external API, or updated state and the second filter throws an error, side effects of the first filter are not rolled back.
 
-Vì vậy:
+Therefore:
 
-- Ưu tiên filter tinh khiết (pure) khi tiền xử lý dữ liệu.
-- Nếu filter có side effect, ghi rõ thứ tự và phương thức phục hồi khi bước sau thất bại.
-- Tránh giả định input filters luôn chạy nếu một call site `invokeExact` sai type; khi đó JVM có thể từ chối từ trước.
-- Không trông cậy vào thứ tự giữa **hai lần invoke từ các thread khác nhau**; bài chỉ cam kết thứ tự các filter trong **một lời gọi**.
+- Prefer pure filters for data preprocessing.
+- If filters have side effects, document ordering and recovery steps when a later step fails.
+- Do not assume input filters always run if an `invokeExact` call site has the wrong type; the JVM can reject the call upfront.
+- Do not rely on ordering across **two invocations from different threads**; the contract guarantees filter order only within **a single invocation**.
 
-## 9. Quy trình xây dựng pipeline an toàn trong dự án
+## 9. Safe Pipeline-Building Workflow in Projects
 
-Một quy trình dễ bảo trì gồm các bước:
+A maintainable workflow consists of:
 
-1. **Viết hợp đồng target trước.** Ví dụ `createOrder(String,int):String`; không bắt target xử lý mọi kiểu thô.
-2. **Định nghĩa từng filter một nhiệm vụ.** `normalizeSku(String):String`, `parseQuantity(String):int`, `wrap(String):String`.
-3. **Kiểm `MethodType` của từng handle.** Dùng `handle.type()` và `MethodType.methodType(...)` để xác định type đúng; không suy từ tên biến.
-4. **Ghép input filters trước.** Chọn `pos` theo **vị trí parameter trong handle**, không theo tên parameter trong source.
-5. **Ghép output filter sau.** Nếu muốn đổi return type, dùng đúng filter nhận return type hiện tại.
-6. **Assert kiểu của adapter cuối.** Ví dụ `(String,String)int` trước khi tích hợp với caller.
-7. **Dùng `invokeExact` đúng return/parameter types.** Nếu thực sự cần adaptation ở call site, cân nhắc `invoke` hoặc `asType` có chủ đích.
-8. **Test thứ tự, lỗi và null identity.** Bao gồm filter lỗi trước target, target lỗi trước output filter, và các position ngoài phạm vi.
-9. **Tách composition khỏi mỗi lần gọi khi hợp lý.** Tạo adapter một lần cho một configuration ổn định thay vì ghép lại trong vòng lặp xử lý sự kiện, trừ khi thay đổi target là yêu cầu nghiệp vụ.
-10. **Giữ giới hạn truy cập của Lookup.** `findStatic`, `findVirtual` và các lookup khác vẫn tuân theo quyền access của `MethodHandles.Lookup`. Combinator không cấp thêm quyền truy cập vào member private của module khác.
+1. **Define the target contract first.** For example `createOrder(String,int):String`; avoid forcing the target to parse every raw type.
+2. **Define single-responsibility filters.** `normalizeSku(String):String`, `parseQuantity(String):int`, `wrap(String):String`.
+3. **Check each handle's `MethodType`.** Use `handle.type()` and `MethodType.methodType(...)` to confirm exact types rather than guessing from variable names.
+4. **Compose input filters first.** Pick `pos` by **handle parameter index**, not source parameter name.
+5. **Compose the output filter last.** To change the return type, use a filter accepting the current return type.
+6. **Assert the final adapter's type.** E.g., `(String,String)int` before integrating with callers.
+7. **Call `invokeExact` with exact return and parameter types.** If call-site adaptation is truly required, intentionally choose `invoke` or `asType`.
+8. **Test ordering, failures, and null identity.** Cover filter failure before target, target failure before output filter, and out-of-range positions.
+9. **Separate composition from each invocation when sensible.** Build the adapter once for a stable configuration rather than reassembling inside an event loop, unless dynamically swapping targets is a business requirement.
+10. **Respect `Lookup` access boundaries.** `findStatic`, `findVirtual`, and other lookups remain subject to `MethodHandles.Lookup` permissions. Combinators never grant access to private members of other modules.
 
-`MethodHandle` và adapters là các đối tượng bất biến nên dùng lại thuận tiện sau khi xây dựng. JVM có thể tối ưu đường gọi của chúng, nhưng không nên hứa một mức hiệu năng cố định hoặc rằng mọi tổ hợp đều luôn được inline. Với hot path, đo benchmark riêng theo kiểu dữ liệu và JVM đang dùng.
+`MethodHandle` and adapters are immutable objects convenient to reuse once constructed. The JVM can optimize their invocation paths, though you should never promise a fixed performance level or assume every composition is always inlined. For hot paths, benchmark specifically against your data shapes and target JVM.
 
-### 9.1. Khi nào nên dùng method Java thường?
+### 9.1. When Should You Use a Regular Java Method?
 
-Nếu luồng xử lý cố định, chỉ có vài bước và không cần tạo logic động, một method thông thường:
+If the processing flow is fixed, involves only a few steps, and needs no dynamic composition, a regular method:
 
 ```java
 static String makeDisplay(String rawSku, String rawQty) {
@@ -798,13 +796,13 @@ static String makeDisplay(String rawSku, String rawQty) {
 }
 ```
 
-thường dễ đọc, debug và bảo trì hơn. Method-handle composition đáng dùng khi target/filters được chọn động, framework cần mô tả pipeline bằng kiểu runtime, hoặc cần kết nối với những API `MethodHandle` khác. Đừng sử dụng combinators chỉ để thay mọi lệnh gọi Java thông thường.
+is usually easier to read, debug, and maintain. Method-handle composition shines when targets or filters are chosen dynamically, a framework models pipelines via runtime types, or you need to connect with other `MethodHandle` APIs. Do not use combinators merely to replace ordinary Java calls.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercises
 
-### Bài tập A — đổi vị trí filter
+### Exercise A — Shifting Filter Position
 
-Với target `(String,int)String`, hãy dự đoán sự khác biệt giữa:
+For target `(String,int)String`, predict the difference among:
 
 ```java
 MethodHandles.filterArguments(target, 0, normalize);
@@ -812,19 +810,19 @@ MethodHandles.filterArguments(target, 1, parse);
 MethodHandles.filterArguments(target, 0, normalize, parse);
 ```
 
-Viết chính xác type của ba adapters. Thêm `traceIs` để chứng minh filter nào chạy và filter nào không chạy.
+Write down the exact types of all three adapters. Add `traceIs` calls to verify which filters run and which do not.
 
-### Bài tập B — xử lý kết quả thành số
+### Exercise B — Transforming the Result Into a Number
 
-Dùng `filterReturnValue(input, length)` để tạo adapter `(String,String)int`. Gọi với `" kiwi "` và `"10"`; dự đoán result `9` vì target trả `"KIWI x 10"` (9 ký tự). Giải thích vì sao input types vẫn là hai `String`.
+Use `filterReturnValue(input, length)` to build a `(String,String)int` adapter. Invoke with `" kiwi "` and `"10"`; predict result `9` since the target returns `"KIWI x 10"` (9 characters). Explain why the input types remain two `String`s.
 
-### Bài tập C — zero-argument filter sau void target
+### Exercise C — Zero-Argument Filter After a `void` Target
 
-Tạo `record(String):void` và `confirmation():String`. Viết type của adapter `filterReturnValue(record, confirmation)`. Sau đó thay confirmation bằng filter `(String)String` và kiểm chứng lỗi `IllegalArgumentException` ngay khi lắp adapter.
+Create `record(String):void` and `confirmation():String`. Write the type of `filterReturnValue(record, confirmation)`. Then replace `confirmation` with a `(String)String` filter and observe the `IllegalArgumentException` right at adapter assembly.
 
-### Bài tập D — chain nhiều output filters
+### Exercise D — Chaining Multiple Output Filters
 
-Giả sử:
+Suppose:
 
 ```text
 target (String,int)String
@@ -832,7 +830,7 @@ length (String)int
 stringify (int)String
 ```
 
-Hãy ghép:
+Compose:
 
 ```java
 MethodHandle twoSteps = MethodHandles.filterReturnValue(
@@ -840,39 +838,39 @@ MethodHandle twoSteps = MethodHandles.filterReturnValue(
         stringify);
 ```
 
-Dự đoán type cuối `(String,int)String`. Kiểm tra thứ tự: target chạy trước, sau đó `length`, cuối cùng `stringify`. Không dùng `stringify` trực tiếp trên target trả `String` vì input `int` của nó không khớp.
+Predict the final type `(String,int)String`. Verify execution order: `target` runs first, then `length`, finally `stringify`. Do not apply `stringify` directly to the `String`-returning target because its `int` input does not match.
 
-### Bài tập E — filter có lỗi và tác dụng phụ
+### Exercise E — Failing Filter and Side Effects
 
-Cho `normalizeSku` tăng bộ đếm hoặc ghi nhật ký, còn `parseQuantity` ném `NumberFormatException` khi gặp `"xyz"`. Chạy pipeline với đầu vào hợp lệ ở SKU nhưng sai ở quantity, rồi giải thích vì sao chỉ hai bước đầu chạy. Đề xuất xử lý nghiệp vụ nếu bước normalize có side effect không thể hoàn tác.
+Have `normalizeSku` increment a counter or write a log entry, while `parseQuantity` throws `NumberFormatException` on `"xyz"`. Run the pipeline with a valid SKU and invalid quantity, then explain why only the first two steps ran. Propose a business-layer handling strategy if `normalize` has an irreversible side effect.
 
-### Bài tập F — virtual method handle
+### Exercise F — Virtual Method Handle
 
-Dùng `Lookup.findVirtual(String.class, "concat", methodType(String.class, String.class))`. Kiểm tra `handle.type()`, áp filter `(String)String` ở `pos=0` và `pos=1` lần lượt; giải thích vì sao receiver cũng được tính vào chỉ số vị trí.
+Use `Lookup.findVirtual(String.class, "concat", methodType(String.class, String.class))`. Inspect `handle.type()`, apply a `(String)String` filter at `pos=0` and `pos=1` in turn, and explain why the receiver is counted in the position index.
 
-## 11. Checklist, tiêu chí hoàn thành và tài liệu tham khảo
+## 11. Checklist, Completion Criteria, and References
 
-- [ ] Biết phân biệt filter chạy **trước target** với filter chạy **sau target**.
-- [ ] Có thể suy ra type sau `filterArguments` từ parameter của filter và target.
-- [ ] Mỗi input filter không null nhận đúng **một** tham số.
-- [ ] Return type của input filter **trùng chính xác** parameter type mà target nhận.
-- [ ] Hiểu `pos` đánh số từ 0 và các filter áp trên những vị trí liên tiếp.
-- [ ] Biết filter đầu vào chạy từ trái qua phải trong cùng một invocation.
-- [ ] Hiểu phần tử `null` trong mảng filter là identity; mảng `null` là lỗi.
-- [ ] Suy ra type sau `filterReturnValue` và không làm mất kiểu tham số gốc.
-- [ ] Phân biệt output filter unary khi target trả giá trị với zero-arg filter khi target trả `void`.
-- [ ] Biết output filter có thể trả `int`, `String` hoặc `void`.
-- [ ] Nhận diện `IllegalArgumentException` xảy ra khi ghép adapter sai type.
-- [ ] Nhận diện exception của filter khi thực thi và `WrongMethodTypeException` ở call site.
-- [ ] Dùng `MethodHandles.Lookup` theo quyền hiện có, không cố vượt access control.
-- [ ] Chạy được `FilterPipelineLab.java` bằng JDK 18+ và kiểm chứng các trace/MethodType.
+- [ ] Can distinguish filters running **before the target** from filters running **after the target**.
+- [ ] Can deduce the resulting type of `filterArguments` from filter and target parameters.
+- [ ] Knows each non-null input filter takes **one** parameter.
+- [ ] Knows an input filter's return type must **match identically** the target parameter type.
+- [ ] Understands zero-based `pos` and contiguous filter application.
+- [ ] Knows input filters execute left to right within a single invocation.
+- [ ] Understands a `null` element in the filter array means identity, while a `null` array is an error.
+- [ ] Deduces the type after `filterReturnValue` without losing original parameter types.
+- [ ] Distinguishes a unary output filter for value-returning targets from a zero-arg filter for `void` targets.
+- [ ] Knows output filters can return `int`, `String`, or `void`.
+- [ ] Recognizes `IllegalArgumentException` occurring when assembling mismatched adapter types.
+- [ ] Recognizes runtime filter exceptions vs. `WrongMethodTypeException` at the call site.
+- [ ] Uses `MethodHandles.Lookup` within existing privileges without trying to bypass access control.
+- [ ] Can run `FilterPipelineLab.java` on JDK 18+ and verify traces and `MethodType`s.
 
-**Tiêu chí hoàn thành:** Tự ghép được `normalizeSku → parseQuantity → createOrder → wrap` mà không sửa target; giải thích chính xác kiểu mỗi adapter, kết quả cuối và thứ tự filter; xác minh được ít nhất một trường hợp filter sai chữ ký và một trường hợp filter ném exception lúc chạy.
+**Completion criteria:** independently compose `normalizeSku → parseQuantity → createOrder → wrap` without modifying the target; accurately explain each adapter's type, final result, and filter execution order; verify at least one mismatched-signature filter case and one runtime exception-throwing filter case.
 
-### Tài liệu tham khảo
+### Reference Materials
 
-- [MethodHandles — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): hợp đồng chính thức của `filterArguments`, `filterReturnValue`, `collectArguments`, `foldArguments` và `asType`.
-- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): kiểu handle, `invokeExact`, `invoke` và đặc tính bất biến của adapters.
-- [MethodType — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): biểu diễn kiểu tham số/kiểu trả về.
-- [WrongMethodTypeException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): lỗi kiểu tại vị trí gọi.
-- [Java Language Specification, mục 15.12.3 — Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.3): quy tắc kiểu trả về tại signature-polymorphic invocation.
+- [MethodHandles — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html): official contract for `filterArguments`, `filterReturnValue`, `collectArguments`, `foldArguments`, and `asType`.
+- [MethodHandle — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html): handle types, `invokeExact`, `invoke`, and adapter immutability.
+- [MethodType — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html): representing parameter and return types.
+- [WrongMethodTypeException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html): call-site type error.
+- [Java Language Specification, Section 15.12.3 — Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.3): return type rules at signature-polymorphic invocations.

@@ -1,66 +1,66 @@
-# Vòng đời mount, unmount và tiếp tục thực thi virtual thread
+# Virtual thread mount, unmount, and resume lifecycle
 
-Virtual thread trong Java 21 không gắn cố định với một platform thread. Khi cần chạy, bộ lập lịch virtual thread gắn (mount) virtual thread lên một platform thread đóng vai trò carrier. Khi virtual thread chờ một thao tác blocking mà JDK hỗ trợ unmount, runtime tháo (unmount) nó khỏi carrier để carrier có thể chạy virtual thread khác. Khi điều kiện chờ được đáp ứng, virtual thread trở lại trạng thái có thể chạy và được mount lên một carrier sẵn sàng.
+A virtual thread in Java 21 is not permanently bound to a platform thread. When it needs to run, the virtual thread scheduler attaches (mounts) the virtual thread onto a platform thread acting as a carrier. When the virtual thread waits on a blocking operation for which the JDK supports unmounting, the runtime detaches (unmounts) it from the carrier so the carrier can run another virtual thread. When the wait condition is satisfied, the virtual thread becomes runnable again and is mounted onto an available carrier.
 
-Quá trình mount và unmount có thể lặp lại nhiều lần trong suốt vòng đời của một virtual thread. Danh tính, call stack và trạng thái Java của virtual thread vẫn được duy trì qua các lần chuyển đổi này. Hiểu vòng đời đó giúp giải thích vì sao virtual thread có thể chờ I/O với chi phí thấp hơn, đồng thời nhận biết những trường hợp làm carrier bị giữ lại.
+The mount and unmount cycle can repeat many times throughout the lifetime of a virtual thread. The virtual thread's identity, call stack, and Java state are preserved across these transitions. Understanding this lifecycle helps explain why virtual threads can wait on I/O at a lower cost, while also identifying situations that cause the carrier to be held.
 
-## 1. Virtual thread và carrier thread
+## 1. Virtual threads and carrier threads
 
-Virtual thread là một đối tượng `Thread` được runtime lập lịch trên các platform thread. Platform thread đang thực thi virtual thread được gọi là **carrier thread**.
+A virtual thread is a `Thread` object scheduled by the runtime on top of platform threads. A platform thread currently executing a virtual thread is called a **carrier thread**.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Virtual thread:** đại diện cho luồng thực thi của ứng dụng. Nó giữ trạng thái, call stack, tên luồng và các thuộc tính Java như `ThreadLocal`.
-- **Carrier thread:** một platform thread thực thi mã của virtual thread trong khoảng thời gian virtual thread được mount.
-- **Scheduler:** bộ lập lịch phân phối các virtual thread có thể chạy lên những carrier thread khả dụng.
+- **Virtual thread:** represents the application's execution flow. It holds state, call stack, thread name, and Java properties such as `ThreadLocal`.
+- **Carrier thread:** a platform thread executing the virtual thread's code while the virtual thread is mounted.
+- **Scheduler:** the scheduler that distributes runnable virtual threads onto available carrier threads.
 
-Trong JDK 21, scheduler mặc định được xây dựng trên một `ForkJoinPool` ở chế độ FIFO. Đây là chi tiết triển khai của JDK; ứng dụng nên dựa vào hợp đồng virtual thread thay vì phụ thuộc vào một carrier cụ thể hoặc thuật toán lập lịch nội bộ.
+In JDK 21, the default scheduler is built on a `ForkJoinPool` in FIFO mode. This is a JDK implementation detail; applications should rely on the virtual thread contract rather than depending on a specific carrier or internal scheduling algorithm.
 
-Một virtual thread không bị ràng buộc với một carrier suốt đời. Nó có thể chạy trên carrier A, unmount khi chờ, rồi tiếp tục trên carrier B. Carrier được tái sử dụng để thực thi các virtual thread khác; runtime không tạo một platform thread riêng cho mỗi lần virtual thread bắt đầu hoặc tiếp tục chạy.
+A virtual thread is not tied to one carrier for life. It can run on carrier A, unmount when waiting, and resume on carrier B. Carriers are reused to execute other virtual threads; the runtime does not create a separate platform thread each time a virtual thread starts or resumes running.
 
-## 2. Mount và unmount diễn ra như thế nào?
+## 2. How do mount and unmount happen?
 
-**Mount** xảy ra khi scheduler chọn một virtual thread có thể chạy và gắn nó lên một carrier khả dụng. Carrier thực thi phần mã tiếp theo của virtual thread.
+**Mount** occurs when the scheduler picks a runnable virtual thread and attaches it to an available carrier. The carrier executes the next segment of the virtual thread's code.
 
-**Unmount** xảy ra khi virtual thread đi vào một thao tác chờ mà runtime có thể tạm dừng virtual thread độc lập với carrier. Runtime lưu trạng thái tiếp tục thực thi của virtual thread, tháo nó khỏi carrier và trả carrier về scheduler. Carrier sau đó có thể chạy một virtual thread khác.
+**Unmount** occurs when a virtual thread enters a wait operation where the runtime can suspend the virtual thread independently of the carrier. The runtime saves the virtual thread's continuation state, detaches it from the carrier, and returns the carrier to the scheduler. The carrier can then run another virtual thread.
 
-Khi sự kiện chờ hoàn tất, chẳng hạn hết thời gian ngủ, dữ liệu socket đã sẵn sàng hoặc một phần tử xuất hiện trong hàng đợi, virtual thread trở lại trạng thái có thể chạy. Scheduler sẽ chọn một carrier để mount nó trở lại. Carrier được chọn không nhất thiết là carrier đã chạy virtual thread trước đó.
+When the wait event completes—such as sleep time expiring, socket data becoming ready, or an element appearing in a queue—the virtual thread returns to a runnable state. The scheduler picks a carrier to mount it back. The chosen carrier does not have to be the one that ran the virtual thread previously.
 
 ```mermaid
 flowchart TD
-    A[Virtual thread được tạo] --> B[Thread.start hoặc executor nhận task]
-    B --> C[Scheduler đưa virtual thread vào lịch chạy]
-    C --> D[Mount lên carrier]
-    D --> E[Thực thi mã Java]
-    E --> F{Có thao tác chờ có thể unmount?}
-    F -->|Không| E
-    F -->|Có| G[Unmount khỏi carrier]
-    G --> H[Virtual thread chờ sự kiện]
-    H --> I[Sự kiện hoàn tất hoặc timeout]
+    A[Virtual thread is created] --> B[Thread.start or executor receives task]
+    B --> C[Scheduler places virtual thread on run queue]
+    C --> D[Mount onto carrier]
+    D --> E[Execute Java code]
+    E --> F{Wait operation that can unmount?}
+    F -->|No| E
+    F -->|Yes| G[Unmount from carrier]
+    G --> H[Virtual thread waits for event]
+    H --> I[Event completes or times out]
     I --> C
-    E --> J[Task kết thúc]
+    E --> J[Task finishes]
     J --> K[Virtual thread TERMINATED]
 ```
 
-Sơ đồ mô tả luồng thông thường. Nếu virtual thread bị pin trong lúc thực hiện thao tác blocking, bước unmount có thể không xảy ra; carrier vẫn bị giữ cho đến khi thao tác hoàn tất.
+The diagram depicts the normal flow. If a virtual thread is pinned while performing a blocking operation, the unmount step may not occur; the carrier remains held until the operation completes.
 
-## 3. Vòng đời từ lúc start đến khi kết thúc
+## 3. Lifecycle from start to termination
 
-Một virtual thread thường trải qua các giai đoạn sau:
+A virtual thread typically goes through the following stages:
 
-1. **NEW:** virtual thread đã được tạo nhưng chưa được start.
-2. **Được lập lịch:** sau `start()` hoặc khi executor bắt đầu task, virtual thread trở thành công việc có thể chạy của scheduler.
-3. **Mounted và thực thi:** virtual thread chạy trên một carrier.
-4. **Unmounted và chờ:** khi gặp thao tác blocking hỗ trợ unmount, virtual thread tạm dừng mà không chiếm carrier.
-5. **Runnable trở lại:** sự kiện chờ hoàn tất; virtual thread được đưa trở lại lịch chạy.
-6. **Mounted và tiếp tục:** scheduler có thể mount virtual thread lên cùng carrier cũ hoặc một carrier khác.
-7. **TERMINATED:** phương thức `run` hoặc task kết thúc, virtual thread không tiếp tục chạy nữa.
+1. **NEW:** the virtual thread has been created but not yet started.
+2. **Scheduled:** after `start()` or when an executor starts the task, the virtual thread becomes runnable work for the scheduler.
+3. **Mounted and executing:** the virtual thread runs on a carrier.
+4. **Unmounted and waiting:** upon encountering a blocking operation supporting unmount, the virtual thread suspends without occupying the carrier.
+5. **Runnable again:** the wait event completes; the virtual thread is put back onto the run schedule.
+6. **Mounted and resumed:** the scheduler may mount the virtual thread onto the same carrier as before or a different carrier.
+7. **TERMINATED:** the `run` method or task ends, and the virtual thread does not continue running.
 
-Các bước mount/unmount có thể lặp nhiều lần giữa lúc bắt đầu và kết thúc. Một virtual thread không nhất thiết phải unmount: task ngắn hoặc chỉ tính toán có thể chạy liên tục trên carrier cho đến khi kết thúc.
+Mount/unmount steps can repeat many times between start and termination. A virtual thread does not necessarily unmount: a short or purely computational task may run continuously on a carrier until completion.
 
-## 4. Ví dụ: virtual thread unmount khi ngủ và tiếp tục sau đó
+## 4. Example: virtual thread unmounts while sleeping and resumes afterward
 
-`Thread.sleep` là một ví dụ dễ quan sát về thao tác chờ có thể unmount virtual thread. Ví dụ sau tạo một virtual thread cho task, kiểm tra danh tính luồng trước và sau khi ngủ:
+`Thread.sleep` is an easily observable example of a wait operation that can unmount a virtual thread. The following example creates a virtual thread for a task and checks thread identity before and after sleeping:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -76,9 +76,9 @@ public class VirtualThreadLifecycle {
                 Thread current = Thread.currentThread();
                 System.out.println("Virtual: " + current.isVirtual());
 
-                Thread.sleep(500); // Virtual thread có thể unmount khi chờ
+                Thread.sleep(500); // Virtual thread can unmount while waiting
 
-                // Vẫn là cùng một virtual thread sau khi được mount lại.
+                // Still the same virtual thread after being remounted.
                 if (Thread.currentThread() != current) {
                     throw new IllegalStateException("Thread identity changed");
                 }
@@ -92,66 +92,66 @@ public class VirtualThreadLifecycle {
 }
 ```
 
-Trong thời gian ngủ, virtual thread chờ timeout và carrier có thể chạy task khác. Khi hết 500 ms, virtual thread được scheduler đưa trở lại lịch chạy và tiếp tục từ câu lệnh sau `Thread.sleep`.
+During the sleep period, the virtual thread waits for the timeout and the carrier can run other tasks. Once 500 ms elapse, the virtual thread is put back on the run schedule by the scheduler and resumes from the statement after `Thread.sleep`.
 
-Biến `current` vẫn tham chiếu đến cùng virtual thread. Việc carrier có thể thay đổi không làm thay đổi kết quả của `Thread.currentThread()` trong mã ứng dụng: phương thức này trả về virtual thread đang thực thi, không trả về carrier.
+The `current` variable still references the same virtual thread. The fact that the carrier may change does not change the result of `Thread.currentThread()` in application code: this method returns the executing virtual thread, not the carrier.
 
-`Executors.newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi task được submit; nó không tạo một pool để tái sử dụng virtual thread. Đây là mô hình phù hợp với virtual thread: tạo luồng theo task và để scheduler quản lý việc thực thi.
+`Executors.newVirtualThreadPerTaskExecutor()` creates one virtual thread per submitted task; it does not create a pool to reuse virtual threads. This is the appropriate model for virtual threads: create threads per task and let the scheduler manage execution.
 
-## 5. Những thao tác thường cho phép unmount
+## 5. Operations that typically allow unmounting
 
-Nhiều thao tác blocking trong thư viện JDK đã được tích hợp để virtual thread có thể nhường carrier trong lúc chờ. Các ví dụ phổ biến gồm:
+Many blocking operations in the JDK library have been integrated so virtual threads can yield the carrier while waiting. Common examples include:
 
-- `Thread.sleep(...)`: chờ đến khi hết thời gian ngủ hoặc bị interrupt.
-- `LockSupport.park(...)`: tạm dừng cho đến khi được unpark hoặc có điều kiện đánh thức khác.
-- Các thao tác blocking trên socket trong API `java.net` được hỗ trợ cho virtual thread, chẳng hạn chờ nhận dữ liệu hoặc kết nối.
-- Các cấu trúc đồng bộ dựa trên cơ chế park, như chờ lấy phần tử từ `BlockingQueue` hoặc chờ semaphore.
+- `Thread.sleep(...)`: waits until sleep duration elapses or interrupted.
+- `LockSupport.park(...)`: suspends until unparked or another wakeup condition occurs.
+- Blocking socket operations in `java.net` APIs supported for virtual threads, such as waiting to receive data or connect.
+- Synchronization constructs built on parking, such as waiting to take an element from a `BlockingQueue` or waiting on a semaphore.
 
-Khi thao tác được hỗ trợ, virtual thread có thể unmount trong lúc chờ và carrier được giải phóng để làm việc khác. Điều này đặc biệt hữu ích cho server xử lý nhiều request có thời gian chờ I/O lớn.
+When an operation is supported, the virtual thread can unmount while waiting and the carrier is freed for other work. This is especially useful for servers handling many requests with large I/O wait times.
 
-Không nên suy luận rằng mọi lời gọi có tên “blocking” đều chắc chắn unmount. Hành vi phụ thuộc vào API và cách implementation thực hiện thao tác. Khi đánh giá một thư viện, cần kiểm tra khả năng tương thích với virtual thread của chính API đó và đo trên workload thực tế.
+You should not infer that every call labeled "blocking" is guaranteed to unmount. Behavior depends on the API and how the implementation carries out the operation. When evaluating a library, check the virtual thread compatibility of that specific API and measure on realistic workloads.
 
-## 6. Tiếp tục thực thi không có nghĩa là bắt đầu một thread mới
+## 6. Resuming execution does not mean starting a new thread
 
-Khi virtual thread unmount, runtime không kết thúc task rồi tạo một thread khác để chạy phần còn lại. Virtual thread vẫn là cùng một đối tượng `Thread` và giữ trạng thái thực thi để tiếp tục tại điểm đã tạm dừng.
+When a virtual thread unmounts, the runtime does not terminate the task and create another thread to run the rest. The virtual thread remains the same `Thread` object and keeps its execution state to continue at the point where it paused.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Các biến local và call stack của phương thức đang chờ được bảo toàn.
-- Luồng điều khiển tiếp tục tại vị trí thao tác blocking trả về hoặc ném exception.
-- `Thread.currentThread()` tiếp tục trả về cùng virtual thread.
-- `ThreadLocal` thuộc về virtual thread, không bị thay thế chỉ vì virtual thread chuyển sang carrier khác.
-- Carrier được giải phóng trong thời gian virtual thread thực sự unmount; virtual thread vẫn tồn tại và có thể giữ tài nguyên heap hoặc tài nguyên ứng dụng khác.
+- Local variables and the call stack of the waiting method are preserved.
+- Control flow resumes where the blocking operation returns or throws an exception.
+- `Thread.currentThread()` continues to return the same virtual thread.
+- `ThreadLocal` belongs to the virtual thread and is not replaced merely because the virtual thread moved to another carrier.
+- The carrier is freed while the virtual thread is actually unmounted; the virtual thread still exists and may hold heap resources or other application resources.
 
-Virtual thread có thể giữ một socket, một kết nối database hoặc một đối tượng nghiệp vụ trong lúc chờ. Unmount giải phóng carrier, không tự động đóng socket, trả connection về pool hoặc giải phóng tài nguyên nghiệp vụ. Ứng dụng vẫn phải quản lý vòng đời tài nguyên đúng cách.
+A virtual thread may hold a socket, a database connection, or a business object while waiting. Unmounting frees the carrier; it does not automatically close sockets, return connections to a pool, or release business resources. The application must still manage resource lifecycles properly.
 
-## 7. Thread.State không biểu diễn trực tiếp mount và unmount
+## 7. Thread.State does not directly represent mount and unmount
 
-Java không bổ sung các giá trị `Thread.State` riêng như `MOUNTED` hoặc `UNMOUNTED`. Virtual thread vẫn sử dụng các trạng thái chuẩn:
+Java does not add separate `Thread.State` values such as `MOUNTED` or `UNMOUNTED`. Virtual threads still use the standard states:
 
-| Trạng thái | Ý nghĩa tổng quát |
+| State | General meaning |
 |---|---|
-| `NEW` | Chưa được start |
-| `RUNNABLE` | Đang thực thi hoặc có thể được scheduler thực thi |
-| `BLOCKED` | Đang chờ lấy monitor intrinsic |
-| `WAITING` | Đang chờ vô thời hạn một hành động của thread khác |
-| `TIMED_WAITING` | Đang chờ trong một khoảng thời gian xác định |
-| `TERMINATED` | Đã kết thúc |
+| `NEW` | Not yet started |
+| `RUNNABLE` | Executing or eligible to be executed by the scheduler |
+| `BLOCKED` | Waiting to acquire an intrinsic monitor |
+| `WAITING` | Waiting indefinitely for an action by another thread |
+| `TIMED_WAITING` | Waiting for a specified period of time |
+| `TERMINATED` | Finished execution |
 
-Không nên dùng `Thread.getState()` để suy ra chính xác virtual thread đang được mount lên carrier nào hoặc carrier nào đang bị chiếm dụng. Trạng thái Java mô tả tình trạng thực thi ở mức tổng quát; mount/unmount là cơ chế lập lịch nội bộ của runtime.
+You should not use `Thread.getState()` to deduce exactly which carrier a virtual thread is mounted on or which carrier is occupied. Java thread states describe execution status at a general level; mount/unmount is an internal runtime scheduling mechanism.
 
-`Thread.getState()` cũng chỉ phục vụ giám sát, không phải cơ chế đồng bộ. Nếu cần chờ một task kết thúc, hãy dùng `join`, `Future.get` hoặc cơ chế đồng bộ thích hợp thay vì liên tục đọc trạng thái thread.
+`Thread.getState()` is also meant for monitoring, not as a synchronization mechanism. If you need to wait for a task to finish, use `join`, `Future.get`, or an appropriate synchronization mechanism rather than polling thread state.
 
-## 8. Pinning: trường hợp virtual thread không thể unmount trong Java 21
+## 8. Pinning: cases where a virtual thread cannot unmount in Java 21
 
-Virtual thread chỉ giải phóng carrier nếu runtime có thể tách việc chờ khỏi platform thread. Trong Java 21, có những trường hợp virtual thread bị **pin** vào carrier. Khi đó, virtual thread không thể unmount; nếu nó thực hiện thao tác blocking, carrier cũng bị giữ trong suốt thời gian chờ.
+A virtual thread only releases its carrier if the runtime can separate the wait from the platform thread. In Java 21, there are cases where a virtual thread becomes **pinned** to its carrier. In that case, the virtual thread cannot unmount; if it performs a blocking operation, the carrier is also held for the entire wait duration.
 
-Hai trường hợp quan trọng trong Java 21:
+Two important cases in Java 21:
 
-1. Virtual thread đang thực thi bên trong một `synchronized` block hoặc `synchronized` method.
-2. Virtual thread đang thực thi native method hoặc foreign function.
+1. The virtual thread is executing inside a `synchronized` block or `synchronized` method.
+2. The virtual thread is executing a native method or foreign function.
 
-Ví dụ về monitor pinning trong Java 21:
+Example of monitor pinning in Java 21:
 
 ```java
 Object lock = new Object();
@@ -159,7 +159,7 @@ Object lock = new Object();
 Thread virtual = Thread.ofVirtual().start(() -> {
     synchronized (lock) {
         try {
-            Thread.sleep(500); // Trong Java 21, virtual thread bị pin ở đây
+            Thread.sleep(500); // In Java 21, the virtual thread is pinned here
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -169,59 +169,59 @@ Thread virtual = Thread.ofVirtual().start(() -> {
 virtual.join();
 ```
 
-`Thread.sleep` thông thường cho phép unmount. Nhưng trong Java 21, virtual thread đang giữ monitor của `synchronized`, nên không thể unmount trong thời gian ngủ. Carrier phải chờ cùng virtual thread.
+`Thread.sleep` normally allows unmounting. However, in Java 21, the virtual thread holds the `synchronized` monitor, so it cannot unmount during the sleep. The carrier must wait along with the virtual thread.
 
-Pinning không làm chương trình sai về mặt kết quả. Vấn đề là nếu nhiều virtual thread thường xuyên block trong khi bị pin, số carrier khả dụng giảm và khả năng mở rộng đồng thời bị ảnh hưởng.
+Pinning does not make the program produce incorrect results. The issue is that if many virtual threads frequently block while pinned, the number of available carriers drops and concurrency scalability is affected.
 
-### Lưu ý về phiên bản JDK
+### Note on JDK versions
 
-Monitor pinning là hành vi cần hiểu khi chạy đúng **Java 21**. Từ JDK 24, JEP 491 thay đổi cách đồng bộ để virtual thread có thể unmount khi bị block trong `synchronized` block hoặc method; vì vậy không nên áp dụng cảnh báo monitor pinning của Java 21 như một quy tắc chung cho các JDK mới hơn. Native method và foreign function vẫn có thể pin virtual thread khi thao tác blocking không thể tách khỏi carrier.
+Monitor pinning is a behavior to understand specifically when running **Java 21**. Starting in JDK 24, JEP 491 changes synchronization so that a virtual thread can unmount when blocked inside a `synchronized` block or method; therefore, the Java 21 monitor pinning warning should not be applied as a general rule to newer JDKs. Native methods and foreign functions can still pin a virtual thread when a blocking operation cannot be detached from the carrier.
 
-Với dự án mục tiêu Java 21, nên tránh giữ monitor trong lúc thực hiện I/O hoặc thao tác chờ kéo dài nếu có thể thiết kế lại critical section. Không cần thay toàn bộ `synchronized` bằng `ReentrantLock`: hãy chọn cơ chế khóa theo ngữ nghĩa cần thiết và cân nhắc phiên bản JDK thực tế đang chạy.
+For projects targeting Java 21, avoid holding monitors while performing I/O or prolonged wait operations if the critical section can be redesigned. There is no need to replace every `synchronized` with `ReentrantLock`: choose the locking mechanism based on required semantics and consider the actual JDK version running.
 
-## 9. Nhận biết và giảm tác động của pinning
+## 9. Identifying and reducing the impact of pinning
 
-Java Flight Recorder cung cấp event `jdk.VirtualThreadPinned` để ghi nhận các trường hợp virtual thread bị pin đủ lâu theo ngưỡng cấu hình của event. Có thể dùng JFR khi điều tra tình trạng carrier bị giữ trong workload nhiều virtual thread.
+Java Flight Recorder provides the `jdk.VirtualThreadPinned` event to record cases where a virtual thread is pinned long enough according to the event's configured threshold. JFR can be used when investigating carriers being held in workloads with many virtual threads.
 
-Khi tìm thấy pinning trong Java 21, nên:
+When pinning is found in Java 21, you should:
 
-1. Xác định stack trace và đoạn `synchronized` hoặc native/foreign call gây pin.
-2. Kiểm tra xem virtual thread có thực hiện I/O, sleep hoặc chờ lâu trong vùng bị pin hay không.
-3. Thu hẹp vùng critical section để chỉ bảo vệ phần cập nhật trạng thái cần thiết.
-4. Tách thao tác I/O hoặc chờ ra ngoài vùng giữ monitor nếu bảo đảm được tính đúng đắn của dữ liệu.
-5. Kiểm tra thư viện native và thư viện bên thứ ba nếu stack trace đi qua mã native.
-6. Đo lại throughput, latency và mức sử dụng carrier sau khi điều chỉnh.
+1. Identify the stack trace and the `synchronized` section or native/foreign call causing pinning.
+2. Check whether the virtual thread performs I/O, sleep, or long waits inside the pinned region.
+3. Narrow the critical section so it only protects the necessary state updates.
+4. Move I/O or wait operations outside the monitor-held region if data correctness can be preserved.
+5. Check native libraries and third-party libraries if the stack trace goes through native code.
+6. Re-measure throughput, latency, and carrier usage after adjustments.
 
-Không phải mọi lần mount hoặc unmount đều cần theo dõi thủ công. Chỉ điều tra sâu khi profiling cho thấy pinning hoặc thời gian chờ carrier đang là nút thắt.
+Not every mount or unmount needs manual tracking. Only investigate deeply when profiling indicates that pinning or carrier wait time is a bottleneck.
 
-## 10. Virtual thread không làm tăng năng lực CPU hoặc tài nguyên bên ngoài
+## 10. Virtual threads do not increase CPU capacity or external resources
 
-Unmount có lợi khi task chờ I/O hoặc một điều kiện đồng bộ: carrier có thể chạy task khác thay vì ngồi chờ. Nhưng virtual thread không tự làm một phép tính CPU-bound chạy nhanh hơn.
+Unmounting helps when tasks wait on I/O or a synchronization condition: the carrier can run another task instead of sitting idle. However, virtual threads do not inherently make a CPU-bound computation run faster.
 
-Scheduler không time-slice các virtual thread đang chạy bằng cách cưỡng bức tạm dừng một virtual thread sau một khoảng CPU cố định. Một tác vụ tính toán dài có thể tiếp tục chiếm carrier cho đến khi hoàn tất hoặc nhường quyền theo cơ chế thích hợp. Nếu ứng dụng chủ yếu tính toán, số carrier vẫn là tài nguyên hữu hạn và cần benchmark như các tác vụ CPU-bound thông thường.
+The scheduler does not time-slice running virtual threads by preemptively suspending a virtual thread after a fixed CPU slice. A long-running computational task can continue occupying a carrier until it completes or yields via an appropriate mechanism. If the application is primarily compute-intensive, the number of carriers remains a finite resource and must be benchmarked like ordinary CPU-bound tasks.
 
-Virtual thread cũng không làm tăng giới hạn của database connection pool, số socket mà hệ thống đích chấp nhận hoặc quota của dịch vụ bên ngoài. Nếu có hàng chục nghìn virtual thread cùng chờ lấy một số lượng nhỏ connection, chúng vẫn có thể giữ nhiều task và tạo áp lực lên hệ thống. Hãy dùng pool, semaphore, timeout và backpressure để giới hạn tài nguyên bên ngoài theo năng lực thực tế.
+Virtual threads also do not raise database connection pool limits, the number of sockets a target system accepts, or external service quotas. If tens of thousands of virtual threads simultaneously wait to acquire a small number of connections, they can still keep many tasks alive and put pressure on the system. Use pools, semaphores, timeouts, and backpressure to bound external resources according to actual capacity.
 
-## 11. Các nguyên tắc sử dụng
+## 11. Usage principles
 
-- Tạo virtual thread theo task bằng `Thread.ofVirtual()` hoặc `Executors.newVirtualThreadPerTaskExecutor()`.
-- Để scheduler quản lý carrier; không phụ thuộc vào carrier cụ thể hoặc giả định virtual thread luôn quay lại cùng carrier.
-- Dùng API JDK có hỗ trợ virtual thread cho các thao tác blocking phổ biến.
-- Với Java 21, tránh blocking kéo dài trong `synchronized` hoặc native/foreign call vì có thể pin carrier.
-- Dùng JFR để điều tra pinning khi có dấu hiệu nghẽn, thay vì suy luận từ `Thread.State`.
-- Giới hạn tài nguyên bên ngoài như connection pool và request đến dịch vụ bằng cơ chế phù hợp.
-- Không dùng virtual thread như cách tăng tốc tác vụ CPU-bound hoặc như một thread pool cần tái sử dụng.
+- Create virtual threads per task using `Thread.ofVirtual()` or `Executors.newVirtualThreadPerTaskExecutor()`.
+- Let the scheduler manage carriers; do not depend on a specific carrier or assume a virtual thread always returns to the same carrier.
+- Use JDK APIs that support virtual threads for common blocking operations.
+- With Java 21, avoid prolonged blocking inside `synchronized` or native/foreign calls because this can pin carriers.
+- Use JFR to investigate pinning when bottlenecks appear, instead of inferring from `Thread.State`.
+- Limit external resources such as connection pools and service requests using appropriate mechanisms.
+- Do not use virtual threads as a way to speed up CPU-bound tasks or as a thread pool to be reused.
 
-## 12. Tổng kết
+## 12. Summary
 
-Mount gắn virtual thread lên một carrier để thực thi; unmount tháo virtual thread khỏi carrier khi nó chờ một thao tác có thể tạm dừng độc lập; resume đưa virtual thread trở lại lịch chạy để tiếp tục cùng call stack và danh tính ban đầu. Một virtual thread có thể chuyển qua nhiều carrier trong vòng đời của nó.
+Mounting attaches a virtual thread onto a carrier to execute; unmounting detaches a virtual thread from its carrier when it waits on an operation that can suspend independently; resuming puts the virtual thread back onto the run schedule to continue with its original call stack and identity. A virtual thread may move across multiple carriers during its lifetime.
 
-Trong Java 21, blocking bên trong `synchronized` hoặc native/foreign call có thể pin virtual thread và giữ carrier. Đây là hành vi cần được phân biệt rõ theo phiên bản: JDK 24 đã thay đổi monitor pinning qua JEP 491, còn native/foreign blocking vẫn cần được xem xét. Khi thiết kế và vận hành, hãy tập trung vào các thao tác chờ, thời gian giữ tài nguyên và khả năng unmount của API đang sử dụng.
+In Java 21, blocking inside `synchronized` or native/foreign calls can pin a virtual thread and hold its carrier. This behavior must be clearly distinguished by version: JDK 24 changed monitor pinning via JEP 491, while native/foreign blocking still requires attention. When designing and operating applications, focus on wait operations, resource hold durations, and the unmounting capability of the APIs in use.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — thiết kế và hành vi virtual thread được hoàn thiện trong Java 21, bao gồm scheduler, mount/unmount và pinning.
-- [Java SE 21 API — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html) — API tạo, start, kiểm tra và quản lý virtual thread.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444) — virtual thread design and behavior finalized in Java 21, including scheduler, mount/unmount, and pinning.
+- [Java SE 21 API — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html) — API to create, start, inspect, and manage virtual threads.
 - [Java SE 21 API — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html) — `newVirtualThreadPerTaskExecutor()`.
-- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — thay đổi monitor pinning từ JDK 24; dùng để phân biệt hành vi Java 21 với các JDK mới hơn.
-- [JDK Flight Recorder Runtime Events](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — công cụ chẩn đoán runtime, bao gồm theo dõi sự kiện virtual thread.
+- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — changes to monitor pinning starting in JDK 24; used to distinguish Java 21 behavior from newer JDKs.
+- [JDK Flight Recorder Runtime Events](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html) — runtime diagnostic tools, including monitoring virtual thread events.

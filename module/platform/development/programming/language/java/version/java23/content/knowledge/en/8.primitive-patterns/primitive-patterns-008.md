@@ -1,49 +1,49 @@
-# Điều kiện `when`, thứ tự nhánh và tính chi phối
+# The `when` clause, branch ordering, and dominance
 
-`when` là guard (điều kiện bảo vệ) gắn với một pattern trong `case`. Một nhánh có guard chỉ được chọn khi giá trị khớp pattern và biểu thức `when` trả về `true`. Trong một `switch`, các nhãn được xét theo thứ tự từ trên xuống; vì vậy thứ tự nhánh ảnh hưởng trực tiếp đến kết quả. Java còn kiểm tra *dominance* (tính chi phối) ở thời điểm biên dịch để từ chối những nhánh chắc chắn không thể được chọn.
+`when` is a guard (guard condition) attached to a pattern in a `case`. A guarded branch is selected only when the value matches the pattern and the `when` expression evaluates to `true`. In a `switch`, labels are evaluated in order from top to bottom; therefore, branch ordering directly affects the result. Java also performs compile-time *dominance* checks to reject branches that can never be selected.
 
-Chủ đề này cần phân biệt hai phần có trạng thái khác nhau: pattern matching với `switch` và guard `when` cho kiểu tham chiếu đã ổn định từ Java 21; còn primitive type patterns được giới thiệu ở Java 23 vẫn là preview và đã bị quyết định dừng phát triển vào tháng 11 năm 2026. Vì vậy, ví dụ dùng `Integer` bên dưới là cú pháp ổn định có thể áp dụng; ví dụ dùng `case double d` hoặc `case int i` chỉ giúp hiểu lịch sử preview.
+This topic requires distinguishing two parts with different statuses: pattern matching with `switch` and `when` guards for reference types have been stable since Java 21; whereas primitive type patterns introduced in Java 23 remained in preview and were slated for withdrawal in November 2026. Accordingly, the `Integer` examples below are stable syntax you can apply; examples using `case double d` or `case int i` only help you understand the preview history.
 
-## Trạng thái tính năng: điều gì còn nên dùng?
+## Feature status: what should still be used?
 
-Primitive Types in Patterns, `instanceof`, and `switch` được thử nghiệm qua nhiều phiên bản:
+Primitive Types in Patterns, `instanceof`, and `switch` was tested across several releases:
 
-| Phiên bản | JEP | Trạng thái |
+| Release | JEP | Status |
 |---|---|---|
-| Java 23 | JEP 455 | Preview lần đầu |
-| Java 24 | JEP 488 | Preview lần thứ hai |
-| Java 25 | JEP 507 | Preview lần thứ ba |
-| Java 26 | JEP 530 | Preview lần thứ tư |
-| Java 27 | JEP 532 | Preview lần thứ năm |
+| Java 23 | JEP 455 | First preview |
+| Java 24 | JEP 488 | Second preview |
+| Java 25 | JEP 507 | Third preview |
+| Java 26 | JEP 530 | Fourth preview |
+| Java 27 | JEP 532 | Fifth preview |
 
-Ngày 11-11-2026, nhóm Java công bố dừng phát triển tính năng Primitive Types in Patterns, `instanceof`, and `switch`. Draft JEP cho preview lần thứ sáu (JEP 8393282) sẽ được rút và tính năng sẽ bị loại khỏi JDK 28. Do đó, dù JDK 27 từng cung cấp preview lần thứ năm, không nên xây dựng mã mới dựa trên primitive patterns hoặc xem chúng là cú pháp Java ổn định.
+On 11-11-2026, the Java team announced that development of Primitive Types in Patterns, `instanceof`, and `switch` is stopping. The draft JEP for a sixth preview (JEP 8393282) will be withdrawn and the feature will be removed from JDK 28. Therefore, even though JDK 27 provided a fifth preview, you should not build new code on primitive patterns or treat them as stable Java syntax.
 
-`when` không bị rút cùng primitive patterns. Guard `when` trong pattern matching với kiểu tham chiếu và pattern `switch` đã là tính năng chính thức từ Java 21 (JEP 441). Những phần này vẫn dùng được trên JDK hiện đại mà không cần `--enable-preview`.
+`when` was not withdrawn alongside primitive patterns. `when` guards in pattern matching for reference types and pattern `switch` have been an official feature since Java 21 (JEP 441). These parts remain usable on modern JDKs without `--enable-preview`.
 
-| Cú pháp / khả năng | Trạng thái nên hiểu |
+| Syntax / capability | Status to understand |
 |---|---|
-| `case String s when s.isBlank()` | Ổn định từ Java 21 |
-| `case Integer n when n > 0` | Ổn định từ Java 21; pattern ở đây là kiểu tham chiếu `Integer` |
-| `case double d when d > 0` | Primitive pattern preview; không dùng làm nền tảng cho mã mới |
-| `value instanceof int n` | Primitive pattern preview; không dùng làm nền tảng cho mã mới |
-| `switch (doubleValue)` hoặc `switch (longValue)` | Phần mở rộng primitive selector thuộc preview primitive patterns; không phải khả năng `switch` ổn định |
+| `case String s when s.isBlank()` | Stable since Java 21 |
+| `case Integer n when n > 0` | Stable since Java 21; the pattern here is the reference type `Integer` |
+| `case double d when d > 0` | Primitive pattern preview; do not use as a basis for new code |
+| `value instanceof int n` | Primitive pattern preview; do not use as a basis for new code |
+| `switch (doubleValue)` or `switch (longValue)` | Primitive selector extension belonging to the primitive patterns preview; not a stable `switch` capability |
 
-## Guard `when` hoạt động như thế nào?
+## How does a `when` guard work?
 
-Guard là biểu thức Boolean đặt ngay sau pattern trong nhãn `case`:
+A guard is a Boolean expression placed immediately after a pattern in a `case` label:
 
 ```java
 case Pattern variable when booleanExpression -> action;
 ```
 
-Một nhãn có guard chỉ khớp khi cả hai bước đều thành công:
+A guarded label matches only when both steps succeed:
 
-1. Giá trị selector khớp pattern và biến pattern được gán giá trị.
-2. Biểu thức `when` được đánh giá và trả về `true`.
+1. The selector value matches the pattern and the pattern variable is assigned the value.
+2. The `when` expression is evaluated and returns `true`.
 
-Nếu pattern không khớp, guard không được đánh giá. Nếu pattern khớp nhưng guard trả về `false`, Java tiếp tục xét nhãn `case` tiếp theo. Biến pattern có thể được sử dụng ngay trong guard và trong phần thân của nhánh tương ứng.
+If the pattern does not match, the guard is not evaluated. If the pattern matches but the guard returns `false`, Java continues checking the next `case` label. The pattern variable can be used directly inside the guard and in the body of the corresponding branch.
 
-Ví dụ dưới đây dùng pattern kiểu tham chiếu nên là mã ổn định:
+The example below uses reference-type patterns and is therefore stable code:
 
 ```java
 static String classify(Object value) {
@@ -59,31 +59,31 @@ static String classify(Object value) {
 }
 ```
 
-Với một `Integer`, Java xét hai guard theo thứ tự. Nếu `n < 0` sai, Java thử guard `n == 0`; nếu cả hai đều sai, pattern `Integer n` không có guard sẽ nhận các số nguyên còn lại. Với `String`, chuỗi trắng được xử lý trước nhánh tổng quát dành cho mọi chuỗi.
+For an `Integer`, Java evaluates the two guards in order. If `n < 0` is false, Java tries the `n == 0` guard; if both are false, the unguarded `Integer n` pattern catches the remaining integers. For `String`, blank strings are handled before the general branch covering all strings.
 
-### Quy tắc của biểu thức guard
+### Rules for guard expressions
 
-- Guard phải có kiểu `boolean` hoặc `Boolean`.
-- Biến pattern khai báo trong nhãn `case` có phạm vi sử dụng bên trong guard đó.
-- Biến cục bộ, tham số hoặc exception parameter được dùng trong guard phải là `final` hoặc *effectively final* nếu không được khai báo ngay trong guard.
-- Guard không được là constant expression có giá trị `false`.
-- Guard `when true` được xem là nhãn không có guard cho mục đích kiểm tra dominance.
+- A guard must have type `boolean` or `Boolean`.
+- Pattern variables declared in the `case` label are in scope inside that guard.
+- Local variables, parameters, or exception parameters used in a guard must be `final` or *effectively final* unless declared inside the guard itself.
+- A guard must not be a constant expression with value `false`.
+- A `when true` guard is treated as an unguarded label for dominance-checking purposes.
 
-Nên viết guard ngắn, dễ đọc và không có side effect. Guard có thể được bỏ qua khi pattern không khớp, hoặc được chạy trước một nhánh sau nếu nhánh hiện tại đứng trước; vì vậy không nên đặt thao tác ghi dữ liệu, tăng bộ đếm hoặc thay đổi trạng thái vào guard.
+Keep guards short, readable, and free of side effects. A guard may be skipped when a pattern does not match, or evaluated before a later branch if the current branch precedes it; therefore, do not put data writes, counter increments, or state mutations inside a guard.
 
-## Thứ tự xét các nhánh
+## Branch evaluation order
 
-Java xét nhãn `case` theo thứ tự xuất hiện trong `switch`. Nhãn đầu tiên khớp cả pattern lẫn guard sẽ được chọn. Với cú pháp `->`, chỉ nhánh đó chạy; không tự động rơi xuống nhánh tiếp theo.
+Java evaluates `case` labels in the order they appear in `switch`. The first label that matches both the pattern and its guard is selected. With `->` syntax, only that branch executes; control does not fall through to the next branch.
 
-Một thứ tự dễ đọc và ít gây lỗi là:
+A readable and error-resistant order is:
 
-1. `case null` nếu selector có thể là `null`.
-2. Các hằng số hoặc trường hợp cụ thể.
-3. Các pattern có guard, từ điều kiện hẹp đến rộng.
-4. Pattern tổng quát không có guard.
-5. `default` ở cuối nếu vẫn cần nhánh dự phòng.
+1. `case null` if the selector can be `null`.
+2. Constants or specific cases.
+3. Guarded patterns, from narrowest to broadest conditions.
+4. Unguarded general patterns.
+5. `default` at the end if a fallback branch is still needed.
 
-Ví dụ với `Integer`:
+Example with `Integer`:
 
 ```java
 static String describe(Integer value) {
@@ -96,11 +96,11 @@ static String describe(Integer value) {
 }
 ```
 
-Các nhánh bao phủ lần lượt `null`, số 0, số dương và các số nguyên còn lại. Nhánh cuối là pattern không guard, nhận những giá trị `Integer` chưa được các nhánh trước xử lý.
+The branches sequentially cover `null`, zero, positive numbers, and the remaining integers. The final branch is an unguarded pattern that receives any `Integer` values not handled by earlier branches.
 
-### Vì sao hằng số nên đứng trước guard?
+### Why should constants precede guards?
 
-Guard thường không thể được compiler chứng minh luôn đúng hoặc luôn sai. Do đó, một pattern có guard thường không bị xem là chi phối một nhãn hằng số đứng sau. Nhưng điều đó không có nghĩa nhánh hằng số sẽ được chạy trước.
+Guards generally cannot be proven always true or always false by the compiler. As a result, a guarded pattern usually does not dominate a subsequent constant label. However, that does not mean the constant branch will run first.
 
 ```java
 static String example(Integer value) {
@@ -113,7 +113,7 @@ static String example(Integer value) {
 }
 ```
 
-Đoạn trên có thể qua kiểm tra dominance đối với `case 1`, nhưng khi `value` bằng `1`, guard `n > 0` đúng và nhánh đầu được chọn. Nhánh `case 1` vì vậy không bao giờ chạy với giá trị `1`. Viết lại theo thứ tự cụ thể trước, tổng quát sau:
+The snippet above may pass dominance checking for `case 1`, yet when `value` equals `1`, the guard `n > 0` is true and the first branch is chosen. The `case 1` branch therefore never executes for `1`. Rewrite it in specific-first, general-last order:
 
 ```java
 static String betterExample(Integer value) {
@@ -126,15 +126,15 @@ static String betterExample(Integer value) {
 }
 ```
 
-Thứ tự nhánh vì vậy là một phần của logic chương trình, không chỉ là cách sắp xếp cho đẹp.
+Branch ordering is thus part of program logic, not merely formatting for readability.
 
-## Dominance là gì?
+## What is dominance?
 
-Một nhãn `case` bị *dominated* khi mọi giá trị có thể khớp nhãn đó đều đã khớp một nhãn đứng trước. Java báo lỗi biên dịch vì nhánh sau không thể được chọn trong bất kỳ lần chạy nào.
+A `case` label is *dominated* when every value that could match that label already matches a preceding label. Java reports a compile-time error because the later branch can never be chosen on any execution.
 
-Dominance là quy tắc tĩnh của compiler. Nó khác với tình huống guard trả về `false`: compiler không thể luôn suy luận giá trị của một biểu thức Boolean tùy ý, nên một số nhãn guarded vẫn hợp lệ về mặt cấu trúc dù thứ tự khiến nhánh cụ thể khó hoặc không bao giờ chạy.
+Dominance is a static compiler rule. It differs from a guard returning `false`: the compiler cannot always deduce the value of an arbitrary Boolean expression, so some guarded labels remain structurally valid even when the ordering makes a specific branch unlikely or impossible to reach.
 
-### Pattern tổng quát đứng trước pattern cụ thể
+### General pattern before a specific pattern
 
 ```java
 static void printValue(Object value) {
@@ -146,7 +146,7 @@ static void printValue(Object value) {
 }
 ```
 
-`String` là kiểu con của `CharSequence`. Mọi đối tượng `String` đều khớp nhánh `CharSequence` trước đó, nên nhánh `String` bị chi phối. Đổi thứ tự để xử lý kiểu cụ thể trước:
+`String` is a subtype of `CharSequence`. Every `String` object matches the earlier `CharSequence` branch, so the `String` branch is dominated. Reorder to handle the specific type first:
 
 ```java
 static void printValue(Object value) {
@@ -158,7 +158,7 @@ static void printValue(Object value) {
 }
 ```
 
-### Pattern không guard đứng trước pattern cùng loại có guard
+### Unguarded pattern before a guarded pattern of the same type
 
 ```java
 switch (text) {
@@ -167,7 +167,7 @@ switch (text) {
 }
 ```
 
-Pattern `String s` không guard nhận mọi chuỗi. Nhánh sau không còn chuỗi nào để xử lý nên bị compiler báo dominated. Hãy đặt trường hợp hẹp trước:
+The unguarded pattern `String s` receives all strings. The later branch has no strings left to handle and is flagged as dominated by the compiler. Put the narrower case first:
 
 ```java
 switch (text) {
@@ -177,9 +177,9 @@ switch (text) {
 }
 ```
 
-Guarded pattern không được xem là chi phối một unguarded pattern cùng loại, vì compiler không thể chứng minh guard sẽ đúng với mọi giá trị. Chiều ngược lại không đúng: unguarded pattern đứng trước sẽ chi phối guarded pattern cùng loại.
+A guarded pattern is not considered to dominate an unguarded pattern of the same type, because the compiler cannot prove the guard holds for all values. The reverse does not hold: an earlier unguarded pattern dominates a later guarded pattern of the same type.
 
-### Pattern có thể chi phối nhãn hằng số
+### A pattern can dominate a constant label
 
 ```java
 switch (value) {
@@ -188,16 +188,16 @@ switch (value) {
 }
 ```
 
-Nếu selector có kiểu `Integer`, pattern không guard `Integer n` nhận mọi giá trị `Integer` khác `null`, trong đó có số `1`. Vì vậy, `case 1` ở sau bị chi phối. Hãy đặt nhánh hằng số trước pattern tổng quát.
+If the selector has type `Integer`, the unguarded pattern `Integer n` matches every non-`null` `Integer` value, including `1`. Thus, the later `case 1` is dominated. Place constant branches before general patterns.
 
-## `default`, `null` và nhánh tổng quát
+## `default`, `null`, and catch-all branches
 
-- `default` nhận những giá trị không khớp các nhãn khác, nhưng không tự xử lý selector `null` trong switch có selector kiểu tham chiếu.
-- Nếu selector có thể là `null`, thêm `case null` hoặc chủ động kiểm tra null trước `switch`.
-- Trong switch có pattern labels, không đặt `default` trước nhãn pattern hoặc nhãn `null`; để `default` ở cuối giúp thứ tự rõ ràng và tránh lỗi biên dịch.
-- Một pattern không guard có thể là unconditional đối với kiểu selector và nhận mọi giá trị không `null` thuộc kiểu đó. Khi đó, các nhãn sau nó có thể bị chi phối, kể cả `default`.
+- `default` handles values that do not match other labels, but does not automatically handle a `null` selector in a `switch` with a reference-type selector.
+- If the selector can be `null`, add `case null` or explicitly check for null before `switch`.
+- In a `switch` with pattern labels, do not place `default` before pattern labels or `null` labels; keeping `default` at the end keeps ordering clear and avoids compile errors.
+- An unguarded pattern may be unconditional for the selector type and match every non-`null` value of that type. In that case, subsequent labels can be dominated, including `default`.
 
-Ví dụ:
+Example:
 
 ```java
 static String safeName(Object value) {
@@ -210,14 +210,14 @@ static String safeName(Object value) {
 }
 ```
 
-Nếu bỏ `case null`, switch nhận selector `null` sẽ ném `NullPointerException`; `default` không thay thế cho `case null`.
+If `case null` is omitted, a `switch` receiving a `null` selector throws `NullPointerException`; `default` does not substitute for `case null`.
 
-## Primitive patterns: vì sao ví dụ Java 23 không còn là hướng áp dụng?
+## Primitive patterns: why Java 23 examples are no longer the path forward
 
-Java 23 preview lần đầu cho phép viết primitive type patterns trong các pattern context, mở rộng `instanceof` và `switch` cho `boolean`, `long`, `float`, `double` cùng các kiểu nguyên thủy khác. Các preview sau tiếp tục điều chỉnh quy tắc chuyển đổi và dominance. Ví dụ dưới đây minh họa cú pháp đã xuất hiện trong tài liệu preview, không phải mã khuyến nghị:
+The first Java 23 preview allowed writing primitive type patterns in pattern contexts and extended `instanceof` and `switch` to `boolean`, `long`, `float`, `double`, and other primitive types. Subsequent previews further adjusted conversion and dominance rules. The example below illustrates syntax that appeared in preview documentation, not recommended code:
 
 ```java
-// Ví dụ lịch sử: primitive pattern preview, không dùng cho mã mới.
+// Historical example: primitive pattern preview, do not use for new code.
 static String oldPreviewRating(double rating) {
     return switch (rating) {
         case 0d -> "0 stars";
@@ -229,27 +229,27 @@ static String oldPreviewRating(double rating) {
 }
 ```
 
-Trong preview, `case double d` là top-level primitive pattern và guard giới hạn miền giá trị của biến `d`. Cách viết này không trở thành cú pháp Java ổn định. Tài liệu JDK 27 ghi nhận đây là preview lần thứ năm; quyết định dừng phát triển sau đó có nghĩa mã phụ thuộc vào tính năng này cần được thay thế trước khi chuyển sang JDK 28.
+In the preview, `case double d` is a top-level primitive pattern and the guard restricts the range of variable `d`. This syntax did not become stable Java syntax. JDK 27 documentation records it as the fifth preview; the subsequent decision to stop development means code relying on this feature should be replaced before moving to JDK 28.
 
-### Vì sao dominance của primitive patterns phức tạp?
+### Why is dominance for primitive patterns complex?
 
-Với kiểu tham chiếu, dominance thường dựa trên quan hệ kiểu cha–con. Với primitive patterns, compiler còn phải xét việc chuyển đổi giữa các kiểu nguyên thủy có giữ nguyên giá trị hay không. Ví dụ trong đặc tả preview JDK 26/27: nếu `switch` nhận `float`, một nhánh `case int i` không nhận mọi giá trị `float`; tuy nhiên mọi giá trị khớp `byte` đều có thể chuyển chính xác sang `int`. Vì thế, `case int i` đứng trước có thể chi phối `case byte b` đứng sau.
+For reference types, dominance is usually based on supertype–subtype relationships. For primitive patterns, the compiler also had to consider whether converting between primitive types preserves values. For example, in the JDK 26/27 preview specification: if a `switch` receives a `float`, a `case int i` branch does not match every `float` value; however, every value matching `byte` can convert exactly to `int`. Consequently, a preceding `case int i` can dominate a subsequent `case byte b`.
 
 ```java
-// Chỉ minh họa quy tắc trong primitive-pattern preview.
+// Illustrates rules in the primitive-pattern preview only.
 float value = 100.01f;
 switch (value) {
     case int i -> System.out.println("as int: " + i);
-    case byte b -> System.out.println("as byte: " + b); // Dominated trong preview
+    case byte b -> System.out.println("as byte: " + b); // Dominated in preview
     default -> System.out.println("as float: " + value);
 }
 ```
 
-Một ví dụ khác trong preview là pattern `float` có thể chi phối một nhãn hằng số `100` khi chuyển giá trị hằng số từ `int` sang `float` là chính xác. Các quy tắc này giải thích vì sao kiểm tra dominance của primitive patterns phức tạp hơn kiểm tra subtype. Vì tính năng đã bị rút, không nên ghi nhớ các trường hợp preview này như hợp đồng ngôn ngữ của các JDK tương lai.
+Another example in the preview is that a `float` pattern can dominate a constant label `100` when converting the constant value from `int` to `float` is exact. These rules explain why dominance checking for primitive patterns is more complex than subtype checking. Because the feature has been withdrawn, do not memorize these preview cases as a language contract for future JDKs.
 
-## Cách viết thay thế ổn định cho giá trị primitive
+## Stable alternatives for primitive values
 
-Nếu cần phân loại một `double`, dùng `if`/`else` với điều kiện tường minh. Cách này hoạt động trên các JDK hiện đại mà không phụ thuộc primitive-pattern preview:
+If you need to classify a `double`, use `if`/`else` with explicit conditions. This approach works on modern JDKs without relying on the primitive-pattern preview:
 
 ```java
 static String rating(double value) {
@@ -269,35 +269,35 @@ static String rating(double value) {
 }
 ```
 
-Với dữ liệu đã được boxing thành `Integer`, có thể dùng pattern switch ổn định cùng `when`, như các ví dụ trước. Với `int`, `byte`, `short` hoặc `char`, switch truyền thống với nhãn hằng số vẫn là lựa chọn ổn định. Chọn cấu trúc dựa trên kiểu dữ liệu thật sự và độ rõ ràng của điều kiện.
+For data already boxed into `Integer`, you can use stable pattern `switch` with `when`, as in earlier examples. For `int`, `byte`, `short`, or `char`, traditional `switch` with constant labels remains the stable choice. Pick the construct based on the actual data type and condition clarity.
 
-## Checklist khi thiết kế `switch` có guard
+## Checklist when designing a guarded `switch`
 
-1. Xác định selector là kiểu tham chiếu hay primitive; đừng nhầm wrapper pattern ổn định với primitive pattern preview.
-2. Xử lý `null` rõ ràng nếu selector là kiểu tham chiếu.
-3. Đặt hằng số và trường hợp cụ thể trước nhánh tổng quát.
-4. Đặt guarded pattern trước unguarded pattern cùng loại.
-5. Không đặt pattern cha trước pattern con nếu nhánh con cần được chạy.
-6. Đọc guard như một điều kiện Boolean thuần; nếu guard sai, Java tiếp tục xét nhánh tiếp theo.
-7. Đặt `default` cuối cùng và kiểm tra compiler diagnostics về dominance.
-8. Không đưa primitive patterns vào mã sản phẩm: tính năng này vẫn chỉ là preview trong JDK 27 và đã được công bố dừng phát triển, loại khỏi JDK 28.
+1. Determine whether the selector is a reference type or primitive; do not confuse stable wrapper patterns with preview primitive patterns.
+2. Handle `null` explicitly if the selector is a reference type.
+3. Place constants and specific cases before general branches.
+4. Place guarded patterns before unguarded patterns of the same type.
+5. Do not place a supertype pattern before a subtype pattern if the subtype branch needs to run.
+6. Read a guard as a pure Boolean condition; if the guard is false, Java continues checking the next branch.
+7. Place `default` last and inspect compiler diagnostics for dominance.
+8. Do not put primitive patterns into production code: this feature remained preview-only in JDK 27 and has been announced for discontinuation and removal from JDK 28.
 
-## Biên dịch và chạy
+## Compiling and running
 
-Các ví dụ dùng pattern switch với kiểu tham chiếu và guard `when` có thể biên dịch từ Java 21 trở lên mà không bật preview:
+Examples using pattern `switch` with reference types and `when` guards can be compiled on Java 21 and later without enabling preview:
 
 ```bash
 javac --release 21 PatternSwitchDemo.java
 java PatternSwitchDemo
 ```
 
-Không dùng `--enable-preview` để đưa primitive patterns vào dự án mới. Cờ preview chỉ dành cho thử nghiệm tương thích với một bản JDK cụ thể; nó không biến tính năng preview thành API ổn định và không bảo đảm mã tiếp tục biên dịch ở JDK kế tiếp.
+Do not use `--enable-preview` to introduce primitive patterns into new projects. Preview flags are only for testing compatibility with a specific JDK release; they do not turn preview features into stable APIs and do not guarantee code will keep compiling on the next JDK.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — tính năng pattern switch được hoàn tất trong Java 21.
-- [Java SE 27 Language Guide: Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html) — guard `when`, thứ tự xét nhánh, dominance, `null` và `default`.
-- [Java SE 21 Language Changes: JEP 441](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html) — xác nhận pattern switch là tính năng permanent từ Java 21.
-- [JEP 455](https://openjdk.org/jeps/455), [JEP 488](https://openjdk.org/jeps/488), [JEP 507](https://openjdk.org/jeps/507), [JEP 530](https://openjdk.org/jeps/530), [JEP 532](https://openjdk.org/jeps/532) — lịch sử preview primitive patterns từ Java 23 đến Java 27.
-- [JLS Java SE 27 — Primitive Types in Patterns, Fifth Preview](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — quy tắc preview về guard, dominance và chuyển đổi chính xác; chỉ tham khảo để hiểu mã cũ.
-- [Inside Java: Withdrawing the Primitive Patterns Preview Feature (2026-11-11)](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — thông báo dừng phát triển và kế hoạch loại bỏ khỏi JDK 28.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern switch finalized in Java 21.
+- [Java SE 27 Language Guide: Pattern Matching with switch](https://docs.oracle.com/en/java/javase/27/language/pattern-matching-switch.html) — `when` guards, branch evaluation order, dominance, `null`, and `default`.
+- [Java SE 21 Language Changes: JEP 441](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html) — confirms pattern switch is a permanent feature as of Java 21.
+- [JEP 455](https://openjdk.org/jeps/455), [JEP 488](https://openjdk.org/jeps/488), [JEP 507](https://openjdk.org/jeps/507), [JEP 530](https://openjdk.org/jeps/530), [JEP 532](https://openjdk.org/jeps/532) — primitive patterns preview history from Java 23 to Java 27.
+- [JLS Java SE 27 — Primitive Types in Patterns, Fifth Preview](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html) — preview rules on guards, dominance, and exact conversions; reference only for understanding legacy code.
+- [Inside Java: Withdrawing the Primitive Patterns Preview Feature (2026-11-11)](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — announcement stopping development and planning removal from JDK 28.

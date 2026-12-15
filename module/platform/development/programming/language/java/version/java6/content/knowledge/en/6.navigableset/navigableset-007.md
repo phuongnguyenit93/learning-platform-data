@@ -1,238 +1,238 @@
-# Comparator, equals và tính nhất quán của thứ tự trong NavigableSet
+# Comparator, equals, and Ordering Consistency in NavigableSet
 
-## 1. Một tập có thứ tự phải trả lời hai câu hỏi
+## 1. An Ordered Set Must Answer Two Questions
 
-Khi dùng `NavigableSet<E>`, ta thường quan tâm phần tử nào đứng trước, phần tử nào đứng sau và hàng xóm của một mốc là gì. Nhưng cấu trúc này còn phải quyết định **hai phần tử có được xem là cùng một phần tử hay không**.
+When using `NavigableSet<E>`, we typically care which element comes first, which comes later, and what the neighbors of a target are. Yet the structure must also decide **whether two elements are considered the same element**.
 
-Với `TreeSet`, cả việc tìm vị trí lẫn nhận diện phần tử trùng đều dựa vào phép so sánh:
+With `TreeSet`, both locating positions and detecting duplicate elements rely on comparison:
 
-- Không truyền comparator: dùng thứ tự tự nhiên do `Comparable.compareTo` định nghĩa.
-- Truyền `Comparator`: dùng comparator đó.
-- Hai phần tử so sánh ra 0 được `TreeSet` xem là cùng một vị trí, dù `equals` có thể trả `false`.
+- No comparator passed: uses natural ordering defined by `Comparable.compareTo`.
+- `Comparator` passed: uses that comparator.
+- Two elements comparing to 0 are treated by `TreeSet` as the same slot, even if `equals` might return `false`.
 
-Vì vậy, comparator trong tập có thứ tự không chỉ để “sắp xếp cho đẹp”. Nó tham gia trực tiếp vào `add`, `contains`, `remove`, các truy vấn điều hướng và ranh giới của góc nhìn khoảng.
+Therefore, a comparator in an ordered set is not just for "display sorting". It participates directly in `add`, `contains`, `remove`, navigation queries, and range-view boundaries.
 
-Bài này dùng API hiện hành và ví dụ Java 17 trở lên. `TreeSet` là cách cài đặt cụ thể để quan sát hành vi của một `NavigableSet`.
+This lesson uses current APIs and Java 17+ examples. `TreeSet` serves as the concrete implementation for observing `NavigableSet` behavior.
 
-## 2. Phân biệt ba khái niệm
+## 2. Distinguishing Three Concepts
 
-| Khái niệm | Câu hỏi được trả lời | Cơ chế |
+| Concept | Question answered | Mechanism |
 | --- | --- | --- |
-| Thứ tự | a đứng trước hay sau b? | Dấu của `compare(a, b)` |
-| Tương đương theo thứ tự | a và b có chung một vị trí so sánh không? | `compare(a, b) == 0` |
-| Bằng theo đối tượng | a và b có bằng nhau theo mô hình đối tượng không? | `a.equals(b)` |
+| Order | Does a come before or after b? | Sign of `compare(a, b)` |
+| Equivalence by order | Do a and b share the same comparison position? | `compare(a, b) == 0` |
+| Equality by object | Are a and b equal under the object model? | `a.equals(b)` |
 
-### 2.1. Chỉ dấu của compare có ý nghĩa
+### 2.1. Only the sign of compare carries meaning
 
-Một comparator trả:
-
-```text
-âm   -> a đứng trước b
-0    -> a và b tương đương theo thứ tự
-dương -> a đứng sau b
-```
-
-Nó không bắt buộc chỉ trả -1, 0 hoặc 1. Đừng viết mã như `compare(a, b) == 1` để kiểm tra “lớn hơn”; phải dùng `> 0`.
-
-Giá trị trả về cũng không phải khoảng cách. Ví dụ một comparator chuỗi trả số âm không cung cấp một đại lượng “chuỗi a gần chuỗi b bao nhiêu”.
-
-### 2.2. Thứ tự nhất quán với equals
-
-Với mọi a, b hợp lệ trong miền dữ liệu, tính nhất quán yêu cầu:
+A comparator returns:
 
 ```text
-(compare(a, b) == 0) có cùng kết quả boolean với a.equals(b)
+negative -> a comes before b
+0        -> a and b are order-equivalent
+positive -> a comes after b
 ```
 
-Có hai chiều phải đúng:
+It is not required to return only -1, 0, or 1. Do not write code like `compare(a, b) == 1` to test "greater than"; you must use `> 0`.
 
-1. Nếu `a.equals(b)` là `true`, comparator phải trả 0.
-2. Nếu comparator trả 0, `a.equals(b)` phải là `true`.
+Nor is the return value a distance. For instance, a string comparator returning a negative number does not supply a metric for "how close string a is to string b".
 
-Nếu chỉ đúng một chiều thì vẫn chưa nhất quán. Đây là định nghĩa trong [Comparator API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
+### 2.2. Ordering consistent with equals
 
-Một comparator có thể tuân thủ các quy tắc so sánh nhưng không nhất quán với `equals`. Trường hợp đó khác hẳn comparator sai bắc cầu hoặc đổi kết quả tùy lần gọi. Cần phân biệt:
+For all valid a, b in the data domain, consistency requires:
 
-- **Thứ tự hợp lệ nhưng không nhất quán với equals:** hành vi tập theo comparator vẫn xác định, nhưng không tuân thủ đầy đủ hợp đồng chung của `Set`.
-- **Phép so sánh không tạo được thứ tự hợp lệ:** các giả định tìm kiếm/sắp xếp không còn đáng tin cậy.
+```text
+(compare(a, b) == 0) has the same boolean result as a.equals(b)
+```
 
-## 3. Vì sao TreeSet có thể bỏ qua một đối tượng khác equals?
+Both directions must hold:
 
-Xét bản ghi:
+1. If `a.equals(b)` is `true`, the comparator must return 0.
+2. If the comparator returns 0, `a.equals(b)` must be `true`.
+
+If only one direction holds, it is still inconsistent. This is the definition in the [Comparator API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
+
+A comparator can obey comparison rules while being inconsistent with `equals`. That case differs entirely from a comparator that violates transitivity or changes results across calls. Distinguish:
+
+- **Valid order that is inconsistent with equals:** set behavior under the comparator remains deterministic, but it does not fully adhere to the general `Set` contract.
+- **Comparison failing to establish a valid order:** search/sort assumptions are no longer reliable.
+
+## 3. Why Can TreeSet Ignore an Object That Differs by equals?
+
+Consider the record:
 
 ```java
-// Đoạn định nghĩa minh họa.
+// Illustrative definition.
 record Student(int id, String name) { }
 ```
 
-`record` này mặc định dùng cả id và name trong `equals`. Do đó:
+This `record` uses both id and name in `equals` by default. Thus:
 
 ```text
 Student(7, "An").equals(Student(7, "Binh")) -> false
 ```
 
-Nếu comparator chỉ xét id:
+If the comparator inspects only id:
 
 ```java
-// Đoạn minh họa, cần import java.util.Comparator.
+// Illustrative snippet, requires importing java.util.Comparator.
 Comparator<Student> byId = Comparator.comparingInt(Student::id);
 ```
 
-Hai đối tượng trên so sánh bằng nhau vì cùng id 7.
+The two objects above compare equal because both have id 7.
 
-Giả sử tập đã chứa An rồi ta thực hiện các thao tác với Binh:
+Suppose the set already contains An and we perform operations with Binh:
 
-| Thao tác | Kết quả | Lý do |
+| Operation | Result | Reason |
 | --- | --- | --- |
-| `add(binh)` | `false` | Đã có một phần tử so sánh bằng |
-| `contains(binh)` | `true` | Tìm được vị trí có comparator bằng 0 |
-| `floor(binh)` | Trả đối tượng An đang lưu | An là ứng viên so sánh bằng mốc |
-| `ceiling(binh)` | Trả đối tượng An đang lưu | Cũng chấp nhận bằng theo comparator |
-| `remove(binh)` | Xóa An khỏi tập | Phép tìm để xóa dùng cùng quan hệ so sánh |
+| `add(binh)` | `false` | An element comparing equal is already present |
+| `contains(binh)` | `true` | Found a slot with comparator equal to 0 |
+| `floor(binh)` | Returns the stored An object | An is the candidate comparing equal to target |
+| `ceiling(binh)` | Returns the stored An object | Also accepts equality by comparator |
+| `remove(binh)` | Removes An from the set | Lookup for removal uses the same comparison relation |
 
-`add` trả `false` không có nghĩa đối tượng cũ được cập nhật thành đối tượng mới. Nếu muốn giữ “mỗi id một hồ sơ mới nhất”, cần thiết kế thao tác cập nhật hoặc dùng cấu trúc ánh xạ theo id phù hợp; đừng dựa vào `TreeSet.add` để ghi đè dữ liệu.
+`add` returning `false` does not mean the old object was updated to the new object. If you want to keep "one latest record per id", design an update operation or use an id-keyed map structure; do not rely on `TreeSet.add` to overwrite data.
 
-Các quan hệ bằng theo comparator cũng ảnh hưởng `lower` và `higher`: hai phương thức này bỏ qua phần tử so sánh bằng mốc và tìm ở phía nghiêm ngặt tương ứng.
+Comparator-based equality also affects `lower` and `higher`: those two methods skip elements comparing equal to the target and search on the respective strict side.
 
-TreeSet công bố rõ đặc điểm này trong [TreeSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html). Nó không dùng `hashCode` để quyết định vị trí hoặc phần tử trùng.
+TreeSet explicitly documents this behavior in the [TreeSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html). It does not use `hashCode` to determine position or duplicate elements.
 
-## 4. Sửa thiết kế dựa trên ý nghĩa dữ liệu
+## 4. Fixing the Design Based on Data Semantics
 
-### 4.1. Nếu hai trường đều tạo nên giá trị của Student
+### 4.1. If both fields define a Student's value
 
-Nếu hai bản ghi khác tên được xem là hai giá trị khác nhau, comparator phải phân biệt chúng:
+If two records with different names are considered two distinct values, the comparator must distinguish them:
 
 ```java
-// Đoạn minh họa với Student có name khác null.
+// Illustrative snippet with Student having non-null name.
 Comparator<Student> byAllFields =
         Comparator.comparingInt(Student::id)
                 .thenComparing(Student::name);
 ```
 
-Comparator xét id trước; chỉ khi id bằng mới so tên. Với record gồm đúng hai trường trên và name là chuỗi không null, comparator trả 0 đúng khi cả hai trường bằng nhau, phù hợp với `equals`.
+The comparator compares id first; only when ids match does it compare names. For a record with exactly those two fields and non-null names, the comparator returns 0 precisely when both fields match, aligning with `equals`.
 
-`thenComparing` là khóa phân biệt tiếp theo, không phải thủ thuật mặc định để thêm vào mọi comparator. Nếu mô hình định nghĩa đối tượng chỉ bằng id, việc so thêm tên lại có thể làm hai đối tượng `equals` bằng nhau nhận hai vị trí khác nhau.
+`thenComparing` is a secondary tie-breaker, not a default trick to tack onto every comparator. If the model defines object identity solely by id, also comparing name could give two `equals`-equal objects two separate positions.
 
-Cần chốt ý nghĩa “cùng một phần tử” trước rồi mới viết cả `equals` và comparator.
+Finalize what "the same element" means before writing both `equals` and the comparator.
 
-### 4.2. Nếu id là định danh duy nhất
+### 4.2. If id is the unique identity
 
-Nếu tên chỉ là thông tin thay đổi của cùng một học viên, lựa chọn có thể là:
+If name is merely mutable metadata of the same student, options include:
 
-- Mô hình đối tượng có `equals`/`hashCode` dựa trên id và comparator cũng dựa trên id.
-- Hoặc lưu khóa id trong một tập có thứ tự, còn dữ liệu hồ sơ ở cấu trúc ánh xạ.
-- Hoặc dùng một `NavigableMap<Integer, Student>` nếu cần mỗi id gắn một hồ sơ và điều hướng theo id.
+- An object model whose `equals`/`hashCode` are based on id and whose comparator is also based on id.
+- Or storing id keys in an ordered set while keeping profile records in a mapping structure.
+- Or using a `NavigableMap<Integer, Student>` if each id maps to a profile and navigation by id is needed.
 
-Không sửa `equals` chỉ để làm một comparator đang có trở nên “đúng” nếu điều đó làm sai ý nghĩa đối tượng trong toàn bộ ứng dụng.
+Do not alter `equals` just to make an existing comparator "consistent" if doing so breaks object semantics across the application.
 
-Khi tự cài `equals`, phải giữ đúng hợp đồng `hashCode`: các đối tượng bằng nhau có cùng mã băm. `TreeSet` không dùng mã băm để tìm phần tử, nhưng cùng đối tượng có thể còn đi vào `HashSet`, `HashMap` hoặc trở thành khóa ở nơi khác.
+When implementing `equals` yourself, preserve the `hashCode` contract: equal objects have equal hash codes. `TreeSet` does not use hash codes to locate elements, yet the same object may still enter a `HashSet`, `HashMap`, or act as a key elsewhere.
 
-### 4.3. Nếu chỉ muốn trình bày theo một tiêu chí
+### 4.3. If you only want to present sorted by one criterion
 
-Giả sử muốn hiển thị danh sách học viên theo tên, trong khi định danh vẫn là id. Hai học viên trùng tên vẫn phải tồn tại.
+Suppose you want to display a student list sorted by name while identity remains id. Two students with the same name must still coexist.
 
-Một `List` được sắp xếp theo tên có thể phù hợp hơn một `TreeSet` chỉ so tên. Sắp xếp danh sách không biến các phần tử cùng khóa sắp xếp thành một phần tử duy nhất; tập có thứ tự thì có.
+A `List` sorted by name may fit better than a `TreeSet` comparing only names. Sorting a list does not collapse elements sharing a sort key into a single element; an ordered set does.
 
-Nếu thật sự cần `NavigableSet`, hãy định nghĩa thứ tự đầy đủ và quan hệ bằng nhất quán với loại giá trị đang lưu, thay vì vô tình dùng tiêu chí hiển thị làm định danh.
+If you genuinely need `NavigableSet`, define a complete ordering and equality relationship consistent with the stored value type, rather than accidentally treating a display criterion as identity.
 
-## 5. BigDecimal: ví dụ chuẩn về hai cách nhìn “bằng”
+## 5. BigDecimal: The Standard Example of Two Views of "Equal"
 
-Hai giá trị:
+Two values:
 
 ```java
-// Đoạn minh họa, cần import java.math.BigDecimal.
+// Illustrative snippet, requires importing java.math.BigDecimal.
 BigDecimal first = new BigDecimal("4.0");
 BigDecimal second = new BigDecimal("4.00");
 ```
 
-Cho kết quả:
+Yield:
 
 ```text
 first.compareTo(second) -> 0
 first.equals(second)    -> false
 ```
 
-So sánh thứ tự của `BigDecimal` nhìn vào giá trị số, còn `equals` phân biệt cả cách biểu diễn qua scale. Vì vậy thứ tự tự nhiên của `BigDecimal` không nhất quán với `equals`; đây là đặc điểm hiện hành được ghi trong [BigDecimal API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html).
+`BigDecimal`'s ordering looks at numeric value, whereas `equals` also distinguishes representation via scale. Hence `BigDecimal`'s natural order is inconsistent with `equals`; this is current behavior documented in the [BigDecimal API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/math/BigDecimal.html).
 
-Hệ quả: tập băm có thể chứa cả 4.0 và 4.00, còn `TreeSet` dùng thứ tự tự nhiên xem chúng là cùng vị trí.
+Consequence: a hash set can contain both 4.0 and 4.00, while a `TreeSet` using natural order treats them as the same slot.
 
-Một hệ quả ít trực quan hơn xuất hiện khi so sánh hai tập có một phần tử:
+A less intuitive consequence appears when comparing two single-element sets:
 
 ```text
-tree chứa 4.0
-hash chứa 4.00
+tree contains 4.0
+hash contains 4.00
 
 tree.equals(hash) -> true
 hash.equals(tree) -> false
 ```
 
-Trong ví dụ này, mỗi phía kiểm tra sự hiện diện theo cách của mình. Quan hệ bằng giữa các tập bị mất tính đối xứng — chính là dấu hiệu hai cấu trúc không đang tuân thủ cùng khái niệm phần tử bằng nhau.
+In this example, each side checks membership in its own way. Equality between sets loses symmetry — a telltale sign that the two structures do not follow the same notion of equal elements.
 
-Điều này không có nghĩa `BigDecimal` hoặc `HashSet` bị lỗi. Nó cho thấy việc dùng thứ tự không nhất quán với `equals` trong một `Set` có ảnh hưởng vượt ra ngoài thứ tự in.
+This does not mean `BigDecimal` or `HashSet` is broken. It shows that using an ordering inconsistent with `equals` inside a `Set` has consequences beyond print order.
 
-Cách xử lý phải dựa vào miền dữ liệu: có phân biệt scale không, có biểu diễn chuẩn được áp dụng nhất quán ở các biên nhập/xuất không, hay nên dùng một kiểu giá trị nghiệp vụ định nghĩa rõ quan hệ bằng? Không thể sửa tất cả tình huống bằng cách tùy tiện gọi một phép chuẩn hóa ở một vị trí.
+Handling depends on the domain: should scale be distinguished, should a canonical representation be applied consistently at input/output boundaries, or should a business value type with clear equality be used? You cannot fix all scenarios by arbitrarily calling a normalization method in one place.
 
-## 6. Các quy tắc của một comparator hợp lệ
+## 6. Rules for a Valid Comparator
 
-Ngay cả khi đã thống nhất quan hệ bằng, phép so sánh vẫn phải có các tính chất ổn định.
+Even after agreeing on equality, the comparison itself must satisfy stable properties.
 
-### 6.1. Đảo dấu khi đổi hai đối số
+### 6.1. Sign flips when swapping arguments
 
-Nếu a đứng trước b thì b phải đứng sau a. Dùng dấu của kết quả:
+If a precedes b, then b must follow a. In terms of result sign:
 
 ```text
 sign(compare(a, b)) = -sign(compare(b, a))
 ```
 
-Với chính nó, `compare(a, a)` phải bằng 0.
+Against itself, `compare(a, a)` must equal 0.
 
-Không cài comparator bằng cách lúc nào cũng trả -1 khi hai đối tượng không cùng tham chiếu: nó có thể kết luận cả a trước b lẫn b trước a.
+Do not write a comparator that always returns -1 whenever two objects are not the same reference: it would conclude both that a precedes b and that b precedes a.
 
-### 6.2. Bắc cầu
+### 6.2. Transitivity
 
-Nếu a đứng sau b và b đứng sau c thì a phải đứng sau c. Một quy tắc vòng tròn như “A trước B, B trước C, C trước A” không tạo được thứ tự cho cây tìm kiếm.
+If a follows b and b follows c, then a must follow c. A circular rule like "A before B, B before C, C before A" cannot establish an order for a search tree.
 
-Comparator không nên phụ thuộc kết quả ngẫu nhiên, thời gian đang thay đổi hoặc bộ đếm số lần gọi.
+A comparator must not depend on random outcomes, changing wall-clock time, or invocation counters.
 
-### 6.3. Hai phần tử so sánh bằng phải có quan hệ giống nhau với phần tử thứ ba
+### 6.3. Two elements comparing equal must have the same relation to any third element
 
-Nếu `compare(a, b) == 0`, thì khi so với c, a và b phải cho cùng dấu kết quả. Không thể vừa nói a và b nằm cùng vị trí, vừa nói a trước c nhưng b sau c.
+If `compare(a, b) == 0`, then when compared against c, a and b must yield the same result sign. You cannot claim a and b occupy the same position while also saying a precedes c and b follows c.
 
-Đây là quy tắc khác với nhất quán với `equals`: nó chỉ nói về tính tự nhất quán bên trong phép so sánh.
+This rule differs from consistency with `equals`: it speaks only to internal self-consistency of the comparison.
 
-### 6.4. Tránh tràn số và so sánh mơ hồ
+### 6.4. Avoiding overflow and ambiguous comparisons
 
-Không dùng:
+Do not use:
 
 ```java
-// Mẫu lỗi khi dữ liệu có thể nằm gần biên int.
+// Buggy pattern when data can lie near int boundaries.
 Comparator<Integer> broken = (a, b) -> a - b;
 ```
 
-`Integer.MAX_VALUE - (-1)` tràn thành `Integer.MIN_VALUE`, làm số lớn bị kết luận đứng trước -1.
+`Integer.MAX_VALUE - (-1)` overflows to `Integer.MIN_VALUE`, causing the large number to be placed before -1.
 
-Dùng:
+Use:
 
 ```java
-// Mẫu đúng để so giá trị int.
+// Correct pattern for comparing int values.
 Comparator<Integer> safe = Integer::compare;
 ```
 
-Với nhiều khóa, dùng `comparingInt`, `comparingLong`, `comparing` và `thenComparing` để biểu đạt thứ tự rõ ràng. Không dùng phép ép hiệu số `long` về `int` để làm kết quả so sánh.
+With multiple keys, use `comparingInt`, `comparingLong`, `comparing`, and `thenComparing` to express ordering clearly. Do not cast a `long` difference to `int` as a comparison result.
 
-Với số thực, cần định nghĩa cách xử lý giá trị đặc biệt và tránh comparator “chênh lệch nhỏ hơn epsilon thì bằng” dùng tùy tiện. Quan hệ gần nhau có thể không bắc cầu: a gần b, b gần c nhưng a không gần c. Một quy tắc xấp xỉ dùng để kiểm tra sai số không tự trở thành thứ tự hợp lệ cho `TreeSet`.
+For floating-point numbers, define handling for special values and avoid arbitrary "equal if difference is under epsilon" comparators. Nearness is not necessarily transitive: a is near b, b is near c, yet a is not near c. An approximate tolerance rule for checking error does not automatically make a valid `TreeSet` ordering.
 
-### 6.5. Dữ liệu và comparator không đổi ý nghĩa khi phần tử đang trong tập
+### 6.5. Data and comparator must not change meaning while elements are in the set
 
-Nếu khóa sắp xếp là trường mutable và bị thay đổi sau khi thêm phần tử, cây không tự dời phần tử tới vị trí mới. `contains`, `remove`, `floor` hoặc `higher` có thể không còn tìm đúng theo kỳ vọng.
+If the sort key is a mutable field and is modified after insertion, the tree does not automatically relocate the element to its new spot. `contains`, `remove`, `floor`, or `higher` may no longer find it as expected.
 
-Ưu tiên khóa bất biến. Nếu phải cập nhật, xóa theo khóa cũ trước khi thay đổi, rồi thêm lại theo khóa mới trong một thao tác được kiểm soát.
+Prefer immutable keys. If updates are unavoidable, remove under the old key before mutating, then re-insert under the new key in a controlled operation.
 
-Cũng không để comparator đọc một cấu hình bên ngoài rồi thay cấu hình ấy trong khi tập còn giữ dữ liệu. Thứ tự phải ổn định trong suốt thời gian cấu trúc dựa vào nó.
+Likewise, do not let a comparator read external configuration and then change that configuration while the set holds data. Ordering must stay stable for as long as the structure depends on it.
 
-## 7. Chương trình hoàn chỉnh
+## 7. Complete Program
 
-Lưu thành **ComparatorConsistencyDemo.java**. Phần đầu cố ý tạo comparator không nhất quán để quan sát hậu quả; phần tiếp theo dùng comparator phù hợp với record. Không coi cấu hình sai ở phần đầu là mẫu thiết kế cho ứng dụng.
+Save as **ComparatorConsistencyDemo.java**. The first part deliberately creates an inconsistent comparator to observe its consequences; the next part uses a comparator matching the record. Do not treat the misconfiguration in the first part as an application design pattern.
 
 ```java
 import java.math.BigDecimal;
@@ -295,14 +295,14 @@ public class ComparatorConsistencyDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 ComparatorConsistencyDemo.java
 java ComparatorConsistencyDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Student equals: false
@@ -325,45 +325,45 @@ Subtract comparator: -2147483648
 Safe comparator: 1
 ```
 
-Các dòng `Contains Binh` và `Remove Binh` là bằng chứng quan trọng: tác động của comparator không dừng ở việc một lần `add` bị từ chối. Dòng `Floor Binh after fix` chứng minh việc thay quan hệ tương đương còn thay kết quả điều hướng.
+The `Contains Binh` and `Remove Binh` lines are crucial evidence: the comparator's impact does not stop at rejecting a single `add`. The `Floor Binh after fix` line proves that changing the equivalence relation also changes navigation results.
 
-## 8. Kiểm chứng comparator trước khi đưa vào tập
+## 8. Verifying a Comparator Before Placing It in a Set
 
-Với một tập mẫu nhỏ đại diện cho miền dữ liệu, kiểm tra theo các nhóm:
+With a small sample set representing the data domain, check these groups:
 
-1. **Bằng thực sự:** hai đối tượng khác tham chiếu nhưng `equals` bằng nhau phải so sánh ra 0.
-2. **Chỉ trùng khóa đầu:** cùng id hoặc điểm nhưng khác khóa còn lại; kết quả phải phù hợp định nghĩa bằng.
-3. **Đảo đối số:** dấu phải đảo.
-4. **Bộ ba:** kiểm tra bắc cầu và quan hệ với phần tử thứ ba khi hai phần tử so sánh bằng.
-5. **Biên dữ liệu:** số nhỏ/lớn nhất, chuỗi rỗng, dữ liệu trùng, khóa dài.
-6. **Ổn định:** cùng dữ liệu cho cùng kết quả qua nhiều lần gọi khi không có cập nhật hợp lệ.
-7. **Tích hợp với tập:** xác minh `add`, `contains`, `remove`, `floor`, `ceiling` bằng các đối tượng truy vấn khác tham chiếu.
+1. **Truly equal:** two objects with different references that are `equals` must compare to 0.
+2. **Primary key match only:** same id or score but different remaining keys; result must match the equality definition.
+3. **Argument swap:** sign must flip.
+4. **Triples:** verify transitivity and relation to a third element when two elements compare equal.
+5. **Data boundaries:** min/max numbers, empty strings, duplicate data, long keys.
+6. **Stability:** identical data yields identical results across calls when no valid updates occur.
+7. **Set integration:** verify `add`, `contains`, `remove`, `floor`, and `ceiling` using query objects with distinct references.
 
-Không chỉ kiểm tra một danh sách đã được in theo đúng thứ tự. Một vài dòng in đẹp không chứng minh các quan hệ bằng hoặc bộ ba đều đúng.
+Do not check only a single printed list in order. A few nicely printed lines do not prove equality or triple properties are all correct.
 
-Chính sách null cũng phải rõ. Comparator có thể được thiết kế cho null, nhưng điều đó không đồng nghĩa mọi thao tác hoặc cách cài đặt đều có cùng chính sách. Trong ví dụ, `Student.name` được yêu cầu khác null, nên comparator không phải tự đoán cách xếp tên null. Nếu thật sự cho phép null, hãy xác định nhất quán cách so sánh và ảnh hưởng tới kết quả điều hướng vốn có thể dùng null để báo không có phần tử.
+The null policy must also be explicit. A comparator can be designed for null, but that does not mean every operation or implementation shares the same policy. In the example, `Student.name` is required to be non-null, so the comparator never has to guess how to order null names. If null is genuinely allowed, consistently define both how it compares and how that affects navigation results that may use null to signal absence.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| Dùng comparator chỉ cho hiển thị để tạo tập | Các đối tượng khác nhau nhưng trùng khóa bị gộp |
-| Cho rằng TreeSet kiểm tra equals sau khi compare bằng 0 | Hiểu sai `add`, `contains`, `remove` |
-| Thêm `thenComparing` mà không xét định danh | Có thể giữ hai phần tử equals bằng nhau |
-| Chỉ kiểm tra chiều “equals thì compare bằng 0” | Bỏ sót trường hợp khác equals nhưng bị gộp |
-| Dùng phép trừ làm comparator | Tràn số và sai thứ tự |
-| Sửa trường sắp xếp sau khi thêm | Cấu trúc cây không được tổ chức lại |
-| Dùng comparator không bắc cầu | Mất cơ sở để tìm kiếm theo cây |
-| Cho rằng mọi kiểu Comparable đều nhất quán với equals | Bỏ sót trường hợp BigDecimal |
-| So sánh hai tập có quan hệ bằng khác nhau | Có thể vi phạm tính đối xứng của equals |
+| Using a display-only comparator to build a set | Distinct objects sharing a key get collapsed |
+| Assuming TreeSet checks equals after compare returns 0 | Misunderstanding `add`, `contains`, `remove` |
+| Adding `thenComparing` without considering identity | May retain two elements that are equals |
+| Testing only the direction "equals implies compare == 0" | Misses cases that differ by equals yet get collapsed |
+| Using subtraction as a comparator | Integer overflow and corrupted order |
+| Mutating a sort field after insertion | Tree structure is not reorganized |
+| Using a non-transitive comparator | Breaks the basis for tree search |
+| Assuming all Comparable types are consistent with equals | Overlooks cases like BigDecimal |
+| Comparing two sets with different equality relations | Can violate `equals` symmetry |
 
-## 10. Thực hành
+## 10. Practice
 
-1. Với record `Student(id, name)`, thêm hai đối tượng cùng id khác tên vào tập dùng comparator theo id. Dự đoán `add`, `contains`, `floor` và `remove` trước khi chạy.
-2. Đổi comparator sang id rồi name. Tập phải giữ hai phần tử và truy vấn bằng đối tượng cùng hai trường phải tìm được đúng giá trị.
-3. Giả sử yêu cầu mới quy định học viên chỉ bằng id. Giải thích vì sao comparator id rồi name không còn là lời giải đúng, và chọn lại mô hình dữ liệu.
-4. Thử hai BigDecimal `"2.0"` và `"2.00"`. Giải thích vì sao tập băm có thể có kích thước 2 còn tập có thứ tự tự nhiên có kích thước 1.
-5. Kiểm tra comparator số nguyên với `Integer.MIN_VALUE`, 0 và `Integer.MAX_VALUE`. Phiên bản dùng `Integer.compare` phải giữ đúng dấu khi đổi hai đối số.
-6. Viết kiểm tra trên các bộ ba Student để xác nhận bắc cầu và tính nhất quán với equals. Đừng chỉ kiểm tra các đối tượng có id khác nhau; cần cả trường hợp trùng id khác tên.
+1. With `record Student(id, name)`, add two objects with the same id and different names to a set using an id-based comparator. Predict `add`, `contains`, `floor`, and `remove` before running.
+2. Switch the comparator to id then name. The set must keep both elements, and querying with an object sharing both fields must locate the right value.
+3. Suppose a new requirement defines student identity solely by id. Explain why the id-then-name comparator is no longer the right solution, and pick a new data model.
+4. Test two BigDecimals `"2.0"` and `"2.00"`. Explain why a hash set can have size 2 while a natural-order tree set has size 1.
+5. Test an integer comparator with `Integer.MIN_VALUE`, 0, and `Integer.MAX_VALUE`. The `Integer.compare` version must preserve the proper sign when swapping the two arguments.
+6. Write tests on Student triples to confirm transitivity and consistency with equals. Do not test only objects with different ids; include cases with matching id and different names.
 
-Khi thiết kế một `NavigableSet`, hãy định nghĩa rõ quan hệ “cùng một phần tử”, rồi bảo đảm thứ tự so sánh diễn đạt đúng quan hệ đó. Việc tìm hàng xóm và giữ dữ liệu duy nhất chỉ đáng tin khi cả hai cùng dựa trên một mô hình nhất quán.
+When designing a `NavigableSet`, clearly define the "same element" relation first, then make sure comparison order expresses that exact relation. Neighbor lookups and uniqueness are reliable only when both rest on a single consistent model.

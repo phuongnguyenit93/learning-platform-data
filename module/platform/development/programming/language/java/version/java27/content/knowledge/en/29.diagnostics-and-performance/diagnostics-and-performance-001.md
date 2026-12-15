@@ -1,235 +1,235 @@
-# Xác định mục tiêu latency, throughput và sử dụng tài nguyên
+# Defining Latency, Throughput, and Resource Utilization Targets
 
-Trong Java 27, tối ưu hiệu năng không bắt đầu bằng việc thêm thread, đổi garbage collector hay thay một cấu trúc dữ liệu. Trước hết cần trả lời: **hệ thống phải phục vụ khối lượng công việc nào, nhanh đến mức nào, với độ tin cậy và chi phí tài nguyên ra sao?**
+In Java 27, performance optimization does not start by adding threads, switching garbage collectors, or replacing a data structure. First, you must answer: **what workload must the system serve, how fast, and with what reliability and resource cost?**
 
-Ba nhóm mục tiêu cốt lõi là:
+The three core target groups are:
 
-- **Latency (độ trễ):** thời gian từ một điểm bắt đầu được định nghĩa rõ tới khi một thao tác hoàn tất, thường tính bằng mili giây.
-- **Throughput (thông lượng):** số lượng công việc hoàn tất trong một đơn vị thời gian, ví dụ request/giây, giao dịch/giây hoặc MB/giây.
-- **Resource utilization (mức sử dụng tài nguyên):** mức tiêu thụ CPU, heap, native memory, I/O, kết nối, thread, hàng đợi và những tài nguyên hữu hạn khác.
+- **Latency:** the time from a clearly defined starting point until an operation completes, usually measured in milliseconds.
+- **Throughput:** the amount of work completed per unit of time, such as requests/second, transactions/second, or MB/second.
+- **Resource utilization:** consumption of CPU, heap, native memory, I/O, connections, threads, queues, and other finite resources.
 
-Một ứng dụng có throughput cao nhưng **p99 latency** rất xấu vẫn có thể đem lại trải nghiệm không chấp nhận được. Ngược lại, một ứng dụng nhanh khi chỉ có một người dùng có thể suy giảm mạnh khi hàng đợi đầy và CPU hoặc database bị bão hòa.
+An application with high throughput but very poor **p99 latency** can still deliver an unacceptable experience. Conversely, an application that is fast with only a single user can degrade sharply when queues fill up and the CPU or database becomes saturated.
 
-Bài học thuộc chương **Chẩn đoán và hiệu năng** của học phần **Java 27 và các kiến thức liên quan**. Nội dung tập trung vào cách **định nghĩa mục tiêu có thể đo lường**, lựa chọn chỉ số, dựng kịch bản kiểm thử, thu thập dữ liệu bằng công cụ hiện hành của JDK và diễn giải kết quả mà không đánh đồng tương quan với nguyên nhân.
+This lesson belongs to the **Diagnostics and Performance** chapter of the **Java 27 and Related Knowledge** module. It focuses on how to **define measurable targets**, choose metrics, build test scenarios, collect data with current JDK tools, and interpret results without mistaking correlation for causation.
 
-## 1. Từ yêu cầu nghiệp vụ tới mục tiêu kỹ thuật
+## 1. From Business Requirements to Technical Targets
 
-Phát biểu mơ hồ:
+Vague statement:
 
-> “API phải chạy nhanh và không dùng quá nhiều RAM.”
+> "The API must run fast and not use too much RAM."
 
-Không thể dùng phát biểu này để kết luận một bản phát hành đã đạt hay chưa. Một yêu cầu kiểm chứng được cần nêu ít nhất:
+This statement cannot be used to determine whether a release passes or fails. A verifiable requirement must state at least:
 
-1. **Phạm vi:** endpoint, loại tác vụ, thành phần hoặc toàn dịch vụ.
-2. **Workload:** số request đến, tỷ lệ từng loại request, kích thước dữ liệu, số người dùng.
-3. **Chỉ số:** latency, throughput, error rate và tài nguyên.
-4. **Ngưỡng:** ví dụ p95 dưới 200 ms.
-5. **Khoảng thời gian:** ví dụ cửa sổ 10 phút hoặc toàn bộ bài load test 30 phút.
-6. **Điều kiện đo:** số instance, CPU/RAM được cấp, phiên bản JVM, trạng thái cache và hệ thống phụ thuộc.
-7. **Quy tắc chấp nhận:** mọi điều kiện nào phải đồng thời đúng.
+1. **Scope:** endpoint, task type, component, or entire service.
+2. **Workload:** incoming request rate, ratio of each request type, data size, number of users.
+3. **Metrics:** latency, throughput, error rate, and resources.
+4. **Thresholds:** for example, p95 under 200 ms.
+5. **Time window:** for example, a 10-minute window or an entire 30-minute load test.
+6. **Measurement conditions:** number of instances, allocated CPU/RAM, JVM version, cache state, and dependent systems.
+7. **Acceptance rules:** all conditions that must hold simultaneously.
 
-Ví dụ mục tiêu *minh họa*, không phải chuẩn phổ quát:
+*Illustrative* target examples, not a universal standard:
 
-| Thành phần | Mục tiêu minh họa | Điều kiện |
+| Component | Illustrative target | Conditions |
 |---|---|---|
-| API tra cứu sản phẩm | p95 ≤ 150 ms; p99 ≤ 400 ms | 300 request/giây, payload và dữ liệu theo kịch bản |
-| API tạo đơn hàng | p99 ≤ 700 ms | 50 request/giây, database thật của môi trường kiểm thử |
-| Thành công | ≥ 99,9% request hợp lệ | Không loại trừ lỗi server một cách tùy tiện |
-| CPU | CPU process còn headroom, không bão hòa kéo dài | Instance và giới hạn CPU được nêu rõ |
-| Heap/GC | Không tăng bộ nhớ giữ lại không giới hạn; GC pause đáp ứng ngân sách latency | Trong thời gian chạy ổn định và sau các chu kỳ tải |
-| Hàng đợi | Không tăng vô hạn; có giới hạn và chính sách từ chối | Khi tải vượt năng lực xử lý |
+| Product lookup API | p95 ≤ 150 ms; p99 ≤ 400 ms | 300 requests/second, payload and data per scenario |
+| Order creation API | p99 ≤ 700 ms | 50 requests/second, real test-environment database |
+| Success | ≥ 99.9% of valid requests | Without arbitrarily excluding server errors |
+| CPU | Process CPU retains headroom, no sustained saturation | Instance type and CPU limits clearly stated |
+| Heap/GC | No unbounded growth in retained memory; GC pauses fit latency budget | During steady state and after load cycles |
+| Queues | No unbounded growth; bounded with rejection policy | When load exceeds processing capacity |
 
-**Các con số trên chỉ là ví dụ để học cách đặt mục tiêu.** Ngưỡng phù hợp phải xuất phát từ nhu cầu người dùng, kiến trúc, chi phí và dữ liệu vận hành thực tế.
+**The numbers above are only examples to learn how to set targets.** Appropriate thresholds must come from user needs, architecture, cost, and real operational data.
 
-## 2. Phân biệt SLI, SLO và SLA
+## 2. Distinguishing SLI, SLO, and SLA
 
-Ba thuật ngữ thường xuất hiện trong quản lý độ tin cậy và hiệu năng.
+Three terms frequently appear in reliability and performance management.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **SLI — Service Level Indicator** | Chỉ số quan sát được | Tỷ lệ request có latency không quá 200 ms |
-| **SLO — Service Level Objective** | Mục tiêu đặt trên một hoặc nhiều SLI | Ít nhất 99% request hợp lệ hoàn tất trong 200 ms |
-| **SLA — Service Level Agreement** | Thỏa thuận cam kết với bên sử dụng, có thể kèm hệ quả hợp đồng | Điều khoản dịch vụ và cách tính vi phạm |
+| **SLI — Service Level Indicator** | Observable metric | Proportion of requests with latency no greater than 200 ms |
+| **SLO — Service Level Objective** | Target placed on one or more SLIs | At least 99% of valid requests complete within 200 ms |
+| **SLA — Service Level Agreement** | Committed agreement with consumers, possibly with contractual consequences | Terms of service and breach calculation |
 
-SLO không nhất thiết là SLA. Một nhóm có thể đặt **SLO nội bộ nghiêm ngặt hơn** để có khoảng dự phòng trước khi vi phạm cam kết bên ngoài.
+An SLO is not necessarily an SLA. A team can set a **stricter internal SLO** to keep a safety margin before breaching external commitments.
 
-### SLI phải xác định chính xác mẫu số
+### An SLI must define the denominator precisely
 
-Nếu chọn SLI về latency:
+If choosing a latency SLI:
 
 \[
-SLI_{latency} = \frac{\text{số request hợp lệ có latency }\le T}{\text{tổng số request hợp lệ trong phạm vi đo}}
+SLI_{latency} = \frac{\text{number of valid requests with latency }\le T}{\text{total number of valid requests in measurement scope}}
 \]
 
-Cần nói rõ “request hợp lệ” là gì. Ví dụ có tính request lỗi 5xx không? Tính những request bị timeout ở gateway không? Có bao gồm request bị rate limit không?
+You must clarify what a "valid request" is. For example, are 5xx error requests counted? Are requests timed out at the gateway counted? Are rate-limited requests included?
 
-Không được loại toàn bộ request chậm hoặc lỗi khỏi mẫu số chỉ để tỷ lệ đẹp hơn. Nếu một request hết timeout và không có latency hoàn tất phía ứng dụng, hệ thống vẫn cần ghi nhận nó theo hợp đồng SLI từ điểm quan sát thích hợp.
+You must not exclude all slow or failed requests from the denominator just to make the ratio look better. If a request times out and has no application-side completion latency, the system still needs to record it under the SLI contract from the appropriate observation point.
 
 ### Error budget
 
-Với SLO thành công **99,9%**, phần ngân sách lỗi là **0,1%**:
+With a **99.9%** success SLO, the error budget portion is **0.1%**:
 
 \[
 Error\ budget = 1 - 0.999 = 0.001
 \]
 
-Nếu có 1.000.000 request đủ điều kiện trong kỳ, ngân sách tương đương **1.000 request không đạt** tiêu chí thành công. Đây là ví dụ số học, không có nghĩa 1.000 lỗi luôn chấp nhận được về mặt nghiệp vụ.
+If there are 1,000,000 eligible requests in the period, the budget corresponds to **1,000 requests failing** the success criterion. This is an arithmetic example; it does not mean 1,000 errors are always acceptable from a business standpoint.
 
-SLO latency và SLO availability có thể tạo **những ngân sách riêng**. Một request thành công nhưng cực chậm có thể không đạt SLO latency, dù không tính là lỗi ứng dụng.
+A latency SLO and an availability SLO can create **separate budgets**. A request that succeeds but is extremely slow may fail the latency SLO even if it is not counted as an application error.
 
-## 3. Xác định ranh giới đo latency
+## 3. Defining Latency Measurement Boundaries
 
-Latency là **khoảng thời gian giữa hai sự kiện**. Nếu không định nghĩa hai điểm đó, cùng một endpoint có thể được báo cáo bằng nhiều số liệu không so sánh được.
+Latency is **the time interval between two events**. Without defining those two points, the same endpoint can be reported with incomparable numbers.
 
-Ví dụ:
+Example:
 
 ~~~text
-Client gửi request
+Client sends request
        |
        v
-Load balancer nhận
+Load balancer receives
        |
        v
-Hàng đợi tại gateway
+Queue at gateway
        |
        v
-Server Java nhận
+Java server receives
        |
        v
-Chờ executor / connection
+Wait for executor / connection
        |
        v
-Đọc cache / truy vấn database
+Read cache / query database
        |
        v
-Tạo response
+Build response
        |
        v
-Client nhận đủ response
+Client receives full response
 ~~~
 
-Các loại latency:
+Types of latency:
 
-- **Client-observed latency:** từ lúc client bắt đầu gửi đến khi nhận kết quả theo giao thức đo.
-- **Gateway latency:** thời gian request nằm trong phạm vi gateway.
-- **Application latency:** thời gian ứng dụng Java xử lý request từ ranh giới đã instrument.
-- **Dependency latency:** thời gian chờ database, HTTP downstream hoặc một tài nguyên khác.
-- **Queue wait time:** thời gian chờ trước khi bắt đầu công việc.
-- **Service time:** thời gian thực sự xử lý khi tác vụ được nhận.
+- **Client-observed latency:** from when the client starts sending until it receives the result according to the measurement protocol.
+- **Gateway latency:** time the request spends within the gateway boundary.
+- **Application latency:** time the Java application spends processing the request from the instrumented boundary.
+- **Dependency latency:** time waiting on a database, downstream HTTP service, or another resource.
+- **Queue wait time:** time spent waiting before work begins.
+- **Service time:** time actually spent processing once the task is picked up.
 
-**Một số đo latency chỉ có ý nghĩa khi gắn với điểm bắt đầu, điểm kết thúc và phạm vi tính toán.**
+**A latency measurement is only meaningful when tied to its start point, end point, and calculation scope.**
 
-Nếu người dùng quan tâm “nhấn nút đến lúc nhìn thấy kết quả”, chỉ đo một method Java nhanh 2 ms không đủ để kết luận trải nghiệm đáp ứng mục tiêu 200 ms.
+If users care about "button click to visible result," measuring only a fast 2 ms Java method is not enough to conclude the experience meets a 200 ms target.
 
-## 4. Mean, median và percentile latency
+## 4. Mean, Median, and Percentile Latency
 
-Các cách tóm tắt latency không mang cùng thông tin.
+Different ways of summarizing latency do not carry the same information.
 
-- **Mean (trung bình cộng):** tổng thời gian của các quan sát chia cho số quan sát.
-- **Median (p50):** khoảng 50% quan sát có latency không lớn hơn mức này theo cách định nghĩa quantile.
-- **p90:** khoảng 90% quan sát nằm ở hoặc dưới ngưỡng percentile.
-- **p95:** mô tả phần đuôi của 5% request chậm nhất.
-- **p99:** mô tả phần đuôi của 1% request chậm nhất.
-- **p99.9:** tập trung vào những quan sát rất hiếm; đòi hỏi số lượng mẫu đáng kể.
+- **Mean (arithmetic average):** sum of observed durations divided by the number of observations.
+- **Median (p50):** roughly 50% of observations have latency no greater than this value according to the quantile definition.
+- **p90:** roughly 90% of observations fall at or below the percentile threshold.
+- **p95:** characterizes the tail of the slowest 5% of requests.
+- **p99:** characterizes the tail of the slowest 1% of requests.
+- **p99.9:** focuses on very rare observations; requires a substantial sample count.
 
-Ví dụ có 1.000 request, một phương pháp tính percentile có thể cho:
+For example, with 1,000 requests, one percentile calculation method might yield:
 
-| Chỉ số | Giá trị minh họa |
+| Metric | Illustrative value |
 |---|---:|
 | p50 | 35 ms |
 | p90 | 80 ms |
 | p95 | 120 ms |
 | p99 | 480 ms |
-| max | 2.400 ms |
+| max | 2,400 ms |
 
-Nếu chỉ nhìn p50 = 35 ms, có thể bỏ qua một nhóm request có độ trễ rất lớn. Người dùng gặp nhóm p99 vẫn bị ảnh hưởng dù “trung bình khá nhanh”.
+Looking only at p50 = 35 ms can miss a group of requests with very high latency. Users hitting the p99 group are still impacted even though "on average it is fairly fast."
 
-### Vì sao trung bình có thể đánh lừa?
+### Why can the average be misleading?
 
-Giả sử 99 request mất 10 ms và 1 request mất 2.000 ms:
+Suppose 99 requests take 10 ms and 1 request takes 2,000 ms:
 
 \[
 Mean = \frac{99\times10 + 2000}{100} = 29.9\text{ ms}
 \]
 
-Mean chỉ gần 30 ms, nhưng người dùng gặp request chậm nhất phải chờ **2 giây**. Vì vậy, khi đánh giá dịch vụ tương tác, hãy đo thêm percentile phù hợp thay vì chỉ báo cáo mean.
+The mean is just under 30 ms, yet the user experiencing the slowest request waits **2 seconds**. Therefore, when evaluating interactive services, measure appropriate percentiles as well rather than reporting only the mean.
 
-**Percentile không phải giá trị bảo đảm tuyệt đối cho mọi request.** Mục tiêu p99 ≤ 400 ms vẫn cho phép một phần nhỏ request chậm hơn ngưỡng, tùy định nghĩa SLO và cửa sổ đo.
+**A percentile is not an absolute guarantee for every request.** A target of p99 ≤ 400 ms still allows a small fraction of requests to exceed the threshold, depending on the SLO definition and measurement window.
 
-## 5. Hiểu đúng p99 và số lượng mẫu
+## 5. Understanding p99 and Sample Size Properly
 
-Trong một tập 10.000 request, p99 nằm gần ranh giới giữa nhóm 99% nhanh hơn và nhóm 1% chậm nhất. Tuy nhiên, các công cụ đo có thể dùng những phương pháp tính quantile khác nhau, bao gồm nearest-rank, nội suy hoặc histogram.
+In a set of 10,000 requests, p99 lies near the boundary between the faster 99% and the slowest 1%. However, measurement tools may use different quantile calculation methods, including nearest-rank, interpolation, or histograms.
 
-Ví dụ nearest-rank với danh sách đã sắp xếp tăng dần:
+Nearest-rank example on an ascending sorted list:
 
 \[
 rank(p) = \lceil p \times N \rceil
 \]
 
-Với p = 0,99 và N = 100, rank = 99 (đếm từ 1). Giá trị ở vị trí 99 là p99 theo định nghĩa này.
+With p = 0.99 and N = 100, rank = 99 (1-based indexing). The value at position 99 is p99 under this definition.
 
-### Không kết luận từ p99 của một tập quá nhỏ
+### Do not draw conclusions from p99 on too small a sample
 
-Nếu chỉ có vài chục quan sát, “p99” gần như phản ánh một trong những giá trị lớn nhất và có độ bất định thống kê cao. Khi số lượng mẫu ít, nên hiển thị **N**, số lỗi, max và thời gian thu thập cùng percentile.
+If there are only a few dozen observations, "p99" essentially reflects one of the largest values and has high statistical uncertainty. When sample counts are low, display **N**, error count, max, and collection duration alongside the percentile.
 
-Với khối lượng thấp, có thể lựa chọn cửa sổ dài hơn, chỉ số phù hợp hơn hoặc diễn giải độ bất định. Không được biến một con số p99 thiếu mẫu thành bằng chứng hệ thống đã đạt một SLO nghiêm ngặt.
+With low traffic volume, you can choose a longer window, a more suitable metric, or explicitly report the uncertainty. Never turn an under-sampled p99 number into proof that a system meets a strict SLO.
 
-### Không lấy trung bình các percentile
+### Do not average percentiles
 
-Nếu instance A có p99 = 100 ms, instance B có p99 = 900 ms, **(100 + 900)/2 = 500 ms không phải p99 của toàn hệ thống**.
+If instance A has p99 = 100 ms and instance B has p99 = 900 ms, **(100 + 900)/2 = 500 ms is not the system-wide p99**.
 
-Vì sao?
+Why?
 
-- Hai instance có thể xử lý số lượng request khác nhau.
-- Phân bố latency có hình dạng khác nhau.
-- Percentile không tuyến tính như tổng số request.
+- The two instances may process different numbers of requests.
+- Their latency distributions have different shapes.
+- Percentiles are not linear like request counts.
 
-Để tính p99 toàn cụm, phải tổng hợp các quan sát hoặc dữ liệu histogram/bucket có cách gộp phù hợp. Không lấy trung bình p99 từ các instance hoặc các phút rồi tuyên bố đó là percentile toàn bộ.
+To compute cluster-wide p99, you must aggregate raw observations or mergeable histogram/bucket data properly. Never average p99 values across instances or minutes and claim the result is the overall percentile.
 
-## 6. Tail latency và đường găng của request
+## 6. Tail Latency and the Request Critical Path
 
-**Tail latency** đề cập đến phần đuôi của phân bố thời gian phản hồi, thường được theo dõi qua p95, p99 hoặc p99.9.
+**Tail latency** refers to the upper tail of the response-time distribution, commonly tracked via p95, p99, or p99.9.
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Hàng đợi tăng khi tải cao.
-- Garbage collection pause hoặc allocation churn.
-- Tranh chấp khóa và scheduler delay.
-- Truy vấn database đột biến.
-- Lỗi cache miss khiến phải gọi tầng chậm.
-- Network retransmission hoặc timeout ở dịch vụ phụ thuộc.
-- Một số payload lớn hơn trung bình.
-- Retry khiến request trải qua nhiều lần gọi.
+- Queues growing under high load.
+- Garbage collection pauses or allocation churn.
+- Lock contention and scheduler delays.
+- Database query spikes.
+- Cache misses triggering calls to slower layers.
+- Network retransmissions or timeouts in dependent services.
+- Certain payloads being larger than average.
+- Retries causing a request to go through multiple attempts.
 
-### Tác vụ fan-out
+### Fan-out tasks
 
-Nếu một request đồng thời gọi nhiều dịch vụ và đợi tất cả hoàn tất, latency của request thường chịu ảnh hưởng bởi **nhánh chậm nhất**, không phải trung bình của các nhánh.
+If a request calls multiple services concurrently and waits for all of them to finish, the request's latency is usually governed by **the slowest branch**, not the average of the branches.
 
 ~~~text
-Request tổng
+Overall request
     |
     +---- Service A: 20 ms ---+
     |                        |
-    +---- Service B: 45 ms ---+--> Tổng hợp sau khi cả ba hoàn tất
+    +---- Service B: 45 ms ---+--> Aggregated after all three complete
     |                        |
     +---- Service C: 400 ms --+
 ~~~
 
-Một đường găng như vậy có thể làm tail latency xấu ngay cả khi đa số dependency nhanh. Cần theo dõi cả **end-to-end latency** và latency từng dependency, đồng thời có chính sách timeout/fallback phù hợp yêu cầu nghiệp vụ.
+Such a critical path can degrade tail latency even when most dependencies are fast. Track both **end-to-end latency** and per-dependency latency, and apply timeout/fallback policies aligned with business requirements.
 
-Không tối ưu hóa một method chiếm 1 ms nếu đường găng thường nằm ở lời gọi database chậm 300 ms.
+Do not optimize a 1 ms method if the critical path regularly sits in a slow 300 ms database call.
 
-## 7. Phân biệt queue wait, service time và end-to-end
+## 7. Distinguishing Queue Wait, Service Time, and End-to-End
 
-Thời gian tổng của một tác vụ thường gồm nhiều thành phần:
+The total duration of a task typically consists of multiple components:
 
 \[
 W_{total} \approx W_{queue} + W_{service} + W_{transport}
 \]
 
-Trong đó cách tách phụ thuộc hệ thống; có những thành phần có thể chồng lấn thời gian nên không phải mọi phép cộng đều đúng tuyệt đối.
+The breakdown depends on the system; some components may overlap in time, so simple addition is not strictly exact in every case.
 
-Ví dụ:
+Example:
 
 ~~~text
 Arrival: 00 ms
@@ -243,57 +243,57 @@ Start: 180 ms
 Done: 200 ms
 ~~~
 
-Nếu chỉ đo từ lúc worker bắt đầu xử lý, bạn báo cáo 20 ms, nhưng tác vụ đã mất **200 ms từ khi vào hàng đợi**.
+If you only measure from when the worker starts processing, you report 20 ms, even though the task took **200 ms from entering the queue**.
 
-Do đó, khi đặt SLO latency, thường cần giữ ít nhất hai số:
+Therefore, when setting latency SLOs, you usually need to keep at least two numbers:
 
-1. **End-to-end** từ ranh giới người dùng/caller quan tâm.
-2. **Service time** hoặc các phân đoạn để điều tra nguyên nhân.
+1. **End-to-end** from the boundary the user/caller cares about.
+2. **Service time** or segmented stages for root-cause investigation.
 
-Đo các mốc thời gian ở cùng hệ đồng hồ phù hợp. Trong cùng tiến trình JVM, dùng **System.nanoTime()** để đo khoảng thời gian; không dùng **System.currentTimeMillis()** cho phép tính độ dài ngắn khi đồng hồ hệ thống có thể được hiệu chỉnh.
+Measure timestamps using the same appropriate clock source. Within the same JVM process, use **System.nanoTime()** to measure elapsed intervals; do not use **System.currentTimeMillis()** for short duration calculations where the system clock may be adjusted.
 
-## 8. Throughput: đo tốc độ hoàn tất, không chỉ tốc độ nhận
+## 8. Throughput: Measure Completion Rate, Not Just Arrival Rate
 
-Throughput thường tính:
+Throughput is typically calculated as:
 
 \[
-Throughput = \frac{\text{số công việc hoàn tất}}{\text{thời gian đã trôi qua}}
+Throughput = \frac{\text{completed work}}{\text{elapsed time}}
 \]
 
-Với API, đơn vị có thể là:
+For APIs, units may include:
 
-- **Requests per second (RPS)**: số request/giây.
-- **Transactions per second (TPS)**: số giao dịch theo định nghĩa nghiệp vụ/giây.
-- **Messages per second**: số message được xử lý/giây.
-- **MiB/s**: số byte dữ liệu hoàn tất xử lý hoặc truyền trong một giây.
+- **Requests per second (RPS):** requests per second.
+- **Transactions per second (TPS):** business-defined transactions per second.
+- **Messages per second:** messages processed per second.
+- **MiB/s:** bytes of data processed or transferred per second.
 
-Không được so sánh RPS với TPS nếu một transaction bao gồm nhiều request.
+Do not compare RPS with TPS if a single transaction consists of multiple requests.
 
-### Arrival rate khác completion rate
+### Arrival rate differs from completion rate
 
-Giả sử:
+Suppose:
 
 ~~~text
-Tải đầu vào:           500 requests/s
-Ứng dụng hoàn tất:     350 requests/s
-Phần chênh lệch:       150 requests/s
+Incoming load:         500 requests/s
+Application completes: 350 requests/s
+Difference:            150 requests/s
 ~~~
 
-Nếu không từ chối hay kiểm soát tải, backlog có thể tăng. **Số request được gửi vào hệ thống không phải throughput đã xử lý thành công.**
+Without rejection or load shedding, the backlog can grow. **The number of requests sent into the system is not successfully processed throughput.**
 
-Nên đo ba luồng số liệu riêng:
+Track three distinct metric streams:
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question answered |
 |---|---|
-| **Offered/arrival rate** | Bao nhiêu request đến mỗi giây? |
-| **Admitted rate** | Bao nhiêu request được hệ thống chấp nhận? |
-| **Completed/success rate** | Bao nhiêu request hoàn tất, và bao nhiêu thành công? |
+| **Offered/arrival rate** | How many requests arrive per second? |
+| **Admitted rate** | How many requests are accepted by the system? |
+| **Completed/success rate** | How many requests complete, and how many succeed? |
 
-Một load generator có thể gửi 1.000 RPS, nhưng nếu server chỉ hoàn tất 400 RPS còn phần lớn lỗi hoặc timeout, không thể báo throughput thành công là 1.000 RPS.
+A load generator can send 1,000 RPS, but if the server only completes 400 RPS while most fail or time out, you cannot report successful throughput as 1,000 RPS.
 
-## 9. Latency và throughput không tăng/giảm tuyến tính
+## 9. Latency and Throughput Do Not Scale Linearly
 
-Ở mức tải thấp, ứng dụng có thể phản hồi nhanh và dùng ít CPU. Khi tăng tải, throughput thường tăng đến một ngưỡng. Gần giới hạn tài nguyên, queue wait và tail latency có thể tăng mạnh, trong khi throughput cải thiện rất ít hoặc giảm.
+At low load, an application may respond quickly and use little CPU. As load increases, throughput usually rises up to a threshold. Near resource limits, queue wait and tail latency can rise sharply while throughput improves very little or drops.
 
 ~~~text
 Latency
@@ -303,7 +303,7 @@ Latency
    |                 __/
    |______________--/
    +----------------------------> Offered load
-                   vùng gần bão hòa
+                   near-saturation region
 
 Throughput
    ^
@@ -314,272 +314,272 @@ Throughput
    +----------------------------> Offered load
 ~~~
 
-Đây là **hình minh họa xu hướng**, không phải đường cong định lượng được bảo đảm cho mọi hệ thống.
+This is an **illustrative trend diagram**, not a guaranteed quantitative curve for every system.
 
-Mục tiêu hiệu năng thường nên chọn một **điểm vận hành có headroom**, không phải điểm throughput tối đa ngay trước khi ứng dụng suy sụp.
+Performance targets should usually select an **operating point with headroom**, not the maximum throughput point right before the application collapses.
 
-Ví dụ yêu cầu:
+Example requirements:
 
-- Tại tải 300 RPS, p99 ≤ 400 ms và success ≥ 99,9%.
-- CPU/connection pool còn dự phòng để xử lý đợt tăng tải ngắn.
-- Tải vượt ngưỡng được điều tiết hoặc từ chối rõ ràng, không làm hàng đợi kéo dài vô hạn.
+- At 300 RPS load, p99 ≤ 400 ms and success ≥ 99.9%.
+- CPU/connection pools retain spare capacity to handle short traffic bursts.
+- Load beyond the threshold is throttled or explicitly rejected rather than letting queues grow indefinitely.
 
-## 10. Little's Law: liên hệ concurrency, throughput và latency
+## 10. Little's Law: Relating Concurrency, Throughput, and Latency
 
-Trong hệ thống tương đối ổn định, **Little's Law** cho biết:
+In a relatively stable system, **Little's Law** states:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- **L**: số công việc trung bình đang ở trong hệ thống (*in flight*).
-- **λ**: tốc độ hoàn tất/đến trung bình trong trạng thái ổn định, đơn vị công việc/giây.
-- **W**: thời gian trung bình mỗi công việc ở trong hệ thống, đơn vị giây.
+- **L**: average number of work items currently inside the system (*in flight*).
+- **λ**: average steady-state completion/arrival rate, in items/second.
+- **W**: average time each item spends in the system, in seconds.
 
-Ví dụ:
+Example:
 
 \[
-\lambda = 400\ \text{request/s},\quad
+\lambda = 400\ \text{requests/s},\quad
 W = 0.25\ \text{s}
 \]
 
-Khi đó:
+Then:
 
 \[
 L = 400 \times 0.25 = 100
 \]
 
-Có khoảng **100 request đang ở trong hệ thống trung bình** ở điều kiện ổn định, theo cùng ranh giới đo.
+There are roughly **100 requests in the system on average** under steady-state conditions, across the same measurement boundary.
 
-### Không nhầm số công việc in-flight với số CPU core
+### Do not confuse in-flight work items with CPU core count
 
-Một request chờ mạng vẫn có thể được tính là in-flight dù không chiếm một CPU core để chạy liên tục. Virtual thread cũng không làm công thức trở thành “mỗi request cần một core”.
+A request waiting on the network can still count as in-flight even though it is not occupying a CPU core to execute continuously. Virtual threads do not turn the formula into "each request needs one core" either.
 
-### Điều kiện áp dụng
+### Conditions of applicability
 
-Little's Law dùng trên **trung bình và ranh giới đo nhất quán**, khi hệ thống đủ ổn định trong khoảng quan sát. Nếu queue đang tăng vô hạn, arrival rate và completion rate khác nhau, dùng một vài số đo tức thời để suy “capacity” có thể rất sai.
+Little's Law applies to **averages and consistent measurement boundaries**, when the system is sufficiently stable during the observation interval. If queues are growing without bound and arrival rate differs from completion rate, using a few instantaneous measurements to infer "capacity" can be very misleading.
 
-Công thức giúp **kiểm tra tính hợp lý của số liệu**, không tự chứng minh ứng dụng có thể đáp ứng mọi mức concurrency đó.
+The formula serves to **sanity-check your measurements**, not to prove by itself that the application can sustain every level of concurrency.
 
-## 11. Concurrency, parallelism và giới hạn tài nguyên
+## 11. Concurrency, Parallelism, and Resource Limits
 
-Hai thuật ngữ không đồng nghĩa:
+These two terms are not synonymous:
 
-- **Concurrency:** nhiều công việc đang diễn ra hoặc chờ hoàn thành trong cùng giai đoạn.
-- **Parallelism:** nhiều công việc thực sự được CPU hoặc tài nguyên thực hiện đồng thời.
+- **Concurrency:** multiple tasks in progress or waiting to complete during the same period.
+- **Parallelism:** multiple tasks genuinely executing simultaneously on CPUs or other resources.
 
-Một ứng dụng Java có thể xử lý 1.000 request đồng thời nhưng chỉ có 8 CPU core; nhiều request chờ database hoặc network.
+A Java application can handle 1,000 concurrent requests while having only 8 CPU cores; many requests are waiting on the database or network.
 
-Các giới hạn đáng chú ý:
+Notable limits:
 
-- Số CPU core và quota CPU trong container.
-- Số connection tới database hoặc hệ thống ngoài.
-- Giới hạn request song song của dependency.
-- Số file descriptor/socket.
-- Dung lượng queue, bộ nhớ giữ task và cache.
-- Disk IOPS, throughput thiết bị lưu trữ.
-- Bandwidth mạng và giới hạn dịch vụ bên ngoài.
+- Number of CPU cores and container CPU quota.
+- Number of connections to the database or external systems.
+- Concurrent request limits of dependencies.
+- Number of file descriptors/sockets.
+- Queue capacity, memory holding tasks, and caches.
+- Disk IOPS and storage device throughput.
+- Network bandwidth and external service limits.
 
-### Virtual thread không xóa các nút thắt cổ chai
+### Virtual threads do not eliminate bottlenecks
 
-Virtual thread là tính năng Java hiện hành giúp biểu diễn nhiều tác vụ chờ theo mô hình thread thuận tiện hơn. Nhưng tăng số virtual thread **không tự tăng CPU, database connection hoặc năng lực downstream**.
+Virtual threads are a modern Java feature that makes representing many waiting tasks in a thread-per-task model more convenient. However, increasing the number of virtual threads **does not automatically increase CPU, database connections, or downstream capacity**.
 
-Ví dụ nếu connection pool chỉ cho phép 20 truy vấn đang dùng kết nối, tạo thêm 5.000 virtual thread có thể làm tăng số request chờ pool. Cần đo **pool wait time**, queue depth và latency trước khi kết luận “thiếu thread”.
+For example, if a connection pool only allows 20 concurrent active queries, creating 5,000 more virtual threads may simply increase the number of requests waiting on the pool. Measure **pool wait time**, queue depth, and latency before concluding "not enough threads."
 
-## 12. Đo CPU utilization cho đúng
+## 12. Measuring CPU Utilization Accurately
 
-CPU utilization trả lời phần năng lực CPU được dùng trong một khoảng thời gian. Tuy nhiên, phần trăm CPU chỉ có nghĩa khi biết **mẫu số**:
+CPU utilization answers how much CPU capacity was used over a time interval. However, a CPU percentage is only meaningful when you know **the denominator**:
 
-- Theo một core hay toàn máy?
-- Theo container quota hay host?
-- Theo process JVM hay toàn bộ hệ thống?
-- Theo khoảng thời gian 1 giây, 30 giây hay 5 phút?
+- Per core or across the entire machine?
+- Relative to container quota or host?
+- JVM process only or the whole system?
+- Over a 1-second, 30-second, or 5-minute window?
 
-Một process dùng 200% CPU theo công cụ tính 100% cho mỗi core có thể đang tiêu thụ tương đương hai core, không nhất thiết là lỗi. Trong môi trường container, CPU quota có thể thấp hơn số core mà host công bố.
+A process using 200% CPU in a tool that counts 100% per core may simply be consuming the equivalent of two cores—not necessarily a bug. In container environments, the CPU quota may be lower than the number of host cores visible to the OS.
 
-### Các tín hiệu liên quan
+### Related signals
 
-| Tín hiệu | Có thể gợi ý |
+| Signal | Possible implication |
 |---|---|
-| CPU process cao kéo dài | Tải CPU-bound, vòng lặp bận hoặc nhiều GC/công việc nền |
-| CPU thấp nhưng latency cao | Chờ khóa, database, I/O, queue hoặc dependency |
-| CPU throttling cao trong container | Bị giới hạn quota CPU |
-| CPU tăng đồng thời allocation tăng | Có thể nhiều việc cấp phát/GC, cần đối chiếu JFR |
-| CPU cao nhưng throughput không tăng | Có thể gần bão hòa, contention hoặc công việc lặp |
+| Sustained high process CPU | CPU-bound load, busy loop, or heavy GC/background work |
+| Low CPU but high latency | Waiting on locks, database, I/O, queues, or dependencies |
+| High CPU throttling in container | Constrained by CPU quota |
+| CPU rises alongside allocation rate | Possibly heavy allocation/GC; cross-check with JFR |
+| High CPU but flat throughput | Near saturation, contention, or redundant work |
 
-**CPU 100% không tự chứng minh có lỗi**, và CPU 30% không tự chứng minh hệ thống còn 70% capacity. Có thể một dependency đơn lẻ đã bão hòa trong khi CPU ứng dụng vẫn rảnh.
+**100% CPU does not by itself prove a bug**, and 30% CPU does not by itself prove the system has 70% spare capacity. A single dependency may already be saturated while application CPU remains idle.
 
-Mục tiêu CPU nên là **guardrail** được diễn giải cùng throughput, latency, error và headroom, thay vì dùng một ngưỡng cố định cho mọi loại hệ thống.
+CPU targets should act as **guardrails** interpreted alongside throughput, latency, errors, and headroom, rather than using one fixed threshold for all system types.
 
-## 13. Heap utilization, allocation rate và GC
+## 13. Heap Utilization, Allocation Rate, and GC
 
-Đối với JVM, **heap used** chỉ là một phần của câu chuyện bộ nhớ.
+For the JVM, **heap used** is only one part of the memory story.
 
-Những đại lượng khác nhau:
+Different quantities:
 
-- **Heap used:** bộ nhớ heap hiện đang được sử dụng theo số đo tương ứng.
-- **Heap committed:** bộ nhớ heap JVM đã dành/commit.
-- **Heap max:** giới hạn tối đa của heap theo cấu hình/môi trường.
-- **Allocation rate:** lượng bộ nhớ đối tượng được cấp phát trong một đơn vị thời gian.
-- **Live set:** dữ liệu vẫn còn sống sau quá trình thu gom thích hợp.
-- **GC pause duration:** thời gian các phần công việc ứng dụng bị tạm dừng bởi các pha GC tương ứng.
-- **GC CPU/work:** tài nguyên CPU dành cho GC; không chỉ có pause time.
+- **Heap used:** heap memory currently in use according to the corresponding metric.
+- **Heap committed:** heap memory the JVM has reserved/committed.
+- **Heap max:** maximum heap limit per configuration/environment.
+- **Allocation rate:** amount of object memory allocated per unit of time.
+- **Live set:** data that remains alive after an appropriate collection.
+- **GC pause duration:** time during which parts of application work are paused by the corresponding GC phases.
+- **GC CPU/work:** CPU resources spent on GC; not just pause time.
 
-Ví dụ một ứng dụng có heap 4 GiB:
+Example application with a 4 GiB heap:
 
 ~~~text
 Heap max:          4.0 GiB
 Heap committed:    3.0 GiB
-Heap used hiện tại: 2.2 GiB
+Current heap used: 2.2 GiB
 ~~~
 
-Không được kết luận chương trình **chiếm đúng 2.2 GiB RAM của hệ điều hành**. Process còn có native memory, metaspace, code cache, thread stacks, direct buffers và các cấu trúc JVM khác.
+You must not conclude the program **uses exactly 2.2 GiB of OS RAM**. The process also includes native memory, metaspace, code cache, thread stacks, direct buffers, and other JVM structures.
 
-### Allocation rate cao không đồng nghĩa memory leak
+### High allocation rate does not equal a memory leak
 
-Một dịch vụ xử lý nhiều request có thể cấp phát nhiều object ngắn hạn. Chúng được GC thu hồi bình thường. Trong khi đó, một memory leak có thể làm **live set hoặc lượng bộ nhớ giữ lại** tăng dần dù tải đã ổn định.
+A service handling many requests can allocate many short-lived objects. They are reclaimed normally by GC. By contrast, a memory leak can cause the **live set or retained memory** to grow steadily even under stable load.
 
-Khi điều tra:
+When investigating:
 
-1. So sánh cùng mức workload.
-2. Quan sát bộ nhớ qua nhiều chu kỳ GC.
-3. Theo dõi allocation rate và object allocation profile.
-4. Kiểm tra queue/cache có tăng không kiểm soát không.
-5. Đối chiếu thời điểm spike latency với GC pause và CPU.
+1. Compare at the same workload level.
+2. Observe memory across multiple GC cycles.
+3. Track allocation rate and object allocation profiles.
+4. Check whether queues/caches are growing unboundedly.
+5. Correlate latency spikes with GC pauses and CPU.
 
-Không tối ưu heap bằng cách chỉ nhìn một ảnh chụp số **used** duy nhất.
+Do not tune the heap by looking at a single snapshot of **used** memory.
 
-## 14. GC pause và ngân sách latency
+## 14. GC Pauses and the Latency Budget
 
-GC có thể góp phần vào tail latency, nhưng **không phải mọi request chậm đều do GC**.
+GC can contribute to tail latency, but **not every slow request is caused by GC**.
 
-Giả sử mục tiêu p99 end-to-end = 200 ms. Nếu một số request đã mất 170 ms cho queue và database, chỉ còn ít khoảng dự phòng cho xử lý ở JVM, serialization, transport và các sự kiện như GC pause.
+Suppose the end-to-end p99 target is 200 ms. If some requests already spend 170 ms in queues and database calls, little margin remains for JVM processing, serialization, transport, and events such as GC pauses.
 
-Có thể lập một **latency budget** minh họa:
+You can draw up an illustrative **latency budget**:
 
-| Thành phần | Mức dự kiến |
+| Component | Planned budget |
 |---|---:|
 | Gateway/transport | 15 ms |
 | Queue wait | 20 ms |
 | Application logic | 35 ms |
 | Database | 80 ms |
 | Serialization/response | 15 ms |
-| Dự phòng biến động | 35 ms |
-| **Tổng** | **200 ms** |
+| Variance buffer | 35 ms |
+| **Total** | **200 ms** |
 
-Bảng chỉ là mô hình lập kế hoạch, không phải chứng minh các thành phần có thể cộng đơn giản trong mọi trường hợp fan-out song song. Phân bố tổng và percentile của từng thành phần không có phép cộng tuyến tính đơn giản.
+This table is a planning model, not proof that components can simply be summed in all parallel fan-out scenarios. Total distributions and per-component percentiles do not add linearly.
 
-**Không cộng p99 của từng dependency để suy p99 end-to-end**, và cũng không lấy p99 end-to-end trừ p99 database để suy chính xác “p99 phần còn lại”. Muốn hiểu đường găng, cần timeline/trace và phân tích phân bố thực tế.
+**Do not sum per-dependency p99s to infer end-to-end p99**, and do not subtract database p99 from end-to-end p99 to infer an exact "remaining p99." To understand the critical path, use timelines/traces and actual distribution analysis.
 
-### Chọn collector dựa trên đo đạc
+### Choosing a collector based on measurements
 
-Java hiện đại có các GC lựa chọn theo nhu cầu throughput, latency và footprint. Không nên đổi GC dựa vào một lời khuyên chung mà chưa biết workload, heap, CPU quota và mục tiêu. Sử dụng dữ liệu JFR/GC log và phép thử có điều kiện giống nhau để đánh giá.
+Modern Java offers GC options tailored to throughput, latency, and footprint needs. Do not switch GCs based on generic advice without knowing your workload, heap, CPU quota, and targets. Use JFR/GC log data and controlled tests under identical conditions to evaluate.
 
-## 15. Native memory, RSS và giới hạn container
+## 15. Native Memory, RSS, and Container Limits
 
-Java process có thể sử dụng bộ nhớ bên ngoài heap cho:
+A Java process can use memory outside the heap for:
 
-- Direct buffers và các vùng native/off-heap.
+- Direct buffers and native/off-heap regions.
 - Thread stacks.
-- Metaspace và các cấu trúc runtime.
+- Metaspace and runtime structures.
 - JIT code cache.
-- Thư viện native và bộ nhớ mà thư viện cấp phát.
-- Những thành phần nội bộ khác của JVM.
+- Native libraries and memory allocated by those libraries.
+- Other internal JVM components.
 
-**RSS (resident set size)** phản ánh một khái niệm bộ nhớ vật lý của process theo hệ điều hành; nó không đồng nghĩa với **heap used** và cũng không phải phép cộng đơn giản tất cả những trường JVM công bố.
+**RSS (resident set size)** reflects an OS-level physical memory concept for the process; it is not synonymous with **heap used** and is not a simple sum of all fields reported by the JVM.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 Heap used:       1.5 GiB
 Heap committed:  2.0 GiB
 Direct buffers:  0.3 GiB
-Các vùng khác:   biến thiên
-Process RSS:     có thể lớn hơn heap used đáng kể
+Other regions:   variable
+Process RSS:     can be significantly larger than heap used
 ~~~
 
-Một service có thể bị giới hạn bộ nhớ container dù heap chưa chạm **-Xmx**, vì phần non-heap/native cũng tiêu thụ tài nguyên.
+A service can hit container memory limits even when the heap has not reached **-Xmx**, because non-heap/native regions also consume resources.
 
-### Những mục tiêu tài nguyên cần nêu rõ
+### Resource targets to state clearly
 
-- Giới hạn heap (nếu có) và hành vi live set.
-- RSS hoặc container working set dưới budget phù hợp.
-- Allocation rate hợp lý và không gây GC overhead ngoài mục tiêu.
-- Số connection, thread, file descriptor không tăng vô hạn.
-- Queue depth và cache có giới hạn hoặc chính sách loại bỏ.
+- Heap limits (if applicable) and live-set behavior.
+- RSS or container working set under an appropriate budget.
+- Reasonable allocation rate that does not cause GC overhead beyond target.
+- Connection, thread, and file descriptor counts do not grow without bound.
+- Bounded queue depths and caches with eviction policies.
 
-**Không đặt Xmx bằng toàn bộ memory limit của container** rồi bỏ qua native memory và overhead JVM.
+**Do not set Xmx equal to the entire container memory limit** and ignore native memory and JVM overhead.
 
-## 16. I/O, database pool và contention
+## 16. I/O, Database Pools, and Contention
 
-Khi latency tăng nhưng CPU không bão hòa, hãy xem **waiting** và **contention**.
+When latency rises while CPU is not saturated, look at **waiting** and **contention**.
 
-Một số điểm chờ:
+Common wait points:
 
 ~~~text
 HTTP request
     |
-    +--> Chờ hàng đợi executor
+    +--> Wait in executor queue
     |
-    +--> Chờ lấy DB connection
+    +--> Wait to acquire DB connection
     |
-    +--> Chờ database query
+    +--> Wait on database query
     |
-    +--> Chờ synchronized lock
+    +--> Wait on synchronized lock
     |
-    +--> Chờ network call
+    +--> Wait on network call
     |
-    +--> Trả response
+    +--> Return response
 ~~~
 
-Các số liệu hữu ích:
+Useful metrics:
 
-| Vùng | Chỉ số |
+| Area | Metrics |
 |---|---|
 | Database pool | Active/idle connections, pending borrowers, wait time |
 | HTTP client | Connection acquisition, DNS/connect/TLS/read durations |
-| Worker queue | Queue length, enqueue/dequeue rate, wait time, rejection |
-| Locking | Contention duration, blocked thread, lock owner |
+| Worker queue | Queue length, enqueue/dequeue rate, wait time, rejections |
+| Locking | Contention duration, blocked threads, lock owner |
 | Storage | Read/write latency, throughput, IOPS, queue depth |
-| Network | Request latency, retries, timeout, error, bytes |
+| Network | Request latency, retries, timeouts, errors, bytes |
 | Downstream API | p95/p99, availability, rate limiting |
 
-Một phép tăng thread chỉ có ích nếu loại concurrency đang thiếu đúng là nút thắt. Nếu nguyên nhân là connection pool nhỏ hoặc database đã hết capacity, tăng thread thường tạo thêm công việc chờ.
+Adding threads only helps if the missing concurrency type is actually the bottleneck. If the cause is a small connection pool or an exhausted database, adding threads usually creates more queued work.
 
-## 17. Error rate gắn với mục tiêu hiệu năng
+## 17. Tying Error Rate to Performance Targets
 
-Một hệ thống trả lỗi ngay có thể có latency thấp và throughput hoàn tất cao, nhưng **không đạt mục tiêu dịch vụ**.
+A system that fails immediately can show low latency and high completion throughput, yet **fail service targets**.
 
-Ví dụ:
+Example:
 
 ~~~text
-10.000 requests được gửi
-9.000 responses là lỗi 503 trong 2 ms
-1.000 requests thành công trong 100 ms
+10,000 requests sent
+ 9,000 responses are 503 errors in 2 ms
+ 1,000 requests succeed in 100 ms
 ~~~
 
-Nếu chỉ tính latency response của tất cả request, số liệu có thể “đẹp” do lỗi trả rất nhanh.
+If you only compute response latency across all requests, the numbers may look "good" because errors return very quickly.
 
-Nên phân tách:
+Separate:
 
 - **Total completed request rate**.
 - **Successful request rate**.
-- **Error rate theo loại** (4xx, 5xx, timeout, rejection hoặc lỗi nghiệp vụ).
-- **Latency của request đạt tiêu chí** và latency end-to-end của toàn bộ request theo định nghĩa SLI.
-- **Số request đang chờ** hoặc bị abandon.
+- **Error rate by category** (4xx, 5xx, timeouts, rejections, or business errors).
+- **Latency of requests meeting criteria** and end-to-end latency of all requests per the SLI definition.
+- **Pending** or abandoned requests.
 
-Mục tiêu throughput **phải có điều kiện về chất lượng**, chẳng hạn “ít nhất 300 request thành công/giây với p99 ≤ 400 ms và error rate ≤ 0,1%”, thay vì chỉ “trả 300 response/giây”.
+Throughput targets **must include quality conditions**, such as "at least 300 successful requests/second with p99 ≤ 400 ms and error rate ≤ 0.1%," rather than merely "return 300 responses/second."
 
-Cách phân loại lỗi cần hợp đồng rõ: một lỗi 4xx do người dùng gửi đầu vào không hợp lệ có thể không phản ánh lỗi availability của server, nhưng vẫn cần ghi nhận trong hoạt động và bảo mật.
+Error classification needs a clear contract: a 4xx error caused by invalid user input may not reflect a server availability failure, though it still needs to be tracked for operations and security.
 
-## 18. Timeout, retry và hiệu ứng khuếch đại tải
+## 18. Timeouts, Retries, and Load Amplification
 
-Giả sử một yêu cầu cần một lần gọi downstream. Khi downstream chậm, client retry tự động tới ba lần. Với cùng tốc độ request đầu vào, số lần gọi thực tế tới downstream có thể tăng lên đáng kể.
+Suppose a request requires one downstream call. When downstream slows down, the client automatically retries up to three times. For the same incoming request rate, the actual number of calls reaching downstream can rise substantially.
 
 ~~~text
-Request từ caller
+Request from caller
       |
       +-- Attempt 1: timeout
       |
@@ -588,76 +588,76 @@ Request từ caller
       +-- Attempt 3: success / failure
 ~~~
 
-Nếu nhiều client cùng retry ngay lập tức, tải có thể tăng trong thời điểm downstream đang yếu, làm tail latency xấu thêm.
+If many clients retry immediately at once, load can surge just when downstream is weakened, worsening tail latency further.
 
-Khi đặt SLO và thiết kế thí nghiệm hiệu năng:
+When setting SLOs and designing performance experiments:
 
-1. Ghi rõ retry được bật hay tắt.
-2. Đếm **attempt rate** riêng với **logical request rate**.
-3. Theo dõi tỷ lệ retry, timeout và bị từ chối.
-4. Có deadline tổng, backoff/jitter và giới hạn số attempt.
-5. Với thao tác có side effect, yêu cầu cơ chế idempotency phù hợp.
-6. Không coi latency của attempt cuối là latency end-to-end của toàn yêu cầu.
+1. State explicitly whether retries are enabled or disabled.
+2. Count **attempt rate** separately from **logical request rate**.
+3. Track retry, timeout, and rejection rates.
+4. Enforce an overall deadline, backoff/jitter, and an attempt cap.
+5. For operations with side effects, require appropriate idempotency mechanisms.
+6. Do not treat the latency of the final attempt as the end-to-end latency of the overall request.
 
-**Timeout ở tầng CompletableFuture không tự dừng tác vụ nền**; nếu request đã timeout nhưng tác vụ vẫn giữ connection hoặc CPU, tải thực tế có thể cao hơn số request thành công quan sát được.
+**A timeout at the CompletableFuture layer does not automatically stop the background task**; if the request timed out while the task still holds a connection or CPU, actual load can exceed the observed successful request rate.
 
-## 19. Đặt SLO theo từng loại workload
+## 19. Setting SLOs by Workload Class
 
-Không nên trộn các nhóm request có chi phí rất khác nhau rồi dùng một percentile chung để kết luận mọi endpoint đều đạt.
+Do not mix request groups with vastly different costs and use a single combined percentile to conclude every endpoint passes.
 
-Ví dụ một dịch vụ có:
+For example, a service has:
 
-- **GET /products/{id}**: tra cứu ngắn, tần suất cao.
-- **POST /orders**: ghi dữ liệu và xác thực nhiều bước.
-- **POST /reports**: tạo báo cáo lớn.
+- **GET /products/{id}**: short, high-frequency lookup.
+- **POST /orders**: data write and multi-step validation.
+- **POST /reports**: large report generation.
 
-Nếu 95% lưu lượng là tra cứu rất nhanh, p95 toàn dịch vụ có thể che giấu việc **POST /orders** luôn chậm.
+If 95% of traffic consists of very fast lookups, a service-wide p95 can hide that **POST /orders** is consistently slow.
 
-Mục tiêu nên được chia theo:
+Targets should be broken down by:
 
-- Endpoint hoặc **request class**.
-- Đồng bộ hoặc bất đồng bộ; tác vụ nền có thời gian hoàn thành riêng.
-- Payload size hoặc khối lượng dữ liệu.
-- Region, tenant hoặc nhóm khách hàng cần quan sát.
+- Endpoint or **request class**.
+- Synchronous or asynchronous; background jobs have separate completion times.
+- Payload size or data volume.
+- Region, tenant, or customer tier requiring observation.
 - Cache hit/miss.
-- Loại kết quả (thành công, timeout, lỗi).
-- Môi trường và số instance.
+- Outcome type (success, timeout, error).
+- Environment and instance count.
 
-Không cần tạo vô số metric nhãn duy nhất: số lượng label có tính cardinality cao có thể gây tốn RAM và lưu trữ của hệ thống observability. Chọn nhãn có giới hạn, có ý nghĩa.
+Do not create countless unique-label metrics: high-cardinality labels can consume excessive RAM and storage in observability systems. Choose bounded, meaningful labels.
 
-## 20. Thiết kế mục tiêu chấp nhận theo ma trận tải
+## 20. Designing Acceptance Targets with a Load Matrix
 
-Một mức tải trung bình không đủ kiểm tra hành vi khi tăng tải. Có thể thiết kế **load envelope**:
+One average load level is not enough to test behavior as load rises. You can design a **load envelope**:
 
-| Kịch bản minh họa | Offered load | Thời gian | Mục tiêu |
+| Illustrative scenario | Offered load | Duration | Objective |
 |---|---:|---:|---|
-| Nhàn rỗi | 5 RPS | 5 phút | Kiểm tra nền và độ ổn định |
-| Bình thường | 150 RPS | 15 phút | Đạt latency và success SLO |
-| Cao điểm | 300 RPS | 20 phút | Đạt SLO, CPU/heap/queue trong budget |
-| Burst ngắn | 600 RPS | 30 giây | Hạn chế quá tải, không sụp đổ; phục hồi nhanh |
-| Soak | 200 RPS | 2 giờ | Không tăng tài nguyên không giới hạn |
-| Overload | Tăng từng bậc sau ngưỡng | Có kiểm soát | Từ chối/điều tiết rõ ràng, không queue vô hạn |
+| Idle | 5 RPS | 5 minutes | Check baseline and stability |
+| Normal | 150 RPS | 15 minutes | Meet latency and success SLOs |
+| Peak | 300 RPS | 20 minutes | Meet SLOs, CPU/heap/queues within budget |
+| Short burst | 600 RPS | 30 seconds | Limit overload, avoid collapse; recover quickly |
+| Soak | 200 RPS | 2 hours | No unbounded resource growth |
+| Overload | Step increases past threshold | Controlled | Explicit rejection/throttling, no unbounded queues |
 
-Những giá trị trên chỉ minh họa cách lập ma trận. Nếu ứng dụng cần xử lý một batch 10 GiB vào ban đêm, chỉ số phù hợp có thể là **MiB/s, thời gian toàn batch và peak memory**, không phải RPS.
+These values only illustrate how to construct the matrix. If an application processes a 10 GiB nightly batch, appropriate metrics may be **MiB/s, total batch duration, and peak memory**, not RPS.
 
-### Định nghĩa điều kiện môi trường
+### Defining environmental conditions
 
-Một báo cáo tải nên đính kèm:
+A load report should include:
 
-- Phiên bản Java/JDK, GC, tùy chọn JVM có ảnh hưởng.
-- CPU quota, RAM limit và số instance.
-- Kích thước dữ liệu, số record, cache warm/cold.
-- Loại database và mức tải của các dependency.
-- Cấu hình pool, connection và queue.
-- Trạng thái retry, timeout, rate limit và circuit breaker.
-- Vị trí load generator và độ trễ mạng.
-- Cách tính success, latency và khoảng thời gian đo.
+- Java/JDK version, GC, and relevant JVM options.
+- CPU quota, RAM limit, and instance count.
+- Dataset size, record count, and warm/cold cache state.
+- Database type and load level of dependencies.
+- Pool, connection, and queue configurations.
+- Retry, timeout, rate limit, and circuit breaker states.
+- Load generator placement and network latency.
+- Calculation definitions for success, latency, and measurement duration.
 
-Thiếu bối cảnh, phép so sánh giữa hai lần chạy có thể dẫn tới kết luận sai.
+Without context, comparing two runs can lead to false conclusions.
 
-## 21. Đo thời lượng bằng System.nanoTime()
+## 21. Measuring Duration with System.nanoTime()
 
-Trong cùng JVM, **System.nanoTime()** là API chuẩn để đo **khoảng thời gian trôi qua**, không phải để tạo timestamp lịch.
+Within the same JVM, **System.nanoTime()** is the standard API for measuring **elapsed time**, not for generating wall-clock calendar timestamps.
 
 ~~~java
 long start = System.nanoTime();
@@ -672,25 +672,25 @@ try {
 }
 ~~~
 
-Đoạn trên giả định các method **performOperation()** và **recordLatency(...)** đã được định nghĩa. Ghi trong **finally** giúp quan sát cả thao tác thành công và thao tác ném ngoại lệ, nhưng vẫn cần ghi thêm trạng thái success/error.
+The snippet assumes `performOperation()` and `recordLatency(...)` are defined. Recording in **finally** ensures both successful and exception-throwing operations are observed, though you still need to record the success/error status.
 
-### Không dùng System.currentTimeMillis() để benchmark ngắn
+### Do not use System.currentTimeMillis() for short benchmarks
 
-**System.currentTimeMillis()** là thời gian lịch có thể chịu điều chỉnh đồng hồ, nên không phù hợp bằng nanoTime để đo một đoạn ngắn.
+**System.currentTimeMillis()** is wall-clock calendar time subject to clock adjustments, making it unsuitable compared to `nanoTime` for short interval measurements.
 
-**System.nanoTime()** chỉ hữu ích khi lấy **hiệu hai lần đo cùng nguồn**, không thể đổi thẳng thành ngày giờ hoặc so sánh như một timestamp độc lập.
+**System.nanoTime()** is only meaningful when taking **the difference between two readings from the same source**; it cannot be converted directly into a date/time or compared as an independent timestamp.
 
-### Tránh phép đo làm thay đổi workload
+### Avoid measurements that alter the workload
 
-Nếu ghi log cho mỗi request ngay trong đường xử lý nóng, overhead logging có thể lớn hơn phần code cần đo. Với ứng dụng chạy tải cao, nên dùng metric histogram/aggregation phù hợp và tránh giữ tất cả raw event trong bộ nhớ vô hạn.
+Logging every single request on the hot path can introduce logging overhead larger than the code being measured. In high-load applications, use appropriate histogram/aggregation metrics and avoid retaining every raw event unboundedly in memory.
 
-Không xem một lần gọi method 100 ns như benchmark chắc chắn: JIT, dead-code elimination, warm-up và độ phân giải đo ảnh hưởng lớn đến microbenchmark. Khi benchmark đoạn code nhỏ, cân nhắc **JMH** ở phần sau.
+Do not treat a single 100 ns method call as a reliable benchmark: JIT, dead-code elimination, warm-up, and timer resolution heavily influence microbenchmarks. When benchmarking small code snippets, consider **JMH**, covered later.
 
-## 22. Ví dụ Java độc lập: đếm RPS, error rate và percentile
+## 22. Standalone Java Example: Counting RPS, Error Rate, and Percentiles
 
-Ví dụ sau minh họa cách lấy chỉ số từ **cùng một cửa sổ đo**. Nó chỉ dùng Java SE và có thể biên dịch bằng JDK hiện đại. Chương trình dùng công việc mô phỏng để kết quả không phụ thuộc database hoặc mạng.
+The following example illustrates collecting metrics from **the same measurement window**. It uses only Java SE and compiles with a modern JDK. The program uses simulated work so results do not depend on a database or network.
 
-Lưu thành **PerformanceTargetsDemo.java**:
+Save as **PerformanceTargetsDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -752,7 +752,7 @@ public final class PerformanceTargetsDemo {
     private static void simulatedRequest(int requestId)
             throws InterruptedException {
 
-        // Chỉ mô phỏng thời gian xử lý, không phải benchmark thực.
+        // Simulates processing time only; not a real benchmark.
         Thread.sleep(2 + (requestId % 5));
 
         if (requestId % 25 == 0) {
@@ -763,7 +763,7 @@ public final class PerformanceTargetsDemo {
     public static void main(String[] args)
             throws InterruptedException {
 
-        // Warm-up minh họa, không tính vào cửa sổ đo.
+        // Illustrative warm-up, excluded from the measurement window.
         for (int i = 1; i <= 10; i++) {
             simulatedRequest(i);
         }
@@ -817,54 +817,54 @@ public final class PerformanceTargetsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac PerformanceTargetsDemo.java
 java PerformanceTargetsDemo
 ~~~
 
-Những kết quả cố định theo logic chương trình:
+Fixed results determined by the program logic:
 
 ~~~text
 completed=100, errors=4, errorRate=4.00%
 ~~~
 
-**RPS và percentile không có giá trị cố định**, vì phụ thuộc việc thực thi, độ chính xác của sleep, scheduling và tải của máy. Đừng sao chép một số p99 giả định rồi tuyên bố đó là benchmark của JDK 27.
+**RPS and percentiles do not have fixed values**, as they depend on execution, sleep precision, OS scheduling, and machine load. Never copy a hypothetical p99 value and claim it is a JDK 27 benchmark.
 
-### Điều gì đang được đo?
+### What is being measured?
 
-1. **System.nanoTime()** ghi thời gian bắt đầu và kết thúc cho từng thao tác.
-2. **finally** ghi latency ngay cả khi simulatedRequest ném lỗi.
-3. **completed()** đếm tất cả lời gọi hoàn tất trong cửa sổ, không chỉ lời gọi thành công.
-4. **errors()** đếm đúng bốn request có ID chia hết cho 25.
-5. **completedRps** dùng thời gian thực đã trôi qua của cả vòng đo.
-6. **successfulRps** loại request lỗi ra khỏi tử số.
-7. **percentileMillis()** sắp xếp sample và lấy nearest-rank theo một cách định nghĩa rõ.
-8. Warm-up ở ví dụ không bảo đảm JVM đã đạt trạng thái tối ưu; nó chỉ minh họa việc tách giai đoạn đo.
+1. **System.nanoTime()** records start and end times for each operation.
+2. **finally** records latency even when `simulatedRequest` throws an exception.
+3. **completed()** counts all completed calls in the window, not just successful ones.
+4. **errors()** counts the exact four requests whose ID is divisible by 25.
+5. **completedRps** uses the actual elapsed duration of the entire measurement loop.
+6. **successfulRps** excludes failed requests from the numerator.
+7. **percentileMillis()** sorts samples and computes nearest-rank under a clear definition.
+8. The warm-up in the example does not guarantee the JVM reached optimal state; it only illustrates separating the measurement phase.
 
-### Giới hạn của ví dụ
+### Limitations of the example
 
-- Chỉ một thread, không đo concurrency hoặc queue wait.
-- Dữ liệu latency nhỏ và nhân tạo; không đại diện request HTTP thực.
-- Giữ toàn bộ sample trong List, không thích hợp cho metric production không giới hạn.
-- Không đo CPU, GC, bộ nhớ hay tài nguyên bên ngoài.
-- Không mô phỏng open-loop arrival rate hoặc overload.
-- Không chứng minh một SLO production đạt yêu cầu.
+- Single-threaded; does not measure concurrency or queue wait.
+- Latency values are small and artificial; not representative of real HTTP requests.
+- Retains all samples in a `List`, unsuitable for unbounded production metrics.
+- Does not measure CPU, GC, memory, or external resources.
+- Does not simulate open-loop arrival rates or overload.
+- Does not prove a production SLO is satisfied.
 
-Đây là **ví dụ về định nghĩa và tính metric**, không phải framework load test.
+This is an **example of metric definition and calculation**, not a load-testing framework.
 
-## 23. Histogram, bucket và rolling window
+## 23. Histograms, Buckets, and Rolling Windows
 
-Một ứng dụng production không thể lưu mọi latency mãi mãi trong một List rồi sort toàn bộ. Công cụ observability thường dùng:
+A production application cannot store every latency forever in a `List` and sort them all. Observability tools commonly use:
 
-- **Counter:** số request, lỗi, retry, timeout.
-- **Gauge:** queue depth, active connections, heap used ở thời điểm lấy mẫu.
-- **Histogram:** phân bố latency hoặc kích thước payload theo các bucket.
-- **Timer:** đo thời lượng một operation, thường kết hợp count và histogram.
-- **Tracing:** đường đi của một request qua các dịch vụ, phù hợp điều tra request chậm cụ thể.
+- **Counter:** request, error, retry, and timeout counts.
+- **Gauge:** queue depth, active connections, heap used at sampling time.
+- **Histogram:** distribution of latency or payload size across buckets.
+- **Timer:** measures operation duration, typically combining count and histogram.
+- **Tracing:** path of a single request across services, suited for investigating specific slow requests.
 
-### Ví dụ histogram bucket
+### Bucket histogram example
 
 ~~~text
 latency <=  50 ms : 850 requests
@@ -872,71 +872,71 @@ latency <= 100 ms : 940 requests
 latency <= 200 ms : 980 requests
 latency <= 500 ms : 997 requests
 latency >  500 ms :   3 requests
-Tổng                1000 requests
+Total              1000 requests
 ~~~
 
-Các số trong bảng là một ví dụ về **phân bố số lượng request theo khoảng**, không phải histogram cumulative chuẩn của một sản phẩm monitoring cụ thể. Khi triển khai Prometheus-style cumulative histogram, mỗi bucket chứa số lượng **≤ ngưỡng**, nên phải dùng cách diễn giải tương ứng.
+The numbers in the table are an example of **request distribution by interval**, not the standard cumulative histogram of a specific monitoring product. When implementing Prometheus-style cumulative histograms, each bucket holds the count **≤ threshold**, so it must be interpreted accordingly.
 
-### Cửa sổ thời gian
+### Time windows
 
-Số liệu có thể được xem theo:
+Metrics can be viewed across:
 
-- 1 phút để phát hiện biến động nhanh.
-- 5–15 phút để giảm độ nhiễu ở lượng request trung bình.
-- 1 giờ hoặc một kỳ SLO dài để đánh giá xu hướng.
-- Khoảng so sánh trước/sau triển khai.
+- 1 minute to detect rapid fluctuations.
+- 5–15 minutes to reduce noise at moderate request volume.
+- 1 hour or a long SLO period to evaluate trends.
+- Pre/post-deployment comparison intervals.
 
-Khi đặt SLO, xác định rõ **window**. Đừng so p99 của 1 phút tải cực thấp với p99 của 30 phút tải cao như hai phép đo tương đương.
+When setting an SLO, specify the **window** clearly. Do not compare p99 over 1 minute of very low traffic with p99 over 30 minutes of high load as equivalent measurements.
 
-### Đừng gộp percentile sai
+### Do not aggregate percentiles incorrectly
 
-Hãy tổng hợp **bucket/count/sum hoặc raw samples theo hợp đồng công cụ**, rồi tính quantile, thay vì trung bình p95/p99 từ từng instance. Với histogram bucket, percentile thường là ước lượng phụ thuộc độ rộng bucket.
+Aggregate **buckets/counts/sums or raw samples per your tooling contract**, then compute quantiles, rather than averaging per-instance p95/p99 values. With bucket histograms, percentiles are typically estimates whose accuracy depends on bucket widths.
 
-## 24. JDK Flight Recorder (JFR): quan sát nguyên nhân
+## 24. JDK Flight Recorder (JFR): Observing Root Causes
 
-**Java Flight Recorder (JFR)** là khả năng ghi sự kiện chẩn đoán tích hợp trong JDK hiện đại. Nó giúp quan sát các hoạt động có thể liên quan đến hiệu năng, chẳng hạn:
+**Java Flight Recorder (JFR)** is a built-in diagnostic event-recording capability in the modern JDK. It helps observe performance-related activities such as:
 
 - CPU execution samples.
-- Garbage collection và pause events.
+- Garbage collection and pause events.
 - Object allocation events.
-- Thread scheduling, blocking và lock contention trong phạm vi các event được bật.
-- Một số sự kiện I/O và JVM khác tùy phiên bản/cấu hình.
-- Sự kiện tùy chỉnh của ứng dụng nếu bạn chủ động instrument bằng API **jdk.jfr**.
+- Thread scheduling, blocking, and lock contention within enabled events.
+- Various I/O and other JVM events depending on version/configuration.
+- Application custom events if you actively instrument with the **jdk.jfr** API.
 
-JFR **không tự biết “API checkout có p99 latency bao nhiêu”** nếu ứng dụng không có cách gắn request và đo duration tương ứng. Metric cấp endpoint vẫn cần được instrument theo ranh giới phù hợp.
+JFR **does not automatically know "what is the checkout API's p99 latency"** unless the application tags requests and measures the corresponding duration. Endpoint-level metrics still need instrumentation at the appropriate boundary.
 
-### Bật JFR từ khi khởi động
+### Enabling JFR at startup
 
-Một ví dụ dòng lệnh:
+A command-line example:
 
 ~~~text
 java -XX:StartFlightRecording=filename=app.jfr,duration=60s,settings=profile -jar app.jar
 ~~~
 
-Lệnh này tạo một recording trong khoảng đã chỉ định, với cấu hình sự kiện phù hợp profile. Cần thay **app.jar** bằng artifact của ứng dụng thật; đường dẫn recording phải có quyền ghi và dung lượng đĩa đủ.
+This command creates a recording for the specified duration using the profile event configuration. Replace **app.jar** with your actual application artifact; the recording path must have write permissions and sufficient disk space.
 
-### Bật JFR cho JVM đang chạy
+### Enabling JFR on a running JVM
 
 ~~~text
 jcmd -l
 jcmd <PID> JFR.start name=perf settings=profile duration=60s filename=perf.jfr
 ~~~
 
-Thay **<PID>** bằng process ID thực tế. Việc attach/chạy diagnostic command phụ thuộc quyền, runtime và cấu hình JVM.
+Replace **<PID>** with the actual process ID. Attaching and running diagnostic commands depends on permissions, runtime, and JVM configuration.
 
-Các event và cấu hình JFR có overhead. Overhead thường đủ phù hợp cho nhiều tình huống chẩn đoán, nhưng **không bằng 0**; hãy cân nhắc profile trong môi trường sản xuất theo chính sách vận hành.
+JFR events and configurations have overhead. The overhead is typically suitable for many diagnostic scenarios, yet **it is not zero**; evaluate using the `profile` configuration in production according to operational policy.
 
 ### Java Mission Control
 
-**Java Mission Control (JMC)** là công cụ thường dùng để phân tích bản ghi JFR, quan sát allocation, thread, GC và các vấn đề hiệu năng. Đây là công cụ riêng trong hệ sinh thái Java, không nên mặc định mọi bản JDK đều đóng gói cùng giao diện JMC.
+**Java Mission Control (JMC)** is a tool commonly used to analyze JFR recordings, inspect allocations, threads, GC, and performance issues. It is a separate tool in the Java ecosystem; do not assume every JDK distribution bundles the JMC GUI.
 
-Sử dụng JFR/JMC để **tìm giả thuyết nguyên nhân**, rồi đối chiếu chúng với latency và throughput thực tế của ứng dụng.
+Use JFR/JMC to **form causal hypotheses**, then cross-check them against actual application latency and throughput.
 
-## 25. jcmd, JMX và thống kê JVM
+## 25. `jcmd`, JMX, and JVM Statistics
 
-Bên cạnh JFR, JDK có **jcmd** để truy vấn một số thông tin chẩn đoán từ tiến trình JVM.
+Alongside JFR, the JDK provides **jcmd** to query diagnostic information from a JVM process.
 
-Ví dụ:
+Examples:
 
 ~~~text
 jcmd -l
@@ -945,33 +945,33 @@ jcmd <PID> Thread.print
 jcmd <PID> JFR.check
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **GC.heap_info:** thông tin heap theo GC/runtime tương ứng.
-- **Thread.print:** thông tin thread phục vụ điều tra các trạng thái chờ, lock và deadlock phù hợp.
-- **JFR.check:** kiểm tra trạng thái các JFR recording đang hoạt động.
+- **GC.heap_info:** heap information for the corresponding GC/runtime.
+- **Thread.print:** thread information for investigating waiting states, locks, and deadlocks where applicable.
+- **JFR.check:** checks the status of active JFR recordings.
 
-Tùy phiên bản, quyền truy cập và cấu hình, một số lệnh có thể không sẵn hoặc cần tham số khác. Không tự động thu thập thread dump/JFR hàng loạt trên môi trường nhạy cảm nếu chưa xem xét overhead và dữ liệu có thể chứa thông tin vận hành.
+Depending on version, permissions, and configuration, some commands may be unavailable or require different parameters. Do not automatically collect bulk thread dumps or JFR recordings in sensitive environments without assessing overhead and the operational data they may contain.
 
 ### Native Memory Tracking (NMT)
 
-Nếu cần điều tra bộ nhớ native mà JVM quản lý, có thể bật **Native Memory Tracking** khi khởi động bằng tùy chọn thích hợp, ví dụ:
+If you need to investigate native memory managed by the JVM, you can enable **Native Memory Tracking** at startup with the appropriate option, for example:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Sau đó một số thông tin có thể xem bằng:
+Then view information with:
 
 ~~~text
 jcmd <PID> VM.native_memory summary
 ~~~
 
-**NMT cần được bật phù hợp từ thời điểm khởi động và có overhead**, đồng thời không theo dõi đầy đủ mọi cấp phát do mã native bên thứ ba thực hiện. Nó không thay thế metric RSS/container và kiểm tra memory leak ở thư viện ngoài.
+**NMT must be enabled at startup and has overhead**, and it does not track all allocations performed by third-party native code. It does not replace RSS/container metrics or leak checks in external libraries.
 
 ### MXBeans
 
-Java cung cấp các MXBean qua **java.lang.management** để đọc một số số liệu runtime bằng code.
+Java provides MXBeans via **java.lang.management** to read runtime metrics programmatically.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -985,113 +985,113 @@ double usedMiB = heap.getUsed() / 1_048_576.0;
 System.out.printf("heapUsedMiB=%.1f%n", usedMiB);
 ~~~
 
-**MemoryUsage.getUsed()** trả heap used tại lần đọc, không phải toàn bộ RSS hay memory limit của container. Khi xuất metric định kỳ, kết hợp bộ đo từ runtime với metric của hệ điều hành/container và hệ thống phụ thuộc.
+**MemoryUsage.getUsed()** returns heap used at the time of the call, not total RSS or the container memory limit. When exporting metrics periodically, combine runtime measurements with OS/container and dependency metrics.
 
-## 26. Phân tích dấu hiệu: CPU, GC, lock hay dependency?
+## 26. Symptom Analysis: CPU, GC, Lock, or Dependency?
 
-Một số kiểu quan sát có thể giúp tạo **giả thuyết**, nhưng không đủ để kết luận chắc chắn:
+Certain observation patterns help form **hypotheses**, though they are not sufficient for definitive conclusions:
 
-| Quan sát | Giả thuyết ban đầu | Cần đo tiếp |
+| Observation | Initial hypothesis | Follow-up measurements |
 |---|---|---|
-| CPU tăng, throughput tăng | Hệ thống đang khai thác CPU | p95/p99 và headroom ở tải cao |
-| CPU cao, throughput phẳng | CPU-bound hoặc contention | JFR CPU samples, lock profile, GC |
-| CPU thấp, p99 cao | I/O/queue/lock chờ | Pool wait, thread states, dependency p99 |
-| Heap used tăng liên tục | Cache/backlog hoặc live-set tăng | Heap sau GC, allocation profile, queue/cache sizes |
-| GC pause spike trùng request chậm | GC có thể góp phần vào tail | Timeline JFR/trace cùng mốc |
-| Error rate tăng khi tăng RPS | Quá tải hoặc giới hạn downstream | Rejections, timeouts, pool, network |
-| p50 ổn, p99 xấu dần | Tail amplification/queue/hotspot | Per-endpoint latency, queue time, downstream traces |
-| RPS của client cao, successful RPS thấp | Nhiều request lỗi, timeout hoặc bị từ chối | Completion/error classification |
-| RSS tăng nhưng heap ổn | Native/off-heap hoặc môi trường | NMT, direct buffer, thread stacks, OS metrics |
+| CPU rises, throughput rises | System is utilizing CPU capacity | p95/p99 and headroom at higher load |
+| High CPU, flat throughput | CPU-bound or contention | JFR CPU samples, lock profile, GC |
+| Low CPU, high p99 | Waiting on I/O/queues/locks | Pool wait, thread states, dependency p99 |
+| Heap used rises steadily | Cache/backlog or live-set growth | Post-GC heap, allocation profile, queue/cache sizes |
+| GC pause spikes align with slow requests | GC may contribute to tail latency | JFR timeline/traces at the same timestamps |
+| Error rate rises as RPS increases | Overload or downstream limits | Rejections, timeouts, pools, network |
+| Stable p50, worsening p99 | Tail amplification/queues/hotspots | Per-endpoint latency, queue time, downstream traces |
+| High client RPS, low successful RPS | Many errors, timeouts, or rejections | Completion/error classification |
+| RSS rises while heap is stable | Native/off-heap or environment | NMT, direct buffers, thread stacks, OS metrics |
 
-**Tương quan không tự chứng minh quan hệ nhân quả.** Ví dụ GC pause và p99 cùng tăng có thể đều bị ảnh hưởng bởi một đợt tải lớn. Chạy thử nghiệm có kiểm soát hoặc phân tích timeline là bước tiếp theo cần thiết.
+**Correlation does not by itself prove causation.** For example, GC pauses and p99 rising together may both be driven by a large traffic surge. Controlled experiments or timeline analysis are necessary next steps.
 
-## 27. Thiết kế bài load test tái lập được
+## 27. Designing Reproducible Load Tests
 
-Một bài thử tốt không chỉ tạo nhiều request; nó tái hiện điều kiện người dùng gặp.
+A good test does not merely generate many requests; it reproduces the conditions users experience.
 
-### Giai đoạn chuẩn bị
+### Preparation phase
 
-1. Xác định SLO và ngưỡng tài nguyên cần kiểm chứng.
-2. Chọn dữ liệu thử có kích thước, phân bố và mức cache hit/miss hợp lý.
-3. Thiết lập đúng số instance, CPU/RAM quota và cấu hình dependency.
-4. Xác nhận load generator không trở thành nút thắt.
-5. Xác định retry, timeout và cơ chế kiểm soát tải.
-6. Chuẩn bị metric latency, success, errors, throughput, CPU, GC, memory, queue.
-7. Xác định cách khôi phục trạng thái sau thử nghiệm nếu có thao tác ghi.
+1. Define the SLOs and resource thresholds to verify.
+2. Choose test data with realistic size, distribution, and cache hit/miss ratios.
+3. Configure matching instance count, CPU/RAM quotas, and dependency settings.
+4. Confirm the load generator itself does not become the bottleneck.
+5. Specify retries, timeouts, and load-control mechanisms.
+6. Prepare metrics for latency, success, errors, throughput, CPU, GC, memory, and queues.
+7. Define how to restore state after tests if write operations are involved.
 
-### Giai đoạn chạy
+### Execution phases
 
 ~~~text
 Warm-up ----> Steady state ----> Peak/burst ----> Recovery
    |                |                |             |
    v                v                v             v
-JIT/cache        Đo SLO       Đo overload      Đo thời gian
-ổn định          bình thường    và backpressure  phục hồi
+JIT/caches     Measure SLOs     Measure overload  Measure recovery
+stabilize      normally         and backpressure  time
 ~~~
 
-- **Warm-up:** tạo đủ hoạt động để JIT compilation, cache và connection pool đạt trạng thái phù hợp.
-- **Steady state:** lấy số liệu ổn định dưới mức tải mục tiêu.
-- **Peak/burst:** tăng tải có kiểm soát, quan sát vùng bão hòa và chính sách từ chối.
-- **Recovery:** giảm tải, quan sát queue, latency và memory có trở lại mức bình thường không.
-- **Soak:** chạy lâu hơn để phát hiện tích lũy tài nguyên và các vấn đề chỉ xuất hiện theo thời gian.
+- **Warm-up:** generate enough activity for JIT compilation, caches, and connection pools to reach a steady state.
+- **Steady state:** collect stable measurements at the target load level.
+- **Peak/burst:** increase load in a controlled manner; observe saturation regions and rejection policies.
+- **Recovery:** reduce load; observe whether queues, latency, and memory return to normal levels.
+- **Soak:** run longer to detect resource accumulation and issues that only surface over time.
 
-Không dùng riêng kết quả của giai đoạn warm-up để phán đoán throughput ổn định.
+Do not use results solely from the warm-up phase to judge steady-state throughput.
 
-### Lặp lại và đối chiếu
+### Repeatability and comparison
 
-Mỗi lần chạy cần lưu cấu hình, ngày giờ, commit/build, JDK, mức tải, dataset và các thay đổi môi trường. Khi so sánh hai phương án, giữ biến số không liên quan càng giống nhau càng tốt, lặp lại đủ lần và xem độ biến động.
+For every run, record configuration, date/time, commit/build, JDK, load level, dataset, and environment changes. When comparing two options, keep unrelated variables as identical as possible, repeat enough times, and inspect variance.
 
-Một cải thiện 1–2% trong thử nghiệm có noise 10% chưa đủ bằng chứng để kết luận tối ưu hiệu quả.
+A 1–2% improvement in a test with 10% noise is insufficient evidence to conclude an optimization is effective.
 
-## 28. Open-loop, closed-loop và coordinated omission
+## 28. Open-Loop, Closed-Loop, and Coordinated Omission
 
-Có hai cách phổ biến để mô hình hóa tải:
+There are two common ways to model load:
 
-- **Closed-loop:** mỗi client/worker gửi request tiếp theo sau khi request trước hoàn tất.
-- **Open-loop:** request được lên lịch đến theo tốc độ đầu vào mục tiêu, độc lập tương đối với thời điểm kết thúc request trước.
+- **Closed-loop:** each client/worker sends the next request after the previous request finishes.
+- **Open-loop:** requests are scheduled to arrive at a target input rate, relatively independent of when previous requests finish.
 
-Closed-loop có thể hữu ích cho một số mô hình người dùng, nhưng khi server chậm đi, tốc độ gửi của client cũng giảm theo. Điều đó có thể làm phép đo **che bớt khoảng thời gian bị chậm hoặc số request đáng lẽ đến**, nếu workload thật có arrival rate độc lập.
+Closed-loop can be useful for certain user models, but when the server slows down, the client's sending rate drops as well. This can cause measurements to **mask slow periods or the requests that would have arrived**, if the real workload has an independent arrival rate.
 
 ### Coordinated omission
 
-Một load generator gửi request kế tiếp **sau khi** request trước hoàn tất có thể bỏ qua những thời điểm mà một client độc lập khác đáng lẽ đã gửi request trong lúc server đang treo/chậm. Kết quả latency có thể bị báo cáo lạc quan.
+A load generator that sends the next request only **after** the previous one completes can skip the moments when another independent client would have sent requests while the server was stalled/slow. Reported latencies can look artificially optimistic.
 
-Khái niệm này thường được gọi là **coordinated omission**. Để phòng tránh:
+This phenomenon is commonly known as **coordinated omission**. To avoid it:
 
-1. Chọn mô hình tải phản ánh workload thực.
-2. Với arrival rate độc lập, cần công cụ lên lịch request theo nhịp đã đặt.
-3. Xác định rõ timestamp bắt đầu từ **lúc request dự kiến đến**, **thực sự gửi**, hay **được server nhận**.
-4. Đếm request bị bỏ lỡ, bị từ chối hoặc không phát được do load generator quá tải.
-5. Không loại thời gian queue khỏi latency end-to-end nếu queue thuộc hành trình request cần đo.
+1. Choose a load model that reflects the real workload.
+2. For independent arrival rates, use a tool that schedules requests at the configured pace.
+3. Clearly define whether the start timestamp is when **the request was scheduled to arrive**, **actually sent**, or **received by the server**.
+4. Count missed, rejected, or unsent requests caused by an overloaded load generator.
+5. Do not exclude queue time from end-to-end latency if the queue is part of the request journey being measured.
 
-Không phải mọi bài thử đều phải open-loop, nhưng báo cáo cần mô tả mô hình tạo tải và giới hạn của phép đo.
+Not every test has to be open-loop, but reports must describe the load generation model and the limitations of the measurement.
 
-## 29. Microbenchmark với JMH và kiểm thử end-to-end
+## 29. Microbenchmarks with JMH vs. End-to-End Testing
 
-**JMH (Java Microbenchmark Harness)** là công cụ benchmark trong hệ sinh thái OpenJDK, thường được dùng để đo các thao tác Java nhỏ trong điều kiện có cơ chế warm-up, fork và phương pháp đo phù hợp.
+**JMH (Java Microbenchmark Harness)** is a benchmarking tool in the OpenJDK ecosystem commonly used to measure small Java operations under appropriate warm-up, forking, and measurement methodology.
 
-JMH **không phải API tự động có sẵn trong mọi ứng dụng Java SE**. Khi dùng, cần tích hợp dependency/plugin của JMH vào quy trình benchmark và chạy với cấu hình phù hợp.
+JMH **is not an API automatically included in every Java SE application**. To use it, integrate JMH's dependencies/plugins into your benchmark workflow and run with appropriate settings.
 
-### Khi nào dùng JMH?
+### When to use JMH?
 
-Ví dụ các câu hỏi phù hợp:
+Examples of suitable questions:
 
-- Một phương thức parse dữ liệu nhanh hơn phương thức khác bao nhiêu ở cùng đầu vào?
-- Cấu trúc Map nào có chi phí truy cập phù hợp trong một tình huống cụ thể?
-- Một cách cấp phát hoặc chuyển đổi dữ liệu ảnh hưởng allocation như thế nào?
+- How much faster is one parsing method than another on the same input?
+- Which `Map` implementation has appropriate lookup cost in a specific scenario?
+- How does an allocation or data-conversion approach affect allocation?
 
-Câu hỏi không được trả lời chỉ bằng JMH:
+Questions JMH alone cannot answer:
 
-- API checkout có đáp ứng p99 400 ms dưới 500 RPS không?
-- Có bị nghẽn database pool khi 200 user đồng thời không?
-- Phục hồi sau khi downstream timeout mất bao lâu?
+- Does the checkout API meet p99 400 ms at 500 RPS?
+- Does database pool contention occur with 200 concurrent users?
+- How long does recovery take after a downstream timeout?
 
-Những câu hỏi đó cần **load test hoặc integration test với hệ thống đầy đủ**.
+Those questions require **load tests or integration tests on the full system**.
 
-### Tránh benchmark thủ công một vòng lặp nhỏ
+### Avoid hand-rolling a microbenchmark loop
 
 ~~~java
-// Không nên xem đây là benchmark đáng tin cậy:
+// Do not treat this as a reliable benchmark:
 long start = System.nanoTime();
 
 for (int i = 0; i < 1_000; i++) {
@@ -1101,86 +1101,86 @@ for (int i = 0; i < 1_000; i++) {
 System.out.println(System.nanoTime() - start);
 ~~~
 
-JIT có thể tối ưu hóa hoặc loại bỏ công việc, hiệu ứng warm-up và môi trường nền có thể chi phối số đo. Nếu thật sự cần microbenchmark, dùng phương pháp thí nghiệm chuyên dụng như JMH và bảo đảm kết quả tính toán không bị tối ưu bỏ ngoài ý muốn.
+JIT may optimize away or eliminate work, and warm-up effects and background noise can dominate the reading. If a microbenchmark is genuinely needed, use a dedicated experimental harness like JMH and ensure computed results are not unintentionally optimized away.
 
-## 30. Mục tiêu hiệu năng và chi phí vận hành
+## 30. Performance Targets and Operational Cost
 
-Tăng throughput bằng cách dùng gấp đôi CPU, gấp ba heap hoặc số instance lớn hơn có thể là quyết định hợp lý, nhưng cần ghi rõ đánh đổi.
+Increasing throughput by doubling CPU, tripling heap, or adding more instances may be a sound decision, provided the trade-offs are documented.
 
-Một số thước đo:
+Useful measures:
 
-- **Requests thành công/giây/instance** tại SLO đã đặt.
-- **CPU-seconds/request** cho workload tương đương.
-- **Byte allocation/request**.
-- **Chi phí hạ tầng trên một triệu request thành công**.
-- **Số instance tối thiểu** cần cho peak traffic và headroom.
-- **Thời gian recovery** sau một đợt overload hoặc dependency degradation.
+- **Successful requests/second/instance** while meeting the defined SLOs.
+- **CPU-seconds/request** for an equivalent workload.
+- **Bytes allocated/request**.
+- **Infrastructure cost per million successful requests**.
+- **Minimum instances** required for peak traffic plus headroom.
+- **Recovery time** after an overload burst or dependency degradation.
 
-Không tối ưu chi phí bằng cách xóa bỏ mọi headroom. Khi traffic tăng bất thường hoặc một instance bị mất, hệ thống vẫn cần khoảng dự phòng để duy trì SLO hoặc từ chối tải có kiểm soát.
+Do not optimize cost by eliminating all headroom. During unexpected traffic spikes or an instance failure, the system still needs reserve capacity to uphold SLOs or shed load cleanly.
 
 ### Capacity planning
 
-Có thể ước tính sơ bộ:
+You can make a rough estimate:
 
 \[
 Instances_{theoretical} \approx
 \frac{\text{target successful RPS}}{\text{measured sustainable RPS per instance}}
 \]
 
-Đây **không phải công thức triển khai đủ dùng ngay**: cần tính replication, biến động traffic, vùng lỗi, mất instance, độ trễ mạng, database/shared services và dự phòng. Sustainable RPS phải được đo **trong khi latency/error/resource đạt mục tiêu**, không phải throughput tối đa một lần chạy ngắn.
+This is **not a ready-to-deploy formula**: you must account for replication, traffic variability, failure domains, instance loss, network latency, databases/shared services, and headroom. Sustainable RPS must be measured **while latency, error, and resource targets are met**, not as maximum throughput from a short burst run.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Pitfall | Consequence | Better practice |
 |---|---|---|
-| Đặt mục tiêu “nhanh hơn” nhưng không có đơn vị/ngưỡng | Không thể xác minh | Viết SLI/SLO đo được |
-| Chỉ báo cáo latency trung bình | Che tail latency | Theo dõi p50, p95, p99 và N |
-| Lấy trung bình p99 của nhiều instance | Sai về thống kê | Gộp histogram/raw samples phù hợp |
-| Không phân loại endpoint/payload | Dịch vụ nhanh che endpoint chậm | Phân nhóm workload có ý nghĩa |
-| Chỉ đo service time, bỏ qua queue | Người dùng vẫn thấy chậm | Đo end-to-end và queue wait |
-| Chỉ đo request đã thành công | Bỏ sót timeout/error | Ghi đủ completion và quy tắc SLI |
-| Gọi offered RPS là successful throughput | Đánh giá năng lực sai | Tách offered, admitted, completed, successful |
-| Thấy CPU thấp thì tăng thread | Nút thắt có thể ở dependency | Đo pool/queue/lock/I/O |
-| Thấy heap used cao thì kết luận leak | Nhầm heap usage với live set | Quan sát sau GC và theo thời gian |
-| Coi heap used là RSS | Bỏ qua native memory | Theo dõi process/container memory |
-| Dùng sleep để “đo sau khi mọi task xong” | Không bảo đảm hoàn tất | Dùng Future/join và đồng bộ phù hợp |
-| Đo JIT chưa warm-up rồi so sánh | Bị ảnh hưởng khởi động | Tách warm-up và steady state |
-| Load generator bão hòa | Không biết server thực sự đáp ứng gì | Đo trạng thái load generator |
-| Dùng closed-loop rồi không chú ý coordinated omission | Có thể báo latency quá đẹp | Xác định arrival model và timestamp |
-| Dùng JMH để kết luận p99 của hệ thống | Sai phạm vi thí nghiệm | Load test end-to-end |
-| Tối ưu theo một benchmark mà bỏ error rate | Nhanh vì trả lỗi | SLO phải kết hợp chất lượng |
-| Tăng tải không giới hạn rồi queue phình to | Latency và memory suy sụp | Backpressure, capacity, rejection |
-| Bật nhiều retry khi tải cao | Khuếch đại quá tải | Deadline, backoff, giới hạn attempt |
-| Đổi GC/flag JVM không có baseline | Khó biết hiệu quả hay nguyên nhân | Thử nghiệm có kiểm soát và so sánh |
-| Chỉ nhìn một snapshot của JVM | Không thấy xu hướng hoặc spike | Time series, JFR và nhiều cửa sổ đo |
+| Setting targets like "faster" without units/thresholds | Impossible to verify | Write measurable SLIs/SLOs |
+| Reporting only average latency | Hides tail latency | Track p50, p95, p99, and N |
+| Averaging p99 across multiple instances | Statistically invalid | Aggregate histograms or raw samples properly |
+| Not separating endpoints/payloads | Fast operations mask slow endpoints | Segment workloads meaningfully |
+| Measuring only service time, ignoring queues | Users still experience slowness | Measure end-to-end and queue wait |
+| Measuring only successful requests | Misses timeouts/errors | Record all completions and SLI rules |
+| Calling offered RPS "successful throughput" | Overstates capacity | Separate offered, admitted, completed, and successful |
+| Increasing threads whenever CPU is low | Bottleneck may be a dependency | Measure pools/queues/locks/I/O |
+| Concluding a leak from high heap used | Confuses heap usage with live set | Observe post-GC heap over time |
+| Treating heap used as RSS | Ignores native memory | Track process/container memory |
+| Using `sleep` to "wait until tasks finish" | Does not guarantee completion | Use `Future`/`join` and proper synchronization |
+| Benchmarking un-warmed JIT and comparing | Skewed by startup | Separate warm-up from steady state |
+| Saturated load generator | Cannot tell what the server actually handles | Monitor load generator health |
+| Using closed-loop without noting coordinated omission | Reports overly optimistic latency | Specify arrival model and timestamps |
+| Using JMH to claim system-wide p99 | Wrong experimental scope | Run end-to-end load tests |
+| Optimizing a benchmark while ignoring error rate | Fast because it returns errors | Tie SLOs to quality |
+| Allowing unbounded load into growing queues | Latency and memory collapse | Apply backpressure, capacity limits, rejection |
+| Aggressive retries under heavy load | Amplifies overload | Deadlines, backoff, attempt limits |
+| Changing GC/JVM flags without a baseline | Hard to attribute impact or cause | Run controlled comparative tests |
+| Looking at a single JVM snapshot | Misses trends and spikes | Use time series, JFR, and multiple windows |
 
-## 32. Checklist trước khi kết luận đã đạt mục tiêu
+## 32. Checklist Before Concluding Targets Are Met
 
-- Đã định nghĩa **người dùng hoặc caller** quan tâm thao tác nào chưa?
-- Mỗi SLI có **ranh giới đo, đơn vị, mẫu số và cửa sổ thời gian** rõ chưa?
-- Latency có phân biệt **end-to-end, queue wait, service time và dependency latency** không?
-- Có theo dõi percentile phù hợp cùng **số lượng mẫu** và error rate không?
-- Có tránh trung bình percentile của nhiều node hoặc nhiều cửa sổ không?
-- Throughput có tách **offered, admitted, completed và successful** không?
-- Mục tiêu latency/throughput có gắn với **mức tải, payload, số instance và cấu hình** không?
-- Có đo CPU **theo process/container/quota** phù hợp không?
-- Có đo heap used/committed/max, allocation, GC pause và live set khi cần không?
-- Có theo dõi RSS/native memory, direct buffers, thread và các tài nguyên ngoài heap không?
-- Khi CPU thấp nhưng latency cao, đã kiểm tra lock, queue, database pool, network chưa?
-- Có xử lý sự khác biệt giữa **concurrency và parallelism** không?
-- Có đo khả năng phục hồi và hành vi khi overload, timeout và retry không?
-- Có biết bài test là **open-loop hay closed-loop**, và rủi ro coordinated omission không?
-- Load generator có đủ năng lực phát request theo tốc độ yêu cầu không?
-- Đã tách **warm-up, steady state, peak, soak và recovery** chưa?
-- Có dùng JFR/jcmd/metrics/tracing đúng mục tiêu điều tra không?
-- Có tránh xem p99 của một microbenchmark thành SLO end-to-end không?
-- Có kiểm thử lặp lại, lưu đầy đủ cấu hình và nhận diện noise không?
-- Có kết luận dựa trên **nhiều chỉ số và cùng điều kiện tải**, thay vì chỉ một biểu đồ đẹp không?
+- Have you defined which operations **users or callers** care about?
+- Does each SLI have clear **measurement boundaries, units, denominator, and time window**?
+- Does latency distinguish **end-to-end, queue wait, service time, and dependency latency**?
+- Are appropriate percentiles tracked alongside **sample count** and error rate?
+- Have you avoided averaging percentiles across nodes or windows?
+- Does throughput separate **offered, admitted, completed, and successful**?
+- Are latency/throughput targets tied to **load level, payload, instance count, and configuration**?
+- Is CPU measured appropriately **per process/container/quota**?
+- Are heap used/committed/max, allocation, GC pauses, and live set measured as needed?
+- Are RSS/native memory, direct buffers, threads, and off-heap resources tracked?
+- When CPU is low but latency is high, have locks, queues, database pools, and network been checked?
+- Have you accounted for the difference between **concurrency and parallelism**?
+- Have recovery behavior, overload handling, timeouts, and retries been measured?
+- Do you know whether the test is **open-loop or closed-loop**, and the risk of coordinated omission?
+- Does the load generator have enough capacity to emit requests at the required rate?
+- Have **warm-up, steady state, peak, soak, and recovery** been separated?
+- Are JFR/jcmd/metrics/tracing used for their appropriate investigative purpose?
+- Have you avoided treating microbenchmark p99 as an end-to-end SLO?
+- Were tests repeated, full configurations saved, and noise identified?
+- Are conclusions based on **multiple metrics under identical load conditions**, rather than a single flattering chart?
 
-## Kết luận
+## Conclusion
 
-Đặt mục tiêu hiệu năng cho Java 27 cần kết hợp **latency, throughput, error rate và mức sử dụng tài nguyên** trong cùng một ngữ cảnh workload. **p95/p99** giúp nhận diện request chậm, **successful throughput** cho thấy năng lực phục vụ có chất lượng, còn **CPU, heap, GC, native memory, queue và dependency metrics** cho biết hệ thống có đang tiến gần giới hạn hay không.
+Setting performance targets for Java 27 requires combining **latency, throughput, error rate, and resource utilization** within the same workload context. **p95/p99** expose slow requests, **successful throughput** demonstrates quality serving capacity, and **CPU, heap, GC, native memory, queue, and dependency metrics** show whether the system is approaching its limits.
 
-Một mục tiêu tốt có thể kiểm chứng: **tác vụ nào, ở mức tải nào, trong khoảng thời gian nào, với ngưỡng percentile, error và resource nào**. Đo đúng ranh giới, không cộng hoặc trung bình percentile sai, tách offered load khỏi completed throughput và luôn dành headroom cho tải biến động.
+A good target is verifiable: **which operation, at what load, over what time window, with what percentile, error, and resource thresholds**. Measure at the right boundaries, do not sum or average percentiles improperly, separate offered load from completed throughput, and always preserve headroom for load fluctuations.
 
-Với **System.nanoTime()**, **JFR**, **jcmd**, **MXBeans**, công cụ load test phù hợp và quy trình thí nghiệm tái lập, nhóm phát triển có thể chuyển từ cảm giác “chương trình nhanh” sang quyết định kỹ thuật dựa trên bằng chứng. Tối ưu hiệu năng chỉ có ý nghĩa khi cải thiện được **mục tiêu nghiệp vụ đã định nghĩa** mà không làm suy giảm độ tin cậy hoặc gây chi phí tài nguyên không kiểm soát.
+With **System.nanoTime()**, **JFR**, **jcmd**, **MXBeans**, suitable load-testing tools, and reproducible experimental workflows, engineering teams can move from gut feelings that "the program is fast" to evidence-based technical decisions. Performance optimization is meaningful only when it improves **defined business objectives** without compromising reliability or causing uncontrolled resource costs.

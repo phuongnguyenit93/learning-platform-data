@@ -1,43 +1,43 @@
-# Quyền sở hữu tài nguyên và việc đóng `Reader`, `Writer` khi dùng `Reader.transferTo` (Java 10+)
+# Resource Ownership and Closing `Reader`, `Writer` When Using `Reader.transferTo` (Java 10+)
 
-## 1. Mục tiêu và kết luận cốt lõi
+## 1. Objective and Core Conclusion
 
-`java.io.Reader.transferTo(Writer out)` được giới thiệu từ **Java 10** để chuyển toàn bộ ký tự còn lại trong một `Reader` sang một `Writer`. Phương thức này giúp thay vòng lặp đọc/ghi ký tự thủ công bằng một lời gọi ngắn:
+`java.io.Reader.transferTo(Writer out)` was introduced in **Java 10** to transfer all remaining characters in a `Reader` to a `Writer`. This method replaces a manual character read/write loop with a short call:
 
 ~~~java
 long copiedCharacters = reader.transferTo(writer);
 ~~~
 
-**Quy tắc quan trọng nhất:** `transferTo` **không đóng `reader` và cũng không đóng `writer`**. Việc đóng tài nguyên là trách nhiệm của đoạn code **sở hữu** các đối tượng ấy, theo hợp đồng API. Java không mặc nhiên chuyển quyền sở hữu chỉ vì một `Reader` được yêu cầu ghi dữ liệu sang `Writer`.
+**The most important rule:** `transferTo` **closes neither `reader` nor `writer`**. Closing resources is the responsibility of the code that **owns** those objects, according to the API contract. Java does not implicitly transfer ownership merely because a `Reader` is asked to write data to a `Writer`.
 
-Bài học tập trung vào câu hỏi: **Ai phải gọi `close()`, và khi nào?** Sau bài này, bạn sẽ hiểu:
+This lesson focuses on the question: **Who must call `close()`, and when?** After this lesson, you will understand:
 
-- `Reader.transferTo(Writer)` thực sự làm gì, làm gì **không** làm.
-- Phân biệt tài nguyên **do chính hàm mở** với tài nguyên **được caller truyền vào**.
-- Sử dụng `try-with-resources` để quản lý `Reader` và `Writer` mà không đóng nhầm tài nguyên người khác sở hữu.
-- Thứ tự đóng khi có nhiều tài nguyên, tác dụng của `close()`, `flush()` và các wrapper.
-- Cách xử lý `IOException`, ngoại lệ trong `close()` và **suppressed exceptions**.
-- Những rủi ro khi thao tác với `System.in`, `System.out`, writer được dùng chung hoặc dữ liệu đầu ra đang ghi dở.
-- Cách thiết kế hàm copy dễ tái sử dụng và dễ kiểm thử.
+- What `Reader.transferTo(Writer)` actually does, and what it **does not** do.
+- Distinguishing resources **opened by the function itself** from resources **passed in by the caller**.
+- Using `try-with-resources` to manage `Reader` and `Writer` without accidentally closing resources owned by someone else.
+- Closing order with multiple resources, and the effects of `close()`, `flush()`, and wrappers.
+- How to handle `IOException`, exceptions inside `close()`, and **suppressed exceptions**.
+- Risks when working with `System.in`, `System.out`, shared writers, or partially written output data.
+- How to design copy functions that are reusable and easy to test.
 
-**Phiên bản:** `Reader.transferTo(Writer)` có từ Java 10 và còn áp dụng trong Java hiện đại. Các ví dụ chạy độc lập dưới đây dùng **JDK 17+**, không phụ thuộc tính năng preview hay API đã lỗi thời.
+**Version:** `Reader.transferTo(Writer)` exists since Java 10 and still applies in modern Java. The standalone examples below use **JDK 17+**, without relying on preview features or deprecated APIs.
 
-## 2. Hợp đồng chính thức của `Reader.transferTo`
+## 2. Official Contract of `Reader.transferTo`
 
-Chữ ký:
+Signature:
 
 ~~~java
 public long transferTo(Writer out) throws IOException
 ~~~
 
-Hành vi được định nghĩa:
-1. Đọc tất cả ký tự còn lại từ `Reader` hiện tại.
-2. Ghi các ký tự đó sang `Writer out` theo thứ tự đọc được.
-3. Trả về **số ký tự đã chuyển**, kiểu `long`, nếu hoàn tất thành công.
-4. Khi hoàn tất bình thường, `Reader` đã đến **cuối luồng (EOF)**.
-5. Không gọi `close()` trên `Reader` hoặc `Writer`.
+Defined behavior:
+1. Reads all remaining characters from the current `Reader`.
+2. Writes those characters to `Writer out` in the order read.
+3. Returns the **number of characters transferred**, of type `long`, upon successful completion.
+4. Upon normal completion, the `Reader` has reached **end of stream (EOF)**.
+5. Does not call `close()` on either `Reader` or `Writer`.
 
-Nếu `out == null`, phương thức ném `NullPointerException`. Nếu đọc/ghi lỗi, `IOException` có thể phát sinh **sau khi đã chuyển một phần dữ liệu**; không có cam kết rollback.
+If `out == null`, the method throws `NullPointerException`. If reading/writing fails, `IOException` may arise **after partially transferring some data**; there is no rollback guarantee.
 
 ~~~java
 Reader reader = new StringReader("Java 10");
@@ -47,16 +47,16 @@ long count = reader.transferTo(writer);
 
 System.out.println(count);             // 7
 System.out.println(writer.toString()); // Java 10
-System.out.println(reader.read());     // -1, đã ở EOF
+System.out.println(reader.read());     // -1, already at EOF
 ~~~
 
-Đây là đoạn minh họa cần import `java.io.Reader`, `Writer`, `StringReader`, `StringWriter`, và đặt trong phương thức khai báo `throws IOException` hoặc có `try/catch`.
+This is an illustrative snippet requiring imports for `java.io.Reader`, `Writer`, `StringReader`, `StringWriter`, placed inside a method declaring `throws IOException` or having a `try/catch`.
 
-**Lưu ý quan trọng:** `reader.read() == -1` sau khi chuyển **không có nghĩa reader đã bị đóng**. EOF chỉ là trạng thái không còn ký tự để đọc. Một `Reader` đã đóng thường không cho đọc tiếp, nhưng hành vi sau `close()` của từng implementation cần xem hợp đồng của lớp đó.
+**Important note:** `reader.read() == -1` after transferring **does not mean the reader has been closed**. EOF is merely the state where no more characters remain to be read. A closed `Reader` normally disallows further reads, though post-`close()` behavior of each implementation depends on that class's contract.
 
-### Số ký tự khác với số byte
+### Character count differs from byte count
 
-`transferTo` thao tác trên **ký tự** (`char`/đơn vị UTF-16 mà `Reader` cung cấp), không phải byte thô:
+`transferTo` operates on **characters** (`char`/UTF-16 units provided by `Reader`), not raw bytes:
 
 ~~~java
 var source = new StringReader("A😀B");
@@ -67,36 +67,36 @@ System.out.println(chars);                 // 4
 System.out.println(target.toString());     // A😀B
 ~~~
 
-Chuỗi trên có ba **Unicode code points** (`A`, emoji, `B`), nhưng emoji được biểu diễn bằng một *surrogate pair* gồm hai đơn vị UTF-16; `String.length()` là 4 và lượng ký tự `Reader` chuyển cũng là 4. Đừng dùng số trả về làm số byte của tệp UTF-8 hay số ký tự người dùng nhìn thấy.
+The string above has three **Unicode code points** (`A`, emoji, `B`), yet the emoji is represented by a *surrogate pair* of two UTF-16 units; `String.length()` is 4 and the character count transferred by `Reader` is also 4. Do not use the returned count as the UTF-8 file byte count or the number of user-perceived characters.
 
-### Không tự đóng cũng không đồng nghĩa tự flush
+### Not auto-closing also does not imply auto-flushing
 
-Tài liệu `transferTo` cam kết **không đóng** hai đối tượng, nhưng **không đưa ra bảo đảm rằng mọi writer sẽ được `flush()`** sau lời gọi. Nếu bạn dùng `BufferedWriter` hoặc writer có bộ đệm, việc gửi dữ liệu đi ngay lập tức có thể cần `flush()` **theo hợp đồng của bên sở hữu writer**. Nếu một writer được đóng đúng cách, implementation thường xử lý các bộ đệm theo đặc tả `close()` của nó.
+The `transferTo` documentation commits to **not closing** both objects, yet **gives no guarantee that every writer will be `flush()`ed** after the call. If you use `BufferedWriter` or a buffered writer, pushing data out immediately may require `flush()` **per the writer owner's contract**. When a writer is properly closed, the implementation typically handles buffers according to its `close()` specification.
 
-Không nên viết helper tự động `flush()` hay `close()` mọi writer được truyền vào nếu caller còn cần tiếp tục ghi; một API nên định nghĩa rõ chính sách đó.
+Do not write a helper that automatically calls `flush()` or `close()` on every passed-in writer if the caller still needs to keep writing; an API should state that policy explicitly.
 
-## 3. “Quyền sở hữu tài nguyên” có nghĩa là gì?
+## 3. What Does "Resource Ownership" Mean?
 
-Trong Java, quyền sở hữu (*resource ownership*) là **quy ước thiết kế và hợp đồng API**, không phải một kiểu dữ liệu được Java tự động suy ra. Câu hỏi cần trả lời là: đoạn code nào chịu trách nhiệm hoàn tất vòng đời một reader/writer và giải phóng tài nguyên mà nó quản lý?
+In Java, *resource ownership* is a **design convention and API contract**, not a type automatically inferred by Java. The question to answer is: which piece of code is responsible for completing the lifecycle of a reader/writer and releasing the resources it manages?
 
-Quy tắc thực hành hữu ích:
+Useful practical rules:
 
-| Tình huống | Ai thường sở hữu? | Ai đóng? |
+| Scenario | Who usually owns it? | Who closes it? |
 | --- | --- | --- |
-| Hàm tự gọi `Files.newBufferedReader(path)` | Hàm mở reader | Hàm đó, thường bằng `try-with-resources` |
-| Hàm tự gọi `Files.newBufferedWriter(path)` | Hàm mở writer | Hàm đó, thường bằng `try-with-resources` |
-| Caller truyền `Reader` vào helper `copy(reader, writer)` | Caller, trừ khi API nói rõ chuyển quyền sở hữu | Caller |
-| Caller truyền `Writer` vào helper | Caller, trừ khi API nói rõ chuyển quyền sở hữu | Caller |
-| Thư viện nhận một writer dùng chung để ghi log/báo cáo | Thành phần tạo và quản lý writer | Thành phần ấy, không phải helper ghi một lần |
-| Wrapper như `BufferedReader` bọc một reader khác | Phụ thuộc hợp đồng về việc ai tạo wrapper/luồng nền | Đóng wrapper thường đóng cả luồng nền |
+| Function calls `Files.newBufferedReader(path)` itself | The function opening the reader | That function, usually via `try-with-resources` |
+| Function calls `Files.newBufferedWriter(path)` itself | The function opening the writer | That function, usually via `try-with-resources` |
+| Caller passes `Reader` to helper `copy(reader, writer)` | Caller, unless API explicitly states ownership transfer | Caller |
+| Caller passes `Writer` to helper | Caller, unless API explicitly states ownership transfer | Caller |
+| Library receives a shared writer for logging/reporting | The component that creates and manages the writer | That component, not a single-write helper |
+| Wrapper like `BufferedReader` wrapping another reader | Depends on contract of who created wrapper/underlying stream | Closing wrapper usually closes underlying stream too |
 
-**Nguyên tắc mặc định an toàn:** *Hàm chỉ mượn tài nguyên từ caller thì không nên đóng tài nguyên ấy.* Hàm **tự mở** tài nguyên thì nên đóng trước khi trả về hoặc để một owner rõ ràng quản lý tiếp.
+**Safe default principle:** *A function that only borrows a resource from its caller should not close that resource.* A function that **opens** a resource itself should close it before returning or hand it to an explicit owner to manage further.
 
-Không có ranh giới ngữ nghĩa nào trong `Reader.transferTo` tự “chuyển quyền sở hữu” writer sang reader. `reader.transferTo(writer)` chỉ chuyển **nội dung**.
+There is no semantic boundary inside `Reader.transferTo` that automatically "transfers writer ownership" to the reader. `reader.transferTo(writer)` transfers only **content**.
 
-## 4. Mẫu A: Hàm tự mở cả Reader và Writer — tự đóng cả hai
+## 4. Pattern A: Function Opens Both Reader and Writer — Closes Both Itself
 
-Khi hàm tự mở hai tệp, nó chịu trách nhiệm đóng hai tài nguyên:
+When a function opens both files itself, it is responsible for closing both resources:
 
 ~~~java
 import java.io.IOException;
@@ -121,23 +121,23 @@ public class FileTextCopy {
 }
 ~~~
 
-**Đây là tệp class minh họa hoàn chỉnh có phương thức `copy`, nhưng không có `main`; muốn chạy phải gọi từ một chương trình khác.** Mục 8 có chương trình demo đầy đủ với lệnh `javac`/`java`.
+**This is a complete illustrative class file containing a `copy` method, without `main`; to run it, call it from another program.** Section 8 has a complete demo program with `javac`/`java` commands.
 
-Diễn giải:
-1. `Files.newBufferedReader` mở reader và dùng bộ giải mã UTF-8.
-2. `Files.newBufferedWriter` mở writer và dùng bộ mã hóa UTF-8.
-3. `reader.transferTo(writer)` chuyển ký tự, **không tự đóng** luồng.
-4. Khi rời khối `try`, `try-with-resources` gọi `close()` cho các tài nguyên đã khởi tạo thành công.
-5. Vì khai báo reader **trước**, writer **sau**, writer được **đóng trước reader** (ngược thứ tự khai báo).
-6. Nếu đóng writer gặp `IOException`, phương thức có thể ném lỗi dù phần `transferTo` đã hoàn tất và tính được `long`; không được coi việc có số đếm ký tự là bảo đảm toàn bộ ghi/flush/close thành công.
+Walkthrough:
+1. `Files.newBufferedReader` opens the reader and uses the UTF-8 decoder.
+2. `Files.newBufferedWriter` opens the writer and uses the UTF-8 encoder.
+3. `reader.transferTo(writer)` transfers characters, **without auto-closing** streams.
+4. Upon leaving the `try` block, `try-with-resources` calls `close()` on resources initialized successfully.
+5. Because `reader` is declared **first** and `writer` **second**, `writer` is **closed before `reader`** (reverse declaration order).
+6. If closing the writer throws `IOException`, the method can throw an error even though `transferTo` finished and computed the `long`; do not treat obtaining a character count as a guarantee that all writing/flushing/closing succeeded.
 
-**Thận trọng với tệp đích:** `Files.newBufferedWriter` với tùy chọn mặc định có thể tạo mới hoặc cắt ngắn tệp đích đã tồn tại. Nếu không muốn thay thế dữ liệu, lựa chọn `StandardOpenOption.CREATE_NEW` hoặc chiến lược ghi qua tệp tạm theo yêu cầu ứng dụng. `transferTo` không cung cấp giao dịch cập nhật tệp nguyên tử.
+**Caution with destination files:** `Files.newBufferedWriter` with default options can create a new file or truncate an existing destination file. If you do not want to replace existing data, choose `StandardOpenOption.CREATE_NEW` or a temp-file write strategy per application requirements. `transferTo` does not provide atomic file update transactions.
 
-Mã sử dụng **text Reader/Writer**, phù hợp khi cần giải mã/mã hóa ký tự. Nếu phải sao chép tệp *nhị phân* giữ nguyên byte, hãy dùng API byte như `Files.copy` hoặc `InputStream.transferTo(OutputStream)`, thay vì đi qua Reader/Writer.
+The code uses **text Reader/Writer**, suitable when decoding/encoding characters is needed. If you need to copy *binary* files preserving exact bytes, use a byte API like `Files.copy` or `InputStream.transferTo(OutputStream)` instead of going through Reader/Writer.
 
-## 5. Mẫu B: Helper nhận Reader và Writer của caller — không tự đóng
+## 5. Pattern B: Helper Receives Caller's Reader and Writer — Does Not Auto-Close
 
-Hãy thiết kế helper **mượn** tài nguyên một cách rõ ràng:
+Design a helper that **borrows** resources explicitly:
 
 ~~~java
 static long transferBorrowed(Reader input, Writer output) throws IOException {
@@ -145,9 +145,9 @@ static long transferBorrowed(Reader input, Writer output) throws IOException {
 }
 ~~~
 
-Đoạn này đặt trong một lớp có import `java.io.Reader`, `Writer`, `IOException`; chính nó không tự mở hoặc đóng stream nào.
+This snippet sits inside a class importing `java.io.Reader`, `Writer`, `IOException`; it neither opens nor closes any stream itself.
 
-Caller quyết định vòng đời:
+The caller decides the lifecycle:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(pathIn, StandardCharsets.UTF_8);
@@ -158,31 +158,31 @@ try (Reader reader = Files.newBufferedReader(pathIn, StandardCharsets.UTF_8);
 }
 ~~~
 
-Đây là đoạn minh họa cần biến `pathIn`, `pathOut` kiểu `Path` và các import tương ứng.
+This is an illustrative snippet requiring `Path` variables `pathIn`, `pathOut` and corresponding imports.
 
-Lợi ích của nguyên tắc này:
-- Helper có thể được gọi giữa nhiều lần đọc/ghi trên cùng writer.
-- Caller có thể tiếp tục `writer.write(...)` sau lời gọi.
-- Caller có quyền `flush()` tại thời điểm cần và đóng khi xong toàn bộ công việc.
-- Helpers dễ kết hợp với `StringReader`, `StringWriter`, file streams, network streams hoặc writer được ứng dụng quản lý.
+Benefits of this principle:
+- The helper can be called across multiple reads/writes on the same writer.
+- The caller can continue calling `writer.write(...)` afterward.
+- The caller retains control to `flush()` when needed and close once all work is done.
+- Helpers compose easily with `StringReader`, `StringWriter`, file streams, network streams, or application-managed writers.
 
-### Vì sao đóng writer của caller bên trong helper là rủi ro?
+### Why is closing the caller's writer inside a helper risky?
 
 ~~~java
 static long badTransfer(Reader input, Writer output) throws IOException {
-    try (output) { // KHÔNG đúng nếu output do caller sở hữu.
+    try (output) { // NOT right if output is owned by the caller.
         return input.transferTo(output);
     }
 }
 ~~~
 
-Nếu caller muốn dùng tiếp `output`, helper đã đóng nó khi thoát khỏi `try`. Với file/network writer, việc ghi tiếp có thể thất bại. Ngoại trừ trường hợp API **nêu rõ chuyển quyền sở hữu**, helper như trên thường tạo ra bug vòng đời khó phát hiện.
+If the caller wants to keep using `output`, the helper already closed it upon exiting `try`. With file/network writers, subsequent writes can fail. Unless an API **explicitly states ownership transfer**, a helper like this often creates hard-to-trace lifecycle bugs.
 
-**Không nên chốt dựa trên `StringWriter`**: `StringWriter.close()` không có tác động thông thường, nên test với `StringWriter` có thể che giấu lỗi đóng nhầm writer. Hãy kiểm thử cả với một writer theo dõi hoặc từ chối thao tác sau khi đóng, hoặc đọc hợp đồng writer thực tế.
+**Do not conclude based on `StringWriter`**: `StringWriter.close()` normally has no effect, so tests using `StringWriter` can mask accidental writer-closing bugs. Also test with a tracking writer or one that rejects operations after closing, or read the actual writer's contract.
 
-## 6. Mẫu C: Hàm tự mở Reader nhưng nhận Writer từ caller — chỉ đóng Reader
+## 6. Pattern C: Function Opens Reader Itself but Receives Writer from Caller — Closes Only Reader
 
-Một phương thức hỗn hợp có thể mở tài nguyên đầu vào nhưng **mượn đầu ra**:
+A mixed method may open the input resource while **borrowing the output**:
 
 ~~~java
 static long appendFileToWriter(Path source, Writer destination)
@@ -192,23 +192,23 @@ static long appendFileToWriter(Path source, Writer destination)
                  Files.newBufferedReader(source, StandardCharsets.UTF_8)) {
         return input.transferTo(destination);
     }
-    // Không đóng destination: caller vẫn sở hữu writer.
+    // Do not close destination: caller still owns the writer.
 }
 ~~~
 
-Đây là đoạn minh họa trong một lớp có import `Path`, `Files`, `StandardCharsets`, `Reader`, `Writer`, `IOException`.
+This is an illustrative snippet inside a class importing `Path`, `Files`, `StandardCharsets`, `Reader`, `Writer`, `IOException`.
 
-Hợp đồng nên được mô tả như sau:
-- Hàm **đóng reader do nó tự mở**, cả khi copy thành công hoặc lỗi.
-- Hàm **không đóng writer được truyền vào**.
-- Hàm **không cam kết tự flush writer**; caller quyết định khi nào flush hoặc close.
-- Nếu `transferTo` ném `IOException` giữa chừng, writer có thể đã nhận một phần dữ liệu. Caller phải quyết định có tiếp tục, hủy hay đóng writer.
+The contract should be documented as follows:
+- The function **closes the reader it opened itself**, whether copying succeeds or fails.
+- The function **does not close the passed-in writer**.
+- The function **does not promise to auto-flush the writer**; the caller decides when to flush or close.
+- If `transferTo` throws `IOException` mid-way, the writer may have received partial data. The caller must decide whether to continue, discard, or close the writer.
 
-Trong ứng dụng thực tế, hãy viết rõ các hành vi này trong tài liệu phương thức, nhất là với các API thư viện công khai.
+In real applications, document these behaviors clearly in the method Javadoc, especially for public library APIs.
 
-## 7. `try-with-resources`: cơ chế và thứ tự đóng
+## 7. `try-with-resources`: Mechanism and Closing Order
 
-`Reader` và `Writer` triển khai `Closeable`/`AutoCloseable`, nên có thể khai báo trong `try-with-resources`:
+`Reader` and `Writer` implement `Closeable`/`AutoCloseable`, so they can be declared in `try-with-resources`:
 
 ~~~java
 try (Reader input = openInput();
@@ -218,25 +218,25 @@ try (Reader input = openInput();
 }
 ~~~
 
-Đây là **đoạn minh họa**, `openInput()`/`openOutput()` là hai phương thức giả định cần được định nghĩa; chương trình đầy đủ ở mục 8 sử dụng lớp cụ thể.
+This is an **illustrative snippet** where `openInput()`/`openOutput()` are placeholder methods that must be defined; the complete program in Section 8 uses concrete classes.
 
-Quy tắc:
-- Các tài nguyên được **khởi tạo từ trái sang phải**.
-- Các tài nguyên đã khởi tạo thành công được **đóng từ phải sang trái**.
-- Nếu khởi tạo writer thất bại sau khi reader đã mở, reader đã được khởi tạo vẫn được đóng.
-- Nếu `transferTo` thành công, `close()` vẫn được thực hiện khi rời block, kể cả có `return`.
-- Nếu `transferTo` ném ngoại lệ, `close()` vẫn được cố gắng thực hiện cho tất cả tài nguyên.
-- Nếu đóng nhiều tài nguyên cùng lỗi, Java dùng **suppressed exceptions** để không làm mất thông tin lỗi.
+Rules:
+- Resources are **initialized from left to right**.
+- Successfully initialized resources are **closed from right to left**.
+- If initializing the writer fails after the reader was opened, the already-initialized reader is still closed.
+- If `transferTo` succeeds, `close()` still runs upon leaving the block, even with `return`.
+- If `transferTo` throws an exception, `close()` is still attempted for all resources.
+- If closing multiple resources also fails, Java uses **suppressed exceptions** so error information is not lost.
 
-Ví dụ với hai tài nguyên:
+Example with two resources:
 
 ~~~text
-Khởi tạo: reader → writer
-Transfer: reader.transferTo(writer)
-Đóng:     writer → reader
+Initialize: reader → writer
+Transfer:   reader.transferTo(writer)
+Close:      writer → reader
 ~~~
 
-Bạn có thể khai báo tài nguyên đã tạo bên ngoài vào `try` nếu biến **final hoặc effectively final** (cú pháp có từ Java 9):
+You can place externally created resources into `try` if the variables are **final or effectively final** (syntax available since Java 9):
 
 ~~~java
 Reader input = new StringReader("Java");
@@ -247,28 +247,28 @@ try (input; output) {
 }
 ~~~
 
-**Cẩn thận:** chỉ đưa tài nguyên của bạn hoặc tài nguyên đã được caller **ủy quyền đóng** vào `try-with-resources`. `try(input; output)` sẽ đóng cả hai, dù chúng được khai báo từ trước. *Effectively final* là điều kiện để dùng biến có sẵn, **không** đồng nghĩa code tự động trở thành owner hợp lệ.
+**Be careful:** only put resources you own, or resources whose closing the caller **delegated** to you, into `try-with-resources`. `try(input; output)` closes both, even though they were declared earlier. *Effectively final* is a syntactic condition to reuse an existing variable; it **does not** mean the code automatically becomes a valid owner.
 
-### Khi bọc Reader/Writer bằng wrapper
+### When wrapping a Reader/Writer with a wrapper
 
 ~~~java
 var underlying = Files.newBufferedReader(path, StandardCharsets.UTF_8);
 var wrapped = new java.io.BufferedReader(underlying);
 ~~~
 
-Đoạn trên minh họa quan hệ wrapper, **không phải mã hoàn chỉnh có bảo đảm đóng tài nguyên**.
+The snippet above illustrates the wrapper relationship, **not complete code with guaranteed resource closing**.
 
-Đóng `wrapped` thông thường sẽ đóng cả reader nền mà nó bọc. Vì vậy:
-- Không để một helper đóng wrapper đang dùng chung nếu caller vẫn cần underlying reader.
-- Tránh quản lý trùng lặp cả wrapper và underlying reader trong nhiều tầng với những owner khác nhau.
-- Khi **chính bạn tạo chuỗi wrapper hoàn chỉnh**, thường quản lý **wrapper ngoài cùng** bằng `try-with-resources`; nó sẽ đóng tài nguyên nền theo hợp đồng wrapper.
-- Nếu wrapper bọc một luồng **không thuộc sở hữu của bạn**, đừng đóng wrapper khi thao tác `close()` sẽ lan xuống luồng nền — trừ khi hợp đồng cho phép.
+Closing `wrapped` normally closes the underlying reader it wraps as well. Therefore:
+- Do not let a helper close a shared wrapper if the caller still needs the underlying reader.
+- Avoid duplicatively managing both the wrapper and the underlying reader across multiple layers with different owners.
+- When **you create the complete wrapper chain yourself**, usually manage the **outermost wrapper** with `try-with-resources`; it closes the underlying resource per the wrapper contract.
+- If a wrapper wraps a stream **not owned by you**, do not close the wrapper when `close()` propagates down to the underlying stream — unless the contract permits it.
 
-Một lỗi thường gặp là bọc `System.out` bằng `OutputStreamWriter`, sau đó đưa wrapper vào `try-with-resources`; khi wrapper đóng, `System.out` cũng có thể bị đóng, ảnh hưởng những phần còn lại của chương trình.
+A common bug is wrapping `System.out` with `OutputStreamWriter`, then putting that wrapper into `try-with-resources`; when the wrapper closes, `System.out` may be closed too, affecting the rest of the program.
 
-## 8. Chương trình Java 17+ độc lập: chứng minh ai đóng và khi nào
+## 8. Standalone Java 17+ Program: Proving Who Closes and When
 
-Tạo tệp **ReaderTransferOwnershipDemo.java**:
+Create file **ReaderTransferOwnershipDemo.java**:
 
 ~~~java
 import java.io.FilterReader;
@@ -303,7 +303,7 @@ public class ReaderTransferOwnershipDemo {
         public void close() {
             closed = true;
             System.out.println("close writer");
-            // StringWriter không giữ tài nguyên file.
+            // StringWriter holds no file resources.
         }
     }
 
@@ -329,7 +329,7 @@ public class ReaderTransferOwnershipDemo {
         }
     }
 
-    // Hàm chỉ mượn Reader/Writer: không close, không flush.
+    // Function only borrows Reader/Writer: no close, no flush.
     static long copyBorrowed(Reader input, Writer output)
             throws IOException {
         return input.transferTo(output);
@@ -339,7 +339,7 @@ public class ReaderTransferOwnershipDemo {
         var input = new TraceReader("Hi");
         var output = new TraceWriter();
 
-        // Caller quản lý cả hai tài nguyên.
+        // Caller manages both resources.
         try (input; output) {
             long chars = copyBorrowed(input, output);
 
@@ -348,7 +348,7 @@ public class ReaderTransferOwnershipDemo {
             System.out.println("borrowed still open = "
                     + (!input.closed && !output.closed));
 
-            // Vẫn ghi tiếp được vì copyBorrowed không đóng output.
+            // Still writable because copyBorrowed did not close output.
             output.write("!");
             System.out.println("borrowed appended = "
                     + output.toString());
@@ -378,7 +378,7 @@ public class ReaderTransferOwnershipDemo {
     }
 
     static void failureExample() {
-        // Cố ý tạo lỗi ở cả thân try và hai thao tác close.
+        // Intentionally cause errors in both the try body and both close operations.
         try (var input = new FailingCloseReader();
              var output = new FailingCloseWriter()) {
 
@@ -402,14 +402,14 @@ public class ReaderTransferOwnershipDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac ReaderTransferOwnershipDemo.java
 java ReaderTransferOwnershipDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 borrowed chars = 2
@@ -431,36 +431,36 @@ suppressed[0] = writer close failed
 suppressed[1] = reader close failed
 ~~~
 
-### Phân tích từng phần
+### Part-by-Part Analysis
 
-**Mục borrowed:**
-- `copyBorrowed` chuyển hai ký tự `H`, `i` và **không đóng** `TraceReader` hoặc `TraceWriter`.
-- Biểu thức `borrowed still open = true` xác nhận cả hai chưa có lời gọi `close()` khi hàm helper trả về.
-- Caller ghi tiếp dấu `!` vào writer thành `Hi!`.
-- Khi thoát `try (input; output)`, Java đóng **output trước input**, đúng thứ tự ngược với khai báo.
-- Sau khối, cả hai được đánh dấu đã đóng.
+**Borrowed section:**
+- `copyBorrowed` transfers two characters `H`, `i` and **does not close** `TraceReader` or `TraceWriter`.
+- `borrowed still open = true` confirms neither received a `close()` call when the helper returned.
+- The caller appends `!` to the writer, producing `Hi!`.
+- Upon exiting `try (input; output)`, Java closes **output before input**, in reverse order of declaration.
+- After the block, both are marked closed.
 
-**Mục owned:**
-- `"A\nB"` dài 3 đơn vị `char`, nên `transferTo` trả `3`.
-- `reader.read() == -1` xác nhận đã đến EOF; cả hai vẫn chưa bị đóng **ngay trong khối try**.
-- Khi rời khối, `try-with-resources` gọi `close()` cho writer rồi reader.
+**Owned section:**
+- `"A\nB"` is 3 `char` units long, so `transferTo` returns `3`.
+- `reader.read() == -1` confirms EOF was reached; neither is closed **inside the try block yet**.
+- Upon exiting the block, `try-with-resources` calls `close()` on writer then reader.
 
-**Mục failure:**
-- Sau khi chuyển dữ liệu, ví dụ **cố ý** ném `IOException("body failed")` từ thân `try`.
-- Trong lúc dọn dẹp, writer đóng trước và ném `IOException("writer close failed")`; reader đóng sau và ném `IOException("reader close failed")`.
-- Lỗi từ thân `try` là **primary exception**. Hai lỗi khi đóng được gắn vào `getSuppressed()` theo thứ tự writer, reader.
-- Ví dụ minh họa cơ chế quản lý ngoại lệ của `try-with-resources`; không dùng các lớp `FailingClose...` này cho I/O thật.
+**Failure section:**
+- After transferring data, the example **intentionally** throws `IOException("body failed")` from the `try` body.
+- During cleanup, writer closes first and throws `IOException("writer close failed")`; reader closes next and throws `IOException("reader close failed")`.
+- The error from the `try` body is the **primary exception**. Both close errors are attached to `getSuppressed()` in writer, reader order.
+- The example illustrates `try-with-resources` exception management; do not use these `FailingClose...` classes for real I/O.
 
-**Ghi chú về `TraceWriter`:** đây là một lớp theo dõi tự định nghĩa dựa trên `StringWriter`; phương thức `close()` của nó chỉ ghi nhận sự kiện. Vì `StringWriter` không đại diện cho file hoặc socket nên không dùng ví dụ này làm bằng chứng rằng **mọi writer đều cho phép ghi sau khi đã đóng**. Trong ví dụ, thao tác ghi tiếp chỉ diễn ra **trước** lúc caller đóng writer.
+**Note on `TraceWriter`:** this is a custom tracking class based on `StringWriter`; its `close()` method merely records the event. Because `StringWriter` does not represent a file or socket, do not use this example as proof that **every writer allows writing after closing**. In the example, the follow-up write occurred strictly **before** the caller closed the writer.
 
-## 9. Khi `transferTo` thất bại: đóng tài nguyên và xử lý dữ liệu dở
+## 9. When `transferTo` Fails: Close Resources and Handle Partial Data
 
-`Reader.transferTo` có thể ném `IOException` trong lúc:
-- Đọc dữ liệu từ `Reader`;
-- Ghi dữ liệu xuống `Writer`;
-- Làm việc với nguồn/đích bị lỗi, bị đóng từ nơi khác hoặc không thể tiếp tục I/O.
+`Reader.transferTo` can throw `IOException` while:
+- Reading data from `Reader`;
+- Writing data to `Writer`;
+- Operating on a source/destination that failed, was closed elsewhere, or cannot continue I/O.
 
-Khi lỗi xảy ra, **một số ký tự có thể đã được đọc hoặc ghi**. Đừng giả định reader vẫn ở vị trí ban đầu, writer không nhận dữ liệu, hay file đích còn nguyên.
+When an error occurs, **some characters may already have been read or written**. Do not assume the reader is still at the beginning, the writer received no data, or the destination file is untouched.
 
 ~~~java
 try (Reader reader =
@@ -479,40 +479,40 @@ try (Reader reader =
 }
 ~~~
 
-Đây là đoạn minh họa trong phương thức có `source`, `destination` kiểu `Path`, cùng import `Files`, `StandardCharsets`, `Reader`, `Writer`, `IOException`.
+This is an illustrative snippet inside a method with `Path` variables `source`, `destination`, along with imports `Files`, `StandardCharsets`, `Reader`, `Writer`, `IOException`.
 
-`try-with-resources` giúp **đóng tài nguyên đã mở dù copy lỗi**. Tuy nhiên, **đóng thành công không có nghĩa tự khôi phục nội dung đầu ra đã ghi một phần**.
+`try-with-resources` helps **close opened resources even when copying fails**. However, **closing successfully does not mean partially written output content is automatically rolled back**.
 
-Nếu tác vụ yêu cầu “thành công trọn vẹn hoặc giữ nguyên tệp cũ”, hãy thiết kế thêm bước ghi ra tệp tạm, kiểm tra hoàn tất và thay thế đích khi đủ điều kiện. `Reader.transferTo` không cung cấp atomic transaction cho tệp.
+If the task requires "complete success or keep the old file intact," design an extra step to write to a temporary file, verify completion, and replace the destination when eligible. `Reader.transferTo` does not provide atomic file transactions.
 
-### Ngoại lệ khi đóng cũng quan trọng
+### Exceptions when closing also matter
 
-Một `Writer` có bộ đệm có thể phát sinh lỗi khi `flush()`/`close()`; nếu code chỉ xử lý lỗi từ `transferTo`, bạn có thể bỏ qua lỗi ở giai đoạn hoàn tất đầu ra.
+A buffered `Writer` may raise an error during `flush()`/`close()`; if code only handles errors from `transferTo`, you might miss errors in the output finalization phase.
 
-`try-with-resources` giúp gọi `close()` và không im lặng nuốt lỗi: nếu thân try thành công nhưng close thất bại, exception từ close có thể được ném; nếu thân try đã có lỗi, lỗi close thường nằm trong `getSuppressed()`.
+`try-with-resources` ensures `close()` is called without silently swallowing errors: if the try body succeeded yet close fails, the close exception is thrown; if the try body already threw an error, close errors appear in `getSuppressed()`.
 
-**Không tự biến mọi lỗi close thành log rồi tiếp tục coi thao tác thành công** khi yêu cầu dữ liệu đầu ra phải được ghi đầy đủ.
+**Do not automatically turn every close error into a log entry and proceed as if the operation succeeded** when the output data is required to be written completely.
 
-## 10. `flush()` và `close()`: khác nhau về mục đích
+## 10. `flush()` and `close()`: Different Purposes
 
-| Thao tác | Ý nghĩa chủ yếu | Có tự động giải phóng toàn bộ tài nguyên không? |
+| Operation | Primary meaning | Automatically releases all resources? |
 | --- | --- | --- |
-| `reader.transferTo(writer)` | Đọc ký tự từ reader, ghi sang writer | Không |
-| `writer.flush()` | Yêu cầu writer đẩy dữ liệu đang được đệm theo hợp đồng | Không |
-| `writer.close()` | Đóng writer, giải phóng tài nguyên và xử lý việc hoàn tất theo implementation | Có, đối với tài nguyên writer sở hữu |
-| `reader.close()` | Đóng reader, giải phóng tài nguyên nguồn | Có, đối với tài nguyên reader sở hữu |
-| `try-with-resources` | Gọi `close()` cho các resource đã khai báo khi rời khối | Có, theo cơ chế của từng `AutoCloseable` |
+| `reader.transferTo(writer)` | Reads characters from reader, writes to writer | No |
+| `writer.flush()` | Requests writer to push buffered data per contract | No |
+| `writer.close()` | Closes writer, releases resources, and handles finalization per implementation | Yes, for resources the writer owns |
+| `reader.close()` | Closes reader, releases source resources | Yes, for resources the reader owns |
+| `try-with-resources` | Calls `close()` on declared resources upon exiting block | Yes, per each `AutoCloseable`'s mechanism |
 
-Khi writer thuộc về caller, một API kiểu `appendTo(writer)` cần ghi rõ **có flush hay không**. Có nhiều trường hợp hợp lý:
-- **Helper không flush:** caller gom nhiều thao tác ghi rồi flush một lần để tối ưu hiệu năng.
-- **Helper flush theo hợp đồng:** phù hợp khi lời gọi phải làm dữ liệu khả dụng ngay, nhưng cần cân nhắc chi phí và hành vi của writer.
-- **Helper không đóng:** đây thường là mặc định đối với writer mượn từ caller.
+When the writer belongs to the caller, an API like `appendTo(writer)` should state explicitly **whether it flushes or not**. Several reasonable choices exist:
+- **Helper does not flush:** caller batches multiple writes then flushes once for performance.
+- **Helper flushes per contract:** suited when the call must make data available immediately, considering writer cost and behavior.
+- **Helper does not close:** this is typically the default for writers borrowed from the caller.
 
-Việc `flush()` có làm dữ liệu tồn tại vĩnh viễn trên thiết bị lưu trữ hay không là câu hỏi khác: `Writer.flush()` không phải bảo đảm *fsync* hay giao dịch bền vững.
+Whether `flush()` makes data permanently durable on storage hardware is a separate question: `Writer.flush()` is not an *fsync* or durability transaction guarantee.
 
-### Không đóng nhầm `System.out`
+### Do not accidentally close `System.out`
 
-Ví dụ minh họa in dữ liệu text ra console:
+Illustrative example printing text data to the console:
 
 ~~~java
 try (Reader input =
@@ -522,138 +522,138 @@ try (Reader input =
             System.out, StandardCharsets.UTF_8);
 
     input.transferTo(console);
-    console.flush(); // Muốn nội dung hiện ra ngay.
-    // KHÔNG đưa console vào try-with-resources ở đây:
-    // close wrapper có thể đóng System.out.
+    console.flush(); // Want content to appear immediately.
+    // DO NOT put console into try-with-resources here:
+    // closing the wrapper can close System.out.
 }
 ~~~
 
-Đoạn này cần import `Reader`, `Writer`, `OutputStreamWriter`, `Files`, `StandardCharsets` và biến `path` kiểu `Path`; đây là **đoạn minh họa không độc lập**.
+This snippet requires importing `Reader`, `Writer`, `OutputStreamWriter`, `Files`, `StandardCharsets` and a `Path` variable `path`; it is a **non-standalone illustrative snippet**.
 
-Lưu ý cần thiết kế vòng đời wrapper đúng với hệ thống. Wrapper `OutputStreamWriter` ở đây không có owner đóng riêng vì `System.out` là luồng dùng chung do runtime quản lý; không nên áp dụng mẫu này cho một socket hoặc file **do bạn sở hữu**, vì khi đó bỏ đóng có thể gây rò rỉ tài nguyên.
+Note that the wrapper lifecycle must be designed cleanly for the system. The `OutputStreamWriter` wrapper here has no separate closing owner because `System.out` is a shared stream managed by the runtime; do not apply this pattern to a socket or file **owned by you**, because skipping `close()` there causes resource leaks.
 
-## 11. Những tình huống ownership điển hình
+## 11. Typical Ownership Scenarios
 
-| Tình huống | Khuyến nghị |
+| Scenario | Recommendation |
 | --- | --- |
-| Hàm `copyText(Path from, Path to)` mở cả hai file | Dùng `try-with-resources`, đóng cả hai |
-| Hàm `copy(Reader in, Writer out)` nhận cả hai từ caller | Không đóng hai tài nguyên; mô tả hợp đồng rõ |
-| Hàm mở file `Reader` nhưng nhận `Writer out` | Đóng reader tự mở, giữ writer của caller |
-| Hàm nhận reader nhưng tự mở file writer | Đóng writer tự mở, không đóng reader mượn |
-| Viết vào writer dùng chung qua nhiều lời gọi | Không đóng writer trong từng helper |
-| Wrapper `BufferedWriter` trên file do helper mở | Đóng wrapper ngoài cùng trong `try-with-resources` |
-| Wrapper `OutputStreamWriter` trên `System.out` | Tránh đóng wrapper nếu close lan xuống `System.out`; flush theo nhu cầu |
-| Có lỗi giữa lúc chuyển dữ liệu | Đảm bảo dọn dẹp nguồn/đích do mình sở hữu, xử lý file dở |
-| Cần đóng có thứ tự khi nhiều resource | Nhớ `try-with-resources` đóng **ngược thứ tự khai báo** |
-| Transfer xong nhưng caller cần ghi tiếp | Helper không đóng; caller quản lý ghi tiếp và flush/close |
+| Function `copyText(Path from, Path to)` opens both files | Use `try-with-resources`, close both |
+| Function `copy(Reader in, Writer out)` receives both from caller | Close neither resource; state contract clearly |
+| Function opens file `Reader` but receives `Writer out` | Close the self-opened reader, keep caller's writer open |
+| Function receives reader but opens file writer itself | Close the self-opened writer, do not close borrowed reader |
+| Writing to a shared writer across multiple calls | Do not close writer inside individual helpers |
+| `BufferedWriter` wrapper on a helper-opened file | Close the outermost wrapper in `try-with-resources` |
+| `OutputStreamWriter` wrapper on `System.out` | Avoid closing wrapper if close propagates to `System.out`; flush as needed |
+| Error occurs mid-transfer | Ensure cleanup of owned source/destination, handle partial file |
+| Need ordered closing with multiple resources | Remember `try-with-resources` closes in **reverse declaration order** |
+| Transfer finishes and caller needs to write more | Helper does not close; caller manages further writes and flush/close |
 
-Các lựa chọn trên là **quy ước API**. Nếu hệ thống có giao kèo chuyển quyền sở hữu rõ ràng khác đi, hãy tuân theo giao kèo và ghi rõ cho người gọi.
+The choices above are **API conventions**. If a system has a distinct, explicit ownership-transfer agreement, follow that agreement and document it clearly for callers.
 
-## 12. Các lỗi và hiểu lầm thường gặp
+## 12. Common Mistakes and Misconceptions
 
-### Hiểu lầm 1 — “`Reader.transferTo` tự đóng Reader và Writer”
+### Misconception 1 — "`Reader.transferTo` automatically closes Reader and Writer"
 
-Không. Hợp đồng Java 10+ nói rõ phương thức **không đóng cả hai**. Nếu bạn tự mở file reader/writer mà chỉ gọi `transferTo` rồi bỏ đó, có nguy cơ rò rỉ tài nguyên hoặc chưa hoàn tất dữ liệu đệm.
+No. The Java 10+ contract explicitly states the method **closes neither**. If you open file reader/writer yourself and just call `transferTo` without closing, you risk resource leaks or incomplete buffered output.
 
-### Hiểu lầm 2 — “Hàm nhận writer làm tham số thì phải đóng writer sau khi ghi”
+### Misconception 2 — "A function receiving a writer parameter must close it after writing"
 
-Không mặc nhiên. Caller thường sở hữu writer được truyền vào. Đóng writer trong helper có thể làm hỏng các thao tác tiếp theo hoặc đóng ngầm file/socket/standard stream.
+Not by default. The caller typically owns the passed-in writer. Closing the writer inside a helper can break subsequent operations or implicitly close a file/socket/standard stream.
 
-### Hiểu lầm 3 — “EOF nghĩa là Reader đã đóng”
+### Misconception 3 — "EOF means the Reader is closed"
 
-Không. `transferTo` thành công đưa reader đến EOF nhưng **không gọi `close()`**. Đừng nhầm trạng thái dữ liệu đã đọc hết với vòng đời tài nguyên.
+No. A successful `transferTo` moves the reader to EOF, yet **does not call `close()`**. Do not confuse exhausted-data state with resource lifecycle.
 
-### Hiểu lầm 4 — “Khi hàm return trong try, `close()` không chạy”
+### Misconception 4 — "When a function returns inside try, `close()` does not run"
 
-Sai. `try-with-resources` vẫn thực hiện đóng các tài nguyên do nó quản lý trước khi thoát khối, kể cả khi có `return`; lỗi close có thể ảnh hưởng kết quả bằng một exception.
+False. `try-with-resources` still closes the resources it manages before exiting the block, even on `return`; close errors can affect the outcome with an exception.
 
-### Hiểu lầm 5 — “Hai resource được đóng đúng thứ tự khai báo”
+### Misconception 5 — "Two resources are closed in declaration order"
 
-Sai. Chúng được đóng **ngược thứ tự khởi tạo**. Nếu khai báo `reader` trước `writer`, writer đóng trước.
+False. They are closed in **reverse initialization order**. If `reader` is declared before `writer`, `writer` closes first.
 
-### Hiểu lầm 6 — “`StringWriter.close()` không gây lỗi, nên mọi Writer đóng rồi vẫn ghi được”
+### Misconception 6 — "`StringWriter.close()` causes no error, so any Writer remains writable after closing"
 
-Sai. `StringWriter` là implementation đặc biệt trong bộ nhớ. File writer, socket writer, `BufferedWriter` và wrapper có thể xử lý sau close rất khác nhau. Đừng suy luận chung từ `StringWriter`.
+False. `StringWriter` is a special in-memory implementation. File writers, socket writers, `BufferedWriter`, and wrappers behave very differently after close. Do not generalize from `StringWriter`.
 
-### Hiểu lầm 7 — “`transferTo` bảo đảm flush ngay”
+### Misconception 7 — "`transferTo` guarantees immediate flushing"
 
-Không có bảo đảm chung như vậy trong hợp đồng của phương thức. Khi cần gửi dữ liệu đệm đi ngay, caller hoặc owner nên quyết định `flush()` dựa trên writer thực tế.
+There is no such general guarantee in the method's contract. When buffered data must be pushed immediately, the caller or owner should decide on `flush()` based on the actual writer.
 
-### Hiểu lầm 8 — “Có lỗi thì chưa ký tự nào được chuyển”
+### Misconception 8 — "On error, zero characters were transferred"
 
-Sai. Việc đọc/ghi có thể đã tiến hành một phần trước khi ném `IOException`. Không có rollback hoặc cơ chế atomic commit mặc định.
+False. Reading/writing may have progressed partially before throwing `IOException`. There is no default rollback or atomic commit mechanism.
 
-### Hiểu lầm 9 — “Đóng nhiều wrapper độc lập trên cùng một stream là vô hại”
+### Misconception 9 — "Closing multiple independent wrappers over the same stream is harmless"
 
-Không nên giả định. Đóng wrapper thường lan xuống stream nền. Nếu nhiều thành phần cùng nghĩ mình sở hữu một stream, có thể đóng sớm hoặc đóng trùng, gây lỗi khó chẩn đoán. Hãy chỉ định một owner rõ ràng.
+Do not assume that. Closing a wrapper normally propagates to the underlying stream. If multiple components each believe they own one stream, premature or duplicate closing can happen, causing hard-to-diagnose failures. Assign one clear owner.
 
-### Hiểu lầm 10 — “`try (borrowedReader; borrowedWriter)` không sao vì biến là effectively final”
+### Misconception 10 — "`try (borrowedReader; borrowedWriter)` is fine because the variables are effectively final"
 
-Điều kiện effectively final chỉ là **điều kiện cú pháp**. `try-with-resources` sẽ gọi `close()` cả hai object. Nếu thuộc caller, việc tự đóng trong helper vẫn vi phạm hợp đồng ownership.
+Effectively final is only a **syntactic requirement**. `try-with-resources` will call `close()` on both objects. If owned by the caller, closing them inside the helper still violates the ownership contract.
 
-### Hiểu lầm 11 — “Mọi ký tự được đếm tương ứng với một byte”
+### Misconception 11 — "Every character counted corresponds to one byte"
 
-Sai. `Reader`/`Writer` xử lý ký tự; số `long` trả về không phải dung lượng byte của tệp. Số byte phụ thuộc encoding và nội dung.
+False. `Reader`/`Writer` handle characters; the returned `long` is not the file's byte size. Byte size depends on encoding and content.
 
-### Hiểu lầm 12 — “`try-with-resources` nuốt hết lỗi close”
+### Misconception 12 — "`try-with-resources` swallows close errors"
 
-Sai. Khi vừa có lỗi trong body vừa có lỗi close, các lỗi close có thể nằm trong danh sách suppressed của lỗi chính. Nếu không có lỗi trước, lỗi close có thể được ném trực tiếp.
+False. When both the body and close fail, close errors appear in the suppressed list of the primary error. If there was no prior error, the close error is thrown directly.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-**Câu 1.** `reader.transferTo(writer)` có tự đóng `reader` và `writer` không?
+**Question 1.** Does `reader.transferTo(writer)` automatically close `reader` and `writer`?
 
-**Đáp án:** Không. Việc đóng thuộc về chủ sở hữu các tài nguyên theo hợp đồng.
+**Answer:** No. Closing belongs to the resource owners per contract.
 
-**Câu 2.** Hàm `copy(Reader input, Writer output)` nhận hai tham số từ caller nên đóng những gì theo mặc định?
+**Question 2.** A function `copy(Reader input, Writer output)` receiving both arguments from the caller should close what by default?
 
-**Đáp án:** Thông thường **không đóng cả hai**, vì đó là tài nguyên mượn. Caller chịu trách nhiệm dọn dẹp, trừ khi hợp đồng API quy định chuyển ownership.
+**Answer:** Typically **close neither**, because they are borrowed resources. The caller handles cleanup unless the API contract specifies ownership transfer.
 
-**Câu 3.** Nếu một hàm tự dùng `Files.newBufferedReader` và `Files.newBufferedWriter`, cách xử lý thích hợp là gì?
+**Question 3.** If a function calls `Files.newBufferedReader` and `Files.newBufferedWriter` itself, what is the appropriate handling?
 
-**Đáp án:** Dùng `try-with-resources` quản lý cả hai, chuyển dữ liệu trong khối và đóng khi thoát.
+**Answer:** Use `try-with-resources` to manage both, transfer data inside the block, and close on exit.
 
-**Câu 4.** Trong `try (Reader a = ...; Writer b = ...)`, tài nguyên nào được đóng trước?
+**Question 4.** In `try (Reader a = ...; Writer b = ...)`, which resource closes first?
 
-**Đáp án:** `b` (writer) đóng trước `a` (reader), vì đóng ngược thứ tự khai báo.
+**Answer:** `b` (writer) closes before `a` (reader), because closing occurs in reverse declaration order.
 
-**Câu 5.** Tại sao `reader.read() == -1` sau khi transfer không chứng minh reader đã được đóng?
+**Question 5.** Why does `reader.read() == -1` after transfer not prove the reader is closed?
 
-**Đáp án:** `-1` biểu thị đã đến EOF. `transferTo` không gọi `close`, nên đây là hai trạng thái khác nhau.
+**Answer:** `-1` indicates EOF has been reached. `transferTo` does not call `close`, so these are two distinct states.
 
-**Câu 6.** `transferTo` trả `long` đếm byte hay ký tự?
+**Question 6.** Does `transferTo` return a `long` counting bytes or characters?
 
-**Đáp án:** **Ký tự** được Reader cung cấp; không phải số byte đầu ra sau mã hóa. Với ký tự bổ sung Unicode, số đơn vị UTF-16 cũng có thể khác số code point.
+**Answer:** **Characters** supplied by the Reader; not encoded output byte count. With supplementary Unicode characters, UTF-16 unit count can also differ from code point count.
 
-**Câu 7.** Nếu writer là `BufferedWriter` do caller sở hữu và caller muốn dùng tiếp, helper có nên tự đóng nó không?
+**Question 7.** If the writer is a caller-owned `BufferedWriter` and the caller wants to keep using it, should the helper close it?
 
-**Đáp án:** Không, trừ khi caller trao quyền đóng rõ ràng. Khi cần dữ liệu đệm được đẩy đi, caller quyết định `flush()` hoặc đóng lúc hoàn tất.
+**Answer:** No, unless the caller explicitly grants closing authority. When buffered data needs flushing, the caller decides `flush()` or closes when finished.
 
-**Câu 8.** Một wrapper `OutputStreamWriter` bọc `System.out` có nên đưa vào `try-with-resources` trong helper thông thường không?
+**Question 8.** Should an `OutputStreamWriter` wrapping `System.out` be put into `try-with-resources` in a normal helper?
 
-**Đáp án:** Thường không, vì `close()` wrapper có thể đóng `System.out` được các thành phần khác dùng chung.
+**Answer:** Usually no, because `close()` on the wrapper can close `System.out` shared by other components.
 
-**Câu 9.** Nếu `transferTo` lỗi giữa chừng, tệp đích có chắc không thay đổi không?
+**Question 9.** If `transferTo` fails mid-way, is the destination file guaranteed unchanged?
 
-**Đáp án:** Không. Có thể đã ghi một phần. Cần xử lý tài nguyên và chiến lược dữ liệu dở; muốn all-or-nothing thì phải thiết kế cơ chế bổ sung.
+**Answer:** No. Partial writes may have occurred. Handle resources and partial-data strategy; if all-or-nothing is required, design an additional mechanism.
 
-**Câu 10.** Nếu lỗi xảy ra trong body và khi đóng hai resource, lỗi close ở đâu?
+**Question 10.** If errors happen both in the body and while closing two resources, where do the close errors go?
 
-**Đáp án:** Lỗi body là primary exception; lỗi close được gắn trong `getSuppressed()` theo cơ chế của `try-with-resources`.
+**Answer:** The body error is the primary exception; close errors are attached in `getSuppressed()` via `try-with-resources`.
 
-## 14. Ghi nhớ cuối bài
+## 14. End-of-Lesson Takeaways
 
-1. **`Reader.transferTo(Writer)` (Java 10+) chỉ chuyển ký tự, không đóng Reader hay Writer.**
-2. Quyền sở hữu tài nguyên là **hợp đồng thiết kế**, không được Java tự động suy ra từ một lời gọi copy.
-3. **Ai mở thì thường người đó đóng**; helper nhận tài nguyên của caller thường **không đóng**.
-4. Với tài nguyên do mình sở hữu, dùng **`try-with-resources`** để bảo đảm đóng cả khi thành công, lỗi hoặc `return`.
-5. `try-with-resources` đóng tài nguyên **theo thứ tự ngược** và giữ thông tin lỗi đóng dưới dạng **suppressed exceptions** khi cần.
-6. EOF không đồng nghĩa đã đóng; `transferTo` không bảo đảm flush cho mọi writer.
-7. Chú ý wrapper và standard streams: đóng một wrapper có thể đóng luôn stream nền.
-8. Nếu copy có lỗi, dữ liệu đầu ra có thể đã được ghi một phần. `transferTo` không tự rollback.
+1. **`Reader.transferTo(Writer)` (Java 10+) transfers only characters; it does not close Reader or Writer.**
+2. Resource ownership is a **design contract**, not automatically inferred by Java from a copy call.
+3. **Whoever opens typically closes**; helpers receiving caller resources typically **do not close** them.
+4. For resources you own, use **`try-with-resources`** to guarantee closing on success, error, or `return`.
+5. `try-with-resources` closes resources **in reverse order** and retains close error details as **suppressed exceptions** when needed.
+6. EOF does not mean closed; `transferTo` does not guarantee flushing every writer.
+7. Mind wrappers and standard streams: closing a wrapper can close the underlying stream too.
+8. If copying fails, output data may have been partially written. `transferTo` does not auto-rollback.
 
-**Tài liệu tham khảo chính thức, còn áp dụng:**
+**Official reference documentation, still applicable:**
 - [Oracle Java SE 17 — `Reader.transferTo(Writer)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)).
-- [Oracle Java SE 17 — `Writer.flush()` và `close()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Writer.html).
+- [Oracle Java SE 17 — `Writer.flush()` and `close()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Writer.html).
 - [Java Language Specification 17, §14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3).
 - [Oracle Java SE 17 — `Files.newBufferedReader` / `newBufferedWriter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html).

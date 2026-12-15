@@ -1,48 +1,48 @@
-# `HttpRequest.BodyPublishers.ofInputStream` và cấp lại nguồn khi cần gửi lại trong Java 11
+# `HttpRequest.BodyPublishers.ofInputStream` and Supplying Fresh Sources on Resend in Java 11
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi ứng dụng Java gửi dữ liệu lớn qua HTTP, chẳng hạn tệp log, tài liệu hoặc dữ liệu xuất từ hệ thống, việc chuyển toàn bộ nội dung thành `byte[]` trước khi gửi có thể tốn bộ nhớ. Java 11 hỗ trợ **đọc request body theo luồng** thông qua:
+When a Java application sends large data over HTTP—such as log files, documents, or system exports—converting the entire content into a `byte[]` beforehand can consume excessive memory. Java 11 supports **streaming the request body** via:
 
 ```java
 HttpRequest.BodyPublishers.ofInputStream(
         Supplier<? extends InputStream> streamSupplier)
 ```
 
-Điểm khác biệt quan trọng: API này nhận **`Supplier<InputStream>`**, không phải một `InputStream` duy nhất. Khi cần phát lại body, chẳng hạn một request được gửi lại, `BodyPublisher` có thể được đăng ký (subscribe) lần nữa và phải tạo ra **cùng dữ liệu** từ đầu. Một stream đã đọc hết sẽ không đáp ứng yêu cầu đó.
+Key distinction: this API takes a **`Supplier<InputStream>`**, not a single `InputStream`. When the body must be replayed—for example, when a request is re-sent—the `BodyPublisher` can be subscribed to again and must produce **the exact same data** from the beginning. An already-consumed stream will not satisfy that requirement.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `ofInputStream` hoạt động với `BodyPublisher` và `Flow.Subscriber` như thế nào.
-2. Viết supplier tạo **stream mới**, đọc từ đầu trong mỗi lần gọi.
-3. Phân biệt một nguồn **có khả năng phát lại (repeatable)** với nguồn dùng một lần.
-4. Chọn đúng `ofInputStream`, `ofFile`, `ofByteArray` hoặc `ofString` theo khối lượng dữ liệu.
-5. Xử lý các vấn đề khi gửi lại: nguồn thay đổi, I/O failure, unknown content length, authentication/redirect, timeout, retry và HTTP idempotency.
-6. Kiểm tra tính đúng đắn bằng chương trình Java 11 tự chạy, không cần truy cập Internet.
+1. Explain how `ofInputStream` works with `BodyPublisher` and `Flow.Subscriber`.
+2. Write a supplier that creates a **fresh stream**, reading from the start on each invocation.
+3. Distinguish a **repeatable** source from a single-use source.
+4. Choose properly among `ofInputStream`, `ofFile`, `ofByteArray`, or `ofString` based on data volume.
+5. Handle resend issues: mutating sources, I/O failures, unknown content length, authentication/redirects, timeouts, retries, and HTTP idempotency.
+6. Verify correctness with a self-contained Java 11 program requiring no Internet access.
 
-Các API được trình bày có trên **Java 11** và vẫn được hỗ trợ trên các JDK hiện đại. Không dựa vào phương thức chỉ có ở JDK mới hoặc hành vi không được tài liệu API bảo đảm.
+The APIs presented exist in **Java 11** and remain supported on modern JDKs. Do not rely on methods available only in newer JDKs or behaviors not guaranteed by the API documentation.
 
-## 2. Phân biệt request body và response body
+## 2. Distinguishing Request Body and Response Body
 
-Trong `java.net.http` có hai API tên gần giống nhưng dùng ở **hai chiều khác nhau**:
+In `java.net.http`, two similarly named APIs operate in **opposite directions**:
 
-| API | Chiều dữ liệu | Vai trò |
+| API | Data direction | Role |
 | --- | --- | --- |
-| `HttpRequest.BodyPublishers.ofInputStream(supplier)` | **Gửi đi** | HTTP client đọc byte từ một `InputStream` do supplier cung cấp để tạo request body |
-| `HttpResponse.BodyHandlers.ofInputStream()` | **Nhận về** | HTTP client cung cấp một `InputStream` để caller đọc response body; caller phải tiêu thụ hoặc đóng stream |
-| `HttpResponse.BodySubscribers.ofInputStream()` | **Nhận về** | Mức API subscriber tương ứng với handler ở trên |
+| `HttpRequest.BodyPublishers.ofInputStream(supplier)` | **Outbound** | The HTTP client reads bytes from an `InputStream` supplied by `supplier` to build the request body |
+| `HttpResponse.BodyHandlers.ofInputStream()` | **Inbound** | The HTTP client provides an `InputStream` for the caller to read the response body; the caller must consume or close the stream |
+| `HttpResponse.BodySubscribers.ofInputStream()` | **Inbound** | The subscriber-level API corresponding to the handler above |
 
-Bài này tập trung vào **request body**, cụ thể là `HttpRequest.BodyPublishers.ofInputStream`.
+This lesson focuses on the **request body**, specifically `HttpRequest.BodyPublishers.ofInputStream`.
 
-`HttpRequest.BodyPublisher` là một `Flow.Publisher<ByteBuffer>`; khi gửi request, HTTP client đăng ký subscriber để lấy dãy byte được phát ra. Tài liệu `BodyPublisher` Java 11 quy định: **nếu cần gửi lại request body vì bất kỳ lý do gì, một subscription mới sẽ được tạo và được kỳ vọng cung cấp cùng dữ liệu như trước**.
+`HttpRequest.BodyPublisher` is a `Flow.Publisher<ByteBuffer>`; when sending a request, the HTTP client registers a subscriber to pull emitted bytes. The Java 11 `BodyPublisher` documentation states: **if the request body needs to be re-sent for any reason, a new subscription is created and expected to supply the same data as before**.
 
-`ofInputStream` không buffer toàn bộ request body; vì vậy nó nhận **supplier của các input stream đã mở** để có thể chuẩn bị lại dữ liệu khi cần.
+`ofInputStream` does not buffer the entire request body; therefore it takes a **supplier of open input streams** so it can prepare the data again when necessary.
 
-## 3. Vì sao không truyền một `InputStream` duy nhất?
+## 3. Why Not Pass a Single `InputStream`?
 
-Một `InputStream` có **trạng thái con trỏ đọc**. Sau khi đọc đến EOF, nó không tự quay về đầu; có loại stream hỗ trợ `mark/reset` nhưng không phải mọi stream đều hỗ trợ, và việc reset không giải quyết được mọi tình huống đóng/cancel/retry.
+An `InputStream` maintains a **read cursor state**. After reading to EOF, it does not rewind automatically; some stream types support `mark/reset`, yet not all streams do, and resetting does not cover every close/cancel/retry scenario.
 
-**Sai về thiết kế nguồn phát lại:**
+**Flawed replayable source design:**
 
 ```java
 InputStream once = Files.newInputStream(path);
@@ -51,11 +51,11 @@ HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofInputStream(() -> once);
 ```
 
-Đây là **trích đoạn minh họa anti-pattern**, cần import `java.io.InputStream`, `java.nio.file.Files`, `java.nio.file.Path` và `java.net.http.HttpRequest`; `path` là đường dẫn đã được chuẩn bị trước đó.
+This is an **illustrative anti-pattern snippet**, requiring imports for `java.io.InputStream`, `java.nio.file.Files`, `java.nio.file.Path`, and `java.net.http.HttpRequest`; `path` is a previously prepared path.
 
-Vấn đề: mọi lần supplier được gọi đều trả về **cùng object stream**. Lần phát đầu có thể đã tiêu thụ hoặc đóng nó; lần phát thứ hai sẽ bắt đầu sai vị trí, không có dữ liệu hoặc thất bại. Không có bảo đảm một request sẽ chỉ có một subscription. Việc cache stream vào field rồi dùng lại có cùng lỗi.
+Problem: every invocation of the supplier returns **the same stream object**. The first transmission may have consumed or closed it; the second attempt will start at the wrong position, have no data, or fail. There is no guarantee that a request will only ever have one subscription. Caching a stream in a field and returning it has the exact same flaw.
 
-**Đúng hơn với tệp có thể mở lại:**
+**Better approach for a reopenable file:**
 
 ```java
 Supplier<InputStream> source = () -> {
@@ -70,50 +70,50 @@ HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofInputStream(source);
 ```
 
-Đây là **trích đoạn Java 11** cần các import `java.io.IOException`, `java.io.InputStream`, `java.io.UncheckedIOException`, `java.nio.file.Files`, `java.net.http.HttpRequest` và `java.util.function.Supplier`.
+This is a **Java 11 snippet** requiring imports for `java.io.IOException`, `java.io.InputStream`, `java.io.UncheckedIOException`, `java.nio.file.Files`, `java.net.http.HttpRequest`, and `java.util.function.Supplier`.
 
-Mỗi lần supplier thực thi, nó mở một **`InputStream` riêng** tại đầu tệp. Nếu không mở được, lỗi sẽ được biểu diễn thành `UncheckedIOException` vì `Supplier.get()` không có khai báo `throws IOException`. Thất bại có thể được báo lúc HTTP client thực sự lấy body, **không nhất thiết ngay lúc xây dựng request**.
+Each time the supplier runs, it opens a **separate `InputStream`** at the start of the file. If opening fails, the error is wrapped in `UncheckedIOException` because `Supplier.get()` does not declare `throws IOException`. Failures may be reported when the HTTP client actually reads the body, **not necessarily when building the request**.
 
-**Cảnh báo:** mở lại cùng `Path` chưa bảo đảm các byte giống nhau nếu tệp bị sửa hoặc thay thế giữa hai lần mở. Vấn đề **tính bất biến nguồn** được giải thích ở mục tiếp theo.
+**Warning:** reopening the same `Path` does not guarantee identical bytes if the file was modified or replaced between opens. **Source immutability** is explained in the next section.
 
-## 4. Hợp đồng API và hành vi khi gửi lại
+## 4. API Contract and Behavior on Resend
 
-Tài liệu `HttpRequest.BodyPublishers.ofInputStream` Java 11 mô tả:
+The Java 11 `HttpRequest.BodyPublishers.ofInputStream` documentation states:
 
-- Publisher lấy dữ liệu từ `InputStream` mà supplier cung cấp.
-- Nội dung **không được buffer** toàn bộ chỉ nhằm phục vụ việc phát lại.
-- Supplier tồn tại để **có nguồn mới nếu request body phải gửi lại**.
-- Supplier **có thể trả `null` ở lần thử tiếp theo**, nhưng khi đó **request thất bại**; không nên dùng `null` trong workflow mong đợi retry thành công.
-- `BodyPublisher` có thể nhận **subscription mới** khi cần gửi lại, và subscription mới được kỳ vọng phát ra **cùng chuỗi byte**.
+- The publisher reads data from the `InputStream` supplied by the supplier.
+- Content **is not buffered** entirely solely to support resending.
+- The supplier exists to **obtain a fresh source if the request body must be sent again**.
+- The supplier **may return `null` on a subsequent attempt**, in which case **the request fails**; do not return `null` in workflows expecting retries to succeed.
+- `BodyPublisher` may receive a **new subscription** when resending is required, and the new subscription is expected to emit **the same sequence of bytes**.
 
-Dịch ra yêu cầu triển khai:
+Translating this into implementation requirements:
 
-1. **Mỗi lần gọi `get()` phải cho một stream có thể đọc được từ đầu**, không phải đã tiêu thụ.
-2. **Nội dung mỗi lần phát phải tương đương byte-for-byte** nếu đang phát lại *cùng request body*.
-3. Supplier không được phụ thuộc vào iterator, socket hay request stream một lần đã hết; nếu không tạo lại được nguồn, phải thiết kế lại.
-4. Supplier nên đơn giản, không có tác dụng phụ nghiệp vụ như ghi nhận thanh toán hay tăng số lần xử lý bản ghi.
-5. Tên tệp/nguồn phải tiếp tục tồn tại cho đến khi các attempt cần thiết kết thúc; không xóa file ngay sau `build()` hay sau khi bắt đầu `sendAsync()`.
-6. Không giả định supplier được gọi **đúng một lần**, **luôn hai lần** hoặc **tự động retry trong mọi lỗi**; số lần gọi phụ thuộc quá trình gửi, điều kiện HTTP và implementation.
+1. **Every call to `get()` must return a stream readable from the beginning**, not an already-consumed one.
+2. **Content across emissions must be byte-for-byte equivalent** when replaying the *same request body*.
+3. The supplier must not depend on an exhausted single-use iterator, socket, or request stream; if the source cannot be recreated, redesign the flow.
+4. The supplier should be simple and free of business side effects such as recording a payment or incrementing a processed record counter.
+5. The filename/source must continue to exist until all needed attempts finish; do not delete the file right after `build()` or immediately after starting `sendAsync()`.
+6. Do not assume the supplier is called **exactly once**, **always twice**, or **automatically retried on every error**; invocation count depends on transmission progress, HTTP conditions, and the implementation.
 
-**Điểm rất quan trọng:** việc publisher có khả năng tạo lại body **không phải** cam kết HTTP client sẽ tự động phát lại mọi request, hay ứng dụng nên retry mọi POST. Khả năng lặp lại body và **chính sách gửi lại request ở tầng nghiệp vụ** là hai trách nhiệm riêng.
+**Crucial point:** a publisher's ability to regenerate a body **is not** a guarantee that the HTTP client will automatically resend every request, nor that the application should retry every POST. Body replayability and **business-level retry policy** are two separate responsibilities.
 
-## 5. Khi nào cần nguồn phát lại?
+## 5. When Is a Replayable Source Needed?
 
-Một request body có thể cần được phát lại trong nhiều kịch bản:
+A request body may need to be emitted again in several scenarios:
 
-- **Authentication challenge**: việc trao đổi xác thực có thể yêu cầu gửi lại request, tùy cơ chế và cấu hình client.
-- **Redirect giữ nguyên method/body**: một số dạng chuyển hướng theo HTTP (chẳng hạn 307/308 khi được client xử lý theo policy) yêu cầu giữ nguyên nội dung body. Không mặc định mọi mã 3xx đều phát lại POST nguyên vẹn; redirect còn phụ thuộc chính sách `HttpClient.Redirect` và đặc tả HTTP.
-- **Lỗi kết nối và khôi phục**: có những tình huống network hoặc connection reuse khiến client cần thử lại theo chính sách của implementation, nhưng không có bảo đảm mọi lỗi đều được retry.
-- **Ứng dụng chủ động gửi lại**: code có retry/backoff có thể gửi lại cùng `HttpRequest` hoặc tạo request tương đương; BodyPublisher cần có nguồn nguyên vẹn cho mỗi lần gửi.
-- **Kiểm thử repeatability**: dù môi trường hiện tại luôn chỉ gửi một lần, thư viện và pipeline có thể thay đổi; supplier tốt không dựa vào giả định chỉ có một lần đăng ký.
+- **Authentication challenges**: an authentication handshake may require resending the request, depending on the mechanism and client configuration.
+- **Redirects preserving method/body**: some HTTP redirects (such as 307/308 when handled by the client per policy) require preserving the body content. Do not assume every 3xx status replays POST intact; redirects depend on `HttpClient.Redirect` policy and HTTP specifications.
+- **Connection errors and recovery**: network or connection-reuse situations can cause the client to retry per implementation policy, though there is no guarantee every failure is retried.
+- **Application-driven retries**: code implementing retry/backoff may resend the same `HttpRequest` or build an equivalent one; the `BodyPublisher` must have an intact source for each attempt.
+- **Testing repeatability**: even if the current environment always sends once, libraries and pipelines change; a well-written supplier never relies on a single-subscription assumption.
 
-**Không lạm dụng tự động retry:** một POST có side effect có thể đã được server xử lý dù client không nhận response vì mất kết nối. Khi gửi lại, server có thể xử lý **hai lần**. Cần thiết kế idempotency key phía server, nhận diện request trùng hoặc thỏa thuận giao thức tương ứng; `ofInputStream` không giải quyết tính idempotent.
+**Do not abuse automatic retries:** a POST with side effects may already have been processed by the server even if the client missed the response due to a dropped connection. Resending may cause the server to process it **twice**. Design server-side idempotency keys, duplicate-request detection, or corresponding protocol agreements; `ofInputStream` does not solve idempotency.
 
-## 6. Chương trình Java 11 đầy đủ: tạo hai stream độc lập từ cùng nguồn
+## 6. Complete Java 11 Program: Creating Two Independent Streams from the Same Source
 
-Chương trình này dùng `ByteArrayInputStream` cho dữ liệu thử nghiệm bất biến và mô phỏng việc xin nguồn nhiều lần. Nó tạo `HttpRequest` với `BodyPublishers.ofInputStream`, nhưng **không gửi request thực** để output không phụ thuộc mạng. Việc gọi trực tiếp supplier hai lần chứng minh thiết kế source repeatable, **không có nghĩa chương trình đã tạo hai HTTP subscription**.
+This program uses `ByteArrayInputStream` for immutable test data and simulates requesting the source multiple times. It builds an `HttpRequest` with `BodyPublishers.ofInputStream`, yet **sends no actual request** so output is network-independent. Calling the supplier twice directly proves the repeatable source design, **not that the program created two HTTP subscriptions**.
 
-Tạo tệp **`RepeatableInputStreamDemo.java`**:
+Create the file **`RepeatableInputStreamDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -163,14 +163,14 @@ public class RepeatableInputStreamDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 11**:
+Compile and run with **JDK 11**:
 
 ```bash
 javac --release 11 -encoding UTF-8 RepeatableInputStreamDemo.java
 java RepeatableInputStreamDemo
 ```
 
-**Kết quả chuẩn:**
+**Expected output:**
 
 ```text
 Method: POST
@@ -182,20 +182,20 @@ Remaining second: ata-123
 Supplier calls after get: 2
 ```
 
-Giải thích:
+Explanation:
 
-1. `newBuilder(...).POST(...).build()` chỉ tạo request; không gửi, vì vậy supplier chưa được gọi. Việc tạo `BodyPublisher` không đòi hỏi cấp dữ liệu ngay trong ví dụ này.
-2. Hai lần `freshSource.get()` tạo **hai `ByteArrayInputStream` khác nhau** trên cùng snapshot byte. `first != second` là `true`.
-3. Byte đầu là ký tự `d`, mã UTF-8/ASCII **100** ở cả hai stream.
-4. Đọc mỗi stream một byte làm con trỏ từng stream tiến lên độc lập; phần còn lại cùng là `ata-123`.
-5. Sau hai lần xin nguồn, bộ đếm `AtomicInteger` là **2**.
-6. `try-with-resources` đóng hai stream do **chính chương trình thử nghiệm mở trực tiếp**. Trong request thực, HTTP client là consumer của nguồn cấp cho `BodyPublisher`; test đường gửi, lỗi, cancel và resource cleanup theo runtime được dùng.
+1. `newBuilder(...).POST(...).build()` only constructs the request; without sending, the supplier has not been called yet. Creating `BodyPublisher` does not require supplying data immediately in this example.
+2. Two calls to `freshSource.get()` create **two distinct `ByteArrayInputStream` instances** over the same byte snapshot. `first != second` is `true`.
+3. The first byte is the letter `d`, UTF-8/ASCII code **100** in both streams.
+4. Reading one byte from each stream advances its cursor independently; the remaining bytes in both are `ata-123`.
+5. After two source requests, the `AtomicInteger` counter is **2**.
+6. `try-with-resources` closes the two streams opened **directly by the test program**. In a real request, the HTTP client is the consumer of the source supplied to `BodyPublisher`; test the send path, errors, cancellation, and resource cleanup according to the runtime used.
 
-**Vì sao dùng `AtomicInteger`?** Ví dụ này không cần concurrency, nhưng một supplier có thể được kích hoạt từ các tác vụ bất đồng bộ; counter thường nên thread-safe nếu dùng để quan sát số lần mở nguồn. **Đừng đưa counter vào logic nghiệp vụ** để trả “lần đầu nội dung này, lần sau nội dung khác”.
+**Why use `AtomicInteger`?** This example needs no concurrency, yet a supplier can be triggered from asynchronous tasks; counters should generally be thread-safe when observing source open counts. **Do not put a counter into business logic** to return "this content the first time, different content the next time".
 
-## 7. Mẫu Java 11 thực tế: stream file lớn và mở lại khi cần
+## 7. Practical Java 11 Pattern: Streaming a Large File and Reopening When Needed
 
-Với file có thể đọc lại, pattern sau không giữ toàn bộ file trong heap:
+For a re-readable file, the following pattern avoids holding the entire file on the heap:
 
 ```java
 static HttpRequest buildUpload(Path sourceFile, URI target) {
@@ -215,9 +215,9 @@ static HttpRequest buildUpload(Path sourceFile, URI target) {
 }
 ```
 
-Đây là **phương thức minh họa** bên trong một lớp; cần import `java.io.InputStream`, `java.io.IOException`, `java.io.UncheckedIOException`, `java.net.URI`, `java.net.http.HttpRequest`, `java.nio.file.Files`, `java.nio.file.Path`, `java.time.Duration` và `java.util.function.Supplier`.
+This is an **illustrative method** inside a class; it requires imports for `java.io.InputStream`, `java.io.IOException`, `java.io.UncheckedIOException`, `java.net.URI`, `java.net.http.HttpRequest`, `java.nio.file.Files`, `java.nio.file.Path`, `java.time.Duration`, and `java.util.function.Supplier`.
 
-Cách gọi trích đoạn:
+How to call the snippet:
 
 ```java
 HttpRequest upload = buildUpload(
@@ -228,69 +228,69 @@ HttpResponse<String> response = client.send(
         upload, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn này cần khai báo `client` kiểu `HttpClient`, import `HttpResponse` và xử lý `IOException`/`InterruptedException`; nó **không chạy được nếu không có endpoint thực**. `ofInputStream` cho phép luồng đọc byte dần thay vì gom hết tệp vào `byte[]`.
+This snippet requires a declared `client` of type `HttpClient`, import for `HttpResponse`, and handling of `IOException`/`InterruptedException`; it **cannot run without a real endpoint**. `ofInputStream` allows incremental byte streaming instead of gathering the entire file into a `byte[]`.
 
-**Bảo đảm cần bổ sung:** `sourceFile` phải đại diện cho dữ liệu **ổn định** trong suốt mọi attempt. Nếu một tiến trình khác sửa nội dung sau lần gửi đầu, lần mở thứ hai có thể phát dữ liệu khác. Để bảo toàn:
+**Additional guarantee required:** `sourceFile` must represent **stable** data across all attempts. If another process modifies its contents after the first send, the second open may emit different data. To preserve integrity:
 
-- Tạo snapshot bất biến trong vùng lưu trữ do ứng dụng quản lý, hạn chế thay đổi cho đến khi upload kết thúc.
-- Hoặc dùng nội dung đã chốt trong `byte[]` cho payload nhỏ.
-- Với dữ liệu quan trọng, có thể ghi checksum/version vào metadata và xác minh trước/sau việc xử lý; chỉ dùng checksum không tự động khóa dữ liệu tránh sửa trong lúc đọc.
-- Nếu file là tạm, chỉ xóa sau khi kết thúc **toàn bộ** workflow gửi/cancel/retry. Với `sendAsync`, không xóa ngay khi hàm trả `CompletableFuture`.
+- Create an immutable snapshot in application-managed storage, preventing modifications until the upload finishes.
+- Or use contents frozen in a `byte[]` for small payloads.
+- For critical data, record a checksum/version in metadata and verify before/after processing; checksums alone do not lock data against concurrent edits while reading.
+- If the file is temporary, delete it only after **the entire** send/cancel/retry workflow ends. With `sendAsync`, do not delete as soon as the method returns a `CompletableFuture`.
 
-Đừng kết luận từ việc `Files.newInputStream(path)` mở thành công rằng các byte trong hai lần mở chắc chắn giống nhau. Nếu dữ liệu cần snapshot tuyệt đối, phải chọn cơ chế lưu và sở hữu phù hợp, tính cả khả năng file bị thay thế hoặc xóa giữa hai attempt.
+Do not conclude from `Files.newInputStream(path)` opening successfully that the bytes across two opens are guaranteed identical. If data requires an absolute snapshot, choose an appropriate storage and ownership mechanism, accounting for the possibility of the file being replaced or deleted between attempts.
 
-## 8. `ofInputStream` và `ofFile` có gì khác?
+## 8. How Do `ofInputStream` and `ofFile` Differ?
 
-Đều là API hợp lệ trên **Java 11** và vẫn dùng được hiện nay:
+Both are valid APIs in **Java 11** and remain usable today:
 
-| API | Nguồn | Ưu điểm | Lưu ý |
+| API | Source | Advantages | Caveats |
 | --- | --- | --- | --- |
-| `BodyPublishers.ofInputStream(supplier)` | `InputStream` từ supplier | Linh hoạt với file, object storage, stream do ứng dụng xây dựng, nguồn có thể mở lại | Trách nhiệm đảm bảo **fresh stream** và **same bytes** khi cần replay; kích thước body có thể chưa biết |
-| `BodyPublishers.ofFile(path)` | `Path` của file | Ngắn gọn cho file có sẵn; tránh tự viết supplier mở file | File vẫn có thể đổi/xóa trong khi gửi; cần bảo đảm ổn định nguồn |
-| `BodyPublishers.ofByteArray(bytes)` | `byte[]` | Nguồn nhỏ và cố định, dễ lặp lại nếu ứng dụng không sửa mảng | Giữ toàn bộ byte trong heap |
-| `BodyPublishers.ofString(text, UTF_8)` | `String` | Tiện cho JSON/text nhỏ | Có bước mã hóa và dữ liệu trong bộ nhớ; charset phải đúng |
-| `BodyPublishers.fromPublisher(pub)` | Publisher do người dùng cung cấp | Tích hợp nguồn bất đồng bộ/Reactive Streams | Không mặc định replayable; publisher phải tuân thủ hợp đồng subscription và body |
+| `BodyPublishers.ofInputStream(supplier)` | `InputStream` from supplier | Flexible with files, object storage, app-constructed streams, reopenable sources | Caller is responsible for **fresh stream** and **same bytes** on replay; body size may be unknown |
+| `BodyPublishers.ofFile(path)` | File `Path` | Concise for existing files; avoids writing a file-opening supplier | File can still be modified/deleted during send; must ensure source stability |
+| `BodyPublishers.ofByteArray(bytes)` | `byte[]` | Small fixed source, easy to replay if app does not mutate array | Keeps all bytes on heap |
+| `BodyPublishers.ofString(text, UTF_8)` | `String` | Convenient for small JSON/text | Involves encoding and in-memory data; charset must be right |
+| `BodyPublishers.fromPublisher(pub)` | User-supplied publisher | Integrates async/Reactive Streams sources | Not replayable by default; publisher must obey subscription and body contracts |
 
-Nếu nguồn đơn giản chỉ là một file ổn định, `ofFile(path)` thường dễ đọc hơn. `ofInputStream` phù hợp khi **cách mở nguồn** cần tùy biến (snapshot lưu ở storage riêng, stream giải mã, tài liệu được tạo theo yêu cầu...) và có thể cung cấp nguồn tương đương cho mỗi lần thử.
+If the source is simply a stable file, `ofFile(path)` is usually more readable. `ofInputStream` fits when **how the source is opened** needs customization (snapshots in custom storage, decoding streams, on-demand generated documents, etc.) and can provide an equivalent source for each attempt.
 
-Đừng nhầm `BodyPublishers.ofInputStream` với `Files.readAllBytes` rồi `ofByteArray`. Cách thứ hai bắt buộc giữ tất cả byte trong bộ nhớ. Với file nhiều GB, nên xem xét gửi theo luồng, giới hạn kích thước, nguồn có thể mở lại và backpressure thay vì chỉ tối ưu việc xây dựng body.
+Do not confuse `BodyPublishers.ofInputStream` with `Files.readAllBytes` followed by `ofByteArray`. The latter forces all bytes into memory. For multi-GB files, consider streaming, size limits, reopenable sources, and backpressure instead of merely optimizing body construction.
 
-## 9. Độ dài body: không tự tính bằng `InputStream.available()`
+## 9. Body Length: Do Not Compute It with `InputStream.available()`
 
-`HttpRequest.BodyPublisher.contentLength()` trả:
+`HttpRequest.BodyPublisher.contentLength()` returns:
 
-- Một số dương nếu biết độ dài.
-- `0` nếu body rỗng.
-- Số âm nếu không biết độ dài trước khi phát.
+- A positive number if length is known.
+- `0` if the body is empty.
+- A negative number if length is unknown before emission.
 
-Publisher từ `ofInputStream` thường không biết trước số byte; API không yêu cầu đọc toàn bộ dữ liệu để tính length. **`InputStream.available()` không phải kích thước toàn bộ stream**: nó chỉ ước lượng số byte có thể đọc ngay mà không block theo hợp đồng của InputStream.
+A publisher from `ofInputStream` normally does not know the byte count beforehand; the API does not read all data upfront to compute length. **`InputStream.available()` is not the size of the whole stream**: it only estimates how many bytes can be read immediately without blocking per the `InputStream` contract.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Giao thức HTTP có cơ chế gửi request body khi chưa biết độ dài; cách truyền thực tế phụ thuộc phiên bản HTTP và JDK.
-- Một số server, proxy hoặc upload endpoint yêu cầu `Content-Length` xác định; cần kiểm thử với hệ thống đó.
-- **Không tự gắn `Content-Length` tùy ý** nếu không khớp dữ liệu phát ra. `HttpClient` quản lý nhiều header hạn chế; truyền length sai có thể làm request thất bại, treo hoặc gây lỗi giao thức.
-- Nếu endpoint bắt buộc độ dài được biết trước, cân nhắc `ofFile` cho nguồn file ổn định, `ofByteArray` cho payload nhỏ, hoặc triển khai `BodyPublisher` riêng có hợp đồng length chính xác và replayability phù hợp.
+- The HTTP protocol has mechanisms to send request bodies of unknown length; actual transmission details depend on the HTTP version and JDK.
+- Some servers, proxies, or upload endpoints require a known `Content-Length`; test against that system.
+- **Do not attach an arbitrary `Content-Length`** if it might not match emitted data. `HttpClient` manages several restricted headers; passing an incorrect length can fail the request, hang, or cause protocol errors.
+- If the endpoint mandates a known length upfront, consider `ofFile` for a stable file source, `ofByteArray` for small payloads, or implement a custom `BodyPublisher` with an exact length contract and proper replayability.
 
-Khi nguồn có độ dài thay đổi giữa các lần gửi, request bị phát lại có thể không còn tương đương. Vì vậy cần chốt payload và tránh sửa nguồn trong suốt chu kỳ gửi.
+When a source changes length between sends, a replayed request may no longer be equivalent. Therefore freeze the payload and avoid mutating the source throughout the send cycle.
 
-## 10. Chính sách retry, redirects và idempotency
+## 10. Retry Policy, Redirects, and Idempotency
 
-**Khả năng mở lại stream không đồng nghĩa một POST có thể retry an toàn.**
+**Being able to reopen a stream does not mean a POST can be safely retried.**
 
-Giả sử server đã nhận và tạo đơn hàng, nhưng kết nối bị rớt trước khi client đọc response. Client không thể kết luận chắc chắn server đã hay chưa xử lý request. Nếu gửi lại với cùng body mà server không có chống trùng, đơn hàng có thể được tạo hai lần.
+Suppose the server received and created an order, yet the connection dropped before the client read the response. The client cannot tell for sure whether the server processed the request or not. Resending the same body without server deduplication could create the order twice.
 
-Khi thiết kế:
+When designing:
 
-1. **Phân biệt retry transport và retry nghiệp vụ.** Transport có thể gửi lại do một số điều kiện HTTP/network; retry nghiệp vụ do ứng dụng quyết định.
-2. **Thiết kế idempotency ở phía nhận** nếu endpoint có side effect. Sử dụng khóa idempotency ổn định cho cùng thao tác và quy tắc deduplication trên server.
-3. **Giữ nguyên nội dung byte** cho mọi attempt của cùng một thao tác. Supplier tạo stream mới không được tự tạo dữ liệu khác giữa các lần gọi.
-4. **Không retry vô hạn**; có deadline, số attempt tối đa và backoff phù hợp. Tránh retry lỗi xác thực, kiểm tra input hoặc lỗi không thể phục hồi như một thao tác tự động.
-5. **Đánh giá redirect theo method/status.** HTTP 307/308 thường giữ method/body, nhưng xử lý thực tế phụ thuộc policy của client; không mặc định mọi redirect chuyển tiếp body.
-6. **Theo dõi số lần phát thật.** Đếm số lần mở stream chỉ là chỉ báo hoạt động supplier, không tự tương đương với số request server nhận.
-7. **Giữ trạng thái cancellation.** Khi request bị hủy, có thể đã có byte gửi đi; hủy future không thể đảo ngược một side effect ở server.
+1. **Distinguish transport retries from business retries.** Transport may resend under certain HTTP/network conditions; business retries are decided by the application.
+2. **Design idempotency on the receiving side** if the endpoint has side effects. Use a stable idempotency key for the same operation and server-side deduplication rules.
+3. **Keep byte content identical** across every attempt of the same operation. A supplier creating fresh streams must not generate different data across invocations.
+4. **Do not retry indefinitely**; have deadlines, max attempts, and appropriate backoff. Avoid blindly retrying authentication errors, input validation errors, or unrecoverable failures.
+5. **Evaluate redirects by method/status.** HTTP 307/308 normally preserve method/body, yet actual handling depends on client policy; do not assume all redirects forward bodies.
+6. **Track actual emission counts.** Counting stream opens only indicates supplier activity, not necessarily how many requests the server received.
+7. **Respect cancellation state.** When a request is canceled, bytes may already have been sent; canceling a future cannot undo a server-side side effect.
 
-### Ví dụ chính sách idempotency
+### Idempotency Policy Example
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(
@@ -302,33 +302,33 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là **trích đoạn**, `stableBusinessOperationId` là khóa ổn định đã được tạo cho **một nghiệp vụ** và `streamSupplier` là supplier phát lại cùng nội dung. `Idempotency-Key` không phải cơ chế mà `HttpClient` tự thực thi; **server phải chủ động hỗ trợ và xử lý chống trùng**. Đừng tự tạo khóa mới cho mỗi lần thử lại của cùng một nghiệp vụ.
+This is an **excerpt**, where `stableBusinessOperationId` is a stable key generated for **one business operation** and `streamSupplier` is a supplier replaying identical contents. `Idempotency-Key` is not something `HttpClient` enforces automatically; **the server must actively support and enforce deduplication**. Do not generate a new key on every retry of the same business operation.
 
-## 11. Quản lý lỗi, đóng nguồn và vòng đời bất đồng bộ
+## 11. Error Management, Resource Closing, and Async Lifecycle
 
-### 11.1. Khi mở stream thất bại
+### 11.1. When Opening a Stream Fails
 
-`Supplier.get()` không khai báo checked exception; khi `Files.newInputStream` ném `IOException`, có thể bọc bằng `UncheckedIOException` trong supplier để HTTP exchange thất bại có ý nghĩa. Đừng bắt lỗi rồi trả một stream rỗng: server có thể nhận payload rỗng và nhầm là dữ liệu hợp lệ.
+`Supplier.get()` does not declare checked exceptions; when `Files.newInputStream` throws `IOException`, you can wrap it in `UncheckedIOException` inside the supplier so the HTTP exchange fails meaningfully. Do not catch the error and return an empty stream: the server might receive an empty payload and mistake it for valid data.
 
-Nếu muốn **từ chối phát lại** do nguồn không thể cung cấp nữa, tài liệu cho phép supplier trả `null` ở các lần sau; việc đó làm request **fail**, không phải “đã gửi lại thành công với payload rỗng”. Với workflow yêu cầu retry thành công, vẫn nên trả stream thật hoặc thất bại có kiểm soát.
+If you want to **refuse a resend** because the source can no longer provide data, the Javadoc allows the supplier to return `null` on subsequent calls; doing so makes the request **fail**, rather than "succeeding with an empty payload". In workflows expecting retries to succeed, return a valid stream or fail in a controlled manner.
 
-### 11.2. Ai đóng các `InputStream` được supplier tạo?
+### 11.2. Who Closes the `InputStream`s Created by the Supplier?
 
-Stream do supplier đưa cho HTTP client để phát request body sẽ được sử dụng trong chu kỳ subscription. Tài nguyên cần được xử lý đúng cả khi thành công, lỗi, hủy hoặc retry. Không dùng cách “mở một stream từ trước, giữ lại rồi đóng thủ công ngay sau `sendAsync`”, vì có thể đóng nó trước khi client kịp đọc.
+A stream given by the supplier to the HTTP client to emit the request body is used over the subscription lifecycle. Resources must be handled properly on success, error, cancellation, or retry. Do not "open a stream upfront, keep a reference, and close it manually right after `sendAsync`", because you might close it before the client reads it.
 
-Nên:
+Best practices:
 
-- Cung cấp stream mới khi mỗi subscription cần nguồn.
-- Đọc tài liệu và kiểm thử lifecycle cho loại nguồn cụ thể, đặc biệt nếu stream do ứng dụng tự triển khai hoặc có phụ thuộc kết nối/tài nguyên bên ngoài.
-- Quản lý vòng đời nguồn theo *toàn bộ* request và mọi attempt, không theo thời điểm tạo `HttpRequest`.
-- Nếu triển khai một `BodyPublisher` tùy biến thay vì dùng `ofInputStream`, phải chịu trách nhiệm đóng/cancel tài nguyên đúng theo hợp đồng `Flow.Subscription`.
-- Không giả định `ByteArrayInputStream` cần được xử lý giống một socket hoặc stream file; loại tài nguyên quyết định mức độ cleanup phải kiểm tra.
+- Supply a fresh stream whenever a subscription needs a source.
+- Check documentation and test lifecycle behavior for your specific stream type, especially if custom-implemented or tied to external connections/resources.
+- Manage source lifecycle across the *entire* request and all attempts, not at `HttpRequest` build time.
+- If implementing a custom `BodyPublisher` instead of using `ofInputStream`, take responsibility for closing/canceling resources per the `Flow.Subscription` contract.
+- Do not assume a `ByteArrayInputStream` needs the same handling as a socket or file stream; resource type dictates what cleanup must be verified.
 
-### 11.3. Không nhầm hoàn thành future với việc chuẩn bị nguồn mới
+### 11.3. Do Not Confuse Future Creation with Preparing a New Source
 
-Với `sendAsync`, lời gọi trả `CompletableFuture` ngay, trong khi supplier có thể được thực thi sau đó khi body được tiêu thụ. Nếu ứng dụng xóa file hoặc thay đổi payload ngay sau khi nhận future, request có thể lỗi hoặc gửi dữ liệu không như dự kiến.
+With `sendAsync`, the call returns a `CompletableFuture` immediately, while the supplier may execute later when the body is consumed. If the application deletes the file or mutates the payload right after receiving the future, the request may fail or send unexpected data.
 
-Mẫu tổ chức:
+Organization pattern:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
@@ -342,109 +342,109 @@ future.whenComplete((response, error) -> {
     } else {
         System.out.println("HTTP status: " + response.statusCode());
     }
-    // Chỉ dọn snapshot khi chắc chắn mọi attempt/
-    // retry nghiệp vụ và consumer phụ thuộc đã kết thúc.
+    // Only clean up snapshot once sure all business attempts/retries
+    // and dependent consumers have finished.
 });
 ```
 
-Đây là **trích đoạn** cần import `CompletableFuture`, `HttpResponse`, `HttpClient` và khai báo `client/request`, không phải chương trình độc lập. Nếu workflow tiếp tục retry sau khi future đầu tiên hoàn tất lỗi, callback đó **chưa phải** thời điểm xóa snapshot dùng chung cho mọi attempt.
+This is an **excerpt** requiring imports for `CompletableFuture`, `HttpResponse`, `HttpClient` and declared `client`/`request`, not a standalone program. If the workflow continues retrying after the first future completes with an error, that callback is **not yet** the time to delete a snapshot shared across attempts.
 
-Trong ứng dụng thật cần quan sát timeout, giới hạn số upload song song, kích thước nguồn, đường truyền và lỗi từ server. Việc giữ snapshot trên ổ đĩa cũng cần cleanup cuối workflow thành công, thất bại hoặc hủy.
+In real applications, monitor timeouts, limit concurrent uploads, bound source size, track bandwidth, and handle server errors. Keeping snapshots on disk also requires cleanup at the end of successful, failed, or canceled workflows.
 
-## 12. Các nguồn một lần không thể “biến thành repeatable” chỉ bằng lambda
+## 12. One-Shot Sources Cannot Be Made "Repeatable" Just with a Lambda
 
-Ví dụ nguồn dùng một lần:
+Examples of single-use sources:
 
-- `System.in` hoặc stream từ socket nhận dữ liệu trực tiếp.
-- Stream của một giao dịch upload chỉ đọc một lần.
-- Một iterator/queue tiêu thụ dữ liệu không thể tua lại.
-- Dữ liệu được sinh có tính thời điểm, số ngẫu nhiên hoặc truy vấn luôn thay đổi.
-- Một stream đã được mở rồi đưa lại qua lambda `() -> existingStream`.
+- `System.in` or a stream from a socket receiving live data.
+- A one-time-read upload transaction stream.
+- An iterator/queue consuming data that cannot be rewound.
+- Data generated with timestamps, random numbers, or changing query results.
+- An already-opened stream wrapped via `() -> existingStream`.
 
-Lựa chọn thiết kế:
+Design options:
 
-- **Payload nhỏ:** chốt dữ liệu vào `byte[]` và dùng `ofByteArray`.
-- **Payload lớn:** spool vào một file/snapshot bất biến có giới hạn trên ổ đĩa, mở `InputStream` mới mỗi attempt.
-- **Nguồn có thể tái tạo:** xây lại stream từ cùng dữ liệu đầu vào bất biến, có kiểm tra nội dung và thời điểm.
-- **Không thể tái tạo:** thiết kế protocol/policy chấp nhận lỗi nếu cần phát lại, không hứa retry tự động. Có thể từ chối redirect/retry nếu chức năng không cho phép.
+- **Small payload:** freeze data into a `byte[]` and use `ofByteArray`.
+- **Large payload:** spool to a bounded, immutable file/snapshot on disk, opening a fresh `InputStream` per attempt.
+- **Reproducible source:** rebuild the stream from the same immutable input data, validating content and timing.
+- **Non-reproducible:** design protocol/policy to fail if replay is needed, rather than promising automatic retries. You may disallow redirects/retries where functionality forbids them.
 
-Một số trường hợp cần giữ nguyên bản ghi nhận sự kiện, định danh giao dịch hoặc metadata. Bất biến **theo byte** là điều kiện chặt hơn bất biến “nhìn giống nhau”: JSON sinh lại có thể đổi thứ tự trường, timestamp hoặc whitespace; với chữ ký/HMAC, nội dung byte phải được cố định theo đúng hợp đồng giao thức.
+Some cases require preserving exact event records, transaction IDs, or metadata. **Byte-level** immutability is stricter than "looking alike": regenerated JSON can change field order, timestamps, or whitespace; with signatures/HMACs, exact bytes must be fixed per protocol contract.
 
-## 13. Các lỗi phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Dùng `() -> sameInputStream` | Lần thứ hai nhận stream đã hết/đóng | Tạo stream mới từ đầu mỗi lần `get()` |
-| Tin rằng chỉ có một subscription | Lỗi khi HTTP client cần gửi lại | Supplier phải hoạt động lặp lại, không phụ thuộc số lần gọi |
-| Mở lại cùng file nhưng file đang bị thay đổi | Nội dung lần gửi lại khác lần trước | Chốt snapshot bất biến cho toàn workflow |
-| Trả `null` rồi tưởng đã upload body rỗng thành công | Request thất bại | Trả stream thật nếu mong retry thành công; báo lỗi khi không có nguồn |
-| Nuốt `IOException` rồi trả stream rỗng | Có thể gửi sai dữ liệu | Bọc lỗi thích hợp, fail rõ ràng |
-| Tin `available()` là tổng kích thước body | Gắn length không đúng | Dựa trên length đã biết từ nguồn/hợp đồng |
-| Thêm `Content-Length` tùy tiện | Mâu thuẫn với byte thực gửi | Dùng BodyPublisher có length chính xác hoặc cơ chế HTTP tự quản |
-| Nghĩ stream repeatable làm POST idempotent | Server có thể xử lý trùng nghiệp vụ | Dùng idempotency/deduplication phía server |
-| Dùng `readAllBytes` cho file khổng lồ chỉ để retry | Nguy cơ OOME | Dùng snapshot trên đĩa và stream theo khối |
-| Xóa file ngay sau `sendAsync` | Supplier mở nguồn thất bại khi body chưa được đọc | Dọn file sau khi hoàn tất mọi attempt |
-| Nhầm `BodyHandlers.ofInputStream` là API gửi request | Dùng sai chiều dữ liệu | `BodyPublishers.ofInputStream` để gửi |
-| Không test lỗi/cancel/redirect | Rò rỉ nguồn hoặc retry sai | Test các nhánh response, lỗi và vòng đời |
-| Tưởng HTTP client luôn retry mọi lỗi | Không dự đoán được kết quả thực | Thiết kế chính sách retry có điều kiện và quan sát thực tế |
+| Using `() -> sameInputStream` | Second attempt gets an exhausted/closed stream | Create a fresh stream from the start on every `get()` |
+| Assuming there is only one subscription | Fails when HTTP client needs to resend | Supplier must work repeatedly regardless of call count |
+| Reopening the same file while it is being modified | Replayed content differs from first send | Freeze an immutable snapshot for the whole workflow |
+| Returning `null` thinking an empty body succeeded | Request fails | Return a real stream if retry should succeed; fail cleanly when unavailable |
+| Swallowing `IOException` and returning an empty stream | Risks sending wrong data | Wrap errors properly, fail explicitly |
+| Treating `available()` as total body size | Attaches wrong length | Rely on known length from source/contract |
+| Adding arbitrary `Content-Length` | Conflicts with actual emitted bytes | Use a `BodyPublisher` with exact length or HTTP-managed framing |
+| Thinking a repeatable stream makes POST idempotent | Server can process duplicate business operations | Use server-side idempotency/deduplication |
+| Using `readAllBytes` on huge files just to retry | OOME risk | Use disk snapshots and stream in chunks |
+| Deleting file right after `sendAsync` | Supplier fails to open source before body is read | Clean up file after all attempts finish |
+| Confusing `BodyHandlers.ofInputStream` as a request-sending API | Wrong data direction | `BodyPublishers.ofInputStream` to send |
+| Not testing errors/cancel/redirects | Resource leaks or broken retries | Test response, error, and lifecycle branches |
+| Assuming HTTP client always retries all errors | Unpredictable real-world results | Design conditional retry policies and observe actual behavior |
 
-## 14. Kiểm thử repeatability và điều kiện production
+## 14. Testing Repeatability and Production Conditions
 
-Một bộ kiểm thử tốt cho `ofInputStream` gồm:
+A good test suite for `ofInputStream` covers:
 
-1. **Hai lần xin nguồn** trả hai object stream độc lập và cùng chuỗi byte khi đọc từ đầu.
-2. **Nguồn rỗng** được phát đúng như một body 0 byte, không nhầm với trả `null`.
-3. **Nguồn lớn** được gửi theo luồng mà không giữ toàn bộ trong heap.
-4. **Lỗi mở file** làm request fail rõ, không chuyển thành dữ liệu rỗng.
-5. **File thay đổi/xóa** sau attempt đầu: ứng dụng có bảo đảm snapshot hay xử lý lỗi phù hợp.
-6. **Redirect/authentication** trên server thử nghiệm: xem body có được yêu cầu lại khi điều kiện giao thức cho phép.
-7. **Cancel/timeout** trong lúc đang đọc: tài nguyên và snapshot được xử lý theo workflow.
-8. **Retry ứng dụng**: số attempt có giới hạn, payload ổn định, idempotency key không đổi cho cùng nghiệp vụ.
-9. **Kết nối chậm/backpressure**: không chạy vô hạn, không giữ dữ liệu/stream không giới hạn.
-10. **Tích hợp endpoint thực**: kiểm tra server có chấp nhận body length chưa biết hay yêu cầu Content-Length và định dạng cụ thể.
+1. **Two source requests** return two independent stream objects and identical byte sequences when read from the start.
+2. **Empty source** emits cleanly as a 0-byte body, not confused with returning `null`.
+3. **Large source** streams without retaining the entire payload on the heap.
+4. **File open error** makes the request fail clearly, not silently turning into empty data.
+5. **File modified/deleted** after first attempt: verify application maintains snapshot or handles error appropriately.
+6. **Redirect/authentication** against a test server: verify whether body is re-requested under protocol conditions.
+7. **Cancel/timeout** mid-read: resources and snapshots are handled per workflow.
+8. **Application retry**: bounded attempts, stable payload, unchanged idempotency key for the same operation.
+9. **Slow connection/backpressure**: does not spin endlessly or buffer data/streams unboundedly.
+10. **Real endpoint integration**: verify whether server accepts unknown-length bodies or requires `Content-Length` and specific formats.
 
-Đừng kiểm thử bằng cách chỉ gọi `get()` hai lần rồi kết luận mọi redirect và error path đã đúng. Unit test như ví dụ độc lập xác nhận đặc tính nguồn; integration test với HTTP server kiểm chứng phần giao thức. Với dữ liệu nhạy cảm, đừng log toàn bộ request body hoặc token để debug.
+Do not test solely by calling `get()` twice and concluding every redirect and error path works. Unit tests like the standalone example verify source properties; integration tests against an HTTP server verify protocol behavior. For sensitive data, never log full request bodies or tokens for debugging.
 
-## 15. Bài luyện tập
+## 15. Practice Exercises
 
-**Bài 1.** Vì sao `ofInputStream(() -> Files.newInputStream(path))` với checked `IOException` không biên dịch ngay trong Java 11?
+**Exercise 1.** Why does `ofInputStream(() -> Files.newInputStream(path))` with checked `IOException` not compile directly in Java 11?
 
-**Đáp án:** `Supplier.get()` không khai báo `throws IOException`, trong khi `Files.newInputStream` có thể ném checked `IOException`. Cần `try/catch` trong lambda, bọc `UncheckedIOException` hoặc dùng phương án nguồn khác.
+**Answer:** `Supplier.get()` does not declare `throws IOException`, while `Files.newInputStream` can throw checked `IOException`. You need a `try/catch` inside the lambda wrapping in `UncheckedIOException`, or another source mechanism.
 
-**Bài 2.** Một supplier trả cùng `ByteArrayInputStream` đã được tiêu thụ trong lần gửi đầu. Lần thứ hai có thể gửi sai gì?
+**Exercise 2.** A supplier returns the same `ByteArrayInputStream` that was consumed during the first send. What can go wrong on the second attempt?
 
-**Đáp án:** Stream có thể đang ở EOF hoặc đã đóng; lần phát lại không được đảm bảo cung cấp cùng dữ liệu. Tạo **`new ByteArrayInputStream(snapshot)`** mỗi lần `get()`.
+**Answer:** The stream may be at EOF or closed; the replay is not guaranteed to supply the same data. Create **`new ByteArrayInputStream(snapshot)`** on every `get()`.
 
-**Bài 3.** Một file được mở lại ở mỗi attempt, nhưng tiến trình khác ghi thêm cuối file sau attempt đầu. Có bảo đảm body tương đương không?
+**Exercise 3.** A file is reopened on each attempt, yet another process appends to the end of the file after the first attempt. Is an equivalent body guaranteed?
 
-**Đáp án:** Không. Mở lại cùng đường dẫn là tạo stream mới, **không** bảo đảm tính bất biến byte. Cần snapshot ổn định hoặc quy trình khóa/version phù hợp.
+**Answer:** No. Reopening the same path creates a new stream, **not** byte immutability. You need a stable snapshot or proper locking/versioning.
 
-**Bài 4.** Nếu supplier trả `null` khi HTTP client muốn gửi lại, đó là body rỗng thành công?
+**Exercise 4.** If the supplier returns `null` when the HTTP client wants to resend, is that a successful empty body?
 
-**Đáp án:** Không. Theo Javadoc, request **thất bại** khi supplier không cung cấp stream trong attempt tiếp theo.
+**Answer:** No. Per the Javadoc, the request **fails** when the supplier fails to provide a stream on a subsequent attempt.
 
-**Bài 5.** Một POST được client retry cùng byte và cùng idempotency key nhưng server bỏ qua kiểm tra idempotency. Có chắc chắn chỉ tạo một bản ghi?
+**Exercise 5.** A POST is retried by the client with identical bytes and the same idempotency key, yet the server ignores idempotency checking. Is creating only one record guaranteed?
 
-**Đáp án:** Không. Hỗ trợ idempotency phải tồn tại và được thực thi phía server; chỉ có một header không tự bảo vệ.
+**Answer:** No. Idempotency support must exist and be enforced on the server side; sending a header alone offers no protection.
 
-**Bài 6.** Nên dùng `ofInputStream` hay `ofByteArray` khi dữ liệu vài KB đã có sẵn trong một mảng byte bất biến?
+**Exercise 6.** Should you use `ofInputStream` or `ofByteArray` when a few KB of data are already in an immutable byte array?
 
-**Đáp án:** `ofByteArray` thường đơn giản hơn và dễ replay. `ofInputStream` cần thiết khi nguồn có tính streaming hoặc cách tạo nguồn tùy biến.
+**Answer:** `ofByteArray` is usually simpler and easy to replay. `ofInputStream` is needed when the source is streaming or requires custom source creation.
 
-## 16. Ghi nhớ và tài liệu chính thức
+## 16. Takeaways and Official Documentation
 
-- **`BodyPublishers.ofInputStream` nhận `Supplier<? extends InputStream>`** để có thể xin nguồn mới; nó **không buffer toàn bộ body** phục vụ gửi lại.
-- Khi request body cần được gửi lại, `BodyPublisher` có thể có **subscription mới** và phải phát **cùng byte**.
-- Supplier tốt cấp **stream mới, đọc từ đầu**; không trả cùng một stream đã tiêu thụ hoặc đóng.
-- **Mở stream lại không đồng nghĩa giữ nguyên dữ liệu:** với file hoặc nguồn thay đổi, cần snapshot bất biến.
-- **Replayable không đồng nghĩa idempotent.** Retry request có side effect cần chính sách nghiệp vụ và server hỗ trợ chống trùng.
-- Không xem `InputStream.available()` là độ dài toàn bộ body; không gắn Content-Length sai.
-- Đây là API Java 11 tiếp tục phù hợp trên JDK hiện đại. Chọn `ofFile`, `ofByteArray` hoặc `ofString` nếu nguồn dữ liệu làm những API đó đơn giản và an toàn hơn.
+- **`BodyPublishers.ofInputStream` takes a `Supplier<? extends InputStream>`** to request fresh sources; it **does not buffer the entire body** for resending.
+- When a request body needs to be sent again, the `BodyPublisher` may receive a **new subscription** and must emit the **same bytes**.
+- A good supplier provides a **fresh stream reading from the beginning**; never return the same consumed or closed stream.
+- **Reopening a stream does not mean preserving data:** for files or mutable sources, use an immutable snapshot.
+- **Replayable does not mean idempotent.** Retrying requests with side effects requires business policies and server-side deduplication.
+- Do not treat `InputStream.available()` as total body length; do not attach a wrong `Content-Length`.
+- This is a Java 11 API that remains appropriate on modern JDKs. Choose `ofFile`, `ofByteArray`, or `ofString` if the data source makes those APIs simpler and safer.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [`HttpRequest.BodyPublishers` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — `ofInputStream`, `ofFile`, `ofByteArray`, `ofString`.
-- [`HttpRequest.BodyPublisher` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html) — subscription khi cần gửi lại, kỳ vọng cùng body.
-- [`HttpRequest` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html) — xây dựng request và body publisher.
-- [`InputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html) — đọc, EOF, available, readAllBytes.
-- [`HttpRequest.BodyPublishers` — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — đối chiếu API vẫn được hỗ trợ trên JDK hiện đại.
+- [`HttpRequest.BodyPublisher` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html) — subscriptions on resend, expectation of identical body.
+- [`HttpRequest` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html) — building requests and body publishers.
+- [`InputStream` — Java SE 11](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html) — reading, EOF, available, readAllBytes.
+- [`HttpRequest.BodyPublishers` — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html) — verifying the API remains supported on modern JDKs.

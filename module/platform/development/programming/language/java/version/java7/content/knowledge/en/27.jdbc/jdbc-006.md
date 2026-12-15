@@ -1,10 +1,10 @@
-# Java 7 — JDBC: Network timeout và quyền sở hữu executor
+# Java 7 — JDBC: Network Timeout and Executor Ownership
 
-## 1. Vấn đề: một kết nối JDBC có thể chờ phản hồi quá lâu
+## 1. Problem: A JDBC Connection Can Wait Too Long for a Response
 
-Trong ứng dụng Java kết nối database qua JDBC, một câu truy vấn có thể chậm vì SQL hoặc lock; nhưng còn một tình huống khác nguy hiểm: **driver đã gửi yêu cầu tới database mà không nhận được phản hồi** do sự cố mạng, thiết bị trung gian hoặc máy chủ không thể liên lạc. Thread gọi JDBC có thể chờ rất lâu ở một network operation.
+In a Java application connecting to a database via JDBC, a query can be slow because of SQL or locks; however, there is another dangerous situation: **the driver has sent a request to the database and receives no response** due to a network outage, middlebox failure, or unreachable server. The thread calling JDBC may block for a very long time on a network operation.
 
-Từ JDBC 4.1 (API có từ Java 7), `java.sql.Connection` có hai phương thức:
+Since JDBC 4.1 (an API present since Java 7), `java.sql.Connection` has two methods:
 
 ```java
 void setNetworkTimeout(Executor executor, int milliseconds)
@@ -13,152 +13,152 @@ void setNetworkTimeout(Executor executor, int milliseconds)
 int getNetworkTimeout() throws SQLException;
 ```
 
-Đây là **chữ ký API**, không phải một chương trình độc lập. `setNetworkTimeout` yêu cầu một `Executor` và một **ngưỡng tính bằng mili-giây**. Khi driver xác định ngưỡng bị vượt, JDBC quy định connection bị đánh dấu **closed**, tài nguyên liên quan được giải phóng và lần chờ phát sinh `SQLException`. Cơ chế này nghiêm trọng hơn timeout của một SQL statement thông thường.
+These are **API signatures**, not a standalone program. `setNetworkTimeout` requires an `Executor` and a **threshold in milliseconds**. When the driver determines the threshold is exceeded, JDBC specifies that the connection is marked **closed**, associated resources are released, and the waiting call throws `SQLException`. This mechanism is more drastic than an ordinary SQL statement timeout.
 
-Đề bài “Network timeout và quyền sở hữu executor” có **hai phần không thể tách rời**:
+The topic "Network Timeout and Executor Ownership" has **two inseparable parts**:
 
-1. Đặt network timeout với đúng mục đích, đơn vị, mức ưu tiên so với query/transaction timeout và hành vi khi hết hạn.
-2. Xác định **ai tạo, ai cho mượn, ai được phép shutdown Executor**, vì một executor bị shutdown quá sớm có thể không đáp ứng được công việc bất đồng bộ do driver cần.
+1. Setting the network timeout with the right purpose, unit, precedence relative to query/transaction timeouts, and expiration behavior.
+2. Determining **who creates, who lends, and who is allowed to shut down the Executor**, because an executor shut down too early cannot handle asynchronous work needed by the driver.
 
-Bài học hướng tới Java 17+, dùng các API vẫn được hỗ trợ. Không dùng cách quản lý tài nguyên đã lỗi thời và không giả định mọi JDBC driver đều thực hiện timeout giống hệt nhau.
+This lesson targets Java 17+, using APIs that remain supported. It avoids obsolete resource management practices and does not assume all JDBC drivers implement timeouts identically.
 
-### 1.1. Một ví dụ dễ hiểu
+### 1.1. A Simple Example
 
-Giả sử một request nghiệp vụ chạy câu SELECT. Thông thường:
+Suppose a business request runs a SELECT statement. Normally:
 
 ```text
 Application thread                      Database
       |                                    |
       |--- send SQL request -------------->|
-      |                                    | xử lý SQL
+      |                                    | process SQL
       |<------------- result --------------|
-      | trả kết quả cho caller              |
+      | return result to caller            |
 ```
 
-Nhưng nếu mạng không truyền phản hồi:
+But if the network drops the response:
 
 ```text
-Application thread                  Mạng / Database
+Application thread                  Network / Database
       |                                    |
       |--- send request ------------------>|
-      |                                    X mất đường phản hồi
-      | [chờ phản hồi từ network I/O]      |
+      |                                    X response path lost
+      | [waiting on network I/O response]  |
       |        ...
-      |    network timeout được driver xác định
+      |    network timeout detected by driver
       |             |
       v             v
-  SQLException, connection bị đánh dấu closed
-  -> không tiếp tục dùng connection đó cho truy vấn khác
+  SQLException, connection marked closed
+  -> do not reuse this connection for another query
 ```
 
-`setNetworkTimeout` được tài liệu JDBC thiết kế cho những tình huống **mất phản hồi hiếm nhưng nghiêm trọng**, đặc biệt khi các socket reads có thể bị treo trong thời gian dài. Nó **không phải** cách thay mọi loại timeout của ứng dụng.
+`setNetworkTimeout` is designed in the JDBC specification for **rare but severe unresponsive situations**, especially when socket reads can hang for long periods. It is **not** a replacement for all kinds of application timeouts.
 
-## 2. Tại sao có đối số Executor?
+## 2. Why Is There an Executor Argument?
 
-Chữ ký:
+Signature:
 
 ```java
 connection.setNetworkTimeout(executor, 15_000);
 ```
 
-gồm:
+consists of:
 
-- `connection`: JDBC `Connection` đã tồn tại và còn mở.
-- `executor`: đối tượng thực thi các `Runnable` theo cơ chế do Java/driver sử dụng.
-- `15_000`: ngưỡng **15.000 ms = 15 giây** cho phản hồi database request theo hợp đồng API.
+- `connection`: an existing, open JDBC `Connection`.
+- `executor`: an object executing `Runnable` tasks according to the mechanism used by Java/the driver.
+- `15_000`: threshold of **15,000 ms = 15 seconds** for a database request response per the API contract.
 
-`Executor` là một **giao diện** thuộc `java.util.concurrent`. Không có yêu cầu đối số phải là một đối tượng `Thread` hoặc phải tạo một executor mới mỗi lần gọi. Có thể đưa vào một `ExecutorService` sống đủ lâu, do tầng infrastructure/connection-pool manager quản lý.
+`Executor` is an **interface** in `java.util.concurrent`. There is no requirement that the argument be a `Thread` object or that a new executor be created per call. You can pass a long-lived `ExecutorService` managed by the infrastructure/connection-pool manager layer.
 
-JDBC driver có thể cần dùng executor để thực hiện những nhiệm vụ hỗ trợ timeout hoặc hủy/giải phóng kết nối. **Lịch chạy, số lần driver gọi executor và cơ chế nội bộ phụ thuộc implementation**. Ứng dụng chỉ nên dựa vào **hợp đồng JDBC công khai**, không đoán driver tạo chính xác một task vào thời điểm nào.
+The JDBC driver may need the executor to perform tasks supporting timeout handling or connection cancellation/release. **Scheduling, how many times the driver invokes the executor, and internal mechanisms are implementation-dependent**. Applications should rely only on the **public JDBC contract**, not guess exactly when a driver creates a task.
 
-### 2.1. Executor không có nghĩa query được chạy bất đồng bộ
+### 2.1. Executor Does Not Mean Queries Run Asynchronously
 
-`setNetworkTimeout(executor, ...)` **không** tự chuyển `statement.executeQuery()` sang thread của executor. Query vẫn được gọi bởi thread ứng dụng theo cách JDBC synchronous thông thường. Đối số executor được cung cấp để driver dùng khi cần thực thi công việc liên quan theo thiết kế của nó.
+`setNetworkTimeout(executor, ...)` does **not** automatically move `statement.executeQuery()` onto an executor thread. Queries are still invoked on the application thread in standard synchronous JDBC fashion. The executor argument is supplied for the driver to use when it needs to run related work per its design.
 
-Đừng hiểu `Executor` là “nơi mọi SQL được gửi tới”. Nếu cần gửi truy vấn bất đồng bộ, đó là mô hình concurrency ở tầng ứng dụng và phải quản lý timeout, cancellation, transaction context khác.
+Do not think of `Executor` as "where all SQL gets dispatched". If you need asynchronous query submission, that is an application-layer concurrency model requiring separate timeout, cancellation, and transaction-context management.
 
-### 2.2. Không dùng trực tiếp `Runnable::run` như một cách né quản lý thread
+### 2.2. Do Not Pass `Runnable::run` Directly to Bypass Thread Management
 
-Một `Executor` đồng bộ như:
+A synchronous `Executor` such as:
 
 ```java
 Executor inline = Runnable::run;
 ```
 
-là một implementation hợp lệ về mặt Java interface, nhưng nó chạy `Runnable` **ngay trong thread gọi execute**. Trong tình huống cần xử lý việc giải phóng/timeout mà thread gọi có thể đang bị block, inline executor có thể phá vỡ ý định điều phối độc lập. Nên dùng executor phù hợp driver và có khả năng thực hiện công việc **độc lập với thread JDBC đang chờ**; kiểm tra yêu cầu cụ thể của nhà cung cấp driver.
+is a valid implementation of the Java interface, but it runs the `Runnable` **directly on the calling thread**. In situations requiring timeout/release handling while the calling thread may be blocked, an inline executor can defeat the purpose of independent dispatch. Use an executor suitable for the driver that can run work **independently of the waiting JDBC thread**; check the driver vendor's specific requirements.
 
-### 2.3. Không truyền null
+### 2.3. Do Not Pass null
 
-`connection.setNetworkTimeout(null, 15_000)` không hợp lệ theo JDBC contract, có thể ném `SQLException`. Không “truyền null để driver tự chọn thread pool” nếu nhà cung cấp không có API riêng cho hành vi đó.
+`connection.setNetworkTimeout(null, 15_000)` is invalid under the JDBC contract and may throw `SQLException`. Do not "pass null to let the driver pick a thread pool" unless the vendor provides a dedicated API for that behavior.
 
-### 2.4. Không dùng chung một executor rồi để một module tự đóng
+### 2.4. Do Not Share an Executor and Let One Module Shut It Down
 
-Nếu service A, service B và connection pool cùng sử dụng một executor, một request bất kỳ không được `shutdown()` executor đó sau khi hoàn thành SQL của nó. Quyền dừng phải thuộc **owner của executor** — thường là application lifecycle component hoặc pool/infrastructure manager.
+If service A, service B, and the connection pool share an executor, an individual request must not call `shutdown()` on that executor after finishing its SQL. Stopping authority must belong to the **executor's owner** — typically an application lifecycle component or pool/infrastructure manager.
 
-## 3. Chính xác network timeout giới hạn điều gì?
+## 3. What Exactly Does Network Timeout Limit?
 
-Theo Javadoc Java SE 17, `setNetworkTimeout` đặt **khoảng thời gian tối đa mà Connection hoặc objects được tạo từ Connection chờ database trả lời cho một request**.
+Per the Java SE 17 Javadoc, `setNetworkTimeout` sets the **maximum period a Connection or objects created from the Connection will wait for the database to reply to any single request**.
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- Nó giới hạn **thời gian chờ phản hồi database request** theo cách driver áp dụng hợp đồng.
-- Nó **không** có nghĩa một API HTTP request với nhiều câu SQL phải hoàn tất trong một ngân sách tổng cộng đúng `milliseconds`.
-- Một lời gọi JDBC có thể tạo ra **nhiều trao đổi driver↔database** nội bộ. Java cho phép driver quyết định ngưỡng áp cho toàn lời gọi hoặc từng request con.
-- Việc gọi `setNetworkTimeout` **không thay đổi các request đã gửi và đang chờ trước đó**.
-- Nếu driver không có độ phân giải millisecond, theo tài liệu có thể **làm tròn lên đến giây gần nhất**.
-- Không phải mọi driver hỗ trợ method; `SQLFeatureNotSupportedException` là một khả năng chính thức.
-- Network timeout **0** nghĩa **không đặt giới hạn network timeout này**, không phải “timeout ngay lập tức”.
-- Giá trị âm là tham số không hợp lệ và JDBC API báo `SQLException`.
-- Timeout là cơ chế bảo vệ nghiêm trọng, nên đặt sao cho **các timeout thông thường thường có cơ hội tác động trước**.
+- It limits the **wait time for a database request reply** as the driver implements the contract.
+- It does **not** mean an HTTP API request with multiple SQL statements must finish within a total budget of exactly `milliseconds`.
+- A single JDBC call may generate **multiple internal driver↔database exchanges**. Java lets the driver decide whether the threshold applies to the whole call or each sub-request.
+- Calling `setNetworkTimeout` **does not alter requests already sent and waiting**.
+- If a driver lacks millisecond resolution, the spec states it may **round up to the nearest second**.
+- Not every driver supports the method; `SQLFeatureNotSupportedException` is an official possibility.
+- A network timeout of **0** means **no JDBC network timeout limit is set**, not "timeout immediately".
+- Negative values are invalid arguments and the JDBC API reports `SQLException`.
+- This timeout is a severe safeguard, so set it such that **normal timeouts usually have a chance to trigger first**.
 
-### 3.1. Giá trị hợp lệ
+### 3.1. Valid Value
 
 ```java
 connection.setNetworkTimeout(networkExecutor, 15_000);
 ```
 
-Đây là snippet trong một phương thức có `Connection connection` đã mở và `Executor networkExecutor` thuộc quyền quản lý của caller/infrastructure.
+This is a snippet in a method with an open `Connection connection` and an `Executor networkExecutor` managed by the caller/infrastructure.
 
-### 3.2. Đọc lại cấu hình
+### 3.2. Reading Back the Configuration
 
 ```java
 int networkMillis = connection.getNetworkTimeout();
 ```
 
-Giá trị trả về là **mili-giây**, không phải giây. `getNetworkTimeout()` có thể ném `SQLException` hoặc `SQLFeatureNotSupportedException` tùy driver/trạng thái connection. Không suy rằng getter chắc chắn trả lại con số bạn đặt trên mọi driver/implementation, vì có thể có chính sách làm tròn hoặc wrapper/pool can thiệp.
+The returned value is in **milliseconds**, not seconds. `getNetworkTimeout()` may throw `SQLException` or `SQLFeatureNotSupportedException` depending on the driver/connection state. Do not assume the getter will always return the exact number you passed on every driver/implementation, as rounding policies or wrappers/pools may intervene.
 
-### 3.3. Tắt riêng JDBC network timeout
+### 3.3. Disabling Only the JDBC Network Timeout
 
 ```java
 connection.setNetworkTimeout(networkExecutor, 0);
 ```
 
-Đây là việc **bỏ ngưỡng JDBC network timeout** ở connection tương ứng. Nó không tắt toàn bộ timeouts của OS, socket, driver, load balancer hoặc database. Trong production, **không tự ý đặt 0** chỉ vì muốn trả connection về pool; pool có thể có chính sách baseline khác.
+This **removes the JDBC network timeout threshold** on that connection. It does not disable all OS, socket, driver, load balancer, or database timeouts. In production, **do not arbitrarily set 0** just because you are returning a connection to a pool; the pool may have a different baseline policy.
 
-### 3.4. Nâng ngưỡng quá cao hoặc quá thấp
+### 3.4. Setting the Threshold Too High or Too Low
 
-- Quá thấp: một biến động mạng hợp lệ có thể bị xem là lỗi nghiêm trọng, khiến connection đóng liên tục.
-- Quá cao: khi mạng thực sự mất phản hồi, thread gọi JDBC có thể chờ lâu, ảnh hưởng thread pool và SLA.
-- Ngưỡng phù hợp phải dựa trên driver, network topology, latency thực tế, SLO, query timeout và transaction timeout.
+- Too low: legitimate network jitter can be treated as a fatal error, causing connections to close repeatedly.
+- Too high: when the network truly stops responding, JDBC-calling threads may wait too long, impacting thread pools and SLAs.
+- The appropriate threshold must reflect the driver, network topology, real latency, SLOs, query timeout, and transaction timeout.
 
-Không có một số 5.000, 15.000 hoặc 30.000 ms nào tự động đúng cho mọi hệ thống. Các giá trị trong ví dụ chỉ là **cấu hình minh họa**, không phải chuẩn bắt buộc.
+No single value like 5,000, 15,000, or 30,000 ms is automatically right for every system. Values in examples are merely **illustrative configurations**, not mandatory standards.
 
-## 4. Network timeout khác query timeout, login timeout và request deadline
+## 4. Network Timeout Differs from Query Timeout, Login Timeout, and Request Deadlines
 
-Đây là bảng rất quan trọng vì chúng kiểm soát **những giai đoạn khác nhau**.
+This table is critical because they control **different phases**.
 
-| Cơ chế | API ví dụ | Đơn vị | Kiểm soát chính |
+| Mechanism | Example API | Unit | Primary Control |
 | --- | --- | --- | --- |
-| Kết nối/login timeout | `DataSource.setLoginTimeout(seconds)` | Giây | Thời gian chờ thiết lập kết nối theo DataSource/driver |
-| Query timeout | `Statement.setQueryTimeout(seconds)` | Giây | Thời gian thực thi statement theo JDBC contract |
-| JDBC network timeout | `Connection.setNetworkTimeout(executor, milliseconds)` | **Mili-giây** | Thời gian chờ DB phản hồi mỗi yêu cầu theo driver |
-| Kiểm tra connection sống | `Connection.isValid(timeoutSeconds)` | Giây | Giới hạn chờ kiểm tra tính hợp lệ |
-| Transaction timeout | Framework/container/DB setting | Tùy nền tảng | Ngân sách/giới hạn cho toàn transaction |
-| Socket/connect/read timeout | Cấu hình JDBC driver cụ thể | Tùy driver | Thời gian kết nối/socket I/O |
-| HTTP/request deadline | Web framework/service | Thường duration | Ngân sách end-to-end request |
-| Pool connection acquisition timeout | Connection pool cụ thể | Tùy pool | Thời gian chờ có connection rảnh từ pool |
+| Connection/login timeout | `DataSource.setLoginTimeout(seconds)` | Seconds | Wait time to establish connection per DataSource/driver |
+| Query timeout | `Statement.setQueryTimeout(seconds)` | Seconds | Statement execution time per JDBC contract |
+| JDBC network timeout | `Connection.setNetworkTimeout(executor, milliseconds)` | **Milliseconds** | Wait time for DB reply per request per driver |
+| Connection liveness check | `Connection.isValid(timeoutSeconds)` | Seconds | Wait limit for validity check |
+| Transaction timeout | Framework/container/DB setting | Platform-dependent | Budget/limit for the entire transaction |
+| Socket/connect/read timeout | Specific JDBC driver config | Driver-dependent | Connection/socket I/O time |
+| HTTP/request deadline | Web framework/service | Usually duration | End-to-end request budget |
+| Pool connection acquisition timeout | Specific connection pool | Pool-dependent | Wait time for a free connection from the pool |
 
-**Quan trọng:** không phải timeout nào cũng là phương thức chuẩn trên `Connection`. Pool-acquisition timeout và driver socket timeout thường là **cấu hình theo vendor/connection pool**, không được chuẩn hóa dưới một tên property chung của JDBC.
+**Important:** not every timeout is a standard method on `Connection`. Pool-acquisition timeouts and driver socket timeouts are usually **vendor/connection-pool configurations**, not standardized under a universal JDBC property name.
 
 ### 4.1. Statement.setQueryTimeout()
 
@@ -169,17 +169,17 @@ try (PreparedStatement statement =
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
             long id = rs.getLong(1);
-            // Xử lý id.
+            // Process id.
         }
     }
 }
 ```
 
-Đây là **snippet tích hợp thực tế**, không phải một chương trình độc lập: cần import `java.sql.*`, connection từ DB/driver và bảng `demo_items` do ứng dụng quản lý.
+This is a **practical integration snippet**, not a standalone program: it needs `java.sql.*` imports, a connection from a DB/driver, and an application-managed `demo_items` table.
 
-Theo Java SE 17, `setQueryTimeout(5)` thiết lập **5 giây**, mặc định `0` là không giới hạn; driver phải áp dụng tới `execute`, `executeQuery`, `executeUpdate`. Driver có thể chọn áp dụng cả trên `ResultSet`, và batch semantics có thể khác theo vendor.
+Per Java SE 17, `setQueryTimeout(5)` sets **5 seconds** (default `0` means unlimited); drivers must apply it to `execute`, `executeQuery`, and `executeUpdate`. Drivers may choose to apply it across `ResultSet` as well, and batch semantics can differ by vendor.
 
-Nếu driver nhận thấy query timeout, nó cố gắng cancel statement và ném `SQLTimeoutException` theo hợp đồng. Điều đó **không tự động đồng nghĩa Connection bị đóng** nếu network vẫn khỏe; vẫn phải kiểm tra lỗi thực tế, transaction state và khả năng reuse.
+If the driver detects a query timeout, it attempts to cancel the statement and throws `SQLTimeoutException` per the contract. That **does not automatically mean the Connection is closed** if the network is still healthy; you must still inspect the actual error, transaction state, and reusability.
 
 ### 4.2. Connection.setNetworkTimeout()
 
@@ -187,86 +187,86 @@ Nếu driver nhận thấy query timeout, nó cố gắng cancel statement và n
 connection.setNetworkTimeout(networkExecutor, 15_000);
 ```
 
-Nó không đặt “query timeout 15 giây”, mà là một **ngưỡng mạng nghiêm trọng 15 giây**. Nếu bị kích hoạt, **connection bị đánh dấu closed**, cả connection và các statement liên quan không thể tiếp tục dùng như bình thường.
+This does not set a "15-second query timeout", but rather a **15-second severe network guard**. If triggered, **the connection is marked closed**, and both the connection and associated statements can no longer be used normally.
 
-### 4.3. Timeout ưu tiên theo mục đích
+### 4.3. Prioritizing Timeouts by Purpose
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```text
-Login timeout:          3 giây (giai đoạn mở kết nối)
-Query timeout:          5 giây (thực thi một statement)
-JDBC network timeout:  15 giây (chờ phản hồi mạng bất thường)
-HTTP request budget:   phụ thuộc nhiều bước và SLA toàn request
+Login timeout:          3 seconds (connection establishment phase)
+Query timeout:          5 seconds (executing one statement)
+JDBC network timeout:  15 seconds (waiting on abnormal network reply)
+HTTP request budget:   depends on multiple steps and overall request SLA
 ```
 
-Ở đây 5 giây **ngắn hơn** 15 giây nhằm cho query timeout cơ hội hủy câu SQL bình thường trước khi ngưỡng mạng nghiêm trọng đóng connection. Còn login timeout điều khiển **một giai đoạn khác**, không phải “3 giây kể từ khi bắt đầu SELECT”.
+Here, 5 seconds is **shorter** than 15 seconds to give the query timeout a chance to cancel a normal SQL statement before the severe network guard closes the connection. Login timeout controls a **different phase**, not "3 seconds from the start of SELECT".
 
-**Không có quy tắc chuẩn buộc networkMillis > querySeconds×1000 trong mọi ứng dụng**. Đó là lựa chọn policy hợp lý mà Java docs khuyến nghị theo thứ tự các timeouts, nhưng cần xét transaction timeout, driver socket settings, đặc tính server và workload.
+**There is no standard rule forcing networkMillis > querySeconds×1000 in every application**. It is a reasonable policy choice recommended by Java docs for ordering timeouts, but you must consider transaction timeouts, driver socket settings, server characteristics, and workloads.
 
-### 4.4. Một network timeout không phải end-to-end timeout
+### 4.4. One Network Timeout Is Not an End-to-End Timeout
 
-Giả sử code có ba câu SQL, mỗi câu mất 10 giây. Network timeout 15 giây **không** bảo đảm cả ba hoàn tất trong 15 giây. Nó bảo vệ mỗi lần chờ phản hồi theo cách driver xác định. Nếu cần request deadline 20 giây, ứng dụng phải áp thêm **deadline propagation/cancellation** ở tầng request và các components liên quan.
+Suppose code runs three SQL queries, each taking 10 seconds. A 15-second network timeout does **not** guarantee all three complete within 15 seconds. It protects each reply wait as defined by the driver. If a 20-second request deadline is required, the application must add **deadline propagation/cancellation** at the request layer and involved components.
 
-### 4.5. Đừng nhầm đơn vị
+### 4.5. Do Not Confuse Units
 
 ```java
-statement.setQueryTimeout(5);            // 5 GIÂY
-connection.setNetworkTimeout(executor, 5); // 5 MILI-GIÂY
+statement.setQueryTimeout(5);            // 5 SECONDS
+connection.setNetworkTimeout(executor, 5); // 5 MILLISECONDS
 ```
 
-Hai số nguyên `5` có **đơn vị khác nhau đến 1.000 lần**. Đây là lỗi cấu hình rất dễ xảy ra. Đặt tên biến rõ như `querySeconds`, `networkMillis`; nếu dùng `Duration` trong code ứng dụng, chuyển đổi an toàn và validate giới hạn int trước khi gọi JDBC.
+The two `5` integers have **units differing by a factor of 1,000**. This is a very easy configuration bug to make. Name variables clearly such as `querySeconds` and `networkMillis`; if using `Duration` in application code, convert safely and validate `int` bounds before calling JDBC.
 
-## 5. Nếu network timeout thật sự hết hạn, connection bị gì?
+## 5. If Network Timeout Actually Expires, What Happens to the Connection?
 
-Tài liệu Java SE 17 mô tả:
+Java SE 17 documentation specifies:
 
-1. Driver xác định database request không được trả lời trong ngưỡng.
-2. JDBC method đang chờ trả về bằng `SQLException`.
-3. Connection bị đánh dấu **closed**.
-4. Driver giải phóng các tài nguyên liên quan; objects được tạo từ connection cũng không còn sử dụng được theo hợp đồng.
-5. Các thao tác tiếp theo, trừ những phương thức ngoại lệ được tài liệu nêu như `close`, `isClosed` hoặc `Connection.isValid`, có thể dẫn tới `SQLException`.
+1. The driver determines that a database request was not answered within the threshold.
+2. The waiting JDBC method returns by throwing `SQLException`.
+3. The Connection is marked **closed**.
+4. The driver releases associated resources; objects created from the connection also become unusable per the contract.
+5. Subsequent operations, except documented exceptions such as `close`, `isClosed`, or `Connection.isValid`, may result in `SQLException`.
 
-### 5.1. Không cố gọi lại query trên connection đã timed out
+### 5.1. Do Not Retry Queries on a Timed-Out Connection
 
-Sai:
+Wrong:
 
 ```java
 try {
     statement.executeQuery();
 } catch (SQLException error) {
-    statement.executeQuery(); // Nguy hiểm: connection có thể đã đóng.
+    statement.executeQuery(); // Dangerous: connection may already be closed.
 }
 ```
 
-Đây là **anti-pattern**, với `statement` đã định nghĩa. Nếu network timeout làm connection đóng, retry trên cùng connection không phải lựa chọn hợp lệ. Cần **đóng/loại bỏ connection**, lấy một connection mới qua DataSource/pool và cân nhắc có được phép retry nghiệp vụ hay không.
+This is an **anti-pattern**, with `statement` already defined. If a network timeout closed the connection, retrying on the same connection is invalid. You must **close/discard the connection**, acquire a new connection from the DataSource/pool, and evaluate whether business-level retry is permitted.
 
-### 5.2. Query timeout không phải network timeout
+### 5.2. Query Timeout Is Not Network Timeout
 
-Nếu query timeout xảy ra khi network vẫn hoạt động, theo JDBC, statement có thể được cancel và connection **có thể vẫn sử dụng được**. Tuy nhiên vẫn phải xét tình trạng transaction, driver và loại lỗi; không hứa mọi SQLTimeoutException luôn cho connection reusable.
+If a query timeout occurs while the network is still functioning, per JDBC the statement may be canceled and the connection **might still be usable**. However, you must still examine transaction state, driver behavior, and error details; never promise that every `SQLTimeoutException` leaves a connection reusable.
 
-Nếu network timeout xảy ra trước query timeout, hoặc query cancellation thất bại do mạng, JDBC quy định connection không thể dùng tiếp.
+If the network timeout triggers before the query timeout, or query cancellation fails due to the network, JDBC specifies the connection cannot continue to be used.
 
-### 5.3. Không thể luôn biết một transaction đã commit hay chưa
+### 5.3. You Cannot Always Know Whether a Transaction Committed
 
-Ví dụ client gửi COMMIT nhưng mạng đứt trước khi nhận phản hồi: client có thể không biết server đã commit thành công hay chưa. Điều này gọi là **ambiguous outcome**. Đừng tự động retry INSERT/UPDATE/COMMIT mà không có idempotency key, unique constraint, transaction/reconciliation protocol thích hợp.
+For example, a client sends COMMIT but the network drops before receiving the reply: the client cannot tell if the server succeeded in committing. This is called an **ambiguous outcome**. Do not automatically retry INSERT/UPDATE/COMMIT without an idempotency key, unique constraint, or suitable transaction/reconciliation protocol.
 
-Network timeout **không phải** transaction rollback guarantee. Việc connection bị đóng không chứng minh thao tác trước đó chắc chắn chưa ảnh hưởng database.
+A network timeout is **not** a transaction rollback guarantee. The connection closing does not prove the preceding operation left the database untouched.
 
-### 5.4. Tại sao chỉ đóng connection là chưa đủ?
+### 5.4. Why Is Closing Just the Connection Not Enough?
 
-Nếu các tasks driver dùng executor còn đang hoạt động, ứng dụng cũng phải quản lý executor lifecycle của chính mình. Cần phân biệt hai tài nguyên:
+If driver tasks using the executor are still active, the application must also manage its own executor lifecycle. Distinguish the two resources:
 
-- **Connection**: dùng try-with-resources hoặc do connection pool quản lý logical lease.
-- **Executor**: do owner tạo, cấp cho driver, dùng chung nếu phù hợp, rồi owner shutdown khi không còn cần.
+- **Connection**: uses try-with-resources or a connection-pool-managed logical lease.
+- **Executor**: created by its owner, passed to the driver, shared if appropriate, and shut down by the owner when no longer needed.
 
-Đóng connection **không đồng nghĩa** phải tắt executor; ngược lại, tắt executor không phải cách đóng database connection.
+Closing a connection **does not mean** shutting down the executor; conversely, shutting down the executor is not a way to close a database connection.
 
-## 6. Phân biệt quyền sở hữu: owner, borrower và driver
+## 6. Distinguishing Ownership: Owner, Borrower, and Driver
 
-**Owner** là thành phần quyết định tạo tài nguyên, quản lý lifetime và chịu trách nhiệm đóng. **Borrower** chỉ dùng tài nguyên trong phạm vi được cấp và **không tự đóng** nếu hợp đồng không cho phép.
+The **Owner** is the component responsible for creating the resource, managing its lifetime, and closing it. A **Borrower** only uses the resource within its granted scope and **does not close it** unless permitted by contract.
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ```text
 Application / Infrastructure Lifecycle (OWNER)
@@ -281,22 +281,22 @@ Application / Infrastructure Lifecycle (OWNER)
             |--- Connection B lease
             +--- Connection C lease
 
-Request handler 1: mượn connection lease và Executor
-Request handler 2: mượn connection lease và Executor
-Request handler 3: mượn connection lease và Executor
+Request handler 1: borrows connection lease and Executor
+Request handler 2: borrows connection lease and Executor
+Request handler 3: borrows connection lease and Executor
 
-Khi app shutdown:
+On app shutdown:
   1) Stop admission/new requests.
-  2) Drain/cancel in-flight JDBC work theo policy.
+  2) Drain/cancel in-flight JDBC work per policy.
   3) Close pool/leases and let necessary driver cleanup run.
   4) OWNER shutdown + awaitTermination executor.
 ```
 
-Đây là **mẫu ownership tham khảo**, không phải một life-cycle duy nhất cho mọi thư viện. Nếu connection pool hoặc framework tự quản lý executor, app phải tuân thủ **hợp đồng của pool** thay vì tạo thêm hoặc đóng tài nguyên của pool.
+This is a **reference ownership pattern**, not the single lifecycle for every library. If the connection pool or framework manages its own executor, the app must follow the **pool's contract** rather than creating extra executors or closing pool-owned resources.
 
-### 6.1. Borrower không được tự shutdown
+### 6.1. Borrowers Must Not Call Shutdown
 
-Sai:
+Wrong:
 
 ```java
 void executeOneQuery(Connection connection, ExecutorService borrowed)
@@ -305,101 +305,101 @@ void executeOneQuery(Connection connection, ExecutorService borrowed)
         connection.setNetworkTimeout(borrowed, 15_000);
         // SQL query...
     } finally {
-        borrowed.shutdown(); // Sai: executor do tầng khác sở hữu!
+        borrowed.shutdown(); // Wrong: executor is owned by another layer!
     }
 }
 ```
 
-Đây là **anti-pattern snippet**: borrower đóng một tài nguyên nó không tạo. Request khác có thể đang dùng executor đó, driver có thể cần thêm callback, và các lời gọi mới sẽ bị từ chối.
+This is an **anti-pattern snippet**: a borrower closes a resource it did not create. Other requests may be using that executor, the driver may need further callbacks, and new submissions will be rejected.
 
-Tốt hơn: nếu method chỉ cần `execute(Runnable)`, nhận kiểu `Executor` thay vì `ExecutorService`, để tránh expose trực tiếp API `shutdown()` trong method.
+Better: if the method only needs `execute(Runnable)`, accept type `Executor` instead of `ExecutorService`, avoiding directly exposing `shutdown()` inside the method.
 
-### 6.2. Owner tạo một executor sống đủ lâu
+### 6.2. Owner Creates a Long-Lived Executor
 
 ```java
 ExecutorService networkExecutor =
         Executors.newFixedThreadPool(2);
 ```
 
-Đây là snippet trong lifecycle component có import `java.util.concurrent.*`. Đây **không** phải khuyến nghị luôn dùng hai threads; kích thước cần dựa trên hành vi driver, workload và nhu cầu điều phối. Với pool connection có nhiều connections, một shared executor sống dài thường phù hợp hơn tạo mỗi request một executor.
+This is a snippet in a lifecycle component importing `java.util.concurrent.*`. It is **not** a recommendation to always use two threads; sizing should depend on driver behavior, workload, and coordination needs. With a connection pool holding many connections, a long-lived shared executor is usually better than creating a new executor per request.
 
-### 6.3. Một ExecutorService riêng cho từng truy vấn là lựa chọn dễ rò rỉ
+### 6.3. A Dedicated ExecutorService per Query Is Leak-Prone
 
-Ví dụ sai:
+Bad example:
 
 ```java
 void run(Connection connection) throws SQLException {
     ExecutorService executor = Executors.newSingleThreadExecutor();
     connection.setNetworkTimeout(executor, 15_000);
-    // Không shutdown, thread sống không cần thiết.
+    // No shutdown; thread lives unnecessarily.
 }
 ```
 
-Đây là **anti-pattern** vì method tạo executor nhưng không quản lý đúng vòng đời. Nếu thêm `executor.shutdown()` ngay sau setter, lại có nguy cơ driver cần executor trong các operations sau đó. Chủ sở hữu nên tạo executor ở phạm vi **application/service/pool**, hoặc nếu thật sự per-connection thì đảm bảo lifetime ít nhất bao trùm việc sử dụng connection và cleanup thích hợp.
+This is an **anti-pattern** because the method creates an executor without properly managing its lifecycle. Adding `executor.shutdown()` right after the setter risks the driver needing the executor in subsequent operations. The owner should create the executor at the **application/service/pool** scope, or if truly per-connection, ensure its lifetime spans at least connection usage and appropriate cleanup.
 
-### 6.4. Shutdown quá sớm có thể khiến task bị từ chối
+### 6.4. Shutting Down Too Early Can Cause Task Rejection
 
-Sau `ExecutorService.shutdown()`, lời gọi submit/execute mới có thể gặp `RejectedExecutionException`. Nếu driver cần enqueue một nhiệm vụ liên quan đến timeout hoặc abort sau đó, nó có thể không thực hiện được theo ý định. JDBC API không quy định chi tiết mọi failure mode khi executor từ chối tác vụ; hãy **tránh tạo rủi ro** bằng cách giữ executor hoạt động đúng lifetime.
+After `ExecutorService.shutdown()`, new submit/execute calls may hit `RejectedExecutionException`. If the driver needs to enqueue a timeout or abort task later, it may fail to execute as intended. The JDBC API does not specify every failure mode when an executor rejects tasks; **avoid the risk** by keeping the executor alive for its proper lifetime.
 
-### 6.5. Shutdown không tương đương xong mọi callback
+### 6.5. Shutdown Does Not Equal All Callbacks Completed
 
-`shutdown()` chỉ ngừng nhận tasks mới và cho tasks đã submit tiếp tục. `awaitTermination(timeout,unit)` cho owner đợi đến khi tasks thực sự kết thúc. `shutdownNow()` cố interrupt tasks còn chạy, **không bảo đảm** mọi callback lập tức dừng.
+`shutdown()` only stops accepting new tasks while letting already-submitted tasks continue. `awaitTermination(timeout, unit)` lets the owner wait until tasks truly finish. `shutdownNow()` attempts to interrupt running tasks, with **no guarantee** all callbacks stop immediately.
 
-Trong Java 17, `ExecutorService` **không extends `AutoCloseable`**, nên dùng `try/finally`, `shutdown()` và `awaitTermination()`. Không viết `try (ExecutorService e=...)` rồi bảo đảm `javac --release 17` sẽ biên dịch.
+In Java 17, `ExecutorService` **does not extend `AutoCloseable`**, so use `try/finally`, `shutdown()`, and `awaitTermination()`. Do not write `try (ExecutorService e=...)` expecting `javac --release 17` to compile it.
 
-## 7. Executor dành cho JDBC cần có đặc tính gì?
+## 7. What Characteristics Should a JDBC Executor Have?
 
-Một executor phù hợp nên:
+A suitable executor should:
 
-- **Có chủ sở hữu rõ ràng** và lifetime dài hơn các operations có thể cần nó.
-- Có khả năng chạy công việc **độc lập** với thread đang gọi JDBC và có thể bị chặn bởi network.
-- Không phụ thuộc vào cùng một worker pool đã bị **starvation** bởi các JDBC calls đang chờ.
-- Không bị shutdown chỉ vì một request hoàn tất.
-- Có chính sách quản lý queue/capacity/rejection hợp lý.
-- Có monitoring cho active threads, queue saturation, rejected tasks và shutdown.
-- Không phải nơi chứa những tác vụ business rất chậm khiến callbacks của driver bị đẩy lùi.
-- Phù hợp tài liệu driver và pool đang sử dụng.
+- **Have a clear owner** and a lifetime longer than the operations that may need it.
+- Be able to run work **independently** of the thread calling JDBC that may be blocked on the network.
+- Not depend on the same worker pool already experiencing **starvation** from waiting JDBC calls.
+- Not be shut down merely because a single request finished.
+- Have reasonable queue/capacity/rejection policies.
+- Have monitoring for active threads, queue saturation, rejected tasks, and shutdown.
+- Not host very slow business tasks that push driver callbacks behind a backlog.
+- Comply with the documentation of the driver and pool in use.
 
-### 7.1. Không dùng chung executor đã bận bởi toàn bộ blocking SQL nếu có nguy cơ starvation
+### 7.1. Do Not Share an Executor Saturated by Blocking SQL If Starvation Is Possible
 
-Ví dụ có một pool với chỉ hai workers; cả hai workers đang chờ network I/O. Nếu driver phải lên lịch tác vụ timeout/abort lên chính pool đang bị kẹt, không còn worker rảnh. **Đây là rủi ro thiết kế**, không phải lời hứa driver nào cũng hoạt động vậy. Tách executor điều khiển phù hợp hoặc dùng executor do driver/pool khuyến nghị.
+Suppose a pool has only two workers and both are waiting on network I/O. If the driver must schedule a timeout/abort task onto that same stalled pool, no worker is free. **This is a design risk**, not a promise that every driver works that way. Separate a dedicated control executor or use the executor recommended by the driver/pool.
 
-### 7.2. Không mặc định ForkJoinPool.commonPool phù hợp
+### 7.2. Do Not Assume ForkJoinPool.commonPool Is Suitable by Default
 
-Common pool được nhiều thành phần sử dụng, chủ yếu tối ưu cho công việc tính toán có thể chia nhỏ. Nếu callbacks của driver có thể block hoặc có yêu cầu isolation, việc dùng commonPool có thể khó quản lý tải và lifecycle. Ngoài ra, module không sở hữu commonPool và không nên shutdown nó. Chọn executor theo hợp đồng nhà cung cấp và thiết kế infrastructure.
+The common pool is shared by many components and primarily tuned for splittable CPU computation. If driver callbacks can block or need isolation, using commonPool makes load and lifecycle harder to manage. Moreover, a module does not own commonPool and should not shut it down. Choose an executor per vendor contracts and infrastructure design.
 
-### 7.3. ThreadFactory có thể đặt tên để quan sát
+### 7.3. ThreadFactory Can Name Threads for Observability
 
-Có thể cấu hình thread names như `jdbc-control-1`, `jdbc-control-2` trong executor service được owner tạo. Điều này giúp thread dumps và monitoring. Nhưng không dùng tên thread làm bằng chứng driver bắt buộc sử dụng executor trong từng lần `setNetworkTimeout`: hành vi lịch chạy phụ thuộc driver.
+You can configure thread names like `jdbc-control-1`, `jdbc-control-2` in the owner-created executor service. This aids thread dumps and monitoring. However, do not use thread names as proof that the driver must invoke the executor on every `setNetworkTimeout` call: scheduling behavior is driver-dependent.
 
-### 7.4. Không coi Executor là một scheduler timeout của ứng dụng
+### 7.4. Do Not Treat Executor as an Application Timeout Scheduler
 
-`Executor` chỉ có method `execute(Runnable)`. Nó **không** có `schedule(Runnable,delay)` như `ScheduledExecutorService`. Việc đếm timeout là phần driver/JDBC semantics, không phải vì code người dùng viết một `Thread.sleep(milliseconds)` trong executor.
+`Executor` only has `execute(Runnable)`. It does **not** have `schedule(Runnable, delay)` like `ScheduledExecutorService`. Counting timeout duration is part of driver/JDBC semantics, not achieved by user code writing `Thread.sleep(milliseconds)` inside the executor.
 
-Không viết:
+Do not write:
 
 ```java
 executor.execute(() -> {
-    Thread.sleep(15_000); // Không phải triển khai JDBC network timeout.
+    Thread.sleep(15_000); // Not a JDBC network timeout implementation.
 });
 ```
 
-Đây là pseudo **anti-pattern** (chưa xử lý InterruptedException); nó không làm connection đóng một cách đúng chuẩn. Cơ chế timeout là trách nhiệm driver.
+This is a pseudo **anti-pattern** (doesn't even handle InterruptedException); it does not close the connection properly. The timeout mechanism is the driver's responsibility.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: kiểm thử JDBC API bằng Connection giả lập
+## 8. Complete Java 17+ Program: Testing the JDBC API with a Mock Connection
 
-Vì bài học cần **có thể biên dịch và chạy mà không có DB server hoặc JDBC driver bên ngoài**, ví dụ đầu tiên sử dụng Java **dynamic proxy** tạo một đối tượng implement `java.sql.Connection` giả lập.
+Because the lesson needs to **compile and run without an external DB server or JDBC driver**, the first example uses a Java **dynamic proxy** creating a mock object implementing `java.sql.Connection`.
 
-**Giới hạn phải hiểu trước khi chạy:** Đây là **test double (mock/fake)**. Nó **không gửi SQL qua mạng, không mô phỏng chính xác JDBC driver thật** và **không chứng minh socket timeout xảy ra**. Nó chỉ giúp kiểm tra:
+**Limitations to understand before running:** This is a **test double (mock/fake)**. It **does not send SQL over the network, does not accurately simulate a real JDBC driver**, and **does not prove socket timeouts occur**. It only verifies:
 
-1. Chữ ký và cách gọi `setNetworkTimeout(Executor,int)` / `getNetworkTimeout()`.
-2. Dùng chung một executor cho hai logical connections.
-3. Method không tự shutdown executor do caller sở hữu.
-4. Giá trị 0, timeout âm, driver không hỗ trợ.
-5. `abort(executor)` có thể dispatch một callback cleanup trong mô hình giả lập và connection trở thành closed.
-6. **Chỉ owner** shutdown executor sau khi các connections/cleanup hoàn tất.
+1. Signatures and calling `setNetworkTimeout(Executor, int)` / `getNetworkTimeout()`.
+2. Sharing one executor across two logical connections.
+3. Methods do not shut down an executor owned by the caller.
+4. Zero value, negative timeout, unsupported driver.
+5. `abort(executor)` can dispatch a cleanup callback in the mock model and mark the connection closed.
+6. **Only the owner** shuts down the executor after connections/cleanup finish.
 
-**Tệp: `NetworkTimeoutContractDemo.java`**
+**File: `NetworkTimeoutContractDemo.java`**
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -534,14 +534,14 @@ public class NetworkTimeoutContractDemo {
 }
 ```
 
-Biên dịch và chạy (không cần JDBC driver/DB):
+Compile and run (no JDBC driver/DB needed):
 
 ```bash
 javac --release 17 NetworkTimeoutContractDemo.java
 java NetworkTimeoutContractDemo
 ```
 
-**Stdout được kiểm thử trên Windows/JDK 24, Java 17-compatible:**
+**Stdout verified on Windows/JDK 24, Java 17-compatible:**
 
 ```text
 A timeout ms = 12000
@@ -555,39 +555,39 @@ abort callback done = true
 owned executor terminated = true
 ```
 
-### 8.1. Vai trò của dynamic proxy
+### 8.1. Role of the Dynamic Proxy
 
-`Proxy.newProxyInstance` tạo object implement interface `Connection`. `FakeDriver.invoke()` phản hồi một số phương thức dùng trong bài. Các phương thức khác cố ý ném `SQLFeatureNotSupportedException`; đây không phải một JDBC driver đủ chức năng.
+`Proxy.newProxyInstance` creates an object implementing the `Connection` interface. `FakeDriver.invoke()` responds to selected methods used in the demo. Other methods intentionally throw `SQLFeatureNotSupportedException`; this is not a full-featured JDBC driver.
 
-### 8.2. Hai connections dùng một executor là hợp lệ
+### 8.2. Two Connections Sharing One Executor Is Valid
 
-Cả `a.setNetworkTimeout(ownedExecutor, ...)` và `b.setNetworkTimeout(ownedExecutor, ...)` đều nhận **cùng executor**. Executor có thể được share bởi nhiều connections nếu owner thiết kế và sizing phù hợp. Bản thân gọi setter không khiến executor tự shutdown.
+Both `a.setNetworkTimeout(ownedExecutor, ...)` and `b.setNetworkTimeout(ownedExecutor, ...)` receive the **same executor**. An executor can be shared across multiple connections if the owner designs and sizes it appropriately. Calling the setter itself does not cause the executor to shut down.
 
-### 8.3. Cấu hình timeout thuộc connection, không thuộc executor
+### 8.3. Timeout Configuration Belongs to the Connection, Not the Executor
 
-Hai connections nhận 12.000 ms và 15.000 ms khác nhau trong mock, dù executor giống nhau. Điều này minh họa **ngưỡng network timeout được cấu hình trên Connection**; executor là tài nguyên thực thi hỗ trợ, không phải object giữ một “timeout chung” cho mọi connections.
+The two connections receive different values 12,000 ms and 15,000 ms in the mock, even with the same executor. This illustrates that **network timeout thresholds are configured per Connection**; the executor is a supporting execution resource, not an object holding a "global timeout" for all connections.
 
-### 8.4. Vì sao có CountDownLatch?
+### 8.4. Why Use CountDownLatch?
 
-Mock `abort` gửi một callback vào executor rồi trả về. `CountDownLatch.await` được dùng để đợi callback mô phỏng kết thúc trước khi owner shutdown. Javadoc `Connection.abort` nói việc giải phóng tài nguyên **có thể còn tiếp diễn sau khi abort trả về**.
+The mock `abort` submits a callback to the executor and returns. `CountDownLatch.await` waits for the simulated callback to finish before the owner shuts down. The `Connection.abort` Javadoc states that resource release **may continue after abort returns**.
 
-Nhưng demo **không** chứng minh một JDBC driver thật nhất định submit đúng một callback hoặc gọi `countDown` tương tự. Cách thực thi và tình trạng các tasks sau abort là đặc thù implementation.
+However, the demo does **not** prove a real JDBC driver necessarily submits one callback or calls `countDown` similarly. Execution details and post-abort task status are implementation-specific.
 
-### 8.5. Tại sao “executor still open = true” quan trọng?
+### 8.5. Why Is "executor still open = true" Important?
 
-Nó chứng minh code cấu hình hai connections **không chiếm quyền shutdown** executor. Trong thực tế, nếu nhiều request đang dùng một executor, tắt nó từ method ngắn hạn có thể khiến request khác và driver cleanup gặp sự cố.
+It proves the code configuring the two connections **does not usurp shutdown authority** over the executor. In practice, if multiple requests share an executor, shutting it down from a short-lived method would break other requests and driver cleanup.
 
-### 8.6. Tại sao chỉ fake được kiểm thử, không giả lập network timeout thực?
+### 8.6. Why Only Mock Behavior Was Tested, Not Real Network Timeouts
 
-Một network timeout thật cần JDBC driver và cơ sở dữ liệu/network fault injection. Fake trên không chờ 12 hoặc 15 giây và không đóng connection vì một socket read bị treo. Đừng lấy output “A timeout ms = 12000” làm bằng chứng driver production hỗ trợ mạng hoặc deadline chính xác.
+A real network timeout requires a JDBC driver and database/network fault injection. The fake above does not wait 12 or 15 seconds and does not close a connection due to a stalled socket read. Never treat output "A timeout ms = 12000" as proof that a production driver supports network or exact deadlines.
 
-## 9. Chương trình Java 17+: biểu diễn policy timeout và kiểm tra thứ tự
+## 9. Java 17+ Program: Expressing Timeout Policy and Checking Ordering
 
-Một service có thể gom các số cấu hình với **đơn vị rõ ràng** và bắt các cấu hình vô lý ngay khi startup.
+A service can group configuration numbers with **explicit units** and catch nonsensical configurations at startup.
 
-**Tệp: `TimeoutPolicyDemo.java`**
+**File: `TimeoutPolicyDemo.java`**
 
-Chương trình sau đưa ra một **policy ví dụ của ứng dụng**: login timeout phải dương, query timeout phải dương, network timeout dương và cao hơn query timeout. Đây **không phải validation bắt buộc của JDBC**: JDBC cho phép network timeout 0 để tắt, cho phép các mức timeout khác nhau tùy use case. Record này cố ý chặt hơn API để mô tả một cấu hình “network timeout là hàng rào cuối”.
+The following program presents an **example application policy**: login timeout must be positive, query timeout must be positive, and network timeout must be positive and greater than query timeout. This is **not mandatory JDBC validation**: JDBC permits 0 to disable network timeout and permits different timeout levels depending on the use case. This record is intentionally stricter than the API to illustrate a "network timeout as last guard" configuration.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -628,14 +628,14 @@ public class TimeoutPolicyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 TimeoutPolicyDemo.java
 java TimeoutPolicyDemo
 ```
 
-**Stdout đã kiểm thử trên Windows/JDK 24:**
+**Stdout verified on Windows/JDK 24:**
 
 ```text
 login timeout seconds = 3
@@ -645,30 +645,30 @@ query before network = true
 wrong order rejected = true
 ```
 
-### 9.1. Tại sao dùng TimeUnit?
+### 9.1. Why Use TimeUnit?
 
-`TimeUnit.SECONDS.toMillis(querySeconds)` làm chuyển đổi đơn vị rõ ràng và an toàn hơn viết `querySeconds * 1000` với kiểu int, vốn có thể overflow khi số quá lớn. Ở đây so sánh bằng long; `networkMillis` vẫn là int theo chữ ký JDBC.
+`TimeUnit.SECONDS.toMillis(querySeconds)` makes unit conversion explicit and safer than writing `querySeconds * 1000` with `int`, which can overflow for large values. Here, the comparison uses `long`; `networkMillis` remains `int` per the JDBC signature.
 
-### 9.2. Nên nhận cấu hình theo Duration không?
+### 9.2. Should Configuration Accept Duration?
 
-Có thể: `java.time.Duration` là abstraction tốt trong application code, rồi chuyển sang int milliseconds/seconds khi gọi JDBC. Nhưng phải kiểm tra:
+Yes: `java.time.Duration` is a good abstraction in application code, converting to `int` milliseconds/seconds when calling JDBC. However, you must validate:
 
-- Giá trị không âm hoặc dương theo policy.
-- Chuyển đổi có thể vượt `Integer.MAX_VALUE` milliseconds.
-- Các Duration có phần lẻ dưới mili-giây có thể bị làm tròn/truncate khi đổi đơn vị.
-- Không lẫn `Duration.ofSeconds(15)` với số `15` ms của setter.
+- Non-negative or positive values per policy.
+- Conversion might exceed `Integer.MAX_VALUE` milliseconds.
+- Durations with sub-millisecond parts may be rounded/truncated when changing units.
+- Never confuse `Duration.ofSeconds(15)` with passing `15` ms to the setter.
 
-Nếu business cần một duration dài hơn giới hạn int ms, không ép kiểu lặng lẽ; phải chọn giới hạn hoặc cấu hình driver cụ thể có range khác theo tài liệu.
+If business logic needs a duration exceeding the `int` ms limit, do not silently cast; choose a cap or a specific driver setting with a different documented range.
 
-### 9.3. Mối quan hệ với transaction timeout
+### 9.3. Relationship with Transaction Timeout
 
-Tài liệu JDBC khuyến nghị network timeout đủ cao để không kích hoạt trước các timeout thông thường như transaction timeout. Ví dụ record chỉ so với **query timeout**, chưa mô hình hóa transaction framework timeout. Trong production, xét toàn bộ timeout stack, request deadline và recovery policy.
+JDBC documentation recommends setting network timeout high enough not to trigger before normal timeouts such as transaction timeouts. The example record only compares against **query timeout**, without modeling transaction framework timeouts. In production, evaluate the entire timeout stack, request deadlines, and recovery policy.
 
-## 10. Chương trình Java 17+: bên mượn executor không được đóng nó
+## 10. Java 17+ Program: Borrowers Must Not Close the Executor
 
-Để làm rõ **ownership** tách biệt hoàn toàn với driver implementation, ví dụ này chỉ dùng java.util.concurrent, mô phỏng một thành phần nhận `Executor` để dispatch callback. Không có Connection hay DB, vì mục tiêu là chứng minh **borrower dùng, owner đóng**.
+To isolate **ownership** completely from driver implementations, this example uses only `java.util.concurrent`, simulating a component receiving an `Executor` to dispatch callbacks. There is no Connection or DB, because the goal is proving **the borrower uses, the owner closes**.
 
-**Tệp: `BorrowedExecutorDemo.java`**
+**File: `BorrowedExecutorDemo.java`**
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -709,14 +709,14 @@ public class BorrowedExecutorDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 BorrowedExecutorDemo.java
 java BorrowedExecutorDemo
 ```
 
-**Stdout đã kiểm thử trên Windows/JDK 24:**
+**Stdout verified on Windows/JDK 24:**
 
 ```text
 callbacks completed = true
@@ -724,32 +724,32 @@ borrowed executor remained open = true
 owner terminated executor = true
 ```
 
-### 10.1. Vì sao method chỉ nhận Executor?
+### 10.1. Why Does the Method Only Accept Executor?
 
-`useBorrowed(Executor executor,...)` chỉ cần phương thức `execute()`, không cần quyền `shutdown()`. Nhận interface nhỏ nhất thể hiện ý định: method **không sở hữu lifecycle**.
+`useBorrowed(Executor executor, ...)` only needs `execute()`, not `shutdown()` authority. Accepting the minimal interface expresses intent: the method **does not own the lifecycle**.
 
-### 10.2. Vì sao owner gọi shutdown sau khi callbacks xong?
+### 10.2. Why Does the Owner Call shutdown After Callbacks Finish?
 
-`CountDownLatch.await` đợi ba callbacks hoàn tất. Sau đó owner mới đóng pool ở `finally`. Trong JDBC thực tế, tình huống có thể phức tạp hơn: callbacks của driver có thể không có handle bạn quản lý, vì thế owner cần thiết kế shutdown sau khi dừng các operations và giải phóng connection pool.
+`CountDownLatch.await` waits for all three callbacks to complete. Only then does the owner close the pool in `finally`. In real JDBC, situations can be more complex: driver callbacks may not expose handles you manage, so the owner must design shutdown after stopping operations and releasing the connection pool.
 
-### 10.3. Nếu awaitTermination hết thời gian?
+### 10.3. What If awaitTermination Times Out?
 
-Demo gọi `shutdownNow()` nếu các tasks không kết thúc kịp. Trong production có thể cần log cảnh báo, thêm deadline và theo dõi tasks còn chạy. `shutdownNow()` là nỗ lực ngắt tasks, **không bảo đảm** tất cả dừng ngay.
+The demo calls `shutdownNow()` if tasks fail to finish in time. In production, you may need warning logs, additional deadlines, and tracking of remaining tasks. `shutdownNow()` is an effort to interrupt tasks, with **no guarantee** all stop immediately.
 
-### 10.4. Đây có phải ví dụ query JDBC?
+### 10.4. Is This a JDBC Query Example?
 
-Không. Nó chứng minh nguyên tắc về executor ownership trong Java concurrency. Để áp dụng với JDBC, service/pool có thể **mượn cùng Executor** qua `Connection.setNetworkTimeout` và chỉ owner được dừng executor.
+No. It demonstrates the executor ownership principle in Java concurrency. To apply it to JDBC, services/pools can **borrow the same Executor** via `Connection.setNetworkTimeout` and only the owner stops the executor.
 
-## 11. Mẫu tích hợp với DataSource và PreparedStatement thực tế
+## 11. Integration Pattern with Real DataSource and PreparedStatement
 
-Trong ứng dụng thật, nên sử dụng `javax.sql.DataSource` để tạo/thuê Connection; đây là API JDBC được Java khuyến nghị thay cho phụ thuộc trực tiếp vào một global DriverManager setup.
+In real applications, use `javax.sql.DataSource` to create/lease Connections; this is the Java-recommended API rather than relying directly on a global DriverManager setup.
 
-Dưới đây là một **mẫu lớp Java 17+ có thể biên dịch**, nhưng chỉ chạy được khi application đã cung cấp:
-- `DataSource` được cấu hình với JDBC driver và database thực.
-- Bảng `orders` có cột `id`, `status`.
-- Executor do tầng infrastructure sở hữu và đang hoạt động.
+Below is a **compilable Java 17+ class template**, runnable only when the application provides:
+- A `DataSource` configured with a real JDBC driver and database.
+- An `orders` table with `id` and `status` columns.
+- An active Executor owned by the infrastructure layer.
 
-**Tệp mẫu tích hợp: `JdbcTimeoutUseCase.java`** — class không có `main()` vì phụ thuộc vào application wiring; **không có stdout cố định** để tránh bịa response của database.
+**Integration template file: `JdbcTimeoutUseCase.java`** — class has no `main()` because it depends on application wiring; **no fixed stdout** to avoid fabricating database responses.
 
 ```java
 import java.sql.Connection;
@@ -792,47 +792,47 @@ public final class JdbcTimeoutUseCase {
 }
 ```
 
-### 11.1. Chỗ nào sở hữu executor?
+### 11.1. Where Is the Executor Owned?
 
-Constructor chỉ nhận `Executor` và giữ reference để **dùng**, không gọi `shutdown()`. Thành phần cấu hình app sẽ tạo một `ExecutorService` phù hợp, đưa nó vào `JdbcTimeoutUseCase`, rồi **đóng chính ExecutorService đó trong application shutdown** sau khi các operations/pool không còn cần.
+The constructor only receives `Executor` and keeps a reference to **use** it, never calling `shutdown()`. The application configuration component creates an appropriate `ExecutorService`, passes it to `JdbcTimeoutUseCase`, and **closes that exact ExecutorService during application shutdown** after operations/pools no longer need it.
 
-### 11.2. Chỗ nào sở hữu connection?
+### 11.2. Where Is the Connection Owned?
 
-`findReadyOrderIds()` mượn `Connection` từ DataSource trong phạm vi try-with-resources rồi đóng logical connection handle ở cuối. Nếu DataSource là connection pool, `close()` trên logical handle thường **trả connection về pool** thay vì đóng socket vật lý ngay. Chi tiết reset network timeout và connection state là trách nhiệm/cấu hình của pool; không đoán và không override bừa.
+`findReadyOrderIds()` borrows a `Connection` from the DataSource within a try-with-resources scope and closes the logical connection handle at the end. If the DataSource is a connection pool, `close()` on the logical handle normally **returns the connection to the pool** rather than closing the physical socket immediately. Resetting network timeout and connection state is the pool's responsibility/configuration; do not guess or override arbitrarily.
 
-### 11.3. PreparedStatement và ResultSet phải được đóng
+### 11.3. PreparedStatement and ResultSet Must Be Closed
 
-Try-with-resources đóng `ResultSet`, `PreparedStatement` và `Connection` khi rời scope, kể cả khi ném exception. Đóng các JDBC resources **không shutdown executor**. Lấy timeout/transaction behavior từ driver/pool contract thực tế.
+Try-with-resources closes `ResultSet`, `PreparedStatement`, and `Connection` when leaving scope, even if an exception is thrown. Closing these JDBC resources **does not shut down the executor**. Obtain timeout/transaction behavior from the actual driver/pool contract.
 
-### 11.4. Khi driver không hỗ trợ setNetworkTimeout?
+### 11.4. What If the Driver Does Not Support setNetworkTimeout?
 
-Method có thể ném `SQLFeatureNotSupportedException`, là subclass của `SQLException`. Trong mẫu trên, exception được propagate về caller, thay vì ngầm bỏ qua một policy safety quan trọng. Ứng dụng có thể quyết định startup fail hoặc dùng **driver-specific socket/read timeout** đã được xác minh và cấu hình ở pool; nhưng không tuyên bố rằng `setQueryTimeout` đơn thuần thay thế đầy đủ chức năng network timeout.
+The method can throw `SQLFeatureNotSupportedException`, a subclass of `SQLException`. In the pattern above, the exception propagates to the caller rather than silently ignoring an important safety policy. Applications may choose to fail startup or use a verified **driver-specific socket/read timeout** configured on the pool; however, do not claim that `setQueryTimeout` alone fully replaces network timeout functionality.
 
-### 11.5. Có nên reset network timeout ở finally?
+### 11.5. Should You Reset Network Timeout in finally?
 
-Nếu đây là connection **do pool cấp**, xem pool có reset trạng thái connection khi trả về hay không. Nhiều pool quản lý các thuộc tính connection theo chính sách riêng. Đừng dùng `setNetworkTimeout(executor,0)` vô điều kiện ngay trước `close()` vì có thể làm sai baseline timeout của pooled physical connection.
+If the connection is **pool-supplied**, check whether the pool resets connection state on return. Many pools manage connection attributes per their own policies. Do not unconditionally call `setNetworkTimeout(executor, 0)` right before `close()`, as it could corrupt the baseline timeout of the pooled physical connection.
 
-Với một connection do ứng dụng sở hữu hoàn toàn và được chia sẻ qua nhiều scopes có điều phối, có thể đọc `getNetworkTimeout()` trước, tạm thay đổi, rồi phục hồi **nếu connection vẫn mở**. Tuy nhiên phải xử lý exception trong finally cẩn thận để không che nguyên nhân lỗi chính. Trong production, dùng policy nhất quán tại lúc tạo/checkout connection thường đơn giản hơn.
+For an application-owned connection shared across coordinated scopes, you can read `getNetworkTimeout()` beforehand, adjust it temporarily, and restore it **if the connection is still open**. However, handle exceptions in `finally` carefully so you don't mask the primary error. In production, applying a consistent policy at connection creation/checkout is usually simpler.
 
-## 12. Bảo đảm hỗ trợ driver: SQLFeatureNotSupportedException
+## 12. Ensuring Driver Support: SQLFeatureNotSupportedException
 
-JDBC interface có method `setNetworkTimeout` nhưng **không có nghĩa mọi vendor driver bắt buộc thực hiện được**. Nếu driver không hỗ trợ, Javadoc nêu `SQLFeatureNotSupportedException`.
+The JDBC interface defines `setNetworkTimeout`, which **does not mean every vendor driver must implement it**. If unsupported, the Javadoc specifies `SQLFeatureNotSupportedException`.
 
-### 12.1. Không catch rồi cho rằng timeout vẫn đang hoạt động
+### 12.1. Do Not Catch and Assume Timeout Is Still Active
 
-Sai:
+Wrong:
 
 ```java
 try {
     connection.setNetworkTimeout(executor, 15_000);
 } catch (SQLFeatureNotSupportedException ignored) {
-    // Nguy hiểm: ứng dụng tiếp tục như thể mạng đã được bảo vệ.
+    // Dangerous: application proceeds as if network is protected.
 }
 ```
 
-Đây là anti-pattern nếu timeout là một yêu cầu vận hành bắt buộc. Nếu bỏ qua, JDBC calls có thể vẫn chờ rất lâu trong điều kiện mạng xấu.
+This is an anti-pattern if the timeout is a mandatory operational requirement. If ignored, JDBC calls may still hang indefinitely under poor network conditions.
 
-Tốt hơn:
+Better:
 
 ```java
 try {
@@ -844,62 +844,62 @@ try {
 }
 ```
 
-Đây là **snippet trong method**; logger/alerting và chiến lược fallback phụ thuộc app. Trong production, nhiều nơi kiểm tra capability ngay startup hoặc integration test thay vì đợi lỗi đầu tiên trong production traffic.
+This is a **snippet inside a method**; logging/alerting and fallback strategies depend on the app. In production, many teams verify capability at startup or in integration tests instead of waiting for the first failure in production traffic.
 
-### 12.2. Có thể có cơ chế thay thế ở driver
+### 12.2. Driver Alternatives May Exist
 
-Một số driver cung cấp các thuộc tính **connectTimeout**, **socketTimeout**, **readTimeout**, **queryTimeout** hoặc tên tương đương. Chúng **không đồng nhất giữa vendors**, có thể đặt ở JDBC URL, DataSource property hoặc API riêng. Tham khảo đúng phiên bản driver đang dùng và test network fault thực tế trước khi tuyên bố tương đương `setNetworkTimeout`.
+Some drivers offer **connectTimeout**, **socketTimeout**, **readTimeout**, **queryTimeout**, or similarly named properties. These are **not uniform across vendors** and may be configured in the JDBC URL, DataSource properties, or proprietary APIs. Consult the exact driver version in use and test real network faults before claiming equivalence to `setNetworkTimeout`.
 
-### 12.3. Getter cũng có thể không được hỗ trợ
+### 12.3. The Getter Can Also Be Unsupported
 
-`connection.getNetworkTimeout()` cũng có thể ném `SQLFeatureNotSupportedException`. Không dùng getter làm “capability probe miễn phí” rồi giả định mọi driver đều có cùng semantics. Dùng connection integration test, vendor documentation và cấu hình pool.
+`connection.getNetworkTimeout()` can also throw `SQLFeatureNotSupportedException`. Do not use the getter as a "free capability probe" and assume every driver shares identical semantics. Use connection integration tests, vendor documentation, and pool configuration.
 
-## 13. Connection.abort(Executor): liên quan nhưng không giống setNetworkTimeout
+## 13. Connection.abort(Executor): Related, Not Identical to setNetworkTimeout
 
-JDBC có:
+JDBC provides:
 
 ```java
 connection.abort(executor);
 ```
 
-`abort` được thiết kế để **kết thúc một connection đang mở**, có thể dùng từ một thread quản trị khi cần giải phóng một connection bị mắc kẹt. Tài liệu Java 17 mô tả:
+`abort` is designed to **terminate an open connection**, usable from an administrative thread when a stuck connection must be released. Java 17 documentation states:
 
-- Connection bị đánh dấu closed.
-- Kết nối vật lý tới database được đóng.
-- Tài nguyên liên quan được giải phóng.
-- Thread đang truy cập connection sẽ tiến tới hoàn thành hoặc ném SQLException.
-- Khi `abort` trả về, connection đã được đánh dấu closed, nhưng executor **có thể vẫn đang chạy tasks** để giải phóng tài nguyên.
-- Gọi `abort` trên connection đã closed là no-op.
+- The connection is marked closed.
+- The physical connection to the database is closed.
+- Associated resources are released.
+- Threads currently accessing the connection either proceed to completion or throw SQLException.
+- When `abort` returns, the connection is marked closed, though the executor **may still be running tasks** to release resources.
+- Calling `abort` on an already-closed connection is a no-op.
 
-### 13.1. Khi nào dùng abort?
+### 13.1. When to Use abort?
 
-Dùng khi có **chính sách hủy/khẩn cấp** được kiểm soát, ví dụ quản trị muốn giải phóng connection bị network hang, theo yêu cầu driver/pool. Không dùng `abort` mỗi khi một query bình thường kết thúc: dùng `close()` hoặc trả logical connection về pool theo try-with-resources.
+Use it under a controlled **cancellation/emergency policy**, e.g., an administrator wants to free a network-hung connection per driver/pool requirements. Never use `abort` whenever a normal query finishes: use `close()` or return the logical connection to the pool via try-with-resources.
 
-### 13.2. Network timeout tự động khác abort chủ động
+### 13.2. Automatic Network Timeout Differs from Active Abort
 
-- `setNetworkTimeout` đặt trước một ngưỡng để driver phát hiện và đóng connection nếu chờ phản hồi quá lâu.
-- `abort` là lời gọi chủ động để kết thúc connection.
+- `setNetworkTimeout` pre-configures a threshold for the driver to detect and close the connection if waiting too long for a reply.
+- `abort` is an active call to terminate the connection.
 
-Cả hai liên quan đến executor và có thể kết thúc connection, nhưng **không phải cùng API**, và không thể tự động xem một lời gọi abort là query timeout.
+Both involve an executor and can terminate a connection, yet they **are not the same API**, and an abort call cannot automatically be treated as a query timeout.
 
-### 13.3. Vì sao shutdown executor ngay sau abort có thể sai?
+### 13.3. Why Calling shutdown on the Executor Right After abort Can Be Wrong
 
-Javadoc nêu rõ executor **có thể còn xử lý việc giải phóng tài nguyên sau khi abort trả về**. Nếu owner gọi `shutdownNow()` ngay tức khắc, có thể làm gián đoạn cleanup. Nếu một borrower shutdown shared executor, còn nguy hiểm hơn vì ảnh hưởng những connections khác.
+The Javadoc clearly states the executor **may still handle resource release after abort returns**. If the owner calls `shutdownNow()` immediately, cleanup can be interrupted. If a borrower shuts down a shared executor, it is even worse because it impacts other connections.
 
-Owner nên điều phối:
+The owner should coordinate:
 - Stop new work.
-- Gọi abort khi chính sách cho phép.
-- Theo dõi connection/pool shutdown và driver cleanup theo khả năng quan sát.
-- Cho các tasks đã được gửi cơ hội chạy xong.
-- Sau cùng shutdown executor và awaitTermination theo deadline hợp lý.
+- Call abort when policy allows.
+- Monitor connection/pool shutdown and driver cleanup as observable.
+- Give submitted tasks a chance to finish.
+- Finally shut down the executor and awaitTermination with a reasonable deadline.
 
-### 13.4. Executor không phải bảo đảm mọi cleanup sẽ luôn hoàn thành
+### 13.4. An Executor Does Not Guarantee Every Cleanup Completes
 
-Ngay cả executor hoạt động, network/driver có thể có lỗi. `abort` không biến một kết nối hỏng thành có thể tái sử dụng; không “undo” các thao tác DB có kết quả chưa rõ. Cần recovery policy và đo diagnostics.
+Even with an active executor, network/driver errors can occur. `abort` does not make a broken connection reusable; it does not "undo" DB operations with unknown outcomes. Recovery policies and diagnostics are required.
 
-## 14. Phân biệt connection pool lifecycle và executor lifecycle
+## 14. Separating Connection Pool Lifecycle from Executor Lifecycle
 
-Trong nhiều ứng dụng production, cả hai được một framework quản lý:
+In many production applications, both are managed by a framework:
 
 ```text
 App runtime
@@ -908,111 +908,111 @@ App runtime
   |      |--> logical Connection lease (request 2)
   |      |--> physical database connections
   |
-  |--> ExecutorService (nếu app sở hữu)
+  |--> ExecutorService (if app-owned)
          |--> driver support tasks / abort callbacks
 
-Request 1 kết thúc:
-  close(logical Connection) -> pool quản lý trả/loại connection
-  KHÔNG shutdown(ExecutorService).
+Request 1 finishes:
+  close(logical Connection) -> pool manages return/eviction
+  DO NOT shutdown(ExecutorService).
 
-Toàn app kết thúc:
+Entire app finishes:
   stop admission -> drain in-flight -> pool close
   -> owner shutdown(ExecutorService) -> awaitTermination.
 ```
 
-### 14.1. Pool có thể làm thay đổi trạng thái physical connection
+### 14.1. Pools May Alter Physical Connection State
 
-Một `Connection` được pool trả về có thể là **wrapper** cho physical connection. Phương thức `setNetworkTimeout` có thể được forward tới driver hoặc được pool quản lý theo cách riêng. Tài liệu của pool/driver quyết định cách reset. Việc gọi `close()` trên logical handle **không nhất thiết** đóng socket.
+A `Connection` returned by a pool may be a **wrapper** around a physical connection. `setNetworkTimeout` might be forwarded to the driver or managed by the pool in its own way. Pool/driver documentation governs how resets happen. Calling `close()` on the logical handle **does not necessarily** close the socket.
 
-Không giả định `getNetworkTimeout()` sau checkout luôn là 0, vì pool có thể áp một baseline nonzero.
+Do not assume `getNetworkTimeout()` after checkout is always 0, as the pool may apply a nonzero baseline.
 
-### 14.2. Không giữ logical Connection sau khi đóng
+### 14.2. Do Not Retain Logical Connections After Closing
 
-Nếu try-with-resources đóng connection, không giữ `PreparedStatement`/`ResultSet` từ connection đó rồi đọc ở thread khác. Khi network timeout đóng connection, các objects cũng bị ảnh hưởng. Hợp đồng lifecycle của JDBC phải được giữ.
+If try-with-resources closes the connection, do not keep a `PreparedStatement`/`ResultSet` from it to read on another thread. When a network timeout closes the connection, dependent objects are affected too. The JDBC lifecycle contract must be respected.
 
-### 14.3. Không dùng đồng thời một Connection từ nhiều threads nếu driver không bảo đảm
+### 14.3. Do Not Concurrently Use One Connection Across Threads Unless Driver Guarantees It
 
-Một số JDBC driver/pool không hỗ trợ mọi operation concurrent trên cùng Connection. Network timeout không biến Connection thành immutable/thread-safe object. Nên một logical JDBC transaction thường thuộc một luồng/đơn vị công việc, hoặc thực hiện theo khả năng hỗ trợ được tài liệu driver xác nhận. Shared Executor **không đồng nghĩa** Connection nên được chia sẻ giữa requests.
+Some JDBC drivers/pools do not support concurrent operations on the same Connection. Network timeout does not make a Connection immutable/thread-safe. A logical JDBC transaction typically belongs to a single thread/unit of work, or follows concurrency support confirmed in driver docs. Sharing an `Executor` **does not mean** a `Connection` should be shared across requests.
 
-### 14.4. Dừng pool trước khi dừng executor?
+### 14.4. Stop the Pool Before Stopping the Executor?
 
-Nếu executor có thể được driver dùng để phục vụ timeout/abort trong lúc pool đang đóng connections, phải giữ nó hoạt động đủ lâu. Thứ tự thực tế còn phụ thuộc integration và pool có sở hữu executor hay không; ghi rõ dependency để shutdown không tạo vòng chờ.
+If the executor may be used by the driver for timeouts/aborts while the pool is closing connections, keep it alive long enough. Exact ordering depends on integration and whether the pool owns the executor; document dependencies so shutdown does not create a wait cycle.
 
-## 15. Những tình huống sự cố nên kiểm tra trong môi trường test
+## 15. Fault Scenarios to Test in a Test Environment
 
-Network timeout là một tính năng liên quan fault tolerance; **kiểm thử happy path chưa đủ**.
+Network timeout is a fault-tolerance feature; **testing only the happy path is insufficient**.
 
-### 15.1. Database không phản hồi một request
+### 15.1. Database Fails to Reply to a Request
 
-Khi giả lập mạng mất gói/partition sau khi một query đã được gửi, đo:
+When simulating packet loss/network partition after a query is sent, measure:
 
-- Thread đang chờ phản hồi có thoát theo policy không?
-- Driver có ném SQLException không?
-- Connection bị marked closed và pool loại khỏi sử dụng không?
-- Statement/ResultSet liên quan có còn dùng được không?
-- Có threads/tài nguyên bị giữ lâu không?
-- Ứng dụng có thử lại nghiệp vụ an toàn không?
+- Does the waiting thread exit per policy?
+- Does the driver throw SQLException?
+- Is the Connection marked closed and removed by the pool?
+- Are associated Statements/ResultSets still usable?
+- Are any threads/resources held for too long?
+- Does the application perform safe business retries?
 
-Đừng yêu cầu luôn đúng chính xác 15.000 ms trên đồng hồ: driver được phép làm tròn, network faults khó tái tạo tuyệt đối và có những giai đoạn nhiều request nội bộ.
+Do not demand exact wall-clock timing like 15,000 ms down to the millisecond: drivers may round, network faults are not perfectly deterministic, and there may be multiple internal requests.
 
-### 15.2. Query chậm nhưng mạng vẫn tốt
+### 15.2. Slow Query While Network Is Healthy
 
-Một SQL cố tình chậm về CPU/lock có thể bị `setQueryTimeout` trước, trong khi `setNetworkTimeout` đặt cao hơn. Kỳ vọng là statement timeout được xử lý mà connection có thể vẫn dùng được nếu phù hợp. Nhưng điều kiện DB/driver có thể khiến transaction phải rollback hoặc pool loại connection; không hardcode một giả định “mọi query timeout connection vẫn sống”.
+A deliberately CPU/lock-slow SQL query may hit `setQueryTimeout` first while `setNetworkTimeout` is set higher. The expectation is that the statement timeout is handled while the connection may remain usable if appropriate. However, DB/driver conditions may require rolling back the transaction or evicting the connection from the pool; do not hardcode an assumption that "every query timeout leaves the connection alive".
 
-### 15.3. Network timeout trước query timeout
+### 15.3. Network Timeout Before Query Timeout
 
-Cấu hình sai thứ tự hoặc mạng rất xấu có thể làm network guard kích hoạt trước. Khi đó connection bị đóng. Test code không cố reuse connection, và pool tạo/thuê connection mới theo policy.
+Misordered configuration or a badly degraded network can trigger the network guard first. In that case the connection closes. Test that code does not attempt to reuse the connection and that the pool creates/leases a new one per policy.
 
-### 15.4. Executor shutdown sớm
+### 15.4. Premature Executor Shutdown
 
-Có thể thiết kế integration test có kiểm soát để xác nhận hệ thống **không shutdown shared executor** trong phạm vi request. Không nên cố làm hỏng production bằng cách ngắt executor đang dùng chung; dùng test doubles/fault injection và kiểm tra lifecycle logs.
+You can design controlled integration tests confirming the system **never shuts down the shared executor** during a request scope. Do not intentionally break production by killing a shared executor; use test doubles/fault injection and inspect lifecycle logs.
 
-### 15.5. Driver không hỗ trợ network timeout
+### 15.5. Driver Does Not Support Network Timeout
 
-Tạo test với một mock như demo hoặc một driver trong môi trường test không hỗ trợ method, xác nhận application **fail fast** nếu network timeout là bắt buộc. Nếu fallback, test lại chính loại timeout vendor-specific được chọn.
+Write a test with a mock like the demo or a driver in a test environment that lacks the method, verifying the application **fails fast** if network timeout is mandatory. If falling back, test the chosen vendor-specific timeout itself.
 
-### 15.6. Connection pool reused after borrow
+### 15.6. Connection Pool Reused After Borrow
 
-Test một logical connection lease được cấu hình timeout rồi trả về pool. Lần checkout kế tiếp có nhận baseline đúng theo pool policy không? Không dựa vào hành vi của một driver khác. Đảm bảo timeout không bị rò rỉ giữa các clients có policy khác nhau.
+Test leasing a logical connection, configuring its timeout, and returning it to the pool. Does the next checkout receive the proper baseline per pool policy? Do not extrapolate from a different driver's behavior. Ensure timeouts do not leak between clients with differing policies.
 
-### 15.7. Shutdown có transaction đang chờ
+### 15.7. Shutdown with Pending Transactions
 
-Test thứ tự: ngừng nhận request mới → chờ hoặc cancel transactions đang chạy → đóng pool → executor owner shutdown. Quan sát threads, connection metrics và lỗi shutdown. Tránh deadlock do pool shutdown chờ executor trong khi executor đã bị dừng.
+Test the sequence: stop accepting new requests → wait for or cancel running transactions → close pool → owner shuts down executor. Observe threads, connection metrics, and shutdown errors. Avoid deadlocks caused by pool shutdown waiting on an already-stopped executor.
 
-## 16. Timeout không tương đương cancellation an toàn mọi trường hợp
+## 16. Timeouts Do Not Equal Safe Cancellation in All Cases
 
-Một ứng dụng có thể đặt `Future.get(timeout)` quanh task JDBC:
+An application might wrap a JDBC task in `Future.get(timeout)`:
 
 ```java
 Future<?> queryFuture = executor.submit(() -> runQuery());
 queryFuture.get(5, TimeUnit.SECONDS);
 ```
 
-Đây là **snippet minh họa**: `executor` và `runQuery` do ứng dụng định nghĩa. Nó giới hạn **thời gian caller chờ Future**, không tự bảo đảm JDBC network I/O đã bị hủy hoặc connection đã đóng khi Future timeout. Nếu worker bị block trong driver, `Future.cancel(true)` có thể không cắt được socket read tùy driver.
+This is an **illustrative snippet**: `executor` and `runQuery` are application-defined. It limits **how long the caller waits on the Future**, without guaranteeing JDBC network I/O was canceled or the connection closed when the Future times out. If the worker is blocked inside the driver, `Future.cancel(true)` may fail to interrupt the socket read depending on the driver.
 
-Vì vậy nên phân tầng:
+Therefore, layer protections:
 
-- Caller deadline: giới hạn thời gian người dùng/API được phép chờ.
-- Query timeout: driver yêu cầu statement ngừng theo API.
-- Network timeout: hàng rào bảo vệ network-hang có thể đóng connection.
-- Driver socket/connect timeout: nếu cần, cấu hình vendor-specific.
-- Transaction recovery: xử lý trạng thái DB có thể chưa rõ.
+- Caller deadline: bounds how long the user/API waits.
+- Query timeout: driver requests statement cancellation per API.
+- Network timeout: network-hang guard that may close the connection.
+- Driver socket/connect timeout: vendor-specific settings if needed.
+- Transaction recovery: handles possibly unknown DB state.
 
-### 16.1. Không tạo task mới mà quên hủy task cũ
+### 16.1. Do Not Spawn New Tasks While Forgetting to Cancel Old Ones
 
-Nếu caller timeout nhưng task JDBC cũ vẫn chạy, retry ngay một task mới có thể làm DB chịu **nhiều truy vấn trùng lặp** và connection pool cạn. Phải theo dõi in-flight operations, cancellation, retry budget và idempotency.
+If the caller times out while the old JDBC task keeps running, immediately retrying a new task can hit the DB with **duplicate queries** and exhaust the connection pool. Track in-flight operations, cancellation, retry budgets, and idempotency.
 
-### 16.2. Không lẫn query timeout với pool-acquisition timeout
+### 16.2. Do Not Confuse Query Timeout with Pool-Acquisition Timeout
 
-Nếu không có connection rảnh, thread có thể chờ ở `dataSource.getConnection()` **trước khi có Connection để gọi setNetworkTimeout**. Trường hợp này thuộc pool acquisition/login configuration. Đặt network timeout trên connection không sửa được tình trạng pool bị cạn ngay từ đầu.
+If no connection is free, a thread may wait inside `dataSource.getConnection()` **before ever obtaining a Connection to call setNetworkTimeout**. That belongs to pool acquisition/login configuration. Setting a network timeout on a connection cannot fix an exhausted pool upfront.
 
-## 17. Giá trị millis, overflow và cấu hình an toàn
+## 17. Millis Values, Overflow, and Safe Configuration
 
-Chữ ký JDBC dùng `int milliseconds`. Nghĩa là không thể truyền một `long` milliseconds quá lớn mà bỏ qua kiểm tra.
+The JDBC signature uses `int milliseconds`. That means you cannot pass an arbitrarily large `long` milliseconds without validation.
 
-### 17.1. Cấu hình theo Duration
+### 17.1. Configuring with Duration
 
-Một helper ở tầng ứng dụng:
+An application-layer helper:
 
 ```java
 static int positiveMillis(Duration timeout) {
@@ -1025,315 +1025,315 @@ static int positiveMillis(Duration timeout) {
 }
 ```
 
-Đây là **snippet** với imports `java.time.Duration` và `java.util.Objects`. Khi Duration không phải số ms nguyên, `toMillis()` có thể truncate phần dưới ms; nếu điều đó ảnh hưởng SLA, cần policy rounding/validation riêng. `Duration.toMillis()` cũng có thể throw `ArithmeticException` nếu conversion overflow long.
+This is a **snippet** importing `java.time.Duration` and `java.util.Objects`. When Duration is not a whole number of milliseconds, `toMillis()` may truncate sub-ms parts; if that affects SLAs, add rounding/validation policy. `Duration.toMillis()` can also throw `ArithmeticException` if conversion overflows `long`.
 
-### 17.2. Kiểm tra cận trước khi cast
+### 17.2. Check Bounds Before Casting
 
-Sai:
+Wrong:
 
 ```java
 int networkMillis = (int) duration.toMillis();
 ```
 
-Nếu Duration quá lớn, cast long→int **cắt bớt bits** và có thể thành âm hoặc một số khác. Hãy validate trước, như helper trên.
+If Duration is too large, casting `long→int` **truncates bits** and can yield a negative or unexpected number. Validate first, like the helper above.
 
-### 17.3. 0 có ý nghĩa đặc biệt, không cùng với “không cấu hình”
+### 17.3. Zero Has Special Meaning, Not "Unconfigured"
 
-Nếu application config không có giá trị, nên dùng một kiểu trạng thái tường minh như `Optional<Duration>`/configuration object để phân biệt:
-- Để pool/vendor default.
-- Chủ động đặt network timeout nonzero.
-- Chủ động disable bằng 0.
+If application configuration omits a value, use an explicit state type like `Optional<Duration>`/a config object to distinguish:
+- Leave pool/vendor default.
+- Explicitly set nonzero network timeout.
+- Explicitly disable with 0.
 
-Đừng tự chuyển mọi cấu hình missing thành 0 và vô tình tắt baseline timeout của pool.
+Do not convert missing configurations into 0 and accidentally disable the pool's baseline timeout.
 
-### 17.4. Các driver có thể làm tròn
+### 17.4. Drivers May Round
 
-JDBC nói nếu driver không hỗ trợ độ phân giải ms thì có thể làm tròn lên giây gần nhất. Do đó 1.500 ms có thể thực tế trở thành 2 giây theo cách driver áp dụng. Nếu ứng dụng cần deadline cực chặt ở mức ms, phải test driver/network thật và cân nhắc kiến trúc khác, không chỉ tin setter.
+JDBC states that if a driver lacks millisecond resolution, it may round up to the nearest second. Thus 1,500 ms may effectively become 2 seconds depending on the driver. If an application needs strict millisecond deadlines, test the real driver/network and consider alternative architectures rather than relying solely on the setter.
 
-## 18. Kiểm thử logic không phụ thuộc network thật
+## 18. Testing Logic Independently of Real Networks
 
-Hai dạng test nên **tách biệt**:
+Two test categories should remain **separate**:
 
-### 18.1. Unit tests với fake Connection
+### 18.1. Unit Tests with Fake Connection
 
-Unit tests có thể dùng dynamic proxy như `NetworkTimeoutContractDemo` để xác nhận:
-- Application gọi `setNetworkTimeout` với đúng `Executor` và millis.
-- Các failure states được propagate.
-- Caller không shutdown borrowed executor.
-- Connection.close được gọi khi rời scope.
-- Driver unsupported được xử lý đúng policy.
+Unit tests can use dynamic proxies like `NetworkTimeoutContractDemo` to verify:
+- Application calls `setNetworkTimeout` with the expected `Executor` and millis.
+- Failure states propagate.
+- Caller never shuts down a borrowed executor.
+- `Connection.close` is called upon scope exit.
+- Unsupported driver behavior is handled per policy.
 
-Unit test **không chứng minh** khả năng ngắt một socket read thật của database driver.
+Unit tests **do not prove** a database driver's ability to break a real socket read.
 
-### 18.2. Integration tests với driver/database thật
+### 18.2. Integration Tests with Real Driver/Database
 
-Dùng một database/driver cùng version đang triển khai, gây lỗi network bằng môi trường test được kiểm soát, rồi quan sát behavior thực tế. Nên có tests:
-- Trả lời bình thường.
-- Server xử lý query chậm.
-- Mạng đứt sau khi request đã đi.
-- Timeout khi đọc kết quả nhiều batch.
-- Timeout trong transaction có write.
-- Pool recovery và reconnection.
-- Shutdown khi đang có request block.
-- Driver chỉ hỗ trợ một số timeout riêng.
+Use the exact database/driver version deployed in production, induce network faults in a controlled test environment, and observe real behavior. Include tests for:
+- Normal responses.
+- Slow server query processing.
+- Network drop after request transmission.
+- Timeout while reading multi-batch results.
+- Timeout during a write transaction.
+- Pool recovery and reconnection.
+- Shutdown while a request is blocked.
+- Drivers supporting only certain timeouts.
 
-Không thực hiện fault injection nguy hiểm trên database production.
+Do not run destructive fault injection against production databases.
 
-### 18.3. Assertion cần tránh
+### 18.3. Assertions to Avoid
 
-- “Task luôn timeout đúng 15.000 ms, sai 1 ms là bug.”
-- “Query timeout xảy ra thì Connection chắc chắn closed.”
-- “Network timeout xảy ra thì Connection vẫn có thể reuse.”
-- “Calling setter chắc chắn submit đúng 1 Runnable lên Executor.”
-- “Nếu Future.get() timeout thì JDBC driver đã ngừng thực thi.”
-- “Connection.close() bắt buộc shutdown mọi Executor.”
-- “Mọi JDBC driver hỗ trợ setNetworkTimeout.”
-- “Không thể có uncertain commit outcome sau network failure.”
+- "Task always times out at exactly 15,000 ms; 1 ms off is a bug."
+- "When query timeout occurs, Connection is definitely closed."
+- "When network timeout occurs, Connection can still be reused."
+- "Calling the setter definitely submits exactly 1 Runnable to the Executor."
+- "If Future.get() times out, the JDBC driver has stopped executing."
+- "Connection.close() must shut down any Executor."
+- "Every JDBC driver supports setNetworkTimeout."
+- "An uncertain commit outcome after network failure is impossible."
 
-### 18.4. Assertion nên có
+### 18.4. Assertions to Include
 
-- Timeout policy đúng đơn vị và range.
-- Connection đã bị đóng nếu driver nhận diện network timeout theo hợp đồng.
-- Không phát truy vấn mới trên connection bị marked closed.
-- Lỗi driver unsupported được xử lý.
-- Shared executor vẫn active suốt quãng dùng connections.
-- Owner shutdown pool/executor theo thứ tự và deadline.
-- Query timeout và network timeout được cấu hình độc lập.
-- Transaction retry có idempotency/reconciliation policy.
+- Timeout policy uses correct units and ranges.
+- Connection is closed if the driver detects a network timeout per contract.
+- No new queries issued on a connection marked closed.
+- Unsupported driver errors are handled.
+- Shared executor remains active throughout connection usage.
+- Owner shuts down pool/executor in order with deadlines.
+- Query timeout and network timeout are configured independently.
+- Transaction retries follow an idempotency/reconciliation policy.
 
-## 19. Monitoring khi vận hành
+## 19. Operational Monitoring
 
-Các metrics hữu ích:
+Useful metrics:
 
-- Số network timeout events/SQLException phân loại theo SQLState/vendor code.
+- Count of network timeout events/SQLExceptions classified by SQLState/vendor code.
 - Query timeout events/SQLTimeoutException.
 - Connection pool active/idle/pending acquisition counts.
-- Thời gian checkout, execution, result streaming, commit và close.
-- Tỷ lệ connections bị marked broken/evicted/recreated.
-- Số callbacks được executor nhận, active threads, queue size và rejection count (nếu đo được).
-- Thread dumps cho blocked JDBC calls.
-- TCP/network fault metrics và database server logs.
-- Transaction ambiguous outcomes và retry/duplicate counts.
-- Shutdown/drain duration khi deploy.
-- Tỷ lệ DataSource/driver hỗ trợ network timeout thật sự.
+- Checkout, execution, result streaming, commit, and close durations.
+- Rate of connections marked broken/evicted/recreated.
+- Callbacks received by the executor, active threads, queue size, and rejection count (if measurable).
+- Thread dumps for blocked JDBC calls.
+- TCP/network fault metrics and database server logs.
+- Ambiguous transaction outcomes and retry/duplicate counts.
+- Shutdown/drain duration during deployments.
+- Percentage of DataSources/drivers genuinely supporting network timeout.
 
-### 19.1. Không log mật khẩu/connection string chứa secret
+### 19.1. Do Not Log Passwords or Connection Strings Containing Secrets
 
-Khi ghi log SQLException, có thể lưu SQLState, vendor code, operation name, timeout policy, connection ID đã ẩn danh và correlation ID. Không ghi JDBC URL có password hoặc SQL literal chứa dữ liệu nhạy cảm vào log.
+When logging SQLExceptions, you may record SQLState, vendor code, operation name, timeout policy, anonymized connection ID, and correlation ID. Do not write JDBC URLs with passwords or SQL literals containing sensitive data into logs.
 
-### 19.2. Đừng chỉ nhìn một exception class
+### 19.2. Do Not Rely on Only One Exception Class
 
-Một sự cố network có thể xuất hiện với nhiều subclass của `SQLException`, phụ thuộc driver và nguyên nhân. `SQLTimeoutException` không phải dấu hiệu duy nhất của network timeout và cũng không luôn báo connection closed. Dùng SQLState, vendor code, connection health, pool diagnostics và driver docs để phân loại.
+A network failure may surface as different `SQLException` subclasses depending on driver and root cause. `SQLTimeoutException` is neither the sole indicator of a network timeout nor always a sign of a closed connection. Use SQLState, vendor code, connection health, pool diagnostics, and driver docs to classify.
 
-### 19.3. Tại sao cần theo dõi executor rejection?
+### 19.3. Why Monitor Executor Rejections?
 
-Nếu executor đã shutdown hoặc queue quá tải, tasks được gửi tới có thể bị reject. Đây có thể là triệu chứng lifecycle/sizing sai. Không tự suy JDBC driver chắc chắn log lỗi theo một format cố định; thiết kế monitoring quanh executor owned và tích hợp vendor.
+If the executor is already shut down or its queue overflows, submitted tasks may be rejected. This can indicate lifecycle/sizing bugs. Do not assume the JDBC driver always logs errors in a fixed format; build monitoring around the owned executor and vendor integrations.
 
-## 20. Những lỗi phổ biến
+## 20. Common Mistakes
 
-**1. “setNetworkTimeout(…,15) nghĩa 15 giây.”** Sai; 15 mili-giây.
+**1. "`setNetworkTimeout(..., 15)` means 15 seconds."** Wrong; 15 milliseconds.
 
-**2. “setQueryTimeout(15) nghĩa 15 mili-giây.”** Sai; 15 giây.
+**2. "`setQueryTimeout(15)` means 15 milliseconds."** Wrong; 15 seconds.
 
-**3. “Network timeout bảo đảm toàn bộ HTTP request không vượt thời hạn.”** Sai; nó điều khiển chờ database reply theo driver.
+**3. "Network timeout guarantees an entire HTTP request stays within deadline."** Wrong; it governs waiting for database replies per the driver.
 
-**4. “Network timeout hoàn toàn giống query timeout.”** Sai; network timeout có thể đóng connection.
+**4. "Network timeout is identical to query timeout."** Wrong; network timeout can close the connection.
 
-**5. “Nếu query timeout hết hạn, connection luôn bị đóng.”** Không phải mặc định JDBC contract; còn phụ thuộc trạng thái mạng/driver/transaction.
+**5. "If query timeout expires, the connection is always closed."** Not the default JDBC contract; depends on network/driver/transaction state.
 
-**6. “Nếu network timeout hết hạn, cứ retry trên cùng connection.”** Sai; connection bị marked closed theo contract.
+**6. "If network timeout expires, just retry on the same connection."** Wrong; the connection is marked closed per contract.
 
-**7. “setNetworkTimeout tự làm query chạy async.”** Sai; executor là công cụ driver có thể dùng cho hỗ trợ timeout/cleanup.
+**7. "`setNetworkTimeout` makes queries run asynchronously."** Wrong; the executor is a tool the driver may use for timeout/cleanup support.
 
-**8. “Executor là SQL query worker pool của Connection.”** Sai; không có bảo đảm mọi SQL chạy ở đó.
+**8. "Executor is the SQL query worker pool of the Connection."** Wrong; there is no guarantee SQL runs there.
 
-**9. “Một request được shutdown shared executor sau khi SQL xong.”** Sai; borrower không có quyền đóng.
+**9. "A request may shut down the shared executor once its SQL finishes."** Wrong; borrowers lack closing authority.
 
-**10. “Mỗi query phải tạo newSingleThreadExecutor.”** Không; thường tạo overhead/rò rỉ và khó quản lý lifetime.
+**10. "Every query should create `newSingleThreadExecutor`."** No; usually creates overhead/leaks and hard-to-manage lifetimes.
 
-**11. “ExecutorService Java 17 dùng try-with-resources được.”** Sai; Java 17 không implements AutoCloseable.
+**11. "Java 17 `ExecutorService` works with try-with-resources."** Wrong; Java 17 does not implement AutoCloseable.
 
-**12. “Connection.close sẽ tự shutdown executor đã truyền vào setter.”** Không có hợp đồng như vậy.
+**12. "`Connection.close` automatically shuts down the executor passed to the setter."** No such contract exists.
 
-**13. “Connection.abort trả về thì chắc không còn task cleanup nào.”** Sai; Javadoc cho phép executor còn chạy.
+**13. "Once `Connection.abort` returns, no cleanup tasks remain."** Wrong; Javadoc permits the executor to keep running.
 
-**14. “Runnable::run chắc chắn tạo worker độc lập.”** Sai; nó thực thi inline trên thread gọi.
+**14. "`Runnable::run` definitely creates an independent worker."** Wrong; it executes inline on the calling thread.
 
-**15. “Có thể pass null cho executor để driver tự chọn.”** Không theo API chuẩn; null không hợp lệ.
+**15. "Pass null for executor so the driver chooses its own."** Not per standard API; null is invalid.
 
-**16. “Một executor dùng chung nghĩa mọi Connection có cùng network timeout.”** Sai; timeout là cấu hình trên connection.
+**16. "Sharing an executor means every Connection shares the same network timeout."** Wrong; timeout is configured per connection.
 
-**17. “Một setter có thể thay đổi timeout của request JDBC đã đang chờ.”** Không; API nói không ảnh hưởng outstanding requests.
+**17. "Calling the setter changes the timeout of already-waiting JDBC requests."** No; the API states it does not affect outstanding requests.
 
-**18. “Timeout 0 nghĩa fail ngay.”** Sai; 0 là không đặt ngưỡng network timeout.
+**18. "Timeout 0 means fail immediately."** Wrong; 0 sets no JDBC network timeout limit.
 
-**19. “Mọi JDBC driver có setNetworkTimeout vì interface có method.”** Sai; driver có thể không hỗ trợ.
+**19. "Every JDBC driver supports `setNetworkTimeout` because the interface declares it."** Wrong; drivers may not support it.
 
-**20. “Bắt SQLFeatureNotSupportedException rồi bỏ qua vẫn là bảo vệ network.”** Không; thiếu cấu hình bảo vệ cần có fallback/fail-fast rõ.
+**20. "Catching `SQLFeatureNotSupportedException` and ignoring it still protects the network."** No; lacking protection requires an explicit fallback or fail-fast policy.
 
-**21. “Thời gian network timeout luôn chính xác ở ms.”** Sai; driver có thể làm tròn lên theo giây.
+**21. "Network timeout timing is always exact to the millisecond."** Wrong; drivers may round up to seconds.
 
-**22. “JDBC method luôn chỉ gửi đúng một network request.”** Sai; driver có thể chia thành nhiều transmissions.
+**22. "A JDBC method always sends only one network request."** Wrong; drivers may split it into multiple transmissions.
 
-**23. “getNetworkTimeout luôn trả đúng value của setter dù có pool/driver wrapper.”** Không thể hứa không xét implementation; đọc/kiểm tra runtime.
+**23. "`getNetworkTimeout` always returns the exact setter value even through pools/wrappers."** Cannot promise without checking the implementation; inspect at runtime.
 
-**24. “Pool close ngay thì executor có thể dừng trước mọi cleanup.”** Không luôn đúng; xét dependencies.
+**24. "Once the pool closes, the executor can stop before cleanup."** Not always true; check dependencies.
 
-**25. “Dừng executor là tương đương đóng Connection.”** Sai; hai tài nguyên khác nhau.
+**25. "Stopping the executor is equivalent to closing the Connection."** Wrong; two separate resources.
 
-**26. “Đặt network timeout trên Connection giải quyết chờ pool acquisition.”** Sai; lúc đó chưa có Connection.
+**26. "Setting network timeout on Connection fixes waiting for pool acquisition."** Wrong; there is no Connection yet at that stage.
 
-**27. “Future.get(timeout) hủy socket read trong JDBC.”** Không; nó chỉ giới hạn thời gian caller đợi Future.
+**27. "`Future.get(timeout)` cancels socket reads in JDBC."** No; it only bounds how long the caller waits on the Future.
 
-**28. “Future.cancel(true) bảo đảm driver không còn thực hiện SQL.”** Không; interrupt hỗ trợ tùy driver.
+**28. "`Future.cancel(true)` guarantees the driver stops running SQL."** No; interrupt support depends on the driver.
 
-**29. “Network timeout tự rollback mọi transaction.”** Sai; outcome của write/commit có thể chưa rõ.
+**29. "Network timeout automatically rolls back every transaction."** Wrong; write/commit outcomes may be unknown.
 
-**30. “Timeout thì retry INSERT ngay chắc chắn không trùng.”** Sai; cần idempotency/reconciliation.
+**30. "On timeout, retrying INSERT immediately definitely won't duplicate."** Wrong; idempotency/reconciliation is required.
 
-**31. “Không cần close ResultSet/PreparedStatement nếu có network timeout.”** Sai; try-with-resources vẫn quan trọng.
+**31. "No need to close ResultSet/PreparedStatement if network timeout is set."** Wrong; try-with-resources remains essential.
 
-**32. “Mượn executor nên nhận ExecutorService và gọi shutdown cho sạch.”** Sai; nhận Executor khi chỉ cần execute.
+**32. "A borrower should take ExecutorService and call shutdown to be clean."** Wrong; accept Executor when only execute is needed.
 
-**33. “Để executor chung bị tắc bởi blocking SQL không ảnh hưởng callbacks.”** Có thể gây starvation; cần sizing/isolation phù hợp.
+**33. "Letting a shared executor clog with blocking SQL won't affect callbacks."** It can cause starvation; proper sizing/isolation is required.
 
-**34. “Một mock Connection chứng minh lỗi mạng thật được xử lý.”** Sai; unit test chỉ kiểm tra wiring/lifecycle.
+**34. "A mock Connection proves real network faults are handled."** Wrong; unit tests only check wiring/lifecycle.
 
-**35. “Mọi connection pool reset setNetworkTimeout giống nhau.”** Không; đọc tài liệu pool và thử đúng version.
+**35. "Every connection pool resets `setNetworkTimeout` identically."** No; read pool docs and test the exact version.
 
-**36. “Đặt timeout quá thấp luôn cải thiện reliability.”** Sai; có thể gây liên tục đóng kết nối hợp lệ.
+**36. "Setting timeout very low always improves reliability."** Wrong; can repeatedly drop healthy connections.
 
-**37. “Chuyển Duration.toMillis thành int không cần kiểm tra overflow.”** Sai; cast có thể thay đổi giá trị.
+**37. "Casting `Duration.toMillis` to int needs no overflow check."** Wrong; casting can alter the value.
 
-**38. “Query timeout bằng giây nhưng network timeout cũng giây.”** Sai; hai đơn vị khác nhau.
+**38. "Query timeout is in seconds and network timeout is also in seconds."** Wrong; they use different units.
 
-**39. “setNetworkTimeout làm DB server dừng tính SQL ngay.”** Không; JDBC client network timeout không là chứng nhận server đã hủy/rollback.
+**39. "`setNetworkTimeout` makes the DB server immediately stop computing SQL."** No; a client-side JDBC network timeout is not proof the server canceled/rolled back.
 
-**40. “Mọi SQLTimeoutException báo đúng cùng loại nguyên nhân.”** Không; phải quan sát thêm context/driver SQLState.
+**40. "Every `SQLTimeoutException` reports the exact same root cause."** No; observe context and driver SQLState as well.
 
-## 21. Checklist triển khai thực tế
+## 21. Practical Implementation Checklist
 
-- [ ] Đã xác định cần protection khỏi network partitions/socket reads treo?
-- [ ] JDBC driver thực tế có hỗ trợ `Connection.setNetworkTimeout` không?
-- [ ] Đã xác minh trên đúng driver version và connection pool version?
-- [ ] Timeout dùng đơn vị **milliseconds**, không nhầm với queryTimeout seconds?
-- [ ] Network timeout đủ cao so với các timeout thông thường theo policy?
-- [ ] Nếu có transaction timeout, đã so thứ tự ưu tiên và ngân sách tổng?
-- [ ] Nếu có HTTP deadline, đã phân biệt deadline end-to-end với per-request network timeout?
-- [ ] Có xử lý timeout 0 như “disable” chứ không phải 0ms?
-- [ ] Giá trị âm bị từ chối?
-- [ ] Nếu cấu hình dùng Duration, có kiểm tra range int millis/overflow?
-- [ ] Không giả định thời gian timeout chính xác từng millisecond?
-- [ ] Không giả định timeout setter ảnh hưởng outstanding requests?
-- [ ] Không mặc định network timeout có thể áp cả những trường hợp chưa có connection?
-- [ ] Executor không null và phù hợp driver?
-- [ ] Executor có khả năng thực hiện công việc độc lập với blocked JDBC thread?
-- [ ] Executor không bị request/borrower shutdown?
-- [ ] Đã xác định rõ owner của ExecutorService là app/service/pool?
-- [ ] Không new executor mỗi query nếu không có lý do/lifecycle rõ?
-- [ ] Không shutdown executor ngay sau setNetworkTimeout?
-- [ ] Không dựa vào commonPool rồi cố shutdown pool dùng chung?
-- [ ] Executor không bị starvation bởi các blocking operations khác?
-- [ ] Owner có lifecycle stop admission, drain/cancel, close resources và shutdown/await?
-- [ ] Trong Java 17 dùng shutdown/finally thay vì try-with-resources cho ExecutorService?
-- [ ] Connection và ResultSet/PreparedStatement có try-with-resources?
-- [ ] Nếu dùng pool, đã biết policy reset network timeout khi return lease?
-- [ ] Không share cùng một Connection qua threads trái driver contract?
-- [ ] Nếu query timeout, kiểm tra transaction/connection state thay vì reuse mù?
-- [ ] Nếu network timeout, loại connection closed và lấy connection mới?
-- [ ] Không retry write/commit khi chưa rõ outcome và chưa có idempotency?
-- [ ] Có xử lý `SQLFeatureNotSupportedException` rõ ràng?
-- [ ] Nếu fallback sang driver socket timeout, đã kiểm tra vendor docs?
-- [ ] Có test actual network faults và không chỉ mock?
-- [ ] Có test query chậm nhưng network vẫn hoạt động?
-- [ ] Có test pool recovery/connection eviction?
-- [ ] Có monitoring timeout rates, executor rejection, thread counts và pool health?
-- [ ] Có phân biệt log SQLState/vendor code và bảo vệ credentials?
-- [ ] API Java 17+ còn hiện hành, không dùng giả định legacy?
+- [ ] Determined need for protection against network partitions/hanging socket reads?
+- [ ] Does the actual JDBC driver support `Connection.setNetworkTimeout`?
+- [ ] Verified on the exact driver version and connection pool version?
+- [ ] Timeout uses **milliseconds**, not confused with queryTimeout seconds?
+- [ ] Network timeout set sufficiently higher than normal timeouts per policy?
+- [ ] If transaction timeout exists, compared precedence and total budget?
+- [ ] If HTTP deadline exists, distinguished end-to-end deadline from per-request network timeout?
+- [ ] Treated timeout 0 as "disable" rather than 0 ms?
+- [ ] Negative values rejected?
+- [ ] If config uses Duration, checked `int` millis range/overflow?
+- [ ] Not assuming millisecond-exact timeout firing?
+- [ ] Not assuming the setter alters outstanding requests?
+- [ ] Not assuming network timeout applies before a connection exists?
+- [ ] Executor is non-null and suitable for the driver?
+- [ ] Executor can perform work independently of a blocked JDBC thread?
+- [ ] Executor is never shut down by requests/borrowers?
+- [ ] Owner of ExecutorService clearly defined as app/service/pool?
+- [ ] Not creating a new executor per query without clear reason/lifecycle?
+- [ ] Not shutting down executor right after `setNetworkTimeout`?
+- [ ] Not relying on commonPool and then trying to shut down the shared pool?
+- [ ] Executor protected from starvation by other blocking operations?
+- [ ] Owner implements lifecycle: stop admission, drain/cancel, close resources, and shutdown/await?
+- [ ] In Java 17, using shutdown/finally instead of try-with-resources for ExecutorService?
+- [ ] Connection and ResultSet/PreparedStatement use try-with-resources?
+- [ ] If using a pool, verified its network-timeout reset policy on lease return?
+- [ ] Not sharing one Connection across threads contrary to driver contract?
+- [ ] On query timeout, checking transaction/connection state instead of blindly reusing?
+- [ ] On network timeout, discarding closed connection and obtaining a new one?
+- [ ] Not retrying writes/commits when outcome is unclear without idempotency?
+- [ ] `SQLFeatureNotSupportedException` handled explicitly?
+- [ ] If falling back to driver socket timeout, checked vendor docs?
+- [ ] Real network faults tested, not just mocks?
+- [ ] Slow query with healthy network tested?
+- [ ] Pool recovery/connection eviction tested?
+- [ ] Monitoring configured for timeout rates, executor rejections, thread counts, and pool health?
+- [ ] Logs distinguish SQLState/vendor code and protect credentials?
+- [ ] APIs used are current in Java 17+, without legacy assumptions?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1.** `Connection.setNetworkTimeout` nhận các tham số nào? — `Executor` và `int milliseconds`.
+**1.** What parameters does `Connection.setNetworkTimeout` take? — `Executor` and `int milliseconds`.
 
-**2.** Đơn vị network timeout? — Mili-giây.
+**2.** What is the unit of network timeout? — Milliseconds.
 
-**3.** Đơn vị Statement.setQueryTimeout? — Giây.
+**3.** What is the unit of `Statement.setQueryTimeout`? — Seconds.
 
-**4.** Giá trị network timeout 0 có nghĩa gì? — Không đặt giới hạn network timeout JDBC đó.
+**4.** What does network timeout value 0 mean? — No JDBC network timeout limit is set.
 
-**5.** Nếu milliseconds âm thì sao? — SQLException theo JDBC contract.
+**5.** What happens if milliseconds is negative? — `SQLException` per JDBC contract.
 
-**6.** Nếu executor null? — SQLException theo JDBC contract.
+**6.** What if executor is null? — `SQLException` per JDBC contract.
 
-**7.** Driver không hỗ trợ network timeout có thể ném gì? — SQLFeatureNotSupportedException.
+**7.** What may a driver throw if it does not support network timeout? — `SQLFeatureNotSupportedException`.
 
-**8.** Cần set query timeout và network timeout ở đâu? — Query timeout ở Statement, network timeout ở Connection.
+**8.** Where are query timeout and network timeout set? — Query timeout on `Statement`, network timeout on `Connection`.
 
-**9.** Khi network timeout thật sự hết hạn, Connection ra sao? — Bị đánh dấu closed và không nên reuse.
+**9.** When network timeout actually expires, what happens to the Connection? — Marked closed and should not be reused.
 
-**10.** Query timeout có buộc close Connection không? — Không mặc định nếu network vẫn hoạt động và driver xử lý cancel; kiểm tra tình trạng thực tế.
+**10.** Does query timeout necessarily close the Connection? — Not by default if the network still works and the driver handles cancellation; verify actual state.
 
-**11.** setNetworkTimeout có thay đổi JDBC requests đã outstanding không? — Không.
+**11.** Does `setNetworkTimeout` alter already-outstanding JDBC requests? — No.
 
-**12.** Driver có thể làm tròn thời gian timeout không? — Có, nếu không hỗ trợ millisecond resolution.
+**12.** Can a driver round timeout values? — Yes, if it lacks millisecond resolution.
 
-**13.** setNetworkTimeout có đồng nghĩa timeout cả HTTP request? — Không.
+**13.** Does `setNetworkTimeout` mean an entire HTTP request timeout? — No.
 
-**14.** Executor có chạy mọi SQL statements không? — Không có hợp đồng như vậy.
+**14.** Does the Executor run all SQL statements? — There is no such contract.
 
-**15.** Có nên dùng `Runnable::run` làm executor mặc định cho network timeout không? — Không nên nếu cần tính độc lập của callbacks; xem driver requirements.
+**15.** Should `Runnable::run` be used as the default executor for network timeout? — No, if independent callback execution is required; check driver requirements.
 
-**16.** Một ExecutorService có thể cấp cho hai Connections không? — Có nếu owner thiết kế/sizing đúng.
+**16.** Can one ExecutorService be supplied to two Connections? — Yes, if the owner designs/sizes it properly.
 
-**17.** Ai được shutdown executor? — Thành phần **sở hữu** nó, không phải mọi borrower.
+**17.** Who is allowed to shut down the executor? — The component that **owns** it, not arbitrary borrowers.
 
-**18.** Tại sao không tạo executor mỗi query? — Overhead, rò tài nguyên, khó bảo đảm lifetime.
+**18.** Why not create an executor per query? — Overhead, resource leaks, and hard-to-guarantee lifetimes.
 
-**19.** Java 17 ExecutorService có AutoCloseable không? — Không.
+**19.** Is Java 17's `ExecutorService` `AutoCloseable`? — No.
 
-**20.** Dừng executor ngay sau setter có rủi ro gì? — Driver có thể còn cần executor cho công việc sau.
+**20.** What is the risk of stopping the executor right after the setter? — The driver may still need the executor for later work.
 
-**21.** abort(Executor) có thể trả về trước khi cleanup hoàn tất không? — Có.
+**21.** Can `abort(Executor)` return before cleanup completes? — Yes.
 
-**22.** Connection.close() có shutdown executor không? — Không theo hợp đồng JDBC.
+**22.** Does `Connection.close()` shut down the executor? — Not per the JDBC contract.
 
-**23.** DataSource.setLoginTimeout dùng đơn vị nào? — Giây.
+**23.** What unit does `DataSource.setLoginTimeout` use? — Seconds.
 
-**24.** Pool acquisition timeout thuộc API nào? — Theo connection pool, không phải Connection.setNetworkTimeout.
+**24.** Which API owns pool acquisition timeout? — The connection pool, not `Connection.setNetworkTimeout`.
 
-**25.** Future.get(timeout) có chắc hủy JDBC I/O không? — Không, chỉ giới hạn thời gian đợi Future.
+**25.** Does `Future.get(timeout)` necessarily cancel JDBC I/O? — No, it only limits how long the caller waits on the Future.
 
-**26.** Network timeout xảy ra sau COMMIT request thì có chắc DB chưa commit không? — Không, có thể chưa rõ outcome.
+**26.** If a network timeout happens after a COMMIT request, is the DB guaranteed not to have committed? — No, the outcome may be unknown.
 
-**27.** Có nên retry write tự động khi outcome chưa rõ? — Chỉ theo chính sách idempotency/reconciliation.
+**27.** Should writes be retried automatically when the outcome is unknown? — Only under an idempotency/reconciliation policy.
 
-**28.** Bắt SQLFeatureNotSupportedException và bỏ qua có rủi ro gì? — Policy safety có thể không được thực thi.
+**28.** What is the risk of catching `SQLFeatureNotSupportedException` and ignoring it? — Safety policies may go unenforced.
 
-**29.** Mock dynamic proxy chứng minh điều gì? — API wiring, ownership và response giả lập; không chứng minh network fault thực.
+**29.** What does a dynamic proxy mock prove? — API wiring, ownership, and simulated responses; it does not prove real network faults.
 
-**30.** Tại sao cần integration test với driver/database thật? — Timeout/cancel/pool recovery phụ thuộc implementation và mạng.
+**30.** Why are integration tests with a real driver/database needed? — Timeout/cancel/pool recovery depend on implementations and networks.
 
-**31.** Vì sao cần metrics executor queue/rejection? — Detect shutdown sớm, saturation và lifecycle lỗi.
+**31.** Why monitor executor queue/rejection metrics? — To detect premature shutdown, saturation, and lifecycle bugs.
 
-**32.** Giá trị 15 trong setNetworkTimeout là bao nhiêu giây? — 0,015 giây.
+**32.** How many seconds is `15` in `setNetworkTimeout`? — 0.015 seconds.
 
-**33.** Giá trị 15_000 trong setNetworkTimeout là bao nhiêu giây? — 15 giây.
+**33.** How many seconds is `15_000` in `setNetworkTimeout`? — 15 seconds.
 
-**34.** Query timeout 5 giây và network timeout 15 giây thể hiện ý đồ gì? — Query cancellation thường có cơ hội xảy ra trước network guard nghiêm trọng.
+**34.** What intent does a 5-second query timeout and 15-second network timeout express? — Query cancellation normally gets a chance to run before the severe network guard.
 
-**35.** Vì sao không reset timeout về 0 vô điều kiện khi trả pooled Connection? — Pool có thể có baseline policy khác.
+**35.** Why not unconditionally reset timeout to 0 when returning a pooled Connection? — The pool may enforce a different baseline policy.
 
-## 23. Tài liệu chính thức — Java SE 17
+## 23. Official Documentation — Java SE 17
 
-- [Connection — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `setNetworkTimeout`/`getNetworkTimeout`, ngữ nghĩa closed connection, `abort(Executor)`, outstanding requests, driver support và timeout ordering.
-- [Statement — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): `setQueryTimeout(int seconds)`, `SQLTimeoutException` và `cancel()`.
-- [PreparedStatement — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): sử dụng câu SQL có tham số và close resources.
-- [DataSource — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): quản lý kết nối, `setLoginTimeout` và pooling.
-- [Executor — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Executor.html): hợp đồng `execute(Runnable)`.
-- [ExecutorService — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown()`, `shutdownNow()`, `awaitTermination()` và quản lý owner.
-- [SQLException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): lỗi JDBC và SQLState/vendor code.
-- [SQLFeatureNotSupportedException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): API không được driver hỗ trợ.
-- [SQLTimeoutException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTimeoutException.html): timeout theo JDBC.
-- [Duration — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Duration.html): biểu diễn duration và chuyển đổi đơn vị.
+- [Connection — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `setNetworkTimeout`/`getNetworkTimeout`, closed connection semantics, `abort(Executor)`, outstanding requests, driver support, and timeout ordering.
+- [Statement — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): `setQueryTimeout(int seconds)`, `SQLTimeoutException`, and `cancel()`.
+- [PreparedStatement — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): parameterized SQL usage and closing resources.
+- [DataSource — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): connection management, `setLoginTimeout`, and pooling.
+- [Executor — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Executor.html): `execute(Runnable)` contract.
+- [ExecutorService — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown()`, `shutdownNow()`, `awaitTermination()`, and owner management.
+- [SQLException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): JDBC errors and SQLState/vendor code.
+- [SQLFeatureNotSupportedException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): API unsupported by the driver.
+- [SQLTimeoutException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLTimeoutException.html): JDBC timeout.
+- [Duration — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Duration.html): representing durations and unit conversion.
 
-**Ghi nhớ:** `Connection.setNetworkTimeout(executor, milliseconds)` là ngưỡng **mili-giây** bảo vệ JDBC khi database không phản hồi; timeout này có thể **đóng Connection**, khác `Statement.setQueryTimeout(seconds)`. Executor được truyền vào là **tài nguyên có owner**, không được một request/borrower tự shutdown; nên có lifecycle sống đủ lâu để driver hoàn thành công việc. Connection/ResultSet/Statement vẫn phải được đóng theo ownership riêng; với pool phải xét policy reset state và recovery. `abort(Executor)` có thể trả về trước khi công việc cleanup hoàn tất. Kiểm tra driver có hỗ trợ API, phân biệt timeout types, không reuse connection đã closed và không retry database writes khi outcome chưa rõ. Unit test với mock chỉ kiểm tra wiring; hãy kiểm thử actual network faults với driver/database thật trước khi khẳng định khả năng bảo vệ production.
+**Remember:** `Connection.setNetworkTimeout(executor, milliseconds)` is a **millisecond** guard protecting JDBC when the database fails to reply; this timeout can **close the Connection**, unlike `Statement.setQueryTimeout(seconds)`. The passed Executor is an **owned resource** that a request/borrower must never shut down; it needs a long enough lifetime for the driver to complete its work. Connection/ResultSet/Statement must still be closed per their own ownership; with pools, account for state reset and recovery policies. `abort(Executor)` may return before cleanup finishes. Check driver support for the API, distinguish timeout types, never reuse closed connections, and never retry database writes when the outcome is unknown. Unit tests with mocks only test wiring; test real network faults with an actual driver/database before claiming production protection.

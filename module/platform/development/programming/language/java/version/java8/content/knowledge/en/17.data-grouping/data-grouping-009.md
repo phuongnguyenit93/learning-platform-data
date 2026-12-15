@@ -1,44 +1,44 @@
-# Phân biệt không có nhóm với nhóm có tổng bằng không khi phân nhóm dữ liệu bằng Java Stream
+# Distinguishing absent groups from zero-sum groups when grouping with Java Stream
 
-Khi dùng `Collectors.groupingBy` và một collector tính tổng như `Collectors.summingInt`, hai câu hỏi **khác nhau** phải được trả lời riêng:
+When using `Collectors.groupingBy` with a summing collector such as `Collectors.summingInt`, two **distinct** questions must be answered separately:
 
-1. **Nhóm có tồn tại trong kết quả phân nhóm không?** Nghĩa là `Map` có chứa khóa nhóm đó hay không.
-2. **Nếu nhóm tồn tại, tổng của nhóm bằng bao nhiêu?** Tổng `0` có thể là một kết quả tính toán hợp lệ.
+1. **Does the group exist in the grouping result?** That is, does the `Map` contain that group's key?
+2. **If the group exists, what is its sum?** A sum of `0` can be a valid computed result.
 
-Ví dụ một bộ phận có hai giao dịch `+50` và `-50` sẽ có tổng bằng `0`, nhưng bộ phận đó **đã xuất hiện trong dữ liệu**. Một bộ phận chưa có giao dịch nào thường **không có khóa** trong `Map` do `groupingBy` tạo ra. Việc hiển thị cả hai trường hợp thành “0” có thể làm sai báo cáo về tình trạng hoạt động, doanh thu, công nợ hoặc kiểm soát dữ liệu.
+For example, a department with two transactions `+50` and `-50` has a sum of `0`, yet that department **appeared in the data**. A department with no transactions typically **has no key** in the `Map` produced by `groupingBy`. Displaying both cases as `"0"` can misrepresent operational status, revenue, balances, or data controls.
 
-Bài học sử dụng các API Java vẫn đang áp dụng: `Stream`, `Collectors.groupingBy`, `summingInt`, `summarizingInt`, `Map.containsKey`, `getOrDefault` và, khi chạy trên Java 9 trở lên, `Collectors.filtering`. Ví dụ đầy đủ biên dịch trên **Java 17+**; các collector cơ bản đã có từ Java 8, còn cú pháp `record` trong ví dụ cần Java 16+.
+This lesson uses still-current Java APIs: `Stream`, `Collectors.groupingBy`, `summingInt`, `summarizingInt`, `Map.containsKey`, `getOrDefault`, and, on Java 9+, `Collectors.filtering`. Full examples compile on **Java 17+**; the core collectors have existed since Java 8, while the `record` syntax in examples requires Java 16+.
 
-## 1. Bản chất: sự tồn tại của khóa và giá trị tổng là hai thông tin riêng
+## 1. Core idea: key presence and sum value are two separate facts
 
-Kết quả phân nhóm thường có kiểu:
+A grouping result typically has the type:
 
 ```java
 Map<String, Integer> sumByGroup
 ```
 
-Trong đó:
+Where:
 
-- **Khóa** (`String`) mô tả nhóm, ví dụ mã phòng ban `"A"`.
-- **Giá trị** (`Integer`) là tổng các số thuộc nhóm, ví dụ `0`, `25`, `-10`.
-- `Map.containsKey(key)` trả lời **khóa có tồn tại hay không**.
-- `Map.get(key)` trả giá trị nếu có mapping; thường trả `null` khi thiếu khóa. Với `Map` nói chung, giá trị `null` cũng có thể được lưu có chủ ý, vì vậy `get(key) == null` **không phải phép kiểm tra tồn tại khóa tổng quát**.
-- `Map.getOrDefault(key, 0)` lấy tổng, hoặc cung cấp `0` nếu thiếu khóa. Cách này tiện để **hiển thị**, nhưng một mình kết quả `0` không còn cho biết có nhóm hay không.
+- **Key** (`String`) identifies the group, e.g., department code `"A"`.
+- **Value** (`Integer`) is the sum of numbers in the group, e.g., `0`, `25`, `-10`.
+- `Map.containsKey(key)` answers **whether the key exists**.
+- `Map.get(key)` returns the value if a mapping exists; it typically returns `null` when the key is missing. For general `Map`s, a `null` value can also be stored intentionally, so `get(key) == null` **is not a general key-existence check**.
+- `Map.getOrDefault(key, 0)` retrieves the sum, or supplies `0` if the key is missing. This is convenient for **display**, yet the result `0` alone no longer tells you whether the group existed.
 
-Bảng đọc kết quả của `groupingBy(..., summingInt(...))`:
+Table for reading results of `groupingBy(..., summingInt(...))`:
 
-| Trạng thái dữ liệu | `containsKey("X")` | `get("X")` | `getOrDefault("X", 0)` | Diễn giải |
+| Data state | `containsKey("X")` | `get("X")` | `getOrDefault("X", 0)` | Interpretation |
 | --- | --- | --- | --- | --- |
-| Không có phần tử nào của nhóm X sau bước tạo nhóm | `false` | `null` | `0` | **Không có nhóm X** trong kết quả |
-| X có hai giá trị `+50` và `-50` | `true` | `0` | `0` | **Có nhóm X, tổng thuần bằng 0** |
-| X có một phần tử giá trị `0` | `true` | `0` | `0` | **Có nhóm X, giá trị thực bằng 0** |
-| X có giá trị `25` | `true` | `25` | `25` | Có nhóm X và tổng khác 0 |
+| No elements of group X after group creation | `false` | `null` | `0` | **No group X** in result |
+| X has two values `+50` and `-50` | `true` | `0` | `0` | **Group X present, net sum is 0** |
+| X has one element with value `0` | `true` | `0` | `0` | **Group X present, actual value is 0** |
+| X has value `25` | `true` | `25` | `25` | Group X present with non-zero sum |
 
-Như vậy **`getOrDefault("X", 0) == 0` không chứng minh X đã tồn tại**. Muốn phân biệt, đọc thêm `containsKey("X")` hoặc mô hình hóa trạng thái tồn tại riêng.
+Thus **`getOrDefault("X", 0) == 0` does not prove X existed**. To distinguish them, also check `containsKey("X")` or model presence explicitly.
 
-### “Không có nhóm” phụ thuộc vào bước nào của pipeline?
+### Which pipeline step determines "no group"?
 
-Với cách dùng thông thường:
+With standard usage:
 
 ```java
 source.stream().collect(Collectors.groupingBy(
@@ -46,13 +46,13 @@ source.stream().collect(Collectors.groupingBy(
         Collectors.summingInt(Item::amount)))
 ```
 
-`groupingBy` tạo khóa cho **những nhóm thực sự có phần tử đi tới collector**. Nếu Stream đầu vào của `groupingBy` rỗng, kết quả là `Map` rỗng. Một nhóm không xuất hiện trong dữ liệu đầu vào **không tự được thêm chỉ vì ta mong đợi nhóm đó trong báo cáo**.
+`groupingBy` creates keys for **groups that actually have elements reaching the collector**. If the input Stream to `groupingBy` is empty, the result is an empty `Map`. A group absent from the input data **is not automatically added just because we expect it in a report**.
 
-Tuy nhiên, thứ tự đặt `filter` có thể thay đổi việc nhóm có mặt hay không (phần 4), và `partitioningBy` có hợp đồng khác (phần 5). Vì vậy hãy luôn ghi rõ **tập dữ liệu được coi là nguồn** khi nói “không có nhóm”.
+However, where `filter` is placed can change whether a group is present (Section 4), and `partitioningBy` has a different contract (Section 5). Therefore always clarify **which dataset counts as the source** when saying "no group."
 
-## 2. Ví dụ Java 17+: kiểm tra khóa trước khi diễn giải số 0
+## 2. Java 17+ example: checking the key before interpreting zero
 
-Tạo tệp `GroupSumBasics.java`:
+Create the file `GroupSumBasics.java`:
 
 ```java
 import java.util.Arrays;
@@ -110,14 +110,14 @@ public class GroupSumBasics {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 GroupSumBasics.java
 java GroupSumBasics
 ```
 
-Đầu ra:
+Output:
 
 ```text
 totals = {A=0, B=0, C=25}
@@ -132,27 +132,27 @@ B count=1, sum=0
 empty grouping = {}
 ```
 
-Đọc từng kết quả:
+Reading each result:
 
-- `A` có **hai** bản ghi và tổng bằng `0` do bù trừ `+50`, `-50`.
-- `B` có **một** bản ghi, bản thân giá trị bằng `0`.
-- `C` có **một** bản ghi và tổng `25`.
-- `D` **không có khóa** trong `totals`, nên `get("D")` là `null`.
-- Hai lệnh `getOrDefault(..., 0)` đều in `0` cho `A` và `D`: chính điều này minh họa nguy cơ **mất thông tin về sự tồn tại** khi chỉ hiển thị tổng.
-- `summarizingInt` giúp xem thêm `count`. Cả `A` lẫn `B` tổng bằng `0` nhưng số bản ghi khác nhau.
-- Nguồn rỗng với `groupingBy` trả `{}`, không tự thêm nhóm có tổng `0`.
+- `A` has **two** records summing to `0` due to offsetting `+50` and `-50`.
+- `B` has **one** record whose own value is `0`.
+- `C` has **one** record and sum `25`.
+- `D` **has no key** in `totals`, so `get("D")` is `null`.
+- Both `getOrDefault(..., 0)` calls print `0` for `A` and `D`: this illustrates the risk of **losing presence information** when displaying only the sum.
+- `summarizingInt` reveals `count` as well. Both `A` and `B` sum to `0`, yet their record counts differ.
+- An empty source with `groupingBy` returns `{}`, without inventing groups with sum `0`.
 
-`TreeMap::new` được dùng để thứ tự khóa ổn định khi in kết quả; `groupingBy` không mặc định cam kết kiểu Map hoặc thứ tự lặp. `record` là cú pháp dữ liệu ngắn gọn có từ Java 16; nếu phải biên dịch trên đúng Java 8, thay `record` bằng lớp Java thông thường có getter, còn logic `groupingBy`/`summingInt`/`summarizingInt` vẫn áp dụng.
+`TreeMap::new` is used for deterministic key order when printing; default `groupingBy` promises no specific `Map` type or iteration order. `record` is concise data syntax since Java 16; if compiling strictly on Java 8, replace `record` with a normal Java class with getters, while the `groupingBy`/`summingInt`/`summarizingInt` logic still applies.
 
-## 3. Kiểm tra tồn tại đúng cách: `containsKey`, `get` và `getOrDefault`
+## 3. Checking presence properly: `containsKey`, `get`, and `getOrDefault`
 
-Xét một Map có tổng hợp:
+Consider an aggregated `Map`:
 
 ```java
 Map<String, Integer> totals = Map.of("A", 0, "B", 15);
 ```
 
-Đoạn này sử dụng `Map.of` (Java 9+). Các cách đọc sau có ý nghĩa khác nhau:
+This snippet uses `Map.of` (Java 9+). The following reads have different meanings:
 
 ```java
 boolean aExists = totals.containsKey("A"); // true
@@ -165,7 +165,7 @@ int displayedA = totals.getOrDefault("A", 0); // 0
 int displayedC = totals.getOrDefault("C", 0); // 0
 ```
 
-Trong báo cáo cần phân biệt, hãy viết điều kiện theo thứ tự:
+In reports requiring a distinction, order your checks as:
 
 ```java
 String message;
@@ -178,19 +178,19 @@ if (!totals.containsKey(group)) {
 }
 ```
 
-Các đoạn mã trên là **minh họa trong một phương thức**: cần khai báo biến `group` và import `java.util.Map`. Ví dụ `Map.of` không chạy trên Java 8; dùng `HashMap` hay `TreeMap` nếu cần tương thích Java 8.
+The snippets above are **illustrations inside a method**: `group` must be declared and `java.util.Map` imported. `Map.of` does not run on Java 8; use `HashMap` or `TreeMap` if Java 8 compatibility is needed.
 
-**Tại sao không chỉ dùng `get(key) != null`?** Bởi `Map` nói chung có thể chứa mapping `key -> null`. Theo hợp đồng `Map`, `containsKey` là phép kiểm tra sự tồn tại của mapping, kể cả khi giá trị bằng `null`. Với các collector `summingInt` trong bài, các tổng cho nhóm được tạo ra là số khác `null`, nhưng mã truy cập Map tốt không nên ngầm gán quy tắc của một collector cho mọi kiểu Map.
+**Why not just check `get(key) != null`?** Because a general `Map` can store a `key -> null` mapping. Under the `Map` contract, `containsKey` checks mapping existence even when the value is `null`. With the `summingInt` collectors in this lesson, group sums produced are non-null numbers, yet good `Map`-access code should not silently assume one collector's invariants apply to all `Map`s.
 
-**`getOrDefault` có sửa Map không?** Không; nó chỉ trả kết quả mặc định khi khóa thiếu. Trái lại, các lệnh `putIfAbsent(key, 0)` hoặc `computeIfAbsent(key, ...)` có thể tạo mapping mới. Sau khi thêm khóa nhân tạo, `containsKey` không còn phản ánh chính xác việc nhóm đã có trong dữ liệu nguồn hay chưa. Hãy giữ thông tin hiện diện từ trước nếu có bước bổ sung tất cả nhóm mong đợi.
+**Does `getOrDefault` modify the Map?** No; it merely returns the default when the key is missing. By contrast, `putIfAbsent(key, 0)` or `computeIfAbsent(key, ...)` can insert a new mapping. Once artificial keys are added, `containsKey` no longer accurately reflects whether the group existed in the source data. Keep presence information separate if a step fills in all expected groups.
 
-## 4. `filter` trước và trong `groupingBy`: trường hợp dễ bị nhầm nhất
+## 4. `filter` before vs. inside `groupingBy`: the most common point of confusion
 
-Một nhóm có thể **có dữ liệu gốc**, nhưng không có phần tử nào đạt điều kiện xét tổng, ví dụ không có giao dịch được duyệt.
+A group may **have source data**, yet have zero elements passing the summing condition—for example, zero approved transactions.
 
-Có hai cách đặt bộ lọc và chúng tạo kết quả Map khác nhau:
+There are two ways to place the filter, producing different `Map` results:
 
-**Lọc trước khi phân nhóm:**
+**Filtering before grouping:**
 
 ```java
 items.stream()
@@ -199,9 +199,9 @@ items.stream()
                 Item::group, Collectors.summingInt(Item::amount)));
 ```
 
-Các nhóm mà **mọi phần tử đều bị lọc bỏ** không còn xuất hiện ở collector `groupingBy`, vì collector không hề nhận phần tử thuộc nhóm đó.
+Groups where **every element is filtered out** disappear before reaching `groupingBy`, because the collector never sees any element for that group.
 
-**Lọc bên trong collector của từng nhóm** (Java 9+):
+**Filtering inside each group's collector** (Java 9+):
 
 ```java
 items.stream()
@@ -212,15 +212,15 @@ items.stream()
                         Collectors.summingInt(Item::amount))));
 ```
 
-`groupingBy` vẫn thấy từng `Item` và tạo khóa nhóm; collector `filtering` chỉ cho những item hợp lệ đi tới phép cộng. Với nhóm có dữ liệu gốc nhưng **không có item hợp lệ**, collector tính tổng tạo `0` cho nhóm đó.
+`groupingBy` still sees every `Item` and creates the group keys; `filtering` lets only approved items pass to addition. For a group with source data but **no approved items**, the summing collector produces `0` for that group.
 
-> Phân biệt: “không có nhóm”, “nhóm có phần tử hợp lệ nhưng tổng bằng 0” và “nhóm gốc có tồn tại nhưng không có phần tử nào vượt qua điều kiện lọc” là **ba trạng thái nghiệp vụ khác nhau**. Nếu cần phân biệt cả ba, phải lưu thêm số phần tử đạt lọc.
+> Distinguish: "no group," "group has approved elements summing to 0," and "source group existed but no elements passed the filter" are **three different business states**. If all three must be distinguished, also record the count of elements passing the filter.
 
-`Collectors.filtering` được bổ sung từ **Java 9**; đây vẫn là API hiện hành, nhưng **không** có trong Java 8. Để đạt cùng mục đích trên Java 8, có thể phân nhóm dữ liệu gốc vào `Map<K, List<T>>` trước rồi lọc/tính tổng riêng trong từng nhóm, bảo toàn tập khóa gốc.
+`Collectors.filtering` was added in **Java 9**; it remains a current API, yet is **not** in Java 8. To achieve the same behavior on Java 8, group source data into `Map<K, List<T>>` first and then filter/sum within each group, preserving the original key set.
 
-### Ví dụ Java 17+: hai vị trí của filter và bốn trạng thái
+### Java 17+ example: two filter positions and four states
 
-Tạo tệp `GroupAfterFilterDemo.java`:
+Create the file `GroupAfterFilterDemo.java`:
 
 ```java
 import java.util.List;
@@ -304,27 +304,27 @@ D => GROUP_NO_MATCH
 Z => NO_GROUP
 ```
 
-**Phân tích:**
+**Analysis:**
 
-| Mã | Có bản ghi gốc? | Bản ghi `approved` | Tổng được duyệt | Trạng thái |
+| Code | Source records? | `approved` records | Approved sum | Status |
 | --- | ---: | ---: | ---: | --- |
-| A | 2 | 0 | 0 | Nhóm có nhưng không có bản ghi đạt lọc |
-| B | 1 | 1 | 7 | Nhóm có tổng khác 0 |
-| C | 1 | 1 | 0 | Nhóm có tổng bằng 0 từ dữ liệu đạt lọc |
-| D | 1 | 0 | 0 | Nhóm có nhưng không có bản ghi đạt lọc |
-| Z | 0 | 0 | Không có mapping | Không có nhóm |
+| A | 2 | 0 | 0 | Group exists, no records passed filter |
+| B | 1 | 1 | 7 | Group with non-zero sum |
+| C | 1 | 1 | 0 | Group with sum 0 from filtered records |
+| D | 1 | 0 | 0 | Group exists, no records passed filter |
+| Z | 0 | 0 | No mapping | No group |
 
-Map `before` không chứa `A` và `D` vì lọc diễn ra **trước** `groupingBy`. Map `downstream` vẫn chứa chúng với số `0` vì khóa được tạo từ dữ liệu gốc. `counts` cho biết có **bao nhiêu phần tử thực sự đóng góp vào phép tổng**, giúp phân biệt nhóm không có item hợp lệ với nhóm có item hợp lệ mà tổng `0`.
+Map `before` excludes `A` and `D` because filtering runs **before** `groupingBy`. Map `downstream` retains them with `0` because keys are created from source data. `counts` shows **how many elements actually contributed to the sum**, distinguishing groups with zero valid items from groups with valid items summing to `0`.
 
-Dòng `counts.get(key) == 0L` chỉ chạy sau khi `sums.containsKey(key)` được kiểm tra. Trong ví dụ hai Map được thu thập từ **cùng dữ liệu gốc và cùng khóa**, nên một khóa xuất hiện ở `sums` cũng xuất hiện ở `counts`. Nếu dữ liệu được tính từ các nguồn khác nhau hoặc có biến đổi không đồng nhất, cần kiểm tra cả `counts.containsKey(key)` trước khi đọc `counts.get(key)`.
+`counts.get(key) == 0L` runs only after `sums.containsKey(key)` has been checked. Here both `Map`s are collected from **the same source data and keys**, so any key in `sums` also exists in `counts`. If data comes from different sources or undergoes non-uniform transformations, check `counts.containsKey(key)` as well before reading `counts.get(key)`.
 
-## 5. Ngoại lệ về ý nghĩa: `partitioningBy` chủ động tạo cả hai khóa Boolean
+## 5. Semantic exception: `partitioningBy` intentionally creates both Boolean keys
 
-`Collectors.partitioningBy(predicate, downstream)` không giống `groupingBy` thông thường về tập khóa: kết quả của nó **luôn có mapping cho `true` và `false`**, kể cả khi nguồn không có phần tử nào thuộc một phía hoặc cả nguồn rỗng.
+`Collectors.partitioningBy(predicate, downstream)` differs from standard `groupingBy` in its key set: its result **always has mappings for `true` and `false`**, even when one side has no elements or the whole source is empty.
 
-Vì vậy, với `partitioningBy`, `containsKey(true)` hoặc `containsKey(false)` **không chứng minh có phần tử**. Muốn biết nhánh có dữ liệu không, dùng downstream `counting` hoặc `summarizingInt` và đọc `count`.
+Hence, with `partitioningBy`, `containsKey(true)` or `containsKey(false)` **does not prove elements existed**. To tell whether a branch had data, use downstream `counting` or `summarizingInt` and read `count`.
 
-Tạo tệp `PartitionDemo.java`:
+Create the file `PartitionDemo.java`:
 
 ```java
 import java.util.Map;
@@ -362,16 +362,16 @@ partition true sum = 0
 partition false sum = 0
 ```
 
-Nguồn rỗng nhưng hai khóa đều có mặt. `0` ở đây là kết quả của downstream khi không có phần tử cho mỗi nhánh, **không phải bằng chứng giao dịch thực**. Hợp đồng “luôn có cả hai khóa” thuộc `partitioningBy`, không áp dụng mặc định cho `groupingBy`.
+The source is empty yet both keys are present. `0` here is the downstream's result when a branch has zero elements, **not proof of actual transactions**. The "always both keys" contract belongs to `partitioningBy`, not default `groupingBy`.
 
-## 6. Nếu tổng bằng 0 nhưng muốn biết “đã phát sinh hoạt động” thì dùng thêm `count`
+## 6. If sum is 0 and you need to know "activity occurred," include `count`
 
-Một tổng bằng 0 có ít nhất hai cách giải thích:
+A sum of 0 has at least two interpretations:
 
-- **Có một hoặc nhiều bản ghi**, tất cả giá trị bằng 0 hoặc các giá trị dương/âm triệt tiêu nhau.
-- **Không có bản ghi đóng góp vào phép cộng** sau bước lọc, nên tổng dùng giá trị trung hòa `0`.
+- **One or more records exist**, all with value 0 or positive/negative values canceling out.
+- **No records contributed to the sum** after filtering, so the sum used the neutral `0`.
 
-Dùng `Collectors.summarizingInt` để lấy cả `count` và `sum` từ **cùng tập phần tử đầu vào** khi không có bộ lọc phức tạp:
+Use `Collectors.summarizingInt` to obtain both `count` and `sum` from **the same set of input elements** when there is no complex filter:
 
 ```java
 Map<String, IntSummaryStatistics> statistics = movements.stream()
@@ -380,20 +380,20 @@ Map<String, IntSummaryStatistics> statistics = movements.stream()
                 Collectors.summarizingInt(Movement::delta)));
 ```
 
-Đoạn trên là mã minh họa trong phạm vi có `movements` và kiểu `Movement` của ví dụ mục 2. Khi có bộ lọc theo nhóm, dùng `Collectors.filtering(predicate, Collectors.summarizingInt(...))` trên Java 9+ để giữ khóa gốc và chỉ đếm/tổng các item đạt điều kiện. Nếu cần đồng thời biết **số bản ghi gốc** và **số bản ghi đạt lọc**, thu thêm một phép `counting` cho dữ liệu gốc hoặc thiết kế một accumulator có cả hai bộ đếm.
+This snippet is illustrative in the scope of `movements` and `Movement` from Section 2. When filtering per group, use `Collectors.filtering(predicate, Collectors.summarizingInt(...))` on Java 9+ to keep original keys and count/sum only qualifying items. If you need both **total source records** and **filtered records**, collect an additional `counting` on source data or design an accumulator holding both counters.
 
-Lưu ý về loại số:
+Notes on numeric types:
 
-- `Collectors.counting()` trả `Long`; `IntSummaryStatistics.getCount()` trả `long`.
-- `Collectors.summingInt` trả `Integer`, `summingLong` trả `Long`; với dữ liệu rất lớn cần nghĩ tới tràn số nguyên. Một kết quả `0` do tràn số **không tương đương** với tổng toán học thực.
-- `IntSummaryStatistics.getSum()` trả `long` cho tổng các số `int`; đừng tự chuyển hẹp về `int` khi số lượng lớn.
-- Với tiền hoặc số thập phân đòi hỏi độ chính xác, ưu tiên `BigDecimal` và quy tắc làm tròn/đơn vị tiền rõ ràng thay vì cộng số `double` tùy ý.
+- `Collectors.counting()` returns `Long`; `IntSummaryStatistics.getCount()` returns `long`.
+- `Collectors.summingInt` returns `Integer`, `summingLong` returns `Long`; on very large datasets, watch out for integer overflow. A `0` caused by overflow **is not equivalent** to a true mathematical sum of zero.
+- `IntSummaryStatistics.getSum()` returns `long` for the sum of `int`s; do not narrow back to `int` when quantities are large.
+- For money or decimals requiring accuracy, prefer `BigDecimal` and explicit rounding/currency-unit rules rather than summing arbitrary `double` values.
 
-## 7. Tổng tiền bằng `BigDecimal.ZERO` và ý nghĩa của `equals`
+## 7. Monetary sum of `BigDecimal.ZERO` and the meaning of `equals`
 
-Trong nghiệp vụ tiền tệ, một nhóm có thể có hai số tiền `1.10` và `-1.10`, cho tổng `0.00`. Không có collector chuẩn `summingBigDecimal` trong `Collectors`; có thể dùng `Collectors.reducing` với identity `BigDecimal.ZERO` và `BigDecimal::add`.
+In monetary domains, a group may have amounts `1.10` and `-1.10`, giving a sum of `0.00`. There is no standard `summingBigDecimal` collector in `Collectors`; you can use `Collectors.reducing` with identity `BigDecimal.ZERO` and `BigDecimal::add`.
 
-Tạo tệp `GroupMoneyDemo.java`:
+Create the file `GroupMoneyDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -443,15 +443,15 @@ Ops compareTo ZERO = true
 Engineering present = false
 ```
 
-Giải thích: `BigDecimal.equals` so sánh cả giá trị lẫn **scale**, nên `new BigDecimal("0.00").equals(BigDecimal.ZERO)` là `false`. Khi chỉ quan tâm giá trị số có bằng 0 hay không, dùng `value.compareTo(BigDecimal.ZERO) == 0`. Nhưng phải **kiểm tra `containsKey` trước**: không nên gọi `compareTo` trên `null` khi nhóm vắng mặt. Nguồn dữ liệu có số tiền `null` cũng phải được xử lý theo chính sách nghiệp vụ trước khi cộng.
+Explanation: `BigDecimal.equals` compares both numeric value and **scale**, so `new BigDecimal("0.00").equals(BigDecimal.ZERO)` is `false`. When only numeric equality to zero matters, use `value.compareTo(BigDecimal.ZERO) == 0`. However, **check `containsKey` first**: do not call `compareTo` on `null` when a group is absent. Input data with `null` amounts must also be handled according to business policy before summing.
 
-Đừng dùng biểu diễn số `0.00` để thay thế thông tin “không có nhóm”: số tiền bằng 0 là một giá trị có nghĩa, còn thiếu nhóm là một trạng thái hiện diện khác.
+Do not use `0.00` as a substitute for "no group": an amount of zero is a meaningful value, whereas an absent group is a distinct presence state.
 
-## 8. Khi báo cáo bắt buộc phải hiển thị cả các nhóm chưa có dữ liệu
+## 8. When a report must display groups that have no data yet
 
-Nhiều dashboard luôn phải hiển thị tất cả phòng ban, tỉnh thành hoặc loại giao dịch dù không có bản ghi phát sinh. Tập nhóm kỳ vọng có thể đến từ danh mục riêng, khác tập nhóm xuất hiện trong dữ liệu thực.
+Many dashboards must always display all departments, provinces, or transaction types even when zero records occurred. The expected group set may come from a separate catalog, differing from the groups observed in actual data.
 
-Nếu cần hiển thị `0` cho nhóm không phát sinh, vẫn phải giữ trạng thái thực tế:
+If `0` must be displayed for groups with no activity, preserve the actual presence state:
 
 ```java
 List<String> expectedGroups = List.of("A", "B", "C", "D");
@@ -464,71 +464,71 @@ for (String key : expectedGroups) {
 }
 ```
 
-Đoạn này là **mã minh họa** trong phương thức đã có `totals` như ví dụ mục 2; `List.of` cần Java 9+. Không nên tự `putIfAbsent("D", 0)` vào Map gốc trước khi kiểm tra, vì sau đó `D` sẽ trông như một nhóm thực sự được tạo từ Stream.
+This snippet is **illustrative code** inside a method that already has `totals` as in Section 2; `List.of` requires Java 9+. Do not call `putIfAbsent("D", 0)` on the original `Map` before checking, because `D` would then look like a group genuinely produced by the Stream.
 
-Nếu kiến trúc cần một DTO của từng hàng báo cáo, có thể lưu riêng:
+If your architecture calls for a DTO per report row, store them separately:
 
 ```java
 record GroupRow(String key, boolean observed, long itemCount, long sum) {}
 ```
 
-Cú pháp `record` cần Java 16+ và ở đây chỉ minh họa mô hình dữ liệu. Ba chiều `observed`, `itemCount`, `sum` diễn đạt tốt hơn một giá trị `sum` đơn lẻ. Khi yêu cầu phân biệt “chưa có dữ liệu” với “đã có giao dịch nhưng số dư bằng 0”, đây là phần dữ liệu cần được lưu hoặc tính trước khi chuẩn hóa đầu ra.
+`record` syntax requires Java 16+ and here only illustrates a data model. The three fields `observed`, `itemCount`, and `sum` express things better than a single `sum`. When distinguishing "no data yet" from "had transactions with net balance 0," this is the data that must be stored or computed before formatting output.
 
-### Nên chọn cấu trúc nào?
+### Which structure should you choose?
 
-| Nhu cầu | Cách làm gợi ý |
+| Need | Suggested approach |
 | --- | --- |
-| Chỉ muốn tính tổng cho những nhóm có bản ghi | `groupingBy(..., summingInt(...))` |
-| Muốn xem nhóm có tồn tại không | `containsKey(key)` trước khi đọc tổng |
-| Muốn hiện 0 trên UI khi thiếu nhóm nhưng vẫn nhận biết là thiếu | `containsKey` + `getOrDefault(key, 0)`, giữ hai thông tin |
-| Muốn biết số bản ghi thực góp vào tổng | `summarizingInt` hoặc `counting` đi kèm |
-| Muốn giữ nhóm gốc dù mọi bản ghi bị loại bởi điều kiện | `groupingBy(..., filtering(...))` trên Java 9+ |
-| Muốn biết nhóm gốc không có bản ghi đạt lọc | Thu thêm `counting` trên chính tập phần tử sau lọc |
-| Muốn hiển thị đủ danh mục cố định | Kết hợp danh mục nhóm kỳ vọng với `Map`, lưu cờ hiện diện |
-| Muốn cộng tiền chính xác | `BigDecimal` + `reducing`; kiểm tra 0 bằng `compareTo` |
+| Only compute sums for groups with records | `groupingBy(..., summingInt(...))` |
+| Check whether a group exists | `containsKey(key)` before reading sum |
+| Show 0 on UI when group is missing while still knowing it is missing | `containsKey` + `getOrDefault(key, 0)`, keeping both facts |
+| Know how many records actually contributed to the sum | `summarizingInt` or paired `counting` |
+| Keep original group even if all records are filtered out | `groupingBy(..., filtering(...))` on Java 9+ |
+| Know whether original group had zero matching records | Also collect `counting` on the filtered elements |
+| Display a full fixed catalog | Combine expected group catalog with `Map`, storing a presence flag |
+| Sum monetary amounts accurately | `BigDecimal` + `reducing`; check zero with `compareTo` |
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-1. **Chỉ kiểm tra `sum == 0`.** Kết quả `0` có thể là nhóm hiện diện, nhóm không có item đạt lọc, hoặc giá trị dự phòng của nhóm vắng mặt. Tách riêng cờ hiện diện, số lượng và tổng.
-2. **Dùng `getOrDefault(key, 0)` để kết luận nhóm tồn tại.** Hàm này cố ý cho giá trị mặc định khi khóa thiếu; nó không cung cấp trạng thái tồn tại. Cần `containsKey`.
-3. **Quên vị trí của `filter`.** `stream.filter` có thể xóa hẳn nhóm trước `groupingBy`; downstream `Collectors.filtering` (Java 9+) có thể giữ khóa và trả tổng 0.
-4. **Cho rằng `partitioningBy` là `groupingBy` hai nhóm thông thường.** `partitioningBy` luôn tạo hai khóa Boolean, kể cả khi Stream rỗng. Khi cần “có phần tử thật không”, kiểm tra `count`.
-5. **Gộp “không có bản ghi” với “tổng thuần 0”.** Một nhóm có giao dịch thu và chi bù trừ có thể tổng 0 nhưng vẫn phát sinh hoạt động; dùng thêm `count` hoặc chỉ số nghiệp vụ phù hợp.
-6. **Thêm trước tất cả khóa với giá trị `0` rồi mới đo sự tồn tại.** Nếu `put`/`putIfAbsent` đã thêm khóa kỳ vọng, trạng thái “xuất hiện trong dữ liệu gốc” đã bị làm mờ. Giữ Map gốc bất biến hoặc ghi riêng cờ nguồn.
-7. **Cho rằng mọi `Map.get(key) == null` đều có nghĩa là không có khóa.** Một số Map cho phép `null` làm giá trị. Kiểm tra `containsKey` khi cần phân biệt tồn tại mapping.
-8. **Không kiểm soát null/overflow/đơn vị.** Phép tính tổng có thể lỗi khi mapper dùng unboxing `null`, tràn `int/long` hoặc cộng sai đơn vị. Giá trị `0` chỉ có ý nghĩa nếu dữ liệu và phép cộng hợp lệ.
-9. **Đọc kết quả nhóm từ một Stream đã tiêu thụ.** `collect` là terminal operation; để tạo Map tổng, Map đếm từ cùng nguồn Collection, cần gọi `list.stream()` mới mỗi lần, không tái sử dụng một đối tượng Stream.
-10. **Lấy nhóm không có trong Map rồi unbox về `int`.** `int total = totals.get("missing")` ném `NullPointerException` do unboxing `null`. Phân biệt khóa thiếu bằng `containsKey` hoặc xử lý mặc định có chủ đích.
+1. **Checking only `sum == 0`.** A `0` result could be a present group, a group with zero matching items, or a fallback for an absent group. Separate presence flag, count, and sum.
+2. **Using `getOrDefault(key, 0)` to conclude a group exists.** This method intentionally supplies a default when a key is absent; it gives no presence state. Use `containsKey`.
+3. **Forgetting `filter` placement.** `stream.filter` can wipe out groups before `groupingBy`; downstream `Collectors.filtering` (Java 9+) can retain keys and return sum 0.
+4. **Treating `partitioningBy` like ordinary two-group `groupingBy`.** `partitioningBy` always creates both Boolean keys, even on an empty Stream. To know "were there real elements," check `count`.
+5. **Conflating "no records" with "net sum 0."** A group with offsetting credits and debits sums to 0 yet still had activity; include `count` or appropriate business metrics.
+6. **Pre-populating all keys with `0` before measuring existence.** Once `put`/`putIfAbsent` inserts expected keys, "appeared in source data" is obscured. Keep the original `Map` untouched or store a separate source flag.
+7. **Assuming every `Map.get(key) == null` means missing key.** Some `Map`s allow `null` values. Check `containsKey` when mapping existence matters.
+8. **Ignoring null/overflow/units.** Summing can fail when a mapper unboxes `null`, overflows `int`/`long`, or mixes units. A `0` is meaningful only when data and arithmetic are valid.
+9. **Reading group results from an already-consumed Stream.** `collect` is a terminal operation; to build a sum `Map` and a count `Map` from the same `Collection`, call `list.stream()` fresh each time instead of reusing one `Stream` object.
+10. **Fetching an absent group and unboxing to `int`.** `int total = totals.get("missing")` throws `NullPointerException` when unboxing `null`. Distinguish missing keys with `containsKey` or handle defaults intentionally.
 
-## 10. Bài tập kiểm tra
+## 10. Check-your-understanding exercises
 
-**Câu 1.** Với dữ liệu `[("A", 5), ("A", -5)]`, kết quả `groupingBy` với `summingInt` có khóa `"A"` không? Giá trị tổng là gì?  
-**Đáp án:** Có khóa `"A"`, tổng `0`. Hai phần tử đã được đưa vào nhóm.
+**Question 1.** Given `[("A", 5), ("A", -5)]`, does `groupingBy` with `summingInt` contain key `"A"`? What is the sum?  
+**Answer:** Key `"A"` is present, sum `0`. Both elements were placed into the group.
 
-**Câu 2.** Map tổng không có khóa `"B"`. `getOrDefault("B", 0)` trả `0`. Có thể suy ra B có dữ liệu gốc không?  
-**Đáp án:** Không. Giá trị `0` là mặc định khi thiếu khóa; cần `containsKey("B")`.
+**Question 2.** The sum `Map` lacks key `"B"`. `getOrDefault("B", 0)` returns `0`. Can we conclude B had source data?  
+**Answer:** No. `0` is the default when the key is missing; `containsKey("B")` is required.
 
-**Câu 3.** Stream có 3 bản ghi thuộc nhóm X nhưng tất cả bị `filter` loại trước `groupingBy`. Nhóm X có trong Map tổng không?  
-**Đáp án:** Không, nếu không còn bản ghi X nào đi vào `groupingBy`.
+**Question 3.** A Stream has 3 records in group X, all removed by `filter` before `groupingBy`. Is group X in the sum `Map`?  
+**Answer:** No, if zero X records reach `groupingBy`.
 
-**Câu 4.** Vẫn có 3 bản ghi X nhưng dùng downstream `Collectors.filtering` bên trong `groupingBy`, không bản ghi nào đạt lọc. Tổng X là gì và nên kiểm tra gì thêm?  
-**Đáp án:** Nhóm X vẫn có mapping, tổng thường `0` với `summingInt`. Thu thêm `counting` trên phần tử đạt lọc để xác định `count=0`; API `Collectors.filtering` có từ Java 9.
+**Question 4.** Still with 3 X records, downstream `Collectors.filtering` is used inside `groupingBy`, and none pass the filter. What is X's sum and what else should be checked?  
+**Answer:** Group X still has a mapping, typically with sum `0` under `summingInt`. Collect `counting` on filtered elements too to confirm `count=0`; `Collectors.filtering` is available since Java 9.
 
-**Câu 5.** `partitioningBy` trên Stream rỗng có khóa Boolean nào?  
-**Đáp án:** Cả `true` và `false`; không được suy ra có phần tử chỉ từ `containsKey`.
+**Question 5.** Which Boolean keys does `partitioningBy` on an empty Stream contain?  
+**Answer:** Both `true` and `false`; element existence cannot be inferred from `containsKey` alone.
 
-**Câu 6.** Một nhóm tổng tiền `BigDecimal("0.00")`: tại sao `equals(BigDecimal.ZERO)` có thể sai?  
-**Đáp án:** `equals` xét cả scale; dùng `compareTo(BigDecimal.ZERO) == 0` để so sánh giá trị số, sau khi xác minh nhóm thực sự tồn tại.
+**Question 6.** A group's monetary sum is `BigDecimal("0.00")`: why might `equals(BigDecimal.ZERO)` be wrong?  
+**Answer:** `equals` checks scale as well; use `compareTo(BigDecimal.ZERO) == 0` for numeric comparison, after verifying the group actually exists.
 
-## 11. Ghi nhớ
+## 11. Summary
 
-**Tập khóa và giá trị tổng phải được đọc riêng.** Với `groupingBy` thông thường, khóa vắng mặt biểu thị nhóm không được tạo từ dữ liệu đi tới collector. Khóa hiện diện có tổng `0` biểu thị một nhóm đã được tạo ra nhưng tổng tính được bằng 0; nhóm đó có thể có nhiều giá trị bù trừ hoặc không có giá trị đạt bộ lọc downstream.
+**The key set and sum values must be read separately.** With standard `groupingBy`, an absent key indicates no group was formed from data reaching the collector. A present key with sum `0` indicates a group was created whose computed sum is 0; that group may have offsetting values or zero items passing a downstream filter.
 
-Một báo cáo đúng khi cần phân biệt nên nắm ít nhất `groupPresent` và `sum`; nếu quan trọng số giao dịch hoặc kết quả lọc thì lưu cả `itemCount`. Chỉ trả một số `0` không đủ để xác định ba trạng thái này.
+A correct report needing this distinction should capture at least `groupPresent` and `sum`; if transaction count or filter results matter, capture `itemCount` as well. Returning a bare `0` cannot distinguish these three states.
 
-### Tài liệu API Java chính thức
+### Official Java API documentation
 
-- [Collectors — `groupingBy`, `summingInt`, `summarizingInt`, `counting`, `filtering` và `partitioningBy`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): xem hợp đồng và khác biệt của các collector.
-- [Map — `containsKey`, `get`, `getOrDefault`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): tồn tại mapping và xử lý giá trị mặc định.
-- [IntSummaryStatistics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IntSummaryStatistics.html): `getCount` và `getSum`.
-- [BigDecimal](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html): so sánh `equals` và `compareTo`.
+- [Collectors — `groupingBy`, `summingInt`, `summarizingInt`, `counting`, `filtering`, and `partitioningBy`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): contracts and differences among collectors.
+- [Map — `containsKey`, `get`, `getOrDefault`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): mapping existence and default handling.
+- [IntSummaryStatistics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/IntSummaryStatistics.html): `getCount` and `getSum`.
+- [BigDecimal](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html): comparing `equals` and `compareTo`.

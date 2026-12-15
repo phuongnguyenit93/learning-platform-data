@@ -1,29 +1,29 @@
-# Chẩn đoán vị trí và lỗi bằng Compiler Tree API được hỗ trợ (Java 14+)
+# Locating Positions and Diagnostics with the Supported Compiler Tree API (Java 14+)
 
-> **Mục tiêu:** dùng các giao diện Java công khai, vẫn được hỗ trợ trong JDK hiện đại để xác định **lỗi biên dịch xuất hiện tại dòng/cột nào**, lấy **khoảng offset của node trong cây cú pháp Java (AST)** và gắn thông báo của công cụ phân tích mã vào nguồn. Trọng tâm là `javax.tools.JavaCompiler`, `DiagnosticCollector`, `Diagnostic`, `com.sun.source.util.JavacTask`, `Trees`, `SourcePositions` và `LineMap`. Ví dụ là Java 17+ hoàn chỉnh, biên dịch/chạy trên OpenJDK 24. Tuy bài nằm trong chủ đề Java 14, các giao diện nền tảng đã xuất hiện trước đó và tiếp tục áp dụng; **không** sử dụng các lớp implementation nội bộ `com.sun.tools.javac.*`, công cụ không còn được hỗ trợ hay cơ chế reflection để vượt JPMS.
+> **Objective:** use public Java interfaces still supported in modern JDKs to determine **which line and column a compilation error occurs at**, retrieve **character offset spans of nodes in the Java syntax tree (AST)**, and attach source-analysis tool messages back to source code. The focus is on `javax.tools.JavaCompiler`, `DiagnosticCollector`, `Diagnostic`, `com.sun.source.util.JavacTask`, `Trees`, `SourcePositions`, and `LineMap`. The example is complete Java 17+ code, compiled and run on OpenJDK 24. Although this lesson sits in the Java 14 module, the foundational interfaces existed earlier and continue to apply; **do not** use internal implementation classes `com.sun.tools.javac.*`, unsupported tools, or reflection hacks to bypass JPMS.
 
-## 1. Vì sao cần truy cập lỗi và vị trí từ compiler?
+## 1. Why Access Errors and Positions from the Compiler?
 
-Một IDE, bộ kiểm tra quy tắc, hệ thống chấm bài hay build tool thường cần hai loại kết quả riêng:
+An IDE, rule checker, grading system, or build tool typically needs two distinct kinds of output:
 
-1. **Chẩn đoán của compiler:** mã nguồn không hợp lệ tại đâu, severity là lỗi hay cảnh báo, và cần hiển thị lời nhắn nào? Ví dụ biểu thức `MISSING` tham chiếu tới tên chưa khai báo.
-2. **Vị trí node cú pháp:** biến, phương thức, class, biểu thức hoặc lệnh nằm ở khoảng source nào để highlight, chọn vùng, rà soát code style hay gắn cảnh báo riêng?
+1. **Compiler diagnostics:** where is the source invalid, is the severity an error or warning, and what message should be displayed? For instance, an expression `MISSING` referencing an undeclared name.
+2. **Syntax node locations:** which source span does a variable, method, class, expression, or statement occupy for highlighting, range selection, code-style checking, or attaching custom warnings?
 
-Java cung cấp API cho cả hai công việc:
+Java provides APIs for both tasks:
 
-| Tầng | Public API | Mục đích |
+| Layer | Public API | Purpose |
 |---|---|---|
-| Java Compiler API / JSR 199 | `javax.tools.JavaCompiler`, `ToolProvider` | Lấy compiler và tạo lượt biên dịch/phân tích |
-| Thu thập lỗi và cảnh báo | `DiagnosticListener`, `DiagnosticCollector`, `Diagnostic` | Nhận và xử lý structured diagnostics |
-| Nguồn và file manager | `JavaFileObject`, `SimpleJavaFileObject`, `StandardJavaFileManager` | Đọc source từ file hoặc từ bộ nhớ |
-| Compiler Tree API | `JavacTask`, `CompilationUnitTree`, `TreePathScanner` | Parse source thành AST và duyệt cấu trúc |
-| Liên hệ node với source | `Trees`, `SourcePositions`, `LineMap` | Xác định offset, dòng/cột, vị trí bắt đầu/kết thúc |
+| Java Compiler API / JSR 199 | `javax.tools.JavaCompiler`, `ToolProvider` | Obtain the compiler and create a compilation/analysis run |
+| Collecting errors and warnings | `DiagnosticListener`, `DiagnosticCollector`, `Diagnostic` | Receive and process structured diagnostics |
+| Sources and file manager | `JavaFileObject`, `SimpleJavaFileObject`, `StandardJavaFileManager` | Read source from files or from memory |
+| Compiler Tree API | `JavacTask`, `CompilationUnitTree`, `TreePathScanner` | Parse source into an AST and traverse its structure |
+| Relating nodes to source | `Trees`, `SourcePositions`, `LineMap` | Determine offsets, lines/columns, and start/end positions |
 
-`javax.tools.*` nằm trong **module `java.compiler`**. Các giao diện `com.sun.source.*` nằm trong **module `jdk.compiler`** và được tài liệu module chính thức mô tả là Compiler Tree API. **Không nhầm `com.sun.source.*` với `com.sun.tools.javac.*`** — package thứ hai gồm nhiều chi tiết triển khai không phải API ứng dụng ổn định.
+`javax.tools.*` resides in the **`java.compiler` module**. The `com.sun.source.*` interfaces reside in the **`jdk.compiler` module** and are documented by the official module summary as the Compiler Tree API. **Do not confuse `com.sun.source.*` with `com.sun.tools.javac.*`** — the latter consists of implementation details that are not stable application APIs.
 
-**Phân biệt với lỗi runtime:** `Diagnostic.Kind.ERROR` không phải `Throwable` hoặc Java exception được ném khi chương trình đang chạy; nó là báo cáo **compile-time**. Khi một ứng dụng đã build ném `NullPointerException`, stack trace có cơ chế line number khác, không trực tiếp trả `CompilationUnitTree` hay `Diagnostic.getEndPosition()`.
+**Distinguishing from runtime errors:** `Diagnostic.Kind.ERROR` is not a `Throwable` or a Java exception thrown while a program is running; it is a **compile-time** report. When a built application throws a `NullPointerException`, stack traces use a different line-number mechanism and do not directly provide a `CompilationUnitTree` or `Diagnostic.getEndPosition()`.
 
-## 2. Lấy compiler chính thức: `ToolProvider.getSystemJavaCompiler()`
+## 2. Obtaining the Official Compiler: `ToolProvider.getSystemJavaCompiler()`
 
 ```java
 import javax.tools.JavaCompiler;
@@ -35,11 +35,11 @@ if (compiler == null) {
 }
 ```
 
-Đây là **snippet** nằm trong một phương thức. `ToolProvider.getSystemJavaCompiler()` trả về compiler hệ thống nếu runtime có cung cấp; có thể trả `null` khi chạy trong Java runtime image tối giản không chứa compiler. Đừng coi việc Java ứng dụng đang chạy được là bằng chứng ở runtime đó có javac.
+This is a **snippet** inside a method. `ToolProvider.getSystemJavaCompiler()` returns the system compiler if provided by the runtime; it can return `null` when running inside a minimal Java runtime image that omits the compiler. Do not assume that because a Java application runs, `javac` is available in that runtime.
 
-Cần sử dụng **JDK 17+ có compiler** để chạy ví dụ. Nếu ứng dụng đóng gói runtime bằng `jlink`, đảm bảo module `jdk.compiler` và dependencies cần thiết có mặt khi phân tích nguồn động.
+You need a **JDK 17+ containing the compiler** to run the example. If an application packages a runtime via `jlink`, ensure the `jdk.compiler` module and its required dependencies are present when performing dynamic source analysis.
 
-Với một Java module có `module-info.java`, cấu hình mẫu:
+For a Java module with `module-info.java`, sample configuration:
 
 ```java
 module example.analyzer {
@@ -48,11 +48,11 @@ module example.analyzer {
 }
 ```
 
-Đây là mẫu descriptor minh họa để dùng hai API module trong một ứng dụng modular, **không phải** file cần thêm khi chạy demo classpath mục 7. Với chương trình chạy trên classpath/JDK hoàn chỉnh, thông thường không cần `--add-exports` hay `--add-opens` vì các gói Compiler Tree API đã được công bố.
+This is an illustrative descriptor showing how to use both API modules in a modular application, **not** a file you need to add when running the Section 7 classpath demo. For programs running on the classpath on a full JDK, `--add-exports` and `--add-opens` are normally unnecessary because the Compiler Tree API packages are publicly exported.
 
-## 3. `DiagnosticCollector`: lấy thông báo thành dữ liệu có cấu trúc
+## 3. `DiagnosticCollector`: Capturing Diagnostics as Structured Data
 
-Thay vì parse văn bản lỗi được in ra stderr bởi `javac`, ứng dụng có thể gửi `DiagnosticListener` khi tạo task. Implementation tiêu chuẩn tiện dụng là `DiagnosticCollector<JavaFileObject>`:
+Instead of parsing error text printed to stderr by `javac`, an application can supply a `DiagnosticListener` when creating a task. A convenient standard implementation is `DiagnosticCollector<JavaFileObject>`:
 
 ```java
 DiagnosticCollector<JavaFileObject> collector =
@@ -65,35 +65,35 @@ try (StandardJavaFileManager files =
         compiler.getTask(null, files, collector,
             List.of("-proc:none"), null, sources);
     boolean success = task.call();
-    // collector.getDiagnostics(): các lỗi/cảnh báo/note compiler đã báo.
+    // collector.getDiagnostics(): errors/warnings/notes reported by the compiler.
 }
 ```
 
-Đây là **snippet**: `compiler` và `Iterable<? extends JavaFileObject> sources` phải được khai báo trong ngữ cảnh gọi; với code độc lập xem mục 7. `StandardJavaFileManager` cần được đóng; ví dụ dùng `try-with-resources`.
+This is a **snippet**: `compiler` and `Iterable<? extends JavaFileObject> sources` must be declared in the calling context; for standalone code see Section 7. `StandardJavaFileManager` must be closed; the example uses `try-with-resources`.
 
-`DiagnosticCollector` implements `DiagnosticListener`, nhận thông báo bằng `report(...)` và trả danh sách qua `getDiagnostics()`. Mỗi thông báo có `Diagnostic.Kind` và tùy trường hợp có source/offset/line/column.
+`DiagnosticCollector` implements `DiagnosticListener`, receives notifications via `report(...)`, and returns the list via `getDiagnostics()`. Each diagnostic carries a `Diagnostic.Kind` and, when applicable, source/offset/line/column info.
 
-**Chọn task đúng mục tiêu:**
+**Choosing the right task phase for your goal:**
 
-- `CompilationTask.call()` thích hợp khi muốn compiler thực hiện một lượt biên dịch và trả Boolean thành công/thất bại.
-- `JavacTask.parse()` thích hợp khi cần AST để phân tích cấu trúc.
-- `JavacTask.analyze()` hoàn tất semantic analysis, giúp bắt các lỗi tên không tồn tại, type mismatch và resolution.
-- `JavacTask.generate()` tạo output class files khi thực sự cần.
-- **Không chạy `call()` rồi tiếp tục `parse()` trên cùng task** như một workflow được bảo đảm. Chọn nhánh từ đầu; tạo task mới nếu cần một lượt độc lập.
+- `CompilationTask.call()` is appropriate when you want the compiler to perform a compilation run and return a boolean success/failure.
+- `JavacTask.parse()` is appropriate when you need the AST for structural analysis.
+- `JavacTask.analyze()` completes semantic analysis, catching undeclared names, type mismatches, and resolution errors.
+- `JavacTask.generate()` produces class file outputs when actually needed.
+- **Do not run `call()` and then continue calling `parse()` on the same task** as a guaranteed workflow. Pick the path upfront; create a new task if you need an independent run.
 
-Compiler có thể viết một số thông báo không thể biểu diễn đầy đủ bằng `Diagnostic` ra writer/output, dù đã cung cấp listener. Vì vậy một collector không nhất thiết bao trùm mọi text mà compiler có thể xuất ra trong mọi điều kiện.
+The compiler may still write certain messages that cannot be fully represented as a `Diagnostic` to its writer/output, even when a listener is provided. Thus a collector does not necessarily capture every piece of text the compiler could output under all circumstances.
 
-### `Diagnostic.Kind` là severity có kiểu
+### `Diagnostic.Kind` Provides Typed Severity
 
-| Kind | Ý nghĩa thường dùng |
+| Kind | Typical Meaning |
 |---|---|
-| `ERROR` | Lỗi ngăn compilation hợp lệ |
-| `WARNING` | Cảnh báo compiler |
-| `MANDATORY_WARNING` | Cảnh báo bắt buộc theo API/compiler |
-| `NOTE` | Thông tin giải thích hoặc chú thích |
-| `OTHER` | Các thông báo khác |
+| `ERROR` | Error preventing valid compilation |
+| `WARNING` | Compiler warning |
+| `MANDATORY_WARNING` | Mandatory warning per API/compiler rules |
+| `NOTE` | Explanatory note or annotation |
+| `OTHER` | Other notifications |
 
-Một collector có thể chứa cả warning, note và error. Không được tính **số lượng diagnostics = số lỗi**. Khi chỉ cần lỗi:
+A collector can hold warnings, notes, and errors together. Do not treat **total diagnostic count = error count**. When you need only errors:
 
 ```java
 long errorCount = collector.getDiagnostics().stream()
@@ -101,33 +101,33 @@ long errorCount = collector.getDiagnostics().stream()
     .count();
 ```
 
-Đây là một đoạn Java nằm trong phương thức với `collector` có sẵn. Ngay cả khi `errorCount == 0` sau `parse()`, **chưa chứng minh** toàn bộ mã hợp lệ về mặt kiểu/ký hiệu; cần `analyze()` hoặc full compilation.
+This is a Java snippet inside a method with `collector` available. Even when `errorCount == 0` after `parse()`, **that does not prove** the code is type- and symbol-valid; `analyze()` or full compilation is needed.
 
-## 4. API vị trí của `Diagnostic`: 0-based và 1-based
+## 4. `Diagnostic` Position API: 0-Based vs. 1-Based
 
-`javax.tools.Diagnostic<S>` cung cấp:
+`javax.tools.Diagnostic<S>` provides:
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| `getKind()` | `ERROR`, `WARNING`, `NOTE`... |
-| `getSource()` | `S` (thường `JavaFileObject`) hoặc `null` nếu thông báo không gắn với file |
-| `getPosition()` | Offset **ký tự** được đánh số từ **0** |
-| `getStartPosition()` | Offset đầu phần source gắn với vấn đề |
-| `getEndPosition()` | Offset cuối phần source gắn với vấn đề |
-| `getLineNumber()` | **Dòng bắt đầu từ 1** |
-| `getColumnNumber()` | **Cột bắt đầu từ 1** |
-| `getCode()` | Mã chẩn đoán **implementation-dependent**, có thể `null` |
-| `getMessage(Locale locale)` | Văn bản thông báo, có thể được dịch/khác phiên bản |
+| `getKind()` | `ERROR`, `WARNING`, `NOTE`, ... |
+| `getSource()` | `S` (usually `JavaFileObject`) or `null` if the message is not tied to a file |
+| `getPosition()` | **0-based** **character** offset |
+| `getStartPosition()` | Start offset of the source span tied to the issue |
+| `getEndPosition()` | End offset of the source span tied to the issue |
+| `getLineNumber()` | **1-based line number** |
+| `getColumnNumber()` | **1-based column number** |
+| `getCode()` | **Implementation-dependent** diagnostic code, may be `null` |
+| `getMessage(Locale locale)` | Message text, which may be localized or vary by version |
 
-**Rất quan trọng:**
+**Very important:**
 
-- Offset `getPosition()` là **0-based**, không phải số byte UTF-8 của source.
-- `getLineNumber()` và `getColumnNumber()` là **1-based**.
-- Nếu vị trí không khả dụng, Java dùng **`Diagnostic.NOPOS`**, không phải `0`.
-- `getSource()` có thể là `null`. Không giả định lỗi nào cũng có file/line/column.
-- Khi các tọa độ tồn tại, Javadoc quy định `startPosition <= position <= endPosition`.
+- `getPosition()` is a **0-based** character offset, not a UTF-8 byte offset in the source file.
+- `getLineNumber()` and `getColumnNumber()` are **1-based**.
+- When no position is available, Java uses **`Diagnostic.NOPOS`**, not `0`.
+- `getSource()` can be `null`. Do not assume every error has a file, line, and column.
+- When coordinates are present, the Javadoc specifies `startPosition <= position <= endPosition`.
 
-Ví dụ nguồn:
+Example source:
 
 ```java
 package demo;
@@ -138,29 +138,29 @@ class Broken {
 }
 ```
 
-Trên JDK 24 đã thử, lỗi không tìm thấy `MISSING` có `Kind.ERROR`, `line=4`, `column=17`. Cột 17 tính từ đầu dòng chứa tám dấu cách trước `int`. Đây là **tình huống cụ thể**, không phải cam kết mọi compiler luôn chọn cùng một token làm caret đối với mọi loại lỗi.
+In our test on JDK 24, the error for missing symbol `MISSING` had `Kind.ERROR`, `line=4`, `column=17`. Column 17 is counted from the start of the line, which has eight spaces before `int`. This is a **concrete observation**, not a guarantee that every compiler always selects the exact same caret token for all error types.
 
-**Đừng biến `NOPOS` thành âm 1 trong giao diện hiển thị “dòng -1” hoặc cắt chuỗi bằng chỉ số âm.** Một thông báo về option compiler, nguồn không đọc được, hoặc vấn đề cấp task có thể không có tọa độ. Hãy hiển thị dưới phần thông báo chung hoặc gắn với file nếu chỉ có source mà chưa có vị trí.
+**Do not render `NOPOS` as `-1` in UIs ("line -1") or slice strings with a negative index.** A diagnostic about compiler options, an unreadable source, or a task-level issue may have no coordinates. Display it under general messages or attach it to the file if only `getSource()` is present without a position.
 
-### Mã lỗi và message không phải hợp đồng portable
+### Diagnostic Codes and Messages Are Not Portable Contracts
 
-`getCode()` có thể giúp phân loại chi tiết với **một compiler/version** nhất định, nhưng mã này **không được tiêu chuẩn hóa xuyên compiler** và có thể null. `getMessage(Locale)` được xây cho người đọc, có thể thay đổi khi ngôn ngữ, phiên bản, cách xử lý lỗi hay compiler thay đổi.
+`getCode()` can help classify details within **a specific compiler/version**, yet these codes are **not standardized across compilers** and may be `null`. `getMessage(Locale)` is crafted for human readers and can change across locales, versions, error-recovery strategies, or compilers.
 
-Không viết kiểu:
+Do not write code like:
 
 ```java
 if (message.contains("cannot find symbol")) {
-    // Bắt lỗi tên biến bằng cách parse câu tiếng Anh.
+    // Detect undeclared variable errors by parsing English text.
 }
 ```
 
-Đoạn trên minh họa **thói quen cần tránh**: lời văn không phải enum lỗi ổn định, và ở Locale khác có thể không chứa câu ấy. Nếu công cụ cần logic chính xác theo symbol/type, nên dùng Tree API, `Trees.getElement(TreePath)` hoặc compiler analysis thay vì parse tiếng Anh.
+The snippet above illustrates an **anti-pattern**: message phrasing is not a stable error enum, and under another `Locale` that English phrase may not even appear. If your tool needs accurate symbol/type logic, use the Tree API, `Trees.getElement(TreePath)`, or compiler analysis rather than parsing English text.
 
-## 5. Compiler Tree API: AST và vị trí node
+## 5. Compiler Tree API: AST and Node Positions
 
-`com.sun.source.tree.*` đại diện các node trong Java source: `CompilationUnitTree`, `ClassTree`, `MethodTree`, `VariableTree`, `MethodInvocationTree`, `BlockTree`... Cấu trúc này hiểu nested declarations, comments, generic signatures, switch expressions, text blocks và các cú pháp Java hợp lệ tốt hơn một biểu thức chính quy đơn giản.
+`com.sun.source.tree.*` represents nodes in Java source: `CompilationUnitTree`, `ClassTree`, `MethodTree`, `VariableTree`, `MethodInvocationTree`, `BlockTree`, etc. This structure handles nested declarations, comments, generic signatures, switch expressions, text blocks, and valid Java syntax far better than a simple regular expression.
 
-Sau khi tạo `JavacTask`:
+After creating a `JavacTask`:
 
 ```java
 CompilationUnitTree unit = javac.parse().iterator().next();
@@ -183,27 +183,27 @@ new TreePathScanner<Void, Void>() {
 }.scan(unit, null);
 ```
 
-Đây là snippet có các import tương ứng và biến `JavacTask javac` đã được khởi tạo. Với nhiều source, phải xử lý **từng** `CompilationUnitTree` và ghép vị trí của node với **đúng compilation unit**; `SourcePositions` không hứa cho offset hữu ích nếu hỏi vị trí của node không thuộc unit được truyền.
+This is a snippet with appropriate imports and an initialized `JavacTask javac`. With multiple sources, process **each** `CompilationUnitTree` and query node positions against the **matching compilation unit**; `SourcePositions` does not promise useful offsets if asked about a node not belonging to the supplied unit.
 
-### `SourcePositions` trả khoảng nguồn, không phải chuỗi text
+### `SourcePositions` Returns Source Spans, Not Text Strings
 
-`SourcePositions` có:
+`SourcePositions` has:
 
 ```java
 long getStartPosition(CompilationUnitTree unit, Tree node)
 long getEndPosition(CompilationUnitTree unit, Tree node)
 ```
 
-Hai giá trị là offset ký tự kể từ đầu compilation unit. Theo Javadoc, giá trị có thể là `Diagnostic.NOPOS` khi không biết vị trí hoặc không tìm được node.
+Both values are character offsets from the start of the compilation unit. Per the Javadoc, values can be `Diagnostic.NOPOS` when the position is unknown or the node cannot be located.
 
-Ví dụ `VariableTree` mang khai báo `int total = 7;`, trên JDK được thử, khoảng `[start,end)` đã cho phép lấy đúng source:
+For a `VariableTree` representing `int total = 7;`, on the tested JDK, the range `[start, end)` yielded the exact source slice:
 
 ```java
 String statement = good.substring((int) start, (int) end);
-// "int total = 7;" trong ví dụ đã thử.
+// "int total = 7;" in the tested example.
 ```
 
-**Điều kiện an toàn trước khi cắt:**
+**Safe guard before slicing:**
 
 ```java
 if (start != Diagnostic.NOPOS &&
@@ -213,32 +213,32 @@ if (start != Diagnostic.NOPOS &&
 }
 ```
 
-Đây là snippet trong phương thức có `String text` và `long start/end`. Không gọi `substring` cho node được tạo tổng hợp, AST có lỗi cú pháp hoặc mapping không hợp lệ mà chưa kiểm tra. Với mã bị lỗi cú pháp, compiler vẫn có thể tạo `ERRONEOUS` nodes để tiếp tục phân tích, nhưng **không phải mọi node đều có vị trí chính xác**.
+This is a snippet inside a method with `String text` and `long start/end`. Do not call `substring` blindly on synthetically generated nodes, ASTs with syntax errors, or unverified mappings. For syntactically broken code, the compiler may still create `ERRONEOUS` nodes to keep analyzing, yet **not every node will have accurate positions**.
 
-### `LineMap` đổi offset thành dòng/cột
+### `LineMap` Converts Offsets to Line/Column
 
-`CompilationUnitTree.getLineMap()` có thể cung cấp `LineMap` (hoặc `null` nếu không có). Các phương thức:
+`CompilationUnitTree.getLineMap()` can provide a `LineMap` (or `null` if unavailable). Its methods:
 
-- `getLineNumber(long pos)`: dòng của offset, từ 1.
-- `getColumnNumber(long pos)`: cột của offset, từ 1; tính đến việc **tab được mở rộng**.
-- `getPosition(long line,long column)`: biến line/column thành offset.
-- `getStartPosition(long line)`: offset đầu dòng.
+- `getLineNumber(long pos)`: 1-based line number of the offset.
+- `getColumnNumber(long pos)`: 1-based column number of the offset, accounting for **tab expansion**.
+- `getPosition(long line, long column)`: converts line/column back to an offset.
+- `getStartPosition(long line)`: offset of the start of the line.
 
-Không dùng công thức “lấy index trừ offset dòng rồi cộng 1” cho mọi trường hợp, vì tab, CRLF, Unicode escapes và cách IDE hiển thị có thể khiến cột khác với số byte hoặc số Unicode graphemes trên màn hình.
+Do not use a naive formula like "index minus line-start offset plus 1" in all cases, because tabs, CRLF, Unicode escapes, and editor display conventions can cause visual columns to differ from byte counts or Unicode graphemes on screen.
 
-**Vị trí Diagnostic và vị trí AST không hoàn toàn giống mục đích:** diagnostic đánh dấu chỗ compiler muốn báo vấn đề; `SourcePositions` mô tả phạm vi của node cú pháp. Một thông báo lỗi có thể trỏ tới identifier, trong khi node `VariableTree` bao phủ cả khai báo. Không dùng offset của node toàn bộ để thay thế caret location của diagnostic nếu muốn người học thấy đúng token gây lỗi.
+**Diagnostic positions and AST positions do not serve identical purposes:** a diagnostic marks where the compiler reports an issue; `SourcePositions` describes the span of a syntax node. An error message might point at an identifier, while the `VariableTree` spans the entire declaration. Do not replace the diagnostic caret location with the enclosing node's offset if you want users to see the exact offending token.
 
-## 6. Phân biệt lỗi cú pháp và lỗi ngữ nghĩa
+## 6. Distinguishing Syntax Errors from Semantic Errors
 
-Hai giai đoạn thường gặp khi dùng `JavacTask`:
+Two common phases when using `JavacTask`:
 
-| Giai đoạn | Chức năng | Ví dụ |
+| Phase | Responsibility | Examples |
 |---|---|---|
-| `parse()` | Phân tích cấu trúc ngữ pháp và tạo tree | Thiếu dấu `;`, ngoặc, keyword không hợp lệ |
-| `analyze()` | Resolve symbol, kiểm tra kiểu, thực hiện phân tích ngữ nghĩa | `cannot find symbol`, ép kiểu không hợp lệ, method không tồn tại |
-| `generate()` | Tạo output khi compilation phù hợp | Sinh class files; không cần thiết cho trình chỉ muốn inspect AST |
+| `parse()` | Parses grammatical structure and builds trees | Missing `;`, unmatched braces, invalid keywords |
+| `analyze()` | Resolves symbols, checks types, performs semantic analysis | `cannot find symbol`, invalid casts, missing methods |
+| `generate()` | Produces output during full compilation | Emits class files; unnecessary for tools only inspecting ASTs |
 
-Nguồn sai cú pháp:
+Syntactically invalid source:
 
 ```java
 class BrokenSyntax {
@@ -248,9 +248,9 @@ class BrokenSyntax {
 }
 ```
 
-có thể được phát hiện ngay khi `parse()`. Compiler vẫn có thể tạo AST một phần để phục vụ tooling, nhưng không nên coi mọi vị trí từ AST sai là hợp lệ hoặc duy nhất.
+can be caught immediately during `parse()`. The compiler may still build a partial AST to support tooling, yet positions in a broken AST should not be assumed valid or unique.
 
-Nguồn đúng cú pháp nhưng sai ngữ nghĩa:
+Syntactically valid but semantically invalid source:
 
 ```java
 class BrokenSemantic {
@@ -260,20 +260,20 @@ class BrokenSemantic {
 }
 ```
 
-đòi hỏi `analyze()` để phát hiện tên `MISSING` chưa được khai báo trong ngữ cảnh đó. Vì vậy nếu bạn viết bài kiểm tra code “parse chạy xong không báo lỗi = compile thành công”, **kết luận ấy sai**.
+requires `analyze()` to discover that `MISSING` is undeclared in that scope. Therefore, if a test asserts "parse finished with zero errors = compilation succeeded," **that conclusion is false**.
 
-Một lỗi syntax có thể khiến compiler báo nhiều lỗi thứ cấp. Số và thứ tự diagnostics có thể đổi khi compiler chọn chiến lược recovery khác; UI/CI nên hiển thị theo severity, source, vị trí, không assert đúng số lượng lỗi trên **mọi** Java version.
+One syntax error can cause the compiler to emit multiple secondary errors. Diagnostic counts and ordering can change when a compiler uses different recovery strategies; UIs/CI should report by severity, source, and position rather than asserting an exact error count across **every** Java version.
 
-## 7. Chương trình độc lập Java 17+: lấy vị trí AST và error của javac
+## 7. Standalone Java 17+ Program: Retrieving AST Positions and `javac` Errors
 
-Chương trình bên dưới tạo **hai tệp source ảo hoàn toàn trong bộ nhớ** thông qua `SimpleJavaFileObject`. Nó không tạo file `demo/Example.java` hoặc `demo/Broken.java` trong repository:
+The program below creates **two virtual source files completely in memory** via `SimpleJavaFileObject`. It does not create `demo/Example.java` or `demo/Broken.java` in the repository:
 
-- `Example` đúng cú pháp và kiểu; parse tree, duyệt `VariableTree` tên `total`, lấy vị trí start/end và trích đoạn. Sau `analyze()`, collector không có `ERROR`.
-- `Broken` chứa identifier chưa khai báo `MISSING`; sau `parse()` rồi `analyze()`, collector báo lỗi ngữ nghĩa với tọa độ dòng/cột.
-- `JavacTask` lấy từ system compiler JDK; `-proc:none` tắt annotation processing vì không cần chạy processors để kiểm tra.
-- Hai task riêng tránh tái sử dụng compiler task đã hoàn tất và đóng file manager đúng vòng đời.
+- `Example` is syntactically and type-valid; it parses the tree, visits the `VariableTree` named `total`, reads start/end positions, and extracts the snippet. After `analyze()`, the collector has zero `ERROR` diagnostics.
+- `Broken` contains an undeclared identifier `MISSING`; after `parse()` and `analyze()`, the collector reports a semantic error with line/column coordinates.
+- `JavacTask` is obtained from the JDK system compiler; `-proc:none` disables annotation processing since no processors need to run for inspection.
+- Two separate tasks avoid reusing a completed compiler task and close each file manager cleanly.
 
-Tạo file **`CompilerLocationDemo.java`**:
+Create **`CompilerLocationDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -408,14 +408,14 @@ public class CompilerLocationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 CompilerLocationDemo.java
 java CompilerLocationDemo
 ```
 
-**Stdout chính xác đã kiểm chứng với OpenJDK 24:**
+**Exact stdout verified on OpenJDK 24:**
 
 ```text
 tree.kind=VARIABLE
@@ -431,86 +431,86 @@ error.positionPresent=true
 error.sourcePresent=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `tree.kind=VARIABLE`: visitor tìm được đúng node khai báo biến thay vì chỉ tìm chuỗi `total` bằng `indexOf()`.
-2. `tree.line=4`, `tree.column=9`: AST declaration bắt đầu tại dòng 4, cột 9.
-3. `tree.text=int total = 7;`: đoạn nguồn trích bằng `SourcePositions` khớp với khai báo.
-4. `valid.errorCount=0`: source `Example` qua cả parse và semantic analyze không sinh ERROR trong lần kiểm chứng.
-5. `broken.errorCount=1`: source `Broken` có một lỗi compiler trong lần thử.
-6. `error.kind=ERROR`, `error.line=4`, `error.column=17`: diagnostic định vị identifier `MISSING`.
-7. `error.positionPresent=true` và `error.sourcePresent=true`: compiler cung cấp offset và source JavaFileObject; công cụ có thể dùng để highlight.
+1. `tree.kind=VARIABLE`: the visitor finds the exact variable declaration node instead of searching for `"total"` via `indexOf()`.
+2. `tree.line=4`, `tree.column=9`: the AST declaration begins at line 4, column 9.
+3. `tree.text=int total = 7;`: the slice extracted via `SourcePositions` matches the declaration.
+4. `valid.errorCount=0`: `Example` passes both parse and semantic analysis with zero `ERROR` diagnostics in the verified run.
+5. `broken.errorCount=1`: `Broken` produces one compiler error in the test run.
+6. `error.kind=ERROR`, `error.line=4`, `error.column=17`: the diagnostic pinpoints the `MISSING` identifier.
+7. `error.positionPresent=true` and `error.sourcePresent=true`: the compiler supplies an offset and a `JavaFileObject` source; tools can use these for highlighting.
 
-**Lưu ý tính xác định:** các dòng in của demo dùng source được khai báo nguyên văn với dấu `\n`, dấu cách cố định và một lỗi rất đơn giản. Chương trình đã chạy trên OpenJDK 24 như stdout trên. Khi đổi indentation, compiler/JDK hoặc thêm lỗi khác, số diagnostic và vị trí có thể thay đổi. Bài **không** cố so sánh nguyên văn `getMessage(Locale.ROOT)` hay `getCode()` do chúng không phải chuỗi ổn định xuyên triển khai.
+**Note on determinism:** the printed output uses the literal source defined with `\n`, fixed spaces, and a single simple error. The program ran on OpenJDK 24 producing the stdout above. If indentation, compiler/JDK version, or additional errors change, diagnostic counts and positions may vary. This lesson **does not** assert exact verbatim matches of `getMessage(Locale.ROOT)` or `getCode()`, as those are not guaranteed stable across implementations.
 
-**Vì sao demo được javac biên dịch dù có chuỗi `MISSING`?** Nó không chứa Java source hỏng ở cấp top-level program. `"MISSING"` thuộc nội dung `String broken` là source đầu vào của compiler **khi chương trình chạy**. Hai lớp `Example` và `Broken` được phân tích trong bộ nhớ, không chạy như ứng dụng.
+**Why did `javac` compile the demo despite `MISSING`?** There is no broken Java source at the top-level program level. `"MISSING"` sits inside the `String broken` literal, which serves as compiler input **when the program executes**. `Example` and `Broken` are analyzed in memory, not executed as application classes.
 
-## 8. `Trees.printMessage`: tạo thông báo từ luật phân tích riêng
+## 8. `Trees.printMessage`: Emitting Diagnostics from Custom Analysis Rules
 
-Compiler error là một nhánh; công cụ lint cũng có thể tự phát hiện quy tắc của tổ chức và muốn thông báo chính xác tại node AST. API công khai `Trees.printMessage` có chữ ký:
+Compiler errors are one source; a lint tool can also detect organization-specific rules and report them precisely at an AST node. The public API `Trees.printMessage` has the signature:
 
 ```java
 trees.printMessage(
     Diagnostic.Kind.WARNING,
-    "Tên biến nên mô tả ý nghĩa rõ hơn",
+    "Variable name should describe its purpose more clearly",
     node,
     unit);
 ```
 
-Đây là **snippet** nằm trong visitor có `Trees trees`, `Tree node` và `CompilationUnitTree unit` cùng task. Phương thức in một thông điệp thuộc kind được cung cấp **ở vị trí của node** trong compilation unit; tránh tự ghép filename/line/column bằng cách dò source text thủ công.
+This is a **snippet** inside a visitor that has `Trees trees`, `Tree node`, and `CompilationUnitTree unit` from the same task. The method prints a message of the given kind **at the node's position** within the compilation unit, avoiding manual filename/line/column formatting by scanning raw text.
 
-**Không nhầm tác dụng:** phát warning custom trong một lượt analysis **không** tự thêm luật compile vào mọi javac của máy. Để tích hợp vào annotation processor hoặc công cụ riêng, phải thiết kế lifecycle/compiler invocation và nơi nhận diagnostic.
+**Do not misunderstand its effect:** emitting a custom warning in an analysis run **does not** permanently add a compile rule to every `javac` invocation on the machine. To integrate with an annotation processor or standalone tool, you must design the compiler invocation lifecycle and diagnostic destination.
 
-Với phân tích sâu sau `analyze()`, có thể dùng:
+For deeper analysis after `analyze()`, you can use:
 
-- `Trees.getElement(TreePath)` để tìm symbol/element gắn với node.
-- `Trees.getTypeMirror(TreePath)` để biết type của expression.
-- `TreePathScanner.getCurrentPath()` để lấy context path trong visitor.
+- `Trees.getElement(TreePath)` to find the symbol/element associated with a node.
+- `Trees.getTypeMirror(TreePath)` to inspect the type of an expression.
+- `TreePathScanner.getCurrentPath()` to retrieve the context path inside the visitor.
 
-Những API này hữu ích nếu bạn muốn phân biệt hai method cùng tên ở hai class khác nhau hoặc xác minh kiểu của một expression. Nếu source đang lỗi, element/type có thể chưa resolve hoàn chỉnh, nên cần null/error-type checks. Nếu công việc chỉ cần vị trí syntax, không buộc phải chạy semantic analyze.
+These APIs are useful when distinguishing two methods with the same name in different classes or verifying an expression's type. If the source contains errors, elements or types may be unresolved, requiring null/error-type checks. If your task only needs syntactic positions, running semantic analysis is not mandatory.
 
-## 9. Chuẩn hóa tọa độ để hiển thị IDE, CI và code review
+## 9. Normalizing Coordinates for IDEs, CI, and Code Review
 
-Một cấu trúc dữ liệu riêng cho công cụ có thể gồm:
+A custom tool data structure might look like:
 
 ```text
 CompilerFinding
   severity       : ERROR | WARNING | ...
-  sourceUri      : String?       (null nếu lỗi không có file)
-  line           : Long?         (1-based hoặc unavailable)
-  column         : Long?         (1-based hoặc unavailable)
-  startOffset    : Long?         (0-based hoặc unavailable)
-  pointOffset    : Long?         (0-based hoặc unavailable)
-  endOffset      : Long?         (0-based hoặc unavailable)
-  compilerCode   : String?       (không portable)
+  sourceUri      : String?       (null if error has no file)
+  line           : Long?         (1-based or unavailable)
+  column         : Long?         (1-based or unavailable)
+  startOffset    : Long?         (0-based or unavailable)
+  pointOffset    : Long?         (0-based or unavailable)
+  endOffset      : Long?         (0-based or unavailable)
+  compilerCode   : String?       (non-portable)
   displayMessage : String        (localizable)
-  sourceRevision : String/hash   (nếu nội dung có thể thay đổi)
+  sourceRevision : String/hash   (if content can change)
 ```
 
-Đây là **schema minh họa**, không phải class được cung cấp sẵn trong JDK. Khi xây pipeline:
+This is an **illustrative schema**, not a built-in JDK class. When building the pipeline:
 
-1. Lấy `d.getKind()` làm severity chính.
-2. Chỉ dùng `d.getSource().toUri()` sau khi kiểm tra `getSource()!=null`.
-3. Kiểm tra `d.getPosition()!=Diagnostic.NOPOS` trước khi chuyển offset thành selection.
-4. Nếu có interval, kiểm tra `0<=start<=end<=source.length` trước khi gọi `substring`.
-5. Dùng `getMessage(locale)` làm lời nhắn cho người đọc, **không** parse thành mã lỗi business-critical.
-6. Gắn diagnostic với **phiên bản source** (hash/version) để biết nó còn tương ứng với nội dung editor hiện tại.
-7. Nếu source thay đổi từ phiên bản A sang B, **xóa/recompute** findings cũ; đừng lấy offset cũ tô lên nguồn mới.
+1. Use `d.getKind()` as the primary severity.
+2. Access `d.getSource().toUri()` only after verifying `getSource() != null`.
+3. Check `d.getPosition() != Diagnostic.NOPOS` before converting an offset to a selection.
+4. When an interval exists, check `0 <= start <= end <= source.length` before calling `substring`.
+5. Use `getMessage(locale)` as the human-readable message; **do not** parse it into business-critical error codes.
+6. Tag diagnostics with a **source revision** (hash/version) to track whether they still match the current editor content.
+7. When source changes from revision A to B, **clear/recompute** stale findings; never apply old offsets onto new source text.
 
-### Unicode, tab và sự khác biệt hiển thị
+### Unicode, Tabs, and Display Differences
 
-Một cột trong editor không nhất thiết là “số pixel/visual glyph”. Các yếu tố cần kiểm thử: tab stop, Java Unicode escape xử lý bởi compiler, CRLF so với LF, tiếng Việt có dấu, emoji và Unicode supplementary characters.
+An editor column is not necessarily a "pixel/visual glyph count." Factors to test include tab stops, Java Unicode escapes processed by the compiler, CRLF vs. LF, Vietnamese diacritics, emojis, and supplementary Unicode characters.
 
-- `Diagnostic.getPosition()` được định nghĩa là **character offset**, không phải byte index của tệp UTF-8.
-- `String.substring()` của Java dùng index UTF-16 code unit; với source từ `CharSequence` cần hiểu encoding và bảo đảm offset phù hợp trước khi cắt.
-- `LineMap.getColumnNumber()` tính đến việc **mở rộng tab**.
-- Một số editor API dùng UTF-16, số khác dùng code points hoặc display columns; cần adapter chuyển tọa độ và test trên chính source.
+- `Diagnostic.getPosition()` is defined as a **character offset**, not a UTF-8 byte index.
+- Java's `String.substring()` uses UTF-16 code unit indices; with sources from `CharSequence`, be mindful of encoding and verify offsets before slicing.
+- `LineMap.getColumnNumber()` accounts for **tab expansion**.
+- Some editor APIs use UTF-16, while others use code points or visual display columns; build a coordinate adapter and test it on representative sources.
 
-Đừng giả định `getPosition()+1 == getColumnNumber()` cho file nhiều dòng, chứa tab, newline hoặc ký tự đa byte. Đặc biệt **mã nguồn có Unicode** có thể cần mapping giữa byte offsets, Java chars và cột hiển thị.
+Do not assume `getPosition() + 1 == getColumnNumber()` for multi-line files or files with tabs, newlines, or multibyte characters. Especially for **Unicode source files**, mapping between byte offsets, Java `char`s, and display columns may be needed.
 
-## 10. Ngữ nghĩa khi có `NOPOS` và nhiều source files
+## 10. Semantics of `NOPOS` and Multiple Source Files
 
-**Không phải mọi thông báo có vị trí.** Ví dụ một compiler option không hợp lệ, lỗi I/O hay chẩn đoán toàn cục có thể không gắn với một token. Code an toàn:
+**Not every diagnostic has a location.** For example, an invalid compiler option, an I/O error, or a global diagnostic may not attach to a token. Safe code:
 
 ```java
 for (Diagnostic<? extends JavaFileObject> d :
@@ -527,74 +527,74 @@ for (Diagnostic<? extends JavaFileObject> d :
 }
 ```
 
-Đây là snippet có `DiagnosticCollector<JavaFileObject> collector` và import tương ứng. Phải escape/ẩn URL đường dẫn nếu dữ liệu dùng trong HTML hoặc log công khai.
+This is a snippet with `DiagnosticCollector<JavaFileObject> collector` and appropriate imports. Escape or redact file paths/URLs if the output is exposed in HTML or public logs.
 
-Với nhiều `JavaFileObject`, nhận diện bằng `getSource()`/URI. Các `CompilationUnitTree` từ `parse()` cũng phải được gắn với `CompilationUnitTree.getSourceFile()`. Không dùng line map của file A để hiển thị offset thuộc source B.
+With multiple `JavaFileObject` inputs, identify files via `getSource()`/URI. `CompilationUnitTree` instances from `parse()` must also be matched with `CompilationUnitTree.getSourceFile()`. Never use file A's line map to display an offset belonging to file B.
 
-**Không ép danh sách lỗi chỉ một phần tử** trong production: compiler có thể phát nhiều warning/error trên một source. Đừng dựa vào thứ tự chẩn đoán là thứ tự xuất hiện trong file trên mọi compiler/JDK; khi cần UI sort, sắp theo source, line, column và severity, giữ thông tin thực tế.
+**Do not assume the error list contains only one element** in production: the compiler can emit multiple warnings/errors for a single source. Do not rely on diagnostic ordering matching source order across all compilers/JDKs; when sorting for a UI, sort by source, line, column, and severity while preserving the actual diagnostic data.
 
-## 11. An toàn khi phân tích source bên ngoài
+## 11. Safety When Analyzing External Source Code
 
-Compiler là công cụ phát triển nhưng chạy bên trong tiến trình ứng dụng có quyền và tài nguyên thực. Một dịch vụ nhận source code có thể gặp file lớn, dependency sâu, classpath không kiểm soát và annotation processors thực thi mã. Các biện pháp hiện hành:
+The compiler is a developer tool, yet it runs inside your application process with real permissions and resources. A service accepting external source code can encounter huge files, deep dependencies, uncontrolled classpaths, and annotation processors that execute arbitrary code. Current safeguards:
 
-- Dùng `-proc:none` khi không cần annotation processing; demo đã làm vậy. Điều đó **không tự biến compiler thành sandbox**.
-- Đặt giới hạn thời gian, CPU, memory và kích thước source/số file. Với input không tin cậy, xem xét **process/container isolation**.
-- Kiểm soát classpath/module path, file manager và output directory; tránh để code nhận từ ngoài đọc secrets hoặc thao tác lên workspace mà service có quyền.
-- Không đưa source code nhạy cảm hoặc local absolute paths vào telemetry/log công khai; lọc thông điệp và URI.
-- Không nhúng các option `--add-opens`/`--add-exports` để truy cập implementation internals chỉ vì một API công khai đã có sẵn.
-- Đóng `StandardJavaFileManager` bằng `try-with-resources`, và tạo compilation task riêng cho mỗi lượt phân tích độc lập.
-- Nếu nhiều worker/compiler tasks chạy đồng thời, không chia sẻ mutable collector hoặc source buffer theo cách gây race condition. Thiết kế ownership/task lifecycle cụ thể.
-- Ghi rõ JDK version, compiler options, `--release` và module/classpath trong báo cáo; các yếu tố này có thể thay đổi loại lỗi compiler phát hiện.
+- Pass `-proc:none` when annotation processing is unneeded; the demo does this. That alone **does not turn the compiler into a sandbox**.
+- Enforce limits on time, CPU, memory, source size, and file count. For untrusted input, consider **process/container isolation**.
+- Control classpath/module path, file manager, and output directory; prevent external code from reading secrets or modifying workspace files accessible to the service.
+- Do not log sensitive source code or local absolute paths in public telemetry/logs; sanitize messages and URIs.
+- Do not pass `--add-opens`/`--add-exports` to reach implementation internals when a public API already exists.
+- Close `StandardJavaFileManager` using `try-with-resources`, and create a fresh compilation task for each independent analysis run.
+- If multiple worker/compiler tasks run concurrently, do not share mutable collectors or source buffers in a way that causes race conditions. Design clear ownership and task lifecycles.
+- Record JDK version, compiler options, `--release`, and module/classpath settings in reports; these affect which errors the compiler detects.
 
-Khi cần chạy full compilation, dùng `CompilationTask.call()`; khi chỉ cần AST thì không cần tạo bytecode hoặc nạp/chạy class người dùng. **Không bao giờ tự thực thi mã nguồn không tin cậy để lấy diagnostic compile-time.**
+When full compilation is needed, use `CompilationTask.call()`; when only the AST is needed, avoid generating bytecode or loading/running user classes. **Never execute untrusted source code just to obtain compile-time diagnostics.**
 
-## 12. Những lỗi thường gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-| Nhầm lẫn | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | Fix |
 |---|---|---|
-| `getLineNumber()`/`getColumnNumber()` bắt đầu từ 0 | Tài liệu quy định **1-based** | Chuyển tọa độ trước khi gửi tới editor nếu UI dùng 0-based |
-| `getPosition()` là byte offset của UTF-8 | Nó là **character offset 0-based** | Tách biệt byte/char/display column |
-| `Diagnostic.NOPOS` là vị trí đầu file | `NOPOS` nghĩa là không có vị trí | Guard và hiển thị fallback |
-| `getSource()` luôn có JavaFileObject | Có chẩn đoán không gắn với source | Kiểm tra null |
-| `getCode()` là mã lỗi chuẩn toàn bộ compiler | Compiler-dependent, có thể null | Dùng metadata này có điều kiện |
-| Có thể parse nguyên câu `getMessage(Locale)` thành rule | Message thay đổi theo compiler/locale | Dùng Kind, AST và semantic APIs |
-| `parse()` thành công chứng minh source compile được | Lỗi type/symbol cần `analyze()` | Thực hiện giai đoạn thích hợp |
-| AST luôn có source positions | Có `NOPOS` với node không định vị được | Kiểm tra start/end trước khi dùng |
-| `CompilationUnitTree.getLineMap()` luôn khác null | Contract cho phép null | Guard và fallback |
-| `getEndPosition` luôn đại diện một selection đẹp ở UI | Ranh giới AST khác caret diagnostic | Kiểm chứng source slice và mục tiêu highlight |
-| Dùng regex để tìm declaration Java | Java syntax phức tạp, nhiều loại node | Dùng `TreePathScanner` |
-| `com.sun.source.*` là API nội bộ tuyệt đối không dùng | Đây là API được module JDK công bố | Dùng public API, tránh `com.sun.tools.javac.*` |
-| Mọi Java runtime đều có compiler | Runtime image có thể bỏ `jdk.compiler` | Kiểm tra `getSystemJavaCompiler()` |
-| Một CompilationTask có thể `call` nhiều lần rồi `parse` | Task có lifecycle riêng | Tạo task mới cho lượt mới |
-| Một lỗi source chỉ sinh đúng một Diagnostic mọi phiên bản | Recovery và compiler options có thể thay đổi | Test tính chất/Kind, không hard-code count xuyên mọi JVM |
-| Source editor đổi sau khi diagnostic tạo | Offset cũ không còn tương ứng | Gắn revision và invalidation |
-| Tắt annotation processing là sandbox an toàn | `-proc:none` chỉ tắt processor path | Process isolation và resource limits nếu cần |
+| `getLineNumber()`/`getColumnNumber()` are 0-based | Specified as **1-based** | Convert coordinates if your editor UI is 0-based |
+| `getPosition()` is a UTF-8 byte offset | It is a **0-based character offset** | Keep byte, character, and display columns distinct |
+| `Diagnostic.NOPOS` means start of file | `NOPOS` means no position available | Guard for `NOPOS` and display a fallback |
+| `getSource()` always returns a `JavaFileObject` | Some diagnostics have no associated source | Check for `null` |
+| `getCode()` is a standard cross-compiler error code | Compiler-dependent and may be `null` | Use it conditionally as metadata only |
+| `getMessage(Locale)` text can be parsed for rules | Messages vary by compiler and locale | Use `Kind`, AST, and semantic APIs |
+| `parse()` success proves source compiles | Type/symbol errors require `analyze()` | Run the appropriate phase |
+| AST nodes always have source positions | `NOPOS` occurs for unpositioned nodes | Validate `start`/`end` before using |
+| `CompilationUnitTree.getLineMap()` is never `null` | Contract allows `null` | Guard and handle fallback |
+| `getEndPosition` always gives a clean UI selection | AST spans differ from diagnostic carets | Verify source slices and highlight goals |
+| Using regex to find Java declarations | Java syntax is complex with many node forms | Use `TreePathScanner` |
+| `com.sun.source.*` is a forbidden internal API | It is the publicly exported JDK module API | Use the public API; avoid `com.sun.tools.javac.*` |
+| Every Java runtime includes the compiler | Custom runtime images can omit `jdk.compiler` | Check `getSystemJavaCompiler()` |
+| One `CompilationTask` can call `call()` then `parse()` | Tasks have a single-use lifecycle | Create a new task for each run |
+| One source error always produces one diagnostic across versions | Recovery and compiler options can change counts | Test properties/`Kind`, not hard-coded counts across JVMs |
+| Editor source changes after diagnostics are collected | Old offsets no longer match | Track revisions and invalidate stale findings |
+| Disabling annotation processing is a full sandbox | `-proc:none` only disables processor execution | Use process isolation and resource limits when needed |
 
-## 13. Checklist hoàn thành trình chẩn đoán mã Java
+## 13. Checklist for Building a Java Code Diagnostic Tool
 
-1. Chạy với JDK hiện hành có `java.compiler`/`jdk.compiler`.
-2. Chọn `JavaCompiler`/`DiagnosticCollector` thay vì parse text stderr của javac.
-3. Dùng `getTask()` đúng nguồn, file manager, listener và options (ví dụ `-proc:none`).
-4. Khi cần AST, cast `JavacTask` chỉ nếu compiler hỗ trợ; dùng `parse()` và `analyze()` theo mục tiêu.
-5. Với mỗi lỗi, xét `Kind`, `getSource()`, `getPosition()` và `Diagnostic.NOPOS` trước khi render.
-6. Nhớ dòng/cột **bắt đầu từ 1**, offset **từ 0**.
-7. Duyệt AST bằng `TreePathScanner`/`TreeScanner`; lấy `SourcePositions` cho đúng unit/node.
-8. Kiểm tra `start/end`, độ dài source và `LineMap` trước khi cắt hoặc highlight.
-9. Không phụ thuộc các compiler code/message implementation-specific trong test portable.
-10. Thử cả **mã hợp lệ** và mã sai syntax/semantic, source có tab/Unicode/CRLF và lỗi không vị trí.
-11. Khi có luật riêng, dùng `Trees.printMessage` để đặt warning vào đúng node.
-12. Trong IDE/CI, gắn lỗi với version của source và xóa diagnostics cũ khi source đổi.
-13. Với source không tin cậy, hạn chế resource, quyền, classpath và annotation processing.
-14. Không dùng các lớp `com.sun.tools.javac.*` nội bộ khi API `com.sun.source.*` đã đủ.
+1. Run on a modern JDK containing `java.compiler`/`jdk.compiler`.
+2. Use `JavaCompiler`/`DiagnosticCollector` instead of parsing `javac` stderr text.
+3. Configure `getTask()` with the right sources, file manager, listener, and options (e.g., `-proc:none`).
+4. When an AST is needed, cast to `JavacTask` only if supported; call `parse()` and `analyze()` as required.
+5. For each diagnostic, inspect `Kind`, `getSource()`, `getPosition()`, and `Diagnostic.NOPOS` before rendering.
+6. Remember line/column numbers are **1-based** and offsets are **0-based**.
+7. Traverse the AST with `TreePathScanner`/`TreeScanner`; query `SourcePositions` against the matching unit and node.
+8. Validate `start`/`end`, source length, and `LineMap` before slicing or highlighting.
+9. Do not depend on compiler-specific diagnostic codes or English messages in portable tests.
+10. Test both **valid code** and syntactically/semantically invalid code, sources with tabs/Unicode/CRLF, and positionless errors.
+11. For custom rules, use `Trees.printMessage` to attach warnings to the exact node.
+12. In IDEs/CI, bind diagnostics to a source revision and clear stale diagnostics when source changes.
+13. For untrusted source, restrict resources, permissions, classpath, and annotation processing.
+14. Do not use internal `com.sun.tools.javac.*` classes when `com.sun.source.*` suffices.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- Oracle Java SE 25: **`javax.tools.Diagnostic<S>`**, ý nghĩa offset, dòng/cột, `NOPOS` và message: https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html
-- Oracle Java SE 25: **`DiagnosticCollector<S>`**, `getDiagnostics()` và `report()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/DiagnosticCollector.html
-- Oracle Java SE 25: **`JavaCompiler`**, `getTask()` và chuẩn file manager/source-in-memory: https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html
+- Oracle Java SE 25: **`javax.tools.Diagnostic<S>`**, semantics of offsets, line/column, `NOPOS`, and messages: https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/Diagnostic.html
+- Oracle Java SE 25: **`DiagnosticCollector<S>`**, `getDiagnostics()` and `report()`: https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/DiagnosticCollector.html
+- Oracle Java SE 25: **`JavaCompiler`**, `getTask()`, standard file manager, and in-memory sources: https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html
 - Oracle Java SE 25: **`JavacTask`**, `parse()`, `analyze()`, `generate()`: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html
-- Oracle Java SE 25: **`Trees`**, `getSourcePositions()`, `printMessage()` và semantic mapping: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/Trees.html
+- Oracle Java SE 25: **`Trees`**, `getSourcePositions()`, `printMessage()`, and semantic mapping: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/Trees.html
 - Oracle Java SE 25: **`SourcePositions`**, `getStartPosition()`/`getEndPosition()`: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html
 - Oracle Java SE 25: **`CompilationUnitTree`**, `getLineMap()`, `getSourceFile()`: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/CompilationUnitTree.html
-- Oracle Java SE 25: **`LineMap`**, chuyển offset và tab-expanded columns: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/LineMap.html
-- Oracle Java SE 26: **module `jdk.compiler`**, Compiler Tree API được xuất bản: https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/module-summary.html
+- Oracle Java SE 25: **`LineMap`**, offset conversion and tab-expanded columns: https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/LineMap.html
+- Oracle Java SE 26: **module `jdk.compiler`**, published Compiler Tree API: https://docs.oracle.com/en/java/javase/26/docs/api/jdk.compiler/module-summary.html

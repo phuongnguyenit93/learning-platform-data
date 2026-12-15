@@ -1,28 +1,28 @@
-# Lỗi sai kiểu, sai tọa độ hoặc chế độ không hỗ trợ với `VarHandle`
+# Type Errors, Coordinate Errors, and Unsupported Modes with `VarHandle`
 
-`VarHandle` là tham chiếu có kiểu mạnh đến một biến hoặc một nhóm biến có thể được xác định bằng tọa độ. API này được giới thiệu trong Java 9 và hỗ trợ đọc, ghi, truy cập volatile, acquire/release, compare-and-set cùng các thao tác cập nhật nguyên tử.
+`VarHandle` is a strongly typed reference to a variable or a family of variables identifiable by coordinates. This API was introduced in Java 9 and supports reads, writes, volatile accesses, acquire/release, compare-and-set, and atomic update operations.
 
-Do các phương thức truy cập của `VarHandle` là *signature-polymorphic*, trình biên dịch không kiểm tra đầy đủ chữ ký truy cập như một lời gọi phương thức thông thường. Kiểu của biến, kiểu tọa độ, số lượng đối số và kiểu trả về được đối chiếu với access mode type khi chạy. Vì vậy, lỗi có thể xuất hiện ở runtime dưới dạng `WrongMethodTypeException`, `ClassCastException`, lỗi tọa độ hoặc `UnsupportedOperationException`.
+Because `VarHandle` access methods are *signature-polymorphic*, the compiler does not fully check the access signature like a normal method call. The variable type, coordinate types, argument count, and return type are matched against the access mode type at runtime. Therefore, errors can surface at runtime as `WrongMethodTypeException`, `ClassCastException`, coordinate errors, or `UnsupportedOperationException`.
 
-Bài này phân biệt các nhóm lỗi đó, chỉ ra cách đọc metadata của một VarHandle trước khi gọi và kiểm tra hành vi bằng chương trình Java 17.
+This guide distinguishes those error categories, shows how to inspect a VarHandle's metadata before calling it, and verifies the behavior with a Java 17 program.
 
-## 1. Ba khái niệm kiểu cần phân biệt
+## 1. Three type concepts to distinguish
 
-Mỗi VarHandle mô tả ít nhất hai nhóm kiểu:
+Every VarHandle describes at least two type groups:
 
-- **Variable type:** kiểu của giá trị mà VarHandle đọc hoặc ghi.
-- **Coordinate types:** các kiểu đối số dùng để xác định chính xác biến nào được truy cập.
+- **Variable type:** the type of the value that the VarHandle reads or writes.
+- **Coordinate types:** the argument types used to identify exactly which variable is accessed.
 
-Khi gọi một access mode, các đối số tọa độ đứng trước; các đối số mang giá trị cho thao tác đứng sau. Ví dụ `compareAndSet` nhận tọa độ, giá trị mong đợi và giá trị mới.
+When calling an access mode, the coordinate arguments come first; the value arguments for the operation follow. For example, `compareAndSet` takes the coordinates, the expected value, and the new value.
 
-| Loại VarHandle | Variable type | Coordinate types |
+| VarHandle kind | Variable type | Coordinate types |
 | --- | --- | --- |
-| Field instance `Box.count` kiểu `int` | `int` | `(Box)` |
-| Field static kiểu `long` | `long` | `()` |
-| Phần tử của `String[]` | `String` | `(String[], int)` |
-| Phần tử `int` nhìn qua `ByteBuffer` | `int` | `(ByteBuffer, int)`; số nguyên cuối là byte offset |
+| Instance field `Box.count` of type `int` | `int` | `(Box)` |
+| Static field of type `long` | `long` | `()` |
+| Element of `String[]` | `String` | `(String[], int)` |
+| `int` element viewed over a `ByteBuffer` | `int` | `(ByteBuffer, int)`; the trailing integer is a byte offset |
 
-Ví dụ tạo VarHandle cho field instance và mảng:
+Example creating VarHandles for an instance field and an array:
 
 ```java
 VarHandle field = MethodHandles.lookup()
@@ -31,11 +31,11 @@ VarHandle field = MethodHandles.lookup()
 VarHandle array = MethodHandles.arrayElementVarHandle(String[].class);
 ```
 
-Field instance cần đối tượng chứa field làm tọa độ. Field static không cần receiver. Array element cần tham chiếu mảng và chỉ số `int`.
+An instance field requires the object containing the field as a coordinate. A static field requires no receiver. An array element requires the array reference and an `int` index.
 
-## 2. Đọc chữ ký trước khi gọi access mode
+## 2. Inspecting the signature before calling an access mode
 
-Ba phương thức hữu ích để kiểm tra metadata:
+Three useful methods for inspecting metadata:
 
 ```java
 Class<?> variableType = handle.varType();
@@ -43,27 +43,27 @@ List<Class<?>> coordinates = handle.coordinateTypes();
 MethodType signature = handle.accessModeType(VarHandle.AccessMode.GET);
 ```
 
-- `varType()` trả về kiểu của biến được truy cập.
-- `coordinateTypes()` trả danh sách kiểu tọa độ theo đúng thứ tự; danh sách này không thể sửa.
-- `accessModeType(mode)` trả `MethodType` của access mode cụ thể. Các kiểu tọa độ nằm ở đầu danh sách tham số, tiếp theo là các tham số giá trị của thao tác; kiểu trả về cũng được thể hiện trong `MethodType`.
+- `varType()` returns the type of the accessed variable.
+- `coordinateTypes()` returns an unmodifiable list of coordinate types in exact order.
+- `accessModeType(mode)` returns the `MethodType` of a specific access mode. Coordinate types occupy the front of the parameter list, followed by the operation's value parameters; the return type is also included in the `MethodType`.
 
-Với VarHandle cho phần tử `String[]`, chữ ký của `GET` tương đương `(String[], int)String`. `COMPARE_AND_SET` có chữ ký tương đương `(String[], int, String, String)boolean`.
+For a `String[]` element VarHandle, the signature of `GET` is equivalent to `(String[], int)String`. `COMPARE_AND_SET` has a signature equivalent to `(String[], int, String, String)boolean`.
 
-Kiểm tra metadata trước khi gọi đặc biệt hữu ích khi VarHandle được truyền qua API tổng quát, reflection, cấu hình hoặc framework mà kiểu đối số không được thể hiện rõ tại vị trí gọi.
+Inspecting metadata prior to invocation is especially useful when a VarHandle is passed through generic APIs, reflection, configuration, or frameworks where argument types are not obvious at the call site.
 
-## 3. Lỗi sai kiểu: `WrongMethodTypeException`
+## 3. Type errors: `WrongMethodTypeException`
 
-`WrongMethodTypeException` xuất hiện khi kiểu lời gọi access mode không thể khớp với access mode type của VarHandle. Việc kiểm tra diễn ra khi chạy vì access mode methods có tính signature-polymorphic.
+`WrongMethodTypeException` occurs when the call-site invocation type cannot match the VarHandle's access mode type. Checking occurs at runtime because access mode methods are signature-polymorphic.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Truyền giá trị `String` cho VarHandle đang truy cập biến `int`.
-- Truyền chỉ số `long` cho tọa độ yêu cầu `int`.
-- Thiếu hoặc thừa đối số tọa độ.
-- Dùng kiểu trả về không tương thích với kiểu mà access mode yêu cầu.
-- Dùng một call site có descriptor không thể chuyển đổi sang access mode type.
+- Passing a `String` value to a VarHandle accessing an `int` variable.
+- Passing a `long` index to a coordinate expecting `int`.
+- Missing or extra coordinate arguments.
+- Using a return type incompatible with the type required by the access mode.
+- Using a call site with a descriptor that cannot be converted to the access mode type.
 
-Ví dụ:
+Example:
 
 ```java
 VarHandle count = MethodHandles.lookup()
@@ -73,38 +73,38 @@ Box box = new Box();
 count.set(box, "not-an-int");
 ```
 
-Lời gọi không có kiểu tương thích với access mode `SET` của field `int`, nên runtime ném `WrongMethodTypeException`.
+The call does not have a type compatible with the `SET` access mode of an `int` field, so the runtime throws `WrongMethodTypeException`.
 
-VarHandle mặc định có *invoke behavior*: JVM áp dụng các chuyển đổi kiểu mà cơ chế MethodHandle cho phép, chẳng hạn boxing, unboxing, primitive widening và reference cast. Chuyển đổi không được hỗ trợ vẫn gây `WrongMethodTypeException`. Không nên hiểu rằng mọi kiểu số hoặc mọi kiểu tham chiếu đều tự động chuyển đổi được.
+VarHandle uses *invoke behavior* by default: the JVM applies type conversions permitted by the `MethodHandle` mechanism, such as boxing, unboxing, primitive widening, and reference casts. Unsupported conversions still throw `WrongMethodTypeException`. Do not assume all numeric types or all reference types can be converted automatically.
 
-### `WrongMethodTypeException` khác `ClassCastException` thế nào?
+### How does `WrongMethodTypeException` differ from `ClassCastException`?
 
-Đây là hai lỗi dễ nhầm:
+These two errors are easy to confuse:
 
-- **WrongMethodTypeException:** descriptor/chữ ký của lời gọi không thể thích ứng với access mode type, ví dụ truyền `String` thay cho `int` hoặc thiếu tọa độ.
-- **ClassCastException:** lời gọi có thể được thích ứng bằng reference cast, nhưng object thực tế không thuộc kiểu tọa độ được yêu cầu.
+- **WrongMethodTypeException:** the call descriptor/signature cannot be adapted to the access mode type, such as passing `String` instead of `int` or omitting a coordinate.
+- **ClassCastException:** the call can be adapted via a reference cast, yet the actual runtime object does not belong to the required coordinate type.
 
-Ví dụ field cần receiver `Box`. Nếu truyền một `Object` có kiểu thực tế không phải `Box`, việc ép kiểu receiver khi chạy có thể ném `ClassCastException`.
+For example, a field requires a `Box` receiver. If an `Object` whose actual runtime type is not `Box` is passed, casting the receiver at runtime can throw `ClassCastException`.
 
-## 4. Lỗi sai tọa độ
+## 4. Coordinate errors
 
-Tọa độ xác định biến cụ thể mà VarHandle sẽ truy cập. Số lượng và kiểu tọa độ phải khớp với metadata của VarHandle.
+Coordinates identify the exact variable the VarHandle will access. The count and types of coordinates must match the VarHandle's metadata.
 
-### Sai số lượng hoặc kiểu tọa độ
+### Wrong coordinate count or types
 
-Với VarHandle cho `String[]`, tọa độ là `(String[], int)`. Gọi `get(array)` thiếu chỉ số, hoặc `get(array, 1L)` truyền `long` thay cho `int`, gây `WrongMethodTypeException` vì chữ ký không khớp.
+For a `String[]` VarHandle, the coordinates are `(String[], int)`. Calling `get(array)` without an index, or `get(array, 1L)` passing `long` instead of `int`, causes `WrongMethodTypeException` due to a signature mismatch.
 
 ```java
 VarHandle elements = MethodHandles.arrayElementVarHandle(String[].class);
 String[] names = {"Ada", "Lin"};
 
-elements.get(names);       // Thiếu coordinate int
-elements.get(names, 1L);   // Coordinate long thay vì int
+elements.get(names);       // Missing int coordinate
+elements.get(names, 1L);   // long coordinate instead of int
 ```
 
-### Receiver sai kiểu tại runtime
+### Wrong receiver type at runtime
 
-Với field instance có coordinate type `Box`, truyền object thực tế không phải `Box` có thể gây `ClassCastException` khi runtime thực hiện reference cast.
+For an instance field with coordinate type `Box`, passing an actual object that is not a `Box` can throw `ClassCastException` when the runtime performs the reference cast.
 
 ```java
 VarHandle count = MethodHandles.lookup()
@@ -113,46 +113,46 @@ VarHandle count = MethodHandles.lookup()
 int value = (int) count.get(new Object());
 ```
 
-### Tọa độ null
+### Null coordinate
 
-Nếu một coordinate tham chiếu không được phép null, thao tác có thể ném `NullPointerException`. Với array element VarHandle, tham chiếu mảng null gây `NullPointerException`.
+If a reference coordinate is not allowed to be null, the operation may throw `NullPointerException`. With an array element VarHandle, a null array reference throws `NullPointerException`.
 
-### Chỉ số ngoài phạm vi
+### Out-of-bounds index
 
-Với array element VarHandle, chỉ số âm hoặc lớn hơn hay bằng độ dài mảng gây `ArrayIndexOutOfBoundsException`.
+With an array element VarHandle, a negative index or an index greater than or equal to the array length throws `ArrayIndexOutOfBoundsException`.
 
 ```java
 String[] names = {"Ada", "Lin"};
 elements.get(names, 2);
 ```
 
-Chỉ số `2` không hợp lệ vì mảng chỉ có các vị trí `0` và `1`.
+Index `2` is invalid because the array only has positions `0` and `1`.
 
-### Không nhầm chỉ số phần tử với byte offset
+### Do not confuse element index with byte offset
 
-VarHandle được tạo bởi `MethodHandles.byteBufferViewVarHandle(int[].class, order)` truy cập một view `int` bên trong `ByteBuffer`, nhưng coordinate kiểu `int` là **byte offset**, không phải chỉ số phần tử `int`.
+A VarHandle created by `MethodHandles.byteBufferViewVarHandle(int[].class, order)` accesses an `int` view inside a `ByteBuffer`, yet its `int` coordinate is a **byte offset**, not an `int` element index.
 
-Với kiểu `int`, offset phải còn đủ bốn byte trong giới hạn buffer. Offset âm hoặc vượt quá `limit - 4` gây `IndexOutOfBoundsException`. Đây là khác biệt quan trọng so với array element VarHandle, nơi coordinate `int` là chỉ số phần tử.
+For `int`, the offset must leave enough room for four bytes within buffer bounds. A negative offset or one exceeding `limit - 4` throws `IndexOutOfBoundsException`. This is an important distinction from an array element VarHandle, where the `int` coordinate is an element index.
 
-## 5. Chế độ truy cập không được hỗ trợ: `UnsupportedOperationException`
+## 5. Unsupported access modes: `UnsupportedOperationException`
 
-Không phải VarHandle nào cũng hỗ trợ mọi access mode. Các mode có thể phụ thuộc kiểu biến, cách tạo VarHandle và việc biến có thể ghi được hay không.
+Not every VarHandle supports every access mode. Supported modes can depend on the variable type, how the VarHandle was created, and whether the variable is writable.
 
-Ví dụ các nhóm mode:
+Examples of mode groups:
 
-| Nhóm | Một số access mode |
+| Group | Some access modes |
 | --- | --- |
-| Đọc | `GET`, `GET_VOLATILE`, `GET_ACQUIRE`, `GET_OPAQUE` |
-| Ghi | `SET`, `SET_VOLATILE`, `SET_RELEASE`, `SET_OPAQUE` |
-| Cập nhật nguyên tử | `COMPARE_AND_SET`, `COMPARE_AND_EXCHANGE`, `GET_AND_SET` |
-| Cập nhật số học nguyên tử | `GET_AND_ADD` và các biến thể acquire/release |
-| Cập nhật bit nguyên tử | `GET_AND_BITWISE_OR`, `GET_AND_BITWISE_AND`, `GET_AND_BITWISE_XOR` và các biến thể |
+| Read | `GET`, `GET_VOLATILE`, `GET_ACQUIRE`, `GET_OPAQUE` |
+| Write | `SET`, `SET_VOLATILE`, `SET_RELEASE`, `SET_OPAQUE` |
+| Atomic update | `COMPARE_AND_SET`, `COMPARE_AND_EXCHANGE`, `GET_AND_SET` |
+| Atomic arithmetic update | `GET_AND_ADD` and acquire/release variants |
+| Atomic bitwise update | `GET_AND_BITWISE_OR`, `GET_AND_BITWISE_AND`, `GET_AND_BITWISE_XOR` and variants |
 
-Nếu mode không được hỗ trợ, gọi phương thức tương ứng sẽ ném `UnsupportedOperationException`. `GET` được hỗ trợ cho mọi VarHandle.
+If a mode is unsupported, invoking the corresponding method throws `UnsupportedOperationException`. `GET` is supported for every VarHandle.
 
-### Field `final` là biến chỉ đọc
+### `final` fields are read-only variables
 
-VarHandle tham chiếu đến field `final` là read-only. Các mode ghi, cập nhật nguyên tử, cập nhật số học và cập nhật bit không được hỗ trợ.
+A VarHandle referencing a `final` field is read-only. Write, atomic update, arithmetic update, and bitwise update modes are unsupported.
 
 ```java
 VarHandle fixed = MethodHandles.lookup()
@@ -161,17 +161,17 @@ VarHandle fixed = MethodHandles.lookup()
 boolean canWrite = fixed.isAccessModeSupported(VarHandle.AccessMode.SET);
 ```
 
-`canWrite` là `false`. Gọi `fixed.set(box, 10)` sẽ ném `UnsupportedOperationException`.
+`canWrite` is `false`. Calling `fixed.set(box, 10)` throws `UnsupportedOperationException`.
 
-### Mode phụ thuộc kiểu biến
+### Modes depend on variable type
 
-VarHandle cho `String[]` không hỗ trợ các numeric atomic update modes như `GET_AND_ADD`, vì kiểu phần tử không phải kiểu số được hỗ trợ cho nhóm thao tác đó. Gọi `getAndAdd` trên VarHandle này ném `UnsupportedOperationException`.
+A VarHandle for `String[]` does not support numeric atomic update modes like `GET_AND_ADD`, because the element type is not a numeric type supported for that operation group. Calling `getAndAdd` on this VarHandle throws `UnsupportedOperationException`.
 
-Điều này khác với sai kiểu đối số: một lời gọi có thể đúng chữ ký nhưng mode vẫn không được hỗ trợ cho loại biến mà VarHandle tham chiếu.
+This differs from passing wrong argument types: a call can have the right signature yet the mode is still unsupported for the kind of variable referenced by the VarHandle.
 
-## 6. Kiểm tra mode trước khi gọi
+## 6. Checking modes before calling
 
-Dùng `isAccessModeSupported(mode)` để kiểm tra khả năng hỗ trợ:
+Use `isAccessModeSupported(mode)` to check support:
 
 ```java
 VarHandle.AccessMode mode = VarHandle.AccessMode.GET_AND_ADD;
@@ -182,54 +182,54 @@ if (!handle.isAccessModeSupported(mode)) {
 }
 ```
 
-Kiểm tra này giúp tránh gọi một mode chắc chắn không được hỗ trợ. Tuy nhiên, kết quả `true` không bảo đảm mọi lần truy cập đều thành công: tọa độ vẫn có thể null, sai kiểu hoặc ngoài phạm vi; buffer có thể chỉ đọc; thao tác nguyên tử có thể không thỏa điều kiện căn chỉnh.
+This check prevents invoking a mode that is definitely unsupported. However, a `true` result does not guarantee every access will succeed: coordinates can still be null, wrongly typed, or out of bounds; a buffer may be read-only; or an atomic operation may fail alignment requirements.
 
-Đối với API tổng quát, nên kiểm tra cả ba lớp thông tin:
+For generic APIs, verify all three layers of information:
 
-1. **Kiểu và số lượng đối số:** xem `coordinateTypes()` và `accessModeType(mode)`.
-2. **Khả năng hỗ trợ mode:** xem `isAccessModeSupported(mode)`.
-3. **Giá trị tọa độ tại runtime:** kiểm tra receiver, null, chỉ số, giới hạn và alignment theo loại VarHandle.
+1. **Argument types and count:** inspect `coordinateTypes()` and `accessModeType(mode)`.
+2. **Mode support:** inspect `isAccessModeSupported(mode)`.
+3. **Runtime coordinate values:** verify receiver, nullness, indices, bounds, and alignment according to the VarHandle kind.
 
-## 7. Lỗi đặc thù của ByteBuffer view VarHandle
+## 7. Errors specific to ByteBuffer view VarHandles
 
-ByteBuffer view VarHandle truy cập byte trong buffer như thể chúng là phần tử của kiểu nguyên thủy khác, ví dụ `int` hoặc `long`. Ngoài lỗi sai tọa độ và mode, còn có các điều kiện riêng:
+A `ByteBuffer` view VarHandle accesses bytes in a buffer as if they were elements of another primitive type, such as `int` or `long`. Beyond coordinate and mode errors, there are specific conditions:
 
-- **Sai giới hạn:** offset phải đủ chỗ cho toàn bộ giá trị. Với `int`, cần bốn byte từ offset đó đến trước `limit`.
-- **Sai alignment:** các access mode khác `GET` và `SET` yêu cầu offset căn chỉnh theo kích thước kiểu dữ liệu để bảo đảm atomicity. Truy cập nguyên tử tại offset không căn chỉnh gây `IllegalStateException`.
-- **Buffer chỉ đọc:** các access mode ghi trên read-only `ByteBuffer` gây `ReadOnlyBufferException`.
-- **Byte order:** `byteBufferViewVarHandle` dùng byte order được truyền vào factory; byte order này quyết định cách ghép byte thành giá trị và ghi đè byte order hiện tại của buffer cho view đó.
+- **Out of bounds:** the offset must have enough room for the entire value. For `int`, four bytes are needed from that offset up to `limit`.
+- **Misalignment:** access modes other than `GET` and `SET` require the offset to be aligned to the data type's size to guarantee atomicity. Atomic access at an unaligned offset throws `IllegalStateException`.
+- **Read-only buffer:** write access modes on a read-only `ByteBuffer` throw `ReadOnlyBufferException`.
+- **Byte order:** `byteBufferViewVarHandle` uses the byte order passed to the factory; this byte order governs how bytes are assembled into values and overrides the buffer's current byte order for that view.
 
-Ví dụ với view `int`:
+Example with an `int` view:
 
 ```java
 VarHandle ints = MethodHandles.byteBufferViewVarHandle(
     int[].class, ByteOrder.nativeOrder());
 ByteBuffer buffer = ByteBuffer.allocate(8);
 
-ints.set(buffer, 0, 10);       // Offset 0, căn chỉnh cho int
-ints.getAndAdd(buffer, 1, 1);  // Offset 1 không căn chỉnh
+ints.set(buffer, 0, 10);       // Offset 0, aligned for int
+ints.getAndAdd(buffer, 1, 1);  // Offset 1 is unaligned
 ```
 
-Ở ví dụ trên, `getAndAdd` tại offset `1` gây `IllegalStateException`. Nếu buffer là read-only, `set` gây `ReadOnlyBufferException`.
+In the example above, `getAndAdd` at offset `1` throws `IllegalStateException`. If the buffer is read-only, `set` throws `ReadOnlyBufferException`.
 
-## 8. Bảng phân biệt các lỗi thường gặp
+## 8. Comparison table of common errors
 
-| Tình huống | Exception thường gặp | Cách xử lý |
+| Situation | Common exception | How to handle |
 | --- | --- | --- |
-| Giá trị truyền vào không thể thích ứng với kiểu biến | `WrongMethodTypeException` | Kiểm tra `varType()` và `accessModeType(mode)`. |
-| Thiếu/thừa coordinate hoặc coordinate có kiểu không tương thích | `WrongMethodTypeException` | Kiểm tra số lượng và thứ tự `coordinateTypes()`. |
-| Receiver là object sai kiểu tại runtime | `ClassCastException` | Truyền đúng instance của lớp chứa field. |
-| Array reference là null | `NullPointerException` | Kiểm tra tham chiếu trước khi truy cập. |
-| Array index ngoài phạm vi | `ArrayIndexOutOfBoundsException` | Kiểm tra `0 <= index < array.length`. |
-| Mode không được hỗ trợ bởi VarHandle | `UnsupportedOperationException` | Kiểm tra `isAccessModeSupported(mode)`. |
-| Atomic access trên ByteBuffer view không căn chỉnh | `IllegalStateException` | Tính alignment theo kích thước kiểu. |
-| Ghi vào read-only ByteBuffer | `ReadOnlyBufferException` | Dùng buffer có thể ghi hoặc chỉ đọc. |
+| Passed value cannot adapt to variable type | `WrongMethodTypeException` | Check `varType()` and `accessModeType(mode)`. |
+| Missing/extra coordinate or incompatible coordinate type | `WrongMethodTypeException` | Check count and order of `coordinateTypes()`. |
+| Receiver is an object of wrong runtime type | `ClassCastException` | Pass an instance of the class declaring the field. |
+| Array reference is null | `NullPointerException` | Check the reference before accessing. |
+| Array index out of range | `ArrayIndexOutOfBoundsException` | Verify `0 <= index < array.length`. |
+| Mode not supported by VarHandle | `UnsupportedOperationException` | Check `isAccessModeSupported(mode)`. |
+| Atomic access on unaligned `ByteBuffer` view | `IllegalStateException` | Compute alignment according to data type size. |
+| Writing to a read-only `ByteBuffer` | `ReadOnlyBufferException` | Use a writable buffer or perform reads only. |
 
-Các exception trên xuất phát từ những điều kiện khác nhau. Không nên bắt tất cả bằng `RuntimeException` rồi bỏ qua, vì cách đó có thể che giấu lỗi lập trình hoặc làm dữ liệu sai mà không có dấu hiệu.
+These exceptions stem from distinct conditions. Do not catch all of them with `RuntimeException` and ignore them, as doing so can hide programming bugs or silently corrupt data.
 
-## 9. Chương trình hoàn chỉnh kiểm tra kiểu, tọa độ và mode
+## 9. Complete program checking types, coordinates, and modes
 
-Chương trình sau kiểm tra field `int`, array element `String`, field `final` và ByteBuffer view `int`. Mỗi trường hợp đều xác nhận đúng exception hoặc kết quả mong đợi.
+The following program tests an `int` field, a `String` array element, a `final` field, and an `int` `ByteBuffer` view. Each case confirms the expected exception or outcome.
 
 ```java
 import java.lang.invoke.MethodHandles;
@@ -363,14 +363,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, compile, and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Stdout chính xác trên JDK 17:
+Exact stdout on JDK 17:
 
 ```text
 field variable type: int
@@ -394,46 +394,46 @@ misaligned atomic access: IllegalStateException
 write to read-only buffer: ReadOnlyBufferException
 ```
 
-Ví dụ dùng các API VarHandle hiện hành, không phụ thuộc thư viện ngoài. Nó cố ý tạo từng lỗi để minh họa nguyên nhân và xác nhận loại exception; trong ứng dụng thực tế, cần kiểm tra điều kiện trước khi thực hiện thao tác.
+The example uses current VarHandle APIs with no external library dependencies. It intentionally triggers each error to illustrate the cause and confirm the exception type; in real applications, check preconditions before executing operations.
 
-## 10. Quy trình chẩn đoán có hệ thống
+## 10. Systematic diagnostic workflow
 
-Khi một access mode ném exception, hãy kiểm tra theo thứ tự:
+When an access mode throws an exception, inspect in this order:
 
-1. **Xác nhận VarHandle đang trỏ đến biến nào:** kiểm tra `varType()` và nguồn tạo VarHandle.
-2. **Đọc coordinate types:** đối chiếu đúng số lượng, thứ tự và kiểu của receiver/index/offset.
-3. **Đọc access mode type:** dùng `accessModeType(mode)` để xác định cả tham số giá trị và kiểu trả về.
-4. **Kiểm tra chuyển đổi kiểu:** xác nhận primitive/reference conversion được phép; không dựa vào việc trình biên dịch cho phép viết lời gọi.
-5. **Kiểm tra tọa độ runtime:** receiver đúng lớp, không null; array index hoặc byte offset nằm trong giới hạn.
-6. **Kiểm tra mode:** gọi `isAccessModeSupported(mode)` trước các mode phụ thuộc kiểu hoặc biến read-only.
-7. **Kiểm tra điều kiện đặc thù:** ByteBuffer có read-only không, offset có căn chỉnh không, buffer còn đủ dung lượng không.
-8. **Giữ exception có ý nghĩa:** phân loại lỗi đầu vào, lỗi lập trình và lỗi môi trường; chỉ chuyển đổi exception khi hợp đồng API yêu cầu.
+1. **Confirm which variable the VarHandle points to:** check `varType()` and how the VarHandle was created.
+2. **Read coordinate types:** verify the exact count, order, and types of receiver/index/offset.
+3. **Read access mode type:** use `accessModeType(mode)` to check both value parameters and return type.
+4. **Check type conversions:** verify allowed primitive/reference conversions; do not rely solely on the compiler allowing the call to compile.
+5. **Check runtime coordinates:** receiver has the right class and is non-null; array index or byte offset is within bounds.
+6. **Check mode support:** call `isAccessModeSupported(mode)` before type-dependent or read-only-sensitive modes.
+7. **Check specific preconditions:** is the `ByteBuffer` read-only, is the offset aligned, does the buffer have enough remaining capacity?
+8. **Preserve meaningful exceptions:** distinguish input errors, programming errors, and environmental errors; translate exceptions only when the API contract requires it.
 
-Trong lớp tiện ích dùng VarHandle tổng quát, có thể ghi log `varType`, `coordinateTypes`, mode và `accessModeType` khi khởi tạo. Điều này giúp phát hiện cấu hình sai sớm thay vì đợi đến khi một request thực tế kích hoạt lỗi.
+In a generic utility class using VarHandles, you can log `varType`, `coordinateTypes`, mode, and `accessModeType` at initialization. This helps detect misconfigurations early rather than waiting for a live request to trigger the failure.
 
-## 11. Lỗi thường gặp
+## 11. Common mistakes
 
-1. **Nghĩ trình biên dịch kiểm tra đầy đủ kiểu access mode.** Các phương thức signature-polymorphic được kiểm tra theo access mode type ở runtime.
-2. **Nhầm variable type với coordinate type.** Kiểu biến là giá trị được đọc/ghi; coordinate xác định vị trí của biến.
-3. **Cho rằng mọi lỗi sai kiểu đều là `ClassCastException`.** Descriptor không thể thích ứng gây `WrongMethodTypeException`; cast reference thất bại ở runtime có thể gây `ClassCastException`.
-4. **Bỏ quên coordinate của field instance.** Field instance cần receiver; field static không có coordinate receiver.
-5. **Dùng `long` làm array index.** Array element VarHandle yêu cầu coordinate `int`; chuyển đổi narrowing không tự động được áp dụng.
-6. **Không kiểm tra biên array.** Kiểu tọa độ đúng không bảo đảm chỉ số hợp lệ.
-7. **Gọi mode không hỗ trợ rồi bỏ qua `UnsupportedOperationException`.** Hãy kiểm tra `isAccessModeSupported` và chọn thao tác phù hợp với kiểu biến.
-8. **Ghi vào field `final`.** VarHandle của biến read-only không hỗ trợ write hoặc các mode cập nhật.
-9. **Gọi `GET_AND_ADD` trên kiểu không phải số được hỗ trợ.** Numeric atomic update chỉ áp dụng cho các kiểu được factory tương ứng hỗ trợ.
-10. **Nhầm byte offset của ByteBuffer view với chỉ số phần tử.** Offset tính theo byte và cần đủ dung lượng cho kiểu dữ liệu.
-11. **Thực hiện atomic access ở offset không căn chỉnh.** Với byte-array/ByteBuffer view VarHandle, các mode khác `GET` và `SET` có thể ném `IllegalStateException` khi misaligned.
-12. **Bỏ qua buffer chỉ đọc.** Ghi vào read-only ByteBuffer gây `ReadOnlyBufferException`.
-13. **Bắt mọi `RuntimeException` rồi tiếp tục.** Điều này có thể che giấu lỗi kiểu, lỗi dữ liệu hoặc vi phạm điều kiện atomicity.
+1. **Thinking the compiler fully type-checks access modes.** Signature-polymorphic methods are checked against the access mode type at runtime.
+2. **Confusing variable type with coordinate type.** The variable type is the value read/written; coordinates locate the variable.
+3. **Assuming every type error is `ClassCastException`.** Unadaptable descriptors cause `WrongMethodTypeException`; failed runtime reference casts can cause `ClassCastException`.
+4. **Omitting the instance field coordinate.** Instance fields require a receiver; static fields have no receiver coordinate.
+5. **Using `long` as an array index.** Array element VarHandles require an `int` coordinate; narrowing conversions are not applied automatically.
+6. **Not checking array bounds.** Having the right coordinate type does not guarantee a valid index.
+7. **Calling an unsupported mode and ignoring `UnsupportedOperationException`.** Check `isAccessModeSupported` and pick operations suitable for the variable type.
+8. **Writing to a `final` field.** VarHandles for read-only variables do not support write or update modes.
+9. **Calling `GET_AND_ADD` on an unsupported non-numeric type.** Numeric atomic updates apply only to types supported by the respective factory.
+10. **Confusing `ByteBuffer` view byte offset with element index.** Offsets are measured in bytes and need enough space for the data type.
+11. **Performing atomic accesses at unaligned offsets.** With byte-array/`ByteBuffer` view VarHandles, modes other than `GET` and `SET` may throw `IllegalStateException` when misaligned.
+12. **Ignoring read-only buffers.** Writing to a read-only `ByteBuffer` throws `ReadOnlyBufferException`.
+13. **Catching every `RuntimeException` and continuing.** This can mask type errors, data bugs, or violations of atomicity conditions.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-1. `VarHandle` có `varType`, `coordinateTypes` và access mode type riêng cho từng thao tác.
-2. `WrongMethodTypeException` báo chữ ký lời gọi không thể khớp với access mode type.
-3. `ClassCastException` có thể xảy ra khi coordinate tham chiếu có object runtime sai kiểu.
-4. Coordinate thiếu/thừa hoặc sai kiểu có thể gây `WrongMethodTypeException`; null và chỉ số ngoài phạm vi có exception riêng.
-5. `isAccessModeSupported(mode)` cho biết mode có được hỗ trợ; mode không hỗ trợ gây `UnsupportedOperationException`.
-6. Field `final` là read-only; các mode ghi và cập nhật không được hỗ trợ.
-7. ByteBuffer view dùng byte offset; misaligned atomic access gây `IllegalStateException`, còn ghi vào read-only buffer gây `ReadOnlyBufferException`.
-8. Kiểm tra metadata, tọa độ, giới hạn và mode trước khi gọi access mode trong API tổng quát.
+1. A `VarHandle` has its own `varType`, `coordinateTypes`, and per-operation access mode type.
+2. `WrongMethodTypeException` reports that the call signature cannot match the access mode type.
+3. `ClassCastException` can occur when a reference coordinate holds an object of the wrong runtime type.
+4. Missing/extra or mistyped coordinates can throw `WrongMethodTypeException`; null and out-of-bounds indices have their own exceptions.
+5. `isAccessModeSupported(mode)` reports whether a mode is supported; unsupported modes throw `UnsupportedOperationException`.
+6. `final` fields are read-only; write and update modes are unsupported.
+7. `ByteBuffer` views use byte offsets; misaligned atomic access throws `IllegalStateException`, while writing to a read-only buffer throws `ReadOnlyBufferException`.
+8. Check metadata, coordinates, bounds, and modes before calling access modes in generic APIs.

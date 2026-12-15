@@ -1,13 +1,13 @@
-# Tránh tác vụ chặn hoặc xử lý quá nặng trong callback JFR EventStream (Java 14+)
+# Avoiding Blocking or Heavy Processing Inside JFR EventStream Callbacks (Java 14+)
 
-## 1. Vấn đề: callback nhận sự kiện không phải nơi làm toàn bộ công việc
+## 1. Problem: Event-Receiving Callbacks Are Not Where All Work Belongs
 
-Java Flight Recorder (JFR) cung cấp dữ liệu sự kiện về hoạt động của JVM và những sự kiện do ứng dụng tự định nghĩa. Với `jdk.jfr.consumer.EventStream` và `jdk.jfr.consumer.RecordingStream`, ta đăng ký callback `onEvent(...)` để nhận từng `RecordedEvent` khi luồng đọc được dữ liệu.
+Java Flight Recorder (JFR) provides event data about JVM behavior as well as custom application-defined events. With `jdk.jfr.consumer.EventStream` and `RecordingStream`, we register an `onEvent(...)` callback to receive each `RecordedEvent` as the stream reads data.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
-// Snippet bên trong try (RecordingStream stream = new RecordingStream()).
+// Snippet inside try (RecordingStream stream = new RecordingStream()).
 stream.enable("jdk.CPULoad")
       .withPeriod(java.time.Duration.ofSeconds(1));
 stream.onEvent("jdk.CPULoad", event -> {
@@ -16,156 +16,156 @@ stream.onEvent("jdk.CPULoad", event -> {
 stream.startAsync();
 ```
 
-Trong ví dụ nhỏ, in ra console trông vô hại. Nhưng nếu mỗi callback gọi API từ xa, ghi database, chờ khóa hoặc chạy thuật toán lớn, **thread tiêu thụ JFR event** phải đợi các tác vụ đó xong mới tiếp tục xử lý những callback tiếp theo.
+In a small example, printing to the console looks harmless. However, if every callback calls a remote API, writes to a database, waits on a lock, or runs an expensive algorithm, the **JFR event-consuming thread** must wait for those tasks to finish before processing subsequent callbacks.
 
-Điều này đặc biệt quan trọng vì **`EventStream.startAsync()` thực hiện các action trên một thread riêng duy nhất** theo hợp đồng API hiện hành; nó **không tự mở một worker thread cho từng event**. Với `start()`, các action chạy **trên chính thread gọi `start()`**. Trong cả hai kiểu, callback chậm có thể làm quá trình xử lý sự kiện bị trì hoãn.
+This matters especially because **`EventStream.startAsync()` executes actions on a single dedicated thread** under the current API contract; it **does not spawn a separate worker thread per event**. With `start()`, actions execute **on the thread that called `start()`**. In both cases, slow callbacks can delay event processing.
 
-**Bài học:** Callback JFR nên **nhận – lọc – chụp dữ liệu cần thiết – chuyển giao nhanh**. Những thao tác có thể mất thời gian đáng kể hoặc chặn không dự đoán được nên được thực hiện bên ngoài callback, với hàng đợi có giới hạn, thread/worker riêng và chiến lược xử lý quá tải.
+**Lesson:** A JFR callback should **receive – filter – capture needed data – hand off quickly**. Operations that may take significant time or block unpredictably should be executed outside the callback, using a bounded queue, dedicated thread/worker, and an overload strategy.
 
-### Tính năng và phiên bản
+### Features and versions
 
-- `EventStream` và `RecordingStream` xuất hiện từ **Java 14** qua [JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349), và vẫn là các API được hỗ trợ trong JDK hiện đại.
-- Ví dụ của bài dùng Java 17+ với module chuẩn `jdk.jfr`, `java.util.concurrent` và cú pháp `record` đã ổn định. Không có preview flag hay kỹ thuật đã lỗi thời.
-- Các tài liệu Oracle Java 17/25 đều mô tả `startAsync`, `onEvent`, `onError`, `setReuse` và lifecycle của stream. Một ứng dụng còn cần bản phân phối JVM có hỗ trợ JFR.
+- `EventStream` and `RecordingStream` appeared in **Java 14** via [JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349), and remain supported APIs in modern JDKs.
+- Examples in this lesson use Java 17+ with standard `jdk.jfr`, `java.util.concurrent`, and stabilized `record` syntax. No preview flags or deprecated techniques are used.
+- Oracle Java 17/25 documentation covers `startAsync`, `onEvent`, `onError`, `setReuse`, and stream lifecycle. The application also requires a JVM distribution with JFR support.
 
-## 2. Callback JFR thực sự chạy ở đâu?
+## 2. Where Do JFR Callbacks Actually Run?
 
-Sơ đồ luồng xử lý khái quát:
+High-level processing flow diagram:
 
 ```text
-Code trong JVM gọi Event.commit()
+Application/JVM code calls Event.commit()
              |
              v
      JFR recording / repository
              |
              v
-      EventStream tiêu thụ
+      EventStream consumes
              |
              v
-    một thread xử lý action
+    single action-processing thread
              |
              +-- onEvent("name1", handler1)
              +-- onEvent("name2", handler2)
-             +-- onFlush(...) / các action khác
+             +-- onFlush(...) / other actions
              |
              v
-        batch tiếp theo
+        next batch
 ```
 
-JFR có thể đưa sự kiện tới consumer **theo từng batch**, sau khi dữ liệu được ghi/flush. Sự kiện không nhất thiết đến callback ngay tại thời điểm `Event.commit()` được gọi. Nếu callback phải chờ vài trăm mili-giây hoặc vài giây, thời gian đó chiếm chỗ trên tuyến tiêu thụ.
+JFR may deliver events to consumers **in batches**, after data is written/flushed. Events do not necessarily reach the callback at the exact moment `Event.commit()` is called. If a callback blocks for hundreds of milliseconds or seconds, that time occupies the consumption pipeline.
 
-**Phân biệt chính xác:**
+**Exact distinctions:**
 
-- **Thread sản sinh event:** thread đang chạy logic ứng dụng và gọi `Event.commit()`; nó không mặc nhiên là thread gọi callback.
-- **Thread xử lý stream:** thread chạy các action đã đăng ký qua `onEvent`; `startAsync()` dùng một thread riêng, `start()` dùng thread hiện tại.
-- **Worker xử lý nặng:** thread/executor do ứng dụng **tự thiết kế** để làm việc tốn thời gian sau khi đã lấy dữ liệu ra khỏi callback.
+- **Event-producing thread:** the thread running application logic and calling `Event.commit()`; it is not by default the thread invoking callbacks.
+- **Stream-processing thread:** the thread running actions registered via `onEvent`; `startAsync()` uses a dedicated thread, while `start()` uses the calling thread.
+- **Heavy-processing worker:** an application-designed thread/executor that performs time-consuming work after data has been extracted from the callback.
 
-Callback chậm **không đồng nghĩa** tất cả thread ứng dụng sẽ bị chặn ngay, và cũng không có một cam kết rằng JFR sẽ “mất toàn bộ event” ngay lập tức. Hệ quả thực tế có thể là tăng **độ trễ tiêu thụ**, backlog, áp lực bộ nhớ/disk hoặc mất dữ liệu tùy cấu hình và giới hạn hệ thống. Khi đánh giá, phải đo đạc chứ không suy diễn một hậu quả cố định cho mọi JVM.
+A slow callback **does not mean** all application threads immediately block, nor is there a guarantee that JFR will immediately "lose all events." Practical consequences may include increased **consumption latency**, backlog, memory/disk pressure, or data loss depending on configuration and system limits. When evaluating, measure rather than assuming one fixed consequence for every JVM.
 
-### So sánh `start()` và `startAsync()`
+### Comparing `start()` and `startAsync()`
 
-| Phương thức | Nơi chạy action | Hệ quả khi callback chậm |
+| Method | Where actions run | Consequence of a slow callback |
 | --- | --- | --- |
-| `stream.start()` | Thread gọi `start()` | Lời gọi start không trở về khi stream còn chạy; callback chậm giữ thread này |
-| `stream.startAsync()` | **Một thread riêng** tiêu thụ stream | Thread gọi tiếp tục làm việc, nhưng thread callback riêng vẫn bị chậm |
-| `stream.onEvent(name, consumer)` | Chỉ đăng ký action | Không tự khởi chạy stream hoặc tạo worker cho mỗi event |
+| `stream.start()` | Thread calling `start()` | `start()` does not return while the stream runs; slow callbacks tie up this thread |
+| `stream.startAsync()` | **A single dedicated thread** consuming the stream | Calling thread keeps working, but the dedicated callback thread still slows down |
+| `stream.onEvent(name, consumer)` | Registers the action only | Does not start the stream or spawn a worker per event |
 
-Không nên giải quyết callback chậm bằng suy luận rằng “đã gọi `startAsync()` thì toàn bộ callback tự động chạy song song”. **Bất đồng bộ với caller** không đồng nghĩa **song song mọi callback**.
+Do not try to solve slow callbacks by reasoning "I called `startAsync()`, so all callbacks automatically run in parallel." **Asynchronous relative to the caller** does not mean **parallel across every callback**.
 
-## 3. Những thao tác không nên đặt trực tiếp trong `onEvent`
+## 3. Operations That Should NOT Be Placed Directly Inside `onEvent`
 
-Trong callback, cần hạn chế những hành động có **độ trễ không giới hạn** hoặc nhiều biến động:
+Inside callbacks, avoid actions with **unbounded or highly variable latency**:
 
-1. **I/O đồng bộ:** gọi HTTP, tải file, ghi database, gửi request mạng chờ phản hồi hoặc ghi log đồng bộ với chi phí lớn.
-2. **Chờ:** `Thread.sleep`, `CountDownLatch.await`, `Future.get`/`join`, `wait` hoặc vòng chờ điều kiện mà không biết bao giờ thành công.
-3. **Hàng đợi có thể chặn:** `BlockingQueue.put` hoặc `offer(item, timeout, unit)` khi hàng đợi đã đầy, nếu mục tiêu callback phải phản hồi nhanh.
-4. **Khóa tranh chấp:** `synchronized` ở vùng tranh chấp lớn, lock được giữ lâu, hoặc phối hợp với một thread đang đợi stream xử lý xong.
-5. **Xử lý CPU nặng:** parse một payload rất lớn, truy vấn nhiều dữ liệu phụ, sắp xếp/tổng hợp lớn, chuyển đổi dữ liệu phức tạp.
-6. **Xuất tất cả event ra console:** `System.out.println` trong callback có thể thành nút thắt cổ chai khi event đến dày; I/O console không phải giải pháp telemetry hiệu năng cao.
-7. **Quản lý lifecycle chờ đợi:** đặc biệt **`RecordingStream.stop()` bên trong callback**, vì Javadoc cảnh báo thao tác này có thể chặn stream **vô thời hạn**. Hãy để thread quản lý riêng quyết định dừng/đóng stream.
+1. **Synchronous I/O:** HTTP calls, file downloads, database writes, blocking network requests, or expensive synchronous logging.
+2. **Waiting:** `Thread.sleep`, `CountDownLatch.await`, `Future.get`/`join`, `wait`, or condition loops with unknown completion time.
+3. **Potentially blocking queues:** `BlockingQueue.put` or `offer(item, timeout, unit)` when the queue is full, if the callback goal is fast responsiveness.
+4. **Contended locks:** `synchronized` over heavily contended sections, long-held locks, or coordinating with a thread waiting for the stream to finish processing.
+5. **Heavy CPU processing:** parsing huge payloads, looking up extensive auxiliary data, large sorts/aggregations, complex data transformations.
+6. **Printing every event to console:** `System.out.println` inside callbacks can become a bottleneck at high event rates; console I/O is not a high-performance telemetry sink.
+7. **Blocking lifecycle calls:** especially **`RecordingStream.stop()` inside a callback**, because the Javadoc warns this can block the stream **indefinitely**. Let a separate control thread decide when to stop/close the stream.
 
-**Ví dụ cần tránh:**
+**Example to avoid:**
 
 ```java
-// Snippet: rất nguy hiểm nếu event xuất hiện nhiều.
+// Snippet: very dangerous if events arrive frequently.
 stream.onEvent("lesson.TaskSample", event -> {
     String id = event.getString("taskId");
-    database.save(id);            // I/O không đoán trước thời gian.
-    remoteService.notify(id);     // Chờ mạng.
-    Thread.sleep(1000);           // Chặn tuyến xử lý stream.
+    database.save(id);            // Unpredictable I/O latency.
+    remoteService.notify(id);     // Network wait.
+    Thread.sleep(1000);           // Blocks the stream processing line.
 });
 ```
 
-Đoạn này là **minh họa anti-pattern**, không phải source Java có thể biên dịch độc lập: nó giả định có `database`, `remoteService`, và `Thread.sleep` cần xử lý `InterruptedException`. Không sao chép như một hàm thực tế.
+This is an **anti-pattern illustration**, not standalone compilable Java source: it assumes `database`, `remoteService`, and `InterruptedException` handling for `Thread.sleep`. Do not copy it as real code.
 
-Không phải tất cả việc làm trong callback đều bị cấm. Đọc vài trường nhỏ bằng `event.getString(...)`/`getInt(...)`, so sánh nhanh, tăng counter nhẹ và đưa **snapshot nhỏ** vào queue thường là công việc hợp lý. Ngưỡng thế nào là “nhẹ” cần được kiểm nghiệm theo **tần suất event, tải, latency mục tiêu và môi trường JVM**.
+Not all work inside callbacks is forbidden. Reading a few small fields with `event.getString(...)`/`getInt(...)`, quick comparisons, incrementing a lightweight counter, and offering a **small snapshot** into a queue are usually reasonable. What counts as "lightweight" should be verified against **event rate, load, target latency, and JVM environment**.
 
-## 4. Mô hình nên dùng: callback ngắn + hàng đợi có giới hạn + worker riêng
+## 4. Recommended Model: Short Callback + Bounded Queue + Dedicated Worker
 
-Một kiến trúc cơ bản:
+A basic architecture:
 
 ```text
                   RecordingStream
                         |
-                 onEvent(...) rất ngắn
+                 very short onEvent(...)
                         |
-              đọc / chụp trường cần thiết
+              read / capture needed fields
                         |
                 queue.offer(snapshot)
                       /     \
-               nhận được     queue đầy
+               accepted     queue full
                    |             |
                    v             v
-              bounded queue   tăng dropped
+              bounded queue   increment dropped
                    |
                    v
               worker thread
                    |
-              xử lý tốn thời gian
-               (I/O, tổng hợp...)
+              time-consuming work
+               (I/O, aggregation...)
                    |
                    v
-              kết quả / metric
+              results / metrics
 ```
 
-**Chìa khóa:**
+**Keys:**
 
-- **Callback không làm tác vụ dài.**
-- **Hàng đợi có giới hạn dung lượng:** tránh chuyển nút thắt từ callback sang bộ nhớ không giới hạn.
-- **`offer(item)` không đợi cho có ô trống:** nếu queue đầy, trả `false`; ứng dụng quyết định đếm mất mẫu, lấy mẫu ít hơn, gộp thống kê hoặc đưa cảnh báo. `ArrayBlockingQueue.offer` có thể cần một khóa ngắn nội bộ; “không chờ queue hết đầy” **không có nghĩa hoàn toàn lock-free**.
-- **Worker** được phép làm việc chậm và phải có chiến lược timeout, retry, xử lý lỗi và dừng.
-- **Không chuyển trực tiếp `RecordedEvent` sang worker** nếu stream có thể tái sử dụng object; hãy chụp các trường cần thiết ra object độc lập.
+- **Callbacks perform no long tasks.**
+- **Capacity-bounded queue:** avoids turning callback bottlenecks into unbounded memory growth.
+- **`offer(item)` does not wait for free space:** if the queue is full, it returns `false`; the application decides to count lost samples, downsample, roll up statistics, or raise alerts. `ArrayBlockingQueue.offer` may take a brief internal lock; "not waiting for queue space" **does not mean completely lock-free**.
+- **Workers** are allowed to perform slow work and must define timeout, retry, error-handling, and shutdown strategies.
+- **Do not pass `RecordedEvent` directly to the worker** if the stream may reuse objects; snapshot the required fields into an independent object.
 
-### Tại sao phải chụp dữ liệu thay vì đưa `RecordedEvent` vào queue?
+### Why snapshot data instead of putting `RecordedEvent` in the queue?
 
-Javadoc `EventStream` có quy tắc rất quan trọng: **mặc định một object `RecordedEvent` có thể được tái sử dụng để biểu diễn nhiều sự kiện khác nhau**. Khi bật `stream.setReuse(true)`, object được nhận trong callback **không được giữ tham chiếu để sử dụng sau khi callback kết thúc**. Nếu đưa chính `RecordedEvent` vào queue, worker có thể đọc nó sau khi stream tái sử dụng và nhận **dữ liệu của event khác**.
+The `EventStream` Javadoc has a crucial rule: **by default, a `RecordedEvent` object may be reused to represent multiple different events**. When `stream.setReuse(true)` is active, the object received in a callback **must not be retained for use after the callback finishes**. Putting `RecordedEvent` itself into a queue lets the worker read it after the stream reuses it and see **another event's data**.
 
-Cách đúng với dữ liệu đơn giản:
+Right approach for simple data:
 
 ```java
-// Một kiểu immutable dùng để sao chép dữ liệu trong callback.
+// An immutable type for copying data inside the callback.
 record TaskData(String taskId, int amount) {}
 
-// Trong callback onEvent:
+// Inside the onEvent callback:
 TaskData snapshot = new TaskData(
         event.getString("taskId"),
         event.getInt("amount"));
 queue.offer(snapshot);
 ```
 
-Đoạn này là **snippet**, không phải chương trình đầy đủ: cần biến `event` và `queue`. `TaskData` chứa `String` bất biến và `int` nguyên thủy, vì vậy đã tách dữ liệu khỏi object JFR có thể tái sử dụng.
+This is a **snippet**, not a complete program: it requires `event` and `queue`. `TaskData` contains an immutable `String` and a primitive `int`, detaching the data from the reusable JFR object.
 
-Đối với field mang dữ liệu có khả năng mutable (mảng, collection, object tùy chỉnh), **snapshot phải có chính sách sao chép phù hợp**; không được mặc định mọi object con là bất biến. Với dữ liệu nhiều trường, chỉ trích xuất những gì worker thực sự cần để tránh tăng overhead callback.
+For fields carrying potentially mutable data (arrays, collections, custom objects), **snapshots must enforce an appropriate copy policy**; never assume every nested object is immutable. For events with many fields, extract only what the worker truly needs to minimize callback overhead.
 
-Có thể chọn `stream.setReuse(false)` để JFR tạo object event mới cho mỗi event. Nhưng lựa chọn này **tăng chi phí cấp phát** và không giải quyết hàng đợi vô hạn, logic xử lý nặng hoặc data transfer thiếu giới hạn. **Mặc định an toàn và hiệu quả thường là copy các giá trị nhỏ cần thiết**, kể cả khi có tùy chọn không tái sử dụng.
+You can set `stream.setReuse(false)` so JFR allocates a new event object per event. However, that option **increases allocation overhead** and does not solve unbounded queues, heavy logic, or unbounded data transfers. **A safe and efficient default is usually copying the small needed values**, even when non-reuse is available.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: JFR event thật, queue bounded, worker riêng
+## 5. Complete Java 17+ Program: Real JFR Events, Bounded Queue, Dedicated Worker
 
-Ví dụ sau tạo một JFR event tùy chỉnh, nhận dữ liệu trong callback, chuyển dữ liệu qua **`ArrayBlockingQueue` dung lượng 32**, rồi dùng thread riêng để làm tác vụ giả lập mất 20 ms. Phần chờ là ở **worker**, không ở callback.
+The example below creates a custom JFR event, receives data in a callback, passes data through a **capacity-32 `ArrayBlockingQueue`**, and uses a separate thread to run a simulated 20 ms task. The waiting happens on the **worker**, not in the callback.
 
-Chương trình tự kiểm tra rằng event thực sự được worker xử lý và thread callback khác worker thread. Nó có thời gian chờ hữu hạn thay vì đợi vô hạn; không phụ thuộc một lần commit sẽ được deliver ngay.
+The program self-verifies that the event is actually processed by the worker and that the callback thread differs from the worker thread. It uses bounded waiting instead of waiting indefinitely, without assuming a single commit is delivered immediately.
 
-Tạo tệp **`JfrCallbackQueueDemo.java`**:
+Create file **`JfrCallbackQueueDemo.java`**:
 
 ```java
 import java.util.Locale;
@@ -205,7 +205,7 @@ public class JfrCallbackQueueDemo {
                     TaskData task = queue.poll(100, TimeUnit.MILLISECONDS);
                     if (task == null) continue;
 
-                    Thread.sleep(20); // Việc chậm nằm ngoài callback!
+                    Thread.sleep(20); // Slow work happens outside the callback!
                     if ("JOB-42".equals(task.taskId())) {
                         result.set(task.taskId().toLowerCase(Locale.ROOT)
                                 + ":" + task.amount());
@@ -232,12 +232,12 @@ public class JfrCallbackQueueDemo {
                 try {
                     callbackThread.set(Thread.currentThread());
 
-                    // Sao chép ngay dữ liệu cần thiết.
+                    // Copy needed data immediately.
                     TaskData snapshot = new TaskData(
                             event.getString("taskId"),
                             event.getInt("amount"));
 
-                    // Không chờ queue có chỗ trống.
+                    // Do not wait for queue space.
                     if (!queue.offer(snapshot)) {
                         dropped.incrementAndGet();
                     }
@@ -261,7 +261,7 @@ public class JfrCallbackQueueDemo {
                 e.amount = 7;
                 e.commit();
 
-                // Thread main chờ; callback JFR không chờ.
+                // Main thread waits; JFR callback does not wait.
                 completed.await(200, TimeUnit.MILLISECONDS);
             }
 
@@ -306,14 +306,14 @@ public class JfrCallbackQueueDemo {
 }
 ```
 
-**Biên dịch và chạy** bằng JDK 17+ có hỗ trợ JFR:
+**Compile and run** with JDK 17+ supporting JFR:
 
 ```bash
 javac --release 17 -encoding UTF-8 JfrCallbackQueueDemo.java
 java JfrCallbackQueueDemo
 ```
 
-**Standard output khi ví dụ chạy đạt:**
+**Standard output when the example succeeds:**
 
 ```text
 eventName=lesson.TaskSample
@@ -324,17 +324,17 @@ callbackError=false
 workerError=false
 ```
 
-Đây là output của những dòng `System.out.println` trong `main`, **không phải output tự động của logger JFR**. Chương trình sẽ ném `AssertionError` nếu không nhận được event trong thời hạn 12 giây, callback phát sinh lỗi, worker lỗi hoặc thread xử lý callback bị nhầm với worker.
+This is the output from `System.out.println` statements in `main`, **not automatic JFR logger output**. The program throws `AssertionError` if no event is received within the 12-second deadline, if the callback fails, if the worker fails, or if the callback thread is the same as the worker thread.
 
-### 5.1. Bật event, đăng ký handler và bắt đầu luồng
+### 5.1. Enabling the event, registering the handler, and starting the stream
 
-`@Name("lesson.TaskSample")` xác định tên loại event. `EventType.getEventType(...).getName()` lấy đúng tên này để dùng cho `onEvent(eventName, ...)`.
+`@Name("lesson.TaskSample")` defines the event type name. `EventType.getEventType(...).getName()` obtains that exact name for `onEvent(eventName, ...)`.
 
-`stream.enable(TaskSample.class).withoutThreshold()` bật sự kiện tùy chỉnh và không dùng threshold thời lượng để bỏ qua những event cực ngắn. `startAsync()` bắt đầu tuyến xử lý trên một thread riêng.
+`stream.enable(TaskSample.class).withoutThreshold()` enables the custom event without using a duration threshold to filter out ultra-short events. `startAsync()` begins the processing pipeline on a dedicated thread.
 
-Điều này là **bài demo**: với production, lựa chọn threshold và event type phải phù hợp lượng telemetry muốn thu. Không nên luôn bật `withoutThreshold()` cho mọi event tần suất cao nếu không có lý do.
+This is a **demo**: in production, thresholds and event types must match the telemetry volume you want to collect. Do not blindly enable `withoutThreshold()` on high-frequency events without justification.
 
-### 5.2. Callback không lưu `RecordedEvent` mà chụp `TaskData`
+### 5.2. Callback snapshots `TaskData` instead of storing `RecordedEvent`
 
 ```java
 stream.onEvent(eventName, event -> {
@@ -354,90 +354,90 @@ stream.onEvent(eventName, event -> {
 });
 ```
 
-Đây là đoạn được trích lại từ chương trình đầy đủ. Trong callback:
+This is extracted from the full program. Inside the callback:
 
-1. Chỉ lấy tên task, lượng `amount` và thread callback.
-2. Gói dữ liệu vào **`record TaskData`**, không giữ `RecordedEvent` sau callback khi `setReuse(true)`.
-3. Gọi `queue.offer(snapshot)`, không gọi `put(snapshot)`. Queue đầy thì tăng bộ đếm `dropped`, **không đứng đợi worker giải phóng chỗ**.
-4. Ghi nhận lỗi vào `AtomicReference` mà không thực hiện I/O hoặc logging nặng trong callback.
+1. Only reads the task ID, `amount`, and callback thread.
+2. Packages data into **`record TaskData`**, avoiding retaining `RecordedEvent` past the callback when `setReuse(true)`.
+3. Calls `queue.offer(snapshot)`, not `put(snapshot)`. If the queue is full, increments `dropped`, **without waiting for the worker to free space**.
+4. Records errors in an `AtomicReference` without performing heavy I/O or logging inside the callback.
 
-`dropped` được tạo để minh họa **chính sách mất mẫu có đo lường**. Bản demo không in số event bị bỏ, vì số này phụ thuộc số batch, thời điểm callback và tải JVM. Production cần xuất metric phù hợp theo chu kỳ **ngoài callback**, ví dụ số event được nhận, số đã xử lý, số bị bỏ và độ dài queue.
+`dropped` illustrates a **measured sample-loss policy**. The demo does not print the dropped count because it depends on batch count, callback timing, and JVM load. Production code should export appropriate metrics periodically **outside the callback**, such as received events, processed events, dropped events, and queue depth.
 
-**Chi tiết độ phức tạp:** `ArrayBlockingQueue.offer` có đồng bộ nội bộ ngắn; nó không đợi queue có slot trống, nhưng không phải là primitive lock-free hoặc cam kết chạy với latency tuyệt đối không đổi trong mọi môi trường.
+**Complexity detail:** `ArrayBlockingQueue.offer` involves brief internal synchronization; it does not wait for a free slot, though it is not a lock-free primitive and does not guarantee constant latency across all environments.
 
-### 5.3. Worker là nơi thực hiện tác vụ chậm
+### 5.3. The worker is where slow tasks execute
 
-Worker dùng `queue.poll(100, TimeUnit.MILLISECONDS)` và `Thread.sleep(20)` để giả lập tính toán/I/O tốn thời gian. Hai lời gọi **có thể chờ**, nhưng chúng nằm trong worker, không nằm trên tuyến tiêu thụ JFR.
+The worker uses `queue.poll(100, TimeUnit.MILLISECONDS)` and `Thread.sleep(20)` to simulate time-consuming computation/I/O. Both calls **may block**, yet they reside in the worker rather than on the JFR consumption path.
 
-Trong code ứng dụng thực tế, phần chậm có thể là ghi batch vào database, phân tích dữ liệu hoặc tổng hợp thống kê. Nếu task quan trọng, cần bổ sung timeout, retry có giới hạn, idempotency, chính sách lỗi và quản lý executor phù hợp.
+In real application code, the slow work might be batch database writes, data analysis, or metric aggregation. For critical tasks, add timeouts, bounded retries, idempotency, error policies, and proper executor management.
 
-`CountDownLatch` đồng bộ thread `main` với **worker đã xử lý ít nhất một task**. Các biến `AtomicReference` trao đổi kết quả/lỗi giữa các thread. Vòng lặp commit có deadline 12 giây để tránh kết luận sai chỉ vì sự kiện JFR chưa được flush ngay sau lần phát đầu tiên.
+`CountDownLatch` synchronizes the `main` thread with **the worker having processed at least one task**. `AtomicReference` fields exchange results and errors across threads. The commit loop has a 12-second deadline to avoid false conclusions just because a JFR event has not flushed right after the first emission.
 
-### 5.4. Dừng stream và worker đúng vòng đời
+### 5.4. Stopping the stream and worker with proper lifecycle
 
-`RecordingStream` được đóng bằng `try-with-resources`. Sau đó khối `finally` đặt `running=false`, gọi `interrupt()` và `join(2000)` cho worker.
+`RecordingStream` is closed via `try-with-resources`. Afterward, the `finally` block sets `running=false`, calls `interrupt()`, and runs `join(2000)` on the worker.
 
-**Giới hạn của demo:** Khi shutdown, interrupt có thể khiến worker bỏ phần còn trong queue; bài thử chỉ yêu cầu xử lý được **một** sự kiện, không cam kết tiêu thụ tất cả dữ liệu đã phát. Với một pipeline không cho phép mất event, không thể sao chép nguyên chính sách shutdown của demo; cần cơ chế **dừng nhận → xử lý hết dữ liệu được chấp nhận → xác nhận đã hoàn thành → đóng tài nguyên** và timeout có kiểm soát, đồng thời chấp nhận đặc tính buffering/flush của JFR.
+**Demo limitation:** on shutdown, interrupting may cause the worker to skip remaining items in the queue; the test only requires processing **one** event, not draining every emitted item. For a pipeline that must not lose accepted events, you cannot copy the demo's shutdown policy verbatim; you need a sequence of **stop accepting → drain accepted items → confirm completion → close resources** with controlled timeouts, while accounting for JFR buffering/flushing.
 
-Javadoc `EventStream.close()` nói rõ **không bảo đảm tất cả action đã đăng ký hoàn tất trước khi close trả về**. Vì vậy, nếu ứng dụng cần bảo đảm đã xử lý xong, phải thiết kế cơ chế đồng bộ riêng; không lấy việc `close()` trả về làm bằng chứng đã hoàn tất mọi event.
+The `EventStream.close()` Javadoc states explicitly that it **does not guarantee all registered actions finish before `close()` returns**. Therefore, if the application requires completion guarantees, design separate synchronization rather than taking `close()` returning as proof all events finished.
 
-## 6. Vì sao dùng queue bounded thay vì queue vô hạn?
+## 6. Why Use a Bounded Queue Instead of an Unbounded Queue?
 
-Chuyển công việc khỏi callback giải quyết **blocking trực tiếp**, nhưng một queue không có giới hạn có thể khiến ứng dụng cạn heap nếu event đến nhanh hơn worker xử lý.
+Moving work out of the callback solves **direct blocking**, yet an unbounded queue can exhaust the heap if events arrive faster than the worker processes them.
 
-Gọi:
+Let:
 
-- `λ`: tốc độ event/giây đi vào queue sau lọc.
-- `μ`: tốc độ worker có thể xử lý event/giây.
-- `Q`: số phần tử đang chờ trong queue.
+- `λ`: arrival rate (events/sec) entering the queue after filtering.
+- `μ`: worker processing rate (events/sec).
+- `Q`: number of items waiting in the queue.
 
-Khi **`λ > μ` kéo dài**, số phần tử chờ sẽ tăng; nếu queue không bị giới hạn, bộ nhớ tăng cho tới khi nguồn event giảm, worker nhanh hơn hoặc ứng dụng gặp vấn đề tài nguyên. Một queue bounded biến rủi ro đó thành **quyết định quá tải rõ ràng** khi queue đầy.
+When **`λ > μ` persists**, waiting items grow; if the queue is unbounded, memory grows until the event source slows, the worker speeds up, or the application runs out of resources. A bounded queue turns that risk into an **explicit overload decision** when full.
 
-### Ba chiến lược khi queue đầy
+### Three strategies when the queue is full
 
-| Chiến lược | Trong callback | Đổi lại |
+| Strategy | Inside callback | Trade-off |
 | --- | --- | --- |
-| **Bỏ event mới và tăng metric** | `if (!queue.offer(snapshot)) dropped.incrementAndGet();` | Mất một số telemetry nhưng callback không đợi slot |
-| **Gộp số liệu** | Cập nhật counter/summary nhẹ | Giảm độ chi tiết, giữ trend hữu ích |
-| **Điều tiết nguồn/thu hẹp sự kiện** | Cấu hình JFR event type, period, threshold ở tầng điều khiển | Có thể ít dữ liệu được ghi hơn, giảm overhead nguồn |
+| **Drop new event and increment metric** | `if (!queue.offer(snapshot)) dropped.incrementAndGet();` | Loses some telemetry, yet callback never waits for a slot |
+| **Aggregate counts** | Update lightweight counters/summaries | Reduces granularity while preserving useful trends |
+| **Throttle source / narrow events** | Configure JFR event types, period, threshold at control layer | Less data recorded, reducing source overhead |
 
-**Không nên mặc định dùng `queue.put(snapshot)`** trong callback khi queue đầy. `put` là lời gọi **có thể chặn cho tới khi có chỗ**, tức là chuyển vấn đề backlog thành **callback bị treo**.
+**Do not use `queue.put(snapshot)` by default** inside a callback when the queue may fill up. `put` is a call that **can block until space is available**, converting a backlog problem into a **stalled callback**.
 
-Trong hệ thống có yêu cầu **không được mất bất kỳ event nghiệp vụ nào**, JFR streaming + một queue cố ý drop **không phải kênh nghiệp vụ đáng tin cậy duy nhất**. Hãy chọn cơ chế message/broker hoặc log giao dịch có xác nhận/độ bền phù hợp; JFR được thiết kế cho quan sát/chẩn đoán JVM. Nếu telemetry phải không mất mẫu, cần thiết kế durability, retry và end-to-end acknowledgment ngoài scope của callback JFR.
+In systems requiring **zero loss of business events**, JFR streaming + an intentionally dropping queue **is not the sole reliable business channel**. Use a message broker or transactional log with explicit durability/acknowledgment; JFR is designed for JVM observability and diagnostics. If telemetry must not lose samples, design durability, retries, and end-to-end acknowledgments outside JFR callback scope.
 
-### Cân nhắc độ sâu queue
+### Considering queue depth
 
-Không có con số “32”, “1.000” hay “10.000” đúng cho mọi ứng dụng. Chọn từ:
+There is no single magic number like "32," "1,000," or "10,000" right for every application. Choose based on:
 
-- Kích thước trung bình và đỉnh của snapshot (bytes/phần tử).
-- Tốc độ event nhận trung bình và burst (`λ`).
-- Tốc độ worker xử lý thực tế (`μ`), bao gồm thời gian chờ I/O.
-- Giới hạn độ trễ chấp nhận được: queue lớn hơn có thể **tăng độ trễ sự kiện**.
-- Bộ nhớ dành cho telemetry và các hệ thống khác trong JVM.
-- Mức độ chấp nhận mất mẫu hoặc giữ dữ liệu tổng hợp khi quá tải.
+- Average and peak snapshot size (bytes per item).
+- Average and burst arrival rate (`λ`).
+- Actual worker throughput (`μ`), including I/O wait times.
+- Acceptable latency bounds: larger queues can **increase event latency**.
+- Memory budget allocated for telemetry versus other JVM subsystems.
+- Tolerance for dropping samples vs. keeping aggregated summaries under overload.
 
-Số queue chỉ là một phần. Chương trình cũng cần giám sát tốc độ nhận, tốc độ xử lý, độ trễ, tuổi phần tử lâu nhất và số event bị drop.
+Queue size is only part of the picture. Also monitor arrival rate, processing rate, latency, age of oldest queued item, and dropped count.
 
-## 7. Tránh lỗi với `RecordedEvent` được tái sử dụng
+## 7. Avoiding Bugs with Reused `RecordedEvent` Objects
 
-Đây là một điểm khác biệt quan trọng giữa callback JFR và nhiều callback xử lý dữ liệu thông thường.
+This is a key difference between JFR callbacks and many conventional data callbacks.
 
-Theo Javadoc `EventStream`, cùng **một object `RecordedEvent`** có thể dùng đại diện cho nhiều event khác nhau, **kể cả được đưa vào nhiều action**. Khi `setReuse(true)`, object có thể được tái dùng sau khi action kết thúc.
+Per the `EventStream` Javadoc, the **same `RecordedEvent` object** may represent multiple different events, **even when passed to multiple actions**. When `setReuse(true)`, the object may be reused once the action finishes.
 
 **Anti-pattern:**
 
 ```java
-// Snippet minh họa, KHÔNG an toàn khi stream cho phép reuse:
+// Illustrative snippet, UNSAFE when the stream permits reuse:
 BlockingQueue<RecordedEvent> queue = ...;
 stream.onEvent("lesson.TaskSample", event -> queue.offer(event));
 ```
 
-Nếu worker đọc object sau khi callback return, nội dung có thể không còn thuộc event ban đầu. Đây không phải chỉ là vấn đề queue đầy hay race với tài nguyên bên ngoài; **chính object của API có thể bị tái sử dụng theo hợp đồng**.
+If the worker reads the object after the callback returns, its contents may no longer belong to the original event. This is not just a full-queue issue or external race; **the API object itself may be reused per contract**.
 
-**Đúng hơn:**
+**Better:**
 
 ```java
-// Snippet minh họa:
+// Illustrative snippet:
 record TaskData(String taskId, int amount) {}
 
 stream.onEvent("lesson.TaskSample", event -> {
@@ -448,29 +448,29 @@ stream.onEvent("lesson.TaskSample", event -> {
 });
 ```
 
-Nếu muốn tham khảo một `RecordedEvent` sau callback, có thể đặt `setReuse(false)` để yêu cầu cấp phát object riêng cho mỗi event. Tuy nhiên, vẫn cần xem xét tính bất biến sâu của nội dung muốn giữ, áp lực heap, kích thước hàng đợi, vòng đời của stream và giới hạn số event. Đối với phần lớn callback chỉ cần vài trường, **snapshot tối thiểu** dễ kiểm soát hơn.
+If you need to inspect a `RecordedEvent` after the callback, you can set `setReuse(false)` to request a separate object allocation per event. Even then, evaluate deep immutability of retained data, heap pressure, queue capacity, stream lifecycle, and event volume limits. For most callbacks needing only a few fields, a **minimal snapshot** is easier to control.
 
-### Chụp dữ liệu giá trị nào?
+### Which values should you capture?
 
-- Trường primitive: `getInt`, `getLong`, `getBoolean`… để lưu giá trị đơn giản.
-- Chuỗi hoặc tên loại event: `getString`, `getEventType().getName()` khi cần.
-- Timestamp/duration: `getStartTime()`, `getEndTime()`, `getDuration()` khi bài toán cần đo đạc.
-- Stack trace/cấu trúc phức tạp: chỉ lấy khi cần, vì đọc và sao chép nhiều đối tượng có thể đắt; không chuyển cả graph lớn qua queue nếu downstream chỉ cần counter.
+- Primitive fields: `getInt`, `getLong`, `getBoolean`, etc., for simple values.
+- Strings or event type names: `getString`, `getEventType().getName()` when needed.
+- Timestamps/durations: `getStartTime()`, `getEndTime()`, `getDuration()` when measurement is required.
+- Stack traces/complex structures: extract only when necessary, as reading and copying large objects can be expensive; do not push large graphs across queues if downstream only needs counters.
 
-Không cố gắng “serialize tất cả thuộc tính” của một `RecordedEvent` trong callback khi chỉ cần vài trường. Giảm công việc trong callback ngay từ khâu chọn event và chọn field.
+Do not attempt to "serialize every attribute" of a `RecordedEvent` inside a callback when only a few fields matter. Reduce work right at event selection and field extraction.
 
-## 8. Error handling trong callback và luồng xử lý ngoài
+## 8. Error Handling in Callbacks and Off-Thread Processing
 
-`EventStream.onError(Consumer<Throwable>)` cho phép đăng ký action khi một callback/stream phát sinh lỗi không mong đợi:
+`EventStream.onError(Consumer<Throwable>)` registers an action when a callback or stream raises an unexpected error:
 
 ```java
-// Snippet: AtomicReference<Throwable> error đã được khởi tạo.
+// Snippet: AtomicReference<Throwable> error already initialized.
 stream.onError(cause -> error.compareAndSet(null, cause));
 ```
 
-**Không đăng ký `onError`** thì mặc định JFR sẽ in ngoại lệ cùng backtrace ra `System.err`. Khi đã đăng ký handler, chương trình tự chịu trách nhiệm có chiến lược quan sát lỗi thích hợp. Javadoc còn cảnh báo **nếu chính error handler ném exception thì kết quả không được xác định**, nên action `onError` phải ngắn và đáng tin cậy.
+**Without registering `onError`**, JFR prints exceptions and stack traces to `System.err` by default. Once a handler is registered, the program assumes responsibility for proper error visibility. The Javadoc also warns that **if an error handler itself throws an exception, the result is undefined**, so the `onError` action must remain brief and reliable.
 
-Ví dụ hoàn chỉnh sử dụng:
+Usage in the full example:
 
 ```java
 AtomicReference<Throwable> callbackError = new AtomicReference<>();
@@ -478,77 +478,77 @@ stream.onError(error ->
         callbackError.compareAndSet(null, error));
 ```
 
-Đó chỉ là một **đường báo lỗi trong demo**. Production không nên chỉ giữ một `AtomicReference` rồi bỏ mặc nó; cần một kênh giám sát/lifecycle riêng để ghi hoặc cảnh báo, vẫn **giữ đối tượng `Throwable` và stack trace** thay vì chỉ `getMessage()`.
+That is only a **demo error channel**. Production code should not merely store an `AtomicReference` and ignore it; it needs a dedicated monitoring/lifecycle channel to log or alert while **preserving the `Throwable` and stack trace** rather than only `getMessage()`.
 
-**Với worker xử lý nặng:** lỗi phát sinh trong worker **không nhất thiết đi qua `stream.onError`**, vì nó nằm ngoài callback JFR. Worker phải có handler, metric, retry và shutdown policy riêng. Demo có `workerError` và kiểm tra nó sau khi hoàn tất.
+**For heavy-processing workers:** errors occurring in workers **do not automatically go through `stream.onError`**, because they are outside JFR callbacks. Workers need their own error handlers, metrics, retry policies, and shutdown logic. The demo tracks `workerError` and checks it upon completion.
 
-### Bắt `Throwable` trong callback có nên làm thường xuyên?
+### Should you catch `Throwable` routinely in callbacks?
 
-Mã demo bắt `Throwable` chỉ để **báo lỗi về main thread** một cách xác định trong bài thử. Trong ứng dụng sản xuất, bắt rộng như vậy cần cân nhắc vì `Throwable` còn bao gồm những `Error` nghiêm trọng (ví dụ vấn đề bộ nhớ). Thường nên để error handler của EventStream xử lý ngoại lệ callback hoặc bắt **những exception có thể khôi phục**, đồng thời giữ chính sách rõ ràng với lỗi không thể khôi phục.
+The demo catches `Throwable` solely to **report failures deterministically back to the main thread** in a test. In production applications, catching broadly requires caution because `Throwable` includes severe `Error` conditions (such as out-of-memory errors). Typically, let `EventStream`'s error handler handle callback exceptions or catch **recoverable exceptions**, while keeping clear policies for unrecoverable errors.
 
-**Tuyệt đối tránh** biến `onError` thành một callback mới làm network/database call kéo dài hoặc lại ném thêm exception.
+**Strictly avoid** turning `onError` into another callback that makes long network/database calls or throws new exceptions.
 
-## 9. Lifecycle: không gọi `RecordingStream.stop()` từ `onEvent`
+## 9. Lifecycle: Do Not Call `RecordingStream.stop()` from `onEvent`
 
-Một trường hợp dễ gây treo:
+A case prone to hanging:
 
 ```java
-// Anti-pattern: đừng gọi stop() trong chính action của stream.
+// Anti-pattern: do not call stop() inside an action of the stream itself.
 stream.onEvent("lesson.TaskSample", event -> {
     stream.stop();
 });
 ```
 
-Javadoc `RecordingStream.stop()` chỉ rõ phương thức này **dừng recording stream và chờ cho tất cả event đã được ghi được tiêu thụ**; gọi nó ngay từ một action như `onEvent` **có thể khiến stream bị chặn vô hạn**. Callback đang chờ stream xử lý xong, nhưng stream phải chờ callback hiện tại return: đây là dạng bế tắc cần tránh.
+The `RecordingStream.stop()` Javadoc states clearly that this method **stops the recording stream and waits for all recorded events to be consumed**; calling it directly from an action such as `onEvent` **may block the stream indefinitely**. The callback waits for the stream to finish, while the stream must wait for the current callback to return: a classic deadlock to avoid.
 
-**Cách phù hợp hơn:** callback ghi một **cờ hoặc tín hiệu nhẹ**, rồi thread điều khiển bên ngoài callback quyết định khi nào `stop()`/`close()`. Chỉ thread quản lý mới cần thực hiện chờ.
+**Better approach:** the callback sets a **lightweight flag or signal**, and a control thread outside the callback decides when to call `stop()`/`close()`. Only the management thread should block waiting.
 
 ```java
-// Snippet: yêu cầu dừng từ callback.
+// Snippet: requesting stop from a callback.
 AtomicBoolean stopRequested = new AtomicBoolean(false);
 stream.onEvent("lesson.TaskSample", event -> {
-    if (shouldStop(event)) {    // Giả định check này cực nhanh.
+    if (shouldStop(event)) {    // Assumes this check is very fast.
         stopRequested.set(true);
     }
 });
-// Thread quản lý định kỳ kiểm tra stopRequested rồi đóng stream.
-// Không gọi stop() trực tiếp trong onEvent.
+// Management thread checks stopRequested periodically and closes the stream.
+// Do not call stop() directly inside onEvent.
 ```
 
-Snippet cần `stream`, `shouldStop` và thread quản lý đã được định nghĩa ở nơi khác. Trong một ứng dụng thực tế, có thể dùng `CountDownLatch` hoặc một notification channel ngoài callback thay cho polling.
+This snippet assumes `stream`, `shouldStop`, and the management thread are defined elsewhere. In a real application, use `CountDownLatch` or an out-of-band notification channel instead of polling.
 
-**Khác biệt giữa `stop()` và `close()`:** `close()` yêu cầu dừng và giải phóng tài nguyên; theo `EventStream`, **không bảo đảm mọi action đã hoàn thành khi close trả về**. `stop()` có ý nghĩa chờ tiêu thụ các event của stream, vì vậy đặc biệt nguy hiểm nếu gọi từ chính thread đang tiêu thụ. Thiết kế lifecycle cần nêu rõ có muốn **drain dữ liệu** hay dừng nhanh.
+**Difference between `stop()` and `close()`:** `close()` requests stopping and releases resources; per `EventStream`, it **does not guarantee all actions have completed when `close()` returns**. `stop()` is meant to wait for consuming stream events, making it especially dangerous when called from the consuming thread itself. Lifecycle design must state whether to **drain data** or stop immediately.
 
-## 10. Giảm lượng dữ liệu ngay tại nguồn
+## 10. Reducing Data Volume at the Source
 
-Offload không thay thế nhu cầu **bật đúng loại event và cấu hình ghi hợp lý**. Khi chỉ quan tâm một event:
+Offloading does not replace **enabling only the right event types and appropriate recording settings**. When you only care about one event:
 
 ```java
 stream.enable("jdk.CPULoad")
       .withPeriod(java.time.Duration.ofSeconds(1));
 
 stream.onEvent("jdk.CPULoad", event -> {
-    // Xử lý rất ít; chuyển một snapshot sang pipeline khác nếu cần.
+    // Minimal work; forward a snapshot to another pipeline if needed.
 });
 ```
 
-Một `onEvent("name", handler)` lọc theo tên sự kiện để stream chỉ gọi action tương ứng. Điều này có thể hiệu quả hơn việc `onEvent(event -> ...)` nhận tất cả rồi mới so sánh tên trong code.
+`onEvent("name", handler)` filters by event name so the stream invokes only matching actions. This can be more efficient than `onEvent(event -> ...)` receiving all events and comparing names in user code.
 
-Các biện pháp khác:
+Other measures:
 
-- **`enable(name/class)` chỉ khi cần**; tắt event không cần thiết bằng `disable`.
-- **`withThreshold(Duration)`** nếu chỉ muốn event kéo dài đủ lâu; lưu ý không phải mọi event đều có ý nghĩa với duration.
-- **`withPeriod(Duration)`** cho các event chu kỳ hỗ trợ cấu hình period.
-- **`withoutStackTrace()`** khi stack trace không cần thiết và overhead của việc ghi stack đáng kể.
-- Dùng `setOrdered(false)` **nếu không cần thứ tự theo thời gian** trong stream và API/đặc điểm dữ liệu phù hợp; sắp xếp sự kiện là một phần có thể tạo overhead.
-- Với EventStream hỗ trợ `onMetadata`, có thể đăng ký callback theo tên loại event mà ứng dụng thực sự quan tâm; không xử lý toàn bộ nguồn khi yêu cầu chỉ một tập nhỏ.
-- Đặt giới hạn lưu dữ liệu phù hợp với loại stream, đặc biệt khi recording chạy lâu.
+- **`enable(name/class)` only when needed**; turn off unneeded events via `disable`.
+- **`withThreshold(Duration)`** if you only want events lasting long enough; note not all events carry meaningful durations.
+- **`withPeriod(Duration)`** for periodic events supporting period configuration.
+- **`withoutStackTrace()`** when stack traces are unnecessary and stack-capture overhead is significant.
+- Use `setOrdered(false)` **when chronological order is not needed** in the stream and the API/data characteristics fit; sorting events can add overhead.
+- With `EventStream` supporting `onMetadata`, you can register listeners by name for event types your application actually cares about, rather than processing the entire source when only a subset is needed.
+- Set appropriate data retention limits for the stream type, especially for long-running recordings.
 
-**Không biến mọi event thành dữ liệu doanh nghiệp bắt buộc.** JFR là công cụ chẩn đoán/quan sát: những dữ liệu cực kỳ quan trọng cần audit/durability/đúng thứ tự có thể phải sử dụng một pipeline độc lập, có cam kết khác với JFR callback.
+**Do not turn every event into mandatory business data.** JFR is an observability/diagnostic tool: critical data requiring strict auditing, durability, or guaranteed ordering should use an independent pipeline with guarantees different from JFR callbacks.
 
-## 11. Khi nào được xử lý trực tiếp trong callback?
+## 11. When Is Processing Directly in the Callback Acceptable?
 
-Không phải luôn cần lập thêm thread. Một callback ngắn có thể chỉ tăng counter:
+Adding another thread is not always necessary. A brief callback might simply increment a counter:
 
 ```java
 java.util.concurrent.atomic.LongAdder counter =
@@ -557,50 +557,50 @@ java.util.concurrent.atomic.LongAdder counter =
 stream.onEvent("jdk.GarbageCollection", event -> counter.increment());
 ```
 
-Đây là snippet với `stream` đã tồn tại. Nếu nhu cầu chỉ là đếm sự kiện và chi phí thực tế thấp, **gọi thẳng `increment()` có thể đơn giản và tốt hơn** so với cấp phát snapshot rồi enqueue. Không nên đưa mọi thứ vào queue chỉ vì có một callback.
+This is a snippet with an existing `stream`. If the requirement is merely counting events and actual cost is low, **calling `increment()` directly can be simpler and faster** than allocating a snapshot and enqueuing it. Do not force everything through a queue just for the sake of having a queue.
 
-Quyết định nên dựa vào đặc điểm công việc:
+Decide based on task characteristics:
 
-| Công việc | Thường có thể ở callback? | Ghi chú |
+| Work | Usually okay in callback? | Notes |
 | --- | --- | --- |
-| Đọc 1–3 trường đơn giản | Có | Tránh đọc dữ liệu phức tạp không cần |
-| Tăng bộ đếm nhẹ | Có | Chọn primitive/metric phù hợp luồng |
-| Thêm snapshot nhỏ vào queue bounded bằng `offer` | Có | Có chính sách khi queue đầy |
-| Phân tích một object graph lớn | Nên offload | Callback có thể kéo dài |
-| Chờ HTTP/database | Không nên | Thời gian phụ thuộc mạng và dịch vụ khác |
-| `Thread.sleep` / `Future.get` / `BlockingQueue.put` | Không nên | Có thể chặn tuyến event |
-| `System.out.println` cho mỗi event tần suất lớn | Không nên | Console I/O dễ trở thành bottleneck |
-| Gọi `RecordingStream.stop()` | Không | Javadoc cảnh báo có thể chờ vô hạn trong action |
-| Gửi batch đã sẵn sàng qua `onFlush` | Cần đánh giá kỹ | Hành động gửi vẫn nên nhẹ; batch callback cũng nằm trên tuyến xử lý stream |
+| Reading 1–3 simple fields | Yes | Avoid reading unnecessary complex data |
+| Incrementing a lightweight counter | Yes | Choose thread-appropriate primitives/metrics |
+| Offering a small snapshot to a bounded queue with `offer` | Yes | Have a policy when the queue is full |
+| Analyzing a large object graph | Should offload | Callback duration could grow long |
+| Waiting on HTTP/database | Should not | Latency depends on network and external services |
+| `Thread.sleep` / `Future.get` / `BlockingQueue.put` | Should not | Can block the event pipeline |
+| `System.out.println` for every high-rate event | Should not | Console I/O easily becomes a bottleneck |
+| Calling `RecordingStream.stop()` | No | Javadoc warns it may wait indefinitely inside an action |
+| Sending ready batches in `onFlush` | Evaluate carefully | Sending should remain lightweight; flush callbacks also run on the stream thread |
 
-Nếu callback cần thêm dữ liệu bên ngoài để ra quyết định, có thể đưa **ID và timestamp** vào worker rồi tra cứu sau. Tránh làm lookup I/O ngay tại thời điểm nhận JFR event.
+If a callback needs external lookup data to decide, pass the **ID and timestamp** to the worker and look it up afterward. Avoid performing I/O lookups when receiving JFR events.
 
-## 12. Giám sát backlog và độ trễ để biết pipeline có nghẽn không
+## 12. Monitoring Backlog and Latency to Detect Pipeline Bottlenecks
 
-Thiết kế “queue bounded + worker” chưa đủ nếu không có số liệu để phát hiện overload.
+A "bounded queue + worker" design is incomplete without metrics to detect overload.
 
-**Các metric nên có:**
+**Recommended metrics:**
 
-| Metric | Tại sao cần | Hành động khi xấu |
+| Metric | Why needed | Action when degraded |
 | --- | --- | --- |
-| Tổng event callback nhận (`received`) | Biết lưu lượng đầu vào | Điều chỉnh loại/period/threshold |
-| Tổng snapshot đưa vào queue (`accepted`) | Biết năng lực tiếp nhận | So với processed và dropped |
-| Tổng snapshot bị từ chối (`dropped`) | Biết khi nào queue bị quá tải | Tối ưu worker, giảm rate, tăng sampling |
-| `queue.size()` / capacity | Quan sát backlog gần hiện tại | Giới hạn và cảnh báo; không dựa vào một lần đọc duy nhất |
-| Tuổi snapshot khi bắt đầu xử lý | Biết độ trễ hàng đợi | Giảm backlog hoặc thay chiến lược |
-| Thời gian xử lý worker | Biết phần việc thật chiếm bao lâu | Phân tích chỗ chờ I/O/CPU |
-| Lỗi callback/worker | Không mất lỗi âm thầm | Báo cáo Throwable và thiết lập policy |
-| Event JFR thực sự ghi được | Phân biệt mất tại producer và drop của queue | Đối chiếu với nguồn trong khả năng quan sát |
+| Total events received by callback (`received`) | Know input rate | Adjust event types/periods/thresholds |
+| Total snapshots accepted into queue (`accepted`) | Know intake capacity | Compare against processed and dropped |
+| Total snapshots rejected (`dropped`) | Know when the queue overflows | Optimize worker, lower rate, increase sampling |
+| `queue.size()` / capacity | Observe near-current backlog | Bound and alert; do not rely on a single sample |
+| Snapshot age when processing starts | Measure queue latency | Reduce backlog or adjust strategy |
+| Worker processing time | Know how long real work takes | Profile I/O or CPU bottlenecks |
+| Callback/worker errors | Prevent silent failures | Report `Throwable` and enforce policy |
+| Actual JFR events recorded | Distinguish producer drops from queue drops | Cross-check with source observability |
 
-Một metric `dropped` bằng 0 **không đủ chứng minh không mất event ở mọi tầng**. Nó chỉ nói queue do ứng dụng quản lý chưa từ chối snapshot được callback gửi vào. Nếu JFR không ghi event theo cấu hình, event chưa được flush hoặc stream chưa nhận event, queue không có cách nào tự đếm những event đó.
+A `dropped` metric of 0 **does not prove zero event loss across all layers**. It only indicates the application-managed queue did not reject snapshots sent by callbacks. If JFR did not record an event due to settings, events have not flushed, or the stream missed them, the queue has no way to count those events.
 
-Một `queue.size()` nhỏ cũng không đảm bảo xử lý nhanh nếu worker bị kẹt tại một task đang chạy. Nên quan sát đồng thời backlog, độ trễ, throughput và lỗi.
+A small `queue.size()` also does not guarantee fast processing if the worker is stuck on a single in-flight task. Monitor backlog, latency, throughput, and errors together.
 
-## 13. Kiểm thử đúng bản chất bất đồng bộ của JFR
+## 13. Testing JFR's Asynchronous Nature Properly
 
-### 13.1. Đừng test bằng một lần `commit()` rồi `sleep(100)`
+### 13.1. Do not test with a single `commit()` followed by `sleep(100)`
 
-JFR event streaming thường giao event theo batch. Một testcase có:
+JFR event streaming typically delivers events in batches. A test with:
 
 ```java
 event.commit();
@@ -608,95 +608,95 @@ Thread.sleep(100);
 assertTrue(received);
 ```
 
-có thể thất bại dù code đúng, bởi stream chưa kịp nhận hoặc flush sự kiện. Ngoài ra, nếu không có synchronization, biến `received` viết ở thread khác có thể có vấn đề visibility.
+can fail even when the code is right, because the stream has not received or flushed the event yet. Furthermore, without synchronization, a `received` flag written on another thread may suffer visibility issues.
 
-Giải pháp trong chương trình đầy đủ:
+Solution in the full program:
 
-- **`CountDownLatch`** để đợi worker đạt điều kiện kiểm thử.
-- **`AtomicReference`** để chia sẻ kết quả/lỗi giữa các thread.
-- **Deadline hữu hạn** để bài test không treo vô hạn.
-- **Commit lặp có điều kiện** tới khi stream nhận một event phù hợp hoặc hết thời hạn.
-- **Không in/so sánh số event commit cố định**, vì thời điểm callback có thể khác giữa máy và JDK.
+- **`CountDownLatch`** to wait until the worker meets the test condition.
+- **`AtomicReference`** to share results/errors safely across threads.
+- **Finite deadlines** so tests never hang forever.
+- **Conditional repeated commits** until the stream observes a matching event or the deadline expires.
+- **Do not print/assert fixed commit counts**, since callback timing varies across machines and JDKs.
 
-### 13.2. Các ca kiểm thử quan trọng
+### 13.2. Important test cases
 
-1. **Không offload:** callback giả lập `sleep` có thể làm các callback kế tiếp chậm đáng kể; chỉ dùng trong benchmark có kiểm soát, không đưa vào production.
-2. **Có offload:** callback chỉ tạo snapshot và `offer`, còn worker xử lý thật; kiểm tra nhận ít nhất một event đúng.
-3. **Thread separation:** thread callback khác worker thread; xác nhận việc chờ diễn ra ngoài tuyến stream.
-4. **Queue đầy:** cố ý cho worker chậm và phát nhiều event, kiểm tra `offer` thất bại theo thiết kế và `dropped` tăng; không đợi một số lượng drop bất biến khi JFR scheduling khác nhau.
-5. **Reuse:** bật `setReuse(true)`, kiểm tra dữ liệu worker qua snapshot; không enqueue `RecordedEvent`.
-6. **Lỗi callback:** xác nhận `onError` hoặc kênh lỗi được kiểm tra và không che stack trace.
-7. **Lỗi worker:** worker fail không được coi như stream thành công; cần báo lỗi riêng.
-8. **Shutdown:** dừng và giải phóng tài nguyên sau timeout/success; kiểm tra worker không còn sống nếu thiết kế yêu cầu.
-9. **Sự kiện tần suất cao:** đo callback latency, backlog, allocated bytes và chi phí GC dưới tải thực.
-10. **Multiple recordings:** kiểm thử khi có recording khác cũng bật loại event, để không nhầm rằng nguồn event/enable state thuộc duy nhất stream hiện tại.
+1. **Without offloading:** a callback simulating `sleep` can significantly delay subsequent callbacks; use only in controlled benchmarks, never in production.
+2. **With offloading:** callback only creates a snapshot and calls `offer`, while the worker performs actual work; verify at least one valid event is processed.
+3. **Thread separation:** callback thread differs from worker thread; confirm waiting occurs off the stream thread.
+4. **Full queue:** intentionally slow the worker and emit many events, verifying `offer` fails per design and `dropped` increases; do not expect a fixed drop count across differing JFR scheduling.
+5. **Reuse:** enable `setReuse(true)`, verify worker data via snapshots; never enqueue `RecordedEvent`.
+6. **Callback errors:** verify `onError` or error channels are tested and do not swallow stack traces.
+7. **Worker errors:** worker failures must not look like stream success; report worker failures separately.
+8. **Shutdown:** stop and release resources on timeout/success; verify the worker is no longer alive if required by design.
+9. **High-rate events:** measure callback latency, backlog, allocated bytes, and GC cost under realistic load.
+10. **Multiple recordings:** test when another recording also enables the same event type, so you do not assume the current stream exclusively controls source enable state.
 
-### 13.3. Tình huống bắt buộc giữ tất cả event được nhận
+### 13.3. When every accepted event must be preserved
 
-Nếu ứng dụng cần bảo toàn **mọi snapshot đã được queue chấp nhận** khi shutdown, policy nên có các bước:
+If an application must preserve **every snapshot already accepted by the queue** during shutdown, the policy should follow these steps:
 
-1. Ngăn **callback mới** tiếp tục đẩy item, bằng lifecycle có đồng bộ và ranh giới dừng rõ.
-2. Cho worker **drain queue** thay vì interrupt ngay giữa task.
-3. Giới hạn thời gian chờ dừng và định nghĩa rõ hành động khi vượt thời hạn (cảnh báo, lưu bền, báo lỗi, v.v.).
-4. Chỉ xác nhận “hoàn tất” sau khi **worker đã xử lý xong** và những tác vụ downstream đã được xác nhận.
-5. Theo dõi riêng dropped/rejected, vì ngay cả khi drain hết queue, những event bị từ chối trước đó không tự quay lại.
+1. Prevent **new callbacks** from pushing further items using synchronized lifecycle and a clear stop boundary.
+2. Let the worker **drain the queue** rather than interrupting mid-task immediately.
+3. Bound the shutdown wait time and define clear fallback behavior on timeout (warn, persist, fail, etc.).
+4. Report "complete" only after **workers finish processing** and downstream tasks are acknowledged.
+5. Track dropped/rejected items separately, because even draining the queue cannot bring back previously rejected events.
 
-Chính sách này phức tạp hơn demo; không nên dùng `stream.close()` như một lời hứa tất cả action và dữ liệu đã hoàn tất, vì Javadoc nói ngược lại.
+This policy is more involved than the demo; do not treat `stream.close()` as a promise that all actions and data have finished, because the Javadoc states the opposite.
 
-## 14. Lỗi thường gặp và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi HTTP hoặc database trực tiếp trong `onEvent` | Callback bị chặn bởi dịch vụ ngoài | Chụp dữ liệu và offload sang worker |
-| Dùng `queue.put` trong callback | Queue đầy khiến callback chờ | Dùng `offer` không chờ slot + overload policy |
-| Dùng queue không giới hạn | Heap có thể tăng theo backlog | Queue bounded, metric và chính sách quá tải |
-| Enqueue chính `RecordedEvent` khi reuse bật | Worker có thể đọc event đã bị tái sử dụng | Copy trường cần thiết sang snapshot |
-| Nghĩ `startAsync` tạo một thread cho mỗi event | Callback vẫn chạy trên một tuyến tiêu thụ | Có worker/executor riêng |
-| Gọi `stop()` bên trong callback | Có thể bị chặn vô hạn | Phát tín hiệu, dừng từ thread điều khiển |
-| Cho rằng `close()` đồng nghĩa mọi callback đã xong | Có thể chưa drain hết action | Đồng bộ xử lý riêng khi cần |
-| Ném exception trong `onError` | Hành vi không xác định theo API | Handler phải ngắn và đáng tin |
-| Bắt lỗi worker nhưng không báo | Pipeline trông như thành công | Metric/handler lỗi worker độc lập |
-| Ghi log đồng bộ mỗi event | I/O log thành bottleneck | Tổng hợp, sampling, đẩy metric theo chu kỳ |
-| Đếm `dropped==0` là không mất dữ liệu | Không đo nguồn JFR và upstream | Đo từng tầng, phân biệt semantics |
-| Chờ `Thread.sleep(100)` trong test rồi assert đã nhận | Flaky do batch/flush | Latch + deadline hữu hạn |
-| Không đặt event threshold/period phù hợp | Producer tạo nhiều event hơn cần | Bật chọn lọc và điều chỉnh setting |
-| Đưa snapshot chứa dữ liệu nhạy cảm vào queue/log | Rủi ro riêng tư/bảo mật | Chỉ lấy field cần, kiểm soát retention |
+| Calling HTTP or database directly inside `onEvent` | Callback blocks on external services | Snapshot data and offload to a worker |
+| Using `queue.put` in callback | Full queue blocks the callback | Use non-waiting `offer` + overload policy |
+| Using an unbounded queue | Heap can grow with backlog | Bounded queue, metrics, and overload policy |
+| Enqueuing `RecordedEvent` itself with reuse on | Worker may read a reused event | Copy needed fields into a snapshot |
+| Thinking `startAsync` spawns one thread per event | Callbacks still run on one consumption thread | Use a dedicated worker/executor |
+| Calling `stop()` inside a callback | May block indefinitely | Signal and stop from a control thread |
+| Assuming `close()` means all callbacks finished | Actions may not have drained yet | Synchronize completion explicitly when needed |
+| Throwing exceptions in `onError` | Undefined behavior per API | Keep handler short and reliable |
+| Catching worker errors silently | Pipeline looks healthy while failing | Separate worker error metric/handler |
+| Synchronous logging per event | Log I/O becomes a bottleneck | Aggregate, sample, emit periodic metrics |
+| Treating `dropped==0` as zero data loss | Misses JFR source and upstream drops | Measure each layer, distinguish semantics |
+| Waiting `Thread.sleep(100)` in tests then asserting receipt | Flaky due to batching/flushing | Latch + bounded deadline |
+| Not setting appropriate event thresholds/periods | Producer emits more events than needed | Enable selectively and tune settings |
+| Putting sensitive data into queued snapshots/logs | Privacy/security risks | Extract only needed fields, enforce retention |
 
-## 15. Checklist thiết kế một callback JFR tốt
+## 15. Checklist for Designing a Good JFR Callback
 
-- [ ] Có xác định **loại event và tần suất** thật sự cần quan sát?
-- [ ] Chỉ đăng ký `onEvent(name,...)` cho event mong muốn, bật event và cấu hình threshold/period hợp lý?
-- [ ] Callback có tránh **I/O chặn, sleep, wait, put, join, stop** không?
-- [ ] Callback có **chụp dữ liệu giá trị nhỏ** thay vì giữ `RecordedEvent` sau khi return?
-- [ ] Nếu offload, queue có **giới hạn dung lượng** và chiến lược overload rõ ràng?
-- [ ] Worker có timeout, xử lý lỗi, tốc độ xử lý/latency metric và vòng đời độc lập?
-- [ ] Có phân biệt `onError` của stream và lỗi của worker không?
-- [ ] Có theo dõi queue size, accepted, processed, dropped và latency?
-- [ ] Khi shutdown, có quyết định rõ **dừng nhanh hay drain hết dữ liệu**?
-- [ ] Test có latch/deadline và xác nhận event thật, không chỉ kiểm tra chuỗi in?
-- [ ] Có kiểm tra ảnh hưởng CPU, heap và GC khi tăng tần suất event?
-- [ ] Event hoặc log có tránh tiết lộ dữ liệu nhạy cảm không?
+- [ ] Identified **event types and frequencies** genuinely needed for observation?
+- [ ] Registered `onEvent(name, ...)` only for desired events, enabled events, and set proper thresholds/periods?
+- [ ] Avoided **blocking I/O, sleep, wait, put, join, and stop** inside callbacks?
+- [ ] **Snapshotted small values** instead of retaining `RecordedEvent` after returning?
+- [ ] If offloading, used a **capacity-bounded queue** with an explicit overload strategy?
+- [ ] Equipped workers with timeouts, error handling, throughput/latency metrics, and independent lifecycles?
+- [ ] Separated stream `onError` from worker errors?
+- [ ] Monitored queue size, accepted, processed, dropped, and latency?
+- [ ] Defined clearly at shutdown whether to **stop fast or drain remaining items**?
+- [ ] Written tests with latches/deadlines verifying real events, not just printed strings?
+- [ ] Measured CPU, heap, and GC impact as event rates increase?
+- [ ] Kept sensitive data out of events and logs?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao `startAsync` không giải quyết được callback chậm?** Vì action vẫn được chạy trên một thread tiêu thụ riêng. Nó chỉ tách việc tiêu thụ khỏi thread gọi, không tạo pool xử lý song song cho mọi event.
+**1. Why does `startAsync` not solve slow callbacks?** Because actions still execute on a single dedicated consumer thread. It only decouples consumption from the calling thread; it does not create a parallel worker pool for every event.
 
-**2. Nếu `ArrayBlockingQueue.offer(snapshot)` trả `false`, có nên gọi `put(snapshot)` ngay không?** Không nên nếu ưu tiên callback không chặn: `put` có thể chờ queue có chỗ. Hãy thực hiện policy quá tải, chẳng hạn đếm drop, sampling hoặc điều tiết nguồn.
+**2. If `ArrayBlockingQueue.offer(snapshot)` returns `false`, should you immediately call `put(snapshot)`?** Not if keeping callbacks non-blocking is a priority: `put` can wait for queue space. Apply an overload policy instead, such as counting drops, sampling, or throttling the source.
 
-**3. Vì sao enqueue `RecordedEvent` có thể sai dù các field trông có vẻ là immutable?** Vì chính **object `RecordedEvent` được API tái sử dụng** để đại diện cho event khác sau khi callback kết thúc. Cần snapshot trường đã trích xuất hoặc dùng `setReuse(false)` với sự cân nhắc về chi phí.
+**3. Why can enqueuing `RecordedEvent` fail even if its fields look immutable?** Because the **`RecordedEvent` object itself is reused by the API** to represent another event after the callback finishes. Snapshot extracted fields or use `setReuse(false)` after weighing costs.
 
-**4. Có thể gọi `RecordingStream.stop()` khi nhận được event mong muốn ngay trong callback không?** Không nên. Javadoc cảnh báo có thể chặn vô hạn khi gọi stop từ action đang tiêu thụ. Nên gửi tín hiệu cho thread điều khiển bên ngoài callback.
+**4. Can you call `RecordingStream.stop()` right inside the callback upon seeing the target event?** No. The Javadoc warns calling `stop` from a consuming action can block indefinitely. Signal a control thread outside the callback instead.
 
-**5. Đóng stream có chứng minh mọi event trước đó đã được xử lý không?** Không. `EventStream.close()` không bảo đảm tất cả action hoàn tất trước khi trả về. Khi cần tính hoàn tất, phải có đồng bộ và chính sách drain riêng.
+**5. Does closing the stream prove all prior events finished processing?** No. `EventStream.close()` does not guarantee all actions finish before returning. When completion guarantees are needed, implement explicit synchronization and draining.
 
-**6. Khi nào không cần hàng đợi?** Khi callback thực sự chỉ thực hiện phép đọc nhỏ và cập nhật counter nhẹ, đã đo có độ trễ thấp. Không thêm kiến trúc offload nếu nó gây phức tạp và overhead hơn lợi ích.
+**6. When is a queue unnecessary?** When the callback truly performs only tiny reads and lightweight counter updates with measured low latency. Do not add offload machinery if it adds more complexity and overhead than benefit.
 
-## 16. Nguồn tài liệu chính thức, còn áp dụng
+## 16. Official, Still-Applicable Documentation
 
-- [Oracle Java 25 API — EventStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `start()`, `startAsync()`, `onEvent`, `onError`, `setReuse`, `close`, batch delivery và xử lý event.
-- [Oracle Java 25 API — RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): cấu hình `enable`, lifecycle, cảnh báo về `stop()` trong callback.
-- [Oracle Java 17 API — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): xác nhận các API dùng được với Java 17.
-- [Oracle Java 25 API — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): hàng đợi bounded, `offer`, `put` và ngữ nghĩa chờ khi đầy.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): nền tảng event streaming có từ Java 14.
+- [Oracle Java 25 API — EventStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): `start()`, `startAsync()`, `onEvent`, `onError`, `setReuse`, `close`, batch delivery, and event handling.
+- [Oracle Java 25 API — RecordingStream](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingStream.html): `enable` settings, lifecycle, and warning on `stop()` inside callbacks.
+- [Oracle Java 17 API — EventStream](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.jfr/jdk/jfr/consumer/EventStream.html): confirms APIs usable with Java 17.
+- [Oracle Java 25 API — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded queue, `offer`, `put`, and full-queue blocking semantics.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): foundation of event streaming since Java 14.
 
-**Ghi nhớ:** Callback JFR nên **xử lý nhanh, sao chép dữ liệu cần thiết và bàn giao an toàn**. Tránh I/O, chờ và tính toán lớn ngay trong `onEvent`; dùng **bounded queue + worker** khi thực sự cần offload. Đặc biệt, **không giữ `RecordedEvent` sau callback khi nó có thể được reuse** và **không gọi `RecordingStream.stop()` từ chính callback**.
+**Key takeaway:** JFR callbacks should **run fast, copy needed data, and hand off safely**. Avoid I/O, waiting, and heavy computation inside `onEvent`; use a **bounded queue + worker** when offloading is genuinely needed. In particular, **never retain `RecordedEvent` past a callback when it may be reused** and **never call `RecordingStream.stop()` from within a callback itself**.

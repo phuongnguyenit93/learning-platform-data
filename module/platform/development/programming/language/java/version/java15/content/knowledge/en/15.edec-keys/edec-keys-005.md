@@ -1,93 +1,93 @@
-# EdECPoint: parity của x và tọa độ y trong Java 15+
+# EdECPoint: Parity of x and the y-Coordinate in Java 15+
 
-> **Chủ đề cha: Khóa EdEC.** Từ Java 15 (JEP 339), API `java.security.spec.EdECPoint` biểu diễn điểm công khai dùng trong EdDSA (như Ed25519 và Ed448) bằng **hai thành phần**: tọa độ `y` kiểu `BigInteger` và một cờ `boolean xOdd` cho biết tọa độ `x` là **số lẻ hay chẵn** trong trường hữu hạn. Cách biểu diễn này gắn với kỹ thuật **nén điểm** của RFC 8032, cho phép lưu khóa công khai mà không cần lưu cả `x` và `y`.
+> **Parent topic: EdEC Keys.** Since Java 15 (JEP 339), the `java.security.spec.EdECPoint` API represents a public point used in EdDSA (such as Ed25519 and Ed448) with **two components**: a `BigInteger y` coordinate and a `boolean xOdd` flag indicating whether the `x` coordinate is **odd or even** in the finite field. This representation ties into RFC 8032's **point compression** technique, allowing public keys to be stored without storing both `x` and `y`.
 
-Bài tập trung vào API **vẫn còn được hỗ trợ trong Java hiện đại**, dùng chương trình Java 17+ và chỉ rõ những chỗ mã hóa, kiểm tra tính hợp lệ của điểm và xác thực chữ ký là **ba việc khác nhau**.
+This article focuses on APIs **still supported in modern Java**, uses Java 17+ programs, and highlights where encoding, point validity checking, and signature authentication are **three distinct tasks**.
 
-## 1. Bạn cần hiểu và làm được gì?
+## 1. What Do You Need to Understand and Be Able to Do?
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Mô tả vì sao `EdECPoint` chỉ giữ `y` và **parity của `x`**, thay vì hai tọa độ đầy đủ.
-2. Dùng đúng `new EdECPoint(boolean xOdd, BigInteger y)`, `isXOdd()` và `getY()`.
-3. Lấy điểm từ `EdECPublicKey.getPoint()` và dựng lại public key bằng `EdECPublicKeySpec`, `NamedParameterSpec` và `KeyFactory`.
-4. Hiểu thứ tự byte little-endian, bit cao nhất của byte cuối và sự khác nhau giữa **raw compressed point** của Ed25519/Ed448 và **SubjectPublicKeyInfo (SPKI/X.509)**.
-5. Chuyển qua lại giữa raw public-key bytes và `EdECPoint` với kiểm tra kích thước, phạm vi `y` và bit dự trữ.
-6. Phân biệt **một object `EdECPoint` được tạo thành công**, **dữ liệu point hợp lệ về toán học** và **public key được tin cậy bởi ứng dụng**.
-7. Tránh lỗi xếp nhầm parity, nhầm Ed25519 với X25519, BigInteger có dấu, nhầm encoding hoặc mặc định cho rằng `KeyFactory` luôn kiểm tra mọi trường hợp invalid key.
+1. Explain why `EdECPoint` holds only `y` and **the parity of `x`**, rather than both full coordinates.
+2. Properly use `new EdECPoint(boolean xOdd, BigInteger y)`, `isXOdd()`, and `getY()`.
+3. Extract a point from `EdECPublicKey.getPoint()` and reconstruct a public key using `EdECPublicKeySpec`, `NamedParameterSpec`, and `KeyFactory`.
+4. Understand little-endian byte ordering, the most significant bit of the final byte, and the difference between an Ed25519/Ed448 **raw compressed point** and **SubjectPublicKeyInfo (SPKI/X.509)**.
+5. Convert back and forth between raw public-key bytes and `EdECPoint` while checking length, `y` range, and reserved bits.
+6. Distinguish **a successfully constructed `EdECPoint` object**, **mathematically valid point data**, and **a public key trusted by the application**.
+7. Avoid parity-bit mix-ups, confusing Ed25519 with X25519, signed `BigInteger` pitfalls, encoding mix-ups, or assuming `KeyFactory` always checks every invalid key case.
 
-## 2. Điểm trên Edwards curve có hai tọa độ nhưng mã hóa công khai chỉ cần một cộng một bit
+## 2. Points on an Edwards Curve Have Two Coordinates, Yet Public Encoding Needs Only One Plus One Bit
 
-Điểm trên đường cong Edwards được biểu diễn về mặt toán học là `(x, y)` trên trường hữu hạn `F_p`, trong đó `x`, `y` là các phần tử từ `0` đến `p−1`. Với Ed25519:
+A point on an Edwards curve is mathematically represented as `(x, y)` over a finite field `F_p`, where `x` and `y` are elements from `0` to `p−1`. For Ed25519:
 
 ~~~text
 p = 2^255 - 19
 
-Phương trình twisted Edwards (mô tả):
+Twisted Edwards equation (illustrative):
     -x² + y² ≡ 1 + d·x²·y²  (mod p)
 
-Với một giá trị y thích hợp:
+For a valid value of y:
     x² ≡ (y² - 1) / (d·y² + 1)  (mod p)
 ~~~
 
-Phép chia ở đây là **nhân với nghịch đảo modulo `p`**, không phải phép chia số nguyên thông thường. Không phải mọi `y` đều tạo ra một nghiệm `x` hợp lệ. Đối với `y` có nghiệm, thông thường có hai nghiệm `x` và `−x (mod p)`; việc chọn parity giúp xác định đúng nghiệm cần dùng. Ngoại lệ `x=0` chỉ có một nghiệm; bit parity của `x` phải là `0`.
+Division here means **multiplication by the modular inverse modulo `p`**, not ordinary integer division. Not every `y` yields a valid `x` solution. For a `y` with solutions, there are normally two roots `x` and `−x (mod p)`; choosing the parity identifies which root to use. The exception `x=0` has only one root; the parity bit of `x` must be `0`.
 
-**Quan trọng:** `xOdd` là **bit thấp nhất của giá trị `x` trong khoảng chuẩn `0 ≤ x < p`**:
+**Important:** `xOdd` is the **least significant bit of the canonical `x` value in the range `0 ≤ x < p`**:
 
-- `false`: `x` chẵn, bit thấp nhất bằng `0`.
-- `true`: `x` lẻ, bit thấp nhất bằng `1`.
-- Đây **không phải dấu âm/dương** của một số `BigInteger`.
-- Không phải parity của `y` và cũng không có nghĩa `x > 0`.
-- Không có method `getX()` trên `EdECPoint`; muốn giải nén đầy đủ phải sử dụng toán học đường cong và bộ kiểm tra phù hợp.
+- `false`: `x` is even, least significant bit equals `0`.
+- `true`: `x` is odd, least significant bit equals `1`.
+- This is **not the negative/positive sign** of a `BigInteger`.
+- It is not the parity of `y`, nor does it mean `x > 0`.
+- There is no `getX()` method on `EdECPoint`; full decompression requires curve arithmetic and an appropriate validator.
 
-### 2.1. Tại sao một bit là đủ khi điểm hợp lệ?
+### 2.1. Why Is One Bit Enough When the Point Is Valid?
 
-Với cùng `y`, hai nghiệm `x` và `p−x` có parity đối nhau vì `p` là số nguyên tố lẻ. Chọn bit `xOdd` giúp xác định nghiệm theo quy tắc RFC 8032. Nếu không tồn tại nghiệm modulo `p` thì **không phải điểm hợp lệ**; nếu `x=0` mà `xOdd=true` thì cũng **không có cách giải mã canonical hợp lệ**.
+For a given `y`, the two roots `x` and `p−x` have opposite parity because `p` is an odd prime. Choosing the `xOdd` bit selects the root per RFC 8032 rules. If no root exists modulo `p`, it is **not a valid point**; if `x=0` while `xOdd=true`, there is also **no valid canonical decoding**.
 
-`EdECPoint` lưu **biểu diễn nén ở tầng API** (parity + y); nó **không thực hiện** phép giải nén để cung cấp `x` cho bạn.
+`EdECPoint` stores the **API-level compressed representation** (parity + y); it **does not perform** decompression to give you `x`.
 
-### 2.2. So sánh với `java.security.spec.ECPoint`
+### 2.2. Comparison with `java.security.spec.ECPoint`
 
-| Khái niệm | `EdECPoint` | `ECPoint` |
+| Concept | `EdECPoint` | `ECPoint` |
 | --- | --- | --- |
-| Dùng chính | Edwards curves theo RFC 8032/EdDSA | Weierstrass curves trong API EC truyền thống |
-| Thành phần dữ liệu | `boolean xOdd` + `BigInteger y` | `BigInteger x` + `BigInteger y` (và biểu diễn điểm vô cực) |
-| Hàm lấy tọa độ | `isXOdd()`, `getY()` | `getAffineX()`, `getAffineY()` |
-| Tham số đi kèm khi làm key | `NamedParameterSpec.ED25519` / `ED448` | `ECParameterSpec` phù hợp |
-| Không thay thế trực tiếp | **Không** | **Không** |
+| Primary use | Edwards curves per RFC 8032/EdDSA | Weierstrass curves in traditional EC APIs |
+| Data components | `boolean xOdd` + `BigInteger y` | `BigInteger x` + `BigInteger y` (and point at infinity representation) |
+| Coordinate getters | `isXOdd()`, `getY()` | `getAffineX()`, `getAffineY()` |
+| Accompanying params when making a key | `NamedParameterSpec.ED25519` / `ED448` | Appropriate `ECParameterSpec` |
+| Directly interchangeable | **No** | **No** |
 
-Không ép `EdECPoint` thành `ECPoint`, không dùng `ECPublicKeySpec` cho Ed25519/Ed448 và không giả định thuật toán `EC`/`ECDSA` dùng cùng kiểu hoặc cùng cách mã hóa với `EdDSA`.
+Do not cast `EdECPoint` to `ECPoint`, do not use `ECPublicKeySpec` for Ed25519/Ed448, and do not assume `EC`/`ECDSA` algorithms share the same types or encoding as `EdDSA`.
 
-## 3. API Java hiện hành liên quan đến `EdECPoint`
+## 3. Current Java APIs Related to `EdECPoint`
 
-### 3.1. Class `EdECPoint`
+### 3.1. The `EdECPoint` Class
 
-Khai báo cốt lõi:
+Core declarations:
 
 ~~~java
-// Java 15+; đoạn minh họa chưa phải chương trình độc lập.
+// Java 15+; illustrative snippet, not a standalone program.
 EdECPoint point = new EdECPoint(xOdd, y);
 
 boolean odd = point.isXOdd();
 BigInteger yValue = point.getY();
 ~~~
 
-- Constructor `EdECPoint(boolean xOdd, BigInteger y)` lưu các giá trị được cung cấp.
-- `getY()` trả `BigInteger`, có thể là số lớn hơn kích thước `long`.
-- `isXOdd()` trả parity của `x`, không trả toàn bộ tọa độ `x`.
-- Nếu `y == null`, constructor ném `NullPointerException`.
-- **Constructor không có tham số `curve` hoặc `p`.** Vì vậy, **chỉ tạo được object không chứng minh `y` nằm trong trường của Ed25519/Ed448 hay điểm có thể giải nén**. Tài liệu JDK cho biết các implementation **sử dụng** `EdECPoint` có thể từ chối `y` ngoài `[0,p)`.
+- The `EdECPoint(boolean xOdd, BigInteger y)` constructor stores the supplied values.
+- `getY()` returns a `BigInteger`, which can be larger than `long`.
+- `isXOdd()` returns the parity of `x`, not the entire `x` coordinate.
+- If `y == null`, the constructor throws `NullPointerException`.
+- **The constructor has no `curve` or `p` parameter.** Therefore, **simply constructing the object does not prove `y` lies in the Ed25519/Ed448 field or that the point can be decompressed**. JDK documentation notes that implementations **using** `EdECPoint` may reject `y` outside `[0,p)`.
 
-### 3.2. Public key mang `EdECPoint`
+### 3.2. Public Keys Carry `EdECPoint`
 
-Sử dụng những API sau:
+Using these APIs:
 
 ~~~java
-// Đoạn minh họa trong phương thức.
+// Illustrative snippet inside a method.
 EdECPublicKey publicKey = (EdECPublicKey) pair.getPublic();
 EdECPoint point = publicKey.getPoint();
 
-// Curve/algorithm phải đến từ cấu hình đáng tin cậy:
+// Curve/algorithm must come from trusted configuration:
 NamedParameterSpec params = NamedParameterSpec.ED25519;
 EdECPublicKeySpec spec = new EdECPublicKeySpec(params, point);
 
@@ -95,33 +95,33 @@ PublicKey reconstructed = KeyFactory.getInstance("Ed25519")
     .generatePublic(spec);
 ~~~
 
-Các tên lớp:
-- `java.security.interfaces.EdECPublicKey`: interface của public key Edwards; `getPoint()` trả `EdECPoint`.
-- `java.security.spec.EdECPublicKeySpec`: key specification gồm `NamedParameterSpec` và `EdECPoint`.
-- `java.security.spec.NamedParameterSpec.ED25519`, `NamedParameterSpec.ED448`: chỉ rõ curve/nhóm tham số.
-- `java.security.KeyFactory`: tạo `PublicKey` từ key spec theo provider.
-- `java.security.Signature`: xác minh chữ ký bằng một public key đã có và một thuật toán phù hợp.
+Class names:
+- `java.security.interfaces.EdECPublicKey`: Edwards public key interface; `getPoint()` returns `EdECPoint`.
+- `java.security.spec.EdECPublicKeySpec`: key specification consisting of `NamedParameterSpec` and `EdECPoint`.
+- `java.security.spec.NamedParameterSpec.ED25519`, `NamedParameterSpec.ED448`: specify the curve/parameter set.
+- `java.security.KeyFactory`: generates a `PublicKey` from a key spec via the provider.
+- `java.security.Signature`: verifies signatures using an existing public key and an appropriate algorithm.
 
-Một vài implementation có thể không cung cấp explicit `getParams()` của public key (API cho phép giá trị `null`). Khi đường cong là một điều kiện của protocol, nên chọn `NamedParameterSpec` **từ cấu hình được kiểm soát** thay vì suy luận từ input không tin cậy.
+Some implementations might not supply an explicit `getParams()` on the public key (the API permits `null`). When the curve is a protocol requirement, select `NamedParameterSpec` **from controlled configuration** rather than inferring it from untrusted input.
 
-### 3.3. Đặt `EdECPoint` bên cạnh những KeySpec khác
+### 3.3. Placing `EdECPoint` Alongside Other KeySpecs
 
-| Thành phần | Dùng để làm gì? | Không phải là |
+| Component | What is it used for? | What it is NOT |
 | --- | --- | --- |
-| `EdECPoint` | Biểu diễn parity `x` + tọa độ `y` | Public key hoàn chỉnh có thuật toán/provenance |
-| `EdECPublicKeySpec` | Kết hợp curve và point để tạo public key qua `KeyFactory` | Chứng thư danh tính được tin cậy |
-| `EdECPublicKey` | Public key do provider cung cấp | Private key |
-| `X509EncodedKeySpec` | Container bytes của **SubjectPublicKeyInfo DER**, để tạo public key | Raw compressed 32/57-byte point |
-| `EdECPrivateKeySpec` | Mô tả private key seed/params theo API EdEC | Public point; không nên log hoặc công khai |
-| `NamedParameterSpec` | Tên tham số như Ed25519/Ed448 | Dữ liệu `y` hoặc “độ dài khóa” chung |
+| `EdECPoint` | Represents parity of `x` + coordinate `y` | A complete public key with algorithm/provenance |
+| `EdECPublicKeySpec` | Combines curve and point to build a public key via `KeyFactory` | A trusted identity certificate |
+| `EdECPublicKey` | Public key supplied by a provider | A private key |
+| `X509EncodedKeySpec` | Byte container of **SubjectPublicKeyInfo DER**, to build a public key | A raw compressed 32/57-byte point |
+| `EdECPrivateKeySpec` | Describes private key seed/params per EdEC API | A public point; should not be logged or exposed |
+| `NamedParameterSpec` | Parameter name such as Ed25519/Ed448 | `y` data or a generic "key length" |
 
-**Nguyên tắc:** Nếu code nhận **raw public key** 32/57 bytes, không đưa chúng thẳng vào `X509EncodedKeySpec`; format đó cần cấu trúc SPKI DER đầy đủ. Ngược lại, `PublicKey.getEncoded()` thường trả SPKI DER chứ không trả raw compressed point.
+**Rule:** If code receives a **raw public key** of 32/57 bytes, do not pass it directly into `X509EncodedKeySpec`; that format requires a complete SPKI DER structure. Conversely, `PublicKey.getEncoded()` typically returns SPKI DER rather than a raw compressed point.
 
-## 4. Ví dụ 1 — Lấy `EdECPoint` từ khóa sinh mới, dựng lại khóa và verify
+## 4. Example 1 — Extract `EdECPoint` from a Newly Generated Key, Rebuild Key, and Verify
 
-Chương trình sinh key pair cho cả Ed25519 và Ed448, lấy `EdECPoint` từ public key, tạo `EdECPublicKeySpec`, tái tạo public key và kiểm tra chữ ký trên cùng dữ liệu.
+The program generates a key pair for both Ed25519 and Ed448, extracts `EdECPoint` from the public key, constructs `EdECPublicKeySpec`, reconstructs the public key, and verifies a signature on the same data.
 
-**Tệp `EdECPointRoundTripDemo.java` — chương trình Java 17+ độc lập:**
+**File `EdECPointRoundTripDemo.java` — standalone Java 17+ program:**
 
 ~~~java
 import java.math.BigInteger;
@@ -178,14 +178,14 @@ public class EdECPointRoundTripDemo {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac --release 17 -encoding UTF-8 EdECPointRoundTripDemo.java
 java EdECPointRoundTripDemo
 ~~~
 
-**Stdout đã kiểm chứng trên OpenJDK/JDK 24:**
+**Verified stdout on OpenJDK/JDK 24:**
 
 ~~~text
 Ed25519.pointParityPreserved=true
@@ -200,84 +200,84 @@ Ed448.spkiEqual=true
 Ed448.signatureVerified=true
 ~~~
 
-Kết quả:
-- `pointParityPreserved=true` và `pointYPreserved=true` cho thấy việc lấy `(xOdd, y)` rồi tạo `EdECPoint` mới giữ nguyên dữ liệu point.
-- `spkiEqual=true` trong provider đã kiểm thử cho thấy hai public keys được serialize thành SPKI DER giống nhau. Đây là kết quả của **hai public keys cùng curve và cùng point**; với provider khác, cách công bố encoding có thể phụ thuộc hỗ trợ `getEncoded()`, nên không lấy `SPKI byte equality` làm định nghĩa của mọi dạng identity.
-- `signatureVerified=true` chứng minh provider tái tạo public key đúng và dùng được để xác minh chữ ký từ private key tương ứng.
+Results:
+- `pointParityPreserved=true` and `pointYPreserved=true` show that extracting `(xOdd, y)` and creating a new `EdECPoint` preserves point data.
+- `spkiEqual=true` in the tested provider shows that both public keys serialize to identical SPKI DER. This is a consequence of **two public keys sharing the same curve and point**; with other providers, encoding exposure may depend on `getEncoded()` support, so do not treat `SPKI byte equality` as the definition of all key identities.
+- `signatureVerified=true` proves the provider properly reconstructs the public key and uses it to verify a signature from the matching private key.
 
-**Không in `point.isXOdd()` của key ngẫu nhiên như một stdout cố định**: nó có thể là `true` hoặc `false` ở từng lần sinh khóa. Bài kiểm tra dùng so sánh parity trước và sau, nên output ổn định.
+**Do not print `point.isXOdd()` of a random key as a fixed stdout expectation**: it can be `true` or `false` on each key generation run. The test compares parity before and after, keeping output deterministic.
 
-**Không lộ private key:** `pair.getPrivate()` chỉ nằm trong hoạt động ký nội bộ của demo. Trong hệ thống thật, bảo vệ private keys; đừng đưa `getEncoded()` của private key vào log, worksheet, source code hoặc thông điệp gửi cho người nhận.
+**Do not leak the private key:** `pair.getPrivate()` stays within the demo's internal signing step. In real systems, protect private keys; never put private key `getEncoded()` into logs, worksheets, source code, or messages sent to recipients.
 
-## 5. Raw compressed encoding theo RFC 8032: parity nằm ở đâu?
+## 5. Raw Compressed Encoding per RFC 8032: Where Does Parity Live?
 
-RFC 8032 định nghĩa cách encode một public point `(x,y)` bằng **tọa độ `y` theo little-endian**, sau đó đặt bit thấp nhất của `x` vào **bit cao nhất của octet cuối cùng**. Bit cuối ấy chính là dữ liệu boolean `xOdd`.
+RFC 8032 defines how to encode a public point `(x,y)` using the **`y` coordinate in little-endian**, then placing the least significant bit of `x` into the **most significant bit of the last octet**. That final bit is precisely the `xOdd` boolean data.
 
-### 5.1. Bảng Ed25519 và Ed448
+### 5.1. Ed25519 and Ed448 Table
 
-| Thuộc tính | Ed25519 | Ed448 |
+| Property | Ed25519 | Ed448 |
 | --- | --- | --- |
 | Field prime `p` | `2^255 − 19` | `2^448 − 2^224 − 1` |
-| Độ dài raw compressed point | **32 bytes** | **57 bytes** |
-| Phần giá trị `y` | Tối đa 255 bits (`0 ≤ y < p`) | Tối đa 448 bits (`0 ≤ y < p`) |
-| Byte order của `y` | Little-endian | Little-endian |
-| Parity bit của `x` | Bit 7 của byte thứ **32** (index `31`) | Bit 7 của byte thứ **57** (index `56`) |
-| Bit dự trữ ở octet cuối | 7 bit thấp còn lại thuộc `y` | **7 bit thấp của byte index 56 phải bằng 0** |
-| Định dạng `PublicKey.getEncoded()` điển hình | DER SPKI, **khác** 32 raw bytes | DER SPKI, **khác** 57 raw bytes |
-| Chữ ký EdDSA (không phải public key) | 64 bytes | 114 bytes |
+| Raw compressed point length | **32 bytes** | **57 bytes** |
+| `y` value portion | Up to 255 bits (`0 ≤ y < p`) | Up to 448 bits (`0 ≤ y < p`) |
+| Byte order of `y` | Little-endian | Little-endian |
+| Parity bit of `x` | Bit 7 of byte **32** (index `31`) | Bit 7 of byte **57** (index `56`) |
+| Reserved bits in final octet | Remaining 7 low bits belong to `y` | **7 low bits of byte index 56 must equal 0** |
+| Typical `PublicKey.getEncoded()` format | DER SPKI, **different from** 32 raw bytes | DER SPKI, **different from** 57 raw bytes |
+| EdDSA signature (not public key) | 64 bytes | 114 bytes |
 
-**Điểm dễ nhầm:** Ed448 dùng **57 bytes** vì format chừa **một bit parity** sau phần y; nhưng bản thân `y` vẫn là số dưới `2^448`, vừa trong 56 bytes. Byte index `56` phải là `0x00` hoặc `0x80` đối với public key canonical.
+**Easy pitfall:** Ed448 uses **57 bytes** because the format reserves **one parity bit** after the `y` portion; however, `y` itself is still a number below `2^448`, fitting in 56 bytes. Byte index `56` must be `0x00` or `0x80` for a canonical public key.
 
-### 5.2. Hình dung bit parity
+### 5.2. Visualizing the Parity Bit
 
 ~~~text
 Ed25519: raw[0] ... raw[30] raw[31]
                                  |
                              bit 7 = xOdd
-                         bit 0..6 = phần cao của y
+                         bit 0..6 = upper part of y
 
 Ed448:   raw[0] ... raw[55] raw[56]
                                  |
                              bit 7 = xOdd
                          bit 0..6 = 0 (reserved)
 
-Cả hai:  y được đọc từ các byte theo thứ tự little-endian.
+Both:    y is read from the bytes in little-endian order.
 ~~~
 
-Trong Java:
-- `(raw[raw.length - 1] & 0x80) != 0` đọc parity.
-- `raw[last] &= 0x7F` loại bit parity trước khi giải mã `y`.
-- Với Ed448, phải bác bỏ dữ liệu có bất kỳ bit nào trong `raw[56] & 0x7F` là `1`.
-- `new BigInteger(1, bigEndianYBytes)` đọc `y` **không âm** sau khi đảo thứ tự bytes từ little-endian sang big-endian.
+In Java:
+- `(raw[raw.length - 1] & 0x80) != 0` reads the parity.
+- `raw[last] &= 0x7F` clears the parity bit before decoding `y`.
+- For Ed448, data with any bit in `raw[56] & 0x7F` set to `1` must be rejected.
+- `new BigInteger(1, bigEndianYBytes)` reads non-negative `y` after reversing byte order from little-endian to big-endian.
 
-Đừng tạo `BigInteger` trực tiếp bằng `new BigInteger(raw)`: constructor đó dùng **signed, big-endian two's complement**, không phải little-endian không dấu của RFC 8032. Một raw point có bit parity bằng `1` dễ bị hiểu thành số âm nếu bạn làm sai.
+Do not construct a `BigInteger` directly with `new BigInteger(raw)`: that constructor uses **signed, big-endian two's complement**, not RFC 8032's unsigned little-endian. A raw point with parity bit `1` can easily be misinterpreted as a negative number if handled incorrectly.
 
-### 5.3. Vì sao `isXOdd()` không phải dấu âm của `y`?
+### 5.3. Why Is `isXOdd()` Not the Negative Sign of `y`?
 
-Parity `x` được đặt trong **một bit thuộc octet cuối của encoding `y`**, nhưng sau khi tách phải lưu vào **một biến boolean riêng**. Nó không nói gì về `y` lẻ/chẵn. Có thể có hai `EdECPoint` có cùng `y`, khác `xOdd`, tương ứng hai nghiệm `x` đối nhau khi điểm hợp lệ.
+The parity of `x` is placed in **one bit of the final octet of `y`'s encoding**, yet once extracted it must be stored in a **separate boolean variable**. It says nothing about whether `y` is odd or even. Two `EdECPoint` instances can have the same `y` and different `xOdd`, corresponding to two opposite `x` roots when the point is valid.
 
-Do đó những phép sau **không có ý nghĩa**:
+Therefore, the following operations **make no sense**:
 
 ~~~java
-// Minh họa logic SAI, không phải chương trình hoàn chỉnh.
-boolean xOdd = y.testBit(0);    // Đang đọc bit 0 của y, không phải x!
-boolean xOdd2 = y.signum() < 0;  // Đang đọc dấu BigInteger, không phải x!
+// Illustrating WRONG logic, not a complete program.
+boolean xOdd = y.testBit(0);    // Reading bit 0 of y, not x!
+boolean xOdd2 = y.signum() < 0;  // Reading BigInteger sign, not x!
 ~~~
 
-Đúng là lấy parity từ byte cuối của **raw compressed encoding**, hoặc từ API `EdECPoint.isXOdd()` nếu đã có object.
+The right approach is to extract parity from the last byte of the **raw compressed encoding**, or from the `EdECPoint.isXOdd()` API if you already have the object.
 
-## 6. Ví dụ 2 — Mã hóa/giải mã compressed point, kiểm tra bằng vector RFC
+## 6. Example 2 — Encoding/Decoding Compressed Points, Checking with an RFC Vector
 
-Ví dụ minh họa:
-1. `decode(curve, raw)`: kiểm độ dài, tách parity, kiểm bit dự trữ Ed448, đảo endian, đọc `y` và kiểm `0 ≤ y < p`; tạo `EdECPoint`.
-2. `encode(curve, point)`: kiểm `y` thuộc trường, ghi bytes little-endian và chèn parity vào bit cao nhất byte cuối.
-3. Dùng **public key Ed25519 và signature của RFC 8032** để kiểm tra vector chuẩn với **message rỗng** (không cần private key).
-4. Sinh một Ed448 key pair, encode/decode raw public key, tạo `PublicKey` từ point và xác minh chữ ký.
-5. Chứng minh decoder từ chối `y = p` (non-canonical) và Ed448 octet cuối có bit dự trữ.
+This example demonstrates:
+1. `decode(curve, raw)`: checks length, extracts parity, checks Ed448 reserved bits, reverses endianness, reads `y` and checks `0 ≤ y < p`; creates `EdECPoint`.
+2. `encode(curve, point)`: checks `y` is in the field, writes little-endian bytes, and sets parity in the most significant bit of the final byte.
+3. Uses an **RFC 8032 Ed25519 public key and signature** to verify a standard test vector with an **empty message** (no private key needed).
+4. Generates an Ed448 key pair, encodes/decodes the raw public key, builds a `PublicKey` from the point, and verifies a signature.
+5. Demonstrates that the decoder rejects `y = p` (non-canonical) and Ed448 final octets with reserved bits set.
 
-**Giới hạn quan trọng:** Code kiểm *hình thức encoding* và *phạm vi y*, **không tự giải phương trình đường cong, kiểm subgroup hay thay thế bộ kiểm tra chữ ký**. Với input không tin cậy, dùng các API/provider và protocol crypto có kiểm tra cần thiết, không tự coi `new EdECPoint(...)` là “public key đã được xác thực”.
+**Important limitation:** The code checks *encoding structure* and *`y` range*; it **does not solve the curve equation itself, check subgroup membership, or replace a signature verifier**. For untrusted input, use crypto APIs/providers and protocols with proper validation, rather than treating `new EdECPoint(...)` as an "authenticated public key."
 
-### 6.1. Mã Java 17+ độc lập — `EdECCompressedPointDemo.java`
+### 6.1. Standalone Java 17+ Code — `EdECCompressedPointDemo.java`
 
 ~~~java
 import java.math.BigInteger;
@@ -448,14 +448,14 @@ public class EdECCompressedPointDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 EdECCompressedPointDemo.java
 java EdECCompressedPointDemo
 ~~~
 
-**Stdout chính xác đã kiểm chứng với JDK 24 và provider mặc định:**
+**Exact stdout verified with JDK 24 and default provider:**
 
 ~~~text
 ed25519.rawBytes=32
@@ -474,53 +474,53 @@ ed448.spkiBytes=69
 ed448.unusedBitsRejected=true
 ~~~
 
-### 6.2. Vì sao kết quả quan trọng?
+### 6.2. Why Do These Results Matter?
 
-**Ed25519 test vector:** Raw public key của RFC 8032 trong ví dụ dài `32 bytes`. Byte cuối là `0x1a`, bit cao nhất bằng `0` nên `xOdd=false`. Chữ ký 64 bytes của RFC trên **thông điệp rỗng** được `Signature("Ed25519")` xác minh thành công với public key dựng lại từ `EdECPoint`. Đây là đối chiếu với nguồn chuẩn độc lập, không chỉ với một cặp khóa do chính demo sinh ra.
+**Ed25519 test vector:** The RFC 8032 raw public key in the example is `32 bytes` long. The final byte is `0x1a`, whose most significant bit is `0`, so `xOdd=false`. The 64-byte RFC signature over the **empty message** is successfully verified by `Signature("Ed25519")` using the public key reconstructed from `EdECPoint`. This checks against an independent standard source, not just a key pair generated by the demo itself.
 
-**Kiểm y canonical:** `p255 = 2^255−19`. Decoder từ chối `y ≥ p255`. Từ `y=p255−1`, tăng byte thấp nhất tạo `y=p255` (trong ví dụ `noncanonical`), và decoder cố ý báo lỗi. Không được tự `mod p` dữ liệu không canonical rồi âm thầm coi như public key chuẩn.
+**Canonical `y` check:** `p255 = 2^255−19`. The decoder rejects `y ≥ p255`. Starting from `y=p255−1`, incrementing the lowest byte produces `y=p255` (`noncanonical` in the example), and the decoder intentionally throws an error. Never silently reduce non-canonical data `mod p` and treat it as a valid standard public key.
 
-**Ed448:** Raw point phải có `57 bytes`, trong đó `raw[56] & 0x7f == 0`. Decoder từ chối một byte cuối có bit thấp khác 0. Key tạo lại từ `EdECPoint` vẫn xác minh được chữ ký của private key tương ứng.
+**Ed448:** A raw point must be `57 bytes`, where `raw[56] & 0x7f == 0`. The decoder rejects a final byte whose lower bits are nonzero. A key reconstructed from `EdECPoint` still verifies signatures from the matching private key.
 
-**SPKI khác raw:** `key.getEncoded().length` là `44` bytes cho Ed25519 và `69` bytes cho Ed448 trong provider được kiểm thử. Đây là **DER SPKI** có phần mô tả thuật toán và BIT STRING chứa raw point. Đừng kết luận rằng mọi `getEncoded()` của mọi provider nhất định không `null`; hãy kiểm tra format được provider trả về và hợp đồng của protocol. Ở Java/JDK thông dụng, RFC 8410 mô tả SPKI cho EdDSA.
+**SPKI differs from raw:** `key.getEncoded().length` is `44` bytes for Ed25519 and `69` bytes for Ed448 on the tested provider. This is **DER SPKI** containing the algorithm descriptor and a BIT STRING holding the raw point. Do not assume `getEncoded()` is always non-`null` across all providers; verify the format returned by the provider and the protocol contract. In standard Java/JDK, RFC 8410 defines SPKI for EdDSA.
 
-### 6.3. Ba điều mà codec chưa làm
+### 6.3. Three Things the Codec Does Not Do
 
-Hàm `decode()` trong ví dụ chỉ kiểm:
-1. Độ dài và các bits không được dùng.
-2. `0 ≤ y < p`, tức encoding canonical về phần `y`.
-3. Tách được bit parity `xOdd` để đưa vào `EdECPoint`.
+The `decode()` function in the example checks only:
+1. Length and unused bits.
+2. `0 ≤ y < p`, i.e., canonical encoding for `y`.
+3. Extracting the `xOdd` parity bit into `EdECPoint`.
 
-Nó **không** chứng minh:
-- `(xOdd,y)` thật sự có nghiệm `x` hợp lệ theo phương trình đường cong.
-- Điểm có order/subgroup phù hợp với quy tắc an toàn của protocol chữ ký.
-- Public key là khóa của một signer có danh tính hoặc quyền đáng tin.
+It does **not** prove:
+- That `(xOdd,y)` actually has a valid `x` solution on the curve equation.
+- That the point has an order/subgroup satisfying the security rules of the signature protocol.
+- That the public key belongs to a signer with a trusted identity or authorization.
 
-Các việc đó cần được xử lý bởi bộ crypto/provider và chính sách tin cậy của ứng dụng. **Không tự thay `Signature.verify()` bằng `decode()`.**
+Those responsibilities must be handled by the crypto engine/provider and application trust policy. **Do not replace `Signature.verify()` with `decode()`.**
 
-### 6.4. Không nhầm endian và số có dấu
+### 6.4. Do Not Confuse Endianness and Signed Numbers
 
-Các bytes raw được mô tả **little-endian**. Trong Java, `BigInteger.toByteArray()` lại cho **two's-complement big-endian**, có thể có một byte `0x00` phía trước để bảo đảm số dương. Vì thế:
-- **Decode:** Clone raw, tách parity, đảo endian, dùng `new BigInteger(1, bigEndian)`.
-- **Encode:** Kiểm range, lấy `BigInteger.toByteArray()`, đảo từ phía byte cuối về raw little-endian, đệm zero tới 32/57 bytes, chèn bit parity.
-- Không lấy trực tiếp `toByteArray()` làm raw EdDSA public key.
-- Không cắt hoặc thêm byte tùy tiện nếu protocol đòi đúng `32` hoặc `57` bytes.
+Raw bytes are defined in **little-endian**. In Java, `BigInteger.toByteArray()` instead produces **two's-complement big-endian**, potentially with a leading `0x00` byte to ensure a positive number. Therefore:
+- **Decode:** Clone raw, strip parity, reverse endianness, use `new BigInteger(1, bigEndian)`.
+- **Encode:** Check range, call `BigInteger.toByteArray()`, copy in reverse from the last byte into raw little-endian, zero-pad to 32/57 bytes, set parity bit.
+- Do not use `toByteArray()` directly as a raw EdDSA public key.
+- Do not arbitrarily truncate or pad bytes if the protocol mandates exact `32` or `57` bytes.
 
-## 7. Ranh giới kiểm tra: `EdECPoint` là object mang dữ liệu, không phải giấy chứng nhận điểm hợp lệ
+## 7. Validation Boundaries: `EdECPoint` Is a Data Holder, Not a Validity Certificate
 
-### 7.1. Constructor không biết `p` của Ed25519/Ed448
+### 7.1. Constructor Does Not Know `p` of Ed25519/Ed448
 
-`new EdECPoint(xOdd, y)` nhận `BigInteger y` nhưng **không nhận `NamedParameterSpec`**. Cùng một số nguyên `y` có thể hợp lệ với đường cong này mà không hợp lệ với đường cong khác. Theo Javadoc, implementation dùng object ấy có thể từ chối số nằm ngoài `[0,p)`; thời điểm kiểm tra không nhất thiết là lúc tạo object.
+`new EdECPoint(xOdd, y)` accepts `BigInteger y` yet **does not accept `NamedParameterSpec`**. The same integer `y` can be valid for one curve and invalid for another. According to the Javadoc, implementations consuming the object may reject numbers outside `[0,p)`; when validation occurs is not necessarily at object construction time.
 
-Đối với điểm Ed25519:
-- `p = 2^255−19`; `y=p` không thuộc trường.
-- Điểm identity có `(x,y)=(0,1)`. Nếu `y=1` thì `x=0` và **parity phải là chẵn**; `EdECPoint(true, 1)` chỉ là một holder chứa dữ liệu không phù hợp với quy tắc RFC.
-- Có `y` nằm trong phạm vi nhưng không có nghiệm `x` trên đường cong; range-check chưa đủ.
-- Có điểm hợp lệ trên đường cong nhưng protocol verification cần thêm các quy tắc đặc thù về subgroup/order.
+For Ed25519 points:
+- `p = 2^255−19`; `y=p` is outside the field.
+- The identity point has `(x,y)=(0,1)`. When `y=1`, `x=0` and **parity must be even**; `EdECPoint(true, 1)` is merely a holder carrying data inconsistent with RFC rules.
+- Some `y` values lie within range yet have no `x` root on the curve; range checking alone is insufficient.
+- Some points lie on the curve yet protocol verification requires additional subgroup/order checks.
 
-### 7.2. Ví dụ 3 — Object vẫn tạo được với dữ liệu không hợp lệ
+### 7.2. Example 3 — Object Still Constructs with Invalid Data
 
-**Tệp `EdECPointValidationBoundaryDemo.java` — chạy trên Java 17+:**
+**File `EdECPointValidationBoundaryDemo.java` — runs on Java 17+:**
 
 ~~~java
 import java.math.BigInteger;
@@ -558,7 +558,7 @@ public class EdECPointValidationBoundaryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 EdECPointValidationBoundaryDemo.java
@@ -574,194 +574,194 @@ nullYRejected=true
 sameYDifferentParity=true
 ~~~
 
-Phân tích:
-- `holderAcceptsYEqualsP=true` **không** có nghĩa `y=p` hợp lệ trên Ed25519; chỉ có nghĩa constructor `EdECPoint` đã cất số đó.
-- `holderAcceptsOddAtYOne=true` **không** chứng minh `(xOdd=true,y=1)` có điểm Ed25519 hợp lệ (với identity, `x=0` nên parity phải `false`).
-- `nullYRejected=true` là kiểm tra đối số được Javadoc công bố.
-- `sameYDifferentParity=true` nhắc rằng `getY()` có thể giống hệt trong hai object nhưng cờ `isXOdd()` khác nhau. Đừng kiểm khóa chỉ bằng `y`.
+Analysis:
+- `holderAcceptsYEqualsP=true` does **not** mean `y=p` is valid on Ed25519; it only means the `EdECPoint` constructor stored that number.
+- `holderAcceptsOddAtYOne=true` does **not** prove `(xOdd=true,y=1)` has a valid Ed25519 point (for the identity point, `x=0`, so parity must be `false`).
+- `nullYRejected=true` is the argument check documented by the Javadoc.
+- `sameYDifferentParity=true` reminds you that `getY()` can be identical across two objects while their `isXOdd()` flags differ. Never compare keys using only `y`.
 
-**Ghi chú provider:** Trong JDK/crypto provider, `KeyFactory.generatePublic()` có thể chấp nhận một cấu trúc key spec và chỉ phát hiện vấn đề khi init/verify, hoặc ném exception sớm. **Không dựa vào thứ tự/lớp exception cụ thể từ provider để coi một public point không hợp lệ là đã được chấp nhận.** Phần mềm xử lý input không tin cậy phải dùng hợp đồng validation của protocol và crypto implementation đã được kiểm định.
+**Provider note:** In JDK/crypto providers, `KeyFactory.generatePublic()` may accept a structural key spec and only catch issues during init/verify, or throw an exception early. **Do not rely on a specific provider exception ordering or class to assume an invalid public point was accepted.** Software processing untrusted input must enforce the protocol's validation contract and use vetted crypto implementations.
 
-## 8. Dấu parity `x` có tương đương dấu của nghiệm `x` không?
+## 8. Is the Parity of `x` Equivalent to the Sign of the `x` Root?
 
-Trong trường hữu hạn `F_p`, “dương/âm” không hoạt động như số thực. Hai nghiệm của `x²` là `x` và `−x mod p`; RFC 8032 dùng **bit thấp nhất của biểu diễn chuẩn `x`** để lựa chọn. Vì `p` lẻ, hai nghiệm đối nhau có parity khác nhau (trừ `x=0`).
+In the finite field `F_p`, "positive/negative" does not behave like real numbers. The two roots of `x²` are `x` and `−x mod p`; RFC 8032 uses the **least significant bit of the canonical representation of `x`** to choose. Because `p` is odd, opposite roots have opposite parity (except `x=0`).
 
-Vì vậy:
-- `xOdd=true` nghĩa là integer chuẩn của `x` **lẻ**, không phải tọa độ `x` âm theo số nguyên thông thường.
-- Đừng suy ra `x` bằng `BigInteger x = point.isXOdd() ? BigInteger.ONE : BigInteger.ZERO`; đó không phải phép giải nén.
-- Đừng lấy `point.getY().testBit(0)` rồi gán thành `xOdd`. `y` có parity riêng và không mã hóa parity `x` trong bit thấp.
-- Sau khi chọn nghiệm theo parity, vẫn phải áp dụng điều kiện “điểm tồn tại, hợp lệ với đường cong và quy tắc subgroup” do thuật toán crypto đặt ra.
-- Không cần và **không nên** tự viết phép giải nén trên production path chỉ để xác minh chữ ký: dùng `Signature`/provider phù hợp.
+Therefore:
+- `xOdd=true` means the canonical integer `x` is **odd**, not a negative `x` coordinate in ordinary integers.
+- Do not derive `x` as `BigInteger x = point.isXOdd() ? BigInteger.ONE : BigInteger.ZERO`; that is not decompression.
+- Do not take `point.getY().testBit(0)` and treat it as `xOdd`. `y` has its own parity and does not encode `x`'s parity in its low bit.
+- Even after choosing a root by parity, the crypto algorithm's checks that "the point exists, lies on the curve, and satisfies subgroup rules" must still apply.
+- You do not need to and **should not** write decompression on the production path just to verify signatures: use `Signature`/an appropriate provider.
 
-Một key kiểm tra chữ ký không thể được xác thực bằng cách nhìn `xOdd` hoặc `y` riêng rẽ. Nó chỉ là dữ liệu công khai cấu thành một point.
+A signature-verifying key cannot be validated by inspecting `xOdd` or `y` in isolation. It is simply public data forming a point.
 
-## 9. Chọn đúng curve: Ed25519 khác Ed448 và cũng khác X25519
+## 9. Selecting the Right Curve: Ed25519 Differs from Ed448 and Also Differs from X25519
 
-### 9.1. Ed25519 và Ed448
+### 9.1. Ed25519 and Ed448
 
-`EdECPoint` không biết curve vì constructor không có tham số `NamedParameterSpec`. Khi tạo public key, bạn phải kết hợp:
+`EdECPoint` does not know the curve because its constructor has no `NamedParameterSpec` parameter. When constructing a public key, you must pair it with:
 - Ed25519: `new EdECPublicKeySpec(NamedParameterSpec.ED25519, point)`.
 - Ed448: `new EdECPublicKeySpec(NamedParameterSpec.ED448, point)`.
 
-Không thể lấy raw 32-byte Ed25519 rồi diễn giải là Ed448: độ dài/field/curve khác nhau. Không có quy tắc “cứ cùng `xOdd` và `y` thì là cùng key”.
+You cannot take raw 32-byte Ed25519 data and interpret it as Ed448: lengths, fields, and curves differ. There is no rule that "same `xOdd` and `y` means the same key."
 
-### 9.2. Ed25519 không phải X25519
+### 9.2. Ed25519 Is Not X25519
 
-Ed25519/Ed448 là **EdDSA signature algorithms**. X25519/X448 thường được dùng cho **key agreement** (XDH); chúng không dùng `EdECPoint`/`EdECPublicKeySpec` và không có cùng định dạng public key/protocol.
+Ed25519/Ed448 are **EdDSA signature algorithms**. X25519/X448 are typically used for **key agreement** (XDH); they do not use `EdECPoint`/`EdECPublicKeySpec` and do not share the same public key/protocol format.
 
-| Chủ đề | Ed25519/Ed448 | X25519/X448 |
+| Topic | Ed25519/Ed448 | X25519/X448 |
 | --- | --- | --- |
-| Nhiệm vụ thường gặp | Digital signatures | Key agreement |
-| Điểm công khai trong API | `EdECPoint` (y + x parity) | `XECPublicKey`, `XECPublicKeySpec` (u coordinate) |
+| Common task | Digital signatures | Key agreement |
+| Public point in API | `EdECPoint` (y + x parity) | `XECPublicKey`, `XECPublicKeySpec` (u coordinate) |
 | KeyFactory | `"Ed25519"` / `"Ed448"` | `"X25519"` / `"X448"` |
-| Chữ ký | `Signature.getInstance("Ed25519"/"Ed448")` | Không phải EdDSA Signature |
+| Signature | `Signature.getInstance("Ed25519"/"Ed448")` | Not an EdDSA Signature |
 
-Tên đường cong liên quan về mặt toán học không khiến keys/bytes có thể thay thế an toàn cho nhau. Chỉ chuyển khóa giữa các thuật toán khi có protocol và phương pháp đã được đánh giá riêng, **không đổi tên thuật toán**.
+Mathematically related curve names do not make keys/bytes safely interchangeable. Convert keys across algorithms only when a separately evaluated protocol and method exist, **never by changing the algorithm name**.
 
-## 10. Raw public key và SPKI/X.509 không cùng lớp dữ liệu
+## 10. Raw Public Keys and SPKI/X.509 Are Not the Same Data Layer
 
-Một lời gọi:
+A call:
 
 ~~~java
-// Đoạn minh họa trong phương thức.
+// Illustrative snippet inside a method.
 byte[] encoded = publicKey.getEncoded();
 ~~~
 
-thường trả về **DER SubjectPublicKeyInfo** (`X.509`) trên các provider phổ biến. RFC 8410 quy định SPKI Ed25519/Ed448 gồm:
-- Thuật toán và OID: Ed25519 `1.3.101.112`; Ed448 `1.3.101.113`.
-- Một BIT STRING chứa raw compressed public point.
-- AlgorithmIdentifier parameters **absent** theo RFC 8410.
+typically returns **DER SubjectPublicKeyInfo** (`X.509`) on common providers. RFC 8410 specifies Ed25519/Ed448 SPKI consists of:
+- Algorithm and OID: Ed25519 `1.3.101.112`; Ed448 `1.3.101.113`.
+- A BIT STRING containing the raw compressed public point.
+- AlgorithmIdentifier parameters **absent** per RFC 8410.
 
-Vì thế:
-- **Raw Ed25519 point:** 32 bytes, byte cuối high bit là parity `x`.
-- **Raw Ed448 point:** 57 bytes, byte cuối chỉ dành high bit parity và 7 bit thấp bằng zero.
-- **SPKI Ed25519:** cấu trúc DER bao quanh raw point, demo ra 44 bytes.
-- **SPKI Ed448:** cấu trúc DER bao quanh raw point, demo ra 69 bytes.
+Therefore:
+- **Raw Ed25519 point:** 32 bytes, high bit of last byte is parity of `x`.
+- **Raw Ed448 point:** 57 bytes, last byte holds only the high parity bit with 7 low bits zero.
+- **SPKI Ed25519:** DER structure wrapping the raw point, 44 bytes in the demo.
+- **SPKI Ed448:** DER structure wrapping the raw point, 69 bytes in the demo.
 
-**Không tự lấy “32 byte cuối” hoặc “57 byte cuối” của bất kỳ DER SPKI không được kiểm tra** làm key. Nếu dữ liệu đầu vào là SPKI, dùng `KeyFactory.getInstance(curve).generatePublic(new X509EncodedKeySpec(spkiBytes))` để parse cấu trúc đúng chuẩn; còn nếu là raw bytes, decode theo protocol rõ ràng rồi dựng `EdECPublicKeySpec` hoặc dùng API thư viện chuyên dụng.
+**Do not blindly slice the "last 32 bytes" or "last 57 bytes" of an unverified DER SPKI** to use as a key. If the input data is SPKI, use `KeyFactory.getInstance(curve).generatePublic(new X509EncodedKeySpec(spkiBytes))` to parse the standard structure properly; if it is raw bytes, decode per an explicit protocol and construct `EdECPublicKeySpec` or use a dedicated library API.
 
-Nhầm lẫn hai format có thể gây lỗi `InvalidKeySpecException`, sai thuật toán, silently-misinterpreted input ở hệ thống tự parser hoặc vấn đề interoperability. **Không bao giờ** chấp nhận input vì chỉ thấy length/bit pattern giống một key hợp lệ.
+Confusing the two formats can trigger `InvalidKeySpecException`, wrong-algorithm errors, silently misinterpreted input in custom parsers, or interoperability failures. **Never** accept input merely because its length or bit pattern resembles a valid key.
 
-## 11. Kiểm tra dữ liệu không tin cậy: những lớp cần bảo vệ
+## 11. Validating Untrusted Data: Layers of Protection Needed
 
-Khi tiếp nhận raw public key từ network/file, có ít nhất bốn lớp kiểm tra:
+When receiving a raw public key from the network/file, there are at least four validation layers:
 
-### 11.1. Lớp 1 — Wire format
+### 11.1. Layer 1 — Wire Format
 
-- Đã biết curve từ protocol/metadata **được phép**, không để attacker downgrade?
-- Raw length đúng `32` (Ed25519) hoặc `57` (Ed448)?
-- Với Ed448, byte cuối có bit dự trữ bằng 0?
-- `y` little-endian được đọc không dấu và canonical `0 ≤ y < p`?
-- Có giới hạn size/payload? Không parse một object tùy ý quá lớn.
+- Is the curve known from **permitted** protocol/metadata, preventing attacker downgrade?
+- Is the raw length exactly `32` (Ed25519) or `57` (Ed448)?
+- For Ed448, are the reserved bits in the final byte equal to 0?
+- Is little-endian `y` read unsigned and canonical `0 ≤ y < p`?
+- Are payload/size limits enforced? Do not parse arbitrarily oversized objects.
 
-### 11.2. Lớp 2 — Hợp lệ về toán học và crypto protocol
+### 11.2. Layer 2 — Mathematical and Crypto Protocol Validity
 
-- Điểm thực sự nằm trên curve?
-- Parity có phù hợp với nghiệm `x` không?
-- Có quy tắc subgroup/small-order/canonical point encoding cần kiểm?
-- Provider có hỗ trợ và thực hiện đúng kiểm tra khóa/chữ ký theo tiêu chuẩn ứng dụng?
+- Does the point actually lie on the curve?
+- Does the parity match the `x` root?
+- Are subgroup/small-order/canonical point encoding rules checked?
+- Does the provider support and enforce key/signature checks matching the application's standard?
 
-**`EdECPoint` constructor** không cung cấp các bảo đảm này. `EdECPublicKeySpec` tự nó cũng chỉ là data holder. Trong đường kiểm tra chữ ký, hãy dựa vào một implementation crypto đáng tin cậy với protocol validation phù hợp.
+The **`EdECPoint` constructor** provides none of these guarantees. `EdECPublicKeySpec` itself is also just a data holder. On the signature verification path, rely on a trusted crypto implementation with proper protocol validation.
 
-### 11.3. Lớp 3 — Binding public key với danh tính
+### 11.3. Layer 3 — Binding the Public Key to an Identity
 
-Ngay cả một Ed25519 point hợp lệ và chữ ký đúng **không chứng minh** public key đó thuộc về signer mà request tự xưng. Public key phải đến từ trusted registry/pin/đường chứng thư PKIX hợp lệ theo ứng dụng. Đừng tạo trust anchor từ chính raw key request cung cấp.
+Even a valid Ed25519 point and valid signature **do not prove** that the public key belongs to the signer claimed by the request. The public key must come from a trusted registry/pin/valid PKIX certificate chain per the application. Never construct a trust anchor from the raw key supplied by the request itself.
 
-### 11.4. Lớp 4 — Context, authorization và replay
+### 11.4. Layer 4 — Context, Authorization, and Replay
 
-Ứng dụng vẫn cần kiểm:
-- Thông điệp chữ ký trên **đúng bytes** và đúng thuật toán.
-- Audience/protocol version/action/resource/expiry/nonce thuộc policy chấp nhận.
-- Signer được tin cậy có quyền với action/resource này.
-- Replay protection, rotation và key revocation theo điều kiện hệ thống.
+The application still needs to check:
+- That the signature covers the **exact bytes** and expected algorithm.
+- That audience/protocol version/action/resource/expiry/nonce satisfy accepted policy.
+- That the trusted signer is authorized for this action/resource.
+- Replay protection, rotation, and key revocation per system requirements.
 
-`EdECPoint` chỉ giúp **biểu diễn một điểm public key**. Không tự trở thành hệ thống bảo mật toàn phần.
+`EdECPoint` only helps **represent a public key point**. It does not by itself become a complete security system.
 
-## 12. Lỗi hay gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tưởng `xOdd` là `y` lẻ/chẵn | Tái tạo nhầm điểm, verify không khớp | Lấy từ bit cao nhất của raw byte cuối hoặc `isXOdd()` |
-| Tưởng `xOdd` là “`x` âm” như số nguyên dấu | Hiểu sai finite-field encoding | Đó là bit thấp nhất của `x` canonical trong `F_p` |
-| Đưa `BigInteger.valueOf(-1)` làm `y` | Giá trị không thuộc `[0,p)` | Check `signum() >= 0` và `compareTo(p) < 0` |
-| Dùng `new BigInteger(raw)` trực tiếp | Sai endian và có thể thành số âm | Tách parity, đảo little-endian, `new BigInteger(1, bigEndian)` |
-| Dùng `toByteArray()` trực tiếp làm raw key | Big-endian, có dấu và chiều dài biến động | Chuyển về little-endian đúng `32`/`57` bytes, đệm zero |
-| Nghĩ Ed25519 point là 31 bytes vì “chỉ có y” | Quên parity và width field | Raw public key cố định **32 bytes** |
-| Nghĩ Ed448 point là 56 bytes | Thiếu byte cuối chứa parity | Raw public key cố định **57 bytes** |
-| Không kiểm Ed448 7 bit dự trữ | Chấp nhận encoding non-canonical | Yêu cầu `(raw[56] & 0x7f) == 0` |
-| Cho `y=p` qua bộ decode | Canonicality bị phá | Reject `y ≥ p`; không tự giảm `mod p` |
-| Bật `xOdd` và tin luôn hợp lệ | `x=0` không thể có odd parity; y có thể không có nghiệm | Validation theo RFC/crypto provider |
-| Dùng `ECPoint`/`ECPublicKeySpec` | Nhầm Weierstrass và Edwards API | Dùng `EdECPoint`/`EdECPublicKeySpec` |
-| Dùng `X25519` thay `Ed25519` | Nhầm key-agreement và signature | Chọn algorithm đúng bằng trusted config |
-| Cho raw bytes vào `X509EncodedKeySpec` | Không phải SPKI DER | Dùng `EdECPublicKeySpec` cho point hoặc cung cấp SPKI hợp lệ |
-| Tưởng `PublicKey.getEncoded()` là raw point | Nhầm 44/69 bytes với 32/57 bytes | Kiểm format `X.509`/SPKI, parse DER đúng chuẩn |
-| Nghĩ `new EdECPoint(...)` kiểm đường cong | Có object không chứng minh key hợp lệ | Xác minh riêng theo crypto protocol/provider |
-| Tin key vì ký được một message | Attacker cũng có thể tự ký với key tự tạo | Key phải được ràng buộc danh tính từ nguồn tin cậy |
-| In private key seed để debug point | Lộ khóa ký | Chỉ log dữ liệu công khai với chính sách phù hợp |
+| Thinking `xOdd` is whether `y` is odd/even | Reconstructs wrong point, verification fails | Read from high bit of last raw byte or `isXOdd()` |
+| Thinking `xOdd` means "negative `x`" as a signed integer | Misunderstands finite-field encoding | It is the least significant bit of canonical `x` in `F_p` |
+| Passing `BigInteger.valueOf(-1)` as `y` | Value is outside `[0,p)` | Check `signum() >= 0` and `compareTo(p) < 0` |
+| Using `new BigInteger(raw)` directly | Wrong endianness and can become negative | Strip parity, reverse little-endian, `new BigInteger(1, bigEndian)` |
+| Using `toByteArray()` directly as raw key | Big-endian, signed, and variable length | Convert to little-endian exact `32`/`57` bytes, zero-pad |
+| Thinking an Ed25519 point is 31 bytes because "only y" | Forgets parity and field width | Raw public key is fixed at **32 bytes** |
+| Thinking an Ed448 point is 56 bytes | Missing final byte carrying parity | Raw public key is fixed at **57 bytes** |
+| Failing to check Ed448's 7 reserved bits | Accepts non-canonical encoding | Require `(raw[56] & 0x7f) == 0` |
+| Allowing `y=p` through decoder | Breaks canonicality | Reject `y ≥ p`; do not silently reduce `mod p` |
+| Setting `xOdd` and assuming validity | `x=0` cannot have odd parity; `y` might have no root | Validate per RFC/crypto provider |
+| Using `ECPoint`/`ECPublicKeySpec` | Confuses Weierstrass and Edwards APIs | Use `EdECPoint`/`EdECPublicKeySpec` |
+| Using `X25519` instead of `Ed25519` | Confuses key agreement and signatures | Choose exact algorithm from trusted config |
+| Passing raw bytes into `X509EncodedKeySpec` | Not SPKI DER | Use `EdECPublicKeySpec` for point or supply valid SPKI |
+| Thinking `PublicKey.getEncoded()` is raw point | Confuses 44/69 bytes with 32/57 bytes | Check `X.509`/SPKI format, parse DER properly |
+| Thinking `new EdECPoint(...)` checks the curve | Having an object doesn't prove valid key | Verify separately per crypto protocol/provider |
+| Trusting a key because it signed a message | Attackers can sign with keys they generated | Key must be identity-bound via trusted source |
+| Printing private key seed to debug point | Exposes signing key | Log only public data per policy |
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-**Bài 1 — Parity hay dấu?**  
-Một `EdECPoint` có `getY() = BigInteger.valueOf(42)` và `isXOdd() = true`. Có thể kết luận `x = -42` hoặc `y` lẻ không?
+**Exercise 1 — Parity or sign?**  
+An `EdECPoint` has `getY() = BigInteger.valueOf(42)` and `isXOdd() = true`. Can we conclude `x = -42` or that `y` is odd?
 
-**Đáp án:** Không. `xOdd=true` chỉ là parity của nghiệm `x`, không phải giá trị/tính âm của `x` hay parity của `y`. `y=42` là chẵn. Chỉ từ cặp data này cũng chưa chứng minh nó có điểm hợp lệ trên curve.
+**Answer:** No. `xOdd=true` is only the parity of the `x` root, not the value/negativity of `x` or parity of `y`. `y=42` is even. From this data pair alone, it is also not proven to be a valid point on the curve.
 
-**Bài 2 — Tách byte cuối Ed25519.**  
-Raw public point có 32 bytes, byte cuối là `0x9A`. Parity `x` là gì, và phần `y` cao của byte cuối là gì?
+**Exercise 2 — Splitting the final byte of Ed25519.**  
+A raw public point is 32 bytes long, and its final byte is `0x9A`. What is the parity of `x`, and what is the upper `y` portion in the final byte?
 
-**Đáp án:** `0x9A & 0x80 != 0` nên `xOdd=true`. Phần còn lại `0x9A & 0x7F = 0x1A` thuộc `y`. Phải giải mã toàn bộ 32 bytes theo little-endian để nhận `y`.
+**Answer:** `0x9A & 0x80 != 0`, so `xOdd=true`. The remaining `0x9A & 0x7F = 0x1A` belongs to `y`. All 32 bytes must be decoded in little-endian to obtain `y`.
 
-**Bài 3 — Tách byte cuối Ed448.**  
-Byte index `56` của một raw Ed448 public key là `0x81`. Nó có hợp lệ về format canonical không?
+**Exercise 3 — Splitting the final byte of Ed448.**  
+Byte index `56` of a raw Ed448 public key is `0x81`. Is it valid for canonical format?
 
-**Đáp án:** Không. Parity bit `1` nhưng bit thấp `0x01` trong vùng dự trữ phải bằng `0`. Trường hợp `0x80` mới có hình dạng byte cuối phù hợp; toàn bộ point vẫn phải được kiểm tra thêm.
+**Answer:** No. The parity bit is `1`, yet the low bit `0x01` in the reserved region must be `0`. A value like `0x80` has the right final-byte shape; the entire point still requires further validation.
 
-**Bài 4 — Đọc y bằng `BigInteger`.**  
-Vì sao `new BigInteger(raw)` không phải cách đúng để lấy `y` từ raw Ed25519?
+**Exercise 4 — Reading `y` with `BigInteger`.**  
+Why is `new BigInteger(raw)` not the right way to read `y` from raw Ed25519?
 
-**Đáp án:** `BigInteger(byte[])` đọc big-endian có dấu; raw dùng little-endian và chứa parity bit không thuộc `y`. Phải tách bit parity, đảo byte order và dùng `new BigInteger(1, bigEndian)`.
+**Answer:** `BigInteger(byte[])` reads signed big-endian; raw uses little-endian and contains a parity bit not belonging to `y`. You must strip the parity bit, reverse byte order, and use `new BigInteger(1, bigEndian)`.
 
-**Bài 5 — Holder vs validation.**  
-`new EdECPoint(false, p255)` tạo object thành công. Có được dùng làm Ed25519 public key chuẩn không?
+**Exercise 5 — Holder vs validation.**  
+`new EdECPoint(false, p255)` succeeds in creating an object. Can it be used as a valid Ed25519 public key?
 
-**Đáp án:** Không. `y=p255` vượt miền `[0,p255)`; constructor không chứng minh giá trị hợp lệ. Decoder chuẩn cần reject non-canonical value.
+**Answer:** No. `y=p255` exceeds the `[0,p255)` domain; the constructor does not prove validity. A compliant decoder must reject non-canonical values.
 
-**Bài 6 — Lấy key từ point.**  
-Cần ba thành phần/API nào để chuyển một `EdECPoint` thành public key Ed25519 cho JCA?
+**Exercise 6 — Getting a key from a point.**  
+Which three components/APIs are needed to turn an `EdECPoint` into an Ed25519 public key for JCA?
 
-**Đáp án:** Kết hợp `NamedParameterSpec.ED25519` với `EdECPublicKeySpec`, sau đó `KeyFactory.getInstance("Ed25519").generatePublic(spec)`. Cần xử lý lỗi key spec/provider và xác thực nguồn dữ liệu.
+**Answer:** Combine `NamedParameterSpec.ED25519` with `EdECPublicKeySpec`, then `KeyFactory.getInstance("Ed25519").generatePublic(spec)`. Handle key spec/provider errors and authenticate the data source.
 
-**Bài 7 — Raw vs SPKI.**  
-Vì sao một DER SPKI Ed25519 có thể dài 44 bytes trong khi raw point Ed25519 chỉ dài 32 bytes?
+**Exercise 7 — Raw vs SPKI.**  
+Why can an Ed25519 DER SPKI be 44 bytes long while a raw Ed25519 point is only 32 bytes?
 
-**Đáp án:** SPKI chứa thêm ASN.1 cấu trúc, algorithm identifier/OID và BIT STRING. Phần raw compressed point bên trong là 32 bytes; hai format không thay thế nhau.
+**Answer:** SPKI additionally contains ASN.1 structure, algorithm identifier/OID, and BIT STRING. The raw compressed point inside is 32 bytes; the two formats are not interchangeable.
 
-**Bài 8 — Parity flipped.**  
-Hai points có cùng `y` nhưng `xOdd` khác nhau. Có thể coi chúng là cùng một public key vì “y giống nhau” không?
+**Exercise 8 — Flipped parity.**  
+Two points have the same `y` yet different `xOdd`. Can they be treated as the same public key because "y is the same"?
 
-**Đáp án:** Không. Parity chọn nghiệm `x`; với điểm hợp lệ (trừ trường hợp đặc biệt), đổi parity chọn điểm khác. Kiểm equality/identity phải xét curve và cả parity, không chỉ `y`.
+**Answer:** No. Parity selects the `x` root; for valid points (aside from special cases), flipping parity selects a different point. Equality/identity checks must consider the curve and parity as well, not just `y`.
 
-**Bài 9 — Chữ ký có đúng làm khóa đáng tin?**  
-Một attacker gửi raw public key Ed25519 tự tạo cùng chữ ký hợp lệ của message do họ chọn. Server có nên tin họ là service nội bộ không?
+**Exercise 9 — Does a valid signature make a key trustworthy?**  
+An attacker sends a self-generated Ed25519 raw public key along with a valid signature over a message they chose. Should the server trust them as an internal service?
 
-**Đáp án:** Không. Cần ràng buộc public key với danh tính từ trust registry/PKIX và kiểm policy riêng. `EdECPoint` chỉ giúp đọc representation của public key.
+**Answer:** No. You must bind the public key to an identity from a trust registry/PKIX and check separate policies. `EdECPoint` only helps read the representation of a public key.
 
-**Bài 10 — Bản tương thích JDK.**  
-Vì sao ví dụ dùng `HexFormat.of()` và biên dịch `--release 17` dù `EdECPoint` xuất hiện từ Java 15?
+**Exercise 10 — JDK compatibility.**  
+Why does the example use `HexFormat.of()` and compile with `--release 17` even though `EdECPoint` appeared in Java 15?
 
-**Đáp án:** `HexFormat` là API từ Java 17. Bài này chủ động dùng Java 17+ để có mã hiện đại chạy độc lập; `EdECPoint`, `EdECPublicKeySpec` và constants Ed25519/Ed448 đã có từ Java 15 và vẫn tiếp tục được hỗ trợ.
+**Answer:** `HexFormat` is an API from Java 17. This article intentionally uses Java 17+ for modern standalone code; `EdECPoint`, `EdECPublicKeySpec`, and the Ed25519/Ed448 constants have existed since Java 15 and remain supported.
 
-## 14. Tóm tắt cốt lõi
+## 14. Core Summary
 
-- **`EdECPoint = (xOdd, y)`**: `y` là `BigInteger` trong trường hữu hạn; `xOdd` là parity (bit thấp nhất) của `x`, **không** phải dấu âm/dương hoặc parity của `y`.
-- **Không có `getX()`:** Tọa độ `x` được suy ra khi giải nén point theo curve và bit parity; `EdECPoint` không tự giải nén hoặc tự bảo đảm point hợp lệ.
-- **Ed25519 raw point = 32 bytes; Ed448 = 57 bytes**, little-endian `y` và parity ở bit cao nhất byte cuối. Ed448 yêu cầu 7 bits thấp của byte cuối bằng 0.
-- **Dùng đúng Java API:** `EdECPublicKey.getPoint()`, `EdECPublicKeySpec(NamedParameterSpec, EdECPoint)`, `KeyFactory`. Không dùng nhầm EC/XEC APIs.
-- **Phân biệt format:** Raw compressed point không phải SPKI/X.509 DER từ `PublicKey.getEncoded()`.
-- **Không coi holder là validation:** Constructor chấp nhận dữ liệu `y` không canonical; cần kiểm format/range/curve/protocol, rồi verify chữ ký bằng provider đáng tin cậy.
-- **Đừng nhầm key hợp lệ với key đáng tin:** Danh tính và quyền phải được cấp từ trust policy riêng.
+- **`EdECPoint = (xOdd, y)`**: `y` is a `BigInteger` in the finite field; `xOdd` is the parity (least significant bit) of `x`, **not** the negative/positive sign or parity of `y`.
+- **No `getX()`:** The `x` coordinate is derived when decompressing the point using the curve and parity bit; `EdECPoint` does not decompress itself or guarantee a valid point.
+- **Ed25519 raw point = 32 bytes; Ed448 = 57 bytes**, little-endian `y` with parity in the highest bit of the final byte. Ed448 requires the 7 low bits of the final byte to be 0.
+- **Use the right Java APIs:** `EdECPublicKey.getPoint()`, `EdECPublicKeySpec(NamedParameterSpec, EdECPoint)`, `KeyFactory`. Do not misuse EC/XEC APIs.
+- **Distinguish formats:** A raw compressed point is not SPKI/X.509 DER from `PublicKey.getEncoded()`.
+- **Do not treat the holder as validation:** The constructor accepts non-canonical `y` data; validate format/range/curve/protocol, then verify signatures with a trusted provider.
+- **Do not confuse a valid key with a trusted key:** Identity and authorization must come from a separate trust policy.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
 - [JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA), Java 15](https://openjdk.org/jeps/339)
 - [Java SE 25 — `EdECPoint` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPoint.html)
@@ -770,4 +770,4 @@ Vì sao ví dụ dùng `HexFormat.of()` và biên dịch `--release 17` dù `EdE
 - [Java SE 25 — `NamedParameterSpec`: ED25519, ED448](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/NamedParameterSpec.html)
 - [Java SE 25 — `KeyFactory` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyFactory.html)
 - [RFC 8032 — EdDSA, Ed25519/Ed448 point encoding/decoding](https://www.rfc-editor.org/rfc/rfc8032)
-- [RFC 8410 — Algorithm identifiers và SubjectPublicKeyInfo cho Ed25519/Ed448](https://www.rfc-editor.org/rfc/rfc8410)
+- [RFC 8410 — Algorithm identifiers and SubjectPublicKeyInfo for Ed25519/Ed448](https://www.rfc-editor.org/rfc/rfc8410)

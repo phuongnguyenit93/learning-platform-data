@@ -1,108 +1,108 @@
-# Java 7 — Kênh tệp bất đồng bộ: ByteBuffer và trường hợp chưa đọc ghi đủ dữ liệu
+# Java 7 — Asynchronous File Channels: ByteBuffer and Incomplete Reads and Writes
 
-## 1. Mục tiêu, phạm vi và nguyên tắc quan trọng nhất
+## 1. Objectives, Scope, and the Most Important Principle
 
-`AsynchronousFileChannel` thuộc Java NIO.2, xuất hiện từ Java 7 và **vẫn được hỗ trợ trên Java 17+**. API này khởi tạo các thao tác đọc/ghi tệp bất đồng bộ; kết quả được nhận qua `Future<Integer>` hoặc `CompletionHandler<Integer, A>`.
+`AsynchronousFileChannel` belongs to Java NIO.2, introduced in Java 7 and **still supported on Java 17+**. This API initiates asynchronous file read/write operations; results are received via `Future<Integer>` or `CompletionHandler<Integer, A>`.
 
-**Một lần `read` hoặc `write` hoàn tất không nhất thiết chuyển hết số byte mà caller muốn.** Số nguyên `n` sau completion phản ánh tiến độ *thực tế của đúng một lần I/O*. Nếu cần đủ dữ liệu, ứng dụng phải lặp đúng cách.
+**A completed `read` or `write` does not necessarily transfer all bytes the caller wanted.** The integer `n` upon completion reflects the *actual progress of that single I/O operation*. If the full data is needed, the application must loop properly.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Phân biệt vị trí trong `ByteBuffer` với vị trí trong file.
-- Sử dụng `position`, `limit`, `capacity`, `remaining`, `flip`, `clear`, `compact` đúng thời điểm.
-- Hiểu `AsynchronousFileChannel` **không có current file position**: mỗi thao tác truyền explicit `long filePosition`.
-- Xử lý `n>0`, `n==0` và `n==-1`; EOF của read khác trạng thái không tiến triển.
-- Viết vòng `writeFully` và vòng `readUntilEof` hoặc `readExactly`.
-- Giữ bytes chưa ghi hết, không ghi đè buffer khi I/O còn pending.
-- Dùng cả `Future` và `CompletionHandler` để tiếp tục một chuỗi partial operations.
-- Copy file theo khối nhỏ, quản lý hai offsets riêng.
-- Đọc UTF-8 khi byte của ký tự bị chia qua nhiều lượt.
-- Xử lý exception, timeout, cancellation, concurrent I/O và file thay đổi.
-- Phân biệt nội dung chuẩn NIO.2 Java 7 với những tiện ích Java 9+/11+ dùng trong ví dụ.
+- Distinguish positions inside `ByteBuffer` from positions inside the file.
+- Use `position`, `limit`, `capacity`, `remaining`, `flip`, `clear`, and `compact` at the right moments.
+- Understand that `AsynchronousFileChannel` **has no current file position**: each operation passes an explicit `long filePosition`.
+- Handle `n>0`, `n==0`, and `n==-1`; read EOF differs from a zero-progress state.
+- Write `writeFully`, `readUntilEof`, or `readExactly` loops.
+- Preserve unwritten bytes without overwriting buffers while I/O is pending.
+- Use both `Future` and `CompletionHandler` to continue a chain of partial operations.
+- Copy files in small blocks while managing two separate offsets.
+- Read UTF-8 when a character's bytes are split across multiple turns.
+- Handle exceptions, timeouts, cancellation, concurrent I/O, and changing files.
+- Distinguish core Java 7 NIO.2 concepts from Java 9+/11+ conveniences used in examples.
 
-Các chương trình standalone được biên dịch bằng `javac --release 17` trên JDK hiện đại. Mỗi chương trình dùng directory tạm riêng và tự dọn tài nguyên. Không có nội dung API đã bị thay thế hoặc legacy theo lưu ý của module.
+Standalone programs are compiled using `javac --release 17` on a modern JDK. Each program uses its own temporary directory and cleans up resources. No deprecated or legacy APIs are included per the module's note.
 
-## 2. Hai hệ tọa độ cần phân biệt
+## 2. Two Coordinate Systems to Distinguish
 
 ```text
 FILE (byte offsets):
     0 1 2 3 4 5 6 7 8 9 ...
           ^
-          filePosition (long) — do caller truyền
+          filePosition (long) — passed by caller
 
 ByteBuffer (indexes):
     0 1 2 3 4 5 6 7
     |   |       |   |
     0   position limit capacity
 
-vùng còn khả dụng = [position,limit)
+available region = [position,limit)
 remaining = limit - position
 ```
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `ByteBuffer.capacity()` | `int` | Dung lượng tối đa được cấp cho buffer |
-| `ByteBuffer.position()` | `int` | Chỉ số byte tương đối kế tiếp |
-| `ByteBuffer.limit()` | `int` | Giới hạn vùng buffer hợp lệ |
+| `ByteBuffer.capacity()` | `int` | Maximum capacity allocated for buffer |
+| `ByteBuffer.position()` | `int` | Next relative byte index |
+| `ByteBuffer.limit()` | `int` | Upper bound of valid buffer region |
 | `ByteBuffer.remaining()` | `int` | `limit-position` |
-| `ByteBuffer.hasRemaining()` | `boolean` | Còn byte trong vùng hiệu lực? |
-| `filePosition` của `read`/`write` | `long` | Vị trí byte bắt đầu trên file, không nằm trong ByteBuffer |
-| `n` của một I/O hoàn tất | `int` | Số byte đã thực sự đọc/ghi; read có thể trả -1 |
+| `ByteBuffer.hasRemaining()` | `boolean` | Are there bytes left in the active region? |
+| `filePosition` of `read`/`write` | `long` | Starting byte position in the file, not stored in ByteBuffer |
+| `n` of a completed I/O | `int` | Number of bytes actually read/written; read may return -1 |
 
-Bất biến của Buffer: `0 ≤ position ≤ limit ≤ capacity`.
+Buffer invariant: `0 ≤ position ≤ limit ≤ capacity`.
 
-**Quan trọng:** Khi `read`/`write` chuyển `n>0` byte, chính operation cập nhật `ByteBuffer.position()`. Caller phải tăng **file position** của lần sau bằng `n`, **không tự tăng buffer.position thêm n lần nữa**.
+**Important:** When `read`/`write` transfers `n>0` bytes, the operation itself updates `ByteBuffer.position()`. The caller must advance the next **file position** by `n`, **not manually advance `buffer.position` by `n` again**.
 
-### 2.1. Không có current position trên AsynchronousFileChannel
+### 2.1. No current position on AsynchronousFileChannel
 
-`FileChannel` có khái niệm current position và các positional overloads. Ngược lại, `AsynchronousFileChannel` **không có current file position**. Mỗi `read(dst, position)`/`write(src, position)` yêu cầu byte offset cụ thể.
+`FileChannel` has the concept of a current position as well as positional overloads. By contrast, `AsynchronousFileChannel` **has no current file position**. Every `read(dst, position)`/`write(src, position)` requires an explicit byte offset.
 
-Hai lời gọi:
+Two calls:
 
 ```java
 channel.write(first, 0L).get();
 channel.write(second, 0L).get();
 ```
 
-đều bắt đầu từ offset 0, có thể **ghi đè** nhau; không có tự động append. Đây là đoạn minh họa, cần các biến, imports và handling exceptions tương ứng.
+both start at offset 0 and can **overwrite** each other; there is no automatic append. This is an illustrative snippet requiring appropriate variables, imports, and exception handling.
 
-### 2.2. Dung lượng buffer không chứng minh số byte đã chuyển
+### 2.2. Buffer capacity does not guarantee transferred byte count
 
-Giả sử buffer capacity=8, position=0, limit=8. `remaining()==8` chỉ nói I/O có thể chuyển **tối đa** 8 byte. Một lần read/write có thể hoàn tất với `n=3`:
+Suppose buffer capacity=8, position=0, limit=8. `remaining()==8` only means I/O may transfer **at most** 8 bytes. A single read/write may complete with `n=3`:
 
 ```text
-Trước: position=0,limit=8,remaining=8
-Sau:   position=3,limit=8,remaining=5
-File offset lần kế tiếp: offset cũ + 3
+Before: position=0,limit=8,remaining=8
+After:  position=3,limit=8,remaining=5
+Next file offset: old offset + 3
 ```
 
-Năm byte còn lại **chưa được tự động xử lý**. Muốn đọc/ghi đủ 8 byte, tiếp tục operations sau khi lần trước đã hoàn tất.
+The remaining five bytes **have not been automatically processed**. To read/write all 8 bytes, continue operations after the previous one completes.
 
-## 3. Vòng đời ByteBuffer: flip, clear, compact
+## 3. ByteBuffer Lifecycle: flip, clear, compact
 
-### 3.1. Allocate và put
+### 3.1. Allocate and put
 
-`ByteBuffer.allocate(5)` tạo heap buffer với `position=0`, `limit=5`, `capacity=5`. Sau khi `put` 3 byte, position=3, limit vẫn là 5.
+`ByteBuffer.allocate(5)` creates a heap buffer with `position=0`, `limit=5`, `capacity=5`. After `put` of 3 bytes, position=3, limit remains 5.
 
-### 3.2. Flip: chuyển từ nạp sang tiêu thụ
+### 3.2. Flip: switching from filling to consuming
 
-`flip()` đặt `limit = oldPosition` và `position = 0`. Vì vậy, sau khi đọc **từ file vào buffer**, gọi `flip` để giới hạn vùng byte vừa nhận trước khi giải mã, chuyển tiếp hoặc ghi ra kênh khác.
+`flip()` sets `limit = oldPosition` and `position = 0`. Thus, after reading **from file into buffer**, call `flip` to bound the newly received byte region before decoding, forwarding, or writing to another channel.
 
-### 3.3. Clear: chuẩn bị nạp lại
+### 3.3. Clear: preparing to refill
 
-`clear()` đặt `position=0` và `limit=capacity`, **không xóa/zero-fill nội dung vật lý**. Chỉ clear khi dữ liệu trước đó đã được tiêu thụ/ghi hết hoặc không còn cần.
+`clear()` sets `position=0` and `limit=capacity`; it **does not erase/zero-fill physical contents**. Only clear after prior data has been completely consumed/written or is no longer needed.
 
-### 3.4. Compact: giữ phần chưa tiêu thụ
+### 3.4. Compact: keeping unconsumed bytes
 
-`compact()` dồn các byte trong khoảng `[position,limit)` về đầu buffer rồi đặt position sau các byte còn lại, limit=capacity.
+`compact()` shifts bytes in `[position,limit)` to the start of the buffer, sets position right after the remaining bytes, and sets limit=capacity.
 
-Ví dụ đang có `ABCDE`, đã đọc `AB`, còn `CDE`; `compact` giữ `CDE` để nạp thêm `FG` thành `CDEFG`. Không dùng `clear` nếu phần `CDE` còn cần.
+For example, if holding `ABCDE` and `AB` has been read leaving `CDE`, `compact` preserves `CDE` so appending `FG` yields `CDEFG`. Do not use `clear` if `CDE` is still needed.
 
-### 3.5. Wrap khác allocate+put
+### 3.5. Wrap differs from allocate+put
 
-`ByteBuffer.wrap(byte[])` thường đã sẵn ở `position=0`, `limit=length`. **Không flip ngay** trên buffer vừa wrap chưa hề put; flip có thể biến limit thành 0. Trái lại, buffer `allocate` rồi `put` cần flip trước khi dùng làm source để ghi ra channel.
+`ByteBuffer.wrap(byte[])` already starts at `position=0`, `limit=length`. **Do not flip immediately** on a freshly wrapped buffer before any `put`; flipping would set limit to 0. Conversely, a buffer populated via `allocate` then `put` must be flipped before being used as a write source for a channel.
 
-## 4. Chương trình A — BufferStatesDemo.java
+## 4. Program A — BufferStatesDemo.java
 
 ```java
 import java.nio.ByteBuffer;
@@ -140,14 +140,14 @@ public final class BufferStatesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 BufferStatesDemo.java
 java BufferStatesDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 initial=0/5/5
@@ -159,11 +159,11 @@ remainingText=CDEFG
 afterClear=0/5
 ```
 
-Phân tích: sau `get` hai byte, còn `CDE`; `compact` bảo toàn ba byte này, tiếp `put FG` rồi `flip` tạo vùng `CDEFG`. `clear` cuối chỉ reset vị trí và giới hạn, không xóa dữ liệu nhạy cảm khỏi memory.
+Analysis: after `get` of two bytes, `CDE` remains; `compact` preserves those three bytes, then `put FG` and `flip` form the `CDEFG` region. The final `clear` only resets position and limit, not erasing sensitive data from memory.
 
-## 5. Hợp đồng AsynchronousFileChannel.read
+## 5. AsynchronousFileChannel.read Contract
 
-Hai overload chính:
+Two main overloads:
 
 ```java
 Future<Integer> pending = channel.read(dst, filePosition);
@@ -171,36 +171,36 @@ Future<Integer> pending = channel.read(dst, filePosition);
 channel.read(dst, filePosition, attachment,
         new CompletionHandler<Integer, AttachmentType>() {
             public void completed(Integer n, AttachmentType a) {
-                // Thành công: n byte đã đọc hoặc -1 ở EOF.
+                // Success: n bytes read or -1 at EOF.
             }
             public void failed(Throwable error, AttachmentType a) {
-                // Thao tác bất đồng bộ thất bại.
+                // Asynchronous operation failed.
             }
         });
 ```
 
-Đây là **mảnh minh họa**, `AttachmentType` là kiểu do ứng dụng tự định nghĩa, không phải class Java có sẵn.
+This is an **illustrative snippet**; `AttachmentType` is an application-defined type, not a built-in Java class.
 
-`dst` phải là buffer **có thể ghi**, `filePosition >= 0`, channel phải được mở để đọc. Với Future, `get()` nhận số byte hoặc -1 khi tại EOF; `get` có thể chặn caller.
+`dst` must be a **writable** buffer, `filePosition >= 0`, and the channel must be open for reading. With Future, `get()` returns byte count or -1 at EOF; `get` may block the caller.
 
-### 5.1. Ba kết quả của read
+### 5.1. Three read outcomes
 
-| Kết quả `n` | Ý nghĩa | Xử lý |
+| Result `n` | Meaning | Handling |
 | --- | --- | --- |
-| `n > 0` | Đã đọc `n` byte vào buffer | Tăng file offset `+=n`; xử lý byte sau khi I/O hoàn tất |
-| `n == 0` | Không có byte tiến triển; ví dụ destination không còn remaining | Không tính là EOF; có guard/deadline |
-| `n == -1` | End-of-file tại thời điểm attempt, ví dụ file position ≥ size | Kết thúc đọc hoặc báo thiếu dữ liệu nếu yêu cầu đúng N byte |
-| Exception | Lỗi precondition/I/O/close/quyền | Xử lý tường minh |
+| `n > 0` | Read `n` bytes into buffer | Advance file offset `+=n`; process bytes after I/O completes |
+| `n == 0` | Zero byte progress; e.g., destination has no remaining | Do not treat as EOF; enforce guard/deadline |
+| `n == -1` | End-of-file at attempt time, e.g., file position ≥ size | Stop reading or report truncated data if exact N bytes required |
+| Exception | Precondition/I/O/close/permission error | Handle explicitly |
 
-Một lần read được phép đọc **ít hơn `dst.remaining()`** trước operation. Do đó code yêu cầu một record 100 byte **không được** gọi một read rồi giả định buffer đầy.
+A single read is permitted to read **fewer than `dst.remaining()`** bytes prior to the operation. Therefore, code needing a 100-byte record **must not** invoke one read and assume the buffer is full.
 
-### 5.2. EOF là trạng thái quan sát, không phải cam kết bất biến
+### 5.2. EOF is an observed state, not an immutable guarantee
 
-Nếu process khác đang append file, một read ở offset=size có thể trả -1 **lúc này**, nhưng file có thể có dữ liệu mới sau đó. Với bài toán tail log hoặc phát hành file, cần protocol riêng để biết khi nào nguồn đã hoàn tất.
+If another process is appending to the file, a read at `offset=size` may return -1 **right now**, yet the file may have new data later. For log tailing or file publishing, you need a dedicated protocol to know when the source is finalized.
 
-## 6. Hợp đồng AsynchronousFileChannel.write
+## 6. AsynchronousFileChannel.write Contract
 
-Tương tự:
+Similarly:
 
 ```java
 Future<Integer> pending = channel.write(src, filePosition);
@@ -208,18 +208,18 @@ Future<Integer> pending = channel.write(src, filePosition);
 channel.write(src, filePosition, attachment, handler);
 ```
 
-`src` là buffer source; channel phải mở `WRITE`. `Future.get()` hoặc `CompletionHandler.completed(n,...)` nhận số byte **đã được ghi bởi đúng operation đó**.
+`src` is the source buffer; the channel must be open for `WRITE`. `Future.get()` or `CompletionHandler.completed(n,...)` receives the number of bytes **written by that specific operation**.
 
-- `n > 0`: tiến độ; tăng file offset `+=n`.
-- `n == 0`: chưa tiến triển; retry có giới hạn/backoff phù hợp.
-- `n < 0`: không phải kết quả bình thường của write theo API; xem là logic error.
-- Exception: xử lý theo `getCause()` hoặc handler `failed`.
+- `n > 0`: progress; advance file offset `+=n`.
+- `n == 0`: no progress yet; retry with bounded count/backoff.
+- `n < 0`: not a normal write result per API; treat as logic error.
+- Exception: handle via `getCause()` or handler `failed`.
 
-**Không nhầm** `src.capacity()` với số byte vừa được ghi. Nếu buffer có 10 byte và write trả 3, chính buffer còn 7 byte cần viết tiếp.
+**Do not confuse** `src.capacity()` with the number of bytes just written. If a buffer has 10 bytes and write returns 3, that same buffer still has 7 bytes left to write.
 
-## 7. Mẫu readExactly và writeFully
+## 7. readExactly and writeFully Patterns
 
-### 7.1. Đọc đúng N byte hoặc báo thiếu
+### 7.1. Reading exactly N bytes or reporting shortage
 
 ```java
 static int readExactly(
@@ -251,11 +251,11 @@ static int readExactly(
 }
 ```
 
-Đây là **helper minh họa** (không phải standalone class). Cần `AsynchronousFileChannel`, `ByteBuffer`, `EOFException`, `IOException`, `TimeUnit` và xử lý `Exception` ở caller. Nó đòi **đúng số byte `dst.remaining()` tại khi gọi**, nhưng không tự đóng channel, và không tự biết một file đang được writer khác hoàn tất lúc nào.
+This is an **illustrative helper** (not a standalone class). It requires `AsynchronousFileChannel`, `ByteBuffer`, `EOFException`, `IOException`, `TimeUnit`, and caller handling of `Exception`. It demands **the exact `dst.remaining()` bytes at call time**, does not close the channel itself, and cannot automatically tell when another writer finishes updating a file.
 
-Khi đọc vào **cùng buffer** để lấp đầy, **không clear buffer giữa các partial reads**. Channel cập nhật buffer position; caller chỉ cần cập nhật file offset.
+When reading into the **same buffer** to fill it up, **do not clear the buffer between partial reads**. The channel updates buffer position; the caller only updates file offset.
 
-### 7.2. Ghi hết buffer và trả offset mới
+### 7.2. Writing the full buffer and returning the new offset
 
 ```java
 static long writeFully(
@@ -284,17 +284,17 @@ static long writeFully(
 }
 ```
 
-Đây là helper minh họa. Chỉ sau khi `!src.hasRemaining()` mới được xem là **đã ghi hết bytes của buffer**. Không có thao tác mặc định tự tăng một current file position của channel.
+This is an illustrative helper. Only when `!src.hasRemaining()` can you consider **all bytes of the buffer written**. There is no default operation automatically advancing a channel's current file position.
 
-### 7.3. Hai lưu ý về timeout
+### 7.3. Two notes on timeouts
 
-`future.get(5, TimeUnit.SECONDS)` giới hạn **thời gian chờ của caller cho một operation**, không giới hạn toàn bộ workflow. Nếu get timeout, operation **có thể vẫn pending**. Tuyệt đối không mutate hoặc trả buffer về pool ngay vì tưởng timeout là cancellation. Cần policy cancel/close/completion riêng.
+`future.get(5, TimeUnit.SECONDS)` bounds the **caller's wait time for one operation**, not the entire workflow. If `get` times out, the operation **may still be pending**. Never mutate or return the buffer to a pool immediately assuming a timeout equals cancellation. A dedicated cancel/close/completion policy is needed.
 
-Guard `zeros > 16` trong code là **chính sách minh họa để tránh lặp vô tận**, không phải chuẩn NIO.2. Khi triển khai thật, đo provider, deadline tổng, backoff và khả năng retry an toàn.
+The `zeros > 16` guard in code is an **illustrative policy to prevent infinite loops**, not an NIO.2 standard. In real deployments, measure the provider, overall deadline, backoff, and safe retry capability.
 
-## 8. Chương trình B — PartialWriteDemo.java
+## 8. Program B — PartialWriteDemo.java
 
-Để minh họa chắc chắn nhiều pha, ví dụ **chủ động đặt `limit=3`** rồi mở rộng `limit=10`. Đây không phải một lời khẳng định OS đã tự partial-write 3 byte khi nhận buffer 10 byte.
+To reliably illustrate multiple phases, the example **intentionally sets `limit=3`** and then expands `limit=10`. This is not a claim that the OS automatically partial-wrote 3 bytes on a 10-byte buffer.
 
 ```java
 import java.io.IOException;
@@ -365,14 +365,14 @@ public final class PartialWriteDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PartialWriteDemo.java
 java PartialWriteDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 firstPhaseBytes=3
@@ -382,36 +382,36 @@ fileSize=10
 fileContent=ABCDEFGHIJ
 ```
 
-Vì `ByteBuffer.wrap` đã có `limit=10` ban đầu, sau pha đầu position=3. Mở lại limit 10 để thấy đúng 7 byte còn lại; không cần `clear` hay `flip`. Hai pha dùng offsets 0 và 3, tạo file đủ 10 byte. Helper vẫn xử lý **partial result thật** của từng operation nếu provider trả ngắn hơn vùng còn lại.
+Because `ByteBuffer.wrap` initially had `limit=10`, after the first phase `position=3`. Re-expanding limit to 10 exposes the exact 7 remaining bytes; no `clear` or `flip` is needed. Both phases use offsets 0 and 3, creating the full 10-byte file. The helper still handles **genuine partial results** of each operation if the provider returns fewer bytes than remaining.
 
-### 8.1. Những cách viết gây lỗi
+### 8.1. Buggy coding patterns
 
-- Chỉ `channel.write(src, 0).get()` một lần rồi đóng channel.
-- Ở pha hai truyền lại offset=0 nên bytes sau ghi đè bytes đầu.
-- Gọi `clear` sau pha một, reset position về 0 và ghi lại bytes cũ.
-- Chỉ kiểm `future.isDone()` rồi báo đủ dữ liệu mà không lấy `n` và kiểm `hasRemaining`.
+- Calling `channel.write(src, 0).get()` once and immediately closing the channel.
+- Passing `offset=0` again in phase two so later bytes overwrite initial bytes.
+- Calling `clear` after phase one, resetting position to 0 and rewriting old bytes.
+- Checking only `future.isDone()` and reporting full data written without checking `n` and `hasRemaining`.
 
-## 9. Đọc theo khối nhỏ: vòng lặp đúng
+## 9. Reading in Small Chunks: The Right Loop
 
-Khi muốn đọc đến EOF và tiêu thụ dữ liệu ngay:
+When reading until EOF and consuming data immediately:
 
 ```text
 while true:
     buffer.clear()
     n = await read(buffer, fileOffset)
     if n == -1: break
-    if n == 0: xử lý zero-progress
+    if n == 0: handle zero-progress
     else:
         fileOffset += n
         buffer.flip()
-        consume đúng buffer.remaining() bytes
+        consume exact buffer.remaining() bytes
 ```
 
-Nếu buffer capacity=4, file dài 9 byte, không nhất thiết mỗi read trả lần lượt 4,4,1. Thuật toán phải đúng ngay cả khi provider trả 2,2,3,1,1. Sau `flip`, chỉ những bytes trong vùng hiệu lực mới được tiêu thụ.
+With buffer capacity=4 and a 9-byte file, reads do not necessarily return 4, 4, 1 in order. The algorithm must remain correct even if the provider returns 2, 2, 3, 1, 1. After `flip`, only bytes within the active region are consumed.
 
-**Không copy toàn bộ `buffer.array()` mỗi lượt** mà bỏ qua số byte thực tế; đoạn cuối có thể chứa bytes cũ từ lượt trước.
+**Do not copy the entire `buffer.array()` on each turn** while ignoring the actual byte count; the tail can contain stale bytes from the previous turn.
 
-## 10. Chương trình C — ChunkedReadDemo.java
+## 10. Program C — ChunkedReadDemo.java
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -480,14 +480,14 @@ public final class ChunkedReadDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ChunkedReadDemo.java
 java ChunkedReadDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 data=ABCD12345
@@ -497,24 +497,24 @@ bufferCapacity=4
 fileSize=9
 ```
 
-Chương trình sử dụng `ByteArrayOutputStream` để gom 9 byte, nên output không phụ thuộc số lượt read của OS. Với file lớn, xử lý block ngay hoặc stream sang output; đừng gom vô hạn tất cả bytes vào RAM.
+The program uses `ByteArrayOutputStream` to gather 9 bytes, so output does not depend on the OS's number of read turns. For large files, process blocks immediately or stream to output; do not accumulate unbounded bytes in RAM.
 
-### 10.1. Vì sao `flip` là bước bắt buộc?
+### 10.1. Why is `flip` mandatory?
 
-Sau read `n>0`, buffer position đã tiến. Nếu không flip rồi gọi `get`, có thể chỉ đọc vùng còn lại **chưa chứa dữ liệu mới**. `flip` đặt limit chính xác theo bytes mới nhận và position về 0. Sau tiêu thụ xong, mới clear để tái dùng buffer cho read tiếp.
+After reading `n>0`, buffer position has advanced. Without flipping before calling `get`, you may read the remaining empty region **not containing new data**. `flip` sets limit precisely to newly received bytes and position to 0. Only after consuming should you clear to reuse the buffer for the next read.
 
-## 11. EOF và đọc không đủ một bản ghi
+## 11. EOF and Short Reads of a Record
 
-Có hai hợp đồng khác nhau:
+There are two different contracts:
 
-- **Read until EOF:** file hiện chứa 3 byte thì nhận 3 byte rồi EOF là hoàn thành.
-- **Read exactly 5 bytes:** file chỉ có 3 byte thì nhận 3 rồi EOF là **thiếu dữ liệu**, không thể báo “đủ 5”.
+- **Read until EOF:** if the file currently contains 3 bytes, receiving 3 bytes then EOF means completion.
+- **Read exactly 5 bytes:** if the file only has 3 bytes, receiving 3 then EOF means **insufficient data**, and you cannot report "got all 5".
 
-Với `AsynchronousFileChannel.read`, `-1` diễn tả EOF khi file position ≥ file size tại thời điểm attempt. **Đừng dùng `n<=0` làm điều kiện EOF**, vì `0` có nghĩa khác.
+With `AsynchronousFileChannel.read`, `-1` indicates EOF when file position ≥ file size at the time of the attempt. **Do not use `n<=0` as the EOF condition**, since `0` means something else.
 
-Một `ByteBuffer` với `remaining()==0` không có chỗ chứa; trên JDK test, `read(emptyBuffer,0)` trả 0. Điều này không chứng minh file rỗng.
+A `ByteBuffer` with `remaining()==0` has no room; on the test JDK, `read(emptyBuffer,0)` returns 0. That does not prove the file is empty.
 
-## 12. Chương trình D — ShortReadEofDemo.java
+## 12. Program D — ShortReadEofDemo.java
 
 ```java
 import java.nio.ByteBuffer;
@@ -587,14 +587,14 @@ public final class ShortReadEofDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ShortReadEofDemo.java
 java ShortReadEofDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 requested=5
@@ -606,32 +606,32 @@ emptyBufferRead=0
 readFromEof=-1
 ```
 
-Ba byte `cat` đã đọc đúng nhưng **chưa thỏa yêu cầu 5 byte**. `emptyBufferRead=0` khác `readFromEof=-1`. Nếu parse một file format với header cố định, phải báo truncated record/EOF thay vì pad hai byte zero hoặc dùng bytes cũ trong buffer.
+Three bytes `cat` were read accurately, yet **they do not satisfy the 5-byte requirement**. `emptyBufferRead=0` differs from `readFromEof=-1`. If parsing a file format with a fixed header, you must report truncated record/EOF rather than zero-padding two bytes or reading stale buffer bytes.
 
-## 13. Future và CompletionHandler: hai cách nhận cùng tiến độ
+## 13. Future and CompletionHandler: Two Ways to Receive the Same Progress
 
-| Khía cạnh | `Future<Integer>` | `CompletionHandler<Integer,A>` |
+| Aspect | `Future<Integer>` | `CompletionHandler<Integer,A>` |
 | --- | --- | --- |
-| Cách khởi tạo | `read(buf,pos)` / `write(buf,pos)` | `read(buf,pos,a,handler)` |
-| Thành công | `future.get()` trả n | `completed(n,a)` |
-| Thất bại | `ExecutionException.getCause()` | `failed(Throwable,a)` |
-| Caller có thể block? | `get` có thể block | Không buộc caller chờ callback |
-| State loop | Lưu trong caller | Lưu trong attachment/state |
-| Việc cần làm với partial | Caller gọi tiếp khi cần | Handler initiate operation kế khi cần |
+| How initiated | `read(buf,pos)` / `write(buf,pos)` | `read(buf,pos,a,handler)` |
+| Success | `future.get()` returns n | `completed(n,a)` |
+| Failure | `ExecutionException.getCause()` | `failed(Throwable,a)` |
+| Can caller block? | `get` can block | Does not force caller to wait for callback |
+| Loop state | Stored in caller | Stored in attachment/state |
+| Action on partial | Caller calls next when needed | Handler initiates next operation when needed |
 
-**Dù dùng cách nào, một operation không tự đảm bảo full read/full write**. Chính ứng dụng phải kiểm tra `n` và `hasRemaining()`.
+**Regardless of approach, a single operation does not guarantee a full read/full write**. The application itself must check `n` and `hasRemaining()`.
 
-### 13.1. Future.get ngay sau read vẫn là chờ có chặn
+### 13.1. Future.get right after read is still a blocking wait
 
-`Future.get` cho cách viết tuần tự dễ kiểm chứng, không phải tuyên bố toàn bộ workflow không bao giờ block. Dùng handler khi muốn event-driven orchestration, nhưng vẫn phải kiểm soát số pending operations, thread pool, buffer ownership và backpressure.
+`Future.get` provides an easy-to-verify sequential style, not a claim that the entire workflow never blocks. Use handlers for event-driven orchestration, while still controlling pending operation counts, thread pools, buffer ownership, and backpressure.
 
-### 13.2. Handler phải xử lý cả failed
+### 13.2. Handler must also handle failed
 
-Nếu một callback chỉ triển khai `completed` và bỏ qua `failed`, workflow có thể chờ vô hạn hoặc báo trạng thái sai khi I/O thất bại. Lỗi không được biến thành success chỉ vì code đã initiate một operation.
+If a callback implements only `completed` and ignores `failed`, the workflow can wait forever or report an inaccurate status when I/O fails. Errors must never become successes simply because code initiated an operation.
 
-## 14. Chương trình E — HandlerWriteDemo.java
+## 14. Program E — HandlerWriteDemo.java
 
-Ví dụ ghi `handler-data` bằng chuỗi callbacks. Attachment `State` chứa chính buffer, file offset và kết quả tổng. Sau mỗi `completed(n,s)`, nếu buffer còn byte thì gọi tiếp `write` ở offset cập nhật.
+Example writing `handler-data` via a chain of callbacks. Attachment `State` holds the buffer itself, file offset, and final outcome. After each `completed(n,s)`, if bytes remain in the buffer, it issues the next `write` at the updated offset.
 
 ```java
 import java.nio.ByteBuffer;
@@ -717,14 +717,14 @@ public final class HandlerWriteDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 HandlerWriteDemo.java
 java HandlerWriteDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 bytesWritten=12
@@ -732,24 +732,24 @@ bufferDrained=true
 content=handler-data
 ```
 
-Giải thích: mỗi callback nhận tiến độ **một write**, rồi khởi tạo tiếp nếu cần. `done` chỉ hoàn tất khi source buffer đã drained. `failed` báo lỗi qua future. Dữ liệu là ASCII 12 byte, không dựa vào số lần callbacks cụ thể.
+Explanation: each callback receives the progress of **one write**, then initiates the next if needed. `done` completes only when the source buffer is drained. `failed` forwards errors through the future. The data is 12 ASCII bytes, independent of any specific callback count.
 
-**Lưu ý production:** Đây là demo nhỏ. Cần bao phủ lỗi đồng bộ lúc initiate `write`, tránh callbacks quá nặng trên thread dispatcher, có chính sách zero-progress/backoff, timeout/cancellation, giữ channel mở đủ lâu và không tái dùng buffer khi pending.
+**Production note:** This is a small demo. You must cover synchronous errors at `write` initiation, avoid heavy callbacks on dispatcher threads, enforce zero-progress/backoff policies, handle timeouts/cancellation, keep the channel open long enough, and never reuse buffers while pending.
 
-## 15. Độc lập giữa file offset và buffer position: ghi đè có chủ ý
+## 15. Independence Between File Offset and Buffer Position: Intentional Overwrites
 
-Nếu ghi `ABCDE` vào offset0 rồi ghi `xy` vào offset2, kết quả là `ABxyE`; offset thứ hai **không tự trở thành 5**.
+Writing `ABCDE` at offset 0 and then writing `xy` at offset 2 yields `ABxyE`; the second offset **does not automatically become 5**.
 
 ```text
-Trước:  offset 0 1 2 3 4
+Before: offset 0 1 2 3 4
         bytes  A B C D E
 Write:  start at fileOffset=2, source="xy"
-Sau:             A B x y E
+After:         A B x y E
 ```
 
-Đây là công dụng của positional I/O, nhưng cũng là lỗi nghiêm trọng nếu ứng dụng quên tính offset. Khi nhiều writers cùng cập nhật file, `channel.size()` không phải một phép reserve append offset atomic cho tất cả threads.
+This is the power of positional I/O, yet also a severe bug if the application forgets to track offsets. When multiple writers update a file concurrently, `channel.size()` is not an atomic append-offset reservation across all threads.
 
-## 16. Chương trình F — PositionalWriteDemo.java
+## 16. Program F — PositionalWriteDemo.java
 
 ```java
 import java.nio.ByteBuffer;
@@ -814,14 +814,14 @@ public final class PositionalWriteDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PositionalWriteDemo.java
 java PositionalWriteDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 firstEnd=5
@@ -830,16 +830,16 @@ fileSize=5
 fileText=ABxyE
 ```
 
-`firstEnd=5` vì ghi 5 byte từ offset0; `secondEnd=4` vì ghi 2 byte từ offset2. Return value của helper là **offset kế tiếp sau vùng vừa ghi**, không phải tổng bytes của mọi pha.
+`firstEnd=5` because 5 bytes were written from offset 0; `secondEnd=4` because 2 bytes were written from offset 2. The helper's return value is the **next offset after the written region**, not the cumulative bytes across all phases.
 
-## 17. Copy file theo khối: partial read và partial write
+## 17. Block-by-Block File Copy: Partial Read and Partial Write
 
-Một thuật toán copy không mất dữ liệu phải có **hai vòng lặp**:
+A lossless copy algorithm requires **two loops**:
 
-1. Vòng ngoài đọc một block từ source. Nếu `-1` thì EOF; nếu `n>0` thì cập nhật `readOffset+=n`.
+1. Outer loop reads a block from source. If `-1`, EOF; if `n>0`, update `readOffset+=n`.
 2. `buffer.flip()`.
-3. Vòng trong ghi **hết chính block đó**: gọi `write(buffer,writeOffset)` lặp đến khi `!buffer.hasRemaining()`, tăng `writeOffset` theo `w` thực tế.
-4. Chỉ sau khi block đã ghi hết mới `clear` buffer để đọc block tiếp theo.
+3. Inner loop writes **that entire block**: call `write(buffer,writeOffset)` repeatedly until `!buffer.hasRemaining()`, advancing `writeOffset` by actual `w`.
+4. Only after the block is fully written do you `clear` the buffer to read the next block.
 
 ```text
 AsynchronousFileChannel source
@@ -856,9 +856,9 @@ AsynchronousFileChannel source
 AsynchronousFileChannel destination
 ```
 
-Nếu đọc block mới trước khi write hoàn tất, buffer có thể bị ghi đè trong lúc destination còn lấy bytes; dữ liệu đích hỏng. Nếu quên tăng writeOffset sau partial write, một phần bytes có thể ghi đè nhau.
+If a new block is read before the write finishes, the buffer can be overwritten while the destination is still taking bytes, corrupting destination data. Forgetting to advance `writeOffset` after a partial write causes bytes to overwrite each other.
 
-## 18. Chương trình G — AsyncCopyDemo.java
+## 18. Program G — AsyncCopyDemo.java
 
 ```java
 import java.nio.ByteBuffer;
@@ -940,14 +940,14 @@ public final class AsyncCopyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 AsyncCopyDemo.java
 java AsyncCopyDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 bytesRead=20
@@ -956,26 +956,26 @@ contentsMatch=true
 destSize=20
 ```
 
-Với buffer capacity4, nội dung 20 byte được chuyển qua nhiều operations. Kết quả đúng **không phụ thuộc một read luôn trả 4 byte**: mọi lần read tăng offset theo `n` thực tế, mọi lần write tăng offset theo `w` thực tế.
+With a capacity-4 buffer, the 20-byte content transfers across multiple operations. Correctness **does not depend on a read always returning 4 bytes**: every read advances offset by actual `n`, and every write advances offset by actual `w`.
 
-Ví dụ so sánh chuỗi vì dữ liệu là ASCII nhỏ. Với file nhị phân/lớn, dùng so sánh byte/hash/manifest theo yêu cầu, và không giữ toàn bộ dữ liệu trong RAM.
+The example compares strings because the data is small ASCII. For binary or large files, use byte/hash/manifest comparisons as needed and do not hold the entire data in RAM.
 
-### 18.1. Copy thất bại giữa chừng thì sao?
+### 18.1. What if copy fails midway?
 
-File destination có thể đã được ghi **một phần**. Đừng báo thành công nếu một read/write lỗi hoặc timeout. Với nghiệp vụ cần bản copy chỉ xuất hiện khi đủ, có thể ghi file tạm, xác minh, rồi publish theo quy trình phù hợp, xét khả năng `ATOMIC_MOVE` của filesystem và việc concurrent writers thay source.
+The destination file may be **partially** written. Do not report success if a read/write errors or times out. For workflows requiring the copy to appear only when complete, write to a temp file, verify, and publish per appropriate workflow, accounting for filesystem `ATOMIC_MOVE` capabilities and concurrent writers modifying the source.
 
-## 19. Lỗi precondition: offset âm, read-only buffer, channel READ
+## 19. Precondition Errors: Negative Offset, Read-Only Buffer, READ Channel
 
-`AsynchronousFileChannel` yêu cầu:
+`AsynchronousFileChannel` requires:
 
 - `filePosition >= 0`.
-- Buffer đích của `read` có thể ghi (không phải read-only buffer).
-- Channel được mở cho `READ` nếu read và `WRITE` nếu write.
-- Pending operations phải xử lý riêng với synchronous precondition exceptions.
+- Destination buffer of `read` must be writable (not a read-only buffer).
+- Channel opened for `READ` if reading, and `WRITE` if writing.
+- Pending operations must be handled separately from synchronous precondition exceptions.
 
-Một `ByteBuffer.asReadOnlyBuffer()` **không dùng được làm đích của read**, nhưng có thể là **nguồn của write** (write chỉ lấy bytes từ buffer). Đừng đánh đồng “read-only buffer” với “cấm mọi I/O”.
+A `ByteBuffer.asReadOnlyBuffer()` **cannot be used as a `read` destination**, yet it can be a **`write` source** (`write` only pulls bytes from the buffer). Do not equate "read-only buffer" with "forbids all I/O".
 
-## 20. Chương trình H — InvalidBuffersDemo.java
+## 20. Program H — InvalidBuffersDemo.java
 
 ```java
 import java.nio.ByteBuffer;
@@ -1030,14 +1030,14 @@ public final class InvalidBuffersDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 InvalidBuffersDemo.java
 java InvalidBuffersDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 negativeReadRejected=true
@@ -1045,28 +1045,28 @@ readonlyDestRejected=true
 writeOnReadonlyChannelRejected=true
 ```
 
-Cả ba là trường hợp input/mode không hợp lệ, không nên khắc phục bằng cách âm thầm bỏ lỗi rồi báo thành công. Chú ý vì exceptions có thể xảy ra ngay khi initiate operation, không chỉ tại `future.get()`.
+All three are invalid input/mode cases that should not be bypassed by silently ignoring errors and reporting success. Note that exceptions can occur immediately when initiating an operation, not only at `future.get()`.
 
-## 21. UTF-8: ranh giới byte không trùng ranh giới ký tự
+## 21. UTF-8: Byte Boundaries Do Not Match Character Boundaries
 
-Chuỗi `A🙂éB` khi mã hóa UTF-8 có **8 byte**, nhưng `String.length()==5` (UTF-16 code units). Một buffer capacity3 có thể cắt một emoji 4-byte ở giữa hai lần read.
+The string `A🙂éB` encodes to **8 bytes** in UTF-8, yet `String.length()==5` (UTF-16 code units). A buffer of capacity 3 can split a 4-byte emoji across two read calls.
 
-Nếu bạn làm:
+If you do:
 
 ```java
 String text = new String(part, StandardCharsets.UTF_8);
 ```
 
-riêng cho mỗi chunk mà chunk kết thúc giữa multi-byte sequence, có thể xuất hiện ký tự thay thế. Sau đó nối các String đã decode sai **không khôi phục được bytes**.
+independently per chunk and a chunk ends mid-multi-byte sequence, replacement characters can appear. Concatenating the mis-decoded Strings afterward **cannot recover the original bytes**.
 
-Hai cách đúng:
+Two right approaches:
 
-- **File nhỏ:** Gom bytes nguyên vẹn rồi decode một lần.
-- **File lớn:** Dùng `CharsetDecoder` stateful, xử lý `CoderResult.UNDERFLOW`, giữ bytes chưa decode hoàn chỉnh (có thể `compact`) trước khi nạp thêm.
+- **Small files:** Accumulate intact bytes, then decode once.
+- **Large files:** Use a stateful `CharsetDecoder`, handle `CoderResult.UNDERFLOW`, and retain incomplete bytes (e.g., via `compact`) before loading more.
 
-**Offset file luôn tính bằng số byte I/O trả về**, không theo String.length(), code points hoặc số glyph hiển thị.
+**File offsets are always measured in bytes returned by I/O**, not `String.length()`, code points, or rendered glyph count.
 
-## 22. Chương trình I — Utf8BoundaryDemo.java
+## 22. Program I — Utf8BoundaryDemo.java
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -1139,14 +1139,14 @@ public final class Utf8BoundaryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 Utf8BoundaryDemo.java
 java Utf8BoundaryDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 byteCount=8
@@ -1155,15 +1155,15 @@ utf8RoundTrip=true
 fileSizeMatches=true
 ```
 
-Chương trình in boolean để kết quả không phụ thuộc font/terminal encoding khi hiển thị emoji. Escapes Java `\uD83D\uDE42\u00E9` tạo đúng chuỗi Unicode trong source. Buffer chỉ có 3 byte nhưng **không làm mất dữ liệu** vì bytes được ghép lại trước khi decode.
+The program prints booleans so output does not depend on terminal fonts/encodings when rendering emoji. Java escapes `\uD83D\uDE42\u00E9` produce the exact Unicode string in source. The buffer is only 3 bytes yet **loses no data** because bytes are reassembled prior to decoding.
 
-## 23. Buffer ownership khi có nhiều operations concurrent
+## 23. Buffer Ownership with Multiple Concurrent Operations
 
-Java `AsynchronousFileChannel` hỗ trợ nhiều operations outstanding và channel có thể được chia sẻ giữa threads. Tuy nhiên theo tài liệu Java:
+Java `AsynchronousFileChannel` supports multiple outstanding operations and the channel can be shared across threads. However, per Java documentation:
 
-- Thứ tự đọc/ghi và thứ tự completion handlers **không được bảo đảm** theo thứ tự gọi.
-- Các `ByteBuffer` dùng cho I/O không an toàn khi **cùng một buffer** tham gia nhiều operations concurrent.
-- Sau khi initiate một operation, đừng truy cập/mutate buffer cho tới khi operation hoàn tất.
+- Read/write order and completion handler order **are not guaranteed** to match call order.
+- `ByteBuffer`s used for I/O are unsafe when **the same buffer** participates in multiple concurrent operations.
+- After initiating an operation, do not access or mutate the buffer until the operation completes.
 
 **Anti-pattern:**
 
@@ -1173,208 +1173,208 @@ channel.read(same, 0L);
 channel.read(same, 4096L);
 ```
 
-Hai read outstanding vào cùng buffer có thể làm sai position và dữ liệu. Nếu muốn song song, dùng buffer riêng và offset không chồng lấn.
+Two outstanding reads into the same buffer can corrupt position and data. To run in parallel, use separate buffers and non-overlapping offsets.
 
-### 23.1. Hai buffers riêng chưa chắc đã đủ an toàn
+### 23.1. Two separate buffers may still not be safe enough
 
-Nếu hai writes dùng buffers riêng nhưng cùng ghi vùng offset=0, kết quả file phụ thuộc ordering/concurrency. Muốn correctness, phải có kế hoạch phân vùng offset, serialize khi cần, và chỉ publish sau các completions quan trọng.
+If two writes use separate buffers yet both write at `offset=0`, the resulting file depends on ordering/concurrency. For correctness, partition offsets, serialize where needed, and publish only after key completions.
 
-### 23.2. Timeout/cancellation không giải phóng buffer tức thời
+### 23.2. Timeout/cancellation does not immediately release a buffer
 
-`Future.get(timeout)` ném `TimeoutException` **không đồng nghĩa I/O đã dừng**. `Future.cancel` hoặc close có semantics riêng; còn khả năng công việc đang xử lý ở provider. Trong mọi trường hợp, không trả buffer về pool trước khi biết có thể tái sử dụng an toàn.
+`Future.get(timeout)` throwing `TimeoutException` **does not mean I/O has stopped**. `Future.cancel` or close have their own semantics; work may still be executing in the provider. In all cases, do not return a buffer to a pool before knowing it can be safely reused.
 
-### 23.3. CompletionHandler có thể chạy trên executor thread
+### 23.3. CompletionHandler can run on an executor thread
 
-Completion handlers được dispatch qua thread pool gắn với channel; code cần tránh block nặng và làm chậm các completions khác. Có thể dùng executor/bounded worker queue riêng cho xử lý nghiệp vụ, đồng thời giới hạn số tasks outstanding.
+Completion handlers are dispatched through the thread pool associated with the channel; code must avoid heavy blocking and delaying other completions. A separate executor/bounded worker queue can be used for business logic while bounding outstanding tasks.
 
-## 24. Các lỗi và lifecycle phải xử lý
+## 24. Errors and Lifecycle States That Must Be Handled
 
-| Tình huống | Exception/hiện tượng | Cách làm đúng |
+| Situation | Exception / Symptom | Correct Action |
 | --- | --- | --- |
-| File offset âm | `IllegalArgumentException` | Validate `>=0` |
-| Buffer đích read-only | `IllegalArgumentException` | Dùng buffer writable cho read |
-| Channel chỉ `READ` nhưng gọi write | `NonWritableChannelException` | Open đúng mode và quyền |
-| Channel chỉ `WRITE` nhưng gọi read | `NonReadableChannelException` | Open đúng mode |
-| Channel đã đóng | `ClosedChannelException` hoặc failure tùy giai đoạn | Quản lý lifecycle |
-| Close khi còn pending I/O | `AsynchronousCloseException` khi pending operation fail | Không giả định full success |
-| I/O error trong Future | `ExecutionException` với cause | Phân loại cause |
-| Interrupted while waiting | `InterruptedException` | Khôi phục interrupt flag khi thoát theo policy |
-| Timed get hết thời gian | `TimeoutException` | Pending I/O có thể vẫn chạy; không reuse buffer |
+| Negative file offset | `IllegalArgumentException` | Validate `>=0` |
+| Read-only destination buffer | `IllegalArgumentException` | Use a writable buffer for read |
+| Write called on `READ`-only channel | `NonWritableChannelException` | Open with proper mode and permissions |
+| Read called on `WRITE`-only channel | `NonReadableChannelException` | Open with proper mode |
+| Channel already closed | `ClosedChannelException` or stage-dependent failure | Manage lifecycle |
+| Closed while I/O pending | `AsynchronousCloseException` when pending operation fails | Do not assume full success |
+| I/O error in Future | `ExecutionException` with cause | Classify cause |
+| Interrupted while waiting | `InterruptedException` | Restore interrupt flag when exiting per policy |
+| Timed get expired | `TimeoutException` | Pending I/O may still run; do not reuse buffer |
 | Handler failure | `CompletionHandler.failed` | Complete workflow exceptionally |
-| `n==0` liên tiếp | Không có byte tiến triển | Bounded retry/backoff/deadline |
-| Read `-1` trước N | EOF/truncated record | Báo thiếu dữ liệu |
-| Filesystem không hỗ trợ async channel | `UnsupportedOperationException` khi open | Kiểm tra provider hoặc fallback |
-| File bị sửa/truncate đồng thời | Kết quả size/EOF thay đổi | Xác định snapshot/consistency policy |
-| Nhiều writers cùng vùng | Ghi đè, dữ liệu không xác định về ordering | Serialize/partition offsets |
-| Write beyond EOF | File lớn lên; bytes trong khoảng gap không được chỉ định | Khởi tạo các vùng cần thiết |
+| Consecutive `n==0` | Zero-byte progress | Bounded retry/backoff/deadline |
+| Read `-1` before N | EOF / truncated record | Report insufficient data |
+| Filesystem lacks async channel support | `UnsupportedOperationException` on open | Check provider or fallback |
+| File modified/truncated concurrently | Changing size/EOF results | Define snapshot/consistency policy |
+| Multiple writers on same region | Overwrites, nondeterministic ordering | Serialize / partition offsets |
+| Write beyond EOF | File grows; gap bytes unspecified | Initialize needed regions |
 
-### 24.1. Error handling với Future
+### 24.1. Error handling with Future
 
 ```java
 try {
     int n = future.get();
-    // Chỉ quyết định thành công sau khi xét n.
+    // Decide success only after inspecting n.
 } catch (ExecutionException e) {
     Throwable cause = e.getCause();
-    // Báo nguyên nhân I/O, không giả lập n=0.
+    // Report I/O cause, do not fake n=0.
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Thoát theo cancellation policy.
+    // Exit according to cancellation policy.
 }
 ```
 
-Đây là mảnh minh họa, cần `future` là `Future<Integer>` và imports tương ứng. Nếu dùng timed get, thêm `TimeoutException` với chính sách rõ.
+This is an illustrative snippet requiring `future` to be `Future<Integer>` and matching imports. If using timed `get`, add `TimeoutException` with an explicit policy.
 
-### 24.2. CompletionHandler.failed là đường lỗi bắt buộc
+### 24.2. CompletionHandler.failed is a mandatory error path
 
-Không chỉ log lỗi rồi vẫn hoàn tất `CompletableFuture` với success. Caller cần biết workflow chưa ghi đủ dữ liệu và liệu destination có chứa một phần bytes hay không.
+Do not merely log an error and still complete the `CompletableFuture` with success. The caller needs to know the workflow did not finish writing all data and whether the destination may contain partial bytes.
 
-### 24.3. Mốc thời gian kết quả không chứng minh durability
+### 24.3. Completion timing does not prove durability
 
-`Future.get` thành công chứng minh operation hoàn tất theo tầng API, **không tự bảo đảm dữ liệu đã trở thành transaction atomic/durable ở mọi thiết bị**. `AsynchronousFileChannel.force(metaData)` có semantics đẩy thay đổi ra storage theo khả năng provider, nhưng không biến nhiều writes thành một transaction duy nhất. Nếu cần integrity và publish an toàn, thiết kế temp file, verify, fsync/force và move theo contract của filesystem.
+`Future.get` succeeding proves the operation completed at the API level; it **does not automatically guarantee data became an atomic/durable transaction on every device**. `AsynchronousFileChannel.force(metaData)` has semantics to push changes to storage per provider capability, yet does not turn multiple writes into a single transaction. When integrity and safe publishing are needed, design temp files, verification, fsync/force, and filesystem-contract moves.
 
-## 25. Những lỗi sai phổ biến
+## 25. Common Mistakes
 
-1. **Gọi `write` một lần rồi báo full success.** Phải lặp đến `!hasRemaining`.
-2. **Gọi `read` một lần rồi parse buffer như đã đầy.** Phải dùng `n`/limit hoặc đọc đúng N.
-3. **Cộng fileOffset theo buffer.capacity().** Phải cộng `n` thực tế.
-4. **Tự cập nhật buffer.position thêm n.** Channel đã cập nhật sau completion.
-5. **Flip một buffer vừa wrap chưa put.** Có thể khiến remaining=0.
-6. **Clear trong khi còn bytes chưa gửi.** Mất dữ liệu.
-7. **Dùng `buffer.array()` để lấy toàn bộ capacity.** Có thể chứa bytes cũ; direct buffer có thể không có array.
-8. **Coi `n==0` là EOF.** EOF của read là `-1`.
-9. **Coi `-1` là kết quả ghi hợp lệ.** Write không dùng EOF sentinel.
-10. **Reuse buffer trước khi Future/handler hoàn tất.** Race/hỏng dữ liệu.
-11. **Coi timeout là cancellation thành công.** Pending I/O có thể vẫn chạy.
-12. **Dùng một ByteBuffer cho hai pending I/Os.** Buffer không an toàn cho trường hợp này.
-13. **Ghi hai buffers khác nhau vào cùng offset khi không muốn overwrite.** Completion order không được bảo đảm.
-14. **Dùng `String.length` để cập nhật file offset.** Offset tính theo bytes.
-15. **Decode từng chunk UTF-8 độc lập.** Có thể cắt giữa multi-byte character.
-16. **Coi một read EOF là file sẽ không bao giờ có bytes mới.** Writer có thể append.
-17. **Ghi qua EOF rồi mong gap tự bằng zero.** Nội dung gap không được chỉ định theo API.
-18. **Chỉ xử lý callback completed, bỏ failed.** Workflow có thể treo/báo sai.
-19. **Đóng channel ngay sau initiate handler.** Pending I/O có thể thất bại.
-20. **Cho rằng async luôn nhanh hơn sync.** Benchmark workload và provider thực.
-21. **Không giới hạn buffers/operations pending.** Nguy cơ áp lực memory, file descriptors và executor queue.
-22. **Không kiểm soát file được mở/ghi.** Dùng temp files và options phù hợp; tránh truncate dữ liệu người dùng.
+1. **Calling `write` once and reporting full success.** Must loop until `!hasRemaining`.
+2. **Calling `read` once and parsing the buffer as full.** Must use `n`/limit or read exact N.
+3. **Advancing `fileOffset` by `buffer.capacity()`.** Must advance by actual `n`.
+4. **Manually advancing `buffer.position` by `n`.** The channel already updates it upon completion.
+5. **Flipping a newly wrapped buffer with no `put`.** Can cause `remaining=0`.
+6. **Calling `clear` while unwritten bytes remain.** Loses data.
+7. **Using `buffer.array()` to grab the full capacity.** May include stale bytes; direct buffers may lack a backing array.
+8. **Treating `n==0` as EOF.** Read EOF is `-1`.
+9. **Treating `-1` as a valid write result.** Write does not use an EOF sentinel.
+10. **Reusing a buffer before Future/handler completes.** Data race / corruption.
+11. **Treating timeout as successful cancellation.** Pending I/O may still be running.
+12. **Using one ByteBuffer for two pending I/Os.** Buffer is unsafe for this.
+13. **Writing two different buffers to the same offset without intending to overwrite.** Completion order is not guaranteed.
+14. **Using `String.length` to advance file offsets.** Offsets are counted in bytes.
+15. **Decoding each UTF-8 chunk independently.** Can split mid-multi-byte character.
+16. **Assuming a read EOF means the file can never receive new bytes.** Writers can append.
+17. **Writing past EOF and expecting the gap to be zero-filled.** Gap contents are unspecified by the API.
+18. **Handling only callback `completed` and ignoring `failed`.** Workflow can hang or misreport.
+19. **Closing the channel immediately after initiating a handler.** Pending I/O may fail.
+20. **Assuming async is always faster than sync.** Benchmark actual workloads and providers.
+21. **Leaving pending buffers/operations unbounded.** Risk of memory, file descriptor, and executor queue pressure.
+22. **Not validating files opened/written.** Use temp files and proper options; avoid truncating user data.
 
-## 26. Ma trận kiểm thử
+## 26. Test Matrix
 
-| Tình huống | Mong đợi đúng | Không nên hardcode |
+| Scenario | Expected Behavior | Do Not Hardcode |
 | --- | --- | --- |
-| ByteBuffer allocate5 | pos0 limit5 capacity5 | Nội dung array đã là dữ liệu file |
-| Put/flip/get/compact | Giữ phần chưa tiêu thụ | Compact tự ghi ra file |
-| Forced two-phase write 3+7 | File `ABCDEFGHIJ` 10 byte | Provider tự sinh partial write đúng 3+7 |
-| Read file9 bằng buffer4 | Tổng byte9, EOF, nội dung khớp | Số bytes từng read luôn 4 |
-| Read file3 vào buffer5 | Got3, EOF before full | Tự padding thêm 2 byte |
-| Empty-buffer read | Có thể 0, không phải EOF | 0 tương đương -1 |
-| Read at offset=size | -1 với destination còn chỗ | File không có thể append thêm |
-| Handler write | Tổng 12 byte, buffer drained | Chỉ một callback luôn đủ |
-| Positional write offset2 | `ABxyE`, size5 | FileOffset tự nối sau lần đầu |
-| Copy file20 | bytesRead=20,bytesWritten=20 | File nguồn không đổi trong production |
-| Negative read position | Bị từ chối | Offset âm được sửa thành 0 |
-| Read into read-only buffer | Bị từ chối | Read-only buffer không thể làm write source |
-| Write into READ-only channel | Bị từ chối | Channel tự nâng quyền WRITE |
-| UTF-8 buffer3 | Byte count8, round-trip true | String.length==byte count |
-| Concurrent writes | Buffers và regions độc lập khi cần | Completion theo thứ tự submit |
-| Timeout | Caller chưa nhận kết quả đúng hạn | Pending operation chắc chắn bị hủy |
-| I/O error | Failure propagate | Tự nhận n=0 rồi bỏ qua |
-| Partial destination | Cần cleanup/publish policy | Write failure tự rollback |
-| Provider support | API behavior theo hợp đồng | OS nào cũng trả cùng progress count |
+| ByteBuffer allocate(5) | pos 0 limit 5 capacity 5 | Backing array already contains file data |
+| Put/flip/get/compact | Preserves unconsumed portion | Compact automatically writes to file |
+| Forced two-phase write 3+7 | 10-byte file `ABCDEFGHIJ` | Provider naturally producing exact 3+7 partial writes |
+| Read 9-byte file with 4-byte buffer | Total 9 bytes, EOF, matching contents | Each read always returns 4 bytes |
+| Read 3-byte file into 5-byte buffer | Got 3, EOF before full | Automatically zero-padding 2 bytes |
+| Empty-buffer read | May return 0, not EOF | 0 equivalent to -1 |
+| Read at offset=size | `-1` when destination has remaining space | File cannot be appended to later |
+| Handler write | Total 12 bytes, buffer drained | A single callback is always enough |
+| Positional write offset 2 | `ABxyE`, size 5 | FileOffset auto-advancing after first write |
+| Copy 20-byte file | bytesRead=20, bytesWritten=20 | Source file never changes in production |
+| Negative read position | Rejected | Negative offset coerced to 0 |
+| Read into read-only buffer | Rejected | Read-only buffer cannot be write source |
+| Write into READ-only channel | Rejected | Channel auto-upgrading to WRITE |
+| UTF-8 buffer(3) | Byte count 8, round-trip true | `String.length == byte count` |
+| Concurrent writes | Independent buffers and regions as needed | Completion in submission order |
+| Timeout | Caller did not receive result by deadline | Pending operation definitely cancelled |
+| I/O error | Failure propagates | Faking n=0 and ignoring |
+| Partial destination | Needs cleanup/publish policy | Write failure auto-rolling back |
+| Provider support | API behavior per contract | Every OS returning the same progress count |
 
-Các chương trình dùng byte ASCII hoặc Unicode cố định, không in tên temp file và đợi completion trước khi quan sát. Do đó stdout ghi trong bài đã được kiểm thử trên JDK/Windows; **không đưa ra bảo đảm về thời gian, số lần partial operations hoặc throughput trên mọi provider**.
+Programs use fixed ASCII or Unicode bytes, avoid printing temp filenames, and wait for completion before observing state. Thus, stdout shown here was verified on JDK/Windows; **no guarantee is made regarding timing, partial operation counts, or throughput across all providers**.
 
-## 27. Bài tập và hướng giải
+## 27. Exercises and Solutions
 
-**Bài 1.** Buffer capacity10, put6, flip, get2, compact: pos/limit sau từng bước? **Đáp án:** sau put (6,10), flip (0,6), get2 (2,6), compact (4,10).
+**Exercise 1.** Buffer capacity 10, put 6, flip, get 2, compact: pos/limit after each step? **Answer:** after put (6,10), flip (0,6), get 2 (2,6), compact (4,10).
 
-**Bài 2.** Buffer wrap `"hello"` có cần flip ngay trước write? **Không:** wrap đã sẵn để lấy bytes. Allocate+put thì phải flip.
+**Exercise 2.** Does a buffer wrapping `"hello"` need flipping right before write? **No:** wrap is already ready for reading bytes out. Allocate+put does require flip.
 
-**Bài 3.** File offset=100, một write chuyển 3 byte. Offset kế tiếp? **103**, không cộng capacity.
+**Exercise 3.** File offset=100, one write transfers 3 bytes. Next offset? **103**, do not add capacity.
 
-**Bài 4.** Một write buffer 6 byte trả lần lượt 2,1,3: cần mấy lần? **3**, cộng đúng n và dừng khi remaining0.
+**Exercise 4.** Writing a 6-byte buffer returns 2, 1, 3 successively: how many calls needed? **3**, adding actual `n` and stopping when `remaining == 0`.
 
-**Bài 5.** Muốn đọc chính xác 7 byte, reads trả 3,2,2: có clear buffer giữa ba reads không? **Không**, đang lấp đầy cùng destination.
+**Exercise 5.** Want to read exactly 7 bytes; reads return 3, 2, 2: do you clear the buffer between the three reads? **No**, we are filling the same destination buffer.
 
-**Bài 6.** File chỉ còn3 byte nhưng record cần5, kết quả tiếp theo -1: trả gì? **Truncated record/EOF**, không báo full success.
+**Exercise 6.** File has only 3 bytes left while record needs 5; next result is `-1`: what to return? **Truncated record/EOF**, do not report full success.
 
-**Bài 7.** Buffer remaining0, read trả0: có phải EOF? **Không**, read EOF sentinel là -1.
+**Exercise 7.** Buffer remaining 0, read returns 0: is that EOF? **No**, read EOF sentinel is `-1`.
 
-**Bài 8.** Vì sao hai writes cùng offset0 có thể overwrite? **Không có current file position tự tiến**.
+**Exercise 8.** Why can two writes at offset 0 overwrite each other? **No auto-advancing current file position**.
 
-**Bài 9.** Timeout trong `Future.get`: có được clear buffer ngay? **Không**, operation có thể vẫn pending.
+**Exercise 9.** Timeout in `Future.get`: may you clear the buffer immediately? **No**, the operation may still be pending.
 
-**Bài 10.** Handler phải làm gì khi kết quả n=3 nhưng buffer còn5 byte? **Tăng offset +3 và khởi tạo write tiếp** sau completion trước; xử lý failed rõ.
+**Exercise 10.** What must the handler do when result `n=3` yet 5 bytes remain in the buffer? **Advance offset +3 and initiate the next write** after prior completion; handle `failed` explicitly.
 
-**Bài 11.** Hai concurrent reads cùng dùng một ByteBuffer có an toàn không? **Không**, dù channel thread-safe.
+**Exercise 11.** Are two concurrent reads sharing one ByteBuffer safe? **No**, even though the channel is thread-safe.
 
-**Bài 12.** Hai buffers riêng nhưng cùng file region có an toàn không? **Không bảo đảm nội dung cuối** nếu ordering không được điều phối.
+**Exercise 12.** Are two separate buffers writing the same file region safe? **Final content is not guaranteed** unless ordering is coordinated.
 
-**Bài 13.** Trong copy, khi một write chỉ chuyển 2 byte từ block4, được clear để read block kế chưa? **Không**, phải ghi hai byte còn lại trước.
+**Exercise 13.** During copy, when a write transfers only 2 bytes of a 4-byte block, can you clear to read the next block? **No**, you must write the remaining two bytes first.
 
-**Bài 14.** Buffer chứa `ABCDE` đã tiêu thụ `AB`, muốn thêm `FG` mà giữ `CDE`: dùng gì? **compact**.
+**Exercise 14.** Buffer holds `ABCDE`, `AB` has been consumed, want to append `FG` while keeping `CDE`: what to call? **compact**.
 
-**Bài 15.** Tại sao không decode từng chunk UTF-8 độc lập? **Ký tự đa byte có thể bị chia qua hai chunks**.
+**Exercise 15.** Why not decode each UTF-8 chunk independently? **Multi-byte characters can be split across two chunks**.
 
-**Bài 16.** String.length có phải file offset byte count? **Không**.
+**Exercise 16.** Is `String.length` the file offset byte count? **No**.
 
-**Bài 17.** `read(dst,-1L)`? **IllegalArgumentException**.
+**Exercise 17.** `read(dst,-1L)`? **`IllegalArgumentException`**.
 
-**Bài 18.** `asReadOnlyBuffer` có dùng làm đích read? **Không**. Có thể làm nguồn write? **Có** vì operation lấy bytes từ buffer.
+**Exercise 18.** Can `asReadOnlyBuffer` be used as a read destination? **No**. Can it be a write source? **Yes**, because the operation reads bytes from the buffer.
 
-**Bài 19.** Ghi vào offset lớn hơn EOF, gap được bảo đảm toàn zero? **Không**.
+**Exercise 19.** Writing at an offset past EOF, is the gap guaranteed to be all zeros? **No**.
 
-**Bài 20.** EOF của file log có writer append có phải kết thúc vĩnh viễn? **Không**, cần tail/publish policy.
+**Exercise 20.** Is EOF on a log file with an appending writer a permanent end? **No**, a tail/publish policy is required.
 
-**Bài 21.** Future write success có phải atomic durable transaction? **Không**.
+**Exercise 21.** Is Future write success an atomic durable transaction? **No**.
 
-**Bài 22.** Tại sao không dùng luôn direct buffer cho mọi file? **Chi phí/lifecycle/performance phụ thuộc workload**, cần benchmark.
+**Exercise 22.** Why not always use direct buffers for every file? **Allocation cost/lifecycle/performance depend on workload**; benchmark first.
 
-**Bài 23.** Timeout5 giây cho mỗi operation có giới hạn cả 100-operation copy trong5 giây không? **Không**.
+**Exercise 23.** Does a 5-second timeout per operation cap an entire 100-operation copy at 5 seconds? **No**.
 
-**Bài 24.** Hai operations outstanding ghi cùng vùng, chỉ một buffer? Cần gì? **Độc lập buffers và offset region, điều phối order**, không tự tin vào thread safety của channel.
+**Exercise 24.** Two outstanding operations write to the same region with only one buffer? What is needed? **Independent buffers and offset regions, plus order coordination**, rather than relying on channel thread safety.
 
-**Bài 25.** Lập test mô phỏng provider trả n=2,1,3 cho buffer6. **Đáp án định hướng:** tách logic cập nhật offset/remaining, dùng fake adapter và assert tổng6, không phụ thuộc OS phát sinh partial write thật.
+**Exercise 25.** Write a test simulating a provider returning `n=2,1,3` for a 6-byte buffer. **Suggested solution:** extract offset/remaining update logic, use a fake adapter, and assert total 6 without relying on the OS producing real partial writes.
 
-## 28. Checklist sử dụng trong dự án
+## 28. Project Usage Checklist
 
-- [ ] Xác định rõ số bytes cần đọc: tới EOF hay đúng N.
-- [ ] File offset là `long`, luôn không âm.
-- [ ] Buffer position/limit là `int`, không lấy capacity thay n.
-- [ ] `read` nhận riêng `n>0`, `n==0`, `n==-1`.
-- [ ] `write` kết thúc chỉ khi `!src.hasRemaining()`.
-- [ ] File offset tăng đúng số byte thực tế từng operation.
-- [ ] Không tự tăng buffer.position sau khi operation hoàn tất.
-- [ ] Không clear/flip buffer sai thời điểm.
-- [ ] Buffer được flip trước khi tiêu thụ bytes đã read.
-- [ ] Khi còn bytes chưa tiêu thụ, cân nhắc compact.
-- [ ] Không dùng buffer đang pending I/O cho operation khác.
-- [ ] Không reuse buffer ngay khi timed get timeout.
-- [ ] Không block nặng trong completion handler.
-- [ ] Thực hiện cả completed và failed.
-- [ ] Xử lý ExecutionException/InterruptedException/TimeoutException.
-- [ ] Ghi/đọc đồng thời phải có buffer và offset ownership riêng.
-- [ ] Không coi completion order theo thứ tự initiate.
-- [ ] Không coi EOF hiện tại là không thể append thêm.
-- [ ] Không decode UTF-8 mỗi block nếu ký tự có thể bị chia.
-- [ ] Không dùng String.length làm byte count.
-- [ ] Giới hạn memory, retries, concurrency và queue.
-- [ ] Xử lý file đích partial nếu write thất bại.
-- [ ] Cân nhắc snapshot, integrity, force và publish khi cần.
-- [ ] Không ghi đè file thật để chạy ví dụ.
-- [ ] Kiểm chứng trên provider/hệ điều hành sẽ triển khai thực tế.
-- [ ] Giữ kiến thức API hiện hành; tiện ích `Files.writeString`/`readString` có từ Java 11, `CompletableFuture` từ Java 8, anonymous diamond từ Java 9, còn `AsynchronousFileChannel`/`ByteBuffer` APIs cốt lõi từ Java 7.
+- [ ] Clearly define bytes to read: until EOF or exact N.
+- [ ] File offset is `long`, always non-negative.
+- [ ] Buffer position/limit are `int`; do not substitute capacity for `n`.
+- [ ] `read` distinguishes `n>0`, `n==0`, and `n==-1`.
+- [ ] `write` finishes only when `!src.hasRemaining()`.
+- [ ] File offset advances by actual bytes transferred per operation.
+- [ ] Do not manually advance `buffer.position` after operation completion.
+- [ ] Do not clear/flip the buffer at the wrong time.
+- [ ] Flip the buffer before consuming read bytes.
+- [ ] When unconsumed bytes remain, consider `compact`.
+- [ ] Do not use a buffer with pending I/O for another operation.
+- [ ] Do not reuse a buffer immediately upon timed `get` timeout.
+- [ ] Do not block heavily inside a completion handler.
+- [ ] Implement both `completed` and `failed`.
+- [ ] Handle `ExecutionException`/`InterruptedException`/`TimeoutException`.
+- [ ] Concurrent reads/writes must have separate buffer and offset ownership.
+- [ ] Do not assume completion order matches initiation order.
+- [ ] Do not treat current EOF as preventing future appends.
+- [ ] Do not decode UTF-8 per block if characters may be split.
+- [ ] Do not use `String.length` as a byte count.
+- [ ] Bound memory, retries, concurrency, and queues.
+- [ ] Handle partial destination files if a write fails.
+- [ ] Consider snapshots, integrity, `force`, and publishing when needed.
+- [ ] Do not overwrite real files to run examples.
+- [ ] Verify on the actual target provider/operating system.
+- [ ] Keep API knowledge current; `Files.writeString`/`readString` are from Java 11, `CompletableFuture` from Java 8, anonymous diamond from Java 9, while core `AsynchronousFileChannel`/`ByteBuffer` APIs are from Java 7.
 
-## 29. Tài liệu chính thức
+## 29. Official Documentation
 
 - [Java SE 17 — `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): explicit position, partial reads/writes, Future/handler, buffer concurrency, close, force.
 - [Java SE 17 — `AsynchronousByteChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/AsynchronousByteChannel.html): read/write buffer remaining, zero-progress, EOF semantics.
-- [Java SE 17 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): buffer byte storage, allocate/wrap/direct, get/put.
+- [Java SE 17 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html): byte buffer storage, allocate/wrap/direct, get/put.
 - [Java SE 17 — `Buffer`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/Buffer.html): position, limit, capacity, flip/clear/compact.
 - [Java SE 17 — `CompletionHandler`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/CompletionHandler.html): completed/failed.
 - [Java SE 17 — `Future`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): waiting, cancellation, timeout.
-- [Java SE 17 — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetDecoder.html): xử lý ký tự đa byte qua boundaries.
-- [Java SE 17 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): các chế độ mở tệp.
-- [Java SE 17 — `FileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): đối chiếu position của channel đồng bộ.
+- [Java SE 17 — `CharsetDecoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetDecoder.html): handling multi-byte characters across boundaries.
+- [Java SE 17 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): file open modes.
+- [Java SE 17 — `FileChannel`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): contrasting synchronous channel position.
 
-**Kết luận:** Với `AsynchronousFileChannel`, **một I/O hoàn tất không đảm bảo buffer đã được đọc/ghi hết**. Hãy xử lý `n` thực tế, tăng explicit file offset theo n, để chính buffer quản lý position, dùng `flip/clear/compact` đúng chỗ, đọc đến EOF hoặc đúng N theo yêu cầu và ghi lặp tới khi `!hasRemaining`. Khi I/O còn pending, không sửa/recycle buffer; khi xử lý song song, phải điều phối offsets/ownership và errors. Đó là nền tảng tránh mất dữ liệu và ghi đè trong các luồng file I/O bất đồng bộ trên Java hiện đại.
+**Conclusion:** With `AsynchronousFileChannel`, **a completed I/O does not guarantee the buffer was fully read/written**. Handle actual `n`, advance the explicit file offset by `n`, let the buffer manage its own position, call `flip/clear/compact` in the right places, read until EOF or exact N as required, and loop writes until `!hasRemaining`. While I/O is pending, never mutate/recycle the buffer; when processing concurrently, coordinate offsets/ownership and errors. That is the foundation for preventing data loss and overwrites in asynchronous file I/O flows in modern Java.

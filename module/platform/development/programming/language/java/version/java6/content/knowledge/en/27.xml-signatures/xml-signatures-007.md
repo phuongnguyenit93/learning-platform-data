@@ -1,102 +1,102 @@
-# Lựa chọn thuật toán được chấp nhận trên JDK hiện đại cho chữ ký XML (Java 17+)
+# Selecting Acceptable Algorithms on Modern JDKs for XML Signatures (Java 17+)
 
-## 1. “Thuật toán được chấp nhận” nghĩa là gì?
+## 1. What Does "Acceptable Algorithm" Mean?
 
-Khi ứng dụng ký hoặc xác minh một tài liệu XML, vấn đề không chỉ là chọn `SHA-256` hay kiểm tra xem Java có class `SignatureMethod` hay không. Một bộ thuật toán phù hợp phải đồng thời thỏa:
+When an application signs or verifies an XML document, the issue is not merely picking `SHA-256` or checking whether Java has a `SignatureMethod` class. A suitable algorithm suite must simultaneously satisfy:
 
-1. **Độ an toàn mật mã:** thuật toán ký, digest, khóa và tham số đủ mạnh cho thời hạn bảo vệ dữ liệu.
-2. **Khả năng của runtime:** JDK version và Java Cryptography Architecture (JCA) provider thực sự triển khai chúng.
-3. **XML Signature specification:** thuật toán có **URI chuẩn** và được `XMLSignatureFactory` hỗ trợ cho `SignatureMethod`/`DigestMethod`/`CanonicalizationMethod`/`Transform`.
-4. **Chính sách xác minh:** các thuật toán không bị `secureValidation` và `jdk.xml.dsig.secureValidationPolicy` hoặc cấu hình tổ chức chặn.
-5. **Tương tác hệ thống:** đối tác, gateway, HSM, trust service và tài liệu profile chữ ký sử dụng đúng thuật toán, biến thể và cách biểu diễn.
-6. **Độ tin cậy của khóa ký:** public key/certificate dùng xác minh được **tin cậy theo nguồn ngoài**; không lấy một khóa tùy ý do chính XML tự khai để làm bằng chứng danh tính.
-7. **Đối tượng được bảo vệ:** chính dữ liệu nghiệp vụ mà ứng dụng xử lý nằm trong các `Reference` đã xác minh, tránh signature wrapping và chọn nhầm node.
+1. **Cryptographic strength:** signing, digest, key, and parameter choices are strong enough for the required data protection lifetime.
+2. **Runtime capability:** the JDK version and Java Cryptography Architecture (JCA) provider actually implement them.
+3. **XML Signature specification:** the algorithms have **standard URIs** supported by `XMLSignatureFactory` for `SignatureMethod`/`DigestMethod`/`CanonicalizationMethod`/`Transform`.
+4. **Verification policy:** the algorithms are not blocked by `secureValidation` and `jdk.xml.dsig.secureValidationPolicy` or organizational config.
+5. **System interoperability:** partners, gateways, HSMs, trust services, and signature profile specs use the exact same algorithms, variants, and encodings.
+6. **Signing key trust:** the verifying public key/certificate is **trusted via an external source**; never take an arbitrary key declared in the XML itself as proof of identity.
+7. **Protected target:** the exact business data processed by the application resides inside the verified `Reference` elements, preventing signature wrapping and wrong-node selection.
 
-Vì thế có ba câu hỏi khác nhau:
+Thus there are three distinct questions:
 
-- **JDK có hằng số thuật toán?** Ví dụ `SignatureMethod.RSA_SHA256` là URI được API công bố.
-- **Provider có dùng được?** `XMLSignatureFactory.newSignatureMethod(...)` có thể thành công, nhưng việc ký/xác minh còn cần key type, JCA provider và tham số thích hợp.
-- **Ứng dụng có nên cho phép?** Chỉ những thuật toán trong **allowlist chính sách hiện hành** mới được ký/xác minh, kể cả khi provider còn hỗ trợ giải mã một thuật toán cũ.
+- **Does the JDK define the algorithm constant?** E.g., `SignatureMethod.RSA_SHA256` is an API-published URI.
+- **Can the provider execute it?** `XMLSignatureFactory.newSignatureMethod(...)` may succeed, yet actual signing/verification still requires the matching key type, JCA provider, and parameters.
+- **Should the application permit it?** Only algorithms on the **current policy allowlist** may sign/verify, even if a provider still supports decoding an older algorithm.
 
-**Mặc định khuyến nghị để bắt đầu với Java 17+:** một hệ thống XMLDSig mới có thể dùng **RSA-SHA256** với RSA ≥ 2048 bit (thường chọn RSA-3072 nếu phù hợp kế hoạch vòng đời khóa), **ECDSA-SHA256** với đường cong NIST P-256 (`secp256r1`), hoặc **RSA-PSS/SHA-256** khi các bên xác nhận khả năng tương tác. Digest của các `Reference` thường dùng **SHA-256**; mức mạnh hơn có thể dùng SHA-384/SHA-512 theo profile. Đối với JDK 21+, có thể cân nhắc **Ed25519** nếu mọi bên hỗ trợ XMLDSig EdDSA. Đây là lựa chọn kỹ thuật phổ biến, **không phải danh sách “được phép ở mọi cơ quan/quốc gia/chế độ FIPS”**.
+**Recommended starting defaults for Java 17+:** a new XMLDSig system can use **RSA-SHA256** with RSA ≥ 2048 bits (often choosing RSA-3072 to match key lifecycle plans), **ECDSA-SHA256** on NIST curve P-256 (`secp256r1`), or **RSA-PSS/SHA-256** once all parties confirm interoperability. `Reference` digests typically use **SHA-256**; stronger tiers can use SHA-384/SHA-512 per profile. For JDK 21+, **Ed25519** can be considered if all parties support XMLDSig EdDSA. These are common technical choices, **not an "approved across every agency/country/FIPS mode" list**.
 
-**Không phát hành chữ ký XML mới bằng SHA-1 hoặc MD5.** Các thuật toán ấy không đáp ứng chính sách bảo mật hiện đại cho chữ ký mới; JDK secure-validation mode cũng có các hạn chế đối với XML signatures chứa SHA-1/MD5. `SignatureMethod.RSA_SHA1` tồn tại trong API vì lý do khả năng nhận diện tài liệu cũ, **không** có nghĩa đây là lựa chọn được khuyến nghị.
+**Do not issue new XML signatures using SHA-1 or MD5.** Those algorithms do not satisfy modern security policies for new signatures; JDK secure-validation mode also imposes restrictions on XML signatures containing SHA-1/MD5. `SignatureMethod.RSA_SHA1` remains in the API for recognizing legacy documents, which **does not** make it a recommended option.
 
-Bài này dùng `java.xml.crypto` và `java.xml` của Java 17+; không yêu cầu thư viện XML signature legacy. Khi tổ chức có policy riêng hoặc hệ thống ký số chuyên ngành, chính **policy đã được phê duyệt**, chứng thư, key usage và yêu cầu tuân thủ mới quyết định lựa chọn cuối cùng.
+This lesson uses `java.xml.crypto` and `java.xml` from Java 17+; no legacy XML signature library is needed. Where an organization has its own policy or specialized digital signing system, the **approved policy**, certificates, key usage, and compliance mandates determine the final choice.
 
-## 2. Bốn tầng thuật toán trong một XML Signature
+## 2. Four Algorithm Layers in an XML Signature
 
-Một XML digital signature có nhiều thành phần mật mã/XML xử lý, không phải “một thuật toán”:
+An XML digital signature has multiple cryptographic/XML processing components, not "one algorithm":
 
 ```text
          XML document / signed objects
                     |
-          Reference URI (chỉ dữ liệu nào)
+          Reference URI (which data)
                     |
          Transforms (enveloped, C14N...)
                     |
           DigestMethod: SHA-256
                     |
-          DigestValue trong Reference
+          DigestValue in Reference
                     |
-     SignedInfo chứa các Reference và metadata
+     SignedInfo containing References and metadata
                     |
- CanonicalizationMethod của SignedInfo: Exclusive C14N
+ CanonicalizationMethod of SignedInfo: Exclusive C14N
                     |
  SignatureMethod: RSA-SHA256 / RSA-PSS / ECDSA-SHA256
                     |
-             Private key ký
+             Private key signs
                     |
             SignatureValue
                     |
-       Xác minh bằng public key đáng tin
+       Verify with trusted public key
 ```
 
-| Phần tử XMLDSig | Java API | Nhiệm vụ | Chọn theo cái gì? |
+| XMLDSig Element | Java API | Responsibility | Chosen Based On |
 | --- | --- | --- | --- |
-| `Reference URI` | `XMLSignatureFactory.newReference` | Chỉ tài nguyên hoặc node-set nào được digest. | Cố định nội dung mục tiêu, same-document references, xác thực ID/URI. |
-| `Transforms` | `Transform`, `TransformService` | Biến đổi tập dữ liệu trước khi digest. | Chỉ dùng các transforms cần thiết, theo allowlist. |
-| `DigestMethod` | `DigestMethod.SHA256` | Hash **nội dung Reference sau transforms**. | SHA-256/384/512 theo yêu cầu. |
-| `CanonicalizationMethod` | `CanonicalizationMethod.EXCLUSIVE` | Chuẩn hóa `SignedInfo` thành bytes để ký. | C14N tương thích hai bên và đúng namespace semantics. |
-| `SignatureMethod` | `SignatureMethod.RSA_SHA256` | Ký bytes của SignedInfo đã canonicalize. | Thuật toán khóa công khai/HMAC, độ mạnh, provider và peer. |
-| `KeyInfo` | `KeyInfoFactory`, `X509Data`, `KeyValue` | Chứa gợi ý nhận dạng/khóa để verify. | Không tự hình thành trust; xác minh qua truststore/PKI policy. |
+| `Reference URI` | `XMLSignatureFactory.newReference` | Specifies which resource or node-set to digest. | Pinning target content, same-document references, ID/URI validation. |
+| `Transforms` | `Transform`, `TransformService` | Transforms the data set before digesting. | Using only necessary transforms per allowlist. |
+| `DigestMethod` | `DigestMethod.SHA256` | Hashes **Reference content after transforms**. | SHA-256/384/512 per requirements. |
+| `CanonicalizationMethod` | `CanonicalizationMethod.EXCLUSIVE` | Normalizes `SignedInfo` into bytes for signing. | Interoperable C14N with proper namespace semantics. |
+| `SignatureMethod` | `SignatureMethod.RSA_SHA256` | Signs canonicalized SignedInfo bytes. | Public-key/HMAC algorithm, strength, provider, and peer support. |
+| `KeyInfo` | `KeyInfoFactory`, `X509Data`, `KeyValue` | Carries identification/key hints for verification. | Does not establish trust alone; verify via truststore/PKI policy. |
 
-**DigestMethod khác SignatureMethod:**
-- `DigestMethod.SHA256` không cung cấp chữ ký số: bất cứ ai cũng tính SHA-256 của dữ liệu.
-- `SignatureMethod.RSA_SHA256` xác thực `SignedInfo` bằng private RSA key và thuật toán ký phù hợp.
-- Khi tài liệu bị sửa, digest của `Reference` không khớp; khi `SignedInfo` hoặc signature bị sửa, kiểm tra chữ ký không khớp.
-- **Một `XMLSignature.validate(...)` trả true vẫn chưa chứng minh người ký được cấp phép hoặc dữ liệu nghiệp vụ chính xác đã được ký.** Cần thêm trust và signed-object selection.
+**DigestMethod differs from SignatureMethod:**
+- `DigestMethod.SHA256` does not provide a digital signature: anyone can compute SHA-256 over data.
+- `SignatureMethod.RSA_SHA256` authenticates `SignedInfo` using an RSA private key and corresponding signing algorithm.
+- When the document is altered, the `Reference` digest mismatches; when `SignedInfo` or the signature is altered, signature verification mismatches.
+- **`XMLSignature.validate(...)` returning true still does not prove the signer is authorized or the exact business data was signed.** Trust and signed-object selection are also required.
 
-**URI XMLDSig không đồng nhất với chuỗi JCA.** Ví dụ:
-- XMLDSig: `SignatureMethod.RSA_SHA256` chứa URI kiểu `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256`.
-- JCA: `Signature.getInstance("SHA256withRSA")` dùng tên thuật toán JCA.
-- XMLDSig provider ánh xạ URI sang JCA implementation phù hợp; code không lấy chuỗi `"SHA256withRSA"` làm `SignatureMethod` URI.
+**XMLDSig URIs are not identical to JCA strings.** For example:
+- XMLDSig: `SignatureMethod.RSA_SHA256` holds a URI like `http://www.w3.org/2001/04/xmldsig-more#rsa-sha256`.
+- JCA: `Signature.getInstance("SHA256withRSA")` uses a JCA algorithm name.
+- The XMLDSig provider maps the URI to the matching JCA implementation; code must not pass `"SHA256withRSA"` as a `SignatureMethod` URI.
 
-## 3. Các thuật toán ký nên cân nhắc trên JDK 17+
+## 3. Signing Algorithms to Consider on JDK 17+
 
-### 3.1. RSA-SHA256 — lựa chọn interoperable khi đối tác hỗ trợ
+### 3.1. RSA-SHA256 — Interoperable Option When Supported by Partners
 
 ```java
 SignatureMethod method = factory.newSignatureMethod(
         SignatureMethod.RSA_SHA256, null);
 ```
 
-Đây là **snippet** trong method; cần `XMLSignatureFactory factory` và import `javax.xml.crypto.dsig.SignatureMethod`. Được hỗ trợ trong Java 17+ qua XMLDSig chuẩn. Đây là RSA signature với SHA-256 (PKCS#1 v1.5 signature encoding theo URI XMLDSig), **không phải RSA encryption** và không dùng `Cipher`.
+This is an in-method **snippet**; it requires `XMLSignatureFactory factory` and importing `javax.xml.crypto.dsig.SignatureMethod`. Supported in Java 17+ via standard XMLDSig. This is an RSA signature with SHA-256 (PKCS#1 v1.5 signature encoding per XMLDSig URI), **not RSA encryption**, and does not use `Cipher`.
 
-Khuyến nghị:
-- Khóa RSA **ít nhất 2048 bit** cho công việc mới; nhiều hệ thống chọn **3072 bit** nếu muốn biên an toàn dài hơn hoặc policy yêu cầu.
-- Không dùng RSA-1024 dù một số JDK secure-validation default thresholds có thể chỉ từ chối khóa **nhỏ hơn 1024**. Ngưỡng của runtime không phải chuẩn thiết kế khóa mới.
-- Public key dùng xác minh phải đến từ nguồn trust độc lập. Chỉ thấy `KeyValue`/`X509Data` trong XML không đủ.
-- Đây là lựa chọn phổ biến nếu partner/enterprise PKI chưa hỗ trợ RSA-PSS hoặc EdDSA.
+Recommendations:
+- RSA keys of **at least 2048 bits** for new work; many systems pick **3072 bits** for a larger safety margin or policy compliance.
+- Never use RSA-1024 even if some JDK secure-validation default thresholds only reject keys **smaller than 1024**. Runtime minimums are not modern key design standards.
+- The verifying public key must come from an independent trust source. Merely seeing `KeyValue`/`X509Data` in XML is insufficient.
+- This is a common choice if partner/enterprise PKI does not yet support RSA-PSS or EdDSA.
 
-**Khi nào không nên chọn?** Nếu chính sách tổ chức yêu cầu RSA-PSS, curve-based signature, FIPS profile cụ thể hoặc giấy chứng nhận chuẩn chuyên ngành không chấp nhận PKCS#1 v1.5 cho chữ ký mới, phải theo policy đó. Không suy từ “được API hỗ trợ” thành “được chấp nhận theo mọi tiêu chuẩn”.
+**When should it not be chosen?** If organizational policy requires RSA-PSS, curve-based signatures, a specific FIPS profile, or industry certifications disallow PKCS#1 v1.5 for new signatures, follow that policy. Never infer from "supported by the API" to "accepted by all standards."
 
-### 3.2. RSA-PSS / SHA-256 — khuyến nghị khi profile cho phép
+### 3.2. RSA-PSS / SHA-256 — Recommended When Permitted by Profile
 
-Từ Java 17, XMLDSig JSR 105 có `SignatureMethod.RSA_PSS`. Javadoc quy định nếu tạo bằng `factory.newSignatureMethod(SignatureMethod.RSA_PSS, null)`, **tham số mặc định theo RFC 6931** gồm:
-- Digest SHA-256.
-- Mask Generation Function MGF1 với SHA-256.
-- Salt length 32 bytes.
+Starting in Java 17, XMLDSig JSR 105 includes `SignatureMethod.RSA_PSS`. The Javadoc specifies that if created with `factory.newSignatureMethod(SignatureMethod.RSA_PSS, null)`, **the RFC 6931 default parameters** are:
+- SHA-256 digest.
+- Mask Generation Function MGF1 with SHA-256.
+- 32-byte salt length.
 - Trailer field 1.
 
 ```java
@@ -104,119 +104,119 @@ SignatureMethod pssMethod =
         factory.newSignatureMethod(SignatureMethod.RSA_PSS, null);
 ```
 
-**Điểm cần kiểm tra:** RSA-PSS có nhiều cách xác định tham số/URI trong các XMLDSig profiles; đừng giả định chỉ vì bên kia nói “RSA-PSS” thì họ sẽ hiểu chính xác XML `SignatureMethod` này. Cần thống nhất **URI, digest, MGF, saltLength, trailerField, key type và CanonicalizationMethod** với hệ thống nhận. Ví dụ hoàn chỉnh ở mục 8 đã ký/xác minh RSA-PSS/SHA-256 thành công trên JDK được thử nghiệm.
+**Point to verify:** RSA-PSS has multiple ways to specify parameters/URIs across XMLDSig profiles; do not assume that merely because a peer says "RSA-PSS", they expect this exact XML `SignatureMethod`. Agree on **URI, digest, MGF, saltLength, trailerField, key type, and CanonicalizationMethod** with the receiving system. The complete example in Section 8 successfully signs/verifies RSA-PSS/SHA-256 on the tested JDK.
 
-Một biến thể XMLDSig khác là `SignatureMethod.SHA256_RSA_MGF1` (đã tồn tại từ Java 11), mã hóa SHA-256/RSA-MGF1 ngay trong URI. Không tự thay thế hai URI lẫn nhau khi profile đối tác chỉ chấp nhận một loại. **Dùng đúng thuật toán được hợp đồng/profile chấp nhận**, dù cả hai có thể dùng cơ chế RSA-PSS ở tầng JCA.
+Another XMLDSig variant is `SignatureMethod.SHA256_RSA_MGF1` (present since Java 11), encoding SHA-256/RSA-MGF1 directly in the URI. Never swap the two URIs interchangeably when a partner profile accepts only one. **Use the exact algorithm accepted by the contract/profile**, even though both use RSA-PSS at the JCA layer.
 
-### 3.3. ECDSA-SHA256 trên P-256 — ngắn gọn, hiệu quả
+### 3.3. ECDSA-SHA256 on P-256 — Compact and Efficient
 
 ```java
 SignatureMethod ecMethod = factory.newSignatureMethod(
         SignatureMethod.ECDSA_SHA256, null);
 ```
 
-Khóa EC được tạo/tải với **`secp256r1`** (NIST P-256). Với tài liệu cần mức an toàn cao hơn và peer có hỗ trợ, có thể cân nhắc ECDSA-SHA384 + P-384 theo policy, nhưng luôn kiểm tra interop và key agreement với đối tác.
+EC keys are generated/loaded using **`secp256r1`** (NIST P-256). For documents requiring higher security and peer support, ECDSA-SHA384 + P-384 can be considered per policy, though always verify interop and key agreement with partners.
 
-Lợi ích:
-- Chữ ký và khóa công khai thường gọn hơn RSA cùng mục tiêu độ an toàn.
-- Hợp với hạ tầng PKI/hardware hỗ trợ ECDSA.
-- `SignatureMethod.ECDSA_SHA256` và `ECDSA_SHA384` đã có trên JDK 17.
+Benefits:
+- Signatures and public keys are typically smaller than RSA at comparable security targets.
+- Fits PKI/hardware infrastructures supporting ECDSA.
+- `SignatureMethod.ECDSA_SHA256` and `ECDSA_SHA384` are present in JDK 17.
 
-Lưu ý:
-- **ECDSA không dùng khóa RSA**; `InvalidKeyException` hoặc lỗi provider có thể phát sinh nếu truyền sai key type.
-- Khi tự quản lý ECDSA keys ngoài JCA provider an toàn, chất lượng nonce/implementation có ý nghĩa bảo mật rất lớn. Không tự viết ECDSA hoặc dùng random generator tùy tiện; dựa trên JCA/HSM được đánh giá.
-- ECDSA XMLDSig signature encoding phải phù hợp profile, không tự nối format ASN.1 DER và XMLDSig signature value bằng tay.
+Notes:
+- **ECDSA does not use RSA keys**; `InvalidKeyException` or provider errors occur if the wrong key type is supplied.
+- When managing ECDSA keys outside a safe JCA provider, nonce/implementation quality is security-critical. Never roll your own ECDSA or use weak RNGs; rely on vetted JCA/HSMs.
+- ECDSA XMLDSig signature encoding must conform to the profile; never splice ASN.1 DER and XMLDSig signature values manually.
 
-### 3.4. Ed25519 — chỉ bắt đầu từ API XMLDSig Java 21+
+### 3.4. Ed25519 — Only Starting in the Java 21+ XMLDSig API
 
-`SignatureMethod.ED25519` và `SignatureMethod.ED448` được bổ sung **từ Java 21** vào JDK XMLDSig API. Điều này khác với việc một bản JDK có JCA `KeyPairGenerator.getInstance("Ed25519")`.
+`SignatureMethod.ED25519` and `SignatureMethod.ED448` were added **in Java 21** to the JDK XMLDSig API. This differs from a JDK merely having JCA `KeyPairGenerator.getInstance("Ed25519")`.
 
-- **Java 17:** không dùng `SignatureMethod.ED25519` trong code compile target 17 vì constant XMLDSig này chưa có.
-- **Java 21/25+:** có thể dùng XMLDSig `SignatureMethod.ED25519` khi provider và hệ thống đối tác hỗ trợ đúng URI/verification.
-- **Không xem Ed25519 là lựa chọn cho mọi bộ tiêu chuẩn:** chứng thư, PKI, profile XMLDSig và yêu cầu cơ quan/country có thể chưa chấp nhận.
-- Ed25519 dùng cơ chế EdDSA riêng; không đặt `"SHA256withEd25519"` như thể đó là URI chuẩn. `Reference` vẫn có thể dùng `DigestMethod.SHA256` như phần riêng của XMLDSig.
-- Mục 9 có chương trình biên dịch bằng `--release 21` và ký/xác minh bằng XMLDSig Ed25519 trên JDK thử nghiệm.
+- **Java 17:** do not use `SignatureMethod.ED25519` in code targeting compile version 17 because this XMLDSig constant does not exist yet.
+- **Java 21/25+:** XMLDSig `SignatureMethod.ED25519` can be used when the provider and partner systems support the exact URI/verification.
+- **Do not treat Ed25519 as accepted by every standard:** certificates, PKI, XMLDSig profiles, and agency/country mandates may not yet accept it.
+- Ed25519 uses its own EdDSA mechanism; do not invent `"SHA256withEd25519"` as if it were a standard URI. `Reference` can still use `DigestMethod.SHA256` as its separate XMLDSig component.
+- Section 9 contains a program compiled with `--release 21` that signs/verifies with XMLDSig Ed25519 on the tested JDK.
 
-### 3.5. HMAC-SHA256 — phù hợp trust model dùng bí mật chung
+### 3.5. HMAC-SHA256 — Suitable for Shared-Secret Trust Models
 
-`SignatureMethod.HMAC_SHA256` là một **MAC** trên `SignedInfo`. Có thể phù hợp khi hai thành phần backend có một symmetric secret được quản lý an toàn và cùng tin cậy nhau.
+`SignatureMethod.HMAC_SHA256` is a **MAC** over `SignedInfo`. It can fit when two backend components share a securely managed symmetric secret and mutually trust each other.
 
-**Nhưng đây không phải chữ ký công khai độc lập:** cả hai bên biết shared secret có thể tạo MAC; không thể quy trách nhiệm cho một người ký riêng biệt như chữ ký bất đối xứng. Không dùng HMAC thay RSA/ECDSA/EdDSA trong hồ sơ đòi hỏi PKI, kiểm chứng bởi bên thứ ba hoặc non-repudiation. Secret phải có entropy phù hợp, quản lý bằng KMS/secret vault, xoay vòng và giới hạn phạm vi.
+**However, this is not an independent public-key signature:** both parties knowing the shared secret can generate the MAC; accountability cannot be attributed to a single distinct signer as with asymmetric signatures. Never use HMAC in place of RSA/ECDSA/EdDSA where PKI, third-party verification, or non-repudiation is required. The secret must have adequate entropy, be managed via KMS/secret vault, rotated, and scoped.
 
-`HMAC_SHA1` tuy là hằng còn xuất hiện trong API **không phải lựa chọn mới**. Chỉ sử dụng HMAC-SHA256 hoặc các SHA-2 variants theo policy.
+`HMAC_SHA1`, though still present as an API constant, **is not an option for new work**. Use only HMAC-SHA256 or SHA-2 variants per policy.
 
-## 4. Bảng lựa chọn thực tế theo JDK và yêu cầu
+## 4. Practical Selection Table by JDK and Requirements
 
-| XMLDSig signature method | JDK XMLDSig | Dạng khóa | Phù hợp khi | Điều kiện |
+| XMLDSig signature method | JDK XMLDSig | Key type | Fits when | Conditions |
 | --- | --- | --- | --- | --- |
-| `SignatureMethod.RSA_SHA256` | Java 17+ | RSA ≥2048 bit; thường 3072 trong chính sách mới. | Enterprise interop phổ biến. | Partner cho RSA PKCS#1 v1.5 signatures; trusted key. |
-| `SignatureMethod.RSA_SHA384` / `RSA_SHA512` | Java 17+ | RSA đủ mạnh. | Profile yêu cầu SHA-384/512. | Không tự tăng hash thay cho key size; thống nhất profile. |
-| `SignatureMethod.RSA_PSS` | Java 17+ | RSA phù hợp PSS. | Hệ thống đồng ý PSS parameters. | Đồng nhất digest, MGF1, salt, trailer, URI. |
-| `SignatureMethod.SHA256_RSA_MGF1` | Java 17+ | RSA. | Profile yêu cầu URI SHA256-RSA-MGF1. | Kiểm tra provider/peer; URI khác `RSA_PSS`. |
-| `SignatureMethod.ECDSA_SHA256` | Java 17+ | EC P-256. | Môi trường hỗ trợ EC/ECDSA. | Dùng curve phù hợp, certificate/key provenance. |
-| `SignatureMethod.ECDSA_SHA384` | Java 17+ | EC P-384. | Policy cần profile mạnh hơn. | Peer/profile công bố hỗ trợ. |
-| `SignatureMethod.ED25519` | Java **21+** | Ed25519. | Hạ tầng/đối tác hỗ trợ EdDSA XMLDSig. | Không dùng cho compile target Java 17. |
-| `SignatureMethod.ED448` | Java **21+** | Ed448. | Profile hiện đại yêu cầu Ed448. | Test provider/interoperability thực. |
-| `SignatureMethod.HMAC_SHA256` | Java 17+ | Symmetric secret. | Authenticated data giữa bên chia sẻ key. | Không tương đương PKI public signature. |
+| `SignatureMethod.RSA_SHA256` | Java 17+ | RSA ≥2048 bit; often 3072 in new policies. | Broad enterprise interop. | Partner allows RSA PKCS#1 v1.5 signatures; trusted key. |
+| `SignatureMethod.RSA_SHA384` / `RSA_SHA512` | Java 17+ | Strong RSA. | Profile mandates SHA-384/512. | Do not inflate hash instead of key size; align profile. |
+| `SignatureMethod.RSA_PSS` | Java 17+ | PSS-capable RSA. | Systems agree on PSS parameters. | Align digest, MGF1, salt, trailer, URI. |
+| `SignatureMethod.SHA256_RSA_MGF1` | Java 17+ | RSA. | Profile requires SHA256-RSA-MGF1 URI. | Check provider/peer; URI differs from `RSA_PSS`. |
+| `SignatureMethod.ECDSA_SHA256` | Java 17+ | EC P-256. | Environment supports EC/ECDSA. | Proper curve, certificate/key provenance. |
+| `SignatureMethod.ECDSA_SHA384` | Java 17+ | EC P-384. | Policy requires stronger profile. | Peer/profile publishes support. |
+| `SignatureMethod.ED25519` | Java **21+** | Ed25519. | Infrastructure/partner supports EdDSA XMLDSig. | Not usable for Java 17 compile target. |
+| `SignatureMethod.ED448` | Java **21+** | Ed448. | Modern profile mandates Ed448. | Test provider/actual interoperability. |
+| `SignatureMethod.HMAC_SHA256` | Java 17+ | Symmetric secret. | Authenticated data between key-sharing peers. | Not equivalent to PKI public signatures. |
 
-**Không nên chọn cho chữ ký mới:** `SignatureMethod.RSA_SHA1`, `DSA_SHA1`, `ECDSA_SHA1`, `HMAC_SHA1` hoặc thuật toán digest `SHA1`; các thuật toán MD5 và các cấu hình key quá yếu cũng không phù hợp. JDK giữ một số constant nhằm phục vụ nhận diện/khả năng tương thích với tài liệu cũ; bài học này **không hướng dẫn tạo chữ ký mới bằng các lựa chọn đó**.
+**Do not choose for new signatures:** `SignatureMethod.RSA_SHA1`, `DSA_SHA1`, `ECDSA_SHA1`, `HMAC_SHA1`, or digest algorithm `SHA1`; MD5 algorithms and overly weak key configurations are also unsuitable. The JDK retains some constants for legacy document recognition/compatibility; this lesson **does not teach creating new signatures with those options**.
 
-### 4.1. SHA-3: có thể dùng, nhưng phân biệt JDK version
+### 4.1. SHA-3: Usable, But Distinguish JDK Versions
 
-Hằng số SHA-3 trên `DigestMethod` đã có trong Java 17+, nhưng không phải mọi cặp `SignatureMethod` SHA-3 đều tồn tại từ Java 17:
-- Các URI `SignatureMethod.SHA3_256_RSA_MGF1` và họ RSA-MGF1 SHA-3 được thêm vào API từ **Java 22**.
-- Các `SignatureMethod.ECDSA_SHA3_256` và họ ECDSA-SHA3 được thêm vào API từ **Java 25**.
-- JDK có một `MessageDigest` SHA3-256 không đồng nghĩa XMLDSig provider/counterparty biết URI SHA-3 tương ứng.
-- Dùng SHA-2 phổ biến trước nếu không có profile SHA-3 rõ ràng; nếu có, test với đúng JDK/provider/peer.
+SHA-3 constants on `DigestMethod` exist in Java 17+, yet not every SHA-3 `SignatureMethod` exists in Java 17:
+- `SignatureMethod.SHA3_256_RSA_MGF1` URIs and the SHA-3 RSA-MGF1 family were added to the API in **Java 22**.
+- `SignatureMethod.ECDSA_SHA3_256` and the ECDSA-SHA3 family were added to the API in **Java 25**.
+- The JDK having a SHA3-256 `MessageDigest` does not mean the XMLDSig provider/counterparty knows the corresponding SHA-3 URI.
+- Prefer widely supported SHA-2 first unless a clear SHA-3 profile exists; if so, test with the exact JDK/provider/peer.
 
-Bảng ở mục 4 chỉ liệt kê những lựa chọn có thể cân nhắc; **không có bảo đảm một provider bất kỳ luôn thực hiện được mọi constant**. Một HSM/FIPS provider có thể chỉ cho phép một tập con.
+The table in Section 4 lists candidate options; **there is no guarantee every provider implements every constant**. An HSM/FIPS provider may permit only a subset.
 
-### 4.2. Khóa mạnh và tuổi thọ bảo vệ
+### 4.2. Strong Keys and Protection Lifetime
 
-Độ mạnh không chỉ đến từ tên SHA:
-- RSA key 3072 + SHA-256 có thể phù hợp nhiều ứng dụng; RSA key rất nhỏ + SHA-512 **vẫn yếu**.
-- EC P-256 + SHA-256 là một cặp thường dùng; với P-384 có thể chọn SHA-384 theo profile.
-- Ed25519 có profile cố định riêng; không tự trộn digest của `SignatureMethod`.
-- Certificate validity, key usage, trust anchors, private key custody, revocation và rotation là một phần của chính sách.
+Strength does not come from the SHA name alone:
+- A 3072-bit RSA key + SHA-256 suits many applications; a tiny RSA key + SHA-512 **is still weak**.
+- EC P-256 + SHA-256 is a common pairing; for P-384 you can choose SHA-384 per profile.
+- Ed25519 has its own fixed profile; do not manually mix digests into `SignatureMethod`.
+- Certificate validity, key usage, trust anchors, private key custody, revocation, and rotation are all part of policy.
 
-Đặt **minimum key sizes** theo policy tổ chức, hướng dẫn cryptographic strength hiện hành và khả năng interop. **Đừng dùng mức tối thiểu trong secureValidation JDK như một khuyến nghị tạo key**; một số default restrictions chỉ chặn RSA/DSA dưới 1024 bit và EC dưới 224 bit, thấp hơn tiêu chuẩn thiết kế hiện đại nên ưu tiên.
+Set **minimum key sizes** per organizational policy, current cryptographic strength guidance, and interoperability. **Do not treat the minimum permitted by JDK `secureValidation` as a key-generation recommendation**; some default restrictions only block RSA/DSA below 1024 bits and EC below 224 bits, which is weaker than modern design standards should target.
 
-## 5. DigestMethod: SHA-256/384/512 cho Reference
+## 5. DigestMethod: SHA-256/384/512 for References
 
-Trong XMLDSig, `DigestMethod` áp dụng lên **Reference** sau chuỗi transforms. Nó không trực tiếp tạo chữ ký bất đối xứng.
+In XMLDSig, `DigestMethod` applies to a **`Reference`** after its transform chain. It does not create an asymmetric signature directly.
 
 ```java
 DigestMethod digest = factory.newDigestMethod(
         DigestMethod.SHA256, null);
 ```
 
-Đây là snippet, `factory` là `XMLSignatureFactory` đã có. Một `SignedInfo` có thể chứa nhiều `Reference` với các `DigestMethod` tương ứng; policy nên giới hạn số References, các URI và algorithms cho từng reference.
+This is a snippet, assuming an existing `XMLSignatureFactory factory`. A `SignedInfo` can contain multiple `Reference`s with corresponding `DigestMethod`s; policy should constrain reference counts, URIs, and algorithms per reference.
 
-| Digest | Ý nghĩa | Khi dùng |
+| Digest | Meaning | When to use |
 | --- | --- | --- |
-| `DigestMethod.SHA256` | SHA-256 digest, phổ biến, tương tác tốt. | Mặc định hợp lý cho XMLDSig mới nếu profile cho phép. |
-| `DigestMethod.SHA384` | SHA-384 digest. | Profile P-384/SHA-384 hoặc yêu cầu riêng. |
-| `DigestMethod.SHA512` | SHA-512 digest. | Các profile cần SHA-512. |
-| `DigestMethod.SHA3_256`… | SHA-3 digest algorithms. | Chỉ khi JDK/provider/peer và profile hỗ trợ. |
-| `DigestMethod.SHA1` | SHA-1 digest. | **Không dùng cho thiết kế chữ ký mới**. |
-| Các digest ít phổ biến | Có thể có constant/provider. | Chỉ dùng khi policy và interop đã duyệt; không mặc định. |
+| `DigestMethod.SHA256` | SHA-256 digest, widespread, strong interop. | Reasonable default for new XMLDSig if profile allows. |
+| `DigestMethod.SHA384` | SHA-384 digest. | P-384/SHA-384 profiles or specific mandates. |
+| `DigestMethod.SHA512` | SHA-512 digest. | Profiles requiring SHA-512. |
+| `DigestMethod.SHA3_256`… | SHA-3 digest algorithms. | Only when JDK/provider/peer and profile support them. |
+| `DigestMethod.SHA1` | SHA-1 digest. | **Do not use for new signature designs**. |
+| Uncommon digests | Constants/providers may exist. | Use only when approved by policy and interop; not by default. |
 
-**Quan hệ với RSA-PSS:** `DigestMethod.SHA256` trong một Reference là **bước hash đối tượng XML**, còn SHA-256 trong RSA-PSS của `SignatureMethod.RSA_PSS` là **bước hash của quá trình ký SignedInfo**. Chúng có mục đích và vị trí khác nhau. Không dùng `SignatureMethod.RSA_SHA256` làm đối số cho `newDigestMethod`.
+**Relationship to RSA-PSS:** `DigestMethod.SHA256` in a Reference is the **XML object hashing step**, whereas SHA-256 in RSA-PSS of `SignatureMethod.RSA_PSS` is the **hashing step during SignedInfo signing**. They serve different purposes and locations. Never pass `SignatureMethod.RSA_SHA256` as an argument to `newDigestMethod`.
 
-**Không chọn SHA-1 để “sửa lỗi verify”** khi tài liệu cũ bị từ chối. Thay đổi digest method trong XML sẽ làm thay đổi `SignedInfo` và phá chữ ký; không thể “nâng hash” trên chữ ký sẵn có chỉ bằng sửa URI. Cần ký lại với private key theo policy mới và giữ chain evidence theo nghiệp vụ.
+**Never pick SHA-1 to "fix a verify error"** when an older document is rejected. Changing the digest method in XML modifies `SignedInfo` and invalidates the signature; you cannot "upgrade the hash" on an existing signature merely by editing the URI. You must re-sign with a private key under the new policy and preserve chain evidence per business rules.
 
-## 6. Canonicalization và transforms phải được chọn riêng
+## 6. Canonicalization and Transforms Must Be Selected Separately
 
-### 6.1. Vì sao XML không được ký bằng raw String?
+### 6.1. Why Is XML Not Signed as a Raw String?
 
-Hai serialization có thể cùng ngữ nghĩa XML nhưng khác:
-- Thứ tự attributes.
+Two serializations can share identical XML semantics while differing in:
+- Attribute order.
 - Namespace prefixes/declarations.
-- Cách thể hiện whitespace trong những ngữ cảnh tương thích.
-- Quote style, escaping và XML declaration.
-- Cách serialize sau khi qua một DOM/transformer.
+- Whitespace representation in compatible contexts.
+- Quote style, escaping, and XML declaration.
+- Serialization output after passing through a DOM/transformer.
 
-`CanonicalizationMethod` chuyển cấu trúc XML thành representation chuẩn để ký/xác minh nhất quán. Bản mẫu sử dụng **exclusive canonicalization**:
+`CanonicalizationMethod` converts XML structure into a standard representation for consistent signing/verification. The sample uses **exclusive canonicalization**:
 
 ```java
 CanonicalizationMethod c14n =
@@ -225,22 +225,22 @@ CanonicalizationMethod c14n =
                 (C14NMethodParameterSpec) null);
 ```
 
-Đây là snippet, cần import `javax.xml.crypto.dsig.CanonicalizationMethod` và `javax.xml.crypto.dsig.spec.C14NMethodParameterSpec`. **Exclusive C14N không phải thuật toán hash**. Nó chuẩn hóa XML trước khi ký; không tạo bí mật hay authentication.
+This is a snippet requiring imports for `javax.xml.crypto.dsig.CanonicalizationMethod` and `javax.xml.crypto.dsig.spec.C14NMethodParameterSpec`. **Exclusive C14N is not a hash algorithm**. It normalizes XML before signing; it provides neither secrecy nor authentication.
 
-### 6.2. EXCLUSIVE, INCLUSIVE và comments
+### 6.2. EXCLUSIVE, INCLUSIVE, and Comments
 
-| Canonicalization | Đặc trưng | Lưu ý |
+| Canonicalization | Characteristics | Notes |
 | --- | --- | --- |
-| `CanonicalizationMethod.EXCLUSIVE` | Exclusive XML canonicalization, thường hữu ích khi ký phần XML ở một context namespace. | Phải khớp profile/peer; xử lý namespace thực tế phải được test. |
-| `CanonicalizationMethod.INCLUSIVE` | Inclusive canonicalization. | Namespace context bên ngoài có thể ảnh hưởng kết quả trong một số cấu trúc. |
-| `CanonicalizationMethod.INCLUSIVE_11` | Canonical XML 1.1. | Chỉ dùng khi được yêu cầu và hỗ trợ đúng. |
-| `EXCLUSIVE_WITH_COMMENTS` / `INCLUSIVE_WITH_COMMENTS` | Biến thể gồm comments trong canonical form. | Comments bị thay đổi có thể ảnh hưởng chữ ký; chọn có chủ đích. |
+| `CanonicalizationMethod.EXCLUSIVE` | Exclusive XML canonicalization; often helpful when signing XML parts inside a namespace context. | Must match profile/peer; actual namespace handling must be tested. |
+| `CanonicalizationMethod.INCLUSIVE` | Inclusive canonicalization. | Outer namespace context can affect results in some structures. |
+| `CanonicalizationMethod.INCLUSIVE_11` | Canonical XML 1.1. | Use only when required and properly supported. |
+| `EXCLUSIVE_WITH_COMMENTS` / `INCLUSIVE_WITH_COMMENTS` | Variants retaining comments in canonical form. | Modified comments can affect the signature; choose intentionally. |
 
-**Đừng tự động đổi canonicalization để làm chữ ký cũ “pass”.** Verifier phải dùng thuật toán `SignedInfo.CanonicalizationMethod` đã khai trong chữ ký nếu nó nằm trong policy allowlist. Nếu thuật toán không được chấp nhận hoặc provider không hỗ trợ, từ chối; không thử ký lại bằng thuật toán khác với cùng `SignatureValue`.
+**Never automatically change canonicalization to make an old signature "pass."** The verifier must use the `SignedInfo.CanonicalizationMethod` declared in the signature if it is on the policy allowlist. If the algorithm is disallowed or unsupported by the provider, reject; never retry verifying under a different algorithm with the same `SignatureValue`.
 
-### 6.3. Enveloped signature transform
+### 6.3. Enveloped Signature Transform
 
-Khi phần tử `Signature` được đặt **bên trong chính nội dung được ký**, cần loại bỏ nút Signature khỏi tập nodes đưa vào digest để tránh self-reference. Với chữ ký enveloped:
+When the `Signature` element sits **inside the signed content itself**, the Signature node must be stripped from the node-set fed to the digest to avoid self-reference. For enveloped signatures:
 
 ```java
 Transform enveloped = factory.newTransform(
@@ -248,7 +248,7 @@ Transform enveloped = factory.newTransform(
         (TransformParameterSpec) null);
 ```
 
-Khi input của Reference là DOM document node-set, một transform C14N explicit thường giúp tránh phụ thuộc vào canonicalization mặc định của bước chuyển sang octets. Ví dụ chạy đầy đủ dùng:
+When a Reference's input is a DOM document node-set, an explicit C14N transform helps avoid relying on implicit canonicalization during conversion to octets. The full runnable example uses:
 
 ```java
 List.of(
@@ -261,36 +261,36 @@ List.of(
 )
 ```
 
-Các snippet này cần imports `Transform`, `TransformParameterSpec`, `CanonicalizationMethod` và `List`. Chọn transforms theo profile và **chỉ cho phép tập cần thiết**; không tùy tiện nhận một `Transforms` chain từ tài liệu chưa xác thực.
+These snippets require imports for `Transform`, `TransformParameterSpec`, `CanonicalizationMethod`, and `List`. Select transforms per profile and **allow only the required set**; never blindly accept an arbitrary `Transforms` chain from an unverified document.
 
-### 6.4. Những transforms nên hạn chế
+### 6.4. Transforms to Restrict
 
-JDK secure-validation mode có chính sách **cấm XSLT transforms** theo mặc định, giới hạn số transforms/reference và cấm các URI external phổ biến. Trong app, nên:
-- Cho phép **enveloped + canonicalization** nếu đó là XMLDSig profile sử dụng.
-- Từ chối XSLT/XPath transforms không được duyệt, vì có thể thay đổi **phần dữ liệu thực sự được digest** hoặc có hệ quả tài nguyên.
-- Không cho `Reference URI` truy cập `http:`, `https:`, `file:` khi tài liệu do bên ngoài cung cấp, trừ khi ứng dụng có protocol đặc biệt, resolver allowlist và threat model riêng.
-- Giới hạn total References, transforms, XML depth và resource usage.
-- Luôn kiểm tra **node nào được ký** và **node nào được dùng trong nghiệp vụ** có phải cùng object.
+JDK secure-validation mode has a policy **prohibiting XSLT transforms** by default, capping transforms/reference, and forbidding common external URIs. In the app, you should:
+- Allow **enveloped + canonicalization** if that matches the XMLDSig profile in use.
+- Reject unapproved XSLT/XPath transforms, as they can alter **what data actually gets digested** or cause resource exhaustion.
+- Disallow `Reference URI` access to `http:`, `https:`, `file:` for externally supplied documents, unless the app has a specialized protocol, resolver allowlist, and dedicated threat model.
+- Cap total References, transforms, XML depth, and resource consumption.
+- Always confirm **which node was signed** and **which node business logic consumes** are the exact same object.
 
-**Cảnh báo:** một XML Signature có cryptographic validity true nhưng app lại lấy một `<payment>` chưa được ký để chuyển tiền vẫn có thể bị tấn công. Đây là lỗi **signature wrapping / unsigned data consumption**, không sửa được chỉ bằng SHA-512.
+**Warning:** an XML Signature with cryptographic validity true where the app reads an unsigned `<payment>` to transfer money is still exploitable. That is **signature wrapping / unsigned data consumption**, which SHA-512 alone cannot fix.
 
-## 7. secureValidation và chính sách cho phép thuật toán
+## 7. `secureValidation` and Algorithm Allowlist Policy
 
-### 7.1. Secure validation mode mặc định trong JDK hiện đại
+### 7.1. Default Secure Validation Mode in Modern JDKs
 
-Oracle Java Security Guide mô tả **XML Signature secure validation mode được bật mặc định** trên JDK hiện đại. Nó hạn chế một số cấu trúc XMLDSig nguy hiểm, ví dụ:
-- Cấm XSLT transforms.
-- Giới hạn số `Reference` trong `SignedInfo`/`Manifest` (mặc định 30).
-- Giới hạn số transforms trên mỗi Reference (mặc định 5).
-- Hạn chế thuật toán ký/MAC dùng SHA-1/MD5 theo security policy hiện hành.
-- Ngăn duplicated Reference IDs theo các điều kiện cụ thể.
-- Cấm các Reference URI ngoài như `http`, `https`, `file`.
-- Không cho `RetrievalMethod` tham chiếu một `RetrievalMethod` khác.
-- Kiểm tra mức độ dài khóa tối thiểu (ví dụ RSA/DSA dưới 1024, EC dưới 224 bits bị chặn theo guide).
+The Oracle Java Security Guide notes that **XML Signature secure validation mode is enabled by default** on modern JDKs. It restricts dangerous XMLDSig constructs, such as:
+- Prohibiting XSLT transforms.
+- Limiting `Reference` count in `SignedInfo`/`Manifest` (default 30).
+- Limiting transforms per Reference (default 5).
+- Restricting signing/MAC algorithms using SHA-1/MD5 per current security policy.
+- Preventing duplicate Reference IDs under specific conditions.
+- Prohibiting external Reference URIs such as `http`, `https`, `file`.
+- Disallowing `RetrievalMethod` referencing another `RetrievalMethod`.
+- Enforcing minimum key lengths (e.g., RSA/DSA under 1024 and EC under 224 bits are blocked per the guide).
 
-**Đây là lớp bảo vệ của runtime**, không phải chứng chỉ tuân thủ toàn diện. Default list và policy có thể thay đổi theo bản cập nhật JDK, security file và vendor. **Ứng dụng vẫn cần allowlist chặt hơn**, kiểm tra key size theo policy hiện đại, trust/PKI và signed-object identity.
+**This is a runtime protection layer**, not a comprehensive compliance certification. Default lists and policies can change across JDK updates, security files, and vendors. **The application still needs a tighter allowlist**, modern policy key size checks, trust/PKI, and signed-object identity.
 
-Khi tạo validation context, đặt explicit:
+When creating a validation context, set it explicitly:
 
 ```java
 DOMValidateContext context =
@@ -299,25 +299,25 @@ context.setProperty(
         "org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
 ```
 
-Đây là snippet; `trustedPublicKey` là `PublicKey` đã được xác minh nguồn trust, `signatureElement` là DOM node đúng chữ ký và đã parse XML an toàn. Không dùng `Boolean.FALSE` để vượt qua lỗi “algorithm forbidden”; nếu chữ ký bị policy chặn, xử lý tương thích/nghiệp vụ ở hệ thống có thẩm quyền và không âm thầm downgrade.
+This is a snippet; `trustedPublicKey` is a `PublicKey` verified against a trust source, `signatureElement` is the exact signature DOM node, and XML was safely parsed. Never pass `Boolean.FALSE` to bypass an "algorithm forbidden" error; if a signature is blocked by policy, handle compatibility/business migration through authorized channels without silently downgrading.
 
-**Nếu có system property tương ứng, nó có thể ưu tiên hơn API property** theo JDK guide. Vận hành phải kiểm tra cấu hình JDK và security properties của môi trường thực, không chỉ tin một dòng `setProperty` khi quyền kiểm soát system-level thuộc platform.
+**If a corresponding system property is present, it can take precedence over the API property** per the JDK guide. Operations must check actual runtime JDK and security properties, rather than trusting one `setProperty` call when platform-level controls exist.
 
 ### 7.2. jdk.xml.dsig.secureValidationPolicy
 
-`jdk.xml.dsig.secureValidationPolicy` là **Java Security Property**, cho phép cấu hình chi tiết hạn chế XMLDSig; được quản lý qua security properties của runtime (không phải tự ý thêm một system property bất kỳ rồi hy vọng có hiệu lực).
+`jdk.xml.dsig.secureValidationPolicy` is a **Java Security Property** allowing granular configuration of XMLDSig restrictions; it is managed through runtime security properties (not by inventing an arbitrary system property and hoping it takes effect).
 
-Không hard-code bản copy hoàn chỉnh của policy file JDK vào ứng dụng:
-- Nội dung có thể thay đổi theo JDK release/vendor/security updates.
-- Override thiếu hiểu biết có thể làm yếu bảo vệ của cả quá trình verify.
-- Nếu tổ chức cần thắt chặt, test với deployment/image thực tế và quản lý change control.
-- Trong policy ứng dụng còn cần **algorithm allowlist, key sizes và reference/transform allowlist** độc lập.
+Never hardcode a full copy of the JDK policy file into your application:
+- Contents can change across JDK releases/vendors/security updates.
+- Careless overrides can weaken verification protections across the board.
+- If the organization needs to tighten rules, test on the real deployment/image under change control.
+- Application policy must also maintain independent **algorithm allowlists, key sizes, and reference/transform allowlists**.
 
-**Một thuật toán được provider hỗ trợ nhưng bị policy chặn là kết quả hợp lệ của hệ thống bảo mật**. Không tự giải quyết bằng cách đặt `secureValidation=false` hoặc làm lỏng `jdk.xml.dsig.secureValidationPolicy`.
+**An algorithm supported by the provider yet blocked by policy is the intended behavior of the security system**. Never work around it by setting `secureValidation=false` or loosening `jdk.xml.dsig.secureValidationPolicy`.
 
-### 7.3. Vì sao allowlist ứng dụng vẫn cần thiết?
+### 7.3. Why Is an Application Allowlist Still Necessary?
 
-Nếu code chỉ gọi:
+If code only calls:
 
 ```java
 XMLSignature signature =
@@ -325,32 +325,32 @@ XMLSignature signature =
 boolean valid = signature.validate(context);
 ```
 
-thì việc cryptographic validation thành công không chứng minh mọi quy định nghiệp vụ về thuật toán đều thỏa. Hãy kiểm tra explicit:
-- `signature.getSignedInfo().getSignatureMethod().getAlgorithm()` thuộc allowlist.
-- `getCanonicalizationMethod().getAlgorithm()` thuộc allowlist.
-- Mọi `Reference` dùng `DigestMethod` được cho phép và URI hợp lệ.
-- Mọi `Transform` thuộc allowlist và số lượng phù hợp profile.
-- Key type và size đạt mức yêu cầu; certificate chain/trust/usage còn hợp lệ.
-- Signed target IDs/root/path không bị wrapping/duplication/đổi node.
+passing cryptographic validation does not prove all business algorithm rules were satisfied. Explicitly verify:
+- `signature.getSignedInfo().getSignatureMethod().getAlgorithm()` is on the allowlist.
+- `getCanonicalizationMethod().getAlgorithm()` is on the allowlist.
+- Every `Reference` uses an approved `DigestMethod` and valid URI.
+- Every `Transform` is on the allowlist and count fits the profile.
+- Key type and size meet requirements; certificate chain/trust/usage remain valid.
+- Signed target IDs/root/path are free from wrapping/duplication/node substitution.
 
-Mục 8 minh họa **allowlist cho một profile giáo dục rất hẹp**, nhưng vẫn chưa là verification gateway production.
+Section 8 illustrates an **allowlist for a very narrow educational profile**, which is still not a full production verification gateway.
 
-## 8. Chương trình Java 17+ hoàn chỉnh: ký, verify, tamper test và allowlist
+## 8. Complete Java 17+ Program: Sign, Verify, Tamper Test, and Allowlist
 
-Ví dụ dưới đây **không cần JDBC, key store, file chứng thư hay dependency ngoài JDK**. Nó minh họa:
-1. Tạo RSA-3072 và EC P-256 key pairs **tạm thời** chỉ để test.
-2. Tạo XML nhỏ `<invoice><id>INV-7</id><amount>19.75</amount></invoice>`.
-3. Ký **enveloped** bằng RSA-SHA256, RSA-PSS/SHA-256 hoặc ECDSA-SHA256.
-4. Chọn `DigestMethod.SHA256` cho `Reference URI=""`; dùng enveloped transform và exclusive C14N.
-5. Serialize rồi **parse XML an toàn** để verify như trường hợp nhận tài liệu.
-6. Dùng `DOMValidateContext` với **public key được cung cấp từ phía tin cậy**, không lấy khóa tùy ý từ `KeyInfo`.
-7. Bật explicit `secureValidation` và kiểm tra cấu trúc thuật toán/URI/transforms trước `validate()`.
-8. Thử sửa số tiền và thay trusted public key: chữ ký bị từ chối.
-9. Kiểm tra `RSA_SHA1` **không** thuộc allowlist, không tạo chữ ký SHA-1.
+The example below **requires no JDBC, key store, certificate files, or dependencies outside the JDK**. It demonstrates:
+1. Generating **ephemeral** RSA-3072 and EC P-256 key pairs solely for testing.
+2. Building a small XML `<invoice><id>INV-7</id><amount>19.75</amount></invoice>`.
+3. Signing **enveloped** using RSA-SHA256, RSA-PSS/SHA-256, or ECDSA-SHA256.
+4. Selecting `DigestMethod.SHA256` for `Reference URI=""`; using enveloped transform and exclusive C14N.
+5. Serializing and **securely reparsing XML** to verify as if receiving a document.
+6. Using `DOMValidateContext` with a **public key supplied by the trusted caller**, rather than taking an arbitrary key from `KeyInfo`.
+7. Explicitly enabling `secureValidation` and checking algorithm/URI/transform structure before `validate()`.
+8. Modifying the amount and swapping the trusted public key: signatures are rejected.
+9. Verifying `RSA_SHA1` is **not** on the allowlist, without generating any SHA-1 signatures.
 
 ### 8.1. File XmlSignatureAlgorithmsDemo.java
 
-Lưu toàn bộ nội dung sau vào **`XmlSignatureAlgorithmsDemo.java`** bằng UTF-8:
+Save the full contents below into **`XmlSignatureAlgorithmsDemo.java`** as UTF-8:
 
 ```java
 import java.io.StringReader;
@@ -626,18 +626,18 @@ public final class XmlSignatureAlgorithmsDemo {
 }
 ```
 
-**Ghi chú về cách trình bày imports/casts:** trong Java code block, qualified names của `TransformParameterSpec` và `C14NMethodParameterSpec` được xuống dòng sau dấu chấm chỉ để vừa chiều ngang, là whitespace Java hợp lệ. Nếu IDE định dạng lại, code tiếp tục có cùng ngữ nghĩa. Toàn bộ chương trình đã được biên dịch và chạy kiểm chứng trên OpenJDK 24 với `javac --release 17`.
+**Note on formatting imports/casts:** inside the Java code block, the qualified names of `TransformParameterSpec` and `C14NMethodParameterSpec` wrap after the dot solely to fit horizontal width, which is valid Java whitespace. If an IDE reformats it, the code retains identical semantics. The entire program compiled and ran successfully on OpenJDK 24 with `javac --release 17`.
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 XmlSignatureAlgorithmsDemo.java
 java XmlSignatureAlgorithmsDemo
 ```
 
-Code sử dụng API đã có ở Java 17. **Không cần `--enable-preview`, dependency ngoài, private key file hay internet**. Nó tạo keys tạm trong RAM, chỉ để học. Thời gian tạo RSA keys có thể khác nhau, nhưng các dòng kết quả boolean bên dưới là những kiểm tra đã được thực thi.
+The code uses APIs already present in Java 17. **No `--enable-preview`, external dependencies, private key files, or internet required**. It generates ephemeral keys in RAM for learning only. Key generation timing for RSA may vary, while the boolean output lines below are the executed checks.
 
-**Stdout chính xác từ lần chạy kiểm chứng trên OpenJDK 24:**
+**Exact stdout from the verified run on OpenJDK 24:**
 
 ```text
 rsaSha256=true
@@ -648,30 +648,30 @@ ecdsaSha256=true
 sha1Allowed=false
 ```
 
-Giải thích:
-- `rsaSha256=true`: signed XML sau serialize/parse an toàn vẫn xác minh đúng bằng trusted RSA public key.
-- `tamperedAccepted=false`: sửa `<amount>19.75</amount>` thành `999.99` làm digest của Reference không khớp.
-- `untrustedKeyAccepted=false`: cùng tài liệu ký bằng private key A, xác minh bằng public key khác B thất bại. Đây là **kiểm tra đúng khóa**, không phải một chương trình PKI certificate trust.
-- `rsaPssSha256=true`: JDK đã thử nghiệm chấp nhận RSA-PSS với tham số mặc định SHA-256/MGF1/Salt32/Trailer1.
-- `ecdsaSha256=true`: EC P-256 + ECDSA-SHA256 ký/xác minh thành công.
-- `sha1Allowed=false`: phép kiểm tra `Set` ứng dụng **không** cho RSA-SHA1. Chương trình **không tạo chữ ký SHA-1**.
+Explanation:
+- `rsaSha256=true`: signed XML after safe serialization/parsing verifies properly with the trusted RSA public key.
+- `tamperedAccepted=false`: changing `<amount>19.75</amount>` to `999.99` causes the Reference digest to mismatch.
+- `untrustedKeyAccepted=false`: the same document signed with private key A fails verification with a different public key B. This is a **right-key check**, not a full PKI certificate trust program.
+- `rsaPssSha256=true`: the tested JDK accepts RSA-PSS with default parameters SHA-256/MGF1/Salt32/Trailer1.
+- `ecdsaSha256=true`: EC P-256 + ECDSA-SHA256 signs/verifies successfully.
+- `sha1Allowed=false`: the application's `Set` check **does not** permit RSA-SHA1. The program **creates no SHA-1 signatures**.
 
-### 8.3. Giới hạn bảo mật của demo
+### 8.3. Security Limitations of the Demo
 
-Ví dụ cố ý có cấu trúc nhỏ và chính xác:
-- `Reference URI=""` cùng enveloped transform ký **toàn bộ XML document** theo XMLDSig rules. Trong tài liệu có cấu trúc phức tạp, cần profile chặt hơn để kiểm tra signed node identities.
-- Không dùng `KeyInfo`; verifier nhận public key tin cậy từ code, tránh chứng minh trust bằng một khóa kẻ tấn công đính kèm.
-- Không có X.509 certificate chain validation, certificate revocation, timestamp, CRL/OCSP hoặc chính sách ký số pháp lý.
-- `getElementsByTagNameNS(...).item(0)` chỉ phù hợp ví dụ **do chính mình tạo**, chưa xác minh **đúng một chữ ký, đúng vị trí và đúng signed object** khi nhận tài liệu lạ. Production phải xử lý signature wrapping, duplicate IDs và business element selection.
-- `allowedStructure` chỉ là allowlist một profile học tập (một Reference root + hai transforms), không phải verifier cho mọi XMLDSig profile hợp lệ.
-- Đã harden DOM parsing/Transformer cho các API JDK mặc định dùng trong demo; nếu thay XML provider ngoài JDK, cần kiểm thử các features/properties được hỗ trợ.
-- Không log hoặc serialize private key. Production nên lấy private key từ HSM/KMS/keystore quản lý theo policy.
+The example intentionally has a small, focused structure:
+- `Reference URI=""` with enveloped transform signs the **entire XML document** per XMLDSig rules. In complex documents, a tighter profile is needed to verify signed node identities.
+- No `KeyInfo` is used; the verifier receives the trusted public key from code, avoiding proving trust with an attacker-attached key.
+- There is no X.509 certificate chain validation, certificate revocation, timestamps, CRL/OCSP, or legal signing policies.
+- `getElementsByTagNameNS(...).item(0)` only suits self-generated examples and does not enforce **exactly one signature, exact placement, and exact signed object** on untrusted external documents. Production must handle signature wrapping, duplicate IDs, and business element selection.
+- `allowedStructure` is an allowlist for a narrow educational profile (one root Reference + two transforms), not a general verifier for all valid XMLDSig profiles.
+- DOM parsing/Transformer are hardened for the default JDK APIs used in the demo; if swapping in a non-JDK XML provider, test supported features/properties.
+- Never log or serialize private keys. Production should fetch private keys from an HSM/KMS/keystore managed under policy.
 
-**Không dùng `XMLSignature.validate()` làm bước duy nhất quyết định trả tiền/đổi tài khoản/thực thi giao dịch.** Cần xác minh cả signer identity, certificate trust và dữ liệu nghiệp vụ nằm trong nút đã được ký.
+**Never use `XMLSignature.validate()` as the sole step deciding whether to pay money/modify accounts/execute transactions.** You must verify signer identity, certificate trust, and that business data resides inside the signed node.
 
-## 9. Ví dụ Java 21+: XML Signature Ed25519
+## 9. Java 21+ Example: Ed25519 XML Signature
 
-Từ Java 21, có thể tạo XMLDSig `SignatureMethod.ED25519`. Ví dụ sau là **chương trình riêng**; không biên dịch bằng `--release 17` do API constant chưa có. Nó ký một DOM document nhỏ bằng key Ed25519, sau đó xác minh chữ ký trên cùng DOM với `DOMValidateContext`.
+Starting in Java 21, you can generate XMLDSig `SignatureMethod.ED25519`. The example below is a **separate program**; it does not compile with `--release 17` because the API constant did not exist yet. It signs a small DOM document using an Ed25519 key, then verifies the signature on the same DOM with `DOMValidateContext`.
 
 ### 9.1. File Ed25519XmlSignatureDemo.java
 
@@ -755,38 +755,38 @@ public final class Ed25519XmlSignatureDemo {
 }
 ```
 
-**Chạy trên JDK 21+:**
+**Run on JDK 21+:**
 
 ```bash
 javac --release 21 -encoding UTF-8 Ed25519XmlSignatureDemo.java
 java Ed25519XmlSignatureDemo
 ```
 
-**Stdout đã biên dịch/chạy kiểm chứng trên OpenJDK 24:**
+**Stdout compiled and verified on OpenJDK 24:**
 
 ```text
 ed25519Valid=true
 ```
 
-Ví dụ này tạo **DOM của chính chương trình**, không parse XML nhận từ bên ngoài và không kiểm tra truststore. Khi kiểm tra chữ ký Ed25519 từ file/XML đối tác, phải bổ sung **DOM parser hardening, algorithm allowlist, signed-node checks và trust verification** như các mục khác. `DigestMethod.SHA256` ở đây là digest Reference; nó không biến Ed25519 thành thuật toán “Ed25519-SHA256”.
+This example creates **its own DOM**, does not parse externally received XML, and does not check a truststore. When verifying Ed25519 signatures from partner files/XML, you must add **DOM parser hardening, algorithm allowlists, signed-node checks, and trust verification** as shown in the other sections. `DigestMethod.SHA256` here is the Reference digest; it does not turn Ed25519 into an "Ed25519-SHA256" algorithm.
 
-## 10. Hỗ trợ API khác hỗ trợ JCA provider
+## 10. API Support Differs from JCA Provider Support
 
-Đôi khi code compile nhưng tới runtime ném `NoSuchAlgorithmException`, `InvalidAlgorithmParameterException`, `XMLSignatureException` hoặc lỗi provider. Lý do:
-- JDK compile target có constant `SignatureMethod` nhưng runtime thực không có hoặc có provider khác.
-- XMLDSig provider biết URI nhưng JCA provider/HSM không cung cấp engine ký tương ứng.
-- Key thuộc loại sai, thiếu algorithm parameters, size quá nhỏ hoặc certificate hạn chế key usage.
-- XMLDSig security policy chặn thuật toán/key.
-- Partner dùng URI/format khác cho RSA-PSS/ECDSA/EdDSA.
-- Một provider chỉ hỗ trợ verify, hoặc chỉ hỗ trợ sign trong phạm vi token/HSM.
-- HSM không cho xuất private key; `PrivateKey` là handle tới token và phải dùng provider đúng.
+Sometimes code compiles yet throws `NoSuchAlgorithmException`, `InvalidAlgorithmParameterException`, `XMLSignatureException`, or provider errors at runtime. Reasons:
+- The compile-target JDK defines a `SignatureMethod` constant, yet the actual runtime lacks it or uses a different provider.
+- The XMLDSig provider recognizes the URI, yet the JCA provider/HSM lacks the corresponding signing engine.
+- Key is the wrong type, lacks algorithm parameters, is too small, or the certificate restricts key usage.
+- XMLDSig security policy blocks the algorithm/key.
+- A partner uses a different URI/format for RSA-PSS/ECDSA/EdDSA.
+- A provider supports verification only, or signing only within a token/HSM.
+- An HSM does not allow exporting the private key; `PrivateKey` is a token handle and requires the matching provider.
 
-### 10.1. Đừng thử “fallback sang SHA1”
+### 10.1. Never Attempt a "Fallback to SHA1"
 
 **Anti-pattern:**
 
 ```java
-// SAI: chỉ để minh họa điều không được thực hiện.
+// WRONG: solely to illustrate what must never be done.
 try {
     return signWithStrongProfile(document);
 } catch (Exception ignored) {
@@ -794,29 +794,29 @@ try {
 }
 ```
 
-Đây là pseudocode sai, không phải chương trình Java độc lập. Khi chính sách thuật toán hiện đại không được provider hỗ trợ, phải **fail closed** và báo lỗi cấu hình/interop. Không downgrade sang RSA-SHA1/HMAC-SHA1/MD5 hoặc tắt secureValidation chỉ để có chữ ký “hợp lệ”.
+This is broken pseudocode, not a standalone Java program. When a modern algorithm policy is unsupported by the provider, **fail closed** and report a configuration/interop error. Never downgrade to RSA-SHA1/HMAC-SHA1/MD5 or disable `secureValidation` just to obtain a "valid" signature.
 
-### 10.2. Thuật toán không thể tự đoán từ khóa
+### 10.2. Algorithms Cannot Be Guessed from a Key Alone
 
-Một `PrivateKey` báo algorithm `RSA` không xác định nên chọn RSA-SHA256, RSA-PSS hay URI profile nào. Khóa `EC` không cho biết curve và policy nào được phép chỉ qua `getAlgorithm()`. Metadata certificate/PKI/contract phải được kiểm tra trước quyết định.
+A `PrivateKey` reporting algorithm `RSA` does not tell you whether to pick RSA-SHA256, RSA-PSS, or which URI profile. An `EC` key does not indicate which curve or policy is allowed solely from `getAlgorithm()`. Certificate/PKI/contract metadata must be consulted before deciding.
 
-Với RSA-PSS, còn phải thống nhất `PSSParameterSpec` hoặc `RSAPSSParameterSpec` theo API/XMLDSig. Không hard-code mặc định mà chưa đọc hợp đồng và peer documentation.
+With RSA-PSS, you must also agree on `PSSParameterSpec` or `RSAPSSParameterSpec` per the API/XMLDSig. Never hardcode defaults without reading the contract and peer documentation.
 
-### 10.3. KeyInfo không phải trust anchor
+### 10.3. KeyInfo Is Not a Trust Anchor
 
-`KeyInfo` có thể chứa `KeyValue` hoặc `X509Data`, nhưng kẻ tấn công cũng có thể tạo key pair, ký XML giả và đính kèm public key của chính họ. Khi đó phép toán kiểm tra chữ ký **có thể true** với key đính kèm, nhưng signer vẫn **không được tin cậy**.
+`KeyInfo` can contain `KeyValue` or `X509Data`, yet an attacker can also generate a key pair, sign forged XML, and attach their own public key. Verification **can return true** against that attached key, while the signer remains **untrusted**.
 
-Thiết kế đúng:
-- Resolve signer identity qua trusted certificate chain hoặc pinned public key/key identifier.
-- Kiểm tra certificate validity, EKU/key usage, trusted roots, revocation/time evidence theo quy định.
-- So sánh principal/issuer với operation được phép ký.
-- Không bỏ qua trust chỉ vì XMLDSig `validate()` trả true.
+Proper design:
+- Resolve signer identity through a trusted certificate chain or pinned public key/key identifier.
+- Check certificate validity, EKU/key usage, trusted roots, and revocation/time evidence per rules.
+- Compare principal/issuer against the operation permitted to sign.
+- Never skip trust simply because XMLDSig `validate()` returned true.
 
-## 11. Kiểm tra signed object: tránh signature wrapping
+## 11. Verifying the Signed Object: Avoiding Signature Wrapping
 
-**Signature wrapping** là một nhóm tấn công nơi XML có chữ ký mật mã hợp lệ trên node A nhưng ứng dụng lại sử dụng node B chưa được ký. Đây là lỗ hổng nghiệp vụ XML parsing, không phải SHA-256 bị bẻ khóa.
+**Signature wrapping** is a class of attacks where XML carries a cryptographically valid signature on node A while the application consumes unsigned node B. This is an XML parsing business logic flaw, not SHA-256 being broken.
 
-Ví dụ lược giản:
+Simplified example:
 
 ```xml
 <Envelope>
@@ -827,181 +827,181 @@ Ví dụ lược giản:
     <amount>999.99</amount>
   </Order>
   <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
-    <!-- Cấu trúc chữ ký minh họa, không phải XMLDSig hoàn chỉnh. -->
+    <!-- Illustrative signature structure, not a complete XMLDSig. -->
   </ds:Signature>
 </Envelope>
 ```
 
-Đây là **XML minh họa dạng partial**, không thể dùng để verify vì không có `SignedInfo`/`SignatureValue` thật. Nếu signature thực ký `#signed-1` nhưng app xử lý “Order cuối” hoặc XPath không ràng buộc, có thể xử lý `unsigned-2`. **Thay RSA-SHA256 bằng RSA-PSS không tự sửa lỗi này.**
+This is **partial illustrative XML**, unusable for verification because it lacks real `SignedInfo`/`SignatureValue`. If a real signature signs `#signed-1` yet the app processes "the last Order" or an unconstrained XPath, it can process `unsigned-2`. **Replacing RSA-SHA256 with RSA-PSS does not fix this bug.**
 
-### 11.1. Ràng buộc Reference và ID
+### 11.1. Binding Reference and ID
 
-Với same-document ID reference, ứng dụng cần:
-1. Chỉ định/chấp nhận những IDs nằm ở cấu trúc tài liệu đã xác thực.
-2. Đăng ký thuộc tính ID đúng (ví dụ `DOMValidateContext.setIdAttributeNS(...)` hoặc DOM `setIdAttributeNS(...)` theo parser/schema), không tự tin rằng attribute tên `Id` tự động được nhận diện hợp lệ.
-3. Từ chối ID trùng lặp và node không mong đợi.
-4. Kiểm tra `Reference URI` là giá trị theo profile, không có external dereference.
-5. Sau khi `validate()`, chỉ dùng **đúng node đã được Reference bao phủ**, không thực hiện một DOM search mơ hồ lần thứ hai.
-6. Kiểm tra root/namespace, schema và content semantics.
-7. Nếu có nhiều chữ ký, có chính sách rõ số lượng/vị trí/signer nào hợp lệ.
+With same-document ID references, the application must:
+1. Specify/accept only IDs residing in the validated document structure.
+2. Register the exact ID attribute (e.g., `DOMValidateContext.setIdAttributeNS(...)` or DOM `setIdAttributeNS(...)` per parser/schema), rather than assuming an attribute named `Id` is automatically recognized properly.
+3. Reject duplicate IDs and unexpected nodes.
+4. Verify `Reference URI` matches the profile value, with no external dereferencing.
+5. After `validate()`, consume **only the exact node covered by Reference**, without performing a second ambiguous DOM search.
+6. Verify root/namespace, schema, and content semantics.
+7. If multiple signatures exist, enforce an explicit policy specifying valid count/placement/signers.
 
-**Ví dụ bài học dùng Reference URI="" ký toàn bộ document** và chỉ có một Signature; một ứng dụng ký riêng `<Order Id="...">` cần cơ chế ID và coverage chặt hơn.
+**The lesson's example uses `Reference URI=""` signing the entire document** with a single Signature; an application signing a specific `<Order Id="...">` requires tighter ID and coverage checks.
 
-### 11.2. Chặn Reference URI ngoài
+### 11.2. Blocking External Reference URIs
 
-Một XMLDSig có `Reference URI="https://example.test/foo"` có thể buộc verifier tải data ngoài nếu dereferencer cho phép. Secure validation mode đã chặn nhiều scheme phổ biến theo policy, nhưng app còn nên dùng allowlist `Reference.getURI()` và **`URIDereferencer` giới hạn** nếu có yêu cầu đặc biệt.
+An XMLDSig with `Reference URI="https://example.test/foo"` can force the verifier to fetch external data if the dereferencer permits it. Secure validation mode blocks many common schemes by policy, yet the app should also enforce a `Reference.getURI()` allowlist and a **restricted `URIDereferencer`** if special requirements exist.
 
-**Không dùng Internet/file dereference tự do** cho dữ liệu do người dùng gửi. Với một đối tượng tham chiếu nội bộ có ID rõ, dùng same-document URI và validate ID uniqueness. Với detached references, nếu business thật sự cần, resolve từ nguồn dữ liệu **được xác thực/kiểm soát** theo policy, không để XML tự quyết định URL.
+**Never allow unrestricted Internet/file dereferencing** for user-supplied data. For an internal referenced object with a clear ID, use a same-document URI and validate ID uniqueness. For detached references, if genuinely needed by business logic, resolve from an **authenticated/controlled** data source per policy, never letting XML dictate URLs.
 
-### 11.3. Chữ ký hợp lệ không đồng nghĩa XML hợp lệ nghiệp vụ
+### 11.3. A Valid Signature Does Not Mean Valid Business XML
 
-`XMLSignature.validate()` kiểm tra cryptographic structure và digests trong phạm vi XMLDSig; nó không thay:
-- XSD validation đã harden.
+`XMLSignature.validate()` checks cryptographic structure and digests within XMLDSig scope; it does not replace:
+- Hardened XSD validation.
 - Schema version/issuer verification.
-- Amount/currency/signing rights kiểm tra theo nghiệp vụ.
-- Authorization của request.
-- Confirmation của certificate trust/revocation/timestamp.
-- Anti-replay/nonce/transaction ID và logging/audit policy.
+- Business checks on amount/currency/signing rights.
+- Request authorization.
+- Confirmation of certificate trust/revocation/timestamps.
+- Anti-replay/nonce/transaction ID and logging/audit policies.
 
-Luôn **xác minh chữ ký + ràng buộc node + xác thực người ký + kiểm tra nghiệp vụ** theo thứ tự thiết kế.
+Always execute **signature verification + node binding + signer authentication + business checks** in the designed order.
 
-## 12. XML input parser hardening là điều kiện trước khi verify
+## 12. XML Input Parser Hardening Is a Prerequisite Before Verification
 
-XMLDSig nằm trong `java.xml.crypto`, nhưng DOM parsing được cung cấp từ `java.xml`. Nếu DOM parser cho external entities/DTD, ứng dụng có thể bị XXE **trước khi** `XMLSignatureFactory` bắt đầu verify.
+XMLDSig resides in `java.xml.crypto`, whereas DOM parsing comes from `java.xml`. If the DOM parser allows external entities/DTDs, the application can suffer XXE **before** `XMLSignatureFactory` begins verification.
 
-Với XML không tin cậy:
-- `DocumentBuilderFactory.setNamespaceAware(true)` để tìm `ds:Signature` theo URI.
-- Bật `FEATURE_SECURE_PROCESSING` và vô hiệu DOCTYPE khi policy không cần.
-- Tắt external-general/external-parameter entities, XInclude, hạn chế `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA`.
-- **Fail closed** nếu parser/provider không hỗ trợ property/feature bảo mật bắt buộc.
-- Giới hạn bytes/depth/attributes/text/timeouts trước và trong parse; không dùng DOM cho tài liệu quá lớn không có budget.
-- Với `TransformerFactory`, khóa `ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_STYLESHEET` khi xử lý nguồn không tin cậy.
-- Không cho XML signature transforms tái truy cập mạng/tệp tùy ý.
-- Không log payload/certificate private material khi verify thất bại.
+For untrusted XML:
+- `DocumentBuilderFactory.setNamespaceAware(true)` to locate `ds:Signature` by URI.
+- Enable `FEATURE_SECURE_PROCESSING` and disable DOCTYPE unless required by policy.
+- Disable external-general/external-parameter entities, XInclude, and restrict `ACCESS_EXTERNAL_DTD`/`ACCESS_EXTERNAL_SCHEMA`.
+- **Fail closed** if the parser/provider does not support a required security property/feature.
+- Enforce byte/depth/attribute/text/timeout limits before and during parsing; do not use DOM for huge documents without budgets.
+- For `TransformerFactory`, lock down `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_STYLESHEET` when processing untrusted sources.
+- Never allow XML signature transforms to perform arbitrary network/file re-access.
+- Never log payloads or certificate private material on verification failure.
 
-**Không coi `XMLSignatureFactory` là XML parser input gateway hoàn chỉnh.** JSR105 nhận DOM đã parse và xử lý Reference/transforms; các rủi ro ở tầng parser, schema, transformation và nghiệp vụ cần được phòng thủ riêng.
+**Do not treat `XMLSignatureFactory` as a complete XML parser input gateway.** JSR 105 accepts an already-parsed DOM and processes References/transforms; risks at the parser, schema, transformation, and business layers must be defended separately.
 
-## 13. Lựa chọn thuật toán theo bối cảnh triển khai
+## 13. Choosing Algorithms by Deployment Context
 
-### 13.1. Hệ thống nội bộ, Java 17 và đối tác hỗ trợ RSA
+### 13.1. Internal Systems, Java 17, and RSA-Supporting Partners
 
-Khuyến nghị ban đầu:
-- RSA key tối thiểu 2048, thường RSA-3072 nếu phù hợp.
+Initial recommendation:
+- RSA key minimum 2048, often RSA-3072 if appropriate.
 - `SignatureMethod.RSA_SHA256`.
 - `DigestMethod.SHA256`.
-- `CanonicalizationMethod.EXCLUSIVE` nếu XML profile cho phép.
-- `Reference` same-document với URI được kiểm tra, enveloped transform nếu chữ ký nằm trong document.
-- `secureValidation` bật, allowlist và trusted public key/certificate chain.
+- `CanonicalizationMethod.EXCLUSIVE` if the XML profile permits.
+- Same-document `Reference` with checked URI, plus enveloped transform if the signature sits inside the document.
+- `secureValidation` enabled, allowlist, and trusted public key/certificate chain.
 
-Lợi thế là nhiều hệ XMLDSig/PKI hiểu RSA-SHA256. Nếu đối tác bắt buộc RSA-PSS, chọn RSA-PSS và test tham số/URI thay vì cố áp RSA-SHA256.
+The advantage is broad XMLDSig/PKI support for RSA-SHA256. If a partner mandates RSA-PSS, choose RSA-PSS and test parameters/URI rather than trying to force RSA-SHA256.
 
-### 13.2. Hệ thống Java 17+ muốn RSA-PSS
+### 13.2. Java 17+ Systems Wanting RSA-PSS
 
-Dùng `SignatureMethod.RSA_PSS` khi tất cả bên thống nhất. JDK 17 hỗ trợ constant này, với default PSS SHA-256/MGF1/Salt32/Trailer1. Khi ký bằng HSM, kiểm tra token/provider hỗ trợ PSS và parameter mapping. Test cả Java verifier và bên nhận thực để tránh “ký được nội bộ nhưng gateway từ chối”.
+Use `SignatureMethod.RSA_PSS` when all parties agree. JDK 17 supports this constant with default PSS SHA-256/MGF1/Salt32/Trailer1. When signing with an HSM, verify token/provider support for PSS and parameter mapping. Test both the Java verifier and the real receiver to avoid "signs locally yet rejected by gateway."
 
-### 13.3. Hệ thống hỗ trợ EC
+### 13.3. EC-Supporting Systems
 
-Dùng ECDSA-SHA256 với P-256 hoặc ECDSA-SHA384 với P-384 theo policy. Xác minh cách biểu diễn `SignatureValue`/certificate hỗ trợ đúng XMLDSig. Không tự chuyển ký bằng `java.security.Signature` rồi base64 raw DER signature vào XML mà chưa tuân XMLDSig encoding.
+Use ECDSA-SHA256 with P-256 or ECDSA-SHA384 with P-384 per policy. Verify `SignatureValue`/certificate encoding matches XMLDSig properly. Never sign with `java.security.Signature` and Base64-encode a raw DER signature into XML without adhering to XMLDSig encoding.
 
-### 13.4. Java 21+ và đối tác hiện đại
+### 13.4. Java 21+ and Modern Partners
 
-Có thể cân nhắc Ed25519, nhưng phải xác nhận:
-- Chữ ký XMLDSig EdDSA URI được peer công nhận.
-- Chứng chỉ/CA, HSM và trust service chấp nhận Ed25519.
-- JDK/client tối thiểu Java 21 cho `SignatureMethod.ED25519`.
-- Compliance/FIPS mode hoặc chính sách quốc gia không yêu cầu thuật toán khác.
-- Key rotation/certificate validity và audit evidence phù hợp.
+Ed25519 can be considered, but confirm:
+- The XMLDSig EdDSA URI is recognized by the peer.
+- Certificates/CAs, HSMs, and trust services accept Ed25519.
+- Minimum JDK/client is Java 21 for `SignatureMethod.ED25519`.
+- Compliance/FIPS modes or national policies do not mandate another algorithm.
+- Key rotation/certificate validity and audit evidence are compatible.
 
-**Không ép Ed25519 chỉ vì thuật toán “mới hơn”.** Lựa chọn hợp lý là lựa chọn đáp ứng cryptographic policy **và** interoperability.
+**Never force Ed25519 merely because it is "newer."** The right choice satisfies both cryptographic policy **and** interoperability.
 
-### 13.5. Hệ thống dùng HMAC
+### 13.5. Systems Using HMAC
 
-Chỉ dùng `HMAC_SHA256` khi cả hai bên thực sự chia sẻ secret có bảo vệ và không cần bên thứ ba kiểm chứng độc lập. HMAC không dùng X.509 public-key trust theo cùng cách RSA/ECDSA. Không giả định HMAC XML Signature có giá trị chứng cứ pháp lý tương đương chữ ký bất đối xứng.
+Use `HMAC_SHA256` only when both parties genuinely share a protected secret and third-party verification is not needed. HMAC does not use X.509 public-key trust the same way RSA/ECDSA does. Never assume an HMAC XML Signature carries the same legal evidentiary weight as an asymmetric signature.
 
-### 13.6. Môi trường có quy định chuyên ngành hoặc FIPS
+### 13.6. Regulated Industry or FIPS Environments
 
-Đừng viết rule “JDK hỗ trợ nên FIPS-approved”. Mức chấp thuận phụ thuộc:
-- Nhà cung cấp cryptographic provider/FIPS module và trạng thái validated.
-- Key generation/storage và bảo vệ private key.
-- Chế độ chạy FIPS, thuật toán/curve/parameter được profile chấp nhận.
-- Chứng thư/cấp phát/quy trình định danh và chính sách pháp lý hiện hành.
-- Hướng dẫn của đơn vị tích hợp, chuẩn ngành và đối tác ký số.
+Never write a rule "supported by JDK means FIPS-approved." Acceptance depends on:
+- The cryptographic provider/FIPS module and its validated status.
+- Key generation/storage and private key protection.
+- FIPS operating mode and profile-accepted algorithms/curves/parameters.
+- Certificates/issuance/identity procedures and applicable legal policies.
+- Guidelines from integrators, industry standards, and signing partners.
 
-Khi compliance có quyết định khác với bảng lựa chọn ở trên, **theo chính sách được phê duyệt** và ghi nhận exception/migration plan nếu phải đọc chữ ký cũ.
+When compliance dictates differently from the selection table above, **follow the approved policy** and document exceptions/migration plans if older signatures must still be read.
 
-## 14. Ký tài liệu cũ và migration SHA-1
+## 14. Legacy Signed Documents and SHA-1 Migration
 
-Nếu bạn duy trì dữ liệu có chữ ký cũ, cần tách **đọc tài liệu lịch sử** khỏi **phát hành chữ ký mới**.
+If maintaining data with legacy signatures, separate **reading historical documents** from **issuing new signatures**.
 
-Không:
-- Tắt `secureValidation` toàn hệ thống để một file SHA-1 legacy pass.
-- Bật lại SHA-1 trong allowlist cho mọi request mới.
-- Thay `DigestMethod`/`SignatureMethod` trong XML cũ để “nâng cấp” chữ ký.
-- Xóa thông tin chứng chỉ/time evidence mà không có cơ chế lưu trữ.
-- Giấu việc verifier từ chối SHA-1 bằng cách coi là “file corrupted”.
+Do not:
+- Disable `secureValidation` system-wide to let a legacy SHA-1 file pass.
+- Re-enable SHA-1 on the allowlist for all new requests.
+- Edit `DigestMethod`/`SignatureMethod` in old XML to "upgrade" a signature.
+- Discard certificate/time evidence without archival storage.
+- Mask the verifier rejecting SHA-1 by reporting "file corrupted."
 
-Nên:
-1. Kiểm kê legacy signatures và algorithm URIs, tuổi tài liệu, trust evidence.
-2. Xác định policy xác minh dữ liệu lịch sử theo quy định pháp lý và hệ thống nghiệp vụ.
-3. Với nội dung cần tiếp tục trao đổi, có thể ký lại bằng thuật toán mới và giữ record/audit chain cũ theo quy trình.
-4. Cấu hình khác nhau giữa **sign-new** và **verify-archived** chỉ khi được phê duyệt bằng security review; không tự hạ policy runtime của production request path.
-5. Ghi nhận thời gian, signer/certificate/trust status và provenance, không tuyên bố một chữ ký cũ trở thành chữ ký mới chỉ vì file được re-serialized.
+Do:
+1. Inventory legacy signatures, algorithm URIs, document age, and trust evidence.
+2. Define a verification policy for historical data per legal mandates and business systems.
+3. For content needing ongoing exchange, re-sign using modern algorithms while keeping the old record/audit chain per workflow.
+4. Separate configurations between **sign-new** and **verify-archived** only when approved by security review; never weaken the production request path's runtime policy.
+5. Record timestamps, signer/certificate/trust status, and provenance; never claim an old signature became a modern signature merely because the file was re-serialized.
 
-Special Note yêu cầu kiến thức hiện hành: mục này chỉ giải thích **cách tránh dùng thuật toán lỗi thời** và lập kế hoạch chuyển đổi, **không hướng dẫn tạo chữ ký XML bằng SHA-1/MD5**.
+Because the Special Note mandates current knowledge, this section only explains **how to avoid obsolete algorithms** and plan migrations; it **does not teach generating XML signatures with SHA-1/MD5**.
 
-## 15. Bộ kiểm thử chọn thuật toán và xác minh an toàn
+## 15. Algorithm Selection and Safe Verification Test Suite
 
-**Test 1 — RSA-SHA256 positive control.** Ký bằng RSA ≥2048, xác minh với trusted public key, `validate()` trả true, đúng signed object.
+**Test 1 — RSA-SHA256 positive control.** Sign with RSA ≥2048, verify with trusted public key, `validate()` returns true, exact signed object.
 
-**Test 2 — RSA-PSS positive control.** Dùng `SignatureMethod.RSA_PSS` và parameters đã thống nhất; test verify trên cả JDK provider và đối tác gateway.
+**Test 2 — RSA-PSS positive control.** Use `SignatureMethod.RSA_PSS` with agreed parameters; verify against both JDK provider and partner gateway.
 
-**Test 3 — ECDSA-SHA256 positive control.** Dùng EC P-256, confirm đúng XMLDSig encoding và verifier hỗ trợ.
+**Test 3 — ECDSA-SHA256 positive control.** Use EC P-256, confirm proper XMLDSig encoding and verifier support.
 
-**Test 4 — Ed25519 Java 21+.** Test `SignatureMethod.ED25519` trên JDK21+ và partner thật; với Java17 compile target, tuyệt đối không tham chiếu constant này trong production source.
+**Test 4 — Ed25519 Java 21+.** Test `SignatureMethod.ED25519` on JDK 21+ and real partner; in Java 17 compile-target production source, never reference this constant.
 
-**Test 5 — Reference digest tampering.** Sửa một trường trong node đã ký; verifier phải trả false. Không chỉ sửa phần nằm ngoài Reference rồi mong chữ ký phát hiện.
+**Test 5 — Reference digest tampering.** Modify a field inside the signed node; verifier must return false. Do not modify something outside Reference expecting the signature to detect it.
 
-**Test 6 — Wrong public key.** Xác minh bằng public key khác người ký; verifier phải trả false. Sau đó kiểm tra trust anchor/PKI logic riêng.
+**Test 6 — Wrong public key.** Verify using a public key different from the signer's; verifier must return false. Also test trust anchor/PKI logic separately.
 
-**Test 7 — SHA-1 disallow.** Nhận metadata chữ ký yêu cầu `RSA_SHA1` hoặc `DigestMethod.SHA1`; **application allowlist phải từ chối** mà không tắt secureValidation.
+**Test 7 — SHA-1 disallow.** Receive signature metadata requesting `RSA_SHA1` or `DigestMethod.SHA1`; **the application allowlist must reject it** without disabling `secureValidation`.
 
-**Test 8 — Unexpected algorithms.** Thay SignatureMethod, DigestMethod, C14N method hoặc transforms ngoài allowlist; từ chối trước khi dùng kết quả nghiệp vụ.
+**Test 8 — Unexpected algorithms.** Swap SignatureMethod, DigestMethod, C14N method, or transforms outside the allowlist; reject before using business results.
 
-**Test 9 — Weak key.** Dùng RSA-1024 hoặc EC curve ngoài policy trong môi trường test; không cho ký mới hoặc chấp nhận theo policy mới dù JDK có thể hỗ trợ kỹ thuật.
+**Test 9 — Weak key.** Use RSA-1024 or an out-of-policy EC curve in tests; disallow new signing or acceptance under modern policy even if technically supported by the JDK.
 
-**Test 10 — External URI.** `Reference URI` trỏ `file://`/`http://`; không có file/network I/O, verify fail closed.
+**Test 10 — External URI.** `Reference URI` pointing to `file://`/`http://`; zero file/network I/O, verifier fails closed.
 
-**Test 11 — XPath/XSLT transform.** Reject transforms không nằm trong profile, không thực hiện arbitrary stylesheet/expression từ XML.
+**Test 11 — XPath/XSLT transform.** Reject out-of-profile transforms; never execute arbitrary XML-supplied stylesheets/expressions.
 
-**Test 12 — Signature wrapping.** Có hai business nodes tương tự, một signed một unsigned; dù cryptographic signature trên signed node valid, app phải chỉ xử lý đúng node đã ký.
+**Test 12 — Signature wrapping.** Two similar business nodes, one signed and one unsigned; even though the cryptographic signature on the signed node is valid, the app must process only the signed node.
 
-**Test 13 — Duplicate IDs.** Hai DOM elements có cùng `Id` hoặc khác case/namespace mang ID giống nhau; policy phải reject, không phụ thuộc finder mơ hồ.
+**Test 13 — Duplicate IDs.** Two DOM elements sharing `Id` or differing only in case/namespace with colliding IDs; policy must reject rather than relying on an ambiguous finder.
 
-**Test 14 — C14N/namespace differences.** Serialize rồi parse lại tài liệu, đổi namespace prefixes trong các điều kiện tương thích; verify theo canonicalization/profile, không giả định mọi sửa XML đều bất biến.
+**Test 14 — C14N/namespace differences.** Serialize and reparse documents, vary namespace prefixes under compatible conditions; verify per canonicalization/profile without assuming all XML edits are invariant.
 
-**Test 15 — Comment handling.** Với/không có comments, dùng C14N variant đã khai; xác minh logic khi comments nằm trong phạm vi được ký.
+**Test 15 — Comment handling.** With/without comments, using the declared C14N variant; verify behavior when comments fall inside the signed scope.
 
-**Test 16 — Parser XXE.** DOM từ XML hostile có DOCTYPE/external entity, parser phải chặn trước XMLDSig verification; không chỉ tin `secureValidation`.
+**Test 16 — Parser XXE.** DOM from hostile XML with DOCTYPE/external entity must be blocked by the parser before XMLDSig verification; never rely solely on `secureValidation`.
 
-**Test 17 — Certificate trust.** `SignatureValue` valid với key không nằm truststore: phải fail authentication/authorization layer.
+**Test 17 — Certificate trust.** `SignatureValue` valid with a key outside the truststore: must fail the authentication/authorization layer.
 
-**Test 18 — Revocation/time.** Khi profile yêu cầu, kiểm tra CRL/OCSP, validity/timestamp/time evidence; xác minh crypto đơn thuần chưa đủ.
+**Test 18 — Revocation/time.** When required by profile, verify CRL/OCSP, validity/timestamp/time evidence; raw crypto verification is insufficient.
 
-**Test 19 — Runtime provider change.** Nâng JDK/HSM/XML provider: chạy lại algorithm URI support, PSS params, security policy, C14N/transforms và negative tests.
+**Test 19 — Runtime provider change.** Upgrading JDK/HSM/XML provider: re-run algorithm URI support, PSS params, security policy, C14N/transforms, and negative tests.
 
-**Test 20 — Resource budgets.** XML lớn, nhiều References/transforms, data URI/out-of-band resource, quá sâu/rộng: enforce size/count/timeouts; không để verifier tải/buffer vô hạn.
+**Test 20 — Resource budgets.** Huge XML, many References/transforms, data URI/out-of-band resources, excessive depth/width: enforce size/count/timeouts; prevent unbounded verifier loading/buffering.
 
-**Test 21 — Key rotation.** Sau rotation, signer mới dùng key mới; verifier chọn trusted key theo issuer/key identifier đã xác thực, không tự “tin” KeyInfo mới.
+**Test 21 — Key rotation.** Post-rotation, the new signer uses the new key; the verifier selects the trusted key by authenticated issuer/key identifier rather than blindly trusting a new `KeyInfo`.
 
-**Test 22 — Multiple signatures.** Tài liệu chứa 2+ Signatures phải có rule signer được phép và reference coverage; không chọn `item(0)` rồi xác nhận toàn document.
+**Test 22 — Multiple signatures.** Documents with 2+ Signatures must enforce authorized signers and reference coverage; never grab `item(0)` and endorse the entire document.
 
-**Test 23 — HMAC.** Nếu có HMAC_SHA256, kiểm tra symmetric secret scope/rotation/entropy, không coi đó là public signature có non-repudiation.
+**Test 23 — HMAC.** If using `HMAC_SHA256`, verify symmetric secret scope/rotation/entropy; never treat it as a public signature with non-repudiation.
 
-**Test 24 — Compliance profile.** Kiểm tra profile của đối tác/chứng thư/HSM và thuật toán được tổ chức chấp nhận; JDK “can sign” chưa phải chính sách cho phép.
+**Test 24 — Compliance profile.** Verify partner/certificate/HSM profiles and organization-approved algorithms; JDK "can sign" is not policy permission.
 
-### 15.1. Kiểm thử không được dừng ở verify=true
+### 15.1. Testing Must Not Stop at verify=true
 
-Một integration test chuẩn nên assert ít nhất:
+A standard integration test should assert at least:
 
 ```text
 (1) Algorithm policy              PASS
@@ -1010,137 +1010,137 @@ Một integration test chuẩn nên assert ít nhất:
 (4) Trusted key/certificate       PASS
 (5) Signed business node identity PASS
 (6) Schema/business validation    PASS
-=> mới chấp nhận operation
+=> only then accept the operation
 ```
 
-Nếu chỉ có `(3)`, việc nhận một XMLDSig có chữ ký hợp lệ của kẻ tấn công không có nghĩa ứng dụng được phép thực hiện giao dịch.
+With only `(3)`, accepting an XMLDSig validly signed by an attacker would mean letting unauthorized transactions proceed.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| “SHA-256 là toàn bộ chữ ký XML.” | Nhầm digest với signature method. | Phân biệt DigestMethod, SignatureMethod, C14N, transforms và Reference. |
-| Dùng `"SHA256withRSA"` làm XMLDSig URI. | Provider không hiểu hoặc sai profile. | Dùng `SignatureMethod.RSA_SHA256`. |
-| Thấy `RSA_SHA1` constant nên tiếp tục ký mới. | Thuật toán legacy, bị policy chặn. | Không phát hành SHA-1/MD5, dùng allowlist mạnh. |
-| Bật `secureValidation=false` để vượt lỗi. | Làm mất giới hạn bảo vệ XMLDSig. | Giữ secureValidation và sửa profile/đầu vào. |
-| Key RSA 1024 + SHA-512 thì an toàn. | Khóa quá yếu bất kể hash mạnh. | RSA ≥2048, thường RSA-3072 theo policy. |
-| Dùng ECDSA method với RSA key. | Wrong key type/provider error. | Ghép EC key/curve với ECDSA; RSA key với RSA variants. |
-| Đưa Ed25519 vào code `--release 17`. | Constant XMLDSig không tồn tại ở JDK17. | Dùng từ Java21+ hoặc lựa chọn RSA/ECDSA cho Java17. |
-| Coi Ed25519 luôn được đối tác chấp nhận. | Interop và compliance fail. | Kiểm tra partner/HSM/PKI/policy. |
-| Coi HMAC_SHA256 là chữ ký công khai có non-repudiation. | Trust model sai. | Chỉ dùng cho shared-secret MAC use cases. |
-| Trộn `RSA_PSS` với `SHA256_RSA_MGF1` bất kỳ. | URI/parameters không khớp. | Chọn theo XMLDSig profile thống nhất. |
-| Thay CanonicalizationMethod sau khi ký. | SignedInfo bytes khác, verify fail. | Giữ C14N theo signed profile và allowlist. |
-| Bỏ enveloped transform khi chữ ký nằm trong XML đã ký. | Reference digest có thể tự bao gồm Signature. | Dùng transform phù hợp, kiểm thử round-trip. |
-| Cho phép XPath/XSLT transforms tùy ý. | Rủi ro security và ký nhầm dữ liệu. | Strict transform allowlist; cấm không cần thiết. |
-| Tin public key bất kỳ trong KeyInfo. | Attacker tự ký và xác minh được. | Trust chain/pinning independent. |
-| Verify=true rồi lấy business node bất kỳ. | Signature wrapping/unsigned data attack. | Ràng buộc đúng signed node identity/ID. |
-| Cho external Reference URI tùy ý. | File/network access, SSRF, sai nội dung ký. | Same-document references hoặc controlled dereferencer. |
-| Tin parser DOM mặc định an toàn. | XXE xảy ra trước XMLDSig verification. | Harden DocumentBuilderFactory và input budgets. |
-| Không test partner thật. | Ký được local, verifier ngoài từ chối. | Interop tests cho URI, PSS, C14N, certificate chain. |
-| “Provider hỗ trợ” nghĩa là “được FIPS-approved”. | Suy diễn tuân thủ sai. | Xác minh module/provider và chính sách được phê duyệt. |
-| Verify tài liệu cũ bằng cách sửa XML algorithm URI. | Chữ ký bị phá, provenance mất. | Ký lại/archival validation qua quy trình riêng. |
+| "SHA-256 is the whole XML signature." | Confuses digest with signature method. | Distinguish DigestMethod, SignatureMethod, C14N, transforms, and Reference. |
+| Using `"SHA256withRSA"` as an XMLDSig URI. | Provider fails to recognize or breaks profile. | Use `SignatureMethod.RSA_SHA256`. |
+| Seeing `RSA_SHA1` constant and continuing new signing. | Legacy algorithm, blocked by policy. | Do not issue SHA-1/MD5; use strong allowlists. |
+| Setting `secureValidation=false` to bypass errors. | Strips XMLDSig security limits. | Keep secureValidation and fix profile/input. |
+| RSA 1024 key + SHA-512 is secure. | Key is too weak regardless of strong hash. | RSA ≥2048, often RSA-3072 per policy. |
+| Using ECDSA method with RSA key. | Wrong key type/provider error. | Match EC key/curve with ECDSA; RSA key with RSA variants. |
+| Putting Ed25519 in `--release 17` code. | XMLDSig constant does not exist on JDK 17. | Use Java 21+ or choose RSA/ECDSA for Java 17. |
+| Assuming Ed25519 is always accepted by partners. | Interop and compliance failures. | Check partner/HSM/PKI/policy. |
+| Treating HMAC_SHA256 as a public signature with non-repudiation. | Wrong trust model. | Use only for shared-secret MAC use cases. |
+| Mixing `RSA_PSS` and `SHA256_RSA_MGF1` arbitrarily. | URI/parameter mismatch. | Choose per agreed XMLDSig profile. |
+| Changing CanonicalizationMethod after signing. | SignedInfo bytes change; verify fails. | Keep C14N matching signed profile and allowlist. |
+| Omitting enveloped transform when signature sits inside signed XML. | Reference digest can include Signature itself. | Use matching transform, test round-trip. |
+| Allowing arbitrary XPath/XSLT transforms. | Security risks and signing unintended data. | Strict transform allowlist; disallow unneeded ones. |
+| Trusting any public key in KeyInfo. | Attacker self-signs and validates. | Independent trust chain/pinning. |
+| Verify=true then taking any business node. | Signature wrapping/unsigned data attack. | Bind exact signed node identity/ID. |
+| Allowing arbitrary external Reference URIs. | File/network access, SSRF, wrong signed content. | Same-document references or controlled dereferencer. |
+| Assuming default DOM parser is secure. | XXE occurs prior to XMLDSig verification. | Harden DocumentBuilderFactory and input budgets. |
+| Not testing real partners. | Signs locally, rejected by external verifier. | Interop tests for URI, PSS, C14N, certificate chain. |
+| "Provider supports" means "FIPS-approved." | False compliance assumption. | Verify module/provider and approved policies. |
+| Verifying old documents by editing XML algorithm URIs. | Breaks signature, loses provenance. | Re-sign/archival validation through dedicated workflow. |
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1.** `DigestMethod.SHA256` và `SignatureMethod.RSA_SHA256` khác nhau thế nào?
+**Q1.** How do `DigestMethod.SHA256` and `SignatureMethod.RSA_SHA256` differ?
 
-**Đáp án:** DigestMethod hash dữ liệu của Reference sau transforms. SignatureMethod dùng khóa ký để xác thực SignedInfo đã canonicalize. Một cái không thay thế cái kia.
+**Answer:** `DigestMethod` hashes a Reference's data after transforms. `SignatureMethod` uses the signing key to authenticate canonicalized `SignedInfo`. One never replaces the other.
 
-**Câu 2.** Một API constant có trên JDK có nghĩa thuật toán được phép trong ứng dụng không?
+**Q2.** Does a constant existing in the JDK mean the algorithm is permitted in the application?
 
-**Đáp án:** Không. Còn phụ thuộc JCA/XMLDSig provider, key/parameters, secureValidation, interop và chính sách tổ chức.
+**Answer:** No. It also depends on the JCA/XMLDSig provider, keys/parameters, `secureValidation`, interop, and organizational policy.
 
-**Câu 3.** RSA-PSS/SHA-256 khác RSA-SHA256 như thế nào?
+**Q3.** How does RSA-PSS/SHA-256 differ from RSA-SHA256?
 
-**Đáp án:** RSA-PSS dùng cơ chế padding chữ ký PSS với các tham số hash/MGF/salt/trailer; RSA-SHA256 XMLDSig mô tả RSA PKCS#1 v1.5 signature encoding. Cả hai có thể dùng SHA-256 nhưng URI/encoding và profile khác nhau.
+**Answer:** RSA-PSS uses the PSS signature padding scheme with hash/MGF/salt/trailer parameters; XMLDSig RSA-SHA256 describes RSA PKCS#1 v1.5 signature encoding. Both can use SHA-256, yet URIs/encodings and profiles differ.
 
-**Câu 4.** `SignatureMethod.RSA_PSS` mặc định dùng những tham số nào trên JDK17+?
+**Q4.** What default parameters does `SignatureMethod.RSA_PSS` use on JDK 17+?
 
-**Đáp án:** Theo Javadoc: SHA-256, MGF1(SHA-256), salt 32 bytes và trailer field 1 khi truyền `null` parameter spec.
+**Answer:** Per Javadoc: SHA-256, MGF1(SHA-256), 32-byte salt, and trailer field 1 when `null` parameter spec is passed.
 
-**Câu 5.** Ed25519 trong XMLDSig API có từ Java nào?
+**Q5.** Which Java version introduced Ed25519 in the XMLDSig API?
 
-**Đáp án:** `SignatureMethod.ED25519`/`ED448` từ Java 21. Đối với Java 17, dùng thuật toán XMLDSig đã có như RSA-SHA256/ECDSA-SHA256/RSA-PSS.
+**Answer:** `SignatureMethod.ED25519`/`ED448` in Java 21. For Java 17, use existing XMLDSig algorithms like RSA-SHA256/ECDSA-SHA256/RSA-PSS.
 
-**Câu 6.** Vì sao RSA-1024 không nên được chọn dù một JDK có thể chỉ chặn khóa nhỏ hơn 1024?
+**Q6.** Why should RSA-1024 not be chosen even though a JDK might only block keys smaller than 1024?
 
-**Đáp án:** Ngưỡng tối thiểu runtime không phải tiêu chuẩn thiết kế. Ứng dụng nên đặt chính sách khóa mới mạnh hơn, như RSA ≥2048 hoặc 3072 theo thời hạn.
+**Answer:** Runtime minimum thresholds are not design standards. Applications should enforce stronger policies for new keys, such as RSA ≥2048 or 3072 depending on lifetime.
 
-**Câu 7.** `CanonicalizationMethod.EXCLUSIVE` có thay thế SHA-256 không?
+**Q7.** Does `CanonicalizationMethod.EXCLUSIVE` replace SHA-256?
 
-**Đáp án:** Không. C14N chuẩn hóa biểu diễn XML; digest hash bytes đã chuẩn hóa; SignatureMethod ký SignedInfo.
+**Answer:** No. C14N normalizes XML representation; the digest hashes normalized bytes; `SignatureMethod` signs `SignedInfo`.
 
-**Câu 8.** Dùng `Reference URI=""` cùng enveloped transform là gì?
+**Q8.** What does using `Reference URI=""` with an enveloped transform do?
 
-**Đáp án:** Ký document theo same-document reference, loại bỏ chính phần tử Signature khỏi digest để tránh self-reference. Phải kiểm tra profile/nội dung mục tiêu trong ứng dụng.
+**Answer:** Signs the document per same-document reference rules, removing the `Signature` element itself from the digest to avoid self-reference. The app must still verify target profile/content.
 
-**Câu 9.** `secureValidation` có thay thế kiểm tra certificate trust không?
+**Q9.** Does `secureValidation` replace certificate trust checks?
 
-**Đáp án:** Không. Nó hạn chế algorithms/constructs nguy hiểm; một private key do attacker sở hữu vẫn có thể tạo chữ ký hợp lệ với public key tương ứng.
+**Answer:** No. It limits dangerous algorithms/constructs; an attacker possessing a private key can still create a valid signature for its corresponding public key.
 
-**Câu 10.** Có thể tin khóa public được nhúng trong `KeyInfo` không?
+**Q10.** Can a public key embedded in `KeyInfo` be trusted?
 
-**Đáp án:** Không tự động. KeyInfo là dữ liệu có thể do attacker cung cấp; cần chứng minh trust qua PKI/pinning/source độc lập.
+**Answer:** Not automatically. `KeyInfo` is attacker-controllable data; trust must be proven via PKI/pinning/independent source.
 
-**Câu 11.** Một XMLSignature validate true có đảm bảo app đang đọc đúng `<Order>` đã ký không?
+**Q11.** Does `XMLSignature.validate` returning true guarantee the app is reading the exact signed `<Order>`?
 
-**Đáp án:** Không. Phải ràng buộc Reference, ID uniqueness, namespace/position và business object identity để chống signature wrapping.
+**Answer:** No. You must bind Reference, ID uniqueness, namespace/position, and business object identity to defeat signature wrapping.
 
-**Câu 12.** Tại sao không nên bật XSLT transforms của XMLDSig với input không tin cậy?
+**Q12.** Why should XMLDSig XSLT transforms not be enabled on untrusted input?
 
-**Đáp án:** Transform có thể thay nội dung được digest, tiêu tốn tài nguyên hoặc truy cập external resources; JDK secure validation cũng cấm XSLT transforms theo mặc định.
+**Answer:** Transforms can alter digested content, exhaust resources, or access external resources; JDK secure validation also forbids XSLT transforms by default.
 
-**Câu 13.** Có nên cho phép SHA-1 verify tài liệu cũ bằng cách tắt secureValidation toàn service?
+**Q13.** Should SHA-1 verification of old documents be allowed by turning off `secureValidation` service-wide?
 
-**Đáp án:** Không. Xử lý archived signatures trong quy trình riêng được security/compliance phê duyệt, không hạ chính sách production path.
+**Answer:** No. Handle archived signatures in a separate workflow approved by security/compliance, without lowering the production path policy.
 
-**Câu 14.** `DigestMethod.SHA3_256` có nghĩa Java17 hỗ trợ `SignatureMethod.ECDSA_SHA3_256` không?
+**Q14.** Does `DigestMethod.SHA3_256` mean Java 17 supports `SignatureMethod.ECDSA_SHA3_256`?
 
-**Đáp án:** Không. XMLDSig ECDSA-SHA3 constants được bổ sung từ Java 25; RSA-MGF1 SHA-3 từ Java 22. Digest và SignatureMethod có các lộ trình API khác nhau.
+**Answer:** No. XMLDSig ECDSA-SHA3 constants were added in Java 25; RSA-MGF1 SHA-3 in Java 22. Digest and SignatureMethod follow separate API timelines.
 
-**Câu 15.** Tại sao demo tạo private/public keys trong RAM?
+**Q15.** Why does the demo create private/public keys in RAM?
 
-**Đáp án:** Để chạy độc lập và không yêu cầu secrets. Production phải quản lý key material theo policy HSM/KMS/keystore, rotation và audit.
+**Answer:** To run standalone without requiring secrets. Production must manage key material per HSM/KMS/keystore policies, rotation, and auditing.
 
-**Câu 16.** Chọn HMAC-SHA256 có thể phục vụ hai bên không muốn chia sẻ private signing key không?
+**Q16.** Can `HMAC-SHA256` serve two parties who do not want to share a private signing key?
 
-**Đáp án:** HMAC là shared-secret MAC: cả hai bên phải biết cùng secret và đều có khả năng tạo MAC. Nếu cần bằng chứng từ riêng một người ký, chọn asymmetric signature + trust phù hợp.
+**Answer:** HMAC is a shared-secret MAC: both parties must know the same secret and both can generate the MAC. If proof from a single distinct signer is needed, choose an asymmetric signature plus appropriate trust.
 
-## 18. Checklist lựa chọn thuật toán trong dự án thật
+## 18. Checklist for Algorithm Selection in Real Projects
 
-1. Xác định JDK version tối thiểu: Java17 có RSA-SHA256/RSA-PSS/ECDSA-SHA256; Ed25519 XMLDSig cần Java21+.
-2. Xác minh profile/chính sách và thuật toán mà đối tác/HSM/PKI thực tế chấp nhận.
-3. Chọn `SignatureMethod` mạnh với đúng key type/size; RSA thường ≥2048, cân nhắc 3072; ECDSA P-256/P-384 đúng policy.
-4. Chọn `DigestMethod.SHA256`/SHA-384/512 phù hợp; không phát hành SHA-1/MD5.
-5. Chọn `CanonicalizationMethod` theo profile, kiểm tra namespaces/comments.
-6. Chọn `Transforms` tối thiểu; với enveloped signature, tránh tự-reference.
-7. Hạn chế `Reference URI` và chỉ cho phép signed objects đúng nghiệp vụ.
-8. Bật `org.jcp.xml.dsig.secureValidation`/kiểm tra JDK security policy; không hạ policy chỉ vì verify lỗi.
-9. Có **application allowlist** cho signature/digest/C14N/transforms và giới hạn số references.
-10. Dùng DOM parser hardening, hạn chế XML bytes/depth/entities và external access ngay ở tầng input.
-11. Không lấy public key trong `KeyInfo` làm trust root; xác minh certificate chain/usage/revocation/time theo profile.
-12. Ràng buộc node nghiệp vụ với Reference đã verify; kiểm tra duplicate IDs và signature wrapping.
-13. Test sign/verify trên **đúng JDK, provider, HSM, peer**; riêng RSA-PSS cần thống nhất URI/parameters.
-14. Test tampering, wrong public key, unsupported/legacy algorithms, external URIs, unsafe transforms, weak keys.
-15. Không tự retry bằng cách downgrade sang SHA-1 hoặc tắt secureValidation.
-16. Không log private keys, credentials, signed XML có PII, certificate secrets hoặc raw parser diagnostics chưa scrub.
-17. Có key rotation, signer identity và audit trail rõ; phân biệt chữ ký mới với archived legacy signatures.
-18. Kiểm tra tương tác khi nâng JDK/provider/PKI profile; không tự suy từ `SignatureMethod` constant là được chấp nhận.
-19. Phân biệt chữ ký bất đối xứng và HMAC: trust model, verification parties, giá trị chứng cứ khác nhau.
-20. Chỉ chấp nhận operation khi **algorithm + reference + cryptographic signature + trusted signer + business data** cùng PASS.
+1. Determine the minimum JDK version: Java 17 has RSA-SHA256/RSA-PSS/ECDSA-SHA256; Ed25519 XMLDSig requires Java 21+.
+2. Verify the profiles/policies and algorithms actually accepted by partners/HSM/PKI.
+3. Choose a strong `SignatureMethod` with matching key type/size; RSA typically ≥2048, consider 3072; ECDSA P-256/P-384 per policy.
+4. Choose `DigestMethod.SHA256`/SHA-384/512 appropriately; do not issue SHA-1/MD5.
+5. Choose `CanonicalizationMethod` per profile, checking namespaces/comments.
+6. Choose minimal `Transforms`; for enveloped signatures, prevent self-reference.
+7. Restrict `Reference URI` and allow only business-valid signed objects.
+8. Keep `org.jcp.xml.dsig.secureValidation` enabled/verify JDK security policy; never lower policy because verification fails.
+9. Maintain an **application allowlist** for signature/digest/C14N/transforms and cap Reference counts.
+10. Harden the DOM parser, bounding XML bytes/depth/entities and external access at the input layer.
+11. Never take public keys from `KeyInfo` as trust roots; validate certificate chain/usage/revocation/time per profile.
+12. Bind the business node to the verified Reference; check duplicate IDs and signature wrapping.
+13. Test signing/verification on the **exact target JDK, provider, HSM, and peer**; for RSA-PSS specifically align URIs/parameters.
+14. Test tampering, wrong public keys, unsupported/legacy algorithms, external URIs, unsafe transforms, and weak keys.
+15. Never auto-retry by downgrading to SHA-1 or disabling `secureValidation`.
+16. Never log private keys, credentials, signed XML with PII, certificate secrets, or unscrubbed raw parser diagnostics.
+17. Maintain key rotation, signer identity, and clear audit trails; separate new signatures from archived legacy signatures.
+18. Verify interoperability when upgrading JDK/providers/PKI profiles; never assume a `SignatureMethod` constant implies acceptance.
+19. Distinguish asymmetric signatures from HMAC: trust models, verifying parties, and evidentiary weight differ.
+20. Accept an operation only when **algorithm + reference + cryptographic signature + trusted signer + business data** all PASS.
 
-## 19. Tài liệu chính thức và chuẩn liên quan
+## 19. Official References and Related Standards
 
-- [Java SE 17 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/17/security/java-xml-digital-signature-api-overview-and-tutorial.html): JSR 105, tạo/xác minh XMLDSig, secureValidation.
-- [Java SE 25 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/25/security/java-xml-digital-signature-api-overview-and-tutorial.html): chính sách hiện hành, hạn chế transforms/algorithms/Reference URI.
-- [Java SE 17 — SignatureMethod](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/SignatureMethod.html): RSA_SHA256, ECDSA_SHA256, RSA_PSS và các URI XMLDSig Java17.
-- [Java SE 25 — SignatureMethod](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/SignatureMethod.html): ED25519/ED448 từ Java21, SHA3 URI theo phiên bản.
-- [Java SE 17 — DigestMethod](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/DigestMethod.html): SHA-256/384/512 và digests.
+- [Java SE 17 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/17/security/java-xml-digital-signature-api-overview-and-tutorial.html): JSR 105, creating/verifying XMLDSig, secureValidation.
+- [Java SE 25 — XML Digital Signature API Overview and Tutorial](https://docs.oracle.com/en/java/javase/25/security/java-xml-digital-signature-api-overview-and-tutorial.html): current policy, restrictions on transforms/algorithms/Reference URIs.
+- [Java SE 17 — SignatureMethod](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/SignatureMethod.html): RSA_SHA256, ECDSA_SHA256, RSA_PSS, and Java 17 XMLDSig URIs.
+- [Java SE 25 — SignatureMethod](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml.crypto/javax/xml/crypto/dsig/SignatureMethod.html): ED25519/ED448 from Java 21, SHA3 URIs by version.
+- [Java SE 17 — DigestMethod](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/DigestMethod.html): SHA-256/384/512 and digests.
 - [Java SE 17 — XMLSignatureFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/XMLSignatureFactory.html): newSignatureMethod, newDigestMethod, newSignedInfo, newXMLSignature.
-- [Java SE 17 — DOMValidateContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html): trusted key, ID registration và validation context.
+- [Java SE 17 — DOMValidateContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/dom/DOMValidateContext.html): trusted key, ID registration, and validation context.
 - [Java SE 17 — Reference](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/Reference.html): URI, transforms, digest algorithm.
 - [Java SE 17 — CanonicalizationMethod](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml.crypto/javax/xml/crypto/dsig/CanonicalizationMethod.html): XML C14N algorithm URIs.
-- [Oracle JDK 25 — Security Properties File](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html): `jdk.xml.dsig.secureValidationPolicy` và cấu hình provider.
-- [Oracle JDK 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): DOM/XSLT/XSD parser hardening và external resource controls.
-- [W3C — XML Signature Syntax and Processing Version 1.1](https://www.w3.org/TR/xmldsig-core1/): XMLDSig Reference, SignedInfo, transforms, algorithms và validation.
-- [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html): xác minh dữ liệu XML an toàn, XML Signature và parser security.
+- [Oracle JDK 25 — Security Properties File](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html): `jdk.xml.dsig.secureValidationPolicy` and provider configuration.
+- [Oracle JDK 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): DOM/XSLT/XSD parser hardening and external resource controls.
+- [W3C — XML Signature Syntax and Processing Version 1.1](https://www.w3.org/TR/xmldsig-core1/): XMLDSig Reference, SignedInfo, transforms, algorithms, and validation.
+- [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html): verifying XML data safely, XML Signatures, and parser security.

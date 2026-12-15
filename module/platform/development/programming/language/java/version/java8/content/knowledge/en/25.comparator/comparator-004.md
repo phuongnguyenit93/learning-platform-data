@@ -1,16 +1,16 @@
-# Comparator.naturalOrder, reverseOrder và reversed
+# Comparator.naturalOrder, reverseOrder, and reversed
 
-## 1. Mục đích: điều khiển thứ tự so sánh
+## 1. Purpose: controlling comparison order
 
-Trong Java, `Comparator<T>` mô tả **cách so sánh hai giá trị kiểu `T`**. Một comparator trả số âm, `0` hoặc số dương khi phần tử bên trái lần lượt đứng trước, tương đương hoặc đứng sau phần tử bên phải theo thứ tự đã định. Từ Java 8, `Comparator` có ba API đặc biệt tiện dụng:
+In Java, `Comparator<T>` describes **how to compare two values of type `T`**. A comparator returns a negative number, `0`, or a positive number when the left element precedes, is equivalent to, or follows the right element under the defined order. Since Java 8, `Comparator` provides three especially convenient APIs:
 
-- **`Comparator.naturalOrder()`**: tạo comparator xếp các đối tượng `Comparable` theo **thứ tự tự nhiên tăng dần**, ví dụ `1,2,3` hoặc thứ tự từ điển do `String.compareTo` định nghĩa.
-- **`Comparator.reverseOrder()`**: tạo comparator xếp các đối tượng `Comparable` theo **thứ tự ngược với thứ tự tự nhiên**, ví dụ `3,2,1`.
-- **`someComparator.reversed()`**: lấy một **comparator đã có** và tạo comparator với **thứ tự ngược lại** của chính comparator đó, kể cả khi nó là một quy tắc nhiều trường chứ không phải thứ tự tự nhiên.
+- **`Comparator.naturalOrder()`**: returns a comparator that orders `Comparable` objects in **ascending natural order**, such as `1,2,3` or the lexicographical order defined by `String.compareTo`.
+- **`Comparator.reverseOrder()`**: returns a comparator that orders `Comparable` objects in the **reverse of natural order**, such as `3,2,1`.
+- **`someComparator.reversed()`**: takes an **existing comparator** and returns a comparator representing the **reverse ordering** of that comparator itself, even when it is a multi-field rule rather than natural order.
 
-Cả ba API đều được hỗ trợ trong Java hiện đại. Phạm vi bài là **ngữ nghĩa so sánh và lựa chọn thứ tự sắp xếp**, không phải cách tối ưu hóa thuật toán sort.
+All three APIs are supported in modern Java. The scope of this lesson is **comparison semantics and choosing sort orderings**, not sort algorithm optimization.
 
-Ví dụ trực quan:
+Intuitive example:
 
 ```java
 List<Integer> nums = new ArrayList<>(Arrays.asList(4, 1, 3, 2));
@@ -21,21 +21,21 @@ nums.sort(Comparator.reverseOrder());
 // nums = [4, 3, 2, 1]
 ```
 
-Đây là **đoạn mã minh họa trong method**, cần import các lớp `java.util.*`. `List.sort` sửa trực tiếp danh sách. Ở mục 6 có chương trình biên dịch/chạy độc lập và kết quả stdout đã được kiểm tra.
+This is an **illustrative code snippet inside a method**, requiring `java.util.*` imports. `List.sort` mutates the list directly. Section 6 contains a standalone compilable/runnable program whose stdout output has been verified.
 
-## 2. Cơ chế của `Comparable` và thứ tự tự nhiên
+## 2. How `Comparable` and natural order work
 
-### 2.1. Một kiểu phải có natural order mới dùng được `naturalOrder`
+### 2.1. A type must have a natural order to use `naturalOrder`
 
-`Comparator.naturalOrder()` có ràng buộc generic đại ý:
+`Comparator.naturalOrder()` has a generic signature along the lines of:
 
 ```java
 <T extends Comparable<? super T>> Comparator<T> naturalOrder()
 ```
 
-Nó gọi hợp đồng so sánh tự nhiên của đối tượng `Comparable`. Những lớp thường gặp đã có `Comparable` gồm `Integer`, `Long`, `String`, `BigDecimal`, `LocalDate` và nhiều lớp giá trị khác. Với một lớp `Employee` tự tạo **không** triển khai `Comparable`, việc `employees.sort(Comparator.naturalOrder())` không được chấp nhận về mặt kiểu; lúc đó nên dùng `Comparator.comparing(...)` hoặc `comparingInt(...)` để định nghĩa thứ tự theo trường nghiệp vụ.
+It delegates to the natural comparison contract of `Comparable` objects. Common classes that already implement `Comparable` include `Integer`, `Long`, `String`, `BigDecimal`, `LocalDate`, and many other value types. For a custom `Employee` class that does **not** implement `Comparable`, `employees.sort(Comparator.naturalOrder())` will not type-check; in that case, use `Comparator.comparing(...)` or `comparingInt(...)` to define ordering by a business field.
 
-Ví dụ:
+Example:
 
 ```java
 Comparator<Integer> byNumber = Comparator.naturalOrder();
@@ -43,34 +43,34 @@ Comparator<String> byText = Comparator.naturalOrder();
 Comparator<LocalDate> byDate = Comparator.naturalOrder();
 ```
 
-Đây là snippet với các import `java.util.Comparator` và `java.time.LocalDate`. `naturalOrder` **không tự suy ra** rằng một đối tượng nghiệp vụ cần sắp theo tên, điểm hay ngày tạo.
+This is a snippet requiring `java.util.Comparator` and `java.time.LocalDate`. `naturalOrder` **does not infer** that a business object should be sorted by name, score, or creation date.
 
-### 2.2. Tự nhiên nghĩa là thứ tự do **kiểu** quy định
+### 2.2. Natural means the ordering defined by the **type**
 
-- `Integer.compareTo`: thứ tự số nguyên tăng dần.
-- `LocalDate.compareTo`: thứ tự ngày sớm đến ngày muộn.
-- `String.compareTo`: thứ tự từ điển theo giá trị **UTF-16 code unit** trong chuỗi, có phân biệt chữ hoa/thường; **không tự động** là sắp xếp ngôn ngữ tiếng Việt.
-- `BigDecimal.compareTo`: so sánh theo **giá trị số**, có thể xem `1.0` và `1.00` tương đương mặc dù `BigDecimal.equals` trả `false`. Điều này đặc biệt quan trọng với `TreeSet`/`TreeMap`.
+- `Integer.compareTo`: ascending integer order.
+- `LocalDate.compareTo`: earliest date to latest date.
+- `String.compareTo`: lexicographical order by **UTF-16 code unit** values in the string, case-sensitive; **not automatically** Vietnamese linguistic sorting.
+- `BigDecimal.compareTo`: compares by **numerical value**, so `1.0` and `1.00` may be treated as equivalent even though `BigDecimal.equals` returns `false`. This is particularly important for `TreeSet`/`TreeMap`.
 
-Nếu yêu cầu là sắp xếp văn bản theo quy tắc ngôn ngữ, dùng `Collator` với `Locale` phù hợp sau khi kiểm thử quy tắc chuẩn hóa; đừng xem `String.compareTo` là thuật toán xếp thứ tự theo mọi ngôn ngữ.
+If the requirement is linguistic text sorting, use `Collator` with an appropriate `Locale` after testing normalization rules; do not treat `String.compareTo` as a universal linguistic collation algorithm.
 
-### 2.3. Ý nghĩa số do comparator trả về
+### 2.3. Meaning of the number returned by a comparator
 
-`Comparator.compare(a,b)` yêu cầu:
+`Comparator.compare(a,b)` requires:
 
 ```text
-< 0  : a đứng trước b
-  0  : a và b tương đương theo comparator này
-> 0  : a đứng sau b
+< 0  : a precedes b
+  0  : a and b are equivalent according to this comparator
+> 0  : a follows b
 ```
 
-Không yêu cầu trả chính xác `-1`, `0` hay `1`. Hợp đồng còn yêu cầu tính phản đối xứng về dấu, tính bắc cầu (transitivity), và sự nhất quán khi hai phần tử được xem là tương đương. Comparator sai hợp đồng có thể gây sắp xếp sai hoặc lỗi `IllegalArgumentException: Comparison method violates its general contract!` trong một số tình huống.
+Returning exactly `-1`, `0`, or `1` is not required. The contract also requires sign antisymmetry, transitivity, and consistency when two elements are treated as equivalent. A comparator violating its contract can cause mis-sorting or `IllegalArgumentException: Comparison method violates its general contract!` in certain scenarios.
 
-**Không** lấy phép trừ thô `a - b` để so sánh số nguyên tùy ý: phép trừ có thể tràn `int` và đảo dấu sai. Dùng `Integer.compare(a,b)` hoặc `Comparator.naturalOrder()`. Khi muốn đảo thứ tự, dùng `reversed()` thay vì tự viết `-compare(a,b)` (nếu compare có thể trả `Integer.MIN_VALUE`, phép đổi dấu cũng tràn).
+**Do not** use raw subtraction `a - b` to compare arbitrary integers: subtraction can overflow `int` and invert the sign incorrectly. Use `Integer.compare(a,b)` or `Comparator.naturalOrder()`. To reverse order, use `reversed()` instead of writing `-compare(a,b)` manually (if compare can return `Integer.MIN_VALUE`, negating it also overflows).
 
-## 3. `Comparator.naturalOrder()`: từ nhỏ đến lớn
+## 3. `Comparator.naturalOrder()`: smallest to largest
 
-Dạng sử dụng phổ biến:
+Common usage:
 
 ```java
 Comparator<Integer> ascending = Comparator.naturalOrder();
@@ -81,7 +81,7 @@ numbers.sort(ascending);
 // [1, 2, 4, 6]
 ```
 
-Có thể truyền trực tiếp comparator vào những API nhận `Comparator`:
+You can pass the comparator directly to APIs accepting `Comparator`:
 
 ```java
 Arrays.sort(integerArray, Comparator.naturalOrder());
@@ -91,11 +91,11 @@ new TreeSet<Integer>(Comparator.naturalOrder());
 new TreeMap<Integer, String>(Comparator.naturalOrder());
 ```
 
-Các dòng trên là **minh họa chữ ký/cách gọi**, không phải chương trình độc lập: cần định nghĩa trước `integerArray` kiểu `Integer[]`, `list`, `stream` và các import. `Arrays.sort(int[], Comparator)` **không tồn tại** vì mảng primitive `int[]` dùng overload sort riêng; khi cần comparator, dùng kiểu tham chiếu `Integer[]` hoặc cấu trúc tương ứng. Với `IntStream`, `sorted()` sắp tăng dần theo primitive; muốn thứ tự giảm, cần thiết kế đường đi khác, có thể boxing hoặc thao tác trên array primitive theo yêu cầu hiệu năng.
+These lines **illustrate signatures/call sites**, not a standalone program: `integerArray` of type `Integer[]`, `list`, `stream`, and imports must be defined beforehand. `Arrays.sort(int[], Comparator)` **does not exist** because primitive `int[]` arrays use separate sort overloads; when a comparator is needed, use reference type `Integer[]` or a suitable structure. With `IntStream`, `sorted()` sorts ascending as primitives; for descending order, a different approach is needed, such as boxing or manipulating a primitive array depending on performance requirements.
 
-`List.sort` và `Arrays.sort` thao tác trực tiếp lên cấu trúc nguồn, còn `Stream.sorted(comparator)` là **intermediate operation** trả stream mới; phép sắp xếp diễn ra khi chạy terminal operation và không sửa danh sách gốc chỉ vì có `sorted`.
+`List.sort` and `Arrays.sort` operate directly on the source structure, whereas `Stream.sorted(comparator)` is an **intermediate operation** returning a new stream; sorting occurs when a terminal operation runs and does not mutate the original list simply because `sorted` was called.
 
-### 3.1. Thứ tự tự nhiên đối với string không phải “bảng chữ cái” đơn giản
+### 3.1. Natural order for strings is not simple "alphabetical order"
 
 ```java
 List<String> words = new ArrayList<>(
@@ -104,17 +104,17 @@ words.sort(Comparator.naturalOrder());
 // [API, Go, java, stream]
 ```
 
-Kết quả dựa trên `String.compareTo`, nên chữ hoa Latin và chữ thường Latin có thể nằm ở các vùng thứ tự khác nhau. Nếu nghiệp vụ muốn bỏ qua chữ hoa/thường, cần comparator riêng như `String.CASE_INSENSITIVE_ORDER` và cân nhắc việc hai chuỗi không bằng nhau theo `equals` lại có `compare == 0`.
+The result is based on `String.compareTo`, so Latin uppercase and lowercase letters reside in different ordering ranges. If business rules want to ignore case, a separate comparator like `String.CASE_INSENSITIVE_ORDER` is needed, keeping in mind that two strings unequal under `equals` will have `compare == 0`.
 
-## 4. `Comparator.reverseOrder()`: đảo thứ tự **tự nhiên**
+## 4. `Comparator.reverseOrder()`: reversing **natural** order
 
-Dạng khai báo:
+Declaration form:
 
 ```java
 <T extends Comparable<? super T>> Comparator<T> reverseOrder()
 ```
 
-`Comparator.reverseOrder()` tạo comparator so sánh ngược với `Comparable.compareTo`. Nó không nhận một comparator khác làm tham số; nó giả định phần tử có **natural order**.
+`Comparator.reverseOrder()` creates a comparator that compares in the opposite direction of `Comparable.compareTo`. It does not take another comparator as an argument; it assumes elements have a **natural order**.
 
 ```java
 List<String> words = new ArrayList<>(
@@ -123,38 +123,38 @@ words.sort(Comparator.reverseOrder());
 // [stream, java, Go, API]
 ```
 
-Về **thứ tự so sánh** đối với cùng các giá trị `Comparable` không null, hai lựa chọn sau tương đương:
+In terms of **comparison ordering** for the same non-null `Comparable` values, these two options are equivalent:
 
 ```java
 Comparator<String> a = Comparator.reverseOrder();
 Comparator<String> b = Comparator.<String>naturalOrder().reversed();
 ```
 
-Đây là **tương đương về thứ tự**, không có cam kết `a == b` hay `a.equals(b)`. Nếu đầu vào là một kiểu không có `Comparable` nhưng có comparator riêng, hãy lấy **comparator riêng đó** rồi gọi `reversed()`; `reverseOrder()` không giúp tự động đảo một quy tắc tùy biến.
+This is **equivalence in ordering**, with no guarantee that `a == b` or `a.equals(b)`. If the input is a type without `Comparable` that has a custom comparator, obtain that **custom comparator** and call `reversed()`; `reverseOrder()` cannot automatically reverse a custom rule.
 
-### 4.1. Không nhầm với `Collections.reverse(list)`
+### 4.1. Do not confuse with `Collections.reverse(list)`
 
-`Collections.reverse(list)` **đảo thứ tự hiện có của các phần tử trong list**, không so sánh lại chúng:
+`Collections.reverse(list)` **reverses the current positional order of elements in the list**, without comparing them again:
 
 ```java
 List<Integer> values = new ArrayList<>(Arrays.asList(3, 1, 2));
 Collections.reverse(values);
-// [2, 1, 3], không phải thứ tự giảm [3, 2, 1]
+// [2, 1, 3], not descending order [3, 2, 1]
 ```
 
-Ngược lại, `values.sort(Comparator.reverseOrder())` sẽ sắp xếp thật sự thành `[3, 2, 1]`. Chỉ có thể coi “đảo list” là đảo chiều sắp xếp khi list **đã được sắp** theo thứ tự thích hợp và không có yêu cầu phụ về tính ổn định với các phần tử tương đương.
+By contrast, `values.sort(Comparator.reverseOrder())` actually sorts them into `[3, 2, 1]`. Reversing a list can be treated as reversing the sort direction only when the list **is already sorted** in the appropriate order and there are no secondary stability requirements for equivalent elements.
 
-## 5. `Comparator.reversed()`: đảo comparator **đang có**
+## 5. `Comparator.reversed()`: reversing an **existing** comparator
 
-`reversed()` là một **default method** của `Comparator<T>`:
+`reversed()` is a **default method** on `Comparator<T>`:
 
 ```java
 Comparator<T> reversed()
 ```
 
-Nó trả về một comparator diễn giải thứ tự **ngược với comparator gốc**. Điều này có nghĩa đảo cả quy tắc đang được biểu diễn, không tự biết “trường nào quan trọng” đối với ứng dụng.
+It returns a comparator interpreting the order **in reverse of the original comparator**. This means reversing the entire rule represented, without automatically knowing "which field matters" to the application.
 
-Ví dụ sắp nhân viên theo điểm:
+Example sorting employees by score:
 
 ```java
 Comparator<Employee> byScoreAscending =
@@ -164,11 +164,11 @@ Comparator<Employee> byScoreDescending =
     byScoreAscending.reversed();
 ```
 
-Đoạn này giả định lớp `Employee` có method `int score()` như ví dụ mục 6. Không bắt buộc `Employee implements Comparable`, vì `comparingInt` đã có cách trích khóa số.
+This snippet assumes an `Employee` class with an `int score()` method as in Section 6's example. `Employee implements Comparable` is not required because `comparingInt` already knows how to extract the numeric key.
 
-### 5.1. Đảo cả comparator ghép nhiều mức
+### 5.1. Reversing a multi-level composite comparator
 
-Giả sử muốn **điểm giảm dần, tên tăng dần**. Cách viết:
+Suppose you want **score descending, name ascending**. Written as:
 
 ```java
 Comparator<Employee> byScoreDescNameAsc =
@@ -177,9 +177,9 @@ Comparator<Employee> byScoreDescNameAsc =
         .thenComparing(Employee::name);
 ```
 
-`reversed()` đặt **trước** `thenComparing`, nên chỉ comparator điểm ở mức đầu được đảo. Nếu hai nhân viên cùng điểm, tên được so sánh **tăng dần** theo natural order.
+`reversed()` is placed **before** `thenComparing`, so only the initial score comparator is reversed. If two employees have the same score, names are compared **ascending** by natural order.
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 Comparator<Employee> bothDescending =
@@ -188,28 +188,28 @@ Comparator<Employee> bothDescending =
         .reversed();
 ```
 
-`reversed()` đặt **sau** `thenComparing`, nên **toàn bộ comparator ghép** bị đảo: điểm giảm dần, và khi cùng điểm thì **tên giảm dần**. Đây là một khác biệt quan trọng khi review code.
+`reversed()` is placed **after** `thenComparing`, so the **entire composite comparator** is reversed: score descending, and when scores match, **name descending**. This is an important distinction during code review.
 
-| Quy tắc | Biểu thức | Thứ tự nhóm cùng điểm |
+| Rule | Expression | Order within same-score group |
 | --- | --- | --- |
-| Điểm tăng, tên tăng | `comparingInt(score).thenComparing(name)` | Tên tăng |
-| Điểm giảm, tên tăng | `comparingInt(score).reversed().thenComparing(name)` | Tên tăng |
-| Điểm giảm, tên giảm | `comparingInt(score).thenComparing(name).reversed()` | Tên giảm |
-| Điểm tăng, tên giảm | `comparingInt(score).thenComparing(comparing(name).reversed())` | Tên giảm |
+| Score asc, name asc | `comparingInt(score).thenComparing(name)` | Name asc |
+| Score desc, name asc | `comparingInt(score).reversed().thenComparing(name)` | Name asc |
+| Score desc, name desc | `comparingInt(score).thenComparing(name).reversed()` | Name desc |
+| Score asc, name desc | `comparingInt(score).thenComparing(comparing(name).reversed())` | Name desc |
 
-Các biểu thức trong bảng là **ký pháp rút gọn**, còn code Java đầy đủ có tên lớp/kiểu phù hợp nằm ở mục 6. Đối với key extractor cần tránh boxing, `comparingInt`, `comparingLong`, `comparingDouble` hữu ích, nhưng chỉ tối ưu sau khi đảm bảo thứ tự đúng nghiệp vụ.
+The expressions in the table are **abbreviated notation**; complete Java code with appropriate class/type names appears in Section 6. For key extractors needing to avoid boxing, `comparingInt`, `comparingLong`, and `comparingDouble` are useful, though optimize only after ensuring business ordering is right.
 
-### 5.2. Đảo hai lần và so sánh comparator
+### 5.2. Reversing twice and comparing comparators
 
-`cmp.reversed().reversed()` **áp đặt cùng thứ tự so sánh** như `cmp`. Nhưng không nên suy ra hai object comparator giống hệt nhau về identity hoặc `equals`. Mục đích của Comparator là mô tả quan hệ thứ tự; hãy kiểm tra kết quả sắp xếp hoặc các dấu của `compare` khi cần xác minh.
+`cmp.reversed().reversed()` **imposes the same comparison order** as `cmp`. However, do not deduce that the two comparator objects are identical by reference or `equals`. A Comparator's purpose is to describe an ordering relation; inspect sort results or `compare` signs when verifying behavior.
 
-Chú ý: `reversed()` trả comparator mới về mặt hợp đồng API, song không bắt buộc mọi lần gọi phải cấp phát một đối tượng mới vật lý; không dùng identity làm điều kiện nghiệp vụ.
+Note: `reversed()` returns a new comparator per the API contract, though it is not required to allocate a physically distinct instance on every call; never use object identity in business logic.
 
-## 6. Chương trình Java hoàn chỉnh: ba phương thức và thứ tự nhiều tiêu chí
+## 6. Complete Java program: three methods and multi-criteria ordering
 
-Lớp sau là chương trình chạy độc lập, dùng **chỉ API tương thích Java 8**. Ví dụ kiểm tra số nguyên, chữ, comparator nhiều cấp, `null` và tác động của comparator đến `TreeSet`.
+The following class is a standalone runnable program using **only Java 8-compatible APIs**. The example tests integers, strings, multi-level comparators, `null`, and the effect of a comparator on `TreeSet`.
 
-Tạo tệp **ComparatorDirectionsDemo.java**:
+Create file **ComparatorDirectionsDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -326,14 +326,14 @@ public class ComparatorDirectionsDemo {
 }
 ```
 
-Biên dịch và chạy ở thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 ComparatorDirectionsDemo.java
 java ComparatorDirectionsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Natural: [1, 2, 3, 4]
@@ -350,19 +350,19 @@ TreeSet score-only size: 3
 Max(reverseOrder): 1
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Cùng dãy số `[4,1,3,2]`, `naturalOrder` xếp tăng; `reverseOrder` và `naturalOrder().reversed()` cho cùng thứ tự giảm.
-2. `String.compareTo` phân biệt hoa/thường; vì vậy `API`, `Go` nằm trước `java`, `stream` theo natural order.
-3. Với điểm `90`, `Binh` đứng trước `Lan` nếu **chỉ đảo điểm rồi thêm tiêu chí tên tăng**; nhưng `Lan` đứng trước `Binh` nếu **đảo toàn bộ chuỗi so sánh**.
-4. `nullsLast(naturalOrder())` đặt null cuối và sắp các chuỗi không null tăng dần. `nullsLast(reverseOrder())` giữ null cuối nhưng sắp các chuỗi khác theo giảm dần.
-5. Gọi `reversed()` cho comparator **đã bọc `nullsLast`** đảo **cả quan hệ thứ tự**, nên null chuyển lên **đầu**.
-6. `TreeSet` dùng `compare(a,b)==0` để xác định hai phần tử tương đương; khi chỉ so theo `score`, `Binh:90` và `Lan:90` bị coi là một nhóm, nên kích thước chỉ còn 3. Đây có thể là lỗi mất dữ liệu nếu ứng dụng dùng so điểm làm định danh.
-7. `Stream.max(comparator)` chọn phần tử lớn **theo comparator được truyền**. Khi dùng `reverseOrder` cho số, “lớn nhất theo comparator” chính là `1`, phần tử nhỏ nhất theo natural order.
+1. For the same sequence `[4,1,3,2]`, `naturalOrder` sorts ascending; `reverseOrder` and `naturalOrder().reversed()` yield the same descending order.
+2. `String.compareTo` is case-sensitive; hence `API`, `Go` precede `java`, `stream` in natural order.
+3. For score `90`, `Binh` precedes `Lan` when **only score is reversed and ascending name is chained**; however, `Lan` precedes `Binh` when **the entire comparison chain is reversed**.
+4. `nullsLast(naturalOrder())` puts null at the end and sorts non-null strings ascending. `nullsLast(reverseOrder())` keeps null at the end while sorting other strings descending.
+5. Calling `reversed()` on a comparator **already wrapped with `nullsLast`** reverses the **entire ordering relation**, moving null to the **front**.
+6. `TreeSet` uses `compare(a,b)==0` to determine element equivalence; when comparing only by `score`, `Binh:90` and `Lan:90` are treated as one group, so the size is only 3. This can be a data-loss bug if the application uses score comparison for identity.
+7. `Stream.max(comparator)` selects the maximum element **according to the passed comparator**. When using `reverseOrder` for numbers, the "largest according to the comparator" is `1`, the smallest element in natural order.
 
-## 7. `null` và cách kết hợp với đảo thứ tự
+## 7. `null` and combining it with order reversal
 
-`Comparator.naturalOrder()` và `Comparator.reverseOrder()` không cho phép so sánh `null`; việc sắp danh sách chứa `null` với hai comparator đó có thể ném `NullPointerException`. Nếu null là dữ liệu hợp lệ, chọn quy tắc đặt null **một cách tường minh**:
+`Comparator.naturalOrder()` and `Comparator.reverseOrder()` do not permit comparing `null`; sorting a list containing `null` with those two comparators can throw `NullPointerException`. If null is valid data, specify the null placement rule **explicitly**:
 
 ```java
 Comparator<String> ascendingNullLast =
@@ -375,27 +375,27 @@ Comparator<String> descendingNullFirst =
     Comparator.nullsFirst(Comparator.reverseOrder());
 ```
 
-Các phương thức `nullsFirst`, `nullsLast` trả comparator có thể xử lý null bên ngoài; `Comparator.nullsLast(Comparator.naturalOrder())` **không thay đổi** cách so sánh những giá trị khác null.
+`nullsFirst` and `nullsLast` return comparators capable of handling outer nulls; `Comparator.nullsLast(Comparator.naturalOrder())` **does not alter** how non-null values are compared.
 
-**Bẫy thứ tự phương thức:**
+**Method ordering trap:**
 
 ```java
 Comparator<String> a = Comparator.nullsLast(
     Comparator.<String>naturalOrder().reversed()
-); // null vẫn cuối
+); // null stays last
 
 Comparator<String> b = Comparator.<String>nullsLast(
     Comparator.naturalOrder()
-).reversed(); // null lên đầu
+).reversed(); // null moves to the front
 ```
 
-Trong `a`, đảo comparator **bên trong** rồi mới bọc quy tắc null-last; trong `b`, đảo **toàn bộ** comparator đã bọc. Cả hai đều hợp lệ nhưng mang nghĩa khác nhau.
+In `a`, the **inner** comparator is reversed before wrapping with the null-last policy; in `b`, the **entire** wrapped comparator is reversed. Both are valid, but they have opposite meanings.
 
-Nếu dữ liệu không chấp nhận `null` theo yêu cầu nghiệp vụ, nên validate và báo lỗi đầu vào thay vì tùy tiện cho null lên đầu/cuối; chọn null policy là một quyết định của domain.
+If business rules forbid `null`, validate and fail on input rather than arbitrarily placing null first or last; choosing a null policy is a domain decision.
 
-## 8. Liên hệ với `List.sort`, `Stream.sorted` và cấu trúc sắp thứ tự
+## 8. Relationship with `List.sort`, `Stream.sorted`, and sorted structures
 
-### 8.1. `List.sort` thay đổi danh sách; `Stream.sorted` thì không
+### 8.1. `List.sort` mutates the list; `Stream.sorted` does not
 
 ```java
 List<Integer> original = Arrays.asList(3, 1, 2);
@@ -404,20 +404,20 @@ List<Integer> sortedCopy = original.stream()
     .sorted(Comparator.reverseOrder())
     .collect(Collectors.toList());
 // sortedCopy = [3, 2, 1]
-// original vẫn là [3, 1, 2]
+// original is still [3, 1, 2]
 ```
 
-Đây là snippet cần import `Arrays`, `List`, `Comparator`, `Collectors`. `Stream.sorted` là intermediate operation, còn `collect` tạo danh sách kết quả. Tùy pipeline, việc dùng stream có thêm overhead; nếu mục tiêu chỉ là sắp lại chính list hiện có, `list.sort(comparator)` trực tiếp hơn.
+This snippet requires importing `Arrays`, `List`, `Comparator`, and `Collectors`. `Stream.sorted` is an intermediate operation, while `collect` produces the result list. Depending on the pipeline, using a stream adds overhead; if the goal is simply to reorder an existing list, `list.sort(comparator)` is more direct.
 
-### 8.2. Tính ổn định (stability) của sort
+### 8.2. Stability of sorting
 
-`List.sort` là phép sắp xếp **ổn định (stable)** theo hợp đồng: các phần tử mà comparator xem là bằng nhau (trả `0`) giữ tương quan thứ tự ban đầu. `Stream.sorted` cũng ổn định **đối với ordered stream**; với unordered stream không có cam kết này.
+`List.sort` is a **stable** sort by contract: elements considered equal by the comparator (returning `0`) retain their initial relative order. `Stream.sorted` is also stable **for ordered streams**; for unordered streams there is no such guarantee.
 
-Ví dụ nếu chỉ sort theo `score`, hai nhân viên cùng điểm có thể giữ thứ tự đầu vào trong `List.sort`; nhưng nếu nghiệp vụ yêu cầu thứ tự tên xác định trong mọi trường hợp, thêm `thenComparing(Employee::name)` rõ ràng hơn là dựa vào thứ tự ban đầu không chắc chắn.
+For example, when sorting only by `score`, two employees with equal scores keep their input order under `List.sort`; however, if business rules require a deterministic name order in all cases, adding `thenComparing(Employee::name)` is clearer than relying on uncertain input order.
 
-### 8.3. `TreeSet` và `TreeMap` coi `compare(a,b)==0` là cùng khóa
+### 8.3. `TreeSet` and `TreeMap` treat `compare(a,b)==0` as the same key
 
-Đây là điểm khác biệt có thể ảnh hưởng **dữ liệu**, không chỉ cách hiển thị:
+This distinction can affect **data**, not merely display:
 
 ```java
 Comparator<Employee> byScoreOnly =
@@ -426,9 +426,9 @@ Comparator<Employee> byScoreOnly =
 Set<Employee> employeesByScore = new TreeSet<>(byScoreOnly);
 ```
 
-Khi hai nhân viên khác nhau có cùng điểm, `TreeSet` có thể chỉ giữ một phần tử theo comparator. `TreeMap` cũng dùng comparator để xác định tương đương khóa. Nếu muốn phân biệt mọi nhân viên, cần tie-breaker bằng **ID duy nhất ổn định**, và nên cân nhắc quan hệ comparator với `equals` để tránh vi phạm kỳ vọng của các interface `Set`/`Map`.
+When two different employees have the same score, `TreeSet` may retain only one element per the comparator. `TreeMap` also uses the comparator to determine key equivalence. To distinguish all employees, you need a tie-breaker using a **stable unique ID**, and you should consider the comparator's relation to `equals` to avoid violating expectations of `Set`/`Map` interfaces.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 Comparator<Employee> byScoreThenUniqueId =
@@ -436,122 +436,122 @@ Comparator<Employee> byScoreThenUniqueId =
         .thenComparing(Employee::id);
 ```
 
-Đây là snippet mô tả thiết kế **có method `id()` riêng**, không phải code của lớp `Employee` trong chương trình mục 6 (lớp đó chỉ có `name()` và `score()`). Khi cần khóa định danh, mô hình Employee thực tế phải có ID bất biến và phương thức truy cập tương ứng.
+This snippet illustrates a design **with a dedicated `id()` method**, not the `Employee` class from Section 6's program (which only has `name()` and `score()`). When an identifying key is needed, the real Employee model must have an immutable ID and corresponding accessor method.
 
-## 9. Quy tắc lựa chọn API cho đúng yêu cầu
+## 9. Rules for choosing the right API for the requirement
 
-| Yêu cầu nghiệp vụ | Nên dùng | Lý do |
+| Business requirement | Prefer | Reason |
 | --- | --- | --- |
-| Số, ngày, chuỗi theo thứ tự tự nhiên tăng | `Comparator.naturalOrder()` | Dựa vào `Comparable` của chính giá trị. |
-| Số, ngày, chuỗi theo thứ tự tự nhiên giảm | `Comparator.reverseOrder()` | Đảo natural order trực tiếp. |
-| Kiểu nghiệp vụ tự tạo, theo một trường | `Comparator.comparing(...)` / `comparingInt(...)` | Không cần `Comparable` trên cả đối tượng. |
-| Đảo thứ tự của comparator tùy biến | `existingComparator.reversed()` | Đảo đúng quan hệ so sánh hiện có. |
-| Điểm giảm, tên tăng | `comparingInt(score).reversed().thenComparing(name)` | Chỉ đảo tiêu chí điểm. |
-| Điểm giảm, tên giảm | `comparingInt(score).thenComparing(name).reversed()` | Đảo cả chuỗi comparator. |
-| Giá trị null cuối, các giá trị khác giảm | `Comparator.nullsLast(Comparator.reverseOrder())` | Giữ chính sách null cuối. |
-| Đảo thứ tự phần tử list đã có, không sort | `Collections.reverse(list)` | Đổi vị trí, không so sánh. |
-| Giữ nguyên list gốc, tạo kết quả đã sort | `list.stream().sorted(cmp).collect(...)` | Không mutate list gốc. |
-| Dùng comparator làm key order của set/map | `TreeSet`/`TreeMap` với comparator có tie-breaker rõ | Tránh coi các đối tượng khác nhau là trùng khóa ngoài ý muốn. |
+| Numbers, dates, strings in ascending natural order | `Comparator.naturalOrder()` | Relies on the value's own `Comparable`. |
+| Numbers, dates, strings in descending natural order | `Comparator.reverseOrder()` | Directly reverses natural order. |
+| Custom business type, by a field | `Comparator.comparing(...)` / `comparingInt(...)` | Avoids needing `Comparable` on the whole object. |
+| Reverse the order of a custom comparator | `existingComparator.reversed()` | Reverses the exact existing comparison relation. |
+| Score descending, name ascending | `comparingInt(score).reversed().thenComparing(name)` | Reverses only the score criterion. |
+| Score descending, name descending | `comparingInt(score).thenComparing(name).reversed()` | Reverses the entire comparator chain. |
+| Nulls last, non-null values descending | `Comparator.nullsLast(Comparator.reverseOrder())` | Preserves the null-last policy. |
+| Reverse existing list element order without sorting | `Collections.reverse(list)` | Swaps positions without comparing. |
+| Keep original list intact, produce sorted result | `list.stream().sorted(cmp).collect(...)` | Does not mutate the source list. |
+| Use comparator as key ordering for set/map | `TreeSet`/`TreeMap` with explicit tie-breaker comparator | Avoids unintentionally treating distinct objects as duplicate keys. |
 
-Một cách phân loại nhanh:
+Quick decision tree:
 
 ```text
-Dữ liệu có natural order cần dùng?
+Does the data have a natural order to use?
   |
-  +-- Có, tăng   -> naturalOrder()
+  +-- Yes, ascending  -> naturalOrder()
   |
-  +-- Có, giảm   -> reverseOrder()
+  +-- Yes, descending -> reverseOrder()
   |
-  +-- Không hoặc quy tắc khác
+  +-- No, or custom rule
         |
-        +-- tạo comparator theo trường: comparing()/comparingInt()...
+        +-- build field comparator: comparing()/comparingInt()...
         |
-        +-- muốn đảo quy tắc đã tạo: comparator.reversed()
+        +-- want to reverse a built rule: comparator.reversed()
 ```
 
-## 10. Những lỗi phổ biến cần tránh
+## 10. Common mistakes to avoid
 
-### 10.1. Đặt `reversed()` sai vị trí
+### 10.1. Placing `reversed()` in the wrong spot
 
 ```java
-// Điểm giảm, tên tăng:
+// Score descending, name ascending:
 Comparator<Employee> desired =
     Comparator.comparingInt(Employee::score)
         .reversed()
         .thenComparing(Employee::name);
 
-// Điểm giảm, tên giảm:
+// Score descending, name descending:
 Comparator<Employee> different =
     Comparator.comparingInt(Employee::score)
         .thenComparing(Employee::name)
         .reversed();
 ```
 
-Không có biểu thức nào “sai cú pháp”; lỗi là **sai quy tắc nghiệp vụ**. Test dữ liệu có ít nhất hai phần tử **bằng nhau theo tiêu chí đầu tiên** để thấy sự khác biệt.
+Neither expression has a "syntax error"; the bug is **wrong business logic**. Test with data containing at least two elements **tied on the primary criterion** to observe the difference.
 
-### 10.2. Dùng `reverseOrder()` với kiểu không có `Comparable`
+### 10.2. Using `reverseOrder()` with a non-`Comparable` type
 
-`Comparator.reverseOrder()` chỉ phù hợp với kiểu có natural order. Nếu `Employee` không triển khai `Comparable<Employee>`, hãy xây comparator:
+`Comparator.reverseOrder()` is suitable only for types with a natural order. If `Employee` does not implement `Comparable<Employee>`, build a comparator:
 
 ```java
 Comparator<Employee> byScoreDescending =
     Comparator.comparingInt(Employee::score).reversed();
 ```
 
-Đây là cách tránh biến mọi class nghiệp vụ thành `Comparable` chỉ để hỗ trợ một màn hình.
+This avoids turning every business class into `Comparable` just to support a single UI screen.
 
-### 10.3. So sánh bằng phép trừ và đảo dấu thô
+### 10.3. Comparing by subtraction and naive sign negation
 
 ```java
-Comparator<Integer> wrong = (a, b) -> b - a; // có thể tràn
+Comparator<Integer> wrong = (a, b) -> b - a; // can overflow
 Comparator<Integer> safe = Comparator.reverseOrder();
 
-// Khi dùng primitive int trong một comparator tùy biến:
+// When using primitive int in a custom comparator:
 Comparator<Integer> safeToo = (a, b) -> Integer.compare(b, a);
 ```
 
-Một giá trị comparator trả về có thể là số âm lớn (đến `Integer.MIN_VALUE`); dùng `-cmp.compare(a,b)` không an toàn về tràn. `reversed()` là công cụ rõ nghĩa cho việc đảo quan hệ.
+A comparator return value can be a large negative number (down to `Integer.MIN_VALUE`); using `-cmp.compare(a,b)` is not overflow-safe. `reversed()` is the clear tool for inverting a relation.
 
-### 10.4. Nhầm `Comparator.reverseOrder` với “đảo list”
+### 10.4. Confusing `Comparator.reverseOrder` with "reversing a list"
 
-Không dùng `Collections.reverse` như thay thế cho sort khi list chưa được sắp. `reverse` chỉ đảo thứ tự hiện có.
+Do not use `Collections.reverse` as a substitute for sorting when the list is not yet sorted. `reverse` only flips existing positions.
 
-### 10.5. Không định nghĩa cách xử lý null
+### 10.5. Failing to define null handling
 
-Khi có null, `naturalOrder`/`reverseOrder` không dùng trực tiếp. Lựa chọn `nullsFirst`/`nullsLast` phải phản ánh chính sách nghiệp vụ; đặt `reversed` ngoài wrapper null có thể đảo luôn chính sách null.
+When nulls exist, `naturalOrder`/`reverseOrder` cannot be used directly. Choosing `nullsFirst`/`nullsLast` must reflect business policy; placing `reversed` outside a null wrapper also reverses the null policy.
 
-### 10.6. Comparator không nhất quán với `equals` trong sorted map/set
+### 10.6. Comparator inconsistent with `equals` in sorted maps/sets
 
-Ví dụ comparator chỉ so theo độ dài chuỗi: hai chuỗi khác nhau nhưng cùng chiều dài bị coi là cùng khóa trong `TreeSet`. Thêm tie-breaker hoặc thiết kế khóa thích hợp; không coi đây chỉ là vấn đề trình bày.
+For example, a comparator comparing only by string length: two different strings of equal length are treated as the same key in `TreeSet`. Add a tie-breaker or design keys properly; do not treat this as merely a display issue.
 
-### 10.7. Tưởng `max(reverseOrder())` vẫn tìm số lớn tự nhiên nhất
+### 10.7. Assuming `max(reverseOrder())` still finds the natural maximum
 
-`max(cmp)` chọn phần tử **lớn nhất theo thứ tự của cmp**. Khi comparator đảo chiều, tối đa theo comparator bằng **tối thiểu theo natural order**. Nếu mục tiêu là tìm số lớn nhất thông thường, dùng `max(Comparator.naturalOrder())` hoặc `IntStream.max()`.
+`max(cmp)` selects the **largest element under cmp's ordering**. When the comparator is reversed, the maximum under the comparator is the **minimum under natural order**. If the goal is the ordinary largest number, use `max(Comparator.naturalOrder())` or `IntStream.max()`.
 
-### 10.8. Dùng natural order như quy tắc locale
+### 10.8. Treating natural order as a locale rule
 
-`String.compareTo` không có hợp đồng sắp tiếng Việt theo bảng chữ cái. Nếu sản phẩm cần sắp chuỗi theo ngôn ngữ cụ thể, dùng `Collator` được cấu hình đúng locale và kiểm thử những chuỗi có dấu/case khác nhau.
+`String.compareTo` has no contract to sort Vietnamese alphabetically. If the product requires language-specific string sorting, use a properly configured `Collator` for that locale and test strings with varying diacritics and cases.
 
-## 11. Tự luyện và kiểm tra
+## 11. Self-practice and review
 
-1. **Dãy `[5,1,4]`:** `naturalOrder` cho gì? **Đáp án:** `[1,4,5]`; `reverseOrder` cho `[5,4,1]`.
-2. **Một comparator theo tuổi tăng:** gọi `reversed()` tạo thứ tự gì? **Đáp án:** tuổi giảm; không cần lớp Person triển khai `Comparable`.
-3. **`byAge.reversed().thenComparing(name)` khác `byAge.thenComparing(name).reversed()` như thế nào?** **Đáp án:** cả hai tuổi giảm; biểu thức đầu tên tăng khi trùng tuổi, biểu thức sau tên giảm.
-4. **`Comparator.nullsLast(Comparator.naturalOrder()).reversed()` đặt null ở đâu?** **Đáp án:** lên đầu, vì đảo cả comparator đã xử lý null.
-5. **Có thể dùng `Comparator.reverseOrder()` trực tiếp cho lớp custom không triển khai `Comparable` không?** **Đáp án:** không; tạo comparator từ thuộc tính rồi `reversed`.
-6. **Vì sao `TreeSet` có thể mất một nhân viên nếu comparator chỉ theo điểm?** **Đáp án:** hai nhân viên cùng điểm có `compare==0`, bị coi là tương đương key/element.
-7. **Dùng `Collections.reverse` có sắp được `[3,1,2]` thành giảm dần không?** **Đáp án:** không; kết quả là `[2,1,3]`.
-8. **Vì sao không dùng `(a,b)->b-a`?** **Đáp án:** có thể tràn số và vi phạm thứ tự; dùng `Integer.compare(b,a)`.
-9. **Với `Stream.max(Comparator.reverseOrder())` trên `[4,1,3]`, kết quả là gì?** **Đáp án:** `1`.
-10. **Một kiểu có `compareTo` nhưng không consistent với `equals` có được naturalOrder không?** **Đáp án:** có thể dùng comparator, nhưng các sorted set/map có thể xem hai khóa `equals` khác nhau là tương đương hoặc ngược lại; cần hiểu chính sách dữ liệu.
+1. **Sequence `[5,1,4]`:** what does `naturalOrder` produce? **Answer:** `[1,4,5]`; `reverseOrder` produces `[5,4,1]`.
+2. **An ascending-age comparator:** what order does calling `reversed()` produce? **Answer:** age descending; `Person` does not need to implement `Comparable`.
+3. **How does `byAge.reversed().thenComparing(name)` differ from `byAge.thenComparing(name).reversed()`?** **Answer:** both have age descending; the first has name ascending when ages tie, while the second has name descending.
+4. **Where does `Comparator.nullsLast(Comparator.naturalOrder()).reversed()` put null?** **Answer:** at the front, because it reverses the null-handling comparator as well.
+5. **Can `Comparator.reverseOrder()` be used directly for a custom class not implementing `Comparable`?** **Answer:** no; create a comparator from a property and call `reversed`.
+6. **Why might a `TreeSet` lose an employee if the comparator only checks score?** **Answer:** two employees with the same score have `compare==0` and are treated as equivalent keys/elements.
+7. **Does `Collections.reverse` sort `[3,1,2]` into descending order?** **Answer:** no; the result is `[2,1,3]`.
+8. **Why avoid `(a,b)->b-a`?** **Answer:** it can overflow and violate ordering; use `Integer.compare(b,a)`.
+9. **What is the result of `Stream.max(Comparator.reverseOrder())` on `[4,1,3]`?** **Answer:** `1`.
+10. **Can a type whose `compareTo` is inconsistent with `equals` be used with `naturalOrder`?** **Answer:** the comparator can be used, though sorted sets/maps may treat two keys with unequal `equals` as equivalent or vice versa; you must understand the data policy.
 
-## 12. Tham khảo API chính thức
+## 12. Official API references
 
-Những API này xuất hiện từ Java 8 và tiếp tục được duy trì trong Java hiện đại:
+These APIs appeared in Java 8 and continue to be maintained in modern Java:
 
-- [`Comparator` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html): `naturalOrder`, `reverseOrder`, `reversed`, `thenComparing`, `nullsFirst`, `nullsLast`, hợp đồng so sánh và tính nhất quán với `equals`.
-- [`Comparable` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html): thứ tự tự nhiên do chính kiểu định nghĩa.
-- [`List.sort` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): sort tại chỗ, ổn định.
-- [`Stream.sorted` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): sort theo comparator trên Stream, quy tắc ổn định theo encounter order.
-- [`TreeSet` và `TreeMap` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): cấu trúc tập/map được sắp theo comparator, trùng khóa theo `compare==0`.
-- [`Collator` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Collator.html): so sánh chuỗi theo locale khi cần.
+- [`Comparator` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html): `naturalOrder`, `reverseOrder`, `reversed`, `thenComparing`, `nullsFirst`, `nullsLast`, comparison contract, and consistency with `equals`.
+- [`Comparable` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html): natural ordering defined by the type itself.
+- [`List.sort` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): in-place, stable sort.
+- [`Stream.sorted` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): comparator-based sorting on Streams, stability rules by encounter order.
+- [`TreeSet` and `TreeMap` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): set/map structures ordered by comparator, key deduplication via `compare==0`.
+- [`Collator` — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Collator.html): locale-sensitive string comparison when needed.

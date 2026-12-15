@@ -1,12 +1,12 @@
-# String.indexOf với khoảng beginIndex và endIndex
+# String.indexOf with beginIndex and endIndex Range
 
-Java 21 bổ sung hai overload của String.indexOf cho phép giới hạn vùng tìm kiếm trực tiếp: indexOf(int ch, int beginIndex, int endIndex) và indexOf(String str, int beginIndex, int endIndex). Cả hai tìm trong khoảng bắt đầu tại beginIndex và dừng trước endIndex, tức khoảng nửa mở [beginIndex, endIndex).
+Java 21 adds two overloads of `String.indexOf` that allow restricting the search region directly: `indexOf(int ch, int beginIndex, int endIndex)` and `indexOf(String str, int beginIndex, int endIndex)`. Both search within the range starting at `beginIndex` and stopping before `endIndex`, that is, the half-open interval `[beginIndex, endIndex)`.
 
-Các overload này hữu ích khi phân tích một vùng con của chuỗi mà không muốn tạo một substring trung gian. Cần nhớ rằng chỉ số của String được tính theo UTF-16 code unit, kể cả khi tìm một Unicode code point nằm ngoài Basic Multilingual Plane.
+These overloads are useful when parsing a subregion of a string without creating an intermediate substring. Keep in mind that `String` indices are counted in UTF-16 code units, even when searching for a Unicode code point outside the Basic Multilingual Plane.
 
-## 1. Hai overload mới từ Java 21
+## 1. Two new overloads in Java 21
 
-Java 21 cung cấp hai chữ ký:
+Java 21 provides two signatures:
 
 ~~~java
 public int indexOf(int ch, int beginIndex, int endIndex)
@@ -14,24 +14,24 @@ public int indexOf(int ch, int beginIndex, int endIndex)
 public int indexOf(String str, int beginIndex, int endIndex)
 ~~~
 
-- Overload nhận int ch tìm một ký tự/code point.
-- Overload nhận String str tìm một chuỗi con.
-- beginIndex là vị trí bắt đầu được tính vào vùng tìm kiếm.
-- endIndex là vị trí dừng, không được tính vào vùng tìm kiếm.
+- The overload taking `int ch` searches for a character/code point.
+- The overload taking `String str` searches for a substring.
+- `beginIndex` is the starting position included in the search region.
+- `endIndex` is the stopping position, excluded from the search region.
 
-Cả hai phương thức trả về chỉ số xuất hiện đầu tiên nếu tìm thấy; nếu không có kết quả trong vùng đã chọn, chúng trả về -1.
+Both methods return the index of the first occurrence if found; if there is no match within the selected region, they return `-1`.
 
-Các phương thức này là API chính thức từ Java 21, không phải preview feature.
+These methods are official APIs as of Java 21, not a preview feature.
 
-## 2. Hiểu khoảng tìm kiếm [beginIndex, endIndex)
+## 2. Understanding the search range [beginIndex, endIndex)
 
-Khoảng tìm kiếm dùng quy ước nửa mở:
+The search range uses the half-open convention:
 
-- Bao gồm vị trí beginIndex.
-- Không bao gồm vị trí endIndex.
-- Độ dài vùng tìm kiếm là endIndex - beginIndex.
+- Inclusive of `beginIndex`.
+- Exclusive of `endIndex`.
+- The length of the search region is `endIndex - beginIndex`.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "one|two|three";
@@ -45,27 +45,27 @@ System.out.println(word);      // 4
 System.out.println(outside);   // -1
 ~~~
 
-Chuỗi có các vị trí:
+The string has the following positions:
 
 ~~~text
 index:  0 1 2 3 4 5 6 7 8 9 10 11 12
 text:   o n e | t w o | t h  r  e  e
                     ^
-                    vị trí 7
+                    index 7
 ~~~
 
-Lời gọi indexOf('|', 4, 13) chỉ xét các vị trí từ 4 đến 12, nên tìm thấy dấu | tại 7. Lời gọi indexOf("two", 4, 7) tìm được từ vị trí 4. Khi bắt đầu ở 5, vùng [5, 7) không chứa đủ chuỗi "two", nên kết quả là -1.
+The call `indexOf('|', 4, 13)` inspects only indices from 4 to 12, so it finds `|` at 7. The call `indexOf("two", 4, 7)` finds it starting at index 4. When starting at 5, the range `[5, 7)` does not contain the entire string `"two"`, so the result is `-1`.
 
-Với overload tìm chuỗi con, toàn bộ chuỗi cần tìm phải nằm trong vùng được chỉ định. Một phần của chuỗi bắt đầu trong vùng nhưng kéo dài vượt quá endIndex không được xem là kết quả hợp lệ.
+For the substring overload, the entire target string must lie within the specified region. A partial match starting inside the region but extending past `endIndex` is not considered a valid match.
 
-## 3. Tìm một ký tự hoặc Unicode code point
+## 3. Searching for a character or Unicode code point
 
-Overload nhận int ch cho phép truyền một Unicode code point. Quy tắc so sánh phụ thuộc giá trị của ch:
+The overload taking `int ch` allows passing a Unicode code point. The comparison rule depends on the value of `ch`:
 
-- Nếu ch nằm trong khoảng U+0000 đến U+FFFF, phương thức so sánh với charAt(k).
-- Nếu ch lớn hơn U+FFFF, phương thức so sánh với codePointAt(k).
+- If `ch` is in the range `U+0000` to `U+FFFF`, the method compares against `charAt(k)`.
+- If `ch` is greater than `U+FFFF`, the method compares against `codePointAt(k)`.
 
-Ví dụ tìm ký tự ASCII:
+Example searching for an ASCII character:
 
 ~~~java
 String text = "name=Lan;role=admin";
@@ -77,7 +77,7 @@ System.out.println(equals);    // 4
 System.out.println(semicolon); // 8
 ~~~
 
-Ví dụ tìm một code point nằm ngoài BMP:
+Example searching for a code point outside the BMP:
 
 ~~~java
 String text = "A😀B";
@@ -88,15 +88,15 @@ System.out.println(emoji); // 1
 System.out.println(text.length()); // 4
 ~~~
 
-Kết quả là 1 vì emoji bắt đầu ở vị trí UTF-16 code unit số 1. Emoji này được biểu diễn bằng một surrogate pair, chiếm hai char ở vị trí 1 và 2; ký tự B nằm ở vị trí 3. Vì vậy length() trả về 4, dù chuỗi có ba Unicode code point.
+The result is `1` because the emoji starts at UTF-16 code unit position 1. This emoji is represented by a surrogate pair, occupying two `char`s at indices 1 and 2; the character `B` is at index 3. Therefore `length()` returns 4, even though the string has three Unicode code points.
 
-Điểm cần nhớ: overload nhận int ch hiểu ch là code point khi giá trị lớn hơn U+FFFF, nhưng chỉ số trả về vẫn là chỉ số UTF-16 code unit. Đây không phải chỉ số thứ tự của code point trong chuỗi, cũng không phải chỉ số grapheme cluster mà người dùng nhìn thấy.
+A key point to remember: the overload taking `int ch` interprets `ch` as a code point when its value is greater than `U+FFFF`, but the returned index is still a UTF-16 code unit index. It is neither the ordinal index of the code point in the string nor the index of a user-perceived grapheme cluster.
 
-Với code point ngoài BMP, codePointAt(k) đọc surrogate pair bắt đầu tại k. Nếu vùng dữ liệu cần tìm phải chứa trọn code point đó, hãy chọn beginIndex và endIndex sao cho không cắt vùng ngay giữa hai code unit của surrogate pair.
+For code points outside the BMP, `codePointAt(k)` reads the surrogate pair starting at `k`. If the search region must contain that complete code point, choose `beginIndex` and `endIndex` so that the region does not split between the two code units of the surrogate pair.
 
-## 4. Tìm một chuỗi con trong vùng giới hạn
+## 4. Searching for a substring within a bounded region
 
-Overload nhận String str tìm lần xuất hiện đầu tiên của str trong vùng chỉ định. Hợp đồng API quy định kết quả tương đương với:
+The overload taking `String str` searches for the first occurrence of `str` within the specified region. The API contract specifies that the result is equivalent to:
 
 ~~~java
 int result = text.substring(beginIndex, endIndex).indexOf(str);
@@ -105,9 +105,9 @@ if (result >= 0) {
 }
 ~~~
 
-Tuy nhiên, bản thân indexOf(String, int, int) không tạo một đối tượng substring trung gian. Đây là lợi ích hữu ích khi cần tìm trong một vùng của chuỗi lớn.
+However, `indexOf(String, int, int)` itself does not allocate an intermediate `substring` object. This is a useful benefit when searching within a region of a large string.
 
-Ví dụ phân tích một dòng log:
+Example parsing a log line:
 
 ~~~java
 String line = "2026-11-16 INFO user=42 action=login";
@@ -119,7 +119,7 @@ System.out.println(fieldsStart); // 16
 System.out.println(actionStart); // 24
 ~~~
 
-Có thể dùng vùng giới hạn để tìm một dấu phân cách sau một trường cụ thể:
+You can use a bounded region to find a delimiter after a specific field:
 
 ~~~java
 String record = "id=42;role=admin;active=true";
@@ -135,32 +135,32 @@ String role = record.substring(
 System.out.println(role); // admin
 ~~~
 
-Trong ví dụ này, indexOf xác định vị trí đầu và cuối của trường role. substring chỉ được dùng sau đó để trích xuất giá trị cần thiết.
+In this example, `indexOf` locates the start and end positions of the `role` field. `substring` is only used afterward to extract the needed value.
 
-## 5. Kiểm tra beginIndex và endIndex
+## 5. Validating beginIndex and endIndex
 
-Hai overload có khoảng tìm kiếm kiểm tra tính hợp lệ của các chỉ số. Phương thức ném StringIndexOutOfBoundsException nếu:
+Both range-bounded overloads validate index bounds. The method throws `StringIndexOutOfBoundsException` if:
 
-- beginIndex < 0.
-- endIndex > text.length().
-- beginIndex > endIndex.
+- `beginIndex < 0`.
+- `endIndex > text.length()`.
+- `beginIndex > endIndex`.
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "Java 21";
 
-// beginIndex âm: ném StringIndexOutOfBoundsException
+// Negative beginIndex: throws StringIndexOutOfBoundsException
 text.indexOf('J', -1, 4);
 
-// endIndex vượt quá length(): ném StringIndexOutOfBoundsException
+// endIndex exceeds length(): throws StringIndexOutOfBoundsException
 text.indexOf("21", 5, 20);
 
-// beginIndex lớn hơn endIndex: ném StringIndexOutOfBoundsException
+// beginIndex greater than endIndex: throws StringIndexOutOfBoundsException
 text.indexOf('a', 5, 2);
 ~~~
 
-Các trường hợp biên hợp lệ:
+Valid boundary cases:
 
 ~~~java
 String text = "Java";
@@ -172,22 +172,22 @@ System.out.println(text.indexOf("Java", 0, 3)); // -1
 System.out.println(text.indexOf("", 2, 2)); // 2
 ~~~
 
-Khi beginIndex == endIndex, vùng tìm kiếm rỗng. Không có ký tự nào có thể được tìm thấy, nên overload nhận int ch trả về -1. Với chuỗi tìm kiếm rỗng, kết quả là chính beginIndex, theo quy tắc tìm chuỗi rỗng của String.indexOf.
+When `beginIndex == endIndex`, the search region is empty. No character can be found, so the `int ch` overload returns `-1`. For an empty search string, the result is `beginIndex` itself, following the empty-string search rule of `String.indexOf`.
 
-Lưu ý: hai overload cũ nhận fromIndex có quy tắc khác. Chúng không ném exception chỉ vì fromIndex âm hoặc lớn hơn độ dài chuỗi; overload có cả beginIndex và endIndex kiểm tra vùng tìm kiếm chặt chẽ hơn.
+Note: the older overloads taking `fromIndex` have different rules. They do not throw an exception solely because `fromIndex` is negative or greater than the string length; the overloads with both `beginIndex` and `endIndex` validate the search region more strictly.
 
-## 6. So sánh với các overload indexOf cũ
+## 6. Comparison with older indexOf overloads
 
-| Cách gọi | Phạm vi tìm kiếm | Xử lý chỉ số ngoài phạm vi |
+| Call | Search scope | Out-of-range index handling |
 |---|---|---|
-| indexOf(ch) | Toàn bộ chuỗi | Không có chỉ số đầu vào |
-| indexOf(ch, fromIndex) | Từ fromIndex đến cuối chuỗi | fromIndex âm được xem như 0; lớn hơn length trả -1 |
-| indexOf(ch, beginIndex, endIndex) | Khoảng [beginIndex, endIndex) | Ném StringIndexOutOfBoundsException nếu vùng không hợp lệ |
-| indexOf(str) | Toàn bộ chuỗi | Không có chỉ số đầu vào |
-| indexOf(str, fromIndex) | Tìm chuỗi con từ vị trí bắt đầu | fromIndex âm bắt đầu từ 0; lớn hơn length bắt đầu từ length (needle không rỗng sẽ không khớp) |
-| indexOf(str, beginIndex, endIndex) | Chuỗi con phải nằm hoàn toàn trong khoảng đã chọn | Ném StringIndexOutOfBoundsException nếu vùng không hợp lệ |
+| indexOf(ch) | Entire string | No input index |
+| indexOf(ch, fromIndex) | From `fromIndex` to end of string | Negative `fromIndex` is treated as 0; greater than length returns -1 |
+| indexOf(ch, beginIndex, endIndex) | Range `[beginIndex, endIndex)` | Throws `StringIndexOutOfBoundsException` if the range is invalid |
+| indexOf(str) | Entire string | No input index |
+| indexOf(str, fromIndex) | Search substring from starting position | Negative `fromIndex` starts from 0; greater than length starts from length (a non-empty needle will not match) |
+| indexOf(str, beginIndex, endIndex) | Substring must lie completely within the selected range | Throws `StringIndexOutOfBoundsException` if the range is invalid |
 
-Trước Java 21, để giới hạn cả hai đầu, có thể tạo substring rồi tìm bên trong:
+Before Java 21, to bound both ends, you could create a substring and then search inside it:
 
 ~~~java
 String text = "one|two|three";
@@ -196,31 +196,31 @@ int localIndex = text.substring(4, 7).indexOf("two");
 int absoluteIndex = localIndex >= 0 ? localIndex + 4 : -1;
 ~~~
 
-Từ Java 21, có thể viết trực tiếp:
+As of Java 21, you can write it directly:
 
 ~~~java
 int absoluteIndex = text.indexOf("two", 4, 7);
 ~~~
 
-Cách gọi mới ngắn hơn, giữ chỉ số theo chuỗi gốc và không tạo substring trung gian. Khi cần xử lý chuỗi lớn hoặc tìm trong nhiều vùng, điều này giúp tránh các object/copy trung gian không cần thiết.
+The new call is shorter, keeps indices relative to the original string, and avoids creating an intermediate substring. When processing large strings or searching across many regions, this helps avoid unnecessary intermediate objects/copies.
 
-## 7. Chỉ số String là UTF-16, không phải vị trí ký tự hiển thị
+## 7. String indices are UTF-16, not display character positions
 
-Java String lưu văn bản theo UTF-16. Các API dùng chỉ số như length(), charAt(), substring() và indexOf() biểu diễn vị trí bằng UTF-16 code unit.
+Java `String` stores text in UTF-16. Index-based APIs such as `length()`, `charAt()`, `substring()`, and `indexOf()` express positions in UTF-16 code units.
 
-Điều này dẫn đến ba khái niệm cần phân biệt:
+This leads to three concepts that should be distinguished:
 
-- **UTF-16 code unit:** một giá trị char 16 bit; các API chỉ số của String dùng đơn vị này.
-- **Unicode code point:** một giá trị mã Unicode; một code point có thể chiếm một hoặc hai UTF-16 code unit.
-- **Grapheme cluster:** đơn vị ký tự mà người đọc thường cảm nhận, có thể gồm nhiều code point, ví dụ chữ cái kết hợp dấu.
+- **UTF-16 code unit:** a 16-bit `char` value; `String` index APIs use this unit.
+- **Unicode code point:** a Unicode code value; a code point can occupy one or two UTF-16 code units.
+- **Grapheme cluster:** the character unit a reader typically perceives, which may consist of multiple code points, such as a base letter combined with a diacritical mark.
 
-indexOf(int ch, beginIndex, endIndex) có thể tìm code point ngoài BMP, nhưng chỉ số trả về vẫn là vị trí UTF-16. indexOf(String str, beginIndex, endIndex) tìm chuỗi con theo đúng chuỗi UTF-16 được biểu diễn; nó không thực hiện so khớp ngôn ngữ tự nhiên, không tự chuẩn hóa Unicode và không gộp các grapheme cluster.
+`indexOf(int ch, beginIndex, endIndex)` can find code points outside the BMP, but the returned index is still a UTF-16 position. `indexOf(String str, beginIndex, endIndex)` searches for a substring matching the exact represented UTF-16 sequence; it does not perform natural-language matching, does not automatically normalize Unicode, and does not group grapheme clusters.
 
-Ví dụ, chữ é có thể được biểu diễn bằng một code point dựng sẵn (U+00E9) hoặc bằng e kết hợp dấu sắc (U+0065 U+0301). Hai chuỗi này nhìn giống nhau nhưng có chuỗi code point khác nhau; indexOf không tự xem chúng là bằng nhau. Nếu yêu cầu nghiệp vụ cần so khớp tương đương canonical, hãy chuẩn hóa cả chuỗi nguồn và chuỗi tìm kiếm bằng java.text.Normalizer trước khi tìm, đồng thời lưu ý chỉ số sau chuẩn hóa có thể không còn trỏ trực tiếp vào chuỗi gốc.
+For example, the letter `é` can be represented by a precomposed code point (`U+00E9`) or by `e` combined with an acute accent (`U+0065 U+0301`). These two strings look identical but have different code point sequences; `indexOf` does not automatically treat them as equal. If business requirements need canonical equivalence matching, normalize both the source string and search string with `java.text.Normalizer` before searching, while noting that post-normalization indices may no longer map directly to the original string.
 
-## 8. Ví dụ thực tế: tìm dấu phân cách trong một vùng
+## 8. Practical example: finding a delimiter within a region
 
-Giả sử chuỗi chứa nhiều phần được ngăn cách bằng dấu |, nhưng chỉ muốn tìm dấu phân cách bên trong một trường:
+Suppose a string contains multiple parts separated by `|`, and you only want to find the delimiter inside a single field:
 
 ~~~java
 String data = "header|name=Lan|role=admin|footer";
@@ -245,23 +245,21 @@ System.out.println(name); // Lan
 System.out.println(role); // admin
 ~~~
 
-Các lần tìm dấu phân cách đều giới hạn vùng bắt đầu và kết thúc phù hợp. Cần kiểm tra -1 trước khi dùng chỉ số trả về để tính vị trí trích xuất trong code production; ví dụ trên giả định dữ liệu đầu vào đúng định dạng.
+Each delimiter search restricts its start and end region appropriately. In production code, you must check for `-1` before using the returned index to compute extraction positions; the example above assumes well-formed input data.
 
-## 9. Lựa chọn overload phù hợp
+## 9. Choosing the right overload
 
-- Dùng indexOf(ch) khi cần tìm trên toàn bộ chuỗi.
-- Dùng indexOf(ch, fromIndex) khi chỉ cần giới hạn điểm bắt đầu và chấp nhận quy tắc xử lý fromIndex của overload cũ.
-- Dùng indexOf(ch, beginIndex, endIndex) khi cần tìm code point trong một vùng có cả điểm đầu và điểm cuối được kiểm tra.
-- Dùng indexOf(str, beginIndex, endIndex) khi cần tìm một chuỗi con nằm hoàn toàn trong vùng chỉ định.
-- Dùng substring khi thực sự cần tạo/trả về phần chuỗi, không cần tạo substring chỉ để tìm kiếm.
-- Nếu xử lý Unicode ngoài BMP, nhớ rằng giá trị int ch có thể là code point nhưng mọi chỉ số đầu vào/đầu ra vẫn là UTF-16 code unit.
-- Nếu cần so khớp không phân biệt hoa thường, theo locale hoặc theo canonical equivalence, hãy áp dụng quy tắc chuẩn hóa/so khớp phù hợp trước hoặc trong quy trình tìm kiếm; indexOf thực hiện tìm kiếm chính xác theo chuỗi.
+- Use `indexOf(ch)` when searching across the entire string.
+- Use `indexOf(ch, fromIndex)` when you only need to bound the start point and accept the `fromIndex` handling rules of the older overload.
+- Use `indexOf(ch, beginIndex, endIndex)` when searching for a code point within a region where both start and end bounds are validated.
+- Use `indexOf(str, beginIndex, endIndex)` when searching for a substring that must lie completely within the specified region.
+- Use `substring` when you genuinely need to create/return part of a string; do not create a substring just to search.
+- When handling Unicode outside the BMP, remember that `int ch` can be a code point, but all input/output indices remain UTF-16 code units.
+- If you need case-insensitive, locale-sensitive, or canonical-equivalence matching, apply appropriate normalization/matching rules before or during the search process; `indexOf` performs exact sequence matching.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Java SE 21 API — String.indexOf(int, int, int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#indexOf(int,int,int))
 - [Java SE 21 API — String.indexOf(String, int, int)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#indexOf(java.lang.String,int,int))
 - [Java SE 21 API — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)
 - [Java SE 21 API — java.text.Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html)
-
-

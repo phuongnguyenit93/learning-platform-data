@@ -1,17 +1,17 @@
-# Giới hạn dữ liệu đầu vào và kiểm thử XML độc hại với StAX (Java 17+)
+# Limiting Input Data and Testing Malicious XML with StAX (Java 17+)
 
-## 1. Vì sao một XML parser nhanh vẫn cần giới hạn?
+## 1. Why Does a Fast XML Parser Still Need Limits?
 
-**StAX (Streaming API for XML)** của Java cho phép xử lý XML tuần tự bằng `XMLStreamReader` hoặc `XMLEventReader`, thường không phải dựng toàn bộ DOM. Tuy nhiên, **streaming không đồng nghĩa XML đầu vào luôn an toàn**. Một request chứa XML quá lớn, quá sâu, có hàng triệu attributes/phần tử, một text field khổng lồ hoặc khai báo external entity vẫn có thể làm ứng dụng chậm, hết heap, chiếm connection hoặc truy cập tài nguyên ngoài nếu parser cấu hình sai.
+Java's **StAX (Streaming API for XML)** processes XML sequentially via `XMLStreamReader` or `XMLEventReader`, typically without building a full DOM. However, **streaming does not automatically mean input XML is safe**. A request carrying XML that is too large, too deep, packed with millions of attributes/elements, containing a gigantic text field, or declaring external entities can still slow down the application, exhaust the heap, tie up connections, or access external resources if the parser is misconfigured.
 
-Chủ đề này tập trung vào hai việc bổ sung cho nhau:
+This topic focuses on two complementary tasks:
 
-1. **Giới hạn dữ liệu đầu vào theo nhiều lớp:** giới hạn bytes từ nguồn; số element, depth, attributes, text units và số business records ngay trong StAX event loop; timeout/concurrency và ngân sách nguồn lực từ HTTP/JDBC/file.
-2. **Kiểm thử XML độc hại có kiểm soát:** xây dựng bộ mẫu XML hợp lệ và bất hợp lệ để chứng minh từng giới hạn phát huy tác dụng, phát hiện cấu hình XXE/DTD yếu, xác minh cleanup và tránh công bố kết luận sai chỉ dựa vào một test.
+1. **Multi-layered input limits:** capping bytes from the source; capping element count, depth, attributes, text units, and business records directly inside the StAX event loop; and enforcing timeouts, concurrency limits, and resource budgets across HTTP/JDBC/files.
+2. **Controlled testing of malicious XML:** building a suite of valid and invalid XML samples to prove each limit works, detect weak XXE/DTD configurations, verify cleanup, and avoid drawing false conclusions from a single test.
 
-Điểm quan trọng: **Không có một cờ duy nhất giải quyết tất cả XML attacks.** `XMLInputFactory.SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false` giúp chặn nhiều rủi ro liên quan DTD/entities, nhưng **không** thay thế giới hạn kích thước, độ sâu, thuộc tính, text hoặc thời gian. Ngược lại, chỉ giới hạn bytes **không** bảo đảm XXE không truy cập file/network khi DTD được bật.
+Crucial point: **No single flag solves all XML attacks.** `XMLInputFactory.SUPPORT_DTD=false` and `IS_SUPPORTING_EXTERNAL_ENTITIES=false` mitigate many DTD/entity risks, yet **do not** replace limits on size, depth, attributes, text, or time. Conversely, capping bytes alone **does not** prevent XXE from accessing files or the network when DTDs are enabled.
 
-Ví dụ luồng bảo vệ:
+Example protection flow:
 
 ```text
 HTTP / file / JDBC / import
@@ -37,99 +37,99 @@ HTTP / file / JDBC / import
   [9] Close parser, close input, rollback/cleanup if needed
 ```
 
-**Special Note:** tất cả hướng dẫn dùng API đang được hỗ trợ trên Java 17 trở lên, với lưu ý triển khai JAXP/StAX provider và JDK hiện đại. Không dùng code XML parser legacy thiếu chống XXE.
+**Special Note:** All guidance uses APIs supported on Java 17 and above, noting modern JAXP/StAX provider and JDK behaviors. Never use legacy XML parser code lacking XXE protection.
 
-### 1.1. Phạm vi và các API chính
+### 1.1. Scope and Core APIs
 
-| Thành phần | API | Tác dụng |
+| Component | API | Effect |
 | --- | --- | --- |
-| Parser factory | `javax.xml.stream.XMLInputFactory` | Tạo parser, tắt DTD/external entities, đặt security limits do provider hỗ trợ. |
-| Cursor parser | `javax.xml.stream.XMLStreamReader` | Duyệt `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT` và đếm giới hạn. |
-| Event parser | `javax.xml.stream.XMLEventReader` | Nhận `XMLEvent` objects; tương tự cần giới hạn và hardening. |
-| XML security constants | `javax.xml.XMLConstants` | Đặt `ACCESS_EXTERNAL_DTD` khi provider hỗ trợ. |
-| I/O | `java.io.InputStream` / `FilterInputStream` / `Reader` | Giới hạn dữ liệu thực sự được đọc, đóng nguồn đúng cách. |
-| JDK XML processing limits | `jdk.xml.maxElementDepth`, `jdk.xml.elementAttributeLimit`… | Các tùy chọn **JDK-specific**, không phải tên property portable cho mọi StAX provider. |
-| Runtime budgets | Deadline, thread/connection pool, bounded queue | Hạn chế CPU, thời gian, đồng thời và downstream memory. |
+| Parser factory | `javax.xml.stream.XMLInputFactory` | Creates parsers, disables DTDs/external entities, sets provider-supported security limits. |
+| Cursor parser | `javax.xml.stream.XMLStreamReader` | Iterates `START_ELEMENT`, `CHARACTERS`, `END_ELEMENT`, and counts limits. |
+| Event parser | `javax.xml.stream.XMLEventReader` | Receives `XMLEvent` objects; likewise requires limits and hardening. |
+| XML security constants | `javax.xml.XMLConstants` | Sets `ACCESS_EXTERNAL_DTD` when supported by provider. |
+| I/O | `java.io.InputStream` / `FilterInputStream` / `Reader` | Limits actual data read and closes sources properly. |
+| JDK XML processing limits | `jdk.xml.maxElementDepth`, `jdk.xml.elementAttributeLimit`, etc. | **JDK-specific** options, not portable property names across every StAX provider. |
+| Runtime budgets | Deadlines, thread/connection pools, bounded queues | Caps CPU, time, concurrency, and downstream memory. |
 
-Các package `javax.xml.stream` vẫn nằm trong module **`java.xml`** trên JDK hiện đại; tên package có `javax` **không** có nghĩa là StAX đã bị loại bỏ.
+The `javax.xml.stream` packages remain inside the **`java.xml`** module on modern JDKs; the `javax` package prefix **does not** mean StAX is deprecated.
 
-## 2. Threat model: những đầu vào XML xấu cần chuẩn bị
+## 2. Threat Model: Malicious XML Inputs to Prepare For
 
-Một hệ thống nhận XML từ ngoài trust boundary có thể gặp:
+A system accepting XML across a trust boundary may encounter:
 
-| Loại đầu vào | Ví dụ ngắn | Rủi ro chính | Lớp kiểm soát |
+| Input Category | Brief Example | Primary Risk | Control Layer |
 | --- | --- | --- | --- |
-| Tài liệu quá nhiều bytes | Một element chứa MB/GB text. | Tốn băng thông, heap, thời gian. | Giới hạn **decoded bytes** trên InputStream + ingress controls. |
-| XML lồng sâu | `<a><a><a>...</a></a></a>` | Tốn parser stack/state, CPU, code dùng recursion có thể overflow. | `maxElementDepth` hoặc đếm depth trong event loop. |
-| Quá nhiều elements | Hàng triệu `<item/>`. | CPU, object allocations, logic tạo records quá nhiều. | Element count/record count, time budget. |
-| Quá nhiều attributes | Một element có hàng nghìn attributes. | Parsing/memory overhead, validation complexity. | Attribute count JDK/provider và per-event business limit. |
-| Text field cực dài | `<comment>...rất dài...</comment>` | Heap nếu `getElementText()`/StringBuilder không giới hạn. | Cộng text units theo event và giới hạn field/total. |
-| Entity expansion | DTD tạo entities lồng nhau / “billion laughs”. | CPU/memory exhaustion. | Disable DTD/entity expansion; provider limits nếu bắt buộc dùng DTD. |
-| XXE / SSRF | Entity tham chiếu `file://` hoặc `http://`. | Lộ file/metadata, outbound requests. | Disable external entities, deny resolver và external DTD access. |
-| Malformed XML | Tags không đóng, attributes sai escaping. | Exception, partial processing, log spam. | Parser errors + rollback/cleanup; không retry y nguyên. |
-| Encoding không hợp lệ | UTF-8 bytes bị cắt hoặc XML prolog sai. | Parse error, dữ liệu lỗi, validation bypass. | Decode theo contract, test BOM/prolog, byte limit. |
-| Namespace/schema lạ | Trùng local name nhưng khác namespace URI. | Xử lý nhầm records, logic bypass. | QName URI + local name, validate root/structure. |
-| XML sinh lỗi từ nguồn nén | ZIP/gzip nhỏ nhưng giải nén rất lớn. | Decompression bomb. | Giới hạn **sau giải nén** và cả compressed input, ratio/cpu budget. |
-| Dữ liệu bên ngoài trong XSLT/XSD | `xsl:include` / `xs:import` / `document()`. | Tải network/file bằng API khác StAX. | Harden riêng `TransformerFactory`/`SchemaFactory`. |
+| Excessively large document | One element holding MB/GB of text. | Bandwidth, heap, and time exhaustion. | Limit **decoded bytes** on `InputStream` + ingress controls. |
+| Deeply nested XML | `<a><a><a>...</a></a></a>` | Parser stack/state exhaustion, CPU; recursive code may overflow. | `maxElementDepth` or depth counter in event loop. |
+| Excessive elements | Millions of `<item/>`. | CPU, object allocations, excessive record creation. | Element count/record count, time budget. |
+| Excessive attributes | One element with thousands of attributes. | Parsing/memory overhead, validation complexity. | JDK/provider attribute limit and per-event business limit. |
+| Extremely long text field | `<comment>...very long...</comment>` | Heap exhaustion if `getElementText()`/`StringBuilder` is unbounded. | Sum text units per event and bound per-field/total. |
+| Entity expansion | DTD defining nested entities / "billion laughs." | CPU/memory exhaustion. | Disable DTD/entity expansion; provider limits if DTD is mandatory. |
+| XXE / SSRF | Entity referencing `file://` or `http://`. | Local file/metadata disclosure, outbound requests. | Disable external entities, deny resolver and external DTD access. |
+| Malformed XML | Unclosed tags, badly escaped attributes. | Exceptions, partial processing, log spam. | Parser errors + rollback/cleanup; never retry verbatim. |
+| Invalid encoding | Truncated UTF-8 bytes or invalid XML prolog. | Parse errors, corrupted data, validation bypass. | Decode per contract, test BOM/prolog, byte limit. |
+| Foreign namespace/schema | Matching local name under a different namespace URI. | Processing wrong records, logic bypass. | `QName` URI + local name, validate root/structure. |
+| Bombs from compressed sources | Tiny ZIP/gzip expanding hugely. | Decompression bomb. | Cap **decompressed bytes** as well as compressed input, ratio/CPU budget. |
+| External data in XSLT/XSD | `xsl:include` / `xs:import` / `document()`. | Network/file fetches via non-StAX APIs. | Harden `TransformerFactory`/`SchemaFactory` separately. |
 
-**Không chỉ kiểm thử XXE.** Tài liệu không chứa DTD vẫn có thể gây DoS bằng số lượng nodes, độ sâu hay field size. Tài liệu nhỏ vẫn có thể nguy hiểm khi parser cho tải external entity. Các biện pháp kiểm soát phải **bổ sung nhau**.
+**Do not test only for XXE.** A DTD-free document can still cause DoS via node count, depth, or field size. A tiny document can still be dangerous if the parser fetches external entities. Controls must **complement one another**.
 
-### 2.1. Không dùng “đã lưu DB” làm tín hiệu tin cậy
+### 2.1. Never Treat "Stored in DB" as a Trust Signal
 
-XML trong database vẫn có thể xuất phát từ upload, một service khác, file đối tác hoặc dữ liệu cũ được chèn trước khi parser được harden. `SQLXML.getCharacterStream()` chỉ là một cách lấy dữ liệu JDBC; nó **không thực hiện sanitization** và không bảo đảm parser phía ứng dụng từ chối external DTD. Áp cùng policy cho XML không tin cậy bất kể nguồn là DB, HTTP hay file.
+XML in a database may still originate from uploads, other services, partner files, or legacy records inserted before parsers were hardened. `SQLXML.getCharacterStream()` is merely a JDBC retrieval API; it **performs no sanitization** and does not ensure the application parser rejects external DTDs. Apply the same policy to untrusted XML regardless of whether it comes from a DB, HTTP, or a file.
 
-### 2.2. Giới hạn nào dùng đơn vị nào?
+### 2.2. Which Limit Uses Which Unit?
 
-Cần phân biệt:
-- **Bytes**: `InputStream` / payload sau giải nén; UTF-8 emoji thường nhiều bytes.
-- **Java `char` units**: `Reader`, `String.length()`, `XMLStreamReader.getTextLength()`; Unicode ngoài BMP (ví dụ `🌏`) thường chiếm **hai** UTF-16 units.
-- **Unicode code points**: `String.codePointCount(...)`; khác char units.
-- **Grapheme clusters**: ký tự người dùng nhìn thấy; dấu kết hợp có thể tạo nhiều code points.
-- **Element count/depth**: cấu trúc XML, không phụ thuộc bytes.
-- **Attribute count**: số thuộc tính trên **mỗi** START_ELEMENT; khác tổng thuộc tính toàn tài liệu.
-- **Business record count**: số `<order>` hợp lệ ở vị trí/schema mong đợi, không đồng nghĩa số XML elements.
+Keep units distinct:
+- **Bytes**: `InputStream` / decompressed payload; UTF-8 emoji often span multiple bytes.
+- **Java `char` units**: `Reader`, `String.length()`, `XMLStreamReader.getTextLength()`; non-BMP Unicode (e.g., `🌏`) typically occupies **two** UTF-16 units.
+- **Unicode code points**: `String.codePointCount(...)`; differs from `char` units.
+- **Grapheme clusters**: user-perceived characters; combining marks can form multi-code-point clusters.
+- **Element count/depth**: XML structure, independent of bytes.
+- **Attribute count**: attributes on **each** `START_ELEMENT`, distinct from total attributes across the document.
+- **Business record count**: valid `<order>` elements at the expected path/namespace, not identical to raw XML element count.
 
-Ví dụ một XML có emoji và dấu tiếng Việt có thể vượt budget byte nhưng chưa vượt budget char, hoặc ngược lại tùy dữ liệu/encoding. **Không thay byte limit bằng String.length()**.
+For example, XML containing emoji and Vietnamese accents may exceed a byte budget while staying under a `char` budget, or vice versa depending on data and encoding. **Never substitute `String.length()` for a byte limit.**
 
-## 3. Bảy lớp giới hạn hợp lý
+## 3. Seven Sensible Defensive Layers
 
-### 3.1. Lớp 1 — Nguồn và quyền truy cập
+### 3.1. Layer 1 — Source and Access Control
 
-Trước khi parse:
-- Chỉ chấp nhận content types/nguồn theo policy ứng dụng; không biến `Content-Type` thành tín hiệu an toàn tuyệt đối.
-- Dùng TLS, xác thực, authorization và host/path allowlist cho HTTP/file.
-- Không chuyển trực tiếp URL/file path từ người dùng vào một parser có quyền tự mở tài nguyên; XXE controls **không hạn chế việc ứng dụng tự mở nguồn ban đầu**.
-- Với upload, giới hạn dung lượng **khi nhận** trước khi ghi tạm; không dựa hoàn toàn vào HTTP `Content-Length` vì request có thể chunked hoặc header khai sai.
-- Với file nén, giới hạn cả compressed size, decompressed size, số entries và tỷ lệ/CPU giải nén.
-- Với JDBC, giới hạn kích thước lấy từ database nếu schema/vendor hỗ trợ; chú ý connection/transaction có thể bị giữ suốt quá trình parse.
+Before parsing:
+- Accept only content types/sources allowed by application policy; never treat `Content-Type` as an absolute trust signal.
+- Use TLS, authentication, authorization, and host/path allowlists for HTTP/files.
+- Never pass user-supplied URLs or file paths straight to a parser permitted to open resources on its own; XXE controls **do not stop the application from opening the initial source**.
+- For uploads, cap size **while receiving** before writing temp files; never rely solely on HTTP `Content-Length` because requests can be chunked or headers falsified.
+- For compressed files, bound compressed size, decompressed size, entry count, and decompression ratio/CPU.
+- For JDBC, limit retrieved size if supported by the schema/vendor; note that connections/transactions may remain held throughout parsing.
 
-### 3.2. Lớp 2 — InputStream có giới hạn byte thật
+### 3.2. Layer 2 — InputStream with a Real Byte Limit
 
-**Đừng chỉ kiểm tra `Content-Length` rồi tin rằng payload không thể dài hơn.** Khi nhận streaming source, cần một wrapper đếm số bytes đã đọc và **từ chối trước khi ứng dụng tiêu thụ lượng vượt budget**.
+**Never check `Content-Length` once and assume the payload cannot be longer.** When reading a streaming source, wrap it in a byte-counting stream that **rejects before the application consumes past the budget**.
 
-Cách tưởng như đúng nhưng thực chất không an toàn:
+An approach that looks right yet is unsafe:
 
 ```java
-// SAI: giới hạn này chỉ cắt input, không báo lỗi khi input bị dài hơn.
+// WRONG: this limit silently truncates input instead of failing when oversized.
 InputStream silentlyTruncated =
         new java.io.ByteArrayInputStream(allBytes, 0, allowedBytes);
 ```
 
-Đây là snippet sai có chủ ý. Cắt XML âm thầm có thể tạo file thiếu hoặc làm parser chỉ thấy một XML ngắn nhưng nguồn thật có dữ liệu ngoài budget. **Phải reject, không truncate.** Ngoài ra, `InputStream.available()` không cho biết tổng kích thước dữ liệu còn lại trên network stream, nên không dùng để quyết định “payload nhỏ”.
+This is an intentionally flawed snippet. Silently truncating XML can produce an incomplete file or cause the parser to accept a short prefix while the real source held out-of-budget data. **Reject—never truncate.** Additionally, `InputStream.available()` does not tell you the total remaining size on a network stream, so never use it to decide a payload is "small."
 
-Một wrapper đúng hướng:
-- Theo dõi byte counter khi `read()` hoặc `read(byte[],off,len)` được gọi.
-- Cho đọc **tối đa phần budget còn lại cộng một byte kiểm tra** để phát hiện vượt ngưỡng.
-- Ném `IOException` hoặc typed limit exception ngay khi tổng số bytes đã đọc vượt ngưỡng.
-- Không cho `skip()/reset()` đi vòng qua bộ đếm nếu wrapper được dùng như một security boundary.
-- Đóng underlying InputStream trong `try-with-resources`.
-- Trong production còn phải có **deadline/timeout**, không chỉ byte counter.
+A sound wrapper:
+- Tracks a byte counter whenever `read()` or `read(byte[],off,len)` is called.
+- Permits reading **at most the remaining budget plus one probe byte** to detect overruns.
+- Throws `IOException` or a typed limit exception as soon as total bytes read exceed the threshold.
+- Disallows `skip()`/`reset()` from bypassing the counter if the wrapper serves as a security boundary.
+- Closes the underlying `InputStream` inside `try-with-resources`.
+- In production, pairs the byte counter with a **deadline/timeout**.
 
-Ví dụ hoàn chỉnh `BoundedInputStream` ở mục 7 thực hiện những điều trên. Trong bản demo, đầu vào được tạo từ `byte[]` để dễ chạy độc lập; **đó không phải cách ingest file lớn trong production**. Với ứng dụng thực, wrap trực tiếp `InputStream` từ HTTP/file/JDBC phù hợp, không materialize toàn bộ XML trước.
+The complete `BoundedInputStream` example in Section 7 implements these rules. In the demo, input is built from `byte[]` for standalone execution; **that is not how large files should be ingested in production**. In real applications, wrap the actual HTTP/file/JDBC `InputStream` directly without materializing the whole XML upfront.
 
-### 3.3. Lớp 3 — Parser được harden trước createXMLStreamReader()
+### 3.3. Layer 3 — Hardening the Parser Before createXMLStreamReader()
 
-Dùng `XMLInputFactory.newDefaultFactory()` khi muốn built-in JDK provider; nếu dùng `newFactory()` qua JAXP provider discovery, phải kiểm tra implementation và security settings thực tế.
+Use `XMLInputFactory.newDefaultFactory()` when wanting the built-in JDK provider; if using `newFactory()` via JAXP provider discovery, verify the actual implementation and security settings.
 
 ```java
 XMLInputFactory factory =
@@ -147,40 +147,40 @@ factory.setXMLResolver(
         });
 ```
 
-Đây là **snippet**; cần imports `javax.xml.XMLConstants`, `XMLInputFactory`, `XMLStreamException`. Các thiết lập phải thực hiện **trước** khi gọi `createXMLStreamReader(...)` hoặc `createXMLEventReader(...)`.
+This is a **snippet** requiring imports `javax.xml.XMLConstants`, `XMLInputFactory`, and `XMLStreamException`. These settings must be applied **before** calling `createXMLStreamReader(...)` or `createXMLEventReader(...)`.
 
-**Mục đích riêng từng lựa chọn:**
-1. `SUPPORT_DTD=false`: không cần xử lý DTD cho tài liệu dữ liệu thông thường.
-2. `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: không cho resolve external parsed entities.
-3. `ACCESS_EXTERNAL_DTD=""`: không có protocol external DTD/entity nào được phép.
-4. `XMLResolver` ném lỗi: không fallback tới file/network resource.
-5. `IS_NAMESPACE_AWARE=true`: code kiểm tra được URI/local name thay vì coi prefix là định danh.
-6. Event loop có thể từ chối thêm sự kiện `DTD` và `ENTITY_REFERENCE`.
+**Individual purpose of each option:**
+1. `SUPPORT_DTD=false`: disables DTD processing for normal data documents.
+2. `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: forbids resolving external parsed entities.
+3. `ACCESS_EXTERNAL_DTD=""`: allows zero external DTD/entity protocols.
+4. Throwing `XMLResolver`: prevents fallback to file or network resources.
+5. `IS_NAMESPACE_AWARE=true`: lets code inspect URIs/local names instead of treating prefixes as identifiers.
+6. The event loop can additionally reject `DTD` and `ENTITY_REFERENCE` events.
 
-**Giới hạn của thuộc tính:** `SUPPORT_DTD=false` **không bảo đảm mọi StAX provider ném exception khi thấy `<!DOCTYPE>`**. Có implementation bỏ qua DTD. Vì vậy, nếu policy **cấm mọi DOCTYPE**, phải kiểm thử và enforce với parser/provider có khả năng reject hoàn toàn; không tự viết regex đơn giản rồi gọi đó là parser an toàn. Trong demo, các payload DTD/entity được kiểm thử và bị từ chối trên JDK sử dụng, nhưng kết quả đó **không chứng minh tính chất tương tự trên tất cả provider**.
+**Property limitation:** `SUPPORT_DTD=false` **does not guarantee every StAX provider throws an exception on `<!DOCTYPE>`**. Some implementations skip DTDs. Therefore, if policy **forbids all `DOCTYPE`s**, test and enforce using a parser/provider capable of complete rejection; never write a naive regex and call it a secure parser. In the demo, DTD/entity payloads are tested and rejected on the JDK used, though that result **does not prove identical behavior across all providers**.
 
-**Fail closed:** nếu một security setting bắt buộc không được provider hỗ trợ và `setProperty()` ném `IllegalArgumentException`, hãy **ngừng xử lý XML không tin cậy**. Không catch rồi tiếp tục parse bằng cấu hình yếu hơn.
+**Fail closed:** if a required security setting is unsupported by the provider and `setProperty()` throws `IllegalArgumentException`, **halt processing of untrusted XML**. Never catch and continue parsing with a weaker configuration.
 
-**Không áp `XMLConstants.FEATURE_SECURE_PROCESSING` cho StAX như DOM/SAX**: StAX không hỗ trợ directive đó theo cùng contract; sử dụng chính các StAX controls và JAXP/JDK-specific processing limits. <escape>Không</escape> bật lại DTD chỉ để parser chấp nhận một XML test có DOCTYPE.
+**Do not apply `XMLConstants.FEATURE_SECURE_PROCESSING` to StAX like DOM/SAX**: StAX does not support that directive under the same contract; use StAX controls and JAXP/JDK-specific processing limits instead. Never re-enable DTDs just to make a test XML containing `DOCTYPE` pass.
 
-### 3.4. Lớp 4 — JDK/provider processing limits
+### 3.4. Layer 4 — JDK/Provider Processing Limits
 
-Trên built-in JDK parser, tài liệu bảo mật JAXP nêu các processing limit properties như:
+For the built-in JDK parser, the JAXP security documentation lists processing limit properties such as:
 
-| Property (JDK-specific) | Giới hạn |
+| Property (JDK-specific) | Limit |
 | --- | --- |
-| `jdk.xml.maxElementDepth` | Độ sâu XML element tối đa. |
-| `jdk.xml.elementAttributeLimit` | Số attributes tối đa trên mỗi element. |
-| `jdk.xml.entityExpansionLimit` | Số lần entity expansion. |
-| `jdk.xml.totalEntitySizeLimit` | Tổng kích thước entities. |
-| `jdk.xml.maxGeneralEntitySizeLimit` | Kích thước một general entity. |
-| `jdk.xml.maxParameterEntitySizeLimit` | Kích thước parameter entities. |
-| `jdk.xml.maxXMLNameLimit` | Độ dài các XML names. |
-| `jdk.xml.entityReplacementLimit` | Tổng nodes do entity replacement tạo ra. |
+| `jdk.xml.maxElementDepth` | Maximum XML element depth. |
+| `jdk.xml.elementAttributeLimit` | Maximum attributes per element. |
+| `jdk.xml.entityExpansionLimit` | Maximum entity expansions. |
+| `jdk.xml.totalEntitySizeLimit` | Total size of entities. |
+| `jdk.xml.maxGeneralEntitySizeLimit` | Size of a single general entity. |
+| `jdk.xml.maxParameterEntitySizeLimit` | Size of parameter entities. |
+| `jdk.xml.maxXMLNameLimit` | Length of XML names. |
+| `jdk.xml.entityReplacementLimit` | Total nodes produced by entity replacement. |
 
-Các giá trị là **cấu hình phụ thuộc JDK implementation và version**. Với một số giới hạn, giá trị `0` hoặc âm có thể mang nghĩa **không giới hạn**, nên không đặt 0 để “tắt nguy cơ”. Đặt **mức dương phù hợp workload** và test error behavior. Giá trị default thay đổi theo release và có thể khác tài liệu của nhà cung cấp JDK; không hard-code kỳ vọng bảo mật vào default.
+These values are **JDK-implementation- and version-dependent**. For some limits, `0` or negative values mean **unlimited**, so never set `0` thinking it "disables risk." Set **positive values suited to the workload** and test error behavior. Defaults change across releases and can differ from documentation; never hardcode security assumptions onto defaults.
 
-Ví dụ trên built-in JDK StAX:
+Example on built-in JDK StAX:
 
 ```java
 XMLInputFactory factory =
@@ -191,125 +191,125 @@ factory.setProperty("jdk.xml.elementAttributeLimit", "32");
 factory.setProperty("jdk.xml.entityExpansionLimit", "256");
 ```
 
-Đây là **snippet tùy chọn phụ thuộc JDK**, không phải chuẩn StAX portable cho Woodstox/Aalto hoặc mọi provider. Đặt thêm các cấu hình DTD/external-entity protection như mục 3.3; **không dùng entityExpansionLimit thay cho tắt DTD**. Ví dụ runnable ở mục 8 kiểm chứng một số JDK-specific properties trên môi trường JDK thử nghiệm. Không suy việc `setProperty` thành công nghĩa mọi XML bombs đã được chặn.
+This is an **optional JDK-dependent snippet**, not portable standard StAX for Woodstox/Aalto or every provider. Pair it with DTD/external-entity protections from Section 3.3; **never use `entityExpansionLimit` as a substitute for disabling DTDs**. The runnable example in Section 8 verifies several JDK-specific properties in the test JDK environment. Never assume a successful `setProperty` call means every XML bomb is blocked.
 
-### 3.5. Lớp 5 — Giới hạn trong event loop
+### 3.5. Layer 5 — Limits Inside the Event Loop
 
-Ngay cả khi parser có native limits, application nên áp **business budgets**:
-- `maxDepth`: tăng ở START_ELEMENT, giảm ở END_ELEMENT, từ chối nếu vượt.
-- `maxElements`: tăng tại mỗi START_ELEMENT, không chỉ khi có record.
-- `maxAttributes`: kiểm tra `xml.getAttributeCount()` ở START_ELEMENT.
-- `maxTextUnits`: cộng `xml.getTextLength()` trên CHARACTERS/CDATA/SPACE events.
-- `maxRecords`: đếm đúng `<order>` ở depth/namespace hợp lệ.
-- `maxFieldLength`: giới hạn text của **một** field, không chỉ tổng text.
-- Kiểm tra root, namespace URI, local name, attribute whitelist, numeric precision và cấu trúc parent-child.
+Even when the parser has native limits, the application should enforce **business budgets**:
+- `maxDepth`: increment at `START_ELEMENT`, decrement at `END_ELEMENT`, reject if exceeded.
+- `maxElements`: increment at every `START_ELEMENT`, not only on records.
+- `maxAttributes`: check `xml.getAttributeCount()` at `START_ELEMENT`.
+- `maxTextUnits`: add `xml.getTextLength()` across `CHARACTERS`/`CDATA`/`SPACE` events.
+- `maxRecords`: count valid `<order>` elements at the proper depth/namespace.
+- `maxFieldLength`: cap text of **each individual** field, not only total text.
+- Validate root, namespace URI, local name, attribute allowlists, numeric precision, and parent-child structure.
 
-**Tại sao kiểm tra “trước khi làm việc”?** Nếu đã tạo một `StringBuilder` lớn hoặc insert record vào DB rồi mới phát hiện limit ở cuối document, ứng dụng đã tiêu thụ tài nguyên hoặc gây side effects. Khi có thể, increment + compare trước khi append/allocate/output.
+**Why check "before doing work"?** If you already built a huge `StringBuilder` or inserted a record into the DB before noticing a limit at the end of the document, the app has already burned resources or triggered side effects. Whenever possible, increment and compare before appending, allocating, or emitting.
 
-`getElementText()` của `XMLStreamReader`/`XMLEventReader` thuận tiện với text-only field nhỏ, nhưng **có thể materialize text quá lớn** nếu input độc hại. Với field không được tin cậy, xử lý `CHARACTERS` events theo chunks và áp giới hạn trước khi tích lũy vào String.
+`getElementText()` on `XMLStreamReader`/`XMLEventReader` is handy for small text-only fields, yet **can materialize oversized text** on hostile input. For untrusted fields, process `CHARACTERS` events in chunks and enforce limits before accumulating into a `String`.
 
-**Không nhầm whitespace với không có dữ liệu:** việc một phần text là whitespace còn phụ thuộc XML schema/mixed content; muốn bảo toàn document semantics thì đừng tự xóa whitespace ngoài contract.
+**Do not confuse whitespace with empty data:** whether whitespace is significant depends on XML schema/mixed content; to preserve document semantics, never strip whitespace outside contract.
 
-### 3.6. Lớp 6 — Timeout, concurrency và backpressure
+### 3.6. Layer 6 — Timeouts, Concurrency, and Backpressure
 
-Byte/depth/text limits là **nguồn lực hữu hạn**, không phải deadline. InputStream có thể gửi một byte mỗi 30 giây hoặc downstream có thể chặn khi ghi DB/network. Hãy có:
-- Read/connect/request timeouts ở HTTP client/server.
-- Deadline cho job, cancellation và đóng source khi hủy.
-- JDBC query/network/socket timeouts tùy driver, giới hạn thời gian giữ connection.
-- Concurrency limit và queue bounded; không cho mỗi request XML giữ một thread/connection vô thời hạn.
-- Batch size và idempotency khi đã ghi một phần records trước khi bị từ chối.
-- CPU budget/worker isolation cho untrusted XML nếu có nguy cơ DoS cao.
+Byte/depth/text limits bound **finite resource quantities**, not wall-clock deadlines. An `InputStream` could trickle one byte every 30 seconds, or downstream could stall on DB/network writes. Enforce:
+- Read/connect/request timeouts on HTTP clients and servers.
+- Job deadlines, cancellation, and closing the source upon cancellation.
+- JDBC query/network/socket timeouts per driver, limiting how long connections stay held.
+- Concurrency caps and bounded queues; never let each XML request hold a thread/connection indefinitely.
+- Batch sizes and idempotency when partial records were written before rejection.
+- CPU budgets/worker isolation for untrusted XML under high DoS risk.
 
-**Không dùng `Thread.stop()`, `Runtime.exec()` hay cơ chế lỗi thời** để hủy parser. Điều khiển cancellation/timeout ở tầng I/O và execution, đảm bảo cleanup.
+**Never use `Thread.stop()`, `Runtime.exec()`, or obsolete mechanisms** to abort a parser. Handle cancellation and timeouts at the I/O and execution layers with guaranteed cleanup.
 
-### 3.7. Lớp 7 — Validation và output policy
+### 3.7. Layer 7 — Validation and Output Policy
 
-“XML well-formed” **không** có nghĩa “đúng XML schema nghiệp vụ”. Cần:
-- Validate root + namespace, child ordering, required attributes/fields.
-- Validate numeric/date/text lengths và các business invariants.
-- Nếu cần XSD, dùng `SchemaFactory`/`Validator` được harden riêng, khóa external DTD/schema access, dùng trusted schemas.
-- Nếu dùng XSLT/Transformer, khóa external stylesheet/DTD access ở `TransformerFactory`.
-- Nếu deserialize XML sang domain objects, bảo đảm parser mà framework dùng đã được kiểm soát. Không pass raw XML cho framework có thể tự khởi tạo parser yếu.
+"Well-formed XML" **does not** mean "business-schema-valid XML." You must:
+- Validate root + namespace, child order, and required attributes/fields.
+- Validate numeric/date/text lengths and business invariants.
+- If XSD is needed, use a separately hardened `SchemaFactory`/`Validator`, lock down external DTD/schema access, and use trusted schemas.
+- If using XSLT/`Transformer`, lock down external stylesheet/DTD access on `TransformerFactory`.
+- If deserializing XML into domain objects, ensure the framework uses a controlled parser. Never pass raw XML to a framework that silently instantiates a weak parser.
 
-Một parser đã tắt XXE **không tự làm input trở nên an toàn** với mọi downstream transformations. Nếu XML có các embedded URLs/path được business logic sử dụng, còn phải validate/authorize ở cấp ứng dụng.
+A parser with XXE disabled **does not automatically make input safe** for downstream transformations. If XML contains embedded URLs or paths acted on by business logic, validate and authorize them at the application layer as well.
 
-## 4. Quy tắc dữ liệu StAX khi xây bộ giới hạn
+## 4. StAX Data Rules When Building Limiters
 
-### 4.1. Event model cho việc đếm
+### 4.1. Event Model for Counting
 
-| StAX event | Counter/check | Ghi chú |
+| StAX Event | Counter/Check | Notes |
 | --- | --- | --- |
-| `START_ELEMENT` | ++depth, ++elements, attribute count, namespace/root. | Kiểm tra giới hạn trước khi xử lý record. |
-| `END_ELEMENT` | --depth. | Dùng khi kết thúc scope; XML parser bảo đảm matching tags nếu input well-formed. |
-| `CHARACTERS` | +`getTextLength()`. | Một element có thể có nhiều CHARACTERS events. |
-| `CDATA` | +`getTextLength()`. | Tùy `IS_COALESCING`, CDATA có thể xuất hiện như CHARACTERS. |
-| `SPACE` | +`getTextLength()` nếu budget tính cả whitespace. | Đừng bỏ qua whitespace nếu có ý nghĩa. |
-| `DTD` | Reject nếu policy cấm. | Một số provider chỉ bỏ qua DTD khi SUPPORT_DTD=false. |
-| `ENTITY_REFERENCE` | Reject theo policy. | Không thay việc disable external entities. |
-| `COMMENT`, `PROCESSING_INSTRUCTION` | Tùy policy và budget. | Comments/PI cũng có thể lớn; byte budget vẫn bao phủ. |
+| `START_ELEMENT` | `++depth`, `++elements`, attribute count, namespace/root. | Check limits before creating record state. |
+| `END_ELEMENT` | `--depth`. | Marks scope exit; XML parser ensures matching tags if well-formed. |
+| `CHARACTERS` | `+getTextLength()`. | One element can emit multiple `CHARACTERS` events. |
+| `CDATA` | `+getTextLength()`. | Depending on `IS_COALESCING`, CDATA may surface as `CHARACTERS`. |
+| `SPACE` | `+getTextLength()` if budget includes whitespace. | Never drop whitespace when meaningful. |
+| `DTD` | Reject if forbidden by policy. | Some providers ignore DTDs when `SUPPORT_DTD=false`. |
+| `ENTITY_REFERENCE` | Reject per policy. | Does not replace disabling external entities. |
+| `COMMENT`, `PROCESSING_INSTRUCTION` | Per policy and budget. | Comments/PIs can also be large; byte budgets still cover them. |
 
-**`XMLStreamReader.getTextCharacters()`** trả mảng ký tự gắn với **event hiện tại**, không nên giữ mảng qua `next()`. Với text rất dài, hãy xử lý chunks hiện tại (hoặc `getTextCharacters(int,char[],...)`), hạn chế tổng và field length. Đừng sao chép toàn bộ vào List trước khi kiểm tra limit.
+**`XMLStreamReader.getTextCharacters()`** returns a char array tied to the **current event**; do not retain the array across `next()`. For very long text, process current chunks (or `getTextCharacters(int,char[],...)`), bounding total and field length. Never copy everything into a `List` before checking limits.
 
-### 4.2. Tên và namespace không được bỏ qua
+### 4.2. Names and Namespaces Must Not Be Ignored
 
-Dữ liệu độc hại có thể đặt tag `<other:order>` với local name `order` nhưng namespace không được phép. Vì vậy, trong ứng dụng cần kiểm tra **QName/namespace URI + local name**, không chỉ `getLocalName()`. Cũng phải giới hạn độ dài element/attribute names và số namespace declarations (đây là metadata có chi phí).
+Malicious data may use `<other:order>` with local name `order` in an unauthorized namespace. Therefore, application code must verify **`QName`/namespace URI + local name**, not just `getLocalName()`. Also bound the length of element/attribute names and the number of namespace declarations (metadata has cost too).
 
-Trong bài chạy được ở mục 7, XML test được cố ý giữ schema đơn giản, chưa có namespace; phần production cần bổ sung allowlist namespace khi XML contract yêu cầu. Đừng xem demo là XML schema validator toàn diện.
+In the runnable program in Section 7, test XML is intentionally kept schema-simple without namespaces; production code must add namespace allowlists when required by the XML contract. Never treat the demo as a full XML schema validator.
 
-### 4.3. Không dùng regex DOCTYPE đơn giản làm giải pháp chính
+### 4.3. Never Rely on a Simple DOCTYPE Regex as the Primary Defense
 
-Kiểm tra `xml.contains("<!DOCTYPE")` trước khi parse có vẻ dễ nhưng:
-- Có thể đọc không hết tài liệu nếu đầu vào streaming.
-- Có thể xử lý sai XML encoding/BOM, whitespace, ký tự kết hợp, comments/CDATA.
-- Có thể cho kết quả giả hoặc bỏ sót theo cách XML parser phân tích.
-- Không tự giới hạn external resources của parser nếu kiểm tra sai.
+Checking `xml.contains("<!DOCTYPE")` before parsing looks easy, yet:
+- It cannot scan the whole document easily if input is streaming.
+- It can mishandle XML encoding/BOM, whitespace, combining marks, comments, and CDATA.
+- It can produce false positives or misses relative to how an XML parser actually tokenizes.
+- It does not restrict parser external resources if the check is bypassed.
 
-**Hãy chặn DTD/entity ở parser và enforce parser/provider policy**, đồng thời kiểm thử DOCTYPE có và không có references. Nếu cần reject mọi DOCTYPE trên Java 17 với guarantee theo provider, chọn parser có cơ chế reject thực sự, hoặc một tầng validation được kiểm soát, thay vì dựa vào regex trên XML thô.
+**Block DTDs/entities in the parser and enforce parser/provider policy**, testing `DOCTYPE` both with and without references. When rejecting all `DOCTYPE`s on Java 17 with a provider-backed guarantee, pick a parser with true rejection support or a controlled validation layer rather than raw-XML regexes.
 
-## 5. Thiết kế bộ kiểm thử: positive + negative + observability
+## 5. Designing a Test Suite: Positive + Negative + Observability
 
-Một bộ test tốt cần cả XML hợp lệ lẫn XML xấu. Nếu mọi input đều bị từ chối do cấu hình sai, security test “không nhận XXE” vẫn có thể báo pass giả. **Bắt buộc có positive control**.
+A good test suite includes both valid and bad XML. If every input fails due to a broken config, a security test claiming "XXE rejected" can pass falsely. **A positive control is mandatory.**
 
-### 5.1. Test matrix tối thiểu
+### 5.1. Minimum Test Matrix
 
-| Test | Dữ liệu | Kỳ vọng |
+| Test | Data | Expected |
 | --- | --- | --- |
-| Valid document | `<orders>` có 2 order và tiếng Việt/emoji. | ACCEPT; đúng số records và dữ liệu. |
-| Over bytes | XML có text 500 bytes/ký tự, byte cap thấp hơn. | REJECT bởi bộ giới hạn nguồn. |
-| Over depth | Các phần tử lồng nhau vượt depth budget. | REJECT trước khi tạo domain records sâu hơn. |
-| Over elements | Nhiều empty elements/records hơn element budget. | REJECT dù XML well-formed. |
-| Over attributes | Một element có nhiều attributes. | REJECT trước khi dùng attributes. |
-| Over text | Text hợp lệ nhưng vượt tổng text budget. | REJECT mà không build String dài. |
-| Malformed XML | Thiếu end tag. | REJECT qua `XMLStreamException`. |
-| External entity | DTD có `SYSTEM "file:///not-for-reading"` được tham chiếu. | REJECT và không cho file/network access. |
-| Internal DTD/entity | DTD khai báo entity nội bộ. | REJECT theo strict policy của bài test/provider. |
-| Empty/simple DOCTYPE | `<!DOCTYPE orders><orders/>`. | Nếu yêu cầu cấm mọi DOCTYPE, phải REJECT (test riêng provider). |
-| Very long name | XML tag/attribute name cực dài. | REJECT theo provider name-size policy hoặc application schema. |
-| Wrong namespace/root | Root khác schema hoặc namespace giả. | REJECT ở application validation. |
-| Invalid UTF-8 | Byte sequence bị cắt. | REJECT hoặc báo decode error, không “sửa âm thầm”. |
-| Nested compression | Input nén nhỏ, output XML rất lớn. | REJECT ở decompressed-stream byte limit. |
-| Many slow requests | Nhiều clients gửi chậm. | Không chiếm hết threads/connection pool; timeout/cancel. |
+| Valid document | `<orders>` with 2 orders and Vietnamese/emoji. | ACCEPT; exact record count and data. |
+| Over bytes | XML with 500 bytes/chars of text, lower byte cap. | REJECT by source limiter. |
+| Over depth | Nested elements exceeding depth budget. | REJECT before allocating deeper domain records. |
+| Over elements | More empty elements/records than element budget. | REJECT even if XML is well-formed. |
+| Over attributes | One element with many attributes. | REJECT before consuming attributes. |
+| Over text | Valid text exceeding total text budget. | REJECT without building a huge `String`. |
+| Malformed XML | Missing end tag. | REJECT via `XMLStreamException`. |
+| External entity | DTD with referenced `SYSTEM "file:///not-for-reading"`. | REJECT with zero file/network access. |
+| Internal DTD/entity | DTD declaring an internal entity. | REJECT per strict test/provider policy. |
+| Empty/simple `DOCTYPE` | `<!DOCTYPE orders><orders/>`. | If all `DOCTYPE`s are forbidden, must REJECT (test provider explicitly). |
+| Very long name | Huge XML tag/attribute name. | REJECT per provider name-size policy or app schema. |
+| Wrong namespace/root | Wrong root or spoofed namespace. | REJECT in application validation. |
+| Invalid UTF-8 | Truncated byte sequence. | REJECT or report decode error; never "silently fix." |
+| Nested compression | Tiny compressed input, massive XML output. | REJECT at decompressed-stream byte limit. |
+| Many slow requests | Multiple slow-sending clients. | Does not exhaust threads/connection pools; times out/cancels. |
 
-Bảng có kết quả kỳ vọng **theo chính sách bài học**, không tự nhận mọi StAX provider đều ném cùng exception class/message. Thực thi test ở JDK/provider thật và kiểm tra đúng causal path.
+This table shows expected outcomes **per this lesson's policy**, without claiming every StAX provider throws the identical exception class/message. Execute tests on the real JDK/provider and verify the exact causal path.
 
-### 5.2. “REJECTED” chưa đủ chứng minh không có XXE
+### 5.2. "REJECTED" Alone Does Not Prove Zero XXE
 
-Một parser có thể đã đọc file/đã gửi HTTP request rồi mới ném lỗi ở bước khác. Vì vậy test XXE production phải:
-- Cấu hình external access deny ngay từ factory.
-- Có **deny resolver** phát hiện/đếm mọi yêu cầu resolve.
-- Trong integration test được kiểm soát, dùng file canary hoặc local HTTP sink an toàn và kiểm tra **không có side effect**.
-- Không chạy payload trỏ tới credential files, metadata endpoints hoặc internet thực.
-- Kiểm tra parser provider và security configuration trong CI.
-- Thêm positive control XML hợp lệ để không có false positive do mọi parse đều fail.
+A parser might read a file or send an HTTP request first and throw only at a later step. Production XXE tests must therefore:
+- Configure external-access denial on the factory upfront.
+- Install a **denying resolver** that detects/counts any resolution attempt.
+- In controlled integration tests, use a canary file or safe local HTTP sink and assert **zero side effects**.
+- Never run payloads targeting real credential files, metadata endpoints, or the live Internet.
+- Verify parser provider and security settings in CI.
+- Include a valid XML positive control so total parse failure never creates false positives.
 
-Ví dụ mục 7 in `externalEntity=REJECTED` vì input độc hại không được chấp nhận. **Nó không độc lập chứng minh parser chưa từng cố thực hiện file/network I/O** trên mọi provider; việc đó phải kết hợp cấu hình deny và integration instrumentation.
+The example in Section 7 prints `externalEntity=REJECTED` because the hostile input was not accepted. **It does not independently prove the parser never attempted file/network I/O** across every provider; combine deny settings with integration instrumentation for that proof.
 
-### 5.3. Test error handling không được che mất nguyên nhân
+### 5.3. Error Handling Tests Must Not Mask Root Causes
 
-Tránh:
+Avoid:
 
 ```java
-// SAI: catch mọi lỗi và âm thầm coi đây là XML hợp lệ rỗng.
+// WRONG: catches all errors and silently treats input as empty valid XML.
 try {
     parseXml(input);
 } catch (Exception ignored) {
@@ -317,49 +317,49 @@ try {
 }
 ```
 
-Đây là **pseudocode sai có chủ ý**, thiếu khai báo `parseXml`/`input`. Hệ thống thật phải trả lỗi phân loại được hoặc dừng job/rollback, không biến XML độc hại thành dữ liệu “không có order”.
+This is **intentionally wrong pseudocode**, omitting `parseXml`/`input` declarations. Real systems must return categorized errors or fail/roll back the job, never turning malicious XML into "zero orders."
 
-Trong test, có thể catch `XMLStreamException`, `IOException` và validation exception để assert reject, nhưng **production cần phân biệt lý do** (bytes, depth, XXE, syntax, business schema) và chính sách response/log/metrics. Đừng phơi bày payload XML hoặc secrets trong client errors.
+In tests, catching `XMLStreamException`, `IOException`, and validation exceptions works to assert rejection, yet **production must distinguish causes** (bytes, depth, XXE, syntax, business schema) for responses, logs, and metrics. Never expose raw XML payloads or secrets in client errors.
 
-## 6. Mẫu bảo vệ nhiều lớp trong Java 17+
+## 6. Multi-Layered Protection Pattern in Java 17+
 
-Ví dụ chính dùng:
-- **`BoundedInputStream`**: bảo đảm ứng dụng phát hiện vượt budget số bytes đã đọc.
-- **`secureFactory()`**: tắt DTD, external entities và deny external access.
-- **`parse(...)`**: đọc `XMLStreamReader` với các counters depth, elements, attributes và text units.
-- **`parseText(...)`**: helper tạo bytes UTF-8 từ một string **chỉ để test độc lập**; production nên truyền trực tiếp HTTP/file InputStream.
-- **`expectReject(...)`**: chạy negative tests với assertion; nếu tài liệu xấu bị accept, test **thất bại**, không in thành công giả.
-- **Positive test**: XML hợp lệ có 2 orders với giá trị thập phân, tiếng Việt và emoji.
+The main example uses:
+- **`BoundedInputStream`**: ensures the app catches read-byte budget overruns.
+- **`secureFactory()`**: disables DTDs, disables external entities, and denies external access.
+- **`parse(...)`**: reads `XMLStreamReader` with depth, element, attribute, and text-unit counters.
+- **`parseText(...)`**: helper turning a string into UTF-8 bytes **for standalone testing only**; production should pass HTTP/file `InputStream`s directly.
+- **`expectReject(...)`**: runs negative tests with assertions; if bad input is accepted, the test **fails** instead of printing fake success.
+- **Positive test**: valid XML with 2 orders containing decimal amounts, Vietnamese text, and emoji.
 
-### 6.1. Lựa chọn budget cho demo
+### 6.1. Choosing Demo Budgets
 
-Đây là giá trị nhỏ chỉ dùng trong unit demo:
+These tiny values are for the unit demo only:
 
 ```java
 new Limits(
-    240, // maxBytes: số bytes UTF-8 đọc được
-    3,   // maxDepth: độ sâu element
-    4,   // maxElements: tổng số start elements
+    240, // maxBytes: readable UTF-8 bytes
+    3,   // maxDepth: element depth
+    4,   // maxElements: total start elements
     2,   // maxAttributes: attributes/element
-    60   // maxTextUnits: tổng Java char units trong text events
+    60   // maxTextUnits: total Java char units across text events
 );
 ```
 
-Đừng sử dụng các ngưỡng này làm policy production mặc định. Production budgets phải dựa trên độ lớn file hợp lệ, schema và threat model thực tế. Một file XML 241 bytes không “độc hại” về bản chất; nó bị từ chối vì **vượt ngân sách của demo**.
+Never adopt these thresholds as default production policy. Production budgets must reflect valid file sizes, schemas, and real threat models. A 241-byte XML file is not inherently "malicious"; it is rejected because it **exceeds the demo's budget**.
 
-### 6.2. Vì sao phải kiểm tra đếm trước khi tích lũy?
+### 6.2. Why Check Counts Before Accumulating?
 
-Ở `START_ELEMENT`, tăng depth/elements và so sánh với limit trước khi tạo record. Với `CHARACTERS`, cộng `getTextLength()` rồi dừng nếu vượt tổng budget. Khi xử lý giá trị tiền, validate format/độ dài trước khi `new BigDecimal(...)`. Không dùng `double` để cộng số thập phân tiền tệ.
+At `START_ELEMENT`, increment depth/elements and compare against limits before creating records. On `CHARACTERS`, add `getTextLength()` and stop if total budget is exceeded. When parsing monetary amounts, validate format/length before `new BigDecimal(...)`. Never use `double` to sum decimal currency.
 
-**Giới hạn trong bài** chỉ bao phủ một phần resource exhaustion: chưa có timeout đa luồng, max XML names/namespace declarations, decompression ratio, per-field text, actual HTTP size và quotas phía DB. Những lớp đó phải được bổ sung cho deployment thật.
+**Scope limits of this article:** it covers only part of resource exhaustion—no multi-threaded timeouts, max XML names/namespace declarations, decompression ratios, per-field text limits, real HTTP sizes, or DB-side quotas. Add those layers for real deployments.
 
-## 7. Chương trình hoàn chỉnh: StaxAdversarialTests.java
+## 7. Complete Program: StaxAdversarialTests.java
 
-Ví dụ Java 17+ dưới đây **tự chạy được**, dùng đúng JDK APIs, không cần Maven/JDBC driver/database. Nó có một positive test và **8 negative tests** nhằm vào các lớp bảo vệ khác nhau.
+The Java 17+ example below is **self-running**, uses standard JDK APIs, and requires no Maven/JDBC driver/database. It contains one positive test and **8 negative tests** targeting distinct defensive layers.
 
-### 7.1. Toàn bộ mã nguồn
+### 7.1. Full Source Code
 
-Lưu file **`StaxAdversarialTests.java`** bằng UTF-8:
+Save **`StaxAdversarialTests.java`** in UTF-8:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -650,18 +650,18 @@ public final class StaxAdversarialTests {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
-Lưu UTF-8, mở terminal ở thư mục chứa file:
+Save in UTF-8 and open a terminal in the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 StaxAdversarialTests.java
 java StaxAdversarialTests
 ```
 
-Chương trình dùng `record` và `String.repeat()`, đều đã ổn định trước Java 17; không cần `--enable-preview`, thư viện ngoài hay công cụ legacy. Nó dùng `XMLInputFactory.newDefaultFactory()` và `XMLStreamReader` trong module `java.xml`.
+The program uses `record` and `String.repeat()`, both stable since before Java 17; no `--enable-preview`, external libraries, or legacy tools are needed. It uses `XMLInputFactory.newDefaultFactory()` and `XMLStreamReader` from the `java.xml` module.
 
-**Đã thực thi chương trình trên OpenJDK 24 với các Java APIs có từ Java 17**, nhận stdout:
+**Executed on OpenJDK 24 with APIs available since Java 17**, producing stdout:
 
 ```text
 validOrders=2
@@ -677,37 +677,37 @@ externalEntity=REJECTED
 internalEntity=REJECTED
 ```
 
-Đây là **stdout đã kiểm chứng** của chương trình trong môi trường thử nghiệm, không phải cam kết mọi vendor StAX provider đều phân loại exceptions y hệt. Những nhãn REJECTED do `expectReject` in khi gặp `XMLStreamException`, `IOException` hoặc validation error; nếu input bị accept, method ném `AssertionError` làm test thất bại.
+This is **verified stdout** of the program in the test environment, not a promise that every StAX vendor provider categorizes exceptions identically. `REJECTED` labels are printed by `expectReject` upon catching `XMLStreamException`, `IOException`, or a validation error; if input is accepted, the method throws `AssertionError`, failing the test.
 
-### 7.3. Đọc kết quả theo từng phòng tuyến
+### 7.3. Reading Results Layer by Layer
 
-- **`validOrders=2`:** positive control có hai `<order>` hợp lệ.
-- **`validTotal=19.75`:** tổng `12.50 + 7.25` bằng `BigDecimal`, không dùng `double`.
-- **`validTextUnits=22`:** tổng đơn vị Java `char` mà parser báo qua text events, không phải UTF-8 bytes; emoji chiếm 2 UTF-16 units.
-- **`overBytes=REJECTED`:** nguồn lớn hơn `maxBytes=240`, `BoundedInputStream` phát hiện và dừng.
-- **`overDepth=REJECTED`:** XML lồng sâu hơn `maxDepth=3`; event loop từ chối.
-- **`overElements=REJECTED`:** tổng start elements lớn hơn `maxElements=4`.
-- **`overAttributes=REJECTED`:** element có ba attributes trong khi budget tối đa hai.
-- **`overText=REJECTED`:** số text units vượt `maxTextUnits=60`.
-- **`badSyntax=REJECTED`:** mismatched closing tag gây lỗi well-formedness.
-- **`externalEntity=REJECTED`:** XML khai báo external entity tham chiếu đường dẫn giả bị parser/policy từ chối.
-- **`internalEntity=REJECTED`:** XML khai báo internal DTD entity bị từ chối theo policy trong môi trường thử nghiệm.
+- **`validOrders=2`:** positive control with two valid `<order>` elements.
+- **`validTotal=19.75`:** sum `12.50 + 7.25` via `BigDecimal`, without `double`.
+- **`validTextUnits=22`:** total Java `char` units reported across text events, not UTF-8 bytes; the emoji occupies 2 UTF-16 units.
+- **`overBytes=REJECTED`:** source larger than `maxBytes=240`; `BoundedInputStream` detects and stops it.
+- **`overDepth=REJECTED`:** XML nested deeper than `maxDepth=3`; the event loop rejects it.
+- **`overElements=REJECTED`:** total start elements exceed `maxElements=4`.
+- **`overAttributes=REJECTED`:** element carries three attributes against a budget of two.
+- **`overText=REJECTED`:** text units exceed `maxTextUnits=60`.
+- **`badSyntax=REJECTED`:** mismatched closing tag triggers a well-formedness error.
+- **`externalEntity=REJECTED`:** XML declaring an external entity referencing a mock path is rejected by parser/policy.
+- **`internalEntity=REJECTED`:** XML declaring an internal DTD entity is rejected per policy in the test environment.
 
-**Giới hạn cần nói rõ:** hai tests DTD/entity chỉ xác minh **hai payload cụ thể** trên provider/JDK đã chạy, không chứng minh mọi DOCTYPE đều bị từ chối. Test vẫn phải theo dõi không có truy cập file/network nếu đánh giá XXE ở production. Việc dùng `ByteArrayInputStream` là để test lặp lại được, không chứng minh input ingress ở ứng dụng thật không materialize data.
+**Explicit limitation:** the two DTD/entity tests verify only **two specific payloads** on the tested provider/JDK and do not prove every `DOCTYPE` is rejected. Tests must still verify zero file/network access when evaluating XXE in production. Using `ByteArrayInputStream` enables repeatable unit tests without proving real-world ingress avoids materializing data.
 
-### 7.4. Vì sao byte limit không thể thay XML event limit?
+### 7.4. Why Cannot a Byte Limit Replace an XML Event Limit?
 
-Một tài liệu nhỏ 200 bytes vẫn có thể khai báo DTD/entity độc hại nếu parser mở external resource. Một tài liệu 100 KB có thể chứa 50.000 elements tự đóng hoặc một element với 10.000 attributes. Vì vậy, byte limit chỉ ngăn một lớp tấn công và không thay thế depth/element/attribute limits hay policy DTD. Mặt khác, một tài liệu chứa một text element duy nhất có thể vượt text budget ngay cả khi element/depth rất thấp.
+A tiny 200-byte document can still declare a malicious DTD/entity if the parser opens external resources. A 100 KB document can contain 50,000 self-closing elements or a single element with 10,000 attributes. Thus a byte limit blocks only one attack class and cannot replace depth/element/attribute limits or DTD policies. Meanwhile, a document with a single text element can exceed a text budget even when element count and depth are tiny.
 
-### 7.5. Code có thể được phát triển thêm như thế nào?
+### 7.5. How Can the Code Be Extended Further?
 
-`BoundedInputStream` ở demo cố tình **không hỗ trợ `skip` hoặc `reset`**, để không bỏ qua bộ đếm. Production có thể cung cấp wrapper đa năng hơn nhưng vẫn phải bảo đảm mọi đường tiêu thụ dữ liệu đều tính budget. Một số XML parsers có thể read-ahead; wrapper có thể phát hiện vượt limit **trước khi event loop đụng field tương ứng**. Đây là hành vi bình thường và an toàn, không phải bug.
+`BoundedInputStream` in the demo intentionally **forbids `skip` and `reset`** so the counter cannot be bypassed. Production can offer a fuller wrapper while ensuring every data-consumption path charges the budget. Some XML parsers read ahead; the wrapper may detect a limit breach **before the event loop reaches the offending field**. That is normal, safe behavior, not a bug.
 
-**Sau khi `IOException`/`XMLStreamException` xảy ra:** kết thúc parse, đóng parser và source, không cố “đọc nốt XML” hoặc gửi partial results như thành công. Nếu đã ghi sang DB, cần rollback/idempotency policy. Đừng reuse một InputStream đã tiêu thụ để retry; mở nguồn mới và đánh giá lại an toàn.
+**After an `IOException`/`XMLStreamException` occurs:** terminate parsing, close the parser and source, and never attempt to "finish reading the rest of the XML" or deliver partial results as success. If already written to a DB, apply rollback/idempotency policies. Never reuse a consumed `InputStream` to retry; open a fresh source and re-evaluate safely.
 
-## 8. JDK-specific processing limits: ví dụ chạy độc lập thứ hai
+## 8. JDK-Specific Processing Limits: Second Standalone Example
 
-Khi ứng dụng triển khai bằng **built-in JDK StAX provider**, có thể thêm các giới hạn parser implementation cụ thể, bổ trợ cho application counters.
+When deploying on the **built-in JDK StAX provider**, you can add parser-implementation-specific limits alongside application counters.
 
 ### 8.1. File JdkStaxLimitsDemo.java
 
@@ -772,14 +772,14 @@ public final class JdkStaxLimitsDemo {
 }
 ```
 
-### 8.2. Biên dịch, kết quả và giới hạn portability
+### 8.2. Compilation, Output, and Portability Limits
 
 ```bash
 javac --release 17 -encoding UTF-8 JdkStaxLimitsDemo.java
 java JdkStaxLimitsDemo
 ```
 
-**Đã biên dịch với `--release 17` và chạy kiểm chứng trên OpenJDK 24:**
+**Compiled with `--release 17` and verified on OpenJDK 24:**
 
 ```text
 depthRejected=true
@@ -787,15 +787,15 @@ attributesRejected=true
 normalAccepted=true
 ```
 
-Đây là **test về JDK provider** chứ không phải một quy tắc portable cho mọi `XMLInputFactory` của bên thứ ba. Các tên property bắt đầu bằng `jdk.xml.` là implementation-specific; nếu môi trường thực không chấp nhận property bắt buộc, **không bỏ qua lỗi rồi tiếp tục parse untrusted XML**. Chọn provider và cơ chế có thể bảo đảm policy, hoặc fail closed.
+This is a **test of the JDK provider**, not a portable rule for every third-party `XMLInputFactory`. Property names beginning with `jdk.xml.` are implementation-specific; if a real environment rejects a required property, **do not ignore the error and continue parsing untrusted XML**. Pick a provider and mechanism able to guarantee your policy, or fail closed.
 
-**Ứng dụng production vẫn cần app limits:** `jdk.xml.maxElementDepth` không có nghĩa bạn đã giới hạn số business records; `jdk.xml.elementAttributeLimit` không kiểm tra numeric ranges hoặc schema logic; `entityExpansionLimit` không thay thế việc tắt DTD và external entities.
+**Production applications still need app-level limits:** `jdk.xml.maxElementDepth` does not bound business record counts; `jdk.xml.elementAttributeLimit` does not validate numeric ranges or schema logic; `entityExpansionLimit` does not substitute for disabling DTDs and external entities.
 
-## 9. Kiểm thử strict DOCTYPE và provider differences
+## 9. Testing Strict DOCTYPE and Provider Differences
 
-### 9.1. DOCTYPE là một phần cú pháp XML, không chỉ external entity
+### 9.1. DOCTYPE Is XML Syntax, Not Just an External Entity
 
-Các trường hợp khác nhau:
+Distinct test cases:
 
 ```xml
 <!DOCTYPE orders>
@@ -812,291 +812,291 @@ Các trường hợp khác nhau:
 <orders>&file;</orders>
 ```
 
-Đây là **ba tài liệu XML riêng biệt** để kiểm thử; khi lưu file phải xử lý khai báo DOCTYPE/root theo đúng XML specification. Chúng có mức nguy cơ khác nhau, nhưng nếu policy của ứng dụng cấm toàn bộ DOCTYPE thì **cả ba** đều phải bị từ chối. Không chỉ test payload có external entity rồi kết luận “DOCTYPE policy pass”.
+These are **three distinct XML documents** for testing; when saving files, handle `DOCTYPE`/root declarations per the XML specification. They carry different risk levels, yet if your application policy forbids all `DOCTYPE`s, **all three** must be rejected. Never test only an external-entity payload and conclude "DOCTYPE policy passes."
 
-Với `SUPPORT_DTD=false`, có provider bỏ qua DTD mà không báo lỗi ngay. Khi có `DTD` event, event loop có thể reject, nhưng một provider có thể không phát event đó. Trong một môi trường cần **cam kết cấm tất cả DOCTYPE**, cân nhắc parser/provider có tùy chọn reject DTD được tài liệu hóa hoặc **tầng kiểm tra cú pháp XML được kiểm chứng**. Không tự khẳng định một vòng StAX event loop đã enforce strict DOCTYPE nếu test đơn giản cho thấy provider bỏ qua.
+With `SUPPORT_DTD=false`, some providers ignore the DTD without throwing right away. When a `DTD` event is emitted, the event loop can reject it, though a provider might omit that event. In environments requiring a **guarantee forbidding every `DOCTYPE`**, consider a parser/provider with a documented DTD-rejection option or a **verified XML syntax checking layer**. Never assert that a StAX event loop enforces strict `DOCTYPE` rejection if a simple test shows the provider silently skipping it.
 
-### 9.2. Provider-specific configuration phải được test khi nâng cấp
+### 9.2. Provider-Specific Configuration Must Be Tested on Upgrades
 
-`XMLInputFactory.newDefaultFactory()` chọn built-in JDK provider; `XMLInputFactory.newFactory()` dùng cơ chế service-provider discovery và có thể chọn implementation khác. Những điều có thể thay đổi:
-- Có hỗ trợ `XMLConstants.ACCESS_EXTERNAL_DTD` không.
-- Có phát `DTD` event khi DTD bị tắt không.
-- Giới hạn native `jdk.xml.*` có được hỗ trợ không.
-- Cách chia text events, coalescing, comments và whitespace.
-- Cơ chế error location/cause, exception messages.
-- Hiệu năng, buffering và memory.
-- Hành vi khi XML encoding declaration không khớp bytes.
+`XMLInputFactory.newDefaultFactory()` chooses the built-in JDK provider; `XMLInputFactory.newFactory()` uses service-provider discovery and may select another implementation. Things that can change:
+- Whether `XMLConstants.ACCESS_EXTERNAL_DTD` is supported.
+- Whether `DTD` events are emitted when DTDs are disabled.
+- Whether native `jdk.xml.*` limits are supported.
+- Text event splitting, coalescing, comments, and whitespace behavior.
+- Error `Location`/cause reporting and exception messages.
+- Performance, buffering, and memory footprint.
+- Behavior when XML encoding declarations mismatch bytes.
 
-**Không fallback âm thầm từ “secure parser” sang “insecure parser”** khi thay dependency. Dùng canary tests ở CI/CD và fail deployment nếu không thỏa chính sách.
+**Never silently fall back from a "secure parser" to an "insecure parser"** when dependencies change. Run canary tests in CI/CD and fail deployment if policies are unmet.
 
-### 9.3. Negative test phải có causal assertions
+### 9.3. Negative Tests Need Causal Assertions
 
-Từ một nhãn `overDepth=REJECTED`, ta biết input bị từ chối; nhưng có thể bị từ chối do một nguyên nhân khác trước (ví dụ sai schema). Trong production test suite, nên kiểm tra:
-- Tên lỗi do chính application sinh (`DEPTH_LIMIT`, `ELEMENT_LIMIT`…).
-- Thứ tự check và input hợp lệ ở những chiều không muốn test.
-- Với XXE, không có outbound network/file access, không chỉ exception.
-- Với byte limit, số bytes thực đã đọc không vượt quá ngân sách + 1 probe.
-- Resource cleanup sau khi từ chối, không leak file descriptor/connection.
-- Negative cases đi kèm positive controls và các test sát ngưỡng `limit`/`limit+1`.
+Seeing `overDepth=REJECTED` tells us input was rejected, yet it might have failed earlier for another reason (e.g., invalid schema). In a production test suite, check:
+- Exact application-generated error codes (`DEPTH_LIMIT`, `ELEMENT_LIMIT`, etc.).
+- Check ordering, keeping dimensions not under test valid.
+- For XXE, zero outbound network/file access, not merely an exception.
+- For byte limits, actual bytes read never exceed `budget + 1` probe byte.
+- Resource cleanup after rejection, with zero file descriptor/connection leaks.
+- Negative cases paired with positive controls and boundary tests at `limit` / `limit+1`.
 
-Ví dụ runnable là bài học tự chứa; có thể tăng mức assert chi tiết bằng JUnit 5 (dependency hiện đại), hoặc property-based/fuzz tests trên dữ liệu có giới hạn. Không chạy fuzz vô hạn trực tiếp trên production DB.
+The runnable example is self-contained; you can strengthen assertions using JUnit 5 (modern dependency) or bounded property-based/fuzz tests. Never run unbounded fuzzing directly against a production DB.
 
-## 10. Fuzz testing XML: mở rộng cẩn trọng
+## 10. Fuzz Testing XML: Expanding Carefully
 
-Fuzzing tìm các trường hợp input mà người lập trình chưa lường trước. Với StAX, nên bắt đầu bằng một **corpus nhỏ được duyệt**:
+Fuzzing uncovers input edge cases programmers did not anticipate. With StAX, start from a **small curated corpus**:
 
-1. XML hợp lệ tối thiểu `<orders/>`.
-2. XML với Unicode, emoji, dấu kết hợp, CDATA và `&amp;`.
-3. XML với comments, processing instructions, namespace aliases.
+1. Minimal valid XML `<orders/>`.
+2. XML with Unicode, emoji, combining marks, CDATA, and `&amp;`.
+3. XML with comments, processing instructions, and namespace aliases.
 4. Missing end tags, duplicate attributes, unescaped ampersands.
-5. XML quá sâu/rộng, text cực dài, nhiều namespaces/attributes.
-6. DTD chỉ khai báo, DTD internal entities, external entity file/HTTP.
-7. XML với BOM/declaration và encoding sai, byte sequence bị cắt.
-8. XML với application-schema violations: sai amount, thiếu id, sai root/depth.
+5. Overly deep/wide XML, huge text, many namespaces/attributes.
+6. Declaration-only DTD, internal-entity DTD, file/HTTP external entity.
+7. XML with BOM/declarations and mismatched encodings, truncated byte sequences.
+8. XML with application-schema violations: bad amount, missing id, wrong root/depth.
 
-Sau đó áp mutation có kiểm soát:
-- Thêm/bớt closing tag.
-- Nhân bản depth/number of elements theo budget test.
-- Thêm attributes/namespace declarations, kéo dài element names.
-- Chèn whitespace/CDATA/comments ở mọi vị trí hợp lệ.
-- Thay đổi encoding/BOM/byte lengths.
-- Thay DOI/XML entity references trong sandbox, không trỏ tới dữ liệu thật.
+Then apply controlled mutations:
+- Add or remove closing tags.
+- Multiply depth/element counts within test budgets.
+- Add attributes/namespace declarations and lengthen element names.
+- Insert whitespace/CDATA/comments at all valid positions.
+- Vary encodings/BOMs/byte lengths.
+- Mutate DOI/XML entity references inside a sandbox without pointing to real data.
 
-**Đặt upper bounds cho chính fuzzer:** giới hạn số test cases, bytes/case, thời gian chạy, heap, CPU và file/network permissions. Kẻ tấn công không phải là người duy nhất có thể gây DoS; một fuzzer không giới hạn cũng có thể làm cạn tài nguyên CI runner.
+**Bound the fuzzer itself:** cap test-case counts, bytes per case, runtime, heap, CPU, and file/network permissions. Attackers are not the only source of DoS; an unbounded fuzzer can also exhaust a CI runner.
 
-### 10.1. Differential testing
+### 10.1. Differential Testing
 
-Nếu ứng dụng dùng nhiều StAX providers, cho cùng corpus chạy qua cả `XMLInputFactory.newDefaultFactory()` và provider được triển khai, rồi so sánh **policy outcomes**:
-- XML hợp lệ đều được nhận và tạo dữ liệu business tương đương.
-- External entities đều bị chặn.
-- Limits đều được enforce hoặc provider không được phép khởi tạo.
-- DOCTYPE policy khớp yêu cầu.
-- Parser close/IO cleanup không bị ảnh hưởng.
+If an application relies on multiple StAX providers, feed the same corpus through both `XMLInputFactory.newDefaultFactory()` and the deployed provider, comparing **policy outcomes**:
+- Valid XML is accepted by both and produces equivalent business data.
+- External entities are blocked by both.
+- Limits are enforced, or the provider refuses to initialize.
+- `DOCTYPE` policy matches requirements.
+- Parser close/I/O cleanup is unaffected.
 
-**Không so sánh tuyệt đối số `CHARACTERS` events** giữa hai parser: cách chia chunks/coalescing có thể khác mà vẫn hợp lệ. So sánh semantics/sum/count và security outcomes phù hợp.
+**Do not compare exact `CHARACTERS` event counts** across two parsers: chunk splitting and coalescing can differ validly. Compare business semantics/sums/counts and security outcomes instead.
 
-## 11. Timeout và cleanup: test thường bị bỏ sót
+## 11. Timeouts and Cleanup: Commonly Overlooked Tests
 
-### 11.1. Slow input attack
+### 11.1. Slow Input Attacks
 
-Byte limit 240 MB không giúp khi client gửi 1 byte/giây và giữ 240 triệu giây. Các biện pháp bổ sung:
-- Request/read timeout.
-- Reverse proxy rate and body size limits.
-- Network idle timeout và deadline cho toàn job.
-- Connection pooling và worker concurrency quotas.
-- Hủy/đóng source khi hết thời gian.
+A 240 MB byte limit does not help if a client sends 1 byte per second and stalls for 240 million seconds. Complementary defenses:
+- Request/read timeouts.
+- Reverse proxy rate and body-size limits.
+- Network idle timeouts and overall job deadlines.
+- Connection pooling and worker concurrency quotas.
+- Canceling/closing the source on timeout.
 
-**Đừng viết một busy-loop retry quanh `XMLStreamException`**; XML malformed hoặc bị security policy chặn không tự biến thành XML hợp lệ khi gửi lại y nguyên.
+**Never write a busy-loop retry around `XMLStreamException`**; malformed XML or XML blocked by security policy does not turn valid when replayed verbatim.
 
-### 11.2. Close đúng thứ tự
+### 11.2. Closing in the Right Order
 
-`XMLStreamReader.close()` **không mặc nhiên đóng underlying `InputStream`/`Reader`**. Với cursor:
-1. Mở nguồn dưới quyền sở hữu của request/job.
-2. Tạo factory đã harden.
-3. Tạo reader từ nguồn.
-4. Duyệt events, kiểm tra limits và validation.
-5. Đóng XMLStreamReader trong `finally`.
-6. Đóng nguồn qua try-with-resources.
-7. Với JDBC `SQLXML`, còn `free()` và transaction/connection lifetime.
+`XMLStreamReader.close()` **does not implicitly close the underlying `InputStream`/`Reader`**. With the cursor API:
+1. Open the source under request/job ownership.
+2. Build the hardened factory.
+3. Create the reader from the source.
+4. Iterate events, enforcing limits and validation.
+5. Close `XMLStreamReader` in `finally`.
+6. Close the source via try-with-resources.
+7. For JDBC `SQLXML`, also handle `free()` and transaction/connection lifetimes.
 
-Chương trình ở mục 7 đặt `BoundedInputStream` trong try-with-resources và `xml.close()` trong finally. Nếu parse ném lỗi, nguồn vẫn được đóng. Nếu ứng dụng dùng `XMLEventReader`, contract đóng nguồn cũng cần được quản lý riêng.
+The program in Section 7 places `BoundedInputStream` in try-with-resources and `xml.close()` in `finally`. If parsing throws, the source is still closed. If the application uses `XMLEventReader`, manage source closing separately as well.
 
-### 11.3. Lỗi khi dọn tài nguyên
+### 11.3. Cleanup Failures
 
-Một parser có thể ném `XMLStreamException` rồi underlying stream close cũng ném `IOException`. Trong code production, nên bảo toàn lỗi gốc và thêm lỗi cleanup vào suppressed exceptions khi phù hợp, thay vì biến lỗi hết quota thành “close failed” khó chẩn đoán. Try-with-resources giúp quản lý suppressed errors cho resource triển khai `AutoCloseable` như InputStream.
+A parser may throw `XMLStreamException` and then closing the underlying stream may throw `IOException`. In production code, preserve the original failure and attach cleanup errors as suppressed exceptions where appropriate, rather than turning an over-quota error into an obscure "close failed." Try-with-resources handles suppressed errors automatically for `AutoCloseable` resources like `InputStream`.
 
-**Không trả về partial record set như dữ liệu thành công** khi XML bị từ chối giữa chừng. Nếu đã gọi downstream side effects, cần transaction/compensation/idempotency có chủ đích.
+**Never return a partial record set as a successful result** when XML is rejected mid-stream. If downstream side effects occurred, apply explicit transaction/compensation/idempotency policies.
 
-## 12. Cấu hình limits ở hạ tầng khác
+## 12. Configuring Limits in Other Infrastructure Layers
 
 ### 12.1. HTTP
 
-Kiểm soát body size tại reverse proxy/server và tại ứng dụng, bao gồm chunked requests. Nếu request được giải nén tự động, phải đảm bảo budget áp dụng trên **decoded XML stream**, không chỉ compressed bytes. Với request multipart, limits cho từng part và tổng request cần được định nghĩa riêng.
+Enforce body limits at the reverse proxy/server and application layers, including chunked requests. If requests are auto-decompressed, ensure budgets apply to the **decoded XML stream**, not merely compressed bytes. For multipart requests, define separate limits per part and for the total request.
 
-`Content-Length` giúp reject nhanh nhưng **không thay cho bounded read**. Một nguồn có thể không có Content-Length hoặc khai không chính xác; có thể có middleware đã decode/transform input trước khi parser xử lý.
+`Content-Length` enables fast rejection yet **does not replace bounded reads**. A source may omit `Content-Length` or misreport it; middleware may also decode or transform input before the parser sees it.
 
-### 12.2. File và ZIP
+### 12.2. Files and ZIP
 
-`Files.size(path)` chỉ đo kích thước file tại một thời điểm, không phản ánh data qua symlink/TOCTOU/race hoặc giải nén. Với file upload:
-- Validate storage path, tránh path traversal.
-- Không follow arbitrary symlink nếu policy không cho.
-- Giới hạn bytes **khi đọc**, không chỉ pre-check size.
-- Với `ZipInputStream`/`GZIPInputStream`, giới hạn **dữ liệu đã giải nén**.
-- Đặt giới hạn số entries/nesting và compression ratio trước khi xử lý từng XML file.
-- Không mở URL trong XML do path/namespace giả chỉ định.
+`Files.size(path)` checks file size at one instant and does not reflect symlinks/TOCTOU races or decompression. For file uploads:
+- Validate storage paths to prevent path traversal.
+- Do not follow arbitrary symlinks if forbidden by policy.
+- Cap bytes **while reading**, not just via pre-checks.
+- For `ZipInputStream`/`GZIPInputStream`, cap **decompressed data**.
+- Cap entry counts, nesting, and compression ratios before processing each XML file.
+- Never open URLs inside XML referenced by fake paths or namespaces.
 
 ### 12.3. Database/JDBC
 
-Khi đọc XML từ SQLXML:
-- Kiểm tra `ResultSet.getSQLXML` trả SQL NULL hay không.
-- Gọi **một** getter như `getBinaryStream` hoặc `getCharacterStream` trên mỗi SQLXML instance.
-- Với `getBinaryStream`, có thể đặt byte counter; chú ý XML encoding và driver buffering.
-- Với `getCharacterStream`, cần **character counter**/byte budget ở tầng DB/driver vì ký tự đã được decode; không thể suy số bytes network từ Reader.
-- Giữ ResultSet, SQLXML, transaction hợp lệ đến lúc parse xong; đóng stream, gọi `SQLXML.free()` và đóng statement/connection.
-- Không coi JDBC SQLXML + StAX luôn streaming qua network; driver có thể buffer.
-- Đặt DB query timeout, connection pool limits và overall processing deadline.
+When reading XML from `SQLXML`:
+- Check whether `ResultSet.getSQLXML` returned SQL `NULL`.
+- Call **one** getter such as `getBinaryStream` or `getCharacterStream` per `SQLXML` instance.
+- With `getBinaryStream`, you can wrap with a byte counter; mind XML encoding and driver buffering.
+- With `getCharacterStream`, enforce a **character counter**/DB-driver byte budget because characters are already decoded; you cannot infer network bytes from a `Reader`.
+- Keep `ResultSet`, `SQLXML`, and transactions valid until parsing finishes; close streams, call `SQLXML.free()`, and close statements/connections.
+- Do not assume JDBC `SQLXML` + StAX always streams over the network; drivers may buffer.
+- Set DB query timeouts, connection pool limits, and overall processing deadlines.
 
-Các ví dụ mục 7/8 **không yêu cầu DB**; các điều kiện JDBC trên cần kiểm chứng riêng với driver thực tế.
+The examples in Sections 7 and 8 **require no DB**; the JDBC constraints above must be verified against your actual driver.
 
-## 13. Không để “bảo mật parser” bị phá ở bước khác
+## 13. Do Not Let "Parser Security" Be Bypassed Downstream
 
 ### 13.1. DOM/XPath
 
-Nếu hệ thống cần XPath:
-- Parse bằng `DocumentBuilderFactory` được harden, không bật external entities/DTD.
-- Không dùng `XPath.evaluate(InputSource, ...)` của provider mà không kiểm soát parser nội bộ.
-- Xác minh XSD/namespace handling nếu được dùng.
-- Với untrusted XPath expressions, bảo vệ khỏi XPath injection và expensive queries.
+If the system needs XPath:
+- Parse with a hardened `DocumentBuilderFactory` disabling external entities and DTDs.
+- Never call `XPath.evaluate(InputSource, ...)` on a provider without controlling its internal parser.
+- Verify XSD/namespace handling if used.
+- For untrusted XPath expressions, defend against XPath injection and expensive queries.
 
 ### 13.2. XSLT
 
-Một XML document không có DTD vẫn có thể tham gia transformer dùng XSLT với `xsl:import`/`xsl:include`/`document()`. Cần cấu hình `TransformerFactory` riêng:
+An XML document without any DTD can still enter a transformer running XSLT with `xsl:import`/`xsl:include`/`document()`. Configure `TransformerFactory` separately:
 - `XMLConstants.ACCESS_EXTERNAL_DTD=""`.
 - `XMLConstants.ACCESS_EXTERNAL_STYLESHEET=""`.
-- `FEATURE_SECURE_PROCESSING` nơi factory hỗ trợ.
-- Chỉ cho stylesheet do ứng dụng tin cậy hoặc đã được allowlist.
-- Không nhận URL stylesheet tự do từ input nếu ứng dụng có network/file access.
+- `FEATURE_SECURE_PROCESSING` where supported by the factory.
+- Allow only application-trusted or allowlisted stylesheets.
+- Never accept arbitrary stylesheet URLs from input if the app has network/file access.
 
-### 13.3. XSD validation
+### 13.3. XSD Validation
 
-`SchemaFactory`/`Validator` có thể tải external `schemaLocation`, `xs:include` hoặc `xs:import`. Dùng `ACCESS_EXTERNAL_SCHEMA=""`/`ACCESS_EXTERNAL_DTD=""`, trusted schema sources và giới hạn tài nguyên. StAX parser hardening **không tự động áp dụng** lên XML Schema validation pipeline khác.
+`SchemaFactory`/`Validator` can fetch external `schemaLocation`, `xs:include`, or `xs:import`. Set `ACCESS_EXTERNAL_SCHEMA=""`/`ACCESS_EXTERNAL_DTD=""`, use trusted schema sources, and enforce resource limits. StAX parser hardening **does not automatically carry over** to another XML Schema validation pipeline.
 
-### 13.4. JAXB/deserialization
+### 13.4. JAXB/Deserialization
 
-Nếu có Jakarta XML Binding hoặc framework XML data binding (dependency tách biệt khỏi JDK hiện đại), ưu tiên đưa một `XMLStreamReader`/`XMLEventReader` đã harden vào unmarshaller API phù hợp, thay vì đưa raw InputStream cho framework tự tạo parser mà security settings không được kiểm soát. Kiểm tra framework/provider thực tế và giới hạn số records/object graph.
+When using Jakarta XML Binding or an XML data-binding framework (a separate dependency from modern JDKs), pass a hardened `XMLStreamReader`/`XMLEventReader` into the appropriate unmarshaller API rather than handing a raw `InputStream` to a framework that creates parsers with uncontrolled security settings. Test the real framework/provider and bound record/object-graph counts.
 
-## 14. Logging và observability cho XML bị từ chối
+## 14. Logging and Observability for Rejected XML
 
-Một error handler tốt cần hữu ích nhưng không rò dữ liệu. Nên log:
-- **Error category** đã chuẩn hóa: `BYTE_LIMIT`, `DEPTH_LIMIT`, `ATTRIBUTE_LIMIT`, `MALFORMED_XML`, `DTD_BLOCKED`…
-- Operation ID / correlation ID theo policy.
-- Kích thước input đã đọc (capped), số elements/depth/text units tới lúc lỗi.
-- Parser/JDK/provider version khi cần hỗ trợ điều tra.
-- Line/column từ `XMLStreamException.getLocation()` nếu có, chỉ như **best effort**.
-- Thời gian xử lý, tỉ lệ rejected/accepted, số timed-out requests.
+A good error handler is informative without leaking data. Log:
+- Standardized **error category**: `BYTE_LIMIT`, `DEPTH_LIMIT`, `ATTRIBUTE_LIMIT`, `MALFORMED_XML`, `DTD_BLOCKED`, etc.
+- Operation ID / correlation ID per policy.
+- Capped input bytes read, elements/depth/text units up to failure.
+- Parser/JDK/provider version when helpful for investigation.
+- Line/column from `XMLStreamException.getLocation()` if available, strictly as **best effort**.
+- Processing duration, rejected/accepted ratios, and timed-out request counts.
 
-**Không log:**
-- Toàn bộ raw XML chứa PII, credentials hoặc data nhạy cảm.
-- Giá trị entity expansion, file contents hoặc URL có secrets.
-- File system path/network access từ payload nếu logs có thể tới môi trường không tin cậy.
-- XML stack trace/exception message chưa scrub nếu driver/parser có thể phản ánh dữ liệu input.
-- Một metrics label độc nhất cho mỗi XML filename/ID, gây cardinality bùng nổ.
+**Never log:**
+- Full raw XML containing PII, credentials, or sensitive data.
+- Entity expansion values, file contents, or URLs containing secrets.
+- Filesystem paths/network addresses from payloads if logs reach untrusted environments.
+- Unscrubbed XML stack traces/exception messages if the driver/parser echoes input data.
+- Unique metric labels per XML filename/ID, causing cardinality explosion.
 
-Phân biệt lỗi người dùng (XML không hợp lệ, vượt quota) với lỗi cấu hình server (parser không hỗ trợ security property), lỗi hạ tầng (I/O timeout) và lỗi lập trình. **Không fallback sang parser yếu hơn** nếu configuration fail.
+Distinguish user errors (invalid XML, quota exceeded) from server configuration errors (parser missing security property), infrastructure errors (I/O timeout), and programming bugs. **Never fall back to a weaker parser** if configuration fails.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Chỉ check `Content-Length` | Chunked request hoặc header sai có thể bypass. | Bounded read thực sự và proxy/app limits. |
-| Dùng `available()` làm tổng byte count | Available không phải kích cỡ stream. | Counter trong `read()`/`read(byte[])`. |
-| Cắt InputStream bằng `limit` nhưng không báo lỗi | Silent truncation, partial semantics. | Reject khi có byte thứ max+1. |
-| Chỉ giới hạn bytes | XML nhỏ có XXE hoặc cấu trúc sâu/nhiều nodes. | Kết hợp parser hardening + event counters. |
-| Chỉ đặt `SUPPORT_DTD=false` | External resource policy chưa được xác thực đầy đủ. | Tắt external entities, ACCESS_EXTERNAL_DTD, deny resolver và tests. |
-| Tin StAX luôn reject mọi DOCTYPE | Có provider bỏ qua DTD mà không throw. | Test strict DOCTYPE riêng; dùng cơ chế reject đúng provider. |
-| Chỉ bắt exception từ malicious XML để kết luận không XXE | Parser có thể đã truy cập resource trước khi throw. | Instrument file/network canaries và deny resolver. |
-| Bật lại DTD khi XML test bị reject | Mở lại nguy cơ entity expansion/XXE. | Sửa nguồn và policy thay vì tắt bảo mật. |
-| `getElementText()` trên field vô hạn | Materialize String cực lớn. | CHARACTERS chunks + per-field budget. |
-| Lưu `List<XMLEvent>` toàn bộ tài liệu | Heap tăng dù dùng parser streaming. | Bounded state/consumer, không giữ toàn bộ events. |
-| `IS_COALESCING=true` rồi cho rằng text được chia nhỏ | Parser có thể coalesce thành chunks lớn. | Limit/measure text và kiểm soát buffering. |
-| Đếm `String.length()` như số bytes UTF-8 | Sai Unicode semantics. | Phân biệt byte/char/codepoints. |
-| Không check QName/namespace | Parser nhận tên tương tự ở namespace khác. | Validate namespace URI + local name. |
-| Retry cùng XML malformed/XXE | Không sửa nguyên nhân, thêm tải. | Fail fast và báo loại lỗi hợp lý. |
-| Tiếp tục ghi DB sau parse đã fail | Partial/invalid data có thể được commit. | Transaction/rollback và idempotency. |
-| Đóng parser nhưng không đóng InputStream | Leaks file/network/DB resources. | Close cả parser và source. |
-| Chỉ test một JVM/provider | Thay provider có thể đổi security behavior. | Regression tests theo JDK/driver/provider. |
-| Dùng mặc định `jdk.xml.*` như bảo đảm | Defaults/implementation có thể thay đổi. | Đặt limits rõ theo provider, test thật. |
-| Mẫu XML test trỏ tới file thật có secrets | Rủi ro không cần thiết. | Chỉ dùng canary sandbox/tên file giả không có dữ liệu. |
+| Checking only `Content-Length` | Chunked requests or forged headers bypass | Real bounded reads plus proxy/app limits |
+| Using `available()` as total byte count | `available()` is not stream size | Counter in `read()`/`read(byte[])` |
+| Capping `InputStream` at `limit` without failing | Silent truncation, partial semantics | Reject upon reading byte `max + 1` |
+| Limiting only bytes | Small XML can trigger XXE or deep/many nodes | Combine parser hardening + event counters |
+| Setting only `SUPPORT_DTD=false` | External resource policy not fully enforced | Disable external entities, `ACCESS_EXTERNAL_DTD`, deny resolver, and test |
+| Believing StAX always rejects every `DOCTYPE` | Some providers skip DTDs silently | Test strict `DOCTYPE` separately; use provider-guaranteed rejection |
+| Catching exception on malicious XML and concluding no XXE | Parser may have accessed resources before throwing | Instrument file/network canaries and denying resolver |
+| Re-enabling DTD when a test XML fails | Reopens entity expansion/XXE risks | Fix the source and policy rather than disabling security |
+| `getElementText()` on unbounded fields | Materializes massive `String` | `CHARACTERS` chunks + per-field budget |
+| Storing `List<XMLEvent>` of entire document | Heap grows despite streaming parser | Bounded state/consumer, never keep all events |
+| `IS_COALESCING=true` assuming text stays small | Parser may coalesce into large chunks | Cap/measure text and control buffering |
+| Counting `String.length()` as UTF-8 bytes | Wrong Unicode semantics | Distinguish bytes/chars/code points |
+| Ignoring `QName`/namespaces | Accepts lookalike names in wrong namespace | Validate namespace URI + local name |
+| Retrying same malformed/XXE XML | Fails identically and wastes load | Fail fast and report proper error category |
+| Continuing DB writes after parse failure | Partial/invalid data may be committed | Transactions/rollback and idempotency |
+| Closing parser without closing `InputStream` | Leaks file/network/DB resources | Close both parser and source |
+| Testing only one JVM/provider | Swapping providers changes security behavior | Regression tests per JDK/driver/provider |
+| Relying on `jdk.xml.*` defaults as guarantees | Defaults/implementations can change | Set explicit limits per provider and test |
+| Test XML pointing to real secret files | Unnecessary risk | Use sandbox canaries or nonexistent mock filenames |
 
-## 16. Checklist triển khai trước production
+## 16. Pre-Production Deployment Checklist
 
-1. Xác định **trust boundary** và quyền truy cập XML source; không mở path/URL tùy ý.
-2. Đặt body limits ở proxy, app và giải nén; kiểm tra **actual bytes** khi đọc.
-3. Dùng `XMLInputFactory.newDefaultFactory()` hoặc provider đã audit; cấu hình trước khi tạo parser.
-4. Tắt DTD và external entities; đặt `ACCESS_EXTERNAL_DTD=""`, resolver deny; fail closed nếu không được hỗ trợ.
-5. Nếu cấm mọi DOCTYPE, test riêng empty/simple DOCTYPE và enforce theo provider, đừng chỉ tin `SUPPORT_DTD=false`.
-6. Đặt JDK/provider-specific limits dương phù hợp (depth, attributes, names, entities) khi triển khai có hỗ trợ.
-7. Trong event loop, giới hạn depth, elements, records, attributes và text units; validate namespace/root/domain schema.
-8. Dùng `getElementText()` chỉ cho text-only bounded fields; tránh gom XML/records/events không giới hạn.
-9. Giữ nguồn và parser trong cùng ownership scope; close parser và input trên mọi đường lỗi.
-10. Đặt deadline/read timeout, concurrency cap, connection pool quota và bounded queues.
-11. Có positive controls cho XML hợp lệ/Unicode và negative tests cho bytes/depth/attrs/text/DTD/malformed.
-12. Với XXE, kiểm tra **không có file/network side effects**, không chỉ exception.
-13. Kiểm thử cả `limit` và `limit+1`; đọc rõ error category, không bỏ qua lỗi.
-14. Kiểm thử parser khi thay JDK/provider/JDBC driver/schema validator/transformer.
-15. Quan sát error categories/latency/CPU/memory/GC, không log payload XML nhạy cảm.
-16. Nếu có database writes, rollback/compensation và retry idempotent theo business policy.
-17. Đặt các giới hạn phù hợp loại XML hợp lệ của ứng dụng; không dùng nguyên ngân sách cực nhỏ trong demo.
-18. Sử dụng Java 17+ cùng API `java.xml` hiện hành, không hướng dẫn cấu hình parser legacy.
+1. Define the **trust boundary** and XML source access rights; never open arbitrary paths/URLs.
+2. Set body limits at proxy, app, and decompression layers; measure **actual bytes** while reading.
+3. Use `XMLInputFactory.newDefaultFactory()` or an audited provider; configure before creating parsers.
+4. Disable DTDs and external entities; set `ACCESS_EXTERNAL_DTD=""` and a denying resolver; fail closed if unsupported.
+5. If forbidding all `DOCTYPE`s, test empty/simple `DOCTYPE`s separately and enforce per provider rather than trusting `SUPPORT_DTD=false` alone.
+6. Set appropriate positive JDK/provider-specific limits (depth, attributes, names, entities) where supported.
+7. Inside the event loop, cap depth, elements, records, attributes, and text units; validate namespace/root/domain schema.
+8. Use `getElementText()` only for bounded text-only fields; avoid unbounded accumulation of XML/records/events.
+9. Keep source and parser in the same ownership scope; close both on every error path.
+10. Configure deadlines/read timeouts, concurrency caps, connection pool quotas, and bounded queues.
+11. Include positive controls for valid/Unicode XML and negative tests for bytes/depth/attrs/text/DTD/malformed inputs.
+12. For XXE, verify **zero file/network side effects**, not merely an exception.
+13. Test both `limit` and `limit+1`; verify clear error categories rather than swallowing errors.
+14. Re-test parsers whenever upgrading JDK, provider, JDBC driver, schema validator, or transformer.
+15. Monitor error categories, latency, CPU, memory, and GC without logging sensitive XML payloads.
+16. For database writes, implement rollback/compensation and idempotent retries per business policy.
+17. Tune limits to realistic valid application XML rather than keeping tiny demo budgets.
+18. Target Java 17+ with current `java.xml` APIs rather than legacy parser configurations.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1. Vì sao streaming StAX chưa đủ chống XML DoS?**
+**Q1. Why is StAX streaming alone insufficient against XML DoS?**
 
-Vì XML vẫn có thể quá lớn, quá sâu, rất nhiều attributes/nodes/text; parser, nguồn, downstream và application state đều có thể tiêu thụ tài nguyên. Cần giới hạn nhiều tầng.
+Because XML can still be too large, too deep, or packed with attributes/nodes/text; the parser, source, downstream, and application state can all exhaust resources. Multi-layer limits are required.
 
-**Câu 2. `Content-Length` có đủ để bảo vệ max bytes không?**
+**Q2. Is `Content-Length` enough to enforce max bytes?**
 
-Không. Header có thể vắng mặt/sai, HTTP chunked hoặc source được giải nén. Phải enforce byte budget ngay trên stream thực được parse.
+No. The header may be missing/forged, requests may be chunked, or sources may be decompressed. Enforce byte budgets directly on the actual parsed stream.
 
-**Câu 3. `XMLInputFactory.SUPPORT_DTD=false` có chứng minh mọi DOCTYPE bị reject không?**
+**Q3. Does `XMLInputFactory.SUPPORT_DTD=false` prove every `DOCTYPE` is rejected?**
 
-Không. Có provider bỏ qua DTD mà vẫn tiếp tục. Cần test/enforce strict DOCTYPE policy riêng nếu yêu cầu cấm mọi khai báo.
+No. Some providers skip DTDs and keep parsing. Test and enforce a separate strict `DOCTYPE` policy if all declarations must be forbidden.
 
-**Câu 4. Giới hạn `jdk.xml.maxElementDepth` có portable trên mọi StAX implementation không?**
+**Q4. Is `jdk.xml.maxElementDepth` portable across all StAX implementations?**
 
-Không. Đây là JDK-specific property; một provider bên thứ ba có thể không hỗ trợ. Phải kiểm tra và fail closed khi cần.
+No. It is a JDK-specific property; third-party providers may not support it. Check and fail closed when needed.
 
-**Câu 5. Vì sao cần giới hạn attributes riêng?**
+**Q5. Why cap attributes separately?**
 
-Một element đơn lẻ có thể có rất nhiều attributes dù số element/depth nhỏ. Parser và domain logic vẫn tiêu thụ CPU/memory.
+A single element can carry thousands of attributes even when element count and depth are small. Both parser and domain logic still spend CPU and memory.
 
-**Câu 6. Vì sao `getElementText()` nguy hiểm với field không giới hạn?**
+**Q6. Why is `getElementText()` dangerous on unbounded fields?**
 
-Vì method tích lũy nội dung text thành `String`, có thể gây pressure/OutOfMemoryError. Xử lý CHARACTERS events theo chunks và giới hạn tổng/per-field.
+Because it accumulates text content into a `String`, risking heap pressure or `OutOfMemoryError`. Process `CHARACTERS` events in chunks with total and per-field limits.
 
-**Câu 7. `getTextLength()` đo bytes UTF-8 hay Java char?**
+**Q7. Does `getTextLength()` measure UTF-8 bytes or Java `char`s?**
 
-Java `char` units của text event, không phải bytes UTF-8 hoặc số codepoints; emoji ngoài BMP thường là hai UTF-16 units.
+Java `char` units of the text event, not UTF-8 bytes or code points; non-BMP emoji normally take two UTF-16 units.
 
-**Câu 8. Trong negative tests, chỉ nhìn exception có đủ chứng minh XXE không truy cập network không?**
+**Q8. In negative tests, is observing an exception enough to prove XXE made no network access?**
 
-Không. Có thể đã có side effect trước khi exception; cần instrument resolver/file/network sandbox và deny external resource access.
+No. Side effects could happen before the exception; instrument resolver/file/network sandboxes and deny external resource access.
 
-**Câu 9. Vì sao cần positive XML test?**
+**Q9. Why is a positive XML test required?**
 
-Để chắc parser nhận được XML hợp lệ; nếu mọi input đều thất bại do config lỗi, negative tests sẽ pass giả.
+To prove the parser accepts valid XML; if every input fails due to broken configuration, negative tests would pass falsely.
 
-**Câu 10. Bộ đếm byte phải xử lý gì ngoài `read()` đơn byte?**
+**Q10. What must a byte counter handle besides single-byte `read()`?**
 
-Cả `read(byte[],off,len)`, và không cho `skip/reset` bypass chính sách; dừng khi phát hiện vượt limit chứ không truncate âm thầm.
+`read(byte[],off,len)` as well, while blocking `skip`/`reset` bypasses; fail on overrun instead of silently truncating.
 
-**Câu 11. Có thể coi SQLXML trong DB là sanitized XML không?**
+**Q11. Can `SQLXML` in a DB be assumed sanitized?**
 
-Không. Giá trị có thể bắt nguồn từ nguồn không tin cậy và driver không chịu trách nhiệm XML parser security phía ứng dụng.
+No. Values can come from untrusted origins, and the driver is not responsible for application-side XML parser security.
 
-**Câu 12. Nếu XML vượt limit giữa quá trình ghi DB thì sao?**
+**Q12. What if XML exceeds a limit mid-way through DB writes?**
 
-Không trả về kết quả “thành công một phần” trừ khi contract cho phép. Cần rollback/compensation và idempotency policy.
+Never return "partial success" unless the contract explicitly allows it. Use rollback/compensation and idempotency policies.
 
-**Câu 13. Tại sao giới hạn bytes cần tính cả sau giải nén?**
+**Q13. Why must byte limits also apply after decompression?**
 
-Một payload nén nhỏ có thể phình thành XML rất lớn khi parse. Chỉ giới hạn kích thước compressed bytes không ngăn decompression bombs.
+A tiny compressed payload can expand into enormous XML during parsing. Capping only compressed bytes fails against decompression bombs.
 
-**Câu 14. Kiểm thử chỉ trên JDK 24 có bảo đảm mọi Java 17 runtime behavior giống nhau không?**
+**Q14. Does testing only on JDK 24 guarantee identical Java 17 runtime behavior?**
 
-Không. Ngôn ngữ/API Java 17 cho phép code biên dịch, nhưng JAXP provider/runtime version ảnh hưởng lỗi và security behavior. Chạy compatibility tests trên JDK mục tiêu thật.
+No. Java 17 language/APIs ensure compilation, yet JAXP provider/runtime versions affect errors and security behavior. Run compatibility tests on the real target JDK.
 
-## 18. Tham khảo chính thức và khuyến nghị bảo mật
+## 18. Official References and Security Guidance
 
-- [Java SE 17 — XMLInputFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): cấu hình properties và tạo cursor/event reader.
-- [Java SE 17 — XMLStreamReader](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `next`, event types, `getAttributeCount`, `getTextLength` và vòng đời parser.
-- [Java SE 17 — XMLEventReader](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): iterator model và đóng reader.
+- [Java SE 17 — XMLInputFactory](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): property configuration and creating cursor/event readers.
+- [Java SE 17 — XMLStreamReader](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `next`, event types, `getAttributeCount`, `getTextLength`, and parser lifecycle.
+- [Java SE 17 — XMLEventReader](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): iterator model and closing readers.
 - [Java SE 17 — XMLStreamConstants](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): `DTD`, `ENTITY_REFERENCE`, `START_ELEMENT`, `CHARACTERS`.
 - [Java SE 17 — XMLConstants](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/XMLConstants.html): external-access property.
-- [Java SE 17 — FilterInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/FilterInputStream.html): cách wrap InputStream/override methods.
-- [Java SE 17 — BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html): xử lý số thập phân chính xác.
-- [Oracle — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): JDK-specific processing limits, `jdk.xml.maxElementDepth`, `jdk.xml.elementAttributeLimit`, entity limits, factory scoping và StAX.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): chống XXE trên StAX/DOM/SAX/Transformer, cảnh báo `SUPPORT_DTD=false` có thể không reject toàn bộ DOCTYPE.
-- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): các chiến lược hạn chế tài nguyên và DoS.
-- [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): đối chiếu API đang được hỗ trợ trên JDK hiện đại.
+- [Java SE 17 — FilterInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/FilterInputStream.html): wrapping `InputStream` and overriding methods.
+- [Java SE 17 — BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html): exact decimal arithmetic.
+- [Oracle — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): JDK-specific processing limits, `jdk.xml.maxElementDepth`, `jdk.xml.elementAttributeLimit`, entity limits, factory scoping, and StAX.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): preventing XXE across StAX/DOM/SAX/Transformer; warning that `SUPPORT_DTD=false` may not reject all `DOCTYPE`s.
+- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): resource-limiting and DoS mitigation strategies.
+- [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): reference for supported APIs on modern JDKs.

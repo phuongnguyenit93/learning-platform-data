@@ -1,28 +1,28 @@
-# Viết mapper dựa trên component và constructor thay vì sửa field final
+# Writing a Component- and Constructor-Based Mapper Instead of Mutating Final Fields
 
-Record được thiết kế để biểu diễn dữ liệu bất biến theo cấu trúc đã khai báo. Mỗi component có một field `private final`, một accessor và một tham số tương ứng trong canonical constructor. Khi cần ánh xạ dữ liệu từ `Map`, cấu hình, kết quả truy vấn hoặc một nguồn khác vào record, cách phù hợp là **đọc metadata component rồi tạo một instance mới qua canonical constructor**.
+Records are designed to represent immutable data according to a declared structure. Each component has a `private final` field, an accessor, and a corresponding parameter in the canonical constructor. When mapping data from a `Map`, configuration, query results, or another source into a record, the proper approach is to **read component metadata and then create a new instance via the canonical constructor**.
 
-Java Reflection cung cấp đủ API chuẩn để thực hiện công việc này:
+Java Reflection provides all the standard APIs to perform this task:
 
-- `Class.getRecordComponents()` lấy tên, kiểu và accessor của từng component theo thứ tự khai báo.
-- `RecordComponent.getAccessor()` và `Method.invoke()` đọc giá trị từ một record hiện có.
-- `RecordComponent.getType()` cung cấp kiểu runtime cần để tìm constructor.
-- `Class.getDeclaredConstructor(...)` tìm canonical constructor theo đúng thứ tự component.
-- `Constructor.newInstance(...)` tạo record mới từ các giá trị đã ánh xạ.
+- `Class.getRecordComponents()` retrieves the name, type, and accessor of each component in declaration order.
+- `RecordComponent.getAccessor()` and `Method.invoke()` read values from an existing record.
+- `RecordComponent.getType()` provides the runtime type needed to locate the constructor.
+- `Class.getDeclaredConstructor(...)` locates the canonical constructor matching the exact component order.
+- `Constructor.newInstance(...)` creates a new record from the mapped values.
 
-Bài học thuộc chương **Metadata record** của module **JAVA_VERSION_JAVA16**. Record và các API trên được chuẩn hóa từ Java 16, vẫn là cách làm ổn định trong Java hiện đại. Ví dụ tập trung vào mapper tổng quát, quy tắc kiểm tra dữ liệu và cách tạo bản sao record khi cần thay đổi giá trị.
+This lesson belongs to the **Record Metadata** chapter of the **JAVA_VERSION_JAVA16** module. Records and the APIs above were standardized in Java 16 and remain the stable approach in modern Java. Examples focus on a general-purpose mapper, data validation rules, and how to create a record copy when a value needs to change.
 
-## 1. Vì sao mapper không nên sửa field của record?
+## 1. Why Shouldn't a Mapper Mutate Record Fields?
 
-Xét record:
+Consider the record:
 
 ```java
 record Product(String sku, int quantity) {}
 ```
 
-Các field thành phần của record là `private final`. Giá trị được thiết lập khi constructor chạy; record không cung cấp setter để thay đổi component sau khi tạo đối tượng.
+Record component fields are `private final`. Values are set when the constructor runs; records provide no setters to mutate components after object creation.
 
-Vì vậy, cách làm như sau không phải một chiến lược cập nhật record hợp lệ:
+Therefore, an approach like the following is not a valid record-updating strategy:
 
 ```java
 Field field = Product.class.getDeclaredField("quantity");
@@ -30,46 +30,46 @@ field.setAccessible(true);
 field.set(product, 10);
 ```
 
-Java không cho phép dùng Reflection để bật quyền ghi vào final field của record. `Field.set(...)` sẽ không ghi được field đó và có thể ném `IllegalAccessException`, kể cả khi đã gọi `setAccessible(true)`. `setAccessible` không biến record thành đối tượng có thể sửa field.
+Java does not permit using Reflection to enable write access to final fields of a record. `Field.set(...)` will fail to write to that field and may throw `IllegalAccessException`, even when `setAccessible(true)` has been called. `setAccessible` does not turn a record into a field-mutable object.
 
-Một mapper nên tạo **instance mới** với các giá trị đích:
+A mapper should create a **new instance** with the target values:
 
 ```java
 Product updated = new Product(product.sku(), 10);
 ```
 
-Đây là cách phù hợp với mô hình dữ liệu của record. Nếu record có compact hoặc normal canonical constructor chứa kiểm tra hợp lệ, logic đó vẫn chạy khi tạo instance mới.
+This aligns with the record data model. If the record has a compact or normal canonical constructor containing validation checks, that logic still runs when creating the new instance.
 
-## 2. Metadata nào giúp mapper làm việc tổng quát?
+## 2. Which Metadata Enables a General-Purpose Mapper?
 
-Với:
+With:
 
 ```java
 record Product(String sku, int quantity, java.math.BigDecimal price) {}
 ```
 
-`Product.class.getRecordComponents()` trả về các component theo đúng thứ tự record header:
+`Product.class.getRecordComponents()` returns the components in exact record header order:
 
-| Vị trí | Tên | `getType()` |
+| Position | Name | `getType()` |
 | ---: | --- | --- |
 | 0 | `sku` | `String.class` |
 | 1 | `quantity` | `int.class` |
 | 2 | `price` | `BigDecimal.class` |
 
-Mỗi `RecordComponent` cung cấp những thông tin mapper cần:
+Each `RecordComponent` provides the information a mapper needs:
 
-| API | Vai trò trong mapper |
+| API | Role in the mapper |
 | --- | --- |
-| `getName()` | Tìm giá trị nguồn theo tên component |
-| `getType()` | Kiểm tra kiểu giá trị và dựng chữ ký constructor |
-| `getGenericType()` | Đọc kiểu khai báo nếu cần xử lý generic |
-| `getAccessor()` | Lấy method đọc giá trị từ instance hiện có |
+| `getName()` | Looks up the source value by component name |
+| `getType()` | Checks value type and builds the constructor signature |
+| `getGenericType()` | Reads declared type if generic handling is needed |
+| `getAccessor()` | Obtains the method to read values from an existing instance |
 
-Điểm quan trọng là mapper dùng **tên component để tìm dữ liệu**, nhưng dùng **thứ tự component để dựng mảng tham số constructor**. Thứ tự các entry trong `Map` không ảnh hưởng đến kết quả.
+The key point is that the mapper uses **component names to look up data**, yet uses **component order to build the constructor parameter array**. Entry order in a `Map` does not affect the result.
 
-## 3. Luồng ánh xạ từ Map sang record
+## 3. Mapping Flow from a Map to a Record
 
-Giả sử nguồn dữ liệu là:
+Suppose the data source is:
 
 ```java
 Map<String, Object> values = new HashMap<>();
@@ -78,28 +78,28 @@ values.put("sku", "BK-100");
 values.put("quantity", 3);
 ```
 
-Mapper thực hiện các bước:
+The mapper performs these steps:
 
-1. Xác nhận kiểu đích là record bằng `Class.isRecord()`.
-2. Lấy danh sách component bằng `getRecordComponents()`.
-3. Duyệt component theo thứ tự khai báo, lấy giá trị từ map bằng `component.getName()`.
-4. Kiểm tra giá trị có phù hợp với kiểu component không.
-5. Tạo `Class<?>[]` từ `component.getType()` theo đúng thứ tự.
-6. Tìm canonical constructor bằng `getDeclaredConstructor(parameterTypes)`.
-7. Gọi `newInstance(arguments)` để tạo record mới.
+1. Confirm the target type is a record using `Class.isRecord()`.
+2. Retrieve the component list using `getRecordComponents()`.
+3. Iterate through components in declaration order, retrieving values from the map via `component.getName()`.
+4. Verify each value is compatible with the component type.
+5. Build `Class<?>[]` from `component.getType()` in the exact order.
+6. Locate the canonical constructor using `getDeclaredConstructor(parameterTypes)`.
+7. Invoke `newInstance(arguments)` to create the new record.
 
-Ví dụ, mặc dù map được thêm theo thứ tự `price`, `sku`, `quantity`, mảng đối số vẫn phải được dựng theo thứ tự `sku`, `quantity`, `price`.
+For instance, even though map entries were added in the order `price`, `sku`, `quantity`, the argument array must still be built in the order `sku`, `quantity`, `price`.
 
-## 4. Ví dụ hoàn chỉnh: mapper hai chiều Map và record
+## 4. Complete Example: Bidirectional Map and Record Mapper
 
-Đoạn mã sau tạo mapper nhỏ, không phụ thuộc thư viện bên ngoài. Mapper:
+The following code creates a small mapper with no external library dependencies. The mapper:
 
-- Chuyển một `Map<String, ?>` thành record.
-- Chuyển record thành map theo thứ tự component.
-- Kiểm tra thiếu key, key dư, giá trị null cho kiểu nguyên thủy và kiểu dữ liệu không tương thích.
-- Dùng canonical constructor để tạo instance.
+- Converts a `Map<String, ?>` into a record.
+- Converts a record into a map in component order.
+- Checks for missing keys, extra keys, null values for primitive types, and incompatible data types.
+- Uses the canonical constructor to create instances.
 
-Lưu thành tệp `RecordMapperDemo.java`:
+Save as `RecordMapperDemo.java`:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -227,27 +227,27 @@ public class RecordMapperDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 16 trở lên:
+Compile and run with JDK 16 or later:
 
 ```bash
 javac RecordMapperDemo.java
 java RecordMapperDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Product[sku=BK-100, quantity=3, price=125000.00]
 {sku=BK-100, quantity=3, price=125000.00}
 ```
 
-`fromMap` lấy dữ liệu theo tên nhưng dựng `parameterTypes` và `arguments` bằng chỉ số `i` trong mảng component. Do đó, chữ ký constructor và giá trị luôn khớp với record header. `toMap` dùng accessor của từng component và `LinkedHashMap`, vì vậy thứ tự đầu ra cũng phản ánh thứ tự khai báo.
+`fromMap` retrieves data by name yet builds `parameterTypes` and `arguments` using index `i` in the component array. Thus, the constructor signature and values always match the record header. `toMap` uses each component's accessor and `LinkedHashMap`, so output order also reflects declaration order.
 
-`Collections.unmodifiableMap` tạo view chỉ đọc mà vẫn cho phép map chứa giá trị null. Điều này hữu ích vì `Map.copyOf(...)` không chấp nhận key hoặc value null.
+`Collections.unmodifiableMap` creates a read-only view while still allowing the map to contain null values. This is helpful because `Map.copyOf(...)` does not accept null keys or values.
 
-## 5. Vì sao phải dùng kiểu từ component để tìm constructor?
+## 5. Why Must Component Types Be Used to Find the Constructor?
 
-Canonical constructor nhận toàn bộ component theo thứ tự khai báo. Có thể tự dựng chữ ký bằng reflection:
+The canonical constructor accepts all components in declaration order. You can construct the signature yourself with reflection:
 
 ```java
 RecordComponent[] components = recordType.getRecordComponents();
@@ -261,58 +261,58 @@ Constructor<?> constructor =
         recordType.getDeclaredConstructor(parameterTypes);
 ```
 
-Không nên chọn constructor đầu tiên từ `getDeclaredConstructors()`, vì record có thể có overloaded constructor. `getDeclaredConstructor(parameterTypes)` tìm chính xác chữ ký canonical dựa trên kiểu và thứ tự component.
+Do not pick the first constructor from `getDeclaredConstructors()`, because a record can have overloaded constructors. `getDeclaredConstructor(parameterTypes)` finds the exact canonical signature based on component types and order.
 
-Việc này cũng hoạt động với:
+This also works with:
 
-- Compact canonical constructor: compiler tạo danh sách tham số từ record header.
-- Normal canonical constructor: chữ ký vẫn khớp với component.
-- Record generic: chữ ký runtime dùng kiểu sau type erasure.
-- Record không component: mảng kiểu rỗng tương ứng constructor không tham số.
+- Compact canonical constructors: the compiler generates the parameter list from the record header.
+- Normal canonical constructors: the signature still matches the components.
+- Generic records: the runtime signature uses types after type erasure.
+- Records with no components: an empty type array corresponds to the parameterless constructor.
 
-Ví dụ với generic:
+Example with generics:
 
 ```java
 record Box<T>(T value) {}
 ```
 
-`getType()` của component `value` là `Object.class` khi `T` không có bound, vì vậy chữ ký runtime là:
+`getType()` of the `value` component is `Object.class` when `T` has no bounds, so the runtime signature is:
 
 ```java
 Box.class.getDeclaredConstructor(Object.class);
 ```
 
-`getGenericType()` hữu ích để hiểu kiểu khai báo `T`, nhưng `getDeclaredConstructor(...)` nhận `Class<?>...`; vì vậy mapper cần `getType()` để tìm constructor runtime.
+`getGenericType()` is useful for understanding the declared type `T`, but `getDeclaredConstructor(...)` accepts `Class<?>...`; therefore, the mapper needs `getType()` to locate the runtime constructor.
 
-## 6. Kiểm tra kiểu và giới hạn của mapper đơn giản
+## 6. Type Checking and Limitations of a Simple Mapper
 
-Mapper ở ví dụ trên chọn quy tắc kiểm tra kiểu nghiêm ngặt:
+The mapper in the example above chooses strict type-checking rules:
 
-- Với component tham chiếu, giá trị phải là instance của kiểu component.
-- Với component nguyên thủy, giá trị phải là wrapper tương ứng, ví dụ `int` nhận `Integer`, `long` nhận `Long`.
-- Giá trị null được chấp nhận cho kiểu tham chiếu; canonical constructor có thể tiếp tục kiểm tra null theo quy tắc nghiệp vụ.
-- Giá trị null không thể gán cho component nguyên thủy.
-- Key không có trong record bị từ chối, giúp phát hiện lỗi chính tả hoặc schema không đồng nhất.
+- For reference components, the value must be an instance of the component type.
+- For primitive components, the value must be the corresponding wrapper, such as `Integer` for `int`, `Long` for `long`.
+- Null values are accepted for reference types; the canonical constructor may continue checking for null according to business rules.
+- Null values cannot be assigned to primitive components.
+- Keys absent from the record are rejected, helping detect typos or inconsistent schemas.
 
-Quy tắc này có chủ ý: mapper không tự chuyển `Integer` thành `Long`, chuỗi thành ngày tháng hoặc `BigDecimal` thành `double`. Nếu nguồn dữ liệu cần chuyển đổi, hãy thêm một lớp converter rõ ràng theo từng kiểu hoặc từng component trước khi gọi constructor.
+This rule is intentional: the mapper does not automatically convert `Integer` to `Long`, strings to dates, or `BigDecimal` to `double`. If the data source requires conversions, add an explicit converter layer per type or per component before calling the constructor.
 
-`getType()` chỉ cho biết raw type sau type erasure. Với component `List<String>`, mapper đơn giản có thể xác nhận giá trị là một `List`, nhưng không xác nhận từng phần tử đều là `String`. Muốn kiểm tra generic, cần đọc `getGenericType()` hoặc `getAnnotatedType()` và viết validator/converter phù hợp. Không nên giả định Reflection có thể suy ra đầy đủ kiểu phần tử từ một `List` bất kỳ ở runtime.
+`getType()` only reveals the raw type after type erasure. For a `List<String>` component, a simple mapper can confirm the value is a `List`, but cannot verify every element is a `String`. To check generics, read `getGenericType()` or `getAnnotatedType()` and write an appropriate validator/converter. Do not assume Reflection can infer full element types from an arbitrary `List` at runtime.
 
-Mapper này cũng chỉ xử lý một tầng dữ liệu. Nếu component là một record lồng nhau, map nguồn phải được chuyển thành instance record con bằng một lần ánh xạ đệ quy hoặc converter tùy chỉnh. Với collection, map hoặc kiểu miền như `LocalDate`, `UUID`, enum, cần quy tắc chuyển đổi riêng theo hợp đồng dữ liệu.
+This mapper also handles only a single data level. If a component is a nested record, the source map must be converted into the child record instance via recursive mapping or a custom converter. For collections, maps, or domain types such as `LocalDate`, `UUID`, or enums, separate conversion rules are needed according to the data contract.
 
-## 7. Xử lý thiếu key, null và constructor validation
+## 7. Handling Missing Keys, Nulls, and Constructor Validation
 
-Có ba tình huống cần phân biệt:
+There are three situations to distinguish:
 
-| Dữ liệu nguồn | Hành vi mapper |
+| Source data | Mapper behavior |
 | --- | --- |
-| Không có key component | Báo lỗi thiếu component |
-| Có key và giá trị null cho kiểu tham chiếu | Truyền null vào constructor; constructor quyết định có hợp lệ không |
-| Có key và giá trị null cho kiểu nguyên thủy | Báo lỗi trước khi gọi constructor |
+| Missing component key | Reports missing component error |
+| Key present with null value for reference type | Passes null to the constructor; the constructor decides whether it is valid |
+| Key present with null value for primitive type | Reports an error before calling the constructor |
 
-Không dùng `values.get(name) == null` để kiểm tra key có tồn tại hay không, vì `null` có thể là giá trị được cung cấp có chủ ý. Hãy dùng `containsKey(name)` như ví dụ.
+Do not use `values.get(name) == null` to check whether a key exists, because `null` may be an intentionally supplied value. Use `containsKey(name)` as shown in the example.
 
-Nếu record có compact canonical constructor:
+If the record has a compact canonical constructor:
 
 ```java
 record Customer(String name, int age) {
@@ -327,13 +327,13 @@ record Customer(String name, int age) {
 }
 ```
 
-`Constructor.newInstance(...)` thực thi constructor này. Khi validation ném exception, Reflection bọc lỗi gốc trong `InvocationTargetException`; có thể đọc nguyên nhân bằng `getCause()`. Vì vậy, mapper không được bỏ qua quy tắc validation chỉ vì dữ liệu đã qua kiểm tra kiểu.
+`Constructor.newInstance(...)` executes this constructor. When validation throws an exception, Reflection wraps the original error in `InvocationTargetException`; you can read the cause via `getCause()`. Therefore, a mapper must not bypass validation rules merely because data has passed type checks.
 
-## 8. Tạo bản sao record khi cần cập nhật một component
+## 8. Creating a Record Copy When Updating a Component
 
-Record không có setter để thay đổi component. Khi cần cập nhật, đọc các giá trị hiện tại, thay giá trị cần đổi trong dữ liệu trung gian rồi tạo instance mới.
+Records have no setters to mutate components. When an update is needed, read the current values, replace the values to change in intermediate data, and then create a new instance.
 
-Có thể thêm hàm sau vào `RecordMapperDemo`:
+You can add the following method to `RecordMapperDemo`:
 
 ```java
 public static <T> T withChanges(
@@ -354,7 +354,7 @@ public static <T> T withChanges(
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Product original = new Product(
@@ -367,54 +367,54 @@ System.out.println(original.quantity()); // 3
 System.out.println(updated.quantity());  // 5
 ```
 
-`original` vẫn giữ giá trị cũ; `updated` là một record mới. `withChanges` tái sử dụng mapper để bảo đảm dữ liệu được kiểm tra và canonical constructor được gọi.
+`original` keeps its old value; `updated` is a new record. `withChanges` reuses the mapper to ensure data is validated and the canonical constructor is invoked.
 
-Đây là cách cập nhật phù hợp với record. Tuy nhiên, record chỉ bất biến ở các component reference: nếu một component trỏ tới `List` hoặc đối tượng mutable khác, nội dung của đối tượng được tham chiếu vẫn có thể thay đổi. Muốn bất biến sâu, cần thiết kế component và quy tắc sao chép dữ liệu tương ứng.
+This is the appropriate update pattern for records. However, records are only immutable at the component references: if a component points to a `List` or other mutable object, the contents of the referenced object can still change. For deep immutability, design components and data-copying rules accordingly.
 
-## 9. Quyền truy cập và lỗi Reflection
+## 9. Access Permissions and Reflection Errors
 
-`getDeclaredConstructor(...)` có thể tìm constructor được khai báo trong record, nhưng tìm thấy không đồng nghĩa với được phép gọi constructor từ mọi nơi.
+`getDeclaredConstructor(...)` can find a constructor declared in a record, but finding it does not mean having permission to invoke it from everywhere.
 
-Các điều kiện thực tế:
+Practical conditions:
 
-- Kiểu record và constructor phải truy cập được từ vị trí mapper.
-- Với record public trong package được export phù hợp, canonical constructor public là API thuận tiện cho mapper.
-- Nếu record hoặc constructor không public, lời gọi có thể phát sinh `IllegalAccessException`.
-- Trong ứng dụng dùng module, cần cấu hình quan hệ đọc và `exports`/`opens` phù hợp với kiểu truy cập thực tế.
+- The record type and constructor must be accessible from the mapper's location.
+- For a public record in an appropriately exported package, the public canonical constructor is a convenient API for the mapper.
+- If the record or constructor is not public, invocation may throw `IllegalAccessException`.
+- In applications using modules, readability and `exports`/`opens` must be configured according to actual access patterns.
 
-Không nên mặc định gọi `setAccessible(true)` để vượt qua mọi lỗi truy cập. Hãy công khai API record theo đúng ranh giới package/module của ứng dụng.
+Do not default to calling `setAccessible(true)` to bypass every access error. Expose the record API according to your application's package/module boundaries.
 
-Các lỗi mapper nên phân biệt:
+Mapper errors to distinguish:
 
-| Lỗi | Nguồn phát sinh | Hướng xử lý |
+| Error | Source | How to handle |
 | --- | --- | --- |
-| `IllegalArgumentException` | Thiếu key, key dư, kiểu giá trị không hợp lệ hoặc kiểu đích không phải record | Kiểm tra schema và dữ liệu nguồn |
-| `NoSuchMethodException` | Không tìm được constructor theo kiểu component | Kiểm tra cách dựng `parameterTypes` và kiểu record |
-| `IllegalAccessException` | Mapper không được phép gọi constructor hoặc accessor | Kiểm tra khả năng truy cập class, package và module |
-| `InvocationTargetException` | Constructor hoặc accessor phát sinh exception | Đọc `getCause()` để xem lỗi gốc |
-| `NullPointerException` | Đầu vào bắt buộc như `recordType`, `values` hoặc record nguồn là null | Kiểm tra tại ranh giới API |
+| `IllegalArgumentException` | Missing key, extra key, invalid value type, or target type is not a record | Check schema and source data |
+| `NoSuchMethodException` | Cannot find constructor matching component types | Check `parameterTypes` construction and record type |
+| `IllegalAccessException` | Mapper is not permitted to invoke constructor or accessor | Check class, package, and module accessibility |
+| `InvocationTargetException` | Constructor or accessor threw an exception | Read `getCause()` to see the root error |
+| `NullPointerException` | Required input such as `recordType`, `values`, or source record is null | Check at API boundaries |
 
-## 10. Khi nào nên dùng mapper tự viết và khi nào nên dùng thư viện?
+## 10. When to Use a Custom Mapper vs. a Library?
 
-| Tình huống | Lựa chọn |
+| Situation | Choice |
 | --- | --- |
-| Cần ánh xạ một vài record đơn giản từ `Map` | Mapper nhỏ dựa trên component và canonical constructor |
-| Cần chuyển đổi số, ngày, enum hoặc kiểu miền | Bổ sung converter rõ ràng hoặc dùng thư viện mapping |
-| Cần hỗ trợ JSON, schema phức tạp, generic lồng nhau và annotation | Dùng thư viện serialization/mapping có hỗ trợ record rõ ràng |
-| Kiểu record đã biết khi biên dịch | Gọi constructor trực tiếp thường dễ đọc và an toàn kiểu hơn |
-| Cần xử lý nhiều loại record chỉ biết ở runtime | Reflection dựa trên `RecordComponent` và canonical constructor |
+| Need to map a few simple records from a `Map` | Small mapper based on components and canonical constructor |
+| Need to convert numbers, dates, enums, or domain types | Add explicit converters or use a mapping library |
+| Need JSON support, complex schemas, nested generics, and annotations | Use a serialization/mapping library with explicit record support |
+| Record type known at compile time | Calling the constructor directly is usually more readable and type-safe |
+| Need to handle many record types only known at runtime | Reflection based on `RecordComponent` and canonical constructor |
 
-Một thư viện mapping hiện đại có thể hỗ trợ record bằng canonical constructor. Khi chọn thư viện, hãy kiểm tra phiên bản và hợp đồng hỗ trợ record của nó; không cần viết cơ chế sửa field final để ép record hoạt động với mapper.
+A modern mapping library can support records via the canonical constructor. When choosing a library, check its version and record-support contract; there is no need to write final-field mutation mechanisms to force records to work with a mapper.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercise
 
-Cho record:
+Given the record:
 
 ```java
 record Order(String orderId, long totalCents, boolean paid) {}
 ```
 
-Và map nguồn:
+And source map:
 
 ```java
 Map<String, Object> values = new HashMap<>();
@@ -423,31 +423,31 @@ values.put("orderId", "OD-200");
 values.put("totalCents", 450_000L);
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Thứ tự `parameterTypes` cần truyền vào `getDeclaredConstructor(...)` là gì?
-2. Vì sao thứ tự entry trong `HashMap` không ảnh hưởng đến thứ tự tham số constructor?
-3. Giá trị cho component `totalCents` nên có kiểu wrapper nào trong mapper nghiêm ngặt ở bài học?
-4. Điều gì xảy ra nếu thiếu key `paid`?
-5. Vì sao không nên dùng `Field.set(...)` để cập nhật `totalCents`?
-6. Nếu component có kiểu `List<String>`, kiểm tra `getType().isInstance(value)` có xác nhận mọi phần tử là `String` không?
+1. What is the order of `parameterTypes` to pass to `getDeclaredConstructor(...)`?
+2. Why does the entry order in `HashMap` not affect the constructor parameter order?
+3. What wrapper type should the value for the `totalCents` component have in the strict mapper from this lesson?
+4. What happens if the `paid` key is missing?
+5. Why should `Field.set(...)` not be used to update `totalCents`?
+6. If a component has type `List<String>`, does checking `getType().isInstance(value)` confirm every element is a `String`?
 
-**Đáp án:**
+**Answers:**
 
-1. `String.class`, `long.class`, `boolean.class`, theo thứ tự record header.
-2. Mapper duyệt `RecordComponent[]` theo thứ tự khai báo và tra từng giá trị bằng tên component.
-3. `Long`, vì `long` là kiểu nguyên thủy và mapper yêu cầu wrapper tương ứng.
-4. Mapper báo lỗi thiếu component trước khi gọi constructor.
-5. Field của record là final và Java không cho phép Reflection bật quyền ghi vào final field của record.
-6. Không. Kiểm tra đó chỉ xác nhận giá trị là một `List`; muốn kiểm tra phần tử cần logic generic validator riêng.
+1. `String.class`, `long.class`, `boolean.class`, in record header order.
+2. The mapper iterates `RecordComponent[]` in declaration order and looks up each value by component name.
+3. `Long`, because `long` is a primitive type and the mapper requires the corresponding wrapper.
+4. The mapper reports a missing component error before calling the constructor.
+5. Record fields are final and Java does not allow Reflection to enable write access to final fields of a record.
+6. No. That check only confirms the value is a `List`; checking elements requires separate generic validator logic.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Mapper cho record nên đọc và ghi dữ liệu qua component và constructor.** Khi đọc, duyệt `RecordComponent[]` và gọi accessor. Khi tạo, lấy tên và kiểu từng component, dựng mảng tham số theo đúng thứ tự record header, tìm canonical constructor rồi gọi `newInstance(...)`. Cách này tôn trọng thiết kế final của record, giữ validation trong constructor và tạo instance mới có cấu trúc nhất quán. Nếu cần chuyển đổi kiểu phức tạp hoặc kiểm tra generic sâu, bổ sung converter/validator rõ ràng thay vì sửa field bằng Reflection.
+**A mapper for records should read and write data through components and constructors.** When reading, iterate `RecordComponent[]` and invoke accessors. When creating, obtain each component's name and type, build the parameter array in exact record header order, locate the canonical constructor, and call `newInstance(...)`. This respects the final design of records, preserves constructor validation, and creates new instances with consistent structure. If complex type conversions or deep generic checks are needed, add explicit converters/validators instead of mutating fields via Reflection.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE API — `Class.getRecordComponents()` và `Class.getDeclaredConstructor()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)
+- [Oracle Java SE API — `Class.getRecordComponents()` and `Class.getDeclaredConstructor()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html)
 - [Oracle Java SE API — `RecordComponent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/RecordComponent.html)
 - [Oracle Java SE API — `Constructor.newInstance()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html#newInstance(java.lang.Object...))
 - [Oracle Java SE API — `Field.set()` and access restrictions for record fields](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html#set(java.lang.Object,java.lang.Object))

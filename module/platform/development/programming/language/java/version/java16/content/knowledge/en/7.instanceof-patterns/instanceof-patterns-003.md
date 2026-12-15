@@ -1,8 +1,8 @@
-# Kiểu tĩnh của biểu thức nguồn và kiểu của pattern variable
+# Static type of the source expression and type of the pattern variable
 
-## 1. Hai kiểu khác nhau trong một biểu thức `instanceof`
+## 1. Two different types in an `instanceof` expression
 
-Khi đọc một type pattern như:
+When reading a type pattern such as:
 
 ```java
 Object value = "Java";
@@ -12,39 +12,39 @@ if (value instanceof String text) {
 }
 ```
 
-cần phân biệt hai khái niệm:
+two concepts must be distinguished:
 
-- **Kiểu tĩnh của biểu thức nguồn** (`value`) là kiểu mà trình biên dịch biết tại thời điểm biên dịch. Trong ví dụ này, kiểu tĩnh là `Object`, vì biến được khai báo là `Object`.
-- **Kiểu của pattern variable** (`text`) là kiểu được ghi trong pattern. Ở đây, `text` có kiểu tĩnh là `String`.
+- **The static type of the source expression** (`value`) is the type the compiler knows at compile time. In this example, the static type is `Object`, because the variable is declared as `Object`.
+- **The type of the pattern variable** (`text`) is the type written in the pattern. Here, `text` has static type `String`.
 
-Khi chương trình chạy, đối tượng thực tế mà `value` tham chiếu đến là một `String`. Phép kiểm tra xác nhận đối tượng đó có khớp với `String` hay không. Nếu khớp, biến `text` tham chiếu đến **chính đối tượng đó**, nhưng được trình biên dịch nhìn nhận dưới kiểu `String`.
+When the program runs, the actual object that `value` refers to is a `String`. The check verifies whether that object matches `String`. If it matches, the variable `text` refers to **that same object**, but is viewed by the compiler under the type `String`.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Kiểu tĩnh của biểu thức nguồn | `Object` | Kiểu được xác định khi biên dịch từ khai báo và biểu thức |
-| Kiểu pattern | `String` | Kiểu mà phép kiểm tra yêu cầu đối tượng khớp |
-| Kiểu tĩnh của pattern variable | `String` | Kiểu dùng để kiểm tra các thao tác gọi trên biến `text` |
-| Kiểu thực tế lúc chạy | `String` | Lớp thực tế của đối tượng đang được tham chiếu trong ví dụ |
+| Static type of source expression | `Object` | Type determined at compile time from declaration and expression |
+| Pattern type | `String` | Type the check requires the object to match |
+| Static type of pattern variable | `String` | Type used to check operations invoked on `text` |
+| Actual runtime type | `String` | Actual class of the object currently referenced in the example |
 
-Type pattern được chuẩn hóa trong Java 16 theo JEP 394. Việc khai báo pattern variable không tạo bản sao đối tượng, không chuyển đổi nội dung và không thay đổi kiểu khai báo của biến nguồn.
+Type patterns were standardized in Java 16 by JEP 394. Declaring a pattern variable does not create a copy of the object, does not convert its contents, and does not change the declared type of the source variable.
 
-## 2. Kiểu tĩnh của biểu thức nguồn quyết định pattern nào có thể dùng
+## 2. The static type of the source expression determines which patterns can be used
 
-Trình biên dịch không chỉ nhìn vào giá trị hiện tại. Nó kiểm tra kiểu tĩnh của biểu thức nguồn để xác định phép kiểm tra có khả thi hay không.
+The compiler does not only look at the current value. It inspects the static type of the source expression to determine whether the check is feasible.
 
-### 2.1. Nguồn có kiểu tổng quát
+### 2.1. Source with a general type
 
 ```java
-Object data = "Xin chào";
+Object data = "Hello";
 
 if (data instanceof String text) {
     System.out.println(text.toUpperCase());
 }
 ```
 
-`data` có kiểu tĩnh là `Object`, nên có thể tham chiếu đến một đối tượng `String` hoặc nhiều kiểu tham chiếu khác. Pattern `String text` là một trường hợp cụ thể cần kiểm tra lúc chạy. Nếu đối tượng thực tế là chuỗi, pattern khớp và `text` có kiểu `String`.
+`data` has static type `Object`, so it can refer to a `String` object or many other reference types. The pattern `String text` is a specific case to check at runtime. If the actual object is a string, the pattern matches and `text` has type `String`.
 
-### 2.2. Nguồn có kiểu giao diện
+### 2.2. Source with an interface type
 
 ```java
 CharSequence content = new StringBuilder("Java");
@@ -54,32 +54,32 @@ if (content instanceof StringBuilder builder) {
 }
 ```
 
-Kiểu tĩnh của `content` là `CharSequence`, không phải `StringBuilder`. Giao diện `CharSequence` có thể được triển khai bởi nhiều lớp, trong đó có `StringBuilder`. Vì vậy, phép kiểm tra có ý nghĩa: chỉ khi đối tượng thực tế là `StringBuilder`, biến `builder` mới được cung cấp.
+The static type of `content` is `CharSequence`, not `StringBuilder`. The `CharSequence` interface can be implemented by many classes, including `StringBuilder`. Therefore, the check is meaningful: only when the actual object is a `StringBuilder` is the `builder` variable provided.
 
-### 2.3. Cùng đối tượng nhưng kiểu tĩnh khác nhau
+### 2.3. Same object but different static types
 
 ```java
 Object first = "Java";
-var second = "Java"; // var suy luận kiểu String
+var second = "Java"; // var infers type String
 
 if (first instanceof String text) {
-    System.out.println(text.length()); // Hợp lệ
+    System.out.println(text.length()); // Valid
 }
 
-// Không hợp lệ: kiểu tĩnh của second đã là String,
-// nên pattern String luôn khớp.
+// Invalid: the static type of second is already String,
+// so the String pattern always matches.
 // if (second instanceof String text) {
 //     System.out.println(text.length());
 // }
 ```
 
-Hai biến có thể tham chiếu đến những đối tượng cùng lớp lúc chạy, nhưng kiểu tĩnh khác nhau. `first` được khai báo là `Object`, còn `second` được suy luận thành `String`. Chính kiểu tĩnh này ảnh hưởng đến tính hợp lệ của pattern khi biên dịch.
+Two variables may refer to objects of the same class at runtime, yet have different static types. `first` is declared as `Object`, whereas `second` is inferred as `String`. It is this static type that affects whether the pattern is valid at compile time.
 
-## 3. Pattern variable có kiểu tĩnh được khai báo trong pattern
+## 3. A pattern variable has the static type declared in the pattern
 
-Kiểu của pattern variable là kiểu được viết ngay sau `instanceof`, không tự động trở thành lớp cụ thể nhất của đối tượng lúc chạy.
+The type of the pattern variable is the type written directly after `instanceof`; it does not automatically become the most specific runtime class of the object.
 
-### 3.1. Khớp với một lớp cha
+### 3.1. Matching a superclass
 
 ```java
 Object value = Integer.valueOf(16);
@@ -89,9 +89,9 @@ if (value instanceof Number number) {
 }
 ```
 
-Đối tượng thực tế là `Integer`, nhưng pattern khai báo `Number number`, nên kiểu tĩnh của `number` là `Number`. Có thể gọi các phương thức được khai báo trong `Number`, chẳng hạn `doubleValue()`.
+The actual object is an `Integer`, but the pattern declares `Number number`, so the static type of `number` is `Number`. Methods declared in `Number`, such as `doubleValue()`, can be called.
 
-Nếu cần dùng thành viên riêng của `Integer`, cần kiểm tra cụ thể hơn:
+If you need members specific to the subclass, check more specifically:
 
 ```java
 if (value instanceof Integer integer) {
@@ -99,9 +99,9 @@ if (value instanceof Integer integer) {
 }
 ```
 
-Không nên suy luận rằng biến `number` ở ví dụ đầu tự có kiểu `Integer` chỉ vì giá trị hiện tại là một `Integer`. Trình biên dịch kiểm tra mã dựa trên kiểu tĩnh `Number`.
+Do not assume that the `number` variable in the first example automatically has type `Integer` just because the current value is an `Integer`. The compiler checks code based on the static type `Number`.
 
-### 3.2. Khớp với giao diện
+### 3.2. Matching an interface
 
 ```java
 Object value = new StringBuilder("Pattern");
@@ -112,9 +112,9 @@ if (value instanceof CharSequence sequence) {
 }
 ```
 
-`sequence` có kiểu tĩnh `CharSequence`. Vì vậy, mã có thể gọi `length()` và `charAt()`, là các phương thức của giao diện. Dù đối tượng thực tế là `StringBuilder`, mã không thể gọi trực tiếp `append()` qua biến `sequence`, vì phương thức đó không được khai báo trong `CharSequence`.
+`sequence` has static type `CharSequence`. Therefore, the code can call `length()` and `charAt()`, which are methods of the interface. Even though the actual object is a `StringBuilder`, the code cannot call `append()` directly through `sequence`, because that method is not declared in `CharSequence`.
 
-Nếu thật sự cần hành vi riêng của `StringBuilder`, hãy kiểm tra thêm:
+If you genuinely need behavior specific to `StringBuilder`, perform an additional check:
 
 ```java
 if (value instanceof CharSequence sequence) {
@@ -126,9 +126,9 @@ if (value instanceof CharSequence sequence) {
 }
 ```
 
-Ở phép kiểm tra thứ hai, `builder` có kiểu tĩnh `StringBuilder`. Mỗi pattern variable cung cấp một góc nhìn kiểu cụ thể theo pattern tương ứng.
+In the second check, `builder` has static type `StringBuilder`. Each pattern variable provides a concrete type view according to its corresponding pattern.
 
-### 3.3. Pattern variable với mảng
+### 3.3. Pattern variables with arrays
 
 ```java
 Object value = new int[] { 10, 20, 30 };
@@ -139,13 +139,13 @@ if (value instanceof int[] numbers) {
 }
 ```
 
-`int[]` là kiểu tham chiếu mảng, dù các phần tử của mảng là kiểu nguyên thủy `int`. Do đó, có thể dùng nó làm kiểu pattern. Biến `numbers` có kiểu tĩnh `int[]`.
+`int[]` is an array reference type, even though the array's elements are of primitive type `int`. Thus, it can be used as a pattern type. The variable `numbers` has static type `int[]`.
 
-## 4. Quan hệ tương thích giữa kiểu nguồn và kiểu pattern
+## 4. Compatibility relationship between source type and pattern type
 
-Một pattern phải có khả năng khớp với giá trị thuộc kiểu tĩnh của biểu thức nguồn. Nếu hai kiểu không thể cùng mô tả một đối tượng theo quy tắc kiểu của Java, trình biên dịch từ chối biểu thức.
+A pattern must be capable of matching values of the source expression's static type. If the two types cannot both describe the same object under Java's type rules, the compiler rejects the expression.
 
-### 4.1. Pattern hẹp hơn kiểu nguồn và có thể khớp
+### 4.1. Pattern narrower than source type and able to match
 
 ```java
 Number value = Integer.valueOf(42);
@@ -155,37 +155,37 @@ if (value instanceof Integer integer) {
 }
 ```
 
-`Integer` là lớp con của `Number`. Một biểu thức có kiểu tĩnh `Number` có thể tham chiếu đến đối tượng `Integer`, nên phép kiểm tra hợp lệ. Khi khớp, biến `integer` có kiểu tĩnh là `Integer`.
+`Integer` is a subclass of `Number`. An expression with static type `Number` can refer to an `Integer` object, so the check is valid. When it matches, the variable `integer` has static type `Integer`.
 
-### 4.2. Pattern luôn đúng bị từ chối
+### 4.2. Always-true patterns are rejected
 
 ```java
 String title = "Java";
 
-// Không hợp lệ: mọi giá trị không null của String đều là String.
+// Invalid: every non-null value of String is a String.
 // if (title instanceof String text) { ... }
 
-// Cũng không hợp lệ: String luôn triển khai CharSequence.
+// Also invalid: String always implements CharSequence.
 // if (title instanceof CharSequence chars) { ... }
 ```
 
-Từ Java 16, trình biên dịch từ chối pattern *unconditional* đối với kiểu tĩnh của biểu thức nguồn. Nếu kiểu nguồn đã bảo đảm đối tượng luôn thuộc kiểu pattern, phép kiểm tra không thể tạo ra một nhánh thất bại hữu ích. Hãy dùng trực tiếp biến nguồn trong trường hợp này.
+Since Java 16, the compiler rejects *unconditional* patterns relative to the static type of the source expression. If the source type already guarantees that the object always belongs to the pattern type, the check cannot produce a useful failure branch. Use the source variable directly in this case.
 
-Quy tắc này áp dụng cả khi pattern là kiểu rộng hơn. Ví dụ, nếu biến có kiểu tĩnh `String`, mọi giá trị khác `null` của biến đều là `Object`; pattern `Object obj` vì thế cũng luôn đúng và không được dùng để kiểm tra lại.
+This rule also applies when the pattern is a broader type. For example, if a variable has static type `String`, every non-`null` value of that variable is an `Object`; the pattern `Object obj` is therefore also always true and cannot be used to re-check it.
 
-### 4.3. Các kiểu không thể giao nhau
+### 4.3. Disjoint types that cannot intersect
 
 ```java
 Number value = Integer.valueOf(7);
 
-// Không hợp lệ: một đối tượng không thể vừa là Number
-// vừa là String; hai lớp này không có quan hệ kế thừa phù hợp.
+// Invalid: an object cannot be both a Number
+// and a String; these two classes have no compatible inheritance relationship.
 // if (value instanceof String text) { ... }
 ```
 
-`Number` và `String` là hai lớp không có quan hệ kế thừa có thể tạo ra đối tượng chung. `String` là lớp `final`, nên không có lớp con nào của `Number` có thể đồng thời là `String`. Trình biên dịch có thể kết luận pattern không bao giờ khớp và báo lỗi.
+`Number` and `String` are two classes without an inheritance relationship that could produce a common object. `String` is a `final` class, so no subclass of `Number` can also be a `String`. The compiler can conclude that the pattern can never match and report an error.
 
-Với hai giao diện không liên quan trực tiếp, phép kiểm tra có thể vẫn hợp lệ nếu một lớp có thể triển khai cả hai:
+With two unrelated interfaces, the check can still be valid if a class could implement both:
 
 ```java
 interface Readable { }
@@ -194,32 +194,32 @@ interface CloseableResource { }
 class ResourceInspector {
     static void inspect(Readable value) {
         if (value instanceof CloseableResource resource) {
-            System.out.println("Đối tượng có cả hai khả năng");
+            System.out.println("The object has both capabilities");
         }
     }
 }
 ```
 
-Một lớp có thể triển khai đồng thời `Readable` và `CloseableResource`, nên chỉ nhìn vào hai tên giao diện không đủ để kết luận chúng không thể khớp. Trình biên dịch xét khả năng tương thích kiểu theo quy tắc của Java, bao gồm quan hệ lớp, giao diện và các lớp `final`.
+A class can implement both `Readable` and `CloseableResource`, so looking only at the two interface names is not enough to conclude they cannot match. The compiler evaluates type compatibility according to Java's rules, including class relationships, interfaces, and `final` classes.
 
-## 5. Giới hạn của kiểu generic trong pattern
+## 5. Limitations of generic types in patterns
 
-Java sử dụng *type erasure*: thông tin tham số kiểu như `String` trong `List<String>` không được giữ đầy đủ để kiểm tra trực tiếp ở thời điểm chạy. Vì vậy, kiểu pattern phải là kiểu có thể kiểm tra lúc chạy (*reifiable type*).
+Java uses *type erasure*: type parameter information such as `String` in `List<String>` is not preserved completely enough to be checked directly at runtime. Therefore, the pattern type must be a runtime-checkable type (*reifiable type*).
 
 ```java
 Object value = java.util.List.of("Java", "16");
 
-// Không hợp lệ: List<String> không phải kiểu reifiable.
+// Invalid: List<String> is not a reifiable type.
 // if (value instanceof java.util.List<String> strings) { ... }
 
-// Hợp lệ: List<?> là kiểu reifiable.
+// Valid: List<?> is a reifiable type.
 if (value instanceof java.util.List<?> elements) {
     Object first = elements.get(0);
     System.out.println(first);
 }
 ```
 
-Kiểu tĩnh của `elements` là `List<?>`. Khi đọc một phần tử qua kiểu này, kiểu tĩnh của kết quả là `Object`; không thể gọi phương thức riêng của `String` nếu chưa kiểm tra phần tử:
+The static type of `elements` is `List<?>`. When reading an element through this type, the static type of the result is `Object`; methods specific to `String` cannot be called without checking the element first:
 
 ```java
 if (value instanceof java.util.List<?> elements) {
@@ -231,39 +231,39 @@ if (value instanceof java.util.List<?> elements) {
 }
 ```
 
-Pattern `List<?> elements` xác nhận đối tượng là một danh sách, không chứng minh mọi phần tử đều là chuỗi. Pattern bên trong vòng lặp xác nhận từng phần tử riêng.
+The pattern `List<?> elements` confirms that the object is a list; it does not prove that every element is a string. The pattern inside the loop verifies each element individually.
 
-## 6. Kiểu nguyên thủy và lớp bao
+## 6. Primitive types and wrapper classes
 
-Toán hạng của `instanceof` là một biểu thức kiểu tham chiếu. Vì vậy, không thể viết pattern với kiểu nguyên thủy:
+The operand of `instanceof` is an expression of a reference type. Therefore, patterns cannot be written with primitive types:
 
 ```java
 Object value = Integer.valueOf(16);
 
 if (value instanceof Integer number) {
-    int primitive = number; // Mở hộp (unboxing) từ Integer sang int
+    int primitive = number; // Unboxing from Integer to int
     System.out.println(primitive);
 }
 ```
 
-Pattern variable `number` có kiểu tĩnh `Integer`, không phải `int`. Khi gán nó cho biến `int`, Java thực hiện unboxing. Nếu giá trị nguồn là `null`, pattern không khớp nên phần thân `if` không chạy; không có unboxing từ `null` trong ví dụ này.
+The pattern variable `number` has static type `Integer`, not `int`. When assigning it to an `int` variable, Java performs unboxing. If the source value is `null`, the pattern does not match so the `if` body does not run; there is no unboxing from `null` in this example.
 
-## 7. Cách đọc và thiết kế type pattern
+## 7. How to read and design type patterns
 
-Khi xem một biểu thức `instanceof` có pattern, hãy xác định lần lượt:
+When examining an `instanceof` expression with a pattern, determine in order:
 
-1. **Biểu thức nguồn có kiểu tĩnh gì?** Xem kiểu khai báo, kiểu suy luận hoặc kiểu của biểu thức tại vị trí sử dụng.
-2. **Pattern yêu cầu kiểu gì?** Kiểu được ghi sau `instanceof` cũng là kiểu tĩnh của pattern variable.
-3. **Hai kiểu có tương thích không?** Java phải cho phép khả năng đối tượng thuộc cả hai kiểu; pattern luôn đúng và pattern không thể khớp đều có thể bị từ chối khi biên dịch.
-4. **Biến pattern cho phép gọi thành viên nào?** Chỉ dựa trên kiểu tĩnh của pattern variable, không dựa vào phỏng đoán về lớp thực tế lúc chạy.
+1. **What is the static type of the source expression?** Look at the declared type, inferred type, or type of the expression at the usage site.
+2. **What type does the pattern require?** The type written after `instanceof` is also the static type of the pattern variable.
+3. **Are the two types compatible?** Java must allow the possibility that an object belongs to both types; always-true patterns and impossible-to-match patterns may both be rejected at compile time.
+4. **Which members does the pattern variable allow calling?** Base this strictly on the static type of the pattern variable, not on guesses about the actual runtime class.
 
-| Kiểu tĩnh nguồn | Pattern | Kết quả điển hình |
+| Source static type | Pattern | Typical outcome |
 | --- | --- | --- |
-| `Object` | `String text` | Hợp lệ; kiểm tra lúc chạy |
-| `Number` | `Integer number` | Hợp lệ; `number` có kiểu tĩnh `Integer` |
-| `CharSequence` | `StringBuilder builder` | Hợp lệ; giao diện có thể được lớp này triển khai |
-| `String` | `CharSequence chars` | Bị từ chối vì pattern luôn đúng |
-| `Number` | `String text` | Bị từ chối vì hai lớp không thể khớp |
-| `Object` | `List<?> items` | Hợp lệ; `items` có kiểu tĩnh `List<?> ` |
+| `Object` | `String text` | Valid; checked at runtime |
+| `Number` | `Integer number` | Valid; `number` has static type `Integer` |
+| `CharSequence` | `StringBuilder builder` | Valid; the interface can be implemented by this class |
+| `String` | `CharSequence chars` | Rejected because the pattern is always true |
+| `Number` | `String text` | Rejected because the two classes cannot match |
+| `Object` | `List<?> items` | Valid; `items` has static type `List<?> ` |
 
-Type pattern không thay đổi kiểu tĩnh của biểu thức nguồn. Nó tạo một biến cục bộ mới có kiểu đã chỉ định trong pattern, chỉ khả dụng trên những đường đi mà Java xác định phép khớp thành công. Hiểu rõ hai kiểu này giúp dự đoán được biểu thức nào biên dịch, biến pattern gọi được phương thức nào và khi nào cần kiểm tra kiểu cụ thể hơn.
+A type pattern does not change the static type of the source expression. It creates a new local variable with the type specified in the pattern, available only on paths where Java determines the match succeeded. Understanding both types helps predict which expressions compile, which methods the pattern variable can call, and when a more specific type check is needed.

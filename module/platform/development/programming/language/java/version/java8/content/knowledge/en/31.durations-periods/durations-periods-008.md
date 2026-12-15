@@ -1,17 +1,17 @@
-# Đo thời gian thực thi bằng đồng hồ đơn điệu trong Java
+# Measuring Execution Time with a Monotonic Clock in Java
 
-## 1. Vấn đề: “Mất bao lâu?” khác “Xảy ra lúc mấy giờ?”
+## 1. The Problem: "How Long Did It Take?" Differs from "What Time Did It Happen?"
 
-Trong nhóm kiến thức **Khoảng thời gian**, câu hỏi **đo thời gian thực thi bằng đồng hồ đơn điệu** (*monotonic elapsed-time clock*) quan trọng vì phần mềm phải đo độ trễ request, thời gian chạy thuật toán, thời gian chờ timeout, tiến độ tác vụ và mức trễ của lời gọi I/O. Không phải mọi đồng hồ trong Java đều phù hợp cho nhiệm vụ này.
+Within **Time Intervals**, the question of **measuring execution time using a monotonic clock** (*monotonic elapsed-time clock*) is vital because software must measure request latency, algorithm runtime, timeout waits, task progress, and I/O call latency. Not every clock in Java is suited for this task.
 
-Hai câu hỏi có bản chất khác nhau:
+Two questions have fundamentally different natures:
 
-1. **Một sự kiện diễn ra tại thời điểm nào?** Cần timestamp theo trục UTC để ghi log, truyền API hoặc lưu database. Dùng `Instant.now()`, `Clock`, hoặc `System.currentTimeMillis()` khi API thực sự cần epoch milliseconds.
-2. **Một tác vụ đã tiêu tốn bao nhiêu thời gian trôi qua?** Cần đo hiệu hai lần đọc của nguồn thời gian ổn định cho elapsed time. Trong Java, sử dụng **`System.nanoTime()`**.
+1. **When did an event occur?** You need a UTC-timeline timestamp for logging, API payloads, or database storage. Use `Instant.now()`, `Clock`, or `System.currentTimeMillis()` when an API specifically requires epoch milliseconds.
+2. **How much elapsed time did a task spend?** You need the difference between two readings of a stable elapsed-time source. In Java, use **`System.nanoTime()`**.
 
-`System.nanoTime()` là API đã có từ trước Java 8, **không phải tính năng lỗi thời**. Nó tiếp tục là cách trực tiếp và được tài liệu JDK hiện hành hướng dẫn để đo elapsed time trong một JVM. Trên phần lớn hệ thống, JVM sử dụng nguồn thời gian có tính chất đơn điệu phù hợp cho đo khoảng thời gian, thay vì đồng hồ ngày giờ dân sự có thể bị điều chỉnh.
+`System.nanoTime()` has been in Java since before Java 8 and **is not obsolete**. It remains the direct approach recommended in current JDK documentation for measuring elapsed time within a single JVM. On most systems, the JVM uses a time source with monotonic properties suited for measuring time intervals, rather than a civil wall-clock that can be adjusted.
 
-Quy tắc trọng tâm:
+Core pattern:
 
 ```java
 long started = System.nanoTime();
@@ -23,71 +23,71 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức**: `doWork()` và `recordElapsed(...)` đại diện cho tác vụ và nơi ghi nhận metric của ứng dụng. Các chương trình Java hoàn chỉnh, có thể biên dịch/chạy và được kiểm thử, xuất hiện ở những mục sau.
+This is an **illustrative snippet inside a method**: `doWork()` and `recordElapsed(...)` represent the application's work and metric recording. Complete, compilable/runnable, and verified Java programs appear in later sections.
 
-**Không dùng giá trị thô của `nanoTime()` làm timestamp, không lấy một lần `nanoTime()` trừ một lần `currentTimeMillis()` và không lấy nanoTime của hai JVM khác nhau để tính chênh lệch.**
+**Never use raw `nanoTime()` values as timestamps, never subtract `currentTimeMillis()` from `nanoTime()`, and never subtract `nanoTime` values from two different JVMs.**
 
-## 2. Đồng hồ tường (wall clock) và đồng hồ đo khoảng thời gian
+## 2. Wall Clock vs. Elapsed-Time Clock
 
-**Wall clock** trả lời “bây giờ là lúc nào” trong hệ thống thời gian dân sự hoặc epoch UTC. Nó cần thiết cho lịch, timestamp sự kiện, giao tiếp giữa máy và hiển thị múi giờ, nhưng có thể bị điều chỉnh khi đồng hồ máy được đồng bộ, người quản trị sửa giờ hoặc có các thay đổi về nguồn thời gian.
+**A wall clock** answers "what time is it now" in civil time or UTC epoch. It is essential for schedules, event timestamps, inter-machine communication, and time-zone display, yet it can jump when the system clock is synchronized, adjusted by an administrator, or modified by time-source updates.
 
-**Nguồn thời gian đơn điệu** phục vụ đo **khoảng thời gian trôi qua**. Thay vì gắn kết với 1970-01-01 UTC, nó dùng một mốc nội bộ và bạn quan tâm tới hiệu `end - start`. Tên gọi “đơn điệu” nhấn mạnh mục đích tránh các cú nhảy đồng hồ dân sự làm phép đo elapsed time âm hoặc sai.
+**A monotonic time source** serves to measure **elapsed time**. Rather than anchoring to 1970-01-01 UTC, it uses an internal origin, and you care only about the difference `end - start`. Calling it "monotonic" highlights its goal of preventing civil clock adjustments from making elapsed measurements negative or wrong.
 
-| Câu hỏi | API phù hợp | Không nên dùng thay thế |
+| Question | Suitable API | Avoid Using Instead |
 | --- | --- | --- |
-| Request nhận lúc nào theo UTC? | `Instant.now()` | `System.nanoTime()` làm timestamp |
-| In ngày giờ cho người dùng | `ZonedDateTime` / `DateTimeFormatter` | Nano tick |
-| Một lời gọi API mất bao nhiêu ms? | `System.nanoTime()` lấy **hiệu** | Chênh `LocalDateTime.now()` |
-| Đã quá timeout 250 ms chưa? | Hiệu nano tick so với `TimeUnit.MILLISECONDS.toNanos(250)` | So mốc epoch có thể bị điều chỉnh |
-| Công việc dùng bao nhiêu CPU time? | CPU timer như `ThreadMXBean` nếu được hỗ trợ | Nano elapsed time nếu muốn CPU-only |
-| Chu kỳ tháng/năm trên lịch | `Period` hoặc ngày/tháng theo lịch | Duration hoặc nano ticks |
-| Lưu một elapsed duration ra báo cáo | `Duration` hoặc số kèm đơn vị rõ | Raw `nanoTime()` |
+| When was the request received in UTC? | `Instant.now()` | `System.nanoTime()` as a timestamp |
+| Print date-time for a user | `ZonedDateTime` / `DateTimeFormatter` | Nano ticks |
+| How many ms did an API call take? | `System.nanoTime()` **difference** | Difference of `LocalDateTime.now()` |
+| Has a 250 ms timeout expired? | Nano tick difference vs. `TimeUnit.MILLISECONDS.toNanos(250)` | Comparing epoch timestamps subject to adjustment |
+| How much CPU time did work consume? | A CPU timer like `ThreadMXBean` if supported | Nano elapsed time when wanting CPU-only time |
+| Calendar monthly/yearly cycles | `Period` or calendar date/month types | `Duration` or nano ticks |
+| Store an elapsed duration in a report | `Duration` or a number with explicit unit | Raw `nanoTime()` |
 
-**Daylight saving time (DST) không tự làm epoch milliseconds nhảy**: đổi offset khi hiển thị giờ địa phương không thay đổi bản chất UTC epoch. Rủi ro của wall clock với elapsed time là khả năng **đồng hồ hệ thống được chỉnh** và các đặc tính không bảo đảm đơn điệu, không phải cứ đến ngày DST thì `currentTimeMillis()` tất yếu nhảy lùi.
+**Daylight saving time (DST) does not by itself jump epoch milliseconds**: changing local display offsets does not alter the underlying UTC epoch. The wall-clock risk for elapsed time comes from **system clock adjustments** and non-monotonic behavior, not `currentTimeMillis()` automatically jumping backward on DST days.
 
-## 3. Hợp đồng chính xác của `System.nanoTime()`
+## 3. Exact Contract of `System.nanoTime()`
 
-JavaDoc `System.nanoTime()` mô tả nó là “giá trị hiện tại của nguồn thời gian độ phân giải cao trong JVM”, đơn vị **nanosecond**. Những điểm quan trọng:
+The `System.nanoTime()` Javadoc describes it as "the current value of the running Java Virtual Machine's high-resolution time source, in **nanoseconds**." Key points:
 
-- **Chỉ dùng để đo elapsed time**, không liên quan trực tiếp đến ngày/giờ tường hoặc UTC.
-- Giá trị biểu diễn nanoseconds tính từ **một mốc cố định nhưng tùy ý**; mốc đó có thể ở tương lai, nên **giá trị âm là hợp lệ**.
-- Các lời gọi trong **cùng một JVM instance** chia sẻ mốc gốc; các JVM khác có thể có mốc khác.
-- Giá trị có **đơn vị nanosecond**, nhưng không bảo đảm clock có khả năng phân biệt mọi khoảng cách 1 ns. **Precision của biểu diễn không bằng resolution của nguồn**.
-- Các chênh lệch quá khoảng **2^63 nanoseconds (~292 năm)** không thể được tính đúng bằng một phép trừ `long` đơn giản do tràn.
-- **Chỉ hiệu giữa hai lần đọc mới có nghĩa**. Đừng coi giá trị thô là timestamp hoặc so sánh với epoch.
+- **Only for measuring elapsed time**, unrelated directly to wall-clock date/time or UTC.
+- Values represent nanoseconds from **a fixed but arbitrary origin**; that origin may even lie in the future, so **negative values are valid**.
+- Calls within **the same JVM instance** share an origin; different JVMs can have different origins.
+- Values have **nanosecond units**, yet there is no guarantee the clock can distinguish every 1 ns interval. **Representational precision does not equal source resolution**.
+- Differences exceeding roughly **2^63 nanoseconds (~292 years)** cannot be computed accurately with a simple `long` subtraction due to overflow.
+- **Only the difference between two readings has meaning**. Never treat raw values as timestamps or compare them with epoch time.
 
-Vì vậy:
+Therefore:
 
 ```java
 long t0 = System.nanoTime();
-// Tác vụ cần đo.
+// Work to measure.
 long t1 = System.nanoTime();
 long elapsedNanos = t1 - t0;
 ```
 
-Không viết:
+Do not write:
 
 ```java
-long timestamp = System.nanoTime(); // Sai ý nghĩa: không phải UTC timestamp.
+long timestamp = System.nanoTime(); // Wrong semantics: not a UTC timestamp.
 ```
 
-Cũng không gọi `Instant.ofEpochSecond(System.nanoTime())`: nano tick không phải epoch seconds; phép chuyển đó tự bịa một mốc thời gian dân sự.
+Nor call `Instant.ofEpochSecond(System.nanoTime())`: nano ticks are not epoch seconds; that conversion fabricates a meaningless civil timestamp.
 
-### “Đơn điệu” không có nghĩa mỗi lần gọi đều phải lớn hơn trước
+### "Monotonic" Does Not Mean Every Call Must Exceed the Previous One
 
-Nguồn đo có thể có **độ phân giải hữu hạn**; hai lần đọc rất sát nhau có thể cho cùng giá trị, `elapsedNanos == 0`, đặc biệt khi khối đo rất ngắn. Tên “nanoTime” không cam kết rằng mỗi thao tác mất tối thiểu một nano giây hay rằng mọi thời điểm đo đều khác nhau.
+The time source can have **finite resolution**; two consecutive readings very close together may return the exact same value, `elapsedNanos == 0`, especially for very short blocks. The name "nanoTime" does not promise every operation takes at least one nanosecond or that every reading differs.
 
-Ngoài ra, đặc tính của nguồn thời gian qua suspend/resume, máy ảo hóa, cấu hình hệ điều hành và phần cứng có thể khác nhau. Đừng suy từ `nanoTime()` ra một đồng hồ vật lý tuyệt đối lý tưởng trong mọi hoàn cảnh. API này vẫn là lựa chọn đúng **theo hợp đồng Java** cho khoảng thời gian chạy của tác vụ trong cùng JVM.
+Furthermore, time-source characteristics across suspend/resume, virtualization, OS configurations, and hardware can vary. Never extrapolate `nanoTime()` into an idealized physical clock across every environment. This API remains the right choice **under the Java contract** for measuring task execution intervals within the same JVM.
 
-## 4. Mẫu đo tối thiểu và ranh giới đo
+## 4. Minimal Measurement Pattern and Measurement Boundaries
 
-Quy trình thường gặp:
+Typical workflow:
 
-1. Đặt `start = System.nanoTime()` **ngay trước phần cần đo**.
-2. Thực thi đúng phần công việc đã xác định.
-3. Lấy `elapsed = System.nanoTime() - start` **ngay sau phần cần đo**.
-4. Chuyển đơn vị nếu cần, ghi metric hoặc kiểm tra timeout.
-5. Nếu phần công việc có thể ném exception, cân nhắc `try/finally` để vẫn ghi elapsed.
+1. Capture `start = System.nanoTime()` **immediately before the code to measure**.
+2. Execute the exact work defined.
+3. Capture `elapsed = System.nanoTime() - start` **immediately after the code to measure**.
+4. Convert units if needed, record metrics, or check timeouts.
+5. If the work can throw an exception, consider `try/finally` so elapsed time is still recorded.
 
 ```java
 long started = System.nanoTime();
@@ -98,23 +98,23 @@ long elapsed = System.nanoTime() - started;
 double elapsedMillis = elapsed / 1_000_000.0;
 ```
 
-Đây là đoạn minh họa trong phương thức có `calculateTotal()`. `elapsedMillis` có thể là số lẻ, ví dụ `1.234567` ms. Chia cho `1_000_000.0` (có dấu chấm) để dùng phép chia số thực; chia cho `1_000_000L` sẽ cho **số nguyên bị cắt phần lẻ**.
+This is an illustrative snippet inside a method containing `calculateTotal()`. `elapsedMillis` can have a fractional part, e.g., `1.234567` ms. Divide by `1_000_000.0` (with a decimal point) for floating-point division; dividing by `1_000_000L` produces a **truncated integer**.
 
-### Đo phần nào?
+### What Is Being Measured?
 
-Đo toàn bộ hàm có thể bao gồm:
-- CPU thực thi mã Java.
-- Chờ lock, scheduling và context switch.
-- Thời gian thực thi bên thứ ba.
-- Garbage collection hoặc các pause của runtime.
-- Chờ I/O, mạng, database hoặc filesystem.
-- Công việc đồng bộ bên trong phần được bao bởi hai timestamp.
+Measuring an entire method can include:
+- CPU executing Java code.
+- Lock contention, scheduling, and context switches.
+- Third-party execution time.
+- Garbage collection or runtime pauses.
+- Waiting on I/O, network, database, or filesystem.
+- Synchronous work inside the span bounded by the two timestamps.
 
-Đây là **latency theo thời gian trôi qua**, không phải “CPU time thuần”. Nếu bạn chỉ muốn đo một đoạn tính toán nhưng đặt `println`, khởi tạo framework, đọc file hoặc setup dữ liệu trong khoảng đo, kết quả sẽ bao gồm cả overhead đó. Hãy xác định start/end theo đúng câu hỏi cần trả lời.
+This is **elapsed wall latency**, not "pure CPU time". If you only intend to measure a computation yet put `println`, framework initialization, file reading, or data setup inside the measured block, the result includes that overhead. Set start/end boundaries to match the exact question being asked.
 
-## 5. Đơn vị: nanosecond, microsecond, millisecond, second
+## 5. Units: Nanoseconds, Microseconds, Milliseconds, Seconds
 
-Các hằng số cơ bản:
+Fundamental constants:
 
 ```text
 1 second      = 1,000 milliseconds
@@ -124,7 +124,7 @@ Các hằng số cơ bản:
 1 second      = 1,000,000,000 nanoseconds
 ```
 
-Để đổi từ `elapsedNanos`:
+To convert from `elapsedNanos`:
 
 ```java
 long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
@@ -132,23 +132,23 @@ double elapsedMillisPrecise = elapsedNanos / 1_000_000.0;
 Duration duration = Duration.ofNanos(elapsedNanos);
 ```
 
-Đoạn minh họa trong phương thức có import `java.util.concurrent.TimeUnit`, `java.time.Duration`.
+Illustrative snippet inside a method with `import java.util.concurrent.TimeUnit`, `java.time.Duration`.
 
-| Cách biểu diễn | Ý nghĩa | Cảnh báo |
+| Representation | Meaning | Warning |
 | --- | --- | --- |
-| `elapsedNanos` | Raw duration trong `long` nanoseconds | Không phải timestamp |
-| `TimeUnit.NANOSECONDS.toMillis(nanos)` | Số milli giây dạng `long` | Phần lẻ nhỏ hơn 1 ms bị bỏ |
-| `nanos / 1_000_000.0` | Số ms dạng `double` để hiển thị | Có thể mất chính xác biểu diễn số thực |
-| `Duration.ofNanos(nanos)` | Giá trị duration bất biến, có thể format/compare | `Duration` không tự tạo đồng hồ |
-| `TimeUnit.MILLISECONDS.toNanos(250)` | 250 ms → 250 triệu ns | Tránh tự nhân làm tràn khi timeout lớn |
+| `elapsedNanos` | Raw duration in `long` nanoseconds | Not a timestamp |
+| `TimeUnit.NANOSECONDS.toMillis(nanos)` | Milliseconds as `long` | Sub-1 ms fraction is discarded |
+| `nanos / 1_000_000.0` | Milliseconds as `double` for display | Can lose floating-point precision |
+| `Duration.ofNanos(nanos)` | Immutable duration value, formattable/comparable | `Duration` does not provide a clock |
+| `TimeUnit.MILLISECONDS.toNanos(250)` | 250 ms → 250 million ns | Avoids manual multiplication overflow on huge timeouts |
 
-`TimeUnit` có khả năng **chuyển đơn vị** và dùng trong nhiều API đồng bộ của Java như `Future.get(timeout, unit)`. Lưu ý conversion về đơn vị thô hơn có thể **truncation**; phép chuyển về đơn vị nhỏ hơn có thể **saturate** khi vượt miền `long` tùy hợp đồng của TimeUnit. Không tự tính `milliseconds * 1_000_000` trên `long` không kiểm soát overflow.
+`TimeUnit` performs **unit conversions** and is used in many Java concurrency APIs like `Future.get(timeout, unit)`. Note that converting to a coarser unit can **truncate**; converting to a finer unit can **saturate** at `long` bounds per `TimeUnit`'s contract. Never compute `milliseconds * 1_000_000` in unchecked `long` arithmetic.
 
-`Duration.ofNanos` thích hợp khi cần biểu diễn elapsed time dưới dạng một object có nghĩa, nhưng nó chỉ bọc kết quả đo được. `Duration.between(Instant.now(), Instant.now())` dùng hai lần đọc wall clock và **không thay thế** cơ chế đo monotonic.
+`Duration.ofNanos` fits well when representing elapsed time as a meaningful value object, though it merely wraps the measured result. `Duration.between(Instant.now(), Instant.now())` takes two wall-clock readings and **is no substitute** for monotonic measurement.
 
-## 6. Chương trình Java đầy đủ: đo một phép tính thật
+## 6. Complete Java Program: Measuring a Real Computation
 
-Tạo tệp `RealElapsedDemo.java`:
+Create file `RealElapsedDemo.java`:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -183,7 +183,7 @@ javac -encoding UTF-8 RealElapsedDemo.java
 java RealElapsedDemo
 ```
 
-Trên nguồn `nanoTime` hoạt động bình thường theo mục đích đo elapsed time, chương trình in:
+On a normally functioning `nanoTime` source for elapsed-time measurement, the program prints:
 
 ```text
 result = 50005000
@@ -192,9 +192,9 @@ elapsed nanos captured = true
 elapsed millis >= 0 = true
 ```
 
-Mục đích của ví dụ là minh họa **cách đặt hai lần đo** và tránh ràng buộc bài học vào một con số thời gian cụ thể. Kết quả phép cộng `1 + ... + 10000 = 50005000` là cố định; còn **`elapsed` thực tế thay đổi theo CPU, JIT, GC, tải hệ thống và thời điểm chạy**.
+The goal of this example is to illustrate **placing two measurements** while avoiding tying the lesson to a single hardcoded timing number. The sum `1 + ... + 10000 = 50005000` is fixed, whereas **actual `elapsed` varies by CPU, JIT, GC, system load, and run**.
 
-Nếu muốn nhìn số thực:
+If you want to view a decimal number:
 
 ```java
 System.out.printf(
@@ -203,25 +203,25 @@ System.out.printf(
         elapsed / 1_000_000.0);
 ```
 
-Dòng này là **đoạn minh họa thêm trong `main`**, kết quả số là biến động nên không có stdout cố định để chép nguyên văn. Với khối đo ngắn, kết quả còn chứa overhead đọc clock; **đừng lấy một phép đo duy nhất để kết luận thuật toán nhanh hay chậm**.
+This line is an **additional snippet inside `main`**; its numeric output fluctuates, so no fixed stdout is listed verbatim. For short measured blocks, the reading also includes clock-read overhead; **never draw conclusions about algorithm speed from a single run**.
 
-## 7. Stopwatch là một abstraction cho khoảng thời gian
+## 7. Stopwatch as an Interval Abstraction
 
-Khi ứng dụng nhiều nơi cần đo khoảng thời gian, có thể đóng gói việc lấy start, đọc elapsed, dừng và chuyển đơn vị vào một **Stopwatch** nhỏ.
+When an application measures intervals in many places, starting, reading elapsed time, stopping, and converting units can be encapsulated into a small **Stopwatch**.
 
-Hợp đồng thiết kế:
-- Ghi `started` đúng một lần khi bắt đầu.
-- Đọc ticker hiện tại rồi lấy **hiệu** so với `started`.
-- Sau khi `stop()`, giữ một giá trị dừng không đổi.
-- Không cung cấp raw tick như timestamp có ý nghĩa với người dùng.
-- Không giả định một Stopwatch dùng đồng thời nhiều thread nếu class chưa thiết kế đồng bộ.
-- Hỗ trợ **ticker injection** để test mà không phải ngủ thật.
+Design contract:
+- Record `started` once at start.
+- Read the current ticker and take the **difference** relative to `started`.
+- After `stop()`, retain a constant stopped value.
+- Never expose raw ticks as user-facing timestamps.
+- Do not assume a `Stopwatch` is safe for concurrent threads unless designed with synchronization.
+- Support **ticker injection** so tests don't need real sleeps.
 
-Java có interface `LongSupplier` (Java 8) — chức năng nhận `long` không cần argument. Dùng `System::nanoTime` cho production và một biến giả lập `AtomicLong::get` cho test.
+Java has the `LongSupplier` interface (Java 8)—a function taking no arguments and returning `long`. Use `System::nanoTime` in production and a mock `AtomicLong::get` in tests.
 
-## 8. Ví dụ đầy đủ: Stopwatch với ticker có thể thay thế trong test
+## 8. Complete Example: Stopwatch with Swappable Test Ticker
 
-Tạo `MonotonicStopwatchDemo.java`:
+Create `MonotonicStopwatchDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -297,25 +297,25 @@ millis truncated = 123
 millis decimal = 123.456789
 ```
 
-`AtomicLong fake` ở đây là **nguồn thời gian giả lập**, không phải đồng hồ thật. Sau khi `stop()`, dù `fake` tăng thêm 200 triệu nano, `elapsedNanos()` vẫn trả kết quả đã chốt.
+`AtomicLong fake` here is a **simulated time source**, not a real clock. After `stop()`, even when `fake` advances by 200 million nanoseconds, `elapsedNanos()` continues returning the latched result.
 
-Trong production có thể gọi:
+In production, you can call:
 
 ```java
 Stopwatch stopwatch = Stopwatch.start(System::nanoTime);
 try {
-    // Đo phần việc thực sự cần thiết.
+    // Measure only the essential work.
 } finally {
     long nanos = stopwatch.stop();
-    // Ghi metric theo đơn vị nanos.
+    // Record metric in nanos.
 }
 ```
 
-Đoạn này minh họa **bên trong phạm vi nhìn thấy class Stopwatch** và không phải chương trình chạy độc lập. Nếu Stopwatch được dùng bởi nhiều thread, cần quyết định rõ ownership/đồng bộ; class đơn giản bên trên là **single-owner**, không hứa thread-safe chỉ vì ticker là AtomicLong.
+This snippet illustrates usage **within scope of the `Stopwatch` class** and is not a standalone program. If a `Stopwatch` is shared across threads, define ownership/synchronization explicitly; the simple class above is **single-owner** and does not promise thread safety merely because the ticker is an `AtomicLong`.
 
-## 9. Kiểm thử đồng hồ đơn điệu không cần Thread.sleep
+## 9. Testing Monotonic Clocks Without Thread.sleep
 
-Test “ngủ 50 ms rồi assert elapsed == 50 ms” dễ thất bại vì scheduler, độ phân giải clock, pause GC và tải hệ thống. Với logic chuyển đơn vị, deadline, pause/resume hoặc trạng thái stopwatch, **inject ticker giả** sẽ đáng tin hơn:
+Tests that "sleep 50 ms and assert elapsed == 50 ms" are flaky due to OS scheduling, clock resolution, GC pauses, and system load. For unit conversions, deadlines, pause/resume, or stopwatch state, **injecting a fake ticker** is far more reliable:
 
 ```java
 AtomicLong ticker = new AtomicLong(1_000L);
@@ -324,52 +324,52 @@ long started = ticker.get();
 ticker.addAndGet(250_000_000L);
 
 long elapsed = ticker.get() - started;
-// Chính xác 250_000_000 nanos = 250 milliseconds.
+// Exactly 250_000_000 nanos = 250 milliseconds.
 ```
 
-Đây là đoạn minh họa với `import java.util.concurrent.atomic.AtomicLong`. Không cần đợi 250 ms thật để test.
+This snippet requires `import java.util.concurrent.atomic.AtomicLong`. No need to wait a real 250 ms to test.
 
-Hãy tách hai loại test:
-- **Unit test logic**: dùng nguồn giả lập để kiểm tra tính toán, ranh giới, timeout, trạng thái stop.
-- **Integration/production observation**: sử dụng `System.nanoTime` thật để đo tính năng trên runtime và phần cứng mục tiêu.
+Separate two kinds of tests:
+- **Logic unit tests**: use a simulated source to test math, boundaries, timeouts, and stopped state.
+- **Integration/production observation**: use real `System.nanoTime` to measure behavior on the target runtime and hardware.
 
-Nếu test sự kiện theo **ngày/giờ dân sự** như lịch hẹn “ngày mai”, nên inject `java.time.Clock`. Nếu test **elapsed ticks**, inject `LongSupplier` hoặc abstraction `Ticker` riêng. `Clock.fixed(...)` cung cấp **fixed Instant**, nhưng **không biến `System.nanoTime()` thành đồng hồ test có thể điều khiển**.
+When testing **civil calendar events** like "tomorrow's appointment", inject `java.time.Clock`. When testing **elapsed ticks**, inject `LongSupplier` or a custom `Ticker` abstraction. `Clock.fixed(...)` supplies a **fixed `Instant`**, yet **does not turn `System.nanoTime()` into a controllable test clock**.
 
-## 10. Timeout: so **hiệu thời gian**, không so timestamp cộng timeout
+## 10. Timeouts: Compare **Time Differences**, Not Timestamp Plus Timeout
 
-Khi ứng dụng cần kiểm tra “đã quá 250 ms chưa?”, mẫu đơn giản:
+When checking "have 250 ms elapsed?", the clean pattern is:
 
 ```java
 long started = System.nanoTime();
 long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(250L);
 
-// ... trong vòng lặp hoặc điểm kiểm tra ...
+// ... inside loop or check point ...
 boolean expired =
         System.nanoTime() - started >= timeoutNanos;
 ```
 
-Đây là đoạn minh họa sau khi import `java.util.concurrent.TimeUnit`. Nhớ dùng **cùng đơn vị** hai vế. Trong trường hợp timeout dưới `Long.MAX_VALUE` nanoseconds và khoảng elapsed thực tế trong miền hiệu biểu diễn được, cách này tránh lỗi so sánh mốc tuyệt đối khi bộ đếm `long` wrap.
+This snippet assumes `import java.util.concurrent.TimeUnit`. Keep **both sides in the same unit**. When `timeoutNanos` is under `Long.MAX_VALUE` and the actual elapsed span fits in a representable difference, this avoids wrap-around bugs in raw `long` comparisons.
 
-**Không khuyến nghị:**
+**Not recommended:**
 
 ```java
 long deadline = started + timeoutNanos;
 boolean expired = System.nanoTime() >= deadline;
 ```
 
-Vì `nanoTime` có gốc tùy ý và `long` có thể wrap qua `Long.MAX_VALUE` sang vùng âm, việc so sánh **giá trị raw** với `>=` có thể kết luận sai. Phép trừ **`now - started`** mới là cách JavaDoc minh họa.
+Because `nanoTime` has an arbitrary origin and `long` can wrap past `Long.MAX_VALUE` into negative values, comparing **raw values** with `>=` can reach the wrong conclusion. Subtracting **`now - started`** is the pattern shown in the Javadoc.
 
-Không lấy `started` từ một JVM rồi dùng `now` của JVM khác; mốc origin không được chia sẻ qua tiến trình. Đối với timeouts phân tán, cần protocol và thiết kế deadline có thông tin thời gian, đồng bộ/trễ mạng rõ ràng, không truyền raw nano tick.
+Never take `started` from one JVM and `now` from another; origins are not shared across processes. For distributed timeouts, use protocols and deadline designs with explicit time and network-latency semantics rather than passing raw nano ticks.
 
-### Mốc overflow cần hiểu
+### Understanding Overflow Boundaries
 
-Phạm vi biểu diễn signed `long` là từ `Long.MIN_VALUE` tới `Long.MAX_VALUE`. Một `System.nanoTime()` có thể có giá trị âm, và số tick có thể wrap. Với khoảng đo thực dưới khoảng **292 năm**, phép **hiệu có thứ tự** vẫn có thể khôi phục elapsed đúng trong miền `long` dù raw counter đi qua biên.
+Signed `long` spans from `Long.MIN_VALUE` to `Long.MAX_VALUE`. `System.nanoTime()` can start negative, and ticks can wrap. For actual intervals shorter than about **292 years**, taking the **ordered difference** still recovers the right elapsed value in `long` even when the raw counter crosses the boundary.
 
-Nhưng **không có lời hứa** rằng đo khoảng 300 năm có thể diễn đạt bằng một `long` nanoseconds. Đừng dùng logic này như bộ lưu trữ duration vô hạn; với timeout thực tế tính bằng mili giây/giây/phút/giờ, miền `long` rất rộng.
+There is **no promise**, however, that a 300-year span fits in a single `long` of nanoseconds. Do not use this pattern as infinite duration storage; for practical timeouts in milliseconds/seconds/minutes/hours, the `long` range is ample.
 
-## 11. Ví dụ đầy đủ: sai lầm ở biên Long.MAX_VALUE
+## 11. Complete Example: Pitfall at the Long.MAX_VALUE Boundary
 
-Tạo `TimeoutArithmeticDemo.java`:
+Create `TimeoutArithmeticDemo.java`:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -426,64 +426,64 @@ timeout millis->nanos = 250000000
 negative origin permitted = true
 ```
 
-Chúng ta tạo **giá trị giả lập gần `Long.MAX_VALUE`** để quan sát wrap, không có nghĩa `System.nanoTime()` của một JVM mới luôn bắt đầu gần số này. Khi mới trôi **5 ns** (ít hơn timeout 20 ns), phép so sánh raw `before >= deadline` lại **true** vì phép cộng deadline đã tràn sang miền âm — kết luận timeout sai. Trong khi đó `before - started` = 5, phép so sánh theo **hiệu** đúng là false.
+We construct **simulated values near `Long.MAX_VALUE`** to observe wrap-around, which does not mean a fresh JVM's `System.nanoTime()` always starts near this value. When only **5 ns** have elapsed (less than the 20 ns timeout), raw comparison `before >= deadline` evaluates to **`true`** because adding `deadline` overflowed into negative territory—a false timeout. Meanwhile, `before - started` = 5, so difference comparison rightly returns `false`.
 
-Khi trôi 25 ns, `after - started` = 25 dù raw tick đã wrap. Đó là lý do chọn công thức **`now - started >= timeoutNanos`** cho kiểm tra elapsed/timeout.
+Once 25 ns elapse, `after - started` = 25 even though raw ticks wrapped. That is why **`now - started >= timeoutNanos`** is the right formula for elapsed/timeout checks.
 
-Lưu ý khi timeout = 0, điều kiện thường có nghĩa đã hết hạn ngay; với timeout âm, ví dụ chủ động báo lỗi thay vì cố giải thích một yêu cầu không hợp lệ. Các API thư viện khác có thể định nghĩa riêng về timeout bằng 0/âm — đọc hợp đồng của từng API.
+Note that when timeout = 0, the condition typically means expired immediately; for negative timeouts, the example deliberately rejects invalid input instead of guessing an interpretation. Other library APIs may define custom semantics for zero/negative timeouts—read each API's contract.
 
-## 12. Tránh vòng lặp busy-wait khi chờ timeout
+## 12. Avoid Busy-Wait Loops When Waiting on Timeouts
 
-Một ví dụ không nên dùng trong hệ thống thực:
+An example to avoid in real systems:
 
 ```java
 long started = System.nanoTime();
 long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(500);
 
 while (System.nanoTime() - started < timeoutNanos) {
-    // Busy spin: chiếm CPU mà không làm việc.
+    // Busy spin: burns CPU doing nothing.
 }
 ```
 
-Công thức đo **không sai**, nhưng thiết kế chờ **có thể sai**:
-- Vòng lặp gọi nanoTime liên tục, tiêu tốn CPU.
-- Không bảo đảm thức dậy hay dừng chính xác từng nanosecond.
-- Có thể tranh tài nguyên với thread khác.
-- Nếu timeout được dùng để chờ I/O/lock/future, thư viện thường có primitive chờ tốt hơn.
+The measurement formula is **not wrong**, yet the waiting design **can be wrong**:
+- The loop calls `nanoTime` continuously, burning CPU.
+- Does not guarantee waking or stopping to the exact nanosecond.
+- Can starve other threads of CPU resources.
+- If waiting on I/O, locks, or futures, libraries usually offer far better blocking primitives.
 
-Ưu tiên API timeout sẵn có, ví dụ:
+Prefer built-in timeout APIs, for example:
 
 ```java
 Future<String> future = executor.submit(task);
 try {
     String result = future.get(250, TimeUnit.MILLISECONDS);
-    // Dùng result.
+    // Use result.
 } catch (TimeoutException ex) {
-    future.cancel(true); // Chỉ gửi yêu cầu hủy/interruption.
+    future.cancel(true); // Only sends a cancellation/interruption request.
 }
 ```
 
-Đây là đoạn minh họa **trong phương thức**, giả định `executor`, `task` đã tồn tại và đã import `java.util.concurrent.*`; còn phải xử lý `InterruptedException` và `ExecutionException` theo hợp đồng của ứng dụng. `cancel(true)` không bảo đảm task lập tức dừng, vì task cần hợp tác với interruption.
+This is an illustrative snippet **inside a method**, assuming `executor` and `task` exist and `java.util.concurrent.*` is imported; you must also handle `InterruptedException` and `ExecutionException` per application contract. `cancel(true)` does not guarantee immediate task termination, as the task must cooperate with interruption.
 
-Cũng có `Thread.sleep`, `LockSupport.parkNanos`, `Condition.awaitNanos` và các lời gọi blocking có timeout tùy use case. **Đặt timeout không có nghĩa scheduler bảo đảm thức dậy đúng thời điểm tuyệt đối**; độ trễ phát hiện timeout chịu ảnh hưởng tải hệ thống và cách thư viện triển khai.
+There are also `Thread.sleep`, `LockSupport.parkNanos`, `Condition.awaitNanos`, and blocking calls with timeouts depending on the use case. **Setting a timeout does not mean the scheduler guarantees waking at an exact instant**; timeout detection latency depends on system load and library implementation.
 
-## 13. Vì sao không dùng chênh `System.currentTimeMillis()`?
+## 13. Why Not Subtract `System.currentTimeMillis()`?
 
-`System.currentTimeMillis()` trả **epoch milliseconds** liên quan đến wall-clock UTC. Hai lần đọc có thể thuận tiện để in timestamp, nhưng khi đồng hồ hệ thống được điều chỉnh tiến/lùi, chênh lệch wall clock không nhất thiết phản ánh chính xác elapsed time thực.
+`System.currentTimeMillis()` returns **epoch milliseconds** tied to the UTC wall clock. Two readings can be convenient for printing timestamps, yet if the system clock is adjusted forward or backward, wall-clock difference no longer accurately reflects true elapsed time.
 
-Ví dụ giả định:
-- Trước tác vụ, clock tường là mốc `T`.
-- Trong lúc tác vụ chạy 80 ms, hệ thống bị chỉnh lùi 120.000 ms.
-- Hiệu hai wall timestamps có thể bằng **-120.000 ms** xấp xỉ, dù tác vụ không chạy ngược thời gian.
-- Nguồn elapsed tick độc lập với thay đổi wall-clock vẫn có thể cho kết quả gần **80 ms**.
+Hypothetical scenario:
+- Before the task, the wall clock is at `T`.
+- While the task runs for 80 ms, the system clock is set back by 120,000 ms.
+- The difference between the two wall timestamps can be roughly **-120,000 ms**, even though the task did not run backward in time.
+- An elapsed-tick source decoupled from wall-clock adjustments can still report near **80 ms**.
 
-**Mô phỏng này cố tình đơn giản hóa** thành hai nguồn thời gian giả, không nói mọi JDK/hệ điều hành đều chỉnh giờ theo cách giống hệt. Nó minh họa vì sao không chọn wall clock cho elapsed time.
+**This simulation intentionally simplifies** to two mock time sources and does not claim every JDK/OS handles NTP identically. It illustrates why wall clocks should not be chosen for elapsed time.
 
-`Instant.now()` và `Clock.systemUTC()` cũng phục vụ lịch/timestamp; chúng không bảo đảm wall-clock sẽ đơn điệu như một ticker elapsed. Ngược lại, `nanoTime()` không cho biết giờ UTC của một sự kiện. Với logging có thể ghi **cả timestamp UTC để định vị sự kiện và duration monotonic để đo độ trễ**, không dùng một giá trị thay thế giá trị kia.
+`Instant.now()` and `Clock.systemUTC()` likewise serve calendars/timestamps; they do not guarantee wall-clock monotonicity like an elapsed ticker. Conversely, `nanoTime()` cannot tell you the UTC time of an event. For logging, you can record **both a UTC timestamp to locate the event and a monotonic duration to measure latency**, never substituting one for the other.
 
-## 14. Chương trình đầy đủ: mô phỏng wall-clock bị chỉnh lùi
+## 14. Complete Program: Simulating a Backward Wall-Clock Jump
 
-Tạo `WallClockJumpDemo.java`:
+Create `WallClockJumpDemo.java`:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -499,10 +499,10 @@ public class WallClockJumpDemo {
         long startWall = wallMillis.get();
         long startTick = tickNanos.get();
 
-        // Mô phỏng thay đổi 2 phút của đồng hồ tường.
+        // Simulate a 2-minute backward jump on the wall clock.
         wallMillis.addAndGet(-120_000L);
 
-        // Ticker elapsed vẫn tiến 80 milliseconds.
+        // Elapsed ticker still advances 80 milliseconds.
         tickNanos.addAndGet(80_000_000L);
 
         System.out.println("simulated wall delta ms = " +
@@ -526,22 +526,22 @@ simulated elapsed ms = 80
 same origin needed = true
 ```
 
-Cả hai nguồn thời gian đều là **AtomicLong giả lập**, không truy cập clock thực. Mục đích là test chính sách đo, không phải mô tả việc một hệ điều hành thật xử lý NTP thế nào.
+Both time sources are **mocked `AtomicLong`s**, accessing no real clock. The purpose is to test measurement policy, not describe how a specific OS handles NTP.
 
-Điểm đáng lưu ý: hiệu hai raw tick có nghĩa khi chúng được đọc từ **cùng một ticker có chung origin**. Không so tick của JVM này với tick của JVM khác dù chúng chạy trên cùng máy. Với phân tích request xuyên nhiều service, cần trace/span timing của từng service và giao thức đồng bộ hóa thích hợp.
+Worth noting: the difference between two raw ticks is meaningful only when read from **the same ticker sharing an origin**. Never subtract ticks from one JVM and another, even on the same machine. For request analysis across multiple services, measure each service's span with its own ticker and aggregate traces/metrics using a proper observability protocol.
 
-## 15. Ghi nhận duration ngay cả khi tác vụ thất bại
+## 15. Recording Duration Even When a Task Fails
 
-Nếu đo một tác vụ có thể ném exception, đoạn ghi elapsed **sau** lời gọi sẽ không được chạy khi exception xảy ra:
+If measuring an operation that can throw an exception, recording elapsed time **after** the call will be skipped if an exception occurs:
 
 ```java
 long started = System.nanoTime();
 sendRequest();
 long elapsed = System.nanoTime() - started;
-// Không chạy nếu sendRequest() ném exception.
+// Never runs if sendRequest() throws.
 ```
 
-Mẫu thường dùng:
+Common pattern:
 
 ```java
 long started = System.nanoTime();
@@ -553,22 +553,22 @@ try {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức với `sendRequest()` và `metrics` do ứng dụng cung cấp. `finally` được thực thi khi khối try rời đi bình thường hoặc do exception (trừ tình huống JVM/process dừng đột ngột); giúp thu được latency của các request thất bại, vốn cũng có giá trị theo dõi.
+This is an illustrative snippet inside a method with application-provided `sendRequest()` and `metrics`. The `finally` block executes whether `try` exits normally or via an exception (barring sudden JVM/process termination), capturing latency of failed requests, which is equally valuable to monitor.
 
-**Cần chú ý:** nếu `metrics.record(...)` tự ném exception, nó có thể **che exception gốc** của `sendRequest()`. Trong thực tế cần làm metrics observer đủ tin cậy, hoặc bắt/xử lý lỗi ghi metrics theo chính sách, không để instrumentation làm thay đổi kết quả chính. Một `finally` cũng không bảo đảm thống kê được tác vụ nếu tiến trình bị kill hoặc có lỗi máy.
+**Be careful:** if `metrics.record(...)` itself throws an exception, it can **mask the original exception** from `sendRequest()`. In practice, make metric observers reliable or catch/handle recording errors per policy so instrumentation never alters business outcomes. Also, `finally` cannot record metrics if the process is killed or hardware fails.
 
-### Đo một operation hay toàn bộ pipeline?
+### Measuring One Operation vs. an Entire Pipeline?
 
-- Đo transaction cấp cao: bao từ nhận request tới hoàn tất response (end-to-end).
-- Đo từng bước: gọi database, serialize, HTTP request, xử lý business.
-- Đo tác vụ thất bại: dùng finally để ghi duration và status riêng.
-- Đo asynchronous: bắt đầu trước việc cần tính, kết thúc ở **completion thật**, không ở thời điểm chỉ gửi/lên lịch task.
+- Measuring a high-level transaction: spans from receiving the request to completing the response (end-to-end).
+- Measuring individual steps: database calls, serialization, HTTP requests, business processing.
+- Measuring failed tasks: use `finally` to record duration alongside an explicit status.
+- Measuring asynchronous work: start before the task begins, and end at **actual completion**, not merely when submitting/scheduling the task.
 
-Các tầng có thể chồng lên nhau; **đừng cộng thời lượng các span chồng lấn rồi tự kết luận đó là latency end-to-end**.
+Layers can overlap; **never add overlapping span durations together and call that end-to-end latency**.
 
-## 16. Chương trình đầy đủ: try/finally và exception vẫn được giữ
+## 16. Complete Program: try/finally Preserving Exceptions
 
-Tạo `FinallyTimingDemo.java`:
+Create `FinallyTimingDemo.java`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -624,48 +624,48 @@ failure = IllegalStateException
 reported intervals = 2
 ```
 
-`report.accept(elapsed)` được gọi **cả khi thành công và khi work ném exception**, nên bộ đếm là 2. Duration thực tế không in ra vì nó là biến ngẫu nhiên theo runtime. Nếu thực sự gửi nó tới một metrics backend, hãy bảo đảm callback báo cáo không phá luồng xử lý hoặc che lỗi gốc.
+`report.accept(elapsed)` is invoked **both on success and when `work` throws**, so the counter reaches 2. Actual durations are not printed because they vary randomly at runtime. If sending metrics to a backend, ensure the reporting callback neither breaks flow nor hides original errors.
 
-Lớp minh họa dùng generic `Supplier<T>` và `LongConsumer` của Java 8; có thể mở rộng bằng `Runnable`, checked exception hoặc các cơ chế đo tích hợp tùy nhu cầu, nhưng cần giữ semantics try/finally và phạm vi đo rõ ràng.
+The demo uses Java 8's generic `Supplier<T>` and `LongConsumer`; it can be extended for `Runnable`, checked exceptions, or built-in instrumentation as needed, while keeping `try/finally` semantics and clear measurement scope.
 
-## 17. Đo CPU time khác elapsed time
+## 17. Measuring CPU Time Differs from Elapsed Time
 
-Giả sử một thread:
-- Tính toán 20 ms trên CPU.
-- Chờ kết nối database 150 ms.
-- Bị scheduler tạm dừng 30 ms.
+Suppose a thread:
+- Computes for 20 ms on the CPU.
+- Waits on a database connection for 150 ms.
+- Is preempted by the scheduler for 30 ms.
 
-Theo mô hình đơn giản, **elapsed latency có thể gần 200 ms**, còn **CPU time của thread** có thể gần 20 ms. `System.nanoTime()` đo **thời gian trôi qua**, không biết mã đang chạy CPU hay chờ.
+In this simple model, **elapsed latency is around 200 ms**, whereas the **thread's CPU time is around 20 ms**. `System.nanoTime()` measures **elapsed time**, unaware of whether code was executing on a core or waiting.
 
-Nếu mục tiêu là CPU sử dụng riêng cho thread, có thể nghiên cứu API `java.lang.management.ThreadMXBean` (ví dụ `getCurrentThreadCpuTime()`), **kiểm tra `isCurrentThreadCpuTimeSupported()`, trạng thái enable và hành vi implementation trước khi dùng**. Nó có hợp đồng và độ phủ khác `System.nanoTime()`; không nên coi là một cách “đo elapsed nhanh hơn”.
+If the goal is per-thread CPU usage, explore `java.lang.management.ThreadMXBean` (e.g., `getCurrentThreadCpuTime()`), **checking `isCurrentThreadCpuTimeSupported()`, enabled state, and implementation behavior before using it**. It has a different contract and overhead than `System.nanoTime()`; never view it as a "faster way to measure elapsed time".
 
-| Metric | Bản chất | Điều nên đo |
+| Metric | Nature | What to Measure With |
 | --- | --- | --- |
-| Wall/elapsed latency | Thời gian từ bắt đầu đến kết thúc, bao gồm chờ | `System.nanoTime()` |
-| Thread CPU time | CPU time được quy cho một thread khi được hỗ trợ | `ThreadMXBean` |
-| Throughput | Số thao tác hoàn tất trên một đơn vị thời gian | Đếm completions + khoảng đo rõ |
-| Deadline miss | Có quá hạn không | Elapsed tick so với timeout |
-| Timestamp | Sự kiện xảy ra lúc nào UTC | `Instant.now(clock)` |
-| Allocation/GC/lock wait | Chi phí tài nguyên cụ thể | Profiler/JFR/metrics tương ứng |
+| Wall/elapsed latency | Time from start to end, including waits | `System.nanoTime()` |
+| Thread CPU time | CPU time attributed to a thread when supported | `ThreadMXBean` |
+| Throughput | Completed operations per unit time | Count completions + clear measurement window |
+| Deadline miss | Whether a limit was exceeded | Elapsed ticks vs. timeout |
+| Timestamp | When an event occurred in UTC | `Instant.now(clock)` |
+| Allocation/GC/lock wait | Specific resource costs | Profiler / JFR / corresponding metrics |
 
-**Không kết luận thuật toán tiêu tốn CPU chỉ vì p99 latency tăng**. Latency có thể tăng do I/O, queue, lock contention, GC, giới hạn kết nối, vận hành bên ngoài hoặc tải nền.
+**Never conclude an algorithm is CPU-heavy solely because p99 latency increased**. Latency can spike due to I/O, queues, lock contention, GC, connection limits, external calls, or background load.
 
-## 18. Tổng hợp nhiều mẫu đo: min/median/mean không phải cả bức tranh
+## 18. Aggregating Samples: Min/Median/Mean Is Not the Whole Picture
 
-Một lần chạy chỉ là một quan sát. Để mô tả hành vi ứng dụng, thu nhiều mẫu dưới điều kiện test rõ ràng:
-- **min**: độ trễ thấp nhất quan sát được.
-- **median / p50**: một nửa số mẫu không cao hơn nó, một nửa không thấp hơn nó theo cách xác định percentile.
-- **mean**: trung bình cộng, có thể bị outlier kéo lệch.
-- **p95, p99**: nhìn phần đuôi phân phối latency, thường hữu ích cho trải nghiệm người dùng.
-- **max**: cao nhất trong tập đo, có thể bị một pause hoặc sự kiện nền chi phối.
+A single run is only one observation. To characterize application behavior, collect multiple samples under clear test conditions:
+- **min**: lowest observed latency.
+- **median / p50**: half the samples are at or below it, half at or above it by the chosen percentile definition.
+- **mean**: arithmetic average, easily skewed by outliers.
+- **p95, p99**: capture the tail of the latency distribution, often critical for user experience.
+- **max**: highest in the sample set, often dominated by a pause or background event.
 
-Đừng so hai thay đổi code chỉ bằng **min của vài lần chạy** rồi tuyên bố cải thiện có ý nghĩa. JIT warmup, GC, OS scheduler, nền tải và phân phối input có thể thay đổi kết quả; nên có số lượng mẫu đủ, baseline, độ biến thiên, môi trường và chế độ chạy rõ ràng.
+Do not compare two code changes using only the **min of a few runs** and declare a meaningful improvement. JIT warmup, GC, OS scheduling, background load, and input distribution all shift results; use sufficient sample counts, baselines, variance, and well-defined environments and modes.
 
-Khi đo rất nhiều request, tránh giữ vô hạn tất cả mẫu trong RAM. Có thể dùng histograms/metrics library để tính percentiles với chiến lược bộ nhớ phù hợp. Ví dụ dưới dùng một mảng nhỏ cố định để minh họa toán học của các thống kê, **không phải benchmark thực tế**.
+When measuring huge numbers of requests, avoid holding unbounded samples in RAM. Use histograms or a metrics library to compute percentiles with bounded memory. The example below uses a small fixed array to illustrate the math of these statistics, **not a real benchmark**.
 
-## 19. Chương trình đầy đủ: số liệu mẫu mô phỏng và thống kê
+## 19. Complete Program: Simulated Samples and Statistics
 
-Tạo `TimingStatisticsDemo.java`:
+Create `TimingStatisticsDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -674,7 +674,7 @@ import java.util.concurrent.TimeUnit;
 
 public class TimingStatisticsDemo {
     public static void main(String[] args) {
-        // Các duration giả lập, không phải thời gian đo máy.
+        // Simulated durations, not real machine measurements.
         long[] durationsNs = {
                 5_000_000L,
                 3_000_000L,
@@ -731,25 +731,25 @@ max ms = 11
 mean ms = 6.0
 ```
 
-Các số là **dữ liệu giả lập**, vì vậy kết quả cố định. Đoạn code minh họa cách đổi đơn vị bằng `TimeUnit` và tính mean bằng `double` để không mất phần lẻ. Với mảng có số phần tử chẵn, cách tính median cần lấy trung bình hai giá trị giữa theo định nghĩa bạn chọn; với nhiều mẫu nên xử lý tổng có thể overflow và chọn thư viện metrics phù hợp.
+The numbers are **simulated data**, so the output is deterministic. The code shows unit conversion via `TimeUnit` and computing the mean with `double` to preserve fractions. For arrays of even length, median requires averaging the two middle values per your chosen definition; with many samples, guard `sum` against overflow and pick an appropriate metrics library.
 
-**Một thống kê mô phỏng không chứng minh hiệu năng thật.** Trong production cần đo với workload và phân phối input đại diện, đồng thời theo dõi p95/p99, error rate, throughput và mức sử dụng tài nguyên khi cần.
+**Simulated statistics do not prove real performance.** In production, measure under representative workloads and input distributions while tracking p95/p99, error rate, throughput, and resource utilization as needed.
 
-## 20. Microbenchmark trên JVM: khi nào phải dùng JMH?
+## 20. Microbenchmarking on the JVM: When Must You Use JMH?
 
-`System.nanoTime()` đủ cho đo latency thực tế, log và đơn vị test đơn giản. Tuy nhiên, đối với việc so sánh **hai thuật toán/method rất ngắn trên JVM**, đo thủ công một lần trong `main` có thể cho kết quả sai do:
-- **JIT compilation / warm-up:** lần đầu chạy bao gồm interpreter, nạp lớp hoặc biên dịch tối ưu.
-- **Dead-code elimination:** JIT có thể loại bỏ phần tính nếu kết quả không được sử dụng.
-- **Constant folding:** các phép toán với dữ liệu hằng có thể được tính trước.
-- **Inlining và escape analysis:** runtime biến đổi cấu trúc và chi phí code.
-- **Clock read overhead:** một đoạn tính vài nanosecond có thể bị chi phí đo che lấp.
-- **GC, CPU scheduling và tần số CPU:** tạo nhiễu không phản ánh khác biệt thật.
-- **Workload không đại diện:** chạy vài giá trị nhỏ khác xa dữ liệu production.
-- **Compiler optimization of loops:** đo nhiều vòng không đồng nghĩa thời gian/iteration đúng nếu mã bị optimize theo cách không mong đợi.
+`System.nanoTime()` suffices for measuring real latency, logging, and simple unit checks. However, when comparing **two very short algorithms/methods on the JVM**, manual timing inside `main` can mislead due to:
+- **JIT compilation / warm-up:** early runs include interpretation, class loading, and tiered compilation.
+- **Dead-code elimination:** the JIT may remove computations whose results go unused.
+- **Constant folding:** operations on constant data may be precomputed.
+- **Inlining and escape analysis:** the runtime reshapes code structure and allocation costs.
+- **Clock-read overhead:** a few-nanosecond calculation can be swamped by timer overhead.
+- **GC, CPU scheduling, and CPU frequency scaling:** introduce noise unrelated to real differences.
+- **Non-representative workloads:** running a few tiny inputs differs sharply from production data.
+- **Loop compiler optimizations:** timing many loop iterations does not yield true per-iteration cost if the loop is optimized away or unrolled unexpectedly.
 
-**JMH (Java Microbenchmark Harness)** là công cụ hiện hành của dự án OpenJDK dành cho microbenchmark JVM. Nó hỗ trợ warmup, measurement iterations, forked JVM, cách tiêu thụ kết quả, tham số benchmark và nhiều mode đo như throughput, average time, sample time. Dùng JMH khi muốn đưa ra kết luận đáng tin về **hiệu năng code ngắn**, thay vì tự viết vòng lặp `for` với một đồng hồ và chia cho N.
+**JMH (Java Microbenchmark Harness)** is the current OpenJDK project tool for JVM microbenchmarking. It supports warmup, measurement iterations, forked JVMs, blackhole result consumption, benchmark parameters, and modes like throughput, average time, and sample time. Use JMH whenever drawing reliable conclusions about **short-code performance**, rather than writing a `for` loop around a timer and dividing by N.
 
-### Mẫu JMH minh họa (cần dependency, không phải Java thuần độc lập)
+### Illustrative JMH Sample (Requires Dependencies, Not Standalone Plain Java)
 
 ```java
 import org.openjdk.jmh.annotations.*;
@@ -767,18 +767,18 @@ public class SampleBenchmark {
         for (int i = 1; i <= input; i++) {
             sum += i;
         }
-        return sum; // JMH xử lý kết quả để hạn chế DCE.
+        return sum; // JMH consumes the return value to limit DCE.
     }
 }
 ```
 
-Mã này **chỉ là snippet JMH**, không phải tệp chạy với mỗi `javac` vì annotation nằm trong thư viện JMH. Để xây benchmark thực, dùng cấu hình project theo tài liệu OpenJDK JMH và dependency phù hợp; không chỉ thêm `jmh-core` rồi chạy class thường. Khi muốn so sánh, cần thử nhiều fork, warmup và các tham số đại diện.
+This code is **strictly a JMH snippet**, not a file runnable with plain `javac` because the annotations live in the JMH library. To build a real benchmark, follow the OpenJDK JMH project setup and dependencies; do not merely drop `jmh-core` onto the classpath and invoke a normal class. When comparing variants, run multiple forks, proper warmups, and representative parameters.
 
-Không nên ghi một con số “JMH cho thấy X ns” nếu chưa thực sự benchmark trên môi trường cụ thể. Mục tiêu ở đây là hiểu **khi nào `System.nanoTime()` là đủ cho đo elapsed và khi nào JMH cần thiết cho so sánh microbenchmark**.
+Never report "JMH shows X ns" unless you actually ran the benchmark on the specific target environment. The goal here is understanding **when `System.nanoTime()` suffices for elapsed measurement and when JMH is required for microbenchmark comparisons**.
 
-## 21. Đo tác vụ bất đồng bộ: start và end phải bao đúng completion
+## 21. Measuring Asynchronous Tasks: Start and End Must Span Actual Completion
 
-Xem trường hợp:
+Consider this case:
 
 ```java
 long started = System.nanoTime();
@@ -787,9 +787,9 @@ CompletableFuture<String> result =
 long elapsed = System.nanoTime() - started;
 ```
 
-Đây là **đoạn minh họa trong phương thức** có method `fetchValue()` của ứng dụng và import `CompletableFuture`. `elapsed` trên chỉ đo thời gian **khởi tạo/lên lịch công việc bất đồng bộ**, không đo thời gian `fetchValue` thực sự hoàn tất.
+This is an **illustrative snippet inside a method** assuming an application `fetchValue()` method and `CompletableFuture` import. `elapsed` above measures only the time to **initiate/schedule the async work**, not how long `fetchValue` took to actually finish.
 
-Nếu yêu cầu là **latency end-to-end từ lúc submit tới lúc result sẵn sàng**, phải đo tới điểm completion:
+If the goal is **end-to-end latency from submission until the result is ready**, measure up to completion:
 
 ```java
 long started = System.nanoTime();
@@ -800,7 +800,7 @@ String result = future.join();
 long elapsed = System.nanoTime() - started;
 ```
 
-Đây là minh họa khi **có chủ đích chờ bằng `join()`** (nó có thể ném `CompletionException`) và không phải cách bắt buộc cho hệ thống muốn non-blocking. Trong pipeline không blocking, có thể capture start và ghi metric trong `whenComplete(...)`:
+This illustrates **intentionally waiting with `join()`** (which can throw `CompletionException`) and is not required for non-blocking pipelines. In a non-blocking pipeline, capture start and record the metric inside `whenComplete(...)`:
 
 ```java
 long started = System.nanoTime();
@@ -809,166 +809,166 @@ CompletableFuture<String> future =
 
 future.whenComplete((value, error) -> {
     long elapsed = System.nanoTime() - started;
-    // Ghi elapsed và trạng thái error riêng.
+    // Record elapsed and error status separately.
 });
 ```
 
-Đoạn này minh họa cách lấy elapsed tại callback completion, nhưng callback có thể được thực thi ở thread khác và trễ so với thời điểm hoàn thành thực; nếu cần độ chính xác cao hoặc tách queue time, phải thiết kế instrumentation tại các điểm phù hợp. `System.nanoTime()` dùng chung origin trong một JVM, nhưng đồng bộ hóa, scheduling và thread hops ảnh hưởng phạm vi được đo.
+This snippet illustrates capturing elapsed time in a completion callback, though callbacks may execute on another thread and slightly after true completion; if high precision or separating queue time is needed, place instrumentation at the exact internal boundaries. `System.nanoTime()` shares an origin within a single JVM, yet synchronization, scheduling, and thread hops affect the measured span.
 
-Đối với request phân tán qua nhiều JVM, **đừng dùng hai raw nano ticks từ hai process để trừ**. Nên đo mỗi span bằng ticker của chính process đó rồi tổng hợp trace/metrics theo protocol quan sát hệ thống.
+For distributed requests spanning multiple JVMs, **never subtract raw nano ticks from two processes**. Measure each span using that process's own ticker and aggregate traces/metrics using your observability protocol.
 
-## 22. Cách đo ảnh hưởng đến hành vi chương trình
+## 22. How Measurement Affects Program Behavior
 
-Instrumentation **cũng tiêu tốn tài nguyên**. Những lỗi phổ biến:
-- Gọi `System.out.println` trong vòng lặp rất nóng để ghi mỗi iteration, khiến I/O console chiếm phần lớn thời gian.
-- Chèn nhiều lần `System.nanoTime()` vào mỗi phép toán cực ngắn, rồi báo “đo được vài ns” không tính overhead của phép đo.
-- Tạo đối tượng/chuỗi/JSON trong đoạn muốn benchmark, khiến so sánh hai thuật toán bị chi phối bởi allocation.
-- Để formatter hoặc remote metrics exporter chạy đồng bộ trong hot path, tạo latency mới.
-- Bắt exception của tác vụ rồi đổi kết quả chỉ để phục vụ thống kê.
-- Không tách **thời gian setup** và **thời gian xử lý business**.
-- Tự tối ưu theo một giá trị latency không đại diện tải thật.
+Instrumentation **also consumes resources**. Common mistakes:
+- Calling `System.out.println` inside a hot loop on every iteration, making console I/O dominate runtime.
+- Inserting multiple `System.nanoTime()` calls around tiny operations, then reporting "measured a few ns" without accounting for measurement overhead.
+- Creating objects/strings/JSON inside the benchmarked region, making comparisons dominated by allocation.
+- Running synchronous formatters or remote metric exporters on hot paths, introducing new latency.
+- Catching task exceptions and altering return outcomes purely for statistics.
+- Failing to separate **setup time** from **business processing time**.
+- Optimizing for a single latency figure unrepresentative of real load.
 
-Một giải pháp thực tế là ghi raw elapsed nanos vào cấu trúc metrics nhẹ, rồi xử lý aggregation/format ở tầng quan sát riêng. Chọn sampling khi tần suất rất cao, và đo overhead instrumentation nếu cần.
+A practical solution is recording raw elapsed nanos into lightweight metric structures and performing aggregation/formatting in a separate observability layer. Sample when frequencies are very high, and measure instrumentation overhead when warranted.
 
-Đừng đặt hiệu năng báo cáo cao hơn tính đúng đắn: phép đo sai ranh giới, loại bỏ exception hoặc thay đổi trạng thái chương trình có thể dẫn đến metric vô dụng dù công cụ rất “nhanh”.
+Never prioritize reporting speed over correctness: bad measurement boundaries, swallowed exceptions, or mutated program state produce useless metrics no matter how "fast" the tool is.
 
-## 23. Phân biệt Duration, Clock, Instant và nano tick
+## 23. Distinguishing Duration, Clock, Instant, and Nano Ticks
 
-Các API này đều liên quan đến thời gian nhưng không thể hoán đổi:
+These APIs are all time-related yet not interchangeable:
 
-| API | Đại diện | Dùng tốt cho |
+| API | Represents | Best Used For |
 | --- | --- | --- |
-| `System.nanoTime()` | Một lần đọc ticker elapsed, origin tùy ý | `end - start` trong cùng JVM |
-| `Duration.ofNanos(elapsed)` | **Lượng thời gian**, không có nguồn đồng hồ | Lưu/format/so sánh duration |
-| `Instant.now()` | Moment UTC hiện tại từ wall-clock source | Timestamp event/log |
-| `Clock.fixed(Instant, ZoneId)` | Nguồn thời gian tường giả lập | Test ngày giờ, không phải fake nanoTime |
-| `LocalDateTime.now()` | Ngày giờ địa phương chưa có zone/offset trong giá trị | Hiển thị theo policy cục bộ, không làm elapsed ticker |
-| `System.currentTimeMillis()` | Epoch milliseconds của wall-clock | Giao tiếp timestamp kiểu `long` nếu API cần |
-| `ThreadMXBean` | Thông tin CPU/management theo thread | Phân tích CPU usage khi được hỗ trợ |
+| `System.nanoTime()` | Single elapsed-ticker reading, arbitrary origin | `end - start` inside the same JVM |
+| `Duration.ofNanos(elapsed)` | **Time amount**, no clock source | Storing/formatting/comparing durations |
+| `Instant.now()` | Current UTC moment from wall-clock source | Event/log timestamps |
+| `Clock.fixed(Instant, ZoneId)` | Simulated wall-clock source | Testing dates/times, not faking `nanoTime` |
+| `LocalDateTime.now()` | Local date-time without zone/offset in the value | Local policy display, not an elapsed ticker |
+| `System.currentTimeMillis()` | Wall-clock epoch milliseconds | Passing `long` timestamps when API requires it |
+| `ThreadMXBean` | Per-thread CPU/management info | Analyzing CPU usage when supported |
 
-Dùng `Duration` để biểu diễn kết quả đo là hợp lý:
+Using `Duration` to represent a measured result is clean:
 
 ```java
 long start = System.nanoTime();
-// ... công việc ...
+// ... work ...
 long elapsedNanos = System.nanoTime() - start;
 Duration took = Duration.ofNanos(elapsedNanos);
 ```
 
-Nhưng không suy ra nguồn đo `Duration` là đơn điệu: **Duration chỉ là một giá trị khoảng thời gian**. `Duration.between(a, b)` mang semantics của hai temporal được truyền, không tự quyết định loại clock nào sinh `a`, `b`.
+However, do not deduce from `Duration` that its measurement source was monotonic: **`Duration` is just a time-amount value**. `Duration.between(a, b)` inherits the semantics of the two temporals passed in, without controlling which clock produced `a` and `b`.
 
-Cần quan tâm precision vs accuracy: `Duration` có thể biểu diễn nanosecond, nhưng số nanosecond đó không tự có ý nghĩa là đo chính xác đến từng nanosecond trong thế giới thật.
+Keep precision vs. accuracy in mind: `Duration` can represent nanoseconds, yet those nanoseconds do not guarantee 1-nanosecond physical accuracy.
 
-## 24. Các lỗi thường gặp và sửa như thế nào?
+## 24. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vấn đề | Cách đúng |
+| Mistake | Problem | Right Way |
 | --- | --- | --- |
-| Lưu `System.nanoTime()` làm timestamp UTC | Origin tùy ý, có thể âm | `Instant.now()` cho timestamp |
-| Trừ nanoTime của hai JVM | Hai origin không được bảo đảm trùng | Đo span trong từng JVM |
-| `System.nanoTime() >= start + timeout` | Tràn `long` và raw comparison không đúng | `System.nanoTime() - start >= timeoutNanos` |
-| Lấy nano tick rồi chia cho `1_000_000` để ra epoch ms | Không có quan hệ với epoch | Dùng `System.currentTimeMillis()` nếu cần epoch |
-| `System.currentTimeMillis()` để benchmark độ trễ | Đồng hồ có thể được chỉnh và resolution thấp | Dùng `nanoTime` lấy hiệu |
-| Cho rằng `nanoTime` chính xác vật lý 1 ns | Unit nanosecond ≠ clock resolution | Đánh giá nguồn đo và distribution |
-| Chuyển `nanos / 1_000_000L` rồi nghĩ giữ phần lẻ | Chia nguyên truncation | `nanos / 1_000_000.0` cho hiển thị |
-| Gọi `TimeUnit.MILLISECONDS.toNanos` sau khi tự nhân trước | Có thể tràn trước khi convert | Chuyển trực tiếp bằng TimeUnit |
-| Dùng `Duration.between(Instant.now(), Instant.now())` làm monotonic timer | Hai Instant từ wall clock | `nanoTime` lấy hiệu, rồi `Duration.ofNanos` |
-| Đặt start trước setup lớn nhưng muốn đo riêng operation | Metric gồm setup | Đặt boundary theo mục tiêu |
-| Đặt end ngay sau `supplyAsync` | Chỉ đo scheduling | Đo tại completion |
-| Đo `Thread.sleep(10)` rồi đòi đúng 10 ms | Scheduler không bảo đảm chính xác tuyệt đối | Kiểm thử có tolerance/giả lập |
-| Busy-spin gọi nanoTime liên tục để chờ | Tốn CPU, không bảo đảm thức đúng hạn | Future/lock/condition timeout |
-| Dùng nanoTime để đo “CPU time” | Chứa thời gian chờ, preemption, I/O | CPU timer/profiler nếu phù hợp |
-| Chỉ chạy một vòng để so microbenchmark | JIT/GC/scheduler chi phối | JMH với warmup/fork |
-| Không sử dụng kết quả tính benchmark | JIT có thể loại bỏ phép tính | JMH xử lý tiêu thụ kết quả |
-| Ghi latency sau try nhưng không có finally | Exception khiến bỏ mất metric | Ghi trong finally/callback |
-| Metrics callback ném lỗi | Có thể che lỗi nghiệp vụ | Tách/kiểm soát lỗi instrumentation |
-| Tổng hợp các span chồng lấn bằng phép cộng | Đếm trùng elapsed | Dùng trace và phạm vi đo rõ |
-| Xem duration là timestamp | Lẫn lượng thời gian với mốc UTC | Phân biệt Duration / Instant |
+| Storing `System.nanoTime()` as a UTC timestamp | Arbitrary origin, can be negative | `Instant.now()` for timestamps |
+| Subtracting `nanoTime` from two JVMs | Origins are not guaranteed to match | Measure each span inside its own JVM |
+| `System.nanoTime() >= start + timeout` | `long` overflow and wrong raw comparison | `System.nanoTime() - start >= timeoutNanos` |
+| Dividing nano ticks by `1_000_000` for epoch ms | Unrelated to Unix epoch | Use `System.currentTimeMillis()` for epoch |
+| `System.currentTimeMillis()` to benchmark latency | Clock can adjust and has coarse resolution | Use `nanoTime` differences |
+| Assuming `nanoTime` has 1 ns physical accuracy | Nanosecond unit ≠ clock resolution | Evaluate time source and distributions |
+| Computing `nanos / 1_000_000L` expecting decimals | Integer division truncates | `nanos / 1_000_000.0` for display |
+| Calling `TimeUnit.MILLISECONDS.toNanos` after manual multiplication | Can overflow before conversion | Convert directly with `TimeUnit` |
+| Using `Duration.between(Instant.now(), Instant.now())` as a monotonic timer | Two wall-clock `Instant`s | `nanoTime` difference, then `Duration.ofNanos` |
+| Putting `start` before heavy setup when measuring an operation | Metric includes setup | Place boundaries around the target |
+| Putting `end` right after `supplyAsync` | Measures only scheduling | Measure at completion |
+| Measuring `Thread.sleep(10)` expecting exact 10 ms | Scheduler makes no exact guarantee | Use tolerances or mocks in tests |
+| Busy-spinning on `nanoTime` to wait | Burns CPU, no wake-up guarantee | Use future/lock/condition timeouts |
+| Using `nanoTime` to measure "CPU time" | Includes waits, preemption, I/O | Use CPU timer/profiler if appropriate |
+| Running a single loop to compare microbenchmarks | Dominated by JIT/GC/scheduling | JMH with warmup and forks |
+| Ignoring computed results in benchmarks | JIT eliminates dead code | JMH consumes return values |
+| Recording latency after `try` without `finally` | Exceptions drop metrics | Record in `finally` or callback |
+| Metric callbacks throwing errors | Can mask business errors | Isolate/handle instrumentation errors |
+| Summing overlapping spans | Double-counts elapsed time | Use tracing and clear span boundaries |
+| Treating a duration as a timestamp | Confuses time amount with UTC point | Distinguish `Duration` / `Instant` |
 
-Một hệ thống đo tốt thường theo dõi **cả duration, thời điểm, status và kích thước workload**, vì chỉ nhìn một con số không đủ để kết luận điều gì làm hệ thống chậm.
+A sound measurement system generally records **duration, timestamp, status, and workload size**, because a single number alone is rarely enough to diagnose why a system is slow.
 
-## 25. Quy trình đo thời gian thực thi thực tế
+## 25. Practical Workflow for Measuring Execution Time
 
-Khi thêm instrumentation cho một service Java:
+When adding instrumentation to a Java service:
 
-1. **Chọn câu hỏi**: độ trễ end-to-end, thời gian riêng DB, thời gian chờ queue, hay CPU time?
-2. **Chọn điểm bắt đầu/kết thúc** bao đúng phần việc. Với async, đo tới completion thật.
-3. **Dùng `System.nanoTime()` lấy hiệu**, không chuyển raw tick thành UTC.
-4. **Dùng đơn vị nhất quán**: nội bộ giữ nanos, ở metric ghi unit hoặc đổi bằng `TimeUnit`/`Duration`.
-5. **Xử lý cả thành công và thất bại**; không để việc ghi metric thay đổi exception của tác vụ.
-6. **Chọn API timeout có sẵn** thay vì tự busy-spin.
-7. **Thu nhiều mẫu** với thông tin workload và trạng thái thành công/thất bại, xem median/p95/p99 khi đủ dữ liệu.
-8. **Phân biệt latency với CPU time**, không suy một giá trị ra tất cả.
-9. **Khi so microbenchmark**, dùng JMH và môi trường kiểm thử kiểm soát được.
-10. **Test các tính toán thời gian bằng ticker giả** để tránh flakiness của `Thread.sleep` và clock thật.
-11. **Không so raw nano ticks của các process khác nhau**, kể cả chạy cùng máy.
-12. **Ghi rõ giới hạn**: nguồn time độ phân giải hữu hạn, VM/OS scheduling, GC, clock configuration, accuracy và phiên bản runtime.
+1. **Choose the question**: end-to-end latency, DB-only time, queue wait time, or CPU time?
+2. **Pick start/end boundaries** tightly wrapping the target work. For async, measure to real completion.
+3. **Use `System.nanoTime()` differences**; never convert raw ticks into UTC.
+4. **Use consistent units**: keep nanos internally, and label units or convert via `TimeUnit`/`Duration` at reporting.
+5. **Handle both success and failure**; never let metric recording alter task exceptions.
+6. **Choose built-in timeout APIs** instead of busy-spinning.
+7. **Collect multiple samples** with workload size and success/failure status; examine median/p95/p99 when sample size suffices.
+8. **Distinguish latency from CPU time**; never extrapolate one to mean the other.
+9. **For microbenchmark comparisons**, use JMH and controlled test environments.
+10. **Test timing math with a fake ticker** to avoid flakiness from `Thread.sleep` and real clocks.
+11. **Never compare raw nano ticks across different processes**, even on the same machine.
+12. **Document limitations**: finite time-source resolution, VM/OS scheduling, GC, clock configuration, accuracy, and runtime version.
 
-Nếu mục tiêu là giám sát request production, không nhất thiết phải tự triển khai một thư viện Stopwatch lớn; có thể dùng hệ thống metrics/tracing đã được dự án lựa chọn, miễn nó sử dụng ngữ nghĩa elapsed time đúng. **Điều quan trọng là lựa chọn clock, đơn vị, ranh giới đo và thống kê phù hợp**.
+If the goal is monitoring production requests, you do not always need a custom Stopwatch library; project-standard metrics/tracing frameworks work well provided they rely on sound elapsed-time semantics. **What matters is choosing the right clock, units, measurement boundaries, and statistics**.
 
-## 26. Bài tập tự kiểm tra
+## 26. Self-Check Exercises
 
-**Câu 1.** Vì sao `System.nanoTime()` không nên được lưu vào cột `created_at`?  
-**Đáp án:** Origin của nó tùy ý và có thể âm; không liên quan UTC. Dùng `Instant`/epoch timestamp theo contract dữ liệu.
+**Q1.** Why shouldn't `System.nanoTime()` be saved in a `created_at` column?  
+**Answer:** Its origin is arbitrary and can be negative; it has no link to UTC. Use `Instant`/epoch timestamps per your data contract.
 
-**Câu 2.** Công thức cơ bản để đo duration?  
-**Đáp án:** Lấy `start = System.nanoTime()` rồi `elapsed = System.nanoTime() - start` trong cùng JVM.
+**Q2.** What is the basic formula to measure duration?  
+**Answer:** Capture `start = System.nanoTime()`, then `elapsed = System.nanoTime() - start` within the same JVM.
 
-**Câu 3.** Dùng `TimeUnit.NANOSECONDS.toMillis(123456789L)` trả bao nhiêu?  
-**Đáp án:** `123`, vì conversion integer cắt phần nhỏ hơn 1 ms. Muốn hiển thị thập phân, chia `123456789 / 1_000_000.0 = 123.456789` ms.
+**Q3.** What does `TimeUnit.NANOSECONDS.toMillis(123456789L)` return?  
+**Answer:** `123`, because integer conversion truncates sub-millisecond fractions. For decimal display, divide `123456789 / 1_000_000.0 = 123.456789` ms.
 
-**Câu 4.** `nanoTime()` có thể trả giá trị âm không?  
-**Đáp án:** Có. Origin tùy ý, raw tick âm không có nghĩa JVM chạy ngược thời gian.
+**Q4.** Can `nanoTime()` return negative values?  
+**Answer:** Yes. The origin is arbitrary; negative raw ticks do not mean the JVM is running backward in time.
 
-**Câu 5.** Vì sao không kiểm tra `now >= start + timeout`?  
-**Đáp án:** Cộng/so raw `long` có thể sai qua overflow. Kiểm tra `now - start >= timeoutNanos` trong giới hạn duration đại diện được.
+**Q5.** Why avoid checking `now >= start + timeout`?  
+**Answer:** Adding/comparing raw `long`s can fail across overflow. Check `now - start >= timeoutNanos` within representable duration bounds.
 
-**Câu 6.** Khi người dùng hỏi “request này đến lúc 10:30 UTC chưa?”, dùng nanoTime hay Instant?  
-**Đáp án:** `Instant.now()` hoặc wall clock API tương đương vì cần moment dân sự, không phải elapsed duration.
+**Q6.** When a user asks "did this request arrive by 10:30 UTC?", use `nanoTime` or `Instant`?  
+**Answer:** `Instant.now()` or an equivalent wall-clock API, because you need a civil instant rather than an elapsed duration.
 
-**Câu 7.** Có thể lấy nanoTime trước trên JVM A và sau trên JVM B rồi tính chênh lệch không?  
-**Đáp án:** Không. Origin không được bảo đảm chung giữa các JVM.
+**Q7.** Can you take `nanoTime` before on JVM A and after on JVM B and subtract them?  
+**Answer:** No. Origins are not shared between JVMs.
 
-**Câu 8.** `Clock.fixed` có làm `System.nanoTime()` dừng theo không?  
-**Đáp án:** Không. `Clock.fixed` dùng cho `java.time` wall clock. Muốn test elapsed ticker cần inject `LongSupplier`/Ticker riêng.
+**Q8.** Does `Clock.fixed` freeze `System.nanoTime()` as well?  
+**Answer:** No. `Clock.fixed` is for `java.time` wall clocks. To test elapsed tickers, inject a custom `LongSupplier`/`Ticker`.
 
-**Câu 9.** Vì sao tác vụ ngủ chờ I/O lâu có thể có elapsed time lớn nhưng CPU time nhỏ?  
-**Đáp án:** Elapsed bao gồm thời gian chờ/scheduling; CPU time chỉ tính CPU đã sử dụng theo cơ chế đo tương ứng.
+**Q9.** Why can a task sleeping on slow I/O have large elapsed time yet tiny CPU time?  
+**Answer:** Elapsed time includes waiting and scheduling; CPU time counts only CPU cycles used under the corresponding measurement mechanism.
 
-**Câu 10.** `System.nanoTime()` có bảo đảm mỗi lần gọi khác nhau đúng 1 ns không?  
-**Đáp án:** Không. API có nanosecond unit nhưng nguồn có thể có resolution thô hơn.
+**Q10.** Does `System.nanoTime()` guarantee consecutive calls differ by 1 ns?  
+**Answer:** No. The API uses nanosecond units, yet the underlying source may have coarser resolution.
 
-**Câu 11.** Đặt end ngay sau `CompletableFuture.supplyAsync` đo điều gì?  
-**Đáp án:** Chủ yếu đo chi phí scheduling/submit, không đo toàn bộ việc async. Đo tới completion hoặc callback.
+**Q11.** What does placing `end` immediately after `CompletableFuture.supplyAsync` measure?  
+**Answer:** Mostly scheduling/submission overhead, not the full async work. Measure at completion or in a callback.
 
-**Câu 12.** Một exception giữa đoạn đo nên làm gì với metric?  
-**Đáp án:** Có thể ghi trong `finally`/completion callback để vẫn có latency của lần thất bại, không để observer che lỗi gốc.
+**Q12.** What should happen to metrics if an exception occurs mid-measurement?  
+**Answer:** Record in `finally`/completion callback so failed-attempt latency is captured without letting the observer mask the original error.
 
-**Câu 13.** Có nên tự so hai thuật toán siêu ngắn bằng một vòng lặp `for` và một lần nanoTime?  
-**Đáp án:** Không nên coi là benchmark đáng tin; JIT, DCE, GC và nhiều yếu tố ảnh hưởng. Sử dụng JMH cho microbenchmark JVM.
+**Q13.** Should you compare two ultra-short algorithms with a `for` loop and a single `nanoTime`?  
+**Answer:** Do not treat it as a reliable benchmark; JIT, DCE, GC, and many factors interfere. Use JMH for JVM microbenchmarks.
 
-**Câu 14.** “Đã chạy 24 giờ” và “hiện tại là ngày hôm sau” có cùng nghĩa không?  
-**Đáp án:** Không. Elapsed time tính duration; ngày lịch phụ thuộc `ZoneId` và có thể bị ảnh hưởng DST. Chọn API theo đúng câu hỏi.
+**Q14.** Do "has run for 24 hours" and "is now tomorrow" mean the same thing?  
+**Answer:** No. Elapsed time measures duration; calendar dates depend on `ZoneId` and can be affected by DST. Pick the API matching the question.
 
-**Câu 15.** Một service ở hai máy khác nhau có thể dùng `nanoTime` để tính latency tổng không?  
-**Đáp án:** Không lấy hiệu trực tiếp raw ticks liên tiến trình. Đo từng span tại mỗi process rồi dùng tracing/metrics để phân tích end-to-end.
+**Q15.** Can a service across two machines use `nanoTime` to compute total latency?  
+**Answer:** Do not subtract raw ticks across processes directly. Measure each span inside its own process and use tracing/metrics for end-to-end analysis.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-- **`System.nanoTime()`** là nguồn thời gian độ phân giải cao dùng để đo **elapsed time** trong JVM; giá trị thô có origin tùy ý và không phải timestamp.
-- **Đo bằng hiệu:** `long elapsed = System.nanoTime() - start;`. Không suy ra ý nghĩa của raw tick hoặc so raw tick với epoch time.
-- **Timeout nên so hiệu**: `System.nanoTime() - start >= timeoutNanos`, tránh raw deadline comparison và kiểm soát đơn vị.
-- **Nanosecond precision không bảo đảm 1 ns resolution/accuracy.** Kết quả chịu ảnh hưởng scheduling, JIT, GC, clock source và workload.
-- `Duration` **biểu diễn một lượng thời gian**, `Instant`/`Clock` dùng cho thời điểm dân sự, `ThreadMXBean` dùng phân tích CPU khi phù hợp.
-- Dùng `try/finally` hoặc callback completion để không bỏ metric khi tác vụ lỗi; đo tới **completion thực** khi async.
-- Test công thức bằng **ticker có thể điều khiển**, không dùng sleep chính xác tuyệt đối; với **microbenchmark** dùng JMH.
-- Ưu tiên các API hiện hành và làm rõ **đơn vị, ranh giới đo, độ tin cậy và ý nghĩa thống kê**.
+- **`System.nanoTime()`** is a high-resolution time source for measuring **elapsed time** within a JVM; raw values have an arbitrary origin and are not timestamps.
+- **Measure by difference:** `long elapsed = System.nanoTime() - start;`. Never ascribe meaning to raw ticks or compare them with epoch time.
+- **Timeouts should compare differences**: `System.nanoTime() - start >= timeoutNanos`, avoiding raw deadline comparisons and enforcing consistent units.
+- **Nanosecond precision does not guarantee 1 ns resolution/accuracy.** Results reflect scheduling, JIT, GC, clock sources, and workload.
+- `Duration` **represents a time amount**, `Instant`/`Clock` serve civil points in time, and `ThreadMXBean` serves CPU analysis when appropriate.
+- Use `try/finally` or completion callbacks so failed tasks aren't dropped from metrics; measure to **actual completion** for async work.
+- Test formulas with **controllable tickers**, not exact sleeps; for **microbenchmarks**, use JMH.
+- Prefer current APIs and clarify **units, measurement boundaries, reliability, and statistical meaning**.
 
-### Tài liệu chính thức và dự án được duy trì
+### Official Documentation and Maintained Projects
 
-- [Java SE 26 — `System.nanoTime()` và `System.currentTimeMillis()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html)
-- [Java SE 26 — `TimeUnit` và các phép chuyển đơn vị, timeout](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeUnit.html)
+- [Java SE 26 — `System.nanoTime()` and `System.currentTimeMillis()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html)
+- [Java SE 26 — `TimeUnit` and unit conversions, timeouts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeUnit.html)
 - [Java SE 26 — `Duration`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
 - [Java SE 26 — `Instant`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
 - [Java SE 26 — `Clock`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
 - [Java SE 26 — `ThreadMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ThreadMXBean.html)
-- [OpenJDK JMH — hướng dẫn và mã nguồn](https://github.com/openjdk/jmh) — benchmark JVM có warmup, forks và các sample về dead-code elimination.
+- [OpenJDK JMH — guide and source code](https://github.com/openjdk/jmh) — JVM benchmarking with warmups, forks, and dead-code elimination samples.

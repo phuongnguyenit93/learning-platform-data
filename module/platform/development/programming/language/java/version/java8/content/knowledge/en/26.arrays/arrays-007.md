@@ -1,16 +1,16 @@
-# Arrays.stream và Spliterator: duyệt, chia nguồn và xử lý mảng trong Java
+# Arrays.stream and Spliterator: Traversing, Splitting Sources, and Processing Arrays in Java
 
-> **Chủ đề:** Java 8 — Mảng. Bài tập trung vào cách tạo Stream bằng `Arrays.stream(...)` và cách nhận, thao tác `Spliterator` từ mảng bằng `Arrays.spliterator(...)`. Các API nêu dưới đây vẫn được hỗ trợ ở Java hiện hành; ví dụ chính biên dịch theo chuẩn Java 8.
+> **Topic:** Java 8 — Arrays. This lesson focuses on creating Streams with `Arrays.stream(...)` and obtaining and operating on a `Spliterator` from an array with `Arrays.spliterator(...)`. The APIs presented below remain supported in current Java; the main examples compile under Java 8 standards.
 
-## 1. Bức tranh tổng thể
+## 1. Big Picture
 
-Mảng Java (`T[]`, `int[]`, `long[]`, `double[]`, v.v.) lưu các phần tử có chỉ số từ `0` đến `length - 1`. Từ Java 8, ta có thể tiếp cận nội dung mảng bằng **Stream API** và **Spliterator API**:
+Java arrays (`T[]`, `int[]`, `long[]`, `double[]`, etc.) store elements indexed from `0` to `length - 1`. Since Java 8, array contents can be accessed using the **Stream API** and **Spliterator API**:
 
-- **`Arrays.stream(array)`**: tạo một luồng dữ liệu để viết pipeline như `filter`, `map`, `sum`, `sorted` và `collect`. Stream là giao diện xử lý dữ liệu ở mức cao; các bước trung gian thường lazy.
-- **`Arrays.spliterator(array)`**: tạo một đối tượng hỗ trợ **duyệt** và **tách phạm vi phần tử** thành các phần có thể xử lý độc lập; đây là một cơ chế nguồn dữ liệu mà Stream có thể sử dụng.
-- **`StreamSupport.stream(...)` / `intStream(...)`**: kết nối Spliterator với Stream, có tham số quyết định chế độ tuần tự hay song song.
+- **`Arrays.stream(array)`**: creates a data stream for writing pipelines such as `filter`, `map`, `sum`, `sorted`, and `collect`. Stream is a high-level data-processing interface; intermediate steps are usually lazy.
+- **`Arrays.spliterator(array)`**: creates an object supporting **traversal** and **splitting element ranges** into independently processable parts; this is a data-source mechanism that Stream can use.
+- **`StreamSupport.stream(...)` / `intStream(...)`**: connects a Spliterator to a Stream, with a parameter deciding sequential or parallel mode.
 
-Ví dụ khởi đầu:
+Starter example:
 
 ~~~java
 int[] numbers = {3, 1, 4, 1, 5, 9};
@@ -21,7 +21,7 @@ Spliterator.OfInt source = Arrays.spliterator(numbers);
 long size = source.getExactSizeIfKnown(); // 6
 ~~~
 
-Đây là **đoạn minh họa**, cần `import java.util.Arrays;` và `import java.util.Spliterator;`. `Arrays.stream(numbers)` tạo `IntStream`; `Arrays.spliterator(numbers)` trả `Spliterator.OfInt`. Hai đối tượng phục vụ hai mức trừu tượng khác nhau, không phải hai tên gọi của cùng một object.
+This is an **illustrative snippet**, requiring `import java.util.Arrays;` and `import java.util.Spliterator;`. `Arrays.stream(numbers)` creates an `IntStream`; `Arrays.spliterator(numbers)` returns a `Spliterator.OfInt`. The two objects serve two different abstraction levels, not two names for the same object.
 
 ~~~text
 int[] array
@@ -37,13 +37,13 @@ int[] array
                                           +-- StreamSupport.intStream(...)
 ~~~
 
-Sơ đồ mô tả các lối sử dụng API. Nó **không hứa** JVM luôn tạo số lượng task hay dùng một chiến lược phân chia cố định khi chạy parallel.
+The diagram illustrates API usage paths. It **does not promise** the JVM will always create a specific task count or use a fixed splitting strategy when running in parallel.
 
-## 2. Các overload của Arrays.stream
+## 2. Overloads of Arrays.stream
 
-`java.util.Arrays` có các overload sau từ Java 8:
+`java.util.Arrays` provides the following overloads since Java 8:
 
-| Đầu vào | Kết quả | Ví dụ |
+| Input | Result | Example |
 | --- | --- | --- |
 | `T[]` | `Stream<T>` | `Arrays.stream(String[])` |
 | `T[], int startInclusive, int endExclusive` | `Stream<T>` | `Arrays.stream(words, 1, 3)` |
@@ -54,9 +54,9 @@ Sơ đồ mô tả các lối sử dụng API. Nó **không hứa** JVM luôn t�
 | `double[]` | `DoubleStream` | `Arrays.stream(doubles)` |
 | `double[], int startInclusive, int endExclusive` | `DoubleStream` | `Arrays.stream(doubles, 2, 5)` |
 
-Các tên `String[]`, `int[]` trong bảng chỉ là **minh họa kiểu tham số**, không phải biểu thức Java có thể viết trực tiếp như một lời gọi. Điểm cần nhớ là Stream chuyên biệt cho ba kiểu số nguyên thủy `int`, `long`, `double`.
+The names `String[]` and `int[]` in the table are only **parameter-type illustrations**, not Java expressions you can write directly in a call. The key point to remember is the specialized Streams for the three primitive numeric types `int`, `long`, and `double`.
 
-### 2.1. Mảng đối tượng tạo Stream<T>
+### 2.1. Object Arrays Produce Stream<T>
 
 ~~~java
 String[] names = {"An", "Binh", "Chi"};
@@ -66,11 +66,11 @@ List<String> upper = Arrays.stream(names)
         .collect(Collectors.toList());
 ~~~
 
-Đây là **đoạn minh họa**, cần import `Arrays`, `List`, `Locale` và `Collectors`. Kết quả là `[AN, BINH, CHI]`, không làm thay đổi các chuỗi trong mảng gốc. `Locale.ROOT` giúp ví dụ đổi chữ thường/hoa không phụ thuộc cấu hình locale của máy.
+This is an **illustrative snippet**, requiring imports for `Arrays`, `List`, `Locale`, and `Collectors`. The result is `[AN, BINH, CHI]`, without mutating the strings in the original array. `Locale.ROOT` keeps the uppercase conversion independent of the machine's locale configuration.
 
-`Stream<T>` hỗ trợ các thao tác như `map`, `flatMap`, `distinct`, `sorted`, `collect`, `toArray`. Chọn terminal operation theo đầu ra mong muốn; không tự suy ra `Arrays.stream` tạo bản sao của mảng.
+`Stream<T>` supports operations like `map`, `flatMap`, `distinct`, `sorted`, `collect`, and `toArray`. Pick a terminal operation matching the desired output; do not assume `Arrays.stream` makes a copy of the array.
 
-### 2.2. Mảng int tạo IntStream
+### 2.2. int[] Arrays Produce IntStream
 
 ~~~java
 int[] values = {2, 3, 5, 7};
@@ -82,11 +82,11 @@ long count = Arrays.stream(values).filter(n -> n > 3)
         .count();                                      // 2
 ~~~
 
-Đây là **đoạn minh họa**. `IntStream` có các terminal operation chuyên biệt như `sum`, `average`, `min`, `max`, `summaryStatistics` và `toArray`; không cần boxing mọi phần tử thành `Integer` chỉ để cộng hay đếm.
+This is an **illustrative snippet**. `IntStream` has specialized terminal operations such as `sum`, `average`, `min`, `max`, `summaryStatistics`, and `toArray`; there is no need to box every element into `Integer` just to sum or count.
 
-**Lưu ý:** `IntStream.average()` trả `OptionalDouble` vì nguồn có thể rỗng. Khi dùng `orElse(0.0)`, giá trị `0.0` là **chính sách fallback của ứng dụng**, không phải trung bình toán học của tập rỗng. Tùy nghiệp vụ có thể giữ `OptionalDouble` và xử lý trường hợp không có dữ liệu rõ ràng.
+**Note:** `IntStream.average()` returns `OptionalDouble` because the source can be empty. Using `orElse(0.0)` supplies an **application fallback policy**, not the mathematical average of an empty set. Depending on business rules, you can keep `OptionalDouble` and handle missing data explicitly.
 
-### 2.3. long[] và double[]
+### 2.3. long[] and double[]
 
 ~~~java
 long[] milliseconds = {100L, 200L, 300L};
@@ -96,13 +96,13 @@ double[] readings = {1.5, 2.5};
 double readingTotal = Arrays.stream(readings).sum();   // 4.0
 ~~~
 
-Đây là **đoạn minh họa**. `LongStream`/`DoubleStream` cũng có nhiều phép tổng hợp cho dữ liệu số.
+This is an **illustrative snippet**. `LongStream`/`DoubleStream` also have several aggregate operations for numeric data.
 
-Không giả định tổng `long`/`int` luôn không overflow; phải xem miền giá trị. Với `double`, các phép cộng dấu phẩy động có thể sai khác nhỏ vì làm tròn, nhất là khi sắp xếp lại thứ tự tính hoặc chạy parallel. Nếu xử lý tiền tệ, cân nhắc kiểu số phù hợp thay vì dùng `double` theo thói quen.
+Do not assume `long`/`int` sums never overflow; check value ranges. With `double`, floating-point additions can differ slightly due to rounding, especially when evaluation order is rearranged or run in parallel. When handling currency, consider an appropriate numeric type instead of defaulting to `double`.
 
-### 2.4. Những mảng primitive khác
+### 2.4. Other Primitive Arrays
 
-`Arrays.stream` **không có overload trực tiếp cho** `byte[]`, `short[]`, `char[]`, `float[]` và `boolean[]`. Chẳng hạn:
+`Arrays.stream` **has no direct overloads for** `byte[]`, `short[]`, `char[]`, `float[]`, and `boolean[]`. For example:
 
 ~~~java
 char[] letters = {'A', 'B', 'C'};
@@ -111,43 +111,43 @@ int[] codeUnits = IntStream.range(0, letters.length)
         .toArray();
 ~~~
 
-Đây là **đoạn minh họa** cần `java.util.stream.IntStream`. `codeUnits` là `int[]` có giá trị `[65, 66, 67]` tương ứng với **UTF-16 code units** của ba ký tự ASCII. Với Unicode nằm ngoài BMP, một ký tự có thể gồm **hai `char` surrogate**, nên duyệt `char[]` không tự động duyệt Unicode code point.
+This is an **illustrative snippet** requiring `java.util.stream.IntStream`. `codeUnits` is an `int[]` holding `[65, 66, 67]`, corresponding to the **UTF-16 code units** of the three ASCII characters. For Unicode outside the BMP, a single character can consist of **two surrogate `char`s**, so iterating `char[]` does not automatically iterate Unicode code points.
 
-Với `float[]` có thể dùng `IntStream.range(0, a.length).mapToDouble(i -> a[i])` nếu việc chuyển sang `double` phù hợp; với `boolean[]` có thể duyệt chỉ số hoặc tạo `Stream<Boolean>` nếu cần, nhưng phải cân nhắc boxing. Không tự gọi `Arrays.stream(booleanArray)` vì **không có overload**.
+For `float[]`, you can use `IntStream.range(0, a.length).mapToDouble(i -> a[i])` if widening to `double` fits; for `boolean[]`, you can iterate by index or build a `Stream<Boolean>` if needed, accounting for boxing. Do not call `Arrays.stream(booleanArray)` because **no such overload exists**.
 
-## 3. Mảng con: startInclusive và endExclusive
+## 3. Subarrays: startInclusive and endExclusive
 
-Các overload nhận phạm vi xử lý đoạn **[startInclusive, endExclusive)** theo **chỉ số mảng gốc**.
+Range-accepting overloads process the segment **[startInclusive, endExclusive)** by **original array index**.
 
 ~~~java
 int[] numbers = {10, 20, 30, 40, 50};
 
 int sum = Arrays.stream(numbers, 1, 4).sum();
-// Các chỉ số được duyệt: 1, 2, 3.
-// Các giá trị: 20, 30, 40.
+// Traversed indices: 1, 2, 3.
+// Values: 20, 30, 40.
 // sum == 90.
 ~~~
 
-Ý nghĩa chính xác:
+Exact meaning:
 
-- `startInclusive` **được tính** nếu nhỏ hơn end.
-- `endExclusive` **không được tính**.
-- `Arrays.stream(a, 0, a.length)` tương đương tạo Stream bao phủ toàn mảng.
-- `Arrays.stream(a, i, i)` tạo Stream rỗng nếu `i` là chỉ số biên hợp lệ.
-- Phạm vi **không tạo mảng mới**; Stream đọc các phần tử từ **mảng nguồn**, trong phạm vi chỉ số được yêu cầu.
+- `startInclusive` **is included** if less than end.
+- `endExclusive` **is excluded**.
+- `Arrays.stream(a, 0, a.length)` is equivalent to creating a Stream covering the whole array.
+- `Arrays.stream(a, i, i)` creates an empty Stream if `i` is a valid boundary index.
+- The range **does not create a new array**; the Stream reads elements from the **source array** within the requested index bounds.
 
-| Array | Chỉ số chọn | Kết quả |
+| Array | Selected indices | Result |
 | --- | --- | --- |
 | `[10,20,30,40,50]` | `(0,5)` | `[10,20,30,40,50]` |
 | `[10,20,30,40,50]` | `(1,4)` | `[20,30,40]` |
-| `[10,20,30,40,50]` | `(2,2)` | Rỗng |
-| `[10,20,30,40,50]` | `(5,5)` | Rỗng, hợp lệ |
-| `[10,20,30,40,50]` | `(4,2)` | Lỗi vì from > to |
-| `[10,20,30,40,50]` | `(-1,2)` hoặc `(1,6)` | Lỗi vì chỉ số vượt giới hạn |
+| `[10,20,30,40,50]` | `(2,2)` | Empty |
+| `[10,20,30,40,50]` | `(5,5)` | Empty, valid |
+| `[10,20,30,40,50]` | `(4,2)` | Error because `from > to` |
+| `[10,20,30,40,50]` | `(-1,2)` or `(1,6)` | Error because index out of bounds |
 
-Theo hợp đồng kiểm tra phạm vi của `Arrays.stream(array,startInclusive,endExclusive)`, `startInclusive > endExclusive` dẫn đến `IllegalArgumentException`; giá trị `startInclusive < 0` hoặc `endExclusive > array.length` dẫn đến `ArrayIndexOutOfBoundsException`. Phân biệt hai trường hợp để không dùng exception làm điều khiển luồng thông thường.
+Per the bounds-checking contract of `Arrays.stream(array,startInclusive,endExclusive)`, `startInclusive > endExclusive` throws `IllegalArgumentException`; `startInclusive < 0` or `endExclusive > array.length` throws `ArrayIndexOutOfBoundsException`. Distinguish these two cases and never use exceptions for normal control flow.
 
-### 3.1. Khác với copyOfRange
+### 3.1. Difference from copyOfRange
 
 ~~~java
 int[] source = {1, 2, 3, 4, 5};
@@ -156,21 +156,21 @@ int[] copied = Arrays.copyOfRange(source, 1, 4);
 int[] streamed = Arrays.stream(source, 1, 4).toArray();
 ~~~
 
-Đây là **đoạn minh họa**. Cả hai cho một `int[]` mới chứa `[2,3,4]`, nhưng cách thực hiện khác:
+This is an **illustrative snippet**. Both yield a new `int[]` containing `[2,3,4]`, yet work differently:
 
-- `Arrays.copyOfRange` trực tiếp tạo bản sao phạm vi.
-- `Arrays.stream(source,1,4)` **chỉ tạo pipeline/spliterator bao phủ đoạn**; đến `toArray()` mới tạo mảng kết quả từ Stream.
-- Nếu chỉ cần tính `sum()` của đoạn, `Arrays.stream(...).sum()` có thể làm việc mà không cần tạo mảng trung gian.
+- `Arrays.copyOfRange` directly creates a copy of the range.
+- `Arrays.stream(source,1,4)` **only creates a pipeline/spliterator covering the range**; `toArray()` then creates the result array from the Stream.
+- If you only need `sum()` over the range, `Arrays.stream(...).sum()` works without creating an intermediate array.
 
-Không nhầm “tạo Stream từ mảng” với “sao chép mảng”.
+Do not confuse "creating a Stream from an array" with "copying an array".
 
-### 3.2. Phạm vi tác động tới encounter order
+### 3.2. How Ranges Affect Encounter Order
 
-Với `int[] {10,20,30,40,50}`, `Arrays.stream(a,1,4)` có encounter order `20` → `30` → `40`. `parallel()` có thể làm các tác vụ chạy khác thứ tự thời gian, nhưng những thao tác đầu ra có hợp đồng bảo toàn order vẫn phải tôn trọng encounter order trong phạm vi.
+With `int[] {10,20,30,40,50}`, `Arrays.stream(a,1,4)` has encounter order `20` → `30` → `40`. Calling `parallel()` can run tasks out of chronological order, yet output operations contracted to preserve ordering must still respect the range's encounter order.
 
-## 4. Arrays.stream khác Stream.of và Arrays.asList
+## 4. Arrays.stream vs. Stream.of and Arrays.asList
 
-### 4.1. Primitive array: lỗi rất thường gặp
+### 4.1. Primitive Arrays: A Very Common Pitfall
 
 ~~~java
 int[] numbers = {3, 1, 4};
@@ -179,21 +179,21 @@ long countA = Arrays.stream(numbers).count(); // 3
 long countB = Stream.of(numbers).count();     // 1
 ~~~
 
-Đây là **đoạn minh họa**, cần `java.util.stream.Stream` và `Arrays`.
+This is an **illustrative snippet**, requiring `java.util.stream.Stream` and `Arrays`.
 
-- `Arrays.stream(numbers)` tạo `IntStream` với **ba phần tử số nguyên**.
-- `Stream.of(numbers)` tạo `Stream<int[]>` chứa **một phần tử là cả đối tượng mảng**.
+- `Arrays.stream(numbers)` creates an `IntStream` with **three integer elements**.
+- `Stream.of(numbers)` creates a `Stream<int[]>` containing **one element, which is the entire array object**.
 
-Bởi vậy, viết:
+Consequently, writing:
 
 ~~~java
 Stream.of(new int[] {1, 2, 3})
-        .mapToInt(Integer::intValue); // KHÔNG BIÊN DỊCH
+        .mapToInt(Integer::intValue); // DOES NOT COMPILE
 ~~~
 
-là sai về kiểu: phần tử Stream là `int[]`, không phải `Integer`. Khi cần pipeline trên các số `int`, dùng `Arrays.stream(intArray)` hoặc `IntStream.of(intArray)`.
+is a type error: the Stream element is `int[]`, not `Integer`. When a pipeline over `int` numbers is needed, use `Arrays.stream(intArray)` or `IntStream.of(intArray)`.
 
-### 4.2. Object array: Stream.of có hành vi varargs khác primitive
+### 4.2. Object Arrays: Stream.of Varargs Behavior Differs from Primitives
 
 ~~~java
 String[] words = {"red", "green"};
@@ -203,13 +203,13 @@ long b = Stream.of(words).count();     // 2
 long c = Stream.of((Object) words).count(); // 1
 ~~~
 
-Đây là đoạn minh họa. Với `String[]` truyền thẳng vào varargs `Stream.of(T... values)`, các phần tử String được coi là phần tử Stream. Khi ép thành `Object`, argument là một **phần tử đối tượng mảng**. Để API và ý định rõ ràng nhất khi nguồn là một mảng đã có sẵn, **ưu tiên `Arrays.stream(array)`**.
+This is an illustrative snippet. When `String[]` is passed directly to the varargs `Stream.of(T... values)`, the `String` elements become Stream elements. When cast to `Object`, the argument becomes a single **array-object element**. For the clearest API and intent when the source is an existing array, **prefer `Arrays.stream(array)`**.
 
-### 4.3. Arrays.asList không phải Stream
+### 4.3. Arrays.asList Is Not a Stream
 
-`Arrays.asList(T... a)` trả về một `List` được backed bởi mảng được truyền vào; kích thước List cố định, thao tác `set` có thể phản ánh lên mảng. Nó không phải `Stream` và không giống tạo bản sao `new ArrayList<>(...)`.
+`Arrays.asList(T... a)` returns a `List` backed by the passed array; the List has fixed size, and `set` reflects onto the array. It is not a `Stream` and is not like creating a copy with `new ArrayList<>(...)`.
 
-Với `int[]`, `Arrays.asList(intArray)` tạo một `List<int[]>` có **một phần tử là mảng nguyên thủy**, không phải `List<Integer>`. Dùng:
+With `int[]`, `Arrays.asList(intArray)` creates a `List<int[]>` containing **one primitive-array element**, not a `List<Integer>`. Use:
 
 ~~~java
 List<Integer> boxedNumbers = Arrays.stream(numbers)
@@ -217,25 +217,25 @@ List<Integer> boxedNumbers = Arrays.stream(numbers)
         .collect(Collectors.toList());
 ~~~
 
-Đây là **đoạn minh họa** yêu cầu `numbers` là `int[]`, cần import `List` và `Collectors`. `boxed()` chuyển các giá trị primitive thành wrapper `Integer`; có thể tốn boxing/bộ nhớ nên chỉ dùng khi API thực sự cần object/List.
+This is an **illustrative snippet** requiring `numbers` to be `int[]`, plus imports for `List` and `Collectors`. `boxed()` converts primitive values into `Integer` wrappers; it incurs boxing/memory cost so use it only when an API genuinely requires objects/`List`.
 
-## 5. Spliterator là gì và tại sao mảng chia được tốt?
+## 5. What Is a Spliterator and Why Do Arrays Split Well?
 
-`Spliterator<T>` hỗ trợ **duyệt các phần tử** giống một iterator ở mức trừu tượng cao hơn, đồng thời cho phép **tách phạm vi duyệt**. Tên gọi nhắc tới **split + iterator**.
+`Spliterator<T>` supports **traversing elements** like a higher-level iterator, while also allowing **splitting the traversal range**. Its name comes from **split + iterator**.
 
-Một số phương thức cốt lõi:
+Core methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `tryAdvance(Consumer<? super T>)` | Nếu có phần tử kế tiếp, chuyển nó vào action và trả `true`; nếu hết, trả `false` |
-| `forEachRemaining(Consumer<? super T>)` | Duyệt toàn bộ phần tử còn lại vào action |
-| `trySplit()` | Cố tách ra một Spliterator mới bao phủ một phần dữ liệu và điều chỉnh Spliterator hiện tại |
-| `estimateSize()` | Ước lượng số phần tử còn lại |
-| `getExactSizeIfKnown()` | Trả kích thước chính xác theo `SIZED` nếu biết; nếu không, trả `-1` |
-| `characteristics()` | Trả tập bit flags mô tả hợp đồng của Spliterator |
-| `hasCharacteristics(flags)` | Kiểm tra có đủ các cờ yêu cầu không |
+| `tryAdvance(Consumer<? super T>)` | If a next element exists, passes it to `action` and returns `true`; if exhausted, returns `false` |
+| `forEachRemaining(Consumer<? super T>)` | Traverses all remaining elements into `action` |
+| `trySplit()` | Attempts to split off a new Spliterator covering part of the data and updates the current Spliterator |
+| `estimateSize()` | Estimates the number of remaining elements |
+| `getExactSizeIfKnown()` | Returns exact size per `SIZED` if known; otherwise returns `-1` |
+| `characteristics()` | Returns bit flags describing the Spliterator's contract |
+| `hasCharacteristics(flags)` | Checks whether all requested flags are present |
 
-Với **mảng có chiều dài cố định**, implementation có thể biết phạm vi chỉ số và chia thành các khoảng không giao nhau hiệu quả. Do đó, Spliterator do `Arrays.spliterator` cung cấp có các cờ quan trọng `ORDERED`, `SIZED` và `SUBSIZED`.
+For **fixed-length arrays**, the implementation knows index bounds and can efficiently divide them into disjoint ranges. Hence, a Spliterator returned by `Arrays.spliterator` reports the key characteristics `ORDERED`, `SIZED`, and `SUBSIZED`.
 
 ~~~java
 int[] data = {10, 20, 30, 40, 50};
@@ -248,22 +248,22 @@ System.out.println(sp.hasCharacteristics(
                 | Spliterator.SUBSIZED));      // true
 ~~~
 
-Đây là **đoạn minh họa**, với import `Arrays`, `Spliterator`.
+This is an **illustrative snippet**, importing `Arrays` and `Spliterator`.
 
-**Không suy ra** từ `SIZED` hoặc `SUBSIZED` rằng nội dung mảng bất biến, mọi phần tử không null, không có trùng lặp hoặc đã sắp xếp. Một mảng đối tượng có thể chứa null; nội dung mảng có thể được gán lại bằng mã ứng dụng, dù chiều dài cố định.
+**Do not infer** from `SIZED` or `SUBSIZED` that array contents are immutable, non-null, duplicate-free, or sorted. An object array can contain nulls; array contents can be reassigned by application code even though length is fixed.
 
-### 5.1. Đặc tính ORDERED
+### 5.1. The ORDERED Characteristic
 
-`ORDERED` nghĩa nguồn có encounter order, với mảng là **theo chỉ số tăng dần** trong phạm vi đã chọn. Khi `trySplit()` thành công trên Spliterator ordered, Spliterator được trả về bao phủ **prefix** (đoạn đầu) của phần chưa duyệt, phần còn lại nằm ở Spliterator gốc.
+`ORDERED` means the source has an encounter order, which for arrays is **ascending index order** within the selected range. When `trySplit()` succeeds on an ordered Spliterator, the returned Spliterator covers a **prefix** (leading segment) of the untraversed elements, while the remainder stays in the original Spliterator.
 
-Do đó, nếu tách rồi duyệt **prefix trước, phần còn lại sau**, ta tái tạo đúng thứ tự mảng.
+Thus, splitting and then traversing the **prefix first, remainder second** reconstructs the exact array order.
 
-### 5.2. Đặc tính SIZED và SUBSIZED
+### 5.2. The SIZED and SUBSIZED Characteristics
 
-- `SIZED`: Spliterator mới (trong điều kiện hợp đồng, không có thay đổi cấu trúc nguồn trái phép) biết chính xác **kích thước hữu hạn**.
-- `SUBSIZED`: các Spliterator con tạo sau `trySplit()` cũng có `SIZED` và `SUBSIZED`; khi chia thành công, kích thước ước tính hai phần cộng lại bằng kích thước trước đó.
+- `SIZED`: a fresh Spliterator (under contract conditions, without unauthorized structural modification of the source) knows its exact **finite size**.
+- `SUBSIZED`: child Spliterators created via `trySplit()` also have `SIZED` and `SUBSIZED`; upon a successful split, the estimated sizes of both parts sum to the previous size.
 
-Ví dụ một mảng có sáu phần tử:
+Example with a six-element array:
 
 ~~~text
 [10, 20, 30, 40, 50, 60]  size = 6
@@ -274,37 +274,37 @@ Ví dụ một mảng có sáu phần tử:
     size = 3                size = 3
 ~~~
 
-**Lưu ý:** Sơ đồ là một trường hợp minh họa. Hợp đồng không hứa mọi Spliterator đều chia đôi bằng nhau hoặc lần nào `trySplit` cũng trả khác `null`. `SUBSIZED` cam kết tính chính xác/tổng kích thước khi tách, **không phải** một sơ đồ phân hoạch cố định.
+**Note:** The diagram is one illustrative case. The contract does not promise every Spliterator splits evenly in half or that `trySplit` always returns non-null. `SUBSIZED` guarantees exact/summing sizes upon splitting, **not** a fixed partitioning scheme.
 
-### 5.3. Primitive spliterators tránh boxing
+### 5.3. Primitive Spliterators Avoid Boxing
 
-Với số nguyên thủy, các interface chuyên biệt là:
+For primitive numbers, the specialized interfaces are:
 
-- `Spliterator.OfInt`, có thể nhận `IntConsumer`.
-- `Spliterator.OfLong`, có thể nhận `LongConsumer`.
-- `Spliterator.OfDouble`, có thể nhận `DoubleConsumer`.
+- `Spliterator.OfInt`, accepting `IntConsumer`.
+- `Spliterator.OfLong`, accepting `LongConsumer`.
+- `Spliterator.OfDouble`, accepting `DoubleConsumer`.
 
-Dùng action với kiểu primitive:
+Using an action with primitive type:
 
 ~~~java
 Spliterator.OfInt sp = Arrays.spliterator(new int[] {1, 2, 3});
 sp.forEachRemaining((int value) -> System.out.println(value));
 ~~~
 
-Đây là **đoạn minh họa**, in lần lượt `1`, `2`, `3`. Kiểu lambda ghi rõ `int` để lựa chọn overload chuyên biệt, tránh boxing không cần thiết.
+This is an **illustrative snippet**, printing `1`, `2`, `3` in order. Typing the lambda parameter explicitly as `int` selects the specialized overload, avoiding unnecessary boxing.
 
-## 6. Arrays.spliterator: overload toàn mảng và theo phạm vi
+## 6. Arrays.spliterator: Whole-Array and Range Overloads
 
-`Arrays.spliterator` cũng có những overload tương ứng cho:
+`Arrays.spliterator` also has matching overloads for:
 
-| Đầu vào | Kiểu trả về |
+| Input | Return type |
 | --- | --- |
-| `T[]` hoặc `T[], from, to` | `Spliterator<T>` |
-| `int[]` hoặc `int[], from, to` | `Spliterator.OfInt` |
-| `long[]` hoặc `long[], from, to` | `Spliterator.OfLong` |
-| `double[]` hoặc `double[], from, to` | `Spliterator.OfDouble` |
+| `T[]` or `T[], from, to` | `Spliterator<T>` |
+| `int[]` or `int[], from, to` | `Spliterator.OfInt` |
+| `long[]` or `long[], from, to` | `Spliterator.OfLong` |
+| `double[]` or `double[], from, to` | `Spliterator.OfDouble` |
 
-Ví dụ:
+Example:
 
 ~~~java
 String[] cities = {"Ha Noi", "Da Nang", "Can Tho"};
@@ -312,11 +312,11 @@ Spliterator<String> all = Arrays.spliterator(cities);
 Spliterator<String> subset = Arrays.spliterator(cities, 1, 3);
 ~~~
 
-Đây là **đoạn minh họa**. `all` duyệt cả ba thành phố; `subset` chỉ bao phủ `"Da Nang"` và `"Can Tho"`. Tạo hai Spliterator từ cùng mảng không tạo hai bản sao mảng.
+This is an **illustrative snippet**. `all` traverses all three cities; `subset` covers only `"Da Nang"` and `"Can Tho"`. Creating two Spliterators from the same array does not create two copies of the array.
 
-**Không dùng chung một Spliterator cho hai pipeline terminal operation**. Muốn duyệt lại, tạo Spliterator mới bằng `Arrays.spliterator(array)`, nếu mảng vẫn hợp lệ.
+**Do not share a single Spliterator across two terminal-operation pipelines**. To traverse again, create a fresh Spliterator using `Arrays.spliterator(array)`, provided the array remains valid.
 
-### 6.1. Phương thức tryAdvance
+### 6.1. The tryAdvance Method
 
 ~~~java
 int[] values = {10, 20};
@@ -330,7 +330,7 @@ boolean third = sp.tryAdvance((int n) ->
         System.out.println("value = " + n));
 ~~~
 
-Đây là đoạn minh họa; stdout là `value = 10` rồi `value = 20`, còn các boolean lần lượt `true`, `true`, `false`. Phần tử đã chuyển vào action được coi như đã duyệt; các lần gọi tiếp theo chuyển sang phần tử còn lại.
+This is an illustrative snippet; stdout is `value = 10` then `value = 20`, while the booleans are `true`, `true`, `false` respectively. An element passed to the action is considered consumed; subsequent calls move to remaining elements.
 
 ### 6.2. forEachRemaining
 
@@ -342,11 +342,11 @@ sp.tryAdvance((int n) -> System.out.println(n));
 sp.forEachRemaining((int n) -> System.out.println(n));
 ~~~
 
-Đây là **đoạn minh họa**; in `10` ở lần gọi đầu, rồi `20` và `30` từ phần còn lại. Không dùng `forEachRemaining` trên chính Spliterator đã cạn nếu mong lặp lại từ đầu.
+This is an **illustrative snippet**; it prints `10` on the first call, then `20` and `30` from the remainder. Do not call `forEachRemaining` on an already-exhausted Spliterator expecting to iterate from the start again.
 
-## 7. trySplit: chia nguồn, không làm trùng hoặc mất phần tử
+## 7. trySplit: Splitting Sources Without Duplicating or Dropping Elements
 
-Để tự quan sát hợp đồng chia nguồn:
+To observe the splitting contract directly:
 
 ~~~java
 int[] data = {1, 2, 3, 4, 5, 6};
@@ -360,9 +360,9 @@ long rightSize = remainder.estimateSize();
 System.out.println(initial == leftSize + rightSize); // true
 ~~~
 
-Đây là **đoạn minh họa**. Với mảng có `SUBSIZED`, khi tách thành công tổng kích thước hai phần đúng bằng kích thước ban đầu. Nếu `trySplit()` trả `null`, phần toàn bộ vẫn do `remainder` giữ; phép kiểm tra cũng đúng.
+This is an **illustrative snippet**. For arrays with `SUBSIZED`, upon a successful split the sum of both parts' sizes equals the initial size. If `trySplit()` returns `null`, all elements stay in `remainder`, so the check still holds true.
 
-Sau đó có thể duyệt hai phần bằng thứ tự prefix rồi remainder:
+You can then traverse both parts in prefix-then-remainder order:
 
 ~~~java
 List<Integer> joined = new ArrayList<>();
@@ -375,37 +375,37 @@ System.out.println(joined);
 // [1, 2, 3, 4, 5, 6]
 ~~~
 
-Đây là **đoạn minh họa tiếp nối đoạn code trước**, cần import `List` và `ArrayList`. `joined` là List được cập nhật **tuần tự**; ví dụ này không đòi ArrayList thread-safe.
+This is an **illustrative snippet continuing the previous code**, requiring imports for `List` and `ArrayList`. `joined` is a List updated **sequentially**; this example does not require a thread-safe `ArrayList`.
 
-**Tách được nguồn không có nghĩa mỗi nhánh chạy ngay trên một thread riêng**. Parallel Stream là mô hình có thể chia tác vụ và gộp kết quả; số task, kích thước nhánh và lịch thread do runtime quyết định. `Spliterator.trySplit` không phải API để đặt tên thread hoặc cam kết mức parallelism.
+**Being able to split a source does not mean every branch immediately runs on its own thread**. Parallel Stream is a model that can split tasks and merge results; task count, branch sizes, and thread scheduling are decided by the runtime. `Spliterator.trySplit` is not an API to name threads or guarantee a level of parallelism.
 
-### 7.1. Không cùng duyệt một Spliterator trên nhiều thread
+### 7.1. Do Not Traverse the Same Spliterator on Multiple Threads
 
-Spliterator không mặc định thread-safe. Tránh hai worker cùng gọi `tryAdvance`/`trySplit` trên **cùng một instance** trừ khi implementation nêu rõ bảo đảm. Khi cần xử lý song song, cách thông thường là tách thành **những Spliterator khác nhau**, mỗi tác vụ sở hữu phần dữ liệu của nó.
+A Spliterator is not thread-safe by default. Avoid two workers calling `tryAdvance`/`trySplit` on **the same instance** unless the implementation explicitly states such a guarantee. When parallel processing is needed, the standard pattern is splitting into **separate Spliterators**, with each task owning its portion of data.
 
-### 7.2. Mảng nguồn bị chỉnh sửa trong lúc duyệt
+### 7.2. Mutating the Source Array During Traversal
 
-Chiều dài mảng cố định, nhưng phần tử vẫn có thể được sửa:
+An array's length is fixed, yet its elements can still be modified:
 
 ~~~java
 int[] values = {1, 2, 3};
-values[1] = 99; // Hợp lệ khi chưa chạy pipeline.
+values[1] = 99; // Valid while no pipeline is running.
 ~~~
 
-Với Stream/Spliterator trên mảng, không nên chỉnh sửa các phần tử nguồn trong khi đang thực hiện traversal/reduction nếu không có bảo đảm về đồng bộ và tính nhất quán. Stream yêu cầu các callback thông thường **non-interfering** và **stateless**; thay mảng gốc đồng thời với việc duyệt có thể khiến kết quả không đáng tin, nhất là khi chạy song song.
+With Streams/Spliterators over arrays, do not modify source elements while traversal or reduction is executing without proper synchronization and consistency guarantees. Streams require ordinary callbacks to be **non-interfering** and **stateless**; mutating the underlying array concurrently with traversal can make results unreliable, especially in parallel runs.
 
-Để xử lý snapshot, có thể tạo bản sao **trước** khi tạo Stream/Spliterator:
+To process a snapshot, make a copy **before** creating the Stream/Spliterator:
 
 ~~~java
 int[] snapshot = Arrays.copyOf(values, values.length);
 int sum = Arrays.stream(snapshot).sum();
 ~~~
 
-Đây là đoạn minh họa. Nếu nguồn đang được sửa bởi thread khác, bản thân thao tác sao chép cũng cần chính sách đồng bộ/snapshot phù hợp; `Arrays.copyOf` không tự bảo đảm snapshot nhất quán với những thay đổi đồng thời.
+This is an illustrative snippet. If the source is being modified by another thread, copying itself also needs an appropriate synchronization/snapshot policy; `Arrays.copyOf` does not automatically guarantee a consistent snapshot against concurrent writes.
 
-## 8. Từ Spliterator sang Stream với StreamSupport
+## 8. From Spliterator to Stream with StreamSupport
 
-`Arrays.stream(array)` là lựa chọn trực tiếp khi chỉ cần xử lý phần tử. Nếu đã có Spliterator hoặc muốn quyết định chế độ parallel tại điểm tạo Stream, dùng `StreamSupport`:
+`Arrays.stream(array)` is the direct choice when you only need to process elements. When you already have a Spliterator or want to choose parallel mode at Stream creation time, use `StreamSupport`:
 
 ~~~java
 int[] numbers = {3, 1, 4, 1, 5, 9};
@@ -415,9 +415,9 @@ IntStream stream = StreamSupport.intStream(sp, false);
 int sum = stream.sum(); // 23
 ~~~
 
-Đây là **đoạn minh họa**, với `java.util.stream.IntStream`, `java.util.stream.StreamSupport` và các import cho `Arrays`/`Spliterator`.
+This is an **illustrative snippet**, with `java.util.stream.IntStream`, `java.util.stream.StreamSupport`, and imports for `Arrays`/`Spliterator`.
 
-Đối với mảng đối tượng:
+For object arrays:
 
 ~~~java
 String[] words = {"Java", "Stream"};
@@ -429,38 +429,38 @@ List<Integer> lengths = stream.map(String::length)
 // [4, 6]
 ~~~
 
-Đây là **đoạn minh họa** (cần import `Stream`, `List`, `Collectors`). Lưu ý String `"Stream"` có **sáu** ký tự ASCII. Không phải dùng `StreamSupport` để tạo Stream từ mảng thông thường: `Arrays.stream(words)` ngắn và dễ hiểu hơn.
+This is an **illustrative snippet** (requiring imports for `Stream`, `List`, `Collectors`). Note that `"Stream"` has **six** ASCII characters. You do not have to use `StreamSupport` to create a Stream from an ordinary array: `Arrays.stream(words)` is shorter and clearer.
 
-### 8.1. Các phương thức StreamSupport tương ứng
+### 8.1. Corresponding StreamSupport Methods
 
-| Spliterator đầu vào | Factory StreamSupport |
+| Input Spliterator | StreamSupport factory |
 | --- | --- |
 | `Spliterator<T>` | `StreamSupport.stream(spliterator, parallel)` |
 | `Spliterator.OfInt` | `StreamSupport.intStream(spliterator, parallel)` |
 | `Spliterator.OfLong` | `StreamSupport.longStream(spliterator, parallel)` |
 | `Spliterator.OfDouble` | `StreamSupport.doubleStream(spliterator, parallel)` |
 
-`parallel` là boolean chọn **chế độ**. `false` nghĩa sequential; `true` nghĩa parallel. Nó không bảo đảm phải dùng một số thread cụ thể, không làm lambda chứa state trở nên thread-safe.
+`parallel` is a boolean selecting the **mode**. `false` means sequential; `true` means parallel. It does not guarantee using a specific thread count and does not make stateful lambdas thread-safe.
 
-### 8.2. Một Spliterator không tự dùng lại được
+### 8.2. A Spliterator Cannot Be Automatically Reused
 
 ~~~java
 Spliterator.OfInt sp = Arrays.spliterator(numbers);
 int sum = StreamSupport.intStream(sp, false).sum();
 
-// Không tái dùng sp như thể chưa được duyệt.
-// Tạo nguồn mới nếu muốn tính kết quả khác.
+// Do not reuse sp as though it were unconsumed.
+// Create a fresh source to compute another result.
 int max = Arrays.stream(numbers).max().orElseThrow(
         IllegalStateException::new);
 ~~~
 
-Đây là **đoạn minh họa**. Dạng `OptionalInt.orElseThrow(Supplier)` có từ Java 8; không dùng overload `orElseThrow()` không đối số khi muốn biên dịch target Java 8.
+This is an **illustrative snippet**. The `OptionalInt.orElseThrow(Supplier)` form has existed since Java 8; do not use the no-arg `orElseThrow()` overload when targeting Java 8 compilation.
 
-**Stream chỉ dùng cho một lần terminal operation.** Nếu muốn tính tổng, đếm, max từ cùng dữ liệu, tạo các Stream mới hoặc dùng terminal `summaryStatistics` để tổng hợp nhiều chỉ số trong một lần duyệt.
+**A Stream supports only a single terminal operation.** To compute sum, count, and max from the same data, create fresh Streams or use the `summaryStatistics` terminal operation to gather multiple metrics in one pass.
 
-## 9. Chạy parallel từ mảng
+## 9. Running in Parallel from an Array
 
-Hai cách dễ đọc:
+Two readable ways:
 
 ~~~java
 int[] values = {1, 2, 3, 4, 5, 6};
@@ -473,23 +473,23 @@ int b = StreamSupport.intStream(
 // a == 21, b == 21
 ~~~
 
-Đây là **đoạn minh họa**. Hai biểu thức đều thực hiện parallel pipeline trên nguồn mảng có thể chia, nhưng runtime có thể chọn cách chia tác vụ khác nhau. Không viết logic giả định số task bằng số phần tử.
+This is an **illustrative snippet**. Both expressions execute a parallel pipeline over a splittable array source, though the runtime may choose different task-splitting strategies. Do not write logic assuming the task count equals the element count.
 
-### 9.1. Vì sao mảng thường thuận lợi cho parallel?
+### 9.1. Why Are Arrays Typically Favorable for Parallelism?
 
-Mảng có thể truy cập ngẫu nhiên theo chỉ số và có kích thước đã biết. Spliterator của mảng báo `SIZED` và `SUBSIZED`, hỗ trợ tạo những phần có kích thước biết trước. Việc chia nguồn thường rẻ hơn so với một nguồn phải tuần tự đọc dữ liệu hoặc khó ước lượng kích thước.
+Arrays support random access by index and have a known size. An array's Spliterator reports `SIZED` and `SUBSIZED`, enabling creation of subranges with known sizes upfront. Splitting the source is usually cheaper than with a source that must be read sequentially or whose size is hard to estimate.
 
-Tuy vậy, hiệu năng còn phụ thuộc:
+Even so, performance still depends on:
 
-- Kích thước mảng có đủ lớn không?
-- Xử lý mỗi phần tử có đủ tốn CPU để bù overhead không?
-- Phép gộp có kết hợp được và ít contention không?
-- Có yêu cầu giữ encounter order trong terminal operation không?
-- Các thread khác có đang tranh CPU/bộ nhớ không?
+- Is the array large enough?
+- Is per-element work CPU-intensive enough to offset overhead?
+- Is the merge operation associative with low contention?
+- Does the terminal operation require preserving encounter order?
+- Are other threads competing for CPU or memory?
 
-Parallel không đồng nghĩa nhanh hơn; đo với dữ liệu và workload đại diện trước khi áp dụng vào production.
+Parallel does not mean faster; measure with representative data and workloads before using in production.
 
-### 9.2. Parallel forEach và ordering
+### 9.2. Parallel forEach and Ordering
 
 ~~~java
 Arrays.stream(values)
@@ -497,7 +497,7 @@ Arrays.stream(values)
         .forEach(System.out::println);
 ~~~
 
-Đây là **đoạn minh họa**: không cam kết thứ tự in khi chạy parallel. Nếu cần thứ tự encounter order của mảng, dùng:
+This is an **illustrative snippet**: print order is not guaranteed when running in parallel. If the array's encounter order is required, use:
 
 ~~~java
 Arrays.stream(values)
@@ -505,9 +505,9 @@ Arrays.stream(values)
         .forEachOrdered(System.out::println);
 ~~~
 
-`forEachOrdered` bảo đảm thứ tự action với nguồn ordered, nhưng có thể làm giảm cơ hội tối ưu parallel. Không kết luận tất cả callback `map`/`filter` cũng chạy theo đúng thứ tự thời gian từ đầu đến cuối; điều được bảo đảm là thứ tự action của terminal operation.
+`forEachOrdered` guarantees action order for ordered sources, though it can reduce parallel optimization opportunities. Do not conclude that all `map`/`filter` callbacks also run strictly sequentially from start to finish; what is guaranteed is the action order of the terminal operation.
 
-### 9.3. Reduction đúng hợp đồng
+### 9.3. Contract-Compliant Reduction
 
 ~~~java
 int total = Arrays.stream(values)
@@ -515,9 +515,9 @@ int total = Arrays.stream(values)
         .reduce(0, Integer::sum);
 ~~~
 
-Đây là **đoạn minh họa**. Phép cộng nguyên với ví dụ giá trị nhỏ và không tràn có identity `0`, có thể tính trên nhiều phần rồi gộp hợp lệ. Nếu dùng phép trừ hoặc accumulator có shared mutable state, kết quả có thể phụ thuộc cách phân nhóm. `parallel()` không sửa giúp một reduction không kết hợp được.
+This is an **illustrative snippet**. Integer addition with small non-overflowing example values has identity `0` and can be computed across chunks and merged validly. Using subtraction or an accumulator with shared mutable state can make results depend on partitioning. Calling `parallel()` does not fix a non-associative reduction.
 
-### 9.4. Kết quả sorted và mảng gốc
+### 9.4. Sorted Results vs. Original Array
 
 ~~~java
 int[] sorted = Arrays.stream(values)
@@ -526,11 +526,11 @@ int[] sorted = Arrays.stream(values)
         .toArray();
 ~~~
 
-Đây là **đoạn minh họa**. Mảng `sorted` là kết quả mới, không làm thay đổi mảng nguồn. Muốn sắp xếp **tại chỗ**, dùng `Arrays.sort(values)` hoặc `Arrays.parallelSort(values)` khi có lý do phù hợp. Đây là những API khác nhau về side effect.
+This is an **illustrative snippet**. The `sorted` array is a new result and does not mutate the source array. To sort **in place**, use `Arrays.sort(values)` or `Arrays.parallelSort(values)` when justified. These are different APIs with respect to side effects.
 
-## 10. Mảng nhiều chiều: stream trên các hàng, flatMap để làm phẳng
+## 10. Multidimensional Arrays: Streaming Rows, flatMap to Flatten
 
-Một mảng `int[][]` là một **mảng các mảng `int[]`**, không phải cấu trúc 2D được Java Stream tự động duyệt sâu.
+An `int[][]` array is an **array of `int[]` arrays**, not a 2D structure automatically deep-traversed by Java Streams.
 
 ~~~java
 int[][] matrix = {
@@ -545,9 +545,9 @@ int total = Arrays.stream(matrix)
         .sum(); // 15
 ~~~
 
-Đây là **đoạn minh họa**. `Arrays.stream(matrix)` có kiểu `Stream<int[]>` nên số phần tử là **ba hàng**. `flatMapToInt(Arrays::stream)` biến từng `int[]` thành `IntStream` rồi làm phẳng thành chuỗi số nguyên để tính tổng cả ma trận.
+This is an **illustrative snippet**. `Arrays.stream(matrix)` has type `Stream<int[]>`, so the element count is **three rows**. `flatMapToInt(Arrays::stream)` turns each `int[]` into an `IntStream` and flattens them into a stream of integers to sum the entire matrix.
 
-### 10.1. Duyệt hàng và chỉ số
+### 10.1. Traversing Rows and Indices
 
 ~~~java
 int[][] matrix = {{1, 2}, {3}, {4, 5}};
@@ -558,33 +558,33 @@ List<Integer> rowSums = Arrays.stream(matrix)
 // [3, 3, 9]
 ~~~
 
-Đây là **đoạn minh họa**. Với ma trận ragged (các hàng không cùng độ dài), cách dùng `Arrays.stream(row)` vẫn hoạt động miễn mỗi hàng khác null. Nếu có hàng null, phải định nghĩa chính sách xử lý rõ ràng (bỏ qua, coi như rỗng, hay báo lỗi), không tự giả định mọi hàng luôn tồn tại.
+This is an **illustrative snippet**. With ragged matrices (rows of unequal lengths), `Arrays.stream(row)` still works provided every row is non-null. If null rows are possible, define an explicit handling policy (skip, treat as empty, or fail) instead of assuming every row exists.
 
-### 10.2. Đừng nhầm với deepToString
+### 10.2. Do Not Confuse with deepToString
 
-`Arrays.toString(int[])` in nội dung một mảng primitive. Với `int[][]`, `Arrays.toString(matrix)` không phải cách hiển thị lồng nhau theo nội dung; dùng `Arrays.deepToString(matrix)` nếu muốn chuỗi thể hiện các hàng. Đây là chuyện **hiển thị**, không thay đổi cách `Arrays.stream` xác định phần tử.
+`Arrays.toString(int[])` prints the contents of a primitive array. For `int[][]`, `Arrays.toString(matrix)` does not display nested contents; use `Arrays.deepToString(matrix)` for a string showing the rows. That is a matter of **display**, not how `Arrays.stream` determines elements.
 
-## 11. Null, nguồn rỗng và những ngoại lệ cần biết
+## 11. Nulls, Empty Sources, and Exceptions to Know
 
-### 11.1. Bản thân mảng null
+### 11.1. The Array Itself Is Null
 
 ~~~java
 int[] data = null;
-Arrays.stream(data); // Ném NullPointerException.
+Arrays.stream(data); // Throws NullPointerException.
 ~~~
 
-Đây là **đoạn minh họa**. `Arrays.stream` yêu cầu tham chiếu mảng hợp lệ. Không tự tạo một Stream rỗng khi người gọi truyền null.
+This is an **illustrative snippet**. `Arrays.stream` requires a valid array reference. It does not automatically produce an empty Stream when the caller passes null.
 
-Nếu nghiệp vụ coi null là mảng rỗng, phải quyết định điều đó một cách tường minh:
+If business rules treat null as an empty array, express that explicitly:
 
 ~~~java
 int[] safe = data == null ? new int[0] : data;
 int total = Arrays.stream(safe).sum();
 ~~~
 
-Đây là **đoạn minh họa**. Quy tắc null → rỗng là lựa chọn ở **tầng ứng dụng**, không phải hành vi tự động của API.
+This is an **illustrative snippet**. The null-to-empty rule is an **application-layer** choice, not automatic API behavior.
 
-### 11.2. Phần tử null trong T[]
+### 11.2. Null Elements Inside T[]
 
 ~~~java
 String[] values = {"A", null, "BB"};
@@ -596,11 +596,11 @@ List<Integer> lengths = Arrays.stream(values)
 // [1, 2]
 ~~~
 
-Đây là **đoạn minh họa**, cần import `Objects`, `List`, `Collectors`. `Arrays.stream(values)` có thể chứa phần tử null; nếu viết `map(String::length)` mà không kiểm tra null, một phần tử null có thể gây `NullPointerException`.
+This is an **illustrative snippet**, requiring imports for `Objects`, `List`, `Collectors`. `Arrays.stream(values)` may contain null elements; writing `map(String::length)` without null checks can throw `NullPointerException`.
 
-**Không đánh đồng `Spliterator.NONNULL` với việc mảng tham chiếu không chứa null.** Mảng `T[]` có thể chứa null, và đặc tính báo cáo của Spliterator phải được hiểu theo hợp đồng của chính nguồn.
+**Do not equate `Spliterator.NONNULL` with reference arrays never containing null.** A `T[]` array can hold nulls, and a Spliterator's reported characteristics must be understood per the source's contract.
 
-### 11.3. Mảng rỗng và Optional
+### 11.3. Empty Arrays and Optional
 
 ~~~java
 int[] empty = {};
@@ -611,17 +611,17 @@ OptionalInt min = Arrays.stream(empty).min();
 System.out.println(min.isPresent());        // false
 ~~~
 
-Đây là **đoạn minh họa**. `min()` trả `OptionalInt` rỗng, không trả một giá trị `int` bịa ra. `sum()` có identity `0` nhưng trong nhiều nghiệp vụ tổng bằng 0 và không có dữ liệu là hai tình huống cần phân biệt.
+This is an **illustrative snippet**. `min()` returns an empty `OptionalInt`, rather than inventing an `int` value. `sum()` has identity `0`, though in many business cases a sum of 0 and missing data must be distinguished.
 
-### 11.4. Không tự kiểm soát size bằng length trong pipeline đã lọc
+### 11.4. Do Not Assume Size Equals length in a Filtered Pipeline
 
-`length` và `Arrays.spliterator(a).estimateSize()` cho biết số phần tử nguồn trong phạm vi, **không phải** số lượng kết quả sau `filter`/`flatMap`. Nếu cần số lượng sau điều kiện, dùng terminal `count()` trên pipeline.
+`length` and `Arrays.spliterator(a).estimateSize()` report the source element count in the range, **not** the count after `filter`/`flatMap`. To get the count after a condition, use the `count()` terminal operation on the pipeline.
 
-Một số pipeline có kích thước đã biết cho phép `count()` tối ưu mà không gọi mọi callback `peek`/`map` không ảnh hưởng kết quả. Do đó **không đặt side effect bắt buộc trong callback trung gian** chỉ để dựa vào số lần chúng được gọi.
+Some known-size pipelines allow `count()` to optimize away `peek`/`map` callbacks that cannot affect the count. Therefore, **do not put mandatory side effects inside intermediate callbacks** relying on how many times they are invoked.
 
-## 12. Chương trình hoàn chỉnh và stdout xác định
+## 12. Complete Program and Deterministic Stdout
 
-Lưu thành tệp **ArraysStreamSpliteratorDemo.java**. Tất cả API và cú pháp của chương trình đều tương thích **Java 8**. Chương trình cố ý không in kích thước cụ thể sau `trySplit()`, vì kích thước nhánh là chi tiết triển khai.
+Save as **`ArraysStreamSpliteratorDemo.java`**. Every API and syntax construct in the program is **Java 8** compatible. The program intentionally avoids printing concrete branch sizes after `trySplit()`, because split sizes are implementation details.
 
 ~~~java
 import java.util.ArrayList;
@@ -730,14 +730,14 @@ public class ArraysStreamSpliteratorDemo {
 }
 ~~~
 
-Lệnh biên dịch/chạy khi có JDK 17+ (vẫn kiểm tra giới hạn ngôn ngữ và API Java 8):
+Compile and run with JDK 17+ (still verifying Java 8 language and API limits):
 
 ~~~bash
 javac --release 8 ArraysStreamSpliteratorDemo.java
 java ArraysStreamSpliteratorDemo
 ~~~
 
-**Stdout kỳ vọng chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 sum = 23
@@ -764,34 +764,34 @@ matrix row count = 3
 matrix flat sum = 15
 ~~~
 
-### 12.1. Vì sao kết quả đáng tin?
+### 12.1. Why Are the Results Reliable?
 
-1. Mảng `numbers` có `6` phần tử. Tổng `3+1+4+1+5+9 = 23`, chỉ có một số chẵn `4`.
-2. `Arrays.stream(numbers,1,5)` bao phủ chỉ số `1,2,3,4` nên tạo `[1,4,1,5]`.
-3. `sorted()` sắp xếp các giá trị trong **Stream**, còn `Arrays.toString(numbers)` vẫn in mảng gốc theo thứ tự ban đầu; không có callback sửa mảng.
-4. `Stream.of(numbers)` có một phần tử kiểu `int[]`, còn `Arrays.stream(numbers)` có sáu phần tử `int`.
-5. `Locale.ROOT` giúp kết quả uppercase ổn định; `String::length` đếm ký tự ASCII trong các tên này: `2,4,3`.
-6. Spliterator của mảng báo cả `ORDERED`, `SIZED`, `SUBSIZED`. Giá trị kích thước ban đầu bằng sáu.
-7. Với đặc tính `SUBSIZED`, tổng hai phạm vi sau split bằng phạm vi trước split. Nếu không split, toàn bộ phần tử vẫn trong `remainder` và phép kiểm tra cũng đúng.
-8. `trySplit` trên Spliterator ordered trả prefix; duyệt prefix trước remainder tái dựng mảng theo encounter order mà không phải dựa vào số phần tử mỗi nhánh.
-9. Phạm vi `[1,5)` có đúng bốn phần tử nên `getExactSizeIfKnown()` trả `4`.
-10. `StreamSupport` với `parallel=false/true` đều tính tổng hợp lệ; các số nhỏ nên không có overflow và không cần suy đoán lịch thread.
-11. `long[]` tính `600`, `double[]` tính `4.0`, còn `int[][]` có ba **hàng** nhưng tổng phẳng của tất cả số là `15`.
+1. `numbers` has `6` elements. Sum `3+1+4+1+5+9 = 23`, with only one even number `4`.
+2. `Arrays.stream(numbers,1,5)` covers indices `1,2,3,4`, producing `[1,4,1,5]`.
+3. `sorted()` orders values inside the **Stream**, while `Arrays.toString(numbers)` prints the original array in its initial order; no callback mutates the array.
+4. `Stream.of(numbers)` has one `int[]` element, while `Arrays.stream(numbers)` has six `int` elements.
+5. `Locale.ROOT` keeps uppercase deterministic; `String::length` counts ASCII characters in these names: `2,4,3`.
+6. The array Spliterator reports `ORDERED`, `SIZED`, and `SUBSIZED`. Initial size is six.
+7. With `SUBSIZED`, the two post-split ranges sum to the pre-split range. If no split occurred, all elements remain in `remainder` and the check still passes.
+8. `trySplit` on an `ORDERED` Spliterator returns a prefix; traversing prefix before remainder reconstructs the array in encounter order without relying on branch counts.
+9. Range `[1,5)` has exactly four elements, so `getExactSizeIfKnown()` returns `4`.
+10. `StreamSupport` with `parallel=false/true` both compute valid sums; small numbers avoid overflow and eliminate thread-scheduling assumptions.
+11. `long[]` sums to `600`, `double[]` sums to `4.0`, and `int[][]` has three **rows** whose flattened total is `15`.
 
-Trong bài này, mọi stdout quan trọng đều **không phụ thuộc số thread, thứ tự in `forEach` parallel hay hình dạng nhánh sau `trySplit`**.
+In this lesson, all key stdout lines **do not depend on thread count, parallel `forEach` print order, or split branch shapes**.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-### Lỗi 1 — Gọi Arrays.stream trên kiểu mảng không có overload
+### Mistake 1 — Calling Arrays.stream on an array type without an overload
 
 ~~~java
 boolean[] flags = {true, false};
-// Arrays.stream(flags); // Không có overload boolean[].
+// Arrays.stream(flags); // No boolean[] overload.
 ~~~
 
-**Sửa:** Duyệt chỉ số hoặc sử dụng API thích hợp; nếu cần object stream, có thể ánh xạ sang `Boolean` có chủ đích.
+**Fix:** Traverse by index or use an appropriate API; if an object stream is needed, explicitly map to `Boolean`.
 
-### Lỗi 2 — Dùng Stream.of(int[]) rồi tưởng nhận IntStream
+### Mistake 2 — Using Stream.of(int[]) expecting an IntStream
 
 ~~~java
 int[] values = {1, 2, 3};
@@ -799,173 +799,173 @@ Stream<int[]> oneArray = Stream.of(values);
 IntStream numbers = Arrays.stream(values);
 ~~~
 
-**Sửa:** Khi mục tiêu là tính toán trên từng `int`, chọn `Arrays.stream(int[])` hoặc `IntStream.of(int[])`.
+**Fix:** When the goal is operating on each `int`, pick `Arrays.stream(int[])` or `IntStream.of(int[])`.
 
-### Lỗi 3 — Nhầm endExclusive là chỉ số cuối được lấy
+### Mistake 3 — Treating endExclusive as the last included index
 
-`Arrays.stream(values,1,4)` chỉ đọc các vị trí `1,2,3`, không đọc vị trí `4`. **Sửa:** dùng quy tắc `[start,end)`, xác minh biên `0` và `length`.
+`Arrays.stream(values,1,4)` reads only indices `1,2,3`, not index `4`. **Fix:** follow `[start,end)` rules and verify `0` and `length` bounds.
 
-### Lỗi 4 — Tưởng Arrays.stream tự copy mảng
+### Mistake 4 — Thinking Arrays.stream copies the array
 
-Tạo Stream không nhất thiết tạo bản sao dữ liệu. **Sửa:** tạo `Arrays.copyOf` nếu cần snapshot và đảm bảo nguồn không thay đổi trái hợp đồng trong quá trình duyệt.
+Creating a Stream does not copy the underlying data. **Fix:** call `Arrays.copyOf` if a snapshot is needed and ensure the source does not mutate illegally during traversal.
 
-### Lỗi 5 — Nhầm Spliterator với Collection
+### Mistake 5 — Confusing Spliterator with Collection
 
-`Spliterator` chỉ là công cụ duyệt/chia, không có API `add`/`remove` như `Collection`. **Sửa:** để xử lý dữ liệu trong pipeline dùng `Stream`; để quản lý dữ liệu nguồn, thao tác trên mảng hoặc collection đúng cách.
+`Spliterator` is purely a traversal/splitting tool and has no `add`/`remove` API like `Collection`. **Fix:** use `Stream` for pipeline processing; manage source data on arrays or collections directly.
 
-### Lỗi 6 — Tái dùng Stream hoặc Spliterator đã tiêu thụ
+### Mistake 6 — Reusing a consumed Stream or Spliterator
 
-`Stream` chỉ có một terminal operation trên mỗi instance. **Sửa:** tạo Stream/Spliterator mới từ mảng khi cần chạy lại, không cố gọi tiếp một nguồn đã cạn.
+A `Stream` supports only one terminal operation per instance. **Fix:** create a fresh Stream/Spliterator from the array to run again; do not keep calling an exhausted source.
 
-### Lỗi 7 — Cho rằng trySplit luôn chia đôi và luôn thành công
+### Mistake 7 — Assuming trySplit always splits evenly and always succeeds
 
-`trySplit` có thể trả `null` và không hứa kích thước cố định. **Sửa:** kiểm tra null, tuân thủ hợp đồng `ORDERED`/`SUBSIZED` thay vì dựa vào hình dạng cụ thể.
+`trySplit` may return `null` and makes no fixed-size promise. **Fix:** check for null and follow `ORDERED`/`SUBSIZED` contracts instead of assuming specific split shapes.
 
-### Lỗi 8 — Dùng chung một ArrayList ngoài trong parallel forEach
+### Mistake 8 — Sharing an external ArrayList in parallel forEach
 
 ~~~java
 List<Integer> results = new ArrayList<>();
 Arrays.stream(values).parallel().forEach(results::add);
 ~~~
 
-Đây là **đoạn phản ví dụ**; `ArrayList.add` không thread-safe. **Sửa:**
+This is a **counter-example**; `ArrayList.add` is not thread-safe. **Fix:**
 
 ~~~java
 List<Integer> results = Arrays.stream(values).parallel()
         .boxed().collect(Collectors.toList());
 ~~~
 
-Collector được framework quản lý theo hợp đồng reduction, thay vì nhiều tác vụ cùng sửa một List bên ngoài. Nếu cần bảo toàn encounter order, `collect(toList())` trên ordered stream cung cấp kết quả theo thứ tự.
+Collectors are managed by the framework under the reduction contract, rather than multiple tasks mutating an external `List`. If encounter order must be preserved, `collect(toList())` on an ordered stream produces ordered results.
 
-### Lỗi 9 — Nhầm forEach với forEachOrdered
+### Mistake 9 — Confusing forEach with forEachOrdered
 
-`parallel().forEach` không cam kết thứ tự action; `forEachOrdered` giữ thứ tự action cho nguồn ordered nhưng có thể giảm hiệu năng. **Sửa:** chọn dựa vào yêu cầu thực tế, không suy luận từ một lần chạy.
+`parallel().forEach` does not guarantee action order; `forEachOrdered` preserves action order for ordered sources but may reduce performance. **Fix:** choose based on actual requirements, not a single run's behavior.
 
-### Lỗi 10 — Tính hash/null/size sai khi có phần tử null
+### Mistake 10 — Failing on null elements inside T[]
 
-`Arrays.stream(T[])` có thể chứa null. **Sửa:** dùng `filter(Objects::nonNull)` hoặc logic null phù hợp trước khi gọi method trên từng phần tử.
+`Arrays.stream(T[])` can contain nulls. **Fix:** apply `filter(Objects::nonNull)` or appropriate null logic before invoking methods on elements.
 
-### Lỗi 11 — Dùng getExactSizeIfKnown làm kết quả sau filter
+### Mistake 11 — Using getExactSizeIfKnown as the post-filter count
 
-Kích thước mảng gốc không cho biết sẽ có bao nhiêu phần tử thỏa predicate. **Sửa:** dùng `filter(...).count()` hoặc một reduction thích hợp.
+Original array length does not reveal how many elements match a predicate. **Fix:** use `filter(...).count()` or an appropriate reduction.
 
-### Lỗi 12 — Dùng Stream.sorted rồi kỳ vọng mảng nguồn bị sắp xếp
+### Mistake 12 — Calling Stream.sorted and expecting the source array to be sorted
 
-`Arrays.stream(values).sorted()` chỉ tạo bước pipeline; terminal `toArray()` tạo kết quả mới. **Sửa:** dùng `Arrays.sort(values)` nếu muốn sửa ngay mảng gốc.
+`Arrays.stream(values).sorted()` only builds a pipeline step; `toArray()` creates a new result. **Fix:** use `Arrays.sort(values)` to mutate the original array directly.
 
-### Lỗi 13 — Nghĩ parallel luôn nhanh hơn
+### Mistake 13 — Assuming parallel is always faster
 
-Chia tác vụ, scheduling, gộp kết quả và contention có overhead. **Sửa:** ưu tiên correctness; benchmark cả sequential và parallel với kích thước mảng đại diện.
+Task splitting, scheduling, merging, and contention carry overhead. **Fix:** prioritize correctness; benchmark both sequential and parallel on representative array sizes.
 
-### Lỗi 14 — Duyệt char[] rồi tưởng đang duyệt Unicode code point
+### Mistake 14 — Iterating char[] thinking you are iterating Unicode code points
 
-`char` là UTF-16 code unit, không nhất thiết tương đương ký tự Unicode hoàn chỉnh. **Sửa:** nếu đầu vào thực sự là văn bản và cần code point, cân nhắc `String.codePoints()` thay vì chia/duyệt `char[]` như code points.
+`char` is a UTF-16 code unit, not necessarily a complete Unicode character. **Fix:** if input is text and code points are needed, consider `String.codePoints()` instead of splitting/traversing `char[]` as code points.
 
-### Lỗi 15 — Thay đổi nguồn trong lúc Stream đang xử lý
+### Mistake 15 — Mutating the source while a Stream is processing
 
-Lambda sửa dữ liệu của chính mảng đang được duyệt có thể vi phạm non-interference. **Sửa:** dùng hàm thuần và thu kết quả riêng; nếu thay đổi nguồn là yêu cầu nghiệp vụ, thiết kế thuật toán và đồng bộ ngoài pipeline.
+A lambda modifying elements of the traversed array can violate non-interference. **Fix:** use pure functions and collect new results separately; if mutating the source is required, design algorithms and synchronization outside the pipeline.
 
-### Lỗi 16 — Lưu state vào một Spliterator rồi chạy trên nhiều thread
+### Mistake 16 — Sharing one Spliterator across multiple threads
 
-Không mặc định cùng một Spliterator có thể bị duyệt/tách đồng thời. **Sửa:** để framework quản lý parallel pipeline hoặc tách các instance riêng biệt; không tự phát minh bảo đảm thread safety.
+Do not assume a single Spliterator can be traversed/split concurrently. **Fix:** let the framework manage parallel pipelines or split into separate instances; do not invent thread-safety guarantees.
 
-## 14. Lựa chọn API trong công việc thực tế
+## 14. Choosing APIs in Practice
 
-| Mục tiêu | API ưu tiên | Lưu ý |
+| Goal | Preferred API | Notes |
 | --- | --- | --- |
-| Cộng, lọc, tổng hợp phần tử `int[]` | `Arrays.stream(intArray)` | Trả `IntStream`, không cần boxing |
-| Xử lý object `T[]` | `Arrays.stream(objectArray)` | Trả `Stream<T>` |
-| Chỉ xử lý một đoạn mảng | `Arrays.stream(array,from,to)` | Đoạn `[from,to)`, không copy mảng |
-| Duyệt/chia nguồn ở tầng thấp | `Arrays.spliterator(array)` | Cờ `ORDERED/SIZED/SUBSIZED` |
-| Tạo Stream từ Spliterator có sẵn | `StreamSupport.stream(spliterator,false)` | Với primitive chọn overload chuyên biệt |
-| Xử lý mảng lớn trên nhiều CPU | `Arrays.stream(array).parallel()` | Đo hiệu năng; callback không side effect |
-| Thu kết quả primitive thành mảng | `IntStream.toArray()` | Trả `int[]` mới |
-| Thu primitive thành List wrapper | `boxed().collect(toList())` | Có boxing, chi phí bộ nhớ |
-| Sắp mảng nguồn ngay tại chỗ | `Arrays.sort(array)` | Thay đổi mảng gốc |
-| Làm phẳng `int[][]` | `Arrays.stream(matrix).flatMapToInt(Arrays::stream)` | Mỗi phần tử nguồn là một `int[]` |
-| Chụp dữ liệu trước khi xử lý | `Arrays.copyOf(array,array.length)` | Cần đồng bộ nếu nguồn đang bị sửa đồng thời |
+| Sum, filter, aggregate `int[]` elements | `Arrays.stream(intArray)` | Returns `IntStream`, no boxing |
+| Process `T[]` objects | `Arrays.stream(objectArray)` | Returns `Stream<T>` |
+| Process only a segment of an array | `Arrays.stream(array,from,to)` | Range `[from,to)`, no array copy |
+| Low-level source traversal/splitting | `Arrays.spliterator(array)` | Flags `ORDERED/SIZED/SUBSIZED` |
+| Create Stream from existing Spliterator | `StreamSupport.stream(spliterator,false)` | Choose specialized overloads for primitives |
+| Process large array across CPUs | `Arrays.stream(array).parallel()` | Measure performance; side-effect-free callbacks |
+| Collect primitive results into an array | `IntStream.toArray()` | Returns new `int[]` |
+| Collect primitives into wrapper List | `boxed().collect(toList())` | Incurs boxing and memory cost |
+| Sort source array in place | `Arrays.sort(array)` | Mutates original array |
+| Flatten `int[][]` | `Arrays.stream(matrix).flatMapToInt(Arrays::stream)` | Each source element is an `int[]` |
+| Snapshot data before processing | `Arrays.copyOf(array,array.length)` | Needs synchronization if source mutates concurrently |
 
-### 14.1. Một vài checklist trước khi đưa vào production
+### 14.1. Production Readiness Checklist
 
-1. **Kiểu mảng nào?** `T[]` hay một trong `int[]`/`long[]`/`double[]`? Nếu là `char[]`/`boolean[]` thì thiết kế nguồn khác.
-2. **Có chỉ cần một đoạn không?** Xác minh `startInclusive` và `endExclusive`, xử lý biên.
-3. **Mảng có thể null?** Xác định chính sách null → lỗi hoặc rỗng; đừng để bug âm thầm.
-4. **Phần tử có thể null?** Nếu là `T[]` thì xử lý trước khi dereference.
-5. **Cần tạo bản sao hay chỉ xử lý?** `stream`/`spliterator` không phải phép copy.
-6. **Dùng chung dữ liệu giữa thread?** Không chỉnh sửa nguồn trái hợp đồng khi chạy.
-7. **Có yêu cầu thứ tự?** Phân biệt encounter order với lịch thread/`forEach`.
-8. **Terminal operation là gì?** Stream lazy, cần terminal để tính; Stream không dùng lại.
-9. **Dữ liệu có lớn và CPU-bound không?** Chỉ khi phù hợp mới cân nhắc `parallel`.
-10. **Sử dụng primitive specialization?** Tránh boxing không cần thiết, kiểm tra overflow/precision.
+1. **Which array type?** `T[]` or one of `int[]`/`long[]`/`double[]`? If `char[]`/`boolean[]`, design a different source.
+2. **Only a segment needed?** Verify `startInclusive` and `endExclusive`, handle bounds.
+3. **Can the array be null?** Define null-to-error or null-to-empty policy explicitly; avoid silent bugs.
+4. **Can elements be null?** If `T[]`, handle before dereferencing.
+5. **Need a copy or just processing?** `stream`/`spliterator` are not copy operations.
+6. **Shared data across threads?** Never mutate the source illegally while running.
+7. **Ordering required?** Distinguish encounter order from thread schedule/`forEach`.
+8. **What is the terminal operation?** Streams are lazy, require a terminal op to execute, and are single-use.
+9. **Is data large and CPU-bound?** Only consider `parallel` when appropriate.
+10. **Using primitive specializations?** Avoid unnecessary boxing, check overflow/precision.
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-**Câu 1.** `Arrays.stream(new int[]{2,4,6}).count()` và `Stream.of(new int[]{2,4,6}).count()` trả gì?
+**Question 1.** What do `Arrays.stream(new int[]{2,4,6}).count()` and `Stream.of(new int[]{2,4,6}).count()` return?
 
-**Đáp án:** Lần lượt `3` và `1`. Trường hợp đầu là `IntStream` gồm ba số; trường hợp sau là `Stream<int[]>` gồm một mảng.
+**Answer:** `3` and `1` respectively. The first is an `IntStream` of three numbers; the second is a `Stream<int[]>` containing one array.
 
-**Câu 2.** Với `int[] a={10,20,30,40,50}`, `Arrays.stream(a,1,4).sum()` bằng mấy?
+**Question 2.** With `int[] a={10,20,30,40,50}`, what is `Arrays.stream(a,1,4).sum()`?
 
-**Đáp án:** `90`, vì chỉ lấy chỉ số `1`, `2`, `3` tương ứng `20`, `30`, `40`.
+**Answer:** `90`, because it selects indices `1`, `2`, `3`, corresponding to `20`, `30`, `40`.
 
-**Câu 3.** `Arrays.stream(a,2,2)` có lỗi không nếu mảng có ít nhất hai phần tử?
+**Question 3.** Does `Arrays.stream(a,2,2)` fail if the array has at least two elements?
 
-**Đáp án:** Không, miễn chỉ số biên hợp lệ; tạo Stream rỗng. Mốc `endExclusive` bằng `startInclusive` là hợp lệ.
+**Answer:** No, as long as boundary indices are valid; it creates an empty Stream. Having `endExclusive` equal `startInclusive` is valid.
 
-**Câu 4.** `Arrays.spliterator(new int[]{1,2,3})` có thể cho biết kích thước chính xác không?
+**Question 4.** Can `Arrays.spliterator(new int[]{1,2,3})` report its exact size?
 
-**Đáp án:** Có. Spliterator mảng có `SIZED`, ban đầu `getExactSizeIfKnown()` trả `3`.
+**Answer:** Yes. Array Spliterators have `SIZED`, so `getExactSizeIfKnown()` initially returns `3`.
 
-**Câu 5.** `trySplit()` của Spliterator `ORDERED` trả về phần nào?
+**Question 5.** Which part does `trySplit()` on an `ORDERED` Spliterator return?
 
-**Đáp án:** Nếu tách được, trả Spliterator bao phủ **prefix** của phần chưa duyệt; phần còn lại giữ trong Spliterator cũ.
+**Answer:** When a split succeeds, it returns a Spliterator covering a **prefix** of the untraversed portion; the remainder stays in the original Spliterator.
 
-**Câu 6.** Vì sao hai phần sau split có tổng số lượng bằng trước split với mảng?
+**Question 6.** Why do the two post-split parts sum to the pre-split count for arrays?
 
-**Đáp án:** Spliterator mảng báo `SUBSIZED`, bảo đảm các nhánh cũng biết kích thước chính xác và phép tách bảo toàn tổng kích thước.
+**Answer:** Array Spliterators report `SUBSIZED`, guaranteeing sub-branches also know exact sizes and splitting preserves total size.
 
-**Câu 7.** Khi cần tạo Stream từ `Spliterator.OfInt` thì dùng `StreamSupport.stream` hay `StreamSupport.intStream`?
+**Question 7.** To create a Stream from `Spliterator.OfInt`, do you use `StreamSupport.stream` or `StreamSupport.intStream`?
 
-**Đáp án:** `StreamSupport.intStream`, để nhận `IntStream` và thao tác primitive chuyên biệt.
+**Answer:** `StreamSupport.intStream`, to obtain an `IntStream` with specialized primitive operations.
 
-**Câu 8.** `Arrays.stream(matrix)` với `matrix` kiểu `int[][]` tạo Stream chứa cái gì?
+**Question 8.** What elements does `Arrays.stream(matrix)` contain when `matrix` has type `int[][]`?
 
-**Đáp án:** Tạo `Stream<int[]>`, mỗi phần tử là một hàng. Dùng `flatMapToInt(Arrays::stream)` nếu muốn chuỗi các `int` ở mọi hàng.
+**Answer:** It creates `Stream<int[]>`, where each element is a row. Use `flatMapToInt(Arrays::stream)` to stream all `int` values across all rows.
 
-**Câu 9.** `Arrays.stream(a).sorted().toArray()` có thay đổi `a` không?
+**Question 9.** Does `Arrays.stream(a).sorted().toArray()` modify `a`?
 
-**Đáp án:** Không. Nó tạo mảng kết quả mới; muốn thay mảng nguồn thì dùng `Arrays.sort(a)` hoặc thuật toán phù hợp.
+**Answer:** No. It creates a new result array; to mutate the source array, use `Arrays.sort(a)` or an appropriate algorithm.
 
-**Câu 10.** Có thể gọi `Arrays.stream(char[])` hoặc `Arrays.stream(boolean[])` trong Java 8 không?
+**Question 10.** Can you call `Arrays.stream(char[])` or `Arrays.stream(boolean[])` in Java 8?
 
-**Đáp án:** Không, hai overload này không tồn tại. Sử dụng cơ chế duyệt chỉ số hoặc chuyển đổi rõ ràng theo nhu cầu.
+**Answer:** No, neither overload exists. Use indexed traversal or explicit conversion as needed.
 
-**Câu 11.** Với mảng tham chiếu có phần tử null, gọi `Arrays.stream(values).map(String::length)` luôn an toàn không?
+**Question 11.** For a reference array containing null elements, is `Arrays.stream(values).map(String::length)` always safe?
 
-**Đáp án:** Không. Khi gặp null, `String::length` có thể ném NPE. Kiểm tra/lọc null trước nếu nghiệp vụ cho phép.
+**Answer:** No. Upon encountering null, `String::length` can throw NPE. Check/filter nulls beforehand if business rules permit.
 
-**Câu 12.** Vì sao `Arrays.stream(a).parallel()` không tự bảo đảm nhanh hơn?
+**Question 12.** Why is `Arrays.stream(a).parallel()` not guaranteed to be faster?
 
-**Đáp án:** Vì overhead phân chia, scheduling, gộp và giới hạn phần cứng có thể vượt chi phí tính toán. Cần workload đủ lớn, độc lập và benchmark đáng tin.
+**Answer:** Because splitting, scheduling, merging, and hardware limits can exceed computation cost. It needs a large enough, independent workload and reliable benchmarks.
 
-## 16. Tổng kết
+## 16. Summary
 
-- `Arrays.stream` tạo Stream từ **mảng đối tượng**, hoặc primitive Stream từ **`int[]`/`long[]`/`double[]`**; không có overload `boolean[]`, `char[]`, `float[]` và các mảng primitive khác.
-- Các overload phạm vi sử dụng **`[startInclusive, endExclusive)`**, không tự sao chép mảng.
-- `Arrays.spliterator` cung cấp đối tượng **duyệt và tách phạm vi**; với mảng nó báo `ORDERED`, `SIZED`, `SUBSIZED`.
-- `trySplit()` có thể trả prefix; Spliterator mảng cho phép biết kích thước nhánh, nhưng không bắt buộc luôn chia đôi theo một lịch cố định.
-- `StreamSupport.stream/intStream/longStream/doubleStream` nối một Spliterator với Stream và chọn chế độ sequential/parallel.
-- **`Arrays.stream(int[])` khác `Stream.of(int[])`:** trường hợp đầu duyệt các số, trường hợp sau chứa một phần tử là cả mảng.
-- Stream là lazy ở các bước trung gian, tiêu thụ bằng terminal operation và không được tái sử dụng; đừng phụ thuộc side effect của `peek`/`map`.
-- **Không thay đổi mảng nguồn trong quá trình duyệt** nếu không có thiết kế đồng bộ và nhất quán thích hợp; đừng chia sẻ một List mutable qua `parallel().forEach`.
-- Các API chính đã có từ **Java 8** và vẫn là cách xử lý mảng hiện hành.
+- `Arrays.stream` creates a Stream from an **object array**, or a primitive Stream from **`int[]`/`long[]`/`double[]`**; there are no overloads for `boolean[]`, `char[]`, `float[]`, or other primitive arrays.
+- Range overloads use **`[startInclusive, endExclusive)`** and do not automatically copy the array.
+- `Arrays.spliterator` provides an object for **traversing and splitting ranges**; for arrays it reports `ORDERED`, `SIZED`, and `SUBSIZED`.
+- `trySplit()` may return a prefix; array Spliterators expose exact branch sizes, yet are not required to always split evenly on a fixed schedule.
+- `StreamSupport.stream/intStream/longStream/doubleStream` connects a Spliterator to a Stream and chooses sequential/parallel mode.
+- **`Arrays.stream(int[])` differs from `Stream.of(int[])`:** the former streams the numbers, while the latter holds one element that is the whole array.
+- Streams are lazy in intermediate steps, consumed by a terminal operation, and cannot be reused; do not depend on side effects in `peek`/`map`.
+- **Do not mutate the source array during traversal** without proper synchronization and consistency design; do not share a mutable `List` via `parallel().forEach`.
+- These core APIs have existed since **Java 8** and remain the standard approach for array processing.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Oracle Java SE 8 — Arrays: stream và spliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Arrays.html)
+- [Oracle Java SE 8 — Arrays: stream and spliterator](https://docs.oracle.com/javase/8/docs/api/java/util/Arrays.html)
 - [Oracle Java SE 26 — Arrays](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
-- [Oracle Java SE 8 — Spliterator và các đặc tính](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterator.html)
+- [Oracle Java SE 8 — Spliterator and characteristics](https://docs.oracle.com/javase/8/docs/api/java/util/Spliterator.html)
 - [Oracle Java SE 26 — Spliterator: trySplit, SIZED, SUBSIZED](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html)
 - [Oracle Java SE 8 — StreamSupport](https://docs.oracle.com/javase/8/docs/api/java/util/stream/StreamSupport.html)
 - [Oracle Java SE 8 — IntStream](https://docs.oracle.com/javase/8/docs/api/java/util/stream/IntStream.html)
-- [Oracle Java SE 26 — Stream API và tác vụ terminal](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)
+- [Oracle Java SE 26 — Stream API and terminal operations](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)

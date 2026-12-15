@@ -1,22 +1,22 @@
-# Vai trò của acquireFence, releaseFence và fullFence
+# The Role of acquireFence, releaseFence, and fullFence
 
-Java 9 bổ sung các memory fence methods vào **VarHandle** trong package **java.lang.invoke**. Ba phương thức **acquireFence()**, **releaseFence()** và **fullFence()** đặt ranh giới về thứ tự quan sát của các thao tác đọc/ghi bộ nhớ. Chúng hữu ích trong thuật toán đồng thời cấp thấp, nơi cần kiểm soát việc sắp xếp các memory access mà không nhất thiết dùng một thao tác volatile cho từng biến.
+Java 9 added memory fence methods to `VarHandle` in the `java.lang.invoke` package. The three methods `acquireFence()`, `releaseFence()`, and `fullFence()` establish boundaries on the observable ordering of memory read and write operations. They are useful in low-level concurrent algorithms where ordering across memory accesses needs control without necessarily using a volatile operation for every individual variable.
 
-Fence không đọc, ghi hay cập nhật một biến cụ thể. Nó đặt ràng buộc về việc các thao tác bộ nhớ ở trước và sau ranh giới có thể được quan sát theo thứ tự nào. Vì vậy, cần hiểu đúng hướng của từng fence và kết hợp nó với một cơ chế giao tiếp giữa các thread.
+A fence does not read, write, or update a specific variable. It places constraints on the order in which memory operations before and after the boundary can be observed. Therefore, you must understand the direction of each fence and combine it with an inter-thread communication mechanism.
 
-## 1. Memory fence giải quyết vấn đề gì?
+## 1. What Problem Do Memory Fences Solve?
 
-Trong mã nguồn, các câu lệnh xuất hiện theo một thứ tự. Tuy nhiên, compiler và CPU có thể sắp xếp lại một số thao tác đọc/ghi nếu việc đó không làm thay đổi hành vi mà chương trình đơn luồng được phép quan sát. Trên nhiều lõi CPU, cache và bộ xử lý cũng ảnh hưởng đến thời điểm các thay đổi được quan sát bởi thread khác.
+In source code, statements appear in a particular order. However, the compiler and CPU may reorder certain reads and writes as long as doing so does not change the behavior observable by a single-threaded program. Across multiple CPU cores, caches and processors also affect when changes are observed by other threads.
 
-Java Memory Model (JMM) quy định những kết quả nào một chương trình đa luồng được phép quan sát. Các cơ chế như **synchronized**, **volatile**, các access mode của VarHandle và memory fence đặt ra những ràng buộc để chương trình không phụ thuộc vào một thứ tự thực thi tình cờ.
+The Java Memory Model (JMM) defines which outcomes a multithreaded program is permitted to observe. Mechanisms such as `synchronized`, `volatile`, `VarHandle` access modes, and memory fences impose constraints so that a program does not depend on an accidental execution order.
 
-Một memory fence tạo ranh giới giữa các nhóm memory access:
+A memory fence establishes a boundary between groups of memory accesses:
 
-- Các thao tác trước fence phải tuân theo những ràng buộc thứ tự do fence quy định.
-- Các thao tác sau fence không được quan sát như thể đã vượt qua ranh giới theo hướng bị cấm.
-- Fence không thay thế phép đọc/ghi dữ liệu và không tự thực hiện thao tác cập nhật nguyên tử.
+- Operations before the fence must obey the ordering constraints specified by the fence.
+- Operations after the fence must not be observed as having crossed the boundary in a prohibited direction.
+- A fence does not replace data reads/writes and does not by itself perform an atomic update.
 
-Ba phương thức được hỏi đều là static method, không nhận tham số và trả về void:
+All three methods in question are static methods, take no parameters, and return `void`:
 
 ~~~java
 VarHandle.acquireFence();
@@ -24,15 +24,15 @@ VarHandle.releaseFence();
 VarHandle.fullFence();
 ~~~
 
-Chúng có từ Java 9 và vẫn là API hiện hành.
+They have existed since Java 9 and remain current API.
 
-## 2. acquireFence(): ranh giới theo hướng acquire
+## 2. acquireFence(): Boundary in the Acquire Direction
 
-**VarHandle.acquireFence()** bảo đảm rằng các phép đọc (loads) trước fence không bị sắp xếp lại với các phép đọc và ghi (loads và stores) sau fence.
+`VarHandle.acquireFence()` ensures that loads before the fence are not reordered with loads and stores after the fence.
 
-Có thể hiểu theo hướng sử dụng: sau khi thread đã quan sát một tín hiệu hoặc trạng thái chia sẻ, acquire fence đặt ranh giới để những thao tác bộ nhớ tiếp theo không bị đưa lên trước các phép đọc đã xảy ra trước fence.
+In terms of usage direction: after a thread has observed a signal or shared state, an acquire fence establishes a boundary so that subsequent memory operations cannot move ahead of the loads that occurred before the fence.
 
-Ví dụ về vị trí đặt fence sau khi đọc tín hiệu:
+Example of placing the fence after reading a signal:
 
 ~~~java
 int signal = (int) READY.getOpaque();
@@ -43,23 +43,23 @@ if (signal == 1) {
 }
 ~~~
 
-Ở đây getOpaque() đọc biến báo hiệu. Nếu thread quan sát được giá trị 1, acquire fence đặt ranh giới trước khi đọc payload.
+Here `getOpaque()` reads the signaling variable. If the thread observes the value `1`, the acquire fence establishes a boundary before reading `payload`.
 
-Acquire fence không tự tìm hay đọc tín hiệu. Chương trình phải thực hiện một thao tác đọc trước đó để biết khi nào áp dụng ranh giới. Fence cũng không làm một phép đọc trở thành atomic operation.
+An acquire fence does not find or read the signal on its own. The program must perform a preceding read to determine when to apply the boundary. Nor does a fence turn a read into an atomic operation.
 
-Nếu chỉ cần đọc một biến bằng acquire semantics, **VarHandle.getAcquire()** thường rõ ràng và dễ dùng hơn:
+If you only need to read a single variable with acquire semantics, `VarHandle.getAcquire()` is usually clearer and easier to use:
 
 ~~~java
 int signal = (int) READY.getAcquire();
 ~~~
 
-getAcquire() gắn ordering với chính phép đọc biến READY, trong khi acquireFence() cho phép đặt một ranh giới sau một nhóm thao tác đọc đã thực hiện.
+`getAcquire()` binds ordering to the read of `READY` itself, whereas `acquireFence()` allows placing a boundary after a group of reads already performed.
 
-## 3. releaseFence(): ranh giới theo hướng release
+## 3. releaseFence(): Boundary in the Release Direction
 
-**VarHandle.releaseFence()** bảo đảm rằng các phép đọc và ghi trước fence không bị sắp xếp lại với các phép ghi sau fence.
+`VarHandle.releaseFence()` ensures that loads and stores before the fence are not reordered with stores after the fence.
 
-Theo cách sử dụng thường gặp, thread chuẩn bị công bố dữ liệu trước, đặt release fence, rồi mới ghi tín hiệu để thread khác biết dữ liệu đã sẵn sàng:
+In common usage, a thread prepares data for publication first, places a release fence, and only then writes a signal to let another thread know the data is ready:
 
 ~~~java
 payload = 42;
@@ -67,21 +67,21 @@ VarHandle.releaseFence();
 READY.setOpaque(1);
 ~~~
 
-Release fence đặt ranh giới giữa những thao tác chuẩn bị dữ liệu và phép ghi tín hiệu phía sau. Nhờ đó, các thao tác đọc/ghi trước fence không bị đưa qua sau phép ghi công bố theo hướng bị cấm.
+The release fence establishes a boundary between the data-preparation operations and the subsequent signaling write. Consequently, loads/stores before the fence cannot move past the publication write in a prohibited direction.
 
-Release fence không tự ghi tín hiệu. Lệnh READY.setOpaque(1) trong ví dụ là thao tác ghi báo hiệu; fence đặt ordering giữa thao tác đó và các truy cập bộ nhớ trước nó.
+A release fence does not write the signal itself. The statement `READY.setOpaque(1)` in the example is the signaling write; the fence establishes ordering between that write and preceding memory accesses.
 
-Nếu chỉ cần công bố một giá trị qua một biến, **VarHandle.setRelease()** thường đơn giản hơn:
+If you only need to publish a value through one variable, `VarHandle.setRelease()` is usually simpler:
 
 ~~~java
 READY.setRelease(1);
 ~~~
 
-setRelease() kết hợp phép ghi và release semantics trong cùng một access mode. Release fence hữu ích hơn khi cần đặt một ranh giới chung cho nhiều thao tác trước một phép ghi tiếp theo, thay vì gắn ordering vào từng biến riêng lẻ.
+`setRelease()` combines the write and release semantics in a single access mode. A release fence is more useful when placing a shared boundary covering multiple operations prior to a subsequent write, rather than attaching ordering to each individual variable.
 
-## 4. fullFence(): ranh giới đầy đủ cho loads và stores
+## 4. fullFence(): Full Boundary for Loads and Stores
 
-**VarHandle.fullFence()** đặt ràng buộc mạnh hơn cho cả hai phía của ranh giới: các phép đọc và ghi trước fence không bị sắp xếp lại với các phép đọc và ghi sau fence.
+`VarHandle.fullFence()` places a stronger constraint on both sides of the boundary: loads and stores before the fence are not reordered with loads and stores after the fence.
 
 ~~~java
 updateState();
@@ -89,57 +89,57 @@ VarHandle.fullFence();
 validateOrPublishState();
 ~~~
 
-Có thể dùng full fence khi thuật toán cần ranh giới bao quát cả load-load, load-store, store-load và store-store giữa các thao tác ở hai phía. Nó thường xuất hiện trong các cấu trúc đồng thời cấp thấp, thuật toán lock-free hoặc cơ chế cần một thứ tự toàn cục mạnh hơn acquire/release.
+A full fence can be used when an algorithm needs a boundary covering load-load, load-store, store-load, and store-store across operations on both sides. It commonly appears in low-level concurrent structures, lock-free algorithms, or mechanisms requiring a stronger global ordering than acquire/release.
 
-API note của Java mô tả memory-ordering effect của fullFence() là tương thích với atomic_thread_fence(memory_order_seq_cst) của C++, đồng thời nhắc rằng hai ngôn ngữ có nhiều khác biệt về ngữ nghĩa. Vì vậy, không nên coi hai API là hoàn toàn đồng nhất.
+The Java API note describes the memory-ordering effect of `fullFence()` as compatible with C++ `atomic_thread_fence(memory_order_seq_cst)`, while noting that the two languages have many semantic differences. Thus, the two APIs should not be treated as completely identical.
 
-Full fence không khóa thread, không bảo đảm mutual exclusion và không biến một chuỗi phép ghi thành một phép cập nhật nguyên tử. Nó chỉ đặt ràng buộc thứ tự bộ nhớ theo đặc tả.
+A full fence does not lock threads, does not guarantee mutual exclusion, and does not turn a sequence of writes into an atomic update. It only places memory-ordering constraints according to the specification.
 
-## 5. So sánh ba phương thức
+## 5. Comparing the Three Methods
 
-| Phương thức | Ràng buộc chính thức | Hướng sử dụng điển hình |
+| Method | Formal Constraint | Typical Usage Direction |
 |---|---|---|
-| acquireFence() | Loads trước fence không bị reorder với loads và stores sau fence | Sau khi đọc/quan sát tín hiệu, trước khi đọc dữ liệu liên quan |
-| releaseFence() | Loads và stores trước fence không bị reorder với stores sau fence | Sau khi chuẩn bị dữ liệu, trước khi ghi tín hiệu công bố |
-| fullFence() | Loads và stores trước fence không bị reorder với loads và stores sau fence | Khi thuật toán cần ranh giới đầy đủ cho cả đọc và ghi |
+| `acquireFence()` | Loads before the fence are not reordered with loads and stores after the fence | After reading/observing a signal, before reading related data |
+| `releaseFence()` | Loads and stores before the fence are not reordered with stores after the fence | After preparing data, before writing a publication signal |
+| `fullFence()` | Loads and stores before the fence are not reordered with loads and stores after the fence | When an algorithm needs a full boundary for both reads and writes |
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
-Thread công bố dữ liệu                 Thread nhận dữ liệu
+Data-publishing thread                 Data-receiving thread
 
 payload = 42                           signal = READY.getOpaque()
-releaseFence()                         nếu signal == 1:
+releaseFence()                         if signal == 1:
 READY.setOpaque(1)                         acquireFence()
-                                            đọc payload
+                                           read payload
 ~~~
 
-Cặp release/acquire tạo ordering cho các thao tác liên quan đến quá trình công bố và quan sát dữ liệu. fullFence() áp dụng ràng buộc rộng hơn, bao gồm cả các phép đọc ở hai phía.
+The release/acquire pair establishes ordering for operations involved in publishing and observing data. `fullFence()` applies a broader constraint, covering reads on both sides as well.
 
-## 6. Fence khác gì setRelease(), getAcquire() và volatile?
+## 6. How Do Fences Differ from setRelease(), getAcquire(), and volatile?
 
-VarHandle cung cấp cả fence methods lẫn access modes. Chúng có liên hệ về memory ordering nhưng có cách sử dụng khác nhau:
+`VarHandle` provides both fence methods and access modes. They are related in memory ordering but differ in how they are used:
 
-| Cách làm | Ordering gắn với | Khi nên cân nhắc |
+| Approach | Ordering Attached To | When to Consider |
 |---|---|---|
-| setRelease() | Một phép ghi qua VarHandle | Công bố một giá trị hoặc tín hiệu |
-| getAcquire() | Một phép đọc qua VarHandle | Đọc tín hiệu và bảo đảm ordering cho thao tác sau |
-| releaseFence() | Ranh giới giữa các access trước và các store sau | Nhiều thao tác trước một lần công bố |
-| acquireFence() | Ranh giới giữa các load trước và access sau | Nhiều lần đọc trước một bước kiểm tra hoặc xử lý |
-| fullFence() | Tất cả loads/stores ở hai phía | Thuật toán cần ordering toàn diện hơn |
-| volatile | Các lần đọc/ghi volatile của biến | Trạng thái chia sẻ thông thường cần release/acquire và thứ tự volatile |
+| `setRelease()` | A single write via `VarHandle` | Publishing a value or signal |
+| `getAcquire()` | A single read via `VarHandle` | Reading a signal and ensuring ordering for subsequent operations |
+| `releaseFence()` | Boundary between prior accesses and subsequent stores | Multiple operations before a single publication |
+| `acquireFence()` | Boundary between prior loads and subsequent accesses | Multiple reads before a validation or processing step |
+| `fullFence()` | All loads/stores on both sides | Algorithms requiring more comprehensive ordering |
+| `volatile` | Volatile reads/writes of a variable | Ordinary shared state requiring release/acquire and volatile ordering |
 
-Trong code ứng dụng thông thường, hãy ưu tiên **volatile**, **synchronized**, các lớp **java.util.concurrent** hoặc access mode **setRelease() / getAcquire()** khi chúng đáp ứng yêu cầu. Fence phù hợp khi cần điều khiển thứ tự trên một nhóm memory access, chẳng hạn đọc nhiều trường rồi mới xác thực một trạng thái hoặc chuẩn bị nhiều trường trước một lần công bố.
+In typical application code, prefer `volatile`, `synchronized`, `java.util.concurrent` classes, or the `setRelease()` / `getAcquire()` access modes when they satisfy the requirements. Fences are appropriate when controlling ordering across a group of memory accesses, such as reading multiple fields before validating a state or preparing multiple fields before a single publication.
 
-Các access mode của VarHandle quyết định semantics của lần truy cập. Khi trộn plain, opaque, acquire, release và volatile trên cùng biến, cần hiểu rõ ordering của từng access; không nên giả định rằng khai báo volatile tự động nâng mọi cách truy cập VarHandle lên volatile semantics.
+`VarHandle` access modes determine the semantics of the access. When mixing plain, opaque, acquire, release, and volatile on the same variable, clearly understand the ordering of each access; do not assume a `volatile` declaration automatically upgrades every `VarHandle` access to volatile semantics.
 
-## 7. Kết hợp fence với một tín hiệu giao tiếp giữa các thread
+## 7. Combining a Fence with an Inter-Thread Communication Signal
 
-Fence không phải một tín hiệu liên thread. Nó không tự mang giá trị từ thread ghi sang thread đọc. Muốn một thread biết dữ liệu đã sẵn sàng, chương trình vẫn cần một biến hoặc thao tác giao tiếp mà thread kia có thể quan sát.
+A fence is not an inter-thread signal. It does not by itself carry a value from a writing thread to a reading thread. For one thread to know that data is ready, the program still needs a variable or communication operation that the other thread can observe.
 
-Một cách dùng fence tường minh là kết hợp release/acquire fence với Opaque access trên cùng biến báo hiệu:
+One explicit way to use fences is combining release/acquire fences with Opaque accesses on the same signaling variable:
 
-**Thread ghi:**
+**Writing thread:**
 
 ~~~java
 payload = 42;
@@ -147,7 +147,7 @@ VarHandle.releaseFence();
 READY.setOpaque(1);
 ~~~
 
-**Thread đọc:**
+**Reading thread:**
 
 ~~~java
 if ((int) READY.getOpaque() == 1) {
@@ -156,34 +156,34 @@ if ((int) READY.getOpaque() == 1) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- payload chứa dữ liệu cần công bố.
-- READY là VarHandle trỏ đến biến báo hiệu.
-- setOpaque() và getOpaque() cung cấp access có tính nhất quán/coherence trên chính biến READY.
-- releaseFence() đặt ordering giữa các thao tác chuẩn bị dữ liệu và phép ghi báo hiệu.
-- acquireFence() đặt ordering giữa phép đọc báo hiệu và các thao tác đọc/ghi tiếp theo.
+- `payload` holds the data to be published.
+- `READY` is a `VarHandle` pointing to the signaling variable.
+- `setOpaque()` and `getOpaque()` provide coherent access on the `READY` variable itself.
+- `releaseFence()` establishes ordering between the data-preparation operations and the signaling write.
+- `acquireFence()` establishes ordering between the signaling read and subsequent reads/writes.
 
-Opaque access tự nó không đặt ordering cho các biến khác. Fence bổ sung ordering giữa các truy cập ở hai phía. Nếu bỏ fence hoặc thay thao tác Opaque bằng plain access mà không có cơ chế đồng bộ phù hợp, không thể mặc định rằng dữ liệu được công bố an toàn.
+Opaque access alone does not establish ordering for other variables. The fences supply ordering between accesses on both sides. If you omit the fences or replace Opaque operations with plain access without an appropriate synchronization mechanism, you cannot assume the data is safely published.
 
-Trong trường hợp đơn giản, cách viết sau thường dễ hiểu hơn và ít rủi ro hơn:
+In simple cases, the following form is usually easier to understand and less error-prone:
 
 ~~~java
-// Thread ghi
+// Writing thread
 payload = 42;
 READY.setRelease(1);
 
-// Thread đọc
+// Reading thread
 if ((int) READY.getAcquire() == 1) {
     int value = payload;
 }
 ~~~
 
-Cặp setRelease()/getAcquire() gắn ordering trực tiếp với biến báo hiệu. Hãy chọn fence tường minh khi thuật toán thực sự cần đặt một ranh giới bao phủ nhiều thao tác.
+The `setRelease()`/`getAcquire()` pair binds ordering directly to the signaling variable. Choose explicit fences when the algorithm genuinely needs a boundary spanning multiple operations.
 
-## 8. Ví dụ hoàn chỉnh: công bố dữ liệu bằng releaseFence và acquireFence
+## 8. Complete Example: Publishing Data with releaseFence and acquireFence
 
-Lưu chương trình dưới tên **MemoryFenceDemo.java**. Ví dụ dùng một biến báo hiệu được truy cập bằng Opaque mode và đặt hai fence ở đúng phía của thao tác công bố/quan sát.
+Save the program as **MemoryFenceDemo.java**. The example uses a signaling variable accessed in Opaque mode and places the two fences on the proper sides of the publish/observe operations.
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -240,14 +240,14 @@ public class MemoryFenceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 9 trở lên:
+Compile and run on Java 9 or later:
 
 ~~~bash
 javac --release 9 MemoryFenceDemo.java
 java MemoryFenceDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 payload observed after acquire fence: 42
@@ -255,36 +255,36 @@ release/acquire publication: successful
 full fence invoked: true
 ~~~
 
-Chương trình kiểm tra một lần công bố dữ liệu giữa hai thread. Thread.onSpinWait() chỉ là gợi ý cho CPU trong vòng lặp chờ; nó không tạo synchronization. Trong ứng dụng thực tế, nếu không cần một thuật toán polling cấp thấp, hãy cân nhắc CountDownLatch, Semaphore, BlockingQueue, lock hoặc các cơ chế đồng bộ cấp cao.
+The program checks a single data publication between two threads. `Thread.onSpinWait()` is only a hint to the CPU inside the wait loop; it creates no synchronization. In real applications, if a low-level polling algorithm is unnecessary, consider `CountDownLatch`, `Semaphore`, `BlockingQueue`, a lock, or higher-level synchronization mechanisms.
 
-Lệnh fullFence() ở cuối chương trình chỉ minh họa rằng API có thể được gọi; nó không tham gia vào cặp công bố/đọc dữ liệu đã hoàn tất.
+The `fullFence()` call at the end of the program merely demonstrates that the API can be called; it does not participate in the already completed data publication/read pair.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Pitfalls and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Đặt releaseFence() sau phép ghi tín hiệu | Ranh giới không còn đứng giữa dữ liệu và lần công bố | Đặt release fence trước phép ghi công bố |
-| Đặt acquireFence() trước khi đọc tín hiệu | Không tạo ranh giới sau thao tác quan sát tín hiệu | Đọc tín hiệu trước, acquire fence sau khi đã nhận điều kiện cần |
-| Nghĩ fence tự ghi hoặc đọc dữ liệu | Không có biến nào được cập nhật hoặc trả về | Dùng một access mode hoặc thao tác giao tiếp đi cùng |
-| Nghĩ fence làm thao tác trở thành atomic | Không loại bỏ race condition hay bảo đảm mutual exclusion | Dùng CAS, atomic update, lock hoặc cơ chế phù hợp |
-| Dùng plain flag để truyền tín hiệu giữa thread | Plain access không bảo đảm ordering liên thread cần thiết | Dùng access mode Opaque/Release/Acquire hoặc volatile phù hợp |
-| Dùng fullFence() ở mọi nơi | Áp đặt ordering mạnh hơn mức cần thiết, làm giảm cơ hội tối ưu | Chọn acquire/release hoặc access mode cụ thể nếu đủ |
-| Trộn nhiều access mode trên cùng biến mà không có quy tắc | Có thể tạo hành vi khó phân tích theo JMM | Xác định rõ mode cho từng lần đọc/ghi và giữ giao thức nhất quán |
-| Cho rằng fence luôn sinh cùng một lệnh CPU | Hiệu ứng triển khai phụ thuộc JVM và kiến trúc | Dựa vào đặc tả Java, không dựa vào giả định về một CPU cụ thể |
+| Placing `releaseFence()` after the signaling write | The boundary no longer stands between the data and the publication | Place the release fence before the publication write |
+| Placing `acquireFence()` before reading the signal | Fails to create a boundary after observing the signal | Read the signal first; place the acquire fence after the needed condition holds |
+| Thinking a fence reads or writes data itself | No variable is updated or returned | Pair with an access mode or communication operation |
+| Thinking a fence makes an operation atomic | Does not eliminate race conditions or ensure mutual exclusion | Use CAS, atomic updates, locks, or an appropriate mechanism |
+| Using a plain flag to signal between threads | Plain access does not guarantee necessary inter-thread ordering | Use Opaque/Release/Acquire access modes or `volatile` as appropriate |
+| Using `fullFence()` everywhere | Imposes stronger ordering than needed, reducing optimization opportunities | Choose acquire/release or specific access modes when sufficient |
+| Mixing multiple access modes on the same variable without rules | Can produce behavior hard to analyze under the JMM | Clearly define the mode for each read/write and keep the protocol consistent |
+| Assuming a fence always emits the same CPU instruction | Implementation effects depend on the JVM and architecture | Rely on the Java specification, not assumptions about a specific CPU |
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- acquireFence() ngăn loads trước fence bị reorder với loads và stores sau fence.
-- releaseFence() ngăn loads và stores trước fence bị reorder với stores sau fence.
-- fullFence() ngăn loads và stores ở hai phía bị reorder với nhau.
-- Ba phương thức là static method của VarHandle, có từ Java 9 và trả về void.
-- Fence đặt ordering; nó không tự đọc, ghi, cập nhật nguyên tử hay khóa một biến.
-- Kết hợp fence với thao tác giao tiếp phù hợp nếu cần công bố dữ liệu giữa các thread.
-- setRelease() và getAcquire() thường là lựa chọn dễ hiểu hơn khi ordering gắn với một biến báo hiệu.
-- Dùng fullFence() khi thuật toán thật sự cần ordering đầy đủ; không thay thế nó cho lock hoặc atomic operation.
-- Các memory fence methods vẫn là API hiện hành; không cần dùng API nội bộ như Unsafe cho nội dung này.
+- `acquireFence()` prevents loads before the fence from being reordered with loads and stores after the fence.
+- `releaseFence()` prevents loads and stores before the fence from being reordered with stores after the fence.
+- `fullFence()` prevents loads and stores on either side from being reordered with each other.
+- All three are static methods on `VarHandle`, available since Java 9, returning `void`.
+- A fence enforces ordering; it does not read, write, atomically update, or lock a variable.
+- Combine a fence with an appropriate communication operation when publishing data between threads.
+- `setRelease()` and `getAcquire()` are usually easier to understand when ordering is tied to a single signaling variable.
+- Use `fullFence()` when the algorithm genuinely needs full ordering; do not substitute it for a lock or atomic operation.
+- The memory fence methods remain current API; there is no need to use internal APIs like `Unsafe` for this purpose.
 
-## Tài liệu tham khảo
+## References
 
 - [VarHandle — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/VarHandle.html)
 - [VarHandle — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/VarHandle.html)

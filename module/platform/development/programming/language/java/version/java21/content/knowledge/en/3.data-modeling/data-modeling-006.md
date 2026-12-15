@@ -1,24 +1,24 @@
-# Kết hợp sealed hierarchy với record để mô hình hóa các biến thể dữ liệu
+# Combining sealed hierarchies with records to model data variants
 
-Trong ứng dụng, một khái niệm nghiệp vụ đôi khi có nhiều dạng dữ liệu khác nhau. Ví dụ, kết quả thanh toán có thể là thành công, bị từ chối hoặc đang chờ xử lý. Mỗi dạng mang những thông tin riêng, nhưng tất cả đều là một loại kết quả thanh toán. Nếu mô hình hóa bằng một lớp duy nhất chứa nhiều trường nullable và các cờ trạng thái, dữ liệu dễ rơi vào những tổ hợp không hợp lệ.
+In an application, a business concept sometimes has multiple distinct data shapes. For instance, a payment result can be approved, rejected, or pending. Each shape carries different information, yet all are types of payment results. Modeling this with a single class containing many nullable fields and status flags makes it easy for data to fall into invalid combinations.
 
-Java cung cấp hai tính năng bổ trợ nhau để biểu diễn loại dữ liệu này: **sealed hierarchy** giới hạn tập kiểu con được phép, còn **record** mô tả dữ liệu của từng biến thể. Trong Java 21, Record Patterns và pattern matching for `switch` đã là tính năng chính thức, giúp phân tích các biến thể và xử lý từng trường hợp một cách rõ ràng.
+Java provides two complementary features to represent this kind of data: a **sealed hierarchy** restricts the set of permitted subtypes, and **records** describe the data of each variant. In Java 21, Record Patterns and pattern matching for `switch` are standard features, making it clear to inspect variants and handle each case.
 
-Các mốc phiên bản cần phân biệt:
+Version milestones to distinguish:
 
-- Record trở thành tính năng chính thức từ Java 16.
-- Sealed classes và sealed interfaces trở thành tính năng chính thức từ Java 17.
-- Record Patterns và pattern matching for `switch` được hoàn thiện trong Java 21.
+- Records became a standard feature in Java 16.
+- Sealed classes and sealed interfaces became a standard feature in Java 17.
+- Record Patterns and pattern matching for `switch` were finalized in Java 21.
 
-## 1. Vì sao cần mô hình hóa các biến thể dữ liệu?
+## 1. Why model data variants?
 
-Giả sử một thao tác thanh toán có ba kết quả:
+Suppose a payment operation has three outcomes:
 
-- Được chấp thuận: có mã giao dịch và số tiền.
-- Bị từ chối: có mã lỗi và lý do.
-- Đang chờ: có mã tham chiếu để tra cứu tiếp.
+- Approved: has a transaction ID and an amount.
+- Rejected: has an error code and a reason.
+- Pending: has a reference code for subsequent lookup.
 
-Một cách thiết kế kém rõ ràng là tạo một lớp duy nhất với tất cả thuộc tính:
+A less clear design is creating a single class with all attributes:
 
 ```java
 public class PaymentResult {
@@ -31,15 +31,15 @@ public class PaymentResult {
 }
 ```
 
-Với cấu trúc này, một đối tượng có thể chứa đồng thời dữ liệu thành công và dữ liệu từ chối, hoặc thiếu những trường cần thiết cho trạng thái của nó. Mã sử dụng phải liên tục kiểm tra `status`, kiểm tra `null` và tự suy luận trường nào có ý nghĩa.
+With this structure, an object can simultaneously hold success data and rejection data, or lack the fields required for its status. Calling code must continually check `status`, check for `null`, and deduce which fields are meaningful.
 
-Mô hình theo biến thể giúp mỗi dạng chỉ chứa dữ liệu phù hợp. Sealed hierarchy định nghĩa tập biến thể được chấp nhận; mỗi record thể hiện cấu trúc của một biến thể. Ví dụ, `Approved` có mã giao dịch và số tiền, còn `Rejected` có mã lỗi và thông báo.
+Variant-based modeling ensures each shape holds only its appropriate data. A sealed hierarchy defines the set of accepted variants; each record expresses the structure of one variant. For example, `Approved` has a transaction ID and amount, whereas `Rejected` has an error code and message.
 
-## 2. Sealed hierarchy là gì?
+## 2. What is a sealed hierarchy?
 
-Một lớp hoặc interface được khai báo với từ khóa `sealed` có thể kiểm soát những kiểu nào được phép kế thừa hoặc triển khai trực tiếp. Danh sách các kiểu được phép được khai báo bằng mệnh đề `permits`.
+A class or interface declared with the `sealed` keyword controls which types are permitted to extend or implement it directly. The list of permitted types is declared using the `permits` clause.
 
-Ví dụ:
+Example:
 
 ```java
 public sealed interface PaymentResult
@@ -47,25 +47,25 @@ public sealed interface PaymentResult
 }
 ```
 
-`PaymentResult` là interface sealed. Chỉ các kiểu được liệt kê trong `permits` mới được phép triển khai trực tiếp interface này. Những kiểu khác không thể tự ý `implements PaymentResult`.
+`PaymentResult` is a sealed interface. Only the types listed in `permits` are allowed to implement this interface directly. Other types cannot arbitrarily write `implements PaymentResult`.
 
-Sealed hierarchy không có nghĩa là chỉ có đúng một đối tượng hoặc chỉ có một instance. Nó giới hạn **tập kiểu con trực tiếp**, từ đó cho phép người thiết kế kiểm soát các biến thể hợp lệ của mô hình.
+A sealed hierarchy does not mean there is only one object or a single instance. It restricts **the set of direct subtypes**, enabling the designer to control the valid variants of the model.
 
-### Quy tắc của kiểu con được phép
+### Rules for permitted subtypes
 
-Mỗi kiểu con trực tiếp được liệt kê trong `permits` phải khai báo rõ cách tiếp tục kiểm soát hệ phân cấp bằng một trong ba lựa chọn:
+Each direct subtype listed in `permits` must explicitly declare how the hierarchy continues to be controlled using one of three options:
 
-- `final`: không cho phép kiểu khác kế thừa tiếp.
-- `sealed`: tiếp tục giới hạn những kiểu con trực tiếp của chính nó.
-- `non-sealed`: mở nhánh đó để các kiểu khác có thể kế thừa hoặc triển khai.
+- `final`: disallows any further subclassing.
+- `sealed`: continues restricting its own direct subtypes.
+- `non-sealed`: opens that branch so other types can extend or implement it.
 
-Một record là lớp `final` theo quy tắc của ngôn ngữ, nên có thể làm kiểu con trực tiếp của sealed interface mà không cần ghi thêm `final`. Record không thể là kiểu con của sealed class vì nó đã kế thừa trực tiếp từ `java.lang.Record`.
+A record is a `final` class by language rules, so it can serve as a direct subtype of a sealed interface without writing `final`. A record cannot be a subtype of a sealed class because it already extends `java.lang.Record` directly.
 
-Các kiểu con được phép phải nằm trong cùng named module với sealed type nếu kiểu đó thuộc named module. Nếu sealed type nằm trong unnamed module, các kiểu con được phép phải ở cùng package. Quy tắc này giúp trình biên dịch và hệ thống module xác định tập kiểu được kiểm soát.
+Permitted subtypes must reside in the same named module as the sealed type if that type belongs to a named module. If the sealed type resides in an unnamed module, the permitted subtypes must be in the same package. This rule enables the compiler and module system to determine the controlled set of types.
 
-## 3. Dùng record làm từng biến thể của sealed interface
+## 3. Using records as individual variants of a sealed interface
 
-Có thể khai báo các record lồng bên trong sealed interface để gom một mô hình dữ liệu vào cùng một phạm vi:
+You can declare nested records inside a sealed interface to group a data model within the same scope:
 
 ```java
 public sealed interface PaymentResult
@@ -87,17 +87,17 @@ public sealed interface PaymentResult
 }
 ```
 
-Mỗi record là một biến thể của `PaymentResult`:
+Each record is a variant of `PaymentResult`:
 
-| Biến thể | Dữ liệu riêng | Ý nghĩa |
+| Variant | Specific data | Meaning |
 |---|---|---|
-| `Approved` | `transactionId`, `amountInCents` | Thanh toán được chấp thuận |
-| `Rejected` | `errorCode`, `reason` | Thanh toán bị từ chối |
-| `Pending` | `reference` | Kết quả đang chờ xử lý |
+| `Approved` | `transactionId`, `amountInCents` | Payment approved |
+| `Rejected` | `errorCode`, `reason` | Payment rejected |
+| `Pending` | `reference` | Result pending processing |
 
-Các record lồng trong interface là kiểu thành viên có tính chất `public static` ngầm định. Chúng vẫn là những kiểu record độc lập, có constructor và accessor riêng. Việc lồng kiểu chỉ giúp tổ chức mã và thể hiện quan hệ giữa kiểu tổng quát với các biến thể.
+Nested records inside an interface are member types that are implicitly `public static`. They remain independent record types with their own constructors and accessors. Nesting simply organizes the code and expresses the relationship between the general type and its variants.
 
-Có thể tạo kết quả tương ứng như sau:
+Corresponding results can be constructed as follows:
 
 ```java
 PaymentResult approved =
@@ -110,13 +110,13 @@ PaymentResult pending =
         new PaymentResult.Pending("REF-9001");
 ```
 
-Biến có kiểu khai báo `PaymentResult` có thể tham chiếu đến bất kỳ biến thể được phép nào. Mã gọi hàm không cần biết trước một kết quả cụ thể là record nào; phần xử lý sẽ phân nhánh theo kiểu thực tế.
+A variable with declared type `PaymentResult` can reference any permitted variant. Calling code does not need to know in advance which record a specific result is; processing logic branches based on the actual type.
 
-## 4. Bảo vệ điều kiện hợp lệ của từng biến thể
+## 4. Protecting validity invariants of each variant
 
-Sealed hierarchy kiểm soát những kiểu được phép tham gia vào mô hình. Nó không tự kiểm tra dữ liệu bên trong từng record. Mỗi biến thể vẫn cần bảo đảm các điều kiện hợp lệ của chính nó.
+A sealed hierarchy controls which types may participate in the model. It does not automatically validate the data inside each record. Each variant still needs to enforce its own validity conditions.
 
-Có thể dùng compact constructor của record để kiểm tra dữ liệu:
+You can use a record's compact constructor to validate data:
 
 ```java
 import java.util.Objects;
@@ -147,15 +147,15 @@ public sealed interface PaymentResult
 }
 ```
 
-Đoạn mã trên minh họa compact constructor ngay trong record `Approved` được khai báo lồng bên trong sealed interface. Nếu khai báo record ở cấp top-level, kiểu đó phải được nêu đúng tên trong `permits` và tuân thủ quy tắc package/module của sealed type.
+The code above illustrates a compact constructor inside the `Approved` record declared nested within the sealed interface. If records are declared at top level, their exact names must be listed in `permits` and comply with the sealed type's package/module rules.
 
-Với compact constructor, tham số thành phần được ngầm khai báo. Có thể kiểm tra hoặc chuẩn hóa tham số; Java tự gán các giá trị sau cùng vào trường thành phần khi constructor kết thúc bình thường. Không viết lệnh gán `this.transactionId = transactionId` trong compact constructor.
+With a compact constructor, component parameters are implicitly declared. You can validate or normalize parameters; Java automatically assigns the final values to the component fields when the constructor finishes normally. Do not write `this.transactionId = transactionId` inside a compact constructor.
 
-Record có các trường thành phần `final`, nhưng điều này chỉ bảo vệ việc gán lại trường. Nếu một thành phần tham chiếu đến collection hoặc đối tượng mutable, trạng thái bên trong đối tượng đó vẫn có thể thay đổi. Khi mô hình yêu cầu bảo vệ dữ liệu, cần cân nhắc sao chép đầu vào hoặc sử dụng kiểu thành phần bất biến.
+Records have `final` component fields, but this only protects against field reassignment. If a component references a collection or mutable object, the internal state of that object can still change. When the model requires data protection, consider copying inputs or using immutable component types.
 
-## 5. Xử lý sealed hierarchy bằng pattern matching for switch
+## 5. Processing sealed hierarchies with pattern matching for switch
 
-Java 21 cho phép sử dụng pattern matching trong `switch` như một tính năng chính thức. Kết hợp với sealed hierarchy, switch expression có thể xử lý từng biến thể mà không cần viết chuỗi `instanceof` và ép kiểu thủ công.
+Java 21 allows using pattern matching in `switch` as a standard feature. Combined with a sealed hierarchy, a `switch` expression can handle each variant without writing chains of manual `instanceof` checks and casts.
 
 ```java
 static String describe(PaymentResult result) {
@@ -172,36 +172,36 @@ static String describe(PaymentResult result) {
 }
 ```
 
-Mỗi nhãn `case` sử dụng một Record Pattern. Khi giá trị khớp với biến thể, Java lấy các thành phần thông qua accessor của record và gán vào các pattern biến. Kiểu của biến được suy ra từ kiểu thành phần tương ứng.
+Each `case` label uses a Record Pattern. When the value matches the variant, Java retrieves the components via the record's accessors and binds them to pattern variables. Variable types are inferred from the corresponding component types.
 
-Ví dụ, `PaymentResult.Approved(var transactionId, var amount)` có nghĩa là:
+For example, `PaymentResult.Approved(var transactionId, var amount)` means:
 
-1. Kiểm tra giá trị đang xét có phải một `PaymentResult.Approved` hay không.
-2. Nếu khớp, lấy `transactionId` và `amountInCents` thông qua accessor.
-3. Gán các giá trị đó cho hai pattern biến `transactionId` và `amount` trong nhánh tương ứng.
+1. Check whether the value being evaluated is a `PaymentResult.Approved`.
+2. If it matches, retrieve `transactionId` and `amountInCents` through the accessors.
+3. Assign those values to the two pattern variables `transactionId` and `amount` in the corresponding branch.
 
-Tên biến trong pattern do người viết chọn, không bắt buộc trùng tên thành phần record. Có thể dùng kiểu tường minh thay cho `var` khi muốn thể hiện rõ kiểu dữ liệu.
+Variable names in the pattern are chosen by the author and do not have to match the record component names. Explicit types can be used instead of `var` when you want to show data types clearly.
 
-## 6. Exhaustive switch và lợi ích của sealed hierarchy
+## 6. Exhaustive switch and benefits of sealed hierarchies
 
-Switch expression ở ví dụ trên không có nhánh `default`, nhưng vẫn xử lý đầy đủ mọi biến thể được khai báo trong sealed hierarchy. Trình biên dịch biết `PaymentResult` chỉ có ba kiểu con trực tiếp được phép và cả ba đã được bao phủ.
+The `switch` expression in the example above has no `default` branch, yet still handles every variant declared in the sealed hierarchy. The compiler knows `PaymentResult` has only three permitted direct subtypes and all three are covered.
 
-Đây là tính chất **exhaustiveness** (tính đầy đủ) của switch. Nó giúp phát hiện trường hợp bị bỏ sót ngay trong quá trình biên dịch thay vì để một biến thể mới đi vào nhánh xử lý không dự kiến.
+This is the **exhaustiveness** property of `switch`. It helps catch omitted cases at compile time rather than letting a new variant fall into an unexpected branch.
 
-Giả sử sau này mô hình bổ sung biến thể `Cancelled`:
+Suppose the model later adds a `Cancelled` variant:
 
 ```java
 record Cancelled(String reason) implements PaymentResult {
 }
 ```
 
-Và kiểu mới được thêm vào danh sách `permits` của `PaymentResult`, những switch expression đang xử lý toàn bộ `PaymentResult` cần được xem xét cập nhật để bao phủ biến thể này. Khi biên dịch lại với định nghĩa hierarchy mới, trình biên dịch có thể chỉ ra switch không còn exhaustive.
+Once the new type is added to `PaymentResult`'s `permits` list, `switch` expressions covering all of `PaymentResult` must be reviewed and updated to cover this variant. When recompiling with the new hierarchy definition, the compiler points out `switch` statements/expressions that are no longer exhaustive.
 
-Lợi ích này đặc biệt hữu ích với mô hình nghiệp vụ có tập trạng thái được kiểm soát, chẳng hạn kết quả xác thực, trạng thái xử lý lệnh, kết quả phân tích cú pháp hoặc các loại thông điệp nội bộ.
+This benefit is especially valuable for business models with controlled state sets, such as validation results, command processing statuses, parsing outcomes, or internal message types.
 
-### Xử lý null
+### Handling null
 
-`null` không phải một biến thể record và không tự động được xử lý bởi các pattern liệt kê subtype. Nếu switch có thể nhận `null`, hãy thể hiện rõ nhánh này:
+`null` is not a record variant and is not automatically handled by patterns listing subtypes. If a `switch` can receive `null`, express that branch explicitly:
 
 ```java
 static String describeSafely(PaymentResult result) {
@@ -217,11 +217,11 @@ static String describeSafely(PaymentResult result) {
 }
 ```
 
-Nếu selector là `null` mà switch không có `case null`, việc thực thi sẽ ném `NullPointerException`. Việc thêm `case null` là quyết định về hợp đồng đầu vào của hàm, không phải một biến thể bổ sung của sealed hierarchy.
+If the selector is `null` and the `switch` has no `case null`, execution throws `NullPointerException`. Adding `case null` is a decision about the method's input contract, not an additional variant of the sealed hierarchy.
 
-## 7. Dùng guard when để xử lý chi tiết hơn trong một biến thể
+## 7. Using when guards for finer handling within a variant
 
-Đôi khi một biến thể có thể được chia thành các trường hợp xử lý theo dữ liệu bên trong. Guard `when` cho phép bổ sung điều kiện cho pattern:
+Sometimes a variant can be split into subcases based on its internal data. A `when` guard allows adding a condition to a pattern:
 
 ```java
 static String classify(PaymentResult result) {
@@ -241,28 +241,28 @@ static String classify(PaymentResult result) {
 }
 ```
 
-Trường hợp `Approved` có guard được đặt trước mẫu `Approved` tổng quát. Nếu đặt mẫu tổng quát trước, mẫu có guard phía sau sẽ bị mẫu trước bao phủ và trình biên dịch báo nhãn `case` không thể đạt tới. Với pattern switch, thứ tự nhãn và khả năng bao phủ của từng mẫu cần được xem xét cẩn thận.
+The guarded `Approved` case is placed before the general `Approved` pattern. If the general pattern were placed first, the guarded pattern following it would be dominated by the earlier pattern and the compiler would report an unreachable `case` label. With pattern switches, label order and pattern dominance must be considered carefully.
 
-Guard nên thể hiện điều kiện nghiệp vụ bổ sung. Nếu điều kiện làm thay đổi bản chất loại dữ liệu, hãy cân nhắc tạo một biến thể riêng thay vì gom quá nhiều trạng thái vào cùng một record.
+Guards should express additional business conditions. If a condition changes the fundamental nature of the data type, consider creating a separate variant instead of packing too many states into a single record.
 
-## 8. Sealed class, sealed interface và record: chọn cấu trúc nào?
+## 8. Sealed class, sealed interface, and record: which structure to choose?
 
-Sealed hierarchy có thể được xây dựng bằng sealed class hoặc sealed interface. Record có thể triển khai sealed interface. Record không thể mở rộng sealed class vì mọi record đều kế thừa trực tiếp từ `java.lang.Record`; nếu cần một sealed class làm kiểu cha, các biến thể phải là class tương thích với quy tắc kế thừa. Việc chọn cấu trúc phụ thuộc vào quan hệ giữa các kiểu và nhu cầu chia sẻ hành vi.
+A sealed hierarchy can be built using a sealed class or a sealed interface. Records can implement a sealed interface. Records cannot extend a sealed class because every record directly extends `java.lang.Record`; if a sealed class is needed as the parent type, variants must be classes compatible with inheritance rules. Choosing the structure depends on relationships between types and the need to share behavior.
 
-| Cấu trúc | Khi phù hợp | Đặc điểm |
+| Structure | When appropriate | Characteristics |
 |---|---|---|
-| `sealed interface` + record | Các biến thể chủ yếu là dữ liệu, không cần chia sẻ trạng thái lớp cơ sở | Mỗi record có thể mang các thành phần riêng và cùng triển khai một hợp đồng |
-| `sealed abstract class` + class con | Các biến thể cần dùng chung trạng thái hoặc triển khai hành vi từ lớp cơ sở | Có thể khai báo trường instance, constructor và phương thức dùng chung |
-| Interface thông thường | Muốn cho phép module hoặc thư viện khác bổ sung kiểu triển khai | Tập kiểu triển khai mở, không exhaustive chỉ dựa vào danh sách kiểu con |
-| `enum` | Tập giá trị cố định, mỗi giá trị không cần cấu trúc dữ liệu riêng phức tạp | Biểu diễn các hằng số có tên, có thể bổ sung hành vi theo từng hằng số |
+| `sealed interface` + record | Variants are primarily data, with no need to share base-class state | Each record can carry its own components and implement a shared contract |
+| `sealed abstract class` + subclasses | Variants need to share state or behavior implementation from a base class | Can declare shared instance fields, constructors, and methods |
+| Regular interface | Want to allow other modules or libraries to add implementation types | Open set of implementations, not exhaustive solely from a subtype list |
+| `enum` | Fixed set of values, where each value does not need a complex separate data structure | Represents named constants, with optional per-constant behavior |
 
-Sealed interface thường phù hợp cho các kết quả hoặc thông điệp có nhiều dạng dữ liệu khác nhau. Sealed abstract class phù hợp khi các biến thể có chung trạng thái hoặc logic được kế thừa. Enum đơn giản và dễ đọc hơn nếu mỗi lựa chọn chỉ là một giá trị cố định, ví dụ `LOW`, `MEDIUM`, `HIGH`.
+A sealed interface is usually suitable for results or messages with multiple distinct data shapes. A sealed abstract class fits when variants share state or inherited logic. An enum is simpler and more readable if each option is merely a fixed value, such as `LOW`, `MEDIUM`, `HIGH`.
 
-## 9. Khi nào một nhánh nên là sealed hoặc non-sealed?
+## 9. When should a branch be sealed or non-sealed?
 
-Một sealed hierarchy không bắt buộc mọi nhánh đều kết thúc bằng record hoặc final class. Có thể tiếp tục phân cấp hoặc mở một nhánh khi có lý do thiết kế rõ ràng.
+A sealed hierarchy does not require every branch to end in a record or final class. You can continue the hierarchy or open a branch when there is a clear design reason.
 
-Ví dụ:
+Example:
 
 ```java
 public sealed interface Message
@@ -279,15 +279,15 @@ public sealed interface Message
 }
 ```
 
-`SystemMessage` và `UserMessage` là các biến thể record đóng. `ExtensionMessage` là nhánh mở; những kiểu khác có thể triển khai interface này. Vì một nhánh `non-sealed` có thể phát sinh thêm kiểu con, switch xử lý toàn bộ hierarchy thường cần có pattern bao phủ nhánh mở, chẳng hạn `case Message.ExtensionMessage message -> ...`.
+`SystemMessage` and `UserMessage` are closed record variants. `ExtensionMessage` is an open branch; other types can implement this interface. Because a `non-sealed` branch can introduce additional subtypes, a `switch` handling the entire hierarchy typically needs a pattern covering the open branch, such as `case Message.ExtensionMessage message -> ...`.
 
-Không nên dùng `non-sealed` chỉ để né việc cập nhật switch. Nó làm thay đổi hợp đồng của mô hình: một phần hierarchy trở thành điểm mở rộng cho các kiểu mới. Nếu mục tiêu là kiểm soát toàn bộ biến thể, hãy giữ các nhánh đóng bằng `final`, record hoặc sealed subtype.
+Do not use `non-sealed` merely to avoid updating `switch` statements. It changes the model's contract: part of the hierarchy becomes an extension point for new types. If the goal is to control all variants, keep branches closed using `final`, records, or sealed subtypes.
 
-## 10. Những trường hợp sử dụng phù hợp
+## 10. Suitable use cases
 
-Kết hợp sealed hierarchy với record đặc biệt hữu ích khi tập biến thể có giới hạn và mỗi biến thể có cấu trúc dữ liệu riêng.
+Combining sealed hierarchies with records is particularly useful when the set of variants is bounded and each variant has its own data structure.
 
-**Kết quả nghiệp vụ:**
+**Business outcomes:**
 
 ```java
 public sealed interface ValidationResult
@@ -300,39 +300,39 @@ public sealed interface ValidationResult
 }
 ```
 
-Mã gọi có thể xử lý kết quả hợp lệ và không hợp lệ bằng switch mà không phải kiểm tra một loạt trường nullable.
+Calling code can handle valid and invalid results via `switch` without checking a series of nullable fields.
 
-**Thông điệp hoặc sự kiện nội bộ:** một hierarchy có thể gồm `UserCreated`, `UserDisabled` và `EmailChanged`, mỗi record chứa đúng dữ liệu cần thiết để xử lý sự kiện tương ứng. Sealed hierarchy phù hợp khi tập sự kiện được quản lý bởi cùng một module hoặc nhóm mã nguồn.
+**Internal messages or events:** a hierarchy can include `UserCreated`, `UserDisabled`, and `EmailChanged`, with each record holding exactly the data needed to process its corresponding event. A sealed hierarchy fits when the event set is managed by the same module or codebase.
 
-**Cây cú pháp hoặc biểu thức:** một sealed interface `Expression` có thể có các biến thể `Literal`, `Addition` và `Variable`. Record Patterns giúp phân rã node và xử lý cây bằng switch expression. Đây là cách mô hình hóa hữu ích cho parser, bộ đánh giá biểu thức hoặc bộ chuyển đổi cú pháp.
+**Syntax or expression trees:** a sealed interface `Expression` can have variants `Literal`, `Addition`, and `Variable`. Record Patterns make it easy to deconstruct nodes and evaluate trees with `switch` expressions. This is a useful modeling technique for parsers, expression evaluators, or syntax transformers.
 
-Với các điểm mở rộng do bên thứ ba tự định nghĩa, interface thông thường hoặc một nhánh `non-sealed` có thể phù hợp hơn. Sealed hierarchy nên phản ánh đúng quyền sở hữu và khả năng mở rộng của mô hình trong ứng dụng.
+For extension points defined by third parties, a regular interface or a `non-sealed` branch may be more suitable. A sealed hierarchy should accurately reflect ownership and extensibility of the model within the application.
 
-## 11. Các nguyên tắc thiết kế cần nhớ
+## 11. Design principles to remember
 
-Khi thiết kế mô hình biến thể bằng sealed hierarchy và record, hãy cân nhắc các nguyên tắc sau:
+When designing variant models with sealed hierarchies and records, keep these principles in mind:
 
-1. **Mỗi record đại diện cho một trạng thái có ý nghĩa:** tên kiểu và thành phần dữ liệu cần thể hiện rõ biến thể đó.
-2. **Không dùng trường nullable để thay thế biến thể:** nếu hai trạng thái có dữ liệu khác nhau, nên cân nhắc hai record riêng.
-3. **Giữ hierarchy đóng khi cần kiểm soát đầy đủ:** chỉ thêm `non-sealed` nếu thực sự cần điểm mở rộng.
-4. **Xác thực dữ liệu tại constructor:** bảo đảm mỗi record không được tạo ra trong trạng thái vi phạm bất biến nghiệp vụ.
-5. **Dùng switch exhaustive:** liệt kê các biến thể đã biết để compiler hỗ trợ phát hiện trường hợp bị bỏ sót.
-6. **Xử lý null theo hợp đồng rõ ràng:** null không tự trở thành một subtype hoặc record variant.
-7. **Cẩn trọng khi thay đổi hierarchy:** thêm, xóa hoặc đổi tên biến thể có thể ảnh hưởng các switch, API và dữ liệu trao đổi.
-8. **Không nhầm `final` với bất biến sâu:** record bảo vệ trường thành phần khỏi gán lại, nhưng không tự làm bất biến các đối tượng mutable được tham chiếu.
+1. **Each record represents a meaningful state:** the type name and data components should clearly express that variant.
+2. **Do not use nullable fields to substitute for variants:** if two states have different data, consider two separate records.
+3. **Keep the hierarchy closed when full control is needed:** add `non-sealed` only if an extension point is genuinely required.
+4. **Validate data in constructors:** ensure no record can be constructed in a state that violates business invariants.
+5. **Use exhaustive switches:** list known variants so the compiler can help detect omitted cases.
+6. **Handle null according to an explicit contract:** `null` does not automatically become a subtype or record variant.
+7. **Be careful when modifying the hierarchy:** adding, removing, or renaming variants can impact switches, APIs, and exchanged data.
+8. **Do not confuse `final` with deep immutability:** records protect component fields from reassignment, but do not automatically make referenced mutable objects immutable.
 
-## 12. Tổng kết
+## 12. Summary
 
-Sealed hierarchy giới hạn những kiểu có thể kế thừa hoặc triển khai trực tiếp một kiểu cha. Record mô tả dữ liệu của từng biến thể với constructor, accessor và các phương thức giá trị được sinh tự động. Khi kết hợp hai tính năng, mô hình có thể thể hiện rõ tập trạng thái hợp lệ cùng dữ liệu riêng của từng trạng thái.
+A sealed hierarchy restricts which types can directly extend or implement a parent type. Records describe the data of each variant with auto-generated constructors, accessors, and value methods. Combining the two features lets the model clearly express the set of valid states along with the specific data of each state.
 
-Java 21 bổ sung khả năng phân tích cấu trúc này bằng Record Patterns và pattern matching for `switch` đã được hoàn thiện. Một switch expression có thể xử lý toàn bộ các biến thể của sealed hierarchy và được trình biên dịch kiểm tra tính đầy đủ. Cách thiết kế này phù hợp với kết quả nghiệp vụ, sự kiện, thông điệp và cây dữ liệu có tập dạng được kiểm soát.
+Java 21 adds the ability to analyze this structure using finalized Record Patterns and pattern matching for `switch`. A `switch` expression can process all variants of a sealed hierarchy while the compiler checks exhaustiveness. This design approach fits business outcomes, events, messages, and data trees with a controlled set of shapes.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 409: Sealed Classes](https://openjdk.org/jeps/409) — sealed classes và sealed interfaces, được hoàn thiện trong Java 17.
-- [JEP 395: Records](https://openjdk.org/jeps/395) — record classes, được hoàn thiện trong Java 16.
-- [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — Record Patterns, được hoàn thiện trong Java 21.
-- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern matching for switch, được hoàn thiện trong Java 21.
-- [Java Language Specification, Java SE 21 — Sealed Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.1.2) — quy tắc về sealed class và permitted direct subclasses.
-- [Java Language Specification, Java SE 21 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10) — quy tắc về record class.
-- [Java Language Specification, Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11) — quy tắc switch và pattern matching.
+- [JEP 409: Sealed Classes](https://openjdk.org/jeps/409) — sealed classes and sealed interfaces, finalized in Java 17.
+- [JEP 395: Records](https://openjdk.org/jeps/395) — record classes, finalized in Java 16.
+- [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — Record Patterns, finalized in Java 21.
+- [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern matching for switch, finalized in Java 21.
+- [Java Language Specification, Java SE 21 — Sealed Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.1.2) — rules for sealed classes and permitted direct subclasses.
+- [Java Language Specification, Java SE 21 — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10) — rules for record classes.
+- [Java Language Specification, Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11) — rules for switch and pattern matching.

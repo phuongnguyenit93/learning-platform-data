@@ -1,55 +1,55 @@
-# Dừng máy chủ, giải phóng cổng và thực hành xem trước tài liệu HTML hoặc fixture cục bộ
+# Stopping the Server, Releasing the Port, and Practicing Previewing Local HTML Documents or Fixtures
 
-> **Chương:** Lệnh jwebserver  
+> **Chapter:** The jwebserver Command  
 > **Module:** `JAVA_VERSION_JAVA18`  
-> **Mục tiêu:** Chạy `jwebserver` trên loopback để xem trước HTML và fixture tĩnh; dừng máy chủ bằng `Ctrl+C`, xác minh cổng không còn listener, xử lý xung đột cổng và tránh dừng nhầm tiến trình khác. Các hướng dẫn này sử dụng hành vi JDK đã được tài liệu hóa từ Java 18 và vẫn hữu ích trên JDK hiện đại.
+> **Objective:** Run `jwebserver` on loopback to preview HTML and static fixtures; stop the server with `Ctrl+C`, verify the port no longer has a listener, handle port conflicts, and avoid stopping another process by mistake. These instructions use JDK behavior documented since Java 18 and remain useful on modern JDKs.
 
-## 1. Khi nào nên dùng jwebserver?
+## 1. When Should You Use `jwebserver`?
 
-Khi cần xem một bộ tài liệu HTML, kiểm tra CSS, JavaScript hoặc file JSON tĩnh, ta có thể cần URL HTTP thay vì mở `file:///...` trực tiếp trong trình duyệt. Một số cơ chế như JavaScript `fetch()`, đường dẫn tương đối và kiểm tra HTTP status cần một server thực sự.
+When you need to view a set of HTML documents, test CSS, JavaScript, or static JSON files, you may need an HTTP URL instead of opening `file:///...` directly in the browser. Some mechanisms such as JavaScript `fetch()`, relative paths, and HTTP status checks require a real server.
 
-JEP 408 bổ sung Simple Web Server trong Java 18. Công cụ `jwebserver` thuộc module `jdk.httpserver`, phục vụ cây thư mục file tĩnh qua HTTP/1.1 để phát triển, thử nghiệm và gỡ lỗi. Đây là công cụ JDK có tài liệu riêng; nó không phải ứng dụng web production.
+JEP 408 added Simple Web Server in Java 18. The `jwebserver` tool belongs to the `jdk.httpserver` module, serving a static file directory tree over HTTP/1.1 for development, testing, and debugging. It is a documented JDK tool; it is not a production web application.
 
-Bài này thực hiện một vòng đầy đủ:
+This lesson walks through a complete cycle:
 
-1. Tạo thư mục chỉ chứa dữ liệu thử nghiệm.
-2. Chạy server foreground với địa chỉ và port xác định.
-3. Xem HTML bằng browser, dùng GET/HEAD để kiểm tra fixture.
-4. Dừng server với `Ctrl+C`.
-5. Kiểm tra listener đã biến mất và sử dụng lại cổng.
-6. Xử lý khi cổng đang bị một tiến trình khác sử dụng.
+1. Create a directory containing only test data.
+2. Run the foreground server with a defined address and port.
+3. Preview HTML in a browser, and use GET/HEAD to inspect fixtures.
+4. Stop the server with `Ctrl+C`.
+5. Verify the listener is gone and reuse the port.
+6. Handle cases where the port is occupied by another process.
 
-## 2. Vòng đời của tiến trình và cổng
+## 2. Process and Port Lifecycle
 
-`jwebserver` mặc định chạy ở foreground: terminal khởi chạy giữ tiến trình đang hoạt động cho đến khi bị dừng. Browser chỉ là client; đóng tab browser không dừng tiến trình server.
+By default `jwebserver` runs in the foreground: the launching terminal keeps the process alive until stopped. A browser is only a client; closing the browser tab does not stop the server process.
 
 ~~~text
-Tạo public/index.html và fixtures/example.json
+Create public/index.html and fixtures/example.json
                     |
                     v
 jwebserver -b 127.0.0.1 -p 8765 -d public
                     |
                     v
-Server LISTEN ở 127.0.0.1:8765
+Server LISTENING on 127.0.0.1:8765
                     |
                     v
-Browser/curl gửi GET hoặc HEAD
+Browser/curl sends GET or HEAD
                     |
                     v
-Ctrl+C trong terminal đang chạy server
+Ctrl+C in the terminal running the server
                     |
                     v
-Tiến trình thoát, socket listener đóng
+Process exits, socket listener closes
                     |
                     v
-Kiểm tra port rồi khởi động lại nếu cần
+Verify port then restart if needed
 ~~~
 
-Port `8765` được chọn làm ví dụ để tách khỏi port mặc định `8000`; nó vẫn có thể bị chiếm. Dùng `127.0.0.1` để giới hạn truy cập qua IPv4 loopback của máy thực hành.
+Port `8765` is chosen as an example to keep separate from the default port `8000`; it can still be occupied. Use `127.0.0.1` to restrict access to the IPv4 loopback of the practice machine.
 
-## 3. Xác minh JDK và các option
+## 3. Verifying the JDK and Options
 
-Trước tiên:
+First:
 
 ~~~shell
 java --version
@@ -57,30 +57,30 @@ jwebserver --version
 jwebserver --help
 ~~~
 
-Kiểm tra runtime image có `jdk.httpserver` bằng:
+Check that the runtime image has `jdk.httpserver` with:
 
 ~~~shell
 java --list-modules
 ~~~
 
-Tìm dòng `jdk.httpserver@...`. Một custom runtime image có thể thiếu module hoặc launcher dù bản JDK đầy đủ có chúng. Nếu lệnh không tồn tại, kiểm tra PATH/JDK đang dùng trước khi kết luận tính năng bị loại bỏ.
+Look for the line `jdk.httpserver@...`. A custom runtime image may lack the module or launcher even though a full JDK includes them. If the command does not exist, check your PATH/active JDK before concluding the feature was removed.
 
-Các option quan trọng:
+Key options:
 
-| Option | Ý nghĩa | Ví dụ |
+| Option | Meaning | Example |
 |---|---|---|
-| `-b`, `--bind-address` | Địa chỉ bind | `127.0.0.1` |
+| `-b`, `--bind-address` | Bind address | `127.0.0.1` |
 | `-p`, `--port` | TCP port | `8765` |
-| `-d`, `--directory` | Thư mục gốc | `public` |
+| `-d`, `--directory` | Root directory | `public` |
 | `-o`, `--output` | Log `none`, `info`, `verbose` | `info` |
-| `-h`, `--help` | In trợ giúp rồi thoát | `jwebserver --help` |
-| `-version`, `--version` | In phiên bản rồi thoát | `jwebserver --version` |
+| `-h`, `--help` | Print help and exit | `jwebserver --help` |
+| `-version`, `--version` | Print version and exit | `jwebserver --version` |
 
-Khi không ghi option, công cụ thường bind loopback và port `8000`, phục vụ working directory. Lệnh trong bài sẽ luôn chỉ rõ địa chỉ, port và thư mục để dễ tái hiện.
+When options are omitted, the tool typically binds loopback and port `8000`, serving the working directory. Commands in this lesson will always specify address, port, and directory explicitly for reproducibility.
 
-## 4. Tạo fixture cục bộ
+## 4. Creating Local Fixtures
 
-Chuẩn bị cấu trúc:
+Prepare the structure:
 
 ~~~text
 local-preview/
@@ -92,39 +92,39 @@ local-preview/
         └── example.json
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 mkdir -p local-preview/public/assets local-preview/public/fixtures
 cd local-preview
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path .\local-preview\public\assets, .\local-preview\public\fixtures | Out-Null
 Set-Location .\local-preview
 ~~~
 
-Tiếp theo, dùng editor lưu các file dưới đây bằng UTF-8.
+Next, use an editor to save the files below in UTF-8.
 
 ### 4.1. public/index.html
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Xem trước tài liệu</title>
+  <title>Document Preview</title>
   <link rel="stylesheet" href="./assets/site.css">
 </head>
 <body>
   <main>
-    <h1>Simple Web Server hoạt động</h1>
-    <p>Trang HTML được phục vụ qua HTTP cục bộ.</p>
-    <p id="result">Đang tải fixture...</p>
-    <a href="./fixtures/example.json">Xem JSON gốc</a>
+    <h1>Simple Web Server Active</h1>
+    <p>HTML page served over local HTTP.</p>
+    <p id="result">Loading fixture...</p>
+    <a href="./fixtures/example.json">View raw JSON</a>
   </main>
   <script>
     fetch("./fixtures/example.json")
@@ -137,7 +137,7 @@ Tiếp theo, dùng editor lưu các file dưới đây bằng UTF-8.
       })
       .catch(error => {
         document.getElementById("result").textContent =
-            "Lỗi fixture: " + error.message;
+            "Fixture error: " + error.message;
       });
   </script>
 </body>
@@ -165,46 +165,46 @@ main {
 
 ~~~json
 {
-  "message": "Fixture JSON đã được tải: Xin chào!",
+  "message": "JSON fixture loaded: Hello!",
   "active": true,
   "items": ["java", "html", "json"]
 }
 ~~~
 
-Mã `fetch()` chỉ đọc JSON tĩnh. `jwebserver` không thực thi backend JavaScript, không cập nhật file và không cung cấp API POST.
+The `fetch()` code only reads static JSON. `jwebserver` does not execute backend JavaScript, does not update files, and does not provide a POST API.
 
-## 5. Khởi động server foreground
+## 5. Starting the Foreground Server
 
-Đứng trong thư mục `local-preview`, chạy:
+Stand inside the `local-preview` directory and run:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8765 -d public -o info
 ~~~
 
-Khi khởi động thành công, console sẽ cho biết thư mục phục vụ và URL, có thể tương tự:
+Upon successful startup, the console prints the served directory and URL, possibly similar to:
 
 ~~~text
 Serving .../local-preview/public and subdirectories on 127.0.0.1 port 8765
 URL http://127.0.0.1:8765/
 ~~~
 
-Output đầy đủ phụ thuộc phiên bản JDK và môi trường; không assert toàn bộ log. Cần xác nhận địa chỉ `127.0.0.1`, cổng `8765` và đường dẫn thư mục gốc.
+The exact full output depends on JDK version and environment; do not assert the entire log verbatim. Confirm address `127.0.0.1`, port `8765`, and the root directory path.
 
-Terminal sẽ chưa trả về prompt vì tiến trình vẫn chạy. Mở browser hoặc một terminal thứ hai để gửi request.
+The terminal will not return to the prompt because the process is still running. Open a browser or a second terminal to send requests.
 
-**Lưu ý về `-d`:** `public` là đường dẫn tương đối từ working directory của process. Nếu chạy từ folder khác, `-d public` có thể trỏ sai. Hãy dùng đúng folder hoặc truyền đường dẫn tuyệt đối.
+**Note on `-d`:** `public` is a relative path from the process's working directory. If run from a different folder, `-d public` can point to the wrong place. Use the right folder or pass an absolute path.
 
-## 6. Xem trước HTML và fixture
+## 6. Previewing HTML and Fixtures
 
-Trong browser mở:
+Open in a browser:
 
 ~~~text
 http://127.0.0.1:8765/
 ~~~
 
-Khi `public/index.html` tồn tại, GET `/` sẽ phục vụ trang index. Bạn sẽ thấy tiêu đề, CSS và message từ `example.json` nếu `fetch()` thành công.
+When `public/index.html` exists, GET `/` serves the index page. You will see the heading, CSS, and the message from `example.json` if `fetch()` succeeds.
 
-Dùng Developer Tools → Network để kiểm tra ba request:
+Use Developer Tools → Network to check the three requests:
 
 ~~~text
 GET /
@@ -212,351 +212,351 @@ GET /assets/site.css
 GET /fixtures/example.json
 ~~~
 
-Mở riêng URL:
+Open the direct URL:
 
 ~~~text
 http://127.0.0.1:8765/fixtures/example.json
 ~~~
 
-Nếu JSON không hiện trong trang, kiểm tra response status, đường dẫn `-d` và console của browser. Một request `404` cho fixture thường có nghĩa URL không map tới file trong serve root.
+If JSON does not appear on the page, check the response status, `-d` path, and browser console. A `404` request for the fixture usually means the URL does not map to a file inside the serve root.
 
-Mở HTML bằng `file://` có thể tạo hành vi khác đối với `fetch()` và origin security policy. Server HTTP loopback giúp kiểm thử trong điều kiện gần với cách browser tải tài nguyên từ một website.
+Opening HTML via `file://` can produce different behavior for `fetch()` and origin security policies. A loopback HTTP server lets you test under conditions close to how browsers load resources from a website.
 
-## 7. Kiểm tra GET và HEAD bằng terminal
+## 7. Checking GET and HEAD from the Terminal
 
-### 7.1. GET nội dung HTML
+### 7.1. GET HTML content
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~shell
 curl -i http://127.0.0.1:8765/index.html
 ~~~
 
-Trên Windows PowerShell, dùng `curl.exe` để tránh nhầm alias của một số bản PowerShell:
+On Windows PowerShell, use `curl.exe` to avoid the alias present in some PowerShell versions:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:8765/index.html
 ~~~
 
-Kết quả mong đợi khi file đọc được là HTTP status thành công như `200 OK` và HTML body phù hợp với fixture.
+Expected output when the file is readable is a successful HTTP status such as `200 OK` and an HTML body matching the fixture.
 
-### 7.2. HEAD chỉ lấy header
+### 7.2. HEAD for headers only
 
 ~~~shell
 curl -I http://127.0.0.1:8765/fixtures/example.json
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 curl.exe -I http://127.0.0.1:8765/fixtures/example.json
 ~~~
 
-HEAD không trả body nhưng có thể cho biết status và metadata của resource. Không coi response body rỗng của HEAD là lỗi của file JSON.
+HEAD returns no body, yet provides the resource's status and metadata. Do not treat HEAD's empty response body as a JSON file error.
 
-### 7.3. GET JSON và thử đường dẫn sai
+### 7.3. GET JSON and test a bad path
 
 ~~~shell
 curl -i http://127.0.0.1:8765/fixtures/example.json
 curl -i http://127.0.0.1:8765/fixtures/missing.json
 ~~~
 
-Request đầu mong đợi thành công và body chứa message. Request thứ hai thường nhận `404 Not Found`. Đây vẫn là một **HTTP response do server đang chạy trả về**, khác với trường hợp không kết nối được vì server đã dừng.
+The first request is expected to succeed with a body containing the message. The second request normally receives `404 Not Found`. This is still an **HTTP response returned by a running server**, unlike failing to connect because the server stopped.
 
-`jwebserver` chỉ phục vụ GET và HEAD theo tài liệu. Với các method khác như POST, công cụ có thể trả `405` hoặc `501`; không sử dụng nó để kiểm thử xử lý API động.
+`jwebserver` serves only GET and HEAD per documentation. For other methods such as POST, the tool may return `405` or `501`; do not use it to test dynamic API processing.
 
-Không so khớp nguyên văn tất cả header như `Date`, giá trị thời gian hoặc thứ tự header; chúng có thể thay đổi. Tập trung vào status, method, URL và nội dung fixture đã xác định.
+Do not match all headers verbatim such as `Date`, timestamps, or header order; they can vary. Focus on status, method, URL, and verified fixture content.
 
-## 8. Dừng server bằng Ctrl+C
+## 8. Stopping the Server with Ctrl+C
 
-Khi hoàn tất xem trước:
+When finished previewing:
 
-1. Quay lại terminal đang chạy `jwebserver`.
-2. Nhấn `Ctrl+C`.
-3. Quan sát process kết thúc và terminal trở lại prompt.
-4. Kiểm tra request mới không còn nhận response từ server cũ.
+1. Return to the terminal running `jwebserver`.
+2. Press `Ctrl+C`.
+3. Observe the process terminate and the terminal return to its prompt.
+4. Verify new requests no longer receive responses from the old server.
 
-Theo JDK tool specification, `Ctrl+C` là cách dừng server. Trên Unix, tổ hợp này gửi `SIGINT` đến process foreground. Trên Windows, console hỗ trợ tổ hợp ngắt tiến trình tương ứng.
+Per the JDK tool specification, `Ctrl+C` is the way to stop the server. On Unix, this keystroke sends `SIGINT` to the foreground process. On Windows, the console supports the corresponding process interrupt combination.
 
-Sau khi server kết thúc, hệ điều hành đóng listening socket của process. Việc đóng tab browser không tương đương: tab là client, không sở hữu listener.
+After the server terminates, the OS closes the process's listening socket. Closing a browser tab is not equivalent: a tab is a client and does not own the listener.
 
-### 8.1. Kiểm tra bằng curl
+### 8.1. Checking with curl
 
-Sau khi dừng:
+After stopping:
 
 ~~~shell
 curl --connect-timeout 2 -I http://127.0.0.1:8765/index.html
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 curl.exe --connect-timeout 2 -I http://127.0.0.1:8765/index.html
 ~~~
 
-Khi không có listener nào ở endpoint này, `curl` thường báo lỗi kết nối và trả exit code khác 0. Nội dung lỗi chính xác phụ thuộc OS và client.
+When no listener exists at this endpoint, `curl` typically reports a connection error and returns a non-zero exit code. The exact error message depends on the OS and client.
 
-**Phân biệt ba trường hợp:**
+**Distinguish three cases:**
 
-- `404`: một server vẫn trả HTTP response, nhưng URL không map tới file.
-- `Connection refused` hoặc lỗi thiết lập kết nối: client chưa nhận được HTTP response từ endpoint đó.
-- `200` sau khi đã dừng server: có thể là process khác đã dùng cổng hoặc bạn đã dừng nhầm terminal; kiểm tra listener và PID.
+- `404`: a server still returned an HTTP response, but the URL did not map to a file.
+- `Connection refused` or connection setup error: the client received no HTTP response from that endpoint.
+- `200` after stopping the server: another process may already be using the port, or you stopped the wrong terminal; inspect the listener and PID.
 
-Request lỗi là một dấu hiệu. Muốn xác minh cổng được giải phóng, kiểm tra listening socket bằng công cụ OS.
+A failing request is one sign. To verify the port is released, check listening sockets using OS tools.
 
-## 9. Kiểm tra port 8765 trên Windows
+## 9. Checking Port 8765 on Windows
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
 ~~~
 
-Nếu không có kết quả, thường không có TCP listener trên port `8765` mà công cụ có thể quan sát. Nếu có, kiểm tra địa chỉ local và PID sở hữu:
+If there is no output, there is generally no observable TCP listener on port `8765`. If present, inspect the local address and owning PID:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 8765 -State Listen |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ~~~
 
-Để xem chi tiết một PID đã được xác minh:
+To view details of a verified PID:
 
 ~~~powershell
 Get-Process -Id 12345
 ~~~
 
-Thay `12345` bằng PID thực tế đọc được. Không dùng một PID minh họa để dừng process.
+Replace `12345` with the actual observed PID. Never use an illustrative PID to stop a process.
 
-Một cách khác:
+Another way:
 
 ~~~powershell
 netstat -ano | findstr :8765
 ~~~
 
-Ở kết quả này, cần xem trạng thái `LISTENING` và local address. Dòng `TIME_WAIT` của một kết nối cũ không chứng minh server còn lắng nghe trên cổng đó.
+In this output, look for the `LISTENING` state and local address. A `TIME_WAIT` line from an old connection does not prove a server is still listening on that port.
 
-## 10. Kiểm tra port trên Linux và macOS
+## 10. Checking the Port on Linux and macOS
 
-Trên Linux, có thể dùng:
+On Linux, you can use:
 
 ~~~shell
 ss -ltnp | grep ':8765'
 ~~~
 
-Nếu `ss` không có hoặc cần một công cụ khác, thử `lsof` khi có cài:
+If `ss` is unavailable or you need another tool, try `lsof` if installed:
 
 ~~~shell
 lsof -nP -iTCP:8765 -sTCP:LISTEN
 ~~~
 
-Trên macOS, lệnh `lsof` ở trên cũng dùng được. Nó cho biết tên process và PID khi có quyền xem.
+On macOS, the `lsof` command above also works. It reports the process name and PID when permissions allow viewing.
 
-Đọc output dựa trên trạng thái `LISTEN`, local address, local port và PID. Thông tin process của user khác có thể bị hạn chế bởi quyền của hệ điều hành.
+Read the output based on `LISTEN` state, local address, local port, and PID. Process details owned by other users may be restricted by OS permissions.
 
-### 10.1. LISTEN khác TIME_WAIT
+### 10.1. `LISTEN` differs from `TIME_WAIT`
 
-Sau khi dừng server, các TCP connection đã đóng có thể còn bản ghi `TIME_WAIT` trong một khoảng thời gian. Điều này không đồng nghĩa một process vẫn có listening socket nhận request mới.
+After stopping the server, closed TCP connections may leave `TIME_WAIT` entries for a short duration. This does not mean a process still holds a listening socket accepting new requests.
 
-Để xác định port đang bị server khác chiếm, ưu tiên các dòng `LISTEN`/`LISTENING` và PID sở hữu, thay vì chỉ tìm thấy con số port ở bất kỳ dòng `netstat` nào.
+To determine whether a port is occupied by another server, prioritize `LISTEN`/`LISTENING` lines and the owning PID, rather than merely spotting the port number on any `netstat` line.
 
-## 11. Xử lý khi cổng bị chiếm
+## 11. Handling Port Conflicts
 
-Giả sử chạy:
+Suppose you run:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8765 -d public
 ~~~
 
-nhưng gặp lỗi bind, ví dụ thông báo tương đương `Address already in use`. Một process khác có thể đã lắng nghe trên cùng địa chỉ/cổng.
+but encounter a bind error, such as a message equivalent to `Address already in use`. Another process may already be listening on the same address/port.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra có terminal `jwebserver` cũ nào còn chạy không.
-2. Dùng công cụ ở phần 9 hoặc 10 để xem listener.
-3. Xác minh PID và tên process, xác định ai sở hữu nó.
-4. Nếu đó là server do mình chạy foreground, quay về terminal đó và nhấn `Ctrl+C`.
-5. Nếu cần giữ process đang chạy, chọn port khác, ví dụ `8766`.
-6. Khởi động lại, kiểm tra URL và serve root.
+1. Check whether an old `jwebserver` terminal is still running.
+2. Use the tools in section 9 or 10 to inspect listeners.
+3. Verify the PID and process name to identify who owns it.
+4. If it is your own foreground server, switch to that terminal and press `Ctrl+C`.
+5. If you need to keep the running process, choose another port, e.g., `8766`.
+6. Restart, then verify the URL and serve root.
 
-Chạy trên port khác:
+Running on another port:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8766 -d public
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://127.0.0.1:8766/
 ~~~
 
-Không kill hàng loạt process `java` hoặc `jwebserver` bằng tên chương trình. Máy có thể đang chạy nhiều ứng dụng Java khác nhau; chỉ dừng đúng process bạn đã xác định.
+Do not mass-kill `java` or `jwebserver` processes by program name. The machine may be running multiple distinct Java applications; stop only the exact process you identified.
 
-### 11.1. Khi server chạy nền và không còn terminal
+### 11.1. When the server runs in the background and no terminal remains
 
-Nếu IDE hoặc task runner đã khởi chạy server, dùng lệnh Stop của chính công cụ quản lý đó trước.
+If an IDE or task runner started the server, use the Stop command of that management tool first.
 
-Trên Linux/macOS, sau khi xác nhận PID thật sự thuộc server của mình, có thể gửi `SIGINT`:
+On Linux/macOS, after confirming the PID genuinely belongs to your server, you can send `SIGINT`:
 
 ~~~shell
 kill -INT 12345
 ~~~
 
-Trên Windows PowerShell, sau khi xác minh đúng PID do mình sở hữu:
+On Windows PowerShell, after verifying the exact PID owned by you:
 
 ~~~powershell
 Stop-Process -Id 12345
 ~~~
 
-Hai ví dụ dùng PID minh họa `12345`; cần thay bằng PID quan sát được. Dừng process theo PID là bước dự phòng, khác với `Ctrl+C` được dùng cho foreground server. Luôn kiểm tra listener sau đó.
+Both examples use the illustrative PID `12345`; replace it with the observed PID. Stopping a process by PID is a fallback step, unlike `Ctrl+C` used for foreground servers. Always recheck the listener afterward.
 
-## 12. Thực hành tái sử dụng port sau khi dừng
+## 12. Practicing Reusing a Port After Stopping
 
-### Vòng A: xem trước fixture
+### Round A: preview fixtures
 
-Ở terminal A:
+In terminal A:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8765 -d public -o info
 ~~~
 
-Ở terminal B:
+In terminal B:
 
 ~~~shell
 curl -I http://127.0.0.1:8765/index.html
 curl -i http://127.0.0.1:8765/fixtures/example.json
 ~~~
 
-Sau khi kiểm tra, quay lại terminal A, nhấn `Ctrl+C`. Thử request lại và xác minh không còn listener `8765` thuộc server này.
+After checking, return to terminal A and press `Ctrl+C`. Retry a request and confirm no `8765` listener belonging to this server remains.
 
-### Vòng B: dùng lại port cho bộ tài liệu khác
+### Round B: reuse the port for another document set
 
-Giả sử đã có thư mục `docs` với `index.html`. Từ thư mục cha của `docs`:
+Suppose you already have a `docs` directory containing `index.html`. From the parent directory of `docs`:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8765 -d docs -o info
 ~~~
 
-Mở lại `http://127.0.0.1:8765/`. Nội dung giờ được lấy từ `docs` thay vì `public`, dù endpoint giống nhau.
+Reopen `http://127.0.0.1:8765/`. The content now comes from `docs` instead of `public`, even though the endpoint is identical.
 
-Nếu chưa có `docs`, có thể tạo thư mục mới chứa trang `index.html` để thử. Sau vòng B, tiếp tục dừng bằng `Ctrl+C` và kiểm tra port.
+If you do not have `docs` yet, you can create a new directory containing an `index.html` page to test. After Round B, stop again with `Ctrl+C` and check the port.
 
-## 13. Xem trước tài liệu Javadoc đã sinh
+## 13. Previewing Generated Javadoc Documentation
 
-Một use case liên quan Java 18 là xem bộ HTML do `javadoc` sinh ra, kể cả trang có snippet `{@snippet}` khi dùng standard doclet phù hợp.
+A Java 18-related use case is viewing HTML generated by `javadoc`, including pages with `{@snippet}` tags when using an appropriate standard doclet.
 
-Giả sử project có file `src/Example.java` chứa Javadoc hợp lệ. Tạo tài liệu:
+Suppose the project has `src/Example.java` containing valid Javadoc. Generate docs:
 
 ~~~shell
 javadoc -encoding UTF-8 -d docs src/Example.java
 ~~~
 
-Kiểm tra `docs/index.html` tồn tại rồi chạy:
+Verify `docs/index.html` exists, then run:
 
 ~~~shell
 jwebserver -b 127.0.0.1 -p 8765 -d docs
 ~~~
 
-Mở browser tới `http://127.0.0.1:8765/`. Có thể thử link, stylesheet và script được sinh trong tài liệu qua cùng origin HTTP.
+Open a browser to `http://127.0.0.1:8765/`. You can test links, stylesheets, and scripts generated in the documentation over the same HTTP origin.
 
-`jwebserver` chỉ phục vụ file HTML đã tạo. Snippet Javadoc được render không có nghĩa code trong snippet đã được compile hoặc thực thi; muốn kiểm chứng hành vi Java, cần source/test riêng.
+`jwebserver` only serves the generated HTML files. A rendered Javadoc snippet does not mean the code inside the snippet was compiled or executed; to verify Java behavior, separate source/tests are required.
 
-Sau khi xem xong, nhấn `Ctrl+C` để giải phóng cổng. Nếu cập nhật tài liệu trong lúc server vẫn chạy, hãy refresh browser và kiểm tra browser cache trước khi kết luận file không được cập nhật.
+When finished viewing, press `Ctrl+C` to free the port. If updating docs while the server is still running, refresh the browser and check browser cache before concluding the file was not updated.
 
-## 14. Bảng chẩn đoán nhanh
+## 14. Quick Diagnostic Table
 
-| Hiện tượng | Điều cần kiểm tra | Cách xử lý |
+| Symptom | What to check | Resolution |
 |---|---|---|
-| Không có lệnh `jwebserver` | PATH/JDK launcher, module `jdk.httpserver` | Dùng JDK có công cụ và module |
-| Bind error | Listener khác đã giữ port | Xem PID, dừng server của mình hoặc đổi port |
-| Browser không kết nối được | Server chưa chạy, đã dừng hoặc sai URL | Kiểm tra terminal và URL bind |
-| `404` với `index.html` | `-d` trỏ sai, file thiếu | Kiểm tra working directory và serve root |
-| Trang HTML không có CSS | URL tương đối sai, asset không tồn tại | Dùng Network tab kiểm tra GET CSS |
-| `fetch()` báo lỗi | JSON sai/thiếu hoặc status không thành công | Mở fixture URL trực tiếp và kiểm tra body |
-| `405`/`501` khi POST | Method không được server hỗ trợ | Chỉ dùng GET/HEAD cho file tĩnh |
-| Tiếng Việt hiển thị sai | File encoding, meta charset hoặc renderer | Lưu fixture UTF-8, kiểm tra byte và browser |
-| Sau `Ctrl+C` vẫn nhận response | Có process khác đang phục vụ | Kiểm tra listener/PID và terminal dừng |
-| Có `TIME_WAIT` sau khi dừng | Connection TCP cũ đang hoàn tất | Kiểm tra `LISTEN` thay vì chỉ tìm port |
+| Missing `jwebserver` command | PATH/JDK launcher, `jdk.httpserver` module | Use a JDK containing the tool and module |
+| Bind error | Another listener already holds the port | Inspect PID, stop your own server, or change port |
+| Browser cannot connect | Server not started, stopped, or wrong URL | Check terminal and bind URL |
+| `404` on `index.html` | `-d` points wrong, file missing | Check working directory and serve root |
+| HTML page lacks CSS | Wrong relative URL, missing asset | Use Network tab to inspect GET CSS |
+| `fetch()` errors | Invalid/missing JSON or unsuccessful status | Open fixture URL directly and check body |
+| `405`/`501` on POST | Method not supported by server | Use only GET/HEAD for static files |
+| Vietnamese text displays garbled | File encoding, meta charset, or renderer | Save fixture as UTF-8, check bytes and browser |
+| Still receives responses after `Ctrl+C` | Another process is serving | Check listener/PID and the terminal stopped |
+| `TIME_WAIT` remains after stopping | Old TCP connection finishing | Check `LISTEN` rather than merely searching port |
 
-`404` là HTTP response do server đưa ra, còn lỗi không kết nối được sau khi dừng thường là kết quả mong đợi. Không gộp chúng thành một loại lỗi.
+`404` is an HTTP response issued by a server, whereas a connection failure after stopping is usually the expected outcome. Do not lump them into the same error category.
 
-## 15. Phạm vi sử dụng và các giới hạn
+## 15. Usage Scope and Limitations
 
-`jwebserver` thích hợp để:
+`jwebserver` is suitable for:
 
-- Xem trước HTML/CSS/JavaScript tĩnh.
-- Mở tài liệu Javadoc đã sinh.
-- Phục vụ fixture JSON/text local cho browser hoặc client.
-- Quan sát request GET/HEAD, status và response header.
-- Thử lại một bộ tài nguyên tĩnh nhanh chóng.
+- Previewing static HTML/CSS/JavaScript.
+- Opening generated Javadoc documentation.
+- Serving local JSON/text fixtures for browsers or clients.
+- Observing GET/HEAD requests, statuses, and response headers.
+- Quickly re-testing a static resource set.
 
-Công cụ không cung cấp HTTPS, HTTP/2, authentication, backend POST, upload hoặc dynamic routing. Nó không thay thế server web có cấu hình bảo mật cho production.
+The tool does not provide HTTPS, HTTP/2, authentication, backend POST, uploads, or dynamic routing. It does not replace a security-configured web server for production.
 
-Trong bài này, dùng `-b 127.0.0.1`. Nếu chuyển sang `-b 0.0.0.0`, server có thể lắng nghe từ các máy khác trên mạng tùy firewall và routing. Để thực hành cục bộ, không có lý do mở rộng khả năng truy cập.
+In this lesson, `-b 127.0.0.1` is used. If switched to `-b 0.0.0.0`, the server can listen from other machines on the network depending on firewalls and routing. For local practice, there is no reason to broaden access.
 
-Vì server có thể phục vụ các file trong cây thư mục `-d` và đưa ra directory listing khi không có index, chỉ dùng một thư mục fixture riêng đã kiểm tra. Không đặt secret, token, khóa riêng, hồ sơ người dùng hoặc file sản xuất trong serve root.
+Because the server can serve files under the `-d` tree and expose directory listings when no index exists, use only a dedicated, inspected fixture directory. Never put secrets, tokens, private keys, user profiles, or production files inside the serve root.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Xem trước HTML
+### Exercise 1 — Preview HTML
 
-Tạo `public/index.html` và chạy server tại `127.0.0.1:8765`.
+Create `public/index.html` and run the server at `127.0.0.1:8765`.
 
-**Tiêu chí đạt:** Trang mở được trong browser; URL và serve root khớp thông báo từ công cụ.
+**Passing criteria:** Page opens in a browser; URL and serve root match the tool's message.
 
-### Bài 2 — Tải fixture bằng fetch
+### Exercise 2 — Load fixture with fetch
 
-Tạo `fixtures/example.json`, gọi `fetch()` trong HTML và kiểm tra bằng `curl`.
+Create `fixtures/example.json`, call `fetch()` in HTML, and test with `curl`.
 
-**Tiêu chí đạt:** GET trả JSON đúng, browser hiển thị message từ fixture.
+**Passing criteria:** GET returns valid JSON, browser displays the message from the fixture.
 
-### Bài 3 — Dừng server và kiểm tra listener
+### Exercise 3 — Stop server and verify listener
 
-Nhấn `Ctrl+C`, thử request mới và kiểm tra socket trên hệ điều hành.
+Press `Ctrl+C`, try a new request, and inspect sockets on the OS.
 
-**Tiêu chí đạt:** Server không còn nhận request và listener cũ trên port `8765` đã được đóng.
+**Passing criteria:** Server no longer accepts requests and the old listener on port `8765` is closed.
 
-### Bài 4 — Tạo xung đột cổng
+### Exercise 4 — Create a port conflict
 
-Giữ server thứ nhất chạy ở `8765` rồi thử khởi động server thứ hai cùng endpoint.
+Keep the first server running on `8765` and try starting a second server on the same endpoint.
 
-**Tiêu chí đạt:** Phân tích bind error, xác định process giữ port và chọn dừng server của mình hoặc dùng `8766`.
+**Passing criteria:** Analyze the bind error, identify the process holding the port, and choose to stop your own server or use `8766`.
 
-### Bài 5 — Dùng lại port
+### Exercise 5 — Reuse the port
 
-Sau khi dừng server từ `public`, khởi chạy server từ `docs` bằng cùng port.
+After stopping the server from `public`, launch the server from `docs` using the same port.
 
-**Tiêu chí đạt:** Port được tái sử dụng và nội dung thay đổi theo serve root.
+**Passing criteria:** Port is reused and content changes according to the serve root.
 
-### Bài 6 — So sánh 404 với lỗi kết nối
+### Exercise 6 — Compare 404 with connection error
 
-Khi server đang chạy, gọi một file không có thật. Sau khi dừng server, gọi lại URL đó.
+While the server is running, request a non-existent file. After stopping the server, request that same URL again.
 
-**Tiêu chí đạt:** Phân biệt HTTP `404` với việc không nhận được HTTP response vì không có listener.
+**Passing criteria:** Distinguish HTTP `404` from receiving no HTTP response due to no listener.
 
-## 17. Checklist kết thúc buổi thực hành
+## 17. End-of-Practice Checklist
 
-- [ ] Đã xác minh `jwebserver` và `jdk.httpserver` có trong JDK.
-- [ ] Thư mục `-d` chỉ chứa tài liệu và fixture được phép phục vụ.
-- [ ] Đã bind `127.0.0.1` và chọn port rõ ràng.
-- [ ] Đã xác nhận URL và serve root khi server startup.
-- [ ] Đã kiểm tra GET/HEAD và nội dung fixture.
-- [ ] Đã phân biệt `404` và connection error.
-- [ ] Đã dừng server foreground bằng `Ctrl+C`.
-- [ ] Đã kiểm tra listener bằng công cụ OS thích hợp.
-- [ ] Đã phân biệt `LISTEN` với `TIME_WAIT`.
-- [ ] Không dừng nhầm process Java khác.
-- [ ] Đã có thể dùng lại port sau khi server dừng.
-- [ ] Không để server test tiếp tục lắng nghe sau giờ thực hành.
+- [ ] Verified `jwebserver` and `jdk.httpserver` are present in the JDK.
+- [ ] The `-d` directory contains only documents and fixtures permitted to be served.
+- [ ] Bound `127.0.0.1` and chose an explicit port.
+- [ ] Confirmed URL and serve root at server startup.
+- [ ] Verified GET/HEAD and fixture contents.
+- [ ] Distinguished `404` from connection error.
+- [ ] Stopped the foreground server with `Ctrl+C`.
+- [ ] Checked the listener using appropriate OS tools.
+- [ ] Distinguished `LISTEN` from `TIME_WAIT`.
+- [ ] Did not mistakenly stop other Java processes.
+- [ ] Verified the port can be reused after stopping the server.
+- [ ] Left no test server still listening after the practice session.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-1. [The jwebserver Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): các option, serve root, GET/HEAD, logging, địa chỉ mặc định và cách dừng server.
-2. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): mục tiêu đưa Simple Web Server vào Java 18.
-3. [SimpleFileServer — JDK 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API tương ứng với công cụ.
-4. [The javadoc Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): cách tạo HTML Javadoc phục vụ cục bộ.
-5. [MDN — GET](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/GET) và [HEAD](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/HEAD): ý nghĩa hai HTTP method.
-6. [Microsoft Learn — Get-NetTCPConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-nettcpconnection): kiểm tra TCP listener trên Windows.
-7. [Microsoft Learn — Stop-Process](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/stop-process): dừng đúng tiến trình đã xác định theo PID.
+1. [The jwebserver Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): options, serve root, GET/HEAD, logging, default address, and how to stop the server.
+2. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): goal of bringing Simple Web Server into Java 18.
+3. [SimpleFileServer — JDK 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API corresponding to the tool.
+4. [The javadoc Command — JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javadoc.html): how to generate Javadoc HTML for local serving.
+5. [MDN — GET](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/GET) and [HEAD](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods/HEAD): semantics of the two HTTP methods.
+6. [Microsoft Learn — Get-NetTCPConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-nettcpconnection): checking TCP listeners on Windows.
+7. [Microsoft Learn — Stop-Process](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/stop-process): stopping the exact process identified by PID.
 
-**Kết quả cần đạt:** Bạn có thể tạo trang HTML và fixture JSON, khởi chạy `jwebserver` trên loopback, thử GET/HEAD, dừng server bằng `Ctrl+C`, xác minh cổng đã được giải phóng và xử lý bind conflict mà không gây ảnh hưởng tới các tiến trình khác. Quy trình này tiếp tục hữu ích trên JDK hiện đại khi xem trước tài liệu và kiểm thử nội dung tĩnh.
+**Expected outcome:** You can create an HTML page and JSON fixture, launch `jwebserver` on loopback, test GET/HEAD, stop the server with `Ctrl+C`, confirm the port is released, and resolve bind conflicts without affecting other processes. This workflow remains useful on modern JDKs when previewing documentation and testing static content.

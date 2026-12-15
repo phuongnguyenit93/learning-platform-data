@@ -1,80 +1,80 @@
-# Tính đầy đủ và các chuyển đổi luôn chính xác
+# Exhaustiveness and unconditionally exact conversions
 
-Hai khái niệm **tính đầy đủ (exhaustiveness)** và **chuyển đổi luôn chính xác (unconditionally exact conversion)** từng là một phần quan trọng trong thiết kế Primitive Types in Patterns, instanceof, and switch. Tính năng này cho phép pattern matching kiểm tra giá trị primitive và chỉ khớp khi chuyển đổi sang kiểu đích không làm mất thông tin.
+The two concepts of **exhaustiveness** and **unconditionally exact conversion** used to be an important part of the design of Primitive Types in Patterns, instanceof, and switch. That feature allowed pattern matching to test primitive values and match only when converting to the target type loses no information.
 
-Tuy nhiên, Primitive Patterns đã bị nhóm OpenJDK Amber rút khỏi lộ trình phát triển vào tháng 11/2026. Vì vậy, bài này giải thích ý nghĩa của hai khái niệm để người đọc hiểu lịch sử Java 23 và tránh nhầm mã preview với ngôn ngữ Java hiện hành. Phần thực hành tập trung vào các cơ chế ổn định: exhaustive switch trên enum và sealed types, pattern matching cho reference types, cùng các API kiểm tra chuyển đổi số an toàn.
+However, Primitive Patterns was withdrawn from the development roadmap by OpenJDK Amber in November 2026. Therefore, this article explains the meaning of these two concepts so readers understand Java 23 history and avoid confusing preview code with current Java. The practical sections focus on stable mechanisms: exhaustive switches over enums and sealed types, pattern matching for reference types, and safe numeric conversion APIs.
 
-## 1. Trạng thái của Primitive Patterns
+## 1. Status of Primitive Patterns
 
-Primitive Patterns bắt đầu dưới dạng preview ở Java 23. Tính năng được thử nghiệm qua nhiều phiên bản nhưng chưa từng trở thành một phần ổn định của Java SE.
+Primitive Patterns began as a preview in Java 23. The feature was tested across multiple releases but never became a stable part of Java SE.
 
-| Phiên bản | JEP | Trạng thái |
+| Release | JEP | Status |
 |---|---|---|
-| Java 23 | JEP 455 | Preview lần đầu |
-| Java 24 | JEP 488 | Preview lần hai |
-| Java 25 | JEP 507 | Preview lần ba |
-| Java 26 | JEP 530 | Preview lần thứ tư |
-| Java 27 | JEP 532 | Preview lần thứ năm và cuối cùng |
-| Tháng 11/2026 | Draft JEP 8393282 | Dự định là preview lần sáu, sau đó bị rút |
-| Java 28 | Quyết định của OpenJDK Amber | Primitive Patterns sẽ bị loại bỏ, kể cả khi bật preview |
+| Java 23 | JEP 455 | First preview |
+| Java 24 | JEP 488 | Second preview |
+| Java 25 | JEP 507 | Third preview |
+| Java 26 | JEP 530 | Fourth preview |
+| Java 27 | JEP 532 | Fifth and final preview |
+| November 2026 | Draft JEP 8393282 | Intended as sixth preview, subsequently withdrawn |
+| Java 28 | OpenJDK Amber decision | Primitive Patterns will be removed, even when preview is enabled |
 
-Ngày 9/11/2026, nhóm phát triển thông báo dừng công việc với Primitive Types in Patterns, instanceof, and switch. Draft JEP 8393282 bị rút và tính năng sẽ không còn trong JDK 28. Vì vậy, việc JDK 27 từng cung cấp preview không phải lý do để bắt đầu dùng tính năng này trong mã sản phẩm. Cờ --enable-preview cũng không làm tính năng xuất hiện trở lại trong JDK 28.
+On 9/11/2026, the development team announced stopping work on Primitive Types in Patterns, instanceof, and switch. Draft JEP 8393282 was withdrawn and the feature will no longer exist in JDK 28. Thus, the fact that JDK 27 shipped a preview is not a reason to start using this feature in production code. The --enable-preview flag will also not make the feature reappear in JDK 28.
 
-Inside Java Newscast #117 giải thích một phần nguyên nhân: Project Valhalla đang đưa value classes vào Java và mở ra câu hỏi về các kiểu số do người dùng định nghĩa. Quy tắc chuyển đổi số của những kiểu mới này cần được thiết kế cùng với pattern matching. Nhóm phát triển chọn dừng Primitive Patterns để tránh cố định sớm một mô hình chuyển đổi có thể phải thay đổi.
+Inside Java Newscast #117 explained part of the reason: Project Valhalla is bringing value classes to Java and opening questions around user-defined numeric types. Numeric conversion rules for these new types need to be designed together with pattern matching. The development team chose to stop Primitive Patterns to avoid prematurely locking in a conversion model that might have to change.
 
-## 2. Tính đầy đủ và tính chính xác trong thiết kế preview
+## 2. Exhaustiveness and exactness in the preview design
 
-Trong đề xuất Primitive Patterns, hai khái niệm phối hợp với nhau để xác định một switch có bao phủ miền giá trị hay không và thứ tự các case pattern có hợp lệ hay không.
+In the Primitive Patterns proposal, the two concepts worked together to determine whether a switch covers its value domain and whether the ordering of case patterns is valid.
 
-### Tính đầy đủ (exhaustiveness)
+### Exhaustiveness
 
-Một switch là đầy đủ khi các nhãn case bao phủ mọi giá trị có thể xuất hiện ở selector. Nếu không có nhánh nào xử lý một giá trị hợp lệ, switch có thể bỏ sót trường hợp hoặc không thể tạo ra kết quả cho switch expression.
+A switch is exhaustive when its case labels cover every value that can appear in the selector. If no branch handles a valid value, a switch could miss cases or fail to produce a result for a switch expression.
 
-Ví dụ về ý tưởng tổng quát:
+Examples of the general idea:
 
-- Với enum, các nhãn case liệt kê tất cả hằng số.
-- Với sealed hierarchy, các nhãn case bao phủ mọi lớp con hoặc interface con được phép.
-- Trong thiết kế Primitive Patterns, phạm vi bao phủ được mở rộng sang kiểu primitive, wrapper và các pattern chuyển đổi giữa kiểu số.
+- For an enum, case labels list all constants.
+- For a sealed hierarchy, case labels cover all permitted subclasses or subinterfaces.
+- In the Primitive Patterns design, coverage was extended to primitive types, wrappers, and conversion patterns between numeric types.
 
-Phần mở rộng cuối cùng là nội dung preview. Không nên suy ra rằng Java hiện hành có thể dùng primitive type pattern để làm switch trên long, float, double hoặc boolean.
+That final extension is preview content. You should not infer that current Java can use primitive type patterns to switch on long, float, double, or boolean.
 
-### Chuyển đổi kiểm tra chính xác (exact testing conversion)
+### Exact testing conversion
 
-Trong đề xuất preview, một testing conversion được xem là chính xác nếu kết quả không mất thông tin và không phát sinh exception. Nếu chuyển đổi làm thay đổi độ lớn, độ chính xác, miền giá trị hoặc dấu thì chuyển đổi là inexact.
+In the preview proposal, a testing conversion is considered exact if the result loses no information and throws no exception. If the conversion alters magnitude, precision, value range, or sign, the conversion is inexact.
 
-Ví dụ:
+Examples:
 
-- Giá trị int 10 chuyển sang byte vẫn là 10, nên chuyển đổi không mất thông tin.
-- Giá trị int 1000 chuyển sang byte thành -24, nên mất cả độ lớn và dấu.
-- Giá trị int lớn chuyển sang float có thể mất các bit có nghĩa thấp vì float không biểu diễn được mọi giá trị int.
-- Giá trị float có phần thập phân khi chuyển sang int bị làm tròn về phía 0.
+- An int value of 10 converted to byte remains 10, so the conversion loses no information.
+- An int value of 1000 converted to byte becomes -24, losing both magnitude and sign.
+- Large int values converted to float can lose low-order significant bits because float cannot represent every int value.
+- A float value with a fractional part is rounded toward 0 when converted to int.
 
-JLS preview còn mô tả cách kiểm tra bằng một kiểu trung gian đủ rộng để so sánh giá trị gốc với giá trị sau chuyển đổi. Cách này tránh lỗi của phép kiểm tra round-trip đơn giản: một chuyển đổi đi và quay lại có thể mất thông tin ở cả hai chiều nhưng tình cờ cho ra giá trị ban đầu.
+The preview JLS also described checking via a sufficiently wide intermediate type to compare the original value against the converted value. This avoids the pitfall of a naive round-trip check: a forward and reverse conversion can both lose information yet happen to yield the original value.
 
-### Chuyển đổi luôn chính xác (unconditionally exact)
+### Unconditionally exact conversion
 
-Đề xuất preview chia chuyển đổi luôn chính xác thành hai nhóm:
+The preview proposal divided unconditionally exact conversions into two groups:
 
-| Nhóm trong đặc tả preview | Ý nghĩa | Ví dụ |
+| Group in preview spec | Meaning | Example |
 |---|---|---|
-| Type-based | Có thể chứng minh từ cặp kiểu rằng mọi giá trị nguồn đều chuyển đổi chính xác | byte sang int |
-| Value-based | Chỉ một biểu thức hằng cụ thể được chứng minh là chuyển đổi chính xác | Hằng số int 42 sang byte |
+| Type-based | Provable from the pair of types alone that every source value converts exactly | byte to int |
+| Value-based | Only a specific constant expression is proven to convert exactly | Constant int 42 to byte |
 
-Ví dụ byte sang int luôn giữ nguyên giá trị vì int có miền biểu diễn rộng hơn. Ngược lại, int sang byte không luôn chính xác, nhưng hằng số 42 có thể được chứng minh là nằm trong miền byte.
+For example, byte to int always preserves the value because int has a wider representation range. Conversely, int to byte is not always exact, but the constant 42 can be proven to fit within the byte range.
 
-Đặc tả preview dùng tính chất này để kiểm tra dominance giữa các pattern trong switch. Một pattern đứng trước có thể khiến pattern phía sau không bao giờ được chọn; trình biên dịch cần biết các chuyển đổi nào luôn khớp để phát hiện trường hợp đó.
+The preview specification used this property to check dominance between patterns in a switch. An earlier pattern can make a later pattern unreachable; the compiler needs to know which conversions always match in order to detect such cases.
 
-**Giới hạn cần nhớ:** các thuật ngữ exact testing conversion và unconditionally exact testing conversion ở đây thuộc phần mở rộng Primitive Patterns preview. JLS Java SE 27 chính thức không đưa primitive widening/narrowing conversion vào testing context của pattern matching. Chúng không phải API kiểm tra chuyển đổi mà ứng dụng có thể gọi trong Java ổn định.
+**Limit to remember:** the terms exact testing conversion and unconditionally exact testing conversion here belong to the Primitive Patterns preview extension. The official Java SE 27 JLS does not include primitive widening/narrowing conversions in pattern matching testing contexts. They are not conversion-checking APIs that applications can call in stable Java.
 
-## 3. Những cơ chế kiểm tra đầy đủ vẫn ổn định
+## 3. Exhaustiveness checking mechanisms that remain stable
 
-Java hiện đại đã có các công cụ ổn định để viết switch đầy đủ trên miền giá trị có thể xác định.
+Modern Java already provides stable tools for writing exhaustive switches over determinable value domains.
 
-Switch expression phải đầy đủ. Enhanced switch statement có dùng pattern label hoặc null label cũng phải đầy đủ; switch statement truyền thống không dùng các nhãn này vẫn giữ quy tắc tương thích cũ và không bắt buộc phải liệt kê mọi trường hợp.
+A switch expression must be exhaustive. An enhanced switch statement using pattern labels or null labels must also be exhaustive; a traditional switch statement not using these labels retains legacy compatibility rules and is not required to list every case.
 
-### Switch expression với enum
+### Switch expressions with enums
 
-Switch expression phải có kết quả cho mọi trường hợp. Khi selector là enum và các nhãn liệt kê đủ mọi hằng số, có thể bỏ default. Nếu enum được mở rộng và mã nguồn được biên dịch lại, trình biên dịch có thể phát hiện nhánh mới chưa được xử lý.
+A switch expression must yield a result for every case. When the selector is an enum and labels list every constant, default can be omitted. If the enum is extended and the source code is recompiled, the compiler can detect unhandled new branches.
 
     enum OrderStatus {
         NEW,
@@ -91,13 +91,13 @@ Switch expression phải có kết quả cho mọi trường hợp. Khi selector
         };
     }
 
-Nhãn null xử lý riêng trường hợp selector là null. Nếu không có nhãn null, switch trên một reference null sẽ ném NullPointerException. Đây là quy tắc của reference switch, không liên quan đến Primitive Patterns.
+The null label handles the case where the selector is null separately. Without a null label, switching on a null reference throws NullPointerException. This is a rule of reference switches, unrelated to Primitive Patterns.
 
-Khi muốn trình biên dịch giúp phát hiện enum mới, không nên thêm default chỉ để làm mất cảnh báo thiếu case. Nếu miền dữ liệu có thể mở rộng ngoài phạm vi enum đã biết, default có thể phù hợp hơn; cần chọn theo yêu cầu tương thích của ứng dụng.
+When you want the compiler to help detect new enum constants, avoid adding default just to silence missing-case warnings. If the data domain may expand beyond known enum constants, default may be appropriate; choose based on the application's compatibility requirements.
 
-### Switch expression với sealed hierarchy
+### Switch expressions with sealed hierarchies
 
-Sealed class hoặc sealed interface giới hạn các kiểu trực tiếp được phép kế thừa hoặc triển khai. Khi tất cả nhánh được phép đều được xử lý, switch expression có thể đầy đủ mà không cần default.
+A sealed class or sealed interface restricts the direct types permitted to extend or implement it. When all permitted branches are handled, a switch expression can be exhaustive without default.
 
     sealed interface Payment permits CardPayment, CashPayment {}
 
@@ -113,13 +113,13 @@ Sealed class hoặc sealed interface giới hạn các kiểu trực tiếp đư
         };
     }
 
-Trình biên dịch biết CardPayment và CashPayment là toàn bộ các kiểu được phép triển khai Payment trong ví dụ này. Nếu hierarchy thay đổi, hãy biên dịch lại những switch phụ thuộc vào nó. Một lớp đã biên dịch theo hierarchy cũ có thể ném MatchException nếu lúc chạy gặp một nhánh mới mà bytecode cũ chưa xử lý.
+The compiler knows CardPayment and CashPayment are the complete set of permitted types implementing Payment in this example. If the hierarchy changes, recompile switches that depend on it. A class compiled against an old hierarchy may throw MatchException at runtime if it encounters a new branch not handled by the old bytecode.
 
-Nếu một permitted subtype là non-sealed, nhánh đó vẫn có thể đại diện cho toàn bộ các lớp con của nó bằng một type pattern. Khi hierarchy không đóng hoặc selector có kiểu mở như Object, hãy dùng default để xử lý phần còn lại.
+If a permitted subtype is non-sealed, that branch can still represent all of its subclasses via a single type pattern. When a hierarchy is not closed or the selector has an open type like Object, use default to handle the remainder.
 
-### Pattern matching cho reference types
+### Pattern matching for reference types
 
-Pattern matching cho instanceof đã ổn định từ Java 16. Pattern matching for switch và record patterns đã ổn định từ Java 21. Các cơ chế này vẫn dùng được để phân loại đối tượng theo kiểu tham chiếu.
+Pattern matching for instanceof has been stable since Java 16. Pattern matching for switch and record patterns have been stable since Java 21. These mechanisms remain available to classify objects by reference type.
 
     static String describeObject(Object value) {
         return switch (value) {
@@ -130,11 +130,11 @@ Pattern matching cho instanceof đã ổn định từ Java 16. Pattern matching
         };
     }
 
-Pattern Integer number kiểm tra đối tượng có phải Integer hay không rồi gắn đối tượng đó vào biến number. Nó không kiểm tra một giá trị primitive int có thể chuyển chính xác sang một kiểu primitive khác hay không.
+The pattern Integer number checks whether the object is an Integer and binds that object to the variable number. It does not check whether a primitive int value can convert exactly to another primitive type.
 
-### Switch trên kiểu số primitive hiện hành
+### Switching on current primitive numeric types
 
-Switch với các selector primitive char, byte, short và int cùng các nhãn hằng số đã tồn tại từ lâu. Có thể dùng nó để phân loại mã trạng thái hoặc các giá trị rời rạc:
+Switch with primitive selectors char, byte, short, and int alongside constant labels has long existed. It can be used to classify status codes or discrete values:
 
     static String describeCode(int code) {
         return switch (code) {
@@ -145,59 +145,59 @@ Switch với các selector primitive char, byte, short và int cùng các nhãn 
         };
     }
 
-Đối với các khoảng số hoặc điều kiện phụ thuộc giá trị, dùng if/else hoặc một phương thức kiểm tra miền giá trị. Không thay chúng bằng primitive type pattern preview.
+For numeric ranges or value-dependent conditions, use if/else or a range-checking method. Do not replace them with preview primitive type patterns.
 
-## 4. Chuyển đổi số chính xác bằng API Java ổn định
+## 4. Exact numeric conversions using stable Java APIs
 
-Quy tắc chuyển đổi primitive thông thường vẫn áp dụng trong Java. Widening conversion không đồng nghĩa với việc luôn giữ nguyên mọi bit. Chẳng hạn, int sang float và long sang float/double có thể mất độ chính xác. Narrowing conversion có thể mất miền giá trị, cắt phần thập phân hoặc thay đổi dấu.
+Standard primitive conversion rules still apply in Java. A widening conversion does not mean every bit is always preserved. For instance, int to float and long to float/double can lose precision. Narrowing conversions can lose range, truncate fractional parts, or flip signs.
 
-| Chuyển đổi | Hành vi cần lưu ý |
+| Conversion | Behavior to note |
 |---|---|
-| int sang long | Luôn giữ nguyên giá trị |
-| int sang double | Luôn giữ nguyên giá trị |
-| int sang float | Có thể mất bit chính xác ở các giá trị lớn |
-| long sang float hoặc double | Có thể mất độ chính xác |
-| int sang byte | Loại bỏ các bit cao; giá trị có thể đổi dấu |
-| double sang int | Cắt phần thập phân về phía 0; NaN thành 0; giá trị quá lớn hoặc quá nhỏ bị giới hạn ở miền int |
+| int to long | Always preserves value |
+| int to double | Always preserves value |
+| int to float | Can lose precision bits for large values |
+| long to float or double | Can lose precision |
+| int to byte | Drops high bits; value may change sign |
+| double to int | Truncates fractional part toward 0; NaN becomes 0; overly large or small values saturate to int bounds |
 
-Vì cast primitive thông thường không báo lỗi khi mất thông tin, hãy dùng API có kiểm tra khi yêu cầu nghiệp vụ đòi hỏi kết quả chính xác.
+Because regular primitive casts do not report errors on information loss, use checked APIs when business requirements demand exact results.
 
-### Chuyển long sang int với Math.toIntExact
+### Converting long to int with Math.toIntExact
 
-Math.toIntExact(long) trả về int nếu giá trị nằm trong miền int và ném ArithmeticException nếu vượt giới hạn.
+Math.toIntExact(long) returns an int if the value lies within the int range and throws ArithmeticException if it exceeds limits.
 
     long databaseId = 2_000_000_000L;
     int id = Math.toIntExact(databaseId);
 
-    // Ném ArithmeticException vì giá trị lớn hơn Integer.MAX_VALUE.
+    // Throws ArithmeticException because the value exceeds Integer.MAX_VALUE.
     int invalidId = Math.toIntExact(3_000_000_000L);
 
-Các phương thức Math.addExact, subtractExact, multiplyExact, incrementExact và decrementExact cũng giúp phát hiện tràn số nguyên. Phép cộng hoặc nhân int/long thông thường có thể tràn mà không ném exception.
+Math.addExact, subtractExact, multiplyExact, incrementExact, and decrementExact also help detect integer overflow. Regular int/long addition or multiplication can overflow without throwing an exception.
 
     int quantity = 50_000;
     int unitPrice = 50_000;
     int total = Math.multiplyExact(quantity, unitPrice);
 
-Nếu kết quả không nằm trong miền int, phép nhân trên ném ArithmeticException thay vì âm thầm quay vòng bit.
+If the result falls outside the int range, the multiplication above throws ArithmeticException instead of silently wrapping bits around.
 
-### Chuyển BigDecimal sang số nguyên
+### Converting BigDecimal to integers
 
-Khi dữ liệu đến từ tiền tệ, JSON, CSV hoặc cơ sở dữ liệu dạng decimal, BigDecimal cung cấp các phương thức kiểm tra phần thập phân và giới hạn kiểu đích:
+When data originates from currency, JSON, CSV, or decimal database columns, BigDecimal provides methods checking fractional parts and target type bounds:
 
     BigDecimal whole = new BigDecimal("42.00");
     int count = whole.intValueExact();       // 42
 
     BigDecimal fraction = new BigDecimal("42.50");
     int invalidCount = fraction.intValueExact();
-    // Ném ArithmeticException vì còn phần thập phân.
+    // Throws ArithmeticException because a fractional part remains.
 
-Các phương thức byteValueExact, shortValueExact, intValueExact và longValueExact đều ném ArithmeticException nếu giá trị không thể biểu diễn chính xác ở kiểu đích. Với số nguyên lớn hơn long, dùng BigInteger và các phương thức intValueExact/longValueExact khi cần thu hẹp kiểu.
+byteValueExact, shortValueExact, intValueExact, and longValueExact all throw ArithmeticException if the value cannot be represented exactly in the target type. For integers larger than long, use BigInteger and intValueExact/longValueExact when narrowing is required.
 
-Khi dữ liệu đầu vào là chuỗi decimal, tạo BigDecimal trực tiếp từ chuỗi để giữ chính xác giá trị thập phân. Tránh tạo BigDecimal từ một literal double nếu mục tiêu là giữ nguyên số thập phân mà người dùng đã nhập.
+When input data is a decimal string, create BigDecimal directly from the string to preserve the exact decimal value. Avoid constructing BigDecimal from a double literal if the goal is to preserve the exact decimal number a user entered.
 
-### Chuyển double sang int với kiểm tra tường minh
+### Converting double to int with explicit checks
 
-Java không có một phương thức chuẩn tương đương Math.toIntExact cho mọi chuyển đổi double sang int. Nếu cần chấp nhận đúng số nguyên hữu hạn trong miền int, có thể kiểm tra trước khi cast:
+Java has no single standard method equivalent to Math.toIntExact for all double-to-int conversions. If you need to accept only finite whole numbers within the int range, check before casting:
 
     static int toIntExact(double value) {
         boolean negativeZero =
@@ -219,63 +219,63 @@ Java không có một phương thức chuẩn tương đương Math.toIntExact c
     int accepted = toIntExact(42.0);   // 42
     int rejected = toIntExact(42.5);   // ArithmeticException
 
-Hàm kiểm tra:
+What the check enforces:
 
-1. Giá trị phải hữu hạn; NaN và hai vô cực bị từ chối.
-2. Giá trị phải nằm trong miền Integer.MIN_VALUE đến Integer.MAX_VALUE.
-3. Giá trị phải là số nguyên; Math.rint giúp phát hiện phần thập phân.
-4. Ví dụ còn từ chối -0.0 để không làm mất dấu âm của zero. Nếu nghiệp vụ xem -0.0 và 0.0 là cùng một giá trị, có thể bỏ riêng điều kiện này.
+1. The value must be finite; NaN and both infinities are rejected.
+2. The value must fall within Integer.MIN_VALUE to Integer.MAX_VALUE.
+3. The value must be a whole number; Math.rint helps detect fractional parts.
+4. The example also rejects -0.0 so the negative sign of zero is not lost. If business logic treats -0.0 and 0.0 as identical, you can omit that condition alone.
 
-Sau khi tất cả điều kiện đạt, cast sang int không làm mất phần thông tin mà hàm yêu cầu bảo toàn. Nếu cần chuyển double sang long, phải chấp nhận cận dưới -2^63 nhưng loại trừ cận trên 2^63 vì Long.MAX_VALUE không thể biểu diễn chính xác dưới dạng double. Không dùng phép so sánh với (double) Long.MAX_VALUE như thể nó vẫn là số nguyên lớn nhất chính xác.
+Once all conditions pass, casting to int loses none of the information the function requires preserving. If converting double to long, accept the lower bound -2^63 while excluding the upper bound 2^63 because Long.MAX_VALUE cannot be represented exactly as a double. Do not compare against (double) Long.MAX_VALUE as if it were still the largest exact integer.
 
-## 5. Chọn cách xử lý theo tình huống
+## 5. Choosing handling strategies by scenario
 
-| Tình huống | Cơ chế hiện hành nên dùng |
+| Scenario | Current mechanism to use |
 |---|---|
-| Phân loại enum và muốn phát hiện hằng số mới khi biên dịch lại | Switch expression liệt kê mọi enum constant, không thêm default nếu không cần |
-| Phân loại một hierarchy đóng | Sealed types kết hợp reference type pattern switch đầy đủ |
-| Phân loại String, Integer hoặc các đối tượng khác | Pattern matching cho instanceof hoặc switch đã ổn định |
-| Chọn hành động theo một mã int cố định | Switch trên int với case constant |
-| Chọn hành động theo khoảng số | if/else hoặc hàm phân loại miền giá trị |
-| Thu hẹp long sang int | Math.toIntExact |
-| Chuyển decimal sang kiểu nguyên | BigDecimal.*ValueExact |
-| Phát hiện tràn khi cộng/nhân int hoặc long | Math.addExact, subtractExact, multiplyExact |
-| Chuyển floating-point sang số nguyên mà không mất phần thập phân | Kiểm tra hữu hạn, miền giá trị và phần thập phân trước khi cast |
+| Classifying an enum and wanting to detect new constants upon recompilation | Switch expression listing every enum constant, omitting default if unnecessary |
+| Classifying a closed hierarchy | Sealed types combined with exhaustive reference type pattern switch |
+| Classifying String, Integer, or other objects | Stable pattern matching for instanceof or switch |
+| Choosing an action by a fixed int code | Switch on int with case constants |
+| Choosing an action by numeric range | if/else or a range classification function |
+| Narrowing long to int | Math.toIntExact |
+| Converting decimals to integral types | BigDecimal.*ValueExact |
+| Detecting overflow when adding/multiplying int or long | Math.addExact, subtractExact, multiplyExact |
+| Converting floating-point to integer without losing fractional part | Check finiteness, value range, and fractional part before casting |
 
-## 6. Di chuyển mã đã thử nghiệm với Primitive Patterns
+## 6. Migrating code that experimented with Primitive Patterns
 
-Nếu dự án từng thử JEP 455, 488, 507, 530 hoặc 532, hãy rà soát các đoạn dùng primitive type pattern, primitive instanceof pattern và switch selector long/float/double/boolean.
+If a project previously tested JEP 455, 488, 507, 530, or 532, audit sections using primitive type patterns, primitive instanceof patterns, and long/float/double/boolean switch selectors.
 
-1. Tìm các pattern có kiểu primitive và những switch dùng selector không được hỗ trợ trong switch ổn định.
-2. Với switch theo mã int rời rạc, chuyển về case constant. Với điều kiện theo khoảng, chuyển sang if/else hoặc hàm kiểm tra.
-3. Với mục tiêu phân loại đối tượng, dùng reference type patterns đã ổn định.
-4. Với switch cần bao phủ toàn bộ domain, dùng enum hoặc sealed hierarchy nếu miền dữ liệu thực sự đóng; nếu không, thêm default có chủ đích.
-5. Với yêu cầu không mất thông tin, dùng Math exact methods, BigDecimal exact methods hoặc kiểm tra miền giá trị trước khi cast.
-6. Xóa cờ preview khỏi cấu hình build khi dự án không còn dùng bất kỳ preview feature nào khác. Nếu vẫn có preview feature khác, đánh giá và cấu hình riêng theo JDK mục tiêu.
-7. Biên dịch và kiểm thử lại bằng JDK đích. Không dùng việc một bản JDK 27 chạy được preview làm bằng chứng rằng mã sẽ chạy trên JDK 28.
+1. Locate patterns with primitive types and switches using selectors unsupported in stable switch.
+2. For switches on discrete int codes, switch to case constants. For range conditions, migrate to if/else or helper check functions.
+3. For object classification, use stable reference type patterns.
+4. For switches needing full domain coverage, use an enum or sealed hierarchy if the data domain is genuinely closed; otherwise add an intentional default.
+5. For lossless requirements, use Math exact methods, BigDecimal exact methods, or range checks before casting.
+6. Remove preview flags from build configurations once the project no longer uses any other preview features. If other preview features remain, evaluate and configure them separately per target JDK.
+7. Recompile and retest using the target JDK. Do not treat the fact that JDK 27 runs preview code as proof the code will run on JDK 28.
 
-## 7. Điều cần ghi nhớ
+## 7. Key takeaways
 
-- Primitive Patterns là một tính năng preview đã bị rút khỏi lộ trình; không dùng nó làm nền tảng cho mã Java mới.
-- Tính đầy đủ vẫn là nguyên tắc quan trọng và có hỗ trợ ổn định qua switch expressions, enum, sealed types và reference patterns.
-- Khái niệm exact testing conversion và unconditionally exact thuộc đề xuất Primitive Patterns. JLS Java SE 27 chính thức không đưa chuyển đổi primitive vào testing context ổn định.
-- Widening conversion có thể mất độ chính xác; narrowing conversion có thể mất độ lớn, dấu hoặc phần thập phân.
-- Khi cần bảo toàn số, hãy chọn API kiểm tra rõ ràng như Math.toIntExact, Math.addExact và BigDecimal.intValueExact.
-- Luôn kiểm tra đúng phiên bản JDK và trạng thái preview trước khi đưa một đề xuất ngôn ngữ vào sản phẩm.
+- Primitive Patterns was a preview feature withdrawn from the roadmap; do not use it as a foundation for new Java code.
+- Exhaustiveness remains an important principle and has stable support via switch expressions, enums, sealed types, and reference patterns.
+- The concepts of exact testing conversion and unconditionally exact belong to the Primitive Patterns proposal. The official Java SE 27 JLS does not include primitive conversions in stable pattern testing contexts.
+- Widening conversions can lose precision; narrowing conversions can lose magnitude, sign, or fractional parts.
+- When numeric preservation is required, choose explicit checking APIs such as Math.toIntExact, Math.addExact, and BigDecimal.intValueExact.
+- Always verify the exact JDK version and preview status before adopting a language proposal in production.
 
-## Tài liệu tham khảo
+## References
 
-1. [OpenJDK / Inside Java — Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — quyết định dừng phát triển và loại khỏi JDK 28.
-2. [OpenJDK Amber — thông báo rút Primitive Patterns](https://mail.openjdk.org/archives/list/amber-spec-experts%40openjdk.org/message/UYEK3PGOHN6R56AHJTSLPGAY363K666S/) — lịch sử preview và draft JEP 8393282.
-3. [Inside Java Newscast #117 — Numeric Conversion and Primitive Patterns](https://inside.java/newscast/117/) — bối cảnh tương tác với Value Classes của Project Valhalla.
-4. [JEP 455](https://openjdk.org/jeps/455), [JEP 488](https://openjdk.org/jeps/488), [JEP 507](https://openjdk.org/jeps/507), [JEP 530](https://openjdk.org/jeps/530), [JEP 532](https://openjdk.org/jeps/532) — các vòng preview của Primitive Patterns.
-5. [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — tính năng switch pattern đã ổn định trong Java 21.
-6. [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — record patterns ổn định từ Java 21.
-7. [JEP 409: Sealed Classes](https://openjdk.org/jeps/409) — sealed classes ổn định từ Java 17.
-8. [JEP 361: Switch Expressions](https://openjdk.org/jeps/361) — switch expressions ổn định từ Java 14.
-9. [JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394) — pattern matching cho reference types ổn định từ Java 16.
-10. [Java Language Specification 27 — Chapter 5: Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html) — quy tắc chuyển đổi primitive, widening và narrowing trong Java ổn định.
-11. [Java Language Specification 27 — Chapter 14: Blocks, Statements, and Patterns](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html) — switch blocks và tính đầy đủ của enhanced switch.
-12. [Oracle Java SE 27 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html) — exhaustive switch, enum và sealed hierarchy.
-13. [Oracle Java SE 27 — Math API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html) — các phương thức exact cho phép toán số nguyên.
-14. [Oracle Java SE 27 — BigDecimal API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html) — các phương thức chuyển đổi số nguyên có kiểm tra mất thông tin.
+1. [OpenJDK / Inside Java — Withdrawing the Primitive Patterns Preview Feature](https://inside.java/2026/11/11/withdraw-primitive-patterns-preview/) — decision halting development and removing from JDK 28.
+2. [OpenJDK Amber — Primitive Patterns withdrawal announcement](https://mail.openjdk.org/archives/list/amber-spec-experts%40openjdk.org/message/UYEK3PGOHN6R56AHJTSLPGAY363K666S/) — preview history and draft JEP 8393282.
+3. [Inside Java Newscast #117 — Numeric Conversion and Primitive Patterns](https://inside.java/newscast/117/) — context on interaction with Project Valhalla's Value Classes.
+4. [JEP 455](https://openjdk.org/jeps/455), [JEP 488](https://openjdk.org/jeps/488), [JEP 507](https://openjdk.org/jeps/507), [JEP 530](https://openjdk.org/jeps/530), [JEP 532](https://openjdk.org/jeps/532) — preview rounds of Primitive Patterns.
+5. [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441) — pattern switch finalized in Java 21.
+6. [JEP 440: Record Patterns](https://openjdk.org/jeps/440) — record patterns stable since Java 21.
+7. [JEP 409: Sealed Classes](https://openjdk.org/jeps/409) — sealed classes stable since Java 17.
+8. [JEP 361: Switch Expressions](https://openjdk.org/jeps/361) — switch expressions stable since Java 14.
+9. [JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394) — pattern matching for reference types stable since Java 16.
+10. [Java Language Specification 27 — Chapter 5: Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se27/html/jls-5.html) — primitive, widening, and narrowing conversion rules in stable Java.
+11. [Java Language Specification 27 — Chapter 14: Blocks, Statements, and Patterns](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html) — switch blocks and exhaustiveness of enhanced switch.
+12. [Oracle Java SE 27 — Switch Expressions and Statements](https://docs.oracle.com/en/java/javase/27/language/switch-expressions-statements.html) — exhaustive switch, enums, and sealed hierarchies.
+13. [Oracle Java SE 27 — Math API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Math.html) — exact methods for integer arithmetic.
+14. [Oracle Java SE 27 — BigDecimal API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html) — integer conversion methods with loss-of-information checks.

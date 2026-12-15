@@ -1,36 +1,36 @@
-# `Files` trong Java: Sao chép thuộc tính và giới hạn giữa các hệ thống tệp
+# `Files` in Java: Copying Attributes and Limitations Across File Systems
 
-## 1. Vấn đề: sao chép được nội dung không đồng nghĩa sao chép toàn bộ file
+## 1. The Problem: Copying Content Does Not Mean Copying the Whole File
 
-Khi ứng dụng Java chuyển tài liệu từ một thư mục sang thư mục khác, từ đĩa cục bộ sang ổ chia sẻ, hoặc từ filesystem thông thường vào filesystem ZIP, người viết thường mong muốn **file đích giống file nguồn**. Nhưng “giống” có nhiều mức:
+When a Java application transfers documents from one directory to another, from local disk to a shared drive, or from a regular filesystem into a ZIP filesystem, developers often expect **the target file to match the source file**. Yet "matching" has several levels:
 
-- **Nội dung:** các byte trong tệp có giống nhau?
-- **Thuộc tính cơ bản:** thời điểm chỉnh sửa cuối, thời điểm truy cập, thời điểm tạo, loại file và các thuộc tính do provider cung cấp có giống không?
-- **Quyền truy cập:** quyền đọc/ghi/thực thi, chủ sở hữu, ACL có giữ được không?
-- **Cấu trúc filesystem:** symbolic link, hard link, thư mục con, extended attributes, sparse files, file đặc biệt có được giữ nguyên không?
-- **Tính nguyên tử và nhất quán:** trong lúc copy hoặc nếu copy thất bại, dữ liệu đích có ở trạng thái hoàn chỉnh không?
+- **Content:** are the bytes inside the file identical?
+- **Basic attributes:** do last-modified time, last-access time, creation time, file type, and provider-supplied attributes match?
+- **Access permissions:** are read/write/execute rights, owner, and ACLs preserved?
+- **Filesystem structure:** are symbolic links, hard links, subdirectories, extended attributes, sparse files, and special files preserved?
+- **Atomicity and consistency:** during the copy or if copying fails, is the target data in a complete state?
 
-`java.nio.file.Files.copy(Path, Path, CopyOption...)` là API chuẩn có từ Java 7 và vẫn được dùng trong Java 17+. Nó cho phép sao chép giữa các đường dẫn thuộc **các filesystem provider khác nhau**, nhưng hành vi sao chép **thuộc tính** phụ thuộc vào khả năng thực tế của nguồn, đích và provider.
+`java.nio.file.Files.copy(Path, Path, CopyOption...)` is the standard API since Java 7 and is still used in Java 17+. It allows copying between paths belonging to **different filesystem providers**, yet **attribute** copying behavior depends on the actual capabilities of source, target, and providers.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 Path result = Files.copy(source, target);
 ```
 
-Ở đây `source` và `target` là các đối tượng `Path` đã được khai báo; phương thức có thể ném `IOException`.
+Here `source` and `target` are declared `Path` objects; the method can throw `IOException`.
 
-Mặc định, file thường được sao chép về **nội dung**, còn **không bắt buộc** phải sao chép thuộc tính. Để yêu cầu cố gắng sao chép thuộc tính:
+By default, a regular file is copied for **content**, while copying attributes is **not required**. To request attempting to copy attributes:
 
 ```java
 Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-**Điểm quan trọng nhất:** `COPY_ATTRIBUTES` có nghĩa là **“thử sao chép thuộc tính được hỗ trợ”**, không phải cam kết mọi metadata đều giống nguồn trên mọi ổ đĩa, hệ điều hành và filesystem provider.
+**Most important point:** `COPY_ATTRIBUTES` means **"attempt to copy supported attributes"**, not a promise that all metadata matches the source across every disk, operating system, and filesystem provider.
 
-Trong bài này, chúng ta phân biệt rõ tác dụng của `COPY_ATTRIBUTES`, `REPLACE_EXISTING`, `NOFOLLOW_LINKS`, API kiểm tra thuộc tính, giới hạn cross-filesystem, việc copy thư mục, xử lý lỗi và quy trình kiểm thử. Tất cả đều là kiến thức Java còn hiệu lực; ví dụ độc lập sử dụng JDK 17+.
+In this lesson, we distinguish the effects of `COPY_ATTRIBUTES`, `REPLACE_EXISTING`, `NOFOLLOW_LINKS`, attribute-inspection APIs, cross-filesystem limitations, directory copying, error handling, and testing workflows. All concepts are valid in modern Java; standalone examples use JDK 17+.
 
-## 2. Cú pháp `Files.copy` và ba tùy chọn thường gặp
+## 2. `Files.copy` Syntax and Three Common Options
 
 ```java
 import java.nio.file.Files;
@@ -51,18 +51,18 @@ Files.copy(
         StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-Đây là các **lời gọi minh họa**, cần đặt trong phương thức có xử lý `IOException`. Hai `Path` phải chỉ tới các vị trí mà provider có thể truy cập; đích không được tự động coi là “thư mục cha”, mà là **tên tệp/thư mục đích đầy đủ**.
+These are **illustrative calls**, which must be placed inside a method handling `IOException`. Both `Path` objects must refer to locations accessible to their providers; the target is not automatically treated as a "parent directory", but as the **full target file/directory name**.
 
-| Tùy chọn | Ý nghĩa theo API | Không bảo đảm |
+| Option | API Meaning | Not Guaranteed |
 | --- | --- | --- |
-| Không truyền option | Sao chép file; nếu target đã tồn tại thường thất bại (ngoại lệ khi nguồn/đích là cùng file) | Không bảo đảm copy metadata |
-| `StandardCopyOption.COPY_ATTRIBUTES` | Yêu cầu sao chép thuộc tính liên quan file | Không bảo đảm mọi thuộc tính/độ chính xác timestamp đều giữ |
-| `StandardCopyOption.REPLACE_EXISTING` | Cho phép thay thế target đã có, theo các điều kiện của API | Không khiến thao tác trở thành atomic |
-| `LinkOption.NOFOLLOW_LINKS` | Không theo symbolic link nguồn; khi source là link, cố copy **chính link** | Không bảo đảm provider đích hỗ trợ link/metadata của link |
+| No option passed | Copy file; if target already exists, normally fails (exception if source and target are the same file) | No guarantee of copying metadata |
+| `StandardCopyOption.COPY_ATTRIBUTES` | Request copying file-related attributes | No guarantee all attributes/timestamp precision are preserved |
+| `StandardCopyOption.REPLACE_EXISTING` | Allow replacing existing target, under API conditions | Does not make the operation atomic |
+| `LinkOption.NOFOLLOW_LINKS` | Do not follow source symbolic link; when source is a link, attempt to copy **the link itself** | No guarantee the target provider supports links/link metadata |
 
-`NOFOLLOW_LINKS` là `LinkOption`, nhưng có thể được truyền vào `Files.copy(...)` vì `LinkOption` triển khai `CopyOption`. Cần import `java.nio.file.LinkOption` khi dùng.
+`NOFOLLOW_LINKS` belongs to `LinkOption`, yet can be passed to `Files.copy(...)` because `LinkOption` implements `CopyOption`. Import `java.nio.file.LinkOption` when using it.
 
-**Ví dụ một câu lệnh đủ ý định:**
+**Example of a clear-intent statement:**
 
 ```java
 Files.copy(
@@ -72,47 +72,47 @@ Files.copy(
         StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-Câu lệnh này nói: **cho phép thay target hiện có và cố sao chép thuộc tính**. Nó *không* nói: “mọi ACL, owner, quyền POSIX, timestamp, extended attributes chắc chắn giống” hoặc “không ai nhìn thấy trạng thái nửa chừng”.
+This statement says: **allow replacing the existing target and attempt to copy attributes**. It does *not* say: "every ACL, owner, POSIX permission, timestamp, and extended attribute definitely matches" or "nobody will see a half-written state".
 
-### 2.1. Các overload của `copy` khác nhau
+### 2.1. `copy` Overloads Differ
 
-`Files` còn có:
+`Files` also provides:
 
 ```java
 Files.copy(sourcePath, outputStream);
 Files.copy(inputStream, targetPath);
 ```
 
-Đây là các overload làm việc giữa **byte stream** và file. Chúng phục vụ chuyển nội dung byte; không thể tự suy ra chúng có đầy đủ metadata của một `Path` nguồn, và các tùy chọn/khả năng cũng không giống overload `copy(Path, Path, CopyOption...)`.
+These overloads operate between **byte streams** and files. They serve to transfer byte contents; you cannot assume they carry full metadata of a source `Path`, and their options/capabilities are not identical to `copy(Path, Path, CopyOption...)`.
 
-Khi mục tiêu có cả **nội dung và thuộc tính**, cần chọn đúng overload `Path → Path` rồi kiểm tra cụ thể thuộc tính đích. Đừng áp `COPY_ATTRIBUTES` cho lời gọi chỉ có `InputStream` và giả định stream có thể cung cấp POSIX/ACL.
+When the goal includes both **content and attributes**, use the `Path → Path` overload and explicitly verify target attributes. Never apply `COPY_ATTRIBUTES` to a call that only has an `InputStream` and expect the stream to supply POSIX/ACL metadata.
 
-## 3. `COPY_ATTRIBUTES` thực sự cam kết điều gì?
+## 3. What Does `COPY_ATTRIBUTES` Actually Promise?
 
-Tài liệu chính thức của `Files.copy(Path, Path, CopyOption...)` quy định rõ:
+The official `Files.copy(Path, Path, CopyOption...)` documentation specifies:
 
-- `COPY_ATTRIBUTES` yêu cầu **attempt**: Java cố sao chép các thuộc tính file liên quan.
-- **Tập thuộc tính chính xác được sao chép phụ thuộc platform và filesystem**, không được đặc tả cố định.
-- Tối thiểu, thuộc tính **last-modified-time** được sao chép nếu **cả file store nguồn và đích đều hỗ trợ**.
-- **Độ chính xác của timestamp có thể giảm** khi chuyển giữa các file store.
-- Với **symbolic link** được copy dưới dạng chính link, `COPY_ATTRIBUTES` có thể bị bỏ qua cho metadata của link, tùy implementation.
+- `COPY_ATTRIBUTES` requests an **attempt**: Java attempts to copy relevant file attributes.
+- **The exact set of attributes copied depends on platform and filesystem**, and is not fixed by specification.
+- At minimum, the **last-modified-time** attribute is copied if **both source and target file stores support it**.
+- **Timestamp precision may decrease** when transferring between file stores.
+- For a **symbolic link** copied as the link itself, `COPY_ATTRIBUTES` may be ignored for link metadata, depending on implementation.
 
-Điều này đặc biệt quan trọng khi sao chép giữa NTFS, ext4, FAT/exFAT, filesystem mạng, ZIP filesystem hoặc custom provider. **Hai filesystem đều chứa file được** không đồng nghĩa chúng có cùng mô hình metadata.
+This is especially important when copying across NTFS, ext4, FAT/exFAT, network filesystems, ZIP filesystems, or custom providers. **Two filesystems both being able to store files** does not mean they share the same metadata model.
 
-### 3.1. Những thuộc tính thường muốn bảo toàn
+### 3.1. Attributes Often Desired to Preserve
 
-| Nhóm | Ví dụ thuộc tính | Mức có thể trông đợi |
+| Group | Example Attributes | What Can Reasonably Be Expected |
 | --- | --- | --- |
-| **Basic** | `lastModifiedTime`, `lastAccessTime`, `creationTime` | Có thuộc tính đọc được không đồng nghĩa tất cả đều được copy |
-| **POSIX** | `rwxr-x---`, group, owner | Chỉ có trên provider hỗ trợ `posix`; copy không bảo đảm từng quyền được giữ |
-| **DOS** | readonly, hidden, system, archive | Không có cùng mô hình trên mọi filesystem |
-| **ACL** | Danh sách access control entries, chủ thể/identity | Phụ thuộc provider, danh tính, quyền và chính sách truy cập |
-| **User-defined** | Extended attributes / metadata do ứng dụng lưu | Không phải tất cả filesystem đều hỗ trợ; không mặc định được copy |
-| **Liên kết** | Symbolic link, hard link, mục tiêu link | Copy file không bảo toàn mọi quan hệ link theo nghĩa giống filesystem gốc |
+| **Basic** | `lastModifiedTime`, `lastAccessTime`, `creationTime` | Being able to read an attribute does not mean all are copied |
+| **POSIX** | `rwxr-x---`, group, owner | Exists only on `posix`-supporting providers; copy does not guarantee every permission is retained |
+| **DOS** | readonly, hidden, system, archive | Not modeled identically across all filesystems |
+| **ACL** | Access control entry lists, principals/identities | Depends on provider, identities, privileges, and access policy |
+| **User-defined** | Extended attributes / application-stored metadata | Not supported by all filesystems; not copied by default |
+| **Links** | Symbolic link, hard link, link target | Copying a file does not preserve all link relationships in the original filesystem's sense |
 
-**Tối thiểu last-modified-time** là một yêu cầu có điều kiện theo đặc tả. Không có câu nào trong API nói `COPY_ATTRIBUTES` nhất định sao chép **mọi** POSIX/ACL/DOS attribute.
+**At minimum `last-modified-time`** is a conditional specification requirement. Nothing in the API states `COPY_ATTRIBUTES` will definitely copy **all** POSIX/ACL/DOS attributes.
 
-### 3.2. Ví dụ yêu cầu copy timestamp
+### 3.2. Example Requesting Timestamp Copying
 
 ```java
 import java.nio.file.Files;
@@ -131,9 +131,9 @@ Files.copy(
         StandardCopyOption.COPY_ATTRIBUTES);
 ```
 
-Đoạn này là **minh họa trong phương thức** có xử lý `IOException`. Việc đặt timestamp bằng `Files.setLastModifiedTime` cũng phụ thuộc quyền/file store. Ví dụ dùng một mốc cố định để dễ kiểm thử thay vì lấy thời gian hiện tại.
+This is an **illustrative snippet inside a method** handling `IOException`. Setting timestamps via `Files.setLastModifiedTime` also depends on permissions/file store. The example uses a fixed timestamp for easy testing instead of the current clock time.
 
-Để xem kết quả:
+To inspect the result:
 
 ```java
 FileTime sourceTime = Files.getLastModifiedTime(source);
@@ -143,17 +143,17 @@ System.out.println(sourceTime);
 System.out.println(targetTime);
 ```
 
-**Đừng viết một unit test khẳng định độ phân giải microsecond/nanosecond phải khớp tuyệt đối giữa mọi filesystem**. Với một số provider, timestamp được làm tròn/cắt về độ phân giải thấp hơn. Điều cần kiểm chứng là **mức độ bảo toàn theo hợp đồng thực sự của đích**, và có chính sách rõ khi hệ thống yêu cầu độ chính xác cao hơn khả năng lưu trữ.
+**Do not write a unit test asserting exact microsecond/nanosecond precision across all filesystems.** On some providers, timestamps are rounded/truncated to lower resolution. What should be verified is **preservation within the target's actual contract**, plus a clear policy when the system requires higher precision than storage supports.
 
-### 3.3. Có phải cứ copy xong là mọi thuộc tính của nguồn giữ nguyên?
+### 3.3. Does Copying Preserve All Source Attributes?
 
-Không. `Files.copy` có thể tạo một file mới với quyền/owner do thư mục đích, default ACL, umask hoặc provider quyết định, rồi thử áp một số thuộc tính nguồn. Nếu chính sách bảo mật đòi hỏi một ACL nhất định, ứng dụng phải **thiết lập và kiểm chứng ACL/quyền đích riêng**, thay vì xem `COPY_ATTRIBUTES` là kiểm toán bảo mật đầy đủ.
+No. `Files.copy` may create a new file with permissions/owner determined by the target directory, default ACL, umask, or provider, and then attempt to apply selected source attributes. If security policy requires a specific ACL, the application must **set and verify target ACLs/permissions explicitly**, rather than treating `COPY_ATTRIBUTES` as a complete security audit.
 
-Việc cố giữ lại quyền nguồn cũng có thể **không phù hợp** với chính sách đích (ví dụ một file private từ máy A cần được bảo vệ theo policy trên máy B). Điều đúng không phải lúc nào cũng là “copy càng nhiều metadata càng tốt”; phải xuất phát từ yêu cầu quyền, audit và format dữ liệu.
+Attempting to preserve source permissions may even be **inappropriate** for target policies (e.g., a private file from machine A needing protection under machine B's policies). The right choice is not always "copy as much metadata as possible"; start from permission, audit, and data-format requirements.
 
-## 4. Tìm hiểu thuộc tính bằng `BasicFileAttributes` và `FileTime`
+## 4. Inspecting Attributes with `BasicFileAttributes` and `FileTime`
 
-### 4.1. Đọc nhóm basic
+### 4.1. Reading Basic Attributes
 
 ```java
 import java.nio.file.Files;
@@ -170,28 +170,28 @@ System.out.println(info.lastAccessTime());
 System.out.println(info.creationTime());
 ```
 
-Đây là **đoạn minh họa** trong phương thức có xử lý `IOException`, với `path` đã được khai báo.
+This is an **illustrative snippet** inside a method handling `IOException`, with `path` declared.
 
-`BasicFileAttributes` mô tả các thông tin cơ bản mà provider cung cấp. Một số filesystem không hỗ trợ đầy đủ ý nghĩa của từng trường. Đặc biệt **creation time** có thể không có timestamp riêng đáng tin cậy; một số implementation cung cấp giá trị thay thế theo contract của attribute view. Vì vậy, code không được mặc định tất cả file stores có timestamp creation-time chính xác như nhau.
+`BasicFileAttributes` describes basic metadata supplied by the provider. Some filesystems do not fully support every field's semantics. Specifically, **creation time** may lack a reliable distinct timestamp; some implementations supply a substitute value per the attribute view contract. Code must therefore not assume all file stores have identical creation-time timestamp accuracy.
 
-### 4.2. File size không phải toàn bộ câu chuyện
+### 4.2. File Size Is Not the Whole Story
 
-`BasicFileAttributes.size()`/`Files.size(path)` thường diễn tả kích thước **logic** bằng byte. Nó không bảo đảm dung lượng cấp phát vật lý giống nhau khi copy sparse file, file nén, filesystem có deduplication hay metadata riêng.
+`BasicFileAttributes.size()`/`Files.size(path)` typically expresses the **logical** size in bytes. It does not guarantee identical physical disk allocation when copying sparse files, compressed files, deduplicating filesystems, or custom metadata.
 
-Với yêu cầu copy **nội dung**, so sánh byte hoặc checksum theo dữ liệu đã mở/đọc. Với yêu cầu bảo toàn sparse allocation hoặc cấu trúc lưu trữ đặc thù, `Files.copy` không hứa làm được trên mọi provider.
+For **content** copying requirements, compare bytes or checksums from opened/read data. For preserving sparse allocation or specialized storage layouts, `Files.copy` does not promise to do so across every provider.
 
-### 4.3. Xác nhận source và target bằng thông tin đáng tin
+### 4.3. Verifying Source and Target with Reliable Information
 
-Sau copy, kiểm tra:
+After copying, check:
 
 ```java
 boolean sameLogicalSize =
         Files.size(source) == Files.size(target);
 ```
 
-Điều này hữu ích nhưng **chưa chứng minh hai tệp có cùng byte**. Hai tệp khác nội dung hoàn toàn có thể cùng độ dài.
+This is helpful, yet **does not prove the two files have the same bytes**. Two files with completely different contents can have the exact same length.
 
-Với file nhỏ:
+For small files:
 
 ```java
 boolean equalBytes = java.util.Arrays.equals(
@@ -199,23 +199,23 @@ boolean equalBytes = java.util.Arrays.equals(
         Files.readAllBytes(target));
 ```
 
-Với file lớn, nên so sánh/đọc luồng theo khối hoặc dùng `MessageDigest` để kiểm tra SHA-256 của nội dung theo chính sách. **Checksum** xác nhận nội dung theo giả định và mô hình tin cậy của ứng dụng, nhưng **không xác nhận** ACL, owner hoặc mọi timestamp.
+For large files, compare/stream in chunks or use `MessageDigest` to check SHA-256 of the content per policy. **Checksums** verify content under the application's trust assumptions, yet **do not verify** ACLs, owner, or all timestamps.
 
-Java 12+ có `Files.mismatch(path1, path2)` để tìm byte đầu tiên khác nhau mà không cần tự đọc cả file vào RAM; giá trị `-1L` nghĩa là không phát hiện byte khác trong hai file được so sánh. Ví dụ này vẫn nằm trong phạm vi Java 17+.
+Java 12+ offers `Files.mismatch(path1, path2)` to locate the first differing byte without loading both files into RAM; a value of `-1L` means no differing byte was detected between the two compared files. This remains within Java 17+ scope.
 
-## 5. Quyền và thuộc tính đặc thù: POSIX, DOS, ACL và metadata người dùng
+## 5. Specific Permissions and Attributes: POSIX, DOS, ACL, and User Metadata
 
-### 5.1. API attribute view không phải lúc nào cũng sẵn có
+### 5.1. Attribute View APIs Are Not Always Available
 
-JDK có các giao diện:
+The JDK includes these interfaces:
 
-- `BasicFileAttributeView` và `BasicFileAttributes`: thuộc tính cơ bản.
-- `PosixFileAttributeView`: quyền kiểu POSIX, owner/group.
-- `DosFileAttributeView`: những cờ metadata kiểu DOS.
-- `AclFileAttributeView`: danh sách ACL trên provider hỗ trợ.
-- `UserDefinedFileAttributeView`: thuộc tính mở rộng do người dùng/ứng dụng định nghĩa.
+- `BasicFileAttributeView` and `BasicFileAttributes`: basic attributes.
+- `PosixFileAttributeView`: POSIX-style permissions, owner/group.
+- `DosFileAttributeView`: DOS-style metadata flags.
+- `AclFileAttributeView`: ACL entry lists on supporting providers.
+- `UserDefinedFileAttributeView`: user/application-defined extended attributes.
 
-`Files.getFileAttributeView(path, PosixFileAttributeView.class)` có thể trả `null` nếu provider **không hỗ trợ** loại view ấy. Đừng lấy kết quả thành công trên Linux rồi giả định một ZIP filesystem hoặc Windows cũng có `posix` theo cùng semantics.
+`Files.getFileAttributeView(path, PosixFileAttributeView.class)` can return `null` if the provider **does not support** that view. Do not take success on Linux and assume a ZIP filesystem or Windows exposes `posix` with the same semantics.
 
 ```java
 import java.nio.file.Files;
@@ -227,16 +227,16 @@ PosixFileAttributeView view =
                 path, PosixFileAttributeView.class);
 
 if (view != null) {
-    // Có thể đọc các thuộc tính POSIX theo quyền hiện tại.
+    // Can read POSIX attributes per current permissions.
     System.out.println(view.readAttributes().permissions());
 } else {
     System.out.println("POSIX view is not supported");
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có xử lý `IOException`. Có **view** không đồng nghĩa caller có quyền **ghi mọi thuộc tính**; việc đặt owner, group hoặc ACL có thể bị OS từ chối.
+This is an illustrative snippet inside a method handling `IOException`. Having a **view** does not mean the caller has permission to **write all attributes**; setting owner, group, or ACLs can be rejected by the OS.
 
-### 5.2. Kiểm tra khả năng của file store
+### 5.2. Checking FileStore Capabilities
 
 ```java
 import java.nio.file.FileStore;
@@ -251,45 +251,45 @@ System.out.println("posix=" + posix);
 System.out.println("dos=" + dos);
 ```
 
-**Đầu ra khác nhau giữa các môi trường** nên bài không tuyên bố `posix=true` hoặc `dos=false` cho mọi JDK. Mỗi file store/provider có thể hỗ trợ những tập thuộc tính khác nhau.
+**Output varies across environments**, so this lesson does not claim `posix=true` or `dos=false` for every JDK. Each file store/provider may support different attribute sets.
 
-Cũng nên phân biệt **attribute view được công bố hỗ trợ** với việc thao tác **đọc/ghi thuộc tính cụ thể** được cấp quyền thành công. Cần catch `IOException`, `SecurityException` hoặc exception phù hợp theo API khi thực sự dùng.
+Also distinguish **an advertised supported attribute view** from **reading/writing a specific attribute succeeding with permissions**. Catch `IOException`, `SecurityException`, or appropriate API exceptions when actually using them.
 
-### 5.3. Nếu cần copy một thuộc tính cụ thể
+### 5.3. When a Specific Attribute Must Be Copied
 
-Nếu yêu cầu nghiệp vụ nêu rõ: “tệp mới phải có chính xác lastModifiedTime” hoặc “file chỉ owner được đọc”, đừng dừng ở `COPY_ATTRIBUTES` rồi tự tin rằng đã xong.
+If business requirements specify: "the new file must have the exact `lastModifiedTime`" or "the file must be readable only by owner", do not stop at `COPY_ATTRIBUTES` assuming it is done.
 
-Có thể:
+You can:
 
-1. Đọc thuộc tính nguồn bằng view phù hợp.
-2. Tạo/copy target.
-3. Kiểm tra provider đích có hỗ trợ view cần thiết.
-4. Thử thiết lập thuộc tính đích qua `Files.setLastModifiedTime` hoặc attribute view thích hợp.
-5. Đọc lại và so sánh trong **độ chính xác chấp nhận được**.
-6. Nếu không thể đáp ứng, xử lý theo contract: **báo lỗi, từ chối publish, hoặc chuyển sang định dạng metadata riêng**.
+1. Read the source attribute via the appropriate view.
+2. Create/copy the target.
+3. Check whether the target provider supports the required view.
+4. Attempt to set the target attribute via `Files.setLastModifiedTime` or the appropriate attribute view.
+5. Read back and compare within **acceptable precision**.
+6. If unsupported, handle per contract: **fail, refuse to publish, or store metadata in a separate format**.
 
-Không nên cố sao chép **owner/ACL của máy nguồn** sang máy đích khi danh tính người dùng không tương ứng; copy một giá trị metadata kỹ thuật chưa chắc có ý nghĩa về bảo mật.
+Do not blindly copy **source-machine owner/ACL** to a destination machine where user identities do not match; copying a technical metadata value does not necessarily make sense for security.
 
-## 6. Sao chép giữa hai filesystem providers
+## 6. Copying Between Two Filesystem Providers
 
-### 6.1. `Files.copy` cho phép source và target thuộc provider khác nhau
+### 6.1. `Files.copy` Allows Source and Target on Different Providers
 
-Khác với suy nghĩ “cứ phải cùng một ổ đĩa”, overload `Files.copy(Path, Path, ...)` có thể nhận `Path` của **các filesystem providers khác nhau**. API chính thức nêu rõ `target` có thể liên kết với provider khác `source`.
+Contrary to the assumption "must be on the same drive", `Files.copy(Path, Path, ...)` accepts `Path` instances from **different filesystem providers**. The official API explicitly states `target` may be associated with a different provider from `source`.
 
-Ví dụ dùng các khái niệm:
+Conceptual example:
 
 ```text
-source: Path trong filesystem mặc định (file trên disk)
-target: Path trong ZIP filesystem do JDK cung cấp
+source: Path on default filesystem (file on disk)
+target: Path inside ZIP filesystem provided by JDK
 
 Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES)
 ```
 
-Khi source/target khác provider, nội dung có thể được chuyển qua đường triển khai do hai provider hỗ trợ, còn metadata cần được **chuyển nghĩa** theo khả năng của bên đích. Không có cơ chế tổng quát nào khiến POSIX owner, ACL Windows và metadata ZIP trở thành tương đương hoàn toàn.
+When source/target use different providers, content transfers through the implementation path supported by both providers, while metadata must be **translated** according to the destination's capabilities. There is no universal mechanism making POSIX owners, Windows ACLs, and ZIP metadata completely equivalent.
 
-### 6.2. Ví dụ ZIP filesystem (Java 17+)
+### 6.2. ZIP Filesystem Example (Java 17+)
 
-`jdk.zipfs` là provider dùng để làm việc với nội dung ZIP như một filesystem. Với JDK đầy đủ có module đó, ta có thể mở một ZIP archive mới:
+`jdk.zipfs` is the provider for working with ZIP contents as a filesystem. On a full JDK containing that module, we can open a new ZIP archive:
 
 ```java
 Path zipFile = workspace.resolve("archive.zip");
@@ -305,26 +305,26 @@ try (FileSystem zip = FileSystems.newFileSystem(
 }
 ```
 
-Đây là **đoạn minh họa trong phương thức**, có import `java.nio.file.FileSystem`, `java.nio.file.FileSystems`, `java.util.Map`, `Path`, `Files` và `StandardCopyOption`; `workspace` và `source` đã được tạo.
+This is an **illustrative snippet inside a method**, with imports for `java.nio.file.FileSystem`, `java.nio.file.FileSystems`, `java.util.Map`, `Path`, `Files`, and `StandardCopyOption`; `workspace` and `source` are already created.
 
-Tệp ZIP đích phải **chưa tồn tại** hoặc có trạng thái phù hợp với API tạo filesystem ở môi trường đó. Trong ví dụ hoàn chỉnh ở mục 11, `zipFile` là **đường dẫn chưa được tạo** bên trong một thư mục tạm riêng.
+The target ZIP file must **not exist yet** or must match the filesystem creation API state in that environment. In the complete example in Section 11, `zipFile` is a **not-yet-created path** inside a dedicated temporary directory.
 
-**Cần lưu ý:**
+**Notes:**
 
-- Nếu runtime image đã cắt bỏ module `jdk.zipfs`, ví dụ mở ZIP filesystem có thể không chạy; đó là thiếu provider, không có nghĩa `Files.copy` không hỗ trợ cross-provider.
-- Dù `copy` thành công, không suy ra tất cả metadata/permission được bảo toàn khi chuyển từ default filesystem sang ZIP.
-- Khi kết thúc `try-with-resources`, `FileSystem.close()` đóng ZIP filesystem; phải quản lý vòng đời và xử lý lỗi đóng.
-- Không giả định ZIP provider có cùng `PosixFileAttributeView`, ACL hay cách lưu timestamp với filesystem gốc.
+- If a custom runtime image strips out `jdk.zipfs`, opening the ZIP filesystem may fail; that is a missing provider, not a sign `Files.copy` lacks cross-provider support.
+- Even when `copy` succeeds, do not infer all metadata/permissions are preserved when transferring from the default filesystem to ZIP.
+- When `try-with-resources` exits, `FileSystem.close()` closes the ZIP filesystem; manage its lifecycle and handle close errors.
+- Do not assume the ZIP provider shares the same `PosixFileAttributeView`, ACLs, or timestamp storage as the origin filesystem.
 
-### 6.3. Không dùng kết quả kiểm thử một provider để khẳng định mọi provider
+### 6.3. Do Not Generalize One Provider's Test Results to All Providers
 
-Tài liệu API cho phép các hành vi khác nhau: một provider có thể chỉ copy được một subset thuộc tính, provider khác có thể không hỗ trợ một copy option cụ thể hoặc từ chối vì quyền truy cập.
+The API specification permits different behaviors: one provider may copy only a subset of attributes, while another may reject a specific copy option or fail on access permissions.
 
-Nếu một ứng dụng hỗ trợ lưu sang SFTP mount, cloud file gateway, network share hoặc ZIP, cần có **integration test riêng cho những provider thực tế**. Một unit test trên filesystem mặc định không kiểm tra được mọi giới hạn đó.
+If an application supports saving to SFTP mounts, cloud file gateways, network shares, or ZIPs, write **dedicated integration tests for those actual providers**. Unit tests on the default filesystem cannot verify all those boundaries.
 
-## 7. Sao chép thư mục: `Files.copy` chỉ tạo thư mục đích rỗng
+## 7. Copying Directories: `Files.copy` Creates Only an Empty Target Directory
 
-Một nhầm lẫn phổ biến:
+A common misconception:
 
 ```java
 Path sourceDir = Path.of("project");
@@ -333,11 +333,11 @@ Path targetDir = Path.of("backup");
 Files.copy(sourceDir, targetDir);
 ```
 
-Nếu source là một **directory**, theo đặc tả `Files.copy(Path, Path, ...)`, thao tác **tạo một thư mục rỗng** ở target; **không copy các entry con**. Không có tùy chọn `COPY_ATTRIBUTES` nào tự biến lời gọi trên thành sao chép cả cây.
+When source is a **directory**, per the `Files.copy(Path, Path, ...)` specification, the operation **creates an empty directory** at target; **child entries are not copied**. No `COPY_ATTRIBUTES` option turns that single call into a whole-tree copy.
 
-### 7.1. Muốn copy đệ quy phải duyệt cây
+### 7.1. Recursive Copying Requires Walking the Tree
 
-Dùng `Files.walkFileTree` với `SimpleFileVisitor<Path>`:
+Use `Files.walkFileTree` with `SimpleFileVisitor<Path>`:
 
 ```java
 static void copyTree(Path sourceRoot, Path targetRoot)
@@ -372,23 +372,23 @@ static void copyTree(Path sourceRoot, Path targetRoot)
 }
 ```
 
-Đây là **phương thức minh họa** dùng với nguồn tin cậy, target không tồn tại, cùng các import `Path`, `Files`, `SimpleFileVisitor`, `FileVisitResult`, `BasicFileAttributes`, `StandardCopyOption`, `IOException`. Một ứng dụng sản xuất cần xử lý thêm symbolic link, target đã tồn tại, lỗi, quyền bảo mật, đích nằm bên trong nguồn, quota và xác minh cấu trúc.
+This is an **illustrative method** intended for trusted sources and non-existent targets, requiring imports for `Path`, `Files`, `SimpleFileVisitor`, `FileVisitResult`, `BasicFileAttributes`, `StandardCopyOption`, and `IOException`. A production application also needs handling for symbolic links, pre-existing targets, errors, security permissions, target inside source, quotas, and structural verification.
 
-**Điểm quan trọng:** Khi tạo thư mục đích bằng `Files.createDirectories`, các thuộc tính riêng của thư mục nguồn **không tự động được giữ**. Nếu cần giữ timestamp của directory, thường phải đặt thuộc tính **sau khi** đã copy nội dung con; việc tạo các entry mới có thể làm thay đổi timestamp của thư mục cha.
+**Important point:** When creating target directories via `Files.createDirectories`, attributes of the source directories **are not automatically preserved**. To preserve directory timestamps, attributes typically must be applied **after** child contents are copied; creating new entries can update the parent directory's timestamp.
 
-### 7.2. Đừng chuyển sourceRoot thành targetRoot nằm trong chính cây nguồn
+### 7.2. Never Place `targetRoot` Inside `sourceRoot`
 
-Nếu copy cây từ `project/` sang `project/backup/` mà không có bảo vệ, traversal có thể gặp lại cây đích đang được tạo, gây lặp hoặc copy tràn dung lượng. Cần đảm bảo target **không là hậu duệ** của source theo mô hình đường dẫn đang dùng, và lưu ý symlink/race.
+If copying a tree from `project/` to `project/backup/` without guards, traversal can encounter the newly created target tree itself, causing recursion loops or filling disk space. Ensure target **is not a descendant** of source under the path model in use, and watch out for symlinks/races.
 
-Đây là bài toán **cây thư mục** chứ không chỉ việc dùng `COPY_ATTRIBUTES`; phải thiết kế rõ trước khi gọi `walkFileTree`.
+This is a **directory tree** design problem, not just a matter of `COPY_ATTRIBUTES`; design it clearly before invoking `walkFileTree`.
 
-## 8. Symbolic links: sao chép đích liên kết hay chính liên kết?
+## 8. Symbolic Links: Copying Link Target vs. the Link Itself
 
-### 8.1. Mặc định `Files.copy` theo link nguồn
+### 8.1. By Default `Files.copy` Follows Source Links
 
-Với source là symbolic link và provider hỗ trợ, `Files.copy` **mặc định theo link** và sao chép **file mà link trỏ tới**. Target thường là bản sao nội dung file đích của link, **không tự là một symbolic link**.
+When source is a symbolic link and the provider supports it, `Files.copy` **follows the link by default** and copies **the file the link points to**. The target is normally a content copy of the link's target file, **not a symbolic link itself**.
 
-Nếu mục tiêu là copy **chính symlink**, truyền:
+If the goal is to copy **the symlink itself**, pass:
 
 ```java
 Files.copy(
@@ -397,31 +397,31 @@ Files.copy(
         LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là đoạn minh họa trên filesystem hỗ trợ symlink. Trong trường hợp `NOFOLLOW_LINKS`, source link được copy như một link nếu provider hỗ trợ; nếu kết hợp `COPY_ATTRIBUTES`, việc copy metadata của link **có thể bị bỏ qua** tùy implementation.
+This is an illustrative snippet on a symlink-supporting filesystem. With `NOFOLLOW_LINKS`, the source link is copied as a link if supported by the provider; if combined with `COPY_ATTRIBUTES`, copying link metadata **may be ignored** depending on implementation.
 
-### 8.2. Target có thể không còn trỏ đến cùng nơi
+### 8.2. Target May No Longer Point to the Same Place
 
-Một symlink có thể lưu target **tương đối**. Nếu copy chính link sang vị trí khác, chuỗi target của link giữ nguyên nhưng **được diễn giải tương đối với vị trí mới**, có thể trở thành broken link hoặc trỏ đến nơi khác.
+A symbolic link can store a **relative** target. If the link itself is copied elsewhere, its target string stays the same yet **is resolved relative to the new location**, potentially becoming a broken link or pointing somewhere else.
 
-Do đó, “copy được symlink” **không đồng nghĩa** bảo toàn cấu trúc tham chiếu theo nghĩa vật lý. Khi di chuyển cả cây filesystem, cần thiết kế rõ có giữ link, theo link hay bỏ qua link.
+Therefore, "successfully copying a symlink" **does not mean** preserving physical reference semantics. When moving entire filesystem trees, explicitly decide whether to preserve links, follow links, or skip links.
 
-### 8.3. `REPLACE_EXISTING` gặp symlink đích
+### 8.3. `REPLACE_EXISTING` Encountering a Target Symlink
 
-Nếu target đã là symbolic link, `REPLACE_EXISTING` thay **bản thân entry link** theo đặc tả, không mặc định ghi đè file vật lý mà link trỏ tới. Điều này khác với suy nghĩ rằng “ghi vào path link tức là sửa file đích của link”.
+If target is already a symbolic link, `REPLACE_EXISTING` replaces **the link entry itself** per specification, rather than overwriting the physical file the link points to. This differs from assuming "writing to a link path modifies the link's target file".
 
-Với đường dẫn từ nguồn không tin cậy, cần đánh giá symlink traversal và race condition, không xem `NOFOLLOW_LINKS` như một giải pháp sandbox tổng quát cho toàn bộ pipeline I/O.
+For paths from untrusted sources, assess symlink traversal and race conditions rather than treating `NOFOLLOW_LINKS` as a universal sandbox for the entire I/O pipeline.
 
-## 9. `REPLACE_EXISTING` không có nghĩa sao chép nguyên tử
+## 9. `REPLACE_EXISTING` Does Not Mean Atomic Copy
 
-### 9.1. Mặc định target đã tồn tại có thể làm copy thất bại
+### 9.1. By Default, an Existing Target Fails the Copy
 
 ```java
 Path result = Files.copy(source, target);
 ```
 
-Nếu target đã tồn tại, theo mặc định `Files.copy` thất bại (ngoại lệ khi source/target được xác định là **cùng file**, khi đó copy có thể hoàn tất mà không làm gì). Trên filesystem thông thường, bạn có thể gặp `FileAlreadyExistsException`, nhưng API mô tả loại exception cụ thể đó là **optional specific exception**; hãy xử lý `IOException` theo contract tổng quát.
+If target already exists, `Files.copy` fails by default (except when source and target are determined to be **the same file**, in which case copying can complete as a no-op). On standard filesystems you may see `FileAlreadyExistsException`, though the API designates that specific class as an **optional specific exception**; handle general `IOException` per contract.
 
-### 9.2. Có `REPLACE_EXISTING`, target cũ có thể bị thay
+### 9.2. With `REPLACE_EXISTING`, the Old Target May Be Replaced
 
 ```java
 Files.copy(
@@ -430,33 +430,33 @@ Files.copy(
         StandardCopyOption.REPLACE_EXISTING);
 ```
 
-Nếu target là một **non-empty directory**, provider thường không thể thay bằng file nên có thể ném `DirectoryNotEmptyException` hoặc `IOException` khác. Không dùng `REPLACE_EXISTING` mà không kiểm soát overwrite khi target có dữ liệu quan trọng.
+If target is a **non-empty directory**, the provider generally cannot replace it with a file and may throw `DirectoryNotEmptyException` or another `IOException`. Do not use `REPLACE_EXISTING` without overwrite controls when target holds important data.
 
-Về bảo mật, việc chọn target phải dựa trên những đường dẫn đã được phép ghi; `REPLACE_EXISTING` có khả năng xóa/thay entry ở đích theo điều kiện provider.
+For security, target selection must use authorized paths; `REPLACE_EXISTING` can delete/replace entries at the destination per provider rules.
 
-### 9.3. File copy không phải atomic
+### 9.3. File Copy Is Not Atomic
 
-Java API nói rõ:
+The Java API states clearly:
 
-- `Files.copy(Path,Path,...)` **không phải một thao tác nguyên tử**.
-- Nếu copy ném `IOException`, target **có thể đã được tạo nhưng chưa đầy đủ**, hoặc một số metadata chưa được copy.
-- Với `REPLACE_EXISTING`, kiểm tra tồn tại và tạo target thay thế **có thể không atomic** so với tác vụ filesystem khác.
-- Không có cam kết rằng các bên đọc file luôn chỉ thấy “toàn bộ nội dung cũ” hoặc “toàn bộ nội dung mới” trong quá trình copy.
+- `Files.copy(Path,Path,...)` is **not an atomic operation**.
+- If copy throws `IOException`, target **may already have been created incompletely**, or some metadata may remain uncopied.
+- With `REPLACE_EXISTING`, checking existence and creating the replacement target **may not be atomic** with respect to other filesystem operations.
+- There is no promise that readers only ever observe "all old content" or "all new content" while copying is in progress.
 
-**Hệ quả vận hành:** nếu copy file cấu hình quan trọng hoặc file dùng bởi tiến trình khác, cần một quy trình publish/replace nhất quán, không chỉ thêm `COPY_ATTRIBUTES` và `REPLACE_EXISTING`.
+**Operational consequence:** when copying critical config files or files read by other processes, use a consistent publish/replace workflow rather than simply adding `COPY_ATTRIBUTES` and `REPLACE_EXISTING`.
 
-## 10. Thiết kế copy an toàn hơn: staging, xác minh và publish
+## 10. Safer Copy Design: Staging, Verification, and Publishing
 
-Khi người dùng không được phép thấy file đích viết dở, cân nhắc:
+When users must never see a partially written target file, consider:
 
-1. Tạo **file tạm trong cùng thư mục / cùng filesystem** với target, bằng `Files.createTempFile(...)`.
-2. Copy dữ liệu nguồn vào staging, với những tùy chọn metadata phù hợp.
-3. Kiểm tra nội dung/thuộc tính cần thiết. Nếu source có thể thay đổi đồng thời, phải có chiến lược snapshot hoặc khóa logic thích hợp.
-4. Di chuyển staging thành target bằng `Files.move(..., StandardCopyOption.ATOMIC_MOVE)` **nếu provider hỗ trợ**.
-5. Nếu provider không hỗ trợ atomic move, chọn chính sách fallback **có ghi rõ là không atomic**, hoặc trả lỗi nếu atomicity là bắt buộc.
-6. Khi copy/move thất bại, dọn staging mà tác vụ sở hữu, không bỏ qua lỗi cleanup.
+1. Create a **temp file in the same directory / same filesystem** as target via `Files.createTempFile(...)`.
+2. Copy source data into staging with appropriate metadata options.
+3. Verify required content/attributes. If source can mutate concurrently, use a snapshot strategy or appropriate logical locking.
+4. Move staging to target via `Files.move(..., StandardCopyOption.ATOMIC_MOVE)` **if supported by the provider**.
+5. If the provider does not support atomic move, pick a fallback policy **explicitly marked non-atomic**, or fail if atomicity is mandatory.
+6. When copy/move fails, clean up the task-owned staging file without ignoring cleanup errors.
 
-### 10.1. Mẫu ý tưởng
+### 10.1. Conceptual Pattern
 
 ```java
 Path parent = target.toAbsolutePath().getParent();
@@ -470,7 +470,7 @@ try {
             StandardCopyOption.REPLACE_EXISTING,
             StandardCopyOption.COPY_ATTRIBUTES);
 
-    // Xác minh nội dung/thuộc tính theo contract tại đây.
+    // Verify content/attributes per contract here.
 
     Files.move(
             staging,
@@ -481,39 +481,39 @@ try {
 }
 ```
 
-Đây là **mã minh họa, không phải một tiện ích sản xuất hoàn chỉnh**. Điều kiện đầu vào: `target` thuộc một thư mục có thật, có quyền tạo staging; `source` và `target` đã được kiểm tra, cả exception và cleanup cần được quản lý đúng.
+This is **illustrative code, not a complete production utility**. Preconditions: `target` belongs to a real directory with permission to create staging; `source` and `target` are validated, and both exceptions and cleanup must be properly managed.
 
-Một số điểm phải hiểu rõ:
+Key points to understand:
 
-- Tệp staging vừa được tạo **đã tồn tại**, vì vậy ví dụ dùng `REPLACE_EXISTING` khi copy source vào staging. Nếu chỉ tạo trước rồi gọi `copy(source,staging)` không option, copy có thể bị từ chối vì target đã có.
-- `ATOMIC_MOVE` có thể ném `AtomicMoveNotSupportedException`, ví dụ khác file store hoặc provider. Tính nguyên tử và việc target đã tồn tại được xử lý thế nào phụ thuộc implementation theo đặc tả.
-- Khi truyền `ATOMIC_MOVE`, các tùy chọn move khác **bị bỏ qua** theo API Java; không mặc định rằng thêm `REPLACE_EXISTING` cùng `ATOMIC_MOVE` sẽ cho một quy tắc ghi đè chung trên mọi provider.
-- Nếu `ATOMIC_MOVE` thất bại, đoạn minh họa truyền lỗi, không âm thầm fallback sang một move không atomic.
-- `finally` có thể gặp lỗi xóa staging, nên trong ứng dụng thực cần dùng chiến lược quản lý exception/suppressed khi cả việc publish và cleanup đều lỗi.
-- `Files.move` không phải bản sao của `Files.copy`: di chuyển nội dung cùng metadata có một hợp đồng khác, và move qua provider khác có giới hạn riêng.
+- The newly created `staging` file **already exists**, which is why the example uses `REPLACE_EXISTING` when copying source into staging. Creating it first and calling `copy(source,staging)` without options would fail because target already exists.
+- `ATOMIC_MOVE` can throw `AtomicMoveNotSupportedException`, e.g., across file stores or providers. Atomicity and how an already-existing target is handled depend on implementation per spec.
+- When `ATOMIC_MOVE` is passed, other move options **are ignored** per the Java API; do not assume adding `REPLACE_EXISTING` alongside `ATOMIC_MOVE` establishes a universal overwrite rule on all providers.
+- If `ATOMIC_MOVE` fails, the illustrative snippet propagates the error rather than silently falling back to a non-atomic move.
+- `finally` may encounter an error deleting staging, so real applications need exception/suppressed management if both publishing and cleanup fail.
+- `Files.move` is not identical to `Files.copy`: moving content and metadata has its own contract, and cross-provider moves have distinct limitations.
 
-### 10.2. Không thể biến cross-provider copy thành atomic chỉ bằng option
+### 10.2. Cross-Provider Copies Cannot Be Made Atomic by an Option Alone
 
-`ATOMIC_MOVE` là tùy chọn của `Files.move`, **không phải `Files.copy`**. Không tồn tại tùy chọn chung `ATOMIC_COPY` cho `Files.copy(Path,Path,...)` trong API chuẩn Java.
+`ATOMIC_MOVE` is an option for `Files.move`, **not `Files.copy`**. There is no universal `ATOMIC_COPY` option for `Files.copy(Path,Path,...)` in the standard Java API.
 
-Việc copy từ filesystem A sang B có thể yêu cầu stream dữ liệu thực giữa hai nơi lưu trữ. Trong thời gian đó, không thể mặc định rằng người đọc trên B không thấy file đích dở dang.
+Copying from filesystem A to B may require streaming actual data between two storage locations. During that time, readers on B cannot be assumed immune from seeing an incomplete target file.
 
-Staging **ngay ở filesystem đích**, kiểm tra rồi mới publish giúp giảm cửa sổ file chưa hoàn chỉnh mà người đọc bình thường nhìn thấy. Nhưng chiến lược này chỉ cung cấp atomicity nếu **bước publish được provider hỗ trợ atomic theo hợp đồng** và các điều kiện cụ thể được đáp ứng.
+Staging **directly on the target filesystem**, verifying, and then publishing narrows the incomplete-file window seen by normal readers. However, that strategy provides atomicity only if **the publish step is supported atomically by the provider per contract** and specific conditions are met.
 
-## 11. Chương trình Java 17+ đầy đủ: hai providers và các giới hạn thật
+## 11. Complete Java 17+ Program: Two Providers and Real Limits
 
-Ví dụ này tạo một **thư mục tạm riêng**, sao chép trong filesystem mặc định, rồi tạo một filesystem ZIP bằng `FileSystems.newFileSystem` để copy sang provider khác. Nó chỉ dùng các đường dẫn **tự tạo**; sau khi ZIP filesystem được đóng, toàn bộ workspace tạm được xóa.
+This example creates a **dedicated temporary directory**, copies on the default filesystem, and then creates a ZIP filesystem via `FileSystems.newFileSystem` to copy to a different provider. It uses strictly **self-created** paths; after the ZIP filesystem closes, the entire temporary workspace is deleted.
 
-Những điều được kiểm tra bằng chương trình:
+Behaviors verified by the program:
 
-1. Bản copy cùng filesystem có nội dung bằng nhau và giữ lastModifiedTime trong **môi trường chạy thử**.
-2. Copy không option tới target đã có bị từ chối; có `REPLACE_EXISTING` thì cho phép thay.
-3. Nguồn và đích trong ZIP có **provider khác nhau**, nhưng nội dung file vẫn được copy.
-4. Tệp ZIP có thể đọc được `BasicFileAttributes`; chương trình **không khẳng định mọi POSIX/ACL attribute đều tồn tại** trên ZIP.
-5. Gọi `Files.copy(sourceDirectory, targetDirectory)` tạo thư mục đích rỗng, **không copy file con**.
-6. Mọi kiểm tra logic quan trọng kết thúc bằng `checks=PASS`.
+1. Same-filesystem copy has equal content and preserves `lastModifiedTime` in the **test environment**.
+2. Copying without options to an existing target is rejected; with `REPLACE_EXISTING`, replacement succeeds.
+3. Source and ZIP target belong to **different providers**, yet file contents still copy.
+4. `BasicFileAttributes` can be read on the ZIP file; the program **does not claim all POSIX/ACL attributes exist** in ZIP.
+5. Calling `Files.copy(sourceDirectory, targetDirectory)` creates an empty target directory **without copying child files**.
+6. All key logic assertions end with `checks=PASS`.
 
-Tạo tệp **`CopyAttributesDemo.java`**:
+Create file **`CopyAttributesDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -675,14 +675,14 @@ public final class CopyAttributesDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ có ZIP filesystem provider (ví dụ JDK đầy đủ):
+Compile and run with JDK 17+ containing the ZIP filesystem provider (e.g., full JDK):
 
 ```bash
 javac -encoding UTF-8 CopyAttributesDemo.java
 java CopyAttributesDemo
 ```
 
-**Stdout đã được chạy kiểm chứng trên filesystem thử nghiệm:**
+**Verified stdout on the test filesystem:**
 
 ```text
 same.content=true
@@ -697,216 +697,216 @@ directory.childCopied=false
 checks=PASS
 ```
 
-### 11.1. Không nên suy rộng output sang mọi filesystem
+### 11.1. Do Not Overgeneralize the Output to Every Filesystem
 
-- `same.content=true`: dữ liệu hai file nhỏ có cùng bytes trong test. Đây là kiểm tra **nội dung**, không phải metadata.
-- `same.lastModified=true`: filesystem mặc định của **lần chạy thử** giữ được giá trị thời gian khi copy với `COPY_ATTRIBUTES`. API vẫn cho phép **mất độ chính xác** ở các file stores khác; một chương trình chạy ở provider khác có thể báo `false` mà không nhất thiết vi phạm đặc tả.
-- `existing.rejected=true`: copy mặc định tới target đã tồn tại bị từ chối. Bài bắt `IOException` chung thay vì khẳng định provider luôn ném đúng một lớp con cụ thể.
-- `replaced.content=true`: `REPLACE_EXISTING` cho phép thay nội dung target đã có trong tình huống này.
-- `different.provider=true`: `Path` nguồn và `Path` bên trong ZIP thuộc provider khác loại.
-- `cross.content=true`: copy qua ZIP provider bảo toàn bytes. Không có output nào nói **toàn bộ attributes** cũng bằng nhau.
-- `cross.regularFile=true`: có thể đọc thuộc tính cơ bản và xác định file trong ZIP; không đồng nghĩa có quyền POSIX hay ACL giống đĩa nguồn.
-- `directory.created=true` / `directory.childCopied=false`: chứng minh copy directory **không tự duyệt và sao chép file con**.
-- `checks=PASS`: các điều kiện chính được assert; tên tệp tạm do OS sinh ra **không được in ra**.
+- `same.content=true`: the two small files have identical bytes in the test. This checks **content**, not metadata.
+- `same.lastModified=true`: the default filesystem on the **test run** preserved the timestamp value when copying with `COPY_ATTRIBUTES`. The API still permits **precision loss** on other file stores; running on another provider could print `false` without necessarily violating the spec.
+- `existing.rejected=true`: default copy to an existing target is rejected. The code catches general `IOException` instead of asserting every provider throws the same specific subclass.
+- `replaced.content=true`: `REPLACE_EXISTING` permits replacing existing target content in this scenario.
+- `different.provider=true`: source `Path` and ZIP `Path` belong to different provider classes.
+- `cross.content=true`: copying through the ZIP provider preserves bytes. No output line claims **all attributes** also match.
+- `cross.regularFile=true`: basic attributes can be read and confirm the entry is a regular file in ZIP; this does not mean POSIX permissions or ACLs match the source disk.
+- `directory.created=true` / `directory.childCopied=false`: proves directory copy **does not automatically traverse and copy child files**.
+- `checks=PASS`: key conditions were asserted; OS-generated temporary filenames **are not printed**.
 
-**Lưu ý môi trường:** Mã cần quyền tạo/xóa thư mục tạm và provider ZIP hoạt động. Nó không chứng minh rằng mọi volume/đĩa mạng/permission đều cho phép `Files.copy` hoặc `Files.setLastModifiedTime` thành công. Với Java runtime image tùy biến thiếu `jdk.zipfs`, chương trình cần được chạy trên JDK có provider này.
+**Environment note:** The code needs permissions to create/delete temporary directories and an active ZIP provider. It does not prove every volume/network drive/permission set allows `Files.copy` or `Files.setLastModifiedTime` to succeed. On custom Java runtime images missing `jdk.zipfs`, run on a JDK containing this provider.
 
-### 11.2. Vì sao không in `lastModifiedTime` cố định của ZIP?
+### 11.2. Why Not Print a Fixed `lastModifiedTime` from ZIP?
 
-Mục tiêu là chứng minh **có thể copy file qua provider** và **không được giả định metadata trùng tuyệt đối**. In `zipTarget.lastModifiedTime == source.lastModifiedTime` rồi assert luôn `true` sẽ biến một chi tiết khả năng/độ chính xác riêng của ZIP provider thành yêu cầu phổ quát sai. Ví dụ chỉ kiểm tra các điều **API thực sự cam kết và provider thử nghiệm đang đáp ứng**.
+The goal is to prove **files can be copied across providers** and **exact metadata equality must not be assumed**. Printing `zipTarget.lastModifiedTime == source.lastModifiedTime` and asserting `true` would turn a capability/precision detail of the ZIP provider into a false universal rule. The example checks only what **the API actually guarantees and the test provider satisfies**.
 
-## 12. Khi nào phải copy metadata thủ công?
+## 12. When Must Metadata Be Copied Manually?
 
-Đặt câu hỏi theo yêu cầu thực tế, không theo số lượng thuộc tính mà máy nguồn trả về.
+Ask based on actual requirements, not by the sheer number of attributes the source machine exposes.
 
-### 12.1. Backup lưu trữ dài hạn
+### 12.1. Long-Term Archival Backups
 
-Nếu đây là bản backup cần khôi phục thông tin đầy đủ, metadata có thể là dữ liệu nghiệp vụ:
+If this is a backup requiring full restoration, metadata may be business data:
 
-- Timestamp và độ phân giải theo contract.
-- Quyền/ACL/owner hoặc mapping danh tính giữa hai hệ thống.
-- Symlink và cấu trúc thư mục, đường dẫn tương đối.
-- Extended attributes, metadata của ứng dụng, checksum.
-- Hard links và khả năng khôi phục đúng quan hệ nhiều tên tới cùng inode/file.
-- Phiên bản/tính nhất quán khi source thay đổi đồng thời.
+- Timestamps and precision per contract.
+- Permissions/ACLs/owners or identity mappings between two systems.
+- Symlinks, directory structures, and relative paths.
+- Extended attributes, application metadata, and checksums.
+- Hard links and restoring multi-name references to the same inode/file.
+- Versioning/consistency when source changes concurrently.
 
-`Files.copy(...COPY_ATTRIBUTES)` **không phải giải pháp backup đầy đủ** theo mọi ý nghĩa trên. Cần thiết kế định dạng backup, metadata manifest và cơ chế khôi phục theo từng platform/đích lưu trữ.
+`Files.copy(...COPY_ATTRIBUTES)` is **not a complete backup solution** in all the senses above. Design backup formats, metadata manifests, and restore mechanisms per platform/target storage.
 
-### 12.2. Publish file cấu hình/asset
+### 12.2. Publishing Config Files / Assets
 
-Nếu nhu cầu chính là tạo một file cấu hình UTF-8, có thể chỉ cần **nội dung đúng** và quyền đích được cấp theo policy. Việc sao chép owner/ACL nguồn có khi **không cần hoặc không nên**.
+If the primary need is producing a UTF-8 config file, you may only need **accurate content** and target permissions applied per policy. Copying source owner/ACL may be **unnecessary or undesirable**.
 
-Dùng staging ở thư mục đích, kiểm tra bytes, thiết lập quyền cần thiết, publish bằng move nếu hỗ trợ. Khi copy thất bại, không để file nửa chừng được dùng bởi thành phần khác.
+Stage in the target directory, verify bytes, set needed permissions, and publish via move if supported. When copying fails, never leave a half-written file visible to other components.
 
-### 12.3. Chuyển file sang ZIP hoặc object storage
+### 12.3. Transferring Files to ZIP or Object Storage
 
-ZIP có metadata riêng; object storage có thể không có POSIX permission, directory entry hay symlink theo cùng nghĩa. Nếu business yêu cầu giữ metadata, thường cần lưu riêng vào **manifest** (ví dụ JSON có key/type/timestamp/permission mapping rõ ràng) và khi giải nén/khôi phục phải kiểm tra khả năng của nơi đến.
+ZIP has its own metadata; object storage may lack POSIX permissions, directory entries, or symlinks in the same sense. If business rules require retaining metadata, store it separately in a **manifest** (e.g., JSON with explicit key/type/timestamp/permission mappings) and inspect destination capabilities on extraction/restore.
 
-**Không ghi metadata dạng chuỗi platform-specific rồi tuyên bố có thể áp nguyên vẹn lên mọi OS.** Ví dụ chuỗi quyền POSIX không tự biến thành Windows ACL theo một ánh xạ chuẩn chung.
+**Never serialize platform-specific attribute strings and claim they apply intact across all OSes.** For instance, a POSIX permission string does not automatically map to a Windows ACL under a single universal standard.
 
-## 13. Xử lý lỗi: không nhầm “đã copy xong” với “đã đạt chuẩn”
+## 13. Error Handling: Do Not Confuse "Copy Finished" with "Met Requirements"
 
-### 13.1. Các lỗi điển hình
+### 13.1. Typical Failures
 
-| Tình huống | Hành vi có thể gặp | Xử lý nên làm |
+| Scenario | Possible Behavior | Recommended Handling |
 | --- | --- | --- |
-| Source không tồn tại | `NoSuchFileException` hoặc `IOException` tương ứng | Báo lỗi nguồn; không tạo output giả |
-| Target đã tồn tại, không dùng replace | `FileAlreadyExistsException` (cụ thể tùy provider) | Dừng hoặc dùng overwrite theo policy đã xác nhận |
-| Target là non-empty directory | `DirectoryNotEmptyException`/`IOException` | Không ghi đè cây thư mục ngoài ý muốn |
-| Không có quyền ghi | `AccessDeniedException` hoặc `IOException` khác | Kiểm tra quyền, không bỏ qua lỗi |
-| Copy attribute đích không hỗ trợ | Có thể không copy đủ, hoặc phát sinh lỗi tùy thuộc trường hợp | Đọc lại metadata quan trọng; có fallback có chủ đích |
-| Cross-provider không hỗ trợ option | `UnsupportedOperationException` hoặc lỗi tương ứng | Nhận diện capability, không giả định có |
-| Source thay đổi trong lúc copy | Nội dung/metadata có thể không cùng snapshot | Thiết kế snapshot/locking nếu cần nhất quán |
-| I/O bị ngắt giữa chừng | Target có thể đã tồn tại nhưng chưa đủ byte | Không publish; kiểm tra và dọn staging |
-| Symlink thay đổi đồng thời | Có thể ảnh hưởng file được đọc/ghi thực tế | Kiểm soát root, quyền và race |
-| Thiếu ZIP provider | Không mở được ZIP filesystem | Dùng JDK/runtime có provider hoặc chọn storage khác |
+| Source missing | `NoSuchFileException` or equivalent `IOException` | Report source error; do not create fake output |
+| Target exists without replace | `FileAlreadyExistsException` (provider-dependent) | Stop or overwrite per confirmed policy |
+| Target is non-empty directory | `DirectoryNotEmptyException`/`IOException` | Do not overwrite directory tree unintentionally |
+| Insufficient write permission | `AccessDeniedException` or other `IOException` | Check permissions, do not ignore error |
+| Copy attributes unsupported at target | Attributes may copy partially, or error may occur depending on case | Re-read critical metadata; provide intentional fallback |
+| Cross-provider unsupported option | `UnsupportedOperationException` or equivalent error | Detect capability, do not assume support |
+| Source mutates during copy | Content/metadata may not come from same snapshot | Design snapshot/locking if consistency is required |
+| I/O interrupted mid-way | Target may exist with incomplete bytes | Do not publish; inspect and clean staging |
+| Symlink mutated concurrently | May affect actual file read/written | Control root, permissions, and races |
+| Missing ZIP provider | Cannot open ZIP filesystem | Use JDK/runtime with provider or choose other storage |
 
-### 13.2. Bảo toàn lỗi gốc khi cleanup cũng lỗi
+### 13.2. Preserving Original Error When Cleanup Also Fails
 
-Nếu code copy vào staging thất bại, việc xóa staging trong `finally` cũng có thể ném `IOException`. Nếu không xử lý cẩn thận, lỗi cleanup có thể che lỗi copy gốc.
+If copying into staging fails, deleting staging inside `finally` can also throw `IOException`. Without careful handling, the cleanup error can mask the primary copy failure.
 
-Có thể gói staging thành một `AutoCloseable` sở hữu tệp tạm, dùng `try-with-resources` để Java gắn lỗi `close()` vào `getSuppressed()` của exception chính. Hoặc xử lý cleanup bằng cấu trúc tương đương, nhưng không nuốt lỗi quan trọng mà không có chính sách rõ.
+You can wrap staging in an `AutoCloseable` owning the temp file and use `try-with-resources` so Java attaches `close()` errors to `getSuppressed()` of the primary exception. Or handle cleanup with equivalent structure, never swallowing critical errors without an explicit policy.
 
-**Không dùng `Files.deleteIfExists` như bằng chứng “cleanup không thể lỗi”**: nó chỉ bỏ qua tình huống path không tồn tại; các lỗi I/O khác vẫn có thể xảy ra.
+**Do not treat `Files.deleteIfExists` as proof that "cleanup cannot fail"**: it ignores only the path-not-found case; other I/O errors can still occur.
 
-## 14. Bảo mật và thuộc tính đích
+## 14. Security and Target Attributes
 
-### 14.1. `COPY_ATTRIBUTES` không phải cơ chế bảo mật quyền truy cập
+### 14.1. `COPY_ATTRIBUTES` Is Not an Access-Control Security Mechanism
 
-Một file nguồn có quyền hạn rộng hoặc metadata từ máy khác không nên được “bê nguyên” sang môi trường production. Hãy xác định **quyền tối thiểu** và mapping chủ sở hữu cho môi trường đích.
+A source file with broad permissions or metadata from another machine should not be blindly carried over to production. Define **least privilege** and owner mappings for the target environment.
 
-Nếu yêu cầu là file private, nên đặt quyền trong bước tạo/ghi file hoặc ngay trước publish theo provider hỗ trợ; **không dựa vào thư mục tạm public**, và không tin rằng `COPY_ATTRIBUTES` sẽ tự thay mọi ACL cho đúng.
+If a file must be private, set permissions at creation/write time or right before publish as supported by the provider; **do not rely on public temp directories**, and do not trust `COPY_ATTRIBUTES` to adjust every ACL properly.
 
-### 14.2. Race condition trên source/target
+### 14.2. Race Conditions on Source/Target
 
-Nếu source hoặc target nằm trong thư mục người khác có thể thay đổi, `Files.exists` rồi `Files.copy` không tạo một transaction atomic. Symlink có thể đổi mục tiêu hoặc một entry có thể bị thay bằng file khác giữa các bước.
+If source or target resides in a directory others can modify, `Files.exists` followed by `Files.copy` does not form an atomic transaction. Symlinks can switch targets or entries can be swapped between steps.
 
-Với dữ liệu không tin cậy, cần kiểm soát thư mục gốc, chuẩn hóa/kiểm tra path theo policy, giới hạn quyền ở OS và cân nhắc API hạn chế race (như `SecureDirectoryStream` khi provider hỗ trợ). `NOFOLLOW_LINKS` ở **source copy** không tự giải quyết toàn bộ an toàn đường dẫn đích.
+With untrusted data, control root directories, normalize/validate paths per policy, restrict OS permissions, and consider race-resistant APIs (like `SecureDirectoryStream` when supported by the provider). `NOFOLLOW_LINKS` on **source copy** does not solve all target-path safety issues.
 
-### 14.3. Nếu cần xác minh toàn vẹn nội dung
+### 14.3. When Content Integrity Verification Is Needed
 
-Dùng `Files.mismatch` hoặc checksum đọc từ **file đã được tạo xong**, nhưng hiểu rằng nguồn có thể thay đổi trong lúc kiểm tra. Với transfer đa máy hoặc storage từ xa, nên có manifest/checksum trên một snapshot đã xác định và so kết quả sau copy.
+Use `Files.mismatch` or checksums read from the **completed target file**, while recognizing the source could change during verification. For cross-machine transfers or remote storage, use a manifest/checksum over a fixed snapshot and compare results after copying.
 
-**Phân biệt:** kiểm tra byte đúng ≠ metadata đúng; metadata đúng ≠ permissions đúng; và permissions đúng ≠ đảm bảo không có race.
+**Distinguish:** verified bytes ≠ verified metadata; verified metadata ≠ verified permissions; and verified permissions ≠ race-free execution.
 
-## 15. Bộ kiểm thử nên có trước khi dùng trong hệ thống thật
+## 15. Test Suite Needed Before Production Use
 
-### 15.1. Ma trận theo file store/provider
+### 15.1. Matrix by File Store / Provider
 
-| Ca thử | Cần chứng minh điều gì? |
+| Test Case | What Must Be Proven? |
 | --- | --- |
-| Cùng filesystem, target mới | Nội dung copy được; metadata yêu cầu được xác nhận |
-| Target tồn tại, không replace | Lỗi được báo; target cũ không bị xóa ngoài chính sách |
-| Target tồn tại, cho phép replace | Thao tác thay thế đúng theo provider; không mặc định atomic |
-| `COPY_ATTRIBUTES` trên cùng provider | Last-modified-time theo độ phân giải đang hỗ trợ |
-| `COPY_ATTRIBUTES` sang provider khác | Tính khả dụng/độ chính xác thuộc tính được xác minh |
-| Source là directory | Thư mục đích được tạo rỗng, không tự copy entries |
-| Copy cây bằng `walkFileTree` | Cây và metadata quan trọng theo contract được bảo toàn |
-| Symlink mặc định | Đích được copy, không nhầm thành link |
-| `NOFOLLOW_LINKS` | Link entry được copy nếu provider hỗ trợ; link target có ý nghĩa |
-| Source bị thay đổi | Có policy snapshot/retry/abort rõ |
-| Đĩa đích hết dung lượng | Không công bố file nửa chừng; cleanup staging phù hợp |
-| Thuộc tính POSIX/ACL không hỗ trợ | Có báo lỗi hoặc fallback; không suy ra copy thành công là đầy đủ |
-| Tệp lớn hoặc sparse | Kiểm tra byte, quota, hiệu năng và kích thước logic |
-| ZIP/file store/network thực | Integration test trên từng provider mà sản phẩm cam kết |
+| Same filesystem, new target | Content copies; required metadata is verified |
+| Target exists, no replace | Error reported; old target not deleted against policy |
+| Target exists, replace allowed | Replacement works per provider; not assumed atomic |
+| `COPY_ATTRIBUTES` on same provider | Last-modified-time within supported resolution |
+| `COPY_ATTRIBUTES` across providers | Attribute availability/precision verified |
+| Source is a directory | Target directory created empty, entries not auto-copied |
+| Tree copy via `walkFileTree` | Tree and critical metadata per contract preserved |
+| Default symlink | Target file copied, not confused with link |
+| `NOFOLLOW_LINKS` | Link entry copied if provider supports; link target meaningful |
+| Source mutated | Clear snapshot/retry/abort policy |
+| Target disk full | No half-written file published; proper staging cleanup |
+| Unsupported POSIX/ACL attributes | Error reported or fallback used; copy success not treated as complete |
+| Large or sparse files | Verify bytes, quotas, performance, and logical size |
+| Real ZIP/file store/network | Integration tests on every provider the product supports |
 
-### 15.2. Không viết test phụ thuộc chi tiết provider không được đặc tả
+### 15.2. Do Not Write Tests Relying on Unspecified Provider Details
 
-Test “copy qua ZIP thì creationTime phải bằng chính xác từng microsecond” dễ trở thành một test **sai hợp đồng**.
+A test asserting "copying into ZIP must preserve `creationTime` to the exact microsecond" easily becomes a **wrong-contract** test.
 
-Test tốt hơn:
+Better test:
 
-1. Xác định **tập metadata bắt buộc** của ứng dụng.
-2. Kiểm tra hai file stores **có khả năng lưu/đọc** những metadata đó.
-3. Sao chép bằng `COPY_ATTRIBUTES`.
-4. Đọc lại **từng thuộc tính bắt buộc**, so sánh theo độ phân giải và ngữ nghĩa được hỗ trợ.
-5. Nếu không hỗ trợ, xác nhận ứng dụng **không âm thầm báo thành công đầy đủ**, mà báo lỗi hoặc dùng fallback phù hợp.
+1. Identify the application's **mandatory metadata set**.
+2. Check whether both file stores **can store/read** that metadata.
+3. Copy with `COPY_ATTRIBUTES`.
+4. Read back **each mandatory attribute**, comparing within supported precision and semantics.
+5. If unsupported, verify the application **does not silently report full success**, instead failing or applying an appropriate fallback.
 
-**Tránh một boolean `copied=true` cho cả nội dung, quyền và ACL**. Một đối tượng kết quả có các trạng thái `contentCopied`, `metadataVerified`, `permissionsVerified` có thể rõ hơn khi hệ thống thực sự cần bảo đảm nhiều chiều.
+**Avoid a single boolean `copied=true` covering content, permissions, and ACLs.** A result object holding separate flags `contentCopied`, `metadataVerified`, and `permissionsVerified` is clearer when the system genuinely requires multi-dimensional guarantees.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách xử lý |
+| Mistake | Why Is It Wrong? | How to Fix |
 | --- | --- | --- |
-| Nghĩ `Files.copy` mặc định copy mọi thuộc tính | API không yêu cầu copy attributes mặc định | Truyền `COPY_ATTRIBUTES` khi cần và xác minh |
-| Cho rằng `COPY_ATTRIBUTES` giữ nguyên mọi ACL/owner | Tập attrs phụ thuộc filesystem/provider | Kiểm tra capability và thuộc tính đích thực |
-| So sánh timestamp chính xác tuyệt đối trên các volume khác nhau | Có thể mất precision | Định nghĩa tolerance/precision theo contract |
-| Cho rằng file copy thành công là atomic | `Files.copy` không atomic | Staging + publish move nếu provider hỗ trợ |
-| Cho rằng `REPLACE_EXISTING` đồng nghĩa atomic replace | Thay file không bảo đảm nguyên tử | Không dùng cho yêu cầu transaction nếu thiếu publish |
-| Cho rằng copy directory sẽ copy mọi file con | Thực tế chỉ tạo thư mục rỗng | `Files.walkFileTree` và visitor |
-| Coi `NOFOLLOW_LINKS` và `COPY_ATTRIBUTES` là một bảo đảm symlink metadata | Copy thuộc tính link có thể bị bỏ qua | Kiểm tra provider/symlink theo contract |
-| Không phân biệt stream-copy và path-copy | Stream không mang đầy đủ metadata của file nguồn | Dùng đúng overload `Path→Path` |
-| Trả về thành công dù copy attribute bắt buộc bị thiếu | App không đạt hợp đồng metadata | Đọc lại từng thuộc tính quan trọng |
-| Dựa vào tên file ZIP giống đường dẫn Unix | ZIP là provider với giới hạn riêng | Kiểm thử khả năng thực sự, không suy theo tên |
-| So sánh mỗi `Files.size` để kết luận bytes bằng nhau | Hai tệp khác nội dung có thể cùng size | So sánh bytes / `mismatch` / checksum |
-| Giữ file nguồn có symlink mutable mà không kiểm soát | Race và dữ liệu không nhất quán | Snapshot/permission/path policy |
-| Copy cây vào một nhánh con của chính nguồn | Có nguy cơ lặp hoặc tràn | Kiểm tra root và topology |
-| Dọn staging bằng `finally` nhưng làm mất lỗi copy | Cleanup exception có thể che lỗi chính | Dùng suppressed exception/policy phù hợp |
-| Không chạy test cross-provider | Chỉ biết hành vi trên một volume | Test volume/provider thật được hỗ trợ |
+| Thinking `Files.copy` copies all attributes by default | API does not require copying attributes by default | Pass `COPY_ATTRIBUTES` when needed and verify |
+| Assuming `COPY_ATTRIBUTES` preserves all ACLs/owners | Supported attributes depend on filesystem/provider | Check capabilities and actual target attributes |
+| Comparing exact timestamps across different volumes | Precision can be lost | Define tolerance/precision per contract |
+| Thinking a successful file copy is atomic | `Files.copy` is not atomic | Staging + publish move if provider supports |
+| Thinking `REPLACE_EXISTING` means atomic replace | Replacing a file is not guaranteed atomic | Do not use for transactional needs without publish step |
+| Thinking copying a directory copies all child files | Only creates an empty directory | Use `Files.walkFileTree` and a visitor |
+| Treating `NOFOLLOW_LINKS` + `COPY_ATTRIBUTES` as a symlink metadata guarantee | Copying link attributes may be skipped | Verify provider/symlink behavior per contract |
+| Confusing stream-copy with path-copy | Streams carry no source file metadata | Use the `Path→Path` overload |
+| Returning success even though required attribute copy failed | App violates metadata contract | Read back each critical attribute |
+| Assuming ZIP entry paths follow Unix semantics | ZIP is a provider with its own limits | Test real capabilities instead of guessing from names |
+| Comparing only `Files.size` to conclude equal bytes | Two files with different content can have equal size | Compare bytes / `mismatch` / checksum |
+| Leaving source with mutable symlinks uncontrolled | Races and inconsistent data | Snapshot/permissions/path policy |
+| Copying a tree into a child of the source itself | Risk of loops or overflow | Validate roots and topology |
+| Cleaning staging in `finally` and losing copy error | Cleanup exception can mask primary error | Use suppressed exceptions / appropriate policy |
+| Never running cross-provider tests | Behavior known only on one volume | Test all supported real volumes/providers |
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1.** `Files.copy(source, target)` có buộc copy cả `lastModifiedTime` không?  
-**Đáp án:** Không. Nếu muốn yêu cầu copy metadata, dùng `StandardCopyOption.COPY_ATTRIBUTES`; ngay cả khi đó, khả năng và độ chính xác vẫn phụ thuộc source/target stores.
+**Question 1.** Does `Files.copy(source, target)` always copy `lastModifiedTime`?  
+**Answer:** No. To request copying metadata, use `StandardCopyOption.COPY_ATTRIBUTES`; even then, capability and precision depend on the source/target stores.
 
-**Câu 2.** Với `COPY_ATTRIBUTES`, điều gì được đặc tả tối thiểu?  
-**Đáp án:** Cố copy `last-modified-time` nếu cả nguồn và đích hỗ trợ. Các attrs khác và độ chính xác timestamp phụ thuộc provider/file store.
+**Question 2.** With `COPY_ATTRIBUTES`, what is specified at minimum?  
+**Answer:** Attempt to copy `last-modified-time` if both source and target support it. Other attributes and timestamp precision depend on the provider/file store.
 
-**Câu 3.** `NOFOLLOW_LINKS` dùng khi nào?  
-**Đáp án:** Khi muốn copy **chính symbolic link** thay vì file mà link trỏ đến, với điều kiện provider hỗ trợ.
+**Question 3.** When is `NOFOLLOW_LINKS` used?  
+**Answer:** When you want to copy **the symbolic link itself** instead of the file it points to, provided the provider supports it.
 
-**Câu 4.** Có thể dùng `COPY_ATTRIBUTES` để tự động copy ACL Windows sang POSIX hoặc ngược lại không?  
-**Đáp án:** Không có bảo đảm chung. Cần mapping quyền, khả năng view và chính sách bảo mật riêng.
+**Question 4.** Can `COPY_ATTRIBUTES` automatically translate Windows ACLs to POSIX or vice versa?  
+**Answer:** There is no general guarantee. Permission mapping, view support, and separate security policies are required.
 
-**Câu 5.** `Files.copy` có sao chép cây thư mục không?  
-**Đáp án:** Không. Với source là thư mục, lời gọi đơn lẻ tạo một thư mục đích **rỗng**; để copy cây phải duyệt `walkFileTree` và xử lý từng entry.
+**Question 5.** Does `Files.copy` copy directory trees?  
+**Answer:** No. For a directory source, a single call creates an **empty** target directory; copying a tree requires `walkFileTree` and handling each entry.
 
-**Câu 6.** Tại sao `REPLACE_EXISTING` không loại bỏ rủi ro file nửa chừng?  
-**Đáp án:** File copy không atomic; I/O lỗi có thể để target chưa đủ bytes hoặc thiếu metadata. Replace chỉ là chính sách đối với target đã có.
+**Question 6.** Why doesn't `REPLACE_EXISTING` eliminate the risk of half-written files?  
+**Answer:** File copying is not atomic; I/O failures can leave target incomplete in bytes or missing metadata. Replace is only a policy toward an existing target.
 
-**Câu 7.** Khi copy qua provider ZIP, byte đúng thì đã đủ chứng minh metadata đúng chưa?  
-**Đáp án:** Chưa. Phải đọc lại metadata cần thiết trên ZIP và xác định tập thuộc tính được hỗ trợ.
+**Question 7.** When copying through a ZIP provider, do matching bytes prove metadata is also intact?  
+**Answer:** No. You must read back required metadata in the ZIP and determine which attributes are supported.
 
-**Câu 8.** Có thể dùng `ATOMIC_MOVE` cho chính `Files.copy` không?  
-**Đáp án:** Không. `ATOMIC_MOVE` là tùy chọn `Files.move`; có thể dùng trong bước publish staging nếu provider hỗ trợ.
+**Question 8.** Can `ATOMIC_MOVE` be used on `Files.copy` itself?  
+**Answer:** No. `ATOMIC_MOVE` is a `Files.move` option; it can be used during the staging publish step if supported by the provider.
 
-**Câu 9.** `FileStore.supportsFileAttributeView("posix")` trả false thì phải làm gì?  
-**Đáp án:** Không thực hiện các thao tác yêu cầu POSIX view mà giả định thành công; chọn fallback có tài liệu, mapping khác hoặc báo lỗi theo contract.
+**Question 9.** What should be done if `FileStore.supportsFileAttributeView("posix")` returns false?  
+**Answer:** Do not perform operations requiring the POSIX view while assuming success; choose a documented fallback, alternative mapping, or fail per contract.
 
-**Câu 10.** Copy file từ nguồn sang đích khác provider có được API Java cho phép không?  
-**Đáp án:** Có. `Files.copy(Path,Path,...)` cho phép target liên kết với provider khác, nhưng thuộc tính/tùy chọn được hỗ trợ có thể khác.
+**Question 10.** Does the Java API allow copying a file from source to a target on a different provider?  
+**Answer:** Yes. `Files.copy(Path,Path,...)` allows target to belong to a different provider, though supported attributes/options may differ.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- [ ] Đã phân biệt **copy byte** với **copy metadata/quyền/symlink**.
-- [ ] Dùng đúng overload `Files.copy(Path, Path, CopyOption...)`.
-- [ ] Đã xác nhận target có thể tồn tại hay không và có được replace không.
-- [ ] Nếu cần metadata, yêu cầu `COPY_ATTRIBUTES` và **đọc lại** các attrs bắt buộc.
-- [ ] Đã xem xét độ phân giải timestamp khác nhau giữa các file stores.
-- [ ] Có kiểm tra `BasicFileAttributes`, khả năng POSIX/DOS/ACL của provider nếu nghiệp vụ cần.
-- [ ] Không dùng một boolean copy thành công làm bằng chứng mọi metadata đều đúng.
-- [ ] Có chính sách nếu attribute view không hỗ trợ hoặc caller không có quyền đặt thuộc tính.
-- [ ] Nếu copy thư mục, đã thiết kế traversal riêng; không ngộ nhận đệ quy tự động.
-- [ ] Đã xác định copy symlink hay follow symlink; cân nhắc vị trí mới của relative link.
-- [ ] Đã xử lý `IOException` và trạng thái target có thể copy dở.
-- [ ] Nếu cần atomic publish, dùng staging ở filesystem đích rồi kiểm tra `ATOMIC_MOVE`.
-- [ ] Không dựa vào `REPLACE_EXISTING` để bảo đảm atomic.
-- [ ] Có bảo vệ input path, root, symlink và race theo mô hình tin cậy.
-- [ ] Có test cùng filesystem và **cross-provider thật** theo danh sách sản phẩm hỗ trợ.
-- [ ] Staging/ZIP filesystem/streams được đóng và dọn đúng vòng đời.
+- [ ] Distinguished **copying bytes** from **copying metadata/permissions/symlinks**.
+- [ ] Used the right `Files.copy(Path, Path, CopyOption...)` overload.
+- [ ] Verified whether target may already exist and whether replacement is allowed.
+- [ ] If metadata is needed, requested `COPY_ATTRIBUTES` and **read back** mandatory attributes.
+- [ ] Accounted for differing timestamp resolutions across file stores.
+- [ ] Checked `BasicFileAttributes` and provider POSIX/DOS/ACL capabilities if business rules require them.
+- [ ] Did not treat a single successful copy boolean as proof all metadata matches.
+- [ ] Defined policy when an attribute view is unsupported or caller lacks permission to set attributes.
+- [ ] If copying directories, implemented custom traversal; never assumed automatic recursion.
+- [ ] Decided whether to copy symlinks or follow symlinks; considered new resolution of relative links.
+- [ ] Handled `IOException` and partially copied target states.
+- [ ] If atomic publish is needed, used staging on target filesystem and checked `ATOMIC_MOVE`.
+- [ ] Did not rely on `REPLACE_EXISTING` to guarantee atomicity.
+- [ ] Enforced path-input, root, symlink, and race protections per trust model.
+- [ ] Tested on same filesystem and **real cross-providers** supported by the product.
+- [ ] Properly closed and cleaned up staging/ZIP filesystems/streams across their lifecycles.
 
-## 19. Kết luận và tài liệu chính thức
+## 19. Conclusion and Official Documentation
 
-**`Files.copy(source, target, COPY_ATTRIBUTES)` là yêu cầu thử bảo toàn thuộc tính, không phải lời hứa sao chép toàn bộ ý nghĩa của file trên mọi hệ thống tệp.** File có thể được copy về nội dung nhưng mất ACL, owner, độ chính xác timestamp hoặc tính chất đặc thù khi chuyển sang provider khác.
+**`Files.copy(source, target, COPY_ATTRIBUTES)` is a request to attempt preserving attributes, not a promise to clone every aspect of a file across all file systems.** A file may copy its contents while losing ACLs, owner, timestamp precision, or specialized properties when moving to another provider.
 
-Để dùng đúng: xác định thuộc tính nào thực sự bắt buộc, kiểm tra provider nguồn/đích, sao chép và **đọc lại target**, xử lý trường hợp metadata không được hỗ trợ, và nhớ `Files.copy` **không nguyên tử** cũng **không đệ quy thư mục**. Với dữ liệu cần tính nhất quán cao, xây dựng quy trình staging/verify/publish dựa trên khả năng filesystem đích.
+To use it correctly: define which attributes are genuinely mandatory, inspect source/target providers, copy and **read back target**, handle unsupported metadata gracefully, and remember `Files.copy` is **neither atomic nor recursive on directories**. For data requiring high consistency, build a staging/verify/publish workflow grounded in the target filesystem's real capabilities.
 
-### Tài liệu tham khảo Oracle/OpenJDK hiện hành
+### Current Oracle/OpenJDK Reference Documentation
 
-- [Java SE 17 — `java.nio.file.Files.copy(Path,Path,CopyOption...)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#copy(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, `NOFOLLOW_LINKS`, copy thư mục, symlink và copy không atomic.
-- [Java SE 17 — `java.nio.file.StandardCopyOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): enum các tùy chọn `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, `ATOMIC_MOVE`.
-- [Java SE 17 — `java.nio.file.FileStore`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): xác minh khả năng của file store, `supportsFileAttributeView`.
-- [Java SE 17 — `java.nio.file.attribute.BasicFileAttributes`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): các metadata cơ bản và điều kiện hỗ trợ.
-- [Java SE 17 — `java.nio.file.attribute.FileTime`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/FileTime.html): thời điểm file và độ phân giải.
-- [Java SE 17 — `java.nio.file.Files.move`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): `ATOMIC_MOVE` và các giới hạn khi publish/replace.
-- [Java SE 17 — `java.nio.file.FileSystems.newFileSystem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): tạo filesystem từ ZIP/JAR qua provider được cài đặt.
+- [Java SE 17 — `java.nio.file.Files.copy(Path,Path,CopyOption...)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#copy(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, `NOFOLLOW_LINKS`, directory copy, symlinks, and non-atomic copy.
+- [Java SE 17 — `java.nio.file.StandardCopyOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): enum of `REPLACE_EXISTING`, `COPY_ATTRIBUTES`, `ATOMIC_MOVE`.
+- [Java SE 17 — `java.nio.file.FileStore`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): verifying file store capabilities, `supportsFileAttributeView`.
+- [Java SE 17 — `java.nio.file.attribute.BasicFileAttributes`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): basic metadata and support conditions.
+- [Java SE 17 — `java.nio.file.attribute.FileTime`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/FileTime.html): file timestamps and resolution.
+- [Java SE 17 — `Files.move`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#move(java.nio.file.Path,java.nio.file.Path,java.nio.file.CopyOption...)): `ATOMIC_MOVE` and limits during publish/replace.
+- [Java SE 17 — `FileSystems.newFileSystem`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): creating a filesystem from ZIP/JAR via installed providers.

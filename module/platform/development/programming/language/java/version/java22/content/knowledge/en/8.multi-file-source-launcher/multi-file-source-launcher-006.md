@@ -1,20 +1,20 @@
-# Kết hợp mã nguồn với thư viện trên classpath và nhận diện xung đột lớp
+# Combining Source Code with Libraries on the Classpath and Detecting Class Conflicts
 
-Từ Java 22, `java` launcher có thể chạy một chương trình gồm nhiều file `.java` mà không cần biên dịch thủ công từng file trước. Ở chế độ source-file, launcher tự tìm và biên dịch các source file cần thiết trong cây thư mục của chương trình. Ta cũng có thể truyền thư viện đã đóng gói thành JAR qua `--class-path` để mã nguồn sử dụng các lớp bên ngoài.
+Starting in Java 22, the `java` launcher can run a program consisting of multiple `.java` files without manually compiling each file beforehand. In source-file mode, the launcher automatically locates and compiles the required source files in the program's directory tree. You can also pass libraries packaged as JARs via `--class-path` so the source code can use external classes.
 
-Tính năng này được chuẩn hóa trong JEP 458 và vẫn là tính năng chính thức trên JDK hiện hành, bao gồm JDK 27. Đây không phải preview hay incubator API. Bài học tập trung vào cách kết hợp source file với JAR trên classpath và cách nhận diện các trường hợp trùng tên lớp có thể khiến chương trình biên dịch hoặc chạy sai.
+This feature was standardized in JEP 458 and remains an official feature on current JDKs, including JDK 27. It is not a preview or incubator API. This lesson focuses on combining source files with JARs on the classpath and identifying class name collision cases that can cause the program to fail to compile or run incorrectly.
 
-## 1. Source-file mode và multi-file source launcher
+## 1. Source-File Mode and the Multi-File Source Launcher
 
-Source-file mode được chọn khi đối số đầu tiên không phải option của `java` là đường dẫn tới file `.java`, hoặc khi dùng `--source`. Ví dụ:
+Source-file mode is selected when the first non-option argument to `java` is a path to a `.java` file, or when `--source` is used. For example:
 
 ```bash
 java Main.java
 ```
 
-Với JEP 458 trong Java 22, launcher mở rộng cách chạy source file để có thể tự tìm các source file khác mà lớp chính tham chiếu đến. Các file nguồn cần tuân theo cấu trúc package trong cây thư mục. Launcher biên dịch chúng trong bộ nhớ rồi nạp các lớp đã biên dịch để chạy chương trình.
+With JEP 458 in Java 22, the launcher extends source-file execution so it can automatically find other source files referenced by the main class. Source files must follow the package structure in the directory tree. The launcher compiles them in memory and loads the compiled classes to run the program.
 
-Ví dụ, nếu lớp chính khai báo `package demo;` và nằm ở `src/demo/Main.java`, thư mục `src` là source root. Một lớp `demo.MessageHelper` được tham chiếu từ `Main` sẽ được tìm tại `src/demo/MessageHelper.java`.
+For example, if the main class declares `package demo;` and is located at `src/demo/Main.java`, the `src` directory is the source root. A `demo.MessageHelper` class referenced from `Main` will be looked up at `src/demo/MessageHelper.java`.
 
 ```text
 project/
@@ -26,13 +26,13 @@ project/
     └── commons-lang3.jar
 ```
 
-Launcher dùng source root làm source path để tìm source file phụ thuộc. Không cần liệt kê `MessageHelper.java` trong lệnh chạy, miễn là file nằm đúng package path và được tham chiếu từ chương trình.
+The launcher uses the source root as the source path to locate dependent source files. There is no need to list `MessageHelper.java` in the launch command, provided the file resides at the correct package path and is referenced from the program.
 
-## 2. Đưa thư viện JAR vào classpath
+## 2. Adding JAR Libraries to the Classpath
 
-`--class-path` (viết tắt `-cp`, cũng có dạng `-classpath`) nhận danh sách thư mục, JAR hoặc ZIP chứa các class cần dùng. Trong source-file mode, launcher áp dụng option này cho môi trường biên dịch và môi trường chạy. Vì vậy, thư viện cần thiết phải có mặt trên classpath khi gọi `java`.
+`--class-path` (abbreviated `-cp`, also available as `-classpath`) accepts a list of directories, JARs, or ZIPs containing the classes to use. In source-file mode, the launcher applies this option to both the compilation environment and the runtime environment. Therefore, required libraries must be present on the classpath when invoking `java`.
 
-Ví dụ, giả sử chương trình sử dụng `StringUtils` của Apache Commons Lang. File JAR đã được đặt tại `lib/commons-lang3.jar`.
+For example, suppose the program uses `StringUtils` from Apache Commons Lang. The JAR file has been placed at `lib/commons-lang3.jar`.
 
 `src/demo/Main.java`:
 
@@ -66,36 +66,36 @@ final class MessageHelper {
 }
 ```
 
-Chạy từ thư mục `project` trên Linux hoặc macOS:
+Run from the `project` directory on Linux or macOS:
 
 ```bash
 java --class-path "lib/commons-lang3.jar" src/demo/Main.java java
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java --class-path "lib\commons-lang3.jar" src\demo\Main.java java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello, Java
 ```
 
-Trong lệnh trên:
+In the command above:
 
-- `--class-path` giúp compiler tìm `org.apache.commons.lang3.StringUtils` trong JAR và giúp application class loader nạp lớp đó khi chương trình chạy.
-- `src/demo/Main.java` là source file được khởi chạy. Từ package `demo` và vị trí file, launcher xác định `src` là source root.
-- `MessageHelper.java` được tìm tự động vì `Main` tham chiếu đến `MessageHelper` trong cùng package.
-- `java` ở sau tên source file là đối số truyền cho `main(String[] args)`, không phải option của launcher.
+- `--class-path` helps the compiler find `org.apache.commons.lang3.StringUtils` in the JAR and helps the application class loader load that class when the program runs.
+- `src/demo/Main.java` is the launched source file. From package `demo` and the file location, the launcher determines `src` as the source root.
+- `MessageHelper.java` is located automatically because `Main` references `MessageHelper` in the same package.
+- `java` after the source file name is an argument passed to `main(String[] args)`, not a launcher option.
 
-Option của launcher như `--class-path` phải đặt trước source file. Những đối số nằm sau source file được chuyển cho chương trình. Nếu đặt `--class-path` sau `Main.java`, nó sẽ trở thành đối số của ứng dụng và không còn thiết lập classpath.
+Launcher options such as `--class-path` must be placed before the source file. Arguments placed after the source file are passed to the program. If you place `--class-path` after `Main.java`, it becomes an application argument and no longer configures the classpath.
 
-### Nhiều thư viện trên classpath
+### Multiple Libraries on the Classpath
 
-Các phần tử classpath được ngăn cách bằng dấu hai chấm (`:`) trên Linux/macOS và dấu chấm phẩy (`;`) trên Windows:
+Classpath entries are separated by a colon (`:`) on Linux/macOS and a semicolon (`;`) on Windows:
 
 ```bash
 # Linux/macOS
@@ -107,47 +107,47 @@ java --class-path "lib/commons-lang3.jar:lib/json.jar" src/demo/Main.java
 java --class-path "lib\commons-lang3.jar;lib\json.jar" src\demo\Main.java
 ```
 
-Có thể dùng wildcard để đưa mọi JAR trong một thư mục vào classpath:
+You can use a wildcard to include all JARs in a directory on the classpath:
 
 ```bash
 java --class-path "lib/*" src/demo/Main.java
 ```
 
-Wildcard chỉ bao gồm các JAR trực tiếp trong thư mục `lib`, không tìm đệ quy trong các thư mục con. Thứ tự các JAR được mở rộng từ wildcard không được bảo đảm. Nếu ứng dụng có nhiều phiên bản thư viện hoặc các JAR chứa lớp trùng tên, hãy liệt kê từng JAR theo thứ tự tường minh thay vì dựa vào `lib/*`.
+The wildcard only includes JARs directly inside the `lib` directory; it does not search subdirectories recursively. The expansion order of JARs from a wildcard is not guaranteed. If the application has multiple versions of a library or JARs containing classes with duplicate names, list each JAR explicitly in order instead of relying on `lib/*`.
 
-`--class-path` thay thế giá trị từ biến môi trường `CLASSPATH`. Nếu không truyền classpath và biến `CLASSPATH` cũng không được đặt, classpath mặc định là thư mục hiện tại (`.`).
+`--class-path` overrides the value from the `CLASSPATH` environment variable. If no classpath is passed and the `CLASSPATH` variable is not set either, the default classpath is the current directory (`.`).
 
-## 3. Cách source classes và classpath classes được nạp
+## 3. How Source Classes and Classpath Classes Are Loaded
 
-Trong source-file mode, các lớp được biên dịch từ source tree được nạp bởi một class loader riêng. Class loader này delegate việc tìm lớp cho application class loader, là loader thường nạp các lớp từ classpath. Điều đó tạo ra hướng nhìn thấy phụ thuộc rõ ràng:
+In source-file mode, classes compiled from the source tree are loaded by a dedicated class loader. This class loader delegates class lookup to the application class loader, which is the loader that normally loads classes from the classpath. This creates a clear visibility direction for dependencies:
 
 ```mermaid
 flowchart TD
-    Source[Source class loader] -->|delegate tìm lớp| App[Application class loader]
-    App --> Jars[Các thư viện trên classpath]
-    Source --> Memory[Các class biên dịch từ source tree]
-    Main[Main.java và source dependencies] --> Source
-    Main -->|có thể tham chiếu| Jars
-    Jars -.->|không thể tham chiếu ngược| Memory
+    Source[Source class loader] -->|delegates class lookup| App[Application class loader]
+    App --> Jars[Libraries on classpath]
+    Source --> Memory[Classes compiled from source tree]
+    Main[Main.java and source dependencies] --> Source
+    Main -->|can reference| Jars
+    Jars -.->|cannot reference back| Memory
 ```
 
-Vì source class loader delegate tới application class loader:
+Because the source class loader delegates to the application class loader:
 
-- Mã nguồn được biên dịch trong source tree có thể tham chiếu các lớp trong JAR trên classpath.
-- Lớp nằm trong JAR trên application classpath không thể tham chiếu ngược đến lớp chỉ được khai báo trong source file của lần chạy đó. Khi biên dịch thư viện JAR, các lớp source chưa được biên dịch trong bộ nhớ chưa tồn tại trên classpath của thư viện.
-- Các source class được biên dịch trong bộ nhớ và không được ghi thành file `.class` vào thư mục dự án.
+- Source code compiled in the source tree can reference classes in JARs on the classpath.
+- Classes inside a JAR on the application classpath cannot reference back to classes declared only in source files of that run. When the library JAR was compiled, the in-memory compiled source classes did not yet exist on the library's classpath.
+- Source classes are compiled in memory and are not written as `.class` files to the project directory.
 
-Đây là mô hình phù hợp cho chương trình nhỏ, ví dụ học tập, tiện ích dòng lệnh hoặc thử nghiệm API. Nếu một thư viện cần gọi ngược vào lớp ứng dụng, hãy đóng gói API chung thành một thư viện mà cả hai phía đều nhìn thấy, hoặc dùng quy trình build thông thường để biên dịch các phần phụ thuộc vào nhau.
+This model is suitable for small programs, learning examples, command-line utilities, or API experiments. If a library needs to call back into application classes, package the shared API into a library visible to both sides, or use a standard build workflow to compile mutually dependent parts.
 
-## 4. Nhận diện xung đột tên lớp
+## 4. Detecting Class Name Collisions
 
-Một class được nhận diện ở runtime bởi tên nhị phân và class loader đã định nghĩa nó. Vì source-file mode dùng class loader riêng cho source classes, việc để cùng một tên lớp xuất hiện ở nhiều nơi có thể dẫn đến lỗi hoặc khiến chương trình dùng nhầm phiên bản.
+A class is identified at runtime by its binary name and the class loader that defined it. Because source-file mode uses a dedicated class loader for source classes, having the same class name appear in multiple places can lead to errors or cause the program to use the wrong version.
 
-### 4.1. Trùng tên với lớp khởi chạy
+### 4.1. Collision with the Launched Class Name
 
-Giả sử source file khai báo `package demo;` và lớp khởi chạy là `demo.Main`. Nếu một thư mục hoặc JAR trên application classpath cũng chứa lớp `demo.Main`, launcher báo lỗi. Đây là trường hợp được source-file mode quy định rõ: classpath không được có lớp cùng tên với lớp được khởi chạy từ source file.
+Suppose a source file declares `package demo;` and the launched class is `demo.Main`. If a directory or JAR on the application classpath also contains the `demo.Main` class, the launcher reports an error. This case is explicitly specified by source-file mode: the classpath must not contain a class with the same name as the class launched from a source file.
 
-Ví dụ cấu trúc có vấn đề:
+Example of a problematic structure:
 
 ```text
 project/
@@ -156,49 +156,49 @@ project/
     └── demo/Main.class
 ```
 
-Nếu `legacy-app.jar` chứa `demo.Main`, lệnh sau sẽ không khởi chạy được:
+If `legacy-app.jar` contains `demo.Main`, the following command will fail to launch:
 
 ```bash
 java --class-path "lib/legacy-app.jar" src/demo/Main.java
 ```
 
-Hãy đổi package hoặc tên lớp khởi chạy, hoặc loại JAR chứa lớp trùng khỏi classpath. Nếu cần chạy lớp `demo.Main` đã đóng gói trong JAR, hãy dùng chế độ chạy class/JAR phù hợp thay vì source-file mode cho cùng tên lớp.
+Change the package or name of the launched class, or remove the JAR containing the duplicate class from the classpath. If you need to run the `demo.Main` class packaged inside the JAR, use the appropriate class/JAR execution mode instead of source-file mode for the same class name.
 
-### 4.2. Trùng tên giữa source dependency và một JAR
+### 4.2. Collision Between a Source Dependency and a JAR
 
-Ví dụ source tree có `demo.MessageHelper.java`, đồng thời một JAR trên classpath cũng chứa `demo.MessageHelper`. Không nên dựa vào giả định rằng source file luôn ghi đè lớp trong JAR. Source class loader delegate tới application class loader; classpath có thể cung cấp lớp cùng tên trước khi source loader tự định nghĩa lớp đó. Launcher chỉ quy định lỗi rõ ràng cho trường hợp trùng với lớp khởi chạy; không nên dựa vào một quy tắc override tổng quát cho mọi source dependency.
+For example, the source tree contains `demo.MessageHelper.java`, while a JAR on the classpath also contains `demo.MessageHelper`. You should not rely on an assumption that the source file always overrides the class in the JAR. The source class loader delegates to the application class loader; the classpath can provide the identically named class before the source loader defines that class itself. The launcher only specifies an explicit error for collisions with the launched class; do not rely on a general override rule for all source dependencies.
 
-Để tránh lỗi khó chẩn đoán:
+To avoid hard-to-diagnose bugs:
 
-- Không khai báo cùng fully qualified class name trong source tree và thư viện JAR.
-- Nếu muốn dùng phiên bản source, loại phiên bản JAR chứa cùng lớp khỏi classpath hoặc đổi package của lớp source.
-- Nếu muốn dùng phiên bản trong JAR, xóa hoặc đổi tên source dependency bị trùng.
+- Do not declare the same fully qualified class name in both the source tree and a library JAR.
+- If you want to use the source version, remove the JAR containing the same class from the classpath or rename the package of the source class.
+- If you want to use the version in the JAR, delete or rename the duplicate source dependency.
 
-### 4.3. Trùng lớp giữa nhiều JAR
+### 4.3. Class Collisions Across Multiple JARs
 
-Classpath có thể chứa nhiều JAR cùng định nghĩa một fully qualified class name, ví dụ hai phiên bản khác nhau của một thư viện. Application class loader chỉ định nghĩa một lớp cho mỗi tên trong loader đó; thứ tự classpath ảnh hưởng đến bản được tìm thấy. Nếu chương trình được biên dịch với API của một phiên bản nhưng runtime nạp phiên bản khác, có thể gặp các lỗi như `NoSuchMethodError`, `NoSuchFieldError` hoặc `AbstractMethodError`.
+The classpath may contain multiple JARs defining the same fully qualified class name, such as two different versions of a library. The application class loader only defines one class per name within that loader; classpath order affects which copy is found. If the program was compiled against the API of one version but runtime loads another version, errors such as `NoSuchMethodError`, `NoSuchFieldError`, or `AbstractMethodError` can occur.
 
-Ví dụ:
+Example:
 
 ```text
 lib/
-├── library-v1.jar   # com.example.Client có method send(String)
-└── library-v2.jar   # com.example.Client có method send(String, int)
+├── library-v1.jar   # com.example.Client has method send(String)
+└── library-v2.jar   # com.example.Client has method send(String, int)
 ```
 
-Nếu cả hai JAR đều nằm trên classpath, chương trình có thể nạp một phiên bản không tương thích với phiên bản mà mã nguồn kỳ vọng. Cách xử lý là chọn một phiên bản duy nhất, loại dependency trùng hoặc điều chỉnh thứ tự classpath có chủ đích. Không dùng wildcard khi thư mục có nhiều phiên bản của cùng thư viện vì thứ tự JAR được mở rộng không xác định.
+If both JARs are on the classpath, the program may load a version incompatible with the one expected by the source code. The fix is to choose a single version, remove the duplicate dependency, or intentionally adjust the classpath order. Do not use a wildcard when a directory contains multiple versions of the same library because the JAR expansion order is unspecified.
 
-### 4.4. Kiểm tra lớp thực tế được nạp từ đâu
+### 4.4. Checking Where a Class Is Actually Loaded From
 
-Có thể yêu cầu JVM ghi log quá trình nạp lớp bằng Unified Logging:
+You can ask the JVM to log class loading using Unified Logging:
 
 ```bash
 java -Xlog:class+load=info --class-path "lib/*" src/demo/Main.java
 ```
 
-Tìm tên lớp đáng ngờ trong log và kiểm tra nguồn nạp của nó. Cách này hữu ích khi chương trình chạy được nhưng sử dụng nhầm phiên bản lớp.
+Search the log for the suspicious class name and check its load source. This is useful when the program runs but uses the wrong version of a class.
 
-Có thể kiểm tra class loader của một lớp ngay trong chương trình:
+You can check a class's class loader directly inside the program:
 
 ```java
 import org.apache.commons.lang3.StringUtils;
@@ -211,39 +211,39 @@ System.out.println(
 );
 ```
 
-`getClassLoader()` cho biết loader đã định nghĩa lớp. `getProtectionDomain().getCodeSource()` thường cho biết vị trí JAR hoặc thư mục chứa lớp; giá trị có thể là `null` tùy cách lớp được nạp. Có thể dùng lệnh `jar --list --file path/to/library.jar` để kiểm tra một JAR có chứa đường dẫn lớp như `demo/MessageHelper.class` hay không.
+`getClassLoader()` indicates the loader that defined the class. `getProtectionDomain().getCodeSource()` usually reports the JAR or directory location containing the class; the value can be `null` depending on how the class was loaded. You can use `jar --list --file path/to/library.jar` to check whether a JAR contains a class path such as `demo/MessageHelper.class`.
 
-## 5. Các giới hạn cần biết khi dùng source launcher
+## 5. Limitations to Know When Using the Source Launcher
 
-Source launcher thuận tiện cho chương trình gọn, nhưng không thay thế toàn bộ quy trình build:
+The source launcher is convenient for concise programs, but it does not replace a full build workflow:
 
-- Launcher tự tìm source dependency trong source root được tính từ package của file khởi chạy. Source file nằm ngoài cây này không tự động được tìm thấy bằng cách thêm một thư mục tùy ý như khi cấu hình `javac --source-path`.
-- Annotation processing bị tắt trong source-file mode, tương đương `-proc:none`. Vì vậy không thể trông chờ annotation processor trên classpath sinh mã nguồn trong lần chạy này.
-- Launcher không cung cấp cách truyền mọi compiler option tùy ý như `-processor` hoặc `-Werror`.
-- Nếu có `module-info.java` tại source root, các lớp trong source tree được đặt trong named module. Nếu không có, chúng chạy trong unnamed module. Ví dụ của bài dùng classpath và không khai báo `module-info.java`.
-- `-jar` dùng JAR được chỉ định làm nguồn cho user classes và bỏ qua các thiết lập classpath khác. Khi khởi chạy source file với thư viện phụ thuộc, dùng `--class-path` như các ví dụ thay vì `-jar`.
+- The launcher automatically searches for dependent sources within the source root computed from the launched file's package. Source files outside this tree are not automatically found by adding an arbitrary directory as when configuring `javac --source-path`.
+- Annotation processing is disabled in source-file mode, equivalent to `-proc:none`. Therefore, you cannot expect annotation processors on the classpath to generate source code during this run.
+- The launcher provides no way to pass arbitrary compiler options such as `-processor` or `-Werror`.
+- If `module-info.java` is present at the source root, classes in the source tree are placed in a named module. If not, they run in an unnamed module. The examples in this lesson use the classpath and do not declare `module-info.java`.
+- `-jar` uses the specified JAR as the source of user classes and ignores other classpath settings. When launching a source file with dependent libraries, use `--class-path` as shown in the examples rather than `-jar`.
 
-Nếu dự án cần annotation processing, nhiều source root, compiler flags, đóng gói hoặc quản lý dependency phức tạp, hãy dùng `javac` cùng build tool như Maven hoặc Gradle. Source launcher vẫn hữu ích cho việc chạy nhanh một nhóm source file nhỏ với các JAR đã có sẵn.
+If a project needs annotation processing, multiple source roots, compiler flags, packaging, or complex dependency management, use `javac` with a build tool such as Maven or Gradle. The source launcher remains useful for quickly running a small group of source files with prebuilt JARs.
 
-## 6. Quy trình xử lý khi gặp lỗi
+## 6. Error Troubleshooting Guide
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| `package ... does not exist` hoặc `cannot find symbol` cho lớp thư viện | JAR chưa có trên classpath, đường dẫn sai hoặc thiếu dependency bắc cầu | Kiểm tra `--class-path`, vị trí JAR và các JAR phụ thuộc. |
-| Không tìm thấy source class phụ thuộc | Source file nằm sai package path hoặc ngoài source root | Đặt file theo cấu trúc package dưới source root của lớp khởi chạy. |
-| Launcher báo lớp khởi chạy đã tồn tại trên classpath | JAR/thư mục có cùng fully qualified name với lớp được chạy từ source file | Đổi tên/package hoặc bỏ lớp trùng khỏi classpath. |
-| `NoSuchMethodError` hoặc `NoSuchFieldError` | Runtime nạp phiên bản thư viện không tương thích với API mà mã nguồn dùng | Loại JAR trùng, chọn đúng phiên bản và kiểm tra thứ tự classpath. |
-| JAR trên classpath cần gọi lớp trong source tree | Chiều phụ thuộc ngược với mô hình class loader của source launcher | Đóng gói API chung thành thư viện hoặc chuyển sang quy trình build thông thường. |
+| `package ... does not exist` or `cannot find symbol` for a library class | JAR is not on the classpath, path is wrong, or transitive dependency is missing | Check `--class-path`, JAR location, and dependent JARs. |
+| Cannot find dependent source class | Source file is at the wrong package path or outside the source root | Place the file according to the package structure under the launched class's source root. |
+| Launcher reports that the launched class already exists on the classpath | A JAR/directory has the same fully qualified name as the class run from the source file | Rename/repackage or remove the duplicate class from the classpath. |
+| `NoSuchMethodError` or `NoSuchFieldError` | Runtime loaded a library version incompatible with the API used by the source code | Remove duplicate JARs, choose the right version, and check classpath order. |
+| A JAR on the classpath needs to call a class in the source tree | Dependency direction is reversed relative to the source launcher's class loader model | Package the shared API as a library or switch to a standard build workflow. |
 
-## 7. Ghi nhớ
+## 7. Takeaways
 
-JEP 458 cho phép `java Main.java` tự tìm và biên dịch source dependency từ source root, đồng thời `--class-path` cung cấp các thư viện JAR cần thiết cho cả compile và runtime. Hãy đặt option classpath trước source file, giữ source tree đúng cấu trúc package và chỉ đưa những JAR cần thiết vào classpath.
+JEP 458 allows `java Main.java` to automatically find and compile source dependencies from the source root, while `--class-path` provides the JAR libraries needed for both compile time and runtime. Place the classpath option before the source file, keep the source tree aligned with the package structure, and include only the necessary JARs on the classpath.
 
-Khi kiểm tra xung đột, chú ý ba trường hợp: lớp khởi chạy trùng tên với lớp trên application classpath sẽ gây lỗi; source dependency trùng tên với lớp trong JAR có thể bị phân giải qua class loader cha; và nhiều JAR chứa cùng lớp có thể khiến runtime nạp nhầm phiên bản. Dùng classpath tường minh, tránh định nghĩa trùng fully qualified name và kiểm tra `-Xlog:class+load=info` khi cần xác định nguồn của lớp.
+When checking for collisions, watch out for three cases: a launched class colliding with a class on the application classpath causes an error; a source dependency colliding with a class in a JAR may be resolved via the parent class loader; and multiple JARs containing the same class can cause runtime to load the wrong version. Use an explicit classpath, avoid duplicate definitions of fully qualified names, and inspect `-Xlog:class+load=info` when you need to determine a class's origin.
 
-Multi-file source launcher là tính năng stable từ Java 22 và tiếp tục có trong JDK 27. Không cần bật preview hay dùng incubator API. Hãy dùng nó cho chương trình nhỏ, thử nghiệm và tiện ích đơn giản; với ứng dụng cần kiểm soát build, annotation processing, module hoặc dependency phức tạp, hãy chuyển sang quy trình biên dịch và đóng gói đầy đủ.
+The multi-file source launcher is a stable feature as of Java 22 and continues to be available in JDK 27. There is no need to enable preview flags or use incubator APIs. Use it for small programs, experiments, and simple utilities; for applications requiring build control, annotation processing, modules, or complex dependencies, switch to a full compilation and packaging workflow.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 458: Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458)
 - [The `java` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)

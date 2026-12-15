@@ -1,116 +1,116 @@
-# Kiểm tra khả năng hỗ trợ theo hệ điều hành trước khi gọi API Desktop và hình ảnh (Java 9+)
+# Checking OS Support Before Calling Desktop and Imaging APIs (Java 9+)
 
-## 1. Bài toán: cùng mã Java, môi trường chạy có thể khác nhau
+## 1. The Problem: Same Java Code, Different Runtime Environments
 
-Ứng dụng Java có thể được triển khai trên Windows, macOS, Linux, máy ảo, máy chủ không có màn hình, container hoặc phiên làm việc qua remote desktop. Một số thao tác như mở ảnh bằng ứng dụng mặc định, bật trình duyệt, đưa file vào thùng rác, hiển thị biểu tượng ở khay hệ thống hay cập nhật tiến trình trên taskbar phụ thuộc trực tiếp vào **tính năng của môi trường desktop hiện tại**. Việc lớp API có sẵn trong JDK **không bảo đảm** môi trường đang chạy triển khai được thao tác đó.
+A Java application can be deployed on Windows, macOS, Linux, virtual machines, headless servers, containers, or remote desktop sessions. Operations such as opening an image in the default viewer, launching a browser, moving a file to the trash, displaying a system tray icon, or updating taskbar progress depend directly on the **capabilities of the current desktop environment**. Simply having an API class present in the JDK **does not guarantee** the running environment supports that operation.
 
-Ví dụ: `java.awt.Desktop` cung cấp `open(File)` để mở tệp bằng ứng dụng gắn với phần mở rộng của hệ điều hành. Tuy nhiên, trên server/headless, không có desktop session; hoặc `Desktop.Action.OPEN` được hỗ trợ nhưng file `.png` không có ứng dụng được đăng ký để mở. Cả hai trường hợp cần đường xử lý khác.
+For example, `java.awt.Desktop` provides `open(File)` to open a file using the application associated with its extension by the OS. However, on a headless server there is no desktop session; or `Desktop.Action.OPEN` may be supported while `.png` files have no registered handler. Both cases require an alternate path.
 
-Trong bối cảnh Java 9+, có một số khả năng desktop đáng chú ý vẫn được sử dụng hiện nay: `Desktop.browseFileDirectory(...)`, `Desktop.moveToTrash(...)` (từ Java 9), `Taskbar` (từ Java 9), `SystemTray`, `Robot`, cùng `ImageIO` và `BufferedImage` cho xử lý ảnh không cần cửa sổ. Điều quan trọng là **kiểm tra đúng loại hỗ trợ trước khi gọi, rồi vẫn xử lý lỗi khi gọi**.
+In the Java 9+ ecosystem, several notable desktop capabilities remain widely used today: `Desktop.browseFileDirectory(...)`, `Desktop.moveToTrash(...)` (since Java 9), `Taskbar` (since Java 9), `SystemTray`, `Robot`, along with `ImageIO` and `BufferedImage` for windowless image processing. The key rule is to **check the right kind of support before calling, and still handle errors when calling**.
 
-**Nguyên tắc:** Đừng suy ra khả năng từ `System.getProperty("os.name")` như “Windows chắc chắn hỗ trợ” hoặc “Linux chắc chắn không hỗ trợ”. Kiểm tra tại runtime vì kết quả còn phụ thuộc session đồ họa, window manager, liên kết ứng dụng, quyền người dùng, JDK/provider và chính sách của hệ thống.
+**Principle:** Never infer capabilities from `System.getProperty("os.name")`, such as assuming "Windows always supports X" or "Linux never supports Y." Check at runtime, because behavior also depends on the graphical session, window manager, application associations, user permissions, JDK/provider, and system policies.
 
-## 2. Ba tầng kiểm tra khi gọi API phụ thuộc desktop
+## 2. Three Check Layers When Calling Desktop-Dependent APIs
 
 ```text
-1. Có giao diện đồ họa khả dụng?
+1. Is a graphical UI available?
    GraphicsEnvironment.isHeadless()
                |
-       headless? ── Có ──> Fallback không cần desktop
+       headless? ── Yes ──> Fallback without desktop
                |
-              Không
+               No
                v
-2. API/capability cấp nền tảng được hỗ trợ?
+2. Is the platform-level API/capability supported?
    Desktop.isDesktopSupported()
    Taskbar.isTaskbarSupported()
    SystemTray.isSupported()
                |
-         không ──────────> Fallback
+           No ───────────> Fallback
                |
-              Có
+              Yes
                v
-3. Thao tác/tính năng cụ thể được hỗ trợ?
+3. Is the specific action/feature supported?
    Desktop.isSupported(action)
    Taskbar.isSupported(feature)
                |
-       không ────────────> Fallback
+           No ───────────> Fallback
                |
-              Có
+              Yes
                v
-   Gọi thao tác thực tế trong try/catch
-   (vẫn có thể lỗi do file/URI/permission/handler)
+   Invoke the actual operation inside try/catch
+   (can still fail due to file/URI/permission/handler)
 ```
 
-### Tầng 1 — Headless
+### Layer 1 — Headless
 
-`GraphicsEnvironment.isHeadless()` kiểm tra môi trường có thể hỗ trợ màn hình, bàn phím và chuột hay không. `true` là tín hiệu không thực hiện hoạt động cần desktop GUI. Đáng chú ý, một máy chạy Windows hoặc macOS vẫn có thể bị đặt vào chế độ headless; một container Linux cũng có thể không có display server. `-Djava.awt.headless=true` chủ động bật chế độ này.
+`GraphicsEnvironment.isHeadless()` checks whether the environment can support a display, keyboard, and mouse. `true` signals not to perform operations requiring a desktop GUI. Notably, even a Windows or macOS machine can be placed in headless mode, and a Linux container may lack a display server. `-Djava.awt.headless=true` explicitly enables this mode.
 
-`false` **không chứng minh** máy có đủ mọi dịch vụ desktop. Vì vậy còn phải kiểm tra API/thao tác cụ thể và xử lý lỗi lúc chạy.
+`false` **does not prove** the machine provides every desktop service. You must still check specific APIs/actions and handle runtime errors.
 
-### Tầng 2 — Có API cấp nền tảng không?
+### Layer 2 — Is the platform-level API available?
 
-- `Desktop.isDesktopSupported()` trước `Desktop.getDesktop()`.
-- `Taskbar.isTaskbarSupported()` trước `Taskbar.getTaskbar()`.
-- `SystemTray.isSupported()` trước `SystemTray.getSystemTray()`.
-- Với chụp ảnh màn hình hoặc điều khiển chuột/bàn phím bằng `Robot`, cần môi trường không headless **và** thử tạo `new Robot()` trong `try/catch` vì quyền điều khiển/ghi hình có thể bị hệ điều hành hạn chế.
+- `Desktop.isDesktopSupported()` before `Desktop.getDesktop()`.
+- `Taskbar.isTaskbarSupported()` before `Taskbar.getTaskbar()`.
+- `SystemTray.isSupported()` before `SystemTray.getSystemTray()`.
+- For screen capture or mouse/keyboard automation with `Robot`, require a non-headless environment **and** construct `new Robot()` inside `try/catch`, since input control or screen capture permissions may be restricted by the OS.
 
-### Tầng 3 — Có tính năng cụ thể không?
+### Layer 3 — Is the specific feature supported?
 
-Có `Desktop` chưa đủ để `PRINT`, `EDIT`, `BROWSE` hay `MOVE_TO_TRASH` đều hoạt động. Dùng `desktop.isSupported(Desktop.Action.XXX)`. Tương tự, có `Taskbar` chưa đủ để hiển thị progress, badge hay menu; dùng `taskbar.isSupported(Taskbar.Feature.XXX)`.
+Having `Desktop` does not mean `PRINT`, `EDIT`, `BROWSE`, or `MOVE_TO_TRASH` all work. Query `desktop.isSupported(Desktop.Action.XXX)`. Likewise, having `Taskbar` does not mean progress, badges, or menus are supported; query `taskbar.isSupported(Taskbar.Feature.XXX)`.
 
-Ngay cả khi `isSupported(...)` trả `true`, thao tác trên **file/URI cụ thể** vẫn có thể thất bại. Ví dụ `OPEN` được hỗ trợ nhưng chưa có ứng dụng mặc định cho loại file. Hãy giữ fallback rõ ràng và xử lý `IOException`, `UnsupportedOperationException` cùng lỗi truy cập/đối số phù hợp theo hợp đồng API.
+Even when `isSupported(...)` returns `true`, acting on a **specific file or URI** can still fail. For example, `OPEN` may be supported while no default viewer exists for that file type. Maintain clear fallbacks and catch `IOException`, `UnsupportedOperationException`, and relevant access/argument exceptions per the API contract.
 
-## 3. Bảng kiểm tra API hiện hành
+## 3. Current API Verification Matrix
 
-| Nhu cầu | Kiểm tra trước khi gọi | API cần bảo vệ | Fallback hợp lý |
+| Need | Pre-call checks | Protected API | Sensible fallback |
 | --- | --- | --- | --- |
-| Mở file ảnh bằng ứng dụng mặc định | `!isHeadless()`, `Desktop.isDesktopSupported()`, `desktop.isSupported(OPEN)` | `desktop.open(file)` | Đưa đường dẫn/tệp tải xuống cho người dùng, xử lý ảnh trong ứng dụng |
-| Mở URL trong trình duyệt | Các kiểm tra Desktop + `BROWSE` | `desktop.browse(uri)` | Hiển thị nút/link để người dùng tự mở trên client |
-| Soạn email bằng ứng dụng email | Các kiểm tra Desktop + `MAIL` | `desktop.mail(uri)` | Hiển thị địa chỉ/liên kết `mailto:` |
-| In file qua ứng dụng được đăng ký | Các kiểm tra Desktop + `PRINT` | `desktop.print(file)` | Tạo file đầu ra, dùng quy trình in của ứng dụng |
-| Mở trình quản lý file, chọn file | Các kiểm tra Desktop + `BROWSE_FILE_DIR` | `desktop.browseFileDirectory(file)` | Cho người dùng đường dẫn hoặc cơ chế duyệt file của ứng dụng |
-| Chuyển file vào Trash/Recycle Bin | Các kiểm tra Desktop + `MOVE_TO_TRASH`; phải có xác nhận của người dùng | `desktop.moveToTrash(file)` | Không tự xóa khi tính năng không có; báo không hỗ trợ |
-| Cập nhật tiến trình taskbar/dock | `!isHeadless()`, `Taskbar.isTaskbarSupported()`, `taskbar.isSupported(PROGRESS_VALUE)` | `taskbar.setProgressValue(value)` | Thanh tiến trình trong UI/log |
-| Hiển thị tray icon | `!isHeadless()`, `SystemTray.isSupported()` | `SystemTray.getSystemTray()`, `add(trayIcon)` | Notification trong app hoặc log |
-| Chụp màn hình bằng Robot | `!isHeadless()`, tạo `Robot` thành công, kiểm tra quyền và vùng capture | `robot.createScreenCapture(rect)` | Không chụp, yêu cầu người dùng cấp quyền hoặc cung cấp ảnh |
-| Đọc/ghi định dạng ảnh | `ImageIO.getImageReadersByFormatName(format).hasNext()` và `getImageWritersByFormatName(...)` | `ImageIO.read`, `ImageIO.write` | Dùng định dạng/codec có sẵn hoặc báo lỗi |
-| Vẽ ảnh hoàn toàn trong bộ nhớ | Không cần desktop/headful; dùng `BufferedImage` + `Graphics2D` | `createGraphics()`, `draw...` | Không cần fallback theo OS; xử lý IO/giới hạn bộ nhớ nếu lưu file |
+| Open image file with default app | `!isHeadless()`, `Desktop.isDesktopSupported()`, `desktop.isSupported(OPEN)` | `desktop.open(file)` | Give user path/download, or display image inside the app |
+| Open URL in browser | Desktop checks + `BROWSE` | `desktop.browse(uri)` | Display clickable button/link for user on client |
+| Compose email in mail client | Desktop checks + `MAIL` | `desktop.mail(uri)` | Display address or `mailto:` link |
+| Print file via registered app | Desktop checks + `PRINT` | `desktop.print(file)` | Generate output file and use in-app print flow |
+| Open file manager and select file | Desktop checks + `BROWSE_FILE_DIR` | `desktop.browseFileDirectory(file)` | Provide file path or app's own file browser |
+| Move file to Trash/Recycle Bin | Desktop checks + `MOVE_TO_TRASH`; require user confirmation | `desktop.moveToTrash(file)` | Do not silently delete if unavailable; report unsupported |
+| Update taskbar/dock progress | `!isHeadless()`, `Taskbar.isTaskbarSupported()`, `taskbar.isSupported(PROGRESS_VALUE)` | `taskbar.setProgressValue(value)` | In-UI progress bar or log |
+| Display tray icon | `!isHeadless()`, `SystemTray.isSupported()` | `SystemTray.getSystemTray()`, `add(trayIcon)` | In-app notification or log |
+| Capture screen with Robot | `!isHeadless()`, `Robot` succeeds, verify permission and capture bounds | `robot.createScreenCapture(rect)` | Skip capture; ask user for permission or image file |
+| Read/write image format | `ImageIO.getImageReadersByFormatName(format).hasNext()` and `getImageWritersByFormatName(...)` | `ImageIO.read`, `ImageIO.write` | Use an available format/codec or report error |
+| Render images purely in memory | No desktop/headful needed; use `BufferedImage` + `Graphics2D` | `createGraphics()`, `draw...` | No OS fallback needed; handle I/O or memory limits when saving |
 
-`java.desktop` là module chứa các API AWT/Swing và ImageIO trên các JDK Java SE hiện đại. Nếu dùng `module-info.java`, khai báo `requires java.desktop;`. Khi ứng dụng được đóng gói thành custom runtime qua `jlink`, cũng cần bảo đảm module tương ứng nằm trong runtime image.
+`java.desktop` is the module containing AWT/Swing and ImageIO APIs in modern Java SE JDKs. If using `module-info.java`, declare `requires java.desktop;`. When packaging a custom runtime with `jlink`, ensure that module is included in the runtime image.
 
-## 4. Desktop: kiểm tra hỗ trợ chung và từng action
+## 4. Desktop: Checking General Support and Individual Actions
 
-### 4.1. Các action thường dùng
+### 4.1. Common actions
 
-`Desktop.Action` cung cấp các action quen thuộc `OPEN`, `EDIT`, `PRINT`, `BROWSE`, `MAIL`; từ Java 9 có thêm `BROWSE_FILE_DIR` và `MOVE_TO_TRASH`. Cách dùng chuẩn:
+`Desktop.Action` provides familiar actions `OPEN`, `EDIT`, `PRINT`, `BROWSE`, and `MAIL`; since Java 9, it also includes `BROWSE_FILE_DIR` and `MOVE_TO_TRASH`. Standard usage:
 
 ```java
 if (!GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported()) {
     Desktop desktop = Desktop.getDesktop();
     if (desktop.isSupported(Desktop.Action.BROWSE)) {
-        // Tại đây mới xem xét gọi desktop.browse(uri) theo nhu cầu người dùng.
+        // Only here consider calling desktop.browse(uri) on user request.
     }
 }
 ```
 
-Đây là **đoạn minh họa** cần import `java.awt.Desktop` và `java.awt.GraphicsEnvironment`. Kiểm tra `Desktop.isDesktopSupported()` trước `getDesktop()` là cần thiết vì `getDesktop()` có thể ném `HeadlessException` hoặc `UnsupportedOperationException` khi môi trường không phù hợp.
+This is an **illustrative snippet** needing imports `java.awt.Desktop` and `java.awt.GraphicsEnvironment`. Checking `Desktop.isDesktopSupported()` before `getDesktop()` is necessary because `getDesktop()` can throw `HeadlessException` or `UnsupportedOperationException` in unsupported environments.
 
-### 4.2. Khi đã hỗ trợ action, vẫn có thể lỗi
+### 4.2. Even when an action is supported, calls can fail
 
-Ví dụ `Desktop.Action.OPEN` trả `true` là thông tin cấp nền tảng. Nó **không xác nhận** rằng file `example.png` tồn tại, có quyền đọc hoặc có viewer mặc định. `Desktop.open(...)` có thể ném `IOException` nếu không mở được ứng dụng liên kết. Kiểm tra capability và thử thao tác thành công là hai sự kiện khác nhau.
+For example, `Desktop.Action.OPEN` returning `true` is platform-level information. It **does not confirm** that `example.png` exists, is readable, or has a default viewer. `Desktop.open(...)` can throw `IOException` if no associated application can be launched. Capability support and execution success are two separate events.
 
-Các điểm cần nhớ theo action:
+Key per-action notes:
 
-- `OPEN`: truyền `File` thật sự tồn tại; OS tìm ứng dụng mặc định của loại file.
-- `BROWSE`: truyền `URI` hợp lệ, tốt nhất hạn chế scheme theo nhu cầu (thường là `https`). Không dùng chuỗi URI không tin cậy để gọi OS handler tùy ý.
-- `MAIL`: máy phải có ứng dụng mail mặc định hỗ trợ `mailto:`; nhiều máy chủ không có.
-- `EDIT`/`PRINT`: tính năng phụ thuộc association và ứng dụng đích, không tương đương “chỉnh sửa” hoặc “in” mọi định dạng file.
-- `BROWSE_FILE_DIR`: `Desktop.browseFileDirectory(file)` muốn tìm **thư mục chứa file và chọn file**; file và thư mục cha phải tồn tại.
-- `MOVE_TO_TRASH`: `Desktop.moveToTrash(file)` trả `boolean` cho biết thao tác thành công hay không. Đây là hành động ảnh hưởng dữ liệu, chỉ gọi khi người dùng đã chủ động yêu cầu/đồng ý và bạn đã xác minh đúng file.
+- `OPEN`: pass an existing `File`; the OS looks up the default app for that file type.
+- `BROWSE`: pass a valid `URI`, ideally restricting schemes as needed (usually `https`). Never pass untrusted URI strings to arbitrary OS handlers.
+- `MAIL`: the machine must have a default mail client supporting `mailto:`; many servers do not.
+- `EDIT`/`PRINT`: depends on associations and target applications, not guaranteed to edit or print every format.
+- `BROWSE_FILE_DIR`: `Desktop.browseFileDirectory(file)` locates **the parent folder and highlights the file**; both the file and parent directory must exist.
+- `MOVE_TO_TRASH`: `Desktop.moveToTrash(file)` returns a `boolean` indicating whether the operation succeeded. Since this affects user data, invoke it only on explicit user action/confirmation after verifying the exact file.
 
-### 4.3. Ví dụ helper mở ảnh an toàn theo khả năng
+### 4.3. Example of a capability-aware helper for opening images
 
-Đoạn mã sau là một **phương thức để đưa vào class của ứng dụng**, không phải chương trình độc lập. Nó chỉ nên được gọi khi người dùng nhấn lệnh **Mở ảnh**, hoặc một sự kiện được phép mở ứng dụng bên ngoài:
+The code below is a **method to place inside an application class**, not a standalone program. It should be called only when the user invokes **Open Image** or an authorized action to launch an external viewer:
 
 ```java
 import java.awt.Desktop;
@@ -133,22 +133,22 @@ static boolean tryOpenImage(Path imagePath) {
             return false;
         }
         desktop.open(imagePath.toFile());
-        return true; // Đã yêu cầu OS mở; chưa chắc viewer đã hiển thị thành công.
+        return true; // Asked the OS to open; does not guarantee viewer stayed visible.
     } catch (IOException | IllegalArgumentException
              | UnsupportedOperationException | SecurityException ex) {
-        // Ứng dụng thật nên ghi log phù hợp, không lộ đường dẫn nhạy cảm.
+        // Real apps should log appropriately without leaking sensitive paths.
         return false;
     }
 }
 ```
 
-**Giới hạn của helper:** `return true` chỉ cho biết Java gửi được yêu cầu mở file, không bảo đảm viewer bên ngoài thực sự hiển thị ảnh. Các điều kiện có thể thay đổi giữa lúc kiểm tra và lúc gọi, do đó `try/catch` vẫn cần thiết. Nếu đây là dịch vụ web, `desktop.open(...)` mở trên **máy đang chạy JVM**, không mở trình xem ảnh trên máy của người duyệt web. Với web app, hãy trả ảnh hoặc URL hợp lệ về client để trình duyệt xử lý.
+**Helper limitations:** `return true` indicates only that Java successfully submitted the open request, not that the external viewer actually rendered the image. Conditions can also change between check and call, so `try/catch` remains essential. In a web service, `desktop.open(...)` launches on **the machine running the JVM**, not on the remote browser user's computer. For web apps, return the image or valid URL to the client browser.
 
-## 5. Chương trình Java 17+ hoàn chỉnh kiểm tra mà không gọi GUI nguy hiểm
+## 5. Complete Java 17+ Program Checking Support Without Risky GUI Calls
 
-Chương trình `DesktopCapabilityCheck` in ra hỗ trợ runtime của `Desktop`, các action tiêu biểu, `Taskbar`, `SystemTray` và các codec PNG đã đăng ký. Nó còn tạo một ảnh PNG 16 × 16 bằng `BufferedImage` để chứng minh **tạo ảnh không cần desktop**. Chương trình **không tự mở cửa sổ, in file hay chuyển file vào thùng rác**.
+The `DesktopCapabilityCheck` program prints runtime support for `Desktop`, representative actions, `Taskbar`, `SystemTray`, and registered PNG codecs. It also generates a 16 × 16 PNG using `BufferedImage` to prove **image generation requires no desktop**. The program **never opens a window, prints a file, or moves anything to the trash**.
 
-Lưu file **`DesktopCapabilityCheck.java`**:
+Save as **`DesktopCapabilityCheck.java`**:
 
 ```java
 import java.awt.Color;
@@ -220,14 +220,14 @@ public final class DesktopCapabilityCheck {
 }
 ```
 
-### Cách chạy để tái hiện môi trường headless
+### Running to reproduce a headless environment
 
 ```bash
 javac -encoding UTF-8 DesktopCapabilityCheck.java
 java "-Djava.awt.headless=true" DesktopCapabilityCheck
 ```
 
-Với bộ JDK chuẩn có PNG reader/writer đi kèm, stdout của lệnh trên:
+On a standard JDK with bundled PNG reader/writer, stdout is:
 
 ```text
 Headless: true
@@ -239,65 +239,65 @@ PNG writer: true
 PNG saved: sample.png
 ```
 
-Lệnh tạo file `sample.png` ngay trong thư mục hiện hành. Kết quả đã được **biên dịch bằng `javac --release 17` và chạy trên JDK 24** với chế độ headless; PNG được tạo thực tế. Nếu provider ImageIO của môi trường thay đổi, có thể không có writer PNG, chương trình sẽ không tạo file và sẽ in `PNG writer: false`; không được giả định hỗ trợ mọi codec.
+The command creates `sample.png` in the current directory. This output was verified by **compiling with `javac --release 17` and running on JDK 24** in headless mode; the PNG was actually created. If an environment alters ImageIO providers and lacks a PNG writer, no file is created and `PNG writer: false` is printed; never assume every codec is present.
 
-Chạy **không** đặt `java.awt.headless=true` trên máy có desktop:
+Run **without** `java.awt.headless=true` on a desktop machine:
 
 ```bash
 java DesktopCapabilityCheck
 ```
 
-Kết quả `Headless`, `Desktop available`, từng action và Taskbar/SystemTray **không cố định**. Có thể `Desktop available: true` nhưng `Desktop.MOVE_TO_TRASH: false`; điều này hoàn toàn bình thường. Máy có desktop không có nghĩa mọi feature được hỗ trợ.
+`Headless`, `Desktop available`, individual actions, and Taskbar/SystemTray **are not fixed**. You may see `Desktop available: true` alongside `Desktop.MOVE_TO_TRASH: false`, which is completely normal. A desktop environment does not imply every feature is supported.
 
-### Tại sao thứ tự kiểm tra trong mã đúng?
+### Why is the check order in the code right?
 
-1. `GraphicsEnvironment.isHeadless()` ngăn truy cập GUI khi thiếu display.
-2. `Desktop.isDesktopSupported()` được gọi trước `Desktop.getDesktop()`; chỉ khi có desktop mới kiểm tra từng `Desktop.Action`.
-3. `Taskbar.isTaskbarSupported()` được gọi trước `Taskbar.getTaskbar()`; hỗ trợ `PROGRESS_VALUE` được kiểm tra riêng.
-4. `SystemTray.isSupported()` là điều kiện trước khi lấy `SystemTray` và thêm icon trong ứng dụng thật.
-5. `ImageIO` được kiểm tra bằng **registry codec**, độc lập với tình trạng desktop; `BufferedImage` + `Graphics2D` có thể render vào bộ nhớ ở chế độ headless.
-6. Sau khi vẽ xong phải `dispose()` đối tượng `Graphics2D`; `ImageIO.write(...)` trả `boolean` để báo có writer phù hợp, hoặc có thể ném `IOException` nếu xuất file lỗi.
+1. `GraphicsEnvironment.isHeadless()` prevents GUI access when no display exists.
+2. `Desktop.isDesktopSupported()` is checked before `Desktop.getDesktop()`; individual `Desktop.Action` values are checked only when desktop support exists.
+3. `Taskbar.isTaskbarSupported()` is checked before `Taskbar.getTaskbar()`; `PROGRESS_VALUE` support is checked separately.
+4. `SystemTray.isSupported()` gates obtaining `SystemTray` and adding icons in real applications.
+5. `ImageIO` queries the **codec registry**, independent of desktop availability; `BufferedImage` + `Graphics2D` can render in memory while headless.
+6. After painting, `Graphics2D.dispose()` must be called; `ImageIO.write(...)` returns `boolean` indicating whether a writer matched, or throws `IOException` if writing fails.
 
-Chương trình là **báo cáo khả năng**, chưa phải bảo đảm tác vụ GUI cụ thể sẽ thành công: khi muốn mở browser, in hoặc dùng tray icon, mã thực thi phải kiểm tra điều kiện đầu vào và bắt lỗi riêng.
+This program is a **capability report**, not a guarantee that concrete GUI operations will succeed: before browsing, printing, or adding a tray icon, execution code must validate inputs and catch errors.
 
-## 6. Taskbar và SystemTray: kiểm tra hai lớp hỗ trợ
+## 6. Taskbar and SystemTray: Two Levels of Support Checks
 
 ### 6.1. `Taskbar` (Java 9+)
 
-`java.awt.Taskbar` cho phép tích hợp với vùng taskbar/dock như biểu tượng ứng dụng, badge, menu hay progress **tùy tính năng của nền tảng**. Sử dụng như sau:
+`java.awt.Taskbar` enables integrating with the taskbar/dock for application icons, badges, menus, or progress **depending on platform capabilities**. Usage:
 
 ```java
 if (!GraphicsEnvironment.isHeadless() && Taskbar.isTaskbarSupported()) {
     Taskbar taskbar = Taskbar.getTaskbar();
     if (taskbar.isSupported(Taskbar.Feature.PROGRESS_VALUE)) {
-        taskbar.setProgressValue(40); // Giá trị 0..100 cho tác vụ có tiến độ.
+        taskbar.setProgressValue(40); // Value 0..100 for a task with progress.
     }
 }
 ```
 
-Đây là **đoạn minh họa** cần import `java.awt.Taskbar` và `java.awt.GraphicsEnvironment`. Đừng cập nhật tiến độ theo một con số cố định trong ứng dụng thật: lấy phần trăm từ tác vụ, và chỉ cập nhật nếu feature được hỗ trợ. `Taskbar.isTaskbarSupported()==true` **không bảo đảm** có `PROGRESS_VALUE`. Trên một số desktop environment, Taskbar hoàn toàn không khả dụng. Nếu không hỗ trợ, hãy hiển thị progress trong cửa sổ ứng dụng, nội dung web hoặc log.
+This is an **illustrative snippet** requiring imports `java.awt.Taskbar` and `java.awt.GraphicsEnvironment`. Do not hardcode progress values in a real app: compute the percentage from the task and update only if the feature is supported. `Taskbar.isTaskbarSupported()==true` **does not guarantee** `PROGRESS_VALUE`. On some desktop environments, Taskbar is completely unavailable. When unsupported, display progress inside the application window, web UI, or logs.
 
-Các feature khác như `PROGRESS_VALUE_WINDOW`, `ICON_BADGE_TEXT`, `MENU` hay yêu cầu user attention cũng phải được kiểm tra riêng bằng `isSupported(feature)` trước khi gọi các phương thức tương ứng. Một số thao tác window-specific còn yêu cầu cửa sổ đang hiển thị hợp lệ.
+Other features such as `PROGRESS_VALUE_WINDOW`, `ICON_BADGE_TEXT`, `MENU`, or user attention requests must also be checked individually with `isSupported(feature)` before calling their methods. Some window-specific calls also require the window to be visible/displayable.
 
 ### 6.2. `SystemTray`
 
-`SystemTray.isSupported()` kiểm tra khả năng tiếp cận khay hệ thống, nhưng **không cam kết mọi thao tác menu, icon và event** đều hoạt động giống nhau. Nếu được hỗ trợ, ứng dụng mới tạo `TrayIcon` và thêm vào tray; `SystemTray.add(...)` có thể ném `AWTException` (ví dụ giới hạn không gian hoặc môi trường).
+`SystemTray.isSupported()` checks access to the system tray, yet **does not guarantee all menu, icon, and event behaviors** match across platforms. If supported, construct `TrayIcon` and add it to the tray; `SystemTray.add(...)` can throw `AWTException` (e.g., space or environment limits).
 
 ```java
 if (!GraphicsEnvironment.isHeadless() && SystemTray.isSupported()) {
     SystemTray tray = SystemTray.getSystemTray();
-    // Tạo TrayIcon có image và listener phù hợp, rồi gọi tray.add(icon).
-    // Khi thoát ứng dụng: tray.remove(icon).
+    // Create a TrayIcon with image and listeners, then call tray.add(icon).
+    // On app exit: tray.remove(icon).
 }
 ```
 
-Đoạn mã trên là **minh họa**, chưa phải chương trình độc lập; cần import `SystemTray`, `GraphicsEnvironment`. Khi có tray icon, nên có hành vi thay thế trong UI nếu người dùng không thấy icon. Không đặt chức năng quan trọng chỉ ở system tray vì một số môi trường không cung cấp hoặc ẩn vùng đó.
+The snippet above is **illustrative**, not standalone; import `SystemTray` and `GraphicsEnvironment`. When providing a tray icon, offer an alternative UI path if the user cannot see the icon. Do not place critical functionality exclusively in the system tray because some environments hide or omit it.
 
-## 7. Robot và ảnh chụp màn hình: kiểm tra quyền thực tế
+## 7. Robot and Screenshots: Checking Real Permissions
 
-`java.awt.Robot` có thể tạo ảnh chụp màn hình với `createScreenCapture(Rectangle)` hoặc gửi sự kiện bàn phím/chuột. Đây là API desktop mức thấp, phụ thuộc cả **session đồ họa lẫn quyền của hệ điều hành**. `!GraphicsEnvironment.isHeadless()` là điều kiện cần nhưng **chưa đủ**: hệ điều hành có thể chặn truy cập màn hình hoặc điều khiển input. `new Robot()` có thể ném `AWTException` nếu không được cấp khả năng điều khiển.
+`java.awt.Robot` can capture screenshots via `createScreenCapture(Rectangle)` or inject keyboard/mouse events. It is a low-level desktop API depending on both **a graphical session and OS permissions**. `!GraphicsEnvironment.isHeadless()` is necessary but **not sufficient**: the OS may block screen access or input control. `new Robot()` can throw `AWTException` if control privileges are not granted.
 
-Đoạn minh họa dưới đây **không tự chạy**; chỉ nên thực hiện khi ứng dụng được người dùng cấp quyền chụp màn hình và có nhu cầu rõ ràng:
+The illustrative snippet below **does not run on its own**; execute it only when the user has granted screen capture permission and the feature is explicitly needed:
 
 ```java
 if (!GraphicsEnvironment.isHeadless()) {
@@ -309,20 +309,20 @@ if (!GraphicsEnvironment.isHeadless()) {
                 .getDefaultConfiguration()
                 .getBounds();
         BufferedImage capture = robot.createScreenCapture(bounds);
-        // Lưu hoặc xử lý capture theo quyền và yêu cầu của người dùng.
+        // Save or process capture per user permission and request.
     } catch (AWTException | SecurityException ex) {
-        // Có thể do thiếu quyền, display hoặc input-control extension.
+        // May be due to missing permission, display, or input-control extension.
     }
 }
 ```
 
-Các import cần có: `java.awt.Robot`, `java.awt.Rectangle`, `java.awt.AWTException`, `java.awt.GraphicsEnvironment`, `java.awt.image.BufferedImage`. Khi đa màn hình, DPI scaling hoặc window manager khác nhau, `Rectangle` và coordinate system phải được xử lý đúng; không giả định màn hình đầu tiên có tọa độ (0,0) hay mọi cửa sổ đều có thể bị chụp.
+Required imports: `java.awt.Robot`, `java.awt.Rectangle`, `java.awt.AWTException`, `java.awt.GraphicsEnvironment`, and `java.awt.image.BufferedImage`. With multiple monitors, DPI scaling, or differing window managers, handle `Rectangle` and coordinate systems carefully; never assume the primary screen starts at `(0,0)` or that every window can be captured.
 
-Chụp ảnh màn hình không giống **xử lý ảnh bitmap trong bộ nhớ**: tạo `BufferedImage`, chuyển màu, crop, resize, xử lý PNG không đòi quyền chụp màn hình. Nếu chỉ tạo thumbnail/biểu đồ/ảnh phía server, nên dùng đường xử lý ảnh headless.
+Screen capture is different from **in-memory bitmap processing**: creating a `BufferedImage`, color conversion, cropping, resizing, and PNG encoding require no screen capture permissions. For server-side thumbnails, charts, or image generation, use the headless imaging path.
 
-## 8. Xử lý hình ảnh: kiểm tra codec thay vì tên hệ điều hành
+## 8. Image Processing: Checking Codecs Rather Than OS Names
 
-Khả năng đọc/ghi ảnh của `javax.imageio.ImageIO` phụ thuộc các `ImageReader`/`ImageWriter` được đăng ký bởi provider. Đây là kiểm tra **codec**, không phải kiểm tra desktop:
+`javax.imageio.ImageIO` read/write capabilities depend on the `ImageReader`/`ImageWriter` implementations registered by providers. This is a **codec** check, not a desktop check:
 
 ```java
 boolean canReadWebp =
@@ -331,106 +331,106 @@ boolean canWritePng =
         ImageIO.getImageWritersByFormatName("png").hasNext();
 ```
 
-Đây là đoạn minh họa cần import `javax.imageio.ImageIO`. `false` với một định dạng không nói rằng hệ điều hành không mở được định dạng đó trong ứng dụng khác; nó chỉ cho biết **ImageIO provider trong JVM hiện tại** không khai báo hỗ trợ cho tên format được hỏi. Chẳng hạn, codec của trình duyệt hệ điều hành và codec ImageIO là hai hệ sinh thái khác nhau. Codec tùy chọn có thể được bổ sung qua ImageIO service provider phù hợp; đừng mặc định JDK tự hỗ trợ mọi định dạng hiện đại.
+This illustrative snippet requires `javax.imageio.ImageIO`. Getting `false` for a format does not mean the OS cannot open that format in another app; it means only that **the ImageIO providers in the current JVM** advertise no support for that format name. For instance, the OS browser's codecs and ImageIO codecs are separate ecosystems. Optional codecs can be added via ImageIO service providers; never assume the JDK natively supports every modern image format.
 
-### Đọc ảnh cần kiểm tra nội dung thật
+### Reading images requires validating actual contents
 
 ```java
 BufferedImage image = ImageIO.read(Path.of("input.png").toFile());
 if (image == null) {
-    throw new IOException("Không có ImageReader phù hợp với dữ liệu ảnh");
+    throw new IOException("No ImageReader supports this image data");
 }
 System.out.println(image.getWidth() + "x" + image.getHeight());
 ```
 
-Đây là đoạn minh họa cần import `java.awt.image.BufferedImage`, `java.nio.file.Path`, `javax.imageio.ImageIO` và `java.io.IOException`. `ImageIO.read` có thể trả `null` nếu không tìm thấy reader; nó cũng có thể ném `IOException` nếu tệp không truy cập được hoặc dữ liệu ảnh lỗi. Hãy giới hạn kích thước tệp, pixel count và tài nguyên khi xử lý file do người dùng gửi lên để tránh sử dụng quá nhiều bộ nhớ.
+This illustrative snippet needs `java.awt.image.BufferedImage`, `java.nio.file.Path`, `javax.imageio.ImageIO`, and `java.io.IOException`. `ImageIO.read` returns `null` if no matching reader is found; it can also throw `IOException` if the file is unreadable or corrupt. Limit file size, pixel counts, and resources when decoding user-uploaded files to prevent excessive memory use.
 
-### Tạo ảnh không cần cửa sổ
+### Creating images without a window
 
-`BufferedImage` là ảnh trong bộ nhớ; `Graphics2D` vẽ lên ảnh này, không yêu cầu window manager. Demo ở mục 5 chứng minh `java.awt.headless=true` vẫn tạo `sample.png`. Vì vậy **không bao quanh mọi xử lý ảnh bằng `if (!isHeadless())`**; chỉ các thao tác cần hiển thị lên desktop hoặc tương tác màn hình mới cần guard như vậy.
+`BufferedImage` lives in memory; `Graphics2D` renders onto it without requiring a window manager. The demo in section 5 proves `java.awt.headless=true` still creates `sample.png`. Therefore, **do not wrap all image processing in `if (!isHeadless())`**; guard only operations that display UI or interact with the desktop screen.
 
-### Ảnh nhiều độ phân giải và HiDPI (Java 9+)
+### Multi-resolution images and HiDPI (Java 9+)
 
-`MultiResolutionImage` và `BaseMultiResolutionImage` cung cấp nhiều phiên bản hình ảnh theo kích cỡ để UI sử dụng biến thể phù hợp trên màn hình có mật độ pixel khác nhau. Đây là API có sẵn từ Java 9, vẫn hữu ích với Swing/AWT ngày nay. Không cần viết nhánh “Windows dùng 2x, macOS dùng 3x”: hãy cung cấp biến thể theo kích thước nếu thiết kế icon cần độ nét HiDPI, rồi để cơ chế hiển thị chọn biến thể thích hợp.
+`MultiResolutionImage` and `BaseMultiResolutionImage` provide multiple sized variants of an image so the UI can pick the right one on displays with different pixel densities. Available since Java 9, this API remains useful in Swing/AWT today. Avoid writing OS branches like "Windows uses 2x, macOS uses 3x": provide size variants if icons need HiDPI sharpness and let the rendering pipeline pick the right variant.
 
-Ví dụ **đoạn mã minh họa** khi đã có hai ảnh `Image icon16` và `Image icon32`:
+**Illustrative snippet** given two images `Image icon16` and `Image icon32`:
 
 ```java
 Image multiSizeIcon = new BaseMultiResolutionImage(icon16, icon32);
 ```
 
-Cần import `java.awt.Image` và `java.awt.image.BaseMultiResolutionImage`. Hai ảnh phải có kích thước tương ứng và được sắp theo thứ tự từ nhỏ đến lớn. Đây là tính năng nội dung ảnh, không thay cho `Desktop.isSupported` hay `Taskbar.isSupported` khi muốn hiển thị icon trong shell hệ điều hành.
+Import `java.awt.Image` and `java.awt.image.BaseMultiResolutionImage`. The two images should have matching proportions and be ordered from smallest to largest. This is an image-content capability and does not replace `Desktop.isSupported` or `Taskbar.isSupported` when integrating with the OS shell.
 
-## 9. Thiết kế fallback và nơi thực hiện kiểm tra
+## 9. Designing Fallbacks and Where to Perform Checks
 
-Một ứng dụng desktop có thể chọn hành vi theo ưu tiên:
+A desktop application can prioritize behavior as follows:
 
-1. Người dùng yêu cầu tác vụ, ví dụ **Xem ảnh**, **In**, **Mở thư mục chứa ảnh**.
-2. Ứng dụng kiểm tra dữ liệu đầu vào (file/URI hợp lệ, quyền xử lý), tiếp đến `isHeadless`, API support và action support.
-3. Nếu đủ điều kiện, gọi đúng API **trong `try/catch`**, xử lý lỗi nếu OS không tìm thấy ứng dụng liên kết hoặc không thể thực hiện.
-4. Nếu không được, dùng fallback đúng nhu cầu: hiển thị ảnh bên trong Swing UI, cung cấp đường dẫn/tải ảnh, hoặc thông báo tính năng không hỗ trợ. Không tự động chạy lệnh OS thay thế không được kiểm soát.
-5. Với hành động có thay đổi dữ liệu như `moveToTrash` hoặc việc in tài liệu, chỉ kích hoạt từ thao tác đã được người dùng yêu cầu; thông báo trạng thái dựa trên kết quả API thật.
+1. The user requests an action, e.g., **View Image**, **Print**, or **Open Containing Folder**.
+2. The application validates inputs (valid file/URI, permissions), then checks `isHeadless`, API support, and action support.
+3. If supported, invoke the API **inside `try/catch`**, handling failures when the OS finds no associated app or cannot execute.
+4. Otherwise, fall back appropriately: display the image inside the Swing UI, offer a download/path, or report that the feature is unavailable. Never run arbitrary OS shell commands as an uncontrolled workaround.
+5. For data-mutating actions like `moveToTrash` or printing, trigger them only from explicit user requests and report status based on actual API return values.
 
-**Không kiểm tra một lần rồi tin mãi mãi:** người dùng có thể thay ứng dụng mặc định, kết nối remote desktop thay đổi, quyền hệ thống hoặc plugin đổi trong phiên làm việc. Có thể cache kết quả để hiển thị nút UI, nhưng khi người dùng nhấn hãy xác minh điều kiện hiện tại và xử lý exception.
+**Do not check once and trust forever:** users can change default apps, remote desktop sessions can disconnect/reconnect, and system permissions or plugins can change mid-session. You may cache capability checks to enable UI controls, but validate current conditions and catch exceptions when invoked.
 
-**Máy nào thực hiện?** `Desktop.open`, `Desktop.browse`, `Taskbar` và `SystemTray` vận hành trên **máy chủ của tiến trình JVM**. Nếu Java chạy trong web backend hoặc container cloud, các API không thể điều khiển trình duyệt hay desktop trên máy người dùng từ xa. Ở kiến trúc client/server, backend nên tạo ảnh/URL hoặc trả response cho client; frontend nhận sự kiện người dùng và dùng API trình duyệt phù hợp.
+**Which machine executes the action?** `Desktop.open`, `Desktop.browse`, `Taskbar`, and `SystemTray` execute on **the machine hosting the JVM process**. If Java runs inside a web backend or cloud container, these APIs cannot open browsers or interact with a remote user's desktop. In client/server architectures, the backend should generate images/URLs or return responses to the client; the frontend handles user events with browser APIs.
 
-**Tính an toàn:** Với `Desktop.browse` và `open`, cần xác nhận URI/file đến từ nguồn tin cậy, không dùng scheme tùy ý hoặc path được ghép từ input chưa kiểm tra. Đối với `Robot`, việc truy cập màn hình/chuột/bàn phím phải theo quyền thực tế của người sử dụng. Không gắn tính năng desktop vào job chạy tự động trên server nếu business logic chỉ cần xử lý dữ liệu.
+**Safety:** For `Desktop.browse` and `open`, verify URIs/files come from trusted sources—never pass arbitrary schemes or unvalidated user-concatenated paths. For `Robot`, screen/mouse/keyboard access must respect actual user permissions. Do not wire desktop APIs into automated server jobs whose business logic only processes data.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `HeadlessException` khi gọi `Desktop.getDesktop()` hoặc GUI API | JVM đang headless, thiếu display hoặc bật cờ headless | Kiểm tra `GraphicsEnvironment.isHeadless()` từ sớm, cung cấp fallback |
-| `UnsupportedOperationException` khi gọi Desktop action | Hệ điều hành/window manager không cung cấp action | Kiểm tra `Desktop.isDesktopSupported()` và `Desktop.isSupported(action)` trước |
-| `desktop.isSupported(OPEN)==true` nhưng `desktop.open(file)` lỗi | File không tồn tại, không có ứng dụng liên kết hoặc ứng dụng ngoài không khởi chạy được | Kiểm tra `Files.isRegularFile`, bắt `IOException`, hiển thị đường dẫn/ảnh bên trong ứng dụng |
-| `BROWSE_FILE_DIR` không có hoặc không chọn được file | File manager không hỗ trợ hoặc file/thư mục cha không tồn tại | Kiểm tra action, đường dẫn đầu vào; fallback hiển thị path |
-| `moveToTrash(file)` trả `false` | Thao tác chuyển file không thành công dù action có thể được hỗ trợ | Giữ file nguyên trạng; thông báo, không tự xóa vĩnh viễn |
-| `Taskbar.isTaskbarSupported()==true` nhưng set progress lỗi | `Taskbar.Feature.PROGRESS_VALUE` không được cung cấp | Kiểm tra `taskbar.isSupported(PROGRESS_VALUE)` và có UI fallback |
-| `SystemTray.isSupported()==true` nhưng thêm icon lỗi | Giới hạn tray, môi trường/khoảng trống hoặc quyền bị hạn chế | Bắt `AWTException`, giữ chức năng trong UI |
-| `Robot` tạo lỗi `AWTException` | OS không cấp low-level input/screen permission | Không cố vượt quyền; yêu cầu người dùng cấu hình quyền rồi thử lại |
-| `ImageIO.read(...)` trả `null` | Không có codec nhận dạng dữ liệu ảnh | Kiểm tra ImageReader theo format và chất lượng dữ liệu; dùng codec được triển khai |
-| `ImageIO.write(...)` trả `false` | Không có ImageWriter phù hợp | Kiểm tra provider bằng `getImageWritersByFormatName`, chọn định dạng được hỗ trợ |
-| Docker/CI không có GUI, nhưng xuất PNG thành công | `BufferedImage` và ImageIO có thể chạy offscreen | Đó là hành vi đúng; đừng bắt cả pipeline ảnh phụ thuộc desktop |
-| Chạy được trên máy dev nhưng thất bại ở production | Khác JDK runtime, desktop session, OS permission, file association, codec SPI | Chạy capability probe trực tiếp trên runtime production tương đương và ghi kết quả |
+| `HeadlessException` calling `Desktop.getDesktop()` or GUI APIs | JVM is headless, lacks display, or headless flag is set | Check `GraphicsEnvironment.isHeadless()` early and provide fallbacks |
+| `UnsupportedOperationException` calling a Desktop action | OS or window manager does not provide the action | Check `Desktop.isDesktopSupported()` and `Desktop.isSupported(action)` first |
+| `desktop.isSupported(OPEN)==true` yet `desktop.open(file)` fails | File missing, no associated app, or external app failed to launch | Verify `Files.isRegularFile`, catch `IOException`, display path/image in-app |
+| `BROWSE_FILE_DIR` unavailable or fails to select file | File manager unsupported or file/parent folder missing | Check action support and input path; fall back to showing path |
+| `moveToTrash(file)` returns `false` | Move to trash failed even though action may be supported | Leave file untouched, notify user, do not permanently delete automatically |
+| `Taskbar.isTaskbarSupported()==true` but setting progress fails | `Taskbar.Feature.PROGRESS_VALUE` is unsupported | Check `taskbar.isSupported(PROGRESS_VALUE)` and keep UI fallback |
+| `SystemTray.isSupported()==true` but adding icon fails | Tray constraints, environment limits, or restricted permissions | Catch `AWTException` and keep functionality inside UI |
+| `Robot` fails with `AWTException` | OS denies low-level input/screen permission | Never try to bypass permissions; prompt user to grant access and retry |
+| `ImageIO.read(...)` returns `null` | No codec recognizes the image data | Verify ImageReader by format and check data integrity; use supported codecs |
+| `ImageIO.write(...)` returns `false` | No suitable ImageWriter found | Check providers via `getImageWritersByFormatName` and pick a supported format |
+| Docker/CI without GUI succeeds in exporting PNG | `BufferedImage` and ImageIO work offscreen | Expected behavior; do not tie the entire imaging pipeline to desktop presence |
+| Works on dev machine, fails in production | Different JDK runtime, desktop session, OS permissions, associations, or codec SPIs | Run the capability probe directly on an equivalent production runtime and record output |
 
-**Không dùng `os.name` làm nguồn quyết định chính:** “Windows/Linux/macOS” chỉ là nhãn tổng quát. Hai máy cùng OS nhưng khác window manager, account session, tool association hoặc policy có thể hỗ trợ hai tập feature khác nhau.
+**Never use `os.name` as the primary decision source:** "Windows/Linux/macOS" are broad labels. Two machines with the same OS can support different feature sets due to window managers, session types, tool associations, or system policies.
 
-## 11. Kiểm thử thực tế trên nhiều môi trường
+## 11. Practical Testing Across Environments
 
-Một chiến lược kiểm thử gọn mà hữu ích:
+A concise, effective testing strategy:
 
-| Môi trường | Chạy gì? | Kết quả cần quan sát |
+| Environment | What to run | Expected observation |
 | --- | --- | --- |
-| CI/headless | `java "-Djava.awt.headless=true" DesktopCapabilityCheck` | Không gọi GUI; file PNG được tạo khi codec có |
-| Windows/macOS/Linux có desktop | `java DesktopCapabilityCheck` | Ghi khả năng desktop/action/taskbar/tray thực tế; không giả định YES |
-| Máy không có ứng dụng mặc định cho một loại file | Helper `tryOpenImage(...)` trên file được phép | `false`/lỗi được xử lý mềm, không làm hỏng tác vụ chính |
-| Host cần chụp màn hình | `Robot` trong test có sự đồng ý và quyền thích hợp | Không chụp nếu thiếu quyền; ghi rõ lý do |
-| Custom runtime image hoặc thêm codec | Chạy probe ImageIO tại môi trường deploy | Codec cần thiết được đăng ký và hoạt động với dữ liệu thử |
+| CI/headless | `java "-Djava.awt.headless=true" DesktopCapabilityCheck` | No GUI calls; PNG file generated when codec exists |
+| Desktop Windows/macOS/Linux | `java DesktopCapabilityCheck` | Logs actual desktop/action/taskbar/tray support; never assume YES |
+| Machine without a default app for a file type | `tryOpenImage(...)` helper on an authorized file | `false`/failure handled gracefully without breaking main workflow |
+| Host requiring screen capture | `Robot` in tests with consent and proper permissions | Does not capture when permission missing; logs clear reason |
+| Custom runtime image or added codecs | Run ImageIO probe in deployment environment | Required codecs are registered and process test payloads |
 
-Trong unit test, có thể tách capability check khỏi hành động thật bằng một giao diện ứng dụng để mock kết quả có/không hỗ trợ. Còn các tình huống tương tác desktop và kết quả liên kết ứng dụng nên được kiểm thử như **integration test có điều kiện** trên máy thích hợp; test CI headless chỉ chứng minh nhánh fallback, không chứng minh GUI hoạt động trên mọi hệ điều hành.
+In unit tests, abstract capability checks behind an application interface to mock supported/unsupported branches. Desktop interactions and application-association outcomes should be tested as **conditional integration tests** on suitable hosts; headless CI tests verify fallback branches, not GUI rendering across all operating systems.
 
-Một số tình huống có giá trị kiểm thử: nhận đường dẫn tệp không tồn tại; ảnh có phần mở rộng hợp lệ nhưng dữ liệu hỏng; codec chưa được đăng ký; không có trình duyệt mặc định; action được báo hỗ trợ nhưng OS trả lỗi; thùng rác không khả dụng; ứng dụng chạy trong máy chủ remote. Không cần đoán version OS để tái hiện những nhánh này.
+High-value test cases: non-existent file paths; valid file extensions containing corrupt bytes; unregistered codecs; missing default browser; an action reported as supported that errors at runtime; unavailable trash; running in a remote desktop session. None of these require guessing OS versions to reproduce.
 
-## 12. Checklist trước khi gọi API phụ thuộc hệ điều hành
+## 12. Pre-Call Checklist for OS-Dependent APIs
 
-1. Phân loại thao tác: có cần **desktop của máy JVM** không, hay chỉ cần xử lý ảnh trong bộ nhớ?
-2. Nếu cần desktop: kiểm tra `GraphicsEnvironment.isHeadless()` trước.
-3. Chọn đúng cặp `isSupported`: `Desktop.isDesktopSupported`/`Desktop.Action`, `Taskbar.isTaskbarSupported`/`Taskbar.Feature` hoặc `SystemTray.isSupported`.
-4. Kiểm tra đầu vào `File`/`URI`, quyền người dùng và quy tắc bảo mật; không tạo side effect khi chưa có sự kiện tác vụ phù hợp.
-5. Gọi API trong `try/catch`; phân biệt **không hỗ trợ** với **action được hỗ trợ nhưng thao tác cụ thể thất bại**.
-6. Có fallback thực dụng: mở trong chính UI, cho tải file, cung cấp đường dẫn, thông báo không có feature; không phụ thuộc shell command của một OS.
-7. Đối với ảnh xử lý nền: dùng `BufferedImage`, `Graphics2D`, `ImageIO` và kiểm tra **codec/plugin**, không ép JVM có GUI.
-8. Với `Robot`/screen capture: kiểm tra headless, tạo Robot trong `try/catch` và tôn trọng quyền screenshot/input của hệ điều hành.
-9. Test nhánh headless và nhánh desktop trên môi trường được hỗ trợ; làm mới phép kiểm tra khi deployment đổi.
-10. Trên ứng dụng client/server, xử lý Desktop trên **client phù hợp**, không trông chờ backend Java mở trình duyệt của người dùng.
+1. Classify the task: does it require **the JVM host's desktop**, or just in-memory image processing?
+2. If desktop is required: check `GraphicsEnvironment.isHeadless()` first.
+3. Pick the right `isSupported` pair: `Desktop.isDesktopSupported`/`Desktop.Action`, `Taskbar.isTaskbarSupported`/`Taskbar.Feature`, or `SystemTray.isSupported`.
+4. Validate `File`/`URI` inputs, user permissions, and security rules; trigger no side effects without an appropriate user/task event.
+5. Call the API inside `try/catch`; distinguish **unsupported** from **supported action whose specific execution failed**.
+6. Provide practical fallbacks: render inside the UI, offer file download, show the path, or state the feature is unavailable—without relying on OS-specific shell commands.
+7. For background imaging: use `BufferedImage`, `Graphics2D`, and `ImageIO`, checking **codecs/plugins** rather than requiring a GUI JVM.
+8. For `Robot`/screen capture: check headless, construct `Robot` inside `try/catch`, and respect OS screenshot/input permissions.
+9. Test both headless and desktop branches on supported environments; re-run capability checks when deployment changes.
+10. In client/server apps, perform Desktop actions on the **appropriate client**, never expecting a Java backend to open the end user's browser.
 
-## 13. Tài liệu Java chính thống còn áp dụng
+## 13. Applicable Official Java Documentation
 
 - Oracle Java SE 25: [`Desktop`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Desktop.html) — `isDesktopSupported`, `isSupported(Action)`, `open`, `browse`, `browseFileDirectory`, `moveToTrash`.
-- Oracle Java SE 25: [`Taskbar`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Taskbar.html) — `isTaskbarSupported` và `isSupported(Feature)`, từ Java 9.
-- Oracle Java SE 25: [`SystemTray`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/SystemTray.html) — khả năng tray/icon và giới hạn nền tảng.
-- Oracle Java SE 25: [`GraphicsEnvironment`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/GraphicsEnvironment.html) — `isHeadless` và các thao tác cần display.
-- Oracle Java SE 25: [`Robot`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Robot.html) — quyền và giới hạn điều khiển input/chụp màn hình.
+- Oracle Java SE 25: [`Taskbar`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Taskbar.html) — `isTaskbarSupported` and `isSupported(Feature)`, since Java 9.
+- Oracle Java SE 25: [`SystemTray`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/SystemTray.html) — tray/icon capabilities and platform limits.
+- Oracle Java SE 25: [`GraphicsEnvironment`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/GraphicsEnvironment.html) — `isHeadless` and display-dependent operations.
+- Oracle Java SE 25: [`Robot`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/Robot.html) — input-control and screen-capture permissions and limits.
 - Oracle Java SE 26: [`ImageIO`](https://docs.oracle.com/en/java/javase/26/docs/api/java.desktop/javax/imageio/ImageIO.html) — reader/writer discovery, `read`, `write`.
-- Oracle Java SE 25: [`BaseMultiResolutionImage`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/image/BaseMultiResolutionImage.html) — biến thể HiDPI, tính năng Java 9 vẫn sử dụng được.
+- Oracle Java SE 25: [`BaseMultiResolutionImage`](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/image/BaseMultiResolutionImage.html) — HiDPI variants, a Java 9 feature still widely applicable.

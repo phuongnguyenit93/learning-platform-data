@@ -1,70 +1,70 @@
-# Named module, unnamed module và automatic module trong Java 27
+# Named modules, unnamed modules, and automatic modules in Java 27
 
-Java Platform Module System (**JPMS**) cho phép tổ chức mã và thư viện thành những module có tên, khai báo quan hệ phụ thuộc và quyết định package nào là API công khai. Một chương trình Java hiện đại không bắt buộc phải được modular hóa hoàn toàn: code trên **class path** vẫn được hỗ trợ, còn JAR không có descriptor có thể được dùng làm **automatic module** trên **module path**. Vì thế, hiểu ba dạng module là điều cần thiết khi phát triển thư viện, tích hợp dependency hoặc chuyển đổi một ứng dụng sang cấu trúc module.
+The Java Platform Module System (**JPMS**) lets you organize code and libraries into named modules, declare dependencies, and decide which packages are public API. A modern Java program does not have to be fully modularized: code on the **class path** is still supported, and a JAR without a descriptor can be used as an **automatic module** on the **module path**. Therefore, understanding all three module forms is essential when developing libraries, integrating dependencies, or migrating an application to a modular structure.
 
-Bài thuộc chương **Module và đóng gói thư viện** của module học **Java 27 và các kiến thức liên quan**. Nội dung chỉ tập trung vào các cơ chế JPMS đã được chuẩn hóa và vẫn đang áp dụng; không dùng API nội bộ hoặc tính năng preview. Những khái niệm có nguồn gốc từ Java 9 vẫn là thành phần hiện hành của nền tảng và được trình bày để giải thích khả năng tương tác, **không phải lời khuyên tiếp tục tạo dependency thiếu hợp đồng module khi có lựa chọn tốt hơn**.
+This lesson belongs to the **Modules and Library Packaging** chapter of the **Java 27 and related topics** learning module. The content focuses solely on standardized JPMS mechanisms currently in force; it does not use internal APIs or preview features. Concepts originating in Java 9 remain active parts of the platform and are presented to explain interoperability, **not as a recommendation to keep creating dependencies lacking module contracts when better options exist**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **explicit named module**, **automatic module** và **unnamed module**.
-- Hiểu khác biệt giữa `--module-path` và `--class-path` khi biên dịch và chạy.
-- Viết `module-info.java` với `requires`, `exports`, `opens` và các directive cơ bản.
-- Giải thích vì sao module **đọc được** dependency chưa chắc đã truy cập được tất cả package của dependency.
-- Biên dịch, đóng gói và chạy hai module có tên bằng `javac`, `jar` và `java`.
-- Sử dụng module có tên từ một chương trình nằm trên class path và đưa JAR chưa modular hóa lên module path khi cần chuyển tiếp.
-- Nhận diện giới hạn của automatic module, các lỗi về tên module, package trùng nhau, reflection và `jlink`.
-- Lập lộ trình chuyển từ cấu hình class path sang explicit module mà không phá hợp đồng thư viện.
+- Distinguish **explicit named modules**, **automatic modules**, and **unnamed modules**.
+- Understand the difference between `--module-path` and `--class-path` at compile time and runtime.
+- Write `module-info.java` with `requires`, `exports`, `opens`, and basic directives.
+- Explain why a module that **reads** a dependency may still not have access to all packages of that dependency.
+- Compile, package, and run two named modules using `javac`, `jar`, and `java`.
+- Use a named module from a program on the class path and place an unmodularized JAR onto the module path when transitioning.
+- Identify the limitations of automatic modules, module naming errors, overlapping packages, reflection issues, and `jlink` constraints.
+- Plan a migration path from a class path configuration to explicit modules without breaking library contracts.
 
-## 2. Module, package và JAR khác nhau thế nào?
+## 2. How do modules, packages, and JARs differ?
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng giải quyết những vấn đề khác nhau:
+Three concepts often appear together but solve different problems:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Package** | Nhóm class/interface và quản lý tên | `com.example.greetings` |
-| **JAR** | Định dạng tệp lưu class, resource và metadata | `greetings.jar` |
-| **Module** | Đơn vị cấu hình dependency và đóng gói API | `com.example.greetings` |
+| **Package** | Group of classes/interfaces and name management | `com.example.greetings` |
+| **JAR** | File format storing classes, resources, and metadata | `greetings.jar` |
+| **Module** | Unit for dependency configuration and API encapsulation | `com.example.greetings` |
 
-Một module thường bao gồm nhiều package, trong đó chỉ một số package được `exports`. JAR là **vật chứa**: nó có thể là modular JAR với `module-info.class`, là JAR thường được đặt trên class path, hoặc được coi là automatic module khi đặt trên module path.
+A module typically contains multiple packages, of which only some are exported via `exports`. A JAR is a **container**: it can be a modular JAR with `module-info.class`, a regular JAR placed on the class path, or treated as an automatic module when placed on the module path.
 
-**JAR không đồng nghĩa với module.** Một JAR có thể được phân loại khác nhau tùy nội dung và cách đặt vào môi trường chạy.
+**A JAR is not synonymous with a module.** The same JAR can be classified differently depending on its contents and how it is placed into the runtime environment.
 
-Ví dụ một thư viện có cấu trúc ý tưởng:
+Conceptual layout of a library:
 
 ```text
 com.example.greetings (module)
 ├── com.example.greetings
-│   └── Greeter.java                 // API dành cho client
+│   └── Greeter.java                 // Client-facing API
 └── com.example.greetings.internal
-    └── MessageFormatter.java       // Implementation nội bộ
+    └── MessageFormatter.java       // Internal implementation
 ```
 
-Nếu descriptor chỉ `exports com.example.greetings`, module khác có thể sử dụng những public type phù hợp trong package API nhưng không mặc nhiên import được class ở package `.internal`.
+If the descriptor only has `exports com.example.greetings`, other modules can use eligible public types in the API package but cannot by default import classes in the `.internal` package.
 
-## 3. Tại sao JPMS cần đến ba dạng module?
+## 3. Why does JPMS need three kinds of modules?
 
-JPMS phải đáp ứng hai mục tiêu đồng thời:
+JPMS must satisfy two goals simultaneously:
 
-1. **Thiết kế module rõ ràng cho mã hiện đại:** thư viện có tên ổn định và khai báo rõ dependency, API, điểm mở cho reflection.
-2. **Cho phép mã chưa modular hóa tiếp tục hoạt động và được chuyển đổi từng phần:** nhiều ứng dụng và thư viện vẫn sử dụng class path hoặc JAR không có descriptor.
+1. **Clear module design for modern code:** libraries have stable names and explicitly declare dependencies, APIs, and reflection openings.
+2. **Allowing unmodularized code to keep working and migrate incrementally:** many applications and libraries still use the class path or JARs without descriptors.
 
-Ba dạng module hỗ trợ các trường hợp đó:
+Three kinds of modules support these cases:
 
-| Dạng | Nguồn gốc | Có tên? | Có `module-info.class`? | Vị trí thông dụng |
+| Kind | Origin | Named? | Has `module-info.class`? | Typical location |
 |---|---|---|---|---|
-| **Explicit named module** | Module khai báo bằng `module-info.java` | Có | Có | Module path hoặc runtime image |
-| **Automatic module** | JAR chưa có descriptor được đặt trên module path | Có | Không | Module path |
-| **Unnamed module** | Các class/JAR trên class path, do class loader gắn vào unnamed module | Không | Không | Class path |
+| **Explicit named module** | Module declared with `module-info.java` | Yes | Yes | Module path or runtime image |
+| **Automatic module** | JAR without a descriptor placed on the module path | Yes | No | Module path |
+| **Unnamed module** | Classes/JARs on the class path, associated with an unnamed module by the class loader | No | No | Class path |
 
-Điểm dễ nhầm: **automatic module vẫn là một named module**. Tên `named module` trong tài liệu đôi khi được dùng rộng để bao gồm cả explicit và automatic module; khi cần phân biệt, hãy nói rõ **explicit named** hay **automatic named**.
+Common point of confusion: **an automatic module is still a named module**. The term `named module` in documentation is sometimes used broadly to cover both explicit and automatic modules; when precision matters, specify **explicit named** or **automatic named**.
 
-## 4. Explicit named module: module được khai báo tường minh
+## 4. Explicit named module: explicitly declared module
 
-Một explicit named module định nghĩa module descriptor bằng tệp `module-info.java`. Khi biên dịch, nó trở thành `module-info.class`.
+An explicit named module defines its module descriptor via `module-info.java`. When compiled, it becomes `module-info.class`.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.greetings {
@@ -72,9 +72,9 @@ module com.example.greetings {
 }
 ```
 
-Tên module là `com.example.greetings`. `exports` cho phép code trong các module khác truy cập những type và member được Java cho phép truy cập từ package `com.example.greetings`, nếu module bên sử dụng cũng đọc được module này.
+The module name is `com.example.greetings`. `exports` allows code in other modules to access types and members permitted by Java access rules from package `com.example.greetings`, provided the consuming module also reads this module.
 
-Một module ứng dụng phụ thuộc vào nó:
+An application module depending on it:
 
 ```java
 module com.example.app {
@@ -82,26 +82,26 @@ module com.example.app {
 }
 ```
 
-Ở đây:
+Here:
 
-- `requires` diễn đạt dependency theo tên module.
-- `exports` diễn đạt API package nào sẵn cho client.
-- Hai chỉ thị có vai trò **khác nhau** và thường cần phối hợp.
+- `requires` expresses a dependency by module name.
+- `exports` expresses which API package is available to clients.
+- The two directives have **different roles** and usually work together.
 
-### 4.1. Descriptor không chứa method hoặc class
+### 4.1. Descriptors do not contain methods or classes
 
-`module-info.java` có cú pháp khai báo module, không phải một class Java thông thường. Bạn không định nghĩa constructor hay method trong tệp này. Các API và implementation vẫn nằm trong các package Java.
+`module-info.java` uses module declaration syntax, not an ordinary Java class. You do not define constructors or methods in this file. APIs and implementations remain inside Java packages.
 
-### 4.2. Không cần viết requires java.base
+### 4.2. No need to write `requires java.base`
 
-Module `java.base` là nền tảng của các module Java và được đọc ngầm theo quy tắc ngôn ngữ. Thông thường không cần ghi:
+Module `java.base` is the foundation of Java modules and is implicitly read by language rules. Normally you do not need to write:
 
 ```java
-// Không cần thêm thủ công trong mỗi module:
+// No need to add manually in every module:
 // requires java.base;
 ```
 
-Nhưng nếu dùng một module khác, ví dụ `java.sql`, hãy khai báo dependency phù hợp trong descriptor:
+However, if you use another module, such as `java.sql`, declare the appropriate dependency in the descriptor:
 
 ```java
 module com.example.database.client {
@@ -109,28 +109,28 @@ module com.example.database.client {
 }
 ```
 
-Việc sử dụng `java.sql` ở đây chỉ là ví dụ cho một module chuẩn hiện hành, không liên quan đến một thư viện driver cụ thể.
+Using `java.sql` here is merely an example of a current standard module, unrelated to any specific driver library.
 
-## 5. Readability và accessibility: hai lớp kiểm tra khác nhau
+## 5. Readability and accessibility: two separate layers of checks
 
-Trong JPMS, việc code module A muốn sử dụng một public class của module B thường cần thỏa các điều kiện chính:
+In JPMS, for code in module A to use a public class from module B, the main conditions normally required are:
 
-1. Module A **đọc được** module B (*readability*).
-2. Package chứa class đó được B **export** cho A.
-3. Class/member có mức truy cập Java phù hợp (ví dụ public class và public method).
-4. Class có mặt trong cấu hình module đang được biên dịch/chạy.
+1. Module A **reads** module B (*readability*).
+2. The package containing that class is **exported** by B to A.
+3. The class/member has appropriate Java visibility (e.g., public class and public method).
+4. The class is present in the module configuration being compiled/run.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
     A["Module A"] -->|"requires B: readability"| B["Module B"]
-    B -->|"exports api package"| P["B.api: API public"]
-    B --- I["B.internal: không export"]
-    A -. "Không được import qua JPMS" .-> I
+    B -->|"exports api package"| P["B.api: public API"]
+    B --- I["B.internal: not exported"]
+    A -. "Cannot import via JPMS" .-> I
 ```
 
-Ví dụ descriptor:
+Example descriptor:
 
 ```java
 module com.example.library {
@@ -138,25 +138,25 @@ module com.example.library {
 }
 ```
 
-Một class `public` trong `com.example.library.internal` vẫn **không tự nhiên trở thành API của module** chỉ vì có từ khóa `public`.
+A `public` class in `com.example.library.internal` still **does not automatically become part of the module's API** just because it carries the `public` keyword.
 
-**Cần phân biệt:** `requires` tạo quan hệ đọc module; `exports` kiểm soát tính truy cập thông thường của các public/protected type và member giữa module. `opens` liên quan nhiều hơn đến reflection, không thay thế `exports` cho những câu lệnh `import` lúc biên dịch.
+**Important distinction:** `requires` creates a module read relationship; `exports` controls normal accessibility of public/protected types and members across modules. `opens` relates to reflection and does not replace `exports` for compile-time `import` statements.
 
-## 6. Các directive quan trọng trong module-info.java
+## 6. Key directives in `module-info.java`
 
-| Directive | Ý nghĩa | Trường hợp dùng |
+| Directive | Meaning | When used |
 |---|---|---|
-| `requires other.module;` | Đọc một module khác | Dependency trực tiếp |
-| `requires transitive other.module;` | Truyền readability của dependency cho module đọc module hiện tại | Thư viện công bố type của dependency trong API |
-| `requires static other.module;` | Dependency được yêu cầu ở lúc biên dịch nhưng không bắt buộc được phân giải lúc chạy | Một dependency thực sự tùy chọn ở runtime, có thiết kế phù hợp |
-| `exports p;` | Export package `p` cho các module khác | API thông thường |
-| `exports p to m;` | Export package `p` chỉ cho module `m` | API có đối tượng tiêu thụ giới hạn |
-| `opens p;` | Cho phép deep reflection vào package `p` lúc chạy | Framework có nhu cầu hợp lệ |
-| `opens p to m;` | Chỉ mở package `p` cho module `m` | Reflection có phạm vi |
-| `uses ServiceType;` | Khai báo module dùng service | ServiceLoader |
-| `provides ServiceType with Impl;` | Khai báo một hoặc nhiều provider cho service | Plugin/service implementation |
+| `requires other.module;` | Read another module | Direct dependency |
+| `requires transitive other.module;` | Propagates readability of the dependency to modules reading the current module | Library exposing a dependency's types in its API |
+| `requires static other.module;` | Dependency required at compile time but not mandatory to resolve at runtime | A genuinely runtime-optional dependency with proper design |
+| `exports p;` | Export package `p` to other modules | General API |
+| `exports p to m;` | Export package `p` only to module `m` | API with restricted consumers |
+| `opens p;` | Allow deep reflection into package `p` at runtime | Frameworks with legitimate needs |
+| `opens p to m;` | Open package `p` only to module `m` | Scoped reflection |
+| `uses ServiceType;` | Declare that the module consumes a service | ServiceLoader |
+| `provides ServiceType with Impl;` | Declare one or more providers for a service | Plugin/service implementation |
 
-Ví dụ hợp nhất một số directive:
+Example combining several directives:
 
 ```java
 module com.example.store {
@@ -167,11 +167,11 @@ module com.example.store {
 }
 ```
 
-Ví dụ này mô tả ý tưởng. Để biên dịch descriptor chứa `opens ... to com.example.serializer`, bạn phải có package/module phù hợp với tình huống và xử lý các thông báo compiler tương ứng. **Không nên sao chép ví dụ mô phỏng rồi kỳ vọng mọi module giả định đều sẵn có.**
+This example illustrates the concept. To compile a descriptor containing `opens ... to com.example.serializer`, you must have packages/modules matching the scenario and handle corresponding compiler messages. **Do not copy an illustrative example and expect every hypothetical module to exist automatically.**
 
-### 6.1. requires transitive không có nghĩa tự export mọi package
+### 6.1. `requires transitive` does not automatically export all packages
 
-Giả sử `com.example.facade` yêu cầu:
+Suppose `com.example.facade` declares:
 
 ```java
 module com.example.facade {
@@ -180,15 +180,15 @@ module com.example.facade {
 }
 ```
 
-Một module khác `requires com.example.facade` có thể được cấp readability tới `com.example.greetings`. Tuy nhiên, nó vẫn chỉ truy cập các package mà `com.example.greetings` thực sự export cho nó. `requires transitive` **không biến các package nội bộ của dependency thành public API**.
+Another module with `requires com.example.facade` can be granted readability to `com.example.greetings`. However, it can still access only the packages that `com.example.greetings` actually exports to it. `requires transitive` **does not turn a dependency's internal packages into public API**.
 
-### 6.2. requires static không phải cách sửa thiếu module tùy ý
+### 6.2. `requires static` is not an arbitrary fix for missing modules
 
-Với `requires static`, dependency thường được yêu cầu ở compile time nhưng không bắt buộc được phân giải khi chạy. Nếu code thực sự gọi đến class từ dependency trong lúc chạy mà dependency không hiện diện, ứng dụng vẫn có thể thất bại. Dùng directive này chỉ khi luồng thực thi đã thiết kế để xử lý dependency tùy chọn.
+With `requires static`, the dependency is required at compile time but does not have to be resolved at runtime. If runtime code actually invokes a class from that dependency when the dependency is absent, the application can still fail. Use this directive only when the execution flow is designed to handle an optional dependency.
 
-### 6.3. opens khác exports
+### 6.3. `opens` differs from `exports`
 
-Một framework reflection có thể cần truy cập field hoặc constructor không public. `opens` cho phép deep reflection theo quy tắc của JPMS; `exports` chỉ phục vụ truy cập thông thường và reflective access tới những public member phù hợp.
+A reflection framework may need access to non-public fields or constructors. `opens` permits deep reflection under JPMS rules; `exports` only serves normal access and reflective access to eligible public members.
 
 ```java
 module com.example.model {
@@ -197,50 +197,50 @@ module com.example.model {
 }
 ```
 
-`com.example.model.internal` không vì thế trở thành package có thể import từ code bình thường của `com.example.serializer`.
+`com.example.model.internal` does not thereby become a package that can be imported from normal code in `com.example.serializer`.
 
-## 7. Module path và class path khác nhau ra sao?
+## 7. How do module path and class path differ?
 
 ### 7.1. Class path
 
-`--class-path` (hay `-cp`) chỉ nơi chứa các class/JAR theo mô hình tải class truyền thống. Code được tải từ class path thông thường thuộc **unnamed module** của class loader tương ứng.
+`--class-path` (or `-cp`) specifies locations containing classes/JARs under the traditional class-loading model. Code loaded from the class path typically belongs to the **unnamed module** of the corresponding class loader.
 
 ```bash
 java --class-path classes Main
 ```
 
-Khi dùng class path, một JAR có metadata tên automatic module vẫn không tự trở thành automatic module chỉ vì có tên manifest. **Vị trí đặt JAR quyết định vai trò.**
+When using the class path, a JAR with automatic module name metadata does not become an automatic module just because of its manifest attribute. **Where the JAR is placed determines its role.**
 
 ### 7.2. Module path
 
-`--module-path` (hay `-p`) cung cấp địa điểm để tìm các module có tên: modular JAR, exploded module hoặc JAR được xem như automatic module.
+`--module-path` (or `-p`) provides locations to find named modules: modular JARs, exploded modules, or JARs treated as automatic modules.
 
 ```bash
 java --module-path modules --module com.example.app/com.example.app.Main
 ```
 
-`--module` (viết gọn `-m`) xác định module và, nếu cần, class có phương thức `main`.
+`--module` (abbreviated `-m`) identifies the module and, if needed, the class containing the `main` method.
 
-### 7.3. Module path không phải "class path đổi tên"
+### 7.3. The module path is not a "renamed class path"
 
-Bỏ JAR vào module path có thể thay đổi:
+Putting JARs on the module path can change:
 
-- Tên module được JVM dùng để phân giải.
-- Quan hệ readability và quyền export/open.
-- Cách phát hiện xung đột giữa các package.
-- Điều kiện để reflection truy cập thành phần không public.
-- Khả năng xây dựng runtime image bằng công cụ như `jlink`.
+- The module names the JVM uses for resolution.
+- Readability relationships and export/open permissions.
+- How package conflicts are detected.
+- Conditions for reflection to access non-public members.
+- The ability to build a runtime image with tools like `jlink`.
 
-Vì vậy, đổi toàn bộ `-cp` thành `-p` mà không kiểm tra dependency và package có thể khiến chương trình không chạy.
+Therefore, changing every `-cp` to `-p` without checking dependencies and packages can prevent the program from running.
 
-## 8. Ví dụ hoàn chỉnh: hai explicit named module
+## 8. Complete example: two explicit named modules
 
-Tạo hai module:
+Create two modules:
 
-- `com.example.greetings`: thư viện xuất API chào hỏi.
-- `com.example.app`: ứng dụng gọi thư viện.
+- `com.example.greetings`: library exporting a greeting API.
+- `com.example.app`: application calling the library.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory layout
 
 ```text
 project/
@@ -257,11 +257,11 @@ project/
 └── dist/
 ```
 
-`build` và `dist` là thư mục đầu ra do người học tạo; chúng không phải dữ liệu nguồn của bài trong kho nội dung học.
+`build` and `dist` are output directories created by the learner; they are not source content files of the lesson in the repository.
 
-### 8.2. Module thư viện: module-info.java
+### 8.2. Library module: `module-info.java`
 
-Tệp `src/com.example.greetings/module-info.java`:
+File `src/com.example.greetings/module-info.java`:
 
 ```java
 module com.example.greetings {
@@ -269,7 +269,7 @@ module com.example.greetings {
 }
 ```
 
-Tệp `src/com.example.greetings/com/example/greetings/Greeter.java`:
+File `src/com.example.greetings/com/example/greetings/Greeter.java`:
 
 ```java
 package com.example.greetings;
@@ -287,9 +287,9 @@ public final class Greeter {
 }
 ```
 
-### 8.3. Module ứng dụng: module-info.java
+### 8.3. Application module: `module-info.java`
 
-Tệp `src/com.example.app/module-info.java`:
+File `src/com.example.app/module-info.java`:
 
 ```java
 module com.example.app {
@@ -297,7 +297,7 @@ module com.example.app {
 }
 ```
 
-Tệp `src/com.example.app/com/example/app/Main.java`:
+File `src/com.example.app/com/example/app/Main.java`:
 
 ```java
 package com.example.app;
@@ -311,92 +311,92 @@ public final class Main {
 }
 ```
 
-### 8.4. Biên dịch với javac
+### 8.4. Compiling with `javac`
 
-Từ thư mục `project`, tạo trước các thư mục đầu ra. Ví dụ trên PowerShell:
+From the `project` directory, create output directories first. Example on PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force build/com.example.greetings, build/com.example.app, dist | Out-Null
 ```
 
-Với shell POSIX như Bash, có thể dùng:
+On POSIX shells like Bash, you can use:
 
 ```bash
 mkdir -p build/com.example.greetings build/com.example.app dist
 ```
 
-Biên dịch thư viện:
+Compile the library:
 
 ```bash
 javac -d build/com.example.greetings src/com.example.greetings/module-info.java src/com.example.greetings/com/example/greetings/Greeter.java
 ```
 
-Biên dịch ứng dụng, chỉ rõ module path chứa module đã biên dịch:
+Compile the application, specifying the module path containing the compiled module:
 
 ```bash
 javac --module-path build -d build/com.example.app src/com.example.app/module-info.java src/com.example.app/com/example/app/Main.java
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --module-path build --module com.example.app/com.example.app.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Java 27!
 ```
 
-**Giải thích:** `build` chứa các thư mục con, mỗi thư mục là một exploded module có `module-info.class` tại gốc. Khi biên dịch ứng dụng, compiler nhìn thấy `com.example.greetings` thông qua module path. Khi chạy, JVM phân giải module ứng dụng cùng dependency đã khai báo.
+**Explanation:** `build` contains subdirectories, each an exploded module with `module-info.class` at its root. When compiling the application, the compiler sees `com.example.greetings` via the module path. When running, the JVM resolves the application module along with its declared dependencies.
 
-### 8.5. Đóng gói thành modular JAR
+### 8.5. Packaging into modular JARs
 
-Tạo JAR của thư viện và ứng dụng:
+Create JARs for the library and application:
 
 ```bash
 jar --create --file dist/com.example.greetings.jar -C build/com.example.greetings .
 jar --create --file dist/com.example.app.jar -C build/com.example.app .
 ```
 
-Xem descriptor trong JAR:
+Inspect the descriptors in the JARs:
 
 ```bash
 jar --describe-module --file dist/com.example.greetings.jar
 jar --describe-module --file dist/com.example.app.jar
 ```
 
-Chạy với thư mục JAR trên module path:
+Run with the JAR directory on the module path:
 
 ```bash
 java --module-path dist --module com.example.app/com.example.app.Main
 ```
 
-Kết quả vẫn là:
+The output is still:
 
 ```text
 Xin chào, Java 27!
 ```
 
-JAR thư viện có `module-info.class` nên đây là **explicit named module**. Nó không phụ thuộc vào việc tên tệp JAR có trùng chính xác tên module hay không; tên chính thức lấy từ descriptor.
+The library JAR has `module-info.class`, so it is an **explicit named module**. It does not depend on whether the JAR filename matches the module name exactly; the official name comes from the descriptor.
 
-## 9. Unnamed module: code trên class path
+## 9. Unnamed module: code on the class path
 
-**Unnamed module** là cơ chế của JPMS dành cho code không nằm trong một named module. Những class và JAR đặt trên class path thông thường được gắn với unnamed module do class loader quản lý.
+An **unnamed module** is JPMS's mechanism for code that does not reside in a named module. Classes and JARs placed on the traditional class path are associated with an unnamed module managed by the class loader.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Không có tên module để ghi sau `requires`.
-- Không có `module-info.java` riêng.
-- Mỗi unnamed module **đọc mọi module observable** theo quy tắc nền tảng; tuy nhiên, khả năng đọc không tự bảo đảm mọi named module trên module path đã được **resolved**.
-- Unnamed module **export** và **open** các package của nó.
-- Class trong unnamed module có thể dùng API export từ những named module phù hợp đã được phân giải.
-- Named module **không thể viết một directive `requires` trỏ tới unnamed module**.
+- Has no module name to write after `requires`.
+- Has no separate `module-info.java`.
+- Every unnamed module **reads every observable module** per platform rules; however, readability does not automatically ensure every named module on the module path has been **resolved**.
+- An unnamed module **exports** and **opens** its packages.
+- Classes in an unnamed module can use exported APIs from eligible resolved named modules.
+- A named module **cannot write a `requires` directive pointing to an unnamed module**.
 
-### 9.1. Ví dụ kiểm tra module của class
+### 9.1. Example checking a class's module
 
-Tệp `LegacyMain.java`:
+File `LegacyMain.java`:
 
 ```java
 public class LegacyMain {
@@ -409,44 +409,44 @@ public class LegacyMain {
 }
 ```
 
-Biên dịch và chạy trên class path:
+Compile and run on the class path:
 
 ```bash
 javac LegacyMain.java
 java --class-path . LegacyMain
 ```
 
-Kết quả:
+Output:
 
 ```text
 Named: false
 Name: null
 ```
 
-`getName()` trả `null` cho unnamed module. Đây là một cách nhận biết tại runtime; khi ứng dụng có custom class loader, không nên giả định chỉ tồn tại một unnamed module trong toàn bộ JVM.
+`getName()` returns `null` for an unnamed module. This is one way to identify it at runtime; when an application uses custom class loaders, do not assume there is only a single unnamed module in the entire JVM.
 
-### 9.2. Không đánh đồng unnamed module với unnamed package
+### 9.2. Do not confuse unnamed module with unnamed package
 
-Một class `LegacyMain` không có khai báo `package` thuộc **unnamed package**. Nhưng một class có `package com.example.legacy;` vẫn có thể thuộc **unnamed module** nếu được tải từ class path.
+A `LegacyMain` class without a `package` declaration belongs to the **unnamed package**. However, a class with `package com.example.legacy;` can still belong to an **unnamed module** if loaded from the class path.
 
-Hai từ "unnamed" ở đây chỉ những cấp độ khác nhau:
+The word "unnamed" here refers to different levels:
 
-- **Unnamed package:** class không có tên package.
-- **Unnamed module:** class không thuộc named module.
+- **Unnamed package:** a class with no package name.
+- **Unnamed module:** a class not belonging to a named module.
 
-Một ứng dụng class path vẫn có thể tổ chức package đầy đủ theo thông lệ Java.
+A class-path application can still organize packages fully following standard Java conventions.
 
-### 9.3. Vì sao class path vẫn cần được hiểu?
+### 9.3. Why must the class path still be understood?
 
-Nhiều thư viện được phân phối dưới dạng JAR chưa có descriptor; công cụ build và môi trường triển khai cũng có thể dùng class path. Hiểu unnamed module giúp bạn **tích hợp, chẩn đoán và chuyển đổi** các thành phần đó, không có nghĩa nên tự ý bỏ ranh giới module khi đang thiết kế một thư viện cần strong encapsulation.
+Many libraries are distributed as JARs without descriptors; build tools and deployment environments may also use the class path. Understanding unnamed modules helps you **integrate, diagnose, and migrate** those components—it does not mean you should arbitrarily drop module boundaries when designing a library that needs strong encapsulation.
 
-## 10. Unnamed client sử dụng explicit named module
+## 10. Unnamed client using an explicit named module
 
-Một client trên class path muốn dùng `com.example.greetings` cần bảo đảm module thư viện được phân giải và package API được export.
+A client on the class path wanting to use `com.example.greetings` must ensure the library module is resolved and its API package is exported.
 
-Tiếp tục dùng JAR `dist/com.example.greetings.jar` từ mục 8.
+Continue using `dist/com.example.greetings.jar` from section 8.
 
-Tạo `legacy-src/LegacyClient.java`:
+Create `legacy-src/LegacyClient.java`:
 
 ```java
 import com.example.greetings.Greeter;
@@ -458,81 +458,81 @@ public class LegacyClient {
 }
 ```
 
-Tạo trước thư mục `build/legacy-client`, ví dụ PowerShell:
+Create `build/legacy-client` beforehand, e.g., in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force build/legacy-client | Out-Null
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --module-path dist --add-modules com.example.greetings -d build/legacy-client legacy-src/LegacyClient.java
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --module-path dist --add-modules com.example.greetings --class-path build/legacy-client LegacyClient
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Client class path!
 ```
 
-### 10.1. Vì sao cần --add-modules?
+### 10.1. Why is `--add-modules` needed?
 
-`--module-path dist` chỉ nơi **có thể tìm** module. Nó không có nghĩa JVM mặc nhiên phân giải **mọi** module trong thư mục đó vào graph.
+`--module-path dist` specifies where modules **can be found**. It does not mean the JVM resolves **every** module in that directory into the graph by default.
 
-`--add-modules com.example.greetings` chọn module này làm một root bổ sung, giúp nó được phân giải và sẵn để client ở unnamed module sử dụng. Khi thư viện được phân giải, package `com.example.greetings` đã được `exports` nên code class path truy cập được public API của nó.
+`--add-modules com.example.greetings` selects this module as an additional root, ensuring it is resolved and available for the client in the unnamed module to use. Once the library is resolved, package `com.example.greetings` is exported, so class-path code can access its public API.
 
-Đừng nhầm:
+Do not confuse:
 
-- `--module-path`: nơi tìm module.
-- `--add-modules`: thêm module vào tập root để phân giải.
-- `requires` trong descriptor: khai báo dependency của một named module.
+- `--module-path`: where to find modules.
+- `--add-modules`: add modules to the root set for resolution.
+- `requires` in a descriptor: declare a dependency of a named module.
 
-## 11. Giới hạn theo chiều ngược: named module dùng class path
+## 11. Reverse limitation: a named module using the class path
 
-Một explicit named module **không thể** ghi:
+An explicit named module **cannot** write:
 
 ```java
-// Không hợp lệ: không có tên module tương ứng với "classpath".
+// Invalid: there is no module name corresponding to "classpath".
 // module com.example.app {
 //     requires ALL-UNNAMED;
 // }
 ```
 
-`ALL-UNNAMED` là một token đặc biệt được một số tùy chọn launcher chấp nhận, **không phải tên module hợp lệ để đặt trong directive `requires`**.
+`ALL-UNNAMED` is a special token accepted by certain launcher options, **not a valid module name to put in a `requires` directive**.
 
-Nếu ứng dụng explicit module cần sử dụng code chỉ có trên class path, cách thiết kế bền vững thường là:
+If an explicit module application needs to use code available only on the class path, sustainable approaches are typically:
 
-1. Tìm phiên bản thư viện có explicit module descriptor.
-2. Nếu chưa có, xem thư viện có thể chạy an toàn dưới dạng **automatic module** trên module path hay không.
-3. Chuyển/đóng gói một dependency bằng module descriptor có kiểm chứng khi bạn kiểm soát mã hoặc có cách build hợp lệ.
+1. Find a library version with an explicit module descriptor.
+2. If unavailable, see if the library can safely run as an **automatic module** on the module path.
+3. Convert/package a dependency with a verified module descriptor if you control the code or have a valid build path.
 
-Có một số tùy chọn tương thích tạm thời, chẳng hạn `--add-reads com.example.app=ALL-UNNAMED` ở ngữ cảnh phù hợp, nhưng chúng là cách **điều chỉnh module graph lúc biên dịch/chạy**, không thay thế thiết kế dependency tường minh. Chúng cũng không tạo một tên module để bạn có thể đặt vào `requires`.
+There are temporary compatibility options, such as `--add-reads com.example.app=ALL-UNNAMED` in appropriate contexts, but they are ways to **adjust the module graph at compile/run time**, not substitutes for explicit dependency design. Nor do they create a module name you can put in `requires`.
 
-## 12. Automatic module: JAR không có descriptor trên module path
+## 12. Automatic module: descriptorless JAR on the module path
 
-**Automatic module** là cơ chế chuyển tiếp cho JAR chưa có `module-info.class` khi nó được đặt trên module path. JPMS tự xây dựng descriptor logic và gán một tên cho JAR.
+An **automatic module** is a transition mechanism for a JAR without `module-info.class` when placed on the module path. JPMS synthesizes a logical descriptor and assigns a name to the JAR.
 
-Những tính chất quan trọng của automatic module:
+Important properties of an automatic module:
 
-1. Đây là một **named module** mặc dù JAR không có descriptor tường minh.
-2. Tên lấy từ thuộc tính manifest `Automatic-Module-Name` nếu có; nếu không có, tên được suy ra từ tên tệp JAR.
-3. Module được xem là đọc mọi module trong configuration; khi đưa vào JVM, nó cũng đọc các unnamed module.
-4. Khi được đưa vào JVM, mọi package của automatic module được coi là **exported** và **open**.
-5. Nó không có đường ranh giới API chặt chẽ như explicit module cố ý khai báo từng `exports`/`opens`.
-6. Việc dùng automatic module là bước **tích hợp/chuyển đổi**, không thay cho module descriptor lâu dài khi cần kiểm soát encapsulation.
+1. It is a **named module** even though the JAR has no explicit descriptor.
+2. Its name comes from the `Automatic-Module-Name` manifest attribute if present; otherwise, the name is derived from the JAR filename.
+3. The module is considered to read all modules in the configuration; when loaded into the JVM, it also reads unnamed modules.
+4. When loaded into the JVM, all packages of an automatic module are treated as **exported** and **open**.
+5. It lacks the strict API boundaries of an explicit module deliberately declaring each `exports`/`opens`.
+6. Using an automatic module is an **integration/transition** step, not a replacement for a long-term module descriptor when encapsulation control is needed.
 
-### 12.1. Lưu ý về ModuleDescriptor API
+### 12.1. Note on the `ModuleDescriptor` API
 
-Một chi tiết kỹ thuật dễ gây nhầm: `ModuleDescriptor.exports()` và `opens()` của automatic module có thể trả tập rỗng dù tại runtime package của nó được coi là exported và open theo quy tắc đặc biệt của automatic module. Vì vậy, **không suy rằng "exports() rỗng" đồng nghĩa package bị đóng** nếu descriptor có `isAutomatic() == true`.
+An easily misunderstood technical detail: `ModuleDescriptor.exports()` and `opens()` on an automatic module may return empty sets even though at runtime its packages are treated as exported and open under automatic module rules. Therefore, **do not infer that "empty `exports()`" means packages are closed** if the descriptor has `isAutomatic() == true`.
 
-Có thể xem:
+You can inspect:
 
 ```java
 Module module = SomeLibraryClass.class.getModule();
@@ -544,68 +544,68 @@ var descriptor = module.getDescriptor();
 System.out.println(descriptor != null && descriptor.isAutomatic());
 ```
 
-Trong đoạn minh họa, `SomeLibraryClass` đại diện cho một class thuộc thư viện cụ thể và cần thay bằng tên class có thật khi sử dụng.
+In the illustrative snippet, `SomeLibraryClass` represents a class from a specific library and must be replaced with an actual class name when used.
 
-## 13. Automatic-Module-Name và suy tên từ JAR
+## 13. `Automatic-Module-Name` and deriving names from JARs
 
-### 13.1. Ưu tiên tên được khai báo trong manifest
+### 13.1. Preferring the name declared in the manifest
 
-Một JAR không có `module-info.class` có thể khai báo:
+A JAR without `module-info.class` can declare:
 
 ```text
 Manifest-Version: 1.0
 Automatic-Module-Name: com.example.legacy
 ```
 
-Khi đặt JAR lên module path, tên module được dùng là `com.example.legacy`. Đây là **manifest attribute**, không phải nội dung `module-info.java`.
+When the JAR is placed on the module path, the module name used is `com.example.legacy`. This is a **manifest attribute**, not the contents of `module-info.java`.
 
-Lợi ích:
+Benefits:
 
-- Tên module không phụ thuộc vào cách đặt tên tệp JAR khi đổi phiên bản.
-- Một ứng dụng explicit module có thể khai báo `requires com.example.legacy;`.
-- Dễ lập kế hoạch chuyển đổi thư viện sang explicit module mà giữ nguyên tên.
+- The module name does not depend on how the JAR file is named across version changes.
+- An explicit module application can declare `requires com.example.legacy;`.
+- Makes it easier to plan migrating the library to an explicit module while keeping the same name.
 
-Nhưng **Automatic-Module-Name không tự tạo strong encapsulation**. Thư viện vẫn là automatic module cho đến khi có descriptor explicit phù hợp.
+However, **`Automatic-Module-Name` does not automatically provide strong encapsulation**. The library remains an automatic module until it has a proper explicit descriptor.
 
-### 13.2. Nếu không có Automatic-Module-Name
+### 13.2. When `Automatic-Module-Name` is absent
 
-Nếu JAR không có descriptor và không khai báo thuộc tính đó, tên module được suy ra từ tên tệp.
+If a JAR lacks both a descriptor and that attribute, the module name is derived from the filename.
 
-Ví dụ ý tưởng:
+Conceptual examples:
 
-| Tên JAR | Tên module suy ra |
+| JAR filename | Derived module name |
 |---|---|
 | `simple-tool.jar` | `simple.tool` |
 | `text-utils-1.2.jar` | `text.utils` |
 | `customer_api.jar` | `customer.api` |
 
-Quy tắc gồm bỏ phần mở rộng `.jar`, xử lý hậu tố phiên bản nếu nhận diện được, chuyển những ký tự không phải chữ/số thành dấu chấm và chuẩn hóa dấu chấm liên tiếp. Tên không phù hợp hoặc xung đột có thể gây lỗi.
+The rules include stripping the `.jar` extension, stripping recognized version suffixes, replacing non-alphanumeric characters with dots, and collapsing consecutive dots. Invalid or colliding names can cause errors.
 
-**Không nên đoán tên** cho một JAR bất kỳ. Hãy dùng công cụ:
+**Do not guess the name** of an arbitrary JAR. Use the tool:
 
 ```bash
 jar --describe-module --file path/to/library.jar
 ```
 
-Kết quả cho biết JAR có descriptor hay được nhìn nhận là automatic module và tên module liên quan.
+The output tells you whether the JAR has a descriptor or is recognized as an automatic module, along with the associated module name.
 
-### 13.3. Cùng một JAR, hai cách đặt
+### 13.3. Same JAR, two placement options
 
-| Nơi đặt JAR thiếu descriptor | Cách JPMS xem |
+| Where a descriptorless JAR is placed | How JPMS treats it |
 |---|---|
-| `--class-path library.jar` | Các class thuộc unnamed module của class loader |
-| `--module-path library.jar` | JAR có thể trở thành automatic module với tên |
-| JAR có `module-info.class` trên module path | Explicit named module |
+| `--class-path library.jar` | Classes belong to the class loader's unnamed module |
+| `--module-path library.jar` | JAR can become a named automatic module |
+| JAR with `module-info.class` on module path | Explicit named module |
 
-Tình huống còn phụ thuộc cấu trúc JAR: ví dụ một JAR chứa class trong unnamed package có thể không hợp lệ để đưa lên module path dưới dạng automatic module. Đưa JAR lên module path không phải một thao tác luôn thành công.
+Outcome also depends on JAR contents: for example, a JAR containing classes in the unnamed package may be invalid to put on the module path as an automatic module. Putting a JAR on the module path is not always a guaranteed-success operation.
 
-## 14. Ví dụ: xây automatic module có tên ổn định
+## 14. Example: building an automatic module with a stable name
 
-Phần này là **ví dụ độc lập** với tên module `com.example.legacy` và ứng dụng `com.example.autocli`.
+This section is an **independent example** using module name `com.example.legacy` and application `com.example.autocli`.
 
-### 14.1. Tạo thư viện chưa có module-info.java
+### 14.1. Creating a library without `module-info.java`
 
-Cấu trúc nguồn:
+Source layout:
 
 ```text
 legacy-src/
@@ -619,7 +619,7 @@ src/
     └── com/example/autocli/Main.java
 ```
 
-Tệp `legacy-src/com/example/legacy/Formatter.java`:
+File `legacy-src/com/example/legacy/Formatter.java`:
 
 ```java
 package com.example.legacy;
@@ -634,9 +634,9 @@ public final class Formatter {
 }
 ```
 
-Thư viện này **không có** `module-info.java`.
+This library **has no** `module-info.java`.
 
-Tệp `legacy-manifest.mf` (lưu văn bản thông thường, để lại dòng trống sau dòng thuộc tính cuối):
+File `legacy-manifest.mf` (save as plain text, leaving a blank line after the final attribute line):
 
 ```text
 Manifest-Version: 1.0
@@ -644,43 +644,43 @@ Automatic-Module-Name: com.example.legacy
 
 ```
 
-### 14.2. Biên dịch và đóng JAR
+### 14.2. Compiling and packaging the JAR
 
-Tạo trước thư mục `legacy-classes` và `auto-modules`. Với PowerShell:
+Create `legacy-classes` and `auto-modules` directories first. With PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force legacy-classes, auto-modules | Out-Null
 ```
 
-Với Bash:
+With Bash:
 
 ```bash
 mkdir -p legacy-classes auto-modules
 ```
 
-Biên dịch class thư viện:
+Compile the library class:
 
 ```bash
 javac -d legacy-classes legacy-src/com/example/legacy/Formatter.java
 ```
 
-Đóng JAR với manifest:
+Package the JAR with the manifest:
 
 ```bash
 jar --create --file auto-modules/legacy-formatter.jar --manifest legacy-manifest.mf -C legacy-classes .
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 jar --describe-module --file auto-modules/legacy-formatter.jar
 ```
 
-Vì JAR chưa có `module-info.class` nhưng manifest đặt `Automatic-Module-Name`, JPMS có thể nhận nó là automatic module tên `com.example.legacy` khi đặt trên module path.
+Because the JAR has no `module-info.class` yet sets `Automatic-Module-Name` in the manifest, JPMS can recognize it as an automatic module named `com.example.legacy` when placed on the module path.
 
-### 14.3. Tạo ứng dụng explicit module phụ thuộc automatic module
+### 14.3. Creating an explicit module application depending on the automatic module
 
-Tệp `src/com.example.autocli/module-info.java`:
+File `src/com.example.autocli/module-info.java`:
 
 ```java
 module com.example.autocli {
@@ -688,7 +688,7 @@ module com.example.autocli {
 }
 ```
 
-Tệp `src/com.example.autocli/com/example/autocli/Main.java`:
+File `src/com.example.autocli/com/example/autocli/Main.java`:
 
 ```java
 package com.example.autocli;
@@ -702,101 +702,101 @@ public final class Main {
 }
 ```
 
-Tạo thư mục biên dịch ứng dụng **bên ngoài** `auto-modules` (PowerShell):
+Create the application compilation directory **outside** `auto-modules` (PowerShell):
 
 ```powershell
 New-Item -ItemType Directory -Force build/com.example.autocli | Out-Null
 ```
 
-Hoặc Bash:
+Or Bash:
 
 ```bash
 mkdir -p build/com.example.autocli
 ```
 
-Biên dịch ứng dụng:
+Compile the application:
 
 ```bash
 javac --module-path auto-modules -d build/com.example.autocli src/com.example.autocli/module-info.java src/com.example.autocli/com/example/autocli/Main.java
 ```
 
-Đóng gói ứng dụng thành modular JAR và đặt cùng thư mục module với automatic JAR:
+Package the application into a modular JAR and place it in the same module directory as the automatic JAR:
 
 ```bash
 jar --create --file auto-modules/com.example.autocli.jar -C build/com.example.autocli .
 ```
 
-Chạy với một module path chỉ chứa các module đã đóng gói:
+Run with a module path containing only the packaged modules:
 
 ```bash
 java --module-path auto-modules --module com.example.autocli/com.example.autocli.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 Mã #27
 ```
 
-**Giải thích:** app là explicit named module; JAR dependency là automatic named module. `requires com.example.legacy` hợp lệ vì JAR trên module path đã có một tên module, dù không chứa descriptor explicit.
+**Explanation:** app is an explicit named module; the dependency JAR is an automatic named module. `requires com.example.legacy` is valid because the JAR on the module path has a module name, even without an explicit descriptor.
 
-### 14.4. Giới hạn của ví dụ
+### 14.4. Limitations of the example
 
-`Formatter` có thể được dùng qua automatic module vì mọi package của automatic module được xem là exported. Nếu thư viện có nhiều package nội bộ, chúng cũng có thể được export/open, khác với mục tiêu đóng gói chặt. Khi chuyển thư viện thành explicit module, tác giả nên chỉ `exports` package API có chủ đích và xác định những phần cần `opens` cho framework.
+`Formatter` can be used through the automatic module because all packages of an automatic module are treated as exported. If the library has many internal packages, they may also be exported/opened, contrary to strict encapsulation goals. When converting the library into an explicit module, the author should only `exports` intentional API packages and specify what needs `opens` for frameworks.
 
-## 15. So sánh trực tiếp ba dạng module
+## 15. Direct comparison of the three module forms
 
-| Tiêu chí | Explicit named | Automatic named | Unnamed |
+| Criterion | Explicit named | Automatic named | Unnamed |
 |---|---|---|---|
-| Tên module | Khai báo trong descriptor | Manifest hoặc suy tên JAR | Không có |
-| `module-info.class` | Có | Không | Không |
-| Vị trí điển hình | Module path / runtime image | Module path | Class path |
-| Dependency | Khai báo qua `requires` và module graph | Được JVM phân giải với quy tắc đọc rộng | Không khai báo `requires` |
-| Đọc module khác | Theo graph, `requires` và readability được cấp | Đọc các module trong configuration, và unnamed khi chạy | Đọc các module observable theo quy tắc unnamed |
-| Export package | Chỉ package export theo descriptor | Mọi package được coi là exported | Mọi package được export |
-| Open package | Theo `opens` / `open module` | Mọi package được coi là open | Mọi package được open |
-| Có thể là đích của `requires` | Có | Có | Không |
-| Thích hợp cho API module ổn định | Có | Chỉ là bước chuyển tiếp | Không cung cấp descriptor module |
-| Được liên kết trực tiếp vào runtime image bằng `jlink` | Có thể, nếu graph linkable | Không | Không như một module |
+| Module name | Declared in descriptor | Manifest or derived from JAR name | None |
+| `module-info.class` | Yes | No | No |
+| Typical location | Module path / runtime image | Module path | Class path |
+| Dependencies | Declared via `requires` and module graph | Resolved by JVM with broad read rules | Does not declare `requires` |
+| Reading other modules | Per graph, `requires`, and granted readability | Reads modules in configuration, and unnamed at runtime | Reads observable modules per unnamed rules |
+| Exported packages | Only packages exported per descriptor | All packages treated as exported | All packages exported |
+| Opened packages | Per `opens` / `open module` | All packages treated as open | All packages open |
+| Can be target of `requires` | Yes | Yes | No |
+| Suitable for stable module API | Yes | Transition step only | Provides no module descriptor |
+| Linked directly into runtime image by `jlink` | Possible, if graph is linkable | No | Not as a module |
 
-Bảng mô tả hành vi thông dụng của JPMS ở compile/runtime. Các công cụ có thể cung cấp tùy chọn bổ sung để điều chỉnh graph, nhưng điều đó không biến unnamed module thành explicit module hay thêm descriptor vào automatic JAR.
+The table describes standard JPMS compile/runtime behavior. Tools may provide extra options to adjust the graph, but that does not turn an unnamed module into an explicit module or add a descriptor to an automatic JAR.
 
-## 16. Readability, resolution và access không phải một
+## 16. Readability, resolution, and access are not the same thing
 
-Một lỗi tư duy phổ biến là: "Nếu JVM nhìn thấy JAR thì mọi class trong JAR phải dùng được." Thực tế có nhiều bước:
+A common mental error is: "If the JVM sees the JAR, every class in the JAR must be usable." In reality there are several steps:
 
 ```mermaid
 flowchart TD
-    A["JAR/module có trên search path?"] --> B{"Module được resolve?"}
-    B -->|Không| C["Chưa có module trong graph"]
-    B -->|Có| D{"Module caller đọc được dependency?"}
-    D -->|Không| E["Lỗi readability"]
-    D -->|Có| F{"Package được exports cho caller?"}
-    F -->|Không| G["Không được truy cập như API công khai"]
-    F -->|Có| H{"Java visibility cho phép?"}
-    H -->|Không| I["private/package-private/protected restriction"]
-    H -->|Có| J["Truy cập bình thường được phép"]
+    A["Is JAR/module on search path?"] --> B{"Is module resolved?"}
+    B -->|No| C["Module not yet in graph"]
+    B -->|Yes| D{"Does caller module read dependency?"}
+    D -->|No| E["Readability error"]
+    D -->|Yes| F{"Is package exported to caller?"}
+    F -->|No| G["Not accessible as public API"]
+    F -->|Yes| H{"Does Java visibility allow it?"}
+    H -->|No| I["private/package-private/protected restriction"]
+    H -->|Yes| J["Normal access allowed"]
 ```
 
 ### 16.1. Resolution
 
-Module có trên `--module-path` không nhất thiết được đưa vào module graph. `requires` từ root module hoặc `--add-modules` có thể làm module trở thành một phần của cấu hình được phân giải.
+A module on `--module-path` is not necessarily added to the module graph. `requires` from root modules or `--add-modules` can make a module part of the resolved configuration.
 
 ### 16.2. Readability
 
-Một named module có thể phải khai báo `requires`, được hưởng `requires transitive` từ graph, hoặc được cấp readability bằng cơ chế phù hợp.
+A named module may need to declare `requires`, receive `requires transitive` from the graph, or be granted readability by an appropriate mechanism.
 
 ### 16.3. Accessibility
 
-Ngay cả khi đọc được module, chỉ những package được export phù hợp mới có thể truy cập thông thường từ module khác. Các modifier Java như `public` và `private` vẫn áp dụng.
+Even when a module is read, only appropriately exported packages can be accessed normally from other modules. Java modifiers such as `public` and `private` still apply.
 
 ### 16.4. Reflection
 
-Deep reflection có quy tắc riêng liên quan đến `opens`, `open module`, automatic/unnamed module và các tùy chọn điều chỉnh runtime. Không suy rằng `exports` cho phép mọi kiểu reflective access.
+Deep reflection has its own rules involving `opens`, `open module`, automatic/unnamed modules, and runtime override options. Do not assume `exports` permits all forms of reflective access.
 
-## 17. Encapsulation và reflection khi chuyển đổi thư viện
+## 17. Encapsulation and reflection when migrating libraries
 
-Một số framework cần truy cập field, constructor hoặc method không public qua reflection. Với explicit module, cần quyết định package nào được mở:
+Some frameworks need to access non-public fields, constructors, or methods via reflection. With an explicit module, you must decide which packages are opened:
 
 ```java
 module com.example.inventory {
@@ -805,15 +805,15 @@ module com.example.inventory {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Client sử dụng API trong `com.example.inventory.api`.
-- Serializer được phép reflection sâu vào `com.example.inventory.model` theo quy tắc module.
-- Những module không được chỉ định không mặc nhiên có cùng quyền mở sâu.
+- Clients use the API in `com.example.inventory.api`.
+- The serializer is allowed deep reflection into `com.example.inventory.model` under module rules.
+- Unspecified modules do not automatically receive the same deep open access.
 
-### 17.1. open module
+### 17.1. `open module`
 
-Có thể khai báo:
+You can declare:
 
 ```java
 open module com.example.openmodel {
@@ -821,19 +821,19 @@ open module com.example.openmodel {
 }
 ```
 
-`open module` khiến mọi package được mở cho deep reflection ở runtime, nhưng **không tự export mọi package để code khác import bình thường**. Đây là một quyết định rộng; nếu chỉ một package cần reflection, `opens package to specific.module` có thể hạn chế hơn.
+`open module` opens every package for deep reflection at runtime, yet **does not automatically export all packages for normal importing by other code**. This is a broad decision; if only one package needs reflection, `opens package to specific.module` is more restrictive.
 
-### 17.2. Automatic/unnamed có ranh giới yếu hơn
+### 17.2. Automatic/unnamed modules have weaker boundaries
 
-Vì automatic và unnamed module mở các package theo quy tắc riêng, một ứng dụng có thể chạy khi dependency là automatic JAR nhưng lỗi reflection khi chuyển dependency ấy thành explicit module mà chưa khai báo `opens` thích hợp.
+Because automatic and unnamed modules open packages under their own rules, an application may work while a dependency is an automatic JAR yet fail with reflection errors when that dependency becomes an explicit module without declaring appropriate `opens`.
 
-Cách xử lý đúng là xác định framework nào cần truy cập và cập nhật descriptor/architecture. Đừng mặc định dùng các tùy chọn mở mọi package hoặc mã truy cập API nội bộ như giải pháp dài hạn.
+The proper fix is to identify which framework needs access and update descriptors/architecture. Do not default to options that open every package or code accessing internal APIs as a long-term solution.
 
-## 18. ServiceLoader trong một modularized library
+## 18. `ServiceLoader` in a modularized library
 
-JPMS hỗ trợ mô hình dịch vụ có provider thông qua `uses` và `provides`. Đây là một ví dụ nhỏ để thấy module descriptor có thể mô tả cấu trúc nhiều hơn dependency thông thường.
+JPMS supports a provider-based service model through `uses` and `provides`. Here is a brief example showing that a module descriptor can describe more structure than ordinary dependencies.
 
-Module API:
+API module:
 
 ```java
 module com.example.service.api {
@@ -841,7 +841,7 @@ module com.example.service.api {
 }
 ```
 
-Giả sử package `com.example.service.api` có interface `FormatterService`:
+Suppose package `com.example.service.api` has interface `FormatterService`:
 
 ```java
 package com.example.service.api;
@@ -851,7 +851,7 @@ public interface FormatterService {
 }
 ```
 
-Module provider:
+Provider module:
 
 ```java
 module com.example.service.provider {
@@ -862,7 +862,7 @@ module com.example.service.provider {
 }
 ```
 
-Module consumer:
+Consumer module:
 
 ```java
 module com.example.service.consumer {
@@ -871,15 +871,15 @@ module com.example.service.consumer {
 }
 ```
 
-ServiceLoader có thể tìm provider theo cấu hình module và cơ chế service binding phù hợp. **Không nhất thiết export package chứa implementation của provider**, vì provider được khai báo bằng `provides` theo quy tắc dịch vụ. Một hệ thống plugin hoàn chỉnh cần xử lý cả việc module provider có được đưa vào configuration hay không, module layer và các tình huống không tìm thấy provider.
+`ServiceLoader` can locate providers according to the module configuration and appropriate service binding. **You do not necessarily have to export the package containing the provider implementation**, because the provider is declared via `provides` under service rules. A complete plugin system also needs to handle whether provider modules are brought into the configuration, module layers, and cases where no provider is found.
 
-Ví dụ này chỉ minh họa descriptor, không phải một chương trình ServiceLoader đầy đủ. Trọng tâm bài vẫn là ba dạng module và ranh giới của chúng.
+This example only illustrates descriptors, not a full `ServiceLoader` program. The focus of this lesson remains the three kinds of modules and their boundaries.
 
-## 19. Nhận diện module tại runtime
+## 19. Identifying modules at runtime
 
-Java cung cấp API hiện hành trong `java.lang.Module` và `java.lang.module.ModuleDescriptor` để kiểm tra module của một class.
+Java provides current APIs in `java.lang.Module` and `java.lang.module.ModuleDescriptor` to inspect a class's module.
 
-Ví dụ method độc lập:
+Standalone method example:
 
 ```java
 static void inspect(Class<?> type) {
@@ -900,249 +900,249 @@ static void inspect(Class<?> type) {
 }
 ```
 
-Sử dụng cho một class của ứng dụng, một class từ dependency và `String.class` để so sánh. `String.class` thuộc `java.base`, là named module của nền tảng.
+Run it on an application class, a dependency class, and `String.class` to compare. `String.class` belongs to `java.base`, a platform named module.
 
-Các lưu ý:
+Notes:
 
-- `Class.getModule()` trả đối tượng `Module` của class đó.
-- `Module.isNamed()` nhận diện tên module.
-- `Module.getName()` trả `null` cho unnamed module.
-- `Module.getDescriptor()` có thể trả `null` với unnamed module.
-- `ModuleDescriptor.isAutomatic()` phân biệt automatic với explicit named module.
+- `Class.getModule()` returns the `Module` object for that class.
+- `Module.isNamed()` identifies whether the module is named.
+- `Module.getName()` returns `null` for an unnamed module.
+- `Module.getDescriptor()` can return `null` for an unnamed module.
+- `ModuleDescriptor.isAutomatic()` distinguishes automatic from explicit named modules.
 
-Việc kiểm tra module hữu ích cho chẩn đoán, nhưng không nên để business logic bình thường tự phân nhánh theo "automatic hay explicit" chỉ để bù cho thiết kế dependency thiếu rõ ràng.
+Module inspection is useful for diagnostics, but normal business logic should not branch on "automatic vs. explicit" just to compensate for unclear dependency design.
 
-## 20. Công cụ chẩn đoán và kiểm tra module
+## 20. Diagnostic and module inspection tools
 
-### 20.1. jar --describe-module
+### 20.1. `jar --describe-module`
 
 ```bash
 jar --describe-module --file dist/com.example.greetings.jar
 ```
 
-Dùng để biết JAR có descriptor và xem những thông tin module được công bố.
+Used to check whether a JAR has a descriptor and view published module information.
 
-### 20.2. java --list-modules
+### 20.2. `java --list-modules`
 
 ```bash
 java --list-modules
 ```
 
-Lệnh này liệt kê các module được tìm thấy trong runtime image đang sử dụng. Nó không có nghĩa tự động liệt kê mọi JAR bạn tải về hoặc mọi JAR trong một thư mục bất kỳ.
+This command lists modules found in the current runtime image. It does not automatically list every JAR you downloaded or every JAR in an arbitrary directory.
 
-### 20.3. java --show-module-resolution
+### 20.3. `java --show-module-resolution`
 
 ```bash
 java --show-module-resolution --module-path dist --module com.example.app/com.example.app.Main
 ```
 
-Tùy chọn hiển thị thông tin quá trình phân giải module, hữu ích khi truy nguyên dependency và các module được chọn làm root.
+This option prints module resolution details, useful for tracing dependencies and which modules were selected as roots.
 
-### 20.4. jdeps
+### 20.4. `jdeps`
 
-`jdeps` giúp phân tích quan hệ phụ thuộc của class/JAR, hỗ trợ đánh giá khi modular hóa:
+`jdeps` helps analyze class/JAR dependency relationships to assist modularization assessments:
 
 ```bash
 jdeps --module-path dist --module com.example.app
 ```
 
-Kết quả cần được đọc cùng descriptor thực tế; công cụ phân tích tĩnh không chứng minh mọi đường reflection hoặc dynamic loading đã được mô tả đầy đủ.
+Results must be read alongside actual descriptors; static analysis tools do not prove that all reflection paths or dynamic loading are fully described.
 
-### 20.5. java --validate-modules
+### 20.5. `java --validate-modules`
 
 ```bash
 java --module-path dist --validate-modules
 ```
 
-Có thể giúp phát hiện một số vấn đề về module trên module path. Vẫn cần biên dịch, chạy và kiểm thử ứng dụng; không có lệnh duy nhất chứng minh toàn bộ graph đúng trong mọi môi trường.
+Can help detect certain module issues on the module path. You still need to compile, run, and test the application; no single command proves the entire graph is valid across all environments.
 
-## 21. Những lỗi thường gặp và cách xử lý
+## 21. Common errors and how to handle them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| `module not found` | Module không có trên module path, sai tên hoặc chưa phân giải | Kiểm tra `--module-path`, descriptor, tên automatic, `jar --describe-module` |
-| `package ... is not visible` | Caller chưa đọc dependency hoặc package chưa export | Kiểm tra `requires`, `exports`, qualified export |
-| `does not read` trong thông báo compiler/runtime | Thiếu readability | Bổ sung dependency đúng hợp đồng |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Class không ở môi trường thích hợp hoặc dependency thiếu | Kiểm tra class/module path và runtime graph |
-| `InaccessibleObjectException` | Reflection sâu không được module mở package | Kiểm tra `opens`/framework cần quyền |
-| JAR chạy trên class path nhưng lỗi khi chuyển sang module path | Package trùng, tên module sai, descriptor/reflective access khác | Kiểm tra JAR bằng `jar`, phân tích graph |
-| Hai thư viện có cùng module name | Tên automatic JAR/manifest hoặc descriptor xung đột | Đổi phiên bản, chọn thư viện có tên ổn định |
-| Split package giữa named modules | Cùng package xuất hiện tại nhiều module liên quan, gây xung đột resolution/compile | Phân tách, đổi package hoặc thay dependency |
-| `jlink` từ chối automatic module | Automatic module không thể được liên kết trực tiếp | Dùng explicit modular dependency hoặc chiến lược runtime khác |
-| Code ở explicit module cần class trên class path | Named module không có `requires` tới unnamed module | Cân nhắc automatic/explicit module hoặc giải pháp chuyển tiếp có kiểm soát |
+| `module not found` | Module missing from module path, wrong name, or unresolved | Check `--module-path`, descriptor, automatic name, `jar --describe-module` |
+| `package ... is not visible` | Caller does not read dependency or package not exported | Check `requires`, `exports`, qualified exports |
+| `does not read` in compiler/runtime message | Missing readability | Add dependency matching the contract |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Class not in appropriate environment or missing dependency | Check class/module path and runtime graph |
+| `InaccessibleObjectException` | Deep reflection into unopened package | Check `opens`/which framework needs access |
+| JAR works on class path but fails on module path | Overlapping packages, wrong module name, differing descriptor/reflective access | Inspect JAR with `jar`, analyze graph |
+| Two libraries share the same module name | Colliding automatic JAR/manifest names or descriptors | Change version, pick library with stable name |
+| Split package between named modules | Same package appears in multiple related modules, causing resolution/compile conflict | Separate, rename packages, or replace dependency |
+| `jlink` rejects an automatic module | Automatic modules cannot be linked directly | Use explicit modular dependency or another runtime strategy |
+| Code in explicit module needs a class on the class path | Named module cannot `requires` an unnamed module | Consider automatic/explicit module or controlled transition |
 
-### 21.1. Split package
+### 21.1. Split packages
 
-**Split package** xảy ra khi một package có class trải trên nhiều module/JAR. Với JPMS, split package giữa các named module có thể gây xung đột khi module graph được phân giải hoặc compiler tìm type. Không nên thiết kế thư viện với nhiều named module cùng sở hữu một package chỉ vì trước đây class path cho phép phân chia như vậy.
+A **split package** occurs when a package has classes spread across multiple modules/JARs. Under JPMS, split packages across named modules can cause conflicts when resolving the module graph or compiling types. Do not design libraries with multiple named modules owning the same package just because the class path used to allow splitting like that.
 
-### 21.2. Trùng module name
+### 21.2. Colliding module names
 
-Hai JAR có tên tệp khác nhau vẫn có thể cho ra cùng automatic module name. Ví dụ `data-utils-1.0.jar` và `data-utils-2.0.jar` có thể cùng cho ra tên `data.utils`. Đặt cả hai vào cùng một module path có thể gây lỗi hoặc một phiên bản che khuất phiên bản kia tùy cơ chế tìm module và ngữ cảnh. Phải giải quyết dependency graph theo **một phiên bản được lựa chọn rõ ràng**.
+Two JARs with different filenames can still produce the same automatic module name. For example, `data-utils-1.0.jar` and `data-utils-2.0.jar` may both derive `data.utils`. Placing both on the same module path can cause errors or cause one version to shadow the other depending on lookup mechanisms and context. You must resolve the dependency graph to **one explicitly chosen version**.
 
-### 21.3. Không lạm dụng --add-exports và --add-opens
+### 21.3. Do not overuse `--add-exports` and `--add-opens`
 
-Hai tùy chọn này có thể giúp tương thích hoặc chẩn đoán:
+These two options can help with compatibility or diagnostics:
 
-- `--add-exports` điều chỉnh quyền truy cập compile/runtime theo phạm vi phù hợp.
-- `--add-opens` điều chỉnh quyền deep reflection khi chạy.
+- `--add-exports` adjusts compile/runtime access within an appropriate scope.
+- `--add-opens` adjusts runtime deep reflection permissions.
 
-Nhưng việc dựa vào mở rộng quyền truy cập không cần thiết làm yếu ranh giới module. Nếu đang xây thư viện, ưu tiên tạo descriptor đúng thay vì đưa các cờ mở package nội bộ vào mọi lệnh triển khai.
+However, relying on unnecessary access widening weakens module boundaries. When building a library, prefer writing proper descriptors rather than putting flags that open internal packages into every deployment command.
 
-## 22. Automatic module và jlink
+## 22. Automatic modules and `jlink`
 
-`jlink` tạo custom runtime image từ module graph. Nó là công cụ hữu ích khi ứng dụng có dependency modularized phù hợp.
+`jlink` creates custom runtime images from a module graph. It is a useful tool when an application has appropriately modularized dependencies.
 
-Tuy nhiên, **automatic module không được liên kết trực tiếp vào runtime image bằng `jlink`** như một explicit module. Một ứng dụng có thể biên dịch và chạy với automatic JAR trên module path mà vẫn bị công cụ link từ chối.
+However, **an automatic module cannot be linked directly into a runtime image by `jlink`** like an explicit module. An application may compile and run with an automatic JAR on the module path yet still be rejected by the link tool.
 
-Nếu gặp lỗi kiểu:
+If you encounter an error like:
 
 ```text
 Error: automatic module cannot be used with jlink: some.module
 ```
 
-Hướng xử lý thực tế:
+Practical ways to handle it:
 
-1. Tìm bản thư viện có explicit module descriptor.
-2. Nếu kiểm soát nguồn thư viện, xây dựng và kiểm tra module descriptor phù hợp.
-3. Nếu chưa thể modular hóa dependency, dùng chiến lược đóng gói/phân phối khác với runtime phù hợp; không giả vờ automatic module là explicit module.
-4. Kiểm tra lại dịch vụ, reflection, resource và các package sau khi chuyển đổi.
+1. Find a library release that has an explicit module descriptor.
+2. If you control the library source, build and test an appropriate module descriptor.
+3. If the dependency cannot yet be modularized, use another packaging/distribution strategy with an appropriate runtime; do not pretend an automatic module is an explicit module.
+4. Re-verify services, reflection, resources, and packages after conversion.
 
-Đừng "sửa" bằng cách chỉ thêm tên automatic module vào `--add-modules`: điều đó không tạo ra descriptor explicit mà `jlink` cần.
+Do not "fix" this simply by adding the automatic module name to `--add-modules`: that does not create the explicit descriptor `jlink` requires.
 
-## 23. Lộ trình chuyển đổi thư viện và ứng dụng
+## 23. Migration roadmap for libraries and applications
 
-Có thể chuyển đổi dần mà không bắt buộc làm mọi dependency trong một lần:
+You can migrate incrementally without converting every dependency at once:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng class path / unnamed module"] --> B["Lập danh sách dependency và package"]
-    B --> C["Kiểm tra modular JAR và tên module"]
-    C --> D["Thử dependency còn lại như automatic module"]
-    D --> E["Tạo module-info.java cho các module kiểm soát được"]
-    E --> F["Kiểm tra requires / exports / opens / services"]
-    F --> G["Biên dịch và kiểm thử module path"]
-    G --> H["Đóng gói và kiểm tra runtime / jlink nếu cần"]
+    A["Class path / unnamed module application"] --> B["Inventory dependencies and packages"]
+    B --> C["Check modular JARs and module names"]
+    C --> D["Test remaining dependencies as automatic modules"]
+    D --> E["Create module-info.java for owned modules"]
+    E --> F["Verify requires / exports / opens / services"]
+    F --> G["Compile and test on module path"]
+    G --> H["Package and check runtime / jlink if needed"]
 ```
 
-### Bước 1. Kiểm kê dependency
+### Step 1. Inventory dependencies
 
-Xác định những JAR đang sử dụng, phiên bản, tên package và cơ chế reflection/service loading. Kiểm tra xem thư viện đã có explicit modular JAR hay chưa.
+Identify which JARs are used, their versions, package names, and reflection/service-loading mechanisms. Check whether libraries already ship explicit modular JARs.
 
-### Bước 2. Ổn định tên module
+### Step 2. Stabilize module names
 
-Với thư viện chưa explicit nhưng cần được gọi từ ứng dụng module hóa, `Automatic-Module-Name` là cách chuyển tiếp để ổn định tên. Nếu tự sửa thư viện, bảo đảm tên module tương thích với tên dự kiến của bản explicit sau này.
+For libraries that are not yet explicit modules but need to be called from modularized applications, `Automatic-Module-Name` is a transitional way to stabilize the name. If modifying a library yourself, ensure the module name is compatible with the planned future explicit module name.
 
-### Bước 3. Modular hóa từng thành phần kiểm soát được
+### Step 3. Modularize owned components one by one
 
-Thêm `module-info.java` vào ứng dụng hoặc thư viện của mình, chỉ export package API, khai báo `requires` rõ và dùng `opens` khi có nhu cầu thực sự.
+Add `module-info.java` to your application or library, exporting only API packages, declaring `requires` explicitly, and using `opens` only where genuinely required.
 
-### Bước 4. Kiểm tra ở compile time và runtime
+### Step 4. Verify at compile time and runtime
 
-Các lỗi đáng tìm:
+Errors to look for:
 
-- Dependency module bị thiếu hoặc sai tên.
-- Package không export.
-- Reflection đến package không open.
-- Service provider không được phát hiện.
-- Package trùng giữa dependency.
-- Runtime image không link được automatic module.
+- Missing or misspelled module dependencies.
+- Unexported packages.
+- Reflection targeting unopened packages.
+- Service providers not discovered.
+- Duplicate packages across dependencies.
+- Runtime image failing to link automatic modules.
 
-### Bước 5. Giữ khả năng nâng cấp
+### Step 5. Preserve upgradeability
 
-Khi thay automatic module bằng explicit module, cố gắng giữ tên module ổn định; nếu bỏ export một package trước đây được dùng ngoài ý muốn, đánh giá tác động tới client và có kế hoạch versioning/migration.
+When replacing an automatic module with an explicit module, try to keep the module name stable; if removing an export for a package previously used unintentionally, assess client impact and establish a versioning/migration plan.
 
-**Không phải ứng dụng nào cũng bắt buộc chuyển sang JPMS.** Khi đóng gói thư viện cung cấp cho bên thứ ba, điều quan trọng là xác định mục tiêu tương thích và khả năng quản lý dependency. Tránh modular hóa một cách cơ học chỉ để có `module-info.java`.
+**Not every application has to convert to JPMS.** When packaging a library for third parties, the important thing is defining compatibility targets and dependency manageability. Avoid mechanically modularizing just to have a `module-info.java`.
 
-## 24. Những hiểu lầm phổ biến
+## 24. Common misconceptions
 
-| Hiểu lầm | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| "Named module" luôn có `module-info.class` | Automatic module có tên nhưng không có descriptor explicit |
-| JAR trên class path tự trở thành automatic nếu manifest đặt tên | Automatic module hình thành khi JAR thiếu descriptor ở module path |
-| Mọi JAR trên module path đều là explicit module | JAR thiếu descriptor thường là automatic module |
-| `requires` đồng nghĩa truy cập mọi package | Còn phụ thuộc `exports` và Java visibility |
-| `opens` đồng nghĩa client có thể `import` package | `opens` phục vụ reflective access, không tự export compile-time |
-| `public class` nghĩa là API công khai giữa module | Package chứa class phải được export phù hợp |
-| Class path không còn hoạt động trong Java 27 | Class path và unnamed module vẫn được hỗ trợ |
-| Unnamed module chỉ chứa class ở unnamed package | Class trong package có tên vẫn có thể thuộc unnamed module |
-| Unnamed module có thể viết `requires` trong module-info | Unnamed module không có descriptor tường minh |
-| Automatic module có encapsulation giống explicit module | Automatic module coi mọi package được export và open |
-| `Automatic-Module-Name` tạo một modular JAR explicit | Nó chỉ ổn định tên automatic module |
-| `--module-path` luôn phân giải tất cả JAR tìm thấy | Resolution dựa trên root và dependency graph |
-| JVM không bao giờ cần `--add-modules` | Code class path có thể cần thêm root module |
-| `jlink` dùng được mọi automatic module | Automatic modules không link trực tiếp |
-| `ModuleDescriptor.exports()` rỗng nghĩa automatic module không export gì | Automatic module có xử lý đặc biệt tại runtime |
-| Tên module luôn giống tên JAR | Explicit dùng tên descriptor, automatic có thể dùng manifest/suy tên |
-| Module hóa loại bỏ nhu cầu test | Vẫn phải test reflection, resource, service và tương thích |
+| A "named module" always has `module-info.class` | Automatic modules have names without an explicit descriptor |
+| A JAR on the class path becomes automatic if its manifest sets a name | Automatic modules form when descriptorless JARs are placed on the module path |
+| Every JAR on the module path is an explicit module | JARs without descriptors are typically automatic modules |
+| `requires` means access to all packages | Also depends on `exports` and Java visibility |
+| `opens` means clients can `import` the package | `opens` serves reflective access, not compile-time exports |
+| `public class` means public API across modules | The package containing the class must be appropriately exported |
+| Class path no longer works in Java 27 | Class path and unnamed modules remain supported |
+| Unnamed modules only contain classes in the unnamed package | Classes in named packages can still belong to an unnamed module |
+| Unnamed modules can write `requires` in `module-info` | Unnamed modules have no explicit descriptor |
+| Automatic modules have the same encapsulation as explicit modules | Automatic modules treat all packages as exported and open |
+| `Automatic-Module-Name` creates an explicit modular JAR | It only stabilizes the automatic module's name |
+| `--module-path` always resolves all JARs found there | Resolution is driven by roots and the dependency graph |
+| The JVM never needs `--add-modules` | Class-path code may need to add root modules |
+| `jlink` works with any automatic module | Automatic modules cannot be linked directly |
+| Empty `ModuleDescriptor.exports()` means an automatic module exports nothing | Automatic modules receive special runtime handling |
+| Module name always matches the JAR filename | Explicit uses the descriptor name; automatic uses manifest/derived name |
+| Modularization eliminates the need for tests | You must still test reflection, resources, services, and compatibility |
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-### Bài 1. Nhận diện dạng module
+### Exercise 1. Identify module kinds
 
-Phân loại các trường hợp:
+Classify the following cases:
 
-1. `com.example.shop.jar` có `module-info.class`, được đặt trên module path.
-2. `legacy-utils.jar` không có descriptor, được đặt trên class path.
-3. `legacy-utils.jar` không có descriptor, được đặt trên module path.
-4. Một class tải từ `--class-path classes`.
-5. Một JAR không có descriptor nhưng manifest chứa `Automatic-Module-Name`, được đặt trên class path.
+1. `com.example.shop.jar` containing `module-info.class`, placed on the module path.
+2. `legacy-utils.jar` without a descriptor, placed on the class path.
+3. `legacy-utils.jar` without a descriptor, placed on the module path.
+4. A class loaded from `--class-path classes`.
+5. A JAR without a descriptor whose manifest contains `Automatic-Module-Name`, placed on the class path.
 
-Giải thích vai trò của tên module và cách đặt tệp.
+Explain the role of module names and file placement.
 
-### Bài 2. Viết hai module explicit
+### Exercise 2. Write two explicit modules
 
-Tạo module `com.example.mathlib` export package `com.example.mathlib` với class `Calculator` có method `sum(int, int)`. Tạo module `com.example.app` sử dụng nó bằng `requires`. Biên dịch và chạy trên module path.
+Create module `com.example.mathlib` exporting package `com.example.mathlib` with class `Calculator` having method `sum(int, int)`. Create module `com.example.app` using it via `requires`. Compile and run on the module path.
 
-### Bài 3. Kiểm thử exports
+### Exercise 3. Test `exports`
 
-Trong thư viện bài 2, tạo package `com.example.mathlib.internal` với public class `HiddenMath` nhưng không export package. Thử import class từ module ứng dụng, giải thích lỗi. Sau đó cân nhắc vì sao không nên chỉ export package nội bộ để "cho hết lỗi".
+In the library from Exercise 2, create package `com.example.mathlib.internal` with a public class `HiddenMath` without exporting the package. Try importing the class from the application module and explain the error. Then consider why you should not just export the internal package to "make the error go away."
 
-### Bài 4. Client trên class path
+### Exercise 4. Client on the class path
 
-Biên dịch một `LegacyClient` trên class path nhưng gọi API từ module `com.example.mathlib`. Dùng `--module-path` và `--add-modules` phù hợp. Giải thích vì sao chỉ thêm thư mục module vào đường dẫn chưa đủ trong mọi trường hợp.
+Compile a `LegacyClient` on the class path that calls the API from module `com.example.mathlib`. Use `--module-path` and `--add-modules` appropriately. Explain why merely adding the module directory to the path is not enough in all cases.
 
-### Bài 5. JAR automatic
+### Exercise 5. Automatic JAR
 
-Đóng một JAR không có `module-info.class` nhưng có manifest `Automatic-Module-Name: com.example.legacy`. Dùng `jar --describe-module`, sau đó tạo ứng dụng explicit module với `requires com.example.legacy;`. So sánh hành vi khi đưa JAR lên class path.
+Package a JAR without `module-info.class` but with manifest `Automatic-Module-Name: com.example.legacy`. Run `jar --describe-module`, then create an explicit module application with `requires com.example.legacy;`. Compare the behavior when placing the JAR on the class path.
 
-### Bài 6. Automatic module name và version
+### Exercise 6. Automatic module names and versions
 
-Tạo JAR tên `reports-utils-1.0.jar`, kiểm tra tên module suy ra. Đổi thành `reports-utils-2.0.jar` và so sánh. Sau đó thêm `Automatic-Module-Name` với tên khác để thấy manifest ưu tiên hơn tên suy từ tệp.
+Create a JAR named `reports-utils-1.0.jar` and check the derived module name. Rename it to `reports-utils-2.0.jar` and compare. Then add `Automatic-Module-Name` with a different name to see that the manifest takes precedence over the filename-derived name.
 
-### Bài 7. Readability và exports
+### Exercise 7. Readability and `exports`
 
-Giả sử module A `requires B`; B có package `b.api` đã export và `b.internal` không export. Module A có được import `public class` trong từng package không? Nếu dùng reflection sâu vào `b.internal`, cần xem thêm directive nào?
+Suppose module A `requires B`; B has an exported package `b.api` and an unexported package `b.internal`. Can module A import a `public class` in each package? If using deep reflection into `b.internal`, which additional directive must be considered?
 
-### Bài 8. Chẩn đoán xung đột package
+### Exercise 8. Diagnose a package conflict
 
-Hai thư viện JAR cùng chứa package `com.example.common`. Khi đưa cả hai lên module path, khả năng gặp lỗi gì? Hãy đề xuất cách xử lý mà không phụ thuộc vào thứ tự JAR được tìm thấy.
+Two JAR libraries both contain package `com.example.common`. When putting both on the module path, what error might occur? Propose a fix that does not depend on JAR search order.
 
-### Bài 9. Kiểm tra module tại runtime
+### Exercise 9. Inspect modules at runtime
 
-Viết method in `type.getModule().getName()`, `isNamed()` và `getDescriptor().isAutomatic()` khi descriptor khác null. Thử một class trên class path, một class trong explicit module và một class từ automatic JAR.
+Write a method printing `type.getModule().getName()`, `isNamed()`, and `getDescriptor().isAutomatic()` when the descriptor is non-null. Test with a class on the class path, a class in an explicit module, and a class from an automatic JAR.
 
-### Bài 10. Kế hoạch migration
+### Exercise 10. Migration plan
 
-Bạn phụ trách một ứng dụng lớn có 20 dependency, một số dùng reflection và service loading. Hãy mô tả cách:
+You are responsible for a large application with 20 dependencies, some using reflection and service loading. Describe how to:
 
-- Phân loại các JAR đã explicit và chưa explicit.
-- Xác định tên module ổn định.
-- Modular hóa code tự quản lý.
-- Kiểm thử package visibility và reflection.
-- Xử lý lỗi automatic module với `jlink` nếu cần runtime image.
-- Giữ tương thích cho client đã dùng public API cũ.
+- Classify JARs that are already explicit vs. not yet explicit.
+- Determine stable module names.
+- Modularize self-managed code.
+- Test package visibility and reflection.
+- Handle automatic module errors with `jlink` if a runtime image is needed.
+- Preserve compatibility for clients using the old public API.
 
-## 26. Tóm tắt
+## 26. Summary
 
-**Explicit named module** khai báo tên, dependency và bề mặt API thông qua `module-info.java`. Đây là cơ chế phù hợp khi cần modular hóa thư viện với ranh giới `requires`, `exports`, `opens` rõ ràng.
+An **explicit named module** declares its name, dependencies, and API surface via `module-info.java`. This is the appropriate mechanism when modularizing a library with clear `requires`, `exports`, and `opens` boundaries.
 
-**Unnamed module** là mô hình tương thích cho code trên **class path**. Nó không có tên để một explicit module viết `requires`, đồng thời cho phép ứng dụng class path tiếp tục sử dụng các package phù hợp từ module đã được phân giải.
+An **unnamed module** is the compatibility model for code on the **class path**. It has no name for an explicit module to target with `requires`, while allowing class-path applications to continue using eligible packages from resolved modules.
 
-**Automatic module** là một **named module chuyển tiếp** được hình thành khi JAR chưa có descriptor được đặt trên **module path**. Nó có tên từ `Automatic-Module-Name` hoặc tên JAR suy ra, nhưng tự động đọc rất rộng và xem mọi package là exported/open. Vì vậy, automatic module giúp tích hợp dependency từng bước nhưng không mang lại strong encapsulation như một descriptor được thiết kế cẩn thận.
+An **automatic module** is a **transitional named module** formed when a JAR without a descriptor is placed on the **module path**. It gets its name from `Automatic-Module-Name` or a derived JAR name, yet reads very broadly and treats all packages as exported/open. Thus, automatic modules assist incremental dependency integration but do not provide the strong encapsulation of a carefully designed descriptor.
 
-Ba yếu tố cần phân biệt mỗi khi chẩn đoán JPMS là **nơi tìm module**, **module nào được phân giải/đọc**, và **package nào được truy cập**. Khi đóng gói thư viện Java 27, hãy chủ động thiết kế module name, API exports, reflection opens, dependency graph và chiến lược chuyển đổi để thư viện dễ bảo trì và triển khai.
+Three aspects to distinguish whenever diagnosing JPMS issues are **where modules are found**, **which modules are resolved/read**, and **which packages are accessible**. When packaging Java 27 libraries, proactively design module names, API exports, reflection opens, dependency graphs, and migration strategies so the library is easy to maintain and deploy.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 27 — Section 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html)
 - [Java SE 27 API — java.lang.module.ModuleDescriptor](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleDescriptor.html)

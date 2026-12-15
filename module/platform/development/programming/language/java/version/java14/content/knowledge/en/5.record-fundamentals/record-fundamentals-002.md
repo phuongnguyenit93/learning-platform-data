@@ -1,51 +1,51 @@
-# Record trong Java: từ preview Java 14 đến tính năng chính thức từ Java 16
+# Records in Java: From Java 14 Preview to a Finalized Feature in Java 16
 
-## 1. Vì sao cần hiểu hành trình từ Java 14 đến Java 16?
+## 1. Why Understand the Journey from Java 14 to Java 16?
 
-`record` là cú pháp khai báo một **lớp dữ liệu** (*record class*) trong Java. Thay vì lặp lại các khai báo trường, constructor, phương thức truy cập và các phương thức so sánh, ta mô tả dữ liệu bằng các **record component** ngay trên phần đầu khai báo:
+`record` is the syntax for declaring a **data class** (*record class*) in Java. Instead of repeating field, constructor, accessor, and comparison method declarations, you describe the data using **record components** directly in the declaration header:
 
 ```java
 public record Coordinate(int x, int y) {}
 ```
 
-`Coordinate` ở ví dụ này là một **kiểu tham chiếu** giống lớp Java khác, nhưng có khuôn mẫu đặc biệt cho dữ liệu. `new Coordinate(2, 3)` tạo một đối tượng có hai component `x` và `y`. Từ mỗi component, trình biên dịch cung cấp trường `private final`, accessor công khai `x()`/`y()`, constructor chuẩn, `equals`, `hashCode` và `toString`.
+`Coordinate` in this example is a **reference type** like any other Java class, but with a specialized template for data. `new Coordinate(2, 3)` creates an object with two components, `x` and `y`. From each component, the compiler provides a `private final` field, public accessors `x()`/`y()`, a canonical constructor, `equals`, `hashCode`, and `toString`.
 
-Câu “record xuất hiện trong Java 14” **đúng về lịch sử**, nhưng khi viết phần mềm hiện nay cần ghi rõ: **Java 14 và Java 15 chỉ thử nghiệm (`preview`); từ Java 16, records là tính năng chính thức (`finalized / permanent`).** Vì vậy, ví dụ thực hành trong bài dùng cú pháp chuẩn của **Java 16+**, vẫn sử dụng được trên các JDK hiện đại, không yêu cầu cờ preview.
+The statement “records appeared in Java 14” is **historically accurate**, yet when writing modern software it is important to be precise: **Java 14 and Java 15 were only experimental (`preview`); starting with Java 16, records became a permanent feature (`finalized / permanent`).** Accordingly, the hands-on examples in this lesson use the standard syntax of **Java 16+**, which still works on modern JDKs and requires no preview flags.
 
-## 2. Ba mốc phát triển quan trọng
+## 2. Three Key Evolution Milestones
 
-| Phiên bản | Tài liệu chuẩn hóa | Trạng thái record | Ý nghĩa đối với người học hiện nay |
+| Version | Specification Document | Record Status | Significance for Modern Learners |
 | --- | --- | --- | --- |
-| **Java 14 (2020)** | [JEP 359 — Records (Preview)](https://openjdk.org/jeps/359) | **Preview lần thứ nhất** | Giới thiệu khai báo record và cơ chế mang dữ liệu minh bạch; đây là **bối cảnh lịch sử**, chưa phải cam kết tính năng ổn định |
-| **Java 15 (2020)** | [JEP 384 — Records (Second Preview)](https://openjdk.org/jeps/384) | **Preview lần thứ hai** | Tiếp thu phản hồi và bổ sung hỗ trợ **local record** khai báo bên trong phương thức |
-| **Java 16 (2021)** | [JEP 395 — Records](https://openjdk.org/jeps/395) | **Chính thức, không còn preview** | Cú pháp record trở thành một phần ổn định của Java; các hạn chế về thành viên `static` trong inner class cũng được nới lỏng, bao gồm record lồng (record lồng mặc định là `static`) |
+| **Java 14 (2020)** | [JEP 359 — Records (Preview)](https://openjdk.org/jeps/359) | **First Preview** | Introduced record declarations and the transparent data-carrier mechanism; this is **historical context**, not a stability commitment |
+| **Java 15 (2020)** | [JEP 384 — Records (Second Preview)](https://openjdk.org/jeps/384) | **Second Preview** | Incorporated feedback and added support for **local records** declared inside methods |
+| **Java 16 (2021)** | [JEP 395 — Records](https://openjdk.org/jeps/395) | **Finalized, no longer preview** | Record syntax became a stable part of Java; restrictions on `static` members in inner classes were also relaxed, including nested records (nested records are implicitly `static`) |
 
-**Diễn giải đúng mốc phiên bản:**
+**Interpreting the version milestones correctly:**
 
-1. **Java 14** là phiên bản đầu tiên để giới thiệu và lấy phản hồi về thiết kế `record`. Đừng hiểu “có từ Java 14” là “Java 14 là mốc ổn định để dùng record trong ứng dụng mới”.
-2. **Java 15** vẫn là preview; một bổ sung đáng chú ý là **local record**, tức record được khai báo cục bộ trong thân phương thức để mô tả dữ liệu tạm phục vụ thuật toán.
-3. **Java 16** là mốc nên nhớ khi đọc mã và cấu hình biên dịch: `record` đã chính thức, **không cần `--enable-preview`**. Trong các bản Java được hỗ trợ về sau, cú pháp cơ bản này vẫn áp dụng.
-4. Mỗi bản preview thuộc về chính bản JDK tương ứng và có thể có điều chỉnh. Khi hiện đại hóa mã nguồn thử nghiệm cũ, hãy **biên dịch lại và kiểm thử với JDK đích**; không coi tệp `.class` từ preview là một định dạng nhị phân ổn định để tái sử dụng trên JDK mới.
+1. **Java 14** was the initial release to introduce and gather feedback on the `record` design. Do not interpret “available since Java 14” as “Java 14 is the stable baseline for using records in new applications.”
+2. **Java 15** remained in preview; a notable addition was **local records**, i.e., records declared locally inside a method body to model temporary data for an algorithm.
+3. **Java 16** is the milestone to remember when reading code and configuring builds: `record` is finalized, **requiring no `--enable-preview`**. In subsequent supported Java releases, this core syntax continues to apply.
+4. Each preview belongs to its specific JDK version and may be subject to adjustments. When modernizing old experimental source code, **recompile and test against the target JDK**; do not treat `.class` files from preview builds as a stable binary format to reuse on newer JDKs.
 
-Lịch sử của preview giúp hiểu nguồn gốc thiết kế, còn **quy tắc triển khai trong các phần tiếp theo đều là quy tắc records chính thức của Java 16+**.
+The preview history explains the design's origins, while **the implementation rules in the following sections are all finalized Java 16+ record rules**.
 
-## 3. Record chính thức là gì và trình biên dịch tạo ra gì?
+## 3. What Is a Finalized Record and What Does the Compiler Generate?
 
-Với khai báo:
+Given the declaration:
 
 ```java
 public record Product(String code, long price) {}
 ```
 
-trình biên dịch cung cấp những thành phần mà người viết lớp dữ liệu thông thường thường phải tự viết:
+the compiler provides the pieces that authors of ordinary data classes usually have to write manually:
 
-- **Hai trường thành viên:** `private final String code` và `private final long price`. Trường không thể được gán lại sau khi constructor hoàn tất.
-- **Canonical constructor** có chữ ký tương ứng với danh sách component: `new Product(String code, long price)`.
-- **Accessor**: `code()` và `price()`, **không tự sinh** các getter theo mẫu JavaBeans như `getCode()` hay `getPrice()`.
-- **`equals(Object)` và `hashCode()`** dựa trên các component, cho phép so sánh dữ liệu của hai đối tượng cùng loại record; với component kiểu đối tượng, ngữ nghĩa so sánh tuân theo kiểu dữ liệu của component.
-- **`toString()`** biểu diễn tên record và các component để thuận tiện theo dõi/log. Không nên viết kiểm thử nghiệp vụ dựa vào dấu câu hoặc định dạng chính xác của chuỗi trả về.
+- **Two member fields:** `private final String code` and `private final long price`. Fields cannot be reassigned after the constructor completes.
+- **Canonical constructor** whose signature matches the component list: `new Product(String code, long price)`.
+- **Accessors**: `code()` and `price()`; JavaBeans-style getters like `getCode()` or `getPrice()` are **not automatically generated**.
+- **`equals(Object)` and `hashCode()`** based on the components, allowing data comparison of two objects of the same record type; for object-typed components, comparison semantics follow the component's data type.
+- **`toString()`** displaying the record name and components for convenient inspection/logging. Do not write business tests that rely on exact punctuation or formatting of the returned string.
 
-Ví dụ đơn giản (đoạn mã đặt trong thân phương thức):
+Simple example (snippet placed inside a method body):
 
 ```java
 Product a = new Product("B001", 120_000);
@@ -56,21 +56,21 @@ System.out.println(a.price());      // 120000
 System.out.println(a.equals(b));    // true
 ```
 
-**Record vẫn là class**: nó có thể khai báo phương thức, thực thi giao diện (`implements`), dùng generic, khai báo thành viên `static` và chứa các kiểu lồng nhau. Mỗi record kế thừa trực tiếp `java.lang.Record` theo quy tắc của ngôn ngữ và mặc định là `final`, nên **không thể kế thừa từ record đó hoặc dùng `extends SomeClass` để chọn lớp cha khác**.
+**A record is still a class**: it can declare methods, implement interfaces (`implements`), use generics, declare `static` members, and contain nested types. Every record directly extends `java.lang.Record` by language rule and is implicitly `final`, so **you cannot subclass a record or use `extends SomeClass` to pick another superclass**.
 
-Một record phù hợp nhất khi **trạng thái được xác định hoàn toàn bởi các component**: tọa độ, khoảng giá trị, kết quả tính toán, cấu hình bất biến, đối tượng kết quả API hoặc dữ liệu truyền giữa các tầng. Nếu đối tượng cần thay đổi trường theo vòng đời, thêm các trường instance ẩn ngoài phần đầu hoặc dựa vào setter, class thông thường có thể phù hợp hơn.
+A record fits best when **state is completely determined by its components**: coordinates, value ranges, computation results, immutable configurations, API result objects, or data passed between layers. If an object needs to mutate fields over its lifecycle, keep hidden instance fields outside the header, or rely on setters, a regular class may be more suitable.
 
-### So với một lớp Java tự viết
+### Compared to a Hand-Written Java Class
 
-Nếu dùng class cho `Product`, ta thường tự khai báo trường `final`, constructor, getter/accessor, `equals`, `hashCode`, `toString`. Record loại bỏ phần mã lặp nhưng **không thay thế** việc thiết kế bất biến nghiệp vụ, chọn kiểu dữ liệu đúng và đánh giá các ràng buộc API.
+When using a class for `Product`, you typically declare `final` fields, a constructor, getters/accessors, `equals`, `hashCode`, and `toString` yourself. Records eliminate the boilerplate, but **do not replace** designing domain immutability, choosing the right data types, or evaluating API constraints.
 
-**Không hiểu nhầm:** record **không phải primitive hay value type**. Nó là kiểu tham chiếu và đối tượng vẫn có danh tính ở mức Java object; việc `equals` so sánh các component không biến record thành kiểu dữ liệu nguyên thủy.
+**Avoid this misconception:** a record is **not a primitive or value type**. It is a reference type and objects still have Java object-level identity; having `equals` compare components does not turn a record into a primitive data type.
 
-## 4. Ví dụ Java 16+ hoàn chỉnh: dữ liệu ổn định, chuẩn hóa và local record
+## 4. Complete Java 16+ Example: Stable Data, Normalization, and Local Records
 
-Ví dụ sau có thể **biên dịch và chạy nguyên vẹn** bằng JDK 16 trở lên. Các API `List.copyOf` và `String.strip` cũng đã có sẵn trước Java 16.
+The following example can be **compiled and run as-is** with JDK 16 or later. The `List.copyOf` and `String.strip` APIs were already available prior to Java 16.
 
-Tạo tệp **`RecordEvolutionDemo.java`**:
+Create the file **`RecordEvolutionDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -78,9 +78,9 @@ import java.util.List;
 import java.util.Objects;
 
 public class RecordEvolutionDemo {
-    // Record lồng trong class: mặc định là static.
+    // Nested record inside a class: implicitly static.
     public record Member(String id, List<String> roles) {
-        // Compact canonical constructor: kiểm tra và chuẩn hóa input.
+        // Compact canonical constructor: validate and normalize input.
         public Member {
             id = Objects.requireNonNull(id, "id").strip();
             if (id.isEmpty()) {
@@ -89,14 +89,14 @@ public class RecordEvolutionDemo {
             roles = List.copyOf(Objects.requireNonNull(roles, "roles"));
         }
 
-        // Record vẫn có thể khai báo instance method.
+        // A record can still declare instance methods.
         public String displayLabel() {
             return "Member:" + id;
         }
     }
 
     static String summarize(int count) {
-        // Local record: cú pháp đã được bổ sung ở Java 15.
+        // Local record: syntax added in Java 15.
         record Summary(int count, boolean active) { }
         Summary result = new Summary(count, count > 0);
         return result.count() + ":" + result.active();
@@ -119,16 +119,16 @@ public class RecordEvolutionDemo {
 }
 ```
 
-**Biên dịch và chạy** (JDK 16+):
+**Compile and run** (JDK 16+):
 
 ```bash
 javac --release 16 -encoding UTF-8 RecordEvolutionDemo.java
 java RecordEvolutionDemo
 ```
 
-`--release 16` yêu cầu `javac` của JDK 16 hoặc mới hơn và dùng tính năng ngôn ngữ/API tương thích với Java 16. Có thể bỏ `--release 16` nếu dự án chủ ý dùng phiên bản đích là JDK hiện tại, nhưng với ví dụ đối chiếu lịch sử thì tùy chọn này làm mốc phiên bản rõ ràng. **Không cần bật preview**.
+`--release 16` requires `javac` from JDK 16 or newer and targets language features/APIs compatible with Java 16. You can omit `--release 16` if your project intentionally targets the current JDK, though for historical comparison examples this option makes the version baseline explicit. **No preview flags are needed**.
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 A42
@@ -140,19 +140,19 @@ Member:A42
 3:true
 ```
 
-**Giải thích từng cơ chế:**
+**Mechanism-by-mechanism explanation:**
 
-1. `Member` là một record lồng trong `RecordEvolutionDemo`. Record lồng mặc định `static`, nên không cần đối tượng bao ngoài để tạo `Member`.
-2. Hai component là `id` và `roles`. Accessor tự sinh lần lượt là `id()` và `roles()`.
-3. **Compact constructor** `public Member { ... }` nhận các tham số ngầm định từ header record. `id = ...strip()` chuẩn hóa tham số; `roles = List.copyOf(...)` tạo danh sách không thể thêm/bớt phần tử sau khi lưu. Cuối thân compact constructor, compiler tự gán các tham số đã chuẩn hóa vào trường tương ứng.
-4. `original.add("admin")` thay đổi danh sách đầu vào **sau** khi tạo `first`. Do `roles` đã được chụp bằng `List.copyOf`, component của `first` vẫn là `[reader, editor]`, nên phép `contains("admin")` trả `false`.
-5. `first.equals(second)` là `true` vì `id` chuẩn hóa giống nhau và `List.equals` so sánh phần tử theo thứ tự. Khi hai đối tượng bằng nhau theo `equals`, `hashCode` phải bằng nhau, nên dòng tiếp theo cũng là `true`.
-6. `displayLabel()` là phương thức do ta tự viết thêm vào record, trả chuỗi `Member:A42`.
-7. `Summary` là **local record** được khai báo ngay trong phương thức `summarize`. Trường hợp này minh họa phần mở rộng từ Java 15 vẫn có giá trị trong Java 16+; `result.count()` trả `3`, `result.active()` trả `true`.
+1. `Member` is a record nested inside `RecordEvolutionDemo`. Nested records are implicitly `static`, so no enclosing object instance is needed to create a `Member`.
+2. The two components are `id` and `roles`. The auto-generated accessors are `id()` and `roles()`, respectively.
+3. The **compact constructor** `public Member { ... }` receives implicit parameters from the record header. `id = ...strip()` normalizes the parameter; `roles = List.copyOf(...)` creates a list whose elements cannot be added or removed after storage. At the end of the compact constructor body, the compiler automatically assigns the normalized parameters to their corresponding fields.
+4. `original.add("admin")` mutates the input list **after** `first` was created. Because `roles` was captured with `List.copyOf`, `first`'s component remains `[reader, editor]`, so `contains("admin")` returns `false`.
+5. `first.equals(second)` is `true` because the normalized `id` values match and `List.equals` compares elements in order. When two objects are equal according to `equals`, `hashCode` must be equal, so the next line is also `true`.
+6. `displayLabel()` is a custom instance method added to the record, returning `"Member:A42"`.
+7. `Summary` is a **local record** declared right inside the `summarize` method. This case demonstrates that the Java 15 addition remains valid in Java 16+; `result.count()` returns `3` and `result.active()` returns `true`.
 
-### Compact canonical constructor có tác dụng gì?
+### What Is the Purpose of a Compact Canonical Constructor?
 
-Khi chỉ cần kiểm tra hoặc chuẩn hóa dữ liệu trước khi lưu, compact constructor giúp tránh viết lại toàn bộ tham số và phép gán. Trong ví dụ:
+When you only need to validate or normalize data before storing it, a compact constructor avoids repeating the entire parameter list and field assignments. In the example:
 
 ```java
 public Member {
@@ -164,16 +164,16 @@ public Member {
 }
 ```
 
-Ở cuối block, các trường `this.id` và `this.roles` được compiler tự khởi tạo từ tham số `id` và `roles`. **Không tự viết `this.id = id;` trong compact constructor**: việc gán trực tiếp vào component field tại đây là lỗi biên dịch của record chính thức. Nếu muốn tự gán tất cả component fields, dùng **canonical constructor dạng đầy đủ** với danh sách tham số và quy tắc definite assignment.
+At the end of the block, the fields `this.id` and `this.roles` are automatically initialized by the compiler from parameters `id` and `roles`. **Do not write `this.id = id;` in a compact constructor**: directly assigning to component fields there is a compile error for finalized records. If you want to assign all component fields manually, use the **full canonical constructor** with its parameter list and definite assignment rules.
 
-## 5. Các đặc điểm chính thức cần nắm để dùng record đúng
+## 5. Finalized Rules You Must Know to Use Records Properly
 
-### 5.1. Bất biến của record là *shallow immutability*
+### 5.1. Record Immutability Is *Shallow Immutability*
 
-Các trường của record là `final`, nhưng **đối tượng mà một trường tham chiếu tới có thể vẫn thay đổi**:
+Record fields are `final`, yet **the object a field references may still be mutable**:
 
 ```java
-// Ví dụ minh họa rủi ro; không phải cách thiết kế nên dùng.
+// Example illustrating risk; not a recommended design.
 record UnsafeMember(List<String> roles) {}
 
 List<String> source = new ArrayList<>();
@@ -181,19 +181,19 @@ source.add("reader");
 UnsafeMember member = new UnsafeMember(source);
 source.add("admin");
 
-// member.roles() vẫn trỏ tới danh sách source đã thay đổi.
+// member.roles() still points to the mutated source list.
 System.out.println(member.roles()); // [reader, admin]
 ```
 
-`final` chỉ ngăn **gán lại tham chiếu `roles`**, không khiến `ArrayList` trở thành bất biến. Đó là lý do ví dụ đầy đủ chủ động gọi `List.copyOf`.
+`final` only prevents **reassigning the `roles` reference**; it does not make an `ArrayList` immutable. That is why the complete example proactively calls `List.copyOf`.
 
-Ngay cả với `List.copyOf`, nếu **phần tử trong danh sách là đối tượng mutable**, các phần tử vẫn có thể bị sửa từ nơi khác. Muốn bất biến sâu, cần thiết kế kiểu phần tử bất biến hoặc tạo bản sao phù hợp của chúng. Tương tự, component là **mảng** có thể bị sửa qua tham chiếu; `equals` tự sinh cho mảng không tự thực hiện so sánh nội dung sâu. Không chọn mảng mutable trong record chỉ vì cú pháp ngắn gọn.
+Even with `List.copyOf`, if **the elements in the list are mutable objects**, those elements can still be modified from elsewhere. To achieve deep immutability, you must design immutable element types or make appropriate copies of them. Similarly, an **array** component can be modified through its reference; the auto-generated `equals` for arrays does not perform deep content comparison. Do not choose mutable arrays in a record simply for concise syntax.
 
-### 5.2. Constructor: canonical, compact và constructor bổ sung
+### 5.2. Constructors: Canonical, Compact, and Auxiliary Constructors
 
-Record có **canonical constructor** tương ứng với các component. Có hai cách định nghĩa tường minh:
+A record has a **canonical constructor** corresponding to its components. There are two ways to define it explicitly:
 
-**Dạng đầy đủ:** tự liệt kê tham số và tự gán mọi trường thành phần.
+**Full form:** list parameters explicitly and assign every component field yourself.
 
 ```java
 public record Range(int min, int max) {
@@ -207,7 +207,7 @@ public record Range(int min, int max) {
 }
 ```
 
-**Dạng compact:** khai báo tên record, bỏ danh sách tham số và để compiler tự gán:
+**Compact form:** declare the record name, omit the parameter list, and let the compiler perform the assignments:
 
 ```java
 public record Range(int min, int max) {
@@ -219,9 +219,9 @@ public record Range(int min, int max) {
 }
 ```
 
-Hai ví dụ là **hai cách thay thế để định nghĩa cùng một record**, không đặt chung trong một tệp với cùng tên record. Khi viết `public record`, canonical constructor công khai cũng phải có mức truy cập phù hợp.
+These two examples are **two alternative ways to define the same record**—do not place both in the same file with the same record name. When writing a `public record`, an explicit canonical constructor must also have appropriate access visibility.
 
-Record còn có thể có **constructor bổ sung**, nhưng constructor này phải ủy quyền đến constructor khác của chính record bằng `this(...)`, để quá trình khởi tạo luôn đi qua canonical constructor:
+A record can also have **auxiliary constructors**, but they must delegate to another constructor of the same record using `this(...)`, so initialization always passes through the canonical constructor:
 
 ```java
 public record Size(int width, int height) {
@@ -231,101 +231,101 @@ public record Size(int width, int height) {
 }
 ```
 
-Nếu muốn kiểm tra giá trị, hãy kiểm tra ở canonical/compact constructor để cả `new Size(3)` và `new Size(3, 3)` đều được kiểm soát nhất quán.
+If you need to validate values, perform validation in the canonical/compact constructor so both `new Size(3)` and `new Size(3, 3)` are enforced consistently.
 
-### 5.3. Giới hạn cấu trúc record
+### 5.3. Structural Restrictions on Records
 
-Các quy tắc sau **vẫn có hiệu lực trên Java hiện đại**:
+The following rules **remain in effect in modern Java**:
 
-- Record **ngầm định `final`**; không thể kế thừa record hoặc cho record `extends` một class khác.
-- Record **không cho khai báo trường instance bổ sung** ngoài các trường sinh từ component và **không cho instance initializer**. Thành viên `static` và instance method thông thường được phép.
-- Record có thể **`implements` interface**, dùng generic và khai báo phương thức bổ sung.
-- Không có setter tự sinh. Setter hay trường instance mutable phụ thường đi ngược mục đích mô hình dữ liệu của record.
-- Record **không tự động triển khai `java.io.Serializable`**. Nếu chủ động `implements Serializable`, cơ chế serialization của record dựa trên các component và khi deserialize sẽ gọi canonical constructor; không áp dụng hoàn toàn cách tùy biến serialization của class thường.
-- `record` là **lớp dữ liệu**, không phải một “data class” tự động bảo đảm mọi điều kiện bảo mật, tính hợp lệ hay khả năng bất biến sâu. Trách nhiệm xác thực dữ liệu vẫn thuộc về thiết kế ứng dụng.
+- Records are **implicitly `final`**; you cannot subclass a record or make a record `extends` another class.
+- Records **do not allow declaring additional instance fields** beyond those generated from components, and **do not allow instance initializers**. `static` members and regular instance methods are permitted.
+- Records can **`implements` interfaces**, use generics, and declare additional methods.
+- No setters are auto-generated. Setters or extra mutable instance fields generally run counter to the data-modeling purpose of records.
+- Records **do not automatically implement `java.io.Serializable`**. If you explicitly `implements Serializable`, record serialization is based on components and deserialization invokes the canonical constructor; the custom serialization mechanisms of regular classes do not apply in the same way.
+- `record` is a **data class**, not a “data class” that automatically guarantees all security checks, validity invariants, or deep immutability. Responsibility for data validation still belongs to the application design.
 
-### 5.4. Local record và record lồng nhau
+### 5.4. Local Records and Nested Records
 
-Tính năng **local record** được bổ sung trong preview Java 15 và tiếp tục được hỗ trợ ổn định:
+The **local record** feature was added in the Java 15 preview and continues to be stably supported:
 
 ```java
-// Đoạn minh họa trong một phương thức.
+// Snippet inside a method.
 record ItemTotal(String sku, long amount) {}
 
 ItemTotal total = new ItemTotal("SKU-1", 150_000);
 System.out.println(total.amount()); // 150000
 ```
 
-Local record **ngầm định `static`**, nên nó không tự “bắt” (capture) các biến cục bộ hay `this` của ngữ cảnh bao quanh như local class thông thường. Hãy truyền dữ liệu vào qua record component. Điều này phù hợp khi tạo một kiểu trung gian nhỏ cho phép tính, gom nhóm, sắp xếp hoặc kết quả của stream.
+A local record is **implicitly `static`**, so it does not capture local variables or `this` from the enclosing context like a regular local class. Pass data in via record components. This works well when creating a small intermediate type for calculations, grouping, sorting, or stream results.
 
-**Record là thành viên trong một inner class** cũng được phép từ Java 16 nhờ thay đổi quy tắc thành viên `static` trong inner class. Đây là một điểm hoàn thiện của JEP 395: cách tổ chức kiểu lồng nhau nhất quán hơn với các class Java hiện đại.
+**Records as members inside an inner class** also became legal in Java 16 thanks to relaxed rules on `static` members in inner classes. This is one of the refinements of JEP 395: nested type organization is more consistent with modern Java classes.
 
-## 6. Chuyển mã sử dụng preview Java 14/15 sang Java 16+ cần chú ý gì?
+## 6. What to Watch Out For When Migrating Java 14/15 Preview Code to Java 16+?
 
-Nếu đang đọc repository cũ có khai báo `record` từ giai đoạn preview, hướng xử lý thực tế là **giữ mô hình dữ liệu hợp lý, kiểm chứng lại mã nguồn theo ngữ nghĩa chính thức, biên dịch và kiểm thử trên JDK hỗ trợ**, thay vì tiếp tục dựa vào cấu hình preview cũ.
+If you are working with an older repository containing `record` declarations from the preview era, the practical approach is to **keep sound data models, re-verify the source code against finalized semantics, and compile and test on a supported JDK**, rather than continuing to rely on legacy preview flags.
 
-| Hạng mục | Điều cần xác nhận khi nâng cấp |
+| Item | What to Verify When Upgrading |
 | --- | --- |
-| **JDK biên dịch và chạy** | Dự án sử dụng Java 16+ (thực tế nên dùng JDK có chính sách hỗ trợ phù hợp, chẳng hạn Java 17/21/25 tùy dự án); record cơ bản không còn yêu cầu `--enable-preview` |
-| **Mã record cũ** | Kiểm tra các constructor, mức truy cập, lệnh gán component field, record lồng nhau và local record theo quy tắc chính thức; biên dịch lại thay vì giả định mọi source preview sẽ tương thích 100% |
-| **Cấu hình build** | Đặt source/target hoặc `--release` phù hợp với JDK tối thiểu cần hỗ trợ; không lấy cờ preview của Java 14/15 làm yêu cầu biên dịch hiện tại |
-| **Public API** | Accessor của record là `componentName()`, không tự động là `getComponentName()`; kiểm tra mọi caller, serializer, mapper hoặc framework dùng reflection |
-| **Tương thích mô hình** | Đổi class sang record có thể thay đổi cơ chế equals/hashCode, constructor, subclassing, cách khởi tạo, khả năng gán lại trạng thái và tương thích nhị phân |
-| **Component thay đổi** | Thêm, xóa, đổi tên, đổi kiểu hoặc đổi thứ tự component có thể ảnh hưởng constructor, accessor, cách so sánh, serialization và các caller; xem là thay đổi API cần đánh giá |
-| **Bất biến thật sự** | Với `List`, `Map`, mảng hoặc đối tượng mutable, phải xem xét defensive copy/validation thay vì nghĩ `final` là đủ |
-| **Kiểm thử** | Kiểm tra cả trường hợp hợp lệ, giá trị thiếu, dữ liệu mutable, equality/hashCode và hợp đồng của các API gọi record |
+| **Compile and runtime JDK** | The project uses Java 16+ (in practice, use a JDK with appropriate support policy, such as Java 17/21/25 depending on the project); basic records no longer require `--enable-preview` |
+| **Legacy record code** | Check constructors, access modifiers, component field assignments, nested records, and local records against finalized rules; recompile rather than assuming all preview source code is 100% compatible |
+| **Build configuration** | Set source/target or `--release` to match the minimum supported JDK; do not keep Java 14/15 preview flags as current build requirements |
+| **Public API** | Record accessors are `componentName()`, not automatically `getComponentName()`; check all callers, serializers, mappers, or frameworks using reflection |
+| **Model compatibility** | Converting a class to a record can alter `equals`/`hashCode`, constructors, subclassing, instantiation, mutability, and binary compatibility |
+| **Component changes** | Adding, removing, renaming, retyping, or reordering components affects constructors, accessors, equality, serialization, and callers; treat as an API change requiring review |
+| **True immutability** | For `List`, `Map`, arrays, or mutable objects, consider defensive copying/validation rather than assuming `final` is enough |
+| **Testing** | Test valid cases, missing values, mutable data, `equals`/`hashCode`, and contracts of APIs consuming the record |
 
-**Ví dụ cấu hình biên dịch theo Java 16** từ một JDK mới:
+**Example compilation setup targeting Java 16** from a modern JDK:
 
 ```bash
 javac --release 16 -encoding UTF-8 RecordEvolutionDemo.java
 java RecordEvolutionDemo
 ```
 
-Lệnh trên trình bày **ngữ nghĩa record chính thức**. Nếu dự án chạy Java 17 hoặc 21, có thể đặt `--release 17`/`--release 21` tương ứng và dùng những API/tính năng mà phiên bản đó hỗ trợ. Đừng nhầm **phiên bản đầu tiên có tính năng** với **phiên bản dự án bắt buộc phải sử dụng**.
+The command above demonstrates **finalized record semantics**. If the project runs on Java 17 or 21, you can set `--release 17`/`--release 21` accordingly and use APIs/features supported by that version. Do not confuse **the first version that introduced a feature** with **the version your project is required to use**.
 
-### Vì sao chuyển class thành record không chỉ là đổi cú pháp?
+### Why Converting a Class to a Record Is Not Just a Syntax Change
 
-Hãy tưởng tượng một class `User` trước đây có constructor rỗng, setter, trường `id` thay đổi sau khi tạo và `equals` chỉ xét `id`. Nếu đổi thành `record User(String id, String name)`:
+Imagine a `User` class that previously had a no-arg constructor, setters, an `id` field modifiable after creation, and `equals` checking only `id`. If converted to `record User(String id, String name)`:
 
-- Cách xây dựng đối tượng thay đổi thành canonical constructor nhận đủ component, trừ khi chủ động viết constructor bổ sung.
-- `id()` và `name()` là accessor tự sinh; những caller dùng `getId()` không tự nhiên hoạt động nếu không bổ sung adapter thích hợp.
-- `equals` tự sinh xét **cả `id` và `name`**, không còn chỉ xét `id` như class cũ.
-- Các component không có setter và record không hỗ trợ trường instance mở rộng ngoài header.
+- Object construction changes to the canonical constructor taking all components, unless you explicitly write auxiliary constructors.
+- `id()` and `name()` are the auto-generated accessors; callers using `getId()` will not work automatically without adding suitable adapters.
+- The auto-generated `equals` checks **both `id` and `name`**, no longer just `id` as in the old class.
+- Components have no setters, and records do not support extra instance fields outside the header.
 
-Vì thế chỉ nên chuyển khi **hợp đồng dữ liệu** mới tương thích với những nơi sử dụng. Đặc biệt, đừng tự động thay mọi entity ORM có vòng đời mutable hoặc mọi JavaBean đòi setter/constructor rỗng bằng record mà chưa kiểm tra yêu cầu của thư viện.
+Therefore, convert only when the new **data contract** is compatible with all call sites. In particular, do not blindly replace every ORM entity with a mutable lifecycle or every JavaBean requiring setters/no-arg constructors with a record without checking library requirements.
 
-## 7. Những hiểu nhầm dễ gặp
+## 7. Common Misconceptions
 
-| Nhận định dễ nhầm | Điều đúng và vẫn áp dụng |
+| Misconception | Accurate and Currently Applicable Fact |
 | --- | --- |
-| “Records là tính năng chính thức từ Java 14” | **Java 14 preview; Java 15 second preview; Java 16 chính thức** |
-| “Java 16 vẫn phải bật preview để dùng record” | **Không**. Record cơ bản là tính năng chuẩn từ Java 16 |
-| “Record bất biến tuyệt đối” | Trường component là `final`; đối tượng mutable mà trường trỏ tới vẫn có thể biến đổi nếu không phòng vệ |
-| “Record giống `struct` hoặc primitive” | Record là một class tham chiếu đặc biệt, ngầm định `final` và kế thừa `java.lang.Record` |
-| “Record tự có `getId()`/`setId()`” | Accessor tự sinh là `id()`, không có setter tự sinh |
-| “Compact constructor phải viết `this.id = id;`” | Compiler tự gán component fields ở cuối compact constructor; gán trực tiếp vào chúng ở đây là không hợp lệ |
-| “Local record chỉ dùng được trong các bản preview cũ” | Tính năng local record tiếp tục có mặt trong Java 16+ |
-| “Đổi tên hay thứ tự component chắc chắn không ảnh hưởng API” | Component định hình constructor, accessor, equality và hợp đồng dữ liệu; thay đổi cần đánh giá tương thích |
-| “Record phù hợp với mọi entity trong hệ thống” | Record phù hợp nhất cho dữ liệu ổn định, mô hình dựa trên component; entity có vòng đời mutable cần thiết kế riêng |
-| “Record tự động có thể serialize qua Java Serialization” | Phải triển khai `Serializable` nếu muốn dùng cơ chế đó; record có quy tắc serialization riêng |
+| “Records became a permanent feature in Java 14.” | **Java 14 preview; Java 15 second preview; Java 16 finalized.** |
+| “Java 16 still requires enabling preview to use records.” | **No.** Basic records are a standard feature as of Java 16. |
+| “Records are deeply immutable.” | Component fields are `final`; mutable objects referenced by those fields can still mutate unless defended. |
+| “Records are like `struct`s or primitives.” | A record is a specialized reference class, implicitly `final` and extending `java.lang.Record`. |
+| “Records automatically generate `getId()`/`setId()`.” | The auto-generated accessor is `id()`; no setters are generated. |
+| “A compact constructor must write `this.id = id;`.” | The compiler assigns component fields at the end of a compact constructor; assigning them directly there is illegal. |
+| “Local records only worked in older previews.” | Local records continue to be supported in Java 16+. |
+| “Renaming or reordering components definitely won't affect the API.” | Components define the constructor, accessors, equality, and data contract; changes require compatibility evaluation. |
+| “Records fit every entity in the system.” | Records fit best for stable, component-based data; entities with mutable lifecycles require dedicated design. |
+| “Records are automatically serializable via Java Serialization.” | You must implement `Serializable` to use that mechanism; records have dedicated serialization rules. |
 
-## 8. Khi nào nên dùng record trong Java hiện đại?
+## 8. When Should You Use Records in Modern Java?
 
-**Nên cân nhắc record** khi đối tượng đại diện cho một bộ giá trị rõ ràng, chẳng hạn `Coordinate`, `Money`, `PageResult`, `SearchCriteria` hoặc kết quả tạm giữa các bước tính toán; các thành phần đủ mô tả danh tính dữ liệu, và không cần trạng thái instance ẩn hoặc setter.
+**Consider using a record** when an object represents an explicit set of values, such as `Coordinate`, `Money`, `PageResult`, `SearchCriteria`, or intermediate results between computation steps; the components sufficiently define data identity, and no hidden instance state or setters are needed.
 
-**Cân nhắc class thường** khi đối tượng bắt buộc thay đổi trạng thái liên tục, có quan hệ kế thừa class, cần khởi tạo theo vòng đời phức tạp hoặc khi framework hiện có yêu cầu cơ chế mà record không cung cấp mặc định.
+**Consider a regular class** when an object must continuously mutate state, participate in class inheritance, require complex lifecycle initialization, or when an existing framework requires mechanisms records do not provide by default.
 
-**Ba câu tự kiểm tra:**
+**Three self-check questions:**
 
-1. **`record` ở Java 14 và Java 16 có cùng trạng thái ổn định không?** Không. Java 14 là preview lần một, Java 16 là chính thức; cú pháp record cơ bản có thể sử dụng không cần preview từ Java 16.
-2. **`List.copyOf` trong compact constructor nhằm giải quyết gì?** Tạo danh sách không cho sửa tập phần tử qua record và ngăn danh sách nguồn mutable bị sửa sau đó làm thay đổi nội dung component; nó chưa tạo bất biến sâu cho phần tử mutable.
-3. **Vì sao `record Member(String id, List<String> roles)` tự có `id()`, nhưng chưa chắc thay thế an toàn class `Member` cũ?** Vì caller, constructor, setter, equality, kế thừa và framework có thể trông đợi hợp đồng khác. Cần kiểm tra toàn bộ nơi sử dụng.
+1. **Do `record` in Java 14 and Java 16 have the same stability status?** No. Java 14 was the first preview and Java 16 is finalized; basic record syntax can be used without preview flags starting in Java 16.
+2. **What does `List.copyOf` in a compact constructor solve?** It produces a list whose elements cannot be added or removed via the record and prevents later mutations to a mutable source list from changing the component's contents; it does not provide deep immutability for mutable elements.
+3. **Why is `record Member(String id, List<String> roles)` having `id()` not necessarily a safe drop-in replacement for an older `Member` class?** Because callers, constructors, setters, equality, inheritance, and frameworks may expect a different contract. All call sites must be checked.
 
-## 9. Tài liệu chính thức
+## 9. Official References
 
-- [JEP 359 — Records (Preview)](https://openjdk.org/jeps/359): mốc giới thiệu tại Java 14 (bối cảnh lịch sử).
-- [JEP 384 — Records (Second Preview)](https://openjdk.org/jeps/384): mốc Java 15, bao gồm local records (bối cảnh lịch sử).
-- [JEP 395 — Records](https://openjdk.org/jeps/395): thiết kế records được chuẩn hóa tại Java 16.
-- [Oracle — Java 16 Language Changes](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html): xác nhận record được chuẩn hóa và không còn cần preview từ Java 16.
-- [Oracle — Record Classes (Java 25)](https://docs.oracle.com/en/java/javase/25/language/records.html): constructor, component, biến bất biến ở mức shallow, local record, kiểu lồng và quy tắc hiện hành.
+- [JEP 359 — Records (Preview)](https://openjdk.org/jeps/359): introduction milestone in Java 14 (historical context).
+- [JEP 384 — Records (Second Preview)](https://openjdk.org/jeps/384): Java 15 milestone, including local records (historical context).
+- [JEP 395 — Records](https://openjdk.org/jeps/395): finalized record design in Java 16.
+- [Oracle — Java 16 Language Changes](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html): confirms records were finalized and no longer require preview as of Java 16.
+- [Oracle — Record Classes (Java 25)](https://docs.oracle.com/en/java/javase/25/language/records.html): constructors, components, shallow immutability, local records, nested types, and current rules.

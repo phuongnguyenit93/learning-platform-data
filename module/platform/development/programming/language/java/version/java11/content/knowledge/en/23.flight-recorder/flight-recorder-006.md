@@ -1,194 +1,194 @@
-# Cấu hình JDK Flight Recorder: `default`, `profile` và tệp `.jfc` (Java 11+)
+# Configuring JDK Flight Recorder: `default`, `profile`, and `.jfc` Files (Java 11+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**JDK Flight Recorder (JFR)** là hệ thống ghi sự kiện chẩn đoán được tích hợp trong JVM. JFR có thể thu thập thông tin về CPU, thread, GC, allocation, lock, I/O, class loading và các **sự kiện ứng dụng tự định nghĩa** với overhead có thể được kiểm soát qua cấu hình. Trong Java 11, Flight Recorder đã có mặt trong OpenJDK theo **JEP 328** và vẫn là công cụ giám sát, profiling hiện hành trên các JDK mới.
+**JDK Flight Recorder (JFR)** is a diagnostic event-recording system built into the JVM. JFR can collect data on CPU, threads, GC, allocations, locks, I/O, class loading, and **application-defined events** with overhead controlled through configuration. In Java 11, Flight Recorder entered OpenJDK under **JEP 328** and remains a current monitoring and profiling tool in modern JDKs.
 
-Bài học này tập trung vào **ba đối tượng rất dễ nhầm**:
+This lesson focuses on **three easily confused items**:
 
-1. **`default` / `default.jfc`:** cấu hình JFR dựng sẵn, hướng tới thu thập thường xuyên với overhead tương đối thấp.
-2. **`profile` / `profile.jfc`:** cấu hình dựng sẵn, bật nhiều thông tin hơn để điều tra hiệu năng trong một khoảng thời gian được kiểm soát.
-3. **Tệp `.jfc` tùy chỉnh:** một **JFR configuration file** dạng XML, xác định event nào được bật và những event setting như `threshold`, `period`, `stackTrace`, cùng các control của template nếu có.
+1. **`default` / `default.jfc`:** built-in JFR configuration geared toward continuous collection with relatively low overhead.
+2. **`profile` / `profile.jfc`:** built-in configuration enabling richer data for performance investigations over a bounded window.
+3. **Custom `.jfc` file:** an XML **JFR configuration file** specifying which events are enabled along with event settings such as `threshold`, `period`, `stackTrace`, and template controls if present.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Quyết định dùng `default`, `profile` hay một cấu hình riêng theo tình huống.
-- Khởi động hoặc điều chỉnh một recording bằng **JVM startup option**, **`jcmd`**, hoặc **API `jdk.jfr`**.
-- Hiểu tệp `.jfc` ảnh hưởng đến event settings ra sao và phân biệt nó với tệp **`.jfr`** chứa kết quả ghi.
-- Tạo một `.jfc` tối giản, tạo cấu hình từ template có sẵn và kiểm chứng bằng ví dụ Java 11 **thực sự biên dịch và chạy được**.
-- Tránh những lỗi khi cấu hình recording quá nặng, thiếu sự kiện, lưu trữ vô hạn hoặc kỳ vọng lệnh JDK mới hoạt động trên mọi JDK 11.
+- Decide when to use `default`, `profile`, or a custom configuration.
+- Start or adjust a recording via **JVM startup option**, **`jcmd`**, or the **`jdk.jfr` API**.
+- Understand how `.jfc` files affect event settings and distinguish them from **`.jfr`** files containing recorded results.
+- Author a minimal `.jfc`, derive a configuration from a built-in template, and verify with a Java 11 example that **actually compiles and runs**.
+- Avoid mistakes such as overly heavy recording configs, missing events, unbounded storage, or expecting newer JDK commands to exist on every JDK 11 deployment.
 
-**Special Note áp dụng:** chỉ sử dụng **API và cách làm còn áp dụng hiện nay**. Các hướng dẫn dùng `jfr configure` trên một số JDK mới sẽ được ghi rõ **không mặc nhiên có trên JDK 11**; ví dụ runnable chính chỉ dùng public API Java 11.
+**Applicable Special Note:** use only **current APIs and practices**. Guides mentioning `jfr configure` in newer JDKs will be explicitly noted as **not necessarily present on JDK 11**; the main runnable examples use only public Java 11 APIs.
 
-## 2. JFR hoạt động ở mức nào?
+## 2. At What Level Does JFR Operate?
 
-JFR có các **event types**, mỗi loại chứa metadata và dữ liệu; ví dụ:
+JFR has **event types**, each with metadata and data fields; for example:
 
-- `jdk.ExecutionSample`: mẫu thực thi để xem CPU hot methods.
-- `jdk.CPULoad`: thông tin CPU load theo chu kỳ.
-- `jdk.GarbageCollection`: sự kiện garbage collection.
-- `jdk.JavaMonitorEnter`: dữ liệu về monitor contention trong điều kiện event được cấu hình phù hợp.
-- `jdk.SocketRead` / `jdk.SocketWrite`: sự kiện liên quan I/O socket nếu được bật/đáp ứng ngưỡng.
-- `lesson.Work`: ví dụ event tùy chỉnh mà ứng dụng tự khai báo bằng `jdk.jfr.Event`.
+- `jdk.ExecutionSample`: execution samples for inspecting CPU hot methods.
+- `jdk.CPULoad`: periodic CPU load information.
+- `jdk.GarbageCollection`: garbage collection events.
+- `jdk.JavaMonitorEnter`: monitor contention data when configured appropriately.
+- `jdk.SocketRead` / `jdk.SocketWrite`: socket I/O events when enabled and meeting thresholds.
+- `lesson.Work`: example custom event declared by an application via `jdk.jfr.Event`.
 
-Các event **không luôn luôn được bật** và **không nhất thiết được ghi mỗi lần hoạt động xảy ra**. Cấu hình JFR có thể đặt `enabled=false`, threshold, sampling period hoặc giới hạn stack traces. Vì vậy, một tệp `.jfr` không có sự kiện mong muốn **chưa đủ để kết luận** sự kiện đó chưa từng diễn ra.
+Events are **not always enabled** and are **not necessarily recorded on every occurrence**. A JFR configuration can set `enabled=false`, thresholds, sampling periods, or stack trace limits. Therefore, a `.jfr` file lacking an expected event **is not enough to conclude** the event never occurred.
 
-Sơ đồ:
+Diagram:
 
 ```text
-JDK/JVM + ứng dụng đang chạy
-   |  phát ra event types: CPU/GC/Thread/I/O/custom...
+Running JDK/JVM + application
+   |  emits event types: CPU/GC/Thread/I/O/custom...
    v
-JFR event settings từ default/profile/custom .jfc
+JFR event settings from default/profile/custom .jfc
    |  enabled, threshold, period, stackTrace, ...
    v
-Recording đang chạy
+Active recording
    |  retention/buffer/disk/limits
    v
-Tệp kết quả .jfr
+Output .jfr file
    |  jfr summary / jfr print / JDK Mission Control / consumer API
    v
-Phân tích: CPU, GC, contention, allocation, latency, custom events
+Analysis: CPU, GC, contention, allocation, latency, custom events
 ```
 
-Một JVM có thể quản lý **nhiều recording** với settings và vòng đời riêng. Không nên suy luận rằng “bật JFR” nghĩa là mọi event đều xuất hiện trong mọi recording. File recording, tệp cấu hình, bộ nhớ/buffer và các giới hạn lưu trữ là các vấn đề khác nhau.
+A JVM can manage **multiple recordings** with separate settings and lifecycles. Do not assume "enabling JFR" means every event appears in every recording. Recording files, configuration files, memory buffers, and retention limits are distinct concerns.
 
-## 3. Phân biệt `.jfc`, `.jfr` và JFR recording
+## 3. Distinguishing `.jfc`, `.jfr`, and a JFR Recording
 
-| Khái niệm | Định dạng / vai trò | Được đọc hoặc tạo bởi |
+| Concept | Format / Role | Read or Created By |
 | --- | --- | --- |
-| **`default.jfc`** | XML event configuration dựng sẵn, thiên về overhead thấp | JFR khi dùng `settings=default` hoặc API `Configuration.getConfiguration("default")` |
-| **`profile.jfc`** | XML event configuration dựng sẵn, thiên về điều tra sâu hơn | JFR khi dùng `settings=profile` hoặc API `Configuration.getConfiguration("profile")` |
-| **`custom.jfc`** | XML event configuration ứng dụng tự thiết kế | JFR với `settings=/path/custom.jfc`, hoặc `Configuration.create(Path)` |
-| **Recording** | Đối tượng/công việc ghi một tập sự kiện trong JVM, có lifecycle | `-XX:StartFlightRecording`, `jcmd JFR.start`, `jdk.jfr.Recording` |
-| **`snapshot.jfr`** | File **binary recording** chứa event data thực tế | `jcmd JFR.dump`, recording dump/stop hoặc `dumponexit` |
-| **JDK Mission Control (JMC)** | Công cụ giao diện phân tích recording và hỗ trợ thiết kế cấu hình | Mở file `.jfr` và quản lý template theo phiên bản công cụ |
+| **`default.jfc`** | Built-in XML event configuration aimed at low overhead | JFR via `settings=default` or `Configuration.getConfiguration("default")` |
+| **`profile.jfc`** | Built-in XML event configuration aimed at deeper investigation | JFR via `settings=profile` or `Configuration.getConfiguration("profile")` |
+| **`custom.jfc`** | Application-tailored XML event configuration | JFR via `settings=/path/custom.jfc`, or `Configuration.create(Path)` |
+| **Recording** | Object/session recording a set of events in the JVM, with a lifecycle | `-XX:StartFlightRecording`, `jcmd JFR.start`, `jdk.jfr.Recording` |
+| **`snapshot.jfr`** | **Binary recording** file containing actual event data | `jcmd JFR.dump`, recording dump/stop, or `dumponexit` |
+| **JDK Mission Control (JMC)** | GUI tool for analyzing recordings and designing configurations | Opens `.jfr` files and manages templates per tool version |
 
-**`.jfc` không phải một bản ghi sự kiện**. Mở một `.jfc` sẽ thấy XML chứa cấu hình, không phải thời điểm/thread của các sự kiện đã xảy ra. **`.jfr` không phải file thiết lập**; nó chứa dữ liệu runtime.
+**A `.jfc` is not an event recording.** Opening a `.jfc` shows XML configuration, not timestamps or threads of recorded events. **A `.jfr` is not a settings file**; it contains runtime data.
 
-Cách nhớ:
+Mnemonic:
 
 ```text
 *.jfc = CONFIGURE what/how to record
 *.jfr = RESULTS of recording
 ```
 
-Cả hai file có thể chứa metadata nhạy cảm: `.jfr` có thể lộ stack trace, tên thread, class, đường dẫn, thuộc tính môi trường hay payload của event ứng dụng; bảo vệ file, nơi lưu và quyền truy cập cho phù hợp.
+Both files can involve sensitive metadata: `.jfr` can expose stack traces, thread names, classes, paths, environment properties, or application event payloads; protect files, storage locations, and access permissions accordingly.
 
-## 4. `default` so với `profile`: ưu tiên và đánh đổi
+## 4. `default` vs. `profile`: Priorities and Trade-Offs
 
-Hai template thường có sẵn trong JDK tại:
+Both templates are typically present in the JDK at:
 
 ```text
 <JAVA_HOME>/lib/jfr/default.jfc
 <JAVA_HOME>/lib/jfr/profile.jfc
 ```
 
-Thư mục chính xác phụ thuộc JDK runtime được cài đặt; với container và runtime image tùy chỉnh, cần kiểm tra trong **JDK/JRE đang chạy chương trình**, không chỉ JDK dùng để build.
+Exact paths depend on the installed JDK runtime; for containers and custom runtime images, inspect the **JDK/JRE running the program**, not only the build JDK.
 
-### 4.1. Bảng so sánh
+### 4.1. Comparison Table
 
-| Tiêu chí | `default` | `profile` |
+| Criterion | `default` | `profile` |
 | --- | --- | --- |
-| Mục tiêu | Ghi **liên tục hoặc dài hạn** với cân bằng dữ liệu/chi phí | Ghi **ngắn hạn** để điều tra hiệu năng chi tiết |
-| Overhead | Tương đối thấp trong nhiều workload | Thường cao hơn do nhiều sự kiện/lấy mẫu hơn |
-| Dung lượng | Thường thấp hơn với cùng khoảng thời gian | Thường nhiều dữ liệu hơn, cần kiểm soát thời gian/kích thước |
-| Mức độ chi tiết | Đủ cho telemetry/triage thường xuyên | Dễ thấy hot methods, allocation/sampling, blocking và các triệu chứng chi tiết hơn |
-| Khi dùng | Baseline production, quan sát dài hạn, giữ history vừa phải | Phân tích một sự cố CPU/GC/latency, load test, performance investigation |
-| Tên settings | `settings=default` hoặc `default.jfc` | `settings=profile` hoặc `profile.jfc` |
-| Rủi ro | Có thể **không bật** event cụ thể bạn cần | Có thể **tạo chi phí đáng kể** trên workload nhạy cảm và sinh nhiều dữ liệu |
+| Goal | **Continuous or long-term** recording balancing data and cost | **Short-term** recording for detailed performance investigation |
+| Overhead | Relatively low across many workloads | Usually higher due to more events/sampling |
+| Size | Typically smaller over the same interval | Typically more data; requires time/size bounds |
+| Detail level | Sufficient for routine telemetry/triage | Easier to spot hot methods, allocation/sampling, blocking, and finer symptoms |
+| When to use | Production baseline, long-term observation, moderate history | Investigating a CPU/GC/latency incident, load test, performance profiling |
+| Setting name | `settings=default` or `default.jfc` | `settings=profile` or `profile.jfc` |
+| Risk | May **omit** specific events you need | May **add noticeable cost** on sensitive workloads and generate large files |
 
-JFR documentation mô tả `default.jfc` là cấu hình chi phí thấp, phù hợp recording liên tục, còn `profile.jfc` thu thập nhiều hơn và hướng tới profiling. **Không cam kết con số overhead cố định** cho mọi JVM: nó phụ thuộc CPU, số sự kiện, tần suất stack traces, tốc độ cấp phát, I/O, bộ lọc threshold, JDK version và ứng dụng.
+JFR documentation describes `default.jfc` as low-overhead and suitable for continuous recording, while `profile.jfc` collects more data for profiling. **Never guarantee a fixed overhead percentage** for every JVM: it depends on CPU, event counts, stack trace frequency, allocation rate, I/O, threshold filters, JDK version, and the application.
 
-### 4.2. Tên template không phải danh sách event bất biến
+### 4.2. Template Names Are Not an Immutable Event List
 
-Đừng giả định `default`/`profile` luôn bật **cùng một tập event và cùng giá trị threshold** trên tất cả JDK 11, 17, 21, 25 hoặc 26. Nội dung template có thể thay đổi theo phiên bản JDK, vendor và update bảo mật.
+Do not assume `default`/`profile` always enable the **exact same event set and thresholds** across JDK 11, 17, 21, 25, or 26. Template contents can change across JDK versions, vendors, and security updates.
 
-Khi cần chứng minh event đang bật:
+When you need to verify which events are enabled:
 
-1. Xác định **JDK runtime thực tế**.
-2. Đọc file `$JAVA_HOME/lib/jfr/default.jfc` / `profile.jfc` tương ứng hoặc sử dụng `jdk.jfr.Configuration`.
-3. Kiểm tra event type và setting cụ thể, ví dụ `jdk.ExecutionSample#enabled` hoặc `jdk.SocketRead#threshold` nếu event đó có setting tương ứng.
-4. Kiểm tra kết quả recording và phân biệt **event không bật** với **event không phát sinh** hoặc **được lọc do threshold/sampling**.
+1. Identify the **actual runtime JDK**.
+2. Inspect `$JAVA_HOME/lib/jfr/default.jfc` / `profile.jfc` or use `jdk.jfr.Configuration`.
+3. Check the specific event type and setting, e.g., `jdk.ExecutionSample#enabled` or `jdk.SocketRead#threshold` if that event defines that setting.
+4. Inspect recording output and distinguish **disabled event** from **event never triggered** or **filtered by threshold/sampling**.
 
-Mã ví dụ Java ở mục 9 so sánh hai cấu hình bằng Map thực tế, không ghi cứng số lượng hoặc thứ tự sự kiện của một bản JDK.
+The Java demo in Section 9 compares the two configurations using actual maps instead of hardcoding event counts or ordering from one JDK release.
 
-### 4.3. Chọn template theo bài toán
+### 4.3. Choosing a Template by Problem
 
-- **Theo dõi một service lâu dài:** bắt đầu bằng `default`, giới hạn độ tuổi/dung lượng recording, có chính sách dump và bảo vệ file.
-- **Điều tra CPU spike:** có thể mở một recording **`profile` trong thời gian ngắn**, so sánh với baseline, xem method samples và stack traces.
-- **Giải thích pause/GC bất thường:** bắt đầu từ default; nếu thiếu dữ liệu cần thiết, mở profile hoặc chọn event settings riêng theo mục tiêu chẩn đoán.
-- **Chỉ cần một custom event nghiệp vụ:** có thể giữ default rồi thêm `lesson.Work#enabled=true`, tránh bật cả profile nếu không cần.
-- **Máy production cực nhạy cảm với latency:** benchmark overhead ở workload thật và bật event tối thiểu cần thiết. Không dùng profile liên tục chỉ vì “dữ liệu nhiều hơn”.
+- **Monitoring a service long-term:** start with `default`, bound recording age/size, maintain a dump policy, and protect files.
+- **Investigating a CPU spike:** open a **short-duration `profile`** recording, compare against baseline, and inspect method samples and stack traces.
+- **Explaining unusual pauses/GC:** start from `default`; if key details are missing, enable `profile` or targeted event settings for the diagnostic goal.
+- **Needing only one custom business event:** keep `default` and add `lesson.Work#enabled=true`, avoiding full `profile` if unnecessary.
+- **Ultra-latency-sensitive production hosts:** benchmark overhead under real load and enable only the minimum required events. Do not run `profile` continuously just because "more data is better."
 
-## 5. Những gì được điều khiển bởi `.jfc` và những gì thuộc recording options
+## 5. What `.jfc` Controls vs. Recording Options
 
-Phân biệt **event settings** và **recording options**:
+Distinguish **event settings** from **recording options**:
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Example | Meaning |
 | --- | --- | --- |
-| **Event setting** | `jdk.ExecutionSample#enabled=true` | Thu thập loại event nào |
-| **Event setting** | `jdk.ExecutionSample#period=20 ms` | Nhịp thu thập cho event hỗ trợ `period` |
-| **Event setting** | `jdk.SocketRead#threshold=20 ms` | Chỉ ghi event vượt ngưỡng duration khi event hỗ trợ |
-| **Event setting** | `lesson.Work#stackTrace=false` | Có gắn stack trace cho loại event được hỗ trợ hay không |
-| **Recording option** | `name=baseline` | Đặt tên recording để tìm, dump, stop |
-| **Recording option** | `duration=60s` | Thời gian recording được chạy |
-| **Recording option** | `filename=/path/report.jfr` | Đường dẫn file kết quả |
-| **Recording option** | `maxage=1h`, `maxsize=256m` | Ràng buộc dữ liệu được giữ trong repository |
-| **Recording option** | `dumponexit=true` | Ghi kết quả khi JVM kết thúc theo ngữ nghĩa startup recording |
+| **Event setting** | `jdk.ExecutionSample#enabled=true` | Which event types to collect |
+| **Event setting** | `jdk.ExecutionSample#period=20 ms` | Collection interval for events supporting `period` |
+| **Event setting** | `jdk.SocketRead#threshold=20 ms` | Record only events exceeding duration threshold when supported |
+| **Event setting** | `lesson.Work#stackTrace=false` | Whether to attach stack traces for supported event types |
+| **Recording option** | `name=baseline` | Names the recording for check, dump, stop |
+| **Recording option** | `duration=60s` | How long the recording runs |
+| **Recording option** | `filename=/path/report.jfr` | Output file path |
+| **Recording option** | `maxage=1h`, `maxsize=256m` | Retention limits on data kept in the repository |
+| **Recording option** | `dumponexit=true` | Writes output on JVM exit per startup recording semantics |
 
-**`.jfc` chủ yếu định nghĩa event settings và các control/metadata hỗ trợ cấu hình.** Nó không tự tạo một recording dài 60 giây, không tự chọn PID, không bảo đảm đích filename hay cơ chế cleanup. Các yếu tố đó được cung cấp khi tạo/điều khiển recording.
+**`.jfc` primarily defines event settings and supporting UI controls/metadata.** It does not itself create a 60-second recording, pick a PID, or manage destination filenames or cleanup. Those are specified when creating or controlling a recording.
 
-Một số công cụ JFR mới hỗ trợ cấu hình event setting từ dòng lệnh và có quy tắc override; **đừng bê tùy chọn CLI event-level mới vào bài Java 11** khi chưa kiểm tra bản JDK. Trên Java 11, cách nhất quán là chọn `settings=default/profile/path` hoặc dùng **`Recording.enable(...)`/`setSettings(...)`** qua public API.
+Some newer JFR tools allow overriding event settings from the command line with specific override rules; **do not copy new CLI event-level flags into a Java 11 guide** without checking the target JDK. On Java 11, the consistent approach is `settings=default/profile/path` or **`Recording.enable(...)`/`setSettings(...)`** via the public API.
 
-## 6. Bắt đầu recording với `-XX:StartFlightRecording`
+## 6. Starting a Recording with `-XX:StartFlightRecording`
 
-Nếu có quyền chạy JVM từ đầu, bạn có thể bật JFR trong startup command:
+If you control JVM launch, you can enable JFR in the startup command:
 
 ```bash
 java -XX:StartFlightRecording=settings=default,dumponexit=true,filename=baseline.jfr MyApp
 ```
 
-Đây là **lệnh minh họa**. `MyApp` phải là class/application có thật và classpath/module path phải được bổ sung tương ứng.
+This is an **illustrative command**. `MyApp` must be a real class/application with the appropriate classpath/module path supplied.
 
-Ý nghĩa:
+Meaning:
 
-- `settings=default`: chọn template tích hợp `default.jfc`.
-- `filename=baseline.jfr`: file .jfr sẽ được ghi theo path (đường dẫn tương đối phụ thuộc **working directory của JVM**).
-- `dumponexit=true`: khi JVM kết thúc theo cơ chế được hỗ trợ, ghi dữ liệu đã thu thập vào file. Không coi đây là đảm bảo có file nếu process bị `kill -9`, crash trước khi kịp dump hoặc không có quyền ghi.
-- `-XX:StartFlightRecording`: JVM option của JFR, được dùng **trước class/jar application**.
+- `settings=default`: picks the built-in `default.jfc` template.
+- `filename=baseline.jfr`: path where the `.jfr` file is written (relative paths resolve against the **JVM's working directory**).
+- `dumponexit=true`: writes collected data to the file when the JVM exits via a supported shutdown path. Do not treat this as a guarantee if the process receives `kill -9`, crashes before dumping, or lacks write permission.
+- `-XX:StartFlightRecording`: JFR JVM option, placed **before the application class/JAR**.
 
-Với điều tra có giới hạn thời gian:
+For time-bounded investigation:
 
 ```bash
 java -XX:StartFlightRecording=settings=profile,duration=60s,filename=profile.jfr MyApp
 ```
 
-Nếu ứng dụng chạy lâu hơn 60 giây, recording chạy theo duration đã cấu hình, sau đó ghi file theo tùy chọn. Nếu ứng dụng rất ngắn, kết thúc trước duration, hãy cân nhắc `dumponexit=true`, hoặc dùng chương trình đủ lâu để thu thập dữ liệu có ý nghĩa.
+If the app runs longer than 60 seconds, the recording runs for the configured duration and writes the file as specified. If the app exits earlier than `duration`, consider `dumponexit=true` or use a workload lasting long enough to gather meaningful data.
 
-### 6.1. Cú pháp option và dấu phân cách
+### 6.1. Option Syntax and Separators
 
-Cú pháp đúng:
+Correct syntax:
 
 ```text
 -XX:StartFlightRecording=name=bootstrap,settings=default,filename=boot.jfr
 ```
 
-**Các tùy chọn được phân cách bằng dấu phẩy `,`** trong một JVM option. Đừng viết `-XX:StartFlightRecording=settings=default settings=profile` như thể đó là nhiều tham số JVM độc lập.
+**Options are separated by commas `,`** within a single JVM option. Do not write `-XX:StartFlightRecording=settings=default settings=profile` as if they were separate JVM flags.
 
-Lệnh shell Windows PowerShell:
+Windows PowerShell command:
 
 ```powershell
 java '-XX:StartFlightRecording=settings=profile,dumponexit=true,filename=profile.jfr' -cp . MyApp
 ```
 
-Dấu nháy bảo vệ chuỗi option khi đường dẫn hoặc shell có quy tắc đặc biệt. Với đường dẫn chứa khoảng trắng, cẩn trọng cách shell truyền một JVM argument nguyên vẹn.
+Quotes protect the option string when paths or shell rules require it. For paths with spaces, be careful how the shell passes the single JVM argument intact.
 
-**Một lưu ý về file:** `profile.jfc` là **config**, còn `profile.jfr` là **result**. Nên đặt tên file đầu ra thể hiện thời gian và mục đích để tránh ghi đè/nhầm cấu hình.
+**A note on filenames:** `profile.jfc` is a **config**, whereas `profile.jfr` is a **result**. Name output files with timestamps and purpose to avoid overwriting or confusing them with configurations.
 
-### 6.2. Kiểm thử command startup tối giản
+### 6.2. Testing a Minimal Startup Command
 
-Một chương trình chỉ để kiểm tra JVM option:
+A minimal program solely for testing the JVM option:
 
 ```java
 public class JfrStartupDemo {
@@ -202,7 +202,7 @@ public class JfrStartupDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 11 JfrStartupDemo.java
@@ -210,19 +210,19 @@ java -XX:StartFlightRecording=settings=default,dumponexit=true,filename=startup.
 jfr summary startup.jfr
 ```
 
-**Dòng stdout của `JfrStartupDemo` đã kiểm thử:**
+**Tested stdout of `JfrStartupDemo`:**
 
 ```text
 calculated: 4999950000
 ```
 
-JFR startup có thể in thêm các dòng **`[info][jfr,startup]`** trên console tùy JDK/log configuration; thời điểm, PID, đường dẫn và thống kê `jfr summary` thay đổi mỗi lần chạy. Không coi chúng là phần stdout cố định của code.
+JFR startup may also print **`[info][jfr,startup]`** lines to the console depending on JDK/logging configuration; timestamps, PID, path, and `jfr summary` statistics vary per run. Do not treat them as fixed application stdout.
 
-Lưu ý chương trình rất ngắn nên sample CPU có thể ít; sự tồn tại của một file .jfr hợp lệ **không bảo đảm đã thu được đủ số mẫu** để phân tích CPU hotspot.
+Note that a very short program will capture few CPU samples; having a valid `.jfr` file **does not guarantee enough samples were collected** for CPU hotspot analysis.
 
-## 7. Khởi động recording trên JVM đang chạy bằng `jcmd`
+## 7. Starting a Recording on a Running JVM with `jcmd`
 
-Khi service đã chạy, công cụ `jcmd` của JDK có thể gửi lệnh chẩn đoán đến JVM đích (khi được cho phép):
+When a service is already running, the JDK's `jcmd` tool can send diagnostic commands to the target JVM (when permitted):
 
 ```bash
 jcmd -l
@@ -232,41 +232,41 @@ jcmd 12345 JFR.dump name=baseline filename=baseline-snapshot.jfr
 jcmd 12345 JFR.stop name=baseline
 ```
 
-Thay `12345` bằng **PID thật của JVM cần chẩn đoán**. Các lệnh là minh họa; không chạy trực tiếp vào JVM production mà thiếu quyền và mục tiêu rõ ràng.
+Replace `12345` with the **actual PID of the JVM to diagnose**. These commands are illustrative; never run them against production JVMs without authorization and a clear purpose.
 
-**Luồng:**
+**Flow:**
 
-1. `jcmd -l` giúp liệt kê JVM nhìn thấy được trong môi trường hiện tại. Nó không nhất thiết tìm được mọi JVM ở container/user namespace khác.
-2. `JFR.start` tạo một recording `baseline`, dùng `settings=default`.
-3. `JFR.check` xem recording đang chạy và thông tin nhận diện.
-4. `JFR.dump name=baseline filename=...` chụp dữ liệu ra file `.jfr` mà **không bắt buộc dừng** recording đang chạy.
-5. `JFR.stop name=baseline` dừng recording đã được đặt tên.
+1. `jcmd -l` lists JVMs visible in the current environment. It may not list JVMs in separate containers or user namespaces.
+2. `JFR.start` creates a `baseline` recording using `settings=default`.
+3. `JFR.check` inspects active recordings and identifying details.
+4. `JFR.dump name=baseline filename=...` writes a `.jfr` snapshot **without stopping** the running recording.
+5. `JFR.stop name=baseline` stops the named recording.
 
-Để tạo một recording profiling ngắn hạn:
+To start a short-term profiling recording:
 
 ```bash
 jcmd 12345 JFR.start name=investigation settings=profile duration=60s filename=investigation.jfr
 ```
 
-Để dùng file tùy chỉnh:
+To use a custom file:
 
 ```bash
 jcmd 12345 JFR.start name=custom settings=/opt/app/jfr/custom.jfc duration=60s filename=/opt/app/recordings/custom.jfr
 ```
 
-**Khác cú pháp startup:** sau `jcmd PID JFR.start`, các `key=value` thường cách nhau bằng **dấu cách**. `jcmd` attach phải được phép bởi hệ điều hành/quyền process, cách đóng gói JVM và cấu hình attach mechanism. Trên container, cần xác định đúng namespace PID và nơi ghi file của **process đích**.
+**Syntax difference from startup:** after `jcmd PID JFR.start`, `key=value` pairs are normally **space-separated**. `jcmd` attach must be permitted by OS/process permissions, JVM packaging, and attach configuration. In containers, verify the PID namespace and where the **target process** writes files.
 
-### 7.1. Không nhầm `maxage` / `maxsize` với kích thước output cố định
+### 7.1. Do Not Confuse `maxage` / `maxsize` with Fixed Output File Size
 
-`maxage` và `maxsize` kiểm soát dữ liệu giữ lại trong repository; chúng hữu ích cho continuous recording. `maxsize=256m` **không có nghĩa** snapshot luôn đúng 256 MB. Số sự kiện, chunking, buffer flush và retention đều ảnh hưởng kích thước.
+`maxage` and `maxsize` control retained data in the repository; they are useful for continuous recordings. `maxsize=256m` **does not mean** every snapshot is exactly 256 MB. Event count, chunking, buffer flushes, and retention all affect size.
 
-Không đặt `maxage=0` hoặc `maxsize=0` rồi hiểu là “tắt giới hạn” một cách vô hại: tùy option, `0` có thể biểu thị **không giới hạn**. Đối với service chạy dài, thiết kế giới hạn rõ ràng và theo dõi dung lượng disk để tránh lấp đầy ổ.
+Do not pass `maxage=0` or `maxsize=0` assuming it harmlessly "turns off limits": depending on the option, `0` can mean **unlimited**. For long-running services, set explicit bounds and monitor disk space to prevent filling the volume.
 
-## 8. Cấu trúc tệp `.jfc`: XML và event settings
+## 8. `.jfc` File Structure: XML and Event Settings
 
-Một cấu hình JFC có phần tử root `<configuration>` và các phần tử `<event>` chứa `<setting>`. Có thể có `<control>` và metadata để biểu diễn các tùy chọn cao cấp mà JDK Mission Control đọc.
+A JFC configuration has a `<configuration>` root element and `<event>` elements containing `<setting>` tags. It may include `<control>` elements and metadata representing higher-level options read by JDK Mission Control.
 
-Một **tệp tối giản hợp lệ** dùng cho event do ứng dụng tự định nghĩa:
+A **valid minimal file** for an application-defined event:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -278,18 +278,18 @@ Một **tệp tối giản hợp lệ** dùng cho event do ứng dụng tự đ�
 </configuration>
 ```
 
-Ví dụ này đã được kiểm tra bằng `Configuration.create(Reader)` trên JDK hỗ trợ Java 11 và được dùng để ghi event. Nó **không thay thế `default.jfc` trong production**, vì thiếu phần lớn cấu hình sự kiện hệ thống. Hãy hiểu nó là một **fixture** để nghiên cứu cú pháp, không phải template giám sát JVM đầy đủ.
+This example was tested with `Configuration.create(Reader)` on a Java 11-capable JDK and used to record an event. It **does not replace `default.jfc` in production**, as it omits most system event settings. Treat it as a **fixture** for studying syntax, not a complete JVM monitoring template.
 
-### 8.1. Ý nghĩa các trường
+### 8.1. Field Meanings
 
-- `configuration version="2.0"`: phiên bản cấu trúc JFC, **không phải** phiên bản Java 2.0.
-- `label`: tên hiển thị trong công cụ đọc configuration.
-- `provider`: đơn vị cung cấp file config, dùng cho metadata.
-- `event name="lesson.JfcOnly"`: **tên đầy đủ** của event type, ví dụ từ annotation `@Name("lesson.JfcOnly")` trên lớp Java kế thừa `jdk.jfr.Event`.
-- `setting name="enabled"`: bật/tắt sự kiện.
-- `setting name="stackTrace"`: yêu cầu có/không có stack trace khi event hỗ trợ setting tương ứng.
+- `configuration version="2.0"`: JFC schema version, **not** Java version 2.0.
+- `label`: display name shown in configuration tools.
+- `provider`: configuration provider metadata.
+- `event name="lesson.JfcOnly"`: **full name** of the event type, e.g., from `@Name("lesson.JfcOnly")` on a Java class extending `jdk.jfr.Event`.
+- `setting name="enabled"`: enables/disables the event.
+- `setting name="stackTrace"`: requests with/without stack traces when the event supports that setting.
 
-Ví dụ cấu hình event JDK khác:
+Another JDK event configuration snippet:
 
 ```xml
 <event name="jdk.SocketRead">
@@ -299,110 +299,110 @@ Ví dụ cấu hình event JDK khác:
 </event>
 ```
 
-Đây chỉ là **đoạn XML minh họa đặt bên trong một `<configuration>` hợp lệ**. Tên setting phụ thuộc EventType; không tự gán `period` cho mọi event hoặc `threshold` cho một event vốn không hỗ trợ threshold.
+This is only an **illustrative XML fragment inside a valid `<configuration>`**. Setting names depend on the `EventType`; do not blindly add `period` to every event or `threshold` to an event that does not support thresholds.
 
-### 8.2. Những event settings thường gặp
+### 8.2. Common Event Settings
 
-| Setting | Giá trị ví dụ | Khi nào hữu ích? |
+| Setting | Example Values | When Useful? |
 | --- | --- | --- |
-| `enabled` | `true`, `false` | Bật/tắt loại event để điều chỉnh overhead |
-| `threshold` | `20 ms` | Chỉ lưu các duration events vượt ngưỡng |
-| `period` | `20 ms` hoặc `1 s` | Điều khiển nhịp event định kỳ/sampling nếu event hỗ trợ |
-| `stackTrace` | `true`, `false` | Xác định vị trí gọi/hot path nhưng có thêm chi phí |
+| `enabled` | `true`, `false` | Enable/disable event type to control overhead |
+| `threshold` | `20 ms` | Store only duration events exceeding threshold |
+| `period` | `20 ms` or `1 s` | Control interval for periodic/sampling events if supported |
+| `stackTrace` | `true`, `false` | Pinpoint call sites/hot paths at added cost |
 
-**Không phải mọi event đều có đủ bốn setting.** Để xem metadata của runtime, có thể dùng API `FlightRecorder.getFlightRecorder().getEventTypes()` và xem `EventType.getSettingDescriptors()`, hoặc công cụ JFR/JMC tùy phiên bản JDK. Việc một setting có tên gần giống chưa chứng minh JVM đang áp dụng nó vào event đó.
+**Not every event supports all four settings.** To inspect runtime metadata, call `FlightRecorder.getFlightRecorder().getEventTypes()` and check `EventType.getSettingDescriptors()`, or use JFR/JMC tools per JDK version. A similarly named setting does not prove the JVM applies it to that event.
 
-### 8.3. File JFC có thể chứa controls/expressions
+### 8.3. JFC Files Can Contain Controls/Expressions
 
-Hai template tích hợp có thể có các control cho cấu hình qua UI hoặc qua công cụ được hỗ trợ, như việc chọn cấp độ profiling hoặc group setting. Nếu sửa file thủ công, **giữ XML hợp lệ** và các reference/control expression liên quan. Đừng cắt bớt block control khi chưa hiểu tác động, vì các setting có thể phụ thuộc control đó.
+The two built-in templates may define controls for configuration via UI or supported tools, such as selecting profiling level or group settings. If editing manually, **keep XML valid** and preserve referenced control expressions. Do not strip control blocks without understanding their dependencies, as event settings may evaluate against them.
 
-Khi cần kiểm tra file sau chỉnh sửa:
+After editing a file, validate by:
 
-1. Parse bằng `Configuration.create(Path)` trên **chính JDK runtime mục tiêu**.
-2. Kiểm tra `Configuration.getSettings()` xem event-setting map đã nhận đúng chưa.
-3. Thử tạo `Recording` và thực sự ghi một event cần thiết.
-4. Dùng `jfr summary` / `jfr print` để xác nhận output, thay vì chỉ thấy XML đọc được.
+1. Parsing with `Configuration.create(Path)` on the **exact target JDK runtime**.
+2. Inspecting `Configuration.getSettings()` to verify the event-setting map resolved as expected.
+3. Creating a test `Recording` and actually recording a target event.
+4. Running `jfr summary` / `jfr print` to confirm output rather than relying solely on readable XML.
 
-## 9. Cách tạo `custom.jfc` an toàn từ template chuẩn
+## 9. How to Create `custom.jfc` Safely From a Standard Template
 
-### 9.1. Khuyến nghị: copy thay vì sửa file của JDK
+### 9.1. Recommendation: Copy Instead of Editing JDK Files
 
-Không sửa trực tiếp:
+Never edit directly:
 
 ```text
 $JAVA_HOME/lib/jfr/default.jfc
 $JAVA_HOME/lib/jfr/profile.jfc
 ```
 
-Lý do: file chuẩn được quản lý bởi bản JDK, có thể bị ghi đè khi update, và thay đổi sẽ ảnh hưởng không mong đợi đến tất cả process dùng cùng runtime.
+Reasons: standard files are managed by the JDK distribution, can be overwritten on updates, and edits unexpectedly affect every process sharing that runtime.
 
-Quy trình hợp lý:
+Sensible workflow:
 
-1. Chọn `default.jfc` hoặc `profile.jfc` làm bản gốc.
-2. Copy sang **thư mục cấu hình do ứng dụng quản lý**, ví dụ `config/jfr/service.jfc`.
-3. Bật/tắt đúng những event cần và chỉnh threshold/period/stackTrace có cơ sở.
-4. Xác thực bằng `Configuration.create(Path)` và chạy recording ngắn trong môi trường test.
-5. Đánh giá overhead, dung lượng, dữ liệu nhạy cảm và chính sách rollout.
-6. Gọi bằng `settings=/path/to/service.jfc` hoặc `new Recording(Configuration.create(path))`.
+1. Choose `default.jfc` or `profile.jfc` as the base.
+2. Copy it to an **application-managed config directory**, e.g., `config/jfr/service.jfc`.
+3. Enable/disable only the needed events and adjust threshold/period/stackTrace with clear rationale.
+4. Validate via `Configuration.create(Path)` and run a short recording in a test environment.
+5. Evaluate overhead, file size, sensitive data, and rollout policy.
+6. Reference via `settings=/path/to/service.jfc` or `new Recording(Configuration.create(path))`.
 
-Ví dụ trên shell POSIX:
+POSIX shell example:
 
 ```bash
 cp "$JAVA_HOME/lib/jfr/default.jfc" ./service.jfc
 ```
 
-Trên Windows PowerShell:
+Windows PowerShell example:
 
 ```powershell
 Copy-Item -LiteralPath "$env:JAVA_HOME\lib\jfr\default.jfc" -Destination .\service.jfc
 ```
 
-**Đảm bảo `JAVA_HOME` đang trỏ đến JDK runtime đúng**. Trong môi trường Java chạy trên container/image nhiều lớp, cấu hình được test trên một JDK khác có thể có event/setting không hoàn toàn giống.
+**Verify `JAVA_HOME` points to the right runtime JDK.** In layered container/image setups, configs tested against one JDK may not share identical events or settings with another.
 
-### 9.2. Công cụ hiện hành để chỉnh .jfc
+### 9.2. Current Tools for Editing `.jfc`
 
-- **JDK Mission Control (JMC)** cung cấp giao diện để tạo hoặc điều chỉnh recording template và phân tích kết quả. Giữ một bản copy của template gốc, không sửa file được JDK cung cấp.
-- **Trên các JDK mới có hỗ trợ lệnh `jfr configure`** (ví dụ JDK 21/25), có thể sinh config từ template và override event settings; **đừng giả định lệnh này tồn tại trên mọi bản JDK 11**. Kiểm tra `jfr help configure` trên bản JDK đang dùng.
-- **Trên Java 11**, cách chắc chắn và portable là dùng copy tệp `.jfc` hiện có + chỉnh theo cú pháp được hỗ trợ, hoặc dùng `jdk.jfr.Configuration`/`Recording` trong ứng dụng.
+- **JDK Mission Control (JMC)** provides a UI for creating or tuning recording templates and analyzing results. Work from a copy of the original template rather than editing the JDK's bundled file.
+- **Newer JDKs supporting `jfr configure`** (e.g., JDK 21/25) can generate configs from templates and override event settings; **do not assume this command exists on every JDK 11 build**. Check `jfr help configure` on your JDK.
+- **On Java 11**, the reliable, portable way is copying an existing `.jfc` file and editing valid syntax, or using `jdk.jfr.Configuration`/`Recording` in application code.
 
-Ví dụ **chỉ dành cho JDK mới có `jfr configure`**:
+Example **only for newer JDKs that have `jfr configure`**:
 
 ```bash
 jfr configure --input default.jfc --output service.jfc
 jfr help configure
 ```
 
-Cú pháp minh họa dựa trên JDK hiện đại; **không đưa nó vào yêu cầu chạy Java 11**. Khi cần override setting cụ thể, kiểm tra đúng tên event, setting và quy tắc quoting của shell qua `jfr help configure`.
+This illustrative syntax is from modern JDKs; **do not make it a Java 11 requirement**. When overriding a specific setting, verify exact event names, settings, and shell quoting rules via `jfr help configure`.
 
-### 9.3. Đừng thay default bởi một JFC “rỗng” trừ khi chủ đích
+### 9.3. Do Not Replace `default` With an "Empty" JFC Unless Intentional
 
-Nếu bạn tạo một `.jfc` chỉ bật `lesson.JfcOnly`, các event JDK có thể không nhận các setting như ở `default.jfc`. Điều đó phù hợp cho **unit test một event**, nhưng có thể làm mất CPU/GC/lock telemetry mà production đang kỳ vọng.
+If you write a `.jfc` enabling only `lesson.JfcOnly`, JDK built-in events will not receive the settings from `default.jfc`. That works well for **unit testing a single event**, but removes the CPU/GC/lock telemetry production relies on.
 
-Nếu muốn “default + thêm một event”, nên copy từ `default.jfc` rồi bổ sung/chỉnh phần tử `<event>`, hoặc trong code Java dùng một map **sao chép từ `Configuration.getConfiguration("default").getSettings()`** rồi override có chủ đích.
+If you want "`default` + one custom event," copy `default.jfc` and add/update `<event>`, or in Java code copy **`Configuration.getConfiguration("default").getSettings()`** into a mutable map and apply deliberate overrides.
 
 ## 10. Public API `jdk.jfr.Configuration` (Java 11+)
 
-Không cần chạy lệnh `jcmd` để kiểm tra file JFR trong Java. `jdk.jfr.Configuration` hỗ trợ:
+You do not need `jcmd` to work with JFR settings in Java. `jdk.jfr.Configuration` provides:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `Configuration.getConfiguration("default")` | Lấy cấu hình dựng sẵn default |
-| `Configuration.getConfiguration("profile")` | Lấy cấu hình dựng sẵn profile |
-| `Configuration.getConfigurations()` | Danh sách cấu hình dựng sẵn JVM đang cung cấp |
-| `Configuration.create(Path)` | Đọc, parse và tạo config từ file `.jfc` |
-| `Configuration.create(Reader)` | Đọc JFC từ luồng ký tự, hữu ích cho test/generator |
-| `configuration.getName()` | Tên nhận diện config, ví dụ default/profile |
-| `configuration.getSettings()` | Map `event-name#setting-name` → giá trị setting |
-| `configuration.getContents()` | Nội dung text của cấu hình, hữu ích để xuất ra bản sao |
-| `new Recording(configuration)` | Tạo recording từ cấu hình đã tải |
+| `Configuration.getConfiguration("default")` | Retrieves the built-in `default` configuration |
+| `Configuration.getConfiguration("profile")` | Retrieves the built-in `profile` configuration |
+| `Configuration.getConfigurations()` | Lists built-in configurations provided by the JVM |
+| `Configuration.create(Path)` | Reads, parses, and builds a config from a `.jfc` file |
+| `Configuration.create(Reader)` | Reads JFC from a character stream, useful for tests/generators |
+| `configuration.getName()` | Identifying config name, e.g., `default`/`profile` |
+| `configuration.getSettings()` | Map of `event-name#setting-name` → setting value |
+| `configuration.getContents()` | Text content of the configuration, handy for writing a copy |
+| `new Recording(configuration)` | Creates a recording from the loaded configuration |
 
-**`getSettings()` trả một Map theo nội dung configuration**. Thay đổi Map đó **không tự sửa** `Configuration`. Tương tự, `Recording.getSettings()` không phải tham chiếu “live” để bạn ghi một key vào rồi mặc nhiên áp dụng; muốn thay toàn bộ settings dùng `recording.setSettings(map)`.
+**`getSettings()` returns a map representing configuration contents.** Mutating that map **does not modify** the `Configuration`. Similarly, `Recording.getSettings()` is not a live backing map where putting a key automatically takes effect; to replace settings, call `recording.setSettings(map)`.
 
-`Configuration.create(Path)` có thể ném `IOException` nếu file không đọc được hoặc `ParseException` nếu file lỗi cấu trúc. Đừng chỉ bắt `Exception` rồi bỏ qua: phải báo đường dẫn, JDK version và thông tin nguyên nhân thích hợp (không log secret).
+`Configuration.create(Path)` can throw `IOException` if unreadable or `ParseException` if malformed. Do not simply catch `Exception` and ignore it: report the path, JDK version, and cause appropriately (without logging secrets).
 
-### 10.1. Có cần module flags không?
+### 10.1. Are Module Flags Needed?
 
-Module **`jdk.jfr`** là module chuẩn được JDK cung cấp; ví dụ ở bài đã biên dịch bằng `javac --release 11` mà không dùng API nội bộ. Nếu ứng dụng của bạn có `module-info.java` trong một **named module** và gọi JFR API trực tiếp, khai báo:
+Module **`jdk.jfr`** is a standard JDK module; the lesson examples compile with `javac --release 11` without internal APIs. If your application uses `module-info.java` in a **named module** and calls JFR APIs directly, declare:
 
 ```java
 module example.monitoring {
@@ -410,21 +410,21 @@ module example.monitoring {
 }
 ```
 
-Đó là **đoạn descriptor minh họa**, không phải standalone Java app. Với classpath/unnamed module theo cách chạy demo, không cần tạo `module-info.java`.
+This is an **illustrative module descriptor**, not a standalone Java app. On the classpath / unnamed module as used in the demos, no `module-info.java` is needed.
 
-## 11. Ví dụ Java 11 hoàn chỉnh: đọc default/profile, tạo bản sao .jfc, ghi .jfr
+## 11. Complete Java 11 Example: Read `default`/`profile`, Write `.jfc` Copy, Record `.jfr`
 
-Ví dụ được thiết kế để:
+This example is designed to:
 
-1. Lấy hai cấu hình **`default`** và **`profile`** bằng `Configuration.getConfiguration`.
-2. So sánh **cấu hình thực của JDK đang chạy** thay vì hardcode số lượng event hoặc threshold.
-3. Ghi **một bản sao nguyên văn** của default dưới tên `custom-default.jfc` trong thư mục test, rồi parse lại với `Configuration.create(Path)`.
-4. Dùng `new Recording(readBack)` để tạo recording từ cấu hình đó.
-5. Bật thêm custom event `lesson.Work` bằng API `Recording.enable(Work.class)`.
-6. Commit 3 event, dừng recording và dump ra `sample.jfr`.
-7. Đọc .jfr bằng `RecordingFile.readAllEvents`, xác nhận số event và tổng dữ liệu.
+1. Load **`default`** and **`profile`** via `Configuration.getConfiguration`.
+2. Compare the **actual running JDK's configurations** instead of hardcoding event counts or thresholds.
+3. Write a **verbatim copy** of `default` as `custom-default.jfc` in the test directory, then parse it back with `Configuration.create(Path)`.
+4. Use `new Recording(readBack)` to create a recording from that configuration.
+5. Enable custom event `lesson.Work` via `Recording.enable(Work.class)`.
+6. Commit 3 events, stop the recording, and dump to `sample.jfr`.
+7. Read `.jfr` with `RecordingFile.readAllEvents`, verifying count and sum.
 
-**Tệp `JfrSettingsDemo.java`:**
+**File `JfrSettingsDemo.java`:**
 
 ```java
 import java.nio.file.Files;
@@ -499,7 +499,7 @@ public class JfrSettingsDemo {
 }
 ```
 
-**Chạy:** tạo thư mục `jfr-output` trước khi chạy; với hệ điều hành có terminal hỗ trợ:
+**Run:** create directory `jfr-output` beforehand; on OSes with a standard shell:
 
 ```bash
 mkdir jfr-output
@@ -509,7 +509,7 @@ jfr summary jfr-output/sample.jfr
 jfr print --events lesson.Work jfr-output/sample.jfr
 ```
 
-Với PowerShell trên Windows có thể dùng:
+With PowerShell on Windows:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\jfr-output
@@ -519,7 +519,7 @@ jfr summary .\jfr-output\sample.jfr
 jfr print --events lesson.Work .\jfr-output\sample.jfr
 ```
 
-**Đầu ra chính xác của Java `JfrSettingsDemo` đã kiểm thử (7 dòng):**
+**Exact tested Java output of `JfrSettingsDemo` (7 lines):**
 
 ```text
 default name: default
@@ -531,21 +531,21 @@ custom event units sum: 6
 recording file nonempty: true
 ```
 
-Output riêng của `jfr summary` và `jfr print` có **metadata, thời gian, event size, runtime/JDK-specific fields** nên không cần khớp từng dòng. Trong lần kiểm thử, `jfr summary` nhận diện tệp hợp lệ và liệt kê `lesson.Work` với **3 sự kiện**.
+Separate output from `jfr summary` and `jfr print` contains **metadata, timestamps, event sizes, and runtime/JDK-specific fields**, so exact line-by-line matching is unnecessary. In testing, `jfr summary` recognized the file as valid and listed `lesson.Work` with **3 events**.
 
-### 11.1. Vì sao output đáng tin cậy?
+### 11.1. Why Is This Output Reliable?
 
-- `default name` và `profile name`: các cấu hình tích hợp theo tên chuẩn.
-- `configurations differ: true`: những file mặc định và profile được JDK đang chạy cung cấp có các event settings khác nhau. **Không ghi cứng số settings** vì thay đổi theo JDK.
-- `custom .jfc settings match: true`: một bản sao nguyên văn của default được parse lại, rồi so sánh các map setting.
-- `recording.enable(Work.class)` chủ động bật event tùy chỉnh dù default template không cần định nghĩa event này.
-- `count=3` và `sum=6`: chương trình commit các giá trị 1, 2, 3; JFR ghi đúng những event đó.
-- `recording.dump(output)` sau `stop()` ghi kết quả khi recording chưa đóng; `try-with-resources` giải phóng tài nguyên sau đó.
-- `RecordingFile.readAllEvents` tiện cho **file demo nhỏ**, không nên dùng để đưa tệp .jfr nhiều GB vào RAM. Với file lớn dùng `RecordingFile` và duyệt event theo dòng, hoặc công cụ JMC/JFR hỗ trợ phân tích.
+- `default name` and `profile name`: built-in configurations by standard names.
+- `configurations differ: true`: the `default` and `profile` files provided by the running JDK have distinct event settings. **Do not hardcode the count of settings** as it changes across JDKs.
+- `custom .jfc settings match: true`: a verbatim copy of `default` is parsed back and its setting map matches.
+- `recording.enable(Work.class)` explicitly enables the custom event even though the default template does not define it.
+- `count=3` and `sum=6`: the program commits values 1, 2, 3, and JFR records those exact events.
+- `recording.dump(output)` after `stop()` writes the file before the recording closes; `try-with-resources` then releases resources.
+- `RecordingFile.readAllEvents` is convenient for **small demo files**, not for loading multi-GB `.jfr` files into RAM. For large files, iterate event by event with `RecordingFile` or use JMC/JFR tools.
 
-**Lưu ý về môi trường:** chương trình cần JDK có Flight Recorder được hỗ trợ và quyền ghi thư mục. Một runtime image bị loại bỏ module `jdk.jfr` có thể không chạy được; sử dụng JDK đầy đủ hoặc đóng gói module cần thiết.
+**Environment note:** the program requires a JDK supporting Flight Recorder and directory write permissions. A runtime image stripped of the `jdk.jfr` module will not run it; use a full JDK or package the needed module.
 
-### 11.2. Ví dụ minh họa cách đọc file recording lớn hơn
+### 11.2. Illustrative Example for Reading Larger Recording Files
 
 ```java
 try (RecordingFile file = new RecordingFile(recordingPath)) {
@@ -558,15 +558,15 @@ try (RecordingFile file = new RecordingFile(recordingPath)) {
 }
 ```
 
-Đây là **snippet không độc lập**: cần imports `RecordingFile`, `RecordedEvent` và biến `recordingPath`. Duyệt streaming/iteration là cách phù hợp hơn việc `readAllEvents(...)` trả toàn bộ List khi file lớn. Tuy nhiên vẫn cần xem giới hạn bộ nhớ, tệp không tin cậy và hiệu năng phân tích.
+This is a **non-standalone snippet**: it requires `RecordingFile`, `RecordedEvent` imports and a `recordingPath` variable. Streaming iteration suits large files far better than `readAllEvents(...)` returning a full `List`. Still watch memory bounds, untrusted files, and parser performance.
 
-## 12. Ví dụ custom JFC tối giản đã kiểm thử với Java 11
+## 12. Tested Minimal Custom JFC Example with Java 11
 
-Phần này chỉ nhằm học **định dạng JFC và cách apply event settings**. Nó không lấy default làm nền nên **không phải cấu hình giám sát production**.
+This section is solely for learning **the JFC format and how event settings apply**. It does not build upon `default`, so it is **not a production monitoring configuration**.
 
-Chương trình sau tạo XML JFC trong một `StringReader` rồi gọi `Configuration.create(Reader)`. Event `lesson.JfcOnly` được bật **bởi JFC**, không gọi `recording.enable(...)`. Sau đó xác minh event đã ghi.
+The program below creates JFC XML in a `StringReader` and passes it to `Configuration.create(Reader)`. Event `lesson.JfcOnly` is enabled **by the JFC**, without calling `recording.enable(...)`, and the recorded event is verified.
 
-**Tệp `MinimalJfcDemo.java`:**
+**File `MinimalJfcDemo.java`:**
 
 ```java
 import java.io.StringReader;
@@ -623,14 +623,14 @@ public class MinimalJfcDemo {
 }
 ```
 
-**Chạy với thư mục output đã tồn tại:**
+**Run with an existing output directory:**
 
 ```bash
 javac --release 11 -encoding UTF-8 MinimalJfcDemo.java
 java MinimalJfcDemo jfr-output
 ```
 
-**Đầu ra chính xác đã kiểm thử:**
+**Exact tested output:**
 
 ```text
 custom enabled: true
@@ -638,60 +638,60 @@ custom stackTrace: false
 custom event count: 1
 ```
 
-Hai cách cấu hình đã được minh họa:
+Two ways of loading configurations have been shown:
 
-- `Configuration.create(Path)` trong mục 11: đọc **file `.jfc` thật**.
-- `Configuration.create(Reader)` trong mục 12: đọc **nội dung JFC từ StringReader**, hữu ích cho unit test hoặc config được cung cấp bởi hệ thống khác.
+- `Configuration.create(Path)` in Section 11: reads a **real `.jfc` file**.
+- `Configuration.create(Reader)` in Section 12: reads **JFC content from a `StringReader`**, useful for unit tests or configs provided by another system.
 
-Dù XML ở dạng file hay Reader, các điều kiện bảo mật/hiệu năng vẫn áp dụng như nhau: chỉ dùng cấu hình từ nguồn tin cậy và kiểm tra setting thực tế trước khi dùng với workload production.
+Whether XML comes from a file or a `Reader`, the same security and performance rules apply: accept configs only from trusted sources and inspect effective settings before running on production workloads.
 
-## 13. Điều chỉnh event settings có chọn lọc qua Java API
+## 13. Selectively Tuning Event Settings via Java API
 
-Nếu muốn giữ nguyên template default nhưng chỉnh một event:
+To keep the `default` template while tweaking a single event:
 
 ```java
 Configuration standard = Configuration.getConfiguration("default");
 Map<String, String> selected = new HashMap<>(standard.getSettings());
 
-// Ví dụ: bật ExecutionSample và đặt period theo chính sách test.
+// Example: enable ExecutionSample and set period per test policy.
 selected.put("jdk.ExecutionSample#enabled", "true");
 selected.put("jdk.ExecutionSample#period", "20 ms");
 
 try (Recording recording = new Recording(selected)) {
     recording.start();
-    // ... chương trình thực hiện workload ...
+    // ... program executes workload ...
     recording.stop();
     recording.dump(Path.of("diagnostic.jfr"));
 }
 ```
 
-Đây là **snippet minh họa**, cần imports `Configuration`, `Map`, `HashMap`, `Recording`, `Path`, exception handling và một workload chạy trong recording. Tên event/period cần kiểm tra lại theo JDK và nhu cầu profiling.
+This is an **illustrative snippet** requiring imports for `Configuration`, `Map`, `HashMap`, `Recording`, `Path`, exception handling, and a workload running inside the recording. Verify event names/periods against your JDK and profiling goals.
 
-**Tại sao tạo `new HashMap<>(standard.getSettings())`?**
+**Why create `new HashMap<>(standard.getSettings())`?**
 
-- `recording.setSettings(map)` **thay thế** toàn bộ map cấu hình, không phải phép merge ngầm.
-- Nếu chỉ tạo một map với một entry `"jdk.ExecutionSample#enabled"`, những event setting từ default có thể bị mất ở recording đó.
-- Nếu muốn thêm đúng một setting khi recording đang tồn tại, có thể dùng `recording.enable("jdk.ExecutionSample").withPeriod(...)` hoặc lấy map hiện tại, thêm phần muốn thay, rồi gọi `setSettings(...)` đúng contract.
-- Không giả định thay `standard.getSettings().put(...)` sẽ tự chỉnh `Configuration`; nó trả Map dữ liệu không sống.
+- `recording.setSettings(map)` **replaces** the entire settings map rather than performing an implicit merge.
+- Passing a map with only `"jdk.ExecutionSample#enabled"` drops the rest of `default`'s event settings for that recording.
+- To adjust a single setting on an existing recording, call `recording.enable("jdk.ExecutionSample").withPeriod(...)` or copy the current map, modify the target keys, and call `setSettings(...)` per its contract.
+- Do not assume `standard.getSettings().put(...)` edits the `Configuration`; it returns a non-live data map.
 
-Các overload của `Recording.enable(String)` hoặc `enable(Class<? extends Event>)` trả `EventSettings` để thiết lập threshold, period, stack trace theo event được hỗ trợ; mục tiêu là **chỉ tăng lượng thông tin cần thiết**, không bật dồn tất cả sự kiện.
+Overloads of `Recording.enable(String)` or `enable(Class<? extends Event>)` return `EventSettings` to configure threshold, period, and stack trace per supported event; the goal is to **increase only the detail you need**, not turn on every event indiscriminately.
 
-### 13.1. Thứ tự áp dụng và cách kiểm tra
+### 13.1. Application Order and Inspection
 
-Hãy cấu hình recording **trước `recording.start()`** để trạng thái thu thập nhất quán và dễ so sánh. `Recording` có thể cho thay settings khi chạy theo contract, nhưng cần hiểu ảnh hưởng đến giai đoạn dữ liệu trước/sau thay đổi.
+Configure the recording **before `recording.start()`** so collection state stays consistent and comparable. `Recording` may allow updating settings while running per contract, though you must account for differing behavior before and after the change.
 
-Khi cần biết rốt cuộc cái gì được bật:
+To inspect what is actually configured:
 
 ```java
 Map<String, String> effective = recording.getSettings();
 System.out.println(effective.get("jdk.ExecutionSample#enabled"));
 ```
 
-Đây là snippet minh họa; không suy luận giá trị cụ thể nếu chưa đặt setting. Map mô tả cấu hình **của recording**, không phải bản sao 100% mọi quyết định thấp cấp của provider hoặc bằng chứng event đã phát sinh. Hãy kiểm tra thêm output `.jfr` và môi trường thực thi.
+This is an illustrative snippet; do not assume a specific value without setting it. The map reflects the **recording's configuration**, not a 100% mirror of every low-level provider decision or proof that events occurred. Inspect the `.jfr` output and runtime environment as well.
 
-## 14. Kiểm tra recording với `jfr` và JDK Mission Control
+## 14. Inspecting Recordings with `jfr` and JDK Mission Control
 
-Các lệnh phổ biến tương thích với Java 11:
+Common commands compatible with Java 11:
 
 ```bash
 jfr summary jfr-output/sample.jfr
@@ -699,150 +699,150 @@ jfr print --events lesson.Work jfr-output/sample.jfr
 jfr metadata jfr-output/sample.jfr
 ```
 
-- **`jfr summary`:** thống kê tổng quan file và số lượng event theo loại.
-- **`jfr print`:** xem nội dung các sự kiện, có thể lọc bằng `--events` để tránh in cả file lớn.
-- **`jfr metadata`:** xem mô tả event types/fields được biết trong recording.
-- **JDK Mission Control:** thuận tiện khi phân tích tương quan CPU/GC/thread/lock theo timeline, hoặc xây template từ cấu hình có sẵn.
+- **`jfr summary`:** summarizes file details and event counts by type.
+- **`jfr print`:** prints event contents, filterable with `--events` to avoid dumping massive files.
+- **`jfr metadata`:** prints event type schemas and field descriptors known in the recording.
+- **JDK Mission Control:** convenient for correlating CPU/GC/thread/lock activity on a timeline or crafting templates from existing configurations.
 
-**Tránh đọc toàn bộ file .jfr khổng lồ ra terminal**: output có thể tràn console, gây chi phí xử lý lớn hoặc đưa dữ liệu nhạy cảm vào log. Lọc event name, thời gian hoặc dùng công cụ phân tích phù hợp.
+**Avoid dumping giant `.jfr` files to the terminal**: output can flood the console, incur heavy processing, or leak sensitive data into logs. Filter by event name, time window, or use a dedicated analyzer.
 
-### 14.1. Tại sao `jfr summary` không có fixed expected output?
+### 14.1. Why Does `jfr summary` Have No Fixed Expected Output?
 
-Thông tin trong một recording gồm thời điểm, JDK version, GC/JVM events phát sinh, chunk count, event size và sampling. Các trường này phụ thuộc:
+A recording's contents depend on timestamps, JDK version, GC/JVM events triggered, chunk count, event sizes, and sampling. Those vary by:
 
-- Runtime và vendor.
-- Thời lượng/khối lượng workload.
-- Template default/profile/custom.
-- Chính sách chunk/retention.
-- JFR event type và setting đã áp dụng.
+- Runtime and vendor.
+- Workload duration and intensity.
+- `default`/`profile`/custom template.
+- Chunk/retention policies.
+- Applied JFR event types and settings.
 
-Vì vậy kiểm thử Java trong mục 11 **chỉ in 7 bất biến**; còn `jfr summary` dùng để xác nhận file hợp lệ và chứa `lesson.Work=3`, không hardcode timestamp hay tổng số event hệ thống.
+That is why the Java test in Section 11 **prints only 7 invariants**, while `jfr summary` confirms the file is valid and holds `lesson.Work=3` without hardcoding timestamps or total system event counts.
 
-## 15. Overhead, retention và an toàn production
+## 15. Overhead, Retention, and Production Safety
 
-### 15.1. Giữ overhead ở mức có thể dự đoán
+### 15.1. Keeping Overhead Predictable
 
-- Bắt đầu với **`default`** cho ghi dài hạn, kiểm tra số event và overhead trên workload thật.
-- Khi cần thông tin sâu hơn, bật **`profile` trong khoảng ngắn** hoặc thêm những event cụ thể vào custom config.
-- Cân nhắc `threshold` cho duration events: bật mọi socket read/monitor enter ngắn có thể tạo event volume lớn.
-- `stackTrace=true` hữu ích để truy nguồn nhưng có thêm chi phí và dữ liệu; chọn có mục đích.
-- `period` nhỏ cho sampling/periodic events có thể tăng dữ liệu; không đặt mọi event thành 1 ms một cách máy móc.
-- So sánh **CPU, wall-clock latency, GC, disk I/O và kích thước .jfr** khi thử cấu hình mới.
+- Start with **`default`** for long-term capture, checking event counts and overhead under real load.
+- When deeper insight is needed, enable **`profile` for a short interval** or add specific events to a custom config.
+- Consider `threshold` for duration events: recording every tiny socket read or monitor enter can produce huge event volume.
+- `stackTrace=true` helps pinpoint call sites at added cost and size; enable purposefully.
+- Short `period` values for sampling/periodic events increase data volume; do not blindly set every event to 1 ms.
+- Compare **CPU, wall-clock latency, GC, disk I/O, and `.jfr` size** when evaluating new configs.
 
-Đừng diễn giải lời giới thiệu “low overhead” thành cam kết JFR miễn phí. Với workload rất nhạy cảm, event tùy chỉnh ghi payload lớn hoặc stack traces tần suất cao có thể tạo tác động đáng kể.
+Do not read "low overhead" as a promise that JFR is free. On highly sensitive workloads, custom events logging large payloads or high-frequency stack traces can create noticeable overhead.
 
-### 15.2. Giới hạn dung lượng và vòng đời
+### 15.2. Bounding Storage and Lifecycle
 
-Một recording liên tục không có giới hạn tuổi/kích thước có thể tiêu thụ không gian repository quá mức. Thiết lập giới hạn phù hợp, ví dụ `maxage=1h` và `maxsize=256m`, rồi theo dõi thực tế:
+An unbounded continuous recording with no age/size limits can overconsume repository space. Set appropriate limits—such as `maxage=1h` and `maxsize=256m`—and monitor in practice:
 
-- Chu kỳ dump/snapshot và nơi lưu.
-- Dung lượng disk trước/sau dump; retention theo chunks có thể làm kích thước dao động.
-- Quản lý vòng đời của các .jfr đã export: lưu bao lâu, ai được xem, khi nào xóa.
-- Quy tắc cảnh báo khi ghi file thất bại do permission/volume.
-- Với `Recording` API, dùng `try-with-resources` để đóng và giải phóng tài nguyên.
+- Dump/snapshot schedule and storage location.
+- Disk usage before/after dumps; chunk-based retention can cause size fluctuations.
+- Lifecycle management of exported `.jfr` files: how long to retain, who can read, and when to delete.
+- Alerting rules when file writes fail due to permissions or volume limits.
+- With the `Recording` API, use `try-with-resources` to close and free resources.
 
-### 15.3. Bảo vệ dữ liệu và endpoint
+### 15.3. Protecting Data and Endpoints
 
-JFR có thể ghi:
+JFR can record:
 
-- Tên thread, class, stack traces và tên phương thức.
-- Thông tin JVM/process/platform trong các event/metadata tương ứng.
-- File path, socket endpoint hoặc command-line arguments tùy cấu hình/runtime.
-- Trường của **custom events** mà chính ứng dụng cung cấp.
+- Thread names, class names, stack traces, and method names.
+- JVM/process/platform info in corresponding events/metadata.
+- File paths, socket endpoints, or command-line arguments depending on config/runtime.
+- Fields of **custom events** populated by the application.
 
-Đừng commit .jfr chứa dữ liệu production, token, nội dung khách hàng hay cấu hình nhạy cảm vào repository. Đừng tự đưa password, access token, payload người dùng vào field custom event. File JFR cần ACL, encryption-at-rest/transport và retention theo chính sách vận hành.
+Never commit `.jfr` files containing production data, tokens, customer content, or sensitive configs into source repositories. Never put passwords, access tokens, or user payloads into custom event fields. `.jfr` files require ACLs, encryption at rest/in transit, and retention per operational policy.
 
-## 16. Các lỗi thường gặp và hướng xử lý
+## 16. Common Errors and How to Resolve Them
 
-| Vấn đề | Nguyên nhân phổ biến | Cách kiểm tra/khắc phục |
+| Issue | Common Cause | How to Check / Fix |
 | --- | --- | --- |
-| Gọi `settings=profile.jfr` | Nhầm recording file với config | Dùng `settings=profile` hoặc `profile.jfc` |
-| Đưa `.jfc` cho `jfr summary` | `jfr summary` cần file **.jfr** | Ghi một recording trước rồi đọc output .jfr |
-| `profile` bị chạy mãi trên production | Quên duration/stop và không đánh giá overhead | Ghi ngắn hạn, đo overhead, đặt lifecycle rõ |
-| `default` thiếu một loại event | Template default không nhất thiết bật mọi event | Kiểm tra getSettings và tạo custom từ default |
-| Sao chép minimal JFC vào prod | Nó không có những event settings JVM như default | Copy đúng default/profile rồi chỉnh có chọn lọc |
-| `Configuration.create(Path)` báo `IOException` | Sai file path, working directory, thiếu quyền | Dùng absolute path/đúng runtime, kiểm tra file thực |
-| `Configuration.create(...)` báo `ParseException` | XML không hợp lệ, setting/control syntax sai | Kiểm tra JFC root/attributes và parse bằng JDK mục tiêu |
-| `jfr configure` không tìm thấy trên JDK 11 | Lệnh cấu hình thuộc công cụ JDK mới, không phải yêu cầu Java 11 | Dùng JMC/copy .jfc/API; kiểm tra `jfr help configure` nếu nâng JDK |
-| Đổi `Map getSettings()` mà recording không đổi | Map là bản sao/đối tượng dữ liệu | Gọi `Recording.setSettings(...)` hoặc `enable(...)` |
-| `setSettings` chỉ có một entry rồi mất event khác | `setSettings` **replace**, không merge | Bắt đầu bằng copy map default rồi override |
-| Không có `jdk.ExecutionSample` trong .jfr | Event chưa bật, workload quá ngắn hoặc lấy mẫu không xuất hiện | Kiểm tra profile/custom, duration và metadata |
-| Custom event không xuất hiện | Tên `@Name` khác JFC, event disabled hoặc commit ngoài thời gian recording | So khớp full name, bật event, kiểm tra start/stop và file |
-| Ghi file không được | Path của JVM đích khác shell, permission hoặc disk đầy | Dùng absolute path, kiểm tra container/PID/ACL |
-| `jcmd` không attach được | Sai PID, khác user/container namespace hoặc disable attach | Chạy đúng quyền/JDK và cơ chế diagnostics cho phép |
-| JVM ngừng trước khi `duration` kết thúc | Không đủ thời gian thu dữ liệu | Dùng `dumponexit=true`, chạy workload đủ dài |
-| Cố định exact số event của default giữa JDK | Template có thể thay đổi theo JDK/vender | So sánh runtime hiện tại, không hardcode event count |
-| Tệp .jfr lớn gây OOM khi parse | `RecordingFile.readAllEvents` gom toàn bộ List | Dùng vòng `RecordingFile.readEvent` hoặc công cụ phân tích |
-| Debug output làm lộ dữ liệu | Ghi mọi event/stack/metadata vào log | Lọc, mask và bảo vệ nơi lưu |
-| Sai cú pháp dấu phân cách `jcmd` | Nhầm với startup option comma-separated | `jcmd PID JFR.start key=value key=value` dùng dấu cách |
-| Giữ file JDK default.jfc đã sửa | Update JDK ghi đè hoặc tác động nhiều process | Copy vào config ứng dụng rồi version control bản **không chứa secret** |
+| Passing `settings=profile.jfr` | Confusing recording file with config | Use `settings=profile` or `profile.jfc` |
+| Passing `.jfc` to `jfr summary` | `jfr summary` expects a **`.jfr`** file | Capture a recording first, then inspect the `.jfr` output |
+| `profile` left running forever in production | Forgot `duration`/`stop` and didn't assess overhead | Run short-term, measure overhead, enforce lifecycle |
+| `default` lacks an event type | `default` template does not enable every event | Inspect `getSettings()` and customize from `default` |
+| Copying minimal JFC to production | Lacks JVM event settings from `default` | Copy `default`/`profile` and adjust selectively |
+| `Configuration.create(Path)` throws `IOException` | Wrong path, working directory, missing permissions | Use absolute path/correct runtime, check actual file |
+| `Configuration.create(...)` throws `ParseException` | Invalid XML, bad setting/control syntax | Check JFC root/attributes and parse with target JDK |
+| `jfr configure` not found on JDK 11 | Command added in newer JDKs, not required on Java 11 | Use JMC/copy `.jfc`/API; check `jfr help configure` on newer JDKs |
+| Modifying `getSettings()` map leaves recording unchanged | Map is a copy/data snapshot | Call `Recording.setSettings(...)` or `enable(...)` |
+| `setSettings` with one entry loses other events | `setSettings` **replaces**, does not merge | Copy `default`'s map first, then override |
+| No `jdk.ExecutionSample` in `.jfr` | Event disabled, workload too short, or no samples hit | Check `profile`/custom config, duration, and metadata |
+| Custom event missing | `@Name` mismatch in JFC, disabled, or committed outside recording | Match full name, enable event, check start/stop and file |
+| Cannot write file | Target JVM path differs from shell, permissions, or disk full | Use absolute path, inspect container/PID/ACL |
+| `jcmd` cannot attach | Wrong PID, different user/container namespace, or attach disabled | Run with matching permissions/JDK and allowed diagnostics |
+| JVM exits before `duration` ends | Insufficient capture window | Use `dumponexit=true` or run a longer workload |
+| Hardcoding exact `default` event counts across JDKs | Templates evolve across JDKs/vendors | Compare against current runtime, never hardcode counts |
+| Large `.jfr` causes OOM during parsing | `RecordingFile.readAllEvents` loads all into a `List` | Iterate with `RecordingFile.readEvent` or use CLI/JMC |
+| Debug output leaks sensitive data | Printing all events/stacks/metadata to logs | Filter, mask, and secure storage |
+| Wrong separator syntax in `jcmd` | Confusing with comma-separated startup option | `jcmd PID JFR.start key=value key=value` uses spaces |
+| Keeping edited JDK `default.jfc` | JDK updates overwrite it or affect multiple processes | Copy into app config and version-control **without secrets** |
 
-**Quan trọng về lỗi:** nếu một recording không có CPU hotspot sample, đừng kết luận CPU không có tải. Sampling phụ thuộc period, thời lượng, thread state và event settings; phân biệt **không quan sát được** với **không tồn tại**.
+**Important note on troubleshooting:** if a recording shows no CPU hotspot samples, do not conclude the CPU had no load. Sampling depends on period, duration, thread states, and event settings; distinguish **not observed** from **did not happen**.
 
-## 17. Chọn cấu hình thực tế theo mục tiêu
+## 17. Choosing Practical Configurations by Goal
 
-| Tình huống | Cấu hình khởi đầu | Cần chú ý |
+| Situation | Starting Configuration | What to Watch Out For |
 | --- | --- | --- |
-| Theo dõi service ổn định 24/7 | `default` | Đặt retention, dump định kỳ, đánh giá overhead |
-| CPU đột ngột tăng | `profile` 30–120 giây | Quan sát sampling, stack traces; không bật vô hạn |
-| Theo dõi custom business events | `default` + `Recording.enable(CustomEvent.class)` hoặc custom JFC | Không ghi PII/secret; giới hạn tần suất event |
-| Một loại I/O event bị thiếu | Copy `default.jfc` rồi bật event/điều chỉnh threshold | Xác minh tên setting trên JDK đang dùng |
-| Muốn ghi trace chi tiết ở load test | `profile` hoặc custom JFC | Đo thêm overhead để diễn giải kết quả load test |
-| Service chạy trong container | `default` với path/retention tường minh | Kiểm tra PID namespaces, disk volume và quyền attach |
-| JDK nâng từ 11 lên 21/25 | Đánh giá lại template `.jfc` | Event types/defaults có thể khác, không giữ giả định cũ |
-| Chỉ cần đo một custom event ngắn | Minimal JFC trong test | Không coi cấu hình minimal là production monitoring |
+| 24/7 steady service monitoring | `default` | Set retention, periodic dumps, assess overhead |
+| Sudden CPU spike | `profile` for 30–120 seconds | Watch sampling and stack traces; never leave unbounded |
+| Tracking custom business events | `default` + `Recording.enable(CustomEvent.class)` or custom JFC | No PII/secrets; bound event frequency |
+| Missing an I/O event type | Copy `default.jfc`, enable event / adjust threshold | Verify setting name on deployed JDK |
+| Detailed trace during load test | `profile` or custom JFC | Measure added overhead when interpreting load-test metrics |
+| Containerized service | `default` with explicit paths/retention | Verify PID namespaces, disk volumes, and attach rules |
+| Upgrading JDK 11 to 21/25 | Re-evaluate `.jfc` templates | Event types/defaults may change; drop stale assumptions |
+| Testing a single custom event briefly | Minimal JFC in tests | Do not treat minimal config as production monitoring |
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-**Câu 1.** `default` và `profile` khác nhau chủ yếu ở đâu?  
-**Đáp án:** Cả hai là **event configurations**, nhưng `default` cân bằng dữ liệu và overhead cho ghi dài hạn; `profile` tăng lượng thông tin cho profiling ngắn hạn.
+**Question 1.** What is the main difference between `default` and `profile`?  
+**Answer:** Both are **event configurations**, but `default` balances data and overhead for long-term capture, while `profile` increases detail for short-term profiling.
 
-**Câu 2.** `custom.jfc` có phải file kết quả ghi CPU/GC không?  
-**Đáp án:** Không. Nó là XML configuration. Kết quả được ghi trong file **.jfr**.
+**Question 2.** Is `custom.jfc` a file storing recorded CPU/GC results?  
+**Answer:** No. It is an XML configuration. Results are stored in **`.jfr`** files.
 
-**Câu 3.** `jcmd PID JFR.start settings=default` và `-XX:StartFlightRecording=settings=default` có dùng cùng dấu phân cách không?  
-**Đáp án:** Không. `jcmd` dùng các `key=value` cách nhau bằng **dấu cách**, còn một JVM `-XX:StartFlightRecording` option dùng **dấu phẩy**.
+**Question 3.** Do `jcmd PID JFR.start settings=default` and `-XX:StartFlightRecording=settings=default` use the same separator?  
+**Answer:** No. `jcmd` separates `key=value` pairs with **spaces**, whereas a single JVM `-XX:StartFlightRecording` option uses **commas**.
 
-**Câu 4.** Nếu `default.jfc` không bật event `jdk.SocketRead`, có chứng minh hệ thống không có socket reads không?  
-**Đáp án:** Không. Chỉ chứng minh recording không thu thập loại event theo cách cần thiết; có thể thiếu cả do threshold/sampling.
+**Question 4.** If `default.jfc` does not enable `jdk.SocketRead`, does that prove the system performs no socket reads?  
+**Answer:** No. It only shows the recording did not collect that event as needed; omissions can also come from thresholds or sampling.
 
-**Câu 5.** Làm sao thêm `lesson.Work` mà vẫn giữ các settings default?  
-**Đáp án:** Tạo `new Recording(Configuration.getConfiguration("default"))` rồi `recording.enable(Work.class)`, hoặc sao chép đầy đủ map default rồi thêm key, không thay bằng map chỉ có một entry.
+**Question 5.** How do you add `lesson.Work` while keeping `default` settings?  
+**Answer:** Create `new Recording(Configuration.getConfiguration("default"))` and call `recording.enable(Work.class)`, or copy the full `default` map and add keys—do not replace it with a single-entry map.
 
-**Câu 6.** Trên Java 11, có thể đọc tệp `.jfc` qua API nào?  
-**Đáp án:** `Configuration.create(Path)` hoặc `Configuration.create(Reader)`.
+**Question 6.** On Java 11, which API reads `.jfc` files?  
+**Answer:** `Configuration.create(Path)` or `Configuration.create(Reader)`.
 
-**Câu 7.** `Configuration.getSettings().put(...)` có tự đổi file default.jfc không?  
-**Đáp án:** Không. `getSettings()` là dữ liệu trả về, không chỉnh template gốc. Muốn đổi recording cần dùng API cấu hình đúng.
+**Question 7.** Does `Configuration.getSettings().put(...)` alter `default.jfc`?  
+**Answer:** No. `getSettings()` returns a data map without editing the underlying template. Use the configuration API properly to configure a recording.
 
-**Câu 8.** `jfr summary` có dùng để đọc .jfc không?  
-**Đáp án:** Không. Nó dùng để xem **recording file .jfr**.
+**Question 8.** Is `jfr summary` used to read `.jfc` files?  
+**Answer:** No. It inspects **`.jfr` recording files**.
 
-**Câu 9.** Tại sao không nên bật mọi event với threshold thấp cho production?  
-**Đáp án:** Event volume, stack traces và overhead/dung lượng có thể tăng mạnh; chỉ bật theo mục tiêu và đo hiệu năng thực tế.
+**Question 9.** Why shouldn't you enable every event with a low threshold in production?  
+**Answer:** Event volume, stack traces, and overhead/disk usage can spike sharply; enable by goal and measure actual performance.
 
-**Câu 10.** Bài test Java có đúng 3 `lesson.Work` events thì chứng minh mọi JDK đều có cùng số CPU sample không?  
-**Đáp án:** Không. Chỉ số custom event được chương trình commit là 3; số event JVM/sampling của JFR thay đổi theo runtime và workload.
+**Question 10.** If the Java test records 3 `lesson.Work` events, does that prove every JDK yields the same CPU sample count?  
+**Answer:** No. Only the custom events committed by the program total 3; JFR JVM/sampling events vary by runtime and workload.
 
-**Câu 11.** Nếu dùng JDK 11 không có `jfr configure`, làm sao custom JFC?  
-**Đáp án:** Copy file `default.jfc`, chỉnh hợp lệ, sử dụng JDK Mission Control hoặc `Configuration.create(Path)`/`Recording` API; không phụ thuộc lệnh chỉ có trên JDK mới.
+**Question 11.** On JDK 11 without `jfr configure`, how do you customize a JFC?  
+**Answer:** Copy `default.jfc` and edit valid XML, use JDK Mission Control, or use `Configuration.create(Path)`/`Recording` APIs; do not depend on commands exclusive to newer JDKs.
 
-**Câu 12.** Nếu recording được bật mặc định và không giới hạn size/age, nguy cơ gì?  
-**Đáp án:** Có thể tạo dữ liệu quá lớn, chiếm repository/disk. Thiết lập retention và giám sát phù hợp.
+**Question 12.** What is the risk if a recording is left enabled with unbounded size/age?  
+**Answer:** It can accumulate huge amounts of data, exhausting repository/disk space. Configure retention and monitor appropriately.
 
-## 19. Ghi nhớ và nguồn tham khảo
+## 19. Takeaways and Reference Sources
 
-- **`default.jfc`**: cấu hình JFR dựng sẵn, overhead thấp hơn về ý định, phù hợp baseline/continuous.
-- **`profile.jfc`**: cấu hình nhiều thông tin hơn, hữu ích cho profiling có thời lượng giới hạn.
-- **`.jfc` là XML config**, **`.jfr` là binary recording**; chọn config bằng `settings=default`, `settings=profile` hoặc `settings=/path/custom.jfc`.
-- **`jcmd JFR.start`**, **`-XX:StartFlightRecording`** và **`jdk.jfr.Recording`** đều còn được hỗ trợ; cú pháp và vòng đời khác nhau.
-- **`Configuration.getConfiguration(...)`**, **`Configuration.create(Path/Reader)`** và **`Recording( Configuration )`** dùng được từ Java 11.
-- **Đừng chỉnh template trong JDK**; tạo bản sao cấu hình cho ứng dụng, validate và kiểm thử .jfr thật.
-- **Chỉ thêm event cần**, kiểm soát threshold/sampling/stack trace, giới hạn maxage/maxsize/duration, bảo vệ dữ liệu JFR.
-- **Không hardcode số event, overhead hoặc cú pháp lệnh JDK mới** cho tất cả phiên bản; đọc đúng runtime đang chạy.
-- Các ví dụ Java 11 đã chạy và cho output tương ứng: **7 dòng** trong `JfrSettingsDemo`, **3 dòng** trong `MinimalJfcDemo`, và startup JFR tạo file .jfr đọc được bằng `jfr summary`.
+- **`default.jfc`**: built-in JFR configuration intended for lower overhead, suitable for baseline/continuous use.
+- **`profile.jfc`**: richer configuration useful for time-bounded profiling.
+- **`.jfc` is XML config**, **`.jfr` is binary recording**; choose config via `settings=default`, `settings=profile`, or `settings=/path/custom.jfc`.
+- **`jcmd JFR.start`**, **`-XX:StartFlightRecording`**, and **`jdk.jfr.Recording`** remain supported; syntax and lifecycles differ.
+- **`Configuration.getConfiguration(...)`**, **`Configuration.create(Path/Reader)`**, and **`Recording(Configuration)`** work from Java 11 onward.
+- **Never edit templates inside the JDK**; maintain an application copy, validate it, and test with real `.jfr` output.
+- **Enable only needed events**, control thresholds/sampling/stack traces, cap `maxage`/`maxsize`/`duration`, and protect JFR data.
+- **Never hardcode event counts, overhead, or newer JDK CLI flags** across all versions; verify against the running runtime.
+- The Java 11 examples were executed and produced the expected outputs: **7 lines** in `JfrSettingsDemo`, **3 lines** in `MinimalJfcDemo`, and startup JFR producing a `.jfr` file readable by `jfr summary`.
 
-**Tài liệu chính thức còn áp dụng:**
+**Current official documentation:**
 
 1. [Oracle Java 11 — JFR Diagnostic Tools](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html).
 2. [Oracle Java 11 — Configuration API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Configuration.html).

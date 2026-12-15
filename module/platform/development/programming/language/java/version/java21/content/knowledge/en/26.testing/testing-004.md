@@ -1,25 +1,25 @@
-# Kiểm tra encounter order và write-through của reversed view
+# Verifying Encounter Order and Write-Through of Reversed Views
 
-Java 21 bổ sung Sequenced Collections với phương thức `reversed()` để cung cấp một view có encounter order đảo ngược. View này được backing bởi collection gốc: thay đổi được hỗ trợ qua view sẽ được phản ánh vào collection gốc và ngược lại.
+Java 21 introduces Sequenced Collections with the `reversed()` method to provide a view with a reversed encounter order. This view is backed by the original collection: supported mutations performed through the view are reflected in the original collection and vice versa.
 
-Khi kiểm thử, cần xác minh riêng hai hợp đồng: **encounter order** (thứ tự duyệt) và **write-through** (thay đổi đi qua lại giữa view và collection gốc). Không thể chỉ dùng `equals()` của `Set` hoặc `Map` để kiểm tra thứ tự, vì equality của hai loại collection này không phụ thuộc encounter order.
+When testing, you must verify two contracts separately: **encounter order** (iteration order) and **write-through** (bidirectional propagation of mutations between the view and the original collection). You cannot rely solely on `equals()` of `Set` or `Map` to check order, because equality for those two collection types does not depend on encounter order.
 
-## 1. Những thuộc tính cần kiểm thử
+## 1. Properties to Test
 
-Một bộ contract test cho `reversed()` nên bao gồm:
+A contract test suite for `reversed()` should cover:
 
-1. View duyệt các phần tử theo thứ tự ngược với collection gốc.
-2. Thay đổi qua view được phản ánh vào collection gốc.
-3. Thay đổi collection gốc được phản ánh vào view.
-4. Gọi `reversed()` trên reverse view trả lại collection gốc theo hợp đồng API.
-5. Với collection không thể sửa đổi, thao tác ghi qua view vẫn bị từ chối.
-6. Assertion kiểm tra thứ tự phải dựa trên iteration hoặc snapshot có thứ tự.
+1. The view iterates over elements in the reverse order of the original collection.
+2. Mutations through the view are reflected in the original collection.
+3. Mutations to the original collection are reflected in the view.
+4. Calling `reversed()` on a reversed view returns the original collection per the API contract.
+5. For unmodifiable collections, write operations through the view are still rejected.
+6. Order assertions must be based on iteration or an ordered snapshot.
 
-Các ví dụ dùng JUnit Jupiter và API Java 21 đã final. Có thể đặt test trong source set kiểm thử của dự án; không cần bật Preview.
+The examples use JUnit Jupiter and finalized Java 21 APIs. Tests can be placed in the project's test source set without enabling Preview features.
 
-## 2. Kiểm tra encounter order của List
+## 2. Verifying Encounter Order of a List
 
-Với `List`, equality đã xét thứ tự, nhưng dùng `assertIterableEquals` giúp thể hiện trực tiếp rằng test đang xác minh encounter order của view.
+For `List`, equality already accounts for order, but using `assertIterableEquals` directly expresses that the test is verifying the view's encounter order.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
@@ -40,7 +40,7 @@ class ReversedListViewTest {
                 List.of("Chi", "Binh", "An"),
                 reversed);
 
-        // Collection gốc vẫn giữ thứ tự ban đầu.
+        // The original collection keeps its initial order.
         assertIterableEquals(
                 List.of("An", "Binh", "Chi"),
                 original);
@@ -48,13 +48,13 @@ class ReversedListViewTest {
 }
 ```
 
-Test này kiểm tra cả hai hướng quan sát: view có thứ tự đảo ngược, còn collection gốc không bị đảo tại chỗ chỉ vì gọi `reversed()`.
+This test verifies both observation directions: the view has reversed order, while the original collection is not reversed in place simply by calling `reversed()`.
 
-`reversed()` không phải thao tác `Collections.reverse(list)`. Nó trả về view; collection gốc vẫn giữ encounter order vốn có.
+`reversed()` is not `Collections.reverse(list)`. It returns a view; the original collection retains its inherent encounter order.
 
-## 3. Kiểm tra write-through từ view về collection gốc
+## 3. Verifying Write-Through from the View to the Original Collection
 
-Với `ArrayList`, view đảo ngược hỗ trợ cập nhật. Thao tác theo chỉ số trong view được ánh xạ sang vị trí tương ứng trong list gốc.
+With `ArrayList`, the reversed view supports updates. Index-based operations on the view map to the corresponding positions in the original list.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
@@ -70,26 +70,26 @@ class ReversedListWriteThroughTest {
                 new ArrayList<>(List.of("A", "B", "C"));
         List<String> reversed = original.reversed();
 
-        // Index 0 của view là phần tử cuối của list gốc.
+        // Index 0 of the view is the last element of the original list.
         reversed.set(0, "C2");
         assertIterableEquals(List.of("A", "B", "C2"), original);
 
-        // Thêm ở đầu view tương ứng thêm ở cuối list gốc.
+        // Adding at the front of the view corresponds to adding at the end of the original list.
         reversed.add(0, "D");
         assertIterableEquals(List.of("A", "B", "C2", "D"), original);
 
-        // Xóa index 1 của view sẽ xóa phần tử C2 trong list gốc.
+        // Removing index 1 of the view removes element C2 from the original list.
         reversed.remove(1);
         assertIterableEquals(List.of("A", "B", "D"), original);
     }
 }
 ```
 
-Test trên xác nhận `set`, `add` và `remove` qua view đều tác động đến cùng dữ liệu. Cần chọn đúng vị trí kỳ vọng vì index của view được tính theo chiều đảo ngược.
+The test above confirms `set`, `add`, and `remove` through the view all affect the same underlying data. Choose expected positions carefully because indices in the view are counted in reverse.
 
-## 4. Kiểm tra thay đổi từ collection gốc được phản ánh vào view
+## 4. Verifying Mutations on the Original Collection Are Reflected in the View
 
-Write-through là quan hệ hai chiều. Sau khi tạo view, nếu collection gốc thay đổi bằng thao tác được hỗ trợ, lần duyệt tiếp theo qua view phải phản ánh dữ liệu mới.
+Write-through is a two-way relationship. After creating the view, if the original collection changes via a supported operation, subsequent iteration over the view must reflect the updated data.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
@@ -118,11 +118,11 @@ class ReversedListBackingTest {
 }
 ```
 
-Không sửa cấu trúc collection trong lúc đang duyệt view, trừ khi iterator đang dùng hỗ trợ rõ thao tác đó. Việc sửa collection từ một reference khác trong khi iteration diễn ra có thể làm kết quả iteration không xác định hoặc kích hoạt cơ chế fail-fast của implementation.
+Do not structurally modify the collection while iterating over the view, unless the iterator being used explicitly supports that operation. Modifying the collection through another reference during iteration can produce undefined iteration results or trigger the implementation's fail-fast mechanism.
 
-## 5. Kiểm tra reversed hai lần
+## 5. Verifying Double Reversal
 
-Hợp đồng của `SequencedCollection.reversed()` quy định reverse view có `reversed()` trả lại collection ban đầu. Có thể kiểm tra cả danh tính object và encounter order:
+The `SequencedCollection.reversed()` contract specifies that calling `reversed()` on a reverse view returns the original collection. You can verify both object identity and encounter order:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
@@ -147,13 +147,13 @@ class DoubleReverseTest {
 }
 ```
 
-`assertSame` kiểm tra reference được trả lại đúng collection gốc theo hợp đồng view. `assertIterableEquals` kiểm tra encounter order mà caller quan sát được. Hai assertion này kiểm tra hai thuộc tính khác nhau.
+`assertSame` checks that the returned reference is the exact original collection according to the view contract. `assertIterableEquals` checks the encounter order observed by callers. These two assertions verify two different properties.
 
-## 6. Kiểm tra SequencedSet mà không nhầm với Set.equals
+## 6. Testing SequencedSet Without Confusing It with Set.equals
 
-`SequencedSet` giữ tính duy nhất của `Set` và encounter order của `SequencedCollection`. Tuy nhiên, `Set.equals()` vẫn chỉ so sánh tập phần tử, không so sánh thứ tự. Vì vậy, dùng `assertEquals(setA, setB)` không đủ để chứng minh reverse view có đúng thứ tự.
+`SequencedSet` preserves `Set` uniqueness and `SequencedCollection` encounter order. However, `Set.equals()` still compares only element membership, not order. Therefore, `assertEquals(setA, setB)` is not sufficient to prove a reverse view has the right order.
 
-Với `LinkedHashSet`, có thể kiểm tra thứ tự bằng cách duyệt view hoặc chuyển thành `List` snapshot:
+With `LinkedHashSet`, you can verify order by iterating over the view or converting it to a `List` snapshot:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -179,25 +179,25 @@ class ReversedSetViewTest {
                 List.of("C", "B", "A"),
                 new ArrayList<>(reversed));
 
-        // addFirst trên view tương ứng addLast trên set gốc.
+        // addFirst on the view corresponds to addLast on the original set.
         reversed.addFirst("D");
         assertIterableEquals(
                 List.of("A", "B", "C", "D"),
                 new ArrayList<>(original));
 
-        // Set equality không xét encounter order.
+        // Set equality ignores encounter order.
         assertEquals(original, reversed);
     }
 }
 ```
 
-Assertion cuối cùng có chủ ý: hai set bằng nhau theo hợp đồng `Set`, dù thứ tự duyệt của chúng ngược nhau. Assertion kiểm tra order phải dùng `new ArrayList<>(...)` hoặc một phép duyệt có thứ tự.
+The final assertion is intentional: the two sets are equal under the `Set` contract, even though their iteration orders are reversed. Assertions checking order must use `new ArrayList<>(...)` or an ordered iteration.
 
-`addFirst` và `addLast` là optional operations. Ví dụ trên gắn với `LinkedHashSet`, implementation hỗ trợ reposition ở hai đầu. Không áp dụng kỳ vọng này cho mọi `SequencedSet`; chẳng hạn thứ tự của `TreeSet` do comparator quyết định và các thao tác thêm tùy ý vào đầu/cuối không được hỗ trợ.
+`addFirst` and `addLast` are optional operations. The example above relies on `LinkedHashSet`, an implementation that supports repositioning at both ends. Do not apply this expectation to every `SequencedSet`; for example, `TreeSet` order is determined by its comparator, and arbitrary insertions at the front/back are unsupported.
 
-## 7. Kiểm tra SequencedMap theo thứ tự entry
+## 7. Testing SequencedMap by Entry Order
 
-`SequencedMap.reversed()` trả về view đảo ngược thứ tự entry. `Map.equals()` không xét thứ tự entry, do đó cần kiểm tra `sequencedEntrySet()` theo iteration order.
+`SequencedMap.reversed()` returns a view with reversed entry order. `Map.equals()` ignores entry order, so you need to inspect `sequencedEntrySet()` in iteration order.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -227,7 +227,7 @@ class ReversedMapViewTest {
                         Map.entry("A", 1)),
                 new ArrayList<>(reversed.sequencedEntrySet()));
 
-        // putFirst trên view tương ứng putLast trên map gốc.
+        // putFirst on the view corresponds to putLast on the original map.
         reversed.putFirst("D", 4);
         assertIterableEquals(
                 List.of(
@@ -237,21 +237,21 @@ class ReversedMapViewTest {
                         Map.entry("D", 4)),
                 new ArrayList<>(original.sequencedEntrySet()));
 
-        // Cập nhật value qua view cũng cập nhật map gốc.
+        // Updating a value through the view also updates the original map.
         reversed.put("B", 20);
         assertEquals(20, original.get("B"));
 
-        // Map equality không xét thứ tự entry.
+        // Map equality ignores entry order.
         assertEquals(original, reversed);
     }
 }
 ```
 
-Trong test map, `new ArrayList<>(reversed.sequencedEntrySet())` tạo snapshot có encounter order tại thời điểm assertion. `Map.entry(...)` phù hợp với dữ liệu ví dụ không chứa null; nếu test cho phép key/value null, hãy dùng entry implementation phù hợp thay vì `Map.entry`.
+In the map test, `new ArrayList<>(reversed.sequencedEntrySet())` creates a snapshot capturing the encounter order at the moment of assertion. `Map.entry(...)` suits example data without nulls; if a test allows null keys/values, use an appropriate entry implementation instead of `Map.entry`.
 
-## 8. Kiểm tra view của collection không thể sửa đổi
+## 8. Testing Views of Unmodifiable Collections
 
-`reversed()` không làm một collection bất biến trở thành mutable. Nếu collection gốc không hỗ trợ thao tác ghi, reverse view cũng không hỗ trợ thao tác ghi tương ứng.
+`reversed()` does not make an immutable collection mutable. If the original collection does not support write operations, the reversed view does not support the corresponding write operations either.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
@@ -274,21 +274,21 @@ class ImmutableReversedViewTest {
 }
 ```
 
-Test này tách biệt hai hợp đồng: đọc view vẫn hoạt động, còn ghi bị từ chối. Không chỉ kiểm tra `add`; tùy loại collection, có thể kiểm tra thêm `set`, `remove`, `clear` hoặc các thao tác đầu/cuối mà implementation công bố là không hỗ trợ.
+This test separates two contracts: reading the view still works, while writing is rejected. Do not test only `add`; depending on the collection type, you can also check `set`, `remove`, `clear`, or front/back operations that the implementation documents as unsupported.
 
-## 9. Không dùng equals để kiểm tra thứ tự của Set và Map
+## 9. Avoiding equals to Check Order of Sets and Maps
 
-Các phép so sánh dưới đây không xác nhận encounter order:
+The following comparisons do not verify encounter order:
 
 ```java
-// Set.equals() không xét thứ tự phần tử.
+// Set.equals() ignores element order.
 assertEquals(set, set.reversed());
 
-// Map.equals() không xét thứ tự entry.
+// Map.equals() ignores entry order.
 assertEquals(map, map.reversed());
 ```
 
-Để xác nhận thứ tự, chuyển view thành list hoặc thu thập phần tử theo iteration order:
+To verify order, convert the view to a list or collect elements in iteration order:
 
 ```java
 List<String> actualSetOrder = new ArrayList<>(sequencedSet.reversed());
@@ -296,11 +296,11 @@ List<Map.Entry<String, Integer>> actualMapOrder =
         new ArrayList<>(sequencedMap.reversed().sequencedEntrySet());
 ```
 
-List equality xét cả phần tử lẫn vị trí, vì vậy có thể dùng `assertEquals(expected, actual)` hoặc `assertIterableEquals(expected, actual)`. Nếu collection cho phép `null`, ưu tiên `new ArrayList<>(view)`; `List.copyOf(view)` từ chối phần tử null.
+List equality considers both elements and positions, so you can use `assertEquals(expected, actual)` or `assertIterableEquals(expected, actual)`. If the collection permits `null`, prefer `new ArrayList<>(view)`; `List.copyOf(view)` rejects null elements.
 
-## 10. Một helper nhỏ để tái sử dụng assertion
+## 10. A Small Helper for Reusing Assertions
 
-Khi có nhiều loại sequenced collection, có thể tạo helper nhận `Iterable` để xác nhận encounter order:
+When dealing with multiple sequenced collection types, you can write a helper accepting `Iterable` to verify encounter order:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
@@ -313,43 +313,43 @@ static <T> void assertEncounterOrder(
 }
 ```
 
-Với map, truyền `sequencedEntrySet()` vào helper để so sánh thứ tự entry. Với set hoặc collection, truyền trực tiếp view. Helper không cần biết implementation cụ thể; trách nhiệm chọn implementation có encounter order được cam kết thuộc về test fixture.
+For maps, pass `sequencedEntrySet()` to the helper to compare entry order. For sets or collections, pass the view directly. The helper does not need to know the concrete implementation; the test fixture is responsible for choosing an implementation with a guaranteed encounter order.
 
-Không viết helper dựa vào `toString()` của collection. Chuỗi hiển thị không phải hợp đồng kiểm thử tốt bằng việc duyệt phần tử theo API.
+Do not write helpers based on a collection's `toString()`. String representation is not as reliable a testing contract as iterating over elements via the API.
 
-## 11. Những giới hạn khi kiểm thử backed view
+## 11. Limitations When Testing Backed Views
 
-- **Implementation phải hỗ trợ thao tác:** write-through chỉ áp dụng với các thao tác mà collection nền cho phép. Collection bất biến hoặc operation không hỗ trợ có thể ném `UnsupportedOperationException`.
-- **Kiểm tra đúng encounter order:** `HashSet` và các collection không cam kết thứ tự không phù hợp để assert một chuỗi thứ tự cố định.
-- **Không sửa đồng thời trong lúc duyệt:** tránh thay đổi collection qua reference khác trong khi iterator của view đang chạy.
-- **Không nhầm view với snapshot:** view phản ánh thay đổi; snapshot như `new ArrayList<>(view)` giữ thứ tự tại thời điểm tạo và không theo dõi cập nhật về sau.
-- **Equality của Set/Map không theo thứ tự:** dùng list snapshot hoặc iteration assertion để kiểm tra vị trí.
-- **Kiểm thử theo hợp đồng API:** nếu cần reposition ở hai đầu, chọn implementation như `LinkedHashSet` hoặc `LinkedHashMap` có hỗ trợ và viết test gắn với implementation đó.
+- **The implementation must support the operation:** write-through applies only to operations permitted by the underlying collection. Immutable collections or unsupported operations may throw `UnsupportedOperationException`.
+- **Verify a valid encounter order:** `HashSet` and collections without a guaranteed order are unsuitable for asserting a fixed sequence.
+- **Avoid concurrent modification during iteration:** avoid mutating the collection through another reference while a view's iterator is active.
+- **Do not confuse a view with a snapshot:** a view reflects changes; a snapshot like `new ArrayList<>(view)` captures order at creation time and does not track subsequent updates.
+- **Set/Map equality is order-independent:** use list snapshots or iteration assertions to verify positions.
+- **Test according to the API contract:** if repositioning at both ends is required, choose supporting implementations such as `LinkedHashSet` or `LinkedHashMap` and tie tests to those implementations.
 
-## 12. Chạy test với Java 21
+## 12. Running Tests with Java 21
 
-`SequencedCollection`, `SequencedSet`, `SequencedMap` và các phương thức `reversed()` là API final trong Java 21. Test có thể biên dịch bằng release 21 mà không bật Preview.
+`SequencedCollection`, `SequencedSet`, `SequencedMap`, and `reversed()` methods are finalized APIs in Java 21. Tests can compile with release 21 without enabling Preview.
 
-Ví dụ chạy test JUnit Jupiter bằng Maven:
+Example running JUnit Jupiter tests with Maven:
 
 ```bash
 mvn -Dtest=ReversedListViewTest,ReversedListWriteThroughTest,ReversedSetViewTest,ReversedMapViewTest test
 ```
 
-Đảm bảo dự án đã cấu hình JUnit Jupiter trong test dependencies và Maven Surefire tương thích với JUnit 5. Nếu dùng Gradle, cấu hình `useJUnitPlatform()` cho test task. Các lệnh trên chỉ minh họa cách chạy test trong dự án đã có cấu hình tương ứng.
+Ensure the project has JUnit Jupiter configured in test dependencies and Maven Surefire is compatible with JUnit 5. If using Gradle, configure `useJUnitPlatform()` for the test task. The commands above simply illustrate running tests in a suitably configured project.
 
-## 13. Checklist cho reviewer
+## 13. Reviewer Checklist
 
-- [ ] Test xác nhận view có encounter order ngược với collection gốc.
-- [ ] Test xác nhận mutation qua view được phản ánh vào collection gốc.
-- [ ] Test xác nhận mutation từ collection gốc được phản ánh vào view.
-- [ ] Test xác nhận `reversed().reversed()` trả lại collection gốc.
-- [ ] Test không dùng `Set.equals()` hoặc `Map.equals()` để khẳng định thứ tự.
-- [ ] Test immutable collection xác nhận thao tác ghi bị từ chối.
-- [ ] Fixture dùng implementation có encounter order được cam kết.
-- [ ] Không sửa collection từ reference khác trong khi đang duyệt view.
+- [ ] Tests confirm the view has the reverse encounter order of the original collection.
+- [ ] Tests confirm mutations through the view are reflected in the original collection.
+- [ ] Tests confirm mutations on the original collection are reflected in the view.
+- [ ] Tests confirm `reversed().reversed()` returns the original collection.
+- [ ] Tests do not rely on `Set.equals()` or `Map.equals()` to assert order.
+- [ ] Immutable collection tests confirm write operations are rejected.
+- [ ] Fixtures use implementations with a guaranteed encounter order.
+- [ ] Collections are not modified through another reference while iterating over the view.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431)
 - [Java SE 21 API — SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html)

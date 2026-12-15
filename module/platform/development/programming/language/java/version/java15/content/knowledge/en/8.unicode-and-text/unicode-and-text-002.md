@@ -1,32 +1,32 @@
-# Character, UnicodeScript và dữ liệu Unicode theo JDK (Java 15+)
+# Character, UnicodeScript, and Unicode Data by JDK (Java 15+)
 
-## 1. Mục tiêu: Java nhận diện Unicode bằng dữ liệu của JDK
+## 1. Goal: Java Identifies Unicode Using JDK Data
 
-`java.lang.Character` là API chuẩn của Java để phân loại chữ cái, chữ số, dấu, tên và các thuộc tính của Unicode code point. Enum lồng `Character.UnicodeScript` cho biết một code point mang **Unicode Script property** nào, chẳng hạn `LATIN`, `CYRILLIC`, `HAN`, `COMMON` hoặc `INHERITED`.
+`java.lang.Character` is Java's standard API for classifying letters, digits, marks, names, and properties of a Unicode code point. The nested enum `Character.UnicodeScript` indicates which **Unicode Script property** a code point carries, such as `LATIN`, `CYRILLIC`, `HAN`, `COMMON`, or `INHERITED`.
 
-**Kết quả một số API phụ thuộc phiên bản JDK đang chạy.** Mỗi JDK tích hợp một phiên bản Unicode Character Database (UCD). Khi Unicode bổ sung code point hoặc sửa thuộc tính, các kết quả như `Character.isDefined`, `getType`, `isLetter` và `UnicodeScript.of` có thể thay đổi giữa các JDK. Vì vậy, “Java 15” là phiên bản Java, **không phải Unicode 15**: Java 15 dùng Unicode **13.0**.
+**The results of some APIs depend on the running JDK version.** Each JDK bundles a version of the Unicode Character Database (UCD). When Unicode adds code points or updates properties, results such as `Character.isDefined`, `getType`, `isLetter`, and `UnicodeScript.of` can change between JDKs. Thus, "Java 15" is the Java version, **not Unicode 15**: Java 15 uses Unicode **13.0**.
 
-Để áp dụng chính xác:
+To apply this accurately:
 
-1. Hiểu **`char` (đơn vị UTF-16) khác code point `int`**.
-2. Dùng `Character.UnicodeScript` để đọc thuộc tính **Script** của từng code point, không đoán ngôn ngữ từ một ký tự.
-3. Phân biệt `UnicodeScript`, `UnicodeBlock`, `Character.getType` và `Character.isDefined`.
-4. Tra phiên bản Unicode trong tài liệu `Character` của **đúng bản JDK** dùng để chạy ứng dụng.
-5. Khi xử lý văn bản Unicode thực tế, tính đến dấu kết hợp, normalization, nhiều code point tạo một ký tự hiển thị và dữ liệu Unicode được cập nhật.
+1. Understand that **`char` (a UTF-16 unit) differs from an `int` code point**.
+2. Use `Character.UnicodeScript` to read the **Script** property of each code point; do not guess a language from a single character.
+3. Distinguish between `UnicodeScript`, `UnicodeBlock`, `Character.getType`, and `Character.isDefined`.
+4. Check the Unicode version in the `Character` documentation of the **exact JDK** running your application.
+5. When processing real-world Unicode text, account for combining marks, normalization, multiple code points forming one visible character, and updated Unicode data.
 
-Các API dưới đây vẫn phù hợp với Java hiện đại; ví dụ dùng những cơ chế hỗ trợ từ Java 15 trở đi.
+The APIs below remain relevant in modern Java; examples use features supported from Java 15 onward.
 
-## 2. `char` là đơn vị UTF-16, code point thường được biểu diễn bằng `int`
+## 2. `char` Is a UTF-16 Unit; Code Points Are Typically Represented as `int`
 
-Một Unicode **code point** được ghi là `U+XXXX`, có giá trị số trong `U+0000`–`U+10FFFF`. `String` Java sử dụng các đơn vị mã UTF-16:
+A Unicode **code point** is written as `U+XXXX`, with a numeric value in `U+0000`–`U+10FFFF`. Java `String` uses UTF-16 code units:
 
-- Code point thuộc **Basic Multilingual Plane** (BMP, nhỏ hơn hoặc bằng `U+FFFF` và không phải surrogate) cần một đơn vị mã 16 bit.
-- Code point **bổ sung** (supplementary, lớn hơn `U+FFFF`) cần hai đơn vị mã: high surrogate và low surrogate.
-- Một **grapheme cluster** mà mắt người xem là “một ký tự” vẫn có thể chứa nhiều code point, như `e` + dấu sắc kết hợp hoặc một emoji gồm nhiều thành phần.
+- A code point in the **Basic Multilingual Plane** (BMP, less than or equal to `U+FFFF` and not a surrogate) takes one 16-bit code unit.
+- A **supplementary** code point (greater than `U+FFFF`) takes two code units: a high surrogate and a low surrogate.
+- A **grapheme cluster** that the human eye perceives as "one character" may still contain multiple code points, such as `e` + combining acute accent or a multi-part emoji.
 
-Do đó, `String.length()` trả về **số đơn vị UTF-16**, không phải số code point hay số ký tự nhìn thấy.
+Consequently, `String.length()` returns the **number of UTF-16 code units**, not the number of code points or visible characters.
 
-Ví dụ với chữ Deseret `U+10400`:
+Example with the Deseret letter `U+10400`:
 
 ```java
 String deseret = new String(Character.toChars(0x10400));
@@ -37,17 +37,17 @@ System.out.println(
 ); // 1
 System.out.println(
         Character.isLetter(deseret.charAt(0))
-); // false: chi la high surrogate
+); // false: only a high surrogate
 System.out.println(
         Character.isLetter(deseret.codePointAt(0))
 ); // true: code point U+10400
 ```
 
-Nếu xử lý Unicode tổng quát, **ưu tiên phương thức `Character` nhận `int`** như `isLetter(int)`, `isDigit(int)` và `getType(int)`. Bản chỉ nhận `char` không thể xử lý một code point bổ sung trong một lần gọi.
+For general Unicode processing, **prefer `Character` methods that accept `int`**, such as `isLetter(int)`, `isDigit(int)`, and `getType(int)`. Overloads taking only `char` cannot handle a supplementary code point in a single call.
 
-### 2.1. Duyệt đúng từng code point
+### 2.1. Iterating Properly Over Each Code Point
 
-`String.codePoints()` tạo `IntStream` gồm các code point:
+`String.codePoints()` creates an `IntStream` of code points:
 
 ```java
 String text = "A" + new String(Character.toChars(0x10400));
@@ -57,14 +57,14 @@ text.codePoints().forEach(cp ->
 );
 ```
 
-Đầu ra:
+Output:
 
 ```text
 U+0041
 U+10400
 ```
 
-Khi cần biết offset trong `String`:
+When you need the offset inside the `String`:
 
 ```java
 for (int offset = 0; offset < text.length();) {
@@ -74,13 +74,13 @@ for (int offset = 0; offset < text.length();) {
 }
 ```
 
-`offset` đo theo **UTF-16**; `Character.charCount(cp)` tăng 1 cho BMP và 2 cho code point bổ sung. Ngoài ra có thể dùng `String.offsetByCodePoints` để chuyển đổi vị trí.
+`offset` is measured in **UTF-16** units; `Character.charCount(cp)` increments by 1 for BMP and 2 for supplementary code points. You can also use `String.offsetByCodePoints` to convert positions.
 
-**Lưu ý dữ liệu lỗi:** Java `String` có thể chứa surrogate **đơn lẻ** khi dữ liệu UTF-16 không hợp lệ. `codePoints()` giữ đơn vị surrogate đơn lẻ dưới dạng giá trị `int`, không bảo đảm rằng mỗi phần tử là Unicode scalar value. Khi nguồn dữ liệu phải hợp lệ, cần kiểm tra encoding/surrogate và có chính sách xử lý lỗi.
+**Note on malformed data:** A Java `String` can contain an **unpaired** surrogate when UTF-16 data is invalid. `codePoints()` preserves unpaired surrogate units as `int` values and does not guarantee that every element is a Unicode scalar value. When a data source must be valid, check encoding/surrogates and define an error-handling policy.
 
-### 2.2. `isValidCodePoint` không có nghĩa “đã được định nghĩa”
+### 2.2. `isValidCodePoint` Does Not Mean "Defined"
 
-`Character.isValidCodePoint(cp)` chỉ kiểm tra phạm vi số mã mà API `Character` chấp nhận. Nó không bảo đảm code point đã được Unicode gán ký tự; nó cũng **không loại bỏ dải surrogate**:
+`Character.isValidCodePoint(cp)` only checks the numeric range accepted by the `Character` API. It does not guarantee that Unicode has assigned a character to that code point, nor does it **exclude the surrogate range**:
 
 ```java
 System.out.println(Character.isValidCodePoint(0x0378)); // true
@@ -89,28 +89,28 @@ System.out.println(Character.isValidCodePoint(0xD800)); // true
 System.out.println(Character.isValidCodePoint(0x110000)); // false
 ```
 
-`U+0378` nằm trong phạm vi mã nhưng chưa được gán một ký tự Unicode. `U+D800` là surrogate code point hợp phạm vi số nhưng **không phải Unicode scalar value độc lập**; phải loại `U+D800`–`U+DFFF` nếu yêu cầu scalar value.
+`U+0378` is within the valid numeric range but has not been assigned a Unicode character. `U+D800` is a surrogate code point within the numeric range but is **not a standalone Unicode scalar value**; exclude `U+D800`–`U+DFFF` if scalar values are required.
 
-## 3. Các API `Character` thường dùng
+## 3. Commonly Used `Character` APIs
 
-| API | Dùng để làm gì? | Điều phải hiểu đúng |
+| API | What is it used for? | What must be understood correctly |
 | --- | --- | --- |
-| `Character.isLetter(int)` | Kiểm tra thuộc loại chữ cái Unicode. | Có chữ cái không có hoa/thường; dấu kết hợp thường không là letter. |
-| `Character.isAlphabetic(int)` | Kiểm tra thuộc tính Alphabetic. | Không hoàn toàn giống `isLetter`; có thêm thuộc tính Unicode liên quan. |
-| `Character.isDigit(int)` | Kiểm tra chữ số thập phân Unicode. | Không chỉ là chữ số ASCII `0`–`9`. |
-| `Character.getType(int)` | Đọc Unicode General Category. | Ví dụ `UPPERCASE_LETTER`, `NON_SPACING_MARK`, `OTHER_SYMBOL` hoặc `UNASSIGNED`. |
-| `Character.isDefined(int)` | Kiểm tra có gán/định nghĩa trong dữ liệu Unicode của JDK. | Không chứng minh font có thể vẽ ký tự. |
-| `Character.getName(int)` | Lấy tên Unicode của code point. | Có thể `null` nếu không có tên được xác định. |
-| `Character.UnicodeScript.of(int)` | Lấy thuộc tính Script. | Có `COMMON`, `INHERITED`, `UNKNOWN`. |
-| `Character.UnicodeBlock.of(int)` | Lấy khối dải mã Unicode. | Khối khác script; một điểm trong block chưa chắc được gán ký tự. |
-| `Character.isJavaIdentifierStart/Part(int)` | Kiểm tra hợp lệ ở vị trí định danh Java. | Khác với quy tắc tên tài khoản hoặc security policy. |
-| `Character.isUnicodeIdentifierStart/Part(int)` | Kiểm tra theo profile Unicode Identifier của Java. | Không phải bộ lọc chống ký tự nhìn giống nhau. |
+| `Character.isLetter(int)` | Checks if a code point is a Unicode letter. | Some letters have no uppercase/lowercase; combining marks are usually not letters. |
+| `Character.isAlphabetic(int)` | Checks the Alphabetic property. | Not identical to `isLetter`; includes additional related Unicode properties. |
+| `Character.isDigit(int)` | Checks for a Unicode decimal digit. | Not limited to ASCII digits `0`–`9`. |
+| `Character.getType(int)` | Reads the Unicode General Category. | For example `UPPERCASE_LETTER`, `NON_SPACING_MARK`, `OTHER_SYMBOL`, or `UNASSIGNED`. |
+| `Character.isDefined(int)` | Checks if assigned/defined in the JDK's Unicode data. | Does not prove a font can render the character. |
+| `Character.getName(int)` | Gets the Unicode name of the code point. | May be `null` if no name is defined. |
+| `Character.UnicodeScript.of(int)` | Gets the Script property. | Includes `COMMON`, `INHERITED`, `UNKNOWN`. |
+| `Character.UnicodeBlock.of(int)` | Gets the Unicode code block. | A block differs from a script; a point inside a block is not guaranteed to be assigned. |
+| `Character.isJavaIdentifierStart/Part(int)` | Checks validity in a Java identifier position. | Different from account username rules or security policies. |
+| `Character.isUnicodeIdentifierStart/Part(int)` | Checks against Java's Unicode Identifier profile. | Not a filter against visually similar characters. |
 
-**Ví dụ:** chữ `A` có `isLetter == true` và script `LATIN`, chữ `Ж` có `isLetter == true` và script `CYRILLIC`, chữ số `5` có `isDigit == true` nhưng script `COMMON`. Script chỉ là **một thuộc tính trong nhiều thuộc tính**.
+**Example:** The letter `A` has `isLetter == true` and script `LATIN`; the letter `Ж` has `isLetter == true` and script `CYRILLIC`; the digit `5` has `isDigit == true` yet script `COMMON`. Script is just **one property among many**.
 
-## 4. `Character.UnicodeScript` và ba giá trị đặc biệt
+## 4. `Character.UnicodeScript` and Three Special Values
 
-Dùng `Character.UnicodeScript.of(int codePoint)` để nhận Script property của **một** code point:
+Use `Character.UnicodeScript.of(int codePoint)` to get the Script property of **one** code point:
 
 ```java
 System.out.println(
@@ -126,17 +126,17 @@ System.out.println(
 ); // HAN
 ```
 
-Không phải code point nào cũng gắn với một hệ chữ cụ thể:
+Not every code point belongs to a specific writing system:
 
-- **`COMMON`:** thường gặp ở chữ số, dấu câu, một số ký hiệu và emoji được dùng chung; ví dụ `'5'` hay `U+1F642`.
-- **`INHERITED`:** dấu kết hợp (combining mark) có thuộc tính script phụ thuộc ngữ cảnh; ví dụ `U+0301` (COMBINING ACUTE ACCENT).
-- **`UNKNOWN`:** chưa có Script cụ thể được gán; thường gặp với code point chưa được định nghĩa, ví dụ `U+0378`.
+- **`COMMON`:** common for digits, punctuation, various symbols, and shared emoji; for example `'5'` or `U+1F642`.
+- **`INHERITED`:** combining marks whose script property depends on context; for example `U+0301` (COMBINING ACUTE ACCENT).
+- **`UNKNOWN`:** no specific Script assigned; common for unassigned code points, such as `U+0378`.
 
-Với `"e\u0301"`, `e` có script `LATIN` trong khi dấu sắc kết hợp có script `INHERITED`. Điều này không có nghĩa từ tiếng Việt có dấu kết hợp thuộc “hai ngôn ngữ”.
+In `"e\u0301"`, `e` has script `LATIN` while the combining acute accent has script `INHERITED`. This does not mean a Vietnamese word with combining marks belongs to "two languages".
 
-### 4.1. `forName`, alias và `valueOf`
+### 4.1. `forName`, Aliases, and `valueOf`
 
-`UnicodeScript` là enum. Bạn có thể lấy hằng bằng tên Unicode/alias hoặc tên enum:
+`UnicodeScript` is an enum. You can obtain constants by Unicode name/alias or by enum constant name:
 
 ```java
 System.out.println(
@@ -152,31 +152,31 @@ System.out.println(
 ); // LATIN
 ```
 
-`forName("Latn")` chấp nhận alias tên Script theo Unicode; `valueOf("LATIN")` yêu cầu tên hằng enum **chính xác**. `valueOf("Latn")` không phải cách lấy alias và sẽ ném `IllegalArgumentException`.
+`forName("Latn")` accepts Unicode Script name aliases; `valueOf("LATIN")` requires the **exact** enum constant name. `valueOf("Latn")` does not resolve aliases and will throw `IllegalArgumentException`.
 
-`UnicodeScript.forName` cũng có thể ném `IllegalArgumentException` nếu tên không có trong Unicode data của runtime và `NullPointerException` khi nhận `null`. Khi đọc tên script do người dùng nhập, xử lý lỗi này và không giả định mọi script mới xuất hiện trong mọi JDK.
+`UnicodeScript.forName` can also throw `IllegalArgumentException` if the name is absent from the runtime's Unicode data, and `NullPointerException` when passed `null`. When reading user-supplied script names, handle these errors and do not assume every new script exists in every JDK.
 
-`UnicodeScript.of` ném `IllegalArgumentException` cho giá trị ngoài phạm vi Unicode, chẳng hạn `0x110000`. Có thể dùng `Character.isValidCodePoint` để kiểm tra dải số đầu vào trước.
+`UnicodeScript.of` throws `IllegalArgumentException` for values outside the Unicode range, such as `0x110000`. You can use `Character.isValidCodePoint` to validate the input range beforehand.
 
-### 4.2. `UnicodeScript` không giống `UnicodeBlock`
+### 4.2. `UnicodeScript` Is Not `UnicodeBlock`
 
-`UnicodeBlock` nói code point nằm **trong dải vị trí mã** nào; `UnicodeScript` nói về **thuộc tính hệ chữ**. Hai cách phân loại không thay thế nhau:
+`UnicodeBlock` tells you which **code point range** a code point sits in; `UnicodeScript` describes the **writing system property**. The two classifications are not interchangeable:
 
 ```java
-int cp = 0x0378; // chua gan ky tu Unicode
+int cp = 0x0378; // unassigned Unicode code point
 
 System.out.println(Character.UnicodeBlock.of(cp));  // GREEK
 System.out.println(Character.UnicodeScript.of(cp)); // UNKNOWN
 System.out.println(Character.isDefined(cp));        // false
 ```
 
-`U+0378` nằm trong block `GREEK` nhưng chưa được Unicode gán ký tự nên Script là `UNKNOWN`. Vì vậy, **nằm trong block không đồng nghĩa đã có ký tự hoặc có script tương ứng**.
+`U+0378` lies inside the `GREEK` block, but Unicode has not assigned a character to it, so its Script is `UNKNOWN`. Thus, **being in a block does not mean a character is defined or has the corresponding script**.
 
-Một code point `HAN` cũng không đủ để khẳng định đó là tiếng Trung hay tiếng Nhật: nhiều ngôn ngữ cùng sử dụng một số chữ viết. `Script` là thuộc tính code point; nếu cần nhận diện ngôn ngữ, phải dùng phương pháp có ngữ cảnh.
+Nor is a `HAN` code point enough to tell whether text is Chinese or Japanese: multiple languages share certain scripts. `Script` is a code point property; if you need language detection, use context-aware methods.
 
-## 5. Chương trình Java hoàn chỉnh và đầu ra kiểm chứng
+## 5. Complete Java Program and Verified Output
 
-Lưu nội dung dưới đây trong **`UnicodeScriptDemo.java`**:
+Save the following content in **`UnicodeScriptDemo.java`**:
 
 ```java
 import java.text.Normalizer;
@@ -234,14 +234,14 @@ public class UnicodeScriptDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+ (đoạn mã chỉ sử dụng API đã có trong Java 15):
+Compile and run with JDK 17+ (the code uses only APIs available since Java 15):
 
 ```bash
 javac -encoding UTF-8 UnicodeScriptDemo.java
 java UnicodeScriptDemo
 ```
 
-Đầu ra đã kiểm chứng bằng `javac` và `java` trên **JDK 24**:
+Output verified with `javac` and `java` on **JDK 24**:
 
 ```text
 units=2
@@ -265,41 +265,41 @@ equalBeforeNfc=false
 sameAfterNfc=true
 ```
 
-Ý nghĩa kết quả:
+Meaning of the results:
 
-1. **`units=2`, `codePoints=1`:** một ký tự Deseret bổ sung chiếm hai đơn vị UTF-16.
-2. **`charLetter=false`, `pointLetter=true`:** chỉ nhìn high surrogate bằng `charAt(0)` làm sai kết quả phân loại; `codePointAt(0)` cho code point đầy đủ.
-3. **`Digit ... COMMON`:** thuộc tính Script khác thuộc tính “có phải chữ số”.
-4. **`Combining ... INHERITED`:** dấu kết hợp cần ngữ cảnh và không được mặc định là script Latin.
-5. **`Unassigned ... UNKNOWN` và `block=GREEK`:** block chỉ là vùng mã, không bảo đảm ký tự đã gán.
-6. **`decomposedPoints=2` và `composedPoints=1`:** chuẩn hóa NFC có thể thay số code point trong một chuỗi được xem là tương đương về mặt Unicode.
-7. **`sameAfterNfc=true`:** sau khi chuẩn hóa hai chuỗi theo cùng một quy tắc, `equals` có thể xác nhận chúng giống nhau. `equals` không tự làm normalization.
+1. **`units=2`, `codePoints=1`:** One supplementary Deseret character takes two UTF-16 code units.
+2. **`charLetter=false`, `pointLetter=true`:** Inspecting only the high surrogate via `charAt(0)` misclassifies it; `codePointAt(0)` returns the full code point.
+3. **`Digit ... COMMON`:** The Script property is distinct from whether a character is a digit.
+4. **`Combining ... INHERITED`:** A combining mark depends on context and must not be assumed to have the Latin script.
+5. **`Unassigned ... UNKNOWN` and `block=GREEK`:** A block is just a code range and does not guarantee an assigned character.
+6. **`decomposedPoints=2` and `composedPoints=1`:** NFC normalization can change the number of code points in a string considered Unicode-equivalent.
+7. **`sameAfterNfc=true`:** After normalizing both strings under the same rule, `equals` can confirm they match. `equals` does not normalize automatically.
 
-## 6. Dữ liệu Unicode thay đổi thế nào giữa các JDK?
+## 6. How Does Unicode Data Change Between JDKs?
 
-Các phương thức `Character` dựa vào dữ liệu Unicode của **bản Java runtime**. Dưới đây là các mốc hỗ trợ trong tài liệu chính thức:
+`Character` methods rely on the Unicode data of the **Java runtime**. Below are milestones documented in official specifications:
 
-| Java/JDK | Phiên bản Unicode của `Character` | Ghi chú |
+| Java / JDK | `Character` Unicode version | Notes |
 | --- | --- | --- |
-| Java 15 | **13.0** | Nền tảng của module Java 15. |
-| Java 17 | **13.0** | Cùng mức Unicode Character data với Java 15. |
-| Java 21 | **15.0** | Nhận diện những code point mới hơn Unicode 13. |
-| Java 24 và 25 | **16.0** | Dùng UCD của Unicode 16. |
-| Java 26 và 27 | **17.0** | Dùng UCD của Unicode 17. |
+| Java 15 | **13.0** | Baseline of the Java 15 module. |
+| Java 17 | **13.0** | Same Unicode Character data level as Java 15. |
+| Java 21 | **15.0** | Recognizes code points newer than Unicode 13. |
+| Java 24 and 25 | **16.0** | Uses the Unicode 16 UCD. |
+| Java 26 and 27 | **17.0** | Uses the Unicode 17 UCD. |
 
-Đây là những mốc **đã được công bố** để giải thích tính tương thích, không phải quy tắc đoán bản Unicode cho các JDK tương lai. Tra mục *Unicode Conformance* trong JavaDoc `Character` của phiên bản đang triển khai để kiểm tra chính xác.
+These are **published** milestones to explain compatibility, not a rule for guessing the Unicode version of future JDKs. Check the *Unicode Conformance* section in the `Character` JavaDoc of your deployed version for exact details.
 
-Khi JDK cập nhật cơ sở dữ liệu Unicode, các kết quả có thể đổi theo dữ liệu mới:
+When a JDK updates its Unicode database, results can change accordingly:
 
-- `Character.isDefined(cp)` từ `false` thành `true` đối với một code point vừa được gán.
-- `Character.getType(cp)`, `isLetter(cp)`, `isAlphabetic(cp)` có thể trả thuộc tính mới.
-- `UnicodeScript.of(cp)` có thể trả một script cụ thể thay vì `UNKNOWN`.
-- Các hằng enum `UnicodeScript` và alias mà `forName` nhận biết có thể tăng khi Unicode có thêm script.
-- Những API khác dùng dữ liệu Unicode, như normalization hay regex Unicode property, cũng cần kiểm tra tài liệu của **từng API**.
+- `Character.isDefined(cp)` can change from `false` to `true` for a newly assigned code point.
+- `Character.getType(cp)`, `isLetter(cp)`, and `isAlphabetic(cp)` may return new properties.
+- `UnicodeScript.of(cp)` may return a specific script instead of `UNKNOWN`.
+- `UnicodeScript` enum constants and aliases recognized by `forName` may grow as Unicode adds scripts.
+- Other APIs using Unicode data, such as normalization or regex Unicode properties, should also be checked in **each API's** documentation.
 
-### 6.1. Ví dụ code point được Unicode bổ sung sau Java 15
+### 6.1. Example of a Code Point Added by Unicode After Java 15
 
-`U+1FAE0`, tên **MELTING FACE**, được bổ sung trong **Unicode 14.0**, tức sau Unicode 13.0 mà Java 15 hỗ trợ.
+`U+1FAE0`, named **MELTING FACE**, was added in **Unicode 14.0**, after Unicode 13.0 supported by Java 15.
 
 ```java
 int cp = 0x1FAE0;
@@ -309,27 +309,27 @@ System.out.println("defined=" + Character.isDefined(cp));
 System.out.println("script=" + Character.UnicodeScript.of(cp));
 ```
 
-Trên **JDK 15** (Unicode 13): `defined=false` và `script=UNKNOWN`. Trên **JDK 24** (Unicode 16): `defined=true` và `script=COMMON`. Sự khác biệt là **dữ liệu đã được cập nhật**, không phải lỗi của `Character`.
+On **JDK 15** (Unicode 13): `defined=false` and `script=UNKNOWN`. On **JDK 24** (Unicode 16): `defined=true` and `script=COMMON`. The difference comes from **updated data**, not a bug in `Character`.
 
-Không nhầm `isDefined(cp) == true` với “máy có font để hiển thị glyph”. `Character` chỉ làm việc với dữ liệu ký tự Unicode của runtime; việc vẽ chữ phụ thuộc môi trường font và rendering.
+Do not confuse `isDefined(cp) == true` with "the machine has a font to display the glyph". `Character` works strictly with the runtime's Unicode character data; drawing text depends on fonts and the rendering environment.
 
-### 6.2. Đảm bảo kết quả ổn định trong dự án
+### 6.2. Ensuring Consistent Results in Projects
 
-Nếu ứng dụng lưu các quyết định phân loại ký tự, lọc dữ liệu người dùng hoặc kiểm tra tên có ràng buộc chính xác:
+If your application stores character classification decisions, filters user input, or enforces strict name validation:
 
-1. **Chốt phiên bản JDK** cho các môi trường cần tương thích và lưu thông tin runtime trong logs khi cần truy vết.
-2. Kiểm thử code point bổ sung, dấu kết hợp, script mới, code point chưa gán, và văn bản hỗn hợp script **trên đúng JDK đích**.
-3. Không hard-code một danh sách script rồi cho rằng nó đầy đủ với mọi bản Unicode tương lai.
-4. Khi nghiệp vụ đòi **cùng phiên bản Unicode bất kể JDK**, quản lý riêng một bộ dữ liệu/thư viện Unicode cố định, kiểm thử tính nhất quán.
-5. Sau khi nâng cấp runtime, chạy lại các bài test dữ liệu Unicode quan trọng.
+1. **Pin the JDK version** across environments requiring compatibility and log runtime metadata when traceability is needed.
+2. Test supplementary code points, combining marks, new scripts, unassigned code points, and mixed-script text **on the exact target JDK**.
+3. Do not hard-code a list of scripts and assume it covers every future Unicode release.
+4. When business rules require the **exact same Unicode version regardless of JDK**, manage a pinned Unicode dataset/library separately and test for consistency.
+5. After upgrading the runtime, re-run critical Unicode data tests.
 
-`Runtime.version().feature()` cho biết phiên bản tính năng của Java runtime; không có API công khai chuẩn trong `Character` mang tên `getUnicodeVersion()` để trả trực tiếp phiên bản Unicode. Hãy tra JavaDoc của JDK đang chạy.
+`Runtime.version().feature()` reports the feature version of the Java runtime; there is no standard public API on `Character` named `getUnicodeVersion()` to directly return the Unicode version. Consult the JavaDoc of the running JDK.
 
-## 7. Ứng dụng: thống kê các script xuất hiện trong chuỗi
+## 7. Application: Summarizing Scripts Present in a String
 
-Có thể dùng `UnicodeScript.of` kết hợp `codePoints()` để liệt kê những script **cụ thể** trong chuỗi, rồi bỏ qua `COMMON`, `INHERITED` và `UNKNOWN` nếu bài toán chỉ cần danh sách script xác định.
+You can combine `UnicodeScript.of` with `codePoints()` to list the **specific** scripts in a string while skipping `COMMON`, `INHERITED`, and `UNKNOWN` when only concrete scripts are needed.
 
-Ví dụ độc lập **`ScriptSummary.java`**:
+Standalone example **`ScriptSummary.java`**:
 
 ```java
 import java.util.EnumSet;
@@ -359,7 +359,7 @@ public class ScriptSummary {
 }
 ```
 
-Đầu ra theo thứ tự enum:
+Output in enum declaration order:
 
 ```text
 [LATIN]
@@ -367,21 +367,21 @@ public class ScriptSummary {
 []
 ```
 
-**Giới hạn cần hiểu rõ:**
+**Limitations to understand clearly:**
 
-- Đây là thống kê **Script property theo code point**, không phải chương trình phát hiện ngôn ngữ.
-- `COMMON` / `INHERITED` có thể mang ý nghĩa phụ thuộc ngữ cảnh. Unicode còn có thuộc tính **Script_Extensions** cho các ký tự sử dụng trong nhiều hệ chữ; `UnicodeScript.of` không thay cho phân tích Script_Extensions.
-- Tập có nhiều script **không tự động là dữ liệu bất thường**: văn bản hỗn hợp script có thể hợp lệ.
-- Để phòng chống giả mạo định danh bằng ký tự nhìn giống nhau (*confusables*) cần chính sách bảo mật Unicode riêng, chẳng hạn dựa trên **UTS #39** và yêu cầu sản phẩm. Một phép kiểm tra `UnicodeScript.of` không đủ để kết luận tên an toàn hay không.
+- This summarizes **the Script property per code point**, not a language detector.
+- `COMMON` / `INHERITED` can carry context-dependent meaning. Unicode also defines the **Script_Extensions** property for characters used across multiple writing systems; `UnicodeScript.of` does not replace Script_Extensions analysis.
+- A set containing multiple scripts **is not automatically anomalous data**: mixed-script text can be completely valid.
+- Preventing identifier spoofing with look-alike characters (*confusables*) requires a dedicated Unicode security policy, such as one based on **UTS #39** and product requirements. A `UnicodeScript.of` check alone is not enough to determine whether a name is safe.
 
-## 8. Dấu tiếng Việt, normalization và nhiều code point
+## 8. Vietnamese Diacritics, Normalization, and Multiple Code Points
 
-Một chữ có dấu có thể được viết bằng **code point dựng sẵn** hoặc **ký tự nền + dấu kết hợp**:
+An accented letter can be written as a **precomposed code point** or as a **base character + combining marks**:
 
 ```java
 import java.text.Normalizer;
 
-String precomposed = "\u00E9"; // U+00E9: e co dau sac
+String precomposed = "\u00E9"; // U+00E9: e with acute accent
 String decomposed = "e\u0301"; // e + U+0301
 
 System.out.println(precomposed.equals(decomposed)); // false
@@ -392,69 +392,69 @@ System.out.println(
 ); // true
 ```
 
-Kết quả ban đầu `false` vì `String.equals` so sánh dãy đơn vị UTF-16 và hai chuỗi có số code point khác nhau. `Normalizer.Form.NFC` đưa hai giá trị về dạng chuẩn hóa tương thích với phép so sánh canonical phù hợp trong ví dụ.
+The initial result is `false` because `String.equals` compares sequences of UTF-16 units and the two strings have different code point counts. `Normalizer.Form.NFC` brings both values to a normalized form suitable for the canonical comparison in this example.
 
-Khi phân loại chuỗi `"e\u0301"`:
+When classifying `"e\u0301"`:
 
-- `e` có `UnicodeScript.LATIN` và là letter.
-- Dấu `U+0301` có `UnicodeScript.INHERITED`, thường có category `NON_SPACING_MARK`.
-- Nếu lọc chữ cái bằng `Character.isLetter` rồi loại mọi dấu kết hợp, ứng dụng có thể xóa dấu của dữ liệu tiếng Việt dù người dùng nhập văn bản hợp lệ.
+- `e` has `UnicodeScript.LATIN` and is a letter.
+- The mark `U+0301` has `UnicodeScript.INHERITED`, typically with category `NON_SPACING_MARK`.
+- Filtering letters solely with `Character.isLetter` and stripping all combining marks could strip accents from Vietnamese data even though the user entered valid text.
 
-NFC **không** tự giải quyết việc xác định ngôn ngữ, chuyển hoa/thường theo locale hoặc chống ký tự confusable. Định nghĩa rõ chính sách normalization cho từng nghiệp vụ; không âm thầm biến đổi dữ liệu nếu yêu cầu bảo toàn nguyên văn.
+NFC does **not** solve language detection, locale-sensitive case conversion, or confusable prevention on its own. Define a clear normalization policy for each business case; do not silently mutate data when verbatim preservation is required.
 
-Với chuyển hoa/thường **cả chuỗi**, các API `String.toUpperCase(Locale)` / `toLowerCase(Locale)` thường phù hợp hơn `Character.toUpperCase(int)` / `toLowerCase(int)` vì có thể xử lý locale, ngữ cảnh và những phép đổi một ký tự thành nhiều ký tự. Tránh dùng bảng chuyển đổi code point đơn giản cho mọi ngôn ngữ.
+For **whole-string** case conversion, `String.toUpperCase(Locale)` / `toLowerCase(Locale)` are usually more appropriate than `Character.toUpperCase(int)` / `toLowerCase(int)` because they handle locale, context, and one-to-many character mappings. Avoid using simple code-point-by-code-point conversion tables across all languages.
 
-## 9. Những lỗi hay gặp
+## 9. Common Mistakes
 
-| Tình huống | Vì sao sai? | Cách tránh |
+| Scenario | Why is it wrong? | How to avoid it |
 | --- | --- | --- |
-| Dùng `Character.isLetter(text.charAt(i))` để xử lý mọi Unicode | `charAt` có thể chỉ là nửa surrogate pair. | Duyệt `codePoints()` hoặc `codePointAt`, gọi overload nhận `int`. |
-| Dùng `String.length()` làm số ký tự hiển thị | Đo đơn vị UTF-16, chưa tính grapheme cluster. | `codePointCount` cho số code point; thuật toán grapheme khi cần cụm hiển thị. |
-| Cho rằng `isValidCodePoint` chứng minh đã có ký tự Unicode | Chỉ kiểm tra phạm vi, vẫn có code point chưa gán và surrogate. | Phân biệt `isDefined`, Unicode scalar và phạm vi số. |
-| Dùng `UnicodeBlock` như `UnicodeScript` | Block là dải mã, script là thuộc tính chữ viết. | Chọn đúng loại thuộc tính cần tra. |
-| Tự gán `COMMON` hoặc `INHERITED` thành Latin | Các giá trị này có ý nghĩa riêng, thường cần ngữ cảnh. | Giữ nguyên thuộc tính và xử lý ở cấp chuỗi/cụm ký tự nếu cần. |
-| Coi script là ngôn ngữ | Một script có thể dùng trong nhiều ngôn ngữ. | Dùng công cụ xác định ngôn ngữ khi nhiệm vụ thật sự yêu cầu. |
-| Dùng `UnicodeScript.valueOf("Latn")` | `valueOf` yêu cầu chính xác tên hằng enum. | `UnicodeScript.forName("Latn")` cho alias Unicode. |
-| Giả định mọi JDK có cùng Script enum và `isDefined` | Dữ liệu Unicode thay đổi theo release. | Chốt JDK, tra Unicode Conformance, chạy test sau nâng cấp. |
-| Dùng `isDefined` để kết luận có glyph/font | API không kiểm tra font. | Kiểm tra môi trường hiển thị độc lập. |
-| Coi kiểm tra mixed-script là đủ để bảo vệ username | Có confusable, Script_Extensions, ký tự chung và dấu kết hợp. | Dùng chính sách Unicode security có kiểm thử. |
+| Using `Character.isLetter(text.charAt(i))` for all Unicode | `charAt` may return only half of a surrogate pair. | Iterate `codePoints()` or use `codePointAt`, calling the `int` overload. |
+| Using `String.length()` as visible character count | Counts UTF-16 units, ignoring grapheme clusters. | Use `codePointCount` for code points; a grapheme algorithm for visible clusters. |
+| Assuming `isValidCodePoint` proves a Unicode character exists | Only checks numeric range; includes unassigned code points and surrogates. | Distinguish `isDefined`, Unicode scalar values, and numeric range. |
+| Using `UnicodeBlock` as `UnicodeScript` | A block is a code range; a script is a writing system property. | Pick the exact property type you need. |
+| Treating `COMMON` or `INHERITED` as Latin | These values have specific meanings and often depend on context. | Preserve the property and process at string/cluster level when needed. |
+| Treating a script as a language | One script can be used by many languages. | Use a language identification tool when the task truly requires it. |
+| Calling `UnicodeScript.valueOf("Latn")` | `valueOf` requires the exact enum constant name. | Use `UnicodeScript.forName("Latn")` for Unicode aliases. |
+| Assuming all JDKs share the same Script enum and `isDefined` | Unicode data changes across releases. | Pin the JDK, check Unicode Conformance, and test after upgrades. |
+| Using `isDefined` to conclude a glyph/font exists | The API does not inspect fonts. | Verify the rendering environment separately. |
+| Treating a mixed-script check as enough to secure usernames | Confusables, Script_Extensions, common characters, and combining marks exist. | Apply a tested Unicode security policy. |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**1. Vì sao `Character.isLetter(deseret.charAt(0))` là `false` còn `Character.isLetter(deseret.codePointAt(0))` là `true`?**
+**1. Why is `Character.isLetter(deseret.charAt(0))` `false` while `Character.isLetter(deseret.codePointAt(0))` is `true`?**
 
-Vì `charAt(0)` chỉ đọc high surrogate của code point `U+10400`; `codePointAt(0)` đọc được cả cặp UTF-16.
+Because `charAt(0)` reads only the high surrogate of `U+10400`; `codePointAt(0)` reads the complete UTF-16 pair.
 
-**2. Tại sao `UnicodeBlock.of(0x0378)` là `GREEK` còn `UnicodeScript.of(0x0378)` là `UNKNOWN`?**
+**2. Why is `UnicodeBlock.of(0x0378)` `GREEK` while `UnicodeScript.of(0x0378)` is `UNKNOWN`?**
 
-Vì `U+0378` nằm trong block Greek nhưng chưa được Unicode gán ký tự. Block cho biết vùng mã, script là thuộc tính gắn với code point.
+Because `U+0378` sits in the Greek block but has not been assigned a character by Unicode. A block identifies a code region, whereas a script is a property assigned to a character.
 
-**3. `UnicodeScript.INHERITED` của dấu sắc có nghĩa chuỗi `"e\u0301"` không phải văn bản Latin?**
+**3. Does `UnicodeScript.INHERITED` on the acute accent mean `"e\u0301"` is not Latin text?**
 
-Không. Đây là thuộc tính của **dấu kết hợp**; cần xét ký tự nền, chuẩn hóa và ngữ cảnh.
+No. That is the property of the **combining mark**; you need to consider the base character, normalization, and context.
 
-**4. Vì sao `Character.isDefined(0x1FAE0)` khác nhau giữa JDK 15 và JDK 24?**
+**4. Why does `Character.isDefined(0x1FAE0)` differ between JDK 15 and JDK 24?**
 
-Vì Unicode 14.0 mới bổ sung code point này, trong khi JDK 15 dùng Unicode 13.0, JDK 24 dùng Unicode 16.0.
+Because Unicode 14.0 added this code point, whereas JDK 15 uses Unicode 13.0 and JDK 24 uses Unicode 16.0.
 
-**5. Khi nào dùng `forName("Latn")` thay vì `valueOf("LATIN")`?**
+**5. When do you use `forName("Latn")` instead of `valueOf("LATIN")`?**
 
-Dùng `forName` khi nhận tên/alias script Unicode; dùng `valueOf` khi bạn đã có đúng tên hằng enum.
+Use `forName` when accepting a Unicode script name/alias; use `valueOf` when you have the exact enum constant name.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`char` là 16-bit UTF-16 code unit; `int` có thể mang một Unicode code point đầy đủ.** Không bỏ qua surrogate pair.
-- **`UnicodeScript` khác `UnicodeBlock`, `getType` và `isDefined`.** Cần xác định chính xác thuộc tính mình đang hỏi.
-- **`COMMON`, `INHERITED` và `UNKNOWN` đều là kết quả có ý nghĩa**, không phải lỗi API.
-- **Dữ liệu Unicode của `Character` phụ thuộc bản JDK.** Java 15 hỗ trợ Unicode 13, còn những bản JDK mới hơn đã cập nhật chuẩn.
-- **Script không phải ngôn ngữ; normalization, grapheme và bảo mật định danh là các vấn đề khác**, cần quy tắc riêng.
+- **`char` is a 16-bit UTF-16 code unit; `int` can hold a full Unicode code point.** Do not overlook surrogate pairs.
+- **`UnicodeScript` differs from `UnicodeBlock`, `getType`, and `isDefined`.** Know exactly which property you are querying.
+- **`COMMON`, `INHERITED`, and `UNKNOWN` are all meaningful results**, not API errors.
+- **`Character`'s Unicode data depends on the JDK version.** Java 15 supports Unicode 13, while newer JDKs ship updated standards.
+- **Script is not language; normalization, graphemes, and identifier security are distinct problems**, each requiring its own rules.
 
-### Tài liệu còn áp dụng
+### Still-Applicable References
 
-- [Oracle Java 15 – Character](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/Character.html) — dữ liệu Unicode 13 của Java 15, UTF-16 và API Character.
-- [Oracle Java 27 – Character](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html) — Unicode Conformance và dữ liệu Character ở JDK mới.
-- [Oracle Java 27 – Character.UnicodeScript](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.UnicodeScript.html) — Script, `of`, `forName`, các giá trị enum.
-- [Oracle Java 27 – Character.UnicodeBlock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.UnicodeBlock.html) — định nghĩa Unicode block.
-- [Oracle Java – Normalizer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html) — NFC và các dạng chuẩn hóa Unicode.
-- [Unicode Standard Annex #24 – Script](https://www.unicode.org/reports/tr24/) — Script và Script_Extensions.
-- [Unicode Technical Standard #39](https://www.unicode.org/reports/tr39/) — cơ chế bảo mật Unicode chuyên biệt.
+- [Oracle Java 15 – Character](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/Character.html) — Java 15's Unicode 13 data, UTF-16, and the Character API.
+- [Oracle Java 27 – Character](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html) — Unicode Conformance and Character data in newer JDKs.
+- [Oracle Java 27 – Character.UnicodeScript](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.UnicodeScript.html) — Script, `of`, `forName`, and enum values.
+- [Oracle Java 27 – Character.UnicodeBlock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.UnicodeBlock.html) — Unicode block definitions.
+- [Oracle Java – Normalizer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html) — NFC and Unicode normalization forms.
+- [Unicode Standard Annex #24 – Script](https://www.unicode.org/reports/tr24/) — Script and Script_Extensions.
+- [Unicode Technical Standard #39](https://www.unicode.org/reports/tr39/) — Dedicated Unicode security mechanisms.

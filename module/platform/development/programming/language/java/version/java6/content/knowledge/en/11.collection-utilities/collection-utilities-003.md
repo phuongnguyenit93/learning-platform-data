@@ -1,51 +1,51 @@
-# Tạo tập hợp dùng so sánh danh tính khi nghiệp vụ yêu cầu
+# Creating a Set Using Identity Comparison When Required by Business Logic
 
-## 1. “Trùng” có thể mang hai ý nghĩa khác nhau
+## 1. “Duplicate” Can Carry Two Different Meanings
 
-Trước khi chọn một tập hợp, cần xác định thế nào là hai phần tử trùng nhau.
+Before choosing a set, you must define what makes two elements duplicates.
 
-- **Trùng theo giá trị:** hai đối tượng được xem là bằng nhau theo `equals`. Ví dụ, hai mã khách hàng có cùng nội dung biểu diễn cùng một mã nghiệp vụ.
-- **Trùng theo danh tính đối tượng (object identity):** hai tham chiếu cùng trỏ đến đúng một đối tượng, tức `a == b`.
+- **Duplicate by value:** two objects are considered equal according to `equals`. For example, two customer codes with the same content represent the same business ID.
+- **Duplicate by object identity:** two references point to the exact same object, meaning `a == b`.
 
-Hai đối tượng khác nhau có thể có cùng dữ liệu và `a.equals(b)` là `true`, trong khi `a == b` là `false`.
+Two distinct objects can have identical data where `a.equals(b)` is `true`, while `a == b` is `false`.
 
-`HashSet` phù hợp với ngữ nghĩa bằng nhau thông thường dựa trên `equals` và `hashCode`. Nhưng nếu nhiệm vụ là “đối tượng cụ thể này đã được xử lý chưa?”, gộp hai đối tượng chỉ vì chúng có giá trị bằng nhau có thể làm thuật toán sai.
+`HashSet` suits ordinary equality semantics based on `equals` and `hashCode`. But if the task is “has this specific object instance already been processed?”, merging two objects just because their values are equal can make the algorithm wrong.
 
-Ví dụ, khi duyệt một đồ thị các đối tượng trong bộ nhớ, hai nút khác nhau có thể cùng nhãn. Nếu yêu cầu là ghé thăm từng đối tượng, hai nút đó vẫn cần được xử lý riêng.
+For example, when traversing an in-memory object graph, two distinct nodes may share the same label. If the requirement is to visit each object instance, those two nodes still need to be processed separately.
 
-## 2. Tạo tập hợp danh tính bằng map nền
+## 2. Creating an Identity Set with a Backing Map
 
-Java cung cấp cách tạo tập hợp dựa trên một map:
+Java provides a way to create a set backed by a map:
 
 ```java
 Set<Node> visited =
         Collections.newSetFromMap(new IdentityHashMap<>());
 ```
 
-Đây là mẫu khai báo, giả sử kiểu `Node` tồn tại và đã import các lớp trong `java.util`.
+This is a declaration pattern, assuming type `Node` exists and classes in `java.util` are imported.
 
-Hai thành phần có vai trò khác nhau:
+The two components have distinct roles:
 
-- `IdentityHashMap` quyết định cách nhận diện khóa: dùng danh tính tham chiếu thay cho `equals`.
-- `Collections.newSetFromMap` cung cấp giao diện `Set` dựa trên các khóa của map đó.
+- `IdentityHashMap` determines how keys are identified: using reference identity instead of `equals`.
+- `Collections.newSetFromMap` provides a `Set` interface over that map's keys.
 
-Kiểu map nền là `Map<E, Boolean>`. Phần tử của tập hợp tương ứng với khóa; giá trị `Boolean` do lớp bọc quản lý. Khi chỉ cần tập hợp, không cần tự ghi hoặc đọc các giá trị này.
+The backing map type is `Map<E, Boolean>`. Set elements correspond to keys; the `Boolean` values are managed by the wrapper. When you only need a set, you do not need to write or read those values yourself.
 
-`newSetFromMap` có từ Java 6 và vẫn áp dụng trong Java hiện đại. Hợp đồng tạo tập hợp được mô tả trong [Collections.newSetFromMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#newSetFromMap(java.util.Map)).
+`newSetFromMap` has existed since Java 6 and still applies in modern Java. The set-creation contract is described in [Collections.newSetFromMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#newSetFromMap(java.util.Map)).
 
-### Điều kiện của map nền
+### Backing Map Requirements
 
-Map truyền vào phải **rỗng**. Nếu map đã có phần tử, `newSetFromMap` ném `IllegalArgumentException`.
+The passed-in map must be **empty**. If the map already contains elements, `newSetFromMap` throws `IllegalArgumentException`.
 
-Sau khi tạo tập hợp, không tiếp tục truy cập map trực tiếp. Thay đổi phần tử thông qua tập hợp được trả về. Việc truyền một map mới ngay trong lời gọi như ví dụ giúp tránh giữ thêm một đường truy cập ngoài ý muốn.
+After creating the set, do not continue accessing the map directly. Modify elements through the returned set. Passing a newly instantiated map inline as in the example helps avoid unintentionally keeping an extra access path.
 
-Không dùng `newSetFromMap(new HashMap<>())` để có ngữ nghĩa danh tính. `HashMap` vẫn dùng `equals`/`hashCode`; lớp bọc không tự đổi quy tắc so sánh. Với ngữ nghĩa đó, dùng `HashSet` trực tiếp thường rõ ràng hơn.
+Do not use `newSetFromMap(new HashMap<>())` to get identity semantics. `HashMap` still uses `equals`/`hashCode`; the wrapper does not change comparison rules on its own. For value semantics, using `HashSet` directly is usually clearer.
 
-## 3. Ví dụ chạy đầy đủ: cùng dữ liệu nhưng khác đối tượng
+## 3. Complete Runnable Example: Same Data, Different Objects
 
-Dùng một `record` để có `equals` dựa trên dữ liệu. Hai lần `new` tạo hai đối tượng khác nhau, dù thành phần của chúng giống nhau.
+Use a `record` to get data-based `equals`. Two `new` expressions create two distinct objects, even when their components are identical.
 
-Lưu thành `IdentitySetDemo.java`:
+Save as `IdentitySetDemo.java`:
 
 ```java
 import java.util.Collections;
@@ -88,7 +88,7 @@ public class IdentitySetDemo {
 }
 ```
 
-Biên dịch và chạy bằng Java 17+:
+Compile and run with Java 17+:
 
 ```shell
 javac IdentitySetDemo.java
@@ -114,19 +114,19 @@ still contains second: true
 remaining size: 1
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-1. `HashSet` giữ một phần tử vì `first` và `second` bằng nhau theo giá trị.
-2. Tập hợp danh tính giữ cả hai vì chúng là hai đối tượng.
-3. `alias` không tạo thêm phần tử: nó trỏ tới chính `first`.
-4. Một đối tượng mới có dữ liệu `"blue"` không được xem là đã có trong tập hợp danh tính.
-5. Xóa qua `alias` xóa phần tử của `first`, không xóa đối tượng `second` dù dữ liệu bằng nhau.
+1. `HashSet` keeps one element because `first` and `second` are equal by value.
+2. The identity set keeps both because they are two distinct objects.
+3. `alias` does not add another element: it points to `first` itself.
+4. A new object with data `"blue"` is not considered present in the identity set.
+5. Removing via `alias` removes `first`'s element, not object `second`, even though their data matches.
 
-Đây là thay đổi về ý nghĩa của việc trùng lặp, không chỉ là một lựa chọn tối ưu hiệu năng.
+This is a change in the meaning of duplication, not merely a performance optimization choice.
 
-## 4. Tình huống phù hợp: duyệt đồ thị đối tượng có chu trình
+## 4. Suitable Scenario: Traversing an Object Graph with Cycles
 
-Giả sử ta đang phân tích các đối tượng thực sự tồn tại trong bộ nhớ:
+Suppose we are analyzing actual objects existing in memory:
 
 ```text
           root
@@ -136,14 +136,14 @@ Giả sử ta đang phân tích các đối tượng thực sự tồn tại tro
        +------> root
 ```
 
-Hai đối tượng lá có cùng nhãn `"leaf"`. Lớp nút định nghĩa `equals` dựa trên nhãn, nhưng nhiệm vụ hiện tại yêu cầu đếm từng đối tượng có thể đi tới từ gốc.
+Both leaf objects share the label `"leaf"`. The node class defines `equals` based on the label, yet the current task requires counting every distinct object reachable from the root.
 
-Cần giải quyết đồng thời:
+Both conditions must be handled together:
 
-- Không lặp vô hạn khi gặp cạnh quay về `root`.
-- Không bỏ qua một đối tượng lá chỉ vì nó có cùng nhãn với đối tượng lá khác.
+- Do not loop infinitely when encountering an edge back to `root`.
+- Do not skip a leaf object merely because it shares a label with another leaf object.
 
-Lưu thành `IdentityGraphVisitDemo.java`:
+Save as `IdentityGraphVisitDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -177,8 +177,8 @@ public class IdentityGraphVisitDemo {
         }
     }
 
-    // Moi lan goi truyen vao mot tap hop seen rong.
-    // Do thi trong vi du khong chua canh null va khong bi sua khi duyet.
+    // Pass an empty seen set on each call.
+    // The graph in this example has no null edges and is not modified during traversal.
     static int countReachable(Vertex root, Set<Vertex> seen) {
         Deque<Vertex> pending = new ArrayDeque<>();
         pending.push(root);
@@ -224,7 +224,7 @@ public class IdentityGraphVisitDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac IdentityGraphVisitDemo.java
@@ -240,102 +240,102 @@ visited by value: 2
 visited by identity: 3
 ```
 
-Lời gọi `seen.add(current)` vừa kiểm tra vừa ghi nhận việc ghé thăm:
+Calling `seen.add(current)` both checks and records the visit:
 
-- `true`: đây là lần đầu đối tượng được thấy theo quy tắc của tập hợp; tiếp tục khám phá các cạnh.
-- `false`: phần tử đã được ghi nhận; bỏ qua để tránh xử lý lặp.
+- `true`: this is the first time the object is seen under the set's rule; continue exploring edges.
+- `false`: the element was already recorded; skip to avoid duplicate processing.
 
-Với tập hợp danh tính, cạnh quay về gốc bị chặn vì đó đúng là đối tượng `root` đã thấy. Hai lá vẫn được giữ riêng.
+With the identity set, the edge back to the root is stopped because it is the exact `root` object already seen. Both leaves are still kept separately.
 
-Nếu mô hình đồ thị của bạn định nghĩa các đỉnh theo mã nghiệp vụ thay vì theo đối tượng, tập hợp theo giá trị có thể mới là lựa chọn đúng. Ví dụ này chọn danh tính vì nhiệm vụ là khảo sát từng đối tượng trong bộ nhớ.
+If your graph model defines vertices by business ID rather than by object instance, a value-based set may be the right choice instead. This example picks identity because the task inspects individual objects in memory.
 
-Các phép biến đổi cần giữ cấu trúc tham chiếu, chẳng hạn sao chép sâu đồ thị, cũng có nhu cầu tương tự. Với bài toán sao chép, thường cần thêm map từ đối tượng gốc sang đối tượng đích; riêng tập hợp đã thăm chỉ ghi nhận việc tồn tại. Đây là nhóm ứng dụng được nêu trong [IdentityHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IdentityHashMap.html).
+Transformations that must preserve reference structure, such as deep-copying a graph, share a similar need. For copying, you usually also need a map from original object to target object; a visited set alone only records existence. This family of applications is noted in [IdentityHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IdentityHashMap.html).
 
-## 5. Khi nào dùng và khi nào không dùng?
+## 5. When to Use and When Not to Use?
 
-| Yêu cầu thật sự | Cách lựa chọn phù hợp |
+| Actual requirement | Appropriate choice |
 | --- | --- |
-| Ghé thăm mỗi đối tượng đúng một lần trong một lượt duyệt | Tập hợp danh tính |
-| Theo dõi từng đối tượng đã được cấp phát hoặc đang được xử lý trong một phạm vi | Có thể dùng danh tính nếu cần phân biệt từng đối tượng cụ thể |
-| Nhận diện việc hai tham chiếu cùng dùng một tài nguyên đối tượng | So sánh danh tính hoặc cấu trúc lưu theo danh tính |
-| Loại trùng email, mã sản phẩm, mã khách hàng | Tập hợp theo giá trị hoặc tập hợp các mã ổn định |
-| Gộp hai đối tượng cùng biểu diễn một bản ghi được tải ở hai thời điểm | So sánh theo định danh nghiệp vụ |
-| Loại trùng chuỗi chỉ dựa trên nội dung | `HashSet<String>` hoặc cấu trúc phù hợp khác theo giá trị |
+| Visit each object instance exactly once during a traversal | Identity set |
+| Track individual objects allocated or being processed within a scope | Can use identity if specific object instances must be distinguished |
+| Detect when two references share the same resource object | Identity comparison or an identity-keyed structure |
+| Deduplicate emails, product codes, customer IDs | Value-based set or set of stable IDs |
+| Merge two objects representing the same record loaded at two different times | Comparison by business identifier |
+| Deduplicate strings solely by content | `HashSet<String>` or another appropriate value-based structure |
 
-Một khách hàng được tải hai lần có thể tạo hai đối tượng khác nhau. Nếu mục tiêu là “mỗi khách hàng chỉ nhận một thông báo”, tập hợp danh tính có thể cho phép cả hai đi qua. Khi đó, nên lưu mã khách hàng hoặc dùng quy tắc bằng nhau đã được thiết kế cho nghiệp vụ.
+A customer loaded twice can produce two distinct objects. If the goal is “each customer receives at most one notification,” an identity set may let both pass through. In that case, store customer IDs or use an equality rule designed for the business logic.
 
-Ngược lại, trong công cụ phân tích bộ nhớ, hai đối tượng khách hàng đó có thể chính là hai phần tử cần quan sát riêng.
+Conversely, in a memory analysis tool, those two customer objects may be precisely two separate instances that need to be observed individually.
 
-Câu hỏi quyết định là: **nếu hai đối tượng có cùng dữ liệu nhưng khác lần tạo, yêu cầu có muốn gộp chúng không?**
+The deciding question is: **if two objects have the same data from different instantiations, does the requirement want them merged?**
 
-## 6. Danh tính không phải identityHashCode
+## 6. Identity Is Not identityHashCode
 
-`System.identityHashCode(object)` trả về mã băm gắn với danh tính thay vì gọi phiên bản `hashCode` đã được đối tượng ghi đè. Nhưng mã băm là một số nguyên, không phải một định danh duy nhất được bảo đảm cho mọi đối tượng. Xem [System.identityHashCode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object)).
+`System.identityHashCode(object)` returns the hash code associated with identity rather than calling the overridden `hashCode` method on the object. However, a hash code is an integer, not a guaranteed unique identifier for all objects. See [System.identityHashCode](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object)).
 
-Không tự thay tập hợp danh tính bằng:
+Do not replace an identity set with:
 
 ```java
 Set<Integer> visitedHashes = new HashSet<>();
-// Khong dung ma bam nhu bang chung duy nhat ve danh tinh.
+// Do not use hash codes as unique proof of identity.
 ```
 
-Đoạn này chỉ minh họa một cách thiết kế cần tránh. Hai đối tượng khác nhau có thể có cùng mã băm. Nếu chỉ giữ mã băm, bạn có thể bỏ qua nhầm một đối tượng.
+This snippet only illustrates a design to avoid. Two distinct objects can share the same hash code. If you only store hash codes, you can mistakenly skip an object.
 
-`IdentityHashMap` dùng cơ chế băm để tổ chức tra cứu nhưng vẫn phân biệt khóa theo tham chiếu. Va chạm mã băm không làm hai đối tượng khác nhau trở thành một khóa.
+`IdentityHashMap` uses hashing to organize lookups while still distinguishing keys by reference. A hash collision does not turn two different objects into one key.
 
-Cũng không nên mô tả mã băm danh tính như một địa chỉ bộ nhớ ổn định. Nếu cần mã nhận diện để lưu vào cơ sở dữ liệu, truyền qua mạng hoặc dùng ở lần chạy sau, hãy thiết kế định danh nghiệp vụ riêng.
+Nor should you describe the identity hash code as a stable memory address. If you need an identifier to save to a database, send over the network, or reuse in a later run, design an explicit business identifier.
 
-## 7. Giới hạn cần giữ trong thiết kế
+## 7. Design Constraints to Respect
 
-### Khác ngữ nghĩa bằng nhau của tập hợp thông thường
+### Different Equality Semantics from Ordinary Sets
 
-`IdentityHashMap` cố ý dùng quan hệ bằng nhau khác với hợp đồng thông thường dựa trên `equals`. Tập hợp tạo từ nó cũng có ngữ nghĩa nhận diện phần tử theo danh tính.
+`IdentityHashMap` intentionally uses an equality relation different from the standard `equals`-based contract. A set built from it also identifies elements by identity.
 
-Đừng thay một `HashSet` bằng tập hợp này trong một API tổng quát rồi giả định mọi mã gọi vẫn hiểu “trùng” theo cách cũ. Cần đặt tên thể hiện ý định, chẳng hạn `visitedByIdentity` hoặc `activeInstances`, và tài liệu hóa phạm vi sử dụng.
+Do not substitute this set for a `HashSet` in a general-purpose API and assume all callers still interpret “duplicate” the old way. Name it to express intent, such as `visitedByIdentity` or `activeInstances`, and document its scope of use.
 
-Khi so sánh `equals`/`hashCode` giữa tập hợp này và các tập hợp theo giá trị, hoặc dùng các phép tập hợp phối hợp nhiều cách so sánh, không được mặc định các quy tắc tương đương nhau. Ưu tiên giữ tập hợp danh tính bên trong thuật toán có yêu cầu rõ ràng.
+When comparing `equals`/`hashCode` between this set and value-based sets, or using set operations combining multiple comparison rules, do not assume the rules are equivalent. Prefer keeping an identity set internal to an algorithm with clear requirements.
 
-Nếu cần kiểm thử thành viên của tập hợp danh tính, hãy kiểm tra trực tiếp từng tham chiếu quan trọng bằng `contains`, kiểm tra kích thước và các lần thêm trùng tham chiếu. Một tập hợp kỳ vọng theo giá trị có thể không diễn đạt đúng điều cần kiểm tra.
+If you need to test membership in an identity set, check each relevant reference directly with `contains`, check size, and test duplicate reference additions. A value-based expected set may not express what actually needs testing.
 
-### Không có thứ tự duyệt được bảo đảm
+### No Guaranteed Iteration Order
 
-`IdentityHashMap` không bảo đảm thứ tự khóa; tập hợp dựa trên nó cũng không phải tập hợp giữ thứ tự thêm. Ví dụ trong bài không in trực tiếp thứ tự phần tử của tập hợp, mà kiểm tra kết quả không phụ thuộc thứ tự đó.
+`IdentityHashMap` does not guarantee key order; a set backed by it is likewise not an insertion-ordered set. The example in this article does not print the set's element order directly, instead asserting results independent of order.
 
-Nếu cần vừa nhận diện theo danh tính vừa phát kết quả theo thứ tự khám phá, có thể giữ một danh sách kết quả riêng. Khi `visited.add(node)` trả `true`, mới thêm `node` vào danh sách. Đừng suy ra thứ tự từ bảng băm.
+If you need both identity tracking and output in discovery order, keep a separate result list. Only add `node` to the list when `visited.add(node)` returns `true`. Do not infer order from the hash table.
 
-### Không tự an toàn giữa nhiều luồng
+### Not Inherently Thread-Safe
 
-Tập hợp dựa trên một `IdentityHashMap` thông thường không tự an toàn khi nhiều luồng đồng thời thay đổi. Nếu cần chia sẻ, phải có chính sách đồng bộ phù hợp, chẳng hạn một lớp bọc đồng bộ và việc dùng đúng lớp bọc đó ở mọi nơi.
+A set backed by a plain `IdentityHashMap` is not safe when multiple threads modify it concurrently. If sharing is required, an appropriate synchronization policy is needed, such as a synchronized wrapper used consistently everywhere.
 
-Ngay cả khi các thao tác trên tập hợp đã được đồng bộ, các trường và cạnh của đồ thị không vì thế tự được bảo vệ. Ví dụ duyệt đồ thị trong bài giả sử cấu trúc không thay đổi trong khi duyệt.
+Even when set operations are synchronized, the graph's fields and edges are not automatically protected. The graph traversal example in this article assumes the structure does not change during traversal.
 
-### Giữ tham chiếu có thể kéo dài vòng đời đối tượng
+### Holding References Can Extend Object Lifetimes
 
-Tập hợp này giữ các tham chiếu đến phần tử. Một tập hợp theo dõi tồn tại quá lâu có thể giữ lại các đối tượng không còn cần thiết cho công việc khác.
+This set holds references to elements. A tracking set that lives too long can retain objects no longer needed elsewhere.
 
-Với tập hợp đã thăm của một lượt duyệt, nên giới hạn nó trong phạm vi lượt duyệt đó. Nếu dùng làm sổ đăng ký đối tượng đang hoạt động, phải có thời điểm `remove` hoặc `clear` phù hợp.
+For a visited set during a single traversal, scope it to that traversal. If used as an active-object registry, there must be an appropriate time to `remove` or `clear`.
 
-`IdentityHashMap` cho phép một khóa `null`, nên tập hợp tạo từ nó có thể giữ một phần tử `null`. Tuy nhiên, điều này không buộc thuật toán phải chấp nhận nút `null`; ví dụ đồ thị đã loại trường hợp đó khỏi đầu vào.
+`IdentityHashMap` allows one `null` key, so a set created from it can hold one `null` element. However, this does not force algorithms to accept `null` nodes; the graph example excludes that case from its input.
 
-## 8. Những lỗi lựa chọn thường gặp
+## 8. Common Selection Mistakes
 
-| Lỗi | Hệ quả | Điều chỉnh |
+| Mistake | Consequence | Adjustment |
 | --- | --- | --- |
-| Dùng danh tính để loại trùng dữ liệu nghiệp vụ | Hai đối tượng cùng dữ liệu vẫn được giữ riêng | Dùng giá trị hoặc mã nghiệp vụ |
-| Dùng `newSetFromMap(new HashMap<>())` nhưng mong so sánh `==` | Vẫn nhận diện theo `equals` | Chọn đúng `IdentityHashMap` làm nền |
-| Truyền map đã có phần tử | Gặp `IllegalArgumentException` | Tạo map rỗng rồi thêm qua tập hợp |
-| Tiếp tục sửa map nền trực tiếp | Phá vỡ quy tắc sử dụng lớp bọc | Chỉ thao tác qua tập hợp được trả về |
-| Lưu `identityHashCode` thay đối tượng | Có nguy cơ gộp nhầm do va chạm mã băm | Dùng cấu trúc có so sánh tham chiếu |
-| Dựa vào thứ tự duyệt | Kết quả trình bày có thể thay đổi | Giữ thứ tự bằng cấu trúc riêng |
-| Đổi sang danh tính để né lỗi `equals`/`hashCode` | Thay đổi nghĩa nghiệp vụ thay vì sửa lỗi gốc | Sửa hợp đồng bằng nhau hoặc quy tắc dữ liệu |
+| Using identity to deduplicate business data | Two objects with identical data stay separate | Use value or business ID |
+| Using `newSetFromMap(new HashMap<>())` expecting `==` comparison | Still identifies by `equals` | Choose `IdentityHashMap` as the backing map |
+| Passing a non-empty map | Throws `IllegalArgumentException` | Create an empty map, then add via the set |
+| Continuing to mutate the backing map directly | Breaks wrapper usage rules | Operate only through the returned set |
+| Storing `identityHashCode` instead of objects | Risk of wrong merges from hash collisions | Use a structure with reference comparison |
+| Relying on iteration order | Output presentation may vary | Maintain order in a separate structure |
+| Switching to identity to dodge `equals`/`hashCode` bugs | Alters business meaning instead of fixing root cause | Fix the equality contract or data rules |
 
-Không dùng sự khác biệt giữa các đối tượng được tái sử dụng, lưu đệm hoặc chia sẻ như một quy tắc nghiệp vụ ngầm. Ví dụ, chuỗi có thể được dùng chung; đối tượng bao số có thể được lưu đệm. Nếu điều cần so sánh là nội dung hay giá trị số, hãy dùng ngữ nghĩa giá trị.
+Do not rely on distinctions among reused, cached, or shared objects as an implicit business rule. For example, strings may be interned/shared; boxed number objects may be cached. If what needs comparing is content or numeric value, use value semantics.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Hai đối tượng bằng nhau theo `equals` nhưng `a != b` có cùng tồn tại trong tập hợp danh tính không? **Có.**
-2. Hai biến khác tên cùng trỏ đến một đối tượng có tạo hai phần tử không? **Không.**
-3. Vì sao tập hợp danh tính phù hợp với đồ thị trong ví dụ? **Cần ghé thăm từng đối tượng và không gộp hai nút chỉ vì cùng nhãn.**
-4. Vì sao không dùng nó để loại trùng hai lần tải cùng mã khách hàng? **Danh tính trong bộ nhớ không tự biểu diễn cùng thực thể nghiệp vụ.**
-5. Map nền của `newSetFromMap` có được chứa dữ liệu sẵn không? **Không; phải rỗng khi tạo.**
-6. Hai đối tượng có cùng `identityHashCode` có chắc là cùng đối tượng không? **Không; mã băm có thể va chạm.**
+1. Can two objects equal by `equals` with `a != b` coexist in an identity set? **Yes.**
+2. Do two differently named variables pointing to the same object create two elements? **No.**
+3. Why is an identity set appropriate for the graph in the example? **Every object instance must be visited without merging two nodes merely because they share a label.**
+4. Why not use it to deduplicate two loads of the same customer ID? **In-memory identity does not by itself represent the same business entity.**
+5. May the backing map for `newSetFromMap` already contain data? **No; it must be empty at creation time.**
+6. Are two objects with the same `identityHashCode` guaranteed to be the same object? **No; hash codes can collide.**

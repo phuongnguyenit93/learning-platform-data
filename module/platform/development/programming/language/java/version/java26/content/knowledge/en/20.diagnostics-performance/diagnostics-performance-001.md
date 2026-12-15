@@ -1,121 +1,121 @@
-# Thiết lập tải đo, đường cơ sở và điều kiện tái hiện
+# Setting Up Measurement Load, Baselines, and Reproducibility Conditions
 
-Muốn biết một thay đổi Java có cải thiện hiệu năng hay không, trước tiên phải tạo được một phép đo có thể lặp lại. Kết quả chỉ có ý nghĩa khi workload, dữ liệu, môi trường chạy, cấu hình JVM và cách thu thập metric được ghi nhận rõ ràng. Một lần chạy nhanh hơn trên máy developer chưa đủ để kết luận ứng dụng sẽ nhanh hơn trong production.
+To know whether a Java change improves performance, you must first establish a repeatable measurement. Results are meaningful only when the workload, data, runtime environment, JVM configuration, and metric collection method are clearly recorded. A single faster run on a developer machine is not enough to conclude that the application will be faster in production.
 
-Bài này trình bày quy trình xây dựng workload đại diện, thiết lập đường cơ sở (baseline), đo cold start và steady state riêng, kiểm soát nhiễu, thu thập dữ liệu bằng JFR/GC log/JMH và tái hiện một vấn đề từ production. Các cải tiến hiệu năng của JDK 26 như G1 giảm đồng bộ và AOT object caching được dùng làm ví dụ cho cách so sánh phiên bản JDK mà không nhầm thay đổi mặc định với lợi ích của code.
+This lesson presents the process for building a representative workload, establishing a baseline, measuring cold start and steady state separately, controlling noise, collecting data with JFR/GC logs/JMH, and reproducing a production issue. JDK 26 performance improvements such as G1 reduced synchronization and AOT object caching are used as examples of how to compare JDK versions without confusing default changes with code benefits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định giả thuyết, chỉ số thành công và workload đại diện trước khi đo.
-- Phân biệt benchmark vi mô (microbenchmark), benchmark toàn ứng dụng và load test.
-- Tạo baseline có thể lặp lại trên cùng phần cứng, runtime, dữ liệu và traffic profile.
-- Đo throughput, latency percentile, error rate, CPU, memory, allocation và GC theo cùng một khoảng thời gian.
-- Tách cold startup, JIT warm-up và steady-state performance.
-- Dùng JMH cho microbenchmark và tránh các lỗi dead-code elimination, constant folding, thiếu warm-up hoặc đo trong IDE.
-- Dùng JFR, `jcmd`, unified GC logging để tìm nguyên nhân khi số liệu cho thấy regression.
-- Tái hiện vấn đề production bằng dữ liệu đã ẩn thông tin nhạy cảm và tải có kiểm soát.
-- So sánh JDK 25/26 trong khi xét đến thay đổi mặc định của JDK 26.
+- Define the hypothesis, success metrics, and representative workload before measuring.
+- Distinguish microbenchmarks, whole-application benchmarks, and load tests.
+- Create a repeatable baseline on the same hardware, runtime, data, and traffic profile.
+- Measure throughput, latency percentiles, error rate, CPU, memory, allocation, and GC over the same time window.
+- Separate cold startup, JIT warm-up, and steady-state performance.
+- Use JMH for microbenchmarks and avoid dead-code elimination, constant folding, missing warm-up, or measuring inside an IDE.
+- Use JFR, `jcmd`, and unified GC logging to find root causes when metrics show a regression.
+- Reproduce a production issue using anonymized/redacted data and controlled load.
+- Compare JDK 25/26 while accounting for JDK 26 default changes.
 
-## 1. Bắt đầu bằng câu hỏi và giả thuyết đo
+## 1. Start with a Question and Measurement Hypothesis
 
-Không bắt đầu bằng việc thêm cờ JVM hoặc chạy một benchmark ngẫu nhiên. Hãy mô tả vấn đề có thể quan sát được:
+Do not start by adding JVM flags or running a random benchmark. Describe an observable problem first:
 
-- Endpoint tìm kiếm có p99 cao hơn mục tiêu khi tải đồng thời tăng.
-- Sau khi nâng JDK, startup container lâu hơn dù steady-state throughput không đổi.
-- CPU tăng trong khi request rate gần như giữ nguyên.
-- Số lần GC hoặc tổng pause tăng sau khi đổi cấu trúc object.
-- Một luồng xử lý bị chờ lock hoặc I/O lâu hơn khi chạy dữ liệu lớn.
+- The search endpoint has a higher p99 than target when concurrent load increases.
+- After upgrading the JDK, container startup takes longer even though steady-state throughput is unchanged.
+- CPU increases while request rate stays nearly constant.
+- GC count or total pause increases after changing object structure.
+- A processing path waits longer on a lock or I/O when running large data.
 
-Chuyển câu hỏi thành giả thuyết có thể kiểm chứng. Ví dụ:
+Turn the question into a testable hypothesis. For example:
 
-> Với cùng container, dữ liệu và request rate, JDK 26 sẽ giữ throughput của endpoint ở mức hiện tại, giảm p99 và không làm tăng error rate hoặc CPU throttling.
+> With the same container, data, and request rate, JDK 26 will maintain the endpoint's throughput at the current level, reduce p99, and not increase error rate or CPU throttling.
 
-Xác định trước:
+Define upfront:
 
-1. **Phạm vi:** một method, một service, một endpoint hay toàn bộ hệ thống.
-2. **Workload:** thao tác nào, phân bố kích thước dữ liệu ra sao, bao nhiêu request/giây và mức đồng thời nào.
-3. **Chỉ số chính:** ví dụ p99 latency hoặc throughput tại một error rate tối đa.
-4. **Chỉ số bảo vệ:** CPU, memory, GC, error rate, queue depth, timeout và chi phí hạ tầng.
-5. **Điều kiện đạt:** mức cải thiện tối thiểu và regression tối đa có thể chấp nhận.
+1. **Scope:** a single method, a service, an endpoint, or the entire system.
+2. **Workload:** which operations, what data size distribution, how many requests/second, and what concurrency level.
+3. **Primary metric:** for example, p99 latency or throughput at a maximum error rate.
+4. **Guardrail metrics:** CPU, memory, GC, error rate, queue depth, timeouts, and infrastructure cost.
+5. **Pass criteria:** minimum improvement and maximum acceptable regression.
 
-Nếu không có tiêu chí trước khi chạy, nhóm rất dễ chọn metric thuận lợi sau khi đã nhìn kết quả.
+Without pre-defined criteria before running, a team can easily pick favorable metrics after seeing the results.
 
-## 2. Chọn đúng loại phép đo
+## 2. Choose the Right Type of Measurement
 
-Ba cấp độ đo trả lời các câu hỏi khác nhau:
+Three measurement levels answer different questions:
 
-| Loại phép đo | Đơn vị quan sát | Dùng để trả lời | Công cụ phù hợp |
+| Measurement Type | Observation Unit | Used to Answer | Suitable Tool |
 |---|---|---|---|
-| Microbenchmark | Method hoặc đoạn code nhỏ | Phương án A có rẻ hơn B trong điều kiện cô lập không? | JMH |
-| Component/benchmark tích hợp | Một component với dependency đại diện | Chi phí của serialization, database client, cache hoặc HTTP client thay đổi thế nào? | Harness tích hợp, JMH nếu ranh giới đo phù hợp |
-| Load test / system benchmark | Request hoặc tác vụ đầu cuối | Hệ thống chịu tải bao nhiêu, tail latency và error rate ra sao? | Gatling, k6, Locust hoặc harness nội bộ |
+| Microbenchmark | Method or small code snippet | Is approach A cheaper than B in isolation? | JMH |
+| Component/integration benchmark | A component with representative dependencies | How does the cost of serialization, database client, cache, or HTTP client change? | Integration harness, JMH if the measurement boundary is appropriate |
+| Load test / system benchmark | End-to-end request or task | How much load can the system handle, and what are tail latency and error rate? | Gatling, k6, Locust, or an internal harness |
 
-Không dùng microbenchmark để dự đoán trực tiếp throughput của toàn hệ thống. Một method nhanh hơn có thể không cải thiện request latency nếu bottleneck nằm ở database, network, lock hoặc queue. Ngược lại, một thay đổi làm method tốn thêm vài nanosecond có thể giảm allocation hoặc contention và cải thiện toàn hệ thống.
+Do not use a microbenchmark to directly predict whole-system throughput. A faster method may not improve request latency if the bottleneck lies in the database, network, lock, or queue. Conversely, a change that adds a few nanoseconds to a method may reduce allocation or contention and improve the whole system.
 
-JMH là Java Microbenchmark Harness của OpenJDK, dành cho benchmark nano/micro/milli/macro trên JVM. Tài liệu JMH khuyến nghị tạo project benchmark độc lập bằng Maven archetype và bật annotation/bytecode processing để sinh mã harness. Chạy benchmark trong IDE hoặc project hiện có có thể làm setup phức tạp và giảm độ tin cậy.
+JMH is OpenJDK's Java Microbenchmark Harness, designed for nano/micro/milli/macro benchmarks on the JVM. JMH documentation recommends creating a standalone benchmark project using the Maven archetype and enabling annotation/bytecode processing to generate the harness code. Running benchmarks inside an IDE or an existing project can complicate setup and reduce reliability.
 
-## 3. Xây dựng workload đại diện
+## 3. Build a Representative Workload
 
-Workload cần thể hiện cách ứng dụng thật được sử dụng, không chỉ tạo ra nhiều lệnh gọi method.
+A workload needs to reflect how the real application is used, not just generate many method calls.
 
-### Mô tả request mix
+### Describe the Request Mix
 
-Ghi lại tỷ lệ các loại thao tác. Ví dụ một API bán hàng có thể có:
+Record the proportions of each operation type. For example, a retail API might have:
 
-| Nhóm thao tác | Tỷ lệ minh họa | Dữ liệu cần mô tả |
+| Operation Group | Illustrative Share | Data to Describe |
 |---|---:|---|
-| Đọc thông tin sản phẩm | 55% | Cache hit/miss, số trường, kích thước response |
-| Tìm kiếm | 20% | Độ dài từ khóa, số kết quả, phân bố phổ biến/hiếm |
-| Tạo đơn | 15% | Số mặt hàng, validate, transaction và ghi database |
-| Cập nhật trạng thái | 10% | Số lần retry, lock và cạnh tranh cùng một đơn |
+| Read product info | 55% | Cache hit/miss, field count, response size |
+| Search | 20% | Keyword length, result count, popular/rare distribution |
+| Create order | 15% | Item count, validation, transaction, and database writes |
+| Update status | 10% | Retry count, locks, and contention on the same order |
 
-Các tỷ lệ chỉ là ví dụ. Dùng log/trace hoặc số liệu sản phẩm đã ẩn dữ liệu nhạy cảm để xác định request mix thật. Nếu chỉ benchmark thao tác đọc cache hit, kết quả không phản ánh hệ thống có database miss và ghi dữ liệu.
+These percentages are only examples. Use logs/traces or anonymized production metrics to determine the real request mix. If you only benchmark cache-hit reads, the results will not reflect a system with database misses and data writes.
 
-### Giữ nguyên phân bố dữ liệu
+### Preserve Data Distribution
 
-Không chỉ ghi tổng số bản ghi. Cần mô tả phân bố kích thước payload, số phần tử collection, độ dài chuỗi, cache hit ratio, tỷ lệ null, số lượng object sống và độ lệch dữ liệu. Workload có 90% request nhỏ và 10% request rất lớn có thể tạo tail latency khác hẳn workload mà mọi request đều cùng kích thước trung bình.
+Do not record only the total record count. Describe payload size distribution, collection element counts, string lengths, cache hit ratio, null ratio, live object count, and data skew. A workload with 90% small requests and 10% very large requests can produce completely different tail latency than a workload where every request has the same average size.
 
-Nếu dùng production trace, loại bỏ token, thông tin cá nhân, dữ liệu bí mật và định danh có thể truy ngược người dùng. Giữ lại đặc tính kỹ thuật như kích thước, tần suất, thứ tự và tương quan request nếu điều đó cần cho việc tái hiện.
+If using production traces, remove tokens, personal information, secrets, and identifiers that could trace back to users. Retain technical characteristics such as size, frequency, ordering, and request correlation if needed for reproduction.
 
-### Mô hình tải: closed-loop và open-loop
+### Load Models: Closed-Loop vs. Open-Loop
 
-- **Closed-loop:** client gửi request tiếp theo sau khi request trước hoàn tất. Khi server chậm, tốc độ phát request tự giảm. Cách này hữu ích để kiểm tra tải theo số client đồng thời, nhưng có thể che khuất queueing và tail latency khi hệ thống quá tải.
-- **Open-loop:** client phát request theo arrival rate đã đặt trước, không chờ request trước hoàn tất mới phát request tiếp theo. Cách này phù hợp để kiểm tra khả năng xử lý một tốc độ đến cố định và phát hiện queue growth. Phải theo dõi request bị xếp hàng, drop và timeout.
+- **Closed-loop:** the client sends the next request after the previous request completes. When the server slows down, the request generation rate automatically drops. This is useful for testing load by number of concurrent clients, but it can mask queueing and tail latency when the system is overloaded.
+- **Open-loop:** the client issues requests at a preset arrival rate without waiting for the previous request to complete. This is suitable for testing the ability to handle a fixed arrival rate and detecting queue growth. You must monitor queued requests, drops, and timeouts.
 
-Khi đánh giá overload, cần cân nhắc coordinated omission: một client chỉ đo thời gian từ lúc gửi request thực tế có thể bỏ qua khoảng thời gian lẽ ra request phải được gửi nhưng client đang bị chậm. Dùng load generator hỗ trợ mô hình arrival-rate hoặc ghi nhận thời điểm phát request dự kiến để không đánh giá thấp tail latency.
+When evaluating overload, consider coordinated omission: a client that measures only from when a request is actually sent may omit the time the request should have been sent while the client was delayed. Use a load generator that supports an arrival-rate model or record the intended send time so tail latency is not underestimated.
 
-### Xác định các mức tải
+### Define Load Levels
 
-Một kịch bản có thể gồm:
+A test plan may include:
 
-1. **Smoke:** tải nhỏ để xác nhận test và dữ liệu hợp lệ.
-2. **Normal:** mức traffic điển hình.
-3. **Peak:** mức tải đỉnh thường gặp.
-4. **Stress:** tăng tải vượt peak để tìm điểm bão hòa.
-5. **Soak:** giữ tải ổn định trong thời gian dài để tìm memory leak, queue tích lũy hoặc suy giảm theo thời gian.
+1. **Smoke:** small load to confirm the test and data are valid.
+2. **Normal:** typical traffic level.
+3. **Peak:** commonly encountered peak load.
+4. **Stress:** increase load beyond peak to find the saturation point.
+5. **Soak:** sustain steady load over a long period to find memory leaks, queue accumulation, or degradation over time.
 
-Không tăng tải ngay từ đầu tới mức tối đa. Xác nhận hệ thống chạy ổn định ở từng nấc và ghi rõ thời điểm bắt đầu, kết thúc cùng trạng thái warm-up.
+Do not ramp load straight to maximum from the start. Verify system stability at each step and clearly record start time, end time, and warm-up state.
 
-## 4. Tạo đường cơ sở (baseline)
+## 4. Establish a Baseline
 
-Baseline là kết quả đo của phiên bản đang được xem là chuẩn để so sánh. Baseline phải có cấu hình và môi trường được lưu lại, không chỉ là một con số throughput.
+A baseline is the measurement result of the version considered the reference standard for comparison. A baseline must preserve configuration and environment details, not just a single throughput number.
 
-Một baseline tối thiểu nên ghi:
+At minimum, a baseline should record:
 
-| Nhóm | Thông tin phải lưu |
+| Category | Information to Save |
 |---|---|
-| Source | Git commit, build ID, dependency lock/version, cấu hình ứng dụng |
+| Source | Git commit, build ID, dependency lock/version, application configuration |
 | Java runtime | Vendor, `java -version`, build/update, architecture, JVM flags |
-| OS/container | OS/kernel, image digest, CPU model, số CPU được cấp, memory limit, quota/throttling |
+| OS/container | OS/kernel, image digest, CPU model, allocated CPUs, memory limit, quota/throttling |
 | JVM | Collector, `-Xms`, `-Xmx`, classpath/module path, agents, AOT cache state |
 | Workload | Request mix, arrival rate, concurrency, dataset ID/checksum, payload distribution |
-| Dependency | Database version/config, cache, broker, service giả lập hoặc remote dependency |
+| Dependency | Database version/config, cache, broker, mock service, or remote dependency |
 | Measurement | Warm-up duration, measurement duration, repetitions, load generator version |
 | Results | Throughput, p50/p95/p99/max latency, error rate, CPU, RSS, heap, GC, queue depth |
 
-Ví dụ ghi lại runtime và cờ của một JVM đang chạy:
+Example of capturing the runtime and flags of a running JVM:
 
 ```bash
 jcmd <pid> VM.version
@@ -124,100 +124,100 @@ jcmd <pid> VM.flags
 jcmd <pid> VM.uptime
 ```
 
-`jcmd` cần chạy trên cùng máy với JVM và thường phải dùng cùng effective user/group đã khởi chạy process. Danh sách lệnh có thể khác giữa các runtime; kiểm tra bằng `jcmd <pid> help`.
+`jcmd` must run on the same machine as the JVM and typically must use the same effective user/group that started the process. Available commands can vary across runtimes; check with `jcmd <pid> help`.
 
-Đừng chỉ ghi `java -version` từ terminal của người chạy benchmark. JVM bên trong container, service manager hoặc build agent có thể là một executable khác. Thu thập thông tin từ đúng process đang được đo.
+Do not just record `java -version` from the terminal of the person running the benchmark. The JVM inside a container, service manager, or build agent may be a different executable. Collect information from the exact process being measured.
 
-## 5. Kiểm soát môi trường để giảm nhiễu
+## 5. Control the Environment to Reduce Noise
 
-Các yếu tố sau có thể làm một lần chạy nhanh hoặc chậm mà không liên quan tới thay đổi code:
+The following factors can make a run faster or slower unrelated to code changes:
 
-- CPU đang bị process khác sử dụng, CPU frequency scaling, thermal throttling hoặc host oversubscription.
-- Container có CPU quota thấp hơn số core mà host báo cáo; CPU throttling không được nhìn thấy nếu chỉ xem utilization trên host.
-- Memory limit, swap, page fault, NUMA placement, Transparent Huge Pages và áp lực bộ nhớ của máy.
-- Database/cache/network dùng chung bị tải từ workload khác.
-- Log level, metrics exporter, tracing agent, JFR profile, debugger hoặc antivirus.
-- JIT compilation, class loading, cache warming, connection pool và DNS lookup chưa ổn định.
-- Dataset khác nhau, cache state khác nhau, random seed khác nhau hoặc thứ tự request thay đổi.
+- CPU being used by other processes, CPU frequency scaling, thermal throttling, or host oversubscription.
+- A container with a CPU quota lower than the core count reported by the host; CPU throttling will not be visible if you only look at host utilization.
+- Memory limits, swap, page faults, NUMA placement, Transparent Huge Pages, and machine memory pressure.
+- Shared database/cache/network loaded by other workloads.
+- Log level, metrics exporter, tracing agent, JFR profile, debugger, or antivirus.
+- JIT compilation, class loading, cache warming, connection pool, and DNS lookup not yet stabilized.
+- Different dataset, different cache state, different random seed, or changed request ordering.
 
-Trước mỗi lượt đo, xác nhận máy không chạy tác vụ nền nặng, container có cùng quota, dependency ở trạng thái tương đương và không có rollout khác diễn ra đồng thời. Với phép đo quan trọng, dùng máy hoặc node dành riêng và chạy các phiên bản theo thứ tự xen kẽ/ngẫu nhiên để giảm ảnh hưởng của nhiệt độ, tải nền và drift theo thời gian.
+Before each measurement run, verify the machine is not running heavy background tasks, containers have the same quota, dependencies are in an equivalent state, and no other rollouts are occurring concurrently. For important measurements, use dedicated machines or nodes and run versions in an interleaved/randomized order to reduce the impact of temperature, background load, and drift over time.
 
-Nếu production dùng container, benchmark cũng phải chạy trong container với CPU/memory limit tương đương. Một phép đo trên máy 32 core không đại diện cho pod được giới hạn 2 CPU.
+If production uses containers, benchmarks must also run in containers with equivalent CPU/memory limits. A measurement on a 32-core machine does not represent a pod limited to 2 CPUs.
 
-## 6. Tách cold start, warm-up và steady state
+## 6. Separate Cold Start, Warm-Up, and Steady State
 
-JVM cần thời gian để khởi động, nạp class, chạy interpreter, biên dịch JIT, tạo connection pool và làm nóng cache. Không gộp tất cả các giai đoạn vào một số throughput duy nhất.
+The JVM needs time to start up, load classes, run the interpreter, JIT compile, create connection pools, and warm caches. Do not lump all phases into a single throughput number.
 
-| Pha | Đặc điểm | Cách đo |
+| Phase | Characteristics | How to Measure |
 |---|---|---|
-| Cold start | Process mới, class chưa nạp, cache/connection chưa tạo | Khởi chạy process mới; đo từ mốc đã định đến readiness hoặc request đầu tiên hoàn tất |
-| Warm-up | JIT, profile và cache dần ổn định | Gửi workload đại diện; ghi throughput/latency theo thời gian |
-| Steady state | Các chỉ số không còn xu hướng thay đổi đáng kể | Đo trong cửa sổ cố định sau khi warm-up đạt tiêu chí |
-| Shutdown | Đóng connection, flush và dừng process | Đo riêng nếu shutdown time là yêu cầu sản phẩm |
+| Cold start | Fresh process, classes unloaded, caches/connections not created | Launch a fresh process; measure from a defined milestone to readiness or first completed request |
+| Warm-up | JIT, profiles, and caches gradually stabilize | Send representative workload; record throughput/latency over time |
+| Steady state | Metrics no longer show a significant trend of change | Measure in a fixed window after warm-up meets criteria |
+| Shutdown | Close connections, flush, and stop process | Measure separately if shutdown time is a product requirement |
 
-Không chọn warm-up chỉ theo một con số mặc định như “chờ 30 giây”. Theo dõi throughput, latency và compilation/CPU cho tới khi đạt tiêu chí ổn định đã định trước. Một số ứng dụng có workload dài hạn hoặc cache tăng dần nên không có steady state rõ ràng; trong trường hợp đó cần đo theo các giai đoạn vận hành thực tế.
+Do not pick warm-up based solely on a default number like “wait 30 seconds”. Track throughput, latency, and compilation/CPU until pre-defined stability criteria are met. Some applications have long-running workloads or growing caches without a clear steady state; in those cases, measure across realistic operational phases.
 
-Với cold start, mỗi mẫu nên bắt đầu từ một process mới. Ghi lại có hay không có page cache, container image đã được pull hay chưa, AOT cache được tạo/đọc hay không, và dependency đã sẵn sàng chưa. Không so cold start của một bản đã warm cache với bản còn lại vừa tạo mới.
+For cold start, each sample should start from a fresh process. Record whether page cache is warm or cold, whether the container image is already pulled, whether an AOT cache is created/read, and whether dependencies are ready. Do not compare a cold start with a warm cache against one freshly created.
 
-Với steady state, không tính thời gian startup vào throughput nếu câu hỏi là hiệu năng request sau khi hệ thống đã sẵn sàng. Nếu câu hỏi là thời gian scale-out, startup và readiness lại là metric chính.
+For steady state, do not include startup time in throughput if the question is request performance after the system is ready. If the question is scale-out time, startup and readiness are the primary metrics.
 
-## 7. Chọn metric và đọc kết quả
+## 7. Choose Metrics and Read Results
 
-Không có một chỉ số hiệu năng duy nhất. Ít nhất cần xem kết quả theo các nhóm sau:
+There is no single performance metric. At minimum, examine results across these groups:
 
-| Metric | Ý nghĩa | Câu hỏi cần trả lời |
+| Metric | Meaning | Question to Answer |
 |---|---|---|
-| Throughput | Request/operation hoàn tất trong một đơn vị thời gian | Hệ thống xử lý được bao nhiêu công việc? |
-| p50 latency | Trung vị thời gian phản hồi | Trải nghiệm của request điển hình thế nào? |
-| p95/p99 latency | Tail latency | Một tỷ lệ nhỏ request chậm đến mức nào? |
-| Maximum latency | Request chậm nhất trong cửa sổ đo | Có outlier nghiêm trọng hay không? |
-| Error/timeout rate | Tỷ lệ request không thành công | Tăng throughput có phải đổi bằng lỗi hay không? |
-| CPU time/utilization | Tài nguyên CPU tiêu thụ | Chi phí xử lý có giảm hay bị throttling? |
-| RSS/heap/live set | Bộ nhớ process và object còn sống | Có tăng footprint hoặc giữ object lâu hơn không? |
-| Allocation rate | Lượng object được cấp phát theo thời gian | GC pressure có thể tăng do allocation không? |
-| GC count/pause/CPU | Số lần GC, thời gian dừng và CPU dành cho GC | GC ảnh hưởng latency và throughput ra sao? |
-| Queue depth | Công việc đang chờ xử lý | Hệ thống có tích lũy backlog không? |
+| Throughput | Completed requests/operations per unit time | How much work can the system process? |
+| p50 latency | Median response time | What is the experience of a typical request? |
+| p95/p99 latency | Tail latency | How slow is a small fraction of requests? |
+| Maximum latency | Slowest request in the measurement window | Are there severe outliers? |
+| Error/timeout rate | Rate of unsuccessful requests | Is higher throughput being traded for errors? |
+| CPU time/utilization | CPU resources consumed | Did processing cost decrease or hit throttling? |
+| RSS/heap/live set | Process memory and live objects | Did footprint increase or are objects retained longer? |
+| Allocation rate | Amount of objects allocated over time | Could GC pressure increase due to allocation? |
+| GC count/pause/CPU | Number of GCs, stop times, and CPU spent on GC | How does GC affect latency and throughput? |
+| Queue depth | Work waiting to be processed | Is the system accumulating a backlog? |
 
-Không chỉ báo cáo average latency. Average có thể trông tốt dù p99 rất xấu. Với hệ thống hướng người dùng, tail latency thường quyết định timeout và trải nghiệm. Cần ghi cả phân vị, cửa sổ thời gian và số lượng mẫu vì p99 tính từ vài chục request không đáng tin như p99 tính từ hàng triệu request.
+Do not report only average latency. Average can look good even when p99 is very bad. For user-facing systems, tail latency often determines timeouts and user experience. Record percentiles, the time window, and the sample count, because p99 calculated from a few dozen requests is not as reliable as p99 calculated from millions of requests.
 
-Khi so sánh throughput, giữ error rate và latency trong giới hạn. Một hệ thống có thể tăng số request hoàn tất bằng cách trả lỗi nhanh hoặc bỏ request; đó không phải cải thiện hữu ích.
+When comparing throughput, keep error rate and latency within bounds. A system can increase completed requests by failing fast or dropping requests; that is not a useful improvement.
 
-### Tính mức thay đổi
+### Calculating Change
 
-Với metric mà càng cao càng tốt như throughput:
+For higher-is-better metrics such as throughput:
 
 \[
 \text{Improvement (\%)} = \frac{B-A}{A} \times 100
 \]
 
-Với metric mà càng thấp càng tốt như latency hoặc CPU time:
+For lower-is-better metrics such as latency or CPU time:
 
 \[
 \text{Reduction (\%)} = \frac{A-B}{A} \times 100
 \]
 
-Trong đó `A` là baseline, `B` là kết quả sau thay đổi. Luôn ghi giá trị tuyệt đối bên cạnh phần trăm. Giảm p99 từ 2 giây xuống 1 giây khác ý nghĩa vận hành với giảm từ 2 ms xuống 1 ms dù cùng 50%.
+Where `A` is the baseline and `B` is the post-change result. Always record absolute values alongside percentages. Reducing p99 from 2 seconds to 1 second has a different operational meaning than reducing from 2 ms to 1 ms, even though both are 50%.
 
-## 8. Lặp lại và đánh giá độ tin cậy
+## 8. Repeat and Assess Reliability
 
-Một lần chạy có thể bị ảnh hưởng bởi JIT, GC, CPU scheduling hoặc dependency. Với benchmark so sánh, hãy:
+A single run can be affected by JIT, GC, CPU scheduling, or dependencies. For comparative benchmarks:
 
-1. Chạy warm-up và measurement theo cùng quy trình.
-2. Lặp lại nhiều fork/process độc lập; với JMH dùng `@Fork` để tạo JVM mới cho từng fork.
-3. Xen kẽ hoặc ngẫu nhiên thứ tự baseline/candidate để giảm ảnh hưởng drift.
-4. Giữ cùng dataset, request mix và thời lượng measurement.
-5. Báo cáo phân bố kết quả giữa các lần chạy, không chỉ chọn lần tốt nhất.
-6. Ghi rõ outlier và nguyên nhân nếu loại bỏ một lượt đo; không xóa kết quả xấu chỉ vì không phù hợp giả thuyết.
+1. Run warm-up and measurement using the same procedure.
+2. Repeat across multiple independent forks/processes; with JMH, use `@Fork` to create a new JVM per fork.
+3. Interleave or randomize baseline/candidate execution order to reduce drift effects.
+4. Keep the same dataset, request mix, and measurement duration.
+5. Report the distribution of results across runs, not just the best run.
+6. Explicitly note outliers and reasons if discarding a run; never delete bad results simply because they do not fit the hypothesis.
 
-Với các phép đo có dao động, dùng median và khoảng tin cậy hoặc phương pháp thống kê phù hợp. Nếu hai kết quả chồng lấn trong mức nhiễu, không kết luận rằng một phiên bản nhanh hơn. Một thay đổi nhỏ hơn độ dao động của phép đo cần nhiều mẫu hơn hoặc một setup ít nhiễu hơn.
+For measurements with variance, use the median and confidence intervals or appropriate statistical methods. If two results overlap within the noise floor, do not conclude that one version is faster. A change smaller than measurement variance requires more samples or a lower-noise setup.
 
-Không chạy baseline vào buổi sáng và candidate vào buổi tối trên hai máy khác nhau rồi so sánh như một thí nghiệm kiểm soát. Nếu không thể dùng cùng máy, ghi rõ khác biệt phần cứng và chạy một bộ đối chứng để ước lượng tác động môi trường.
+Do not run the baseline in the morning and the candidate in the evening on two different machines and compare them as a controlled experiment. If using the same machine is impossible, document hardware differences and run a control suite to estimate environmental impact.
 
-## 9. Dùng JMH cho microbenchmark
+## 9. Use JMH for Microbenchmarks
 
-JMH xử lý một số vấn đề khó của benchmark trên JVM: warm-up, fork, measurement iteration, đồng bộ kết quả và tạo harness. Không tự viết vòng lặp `System.nanoTime()` để đo một method nhỏ nếu JMH có thể mô hình hóa chính xác workload đó.
+JMH handles several difficult aspects of JVM benchmarking: warm-up, forks, measurement iterations, result consumption, and harness generation. Do not write your own `System.nanoTime()` loop to time a small method if JMH can accurately model that workload.
 
-Ví dụ benchmark NFC normalization:
+Example NFC normalization benchmark:
 
 ```java
 import java.text.Normalizer;
@@ -251,42 +251,42 @@ public class NormalizerBenchmark {
 }
 ```
 
-Các giá trị warm-up, measurement và fork trong ví dụ là điểm bắt đầu minh họa, không phải cấu hình đúng cho mọi benchmark. Hãy tăng thời lượng khi workload có compilation hoặc GC dài, và kiểm tra score có ổn định giữa các iteration không.
+The warm-up, measurement, and fork values in the example are illustrative starting points, not the right configuration for every benchmark. Increase durations when the workload has long compilation or GC phases, and check whether scores stabilize across iterations.
 
-Một số quy tắc quan trọng:
+Several important rules:
 
-- Trả về kết quả benchmark hoặc dùng `Blackhole.consume()` để kết quả không bị loại bỏ như dead code.
-- Tránh input hằng mà JIT có thể constant-fold nếu production thực tế dùng nhiều dữ liệu.
-- Đưa dữ liệu test vào `@State`/`@Param` để kiểm soát và tái sử dụng có chủ đích.
-- Không tự viết một vòng lặp lớn bên trong method benchmark để “tăng thời gian đo”; điều đó có thể thay đổi hành vi JIT và làm sai đơn vị kết quả.
-- Dùng `@Fork` để tách profile JIT giữa các lần chạy; tránh benchmark A và B liên tiếp trong cùng một JVM rồi để profile của A ảnh hưởng B.
-- Chạy JMH từ project benchmark độc lập được cấu hình đúng annotation processor; không lấy số liệu từ debugger hoặc IDE làm kết quả chính thức.
-- Đọc output JMH cùng error bar, score, unit, mode và số fork; không chỉ copy một con số.
+- Return the benchmark result or use `Blackhole.consume()` so the result is not eliminated as dead code.
+- Avoid constant inputs that JIT can constant-fold if real production uses varied data.
+- Put test data in `@State`/`@Param` for deliberate control and reuse.
+- Do not write a large loop inside the benchmark method to “increase measurement time”; that can change JIT behavior and skew result units.
+- Use `@Fork` to isolate JIT profiles across runs; avoid benchmarking A and B consecutively in the same JVM where A's profile affects B.
+- Run JMH from a standalone benchmark project with properly configured annotation processing; do not treat numbers from a debugger or IDE as official results.
+- Read JMH output with error bars, score, unit, mode, and fork count; do not copy only a single number.
 
-JMH hỗ trợ throughput, average time, sample time và single-shot time. Chọn mode phù hợp với câu hỏi. `SingleShotTime` có thể phù hợp cho thao tác một lần/cold path nhưng vẫn cần kiểm soát fork và trạng thái process; nó không tự động tương đương startup của một ứng dụng hoàn chỉnh.
+JMH supports throughput, average time, sample time, and single-shot time. Choose the mode matching your question. `SingleShotTime` can fit one-off/cold paths, yet still requires controlling forks and process state; it is not automatically equivalent to starting a complete application.
 
-## 10. Tạo baseline cho ứng dụng đầu cuối
+## 10. Create an End-to-End Application Baseline
 
-Một load test service cần cùng phiên bản client, cùng workload và cùng dependency. Quy trình tham khảo:
+A service load test needs the same client version, same workload, and same dependencies. Reference procedure:
 
-1. Build artifact từ commit baseline và lưu checksum.
-2. Khởi chạy trên container/VM đã cố định CPU, memory và runtime.
-3. Chờ readiness và thực hiện warm-up theo workload đại diện.
-4. Chạy load test ở các mức normal, peak và stress.
-5. Thu metrics ở cùng cửa sổ thời gian: throughput, p50/p95/p99, error rate, CPU, RSS, heap, GC và queue depth.
-6. Lưu JFR/GC logs nếu cần chẩn đoán; ghi rõ profiling có bật trong lượt đo hay không.
-7. Dừng ứng dụng, khởi chạy lại process mới và lặp lại theo cùng điều kiện.
-8. Chạy candidate theo cùng kịch bản; nếu có thể, xen kẽ thứ tự baseline/candidate.
+1. Build the artifact from the baseline commit and save the checksum.
+2. Launch on a container/VM with fixed CPU, memory, and runtime.
+3. Wait for readiness and perform warm-up with the representative workload.
+4. Run the load test at normal, peak, and stress levels.
+5. Collect metrics in the same time window: throughput, p50/p95/p99, error rate, CPU, RSS, heap, GC, and queue depth.
+6. Save JFR/GC logs if diagnostics are needed; record whether profiling was enabled during the run.
+7. Stop the application, start a fresh process, and repeat under the same conditions.
+8. Run the candidate with the same scenario; if possible, interleave baseline/candidate order.
 
-Không dùng một load generator duy nhất trên cùng máy nhỏ với server nếu CPU của client cạnh tranh với CPU server. Theo dõi tài nguyên của load generator và đặt nó trên node riêng khi cần đo chính xác.
+Do not run a single load generator on the same small machine as the server if client CPU competes with server CPU. Monitor load generator resources and place it on a separate node when accurate measurement is required.
 
-Nếu database hoặc remote service là một phần của mục tiêu đo, hãy dùng dependency thật hoặc môi trường tương đương. Mock có thể hữu ích để cô lập CPU của service nhưng không thể thay thế phép đo end-to-end khi bottleneck thật nằm ở I/O.
+If a database or remote service is part of the measurement target, use the real dependency or an equivalent environment. Mocks can be useful to isolate service CPU, but they cannot replace end-to-end measurement when the real bottleneck is in I/O.
 
-## 11. Thu thập chẩn đoán bằng JFR và jcmd
+## 11. Collect Diagnostics with JFR and jcmd
 
-JDK Flight Recorder (JFR) ghi các event có timestamp về JVM, thread, CPU, allocation, GC, lock và I/O. Đây là công cụ phù hợp để tìm nguyên nhân sau khi baseline cho thấy một chỉ số bất thường.
+JDK Flight Recorder (JFR) records timestamped events about the JVM, threads, CPU, allocation, GC, locks, and I/O. It is the right tool for finding root causes after a baseline reveals an abnormal metric.
 
-### Ghi khi khởi động ứng dụng
+### Record at Application Startup
 
 ```bash
 java \
@@ -294,44 +294,44 @@ java \
   -jar app.jar
 ```
 
-`profile.jfc` thu thập nhiều dữ liệu hơn `default.jfc` và có thể có overhead cao hơn. Oracle ghi nhận recording profile cố định với default settings có overhead dưới 2% với phần lớn ứng dụng, nhưng cần tự đo overhead trên workload của mình. Continuous recording dùng default settings thường có ảnh hưởng rất thấp và phù hợp giữ dữ liệu gần nhất để điều tra sự cố.
+`profile.jfc` collects more data than `default.jfc` and can have higher overhead. Oracle notes that fixed-time profiling recordings with default settings have under 2% overhead for most applications, but you should measure overhead on your own workload. Continuous recordings using default settings typically have very low impact and are suitable for retaining recent data to investigate incidents.
 
-### Bắt đầu recording trên JVM đang chạy
+### Start a Recording on a Running JVM
 
 ```bash
 jcmd <pid> JFR.start name=Performance settings=profile duration=5m filename=performance.jfr
 jcmd <pid> JFR.check
 ```
 
-Sau khi recording hoàn tất:
+After the recording completes:
 
 ```bash
 jfr summary performance.jfr
 jfr print --events jdk.ExecutionSample,jdk.CPULoad,jdk.ThreadCPULoad performance.jfr
 ```
 
-Có thể mở file `.jfr` bằng JDK Mission Control (JMC) để xem hot methods, allocation, lock contention, GC, thread và I/O. JMC được phân phối riêng, không nhất thiết nằm trong bộ cài JDK.
+You can open `.jfr` files with JDK Mission Control (JMC) to inspect hot methods, allocation, lock contention, GC, threads, and I/O. JMC is distributed separately and is not necessarily included in the JDK installer.
 
-### Event hữu ích theo triệu chứng
+### Useful Events by Symptom
 
-| Triệu chứng | Event/metric cần xem |
+| Symptom | Events/Metrics to Inspect |
 |---|---|
-| CPU cao | `jdk.CPULoad`, `jdk.ThreadCPULoad`, execution samples |
+| High CPU | `jdk.CPULoad`, `jdk.ThreadCPULoad`, execution samples |
 | Lock contention | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait`, thread stack |
-| Thread chờ hoặc bị park | `jdk.ThreadPark`, `jdk.ThreadSleep`, thread state |
-| Network chậm | `jdk.SocketRead`, `jdk.SocketWrite` |
-| File I/O chậm | `jdk.FileRead`, `jdk.FileWrite` |
-| GC ảnh hưởng latency | `jdk.GCPhasePause`, allocation events, GC configuration |
-| Virtual thread pinning | `jdk.VirtualThreadPinned` và stack trace liên quan |
-| Exception tăng | `jdk.JavaExceptionThrow`, `jdk.JavaErrorThrow` |
+| Thread waiting or parked | `jdk.ThreadPark`, `jdk.ThreadSleep`, thread state |
+| Slow network | `jdk.SocketRead`, `jdk.SocketWrite` |
+| Slow file I/O | `jdk.FileRead`, `jdk.FileWrite` |
+| GC affecting latency | `jdk.GCPhasePause`, allocation events, GC configuration |
+| Virtual thread pinning | `jdk.VirtualThreadPinned` and associated stack trace |
+| Increasing exceptions | `jdk.JavaExceptionThrow`, `jdk.JavaErrorThrow` |
 
-Nhiều Java Application duration events mặc định chỉ ghi sự kiện dài hơn ngưỡng, thường là 20 ms. Không thấy event không chứng minh không có chờ ngắn hơn ngưỡng. Có thể giảm threshold khi điều tra một vấn đề cụ thể, nhưng ghi nhiều event hơn có thể làm tăng overhead và dung lượng recording.
+Many Java Application duration events by default only record events longer than a threshold, typically 20 ms. Seeing no events does not prove there are no waits shorter than the threshold. You can lower the threshold when investigating a specific issue, but recording more events can increase overhead and recording size.
 
-Không bật Heap Statistics trong JFR khi đang đo latency thông thường. Tính năng này có thể kích hoạt một old GC ở đầu và cuối recording, làm thay đổi pause time của phép đo. Heap statistics phù hợp hơn khi điều tra live set hoặc memory leak.
+Do not enable Heap Statistics in JFR during normal latency measurements. This feature can trigger an old GC at the start and end of the recording, altering the measured pause times. Heap statistics is better suited for investigating live set or memory leaks.
 
-## 12. GC log và môi trường JVM
+## 12. GC Logs and JVM Environment
 
-Unified Logging giúp kiểm tra GC và safepoint trong cùng lần chạy:
+Unified Logging lets you inspect GC and safepoints in the same run:
 
 ```bash
 java \
@@ -339,157 +339,157 @@ java \
   -jar app.jar
 ```
 
-Khi phân tích, xem heap trước/sau GC, loại collection, pause time, phase chiếm thời gian, allocation pressure và Full GC. Phân biệt thời gian GC cycle với thời gian stop-the-world pause; G1 có nhiều công việc concurrent không làm ứng dụng dừng.
+When analyzing, inspect heap before/after GC, collection type, pause time, time-consuming phases, allocation pressure, and Full GCs. Distinguish GC cycle duration from stop-the-world pause duration; G1 performs significant concurrent work without stopping the application.
 
-Không kết luận “GC chậm” chỉ từ số lần GC. Nếu pause thấp nhưng CPU GC cao, concurrent work có thể đang cạnh tranh CPU với application threads. Nếu pause dài nhưng CPU time thấp, kiểm tra CPU throttling, safepoint và môi trường OS.
+Do not conclude “GC is slow” solely from collection count. If pauses are low but GC CPU is high, concurrent work may be competing for CPU with application threads. If pauses are long but CPU time is low, check CPU throttling, safepoints, and the OS environment.
 
-Không thay đổi collector hoặc hàng loạt cờ tuning ngay sau khi thấy một pause. Trước hết xác định phase nào chiếm thời gian và liệu vấn đề đến từ live set, allocation rate, remembered set, reference processing, heap limit hay môi trường.
+Do not change collectors or a batch of tuning flags right after seeing one pause. First identify which phase consumes time and whether the issue comes from live set, allocation rate, remembered sets, reference processing, heap limits, or the environment.
 
-## 13. Tái hiện sự cố production
+## 13. Reproduce Production Incidents
 
-Một sự cố production chỉ có thể tái hiện khi giữ được những điều kiện gây ra nó. Hãy tạo một gói tái hiện có kiểm soát:
+A production incident can only be reproduced when the conditions causing it are preserved. Build a controlled reproduction package:
 
-- Phiên bản ứng dụng và JDK/build chính xác.
-- Runtime flags, container image, CPU/memory quota và giới hạn OS.
-- Request mix, arrival rate, concurrency, payload size và dataset đã ẩn thông tin nhạy cảm.
-- Trạng thái cache, connection pool, số lượng thread và dependency cần thiết.
-- Khoảng thời gian trước, trong và sau khi sự cố xuất hiện.
-- Metrics, log và JFR recording đã đồng bộ timestamp.
+- Exact application version and JDK/build.
+- Runtime flags, container image, CPU/memory quota, and OS limits.
+- Request mix, arrival rate, concurrency, payload sizes, and anonymized dataset.
+- Required cache state, connection pool, thread count, and dependencies.
+- Time window before, during, and after the incident appeared.
+- Timestamp-synchronized metrics, logs, and JFR recordings.
 
-Tái hiện theo từng bước:
+Reproduce step by step:
 
-1. Chạy workload bình thường và xác nhận baseline.
-2. Tăng đúng một yếu tố nghi ngờ, ví dụ concurrency hoặc tỷ lệ cache miss.
-3. Quan sát metric nào thay đổi trước: queue depth, CPU, lock wait, I/O, allocation hay GC.
-4. Lặp lại kịch bản để xác nhận hiện tượng có thể tái tạo.
-5. Thay đổi một yếu tố kỹ thuật mỗi lần và đo lại.
+1. Run the normal workload and confirm the baseline.
+2. Increase a single suspected factor, such as concurrency or cache miss ratio.
+3. Observe which metric changes first: queue depth, CPU, lock wait, I/O, allocation, or GC.
+4. Repeat the scenario to confirm the phenomenon is reproducible.
+5. Change one technical factor at a time and re-measure.
 
-Nếu cần tái hiện dữ liệu thật, dùng bản sao đã loại bỏ token, credential, thông tin cá nhân và dữ liệu khách hàng. Không đưa secret production vào file benchmark, command line, log hoặc repository.
+If real data is needed to reproduce, use a copy stripped of tokens, credentials, personal data, and customer data. Never place production secrets in benchmark files, command lines, logs, or repositories.
 
-Một vấn đề chỉ xuất hiện trong giờ cao điểm có thể do cạnh tranh tài nguyên hoặc phân bố request, không phải do một method đơn lẻ. Đừng rút gọn workload đến mức loại bỏ nguyên nhân cần tìm.
+An issue that occurs only during peak hours may be caused by resource contention or request distribution, not a single method. Do not oversimplify the workload to the point of removing the root cause you need to find.
 
-## 14. Những thay đổi hiệu năng cần xét khi đo trên JDK 26
+## 14. Performance Changes to Consider When Measuring on JDK 26
 
-Khi so sánh JDK 25 với JDK 26, hãy ghi nhận các thay đổi của runtime có thể ảnh hưởng kết quả ngay cả khi code ứng dụng không đổi:
+When comparing JDK 25 with JDK 26, note runtime changes that can affect results even when application code is unchanged:
 
-### G1 giảm đồng bộ — JEP 522
+### G1 Reduced Synchronization — JEP 522
 
-JDK 26 cải thiện G1 bằng cách giảm đồng bộ giữa application threads và GC refinement threads. Mục tiêu là tăng throughput và giảm overhead write barrier, đặc biệt với workload cập nhật nhiều object reference. Đây là thay đổi đã hoàn tất, không phải preview và không cần cờ bật riêng.
+JDK 26 improves G1 by reducing synchronization between application threads and GC refinement threads. The goal is to improve throughput and reduce write-barrier overhead, especially for workloads updating many object references. This is a finalized change, not preview, and requires no separate enabling flag.
 
-Khi benchmark:
+When benchmarking:
 
-- Xác nhận cả hai JDK thực sự dùng G1 nếu mục tiêu là đo G1.
-- Giữ heap và workload tương đương trong phép thử kiểm soát.
-- Ghi throughput, CPU GC, tổng pause và request p99; không chỉ nhìn pause.
-- Chọn dữ liệu có reference mutation đại diện cho ứng dụng; workload chỉ xử lý primitive có thể không thể hiện lợi ích.
+- Verify both JDKs actually use G1 if the goal is measuring G1.
+- Keep heap and workload equivalent in the controlled test.
+- Record throughput, GC CPU, total pause, and request p99; do not look only at pauses.
+- Choose data with reference mutation representative of the application; primitive-only workloads may not show benefits.
 
-### G1 `GCTimeRatio` mặc định — 12 sang 24
+### G1 Default `GCTimeRatio` — 12 to 24
 
-JDK 26 đặt mặc định `-XX:GCTimeRatio=24` cho G1. Theo công thức `1 / (1 + GCTimeRatio)`, đây là mục tiêu khoảng 4% thời gian dành cho GC trong cơ chế điều chỉnh heap. Đây là mục tiêu heuristic, không phải giới hạn cứng bảo đảm GC luôn tiêu thụ tối đa 4% CPU.
+JDK 26 sets the default `-XX:GCTimeRatio=24` for G1. By the formula `1 / (1 + GCTimeRatio)`, this targets roughly 4% of time spent in GC for heap sizing heuristics. This is a heuristic target, not a hard limit guaranteeing GC always consumes at most 4% CPU.
 
-JDK trước đó thường dùng `12`, tương ứng khoảng 7,7%. Nếu muốn cô lập tác động JEP 522, có thể chạy một lượt kiểm soát với cùng `GCTimeRatio` trên hai JDK; sau đó chạy thêm lượt với default để phản ánh hành vi nâng cấp thực tế.
+Earlier JDKs typically used `12`, corresponding to roughly 7.7%. To isolate the impact of JEP 522, you can run a controlled pass with the same `GCTimeRatio` on both JDKs; then run another pass with defaults to reflect real upgrade behavior.
 
-### AOT object caching — JEP 516
+### AOT Object Caching — JEP 516
 
-JDK 26 mở rộng AOT object caching để hoạt động với mọi garbage collector, gồm cả ZGC. Cải tiến này nhắm tới startup và warm-up bằng cách nạp cached Java objects theo cách trung lập với GC. Khi đo startup, phải ghi rõ AOT cache có được tạo và sử dụng hay không. Không so một lượt có cache với một lượt không cache rồi quy toàn bộ khác biệt cho JIT hoặc GC.
+JDK 26 extends AOT object caching to work with any garbage collector, including ZGC. This improvement targets startup and warm-up by loading cached Java objects in a GC-agnostic manner. When measuring startup, clearly record whether an AOT cache was created and used. Do not compare a cached run against an uncached run and attribute the entire difference to JIT or GC.
 
-### Initial heap và các cờ cũ
+### Initial Heap and Legacy Flags
 
-JDK 26 bỏ default value trước đây của `InitialRAMPercentage`; nếu không chỉ định initial heap, JVM khởi tạo ở mức heap tối thiểu có thể. Vì vậy, cold startup và quá trình mở rộng heap có thể khác so với JDK cũ nếu ứng dụng dựa vào default. Ghi rõ `-Xms`, `-Xmx` và giá trị flag thực tế trong baseline.
+JDK 26 removes the previous default value of `InitialRAMPercentage`; if initial heap is not specified, the JVM starts at the minimum possible heap. Therefore, cold startup and heap expansion behavior may differ from older JDKs if the application relied on defaults. Explicitly record `-Xms`, `-Xmx`, and actual flag values in the baseline.
 
-`AggressiveHeap` và `MaxRAM` được đánh dấu deprecated trong JDK 26. Không dùng chúng như shortcut tuning mới. Khi cần kiểm soát heap, ưu tiên cấu hình rõ `-Xms`/`-Xmx` và đo trong giới hạn memory thực của container.
+`AggressiveHeap` and `MaxRAM` are marked deprecated in JDK 26. Do not use them as new tuning shortcuts. When heap control is needed, prefer explicit `-Xms`/`-Xmx` configuration and measure within actual container memory limits.
 
-Các thay đổi trên là hành vi của runtime JDK 26. Không cần bật `--enable-preview` để sử dụng JEP 522 hoặc JEP 516.
+These changes are JDK 26 runtime behaviors. You do not need `--enable-preview` to use JEP 522 or JEP 516.
 
-## 15. Mẫu phiếu baseline
+## 15. Baseline Record Template
 
-Dùng mẫu sau cho mỗi phép đo. Có thể lưu vào hệ thống benchmark nội bộ cùng artifact và recording:
+Use the following template for each measurement. It can be stored in an internal benchmark system alongside artifacts and recordings:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Tên benchmark / mục tiêu | Tên scenario và giả thuyết |
-| Baseline commit / candidate commit | Git SHA và build ID |
-| JDK vendor/build | Ví dụ vendor, `java -version`, update/build number |
-| Runtime flags | `-Xms`, `-Xmx`, GC, agents, AOT cache và các cờ khác |
-| Máy/OS/container | CPU model, OS/kernel, image digest, CPU quota, memory limit |
-| Dependency | DB/cache/broker version, cấu hình và dataset |
+| Benchmark name / goal | Scenario name and hypothesis |
+| Baseline commit / candidate commit | Git SHA and build ID |
+| JDK vendor/build | E.g., vendor, `java -version`, update/build number |
+| Runtime flags | `-Xms`, `-Xmx`, GC, agents, AOT cache, and other flags |
+| Machine/OS/container | CPU model, OS/kernel, image digest, CPU quota, memory limit |
+| Dependency | DB/cache/broker version, configuration, and dataset |
 | Workload | Request mix, arrival rate, concurrency, payload distribution |
-| Warm-up | Cách xác định ổn định và thời lượng thực tế |
-| Measurement | Số lần lặp, thời lượng, thứ tự chạy |
-| Throughput | Giá trị và đơn vị |
-| Latency | p50, p95, p99, max và số mẫu |
-| Errors | Error rate, timeout, retry và dropped requests |
+| Warm-up | How stability was determined and actual duration |
+| Measurement | Repetition count, duration, execution order |
+| Throughput | Value and unit |
+| Latency | p50, p95, p99, max, and sample count |
+| Errors | Error rate, timeouts, retries, and dropped requests |
 | Resource | CPU, throttling, RSS, heap, allocation, queue depth |
-| GC | Collector, count, pause, CPU và GC logs |
-| Diagnostics | JFR filename, GC log, timestamp, tool versions |
-| Kết luận | Đạt/không đạt, mức thay đổi và yếu tố gây nhiễu |
+| GC | Collector, count, pause, CPU, and GC logs |
+| Diagnostics | JFR filename, GC log, timestamps, tool versions |
+| Conclusion | Pass/fail, magnitude of change, and confounding factors |
 
-Ví dụ kết quả minh họa:
+Illustrative example results:
 
-| Metric | Baseline | Candidate | Thay đổi |
+| Metric | Baseline | Candidate | Change |
 |---|---:|---:|---:|
-| Throughput | 8.000 req/s | 8.600 req/s | +7,5% |
-| p50 | 18 ms | 17 ms | Giảm 5,6% |
-| p95 | 65 ms | 61 ms | Giảm 6,2% |
-| p99 | 180 ms | 205 ms | Tăng 13,9% |
-| Error rate | 0,02% | 0,03% | Tăng |
-| CPU | 72% | 79% | Tăng |
+| Throughput | 8,000 req/s | 8,600 req/s | +7.5% |
+| p50 | 18 ms | 17 ms | -5.6% |
+| p95 | 65 ms | 61 ms | -6.2% |
+| p99 | 180 ms | 205 ms | +13.9% |
+| Error rate | 0.02% | 0.03% | Increased |
+| CPU | 72% | 79% | Increased |
 
-Ví dụ này cho thấy throughput tăng nhưng p99 và CPU xấu đi. Không thể tuyên bố candidate tốt hơn nếu mục tiêu dịch vụ yêu cầu tail latency thấp và CPU headroom còn đủ. Hãy xác định trade-off có phù hợp SLO và chi phí vận hành không.
+This example shows throughput increased while p99 and CPU worsened. You cannot claim the candidate is better if the service objective requires low tail latency and sufficient CPU headroom. Determine whether the trade-off fits the SLO and operational cost.
 
-## 16. Các lỗi thường gặp khi thiết lập phép đo
+## 16. Common Mistakes When Setting Up Measurements
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đo một lần rồi kết luận | Kết quả bị nhiễu bởi JIT, GC hoặc host | Lặp lại, dùng fork và báo cáo phân bố |
-| So sánh hai máy khác nhau | Không tách được tác động phần cứng | Dùng cùng máy hoặc bộ đối chứng phần cứng |
-| Bỏ qua warm-up | Đo interpreter/JIT compilation cùng steady state | Tách startup, warm-up và steady state |
-| Chỉ đo average latency | Che khuất tail latency | Ghi p50/p95/p99/max và số mẫu |
-| Load generator tự giảm tốc khi server chậm | Có thể che queueing và coordinated omission | Dùng open-loop/arrival-rate khi kiểm tra tải cố định |
-| Benchmark method bằng `System.nanoTime()` | Dễ bị tối ưu hóa JIT, timer và loop overhead | Dùng JMH với fork/warm-up/measurement |
-| Chỉ đo CPU, không đo error rate | Throughput có thể tăng nhờ drop hoặc trả lỗi nhanh | Theo dõi success, error, timeout và retry |
-| Bật profiler khác nhau giữa hai phiên bản | Overhead đo không đồng nhất | Dùng cùng cấu hình instrumentation hoặc đo overhead riêng |
-| Bật JFR Heap Statistics khi đo latency | Có thể kích hoạt old GC ở đầu/cuối recording | Tắt Heap Statistics trong benchmark latency |
-| Thay nhiều JVM flags cùng lúc | Không biết flag nào tạo khác biệt | Thay một nhóm có giả thuyết và đo riêng |
-| So JDK 25/26 nhưng bỏ qua default mới | Quy kết nhầm thay đổi cấu hình thành regression | Ghi flags thực tế; có lượt kiểm soát cùng flags |
-| Không lưu commit và dataset | Không thể tái lập kết quả | Lưu SHA, checksum, cấu hình và artifact |
+| Measure once and conclude | Result skewed by JIT, GC, or host noise | Repeat, use forks, and report the distribution |
+| Compare two different machines | Hardware impact cannot be separated | Use the same machine or a hardware control suite |
+| Skip warm-up | Mixes interpreter/JIT compilation with steady state | Separate startup, warm-up, and steady state |
+| Measure only average latency | Hides tail latency | Record p50/p95/p99/max and sample count |
+| Load generator slows down when server slows | Masks queueing and coordinated omission | Use open-loop/arrival-rate when testing fixed load |
+| Benchmark a method with `System.nanoTime()` | Vulnerable to JIT optimizations, timer, and loop overhead | Use JMH with fork/warm-up/measurement |
+| Measure only CPU without error rate | Throughput may rise due to drops or fast errors | Track success, error, timeout, and retry |
+| Enable different profilers between versions | Inconsistent measurement overhead | Use identical instrumentation or measure overhead separately |
+| Enable JFR Heap Statistics during latency runs | Can trigger old GCs at recording start/end | Disable Heap Statistics in latency benchmarks |
+| Change multiple JVM flags at once | Cannot tell which flag caused the difference | Change one hypothesis-driven group and measure separately |
+| Compare JDK 25/26 ignoring new defaults | Misattributes configuration change as regression | Record actual flags; run a control pass with identical flags |
+| Fail to save commit and dataset | Results cannot be reproduced | Save SHA, checksum, configuration, and artifacts |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-Một dịch vụ Java xử lý request tìm kiếm và ghi đơn hàng. Nhóm muốn nâng runtime từ JDK 25 lên JDK 26 và kiểm tra liệu throughput có tăng mà tail latency không xấu đi.
+A Java service handles search requests and order writes. The team wants to upgrade the runtime from JDK 25 to JDK 26 and verify whether throughput increases without worsening tail latency.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết giả thuyết, metric chính và điều kiện đạt trước khi chạy.
-2. Mô tả request mix, payload distribution, dataset và mức tải normal/peak/stress.
-3. Tạo baseline với cùng commit, container image, CPU/memory quota, dependency và JDK 25 build cụ thể.
-4. Tách cold startup, warm-up và steady state; ghi rõ trạng thái AOT cache.
-5. Thu throughput, p50/p95/p99, max, error rate, CPU, RSS, heap, allocation, GC và queue depth.
-6. Dùng JFR để tìm CPU hot methods, lock wait, socket/file I/O hoặc allocation pressure.
-7. Dùng JMH để benchmark một method xử lý chuỗi hoặc chuyển đổi dữ liệu; dùng fork, warm-up và measurement iterations.
-8. Chạy candidate trên JDK 26 cùng điều kiện và lưu `VM.version`, `VM.command_line`, `VM.flags`.
-9. Tạo một lượt kiểm soát với cùng `GCTimeRatio` và heap nếu muốn tách tác động của JEP 522 khỏi default mới.
-10. Phân tích trường hợp throughput tăng nhưng p99 hoặc error rate xấu đi; đưa ra kết luận theo SLO.
+1. Write the hypothesis, primary metric, and pass criteria before running.
+2. Describe the request mix, payload distribution, dataset, and normal/peak/stress load levels.
+3. Establish a baseline with the same commit, container image, CPU/memory quota, dependencies, and specific JDK 25 build.
+4. Separate cold startup, warm-up, and steady state; explicitly note AOT cache state.
+5. Collect throughput, p50/p95/p99, max, error rate, CPU, RSS, heap, allocation, GC, and queue depth.
+6. Use JFR to inspect CPU hot methods, lock waits, socket/file I/O, or allocation pressure.
+7. Use JMH to benchmark a string processing or data conversion method; use forks, warm-up, and measurement iterations.
+8. Run the candidate on JDK 26 under the same conditions and save `VM.version`, `VM.command_line`, and `VM.flags`.
+9. Create a control run with the same `GCTimeRatio` and heap if you want to separate JEP 522 impact from new defaults.
+10. Analyze the case where throughput increases while p99 or error rate worsens; reach a conclusion against the SLO.
 
-**Kết quả mong đợi:**
+**Expected Outcomes:**
 
-- Có baseline đầy đủ để người khác chạy lại.
-- Workload thể hiện request mix và phân bố dữ liệu thực tế.
-- Cold start, warm-up và steady state được báo cáo riêng.
-- Kết quả có nhiều lần lặp và thể hiện cả biến thiên.
-- Microbenchmark dùng JMH, load test dùng harness phù hợp với traffic model.
-- JFR và GC log được dùng để tìm nguyên nhân thay vì đoán cờ JVM.
-- Khác biệt mặc định của JDK 26 được ghi nhận khi so sánh.
-- Kết luận dựa trên throughput, tail latency, error rate và chi phí tài nguyên cùng lúc.
+- A complete baseline that others can re-run.
+- A workload representing realistic request mix and data distribution.
+- Cold start, warm-up, and steady state reported separately.
+- Results include multiple repetitions and show variance.
+- Microbenchmarks use JMH; load tests use a harness matching the traffic model.
+- JFR and GC logs are used to find root causes instead of guessing JVM flags.
+- JDK 26 default differences are documented in comparisons.
+- Conclusions are based simultaneously on throughput, tail latency, error rate, and resource cost.
 
-## Tài liệu tham khảo
+## References
 
-- [JDK 26 Troubleshooting Guide — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): JFR, overhead, bottleneck, GC, lock và I/O diagnostics.
-- [JDK 26 Diagnostic Tools](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html): JFR/JMC, `jcmd`, runtime flags, thread dump và chẩn đoán JVM.
-- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): hướng dẫn setup benchmark độc lập, Maven archetype và các lưu ý khi viết benchmark.
-- [JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples): ví dụ về benchmark state, dead-code elimination, constant folding, forks và warm-up.
-- [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): thay đổi G1 trong JDK 26.
-- [JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): AOT object caching và tác động startup/warm-up trên các GC.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): thay đổi runtime, heap sizing, JEP 522, JEP 516 và các flag deprecated.
-- [Garbage-First Garbage Collector Tuning — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): G1 ergonomics, `GCTimeRatio` và cách phân tích GC.
-- [JDK Flight Recorder Runtime Guide](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html): continuous recording, profile recording và quản lý recording bằng `jcmd`.
+- [JDK 26 Troubleshooting Guide — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/26/troubleshoot/troubleshoot-performance-issues-using-jfr.html): JFR, overhead, bottlenecks, GC, locks, and I/O diagnostics.
+- [JDK 26 Diagnostic Tools](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html): JFR/JMC, `jcmd`, runtime flags, thread dumps, and JVM diagnostics.
+- [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh): standalone benchmark setup guide, Maven archetype, and caveats when writing benchmarks.
+- [JMH Samples](https://github.com/openjdk/jmh/tree/master/jmh-samples): examples of benchmark state, dead-code elimination, constant folding, forks, and warm-up.
+- [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522): G1 changes in JDK 26.
+- [JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516): AOT object caching and startup/warm-up impact across GCs.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): runtime changes, heap sizing, JEP 522, JEP 516, and deprecated flags.
+- [Garbage-First Garbage Collector Tuning — Java SE 26](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html): G1 ergonomics, `GCTimeRatio`, and GC analysis.
+- [JDK Flight Recorder Runtime Guide](https://docs.oracle.com/en/java/javase/26/troubleshoot/diagnostic-tools.html): continuous recordings, profile recordings, and managing recordings with `jcmd`.

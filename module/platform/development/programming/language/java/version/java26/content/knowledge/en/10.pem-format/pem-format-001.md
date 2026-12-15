@@ -1,29 +1,29 @@
-# PEM Encodings preview lần 2 ở Java 26, lần 3 ở Java 27
+# PEM Encodings: Second Preview in Java 26, Third Preview in Java 27
 
-## 1. Mục tiêu và trạng thái hiện hành
+## 1. Objective and Current Status
 
-PEM (Privacy-Enhanced Mail) là định dạng văn bản dùng để lưu trữ hoặc trao đổi dữ liệu mật mã như khóa công khai, khóa riêng, chứng chỉ X.509 và danh sách thu hồi chứng chỉ (CRL). Java bổ sung API chuẩn hóa thao tác mã hóa và giải mã PEM trong package `java.security`.
+PEM (Privacy-Enhanced Mail) is a text format used to store or exchange cryptographic data such as public keys, private keys, X.509 certificates, and certificate revocation lists (CRLs). Java adds a standardized API for PEM encoding and decoding operations in the `java.security` package.
 
-Bài học tập trung vào hai vòng preview trong phạm vi Java 26 và Java 27:
+This lesson focuses on the two preview rounds within the scope of Java 26 and Java 27:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| JDK 25 | JEP 470 | Preview lần đầu |
-| JDK 26 | JEP 524 | Preview lần thứ hai |
-| JDK 27 | JEP 538 | Preview lần thứ ba |
-| JDK 28 | JEP 542 | Được target để hoàn tất API |
+| JDK 25 | JEP 470 | First preview |
+| JDK 26 | JEP 524 | Second preview |
+| JDK 27 | JEP 538 | Third preview |
+| JDK 28 | JEP 542 | Targeted to finalize the API |
 
-Tính đến ngày 27/11/2026:
+As of November 27, 2026:
 
-- JDK 27 là feature release mới nhất đã phát hành chính thức. PEM API vẫn là preview lần thứ ba và phải bật preview khi biên dịch, chạy.
-- JDK 28 đang ở giai đoạn Early Access. JEP 542 đã được target cho JDK 28; tài liệu API của JDK 28 EA build 25 hiện không còn đánh dấu các lớp PEM là preview. Tuy nhiên, tài liệu EA vẫn là bản nháp và JDK 28 chưa phải bản GA. Không dùng JDK 28 EA làm runtime production.
-- Theo lộ trình Oracle, JDK 26 đã kết thúc vòng đời hỗ trợ vào tháng 09/2026. Chính sách hỗ trợ thực tế còn phụ thuộc nhà cung cấp JDK.
+- JDK 27 is the latest officially released feature release. The PEM API is still in its third preview and must be enabled as a preview feature when compiling and running.
+- JDK 28 is in Early Access. JEP 542 has been targeted for JDK 28; the JDK 28 EA build 25 API documentation no longer marks the PEM classes as preview. However, the EA documentation is still a draft and JDK 28 is not yet GA. Do not use JDK 28 EA as a production runtime.
+- According to the Oracle roadmap, JDK 26 reached end of support in September 2026. Actual support policies also depend on the JDK vendor.
 
-Vì vậy, phần code chính của bài dùng API JDK 27 Preview 3 để có thể thử nghiệm trên JDK GA hiện hành. Phần cuối giải thích thay đổi API giữa JDK 26, JDK 27 và tiến trình hoàn tất trong JDK 28.
+Therefore, the main code sections of this lesson use the JDK 27 Preview 3 API so they can be tested on the current GA JDK. The final sections explain the API changes between JDK 26, JDK 27, and the finalization progress in JDK 28.
 
-## 2. PEM là gì và chứa dữ liệu nào?
+## 2. What Is PEM and What Data Does It Contain?
 
-Một khối PEM có cấu trúc văn bản như sau:
+A PEM block has the following text structure:
 
 ~~~text
 -----BEGIN CERTIFICATE-----
@@ -31,96 +31,96 @@ MIIB...Base64-encoded-content...
 -----END CERTIFICATE-----
 ~~~
 
-Cấu trúc gồm:
+The structure consists of:
 
-1. Dòng bắt đầu có nhãn loại dữ liệu, ví dụ `CERTIFICATE`.
-2. Nội dung nhị phân đã được mã hóa Base64, thường là dữ liệu DER.
-3. Dòng kết thúc có cùng nhãn.
+1. A header line containing the data type label, for example `CERTIFICATE`.
+2. Base64-encoded binary content, usually DER data.
+3. A footer line with the same label.
 
-PEM là cách biểu diễn và vận chuyển dữ liệu nhị phân dưới dạng văn bản. Base64 không phải thuật toán mã hóa bảo mật. Một private key được lưu ở dạng `PRIVATE KEY` vẫn là khóa riêng không được bảo vệ bằng mật khẩu; bất kỳ ai đọc được file đều có thể lấy nội dung khóa.
+PEM is a way of representing and transporting binary data in text form. Base64 is not a security encryption algorithm. A private key stored as `PRIVATE KEY` is still a private key unprotected by a password; anyone who can read the file can extract the key content.
 
-PEM thường được dùng cho:
+PEM is commonly used for:
 
-- Chứng chỉ X.509 và chuỗi chứng chỉ.
-- Khóa công khai theo cấu trúc X.509 SubjectPublicKeyInfo.
-- Khóa riêng theo cấu trúc PKCS #8.
-- Khóa riêng đã mã hóa theo PKCS #8 EncryptedPrivateKeyInfo.
-- Certificate Revocation List (CRL).
-- Các cấu trúc PKI/CMS khác như CSR, PKCS #7 hoặc CMS khi ứng dụng cần giữ nguyên dữ liệu PEM mà Java chưa có lớp biểu diễn chuyên biệt.
+- X.509 certificates and certificate chains.
+- Public keys in the X.509 SubjectPublicKeyInfo structure.
+- Private keys in the PKCS #8 structure.
+- Encrypted private keys in PKCS #8 EncryptedPrivateKeyInfo.
+- Certificate Revocation Lists (CRLs).
+- Other PKI/CMS structures such as CSR, PKCS #7, or CMS when an application needs to preserve PEM data for which Java does not yet have a dedicated representation class.
 
-### 2.1. Phân biệt các nhãn thường gặp
+### 2.1. Distinguishing Common Labels
 
-| PEM label | Dữ liệu thường chứa | Java type có thể nhận |
+| PEM label | Data typically contained | Java type that can be received |
 |---|---|---|
-| `CERTIFICATE` | Chứng chỉ X.509 | `X509Certificate` |
-| `X509 CRL` | Danh sách thu hồi chứng chỉ | `X509CRL` |
-| `PUBLIC KEY` | Khóa công khai dạng SubjectPublicKeyInfo | `PublicKey` hoặc `X509EncodedKeySpec` |
-| `PRIVATE KEY` | Khóa riêng PKCS #8 / OneAsymmetricKey | `PrivateKey`, `KeyPair` nếu có cả public key, hoặc `PKCS8EncodedKeySpec` |
-| `ENCRYPTED PRIVATE KEY` | Khóa riêng PKCS #8 đã mã hóa | `EncryptedPrivateKeyInfo`, hoặc `PrivateKey` khi decoder được cấu hình giải mã |
-| `CERTIFICATE REQUEST` | Yêu cầu ký chứng chỉ PKCS #10 | `PEM` tổng quát nếu không có lớp Java tương ứng |
+| `CERTIFICATE` | X.509 certificate | `X509Certificate` |
+| `X509 CRL` | Certificate revocation list | `X509CRL` |
+| `PUBLIC KEY` | SubjectPublicKeyInfo public key | `PublicKey` or `X509EncodedKeySpec` |
+| `PRIVATE KEY` | PKCS #8 / OneAsymmetricKey private key | `PrivateKey`, `KeyPair` if a public key is also present, or `PKCS8EncodedKeySpec` |
+| `ENCRYPTED PRIVATE KEY` | Encrypted PKCS #8 private key | `EncryptedPrivateKeyInfo`, or `PrivateKey` when the decoder is configured for decryption |
+| `CERTIFICATE REQUEST` | PKCS #10 certificate signing request | Generic `PEM` if there is no corresponding Java class |
 
-Tên nhãn không tự chứng minh nội dung bên trong hợp lệ. Ví dụ, việc đổi nhãn một blob bất kỳ thành `CERTIFICATE` không biến blob đó thành chứng chỉ X.509.
+The label name does not by itself prove that the inner content is valid. For example, changing the label of an arbitrary blob to `CERTIFICATE` does not turn that blob into an X.509 certificate.
 
-### 2.2. Phân biệt PEM, DER, PKCS #8 và X.509
+### 2.2. Distinguishing PEM, DER, PKCS #8, and X.509
 
-- **DER** là cách mã hóa nhị phân xác định của cấu trúc ASN.1.
-- **PEM** bọc nội dung nhị phân bằng Base64 và header/footer để dễ lưu trữ, truyền qua hệ thống văn bản.
-- **PKCS #8** định nghĩa cấu trúc lưu khóa riêng, độc lập với thuật toán khóa.
-- **X.509 SubjectPublicKeyInfo** định nghĩa cấu trúc phổ biến để lưu khóa công khai.
-- **X.509 Certificate** chứa thông tin định danh, khóa công khai, thời hạn và chữ ký của tổ chức phát hành.
+- **DER** is a deterministic binary encoding of an ASN.1 structure.
+- **PEM** wraps binary content with Base64 and a header/footer for easy storage and transmission through text-based systems.
+- **PKCS #8** defines a structure for storing private keys, independent of the key algorithm.
+- **X.509 SubjectPublicKeyInfo** defines a standard structure for storing public keys.
+- **X.509 Certificate** contains identity information, a public key, a validity period, and the issuer's signature.
 
-PEM không thay thế PKCS #8, X.509 hoặc DER. Nó chỉ là lớp biểu diễn văn bản bên ngoài.
+PEM does not replace PKCS #8, X.509, or DER. It is only the outer textual representation layer.
 
-## 3. API PEM trong Java
+## 3. The PEM API in Java
 
-Hai lớp chính của API:
+The two main classes of the API are:
 
-- `java.security.PEMEncoder`: mã hóa đối tượng mật mã thành chuỗi hoặc mảng byte PEM.
-- `java.security.PEMDecoder`: giải mã nội dung PEM thành đối tượng Java.
+- `java.security.PEMEncoder`: encodes cryptographic objects into a PEM string or byte array.
+- `java.security.PEMDecoder`: decodes PEM content into a Java object.
 
-Các API liên quan:
+Related APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `BinaryEncodable` | Giao diện preview chung cho đối tượng có biểu diễn nhị phân có thể chuyển đổi |
-| `PEM` | Đại diện PEM tổng quát khi không có lớp Java chuyên biệt |
-| `EncryptedPrivateKeyInfo` | Đại diện khóa riêng PKCS #8 đã mã hóa |
-| `PKCS8EncodedKeySpec` | Biểu diễn nhị phân khóa riêng PKCS #8 |
-| `X509EncodedKeySpec` | Biểu diễn nhị phân khóa công khai X.509 |
+| `BinaryEncodable` | Common preview interface for objects that have a convertible binary representation |
+| `PEM` | Generic PEM representation when no dedicated Java class exists |
+| `EncryptedPrivateKeyInfo` | Represents an encrypted PKCS #8 private key |
+| `PKCS8EncodedKeySpec` | Binary representation of a PKCS #8 private key |
+| `X509EncodedKeySpec` | Binary representation of an X.509 public key |
 
-### 3.1. Mã hóa bằng PEMEncoder
+### 3.1. Encoding with PEMEncoder
 
-Tạo encoder mặc định:
+Create the default encoder:
 
 ~~~java
 PEMEncoder encoder = PEMEncoder.of();
 ~~~
 
-Mã hóa một đối tượng thành chuỗi:
+Encode an object to a string:
 
 ~~~java
 String pem = encoder.encodeToString(publicKey);
 ~~~
 
-Mã hóa thành byte array:
+Encode to a byte array:
 
 ~~~java
 byte[] pemBytes = encoder.encode(privateKey);
 ~~~
 
-Encoder mặc định hỗ trợ các loại đối tượng như `X509Certificate`, `X509CRL`, `PublicKey`, `PrivateKey`, `KeyPair`, `EncryptedPrivateKeyInfo`, `X509EncodedKeySpec`, `PKCS8EncodedKeySpec` và `PEM`.
+The default encoder supports object types such as `X509Certificate`, `X509CRL`, `PublicKey`, `PrivateKey`, `KeyPair`, `EncryptedPrivateKeyInfo`, `X509EncodedKeySpec`, `PKCS8EncodedKeySpec`, and `PEM`.
 
-Một `KeyPair` được mã hóa theo cấu trúc PKCS #8 v2.0 OneAsymmetricKey với nhãn `PRIVATE KEY`. Cấu trúc này có thể chứa cả khóa riêng và khóa công khai.
+A `KeyPair` is encoded according to the PKCS #8 v2.0 OneAsymmetricKey structure with the `PRIVATE KEY` label. This structure can contain both the private key and the public key.
 
-### 3.2. Giải mã bằng PEMDecoder
+### 3.2. Decoding with PEMDecoder
 
-Tạo decoder mặc định:
+Create the default decoder:
 
 ~~~java
 PEMDecoder decoder = PEMDecoder.of();
 ~~~
 
-Nếu biết trước kiểu dữ liệu, nên dùng overload nhận `Class` để có kiểu trả về cụ thể:
+If the data type is known in advance, use the overload accepting `Class` to get a specific return type:
 
 ~~~java
 PublicKey publicKey =
@@ -133,21 +133,21 @@ X509Certificate certificate =
         decoder.decode(certificatePem, X509Certificate.class);
 ~~~
 
-Cách này tránh ép kiểu thủ công và giúp phát hiện sớm trường hợp nhãn PEM không khớp kiểu dữ liệu yêu cầu.
+This approach avoids manual casting and helps detect early cases where the PEM label does not match the requested data type.
 
-Nếu dùng `decode(String)` không truyền `Class`, decoder trả về kiểu `BinaryEncodable` phù hợp nhất với nhãn PEM. Ví dụ:
+If using `decode(String)` without passing `Class`, the decoder returns the `BinaryEncodable` type best matching the PEM label. For example:
 
-- `CERTIFICATE` trả `X509Certificate`.
-- `PUBLIC KEY` trả `PublicKey`.
-- `PRIVATE KEY` trả `PrivateKey` hoặc `KeyPair` nếu nội dung chứa cả khóa công khai.
-- `ENCRYPTED PRIVATE KEY` trả `EncryptedPrivateKeyInfo` nếu decoder chưa được cấu hình giải mã.
-- Nhãn không có lớp Java tương ứng trả về `PEM`.
+- `CERTIFICATE` returns `X509Certificate`.
+- `PUBLIC KEY` returns `PublicKey`.
+- `PRIVATE KEY` returns `PrivateKey`, or `KeyPair` if the content also contains a public key.
+- `ENCRYPTED PRIVATE KEY` returns `EncryptedPrivateKeyInfo` if the decoder has not been configured for decryption.
+- Labels with no corresponding Java class return `PEM`.
 
-Nếu `Class` được yêu cầu không khớp với nội dung, decoder ném `ClassCastException`. Nếu cú pháp PEM không hợp lệ hoặc không tìm thấy khối PEM, phương thức có thể ném `IllegalArgumentException`; giải mã từ `InputStream` còn có thể ném `IOException` hoặc `EOFException`.
+If the requested `Class` does not match the content, the decoder throws `ClassCastException`. If the PEM syntax is invalid or no PEM block is found, the method may throw `IllegalArgumentException`; decoding from an `InputStream` can also throw `IOException` or `EOFException`.
 
-## 4. Ví dụ: mã hóa và giải mã KeyPair
+## 4. Example: Encoding and Decoding a KeyPair
 
-Tạo cặp khóa EC bằng JCA, mã hóa thành PEM và giải mã trở lại:
+Generate an EC key pair using JCA, encode it to PEM, and decode it back:
 
 ~~~java
 import java.security.KeyPair;
@@ -164,31 +164,31 @@ public class PemKeyPairDemo {
 
         KeyPair original = generator.generateKeyPair();
 
-        // Mã hóa KeyPair thành một khối PRIVATE KEY.
+        // Encode the KeyPair into a PRIVATE KEY block.
         String keyPairPem = PEMEncoder.of().encodeToString(original);
 
-        // Khôi phục cả public key và private key.
+        // Restore both the public key and the private key.
         KeyPair restored = PEMDecoder.of()
                 .decode(keyPairPem, KeyPair.class);
 
         if (!Arrays.equals(
                 original.getPublic().getEncoded(),
                 restored.getPublic().getEncoded())) {
-            throw new AssertionError("Public key không khớp");
+            throw new AssertionError("Public key does not match");
         }
 
         if (!Arrays.equals(
                 original.getPrivate().getEncoded(),
                 restored.getPrivate().getEncoded())) {
-            throw new AssertionError("Private key không khớp");
+            throw new AssertionError("Private key does not match");
         }
 
-        System.out.println("PEM KeyPair round-trip thành công.");
+        System.out.println("PEM KeyPair round-trip succeeded.");
     }
 }
 ~~~
 
-Nếu chỉ muốn lưu khóa công khai:
+If you only want to store the public key:
 
 ~~~java
 String publicPem =
@@ -198,7 +198,7 @@ PublicKey publicKey = PEMDecoder.of()
         .decode(publicPem, PublicKey.class);
 ~~~
 
-Nếu chỉ muốn lưu khóa riêng PKCS #8:
+If you only want to store the PKCS #8 private key:
 
 ~~~java
 String privatePem =
@@ -208,11 +208,11 @@ PrivateKey privateKey = PEMDecoder.of()
         .decode(privatePem, PrivateKey.class);
 ~~~
 
-Không in private key PEM vào log hoặc terminal dùng chung. Ví dụ chỉ xác nhận việc khôi phục bằng cách so sánh encoding, không hiển thị dữ liệu khóa.
+Do not print a private key PEM to logs or a shared terminal. The example only verifies restoration by comparing encodings, without displaying key data.
 
-## 5. Đọc chứng chỉ X.509 và CRL
+## 5. Reading X.509 Certificates and CRLs
 
-### 5.1. Đọc chứng chỉ từ file PEM
+### 5.1. Reading a Certificate from a PEM File
 
 ~~~java
 import java.nio.file.Files;
@@ -248,50 +248,50 @@ public class PemCertificateDemo {
 }
 ~~~
 
-Việc decode thành công chỉ chứng minh dữ liệu PEM có thể được chuyển thành một đối tượng chứng chỉ X.509. Nó chưa chứng minh chứng chỉ đáng tin cậy hoặc phù hợp với máy chủ đang kết nối.
+Successful decoding only proves that the PEM data can be converted into an X.509 certificate object. It does not prove that the certificate is trusted or matches the server being connected to.
 
-Trước khi tin chứng chỉ, ứng dụng vẫn phải kiểm tra các điều kiện phù hợp:
+Before trusting a certificate, the application must still verify the appropriate conditions:
 
-- Thời hạn chứng chỉ còn hiệu lực.
-- Chuỗi chứng chỉ dẫn tới trust anchor đáng tin cậy.
-- Chữ ký chứng chỉ và các ràng buộc PKI hợp lệ.
-- Tên máy chủ khớp với Subject Alternative Name khi dùng TLS.
-- Key Usage và Extended Key Usage phù hợp với mục đích sử dụng.
-- Trạng thái thu hồi nếu chính sách yêu cầu kiểm tra CRL hoặc OCSP.
+- The certificate is within its validity period.
+- The certificate chain leads to a trusted trust anchor.
+- The certificate signature and PKI constraints are valid.
+- The hostname matches the Subject Alternative Name when using TLS.
+- Key Usage and Extended Key Usage match the intended purpose.
+- Revocation status if policy requires CRL or OCSP checking.
 
-PEM chỉ là định dạng trao đổi; nó không thực hiện các bước xác minh PKI này.
+PEM is only an exchange format; it does not perform these PKI verification steps.
 
-### 5.2. Đọc CRL
+### 5.2. Reading a CRL
 
-CRL cũng có thể được decode thành `X509CRL`:
+A CRL can also be decoded into an `X509CRL`:
 
 ~~~java
 X509CRL crl = PEMDecoder.of()
         .decode(crlPem, X509CRL.class);
 ~~~
 
-Có thể dùng `X509CRL` để kiểm tra thông tin phát hành, thời điểm cập nhật và trạng thái thu hồi của serial number. Việc xác minh chữ ký CRL và issuer vẫn cần được thực hiện theo chính sách PKI.
+`X509CRL` can be used to inspect issuer information, update timestamps, and the revocation status of a serial number. Verifying the CRL signature and issuer still needs to be performed according to PKI policy.
 
-## 6. Mã hóa private key bằng mật khẩu
+## 6. Encrypting a Private Key with a Password
 
-### 6.1. Dùng withEncryption và withDecryption
+### 6.1. Using withEncryption and withDecryption
 
-`PEMEncoder.withEncryption(char[])` trả về một encoder mới được cấu hình mã hóa khóa riêng bằng mật khẩu:
+`PEMEncoder.withEncryption(char[])` returns a new encoder configured to encrypt a private key with a password:
 
 ~~~java
 PEMEncoder encryptedEncoder =
         PEMEncoder.of().withEncryption(password);
 ~~~
 
-Encoder đã cấu hình mã hóa chỉ hỗ trợ các đối tượng:
+An encoder configured for encryption only supports the following objects:
 
 - `PrivateKey`
 - `KeyPair`
 - `PKCS8EncodedKeySpec`
 
-Nếu truyền chứng chỉ hoặc public key vào encoder đã cấu hình mã hóa, API ném `IllegalArgumentException`.
+If a certificate or public key is passed to an encoder configured for encryption, the API throws `IllegalArgumentException`.
 
-Ví dụ mã hóa và giải mã private key:
+Example of encrypting and decrypting a private key:
 
 ~~~java
 String encryptedPrivatePem = PEMEncoder.of()
@@ -303,9 +303,9 @@ PrivateKey restoredPrivateKey = PEMDecoder.of()
         .decode(encryptedPrivatePem, PrivateKey.class);
 ~~~
 
-Khi decoder chưa được cấu hình `withDecryption`, khối `ENCRYPTED PRIVATE KEY` được trả về dưới dạng `EncryptedPrivateKeyInfo`. Khi decoder được cấu hình giải mã, nó có thể trả trực tiếp `PrivateKey` hoặc `KeyPair` nếu dữ liệu có cả public key.
+When the decoder has not been configured with `withDecryption`, an `ENCRYPTED PRIVATE KEY` block is returned as `EncryptedPrivateKeyInfo`. When the decoder is configured for decryption, it can directly return `PrivateKey`, or `KeyPair` if the data also includes a public key.
 
-### 6.2. Ví dụ hoàn chỉnh với mật khẩu nhập từ Console
+### 6.2. Complete Example with Password Input from Console
 
 ~~~java
 import java.io.Console;
@@ -340,7 +340,7 @@ public class PemEncryptedKeyDemo {
         Console console = System.console();
         if (console == null) {
             throw new IllegalStateException(
-                    "Hãy chạy chương trình từ terminal có Console."
+                    "Run the program from a terminal with a Console."
             );
         }
 
@@ -349,11 +349,11 @@ public class PemEncryptedKeyDemo {
         KeyPair keyPair = generator.generateKeyPair();
 
         char[] password = console.readPassword(
-                "Nhập mật khẩu bảo vệ private key: "
+                "Enter password to protect private key: "
         );
 
         if (password == null || password.length == 0) {
-            throw new IllegalArgumentException("Mật khẩu không hợp lệ");
+            throw new IllegalArgumentException("Invalid password");
         }
 
         try {
@@ -370,10 +370,10 @@ public class PemEncryptedKeyDemo {
             if (!Arrays.equals(
                     keyPair.getPrivate().getEncoded(),
                     restored.getEncoded())) {
-                throw new AssertionError("Private key không khớp");
+                throw new AssertionError("Private key does not match");
             }
 
-            System.out.println("Encrypted PEM round-trip thành công.");
+            System.out.println("Encrypted PEM round-trip succeeded.");
         } finally {
             Arrays.fill(password, '\0');
         }
@@ -381,29 +381,29 @@ public class PemEncryptedKeyDemo {
 }
 ~~~
 
-Trong ví dụ, khóa được tạo bằng JCA để minh họa vòng đời encode/decode. Ở ứng dụng thật, khóa nên được nạp từ kho khóa hoặc nguồn được quản lý và xác minh nguồn gốc trước khi sử dụng.
+In the example, the key is generated with JCA to illustrate the encode/decode lifecycle. In a real application, keys should be loaded from a keystore or managed source and have their origin verified before use.
 
-API clone mảng mật khẩu khi tạo encoder/decoder cấu hình. Xóa mảng mật khẩu phía ứng dụng sau khi dùng giúp giảm thời gian giữ bản sao do ứng dụng quản lý, nhưng không phải cam kết xóa sạch mọi bản sao trong bộ nhớ JVM hoặc provider.
+The API clones the password array when creating a configured encoder/decoder. Clearing the application-side password array after use reduces the time the application-managed copy is held, though it is not a guarantee that every copy in JVM or provider memory is wiped.
 
-### 6.3. Thuật toán mã hóa mặc định
+### 6.3. Default Encryption Algorithm
 
-Khi dùng `withEncryption(char[])`, JDK chọn thuật toán PBE mặc định. Security property:
+When using `withEncryption(char[])`, the JDK selects a default PBE algorithm. The security property:
 
 ~~~text
 jdk.epkcs8.defaultAlgorithm
 ~~~
 
-quy định thuật toán mặc định. Các tham số mặc định còn phụ thuộc provider. Giá trị mặc định có thể thay đổi trong bản JDK tương lai.
+specifies the default algorithm. Default parameters also depend on the provider. Default values may change in future JDK releases.
 
-Dữ liệu `ENCRYPTED PRIVATE KEY` lưu kèm thuật toán và tham số cần thiết để giải mã, vì vậy thay đổi giá trị mặc định không làm mất thông tin thuật toán của các PEM đã tạo trước đó.
+`ENCRYPTED PRIVATE KEY` data stores the algorithm and parameters needed for decryption, so changing the default value does not lose the algorithm information of previously created PEMs.
 
-Trong môi trường có chính sách mật mã bắt buộc, không nên dựa vào mặc định không được kiểm soát. Hãy kiểm tra security property và provider đang dùng; nếu cần chỉ định rõ thuật toán hoặc tham số, dùng `EncryptedPrivateKeyInfo.encrypt(...)`.
+In environments with mandatory cryptographic policies, do not rely on unverified defaults. Check the security property and the provider in use; if you need to explicitly specify an algorithm or parameters, use `EncryptedPrivateKeyInfo.encrypt(...)`.
 
-## 7. Tùy chỉnh thuật toán và provider với EncryptedPrivateKeyInfo
+## 7. Customizing the Algorithm and Provider with EncryptedPrivateKeyInfo
 
-`EncryptedPrivateKeyInfo` biểu diễn cấu trúc khóa riêng đã mã hóa theo PKCS #8. JDK 27 bổ sung các phương thức preview để mã hóa trực tiếp một `BinaryEncodable`.
+`EncryptedPrivateKeyInfo` represents an encrypted PKCS #8 private key structure. JDK 27 adds preview methods to directly encrypt a `BinaryEncodable`.
 
-Ví dụ dùng thuật toán PBE cụ thể:
+Example using a specific PBE algorithm:
 
 ~~~java
 import java.security.PrivateKey;
@@ -427,17 +427,17 @@ static String encryptWithExplicitAlgorithm(
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Tham số thứ nhất là đối tượng cần mã hóa; hỗ trợ `PrivateKey`, `KeyPair` hoặc `PKCS8EncodedKeySpec`.
-- Tham số thứ hai là mật khẩu.
-- Tham số thứ ba là tên thuật toán PBE.
-- Tham số `AlgorithmParameterSpec` là `null` để provider chọn tham số mặc định.
-- Tham số `Provider` là `null` để JCA chọn provider theo thứ tự cấu hình.
+- The first parameter is the object to encrypt; supports `PrivateKey`, `KeyPair`, or `PKCS8EncodedKeySpec`.
+- The second parameter is the password.
+- The third parameter is the PBE algorithm name.
+- The `AlgorithmParameterSpec` parameter is `null` so the provider chooses default parameters.
+- The `Provider` parameter is `null` so JCA chooses a provider according to the configured priority order.
 
-Chỉ dùng tên thuật toán khi provider triển khai có hỗ trợ. Nếu yêu cầu kiểm soát tham số KDF, số vòng lặp, salt hoặc provider, hãy truyền cấu hình tường minh và kiểm tra tương thích với hệ thống cần giải mã.
+Only use an algorithm name when the deployment provider supports it. If control over KDF parameters, iteration count, salt, or provider is required, pass an explicit configuration and verify compatibility with the system that needs to decrypt it.
 
-Có thể giải mã theo hai bước:
+Decryption can be done in two steps:
 
 ~~~java
 EncryptedPrivateKeyInfo encrypted = PEMDecoder.of()
@@ -446,7 +446,7 @@ EncryptedPrivateKeyInfo encrypted = PEMDecoder.of()
 PrivateKey privateKey = encrypted.getKey(password);
 ~~~
 
-Hoặc cấu hình decoder để giải mã trực tiếp:
+Or configure the decoder to decrypt directly:
 
 ~~~java
 PrivateKey privateKey = PEMDecoder.of()
@@ -454,17 +454,17 @@ PrivateKey privateKey = PEMDecoder.of()
         .decode(encryptedPem, PrivateKey.class);
 ~~~
 
-### 7.1. Khi nào cần chỉ định provider?
+### 7.1. When Do You Need to Specify a Provider?
 
-`PEMDecoder.withFactoriesOf(Provider)` tạo decoder sử dụng `KeyFactory` và `CertificateFactory` từ provider được chỉ định khi tạo đối tượng mật mã.
+`PEMDecoder.withFactoriesOf(Provider)` creates a decoder that uses `KeyFactory` and `CertificateFactory` from the specified provider when constructing cryptographic objects.
 
-Ví dụ:
+Example:
 
 ~~~java
 Provider provider = Security.getProvider("MyCryptoProvider");
 
 if (provider == null) {
-    throw new IllegalStateException("Provider chưa được cài đặt");
+    throw new IllegalStateException("Provider is not installed");
 }
 
 PEMDecoder decoder = PEMDecoder.of()
@@ -476,13 +476,13 @@ PrivateKey key = decoder.decode(
 );
 ~~~
 
-Chỉ chỉ định provider khi ứng dụng có yêu cầu rõ ràng, chẳng hạn provider HSM hoặc provider đáp ứng chính sách FIPS. Đừng hard-code tên provider nếu runtime triển khai không bảo đảm có provider đó.
+Only specify a provider when the application has an explicit requirement, such as an HSM provider or a FIPS-compliant provider. Do not hard-code a provider name if the deployment runtime is not guaranteed to have that provider.
 
-## 8. PEM tổng quát cho loại dữ liệu chưa có lớp Java
+## 8. Generic PEM for Data Types Without a Java Class
 
-Không phải mọi nhãn PEM đều có lớp biểu diễn chuyên biệt trong Java. Ví dụ, Java SE không cung cấp lớp PKCS #10 CSR trong `java.security` tương ứng với `X509Certificate`.
+Not every PEM label has a dedicated representation class in Java. For example, Java SE does not provide a PKCS #10 CSR class in `java.security` analogous to `X509Certificate`.
 
-Khi gặp nhãn không có lớp tương ứng, decoder trả về đối tượng `PEM` tổng quát:
+When encountering a label with no corresponding class, the decoder returns a generic `PEM` object:
 
 ~~~java
 PEM request = PEMDecoder.of().decode(
@@ -497,46 +497,46 @@ byte[] decodedContent = request.decode();
 byte[] leadingData = request.leadingData();
 ~~~
 
-Trong JDK 27:
+In JDK 27:
 
-- `type()` trả về nhãn PEM, ví dụ `CERTIFICATE REQUEST`.
-- `content()` trả về nội dung Base64 dưới dạng byte array.
-- `decode()` trả về nội dung nhị phân sau khi giải mã Base64.
-- `leadingData()` trả về dữ liệu xuất hiện trước header PEM, hoặc `null` nếu không có.
+- `type()` returns the PEM label, for example `CERTIFICATE REQUEST`.
+- `content()` returns the Base64 content as a byte array.
+- `decode()` returns the binary content after Base64 decoding.
+- `leadingData()` returns data appearing before the PEM header, or `null` if none is present.
 
-Có thể mã hóa đối tượng `PEM` trở lại văn bản:
+A `PEM` object can be encoded back to text:
 
 ~~~java
 String pemText = PEMEncoder.of().encodeToString(request);
 ~~~
 
-Dữ liệu `leadingData` không được đưa vào chuỗi PEM khi encode lại. Nếu metadata ở phần đầu file có ý nghĩa, ứng dụng phải lưu và xử lý riêng.
+`leadingData` is not included in the PEM string when re-encoding. If metadata at the beginning of the file is meaningful, the application must store and handle it separately.
 
-Đối tượng `PEM` không xác minh nội dung Base64 có đúng cấu trúc của nhãn hay không. Ví dụ, constructor có thể tạo một đối tượng mang nhãn `CERTIFICATE REQUEST` nhưng nội dung không phải CSR hợp lệ. Việc parse và xác minh cấu trúc PKCS #10 phải do API hoặc thư viện chuyên biệt thực hiện.
+The `PEM` object does not verify whether the Base64 content conforms to the structure of the label. For example, the constructor can create an object labeled `CERTIFICATE REQUEST` whose content is not a valid CSR. Parsing and verifying the PKCS #10 structure must be performed by a specialized API or library.
 
-Không dùng `PEM` tổng quát như bằng chứng rằng khóa, chứng chỉ hoặc CSR đã được kiểm tra mật mã.
+Do not treat generic `PEM` as proof that a key, certificate, or CSR has been cryptographically verified.
 
-## 9. Định dạng được hỗ trợ và giới hạn tương thích
+## 9. Supported Formats and Compatibility Limits
 
-### 9.1. Ưu tiên định dạng chuẩn hóa
+### 9.1. Prefer Standardized Formats
 
-Để tăng khả năng tương thích giữa JDK, OpenSSL và các hệ thống PKI, nên trao đổi theo các định dạng chuẩn:
+To improve compatibility across the JDK, OpenSSL, and PKI systems, exchange data in standard formats:
 
-| Mục đích | Định dạng nên dùng |
+| Purpose | Recommended format |
 |---|---|
-| Khóa công khai | X.509 SubjectPublicKeyInfo, nhãn `PUBLIC KEY` |
-| Khóa riêng | PKCS #8, nhãn `PRIVATE KEY` |
-| Khóa riêng có mật khẩu | PKCS #8 EncryptedPrivateKeyInfo, nhãn `ENCRYPTED PRIVATE KEY` |
-| Chứng chỉ | X.509 Certificate, nhãn `CERTIFICATE` |
-| Danh sách thu hồi | X.509 CRL, nhãn `X509 CRL` |
+| Public key | X.509 SubjectPublicKeyInfo, label `PUBLIC KEY` |
+| Private key | PKCS #8, label `PRIVATE KEY` |
+| Password-protected private key | PKCS #8 EncryptedPrivateKeyInfo, label `ENCRYPTED PRIVATE KEY` |
+| Certificate | X.509 Certificate, label `CERTIFICATE` |
+| Revocation list | X.509 CRL, label `X509 CRL` |
 
-Một số công cụ có thể tạo định dạng khóa riêng gắn với thuật toán hoặc công cụ cụ thể, ví dụ `RSA PRIVATE KEY`, `EC PRIVATE KEY` hoặc `OPENSSH PRIVATE KEY`. Chúng không phải cùng một cấu trúc PKCS #8 chuẩn hóa mà API portable tập trung hỗ trợ.
+Some tools can produce algorithm-specific or tool-specific private key formats, such as `RSA PRIVATE KEY`, `EC PRIVATE KEY`, or `OPENSSH PRIVATE KEY`. These are not the same standardized PKCS #8 structure that the portable API focuses on supporting.
 
-Implementation Oracle JDK có ghi chú nhận dạng một số trường hợp RSA private key không mã hóa với nhãn `RSA PRIVATE KEY`; đây là ghi chú implementation, không nên xem là cam kết tương thích của mọi JDK hoặc mọi provider. Khi kiểm soát được định dạng đầu ra, hãy chuyển sang PKCS #8 `PRIVATE KEY` hoặc `ENCRYPTED PRIVATE KEY`.
+The Oracle JDK implementation notes recognition of certain unencrypted RSA private key cases with the `RSA PRIVATE KEY` label; this is an implementation note and should not be treated as a compatibility guarantee across all JDKs or all providers. When you control the output format, switch to PKCS #8 `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY`.
 
-### 9.2. PEM bundle và nhiều khối liên tiếp
+### 9.2. PEM Bundles and Multiple Consecutive Blocks
 
-Một file PEM có thể chứa nhiều khối nối tiếp, ví dụ:
+A PEM file can contain multiple consecutive blocks, for example:
 
 ~~~text
 -----BEGIN CERTIFICATE-----
@@ -547,139 +547,139 @@ Một file PEM có thể chứa nhiều khối nối tiếp, ví dụ:
 -----END CERTIFICATE-----
 ~~~
 
-Mỗi khối có nhãn riêng. Không giả định một lần gọi `decode(String)` trả về tất cả các khối trong bundle; overload này trả về một đối tượng tương ứng với PEM được giải mã. Nếu cần đọc tuần tự, dùng `InputStream` và quản lý từng lần decode theo đúng ranh giới footer.
+Each block has its own label. Do not assume that a single call to `decode(String)` returns all blocks in a bundle; this overload returns one object corresponding to the decoded PEM. If sequential reading is needed, use `InputStream` and manage each decode call along exact footer boundaries.
 
-Khi đọc từ `InputStream`, nếu có lỗi I/O, vị trí stream có thể không còn nhất quán. Tài liệu API khuyến cáo không tiếp tục giải mã từ cùng stream sau lỗi I/O đó.
+When reading from an `InputStream`, if an I/O error occurs, the stream position may become inconsistent. The API documentation recommends not continuing to decode from the same stream after such an I/O error.
 
-### 9.3. Provider có thể hỗ trợ thêm loại PEM
+### 9.3. Providers May Support Additional PEM Types
 
-Danh sách loại dữ liệu được hỗ trợ bởi implementation mặc định không phải danh sách tối đa cho mọi provider. Một provider khác có thể nhận dạng thêm loại PEM. Vì vậy, ứng dụng cần xử lý trường hợp decoder trả `PEM` tổng quát thay vì giả định mọi nhãn đều có Java class.
+The list of data types supported by the default implementation is not a maximum limit for every provider. Another provider may recognize additional PEM types. Therefore, applications need to handle the case where the decoder returns a generic `PEM` instead of assuming every label has a Java class.
 
-## 10. Khác biệt API giữa JDK 26 và JDK 27
+## 10. API Differences Between JDK 26 and JDK 27
 
-JDK 26 dùng JEP 524 (preview lần thứ hai). JDK 27 dùng JEP 538 (preview lần thứ ba). Một số thay đổi quan trọng:
+JDK 26 uses JEP 524 (second preview). JDK 27 uses JEP 538 (third preview). Some important changes:
 
-| Nội dung | JDK 26 — JEP 524 | JDK 27 — JEP 538 |
+| Aspect | JDK 26 — JEP 524 | JDK 27 — JEP 538 |
 |---|---|---|
-| Giao diện dữ liệu nhị phân | `DEREncodable` | Đổi tên thành `BinaryEncodable` |
-| Lớp `PEM` | Record | Class final |
-| Nội dung Base64 trong `PEM` | `String` | `byte[]` |
-| Dữ liệu leading | Mảng byte có thể được chia sẻ trực tiếp theo semantics record | Mảng byte được defensive copy |
-| Giải mã nội dung PEM tổng quát | `PEM` record | `PEM` class với `content()`, `decode()`, `type()`, `leadingData()` |
-| Lỗi mật mã | Dùng các exception hiện có của preview trước | Bổ sung `CryptoException` cho lỗi xử lý mật mã |
-| Mã hóa khóa riêng | Có `withEncryption` | Tiếp tục hỗ trợ, đồng thời mở rộng xử lý `EncryptedPrivateKeyInfo` |
-| Chỉ định provider khi decode | Chưa có `withFactoriesOf` trong API JDK 26 | Có `withFactoriesOf(Provider)` |
-| Các kiểu mã hóa | Hỗ trợ các đối tượng DER preview | Dùng `BinaryEncodable` cho đối tượng có biểu diễn nhị phân, không giới hạn tên gọi ở DER |
+| Binary data interface | `DEREncodable` | Renamed to `BinaryEncodable` |
+| `PEM` class | Record | Final class |
+| Base64 content in `PEM` | `String` | `byte[]` |
+| Leading data | Byte array could be shared directly per record semantics | Byte array is defensively copied |
+| Decoding generic PEM content | `PEM` record | `PEM` class with `content()`, `decode()`, `type()`, `leadingData()` |
+| Cryptographic errors | Uses existing exceptions from the prior preview | Adds `CryptoException` for cryptographic processing errors |
+| Private key encryption | Has `withEncryption` | Continues support while expanding `EncryptedPrivateKeyInfo` handling |
+| Specifying provider when decoding | No `withFactoriesOf` in the JDK 26 API | Has `withFactoriesOf(Provider)` |
+| Encodable types | Supports preview DER objects | Uses `BinaryEncodable` for objects with binary representations, not limiting the name to DER |
 
-Điểm cần chú ý khi chuyển code JDK 26 sang JDK 27:
+Points to watch when migrating JDK 26 code to JDK 27:
 
-- Thay `DEREncodable` bằng `BinaryEncodable`.
-- Không dùng `PEM.content()` như một `String` trong JDK 27; nó trả về byte array chứa nội dung Base64.
-- `PEM.decode()` trả byte array đã giải mã Base64.
-- `PEM` không còn là record; không dựa vào record accessor semantics hoặc việc chia sẻ mảng `leadingData`.
-- Xử lý `CryptoException` khi encode/decode có mã hóa.
-- Dùng `withFactoriesOf(Provider)` nếu cần điều khiển provider tạo KeyFactory/CertificateFactory.
+- Replace `DEREncodable` with `BinaryEncodable`.
+- Do not use `PEM.content()` as a `String` in JDK 27; it returns a byte array containing the Base64 content.
+- `PEM.decode()` returns a Base64-decoded byte array.
+- `PEM` is no longer a record; do not rely on record accessor semantics or sharing the `leadingData` array.
+- Handle `CryptoException` when encoding/decoding with encryption.
+- Use `withFactoriesOf(Provider)` if you need to control the provider creating `KeyFactory`/`CertificateFactory`.
 
-Không sao chép code JDK 26 preview vào JDK 27 mà không kiểm tra kiểu dữ liệu và chữ ký API. Preview có thể thay đổi giữa các feature release.
+Do not copy JDK 26 preview code into JDK 27 without checking data types and API signatures. Preview features can change between feature releases.
 
-## 11. Tiến trình JDK 28 và cách chọn runtime
+## 11. JDK 28 Progress and Choosing a Runtime
 
-JEP 542 đã được target cho JDK 28 để hoàn tất PEM API sau ba vòng preview ở JDK 25, 26 và 27.
+JEP 542 has been targeted for JDK 28 to finalize the PEM API after three preview rounds in JDK 25, 26, and 27.
 
-Tài liệu Java SE 28 Early Access build 25 hiện thể hiện:
+Java SE 28 Early Access build 25 documentation currently shows:
 
-- `PEMEncoder`, `PEMDecoder`, `PEM` và `BinaryEncodable` không còn dấu preview.
-- Các phương thức `encode`, `encodeToString`, `decode`, `withEncryption`, `withDecryption` và `withFactoriesOf` vẫn hiện diện.
-- Chữ ký API hiện gần với JDK 27, nhưng đây là tài liệu draft của JDK 28 EA và có thể tiếp tục thay đổi.
+- `PEMEncoder`, `PEMDecoder`, `PEM`, and `BinaryEncodable` no longer carry the preview mark.
+- The methods `encode`, `encodeToString`, `decode`, `withEncryption`, `withDecryption`, and `withFactoriesOf` remain present.
+- The API signatures are currently close to JDK 27, but this is draft documentation for JDK 28 EA and may continue to change.
 
-Cách chọn runtime:
+How to choose a runtime:
 
-| Mục đích | Runtime và cờ |
+| Purpose | Runtime and flags |
 |---|---|
-| Ứng dụng production cần JDK đã phát hành | Dùng JDK GA còn được nhà cung cấp hỗ trợ; nếu dùng PEM API trên JDK 27 thì chấp nhận preview |
-| Thử nghiệm PEM API JDK 27 | JDK 27 với `--enable-preview` ở cả compile và run |
-| Kiểm thử tương thích với API hoàn tất dự kiến | JDK 28 Early Access; tài liệu EA hiện không đánh dấu PEM API preview |
-| Production trong tương lai | Chờ JDK 28 GA và xác nhận API cuối cùng trong tài liệu release chính thức |
+| Production application needing a released JDK | Use a vendor-supported GA JDK; if using the PEM API on JDK 27, accept preview status |
+| Experimenting with the JDK 27 PEM API | JDK 27 with `--enable-preview` for both compile and run |
+| Testing compatibility with the expected finalized API | JDK 28 Early Access; EA documentation currently does not mark the PEM API as preview |
+| Future production | Wait for JDK 28 GA and confirm the final API in the official release documentation |
 
-JDK 26 đã hết vòng đời hỗ trợ theo lộ trình Oracle từ tháng 09/2026. Không chọn JDK 26 làm runtime triển khai mới chỉ vì bài học mang tên Java 26.
+JDK 26 reached end of support on Oracle's roadmap in September 2026. Do not choose JDK 26 as a new deployment runtime merely because the lesson is named Java 26.
 
-## 12. Biên dịch và chạy với JDK 27 Preview
+## 12. Compiling and Running with JDK 27 Preview
 
-PEM API trong JDK 27 là preview feature. Cần bật preview ở cả compiler và runtime:
+The PEM API in JDK 27 is a preview feature. Preview must be enabled in both the compiler and runtime:
 
 ~~~bash
 javac --release 27 --enable-preview -d out PemKeyPairDemo.java
 java --enable-preview -cp out PemKeyPairDemo
 ~~~
 
-Nếu thử trên JDK 26 còn được nhà cung cấp hỗ trợ, thay `27` bằng `26`:
+If testing on a vendor-supported JDK 26, replace `27` with `26`:
 
 ~~~bash
 javac --release 26 --enable-preview -d out PemKeyPairDemo.java
 java --enable-preview -cp out PemKeyPairDemo
 ~~~
 
-PEM API nằm trong module `java.base`; không cần thêm module incubator.
+The PEM API resides in the `java.base` module; no incubator module needs to be added.
 
-Khi thử bằng JDK 28 Early Access build có API PEM không còn đánh dấu preview trong tài liệu tương ứng, không dùng `--enable-preview` cho PEM API. Tuy nhiên, chỉ dùng EA để kiểm thử tương thích, không triển khai production.
+When testing with a JDK 28 Early Access build where the PEM API is no longer marked preview in the corresponding documentation, do not use `--enable-preview` for the PEM API. However, only use EA for compatibility testing, not for production deployment.
 
-Nếu compiler không nhận ra `PEMEncoder`, `PEMDecoder` hoặc `BinaryEncodable`, hãy kiểm tra:
+If the compiler does not recognize `PEMEncoder`, `PEMDecoder`, or `BinaryEncodable`, check:
 
-1. Compiler có đúng JDK 27 trở lên không.
-2. `--release` có đang đặt thấp hơn 27 không.
-3. `--enable-preview` đã được bật khi biên dịch chưa.
-4. Runtime có cùng feature release với compiler không.
-5. IDE, CI và terminal có thực sự dùng cùng JDK không.
+1. Whether the compiler is actually JDK 27 or later.
+2. Whether `--release` is set lower than 27.
+3. Whether `--enable-preview` was enabled when compiling.
+4. Whether the runtime is the same feature release as the compiler.
+5. Whether the IDE, CI, and terminal are actually using the same JDK.
 
-## 13. Nguyên tắc bảo mật khi vận hành PEM
+## 13. Security Principles When Operating with PEM
 
-PEM chỉ định dạng dữ liệu. An toàn phụ thuộc cách quản lý khóa, chứng chỉ, mật khẩu, provider và chuỗi tin cậy.
+PEM only formats data. Security depends on how keys, certificates, passwords, providers, and trust chains are managed.
 
-- Không commit private key hoặc PEM chứa private key vào Git, artifact công khai, ticket hoặc log.
-- Không in nội dung `PRIVATE KEY` hay `ENCRYPTED PRIVATE KEY` ra console/log.
-- Dùng secret manager hoặc cơ chế cấp phát mật khẩu an toàn; không hard-code password.
-- Giữ private key ở trạng thái không mã hóa chỉ khi có lý do rõ ràng và storage được bảo vệ phù hợp.
-- Nếu khóa không cần export, cân nhắc HSM, smart card hoặc dịch vụ quản lý khóa thay vì xuất ra PEM.
-- Dùng PKCS #8 `ENCRYPTED PRIVATE KEY` khi cần lưu trữ private key có mật khẩu.
-- Chọn thuật toán PBE và tham số theo chính sách mật mã hiện hành; kiểm tra provider hỗ trợ trước khi triển khai.
-- Xác minh chứng chỉ và chuỗi tin cậy độc lập sau khi decode.
-- Kiểm tra public key trong chứng chỉ khớp với private key dự định sử dụng.
-- Không xem việc Base64 decode thành công là xác minh chữ ký, nguồn gốc hoặc tính hợp lệ của dữ liệu.
-- Khi nhận PEM từ nguồn không tin cậy, giới hạn kích thước input, số khối, số lần parse và xử lý lỗi có kiểm soát.
+- Do not commit private keys or PEMs containing private keys to Git, public artifacts, tickets, or logs.
+- Do not print `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY` contents to the console/logs.
+- Use a secret manager or secure password provisioning mechanism; do not hard-code passwords.
+- Keep private keys unencrypted only when there is a clear reason and storage is appropriately protected.
+- If a key does not need to be exported, consider an HSM, smart card, or key management service instead of exporting to PEM.
+- Use PKCS #8 `ENCRYPTED PRIVATE KEY` when storing a password-protected private key.
+- Choose PBE algorithms and parameters according to current cryptographic policy; verify provider support before deployment.
+- Verify certificates and trust chains independently after decoding.
+- Verify that the public key in the certificate matches the intended private key.
+- Do not treat successful Base64 decoding as verification of signature, origin, or data validity.
+- When accepting PEM from untrusted sources, limit input size, block count, parse attempts, and handle errors in a controlled manner.
 
-Nếu ứng dụng sử dụng nhiều provider, hãy kiểm thử trên đúng provider và runtime triển khai. API PEM tạo đối tượng qua JCA; việc một provider hỗ trợ thuật toán hoặc định dạng cụ thể vẫn là điều kiện cần được xác minh.
+If the application uses multiple providers, test on the exact deployment provider and runtime. The PEM API creates objects via JCA; whether a provider supports a specific algorithm or format remains a condition that must be verified.
 
-## 14. Checklist tích hợp
+## 14. Integration Checklist
 
-Trước khi đưa PEM vào ứng dụng:
+Before introducing PEM into an application:
 
-1. Xác nhận JDK GA và trạng thái preview của đúng phiên bản.
-2. Xác định rõ PEM label và cấu trúc bên trong: X.509, PKCS #8, CRL hay dữ liệu khác.
-3. Dùng `decode(String, Class)` hoặc `decode(InputStream, Class)` khi biết kiểu dữ liệu mong đợi.
-4. Dùng `PEM` tổng quát khi cần giữ dữ liệu không có lớp Java tương ứng; không coi đó là parse/validate hoàn chỉnh.
-5. Nếu private key cần mã hóa, chọn chính sách PBE và kiểm tra provider.
-6. Quản lý mật khẩu bằng secret manager hoặc nguồn nhập an toàn.
-7. Kiểm tra chuỗi chứng chỉ, thời hạn, hostname, mục đích sử dụng và thu hồi theo chính sách PKI.
-8. Kiểm thử round-trip encode/decode bằng so sánh encoding hoặc kiểm tra chữ ký.
-9. Kiểm thử lỗi với PEM sai cú pháp, sai nhãn, sai mật khẩu, sai provider và dữ liệu bị cắt.
-10. Đánh giá khả năng tương thích với OpenSSL hoặc hệ thống bên ngoài bằng fixture thực tế.
-11. Cô lập preview API trong adapter/module nội bộ để dễ nâng cấp khi JDK 28 GA hoặc khi preview tiếp tục thay đổi.
+1. Confirm the GA JDK and the preview status of that exact version.
+2. Clearly identify the PEM label and inner structure: X.509, PKCS #8, CRL, or other data.
+3. Use `decode(String, Class)` or `decode(InputStream, Class)` when the expected data type is known.
+4. Use generic `PEM` when you need to preserve data without a corresponding Java class; do not treat that as full parsing/validation.
+5. If private keys need encryption, choose a PBE policy and verify the provider.
+6. Manage passwords via a secret manager or secure input source.
+7. Validate certificate chains, validity periods, hostnames, intended usage, and revocation according to PKI policy.
+8. Test encode/decode round-trips by comparing encodings or verifying signatures.
+9. Test error handling with malformed PEM, wrong labels, wrong passwords, wrong providers, and truncated data.
+10. Evaluate compatibility with OpenSSL or external systems using real fixtures.
+11. Isolate the preview API behind an internal adapter/module for easier upgrading on JDK 28 GA or if the preview changes further.
 
-## 15. Kết luận
+## 15. Conclusion
 
-PEM API cung cấp cách thống nhất để chuyển đổi khóa, chứng chỉ và CRL giữa đối tượng Java và định dạng PEM:
+The PEM API provides a unified way to convert keys, certificates, and CRLs between Java objects and the PEM format:
 
-- `PEMEncoder` tạo PEM từ `BinaryEncodable`.
-- `PEMDecoder` chuyển PEM thành đối tượng Java có kiểu cụ thể.
-- `withEncryption` và `withDecryption` hỗ trợ mã hóa/giải mã private key PKCS #8 bằng mật khẩu.
-- `EncryptedPrivateKeyInfo` cho phép kiểm soát thuật toán PBE và tham số.
-- `PEM` giữ dữ liệu PEM chưa có lớp Java tương ứng, nhưng không tự xác minh nội dung.
-- JDK 26 dùng JEP 524 Preview 2; JDK 27 dùng JEP 538 Preview 3 với các thay đổi quan trọng về `BinaryEncodable` và lớp `PEM`.
-- JEP 542 được target cho JDK 28; tài liệu JDK 28 EA hiện không còn đánh dấu PEM API preview, nhưng chỉ nên dùng EA để kiểm thử cho đến khi bản GA phát hành.
+- `PEMEncoder` creates PEM from `BinaryEncodable`.
+- `PEMDecoder` converts PEM into strongly typed Java objects.
+- `withEncryption` and `withDecryption` support password-based encryption/decryption of PKCS #8 private keys.
+- `EncryptedPrivateKeyInfo` allows control over the PBE algorithm and parameters.
+- `PEM` holds PEM data that does not have a corresponding Java class, though it does not validate content itself.
+- JDK 26 uses JEP 524 Preview 2; JDK 27 uses JEP 538 Preview 3 with significant changes to `BinaryEncodable` and the `PEM` class.
+- JEP 542 is targeted for JDK 28; JDK 28 EA documentation no longer marks the PEM API as preview, but EA should only be used for testing until GA is released.
 
-Hãy xem PEM như một lớp định dạng trao đổi. Việc mã hóa Base64 không bảo vệ bí mật, và việc decode thành công không xác minh độ tin cậy của khóa hoặc chứng chỉ. Quản lý khóa, mật khẩu, provider và kiểm tra PKI vẫn là trách nhiệm riêng của ứng dụng.
+Treat PEM as an exchange format layer. Base64 encoding does not protect secrets, and successful decoding does not verify the trustworthiness of keys or certificates. Key management, passwords, providers, and PKI checks remain the application's own responsibility.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JEP 524 — PEM Encodings of Cryptographic Objects (Second Preview, JDK 26)](https://openjdk.org/jeps/524)
 - [JEP 538 — PEM Encodings of Cryptographic Objects (Third Preview, JDK 27)](https://openjdk.org/jeps/538)
@@ -699,4 +699,3 @@ Hãy xem PEM như một lớp định dạng trao đổi. Việc mã hóa Base64
 - [PEMDecoder — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/security/PEMDecoder.html)
 - [RFC 7468 — Textual Encodings of PKIX, PKCS, and CMS Structures](https://www.rfc-editor.org/rfc/rfc7468.html)
 - [RFC 5958 — Asymmetric Key Packages](https://www.rfc-editor.org/rfc/rfc5958.html)
-

@@ -1,83 +1,83 @@
-# Hàm cập nhật có thể bị gọi lại khi CAS thất bại
+# Update Functions Can Be Re-invoked When CAS Fails
 
-## 1. Điều quan trọng nhất cần hiểu
+## 1. The most important thing to understand
 
-Các biến nguyên tử (*atomic variables*) trong Java như `AtomicInteger`, `AtomicLong` và `AtomicReference` cho phép cập nhật dữ liệu dùng chung giữa nhiều luồng mà không phải đặt một khối `synchronized` quanh mọi phép cập nhật đơn giản. Từ Java 8, các lớp này hỗ trợ những hàm:
+Atomic variables in Java such as `AtomicInteger`, `AtomicLong`, and `AtomicReference` allow shared data to be updated across multiple threads without wrapping every simple update in a `synchronized` block. Since Java 8, these classes support the methods:
 
 - `getAndUpdate(updateFunction)`;
 - `updateAndGet(updateFunction)`;
 - `getAndAccumulate(x, accumulatorFunction)`;
 - `accumulateAndGet(x, accumulatorFunction)`.
 
-Bốn hàm này có một hợp đồng dễ bị bỏ qua: **hàm cập nhật có thể được gọi lại khi lần cập nhật thử thất bại vì tranh chấp giữa các luồng**. Javadoc yêu cầu hàm được truyền vào phải **không có tác dụng phụ** (*side-effect-free*). Đây vẫn là yêu cầu hiện hành trong Java hiện đại, không phải một lưu ý chỉ dành cho Java 8.
+These four methods share an easily overlooked contract: **the update function may be called again when an attempted update fails due to contention among threads**. The Javadoc requires the supplied function to be **side-effect-free**. This remains a current requirement in modern Java, not merely a Java 8 note.
 
-Điều đó có nghĩa một thao tác `updateAndGet(v -> v + 1)` của một luồng có thể:
+That means a single thread's call to `updateAndGet(v -> v + 1)` may:
 
-1. Đọc trạng thái cũ.
-2. Tính giá trị đề xuất.
-3. Thấy một luồng khác đã thay đổi giá trị nên không thể chốt đề xuất.
-4. Đọc lại trạng thái mới.
-5. **Gọi lại cùng lambda** với giá trị mới.
-6. Sau đó mới chốt kết quả của một lần cập nhật nguyên tử.
+1. Read the old state.
+2. Compute the proposed value.
+3. Observe that another thread changed the value, preventing the proposal from being committed.
+4. Re-read the new state.
+5. **Invoke the same lambda again** with the new value.
+6. Only then commit the result of a single atomic update.
 
-Vì vậy không được đặt hành động như **gửi email, trừ tiền, ghi database, phát event hoặc tăng một bộ đếm nghiệp vụ bên ngoài** trong lambda rồi mặc định nó chỉ chạy một lần.
+Therefore, you must never place actions such as **sending an email, charging money, writing to a database, emitting an event, or incrementing an external business counter** inside the lambda and assume it runs only once.
 
-**Phân biệt cốt lõi:** Một lần gọi phương thức atomic có thể **chốt đúng một lần cập nhật**, nhưng **số lần đánh giá hàm tính có thể lớn hơn một**. CAS không đảm bảo *exactly-once execution* cho code ở bên trong hàm cập nhật.
+**Core distinction:** A single atomic method call may **commit exactly one update**, while **the number of function evaluations can be greater than one**. CAS does not guarantee *exactly-once execution* for code inside the update function.
 
-Bài này giải thích cơ chế CAS, API trả giá trị cũ/mới, sự khác nhau giữa hàm thuần và hàm có tác dụng phụ, các ví dụ tranh chấp có thể kiểm thử lặp lại, biến tham chiếu, hàm tích lũy có tính giao hoán/kết hợp, ABA, cách đặt side effect ngoài vòng retry, cùng những giới hạn còn lại ở tầng hệ thống.
+This lesson explains the CAS mechanism, APIs returning old/new values, the difference between pure functions and side-effecting functions, repeatable contention test examples, reference variables, associative/commutative accumulation functions, ABA, placing side effects outside the retry loop, and remaining system-level boundaries.
 
-Các chương trình hoàn chỉnh được viết cho **JDK 17+**; phần API atomics trọng tâm đã có từ Java 8 và vẫn được hỗ trợ. Ví dụ dùng `record` cần Java 16+, vì vậy nếu dự án thực sự biên dịch với Java 8 có thể thay `record` bằng class bất biến thông thường.
+Complete programs are written for **JDK 17+**; the core atomics API has existed since Java 8 and remains supported. Examples using `record` require Java 16+, so if a project genuinely compiles with Java 8 you can replace `record` with a regular immutable class.
 
-## 2. CAS là gì?
+## 2. What is CAS?
 
-CAS là viết tắt của **Compare-And-Set**. Với một biến nguyên tử `value`:
+CAS stands for **Compare-And-Set**. Given an atomic variable `value`:
 
 ```java
-// Đoạn minh họa:
+// Illustrative snippet:
 boolean success = value.compareAndSet(
     expectedValue,
     newValue
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Nếu giá trị hiện tại đúng với `expectedValue` tại điểm thực hiện CAS, đặt `newValue` và trả `true`.
-- Nếu giá trị đã thay đổi, không ghi `newValue` và trả `false`.
+- If the current value equals `expectedValue` at the moment CAS executes, set `newValue` and return `true`.
+- If the value has changed, do not write `newValue` and return `false`.
 
-Tác vụ kiểm tra và đặt giá trị diễn ra như **một thao tác nguyên tử**, nên hai luồng không thể cùng “thắng” với cùng một trạng thái kỳ vọng đã bị thay đổi theo hai giá trị khác nhau.
+The check and set occur as **a single atomic operation**, so two threads cannot both "win" from the same expected state and apply conflicting changes.
 
-### 2.1. Ví dụ timeline hai luồng
+### 2.1. Two-thread timeline example
 
-Giả sử `AtomicInteger number` ban đầu là `10`. Luồng A gọi `updateAndGet(n -> n + 1)`, luồng B sửa giá trị thành `100` đúng lúc A đang tính.
+Suppose `AtomicInteger number` starts at `10`. Thread A calls `updateAndGet(n -> n + 1)`, while thread B changes the value to `100` right while A is computing.
 
-| Bước | Luồng A | Luồng B | Giá trị atomic |
+| Step | Thread A | Thread B | Atomic value |
 | --- | --- | --- | --- |
-| 1 | Đọc `10` | — | `10` |
-| 2 | Tính `f(10) = 11` | — | `10` |
-| 3 | Chưa thực hiện CAS | `compareAndSet(10,100)` thành công | `100` |
-| 4 | `compareAndSet(10,11)` thất bại | — | `100` |
-| 5 | Đọc lại `100` | — | `100` |
-| 6 | **Gọi lại** `f(100) = 101` | — | `100` |
-| 7 | `compareAndSet(100,101)` thành công | — | `101` |
+| 1 | Reads `10` | — | `10` |
+| 2 | Computes `f(10) = 11` | — | `10` |
+| 3 | Has not run CAS yet | `compareAndSet(10,100)` succeeds | `100` |
+| 4 | `compareAndSet(10,11)` fails | — | `100` |
+| 5 | Re-reads `100` | — | `100` |
+| 6 | **Re-invokes** `f(100) = 101` | — | `100` |
+| 7 | `compareAndSet(100,101)` succeeds | — | `101` |
 
-Sau đó:
+Afterward:
 
 ```text
-Giá trị cuối:                  101
-Số lần lambda của A được gọi:    2
-Số lần cập nhật do A chốt:       1
+Final value:                      101
+Number of times A's lambda ran:     2
+Number of updates committed by A:   1
 ```
 
-Lần tính ra `11` **không được ghi vào atomic variable** vì CAS thua. Tuy nhiên, bất kỳ tác dụng phụ nào mà lambda đã thực hiện khi tính `11` vẫn có thể đã diễn ra.
+The computation yielding `11` **was not written into the atomic variable** because CAS lost. However, any side effect the lambda executed while computing `11` may already have occurred.
 
-### 2.2. Mô hình vòng lặp CAS
+### 2.2. CAS loop model
 
-Có thể hình dung `updateAndGet` tương tự mã khái niệm:
+You can visualize `updateAndGet` as conceptually similar to:
 
 ```java
-// Mô phỏng ý tưởng; không phải mã nguồn đặc tả
-// hay cam kết chính xác chiến lược nội bộ của mọi JDK.
+// Conceptual illustration; not specification source code
+// or a guarantee of internal strategy across all JDKs.
 static int conceptualUpdate(
     AtomicInteger value,
     IntUnaryOperator update
@@ -91,34 +91,34 @@ static int conceptualUpdate(
             return proposed;
         }
 
-        // CAS thất bại: tính lại từ trạng thái mới.
+        // CAS failed: recompute from the new state.
     }
 }
 ```
 
-Chính lệnh `update.applyAsInt(observed)` nằm **bên trong vòng retry**, do đó có thể được chạy lại. Javadoc quy định hành vi hợp đồng; nó **không cam kết đúng cú pháp vòng lặp này** hoặc một số lần thử cố định cho mọi triển khai.
+The `update.applyAsInt(observed)` call itself sits **inside the retry loop**, which is why it can be re-executed. The Javadoc specifies the behavioral contract; it **does not promise this exact loop syntax** or a fixed retry count across all implementations.
 
-**Lưu ý:** CAS có thể được thử lại vì một luồng khác thay đổi cùng biến. Không có bảo đảm rằng một lambda nhất định luôn chạy hai lần, hoặc mỗi operation luôn có ít nhất một lần retry. Khi không có tranh chấp, lambda thường chỉ chạy một lần; khi có tranh chấp, số lần thử phụ thuộc lịch thực thi và runtime.
+**Note:** CAS can be retried because another thread modified the same variable. There is no guarantee that a given lambda always runs twice, or that every operation has at least one retry. Without contention, the lambda typically runs once; under contention, retry counts depend on scheduling and runtime.
 
-## 3. Những API có cùng cảnh báo về callback
+## 3. APIs sharing this callback warning
 
-| Kiểu | API tiêu biểu | Loại hàm |
+| Type | Representative APIs | Function type |
 | --- | --- | --- |
 | `AtomicInteger` | `getAndUpdate`, `updateAndGet` | `IntUnaryOperator` |
 | `AtomicInteger` | `getAndAccumulate`, `accumulateAndGet` | `IntBinaryOperator` |
-| `AtomicLong` | Các cặp phương thức tương ứng | `LongUnaryOperator`, `LongBinaryOperator` |
-| `AtomicReference<V>` | Các cặp phương thức tương ứng | `UnaryOperator<V>`, `BinaryOperator<V>` |
-| `AtomicIntegerArray` / `AtomicLongArray` | `updateAndGet(index, f)` và các hàm tương ứng | Hàm trên phần tử tại index |
-| `AtomicReferenceArray<V>` | Các hàm cập nhật có index | Hàm trên tham chiếu phần tử |
-| `AtomicIntegerFieldUpdater` / `AtomicLongFieldUpdater` / `AtomicReferenceFieldUpdater` | Các hàm cập nhật field của object | Hàm trên field được quản lý |
-| `LongAccumulator` / `DoubleAccumulator` | `accumulate(x)` với hàm được cung cấp khi khởi tạo | Hàm tích lũy có thể được đánh giá lại |
+| `AtomicLong` | Corresponding method pairs | `LongUnaryOperator`, `LongBinaryOperator` |
+| `AtomicReference<V>` | Corresponding method pairs | `UnaryOperator<V>`, `BinaryOperator<V>` |
+| `AtomicIntegerArray` / `AtomicLongArray` | `updateAndGet(index, f)` and corresponding methods | Function on element at `index` |
+| `AtomicReferenceArray<V>` | Indexed update methods | Function on element reference |
+| `AtomicIntegerFieldUpdater` / `AtomicLongFieldUpdater` / `AtomicReferenceFieldUpdater` | Object field update methods | Function on managed field |
+| `LongAccumulator` / `DoubleAccumulator` | `accumulate(x)` with constructor-supplied function | Accumulation function that may be re-evaluated |
 
-Mọi trường hợp có callback nằm trong cơ chế retry/đồng bộ đều cần xem **hợp đồng của đúng lớp**. Đặc biệt, với `LongAccumulator`/`DoubleAccumulator`, hàm tích lũy không chỉ cần không có tác dụng phụ mà còn cần **phù hợp với thứ tự gộp không xác định**.
+Any case where a callback sits inside a retry/synchronization mechanism requires checking **the contract of that exact class**. In particular, with `LongAccumulator`/`DoubleAccumulator`, the accumulation function must not only be side-effect-free, it must also **suit non-deterministic combining orders**.
 
-### 3.1. Các overload trọng tâm
+### 3.1. Core overloads
 
 ```java
-// Chữ ký khái niệm của AtomicInteger:
+// Conceptual signatures for AtomicInteger:
 int getAndUpdate(IntUnaryOperator updateFunction);
 
 int updateAndGet(IntUnaryOperator updateFunction);
@@ -134,25 +134,25 @@ int accumulateAndGet(
 );
 ```
 
-Cặp `getAnd...` trả **giá trị trước lần cập nhật thành công**, còn cặp `...AndGet` trả **giá trị sau khi cập nhật thành công**.
+The `getAnd...` pair returns **the value before the successful update**, while the `...AndGet` pair returns **the value after the successful update**.
 
-Đối với hàm nhị phân, thứ tự tham số là:
+For binary functions, the parameter order is:
 
 ```java
 (currentValue, suppliedUpdate) -> newValue
 ```
 
-Không đảo thứ tự hai tham số nếu phép tính không giao hoán, chẳng hạn phép trừ, ghép chuỗi hoặc cập nhật một record nhiều trường.
+Do not swap the two parameters if the operation is non-commutative, such as subtraction, string concatenation, or updating a multi-field record.
 
-### 3.2. getAndAdd/incrementAndGet khác gì?
+### 3.2. How are getAndAdd/incrementAndGet different?
 
-`AtomicInteger.incrementAndGet()`, `getAndIncrement()`, `addAndGet(delta)` hoặc `getAndAdd(delta)` không nhận lambda do người dùng cung cấp, vì vậy không có rủi ro **callback chứa side effect bị gọi lại**. Đây thường là lựa chọn đơn giản hơn khi chỉ muốn tăng/giảm/cộng một số cố định.
+`AtomicInteger.incrementAndGet()`, `getAndIncrement()`, `addAndGet(delta)`, and `getAndAdd(delta)` do not take a user-supplied lambda, so there is no risk of **re-invoking a callback containing side effects**. They are usually the simpler choice when you only want to increment, decrement, or add a fixed number.
 
-Điều đó không biến mọi nghiệp vụ có increment thành exactly-once xuyên các request, DB hoặc nhiều máy. Nó chỉ loại bỏ **callback tùy ý** khỏi phép cập nhật atomic trong bộ nhớ.
+That does not make every business workflow using increments exactly-once across requests, databases, or multiple machines. It only eliminates **arbitrary callbacks** from the in-memory atomic update.
 
-## 4. Ví dụ 1 — nhận diện giá trị cũ/mới và thứ tự tham số
+## 4. Example 1 — Identifying old/new values and parameter order
 
-Tạo file **ApiBasicsDemo.java**:
+Create the file **ApiBasicsDemo.java**:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -196,14 +196,14 @@ public class ApiBasicsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ApiBasicsDemo.java
 java ApiBasicsDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 getAndUpdate.old=10
@@ -214,24 +214,24 @@ accumulateAndGet.new=22
 final=22
 ```
 
-Từng bước:
+Step by step:
 
-1. `getAndUpdate(v -> v+2)` chuyển `10 → 12` nhưng trả `10`.
-2. `updateAndGet(v -> v*2)` chuyển `12 → 24` và trả `24`.
-3. `getAndAccumulate(3,(current,delta)->current+delta)` chuyển `24 → 27`, trả giá trị cũ `24`.
-4. `accumulateAndGet(5,(current,delta)->current-delta)` chuyển `27 → 22`, trả giá trị mới `22`.
+1. `getAndUpdate(v -> v+2)` changes `10 → 12` but returns `10`.
+2. `updateAndGet(v -> v*2)` changes `12 → 24` and returns `24`.
+3. `getAndAccumulate(3,(current,delta)->current+delta)` changes `24 → 27`, returning the old value `24`.
+4. `accumulateAndGet(5,(current,delta)->current-delta)` changes `27 → 22`, returning the new value `22`.
 
-Ví dụ không có tranh chấp nên giúp hiểu return value. Khi có CAS retry, giá trị “cũ” được trả là giá trị ngay trước **lần cập nhật thực sự thành công**, không nhất thiết là giá trị đọc ở **lần đánh giá lambda đầu tiên**.
+This uncontended example clarifies return values. Under CAS retry, the returned "old" value is the value immediately before **the update attempt that actually succeeded**, not necessarily the value read during the **first lambda evaluation**.
 
-## 5. Ví dụ 2 — chứng minh lambda được gọi lại một cách xác định
+## 5. Example 2 — Proving deterministically that the lambda is re-invoked
 
-Không nên kiểm thử retry bằng cách chạy hai thread thật nhanh và *hy vọng* chúng va chạm. Mỗi lần chạy có lịch thực thi khác nhau, nên có thể tình cờ không có CAS fail.
+You should not test retry behavior by running two fast threads and *hoping* they collide. Every run has different thread scheduling, so a CAS failure might happen not to occur.
 
-Thay vào đó, dùng `CountDownLatch` để buộc luồng A dừng **sau khi lambda đọc đầu vào nhưng trước khi CAS chốt**, rồi cho luồng chính thay đổi giá trị. Khi A được tiếp tục, CAS của lần đầu chắc chắn thất bại trong thí nghiệm có điều phối này.
+Instead, use a `CountDownLatch` to force thread A to pause **after the lambda reads its input but before CAS commits**, and then let the main thread mutate the value. When A resumes, its first CAS is guaranteed to fail in this coordinated experiment.
 
-**Đây là phương pháp kiểm thử, không phải code production.** Không đặt `await`/`sleep` trong callback atomic ở hệ thống thật.
+**This is a testing technique, not production code.** Never place `await`/`sleep` inside an atomic callback in a real system.
 
-Tạo file **CASRetryDeterministicDemo.java**:
+Create the file **CASRetryDeterministicDemo.java**:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -286,11 +286,11 @@ public class CASRetryDeterministicDemo {
                 );
             }
 
-            // A đã đọc old=10 nhưng chưa CAS.
+            // A has read old=10 but has not performed CAS yet.
             boolean changed =
                 value.compareAndSet(10, 100);
 
-            // Cho A đi tiếp: lần CAS với 10 sẽ thua.
+            // Let A proceed: the CAS expecting 10 will lose.
             resume.countDown();
 
             System.out.println(
@@ -322,7 +322,7 @@ javac CASRetryDeterministicDemo.java
 java CASRetryDeterministicDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 interferenceCAS=true
@@ -331,65 +331,65 @@ callbackCalls=2
 stored=101
 ```
 
-**Vì sao đúng hai lần trong thí nghiệm này?**
+**Why exactly two times in this experiment?**
 
-- A được đồng bộ để đọc `10` và chờ, nên callback tính lần đầu từ `10`.
-- Luồng chính thực hiện `compareAndSet(10,100)` thành công.
-- Sau release, A thử CAS `10 → 11` nhưng giá trị hiện tại là `100`; CAS thua.
-- A đọc lại `100`, lambda chạy lần thứ hai và đề xuất `101`.
-- Không còn luồng cạnh tranh mới, nên lần CAS thứ hai chốt `101`.
+- A is synchronized to read `10` and wait, so the callback evaluates first from `10`.
+- The main thread executes `compareAndSet(10,100)` successfully.
+- After release, A attempts CAS `10 → 11`, but the current value is `100`; CAS loses.
+- A re-reads `100`, the lambda runs a second time, and it proposes `101`.
+- No new competing thread intervenes, so the second CAS commits `101`.
 
-Điều phải rút ra **không phải** “lambda luôn chạy hai lần”. Điều quan trọng là **Java được phép gọi lại lambda**, và một callback đúng đắn phải an toàn khi điều đó xảy ra. Kết quả số lần trong sản xuất không thể suy ra chỉ từ số lượng luồng.
+The takeaway **is not** "the lambda always runs twice". The crucial point is that **Java is permitted to re-invoke the lambda**, and a correct callback must remain safe when that happens. In production, invocation counts cannot be deduced solely from thread count.
 
-## 6. Tác dụng phụ (side effect) tại sao nguy hiểm?
+## 6. Why are side effects dangerous?
 
-Một lambda có tác dụng phụ là lambda thay đổi thứ gì đó ngoài giá trị đề xuất cho atomic variable:
+A lambda with a side effect is one that changes anything other than returning the proposed value for the atomic variable:
 
-- Gửi email, SMS, notification hoặc gọi webhook.
-- Gọi API tạo đơn hàng, trừ tiền, cấp token hay tạo file.
-- Ghi DB, phát event, đưa message vào queue.
-- Ghi `List` mutable, sửa trường của object khác.
-- Tăng metric/bộ đếm bên ngoài callback.
-- Ghi log có ý nghĩa nghiệp vụ, ghi audit event.
-- Lấy `Random`/clock hay đọc trạng thái bên ngoài thay đổi liên tục để quyết định giá trị.
+- Sending an email, SMS, notification, or calling a webhook.
+- Calling an API to create an order, charge money, issue a token, or create a file.
+- Writing to a DB, emitting an event, or pushing a message to a queue.
+- Writing to a mutable `List` or mutating a field on another object.
+- Incrementing a metric or counter outside the callback.
+- Writing a business-significant log entry or audit event.
+- Reading `Random`/clock or continuously changing external state to decide the value.
 
-Khi CAS thất bại, **giá trị đề xuất của lần tính thua bị bỏ qua**, nhưng tác dụng phụ đã thực hiện **không được rollback**.
+When CAS fails, **the proposed value from the losing evaluation is discarded**, yet any side effect already executed **is not rolled back**.
 
-### 6.1. Một lần cập nhật nhưng hai lần gửi sự kiện
+### 6.1. One update, yet two event emissions
 
 ```java
-// Phản ví dụ; không đưa code này vào production.
+// Counterexample; do not put this code into production.
 AtomicInteger value = new AtomicInteger(10);
 
 int updated = value.updateAndGet(old -> {
-    emailService.send("updated");  // Tác dụng phụ!
+    emailService.send("updated");  // Side effect!
     return old + 1;
 });
 ```
 
-Giả sử một lần CAS thua và lambda được gọi lại:
+Suppose one CAS loses and the lambda is re-invoked:
 
 ```text
-Lambda lần 1: email gửi, đề xuất 11, CAS thất bại.
-Lambda lần 2: email gửi, đề xuất 101, CAS thành công.
+Lambda attempt 1: email sent, proposes 11, CAS fails.
+Lambda attempt 2: email sent, proposes 101, CAS succeeds.
 
-Kết quả: atomic variable nhận một lần cập nhật của
-luồng gọi, nhưng có thể đã gửi hai email.
+Result: the atomic variable receives one update from
+the calling thread, yet two emails may have been sent.
 ```
 
-Lỗi này có thể xảy ra ngay cả khi chỉ có **một invocation** từ thread A: nguyên nhân là **retry nội bộ do tranh chấp**, không nhất thiết vì caller gọi API hai lần.
+This bug can occur even with **a single invocation** from thread A: the cause is **internal retry due to contention**, not necessarily the caller invoking the API twice.
 
-### 6.2. Vì sao idempotency quan trọng?
+### 6.2. Why is idempotency important?
 
-Một hàm không có tác dụng phụ không cần là **idempotent theo toán học**. Ví dụ `f(x)=x+1` **không idempotent** vì `f(f(x)) != f(x)`, nhưng lại **an toàn để đánh giá lại trong CAS loop**, do các kết quả thất bại không được ghi.
+A side-effect-free function does not need to be **mathematically idempotent**. For example, `f(x)=x+1` is **not idempotent** because `f(f(x)) != f(x)`, yet it is **safe to re-evaluate inside a CAS loop**, because failed results are never committed.
 
-Điều cần là hàm **side-effect-free**, dựa trên đầu vào thích hợp, có thể tính lại theo trạng thái mới mà không thực hiện hành động bên ngoài lặp thừa.
+What is required is a **side-effect-free** function based on appropriate inputs that can recompute from the new state without repeating external actions.
 
-Nếu business action là gửi event hoặc trừ tiền, idempotency ở hệ thống ngoài là yêu cầu bổ sung, không thể biến callback có side effect thành “thuần” chỉ bằng cách hy vọng callback ít retry.
+If the business action sends an event or charges money, idempotency in the external system is an additional requirement—you cannot turn a side-effecting callback into a "pure" one merely by hoping it rarely retries.
 
-## 7. Ví dụ 3 — đo số lần tác dụng phụ bị dư ra
+## 7. Example 3 — Measuring excess side-effect executions
 
-Tạo file **SideEffectOvercountDemo.java**. `AtomicInteger events` mô phỏng số lần side effect xảy ra; nó **không phải** mẫu khuyến khích gửi event bên trong callback.
+Create the file **SideEffectOvercountDemo.java**. `AtomicInteger events` simulates how many times a side effect occurs; it is **not** a recommended pattern for emitting events inside a callback.
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -416,7 +416,7 @@ public class SideEffectOvercountDemo {
         try {
             Future<Integer> pending = pool.submit(
                 () -> value.updateAndGet(old -> {
-                    // Cố tình đặt side effect sai chỗ.
+                    // Deliberately placing a side effect in the wrong place.
                     int call = events.incrementAndGet();
 
                     if (call == 1) {
@@ -487,36 +487,36 @@ sideEffects=2
 workerCommittedUpdates=1
 ```
 
-Ở đây, luồng worker chốt **một** lần cập nhật từ `100` lên `101`, nhưng callback của nó đã chạy hai lần. Bộ đếm ngoài map/atomic mục tiêu nhận **hai** lần tăng. Một hệ thống đặt thanh toán/email ngay trong callback có thể dẫn đến ghi nhận sai.
+Here, the worker thread commits **one** update from `100` to `101`, yet its callback ran twice. The counter outside the target map/atomic received **two** increments. A system placing payment/email logic right inside the callback could record duplicates.
 
-Chỉ dùng các latch trong bài kiểm thử để tạo một lịch thực thi có kiểm soát. Khi chạy thật, lambda có thể được đánh giá một, hai hoặc nhiều lần tùy tranh chấp; **đừng đặt nghiệp vụ đúng đắn vào giả định số lần callback**.
+Use latches only in tests to construct a controlled execution schedule. In real execution, the lambda can be evaluated once, twice, or many times depending on contention; **never base business correctness on assumed callback counts**.
 
-## 8. Cách đúng: tính thuần trong lambda, hành động sau khi thành công
+## 8. The right way: pure computation in the lambda, action after success
 
-Khi thao tác chỉ cần cộng/tính state, giữ lambda **thuần**:
+When an operation only needs to add or compute state, keep the lambda **pure**:
 
 ```java
-// Đoạn minh họa, atomic đã được khởi tạo.
+// Illustrative snippet, atomic is already initialized.
 int committed = atomic.updateAndGet(
     old -> Math.addExact(old, 1)
 );
 
-// Chỉ thực hiện sau khi lời gọi atomic đã trả về.
+// Execute only after the atomic call returns.
 auditLogger.recordCommittedValue(committed);
 ```
 
-`Math.addExact` cho phép phát hiện overflow thay vì lặng lẽ wrap số nguyên. Đoạn này an toàn hơn việc log bên trong lambda vì một lần gọi `updateAndGet` thành công trả về **một lần** rồi mới log.
+`Math.addExact` detects overflow instead of silently wrapping integers. This is safer than logging inside the lambda because a successful `updateAndGet` call returns **once**, and only then logs.
 
-Tuy nhiên, phải phân biệt hai mức độ bảo đảm:
+However, two guarantee levels must be distinguished:
 
-- **Không bị nhân số lần vì CAS retry nội bộ:** Khi side effect chạy sau `updateAndGet` trả về, retry nội bộ không tự làm side effect ấy chạy lại.
-- **Không có exactly-once toàn hệ thống:** Nếu process crash sau khi cập nhật atomic nhưng trước khi gửi event, event có thể mất. Nếu caller retry sau timeout hoặc request đến hai lần, side effect ngoài map vẫn có thể lặp. Atomic update và DB/email không phải một transaction chung.
+- **Not multiplied by internal CAS retries:** When the side effect runs after `updateAndGet` returns, internal retries do not re-trigger that side effect.
+- **No system-wide exactly-once guarantee:** If the process crashes after the atomic update but before emitting the event, the event can be lost. If the caller retries after a timeout or the request arrives twice, the external side effect can still repeat. An atomic update and a DB/email call do not form a shared transaction.
 
-Với thao tác nghiệp vụ có tiền hoặc dữ liệu bền vững, cần thiết kế transaction, idempotency key, outbox hoặc cơ chế xác nhận tương ứng.
+For business actions involving money or durable data, design transactions, idempotency keys, outboxes, or appropriate confirmation mechanisms.
 
-### Ví dụ 4 — PureAfterCommitDemo.java
+### Example 4 — PureAfterCommitDemo.java
 
-Tạo file sau để minh họa cùng tình huống CAS thua, nhưng counter thông báo nằm **sau** khi hàm atomic trả về:
+Create the following file to demonstrate the same CAS-loss scenario, except the notification counter sits **after** the atomic method returns:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -566,8 +566,8 @@ public class PureAfterCommitDemo {
                     return old + 1;
                 });
 
-                // Bên ngoài vòng CAS: chỉ chạy khi
-                // updateAndGet đã hoàn tất bình thường.
+                // Outside the CAS loop: runs only when
+                // updateAndGet completes normally.
                 notifications.incrementAndGet();
                 return updated;
             });
@@ -616,13 +616,13 @@ callbackCalls=2
 notifications=1
 ```
 
-**Giới hạn của ví dụ:** `calls.incrementAndGet()` và các latch **vẫn là side effect bên trong lambda**, được đặt ở đó **chỉ để đo và ép một CAS fail trong test**. Trong code thực tế, callback nên chỉ tính `old + 1` hoặc một kết quả thuần khác. Điểm chứng minh là **thông báo ngoài callback không bị nhân lên theo số lần thử CAS nội bộ**.
+**Limitation of the example:** `calls.incrementAndGet()` and the latches **are still side effects inside the lambda**, placed there **solely to instrument and force a CAS failure in the test**. In real code, the callback should only compute `old + 1` or another pure result. What this proves is that **notifications outside the callback are not multiplied by internal CAS retry attempts**.
 
-## 9. Nhiều luồng: đúng kết quả nhưng không biết trước số lần tính
+## 9. Multiple threads: correct result, unpredictable evaluation count
 
-Với một `AtomicLong`, có thể nhiều luồng cùng `updateAndGet(v -> v + 1)`. Tổng cuối cùng vẫn đúng nếu mọi lời gọi hoàn tất và không overflow, còn số lần đánh giá callback là **biến thiên theo contention**.
+With an `AtomicLong`, multiple threads can concurrently call `updateAndGet(v -> v + 1)`. The final total remains exact if all calls complete without overflow, while the callback evaluation count **varies with contention**.
 
-### Ví dụ 5 — ParallelIncrementDemo.java
+### Example 5 — ParallelIncrementDemo.java
 
 ```java
 import java.util.ArrayList;
@@ -682,38 +682,38 @@ javac ParallelIncrementDemo.java
 java ParallelIncrementDemo
 ```
 
-Stdout không phụ thuộc chính xác vào lịch thực thi, khi mọi task hoàn tất:
+Stdout does not depend on exact execution scheduling once all tasks complete:
 
 ```text
 final=4000
 callbackAtLeastOperations=true
 ```
 
-4 thread × 1000 operations = 4000 cập nhật được chốt. `evaluations` phải có ít nhất 4000 (mỗi update thành công cần đánh giá lambda), và **có thể nhiều hơn** khi tranh chấp làm CAS thua.
+4 threads × 1000 operations = 4000 committed updates. `evaluations` must be at least 4000 (each successful update requires evaluating the lambda), and **may be higher** when contention causes CAS failures.
 
-Không in số lần callback **chính xác** trong một benchmark ngẫu nhiên rồi coi đó là stdout cố định; con số ấy không được bảo đảm. Demo dùng `>= 4000` để kiểm tra invariant, còn bài kiểm thử có latch ở phần 5 tạo retry một cách chắc chắn.
+Do not print an **exact** callback count from a random benchmark run and treat it as fixed stdout; that count is not guaranteed. The demo uses `>= 4000` to check the invariant, while the latch-based test in Section 5 produces a retry deterministically.
 
-**Lưu ý hiệu năng:** Với mục tiêu thuần túy chỉ tăng một bộ đếm, `count.incrementAndGet()` hoặc `count.addAndGet(1)` thường đơn giản hơn. `LongAdder` có thể phù hợp khi nhiều luồng tăng bộ đếm tần suất và cần throughput cao, nhưng có khác biệt về snapshot sẽ được nói ở phần sau.
+**Performance note:** When the sole goal is incrementing a counter, `count.incrementAndGet()` or `count.addAndGet(1)` is usually simpler. `LongAdder` may fit when many threads increment a frequency counter needing high throughput, though it has snapshot differences discussed later.
 
-## 10. Hàm thuần nên có các đặc điểm nào?
+## 10. What properties should a pure function have?
 
-Một hàm cập nhật tốt trong CAS loop nên:
+A good update function inside a CAS loop should:
 
-1. **Tính từ old value và input bất biến**, không tùy tiện đọc/truy cập state có thể thay đổi ngoài atomic.
-2. **Không gây side effect quan sát được** ngoài việc trả giá trị mới.
-3. **Có thể gọi lại** với old value mới sau CAS fail mà không làm thay đổi ý nghĩa nghiệp vụ.
-4. Không gọi I/O, không chờ khóa, future, sleep hoặc timer.
-5. Không sửa object mutable mà nhiều luồng đã có thể nhìn thấy.
-6. Không đòi số lần callback chính xác một để thực hiện nghiệp vụ.
-7. Có chi phí tính toán giới hạn, tránh thêm latency khi contention.
-8. Xử lý overflow, null, validation một cách rõ ràng.
-9. Không gọi recursive update của chính state theo cách gây can thiệp khó đoán.
-10. Trả **giá trị mới** để CAS công bố, chứ không trực tiếp công bố state từ trong lambda.
+1. **Compute from `old` value and immutable inputs**, without arbitrarily reading/accessing external mutable state.
+2. **Cause no observable side effects** beyond returning the new value.
+3. **Be re-invocable** with a new `old` value after a CAS failure without altering business meaning.
+4. Perform no I/O, lock waits, futures, sleeps, or timers.
+5. Not mutate a mutable object that other threads can already observe.
+6. Not require an exact invocation count of one for business logic.
+7. Have bounded computation cost, avoiding extra latency under contention.
+8. Handle overflow, `null`, and validation explicitly.
+9. Not recursively update the same state in ways causing unpredictable interference.
+10. Return the **new value** for CAS to publish, rather than publishing state directly from inside the lambda.
 
-Ví dụ thích hợp:
+Suitable example:
 
 ```java
-// Đoạn minh họa: cộng an toàn khi overflow không được phép.
+// Illustrative snippet: safe addition when overflow is forbidden.
 AtomicLong counter = new AtomicLong(0L);
 
 long after = counter.updateAndGet(
@@ -721,29 +721,29 @@ long after = counter.updateAndGet(
 );
 ```
 
-`Math.addExact` là hàm thuần trên input. Nếu overflow, nó ném `ArithmeticException`; lần gọi không chốt kết quả tính sai. Đây không phải retry do CAS thất bại: một exception từ lambda được truyền ra caller theo contract.
+`Math.addExact` is a pure function on its inputs. On overflow, it throws `ArithmeticException`; the call commits no erroneous value. This is not a CAS failure retry: an exception thrown by the lambda propagates to the caller by contract.
 
-### 10.1. Hàm thuần không cần là idempotent
+### 10.1. Pure functions do not need to be idempotent
 
-Một nhầm lẫn phổ biến là yêu cầu `f(f(x)) == f(x)`. Đó là *idempotence* theo toán học, **không phải điều kiện bắt buộc** với CAS update.
+A common misconception is demanding `f(f(x)) == f(x)`. That is mathematical *idempotence*, **not a requirement** for CAS updates.
 
-`f(x)=x+1` không idempotent nhưng **an toàn để đánh giá lại** vì lần CAS thất bại không commit kết quả trước đó. Điều cần tránh là side effect hoặc lệ thuộc các giá trị ngoài không được kiểm soát.
+`f(x)=x+1` is not idempotent yet is **safe to re-evaluate** because failed CAS attempts never commit prior results. What must be avoided are side effects or dependencies on uncontrolled external values.
 
-### 10.2. Hàm đọc thời gian/Random có được không?
+### 10.2. Can a function read time or Random?
 
-Ví dụ:
+Example:
 
 ```java
-// Không phù hợp nếu mỗi retry phải tuân một quyết định ổn định.
+// Unsuitable if each retry must obey a single stable decision.
 atomic.updateAndGet(old ->
     old + (int) (System.currentTimeMillis() % 3)
 );
 ```
 
-Mỗi lần CAS retry có thể nhận thời gian mới, làm thay đổi đề xuất theo một đầu vào **không được ghi rõ**. Không có side effect ghi state, nhưng kết quả có thể khó tái lập hoặc sai contract business. Nếu timestamp/random value thuộc ý định của một request, tạo nó **một lần bên ngoài** rồi capture giá trị bất biến:
+Each CAS retry can read a new timestamp, altering the proposed value based on an **untracked input**. There is no state-mutating side effect, yet results can be irreproducible or violate business contracts. If a timestamp or random value belongs to a single request's intent, generate it **once outside** and capture the immutable value:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 final int increment = computeDeltaOnceOutside();
 
 atomic.updateAndGet(
@@ -751,27 +751,27 @@ atomic.updateAndGet(
 );
 ```
 
-Cách này giữ cùng input request qua các lần retry, nhưng chỉ đúng khi business muốn delta cố định.
+This preserves the same request input across retries, though it is only appropriate when business logic wants a fixed delta.
 
-## 11. AtomicReference: tránh sửa object đang được chia sẻ
+## 11. AtomicReference: avoid mutating shared objects
 
-`AtomicReference<V>` bảo đảm cập nhật **tham chiếu** bằng CAS. Nó không tự làm mọi trường của object V trở thành thread-safe, cũng không bảo đảm snapshot nếu callback sửa object cũ tại chỗ.
+`AtomicReference<V>` ensures CAS updates of the **reference**. It does not automatically make all fields of object `V` thread-safe, nor does it guarantee snapshots if the callback mutates the old object in place.
 
-Phản ví dụ:
+Counterexample:
 
 ```java
-// Sai: old là object có thể đã được luồng khác quan sát.
+// Wrong: old is an object other threads may already observe.
 reference.updateAndGet(old -> {
-    old.items.add(newItem); // Sửa object cũ trước CAS.
+    old.items.add(newItem); // Mutates old object before CAS.
     return old;
 });
 ```
 
-Dù CAS thất bại, `old.items.add(...)` đã sửa state có thể nhìn thấy ở ngoài. Thậm chí khi trả lại **cùng một tham chiếu**, CAS không có cơ hội kiểm soát cách các field mutable bị thay đổi. Nếu lambda bị gọi lại, cùng một object có thể bị sửa thêm lần nữa.
+Even if CAS fails, `old.items.add(...)` has already mutated externally visible state. Worse, when returning the **exact same reference**, CAS cannot detect how mutable fields changed. If the lambda runs again, the same object can be mutated yet another time.
 
-**Cách khắc phục:** Dùng **immutable value** và trả về **object mới** chứa trạng thái cập nhật. Không mutate object `old`.
+**How to fix:** Use an **immutable value** and return a **new object** containing the updated state. Never mutate `old`.
 
-### Ví dụ 6 — ImmutableReferenceDemo.java
+### Example 6 — ImmutableReferenceDemo.java
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -797,7 +797,6 @@ public class ImmutableReferenceDemo {
 
         System.out.println("old=" + previous);
         System.out.println("new=" + latest);
-
         System.out.println("differentObjects=" +
             (previous != latest));
     }
@@ -817,18 +816,18 @@ new=State[count=6, status=OPEN]
 differentObjects=true
 ```
 
-Đây là mẫu update một **immutable snapshot**. CAS chỉ công bố object mới khi trạng thái cũ vẫn là tham chiếu được mong đợi. Nếu CAS thua, lambda có thể dựng **một object mới khác** từ snapshot mới. Object dựng ra trong lần thử thua có thể bị bỏ đi để GC, **không gây thay đổi trạng thái được chia sẻ**.
+This is the pattern for updating an **immutable snapshot**. CAS publishes the new object only when the old state still matches the expected reference. If CAS loses, the lambda constructs **another new object** from the fresh snapshot. The object built during a failed attempt can be reclaimed by GC **without corrupting shared state**.
 
-**Trade-off:** Nếu mỗi retry cấp phát object lớn, contention cao có thể gây overhead CPU/GC. Hãy cân nhắc cấu trúc value, lượng cấp phát và tần suất cập nhật, nhưng không đánh đổi tính đúng đắn bằng cách mutate old object.
+**Trade-off:** If each retry allocates a large object, high contention can cause CPU/GC overhead. Consider value structure, allocation volume, and update frequency, without sacrificing correctness by mutating old objects.
 
-## 12. LongAccumulator và DoubleAccumulator: thêm yêu cầu về thứ tự
+## 12. LongAccumulator and DoubleAccumulator: additional ordering requirements
 
-`LongAccumulator` và `DoubleAccumulator` cũng là **biến tích lũy concurrent**, nhưng khác `AtomicLong.updateAndGet` ở cách tối ưu cập nhật.
+`LongAccumulator` and `DoubleAccumulator` are also **concurrent accumulators**, differing from `AtomicLong.updateAndGet` in how updates are optimized.
 
-Một `LongAccumulator` nhận hàm nhị phân và identity lúc tạo:
+A `LongAccumulator` takes a binary function and an identity at construction:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 LongAccumulator maximum =
     new LongAccumulator(
         Long::max,
@@ -836,24 +835,24 @@ LongAccumulator maximum =
     );
 ```
 
-Các luồng gọi `maximum.accumulate(x)`. Tài liệu Java yêu cầu:
+Threads call `maximum.accumulate(x)`. The Java documentation states:
 
-- Hàm tích lũy **không có tác dụng phụ**, vì nó có thể được tính lại khi CAS thất bại.
-- **Thứ tự kết hợp giá trị không được bảo đảm** giữa hoặc trong các luồng.
-- Để kết quả dự đoán được, hàm nên **kết hợp** (*associative*) và **giao hoán** (*commutative*).
-- Cần một **identity** phù hợp để `f(identity, x)=x` theo ý nghĩa phép gộp.
+- The accumulation function must be **side-effect-free**, as it may be recomputed when CAS fails.
+- **The order in which values are combined is not guaranteed** across or within threads.
+- For predictable results, the function should be **associative** and **commutative**.
+- A suitable **identity** is needed so `f(identity, x)=x` under the combining semantics.
 
-Ví dụ phù hợp: `Long::sum` với identity `0L`, `Long::max` với `Long.MIN_VALUE`, `Long::min` với `Long.MAX_VALUE`.
+Good examples: `Long::sum` with identity `0L`, `Long::max` with `Long.MIN_VALUE`, `Long::min` with `Long.MAX_VALUE`.
 
-Ví dụ dễ sai: `(a,b)->a-b`, vì phép trừ không có tính giao hoán/kết hợp theo yêu cầu gộp không xác định thứ tự.
+Error-prone example: `(a,b)->a-b`, because subtraction lacks commutativity and associativity required for order-independent combining.
 
-### 12.1. LongAdder khác gì?
+### 12.1. How is LongAdder different?
 
-`LongAdder` tối ưu trường hợp phổ biến: **đếm và tổng**. Nó không nhận callback do bạn cung cấp cho từng phép `increment`/`add`, vì thế không có vấn đề callback tự viết bị chạy lại. Dưới tranh chấp cao, nó thường đạt throughput tốt hơn một atomic counter duy nhất, đánh đổi bằng không gian và cách lấy tổng.
+`LongAdder` optimizes the common case: **counting and summing**. It takes no user-supplied callback per `increment`/`add`, so there is no risk of a user callback running repeatedly. Under high contention, it often achieves higher throughput than a single atomic counter, trading space and how the sum is computed.
 
-**`LongAdder.sum()` và `LongAccumulator.get()` không phải snapshot nguyên tử** nếu có các cập nhật concurrent đang diễn ra. `reset()` hoặc `getThenReset()` cần thận trọng khi cập nhật đồng thời; nếu business đòi một kết quả tuyệt đối nhất quán tại một điểm thời gian, cần mô hình đồng bộ khác.
+**`LongAdder.sum()` and `LongAccumulator.get()` are not atomic snapshots** when concurrent updates are occurring. `reset()` or `getThenReset()` require caution amid concurrent updates; if business logic demands a strictly consistent point-in-time result, a different synchronization model is needed.
 
-### Ví dụ 7 — AccumulatorDemo.java
+### Example 7 — AccumulatorDemo.java
 
 ```java
 import java.util.concurrent.atomic.LongAccumulator;
@@ -894,7 +893,7 @@ javac AccumulatorDemo.java
 java AccumulatorDemo
 ```
 
-Stdout khi không có cập nhật concurrent tại thời điểm đọc:
+Stdout when there are no concurrent updates at read time:
 
 ```text
 max=9
@@ -903,16 +902,16 @@ afterReset=-9223372036854775808
 sum=4
 ```
 
-`Long.MIN_VALUE` là identity của phép lấy maximum; sau reset giá trị trở về identity. Không đọc `getThenReset` như “snapshot transaction” trong lúc nhiều luồng còn cập nhật.
+`Long.MIN_VALUE` is the identity for taking the maximum; after reset, the value returns to the identity. Do not treat `getThenReset` as a "snapshot transaction" while multiple threads are still updating.
 
-**Lưu ý về số thực:** `DoubleAccumulator` với phép cộng số thực có thể có những khác biệt do rounding của floating-point khi thứ tự gộp đổi. Nếu nghiệp vụ yêu cầu kết quả tiền tệ chính xác, không mặc định phép cộng `double` concurrent là phù hợp; chọn biểu diễn số và yêu cầu nhất quán riêng.
+**Floating-point note:** `DoubleAccumulator` with floating-point addition can exhibit rounding differences when combination order changes. If business logic requires exact monetary results, do not assume concurrent `double` addition is suitable; choose dedicated numeric representations and consistency requirements.
 
-## 13. Atomic arrays và field updaters: cùng nguy cơ retry
+## 13. Atomic arrays and field updaters: same retry hazard
 
-Cảnh báo callback chạy lại cũng có ở các phương thức cập nhật phần tử:
+The callback re-invocation warning also applies to element-update methods:
 
 ```java
-// Đoạn minh họa, array đã khởi tạo.
+// Illustrative snippet, array is already initialized.
 AtomicLongArray slots = new AtomicLongArray(2);
 
 long previous = slots.getAndUpdate(
@@ -924,9 +923,9 @@ long newValue = slots.accumulateAndGet(
 );
 ```
 
-Phép cập nhật nguyên tử này áp dụng cho **phần tử tại index được chọn**, không phải một transaction cho cả array. Nếu cần thay đổi đồng thời nhiều index với invariant chung, hai lời gọi atomic riêng biệt không tự bảo đảm trạng thái nhất quán xuyên các phần tử.
+This atomic update applies to **the element at the selected index**, not a transaction across the entire array. If multiple indices must change together under a joint invariant, two separate atomic calls do not guarantee consistent state across elements.
 
-### Ví dụ 8 — AtomicArrayDemo.java
+### Example 8 — AtomicArrayDemo.java
 
 ```java
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -968,14 +967,14 @@ slot0=12
 slot1=7
 ```
 
-Tương tự, các `AtomicIntegerFieldUpdater`, `AtomicLongFieldUpdater` và `AtomicReferenceFieldUpdater` cập nhật field có điều kiện theo CAS và có thể đánh giá lại lambda khi tranh chấp. Chúng có điều kiện riêng về kiểu field, `volatile`, quyền truy cập và cách tạo updater. Đừng dùng updater chỉ để thay một local counter đơn giản; chọn cấu trúc ít phức tạp nhất đáp ứng đúng nhu cầu.
+Similarly, `AtomicIntegerFieldUpdater`, `AtomicLongFieldUpdater`, and `AtomicReferenceFieldUpdater` update fields conditionally via CAS and can re-evaluate lambdas under contention. They carry specific requirements on field type, `volatile`, access rights, and updater creation. Do not use updaters merely to replace a simple counter; choose the least complex structure that satisfies the real need.
 
-## 14. Khi hàm cập nhật ném exception
+## 14. When the update function throws an exception
 
-Điều gì xảy ra nếu callback **tự ném exception**?
+What happens if the callback **itself throws an exception**?
 
 ```java
-// Minh họa:
+// Illustration:
 AtomicInteger value = new AtomicInteger(5);
 
 value.updateAndGet(old -> {
@@ -983,21 +982,21 @@ value.updateAndGet(old -> {
 });
 ```
 
-Nếu exception xuất hiện trước khi hàm trả một proposed value, invocation đó **không chốt cập nhật đề xuất**, và exception đi ra caller. Đây **không phải** một tình huống CAS fail rồi tự retry thông thường.
+If an exception occurs before the function returns a proposed value, that invocation **commits no proposed update**, and the exception propagates to the caller. This is **not** a normal CAS failure followed by automatic retry.
 
-Nhưng nếu callback đã thực hiện side effect trước khi ném exception, side effect không được undo:
+However, if the callback performed a side effect before throwing, that side effect is not undone:
 
 ```java
-// Phản ví dụ:
+// Counterexample:
 value.updateAndGet(old -> {
-    externalService.writeSomething(); // Có thể đã thành công.
+    externalService.writeSomething(); // May have already succeeded.
     throw new IllegalStateException("failed");
 });
 ```
 
-`AtomicInteger` không thể rollback external service. Nếu caller retry invocation, action có thể bị gọi lại. Điều này bổ sung thêm lý do phải để callback thuần.
+`AtomicInteger` cannot roll back an external service. If the caller retries the invocation, the action can be called again. This gives yet another reason to keep callbacks pure.
 
-### Ví dụ 9 — FailedFunctionDemo.java
+### Example 9 — FailedFunctionDemo.java
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1045,21 +1044,21 @@ value=5
 calls=1
 ```
 
-Không có cạnh tranh khác trong ví dụ: lambda chạy một lần rồi ném exception, nên giá trị vẫn `5`. Không suy luận từ đây rằng mọi callback lỗi đều chỉ chạy một lần trong mọi hoàn cảnh — nếu đã có một số retry thành công về mặt tính toán nhưng thua CAS trước khi một lần đánh giá sau đó ném exception, side effect ở các lần trước có thể vẫn đã xảy ra.
+With no contention in this example, the lambda runs once and throws, leaving the value at `5`. Do not infer from this that a failing callback always runs only once in all situations—if prior retry attempts finished computing yet lost CAS before a subsequent evaluation threw an exception, side effects in those earlier attempts could still have occurred.
 
-## 15. ABA: CAS có thể thành công dù state từng đổi
+## 15. ABA: CAS can succeed even though state changed
 
-Đây là một vấn đề liên quan nhưng **khác** việc lambda bị gọi lại.
+This is a related problem, yet **distinct** from lambda re-invocation.
 
-CAS chỉ so giá trị kỳ vọng với giá trị hiện tại (với `AtomicReference`, là **tham chiếu object**). Nếu trạng thái đổi:
+CAS only compares the expected value against the current value (for `AtomicReference`, the **object reference**). If state changes:
 
 ```text
 A -> B -> A
 ```
 
-thì một CAS dựa trên giá trị kỳ vọng `A` có thể thành công vì hiện tại lại là `A`. CAS không tự biết state đã từng ở `B`.
+then a CAS expecting `A` can succeed because the current value is `A` again. CAS cannot tell on its own that state visited `B`.
 
-### Ví dụ 10 — AbaDemo.java
+### Example 10 — AbaDemo.java
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -1100,47 +1099,47 @@ staleCAS=true
 final=C
 ```
 
-Các string literal `"A"` trong ví dụ cùng tham chiếu được intern, nên CAS tham chiếu có thể nhận ra cùng object khi state trở về A.
+The string literals `"A"` in this example share the same interned reference, so reference CAS sees the same object when state returns to `A`.
 
-**Bài học:** CAS chỉ kiểm tra trạng thái hiện tại, không tự kiểm tra lịch sử. Nếu invariant của hệ thống yêu cầu phát hiện một trạng thái đã bị thay đổi rồi khôi phục, cân nhắc **version/stamp**, chẳng hạn `AtomicStampedReference` hoặc immutable state có version được cập nhật cùng CAS.
+**Lesson:** CAS checks only current state, not history. If a system invariant requires detecting that a state changed and was restored, consider **versions/stamps**, such as `AtomicStampedReference` or an immutable state carrying a version updated alongside CAS.
 
-Không dùng ABA làm giải thích mặc định cho mọi lần CAS fail. Chủ đề chính của bài là: **khi CAS fail thì update function có thể được đánh giá lại**; ABA là một tình huống khác, khi CAS có thể thành công dù đã có thay đổi trung gian.
+Do not use ABA as a catch-all explanation for every CAS failure. The main topic of this lesson is: **when CAS fails, the update function may be re-evaluated**; ABA is a separate case where CAS can succeed despite intermediate changes.
 
-## 16. Chọn đúng công cụ cho biến tích lũy
+## 16. Choosing the right accumulator tool
 
-| Bài toán | Công cụ nên cân nhắc | Tại sao |
+| Problem | Tool to consider | Why |
 | --- | --- | --- |
-| Tăng một số nguyên một đơn vị | `AtomicInteger.incrementAndGet()` | Không cần lambda người dùng |
-| Cộng một delta vào một giá trị | `AtomicLong.addAndGet(delta)` | Cập nhật atomic không cần user callback |
-| Giá trị mới phụ thuộc vào giá trị hiện tại | `updateAndGet(old -> pureFunction(old))` | CAS retry an toàn nếu function thuần |
-| Muốn biết giá trị cũ của cập nhật | `getAndUpdate` | Trả state trước CAS thành công |
-| Gộp current với một input cụ thể | `accumulateAndGet`/`getAndAccumulate` | Hàm nhị phân được gọi lại nếu cần |
-| Cập nhật một object state | `AtomicReference<ImmutableState>` | Không mutate shared old object |
-| Cập nhật phần tử array | `AtomicLongArray` và các lớp tương ứng | Atomic theo index |
-| Tính tổng nhiều luồng, thống kê cao tải | `LongAdder` | Throughput tốt; `sum()` không atomic snapshot |
-| Tích lũy max/min có thứ tự gộp bất kỳ | `LongAccumulator` với hàm associative/commutative | Phù hợp với phép gộp không có thứ tự |
-| External DB/email/payment | Transaction/idempotency/outbox ở tầng nghiệp vụ | CAS trong JVM không bảo đảm exactly-once giữa các hệ thống |
-| Phát hiện A→B→A | Version/stamp, `AtomicStampedReference` | CAS thuần không phát hiện lịch sử |
-| Bất biến xuyên nhiều biến/key | Thiết kế state/transaction/lock phù hợp | Một atomic variable không tạo transaction đa state |
+| Increment an integer by 1 | `AtomicInteger.incrementAndGet()` | No user lambda needed |
+| Add a delta to a value | `AtomicLong.addAndGet(delta)` | Atomic update without user callback |
+| New value depends on current value | `updateAndGet(old -> pureFunction(old))` | CAS retry is safe if function is pure |
+| Need the old value of an update | `getAndUpdate` | Returns state before successful CAS |
+| Combine current with a specific input | `accumulateAndGet`/`getAndAccumulate` | Binary function re-invoked if needed |
+| Update a state object | `AtomicReference<ImmutableState>` | Never mutates shared old object |
+| Update array element | `AtomicLongArray` and sibling classes | Per-index atomicity |
+| Multi-threaded sum, high-load stats | `LongAdder` | Good throughput; `sum()` not atomic snapshot |
+| Accumulate max/min in arbitrary order | `LongAccumulator` with associative/commutative function | Suits order-independent combining |
+| External DB/email/payment | Business-layer transaction/idempotency/outbox | In-JVM CAS does not guarantee cross-system exactly-once |
+| Detect A→B→A | Version/stamp, `AtomicStampedReference` | Plain CAS does not detect history |
+| Invariant spanning multiple variables/keys | Appropriate state/transaction/lock design | One atomic variable creates no multi-state transaction |
 
-### 16.1. AtomicInteger hay LongAdder?
+### 16.1. AtomicInteger or LongAdder?
 
-`AtomicLong` tiện khi cần **một giá trị atomic đơn nhất** và các phép `get`/CAS có semantics trực tiếp. `LongAdder` thường tốt cho thống kê nhiều luồng cập nhật nhưng `sum()` không phải snapshot nguyên tử khi có write.
+`AtomicLong` is convenient when **a single atomic value** is needed and `get`/CAS have direct semantics. `LongAdder` is often better for multi-threaded statistical updates, though `sum()` is not an atomic snapshot amid writes.
 
-Đừng chọn `LongAdder` chỉ vì throughput nếu business cần **kiểm tra ngưỡng và chốt quyết định chính xác** dựa vào state. Cân nhắc tiêu chí nhất quán, ordering và precision trước khi chọn.
+Do not pick `LongAdder` merely for throughput if business logic requires **threshold checks and exact state-based decisions**. Weigh consistency, ordering, and precision criteria before choosing.
 
-### 16.2. Có cần lock không?
+### 16.2. Is a lock needed?
 
-CAS thường hiệu quả với phép tính ngắn, nhưng không phải mọi invariant đều phù hợp CAS. Nếu cần giữ đồng nhất nhiều trường mutable hoặc phối hợp với resource khác, một thiết kế bất biến, lock có thứ tự, database transaction hoặc actor/event loop có thể dễ chứng minh đúng hơn. Không cố đưa I/O dài vào CAS lambda để “tránh synchronized”.
+CAS is usually effective for short computations, yet not every invariant fits CAS. If multiple mutable fields must stay consistent or coordinate with external resources, an immutable design, ordered lock, database transaction, or actor/event loop can be far easier to prove correct. Never stuff long I/O into a CAS lambda just to "avoid `synchronized`".
 
-## 17. Chi phí contention và độ dài hàm tính
+## 17. Contention cost and computation duration
 
-Một lambda tốn nhiều CPU không nhất thiết làm CAS sai, nhưng sẽ **tăng cửa sổ giữa lần đọc old và lần thử CAS**. Trong thời gian tính, các luồng khác có thêm cơ hội thay đổi giá trị, làm CAS thua và yêu cầu tính lại toàn bộ.
+A CPU-heavy lambda does not necessarily make CAS wrong, yet **widens the window between reading `old` and attempting CAS**. During that calculation time, other threads have more opportunity to alter the value, causing CAS to fail and forcing full recomputation.
 
-Ví dụ:
+Example:
 
 ```java
-// Phản ví dụ về chi phí cao.
+// Counterexample of high computation cost.
 atomic.updateAndGet(old -> {
     BigDecimal complicated =
         expensiveCalculation(old);
@@ -1149,236 +1148,236 @@ atomic.updateAndGet(old -> {
 });
 ```
 
-Nếu `expensiveCalculation` rất đắt, nó có thể chạy lại nhiều lần dưới tranh chấp. Hệ quả:
+If `expensiveCalculation` is very expensive, it can run repeatedly under contention. Consequences:
 
-- CPU và allocation tăng.
-- Latency p95/p99 có thể lớn hơn nhiều so với thời gian chạy một lần.
-- Không có giới hạn số lần retry hay cam kết fairness cố định.
-- Một thread có thể phải retry lâu dưới tải cao.
+- Increased CPU and allocations.
+- p95/p99 latency can be far higher than a single execution's duration.
+- No cap on retry counts or fixed fairness guarantee.
+- A thread may retry for a long time under heavy load.
 
-**Hướng cải thiện:**
+**Improvements:**
 
-1. Tách phần tính độc lập với old value ra ngoài lambda.
-2. Chỉ giữ phép chuyển `old → proposed` ngắn và thuần.
-3. Dùng built-in `addAndGet`/`incrementAndGet` nếu chỉ làm số học đơn giản.
-4. Khi cần nhiều counter hot, xem xét `LongAdder`/`LongAccumulator` và yêu cầu snapshot.
-5. Với invariant phức tạp, cân nhắc cấu trúc dữ liệu/lock khác thay vì CAS loop dài.
-6. Đo contention bằng benchmark phù hợp; không tự tạo một con số “callback luôn tối đa N lần” nếu không có policy retry do ứng dụng kiểm soát.
+1. Move computations independent of `old` outside the lambda.
+2. Keep the `old → proposed` transition short and pure.
+3. Use built-in `addAndGet`/`incrementAndGet` for simple arithmetic.
+4. For hot statistical counters, consider `LongAdder`/`LongAccumulator` and check snapshot needs.
+5. For complex invariants, consider locks or other data structures instead of long CAS loops.
+6. Measure contention with proper benchmarks; never invent a "callback runs at most N times" claim without an application-controlled retry policy.
 
-### 17.1. Đừng dùng callback để chờ I/O
+### 17.1. Do not use callbacks to wait on I/O
 
-Một lambda gọi HTTP/database hoặc `Future.get` có thể mất hàng giây, dễ bị tính lại khi CAS thua. Ngoài side effect, nó còn giữ CPU/task bị chiếm dụng và làm tăng khả năng contention. Nếu cần dữ liệu bên ngoài:
+A lambda performing HTTP/database calls or `Future.get` can take seconds and easily be re-evaluated when CAS loses. Besides side effects, it keeps CPU/tasks busy and increases contention probability. If external data is needed:
 
-- Lấy dữ liệu với timeout **trước** khi vào callback.
-- Snapshot input cần thiết.
-- Trong callback chỉ kiểm tra state hiện tại và tạo output nhanh.
-- Nếu state đã thay đổi trong lúc I/O, quyết định chấp nhận dữ liệu cũ hay retry I/O theo version/contract.
-- Gửi side effect bên ngoài sau khi commit hoặc qua cơ chế transaction/outbox có bảo đảm thích hợp.
+- Fetch the data with a timeout **before** entering the callback.
+- Snapshot the required inputs.
+- Inside the callback, only inspect current state and compute output quickly.
+- If state changed during I/O, decide whether to accept stale data or retry I/O per version/contract.
+- Dispatch external side effects after commit or via a transactional/outbox mechanism with suitable guarantees.
 
-**Timeout của I/O không phải timeout của CAS retry.** `updateAndGet` không có tham số timeout cho callback hoặc giới hạn số lần thử.
+**An I/O timeout is not a CAS-retry timeout.** `updateAndGet` has no callback timeout parameter or retry limit.
 
-## 18. Checklist code review
+## 18. Code-review checklist
 
-Khi xem một lời gọi `getAndUpdate`, `updateAndGet`, `getAndAccumulate`, `accumulateAndGet` hoặc `LongAccumulator.accumulate`, hãy hỏi:
+When reviewing a call to `getAndUpdate`, `updateAndGet`, `getAndAccumulate`, `accumulateAndGet`, or `LongAccumulator.accumulate`, ask:
 
-1. Callback có thể được gọi lại khi CAS fail không? **Có — giả định điều đó luôn có thể xảy ra.**
-2. Callback có gửi email, gọi API, ghi DB hoặc phát event không?
-3. Callback có thay đổi một biến mutable bên ngoài không?
-4. Callback có ghi log/audit theo nghĩa “một event mỗi cập nhật” không?
-5. Callback có đọc thời gian/random ngoài để tạo quyết định biến thiên không?
-6. Callback có phụ thuộc vào input đã bị thay đổi giữa những lần retry không?
-7. Callback có tạo/mutate object cũ đang được các luồng khác chia sẻ không?
-8. Có thể chuyển side effect ra **sau** lời gọi atomic khi thành công không?
-9. Nếu chuyển ra ngoài, đã xét crash giữa commit và external action chưa?
-10. External action có idempotency key/transaction/outbox phù hợp chưa?
-11. Phép tính có ngắn và giới hạn thời gian CPU/nhớ không?
-12. Có biết sự khác biệt giữa `getAndUpdate` và `updateAndGet` không?
-13. Hàm nhị phân có hiểu thứ tự `(current, update)` không?
-14. Nếu chỉ cộng 1/delta, có thể dùng `incrementAndGet`/`addAndGet` không?
-15. Nếu dùng `LongAccumulator`, phép gộp có associative và commutative không?
-16. Identity của accumulator có đúng không?
-17. Có hiểu `LongAdder.sum`/`LongAccumulator.get` không là atomic snapshot khi có write không?
-18. Nếu cần cùng lúc nhiều state, thiết kế có vượt quá khả năng một atomic variable không?
-19. Có xử lý overflow và lỗi validation một cách có chủ đích không?
-20. Có test CAS retry **có điều phối**, không chỉ test bằng sleep ngẫu nhiên không?
-21. Có test exception xảy ra trước CAS và tác dụng phụ trước exception không?
-22. Nếu dùng `AtomicReference`, có cân nhắc ABA và version khi domain yêu cầu không?
-23. Benchmark có phản ánh hot-key contention và tải đa luồng không?
-24. Hệ thống có giả định callback “đúng một lần” ở lớp atomic khác JDK hay không?
+1. Could the callback be invoked again when CAS fails? **Yes — always assume that can happen.**
+2. Does the callback send email, call APIs, write to a DB, or emit events?
+3. Does the callback mutate an external mutable variable?
+4. Does the callback write logs/audits meaning "one event per update"?
+5. Does the callback read external time/randomness producing varying decisions?
+6. Does the callback depend on inputs mutated between retries?
+7. Does the callback construct/mutate an old object shared across other threads?
+8. Can side effects be moved **after** the atomic call succeeds?
+9. If moved outside, have crashes between commit and external action been considered?
+10. Does the external action have an idempotency key/transaction/outbox?
+11. Is the computation short and bounded in CPU/memory?
+12. Do you understand the difference between `getAndUpdate` and `updateAndGet`?
+13. For binary functions, do you respect `(current, update)` parameter order?
+14. If merely adding 1 or a delta, can `incrementAndGet`/`addAndGet` be used?
+15. If using `LongAccumulator`, is the combining function associative and commutative?
+16. Is the accumulator's identity valid?
+17. Do you understand `LongAdder.sum`/`LongAccumulator.get` are not atomic snapshots under writes?
+18. If multiple states must change together, does the design exceed one atomic variable?
+19. Are overflow and validation errors handled deliberately?
+20. Is CAS retry tested **deterministically**, not just via random sleeps?
+21. Are exceptions before CAS and side effects before exceptions tested?
+22. If using `AtomicReference`, have ABA and versioning been evaluated where required?
+23. Do benchmarks reflect hot-key contention and multi-threaded load?
+24. Does the system assume "exactly once" callbacks on atomic classes beyond JDK guarantees?
 
-## 19. Anti-pattern thường gặp
+## 19. Common anti-patterns
 
-### 19.1. Gửi thông báo ngay trong lambda
+### 19.1. Sending notifications right inside the lambda
 
-`atomic.updateAndGet(old -> { sendEmail(); return old+1; })` có thể gửi nhiều email khi CAS thất bại. **Đặt thông báo ngoài lambda**, dùng cơ chế nghiệp vụ để chống phát lại nếu cần.
+`atomic.updateAndGet(old -> { sendEmail(); return old+1; })` can send multiple emails when CAS fails. **Move notifications outside the lambda**, using business mechanisms to prevent duplicates if needed.
 
-### 19.2. Trừ tiền trong lambda
+### 19.2. Charging money inside the lambda
 
-`chargeCreditCard()` nằm trong update function là sai về mô hình giao dịch. CAS không rollback khoản thanh toán khi update thất bại. **Đặt thanh toán trong transaction/workflow có idempotency**.
+`chargeCreditCard()` inside an update function is a broken transaction model. CAS does not roll back payment when an update loses. **Place payments in an idempotent transaction/workflow.**
 
-### 19.3. Ghi DB rồi trả về trạng thái mới
+### 19.3. Writing to DB and returning the new state
 
-Nếu CAS thua, DB đã ghi nhưng atomic chưa commit. **Không dùng atomic variable làm transaction xuyên database**.
+If CAS loses, the DB write occurred while the atomic variable did not commit. **Do not use atomic variables as transactions across databases.**
 
-### 19.4. Gọi `AtomicInteger.incrementAndGet` trên metric ngoài trong callback
+### 19.4. Calling `AtomicInteger.incrementAndGet` on an external metric inside the callback
 
-Nếu metric được hiểu là “số business updates thành công”, nó có thể đếm **số lần đánh giá lambda**, không phải số commits. Trong demo, cách đo này có chủ đích để lộ lỗi, **không phải thống kê giao dịch đúng**.
+If the metric means "successful business updates", it can count **lambda evaluations**, not commits. In demos, this instrumentation is intentional to expose the bug, **not valid transaction accounting**.
 
-### 19.5. Mutate object cũ rồi return old trong AtomicReference
+### 19.5. Mutating the old object and returning `old` in `AtomicReference`
 
-CAS kiểm tra tham chiếu, không bảo vệ các field đã thay đổi trước CAS. **Dùng immutable state và tạo object mới**.
+CAS checks references, not fields modified prior to CAS. **Use immutable state and allocate a new object.**
 
-### 19.6. Tin f(x)=x+1 không an toàn vì không idempotent
+### 19.6. Thinking `f(x)=x+1` is unsafe because it is not idempotent
 
-Đây là nhầm lẫn. Hàm không idempotent nhưng **thuần** có thể được đánh giá lại đúng trong CAS loop. **Đừng thay điều kiện side-effect-free bằng điều kiện idempotence toán học**.
+This is a misconception. A non-idempotent yet **pure** function can safely be re-evaluated in a CAS loop. **Do not confuse the side-effect-free requirement with mathematical idempotence.**
 
-### 19.7. Tin mỗi update gọi lambda chính xác một lần
+### 19.7. Assuming every update invokes the lambda exactly once
 
-Javadoc cho phép reapply khi CAS fail. **Đừng dựa vào số lần callback để tạo ID, gửi log hay cấp quyền**.
+The Javadoc allows reapplication when CAS fails. **Never rely on callback counts to generate IDs, emit logs, or grant permissions.**
 
-### 19.8. Tin callback ném exception vẫn được CAS retry như thường
+### 19.8. Thinking a callback throwing an exception is retried like CAS failure
 
-Exception từ callback được truyền ra; nó không phải một lần CAS thất bại cần thử lại. **Xử lý lỗi theo hợp đồng API**, không mong retry tự động.
+Exceptions from the callback propagate out; they are not failed CAS attempts to retry. **Handle errors per the API contract** rather than expecting automatic retries.
 
-### 19.9. Đo kết quả test bằng `Thread.sleep` và ép gọi lambda hai lần
+### 19.9. Testing with `Thread.sleep` to force two lambda invocations
 
-Lịch thực thi thread không bảo đảm tương tác như mong muốn. **Dùng latch/barrier** để tạo interleaving có kiểm soát.
+Thread scheduling does not guarantee the intended interleaving. **Use latches/barriers** to create controlled interleavings.
 
-### 19.10. So sánh LongAdder với AtomicLong mà quên snapshot
+### 19.10. Comparing LongAdder with AtomicLong while forgetting snapshots
 
-`LongAdder.sum` có throughput tốt nhưng không nhất thiết là snapshot atomic dưới cập nhật concurrent. **Chọn theo ngữ nghĩa đọc giá trị**.
+`LongAdder.sum` offers good throughput yet is not necessarily an atomic snapshot under concurrent updates. **Choose by read-value semantics.**
 
-### 19.11. Dùng phép trừ làm hàm LongAccumulator
+### 19.11. Using subtraction as a `LongAccumulator` function
 
-Thứ tự tích lũy có thể khác nhau; phép trừ không associative/commutative theo yêu cầu kết quả ổn định. **Dùng phép gộp toán học phù hợp**, ví dụ max/min/sum.
+Accumulation order can vary; subtraction lacks associativity/commutativity for deterministic results. **Use a suitable mathematical operation** such as `max`/`min`/`sum`.
 
-### 19.12. Quên identity khi tạo LongAccumulator
+### 19.12. Forgetting the identity when constructing `LongAccumulator`
 
-Identity sai có thể làm sai kết quả, đặc biệt với max/min và số âm. **Chọn identity trung tính đúng cho toán tử**.
+A wrong identity corrupts results, especially with `max`/`min` and negative numbers. **Choose the proper neutral identity for the operator.**
 
-### 19.13. Dùng callback phụ thuộc clock hoặc random mỗi retry
+### 19.13. Using callbacks that depend on clock or random on every retry
 
-Đầu ra có thể biến thiên ngoài ý định. **Tạo input ổn định một lần nếu business muốn cố định**, rồi dùng callback thuần.
+Outputs can vary unexpectedly. **Compute a stable input once if business logic wants it fixed**, then use a pure callback.
 
-### 19.14. Gộp hai biến atomic rồi cho rằng transaction nguyên tử
+### 19.14. Grouping two atomic variables and assuming an atomic transaction
 
-Hai CAS trên hai biến không tự tạo commit chung. **Thiết kế state chung bất biến hoặc transaction riêng** nếu có invariant.
+Two CAS operations on two variables do not form a joint commit. **Design shared immutable state or dedicated transactions** when invariants span fields.
 
-### 19.15. Dùng callback CPU rất nặng
+### 19.15. Using very CPU-heavy callbacks
 
-Tăng thời gian giữa read và CAS, dễ fail/recompute dưới contention. **Rút ngắn callback, precompute phần độc lập hoặc thay mô hình**.
+Widens the gap between read and CAS, increasing failures/recomputations under contention. **Shorten callbacks, precompute independent parts, or change models.**
 
-### 19.16. Coi CAS thành công chứng minh state chưa từng thay đổi
+### 19.16. Treating a successful CAS as proof the state never changed
 
-ABA cho phép giá trị trở về trạng thái cũ. Nếu lịch sử thay đổi quan trọng, **dùng version/stamp**.
+ABA allows a value to return to a prior state. If change history matters, **use versions/stamps**.
 
-### 19.17. In kết quả không ổn định như thể luôn đúng
+### 19.17. Printing unstable numbers as if always deterministic
 
-Số lần retry và thời gian hoàn tất thay đổi theo scheduling. **Test invariant và dùng latch khi cần chứng minh retry**.
+Retry counts and completion times vary by scheduling. **Test invariants and use latches when proving retries.**
 
-### 19.18. Dùng AtomicReference làm an toàn mọi object mutable
+### 19.18. Using `AtomicReference` expecting it to make any mutable object thread-safe
 
-Atomic reference chỉ bảo vệ **việc thay tham chiếu**, không làm cấu trúc object bên trong thread-safe. **Dùng immutable snapshots hoặc đồng bộ value**.
+An atomic reference protects only **swapping the reference**, not thread safety of internal mutable contents. **Use immutable snapshots or synchronized values.**
 
-## 20. Câu hỏi kiểm tra hiểu biết
+## 20. Comprehension check questions
 
-**Câu 1.** Vì sao hàm truyền vào `AtomicInteger.updateAndGet` có thể chạy nhiều hơn một lần?
+**Question 1.** Why can a function passed to `AtomicInteger.updateAndGet` run more than once?
 
-**Đáp án:** Vì một phép CAS có thể thất bại khi luồng khác thay đổi giá trị, nên method phải đọc lại và đánh giá lại hàm trên trạng thái mới.
+**Answer:** Because a CAS attempt can fail when another thread modifies the value, forcing the method to re-read and re-evaluate the function on the new state.
 
-**Câu 2.** Có phải nếu lambda chạy hai lần thì giá trị bị cộng hai lần bởi cùng invocation không?
+**Question 2.** If the lambda runs twice, is the value added twice by the same invocation?
 
-**Đáp án:** Không. Các giá trị đề xuất từ lần CAS thất bại không được commit; một invocation hoàn tất thành công chốt một cập nhật.
+**Answer:** No. Proposed values from failed CAS attempts are never committed; one normally completing invocation commits one update.
 
-**Câu 3.** Khi CAS thất bại, email gửi trong lambda có được rollback không?
+**Question 3.** When CAS fails, is an email sent inside the lambda rolled back?
 
-**Đáp án:** Không. CAS chỉ kiểm soát trạng thái atomic, không rollback side effect ngoài.
+**Answer:** No. CAS only controls the atomic state, not external side effects.
 
-**Câu 4.** `getAndUpdate` trả giá trị của lần đọc đầu tiên hay giá trị trước CAS thành công?
+**Question 4.** Does `getAndUpdate` return the value from the first read or the value before the successful CAS?
 
-**Đáp án:** Giá trị **ngay trước lần cập nhật thành công**.
+**Answer:** The value **immediately before the update that succeeded**.
 
-**Câu 5.** `updateAndGet` trả gì?
+**Question 5.** What does `updateAndGet` return?
 
-**Đáp án:** Giá trị mới đã được cập nhật nguyên tử.
+**Answer:** The new value that was atomically committed.
 
-**Câu 6.** Trong `accumulateAndGet(x, f)`, f nhận hai tham số theo thứ tự nào?
+**Question 6.** In `accumulateAndGet(x, f)`, in what order does `f` receive its two arguments?
 
-**Đáp án:** `(currentValue, suppliedX)`.
+**Answer:** `(currentValue, suppliedX)`.
 
-**Câu 7.** `f(x)=x+1` có an toàn trong updateAndGet dù không idempotent không?
+**Question 7.** Is `f(x)=x+1` safe in `updateAndGet` even though it is not idempotent?
 
-**Đáp án:** Có, nếu nó thuần, không có side effect và xử lý overflow đúng yêu cầu.
+**Answer:** Yes, provided it is pure, side-effect-free, and handles overflow as required.
 
-**Câu 8.** Muốn tăng một bộ đếm 1 đơn vị, API đơn giản hơn là gì?
+**Question 8.** To increment a counter by 1, what simpler API exists?
 
-**Đáp án:** `incrementAndGet` hoặc `getAndIncrement`.
+**Answer:** `incrementAndGet` or `getAndIncrement`.
 
-**Câu 9.** Vì sao đo “số business commits” bằng cách tăng counter trong lambda là sai?
+**Question 9.** Why is measuring "business commits" by incrementing a counter inside the lambda wrong?
 
-**Đáp án:** Nó có thể đếm cả các lần đánh giá thất bại do CAS contention.
+**Answer:** It may also count failed evaluations caused by CAS contention.
 
-**Câu 10.** Callback ném exception có tự được retry như CAS fail không?
+**Question 10.** Does a callback throwing an exception automatically retry like a CAS failure?
 
-**Đáp án:** Không. Exception từ hàm tính được truyền ra, lời gọi đó không chốt đề xuất mới.
+**Answer:** No. Exceptions from the computation function propagate out, and that call commits no new proposal.
 
-**Câu 11.** Trong ví dụ có latch, vì sao callback chạy đúng hai lần?
+**Question 11.** In the latch example, why does the callback run exactly twice?
 
-**Đáp án:** Vì lượt đọc đầu được chặn, luồng kia đổi 10→100, khiến CAS đầu của worker thua và nó tính lại từ 100.
+**Answer:** Because the first read is paused, the other thread changes `10→100`, causing the worker's first CAS to lose and recompute from `100`.
 
-**Câu 12.** `AtomicReference` có bảo vệ việc mutate một `ArrayList` được lưu trong reference không?
+**Question 12.** Does `AtomicReference` protect mutating an `ArrayList` stored inside the reference?
 
-**Đáp án:** Không. Nó bảo vệ thay tham chiếu, không tự đồng bộ nội dung mutable.
+**Answer:** No. It protects reference replacement, not concurrent mutation of mutable contents.
 
-**Câu 13.** Cách cập nhật state phức tạp nào thích hợp với AtomicReference?
+**Question 13.** What approach suits updating complex state with `AtomicReference`?
 
-**Đáp án:** Dùng immutable value/snapshot và trả object mới từ lambda thuần.
+**Answer:** Use an immutable value/snapshot and return a new object from a pure lambda.
 
-**Câu 14.** `LongAccumulator` yêu cầu gì thêm với hàm gộp?
+**Question 14.** What additional requirements does `LongAccumulator` place on its combining function?
 
-**Đáp án:** Không có side effect; để kết quả dự đoán được, hàm nên associative, commutative và có identity đúng.
+**Answer:** Side-effect-free; for predictable results, the function should be associative and commutative, with a valid identity.
 
-**Câu 15.** `LongAdder.sum()` có phải atomic snapshot dưới concurrent updates không?
+**Question 15.** Is `LongAdder.sum()` an atomic snapshot under concurrent updates?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**Câu 16.** Có thể lấy thời gian/random trong lambda mà vẫn đúng theo mọi lần retry không?
+**Question 16.** Can you read time/random inside a lambda and still behave consistently across retries?
 
-**Đáp án:** Không nên mặc định. Mỗi retry có thể đọc một giá trị khác; nếu business cần input cố định, tạo ngoài rồi capture.
+**Answer:** Not by default. Each retry may read a different value; if business logic requires a fixed input, generate it outside and capture it.
 
-**Câu 17.** Side effect ngoài lambda sau khi method trả về có bảo đảm exactly-once DB/email không?
+**Question 17.** Does a side effect placed outside the lambda after the method returns guarantee exactly-once DB/email?
 
-**Đáp án:** Không. Nó tránh lặp do CAS retry nội bộ, nhưng không tạo transaction xuyên các hệ thống hoặc loại bỏ retry request.
+**Answer:** No. It avoids duplication from internal CAS retries, yet does not create a cross-system transaction or eliminate request retries.
 
-**Câu 18.** `AtomicLongArray.updateAndGet(index,f)` có cập nhật nguyên tử toàn bộ array không?
+**Question 18.** Does `AtomicLongArray.updateAndGet(index,f)` atomically update the entire array?
 
-**Đáp án:** Không; tính nguyên tử áp dụng cho phần tử được chỉ định.
+**Answer:** No; atomicity applies only to the specified element.
 
-**Câu 19.** ABA là gì?
+**Question 19.** What is ABA?
 
-**Đáp án:** State thay A→B→A, làm CAS so A có thể thành công dù có thay đổi trung gian.
+**Answer:** State changes `A→B→A`, allowing a CAS expecting `A` to succeed despite intermediate changes.
 
-**Câu 20.** Khi nào dùng `AtomicStampedReference`?
+**Question 20.** When should `AtomicStampedReference` be used?
 
-**Đáp án:** Khi logic cần biết state đã thay đổi qua version/stamp, không chỉ giá trị hiện tại.
+**Answer:** When logic needs to know whether state changed via a version/stamp, not only its current value.
 
-**Câu 21.** Dưới contention cao, callback tính rất lâu gây vấn đề gì?
+**Question 21.** Under high contention, what problems does a very slow callback cause?
 
-**Đáp án:** Tăng thời gian chờ, xác suất CAS thua, số lần tính lại và CPU/GC overhead.
+**Answer:** Increases wait time, CAS failure probability, recomputation count, and CPU/GC overhead.
 
-**Câu 22.** Làm sao kiểm thử việc reapply chắc chắn thay vì phụ thuộc scheduling?
+**Question 22.** How do you test reapplication deterministically instead of depending on scheduling?
 
-**Đáp án:** Dùng `CountDownLatch`/barrier để chặn một callback sau lần đọc, cho thread khác cập nhật rồi thả để ép CAS fail.
+**Answer:** Use a `CountDownLatch`/barrier to pause a callback after its read, have another thread update the value, and then release to force a CAS failure.
 
-## 21. Tài liệu Java chính thức
+## 21. Official Java documentation
 
-- [Oracle Java SE 27 — AtomicInteger](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): contract `getAndUpdate`, `updateAndGet`, `getAndAccumulate` và `accumulateAndGet`, cảnh báo reapply và side-effect-free.
-- [Oracle Java SE 27 — AtomicLong](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): các overload tương ứng cho số nguyên dài.
-- [Oracle Java SE 27 — AtomicReference](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): CAS trên object reference và cập nhật qua `UnaryOperator`/`BinaryOperator`.
-- [Oracle Java SE 27 — AtomicLongArray](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html): cập nhật theo index và cảnh báo callback có thể được đánh giá lại.
-- [Oracle Java SE 27 — LongAccumulator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html): điều kiện side-effect-free, associative/commutative và vấn đề không bảo đảm thứ tự gộp.
-- [Oracle Java SE 27 — LongAdder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): counter phân tán, `sum()` không phải snapshot nguyên tử khi còn update.
-- [Oracle Java SE 27 — AtomicStampedReference](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicStampedReference.html): dùng stamp/version khi ABA cần được phát hiện.
-- [Oracle Java SE 27 — java.util.concurrent.atomic](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/package-summary.html): tổng quan atomic variables và concurrent accumulators.
+- [Oracle Java SE 27 — AtomicInteger](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): contracts for `getAndUpdate`, `updateAndGet`, `getAndAccumulate`, and `accumulateAndGet`, warnings on reapplication and side-effect-free functions.
+- [Oracle Java SE 27 — AtomicLong](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): corresponding overloads for `long` integers.
+- [Oracle Java SE 27 — AtomicReference](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): CAS on object references and updates via `UnaryOperator`/`BinaryOperator`.
+- [Oracle Java SE 27 — AtomicLongArray](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html): per-index updates and warning that callbacks may be re-evaluated.
+- [Oracle Java SE 27 — LongAccumulator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html): side-effect-free requirement, associativity/commutativity, and unspecified combining order.
+- [Oracle Java SE 27 — LongAdder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): distributed counter, `sum()` not an atomic snapshot amid updates.
+- [Oracle Java SE 27 — AtomicStampedReference](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicStampedReference.html): using stamps/versions when ABA must be detected.
+- [Oracle Java SE 27 — java.util.concurrent.atomic](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/package-summary.html): overview of atomic variables and concurrent accumulators.
 
-**Kết luận:** Một phương thức cập nhật CAS có thể **đánh giá lại lambda nhiều lần** nhưng **chỉ chốt giá trị của lần CAS thành công**. Vì vậy lambda cần **không có tác dụng phụ**, có thể tính lại từ state mới và không mutate object đã công bố. Các phép toán cộng đơn giản nên dùng API atomic có sẵn; các accumulator chuyên dụng cần toán tử phù hợp. External event/DB/email phải được xử lý theo transaction và idempotency riêng, không phụ thuộc số lần chạy callback của CAS.
+**Conclusion:** A CAS update method can **evaluate its lambda multiple times** while **committing only the value from the successful CAS**. Therefore, the lambda must be **side-effect-free**, safely recomputable from new state, and never mutate published objects. Simple additions should use built-in atomic APIs; specialized accumulators need compatible operators. External events/DB/emails must be handled with dedicated transactions and idempotency rather than relying on CAS callback invocation counts.

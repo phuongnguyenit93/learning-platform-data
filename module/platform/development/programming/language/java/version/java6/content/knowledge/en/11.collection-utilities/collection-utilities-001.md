@@ -1,87 +1,87 @@
-# Collections.newSetFromMap và bộ nhớ đệm Boolean phía dưới
+# Collections.newSetFromMap and the Underlying Boolean Marker
 
-## 1. Hiểu đúng phần Boolean phía dưới
+## 1. Understanding the Underlying Boolean Correctly
 
-Một tập hợp `Set<E>` chỉ cần trả lời một phần tử có mặt hay không; một `Map<K,V>` còn cần giá trị đi kèm mỗi khóa. `Collections.newSetFromMap` nối hai mô hình đó: phần tử của tập hợp được lưu làm khóa của map, còn phần giá trị là một dấu đánh dấu kiểu `Boolean`.
+A `Set<E>` only needs to answer whether an element is present; a `Map<K,V>` also needs a value associated with each key. `Collections.newSetFromMap` bridges those two models: the elements of the set are stored as the map's keys, while the value is a `Boolean` presence marker.
 
-Trong chủ đề này, cấu trúc phía dưới là **map làm nơi lưu trữ nền (backing map)**. Nó không phải bộ nhớ đệm tự tính và lưu một kết quả nghiệp vụ `true`/`false`. Nếu cần nhớ kết quả kiểm tra “được phép hay không”, bản thân `Map<Key, Boolean>` là một mô hình khác với tập hợp.
+In this topic, the underlying structure is a **backing map**. It is not a cache that computes and stores a business result `true`/`false`. If you need to remember the result of an “allowed or not” check, a `Map<Key, Boolean>` itself is a different model from a set.
 
 ```text
-giao diện bên dùng: Set<E>
+caller interface: Set<E>
           |
           v
-map phía dưới: phần tử E -> dấu đánh dấu Boolean
+backing map: element E -> Boolean marker
 
-có khóa    -> phần tử thuộc tập hợp
-không khóa -> phần tử không thuộc tập hợp
+key present -> element belongs to the set
+no key      -> element does not belong to the set
 ```
 
-Chẳng hạn tập hợp `{alpha, beta}` có thể được hình dung bằng hai mục map `alpha -> TRUE`, `beta -> TRUE`. Không cần một mục `gamma -> FALSE` để diễn đạt gamma vắng mặt; gamma chỉ đơn giản là không có khóa.
+For example, the set `{alpha, beta}` can be visualized as two map entries `alpha -> TRUE`, `beta -> TRUE`. There is no need for a `gamma -> FALSE` entry to express that gamma is absent; gamma simply has no key.
 
-## 2. Chữ ký và hợp đồng sử dụng
+## 2. Signature and Usage Contract
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 public static <E> Set<E> newSetFromMap(Map<E, Boolean> map)
 ```
 
-Đây là chữ ký API để đọc, không phải đoạn khai báo cần chép vào chương trình. `E` vừa là kiểu khóa map vừa là kiểu phần tử tập hợp.
+This is an API signature for reference, not a declaration snippet to copy into a program. `E` is both the map key type and the set element type.
 
-Phương thức tạo tập hợp được map cung cấp làm nền, không sao chép dữ liệu sang một `HashSet` độc lập. Map phải rỗng khi gọi; map không rỗng gây `IllegalArgumentException`. Sau khi tạo thành công, không truy cập trực tiếp map đó nữa. Cách rõ ràng là tạo map rỗng ngay trong đối số và không giữ tham chiếu khác. [Hợp đồng newSetFromMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#newSetFromMap(java.util.Map))
+The method creates a set backed by the provided map; it does not copy data into an independent `HashSet`. The map must be empty when called; a non-empty map throws `IllegalArgumentException`. After creation succeeds, do not access that map directly anymore. The clearest practice is to create an empty map inline in the argument and not retain another reference to it. [newSetFromMap Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#newSetFromMap(java.util.Map))
 
-Ví dụ hợp lệ dùng ngữ nghĩa định danh đối tượng:
+A valid example using object identity semantics:
 
 ```java
 Set<Object> visited = Collections.newSetFromMap(
         new IdentityHashMap<Object, Boolean>());
 ```
 
-Đoạn trên cần import các kiểu từ `java.util`. Từ thời điểm đó, thao tác qua `visited`, không cố tìm lại map để thêm dữ liệu ngoài đường tập hợp.
+The snippet above requires importing the types from `java.util`. From that point on, operate through `visited`, without trying to retrieve the map to add data outside the set interface.
 
-Map rỗng cũng phải hỗ trợ những thay đổi mà ứng dụng cần. Truyền một map không sửa được không làm nó trở thành map sửa được chỉ vì được bọc bởi một `Set`.
+The empty map must also support the mutations the application needs. Passing an unmodifiable map does not make it modifiable just because it is wrapped by a `Set`.
 
-## 3. Cơ chế: khóa là dữ liệu, Boolean là dấu có mặt
+## 3. Mechanism: Keys Are Data, Boolean Is the Presence Marker
 
-Trong triển khai OpenJDK 25, thao tác thêm đặt dấu `Boolean.TRUE` cho khóa và xác định kết quả thêm dựa vào việc trước đó đã có ánh xạ hay chưa. Các thao tác đọc/xóa chuyển xuống map hoặc tập khóa của map. [Mã nguồn SetFromMap trong OpenJDK](https://raw.githubusercontent.com/openjdk/jdk/jdk-25-ga/src/java.base/share/classes/java/util/Collections.java)
+In the OpenJDK 25 implementation, an add operation sets the `Boolean.TRUE` marker for the key and determines the return value of the add based on whether a mapping already existed. Read/remove operations delegate to the map or the map's key set. [SetFromMap Source in OpenJDK](https://raw.githubusercontent.com/openjdk/jdk/jdk-25-ga/src/java.base/share/classes/java/util/Collections.java)
 
-| Thao tác nhìn từ Set | Ý nghĩa đối với lưu trữ nền |
+| Operation viewed from Set | Meaning for backing storage |
 | --- | --- |
-| `add(e)` | Đảm bảo có khóa tương ứng với `e`, gắn dấu có mặt |
-| `contains(e)` | Kiểm tra có khóa phù hợp hay không |
-| `remove(e)` | Loại ánh xạ của khóa tương ứng |
-| `size()` | Đếm số khóa đang được giữ |
-| Duyệt phần tử | Duyệt các khóa theo đặc điểm của map |
-| `clear()` | Xóa nội dung đang được tập hợp quản lý |
+| `add(e)` | Ensure there is a key corresponding to `e`, attach the presence marker |
+| `contains(e)` | Check whether a matching key is present |
+| `remove(e)` | Remove the mapping for the corresponding key |
+| `size()` | Count the number of keys currently held |
+| Iteration | Iterate over keys according to the map's characteristics |
+| `clear()` | Clear the contents managed by the set |
 
-Không tự viết giá trị `FALSE` vào map sau khi tạo rồi kỳ vọng phần tử biến mất. Vắng mặt được biểu diễn bằng **không có khóa**, không phải bằng một giá trị Boolean mang nghĩa phủ định. Việc can thiệp trực tiếp vào backing map còn phá điều kiện sử dụng mà API đã đặt ra.
+Do not manually write `FALSE` into the map after creation and expect the element to disappear. Absence is represented by **no key**, not by a Boolean value meaning negation. Intervening directly on the backing map also violates the usage precondition set by the API.
 
-`Boolean.TRUE` là một đối tượng hằng có sẵn. Việc dùng nó làm dấu không đòi hỏi mỗi khóa phải có một đối tượng Boolean mới. `Boolean.valueOf(true)` cũng trả về giá trị đối tượng tương ứng có sẵn; đây là chuyện tái sử dụng biểu diễn Boolean, không phải một thuật toán cache nghiệp vụ. [Tài liệu Boolean](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Boolean.html)
+`Boolean.TRUE` is a pre-existing constant object. Using it as a marker does not require creating a new Boolean object per key. `Boolean.valueOf(true)` also returns the corresponding pre-existing object; this is reuse of the Boolean representation, not a business caching algorithm. [Boolean Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Boolean.html)
 
-Dù cùng dùng một dấu, mỗi khóa vẫn cần chỗ trong cấu trúc map. Không suy ra tập hợp chỉ tốn một đối tượng Boolean nên gần như không chiếm bộ nhớ; khóa và các bảng/mục lưu trữ mới là phần tài nguyên cần xét.
+Even though all keys share the same marker, each key still needs space in the map structure. Do not infer that the set only costs one Boolean object and therefore takes almost no memory; the keys and storage tables/entries are the resources to account for.
 
-## 4. Vì sao lại tạo Set từ Map?
+## 4. Why Create a Set from a Map?
 
-Ý nghĩa chính là sử dụng đặc điểm của một map khi ứng dụng cần một giao diện tập hợp. Nếu đã có lớp tập hợp trực tiếp đáp ứng nhu cầu, lựa chọn trực tiếp thường dễ hiểu hơn.
+The main purpose is to leverage the characteristics of a map when an application needs a set interface. If there is already a direct set class that fits the need, the direct choice is usually easier to understand.
 
-| Nhu cầu | Map nền có thể dùng | Lựa chọn trực tiếp nên cân nhắc |
+| Requirement | Backing map that can be used | Direct alternative to consider |
 | --- | --- | --- |
-| Duy nhất theo `equals`/`hashCode` | `HashMap<E, Boolean>` | `HashSet<E>` |
-| Giữ thứ tự thêm thông thường | `LinkedHashMap<E, Boolean>` | `LinkedHashSet<E>` |
-| Sắp theo thứ tự khóa | `TreeMap<E, Boolean>` | `TreeSet<E>` nếu cần giao diện sắp thứ tự |
-| Phân biệt từng đối tượng bằng `==` | `IdentityHashMap<E, Boolean>` | `newSetFromMap` là cách hữu ích để biểu diễn tập định danh |
-| Khóa có vòng đời tham chiếu yếu | `WeakHashMap<E, Boolean>` | Cần thiết kế rõ ý nghĩa phần tử tự biến mất |
-| Tập hợp cập nhật đồng thời | `ConcurrentHashMap<E, Boolean>` | `ConcurrentHashMap.newKeySet()` trong Java hiện đại |
+| Uniqueness by `equals`/`hashCode` | `HashMap<E, Boolean>` | `HashSet<E>` |
+| Preserve regular insertion order | `LinkedHashMap<E, Boolean>` | `LinkedHashSet<E>` |
+| Sort by key order | `TreeMap<E, Boolean>` | `TreeSet<E>` if a sorted set interface is needed |
+| Distinguish objects by `==` | `IdentityHashMap<E, Boolean>` | `newSetFromMap` is a useful way to represent an identity set |
+| Keys with weak reference lifecycle | `WeakHashMap<E, Boolean>` | Requires a clear design for what it means when elements disappear |
+| Concurrently updated set | `ConcurrentHashMap<E, Boolean>` | `ConcurrentHashMap.newKeySet()` in modern Java |
 
-Map nền tác động đến thứ tự, hiệu năng và đặc điểm đồng thời của kết quả. Nhưng trả về `Set<E>` không có nghĩa tự có mọi giao diện mà map gợi ý. Chẳng hạn map nền có thứ tự sắp xếp không khiến kết quả của `newSetFromMap` tự trở thành `NavigableSet` để gọi `floor` hoặc `ceiling`.
+The backing map affects the ordering, performance, and concurrency characteristics of the result. However, returning `Set<E>` does not mean it automatically exposes every interface the map suggests. For instance, a sorted backing map does not make the result of `newSetFromMap` automatically a `NavigableSet` on which you can call `floor` or `ceiling`.
 
-Không đổi map nền như một tối ưu vô hại nếu ứng dụng đang dựa vào cách xác định phần tử trùng, thứ tự duyệt hoặc việc phần tử được giữ sống.
+Do not swap out the backing map as a harmless optimization if the application relies on how duplicate elements are determined, iteration order, or whether elements are kept alive.
 
-## 5. Chương trình minh chứng chạy được trên Java 17+
+## 5. Runnable Demo Program on Java 17+
 
-Ví dụ có ba phần: tập hợp giữ thứ tự thêm để quan sát thao tác cơ bản; tập hợp định danh để phân biệt hai đối tượng có giá trị bằng nhau; và tập hợp dùng map đồng thời để minh họa thêm trùng và giới hạn `null`.
+The example has three parts: a set preserving insertion order to observe basic operations; an identity set to distinguish two objects with equal values; and a set backed by a concurrent map to illustrate duplicate additions and `null` restrictions.
 
-Lưu thành `SetFromMapDemo.java`:
+Save as `SetFromMapDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -143,14 +143,14 @@ public class SetFromMapDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 SetFromMapDemo.java
 java SetFromMapDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 add-alpha=true
@@ -170,104 +170,104 @@ claim-again=false
 concurrent-null=rejected
 ```
 
-Chương trình không đọc hay sửa trực tiếp backing map sau khi chuyển giao thành công. Map `nonEmpty` chỉ dùng để kiểm tra điều kiện đầu vào bị từ chối; vì lời gọi tạo tập hợp thất bại, không có một tập hợp hợp lệ nào được tạo từ map đó.
+The program neither reads nor modifies the backing map directly after handing it over successfully. The `nonEmpty` map is only used to test that the input condition rejects it; because the set creation call fails, no valid set is created from that map.
 
-### Đọc kết quả tập hợp thông thường
+### Reading the Regular Set Output
 
-`new String("alpha")` tạo một đối tượng khác nhưng có giá trị chuỗi bằng `"alpha"`. Với map dựa trên bình đẳng giá trị, thêm lần nữa trả `false`; tập hợp vẫn chỉ chứa một alpha.
+`new String("alpha")` creates a distinct object whose string value equals `"alpha"`. With a map based on value equality, adding it again returns `false`; the set still contains only one alpha.
 
-Thứ tự `[alpha, beta]` trong ví dụ đến từ `LinkedHashMap` mặc định theo thứ tự thêm. Không lấy đầu ra này để suy ra mọi backing map đều giữ thứ tự. Nếu đổi thành `HashMap`, bài kiểm thử không nên cố định thứ tự in.
+The `[alpha, beta]` order in the example comes from `LinkedHashMap` defaulting to insertion order. Do not generalize from this output that every backing map preserves order. If changed to `HashMap`, a test should not hardcode the printed order.
 
-`remove-beta=true` báo một phần tử đã thực sự bị xóa. Tập hợp còn `[alpha]`, không có mục beta gắn với `FALSE`.
+`remove-beta=true` reports that an element was actually removed. The set has `[alpha]` remaining, with no beta entry mapped to `FALSE`.
 
-## 6. Tập hợp định danh: cùng giá trị chưa chắc cùng phần tử
+## 6. Identity Sets: Equal Value Does Not Mean Same Element
 
-`IdentityHashMap` so sánh khóa bằng định danh tham chiếu: hai khóa được coi là cùng khi `k1 == k2`. Nó được thiết kế cho nhu cầu đặc biệt và không tuân theo ngữ nghĩa bình đẳng giá trị thông thường của Map. [Tài liệu IdentityHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IdentityHashMap.html)
+`IdentityHashMap` compares keys by reference identity: two keys are considered the same when `k1 == k2`. It is designed for specialized needs and does not follow Map's normal value-equality semantics. [IdentityHashMap Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/IdentityHashMap.html)
 
-Trong chương trình:
+In the program:
 
-- `first.equals(second)` là `true` vì nội dung chuỗi giống nhau.
-- `first == second` là `false` vì đây là hai đối tượng được tạo riêng.
-- Tập hợp định danh giữ cả hai nên có kích thước 2.
-- `HashSet` giữ một đại diện theo giá trị nên có kích thước 1.
-- Thêm lại đúng đối tượng `first` vào tập hợp định danh trả `false`.
+- `first.equals(second)` is `true` because the string contents are identical.
+- `first == second` is `false` because these are two separately created objects.
+- The identity set keeps both, so its size is 2.
+- `HashSet` keeps one representative by value, so its size is 1.
+- Adding the exact same `first` object again to the identity set returns `false`.
 
-Một trường hợp ứng dụng là theo dõi những nút đối tượng đã thăm trong một cấu trúc đồ thị khi hai nút khác nhau vẫn phải được xử lý riêng dù chúng có dữ liệu bằng nhau.
+One use case is tracking visited object nodes in a graph structure when two different nodes must still be processed separately even if they have equal data.
 
-Ngữ nghĩa này cần được thể hiện rõ trong tên và phạm vi sử dụng. Không dùng tập hợp định danh như một tập hợp giá trị thông thường rồi mặc định mọi phép so sánh, kết hợp hay chuyển đổi với `HashSet` vẫn giữ nguyên ý nghĩa. Khi chuyển sang `HashSet`, những đối tượng khác tham chiếu nhưng bằng giá trị có thể bị gộp lại.
+This semantics must be made clear in naming and scope of use. Do not use an identity set like an ordinary value-based set and assume all comparisons, combinations, or conversions with `HashSet` retain the same meaning. When converted to a `HashSet`, objects with different references but equal values can be merged.
 
-Cũng không dùng chuỗi literal để minh họa hai đối tượng riêng biệt rồi kỳ vọng `==` là `false`: việc dùng chung literal có thể làm ví dụ quan sát sai điều muốn dạy. Chương trình dùng `new String` chỉ để cố ý tạo hai đối tượng riêng trong phép thử.
+Also do not use string literals to demonstrate two distinct objects and expect `==` to be `false`: sharing literals can cause the example to observe the wrong behavior from what is being taught. The program uses `new String` solely to intentionally create two separate objects in the test.
 
-## 7. Map đồng thời: thao tác nguyên tử khác một quy trình nguyên tử
+## 7. Concurrent Maps: Atomic Operations Differ from an Atomic Workflow
 
-Tập hợp nền `ConcurrentHashMap` cho phép cập nhật đồng thời và không nhận phần tử `null`. Nếu chỉ cần tập hợp đồng thời thông thường, `ConcurrentHashMap.newKeySet()` là API trực tiếp hiện có; không cần luôn viết factory từ `Collections`. [Tài liệu ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
+A `ConcurrentHashMap`-backed set allows concurrent updates and rejects `null` elements. If you only need a standard concurrent set, `ConcurrentHashMap.newKeySet()` is the direct API available today; you do not always need to write the factory call from `Collections`. [ConcurrentHashMap Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
 
-Với một tập hợp như vậy, khi muốn chỉ một bên nhận quyền xử lý một mã đang chưa có mặt, hãy dựa vào kết quả của chính `add`:
+With such a set, when you want only one caller to claim the right to process an ID not yet present, rely on the return value of `add` itself:
 
 ```java
-// Minh họa, seen là Set<String> dùng ConcurrentHashMap làm nền.
+// Illustration; seen is a Set<String> backed by ConcurrentHashMap.
 if (seen.add(jobId)) {
     process(jobId);
 }
 ```
 
-`jobId` và `process` thuộc ứng dụng. Không viết `if (!seen.contains(jobId)) { seen.add(jobId); process(jobId); }` rồi coi cả chuỗi là nguyên tử; hai bên có thể cùng quan sát chưa có trước khi thêm.
+`jobId` and `process` belong to the application. Do not write `if (!seen.contains(jobId)) { seen.add(jobId); process(jobId); }` and treat the whole sequence as atomic; two callers could both observe it absent before adding.
 
-Ví dụ chạy được phía trên chỉ minh họa kết quả thêm tuần tự, không phải bài kiểm thử tranh chấp nhiều luồng. Hợp đồng nguyên tử cần dựa vào cấu trúc đồng thời được chọn, không được suy ra chỉ từ hai dòng `true`/`false` in ra.
+The runnable example above only illustrates sequential add results, not a multi-threaded contention test. Atomicity contracts must rely on the chosen concurrent structure, not be inferred merely from two printed `true`/`false` lines.
 
-Ngay cả khi chỉ một lời gọi `add` nhận `true`, đó cũng chỉ là quyền ghi nhận tại một tập hợp trong bộ nhớ. Nó không bảo đảm công việc xử lý thành công đúng một lần qua lỗi tiến trình, khởi động lại hay hệ thống nhiều máy. Nếu xử lý thất bại, giữ hay xóa mã, cho thử lại hay không là chính sách riêng.
+Even when only one `add` call receives `true`, that is only a claim recorded in an in-memory set. It does not guarantee the work succeeds exactly once across process crashes, restarts, or multi-machine systems. If processing fails, whether to keep or remove the ID, or allow retries, is a separate policy.
 
-Các thao tác hàng loạt và việc duyệt cũng không tự trở thành một giao dịch bao trùm toàn tập hợp. Không dùng một lần đọc `size()` làm bảo đảm rằng ngay sau đó không luồng nào thay đổi nội dung.
+Bulk operations and iteration also do not automatically become a transaction covering the entire set. Do not use a single `size()` read as a guarantee that no thread modifies the contents immediately afterward.
 
-## 8. Tập hợp dùng WeakHashMap: vòng đời phần tử cũng thay đổi
+## 8. Sets Using WeakHashMap: Element Lifecycles Also Change
 
-Một ví dụ điển hình khác là:
+Another typical example is:
 
 ```java
 Set<Object> weakMembers = Collections.newSetFromMap(
         new WeakHashMap<Object, Boolean>());
 ```
 
-Map nền dùng khóa yếu, nên việc có mặt trong tập hợp không tự ngăn đối tượng khóa bị thu gom khi không còn được giữ bằng những tham chiếu cần thiết bên ngoài. Phần tử có thể biến mất do hoạt động thu gom rác, dù mã ứng dụng không gọi `remove`. `WeakHashMap` cũng không tự an toàn cho cập nhật nhiều luồng. [Tài liệu WeakHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/WeakHashMap.html)
+The backing map uses weak keys, so presence in the set does not by itself prevent the key object from being collected when it is no longer held by necessary external references. Elements can disappear due to garbage collection, even without application code calling `remove`. `WeakHashMap` is also not inherently safe for multi-threaded updates. [WeakHashMap Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/WeakHashMap.html)
 
-Không dùng loại tập hợp này để bảo đảm “mã công việc đã xử lý phải được nhớ mãi”. Nó có ích khi sự tồn tại của đối tượng ở nơi khác mới quyết định ta còn muốn theo dõi hay không.
+Do not use this kind of set to guarantee “already-processed job IDs must be remembered forever.” It is useful when the existence of an object elsewhere determines whether we still want to track it.
 
-Cũng không viết bài kiểm thử bắt buộc `System.gc()` làm kích thước thành 0 ngay sau đó. Thời điểm thu gom không phải lịch hẹn do ứng dụng điều khiển. Nếu giữ tham chiếu mạnh trong biến hoặc cấu trúc khác, đối tượng còn có thể tiếp tục được giữ sống.
+Also do not write tests forcing `System.gc()` to make the size drop to 0 immediately afterward. Collection timing is not a schedule controlled by the application. If strong references remain in variables or other structures, the object may continue to be kept alive.
 
-Map giá trị Boolean ở đây không phải cache kết quả với thời gian sống cấu hình được. Factory không thêm TTL, giới hạn số phần tử, tải lại khi thiếu hoặc lịch loại bỏ riêng; những đặc điểm đó chỉ tồn tại nếu cấu trúc và thiết kế khác thực sự cung cấp.
+A Boolean-valued map here is not a result cache with configurable time-to-live. The factory does not add TTL, capacity limits, reload-on-miss, or custom eviction schedules; those characteristics only exist if a different structure and design actually provide them.
 
-## 9. Khác gì với map.keySet()?
+## 9. How Does It Differ from map.keySet()?
 
-`map.keySet()` phù hợp khi đã có một map nghiệp vụ và muốn xem các khóa đang có. Nó không cần map rỗng và không cần giá trị map là `Boolean`. Nhưng tập khóa thông thường không hỗ trợ thêm một khóa mới vì không biết giá trị nào phải gắn với khóa đó. [Hợp đồng Map.keySet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#keySet())
+`map.keySet()` fits when you already have a business map and want to view its current keys. It does not require an empty map and does not require the map values to be `Boolean`. However, an ordinary key set does not support adding a new key because it does not know what value to associate with that key. [Map.keySet Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#keySet())
 
-`newSetFromMap` nhận một map riêng, rỗng và chuyên dùng làm kho lưu cho tập hợp. Chính vì giá trị chỉ là dấu có mặt nên `Set.add` biết cách tạo ánh xạ.
+`newSetFromMap` takes a dedicated, empty map meant exclusively as backing storage for the set. Precisely because the value is only a presence marker, `Set.add` knows how to create the mapping.
 
-| Nhu cầu | Công cụ phù hợp |
+| Requirement | Appropriate tool |
 | --- | --- |
-| Duyệt/xóa các khóa của map nghiệp vụ đang có dữ liệu | `map.keySet()` theo hợp đồng view của map |
-| Tạo tập hợp mới có các đặc điểm của một map riêng | `Collections.newSetFromMap` với map rỗng |
-| Tạo bản sao độc lập các khóa | Một tập hợp mới nhận các khóa, ví dụ `new HashSet<>(map.keySet())` |
+| Iterate/remove keys of a business map that already holds data | `map.keySet()` per the map's view contract |
+| Create a new set having the characteristics of a dedicated map | `Collections.newSetFromMap` with an empty map |
+| Create an independent copy of the keys | A new set receiving the keys, e.g., `new HashSet<>(map.keySet())` |
 
-Không lấy một map cache nghiệp vụ đang có các kết quả `true`/`false` rồi đưa vào factory để “chuyển nó thành Set”. Điều kiện rỗng sẽ bị vi phạm, và ý nghĩa dữ liệu cũng không còn đúng với dấu có mặt.
+Do not take a business cache map already holding `true`/`false` results and pass it to the factory to “turn it into a Set.” The emptiness precondition will be violated, and the data semantics no longer match a presence marker.
 
-## 10. Các lỗi sử dụng cần tránh
+## 10. Usage Mistakes to Avoid
 
-- **Giữ hai đường sửa cùng dữ liệu:** dùng Set và backing map trực tiếp sau khi tạo. Hãy giao map riêng cho tập hợp và chỉ đưa Set cho phần còn lại của ứng dụng.
-- **Dùng Boolean làm trạng thái nghiệp vụ:** tập hợp chỉ biểu diễn có/không có phần tử. Nếu cần trạng thái được phép, từ chối, đang xử lý hoặc đã xong, hãy thiết kế kiểu trạng thái rõ ràng.
-- **Cho rằng factory làm map thường thành an toàn luồng:** `HashMap`, `IdentityHashMap`, `WeakHashMap` không được bổ sung cơ chế đồng thời chỉ bởi thao tác bọc.
-- **Cho rằng mọi loại Set đều nhận null:** đặc điểm này theo cấu trúc nền; ví dụ ConcurrentHashMap từ chối null.
-- **Sửa trường tham gia equals/hashCode của khóa đang lưu:** với cấu trúc dựa trên băm giá trị, việc tra cứu sau đó có thể không còn phù hợp. Dấu Boolean không khắc phục được thay đổi đó.
-- **Đoán hiệu năng giống HashSet trong mọi trường hợp:** chi phí và chính sách giữ dữ liệu phụ thuộc map; map sắp thứ tự, map định danh và map đồng thời phục vụ các nhu cầu khác nhau.
+- **Keeping two paths modifying the same data:** using both the Set and the backing map directly after creation. Hand over a dedicated map to the set and expose only the Set to the rest of the application.
+- **Using Boolean as a business status:** the set only represents presence/absence of an element. If you need allowed, denied, in-progress, or completed states, design an explicit status type.
+- **Assuming the factory makes an ordinary map thread-safe:** `HashMap`, `IdentityHashMap`, `WeakHashMap` do not gain concurrency mechanisms merely by being wrapped.
+- **Assuming every kind of Set accepts null:** this property follows the backing structure; for example, `ConcurrentHashMap` rejects `null`.
+- **Mutating fields involved in equals/hashCode of a stored key:** with value-hashing structures, subsequent lookups may no longer match. The Boolean marker cannot repair that mutation.
+- **Assuming HashSet-like performance in every case:** cost and retention policies depend on the map; ordered maps, identity maps, and concurrent maps serve different needs.
 
-Nếu cần tập hợp thường theo giá trị, bắt đầu từ `HashSet`. Nếu cần một đặc điểm riêng chưa có API tập hợp trực tiếp phù hợp, hãy chọn map nền và ghi rõ hợp đồng khác biệt.
+If you need a regular value-based set, start with `HashSet`. If you need a specific characteristic without a suitable direct set API, choose the backing map and clearly document the differing contract.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Với map nền theo giá trị, thêm hai đối tượng chuỗi khác nhau nhưng cùng nội dung: có bao nhiêu phần tử? Vì sao kết quả khác tập hợp định danh?
-2. Tại sao `FALSE` không phải cách biểu diễn phần tử vắng mặt trong tập hợp từ map?
-3. Vì sao map phải rỗng lúc tạo và không nên được truy cập trực tiếp sau đó?
-4. Thay `LinkedHashMap` trong chương trình bằng `HashMap`: phần nào của kiểm thử phải bỏ giả định về thứ tự?
-5. Nếu một mã trong `seen` đã được thêm nhưng xử lý thất bại, chính sách thử lại nào phù hợp với ứng dụng? Vì sao Set tự nó không quyết định được?
-6. Nếu muốn phần tử còn được nhớ dù đối tượng không còn được giữ ở nơi khác, WeakHashMap có phù hợp không?
+1. With a value-based backing map, add two distinct string objects with the same contents: how many elements are there? Why does the result differ from an identity set?
+2. Why is `FALSE` not the way to represent an absent element in a set created from a map?
+3. Why must the map be empty at creation time and not accessed directly afterward?
+4. Replace `LinkedHashMap` in the program with `HashMap`: which part of the check must drop assumptions about ordering?
+5. If an ID in `seen` has been added but processing fails, what retry policy fits the application? Why can't the Set decide that on its own?
+6. If you want an element to remain remembered even when the object is no longer held elsewhere, is `WeakHashMap` appropriate?
 
-Điều cần nhìn xuyên qua factory là sự phân công: **Set cung cấp thao tác thành viên, map quyết định đặc điểm lưu trữ, Boolean chỉ làm dấu có mặt**.
+What to see through the factory is the division of responsibility: **the Set provides membership operations, the map determines storage characteristics, and Boolean serves only as a presence marker**.

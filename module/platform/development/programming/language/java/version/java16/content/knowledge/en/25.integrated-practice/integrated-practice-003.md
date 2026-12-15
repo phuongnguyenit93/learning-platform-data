@@ -1,44 +1,44 @@
-# Xây pipeline lọc kiểu bằng instanceof, mapMulti và toList
+# Building a Type-Filtering Pipeline with instanceof, mapMulti, and toList
 
-Một luồng dữ liệu tích hợp thường nhận nhiều loại object: sự kiện nghiệp vụ hợp lệ, chuỗi lỗi từ nguồn ngoài, giá trị null hoặc kiểu dữ liệu của hệ thống khác. Trước khi xử lý, ứng dụng cần lọc đúng kiểu; sau đó một sự kiện có thể được chuyển thành một hoặc nhiều bản ghi kết quả.
+An integration data stream often receives many types of objects: valid business events, malformed strings from external sources, null values, or data types from another system. Before processing, the application must filter for the right type; then a single event may be transformed into one or more output records.
 
-Java 16 cung cấp ba thành phần phù hợp để xây dựng pipeline này:
+Java 16 provides three features well-suited for building this pipeline:
 
-- **Pattern matching for instanceof** kiểm tra kiểu và tạo biến đã được ép kiểu an toàn ngay trong nhánh đúng.
-- **Stream.mapMulti()** phát ra không, một hoặc nhiều phần tử cho mỗi phần tử đầu vào.
-- **Stream.toList()** kết thúc pipeline và thu kết quả thành danh sách không thể sửa đổi.
+- **Pattern matching for instanceof** checks the type and creates a safely cast variable right inside the matching branch.
+- **Stream.mapMulti()** emits zero, one, or more elements for each input element.
+- **Stream.toList()** terminates the pipeline and collects results into an unmodifiable list.
 
-Bài thực hành xây một pipeline xử lý sự kiện đơn hàng. Pipeline nhận dữ liệu hỗn hợp, chỉ giữ các đối tượng triển khai **OrderEvent**, chuyển từng loại sự kiện thành các bản ghi kiểm toán và có thể phát ra nhiều bản ghi cho một sự kiện. Kết quả cuối cùng được thu bằng **toList()**.
+This practice builds an order event processing pipeline. The pipeline accepts mixed data, retains only objects implementing **OrderEvent**, transforms each event type into audit entries, and can emit multiple entries for a single event. The final result is collected using **toList()**.
 
-## 1. Bài toán thực tế
+## 1. Real-World Problem
 
-Giả sử một ứng dụng nhận dữ liệu từ nhiều adapter. Adapter trả về **Object** vì dữ liệu có thể đến từ plugin hoặc thư viện tích hợp khác nhau.
+Suppose an application receives data from multiple adapters. Adapters return **Object** because data may arrive from different plugins or integration libraries.
 
-Nguồn đầu vào có thể chứa:
+The input source may contain:
 
-- Sự kiện tạo đơn hàng.
-- Sự kiện thanh toán.
-- Sự kiện hủy đơn.
-- Chuỗi thông báo không thuộc giao thức.
-- Giá trị null.
-- Một implementation **OrderEvent** mới được bổ sung sau này.
+- Order creation events.
+- Payment events.
+- Order cancellation events.
+- Strings that do not belong to the protocol.
+- Null values.
+- A new **OrderEvent** implementation added later.
 
-Ứng dụng cần:
+The application needs to:
 
-1. Kiểm tra kiểu dữ liệu.
-2. Loại bỏ giá trị không phải sự kiện đơn hàng.
-3. Nhận diện loại sự kiện cụ thể.
-4. Chuyển sự kiện thành bản ghi kiểm toán.
-5. Cho phép một sự kiện tạo ra nhiều bản ghi.
-6. Thu kết quả theo đúng thứ tự nguồn nếu stream có encounter order.
+1. Check the data type.
+2. Discard values that are not order events.
+3. Identify the specific event type.
+4. Transform the event into audit entries.
+5. Allow a single event to produce multiple entries.
+6. Collect results in source order if the stream has an encounter order.
 
-Đây là bài toán lọc kiểu kết hợp với phép biến đổi một-nhiều.
+This is a type-filtering problem combined with a one-to-many transformation.
 
-## 2. Khai báo mô hình dữ liệu bằng record
+## 2. Declaring the Data Model with Records
 
-Java 16 đưa record thành tính năng chính thức. Record phù hợp để biểu diễn dữ liệu truyền qua pipeline vì compiler tự sinh constructor canonical, accessor, equals(), hashCode() và toString().
+Java 16 made records an official feature. Records are well-suited for representing data flowing through a pipeline because the compiler automatically generates the canonical constructor, accessors, equals(), hashCode(), and toString().
 
-Ta định nghĩa một interface chung cho sự kiện và ba record cụ thể:
+We define a common interface for events and three concrete records:
 
 ~~~java
 import java.math.BigDecimal;
@@ -85,15 +85,15 @@ record AuditEntry(
 }
 ~~~
 
-**OrderEvent** là kiểu cha chung. Các record giúp dữ liệu của từng loại sự kiện có cấu trúc rõ ràng.
+**OrderEvent** is the common supertype. The records give each event type a clear structure.
 
-OrderEvent là interface thông thường để mô hình vẫn có thể tiếp nhận implementation mới khi hệ thống bổ sung loại sự kiện.
+OrderEvent is a regular interface so the model can still accept new implementations when the system adds more event types.
 
-Record có tính bất biến ở mức nông: các component field là final, nhưng nếu một component tham chiếu tới object mutable thì trạng thái object đó vẫn có thể thay đổi. Trong ví dụ, String và BigDecimal là các kiểu bất biến nên phù hợp cho dữ liệu sự kiện.
+Records have shallow immutability: component fields are final, but if a component references a mutable object, that object's state can still be modified. In this example, String and BigDecimal are immutable types and therefore fit event data well.
 
-## 3. Tạo nguồn dữ liệu hỗn hợp
+## 3. Creating a Mixed Data Source
 
-Để mô phỏng dữ liệu từ adapter hoặc plugin, ta tạo một collection có kiểu phần tử là Object:
+To simulate data from an adapter or plugin, we create a collection with element type Object:
 
 ~~~java
 import java.util.Arrays;
@@ -109,24 +109,24 @@ List<Object> rawEvents = Arrays.asList(
 );
 ~~~
 
-Nguồn có sáu phần tử:
+The source has six elements:
 
-| Thứ tự | Giá trị | Xử lý mong muốn |
+| Position | Value | Desired Handling |
 | --- | --- | --- |
-| 1 | OrderCreated | Giữ lại và tạo bản ghi |
-| 2 | Chuỗi | Bỏ qua |
-| 3 | OrderPaid | Giữ lại và tạo bản ghi |
-| 4 | null | Bỏ qua |
-| 5 | OrderCancelled | Giữ lại và tạo bản ghi |
-| 6 | OrderCreated | Giữ lại và tạo bản ghi |
+| 1 | OrderCreated | Keep and produce entries |
+| 2 | String | Ignore |
+| 3 | OrderPaid | Keep and produce entries |
+| 4 | null | Ignore |
+| 5 | OrderCancelled | Keep and produce entries |
+| 6 | OrderCreated | Keep and produce entries |
 
-Arrays.asList(...) giữ lại cả phần tử null trong nguồn. Mỗi lần gọi rawEvents.stream() tạo một stream mới có encounter order theo thứ tự phần tử trong collection.
+Arrays.asList(...) preserves null elements in the source. Each call to rawEvents.stream() creates a new stream whose encounter order follows the element order in the collection.
 
-Trong ứng dụng thực tế, nguồn có thể là Collection<Object>, kết quả đọc từ message broker hoặc adapter. Các bước pipeline phía sau không phụ thuộc vào cách tạo nguồn.
+In a real application, the source could be a Collection<Object>, results read from a message broker, or an adapter. Downstream pipeline stages do not depend on how the source was constructed.
 
-## 4. Lọc kiểu bằng pattern matching for instanceof
+## 4. Filtering Types with Pattern Matching for instanceof
 
-Cách viết truyền thống thường kiểm tra kiểu rồi ép kiểu riêng:
+The traditional style checks the type and casts separately:
 
 ~~~java
 if (value instanceof OrderEvent) {
@@ -135,7 +135,7 @@ if (value instanceof OrderEvent) {
 }
 ~~~
 
-Pattern matching for instanceof gộp hai bước này:
+Pattern matching for instanceof combines these two steps:
 
 ~~~java
 if (value instanceof OrderEvent event) {
@@ -143,15 +143,15 @@ if (value instanceof OrderEvent event) {
 }
 ~~~
 
-Nếu value là OrderEvent, JVM thực hiện phép kiểm tra kiểu và biến pattern event được tạo với kiểu OrderEvent. Biến này chỉ có phạm vi sử dụng tại nơi compiler xác định phép kiểm tra đã thành công.
+If value is an OrderEvent, the JVM performs the type check and the pattern variable event is created with type OrderEvent. This variable is only in scope where the compiler can verify that the type test succeeded.
 
-Trong Java 16, pattern matching for instanceof đã là tính năng chính thức, không cần bật preview flag. Đây là JEP 394.
+In Java 16, pattern matching for instanceof is a finalized feature and does not require enabling a preview flag. This is JEP 394.
 
-## 5. Dùng mapMulti để lọc và thu hẹp kiểu
+## 5. Using mapMulti to Filter and Narrow Types
 
-filter() chỉ quyết định giữ hoặc bỏ phần tử. Sau một phép filter(value -> value instanceof OrderEvent), kiểu tĩnh của stream vẫn là Stream<Object>. Muốn chuyển thành Stream<OrderEvent>, cần thêm bước ép kiểu.
+filter() only decides whether to keep or drop an element. After filter(value -> value instanceof OrderEvent), the static type of the stream is still Stream<Object>. To turn it into Stream<OrderEvent>, an extra cast step is required.
 
-Có thể dùng mapMulti() để kết hợp kiểm tra kiểu, trích xuất biến đã ép kiểu và phát ra phần tử hợp lệ:
+You can use mapMulti() to combine type checking, extracting the typed variable, and emitting valid elements:
 
 ~~~java
 Stream<OrderEvent> orderEvents = rawEvents.stream()
@@ -162,18 +162,18 @@ Stream<OrderEvent> orderEvents = rawEvents.stream()
     });
 ~~~
 
-Ý nghĩa của đoạn code:
+Meaning of this snippet:
 
-- Mỗi value được kiểm tra bằng pattern matching.
-- Nếu là OrderEvent, phát chính object đó qua downstream.accept(event).
-- Nếu không đúng kiểu hoặc là null, không phát phần tử nào.
-- Kiểu đầu ra được xác định rõ là OrderEvent.
+- Each value is tested using pattern matching.
+- If it is an OrderEvent, that object is emitted via downstream.accept(event).
+- If it is the wrong type or null, nothing is emitted.
+- The output type is explicitly narrowed to OrderEvent.
 
-Đây là phép biến đổi từ một phần tử Object thành không hoặc một phần tử OrderEvent.
+This is a transformation from one Object element into zero or one OrderEvent element.
 
-### Vì sao cần chỉ định kiểu đầu ra?
+### Why Specify the Output Type?
 
-mapMulti() có chữ ký tổng quát:
+mapMulti() has the general signature:
 
 ~~~java
 <R> Stream<R> mapMulti(
@@ -181,27 +181,27 @@ mapMulti() có chữ ký tổng quát:
 )
 ~~~
 
-Trong đó T là kiểu phần tử đầu vào và R là kiểu phần tử được phát ra. Với lambda có Consumer làm tham số, đôi khi compiler không suy luận được R chỉ từ nội dung lambda.
+Here T is the input element type and R is the emitted element type. With a lambda that takes a Consumer as a parameter, the compiler sometimes cannot infer R from the lambda body alone.
 
-Cú pháp:
+The syntax:
 
 ~~~java
 .<OrderEvent>mapMulti(...)
 ~~~
 
-chỉ rõ kiểu đầu ra là OrderEvent. Đây là cách viết được tài liệu Stream API sử dụng cho trường hợp lọc Number thành Integer.
+explicitly specifies the output type as OrderEvent. This is the pattern used in the Stream API documentation for filtering Number into Integer.
 
-## 6. Dùng mapMulti để mở rộng một sự kiện thành nhiều bản ghi
+## 6. Using mapMulti to Expand One Event into Multiple Entries
 
-Sau bước lọc, mỗi phần tử là OrderEvent. Ta tiếp tục chuyển từng loại sự kiện thành một hoặc nhiều AuditEntry.
+After filtering, every element is an OrderEvent. Next, we transform each event type into one or more AuditEntry values.
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-- OrderCreated luôn tạo một bản ghi ORDER_CREATED.
-- Nếu tổng tiền đạt ngưỡng 100.00, tạo thêm bản ghi HIGH_VALUE.
-- OrderPaid tạo một bản ghi PAYMENT_RECEIVED.
-- OrderCancelled tạo một bản ghi ORDER_CANCELLED.
-- Một implementation OrderEvent chưa được xử lý sẽ không phát bản ghi nào.
+- OrderCreated always produces one ORDER_CREATED entry.
+- If the total meets the threshold of 100.00, emit an additional HIGH_VALUE entry.
+- OrderPaid produces one PAYMENT_RECEIVED entry.
+- OrderCancelled produces one ORDER_CANCELLED entry.
+- Any unhandled OrderEvent implementation emits no entries.
 
 Code:
 
@@ -240,30 +240,30 @@ Stream<AuditEntry> auditStream = orderEvents
     });
 ~~~
 
-Ở đây pattern matching tạo các biến có kiểu cụ thể:
+Here pattern matching creates specifically typed variables:
 
-- created có kiểu OrderCreated.
-- paid có kiểu OrderPaid.
-- cancelled có kiểu OrderCancelled.
+- created has type OrderCreated.
+- paid has type OrderPaid.
+- cancelled has type OrderCancelled.
 
-Không cần ép kiểu thủ công để đọc các component của record.
+No manual casts are needed to read record components.
 
-Một OrderCreated có thể phát một hoặc hai AuditEntry. OrderPaid và OrderCancelled phát một phần tử. Nếu không nhánh nào khớp, mapper không gọi consumer nên phần tử đầu ra bằng không.
+An OrderCreated can emit one or two AuditEntry items. OrderPaid and OrderCancelled each emit one element. If no branch matches, the mapper does not invoke the consumer, so zero output elements are produced.
 
-Đây chính là điểm khác biệt quan trọng giữa map() và mapMulti():
+This is the key difference between map() and mapMulti():
 
-| Operation | Số phần tử đầu ra cho mỗi phần tử đầu vào |
+| Operation | Output elements per input element |
 | --- | --- |
-| map() | Chính xác một |
-| filter() | Không hoặc một |
-| flatMap() | Không, một hoặc nhiều phần tử từ stream con |
-| mapMulti() | Không, một hoặc nhiều phần tử được phát qua consumer |
+| map() | Exactly one |
+| filter() | Zero or one |
+| flatMap() | Zero, one, or more elements from a sub-stream |
+| mapMulti() | Zero, one, or more elements emitted via a consumer |
 
-## 7. Thu kết quả bằng Stream.toList()
+## 7. Collecting Results with Stream.toList()
 
-toList() là terminal operation được thêm vào Stream API từ Java 16.
+toList() is a terminal operation added to the Stream API in Java 16.
 
-Hoàn thiện pipeline:
+Completing the pipeline:
 
 ~~~java
 BigDecimal highValueThreshold = new BigDecimal("100.00");
@@ -306,13 +306,13 @@ List<AuditEntry> auditEntries = rawEvents.stream()
     .toList();
 ~~~
 
-Khi gọi toList(), các intermediate operation mới được thực thi và kết quả được tích lũy thành List<AuditEntry>.
+When toList() is called, the intermediate operations execute and the results are accumulated into a List<AuditEntry>.
 
-Với stream có encounter order, danh sách kết quả giữ thứ tự xuất hiện của các phần tử được phát ra. Trong ví dụ này, nguồn là stream có thứ tự và mapper phát bản ghi theo thứ tự gọi accept().
+For a stream with encounter order, the resulting list preserves the order in which elements were emitted. In this example, the source is an ordered stream and the mapper emits entries in the order accept() is called.
 
-### toList() trả về danh sách unmodifiable
+### toList() Returns an Unmodifiable List
 
-Danh sách trả về từ Stream.toList() không thể thêm, xóa hoặc thay thế phần tử:
+Elements cannot be added to, removed from, or replaced in the list returned by Stream.toList():
 
 ~~~java
 auditEntries.add(
@@ -320,18 +320,18 @@ auditEntries.add(
 );
 ~~~
 
-Lệnh trên ném UnsupportedOperationException.
+The statement above throws UnsupportedOperationException.
 
-Cần phân biệt:
+Key distinctions:
 
-| Cách thu thập | Đặc điểm |
+| Collection Approach | Characteristics |
 | --- | --- |
-| stream.toList() | Trả về List unmodifiable |
-| stream.collect(Collectors.toList()) | Không có bảo đảm về kiểu triển khai hoặc khả năng sửa đổi |
-| stream.collect(Collectors.toUnmodifiableList()) | Trả về List unmodifiable |
-| stream.collect(Collectors.toCollection(ArrayList::new)) | Chủ động tạo ArrayList có thể sửa đổi |
+| stream.toList() | Returns an unmodifiable List |
+| stream.collect(Collectors.toList()) | No guarantees on implementation type or mutability |
+| stream.collect(Collectors.toUnmodifiableList()) | Returns an unmodifiable List |
+| stream.collect(Collectors.toCollection(ArrayList::new)) | Explicitly creates a mutable ArrayList |
 
-Nếu cần danh sách có thể thêm hoặc xóa phần tử, dùng:
+If a list that supports adding or removing elements is needed, use:
 
 ~~~java
 import java.util.ArrayList;
@@ -341,13 +341,13 @@ List<AuditEntry> mutableEntries = auditEntries.stream()
     .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-Không dựa vào implementation cụ thể của Stream.toList(). API cũng cho biết danh sách trả về có thể là value-based; tránh dùng ==, identity hash code hoặc đồng bộ hóa trên chính instance danh sách.
+Do not rely on a specific implementation class for Stream.toList(). The API also notes that the returned list may be value-based; avoid using ==, identity hash codes, or synchronizing on the list instance itself.
 
-Danh sách unmodifiable cũng không tự động làm các phần tử bên trong bất biến. Nếu phần tử chứa object mutable, trạng thái object đó vẫn có thể thay đổi.
+An unmodifiable list does not automatically make its elements immutable. If an element contains a mutable object, that object's state can still change.
 
-## 8. Chương trình hoàn chỉnh
+## 8. Complete Program
 
-Lưu code sau vào file IntegratedPractice.java. Tất cả record và interface phụ trợ được khai báo cùng file để dễ chạy ví dụ:
+Save the following code to IntegratedPractice.java. All supporting records and the interface are declared in the same file for easy execution:
 
 ~~~java
 import java.math.BigDecimal;
@@ -450,25 +450,25 @@ public class IntegratedPractice {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 16:
+Compile and run with JDK 16:
 
 ~~~bash
 javac IntegratedPractice.java
 java IntegratedPractice
 ~~~
 
-Nếu dùng JDK mới hơn nhưng muốn xác nhận code tương thích Java 16, có thể biên dịch với:
+If using a newer JDK and wanting to verify Java 16 compatibility, compile with:
 
 ~~~bash
 javac --release 16 IntegratedPractice.java
 java IntegratedPractice
 ~~~
 
---release 16 yêu cầu compiler kiểm tra cú pháp và API theo Java 16.
+--release 16 instructs the compiler to validate syntax and APIs against Java 16.
 
-## 9. Kết quả mong đợi
+## 9. Expected Output
 
-Chương trình tạo năm bản ghi kiểm toán:
+The program produces five audit entries:
 
 ~~~text
 AuditEntry[orderId=OD-101, action=ORDER_CREATED, detail=total=125.00]
@@ -478,22 +478,22 @@ AuditEntry[orderId=OD-103, action=ORDER_CANCELLED, detail=reason=customer reques
 AuditEntry[orderId=OD-104, action=ORDER_CREATED, detail=total=15.00]
 ~~~
 
-Có sáu phần tử đầu vào nhưng chỉ bốn phần tử là OrderEvent. Chuỗi và null không tạo kết quả. Trong bốn sự kiện hợp lệ, sự kiện tạo đơn hàng OD-101 phát ra hai bản ghi vì tổng tiền đạt ngưỡng. Ba sự kiện còn lại mỗi sự kiện phát ra một bản ghi.
+There are six input elements, but only four are OrderEvent instances. The string and null produce no output. Among the four valid events, the order creation event OD-101 emits two entries because its total meets the threshold. The remaining three events each emit one entry.
 
-Tổng kết số lượng:
+Count summary:
 
-| Thành phần | Số lượng |
+| Component | Count |
 | --- | ---: |
-| Phần tử đầu vào | 6 |
-| Sự kiện hợp lệ | 4 |
-| Giá trị bị loại | 2 |
-| Bản ghi từ OD-101 | 2 |
-| Bản ghi từ các sự kiện còn lại | 3 |
-| Tổng kết quả | 5 |
+| Input elements | 6 |
+| Valid events | 4 |
+| Discarded values | 2 |
+| Entries from OD-101 | 2 |
+| Entries from remaining events | 3 |
+| Total output entries | 5 |
 
-## 10. So sánh mapMulti với flatMap
+## 10. Comparing mapMulti with flatMap
 
-flatMap() cũng hỗ trợ biến đổi một phần tử thành nhiều phần tử bằng cách trả về một stream con:
+flatMap() also supports transforming one element into multiple elements by returning a sub-stream:
 
 ~~~java
 Stream<OrderEvent> events = rawEvents.stream()
@@ -513,23 +513,23 @@ Stream<AuditEntry> auditStream = events.flatMap(event -> {
 });
 ~~~
 
-Với flatMap(), mapper phải trả về một Stream cho mỗi phần tử. Với mapMulti(), mapper nhận một consumer và gọi consumer zero or more times để phát phần tử.
+With flatMap(), the mapper must return a Stream for each element. With mapMulti(), the mapper receives a consumer and invokes it zero or more times to emit elements.
 
-| Tiêu chí | flatMap() | mapMulti() |
+| Criterion | flatMap() | mapMulti() |
 | --- | --- | --- |
-| Cách phát kết quả | Trả về stream con | Gọi consumer |
-| Số kết quả | 0..N | 0..N |
-| Phong cách code | Functional, trả về stream | Imperative, phát từng phần tử |
-| Trường hợp phù hợp | Biến đổi tự nhiên thành stream con | Tạo một số ít kết quả hoặc nhánh có thể không tạo kết quả |
-| Chi phí | Có stream con cho từng nhóm kết quả | Có thể tránh tạo stream con ở implementation tối ưu |
+| How results are emitted | Returns a sub-stream | Calls a consumer |
+| Number of results | 0..N | 0..N |
+| Coding style | Functional, returns a stream | Imperative, emits elements individually |
+| Good fit | Naturally transforms into a sub-stream | Produces a small number of results or branches that may emit nothing |
+| Overhead | Creates a sub-stream per result group | Can avoid sub-stream creation in optimized implementations |
 
-Tài liệu API khuyến nghị cân nhắc mapMulti() khi mỗi phần tử tạo ra một số lượng kết quả nhỏ, có thể bằng không, hoặc khi cách viết imperative dễ hiểu hơn việc tạo stream con.
+The API documentation recommends considering mapMulti() when each element produces a small number of results, possibly zero, or when an imperative style is easier to understand than constructing sub-streams.
 
-Không nên kết luận mapMulti() luôn nhanh hơn flatMap(). Implementation mặc định của API có thể dùng buffer nội bộ rồi gọi flatMap(). JVM hoặc stream implementation cụ thể có thể cung cấp cách triển khai tối ưu hơn. Hãy benchmark trên dữ liệu và JDK thực tế nếu hiệu năng là tiêu chí quyết định.
+Do not conclude that mapMulti() is always faster than flatMap(). The default API implementation may buffer elements internally and delegate to flatMap(). Specific JVMs or stream implementations may provide more optimized implementations. Benchmark on real data and JDKs if performance is a deciding factor.
 
-## 11. Khi nào nên dùng filter và map?
+## 11. When to Use filter and map?
 
-Nếu chỉ cần lọc phần tử theo kiểu mà không mở rộng thành nhiều kết quả, có thể dùng filter() kết hợp với map():
+If you only need to filter elements by type without expanding into multiple results, you can combine filter() with map():
 
 ~~~java
 List<OrderEvent> events = rawEvents.stream()
@@ -538,7 +538,7 @@ List<OrderEvent> events = rawEvents.stream()
     .toList();
 ~~~
 
-Hoặc dùng Class.isInstance() và Class.cast() khi kiểu cần lọc được cung cấp dưới dạng Class:
+Or use Class.isInstance() and Class.cast() when the type to filter is supplied as a Class:
 
 ~~~java
 List<OrderEvent> events = rawEvents.stream()
@@ -547,9 +547,9 @@ List<OrderEvent> events = rawEvents.stream()
     .toList();
 ~~~
 
-Hai bước này phù hợp khi chỉ cần giữ nguyên một object cho mỗi phần tử hợp lệ.
+These two steps work well when you only need to keep one object per valid element.
 
-Nếu cần kiểm tra kiểu và trích xuất biến pattern trong cùng một bước, có thể dùng mapMulti():
+If you want to test the type and extract a pattern variable in one step, you can use mapMulti():
 
 ~~~java
 List<OrderEvent> events = rawEvents.stream()
@@ -561,13 +561,13 @@ List<OrderEvent> events = rawEvents.stream()
     .toList();
 ~~~
 
-Khi mỗi phần tử tiếp tục tạo ra nhiều kết quả, mapMulti() thể hiện rõ mục đích hơn.
+When each element goes on to generate multiple results, mapMulti() expresses the intent more clearly.
 
-## 12. Quy tắc sử dụng consumer trong mapMulti
+## 12. Rules for Using the Consumer in mapMulti
 
-Consumer được truyền vào mapper là cách duy nhất để phát phần tử cho downstream pipeline.
+The consumer passed into the mapper is the only way to emit elements to the downstream pipeline.
 
-Giả sử input có kiểu Stream<String>. Có thể gọi consumer nhiều lần:
+Suppose the input has type Stream<String>. You can call the consumer multiple times:
 
 ~~~java
 Stream<String> cleaned = input.<String>mapMulti((value, downstream) -> {
@@ -576,7 +576,7 @@ Stream<String> cleaned = input.<String>mapMulti((value, downstream) -> {
 });
 ~~~
 
-Có thể không gọi lần nào để loại bỏ phần tử:
+You can call it zero times to drop an element:
 
 ~~~java
 Stream<String> nonBlank = input.<String>mapMulti((value, downstream) -> {
@@ -586,53 +586,53 @@ Stream<String> nonBlank = input.<String>mapMulti((value, downstream) -> {
 });
 ~~~
 
-Không lưu consumer vào field, collection hoặc biến dùng sau callback. Không chuyển consumer sang thread khác hoặc gọi nó sau khi mapper đã kết thúc. Tài liệu API quy định kết quả là undefined nếu consumer được sử dụng ngoài phạm vi mapper function.
+Do not store the consumer in a field, collection, or variable used after the callback. Do not pass the consumer to another thread or call it after the mapper returns. The API documentation specifies that behavior is undefined if the consumer is used outside the scope of the mapper function.
 
-Mapper cần không can thiệp vào nguồn stream và nên stateless. Không dùng mapMulti() để thay đổi collection nguồn trong khi pipeline đang đọc collection đó.
+The mapper must be non-interfering with the stream source and should be stateless. Do not use mapMulti() to mutate the source collection while the pipeline is reading it.
 
-## 13. Thứ tự và xử lý parallel stream
+## 13. Ordering and Parallel Stream Processing
 
-Pipeline trong bài bắt đầu bằng Stream.of(), là stream có thứ tự. toList() giữ encounter order nếu nguồn có thứ tự.
+The pipeline in this lesson starts with Stream.of(), which is an ordered stream. toList() preserves encounter order if the source is ordered.
 
-Nếu chuyển sang parallel stream, không nên dùng biến mutable dùng chung để tự tích lũy kết quả:
+If switching to a parallel stream, do not use a shared mutable variable to manually accumulate results:
 
 ~~~java
-// Không nên: nhiều nhánh xử lý cùng ghi vào ArrayList này.
+// Do not do this: multiple branches write concurrently to this ArrayList.
 List<AuditEntry> result = new java.util.ArrayList<>();
 ~~~
 
-Hãy phát kết quả bằng consumer mà pipeline cung cấp. Stream API quản lý việc chuyển kết quả qua các giai đoạn và terminal operation.
+Emit results through the consumer provided by the pipeline. The Stream API manages passing results across stages and terminal operations.
 
-Với pipeline parallel, mapper phải không phụ thuộc vào trạng thái thay đổi giữa các lần gọi. Ngưỡng highValueThreshold trong ví dụ là biến local không thay đổi, nên có thể được đọc an toàn trong mapper.
+For a parallel pipeline, the mapper must not depend on state that changes across invocations. The threshold highValueThreshold in the example is an effectively final local variable, so it can be read safely inside the mapper.
 
-Tuy nhiên, parallel không mặc định nhanh hơn. Với số lượng phần tử nhỏ hoặc phép biến đổi nhẹ, chi phí chia công việc và phối hợp có thể lớn hơn lợi ích. Chỉ chuyển sang parallel sau khi đo bằng workload thực tế.
+However, parallel is not faster by default. With small element counts or lightweight transformations, splitting and coordination overhead can exceed the benefits. Only switch to parallel after measuring with realistic workloads.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| Compiler không suy luận được kiểu đầu ra | Lambda mapMulti() chưa cung cấp đủ thông tin generic | Ghi rõ .<OrderEvent>mapMulti(...) hoặc .<AuditEntry>mapMulti(...) |
-| ClassCastException | Ép kiểu mà không kiểm tra kiểu đầu vào | Dùng pattern matching với instanceof |
-| NullPointerException | Truy cập component trước khi loại bỏ null | Kiểm tra kiểu trước khi đọc component |
-| Không có kết quả cho một loại event | Nhánh xử lý không gọi consumer | Thêm nhánh phát kết quả hoặc xác định rõ loại đó bị bỏ qua |
-| UnsupportedOperationException khi thêm phần tử | Danh sách từ toList() là unmodifiable | Dùng Collectors.toCollection(ArrayList::new) nếu cần mutable list |
-| Kết quả bị lặp | Mapper gọi consumer nhiều lần ngoài ý muốn | Xác định số lần phát cho từng loại đầu vào |
-| Kết quả không đúng thứ tự mong muốn | Nguồn stream không có encounter order hoặc xử lý không giữ thứ tự | Xác định rõ yêu cầu ordering và chọn nguồn/operation phù hợp |
-| Kết quả sai khi chạy parallel | Mapper thay đổi trạng thái dùng chung | Viết mapper stateless và non-interfering |
-| Lỗi khó tái hiện do consumer | Consumer bị lưu và gọi sau callback | Chỉ gọi consumer ngay bên trong mapper |
+| Compiler cannot infer output type | mapMulti() lambda does not provide enough generic type information | Explicitly write .<OrderEvent>mapMulti(...) or .<AuditEntry>mapMulti(...) |
+| ClassCastException | Casting without checking the input type | Use pattern matching with instanceof |
+| NullPointerException | Accessing components before filtering out null | Check the type before reading components |
+| No output for an event type | Processing branch does not call the consumer | Add an emitting branch or explicitly document that the type is ignored |
+| UnsupportedOperationException when adding elements | List from toList() is unmodifiable | Use Collectors.toCollection(ArrayList::new) if a mutable list is needed |
+| Duplicate results | Mapper calls the consumer multiple times unintentionally | Define the exact emission count for each input type |
+| Results not in expected order | Stream source lacks encounter order or processing does not preserve order | Clarify ordering requirements and choose appropriate source/operations |
+| Incorrect results in parallel runs | Mapper mutates shared state | Write stateless and non-interfering mappers |
+| Hard-to-reproduce consumer bug | Consumer is saved and called after the callback | Only invoke the consumer directly inside the mapper |
 
-## 15. Mở rộng pipeline trong ứng dụng thực tế
+## 15. Extending the Pipeline in Real Applications
 
-Sau khi có List<AuditEntry>, ứng dụng có thể tiếp tục xử lý theo nghiệp vụ:
+Once you have List<AuditEntry>, the application can continue with business processing:
 
-- Lưu audit entries vào database.
-- Gửi sự kiện tới message broker.
-- Nhóm theo orderId.
-- Thống kê số lượng sự kiện theo action.
-- Chuyển thành JSON để ghi log hoặc gửi API.
-- Lọc theo ngưỡng, trạng thái hoặc loại khách hàng.
+- Save audit entries to a database.
+- Send events to a message broker.
+- Group by orderId.
+- Aggregate event counts by action.
+- Convert to JSON for logging or sending to an API.
+- Filter by threshold, status, or customer tier.
 
-Ví dụ nhóm bản ghi theo action:
+Example grouping entries by action:
 
 ~~~java
 import java.util.List;
@@ -644,7 +644,7 @@ Map<String, List<AuditEntry>> entriesByAction =
         .collect(Collectors.groupingBy(AuditEntry::action));
 ~~~
 
-Ví dụ đếm số bản ghi theo action:
+Example counting entries by action:
 
 ~~~java
 import java.util.Map;
@@ -658,29 +658,29 @@ Map<String, Long> countByAction =
         ));
 ~~~
 
-Những thao tác này sử dụng các API Stream và Collectors tiêu chuẩn. Không cần một thư viện xử lý pipeline riêng cho bài toán lọc kiểu và phát nhiều kết quả đơn giản.
+These operations use standard Stream and Collectors APIs. No separate pipeline library is needed for straightforward type-filtering and multi-output problems.
 
-## 16. Checklist đánh giá pipeline
+## 16. Pipeline Review Checklist
 
-- [ ] Nguồn dữ liệu có kiểu phần tử được xác định rõ.
-- [ ] Dữ liệu không đúng kiểu và null được xử lý có chủ đích.
-- [ ] Pattern variable chỉ được sử dụng trong phạm vi compiler xác định là an toàn.
-- [ ] Kiểu đầu ra của mapMulti() được khai báo rõ khi cần.
-- [ ] Mỗi nhánh gọi consumer đúng số lần cần thiết.
-- [ ] Consumer không bị sử dụng ngoài callback.
-- [ ] Mapper không can thiệp vào nguồn và không phụ thuộc trạng thái mutable dùng chung.
-- [ ] toList() được dùng khi cần kết quả unmodifiable.
-- [ ] Dùng ArrayList hoặc collection mutable khác khi nghiệp vụ cần sửa danh sách.
-- [ ] Đã xác nhận encounter order có phù hợp với yêu cầu không.
-- [ ] Đã benchmark nếu chọn mapMulti() vì lý do hiệu năng.
+- [ ] The data source has a well-defined element type.
+- [ ] Wrong types and nulls are handled intentionally.
+- [ ] Pattern variables are only used within scopes verified safe by the compiler.
+- [ ] Output types of mapMulti() are explicitly declared when needed.
+- [ ] Each branch calls the consumer the exact number of times required.
+- [ ] The consumer is not used outside the callback.
+- [ ] The mapper does not interfere with the source and does not rely on shared mutable state.
+- [ ] toList() is used when an unmodifiable result is desired.
+- [ ] ArrayList or another mutable collection is used when business logic needs to modify the list.
+- [ ] Confirmed whether encounter order meets requirements.
+- [ ] Benchmarked if choosing mapMulti() for performance reasons.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Pipeline trong bài kết hợp ba tính năng chính thức từ Java 16. Record biểu diễn các loại sự kiện và bản ghi kết quả. Pattern matching for instanceof kiểm tra kiểu và tạo biến đã được ép kiểu an toàn. mapMulti() lọc các đối tượng không hợp lệ, sau đó chuyển mỗi sự kiện thành không, một hoặc nhiều bản ghi kiểm toán. Cuối cùng, toList() thực thi pipeline và thu kết quả thành danh sách unmodifiable.
+The pipeline in this lesson combines three finalized features from Java 16. Records represent event types and output entries. Pattern matching for instanceof checks types and introduces safely cast variables. mapMulti() filters out invalid objects, then transforms each event into zero, one, or more audit entries. Finally, toList() executes the pipeline and collects the results into an unmodifiable list.
 
-Khi xây pipeline thực tế, hãy chọn operation theo số lượng đầu ra cần tạo: filter() cho lọc, map() cho một-một, flatMap() hoặc mapMulti() cho không-một-nhiều. Dùng toList() khi danh sách kết quả không cần thay đổi; nếu cần mutable collection, hãy chọn factory rõ ràng. Các API này vẫn là thành phần tiêu chuẩn trong Java hiện đại và không cần preview flag.
+When building real-world pipelines, choose operations by the output multiplicity required: filter() for filtering, map() for one-to-one, flatMap() or mapMulti() for zero-one-many. Use toList() when the resulting list does not need modification; if a mutable collection is needed, pick an explicit factory. These APIs remain standard components in modern Java and require no preview flags.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Changes — Java SE 16](https://docs.oracle.com/en/java/javase/16/language/java-language-changes.html)
 - [JEP 394: Pattern Matching for instanceof](https://openjdk.org/jeps/394)
@@ -688,4 +688,3 @@ Khi xây pipeline thực tế, hãy chọn operation theo số lượng đầu r
 - [Stream API — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html)
 - [Stream API — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Collectors API — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-

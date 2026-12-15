@@ -1,70 +1,70 @@
-# Kiểm tra đoạn bằng Objects.checkFromToIndex
+# Checking Ranges with Objects.checkFromToIndex
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả chính xác hợp đồng của \`Objects.checkFromToIndex(fromIndex, toIndex, length)\`.
-- Phân biệt chỉ số bắt đầu, chỉ số kết thúc loại trừ và độ dài vùng dữ liệu.
-- Xác định các đoạn hợp lệ, bao gồm đoạn rỗng ở cuối mảng.
-- Dùng API Java 9 để xác thực range trước khi cắt hoặc xử lý dữ liệu.
-- Chọn đúng giữa \`checkIndex\`, \`checkFromToIndex\` và \`checkFromIndexSize\`.
+- Accurately describe the contract of `Objects.checkFromToIndex(fromIndex, toIndex, length)`.
+- Distinguish between the start index, the exclusive end index, and the data region length.
+- Identify valid ranges, including empty ranges at the end of an array.
+- Use the Java 9 API to validate a range before slicing or processing data.
+- Choose correctly among `checkIndex`, `checkFromToIndex`, and `checkFromIndexSize`.
 
-## 1. \`checkFromToIndex\` giải quyết vấn đề gì?
+## 1. What Problem Does `checkFromToIndex` Solve?
 
-Khi một method nhận hai vị trí để xử lý một đoạn dữ liệu, nó cần bảo đảm đoạn đó nằm trong giới hạn của nguồn. Ví dụ:
+When a method receives two positions to process a slice of data, it must ensure that the range lies within the source bounds. For example:
 
 ~~~java
 int[] copyRange(int[] source, int from, int to)
 ~~~
 
-Method trên cần xác nhận rằng:
+The method above must confirm that:
 
-- \`from\` không âm.
-- \`to\` không vượt quá độ dài nguồn.
-- \`from\` không lớn hơn \`to\`.
+- `from` is non-negative.
+- `to` does not exceed the source length.
+- `from` is not greater than `to`.
 
-Từ Java 9, \`java.util.Objects\` cung cấp \`checkFromToIndex\` để kiểm tra các điều kiện này theo một hợp đồng thống nhất:
+Starting in Java 9, `java.util.Objects` provides `checkFromToIndex` to validate these conditions under a unified contract:
 
 ~~~java
 int checkedFrom = Objects.checkFromToIndex(from, to, source.length);
 ~~~
 
-Nếu đoạn hợp lệ, method trả về \`from\`. Nếu đoạn không hợp lệ, method ném \`IndexOutOfBoundsException\`.
+If the range is valid, the method returns `from`. If the range is invalid, the method throws `IndexOutOfBoundsException`.
 
-API này chỉ kiểm tra các giá trị số. Nó không đọc, cắt, sao chép hoặc thay đổi mảng hay collection. Code gọi vẫn phải thực hiện thao tác dữ liệu sau khi kiểm tra.
+This API only validates numeric values. It does not read, slice, copy, or modify an array or collection. The calling code must still perform the data operation after validation.
 
-## 2. Hiểu đúng quy ước đoạn \`[fromIndex, toIndex)\`
+## 2. Understanding the `[fromIndex, toIndex)` Range Convention
 
-Java thường biểu diễn đoạn bằng chỉ số bắt đầu được lấy và chỉ số kết thúc không được lấy:
+Java commonly represents a range with an inclusive start index and an exclusive end index:
 
-\`[fromIndex, toIndex)\`
+`[fromIndex, toIndex)`
 
-Với một nguồn có \`length = 5\`, các vị trí phần tử hợp lệ là 0 đến 4. Một đoạn hợp lệ phải thỏa:
+For a source with `length = 5`, valid element positions are 0 through 4. A valid range must satisfy:
 
 ~~~text
 0 <= fromIndex <= toIndex <= length
 ~~~
 
-Ví dụ:
+Examples:
 
-| Đoạn | Hợp lệ? | Ý nghĩa |
+| Range | Valid? | Meaning |
 |---|---|---|
-| \`[0, 5)\` | Có | Lấy toàn bộ 5 phần tử |
-| \`[1, 4)\` | Có | Lấy phần tử ở vị trí 1, 2, 3 |
-| \`[2, 2)\` | Có | Đoạn rỗng tại vị trí 2 |
-| \`[5, 5)\` | Có | Đoạn rỗng ngay sau phần tử cuối |
-| \`[-1, 2)\` | Không | Chỉ số bắt đầu âm |
-| \`[3, 2)\` | Không | Điểm kết thúc đứng trước điểm bắt đầu |
-| \`[1, 6)\` | Không | Điểm kết thúc vượt quá độ dài |
+| `[0, 5)` | Yes | Takes all 5 elements |
+| `[1, 4)` | Yes | Takes elements at indices 1, 2, 3 |
+| `[2, 2)` | Yes | Empty range at index 2 |
+| `[5, 5)` | Yes | Empty range immediately after the last element |
+| `[-1, 2)` | No | Negative start index |
+| `[3, 2)` | No | End position comes before start position |
+| `[1, 6)` | No | End position exceeds length |
 
-Điểm dễ nhầm là \`toIndex\` không phải chỉ số phần tử cuối cùng được lấy. Vì đây là đầu mút loại trừ, \`toIndex == length\` là hợp lệ và cho phép lấy phần tử cuối cùng.
+A common point of confusion is that `toIndex` is not the index of the last included element. Because it is an exclusive endpoint, `toIndex == length` is valid and allows including the last element.
 
-Đoạn rỗng cũng hợp lệ nếu vị trí của nó nằm trong khoảng từ 0 đến \`length\`. Do đó, \`[length, length)\` là đoạn rỗng hợp lệ, còn \`[length + 1, length + 1)\` nằm ngoài nguồn.
+An empty range is also valid if its position lies within 0 to `length`. Thus, `[length, length)` is a valid empty range, whereas `[length + 1, length + 1)` lies outside the source.
 
-## 3. Cú pháp, giá trị trả về và ngoại lệ
+## 3. Syntax, Return Value, and Exceptions
 
-Chữ ký Java 9:
+Java 9 signature:
 
 ~~~java
 public static int checkFromToIndex(
@@ -73,33 +73,33 @@ public static int checkFromToIndex(
         int length)
 ~~~
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-- \`fromIndex\`: vị trí bắt đầu, được bao gồm trong đoạn.
-- \`toIndex\`: vị trí kết thúc, không được bao gồm trong đoạn.
-- \`length\`: giới hạn độ dài của nguồn, không phải chỉ số cuối cùng.
+- `fromIndex`: start position, included in the range.
+- `toIndex`: end position, excluded from the range.
+- `length`: length bound of the source, not the last index.
 
-Kết quả:
+Result:
 
-- Nếu \`0 <= fromIndex <= toIndex <= length\`, trả về chính \`fromIndex\`.
-- Nếu bất kỳ điều kiện nào không thỏa, ném \`IndexOutOfBoundsException\`.
+- If `0 <= fromIndex <= toIndex <= length`, returns `fromIndex` itself.
+- If any condition is not satisfied, throws `IndexOutOfBoundsException`.
 
-Giá trị trả về là chỉ số bắt đầu đã được kiểm tra. Nó không phải độ dài đoạn, không phải chỉ số kết thúc và cũng không phải boolean.
+The return value is the validated start index. It is not the range length, not the end index, and not a boolean.
 
-Ví dụ:
+Example:
 
 ~~~java
 int start = Objects.checkFromToIndex(1, 4, 5);
 // start == 1
 ~~~
 
-Độ dài đoạn vẫn được tính bằng \`toIndex - fromIndex\`, tức 3 trong ví dụ trên.
+The range length is still calculated as `toIndex - fromIndex`, which is 3 in the example above.
 
-Không nên phụ thuộc vào nội dung thông báo của exception để kiểm thử. Hợp đồng cần dựa vào loại exception và việc range hợp lệ hay không.
+Do not rely on the exception message text for testing. The contract should rely on the exception type and whether the range is valid.
 
-## 4. Ví dụ áp dụng khi cắt mảng
+## 4. Example Usage When Slicing an Array
 
-Một method cắt mảng có thể kiểm tra range trước khi gọi API sao chép:
+An array-slicing method can check the range before calling the copy API:
 
 ~~~java
 import java.util.Arrays;
@@ -119,18 +119,18 @@ public class RangeCopy {
 }
 ~~~
 
-Có hai bước kiểm tra riêng:
+There are two separate check steps:
 
-1. \`Objects.requireNonNull\` bảo đảm tham chiếu nguồn không phải \`null\`.
-2. \`Objects.checkFromToIndex\` bảo đảm hai đầu mút nằm trong giới hạn của mảng.
+1. `Objects.requireNonNull` ensures the source reference is not `null`.
+2. `Objects.checkFromToIndex` ensures both endpoints lie within the array bounds.
 
-Sau đó, \`Arrays.copyOfRange\` thực hiện việc sao chép. \`checkFromToIndex\` không thay thế thao tác sao chép.
+Afterward, `Arrays.copyOfRange` performs the copy. `checkFromToIndex` does not replace the copy operation.
 
-Việc kiểm tra trước cũng làm rõ hợp đồng của method. Đáng chú ý, \`Arrays.copyOfRange\` có thể đệm giá trị mặc định nếu \`toIndex\` vượt quá độ dài mảng; nếu API của bạn yêu cầu đoạn phải nằm hoàn toàn trong nguồn, \`checkFromToIndex\` ngăn hành vi mở rộng đó.
+Checking beforehand also clarifies the method's contract. Notably, `Arrays.copyOfRange` can pad with default values if `toIndex` exceeds the array length; if your API requires the range to lie completely within the source, `checkFromToIndex` prevents that expansion behavior.
 
-## 5. Ví dụ hoàn chỉnh có thể chạy
+## 5. Complete Runnable Example
 
-Tạo file **CheckFromToIndexDemo.java**:
+Create the file **CheckFromToIndexDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -184,14 +184,14 @@ public class CheckFromToIndexDemo {
 }
 ~~~
 
-Biên dịch theo Java 9:
+Compile targeting Java 9:
 
 ~~~bash
 javac --release 9 -Xlint:all -d out CheckFromToIndexDemo.java
 java -cp out CheckFromToIndexDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 [20, 30]
@@ -202,24 +202,24 @@ reversed range: rejected
 end beyond length: rejected
 ~~~
 
-Kết quả cho thấy:
+The output shows:
 
-- \`[1, 3)\` lấy hai phần tử ở vị trí 1 và 2.
-- \`[2, 2)\` là đoạn rỗng tại vị trí 2.
-- \`[4, 4)\` là đoạn rỗng ở cuối mảng, vẫn hợp lệ.
-- Chỉ số âm, đoạn đảo ngược và điểm kết thúc vượt giới hạn đều bị từ chối.
+- `[1, 3)` takes two elements at indices 1 and 2.
+- `[2, 2)` is an empty range at index 2.
+- `[4, 4)` is an empty range at the end of the array, which is still valid.
+- Negative index, reversed range, and end bound exceeding the limit are all rejected.
 
-## 6. Chọn đúng method kiểm tra chỉ số
+## 6. Choosing the Right Index-Checking Method
 
-Java 9 cung cấp ba method có mục đích gần nhau nhưng nhận cách biểu diễn khác nhau:
+Java 9 provides three methods with related purposes that accept different representations:
 
-| Method | Khi nào dùng? | Điều kiện chính |
+| Method | When to use? | Primary condition |
 |---|---|---|
-| \`Objects.checkIndex(index, length)\` | Kiểm tra một phần tử | \`0 <= index < length\` |
-| \`Objects.checkFromToIndex(from, to, length)\` | Đã có cả hai đầu mút | \`0 <= from <= to <= length\` |
-| \`Objects.checkFromIndexSize(from, size, length)\` | Có vị trí bắt đầu và số phần tử | \`from >= 0\`, \`size >= 0\`, đoạn nằm trong length |
+| `Objects.checkIndex(index, length)` | Checking a single element | `0 <= index < length` |
+| `Objects.checkFromToIndex(from, to, length)` | Both endpoints are already known | `0 <= from <= to <= length` |
+| `Objects.checkFromIndexSize(from, size, length)` | Start position and element count are given | `from >= 0`, `size >= 0`, range fits within length |
 
-Ví dụ chọn method:
+Method selection examples:
 
 ~~~java
 int index = Objects.checkIndex(position, values.length);
@@ -231,11 +231,11 @@ int checkedStart = Objects.checkFromIndexSize(
         start, count, values.length);
 ~~~
 
-Dùng \`checkFromToIndex\` khi caller đã cung cấp \`from\` và \`to\`. Dùng \`checkFromIndexSize\` khi caller cung cấp \`from\` và số lượng phần tử cần xử lý.
+Use `checkFromToIndex` when the caller already provides `from` and `to`. Use `checkFromIndexSize` when the caller provides `from` and the number of elements to process.
 
-### 6.1. Vì sao không tự cộng \`from + size\` để kiểm tra?
+### 6.1. Why Not Add `from + size` Yourself to Check?
 
-Một cách kiểm tra dễ viết nhưng không an toàn là:
+An easy-to-write but unsafe check is:
 
 ~~~java
 if (from < 0 || size < 0 || from + size > length) {
@@ -243,19 +243,19 @@ if (from < 0 || size < 0 || from + size > length) {
 }
 ~~~
 
-Phép cộng \`from + size\` có thể tràn số nguyên. Khi tràn, kết quả có thể âm hoặc nhỏ hơn giá trị thực, khiến điều kiện kiểm tra bỏ sót range không hợp lệ.
+The addition `from + size` can overflow integer bounds. When it overflows, the result can become negative or smaller than the true value, causing the check to let an invalid range slip through.
 
-Nếu đầu vào được biểu diễn bằng vị trí bắt đầu và kích thước, hãy dùng:
+If the input is expressed as a start position and a size, use:
 
 ~~~java
 Objects.checkFromIndexSize(from, size, length);
 ~~~
 
-API này được thiết kế để kiểm tra dạng range đó mà không dựa vào phép cộng số nguyên có thể tràn.
+This API is designed to validate that form of range without relying on integer addition that can overflow.
 
-## 7. Dùng với array, List và String
+## 7. Using with Array, List, and String
 
-Method chỉ nhận ba số nguyên, vì vậy caller phải truyền đúng giới hạn của nguồn:
+The method only accepts three integers, so the caller must pass the exact bound of the source:
 
 ~~~java
 // Array
@@ -264,55 +264,54 @@ Objects.checkFromToIndex(from, to, array.length);
 // List
 Objects.checkFromToIndex(from, to, list.size());
 
-// String: chỉ số tính theo UTF-16 code unit
+// String: indices counted in UTF-16 code units
 Objects.checkFromToIndex(from, to, text.length());
 ~~~
 
-Với \`List\`, sau khi kiểm tra có thể dùng \`subList(from, to)\`. Với \`String\`, có thể dùng \`substring(from, to)\`. Các API này vốn có kiểm tra chỉ số riêng; việc gọi \`checkFromToIndex\` trước hữu ích khi method của bạn cần xác thực range rõ ràng hoặc dùng range cho nhiều bước xử lý.
+With `List`, after checking you can use `subList(from, to)`. With `String`, you can use `substring(from, to)`. Those APIs already have their own index checks; calling `checkFromToIndex` beforehand is useful when your method needs to validate the range explicitly or reuse the range across multiple processing steps.
 
-Đối với \`String\`, \`length()\` đếm UTF-16 code unit, không phải số Unicode code point hoặc số ký tự người dùng nhìn thấy. Kiểm tra range vẫn đúng theo quy ước chỉ số mà \`substring\` sử dụng; nếu yêu cầu nghiệp vụ tính theo code point, cần chuyển đổi chỉ số trước khi cắt.
+For `String`, `length()` counts UTF-16 code units, not Unicode code points or user-perceived characters. The range check still matches the index convention used by `substring`; if business requirements count by code points, convert indices before slicing.
 
-Luôn dùng đúng length của chính nguồn sẽ được xử lý. Nếu truyền nhầm length lớn hơn thực tế, việc kiểm tra số học có thể thành công nhưng thao tác truy cập nguồn vẫn lỗi.
+Always use the exact length of the actual source being processed. Passing a length larger than the actual size by mistake may pass the arithmetic check while the source access still fails.
 
-## 8. Lỗi thường gặp
+## 8. Common Mistakes
 
-### Nhầm \`toIndex\` là chỉ số phần tử cuối
+### Confusing `toIndex` with the Last Element Index
 
-\`toIndex\` là đầu mút loại trừ. Muốn lấy phần tử ở chỉ số 4, cần có \`toIndex >= 5\`, nếu nguồn đủ dài.
+`toIndex` is an exclusive endpoint. To include the element at index 4, `toIndex >= 5` is needed, assuming the source is long enough.
 
-### Từ chối đoạn rỗng
+### Rejecting Empty Ranges
 
-Đoạn \`[x, x)\` hợp lệ khi \`0 <= x <= length\`. Đoạn rỗng hữu ích cho API có thể nhận không phần tử mà không cần coi đó là lỗi.
+The range `[x, x)` is valid when `0 <= x <= length`. Empty ranges are useful for APIs that can accept zero elements without treating that as an error.
 
-### Quên kiểm tra null của nguồn
+### Forgetting Null Checks on the Source
 
-\`checkFromToIndex\` không kiểm tra array hoặc collection. Nếu truy cập \`source.length\` khi \`source\` null, Java ném \`NullPointerException\` trước khi gọi method kiểm tra range.
+`checkFromToIndex` does not check arrays or collections. Accessing `source.length` when `source` is null throws `NullPointerException` before the range-checking method is called.
 
-### Truyền sai length
+### Passing the Wrong Length
 
-Với mảng dùng \`array.length\`, với List dùng \`list.size()\`. Không truyền capacity của collection hoặc một giới hạn ước lượng.
+For arrays use `array.length`, and for Lists use `list.size()`. Do not pass a collection's capacity or an estimated bound.
 
-### Dùng nhầm method theo dạng tham số
+### Using the Wrong Method for the Parameter Form
 
-Nếu có \`from\` và \`to\`, dùng \`checkFromToIndex\`. Nếu có \`from\` và \`size\`, dùng \`checkFromIndexSize\`; tránh tự tính \`from + size\`.
+If you have `from` and `to`, use `checkFromToIndex`. If you have `from` and `size`, use `checkFromIndexSize`; avoid computing `from + size` yourself.
 
-### Nghĩ rằng method tự cắt dữ liệu
+### Thinking the Method Slices the Data Automatically
 
-\`checkFromToIndex\` chỉ xác thực và trả về \`fromIndex\`. Caller vẫn cần gọi \`copyOfRange\`, \`subList\`, \`substring\` hoặc logic xử lý phù hợp.
+`checkFromToIndex` only validates and returns `fromIndex`. The caller still must call `copyOfRange`, `subList`, `substring`, or the appropriate processing logic.
 
-### Dựa vào exception message
+### Relying on the Exception Message
 
-Thông báo có thể thay đổi giữa các implementation hoặc phiên bản. Hãy kiểm tra loại exception và điều kiện hợp lệ, không khóa test vào một chuỗi message cụ thể.
+Messages can vary across implementations or versions. Test the exception type and validity conditions, without locking tests to a specific message string.
 
 ## 9. Checklist
 
-- [ ] Đã xác định \`fromIndex\` được bao gồm và \`toIndex\` bị loại trừ.
-- [ ] Đã dùng đúng length của nguồn.
-- [ ] Đã hiểu điều kiện \`0 <= from <= to <= length\`.
-- [ ] Đã chấp nhận đoạn rỗng tại các vị trí hợp lệ, kể cả \`[length, length)\`.
-- [ ] Đã xử lý null riêng nếu nguồn có thể null.
-- [ ] Đã chọn \`checkIndex\`, \`checkFromToIndex\` hoặc \`checkFromIndexSize\` theo dạng tham số.
-- [ ] Đã thực hiện thao tác cắt hoặc sao chép sau khi kiểm tra.
-- [ ] Không dựa vào exception message cụ thể.
-- [ ] Đã kiểm tra ví dụ bằng mức release Java phù hợp.
-
+- [ ] Verified that `fromIndex` is inclusive and `toIndex` is exclusive.
+- [ ] Used the exact length of the source.
+- [ ] Understood the condition `0 <= from <= to <= length`.
+- [ ] Accepted empty ranges at valid positions, including `[length, length)`.
+- [ ] Handled null separately if the source can be null.
+- [ ] Selected `checkIndex`, `checkFromToIndex`, or `checkFromIndexSize` according to parameter form.
+- [ ] Performed the slicing or copying operation after validation.
+- [ ] Did not rely on a specific exception message.
+- [ ] Verified examples with an appropriate Java release level.

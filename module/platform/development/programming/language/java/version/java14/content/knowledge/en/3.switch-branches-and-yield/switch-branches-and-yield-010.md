@@ -1,92 +1,92 @@
-# `yield` như một định danh bị giới hạn theo ngữ cảnh (Java 14+)
+# `yield` as a Contextually Restricted Identifier (Java 14+)
 
-## 1. Vấn đề cần hiểu
+## 1. The Problem to Understand
 
-Từ Java 14, biểu thức `switch` có thể sử dụng câu lệnh `yield biểuThức;` để tạo kết quả cho toàn bộ biểu thức `switch`. Nhưng Java cũng có mã nguồn cũ đặt tên biến, trường hoặc phương thức là `yield`. Để hai cách dùng cùng tồn tại, ngôn ngữ **không cấm tuyệt đối** chuỗi ký tự `yield` ở mọi vị trí; thay vào đó, nó chỉ dành ý nghĩa đặc biệt cho `yield` khi xuất hiện trong **câu lệnh `yield`**, và hạn chế một số vị trí đặt tên.
+Starting in Java 14, `switch` expressions can use the `yield expression;` statement to produce the result for the entire `switch` expression. However, Java also has legacy codebases that name variables, fields, or methods `yield`. To let both usages coexist, the language **does not unconditionally ban** the character sequence `yield` everywhere; instead, it gives `yield` special meaning only inside a **`yield` statement**, while restricting a few naming positions.
 
-Đây là ý nghĩa của cụm **“định danh bị giới hạn theo ngữ cảnh”** trong Java 14:
+This is the meaning of **"contextually restricted identifier"** in Java 14:
 
-- `yield` có thể là **tên biến cục bộ, tham số, trường (field)** và **tên được khai báo của phương thức**.
-- `yield` **không** được dùng làm **tên kiểu** (chẳng hạn `class yield`) hoặc **tên tham số kiểu** (`<yield>`).
-- Nếu một phương thức có tên `yield`, việc **gọi** nó phải có phần định danh phía trước, ví dụ `obj.yield(3)`, `this.yield(3)` hay `TypeName.yield(3)` với phương thức `static`. Lời gọi trần `yield(3)` không hợp lệ.
-- `yield giáTrị;` là **câu lệnh** tạo ra giá trị của biểu thức `switch` bao quanh, hoàn toàn khác với việc gọi phương thức.
+- `yield` can be a **local variable name, parameter, field**, and **declared method name**.
+- `yield` **cannot** be used as a **type name** (such as `class yield`) or a **type parameter name** (`<yield>`).
+- If a method is named `yield`, **calling** it must have a qualifying prefix, such as `obj.yield(3)`, `this.yield(3)`, or `TypeName.yield(3)` for a `static` method. An unqualified call `yield(3)` is invalid.
+- `yield value;` is a **statement** producing the value of the enclosing `switch` expression, completely distinct from calling a method.
 
-**Lưu ý về thuật ngữ:** Tài liệu đặc tả Java 14 gọi `yield` là *restricted identifier* (định danh bị hạn chế); các bản Java Language Specification mới hơn, ví dụ Java 25, xếp `yield` vào nhóm *contextual keyword* (từ khóa theo ngữ cảnh). Dù cách phân loại thuật ngữ khác nhau, **các hạn chế thực tế về tên kiểu và lời gọi phương thức vẫn được áp dụng**. Bài học sử dụng cú pháp chính thức từ Java 14, không dựa vào tính năng preview hoặc cách dùng đã lỗi thời.
+**Terminology note:** The Java 14 specification refers to `yield` as a *restricted identifier*; newer editions of the Java Language Specification, such as Java 25, classify `yield` under *contextual keywords*. Despite the shift in terminology, **the practical restrictions on type names and method calls still apply**. This lesson uses standard syntax from Java 14 rather than preview features or obsolete usage.
 
-## 2. Vì sao không thể coi `yield` như từ khóa dành riêng thông thường?
+## 2. Why Can't `yield` Be Treated Like a Regular Reserved Keyword?
 
-Một từ khóa dành riêng như `class` hay `return` không thể dùng để đặt tên biến, ví dụ `int return = 1;` là không hợp lệ. `yield` khác ở chỗ sau:
+A reserved keyword such as `class` or `return` cannot be used to name variables; for example, `int return = 1;` is invalid. `yield` differs in the following ways:
 
 ~~~java
-// Các đoạn dưới đây hợp lệ khi đặt trong một lớp/phương thức phù hợp:
-int yield = 10;        // "yield" là tên biến cục bộ.
-int score = yield + 2; // "yield" được dùng như một biểu thức đọc biến.
+// The following lines are valid inside an appropriate class/method:
+int yield = 10;        // "yield" is a local variable name.
+int score = yield + 2; // "yield" is used as an expression reading the variable.
 ~~~
 
-Nhưng khi đặt trong một nhánh có khối của `switch` expression:
+Yet when placed inside a block branch of a `switch` expression:
 
 ~~~java
 int result = switch (status) {
     case 1 -> {
         int score = 20;
-        yield score; // Câu lệnh: cho switch expression nhận giá trị score.
+        yield score; // Statement: supplies score as the switch expression value.
     }
     default -> 0;
 };
 ~~~
 
-Đoạn trên là **mã minh họa đặt trong phương thức**, giả định `status` có kiểu `int`. Trong `yield score;`, `yield` là phần mở đầu câu lệnh đặc biệt chứ không phải tên biến hoặc lời gọi hàm. Kết quả biểu thức `switch` sẽ được gán cho `result`.
+The snippet above is **illustrative code placed inside a method**, assuming `status` has type `int`. In `yield score;`, `yield` is the start of the special statement rather than a variable name or function call. The `switch` expression's result is assigned to `result`.
 
-Điều này cho phép Java bổ sung cú pháp mới mà vẫn duy trì tính tương thích với nhiều định danh hiện hữu. Tuy nhiên, **có thể sử dụng** một tên không có nghĩa là **nên đặt tên mới** như vậy: `yield` rất dễ gây nhầm lẫn khi đọc mã có `switch` expression.
+This design allows Java to introduce new syntax while maintaining compatibility with many existing identifiers. Still, **being allowed** to use a name does not mean **new code should** choose it: `yield` easily creates confusion when reading code with `switch` expressions.
 
-## 3. Các vị trí được phép và bị hạn chế
+## 3. Permitted vs. Restricted Positions
 
-| Vị trí xuất hiện | Hợp lệ? | Ý nghĩa |
+| Occurrence | Valid? | Meaning |
 | --- | --- | --- |
-| `int yield = 4;` | Có | Biến cục bộ tên `yield` |
-| `int process(int yield)` | Có | Tham số phương thức tên `yield` |
-| `private int yield;` | Có | Trường của lớp tên `yield` |
-| `int yield(int x) { ... }` | Có | Khai báo một phương thức có tên `yield` |
-| `this.yield(3)` | Có | Gọi phương thức qua đối tượng `this` |
-| `obj.yield(3)` | Có | Gọi phương thức qua biến đối tượng |
-| `MyType.yield(3)` | Có, nếu `yield` là `static` trong `MyType` | Gọi phương thức đã định danh bằng tên lớp |
-| `yield(3)` | **Không** | Không được gọi phương thức `yield` bằng tên trần |
-| `class yield { }` | **Không** | `yield` không được là tên kiểu |
-| `class Box<yield> { }` | **Không** | `yield` không được là tên tham số kiểu |
-| `yield value;` trong nhánh phù hợp của `switch` expression | Có | Câu lệnh `yield` tạo kết quả cho `switch` |
+| `int yield = 4;` | Yes | Local variable named `yield` |
+| `int process(int yield)` | Yes | Method parameter named `yield` |
+| `private int yield;` | Yes | Class field named `yield` |
+| `int yield(int x) { ... }` | Yes | Declaration of a method named `yield` |
+| `this.yield(3)` | Yes | Method call via `this` |
+| `obj.yield(3)` | Yes | Method call via an object reference |
+| `MyType.yield(3)` | Yes, if `yield` is `static` in `MyType` | Qualified method call via class name |
+| `yield(3)` | **No** | Cannot invoke a `yield` method unqualified |
+| `class yield { }` | **No** | `yield` cannot be a type name |
+| `class Box<yield> { }` | **No** | `yield` cannot be a type parameter name |
+| `yield value;` inside an eligible `switch` expression branch | Yes | `yield` statement producing the `switch` result |
 
-Trong ngữ pháp Java, hai loại tên giải thích quy tắc này:
+In the Java grammar, two identifier categories explain this rule:
 
-- **`TypeIdentifier`**: tên dùng khi khai báo/tham chiếu kiểu. `yield` không được sử dụng trong nhóm này.
-- **`UnqualifiedMethodIdentifier`**: tên của phương thức được gọi mà không có `đốiTượng.` hoặc `TênLớp.` ở trước. `yield` cũng không được sử dụng trong nhóm này.
+- **`TypeIdentifier`**: names used when declaring or referencing types. `yield` cannot be used in this category.
+- **`UnqualifiedMethodIdentifier`**: names of methods invoked without `object.` or `ClassName.` in front. `yield` cannot be used in this category either.
 
-Đặc tả không cấm `yield` ở các ngữ cảnh định danh khác, ví dụ tên trường hoặc tên phương thức được khai báo. Đây là lý do mã cũ có phương thức `yield` vẫn có thể tồn tại, nhưng khi gọi phải viết rõ đối tượng hoặc tên lớp.
+The specification does not forbid `yield` in other identifier contexts, such as field names or declared method names. That is why legacy code containing a `yield` method can still exist, though callers must qualify it with an object or class name.
 
-## 4. Ví dụ biên dịch, chạy được: biến, trường, phương thức và câu lệnh `yield`
+## 4. Compilable, Runnable Example: Variable, Field, Method, and `yield` Statement
 
-Tạo tệp **`YieldIdentifierDemo.java`** với toàn bộ mã sau. Mã sử dụng cú pháp Java 14 chính thức và cũng chạy được trên JDK mới hơn.
+Create the file **`YieldIdentifierDemo.java`** with all of the code below. The code uses standard Java 14 syntax and also runs on newer JDKs.
 
 ~~~java
 public final class YieldIdentifierDemo {
     private final int yield = 5;
 
-    // Khai báo phương thức có tên yield: hợp lệ.
+    // Declaring a method named yield: valid.
     int yield(int extra) {
         return this.yield + extra;
     }
 
     int calculate(int code) {
-        // Khai báo biến cục bộ có tên yield: hợp lệ.
+        // Declaring a local variable named yield: valid.
         int yield = 4;
 
         return switch (code) {
             case 1 -> {
                 int doubled = yield * 2;
-                yield doubled; // yield đầu tiên là câu lệnh.
+                yield doubled; // First yield is a statement.
             }
-            case 2 -> this.yield(yield); // Gọi method có this.
+            case 2 -> this.yield(yield); // Qualified method call with this.
             case 3 -> {
-                yield yield + 1; // yield thứ hai là tên biến!
+                yield yield + 1; // Second yield is the variable name!
             }
             default -> -1;
         };
@@ -104,14 +104,14 @@ public final class YieldIdentifierDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 14 trở lên:
+Compile and run with JDK 14 or later:
 
 ~~~bash
 javac -encoding UTF-8 --release 14 YieldIdentifierDemo.java
 java YieldIdentifierDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Field yield: 5
@@ -121,30 +121,30 @@ Qualified call: 9
 Yield yield: 5
 ~~~
 
-Giải thích từng chỗ xuất hiện của `yield`:
+Explanation of each occurrence of `yield`:
 
-1. `private final int yield = 5;`: `yield` là **tên field**. `demo.yield` đọc giá trị `5`, không có lời gọi phương thức.
-2. `int yield(int extra)`: `yield` là **tên phương thức được khai báo**. `demo.yield(3)` gọi phương thức và trả `5 + 3 = 8`.
-3. `int yield = 4;`: `yield` là **tên biến cục bộ** bên trong `calculate`. Nó che khuất field cùng tên ở dạng truy cập không định danh, vì vậy muốn đọc field thì dùng `this.yield`.
-4. `case 1`: phép tính `yield * 2` dùng biến cục bộ `yield = 4` và tạo `doubled = 8`. Sau đó, `yield doubled;` là **câu lệnh** kết thúc nhánh, đưa giá trị `8` ra làm kết quả `switch`.
-5. `case 2`: `this.yield(yield)` là **lời gọi phương thức có đối tượng**. `this.yield` ở đây trỏ tới phương thức, còn tham số `yield` đọc giá trị biến cục bộ `4`. Phương thức trả `5 + 4 = 9`.
-6. `case 3`: `yield yield + 1;` hoàn toàn hợp lệ: `yield` thứ nhất là **câu lệnh**, `yield` thứ hai là **biến cục bộ**, nên kết quả là `4 + 1 = 5`. Đây là ví dụ nhằm hiểu cách phân tích cú pháp; **không khuyến khích đặt tên biến như vậy trong mã mới** vì khó đọc.
+1. `private final int yield = 5;`: `yield` is a **field name**. `demo.yield` reads the value `5`; there is no method call.
+2. `int yield(int extra)`: `yield` is a **declared method name**. `demo.yield(3)` invokes the method and returns `5 + 3 = 8`.
+3. `int yield = 4;`: `yield` is a **local variable name** inside `calculate`. It shadows the same-named field for unqualified access, so reading the field uses `this.yield`.
+4. `case 1`: `yield * 2` uses the local variable `yield = 4` to compute `doubled = 8`. Then `yield doubled;` is the **statement** terminating the branch, supplying `8` as the `switch` result.
+5. `case 2`: `this.yield(yield)` is a **qualified method invocation**. `this.yield` refers to the method, while the argument `yield` reads the local variable `4`. The method returns `5 + 4 = 9`.
+6. `case 3`: `yield yield + 1;` is completely valid: the first `yield` is the **statement**, and the second `yield` is the **local variable**, giving `4 + 1 = 5`. This example is meant to illustrate parsing; **naming variables this way in new code is discouraged** because it hurts readability.
 
-Mẫu `yield yield + 1;` cho thấy **vị trí cú pháp** quyết định ý nghĩa của cùng chuỗi `yield`, chứ không phải cứ thấy chữ `yield` là trình biên dịch coi nó là từ khóa không thể dùng làm tên.
+The pattern `yield yield + 1;` demonstrates that **syntactic position** determines the meaning of the token `yield`, rather than the compiler treating every appearance of the word `yield` as a keyword unusable as a name.
 
-## 5. Hai trường hợp không biên dịch và cách sửa
+## 5. Two Cases That Fail to Compile and How to Fix Them
 
-### 5.1. Không khai báo kiểu có tên `yield`
+### 5.1. Cannot declare a type named `yield`
 
 ~~~java
-// SAI: minh họa lỗi biên dịch, không ghép vào tệp chạy ở trên.
+// INVALID: illustrates a compile error; do not merge into the runnable file above.
 class yield {
 }
 ~~~
 
-Khi biên dịch với `--release 14`, trình biên dịch từ chối tên lớp này: `yield` là **tên kiểu bị hạn chế**. Tương tự, không khai báo `interface yield` hoặc tham số kiểu `class Container<yield>`.
+When compiling with `--release 14`, the compiler rejects this class name: `yield` is a **restricted type identifier**. Likewise, you cannot declare `interface yield` or a type parameter `class Container<yield>`.
 
-Sửa bằng cách đặt tên kiểu có ý nghĩa nghiệp vụ, chẳng hạn:
+Fix by choosing a domain-meaningful type name, such as:
 
 ~~~java
 class YieldResult {
@@ -160,26 +160,26 @@ class YieldResult {
 }
 ~~~
 
-`YieldResult` là tên kiểu hợp lệ vì không trùng hoàn toàn với định danh bị hạn chế `yield`.
+`YieldResult` is a valid type name because it is not identical to the restricted identifier `yield`.
 
-### 5.2. Không gọi phương thức `yield` bằng tên trần
+### 5.2. Cannot call a `yield` method unqualified
 
 ~~~java
-// SAI: minh họa lỗi biên dịch, không ghép vào tệp chạy.
+// INVALID: illustrates a compile error; do not merge into the runnable file.
 class InvalidCall {
     int yield(int number) {
         return number + 1;
     }
 
     int run() {
-        return yield(3); // Sai: tên phương thức không có qualifier.
+        return yield(3); // Invalid: unqualified method name.
     }
 }
 ~~~
 
-Khai báo `int yield(int number)` **hợp lệ**. Lỗi nằm tại `yield(3)`: Java không cho dùng `yield` làm tên của lời gọi phương thức không định danh. Điều này đúng **ngay cả khi lời gọi nằm ngoài một `switch` expression**.
+Declaring `int yield(int number)` is **valid**. The error is `yield(3)`: Java forbids using `yield` as the name in an unqualified method invocation. This holds **even when the call is outside a `switch` expression**.
 
-Sửa bằng cách ghi đối tượng rõ ràng:
+Fix by specifying the receiver explicitly:
 
 ~~~java
 class ValidCall {
@@ -188,16 +188,16 @@ class ValidCall {
     }
 
     int run() {
-        return this.yield(3); // Hợp lệ; trả về 4.
+        return this.yield(3); // Valid; returns 4.
     }
 }
 ~~~
 
-Với phương thức `static` tên `yield`, dùng `ClassName.yield(...)`; với phương thức kế thừa phù hợp có thể sử dụng `super.yield(...)`. Dù Java cho phép khai báo phương thức tên `yield`, khi thiết kế API mới nên chọn tên mô tả hành động cụ thể như `calculateYield`, `nextValue` hay `produce`.
+For a `static` method named `yield`, use `ClassName.yield(...)`; for an eligible inherited method, `super.yield(...)` can be used. Even though Java permits declaring a method named `yield`, new APIs should choose descriptive action names such as `calculateYield`, `nextValue`, or `produce`.
 
-## 6. Phân biệt ba cách dùng thường bị nhầm
+## 6. Distinguishing Three Commonly Confused Usages
 
-**Cách A — Câu lệnh `yield`:**
+**Case A — `yield` statement:**
 
 ~~~java
 int result = switch (code) {
@@ -209,9 +209,9 @@ int result = switch (code) {
 };
 ~~~
 
-Dùng để đưa kết quả từ **khối nhánh** về `switch` expression. `yield` không phải `return` của phương thức và không phải `break`; nó chỉ kết thúc việc đánh giá biểu thức `switch` chứa nó.
+Used to return a result from a **branch block** to a `switch` expression. `yield` is neither a method `return` nor `break`; it only terminates evaluation of its enclosing `switch` expression.
 
-**Cách B — Biểu thức nhánh dùng `->`:**
+**Case B — Arrow branch expression (`->`):**
 
 ~~~java
 int result = switch (code) {
@@ -220,71 +220,71 @@ int result = switch (code) {
 };
 ~~~
 
-Không cần `yield` vì ngay sau `->` là một biểu thức giá trị. `yield` chỉ cần khi dùng khối với các câu lệnh tính toán trước khi cho ra kết quả.
+No `yield` is needed because a value expression appears immediately after `->`. `yield` is only needed inside a block containing statements executed before producing the result.
 
-**Cách C — Gọi phương thức tên `yield`:**
+**Case C — Calling a method named `yield`:**
 
 ~~~java
 int value = obj.yield(10);
 ~~~
 
-Đây là **method invocation**; nó chỉ hợp lệ nếu `obj` là một biến đối tượng có phương thức `yield(int)` phù hợp. Dấu `.` phía trước phân biệt nó với câu lệnh `yield ...;`. Dòng này không yêu cầu có `switch`.
+This is a **method invocation**; it is valid only if `obj` is an object variable with a matching `yield(int)` method. The `.` in front distinguishes it from a `yield ...;` statement. This line requires no `switch`.
 
-Các đoạn trên là **mã minh họa**; cần định nghĩa `code`, `obj` và phương thức tương ứng khi đưa vào chương trình đầy đủ.
+The snippets above are **illustrative code**; `code`, `obj`, and corresponding methods must be defined in a full program.
 
-## 7. Ranh giới phạm vi và lỗi dễ mắc
+## 7. Scope Boundaries and Common Pitfalls
 
-### `yield` phải có biểu thức `switch` làm đích
+### `yield` must target a `switch` expression
 
-Một câu lệnh `yield 10;` đặt tự do trong thân phương thức, bên ngoài `switch` expression, là lỗi biên dịch. Nó cũng không thể nhảy qua ranh giới của một phương thức hoặc lambda nằm bên trong một nhánh để đưa giá trị ra `switch` bên ngoài. Với phương thức, dùng `return`; với lambda, dùng cú pháp trả về của lambda; với `switch` expression có khối, dùng `yield` ngay trong khối phù hợp.
+A `yield 10;` statement placed directly inside a method body outside any `switch` expression is a compile error. It also cannot cross the boundary of a method or lambda inside a branch to deliver a value to an outer `switch`. For a method, use `return`; for a lambda, use the lambda's return syntax; for a `switch` expression with a block, use `yield` directly inside the appropriate block.
 
-Nếu có nhiều `switch` expression lồng nhau, câu lệnh `yield` tác động đến **biểu thức `switch` bao quanh gần nhất** mà nó thuộc về.
+When multiple `switch` expressions are nested, a `yield` statement applies to the **innermost enclosing `switch` expression** to which it belongs.
 
-### Giá trị của `yield` phải hợp kiểu và không phải `void`
+### The yielded value must match the type and not be `void`
 
 ~~~java
-// Minh họa trong một phương thức với biến int code.
+// Illustrative snippet inside a method with an int variable code.
 int result = switch (code) {
     case 1 -> {
         int value = 7;
-        yield value; // int, tương thích với biến result.
+        yield value; // int, compatible with result.
     }
     default -> 0;
 };
 ~~~
 
-Nếu một nhánh của `switch` expression kết thúc bình thường mà không đưa ra kết quả, hoặc `yield` nhận biểu thức có kiểu `void`, trình biên dịch sẽ báo lỗi. Bản thân `yield` không biến mọi câu lệnh thành một giá trị.
+If a `switch` expression branch can complete normally without producing a result, or `yield` receives a `void`-typed expression, the compiler reports an error. `yield` itself does not turn arbitrary statements into a value.
 
-### Không suy diễn rằng mọi chỗ chứa từ `yield` đều là cùng một cấu trúc
+### Do not assume every `yield` word is the same construct
 
-Ví dụ `int yield = 4;`, `this.yield(4)`, và `yield 4;` lần lượt là **khai báo biến**, **gọi phương thức**, và **câu lệnh điều khiển**. Trình biên dịch dựa vào vị trí trong ngữ pháp. Khi đọc mã, hãy xác định trước phần đứng sau `yield`: dấu `(` trong lời gọi cần đối tượng, toán tử như `+` trong biểu thức dùng biến, hay giá trị sau câu lệnh `yield`.
+For example, `int yield = 4;`, `this.yield(4)`, and `yield 4;` are respectively a **variable declaration**, a **method call**, and a **control-flow statement**. The compiler relies on syntactic position. When reading code, check what follows or precedes `yield`: `(` in a qualified call, an operator such as `+` in a variable expression, or a value expression after a `yield` statement.
 
-### Đừng đổi mã đang dùng `yield` theo phỏng đoán
+### Do not guess and rewrite existing `yield` identifiers
 
-Mã cũ có biến/trường/phương thức tên `yield` **không nhất thiết sai**. Nếu sửa, hãy thay đổi theo chức năng và kiểm tra các nơi tham chiếu. Quy tắc hiện hành cấm **tên kiểu** và **lời gọi phương thức không định danh**, chứ không phải cấm mọi định danh có cùng cách viết.
+Legacy code containing a variable, field, or method named `yield` is **not necessarily wrong**. If refactoring, change it based on functionality and check all references. Current rules forbid **type names** and **unqualified method calls**, not all identifiers spelled `yield`.
 
-## 8. Tự kiểm tra kiến thức
+## 8. Self-Check
 
-Xác định mỗi đoạn **hợp lệ** hay **không hợp lệ** trong Java 14+, giả sử các phần cần thiết khác đã được khai báo:
+Determine whether each snippet is **valid** or **invalid** in Java 14+, assuming any other required declarations exist:
 
 1. `int yield = 9;`
-2. `int yield(int x) { return x + 1; }` (khai báo phương thức trong lớp)
-3. `return yield(3);` (gọi không định danh trong phương thức)
-4. `return this.yield(3);` (gọi phương thức của chính đối tượng)
+2. `int yield(int x) { return x + 1; }` (method declaration in a class)
+3. `return yield(3);` (unqualified call inside a method)
+4. `return this.yield(3);` (calling the current object's method)
 5. `class yield { }`
-6. `case 1 -> { yield 12; }` (nhánh thuộc một `switch` expression trả số)
+6. `case 1 -> { yield 12; }` (branch of a `switch` expression returning a number)
 
-**Đáp án:** (1) hợp lệ, `yield` là biến; (2) hợp lệ, khai báo tên phương thức; (3) **không hợp lệ**, thiếu đối tượng/tên lớp khi gọi phương thức `yield`; (4) hợp lệ khi phương thức `yield(int)` tồn tại và có thể được gọi; (5) **không hợp lệ**, tên kiểu bị hạn chế; (6) hợp lệ khi `switch` expression có kiểu đích tương thích.
+**Answers:** (1) valid, `yield` is a variable; (2) valid, method name declaration; (3) **invalid**, missing receiver object/class name when calling a `yield` method; (4) valid when an accessible `yield(int)` method exists; (5) **invalid**, restricted type name; (6) valid when the `switch` expression has a compatible target type.
 
-## 9. Ghi nhớ thực hành
+## 9. Practical Takeaways
 
-- `yield` mang **ý nghĩa cú pháp đặc biệt** trong `yield biểuThức;` của `switch` expression, nhưng vẫn **được phép làm tên** ở một số vị trí như biến, trường, tham số và khai báo phương thức.
-- Không dùng `yield` cho **tên kiểu** hay **tham số kiểu**; không gọi phương thức có tên `yield` dưới dạng `yield(...)` không định danh.
-- Nếu cần gọi phương thức cũ tên `yield`, hãy viết `this.yield(...)`, `obj.yield(...)` hoặc `ClassName.yield(...)` theo đúng loại phương thức.
-- Khi viết mã mới, nên đặt tên dễ đọc như `value`, `result` hoặc tên theo nghiệp vụ để tránh nhầm với câu lệnh `yield`.
+- `yield` carries **special syntactic meaning** in `yield expression;` inside a `switch` expression, yet remains **allowed as a name** in positions such as variables, fields, parameters, and method declarations.
+- Do not use `yield` for **type names** or **type parameter names**; do not invoke a method named `yield` in unqualified `yield(...)` form.
+- If you need to call a legacy method named `yield`, write `this.yield(...)`, `obj.yield(...)`, or `ClassName.yield(...)` as appropriate.
+- When writing new code, choose clear names such as `value`, `result`, or domain-specific names to avoid confusion with the `yield` statement.
 
-**Nguồn đặc tả chính thức:**
-- [Java SE 14 Language Specification — `3.8, Identifiers](https://docs.oracle.com/javase/specs/jls/se14/html/jls-3.html#jls-3.8) — thuật ngữ `restricted identifier` khi tính năng chính thức xuất hiện.
-- [Java SE 25 Language Specification — `3.8–3.9, Identifiers and Keywords](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html) — quy tắc `TypeIdentifier`, `UnqualifiedMethodIdentifier` và nhóm `contextual keyword`.
-- [Java SE 25 Language Specification — `14.21, The `yield` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.21) — ý nghĩa và giới hạn đích của câu lệnh `yield`.
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361) — tính năng `switch` expression chính thức trong Java 14.
+**Official specification references:**
+- [Java SE 14 Language Specification — `3.8, Identifiers](https://docs.oracle.com/javase/specs/jls/se14/html/jls-3.html#jls-3.8) — `restricted identifier` terminology when the feature became standard.
+- [Java SE 25 Language Specification — `3.8–3.9, Identifiers and Keywords](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html) — `TypeIdentifier`, `UnqualifiedMethodIdentifier`, and `contextual keyword` rules.
+- [Java SE 25 Language Specification — `14.21, The `yield` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.21) — semantics and target boundaries of the `yield` statement.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361) — standard `switch` expressions in Java 14.

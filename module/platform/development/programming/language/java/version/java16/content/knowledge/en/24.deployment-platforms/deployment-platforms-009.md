@@ -1,45 +1,45 @@
-# Kiểm thử Unix-domain socket và installer trên từng nền tảng đích
+# Testing Unix-Domain Sockets and Installers on Each Target Platform
 
-Khi ứng dụng Java sử dụng Unix-domain socket hoặc được phân phối bằng installer native, cần kiểm thử trên đúng hệ điều hành, kiến trúc và runtime sẽ triển khai. Unix-domain socket (AF_UNIX) cung cấp giao tiếp liên tiến trình trên cùng máy thông qua đường dẫn socket; installer như MSI, DEB, RPM, PKG hoặc DMG lại phụ thuộc nền tảng đóng gói và cơ chế cài đặt của hệ điều hành.
+When a Java application uses Unix-domain sockets or is distributed via native installers, it must be tested on the exact operating system, architecture, and runtime where it will be deployed. Unix-domain sockets (AF_UNIX) provide inter-process communication on the same machine via a socket path; installers such as MSI, DEB, RPM, PKG, or DMG depend on the packaging platform and OS installation mechanisms.
 
-Java 16 bổ sung Unix-domain socket channels qua JEP 380 và đưa `jpackage` thành công cụ đóng gói chính thức. Các API này vẫn có trong JDK hiện đại. Tuy nhiên, Java 16 là feature release đã hết thời gian hỗ trợ thông thường; dự án production nên dùng JDK LTS còn được nhà cung cấp duy trì, đồng thời kiểm tra khả năng hỗ trợ của chính JDK, OS và kiến trúc mục tiêu.
+Java 16 added Unix-domain socket channels through JEP 380 and promoted `jpackage` to a standard packaging tool. These APIs remain available in modern JDKs. However, Java 16 is a feature release past its regular support period; production projects should use an LTS JDK still maintained by the vendor while verifying support on the specific JDK, OS, and target architecture.
 
-## 1. Xác định phạm vi kiểm thử
+## 1. Defining the testing scope
 
-Trước khi xây dựng test matrix, cần ghi rõ các target mà sản phẩm cam kết hỗ trợ:
+Before building a test matrix, list the targets the product commits to supporting:
 
-- Hệ điều hành và phiên bản tối thiểu: Linux distribution, Windows build, macOS release.
-- Kiến trúc tiến trình: x64/AMD64 hoặc ARM64/AArch64.
-- JDK vendor, major version, patch release và kiến trúc runtime.
-- Có dùng Unix-domain socket hay không; socket được tạo ở đường dẫn nào và process nào kết nối.
-- Loại gói: `app-image`, EXE/MSI, DEB/RPM, PKG/DMG.
-- Chế độ cài đặt: theo user hay toàn máy, quyền cần thiết và tài khoản chạy ứng dụng.
-- Các native dependency, Java agent, service, shortcut, file association hoặc cấu hình hệ điều hành liên quan.
+- Operating system and minimum version: Linux distribution, Windows build, macOS release.
+- Process architecture: x64/AMD64 or ARM64/AArch64.
+- JDK vendor, major version, patch release, and runtime architecture.
+- Whether Unix-domain sockets are used; where the socket path is created and which processes connect.
+- Package types: `app-image`, EXE/MSI, DEB/RPM, PKG/DMG.
+- Installation mode: per-user or machine-wide, required privileges, and service/application account.
+- Related native dependencies, Java agents, services, shortcuts, file associations, or OS configurations.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Target | UDS cần xác minh | Artifact cài đặt cần test |
+| Target | UDS checks needed | Installer artifact to test |
 |---|---|---|
-| Linux x64, glibc | Socket path, quyền Unix, cleanup và IPC | DEB hoặc RPM tùy distro được hỗ trợ |
-| Linux ARM64, glibc/musl | JDK và native dependency đúng kiến trúc/libc; socket path | DEB/RPM hoặc image ứng dụng phù hợp |
-| Windows x64 | Hỗ trợ AF_UNIX của OS/JDK, ACL và socket path | EXE hoặc MSI x64 |
-| Windows ARM64 | JVM process ARM64 hoặc x64 emulation; đúng native dependencies | EXE hoặc MSI cho kiến trúc được hỗ trợ |
-| macOS ARM64 | Unix-domain socket, quyền thư mục và đường dẫn | PKG hoặc ứng dụng trong DMG |
+| Linux x64, glibc | Socket path, Unix permissions, cleanup, and IPC | DEB or RPM depending on supported distros |
+| Linux ARM64, glibc/musl | Architecture/libc-matched JDK and native dependencies; socket path | DEB/RPM or suitable application image |
+| Windows x64 | OS/JDK AF_UNIX support, ACLs, and socket path | x64 EXE or MSI |
+| Windows ARM64 | ARM64 JVM process or x64 emulation; matching native dependencies | EXE or MSI for the supported architecture |
+| macOS ARM64 | Unix-domain sockets, directory permissions, and path length | PKG or application inside DMG |
 
-Không cần kiểm thử mọi định dạng trên mọi hệ điều hành. Chỉ đưa vào ma trận những tổ hợp sản phẩm thực sự phát hành và có môi trường xác minh.
+You do not need to test every format on every operating system. Include in the matrix only the combinations the product actually ships and has verification environments for.
 
-## 2. Unix-domain socket trong Java là gì?
+## 2. What are Unix-domain sockets in Java?
 
-Unix-domain socket là cơ chế IPC để hai tiến trình trên cùng host trao đổi dữ liệu qua một socket address gắn với filesystem path. Nó không dùng IP address hoặc TCP port. Trên các nền tảng hỗ trợ, cơ chế này có thể giảm overhead so với loopback TCP và cho phép dùng quyền filesystem để giới hạn tiến trình nào có thể truy cập socket.
+A Unix-domain socket is an IPC mechanism allowing two processes on the same host to exchange data via a socket address bound to a filesystem path. It does not use an IP address or TCP port. On supported platforms, this mechanism can reduce overhead compared to loopback TCP and allows filesystem permissions to restrict which processes can access the socket.
 
-Từ Java 16, API NIO hỗ trợ AF_UNIX qua:
+Starting in Java 16, the NIO API supports AF_UNIX via:
 
-- `StandardProtocolFamily.UNIX` để chọn protocol family.
-- `UnixDomainSocketAddress` để biểu diễn địa chỉ bằng `Path`.
-- `ServerSocketChannel` để bind và accept kết nối.
-- `SocketChannel` để connect, đọc và ghi dữ liệu.
+- `StandardProtocolFamily.UNIX` to select the protocol family.
+- `UnixDomainSocketAddress` to represent an address using a `Path`.
+- `ServerSocketChannel` to bind and accept connections.
+- `SocketChannel` to connect, read, and write data.
 
-Ví dụ mở server channel:
+Example opening a server channel:
 
 ```java
 ServerSocketChannel server =
@@ -47,54 +47,54 @@ ServerSocketChannel server =
 server.bind(UnixDomainSocketAddress.of(socketPath));
 ```
 
-Ví dụ mở client channel:
+Example opening a client channel:
 
 ```java
 SocketChannel client = SocketChannel.open(StandardProtocolFamily.UNIX);
 client.connect(UnixDomainSocketAddress.of(socketPath));
 ```
 
-Các overload mặc định `SocketChannel.open()` và `ServerSocketChannel.open()` vẫn tạo socket Internet; phải chọn `StandardProtocolFamily.UNIX` hoặc dùng overload nhận `UnixDomainSocketAddress` cho client. UDS của JEP 380 là stream socket thông qua NIO channels. API `java.net.Socket`/`ServerSocket` truyền thống không được mở rộng thành UDS; datagram UDS và một số tính năng đặc thù của Unix cũng không nằm trong phạm vi API này.
+The default overloads `SocketChannel.open()` and `ServerSocketChannel.open()` still create Internet sockets; you must select `StandardProtocolFamily.UNIX` or use the client overload taking a `UnixDomainSocketAddress`. JEP 380's UDS support provides stream sockets through NIO channels. Traditional `java.net.Socket`/`ServerSocket` APIs were not extended to support UDS; UDS datagrams and certain Unix-specific features are also outside the scope of this API.
 
-## 3. Khả năng hỗ trợ phụ thuộc OS và JDK
+## 3. Support depends on the OS and JDK
 
-Không nên suy luận rằng mọi hệ điều hành có tên Unix đều hỗ trợ UDS theo cùng một cách. JDK cần có implementation cho OS đó, OS cần cung cấp AF_UNIX tương ứng và runtime phải đáp ứng các giới hạn nền tảng.
+Do not assume every Unix-named operating system supports UDS in the exact same way. The JDK must include an implementation for that OS, the OS must provide corresponding AF_UNIX support, and the runtime must meet platform constraints.
 
-Một số nguyên tắc:
+Key principles:
 
-- Linux và macOS hiện đại thường hỗ trợ Unix-domain socket.
-- Windows hỗ trợ AF_UNIX trên các bản Windows phù hợp; cần kiểm tra build Windows và JDK vendor/version đang triển khai.
-- Nếu protocol family không được hỗ trợ, việc mở channel có thể ném `UnsupportedOperationException`.
-- Lỗi `IOException` khi bind/connect có thể là lỗi đường dẫn, quyền, socket đã tồn tại hoặc môi trường; không nên tự động coi mọi `IOException` là nền tảng không hỗ trợ.
-- Chạy test trên đúng kiến trúc tiến trình. Windows ARM64 chạy JDK x64 qua emulation vẫn là process x64.
+- Modern Linux and macOS generally support Unix-domain sockets.
+- Windows supports AF_UNIX on suitable Windows builds; verify the deployed Windows build and JDK vendor/version.
+- If the protocol family is unsupported, opening the channel may throw `UnsupportedOperationException`.
+- An `IOException` during bind/connect may indicate path errors, permissions, an existing socket, or environment issues; do not automatically treat every `IOException` as an unsupported platform.
+- Run tests on the exact process architecture. Windows ARM64 running an x64 JDK via emulation is still an x64 process.
 
-Nếu UDS là yêu cầu bắt buộc của sản phẩm trên một target, test không được âm thầm skip khi môi trường đó không hỗ trợ. Nếu UDS chỉ là tính năng tùy chọn và ứng dụng có transport dự phòng, có thể dùng JUnit assumption để bỏ qua test UDS trên target không hỗ trợ, đồng thời kiểm thử đường fallback riêng.
+If UDS is a mandatory product requirement on a target, tests must not silently skip when that environment lacks support. If UDS is an optional feature and the application has a fallback transport, you can use a JUnit assumption to skip UDS tests on unsupported targets while testing the fallback path separately.
 
-## 4. Những khác biệt cần kiểm thử với UDS
+## 4. Differences to test with UDS
 
-### Socket address và giới hạn độ dài
+### Socket address and length limits
 
-Địa chỉ UDS thường là đường dẫn filesystem. Giới hạn độ dài phụ thuộc OS và implementation, thường ngắn hơn đáng kể so với đường dẫn file thông thường. Trên nhiều nền tảng, giới hạn có thể xấp xỉ khoảng 100 byte; không dùng con số này làm hợp đồng chung cho mọi OS.
+A UDS address is usually a filesystem path. Length limits depend on the OS and implementation, and are typically significantly shorter than regular file paths. On many platforms, the limit may be around roughly 100 bytes; do not treat this figure as a universal OS contract.
 
-Hãy dùng socket path ngắn, tuyệt đối và ổn định. Đặc biệt, thư mục temp hoặc user profile trên Windows có thể khiến đường dẫn tổng dài hơn dự kiến. Nếu dùng thư mục tạm, kiểm tra đường dẫn đầy đủ sau khi ghép tên socket. JDK có cấu hình riêng cho thư mục tạm của socket được tự động bind; với socket path do ứng dụng tự chọn, hãy quản lý trực tiếp đường dẫn và giới hạn của OS.
+Use short, absolute, and stable socket paths. In particular, temp or user profile directories on Windows can make total paths longer than expected. If using a temporary directory, check the full path length after appending the socket name. The JDK has its own configuration for temporary directories of automatically bound sockets; for application-chosen socket paths, manage the path and OS limits directly.
 
-### Socket file còn tồn tại sau khi đóng channel
+### Socket file remaining after closing the channel
 
-Trên hệ thống dùng filesystem socket node, khi server channel đóng, file socket có thể vẫn còn trên filesystem. Lần bind sau vào cùng tên sẽ thất bại nếu socket file cũ vẫn tồn tại. Ứng dụng cần dọn socket path khi shutdown và xử lý file tồn dư sau crash.
+On systems using filesystem socket nodes, when a server channel closes, the socket file may remain on the filesystem. Subsequent binds to the same name will fail if the old socket file still exists. Applications need to clean up the socket path on shutdown and handle leftover files after a crash.
 
-Chỉ xóa một socket path đã biết trong thư mục riêng do ứng dụng kiểm soát. Không xóa tùy tiện một đường dẫn cấu hình từ bên ngoài vì nó có thể trỏ đến file thường hoặc dữ liệu của tiến trình khác.
+Only delete a known socket path inside a dedicated directory controlled by the application. Never delete an arbitrary externally configured path blindly, as it could point to a regular file or another process's data.
 
-### Quyền truy cập
+### Access permissions
 
-Trên Unix, quyền của thư mục chứa socket và quyền của socket node ảnh hưởng tiến trình nào có thể kết nối. Trên Windows, kiểm tra ACL và tài khoản chạy service. Không đặt socket trong thư mục cài đặt ứng dụng nếu thư mục đó chỉ đọc hoặc dùng chung cho nhiều user.
+On Unix, the permissions of the directory containing the socket and the socket node itself affect which processes can connect. On Windows, check ACLs and the service account. Do not place sockets inside the application installation directory if that directory is read-only or shared across multiple users.
 
-### IPC chỉ trong cùng host
+### Same-host IPC only
 
-UDS phục vụ giao tiếp giữa các tiến trình trên cùng máy. Hai container có thể dùng chung UDS nếu chúng chạy trên cùng host và mount cùng một volume chứa socket path. UDS không thay thế kết nối giữa các host khác nhau hoặc giữa các node trong cluster.
+UDS serves communication between processes on the same machine. Two containers can share a UDS if they run on the same host and mount the same volume containing the socket path. UDS does not replace connections between different hosts or across nodes in a cluster.
 
-## 5. Ví dụ server/client trao đổi dữ liệu qua UDS
+## 5. Example server/client exchanging data over UDS
 
-Ví dụ sau dùng thông điệp cố định bốn byte để minh họa round-trip `PING`/`PONG`. Trong giao thức thực tế, cần thiết kế message framing rõ ràng, vì một lần `read` hoặc `write` trên stream channel không đảm bảo xử lý trọn một message.
+The following example uses a fixed four-byte message to illustrate a `PING`/`PONG` round-trip. In a real protocol, design explicit message framing, because a single `read` or `write` on a stream channel does not guarantee processing an entire message.
 
 ```java
 import java.io.EOFException;
@@ -132,7 +132,7 @@ public class UnixSocketRoundTrip {
         Path socketPath = Path.of(args[0]).toAbsolutePath();
         Files.createDirectories(socketPath.getParent());
 
-        // Chỉ xóa socket tồn dư trong thư mục riêng do ứng dụng kiểm soát.
+        // Only delete leftover sockets in a dedicated directory controlled by the app.
         Files.deleteIfExists(socketPath);
 
         try (ServerSocketChannel server =
@@ -154,7 +154,7 @@ public class UnixSocketRoundTrip {
 }
 ```
 
-Client tương ứng:
+Corresponding client:
 
 ```java
 import java.io.IOException;
@@ -192,11 +192,11 @@ public class UnixSocketClient {
 }
 ```
 
-Chạy server trước rồi chạy client với cùng socket path. Kết quả client mong đợi là `PONG`. Khi đưa vào production, nên bổ sung timeout, xác thực client theo mô hình bảo mật của ứng dụng, giới hạn kích thước message, xử lý nhiều client và shutdown có kiểm soát.
+Run the server first, then run the client with the same socket path. The expected client output is `PONG`. For production, add timeouts, client authentication per your application security model, message size limits, multi-client handling, and controlled shutdown.
 
-## 6. Kiểm thử UDS bằng JUnit Jupiter
+## 6. Testing UDS with JUnit Jupiter
 
-Một integration test nên tạo thư mục tạm riêng, bind server, kết nối client, kiểm tra dữ liệu hai chiều và xác nhận socket file được dọn sau khi test. Ví dụ sau dùng hai task để server và client chạy đồng thời:
+An integration test should create a private temporary directory, bind the server, connect a client, verify bidirectional data, and confirm the socket file is cleaned up after the test. The example below uses two tasks to run the server and client concurrently:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -277,58 +277,58 @@ class UnixDomainSocketTest {
 }
 ```
 
-Test trên cần chạy trên target mà sản phẩm cam kết hỗ trợ UDS. Nếu CI dùng thư mục tạm có đường dẫn quá dài, hãy cấu hình test temp root ngắn hơn; giới hạn socket path phụ thuộc OS và có thể làm test thất bại dù API đã được hỗ trợ. Khi UDS là yêu cầu bắt buộc, lỗi mở/bind/connect phải làm job thất bại để nhóm phát triển xử lý, không tự động chuyển thành skipped test.
+This test should run on targets where the product commits to supporting UDS. If CI uses a temporary directory with an overly long path, configure a shorter test temp root; socket path limits are OS-dependent and can fail tests even when the API is supported. When UDS is mandatory, failures to open/bind/connect must fail the job so the team addresses them, rather than silently turning into skipped tests.
 
-## 7. Các trường hợp UDS cần kiểm thử ngoài round-trip
+## 7. UDS test cases beyond round-trip
 
-| Trường hợp | Cách kiểm thử | Kết quả cần xác nhận |
+| Case | How to test | Expected outcome to verify |
 |---|---|---|
-| Nền tảng không hỗ trợ | Mở channel với `StandardProtocolFamily.UNIX` trên target được khai báo | Phát hiện rõ unsupported platform; fallback hoạt động nếu được thiết kế |
-| Socket path đã tồn tại | Tạo socket, đóng server rồi bind lại cùng path | Ứng dụng cleanup socket tồn dư an toàn |
-| Đường dẫn quá dài | Chạy với path sát giới hạn của OS | Ứng dụng báo lỗi rõ hoặc chọn path ngắn hơn |
-| Quyền truy cập | Kết nối bằng user/group được phép và user không được phép | ACL/permissions chặn đúng đối tượng |
-| Shutdown bình thường | Dừng server qua shutdown hook hoặc lifecycle manager | Channel đóng và socket path được dọn |
-| Crash/restart | Kết thúc server bất thường rồi khởi động lại | Stale socket được nhận diện và xử lý an toàn |
-| Nhiều client | Mở nhiều client đồng thời | Server xử lý đúng concurrency và giới hạn tài nguyên |
-| Non-blocking/Selector | Nếu ứng dụng dùng selector, test register/read/write readiness | Không giả định socket Internet option áp dụng cho UDS |
-| Container cùng host | Hai container mount chung volume chứa socket | Client kết nối được và quyền volume đúng |
-| Khác host/node | Thử kết nối qua UDS | Xác nhận đây không phải transport liên host; dùng TCP/network transport nếu cần |
+| Unsupported platform | Open channel with `StandardProtocolFamily.UNIX` on declared targets | Reliably detects unsupported platform; fallback works if designed |
+| Socket path already exists | Create socket, close server, then re-bind same path | Application safely cleans up leftover socket |
+| Path too long | Run with path near OS limit | Application reports clear error or picks shorter path |
+| Access permissions | Connect as permitted user/group and unauthorized user | ACLs/permissions block unauthorized callers |
+| Normal shutdown | Stop server via shutdown hook or lifecycle manager | Channel closes and socket path is cleaned up |
+| Crash/restart | Kill server abnormally and restart | Stale socket is detected and handled safely |
+| Multiple clients | Open multiple concurrent clients | Server handles concurrency and resource limits cleanly |
+| Non-blocking/Selector | If app uses selectors, test register/read/write readiness | Do not assume Internet socket options apply to UDS |
+| Containers on same host | Two containers mount a shared volume containing socket | Client connects and volume permissions are right |
+| Different hosts/nodes | Attempt connection over UDS | Confirm this is not an inter-host transport; use TCP/network transport if needed |
 
-UDS là stream, nên protocol phải tự định nghĩa framing như độ dài message, delimiter hoặc fixed-size frame. Một lần `read` không nhất thiết nhận toàn bộ payload; một lần `write` cũng có thể ghi ít hơn số byte yêu cầu. Test nên mô phỏng partial read/write và đóng kết nối giữa chừng.
+UDS is a stream, so the protocol must define its own framing such as message length, delimiter, or fixed-size frames. A single `read` does not necessarily receive the whole payload; a single `write` may also write fewer bytes than requested. Tests should simulate partial reads/writes and mid-stream connection closes.
 
-## 8. Quyền và vị trí socket trong ứng dụng đã cài đặt
+## 8. Socket permissions and placement in installed applications
 
-Không nên tạo socket trong thư mục cài đặt ứng dụng. Installer có thể đặt application image ở `Program Files`, `/opt` hoặc `/Applications`, nơi user chạy ứng dụng không có quyền ghi. Socket nên nằm trong runtime directory hoặc thư mục tạm/data phù hợp với user/service.
+Do not create sockets inside the application installation directory. Installers may place the application image in `Program Files`, `/opt`, or `/Applications`, where the user running the application lacks write permissions. Sockets should reside in a runtime directory or temp/data directory appropriate for the user/service.
 
-Khi thiết kế vị trí socket:
+When designing socket placement:
 
-- Dùng thư mục riêng có owner và quyền truy cập phù hợp.
-- Trên Unix, giới hạn quyền thư mục và socket theo user/group; không để thư mục cha có quyền ghi rộng cho user không tin cậy.
-- Trên Windows, kiểm tra ACL cho thư mục và socket path.
-- Không đưa dữ liệu nhạy cảm vào tên socket path.
-- Không tin một socket path chỉ vì file tồn tại; xác định process sở hữu và trạng thái trước khi cleanup.
-- Kiểm tra `java.io.tmpdir`, thư mục service và chính sách filesystem read-only.
-- Với container, mount volume có quyền ghi phù hợp cho server và client; path trong hai container phải trỏ tới cùng socket file trên shared volume.
+- Use a dedicated directory with appropriate ownership and permissions.
+- On Unix, restrict directory and socket permissions by user/group; avoid making parent directories world-writable to untrusted users.
+- On Windows, verify ACLs for the directory and socket path.
+- Do not include sensitive data in socket path names.
+- Do not trust a socket path merely because the file exists; verify the owning process and state before cleanup.
+- Check `java.io.tmpdir`, service directories, and read-only filesystem policies.
+- For containers, mount a volume with appropriate write permissions for server and client; paths in both containers must point to the same socket file on the shared volume.
 
-Nếu ứng dụng dùng socket tự động bind, cần đọc cấu hình JDK liên quan đến thư mục tạm của UDS và kiểm tra đường dẫn thực tế. Với socket path do ứng dụng quản lý, hãy truyền path rõ ràng qua cấu hình và kiểm tra độ dài trước khi bind.
+If the application uses auto-bound sockets, check JDK configuration related to the UDS temporary directory and inspect the actual path. For application-managed socket paths, pass the path explicitly via configuration and validate length before binding.
 
-## 9. jpackage và các loại artifact cần kiểm thử
+## 9. jpackage and artifact types to test
 
-`jpackage` đóng gói ứng dụng Java thành application image hoặc installer native theo hệ điều hành. Application image là bước phù hợp để kiểm thử launcher và runtime trước khi tạo installer. Installer cần được build trên nền tảng đích; `jpackage` không cung cấp khả năng cross-platform để tạo gói Windows từ Linux hoặc gói macOS từ Windows.
+`jpackage` packages a Java application into an application image or OS-native installer. An application image is the right step for testing the launcher and runtime before creating an installer. Installers must be built on the target platform; `jpackage` does not offer cross-platform capabilities to build Windows packages on Linux or macOS packages on Windows.
 
-Các định dạng thường dùng:
+Common formats:
 
-| Nền tảng | Định dạng jpackage | Điều cần kiểm tra |
+| Platform | jpackage format | What to test |
 |---|---|---|
-| Windows | EXE, MSI | Per-user/per-machine install, UAC, shortcuts, registry, file association, signing |
-| Linux | DEB, RPM | Package dependencies, install/remove/upgrade qua package manager, desktop entry và quyền file |
-| macOS | PKG, ứng dụng trong DMG | Bundle layout, code signing, Gatekeeper, notarization và quyền truy cập |
+| Windows | EXE, MSI | Per-user/per-machine install, UAC, shortcuts, registry, file associations, signing |
+| Linux | DEB, RPM | Package dependencies, install/remove/upgrade via package manager, desktop entry, and file permissions |
+| macOS | PKG, app inside DMG | Bundle layout, code signing, Gatekeeper, notarization, and access permissions |
 
-Các công cụ phụ trợ để tạo installer thay đổi theo JDK và OS. Ví dụ, Windows packaging có thể yêu cầu WiX; Linux cần công cụ tạo DEB/RPM như `fakeroot` hoặc `rpm-build`; macOS cần Xcode command line tools cho một số thao tác ký gói. Kiểm tra tài liệu `jpackage` đúng JDK đang dùng trước khi cấu hình runner.
+Helper tools required to build installers vary by JDK and OS. For instance, Windows packaging may require WiX; Linux needs DEB/RPM tools such as `fakeroot` or `rpm-build`; macOS needs Xcode command line tools for certain signing tasks. Check the `jpackage` documentation for your exact JDK before configuring runners.
 
-## 10. Tạo application image trước khi tạo installer
+## 10. Building an application image before building an installer
 
-Trước hết, tạo application image:
+First, build the application image:
 
 ```sh
 jpackage \
@@ -340,15 +340,15 @@ jpackage \
   --dest build/app-image
 ```
 
-Chạy launcher trong application image để kiểm tra:
+Run the launcher inside the application image to verify:
 
-- Ứng dụng khởi động và tìm đúng runtime nhúng.
-- Tài nguyên, file cấu hình và native dependencies có mặt.
-- Ứng dụng ghi dữ liệu vào vị trí được phép, không ghi vào thư mục cài đặt chỉ đọc.
-- Unix-domain socket bind/connect được trên target và socket path được cleanup.
-- Logging, shutdown và các chức năng nghiệp vụ hoạt động.
+- The application starts and locates the embedded runtime.
+- Resources, configuration files, and native dependencies are present.
+- The application writes data to permitted locations, not into a read-only installation directory.
+- Unix-domain sockets bind/connect on the target and socket paths are cleaned up.
+- Logging, shutdown, and business functionality work.
 
-Sau khi application image đạt yêu cầu, tạo installer trên runner của nền tảng tương ứng. Ví dụ lệnh minh họa:
+Once the application image meets requirements, build the installer on the matching platform's runner. Illustrative commands:
 
 Windows:
 
@@ -378,138 +378,138 @@ jpackage --type dmg \
   --dest dist
 ```
 
-Đường dẫn app-image có thể khác theo nền tảng và phiên bản JDK. Hãy dùng đúng thư mục thực tế do `jpackage --type app-image` tạo ra. Để tạo RPM, dùng `--type rpm` trên runner Linux có đủ công cụ packaging tương ứng.
+App-image paths may differ across platforms and JDK versions. Use the actual directory produced by `jpackage --type app-image`. To build an RPM, use `--type rpm` on a Linux runner with the required packaging tools.
 
-## 11. Kiểm thử cài đặt trên Windows
+## 11. Testing installation on Windows
 
-Với EXE/MSI, kiểm thử trên máy ảo Windows sạch cho từng kiến trúc được hỗ trợ. Nên xác nhận:
+For EXE/MSI, test on a clean Windows VM for each supported architecture. Verify:
 
-- Installer mở và hoàn tất với quyền phù hợp; phân biệt cài theo user và toàn máy.
-- Đường dẫn cài đặt, tên ứng dụng, shortcut và menu đúng.
-- File association và launcher hoạt động nếu sản phẩm cung cấp.
-- Runtime được đóng gói chạy đúng kiến trúc; `java.home` và `os.arch` trong ứng dụng phản ánh runtime mong muốn.
-- Native DLL và mọi dependency được nạp thành công.
-- Ứng dụng chạy dưới tài khoản chuẩn, không phụ thuộc quyền Administrator sau khi cài.
-- UDS path nằm trong thư mục user/service có ACL phù hợp, không nằm trong thư mục cài đặt chỉ đọc.
-- Nâng cấp từ phiên bản trước giữ lại dữ liệu người dùng và cập nhật đúng file.
-- Gỡ cài đặt xóa thành phần do installer quản lý, giữ dữ liệu người dùng theo chính sách sản phẩm.
-- Chữ ký Authenticode hợp lệ và cảnh báo hệ điều hành được xử lý theo kênh phân phối.
+- The installer opens and completes with appropriate privileges; distinguish per-user and machine-wide installs.
+- Installation path, app name, shortcuts, and menu items are accurate.
+- File associations and launcher work if provided by the product.
+- The bundled runtime runs on the right architecture; `java.home` and `os.arch` inside the app reflect the expected runtime.
+- Native DLLs and all dependencies load successfully.
+- The application runs under a standard account without requiring Administrator privileges after installation.
+- The UDS path resides in a user/service directory with proper ACLs, not in a read-only install directory.
+- Upgrading from a previous version preserves user data and updates the right files.
+- Uninstalling removes installer-managed components and retains user data per product policy.
+- Authenticode signatures are valid and OS warnings are handled per distribution channel.
 
-Nếu phát hành cả Windows x64 và ARM64, test đúng JDK/runtime và native DLL của từng gói. Máy ARM64 có thể chạy JDK x64 qua emulation; điều đó không thay thế test bằng JDK ARM64 native nếu sản phẩm công bố hỗ trợ ARM64 native.
+If shipping both Windows x64 and ARM64, test each package's exact JDK/runtime and native DLLs. An ARM64 machine can run an x64 JDK via emulation; that does not replace testing with a native ARM64 JDK if the product claims native ARM64 support.
 
-## 12. Kiểm thử cài đặt trên Linux
+## 12. Testing installation on Linux
 
-DEB và RPM nên được cài trên các distro/version nằm trong ma trận hỗ trợ. Không chỉ kiểm tra `dpkg-deb --info` hoặc `rpm -qpl`; cần cài package bằng package manager và chạy ứng dụng sau cài đặt.
+DEB and RPM packages should be installed on the distros/versions in your support matrix. Do not inspect only `dpkg-deb --info` or `rpm -qpl`; install the package using the package manager and run the application afterward.
 
-Ví dụ trên hệ Debian/Ubuntu:
+Example on Debian/Ubuntu:
 
 ```sh
 sudo apt install ./local-agent_2.1.0_amd64.deb
 ```
 
-Ví dụ trên hệ RPM:
+Example on RPM-based systems:
 
 ```sh
 sudo dnf install ./local-agent-2.1.0-1.x86_64.rpm
 ```
 
-Các trường hợp cần xác nhận:
+Cases to verify:
 
-- Dependency package được khai báo đúng và package manager giải quyết được.
-- File cài đặt, launcher, desktop entry, icon và menu đúng.
-- Quyền owner/mode của file và thư mục phù hợp.
-- Ứng dụng chạy bằng user thường và có thể ghi vào thư mục data/runtime cần thiết.
-- Socket file được tạo ở runtime directory phù hợp, không tạo trong `/opt` nếu user không có quyền.
-- Gỡ và nâng cấp qua package manager không để lại file socket hoặc dữ liệu không mong muốn.
-- DEB/RPM được tạo đúng kiến trúc và đúng hệ package của distro.
+- Package dependencies are declared properly and resolved by the package manager.
+- Installed files, launcher, desktop entry, icon, and menu items are accurate.
+- File and directory owner/mode permissions are appropriate.
+- The application runs as a normal user and can write to required data/runtime directories.
+- Socket files are created in an appropriate runtime directory, not in `/opt` if the user lacks permissions.
+- Removing and upgrading via the package manager leaves behind no unwanted socket files or data.
+- DEB/RPM packages are built for the right architecture and distro packaging system.
 
-Nếu ứng dụng cần systemd service hoặc integration với service manager, kiểm thử unit/service riêng theo distro và chính sách vận hành; không giả định `jpackage` tự tạo mọi tích hợp service mà sản phẩm cần.
+If the application requires a systemd service or service manager integration, test units/services separately per distro and operational policy; do not assume `jpackage` automatically creates every service integration the product needs.
 
-## 13. Kiểm thử cài đặt trên macOS
+## 13. Testing installation on macOS
 
-Với macOS, test PKG hoặc ứng dụng trong DMG trên máy sạch cho từng kiến trúc được hỗ trợ. Kiểm tra:
+On macOS, test the PKG or app inside the DMG on a clean machine for each supported architecture. Verify:
 
-- App bundle có cấu trúc và runtime nhúng đúng.
-- Launcher chạy trên macOS version tối thiểu được công bố.
-- Quyền thư mục, sandbox/quyền riêng tư và vị trí dữ liệu phù hợp.
-- UDS path có độ dài phù hợp và socket được dọn sau khi ứng dụng dừng.
-- Native `.dylib` đúng kiến trúc và được ký đúng yêu cầu.
-- Code signature hợp lệ; gói phân phối ngoài App Store đáp ứng quy trình notarization/Gatekeeper hiện hành.
-- Nâng cấp thay thế đúng app bundle mà không xóa dữ liệu người dùng.
-- Gỡ cài đặt xóa đúng bundle và thành phần phụ trợ theo hướng dẫn sản phẩm.
+- The app bundle has the right structure and embedded runtime.
+- The launcher runs on the minimum declared macOS version.
+- Directory permissions, sandbox/privacy permissions, and data locations are appropriate.
+- The UDS path has an acceptable length and the socket is cleaned up when the app stops.
+- Native `.dylib` files match the architecture and are signed as required.
+- Code signatures are valid; non-App Store distribution packages satisfy current notarization/Gatekeeper requirements.
+- Upgrades replace the app bundle properly without deleting user data.
+- Uninstalling removes the bundle and auxiliary components according to product instructions.
 
-`jpackage` có các tùy chọn ký gói macOS, nhưng quy trình notarization và phát hành tin cậy còn phụ thuộc tài khoản Developer ID, chứng thư và yêu cầu hiện hành của Apple. Cần kiểm tra quy trình phân phối thực tế trên một máy sạch, không chỉ kiểm tra lệnh đóng gói thành công.
+`jpackage` provides macOS signing options, though notarization and trusted distribution also depend on your Developer ID account, certificates, and current Apple requirements. Test the actual distribution flow on a clean machine, not just whether the packaging command succeeds.
 
-## 14. Kiểm thử upgrade, uninstall và dữ liệu người dùng
+## 14. Testing upgrades, uninstallation, and user data
 
-Installer test không kết thúc ở lần cài đầu tiên. Với mỗi nền tảng, cần có chuỗi kiểm thử:
+Installer testing does not end at the first installation. For each platform, run a test sequence:
 
-1. Cài phiên bản mới trên máy sạch.
-2. Khởi chạy lần đầu, kiểm tra runtime, cấu hình và quyền.
-3. Chạy các chức năng nghiệp vụ, bao gồm UDS nếu được dùng.
-4. Tạo dữ liệu người dùng và cấu hình riêng.
-5. Cài bản nâng cấp từ phiên bản trước.
-6. Xác nhận launcher, runtime, native dependency và dữ liệu vẫn đúng.
-7. Gỡ cài đặt theo hướng dẫn.
-8. Xác nhận file do installer quản lý đã được xóa; dữ liệu người dùng được giữ hoặc xóa đúng chính sách đã công bố.
-9. Cài lại và kiểm tra ứng dụng có xử lý được socket path hoặc thư mục runtime tồn dư.
+1. Install the new version on a clean machine.
+2. Launch for the first time, verifying runtime, config, and permissions.
+3. Run business features, including UDS if used.
+4. Create user data and custom configuration.
+5. Install an upgrade over the previous version.
+6. Verify launcher, runtime, native dependencies, and data remain intact.
+7. Uninstall according to instructions.
+8. Confirm installer-managed files are removed; user data is retained or removed per published policy.
+9. Reinstall and verify the application handles any leftover socket paths or runtime directories.
 
-Không lưu database, log hoặc cấu hình người dùng trong thư mục cài đặt nếu installer có thể thay thế toàn bộ thư mục khi nâng cấp. Tách application files khỏi user data giúp nâng cấp và gỡ cài đặt dễ dự đoán hơn.
+Do not store databases, logs, or user configurations inside the installation directory if the installer can replace the entire directory on upgrade. Separating application files from user data makes upgrades and uninstallations much more predictable.
 
-## 15. Tích hợp UDS vào installer test
+## 15. Integrating UDS into installer tests
 
-Nếu ứng dụng dùng UDS để giao tiếp giữa launcher, service, helper process hoặc sidecar, phải kiểm tra UDS sau khi cài bằng chính tài khoản và đường dẫn runtime của sản phẩm.
+If the application uses UDS to communicate between launcher, service, helper processes, or sidecars, test UDS after installation using the product's actual account and runtime paths.
 
-Một số kịch bản quan trọng:
+Key scenarios:
 
-- Ứng dụng được cài ở vị trí mặc định và vị trí tùy chỉnh.
-- User thường khởi chạy app; socket được tạo ở nơi user có quyền.
-- Service chạy dưới tài khoản riêng; client chỉ có quyền truy cập theo chính sách.
-- Ứng dụng bị kill/crash rồi khởi động lại; stale socket được xử lý.
-- Nâng cấp trong lúc service đang chạy được chặn hoặc điều phối đúng.
-- Gỡ cài đặt khi app đã dừng không để lại socket file do ứng dụng tạo.
-- Đường dẫn user profile/temp dài hoặc có ký tự Unicode được kiểm thử.
-- Windows ARM64/x64 emulation dùng đúng runtime và native dependency theo process architecture.
-- Container deployment dùng shared volume nếu các process ở container khác nhau nhưng cùng host.
+- The application is installed in both default and custom locations.
+- A normal user launches the app; the socket is created where the user has permissions.
+- A service runs under its own account; clients only have access according to policy.
+- The application is killed/crashes and restarts; stale sockets are handled.
+- Upgrading while the service is running is blocked or coordinated cleanly.
+- Uninstalling while the app is stopped leaves no app-created socket files behind.
+- Long user profile/temp paths or paths with Unicode characters are tested.
+- Windows ARM64/x64 emulation uses the runtime and native dependencies matching the process architecture.
+- Container deployments use shared volumes if processes sit in different containers on the same host.
 
-Nếu ứng dụng hỗ trợ TCP fallback khi UDS không có, kiểm tra cả hai chế độ và xác nhận cấu hình không vô tình mở TCP listener khi sản phẩm chỉ cho phép local IPC.
+If the application supports TCP fallback when UDS is unavailable, test both modes and confirm configuration does not accidentally open a TCP listener when the product allows local IPC only.
 
-## 16. CI matrix và quản lý artifact
+## 16. CI matrix and artifact management
 
-`jpackage` phải chạy trên nền tảng tương ứng với loại package cần tạo. Tổ chức CI theo job native cho từng OS; nếu có nhiều kiến trúc, chọn runner và JDK/runtime phù hợp với kiến trúc gói. Có thể build JAR dùng chung ở job riêng, sau đó chuyển JAR sang các job đóng gói.
+`jpackage` must run on the platform matching the package type to be created. Organize CI with native jobs per OS; if supporting multiple architectures, choose runners and JDK/runtimes matching the package architecture. A shared JAR can be built in a separate job and passed to the packaging jobs.
 
-Ví dụ matrix khái quát:
+Example high-level matrix:
 
-| CI job | Công việc |
+| CI job | Tasks |
 |---|---|
-| Linux x64 | UDS integration test, tạo app-image, DEB/RPM nếu distro hỗ trợ |
-| Linux ARM64 | UDS test trên ARM64, kiểm tra native dependency và tạo package ARM64 |
-| Windows x64 | UDS test, app-image, EXE/MSI x64, signing và install test |
-| Windows ARM64 | UDS test, app-image, package đúng kiến trúc và kiểm tra native DLL |
-| macOS ARM64 | UDS test, app bundle, PKG/DMG, signing/notarization test |
+| Linux x64 | UDS integration tests, build app-image, DEB/RPM if distro supports |
+| Linux ARM64 | UDS tests on ARM64, check native dependencies, and build ARM64 packages |
+| Windows x64 | UDS tests, app-image, x64 EXE/MSI, signing, and install tests |
+| Windows ARM64 | UDS tests, app-image, architecture-matched packages, and native DLL checks |
+| macOS ARM64 | UDS tests, app bundle, PKG/DMG, signing/notarization tests |
 
-Với mỗi artifact, lưu metadata gồm JDK vendor/version, OS version, CPU architecture, package type, installer toolchain, checksum và kết quả test. Không dùng artifact app-image của Windows để đóng gói installer Linux hoặc ngược lại.
+For each artifact, store metadata including JDK vendor/version, OS version, CPU architecture, package type, installer toolchain, checksums, and test results. Do not take a Windows app-image artifact to package a Linux installer or vice versa.
 
-Installer và runtime cần được kiểm tra lại khi nâng JDK patch, base OS hoặc native dependency. Pin toolchain giúp tái lập build, nhưng phải có lịch cập nhật bảo mật và chạy lại toàn bộ smoke/integration test.
+Installers and runtimes must be re-tested when upgrading JDK patches, base OSes, or native dependencies. Pinning toolchains enables reproducible builds, yet you must still schedule security updates and re-run the full smoke/integration test suite.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- UDS Java 16+ dùng `SocketChannel`/`ServerSocketChannel` với `StandardProtocolFamily.UNIX` và `UnixDomainSocketAddress`.
-- UDS là stream IPC trên cùng host; không thay thế TCP cho giao tiếp liên host.
-- Kiểm tra hỗ trợ theo JDK, OS và build cụ thể; không bỏ qua test trên target mà sản phẩm cam kết hỗ trợ.
-- Socket file có thể còn sau khi server channel đóng; phải cleanup trong thư mục do ứng dụng kiểm soát.
-- Kiểm tra độ dài path, permissions/ACL, stale socket, shutdown và nhiều client.
-- `jpackage --type app-image` là bước test launcher/runtime trước installer.
-- Installer native phải được tạo trên nền tảng tương ứng; kiểm thử đúng EXE/MSI, DEB/RPM hoặc PKG/DMG.
-- Test cài mới, nâng cấp, gỡ bỏ, quyền user, chữ ký và dữ liệu người dùng.
-- Khi app dùng UDS, chạy test sau cài đặt bằng đúng tài khoản và đường dẫn runtime production.
-- Dùng JDK LTS còn được duy trì; API UDS và jpackage vẫn áp dụng trên các JDK hiện đại.
+- Java 16+ UDS uses `SocketChannel`/`ServerSocketChannel` with `StandardProtocolFamily.UNIX` and `UnixDomainSocketAddress`.
+- UDS is stream IPC on the same host; it does not replace TCP for cross-host communication.
+- Verify support per specific JDK, OS, and build; do not skip tests on targets the product commits to supporting.
+- Socket files can persist after the server channel closes; clean them up inside an app-controlled directory.
+- Test path lengths, permissions/ACLs, stale sockets, shutdown, and multiple clients.
+- `jpackage --type app-image` is the step for testing launcher/runtime before building installers.
+- Native installers must be created on the matching platform; test the exact EXE/MSI, DEB/RPM, or PKG/DMG.
+- Test fresh installs, upgrades, uninstalls, user permissions, signatures, and user data.
+- When an app uses UDS, run post-install tests using the actual production account and runtime paths.
+- Use a maintained LTS JDK; UDS APIs and `jpackage` continue to apply on modern JDKs.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — phạm vi và mục tiêu UDS trong Java 16.
-- [JDK 25 NIO Channels API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/package-summary.html) — các channel API hiện hành.
-- [JDK 25 SocketChannel API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SocketChannel.html) — hỗ trợ socket channel và các option của UDS.
-- [Unix-domain socket channels: Inside Java](https://inside.java/2021/02/03/jep380-unix-domain-sockets-channels/) — ví dụ client/server, socket file lifecycle và giới hạn.
-- [JDK 25 jpackage Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html) — yêu cầu build theo nền tảng, định dạng installer và application image.
-- [JDK 25 jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) — các loại package và tùy chọn đóng gói.
+- [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380) — UDS scope and goals in Java 16.
+- [JDK 25 NIO Channels API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/package-summary.html) — current channel APIs.
+- [JDK 25 SocketChannel API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SocketChannel.html) — socket channel support and UDS options.
+- [Unix-domain socket channels: Inside Java](https://inside.java/2021/02/03/jep380-unix-domain-sockets-channels/) — client/server examples, socket file lifecycle, and limits.
+- [JDK 25 jpackage Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html) — platform build requirements, installer formats, and application images.
+- [JDK 25 jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) — package types and packaging options.

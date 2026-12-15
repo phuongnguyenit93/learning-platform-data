@@ -1,85 +1,85 @@
-# Phân biệt tối ưu của JVM với bảo đảm của ngôn ngữ Java trong JIT phân tầng
+# Distinguishing JVM Optimizations from Java Language Guarantees in Tiered JIT
 
-**Chủ đề:** JIT phân tầng (Tiered Compilation)  
-**Bài học:** Phân biệt tối ưu của JVM với bảo đảm của ngôn ngữ  
-**Môi trường:** Java 17+; trọng tâm là HotSpot JVM và các quy tắc Java vẫn có hiệu lực hiện nay.
+**Topic:** Tiered Compilation  
+**Lesson:** Distinguishing JVM optimizations from language guarantees  
+**Environment:** Java 17+; focus on the HotSpot JVM and Java rules currently in effect.
 
-Cùng một chương trình Java có thể được chạy bằng trình thông dịch bytecode, bằng mã máy do JIT biên dịch ở nhiều tầng, hoặc bằng một phiên bản mã máy được tối ưu lại sau khi JVM thu thập thêm dữ liệu. **Cách thực thi có thể thay đổi, còn những hành vi mà Java bảo đảm cho chương trình phải được giữ nguyên.**
+The same Java program can be executed by a bytecode interpreter, by machine code compiled across multiple JIT tiers, or by a re-optimized machine-code version after the JVM gathers more data. **Execution strategy may change, while the behaviors Java guarantees to the program must remain intact.**
 
-Ví dụ, HotSpot có thể inline một lời gọi phương thức, bỏ cấp phát đối tượng không thoát ra ngoài, loại bỏ kiểm tra ranh giới mảng mà nó chứng minh luôn đúng, hoặc thay mã máy khi một giả định không còn hợp lệ. Những việc đó **không cho phép** làm sai quy tắc tràn số nguyên, thứ tự tác dụng phụ có thể quan sát, ngoại lệ bắt buộc, object identity hay quan hệ happens-before của Java Memory Model (JMM).
+For example, HotSpot may inline a method call, elide non-escaping object allocations, eliminate array bounds checks it proves always hold, or replace machine code when an assumption ceases to be valid. Those actions **are never allowed** to violate integer overflow rules, observable order of side effects, mandatory exceptions, object identity, or Java Memory Model (JMM) happens-before relationships.
 
-## 1. Hai lớp cần phân biệt
+## 1. Two Layers to Distinguish
 
-| Lớp | Quy định điều gì? | Ví dụ |
+| Layer | What Does It Govern? | Examples |
 |---|---|---|
-| **Java Language Specification (JLS)** | Ngữ nghĩa biểu thức, toán tử, đánh giá, ngoại lệ, thread và JMM mà chương trình Java được quyền dựa vào | Tràn `int` theo hai's-complement; thứ tự đánh giá toán hạng từ trái sang phải; quy tắc `volatile`, `synchronized` |
-| **Java Virtual Machine Specification (JVMS)** | Định dạng class file, bytecode, cách thực thi có ý nghĩa đúng, xác minh và các trách nhiệm của JVM | Bytecode phải có tác dụng tương đương với ngữ nghĩa quy định |
-| **Java SE API contracts** | Hành vi được API công khai hứa hẹn | `Math.addExact` báo `ArithmeticException` khi tràn; `AtomicInteger.incrementAndGet` tăng nguyên tử |
-| **Cách triển khai HotSpot** | Lựa chọn interpreter/JIT, tier, inlining, escape analysis, compiled-code cache, heuristics, deoptimization | Một method có thể được biên dịch C1/C2 hoặc không được biên dịch; không có cam kết về số lần gọi trước khi tối ưu |
-| **Hiệu năng thực tế** | Phụ thuộc JDK, CPU, tải, warmup, cấu hình và profile lúc chạy | Latency, throughput, mức cấp phát, thời gian compiler; **không** phải kết quả được JLS cố định |
+| **Java Language Specification (JLS)** | Semantics of expressions, operators, evaluation, exceptions, threads, and JMM that Java programs may rely upon | Two's-complement `int` overflow; left-to-right operand evaluation order; `volatile` and `synchronized` rules |
+| **Java Virtual Machine Specification (JVMS)** | Class file format, bytecode, valid execution semantics, verification, and JVM responsibilities | Bytecode must have effects equivalent to specified semantics |
+| **Java SE API contracts** | Behavior promised by public APIs | `Math.addExact` throws `ArithmeticException` on overflow; `AtomicInteger.incrementAndGet` increments atomically |
+| **HotSpot implementation** | Interpreter/JIT choices, tiers, inlining, escape analysis, compiled-code cache, heuristics, deoptimization | A method may be compiled by C1/C2 or remain uncompiled; no guarantee on invocation count before optimization |
+| **Observed performance** | Depends on JDK, CPU, load, warm-up, config, and runtime profiles | Latency, throughput, allocation rate, compiler time; **not** an outcome fixed by the JLS |
 
-**Ranh giới quan trọng:** kết quả hợp lệ được xác định bởi hợp đồng Java; đường đi để tạo ra kết quả đó là lựa chọn của JVM. JLS/JVMS không bắt buộc một chương trình phải chạy qua HotSpot, C1 hay C2; một runtime Java hợp lệ có thể chọn cách thực thi khác.
+**Key boundary:** valid outcomes are defined by Java contracts; the execution path producing those outcomes is the JVM's choice. JLS/JVMS do not require a program to run on HotSpot, C1, or C2; a compliant Java runtime may execute differently.
 
-Không nên dùng mệnh đề “JIT được quyền thay đổi code tùy ý” mà bỏ phần điều kiện: nó chỉ được thực hiện những biến đổi **tương thích với mọi hành vi mà đặc tả cho phép quan sát**, bao gồm cả các trường hợp có đồng bộ đa luồng.
+Do not repeat “the JIT is allowed to rewrite code however it likes” without the crucial qualifier: it may only perform transformations **compatible with every observable behavior permitted by the specification**, including multithreaded synchronization cases.
 
-## 2. Vai trò của JIT phân tầng trong HotSpot
+## 2. Role of Tiered Compilation in HotSpot
 
-**Tiered compilation** kết hợp thực thi ban đầu với việc thu thập thông tin runtime và biên dịch phương thức thường xuyên được dùng:
+**Tiered compilation** combines initial execution with runtime profiling and compilation of frequently executed methods:
 
-1. **Interpreter:** bắt đầu thực thi bytecode, có thể thu thập thông tin về đường nhánh, lời gọi và tần suất thực hiện.
-2. **Các mức biên dịch nhanh (thường là C1):** tạo mã máy tương đối nhanh, có thể tiếp tục gắn profiling để phục vụ quyết định tiếp theo.
-3. **Biên dịch tối ưu sâu hơn (thường là C2):** sử dụng profile để làm các tối ưu tốn thời gian hơn cho những đường chạy được xem là có lợi.
-4. **Thay đổi động:** khi profile thay đổi, class mới xuất hiện, giả định không còn đúng hoặc compiler cần thay code, JVM có thể biên dịch lại, **deoptimize** về mã ít tối ưu hơn, rồi tiếp tục thực thi đúng.
+1. **Interpreter:** begins bytecode execution and can collect information on branches, calls, and execution frequency.
+2. **Fast compilation levels (typically C1):** produces machine code relatively quickly and can keep profiling instrumentation attached to guide subsequent decisions.
+3. **More deeply optimizing compilation (typically C2):** uses profiles to apply more expensive optimizations to paths considered worthwhile.
+4. **Dynamic adaptation:** when profiles shift, new classes load, assumptions fail, or the compiler needs to swap code, the JVM can recompile, **deoptimize** to less optimized code, and continue executing correctly.
 
-Trong cấu hình HotSpot C1/C2 phổ biến, có thể gặp các mức chẩn đoán **0 = interpreter**, **1–3 = các kiểu mã C1/profiling**, **4 = C2**. Đây là thông tin **triển khai để quan sát**, không phải API của ngôn ngữ hay bảo đảm mọi method luôn đi qua 0 → 1 → 2 → 3 → 4. Một method có thể nhảy mức, bị thay thế, không đủ nóng để biên dịch hoặc chạy theo một con đường khác tùy JVM/JDK/cờ.
+In common HotSpot C1/C2 configurations, diagnostic levels appear as **0 = interpreter**, **1–3 = C1/profiling modes**, and **4 = C2**. These are **implementation details for observation**, not a language API or a guarantee that every method passes through 0 → 1 → 2 → 3 → 4. A method may skip levels, be replaced, not get hot enough to compile, or follow a different path depending on JVM/JDK/flags.
 
-**On-Stack Replacement (OSR)** cho phép một vòng lặp đang chạy lâu chuyển sang phiên bản mã đã biên dịch mà không đợi method kết thúc rồi mới gọi lại. `-XX:+PrintCompilation` có thể hiển thị dấu `%` ở những mục OSR; việc có hay không có OSR là chi tiết thực thi.
+**On-Stack Replacement (OSR)** lets a long-running loop switch to a compiled version without waiting for the method to return and be called again. `-XX:+PrintCompilation` may show a `%` marker on OSR entries; whether OSR happens is an implementation detail.
 
-**Deoptimization** là phần thiết yếu của tối ưu có giả định: ví dụ profile từng thấy duy nhất một kiểu đối tượng ở vị trí gọi method; JIT có thể tạo đường đi nhanh với guard, nhưng khi kiểu khác xuất hiện nó phải quay về đường đúng hoặc tái biên dịch. Không được biến “trước đây chỉ thấy kiểu A” thành “kiểu B vĩnh viễn bị cấm”.
+**Deoptimization** is essential to speculative optimization: for instance, a profile might have seen only one object type at a call site; the JIT can build a fast path with a guard, but when another type appears, it must return to the valid path or recompile. “Previously saw only type A” must never turn into “type B is permanently forbidden.”
 
-### Minh họa ý tưởng
+### Conceptual Illustration
 
 ```text
-Bytecode Java
+Java Bytecode
      |
      v
 Interpreter + profiling
      |
-     +--> mã biên dịch sớm / thêm profiling (thường C1)
+     +--> early compiled code / more profiling (typically C1)
      |                  |
      |                  v
-     +------------> mã tối ưu sâu (thường C2)
+     +------------> deeply optimized code (typically C2)
                             |
-              giả định bị phá vỡ / profile thay đổi
+              assumption broken / profile changed
                             |
                             v
                     guard, deoptimization,
-                    chạy đường hợp lệ / recompile
+                    run valid path / recompile
 ```
 
-Mục tiêu là rút ngắn thời gian khởi động và đạt throughput tốt khi ứng dụng chạy lâu. **Không có bảo đảm tốc độ sẽ tăng ở mọi method**; compilation cũng tiêu tốn CPU/bộ nhớ, và hành vi phụ thuộc workload.
+The goal is shortening startup time while achieving strong long-running throughput. **There is no guarantee speed increases for every method**; compilation itself consumes CPU and memory, and behavior depends on workload.
 
-## 3. Những tối ưu JVM có thể làm nhưng không hứa sẽ làm
+## 3. Optimizations the JVM May Perform Without Promising To
 
-| Tối ưu thường gặp | Ý tưởng | Điều không được kết luận |
+| Common Optimization | Idea | What Must Not Be Concluded |
 |---|---|---|
-| **Method inlining** | Đưa logic lời gọi vào caller để giảm call overhead và mở cơ hội tối ưu liên phương thức | “Method nhỏ chắc chắn luôn được inline.” |
-| **Constant folding / propagation** | Tính trước giá trị có thể chứng minh bất biến | “JIT được đổi kết quả tràn số hoặc tác dụng phụ.” |
-| **Dead-code elimination** | Bỏ tính toán không tạo khác biệt có thể quan sát | “Code không được dùng vẫn là benchmark đo công việc thực.” |
-| **Escape analysis / scalar replacement** | Phân tích object không thoát ra ngoài, có thể giữ dữ liệu dưới dạng scalar và bỏ allocation vật lý | “Mỗi `new` chắc chắn có heap allocation”; hoặc ngược lại “JIT chắc chắn xóa `new`.” |
-| **Bounds/null-check elimination** | Bỏ kiểm tra khi có bằng chứng nhánh đó không thể gây lỗi | “Có thể bỏ ngoại lệ bắt buộc trên đường chạy thực sự bị lỗi.” |
-| **Loop optimization** | Unroll, hoist tính toán bất biến, gộp bước xử lý hợp lệ | “Có thể đổi thứ tự side effect tùy ý.” |
-| **Devirtualization/speculative inlining** | Chọn đường nhanh theo kiểu đối tượng đang quan sát, kèm guard khi cần | “Các kiểu chưa từng thấy sẽ bị xử lý sai.” |
-| **Lock elimination/coarsening** | Bỏ hoặc gộp khóa khi chứng minh không thay đổi đồng bộ quan sát được | “Bỏ khóa là an toàn với mọi đối tượng shared.” |
-| **Intrinsics / SIMD khi thích hợp** | Thay một thao tác API/loop bằng chuỗi lệnh máy tối ưu tương đương | “Sẽ có đúng một loại chỉ thị CPU trên mọi hệ thống.” |
+| **Method inlining** | Fold callee logic into caller to cut call overhead and unlock inter-method optimizations | “Small methods are guaranteed to be inlined.” |
+| **Constant folding / propagation** | Precompute values provably invariant | “The JIT can alter overflow results or side effects.” |
+| **Dead-code elimination** | Drop computations with no observable effect | “Unused code still makes a benchmark measure real work.” |
+| **Escape analysis / scalar replacement** | Analyze non-escaping objects, potentially holding fields as scalars and skipping heap allocation | “Every `new` guarantees a heap allocation”; or conversely “the JIT guarantees removing `new`.” |
+| **Bounds/null-check elimination** | Omit checks when proven a path cannot fail | “Mandatory exceptions can be skipped on an actually failing path.” |
+| **Loop optimization** | Unroll, hoist invariant computations, fuse valid steps | “Side-effect order can be changed arbitrarily.” |
+| **Devirtualization / speculative inlining** | Pick a fast path for observed receiver types, guarded as needed | “Unseen types will be mishandled.” |
+| **Lock elimination / coarsening** | Remove or merge locks when proven not to change observable synchronization | “Removing locks is safe on any shared object.” |
+| **Intrinsics / SIMD when suitable** | Replace an API operation/loop with an equivalent optimized instruction sequence | “Every system will use the exact same CPU instruction.” |
 
-**Lợi ích tối ưu là tùy chọn; bảo đảm ngữ nghĩa là bắt buộc.** Ngay cả khi một object không thật sự xuất hiện trên heap nhờ escape analysis, các kết quả quan sát được qua Java vẫn phải nhất quán với chương trình được đặc tả.
+**Optimization gains are optional; semantic guarantees are mandatory.** Even when an object never physically materializes on the heap due to escape analysis, observable Java outcomes must remain consistent with the specified program.
 
-## 4. Những bảo đảm ngôn ngữ JIT phải tôn trọng
+## 4. Language Guarantees the JIT Must Respect
 
-### 4.1. Tràn số nguyên là ngữ nghĩa xác định
+### 4.1. Integer Overflow Has Defined Semantics
 
-`int` có 32 bit signed, `long` có 64 bit signed. Cộng, trừ, nhân nguyên thủy có thể tràn và dùng kết quả theo quy tắc số nguyên Java, không tự động báo lỗi. Ví dụ:
+`int` is 32-bit signed, `long` is 64-bit signed. Primitive addition, subtraction, and multiplication wrap according to Java integer rules rather than throwing automatically. For example:
 
 ```java
 int wrapped = Integer.MAX_VALUE + 1;  // Integer.MIN_VALUE
@@ -87,30 +87,30 @@ int exact = Math.addExact(40, 2);       // 42
 // Math.addExact(Integer.MAX_VALUE, 1) -> ArithmeticException
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Compiler có thể **constant-fold** phép cộng đầu tiên; kết quả vẫn phải là `-2147483648`. Không suy luận như ngôn ngữ khác rằng signed integer overflow cho phép compiler tự chọn hành vi. Nếu nghiệp vụ không cho tràn, sử dụng `Math.addExact`, kiểm tra phạm vi hoặc kiểu số phù hợp.
+This is an **illustrative snippet**, not a standalone program. The compiler may **constant-fold** the first addition; the result must still be `-2147483648`. Do not assume, as in some other languages, that signed integer overflow lets the compiler choose arbitrary behavior. If business logic forbids overflow, use `Math.addExact`, range checks, or an appropriate numeric type.
 
-### 4.2. Thứ tự đánh giá và side effects có thể quan sát
+### 4.2. Evaluation Order and Observable Side Effects
 
-Các toán hạng của toán tử Java được đánh giá **trái sang phải**, kèm ngoại lệ cụ thể của short-circuit/conditional expressions về việc có đánh giá hay không. JIT có thể sắp xếp lại tính toán nội bộ **nếu kết quả và các side effects có thể quan sát vẫn đúng như đặc tả**.
+Operands of Java operators are evaluated **left to right**, subject to specific rules for short-circuit and conditional expressions regarding whether an operand is evaluated. The JIT may reorder internal computations **only if the result and observable side effects still match the specification**.
 
 ```java
-// Minh họa bên trong một method:
-// left(events) thêm 'L', trả 2; right(events) thêm 'R', trả 3.
+// Illustrated inside a method:
+// left(events) appends 'L', returns 2; right(events) appends 'R', returns 3.
 int result = left(events) + right(events);
-// events phải là "LR", result phải là 5.
+// events must be "LR", result must be 5.
 ```
 
-Không thể đổi thành hành vi quan sát được `"RL"` chỉ để sử dụng pipeline CPU hiệu quả hơn. Tuy nhiên, với các phép toán thuần không có side effect, compiler có nhiều không gian biến đổi hợp lệ.
+It cannot produce an observable `"RL"` just to utilize the CPU pipeline better. For pure operations with no side effects, however, the compiler has wide room for valid transformations.
 
-### 4.3. Ngoại lệ và kiểm tra an toàn
+### 4.3. Exceptions and Safety Checks
 
-Khi chương trình thực sự truy cập mảng ngoài chỉ số, dereference null, chia số nguyên cho 0 hoặc gọi API hứa sẽ ném lỗi trong điều kiện cụ thể, runtime phải thể hiện đúng hành vi tương ứng. JIT có thể **loại bỏ kiểm tra dư thừa** nếu chứng minh đường chạy không thể vi phạm điều kiện; không thể âm thầm trả giá trị hợp lệ trong trường hợp lẽ ra phải ném ngoại lệ.
+When a program genuinely accesses an array out of bounds, dereferences `null`, divides an integer by zero, or calls an API contractually required to throw under given conditions, the runtime must exhibit the corresponding failure behavior. The JIT may **eliminate redundant checks** if it proves a path cannot violate the condition; it may never silently return a normal value where an exception is required.
 
-Ví dụ một vòng lặp có `i` luôn nằm trong `0..array.length-1` có thể không cần bounds check cho mọi phần tử, nhưng `array[array.length]` vẫn phải thất bại nếu thực sự được thực thi.
+For example, a loop whose index `i` stays within `0..array.length-1` may avoid per-element bounds checks, yet `array[array.length]` must still fail if actually executed.
 
-### 4.4. Dấu phẩy động có quy tắc, không tùy tiện áp dụng đại số thực
+### 4.4. Floating-Point Has Rules; Real Algebra Does Not Apply Arbitrarily
 
-Từ Java 17, biểu thức floating-point được đánh giá theo **ngữ nghĩa strict thống nhất** của Java. Trong thực thi IEEE 754 có rounding, infinity, NaN, signed zero; nhiều phép biến đổi đúng về số thực nhưng **không tương đương** ở double/float.
+Since Java 17, floating-point expressions are evaluated under Java's **consistent strict semantics**. IEEE 754 execution involves rounding, infinity, NaN, and signed zero; many identities true over real numbers are **not equivalent** for `double`/`float`.
 
 ```java
 double x = 8.0e307;
@@ -118,52 +118,52 @@ double a = 4.0 * x * 0.5; // Infinity
 double b = 2.0 * x;       // 1.6E308 (finite)
 ```
 
-Compiler không thể tự thay `4.0 * x * 0.5` bằng `2.0 * x` trong trường hợp này vì kết quả khác nhau. Tương tự, `NaN == NaN` là `false`, và phép so sánh/biến đổi phải giữ quy tắc Java. Tránh dựa vào việc JIT “tăng tốc” bằng cách thay đổi quy tắc FP; nếu bài toán cần dung sai số học, thiết kế riêng phép so sánh có sai số.
+The compiler cannot rewrite `4.0 * x * 0.5` into `2.0 * x` here because the results differ. Likewise, `NaN == NaN` is `false`, and comparisons/transformations must preserve Java rules. Avoid relying on the JIT to “speed up” math by bending floating-point rules; if a problem needs tolerance-based comparison, design explicit epsilon comparisons.
 
-### 4.5. Object identity và thứ tự khởi tạo
+### 4.5. Object Identity and Initialization Order
 
-JIT có thể gộp/loại allocation mà nó chứng minh không tạo khác biệt được quan sát, nhưng không được biến hai tham chiếu thực sự phải trỏ cùng đối tượng thành hai đối tượng khác nhau, hoặc làm sai giá trị trường `final` đã được công bố đúng cách. `a == b`, các phương thức/constructor có side effect, thứ tự class initialization và ngoại lệ có thể quan sát vẫn bị ràng buộc bởi ngữ nghĩa Java.
+The JIT may merge or elide allocations proved to produce no observable difference, yet it cannot make two references that must point to the same object appear as distinct objects, or corrupt properly published `final` field values. `a == b`, constructors/methods with side effects, class initialization order, and observable exceptions remain bound by Java semantics.
 
-Ví dụ `new Pair(...)` trong chương trình thực hành có thể được tối ưu nhờ escape analysis và inlining, nhưng Java **không hứa** rằng allocation chắc chắn bị loại. Không dùng số lần gọi constructor như phép đo trực tiếp số lần allocation vật lý khi compiler được quyền tối ưu.
+For instance, `new Pair(...)` in a practical program may be optimized away via escape analysis and inlining, yet Java **never promises** allocation will definitely be eliminated. Do not use constructor call counts as a direct measure of physical heap allocations when the compiler is free to optimize.
 
-## 5. Java Memory Model: tối ưu hợp lệ trong chương trình đa luồng
+## 5. Java Memory Model: Valid Optimizations in Multithreaded Programs
 
-Đây là phần dễ nhầm nhất khi so sánh JIT và ngôn ngữ. **JMM** (`JLS 17`) quy định các kết quả có thể xảy ra do đọc/ghi shared variables và các quan hệ **happens-before**. JIT và CPU được phép sắp xếp lại một số thao tác nội bộ **trong phạm vi mô hình đó**.
+This is the most commonly confused area when comparing JIT behavior and language rules. The **JMM** (`JLS 17`) defines possible outcomes of reading/writing shared variables and **happens-before** relationships. Both the JIT and CPU are permitted to reorder internal operations **within the bounds of that model**.
 
-- **Program order** tạo quan hệ happens-before giữa các hành động trong cùng thread theo các quy tắc JMM.
-- **`volatile`:** ghi vào biến volatile synchronizes-with một lần đọc biến volatile đó theo thứ tự đồng bộ thích hợp; dữ liệu được viết trước khi publish có thể được nhìn thấy khi thread khác đọc flag đúng cách.
-- **`synchronized`:** unlock một monitor synchronizes-with lock tiếp theo trên **cùng** monitor; đồng thời bảo đảm mutual exclusion khi giữ khóa.
-- **`Thread.start()` và `Thread.join()`:** tạo những quan hệ happens-before được đặc tả.
-- **`AtomicInteger`:** cung cấp thao tác cập nhật nguyên tử theo contract API và các hiệu ứng bộ nhớ tương ứng.
+- **Program order** creates happens-before edges between actions within the same thread per JMM rules.
+- **`volatile`:** a write to a volatile variable synchronizes-with a subsequent read of that volatile variable in synchronization order; data written before publishing can be seen when another thread properly reads the flag.
+- **`synchronized`:** unlocking a monitor synchronizes-with a subsequent lock on the **same** monitor, while also providing mutual exclusion while holding the lock.
+- **`Thread.start()` and `Thread.join()`:** establish specified happens-before relationships.
+- **`AtomicInteger`:** provides atomic updates per its API contract along with corresponding memory effects.
 
-Minh họa publish bằng flag volatile (hai đoạn là **code ở hai thread khác nhau**, không phải chương trình độc lập):
+Illustrating publication via a volatile flag (the two blocks represent **code in two different threads**, not a standalone program):
 
 ```java
 // Shared fields:
 static int data;
 static volatile boolean ready;
 
-// Thread ghi:
+// Writer thread:
 data = 42;
 ready = true;
 
-// Thread đọc:
+// Reader thread:
 if (ready) {
-    // Khi đã thấy true từ lần publish phù hợp,
-    // phải thấy data == 42, nếu không có write cạnh tranh khác.
+    // Once true is observed from the corresponding publish,
+    // data == 42 must be observed, assuming no competing writes.
     assert data == 42;
 }
 ```
 
-**Giới hạn quan trọng:** `volatile` bảo đảm visibility và ordering phù hợp, nhưng `volatileCount++` là **read + add + write**, không phải một phép tăng nguyên tử. Với nhiều thread đồng thời, dùng `AtomicInteger.incrementAndGet()`, `LongAdder` (khi bài toán cần thống kê tổng hợp với đánh đổi tương ứng) hoặc khóa đúng cách. `volatile` cũng không biến một thuật toán có data race thành tự động an toàn.
+**Important limitation:** `volatile` guarantees visibility and proper ordering, yet `volatileCount++` is **read + add + write**, not an atomic increment. Under concurrent threads, use `AtomicInteger.incrementAndGet()`, `LongAdder` (when aggregated counters fit the trade-off), or proper locking. Nor does `volatile` automatically make an algorithm containing data races safe.
 
-Nếu code **thiếu đồng bộ** giữa các truy cập xung đột, không được dựa vào việc “máy tôi luôn in giá trị đúng”, “`-Xint` thì đúng” hoặc “debug mode thì đúng”. Những hành vi may rủi của chương trình có data race **không phải bảo đảm của Java**, và tối ưu JIT có thể làm lộ lỗi đã tồn tại. Không có nghĩa compiler được phép vi phạm JMM: vấn đề nằm ở việc chương trình không có happens-before cần thiết.
+If code **lacks synchronization** between conflicting accesses, never rely on “it always prints the right value on my machine,” “it works with `-Xint`,” or “it passes in debug mode.” Lucky outcomes in programs with data races **are not Java guarantees**, and JIT optimizations can expose latent bugs. That does not mean the compiler violated the JMM: the bug is the missing happens-before relationship in the program.
 
-## 6. Chương trình Java 17+ đối chiếu ngữ nghĩa ở interpreter và JIT
+## 6. Java 17+ Program Comparing Semantics Under Interpreter and JIT
 
-Tệp **`JitContractDemo.java`** bên dưới chủ động kiểm tra nhiều hợp đồng Java trong cùng một chương trình. Vòng lặp `calculate(...)` tạo cơ hội cho runtime tối ưu khi chạy lâu, và `Pair` có thể là ứng viên cho inlining/escape analysis. **Không dùng việc tối ưu xảy ra hay không làm điều kiện PASS**.
+The file **`JitContractDemo.java`** below actively verifies multiple Java contracts in a single program. The `calculate(...)` loop creates an opportunity for runtime optimization over many iterations, and `Pair` is a candidate for inlining/escape analysis. **Do not make whether optimization happened a PASS condition.**
 
-`seed` và `observed` là `volatile`. Vòng lặp liên tục đọc seed, và kết quả được publish qua `observed` để phần tính toán có đường sử dụng rõ ràng. Tuy nhiên, `volatile` **không phải** giải pháp benchmark tổng quát, và kết quả chạy nhanh/chậm không được kiểm tra trong bài.
+`seed` and `observed` are `volatile`. The loop reads `seed` repeatedly, and the result is published through `observed` so the computation has an explicit consumer. Still, `volatile` **is not** a general-purpose benchmarking technique, and execution speed is not tested here.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -246,22 +246,22 @@ public final class JitContractDemo {
 }
 ```
 
-**Biên dịch và chạy** từ thư mục chứa tệp:
+**Compile and run** from the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 JitContractDemo.java
 
-# Chạy với cơ chế mặc định của HotSpot (thường bật tiered JIT):
+# Run with HotSpot's default mechanism (usually tiered JIT enabled):
 java JitContractDemo
 
-# Chạy bằng interpreter, không dùng JIT:
+# Run with the interpreter, without JIT:
 java -Xint JitContractDemo
 
-# Xem thêm dòng chẩn đoán các phương thức được JIT biên dịch:
+# Also view diagnostic lines for JIT-compiled methods:
 java -XX:+PrintCompilation JitContractDemo
 ```
 
-Trong cả hai cách chạy **không bật diagnostic logging**, stdout của **chương trình** là chính xác:
+Under both runs **without diagnostic logging enabled**, the **program's** exact stdout is:
 
 ```text
 SUM=280000000
@@ -272,7 +272,7 @@ FLOAT_RULES=true
 ATOMIC_COUNT=20000
 ```
 
-Với `-XX:+PrintCompilation`, HotSpot sẽ in thêm nhiều dòng thông tin compiler; những dòng đó **không cố định** về thứ tự, số lần hay tier. Ví dụ một số dấu hiệu có thể xuất hiện trong môi trường HotSpot C1/C2 (chỉ để minh họa cách đọc):
+With `-XX:+PrintCompilation`, HotSpot prints additional compiler log lines; those lines are **not fixed** in order, count, or tier. For instance, markers like these might appear in a C1/C2 HotSpot environment (solely to illustrate how to read them):
 
 ```text
 ...  3  JitContractDemo::calculate (...)
@@ -281,22 +281,22 @@ Với `-XX:+PrintCompilation`, HotSpot sẽ in thêm nhiều dòng thông tin co
 ...  %  4  JitContractDemo::main @ ...
 ```
 
-Dấu `3`/`4` trong output kiểu này thường biểu diễn tier; `%` là ký hiệu OSR và `made not entrant` có thể xuất hiện khi phiên bản mã không còn được lựa chọn để bắt đầu các lời gọi mới. Không lấy sự xuất hiện chính xác của bất kỳ dòng nào làm điều kiện test: các quyết định này phụ thuộc version HotSpot, profile và cấu hình.
+Numbers `3`/`4` in this output format typically indicate tiers; `%` marks OSR, and `made not entrant` can appear when a compiled version is no longer chosen for new calls. Do not use the exact appearance of any log line as a test assertion: these decisions depend on HotSpot version, profiles, and configuration.
 
-**Cách hiểu từng phép kiểm tra trong demo:**
+**How to interpret each check in the demo:**
 
-1. **`SUM`:** các phép tính `calculate` phải giữ kết quả dù JVM có inline phương thức, loại `Pair` allocation hay vectorize một phần tính toán. Giá trị `280000000` kiểm tra tính đúng ở mức Java, không kiểm tra có escape analysis hay không.
-2. **`INT_OVERFLOW` / `ADD_EXACT_THROWS`:** cộng `int` thường wrap, còn `Math.addExact` chủ động phát hiện tràn. JIT phải giữ hai kết quả này khác nhau.
-3. **`ORDER`:** hai hàm thay đổi `StringBuilder` phải có thứ tự quan sát `LR`, bất kể cách sắp xếp lệnh máy bên dưới.
-4. **`FLOAT_RULES`:** overflow FP của `4.0*x*0.5` và tính hữu hạn của `2.0*x` không được gộp làm một biểu thức cho kết quả sai.
-5. **`ATOMIC_COUNT`:** hai thread mỗi thread tăng 10.000 lần trên `AtomicInteger` và chờ qua `join()`; tổng phải là `20000`. Điều này không có nghĩa tăng một biến `volatile int` cũng an toàn tương đương.
-6. **Không đo thời gian:** tốc độ khác nhau không phải thất bại ngữ nghĩa. Để đo hiệu năng cần thiết kế benchmark riêng, không lấy thời gian chương trình nhỏ làm tiêu chuẩn tối ưu JVM.
+1. **`SUM`:** `calculate` operations must yield the same result whether or not the JVM inlines the method, eliminates `Pair` allocations, or partially vectorizes computation. `280000000` verifies Java-level correctness, not whether escape analysis occurred.
+2. **`INT_OVERFLOW` / `ADD_EXACT_THROWS`:** regular `int` addition wraps, whereas `Math.addExact` actively detects overflow. The JIT must keep these two behaviors distinct.
+3. **`ORDER`:** the two methods mutating `StringBuilder` must have observable order `LR`, regardless of underlying machine instruction scheduling.
+4. **`FLOAT_RULES`:** floating-point overflow of `4.0*x*0.5` and finiteness of `2.0*x` cannot be collapsed into one expression yielding the wrong result.
+5. **`ATOMIC_COUNT`:** two threads each increment `AtomicInteger` 10,000 times and join via `join()`; the total must be `20000`. This does not mean incrementing a `volatile int` would be equally safe.
+6. **No timing check:** speed differences are not semantic failures. To measure performance, design a separate benchmark rather than treating a tiny program's runtime as a JVM optimization benchmark.
 
-Nếu cần xem sự khác nhau giữa tiered và non-tiered trên **HotSpot**, tùy chọn `-XX:-TieredCompilation` có thể vô hiệu hóa **tiering**. Nó **không có nghĩa** chạy interpreter-only và không phải cú pháp Java language. `-Xint` mới là lựa chọn để chạy trong interpreter cho thí nghiệm so sánh như trên.
+If you want to observe differences between tiered and non-tiered execution on **HotSpot**, `-XX:-TieredCompilation` disables **tiering**. It **does not mean** interpreter-only execution and is not Java language syntax. `-Xint` is the flag for interpreted execution in comparative experiments like above.
 
-## 7. Phân tích một tối ưu giả định: inlining và deoptimization
+## 7. Analyzing a Speculative Optimization: Inlining and Deoptimization
 
-Giả sử chương trình có:
+Suppose a program contains:
 
 ```java
 interface Calculator {
@@ -308,65 +308,65 @@ static int call(Calculator c, int x) {
 }
 ```
 
-Đây là **đoạn minh họa API**, chưa có `main` hoặc class thực thi đầy đủ. Khi profile runtime chỉ thấy một implementation của `Calculator`, HotSpot có thể tối ưu lời gọi theo kiểu đó, thậm chí inline code và dùng guard. Nếu sau này một implementation khác được truyền vào, VM cần đi qua đường dự phòng đúng hoặc deoptimize/tái biên dịch.
+This is an **illustrative API snippet**, without `main` or full runnable classes. When runtime profiles observe only one `Calculator` implementation, HotSpot can optimize the call for that type, even inlining code with a guard. If a different implementation is passed later, the VM must take the proper fallback path or deoptimize/recompile.
 
-Hai kết luận phải tách bạch:
+Two conclusions must be kept separate:
 
-- **JVM được lựa chọn:** có hay không devirtualization, inline sâu tới đâu, dùng profile gì, lúc nào deoptimize. Những điều này thay đổi theo tải và JDK.
-- **Ngôn ngữ yêu cầu:** `call(c, x)` phải áp dụng đúng dynamic dispatch cho instance thực tế theo quy tắc Java; không được giữ kết quả sai chỉ vì profile cũ.
+- **The JVM chooses:** whether to devirtualize, how deeply to inline, what profiles to use, and when to deoptimize. These vary by load and JDK.
+- **The language requires:** `call(c, x)` must apply proper dynamic dispatch to the actual runtime instance according to Java rules; it may never retain a wrong result just because of an old profile.
 
-Điều này cũng đúng với **branch prediction**, **null-check hoisting** và **escape analysis**: tối ưu có thể dựa trên điều kiện đã được chứng minh hoặc canh giữ, nhưng không thể biến dữ liệu mới hợp lệ thành hành vi sai.
+The same holds for **branch prediction**, **null-check hoisting**, and **escape analysis**: optimizations can rely on proven or guarded conditions, yet can never turn valid new inputs into wrong behavior.
 
-## 8. Test và benchmark: phải đo điều gì?
+## 8. Tests and Benchmarks: What Should You Measure?
 
-### Kiểm thử tính đúng (correctness)
+### Testing Correctness
 
-Đầu tiên kiểm tra **nghĩa vụ của chương trình**. Test theo giá trị biên và các trường hợp có side effects:
+First verify **program obligations**. Test boundary values and cases with side effects:
 
-| Loại test | Cần kiểm tra |
+| Test Category | What to Check |
 |---|---|
-| Toán tử | `int/long` overflow, chia cho zero, dịch bit, signed zero/NaN/Infinity |
-| Thứ tự | Side effects từ toán hạng, short-circuit, exception path |
-| Object | Alias, `==`, reference và class initialization; không dựa vào địa chỉ vật lý |
-| Exception | Null, bounds, cast, API có `ArithmeticException` |
-| Đồng bộ | `volatile` publication, khóa chung, atomic operations, `start()/join()` |
-| Hotness | Cùng kết quả khi chạy lạnh/nóng, bằng interpreter, bằng JIT |
-| Đa hình | Gọi qua interface với nhiều implementation, thêm kiểu mới sau giai đoạn warmup |
+| Operators | `int/long` overflow, division by zero, bit shifts, signed zero / NaN / Infinity |
+| Order | Side effects from operands, short-circuiting, exception paths |
+| Objects | Aliasing, `==`, references, and class initialization; never rely on physical addresses |
+| Exceptions | Null, bounds, casts, APIs throwing `ArithmeticException` |
+| Synchronization | `volatile` publication, shared locks, atomic operations, `start()/join()` |
+| Hotness | Identical results cold vs. hot, interpreter vs. JIT |
+| Polymorphism | Interface calls with multiple implementations, introducing new types after warm-up |
 
-Đối với chương trình đa luồng, thiết kế các thử nghiệm có đồng bộ hợp lệ, không cố “xác nhận hành vi” bằng cách đợi một race hiếm xuất hiện. Test chạy đúng nhiều lần không chứng minh code data-race-free; cần review happens-before và dùng công cụ kiểm thử concurrency phù hợp.
+For multithreaded programs, design tests with valid synchronization rather than trying to “verify behavior” by waiting for a rare race to appear. A test passing many times does not prove code is data-race-free; review happens-before edges and use suitable concurrency testing tools.
 
-### Đo hiệu năng (performance)
+### Measuring Performance
 
-Khi muốn biết inlining, escape analysis hoặc tiered JIT có cải thiện throughput không, đo bằng công cụ chuẩn như **JMH (Java Microbenchmark Harness)**, dùng **warmup**, nhiều lượt đo, fork độc lập, và kiểm tra benchmark tránh dead-code elimination/constant folding ngoài mục tiêu. Không đo một lần `System.nanoTime()` quanh vòng lặp rồi tuyên bố Java/JIT có guarantee hiệu năng.
+When checking whether inlining, escape analysis, or tiered JIT improves throughput, measure with a standard tool such as **JMH (Java Microbenchmark Harness)**, using **warm-up**, multiple measurement iterations, independent forks, and checks against unintended dead-code elimination or constant folding. Never run a single `System.nanoTime()` loop and claim Java/JIT provides a performance guarantee.
 
-Các biến số phải ghi lại: phiên bản JDK/VM, CPU, OS, cờ JVM, heap, tải nền, fork, thời gian warmup và cách tiêu thụ kết quả. Các phép benchmark hợp lệ không được giả định số lần JIT compile, tier hay thời gian pause giống nhau giữa các máy.
+Variables to record: JDK/VM version, CPU, OS, JVM flags, heap, background load, forks, warm-up duration, and how results are consumed. Valid benchmarks must not assume identical JIT compile counts, tiers, or pause times across machines.
 
-Đừng xem `-XX:+PrintCompilation` như profiler chi tiết về “đã thực sự chạy nhanh hơn bao nhiêu”. Nó chỉ cho tín hiệu compiler hoạt động; profiling bằng JFR hoặc các công cụ đo phù hợp nếu muốn điều tra thực tế.
+Do not treat `-XX:+PrintCompilation` as a detailed profiler showing “how much faster it actually ran.” It only signals compiler activity; profile with JFR or suitable measurement tools when investigating real performance.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-| Khẳng định sai | Cách hiểu đúng |
+| Incorrect Claim | Accurate Understanding |
 |---|---|
-| “JIT có quyền bỏ kiểm tra mảng nên truy cập ngoài biên sẽ không lỗi.” | Chỉ bỏ kiểm tra đã chứng minh dư thừa; đường truy cập ngoài biên thật phải giữ ngoại lệ. |
-| “Method chạy đủ 10.000 lần chắc chắn lên C2.” | Không có ngưỡng compilation cố định do ngôn ngữ bảo đảm. |
-| “`-XX:-TieredCompilation` tắt JIT hoàn toàn.” | Chỉ tắt cơ chế nhiều tầng của HotSpot; `-Xint` là interpreter-only. |
-| “`new` luôn luôn cấp phát một object thật trên heap.” | Một object không escape có thể được tối ưu bằng scalar replacement; không bảo đảm sẽ xảy ra. |
-| “Tối ưu có thể thay `(4*x)*0.5` thành `2*x` vì đại số bằng nhau.” | Với floating-point, rounding/overflow có thể làm kết quả khác; JLS giới hạn biến đổi. |
-| “Nếu `volatile++` lúc test vẫn ra đúng thì nó nguyên tử.” | `volatile` không làm read-modify-write thành atomic; cần atomic operation/lock. |
-| “HotSpot từng chỉ thấy class A nên được trả sai khi gặp class B.” | Tối ưu có guard/deopt/fallback để giữ đúng dynamic dispatch. |
-| “`made not entrant` nghĩa là chương trình bị lỗi.” | Đây có thể là trạng thái lifecycle của compiled code, không phải lỗi nghiệp vụ. |
-| “Interpreter đúng, JIT sai là bình thường.” | Hai đường chạy đều phải giữ hành vi hợp lệ theo Java; khác biệt thường là race không có đồng bộ, phụ thuộc môi trường, hoặc bug cần điều tra. |
-| “Nhìn thời gian chạy là biết JIT đã inline method.” | Thời gian chịu nhiều ảnh hưởng; cần profile/log/chứng cứ phù hợp, không suy từ một số đo. |
+| “The JIT is allowed to remove array checks, so out-of-bounds accesses won't fail.” | Only provably redundant checks are removed; genuine out-of-bounds accesses must still throw. |
+| “A method called 10,000 times definitely promotes to C2.” | There is no language-guaranteed fixed compilation threshold. |
+| “`-XX:-TieredCompilation` disables the JIT completely.” | It only disables HotSpot's multi-tier policy; `-Xint` is interpreter-only. |
+| “`new` always allocates a real object on the heap.” | A non-escaping object may be optimized via scalar replacement, though this is not guaranteed. |
+| “Optimizations can rewrite `(4*x)*0.5` as `2*x` because they are algebraically equal.” | For floating-point, rounding/overflow can change outcomes; the JLS constrains transformations. |
+| “If `volatile++` produces the right output in tests, it's atomic.” | `volatile` does not make read-modify-write atomic; use atomic operations or locks. |
+| “HotSpot previously saw only class A, so it's allowed to return wrong results for class B.” | Optimizations use guards/deopt/fallbacks to preserve dynamic dispatch. |
+| “`made not entrant` means the program crashed or errored.” | It can simply be a compiled-code lifecycle state, not a business-logic error. |
+| “Interpreter passes and JIT fails is normal.” | Both paths must preserve valid Java behavior; discrepancies usually point to unsynchronized races, environment dependencies, or a bug to investigate. |
+| “Timing a run tells you the JIT inlined a method.” | Timings are affected by many factors; rely on profiles, logs, and concrete evidence rather than a single number. |
 
-## 10. Checklist hoàn thành bài
+## 10. Lesson Completion Checklist
 
-- [ ] Phân biệt **hợp đồng Java (JLS/JVMS/API/JMM)** với **chiến lược tối ưu HotSpot**.
-- [ ] Giải thích interpreter, C1, C2, tiering, OSR và deoptimization ở mức không coi chúng là ràng buộc ngôn ngữ.
-- [ ] Liệt kê tối ưu có thể xảy ra (inlining, constant folding, escape analysis, bounds-check elimination) và nêu điều kiện bảo toàn ngữ nghĩa.
-- [ ] Kiểm thử chính xác `int` overflow, ngoại lệ bắt buộc, thứ tự side effects, floating-point và đồng bộ `AtomicInteger`.
-- [ ] Chạy mã ví dụ bằng `java` và `java -Xint`, xác minh **sáu dòng stdout giống nhau**.
-- [ ] Biết đọc `-XX:+PrintCompilation` như log chẩn đoán, không dùng tier/thời điểm biên dịch làm assertion.
-- [ ] Biết phân biệt bài test correctness và benchmark throughput/latency; sử dụng JMH khi phải đo tối ưu.
-- [ ] Nhận diện `volatile` visibility khác với tính atomic của phép `++` và biết xử lý data race bằng happens-before.
+- [ ] Distinguish **Java contracts (JLS/JVMS/API/JMM)** from **HotSpot optimization strategies**.
+- [ ] Explain interpreter, C1, C2, tiering, OSR, and deoptimization without treating them as language constraints.
+- [ ] List possible optimizations (inlining, constant folding, escape analysis, bounds-check elimination) and state their semantic-preservation conditions.
+- [ ] Correctly test `int` overflow, mandatory exceptions, side-effect order, floating-point rules, and `AtomicInteger` synchronization.
+- [ ] Run the demo with `java` and `java -Xint`, verifying **six identical stdout lines**.
+- [ ] Read `-XX:+PrintCompilation` as diagnostic logs without asserting on tier or compilation timing.
+- [ ] Separate correctness tests from throughput/latency benchmarks; use JMH when measuring optimizations.
+- [ ] Recognize that `volatile` visibility differs from atomicity of `++`, and prevent data races via happens-before.
 
-**Tài liệu tham khảo hiện hành:** [JLS 25 — Chapter 15, Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html), [JLS 25 — Chapter 17, Threads and Locks / Java Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html), [Oracle Java SE 25 — HotSpot Performance Enhancements / Tiered Compilation](https://docs.oracle.com/en/java/javase/25/vm/java-hotspot-virtual-machine-performance-enhancements.html), [Java SE 25 — java command options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html), [OpenJDK JMH](https://github.com/openjdk/jmh). Nội dung tập trung vào ngữ nghĩa Java và cơ chế HotSpot/JIT vẫn được hỗ trợ; không dựa vào cờ hoặc hành vi đã lỗi thời.
+**Current reference documentation:** [JLS 25 — Chapter 15, Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html), [JLS 25 — Chapter 17, Threads and Locks / Java Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html), [Oracle Java SE 25 — HotSpot Performance Enhancements / Tiered Compilation](https://docs.oracle.com/en/java/javase/25/vm/java-hotspot-virtual-machine-performance-enhancements.html), [Java SE 25 — java command options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html), [OpenJDK JMH](https://github.com/openjdk/jmh). Content focuses on Java semantics and currently supported HotSpot/JIT mechanisms, without relying on deprecated flags or behavior.

@@ -1,10 +1,10 @@
-# Capture, cấp phát và giới hạn phụ thuộc implementation trong Java
+# Capture, Allocation, and Implementation-Dependent Limits in Java
 
-> **Module:** Java 8 — **JVM và công cụ**. Bài tập trung vào việc lambda expression và method reference **capture** dữ liệu từ phạm vi bên ngoài, cách JVM/runtime có thể tạo hoặc tái sử dụng function object, những tối ưu cấp phát của JIT, và các giới hạn đến từ class-file/JVM/runtime. Cần phân biệt rõ **điều Java Language Specification bảo đảm** với **chi tiết của javac, HotSpot hoặc một JVM cụ thể**. Các quy tắc được trình bày vẫn áp dụng trên Java hiện hành.
+> **Module:** Java 8 — **JVM and Tools**. This article focuses on how lambda expressions and method references **capture** data from the enclosing scope, how the JVM/runtime may create or reuse function objects, JIT allocation optimizations, and limits originating from the class file/JVM/runtime. It clearly separates **what the Java Language Specification guarantees** from **details of javac, HotSpot, or a specific JVM**. The rules presented still apply in current Java.
 
-## 1. Capture là gì?
+## 1. What is capture?
 
-Một lambda có thể sử dụng dữ liệu được khai báo bên ngoài thân lambda. Việc lấy dữ liệu từ phạm vi bao quanh đó được gọi là **capture**.
+A lambda can use data declared outside the lambda body. Taking data from that enclosing scope is called **capture**.
 
 ~~~java
 int minimum = 10;
@@ -12,43 +12,43 @@ int minimum = 10;
 IntPredicate accepted = value -> value >= minimum;
 ~~~
 
-Lambda có một tham số riêng là `value`, nhưng nó còn sử dụng `minimum` từ method bao quanh. Vì thế `minimum` là biến được capture.
+The lambda has its own parameter `value`, but it also uses `minimum` from the enclosing method. Therefore, `minimum` is a captured variable.
 
-Trong một ứng dụng, capture thường xuất hiện khi:
+In an application, capture commonly appears when:
 
-- Truyền điều kiện lọc vào `Stream.filter`.
-- Tạo callback cho GUI, event handler hoặc listener.
-- Gửi tác vụ sang executor.
-- Tạo comparator dựa trên một cấu hình bên ngoài.
-- Tạo predicate/mapper có tham số cấu hình.
-- Dùng method reference có receiver đã xác định, ví dụ `service::handle`.
+- Passing a filter predicate to `Stream.filter`.
+- Creating callbacks for GUIs, event handlers, or listeners.
+- Submitting tasks to an executor.
+- Creating a comparator based on an external configuration.
+- Creating a parameterized predicate or mapper.
+- Using a method reference with a specified receiver, such as `service::handle`.
 
-Capture có thể giúp code ngắn gọn và biểu đạt ý định tốt. Nhưng để hiểu đúng hành vi, cần tách ba thời điểm:
+Capture can make code concise and expressive. However, to understand the behavior accurately, three points in time must be separated:
 
-1. **Evaluation:** biểu thức lambda/method reference được đánh giá và tạo ra một function object reference.
-2. **Capture:** các giá trị cần thiết từ ngữ cảnh bên ngoài được gắn với function object theo semantics của ngôn ngữ.
-3. **Invocation:** method của functional interface được gọi và thân lambda/method được thực thi.
+1. **Evaluation:** the lambda expression or method reference is evaluated and produces a function object reference.
+2. **Capture:** the required values from the outer context are bound to the function object according to language semantics.
+3. **Invocation:** the functional interface's method is called and the lambda/method body executes.
 
-Việc đánh giá lambda không đồng nghĩa thân lambda chạy ngay.
+Evaluating a lambda does not mean the lambda body runs immediately.
 
 ~~~java
 int minimum = 10;
 IntPredicate accepted = value -> value >= minimum;
 
-// Chỉ khi gọi test thì thân lambda mới chạy.
+// The lambda body only runs when test is called.
 boolean result = accepted.test(12);
 ~~~
 
-Đây là ví dụ Java 8 hợp lệ. Việc tạo `accepted` và việc gọi `accepted.test(12)` là hai thao tác khác nhau.
+This is a valid Java 8 example. Creating `accepted` and calling `accepted.test(12)` are two distinct operations.
 
-## 2. Quy tắc effectively final khi capture local variable
+## 2. The effectively final rule when capturing local variables
 
-Java cho phép lambda sử dụng local variable, method parameter và exception parameter từ phạm vi bên ngoài khi biến đó là:
+Java allows a lambda to use a local variable, method parameter, or exception parameter from the enclosing scope when that variable is:
 
-- `final`; hoặc
-- **effectively final**: không khai báo `final` nhưng sau khi được gán giá trị, không bị gán lại hoặc tăng/giảm theo cách làm thay đổi binding.
+- `final`; or
+- **effectively final**: not declared `final`, but after being assigned a value, never reassigned or incremented/decremented in a way that changes the binding.
 
-### 2.1. Biến final
+### 2.1. A final variable
 
 ~~~java
 final int minimum = 10;
@@ -56,46 +56,46 @@ final int minimum = 10;
 IntPredicate accepted = value -> value >= minimum;
 ~~~
 
-Biến `minimum` không thể bị gán lại sau khi khởi tạo, nên có thể được capture.
+The variable `minimum` cannot be reassigned after initialization, so it can be captured.
 
-### 2.2. Biến effectively final
+### 2.2. An effectively final variable
 
 ~~~java
 int minimum = 10;
 
 IntPredicate accepted = value -> value >= minimum;
 
-// Hợp lệ: minimum chưa từng bị gán lại.
+// Valid: minimum has never been reassigned.
 boolean result = accepted.test(12);
 ~~~
 
-Không cần thêm từ khóa `final`. Compiler kiểm tra điều kiện effectively final tại thời điểm biên dịch.
+Adding the `final` keyword is unnecessary. The compiler checks the effectively final condition at compile time.
 
-### 2.3. Gán lại sau khi capture là lỗi biên dịch
+### 2.3. Reassigning after capture is a compile error
 
 ~~~java
 int minimum = 10;
 IntPredicate accepted = value -> value >= minimum;
 
-// LỖI BIÊN DỊCH:
+// COMPILE ERROR:
 // minimum = 20;
 ~~~
 
-Nếu bỏ comment và gán lại `minimum`, chương trình không còn hợp lệ vì biến được capture không effectively final.
+If uncommented and `minimum` is reassigned, the program is no longer valid because the captured variable is not effectively final.
 
-### 2.4. Tăng hoặc giảm cũng làm mất effectively final
+### 2.4. Incrementing or decrementing also breaks effectively final
 
 ~~~java
 int count = 0;
 Runnable task = () -> System.out.println(count);
 
-// LỖI BIÊN DỊCH:
+// COMPILE ERROR:
 // count++;
 ~~~
 
-`count++` là phép thay đổi giá trị biến, nên biến không còn effectively final. Quy tắc này áp dụng cả với `++count`, `--count` và các phép gán khác.
+`count++` mutates the variable's value, so the variable is no longer effectively final. This rule also applies to `++count`, `--count`, and other assignments.
 
-### 2.5. Method parameters cũng chịu quy tắc này
+### 2.5. Method parameters are also subject to this rule
 
 ~~~java
 static Runnable createTask(int retries) {
@@ -103,30 +103,30 @@ static Runnable createTask(int retries) {
 }
 ~~~
 
-`retries` là parameter của method. Nó có thể được capture vì không bị gán lại trong method.
+`retries` is a method parameter. It can be captured because it is not reassigned inside the method.
 
-### 2.6. Vì sao Java đặt ra quy tắc này?
+### 2.6. Why did Java introduce this rule?
 
-Một local variable thông thường có vòng đời gắn với lần gọi method. Nhưng lambda có thể được trả ra ngoài, lưu lại hoặc chạy sau khi method đã kết thúc.
+A normal local variable has a lifetime tied to a method invocation. However, a lambda can be returned outward, stored, or executed after the method has finished.
 
-Nếu lambda có thể đọc/ghi trực tiếp một local variable đang thay đổi tùy ý, semantics và đồng bộ hóa giữa các lần gọi sẽ phức tạp. Quy tắc effectively final giúp xác định rõ giá trị binding được sử dụng khi tạo lambda.
+If a lambda could directly read/write an arbitrarily changing local variable, semantics and synchronization across calls would become complex. The effectively final rule establishes clearly which binding value is used when creating the lambda.
 
-**Điều quan trọng:** effectively final giới hạn việc thay đổi **biến/reference**, không làm object được tham chiếu trở thành immutable hoặc thread-safe. Phần tiếp theo phân biệt hai việc này.
+**Important:** effectively final restricts changing the **variable/reference**, not making the referenced object immutable or thread-safe. The next section distinguishes between these two.
 
-## 3. Capture giá trị primitive và capture reference
+## 3. Capturing primitive values vs. capturing references
 
-### 3.1. Primitive: capture giá trị
+### 3.1. Primitive: capturing the value
 
 ~~~java
 int limit = 5;
 IntPredicate aboveLimit = number -> number > limit;
 ~~~
 
-Lambda sử dụng giá trị của `limit` tại thời điểm capture theo semantics Java. Vì `limit` effectively final, code bên ngoài không thể gán lại biến này sau đó.
+The lambda uses the value of `limit` at capture time according to Java semantics. Because `limit` is effectively final, outer code cannot reassign this variable afterward.
 
-Không nên mô tả đây là một cam kết về bố trí vật lý trong heap hoặc một field cụ thể của class sinh ra. JLS quy định **hành vi quan sát được**, còn cách lưu trữ bên trong là việc của implementation.
+This should not be described as a commitment to a physical heap layout or a specific field in a generated class. The JLS specifies **observable behavior**, while internal storage is up to the implementation.
 
-### 3.2. Reference: capture giá trị của reference
+### 3.2. Reference: capturing the value of the reference
 
 ~~~java
 StringBuilder text = new StringBuilder("Java");
@@ -138,26 +138,26 @@ text.append(" 8");
 System.out.println(read.get()); // Java 8
 ~~~
 
-Biến `text` không bị gán sang object khác, nên effectively final. Lambda giữ quyền truy cập tới **cùng StringBuilder object**. Khi object thay đổi nội dung, lần gọi `read.get()` nhìn thấy nội dung mới.
+The variable `text` is not reassigned to another object, so it is effectively final. The lambda retains access to the **same StringBuilder object**. When the object's contents change, calling `read.get()` sees the new contents.
 
-Điều được capture là giá trị reference; không phải một bản sao sâu của toàn bộ object.
+What is captured is the reference value; it is not a deep copy of the entire object.
 
-### 3.3. Reference final không làm object bất biến
+### 3.3. A final reference does not make the object immutable
 
 ~~~java
 final List<String> names = new ArrayList<String>();
 
 Runnable add = () -> names.add("Java");
 
-// Hợp lệ: names vẫn trỏ tới cùng một List.
+// Valid: names still points to the same List.
 add.run();
 ~~~
 
-`names` không thể trỏ sang một List khác, nhưng nội dung List vẫn có thể thay đổi. `final` chỉ ngăn gán lại reference.
+`names` cannot point to a different List, but the List's contents can still be modified. `final` only prevents reassigning the reference.
 
-Tương tự, `Collections.unmodifiableList` chỉ tạo view không cho sửa qua view đó; nó không tự bảo đảm object nguồn bất biến nếu một reference khác vẫn có thể sửa nguồn.
+Similarly, `Collections.unmodifiableList` only creates a view that disallows modification through that view; it does not guarantee the source object is immutable if another reference can still modify the source.
 
-### 3.4. Không dùng mảng hoặc holder để lách quy tắc mà bỏ qua semantics
+### 3.4. Do not use arrays or holders to bypass the rule while ignoring semantics
 
 ~~~java
 int[] counter = {0};
@@ -167,18 +167,18 @@ Runnable task = () -> counter[0]++;
 task.run();
 ~~~
 
-Đoạn này biên dịch vì biến `counter` không bị gán lại. Lambda thay đổi **phần tử mảng**, không thay đổi local variable `counter`.
+This snippet compiles because the variable `counter` is not reassigned. The lambda mutates an **array element**, not the local variable `counter`.
 
-Đây là một cách biểu diễn mutable state, nhưng cần xem xét:
+This is one way to represent mutable state, but you need to consider:
 
-- Có cần state thay đổi hay không?
-- Có nhiều thread cùng truy cập không?
-- Ai chịu trách nhiệm đồng bộ hóa?
-- Có cách dùng `AtomicInteger`, `LongAdder`, lock hoặc một object sở hữu state rõ ràng phù hợp hơn không?
+- Is mutable state actually needed?
+- Will multiple threads access it concurrently?
+- Who is responsible for synchronization?
+- Would `AtomicInteger`, `LongAdder`, a lock, or a dedicated state-owning object be more appropriate?
 
-Không dùng array holder chỉ để vượt qua compiler nếu nó làm code khó đọc hoặc tạo race condition.
+Do not use an array holder just to get past the compiler if it makes the code harder to read or introduces a race condition.
 
-### 3.5. Capture reference không phải deep copy
+### 3.5. Capturing a reference is not a deep copy
 
 ~~~java
 List<String> original = new ArrayList<String>();
@@ -191,7 +191,7 @@ original.add("B");
 System.out.println(size.get()); // 2
 ~~~
 
-Lambda quan sát cùng List. Nếu cần snapshot tại thời điểm tạo lambda, hãy tạo snapshot rõ ràng:
+The lambda observes the same List. If a snapshot at lambda creation time is needed, create an explicit snapshot:
 
 ~~~java
 List<String> snapshot =
@@ -200,24 +200,24 @@ List<String> snapshot =
 Supplier<Integer> sizeAtCreation = () -> snapshot.size();
 ~~~
 
-Đây là ví dụ minh họa; snapshot là bản sao cấu trúc nông. Nếu phần tử trong List là object mutable, bản sao vẫn giữ các references tới những object đó.
+This is an illustrative example; the snapshot is a shallow structural copy. If elements in the List are mutable objects, the copy still holds references to those objects.
 
-## 4. Capture trong vòng lặp
+## 4. Capture in loops
 
-### 4.1. Không capture biến điều khiển for thông thường đang thay đổi
+### 4.1. Do not capture a changing traditional `for` loop control variable
 
 ~~~java
 List<Runnable> tasks = new ArrayList<Runnable>();
 
 for (int i = 0; i < 3; i++) {
-    // LỖI BIÊN DỊCH:
+    // COMPILE ERROR:
     // tasks.add(() -> System.out.println(i));
 }
 ~~~
 
-`i++` làm thay đổi biến `i`, vì vậy `i` không effectively final.
+`i++` mutates the variable `i`, so `i` is not effectively final.
 
-### 4.2. Tạo biến final/effectively final cho mỗi lần lặp
+### 4.2. Create a final/effectively final variable per iteration
 
 ~~~java
 List<Runnable> tasks = new ArrayList<Runnable>();
@@ -228,9 +228,9 @@ for (int i = 0; i < 3; i++) {
 }
 ~~~
 
-Mỗi vòng lặp tạo một biến `current` mới, gắn với giá trị của vòng lặp đó. Các lambda giữ giá trị tương ứng.
+Each iteration creates a new `current` variable bound to that iteration's value. The lambdas retain their respective values.
 
-### 4.3. Enhanced for có semantics khác
+### 4.3. Enhanced `for` has different semantics
 
 ~~~java
 String[] labels = {"A", "B", "C"};
@@ -241,11 +241,11 @@ for (String label : labels) {
 }
 ~~~
 
-Enhanced-for variable được xử lý như một biến riêng cho mỗi lần lặp theo quy tắc ngôn ngữ, nên có thể capture trực tiếp nếu không bị gán lại trong thân vòng lặp.
+An enhanced-for variable is treated as a separate variable per iteration according to language rules, so it can be captured directly if not reassigned inside the loop body.
 
-Đừng nhầm với biến điều khiển của vòng `for (int i=...)` thông thường.
+Do not confuse this with the control variable of a standard `for (int i=...)` loop.
 
-### 4.4. Chú ý khi tạo task bất đồng bộ
+### 4.4. Caution when creating asynchronous tasks
 
 ~~~java
 for (int i = 0; i < 3; i++) {
@@ -254,11 +254,11 @@ for (int i = 0; i < 3; i++) {
 }
 ~~~
 
-Đây là mẫu phù hợp: mỗi task có giá trị job number riêng. Tuy nhiên, việc capture đúng giá trị không đảm bảo thứ tự thực thi hoặc thứ tự hoàn tất của các task. Nếu thứ tự quan trọng, cần thiết kế queue/sequence hoặc chờ kết quả theo contract.
+This is an appropriate pattern: each task gets its own job number value. However, capturing the right value does not guarantee execution order or completion order of the tasks. If order matters, design a queue/sequence or wait for results according to the contract.
 
-## 5. Capture this và các field của object
+## 5. Capturing `this` and object fields
 
-### 5.1. Trong lambda, this là enclosing instance
+### 5.1. In a lambda, `this` is the enclosing instance
 
 ~~~java
 final class Formatter {
@@ -274,9 +274,9 @@ final class Formatter {
 }
 ~~~
 
-Trong thân lambda, `this` trỏ tới instance `Formatter` bao quanh. Lambda không tạo một ngữ cảnh `this` riêng giống anonymous inner class.
+Inside the lambda body, `this` refers to the enclosing `Formatter` instance. A lambda does not create its own `this` context like an anonymous inner class.
 
-### 5.2. Lambda có thể đọc field thay đổi
+### 5.2. A lambda can read mutable fields
 
 ~~~java
 final class Counter {
@@ -292,11 +292,11 @@ final class Counter {
 }
 ~~~
 
-Lambda đọc field `value` của cùng object. Nếu `increment()` chạy trước lần gọi Runnable, giá trị mới được đọc theo các quy tắc truy cập field thông thường.
+The lambda reads the `value` field of the same object. If `increment()` runs before invoking the Runnable, the new value is read under normal field access rules.
 
-Nếu nhiều thread đọc/ghi field, phải giải quyết visibility và atomicity như mọi code Java khác. Capture `this` không tạo memory barrier và không tự thêm `synchronized`.
+If multiple threads read/write the field, visibility and atomicity must be handled just like any other Java code. Capturing `this` does not create a memory barrier and does not automatically add `synchronized`.
 
-### 5.3. Capture this có thể giữ cả object graph sống lâu hơn
+### 5.3. Capturing `this` can keep an entire object graph alive longer
 
 ~~~java
 class Controller {
@@ -308,32 +308,32 @@ class Controller {
 }
 ~~~
 
-Nếu callback được đăng ký vào một event source sống lâu, lambda có thể giữ reference tới `Controller`. Qua `this`, toàn bộ object graph reachable từ controller có thể vẫn còn reachable và không được garbage collector thu hồi.
+If the callback is registered with a long-lived event source, the lambda may hold a reference to `Controller`. Via `this`, the entire object graph reachable from the controller may remain reachable and not be reclaimed by the garbage collector.
 
-Khi callback không còn cần thiết:
+When the callback is no longer needed:
 
-- Hủy đăng ký listener/callback.
-- Xóa reference trong registry/queue khi công việc hoàn tất.
-- Tránh capture toàn bộ object chỉ để dùng một giá trị nhỏ.
-- Cân nhắc tách dữ liệu cần thiết thành một object nhỏ hơn.
+- Unregister the listener/callback.
+- Remove the reference from the registry/queue when work finishes.
+- Avoid capturing the entire object just to use a small value.
+- Consider extracting the needed data into a smaller object.
 
-Đây là vấn đề **lifetime và reachability**, không phải lambda tự gây memory leak. Một reference còn được giữ bởi cấu trúc sống lâu mới là nguyên nhân.
+This is a **lifetime and reachability** issue, not the lambda itself causing a memory leak. A reference still held by a long-lived structure is the cause.
 
-### 5.4. Static context không có this
+### 5.4. Static contexts have no `this`
 
-Trong static method không tồn tại enclosing instance `this`. Lambda trong static method có thể capture local variables effectively final và gọi static members, nhưng không thể tham chiếu instance field trực tiếp nếu không có một object reference phù hợp.
+In a static method, no enclosing instance `this` exists. A lambda inside a static method can capture effectively final local variables and call static members, but cannot reference instance fields directly without an appropriate object reference.
 
-## 6. Method reference cũng có thể capture
+## 6. Method references can also capture
 
-Method reference không phải lúc nào cũng là stateless. Có các dạng khác nhau:
+Method references are not always stateless. There are different forms:
 
-| Cú pháp | Ý nghĩa | Có receiver được capture? |
+| Syntax | Meaning | Is a receiver captured? |
 | --- | --- | --- |
-| `Type::staticMethod` | Gọi static method | Không có instance receiver |
-| `object::instanceMethod` | Gọi method trên object đã chỉ định | Có, receiver đã chỉ định |
-| `Type::instanceMethod` | Receiver được truyền làm tham số đầu vào | Không capture một receiver cụ thể |
-| `Type::new` | Gọi constructor khi functional method chạy | Không capture object được tạo trước |
-| `this::instanceMethod` | Gọi method trên enclosing object | Có, `this` |
+| `Type::staticMethod` | Calls static method | No instance receiver |
+| `object::instanceMethod` | Calls method on specified object | Yes, the specified receiver |
+| `Type::instanceMethod` | Receiver is passed as input parameter | Does not capture a specific receiver |
+| `Type::new` | Calls constructor when functional method runs | Does not capture a pre-created object |
+| `this::instanceMethod` | Calls method on enclosing object | Yes, `this` |
 
 ### 6.1. Bound method reference
 
@@ -346,7 +346,7 @@ builder.append(" 8");
 System.out.println(text.get()); // Java 8
 ~~~
 
-`builder::toString` xác định receiver là object `builder` tại thời điểm method-reference expression được đánh giá. Khi functional method chạy, nó gọi `toString()` trên receiver đó.
+`builder::toString` determines the receiver to be the `builder` object when the method-reference expression is evaluated. When the functional method runs, it invokes `toString()` on that receiver.
 
 ### 6.2. Unbound method reference
 
@@ -356,61 +356,61 @@ Function<String, String> trim = String::trim;
 System.out.println(trim.apply(" Java ")); // Java
 ~~~
 
-`String::trim` chưa chọn một String receiver cụ thể. Receiver được truyền vào khi gọi `apply`.
+`String::trim` has not selected a specific String receiver yet. The receiver is passed in when `apply` is called.
 
-### 6.3. Bound receiver có thể giữ object sống lâu
+### 6.3. A bound receiver can keep an object alive longer
 
 ~~~java
 Runnable callback = service::refresh;
 ~~~
 
-Method reference giữ receiver `service`. Nếu callback sống lâu, service và object graph của nó có thể được giữ sống theo. Cần quản lý vòng đời callback như lambda capture `this`.
+The method reference holds the receiver `service`. If the callback lives long, `service` and its object graph may be kept alive with it. Callback lifecycles must be managed just like lambdas capturing `this`.
 
-### 6.4. Không nhầm method reference với lời gọi method
+### 6.4. Do not confuse a method reference with a method call
 
 ~~~java
-service::refresh  // Tạo function object từ method reference.
-service.refresh() // Gọi method ngay tại vị trí này.
+service::refresh  // Creates a function object from a method reference.
+service.refresh() // Calls the method immediately at this location.
 ~~~
 
-Hai biểu thức có ý nghĩa khác nhau. Dòng đầu tạo một giá trị có thể truyền đi; dòng sau thực thi method.
+The two expressions have different meanings. The first produces a value that can be passed around; the second executes the method.
 
-## 7. Capture, evaluation và invocation không đồng nghĩa cấp phát một object mới
+## 7. Capture, evaluation, and invocation do not mean allocating a new object
 
-JLS quy định đánh giá lambda expression bình thường sẽ tạo ra một reference tới instance của functional interface target type. Nhưng implementation được phép:
+The JLS specifies that normal evaluation of a lambda expression produces a reference to an instance of the target functional interface type. However, an implementation is permitted to:
 
-- Cấp phát một object mới.
-- Trả về một instance phù hợp đã tồn tại.
-- Dùng các instance khác nhau hoặc cùng instance giữa những lần đánh giá.
-- Tổ chức dữ liệu capture theo cách khác nhau tùy implementation.
+- Allocate a new object.
+- Return an existing suitable instance.
+- Use different instances or the same instance across evaluations.
+- Organize captured data differently depending on the implementation.
 
-Do đó, chương trình **không được dựa vào object identity của lambda**.
+Therefore, programs **must not rely on the object identity of a lambda**.
 
-### 7.1. Không so sánh lambda bằng ==
+### 7.1. Do not compare lambdas with ==
 
 ~~~java
 Supplier<String> first = () -> "Java";
 Supplier<String> second = () -> "Java";
 
-// Không dùng kết quả first == second để suy luận semantics.
+// Do not use the result of first == second to infer semantics.
 ~~~
 
-Hai biểu thức nằm ở hai vị trí mã khác nhau. Không có cam kết portable rằng chúng cùng hoặc khác object.
+The two expressions are at two different code locations. There is no portable guarantee that they are the same or different objects.
 
-Ngay cả khi cùng một biểu thức được đánh giá nhiều lần, implementation có thể tái sử dụng instance hoặc tạo instance khác.
+Even when the same expression is evaluated multiple times, the implementation may reuse an instance or create another instance.
 
-### 7.2. Không khóa monitor trên lambda
+### 7.2. Do not synchronize on a lambda
 
 ~~~java
 Runnable callback = () -> performWork();
 
-// Không dùng callback làm lock theo identity.
+// Do not use callback as an identity-based lock.
 synchronized (callback) {
     // Critical section.
 }
 ~~~
 
-Identity của lambda không được đảm bảo. Hãy dùng một lock object được khai báo và quản lý rõ ràng:
+Lambda identity is not guaranteed. Use an explicitly declared and managed lock object:
 
 ~~~java
 private final Object lock = new Object();
@@ -420,116 +420,116 @@ synchronized (lock) {
 }
 ~~~
 
-### 7.3. Không dùng identityHashCode của lambda làm ID
+### 7.3. Do not use a lambda's identityHashCode as an ID
 
-`System.identityHashCode(lambda)` không phải ID nghiệp vụ hoặc định danh ổn định. Nó không đảm bảo duy nhất và không đảm bảo giữ nguyên giữa các lần tạo/serialize/deserialize.
+`System.identityHashCode(lambda)` is not a business ID or stable identifier. It is not guaranteed to be unique and is not guaranteed to remain the same across creations/serialization/deserialization.
 
-Nếu cần định danh callback hoặc task, cấp một ID riêng theo application contract.
+If you need to identify a callback or task, assign a separate ID according to the application contract.
 
-### 7.4. Stateless lambda không có nghĩa chắc chắn được cache
+### 7.4. Stateless lambdas are not guaranteed to be cached
 
 ~~~java
 Runnable task = () -> doWork();
 ~~~
 
-Lambda này không capture local variable, nhưng không có guarantee rằng runtime luôn cache một instance duy nhất. Một implementation có thể tái sử dụng instance; implementation khác có thể cấp phát.
+This lambda captures no local variables, but there is no guarantee that the runtime always caches a single instance. One implementation may reuse an instance; another may allocate.
 
-### 7.5. Capturing lambda không có nghĩa chắc chắn cấp phát một object mỗi lần
+### 7.5. Capturing lambdas do not necessarily allocate an object every time
 
 ~~~java
 int limit = 10;
 IntPredicate predicate = value -> value > limit;
 ~~~
 
-Runtime có thể tạo object chứa thông tin capture hoặc dùng cơ chế khác. Không viết performance model dựa trên giả định “mỗi lần đánh giá lambda = một object heap mới”.
+The runtime may create an object containing capture information or use another mechanism. Do not write a performance model based on the assumption "every lambda evaluation = one new heap object".
 
-**Quy tắc sử dụng:** viết code theo semantics của functional interface; đo allocation bằng công cụ phù hợp nếu hiệu năng là yêu cầu thực tế.
+**Usage rule:** write code according to the functional interface's semantics; measure allocations with appropriate tools if performance is an actual requirement.
 
-## 8. javac, invokedynamic và LambdaMetafactory
+## 8. javac, invokedynamic, and LambdaMetafactory
 
-### 8.1. Đây là implementation strategy, không phải cú pháp ngôn ngữ
+### 8.1. This is an implementation strategy, not language syntax
 
-Với javac hiện đại và các target Java thông dụng, lambda thường được biên dịch thông qua bytecode `invokedynamic` và bootstrap linkage liên quan tới `LambdaMetafactory`.
+With modern javac and common Java targets, lambdas are usually compiled via the `invokedynamic` bytecode instruction and bootstrap linkage related to `LambdaMetafactory`.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~text
 Java source lambda
        |
        v
-Compiler tạo bytecode / bootstrap metadata
+Compiler generates bytecode / bootstrap metadata
        |
        v
 invokedynamic call site
        |
        v
-LambdaMetafactory hoặc linkage phù hợp
+LambdaMetafactory or appropriate linkage
        |
        v
 Functional-interface object
        |
        v
-Gọi method của functional interface
+Invoke functional interface method
 ~~~
 
-`LambdaMetafactory` là API trong `java.lang.invoke`. Tài liệu hiện hành mô tả linkage có thể tạo class mới hoặc tái sử dụng class phù hợp; capture có thể cấp phát function object mới hoặc trả object đã tồn tại.
+`LambdaMetafactory` is an API in `java.lang.invoke`. Current documentation describes that linkage may create a new class or reuse an appropriate class; capture may allocate a new function object or return an existing one.
 
-### 8.2. Không giả định class sinh ra có tên cố định
+### 8.2. Do not assume generated classes have fixed names
 
-Tên class nội bộ, số class, cách lưu captured arguments, bootstrap method và bytecode details là implementation/compiler dependent. Chúng có thể thay đổi giữa:
+Internal class names, number of classes, how captured arguments are stored, bootstrap methods, and bytecode details are implementation/compiler dependent. They can vary across:
 
-- javac và compiler khác.
-- Các phiên bản JDK.
-- Các JVM implementations.
-- Cấu hình tối ưu và class loading.
+- javac and other compilers.
+- JDK versions.
+- JVM implementations.
+- Optimization settings and class loading.
 
-Không viết code production phụ thuộc vào tên class sinh ra như `SomeClass$$Lambda$1` hoặc truy cập private synthetic field của lambda.
+Do not write production code depending on generated class names like `SomeClass$$Lambda$1` or accessing private synthetic fields of a lambda.
 
-### 8.3. javap hữu ích để học, không phải hợp đồng ứng dụng
+### 8.3. javap is useful for learning, not as an application contract
 
-Có thể quan sát bytecode:
+Bytecode can be inspected:
 
 ~~~bash
 javac --release 8 CaptureAllocationDemo.java
 javap -c -v CaptureAllocationDemo
 ~~~
 
-Khi xem output, chú ý `invokedynamic`, bootstrap methods và method implementation. Output giúp hiểu compiler/runtime đang làm gì trong một bản build cụ thể; **không** phải bằng chứng mọi compiler hoặc JVM phải dùng cùng cách.
+When viewing the output, look at `invokedynamic`, bootstrap methods, and implementation methods. The output helps understand what the compiler/runtime is doing in a specific build; it is **not** proof that every compiler or JVM must do it the same way.
 
-### 8.4. Không tự tạo LambdaMetafactory cho tác vụ thông thường
+### 8.4. Do not invoke LambdaMetafactory manually for ordinary tasks
 
-`LambdaMetafactory` phục vụ linkage nâng cao, framework hoặc runtime code generation. Với ứng dụng thông thường, viết lambda/method reference trực tiếp giúp code dễ đọc và để compiler/JVM chọn strategy phù hợp.
+`LambdaMetafactory` serves advanced linkage, frameworks, or runtime code generation. For ordinary applications, writing lambdas/method references directly keeps code readable and lets the compiler/JVM choose the appropriate strategy.
 
-Chỉ dùng low-level `MethodHandle`/`CallSite` khi có yêu cầu kiến trúc cụ thể và đã đo/kiểm chứng lợi ích.
+Only use low-level `MethodHandle`/`CallSite` when there is a specific architectural requirement and the benefit has been measured/verified.
 
-## 9. JIT, escape analysis và tối ưu cấp phát
+## 9. JIT, escape analysis, and allocation optimization
 
-### 9.1. Source code không phản ánh trực tiếp số heap allocations cuối cùng
+### 9.1. Source code does not directly reflect final heap allocations
 
-Một lambda có thể được tạo ở source, nhưng JIT có thể inline method, phân tích object lifetime và tối ưu allocation nếu semantics cho phép.
+A lambda may be created in source, but the JIT can inline methods, analyze object lifetimes, and optimize away allocations if semantics allow.
 
-Điều này có nghĩa:
+This means:
 
-- Không thể đếm object allocation chỉ bằng số ký tự `->` trong source.
-- Không thể kết luận lambda chậm hơn method call chỉ vì nó có cú pháp object-like.
-- Không thể kết luận lambda miễn phí chỉ vì một benchmark nhỏ không thấy allocation.
-- Kết quả phụ thuộc compiler, runtime, warmup, call-site profile và workload.
+- You cannot count object allocations simply by counting `->` tokens in source.
+- You cannot conclude a lambda is slower than a method call just because it has object-like syntax.
+- You cannot conclude a lambda is free just because a small benchmark shows no allocations.
+- Results depend on compiler, runtime, warmup, call-site profile, and workload.
 
 ### 9.2. Escape analysis
 
-Escape analysis phân tích object có thoát khỏi method hoặc thread hiện tại hay không. Trong HotSpot, thông tin này có thể hỗ trợ loại bỏ một số allocation và lock nếu object không cần tồn tại dưới dạng object riêng biệt.
+Escape analysis analyzes whether an object escapes the current method or thread. In HotSpot, this information can support eliminating certain allocations and locks when the object does not need to exist as a separate object.
 
 ### 9.3. Scalar replacement
 
-Nếu object không escape và compiler có thể chứng minh cách sử dụng, một số object allocations có thể được loại bỏ; các field có thể được xử lý như giá trị riêng lẻ trong mã máy tối ưu.
+If an object does not escape and the compiler can prove how it is used, some object allocations can be eliminated; fields can be treated as individual values in optimized machine code.
 
-Đây là tối ưu của JIT, **không phải cam kết rằng mọi lambda hoặc captured object đều được scalar-replace**.
+This is a JIT optimization, **not a guarantee that every lambda or captured object will be scalar-replaced**.
 
-### 9.4. Không gọi tối ưu hóa này là stack allocation mặc định
+### 9.4. Do not call this optimization default stack allocation
 
-Tài liệu HotSpot mô tả escape analysis và scalar replacement; HotSpot không đơn giản chuyển mọi object không escape sang một object heap có địa chỉ stack. Scalar replacement có thể loại bỏ nhu cầu cấp phát object thay vì tạo một object đầy đủ trên stack.
+HotSpot documentation describes escape analysis and scalar replacement; HotSpot does not simply move every non-escaping object into a heap object with a stack address. Scalar replacement can eliminate the need to allocate the object rather than creating a full object on the stack.
 
-### 9.5. Lambda escape ra ngoài method
+### 9.5. Lambdas escaping a method
 
 ~~~java
 static Supplier<String> create() {
@@ -538,11 +538,11 @@ static Supplier<String> create() {
 }
 ~~~
 
-Lambda được trả về cho caller và có thể được dùng sau khi `create()` kết thúc. Implementation phải bảo toàn semantics của capture; caller vẫn đọc được giá trị `label`.
+The lambda is returned to the caller and can be used after `create()` finishes. The implementation must preserve capture semantics; the caller can still read the value of `label`.
 
-Không được lưu một pointer trỏ tới local stack frame đã hết vòng đời. Cách runtime duy trì giá trị capture là chi tiết implementation.
+It must not store a pointer to a local stack frame whose lifetime has ended. How the runtime maintains the captured value is an implementation detail.
 
-### 9.6. Escape qua field hoặc collection
+### 9.6. Escaping through a field or collection
 
 ~~~java
 static final List<Runnable> callbacks =
@@ -553,15 +553,15 @@ static void register(String name) {
 }
 ~~~
 
-Lambda được giữ trong collection lâu hơn method `register`. Giá trị capture cần còn khả dụng khi callback chạy. Nếu collection là global/long-lived, các references được capture cũng có thể sống lâu.
+The lambda is kept in the collection longer than the `register` method. The captured value must remain available when the callback runs. If the collection is global/long-lived, captured references may also live long.
 
-### 9.7. Allocation elimination không thay đổi semantics
+### 9.7. Allocation elimination does not change semantics
 
-Compiler chỉ được tối ưu khi kết quả quan sát được vẫn đúng theo Java semantics. Không được dựa vào tối ưu hóa để bỏ side effects, bỏ exception hoặc thay đổi thứ tự thực thi mà ngôn ngữ yêu cầu.
+The compiler may only optimize when observable results remain valid under Java semantics. You must not rely on optimizations to skip side effects, skip exceptions, or alter execution order required by the language.
 
-## 10. Capture và thread safety
+## 10. Capture and thread safety
 
-### 10.1. Effectively final không có nghĩa object thread-safe
+### 10.1. Effectively final does not mean the object is thread-safe
 
 ~~~java
 List<String> items = new ArrayList<String>();
@@ -569,15 +569,15 @@ List<String> items = new ArrayList<String>();
 Runnable task = () -> items.add("Java");
 ~~~
 
-`items` effectively final, nhưng `ArrayList` không tự thread-safe. Nếu nhiều task cùng thêm/xóa/đọc đồng thời, cần đồng bộ hoặc chọn cấu trúc dữ liệu concurrency phù hợp.
+`items` is effectively final, but `ArrayList` is not inherently thread-safe. If multiple tasks concurrently add/remove/read, synchronization or an appropriate concurrent data structure is required.
 
-### 10.2. Capture không tạo happens-before
+### 10.2. Capture does not establish a happens-before relationship
 
-Việc đưa lambda vào một biến hoặc gọi functional method không tự thiết lập quan hệ happens-before cho mọi dữ liệu mutable mà lambda tham chiếu.
+Placing a lambda into a variable or invoking a functional method does not automatically establish a happens-before relationship for all mutable data referenced by the lambda.
 
-Nếu truyền task qua `ExecutorService`, executor có các quy tắc memory consistency riêng cho submission và task execution; tuy vậy các mutation sau submission và các shared fields khác vẫn phải được quản lý đúng.
+If submitting tasks via `ExecutorService`, the executor has its own memory consistency rules for submission and task execution; however, post-submission mutations and other shared fields must still be properly managed.
 
-### 10.3. Dùng AtomicInteger khi cần mutable counter dùng chung
+### 10.3. Use AtomicInteger when a shared mutable counter is needed
 
 ~~~java
 AtomicInteger count = new AtomicInteger();
@@ -585,9 +585,9 @@ AtomicInteger count = new AtomicInteger();
 Runnable task = () -> count.incrementAndGet();
 ~~~
 
-`AtomicInteger` cung cấp các thao tác nguyên tử cho counter. Nó phù hợp với một số bài toán đếm; không thay thế transaction hoặc lock khi nhiều field phải thay đổi nhất quán cùng nhau.
+`AtomicInteger` provides atomic operations for counters. It fits certain counting problems; it does not replace transactions or locks when multiple fields must change consistently together.
 
-### 10.4. Dùng synchronized khi invariant cần nhiều thao tác cùng nhau
+### 10.4. Use synchronized when invariants require multiple operations together
 
 ~~~java
 Object lock = new Object();
@@ -600,15 +600,15 @@ Runnable task = () -> {
 };
 ~~~
 
-Lock là object được quản lý riêng. Mọi đường đọc/ghi cùng invariant phải tuân theo cùng synchronization protocol.
+The lock is a separately managed object. Every read/write path sharing the same invariant must follow the same synchronization protocol.
 
-### 10.5. Không sửa captured state từ nhiều threads mà không có policy
+### 10.5. Do not mutate captured state from multiple threads without a policy
 
-Một lambda có thể chạy trên executor, scheduler hoặc callback thread bất kỳ theo API được dùng. Đừng giả định thân lambda luôn chạy trên thread tạo ra nó. Xác định thread ownership, visibility, ordering và cancellation.
+A lambda may run on an executor, scheduler, or arbitrary callback thread depending on the API used. Do not assume the lambda body always runs on the thread that created it. Define thread ownership, visibility, ordering, and cancellation.
 
-## 11. Capture có thể giữ bộ nhớ ngoài dự kiến
+## 11. Capture can retain memory unexpectedly
 
-### 11.1. Capture toàn bộ this để dùng một field nhỏ
+### 11.1. Capturing all of `this` to use one small field
 
 ~~~java
 class ReportService {
@@ -621,9 +621,9 @@ class ReportService {
 }
 ~~~
 
-Lambda tham chiếu field qua enclosing instance. Nếu callback sống lâu, reference tới `ReportService` có thể giữ `repository` cùng object graph liên quan sống lâu.
+The lambda references the field through the enclosing instance. If the callback lives long, the reference to `ReportService` may keep `repository` and its associated object graph alive.
 
-Nếu hợp lý, chỉ capture giá trị cần thiết:
+If appropriate, capture only the needed value:
 
 ~~~java
 Runnable callback() {
@@ -632,9 +632,9 @@ Runnable callback() {
 }
 ~~~
 
-Compiler/runtime vẫn quyết định representation, nhưng về mặt object graph, lambda không cần dùng enclosing instance để đọc field nếu nó chỉ cần một immutable String value.
+The compiler/runtime still decides the representation, but in terms of the object graph, the lambda does not need the enclosing instance to read the field if it only needs an immutable String value.
 
-### 11.2. Capture một collection lớn khi chỉ cần một con số
+### 11.2. Capturing a large collection when only a number is needed
 
 ~~~java
 List<Order> orders = loadOrders();
@@ -643,145 +643,145 @@ int countAtCreation = orders.size();
 Runnable callback = () -> logCount(countAtCreation);
 ~~~
 
-Nếu callback chỉ cần count, capture số đếm có thể tránh giữ cả collection. Đây là lựa chọn thiết kế dựa trên lifetime; không phải yêu cầu compiler phải cấp phát ít object hơn.
+If the callback only needs the count, capturing the count can avoid retaining the entire collection. This is a lifetime-based design choice; it is not a demand for the compiler to allocate fewer objects.
 
-### 11.3. Listener cần lifecycle rõ ràng
+### 11.3. Listeners need an explicit lifecycle
 
-Khi đăng ký callback vào event bus, scheduler hoặc GUI component, xác định:
+When registering a callback with an event bus, scheduler, or GUI component, determine:
 
-- Ai sở hữu listener?
-- Khi nào đăng ký?
-- Khi nào hủy đăng ký?
-- Callback có giữ reference tới view/controller/session không?
-- Có thể chạy sau khi resource đã đóng không?
+- Who owns the listener?
+- When is it registered?
+- When is it unregistered?
+- Does the callback retain a reference to a view/controller/session?
+- Can it run after resources are closed?
 
-Một lambda ngắn không tự bảo đảm lifecycle đúng.
+A short lambda does not guarantee a proper lifecycle on its own.
 
-## 12. Giới hạn phụ thuộc implementation: phải phân biệt ba lớp
+## 12. Implementation-dependent limits: three layers must be distinguished
 
-Cụm từ “implementation-dependent limits” có thể chỉ nhiều loại giới hạn. Không nên gộp thành một con số duy nhất cho capture.
+The phrase “implementation-dependent limits” can refer to several kinds of limits. They should not be collapsed into a single number for captures.
 
-| Lớp giới hạn | Ai quy định? | Ví dụ |
+| Limit layer | Who specifies it? | Examples |
 | --- | --- | --- |
-| Quy tắc ngôn ngữ Java | JLS | Local variable được capture phải final/effectively final |
-| Cấu trúc class file/JVM | JVMS | Giới hạn constant pool, method code, locals, parameters, array dimensions |
-| Tài nguyên runtime/OS | JVM implementation và môi trường | Heap, stack, metaspace, thread count, object allocation |
+| Java language rules | JLS | Captured local variables must be final/effectively final |
+| Class file / JVM structure | JVMS | Constant pool, method code, locals, parameters, array dimensions limits |
+| Runtime / OS resources | JVM implementation and environment | Heap, stack, metaspace, thread count, object allocation |
 
-### 12.1. JLS không đưa ra một số lượng biến capture tối đa phổ quát
+### 12.1. The JLS does not specify a universal maximum number of captured variables
 
-Không có một quy tắc Java kiểu “một lambda chỉ được capture tối đa N local variables” dùng chung cho mọi compiler/JVM.
+There is no Java rule like “a lambda can capture at most N local variables” shared across all compilers/JVMs.
 
-Tuy nhiên, compiler phải tạo ra representation hợp lệ theo class-file/JVM constraints. Nếu implementation biểu diễn captured values qua các method descriptor hoặc call-site parameters, giới hạn descriptor có thể liên quan. Điều đó **không biến giới hạn tham số method thành một con số capture độc lập được JLS bảo đảm**.
+However, the compiler must produce a valid representation under class-file/JVM constraints. If an implementation represents captured values via method descriptors or call-site parameters, descriptor limits may become relevant. That **does not turn method parameter limits into an independent capture limit guaranteed by the JLS**.
 
-### 12.2. Một số giới hạn class-file/JVM có tính cấu trúc
+### 12.2. Some structural class-file/JVM limits
 
-JVMS quy định những giới hạn chung, không riêng cho lambda:
+The JVMS specifies general limits, not specific to lambdas:
 
-| Thành phần | Giới hạn cấu trúc được đặc tả | Ý nghĩa |
+| Component | Specified structural limit | Meaning |
 | --- | --- | --- |
-| Constant pool của một class/interface | Giới hạn bởi trường đếm 16-bit; đặc tả mô tả mức tối đa 65.535 entries | Tổng constants, class/method/field references và dữ liệu liên quan |
-| Bytecode của một method | `code_length < 65.536` bytes | Code array của một method không thể dài tùy ý |
-| Local-variable slots | Tối đa 65.535 slots | `long` và `double` dùng hai slots |
-| Operand-stack depth | Trường `max_stack` có giới hạn 65.535 values/units theo JVMS | `long`/`double` chiếm hai units |
-| Method descriptor parameters | Tối đa 255 parameter units | Instance method tính thêm slot cho `this`; `long`/`double` chiếm hai |
-| Array dimensions | Tối đa 255 dimensions | Ràng buộc của JVM array instructions/type descriptors |
-| Fields/methods trong class file | Trường đếm 16-bit, giới hạn đặc tả 65.535 | Giới hạn cấu trúc class/interface |
+| Constant pool of a class/interface | Limited by a 16-bit count field; spec describes max 65,535 entries | Total constants, class/method/field references, and related data |
+| Bytecode of a method | `code_length < 65,536` bytes | A method's code array cannot be arbitrarily long |
+| Local-variable slots | Maximum 65,535 slots | `long` and `double` use two slots |
+| Operand-stack depth | `max_stack` field has a limit of 65,535 values/units per JVMS | `long`/`double` occupy two units |
+| Method descriptor parameters | Maximum 255 parameter units | Instance methods count an extra slot for `this`; `long`/`double` take two |
+| Array dimensions | Maximum 255 dimensions | Constraint of JVM array instructions/type descriptors |
+| Fields/methods in a class file | 16-bit count field, spec limit 65,535 | Structural limit of a class/interface |
 
-Các số trên là giới hạn cấu trúc của class file/JVM, **không phải khuyến nghị thiết kế ứng dụng**. Compiler có thể gặp giới hạn nhỏ hơn trong một số trường hợp thực tế do cách sinh bytecode, metadata hoặc tài nguyên.
+These numbers are structural limits of the class file/JVM, **not application design recommendations**. A compiler may hit smaller practical limits in some cases due to bytecode generation, metadata, or resources.
 
-### 12.3. Không suy ra “255 captured variables”
+### 12.3. Do not deduce “255 captured variables”
 
-Giới hạn 255 parameter units thuộc method descriptor. Một lambda có thể được compiler biểu diễn bằng một call site và implementation method có captured arguments; nhưng cách hạ mã là implementation strategy.
+The 255 parameter unit limit belongs to method descriptors. A compiler may represent a lambda using a call site and an implementation method taking captured arguments; however, that lowering is an implementation strategy.
 
-Không dùng 255 làm hằng số business hoặc validation cho số biến lambda được capture. Nếu compiler báo descriptor/code/class-file quá lớn, hãy giảm độ phức tạp method, chia helper hoặc thiết kế lại data object.
+Do not use 255 as a business constant or validation rule for the number of variables a lambda captures. If the compiler reports descriptor/code/class-file too large, reduce method complexity, split helpers, or redesign data objects.
 
-### 12.4. Giới hạn heap và object size phụ thuộc runtime
+### 12.4. Heap and object size limits depend on the runtime
 
-`Runtime.getRuntime().maxMemory()` cho biết mức heap tối đa mà JVM sẽ cố gắng sử dụng theo cấu hình hiện tại. Giá trị này không phải:
+`Runtime.getRuntime().maxMemory()` indicates the maximum heap size the JVM will attempt to use under the current configuration. This value is not:
 
-- Dung lượng heap còn trống tại thời điểm gọi.
-- Kích thước tối đa của một object.
-- Bảo đảm một allocation cụ thể thành công.
-- Tổng memory của cả process, native memory, metaspace và stacks.
+- Free heap space at the time of calling.
+- The maximum size of a single object.
+- A guarantee that a specific allocation will succeed.
+- Total memory of the entire process, native memory, metaspace, and stacks.
 
-Object allocation có thể thất bại với `OutOfMemoryError`. Kích thước object tối đa còn phụ thuộc VM, object layout, GC, alignment, heap size và OS.
+Object allocation can fail with `OutOfMemoryError`. Maximum object size also depends on the VM, object layout, GC, alignment, heap size, and OS.
 
-### 12.5. Stack, metaspace và thread cũng có giới hạn riêng
+### 12.5. Stack, metaspace, and threads also have their own limits
 
-- Stack mỗi thread có thể hết chỗ và dẫn tới `StackOverflowError`.
-- Class metadata dùng vùng nhớ runtime riêng (ví dụ metaspace trong HotSpot).
-- Thread/native stack và OS thread resources có giới hạn.
-- Class loading quá nhiều hoặc giữ classloader sống lâu có thể làm tăng metadata usage.
-- Một callback/lambda giữ object graph lâu có thể làm tăng heap retention dù bản thân function object nhỏ.
+- Per-thread stacks can run out of space and lead to `StackOverflowError`.
+- Class metadata uses a separate runtime memory area (for example, metaspace in HotSpot).
+- Thread/native stacks and OS thread resources are limited.
+- Excessive class loading or keeping classloaders alive can increase metadata usage.
+- A callback/lambda retaining an object graph can increase heap retention even if the function object itself is small.
 
-### 12.6. Không có một giá trị -Xmx/-Xss phù hợp mọi môi trường
+### 12.6. There is no single `-Xmx`/`-Xss` value suitable for every environment
 
-`-Xmx` và `-Xss` là tùy chọn launcher/runtime thường dùng để cấu hình heap/stack trên các JVM hỗ trợ. Giá trị phù hợp tùy workload, container limits, OS, GC, số threads và mục tiêu latency.
+`-Xmx` and `-Xss` are launcher/runtime options commonly used to configure heap/stack on supporting JVMs. Suitable values depend on workload, container limits, OS, GC, thread count, and latency goals.
 
-Đừng sao chép một con số từ laptop sang production mà không đo memory footprint và concurrency.
+Do not copy a number from a laptop to production without measuring memory footprint and concurrency.
 
-## 13. Giới hạn về class-file không phải lỗi của lambda
+## 13. Class-file limits are not a lambda bug
 
-Nếu class chứa quá nhiều constants hoặc một method quá lớn, compiler có thể báo lỗi như code quá lớn, constant pool quá lớn hoặc không tạo được class file hợp lệ.
+If a class contains too many constants or a method is too large, the compiler may report errors such as code too large, constant pool too large, or unable to generate a valid class file.
 
-Những lỗi đó có thể xuất hiện trong một class có nhiều lambda, nhưng cũng có thể xảy ra trong code Java không sử dụng lambda.
+Those errors can appear in a class with many lambdas, but can also occur in Java code that uses no lambdas at all.
 
-Cách xử lý thường là:
+Typical remediation steps:
 
-1. Chia một method quá lớn thành các method nhỏ có trách nhiệm rõ.
-2. Tách generated code hoặc bảng constants lớn thành class/resource phù hợp.
-3. Giảm số constants trùng lặp nếu generated source tạo quá nhiều metadata.
-4. Kiểm tra bytecode bằng `javap -c -v` khi cần xác định method/constant pool nào quá lớn.
-5. Không thay đổi source chỉ để làm vừa một giới hạn tưởng tượng của lambda.
+1. Split an oversized method into smaller methods with clear responsibilities.
+2. Move generated code or large constant tables into appropriate classes/resources.
+3. Reduce duplicate constants if generated source creates excessive metadata.
+4. Inspect bytecode with `javap -c -v` when you need to identify which method/constant pool is too large.
+5. Do not alter source just to fit an imaginary lambda limit.
 
-**Đừng tự đặt một giới hạn capture không có trong JLS.** Hãy đọc thông báo compiler và đối chiếu đúng class-file/JVM constraint mà compiler báo.
+**Do not invent a capture limit not present in the JLS.** Read the compiler error message and match it against the actual class-file/JVM constraint the compiler reports.
 
-## 14. Đo allocation và hiệu năng đúng cách
+## 14. Measuring allocation and performance properly
 
-### 14.1. Không dùng System.nanoTime cho một lần chạy ngắn để kết luận
+### 14.1. Do not use System.nanoTime on a single short run to draw conclusions
 
-JVM có class loading, interpreter, JIT compilation, warmup, GC và các yếu tố nền. Một phép đo một lần dễ phản ánh startup noise hơn là steady-state performance.
+The JVM involves class loading, interpreter, JIT compilation, warmup, GC, and background factors. A single measurement easily reflects startup noise rather than steady-state performance.
 
-### 14.2. Dùng JMH cho microbenchmark
+### 14.2. Use JMH for microbenchmarks
 
-JMH là công cụ benchmark JVM chuyên dụng. Khi đo lambda/method reference:
+JMH is a dedicated JVM benchmarking tool. When measuring lambdas/method references:
 
-- Có warmup iterations.
-- Có nhiều measurement iterations và forks.
-- Dùng input đủ thực tế để tránh dead-code elimination.
-- Tránh tạo benchmark mà compiler có thể tính trước kết quả.
-- Đo cả throughput/latency và allocation nếu phù hợp.
-- Không so hai đoạn code khác semantics hoặc khác workload.
+- Include warmup iterations.
+- Include multiple measurement iterations and forks.
+- Use realistic inputs to prevent dead-code elimination.
+- Avoid creating benchmarks where the compiler can precompute results.
+- Measure both throughput/latency and allocations if appropriate.
+- Do not compare two snippets with different semantics or different workloads.
 
-### 14.3. Dùng profiler để xem allocation thực tế
+### 14.3. Use a profiler to inspect actual allocations
 
-Tùy JDK và môi trường, có thể dùng Java Flight Recorder (JFR), async-profiler allocation profiling hoặc công cụ tương đương. Xác minh tool support của runtime đang triển khai.
+Depending on the JDK and environment, you can use Java Flight Recorder (JFR), async-profiler allocation profiling, or equivalent tools. Verify tool support for the deployed runtime.
 
-Không kết luận số object chỉ bằng nhìn source hoặc bằng việc gọi `System.gc()`.
+Do not conclude object counts by looking at source code or calling `System.gc()`.
 
-### 14.4. Escape analysis có thể làm benchmark sai lệch nếu không thiết kế đúng
+### 14.4. Escape analysis can skew benchmarks if poorly designed
 
-Nếu object không escape và kết quả không được quan sát, JIT có thể loại bỏ allocation hoặc computation. Benchmark phải khiến kết quả có ý nghĩa quan sát được, nhưng không thêm side effects đến mức làm thay đổi workload.
+If an object does not escape and the result is not observed, the JIT may eliminate the allocation or computation. A benchmark must make results meaningfully observable without adding side effects that distort the workload.
 
-### 14.5. Đo workload toàn ứng dụng trước khi tối ưu capture
+### 14.5. Measure full application workload before optimizing captures
 
-Chi phí lớn thường nằm ở I/O, boxing, collection growth, synchronization, parsing, network hoặc thuật toán. Đừng thay lambda bằng anonymous class/loop chỉ vì giả định lambda luôn cấp phát nhiều object hơn.
+Major costs usually lie in I/O, boxing, collection growth, synchronization, parsing, networking, or algorithms. Do not replace lambdas with anonymous classes/loops solely on the assumption that lambdas always allocate more objects.
 
-## 15. Chương trình Java 8 hoàn chỉnh: capture, reference và method reference
+## 15. Complete Java 8 program: capture, references, and method references
 
-Ví dụ này kiểm tra:
+This example tests:
 
-1. Capture một local variable effectively final.
-2. Tạo capture riêng cho từng vòng lặp.
-3. Capture một reference tới StringBuilder và thấy mutation của object.
-4. Capture receiver qua bound method reference.
-5. Capture enclosing instance bằng `this`.
-6. Method reference tĩnh không cần receiver.
-7. Capture method parameter trong factory.
-8. Ghép các predicate trong primitive stream.
-9. Đọc thông tin max heap mà không giả định một kích thước cụ thể.
+1. Capturing an effectively final local variable.
+2. Creating a separate capture per loop iteration.
+3. Capturing a reference to StringBuilder and observing object mutation.
+4. Capturing a receiver via a bound method reference.
+5. Capturing the enclosing instance via `this`.
+6. A static method reference requiring no receiver.
+7. Capturing a method parameter in a factory.
+8. Composing predicates in a primitive stream.
+9. Reading max heap info without assuming a specific size.
 
-Lưu thành **CaptureAllocationDemo.java**:
+Save as **CaptureAllocationDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -873,16 +873,16 @@ public final class CaptureAllocationDemo {
 }
 ~~~
 
-Biên dịch với JDK có hỗ trợ target Java 8:
+Compile with a JDK supporting Java 8 target:
 
 ~~~bash
 javac --release 8 CaptureAllocationDemo.java
 java CaptureAllocationDemo
 ~~~
 
-Trên JDK 8 trực tiếp, có thể dùng `javac CaptureAllocationDemo.java` rồi `java CaptureAllocationDemo`. Các API trong source đều có từ Java 8.
+Directly on JDK 8, you can use `javac CaptureAllocationDemo.java` then `java CaptureAllocationDemo`. All APIs in the source exist since Java 8.
 
-**Stdout đã được biên dịch và chạy xác minh:**
+**Compiled and verified stdout:**
 
 ~~~text
 effectively final capture = true
@@ -897,312 +897,312 @@ composed predicates = 2
 runtime max heap is positive = true
 ~~~
 
-### 15.1. Giải thích output
+### 15.1. Explaining the output
 
-- `effectively final capture = true`: lambda sử dụng local variable `minimum=10`.
-- `loop captures = true,false,false`: mỗi predicate giữ threshold 0, 1 và 2; giá trị thử là 0.
-- `captured reference sees mutation = before-after`: lambda giữ reference tới StringBuilder, object đã được append sau khi tạo lambda.
-- `bound method reference = bound-receiver`: receiver đã xác định là cùng StringBuilder.
-- `bound instance method = Java-8`: method reference gọi instance method trên `Prefixer`.
-- `this capture = Java-`: lambda trả về field của enclosing instance.
-- `stateless method reference = true`: method reference tới static method kiểm tra số dương.
-- `captured parameter = true,false`: factory `thresholdAt(7)` tạo predicate có cấu hình threshold.
-- `composed predicates = 2`: trong danh sách, hai số 2 và 3 vừa dương vừa lớn hơn hoặc bằng 2.
-- `runtime max heap is positive = true`: demo chỉ xác minh JVM cung cấp giá trị max heap dương trong runtime đã chạy; **không** cố định số byte hay suy ra giới hạn object.
+- `effectively final capture = true`: the lambda uses the local variable `minimum=10`.
+- `loop captures = true,false,false`: each predicate holds threshold 0, 1, and 2; the tested value is 0.
+- `captured reference sees mutation = before-after`: the lambda holds a reference to StringBuilder, which was appended after lambda creation.
+- `bound method reference = bound-receiver`: the determined receiver is the same StringBuilder.
+- `bound instance method = Java-8`: the method reference invokes an instance method on `Prefixer`.
+- `this capture = Java-`: the lambda returns the field of the enclosing instance.
+- `stateless method reference = true`: method reference to a static method checking positive numbers.
+- `captured parameter = true,false`: the `thresholdAt(7)` factory creates a predicate configured with threshold.
+- `composed predicates = 2`: in the list, the two numbers 2 and 3 are both positive and greater than or equal to 2.
+- `runtime max heap is positive = true`: the demo only verifies the JVM provides a positive max heap value in the running runtime; it does **not** fix a byte count or infer object limits.
 
-### 15.2. Vì sao không in số lambda allocations?
+### 15.2. Why not print the count of lambda allocations?
 
-JLS cho phép implementation cấp phát instance mới hoặc dùng instance có sẵn; JIT còn có thể loại bỏ một số allocation. Vì vậy một số lượng cố định in ra sẽ gây hiểu nhầm nếu coi là contract Java.
+The JLS allows implementations to allocate new instances or reuse existing instances; the JIT can also eliminate some allocations. Therefore, printing a fixed count would be misleading if treated as a Java contract.
 
-Nếu cần đo allocation, hãy dùng benchmark/profiler trên đúng JDK, JVM flags, workload và môi trường triển khai.
+If allocations must be measured, use a benchmark/profiler on the exact JDK, JVM flags, workload, and deployment environment.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-### Lỗi 1 — Capture local variable rồi gán lại
+### Mistake 1 — Capturing a local variable and then reassigning it
 
-Biến không effectively final và compiler từ chối. **Sửa:** tạo một biến final/effectively final riêng nếu cần snapshot giá trị.
+The variable is not effectively final and the compiler rejects it. **Fix:** create a separate final/effectively final variable if you need to snapshot the value.
 
-### Lỗi 2 — Nghĩ final reference làm object bất biến
+### Mistake 2 — Thinking a final reference makes the object immutable
 
-Reference không đổi nhưng object có thể mutable. **Sửa:** chọn immutable object hoặc quản lý state/concurrency riêng.
+The reference does not change, but the object may be mutable. **Fix:** choose an immutable object or manage state/concurrency separately.
 
-### Lỗi 3 — Capture reference rồi mong có deep copy
+### Mistake 3 — Capturing a reference and expecting a deep copy
 
-Lambda giữ reference theo semantics, không tự sao chép toàn bộ graph. **Sửa:** tạo snapshot/copy rõ ràng khi cần.
+Lambdas hold the reference per semantics, rather than copying the whole graph. **Fix:** create an explicit snapshot/copy when needed.
 
-### Lỗi 4 — Dùng array holder để lách effectively final
+### Mistake 4 — Using an array holder to bypass effectively final
 
-Code có thể chạy nhưng tạo mutable shared state khó hiểu. **Sửa:** dùng holder có semantics rõ như AtomicInteger hoặc object sở hữu state.
+The code may run, but it creates hard-to-read mutable shared state. **Fix:** use a holder with clear semantics like AtomicInteger or an object owning the state.
 
-### Lỗi 5 — Capture biến điều khiển for đang tăng
+### Mistake 5 — Capturing an incrementing `for` loop control variable
 
-Biến không effectively final. **Sửa:** tạo biến final cho từng vòng lặp.
+The variable is not effectively final. **Fix:** create a final variable per loop iteration.
 
-### Lỗi 6 — Nghĩ capture biến là capture stack pointer
+### Mistake 6 — Thinking capturing a variable captures a stack pointer
 
-Đây không phải semantics Java. **Sửa:** hiểu language guarantees; không dựa vào bố trí stack/heap nội bộ.
+This is not Java semantics. **Fix:** understand language guarantees; do not rely on internal stack/heap layouts.
 
-### Lỗi 7 — Nhầm capture với invocation
+### Mistake 7 — Confusing capture with invocation
 
-Tạo lambda không đồng nghĩa thân lambda chạy ngay. **Sửa:** phân biệt evaluation/capture và functional method invocation.
+Creating a lambda does not mean the lambda body runs immediately. **Fix:** separate evaluation/capture from functional method invocation.
 
-### Lỗi 8 — Nghĩ this trong lambda là object lambda
+### Mistake 8 — Thinking `this` in a lambda is the lambda object
 
-Trong lambda, `this` là enclosing instance. **Sửa:** nhớ semantics lexical của lambda.
+In a lambda, `this` is the enclosing instance. **Fix:** remember lexical semantics of lambdas.
 
-### Lỗi 9 — Capture toàn bộ service chỉ để lấy một giá trị nhỏ
+### Mistake 9 — Capturing an entire service just to take one small value
 
-Có thể giữ object graph lớn sống lâu. **Sửa:** capture dữ liệu tối thiểu và quản lý listener lifecycle.
+This can keep a large object graph alive longer. **Fix:** capture minimal data and manage listener lifecycles.
 
-### Lỗi 10 — Nghĩ method reference luôn stateless
+### Mistake 10 — Thinking method references are always stateless
 
-`service::handle` capture receiver. **Sửa:** phân biệt bound và unbound method reference.
+`service::handle` captures the receiver. **Fix:** distinguish bound and unbound method references.
 
-### Lỗi 11 — Nghĩ bound method reference gọi method ngay khi tạo
+### Mistake 11 — Thinking a bound method reference calls the method upon creation
 
-Expression tạo function object; method được gọi khi functional method chạy. **Sửa:** tách receiver binding và invocation.
+The expression creates a function object; the method is called when the functional method runs. **Fix:** separate receiver binding and invocation.
 
-### Lỗi 12 — So sánh lambda bằng ==
+### Mistake 12 — Comparing lambdas with ==
 
-Identity không được đảm bảo. **Sửa:** so sánh kết quả/behavior hoặc dùng ID nghiệp vụ riêng.
+Identity is not guaranteed. **Fix:** compare results/behavior or use a separate business ID.
 
-### Lỗi 13 — Khóa synchronized trên lambda
+### Mistake 13 — Synchronizing on a lambda
 
-Object identity không ổn định theo contract. **Sửa:** tạo lock object riêng.
+Object identity is not stable under the contract. **Fix:** create a dedicated lock object.
 
-### Lỗi 14 — Dùng identityHashCode làm khóa hoặc ID
+### Mistake 14 — Using identityHashCode as a key or ID
 
-Không đảm bảo duy nhất hoặc bền vững. **Sửa:** dùng identifier do ứng dụng quản lý.
+Not guaranteed unique or durable. **Fix:** use an application-managed identifier.
 
-### Lỗi 15 — Nghĩ stateless lambda luôn cache
+### Mistake 15 — Thinking stateless lambdas are always cached
 
-Implementation có thể tái sử dụng hoặc cấp phát mới. **Sửa:** không dựa vào cache behavior.
+Implementations may reuse or allocate anew. **Fix:** do not rely on caching behavior.
 
-### Lỗi 16 — Nghĩ capturing lambda luôn cấp phát object mới
+### Mistake 16 — Thinking capturing lambdas always allocate a new object every time
 
-Runtime có thể tái sử dụng object phù hợp và JIT có thể tối ưu. **Sửa:** đo allocation thật.
+The runtime can reuse suitable objects and the JIT can optimize. **Fix:** measure real allocations.
 
-### Lỗi 17 — Coi invokedynamic là yêu cầu của ngôn ngữ
+### Mistake 17 — Treating invokedynamic as a language requirement
 
-Đó là một strategy phổ biến của compiler/runtime, không phải cách duy nhất mà JLS bắt buộc. **Sửa:** không phụ thuộc bytecode detail trong logic nghiệp vụ.
+It is a common compiler/runtime strategy, not the only way required by the JLS. **Fix:** do not depend on bytecode details in business logic.
 
-### Lỗi 18 — Phụ thuộc tên class lambda sinh ra
+### Mistake 18 — Depending on generated lambda class names
 
-Tên/class layout là implementation detail. **Sửa:** dùng functional interface contract.
+Names/class layouts are implementation details. **Fix:** use the functional interface contract.
 
-### Lỗi 19 — Cho rằng escape analysis luôn loại bỏ allocation
+### Mistake 19 — Assuming escape analysis always eliminates allocations
 
-Tối ưu phụ thuộc runtime profile và khả năng phân tích. **Sửa:** không viết correctness/performance assumption dựa vào tối ưu tùy chọn.
+Optimization depends on runtime profile and analyzability. **Fix:** do not write correctness/performance assumptions based on optional optimizations.
 
-### Lỗi 20 — Gọi scalar replacement là stack allocation
+### Mistake 20 — Calling scalar replacement stack allocation
 
-Đây là hai khái niệm khác nhau. **Sửa:** mô tả đúng rằng một số object allocation có thể bị loại bỏ và field xử lý như scalar values.
+These are two different concepts. **Fix:** accurately describe that some object allocations can be eliminated and fields handled as scalar values.
 
-### Lỗi 21 — Nghĩ effectively final bảo đảm thread safety
+### Mistake 21 — Thinking effectively final guarantees thread safety
 
-Nó chỉ bảo vệ binding local, không bảo vệ mutable object. **Sửa:** dùng synchronization/atomic/concurrent collection phù hợp.
+It only protects the local binding, not the mutable object. **Fix:** use appropriate synchronization/atomic/concurrent collections.
 
-### Lỗi 22 — Dùng lambda callback lâu dài nhưng không hủy listener
+### Mistake 22 — Using long-lived lambda callbacks without unregistering listeners
 
-Callback có thể giữ object graph và resource sống lâu. **Sửa:** quản lý registration/unregistration.
+Callbacks can retain object graphs and resources longer. **Fix:** manage registration/unregistration.
 
-### Lỗi 23 — Cho rằng mọi JVM có cùng heap/object-size limit
+### Mistake 23 — Assuming every JVM has the same heap/object-size limit
 
-Tài nguyên phụ thuộc VM/OS/config. **Sửa:** đo và cấu hình trong deployment thực tế.
+Resources depend on VM/OS/config. **Fix:** measure and configure in actual deployment.
 
-### Lỗi 24 — Nhầm 255 method parameter units là 255 captured variables
+### Mistake 24 — Confusing 255 method parameter units with 255 captured variables
 
-Không có suy luận portable như vậy. **Sửa:** hiểu đây là giới hạn method descriptor; representation lambda do implementation chọn.
+There is no such portable deduction. **Fix:** understand this is a method descriptor limit; lambda representation is chosen by the implementation.
 
-### Lỗi 25 — Nhầm class-file code limit là giới hạn riêng của lambda
+### Mistake 25 — Mistaking class-file code limits as a lambda-specific limit
 
-Giới hạn code length áp dụng cho mọi method. **Sửa:** chia method/class quá lớn theo cấu trúc hợp lý.
+The code length limit applies to all methods. **Fix:** split oversized methods/classes along reasonable boundaries.
 
-### Lỗi 26 — Dùng Runtime.maxMemory như free heap
+### Mistake 26 — Using Runtime.maxMemory as free heap
 
-Nó là giới hạn heap tối đa theo cấu hình, không phải lượng heap còn trống. **Sửa:** dùng đúng metric và profiler phù hợp.
+It is the configured maximum heap limit, not free heap space. **Fix:** use proper metrics and profilers.
 
-### Lỗi 27 — Benchmark lambda chỉ một lần bằng nanoTime
+### Mistake 27 — Benchmarking a lambda once with nanoTime
 
-Warmup/JIT/GC làm kết quả sai lệch. **Sửa:** JMH với warmup, forks, input và allocation profiler.
+Warmup/JIT/GC skew the results. **Fix:** use JMH with warmup, forks, inputs, and an allocation profiler.
 
-### Lỗi 28 — Thêm side effect để ngăn benchmark bị tối ưu mà không kiểm soát
+### Mistake 28 — Adding uncontrolled side effects to stop benchmark optimization
 
-Có thể làm thay đổi workload cần đo. **Sửa:** dùng JMH Blackhole/benchmark design phù hợp.
+This can alter the workload being measured. **Fix:** use JMH Blackhole/proper benchmark design.
 
-### Lỗi 29 — Dùng serialized lambda làm format lưu trữ dài hạn
+### Mistake 29 — Using serialized lambdas as a long-term storage format
 
-Serialized lambda có implementation details và ràng buộc captured values. **Sửa:** serialize một DTO/schema do ứng dụng sở hữu.
+Serialized lambdas contain implementation details and constraints on captured values. **Fix:** serialize an application-owned DTO/schema.
 
-### Lỗi 30 — Tối ưu capture trước khi có số liệu
+### Mistake 30 — Optimizing captures before having metrics
 
-Độ trễ có thể đến từ I/O, boxing, allocation khác hoặc thuật toán. **Sửa:** profile trước, tối ưu bottleneck đã đo.
+Latency may come from I/O, boxing, other allocations, or algorithms. **Fix:** profile first, optimize measured bottlenecks.
 
-## 17. Checklist khi thiết kế lambda và callback
+## 17. Checklist when designing lambdas and callbacks
 
-Trước khi capture, hãy tự hỏi:
+Before capturing, ask yourself:
 
-1. Local variable có final/effectively final không?
-2. Tôi đang capture primitive value hay object reference?
-3. Object được tham chiếu có mutable không?
-4. Lambda chạy ngay hay sau khi method kết thúc?
-5. Lambda có được lưu vào collection/listener/executor lâu dài không?
-6. Capture `this` có giữ object graph lớn không?
-7. Bound method reference có giữ receiver lâu hơn dự kiến không?
-8. Có nhiều thread cùng đọc/ghi captured object không?
-9. Có cần Atomic/lock/concurrent collection không?
-10. Tôi có đang dựa vào lambda object identity không?
-11. Tôi có đang giả định một lambda luôn cấp phát mới không?
-12. Có thật sự cần low-level LambdaMetafactory không?
-13. Có thể viết method reference/lambda đơn giản hơn không?
-14. Method/class có đang tiến gần giới hạn class-file không?
-15. Đã đo allocation bằng JMH/profiler chưa?
-16. Đã kiểm tra đúng JVM, heap, stack và container limits chưa?
-17. Có quản lý unregister callback khi resource đóng không?
-18. Có serialization hoặc persistence của lambda không? Nếu có, có schema bền vững hơn không?
+1. Is the local variable final/effectively final?
+2. Am I capturing a primitive value or an object reference?
+3. Is the referenced object mutable?
+4. Does the lambda run immediately or after the method finishes?
+5. Is the lambda stored in a long-lived collection/listener/executor?
+6. Does capturing `this` retain a large object graph?
+7. Does a bound method reference retain the receiver longer than expected?
+8. Do multiple threads read/write the captured object concurrently?
+9. Is an Atomic/lock/concurrent collection needed?
+10. Am I relying on lambda object identity?
+11. Am I assuming a lambda always allocates anew?
+12. Is low-level LambdaMetafactory really needed?
+13. Can a simpler method reference/lambda be written?
+14. Is the method/class approaching class-file limits?
+15. Have allocations been measured with JMH/profiler?
+16. Have the exact JVM, heap, stack, and container limits been checked?
+17. Are callbacks unregistered when resources close?
+18. Is there serialization or persistence of lambdas? If so, is there a more durable schema?
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Testing matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Capture local final | Biên dịch và kết quả đúng |
-| Capture local effectively final | Biên dịch |
-| Gán lại local đã capture | Compile-time error |
-| Tăng local đã capture | Compile-time error |
-| Capture primitive | Giá trị đúng theo thời điểm capture |
-| Capture mutable reference | Cùng object, mutation quan sát được |
-| Capture this | this là enclosing instance |
-| Bound method reference | Đúng receiver đã chọn |
-| Unbound method reference | Receiver được truyền khi invocation |
-| Capture trong vòng for | Mỗi iteration có giá trị riêng |
-| Capture trong enhanced-for | Kiểm tra semantics từng iteration |
-| Callback trả ra khỏi method | Giá trị capture vẫn dùng được |
-| Callback lưu lâu dài | Không giữ object graph/resource ngoài ý muốn |
-| Lambda chạy nhiều thread | Shared mutable state an toàn |
-| So sánh lambda identity | Code không dựa vào identity |
-| Runtime khác nhau | Behavior functional interface giống nhau |
-| Compiler khác nhau | Không phụ thuộc class name/bytecode layout |
-| JIT bật/tắt | Kết quả semantics giống nhau |
-| Allocation profiling | Đo trên workload có warmup |
-| Class-file lớn | Nhận diện đúng limit và chia code hợp lý |
+| Capture final local | Compiles and produces correct result |
+| Capture effectively final local | Compiles |
+| Reassign captured local | Compile-time error |
+| Increment captured local | Compile-time error |
+| Capture primitive | Value matches capture time |
+| Capture mutable reference | Same object, mutations observable |
+| Capture `this` | `this` is enclosing instance |
+| Bound method reference | Correct selected receiver |
+| Unbound method reference | Receiver supplied at invocation |
+| Capture in `for` loop | Each iteration has its own value |
+| Capture in enhanced-for | Verify per-iteration semantics |
+| Callback returned from method | Captured value remains usable |
+| Long-lived callback | Does not retain object graph/resources unexpectedly |
+| Multi-threaded lambda execution | Shared mutable state is safe |
+| Lambda identity comparison | Code does not rely on identity |
+| Different runtimes | Same functional interface behavior |
+| Different compilers | No dependency on class names/bytecode layout |
+| JIT enabled/disabled | Same semantic results |
+| Allocation profiling | Measured on warmed-up workload |
+| Large class files | Properly identify limits and split code sensibly |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Capture trong lambda là gì?
+**Question 1.** What is capture in a lambda?
 
-**Đáp án:** Sử dụng local variable, parameter, this hoặc receiver từ phạm vi bên ngoài lambda để tạo function object có thể dùng các giá trị đó khi invocation.
+**Answer:** Using a local variable, parameter, `this`, or receiver from the enclosing scope of a lambda to produce a function object that can use those values upon invocation.
 
-**Câu 2.** Local variable được capture phải thỏa điều kiện nào?
+**Question 2.** What condition must a captured local variable satisfy?
 
-**Đáp án:** Phải final hoặc effectively final.
+**Answer:** It must be final or effectively final.
 
-**Câu 3.** Biến effectively final có cần khai báo từ khóa final không?
+**Question 3.** Does an effectively final variable need to be declared with the `final` keyword?
 
-**Đáp án:** Không. Compiler suy ra từ việc biến không bị gán lại.
+**Answer:** No. The compiler infers it from the variable not being reassigned.
 
-**Câu 4.** Vì sao capture local primitive khác capture object reference?
+**Question 4.** Why does capturing a local primitive differ from capturing an object reference?
 
-**Đáp án:** Primitive là giá trị primitive; reference là giá trị trỏ tới object. Mutation của object vẫn có thể quan sát qua cùng reference.
+**Answer:** A primitive is a primitive value; a reference is a value pointing to an object. Mutations to the object remain observable through the same reference.
 
-**Câu 5.** Reference final có làm object immutable không?
+**Question 5.** Does a `final` reference make an object immutable?
 
-**Đáp án:** Không. Nó chỉ ngăn gán lại reference.
+**Answer:** No. It only prevents reassigning the reference.
 
-**Câu 6.** Có thể capture một biến for-loop đang tăng trực tiếp không?
+**Question 6.** Can an incrementing `for`-loop variable be captured directly?
 
-**Đáp án:** Không nếu biến đó không effectively final. Tạo biến final/effectively final cho từng iteration.
+**Answer:** No if that variable is not effectively final. Create a final/effectively final variable per iteration.
 
-**Câu 7.** this trong lambda trỏ tới đâu?
+**Question 7.** What does `this` inside a lambda point to?
 
-**Đáp án:** Enclosing instance, không phải một object this riêng của lambda.
+**Answer:** The enclosing instance, not a separate `this` object of the lambda.
 
-**Câu 8.** `service::handle` có capture không?
+**Question 8.** Does `service::handle` capture?
 
-**Đáp án:** Có. Đây là bound method reference, receiver `service` được xác định tại thời điểm tạo expression.
+**Answer:** Yes. It is a bound method reference; the receiver `service` is determined when the expression is created.
 
-**Câu 9.** `Type::instanceMethod` có capture receiver cụ thể không?
+**Question 9.** Does `Type::instanceMethod` capture a specific receiver?
 
-**Đáp án:** Không. Receiver được cung cấp như input khi functional method được gọi.
+**Answer:** No. The receiver is supplied as input when the functional method is called.
 
-**Câu 10.** Lambda evaluation có chạy thân lambda ngay không?
+**Question 10.** Does lambda evaluation immediately run the lambda body?
 
-**Đáp án:** Không. Nó tạo function object reference; thân chạy khi functional method được invocation.
+**Answer:** No. It produces a function object reference; the body runs upon functional method invocation.
 
-**Câu 11.** JLS có bắt buộc mỗi lambda evaluation cấp phát object mới không?
+**Question 11.** Does the JLS require every lambda evaluation to allocate a new object?
 
-**Đáp án:** Không. Implementation có thể cấp phát instance mới hoặc tham chiếu instance phù hợp đã có.
+**Answer:** No. An implementation may allocate a new instance or refer to an existing suitable instance.
 
-**Câu 12.** Có thể dùng == để xác định hai lambda có cùng object không?
+**Question 12.** Can `==` be used to determine whether two lambdas are the same object?
 
-**Đáp án:** Không được dựa vào kết quả đó; identity không được bảo đảm.
+**Answer:** You must not rely on that result; identity is not guaranteed.
 
-**Câu 13.** Có nên synchronize trên lambda không?
+**Question 13.** Should you synchronize on a lambda?
 
-**Đáp án:** Không. Dùng lock object riêng có lifecycle rõ.
+**Answer:** No. Use a dedicated lock object with a clear lifecycle.
 
-**Câu 14.** Stateless lambda có chắc được cache không?
+**Question 14.** Are stateless lambdas guaranteed to be cached?
 
-**Đáp án:** Không. Reuse/cấp phát là implementation detail.
+**Answer:** No. Reuse/allocation is an implementation detail.
 
-**Câu 15.** Capturing lambda có chắc tạo object mới mỗi lần không?
+**Question 15.** Are capturing lambdas guaranteed to create a new object every time?
 
-**Đáp án:** Không. Implementation có thể tái sử dụng instance phù hợp.
+**Answer:** No. Implementations may reuse suitable instances.
 
-**Câu 16.** invokedynamic có phải yêu cầu của JLS không?
+**Question 16.** Is invokedynamic a requirement of the JLS?
 
-**Đáp án:** Không. Đây là strategy thường gặp của javac/runtime, không phải language guarantee.
+**Answer:** No. It is a common strategy of javac/runtime, not a language guarantee.
 
-**Câu 17.** LambdaMetafactory làm gì?
+**Question 17.** What does LambdaMetafactory do?
 
-**Đáp án:** Hỗ trợ linkage để tạo/reuse function objects cho functional interface từ implementation method handle.
+**Answer:** It supports linkage to create/reuse function objects for functional interfaces from an implementation method handle.
 
-**Câu 18.** Escape analysis dùng để làm gì?
+**Question 18.** What is escape analysis used for?
 
-**Đáp án:** Phân tích object có thoát khỏi method/thread không, từ đó hỗ trợ các tối ưu như loại bỏ một số allocation/lock.
+**Answer:** Analyzing whether an object escapes a method/thread, thereby supporting optimizations like eliminating certain allocations/locks.
 
-**Câu 19.** Scalar replacement có đồng nghĩa object được cấp phát trên stack không?
+**Question 19.** Does scalar replacement mean an object is allocated on the stack?
 
-**Đáp án:** Không. Nó có thể loại bỏ object allocation và xử lý field như scalar values.
+**Answer:** No. It can eliminate the object allocation and treat fields as scalar values.
 
-**Câu 20.** Effectively final có bảo vệ mutable object khỏi race condition không?
+**Question 20.** Does effectively final protect a mutable object from race conditions?
 
-**Đáp án:** Không. Nó chỉ giới hạn việc gán lại local binding; object vẫn cần concurrency policy.
+**Answer:** No. It only restricts reassigning the local binding; the object still needs a concurrency policy.
 
-**Câu 21.** Vì sao callback có thể giữ service object sống lâu?
+**Question 21.** Why can a callback keep a service object alive for a long time?
 
-**Đáp án:** Lambda/method reference capture `this` hoặc receiver; callback còn reachable thì object graph có thể còn reachable.
+**Answer:** The lambda/method reference captures `this` or the receiver; while the callback remains reachable, the object graph can remain reachable.
 
-**Câu 22.** JVM có giới hạn số captured local variables cố định cho mọi implementation không?
+**Question 22.** Does the JVM have a fixed maximum number of captured local variables across all implementations?
 
-**Đáp án:** JLS không quy định một con số capture độc lập. Compiler/runtime còn phải tuân thủ các giới hạn class-file/JVM phù hợp với representation được chọn.
+**Answer:** The JLS does not specify an independent capture number. Compilers/runtimes must still obey class-file/JVM limits appropriate for the chosen representation.
 
-**Câu 23.** Giới hạn 255 parameters áp dụng cho điều gì?
+**Question 23.** What does the 255-parameter limit apply to?
 
-**Đáp án:** Method descriptor parameter units trong JVM, bao gồm slot `this` cho instance method và hai units cho long/double; không phải một giới hạn portable “255 lambda captures”.
+**Answer:** Method descriptor parameter units in the JVM, including the `this` slot for instance methods and two units for long/double; not a portable “255 lambda captures” limit.
 
-**Câu 24.** `Runtime.maxMemory()` trả về gì?
+**Question 24.** What does `Runtime.maxMemory()` return?
 
-**Đáp án:** Mức heap tối đa JVM sẽ cố gắng sử dụng theo cấu hình hiện tại, không phải free heap hoặc object size tối đa.
+**Answer:** The maximum amount of heap the JVM will attempt to use under the current configuration, not free heap or maximum object size.
 
-**Câu 25.** Nên đo allocation của lambda bằng cách nào?
+**Question 25.** How should lambda allocations be measured?
 
-**Đáp án:** Dùng benchmark/profiler phù hợp như JMH và allocation profiling trên workload/JDK thực, không đếm object theo source syntax.
+**Answer:** Use an appropriate benchmark/profiler such as JMH and allocation profiling on the real workload/JDK, not counting objects from source syntax.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **Capture** cho phép lambda/method reference sử dụng dữ liệu từ ngữ cảnh bên ngoài. Evaluation, capture và invocation là những thời điểm khác nhau.
-- Local variable, parameter và exception parameter được capture phải **final hoặc effectively final**.
-- Capture primitive và capture reference có semantics khác nhau. Reference effectively final vẫn có thể trỏ tới object mutable.
-- Trong lambda, `this` là enclosing instance. Bound method reference như `service::handle` giữ receiver đã chọn.
-- **Không có bảo đảm lambda được cấp phát mới mỗi lần**. Runtime có thể tạo object hoặc reuse object phù hợp; identity không được dự đoán.
-- javac thường dùng `invokedynamic`/`LambdaMetafactory`, nhưng bytecode, class name và object layout là implementation details.
-- JIT/HotSpot có thể dùng escape analysis và scalar replacement để loại bỏ một số allocations; tối ưu không phải contract để code dựa vào.
-- Capture `this`/receiver có thể giữ object graph sống lâu; quản lý callback lifecycle và memory retention.
-- **JLS không đặt một con số captured variables tối đa phổ quát**. JVMS có các giới hạn class-file chung như constant pool, method code, locals, parameters và array dimensions.
-- Heap, stack, object size và thread capacity phụ thuộc JVM/OS/configuration; đo trên runtime thực.
-- **Java 8 demo đã biên dịch và chạy** để xác minh effectively-final capture, per-loop capture, mutable reference, bound method reference, this và predicate composition.
+- **Capture** allows lambdas/method references to use data from the enclosing context. Evaluation, capture, and invocation are distinct moments in time.
+- Captured local variables, parameters, and exception parameters must be **final or effectively final**.
+- Capturing primitives and capturing references have different semantics. An effectively final reference can still point to a mutable object.
+- In a lambda, `this` is the enclosing instance. Bound method references like `service::handle` hold the selected receiver.
+- **There is no guarantee that a lambda is freshly allocated each time**. The runtime may create an object or reuse a suitable existing one; identity is unpredictable.
+- javac commonly uses `invokedynamic`/`LambdaMetafactory`, but bytecode, class names, and object layouts are implementation details.
+- The JIT/HotSpot may use escape analysis and scalar replacement to eliminate certain allocations; optimizations are not contracts for code to rely on.
+- Capturing `this`/receivers can retain object graphs longer; manage callback lifecycles and memory retention.
+- **The JLS does not set a universal maximum number of captured variables**. The JVMS has general class-file limits such as constant pool, method code, locals, parameters, and array dimensions.
+- Heap, stack, object size, and thread capacity depend on the JVM/OS/configuration; measure on the actual runtime.
+- **The Java 8 demo compiled and ran** to verify effectively-final capture, per-loop capture, mutable references, bound method references, `this`, and predicate composition.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Java Language Specification 8 — Lambda Expressions, `15.27](https://docs.oracle.com/javase/specs/jls/se8/html/jls-15.html#jls-15.27)
 - [Java Language Specification 26 — Lambda Expressions, `15.27](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.27)

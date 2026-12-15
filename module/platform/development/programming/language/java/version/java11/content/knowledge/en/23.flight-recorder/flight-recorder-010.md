@@ -1,55 +1,55 @@
-# Java 11+ — Flight Recorder: Đọc bản ghi bằng công cụ phân tích tương thích
+# Java 11+ — Flight Recorder: Reading Recordings with Compatible Analysis Tools
 
-## 1. Mục tiêu: từ tệp `.jfr` đến kết luận có thể kiểm chứng
+## 1. Objective: From a `.jfr` File to Verifiable Conclusions
 
-**Java Flight Recorder (JFR)** là cơ chế ghi các sự kiện có dấu thời gian từ JVM và ứng dụng Java. Kết quả có thể lưu trong một tệp **`.jfr`** để điều tra CPU, GC, cấp phát, luồng, khóa đồng bộ, I/O và các sự kiện ứng dụng tự định nghĩa. JFR đã được tích hợp trong **OpenJDK/JDK 11** và các JDK hiện đại; đây là kiến thức vẫn đang áp dụng.
+**Java Flight Recorder (JFR)** is a mechanism for recording timestamped events from the JVM and Java applications. Output can be saved in a **`.jfr`** file to investigate CPU, GC, allocations, threads, synchronization locks, I/O, and application-defined events. JFR has been integrated into **OpenJDK/JDK 11** and modern JDKs; this knowledge remains directly applicable.
 
-Để đọc một bản ghi đúng cách, cần phân biệt:
+To read a recording properly, distinguish:
 
-- **Tạo/ghi bản ghi**: JVM hoặc API `jdk.jfr.Recording` thu thập events theo cấu hình và ghi tệp `.jfr`.
-- **Đọc nhanh qua command line**: công cụ **`jfr`** của JDK có thể tóm tắt, liệt kê metadata hoặc in sự kiện theo bộ lọc.
-- **Phân tích trực quan**: **JDK Mission Control (JMC)** mở tệp để xem timeline, phân tích tự động, biểu đồ, thread/lock, GC và những dữ liệu có sẵn.
-- **Đọc có lập trình**: **`jdk.jfr.consumer.RecordingFile`** và **`RecordedEvent`** trên Java 11 cho phép duyệt, lọc, tổng hợp events.
-- **Kiểm tra tương thích**: công cụ đọc phải hiểu **định dạng tệp, metadata và event schemas** của runtime đã ghi; không suy ra rằng mọi tool/version đều xử lý đầy đủ mọi bản ghi mới.
-- **Bảo vệ dữ liệu**: bản ghi có thể chứa stack trace, tên lớp/phương thức/luồng, đường dẫn, args hoặc trường do ứng dụng ghi. Không nên coi `.jfr` là tệp vô hại để chia sẻ công khai.
+- **Creating/capturing recordings:** the JVM or `jdk.jfr.Recording` API collects events per configuration and writes a `.jfr` file.
+- **Quick CLI inspection:** the JDK's **`jfr`** tool summarizes, lists metadata, or prints filtered events.
+- **Visual analysis:** **JDK Mission Control (JMC)** opens files to inspect timelines, automated analysis, charts, threads/locks, GC, and available data.
+- **Programmatic reading:** **`jdk.jfr.consumer.RecordingFile`** and **`RecordedEvent`** on Java 11 allow iterating, filtering, and aggregating events.
+- **Compatibility verification:** the reader must understand the **file format, metadata, and event schemas** of the runtime that produced it; do not assume every tool/version handles every newer recording completely.
+- **Data protection:** a recording can contain stack traces, class/method/thread names, paths, args, or application-logged fields. Never treat `.jfr` as a harmless file for public sharing.
 
-**`.jfr` là tệp nhị phân**, không phải log text hoặc JSON chuẩn. Mở nó bằng text editor/`grep` trên raw bytes không phải cách phân tích đáng tin. Khi cần JSON hoặc định dạng hiển thị, hãy **xuất từ công cụ JFR có khả năng đọc tệp**.
+**A `.jfr` file is binary**, not a text log or standard JSON. Opening it in a text editor or running `grep` on raw bytes is not reliable analysis. When you need JSON or human-readable output, **export from a JFR-capable reader**.
 
-Bài này trình bày quy trình **đọc bằng công cụ phân tích tương thích** và ví dụ **tạo một bản ghi .jfr thật, phân tích lại bằng API Java 11 và `jfr`**, có stdout xác định. Không yêu cầu dịch vụ ngoài Internet.
+This lesson covers the workflow of **reading with compatible analysis tools** alongside a runnable example that **creates a real `.jfr` recording and analyzes it via the Java 11 API and `jfr`** with deterministic stdout. No external Internet services are needed.
 
-## 2. Phân biệt JFR, JMC, công cụ `jfr` và `.jfc`
+## 2. Distinguishing JFR, JMC, the `jfr` Tool, and `.jfc`
 
-| Thành phần | Vai trò | Có trong JDK 11? | Khi dùng |
+| Component | Role | Included in JDK 11? | When to Use |
 | --- | --- | --- | --- |
-| **JFR** | Bộ ghi sự kiện bên trong JVM và API `jdk.jfr`. | **Có** ở các bản JDK 11 triển khai JFR. | Khi cần chụp hoạt động JVM/ứng dụng. |
-| **`.jfr`** | Tệp bản ghi nhị phân chứa dữ liệu và metadata sự kiện. | Được JFR tạo ra. | Đầu vào cho công cụ đọc/phân tích. |
-| **`jfr` CLI** | Đọc tệp, in sự kiện, xem tổng hợp/metadata. | Có trong JDK hỗ trợ công cụ này; kiểm tra `jfr help` của bản cài. | Xem nhanh, lọc event, trích xuất để điều tra. |
-| **JDK Mission Control (JMC)** | Ứng dụng GUI phân tích JFR và giám sát JVM. | **Không phải ứng dụng GUI được đóng sẵn trong JDK 11 thông thường**; cài riêng bản JMC phù hợp. | Điều tra tương tác và xem các tương quan trên timeline. |
-| **`jdk.jfr.consumer`** | Java API đọc `.jfr`, ví dụ `RecordingFile`/`RecordedEvent`. | **Có** trong module `jdk.jfr` của Java 11. | Xây phân tích, báo cáo hoặc trích lọc tự động bằng Java. |
-| **`.jfc`** | Tệp cấu hình Flight Recorder để chọn loại sự kiện và ngưỡng thu thập. | Có cấu hình JFR của JDK. | Cấu hình **khi ghi**, không phải bản ghi dữ liệu. |
+| **JFR** | In-JVM event recorder and `jdk.jfr` API. | **Yes**, in JDK 11 builds shipping JFR. | When capturing JVM/application activity. |
+| **`.jfr`** | Binary recording file holding event data and metadata. | Created by JFR. | Input to readers/analysis tools. |
+| **`jfr` CLI** | Reads files, prints events, shows summaries/metadata. | Included in JDKs supporting this tool; check `jfr help` on your install. | Quick checks, event filtering, extraction for investigation. |
+| **JDK Mission Control (JMC)** | GUI application for analyzing JFR and monitoring JVMs. | **Not bundled as a built-in GUI in standard JDK 11**; install a matching JMC release separately. | Interactive exploration and timeline correlation. |
+| **`jdk.jfr.consumer`** | Java API to read `.jfr` files, e.g., `RecordingFile`/`RecordedEvent`. | **Yes**, inside module `jdk.jfr` of Java 11. | Building automated analyzers, reports, or extractors in Java. |
+| **`.jfc`** | Flight Recorder configuration file choosing event types and thresholds. | Ships with JDK JFR configs. | Configuration **during recording**, not recorded data. |
 
-**Đừng gửi một tệp `.jfc` cho JMC và mong thấy các sự kiện đã được ghi:** `.jfc` chỉ mô tả settings. Tệp cần mở khi phân tích là **`.jfr`**.
+**Do not feed a `.jfc` file to JMC expecting to see recorded events:** `.jfc` only describes settings. The file to open for analysis is **`.jfr`**.
 
-Tên `JFR` thường được dùng cho **cơ chế ghi**, còn `JMC` là **công cụ phân tích/GUI**. Chúng phối hợp với nhau nhưng có vòng đời phát hành/phiên bản khác nhau. Không suy luận rằng JDK đã cài là có ngay cửa sổ JMC.
+The name `JFR` usually refers to the **recording engine**, while `JMC` is the **analysis/GUI tool**. They work together but have separate release lifecycles and versioning. Do not assume an installed JDK automatically includes a JMC window.
 
-### Tại sao “tương thích” quan trọng?
+### Why Does "Compatibility" Matter?
 
-Một tệp `.jfr` có **metadata type**, danh sách events và fields. Khi JVM/runtime mới bổ sung một event, một field hoặc encoding mới, tool phân tích cũ có thể:
+A `.jfr` file contains **type metadata**, event lists, and fields. When a newer JVM/runtime adds a new event, field, or encoding, an older analysis tool may:
 
-- Đọc file nhưng **không hiển thị** đúng một số events/fields;
-- Không có giao diện phân tích chuyên biệt cho sự kiện mới;
-- Báo không hiểu phiên bản/định dạng;
-- Từ chối đọc toàn bộ file nếu file version vượt khả năng parser.
+- Open the file yet **fail to display** some events/fields properly;
+- Lack specialized analysis views for newer events;
+- Report an unrecognized version/format;
+- Refuse to read the entire file if its version exceeds parser support.
 
-Cách xử lý an toàn: **kiểm tra JDK đã tạo file và bản JMC/JDK của công cụ đọc**; ưu tiên phiên bản reader có hỗ trợ bản ghi đó. Dù tool đọc được file, vẫn cần kiểm tra event names, fields, timestamp và dữ liệu có thực sự đủ để đưa ra kết luận.
+Safe handling: **check the JDK that generated the file and the JMC/JDK version of your reader**; prefer a reader version supporting that recording. Even if a tool opens the file, verify that event names, fields, timestamps, and values are complete enough before drawing conclusions.
 
-**Không phải lúc nào cũng cần nâng JVM production** để mở một bản ghi: có thể sử dụng công cụ `jfr`/JMC của một JDK mới hơn **trên máy phân tích riêng**. Tính tương thích theo chiều đó cũng phải được thử với file cụ thể; không có quy tắc “mọi bản JFR luôn đọc được mọi file”.
+**You do not always need to upgrade a production JVM** just to inspect a recording: you can run `jfr`/JMC from a newer JDK **on a separate analysis machine**. Verify compatibility in that direction on the specific file as well; there is no blanket rule that "every JFR tool reads every file."
 
-## 3. Quy trình đọc nhanh một bản ghi có sẵn
+## 3. Quick Workflow for Reading an Existing Recording
 
-Giả sử bạn đã có tệp **`sample.jfr`** trong thư mục đang làm việc. Nếu chưa có, mục 8 hướng dẫn tạo tệp thật bằng Java.
+Suppose you already have **`sample.jfr`** in your working directory. If not, Section 8 guides you through generating a real one with Java.
 
-### Bước 1 — Xác định runtime và công cụ đang dùng
+### Step 1 — Identify the Runtime and Tools in Use
 
 ```bash
 java -version
@@ -57,33 +57,33 @@ javac -version
 jfr help
 ```
 
-Những lệnh này cho biết runtime/compiler và danh sách lệnh được công cụ `jfr` hiện có hỗ trợ. Trong môi trường có nhiều JDK, phải chú ý lệnh `java` và `jfr` có thể đến từ **hai JDK khác nhau** theo `PATH`. Nếu nghi ngờ, gọi `jfr` từ **thư mục `bin` của JDK được chọn** hoặc kiểm tra đường dẫn thực tế theo hệ điều hành.
+These commands show the runtime/compiler and the subcommands supported by the available `jfr` executable. On systems with multiple JDKs, watch out that `java` and `jfr` might come from **two different JDKs** on `PATH`. If unsure, invoke `jfr` directly from the **selected JDK's `bin` directory** or check the resolved executable path for your OS.
 
-Cẩn thận với tài liệu tham khảo: các JDK hiện đại có thể có **subcommand mới** như `jfr view`, `jfr scrub` hoặc thêm option khác. Không đưa các lệnh đó vào workflow yêu cầu **chắc chắn chạy trên JDK 11** khi chưa xác minh help của bản 11 đang dùng. Các thao tác nền tảng phù hợp cho bài này là **`summary`, `print` và `metadata`**.
+Be careful with reference docs: modern JDKs add **new subcommands** like `jfr view`, `jfr scrub`, or extra flags. Do not put those commands into workflows **required to run on JDK 11** without checking your JDK 11 `help` output first. The core portable operations for this lesson are **`summary`, `print`, and `metadata`**.
 
-### Bước 2 — Xem tổng quan bản ghi
+### Step 2 — Get an Overview of the Recording
 
 ```bash
 jfr summary sample.jfr
 ```
 
-Lệnh này hiển thị các thông tin tổng hợp như số chunk, version, khoảng thời gian và thống kê **loại sự kiện / số lần / kích thước**. Trước khi mở toàn bộ file, hãy trả lời:
+This shows summary details such as chunk count, version, time span, and statistics by **event type / count / size**. Before dumping the whole file, answer:
 
-- Đây có thật sự là một tệp `.jfr` mà công cụ đọc được không?
-- Khoảng thời gian của recording có bao phủ thời điểm cần điều tra không?
-- Event type mình cần có xuất hiện không, và **đếm có lớn hơn 0** không?
-- File có kích thước/số events rất lớn khiến việc in toàn bộ trở nên tốn kém không?
-- Những events quan trọng có thể đã bị tắt bởi recording configuration hay không?
+- Is this truly a `.jfr` file the tool can read?
+- Does the recording's time span cover the incident window?
+- Does the target event type appear, and is its **count greater than 0**?
+- Is the file so large or event-heavy that printing everything would be expensive?
+- Could critical events have been disabled by the recording configuration?
 
-Với tệp sinh ở mục 8, dòng tổng hợp có **`demo.WorkStep` với count 3**. Các số khác như kích thước file, thời gian bắt đầu, duration và tổng events phụ thuộc JDK, máy chạy và cấu hình recording; **không** dùng chúng làm expected output tuyệt đối.
+With the file generated in Section 8, the summary includes **`demo.WorkStep` with count 3**. Other values like file size, start time, duration, and total events depend on the JDK, machine, and recording config; **do not** treat them as fixed expected output.
 
-### Bước 3 — Chỉ in events đang quan tâm
+### Step 3 — Print Only Events of Interest
 
 ```bash
 jfr print --events demo.WorkStep sample.jfr
 ```
 
-Bộ lọc **`--events`** giúp tránh hàng nghìn dòng system events không liên quan. Với example, output sẽ có **ba đối tượng `demo.WorkStep`**, lần lượt mang:
+The **`--events`** filter avoids thousands of unrelated system event lines. For the example, output shows **three `demo.WorkStep` entries**, carrying:
 
 ```text
 phase = "parse"
@@ -96,68 +96,68 @@ phase = "write"
 items = 30
 ```
 
-Đây là **những dòng field đã trích ra từ output thật**; `jfr print` còn in timestamp, duration, object nesting và các trường hệ thống tùy event, nên không trình bày khối trên như **toàn bộ** output.
+These are **field lines extracted from actual output**; `jfr print` also prints timestamps, durations, nested objects, and system fields depending on the event, so do not mistake the block above for the **entire** output.
 
-Bộ lọc là **event type name**, không nhất thiết là nhãn hiển thị của GUI. Sự kiện do Java định nghĩa bằng `@Name("demo.WorkStep")` sẽ có tên type `demo.WorkStep`, còn các sự kiện của JVM thường có dạng `jdk.CPULoad`, `jdk.GarbageCollection`, `jdk.JavaMonitorEnter`... Tên thực tế cần kiểm tra bằng metadata/summary của chính tệp, không áp đặt một danh sách bất biến cho mọi JDK.
+The filter uses the **event type name**, not necessarily the GUI display label. A Java event annotated `@Name("demo.WorkStep")` has type name `demo.WorkStep`, while JVM events use names like `jdk.CPULoad`, `jdk.GarbageCollection`, `jdk.JavaMonitorEnter`, etc. Verify actual names from the file's metadata/summary rather than assuming an unchanging list across every JDK.
 
-### Bước 4 — Xuất dạng máy đọc được
+### Step 4 — Export in Machine-Readable Format
 
 ```bash
 jfr print --json --events demo.WorkStep sample.jfr
 ```
 
-JSON là **kết quả xuất ra bởi CLI**, không phải byte layout gốc của `.jfr`. Nó phù hợp để xem hoặc đưa vào pipeline parsing có kiểm soát. Với tệp lớn, xuất toàn bộ JSON ra stdout có thể chiếm RAM, CPU và log storage; lọc events trước và tránh lưu dữ liệu nhạy cảm không cần thiết.
+JSON is **CLI-exported output**, not the native byte layout of `.jfr`. It works well for inspection or feeding controlled parsing pipelines. On large files, dumping everything as JSON to stdout can consume heavy RAM, CPU, and log storage; filter events first and avoid retaining sensitive fields unnecessarily.
 
-Ngoài JSON, những phiên bản `jfr print` hỗ trợ `--xml` có thể xuất XML; phải kiểm tra help của JDK đang dùng nếu dựa vào một option cụ thể.
+Besides JSON, `jfr print` versions supporting `--xml` can export XML; check your JDK's help before depending on a specific flag.
 
-### Bước 5 — Kiểm tra schema/metadata
+### Step 5 — Inspect Schema/Metadata
 
 ```bash
 jfr metadata sample.jfr
 ```
 
-Metadata giúp xác nhận tên event type, category, kiểu field, annotation như timestamp/timespan/label và cách biểu diễn nested values. **Không nên đoán field** (ví dụ `durationMs`, `threadName`) chỉ từ màn hình GUI rồi gọi API `getString(...)`; hãy dùng tên field có trong bản ghi và kiểm tra kiểu thật.
+Metadata confirms event type names, categories, field types, annotations like timestamp/timespan/label, and nested value representations. **Do not guess field names** (e.g., `durationMs`, `threadName`) from GUI labels and call `getString(...)`; use actual field names present in the recording and check their types.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Event type ID** có thể thay đổi giữa recordings/runtime; không dùng một con số event ID cố định để parse mọi file.
-- **Event type name** có ích cho bộ lọc nhưng không bảo đảm fields y hệt qua mọi JDK/plugin.
-- **Nhãn hiển thị** từ `@Label` và **tên field kỹ thuật** có thể khác nhau.
-- Nếu thiếu field hoặc kiểu thay đổi, cần fallback có chủ đích hoặc báo version incompatibility, không tự gán giá trị 0 rồi kết luận “không có hoạt động”.
+- **Event type IDs** can vary across recordings/runtimes; never hardcode a numeric event ID to parse arbitrary files.
+- **Event type names** are useful for filtering, though exact fields may still differ across JDKs/plugins.
+- **Display labels** from `@Label` and **technical field names** can differ.
+- If a field is missing or its type changes, handle it with an explicit fallback or report version incompatibility rather than substituting `0` and concluding "no activity."
 
-## 4. Phân tích bằng JDK Mission Control (JMC)
+## 4. Analyzing with JDK Mission Control (JMC)
 
-**JMC** là công cụ GUI phù hợp khi muốn hiểu **mối quan hệ giữa các events và diễn biến theo thời gian**, thay vì chỉ xem từng bản ghi text.
+**JMC** is the GUI tool suited for understanding **relationships between events and timeline progression**, rather than reading single text records.
 
-Quy trình chung:
+General workflow:
 
-1. Cài **bản JMC phù hợp** từ nguồn phát hành chính thức, phù hợp với môi trường và định dạng JFR đang phân tích. JMC chạy như một ứng dụng riêng; không mặc định có sẵn trong JDK.
-2. Mở JMC, dùng chức năng **Open File** trong menu hoặc mở một tệp `.jfr` bằng giao diện của JMC. Tên menu/vị trí màn hình có thể khác giữa các bản JMC.
-3. Xem **Automated Analysis Results** để tìm cảnh báo và gợi ý ban đầu. Đây là **heuristic/rule-based analysis**, không phải bằng chứng nguyên nhân gốc.
-4. Chọn **khoảng thời gian (time range)** liên quan đến sự cố: giảm nhiễu do dữ liệu trước/sau.
-5. Dùng các trang và views như **Event Browser**, **Threads**, **Memory/GC**, **Code/Method Profiling**, **Locks** và **I/O** theo dữ liệu có trong file và tính năng của JMC đã cài.
-6. Duyệt **event type tự định nghĩa** trong Event Browser; với ví dụ mục 8, tìm `demo.WorkStep` hoặc nhóm category **Demo / Workflow** và xem các field `phase`, `items`.
-7. Đối chiếu timestamps, durations, thread/stack information, GC events và application events trước khi kết luận. Không chỉ nhìn một cột “hot method” rồi tuyên bố đã tìm đúng bottleneck.
-8. Lưu lại **thời gian, filter, recording source, JDK và phiên bản JMC** khi chia sẻ kết quả điều tra, để người khác tái hiện.
+1. Install a **compatible JMC release** from an official source matching your environment and JFR format. JMC runs as a separate application and is not bundled in the JDK by default.
+2. Open JMC and use **Open File** in the menu or open the `.jfr` file through the UI. Exact menu names and panel locations vary across JMC releases.
+3. Review **Automated Analysis Results** for initial warnings and hints. These are **heuristic/rule-based checks**, not conclusive proof of root cause.
+4. Select the **time range** around the incident to filter out noise before and after.
+5. Inspect pages and views such as **Event Browser**, **Threads**, **Memory/GC**, **Code/Method Profiling**, **Locks**, and **I/O** according to available file data and installed JMC features.
+6. Browse **custom event types** in the Event Browser; for the Section 8 example, look up `demo.WorkStep` or category **Demo / Workflow** to view the `phase` and `items` fields.
+7. Cross-check timestamps, durations, thread/stack info, GC events, and application events before concluding. Never glance at a "hot method" column alone and declare the bottleneck found.
+8. Record **timestamps, filters, recording source, JDK, and JMC version** when sharing findings so others can reproduce them.
 
-<escape>Lưu ý:</escape> các recordings lấy từ JDK cũ thường có thể được đọc trong nhiều bản JMC mới, nhưng đây không phải giấy phép bỏ qua kiểm tra tương thích thực tế. Khi JMC không mở được, hãy phân biệt lỗi format, lỗi file bị cắt, lỗi quyền truy cập và phiên bản JMC quá cũ; xác minh thêm bằng **`jfr summary`** và một reader khác nếu cần.
+<escape>Note:</escape> recordings captured on older JDKs can often be opened in newer JMC versions, yet that is not an excuse to skip actual compatibility checks. If JMC fails to open a file, distinguish format errors, truncated files, access permission errors, and an outdated JMC version; cross-check with **`jfr summary`** and another reader if needed.
 
-### Màn hình nào hữu ích cho từng câu hỏi?
+### Which Views Help With Each Question?
 
-| Câu hỏi điều tra | Dữ liệu/view nên tìm | Cẩn trọng |
+| Investigation Question | Data/Views to Check | Caution |
 | --- | --- | --- |
-| Vì sao latency tăng? | Thread states, lock contention, socket/file I/O, method samples, custom duration events. | Correlation **không tự chứng minh** nguyên nhân. |
-| Có GC pause liên quan? | GarbageCollection, GC phases, allocation events, heap usage. | Recording có thể không bật mọi GC event cần thiết. |
-| Chương trình dùng CPU ở đâu? | Execution samples, allocation, method/stack views. | **Sampling** cho thống kê, không phải đếm tuyệt đối số lời gọi. |
-| Thread nào đang chờ khóa? | Java monitor enter/wait, thread park, stack traces. | Threshold có thể lọc bỏ wait ngắn. |
-| Mạng/đĩa có nghẽn? | Socket read/write, file read/write, durations và thread context. | Thời gian chờ không đồng nghĩa lượng byte hoặc server lỗi. |
-| Các bước nghiệp vụ mất bao lâu? | Custom events có `@Name`, `@Label`, duration và field metadata. | Cần event được bật và commit đúng; không nên ghi dữ liệu cá nhân vào event. |
+| Why did latency rise? | Thread states, lock contention, socket/file I/O, method samples, custom duration events. | Correlation **does not prove** causation. |
+| Are GC pauses involved? | GarbageCollection, GC phases, allocation events, heap usage. | The recording might not enable all needed GC events. |
+| Where is the program spending CPU? | Execution samples, allocations, method/stack views. | **Sampling** yields statistical estimates, not exact call counts. |
+| Which threads are waiting on locks? | Java monitor enter/wait, thread park, stack traces. | Thresholds may filter out short waits. |
+| Is network/disk bottlenecked? | Socket read/write, file read/write, durations and thread context. | Wait duration does not automatically imply byte volume or server errors. |
+| How long did business steps take? | Custom events with `@Name`, `@Label`, duration, and field metadata. | Events must be enabled and committed properly; never log personal data. |
 
-**JMC không phải bản thân cơ chế recording.** Nó có thể mở một `.jfr` đã lưu ở nơi khác và chạy offline, miễn phiên bản tương thích và chính sách bảo mật cho phép.
+**JMC is not the recording mechanism itself.** It can open a saved `.jfr` file offline on another machine as long as versions are compatible and security policies allow it.
 
-## 5. Phân tích bằng Java 11 API: `jdk.jfr.consumer`
+## 5. Analyzing with the Java 11 API: `jdk.jfr.consumer`
 
-Từ Java 11, có thể dùng **API chính thức** thay vì parse byte format tự tạo:
+Since Java 11, you can use the **official API** instead of writing a custom binary parser:
 
 ```java
 try (RecordingFile reader = new RecordingFile(Path.of("sample.jfr"))) {
@@ -168,82 +168,82 @@ try (RecordingFile reader = new RecordingFile(Path.of("sample.jfr"))) {
 }
 ```
 
-Đây là snippet cần đặt trong một method có xử lý `IOException` và import `Path`, `RecordingFile`, `RecordedEvent`. Mục 8 có chương trình đầy đủ.
+This snippet belongs inside a method handling `IOException` with imports for `Path`, `RecordingFile`, and `RecordedEvent`. Section 8 gives the complete program.
 
-Những đối tượng quan trọng:
+Important classes and methods:
 
-| API | Vai trò | Lưu ý khi đọc |
+| API | Role | Notes When Reading |
 | --- | --- | --- |
-| `RecordingFile(Path)` | Mở tệp JFR cho consumer API. | Dùng `try-with-resources` để đóng; API khuyến cáo chỉ đọc file từ **nguồn đáng tin**. |
-| `hasMoreEvents()` | Kiểm tra có events chưa đọc. | Đi cùng `readEvent()`; không cần giữ toàn bộ recording trong RAM. |
-| `readEvent()` | Đọc một `RecordedEvent` tiếp theo. | Có thể ném `IOException`; không truy cập field không tồn tại. |
-| `readEventTypes()` | Liệt kê các `EventType` có trong recording. | Giúp khám phá schema, không nên dùng như thống kê count của events. |
-| `RecordingFile.readAllEvents(path)` | Đọc toàn bộ events thành một `List`. | Chỉ phù hợp **file nhỏ**; Oracle nói rõ không dành cho file lớn. |
-| `RecordedEvent.getEventType()` | Lấy tên, category/fields và metadata type. | Lọc bằng `getName()` thay vì class JVM của sự kiện. |
-| `RecordedEvent.getStartTime()` | Thời điểm bắt đầu event (`Instant`). | Là timestamp, không phải duration. |
-| `RecordedEvent.getDuration()` | `Duration` của event. | Có thể bằng 0 với instant event; không phải CPU time của thread. |
-| `RecordedEvent.hasField(name)` | Kiểm tra field có tồn tại trong type đó. | Tốt cho schema khác nhau giữa runtimes. |
-| `RecordedEvent.getString/getInt/getLong/getValue` | Đọc giá trị field với kiểu tương ứng. | Cần đúng tên/kiểu; có thể lỗi nếu không phù hợp. |
-| `RecordedEvent.getThread()` | Metadata thread được ghi kèm event, hoặc `null`. | Không phải event nào cũng giữ thread. |
-| `RecordedEvent.getStackTrace()` | Stack trace khi event được commit, hoặc `null`. | Phụ thuộc event settings và runtime; không bảo đảm có stack. |
+| `RecordingFile(Path)` | Opens a JFR file for the consumer API. | Close via `try-with-resources`; API warns to read only from **trusted sources**. |
+| `hasMoreEvents()` | Checks whether unread events remain. | Paired with `readEvent()`; avoids holding the full recording in RAM. |
+| `readEvent()` | Reads the next `RecordedEvent`. | Can throw `IOException`; do not access non-existent fields. |
+| `readEventTypes()` | Lists `EventType` definitions in the recording. | Useful for schema discovery, not event count statistics. |
+| `RecordingFile.readAllEvents(path)` | Loads all events into a `List`. | Only for **small files**; Oracle explicitly notes it is not for large recordings. |
+| `RecordedEvent.getEventType()` | Retrieves name, category/fields, and type metadata. | Filter by `getName()` rather than JVM event implementation classes. |
+| `RecordedEvent.getStartTime()` | Event start timestamp (`Instant`). | A point in time, not duration. |
+| `RecordedEvent.getDuration()` | Event `Duration`. | May be zero for instant events; not thread CPU time. |
+| `RecordedEvent.hasField(name)` | Checks whether a field exists on that event type. | Essential for handling schema variations across runtimes. |
+| `RecordedEvent.getString/getInt/getLong/getValue` | Reads field values with matching types. | Requires exact name/type; throws on mismatch. |
+| `RecordedEvent.getThread()` | Thread metadata captured with event, or `null`. | Not every event records a thread. |
+| `RecordedEvent.getStackTrace()` | Stack trace at commit time, or `null`. | Depends on event settings and runtime; not guaranteed present. |
 
-**Không lưu mọi event vào `List` chỉ để đếm vài loại:** duyệt từng event qua `RecordingFile` là cách thường phù hợp hơn với recordings lớn. Lưu ý parser vẫn cần tài nguyên cho metadata/chunks; thiết lập hạn mức kích thước file, nguồn nhận và thời gian xử lý.
+**Do not load every event into a `List` just to count a few types:** streaming event-by-event with `RecordingFile` is far safer for large recordings. Remember the parser still needs resources for metadata/chunks; enforce file size limits, trusted sources, and processing timeouts.
 
-### Xử lý field không tồn tại và khác kiểu
+### Handling Missing Fields and Type Differences
 
 ```java
 if (event.hasField("items")) {
     int items = event.getInt("items");
-    // Dùng items sau khi đã xác định event type/schema phù hợp.
+    // Use items after verifying the event type/schema matches.
 }
 ```
 
-Đây là đoạn minh họa trong vòng lặp consumer. `hasField` kiểm tra **sự tồn tại**, không chứng minh giá trị chắc chắn có kiểu mong đợi. Khi cần xử lý file nhiều phiên bản, xem `EventType.getFields()` hoặc `ValueDescriptor` để kiểm tra type/metadata. Nếu schema đã thay đổi, chọn nhánh tương thích rõ ràng hoặc thông báo không hỗ trợ.
+This is an illustrative snippet inside a consumer loop. `hasField` checks **existence**, not that the value has the expected type. When supporting files from multiple versions, inspect `EventType.getFields()` or `ValueDescriptor` to check types/metadata. If a schema changed, take an explicit compatibility branch or report unsupported format rather than silently misreading.
 
-**Không dùng `event.getValue("thread.name")` cho mọi event**: cấu trúc nested fields tùy event type và có thể null. `RecordedObject` hỗ trợ đường dẫn field lồng nhau nhưng có thể ném lỗi khi một phần không tồn tại/null. Với tệp từ các JDK khác nhau, cần validate.
+**Do not blindly call `event.getValue("thread.name")` on every event**: nested field structures depend on event type and can be null. `RecordedObject` supports nested field paths but can throw if an intermediate segment is missing or null. Validate against files from different JDKs.
 
-## 6. Thiết kế một bộ đọc JFR có khả năng phân tích đúng
+## 6. Designing a JFR Reader That Analyzes Correctly
 
-Một consumer dùng trong dịch vụ phân tích cần xử lý:
+A consumer used in an analysis service must handle:
 
-1. **Nguồn file và giới hạn:** chỉ tiếp nhận `.jfr` từ nơi đáng tin, giới hạn kích thước, số file, timeout, CPU/RAM và quyền đọc. Không parse các tệp lạ từ Internet trực tiếp trong một dịch vụ có đặc quyền cao.
-2. **Version/metadata:** lưu JDK source, tool reader version; xem `jfr summary` hoặc metadata trước khi ánh xạ vào schema nghiệp vụ.
-3. **Streaming iteration:** ưu tiên `hasMoreEvents/readEvent` hơn `readAllEvents` khi recording lớn.
-4. **Lọc theo event type:** dùng `getEventType().getName()`, không hard-code numeric event type ID.
-5. **Schema guard:** dùng `hasField`, field descriptors và nhận diện event type; không dựa vào tên label GUI.
-6. **Quy đổi thời gian:** `Instant` là timestamp, `Duration` là khoảng; chuyển sang ms/us/nanos khi báo cáo và ghi rõ đơn vị.
-7. **Aggregation:** group theo type, thread, time window hoặc phase; đặt lại kết quả theo context workload, không chỉ số đếm thô.
-8. **Tính không đầy đủ:** events có thể bị tắt, lọc bởi threshold, sampling hoặc ghi trong cửa sổ chưa đủ thời gian; absence không luôn có nghĩa không có vấn đề.
-9. **Đầu ra bảo mật:** không xuất command-line chứa secret, data custom events hoặc stack trace nhạy cảm ra kênh không được phép.
-10. **Độ tin cậy:** test với recording từ các JDK thực tế, file hỏng/truncated, file mới hơn và events bị thiếu trường.
+1. **File sources and limits:** accept `.jfr` files only from trusted locations; bound file size, file count, timeout, CPU/RAM, and read permissions. Never parse untrusted Internet uploads directly inside a high-privilege service.
+2. **Version/metadata:** record source JDK, reader tool version; inspect `jfr summary` or metadata before mapping to business schemas.
+3. **Streaming iteration:** prefer `hasMoreEvents/readEvent` over `readAllEvents` for large recordings.
+4. **Filter by event type:** use `getEventType().getName()`, never hardcode numeric event type IDs.
+5. **Schema guards:** use `hasField`, field descriptors, and event type checks; never rely on GUI labels.
+6. **Time conversions:** `Instant` is a timestamp, `Duration` is a span; convert to ms/us/nanos when reporting and state units clearly.
+7. **Aggregation:** group by type, thread, time window, or phase; interpret totals relative to workload context, not as raw counts alone.
+8. **Incompleteness:** events may be disabled, threshold-filtered, sampled, or outside the capture window; absence does not automatically mean no issue.
+9. **Secure output:** never leak command lines with secrets, custom event payloads, or sensitive stack traces to unauthorized channels.
+10. **Reliability:** test with recordings from real JDKs, truncated/corrupt files, newer formats, and events missing optional fields.
 
-### Khi nào nên dùng event `getDuration()`?
+### When Should You Use `event.getDuration()`?
 
-`RecordedEvent.getDuration()` là khoảng giữa start/end theo event metadata, đo **wall-clock duration** của event. Nó không phải “CPU time đã tiêu thụ”, không phải thời gian chỉ chạy trên CPU và không thay được profiling CPU. Một event I/O dài thường bao gồm **thời gian chờ**, không chỉ thời gian thực thi.
+`RecordedEvent.getDuration()` is the span between start/end per event metadata, measuring the event's **wall-clock duration**. It is not "CPU time consumed," not time spent actively executing on a CPU core, and does not replace CPU profiling. A long I/O event typically includes **wait time**, not just execution time.
 
-Muốn tìm CPU bottleneck, kết hợp method samples, thread state, CPU load và bối cảnh workload; không cộng tất cả `getDuration()` rồi gọi đó là tổng CPU. Nhiều events có thể chồng lấn thời gian trên các luồng khác nhau.
+To locate CPU bottlenecks, combine method samples, thread states, CPU load, and workload context; never sum all `getDuration()` values and call that total CPU. Many events overlap concurrently across different threads.
 
-Khi một custom event gọi `begin()` và `end()` liền nhau, duration có thể cực ngắn hoặc bằng zero tùy độ phân giải thời gian. Điều này không có nghĩa JFR thu thập sai.
+When a custom event calls `begin()` and `end()` back-to-back, duration can be tiny or zero depending on timer resolution. That does not mean JFR is broken.
 
-## 7. Tạo dữ liệu kiểm chứng an toàn: custom event có schema rõ
+## 7. Generating Safe Verification Data: A Custom Event With Clear Schema
 
-Để bài học có tệp thật mà không cần một service production, ta tạo custom event **`demo.WorkStep`**:
+To give this lesson a real file without requiring a production service, we define custom event **`demo.WorkStep`**:
 
-- Metadata `@Name("demo.WorkStep")` là tên event type mà `jfr print --events` và consumer dùng để lọc.
-- `@Label("Work step")` cung cấp nhãn dễ đọc; `@Category({"Demo","Workflow"})` giúp phân nhóm trong công cụ phân tích.
-- Field `phase` kiểu `String` lưu các bước `parse`, `compute`, `write`.
-- Field `items` kiểu `int` có giá trị `10`, `20`, `30`.
-- Dùng `Recording.enable(WorkStep.class).withThreshold(Duration.ZERO)` để giữ cả những events có duration rất ngắn. `withoutStackTrace()` để giảm thông tin bổ sung không cần trong fixture.
-- Gọi `recording.start()`, commit ba events, `recording.stop()` và `recording.dump(path)` tạo tệp.
-- Mở file bằng `RecordingFile`, lọc đúng `getEventType().getName()`, cộng `items` và sắp xếp `phase` trước khi in để stdout ổn định.
+- `@Name("demo.WorkStep")` sets the event type name used by `jfr print --events` and consumers for filtering.
+- `@Label("Work step")` gives a readable label; `@Category({"Demo","Workflow"})` groups it in analysis tools.
+- `String phase` holds the step names `parse`, `compute`, `write`.
+- `int items` holds values `10`, `20`, `30`.
+- `Recording.enable(WorkStep.class).withThreshold(Duration.ZERO)` preserves even very short duration events. `withoutStackTrace()` trims extra stack data unnecessary for this fixture.
+- `recording.start()`, committing three events, `recording.stop()`, and `recording.dump(path)` produce the file.
+- Opening via `RecordingFile`, filtering strictly on `getEventType().getName()`, summing `items`, and sorting `phase` before printing ensures deterministic stdout.
 
-**Điểm QA:** ví dụ **tạo một tệp `.jfr` thật** bằng API JFR, rồi **đọc tệp thật ấy**. Nó không phải tự tạo danh sách Java đối tượng giả rồi tuyên bố đã parse JFR.
+**QA note:** the example **creates a real `.jfr` file** via the JFR API, then **reads that real file**. It is not mocking a fake list of Java objects and claiming to have parsed JFR.
 
-Tuy nhiên, chương trình demo **không đo hiệu năng thật**: events được commit ngay trong vòng lặp, không có truy vấn DB, GC stress hoặc I/O production. Các con số `10/20/30` là dữ liệu do fixture đặt, không phải kết quả profiler.
+However, the demo program **does not measure real performance**: events commit inside a trivial loop without DB queries, GC stress, or production I/O. The numbers `10/20/30` are fixture data, not profiler measurements.
 
-## 8. Chương trình Java 11 hoàn chỉnh: ghi mẫu và phân tích lại
+## 8. Complete Java 11 Program: Capture Sample and Analyze Back
 
-Lưu tệp **`JfrAnalysisDemo.java`**:
+Save **`JfrAnalysisDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -339,9 +339,9 @@ public final class JfrAnalysisDemo {
 }
 ```
 
-### Biên dịch và thực thi
+### Compile and Execute
 
-Dùng JDK có module `jdk.jfr`, Java 11 trở lên; `--release 11` xác minh cú pháp và API từ Java 11:
+Use a JDK with the `jdk.jfr` module, Java 11 or later; `--release 11` verifies Java 11 syntax and API compatibility:
 
 ```bash
 javac -encoding UTF-8 --release 11 JfrAnalysisDemo.java
@@ -349,7 +349,7 @@ java JfrAnalysisDemo capture sample.jfr
 java JfrAnalysisDemo analyze sample.jfr
 ```
 
-**Stdout chính xác đã được kiểm thử:**
+**Exact tested stdout:**
 
 ```text
 recording-created=true
@@ -360,20 +360,20 @@ expected-fields=true
 nonnegative-durations=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `recording-created=true` xác nhận đường dẫn `sample.jfr` là regular file sau khi recording được dump.
-2. `work-step-events=3` vì người tạo gọi `commit()` ba lần cho đúng event type được bật. Reader vẫn duyệt những event types khác có thể xuất hiện trong tệp nhưng chỉ đếm `demo.WorkStep`.
-3. `total-items=60` vì `10+20+30=60`; đây là tổng field nghiệp vụ, không phải tổng CPU hoặc số byte của JFR.
-4. `phases=compute,parse,write` là kết quả **sắp xếp bảng tên phase theo alphabet** trước khi in. Nó không chứng minh recording phát sinh theo thứ tự này (fixture tạo theo thứ tự `parse,compute,write`).
-5. `expected-fields=true` cho biết các events đã chọn đều có field `phase` và `items`. Với recording thực tế, cần kiểm tra **kiểu field** nữa nếu nguồn JDK/schema có thể khác.
-6. `nonnegative-durations=true` cho biết thời lượng mà API trả về của các events đó không âm; nó không xác minh latency production, sampling accuracy hay thời gian thật của từng bước.
+1. `recording-created=true` confirms `sample.jfr` is a regular file after dumping the recording.
+2. `work-step-events=3` because the producer called `commit()` three times for the enabled event type. The reader still iterates past other event types in the file while counting only `demo.WorkStep`.
+3. `total-items=60` because `10+20+30=60`; this is a sum of business fields, not total CPU or JFR byte size.
+4. `phases=compute,parse,write` is the result of **sorting the phase names alphabetically** before printing. It does not claim the recording emitted them in that order (the fixture created them in order `parse,compute,write`).
+5. `expected-fields=true` confirms the selected events contain both `phase` and `items`. For real recordings, also verify **field types** if JDK/schema sources can differ.
+6. `nonnegative-durations=true` confirms the API returned non-negative durations for those events; it does not verify production latency, sampling accuracy, or real step timing.
 
-**Tệp `sample.jfr` là file nhị phân được JVM tạo ra**, có thể mở lại bằng `jfr` hoặc JMC. Tệp có thể chứa **những events/metadata khác** ngoài `demo.WorkStep` tùy JDK và runtime. Không assert kích thước `sample.jfr` cố định hoặc số event JVM khác.
+**`sample.jfr` is a real binary file generated by the JVM**, openable by `jfr` or JMC. The file can contain **other events and metadata** besides `demo.WorkStep` depending on the JDK and runtime. Never hardcode an assertion on `sample.jfr`'s exact byte size or the count of other JVM events.
 
-### Kiểm chứng độc lập bằng công cụ `jfr`
+### Independent Verification with the `jfr` Tool
 
-Sau khi chạy `capture`:
+After running `capture`:
 
 ```bash
 jfr summary sample.jfr
@@ -382,70 +382,70 @@ jfr print --json --events demo.WorkStep sample.jfr
 jfr metadata sample.jfr
 ```
 
-Trong môi trường kiểm chứng:
+In our verification environment:
 
-- `jfr summary` liệt kê `demo.WorkStep` với **count 3**.
-- `jfr print --events demo.WorkStep` in các field `phase` bằng `parse`/`compute`/`write` và `items` bằng `10`/`20`/`30`.
-- `jfr print --json --events demo.WorkStep` tạo JSON có tên event `demo.WorkStep`.
-- Các số như file size, chunk count, timestamp, duration và cấu trúc JSON chi tiết do runtime/phiên bản `jfr` quyết định, nên ví dụ không khóa cứng vào một giá trị.
+- `jfr summary` listed `demo.WorkStep` with **count 3**.
+- `jfr print --events demo.WorkStep` printed `phase` fields as `parse`/`compute`/`write` and `items` as `10`/`20`/`30`.
+- `jfr print --json --events demo.WorkStep` produced JSON containing event name `demo.WorkStep`.
+- Values like file size, chunk count, timestamps, durations, and detailed JSON formatting depend on the runtime/`jfr` version, so the example does not pin fixed values for them.
 
-### Mở chính file này bằng JMC
+### Opening the Same File in JMC
 
-Trong JMC đã cài tương thích, chọn chức năng mở file và trỏ tới `sample.jfr`. Tìm **Event Browser**, chọn sự kiện `demo.WorkStep` / category `Demo / Workflow` rồi xem ba records với `phase` và `items`. Đừng tìm một đồ thị GC đặc biệt cho `WorkStep`: đây là **custom event** và không được JMC biết trước như một GC/JVM built-in event; việc hiển thị phụ thuộc cách JMC trình bày event custom.
+In a compatible JMC installation, open `sample.jfr` via the Open File action. Open **Event Browser**, select `demo.WorkStep` / category `Demo / Workflow`, and inspect the three records with `phase` and `items`. Do not look for a dedicated GC chart for `WorkStep`: it is a **custom event** unknown ahead of time to JMC unlike built-in GC/JVM events; presentation depends on how JMC renders custom events.
 
-## 9. Khi phân tích bản ghi thật: kiểm tra dữ liệu có đủ chưa
+## 9. Analyzing Real Recordings: Check Whether Enough Data Was Captured
 
-Không phải recording nào cũng chứa mọi thông tin mong muốn. Bộ cấu hình JFR quyết định những gì được ghi:
+Not every recording holds all the information you wish it had. The JFR configuration dictates what is recorded:
 
-- **`settings=default`** thường phù hợp cho ghi có overhead thấp và thời gian dài hơn; những loại event chi tiết có thể không được bật.
-- **`settings=profile`** thường bật thêm dữ liệu phục vụ phân tích theo profile; có thể tăng overhead và lượng dữ liệu, cần kiểm tra runtime.
-- **Threshold** có thể lọc bỏ duration events rất ngắn. Không thấy event không đồng nghĩa hành động không xảy ra.
-- **Sampling/period** làm events được ghi theo mẫu hoặc chu kỳ; số lần ghi trong `.jfr` không nhất thiết bằng số lần function được gọi.
-- **Stack traces** có thể bị tắt vì chi phí. `getStackTrace() == null` không tự chứng minh một event “không có call stack”.
-- **Recording window** có thể không bao trùm lúc lỗi xảy ra, hoặc data bị giới hạn `maxage`/`maxsize`/chunk retention.
-- **Custom event** chỉ có khi code/instrumentation thực sự tạo event và recording bật đúng event type.
+- **`settings=default`** usually suits low-overhead longer capture; detailed event types may be off.
+- **`settings=profile`** typically enables extra data for profiling; can raise overhead and data size, so check runtime impact.
+- **Thresholds** can filter out very short duration events. Not seeing an event does not mean the action never occurred.
+- **Sampling/period** records events statistically or periodically; counts in `.jfr` do not equal exact method invocation counts.
+- **Stack traces** may be turned off for cost reasons. `getStackTrace() == null` does not mean an event "had no call stack."
+- **Recording window** might miss when the error occurred, or data may be evicted by `maxage`/`maxsize`/chunk retention.
+- **Custom events** exist only when application code/instrumentation actually emits them and the recording enables that event type.
 
-**Ví dụ quan trọng:** nếu `jdk.JavaMonitorEnter` không xuất hiện trong summary, có thể do không có contention **hoặc** event bị tắt/threshold chưa đạt. Không thể lập luận “ứng dụng không hề chờ lock” chỉ dựa vào count 0 khi chưa kiểm tra settings và thời gian chụp.
+**Key example:** if `jdk.JavaMonitorEnter` is missing from `summary`, there may have been no contention **or** the event was disabled/below threshold. You cannot argue "the app never waited on a lock" solely from count 0 without checking settings and capture window.
 
-Khi so sánh hai recordings, cần chuẩn hóa:
+When comparing two recordings, normalize for:
 
-- Cùng hoặc tương đương workload, throughput và môi trường;
-- Cùng time window/duration thu thập;
-- Tương đương JDK/GC/OS/CPU và recording settings;
-- Cùng cách tính duration/count, chú ý sampling và event loss/dropped data nếu có;
-- Có giải thích thay đổi trong JFR event metadata giữa các JDK/provider.
+- Identical or equivalent workload, throughput, and environment;
+- Comparable capture time windows/durations;
+- Equivalent JDK/GC/OS/CPU and recording settings;
+- Consistent duration/count calculations, accounting for sampling and any event loss/dropped data;
+- Differences in JFR event metadata across JDKs/providers.
 
-## 10. Timestamp, thời lượng, biểu đồ và ý nghĩa số liệu
+## 10. Timestamps, Durations, Charts, and Metric Semantics
 
-Một bản ghi JFR không phải một dãy “CPU usage per method” mặc định. Nó là tập các **event types** với các trường riêng và cơ chế thu thập khác nhau.
+A JFR recording is not simply a table of "CPU usage per method." It is a collection of **event types** with distinct fields and collection mechanics.
 
-| Dữ liệu | Diễn giải đúng | Sai lầm thường gặp |
+| Data | Correct Interpretation | Common Mistake |
 | --- | --- | --- |
-| `getStartTime()` → `Instant` | Thời điểm bắt đầu event. | Coi nó là duration hoặc số mili giây từ start của process. |
-| `getEndTime()` → `Instant` | Thời điểm kết thúc event. | Bỏ qua múi giờ khi đối chiếu hệ thống khác. |
-| `getDuration()` → `Duration` | Khoảng thời gian của event. | Coi mọi duration là **CPU time** của thread. |
-| `getThread()` | Thread metadata nếu có. | Mặc định mọi event luôn có thread. |
-| `getStackTrace()` | Stack trace nếu được ghi. | Null nghĩa là “không có stack trace trong JVM”. |
-| Event count | Số events được ghi của type đó. | Số lần method thực sự được gọi, kể cả khi sampling/threshold. |
-| Event payload bytes | Trường dữ liệu do event type định nghĩa, nếu có. | Đánh đồng size của event trong file với size của object/file/network. |
-| JMC warning/score | Gợi ý cần điều tra. | Kết luận nhân-quả hoặc mức ưu tiên khẩn cấp chắc chắn. |
+| `getStartTime()` → `Instant` | Event start timestamp. | Treating it as duration or milliseconds since process start. |
+| `getEndTime()` → `Instant` | Event end timestamp. | Ignoring timezones when correlating with external systems. |
+| `getDuration()` → `Duration` | Event wall-clock time span. | Treating every duration as thread **CPU time**. |
+| `getThread()` | Thread metadata if recorded. | Assuming every event always carries a thread. |
+| `getStackTrace()` | Stack trace if recorded. | Treating null as "no stack trace existed in the JVM." |
+| Event count | Number of recorded events of that type. | Exact number of method calls, even under sampling/thresholds. |
+| Event payload bytes | Fields defined by the event type, if present. | Equating encoded event byte size with object/file/network size. |
+| JMC warning/score | Heuristic hint to investigate. | Treating it as proof of causality or urgent severity. |
 
-**Chuyển đơn vị có kiểm soát:**
+**Controlled unit conversion:**
 
 ```java
 long millis = event.getDuration().toMillis();
 long nanos = event.getDuration().toNanos();
 ```
 
-Snippet này nằm trong code có `RecordedEvent event`. Khi duration không chia hết cho đơn vị, `toMillis()` có thể bỏ phần lẻ; với thống kê latency nhỏ nên dùng độ phân giải phù hợp. Khi ghép events từ nhiều host, phải xem đồng hồ hệ thống, UTC/timezone và khả năng clock skew.
+This snippet assumes `RecordedEvent event` in scope. When duration does not divide evenly into milliseconds, `toMillis()` truncates fractional parts; use appropriate precision for sub-millisecond latency stats. When correlating events across multiple hosts, watch system clocks, UTC/timezones, and clock skew.
 
-Không được cộng duration của hai event xảy ra **song song** rồi xem đó là elapsed time của toàn hệ thống. Muốn tìm critical path, cần tương quan bằng trace ID, request ID hoặc timestamps/threads/causal context một cách thận trọng.
+Never add up durations of **concurrent** events and call the sum total system elapsed time. To trace a critical path, correlate carefully via trace IDs, request IDs, or timestamps/threads/causal context.
 
-## 11. Lấy bản ghi từ chương trình đang chạy để đọc
+## 11. Capturing a Recording From a Running Program to Read
 
-Mục tiêu bài học là **đọc**, nhưng để có đầu vào thật, người học cần biết một workflow ghi phổ biến. Java 11 hỗ trợ công cụ `jcmd` và JFR commands để làm việc với JVM local khi có quyền thích hợp.
+This lesson focuses on **reading**, yet to obtain real input you need a common recording workflow. Java 11 provides `jcmd` and JFR commands to interact with local JVMs when properly authorized.
 
-Ví dụ **minh họa trong môi trường test được ủy quyền**:
+**Illustrative** example in an authorized test environment:
 
 ```bash
 jcmd -l
@@ -455,74 +455,74 @@ jcmd 12345 JFR.stop name=diagnostic
 jfr summary diagnostic.jfr
 ```
 
-**`12345` là PID ví dụ**, phải thay bằng PID của JVM bạn được phép kiểm tra; không tự chạy lên một process người khác sở hữu. Lệnh `JFR.dump` tạo một snapshot/dump theo recording được chọn, còn `JFR.stop` ngừng recording đó. Tên output và vị trí lưu phải kiểm tra theo quyền file của **JVM đích** và đặc tính của `jcmd` đang dùng.
+**`12345` is an example PID**; replace it with the PID of a JVM you are authorized to inspect, and never run commands against someone else's process. `JFR.dump` takes a snapshot of the selected recording, whereas `JFR.stop` stops it. Verify output names and paths against the **target JVM's** file permissions and your `jcmd` behavior.
 
-Với một Java program độc lập, cũng có thể khởi động recording ngay từ command line bằng option JFR của `java` trên JDK hỗ trợ:
+For a standalone Java program, you can also start a recording right from the command line via the `java` launcher's JFR option on supported JDKs:
 
 ```bash
 java -XX:StartFlightRecording=filename=sample.jfr,duration=30s,settings=profile MyApp
 ```
 
-`MyApp` là **tên lớp ví dụ của chương trình cần chạy**, không phải một lớp định nghĩa trong bài này; muốn chạy lệnh phải thay bằng entrypoint và classpath hợp lệ của chính ứng dụng. Với production, đừng bật `profile`, stack traces hay kích thước recording lớn mà không đánh giá overhead, CPU, storage, quyền truy cập và thời hạn lưu.
+`MyApp` is an **example class name for the program to run**, not a class defined in this lesson; substitute your real entry point and valid classpath. In production, never enable `profile`, stack traces, or large recordings without evaluating overhead, CPU, storage, permissions, and retention limits.
 
-Không cần những cờ thương mại hóa JFR của các hướng dẫn JDK 8 cũ cho workflow Java 11 này. Đặc biệt, không sao chép các chỉ dẫn Java 8 đã lỗi thời chỉ vì gặp trong một blog cũ. Từ Java 11, nên dựa vào tài liệu/hỗ trợ chính thức của JDK được triển khai.
+Legacy JDK 8 commercial JFR flags are unnecessary in this Java 11 workflow. Specifically, do not copy outdated Java 8 instructions merely because you saw them in an old blog post. From Java 11 onward, rely on official documentation and support for your deployed JDK.
 
-### Lưu file trước khi chia sẻ hoặc chuyển máy
+### Checking Files Before Sharing or Moving Across Machines
 
-- Xác nhận command đã tạo file hoàn chỉnh, không phải đang copy một file bị ghi dở hoặc cắt mất chunks.
-- Dùng nơi lưu có quyền truy cập thích hợp, quota và retention. File có thể chứa **metadata nhạy cảm**.
-- Khi chuyển qua mạng, dùng kênh đã xác thực/mã hóa, tránh đính kèm lên issue tracker công khai.
-- Ghi kèm JDK/vendor/runtime version, thời gian ghi, settings và thông tin workload đã **loại bỏ bí mật**; điều này quan trọng khi so sánh giữa máy ghi và máy phân tích.
-- Kiểm tra file bằng `jfr summary` trên máy đọc trước khi đưa vào pipeline xử lý lớn.
+- Confirm the command finished writing a complete file rather than copying a half-written or truncated file.
+- Store in a location with proper access controls, quotas, and retention. Files may contain **sensitive metadata**.
+- When transferring over a network, use authenticated/encrypted channels and avoid attaching raw files to public issue trackers.
+- Document JDK/vendor/runtime version, capture window, settings, and **sanitized** workload context; this is crucial when recording and analysis happen on different machines.
+- Validate the file with `jfr summary` on the analysis machine before feeding it into large processing pipelines.
 
-## 12. Xử lý lỗi tương thích và lỗi bản ghi
+## 12. Handling Compatibility and Recording Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý có kiểm chứng |
+| Symptom | Possible Cause | Verified Resolution |
 | --- | --- | --- |
-| `jfr` không được nhận diện | Chưa cài JDK phù hợp hoặc `PATH` chỉ có JRE/tool thiếu. | Kiểm tra cài đặt JDK, đường dẫn `bin`, `jfr help`. |
-| JMC không có trong JDK | JMC là ứng dụng riêng; không tự có trong JDK. | Cài bản JMC được hỗ trợ từ nguồn chính thức. |
-| CLI/JMC không mở được file | File hỏng/truncated, thiếu quyền, file version không hỗ trợ hoặc không phải JFR. | Kiểm tra nguồn, size, `jfr summary` bằng tool phù hợp, đối chiếu version. |
-| `jfr summary` không liệt kê event mong đợi | Event không được bật, chưa commit, threshold, sampling/time window hoặc tên type khác. | Xem settings, metadata, event name, recording time. |
-| `jfr print --events` trả không có event | Bộ lọc sai tên, file không có type đó hoặc type count=0. | Dùng `jfr summary`/`jfr metadata` để lấy tên chính xác. |
-| `getInt("items")` ném exception | Không đúng type hoặc field không tồn tại/khác kiểu. | `hasField` rồi kiểm tra `EventType.getFields()`/schema. |
-| `getStackTrace() == null` | Không bật stack trace hoặc event không chứa stack. | Xem event settings, không suy luận “không có stack”. |
-| `RecordingFile.readAllEvents` gây tốn RAM | Đã nạp toàn bộ events vào một list. | Chuyển sang `RecordingFile` streaming loop. |
-| Timestamp trong GUI lệch log ứng dụng | Timezone, định dạng display, clock skew hoặc thời gian ghi khác. | Chuẩn hóa thời gian, đối chiếu UTC và nguồn. |
-| Reader mới nhìn thấy field khác reader cũ | Event schema/provider/JDK thay đổi hoặc UI cũ không render đầy đủ. | Dùng metadata thật, cập nhật reader/tool có hỗ trợ, test version pair. |
-| Sự kiện không có duration hữu ích | Instant events, threshold hoặc thời gian quá ngắn. | Đọc event semantics, dùng độ phân giải đúng. |
-| Báo “không có bottleneck” chỉ vì GUI không cảnh báo | Automated Analysis không đủ điều kiện phát hiện hoặc settings thiếu dữ liệu. | Điều tra theo timeline, event types, workload và counter khác. |
+| `jfr` command not recognized | Missing proper JDK or `PATH` points to JRE/incomplete tools. | Check JDK installation, `bin` path, `jfr help`. |
+| JMC not inside the JDK | JMC is a separate application, not bundled in the JDK. | Install a supported JMC release from an official source. |
+| CLI/JMC cannot open file | Corrupt/truncated file, missing permissions, unsupported file version, or not JFR. | Verify source, size, run `jfr summary` with a matching tool, check versions. |
+| `jfr summary` omits expected event | Event disabled, never committed, thresholded, sampling/time window, or different type name. | Check settings, metadata, event name, and capture window. |
+| `jfr print --events` returns nothing | Wrong filter name, type absent, or count=0. | Run `jfr summary`/`jfr metadata` to get exact names. |
+| `getInt("items")` throws an exception | Wrong event type or missing/mismatched field type. | Check `hasField` then `EventType.getFields()`/schema. |
+| `getStackTrace() == null` | Stack traces disabled or event carries no stack. | Check event settings rather than assuming "no stack." |
+| `RecordingFile.readAllEvents` uses excessive RAM | Loaded all events into a single list. | Switch to a `RecordingFile` streaming loop. |
+| Timestamps in GUI differ from app logs | Timezone, display format, clock skew, or capture time difference. | Normalize timestamps, align UTC and clock sources. |
+| Newer reader shows different fields than older reader | Event schema/provider/JDK changed or older UI renders incompletely. | Check actual metadata, update compatible reader/tool, test version pairs. |
+| Event lacks a useful duration | Instant events, threshold, or overly brief operation. | Understand event semantics and use suitable resolution. |
+| "No bottleneck" reported merely because GUI showed no alert | Automated Analysis lacked triggers or settings missed data. | Investigate timeline, event types, workload, and other counters. |
 
-### Không dùng API của JDK mới rồi nhận là Java 11
+### Do Not Claim Newer JDK APIs Work on Java 11
 
-Ở những JDK mới hơn có các khả năng bổ sung cho `jfr` và `RecordingFile`. Ví dụ API `RecordingFile.write(Path, Predicate<RecordedEvent>)` chỉ được giới thiệu ở **Java 19**, không có trong API Java 11. Nếu code cần biên dịch với `javac --release 11`, không dùng API bổ sung đó.
+Newer JDKs add extra capabilities to `jfr` and `RecordingFile`. For example, `RecordingFile.write(Path, Predicate<RecordedEvent>)` was introduced in **Java 19** and does not exist in Java 11. If code must compile with `javac --release 11`, do not use those added APIs.
 
-Tương tự, `jdk.jfr.consumer.RecordingStream` phục vụ consumption từ live recording và có API/availability phụ thuộc JDK; bài này **chỉ dùng `RecordingFile` để đọc tệp đã lưu** nhằm tương thích Java 11. Đừng nhầm “đọc file offline” với “subscribe event stream realtime”. Với tính năng mới, kiểm tra `@since` trong Javadoc đúng target JDK.
+Likewise, `jdk.jfr.consumer.RecordingStream` consumes live recordings with JDK-version-dependent availability; this lesson **uses only `RecordingFile` to read saved files** for Java 11 compatibility. Do not confuse "reading an offline file" with "subscribing to a real-time event stream." For newer features, check `@since` in the Javadoc for your exact target JDK.
 
-## 13. Bảo mật và quyền riêng tư khi phân tích JFR
+## 13. Security and Privacy When Analyzing JFR
 
-Theo Javadoc Java 11, `RecordingFile` **chỉ nên đọc bản ghi từ nguồn đáng tin cậy**. Đây là một chỉ dẫn có ý nghĩa: parser nhận tệp nhị phân chứa cấu trúc metadata phức tạp, có thể cần nhiều CPU/RAM và chịu lỗi nếu file bị tạo ác ý hoặc bị hỏng.
+Per the Java 11 Javadoc, `RecordingFile` **should read recordings only from trusted sources**. This guidance matters: the parser ingests a binary format with complex metadata structures, which can consume substantial CPU/RAM or fail if fed maliciously crafted or corrupted files.
 
-Các nguyên tắc:
+Principles:
 
-1. **Nguồn tin cậy:** chỉ mở file do hệ thống/nhóm được phép cung cấp. Nếu phải nhận file từ bên ngoài, xử lý trong môi trường cô lập, cập nhật JDK/JMC và giới hạn tài nguyên.
-2. **Giới hạn dung lượng:** thiết lập quota upload, không chạy `readAllEvents` trên file lớn, kiểm tra quyền đọc và nơi lưu.
-3. **Bảo vệ nội dung:** bản ghi có thể chứa path, tên máy, tên thread, command line, stack frame, dữ liệu JVM và **custom event fields** do ứng dụng tự định nghĩa. Không tự động đăng nguyên bản file lên issue, chat công khai hoặc dịch vụ phân tích không được phê duyệt.
-4. **Chia sẻ có kiểm soát:** khi cần gửi cho người hỗ trợ, ưu tiên xác định scope, ẩn/xóa dữ liệu không cần, kênh an toàn và retention rõ. Không giả định một lệnh lọc output JSON đã “ẩn danh” toàn bộ thông tin còn lại.
-5. **Không in secret qua custom events:** tránh ghi password, access token, cookie, PII hoặc giá trị object tùy ý vào event payload.
-6. **Phân quyền vận hành:** `jcmd` dùng cho JVM cần có quyền; không chạy JFR commands vào tiến trình không được ủy quyền.
-7. **Điều tra có thể tái hiện:** lưu bối cảnh version/settings/diagnostic window nhưng loại bỏ dữ liệu bí mật khỏi báo cáo.
-8. **Đừng đánh giá thấp overhead:** JFR thường có overhead thấp, nhưng việc bật nhiều events, stack traces hoặc duration threshold bằng 0 cho mọi sự kiện ở tải cao vẫn có chi phí. Đo trong môi trường thực tế.
+1. **Trusted sources:** open only files produced by authorized systems/teams. If external files must be handled, process them in an isolated sandbox with up-to-date JDK/JMC and strict resource caps.
+2. **Size bounds:** enforce upload quotas, avoid `readAllEvents` on large files, and verify read permissions and storage paths.
+3. **Content protection:** recordings can contain paths, hostnames, thread names, command lines, stack frames, JVM info, and application-defined **custom event fields**. Never post raw files to public issues, chats, or unapproved analysis services.
+4. **Controlled sharing:** when sending to support teams, define scope, scrub/remove unneeded data, use secure transfer, and enforce clear retention. Never assume filtering JSON output automatically "anonymizes" all remaining fields.
+5. **No secrets in custom events:** keep passwords, access tokens, cookies, PII, and arbitrary object dumps out of event payloads.
+6. **Operational authorization:** `jcmd` requires permissions on the target JVM; never run JFR commands against unauthorized processes.
+7. **Reproducible investigations:** preserve version/settings/diagnostic-window context while stripping secrets from reports.
+8. **Never underestimate overhead:** JFR is typically low-overhead, yet enabling many events, stack traces, or zero-duration thresholds under heavy load still costs resources. Measure in a realistic environment.
 
-## 14. Một workflow phân tích end-to-end phù hợp Java 11+
+## 14. End-to-End Analysis Workflow Suited for Java 11+
 
 ```text
-Ứng dụng/JVM (JDK 11 hoặc mới hơn)
+Application/JVM (JDK 11 or newer)
                |
-               | Recording hoặc jcmd / -XX:StartFlightRecording
+               | Recording or jcmd / -XX:StartFlightRecording
                v
-       Tệp nhị phân .jfr
+        Binary .jfr file
                |
-               | Bảo vệ nguồn, copy hoàn chỉnh, ghi version/settings
+               | Verify trusted source, complete copy, record version/settings
                v
    jfr summary + jfr metadata
                |
@@ -539,43 +539,43 @@ Các nguyên tắc:
    hasMoreEvents/readEvent
                |
                v
-     Lọc event type/fields
-     chuẩn hóa timestamp/duration
-     tính tổng hợp và đối chiếu workload
+     Filter event types/fields
+     normalize timestamps/durations
+     aggregate and correlate with workload
                |
                v
-     Kết luận có bằng chứng
-     + giới hạn dữ liệu/phiên bản
+     Evidence-backed conclusion
+     + data/version caveats
 ```
 
-Trước khi kết luận về sự cố, kiểm tra ba câu hỏi: **(1) Có ghi đúng sự kiện không? (2) Công cụ đọc có hiểu đúng file/field không? (3) Chỉ số có thật sự chứng minh điều được kết luận không?**
+Before concluding an incident report, verify three questions: **(1) Were the right events actually recorded? (2) Did the reader interpret the file and fields accurately? (3) Do the metrics truly prove the stated conclusion?**
 
-### Checklist thực hành
+### Practice Checklist
 
-1. Biết rõ tệp cần đọc là **`.jfr`**, không phải `.jfc`.
-2. Xác định JDK đã tạo file, JDK/tool `jfr` đang đọc và bản **JMC** đã cài.
-3. Thử **`jfr summary`** để nắm thời gian, event counts và kích thước.
-4. Dùng **`jfr metadata`** để biết event schema/type; không đoán field.
-5. Dùng **`jfr print --events`** cho dữ liệu cần điều tra và **`--json`** khi cần xuất máy đọc được.
-6. Mở cùng recording trong **JMC** để quan sát timeline, threads, CPU/GC/I/O/locks và custom events.
-7. Khi viết Java, dùng **`jdk.jfr.consumer.RecordingFile`**, `hasMoreEvents/readEvent` và `RecordedEvent`; tránh `readAllEvents` trên file lớn.
-8. Dựa vào **`getEventType().getName()`, `hasField` và metadata** để không bị lỗi khi schema/version thay đổi.
-9. Phân biệt timestamp, duration, sampled counts và CPU time; không kết luận từ một count thiếu bối cảnh.
-10. Đọc event settings và time window, nhất là khi **không thấy sự kiện mong đợi**.
-11. Kiểm soát file size, retention và dữ liệu nhạy cảm; chỉ mở file từ nguồn tin cậy.
-12. Chạy các lệnh `javac --release 11` và `jfr` trên môi trường được phép; ghi rõ nếu dùng JDK mới hơn để phân tích một file cũ.
-13. Không dùng API/subcommand chỉ xuất hiện ở JDK mới rồi trình bày như tính năng bắt buộc của Java 11.
-14. Khi báo cáo, nêu **event type, khoảng thời gian, filter, settings, số liệu, giới hạn của kết luận và phiên bản công cụ**.
+1. Know clearly that you analyze **`.jfr`**, not `.jfc`.
+2. Identify the JDK that created the file, the reading JDK/`jfr` tool, and the installed **JMC** version.
+3. Run **`jfr summary`** first to check time span, event counts, and file size.
+4. Use **`jfr metadata`** to verify event schemas/types; never guess field names.
+5. Use **`jfr print --events`** for targeted inspection and **`--json`** for machine-readable export.
+6. Open the same recording in **JMC** to inspect timelines, threads, CPU/GC/I/O/locks, and custom events.
+7. In Java code, use **`jdk.jfr.consumer.RecordingFile`**, `hasMoreEvents/readEvent`, and `RecordedEvent`; avoid `readAllEvents` on large files.
+8. Rely on **`getEventType().getName()`, `hasField`, and metadata** to avoid breaking across schema/version changes.
+9. Distinguish timestamps, durations, sampled counts, and CPU time; never conclude from an isolated count lacking context.
+10. Inspect event settings and time windows, especially when **expected events are missing**.
+11. Control file sizes, retention, and sensitive data; open files only from trusted sources.
+12. Run `javac --release 11` and `jfr` commands in an authorized environment; note explicitly if a newer JDK was used to inspect an older file.
+13. Never present APIs/subcommands added in newer JDKs as mandatory Java 11 features.
+14. When reporting findings, state **event types, time window, filters, settings, metrics, caveats, and tool versions**.
 
-### Tài liệu chính thức, còn phù hợp hiện nay
+### Official Documentation, Current Today
 
-- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordingFile` và cách đọc bản ghi](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
+- [Oracle Java SE 11 — `jdk.jfr.consumer.RecordingFile` and reading recordings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html)
 - [Oracle Java SE 11 — `RecordedEvent`, timestamp, duration, thread, stack trace](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html)
-- [Oracle Java SE 11 — `RecordedObject`, `hasField`, `getInt`, `getString` và type safety](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html)
+- [Oracle Java SE 11 — `RecordedObject`, `hasField`, `getInt`, `getString`, and type safety](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html)
 - [Oracle Java SE 11 — `jdk.jfr.Recording`, enable/start/stop/dump](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html)
-- [Oracle Java SE 11 — module `jdk.jfr`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/module-summary.html)
-- [Oracle Java SE 11 — công cụ chẩn đoán JFR và `jcmd`](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html)
+- [Oracle Java SE 11 — `jdk.jfr` module](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/module-summary.html)
+- [Oracle Java SE 11 — JFR diagnostic tools and `jcmd`](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html)
 - [OpenJDK JEP 328 — Flight Recorder (JDK 11)](https://openjdk.org/jeps/328)
-- [Oracle — JDK Mission Control User Guide, đọc và phân tích Flight Recorder](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/using-jdk-flight-recorder.html)
-- [Oracle — JDK Mission Control overview và cài đặt riêng](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html)
-- [Oracle Java SE 25 — `jfr` command reference để đối chiếu các subcommand hiện đại](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html)
+- [Oracle — JDK Mission Control User Guide, reading and analyzing Flight Recorder](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/using-jdk-flight-recorder.html)
+- [Oracle — JDK Mission Control overview and separate installation](https://docs.oracle.com/en/java/java-components/jdk-mission-control/9/user-guide/jdk-mission-control.html)
+- [Oracle Java SE 25 — `jfr` command reference for comparing modern subcommands](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html)

@@ -1,21 +1,21 @@
-# Truy vấn khoảng trong lúc có cập nhật đồng thời
+# Range queries during concurrent updates
 
-## 1. Câu hỏi quan trọng hơn “có bị lỗi khi duyệt không?”
+## 1. A more important question than "will iterating fail?"
 
-Giả sử nhiều luồng cùng lưu các bản ghi theo khóa, còn một luồng khác đọc các khóa trong khoảng `[20,50)`.
+Suppose multiple threads store records by key while another thread reads keys in the range `[20,50)`.
 
-Có hai yêu cầu rất khác nhau:
+There are two very different requirements:
 
-- Hiển thị dữ liệu gần hiện tại, chấp nhận các bản ghi được quan sát ở những thời điểm khác nhau trong lúc duyệt.
-- Tính một kết quả dựa trên toàn bộ khoảng tại đúng một trạng thái nhất quán.
+- Displaying near-current data, accepting that records are observed at different points in time during traversal.
+- Computing a result based on the entire range at a single consistent state.
 
-`ConcurrentSkipListMap` hỗ trợ thao tác đồng thời trên map có thứ tự. Nhưng khả năng an toàn khi truy cập đồng thời không tự biến một lượt đọc nhiều bản ghi thành ảnh chụp nguyên tử của toàn khoảng.
+`ConcurrentSkipListMap` supports concurrent operations on an ordered map. However, safety during concurrent access does not automatically turn a multi-record read pass into an atomic snapshot of the entire range.
 
-Trước khi viết truy vấn, cần xác định: **phạm vi khóa là gì → các luồng có thể thay đổi gì → kết quả cần mức nhất quán nào → cách kiểm tra nào phù hợp với hợp đồng đó**. Bài dùng các API hiện hành, với ví dụ Java 17 trở lên.
+Before writing the query, determine: **what is the key range -> what can threads modify -> what consistency level does the result need -> what verification fits that contract**. This lesson uses current APIs, with Java 17 or later examples.
 
-## 2. View khoảng vẫn gắn với map gốc
+## 2. Range views remain attached to the original map
 
-Ví dụ minh họa trong phương thức:
+Illustrative example inside a method:
 
 ```java
 ConcurrentNavigableMap<Integer, String> map =
@@ -24,71 +24,71 @@ ConcurrentNavigableMap<Integer, String> range =
         map.subMap(20, true, 50, false);
 ```
 
-Cần import hai kiểu từ `java.util.concurrent`. `range` là khung nhìn nhận các khóa `20 ≤ k < 50`, theo thứ tự tự nhiên.
+Both types need to be imported from `java.util.concurrent`. `range` is a view accepting keys `20 <= k < 50`, under natural ordering.
 
-Khi map gốc có thay đổi:
+When the original map changes:
 
-- Thêm khóa 25 có thể làm khóa đó xuất hiện trong range.
-- Thay giá trị ở khóa 40 làm ánh xạ hiện tại của khóa đó thay đổi.
-- Xóa khóa 30 loại ánh xạ đó khỏi dữ liệu gốc.
-- Khóa 50 luôn bị loại khỏi range vì cờ biên trên là false.
+- Adding key 25 may make that key appear in range.
+- Replacing the value at key 40 changes the current mapping of that key.
+- Removing key 30 removes that mapping from the underlying data.
+- Key 50 is always excluded from range because the upper-bound inclusive flag is false.
 
-Kết quả của `subMap` trên `ConcurrentNavigableMap` tiếp tục có hợp đồng map điều hướng đồng thời. Nó không phải map riêng được sao chép tại thời điểm gọi. Xem [ConcurrentNavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
+The result of `subMap` on `ConcurrentNavigableMap` continues to carry the concurrent navigable map contract. It is not a separate map copied at call time. See [ConcurrentNavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentNavigableMap.html).
 
-Giới hạn khoảng và trạng thái dữ liệu là hai chuyện khác nhau: biên vẫn là `[20,50)`, còn tập ánh xạ bên trong có thể thay đổi trong suốt thời gian view được dùng.
+Range bounds and data state are two separate matters: the bounds remain `[20,50)`, while the set of mappings inside can change throughout the time the view is used.
 
-## 3. Iterator nhất quán yếu nghĩa là gì trong bài toán này?
+## 3. What does a weakly consistent iterator mean in this problem?
 
-Iterator của `ConcurrentSkipListMap` và các view của nó có tính nhất quán yếu (`weakly consistent`). Có thể duyệt trong khi luồng khác cập nhật; không được giả định toàn bộ kết quả tương ứng với một thời điểm duy nhất.
+The iterator of `ConcurrentSkipListMap` and its views is **weakly consistent**. You can traverse while other threads update; you must not assume the whole result corresponds to a single point in time.
 
-Một lượt đọc có thể kết hợp:
+A single read pass may combine:
 
-- Một Entry đã lấy trước khi giá trị được cập nhật.
-- Một ánh xạ được nhìn thấy ở bước sau.
-- Một phần các thay đổi xảy ra trong thời gian lượt duyệt đang tồn tại.
+- An Entry retrieved before its value was updated.
+- A mapping seen at a later step.
+- Some of the changes occurring while the traversal exists.
 
-Không gán một danh sách kết quả cụ thể cho mọi cách đan xen. Cũng không dùng việc “không có ConcurrentModificationException” làm bằng chứng rằng đã đọc được một ảnh chụp đầy đủ.
+Do not assign a single specific result list to all interleavings. Nor should you use "no ConcurrentModificationException" as proof that a complete snapshot was read.
 
-Tài liệu [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) quy định iterator nhất quán yếu, Entry là ảnh chụp của từng ánh xạ khi được tạo và thao tác hàng loạt không được bảo đảm nguyên tử.
+The [ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html) documentation specifies that iterators are weakly consistent, Entries are snapshots of individual mappings when created, and bulk operations are not guaranteed to be atomic.
 
-Với khóa và comparator ổn định, vẫn cần tôn trọng thứ tự duyệt và phạm vi view. Yêu cầu ảnh chụp toàn khoảng là một bảo đảm bổ sung, không đồng nghĩa với những đặc tính đó.
+With stable keys and comparators, traversal order and view bounds must still be respected. Requiring a whole-range snapshot is an additional guarantee, not synonymous with those properties.
 
-## 4. Một lịch đan xen để suy nghĩ trước khi chạy
+## 4. An interleaving schedule to think through before running
 
-Bắt đầu với:
+Start with:
 
 ```text
 map   = {10=A, 20=B, 30=C, 40=D, 50=E}
 range = [20,50)
 ```
 
-Lịch thao tác của ví dụ:
+Operation schedule of the example:
 
 ```text
-Luồng đọc                  Luồng cập nhật
----------                  ---------------
-Tạo iterator
-Đọc Entry đầu: 20=B
-                           Đổi 20 thành B2
-                           Thêm 25=X
-                           Xóa 30
-                           Đổi 40 thành D2
-                           Đổi 50 thành E2
-Đọc phần còn lại
-Đọc lại range sau cập nhật
+Reader thread              Writer thread
+-------------              -------------
+Create iterator
+Read first Entry: 20=B
+                           Change 20 to B2
+                           Add 25=X
+                           Remove 30
+                           Change 40 to D2
+                           Change 50 to E2
+Read remaining entries
+Re-read range after update
 ```
 
-Entry đầu đã nhận vẫn là `20=B`, trong khi ánh xạ hiện tại ở map là `20=B2`. Đây là một lý do đủ để không gọi danh sách đã quan sát là “toàn bộ dữ liệu mới nhất”.
+The first Entry received is still `20=B`, whereas the current mapping in the map is `20=B2`. This alone is reason enough not to call the observed list "all of the latest data".
 
-Với các phần tử còn lại, không viết đáp án cứng rằng iterator nhất định phải thấy đúng tập cuối cùng. Điều kiểm tra hợp lý là giữ đúng phạm vi/thứ tự theo cấu trúc được dùng và kiểm tra trạng thái cuối sau khi đã chờ writer hoàn thành.
+For the remaining elements, do not hardcode an expected answer saying the iterator must necessarily see the exact final set. A reasonable check is verifying bounds/ordering under the structure used and checking the final state after waiting for the writer to finish.
 
-## 5. Chương trình Java với đan xen có kiểm soát
+## 5. Java program with controlled interleaving
 
-Ví dụ dùng `CountDownLatch` để mở cổng cho luồng cập nhật và `FutureTask.get()` để chờ công việc hoàn tất, đồng thời chuyển lỗi của công việc về luồng chính.
+The example uses `CountDownLatch` to open the gate for the writer thread and `FutureTask.get()` to wait for task completion while propagating any task error to the main thread.
 
-Không dùng thời gian ngủ để đoán rằng một luồng “chắc đã chạy xong”. `CountDownLatch` là cơ chế đồng bộ có điểm mở cổng xác định; tài liệu mô tả hiệu ứng công bố bộ nhớ của `countDown/await`: [CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
+Do not use sleep durations to guess that a thread "must have finished". `CountDownLatch` is a synchronization mechanism with a defined gate point; the documentation describes the memory visibility effects of `countDown/await`: [CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
 
-Lưu tệp `ConcurrentRangeDemo.java`:
+Save file `ConcurrentRangeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -168,14 +168,14 @@ public class ConcurrentRangeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 ConcurrentRangeDemo.java
 java ConcurrentRangeDemo
 ```
 
-Stdout của các dòng có kết quả được xác định bởi lịch đồng bộ trong ví dụ:
+Stdout lines whose results are determined by the synchronization schedule in the example:
 
 ```text
 first.observed=20=B
@@ -185,97 +185,97 @@ final.range={20=B2, 25=X, 40=D2}
 stable.copy={20=B2, 25=X, 40=D2}
 ```
 
-Chương trình không in cứng toàn bộ `observed` làm kết quả mong đợi. Có thể tự thêm lời gọi in danh sách đó để quan sát hành vi của JDK đang dùng, nhưng không nâng một kết quả quan sát được thành cam kết cho mọi lần chạy hay phiên bản.
+The program does not hardcode the entire `observed` list as expected output. You can add a print call for that list to observe the behavior of your JDK, but do not elevate an observed result into a promise for every run or version.
 
-Các điểm cần đối chiếu:
+Points to cross-check:
 
-1. Không có writer trước lần đọc Entry đầu nên `first.observed` xác định là `20=B`.
-2. Công việc cập nhật chạy trong thời gian iterator đã được tạo nhưng chưa duyệt hết.
-3. Sau `update.get()`, công việc đã hoàn tất; không có writer nào khác trong chương trình.
-4. Các giá trị ở `final.range` vì thế xác định được; khóa 50 không thuộc khoảng.
-5. Bản sao được tạo sau khi writer dừng, nên nó được lấy từ nguồn không còn thay đổi trong ví dụ này.
+1. No writer runs before reading the first Entry, so `first.observed` is deterministically `20=B`.
+2. The update task runs while the iterator has been created but has not finished traversing.
+3. After `update.get()`, the task has completed; no other writer exists in the program.
+4. Values in `final.range` are therefore deterministic; key 50 is outside the range.
+5. The copy is created after the writer stops, so it is taken from a source that is no longer changing in this example.
 
-## 6. Sao chép cấu trúc chưa chắc tạo ảnh chụp nguyên tử
+## 6. Copying the structure does not necessarily produce an atomic snapshot
 
-Đoạn sau tạo một map riêng:
+The following snippet creates a separate map:
 
 ```java
 NavigableMap<Integer, String> copy = new TreeMap<>(range);
 ```
 
-Nhưng nếu nguồn vẫn đang được sửa, quá trình constructor đọc nguồn có thể quan sát các ánh xạ ở những bước khác nhau. Sau khi tạo xong, `copy` không tự thay đổi theo cấu trúc nguồn; điều đó không chứng minh nội dung của nó khớp đúng một trạng thái nguyên tử trước đó.
+However, if the source is still being modified, the constructor's process of reading the source may observe mappings at different steps. Once created, `copy` does not change along with the source structure; that does not prove its contents match an exact prior atomic state.
 
-Cần phân biệt:
+We need to distinguish:
 
-| Thuộc tính | Có được chỉ nhờ sao chép không? |
+| Property | Obtained solely by copying? |
 | --- | --- |
-| Map kết quả có cấu trúc riêng | Có |
-| Sửa cấu trúc nguồn sau khi sao chép không tự sửa kết quả | Có |
-| Toàn bộ kết quả đến từ đúng một thời điểm khi nguồn đang cập nhật | Không tự được bảo đảm |
-| Các đối tượng giá trị được sao chép sâu | Không |
+| Resulting map has its own structure | Yes |
+| Modifying source structure after copying does not automatically modify the result | Yes |
+| Entire result comes from a single point in time while source is updating | Not automatically guaranteed |
+| Value objects are deep-copied | No |
 
-Trong chương trình, nguồn đã hết writer trước khi sao chép nên vấn đề được kiểm soát bằng lịch đồng bộ. Trong ứng dụng thực, phải xác định cơ chế nào bảo vệ điều kiện đó.
+In the program, the source has no more writers before copying, so the issue is controlled by the synchronization schedule. In a real application, you must identify which mechanism protects that condition.
 
-Bọc kết quả bằng một lớp chỉ đọc cũng chỉ giới hạn thao tác sửa qua lớp bọc; nó không tự bổ sung tính nhất quán tại một thời điểm cho lần thu thập dữ liệu trước đó.
+Wrapping the result in an unmodifiable wrapper also only restricts edits through the wrapper; it does not retroactively add point-in-time consistency to the preceding data collection.
 
-## 7. Chọn mức nhất quán theo công việc
+## 7. Choosing consistency level according to the task
 
-### Khi quan sát gần hiện tại là đủ
+### When near-current observation is sufficient
 
-Ví dụ bảng theo dõi hoặc màn hình vận hành có thể chấp nhận nội dung được đọc trong một khoảng thời gian ngắn. Có thể dùng trực tiếp view và iterator, miễn là sản phẩm không diễn đạt kết quả như một ảnh chụp tuyệt đối.
+For example, monitoring dashboards or operational screens may accept content read over a short time window. Views and iterators can be used directly, provided the product does not present the result as an absolute snapshot.
 
-Nếu tính tổng từ các Entry đã thu thập, tổng đó nhất quán với chính danh sách đã thu thập. Nó chưa chắc là tổng của map tại một thời điểm xác định.
+If summing from collected Entries, that sum is consistent with the collected list itself. It is not necessarily the map's sum at a single definite point in time.
 
-### Khi cần một trạng thái nhất quán của toàn khoảng
+### When a consistent state of the entire range is required
 
-Phải có cơ chế bổ sung phù hợp, chẳng hạn:
+Appropriate additional mechanisms must be present, such as:
 
-- Một khóa ở mức ứng dụng mà mọi writer và bước lấy bản sao đều cùng tuân thủ.
-- Tạm dừng writer tại một điểm kiểm soát rồi thu thập dữ liệu.
-- Công bố các phiên bản dữ liệu bất biến và để một lần đọc giữ nguyên một phiên bản.
+- An application-level lock obeyed by all writers and the copy-taking step.
+- Pausing writers at a checkpoint and then collecting data.
+- Publishing immutable data versions and having a read pass hold onto a single version.
 
-Không chỉ bọc riêng luồng đọc trong `synchronized(map)` rồi cho rằng các thao tác nội bộ của `ConcurrentSkipListMap` sẽ tự dùng cùng khóa ấy. Cơ chế bảo vệ ở mức ứng dụng chỉ có tác dụng khi tất cả đường cập nhật liên quan tuân theo nó.
+Do not wrap only the reader thread in `synchronized(map)` and assume internal operations of `ConcurrentSkipListMap` will automatically use that same lock. An application-level protection mechanism only works when all relevant update paths follow it.
 
-Nếu nghiệp vụ cần cập nhật nguyên tử nhiều khóa, cũng phải giải quyết yêu cầu đó riêng. Nhiều lời gọi `put/remove` nối tiếp không tự trở thành một giao dịch.
+If business logic needs atomic updates across multiple keys, that requirement must also be solved separately. Multiple consecutive `put/remove` calls do not automatically become a transaction.
 
-## 8. Truy vấn nhiều bước và phân trang cũng chịu ảnh hưởng
+## 8. Multi-step queries and pagination are also affected
 
-Một chuỗi như `range.size()` rồi duyệt để tính tổng không phải một lần đọc nguyên tử. Kích thước và dữ liệu được duyệt có thể thuộc các trạng thái khác nhau.
+A sequence such as `range.size()` followed by traversing to compute a sum is not an atomic read. The size and the traversed data may belong to different states.
 
-Tương tự, `containsKey(k)` rồi `get(k)` có thể gặp việc khóa bị xóa ở giữa hai lời gọi. Khi có thể, dùng một kết quả đọc phù hợp thay cho việc kiểm tra rồi giả định trạng thái không đổi; điều này vẫn không biến nhiều khóa thành một ảnh chụp chung.
+Similarly, `containsKey(k)` then `get(k)` may encounter the key being removed between the two calls. Whenever possible, use a single appropriate read result instead of checking and assuming state has not changed; this still does not turn multiple keys into a shared snapshot.
 
-Với phân trang theo khóa cuối đã đọc:
+For pagination by the last-read key:
 
-- Bản ghi mới được thêm trước con trỏ có thể không xuất hiện ở trang sau.
-- Bản ghi bị xóa có thể không còn khi trang tiếp theo được lấy.
-- Các trang có thể phản ánh nhiều thời điểm.
+- New records added before the cursor may not appear on later pages.
+- Deleted records may no longer exist when the next page is fetched.
+- Pages may reflect multiple points in time.
 
-Nếu cần một phiên đọc nhất quán qua nhiều trang, phải gắn truy vấn với cơ chế phiên bản hoặc ảnh chụp phù hợp. Chỉ có thứ tự khóa ổn định chưa đủ để bảo đảm toàn bộ phiên đã đọc mọi bản ghi đúng một lần tại cùng một trạng thái.
+If a consistent read session across multiple pages is needed, the query must be tied to a suitable versioning or snapshot mechanism. Stable key ordering alone is not enough to guarantee the whole session read every record exactly once at the same state.
 
-## 9. Kiểm thử điều đúng với hợp đồng
+## 9. Testing what aligns with the contract
 
-Một bài kiểm thử đồng thời nên kiểm tra:
+A concurrency test should check:
 
-- Khóa được đọc không vượt biên và cờ đã chọn.
-- Thứ tự đọc phù hợp với comparator.
-- Lỗi từ luồng cập nhật được chuyển về bài kiểm thử.
-- Kết quả cuối sau điểm chờ hoàn thành khớp các cập nhật đã biết.
-- Những bảo đảm bổ sung của ứng dụng, nếu có, được kiểm tra độc lập.
+- Keys read do not exceed bounds and selected flags.
+- Read order matches the comparator.
+- Errors from the updater thread are propagated to the test.
+- Final result after the completion wait point matches known updates.
+- Additional application guarantees, if any, are tested independently.
 
-Tránh kiểm thử bắt buộc iterator đang sống phải trả đúng toàn bộ tập cuối cùng. Điều đó áp đặt bảo đảm mạnh hơn hợp đồng nhất quán yếu.
+Avoid tests requiring a live iterator to return the exact entire final set. That imposes a stronger guarantee than the weakly consistent contract.
 
-Dùng latch, future hoặc cơ chế đồng bộ có mốc rõ ràng thay vì chờ một số mili giây rồi suy đoán lịch chạy. Các quy tắc nhất quán và đồng bộ của nhóm lớp được mô tả trong [java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html).
+Use latches, futures, or synchronization mechanisms with clear milestones instead of sleeping for some milliseconds and guessing the execution schedule. Consistency and synchronization rules for this class family are described in [java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html).
 
-Một lần chạy thành công chỉ minh họa lịch đã kiểm soát. Nó không chứng minh mọi cách đan xen đều đã được kiểm tra.
+One successful run only illustrates the controlled schedule. It does not prove all possible interleavings have been tested.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Vì sao `subMap` tạo trước khi writer chạy vẫn có thể nhìn thấy ánh xạ được thêm sau đó?
-2. Không có ConcurrentModificationException có đồng nghĩa có ảnh chụp toàn khoảng không?
-3. Vì sao `new TreeMap<>(range)` trong lúc writer vẫn hoạt động chưa đủ bảo đảm một trạng thái nguyên tử?
-4. Trong ví dụ, điều kiện nào làm `final.range` có kết quả xác định?
-5. Nếu cần một lần xuất dữ liệu nhất quán qua nhiều trang, ngoài con trỏ khóa còn cần giải quyết điều gì?
+1. Why can a `subMap` created before a writer runs still see mappings added afterward?
+2. Does the absence of ConcurrentModificationException mean having a whole-range snapshot?
+3. Why is `new TreeMap<>(range)` while writers are still active not enough to guarantee an atomic state?
+4. In the example, what condition makes `final.range` have a deterministic result?
+5. If a consistent multi-page data export is needed, what must be solved besides the key cursor?
 
-Định hướng: (1) đó là view liên kết dữ liệu gốc; (2) không; (3) thu thập nguồn diễn ra qua nhiều bước; (4) đã chờ công việc cập nhật hoàn tất và không có writer khác; (5) cơ chế giữ cùng phiên bản hoặc ảnh chụp theo yêu cầu nghiệp vụ.
+Guidance: (1) it is a view backed by the original data; (2) no; (3) reading from the source happens over multiple steps; (4) waiting for the update task to complete and having no other writers; (5) a mechanism to hold the same version or snapshot per business requirements.
 
-Truy vấn khoảng đồng thời cần phân biệt ba bảo đảm: đúng phạm vi, đúng thứ tự và nhất quán tại một thời điểm. Hãy lựa chọn cơ chế đọc theo đúng bảo đảm mà công việc thực sự cần.
+Concurrent range queries must distinguish three guarantees: right bounds, right order, and consistency at a single point in time. Choose the reading mechanism according to the exact guarantee the task actually needs.

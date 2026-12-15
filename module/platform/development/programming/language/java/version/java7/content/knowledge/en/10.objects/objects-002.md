@@ -1,10 +1,10 @@
-# Kiểm tra đầu vào bằng `Objects.requireNonNull` (Java 7+)
+# Input Validation with `Objects.requireNonNull` (Java 7+)
 
-> **Bối cảnh:** `java.util.Objects` là lớp tiện ích có từ Java 7. `Objects.requireNonNull(...)` được thiết kế chủ yếu để xác minh **tham chiếu bắt buộc không được `null`** ở ranh giới của method, constructor và các đối tượng chứa dữ liệu. Khi hợp đồng không chấp nhận `null`, phương thức báo lỗi **ngay tại nơi nhận tham số**, thay vì để `NullPointerException` phát sinh khó hiểu nhiều bước sau. Hai overload cơ bản có từ Java 7 vẫn được sử dụng trong Java 17+; overload dùng `Supplier<String>` có từ Java 8. Đây là kiến thức hiện hành, không phải cách làm legacy.
+> **Context:** `java.util.Objects` is a utility class introduced in Java 7. `Objects.requireNonNull(...)` is primarily designed to verify that **a required reference is not `null`** at the boundary of methods, constructors, and data-holding objects. When a contract does not accept `null`, the method reports the error **right where the parameter is received**, rather than letting a confusing `NullPointerException` arise many steps later. The two basic overloads from Java 7 are still used in Java 17+; the overload taking `Supplier<String>` has been available since Java 8. This is current practice, not a legacy approach.
 
-## 1. Vấn đề: phát hiện `null` tại ranh giới, không chờ lỗi lan xa
+## 1. The problem: detect `null` at the boundary instead of letting errors propagate far
 
-Giả sử method nhận tên người dùng bắt buộc:
+Suppose a method receives a required username:
 
 ```java
 static String greet(String username) {
@@ -12,9 +12,9 @@ static String greet(String username) {
 }
 ```
 
-Đây là **snippet đặt trong class Java**, không phải chương trình độc lập. Nếu `username == null`, lời gọi `trim()` có thể tạo `NullPointerException` ở giữa logic. Caller sẽ phải lần theo stack trace để biết tham số nào đáng lẽ không được null.
+This is a **snippet placed inside a Java class**, not a standalone program. If `username == null`, the call to `trim()` can produce a `NullPointerException` in the middle of the logic. The caller will have to trace the stack trace to figure out which parameter was supposed to be non-null.
 
-Đưa điều kiện vào đầu method:
+Move the condition to the beginning of the method:
 
 ```java
 import java.util.Objects;
@@ -25,13 +25,13 @@ static String greet(String username) {
 }
 ```
 
-Đây vẫn là **snippet trong class**. Nếu tham số null, method ném `NullPointerException` với message rõ ràng tại bước kiểm tra. Nếu không null, code tiếp tục như bình thường. Nó không thay đổi giá trị username, không thay `trim()` và không tự kiểm tra tên rỗng.
+This is still a **snippet inside a class**. If the parameter is null, the method throws `NullPointerException` with a clear message at the check step. If non-null, the code proceeds as normal. It does not modify the username value, does not replace `trim()`, and does not automatically check for an empty name.
 
-**Fail-fast** ở đây nghĩa là: khi caller vi phạm hợp đồng “không nhận null”, hệ thống phát hiện sớm và rõ ràng. Nó **không** có nghĩa mọi lỗi nghiệp vụ cần được mô tả bằng `NullPointerException`, và cũng không có nghĩa mỗi biểu thức Java đều phải bọc bằng `requireNonNull`.
+**Fail-fast** here means: when the caller violates a "no-null accepted" contract, the system detects it early and clearly. It does **not** mean every business error should be represented by `NullPointerException`, nor does it mean every Java expression must be wrapped with `requireNonNull`.
 
-## 2. API chính và kết quả chính xác
+## 2. Core API and exact return behavior
 
-Các chữ ký cần biết:
+Signatures to know:
 
 ```java
 public static <T> T requireNonNull(T obj);
@@ -39,39 +39,39 @@ public static <T> T requireNonNull(T obj, String message);
 public static <T> T requireNonNull(T obj, Supplier<String> messageSupplier);
 ```
 
-Đây là **chữ ký rút gọn để học API** từ `java.util.Objects`, không phải ba method được khai báo lại trong dự án. `Supplier` là `java.util.function.Supplier`.
+These are **abbreviated signatures for learning the API** from `java.util.Objects`, not three methods to redeclare in your project. `Supplier` is `java.util.function.Supplier`.
 
-| Overload | Phiên bản có từ | Khi `obj != null` | Khi `obj == null` |
+| Overload | Available since | When `obj != null` | When `obj == null` |
 | --- | --- | --- | --- |
-| `requireNonNull(obj)` | Java 7 | Trả lại chính `obj` | Ném `NullPointerException` |
-| `requireNonNull(obj, "message")` | Java 7 | Trả lại chính `obj` | Ném `NullPointerException` kèm message truyền vào |
-| `requireNonNull(obj, () -> "message")` | Java 8 | Trả lại chính `obj`, không gọi supplier để tạo message | Gọi supplier lấy message rồi ném `NullPointerException` |
+| `requireNonNull(obj)` | Java 7 | Returns `obj` itself | Throws `NullPointerException` |
+| `requireNonNull(obj, "message")` | Java 7 | Returns `obj` itself | Throws `NullPointerException` with the provided message |
+| `requireNonNull(obj, () -> "message")` | Java 8 | Returns `obj` itself, does not invoke supplier for message | Invokes supplier to get message, then throws `NullPointerException` |
 
-**Ba điều quan trọng:**
+**Three important points:**
 
-1. Đây là **generic method**: tham số kiểu `T` và giá trị trả về cũng là `T`. Khi đầu vào hợp lệ, không cần cast thủ công.
-2. Nó **trả về đúng object đã nhận**, không tạo clone, không chuyển đổi dữ liệu và không thay đổi trạng thái object.
-3. Với đầu vào `null`, nó **ném exception**, không trả về `null` và không trả về giá trị mặc định.
+1. This is a **generic method**: the type parameter is `T` and the return value is also `T`. When the input is valid, no manual cast is needed.
+2. It **returns the exact object received**, without cloning, converting data, or mutating the object's state.
+3. For `null` input, it **throws an exception**; it does not return `null` and does not return a default value.
 
-### 2.1. `requireNonNull` khác `Objects.nonNull`
+### 2.1. `requireNonNull` differs from `Objects.nonNull`
 
-`Objects.nonNull(x)` trả về `boolean` để kiểm tra điều kiện (Java 8+); `Objects.requireNonNull(x)` hoặc trả `x` hoặc **ném lỗi**. Hai API phục vụ mục tiêu khác nhau:
+`Objects.nonNull(x)` returns a `boolean` for condition checking (Java 8+); `Objects.requireNonNull(x)` either returns `x` or **throws an error**. The two APIs serve different goals:
 
 ```java
 if (Objects.nonNull(value)) {
-    // Xử lý khi value khác null.
+    // Handle when value is non-null.
 }
 
 String required = Objects.requireNonNull(value, "value required");
 ```
 
-Đây là **snippet** với `String value` đã khai báo. Dùng `nonNull` khi một nhánh tùy chọn là hợp lệ. Dùng `requireNonNull` khi `null` là **vi phạm hợp đồng của method/constructor**.
+This is a **snippet** with `String value` already declared. Use `nonNull` when an optional branch is valid. Use `requireNonNull` when `null` is a **contract violation of the method/constructor**.
 
-`Objects.isNull(x)` cũng trả boolean ngược lại, thường hữu ích khi dùng method reference trong stream. Không chọn chúng thay `requireNonNull` nếu mục tiêu là **bắt buộc có giá trị**.
+`Objects.isNull(x)` similarly returns the inverse boolean, often useful as a method reference in streams. Do not choose them over `requireNonNull` if the goal is **requiring a value to be present**.
 
-## 3. Ví dụ đầy đủ: tham số bắt buộc và constructor
+## 3. Complete example: required parameters and constructors
 
-Lưu thành `RequireNonNullBasicsDemo.java`:
+Save as `RequireNonNullBasicsDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -111,14 +111,14 @@ public class RequireNonNullBasicsDemo {
 }
 ```
 
-Chạy trên JDK 17+:
+Run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 --release 17 RequireNonNullBasicsDemo.java
 java RequireNonNullBasicsDemo
 ```
 
-Stdout **đã xác minh bằng biên dịch và chạy**:
+Stdout **verified by compiling and running**:
 
 ```text
 sameReference=true
@@ -127,34 +127,34 @@ Hello, Lan
 error=username must not be null
 ```
 
-Giải thích:
+Explanation:
 
-- `Objects.requireNonNull(text, ...)` trả về **cùng tham chiếu** nên `same == text` là `true`.
-- `normalize` kiểm tra trước rồi mới `trim()`. Thao tác trim làm thay đổi chuỗi kết quả, **không phải** `requireNonNull`.
-- `UserProfile` dùng `Objects.requireNonNull` ngay khi gán field `final`. Vì vậy một instance được xây dựng thành công luôn có field username khác null, miễn là các invariant khác không bị phá vỡ qua cơ chế bên ngoài.
-- Truyền `null` vào constructor ném `NullPointerException` có message do lập trình viên cung cấp. Tên tham số được ghi vào message để người gọi biết chính xác hợp đồng bị vi phạm.
-- `try/catch` trong `main` chỉ nhằm **minh họa kết quả của trường hợp lỗi**; trong ứng dụng thực tế, một API có thể để lỗi này lan lên tầng xử lý phù hợp, thay vì bắt rồi tiếp tục như không có gì xảy ra.
+- `Objects.requireNonNull(text, ...)` returns **the same reference**, so `same == text` is `true`.
+- `normalize` checks first and then calls `trim()`. The trim operation alters the resulting string, **not** `requireNonNull`.
+- `UserProfile` uses `Objects.requireNonNull` directly when assigning the `final` field. Therefore, a successfully constructed instance always has a non-null `username` field, provided other invariants are not broken through external mechanisms.
+- Passing `null` to the constructor throws a `NullPointerException` with the programmer-supplied message. Including the parameter name in the message helps callers identify the exact violated contract.
+- `try/catch` in `main` is only meant to **illustrate the output of the error case**; in a real application, an API might let this error propagate to an appropriate handling layer instead of catching it and continuing as if nothing happened.
 
-**Hai vị trí thường phù hợp nhất:** ngay đầu method công khai có tham số bắt buộc, và khi tạo đối tượng immutable với những field không chấp nhận null.
+**Two places where it fits best:** at the very start of a public method with required parameters, and when creating an immutable object whose fields do not accept null.
 
-## 4. Cách viết gọn nhờ giá trị trả về
+## 4. Concise syntax using the return value
 
-Vì phương thức trả lại chính tham chiếu đầu vào khi hợp lệ, các cách sau đều đúng:
+Because the method returns the input reference itself when valid, both of the following forms are valid:
 
 ```java
 Objects.requireNonNull(name, "name required");
 this.name = name;
 ```
 
-và:
+and:
 
 ```java
 this.name = Objects.requireNonNull(name, "name required");
 ```
 
-Đây là **hai snippet thay thế** trong constructor có field `name`. Bản thứ hai biểu đạt rõ điều kiện ngay tại phép gán, tránh thêm dòng tạm khi không cần.
+These are **two alternative snippets** in a constructor with a `name` field. The second form expresses the constraint directly at assignment, avoiding an extra line when unnecessary.
 
-### 4.1. Generic giúp giữ đúng kiểu
+### 4.1. Generics preserve the exact type
 
 ```java
 static <T> T requireValue(T input) {
@@ -162,20 +162,20 @@ static <T> T requireValue(T input) {
 }
 ```
 
-Đây là snippet cần import `java.util.Objects`. Khi gọi với `Integer`, nó trả `Integer`; với `Customer`, trả `Customer`. Không phải ép về `Object` rồi cast trở lại.
+This is a snippet requiring `import java.util.Objects`. When called with `Integer`, it returns `Integer`; with `Customer`, it returns `Customer`. There is no need to widen to `Object` and cast back.
 
-Tuy nhiên, việc giữ kiểu **không chứng minh object bên trong hợp lệ ở mọi khía cạnh**. Một `List<String>` khác null vẫn có thể chứa phần tử null nếu list implementation cho phép. Một `User` khác null vẫn có thể có field `address == null` nếu class cho phép. `requireNonNull` chỉ kiểm tra **tham chiếu trực tiếp được truyền vào**, không thực hiện deep validation.
+However, preserving the type **does not prove that the object inside is valid in every respect**. A non-null `List<String>` can still contain null elements if the list implementation allows them. A non-null `User` can still have an `address == null` field if the class allows it. `requireNonNull` checks **only the direct reference passed in**; it does not perform deep validation.
 
-### 4.2. Khi nào cần biến tạm?
+### 4.2. When is a temporary variable needed?
 
 ```java
 String checkedName = Objects.requireNonNull(name, "name required");
 String normalized = checkedName.strip();
 ```
 
-Đây là snippet Java 11+ vì `String.strip()` được thêm từ Java 11. Biến `checkedName` có thể hữu ích khi cần giải thích giai đoạn validation và transformation riêng. Không bắt buộc tạo biến tạm cho mọi `requireNonNull`.
+This is a Java 11+ snippet because `String.strip()` was added in Java 11. The variable `checkedName` can be useful when separating validation and transformation steps improves clarity. You do not have to create a temporary variable for every `requireNonNull`.
 
-### 4.3. Constructor nhiều tham số
+### 4.3. Multi-parameter constructors
 
 ```java
 public Customer(String id, String email, Address address) {
@@ -185,24 +185,24 @@ public Customer(String id, String email, Address address) {
 }
 ```
 
-Đây là **snippet** trong class `Customer` có các field và class `Address` phù hợp. Mỗi message xác định tham số riêng. Khi constructor có nhiều tham số cùng kiểu, thông báo có tên tham số giúp việc chẩn đoán dễ hơn; tránh đưa dữ liệu cá nhân/bí mật của tham số vào message log.
+This is a **snippet** inside a `Customer` class with appropriate fields and `Address` class. Each message identifies a specific parameter. When a constructor has multiple parameters of the same type, messages containing the parameter name make diagnosis easier; avoid putting personal/secret parameter data into log messages.
 
-**Lưu ý thứ tự:** Java đánh giá các biểu thức theo thứ tự thực thi. Constructor dừng tại kiểm tra đầu tiên thất bại. Nếu trước các kiểm tra có side effect, chúng có thể đã xảy ra. Vì thế nên kiểm tra tham số cần thiết **trước các thao tác gây tác động lớn** như ghi file, gọi API hoặc cập nhật cơ sở dữ liệu.
+**Order note:** Java evaluates expressions in execution order. The constructor stops at the first check that fails. If there were side effects before the checks, they may have already occurred. Therefore, validate required parameters **before operations with major effects** such as writing files, calling APIs, or updating a database.
 
-## 5. Overload với chuỗi thông báo: ưu điểm và giới hạn
+## 5. The message-string overload: advantages and limits
 
-Cách phổ biến nhất trong code API hiện nay:
+The most common form in modern API code:
 
 ```java
 Objects.requireNonNull(repository, "repository must not be null");
 ```
 
-- Nếu repository khác null, phép kiểm tra thành công và object được trả về.
-- Nếu null, `NullPointerException.getMessage()` nhận chuỗi do caller cung cấp.
-- `message` được dùng để chẩn đoán lỗi API; **không tự trở thành response JSON**, HTTP status hay cơ chế validation UI.
-- Nếu dùng overload **không có message**, bạn không nên test dựa trên một message cố định. Chi tiết message của các NullPointerException khác có thể phụ thuộc tình huống và JDK; message rõ do bạn cung cấp là lựa chọn tốt khi cần tài liệu hóa hợp đồng.
+- If `repository` is non-null, the check succeeds and the object is returned.
+- If null, `NullPointerException.getMessage()` receives the string supplied by the caller.
+- `message` is used for diagnosing API errors; it **does not automatically become a JSON response**, HTTP status, or UI validation mechanism.
+- If using the overload **without a message**, you should not write tests relying on a fixed message. Message details of other `NullPointerException` instances can depend on the context and JDK; providing an explicit message is a good choice when documenting a contract.
 
-Thông báo nên **ngắn, nêu tên tham số và điều kiện**:
+Messages should be **short, naming the parameter and condition**:
 
 ```text
 customerId must not be null
@@ -210,23 +210,23 @@ repository is required
 request must not be null
 ```
 
-Tránh ghi nguyên token, mật khẩu, dữ liệu sức khỏe hoặc thông tin riêng tư trong message chỉ vì muốn debug. Các hệ thống log có thể hiển thị exception message đến nhiều bên.
+Avoid putting raw tokens, passwords, health data, or private information into the message solely for debugging. Logging systems may expose exception messages to many parties.
 
-### 5.1. Message không thay đổi loại ngoại lệ
+### 5.1. The message does not change the exception type
 
-Dù message là `"bad request"` hoặc `"user input invalid"`, loại ném ra vẫn là `NullPointerException`. Nếu hợp đồng API cần trả `IllegalArgumentException` cho số lượng âm, hoặc lỗi validation riêng cho dữ liệu khách hàng, bạn cần **kiểm tra điều kiện đó bằng cơ chế thích hợp**. Không thể thay exception type của `requireNonNull` bằng một message khác.
+Even if the message is `"bad request"` or `"user input invalid"`, the thrown exception type is still `NullPointerException`. If the API contract requires returning `IllegalArgumentException` for a negative quantity, or a custom validation error for customer data, you must **check that condition with an appropriate mechanism**. You cannot change the exception type of `requireNonNull` by passing a different message.
 
-## 6. Java 8+: tạo message theo nhu cầu với `Supplier<String>`
+## 6. Java 8+: generating messages on demand with `Supplier<String>`
 
-Overload:
+The overload:
 
 ```java
 Objects.requireNonNull(value, () -> "value must not be null");
 ```
 
-sử dụng một `Supplier<String>`. Java **chỉ gọi `supplier.get()` khi tham chiếu đầu vào là null**, nên quá trình dựng message có thể được trì hoãn đến lúc thật sự xảy ra lỗi.
+uses a `Supplier<String>`. Java **only invokes `supplier.get()` when the input reference is null**, so building the message can be deferred until an error actually occurs.
 
-Lưu thành `RequireNonNullLazyDemo.java`:
+Save as `RequireNonNullLazyDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -259,7 +259,7 @@ javac -encoding UTF-8 --release 17 RequireNonNullLazyDemo.java
 java RequireNonNullLazyDemo
 ```
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ```text
 name=Lan
@@ -268,50 +268,50 @@ error=name must not be null
 afterNull=1
 ```
 
-Điều này chứng minh:
+This demonstrates:
 
-1. Đầu vào `"Lan"` khác null, message supplier **không được gọi**, `evaluations[0] == 0`.
-2. Đầu vào null, supplier được gọi để tạo message rồi ném NPE, nên bộ đếm tăng thành 1.
-3. Không có quy tắc nào cho phép thay việc validate input bằng cách **chỉ gọi supplier**: supplier chỉ là cơ chế tạo chi tiết lỗi.
+1. Input `"Lan"` is non-null, so the message supplier is **not called**, and `evaluations[0] == 0`.
+2. For null input, the supplier is called to create the message before throwing NPE, so the counter increments to 1.
+3. No rule allows replacing input validation by **merely calling a supplier**: the supplier is only a mechanism for creating error details.
 
-### 6.1. Khi nào nên dùng Supplier?
+### 6.1. When should you use a Supplier?
 
-Nếu message có chi phí tính toán hoặc chỉ có ý nghĩa khi lỗi xảy ra, lazy message có thể hợp lý:
+If the message is expensive to compute or only makes sense when an error happens, a lazy message can be reasonable:
 
 ```java
 Objects.requireNonNull(data, () -> "Missing data in stage " + stage);
 ```
 
-Đây là snippet với `data` và `stage` đã có; biểu thức dựng chuỗi nằm trong lambda và chỉ thực thi khi null. Nếu message là hằng ngắn như `"data required"`, overload `String` thường đơn giản hơn.
+This is a snippet with `data` and `stage` already in scope; the string-building expression lives inside the lambda and executes only on null. If the message is a short constant like `"data required"`, the `String` overload is usually simpler.
 
-**Chi phí không miễn phí:** việc tạo lambda/supplier cũng có thể có chi phí; tài liệu `Objects` khuyên cân nhắc chi phí tạo supplier so với trực tiếp tạo string. Đừng mặc định Supplier luôn nhanh hơn. Dùng profiler khi hiệu năng thực sự là vấn đề.
+**The cost is not zero:** creating a lambda/supplier can also have a cost; the `Objects` documentation advises weighing the cost of creating the supplier against creating the string directly. Do not assume `Supplier` is always faster. Use a profiler when performance is genuinely an issue.
 
-### 6.2. Không đặt side effect quan trọng vào message supplier
+### 6.2. Do not put important side effects in the message supplier
 
-Nếu supplier gửi event hoặc sửa dữ liệu, side effect đó **chỉ xảy ra trên nhánh null**. Điều này dễ khiến chương trình sai nếu bạn kỳ vọng nó luôn chạy. Nên giữ supplier gần như thuần túy: chỉ xây chuỗi mô tả. Nếu supplier tự ném lỗi, exception từ supplier có thể xuất hiện thay vì NPE mong đợi — tránh làm thông báo lỗi phụ thuộc các thao tác có thể thất bại như truy vấn database.
+If the supplier emits an event or mutates data, that side effect **only happens on the null branch**. This easily causes program bugs if you expect it to always run. Keep the supplier essentially pure: only build the descriptive string. If the supplier itself throws an exception, that exception may surface instead of the expected NPE — avoid making error messages depend on operations that can fail, such as database queries.
 
-### 6.3. Không nhầm thời điểm tạo `Supplier` với thời điểm chạy nó
+### 6.3. Do not confuse `Supplier` creation time with execution time
 
-Java vẫn phải **đánh giá biểu thức đối số** để truyền một supplier vào method. Nhưng phần thân lambda được hoãn đến khi `get()` được gọi. Nói “mọi thứ liên quan lambda đều không có chi phí khi input hợp lệ” là không chính xác. Điểm được hoãn là **nội dung tính toán message trong supplier**.
+Java still has to **evaluate the argument expression** to pass a supplier into the method. However, the lambda body is deferred until `get()` is called. Saying "anything involving a lambda has zero cost when the input is valid" is inaccurate. What is deferred is **the message computation inside the supplier**.
 
-## 7. `requireNonNull` không thay thế validation nghiệp vụ
+## 7. `requireNonNull` does not replace business validation
 
-Null chỉ là một dạng đầu vào không hợp lệ. Các điều kiện sau **không được bảo đảm** bởi `Objects.requireNonNull`:
+Null is only one form of invalid input. The following conditions are **not guaranteed** by `Objects.requireNonNull`:
 
-| Kiểu dữ liệu | Kiểm tra null | Kiểm tra thêm thường cần |
+| Data type | Null check | Additional checks often needed |
 | --- | --- | --- |
-| `String` | Tham chiếu phải tồn tại | Không rỗng, không blank, độ dài, pattern, chuẩn hóa |
-| `Integer` | Wrapper khác null | Giá trị dương, phạm vi, quan hệ với tham số khác |
-| `Collection` | Collection khác null | Không rỗng, phần tử hợp lệ, không có phần tử null nếu hợp đồng cấm |
-| `List<Customer>` | Bản thân list khác null | Từng customer khác null, ID hợp lệ |
-| `Path` | Object đường dẫn khác null | Quyền truy cập, tồn tại, đường dẫn hợp lệ theo ứng dụng |
-| DTO/request | Object khác null | Các field, ràng buộc liên trường, quy tắc nghiệp vụ |
+| `String` | Reference must exist | Non-empty, non-blank, length, pattern, normalization |
+| `Integer` | Wrapper non-null | Positive value, range, relation to other parameters |
+| `Collection` | Collection non-null | Non-empty, valid elements, no null elements if contract forbids them |
+| `List<Customer>` | List itself non-null | Each customer non-null, valid IDs |
+| `Path` | Path object non-null | Permissions, existence, valid path per application |
+| DTO/request | Object non-null | Fields, cross-field constraints, business rules |
 
-Nếu null là lỗi lập trình của caller, dùng `requireNonNull` là tự nhiên. Nếu request của người dùng cần tổng hợp nhiều thông báo lỗi, nên dùng cơ chế validation có cấu trúc để trả đúng trạng thái, thay vì chỉ bắt NPE và gửi nguyên message/stack trace đến người dùng.
+If null is a programming error by the caller, using `requireNonNull` is natural. If a user request needs to aggregate multiple error messages, use a structured validation mechanism to return the proper status, rather than catching NPE and returning raw messages/stack traces to the user.
 
-### 7.1. Ví dụ đầy đủ: null, số lượng và chuỗi blank là ba điều khác nhau
+### 7.1. Complete example: null, quantity, and blank string are three different things
 
-Lưu thành `RequireNonNullValidationDemo.java`:
+Save as `RequireNonNullValidationDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -367,7 +367,7 @@ javac -encoding UTF-8 --release 17 RequireNonNullValidationDemo.java
 java RequireNonNullValidationDemo
 ```
 
-Stdout đã chạy xác nhận:
+Confirmed stdout:
 
 ```text
 quantity=3
@@ -377,19 +377,19 @@ quantityRange=IllegalArgumentException: quantity must be positive
 skuBlank=IllegalArgumentException: sku must not be blank
 ```
 
-**Các điểm chính:**
+**Key points:**
 
-- `quantity` là `Integer`, có thể nhận null. Trước khi unbox sang `int`, `Objects.requireNonNull` bảo đảm không null; nếu null, message rõ.
-- Với `quantity == 0`, tham chiếu **khác null** nhưng giá trị **không hợp lệ**; do đó dùng kiểm tra `value <= 0` và `IllegalArgumentException` cho vi phạm phạm vi.
-- Với `sku == " "`, chuỗi **khác null** nhưng không chứa ký tự không phải khoảng trắng; `String.isBlank()` (Java 11+) nhận diện điều này.
-- `requireNonNull` xuất hiện từ Java 7, còn `String.isBlank` chỉ từ Java 11. Đây là ví dụ dùng Java 17+ để kết hợp các API hiện hành.
-- Những `try/catch` trong `main` tách riêng từng lỗi chỉ để minh họa kết quả chính xác, không khuyến nghị ứng dụng production luôn bắt mọi `NullPointerException`.
+- `quantity` is an `Integer`, which can be null. Before unboxing to `int`, `Objects.requireNonNull` ensures it is non-null; if null, the message is clear.
+- For `quantity == 0`, the reference is **non-null** but the value is **invalid**; hence the `value <= 0` check and `IllegalArgumentException` for range violation.
+- For `sku == " "`, the string is **non-null** but contains no non-whitespace characters; `String.isBlank()` (Java 11+) detects this.
+- `requireNonNull` has existed since Java 7, whereas `String.isBlank` is only from Java 11. This example uses Java 17+ to combine current APIs.
+- The `try/catch` blocks in `main` isolate each error solely to demonstrate the exact outputs; production applications are not recommended to catch every `NullPointerException`.
 
-### 7.2. Lưu ý autounboxing với kiểu nguyên thủy
+### 7.2. Note on autounboxing with primitive types
 
-`int`, `long`, `boolean` là primitive, **không thể chứa null**. `Objects.requireNonNull` được thiết kế cho object reference; với primitive, việc boxing chỉ khiến code khó đọc và không cung cấp ích lợi kiểm tra null thực chất.
+`int`, `long`, and `boolean` are primitives and **cannot hold null**. `Objects.requireNonNull` is designed for object references; with primitives, boxing only makes code harder to read and provides no real null-checking benefit.
 
-Một tình huống quan trọng:
+An important scenario:
 
 ```java
 static void process(int value) {
@@ -397,14 +397,14 @@ static void process(int value) {
 }
 
 Integer nullable = null;
-process(nullable); // NullPointerException do unboxing tại lời gọi.
+process(nullable); // NullPointerException due to unboxing at the call site.
 ```
 
-Đây là snippet minh họa: method `process` nhận primitive. Nếu `nullable` null, Java phải unbox `Integer` thành `int` trước khi gọi; vì thế lỗi xảy ra **trước khi thân process chạy**. Muốn kiểm tra null với message do mình kiểm soát, hãy validate wrapper `Integer` **trước khi chuyển sang primitive**, như `validatedQuantity(Integer)`.
+This is an illustrative snippet: the `process` method accepts a primitive. If `nullable` is null, Java must unbox `Integer` to `int` before calling; therefore the error happens **before the `process` body runs**. To check for null with a message you control, validate the `Integer` wrapper **before converting to primitive**, as in `validatedQuantity(Integer)`.
 
-## 8. Khi field thuộc object immutable, hãy bảo vệ invariant trong constructor
+## 8. When fields belong to an immutable object, protect invariants in the constructor
 
-Một object được xây dựng thành công nên có các field bắt buộc hợp lệ theo hợp đồng. Với constructor:
+A successfully constructed object should have valid required fields according to its contract. With a constructor:
 
 ```java
 final class EmailMessage {
@@ -418,11 +418,11 @@ final class EmailMessage {
 }
 ```
 
-Đây là snippet class hợp lệ khi có import `java.util.Objects`. Nó bảo đảm **hai field khác null** sau constructor. Tuy nhiên `recipient` có thể là `""` hoặc chuỗi email sai cú pháp; `subject` có thể là chuỗi blank. Nếu ứng dụng yêu cầu định dạng email chuẩn, cần một bước kiểm tra khác.
+This is a valid class snippet when `java.util.Objects` is imported. It guarantees **both fields are non-null** after construction. However, `recipient` could still be `""` or a syntactically invalid email string; `subject` could be a blank string. If the application requires a valid email format, another validation step is needed.
 
-### 8.1. Record trong Java hiện đại
+### 8.1. Records in modern Java
 
-Java records trở thành tính năng chính thức ở Java 16. Có thể đặt invariant trong compact constructor:
+Java records became an official feature in Java 16. Invariants can be placed in a compact constructor:
 
 ```java
 record CustomerKey(String region, String id) {
@@ -433,11 +433,11 @@ record CustomerKey(String region, String id) {
 }
 ```
 
-Đây là snippet Java 16+; dùng JDK 17 trở lên. Với record compact constructor, Java gán các tham số component vào các field tương ứng sau phần thân constructor theo ngữ nghĩa của record. Kiểm tra này không làm giá trị được chuẩn hóa hoặc bảo đảm quy tắc nghiệp vụ khác. Không cần dùng record để hưởng lợi từ `requireNonNull` — class thường vẫn là lựa chọn hợp lệ.
+This is a Java 16+ snippet; use JDK 17 or higher. With a record compact constructor, Java assigns the component parameters to the corresponding fields after the constructor body according to record semantics. This check does not normalize values or enforce other business rules. You do not need to use records to benefit from `requireNonNull` — regular classes remain a valid choice.
 
-### 8.2. Đừng dựa vào check ở constructor nếu object còn mutable
+### 8.2. Do not rely on constructor checks if the object is still mutable
 
-Nếu field có setter cho phép gán lại null sau khi xây dựng, invariant từ constructor có thể bị phá vỡ. Hãy kiểm tra ở mọi ranh giới **thay đổi trạng thái** phù hợp:
+If a field has a setter allowing null reassignment after construction, the constructor's invariant can be broken. Validate at every appropriate **state-mutating** boundary:
 
 ```java
 void setDisplayName(String displayName) {
@@ -446,13 +446,13 @@ void setDisplayName(String displayName) {
 }
 ```
 
-Đây là snippet trong class có field `displayName`. Đặt validation tại method cập nhật thay vì mong constructor bảo vệ các cập nhật tương lai.
+This is a snippet inside a class with a `displayName` field. Put validation in the update method rather than expecting the constructor to guard future updates.
 
-## 9. Đặt ở đâu trong call chain?
+## 9. Where in the call chain should it be placed?
 
-Một ứng dụng nhiều tầng có thể có controller, service và repository. Không phải tầng nào cũng cần lặp nguyên một thông báo `requireNonNull` cho cùng dữ liệu, nhưng mỗi public contract nên rõ **điều kiện tiền đề**.
+A layered application may have controllers, services, and repositories. Not every layer needs to repeat the same `requireNonNull` message for the same data, yet every public contract should make its **preconditions** clear.
 
-Ví dụ:
+Example:
 
 ```java
 public InvoiceService(InvoiceRepository repository) {
@@ -461,49 +461,49 @@ public InvoiceService(InvoiceRepository repository) {
 
 public Invoice createInvoice(CreateInvoiceCommand command) {
     Objects.requireNonNull(command, "command required");
-    // Validate nội dung command rồi thực thi nghiệp vụ.
+    // Validate command contents then execute business logic.
 }
 ```
 
-Đây là snippet với các class ứng dụng giả định, không phải chương trình chạy độc lập.
+This is a snippet with hypothetical application classes, not a standalone runnable program.
 
-- **Constructor dependency:** phát hiện thiếu repository **ngay lúc lắp ghép object**, thay vì đến khi người dùng gọi chức năng mới phát sinh NPE khó truy vết.
-- **Public service method:** có thể yêu cầu command không null, nhưng field của command vẫn phải được kiểm tra qua cấu trúc validation/constructor thích hợp.
-- **Repository/database:** lỗi SQL, kết nối hoặc dữ liệu không tìm thấy không tự đồng nghĩa “tham số null”; không biến mọi lỗi trong tầng này thành NPE.
-- **Boundary với dữ liệu người dùng:** quyết định giữa validation result (ví dụ HTTP 400 với chi tiết theo trường) và exception do API contract. Đừng gửi stack trace hoặc lỗi hệ thống thô ra client.
+- **Constructor dependency:** detects a missing repository **right at object wiring**, instead of surfacing a hard-to-trace NPE only when a user invokes the feature.
+- **Public service method:** may require a non-null command, though the command's fields must still be validated via an appropriate validation/constructor structure.
+- **Repository/database:** SQL errors, connection issues, or missing records do not automatically mean "null parameter"; do not turn every error in this layer into an NPE.
+- **Boundary with user data:** decide between a validation result (such as HTTP 400 with per-field details) and an exception based on the API contract. Do not send stack traces or raw system errors to the client.
 
-### 9.1. Tại sao “thêm requireNonNull khắp mọi chỗ” không phải thiết kế tốt?
+### 9.1. Why "putting `requireNonNull` everywhere" is not good design
 
-Kiểm tra ở **nơi đảm bảo ranh giới** thường đáng giá hơn chèn một phép kiểm tra mỗi lần đọc field. Nếu một object immutable đã được validate trong constructor và không thể bị gán lại, những `requireNonNull` lặp lại ở mọi getter ít thêm ý nghĩa.
+Checking at **boundary-enforcing points** is usually more worthwhile than inserting a check every time a field is read. If an immutable object has already been validated in its constructor and cannot be reassigned, repeating `requireNonNull` in every getter adds little value.
 
-Tập trung vào:
-- Tham số public method/constructor được ghi rõ là bắt buộc.
-- Dependency được inject, giữ trong field.
-- Kết quả từ API ngoài khi hợp đồng caller **không chấp nhận null**.
-- Dữ liệu được đưa qua biên giới giữa module có hợp đồng nullable khác nhau.
+Focus on:
+- Public method/constructor parameters documented as required.
+- Injected dependencies stored in fields.
+- Results from external APIs when the caller contract **does not accept null**.
+- Data passed across boundaries between modules with different nullability contracts.
 
-Không dùng `requireNonNull` để che một thiết kế nullability không nhất quán.
+Do not use `requireNonNull` to mask an inconsistent nullability design.
 
-## 10. Giá trị trả về của API ngoài và bẫy khi xử lý Map
+## 10. Return values from external APIs and pitfalls when handling Maps
 
-Có lúc một API cho phép trả null khi không tìm thấy dữ liệu. Ví dụ `Map.get(key)` có thể trả null khi key không tồn tại **hoặc** khi key có mapping đến null (nếu implementation cho phép null value).
+Sometimes an API is allowed to return null when data is not found. For example, `Map.get(key)` can return null when the key does not exist **or** when the key maps to null (if the implementation permits null values).
 
 ```java
 String displayName =
     Objects.requireNonNull(namesById.get(userId), "displayName missing");
 ```
 
-Đây là snippet với `Map` `namesById` và `userId` đã có. Nếu giá trị từ `get` null, đoạn này ném NPE; nó **không phân biệt** “không có key” với “key tồn tại nhưng value null”. Nếu ứng dụng cần hai trường hợp khác nhau, dùng API/kiểm tra rõ ràng như `containsKey` theo hợp đồng của map.
+This is a snippet with `Map` `namesById` and `userId` already in scope. If the value from `get` is null, this throws NPE; it **does not distinguish** "key absent" from "key present with null value". If the application needs those two cases separated, use an explicit API/check like `containsKey` according to the map's contract.
 
-**Quan trọng:** nếu “không có dữ liệu” là trạng thái **hợp lệ**, đừng tùy tiện gọi `requireNonNull`. Có thể dùng `Optional`, kết quả có trạng thái, hoặc xử lý nhánh không tìm thấy:
+**Important:** if "no data" is a **valid** state, do not casually call `requireNonNull`. You can use `Optional`, a status-bearing result, or handle the not-found branch:
 
 ```java
 Optional<String> maybeName = Optional.ofNullable(namesById.get(userId));
 ```
 
-Đây là snippet từ Java 8+ với import `java.util.Optional`. Nó diễn đạt **có thể vắng mặt**, trong khi `requireNonNull` diễn đạt **bắt buộc có**. Không phải chỗ nào có null cũng là lỗi lập trình.
+This is a Java 8+ snippet importing `java.util.Optional`. It expresses **possible absence**, whereas `requireNonNull` expresses **mandatory presence**. Not every null is a programming bug.
 
-### 10.1. List khác null chưa đủ
+### 10.1. A non-null List is not enough
 
 ```java
 Objects.requireNonNull(items, "items required");
@@ -512,11 +512,11 @@ for (String item : items) {
 }
 ```
 
-Đây là snippet trong method có `Collection<String> items`. Check đầu bảo vệ **collection**, vòng lặp bảo vệ **từng phần tử**. Một list khác null vẫn có thể chứa null. Nếu dữ liệu không cho phép null, bạn có thể cân nhắc **immutable collection** phù hợp hoặc kiểm tra từng phần tử khi tiếp nhận.
+This is a snippet inside a method with `Collection<String> items`. The first check protects the **collection**; the loop protects **each element**. A non-null list can still contain null. If null elements are disallowed, you can consider an appropriate **immutable collection** or validate each element upon receipt.
 
-**Ví dụ về API hiện đại:** `List.of(...)` (Java 9) không chấp nhận phần tử null. Nhưng điều đó **không** có nghĩa mọi `List` được tạo bằng những cách khác cũng từ chối null. Hãy tuân thủ hợp đồng của implementation thực tế.
+**Example with modern APIs:** `List.of(...)` (Java 9) does not accept null elements. But that does **not** mean every `List` created in other ways also rejects null. Follow the contract of the actual implementation.
 
-### 10.2. Streams và method reference
+### 10.2. Streams and method references
 
 ```java
 List<String> checked = items.stream()
@@ -524,27 +524,27 @@ List<String> checked = items.stream()
         .toList();
 ```
 
-Đây là snippet trên Java 16+ vì `Stream.toList()`, giả định `items` là list đã có và import cần thiết. `map(Objects::requireNonNull)` áp dụng kiểm tra trên từng phần tử **khi stream được tiêu thụ**, không phải ngay lúc tạo pipeline. Nếu cần nhận diện chính xác vị trí/phần tử sai, vòng lặp có index và message cụ thể thường tốt hơn. Dùng stream chỉ vì “ngắn” không có nghĩa dễ debug hơn.
+This is a Java 16+ snippet due to `Stream.toList()`, assuming `items` is an existing list and required imports are present. `map(Objects::requireNonNull)` applies the check to each element **when the stream is consumed**, not when the pipeline is constructed. If you need to identify the exact invalid index/element, a loop with an index and specific message is often better. Using a stream solely because it is "short" does not make it easier to debug.
 
-## 11. Java 9+: khi null là hợp lệ và cần fallback, dùng API khác
+## 11. Java 9+: when null is valid and a fallback is needed, use a different API
 
-`Objects.requireNonNull` có chính sách **từ chối null**. Nếu null hợp lệ và ứng dụng muốn một giá trị mặc định **không null**, Java 9 bổ sung:
+`Objects.requireNonNull` has a **reject-null** policy. If null is valid and the application wants a **non-null** default value, Java 9 added:
 
 ```java
 Objects.requireNonNullElse(obj, defaultObj);
 Objects.requireNonNullElseGet(obj, supplier);
 ```
 
-Đây là chữ ký sử dụng minh họa:
+These are illustrative usage signatures:
 
-- `requireNonNullElse` trả `obj` nếu khác null; nếu null, dùng `defaultObj` và yêu cầu fallback khác null.
-- `requireNonNullElseGet` trả `obj` nếu khác null; nếu null, gọi supplier tạo fallback và yêu cầu kết quả không null.
-- Hai method **không có trên Java 7 hoặc Java 8**; dùng khi dự án chạy Java 9+.
-- Nếu cả đầu vào và fallback đều null, chúng ném `NullPointerException`, thay vì trả null.
+- `requireNonNullElse` returns `obj` if non-null; if null, uses `defaultObj` and requires the fallback to be non-null.
+- `requireNonNullElseGet` returns `obj` if non-null; if null, invokes the supplier to generate the fallback and requires the result to be non-null.
+- Neither method **exists in Java 7 or Java 8**; use them when the project runs on Java 9+.
+- If both the input and the fallback are null, they throw `NullPointerException` instead of returning null.
 
-### 11.1. Ví dụ đầy đủ để phân biệt fail-fast với fallback
+### 11.1. Complete example distinguishing fail-fast from fallback
 
-Lưu thành `RequireNonNullElseDemo.java`:
+Save as `RequireNonNullElseDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -584,7 +584,7 @@ javac -encoding UTF-8 --release 17 RequireNonNullElseDemo.java
 java RequireNonNullElseDemo
 ```
 
-Stdout đã xác minh:
+Verified stdout:
 
 ```text
 first=Lan
@@ -595,98 +595,98 @@ fallbackCalls=1
 bothNull=NullPointerException
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `first` dùng object đầu vì không null; `second` dùng fallback "Guest".
-- `requireNonNullElseGet(null, fallback)` gọi supplier, tăng bộ đếm.
-- `requireNonNullElseGet("Mai", fallback)` không gọi supplier, vì object chính đã hợp lệ.
-- `requireNonNullElse(null, null)` ném NPE; API yêu cầu kết quả fallback không null.
+- `first` uses the first object because it is non-null; `second` uses the fallback `"Guest"`.
+- `requireNonNullElseGet(null, fallback)` invokes the supplier, incrementing the counter.
+- `requireNonNullElseGet("Mai", fallback)` does not invoke the supplier, because the primary object is already valid.
+- `requireNonNullElse(null, null)` throws NPE; the API requires a non-null fallback result.
 
-**Chọn theo hợp đồng, không theo sở thích cú pháp:** nếu thiếu `userId` là lỗi của caller, dùng `requireNonNull(userId)`. Nếu thiếu `displayName` được phép và cần giá trị hiển thị mặc định, `requireNonNullElse(displayName, "Guest")` có thể hợp lý. Trả fallback khi lỗi phải bị báo cáo là một bug là cách dễ che giấu dữ liệu sai.
+**Choose by contract, not syntax preference:** if a missing `userId` is a caller error, use `requireNonNull(userId)`. If a missing `displayName` is allowed and needs a default display value, `requireNonNullElse(displayName, "Guest")` can make sense. Returning a fallback when an error should be reported as a bug easily hides bad data.
 
-### 11.2. Eager và lazy fallback
+### 11.2. Eager vs. lazy fallback
 
-Với:
+With:
 
 ```java
 Objects.requireNonNullElse(value, computeDefault());
 ```
 
-Java phải **đánh giá biểu thức `computeDefault()` trước khi gọi method**, kể cả nếu `value` khác null. Nếu default đắt tiền và chỉ nên tính khi thiếu giá trị, chọn:
+Java must **evaluate `computeDefault()` before calling the method**, even if `value` is non-null. If the default is expensive and should only be computed when missing, choose:
 
 ```java
 Objects.requireNonNullElseGet(value, () -> computeDefault());
 ```
 
-Đây là snippet với `value` và `computeDefault()` có kiểu phù hợp. `Supplier` chỉ được gọi khi cần fallback. Điều này tương tự ý tưởng lazy message supplier của `requireNonNull`, nhưng **mục đích khác**: một cái sinh message lỗi, một cái sinh giá trị mặc định.
+This is a snippet with `value` and `computeDefault()` of compatible types. `Supplier` is only invoked when a fallback is needed. This parallels the lazy message supplier idea of `requireNonNull`, but **the purpose is different**: one generates an error message, while the other generates a default value.
 
-## 12. Một số bẫy khi dùng `requireNonNull`
+## 12. Common pitfalls when using `requireNonNull`
 
-### 12.1. Chỉ thay NPE tự nhiên bằng NPE có message, không làm dữ liệu hợp lệ hơn
+### 12.1. Only replacing a natural NPE with an NPE with a message does not make data valid
 
-`requireNonNull(x)` là một precondition check cho tham chiếu. Nó không thay đổi kiểu, nội dung, phạm vi giá trị hoặc bảo đảm các phụ thuộc khác. Sau khi check một `String`, chuỗi vẫn có thể blank hoặc có ký tự không hợp lệ.
+`requireNonNull(x)` is a precondition check for a reference. It does not change the type, content, or value range, nor guarantee other dependencies. After checking a `String`, the string can still be blank or contain invalid characters.
 
-### 12.2. Ném lỗi sai loại từ dữ liệu người dùng
+### 12.2. Throwing the wrong error type from user data
 
-Ở tầng Java API, NPE có thể hợp lý khi caller truyền null vào tham số được document là non-null. Nhưng trong ứng dụng web, một field JSON bị thiếu có thể cần error response **có cấu trúc**, không nên trả raw stack trace NPE. Chọn API boundary phù hợp và không dùng `catch (NullPointerException e)` bao toàn bộ logic để đoán field nào sai.
+At the Java API layer, an NPE can be reasonable when a caller passes null into a parameter documented as non-null. But in a web application, a missing JSON field may need a **structured** error response rather than returning a raw NPE stack trace. Choose the right API boundary and do not wrap entire business logic blocks in `catch (NullPointerException e)` to guess which field failed.
 
-### 12.3. Kiểm tra sau khi đã dereference
+### 12.3. Checking after already dereferencing
 
 ```java
 int length = input.length();
 Objects.requireNonNull(input, "input required");
 ```
 
-Đây là **snippet sai về vị trí kiểm tra**: nếu input null, `length()` đã ném lỗi trước khi bạn cung cấp message. Hãy đặt precondition ở **trước lần dùng đầu tiên**.
+This is a **snippet with an incorrect check placement**: if `input` is null, `length()` already throws before you provide your message. Place the precondition **before the first use**.
 
-### 12.4. Kiểm tra một tham chiếu rồi dùng lại field mutable có thể thay đổi
+### 12.4. Checking a reference and then reusing a mutable field that can change
 
-Trong code nhiều thread, nếu field `currentConfig` có thể được gán lại, check rồi truy cập lại field không nhất thiết bảo đảm cùng một tham chiếu.
+In multithreaded code, if a field `currentConfig` can be reassigned, checking and then re-reading the field does not necessarily guarantee the same reference.
 
 ```java
 Config local = Objects.requireNonNull(currentConfig, "config required");
 local.apply();
 ```
 
-Đây là snippet với kiểu `Config` và các thành viên giả định. Lưu tham chiếu vào biến cục bộ bảo đảm hai thao tác dùng **cùng object đã check**; không tự tạo ra thread safety cho nội dung bên trong object hoặc các trạng thái mutable khác. Hãy dùng cơ chế đồng bộ phù hợp nếu cần.
+This is a snippet with a hypothetical `Config` type and members. Saving the reference into a local variable ensures both operations use **the same checked object**; it does not magically create thread safety for the object's internal contents or other mutable state. Use proper synchronization mechanisms when needed.
 
-### 12.5. Nhầm overload khi truyền tham số null không định kiểu
+### 12.5. Overload ambiguity when passing an untyped null argument
 
-Từ Java 8, có overload `(T, String)` và `(T, Supplier<String>)`. Một biểu thức:
+Since Java 8, both `(T, String)` and `(T, Supplier<String>)` overloads exist. An expression:
 
 ```java
 Objects.requireNonNull(value, null);
 ```
 
-có thể trở nên **mơ hồ về overload** vì Java không biết `null` thứ hai có ý là `String` hay `Supplier<String>`. Đây là **ví dụ có chủ đích để nhận diện lỗi biên dịch**. Trong code thực tế, hãy cung cấp một message cụ thể hoặc một lambda rõ ràng; không cần cố truyền null làm thông báo.
+can become **ambiguous for overload resolution** because Java does not know whether the second `null` is meant as a `String` or a `Supplier<String>`. This is an **intentional example for recognizing a compile-time error**. In real code, provide an explicit message or clear lambda; there is no reason to pass null as the message.
 
-### 12.6. Kiểm tra null ở nơi null có ý nghĩa hợp lệ
+### 12.6. Checking null where null has a valid meaning
 
-Ví dụ một bộ lọc có tham số `query` tùy chọn. Nếu `null` nghĩa là “không lọc”, gọi `requireNonNull(query)` sẽ thay đổi hợp đồng. Hãy phân biệt **required** với **optional** trong thiết kế API, rồi mới chọn kiểm tra.
+For example, a filter with an optional `query` parameter. If `null` means "do not filter", calling `requireNonNull(query)` alters the contract. Distinguish **required** from **optional** in API design before choosing a check.
 
-### 12.7. Dùng Supplier chỉ để tối ưu theo cảm giác
+### 12.7. Using Supplier purely out of premature optimization
 
-Với message cố định, `"parameter required"` không nhất thiết đắt hơn một lambda. Supplier có thể cải thiện tình huống message phức tạp, nhưng nên cân nhắc code rõ ràng và số lần đường lỗi xảy ra trước khi tối ưu. Không đặt thao tác tốn thời gian hoặc side effect vào supplier trừ khi đó là hành vi có chủ đích.
+For a constant message, `"parameter required"` is not necessarily more expensive than a lambda. A Supplier can help when message construction is complex, but consider code clarity and how often the error path runs before optimizing. Do not put slow operations or side effects inside the supplier unless that is intentional behavior.
 
-### 12.8. Primitive, boxed type và nullability
+### 12.8. Primitives, boxed types, and nullability
 
-`int` không null, `Integer` có thể null; nếu unboxing xảy ra trước khi method nhận primitive, NPE phát sinh ở caller. Hãy kiểm tra tham số wrapper ngay khi nó đi vào ranh giới cần non-null.
+`int` cannot be null, `Integer` can; if unboxing happens before a method receives the primitive, an NPE occurs at the caller. Validate the wrapper parameter as soon as it enters the boundary requiring non-null.
 
-## 13. Thiết kế kiểm thử cho `requireNonNull`
+## 13. Designing tests for `requireNonNull`
 
-Một bộ test hữu ích nên xác minh:
+A useful test suite should verify:
 
-1. **Đầu vào hợp lệ:** giá trị trả về là chính object ban đầu. Với immutable object hoặc constructor, các invariant liên quan được giữ.
-2. **Đầu vào null:** loại exception đúng là `NullPointerException`.
-3. **Message khi có String overload:** `getMessage()` khớp message **do ứng dụng truyền vào**, không lệ thuộc hệ thống.
-4. **Supplier overload:** supplier không được gọi khi object khác null; được gọi khi object null.
-5. **Validation khác:** giá trị khác null nhưng sai range/blank vẫn bị từ chối bằng quy tắc riêng.
-6. **Không có side effect trước precondition:** những tác vụ không nên diễn ra khi dữ liệu null cần được đặt sau bước validate.
-7. **Kết quả fallback:** nếu dùng API Java 9+ thì kiểm tra cả primary có giá trị, null primary với fallback hợp lệ và fallback null.
+1. **Valid input:** the return value is the original object itself. For immutable objects or constructors, relevant invariants are preserved.
+2. **Null input:** the exception type is specifically `NullPointerException`.
+3. **Message with String overload:** `getMessage()` matches the **application-supplied** message, not a system-dependent one.
+4. **Supplier overload:** the supplier is not called when the object is non-null; it is called when the object is null.
+5. **Other validations:** non-null values that fail range/blank rules are still rejected by their own checks.
+6. **No side effects before preconditions:** operations that should not happen when data is null are placed after validation.
+7. **Fallback results:** if using Java 9+ APIs, test non-null primary, null primary with valid fallback, and null fallback.
 
-### 13.1. JUnit 5 khi dự án có test framework
+### 13.1. JUnit 5 when the project has a test framework
 
-Trong dự án dùng JUnit 5, có thể viết:
+In a project using JUnit 5, you can write:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -705,11 +705,11 @@ class RequiredArgumentTest {
 }
 ```
 
-Đây là **unit test dùng thư viện ngoài JDK**; cần cấu hình JUnit 5 trong Maven/Gradle hay test runner. Không trình bày nó như chương trình tự chạy chỉ với `javac` thuần. Ưu điểm là test có thể xác minh contract và chạy tự động trong CI.
+This is a **unit test using a library outside the JDK**; it requires configuring JUnit 5 in Maven/Gradle or a test runner. Do not present it as a standalone program runnable with plain `javac` alone. Its advantage is verifying the contract and running automatically in CI.
 
-### 13.2. Test không cần thư viện ngoài
+### 13.2. Testing without external libraries
 
-Một cách viết đơn giản bằng JDK:
+A simple way using only the JDK:
 
 ```java
 try {
@@ -722,94 +722,94 @@ try {
 }
 ```
 
-Đây là snippet trong method; mã dùng `AssertionError` tường minh nên không phụ thuộc cờ `-ea` của Java. Trong dự án thật, framework assertion giúp báo lỗi và tổ chức test dễ hơn. Không nên coi việc **chỉ in message** là tương đương một assertion.
+This is a snippet inside a method; the code uses explicit `AssertionError` so it does not depend on Java's `-ea` flag. In real projects, assertion frameworks make error reporting and test organization easier. Do not treat **merely printing a message** as equivalent to an assertion.
 
-## 14. Bảng chọn API theo tình huống
+## 14. API selection table by scenario
 
-| Tình huống | Cách làm thường phù hợp | Lưu ý |
+| Scenario | Typically appropriate approach | Note |
 | --- | --- | --- |
-| Tham số bắt buộc không được null | `Objects.requireNonNull(arg, "arg required")` | Fail-fast bằng NPE |
-| Lưu dependency vào field constructor | `this.repo = Objects.requireNonNull(repo, "repo required")` | Giữ invariant khi object tạo thành công |
-| Cần thông báo lỗi dựng khi null | `Objects.requireNonNull(arg, () -> expensiveMessage())` | Supplier overload Java 8+; giữ message pure |
-| Null là trạng thái tùy chọn | `if (arg == null) ...` hoặc `Optional.ofNullable(arg)` | Không biến trạng thái hợp lệ thành exception |
-| Cần một default khác null | `Objects.requireNonNullElse(arg, fallback)` | Java 9+ |
-| Fallback đắt tiền, chỉ tạo khi null | `Objects.requireNonNullElseGet(arg, supplier)` | Java 9+ |
-| Muốn kiểm tra chuỗi blank | `String.isBlank()` kết hợp non-null check | `isBlank` từ Java 11; không được thay bằng check null |
-| Muốn kiểm tra số trong phạm vi | Condition/validation riêng | `requireNonNull` chỉ kiểm tra wrapper reference |
-| Cần báo lỗi người dùng theo nhiều trường | Structured validation/error result | Tránh raw NPE/stack trace ra ngoài |
-| Collection phải không chứa phần tử null | Validate từng phần tử hoặc construction API phù hợp | `requireNonNull(list)` chỉ kiểm tra list |
-| Cần predicate trên stream | `Objects::nonNull` | Trả boolean; không phải fail-fast `requireNonNull` |
+| Required non-null parameter | `Objects.requireNonNull(arg, "arg required")` | Fail-fast with NPE |
+| Storing dependency in constructor field | `this.repo = Objects.requireNonNull(repo, "repo required")` | Preserves invariant when object is constructed |
+| Error message built only on null | `Objects.requireNonNull(arg, () -> expensiveMessage())` | Java 8+ Supplier overload; keep message pure |
+| Null is an optional state | `if (arg == null) ...` or `Optional.ofNullable(arg)` | Do not turn a valid state into an exception |
+| Need a non-null default | `Objects.requireNonNullElse(arg, fallback)` | Java 9+ |
+| Expensive fallback, created only on null | `Objects.requireNonNullElseGet(arg, supplier)` | Java 9+ |
+| Want to check for blank string | `String.isBlank()` combined with non-null check | `isBlank` since Java 11; cannot be replaced by null check |
+| Want to check number within range | Separate condition/validation | `requireNonNull` only checks wrapper reference |
+| Need multi-field user error reporting | Structured validation/error result | Avoid exposing raw NPE/stack trace |
+| Collection must not contain null elements | Validate each element or use suitable construction API | `requireNonNull(list)` only checks the list |
+| Need a predicate in a stream | `Objects::nonNull` | Returns boolean; not fail-fast `requireNonNull` |
 
-## 15. Checklist code review
+## 15. Code review checklist
 
-- Tham số nào thật sự **bắt buộc không null**, tham số nào **nullable** theo API contract?
-- `requireNonNull` đặt **trước thao tác đầu tiên dùng** tham số chưa?
-- Thông báo lỗi nêu tên tham số và không chứa dữ liệu nhạy cảm?
-- Giá trị trả về `T` có được dùng đúng để gán field hoặc lưu biến cần thiết?
-- Với `String`, numeric wrapper, collection và DTO, đã có validation bổ sung cho **nội dung** chứ không chỉ null?
-- Có trường hợp unboxing `Integer`→`int` xảy ra **trước** khi check không?
-- Có lợi ích thật khi dùng `Supplier<String>`, hay String hằng đơn giản hơn?
-- Null có thể là trạng thái hợp lệ/“không tìm thấy”? Nếu có, có nên dùng Optional/default/result khác không?
-- Với field mutable hoặc đa luồng, code có dùng **chính tham chiếu đã check** thay vì đọc lại field không?
-- Test đã bao gồm cả object hợp lệ, null và các trường hợp sai điều kiện khác chưa?
-- Có dùng API từ Java 8/9/11/16 không? Nếu có, đã ghi rõ version và build target phù hợp chưa?
+- Which parameters are truly **required non-null**, and which are **nullable** per the API contract?
+- Is `requireNonNull` placed **before the first operation using** the parameter?
+- Does the error message name the parameter and avoid containing sensitive data?
+- Is the return value `T` used properly to assign a field or save a needed variable?
+- For `String`, numeric wrappers, collections, and DTOs, is there additional validation for **content** rather than just null?
+- Could `Integer`→`int` unboxing occur **before** the check?
+- Is there a real benefit to `Supplier<String>`, or is a constant String simpler?
+- Could null be a valid / "not found" state? If so, should Optional/default/another result be used?
+- For mutable fields or multithreading, does the code use **the exact checked reference** rather than re-reading the field?
+- Do tests cover valid objects, null, and other invalid-condition cases?
+- Are APIs from Java 8/9/11/16 used? If so, are the version and build target clearly specified?
 
-## 16. Bài tập tự kiểm tra có đáp án
+## 16. Self-check exercises with answers
 
-**Câu 1.** `Objects.requireNonNull("abc")` trả về gì?  
-**Đáp án:** Trả về chính tham chiếu `"abc"`; không copy, không chuyển đổi chuỗi.
+**Question 1.** What does `Objects.requireNonNull("abc")` return?  
+**Answer:** Returns the `"abc"` reference itself; no copying, no string transformation.
 
-**Câu 2.** `Objects.requireNonNull(null, "id required")` trả về null hay ném exception?  
-**Đáp án:** Ném `NullPointerException` với message `"id required"`.
+**Question 2.** Does `Objects.requireNonNull(null, "id required")` return null or throw an exception?  
+**Answer:** Throws `NullPointerException` with the message `"id required"`.
 
-**Câu 3.** Vì sao đặt `requireNonNull` đầu constructor thường tốt hơn chờ một method khác gọi `field.trim()`?  
-**Đáp án:** Phát hiện vi phạm invariant sớm và chỉ rõ tham số bị thiếu; tránh tạo object có field không hợp lệ rồi lỗi ở thời điểm khó truy vết.
+**Question 3.** Why is placing `requireNonNull` at the start of a constructor usually better than waiting for another method to call `field.trim()`?  
+**Answer:** It detects invariant violations early and identifies the missing parameter; it avoids creating an object with an invalid field that fails later at a hard-to-trace point.
 
-**Câu 4.** `Objects.requireNonNull("")` có ném exception không?  
-**Đáp án:** Không, vì chuỗi rỗng vẫn là object khác null. Cần kiểm tra `isEmpty`, `isBlank` hoặc điều kiện nghiệp vụ khác.
+**Question 4.** Does `Objects.requireNonNull("")` throw an exception?  
+**Answer:** No, because an empty string is still a non-null object. You need to check `isEmpty`, `isBlank`, or other business conditions.
 
-**Câu 5.** Một `List<String>` không null nhưng chứa phần tử null có được `requireNonNull(list)` phát hiện không?  
-**Đáp án:** Không. API chỉ xét tham chiếu list. Kiểm tra các phần tử riêng nếu hợp đồng không cho phép chúng null.
+**Question 5.** Will a non-null `List<String>` containing a null element be caught by `requireNonNull(list)`?  
+**Answer:** No. The API only inspects the list reference. Check elements individually if the contract forbids them from being null.
 
-**Câu 6.** Tại sao `Objects.requireNonNull(value, () -> message())` có thể tránh xây message khi value hợp lệ?  
-**Đáp án:** Thân supplier chỉ được gọi nếu `value` null. Việc tạo supplier/lambda vẫn có chi phí riêng.
+**Question 6.** Why can `Objects.requireNonNull(value, () -> message())` avoid building the message when `value` is valid?  
+**Answer:** The supplier body is only called if `value` is null. Creating the supplier/lambda itself still carries its own cost.
 
-**Câu 7.** Java nào có overload `requireNonNull(T, Supplier<String>)`?  
-**Đáp án:** Java 8 trở lên. Overload một tham số và overload với `String message` có từ Java 7.
+**Question 7.** Which Java version introduced the `requireNonNull(T, Supplier<String>)` overload?  
+**Answer:** Java 8 and later. The single-parameter overload and the `String message` overload have existed since Java 7.
 
-**Câu 8.** Nếu một `Integer` null được truyền vào method nhận `int`, method có thể gọi `requireNonNull` bên trong để kiểm tra wrapper không?  
-**Đáp án:** Không; null đã gây NPE khi unboxing ở phía caller, trước khi thân method được chạy. Hãy validate ở ranh giới nhận `Integer`.
+**Question 8.** If a null `Integer` is passed to a method taking `int`, can the method call `requireNonNull` inside to check the wrapper?  
+**Answer:** No; null already caused an NPE during unboxing on the caller side before the method body ran. Validate at the boundary that receives `Integer`.
 
-**Câu 9.** Khi null là trạng thái cho phép và muốn giá trị mặc định, dùng API nào từ Java 9?  
-**Đáp án:** `requireNonNullElse` hoặc `requireNonNullElseGet`. Không dùng `requireNonNull` nếu mục tiêu là fallback.
+**Question 9.** When null is an allowed state and a default value is desired, which API from Java 9 should be used?  
+**Answer:** `requireNonNullElse` or `requireNonNullElseGet`. Do not use `requireNonNull` if the goal is a fallback.
 
-**Câu 10.** `Objects.requireNonNullElse(null, null)` có trả null không?  
-**Đáp án:** Không; nó ném `NullPointerException` vì yêu cầu giá trị trả về phải khác null.
+**Question 10.** Does `Objects.requireNonNullElse(null, null)` return null?  
+**Answer:** No; it throws `NullPointerException` because it requires the returned value to be non-null.
 
-**Câu 11.** Tại sao `Objects.requireNonNull(value, null)` có thể lỗi compile trên Java 8+?  
-**Đáp án:** Đối số null thứ hai không đủ để phân biệt overload `String` và `Supplier<String>`. Cần truyền message hoặc supplier có kiểu rõ.
+**Question 11.** Why can `Objects.requireNonNull(value, null)` fail to compile on Java 8+?  
+**Answer:** The second `null` argument is insufficient to disambiguate the `String` and `Supplier<String>` overloads. Pass an explicitly typed message or supplier.
 
-**Câu 12.** Có nên dùng `catch (NullPointerException)` bao cả service để tự coi mọi NPE là lỗi nhập liệu không?  
-**Đáp án:** Không. NPE có thể xuất phát từ lỗi lập trình ở vị trí khác. Dùng validation ở đúng ranh giới và mapping lỗi có chủ đích.
+**Question 12.** Should you wrap an entire service in `catch (NullPointerException)` and treat every NPE as an input error?  
+**Answer:** No. An NPE can originate from a programming bug elsewhere. Use validation at the proper boundaries and intentional error mapping.
 
-**Bài thực hành A — Constructor:** Mở rộng `UserProfile` thêm `email`, kiểm tra hai tham số riêng, thử lần lượt truyền null vào mỗi vị trí để kiểm tra message.
+**Practice Exercise A — Constructor:** Extend `UserProfile` with `email`, check both parameters separately, and try passing null in each position one by one to verify the messages.
 
-**Bài thực hành B — Supplier:** Chạy `RequireNonNullLazyDemo`, thay message thành một phép tính tốn thời gian giả lập được đo bằng counter, so sánh số lần supplier chạy ở đầu vào hợp lệ/null. Không cần `Thread.sleep` để chứng minh lazy evaluation.
+**Practice Exercise B — Supplier:** Run `RequireNonNullLazyDemo`, replace the message with a simulated expensive calculation measured by a counter, and compare how many times the supplier runs for valid vs. null inputs. `Thread.sleep` is not needed to demonstrate lazy evaluation.
 
-**Bài thực hành C — Quantity:** Dùng `RequireNonNullValidationDemo` rồi thêm mức tối đa 1.000. Phân biệt null, 0, 1, 1.000, 1.001 và kiểm tra loại lỗi đúng.
+**Practice Exercise C — Quantity:** Use `RequireNonNullValidationDemo` and add a maximum limit of 1,000. Distinguish null, 0, 1, 1,000, and 1,001 and verify the correct error types.
 
-**Bài thực hành D — Fallback:** Chạy `RequireNonNullElseDemo`, thay supplier mặc định trả null. Quan sát kết quả và giải thích tại sao `requireNonNullElseGet` không chấp nhận fallback null.
+**Practice Exercise D — Fallback:** Run `RequireNonNullElseDemo` and change the default supplier to return null. Observe the result and explain why `requireNonNullElseGet` rejects a null fallback.
 
-**Bài thực hành E — Collection:** Viết method nhận `List<String>` không null và cấm phần tử null. Cho test tạo list bằng `Arrays.asList("A", null, "C")`, rồi kiểm tra lỗi tại vị trí phần tử thứ hai.
+**Practice Exercise E — Collection:** Write a method accepting a non-null `List<String>` that forbids null elements. Write a test creating a list with `Arrays.asList("A", null, "C")`, then verify the error at the second element's position.
 
-**Bài thực hành F — Map:** Viết một `Map<String,String>` có key không tồn tại, sau đó dùng `get` và `requireNonNull` để quan sát lỗi. So sánh chính sách với `containsKey` và `Optional.ofNullable` khi thiếu dữ liệu là bình thường.
+**Practice Exercise F — Map:** Create a `Map<String,String>` with a missing key, then use `get` and `requireNonNull` to observe the error. Compare this policy with `containsKey` and `Optional.ofNullable` when missing data is normal.
 
-## 17. Tài liệu chính thức
+## 17. Official documentation
 
-- [Oracle Java SE 17 — java.util.Objects](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): các overload `requireNonNull`, mô tả giá trị trả về, NPE và version `Since`.
-- [Oracle Java SE 17 — java.util.function.Supplier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Supplier.html): hàm tạo giá trị theo nhu cầu.
-- [Oracle Java SE 17 — NullPointerException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NullPointerException.html): loại lỗi dùng cho tham chiếu null.
-- [Oracle Java SE 17 — Optional](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html): biểu diễn giá trị có thể vắng mặt thay vì ép mọi null thành lỗi.
-- [Oracle Java SE 17 — String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `isBlank()`, `strip()` và các phép kiểm tra nội dung chuỗi.
+- [Oracle Java SE 17 — java.util.Objects](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): `requireNonNull` overloads, return value descriptions, NPE, and `Since` versions.
+- [Oracle Java SE 17 — java.util.function.Supplier](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Supplier.html): function for generating values on demand.
+- [Oracle Java SE 17 — NullPointerException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/NullPointerException.html): exception type used for null references.
+- [Oracle Java SE 17 — Optional](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html): representing potentially absent values instead of forcing every null into an error.
+- [Oracle Java SE 17 — String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html): `isBlank()`, `strip()`, and string content checks.
 
-**Tóm tắt:** Dùng `Objects.requireNonNull` tại những ranh giới có hợp đồng **tham chiếu bắt buộc khác null**. Nó trả lại chính object hợp lệ hoặc ném `NullPointerException` rõ ràng; overload `String` từ Java 7 và overload `Supplier<String>` từ Java 8 còn phù hợp trong Java hiện đại. Đừng nhầm check null với validation toàn bộ dữ liệu, và đừng dùng fail-fast nếu null là trạng thái tùy chọn hợp lệ.
+**Summary:** Use `Objects.requireNonNull` at boundaries with a **required non-null reference** contract. It returns the valid object itself or throws a clear `NullPointerException`; the `String` overload from Java 7 and `Supplier<String>` overload from Java 8 remain appropriate in modern Java. Do not confuse null checks with full data validation, and do not use fail-fast if null is a valid optional state.

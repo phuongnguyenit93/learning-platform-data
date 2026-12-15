@@ -1,26 +1,26 @@
-# `super`, chuỗi constructor và flexible constructor bodies trong Java 27
+# `super`, Constructor Chaining, and Flexible Constructor Bodies in Java 27
 
-Khi tạo một đối tượng kế thừa, Java phải khởi tạo phần trạng thái thuộc lớp cha và phần trạng thái thuộc lớp con theo thứ tự xác định. `super(...)` chọn constructor của lớp cha trực tiếp, `this(...)` chuyển sang một constructor khác trong cùng lớp, còn `super.member` truy cập cách triển khai thành viên ở lớp cha. Ba cú pháp này có tên gần giống nhau nhưng phục vụ những mục đích khác nhau.
+When creating an object in an inheritance hierarchy, Java must initialize the state belonging to the superclass and the state belonging to the subclass in a well-defined order. `super(...)` selects a constructor of the direct superclass, `this(...)` delegates to another constructor in the same class, and `super.member` accesses a member implementation in the superclass. These three forms look similar in name but serve distinct purposes.
 
-Từ Java 25, **flexible constructor bodies** đã trở thành tính năng chính thức (JEP 513). Trong Java 27, constructor có thể kiểm tra tham số, tính toán biến cục bộ hoặc gán một số field **trước** lời gọi `super(...)` hay `this(...)`. Tuy nhiên, đối tượng vẫn ở trạng thái *đang khởi tạo* tại thời điểm đó, nên việc đọc và sử dụng `this`/`super` chịu các hạn chế của ngữ cảnh khởi tạo sớm (*early construction context*).
+Since Java 25, **flexible constructor bodies** have been a finalized language feature (JEP 513). In Java 27, a constructor can validate parameters, compute local variables, or assign certain fields **before** calling `super(...)` or `this(...)`. However, the object is still in an *under-construction* state at that point, so reading and using `this`/`super` is governed by the restrictions of an *early construction context*.
 
-Bài này thuộc chủ đề thiết kế đối tượng trong Java 27, dùng cú pháp Java SE hiện hành. Các ví dụ được ghi rõ là hợp lệ có thể biên dịch với JDK 27 thông thường, không cần bật preview.
+This article belongs to the object design topic in Java 27 and uses current Java SE syntax. Examples explicitly marked as valid compile under standard JDK 27 without preview flags.
 
-## 1. Phân biệt các cách dùng `this` và `super`
+## 1. Distinguishing Uses of `this` and `super`
 
-| Cú pháp | Vai trò | Vị trí |
+| Syntax | Role | Location |
 | --- | --- | --- |
-| `super(args);` | Gọi một constructor có thể truy cập được của **lớp cha trực tiếp**, theo đối số tương ứng | Lời gọi constructor trong body của constructor lớp con |
-| `this(args);` | Gọi một constructor khác của **chính lớp hiện tại** | Lời gọi constructor trong body của constructor hiện tại |
-| `super.method(args)` | Gọi cách triển khai instance method từ lớp cha theo các quy tắc của ngôn ngữ | Instance method hoặc ngữ cảnh thích hợp **sau khi** đối tượng cho phép truy cập `super` |
-| `super.field` | Tham chiếu một instance field được khai báo/thừa kế từ lớp cha, thường để phân biệt field bị che tên | Ngữ cảnh instance phù hợp, **sau** điểm hạn chế khởi tạo sớm |
-| `this.field` | Tham chiếu field của đối tượng hiện tại; trong prologue chỉ có ngoại lệ hẹp cho phép **gán trực tiếp** field do chính lớp này khai báo | Instance context; bị hạn chế khi chưa gọi constructor cha |
+| `super(args);` | Invokes an accessible constructor of the **direct superclass** matching the arguments | Constructor invocation inside a subclass constructor body |
+| `this(args);` | Invokes another constructor of the **same current class** | Constructor invocation inside the current constructor body |
+| `super.method(args)` | Calls the superclass's instance method implementation according to language rules | Instance method or appropriate context **after** the object permits `super` access |
+| `super.field` | References an instance field declared in or inherited from the superclass, typically to disambiguate hidden fields | Appropriate instance context **after** early construction restrictions |
+| `this.field` | References a field of the current object; in a prologue, only a narrow exception permits **direct assignment** to fields declared by this class | Instance context; restricted prior to invoking the superclass constructor |
 
-**Constructor không được kế thừa như method.** Mỗi lớp có các constructor riêng và một constructor của lớp con phải dẫn tới quá trình gọi constructor cha hợp lệ. `super(args)` luôn xét constructor của lớp cha trực tiếp; nó không có nghĩa là có thể nhảy thẳng tới constructor của lớp ông.
+**Constructors are not inherited like methods.** Each class has its own constructors, and a subclass constructor must lead to a valid superclass constructor invocation. `super(args)` always targets a constructor of the direct superclass; it cannot skip directly to a grandparent constructor.
 
-### `super(...)` khác `super.method(...)`
+### `super(...)` vs. `super.method(...)`
 
-Ví dụ sau minh họa hai ý nghĩa:
+The following example illustrates both meanings:
 
 ```java
 class Device {
@@ -37,21 +37,21 @@ class Device {
 
 class Printer extends Device {
     Printer(String serial) {
-        super(serial);               // Gọi constructor lớp cha
+        super(serial);               // Invokes superclass constructor
     }
 
     @Override
     String description() {
-        return "Printer / " + super.description(); // Gọi method lớp cha
+        return "Printer / " + super.description(); // Calls superclass method
     }
 }
 ```
 
-Ở đây `super(serial)` tham gia quá trình khởi tạo, còn `super.description()` gọi một instance method. Có thể đặt `super.description()` trong method override như ví dụ, nhưng **không** được đọc hoặc gọi instance member qua `super` trong phần prologue của constructor khi lớp cha chưa được khởi tạo.
+Here `super(serial)` participates in initialization, whereas `super.description()` calls an instance method. You can place `super.description()` inside an overriding method as shown, but you **cannot** read or call instance members via `super` in a constructor's prologue before the superclass has been initialized.
 
-## 2. Chuỗi constructor: `this(...)` rồi tới `super(...)`
+## 2. Constructor Chaining: `this(...)` Then `super(...)`
 
-Một lớp có thể khai báo nhiều constructor (constructor overloading). `this(...)` giúp các constructor cùng lớp dùng chung logic khởi tạo, tránh lặp lại những thao tác kiểm tra và gán field.
+A class can declare multiple constructors (constructor overloading). `this(...)` lets constructors in the same class share initialization logic and avoid repeating validation and field assignments.
 
 ```java
 class Account {
@@ -67,9 +67,9 @@ class SavingsAccount extends Account {
     final long balance;
 
     SavingsAccount(String owner) {
-        System.out.println("A. Constructor một tham số: prologue");
+        System.out.println("A. One-arg constructor: prologue");
         this(owner, 0L);
-        System.out.println("D. Constructor một tham số: epilogue");
+        System.out.println("D. One-arg constructor: epilogue");
     }
 
     SavingsAccount(String owner, long balance) {
@@ -80,10 +80,10 @@ class SavingsAccount extends Account {
         if (balance < 0) {
             throw new IllegalArgumentException("Balance must be non-negative");
         }
-        System.out.println("B. Constructor hai tham số: prologue");
+        System.out.println("B. Two-arg constructor: prologue");
         super(normalized);
         this.balance = balance;
-        System.out.println("C. Constructor hai tham số: epilogue");
+        System.out.println("C. Two-arg constructor: epilogue");
     }
 }
 
@@ -95,30 +95,30 @@ class ConstructorChainDemo {
 }
 ```
 
-Kết quả theo đúng thứ tự thực thi:
+Output in exact execution order:
 
 ```text
-A. Constructor một tham số: prologue
-B. Constructor hai tham số: prologue
+A. One-arg constructor: prologue
+B. Two-arg constructor: prologue
 1. Account: Linh
-C. Constructor hai tham số: epilogue
-D. Constructor một tham số: epilogue
+C. Two-arg constructor: epilogue
+D. One-arg constructor: epilogue
 Linh: 0
 ```
 
-Diễn tiến:
+Execution flow:
 
-1. Khi gọi `new SavingsAccount("  Linh  ")`, constructor một tham số chạy phần prologue rồi gọi `this(owner, 0L)`.
-2. Constructor hai tham số kiểm tra và chuẩn hóa dữ liệu trong prologue, rồi gọi `super(normalized)`.
-3. Constructor `Account(String)` của lớp cha thực thi.
-4. Sau khi constructor cha trả về, constructor hai tham số gán `balance` và hoàn thành epilogue.
-5. Cuối cùng, constructor một tham số tiếp tục epilogue; đối tượng được trả về khi toàn bộ chuỗi hoàn tất.
+1. Calling `new SavingsAccount("  Linh  ")` runs the one-argument constructor's prologue and then calls `this(owner, 0L)`.
+2. The two-argument constructor validates and normalizes data in its prologue, then calls `super(normalized)`.
+3. The superclass constructor `Account(String)` executes.
+4. Once the superclass constructor returns, the two-argument constructor assigns `balance` and finishes its epilogue.
+5. Finally, the one-argument constructor resumes its epilogue; the object is returned once the entire chain completes.
 
-**Lưu ý:** Mỗi constructor chỉ có thể chứa **tối đa một** lời gọi constructor tường minh dạng `this(...)` hoặc `super(...)`. Lời gọi ấy phải xuất hiện trực tiếp trong body của constructor, sau prologue tùy chọn, không được đặt trong một nhánh `if`, vòng lặp hoặc lambda. Mọi chuỗi `this(...)` phải kết thúc bằng một constructor gọi constructor cha; một vòng gọi `this(...)` trực tiếp hoặc gián tiếp quay lại chính nó là lỗi biên dịch.
+**Note:** Each constructor may contain **at most one** explicit constructor invocation (`this(...)` or `super(...)`). That invocation must appear directly in the constructor body after an optional prologue—not inside an `if` branch, loop, or lambda. Every `this(...)` chain must terminate in a constructor that invokes a superclass constructor; a direct or indirect cycle of `this(...)` calls back to itself is a compile-time error.
 
-### Khi không ghi `super(...)` hay `this(...)`
+### When Neither `super(...)` Nor `this(...)` Is Written
 
-Với một constructor thông thường không chứa lời gọi constructor tường minh, Java ngầm thực hiện `super();` **trước các câu lệnh đã viết** trong body (trừ constructor của `java.lang.Object`). Điều này chỉ hợp lệ nếu lớp cha có constructor không tham số và constructor đó có thể truy cập được.
+In an ordinary constructor without an explicit constructor invocation, Java implicitly executes `super();` **before the statements written in the body** (except in `java.lang.Object`'s constructor). This is valid only if the superclass has an accessible no-argument constructor.
 
 ```java
 class Base {
@@ -129,48 +129,48 @@ class Base {
 
 class Derived extends Base {
     Derived() {
-        super("D-01"); // Cần thiết vì Base không có constructor không tham số
+        super("D-01"); // Required because Base has no no-arg constructor
     }
 }
 ```
 
-Nếu bỏ `super("D-01")` trong ví dụ này, compiler sẽ tìm `Base()` theo cơ chế gọi `super()` ngầm và báo lỗi. Nếu một class **không khai báo constructor nào**, Java sinh một *default constructor* cho class đó; nhưng nếu class đã tự khai báo ít nhất một constructor, compiler không sinh thêm default constructor.
+Removing `super("D-01")` in this example causes the compiler to look for `Base()` via the implicit `super()` call and fail. If a class **declares no constructors at all**, Java generates a *default constructor* for it; however, once a class declares at least one constructor, the compiler does not synthesize a default constructor.
 
-## 3. Thứ tự khởi tạo đối tượng theo JLS Java 27
+## 3. Object Initialization Order According to Java 27 JLS
 
-Tách biệt **cấp phát bộ nhớ**, **gọi chuỗi constructor** và **chạy các initializer** giúp giải thích vì sao giá trị field có thể khác nhau trong quá trình khởi tạo.
+Separating **memory allocation**, **constructor chaining**, and **running initializers** explains why field values can differ during initialization.
 
-Theo JLS §12.5, với một class thông thường:
+According to JLS §12.5, for an ordinary class:
 
-1. JVM cấp phát vùng nhớ cho đối tượng và đặt mọi instance field trong cả cây kế thừa về giá trị mặc định (`0`, `false`, `null`, ...).
-2. Trong constructor đang được gọi, chạy **prologue** nếu có lời gọi `this(...)`/`super(...)` tường minh.
-3. Đánh giá đối số của lời gọi constructor và thực hiện constructor được gọi. Việc này lặp lại theo chuỗi tới các lớp cha.
-4. Khi constructor lớp cha trả về, chạy **instance field initializers** và **instance initializer blocks** của lớp hiện tại theo thứ tự xuất hiện trong mã nguồn.
-5. Chạy **epilogue** của constructor hiện tại.
-6. Nếu constructor đã gọi `this(...)`, sau khi constructor được ủy quyền hoàn tất thì chạy epilogue của constructor gọi; Java **không chạy lại** các field initializer/initializer block của cùng lớp trong nhánh ủy quyền đó.
+1. The JVM allocates memory for the object and sets every instance field across the inheritance hierarchy to its default value (`0`, `false`, `null`, etc.).
+2. In the invoked constructor, execute its **prologue** if an explicit `this(...)`/`super(...)` call is present.
+3. Evaluate the constructor invocation's arguments and execute the target constructor. This repeats up the superclass chain.
+4. When the superclass constructor returns, execute **instance field initializers** and **instance initializer blocks** of the current class in textual source order.
+5. Execute the **epilogue** of the current constructor.
+6. If the constructor invoked `this(...)`, after the delegated constructor finishes, execute the caller's epilogue; Java **does not re-run** field initializers or initializer blocks of the same class along that delegation step.
 
-Sơ đồ cho một constructor lớp con gọi trực tiếp `super(...)`:
+Diagram for a subclass constructor calling `super(...)` directly:
 
 ```text
 new Sub(...)
     |
-    +-- Cấp phát đối tượng; field có giá trị mặc định
+    +-- Allocate object; fields hold default values
     |
-    +-- Sub constructor: prologue (nếu có)
+    +-- Sub constructor: prologue (if any)
     |
-    +-- super(args) --> Super constructor và chuỗi cha của nó
+    +-- super(args) --> Super constructor and its superclass chain
     |                      |
-    |                      +-- Khởi tạo field/block của Super
-    |                      +-- Epilogue của Super
+    |                      +-- Super field/block initializers
+    |                      +-- Super epilogue
     |
-    +-- Khởi tạo field/block của Sub
+    +-- Sub field/block initializers
     |
     +-- Sub constructor: epilogue
     |
-    +-- Đối tượng khởi tạo xong
+    +-- Object construction complete
 ```
 
-Ví dụ thực thi:
+Execution example:
 
 ```java
 class Parent {
@@ -201,7 +201,7 @@ class InitializationDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 1. Child prologue: 42
@@ -210,19 +210,19 @@ Kết quả:
 4. Child epilogue, value = 10
 ```
 
-Nếu prologue ném exception, lời gọi `super(...)` chưa xảy ra và việc khởi tạo kết thúc bằng exception. Nếu constructor cha ném exception, phần khởi tạo field/epilogue của lớp con không được thực hiện bình thường.
+If the prologue throws an exception, `super(...)` has not yet executed and construction terminates with that exception. If the superclass constructor throws an exception, the subclass's field initializers and epilogue do not run normally.
 
-### Gán field trước `super()` có thể bị initializer ghi đè
+### Assigning Fields Before `super()` Can Be Overwritten by Initializers
 
-Flexibility không thay đổi thứ tự chạy instance initializer. Với field **không `final`**, nếu gán field trong prologue rồi class có initializer cho chính field đó, initializer chạy **sau** constructor cha có thể ghi đè giá trị gán sớm. Với field `final`, phải tuân thủ các quy tắc definite assignment và không được gán hai lần. Vì vậy, khi chủ đích là bảo toàn giá trị khởi tạo sớm, nên dùng một *blank final field* không có field initializer, gán đúng một lần trên mọi đường đi hợp lệ.
+Flexibility does not change when instance initializers run. For a **non-`final`** field, if you assign the field in the prologue and the class also has an initializer on that same field, the initializer running **after** the superclass constructor can overwrite the early assignment. For `final` fields, definite assignment rules apply and double assignment is forbidden. Therefore, when the goal is to preserve an early-initialized value, use a *blank final field* with no field initializer and assign it exactly once along every valid path.
 
-## 4. Flexible constructor bodies: những gì đã thay đổi trong Java 27
+## 4. Flexible Constructor Bodies: What Changed in Java 27
 
-JEP 513 đã chuẩn hóa tính năng ở Java 25. Trong Java 27, việc `super(...)`/`this(...)` **không còn bắt buộc là câu lệnh đầu tiên** của constructor. Chúng có thể được đặt sau một hoặc nhiều câu lệnh tạo thành prologue.
+JEP 513 finalized this feature in Java 25. In Java 27, `super(...)`/`this(...)` **is no longer required to be the first statement** in a constructor. It can follow one or more statements forming a prologue.
 
-### 4.1. Kiểm tra input và tính toán trước khi gọi lớp cha
+### 4.1. Validating Inputs and Computing Values Before Calling the Superclass
 
-Đây là trường hợp sử dụng trực tiếp và phổ biến:
+This is the most direct and common use case:
 
 ```java
 class NamedResource {
@@ -248,18 +248,18 @@ class FileResource extends NamedResource {
 }
 ```
 
-`normalized` là biến cục bộ được tính từ tham số; `Objects.requireNonNull(...)` và `strip()` không cần tham chiếu tới đối tượng `FileResource` đang được tạo. Nếu dữ liệu không hợp lệ, constructor ném exception trước khi gọi lớp cha.
+`normalized` is a local variable computed from the parameter; `Objects.requireNonNull(...)` and `strip()` do not reference the `FileResource` object being constructed. If the input is invalid, the constructor throws an exception before calling the superclass.
 
-Có thể dùng các câu lệnh thông thường như khai báo biến cục bộ, `if`, vòng lặp, hoặc gọi method `static` khi chúng không vi phạm quy tắc early construction context. Điều kiện quan trọng không phải tên câu lệnh, mà là **có truy cập hoặc để lộ đối tượng đang được khởi tạo hay không**.
+Ordinary statements such as local variable declarations, `if`, loops, or `static` method calls are allowed provided they do not violate early construction context rules. The governing rule is not the statement kind, but **whether it accesses or exposes the object under construction**.
 
-### 4.2. Gán trực tiếp instance field của chính lớp trước `super()`
+### 4.2. Direct Assignment to Instance Fields of the Current Class Before `super()`
 
-Java 27 cho phép một ngoại lệ có chủ đích: trong prologue, có thể **gán trực tiếp** field do **chính lớp hiện tại** khai báo, kể cả blank `final` field, để lớp cha có thể thấy giá trị khi gọi một method được override.
+Java 27 allows one deliberate exception: inside a prologue, you may **directly assign** fields declared by the **current class**, including blank `final` fields, so a superclass sees the value if it calls an overridden method.
 
 ```java
 class EventSource {
     EventSource() {
-        report(); // Dispatch động tới cách override của lớp con
+        report(); // Dynamically dispatches to subclass override
     }
 
     void report() {
@@ -274,7 +274,7 @@ final class IdentifiedSource extends EventSource {
         if (id <= 0) {
             throw new IllegalArgumentException("id must be positive");
         }
-        this.id = id;   // ĐƯỢC: chỉ gán field do IdentifiedSource khai báo
+        this.id = id;   // ALLOWED: direct assignment to a field declared by IdentifiedSource
         super();
     }
 
@@ -291,50 +291,50 @@ class EarlyFieldDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 id = 42
 ```
 
-Nếu chuyển việc gán `id` xuống epilogue sau `super()`, method `report()` được gọi từ constructor cha sẽ quan sát giá trị mặc định `0` của field `int`. Gán sớm giúp khắc phục **trường hợp cụ thể** này; nó không biến việc gọi method có thể override trong constructor cha thành một thiết kế an toàn nói chung.
+Moving the assignment to `id` down to the epilogue after `super()` would cause `report()` called from the superclass constructor to observe the default `0` value for `int`. Early assignment addresses **this specific case**; it does not make calling overridable methods from a superclass constructor safe in general.
 
-**Khuyến nghị thiết kế:** Tránh gọi method có thể bị override từ constructor lớp cha nếu có thể. Một lớp con có thể còn nhiều field hoặc invariant chưa được khởi tạo khi method bị gọi; gán trước một field không bảo đảm trạng thái hoàn chỉnh của toàn bộ object. Cân nhắc `private`/`final` method cho logic khởi tạo nội bộ, hoặc tách việc khởi tạo phức tạp sang factory/bước hoàn thiện riêng khi thiết kế cho phép.
+**Design recommendation:** Avoid calling overridable methods from superclass constructors whenever possible. A subclass may still have other fields or invariants uninitialized when the method is called; initializing one field early does not guarantee the entire object's state is complete. Consider `private`/`final` methods for internal initialization logic, or move complex setup to factories or separate initialization steps when design permits.
 
-### 4.3. Ranh giới early construction context
+### 4.3. Boundaries of the Early Construction Context
 
-*Early construction context* gồm prologue của constructor và các biểu thức nằm trong lời gọi constructor tường minh. Trong phạm vi đó, đối tượng hiện tại chưa sẵn sàng để được dùng như một instance đã khởi tạo hoàn chỉnh.
+The *early construction context* comprises the constructor's prologue and expressions within the explicit constructor invocation. Within that scope, the current object is not yet ready to be used as a fully initialized instance.
 
-| Có thể thực hiện | Không được thực hiện trước `super(...)`/`this(...)` |
+| Allowed | Forbidden before `super(...)`/`this(...)` |
 | --- | --- |
-| Đọc tham số constructor, biến cục bộ đã khởi tạo | Đọc instance field của `this`, dù field đó thuộc lớp cha hay lớp con |
-| Gọi static method hoặc thao tác với object độc lập được cung cấp qua tham số | Gọi instance method của đối tượng hiện tại, kể cả lời gọi không ghi `this.` |
-| Kiểm tra input và ném exception | Truyền `this` cho method khác, in `this`, hay để `this` thoát ra ngoài |
-| Gán **trực tiếp** field được khai báo trong lớp hiện tại | Đọc-sửa như `this.count++`, `count += 1`, hoặc truy cập `super.field`/`super.method()` |
-| Tạo và xử lý object khác không cần instance hiện tại | Tạo inner class cần instance hiện tại làm enclosing instance; truy cập ngầm tới thành viên instance của chính đối tượng |
+| Reading constructor parameters and initialized local variables | Reading instance fields of `this`, whether declared in superclass or subclass |
+| Calling static methods or operating on independent objects passed as arguments | Calling instance methods on the current object, including calls without explicit `this.` |
+| Validating inputs and throwing exceptions | Passing `this` to another method, printing `this`, or letting `this` escape |
+| **Direct** assignment to fields declared in the current class | Read-modify-write such as `this.count++`, `count += 1`, or accessing `super.field`/`super.method()` |
+| Creating and processing unrelated objects that do not need the current instance | Instantiating an inner class needing the current instance as its enclosing instance; implicit access to instance members of the current object |
 
-Những dòng được đánh dấu lỗi dưới đây **sẽ không biên dịch nếu bỏ comment**:
+The lines marked as errors below **will not compile if uncommented**:
 
 ```java
 class InvalidChild extends Parent {
     int count;
 
     InvalidChild(int value) {
-        this.count = value;            // Hợp lệ: gán trực tiếp
-        // System.out.println(count);  // Lỗi: đọc instance field trong prologue
-        // this.count++;               // Lỗi: cần đọc count trước khi tăng
-        // System.out.println(this);   // Lỗi: dùng đối tượng chưa khởi tạo
-        // super.toString();           // Lỗi: truy cập instance method qua super
+        this.count = value;            // Valid: direct assignment
+        // System.out.println(count);  // Error: reading instance field in prologue
+        // this.count++;               // Error: requires reading count before incrementing
+        // System.out.println(this);   // Error: using uninitialized object
+        // super.toString();           // Error: accessing instance method via super
         super();
     }
 }
 ```
 
-Trong mẫu trên, các dòng gây lỗi đã được comment để phần mã còn lại có thể biên dịch khi có lớp `Parent` phù hợp. Lưu ý ngoại lệ gán field rất hẹp: `this.count = value;` có thể hợp lệ, nhưng không vì thế mà mọi biểu thức có `this` đều được phép trước `super()`.
+In the snippet above, the failing lines are commented out so the remaining code compiles alongside a suitable `Parent` class. Note how narrow the field assignment exception is: `this.count = value;` can be valid, yet that does not permit arbitrary expressions involving `this` before `super()`.
 
-### 4.4. `this(...)` cũng có prologue
+### 4.4. `this(...)` Also Has a Prologue
 
-Flexible constructor bodies áp dụng cho cả constructor ủy quyền qua `this(...)`:
+Flexible constructor bodies apply equally to constructors delegating via `this(...)`:
 
 ```java
 class PageSize {
@@ -359,22 +359,22 @@ class PageSize {
 }
 ```
 
-Constructor một tham số chạy prologue, rồi chuyển sang constructor hai tham số. Constructor hai tham số ở ví dụ không ghi `super()`, vì vậy `Object()` được gọi ngầm trước phần body của constructor hai tham số. Các lời gọi `this(...)` không làm khởi tạo lại field initializer của class sau mỗi mức ủy quyền.
+The one-argument constructor runs its prologue, then delegates to the two-argument constructor. The two-argument constructor does not write `super()`, so `Object()` is implicitly invoked before its body. `this(...)` calls do not re-run the class's field initializers at each delegation hop.
 
-## 5. `super` và các quy tắc cần nhớ khi thiết kế inheritance
+## 5. `super` and Rules to Remember When Designing Inheritance
 
-### 5.1. Constructor cha phải truy cập được
+### 5.1. The Superclass Constructor Must Be Accessible
 
-Một lớp con chỉ được gọi constructor lớp cha mà luật truy cập cho phép. `private` constructor của lớp cha không thể được gọi trực tiếp từ lớp con. Constructor `protected` hoặc `public` có các điều kiện truy cập tương ứng. Nếu class cha không có constructor không tham số phù hợp, lớp con phải chọn constructor có tham số bằng `super(args)`.
+A subclass can call only superclass constructors permitted by access rules. A `private` superclass constructor cannot be invoked directly by a subclass. `protected` or `public` constructors follow their respective access rules. If the superclass has no suitable no-argument constructor, the subclass must choose a parameterized constructor via `super(args)`.
 
-Nếu `super(...)` có thể ném checked exception, constructor lớp con phải khai báo `throws` phù hợp. Không được bao lời gọi `super(...)` trong một khối `try` của cùng constructor để bắt exception; lời gọi constructor phải nằm trực tiếp trong body. Các thao tác prologue có thể tự kiểm tra dữ liệu và ném exception riêng.
+If `super(...)` can throw a checked exception, the subclass constructor must declare an appropriate `throws` clause. You cannot wrap a `super(...)` call inside a `try` block in the same constructor to catch its exceptions; the constructor invocation must appear directly in the constructor body. Prologue statements can validate inputs and throw their own exceptions.
 
-### 5.2. Constructor gọi đúng một constructor khác, không gọi theo nhánh điều kiện
+### 5.2. Invoke Exactly One Constructor, Not Conditionally
 
-Cách viết sau là **không hợp lệ** vì `super(...)` không được đặt trong nhánh `if`:
+The following is **invalid** because `super(...)` cannot appear inside an `if` branch:
 
 ```java
-// KHÔNG HỢP LỆ
+// INVALID
 class ConditionalChild extends Account {
     ConditionalChild(boolean vip) {
         if (vip) {
@@ -386,7 +386,7 @@ class ConditionalChild extends Account {
 }
 ```
 
-Thay bằng việc tính tham số trước rồi có một lời gọi `super(...)` trực tiếp:
+Instead, compute the argument first and make a single direct `super(...)` call:
 
 ```java
 class ConditionalChild extends Account {
@@ -397,19 +397,19 @@ class ConditionalChild extends Account {
 }
 ```
 
-### 5.3. `super` không vô hiệu hóa dispatch động trong constructor
+### 5.3. `super` Does Not Disable Dynamic Dispatch Inside Constructors
 
-Khi constructor lớp cha gọi instance method có thể override, JVM vẫn dùng cách triển khai của lớp con ngay cả khi phần khởi tạo của lớp con chưa hoàn thành. Điều này giải thích ví dụ `EventSource`/`IdentifiedSource` ở trên. Ngược lại, lời gọi tường minh `super.method()` trong một method của lớp con chọn cách triển khai được xác định từ lớp cha, theo quy tắc đặc tả; đó là một công cụ hỗ trợ mở rộng hành vi, không phải một cách gọi constructor.
+When a superclass constructor calls an overridable instance method, the JVM still invokes the subclass implementation even though subclass initialization is incomplete. This explains the `EventSource`/`IdentifiedSource` example above. Conversely, an explicit `super.method()` call inside a subclass method selects the implementation resolved from the superclass according to the specification; it is a behavior-extension mechanism, not a constructor call.
 
-### 5.4. Chú ý record và enum
+### 5.4. Notes on Records and Enums
 
-Record là một loại class đặc biệt:
+A record is a special kind of class:
 
-- Record kế thừa `java.lang.Record`; constructor record không được viết lời gọi `super(...)` tường minh.
-- Constructor *noncanonical* của record phải ủy quyền đến một constructor khác của record bằng `this(...)`; chuỗi này cuối cùng phải đến canonical constructor. Nó có thể có prologue để chuẩn hóa và kiểm tra dữ liệu.
-- Compact canonical constructor dùng để kiểm tra/chuẩn hóa các tham số component; nó không được tự đặt `super(...)` hay `this(...)`.
+- Records extend `java.lang.Record`; record constructors cannot write an explicit `super(...)` call.
+- A *noncanonical* record constructor must delegate to another constructor of the record using `this(...)`; this chain must eventually reach the canonical constructor. It may have a prologue to normalize and validate inputs.
+- A compact canonical constructor validates/normalizes component parameters; it must not include `super(...)` or `this(...)`.
 
-Ví dụ record hợp lệ:
+Valid record example:
 
 ```java
 record Range(int start, int end) {
@@ -428,41 +428,41 @@ record Range(int start, int end) {
 }
 ```
 
-Enum cũng có quy tắc tạo instance riêng của ngôn ngữ và không cho phép gọi `super(...)` tường minh. Không nên áp dụng máy móc ví dụ constructor của subclass thông thường cho record hoặc enum.
+Enums also have their own language instantiation rules and do not allow explicit `super(...)` calls. Do not mechanically apply ordinary subclass constructor examples to records or enums.
 
-## 6. Các lỗi thường gặp khi nâng cấp sang Java 27
+## 6. Common Errors When Upgrading to Java 27
 
-| Hiện tượng | Nguyên nhân chính | Cách xử lý |
+| Symptom | Main cause | Resolution |
 | --- | --- | --- |
-| `constructor ... cannot be applied` hoặc không tìm thấy `super()` | Lớp cha chỉ có constructor có tham số; compiler cố gọi `super()` ngầm | Chọn constructor cha phù hợp bằng `super(args)` |
-| Trình biên dịch cũ báo `call to super must be first statement` | Project thực tế đang dùng source level trước Java 25, hoặc IDE/build tool chưa cấu hình đúng `--release` | Kiểm tra `java`/`javac`, build toolchain, source/target/release; Java 27 hỗ trợ prologue ổn định |
-| Gán được `this.x = value` trước `super()` nhưng đọc `x` lại lỗi | Early construction context chỉ cho phép một số gán trực tiếp; không cho đọc instance state | Dùng biến cục bộ hoặc tham số để tính toán; đọc field sau constructor invocation |
-| In hoặc truyền `this` trong prologue bị lỗi | Không được dùng đối tượng chưa khởi tạo hoàn chỉnh | Chỉ thao tác với dữ liệu độc lập; chuyển mã cần `this` xuống epilogue |
-| `super(...)` bên trong `if`/`try` bị lỗi | Lời gọi constructor phải nằm trực tiếp trong body, tối đa một lời gọi tường minh | Chuẩn bị đối số trong prologue, rồi gọi một `super(...)` hoặc `this(...)` |
-| Constructor báo `recursive constructor invocation` | Chuỗi `this(...)` trực tiếp/gián tiếp quay lại constructor cũ | Thiết kế một constructor đích gọi `super(...)` hoặc dùng `super()` ngầm |
-| Field có giá trị bất ngờ sau khi gán sớm | Instance field initializer của lớp con chạy sau constructor cha và có thể ghi đè | Kiểm tra thứ tự tại JLS §12.5; dùng blank final field khi cần gán sớm một lần |
-| Method override thấy field chưa khởi tạo | Constructor cha đã gọi method override trước khi hoàn tất khởi tạo lớp con | Tránh gọi overridable method trong constructor; cân nhắc gán sớm đúng field cần thiết |
-| `return;` trong constructor bị lỗi | JLS Java 27 cấm `return` trong constructor body | Để constructor kết thúc bình thường hoặc ném exception khi không thể khởi tạo |
+| `constructor ... cannot be applied` or cannot find `super()` | Superclass only defines parameterized constructors; compiler tries to call `super()` implicitly | Select an appropriate superclass constructor with `super(args)` |
+| Older compiler reports `call to super must be first statement` | Project actually uses a source level prior to Java 25, or IDE/build tool has wrong `--release` setting | Check `java`/`javac`, build toolchain, source/target/release; Java 27 supports prologues natively |
+| `this.x = value` works before `super()` but reading `x` fails | Early construction context allows certain direct assignments only; reading instance state is forbidden | Use local variables or parameters for computation; read fields after the constructor invocation |
+| Printing or passing `this` in a prologue fails | Cannot use an object that is not fully initialized | Operate only on independent data; move code needing `this` to the epilogue |
+| `super(...)` inside `if`/`try` fails | Constructor invocation must be directly in the body, at most one explicit call | Prepare arguments in the prologue, then make one `super(...)` or `this(...)` call |
+| Constructor reports `recursive constructor invocation` | A `this(...)` chain loops directly or indirectly back to itself | Design a terminal constructor that calls `super(...)` or relies on implicit `super()` |
+| Field has unexpected value after early assignment | Subclass instance field initializers run after the superclass constructor and can overwrite it | Check order in JLS §12.5; use a blank final field when assigning once early |
+| Overridden method observes uninitialized field | Superclass constructor called an overridden method before subclass initialization finished | Avoid calling overridable methods in constructors; consider early assignment for the needed field |
+| `return;` in constructor fails | Java 27 JLS forbids returning a value or `return` inside a constructor body where disallowed | Let the constructor finish normally or throw an exception when initialization cannot proceed |
 
-**Phân biệt lỗi cú pháp và lỗi thiết kế:** Java 27 cho phép nhiều việc hơn trong constructor, nhưng không bảo đảm mọi thiết kế kế thừa đều tốt. Với logic cần nhiều trạng thái, đối tượng bất biến hoặc tài nguyên bên ngoài, ưu tiên giữ constructor đơn giản, xác nhận invariant rõ ràng và tránh làm lộ `this` khi khởi tạo.
+**Distinguishing syntax errors from design flaws:** Java 27 permits more inside constructors, yet that does not make every inheritance design sound. For logic involving rich state, immutable objects, or external resources, prefer keeping constructors simple, validating invariants clearly, and avoiding exposing `this` during construction.
 
-## 7. Checklist khi viết constructor trong Java 27
+## 7. Checklist for Writing Constructors in Java 27
 
-1. Xác định constructor cha trực tiếp nào cần gọi, tham số nào cần chuẩn hóa và exception nào có thể phát sinh.
-2. Nếu có nhiều overload của cùng lớp, tạo chuỗi `this(...)` rõ ràng, không có vòng lặp; chỉ một đường khởi tạo cuối cùng đi qua constructor cha.
-3. Dùng prologue để kiểm tra tham số và tạo biến cục bộ; không đọc instance field hoặc gọi instance method trước constructor invocation.
-4. Chỉ gán sớm field thuộc **chính** lớp hiện tại khi có lý do cụ thể; kiểm tra definite assignment và khả năng field initializer ghi đè.
-5. Khi cần gọi constructor tường minh, đặt tối đa một lời gọi `this(...)` hoặc `super(...)` trực tiếp trong body, sau prologue tùy chọn. Nếu không có lời gọi tường minh, bảo đảm lời gọi `super()` ngầm hợp lệ.
-6. Hiểu thứ tự thực thi: prologue → constructor được gọi → field/instance initializers → epilogue; không giả định lớp con đã khởi tạo xong khi constructor cha chạy.
-7. Tránh gọi method có thể override từ constructor cha; không để `this` thoát ra ngoài trước khi object sẵn sàng.
-8. Với record hoặc enum, áp dụng quy tắc constructor riêng thay vì tự thêm `super(...)`.
-9. Biên dịch bằng đúng Java release và toolchain mà dự án sử dụng, đặc biệt khi dùng mã nguồn có flexible constructor bodies.
+1. Identify which direct superclass constructor must be invoked, which arguments need normalization, and which exceptions can arise.
+2. If the same class has multiple overloads, form a clear `this(...)` chain without cycles; only one terminal path goes through a superclass constructor.
+3. Use the prologue to validate parameters and compute local variables; do not read instance fields or invoke instance methods before the constructor invocation.
+4. Assign fields belonging to **this** class early only for a specific reason; check definite assignment and whether field initializers could overwrite the value.
+5. When an explicit constructor invocation is needed, place at most one `this(...)` or `super(...)` call directly in the body after the optional prologue. If none is written, ensure the implicit `super()` call is valid.
+6. Understand execution order: prologue → invoked constructor → field/instance initializers → epilogue; do not assume the subclass is initialized when the superclass constructor runs.
+7. Avoid invoking overridable methods from superclass constructors; do not let `this` escape before the object is ready.
+8. For records and enums, follow their dedicated constructor rules instead of manually adding `super(...)`.
+9. Compile with the exact Java release and toolchain your project uses, especially when using flexible constructor bodies.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle Java SE 27 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html) — prologue, epilogue, early construction context, giới hạn truy cập `this` và gán field trước `super(...)`.
-- [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513) — đặc tả mục tiêu và việc chuẩn hóa tính năng trong JDK 25.
-- [JLS Java SE 27 §8.8 — Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.8) — các khai báo constructor, `this(...)`, `super(...)`, lời gọi tường minh và constructor mặc định.
-- [JLS Java SE 27 §12.5 — Creation of New Class Instances](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.5) — thứ tự thực thi prologue, chuỗi constructor, initializer và epilogue.
-- [JLS Java SE 27 §8.10.4 — Record Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10.4) — canonical, noncanonical và compact constructors của record.
-- [Oracle Java SE 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — trạng thái chính thức của các thay đổi ngôn ngữ theo phiên bản.
+- [Oracle Java SE 27 — Flexible Constructor Bodies](https://docs.oracle.com/en/java/javase/27/language/flexible-constructor-bodies.html) — prologue, epilogue, early construction context, `this` access restrictions, and field assignment before `super(...)`.
+- [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513) — specification goals and finalization in JDK 25.
+- [JLS Java SE 27 §8.8 — Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.8) — constructor declarations, `this(...)`, `super(...)`, explicit invocations, and default constructors.
+- [JLS Java SE 27 §12.5 — Creation of New Class Instances](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-12.html#jls-12.5) — execution order of prologues, constructor chaining, initializers, and epilogues.
+- [JLS Java SE 27 §8.10.4 — Record Constructor Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10.4) — canonical, noncanonical, and compact record constructors.
+- [Oracle Java SE 27 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — official status of language changes across releases.

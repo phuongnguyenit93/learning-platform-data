@@ -1,54 +1,54 @@
-# Vai trò của java.lang.classfile trong phân tích, sinh và biến đổi bytecode
+# The Role of java.lang.classfile in Analyzing, Generating, and Transforming Bytecode
 
-## Class-File API giải quyết bài toán gì?
+## What problem does the Class-File API solve?
 
-Sau khi biên dịch, mã Java được lưu trong các file `.class`. Mỗi file class chứa cấu trúc nhị phân theo JVM Specification, gồm phiên bản class file, constant pool, thông tin class, fields, methods và attributes. Phần thân phương thức chứa các lệnh bytecode mà JVM thực thi.
+After compilation, Java code is stored in `.class` files. Each class file contains a binary structure defined by the JVM Specification, consisting of the class-file version, constant pool, class information, fields, methods, and attributes. Method bodies contain the bytecode instructions executed by the JVM.
 
-Khi viết công cụ phân tích hoặc thay đổi bytecode, việc tự đọc và ghi định dạng nhị phân này rất phức tạp. Công cụ phải xử lý chỉ số constant pool, độ dài attribute, offset của lệnh nhảy, stack map, phiên bản class file và nhiều chi tiết khác.
+When writing tools that analyze or modify bytecode, manually reading and writing this binary format is complex. A tool must handle constant pool indices, attribute lengths, jump instruction offsets, stack maps, class-file versions, and many other details.
 
-Class-File API trong package `java.lang.classfile` cung cấp một mô hình Java có cấu trúc để:
+The Class-File API in the `java.lang.classfile` package provides a structured Java model to:
 
-- **Phân tích (parsing):** đọc file `.class`, duyệt metadata, fields, methods, attributes và bytecode.
-- **Sinh (generation):** tạo file `.class` mới bằng builder và các lệnh bytecode có kiểu rõ ràng.
-- **Biến đổi (transformation):** đọc class hiện có, giữ lại phần không đổi, xóa hoặc thay thế những thành phần cần chỉnh sửa rồi ghi thành class file mới.
+- **Parse:** read `.class` files, traverse metadata, fields, methods, attributes, and bytecode.
+- **Generate:** create new `.class` files using builders and strongly typed bytecode instructions.
+- **Transform:** read an existing class, keep unchanged parts, drop or replace components that need modification, and write out a new class file.
 
-API này thuộc module `java.base`, nên không cần thêm thư viện bên ngoài chỉ để thực hiện các tác vụ class-file cơ bản.
+This API is part of the `java.base` module, so no external library is needed just to perform basic class-file tasks.
 
-Các package liên quan được chia theo nội dung:
+The related packages are organized by responsibility:
 
-- `java.lang.classfile`: model, builder, transform và các API điều phối chính.
-- `java.lang.classfile.attribute`: biểu diễn các attribute của class file.
-- `java.lang.classfile.constantpool`: biểu diễn các entry trong constant pool.
-- `java.lang.classfile.instruction`: biểu diễn các instruction và pseudo-instruction trong method body.
+- `java.lang.classfile`: models, builders, transforms, and primary orchestration APIs.
+- `java.lang.classfile.attribute`: representations of class-file attributes.
+- `java.lang.classfile.constantpool`: representations of entries in the constant pool.
+- `java.lang.classfile.instruction`: representations of instructions and pseudo-instructions in a method body.
 
-## Lộ trình từ Java 22 tới API chính thức
+## Roadmap from Java 22 to the official API
 
-| Phiên bản | JEP | Trạng thái | Ý nghĩa |
+| Version | JEP | Status | Significance |
 |---|---|---|---|
-| JDK 22 | JEP 457 – Class-File API | Preview lần đầu | Giới thiệu API chuẩn hóa để đọc, ghi và biến đổi class file. |
-| JDK 23 | JEP 466 – Class-File API (Second Preview) | Preview lần hai | Tiếp tục hoàn thiện API trước khi đưa vào nền tảng. |
-| JDK 24 | JEP 484 – Class-File API | Chính thức | API được hoàn thiện và trở thành API chuẩn của Java SE. |
-| JDK 25–27 | API trong `java.lang.classfile` | API chuẩn | Tiếp tục được duy trì và mở rộng cùng các phiên bản class file mới. |
+| JDK 22 | JEP 457 – Class-File API | First preview | Introduced a standardized API for reading, writing, and transforming class files. |
+| JDK 23 | JEP 466 – Class-File API (Second Preview) | Second preview | Continued refining the API before finalizing it in the platform. |
+| JDK 24 | JEP 484 – Class-File API | Official | Finalized the API and made it a standard Java SE API. |
+| JDK 25–27 | API in `java.lang.classfile` | Standard API | Continues to be maintained and extended alongside new class-file versions. |
 
-Vì vậy, khi xây dựng công cụ hiện đại, hãy dùng API chính thức từ JDK 24 trở lên. Trong JDK 22 và 23, Class-File API còn là preview; cú pháp preview từ hai phiên bản đó không phải nền tảng phù hợp cho mã mới cần duy trì lâu dài.
+Therefore, when building modern tools, use the official API from JDK 24 onward. In JDK 22 and 23, the Class-File API was still in preview; preview syntax from those two releases is not an appropriate foundation for new code that requires long-term maintenance.
 
-## Ba nhóm abstraction cốt lõi
+## Three core abstraction groups
 
-Class-File API được thiết kế quanh ba nhóm abstraction: model/element, builder và transform.
+The Class-File API is designed around three groups of abstractions: model/element, builder, and transform.
 
-| Nhóm | Vai trò | Ví dụ |
+| Group | Role | Examples |
 |---|---|---|
-| Model và element | Biểu diễn nội dung class file để đọc và duyệt | `ClassModel`, `MethodModel`, `CodeModel`, `InvokeInstruction` |
-| Builder | Xây dựng cấu trúc class file và bytecode mới | `ClassBuilder`, `MethodBuilder`, `CodeBuilder` |
-| Transform | Chọn lọc, giữ, bỏ hoặc thay thế các element khi tạo class mới | `ClassTransform`, `MethodTransform`, `CodeTransform` |
+| Model and element | Represent class-file content for reading and traversal | `ClassModel`, `MethodModel`, `CodeModel`, `InvokeInstruction` |
+| Builder | Construct new class-file structures and bytecode | `ClassBuilder`, `MethodBuilder`, `CodeBuilder` |
+| Transform | Select, keep, drop, or replace elements when producing a new class | `ClassTransform`, `MethodTransform`, `CodeTransform` |
 
-Các model và element là đối tượng bất biến. Chúng được nạp dữ liệu theo nhu cầu (lazy), nghĩa là API không cần phân tích toàn bộ nội dung ngay khi tạo model. Cách này giúp công cụ chỉ đọc những phần thật sự cần thiết.
+Models and elements are immutable objects. They are loaded on demand (lazy), meaning the API does not need to parse all content immediately when creating a model. This approach allows tools to read only the parts they actually need.
 
-Một model có thể được duyệt bằng accessor như `ClassModel.methods()`, hoặc như một chuỗi element. Ví dụ, `ClassModel` chứa các element ở cấp class; `MethodModel` chứa các element ở cấp method; `CodeModel` biểu diễn phần thân phương thức và các lệnh bytecode.
+A model can be traversed using accessors such as `ClassModel.methods()`, or as a stream of elements. For example, `ClassModel` contains class-level elements; `MethodModel` contains method-level elements; `CodeModel` represents a method body and its bytecode instructions.
 
-## ClassFile là điểm vào chính
+## ClassFile as the main entry point
 
-`ClassFile` là context điều khiển việc đọc, sinh và biến đổi class file. Tạo context mặc định bằng:
+`ClassFile` is the context controlling class-file reading, generation, and transformation. Create a default context with:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -56,25 +56,25 @@ import java.lang.classfile.ClassFile;
 ClassFile classFile = ClassFile.of();
 ~~~
 
-Có thể dùng các phương thức chính sau:
+The following main methods are available:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `ClassFile.of()` | Tạo context với các tùy chọn mặc định. |
-| `parse(byte[])` | Đọc dữ liệu nhị phân thành `ClassModel`. |
-| `parse(Path)` | Đọc class file trực tiếp từ đường dẫn. |
-| `build(ClassDesc, Consumer)` | Sinh class file mới thành `byte[]`. |
-| `buildTo(Path, ClassDesc, Consumer)` | Sinh class file trực tiếp ra file. |
-| `transformClass(ClassModel, ClassTransform)` | Biến đổi model thành class file mới. |
-| `verify(byte[])` / `verify(ClassModel)` | Kiểm tra class file và trả về danh sách lỗi xác minh. |
+| `ClassFile.of()` | Creates a context with the default options. |
+| `parse(byte[])` | Parses binary data into a `ClassModel`. |
+| `parse(Path)` | Reads a class file directly from a path. |
+| `build(ClassDesc, Consumer)` | Generates a new class file as a `byte[]`. |
+| `buildTo(Path, ClassDesc, Consumer)` | Generates a class file directly to a file. |
+| `transformClass(ClassModel, ClassTransform)` | Transforms a model into a new class file. |
+| `verify(byte[])` / `verify(ClassModel)` | Verifies a class file and returns a list of verification errors. |
 
-`ClassFile.of(options...)` cho phép điều chỉnh cách xử lý attribute, debug information, stack map, constant pool và một số khía cạnh khác. Hãy dùng tùy chọn khi có yêu cầu cụ thể; cấu hình mặc định phù hợp với nhiều tác vụ thông thường.
+`ClassFile.of(options...)` allows tuning how attributes, debug information, stack maps, the constant pool, and other aspects are handled. Use options when you have specific requirements; the default configuration suits many common tasks.
 
-## Phân tích class file
+## Parsing a class file
 
-### Đọc metadata, field và method
+### Reading metadata, fields, and methods
 
-Dùng `ClassFile.parse` để chuyển file nhị phân thành `ClassModel`. Từ model, có thể lấy phiên bản class file, flags, superclass, interfaces, fields, methods và attributes.
+Use `ClassFile.parse` to turn binary file data into a `ClassModel`. From the model, you can retrieve the class-file version, flags, superclass, interfaces, fields, methods, and attributes.
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -108,18 +108,18 @@ public class InspectClass {
 }
 ~~~
 
-Ví dụ này hữu ích khi xây dựng:
+This example is useful when building:
 
-- Công cụ liệt kê API công khai của thư viện.
-- Báo cáo class file được biên dịch từ phiên bản Java nào.
-- Công cụ kiểm tra class có method hoặc field theo quy ước hay không.
-- Bộ phân tích cấu trúc class trước khi đóng gói hoặc triển khai.
+- Tools that list a library's public API.
+- Reports on which Java version a class file was compiled with.
+- Tools that check whether a class has methods or fields following a naming convention.
+- Class structure analyzers prior to packaging or deployment.
 
-`MethodModel.code()` trả về `Optional<CodeModel>`. Một method trừu tượng hoặc native có thể không có phần thân bytecode, vì vậy cần xử lý trường hợp không có code.
+`MethodModel.code()` returns `Optional<CodeModel>`. An abstract or native method may not have a bytecode body, so you need to handle the case where code is absent.
 
-### Phân tích lệnh gọi và dependency
+### Analyzing calls and dependencies
 
-Một công cụ có thể duyệt các lệnh trong `CodeModel` để tìm class mà method đang gọi. Ví dụ, tìm các lệnh gọi method và in tên class sở hữu method đó:
+A tool can traverse instructions in `CodeModel` to find classes that a method calls. For example, finding method call instructions and printing the name of the class that owns the method:
 
 ~~~java
 import java.lang.classfile.ClassModel;
@@ -144,27 +144,27 @@ for (MethodModel method : model.methods()) {
 }
 ~~~
 
-Có thể mở rộng cách duyệt này để:
+This traversal can be extended to:
 
-- Tạo đồ thị dependency giữa các class.
-- Tìm nơi gọi một API cụ thể.
-- Phát hiện việc sử dụng một method đã bị cấm trong dự án.
-- Phân tích lời gọi reflection, `invokedynamic`, truy cập field hoặc thao tác tạo object.
-- Tạo báo cáo bytecode cho công cụ tối ưu hoặc kiểm tra bảo mật.
+- Build a dependency graph between classes.
+- Find where a specific API is called.
+- Detect usage of a method banned in a project.
+- Analyze reflection calls, `invokedynamic`, field accesses, or object creation operations.
+- Produce bytecode reports for optimization or security auditing tools.
 
-`CodeModel` giữ thứ tự các element vì thứ tự lệnh bytecode có ý nghĩa khi JVM thực thi. Khi phân tích, hãy phân biệt instruction thật với pseudo-instruction dùng cho metadata như line number hoặc local variable.
+`CodeModel` preserves element ordering because bytecode instruction order determines how the JVM executes. When analyzing, distinguish real instructions from pseudo-instructions used for metadata such as line numbers or local variables.
 
-## Sinh class file mới
+## Generating a new class file
 
-### ClassBuilder và CodeBuilder
+### ClassBuilder and CodeBuilder
 
-Sinh class file bằng `ClassFile.build` hoặc `buildTo`. API cung cấp builder cho từng cấp cấu trúc:
+Generate a class file with `ClassFile.build` or `buildTo`. The API provides builders for each structural level:
 
-- `ClassBuilder`: flags, superclass, interfaces, fields và methods.
-- `MethodBuilder`: flags, descriptor và attributes của method.
-- `CodeBuilder`: các lệnh bytecode, label, exception handler và metadata của code.
+- `ClassBuilder`: flags, superclass, interfaces, fields, and methods.
+- `MethodBuilder`: flags, descriptor, and method attributes.
+- `CodeBuilder`: bytecode instructions, labels, exception handlers, and code metadata.
 
-Ví dụ tạo một class có method static `answer()` trả về số nguyên 42:
+Example creating a class with a static `answer()` method returning the integer 42:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -199,37 +199,37 @@ public class GenerateClass {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. `ClassDesc` mô tả tên class bằng dạng symbolic descriptor.
-2. `withVersion` đặt major version 68, tương ứng class file của Java 24, để class được tạo có thể chạy trên Java 24 trở lên.
-3. `withFlags` đặt class là public và có cờ `ACC_SUPER`.
-4. `withSuperclass` khai báo `java.lang.Object`.
-5. `withMethodBody` tạo method `answer()I`, nghĩa là không có tham số và trả về `int`.
-6. `ldc(42)` đẩy hằng số 42 lên operand stack; `ireturn()` trả về giá trị đó.
+1. `ClassDesc` describes the class name as a symbolic descriptor.
+2. `withVersion` sets major version 68, corresponding to Java 24 class files, so the generated class can run on Java 24 and later.
+3. `withFlags` marks the class as public and sets the `ACC_SUPER` flag.
+4. `withSuperclass` declares `java.lang.Object`.
+5. `withMethodBody` creates the `answer()I` method, meaning no parameters and returning `int`.
+6. `ldc(42)` pushes the constant 42 onto the operand stack; `ireturn()` returns that value.
 
-Nếu muốn sinh class tương thích với một phiên bản JVM cụ thể, cần chọn major/minor version phù hợp và chỉ dùng các cấu trúc, instruction mà phiên bản đó hỗ trợ. Không nên mặc định class file được tạo bởi JDK mới sẽ chạy trên runtime cũ hơn.
+If you want to generate a class compatible with a specific JVM version, choose the appropriate major/minor version and only use structures and instructions supported by that version. Do not assume that a class file generated by a newer JDK will run on an older runtime.
 
-### Vì sao CodeBuilder hữu ích?
+### Why is CodeBuilder useful?
 
-`CodeBuilder` cung cấp phương thức có tên theo mnemonic của JVM instruction, chẳng hạn:
+`CodeBuilder` provides methods named after JVM instruction mnemonics, such as:
 
-| Phương thức | Bytecode tương ứng | Tác dụng |
+| Method | Corresponding bytecode | Effect |
 |---|---|---|
-| `aload(0)` | `aload_0` hoặc dạng tương ứng | Đưa reference từ local variable lên stack. |
-| `ldc(value)` | `ldc` / dạng wide khi cần | Nạp hằng số từ constant pool. |
-| `invokevirtual(...)` | `invokevirtual` | Gọi instance method. |
-| `invokestatic(...)` | `invokestatic` | Gọi static method. |
-| `ireturn()` | `ireturn` | Trả về giá trị int. |
-| `return_()` | `return` | Kết thúc method void. |
+| `aload(0)` | `aload_0` or corresponding form | Loads a reference from a local variable onto the stack. |
+| `ldc(value)` | `ldc` / wide form when needed | Loads a constant from the constant pool. |
+| `invokevirtual(...)` | `invokevirtual` | Invokes an instance method. |
+| `invokestatic(...)` | `invokestatic` | Invokes a static method. |
+| `ireturn()` | `ireturn` | Returns an int value. |
+| `return_()` | `return` | Completes a void method. |
 
-CodeBuilder xử lý nhiều chi tiết biểu diễn bytecode như chọn dạng instruction, quản lý label và hỗ trợ tạo stack map theo tùy chọn. Thứ tự gọi các phương thức trên builder là thứ tự instruction trong method.
+`CodeBuilder` handles many bytecode representation details such as selecting instruction forms, managing labels, and supporting stack map generation based on options. The order of method calls on the builder is the order of instructions in the method.
 
-## Biến đổi class file hiện có
+## Transforming an existing class file
 
-### ClassTransform: giữ, bỏ hoặc thay element
+### ClassTransform: keep, drop, or replace elements
 
-Một tác vụ phổ biến là đọc class, xóa một nhóm method rồi ghi ra class file mới. Ví dụ, loại bỏ các method nội bộ có tên bắt đầu bằng `debug`:
+A common task is reading a class, removing a group of methods, and writing out a new class file. For example, removing internal methods whose names start with `debug`:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -254,13 +254,13 @@ byte[] transformed =
 Files.write(Path.of("Service-transformed.class"), transformed);
 ~~~
 
-`ClassTransform.dropping(predicate)` chuyển tiếp các element còn lại và bỏ những element thỏa predicate. Nếu cần logic phức tạp hơn, có thể tự viết transform để gọi `builder.with(element)`, bỏ element hoặc thêm element thay thế.
+`ClassTransform.dropping(predicate)` forwards the remaining elements and drops those matching the predicate. If more complex logic is needed, you can write a custom transform to call `builder.with(element)`, drop elements, or emit replacement elements.
 
-Chỉ xóa method khi đã xác định không còn mã nào cần gọi method đó, hoặc khi đây là một thay đổi API có chủ đích. Xóa một method vẫn đang được class khác tham chiếu có thể gây lỗi liên kết khi chương trình chạy.
+Only remove a method when you have verified that no code still needs to call it, or when it is an intentional API change. Removing a method that is still referenced by another class can cause linkage errors at runtime.
 
-### CodeTransform: thay đổi instruction trong method
+### CodeTransform: modifying instructions inside a method
 
-Có thể biến đổi sâu hơn ở cấp bytecode. Ví dụ, chuyển các lệnh gọi static từ `example/OldLogger` sang `example/NewLogger`, giữ nguyên tên và descriptor method:
+You can transform more deeply at the bytecode level. For example, redirecting static calls from `example/OldLogger` to `example/NewLogger`, keeping the method name and descriptor unchanged:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -299,64 +299,64 @@ byte[] rewritten =
     classFile.transformClass(original, transformMethods);
 ~~~
 
-Việc đổi owner chỉ đúng khi `example/NewLogger` có method static cùng tên và descriptor tương thích với method gốc. Transform thay đổi instruction; nó không tự tạo class logger đích hoặc kiểm tra logic nghiệp vụ của method thay thế.
+Changing the owner is only valid when `example/NewLogger` has a static method with the same name and a descriptor compatible with the original method. The transform modifies the instruction; it does not automatically create the target logger class or verify the business logic of the replacement method.
 
-Trong ví dụ này:
+In this example:
 
-- `CodeTransform` nhận từng `CodeElement` và một `CodeBuilder`.
-- Khi gặp lệnh `invokestatic` gọi class cũ, transform tạo instruction mới gọi class thay thế.
-- Các element không liên quan được chuyển tiếp bằng `builder.with(element)`.
-- `ClassTransform.transformingMethodBodies` áp dụng code transform vào phần thân các method và giữ các element khác.
+- `CodeTransform` receives each `CodeElement` and a `CodeBuilder`.
+- When encountering an `invokestatic` instruction calling the old class, the transform emits a new instruction calling the replacement class.
+- Unrelated elements are forwarded via `builder.with(element)`.
+- `ClassTransform.transformingMethodBodies` applies the code transform to method bodies while preserving other elements.
 
-Có thể kết hợp nhiều transform bằng `andThen`. Ví dụ, một transform đổi owner của method call có thể chạy trước transform thêm logging. Nhờ cùng mô hình builder/element, transform cấp code có thể được nâng lên cấp method hoặc class.
+Multiple transforms can be composed using `andThen`. For example, a transform that changes the owner of a method call can run before a transform that adds logging. Because of the shared builder/element model, a code-level transform can be lifted to the method or class level.
 
-## Class-File API hỗ trợ công cụ như thế nào?
+## How does the Class-File API support tools?
 
-| Loại công cụ | Cách sử dụng API | Kết quả |
+| Tool type | How the API is used | Result |
 |---|---|---|
-| Static analyzer | Parse model, duyệt fields, methods, attributes và instructions | Báo cáo cấu trúc, dependency và quy tắc bytecode |
-| Code generator | Dùng ClassBuilder, MethodBuilder, CodeBuilder | Sinh class file từ metadata hoặc cấu hình |
-| Bytecode instrumentation | Dùng CodeTransform và ClassTransform | Chèn logging, tracing, metrics hoặc kiểm tra |
-| Framework proxy / adapter | Sinh hoặc biến đổi class theo interface và method descriptor | Tạo implementation ở runtime hoặc build time |
-| Migration tool | Tìm và thay các invocation hoặc cấu trúc bytecode cụ thể | Chuyển đổi class theo quy tắc migration |
-| Build-time optimizer | Phân tích và biến đổi các phần class cần thiết | Tạo artifact đã xử lý trước khi chạy |
+| Static analyzer | Parse model, traverse fields, methods, attributes, and instructions | Structural reports, dependencies, and bytecode rules |
+| Code generator | Use ClassBuilder, MethodBuilder, CodeBuilder | Generate class files from metadata or configuration |
+| Bytecode instrumentation | Use CodeTransform and ClassTransform | Inject logging, tracing, metrics, or checks |
+| Framework proxy / adapter | Generate or transform classes from interfaces and method descriptors | Create implementations at runtime or build time |
+| Migration tool | Find and replace specific invocations or bytecode structures | Transform classes according to migration rules |
+| Build-time optimizer | Analyze and transform necessary parts of classes | Produce pre-processed artifacts before execution |
 
-API cũng có thể được sử dụng trong Java agent, compiler, framework hoặc công cụ build. Lựa chọn thời điểm xử lý phụ thuộc mục tiêu: phân tích khi build để phát hiện lỗi sớm, sinh class khi chạy để tạo implementation linh hoạt, hoặc biến đổi class trước khi JVM nạp nó.
+The API can also be used in Java agents, compilers, frameworks, or build tools. Choosing when to process depends on the goal: analyze at build time to catch errors early, generate classes at runtime for flexible implementations, or transform classes before the JVM loads them.
 
-## Constant pool, attributes và các tùy chọn
+## Constant pool, attributes, and options
 
 ### Constant pool
 
-Constant pool chứa các biểu diễn symbolic mà bytecode tham chiếu tới, chẳng hạn tên class, tên method, descriptor, string literal và method handle.
+The constant pool contains symbolic representations referenced by bytecode, such as class names, method names, descriptors, string literals, and method handles.
 
-`ClassModel.constantPool()` cung cấp góc nhìn chỉ đọc. Khi sinh hoặc biến đổi class, `ClassBuilder` cung cấp `ConstantPoolBuilder` để thêm các entry cần thiết. Trong các tác vụ thông thường, hãy để builder quản lý chỉ số constant pool thay vì tự chỉnh sửa byte offset hoặc index nhị phân.
+`ClassModel.constantPool()` provides a read-only view. When generating or transforming a class, `ClassBuilder` provides `ConstantPoolBuilder` to add necessary entries. In typical tasks, let the builder manage constant pool indices instead of manually editing byte offsets or binary indices.
 
-Khi biến đổi một class, API mặc định có thể chia sẻ constant pool gốc để tránh phải phân tích và ghi lại những phần không thay đổi. Có thể điều chỉnh bằng `ClassFile.ConstantPoolSharingOption` khi có lý do cụ thể, ví dụ muốn loại bỏ nhiều entry không còn được tham chiếu.
+When transforming a class, by default the API may share the original constant pool to avoid parsing and rewriting unchanged parts. This can be adjusted using `ClassFile.ConstantPoolSharingOption` when there is a specific reason, such as wanting to drop many unreferenced entries.
 
 ### Attributes
 
-Attribute có thể xuất hiện ở class, field, method và code. Các attribute tiêu chuẩn có model riêng trong package `java.lang.classfile.attribute`. Attribute không nhận diện được có thể được biểu diễn dưới dạng `UnknownAttribute`; với định dạng custom, có thể đăng ký `AttributeMapper` qua tùy chọn của `ClassFile`.
+Attributes can appear on classes, fields, methods, and code. Standard attributes have dedicated models in the `java.lang.classfile.attribute` package. Unrecognized attributes may be represented as `UnknownAttribute`; for custom formats, an `AttributeMapper` can be registered via `ClassFile` options.
 
-Nếu công cụ cần bảo toàn custom attribute, cần cấu hình mapper phù hợp. Nếu chỉ quan tâm metadata tiêu chuẩn, các mapper dựng sẵn thường đã đủ.
+If a tool needs to preserve framework metadata, configure the appropriate mapper. If only standard metadata matters, the built-in mappers are usually sufficient.
 
-### Tùy chọn xử lý
+### Processing options
 
-`ClassFile.of(ClassFile.Option...)` cho phép cấu hình:
+`ClassFile.of(ClassFile.Option...)` lets you configure:
 
-- Cách xử lý attribute gốc hoặc attribute không thể xác minh sau transform.
-- Resolver cho class hierarchy khi tạo stack map.
-- Có chia sẻ constant pool từ class gốc hay không.
-- Cách xử lý dead code, dead label và short jump.
-- Có duyệt debug element và line number hay không.
-- Cách sinh stack map.
+- How original attributes or attributes that cannot be verified after transformation are handled.
+- The class hierarchy resolver when generating stack maps.
+- Whether to share the constant pool from the original class.
+- How dead code, dead labels, and short jumps are handled.
+- Whether to traverse debug elements and line numbers.
+- How stack maps are generated.
 
-Các tùy chọn này quan trọng với công cụ chuyên sâu, nhưng không cần thiết phải cấu hình lại trong mọi ứng dụng. Hãy giữ mặc định nếu chưa có yêu cầu rõ ràng về hiệu năng, tính tương thích hoặc nội dung class file.
+These options matter for specialized tools, but do not need to be reconfigured in every application. Keep the defaults unless there is a clear requirement regarding performance, compatibility, or class-file content.
 
-## Xác minh class file sau khi sinh hoặc biến đổi
+## Verifying a class file after generation or transformation
 
-Builder kiểm tra nhiều điều kiện biểu diễn, ví dụ giá trị có vừa kiểu dữ liệu trong định dạng class file hay không. Tuy nhiên, API không tự thực hiện mọi kiểm tra nhất quán về ngữ nghĩa khi build hoặc transform. Một chuỗi instruction sai hoặc label không được liên kết đúng vẫn có thể khiến quá trình build thất bại hoặc tạo class không hợp lệ.
+Builders check many representation constraints, such as whether values fit the data types in the class-file format. However, the API does not automatically perform every semantic consistency check during build or transform. An invalid instruction sequence or an unbound label can still cause the build to fail or produce an invalid class.
 
-Có thể yêu cầu API xác minh class file:
+You can ask the API to verify a class file:
 
 ~~~java
 import java.util.List;
@@ -365,60 +365,60 @@ List<VerifyError> errors = classFile.verify(transformed);
 
 if (!errors.isEmpty()) {
     throw new IllegalStateException(
-        "Class file không hợp lệ: " + errors
+        "Invalid class file: " + errors
     );
 }
 ~~~
 
-Ngoài xác minh, công cụ nên:
+Beyond verification, a tool should:
 
-1. Kiểm tra class file output được tạo đúng đường dẫn và đúng phiên bản.
-2. Nạp class trong môi trường kiểm thử tương ứng nếu mục tiêu là chạy trên JVM.
-3. Chạy test cho các method đã được biến đổi.
-4. Kiểm tra attribute và metadata cần bảo toàn.
-5. Đảm bảo transform xử lý element không biết đến theo cách có chủ đích.
+1. Check that the output class file is written to the right path with the right version.
+2. Load the class in the corresponding test environment if it is intended to run on the JVM.
+3. Run tests for the transformed methods.
+4. Inspect attributes and metadata that must be preserved.
+5. Ensure transforms handle unknown elements intentionally.
 
-Nếu transform chỉ quan tâm một nhóm instruction, hãy giữ các element khác bằng `builder.with(element)`. Nếu transform phải hiểu và xử lý mọi instruction, cần có chiến lược rõ ràng khi gặp element mới mà JDK tương lai bổ sung. Đừng âm thầm bỏ những thành phần mà công cụ chưa hiểu.
+If a transform only cares about one group of instructions, keep the other elements using `builder.with(element)`. If a transform must understand and process every instruction, have a clear strategy when encountering new elements added by future JDKs. Do not silently drop components the tool does not yet understand.
 
-## Những giới hạn cần hiểu đúng
+## Limitations to understand properly
 
-- Class-File API thao tác với file `.class` và cấu trúc bytecode; nó không phải API biên dịch mã nguồn Java.
-- API không thực thi bytecode. Việc sinh được một class file không đồng nghĩa chương trình trong đó có logic đúng.
-- Model được phân tích lazy; thao tác truy cập sâu có thể phát hiện lỗi định dạng muộn hơn. Model cũng không được bảo đảm thread-safe.
-- Do phân tích lazy, accessor có thể ném `IllegalArgumentException` khi phát hiện class file bị malformed ở phần dữ liệu đang được đọc.
-- Việc build hoặc transform không thay thế bước xác minh, kiểm thử và kiểm tra khả năng liên kết class.
-- Thay đổi method descriptor, field descriptor, invocation hoặc class hierarchy có thể làm hỏng tương thích nhị phân với mã đã biên dịch khác.
-- Khi xử lý class file từ nguồn không tin cậy, cần xem lỗi parse và giới hạn tài nguyên là một phần của thiết kế công cụ.
+- The Class-File API operates on `.class` files and bytecode structures; it is not a Java source code compiler API.
+- The API does not execute bytecode. Successfully generating a class file does not mean the program inside has correct logic.
+- Models are lazily parsed; deep access may uncover format errors later. Models are also not guaranteed to be thread-safe.
+- Due to lazy parsing, accessors can throw `IllegalArgumentException` when encountering a malformed class file in the section being read.
+- Building or transforming does not replace verification, testing, and checking class linkability.
+- Changing method descriptors, field descriptors, invocations, or class hierarchy can break binary compatibility with other compiled code.
+- When processing class files from untrusted sources, treat parse errors and resource limits as part of the tool's design.
 
-## Chọn abstraction theo công việc
+## Choosing abstractions by task
 
-| Công việc | Thành phần chính |
+| Task | Primary components |
 |---|---|
-| Đọc metadata class | `ClassFile.parse`, `ClassModel` |
-| Duyệt field và method | `FieldModel`, `MethodModel` |
-| Phân tích instruction | `CodeModel`, `CodeElement`, `Instruction` |
-| Sinh class mới | `ClassFile.build`, `ClassBuilder` |
-| Sinh method | `MethodBuilder` |
-| Sinh bytecode | `CodeBuilder` |
-| Bỏ hoặc thay thành phần class | `ClassTransform` |
-| Biến đổi method | `MethodTransform` |
-| Biến đổi instruction | `CodeTransform` |
-| Xác minh kết quả | `ClassFile.verify` |
+| Read class metadata | `ClassFile.parse`, `ClassModel` |
+| Traverse fields and methods | `FieldModel`, `MethodModel` |
+| Analyze instructions | `CodeModel`, `CodeElement`, `Instruction` |
+| Generate a new class | `ClassFile.build`, `ClassBuilder` |
+| Generate a method | `MethodBuilder` |
+| Generate bytecode | `CodeBuilder` |
+| Drop or replace class components | `ClassTransform` |
+| Transform a method | `MethodTransform` |
+| Transform instructions | `CodeTransform` |
+| Verify results | `ClassFile.verify` |
 
-## Phiên bản Java cần dùng
+## Which Java version to use
 
-- JDK 22 giới thiệu Class-File API dưới dạng preview theo JEP 457.
-- JDK 23 tiếp tục preview theo JEP 466.
-- JDK 24 hoàn thiện API theo JEP 484; đây là phiên bản đầu tiên có API chính thức.
-- Dùng JDK 24 trở lên cho các ví dụ và ứng dụng mới dựa trên API chuẩn.
-- Với API chính thức từ JDK 24 trở lên, không cần bật `--enable-preview`.
-- Tài liệu Java SE 27 tiếp tục ghi các abstraction cốt lõi như `ClassFile`, `ClassModel`, `ClassBuilder`, `ClassTransform` và `CodeModel` có từ phiên bản 24.
+- JDK 22 introduced the Class-File API in preview under JEP 457.
+- JDK 23 continued preview under JEP 466.
+- JDK 24 finalized the API under JEP 484; this is the first version with the official API.
+- Use JDK 24 or later for new examples and applications based on the standard API.
+- With the official API from JDK 24 onward, `--enable-preview` is not required.
+- Java SE 27 documentation continues to document core abstractions such as `ClassFile`, `ClassModel`, `ClassBuilder`, `ClassTransform`, and `CodeModel` introduced since version 24.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 457 – Class-File API (Preview trong JDK 22)](https://openjdk.org/jeps/457)
-- [JEP 466 – Class-File API (Second Preview trong JDK 23)](https://openjdk.org/jeps/466)
-- [JEP 484 – Class-File API (Final trong JDK 24)](https://openjdk.org/jeps/484)
+- [JEP 457 – Class-File API (Preview in JDK 22)](https://openjdk.org/jeps/457)
+- [JEP 466 – Class-File API (Second Preview in JDK 23)](https://openjdk.org/jeps/466)
+- [JEP 484 – Class-File API (Final in JDK 24)](https://openjdk.org/jeps/484)
 - [Package java.lang.classfile – Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html)
 - [ClassFile – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html)
 - [ClassModel – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html)
@@ -427,4 +427,3 @@ Nếu transform chỉ quan tâm một nhóm instruction, hãy giữ các element
 - [CodeModel – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeModel.html)
 - [CodeBuilder – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html)
 - [CodeTransform – Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeTransform.html)
-

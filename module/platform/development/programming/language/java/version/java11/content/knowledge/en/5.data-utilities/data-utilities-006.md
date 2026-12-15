@@ -1,104 +1,104 @@
-# Kiểu mảng runtime và ArrayStoreException trong Java
+# Array Runtime Types and ArrayStoreException in Java
 
-## 1. Vấn đề cốt lõi: kiểu khai báo của biến không thay thế kiểu thực tế của mảng
+## 1. Core Problem: A Variable's Declared Type Does Not Replace the Array's Actual Type
 
-Một biến tham chiếu đến mảng có thể được khai báo bằng kiểu rộng hơn kiểu của đối tượng mảng thực tế. Tuy nhiên, **kiểu phần tử của đối tượng mảng được xác định tại thời điểm tạo mảng và được JVM giữ lại ở runtime**.
+An array reference variable can be declared with a broader type than the actual array object. However, **the element type of an array object is determined at array creation time and retained by the JVM at runtime**.
 
-Ví dụ:
+Example:
 
 ```java
 String[] names = {"Java", "JVM"};
 Object[] values = names;
 
-values[0] = "Java 11";        // Hợp lệ: giá trị String
-// values[1] = Integer.valueOf(42); // Biên dịch được, nhưng ném ArrayStoreException lúc chạy
+values[0] = "Java 11";        // Valid: String value
+// values[1] = Integer.valueOf(42); // Compiles, but throws ArrayStoreException at runtime
 ```
 
-Tại đây có hai lớp thông tin khác nhau:
+Here there are two distinct layers of information:
 
-| Thành phần | Kiểu | Vai trò |
+| Component | Type | Role |
 | --- | --- | --- |
-| Biến `names` | `String[]` (kiểu tĩnh) | Compiler chỉ cho phép ghi các giá trị tương thích `String` |
-| Biến `values` | `Object[]` (kiểu tĩnh) | Compiler cho phép ghi tham chiếu `Object` và các subtype |
-| Đối tượng mà cả hai biến cùng tham chiếu | **`String[]` (kiểu runtime)** | JVM chỉ chấp nhận giá trị tương thích `String` khi lưu vào các ô |
+| Variable `names` | `String[]` (static type) | Compiler only allows writing `String`-compatible values |
+| Variable `values` | `Object[]` (static type) | Compiler allows writing `Object` references and subtypes |
+| The object both variables reference | **`String[]` (runtime type)** | JVM only accepts `String`-compatible values when storing into slots |
 
-**Gán `values = names` không biến đối tượng `String[]` thành `Object[]`.** Cả hai biến cùng trỏ đến một đối tượng mảng; cách nhìn qua kiểu biến `Object[]` không loại bỏ ràng buộc runtime của mảng `String[]`.
+**Assigning `values = names` does not turn the `String[]` object into an `Object[]`.** Both variables point to the same array object; viewing it through an `Object[]` variable does not remove the runtime constraint of the `String[]` array.
 
-`ArrayStoreException` bảo vệ tính nhất quán ấy. Đây là `RuntimeException` (unchecked exception) được ném khi một thao tác cố lưu giá trị không tương thích với **kiểu phần tử thực tế** của mảng.
+`ArrayStoreException` protects that consistency. It is a `RuntimeException` (unchecked exception) thrown when an operation attempts to store a value incompatible with the array's **actual element type**.
 
-Các quy tắc này vẫn áp dụng trong Java 11 và các bản Java hiện hành; không phụ thuộc vào một tính năng chỉ có ở phiên bản cũ.
+These rules continue to apply in Java 11 and current Java versions; they do not depend on a legacy version-specific feature.
 
-## 2. Tại sao mã hợp lệ khi biên dịch lại có thể lỗi lúc chạy?
+## 2. Why Can Code That Compiles Still Fail at Runtime?
 
-### 2.1. Tính hiệp biến (covariance) của mảng tham chiếu
+### 2.1. Reference Array Covariance
 
-Trong Java, nếu `String` là subtype của `Object` thì `String[]` cũng là subtype của `Object[]`. Tương tự:
+In Java, if `String` is a subtype of `Object`, then `String[]` is also a subtype of `Object[]`. Similarly:
 
 ```java
 Integer[] integers = {1, 2};
-Number[] numbers = integers;  // Hợp lệ vì Integer[] là subtype của Number[]
+Number[] numbers = integers;  // Valid because Integer[] is a subtype of Number[]
 ```
 
-Quy tắc này gọi là **array covariance**. Nó áp dụng cho mảng chứa kiểu tham chiếu, cho phép sử dụng mảng subtype tại vị trí mong đợi mảng supertype.
+This rule is called **array covariance**. It applies to arrays of reference types, allowing a subtype array to be used where a supertype array is expected.
 
-Điểm quan trọng: **covariance không có nghĩa có thể thêm mọi đối tượng của supertype vào mảng subtype**. Ví dụ:
+Important point: **covariance does not mean any supertype object can be added to a subtype array**. Example:
 
 ```java
 Number[] numbers = new Integer[2];
 
-numbers[0] = Integer.valueOf(10);  // Hợp lệ
-numbers[1] = Double.valueOf(2.5);  // Ném ArrayStoreException lúc chạy
+numbers[0] = Integer.valueOf(10);  // Valid
+numbers[1] = Double.valueOf(2.5);  // Throws ArrayStoreException at runtime
 ```
 
-Compiler xem `numbers` là `Number[]` nên cho phép đối tượng `Double` vì `Double` kế thừa `Number`. JVM xem đối tượng thật là `Integer[]` nên từ chối lưu `Double`. Nếu JVM không kiểm tra, đọc qua tham chiếu `Integer[]` ban đầu có thể nhận một phần tử không phải `Integer`, làm hỏng đảm bảo kiểu.
+The compiler sees `numbers` as `Number[]`, so it permits a `Double` object because `Double` extends `Number`. The JVM sees the actual object is `Integer[]`, so it refuses to store `Double`. Without this JVM check, reading through the original `Integer[]` reference could receive a non-`Integer` element, breaking type safety.
 
-Có thể hình dung luồng kiểm tra:
+The check flow can be visualized as:
 
 ```text
 Number[] numbers = new Integer[2]
           |
-          | kiểu tĩnh: Number[]
+          | static type: Number[]
           v
 numbers[1] = Double.valueOf(2.5)
           |
-          | compiler: Double phù hợp với Number -> chấp nhận
+          | compiler: Double matches Number -> accepted
           v
-JVM kiểm tra đối tượng mảng: Integer[]
+JVM checks array object: Integer[]
           |
-          | Double không thể lưu trong thành phần Integer
+          | Double cannot be stored in an Integer component
           v
 ArrayStoreException
 ```
 
-### 2.2. Kiểm tra kiểu khi gán một phần tử
+### 2.2. Type Checking When Assigning an Element
 
-Theo Java Language Specification `10.5, với mảng có phần tử là **kiểu tham chiếu**, mỗi phép ghi vào phần tử phải bảo đảm giá trị được gán phù hợp với kiểu thành phần của **đối tượng mảng runtime**.
+According to the Java Language Specification §10.5, for an array whose elements are of a **reference type**, every write to an element must ensure the assigned value is compatible with the component type of the **runtime array object**.
 
-Các trường hợp:
+The cases:
 
-- Giá trị là một instance tương thích với kiểu phần tử runtime → ghi thành công.
-- Giá trị là một instance không tương thích → `ArrayStoreException`.
-- Giá trị là `null` → hợp lệ với mọi mảng kiểu tham chiếu, vì `null` gán được cho kiểu tham chiếu.
-- Biểu thức đã bị từ chối tại compile time do không phù hợp với kiểu biến → không có chương trình hợp lệ để chạy và cũng không phát sinh `ArrayStoreException` từ dòng đó.
+- Value is an instance compatible with the runtime element type → write succeeds.
+- Value is an incompatible instance → `ArrayStoreException`.
+- Value is `null` → valid for any reference-type array, since `null` is assignable to any reference type.
+- Expression was already rejected at compile time because it did not match the variable's type → no valid program exists to run, and no `ArrayStoreException` arises from that line.
 
-Ví dụ phân biệt rõ **compile-time error** và **runtime error**:
+Example clearly distinguishing **compile-time error** and **runtime error**:
 
 ```java
 String[] a = new String[1];
-// a[0] = Integer.valueOf(1); // LỖI BIÊN DỊCH: Integer không gán được cho String
+// a[0] = Integer.valueOf(1); // COMPILE ERROR: Integer cannot be assigned to String
 
-Object[] b = a;                // Hợp lệ: covariance
-// b[0] = Integer.valueOf(1); // BIÊN DỊCH ĐƯỢC, runtime ném ArrayStoreException
+Object[] b = a;                // Valid: covariance
+// b[0] = Integer.valueOf(1); // COMPILES, runtime throws ArrayStoreException
 
-b[0] = "text";                 // Hợp lệ cả compile time lẫn runtime
-b[0] = null;                   // Hợp lệ với String[]
+b[0] = "text";                 // Valid at both compile time and runtime
+b[0] = null;                   // Valid for String[]
 ```
 
-Dòng gây lỗi được chú thích để đoạn mã vẫn có thể biên dịch nếu đem chạy. Khi cần chủ động tái hiện exception, bỏ dấu comment của đúng dòng có nhãn runtime (và giữ nguyên `try/catch` nếu dùng trong bài thực hành).
+The failing lines are commented out so the snippet still compiles if run. When you want to intentionally reproduce the exception, uncomment the line labeled runtime (and keep `try/catch` if used in an exercise).
 
-## 3. Phân biệt kiểu tĩnh và kiểu runtime bằng mã
+## 3. Distinguishing Static Type and Runtime Type in Code
 
-Mảng là một đối tượng Java nên có thể xem lớp runtime và loại phần tử:
+An array is a Java object, so you can inspect its runtime class and component type:
 
 ```java
 String[] strings = new String[2];
@@ -109,7 +109,7 @@ System.out.println(objects.getClass().getComponentType().getTypeName());
 System.out.println(objects instanceof String[]);
 ```
 
-Kết quả:
+Output:
 
 ```text
 java.lang.String[]
@@ -117,22 +117,22 @@ java.lang.String
 true
 ```
 
-`getClass()` phản ánh lớp của **đối tượng thật**, không phải kiểu của biến `objects`. `getComponentType()` trả về đối tượng `Class<?>` đại diện cho kiểu thành phần runtime; `getTypeName()` hiển thị tên dễ đọc.
+`getClass()` reflects the class of the **actual object**, not the type of the `objects` variable. `getComponentType()` returns a `Class<?>` representing the runtime component type; `getTypeName()` displays a readable name.
 
-Có thể suy ra các trường hợp sau:
+The following cases can be deduced:
 
-| Khởi tạo | Kiểu tĩnh của biến | Kiểu runtime của mảng | Có nhận `Double` khi gán phần tử? |
+| Initialization | Static Type of Variable | Runtime Type of Array | Accepts `Double` on Element Assignment? |
 | --- | --- | --- | --- |
-| `Object[] a = new Object[2]` | `Object[]` | `Object[]` | Có |
-| `Object[] a = new String[2]` | `Object[]` | `String[]` | Không |
-| `Number[] a = new Number[2]` | `Number[]` | `Number[]` | Có |
-| `Number[] a = new Integer[2]` | `Number[]` | `Integer[]` | Không |
+| `Object[] a = new Object[2]` | `Object[]` | `Object[]` | Yes |
+| `Object[] a = new String[2]` | `Object[]` | `String[]` | No |
+| `Number[] a = new Number[2]` | `Number[]` | `Number[]` | Yes |
+| `Number[] a = new Integer[2]` | `Number[]` | `Integer[]` | No |
 
-**Không suy luận kiểu runtime từ nội dung hiện đang có.** Một `Object[]` chứa toàn chuỗi vẫn là `Object[]`; một `String[]` đang toàn `null` vẫn là `String[]`. Loại đối tượng mảng được quyết định khi tạo đối tượng bằng `new String[...]`, `new Object[...]` hoặc các API tạo mảng.
+**Do not infer the runtime type from the current contents.** An `Object[]` containing only strings is still an `Object[]`; a `String[]` currently full of `null` is still a `String[]`. The kind of array object is decided when creating the object with `new String[...]`, `new Object[...]`, or array-creating APIs.
 
-## 4. Ba tình huống dễ nhầm: ArrayStoreException, ClassCastException, lỗi biên dịch
+## 4. Three Easily Confused Scenarios: ArrayStoreException, ClassCastException, Compile Error
 
-### Tình huống A: Biên dịch được, ghi sai kiểu runtime
+### Scenario A: Compiles, Writes Incompatible Runtime Type
 
 ```java
 String[] strings = {"A", "B"};
@@ -145,18 +145,18 @@ try {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Wrong element type
 ```
 
-Vì đối tượng thật là `String[]`, giá trị `Integer` không được lưu. Dòng thất bại không thay đổi giá trị cũ tại `objects[0]`.
+Because the actual object is `String[]`, the `Integer` value is not stored. The failed line does not alter the previous value at `objects[0]`.
 
-### Tình huống B: Cast cả đối tượng mảng sai kiểu
+### Scenario B: Casting the Whole Array Object to the Wrong Type
 
 ```java
-Object[] objects = {"A", "B"};  // Đối tượng runtime là Object[]
+Object[] objects = {"A", "B"};  // Runtime object is Object[]
 
 try {
     String[] strings = (String[]) objects;
@@ -165,45 +165,45 @@ try {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 Wrong array type
 ```
 
-Dù tất cả phần tử hiện tại đều là `String`, đối tượng mảng thực tế là `Object[]`, không phải `String[]`. Cast **cả mảng** không chuyển đổi từng phần tử và không tự tạo một mảng `String[]`.
+Even though all current elements are `String`, the actual array object is `Object[]`, not `String[]`. Casting **the entire array** does not convert individual elements and does not create a `String[]` array.
 
-Ngược lại:
+Conversely:
 
 ```java
 Object[] objects = new String[]{"A", "B"};
-String[] strings = (String[]) objects;  // Hợp lệ: runtime thật là String[]
+String[] strings = (String[]) objects;  // Valid: actual runtime type is String[]
 ```
 
-### Tình huống C: Ghi sai ngay theo kiểu khai báo
+### Scenario C: Writing Incompatible Type per Declared Type
 
 ```java
 String[] strings = new String[2];
-// strings[0] = Integer.valueOf(7); // Không biên dịch
+// strings[0] = Integer.valueOf(7); // Does not compile
 ```
 
-Compiler loại phép gán vì `Integer` không tương thích `String`. Lỗi compile-time này khác với `ArrayStoreException`, vì JVM chưa có cơ hội thực thi.
+The compiler rejects the assignment because `Integer` is incompatible with `String`. This compile-time error differs from `ArrayStoreException` because the JVM never gets to execute it.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Hiện tượng | Điều kiện | Thời điểm |
+| Phenomenon | Condition | When |
 | --- | --- | --- |
-| Compile-time type error | Giá trị không tương thích với **kiểu phần tử của biểu thức mảng tại compile time** | Trước khi chạy |
-| `ArrayStoreException` | Phép ghi/copy cố lưu phần tử không tương thích với **kiểu phần tử mảng runtime** | Khi chạy |
-| `ClassCastException` | Ép kiểu tham chiếu mảng sang kiểu runtime không phù hợp | Khi chạy |
-| `ArrayIndexOutOfBoundsException` | Truy cập phần tử bằng index ngoài phạm vi `0..length - 1` | Khi chạy |
-| `NullPointerException` | Truy cập phần tử thông qua tham chiếu mảng bằng `null` | Khi chạy |
+| Compile-time type error | Value is incompatible with the **element type of the array expression at compile time** | Before running |
+| `ArrayStoreException` | Write/copy operation attempts to store an element incompatible with the **runtime array element type** | At runtime |
+| `ClassCastException` | Casting an array reference to an incompatible runtime type | At runtime |
+| `ArrayIndexOutOfBoundsException` | Accessing an element with an index outside `0..length - 1` | At runtime |
+| `NullPointerException` | Accessing an element through a `null` array reference | At runtime |
 
-Không nên xử lý mọi lỗi bằng `catch (RuntimeException)` hoặc giả định các exception trên tương đương; chúng chỉ ra các nguyên nhân khác nhau.
+Do not handle all errors with `catch (RuntimeException)` or assume the exceptions above are equivalent; they indicate different root causes.
 
-## 5. Arrays.copyOf(): sao chép không tự thay đổi kiểu mảng runtime
+## 5. Arrays.copyOf(): Copying Does Not Automatically Change Runtime Array Type
 
-Lỗi phổ biến là tin rằng gán kết quả `Arrays.copyOf` vào biến `Number[]` sẽ tạo mảng runtime `Number[]`. Với overload hai đối số `Arrays.copyOf(T[] original, int newLength)`, **kiểu đối tượng của bản sao giống chính xác kiểu runtime của mảng gốc**, dù kiểu biến nhận rộng hơn.
+A common mistake is believing that assigning the result of `Arrays.copyOf` to a `Number[]` variable creates a runtime `Number[]` array. With the two-argument overload `Arrays.copyOf(T[] original, int newLength)`, **the copy's object class is the exact same runtime type as the original array**, even if the receiving variable has a broader type.
 
 ```java
 import java.util.Arrays;
@@ -215,9 +215,9 @@ System.out.println(copy.getClass().getTypeName()); // java.lang.Integer[]
 // copy[2] = Double.valueOf(3.5); // Runtime: ArrayStoreException
 ```
 
-Đây là một trường hợp hai lớp kiểu tiếp tục khác nhau: `copy` có kiểu tĩnh `Number[]` nhưng bản sao mới có kiểu runtime `Integer[]`.
+This is another case where the two type layers differ: `copy` has static type `Number[]`, but the new copy has runtime type `Integer[]`.
 
-Khi thực sự muốn mảng runtime `Number[]` để có thể chứa cả `Integer` và `Double`, dùng overload có đối số `Class<? extends T[]> newType`:
+When you genuinely want a runtime `Number[]` array capable of holding both `Integer` and `Double`, use the overload accepting `Class<? extends T[]> newType`:
 
 ```java
 import java.util.Arrays;
@@ -231,27 +231,27 @@ System.out.println(widened.getClass().getTypeName());
 System.out.println(Arrays.toString(widened));
 ```
 
-Kết quả:
+Output:
 
 ```text
 java.lang.Number[]
 [1, 2, 3.5]
 ```
 
-Lưu ý:
+Notes:
 
-- `Arrays.copyOf(original, newLength)` giữ **lớp runtime** của mảng gốc.
-- `Arrays.copyOf(original, newLength, newType)` tạo mảng theo đúng `newType`.
-- Nếu một phần tử gốc không thể lưu vào loại mảng đích được yêu cầu, overload có `newType` có thể ném `ArrayStoreException`.
-- Tăng độ dài mảng tham chiếu sẽ điền `null` vào các vị trí mới; không tự khởi tạo đối tượng phần tử.
+- `Arrays.copyOf(original, newLength)` preserves the **runtime class** of the original array.
+- `Arrays.copyOf(original, newLength, newType)` creates an array of the exact `newType`.
+- If an original element cannot be stored in the requested destination array type, the `newType` overload can throw `ArrayStoreException`.
+- Increasing the length of a reference array fills the new slots with `null`; it does not automatically instantiate element objects.
 
-**Thay đổi kiểu tĩnh của biến không làm rộng kiểu của mảng thật**. Muốn thay đổi loại runtime, phải thực sự tạo mảng đúng loại và copy các phần tử tương thích.
+**Changing a variable's static type does not widen the actual array's type**. To change the runtime type, you must actually allocate an array of the right type and copy compatible elements.
 
-## 6. System.arraycopy(): có thể lỗi sau khi đã sao chép một phần
+## 6. System.arraycopy(): Can Fail After Copying Partially
 
-`System.arraycopy(src, srcPos, dest, destPos, length)` thực hiện copy giữa hai mảng. Với mảng kiểu tham chiếu, mỗi phần tử nguồn cần tương thích với kiểu phần tử runtime của mảng đích.
+`System.arraycopy(src, srcPos, dest, destPos, length)` copies between two arrays. For reference-type arrays, each source element must be compatible with the runtime element type of the destination array.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Arrays;
@@ -268,51 +268,51 @@ try {
 System.out.println(Arrays.toString(destination));
 ```
 
-Kết quả:
+Output:
 
 ```text
 Copy failed
 [first, old1, old2]
 ```
 
-Diễn biến:
+What happened:
 
-1. `source[0]` là chuỗi `"first"`, lưu hợp lệ vào `destination[0]`.
-2. `source[1]` là `Integer`, không tương thích với mảng runtime `String[]`.
-3. `ArrayStoreException` xuất hiện; phần tử đầu **đã được copy**, còn các phần tử phía sau không được copy.
+1. `source[0]` is the string `"first"`, stored validly into `destination[0]`.
+2. `source[1]` is an `Integer`, incompatible with the runtime `String[]` array.
+3. `ArrayStoreException` occurs; the first element **has already been copied**, while subsequent elements are not copied.
 
-Tài liệu chuẩn của `System.arraycopy` nêu rõ việc **copy từng phần** có thể xảy ra với lỗi không tương thích phần tử giữa hai mảng tham chiếu. Vì thế, không nên cho rằng thao tác này có tính nguyên tử (*all-or-nothing*).
+The standard `System.arraycopy` documentation explicitly notes that **partial copying** can occur on an element-incompatibility error between two reference arrays. Therefore, do not assume this operation is atomic (*all-or-nothing*).
 
-Cũng phải phân biệt với các lỗi kiểm tra đầu vào: hai mảng primitive không cùng kiểu, hoặc một bên là primitive còn bên kia là reference array, dẫn đến `ArrayStoreException` theo điều kiện loại mảng và **không copy phần tử**. Sai index/length có thể dẫn đến `IndexOutOfBoundsException`, cũng không copy phần tử. Các điều kiện cụ thể được xác định trong Javadoc của `System.arraycopy`.
+Distinguish this from input validation errors: two primitive arrays of different types, or one primitive array and one reference array, trigger `ArrayStoreException` by array-type rules **without copying any elements**. Bad index/length arguments can cause `IndexOutOfBoundsException`, also without copying elements. Specific conditions are defined in the Javadoc of `System.arraycopy`.
 
-### Các API khác cũng gặp kiểm tra kiểu runtime
+### Other APIs Also Encounter Runtime Type Checks
 
-`Arrays.fill(Object[] a, Object value)` có thể ném `ArrayStoreException` nếu `a` thực sự là mảng con hẹp hơn:
+`Arrays.fill(Object[] a, Object value)` can throw `ArrayStoreException` if `a` is actually a narrower subtype array:
 
 ```java
 import java.util.Arrays;
 
 Object[] view = new String[2];
 
-Arrays.fill(view, "ok");            // Hợp lệ
+Arrays.fill(view, "ok");            // Valid
 // Arrays.fill(view, Integer.valueOf(5)); // Runtime: ArrayStoreException
 ```
 
-Tương tự, các API sao chép/ghi dữ liệu vào mảng có thể phát sinh lỗi nếu kiểu phần tử thực tế của mảng đích không phù hợp. Chỉ tên biến `Object[]` không bảo đảm chấp nhận mọi loại đối tượng.
+Similarly, APIs that copy or write data into arrays can fail if the actual element type of the destination array is incompatible. Merely having an `Object[]` variable type does not guarantee accepting every kind of object.
 
-## 7. Mảng primitive không hoạt động giống mảng tham chiếu
+## 7. Primitive Arrays Do Not Behave Like Reference Arrays
 
-Tính hiệp biến mảng tham chiếu **không mở rộng tùy ý sang các kiểu primitive**.
+Reference array covariance **does not arbitrarily extend to primitive types**.
 
 ```java
 int[] numbers = {1, 2};
-Object asObject = numbers;        // Hợp lệ: mảng là đối tượng Java
+Object asObject = numbers;        // Valid: arrays are Java objects
 
-// Object[] asObjects = numbers; // Không biên dịch: int[] không phải Object[]
-// long[] longs = numbers;       // Không biên dịch: int[] không phải long[]
+// Object[] asObjects = numbers; // Does not compile: int[] is not Object[]
+// long[] longs = numbers;       // Does not compile: int[] is not long[]
 ```
 
-Thêm kiểm tra runtime:
+Additional runtime check:
 
 ```java
 Object value = new int[]{1, 2};
@@ -321,48 +321,48 @@ System.out.println(value instanceof Object[]); // false
 System.out.println(value.getClass().getComponentType().getTypeName()); // int
 ```
 
-Trong `int[]`, các phần tử là giá trị `int`. Mảng này không phải một `Object[]` chứa các hộp `Integer`. Nếu cần mảng tham chiếu có thể chứa `null` và làm việc với `Number`, phải chủ động sử dụng `Integer[]` hoặc `Number[]` và hiểu quy tắc boxing/unboxing.
+In `int[]`, the elements are `int` values. This array is not an `Object[]` containing boxed `Integer` instances. If you need a reference array capable of holding `null` and working with `Number`, explicitly use `Integer[]` or `Number[]` and understand boxing/unboxing rules.
 
-`System.arraycopy` cũng yêu cầu các mảng primitive có kiểu thành phần primitive phù hợp. Không có chuyển đổi tự động từ `int[]` sang `long[]` bằng `System.arraycopy`.
+`System.arraycopy` also requires primitive arrays to have matching primitive component types. There is no automatic conversion from `int[]` to `long[]` via `System.arraycopy`.
 
-## 8. Mảng đa chiều: mỗi cấp mảng là một đối tượng có kiểu runtime riêng
+## 8. Multidimensional Arrays: Each Array Level Is an Object with Its Own Runtime Type
 
-Mảng nhiều chiều trong Java là **mảng của các mảng**. Do covariance, một tham chiếu `Object[][]` có thể trỏ đến đối tượng `String[][]`, nhưng các phần tử ở cấp đầu phải là mảng `String[]`.
+Multidimensional arrays in Java are **arrays of arrays**. Due to covariance, an `Object[][]` reference can point to a `String[][]` object, but the elements at the outer level must be `String[]` arrays.
 
 ```java
 Object[][] matrix = new String[1][2];
 
-matrix[0] = new String[]{"A", "B"}; // Hợp lệ
+matrix[0] = new String[]{"A", "B"}; // Valid
 // matrix[0] = new Object[]{"A", "B"}; // Runtime: ArrayStoreException
 
 Object[] row = matrix[0];
-row[0] = "updated";               // Hợp lệ
+row[0] = "updated";               // Valid
 // row[1] = Integer.valueOf(10);  // Runtime: ArrayStoreException
 ```
 
-Ở phép gán `matrix[0] = ...`, JVM kiểm tra thành phần runtime của **mảng ngoài** là `String[]`. Ở phép gán `row[1] = ...`, JVM kiểm tra thành phần runtime của **mảng trong** là `String`.
+In `matrix[0] = ...`, the JVM checks that the runtime component of the **outer array** is `String[]`. In `row[1] = ...`, the JVM checks that the runtime component of the **inner array** is `String`.
 
-Điều này giải thích vì sao lỗi kiểu mảng vẫn có thể xuất hiện ở nhiều mức khi xử lý bảng, ma trận hoặc dữ liệu lồng nhau. `Object[][]` chỉ là kiểu tham chiếu dùng để nhìn mảng; nó không làm mất kiểu runtime tại mỗi cấp.
+This explains why array type errors can still appear at multiple levels when working with tables, matrices, or nested data. `Object[][]` is only the reference type used to view the array; it does not erase the runtime type at each level.
 
-## 9. Liên hệ với generics và lựa chọn cấu trúc dữ liệu an toàn
+## 9. Relationship to Generics and Choosing Safe Data Structures
 
-### 9.1. Array covariance khác với generics invariance
+### 9.1. Array Covariance vs. Generics Invariance
 
-Ví dụ đối chiếu:
+Comparison example:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-Number[] array = new Integer[2]; // Hợp lệ: array covariance
+Number[] array = new Integer[2]; // Valid: array covariance
 
 // List<Number> list = new ArrayList<Integer>();
-// Không biên dịch: List<Integer> không phải subtype của List<Number>
+// Does not compile: List<Integer> is not a subtype of List<Number>
 ```
 
-`List<Integer>` và `List<Number>` là hai kiểu generic bất biến (*invariant*). Compiler không cho phép chuyển thẳng từ danh sách phần tử hẹp sang danh sách phần tử rộng, tránh một nhóm lỗi kiểu ngay từ compile time.
+`List<Integer>` and `List<Number>` are two *invariant* generic types. The compiler disallows directly assigning a narrower-element list to a broader-element list, preventing a whole class of type errors at compile time.
 
-Nếu nghiệp vụ cần chứa nhiều subclass của `Number`, tạo đúng container:
+If business logic needs to hold multiple subclasses of `Number`, construct the appropriate container:
 
 ```java
 import java.util.ArrayList;
@@ -373,7 +373,7 @@ values.add(Integer.valueOf(10));
 values.add(Double.valueOf(2.5));
 ```
 
-Hoặc nếu cần mảng có kích thước cố định:
+Or if a fixed-size array is needed:
 
 ```java
 Number[] values = new Number[2];
@@ -381,26 +381,26 @@ values[0] = Integer.valueOf(10);
 values[1] = Double.valueOf(2.5);
 ```
 
-Cả hai cách đều có kiểu phần tử phù hợp với phạm vi dữ liệu thực sự. Chọn `List<Number>` nếu cần thêm/xóa phần tử và khai thác các API collection; chọn `Number[]` khi phải dùng array hoặc giao tiếp với API yêu cầu mảng.
+Both have element types matching the actual data range. Choose `List<Number>` when you need to add/remove elements and leverage collection APIs; choose `Number[]` when you must use an array or interface with an API requiring an array.
 
-**Cảnh báo:** generics dựa vào kiểm tra biên dịch và type erasure; raw types hoặc unchecked casts vẫn có thể gây lỗi khác tại runtime. Không nên vì tránh `ArrayStoreException` mà bỏ kiểm tra kiểu bằng raw types.
+**Warning:** generics rely on compile-time checks and type erasure; raw types or unchecked casts can still cause other errors at runtime. Never bypass type checking with raw types merely to avoid `ArrayStoreException`.
 
-### 9.2. Vì sao không tạo trực tiếp mảng generic parameterized?
+### 9.2. Why Can't You Directly Create Parameterized Generic Arrays?
 
 ```java
 import java.util.List;
 
 // List<String>[] items = new List<String>[2];
-// Lỗi biên dịch: generic array creation
+// Compile error: generic array creation
 ```
 
-Thông tin generic như `<String>` không thể được kiểm tra đầy đủ bằng array store check của JVM do type erasure; việc tạo mảng có thành phần generic không *reifiable* bị hạn chế bởi ngôn ngữ. Trong nhiều trường hợp, `List<List<String>>` là lựa chọn rõ ràng và an toàn hơn.
+Generic type arguments like `<String>` cannot be fully enforced by the JVM's array store check due to type erasure; creating arrays with non-*reifiable* generic components is restricted by the language. In many cases, `List<List<String>>` is a clearer and safer choice.
 
-Không nên viết unchecked cast từ `Object[]` sang `T[]` rồi giả định kiểu mảng runtime đã được biến đổi. `@SuppressWarnings("unchecked")` chỉ tắt cảnh báo, **không** loại bỏ các kiểm tra runtime và cũng không tạo ra mảng thuộc kiểu `T[]`.
+Do not write an unchecked cast from `Object[]` to `T[]` and assume the runtime array type has been transformed. `@SuppressWarnings("unchecked")` only silences the warning; it **does not** remove runtime checks and does not create an array of type `T[]`.
 
-### 9.3. Chuyển collection hoặc stream sang mảng đúng loại
+### 9.3. Converting a Collection or Stream to a Properly Typed Array
 
-Với dữ liệu toàn `String`:
+With all-`String` data:
 
 ```java
 import java.util.List;
@@ -411,19 +411,19 @@ String[] a = words.toArray(new String[0]);
 String[] b = Stream.of("Java", "11").toArray(String[]::new);
 ```
 
-Cả hai cách đều tạo đối tượng runtime `String[]`. Cách `Stream.toArray(String[]::new)` sử dụng generator để xác định loại mảng cần tạo.
+Both create a runtime `String[]` object. `Stream.toArray(String[]::new)` uses a generator to determine the kind of array to allocate.
 
-Tuy nhiên, `Collection.toArray(T[])` vẫn có thể ném `ArrayStoreException` nếu collection có phần tử không tương thích với kiểu mảng truyền vào:
+However, `Collection.toArray(T[])` can still throw `ArrayStoreException` if the collection contains elements incompatible with the passed-in array type:
 
 ```java
 import java.util.List;
 
 List<Object> mixed = List.of("Java", Integer.valueOf(11));
 // String[] wrong = mixed.toArray(new String[0]);
-// Có thể biên dịch; runtime ném ArrayStoreException do phần tử Integer
+// Compiles; runtime throws ArrayStoreException due to the Integer element
 ```
 
-Giải pháp là xác nhận tất cả phần tử thực sự là `String`, hoặc chủ động chuyển đổi theo quy tắc nghiệp vụ:
+The solution is to ensure all elements are actually `String`, or explicitly convert them per business rules:
 
 ```java
 String[] converted = mixed.stream()
@@ -431,11 +431,11 @@ String[] converted = mixed.stream()
         .toArray(String[]::new); // ["Java", "11"]
 ```
 
-Cách chuyển đổi này có chủ đích, không dựa vào cast sai kiểu mảng.
+This conversion is intentional and does not rely on an invalid array cast.
 
-## 10. Ví dụ Java 11+ hoàn chỉnh và có thể chạy
+## 10. Complete, Runnable Java 11+ Example
 
-Lưu chương trình thành **`ArrayRuntimeDemo.java`**:
+Save the program as **`ArrayRuntimeDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -527,14 +527,14 @@ public class ArrayRuntimeDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 ArrayRuntimeDemo.java
 java ArrayRuntimeDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 runtime=java.lang.String[]
@@ -557,55 +557,55 @@ nestedStore=ArrayStoreException
 nested=[[ok, null]]
 ```
 
-Các kết quả chứng minh:
+These results demonstrate:
 
-1. Kiểu runtime của `view` là `String[]` dù biến khai báo `Object[]`.
-2. Ghi `Integer` không thành công; phần tử cũ `"jvm"` vẫn còn sau khi ném `ArrayStoreException`. Ghi `null` hợp lệ.
-3. Cast `Object[]` thực tế sang `String[]` ném `ClassCastException`; không có phép copy chuyển đổi tự động.
-4. `Number[]` trỏ đến `Integer[]` vẫn từ chối `Double`.
-5. `Arrays.copyOf` hai tham số giữ runtime `Integer[]`; overload `Number[].class` thực sự tạo `Number[]`.
-6. `System.arraycopy` có thể để lại kết quả copy từng phần khi lỗi giữa chừng.
-7. `int[]` có thể là `Object` nhưng không phải `Object[]`.
-8. Mảng nhiều chiều vẫn kiểm tra kiểu thành phần ở từng cấp.
+1. The runtime type of `view` is `String[]` even though the variable is declared `Object[]`.
+2. Writing an `Integer` fails; the old element `"jvm"` remains intact after `ArrayStoreException` is thrown. Writing `null` succeeds.
+3. Casting an actual `Object[]` to `String[]` throws `ClassCastException`; there is no automatic element-converting copy.
+4. `Number[]` pointing to `Integer[]` still rejects `Double`.
+5. Two-argument `Arrays.copyOf` preserves runtime `Integer[]`; the `Number[].class` overload actually creates `Number[]`.
+6. `System.arraycopy` can leave partial copy results when an error happens mid-way.
+7. `int[]` can be assigned to `Object`, but it is not an `Object[]`.
+8. Multidimensional arrays still check component types at each level.
 
-## 11. Cách đọc lỗi và thiết kế để không gặp ArrayStoreException
+## 11. Diagnosing Errors and Designing to Avoid ArrayStoreException
 
-Khi thấy `ArrayStoreException`, cách xử lý hữu ích là truy nguyên đối tượng mảng thật và vị trí ghi:
+When you encounter `ArrayStoreException`, a useful approach is to trace back to the actual array object and the write site:
 
-1. Tìm phép gán dạng `array[index] = value` hoặc API ghi/copy như `Arrays.fill`, `System.arraycopy`, `Arrays.copyOf(..., newType)`, `toArray(T[])`.
-2. Xác định biểu thức/biến mảng có kiểu tĩnh nào và đối tượng mảng được tạo ở đâu, bằng `new ...[]` hay API tạo mảng.
-3. Trong chế độ debug, kiểm tra `array.getClass().getTypeName()` và `array.getClass().getComponentType()` (sau khi bảo đảm tham chiếu không phải `null`).
-4. Xác định kiểu runtime của giá trị định ghi và lý do nó không tương thích với kiểu thành phần runtime.
-5. Sửa cách **tạo container, kiểu tham số API hoặc luồng chuyển đổi dữ liệu**. Không nên coi `catch (ArrayStoreException)` rồi bỏ qua phần tử là giải pháp cho thiết kế kiểu sai.
+1. Locate the assignment `array[index] = value` or write/copy API such as `Arrays.fill`, `System.arraycopy`, `Arrays.copyOf(..., newType)`, or `toArray(T[])`.
+2. Determine the static type of the array variable/expression and where the array object was allocated via `new ...[]` or an array-creating API.
+3. In a debugger, inspect `array.getClass().getTypeName()` and `array.getClass().getComponentType()` (after ensuring the reference is not `null`).
+4. Determine the runtime type of the value being written and why it is incompatible with the runtime component type.
+5. Fix **container creation, API parameter types, or data conversion flows**. Do not treat `catch (ArrayStoreException)` and skipping the element as a fix for broken type design.
 
-Ví dụ thiết kế tham số có thể dẫn đến lỗi:
+Example of parameter design that can lead to an error:
 
 ```java
 static void appendDouble(Number[] target) {
     target[0] = Double.valueOf(2.5);
 }
 
-// appendDouble(new Integer[1]); // Compile OK, runtime ArrayStoreException
+// appendDouble(new Integer[1]); // Compiles OK, runtime ArrayStoreException
 ```
 
-Nếu phương thức **phải** lưu `Double`, tham số `Number[]` có thể che giấu mảng runtime `Integer[]`. Cần thiết kế contract chính xác hơn: yêu cầu người gọi cung cấp mảng đích thực sự phù hợp, tạo `Number[]` trong phương thức, trả về cấu trúc dữ liệu mới, hoặc sử dụng một `List<Number>` do phương thức kiểm soát khi hợp với nghiệp vụ. Không thể chỉ thêm cast `(Number[])` để thay đổi runtime type của mảng.
+If a method **must** store a `Double`, a `Number[]` parameter can conceal a runtime `Integer[]` array. Design a clearer contract: require callers to pass a genuinely compatible target array, allocate `Number[]` inside the method, return a new data structure, or use a `List<Number>` controlled by the method when appropriate for business logic. You cannot merely add a `(Number[])` cast to change an array's runtime type.
 
-### Phân biệt lỗi bằng thông tin thực sự có ích
+### Distinguishing Errors with Useful Diagnostics
 
-| Triệu chứng | Điều cần kiểm tra | Hướng khắc phục |
+| Symptom | What to Check | Resolution Direction |
 | --- | --- | --- |
-| `ArrayStoreException` ngay tại `array[i] = value` | Loại runtime của mảng và `value` | Tạo mảng rộng đúng loại hoặc chỉ lưu loại tương thích |
-| `ClassCastException` tại `(String[]) array` | Mảng thật là `Object[]` hay `String[]` | Chuyển đổi từng phần tử sang mảng mới nếu cần |
-| `ArrayStoreException` sau `Arrays.copyOf` | Overload hai đối số giữ runtime class của mảng gốc | Dùng overload có `Number[].class` nếu cần array runtime rộng hơn |
-| `ArrayStoreException` trong `System.arraycopy` | Thành phần nguồn và đích, dữ liệu đã copy một phần | Validate/convert trước; không dựa vào tính nguyên tử |
-| `ArrayIndexOutOfBoundsException` | Index âm hoặc lớn hơn/equal `length` | Kiểm tra phạm vi chỉ số, không nhầm với lỗi kiểu |
-| `NullPointerException` khi gán phần tử | Tham chiếu mảng là `null` | Khởi tạo/kiểm tra tham chiếu trước khi dùng |
-| Không thể `new List<String>[n]` | Kiểu phần tử generic không *reifiable* | Dùng collection lồng nhau hoặc API tạo array đúng mô hình |
-| Không thể gán `int[]` cho `Object[]` | Primitive array không phải array của tham chiếu `Object` | Chọn `Integer[]` khi cần boxed references hoặc xử lý `int[]` riêng |
+| `ArrayStoreException` directly at `array[i] = value` | Runtime type of the array and `value` | Create an appropriately broad array or store only compatible types |
+| `ClassCastException` at `(String[]) array` | Whether the actual array is `Object[]` or `String[]` | Convert individual elements into a new array if needed |
+| `ArrayStoreException` after `Arrays.copyOf` | Two-argument overload preserves the original array's runtime class | Use the overload with `Number[].class` if a broader runtime array is needed |
+| `ArrayStoreException` inside `System.arraycopy` | Source and destination components, partial copied data | Validate/convert beforehand; do not rely on atomicity |
+| `ArrayIndexOutOfBoundsException` | Negative index or index `>= length` | Check index bounds; do not confuse with a type error |
+| `NullPointerException` on element assignment | The array reference is `null` | Initialize/check the reference before using it |
+| Cannot do `new List<String>[n]` | Generic element type is not *reifiable* | Use nested collections or an array-creating API matching the model |
+| Cannot assign `int[]` to `Object[]` | Primitive array is not an array of `Object` references | Choose `Integer[]` when boxed references are needed, or handle `int[]` separately |
 
-## 12. Câu hỏi luyện tập có đáp án
+## 12. Practice Questions with Answers
 
-**Câu 1.** Đoạn nào ném `ArrayStoreException`?
+**Question 1.** Which line throws `ArrayStoreException`?
 
 ```java
 Object[] a = new String[2];
@@ -613,42 +613,42 @@ a[0] = "ok";
 a[1] = Integer.valueOf(1);
 ```
 
-**Đáp án:** Dòng cuối. Kiểu tĩnh của `a` là `Object[]` nhưng kiểu runtime của mảng là `String[]`.
+**Answer:** The last line. The static type of `a` is `Object[]`, but the runtime type of the array is `String[]`.
 
-**Câu 2.** `Object[] a = new Object[]{"x", "y"}; String[] b = (String[]) a;` có hợp lệ không?
+**Question 2.** Is `Object[] a = new Object[]{"x", "y"}; String[] b = (String[]) a;` valid?
 
-**Đáp án:** Biên dịch được nhưng runtime ném `ClassCastException` vì đối tượng thật là `Object[]`. Việc các phần tử hiện tại là `String` không làm thay đổi kiểu của mảng.
+**Answer:** It compiles, but at runtime throws `ClassCastException` because the actual object is `Object[]`. The fact that the current elements are `String` does not change the array's type.
 
-**Câu 3.** Tại sao `Number[] values = new Integer[2]` hợp lệ nhưng `values[0] = Double.valueOf(1.5)` không hợp lệ lúc chạy?
+**Question 3.** Why is `Number[] values = new Integer[2]` valid while `values[0] = Double.valueOf(1.5)` is invalid at runtime?
 
-**Đáp án:** Array covariance cho phép tham chiếu `Number[]` trỏ đến `Integer[]`; runtime store check vẫn chỉ chấp nhận các giá trị tương thích `Integer`.
+**Answer:** Array covariance allows a `Number[]` reference to point to an `Integer[]`; the runtime store check still accepts only values compatible with `Integer`.
 
-**Câu 4.** Gán `null` vào một phần tử của `String[]` thông qua `Object[]` có ném `ArrayStoreException` không?
+**Question 4.** Does assigning `null` to an element of `String[]` via `Object[]` throw `ArrayStoreException`?
 
-**Đáp án:** Không. `null` hợp lệ với mọi kiểu thành phần tham chiếu.
+**Answer:** No. `null` is valid for any reference component type.
 
-**Câu 5.** `Number[] copy = Arrays.copyOf(new Integer[]{1}, 2);` có kiểu runtime gì?
+**Question 5.** What is the runtime type of `Number[] copy = Arrays.copyOf(new Integer[]{1}, 2);`?
 
-**Đáp án:** `Integer[]`. Overload hai đối số bảo toàn runtime class của mảng gốc. Muốn `Number[]` runtime thì yêu cầu `Arrays.copyOf(original, 2, Number[].class)`.
+**Answer:** `Integer[]`. The two-argument overload preserves the runtime class of the original array. To get a runtime `Number[]`, call `Arrays.copyOf(original, 2, Number[].class)`.
 
-**Câu 6.** Khi `System.arraycopy` gặp phần tử không phù hợp ở giữa dãy, mảng đích có chắc giữ nguyên không?
+**Question 6.** When `System.arraycopy` encounters an incompatible element in the middle of a range, is the destination array guaranteed to remain unchanged?
 
-**Đáp án:** Không. Với mảng tham chiếu và lỗi ở một phần tử cụ thể, các phần tử trước vị trí sai có thể đã được copy đúng theo hợp đồng API.
+**Answer:** No. With reference arrays and an error on a specific element, elements prior to the invalid position may already have been copied per the API contract.
 
-**Câu 7.** `Object obj = new int[]{1, 2};` có hợp lệ không? `obj instanceof Object[]` trả gì?
+**Question 7.** Is `Object obj = new int[]{1, 2};` valid? What does `obj instanceof Object[]` return?
 
-**Đáp án:** Hợp lệ vì mọi mảng đều là đối tượng Java; biểu thức `instanceof Object[]` trả `false` vì `int[]` là mảng primitive.
+**Answer:** Valid because every array is a Java object; `instanceof Object[]` returns `false` because `int[]` is a primitive array.
 
-**Câu 8.** Có nên dùng `List<Number> list = new ArrayList<Integer>();` để mô phỏng `Number[] array = new Integer[2]`?
+**Question 8.** Should we use `List<Number> list = new ArrayList<Integer>();` to mirror `Number[] array = new Integer[2]`?
 
-**Đáp án:** Không biên dịch: generics là invariant. Nếu muốn chứa cả `Integer` và `Double`, dùng `new ArrayList<Number>()` và thêm các phần tử theo API của `List<Number>`.
+**Answer:** Does not compile: generics are invariant. To hold both `Integer` and `Double`, use `new ArrayList<Number>()` and add elements via the `List<Number>` API.
 
-## Tài liệu chính thức còn áp dụng
+## Official Documentation Still Applicable
 
-- [Java Language Specification, Java SE 27 — Chương 10: Arrays](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-10.html) — `10.1` loại mảng, `10.5` runtime array store check, `10.8` đối tượng `Class` của mảng.
-- [Java SE 11 — ArrayStoreException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ArrayStoreException.html) — định nghĩa exception và quan hệ với `RuntimeException`.
-- [Java SE 11 — Arrays.copyOf](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Arrays.html) — overload giữ nguyên runtime class và overload cho phép chỉ định loại mảng đích.
-- [Java SE 27 — System.arraycopy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)) — điều kiện lỗi, kiểm tra tương thích phần tử và quy tắc copy từng phần.
-- [Java SE 11 — Collection.toArray](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Collection.html#toArray(T%5B%5D)) — mảng kết quả và trường hợp `ArrayStoreException` khi phần tử không phù hợp.
+- [Java Language Specification, Java SE 27 — Chapter 10: Arrays](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-10.html) — `10.1` array types, `10.5` runtime array store check, `10.8` array `Class` objects.
+- [Java SE 11 — ArrayStoreException](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/ArrayStoreException.html) — exception definition and relationship to `RuntimeException`.
+- [Java SE 11 — Arrays.copyOf](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Arrays.html) — overload preserving runtime class and overload specifying destination array type.
+- [Java SE 27 — System.arraycopy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)) — error conditions, element compatibility checks, and partial copy rules.
+- [Java SE 11 — Collection.toArray](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Collection.html#toArray(T%5B%5D)) — result array and `ArrayStoreException` when elements are incompatible.
 
-**Điểm cần nhớ:** Compiler kiểm tra phép gán theo **kiểu tĩnh của biến**, còn JVM kiểm tra phép lưu phần tử theo **kiểu thành phần runtime của đối tượng mảng**. Array covariance cho phép hai góc nhìn này khác nhau; `ArrayStoreException` là cơ chế ngăn dữ liệu sai kiểu đi vào đối tượng mảng. Khi cần thay đổi phạm vi loại phần tử, hãy tạo container đúng loại thay vì chỉ ép kiểu tham chiếu.
+**Key takeaway:** The compiler checks assignments against the **variable's static type**, while the JVM checks element stores against the **array object's runtime component type**. Array covariance allows these two views to differ; `ArrayStoreException` is the mechanism preventing wrongly typed data from entering the array object. When you need to widen the allowed element type, allocate a container of the proper type instead of merely casting the reference.

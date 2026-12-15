@@ -1,8 +1,8 @@
-# Chu kỳ, ngưỡng và stack trace trong `EventSettings` của Java Flight Recorder (JFR)
+# Period, Threshold, and Stack Trace in `EventSettings` of Java Flight Recorder (JFR)
 
-## 1. Mục tiêu và bản chất của `EventSettings`
+## 1. Purpose and Nature of `EventSettings`
 
-Java Flight Recorder (**JFR**) thu thập các sự kiện có cấu trúc của JVM và ứng dụng để phân tích hiệu năng, độ trễ, tải CPU, I/O, cấp phát bộ nhớ và hành vi thực thi. Trong Java, lớp **`jdk.jfr.EventSettings`** giúp cấu hình **một loại sự kiện** cho một bản ghi (*recording*), ví dụ:
+Java Flight Recorder (**JFR**) collects structured JVM and application events to analyze performance, latency, CPU load, I/O, memory allocation, and execution behavior. In Java, the **`jdk.jfr.EventSettings`** class configures **a single event type** for a *recording*, for example:
 
 ```java
 import java.time.Duration;
@@ -17,40 +17,40 @@ try (Recording recording = new Recording()) {
             .withStackTrace();
 
     recording.start();
-    // Thực thi workload cần quan sát...
+    // Execute the workload to observe...
     recording.stop();
 }
 ```
 
-**Đây là ví dụ cấu hình ngắn**, không bảo đảm cả hai loại sự kiện luôn xuất hiện: JFR phải thực sự có hoạt động tương ứng trong lúc recording chạy. Một chương trình tự tạo sự kiện, chạy và đọc lại file `.jfr` hoàn chỉnh nằm ở mục 9.
+**This is a short configuration example** and does not guarantee both event types will always appear: JFR must actually observe matching activity while the recording runs. A complete runnable program that emits custom events, runs, and reads back the `.jfr` file appears in Section 9.
 
-Ba loại cấu hình trọng tâm có ý nghĩa **khác nhau**:
+The three core configuration options have **distinct** meanings:
 
-| Cấu hình | API của `EventSettings` | Tác dụng chính | Áp dụng điển hình |
+| Setting | `EventSettings` API | Primary effect | Typical usage |
 | --- | --- | --- | --- |
-| **Chu kỳ** (*period*) | `withPeriod(Duration)` | Đặt khoảng thời gian yêu cầu cho **sự kiện định kỳ** | `jdk.CPULoad`, custom periodic event đã đăng ký hook |
-| **Ngưỡng** (*threshold*) | `withThreshold(Duration)`, `withoutThreshold()` | Chỉ ghi các sự kiện có **thời lượng đạt ngưỡng** | I/O chậm, chờ khóa, custom duration event |
-| **Stack trace** | `withStackTrace()`, `withoutStackTrace()` | Bật/tắt lưu ngăn xếp lời gọi đi kèm sự kiện | Điều tra vị trí gọi `commit()` hoặc hành vi chậm |
+| **Period** | `withPeriod(Duration)` | Sets the requested interval for a **periodic event** | `jdk.CPULoad`, custom periodic events with registered hooks |
+| **Threshold** | `withThreshold(Duration)`, `withoutThreshold()` | Records only events whose **duration meets the threshold** | Slow I/O, lock waits, custom duration events |
+| **Stack trace** | `withStackTrace()`, `withoutStackTrace()` | Enables/disables capturing the call stack alongside the event | Investigating where `commit()` was called or slow behavior |
 
-Các thiết lập này giúp cân bằng **mức chi tiết dữ liệu** và **chi phí quan sát**; chúng **không** thay thế nhau. Một `threshold` 20 ms không biến sự kiện thành bộ lấy mẫu mỗi 20 ms; một `period` 200 ms không có nghĩa “chỉ ghi sự kiện kéo dài trên 200 ms”.
+These settings balance **data detail** against **observation overhead**; they do **not** substitute for one another. A `20 ms` threshold does not turn an event into a 20 ms sampler; a `200 ms` period does not mean "only record events lasting over 200 ms."
 
-**Tình trạng hiện nay:** `jdk.jfr` và `EventSettings` có từ Java 9 và tiếp tục được duy trì trong các bản JDK hiện đại. Ví dụ trong bài được biên dịch và chạy bằng **JDK 17**, không sử dụng API preview hay cơ chế JFR lỗi thời. Khi học trong module Java 14, cần phân biệt thời điểm giới thiệu tính năng liên quan với API ổn định vẫn dùng hiện nay.
+**Current status:** `jdk.jfr` and `EventSettings` have existed since Java 9 and remain maintained in modern JDKs. Examples in this lesson are compiled and run with **JDK 17**, without preview APIs or deprecated JFR mechanisms. When studying within the Java 14 module, distinguish when related features were introduced from the stable APIs still used today.
 
-## 2. Cách lấy và cấu hình `EventSettings`
+## 2. Obtaining and Configuring `EventSettings`
 
-Có hai overload thường dùng trên `Recording`:
+There are two commonly used overloads on `Recording`:
 
 ```java
-// Dùng tên sự kiện:
+// By event name:
 EventSettings a = recording.enable("jdk.CPULoad");
 
-// Dùng Class của custom JFR event:
+// By custom JFR event Class:
 EventSettings b = recording.enable(MyEvent.class);
 ```
 
-Hai dòng trên là **trích đoạn minh họa**, yêu cầu đã có biến `recording` kiểu `Recording` và class `MyEvent extends jdk.jfr.Event`. `enable(...)` vừa bật loại sự kiện tương ứng cho recording vừa trả về đối tượng cấu hình cho **loại sự kiện đó**.
+These two lines are an **illustrative snippet**, requiring an existing `recording` variable of type `Recording` and a class `MyEvent extends jdk.jfr.Event`. `enable(...)` both enables that event type for the recording and returns the configuration object for **that event type**.
 
-`EventSettings` cho phép **method chaining**:
+`EventSettings` supports **method chaining**:
 
 ```java
 recording.enable("jdk.FileRead")
@@ -58,44 +58,44 @@ recording.enable("jdk.FileRead")
         .withStackTrace();
 ```
 
-Mỗi method cấu hình trả về `EventSettings` để tiếp tục gọi. Không cần tự khởi tạo `new EventSettings()` vì đây là lớp abstract; lấy nó từ API như `Recording.enable(...)`.
+Each configuration method returns `EventSettings` for further chaining. You do not instantiate `new EventSettings()` yourself because it is an abstract class; obtain it from APIs such as `Recording.enable(...)`.
 
-**Khuyến nghị:** cấu hình các event **trước** `recording.start()` để có trạng thái khởi đầu nhất quán và tránh thay đổi cấu hình giữa workload. Một số settings có thể thay đổi khi recording đang chạy, nhưng dữ liệu thu được trước/sau thời điểm đổi có thể không đồng nhất.
+**Recommendation:** configure events **before** `recording.start()` to establish a consistent initial state and avoid changing settings mid-workload. Some settings can be changed while a recording is running, but data collected before and after the change may not be uniform.
 
-### 2.1. Các phương thức liên quan
+### 2.1. Related methods
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `withPeriod(Duration.ofSeconds(1))` | Đặt khoảng thời gian của loại periodic event |
-| `withThreshold(Duration.ofMillis(20))` | Yêu cầu duration ít nhất 20 ms để event đủ điều kiện được ghi |
-| `withoutThreshold()` | Không dùng ngưỡng lọc duration; tương đương `with("threshold", "0 s")` |
-| `withStackTrace()` | Bật stack trace; tương đương `with("stackTrace", "true")` |
-| `withoutStackTrace()` | Tắt stack trace; tương đương `with("stackTrace", "false")` |
-| `with(String name, String value)` | Thiết lập một setting theo tên/giá trị dạng chuỗi, ví dụ `with("period", "1 s")` |
+| `withPeriod(Duration.ofSeconds(1))` | Sets the interval for a periodic event type |
+| `withThreshold(Duration.ofMillis(20))` | Requires duration of at least 20 ms for the event to qualify for recording |
+| `withoutThreshold()` | Disables duration-threshold filtering; equivalent to `with("threshold", "0 s")` |
+| `withStackTrace()` | Enables stack trace capture; equivalent to `with("stackTrace", "true")` |
+| `withoutStackTrace()` | Disables stack trace capture; equivalent to `with("stackTrace", "false")` |
+| `with(String name, String value)` | Sets a setting by string name/value, e.g., `with("period", "1 s")` |
 
-Với một loại event, những setting **được hỗ trợ** còn phụ thuộc vào metadata/kiểu event. Không nên tùy tiện đưa `period` vào event không có cơ chế định kỳ rồi kỳ vọng JVM tự phát event theo lịch. Tương tự, cấu hình `stackTrace` không tạo stack trace cho event bị tắt hay chưa từng được ghi.
+For any given event type, which settings are **supported** depends on the event's metadata and kind. Do not arbitrarily attach `period` to a non-periodic event and expect the JVM to emit it on a schedule. Likewise, setting `stackTrace` does not generate stack traces for events that are disabled or never recorded.
 
-## 3. `withPeriod(Duration)` — khoảng thời gian của *periodic event*
+## 3. `withPeriod(Duration)` — Interval of a *Periodic Event*
 
-Một **periodic event** là loại sự kiện được JFR yêu cầu phát theo chu kỳ, thay vì chỉ xuất hiện khi code thực hiện một thao tác nghiệp vụ. Ví dụ built-in:
+A **periodic event** is an event type that JFR requests to be emitted on a periodic cadence rather than only when application code executes a business action. Built-in example:
 
 ```java
 recording.enable("jdk.CPULoad")
         .withPeriod(Duration.ofSeconds(1));
 ```
 
-Mục đích là thu thập mức tải CPU khoảng mỗi giây. Giá trị `Duration` ở đây là **khoảng thời gian cấu hình**, không phải thời lượng chạy của một event. `withPeriod` chỉ có ý nghĩa với loại sự kiện **định kỳ được JFR hỗ trợ**.
+The goal is to collect CPU load roughly once per second. The `Duration` value here is the **configured interval**, not the execution duration of an event. `withPeriod` is only meaningful for **periodic event types supported by JFR**.
 
-### 3.1. Cấu hình một periodic event do ứng dụng tự tạo
+### 3.1. Configuring a custom application periodic event
 
-Với custom JFR event, thường cần:
+For a custom JFR event, you typically need:
 
-1. Một lớp `extends Event` có tên sự kiện rõ ràng (`@Name`).
-2. Khai báo mặc định `@Period("1 s")` nếu cần.
-3. Đăng ký một hook bằng `FlightRecorder.addPeriodicEvent(EventClass.class, Runnable)`. Hook này sẽ tạo và `commit()` event.
-4. Trong `Recording`, gọi `enable(...).withPeriod(...)` để thay đổi khoảng thời gian so với mặc định.
+1. A class extending `Event` with an explicit event name (`@Name`).
+2. A default `@Period("1 s")` annotation if desired.
+3. A hook registered via `FlightRecorder.addPeriodicEvent(EventClass.class, Runnable)`. This hook creates and `commit()`s the event.
+4. On `Recording`, calling `enable(...).withPeriod(...)` to override the default interval.
 
-Ví dụ rút gọn (được tích hợp đầy đủ trong mục 9):
+Condensed example (integrated in full in Section 9):
 
 ```java
 @Name("demo.Tick")
@@ -125,30 +125,30 @@ try (Recording recording = new Recording()) {
 }
 ```
 
-Đoạn rút gọn **cần nằm trong class và import đúng**, và chủ yếu minh họa cấu hình; mục 9 có mã độc lập chạy được.
+This condensed snippet **must reside inside a class with proper imports** and primarily illustrates configuration; Section 9 provides standalone runnable code.
 
-**Ý nghĩa:**
-- `@Period("1 s")` khai báo **giá trị mặc định** cho periodic setting của kiểu `Tick`.
-- `withPeriod(Duration.ofMillis(200))` là **thiết lập của recording**, đặt mục tiêu chu kỳ 200 ms.
-- Hook phải **trả về nhanh**, tránh thao tác nặng vì nó được gọi bởi cơ chế lập lịch của JFR và có thể cản trở các công việc ghi/chẩn đoán khác.
-- Số event thực tế **không phải bảo đảm thời gian thực**; phụ thuộc thời gian chạy, lịch JVM, tải hệ thống, trạng thái enable và ghi file. Vì vậy không nên có unit test yêu cầu chính xác 5 sự kiện khi ngủ 1 giây.
+**Meaning:**
+- `@Period("1 s")` declares the **default value** for the periodic setting on type `Tick`.
+- `withPeriod(Duration.ofMillis(200))` is the **recording setting**, targeting a 200 ms cadence.
+- The hook must **return quickly**, avoiding heavy operations because it is invoked by JFR's scheduler and could stall other recording/diagnostic work.
+- The actual event count **has no real-time guarantee**; it depends on runtime duration, JVM scheduling, system load, enabled status, and file flushing. Therefore, do not write unit tests asserting exactly 5 events when sleeping 1 second.
 
-### 3.2. `period` có thể có giá trị đặc biệt
+### 3.2. `period` can take special values
 
-Ngoài chu kỳ thời gian như `"200 ms"`, metadata JFR hỗ trợ các giá trị chu kỳ gắn với **chunk** (phân đoạn recording), trong đó `"everyChunk"` nghĩa là phát ít nhất một lần theo mỗi chunk theo cách cơ chế JFR cung cấp. Ví dụ một số built-in JFR events dùng `everyChunk` hoặc các giai đoạn chunk tương ứng.
+In addition to time intervals like `"200 ms"`, JFR metadata supports period values tied to **chunks** (recording segments), where `"everyChunk"` means emitting at least once per chunk as provided by the JFR mechanism. For example, some built-in JFR events use `everyChunk` or corresponding chunk phases.
 
-Có thể cấu hình kiểu chuỗi cho loại hỗ trợ:
+It can be configured as a string for supporting types:
 
 ```java
 recording.enable("jdk.ThreadAllocationStatistics")
         .with("period", "everyChunk");
 ```
 
-**Đây là cấu hình minh họa**: tần suất chunk phụ thuộc việc quay vòng/chốt dữ liệu, không tương đương `Duration.ofSeconds(...)` hay một timer cố định. Không sử dụng `everyChunk` để hứa số event/giây. Với custom event, chỉ chọn chế độ chu kỳ phù hợp với cách JFR đã đăng ký hook và tính chất dữ liệu.
+**This is an illustrative configuration**: chunk frequency depends on data rotation/finalization and is not equivalent to `Duration.ofSeconds(...)` or a fixed timer. Do not use `everyChunk` to promise a specific events-per-second rate. For custom events, choose a period mode that matches how JFR registers hooks and the nature of the data.
 
-## 4. `withThreshold(Duration)` — lọc sự kiện theo thời lượng
+## 4. `withThreshold(Duration)` — Filtering Events by Duration
 
-Một **duration event** có thời điểm bắt đầu/kết thúc và thời lượng đo được. Đối với những event có setting ngưỡng, `withThreshold(d)` lọc các event có `duration` **nhỏ hơn `d`**; những event đạt ngưỡng trở lên mới đủ điều kiện ghi nếu các settings khác cho phép.
+A **duration event** has start/end timestamps and a measurable duration. For events with a threshold setting, `withThreshold(d)` filters out events whose `duration` is **shorter than `d`**; only events meeting or exceeding the threshold qualify to be recorded, provided other settings allow.
 
 ```java
 recording.enable("jdk.FileRead")
@@ -156,9 +156,9 @@ recording.enable("jdk.FileRead")
         .withStackTrace();
 ```
 
-Ví dụ trên nhắm tới các `FileRead` **chậm từ khoảng 10 ms trở lên**, thay vì ghi mọi thao tác đọc file bất kể độ dài. Ngưỡng là thời gian của **event**, không phải kích thước file, số byte hay tổng thời gian recording.
+This example targets `FileRead` operations **taking roughly 10 ms or longer**, instead of recording every file read regardless of length. The threshold applies to the **event's duration**, not file size, byte count, or total recording length.
 
-### 4.1. Custom event với `begin()`, `end()` và `commit()`
+### 4.1. Custom event with `begin()`, `end()`, and `commit()`
 
 ```java
 @Name("demo.Timed")
@@ -166,7 +166,7 @@ static class Timed extends Event {
     String label;
 }
 
-// Phần nằm trong một phương thức sau khi recording.start():
+// Snippet inside a method after recording.start():
 Timed slow = new Timed();
 slow.label = "slow";
 slow.begin();
@@ -175,7 +175,7 @@ slow.end();
 slow.commit();
 ```
 
-Nếu loại `demo.Timed` được cấu hình:
+If type `demo.Timed` is configured as:
 
 ```java
 recording.enable("demo.Timed")
@@ -183,11 +183,11 @@ recording.enable("demo.Timed")
         .withStackTrace();
 ```
 
-thì một event đo khoảng 80 ms **vượt ngưỡng 20 ms** và có thể được ghi. Nếu tạo event tức thời bằng `new Timed().commit()` mà không bao quanh công việc bằng `begin/end`, duration bằng 0 và bị loại bởi threshold 20 ms.
+then an event measuring roughly 80 ms **exceeds the 20 ms threshold** and can be recorded. If you emit an instant event via `new Timed().commit()` without wrapping work in `begin/end`, its duration is 0 and it is dropped by the 20 ms threshold.
 
-**Lưu ý:** một lời gọi `Thread.sleep(80)` là ví dụ minh họa thời lượng, không phải cách đo benchmark chính xác. Khi phân tích thật, hãy kiểm tra `RecordedEvent.getDuration()`, sự kiện được bật và cách event bao phủ đoạn công việc.
+**Note:** calling `Thread.sleep(80)` is an illustration of duration, not a precise benchmarking technique. In real analysis, inspect `RecordedEvent.getDuration()`, confirm the event is enabled, and verify how the event brackets the work.
 
-### 4.2. `withoutThreshold()` không có nghĩa tắt event
+### 4.2. `withoutThreshold()` does not mean disabling the event
 
 ```java
 recording.enable("demo.NoStack")
@@ -195,64 +195,64 @@ recording.enable("demo.NoStack")
         .withoutStackTrace();
 ```
 
-`withoutThreshold()` tương đương **`with("threshold", "0 s")`**, tức là **không dùng ngưỡng loại sự kiện dựa vào duration**. Nó **không** đồng nghĩa `Recording.disable(...)`. Nếu event type đã enabled và có `commit()`, một instant event vẫn có thể được ghi.
+`withoutThreshold()` is equivalent to **`with("threshold", "0 s")`**, meaning **no duration-based filtering threshold is applied**. It is **not** equivalent to `Recording.disable(...)`. If the event type is enabled and `commit()` is called, an instant event can still be recorded.
 
-Mặc định `@Threshold` của custom JFR event là `"0 ns"`, nhưng JFR configuration hoặc code có thể thay đổi; muốn hợp đồng rõ ràng, cấu hình tường minh khi cần.
+The default `@Threshold` of a custom JFR event is `"0 ns"`, though a JFR configuration or code may alter it; for an explicit contract, configure it explicitly when needed.
 
-### 4.3. Ngưỡng và chu kỳ khác nhau hoàn toàn
+### 4.3. Threshold and period are completely different
 
-| Tình huống | Có thay đổi không? |
+| Scenario | Behavior |
 | --- | --- |
-| Event chạy 5 ms, threshold 20 ms | Event không qua bộ lọc thời lượng |
-| Event chạy 80 ms, threshold 20 ms | Event qua ngưỡng; vẫn cần enabled và `commit()` |
-| Periodic event có period 200 ms | JFR cố gắng gọi hook theo khoảng thời gian tương ứng |
-| Threshold 20 ms | **Không** gây event được gọi mỗi 20 ms |
-| Period 200 ms | **Không** tự bỏ các event dưới 200 ms |
-| Threshold 0 | Không có bộ lọc duration; nhưng vẫn có thể có các bộ lọc/giới hạn khác |
+| Event takes 5 ms, threshold 20 ms | Event fails the duration filter |
+| Event takes 80 ms, threshold 20 ms | Event passes threshold; still requires enabled and `commit()` |
+| Periodic event with period 200 ms | JFR attempts to invoke the hook at the corresponding interval |
+| Threshold 20 ms | **Does not** cause the event to be invoked every 20 ms |
+| Period 200 ms | **Does not** automatically drop events shorter than 200 ms |
+| Threshold 0 | No duration filter; other filters or limits may still apply |
 
-Không dùng `withThreshold(Duration.ZERO)` như một phương án mặc định cho mọi event có tần suất rất cao. Ghi thêm event có thể làm tăng lượng dữ liệu và chi phí thu thập.
+Do not use `withThreshold(Duration.ZERO)` as a blanket default for every very high-frequency event. Recording more events increases data volume and collection overhead.
 
-## 5. `withStackTrace()` và `withoutStackTrace()`
+## 5. `withStackTrace()` and `withoutStackTrace()`
 
-### 5.1. Khi bật stack trace
+### 5.1. When stack traces are enabled
 
 ```java
 recording.enable("demo.Timed")
         .withStackTrace();
 ```
 
-Thiết lập này yêu cầu JFR ghi lại **ngăn xếp lời gọi** cho các sự kiện đã được ghi, nếu loại sự kiện và runtime hỗ trợ. Với event ứng dụng kế thừa `jdk.jfr.Event`, tài liệu `@StackTrace` mô tả stack trace gắn với **thời điểm gọi `Event.commit()`**; không tự động có nghĩa là stack tại thời điểm `begin()` hoặc nguồn gốc mọi thao tác trước đó.
+This setting instructs JFR to capture the **call stack** for recorded events, if supported by the event type and runtime. For application events extending `jdk.jfr.Event`, the `@StackTrace` documentation states that the stack trace is captured **at the time `Event.commit()` is called**; it does not automatically capture the stack at `begin()` or the origin of earlier asynchronous operations.
 
-Khi đọc file `.jfr`:
+When reading the `.jfr` file:
 
 ```java
-RecordedEvent event = ...; // Event đã đọc từ RecordingFile.
+RecordedEvent event = ...; // Event read from RecordingFile.
 boolean hasStack = event.getStackTrace() != null;
 ```
 
-`RecordedEvent.getStackTrace()` trả `null` nếu event **không có stack trace**. Với event có trace, có thể xem `getFrames()` để điều tra các frame liên quan. Kết quả phụ thuộc loại event, runtime và thiết lập; không kết luận tuyệt đối rằng stack trace phải có frame ở mọi môi trường.
+`RecordedEvent.getStackTrace()` returns `null` if the event **has no stack trace**. When a trace is present, you can inspect `getFrames()` to examine relevant frames. Results depend on event type, runtime, and settings; do not unconditionally assume stack traces always contain frames in every environment.
 
-### 5.2. Khi tắt stack trace
+### 5.2. When stack traces are disabled
 
 ```java
 recording.enable("demo.NoStack")
         .withoutStackTrace();
 ```
 
-Thiết lập `stackTrace=false` giảm lượng dữ liệu và chi phí lưu/capture stack trên những loại event nơi ngăn xếp không cần thiết. **Event vẫn có thể được ghi** với timestamp, duration và các trường dữ liệu được định nghĩa. Trong ví dụ đã thử nghiệm, `RecordedEvent.getStackTrace()` của `demo.NoStack` trả `null`.
+Setting `stackTrace=false` reduces data volume and the cost of capturing/storing stacks on event types where the call stack is unnecessary. **The event can still be recorded** with its timestamp, duration, and defined data fields. In the tested example, `RecordedEvent.getStackTrace()` for `demo.NoStack` returns `null`.
 
-### 5.3. Vì sao không bật stack trace vô điều kiện?
+### 5.3. Why not enable stack traces unconditionally?
 
-- Mỗi stack trace tăng metadata phải ghi, xử lý, truyền và phân tích.
-- Tần suất event và độ sâu stack ảnh hưởng lượng dữ liệu; nhiều sự kiện ngắn nhưng có trace có thể tốn nhiều hơn một bộ event có ngưỡng phù hợp.
-- Trong production, chỉ bật trace cho những loại sự kiện hỗ trợ điều tra nguyên nhân, và theo dõi overhead thực tế.
-- Việc bật stack trace **không** bảo đảm tìm ra nguyên nhân nguồn gốc (root cause); đó là bức tranh về lời gọi tại vị trí ghi event.
+- Each stack trace adds metadata to capture, process, transmit, and parse.
+- Event frequency and stack depth affect data size; many short events with stack traces can cost more than a properly thresholded event set.
+- In production, enable stack traces only for event types that aid root-cause investigation, and monitor actual overhead.
+- Enabling stack traces **does not** guarantee finding the root cause; it is a snapshot of the call stack at the point the event was committed.
 
-**Khác với Java exception stack trace:** `withStackTrace` cấu hình thông tin của **JFR event**, không bật/tắt `Throwable.getStackTrace()` của exception Java nói chung.
+**Different from Java exception stack traces:** `withStackTrace` configures **JFR event** capture, not `Throwable.getStackTrace()` on Java exceptions in general.
 
-## 6. Annotation mặc định và cấu hình theo recording
+## 6. Default Annotations and Per-Recording Overrides
 
-Các annotation ở cấp **loại sự kiện** thiết lập mặc định:
+**Event-type-level** annotations establish defaults:
 
 ```java
 import jdk.jfr.Event;
@@ -275,9 +275,9 @@ class Tick extends Event {
 }
 ```
 
-Những khai báo trên là **ví dụ lớp riêng biệt**; `Tick` còn cần periodic hook nếu muốn JFR phát theo chu kỳ. `@Threshold` quy định **mặc định** duration cần đạt; `@StackTrace` quy định **mặc định** có ghi trace; `@Period` quy định **mặc định** period.
+These declarations are **separate class examples**; `Tick` still needs a periodic hook if JFR is to emit it periodically. `@Threshold` sets the **default** minimum duration; `@StackTrace` sets the **default** trace capture behavior; `@Period` sets the **default** period.
 
-Recording có thể override:
+A recording can override them:
 
 ```java
 try (Recording r = new Recording()) {
@@ -290,13 +290,13 @@ try (Recording r = new Recording()) {
 }
 ```
 
-Ở đây, dù `@Threshold("15 ms")` và `@StackTrace(true)` nằm trên class, recording chủ động dùng threshold 30 ms và stackTrace=false. Với `demo.Tick`, cấu hình chu kỳ 200 ms thay cho mặc định 1 giây.
+Here, even though `@Threshold("15 ms")` and `@StackTrace(true)` are on the class, the recording explicitly uses a 30 ms threshold and `stackTrace=false`. For `demo.Tick`, a 200 ms period replaces the 1-second default.
 
-**Khi một JVM có nhiều recording đồng thời**, cơ chế thu thập và các setting hiệu dụng có thể chịu ảnh hưởng bởi cách JVM kết hợp nhu cầu của các recording; đừng mặc nhiên coi JFR luôn tạo một bộ event độc lập tại nguồn cho mỗi recording. Hãy dựa vào dữ liệu thực tế đọc từ từng recording, và thử nghiệm khi cần điều chỉnh production settings.
+**When a JVM runs multiple recordings concurrently**, the collection engine and effective settings can be influenced by how the JVM combines requirements across recordings; do not assume JFR creates an isolated event producer per recording at the source. Rely on actual data read from each recording, and test when tuning production settings.
 
-### 6.1. Tên setting dùng với `with(String, String)`
+### 6.1. Setting names used with `with(String, String)`
 
-Các tên chuẩn:
+Standard names:
 
 ```java
 eventSettings.with("period", "200 ms");
@@ -305,28 +305,28 @@ eventSettings.with("stackTrace", "true");
 eventSettings.with("stackTrace", "false");
 ```
 
-Những dòng trên là **trích đoạn** với biến `eventSettings` kiểu `EventSettings`. Khi có convenience method, nên dùng `withPeriod`, `withThreshold`, `withStackTrace` và `withoutStackTrace` để giảm lỗi gõ tên/đơn vị và rõ ý hơn.
+These lines are **snippets** assuming a variable `eventSettings` of type `EventSettings`. Whenever convenience methods exist, prefer `withPeriod`, `withThreshold`, `withStackTrace`, and `withoutStackTrace` to avoid typos in names/units and improve clarity.
 
-Tên setting khác có thể tồn tại cho event cụ thể; tra metadata từ `EventType.getSettingDescriptors()` trước khi dựa vào một tên không chuẩn.
+Other setting names may exist for specific events; inspect metadata via `EventType.getSettingDescriptors()` before relying on a non-standard setting name.
 
-## 7. `Recording.getSettings()`, tên event và ID
+## 7. `Recording.getSettings()`, Event Names, and IDs
 
-JFR cung cấp:
+JFR provides:
 
 ```java
 Map<String, String> settings = recording.getSettings();
 ```
 
-Trong `Map`, key thường có dạng **`eventName#settingName`** hoặc **`eventId#settingName`**, phụ thuộc cách bạn gọi `Recording.enable(...)`. Với overload nhận **String**:
+In this `Map`, keys typically follow **`eventName#settingName`** or **`eventId#settingName`**, depending on which `Recording.enable(...)` overload you called. With the **String** overload:
 
 ```java
 recording.enable("demo.Timed")
         .withThreshold(Duration.ofMillis(20));
 ```
 
-có thể đọc key `"demo.Timed#threshold"`; còn overload nhận `Class` có thể sử dụng **ID event type** trong key, ví dụ `"1855#threshold"`. **Không hardcode event ID**, vì ID do runtime cấp và không ổn định giữa các lần chạy.
+you can look up `"demo.Timed#threshold"`; whereas the `Class` overload may use the **event type ID** in the key, such as `"1855#threshold"`. **Never hardcode event IDs**, because IDs are assigned at runtime and are not stable across runs.
 
-Giá trị `Duration` có thể được chuẩn hóa khi lưu setting thành chuỗi đơn vị nanosecond. Trên JDK 17 đã kiểm thử:
+`Duration` values may be normalized to nanosecond string units when stored as settings. On the tested JDK 17:
 
 ```text
 demo.Tick#period       = 200000000 ns
@@ -334,27 +334,27 @@ demo.Timed#threshold   = 20000000 ns
 demo.NoStack#stackTrace = false
 ```
 
-Đây là ví dụ representation khi dùng `enable("demo...")`, **không phải định dạng output phải parse cứng xuyên mọi JDK**. Nếu cần xác minh cấu hình, đọc map và metadata trên runtime thực tế, chú ý bạn đang dùng overload nào.
+This is an example representation when using `enable("demo...")`, **not a rigid output format to hard-parse across all JDKs**. To verify configuration, inspect the map and metadata on the target runtime, paying attention to which overload you invoked.
 
-### Tại sao `getSettings()` không đủ để biết event đã xuất hiện?
+### Why is `getSettings()` insufficient to know events were emitted?
 
-`getSettings()` chỉ cho thấy **cấu hình được yêu cầu**. Một periodic event vẫn có thể không xuất hiện nếu chưa đăng ký hook, recording chạy quá ngắn, event disabled hoặc hệ thống không phát. Một duration event có thể không qua threshold hoặc không `commit()`. Để xác minh dữ liệu thực có trong file, dùng API consumer như `RecordingFile.readAllEvents(...)`.
+`getSettings()` only shows the **requested configuration**. A periodic event still may not appear if no hook is registered, the recording ran too briefly, the event is disabled, or the system did not emit it. A duration event may fail to meet the threshold or never call `commit()`. To verify what data actually exists in the file, use consumer APIs like `RecordingFile.readAllEvents(...)`.
 
-## 8. Quy trình tạo, ghi, đọc JFR một cách đúng đắn
+## 8. Proper Workflow for Creating, Recording, and Reading JFR
 
-1. **Xác định event type** cần quan sát (ví dụ built-in `jdk.CPULoad`, `jdk.FileRead`, hoặc custom `demo.Timed`).
-2. **Xác định kiểu phát event:** có phải periodic event có hook, hay duration/instant event do code `commit()`?
-3. **Bật và cấu hình** mỗi loại bằng `Recording.enable(...)` và `EventSettings` **trước khi `start()`**.
-4. **Bắt đầu recording**, chạy workload; với custom duration event, gọi `begin()`, `end()`, `commit()`; với periodic event, hook sẽ tạo và commit theo cơ chế JFR.
-5. **Dừng recording**, `dump(Path)` để lưu file `.jfr` nếu cần phân tích ngoài tiến trình.
-6. **Đọc lại** bằng `RecordingFile` hoặc công cụ `jfr` / JDK Mission Control; đối chiếu duration, stack trace, số lượng event và điều kiện lọc.
-7. **Giải phóng tài nguyên** với `try-with-resources` cho `Recording`, tháo periodic hook nếu tự đăng ký, và xử lý file tạm nếu có.
+1. **Identify the event type** to observe (e.g., built-in `jdk.CPULoad`, `jdk.FileRead`, or custom `demo.Timed`).
+2. **Determine how it is emitted:** is it a periodic event with a hook, or a duration/instant event committed by code?
+3. **Enable and configure** each type via `Recording.enable(...)` and `EventSettings` **before `start()`**.
+4. **Start the recording** and run the workload; for custom duration events, call `begin()`, `end()`, `commit()`; for periodic events, the hook creates and commits per JFR's schedule.
+5. **Stop the recording**, call `dump(Path)` to save a `.jfr` file if out-of-process analysis is needed.
+6. **Read back** using `RecordingFile` or `jfr` / JDK Mission Control; check durations, stack traces, event counts, and filter conditions.
+7. **Release resources** with `try-with-resources` for `Recording`, remove self-registered periodic hooks, and clean up temporary files if applicable.
 
-Với production, có thể sử dụng template JFR sẵn có (như `default.jfc` hoặc cấu hình riêng) và bật/tắt linh hoạt theo mục tiêu chẩn đoán. Tránh lấy mã demo gọi `Thread.sleep` làm một cấu hình thu thập mẫu chung cho production.
+In production, you can use built-in JFR templates (such as `default.jfc` or custom configurations) and toggle them dynamically according to diagnostic goals. Avoid copying demo code containing `Thread.sleep` as a general-purpose production collection template.
 
-## 9. Chương trình Java 17+ hoàn chỉnh, đã kiểm chứng
+## 9. Complete, Verified Java 17+ Program
 
-Ví dụ này tạo **ba custom JFR event types** để kiểm tra độc lập **threshold**, **period** và **stack trace**. Lưu tệp **`JfrEventSettingsDemo.java`**:
+This example defines **three custom JFR event types** to independently verify **threshold**, **period**, and **stack trace**. Save as **`JfrEventSettingsDemo.java`**:
 
 ```java
 import java.nio.file.Files;
@@ -424,20 +424,20 @@ public class JfrEventSettingsDemo {
 
                 Timed fast = new Timed();
                 fast.label = "fast";
-                fast.commit(); // Duration = 0, dưới threshold 20 ms.
+                fast.commit(); // Duration = 0, below 20 ms threshold.
 
                 Timed slow = new Timed();
                 slow.label = "slow";
                 slow.begin();
                 Thread.sleep(80);
                 slow.end();
-                slow.commit(); // Đạt threshold 20 ms.
+                slow.commit(); // Meets 20 ms threshold.
 
                 NoStack brief = new NoStack();
                 brief.label = "instant";
-                brief.commit(); // Không có threshold.
+                brief.commit(); // No threshold.
 
-                Thread.sleep(1100); // Cho hook định kỳ cơ hội chạy.
+                Thread.sleep(1100); // Allow periodic hook a chance to run.
 
                 recording.stop();
                 recording.dump(path);
@@ -481,14 +481,14 @@ public class JfrEventSettingsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK có JFR (JDK 17+ thông thường):
+Compile and run with a JDK that includes JFR (standard JDK 17+):
 
 ```bash
 javac --release 17 JfrEventSettingsDemo.java
 java JfrEventSettingsDemo
 ```
 
-Kết quả đã kiểm chứng trên JDK 17:
+Verified result on JDK 17:
 
 ```text
 periodSetting=200000000 ns
@@ -503,118 +503,118 @@ periodicRecorded=true
 periodicHasStack=false
 ```
 
-**Diễn giải 10 dòng:**
+**Explanation of the 10 lines:**
 
-1. `periodSetting=200000000 ns`: 200 ms được biểu diễn tương ứng 200 triệu nanosecond trong setting map của bản JDK đã thử.
-2. `thresholdSetting=20000000 ns`: threshold 20 ms được lưu tương ứng 20 triệu nanosecond.
-3. `traceSetting=false`: loại `demo.NoStack` được cấu hình không lưu stack trace.
-4. `fastRecorded=false`: event `fast` không gọi `begin/end`, duration bằng 0 nên **bị threshold 20 ms loại**.
-5. `slowRecorded=true`: event `slow` ngủ 80 ms, vượt threshold và được ghi.
-6. `slowHasStack=true`: `demo.Timed` có `withStackTrace()`; event ghi nhận kèm stack trace.
-7. `noStackRecorded=true`: `withoutThreshold()` cho phép instant event `demo.NoStack` được ghi.
-8. `noStackHasStack=false`: `withoutStackTrace()` làm `getStackTrace()` trả `null` cho event đó.
-9. `periodicRecorded=true`: hook của `demo.Tick` được JFR gọi trong khoảng recording và có event được ghi.
-10. `periodicHasStack=false`: hook phát event, nhưng cấu hình loại `demo.Tick` không lưu stack trace.
+1. `periodSetting=200000000 ns`: 200 ms is represented as 200 million nanoseconds in the settings map of the tested JDK.
+2. `thresholdSetting=20000000 ns`: the 20 ms threshold is stored as 20 million nanoseconds.
+3. `traceSetting=false`: `demo.NoStack` is configured not to store stack traces.
+4. `fastRecorded=false`: the `fast` event did not call `begin/end`, so its duration is 0 and it is **dropped by the 20 ms threshold**.
+5. `slowRecorded=true`: the `slow` event slept 80 ms, exceeded the threshold, and was recorded.
+6. `slowHasStack=true`: `demo.Timed` has `withStackTrace()`; the recorded event includes a stack trace.
+7. `noStackRecorded=true`: `withoutThreshold()` allows the instant `demo.NoStack` event to be recorded.
+8. `noStackHasStack=false`: `withoutStackTrace()` causes `getStackTrace()` to return `null` for that event.
+9. `periodicRecorded=true`: `demo.Tick`'s hook was invoked by JFR during the recording window and events were recorded.
+10. `periodicHasStack=false`: the hook emitted events, while `demo.Tick` was configured not to capture stack traces.
 
-**Tính ổn định của ví dụ:** các dòng là kết quả của lần chạy đã kiểm tra. Số lượng periodic events, chính tả/đơn vị của map settings hoặc việc event kịp phát trong một recording cực ngắn có thể thay đổi theo JDK và lịch hệ thống; bởi vậy code chỉ kiểm tra **có ít nhất một tick**, không khẳng định tick count chính xác. Nếu môi trường rất bận hoặc JFR chưa khả dụng, tăng thời gian quan sát/kiểm tra cấu hình JDK thay vì coi đó là quy tắc API.
+**Example stability:** these lines reflect the verified test run. Exact periodic event counts, settings map formatting/units, or whether events fire during an extremely short recording can vary across JDKs and OS scheduling; therefore the code checks only **that at least one tick occurred**, without asserting an exact tick count. If the environment is heavily loaded or JFR is unavailable, extend observation time or inspect the JDK setup rather than treating exact counts as an API guarantee.
 
-## 10. Những nhầm lẫn và lỗi thường gặp
+## 10. Common Misconceptions and Mistakes
 
-### Lỗi A — Lấy `period` làm bộ lọc duration
+### Mistake A — Treating `period` as a duration filter
 
-`withPeriod(Duration.ofMillis(200))` **không** có nghĩa chỉ lưu event dài ít nhất 200 ms. Nó đặt chu kỳ cho loại event **định kỳ**. Muốn lọc event chậm, dùng `withThreshold` trên loại có duration/threshold setting.
+`withPeriod(Duration.ofMillis(200))` does **not** mean "only save events at least 200 ms long." It sets the cadence for **periodic** event types. To filter slow events, use `withThreshold` on types supporting duration/threshold settings.
 
-### Lỗi B — Lấy `threshold` làm bộ lấy mẫu
+### Mistake B — Treating `threshold` as a sampler
 
-`withThreshold(Duration.ofMillis(20))` **không** yêu cầu JFR phát event sau mỗi 20 ms. Nó chỉ lọc những event có duration ngắn hơn 20 ms. Với event không được tạo hoặc không commit, threshold không tự làm gì cả.
+`withThreshold(Duration.ofMillis(20))` does **not** ask JFR to emit an event every 20 ms. It only filters out events shorter than 20 ms. If an event is never created or committed, a threshold does nothing by itself.
 
-### Lỗi C — Đặt period cho custom event nhưng quên hook
+### Mistake C — Setting period on a custom event but forgetting the hook
 
-`@Period("1 s")` và `withPeriod(...)` không tự chạy logic ứng dụng. Custom periodic event cần đăng ký `FlightRecorder.addPeriodicEvent` với một `Runnable` **phát và commit event**. Nhớ tháo hook bằng `removePeriodicEvent` khi không còn dùng.
+`@Period("1 s")` and `withPeriod(...)` do not execute application logic automatically. A custom periodic event must register `FlightRecorder.addPeriodicEvent` with a `Runnable` that **creates and commits the event**. Remember to unregister the hook via `removePeriodicEvent` when no longer needed.
 
-### Lỗi D — Nghĩ `withoutStackTrace()` tắt luôn event
+### Mistake D — Thinking `withoutStackTrace()` disables the event completely
 
-`withoutStackTrace()` chỉ tắt trace, **không** tắt dữ liệu event khác. Ví dụ `demo.NoStack` vẫn được ghi khi `withoutThreshold()` và `commit()`. Muốn tắt hẳn loại event, dùng cơ chế `Recording.disable(...)`.
+`withoutStackTrace()` only disables stack trace capture, **not** other event data. For example, `demo.NoStack` is still recorded when `withoutThreshold()` and `commit()` are used. To disable an event type completely, use `Recording.disable(...)`.
 
-### Lỗi E — Nghĩ `withoutThreshold()` nghĩa là không thu thập event
+### Mistake E — Thinking `withoutThreshold()` means collecting no events
 
-Sai. Đó là `threshold = 0`, loại bỏ bộ lọc duration, có thể **tăng** số sự kiện được ghi. Việc event được tạo, enabled và đi qua các điều kiện khác vẫn quan trọng.
+False. It sets `threshold = 0`, removing the duration filter, which can **increase** the number of recorded events. Whether events are created, enabled, and pass other conditions still matters.
 
-### Lỗi F — Cấu hình stackTrace nhưng không thấy stack
+### Mistake F — Configuring `stackTrace` yet seeing no stack
 
-Hãy kiểm tra: event type có enabled không? Nó có được commit và vượt threshold không? Recording đã chạy và dump thành công chưa? Loại event/runtime có hỗ trợ stack không? `RecordedEvent.getStackTrace()` có thể trả `null` khi không có dữ liệu, không nên truy cập `getFrames()` ngay mà không kiểm tra null.
+Check: is the event type enabled? Was it committed and did it pass the threshold? Did the recording run and dump successfully? Does the event type/runtime support stack traces? `RecordedEvent.getStackTrace()` can return `null` when absent, so never call `getFrames()` without a null check.
 
-### Lỗi G — Dùng `Recording.getSettings()` để suy ra số event chắc chắn
+### Mistake G — Using `Recording.getSettings()` to infer guaranteed event counts
 
-Map settings mô tả giá trị **cấu hình**, không phải số event thực tế. Phải đọc recording bằng `RecordingFile`, `jfr print` hoặc công cụ hỗ trợ để biết event nào đã được thu thập.
+The settings map describes **configured values**, not actual recorded event counts. You must read the recording via `RecordingFile`, `jfr print`, or a supported tool to know which events were actually captured.
 
-### Lỗi H — Hardcode event ID trong key cấu hình
+### Mistake H — Hardcoding event IDs in settings keys
 
-`Recording.enable(MyEvent.class)` có thể tạo key gắn với **ID event type** trong `getSettings()`. ID không phải một tên ổn định; muốn dễ đọc, dùng `enable("demo.Timed")` theo `@Name` và đọc chính key được hệ thống trả về.
+`Recording.enable(MyEvent.class)` may produce keys using the **event type ID** in `getSettings()`. IDs are not stable names; for readability, use `enable("demo.Timed")` with `@Name` and read the exact key returned by the system.
 
-### Lỗi I — Bật ngưỡng 0 và stack trace cho mọi event
+### Mistake I — Enabling threshold 0 and stack traces for every event
 
-Mọi sự kiện ngắn đều có thể được ghi và trace có thể tăng overhead. Cần chọn event types phù hợp vấn đề, đặt threshold/period thận trọng, xem dữ liệu thật rồi điều chỉnh. Thử nghiệm trên workload đại diện trước khi áp dụng production.
+Every short event may be recorded, and stack capture can raise overhead. Select event types fitting the problem, set thresholds/periods carefully, inspect real data, and tune accordingly. Test on a representative workload before applying to production.
 
-### Lỗi J — Dựa vào thứ tự/số lượng sự kiện định kỳ tuyệt đối
+### Mistake J — Relying on strict ordering or exact counts of periodic events
 
-JFR có thể điều chỉnh lịch lấy mẫu và ghi chunk tùy môi trường; không nên viết test bắt buộc đúng **N** events nếu period cố định và thời gian chạy cố định. Test nên xác thực setting đã áp dụng, dữ liệu xuất hiện và tính đúng đắn của trường nội dung; sử dụng khoảng thời gian đủ dài khi cần.
+JFR may adjust sampling schedules and chunk writing depending on the environment; do not write tests requiring exactly **N** events for a fixed period and fixed runtime. Tests should verify applied settings, event presence, and field correctness, using sufficiently long windows where needed.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Có thể cấu hình `jdk.CPULoad` lấy mẫu khoảng 1 giây và `jdk.FileRead` chỉ ghi những thao tác chậm hơn ngưỡng 10 ms bằng những phương thức nào?
+**Question 1.** Which methods configure `jdk.CPULoad` to sample roughly every 1 second and `jdk.FileRead` to record only operations slower than a 10 ms threshold?
 
-**Đáp án:** `recording.enable("jdk.CPULoad").withPeriod(Duration.ofSeconds(1))` và `recording.enable("jdk.FileRead").withThreshold(Duration.ofMillis(10))`; thêm `withStackTrace()` cho file read khi cần điều tra call site.
+**Answer:** `recording.enable("jdk.CPULoad").withPeriod(Duration.ofSeconds(1))` and `recording.enable("jdk.FileRead").withThreshold(Duration.ofMillis(10))`; add `withStackTrace()` on file read when call-site investigation is needed.
 
-**Câu 2.** Vì sao event tức thời duration 0 không được ghi khi threshold 20 ms nhưng có thể được ghi sau `withoutThreshold()`?
+**Question 2.** Why is an instant event with duration 0 not recorded under a 20 ms threshold, yet can be recorded after `withoutThreshold()`?
 
-**Đáp án:** `withThreshold(20 ms)` loại event dưới 20 ms. `withoutThreshold()` tương đương ngưỡng 0, nên instant event có thể qua bộ lọc duration, miễn enabled và commit.
+**Answer:** `withThreshold(20 ms)` drops events under 20 ms. `withoutThreshold()` sets the threshold to 0, so an instant event passes the duration filter as long as it is enabled and committed.
 
-**Câu 3.** `withStackTrace()` có bắt JVM lưu mọi Java exception stack trace không?
+**Question 3.** Does `withStackTrace()` force the JVM to capture all Java exception stack traces?
 
-**Đáp án:** Không. Nó bật trace cho **loại JFR event liên quan**, không cấu hình `Throwable` nói chung.
+**Answer:** No. It enables stack traces for the **configured JFR event type**, not `Throwable` in general.
 
-**Câu 4.** Vì sao `@Period("1 s")` chưa đủ để một custom event xuất hiện mỗi giây?
+**Question 4.** Why is `@Period("1 s")` insufficient for a custom event to appear every second?
 
-**Đáp án:** Vì còn cần **periodic hook** đăng ký qua `FlightRecorder.addPeriodicEvent` để phát/commit event. Cấu hình period chỉ định khoảng yêu cầu, không tự có logic tạo dữ liệu.
+**Answer:** Because a **periodic hook** must also be registered via `FlightRecorder.addPeriodicEvent` to emit/commit the event. `@Period` specifies the requested interval, not data generation logic.
 
-**Câu 5.** Vì sao `r.enable("demo.Timed").withThreshold(...)` thường dễ kiểm tra `r.getSettings()` hơn `r.enable(Timed.class)`?
+**Question 5.** Why is `r.enable("demo.Timed").withThreshold(...)` usually easier to inspect in `r.getSettings()` than `r.enable(Timed.class)`?
 
-**Đáp án:** Overload nhận String có thể tạo key `demo.Timed#threshold`, còn overload nhận Class có thể dùng event ID trong key. ID không ổn định giữa các lần chạy.
+**Answer:** The String overload can produce keys like `demo.Timed#threshold`, whereas the Class overload may use the event ID in the key. IDs are not stable across runs.
 
-**Câu 6.** Dòng `recording.enable("demo.NoStack").withoutStackTrace()` có ngăn code gọi `new NoStack().commit()` không?
+**Question 6.** Does `recording.enable("demo.NoStack").withoutStackTrace()` prevent code from calling `new NoStack().commit()`?
 
-**Đáp án:** Không. `commit()` vẫn được gọi; nếu event được bật và đủ điều kiện, dữ liệu vẫn được ghi nhưng không có stack trace.
+**Answer:** No. `commit()` still runs; if the event is enabled and qualifies, the event data is recorded without a stack trace.
 
-**Câu 7.** Nếu `period=200 ms`, sau 1 giây có chắc chắn chính xác 5 events không?
+**Question 7.** If `period=200 ms`, are you guaranteed exactly 5 events after 1 second?
 
-**Đáp án:** Không. Đây là cấu hình tần suất, không phải cam kết realtime; lịch JVM và lifecycle recording có thể ảnh hưởng số event.
+**Answer:** No. It is a cadence configuration, not a real-time guarantee; JVM scheduling and recording lifecycle can affect event counts.
 
-**Câu 8.** Để đọc stack trace từ file `.jfr`, dùng API nào và cần phòng vệ gì?
+**Question 8.** Which API reads stack traces from a `.jfr` file, and what guard is needed?
 
-**Đáp án:** `RecordingFile.readAllEvents(path)` trả các `RecordedEvent`; gọi `event.getStackTrace()`, kiểm tra `!= null` trước khi dùng `getFrames()`.
+**Answer:** `RecordingFile.readAllEvents(path)` returns `RecordedEvent` instances; call `event.getStackTrace()` and check `!= null` before accessing `getFrames()`.
 
-## 12. Checklist triển khai thực tế
+## 12. Practical Implementation Checklist
 
-- [ ] Xác định sự kiện cần đo là **periodic**, **duration** hay **instant**, đừng dùng sai loại setting.
-- [ ] Lấy `EventSettings` từ `Recording.enable(String/Class)`; dùng method chaining rõ ràng.
-- [ ] Cấu hình **trước `Recording.start()`** khi có thể.
-- [ ] Với periodic event: chọn `withPeriod(Duration)` và bảo đảm có hook khi tự tạo event.
-- [ ] Với duration event: chọn `withThreshold(Duration)` phù hợp mục tiêu; hiểu `withoutThreshold` là ngưỡng 0.
-- [ ] Bật `withStackTrace` khi cần điều tra call site; tắt bằng `withoutStackTrace` khi overhead không đáng.
-- [ ] Nếu cần giá trị mặc định ở class event, dùng `@Period`/`@Threshold`/`@StackTrace`; cấu hình recording có thể ghi đè.
-- [ ] Không hardcode ID của JFR event trong `getSettings()`; đọc đúng tên/ID được runtime cung cấp.
-- [ ] Phân biệt **cấu hình** và **dữ liệu thực đã ghi**; đọc file `.jfr` để xác nhận duration/trace/periodic events.
-- [ ] Bảo đảm `Recording` được đóng, periodic hooks được tháo, file JFR được bảo vệ phù hợp do có thể chứa thông tin kỹ thuật nhạy cảm.
-- [ ] Không áp đặt test định lượng cứng về số event định kỳ hoặc message/đơn vị settings xuyên mọi JDK.
-- [ ] Đo chi phí trong workload thực tế; đừng bật threshold 0 + stack trace cho toàn bộ event tần suất cao một cách mặc định.
+- [ ] Determine whether the target event is **periodic**, **duration**, or **instant**; do not apply the wrong setting kind.
+- [ ] Obtain `EventSettings` from `Recording.enable(String/Class)` and use clear method chaining.
+- [ ] Configure settings **before `Recording.start()`** whenever possible.
+- [ ] For periodic events: set `withPeriod(Duration)` and ensure a hook is registered for custom events.
+- [ ] For duration events: pick an appropriate `withThreshold(Duration)`; understand `withoutThreshold` means threshold 0.
+- [ ] Enable `withStackTrace` when call-site investigation is needed; disable with `withoutStackTrace` when overhead is unjustified.
+- [ ] To set defaults on an event class, use `@Period`/`@Threshold`/`@StackTrace`; recording settings can override them.
+- [ ] Do not hardcode JFR event IDs in `getSettings()`; read the name/ID provided by the runtime.
+- [ ] Distinguish **configuration** from **actual recorded data**; read the `.jfr` file to verify duration, trace, and periodic events.
+- [ ] Ensure `Recording` is closed, periodic hooks are removed, and JFR files are protected appropriately because they may contain sensitive technical data.
+- [ ] Avoid rigid quantitative assertions on periodic event counts or exact settings formatting/units across all JDKs.
+- [ ] Measure overhead under realistic workloads; never enable threshold 0 + stack traces on all high-frequency events by default.
 
-## 13. Tài liệu chính thức đang áp dụng
+## 13. Applicable Official Documentation
 
-1. [Oracle Java SE 25 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): API `withPeriod`, `withThreshold`, `withoutThreshold`, `withStackTrace`, `withoutStackTrace` và `with`.
+1. [Oracle Java SE 25 — `jdk.jfr.EventSettings`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): `withPeriod`, `withThreshold`, `withoutThreshold`, `withStackTrace`, `withoutStackTrace`, and `with` APIs.
 2. [Oracle Java SE 25 — `jdk.jfr.Recording`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`/`disable`, `start`, `stop`, `dump`, `getSettings`.
-3. [Oracle Java SE 25 — `jdk.jfr.Period`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Period.html): period mặc định và periodic hooks, `everyChunk`.
-4. [Oracle Java SE 25 — `jdk.jfr.Threshold`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Threshold.html): ngưỡng duration mặc định và tên setting.
-5. [Oracle Java SE 25 — `jdk.jfr.StackTrace`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/StackTrace.html): setting `stackTrace` và ghi stack tại `Event.commit()`.
-6. [Oracle Java SE 25 — `jdk.jfr.FlightRecorder`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html): `addPeriodicEvent` và `removePeriodicEvent`.
-7. [Oracle Java SE 25 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getDuration()`, `getStackTrace()` và metadata event được ghi.
+3. [Oracle Java SE 25 — `jdk.jfr.Period`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Period.html): default period, periodic hooks, and `everyChunk`.
+4. [Oracle Java SE 25 — `jdk.jfr.Threshold`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Threshold.html): default duration threshold and setting name.
+5. [Oracle Java SE 25 — `jdk.jfr.StackTrace`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/StackTrace.html): `stackTrace` setting and stack capture at `Event.commit()`.
+6. [Oracle Java SE 25 — `jdk.jfr.FlightRecorder`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html): `addPeriodicEvent` and `removePeriodicEvent`.
+7. [Oracle Java SE 25 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getDuration()`, `getStackTrace()`, and recorded event metadata.

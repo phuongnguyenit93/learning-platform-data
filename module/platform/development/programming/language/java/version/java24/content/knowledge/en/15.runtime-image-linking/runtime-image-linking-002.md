@@ -1,23 +1,23 @@
-# Phân biệt JMOD, modular JAR, jimage và runtime image
+# Distinguishing JMOD, Modular JAR, jimage, and Runtime Image
 
-## 1. Bốn tên gọi dễ bị nhầm khi dùng `jlink`
+## 1. Four Terms Easily Confused When Using `jlink`
 
-Trong Java Platform Module System (JPMS), module có thể được **đóng gói** để phân phối, **đưa vào công cụ liên kết** hoặc **nằm sẵn trong một Java runtime**. Các thuật ngữ **modular JAR**, **JMOD**, **jimage** và **runtime image** không phải bốn tên khác nhau của cùng một loại file:
+In the Java Platform Module System (JPMS), modules can be **packaged** for distribution, **passed into the linking tool**, or **already reside inside a Java runtime**. The terms **modular JAR**, **JMOD**, **jimage**, and **runtime image** are not four names for the same file type:
 
-- **Modular JAR (`.jar`)**: gói ZIP/JAR chứa các `.class`, resource và **`module-info.class`** ở gốc; có thể dùng trên **module path khi biên dịch và chạy**, cũng có thể làm đầu vào cho `jlink`.
-- **JMOD (`.jmod`)**: gói module dành chủ yếu cho **compile time / link time**, có thể chứa cả native libraries, native commands, headers và cấu hình; **không phải artifact để `java` trực tiếp nạp/chạy ở runtime**.
-- **jimage**: **định dạng container riêng của triển khai JDK/HotSpot** lưu các class/resource của nhiều module đã được liên kết, thường thấy ở **`<runtime>/lib/modules`**. Công cụ `jimage` đọc/kiểm tra container này.
-- **Runtime image**: **cả cây thư mục runtime đã được liên kết** như `bin/java`, `lib/modules`, native libraries, cấu hình và thông báo pháp lý. Nó là **sản phẩm của `jlink`**, không phải một file `.jimage` duy nhất.
+- **Modular JAR (`.jar`)**: a ZIP/JAR package containing `.class` files, resources, and **`module-info.class`** at the root; usable on the **module path at compile time and runtime**, and also usable as input to `jlink`.
+- **JMOD (`.jmod`)**: a module package intended primarily for **compile time / link time**, capable of containing native libraries, native commands, headers, and configuration; **not an artifact for `java` to load/run directly at runtime**.
+- **jimage**: the **JDK/HotSpot implementation-specific container format** storing classes/resources of multiple linked modules, typically found at **`<runtime>/lib/modules`**. The `jimage` tool reads/inspects this container.
+- **Runtime image**: the **entire linked runtime directory tree** such as `bin/java`, `lib/modules`, native libraries, configuration, and legal notices. It is the **output of `jlink`**, not a single `.jimage` file.
 
-Đây là bài học trong chương **Liên kết runtime image** của module **JAVA_VERSION_JAVA24**. Mục tiêu là chọn đúng định dạng cho **phát triển, phân phối thư viện, tạo runtime tối giản và vận hành ứng dụng**, đồng thời hiểu thay đổi của **JEP 493 — Linking Run-Time Images without JMODs** từ Java 24.
+This lesson is part of the **Runtime Image Linking** chapter of module **JAVA_VERSION_JAVA24**. The goal is to choose the right format for **development, library distribution, creating minimal runtimes, and operating applications**, while understanding the changes introduced by **JEP 493 — Linking Run-Time Images without JMODs** in Java 24.
 
-> **Tình trạng hiện hành (29/11/2026):** JPMS, `jmod`, `jlink` và runtime images đều còn giá trị trong JDK 24–27. **JEP 493 được tích hợp từ Java 24**, cho phép một số bản dựng JDK liên kết runtime image **mà không cần bộ JMOD của chính JDK**. Tính năng này **phải được bật lúc xây dựng bản phân phối JDK**; không phải mọi JDK đều thiếu `jmods`. Từ Java 24, Eclipse Temurin là ví dụ bản phân phối bật cơ chế này. Không viết pipeline mới với giả định cứng rằng `$JAVA_HOME/jmods` luôn tồn tại.
+> **Current status (November 29, 2026):** JPMS, `jmod`, `jlink`, and runtime images all remain valid across JDK 24–27. **JEP 493 was integrated in Java 24**, allowing certain JDK builds to link runtime images **without the JDK's own JMOD set**. This feature **must be enabled when building the JDK distribution**; not every JDK omits `jmods`. Since Java 24, Eclipse Temurin is an example distribution that enables this mechanism. Do not write new pipelines with a hard assumption that `$JAVA_HOME/jmods` always exists.
 
-Sau bài, bạn có thể trả lời: *“Nên phát hành thư viện dưới dạng gì?”*, *“Tệp `lib/modules` chứa gì?”*, *“Tại sao không có `jmods` mà `jlink` vẫn chạy?”*, *“Vì sao image bị thiếu module?”* và *“Dùng công cụ nào để kiểm tra?”*
+After this lesson, you will be able to answer: *"In what format should a library be published?"*, *"What does `lib/modules` contain?"*, *"Why does `jlink` still run without `jmods`?"*, *"Why is an image missing modules?"*, and *"Which tool should be used for inspection?"*
 
-Nguồn chuẩn: [JEP 493](https://openjdk.org/jeps/493), [Oracle JDK 24 — `jlink`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html), [Oracle JDK 24 — `jmod`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html), [Oracle JDK 24 — module `jdk.jlink`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jlink/module-summary.html).
+Authoritative sources: [JEP 493](https://openjdk.org/jeps/493), [Oracle JDK 24 — `jlink`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html), [Oracle JDK 24 — `jmod`](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html), [Oracle JDK 24 — `jdk.jlink` module](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jlink/module-summary.html).
 
-## 2. Bức tranh tổng thể: từ source code đến runtime image
+## 2. The Big Picture: From Source Code to Runtime Image
 
 ```mermaid
 flowchart TD
@@ -34,35 +34,35 @@ flowchart TD
     I -->|jimage list / info / verify| K[Inspect linked module resources]
 ```
 
-Ở sơ đồ này:
+In this diagram:
 
-1. **`javac`** biến source và `module-info.java` thành `.class` và `module-info.class`.
-2. **`jar`** và **`jmod`** đóng gói một module theo **hai mục đích** khác nhau.
-3. **`jlink`** giải quyết tập module gốc và các phụ thuộc bắc cầu (`requires` trong `module-info.class`), rồi xây dựng một **runtime image**. Nó nhận modular JAR, JMOD hoặc exploded modules làm đầu vào link.
-4. Bên trong runtime image, nhiều class/resource được lưu trong **`lib/modules` theo định dạng jimage**. Đây là **một phần** của runtime, không đại diện cho toàn bộ image.
+1. **`javac`** turns source files and `module-info.java` into `.class` files and `module-info.class`.
+2. **`jar`** and **`jmod`** package a module for **two different purposes**.
+3. **`jlink`** resolves the root module set and transitive dependencies (`requires` in `module-info.class`), then builds a **runtime image**. It accepts modular JARs, JMODs, or exploded modules as link inputs.
+4. Inside the runtime image, many classes/resources are stored in **`lib/modules` in the jimage format**. This is **one part** of the runtime, not representative of the entire image.
 
-Đừng nhầm “**module image**” (container `lib/modules`) với “**runtime image**” (cả directory). Tên `jimage` còn được dùng cho **lệnh CLI** để xem container; công cụ và định dạng có liên quan nhưng không phải cùng một khái niệm.
+Do not confuse a "**module image**" (the `lib/modules` container) with a "**runtime image**" (the entire directory). The name `jimage` is also used for the **CLI command** to inspect the container; the tool and format are related, though not the same concept.
 
-## 3. Bảng so sánh bốn loại artifact
+## 3. Comparison Table of the Four Artifact Types
 
-| Khía cạnh | Modular JAR | JMOD | jimage (`lib/modules`) | Runtime image |
+| Aspect | Modular JAR | JMOD | jimage (`lib/modules`) | Runtime image |
 | --- | --- | --- | --- | --- |
-| Hình dạng | Một tệp `.jar` | Một tệp `.jmod` | Một tệp container định dạng riêng của JDK | **Cả thư mục** chứa launcher, libraries và resources |
-| Thành phần trọng tâm | `module-info.class`, bytecode, resources; dựa trên ZIP/JAR | Module classes + native libs/commands, config, legal, headers… | Class/resource của **nhiều module đã liên kết** | `bin/java`, `lib/modules`, native libs, `conf`, `legal`… tùy module |
-| Công cụ tạo/đóng gói | `jar`; thường qua Maven/Gradle | `jmod create` | Do công cụ xây dựng/link image tạo; **không** tạo bằng `jar` | `jlink`; đôi khi `jpackage` gọi `jlink` |
-| Công cụ xem | `jar --list`, `jar --describe-module` | `jmod list`, `jmod describe` | `jimage list`, `jimage info`, `jimage verify` | `<image>/bin/java --list-modules`, kiểm tra cấu trúc trên disk |
-| Dùng để **chạy module** trên module path? | **Có** với `java --module-path` | **Không** (không phải runtime module archive) | Không chỉ định tệp này trực tiếp vào `--module-path` | **Có**: chạy bằng `<image>/bin/java` |
-| Dùng làm **đầu vào `jlink`**? | **Có** nếu module tường minh/linkable | **Có** | **Không** đưa trực tiếp một `lib/modules` tùy ý làm JMOD | **Có điều kiện từ JDK 24**: JDK được build hỗ trợ `JEP 493` có thể link từ **chính runtime của nó** |
-| Có phụ thuộc OS/CPU? | Thường portable nếu chỉ có bytecode | Có thể chứa native files/platform metadata | Gắn với JDK build và target platform | Thường **phụ thuộc OS/CPU** và môi trường triển khai |
-| Có nên phát hành lên Maven Central? | **Có**, là lựa chọn thông thường | Thường **không** | Không | Không như một Java library; có thể phát hành như bundle/container/image triển khai |
+| Form | A single `.jar` file | A single `.jmod` file | A single JDK-proprietary container file | **An entire directory** containing launchers, libraries, and resources |
+| Core contents | `module-info.class`, bytecode, resources; ZIP/JAR-based | Module classes + native libs/commands, config, legal, headers… | Classes/resources of **multiple linked modules** | `bin/java`, `lib/modules`, native libs, `conf`, `legal`… depending on modules |
+| Creation/packaging tool | `jar`; often via Maven/Gradle | `jmod create` | Created by the image build/link tool; **not** created with `jar` | `jlink`; sometimes `jpackage` invokes `jlink` |
+| Inspection tool | `jar --list`, `jar --describe-module` | `jmod list`, `jmod describe` | `jimage list`, `jimage info`, `jimage verify` | `<image>/bin/java --list-modules`, inspect structure on disk |
+| Used to **run modules** on the module path? | **Yes** with `java --module-path` | **No** (not a runtime module archive) | Do not pass this file directly to `--module-path` | **Yes**: run via `<image>/bin/java` |
+| Used as **`jlink` input**? | **Yes** if explicit/linkable module | **Yes** | **No** passing an arbitrary `lib/modules` directly as a JMOD | **Conditionally from JDK 24**: a JDK built with `JEP 493` support can link from **its own runtime** |
+| OS/CPU dependent? | Usually portable if bytecode-only | May contain native files/platform metadata | Tied to the JDK build and target platform | Usually **OS/CPU-dependent** and tied to deployment environment |
+| Should it be published to Maven Central? | **Yes**, the standard choice | Usually **no** | No | Not as a Java library; can be published as a deployment bundle/container/image |
 
-**Tóm lại:** Một modular JAR hoặc JMOD là **nguồn module**; `jlink` tạo **runtime image**; jimage là **cách runtime chứa code/resources của module** bên trong image đó. Không phải “chuyển `.jar` thành `.jimage` rồi dùng `java -jar`”.
+**In summary:** A modular JAR or JMOD is a **module source**; `jlink` creates a **runtime image**; jimage is **how the runtime stores module code/resources** inside that image. It is not "convert `.jar` into `.jimage` and run with `java -jar`."
 
-## 4. Modular JAR: cách phát hành module dùng được ở runtime
+## 4. Modular JAR: How to Publish a Module Usable at Runtime
 
-### 4.1. Modular JAR được nhận diện bằng `module-info.class`
+### 4.1. Modular JARs Are Identified by `module-info.class`
 
-Một **explicit module** có descriptor `module-info.java` được biên dịch thành `module-info.class` đặt ở **gốc JAR**, chẳng hạn:
+An **explicit module** has a `module-info.java` descriptor compiled into `module-info.class` placed at the **root of the JAR**, for example:
 
 ```text
 demo.app.jar
@@ -71,20 +71,20 @@ demo.app.jar
 └── demo/app/Main.class
 ```
 
-Tệp có `Automatic-Module-Name` trong manifest **nhưng thiếu `module-info.class`** không phải explicit modular JAR; đó có thể là một **automatic module** khi đặt trên module path. Automatic modules tiện cho giai đoạn chuyển đổi JPMS, nhưng **`jlink` không hỗ trợ liên kết chúng như explicit modules**. Đối với ứng dụng có dependencies kiểu này, cần chiến lược module hóa hoặc để thư viện không-modular ngoài runtime image rồi sử dụng classpath theo đúng cấu hình.
+A file with `Automatic-Module-Name` in its manifest **but missing `module-info.class`** is not an explicit modular JAR; it becomes an **automatic module** when placed on the module path. Automatic modules are convenient during JPMS migration, but **`jlink` does not support linking them as explicit modules**. For applications with such dependencies, a modularization strategy is needed, or non-modular libraries must stay outside the runtime image and be placed on the classpath as properly configured.
 
-Một modular JAR có thể:
+A modular JAR can:
 
-- Được biên dịch làm dependency của module khác bằng `javac --module-path`.
-- Chạy trực tiếp với `java --module-path ... --module module/name.Main`.
-- Được phân phối trên Maven/Gradle như thư viện Java thông thường.
-- Được đưa cho `jlink` để đóng cùng các JDK modules vào runtime image.
+- Be compiled as a dependency of another module via `javac --module-path`.
+- Run directly with `java --module-path ... --module module/name.Main`.
+- Be distributed via Maven/Gradle like a regular Java library.
+- Be fed into `jlink` to be packaged alongside JDK modules into a runtime image.
 
-**Không** phải tất cả JAR có `Main-Class` trong manifest đều là modular JAR. Ngược lại, modular JAR có thể **không** có entry point nếu nó là một module thư viện.
+**Not** all JARs with `Main-Class` in their manifest are modular JARs. Conversely, a modular JAR may have **no** entry point if it is a library module.
 
-### 4.2. Ví dụ khai báo một module thật
+### 4.2. Example Declaring a Real Module
 
-Tạo thư mục source theo cấu trúc:
+Create a source directory following this structure:
 
 ```text
 src/
@@ -120,9 +120,9 @@ public class Main {
 }
 ```
 
-`requires java.logging;` là dependency **tường minh**. `java.base` vẫn là một dependency ngầm của mọi module Java thông thường, vì vậy `jlink` phải đưa nó vào runtime image.
+`requires java.logging;` is an **explicit** dependency. `java.base` remains an implicit dependency of every normal Java module, so `jlink` must include it in the runtime image.
 
-Ví dụ các lệnh **bash trên Linux/macOS** (chạy trong thư mục chứa `src`):
+Example **bash commands on Linux/macOS** (run in the directory containing `src`):
 
 ```bash
 java --version
@@ -131,34 +131,34 @@ mkdir -p classes mlib
 javac --release 24 -d classes src/module-info.java src/demo/app/Main.java
 jar --create --file mlib/demo.app.jar -C classes .
 
-# Kiểm tra có descriptor thật
+# Verify a real descriptor is present
 jar --describe-module --file mlib/demo.app.jar
 jar --list --file mlib/demo.app.jar
 
-# Chạy explicit module từ modular JAR, CHƯA cần jlink
+# Run explicit module from modular JAR, WITHOUT jlink yet
 java --module-path mlib --module demo.app/demo.app.Main
 ```
 
-Ở đây `--release 24` dành cho bài Java 24; nếu phát hành thư viện hỗ trợ runtime cũ hơn, phải chọn `--release` tương thích và tránh API/bytecode mới không tồn tại trên JDK đích. Lệnh `java` sẽ in thông báo logging và phiên bản thực tế của runtime; **không cố định số phiên bản** nếu bạn chạy bằng JDK khác.
+Here `--release 24` is for this Java 24 lesson; if publishing a library supporting older runtimes, choose a compatible `--release` and avoid new APIs/bytecode that do not exist on the target JDK. The `java` command prints the logging message and the actual runtime version; **do not hardcode the version number** if running on a different JDK.
 
-**Trên Windows PowerShell**, có thể tạo hai thư mục bằng `New-Item -ItemType Directory -Force classes,mlib`; các lệnh `javac`, `jar` và `java` còn lại có cú pháp tương đương. Trong terminal Windows, separator giữa **nhiều mục** trên module path/classpath là `;`, còn Linux/macOS là `:`. Ví dụ chỉ có thư mục `mlib` nên không cần separator.
+**On Windows PowerShell**, you can create the two directories with `New-Item -ItemType Directory -Force classes,mlib`; the remaining `javac`, `jar`, and `java` commands have equivalent syntax. In a Windows terminal, the separator between **multiple entries** on the module path/classpath is `;`, whereas on Linux/macOS it is `:`. Since the example only has the `mlib` directory, no separator is needed.
 
-## 5. JMOD: đóng gói module cho compile/link, không phải để chạy bằng `java`
+## 5. JMOD: Packaging Modules for Compile/Link, Not for Running with `java`
 
-### 5.1. Vì sao tồn tại định dạng riêng?
+### 5.1. Why Does a Separate Format Exist?
 
-JAR phù hợp với lớp/resource Java di động. Nhưng bản thân JDK và một số mô-đun chuyên dụng còn cần:
+JARs suit portable Java classes and resources. However, the JDK itself and some specialized modules also need:
 
-- **Native libraries** gắn với hệ điều hành và kiến trúc.
-- **Native commands** hoặc launcher.
-- **Header files**, cấu hình JVM, giấy phép và các resource triển khai.
-- Thông tin về **target platform** khi chuẩn bị runtime.
+- **Native libraries** tied to an operating system and architecture.
+- **Native commands** or launchers.
+- **Header files**, JVM configuration, licenses, and deployment resources.
+- **Target platform** metadata when preparing a runtime.
 
-`jmod` cho phép thu thập các phần này trong một artifact dành cho **build/link time**. Theo Oracle JDK 24, **JMOD là transportable archive nhưng không phải executable/runtime module format**: không thể dùng `java --module-path ... --module ...` để chạy trực tiếp một `.jmod` như chạy một modular JAR.
+`jmod` allows collecting these parts into an artifact meant for **build/link time**. According to Oracle JDK 24, **JMOD is a transportable archive, not an executable/runtime module format**: you cannot use `java --module-path ... --module ...` to run a `.jmod` directly the way you run a modular JAR.
 
-### 5.2. Tạo và kiểm tra một JMOD thử nghiệm
+### 5.2. Creating and Inspecting an Experimental JMOD
 
-Từ `classes` đã biên dịch ở mục 4, tạo **một JMOD của chính module demo.app**:
+From the `classes` compiled in Section 4, create **a JMOD of the `demo.app` module itself**:
 
 ```bash
 mkdir -p jmod-out
@@ -167,11 +167,11 @@ jmod describe jmod-out/demo.app.jmod
 jmod list jmod-out/demo.app.jmod
 ```
 
-Các bước này là **thực hành phân biệt định dạng**, không phải cách khuyến nghị để phát hành thư viện Java thuần. Trong ứng dụng không có native resources, **modular JAR vẫn là lựa chọn đơn giản hơn**.
+These steps are **a format-distinction exercise**, not the recommended way to publish a pure Java library. In applications without native resources, **modular JAR remains the simpler choice**.
 
-Nếu cần đóng gói native resources, `jmod create` hỗ trợ thêm `--libs`, `--cmds`, `--config`, `--header-files`, `--legal-notices` và `--target-platform`. Nhưng việc nhét một native library vào JMOD **không tự làm nó chạy được trên OS khác**; phải build image/kiểm thử theo target platform.
+If native resources must be packaged, `jmod create` also supports `--libs`, `--cmds`, `--config`, `--header-files`, `--legal-notices`, and `--target-platform`. However, placing a native library inside a JMOD **does not automatically make it runnable on another OS**; you must build/test the image for the target platform.
 
-**Chạy thử với `jlink`** (trong thư mục **khác** output image đã tạo trước đó):
+**Test running with `jlink`** (into a **different** directory from the previously created output image):
 
 ```bash
 jlink --module-path jmod-out \
@@ -182,78 +182,78 @@ jlink --module-path jmod-out \
 ./image-from-jmod/bin/demo
 ```
 
-Lệnh chạy thành công **nhờ runtime image được `jlink` tạo ra**, không phải JVM đọc `.jmod` trực tiếp ở startup. Hãy phân biệt ba lớp thao tác: **JMOD là input → `jlink` là tool → runtime image là output**.
+The command runs successfully **thanks to the runtime image created by `jlink`**, not because the JVM reads `.jmod` directly at startup. Distinguish the three layers of operation: **JMOD is input → `jlink` is the tool → runtime image is the output**.
 
-### 5.3. Có còn cần JMOD từ Java 24?
+### 5.3. Is JMOD Still Needed Starting in Java 24?
 
-**Có, nhưng không bắt buộc cho mọi bản JDK hoặc mọi workflow.** JMOD vẫn là đầu vào `jlink` hợp lệ, quan trọng với native resources và trường hợp link image cho **nền tảng đích khác** bằng bộ JMOD phù hợp. JEP 493 chỉ bỏ **sự phụ thuộc bắt buộc vào JMOD của chính JDK đang chạy `jlink`**, trên những bản dựng bật tính năng; **không xóa bỏ toàn bộ định dạng JMOD**.
+**Yes, though not mandatory for every JDK or every workflow.** JMOD remains a valid `jlink` input, important for native resources and when linking an image for **another target platform** using an appropriate JMOD set. JEP 493 only removes **the mandatory dependency on the JMODs of the JDK running `jlink` itself**, on builds with the feature enabled; **it does not eliminate the JMOD format entirely**.
 
-Đừng “sửa” một bản Temurin 24+ không có `jmods` bằng cách tải ngẫu nhiên JMOD từ một bản JDK khác và nhét vào `$JAVA_HOME`. Mismatch version/vendor/platform có thể làm image không hợp lệ; dùng cơ chế `jlink` đã có hoặc bộ JMOD tương thích theo nhu cầu cụ thể.
+Do not "fix" a Temurin 24+ build without `jmods` by downloading random JMODs from another JDK and stuffing them into `$JAVA_HOME`. Version/vendor/platform mismatches can render the image invalid; use the built-in `jlink` mechanism or a compatible JMOD set tailored to the specific need.
 
-## 6. `jimage`: container triển khai tại `lib/modules`
+## 6. `jimage`: Deployment Container at `lib/modules`
 
-### 6.1. File `lib/modules` chứa gì?
+### 6.1. What Does the `lib/modules` File Contain?
 
-Từ JDK 9, một runtime image có file **`lib/modules`** theo định dạng **jimage**, chứa nhiều class/resource của các module đã được đưa vào image. Đây là định dạng **đặc thù triển khai**, không phải ZIP/JAR và không phải artifact Maven. Trong một JDK bình thường, container này có các phần của `java.base` và nhiều JDK modules; trong custom image tối giản, nó chỉ chứa những module được liên kết.
+Since JDK 9, a runtime image has a **`lib/modules`** file in the **jimage** format, containing many classes/resources of the modules included in the image. This is an **implementation-specific** format, not a ZIP/JAR and not a Maven artifact. In a normal JDK, this container holds parts of `java.base` and many JDK modules; in a minimal custom image, it holds only the linked modules.
 
-Ví dụ:
+Example:
 
 ```text
 app-runtime/
 ├── bin/
 │   ├── java
-│   └── demo                 # launcher nếu jlink --launcher demo=... được dùng
+│   └── demo                 # launcher if jlink --launcher demo=... was used
 ├── conf/
 ├── legal/
 └── lib/
-    ├── modules              # MỘT FILE jimage; không phải folder các JAR
-    └── ...                  # shared libraries, config/internal data tùy nền tảng
+    ├── modules              # A SINGLE jimage FILE; not a folder of JARs
+    └── ...                  # shared libraries, config/internal data depending on platform
 ```
 
-Đây là **sơ đồ giản lược**. Tên file thực thi có thể là `java.exe`/`demo.exe` trên Windows; các thư mục/native libraries thực tế phụ thuộc JDK, OS và cấu hình `jlink`.
+This is a **simplified diagram**. Executable names may be `java.exe`/`demo.exe` on Windows; actual directories and native libraries depend on the JDK, OS, and `jlink` configuration.
 
-### 6.2. Xem nội dung qua công cụ `jimage`
+### 6.2. Inspecting Contents via the `jimage` Tool
 
-Sau khi đã tạo custom runtime:
+After creating the custom runtime:
 
 ```bash
-# Dùng jimage của JDK phát triển (image tối giản thường không có jimage tool)
+# Use jimage from the development JDK (minimal images usually lack the jimage tool)
 jimage info app-runtime/lib/modules
 jimage list app-runtime/lib/modules
 jimage verify app-runtime/lib/modules
 ```
 
-Các lệnh chính của `jimage`:
+Main commands of `jimage`:
 
-| Lệnh | Mục đích | Có chứng minh ứng dụng chạy đúng không? |
+| Command | Purpose | Proves the application runs correctly? |
 | --- | --- | --- |
-| `jimage info image/lib/modules` | Đọc metadata ở header | **Không** |
-| `jimage list image/lib/modules` | Liệt kê entry/class/resource theo module | **Không** |
-| `jimage verify image/lib/modules` | Kiểm tra một số điều kiện định dạng của `.class` entries | **Không**, vẫn phải chạy ứng dụng |
-| `jimage extract --dir out image/lib/modules` | Trích xuất entries để kiểm tra | **Không**; chỉ dùng cho chẩn đoán, không sửa trực tiếp image sản phẩm |
+| `jimage info image/lib/modules` | Reads metadata in the header | **No** |
+| `jimage list image/lib/modules` | Lists entries/classes/resources by module | **No** |
+| `jimage verify image/lib/modules` | Checks certain format conditions of `.class` entries | **No**, application still must be run |
+| `jimage extract --dir out image/lib/modules` | Extracts entries for inspection | **No**; diagnostic use only, do not edit production images directly |
 
-Trên Windows, truyền đường dẫn kiểu `.\\app-runtime\\lib\\modules` cho `jimage.exe` phù hợp với shell. File `lib/modules` **không** được thiết kế để bạn mở bằng `jar --list`; tương tự, `jimage` không phải lệnh để kiểm tra một modular JAR thông thường.
+On Windows, pass a path like `.\\app-runtime\\lib\\modules` to `jimage.exe` appropriate for the shell. The `lib/modules` file is **not** designed to be opened with `jar --list`; likewise, `jimage` is not the command to inspect a normal modular JAR.
 
-**Lưu ý an toàn:** `jimage extract` có thể tạo rất nhiều tệp. Chỉ dùng trong một thư mục kiểm tra riêng, không giải nén lên trên thư mục cài đặt JDK hoặc image đang được triển khai.
+**Safety note:** `jimage extract` can create a very large number of files. Only use it in a separate inspection directory; never extract on top of a JDK installation directory or a deployed image.
 
-### 6.3. Đường dẫn `jrt:/` khác một thư mục JAR
+### 6.3. The `jrt:/` Path Differs from a JAR Directory
 
-API filesystem `jrt:/` đại diện **module resources của runtime hiện tại**. Ví dụ, trong thông báo `jlink --verbose` khi dùng JEP 493, module `java.base` có thể xuất hiện dưới dạng:
+The `jrt:/` filesystem API represents **the module resources of the current runtime**. For example, in `jlink --verbose` output when using JEP 493, the `java.base` module may appear as:
 
 ```text
 Linking based on the current run-time image
 java.base jrt:/java.base (run-time image)
 ```
 
-Điều này nghĩa là `jlink` đọc module từ **runtime image đã được bản dựng JDK chuẩn bị cho chế độ linkable**, **không** có nghĩa `jrt:/java.base` là đường dẫn tới một modular JAR hay một `.jmod`.
+This means `jlink` reads the module from **the runtime image prepared by the JDK build for linkable mode**, **not** that `jrt:/java.base` is a path to a modular JAR or a `.jmod`.
 
-## 7. Runtime image: sản phẩm dùng để chạy ứng dụng
+## 7. Runtime Image: Product Used to Run Applications
 
-`jlink` kết hợp một tập các root modules với các phụ thuộc `requires` bắc cầu của chúng để tạo **runtime image**. Image tối giản có Java launcher, VM native libraries, file `lib/modules` và những resource cần thiết. Khi muốn **chạy ứng dụng mà không bắt người dùng cài full JDK**, có thể phân phối runtime này (và ứng dụng nếu cần) trong một gói cài đặt hoặc container phù hợp.
+`jlink` combines a set of root modules with their transitive `requires` dependencies to produce a **runtime image**. A minimal image contains the Java launcher, VM native libraries, the `lib/modules` file, and necessary resources. When you want to **run an application without requiring users to install a full JDK**, you can distribute this runtime (and the application if needed) inside an appropriate installer package or container.
 
-### 7.1. Tạo runtime có chính module ứng dụng trong image
+### 7.1. Creating a Runtime Containing the Application Module Itself
 
-Tiếp tục với modular JAR ở mục 4:
+Continuing with the modular JAR from Section 4:
 
 ```bash
 jlink \
@@ -263,129 +263,129 @@ jlink \
     --output app-runtime \
     --no-header-files --no-man-pages
 
-# Chạy image đã liên kết
+# Run the linked image
 ./app-runtime/bin/demo
 
-# Hoặc gọi java launcher rõ module/main class
+# Or invoke the java launcher specifying module/main class explicitly
 ./app-runtime/bin/java --module demo.app/demo.app.Main
 
-# Quan sát các module có trong image
+# Observe the modules present in the image
 ./app-runtime/bin/java --list-modules
 ```
 
-Đây là minh họa trên **JDK 24 hoặc JDK mới hơn có đầy đủ công cụ `jlink`**. Tùy bản phân phối:
+This is illustrated on **JDK 24 or a newer JDK with the full `jlink` tool**. Depending on the distribution:
 
-- JDK **có JMOD files**: `jlink` có thể dùng module ứng dụng trong `mlib` và module JDK từ `$JAVA_HOME/jmods` nếu cần (quy tắc module path của tool).
-- JDK **không có `jmods` nhưng đã bật JEP 493**: `jlink` có thể dùng module ứng dụng trong `mlib`, đồng thời lấy các module JDK từ **runtime image hiện tại**. Không cần tự tạo `java.base.jmod`.
-- Nếu cả packaged modules lẫn khả năng **link from runtime image** đều không có, phải dùng **JDK build phù hợp** chứ không chỉ thêm một JVM option lúc chạy ứng dụng.
+- JDK **with JMOD files**: `jlink` can use the application module in `mlib` and JDK modules from `$JAVA_HOME/jmods` if needed (following the tool's module path rules).
+- JDK **without `jmods` but with JEP 493 enabled**: `jlink` can use the application module in `mlib`, while taking JDK modules from the **current runtime image**. There is no need to create `java.base.jmod` manually.
+- If neither packaged modules nor the **link from runtime image** capability is present, a **suitable JDK build** must be used rather than just adding a JVM option when running the application.
 
-Với module `demo.app` có `requires java.logging`, image phải chứa ít nhất `demo.app`, `java.logging` và `java.base`. Lệnh `--list-modules` là bước kiểm tra trực tiếp. Có thể dùng `jdeps --print-module-deps mlib/demo.app.jar` để tham khảo phụ thuộc trước khi link; nhưng với **explicit root module**, `jlink --add-modules demo.app` tự tìm closure theo module graph.
+Because module `demo.app` has `requires java.logging`, the image must contain at least `demo.app`, `java.logging`, and `java.base`. Running `--list-modules` is a direct verification step. You can use `jdeps --print-module-deps mlib/demo.app.jar` to check dependencies before linking; however, with an **explicit root module**, `jlink --add-modules demo.app` automatically computes the closure from the module graph.
 
-**Quan trọng:** `jlink --output` yêu cầu đường dẫn output **chưa tồn tại**. Khi tạo image mới, dùng tên thư mục phiên bản mới hoặc dọn image cũ bằng quy trình build đã kiểm tra đường dẫn; không ghi đè trực tiếp image đang hoạt động.
+**Important:** `jlink --output` requires an output path that **does not yet exist**. When creating a new image, use a new versioned directory name or clean the old image through a path-verified build step; do not directly overwrite a live running image.
 
-### 7.2. Runtime image khác container image và `jpackage`
+### 7.2. Runtime Image Differs from Container Image and `jpackage`
 
-**Runtime image** là cây file Java runtime; **container image** như OCI/Docker còn gồm các layers, base OS, entrypoint và cấu hình triển khai. `jpackage` có thể tạo **application image**, installer hoặc bundle chứa runtime và launcher ứng dụng; nếu không cung cấp một runtime image, `jpackage` thường dùng `jlink` bên dưới.
+A **runtime image** is a Java runtime directory tree; a **container image** such as OCI/Docker also includes layers, a base OS, an entrypoint, and deployment configuration. `jpackage` can create an **application image**, installer, or bundle containing a runtime and application launcher; if no runtime image is provided, `jpackage` typically uses `jlink` underneath.
 
-Vì vậy:
+Therefore:
 
-- `jlink`: xây một **runtime image** theo module graph.
-- `jpackage`: đóng gói thành **ứng dụng có bộ runtime** và trải nghiệm cài đặt/phân phối.
-- OCI/Docker: đóng gói **filesystem và môi trường OS** để chạy ở hạ tầng container.
+- `jlink`: builds a **runtime image** from the module graph.
+- `jpackage`: packages an **application with a runtime** and an installation/distribution experience.
+- OCI/Docker: packages a **filesystem and OS environment** to run in container infrastructure.
 
-Một custom runtime image không phải **native executable của toàn bộ logic ứng dụng** và không thay thế kiểm thử runtime. Các kết quả khác như **AOT cache class loading/linking (JEP 483)** trong Java 24 cũng **khác** hoàn toàn quá trình `jlink` tạo runtime image: AOT cache tối ưu công việc JVM ở startup, còn `jlink` quyết định **tập module và cấu trúc runtime**.
+A custom runtime image is not a **native executable of all application logic** and does not replace runtime testing. Other results such as **AOT class loading/linking cache (JEP 483)** in Java 24 are also **completely different** from `jlink` creating a runtime image: the AOT cache optimizes JVM work at startup, whereas `jlink` determines the **set of modules and runtime structure**.
 
-## 8. JEP 493: vì sao `jlink` từ Java 24 không còn luôn cần `jmods`?
+## 8. JEP 493: Why `jlink` from Java 24 No Longer Always Needs `jmods`
 
-### 8.1. Tình huống trước và sau JEP 493
+### 8.1. Situation Before and After JEP 493
 
-Trước JDK 24, JDK thường có hai biểu diễn chứa nhiều nội dung trùng lặp:
+Before JDK 24, a JDK typically had two representations containing much duplicate content:
 
-1. **`$JAVA_HOME/jmods/*.jmod`**: các module đóng gói cho `jlink`.
-2. **`$JAVA_HOME/lib/modules`**: các lớp/resource của module **đã liên kết** trong runtime JDK, theo định dạng jimage.
+1. **`$JAVA_HOME/jmods/*.jmod`**: packaged modules for `jlink`.
+2. **`$JAVA_HOME/lib/modules`**: classes/resources of modules **already linked** in the JDK runtime, in jimage format.
 
-Do sự trùng lặp, một bộ JDK có thể tốn thêm đáng kể dung lượng tải về/lưu trữ. **JEP 493** cho phép bản dựng JDK có khả năng **liên kết từ runtime image hiện tại**, thay vì luôn phải giữ thêm các file JMOD. Đây là một tối ưu **quy trình đóng gói và công cụ**, không thay đổi ngữ nghĩa `requires`/`exports` hay biến một jimage thành modular JAR.
+Due to duplication, a JDK distribution could consume considerable extra download/storage space. **JEP 493** allows a JDK build to have the capability of **linking from the current runtime image**, instead of always having to retain JMOD files as well. This is a **packaging and tooling optimization**; it does not change `requires`/`exports` semantics or turn a jimage into a modular JAR.
 
-**Đặc biệt quan trọng:** Chế độ `--enable-linkable-runtime` là một **tùy chọn khi build JDK từ OpenJDK source**, ví dụ:
+**Crucially:** `--enable-linkable-runtime` is an **option when building the JDK from OpenJDK source**, for example:
 
 ```bash
-# Ví dụ cho người xây dựng bản phân phối JDK, KHÔNG phải lệnh của java/jlink:
+# Example for JDK distribution builders, NOT a java/jlink user command:
 bash configure --enable-linkable-runtime
 make images
 ```
 
-Đó **không** phải câu lệnh người dùng nên chạy trong project Java thông thường. Không có cú pháp `java --enable-linkable-runtime` hoặc `jlink --enable-linkable-runtime` để “bật” tính năng trên một JDK được phát hành sẵn nhưng thiếu hỗ trợ.
+That is **not** a command regular users should run in a normal Java project. There is no `java --enable-linkable-runtime` or `jlink --enable-linkable-runtime` syntax to "turn on" the feature in a prebuilt JDK that lacks support.
 
-### 8.2. Kiểm tra bản JDK hiện tại trước khi viết pipeline
+### 8.2. Checking the Current JDK Before Writing a Pipeline
 
 ```bash
 java --version
 jlink --help
 ```
 
-Trong JDK được build có khả năng JEP 493, phần cuối của `jlink --help` có thể chứa:
+In a JDK built with JEP 493 capability, the end of `jlink --help` may contain:
 
 ```text
 Capabilities:
       Linking from run-time image enabled
 ```
 
-Thử link một runtime tối giản cùng platform:
+Try linking a minimal runtime on the same platform:
 
 ```bash
 jlink --add-modules java.base --output image-base --verbose
 ./image-base/bin/java --version
 ```
 
-Nếu đang sử dụng chế độ link từ runtime, `--verbose` có thể in `Linking based on the current run-time image` và liệt kê nguồn `jrt:/...`. Trên JDK có JMODs, nguồn có thể là `.jmod`. **Không kết luận mọi JDK 24/25/26/27 đều in cùng một dòng**: phụ thuộc **vendor và cách bản JDK được build**.
+If using runtime-linking mode, `--verbose` may print `Linking based on the current run-time image` and list `jrt:/...` sources. On a JDK with JMODs, the sources may be `.jmod`. **Do not conclude that all JDK 24/25/26/27 releases print the same line**: it depends on the **vendor and how the JDK was built**.
 
-### 8.3. Giới hạn thực tế của JEP 493 cần biết
+### 8.3. Practical Limitations of JEP 493 to Know
 
-1. **Không bao gồm lại `jdk.jlink` khi link từ chính runtime image theo JEP 493.** Cơ chế này tránh việc tạo một image mới có thể tiếp tục tự link theo cách không hợp lệ. Nếu build đòi `jdk.jlink` hoặc dùng `--bind-services` kéo theo nó, cần xem lại module graph, JDK build và lỗi tool.
-2. **Cross-platform linking cần bộ module native của nền tảng đích.** Một JDK không có `jmods` ở Linux x64 không tự chứa native binaries của Windows x64 để tạo image cho Windows. Với nhu cầu này, cần bộ **JMOD cho target platform** tương thích với JDK được dùng để link, hoặc build trực tiếp trên nền tảng đích.
-3. **`ALL-MODULE-PATH` có yêu cầu mới từ JDK 24.** `jlink --add-modules ALL-MODULE-PATH` mà không có `--module-path` tường minh sẽ báo lỗi; không dùng mẹo cũ để “link tất cả JDK modules”. Để có image nhỏ, chọn root modules thực sự cần thiết.
-4. **Không phải công cụ liên kết mọi JAR bất kỳ.** Automatic modules trên module path không thể được `jlink` đóng thẳng như explicit modules. Khi cần package thư viện legacy, kiểm tra đường chạy classpath hoặc dùng công cụ phù hợp hơn.
-5. **Bản dựng JDK vẫn có thể giữ `jmods`.** `JEP 493` cho phép bỏ chúng, **không bắt buộc** tất cả vendor dùng mô hình đó; đừng coi việc thấy `jmods` là lỗi hoặc là JDK “chưa có Java 24”.
+1. **Does not allow including `jdk.jlink` again when linking from the runtime image under JEP 493.** This mechanism prevents creating a new image that could continue self-linking in an unsupported manner. If a build requires `jdk.jlink` or uses `--bind-services` and pulls it in, review the module graph, JDK build, and tool error.
+2. **Cross-platform linking requires native modules for the target platform.** A JMOD-less JDK on Linux x64 does not contain Windows x64 native binaries to create a Windows image. For that need, you require a **target-platform JMOD set** compatible with the JDK used to link, or to build directly on the target platform.
+3. **`ALL-MODULE-PATH` has a new requirement starting in JDK 24.** `jlink --add-modules ALL-MODULE-PATH` without an explicit `--module-path` reports an error; do not use the old trick to "link all JDK modules." For a small image, select only the root modules truly needed.
+4. **Not a tool for linking arbitrary JARs.** Automatic modules on the module path cannot be directly linked by `jlink` as explicit modules. When legacy libraries must be packaged, check classpath execution or use a more suitable tool.
+5. **JDK builds may still retain `jmods`.** `JEP 493` allows omitting them, **not forcing** every vendor to adopt that model; do not treat seeing `jmods` as an error or as a JDK "lacking Java 24."
 
-**Ví dụ có thật, không suy diễn cho mọi vendor:** [Eclipse Temurin 24 thông báo bật JEP 493 từ 24.0.0+36](https://adoptium.net/en-GB/news/2025/08/eclipse-temurin-jdk24-JEP493-enabled). Bài viết nhà phân phối nêu archive tải xuống và dung lượng sau cài đặt có thể giảm, đồng thời giải thích lỗi `jdk.jlink` và `ALL-MODULE-PATH`. Các con số giảm kích thước mang tính **bản phân phối và cách đóng gói**, không phải SLA cho mọi custom runtime.
+**Real-world example, without extrapolating to every vendor:** [Eclipse Temurin 24 announced enabling JEP 493 starting in 24.0.0+36](https://adoptium.net/en-GB/news/2025/08/eclipse-temurin-jdk24-JEP493-enabled). The distributor's article notes that download archives and installed sizes can decrease, and explains the `jdk.jlink` and `ALL-MODULE-PATH` errors. The size reduction figures are **specific to the distribution and packaging**, not an SLA for every custom runtime.
 
-## 9. Khi nào chọn định dạng và công cụ nào?
+## 9. When to Choose Which Format and Tool?
 
-| Mục tiêu thực tế | Nên bắt đầu từ | Lý do |
+| Practical goal | Where to start | Reason |
 | --- | --- | --- |
-| Xuất bản thư viện hoặc application module lên Maven/Gradle | **Modular JAR** | Portable, dùng được trên module path khi runtime và với `jlink` |
-| Gộp native library, commands, headers vào một module để link | **JMOD** | Chứa nhiều kiểu tài nguyên không thuộc JAR thông thường |
-| Muốn biết module/class/resource nào nằm trong custom runtime | **`jimage list`** với `lib/modules` | Xem chính container được runtime sử dụng |
-| Muốn chạy Java không cần full JDK trên server hoặc container | **`jlink` → runtime image** | Chỉ chứa root modules và dependencies cần thiết |
-| Muốn đóng gói app/installer có launcher và runtime riêng | **`jpackage`** | Hỗ trợ quy trình phân phối sản phẩm, có thể nhận image từ `jlink` |
-| Muốn tính root JDK modules của một JAR trước khi link | **`jdeps --print-module-deps`** | Phân tích dependencies có thể xác định tĩnh; cần kiểm thử reflection/services |
-| Muốn tối ưu JVM startup bằng hồ sơ nạp lớp | **JEP 483 AOT cache**, không phải jimage/JMOD | Cơ chế tối ưu khác với lựa chọn module của image |
-| Muốn tạo image cho OS/CPU khác máy đang chạy | **Build trên target OS hoặc bộ JMOD target** | Runtime native binaries phải đúng platform |
+| Publish a library or application module to Maven/Gradle | **Modular JAR** | Portable, usable on the module path at runtime and with `jlink` |
+| Bundle native libraries, commands, headers into a module for linking | **JMOD** | Supports resource types outside normal JARs |
+| Find out which modules/classes/resources are inside a custom runtime | **`jimage list`** on `lib/modules` | Inspects the actual container used by the runtime |
+| Run Java without a full JDK on servers or containers | **`jlink` → runtime image** | Contains only required root modules and dependencies |
+| Package an app/installer with a launcher and dedicated runtime | **`jpackage`** | Supports product distribution workflows; can accept an image from `jlink` |
+| Compute root JDK modules of a JAR before linking | **`jdeps --print-module-deps`** | Analyzes statically determinable dependencies; requires testing reflection/services |
+| Optimize JVM startup with class-loading profiles | **JEP 483 AOT cache**, not jimage/JMOD | Different optimization mechanism from image module selection |
+| Create an image for a different OS/CPU from the build machine | **Build on target OS or use target JMOD set** | Runtime native binaries must match the platform |
 
-**Lựa chọn theo khả năng hỗ trợ lâu dài:** `jlink` và `jpackage` vẫn là công cụ hữu ích trên JDK mới. Bản Java 24 đã kết thúc chu kỳ phát hành thường xuyên, vì thế khi dùng trong production cần chọn một JDK/vendor đang được cập nhật bảo mật và dùng **toolchain/runtime của chính JDK đó** để tạo image. Không lấy một runtime image từ Java 24 rồi ghép module của Java 27 vào chỉ vì đều là Java modular.
+**Choosing based on long-term support:** `jlink` and `jpackage` remain useful tools on newer JDKs. Java 24 has ended its regular release cycle, so in production choose a JDK/vendor still receiving security updates and use **that JDK's own toolchain/runtime** to build images. Do not take a Java 24 runtime image and graft Java 27 modules onto it merely because both are modular Java.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| Script báo không thấy `$JAVA_HOME/jmods` | JDK được build JEP 493 không kèm packaged modules | Chạy `jlink --help`, tìm `Linking from run-time image enabled`; không tự tạo JMOD giả |
-| `Error: module java.base not found` | `jlink` không tìm được JDK modules và JDK không hỗ trợ link từ current runtime, hoặc module path bị cấu hình sai | Kiểm tra JDK build, path, `--verbose`; dùng JDK/linking source phù hợp |
-| `automatic module cannot be used with jlink` | Dependency là JAR automatic module, không có descriptor thực | Dùng explicit modular JAR hoặc để legacy JAR ngoài image theo chiến lược classpath |
-| `jlink ... jdk.jlink module` báo lỗi trên JDK không có JMODs | Giới hạn JEP 493 khi link từ runtime image, có thể bị kéo vào do service binding | Không đưa `jdk.jlink` vào image trong mode này; nếu cần tool chain, giữ JDK đầy đủ |
-| `--add-modules ALL-MODULE-PATH` báo phải chỉ định module path | Hành vi từ JDK 24 yêu cầu `--module-path` tường minh | Dùng danh sách root modules thật; chỉ sử dụng `ALL-MODULE-PATH` khi có module path tường minh |
-| `java --module-path x.jmod` không chạy | JMOD không phải định dạng runtime được module loader nhận | Link thành image trước, hoặc dùng modular JAR để chạy trực tiếp |
-| `jar tf image/lib/modules` thất bại | File `lib/modules` **không phải ZIP/JAR** | Dùng `jimage list image/lib/modules` |
-| Image có `java.base` nhưng ứng dụng lỗi thiếu `java.sql`, `java.net.http`… | Chọn root modules chưa đủ, dynamic/reflection/service providers bị bỏ sót | `java --list-modules` trên image; `jdeps`, `--bind-services` khi hợp lý, kiểm thử integration |
-| Image chạy trên Linux x64, thất bại trên Windows/ARM | Runtime image chứa native binaries platform-specific | Tạo image đúng target platform, không copy image tùy ý |
-| Image bị thiếu ứng dụng `com.example` | Chỉ link JDK modules; ứng dụng vẫn nằm ở external JAR hoặc chưa đưa vào `--add-modules` | Chọn một trong hai chiến lược: link explicit app module hoặc phân phối app JAR riêng + launcher tương ứng |
-| `jimage` command không tồn tại trong custom image tối giản | Tool `jimage` nằm trong JDK, không nhất thiết được đưa vào image | Dùng `$JAVA_HOME/bin/jimage` của JDK phát triển để kiểm tra `lib/modules` |
-| Output image đã tồn tại | `jlink --output` không ghi đè image cũ | Tạo thư mục output mới, quản lý qua revision và kiểm thử trước khi deploy |
+| Script reports `$JAVA_HOME/jmods` missing | JEP 493-built JDK omits packaged modules | Run `jlink --help`, look for `Linking from run-time image enabled`; do not fabricate dummy JMODs |
+| `Error: module java.base not found` | `jlink` cannot find JDK modules and JDK lacks link-from-current-runtime support, or module path is misconfigured | Check JDK build, paths, `--verbose`; use a suitable JDK/linking source |
+| `automatic module cannot be used with jlink` | Dependency is an automatic-module JAR lacking a real descriptor | Use an explicit modular JAR or leave legacy JARs outside the image via classpath strategy |
+| `jlink ... jdk.jlink module` errors on a JMOD-less JDK | JEP 493 restriction when linking from runtime image, possibly pulled in via service binding | Exclude `jdk.jlink` from the image in this mode; if a toolchain is needed, keep a full JDK |
+| `--add-modules ALL-MODULE-PATH` says module path must be specified | JDK 24+ behavior requires an explicit `--module-path` | Use an actual list of root modules; only use `ALL-MODULE-PATH` with an explicit module path |
+| `java --module-path x.jmod` fails to run | JMOD is not a runtime format recognized by the module loader | Link into an image first, or use a modular JAR to run directly |
+| `jar tf image/lib/modules` fails | `lib/modules` is **not a ZIP/JAR** | Use `jimage list image/lib/modules` |
+| Image has `java.base` but app fails missing `java.sql`, `java.net.http`… | Insufficient root modules selected; dynamic/reflection/service providers missed | Run `java --list-modules` on the image; use `jdeps`, `--bind-services` where appropriate, integration tests |
+| Image runs on Linux x64, fails on Windows/ARM | Runtime image contains platform-specific native binaries | Build the image for the target platform rather than copying images arbitrarily |
+| Image is missing application `com.example` | Only JDK modules were linked; app stays in external JAR or omitted from `--add-modules` | Pick one strategy: link explicit app module or ship app JAR separately + matching launcher |
+| `jimage` command does not exist in minimal custom image | The `jimage` tool resides in the JDK, not necessarily included in the image | Use `$JAVA_HOME/bin/jimage` from the development JDK to inspect `lib/modules` |
+| Output image already exists | `jlink --output` does not overwrite an existing image | Create a new output directory, manage revisions, and test before deploying |
 
-### 10.1. Vì sao chỉ dùng `jdeps` chưa đủ?
+### 10.1. Why `jdeps` Alone Is Not Enough
 
-`jdeps` phân tích phụ thuộc bytecode/descriptor đã biết. Nhưng trong một ứng dụng có **reflection, `ServiceLoader`, JCA providers, JDBC drivers, serialization hoặc dynamic class loading**, các module cần ở runtime có thể không xuất hiện đầy đủ khi chỉ phân tích tĩnh. Dùng `--bind-services` khi cần bổ sung providers, nhưng phải kiểm tra **module graph thực tế** và khả năng JEP 493 có hạn chế với `jdk.jlink`. Đưa image vào integration tests trong môi trường giống production.
+`jdeps` analyzes known bytecode/descriptor dependencies. However, in an application using **reflection, `ServiceLoader`, JCA providers, JDBC drivers, serialization, or dynamic class loading**, modules needed at runtime may not show up fully in static analysis. Use `--bind-services` when providers need to be included, but verify the **actual module graph** and JEP 493's restriction on `jdk.jlink`. Run the image through integration tests in a production-like environment.
 
-### 10.2. Kiểm tra image trên đường triển khai thật
+### 10.2. Verifying the Image on a Real Deployment Path
 
 ```bash
 ./app-runtime/bin/java --version
@@ -393,37 +393,37 @@ Nếu đang sử dụng chế độ link từ runtime, `--verbose` có thể in 
 ./app-runtime/bin/demo
 ```
 
-Các bước tối thiểu nên có: kiểm tra **exit code**, class/module graph, cấu hình native libraries, chứng chỉ TLS, locale, provider và chức năng nghiệp vụ. Đừng chỉ đánh giá bằng kích thước thư mục output; giảm kích thước nhưng bỏ mất `jdk.crypto.ec` hoặc `jdk.localedata` có thể làm tính năng thực tế lỗi.
+Minimum steps should include checking **exit codes**, class/module graph, native library configuration, TLS certificates, locales, providers, and business functionality. Do not evaluate solely by output directory size; shrinking size while dropping `jdk.crypto.ec` or `jdk.localedata` can break real features.
 
-## 11. Liên hệ với Java 24 và các phiên bản hiện nay
+## 11. Relation to Java 24 and Current Releases
 
-**Phần vẫn đúng trên JDK 25–27:** modular JAR là định dạng runtime module hữu dụng; JMOD hợp lệ cho compile/link; file `lib/modules` là jimage container; `jlink` tạo custom runtime image; `jpackage` hỗ trợ phân phối app. Khả năng JEP 493 **không cần JMOD của chính JDK** tiếp tục là một lựa chọn theo **cách build của nhà phân phối**, nên luôn kiểm tra `jlink --help` thay vì dựa vào version number đơn lẻ.
+**What remains true on JDK 25–27:** modular JARs are a useful runtime module format; JMODs are valid for compile/link; `lib/modules` is a jimage container; `jlink` builds custom runtime images; `jpackage` supports app distribution. The JEP 493 capability of **not needing the JDK's own JMODs** continues to be an option determined by **how the distributor builds the JDK**, so always check `jlink --help` rather than relying on a single version number.
 
-**Phần cần đọc lại khi nâng cấp:** lệnh và plugin `jlink` có thể thay đổi. Chẳng hạn Javadoc `jlink` của Java 24 vẫn liệt kê các giá trị nén `--compress=0/1/2`, trong khi Java 27 khuyến nghị cú pháp `--compress=zip-{0..9}` và đánh dấu các giá trị số cũ là deprecated. Vì vậy, ví dụ chính của bài **không** phụ thuộc một flag compression cụ thể; nếu tối ưu kích thước hãy xem `jlink --help` của **JDK đang chạy**.
+**What requires re-reading on upgrade:** `jlink` options and plugins can change. For instance, Java 24 `jlink` Javadoc still lists compression values `--compress=0/1/2`, whereas Java 27 recommends `--compress=zip-{0..9}` and marks the older numeric values as deprecated. Therefore, the main examples in this lesson **do not** depend on a specific compression flag; when optimizing size, consult `jlink --help` on the **JDK actually running**.
 
-**Không trộn nhiều cơ chế:** JDK 24 còn có **AOT class loading/linking (JEP 483)**, **Class-File API (JEP 484)**, cải tiến **virtual threads (JEP 491)**, Stream Gatherers và các thuật toán mật mã hậu lượng tử. Các tính năng đó không biến JMOD/JAR thành jimage và không tự xác định module graph của runtime. Kiểm thử riêng cho image-linking, tính đúng đắn của chương trình, startup/throughput và khả năng bảo mật khi nâng cấp.
+**Do not conflate mechanisms:** JDK 24 also includes **AOT class loading/linking (JEP 483)**, **Class-File API (JEP 484)**, **virtual threads improvements (JEP 491)**, Stream Gatherers, and post-quantum cryptography algorithms. Those features do not turn a JMOD/JAR into a jimage and do not automatically determine a runtime's module graph. Test image-linking, program correctness, startup/throughput, and security separately when upgrading.
 
-## 12. Checklist triển khai và nguồn tài liệu
+## 12. Implementation Checklist and References
 
-1. **Nắm định dạng:** modular JAR có descriptor để chạy/link; JMOD compile/link; jimage ở `lib/modules`; runtime image gồm cả cây thư mục.
-2. **Đúng JDK đích:** kiểm tra `java --version`, `jlink --version`, platform và vendor. Dùng toolchain/target modules tương thích.
-3. **Phát hiện JEP 493:** chạy `jlink --help`; **không giả định** `$JAVA_HOME/jmods` tồn tại từ JDK 24.
-4. **Chuẩn bị root modules:** viết `module-info.java` đúng, đưa explicit modules lên `--module-path` và chọn `--add-modules` phù hợp.
-5. **Tạo image ở đường dẫn mới:** `jlink --module-path ... --add-modules ... --output ...`; tránh trộn JAR/JMOD của các JDK release khác nhau.
-6. **Xác minh nội dung:** `<image>/bin/java --list-modules`, `jimage list <image>/lib/modules` và bài kiểm thử chạy được trên image thật.
-7. **Kiểm tra dependencies động:** reflection, service providers, JDBC, security, locale, native libraries và các module chỉ dùng khi có input đặc biệt.
-8. **Phân phối an toàn:** pin version, lưu provenance/SBOM, ký artifact nếu cần; phát hành và cập nhật **toàn bộ runtime image** khi sửa JDK hoặc library, không chỉ copy lẻ `lib/modules`.
-9. **Nếu cross-platform:** build trên target OS/CPU hoặc dùng JMOD đúng platform; không xem JEP 493 là công cụ tự biên dịch native binary cho hệ khác.
-10. **Lựa chọn hợp lý:** ưu tiên modular JAR khi phát hành Java library; JMOD khi thực sự cần native resources; `jlink`/`jpackage` khi cần runtime/installer độc lập.
+1. **Know the formats:** modular JARs have a descriptor for running/linking; JMODs are for compile/link; jimage lives at `lib/modules`; runtime images comprise the entire directory tree.
+2. **Match the target JDK:** check `java --version`, `jlink --version`, platform, and vendor. Use a compatible toolchain and target modules.
+3. **Detect JEP 493:** run `jlink --help`; **do not assume** `$JAVA_HOME/jmods` exists starting in JDK 24.
+4. **Prepare root modules:** write `module-info.java` properly, put explicit modules on `--module-path`, and select appropriate `--add-modules`.
+5. **Create image at a new path:** `jlink --module-path ... --add-modules ... --output ...`; avoid mixing JARs/JMODs from different JDK releases.
+6. **Verify contents:** `<image>/bin/java --list-modules`, `jimage list <image>/lib/modules`, and runnable tests on the actual image.
+7. **Check dynamic dependencies:** reflection, service providers, JDBC, security, locales, native libraries, and modules only used under specific inputs.
+8. **Distribute safely:** pin versions, store provenance/SBOM, sign artifacts if required; release and update the **entire runtime image** when patching the JDK or libraries, rather than copying `lib/modules` piecemeal.
+9. **If cross-platform:** build on target OS/CPU or use platform-matching JMODs; do not treat JEP 493 as a tool that compiles native binaries for other systems.
+10. **Make sensible choices:** prefer modular JARs when publishing Java libraries; JMOD when native resources are truly needed; `jlink`/`jpackage` when a standalone runtime/installer is needed.
 
-### Nguồn chính thức và tài liệu theo phiên bản
+### Official Sources and Versioned Documentation
 
-1. [OpenJDK — JEP 493: Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493): mục tiêu giảm dung lượng JDK, hỗ trợ `jlink` dùng module từ runtime image khi bản JDK được build với tính năng này; các hạn chế.
-2. [Oracle Java 24 — `jlink` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html): mô tả link modules, `--module-path`, `--add-modules`, `--output`, `--launcher` và các tùy chọn image.
-3. [Oracle Java 24 — `jmod` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html): JMOD là định dạng **compile/link**, không phải runtime; các chế độ `create`, `list`, `describe` và native resources.
-4. [Oracle Java 24 — module `jdk.jlink`](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jlink/module-summary.html): vai trò các công cụ `jlink`, `jmod`, `jimage` và lưu ý `jimage` chỉ có CLI, không có API `ToolProvider` tương ứng.
-5. [Oracle Java 24 — `jdeps` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html): `--print-module-deps` hỗ trợ xác định tập module để dùng với `jlink`.
-6. [Oracle Java 27 — `jlink` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): chức năng `jlink` hiện hành, thay đổi giá trị `--compress`, lưu ý đọc theo release.
-7. [Eclipse Temurin — JDK 24 enables JEP 493](https://adoptium.net/en-GB/news/2025/08/eclipse-temurin-jdk24-JEP493-enabled): ví dụ vendor **không kèm thư mục `jmods`**, nhận diện `Linking from run-time image enabled`, lỗi `jdk.jlink`/`ALL-MODULE-PATH` và cross-platform linking.
-8. [Oracle Java 24 — Packaging Overview](https://docs.oracle.com/en/java/javase/24/jpackage/packaging-overview.html): phân biệt runtime image do `jlink` tạo với application image/installer do `jpackage` tạo.
-9. [JEP 220 — Modular Run-Time Images](https://openjdk.org/jeps/220): nguồn gốc định dạng runtime image từ Java 9; chỉ dùng để hiểu nền tảng, không sao chép cách quản lý `rt.jar` đã lỗi thời.
+1. [OpenJDK — JEP 493: Linking Run-Time Images without JMODs](https://openjdk.org/jeps/493): goal of reducing JDK size, supporting `jlink` using modules from the runtime image when built with this feature; limitations.
+2. [Oracle Java 24 — `jlink` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jlink.html): describes linking modules, `--module-path`, `--add-modules`, `--output`, `--launcher`, and image options.
+3. [Oracle Java 24 — `jmod` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jmod.html): JMOD as a **compile/link** format, not runtime; `create`, `list`, `describe` modes and native resources.
+4. [Oracle Java 24 — `jdk.jlink` module](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.jlink/module-summary.html): roles of `jlink`, `jmod`, `jimage`, noting `jimage` is CLI-only without a corresponding `ToolProvider` API.
+5. [Oracle Java 24 — `jdeps` command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jdeps.html): `--print-module-deps` assists in identifying module sets for use with `jlink`.
+6. [Oracle Java 27 — `jlink` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jlink.html): current `jlink` functionality, `--compress` value changes, reminder to read per release.
+7. [Eclipse Temurin — JDK 24 enables JEP 493](https://adoptium.net/en-GB/news/2025/08/eclipse-temurin-jdk24-JEP493-enabled): vendor example **omitting the `jmods` directory**, recognizing `Linking from run-time image enabled`, `jdk.jlink`/`ALL-MODULE-PATH` errors, and cross-platform linking.
+8. [Oracle Java 24 — Packaging Overview](https://docs.oracle.com/en/java/javase/24/jpackage/packaging-overview.html): distinguishes runtime images created by `jlink` from application images/installers created by `jpackage`.
+9. [JEP 220 — Modular Run-Time Images](https://openjdk.org/jeps/220): origin of the runtime image format since Java 9; use only for foundational understanding, not to copy obsolete `rt.jar` management patterns.

@@ -1,63 +1,63 @@
-# Clock cố định và các ranh giới ngày giờ trong Java
+# Fixed Clocks and Date-Time Boundaries in Java
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Ứng dụng thường phải xử lý những quy tắc phụ thuộc thời điểm: đơn hàng hết hạn lúc nửa đêm, báo cáo theo ngày địa phương, lịch làm việc, thời hạn thanh toán, sự kiện lặp lại theo múi giờ hoặc khoảng thời gian có thay đổi giờ mùa hè. Nếu code gọi trực tiếp thời gian hệ thống ở khắp nơi, test sẽ phụ thuộc vào ngày/giờ thực tế, môi trường chạy và múi giờ máy.
+Applications frequently have to enforce time-dependent rules: orders expiring at midnight, local daily reports, work schedules, payment deadlines, recurring events across time zones, or intervals spanning daylight-saving changes. If code calls system time directly everywhere, tests become dependent on the actual date/time, runtime environment, and host time zone.
 
-Trong chủ đề **Kiểm thử và tối ưu**, bài học này tập trung vào cách làm cho logic thời gian có thể kiểm thử lặp lại. Java cung cấp **java.time.Clock** để biểu diễn nguồn thời gian có thể thay thế. Nhờ truyền Clock vào logic nghiệp vụ, test có thể dùng **Clock.fixed** để luôn quan sát một thời điểm xác định. Các kiểu **Instant, LocalDate, LocalTime, LocalDateTime, ZonedDateTime, ZoneId, ZoneRules, Duration và Period** giúp mô hình hóa các ranh giới thời gian một cách rõ ràng.
+Within **Testing and Optimization**, this lesson focuses on making time-based logic repeatably testable. Java provides **`java.time.Clock`** to represent a swappable time source. By passing `Clock` into business logic, tests can use **`Clock.fixed`** to always observe a deterministic point in time. The types **`Instant`, `LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, `ZoneId`, `ZoneRules`, `Duration`, and `Period`** model time boundaries explicitly.
 
-Các API trong bài thuộc java.time, có từ Java 8 và vẫn được duy trì trong JDK hiện đại. Ví dụ dùng Java 17+, biên dịch bằng **javac --release 17**; stdout được kiểm tra trên **OpenJDK 24.0.2**.
+The APIs in this article belong to `java.time`, available since Java 8 and maintained in modern JDKs. Examples target Java 17+, compiled with **`javac --release 17`**; stdout was verified on **OpenJDK 24.0.2**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thời điểm tuyệt đối (Instant), ngày địa phương (LocalDate), giờ địa phương (LocalTime) và ngày giờ có múi giờ.
-2. Dùng Clock.fixed để tạo test không phụ thuộc đồng hồ hệ thống.
-3. Truyền Clock qua constructor hoặc method thay vì gọi now() trực tiếp trong logic nghiệp vụ.
-4. Dùng Clock.offset và Clock.tick để mô phỏng thời gian tương lai/quá khứ và độ chính xác theo đơn vị.
-5. Xác định đầu ngày và đầu ngày kế tiếp theo ZoneId.
-6. Xây dựng khoảng thời gian **[start, end)** gồm start và loại trừ end.
-7. Kiểm thử ngày DST có 23 giờ hoặc 25 giờ.
-8. Hiểu DST gap (giờ địa phương không tồn tại) và overlap (giờ địa phương xuất hiện hai lần).
-9. Chọn chính sách rõ ràng khi chuyển LocalDateTime thành ZonedDateTime.
-10. Phân biệt Period (lịch) và Duration (thời lượng thực).
-11. Tách múi giờ nghiệp vụ khỏi múi giờ mặc định của máy.
-12. Viết test ổn định cho hết hạn, ngày nhuận, cuối tháng, ranh giới nửa đêm và thời điểm chuyển DST.
-13. Biết khi nào cần Clock và khi nào cần đồng hồ đơn điệu System.nanoTime().
+1. Distinguish an absolute instant (`Instant`), local date (`LocalDate`), local time (`LocalTime`), and zoned date-time.
+2. Use `Clock.fixed` to create tests independent of the system clock.
+3. Pass `Clock` via constructors or methods instead of calling `now()` directly inside business logic.
+4. Use `Clock.offset` and `Clock.tick` to simulate past/future time and unit-level precision.
+5. Determine start of day and start of next day by `ZoneId`.
+6. Construct intervals **`[start, end)`** inclusive of `start` and exclusive of `end`.
+7. Test 23-hour or 25-hour DST days.
+8. Understand DST gaps (non-existent local times) and overlaps (local times occurring twice).
+9. Choose an explicit policy when converting `LocalDateTime` to `ZonedDateTime`.
+10. Distinguish `Period` (calendar) from `Duration` (elapsed time).
+11. Decouple business time zones from the host machine's default time zone.
+12. Write stable tests for expirations, leap days, month-ends, midnight boundaries, and DST transitions.
+13. Know when `Clock` is needed versus the monotonic `System.nanoTime()` clock.
 
-## 2. Những khái niệm thời gian cần tách biệt
+## 2. Time concepts to keep separate
 
-Một lỗi phổ biến là dùng một kiểu ngày giờ cho mọi tình huống. Java có các kiểu riêng để biểu diễn các khái niệm khác nhau:
+A common mistake is using one date-time type for every scenario. Java provides distinct types to represent distinct concepts:
 
-| Kiểu | Ý nghĩa | Có múi giờ/offset không? |
+| Type | Meaning | Has time zone/offset? |
 |---|---|---|
-| Instant | Một điểm duy nhất trên timeline UTC | Không lưu ZoneId; đại diện thời điểm tuyệt đối |
-| LocalDate | Ngày lịch, ví dụ 2025-01-31 | Không |
-| LocalTime | Giờ trong ngày, ví dụ 09:30 | Không |
-| LocalDateTime | Ngày + giờ trên đồng hồ địa phương | Không |
-| ZoneId | Quy tắc múi giờ, ví dụ America/New_York | Là định danh quy tắc |
-| ZoneOffset | Độ lệch cố định so với UTC, ví dụ -05:00 | Offset cố định |
-| ZonedDateTime | Ngày giờ địa phương + ZoneId + offset được áp dụng | Có |
-| Duration | Khoảng thời gian theo giây/nanosecond | Không gắn vùng |
-| Period | Khoảng thời gian theo năm/tháng/ngày lịch | Không gắn vùng |
+| `Instant` | A single point on the UTC timeline | Stores no `ZoneId`; represents an absolute instant |
+| `LocalDate` | A calendar date, e.g. `2025-01-31` | No |
+| `LocalTime` | Time of day, e.g. `09:30` | No |
+| `LocalDateTime` | Date + time on a local wall clock | No |
+| `ZoneId` | Time-zone rules, e.g. `America/New_York` | Rule identifier |
+| `ZoneOffset` | Fixed offset from UTC, e.g. `-05:00` | Fixed offset |
+| `ZonedDateTime` | Local date-time + `ZoneId` + resolved offset | Yes |
+| `Duration` | Time span in seconds/nanoseconds | Not zone-bound |
+| `Period` | Time span in calendar years/months/days | Not zone-bound |
 
-### Instant là thời điểm, LocalDateTime là giờ trên đồng hồ
+### Instant is a point in time; LocalDateTime is wall-clock time
 
-Ví dụ 2024-03-10T06:30:00Z là một Instant duy nhất. Cùng thời điểm đó, ở New York có thể là 01:30 với offset -05:00; sau chuyển DST, một Instant khác có thể hiển thị là 03:30 với offset -04:00.
+For example, `2024-03-10T06:30:00Z` is a single `Instant`. At that exact moment, New York might read `01:30` with offset `-05:00`; after a DST transition, another `Instant` might display as `03:30` with offset `-04:00`.
 
-LocalDateTime 2024-03-10T02:30 tự nó không xác định được Instant nào. Muốn chuyển thành thời điểm, cần một ZoneId và xử lý quy tắc vùng tại ngày giờ đó.
+`LocalDateTime` `2024-03-10T02:30` by itself does not identify any `Instant`. Converting it to an instant requires a `ZoneId` and handling zone rules at that date and time.
 
-### ZoneId và ZoneOffset khác nhau
+### ZoneId and ZoneOffset differ
 
-- ZoneOffset.of("-05:00") biểu diễn offset cố định; nó không tự chuyển thành -04:00 khi New York đổi DST.
-- ZoneId.of("America/New_York") mang quy tắc vùng theo dữ liệu time-zone của runtime; offset thay đổi theo thời điểm.
-- Với lịch dân sự, họp, ngày làm việc, hạn theo vùng địa lý, thường cần **ZoneId vùng**.
-- Với timestamp từ giao thức hoặc thời điểm tuyệt đối, dùng Instant; chỉ chuyển sang vùng khi hiển thị hoặc áp dụng quy tắc địa phương.
+- `ZoneOffset.of("-05:00")` represents a fixed offset; it does not automatically shift to `-04:00` when New York switches DST.
+- `ZoneId.of("America/New_York")` carries region rules from the runtime's time-zone database; its offset changes over time.
+- For civil calendars, meetings, workdays, and regional deadlines, a **region `ZoneId`** is usually needed.
+- For protocol timestamps or absolute points in time, use `Instant`; convert to a zone only for display or applying local rules.
 
-**Không dùng tên viết tắt mơ hồ** như EST, CST để thay cho region ID nếu nghiệp vụ cần quy tắc DST. Ưu tiên các ID rõ ràng như America/New_York, Europe/Paris, Asia/Ho_Chi_Minh.
+**Do not use ambiguous abbreviations** like `EST` or `CST` in place of region IDs when business logic requires DST rules. Prefer explicit IDs such as `America/New_York`, `Europe/Paris`, or `Asia/Ho_Chi_Minh`.
 
-## 3. Clock là nguồn thời gian có thể thay thế
+## 3. Clock is a swappable time source
 
-Clock là một abstraction cung cấp instant hiện tại và zone dùng để chuyển instant thành ngày giờ địa phương. Các factory thường dùng:
+`Clock` is an abstraction providing the current instant and a zone used to convert instants to local date-times. Common factories:
 
 ~~~java
 Clock systemUtc = Clock.systemUTC();
@@ -66,33 +66,34 @@ Clock fixed = Clock.fixed(
         Instant.parse("2025-01-31T23:30:00Z"), ZoneOffset.UTC);
 ~~~
 
-- Clock.systemUTC() cung cấp thời gian hệ thống với UTC.
-- Clock.system(zone) cung cấp thời gian hệ thống theo zone tường minh.
-- Clock.systemDefaultZone() dùng default zone của máy; phù hợp khi thật sự muốn theo cấu hình host, nhưng tạo phụ thuộc môi trường.
-- Clock.fixed(instant, zone) luôn trả cùng một instant.
-- Clock.offset(baseClock, duration) tạo clock trả thời điểm lệch một khoảng so với clock gốc.
-- Clock.tick(baseClock, duration) tạo clock làm tròn/truncate theo đơn vị tick được chỉ định.
+- `Clock.systemUTC()` provides system time in UTC.
+- `Clock.system(zone)` provides system time in an explicit zone.
+- `Clock.systemDefaultZone()` uses the machine's default zone; appropriate when genuinely following host settings, though it introduces environment dependency.
+- `Clock.fixed(instant, zone)` always returns the same instant.
+- `Clock.offset(baseClock, duration)` creates a clock offset by a duration relative to the base clock.
+- `Clock.tick(baseClock, duration)` creates a clock that truncates to the specified tick unit.
 
-Clock là object immutable/thread-safe theo các implementation chuẩn của API. Clock.fixed đặc biệt hữu ích trong test vì không phụ thuộc thời gian chạy thực.
+Standard `Clock` implementations are immutable and thread-safe per the API. `Clock.fixed` is especially useful in tests because it does not depend on real elapsed time.
 
-### Vì sao Clock.fixed không phải đồng hồ thật?
+### Why is Clock.fixed not a ticking clock?
 
-Nó luôn trả cùng một Instant; chờ 10 giây không làm thời gian tăng. Đây là chủ đích: test có thể tái lập. Nếu cần mô phỏng tiến về tương lai, dùng Clock.offset hoặc một abstraction clock do test kiểm soát.
+It always returns the same `Instant`; waiting 10 seconds does not advance time. This is intentional so tests are reproducible. If you need to simulate advancing into the future, use `Clock.offset` or a test-controlled clock abstraction.
 
-### Đừng gọi now() không tham số sâu trong nghiệp vụ
+### Do not call zero-argument now() deep in business logic
 
 ~~~java
-// Khó kiểm thử vì phụ thuộc đồng hồ hệ thống:
+// Hard to test because it depends on the system clock:
 LocalDate today = LocalDate.now();
 
-// Có thể kiểm soát trong test:
+// Controllable in tests:
 LocalDate today = LocalDate.now(clock);
 ~~~
 
-Các phương thức now(clock) cho phép thay nguồn thời gian. Nếu một class có nhiều thao tác phụ thuộc thời điểm, truyền Clock qua constructor để tất cả dùng chung một nguồn thời gian và zone rõ ràng.
-## 4. Ví dụ Java hoàn chỉnh 1 — kiểm soát thời gian bằng Clock.fixed
+The `now(clock)` methods allow swapping the time source. If a class has multiple time-dependent operations, pass `Clock` via its constructor so all operations share an explicit time source and zone.
 
-Tạo file **FixedClockDemo.java**:
+## 4. Complete Java example 1 — controlling time with Clock.fixed
+
+Create **`FixedClockDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -111,14 +112,14 @@ public class FixedClockDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 FixedClockDemo.java
 java FixedClockDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 instant=2024-03-10T06:30:00Z
@@ -128,30 +129,30 @@ zoned=2024-03-10T01:30-05:00[America/New_York]
 utc=2024-03-10T06:30:00Z
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Instant.parse tạo một điểm thời gian xác định trên UTC timeline.
-2. Clock.fixed ghim clock vào đúng instant đó và mang zone America/New_York.
-3. Instant.now(clock) vẫn trả cùng instant; zone không làm thay đổi thời điểm tuyệt đối.
-4. LocalDate.now(clock) và LocalTime.now(clock) chuyển instant sang ngày/giờ theo zone của clock.
-5. clock.withZone(UTC) tạo clock khác zone nhưng giữ nguyên instant. Thay zone không cộng/trừ thời gian.
-6. Chương trình không phụ thuộc thời gian thực, nên output ổn định khi chạy lại với cùng JDK/time-zone rules.
+1. `Instant.parse` creates a deterministic point on the UTC timeline.
+2. `Clock.fixed` pins the clock to that exact instant and carries zone `America/New_York`.
+3. `Instant.now(clock)` still returns the same instant; the zone does not change the absolute point in time.
+4. `LocalDate.now(clock)` and `LocalTime.now(clock)` convert the instant to date/time in the clock's zone.
+5. `clock.withZone(UTC)` creates a clock with a different zone while preserving the instant. Changing zones does not add or subtract time.
+6. The program does not depend on wall-clock time, so output stays stable across runs with the same JDK/time-zone rules.
 
-### Fixed clock hữu ích ở đâu?
+### Where is a fixed clock useful?
 
-- Kiểm tra hạn thanh toán đúng ngày hoặc ngay sau ngày hết hạn.
-- Kiểm tra báo cáo cuối ngày, đầu tháng, ngày nhuận.
-- Kiểm tra thời điểm gửi thông báo và thời gian retry.
-- Kiểm tra logic khóa tài khoản hoặc phiên hết hạn.
-- Kiểm tra sự kiện theo giờ địa phương của một chi nhánh.
+- Testing payment due dates on or right after expiration.
+- Testing end-of-day, start-of-month, and leap-day reports.
+- Testing notification send times and retry delays.
+- Testing account lockout or session expiration logic.
+- Testing events in a branch's local time.
 
-### Đừng nhầm fixed clock với việc giả lập múi giờ
+### Do not confuse a fixed clock with simulating a time zone
 
-Clock.fixed cố định instant; zone được truyền vào chỉ quyết định cách chuyển instant sang giờ địa phương. Nếu test cần mô phỏng cùng thời điểm ở nhiều nơi, dùng cùng Instant và clock.withZone hoặc tạo hai fixed clocks cùng Instant nhưng khác ZoneId.
+`Clock.fixed` freezes an instant; the supplied zone only determines how that instant converts to local time. If a test needs to simulate the same moment across multiple locations, reuse the same `Instant` with `clock.withZone` or create two fixed clocks sharing the same `Instant` but with different `ZoneId`s.
 
-## 5. Truyền Clock vào logic nghiệp vụ
+## 5. Injecting Clock into business logic
 
-Một class cần biết ngày hiện tại không nên tự gọi LocalDate.now() ở sâu bên trong. Thay vào đó, nhận Clock từ bên ngoài:
+A class that needs the current date should not call `LocalDate.now()` deep inside. Instead, accept a `Clock` externally:
 
 ~~~java
 public final class ExpiryPolicy {
@@ -168,23 +169,23 @@ public final class ExpiryPolicy {
 }
 ~~~
 
-Production tạo Clock.system(zone) theo zone nghiệp vụ. Test tạo Clock.fixed với instant cụ thể. Cùng một class, cùng logic, nhưng nguồn thời gian có thể thay đổi.
+Production creates `Clock.system(zone)` for the business zone. Tests create `Clock.fixed` with a concrete instant. Same class, same logic, swappable time source.
 
-### Chọn zone ở đâu?
+### Where should the zone be chosen?
 
-Nếu chính sách nghiệp vụ nói “ngày hết hạn theo giờ New York”, hãy tạo clock với ZoneId New York hoặc gọi clock.withZone(newYork) tại nơi cần. Nếu chính sách chỉ so sánh timestamp toàn cầu, hãy dùng Instant và UTC. Đừng để zone của máy chủ quyết định một ngày nghiệp vụ.
+If business policy states "expiration date in New York time", create the clock with the New York `ZoneId` or call `clock.withZone(newYork)` where needed. If policy only compares global timestamps, use `Instant` and UTC. Never let the server's host zone decide a business date.
 
-### Clock nên được chia sẻ hay tạo mỗi lần?
+### Should Clock be shared or created per call?
 
-Clock chuẩn của Java là immutable và thread-safe; có thể truyền cùng một instance cho nhiều service. Tạo Clock.system(zone) một lần ở composition root/DI container giúp mọi thành phần nhận cùng policy. Không tạo Clock.fixed trong production để xử lý request thông thường.
+Java's standard `Clock` is immutable and thread-safe; the same instance can be passed to many services. Creating `Clock.system(zone)` once at the composition root / DI container ensures all components receive the same policy. Do not instantiate `Clock.fixed` in production for regular request handling.
 
-### Test boundary cần xác định điều kiện nghiệp vụ
+### Boundary tests must match business conditions
 
-Trong ví dụ ExpiryPolicy, expiryDate.isBefore(today) có nghĩa ngày hết hạn vẫn còn hiệu lực trong chính ngày đó và chỉ hết hạn từ ngày hôm sau. Nếu quy tắc của sản phẩm là hết hạn ngay đầu ngày expiryDate, biểu thức phải khác. Clock chỉ làm thời điểm có thể kiểm soát; nó không tự quyết định inclusive/exclusive semantics của nghiệp vụ.
+In the `ExpiryPolicy` example, `expiryDate.isBefore(today)` means the item remains valid on the expiration date itself and only expires starting the next day. If product rules dictate expiration at the start of `expiryDate`, the expression must differ. `Clock` only makes time controllable; it does not decide inclusive/exclusive business semantics.
 
-## 6. Ví dụ Java hoàn chỉnh 2 — kiểm thử logic hết hạn với Clock được inject
+## 6. Complete Java example 2 — testing expiration logic with an injected Clock
 
-Tạo file **ClockInjectionDemo.java**:
+Create **`ClockInjectionDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -213,14 +214,14 @@ public class ClockInjectionDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 ClockInjectionDemo.java
 java ClockInjectionDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 today=2025-01-31
@@ -229,47 +230,47 @@ todayExpired=false
 tomorrowExpired=false
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Thời điểm test được ghim ở 23:30 UTC ngày 31/01/2025.
-- Ngày 30/01 đứng trước today nên đã hết hạn.
-- Ngày 31/01 bằng today nên theo policy ví dụ vẫn chưa hết hạn.
-- Ngày 01/02 ở tương lai nên chưa hết hạn.
-- Không cần sleep, thay đổi đồng hồ máy hoặc sửa ngày hệ thống để kiểm thử các nhánh.
+- Test time is pinned at 23:30 UTC on January 31, 2025.
+- January 30 is before `today`, so it has expired.
+- January 31 equals `today`, so under the sample policy it is not yet expired.
+- February 1 is in the future, so it is not expired.
+- No sleeping, altering the machine clock, or changing system dates is needed to test all branches.
 
-Nếu policy cần chính xác tới giờ/phút/giây, hãy so sánh Instant thay vì LocalDate. Ví dụ một token hết hạn tại 10:00:00 UTC cần quy tắc rõ về thời điểm bằng đúng expiry instant có được chấp nhận hay không.
+If policy requires hour/minute/second precision, compare `Instant` instead of `LocalDate`. For example, a token expiring at 10:00:00 UTC needs an explicit rule on whether an instant equal to the exact expiry instant is accepted.
 
-## 7. Clock.offset và Clock.tick cho test có kiểm soát
+## 7. Clock.offset and Clock.tick for controlled testing
 
 ### Clock.offset
 
-Clock.offset(clock, duration) tạo một clock hiển thị thời gian cộng thêm duration so với clock nền. Duration âm mô phỏng quá khứ, duration dương mô phỏng tương lai.
+`Clock.offset(clock, duration)` creates a clock displaying time shifted by `duration` from the base clock. Negative durations simulate the past; positive durations simulate the future.
 
 ~~~java
 Clock tomorrow = Clock.offset(baseClock, Duration.ofDays(1));
 Clock yesterday = Clock.offset(baseClock, Duration.ofDays(-1));
 ~~~
 
-Nó không làm thay đổi clock nền. Nếu base clock là fixed, offset clock cũng vẫn cố định. Nếu base clock là system clock, offset clock vẫn tiến theo thời gian thực nhưng lệch một duration.
+It does not modify the base clock. If the base clock is fixed, the offset clock stays fixed. If the base clock is a system clock, the offset clock still advances in real time, shifted by the duration.
 
 ### Clock.tick
 
-Clock.tick(baseClock, duration) tạo clock trả thời điểm được truncate theo đơn vị tick. Ví dụ tick 30 giây sẽ loại bỏ phần nhỏ hơn mốc 30 giây gần nhất theo quy tắc của Clock. Dùng nó khi ứng dụng chủ ý chỉ quan sát độ phân giải thời gian thô hơn; không dùng để giả lập một scheduler hoặc một timer chính xác.
+`Clock.tick(baseClock, duration)` creates a clock returning instants truncated to the tick unit. For example, a 30-second tick drops sub-30-second fractions per `Clock` rules. Use it when the application intentionally observes coarser time resolution; do not use it to simulate a scheduler or precision timer.
 
-Duration truyền vào phải dương. Nếu duration có phần nhỏ hơn một millisecond, toàn bộ duration phải chia hết vào một giây; nếu không, factory ném IllegalArgumentException. Duration bằng 1 nanosecond không làm truncate. Implementation có thể dùng caching nên thời điểm bắt đầu tick quan sát được có thể trễ hơn clock nền. Vì vậy, Clock.tick không phải nguồn đo thời gian chính xác tuyệt đối hoặc scheduler; không dựa vào hiệu năng/caching của implementation như một contract nghiệp vụ.
+The supplied duration must be positive. If the duration has a sub-millisecond component, the entire duration must divide evenly into one second; otherwise the factory throws `IllegalArgumentException`. A 1-nanosecond duration performs no truncation. Implementations may cache, so observed tick starts may lag the base clock. Thus `Clock.tick` is not an exact timing source or scheduler; do not rely on implementation caching/performance as a business contract.
 
-### Clock.fixed, offset và tick khác nhau
+### Differences among Clock.fixed, offset, and tick
 
-| Factory | Hành vi | Công dụng |
+| Factory | Behavior | Purpose |
 |---|---|---|
-| fixed | Luôn cùng một instant | Test một thời điểm cụ thể |
-| offset | Cộng duration vào clock nền | Mô phỏng quá khứ/tương lai |
-| tick | Truncate instant theo bước thời gian | Quan sát theo độ phân giải đã chọn |
-| system/systemUTC | Theo đồng hồ hệ thống | Production time source |
+| `fixed` | Always the same instant | Test a specific point in time |
+| `offset` | Adds duration to base clock | Simulate past/future |
+| `tick` | Truncates instant to time step | Observe at chosen resolution |
+| `system`/`systemUTC` | Follows system clock | Production time source |
 
-## 8. Ví dụ Java hoàn chỉnh 3 — mô phỏng tương lai và tick 30 giây
+## 8. Complete Java example 3 — simulating future time and 30-second ticks
 
-Tạo file **ClockOffsetTickDemo.java**:
+Create **`ClockOffsetTickDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -287,14 +288,14 @@ public class ClockOffsetTickDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 ClockOffsetTickDemo.java
 java ClockOffsetTickDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 base=2025-01-31T23:30:42Z
@@ -302,16 +303,16 @@ future=2025-02-01T01:00:42Z
 tick30s=2025-01-31T23:30:30Z
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Clock.offset cộng 90 phút nên vượt qua nửa đêm và sang ngày 01/02.
-- Clock.tick với bước 30 giây truncate phần giây từ 42 xuống 30.
-- base vẫn là 23:30:42; các clock dẫn xuất không sửa clock gốc.
-- Ví dụ giúp test logic ngày mới hoặc dữ liệu chỉ lấy độ chính xác 30 giây mà không chờ đồng hồ thật.
+- `Clock.offset` adds 90 minutes, crossing midnight into February 1.
+- `Clock.tick` with a 30-second step truncates the seconds from 42 down to 30.
+- `base` stays at `23:30:42`; derived clocks do not mutate the original clock.
+- This example helps test new-day logic or data captured at 30-second resolution without waiting for a real clock.
 
-## 9. Ranh giới ngày phải được tính theo ZoneId
+## 9. Day boundaries must be computed with ZoneId
 
-Một ngày trên lịch địa phương không luôn tương ứng 24 giờ trên timeline. Khi vùng có thay đổi DST, ngày có thể ngắn hoặc dài hơn 24 giờ. Cách xác định ranh giới ngày an toàn là:
+A local calendar day does not always equal 24 hours on the timeline. When a region observes DST changes, a day can be shorter or longer than 24 hours. The safe way to compute day boundaries is:
 
 ~~~java
 LocalDate date = LocalDate.of(2024, 3, 10);
@@ -321,23 +322,23 @@ Instant start = date.atStartOfDay(zone).toInstant();
 Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
 ~~~
 
-Đầu ngày được xác định bằng **atStartOfDay(zone)**. Đầu ngày kế tiếp được xác định bằng **date.plusDays(1).atStartOfDay(zone)**. Khoảng ngày đó được biểu diễn bằng hai Instant trên timeline.
+Start of day is determined via **`atStartOfDay(zone)`**. Start of the next day is determined via **`date.plusDays(1).atStartOfDay(zone)`**. That day's range is represented by two `Instant`s on the timeline.
 
-### Vì sao không cộng 24 giờ vào start?
+### Why not add 24 hours to start?
 
-Nếu ngày có DST spring-forward, đồng hồ địa phương nhảy tới trước một giờ; ngày có thể chỉ có 23 giờ thực. Nếu ngày có fall-back, đồng hồ lùi lại một giờ; ngày có thể có 25 giờ thực.
+On a DST spring-forward day, the local clock jumps forward one hour; the day may have only 23 actual hours. On a fall-back day, the clock moves back one hour; the day may have 25 actual hours.
 
-Cộng Duration.ofHours(24) luôn cộng 24 giờ elapsed trên timeline. Nó không đồng nghĩa với “đầu ngày lịch kế tiếp ở cùng vùng”. Hãy tính ngày kế tiếp bằng LocalDate.plusDays(1), sau đó chuyển riêng ranh giới đó sang Instant.
+Adding `Duration.ofHours(24)` always adds 24 elapsed hours on the timeline. It is not synonymous with "start of the next calendar day in the same zone". Compute the next day with `LocalDate.plusDays(1)`, then convert that boundary separately to `Instant`.
 
-### atStartOfDay không phải luôn tạo LocalTime 00:00
+### atStartOfDay does not always produce LocalTime 00:00
 
-Theo quy tắc vùng, một số nơi có chuyển đổi offset ngay tại nửa đêm hoặc thậm chí bỏ qua một ngày lịch trong lịch sử. atStartOfDay(zone) trả về thời điểm hợp lệ sớm nhất của ngày theo quy tắc ZoneId; local time có thể được điều chỉnh nếu 00:00 không tồn tại.
+Under regional rules, some places transition offsets right at midnight or have even skipped an entire calendar date historically. `atStartOfDay(zone)` returns the earliest valid instant of that day under `ZoneId` rules; the local time may be adjusted if `00:00` does not exist.
 
-Vì thế, nếu nghiệp vụ cần ranh giới ngày theo vùng, hãy dùng API này thay vì tự ghép LocalDate với LocalTime.MIDNIGHT rồi đoán offset.
+Therefore, if business logic needs regional day boundaries, use this API instead of combining `LocalDate` with `LocalTime.MIDNIGHT` and guessing the offset.
 
-## 10. Ví dụ Java hoàn chỉnh 4 — ngày DST có 23 giờ và 25 giờ
+## 10. Complete Java example 4 — 23-hour and 25-hour DST days
 
-Tạo file **DailyBoundaryDemo.java**:
+Create **`DailyBoundaryDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -361,14 +362,14 @@ public class DailyBoundaryDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 DailyBoundaryDemo.java
 java DailyBoundaryDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 2024-03-10 start=2024-03-10T00:00-05:00[America/New_York]
@@ -379,60 +380,60 @@ Stdout trên OpenJDK 24.0.2:
 2024-11-03 elapsedHours=25
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Ngày 10/03/2024 ở New York chuyển đồng hồ từ -05:00 sang -04:00; khoảng giữa hai đầu ngày là 23 giờ.
-- Ngày 03/11/2024 chuyển từ -04:00 sang -05:00; một giờ địa phương lặp lại nên ngày dài 25 giờ.
-- Hai ngày đều bắt đầu ở 00:00 địa phương, nhưng offset đầu và cuối khác nhau.
-- Số giờ được tính bằng Duration giữa hai Instant, không phải số ngày lịch nhân 24.
-- Kết quả gắn với ZoneRules của America/New_York trong runtime kiểm thử; khi cập nhật tzdb, quy tắc vùng trong tương lai có thể thay đổi.
+- On March 10, 2024 in New York, clocks shifted from `-05:00` to `-04:00`; the span between day starts is 23 hours.
+- On November 3, 2024, clocks shifted from `-04:00` to `-05:00`; one local hour repeated, making the day 25 hours long.
+- Both days begin at `00:00` local time, yet the start and end offsets differ.
+- Hour count is computed via `Duration` between two `Instant`s, not calendar days multiplied by 24.
+- Results depend on `ZoneRules` for `America/New_York` in the test runtime; when `tzdb` updates, future zone rules may change.
 
-**Lưu ý:** Không phải mọi chuyển DST đều đúng một giờ hoặc mọi ngày chuyển đổi đều 23/25 giờ. Có nơi thay đổi 30 phút, thay đổi offset theo quyết định chính trị, hoặc lịch sử bỏ qua một ngày. Ví dụ này minh họa quy tắc phổ biến tại New York, không phải định luật cho mọi ZoneId.
+**Note:** Not every DST change is exactly one hour, nor is every transition day 23/25 hours. Some regions shift by 30 minutes, change offsets by political decree, or have historically skipped a date. This example illustrates common New York rules, not a universal law for every `ZoneId`.
 
-## 11. Khoảng thời gian nửa mở [start, end)
+## 11. Half-open intervals [start, end)
 
-Khi truy vấn dữ liệu theo ngày, nên dùng khoảng **bao gồm start, loại trừ end**:
+When querying data by day, use an interval **inclusive of start, exclusive of end**:
 
 ~~~text
 start <= timestamp < end
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 boolean contains =
         !instant.isBefore(start) && instant.isBefore(end);
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Hai ngày liên tiếp không bị trùng tại ranh giới.
-- Không cần tự tạo thời điểm cuối ngày kiểu 23:59:59.999999999.
-- Không phụ thuộc precision timestamp của database hoặc thiết bị.
-- Dễ biểu diễn trong SQL: timestamp >= :start AND timestamp < :end.
-- Có thể áp dụng nhất quán cho phút, giờ, ngày, tháng và kỳ báo cáo.
+- Two consecutive days do not overlap at the boundary.
+- No need to invent end-of-day timestamps like `23:59:59.999999999`.
+- Independent of database or device timestamp precision.
+- Easy to express in SQL: `timestamp >= :start AND timestamp < :end`.
+- Applies consistently to minutes, hours, days, months, and reporting periods.
 
-### Đừng dùng 23:59:59 làm cuối ngày
+### Do not use 23:59:59 as end of day
 
-Timestamp có thể có precision milliseconds, microseconds hoặc nanoseconds. Một bản ghi lúc 23:59:59.500 có thể bị bỏ sót nếu end đặt sai precision. Cách [start,end) loại bỏ việc phải đoán giá trị cuối cùng của ngày.
+Timestamps may have millisecond, microsecond, or nanosecond precision. A record at `23:59:59.500` can be missed if `end` uses the wrong precision. Using `[start, end)` eliminates guessing the last instant of the day.
 
-### Dùng Instant cho ranh giới lưu trữ
+### Use Instant for storage boundaries
 
-Nếu dữ liệu trong database lưu timestamp UTC/Instant, hãy chuyển đầu ngày địa phương và đầu ngày kế tiếp thành Instant rồi truy vấn [start,end). Đừng so sánh timestamp UTC với LocalDateTime không có zone.
+If the database stores UTC/`Instant` timestamps, convert local start of day and start of next day to `Instant` and query `[start, end)`. Do not compare UTC timestamps with zoneless `LocalDateTime`.
 
-### Kiểm tra ranh giới chính xác
+### Test exact boundaries
 
-Một bộ test tối thiểu nên có:
+A minimal test suite should cover:
 
-- Instant bằng start: được bao gồm.
-- Instant ngay trước end: được bao gồm.
-- Instant bằng end: bị loại trừ.
-- Instant trước start: bị loại trừ.
-- Ngày chuyển DST: duration giữa start/end không mặc định 24 giờ.
+- Instant equal to `start`: included.
+- Instant immediately before `end`: included.
+- Instant equal to `end`: excluded.
+- Instant before `start`: excluded.
+- DST transition days: duration between `start`/`end` is not assumed to be 24 hours.
 
-## 12. Ví dụ Java hoàn chỉnh 5 — kiểm thử khoảng [start, end)
+## 12. Complete Java example 5 — testing the [start, end) interval
 
-Tạo file **HalfOpenWindowDemo.java**:
+Create **`HalfOpenWindowDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -458,14 +459,14 @@ public class HalfOpenWindowDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 HalfOpenWindowDemo.java
 java HalfOpenWindowDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 startIncluded=true
@@ -474,60 +475,60 @@ endExcluded=false
 durationHours=23
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- startIncluded=true chứng minh thời điểm đúng bằng đầu ngày thuộc khoảng.
-- justBeforeEnd là một nanosecond trước end và vẫn nằm trong khoảng.
-- endExcluded=false xác nhận ranh giới cuối không được bao gồm.
-- Ngày New York 10/03/2024 chỉ có 23 giờ thực, nhưng logic [start,end) không cần sửa riêng cho DST.
-- Trong database có precision thấp hơn nanosecond, không nên trừ một nanosecond để tạo end; hãy dùng end exclusive trực tiếp trong điều kiện truy vấn.
+- `startIncluded=true` proves the instant equal to the start of the day belongs to the interval.
+- `justBeforeEnd` is one nanosecond before `end` and still lies within the interval.
+- `endExcluded=false` confirms the upper boundary is excluded.
+- March 10, 2024 in New York has only 23 actual hours, yet `[start, end)` logic requires no special DST patch.
+- In databases with coarser than nanosecond precision, do not subtract one nanosecond to construct an end; use exclusive `end` directly in the query condition.
 
-## 13. DST gap và overlap là gì?
+## 13. What are DST gaps and overlaps?
 
-Quy tắc vùng có thể khiến một LocalDateTime có **0, 1 hoặc 2 offset hợp lệ**:
+Zone rules can cause a `LocalDateTime` to have **0, 1, or 2 valid offsets**:
 
-1. **Normal:** một offset hợp lệ, là trường hợp thông thường.
-2. **Gap:** không có offset hợp lệ. Đồng hồ nhảy về phía trước, nên một số giờ địa phương không tồn tại.
-3. **Overlap:** có hai offset hợp lệ. Đồng hồ lùi về sau, nên một khoảng giờ địa phương xuất hiện hai lần.
+1. **Normal:** one valid offset; the standard case.
+2. **Gap:** zero valid offsets. Clocks spring forward, so certain local times do not exist.
+3. **Overlap:** two valid offsets. Clocks fall back, so a span of local time occurs twice.
 
 ~~~text
 Spring forward (gap):
 01:59:59 -05:00
        |
-       +---- nhảy qua 02:00 đến 02:59
+       +---- skips 02:00 through 02:59
        |
 03:00:00 -04:00
 
 Fall back (overlap):
 01:00 -04:00 ... 01:59 -04:00
        |
-       +---- đồng hồ lùi lại
+       +---- clock moves back
        |
 01:00 -05:00 ... 01:59 -05:00
 ~~~
 
-### Gap: giờ địa phương không tồn tại
+### Gap: non-existent local time
 
-Ví dụ ở New York ngày 10/03/2024, đồng hồ nhảy từ 01:59:59 lên 03:00. LocalDateTime 02:30 không có offset hợp lệ.
+For example, in New York on March 10, 2024, clocks jumped from `01:59:59` to `03:00`. `LocalDateTime` `02:30` has no valid offset.
 
-Khi gọi ZonedDateTime.of(localDateTime, zone), Java mặc định **đẩy giờ địa phương về phía trước theo độ dài gap**. Với gap một giờ, 02:30 trở thành 03:30.
+When calling `ZonedDateTime.of(localDateTime, zone)`, Java defaults to **pushing the local time forward by the gap length**. For a one-hour gap, `02:30` becomes `03:30`.
 
-Đây là policy mặc định của API, không nhất thiết là policy đúng cho mọi nghiệp vụ. Nếu người dùng đặt lịch lúc 02:30 vào ngày không tồn tại, sản phẩm có thể cần báo lỗi và yêu cầu chọn giờ khác thay vì tự động đẩy lịch.
+This is the API's default policy, not necessarily the right policy for every business domain. If a user schedules something for `02:30` on a day when it does not exist, the product might need to report an error and ask for another time rather than silently shifting the schedule.
 
-### Overlap: giờ địa phương xuất hiện hai lần
+### Overlap: local time occurring twice
 
-Ngày 03/11/2024 tại New York, 01:30 xuất hiện hai lần:
+On November 3, 2024 in New York, `01:30` occurred twice:
 
-- Lần đầu với offset -04:00.
-- Lần thứ hai với offset -05:00.
+- First with offset `-04:00`.
+- Second with offset `-05:00`.
 
-Hai giá trị cùng hiển thị 01:30 nhưng là **hai Instant khác nhau**, cách nhau một giờ. ZonedDateTime.of mặc định chọn offset sớm hơn trong overlap; có thể dùng withLaterOffsetAtOverlap() để chọn lần sau hoặc withEarlierOffsetAtOverlap() để chọn lần trước.
+Both display as `01:30` yet are **two distinct `Instant`s**, one hour apart. `ZonedDateTime.of` defaults to selecting the earlier offset during an overlap; you can call `withLaterOffsetAtOverlap()` to select the second occurrence or `withEarlierOffsetAtOverlap()` to select the first.
 
-Nếu nghiệp vụ liên quan lịch tàu, thanh toán, audit hoặc thời gian pháp lý, cần lưu lựa chọn offset/instant rõ ràng. Chỉ lưu LocalDateTime 01:30 sẽ làm mất thông tin phân biệt hai lần xảy ra.
+If business logic involves transit schedules, billing, audits, or legal timestamps, store the chosen offset or instant explicitly. Storing only `LocalDateTime` `01:30` loses the information distinguishing the two occurrences.
 
-## 14. ZoneRules giúp kiểm tra gap/overlap trước khi tạo ZonedDateTime
+## 14. ZoneRules checks gaps/overlaps before creating ZonedDateTime
 
-ZoneId cung cấp ZoneRules để kiểm tra offset hợp lệ:
+`ZoneId` provides `ZoneRules` to inspect valid offsets:
 
 ~~~java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -537,25 +538,25 @@ List<ZoneOffset> offsets = rules.getValidOffsets(localDateTime);
 ZoneOffsetTransition transition = rules.getTransition(localDateTime);
 ~~~
 
-- Danh sách có 1 phần tử: thời điểm địa phương bình thường.
-- Danh sách có 0 phần tử: gap; getTransition trả chuyển đổi liên quan.
-- Danh sách có 2 phần tử: overlap; phần tử đầu là offset sớm hơn, phần tử sau là offset muộn hơn theo hợp đồng API.
-- Không dựa vào rules.getOffset(localDateTime) một mình để validate local input: trong gap/overlap nó trả offset “best” theo rule, không nhất thiết là offset duy nhất hợp lệ.
+- List size 1: normal local time.
+- List size 0: gap; `getTransition` returns the relevant transition.
+- List size 2: overlap; the first element is the earlier offset and the second is the later offset per the API contract.
+- Do not rely on `rules.getOffset(localDateTime)` alone to validate local input: during gaps/overlaps it returns the "best" offset per rule, not necessarily a unique valid offset.
 
-Nếu muốn **reject** giờ không tồn tại hoặc yêu cầu người dùng chọn lần xảy ra trong overlap, kiểm tra getValidOffsets trước. Nếu cần strict construction với offset do người dùng cung cấp, ZonedDateTime.ofStrict kiểm tra local date-time/offset/zone có hợp lệ hay không và ném DateTimeException nếu không hợp lệ.
+If you want to **reject** non-existent times or ask the user to choose an occurrence during an overlap, check `getValidOffsets` first. If strict construction with a user-supplied offset is needed, `ZonedDateTime.ofStrict` verifies that the local date-time/offset/zone combination is valid and throws `DateTimeException` if invalid.
 
-### Chính sách khi nhận lịch từ người dùng
+### Policy when accepting schedules from users
 
-- Gap: từ chối và yêu cầu chọn giờ hợp lệ; hoặc điều chỉnh về thời điểm đầu gap/giờ tương ứng theo policy đã công bố.
-- Overlap: hỏi người dùng chọn lần đầu hay lần sau; hoặc dùng policy thống nhất được ghi rõ.
-- Bình thường: chỉ có một offset, tạo ZonedDateTime từ offset đó.
-- Khi lưu: giữ Instant để xác định thời điểm đã chọn; giữ ZoneId nếu cần tái dựng lịch dân sự hoặc hiển thị theo vùng.
+- Gap: reject and ask for a valid time; or adjust to the start of the gap / corresponding time per a documented policy.
+- Overlap: ask the user to pick the first or second occurrence; or apply a consistent documented policy.
+- Normal: only one offset exists; construct `ZonedDateTime` with that offset.
+- When persisting: keep `Instant` to pinpoint the chosen point in time; keep `ZoneId` if civil schedules or regional display must be reconstructed.
 
-Không âm thầm thay đổi giờ người dùng nhập mà không thông báo, đặc biệt với lịch họp, đặt phòng hoặc giao dịch có thời hạn.
+Never silently alter a user's input time without notice, especially for meetings, bookings, or deadline-sensitive transactions.
 
-## 15. Ví dụ Java hoàn chỉnh 6 — phát hiện gap và overlap
+## 15. Complete Java example 6 — detecting gaps and overlaps
 
-Tạo file **DstGapOverlapDemo.java**:
+Create **`DstGapOverlapDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -585,14 +586,14 @@ public class DstGapOverlapDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 DstGapOverlapDemo.java
 java DstGapOverlapDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 gapValidOffsets=0
@@ -603,42 +604,43 @@ overlapEarlier=2024-11-03T01:30-04:00[America/New_York]
 overlapLater=2024-11-03T01:30-05:00[America/New_York]
 ~~~
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Gap có 0 offset hợp lệ và transition dài một giờ.
-- ZonedDateTime.of tự điều chỉnh 02:30 thành 03:30 theo policy mặc định.
-- Overlap có hai offset -04:00 và -05:00.
-- earlier và later cùng ngày giờ địa phương nhưng đại diện hai thời điểm khác nhau.
-- Ví dụ dựa trên quy tắc America/New_York năm 2024 trong runtime đã kiểm thử; không hardcode giả định mọi vùng đều chuyển một giờ.
-## 16. Period và Duration: ngày lịch không phải 24 giờ
+- A gap has 0 valid offsets and a 1-hour transition.
+- `ZonedDateTime.of` automatically shifts `02:30` to `03:30` per the default policy.
+- An overlap has two offsets: `-04:00` and `-05:00`.
+- `earlier` and `later` share the same local date-time yet represent two distinct instants.
+- The example relies on 2024 `America/New_York` rules in the tested runtime; do not hardcode an assumption that every zone shifts by one hour.
 
-Hai kiểu này biểu diễn hai loại lượng thời gian khác nhau:
+## 16. Period and Duration: a calendar day is not 24 hours
 
-- **Period** là khoảng thời gian theo lịch: năm, tháng, ngày. Ví dụ Period.ofDays(1) nghĩa là ngày kế tiếp trên lịch.
-- **Duration** là khoảng thời gian trên timeline: giây và nanosecond. Duration.ofHours(24) là đúng 86.400 giây.
+These two types represent different kinds of time amounts:
 
-Khi thao tác trên ZonedDateTime:
+- **`Period`** is a calendar-based span: years, months, days. For instance, `Period.ofDays(1)` means the next calendar day.
+- **`Duration`** is a timeline-based span: seconds and nanoseconds. `Duration.ofHours(24)` is always 86,400 seconds.
 
-- plusDays(1) làm việc trên **local time-line**, giữ giờ địa phương tương ứng của ngày kế tiếp nếu quy tắc vùng cho phép.
-- plus(Duration.ofHours(24)) cộng đúng 24 giờ elapsed trên **instant time-line**; sau DST, giờ địa phương có thể lệch một giờ.
+When operating on `ZonedDateTime`:
+
+- `plusDays(1)` operates on the **local time-line**, preserving the corresponding local time on the next day when zone rules allow.
+- `plus(Duration.ofHours(24))` adds exactly 24 elapsed hours on the **instant time-line**; across a DST change, the local hour can shift by an hour.
 
 ~~~java
 ZonedDateTime nextCalendarDay = start.plusDays(1);
 ZonedDateTime after24Hours = start.plus(Duration.ofHours(24));
 ~~~
 
-Không chọn API theo tên gọi nghe có vẻ gần nhau; hãy hỏi nghiệp vụ cần “cùng giờ ngày mai” hay “đúng 24 giờ sau”.
+Do not pick an API just because its name sounds similar; ask whether the business requires "same time tomorrow" or "exactly 24 hours later".
 
-### Ví dụ thường gặp
+### Common examples
 
-- Hẹn nhắc lại lúc 09:00 ngày kế tiếp theo giờ địa phương: dùng LocalDate/LocalTime/ZoneId hoặc ZonedDateTime.plusDays(1).
-- Token hết hạn sau 24 giờ kể từ lúc phát hành: lưu Instant phát hành và cộng Duration.ofHours(24).
-- Lương tháng, hạn cuối tháng: dùng YearMonth/LocalDate và quy tắc lịch.
-- Timeout HTTP 30 giây: dùng thời lượng elapsed/đồng hồ đơn điệu, không cộng ngày lịch.
+- Recurring reminder at `09:00` local time next day: use `LocalDate`/`LocalTime`/`ZoneId` or `ZonedDateTime.plusDays(1)`.
+- Token expiring 24 hours after issuance: store the issuance `Instant` and add `Duration.ofHours(24)`.
+- Monthly payroll, month-end deadlines: use `YearMonth`/`LocalDate` and calendar rules.
+- 30-second HTTP timeout: use elapsed duration / monotonic clock, not calendar days.
 
-## 17. Ví dụ Java hoàn chỉnh 7 — plusDays và cộng 24 giờ khác nhau
+## 17. Complete Java example 7 — how plusDays and adding 24 hours differ
 
-Tạo file **CalendarVsElapsedDemo.java**:
+Create **`CalendarVsElapsedDemo.java`**:
 
 ~~~java
 import java.time.*;
@@ -660,14 +662,14 @@ public class CalendarVsElapsedDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 CalendarVsElapsedDemo.java
 java CalendarVsElapsedDemo
 ~~~
 
-Stdout trên OpenJDK 24.0.2:
+Stdout on OpenJDK 24.0.2:
 
 ~~~text
 start=2024-03-09T12:00-05:00[America/New_York]
@@ -676,16 +678,16 @@ plus24Hours=2024-03-10T13:00-04:00[America/New_York]
 dayElapsedHours=23
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- plusDays(1) giữ giờ dân sự 12:00 ở ngày kế tiếp; offset đã đổi từ -05:00 sang -04:00.
-- Khoảng cách thực giữa hai instant là 23 giờ.
-- Duration.ofHours(24) luôn cộng 24 giờ elapsed, nên kết quả hiển thị thành 13:00 ngày hôm sau.
-- Với lịch họp, nhắc việc theo giờ địa phương, plusDays có thể đúng hơn; với thời hạn chính xác sau 24 giờ, Duration phù hợp hơn.
+- `plusDays(1)` keeps the civil time `12:00` on the next day; the offset shifted from `-05:00` to `-04:00`.
+- The actual elapsed span between the two instants is 23 hours.
+- `Duration.ofHours(24)` always adds 24 elapsed hours, so the result displays as `13:00` the next day.
+- For meetings or reminders in local time, `plusDays` is usually right; for exact 24-hour deadlines, `Duration` is more appropriate.
 
-## 18. Ranh giới tháng, năm và ngày nhuận
+## 18. Month, year, and leap-day boundaries
 
-Tương tự ngày, ranh giới tháng nên tính bằng **YearMonth** hoặc LocalDate, không bằng cách cộng số giờ cố định:
+Like days, month boundaries should be computed using **`YearMonth`** or `LocalDate`, not by adding a fixed number of hours:
 
 ~~~java
 YearMonth month = YearMonth.of(2024, 2);
@@ -697,17 +699,17 @@ Instant startInstant = start.atStartOfDay(zone).toInstant();
 Instant endInstant = end.atStartOfDay(zone).toInstant();
 ~~~
 
-Khoảng báo cáo tháng là [startInstant, endInstant). Không cần biết tháng có 28, 29, 30 hay 31 ngày để viết logic truy vấn.
+The monthly report interval is `[startInstant, endInstant)`. You do not need to know whether a month has 28, 29, 30, or 31 days to write the query logic.
 
-### Ngày nhuận và cuối tháng
+### Leap days and month-ends
 
-- LocalDate.of(2024, 2, 29) là ngày hợp lệ trong năm nhuận.
-- LocalDate.of(2025, 2, 29) không hợp lệ và ném DateTimeException.
-- LocalDate.plusYears(1) trên 29/02/2024 sẽ điều chỉnh về ngày hợp lệ cuối tháng 02/2025.
-- Cộng một tháng vào ngày 31 cần hiểu policy điều chỉnh cuối tháng; nếu nghiệp vụ cần “ngày cuối tháng”, dùng YearMonth.atEndOfMonth() thay vì tự cộng 30 ngày.
-- Khi cần kỳ tháng, lưu YearMonth hoặc ngày đầu kỳ, đừng suy ra từ Duration.ofDays(30).
+- `LocalDate.of(2024, 2, 29)` is a valid date in a leap year.
+- `LocalDate.of(2025, 2, 29)` is invalid and throws `DateTimeException`.
+- `LocalDate.plusYears(1)` on `2024-02-29` adjusts to the valid last day of February 2025.
+- Adding one month to the 31st requires understanding end-of-month adjustment rules; if the business needs "the last day of the month", use `YearMonth.atEndOfMonth()` instead of manually adding 30 days.
+- When representing a monthly period, store `YearMonth` or the period start date rather than deriving it from `Duration.ofDays(30)`.
 
-### Mẫu ranh giới tháng
+### Month-boundary pattern
 
 ~~~java
 YearMonth current = YearMonth.from(LocalDate.now(clock));
@@ -716,32 +718,32 @@ Instant until = current.plusMonths(1)
         .atDay(1).atStartOfDay(zone).toInstant();
 ~~~
 
-Với clock được inject và zone nghiệp vụ rõ, test có thể ghim ngày 31/01 hoặc 29/02 để xác minh chuyển tháng/năm mà không chờ ngày thật.
+With an injected clock and an explicit business zone, tests can pin January 31 or February 29 to verify month/year rollovers without waiting for real dates.
 
-## 19. Kiểm thử ngày giờ quanh nửa đêm
+## 19. Testing date-times around midnight
 
-Ranh giới nửa đêm dễ tạo lỗi lệch ngày nếu clock và zone không thống nhất. Ví dụ cùng một Instant có thể là ngày 31/01 ở một vùng nhưng ngày 01/02 ở vùng khác.
+Midnight boundaries easily produce off-by-one-day bugs when clocks and zones are inconsistent. For example, the same `Instant` can fall on January 31 in one zone and February 1 in another.
 
-Một test tốt nên kiểm tra:
+A good test should check:
 
-1. Instant ngay trước nửa đêm địa phương.
-2. Instant đúng thời điểm bắt đầu ngày mới.
-3. Instant ngay sau ranh giới.
-4. Ngày tính bằng ZoneId nghiệp vụ, không phải zone máy test.
-5. Quy tắc inclusive/exclusive của ngày hết hạn.
-6. Chuyển tháng/năm nếu ranh giới rơi vào cuối tháng hoặc ngày nhuận.
+1. An `Instant` just before local midnight.
+2. An `Instant` at the exact start of the new day.
+3. An `Instant` just after the boundary.
+4. Dates computed in the business `ZoneId`, not the test machine's zone.
+5. Inclusive/exclusive expiration date rules.
+6. Month/year rollovers if the boundary falls on month-end or leap day.
 
-Ví dụ tạo Clock.fixed với Instant ngay trước nửa đêm ở vùng cụ thể; sau đó kiểm tra LocalDate.now(clock) ở hai phía. Không dùng sleep để chờ đồng hồ thật đi qua nửa đêm.
+For example, create `Clock.fixed` with an `Instant` just before midnight in a specific zone; then check `LocalDate.now(clock)` on both sides. Never use `sleep` to wait for a real clock to cross midnight.
 
-### Đừng lấy giờ mặc định của máy làm zone nghiệp vụ
+### Do not use the host's default time as the business zone
 
-Clock.systemDefaultZone() và ZoneId.systemDefault() phụ thuộc cấu hình JVM/OS. Nếu dịch vụ chạy trong container UTC nhưng người dùng thuộc Asia/Ho_Chi_Minh, việc dùng default zone có thể làm lệch ngày báo cáo hoặc ngày hết hạn. Đưa zone từ cấu hình/tenant/business rule vào một cách tường minh.
+`Clock.systemDefaultZone()` and `ZoneId.systemDefault()` depend on JVM/OS settings. If a service runs in a UTC container while users belong to `Asia/Ho_Chi_Minh`, relying on the default zone can shift report dates or expiration dates. Pass the zone explicitly from configuration, tenant settings, or business rules.
 
-## 20. Clock và System.nanoTime: thời điểm tường và thời gian đo elapsed
+## 20. Clock vs. System.nanoTime: wall time vs. elapsed measurement
 
-Clock trả thời điểm trên timeline dân sự. Đồng hồ hệ thống có thể được điều chỉnh bởi NTP, quản trị viên hoặc hệ điều hành; nó không phải đồng hồ đơn điệu được bảo đảm cho đo khoảng thời gian.
+`Clock` returns points on the civil timeline. The system clock can be adjusted by NTP, administrators, or the OS; it is not a guaranteed monotonic clock for measuring intervals.
 
-Nếu cần đo elapsed time, timeout hoặc benchmark, dùng **System.nanoTime()**:
+When measuring elapsed time, timeouts, or benchmarks, use **`System.nanoTime()`**:
 
 ~~~java
 long start = System.nanoTime();
@@ -749,32 +751,32 @@ performOperation();
 long elapsedNanos = System.nanoTime() - start;
 ~~~
 
-- nanoTime không đại diện ngày giờ lịch; giá trị origin là tùy ý và chỉ có ý nghĩa khi lấy hiệu giữa hai lần đọc trong cùng JVM.
-- Không lưu nanoTime làm timestamp nghiệp vụ hoặc gửi sang máy khác.
-- Dùng Clock/Instant để ghi nhận thời điểm sự kiện, lưu trữ hoặc hiển thị.
-- Dùng nanoTime để đo thời lượng, timeout, latency trong một tiến trình.
+- `nanoTime` does not represent calendar date/time; its origin is arbitrary and only meaningful when subtracting two readings within the same JVM.
+- Do not persist `nanoTime` as a business timestamp or send it to another machine.
+- Use `Clock`/`Instant` for recording event timestamps, storage, or display.
+- Use `nanoTime` for measuring durations, timeouts, and latencies within a single process.
 
-**Không dùng Instant.now().plusSeconds(30) làm timer chính xác cho timeout** nếu mục tiêu là đo elapsed duration trong môi trường có thể chỉnh đồng hồ. Dùng API timeout chuyên dụng hoặc deadline dựa trên nanoTime.
+**Do not use `Instant.now().plusSeconds(30)` as a precision timeout timer** when the goal is measuring elapsed duration in an environment where wall clocks can be adjusted. Use dedicated timeout APIs or deadlines based on `nanoTime`.
 
-## 21. Dữ liệu time-zone có thể thay đổi
+## 21. Time-zone data can change
 
-ZoneId vùng như America/New_York không phải một offset cố định. Nó tra cứu quy tắc từ time-zone database (tzdb) đi cùng runtime. Quy tắc tương lai có thể thay đổi theo quyết định pháp lý của từng quốc gia; JDK cập nhật tzdb qua các bản phát hành.
+A region `ZoneId` like `America/New_York` is not a fixed offset. It looks up rules from the time-zone database (`tzdb`) bundled with the runtime. Future rules may change due to legislative decisions in various countries; the JDK updates `tzdb` across releases.
 
-Hệ quả:
+Consequences:
 
-- Cùng ZoneId và ngày tương lai có thể cho offset khác sau khi nâng JDK/tzdb.
-- Test lịch sử có thể ổn định hơn test dự báo nhiều năm tới, nhưng vẫn nên pin runtime nếu assert output snapshot chính xác.
-- Với lịch định kỳ dân sự, thường lưu LocalDate/LocalTime/ZoneId để áp dụng quy tắc vùng mới khi đến ngày chạy.
-- Với sự kiện đã xảy ra, lưu Instant là nguồn xác định thời điểm.
-- Nếu nghiệp vụ cần lưu lại quyết định offset đã được chấp nhận tại thời điểm tạo lịch, có thể lưu thêm ZoneOffset hoặc ZonedDateTime/Instant cùng dữ liệu audit.
+- The same `ZoneId` and future date can yield a different offset after upgrading the JDK/`tzdb`.
+- Historical tests tend to be more stable than tests projecting many years ahead, though pinning the runtime is still advisable when asserting exact output snapshots.
+- For recurring civil schedules, typically store `LocalDate`/`LocalTime`/`ZoneId` so new regional rules apply when the scheduled date arrives.
+- For events that already occurred, store `Instant` as the authoritative point in time.
+- If the business needs to preserve the offset decision accepted when a schedule was created, you can also store `ZoneOffset` or `ZonedDateTime`/`Instant` alongside audit data.
 
-### Region ID và fixed offset
+### Region ID vs. fixed offset
 
-Nếu nghiệp vụ yêu cầu luôn theo giờ UTC+07:00 cố định, ZoneOffset.ofHours(7) có thể đúng. Nếu nghiệp vụ yêu cầu giờ dân sự tại một địa điểm và có thể đổi quy tắc theo luật, dùng ZoneId vùng. Không đổi region ID thành fixed offset chỉ để làm test dễ hơn nếu điều đó thay đổi ý nghĩa nghiệp vụ.
+If the business requires always staying on fixed `UTC+07:00`, `ZoneOffset.ofHours(7)` can be right. If the business requires civil time at a location whose laws may change, use a region `ZoneId`. Do not swap a region ID for a fixed offset just to make tests easier if doing so changes business meaning.
 
-## 22. Định dạng và parse thời gian trong test
+## 22. Formatting and parsing times in tests
 
-DateTimeFormatter có thể được cấu hình rõ để output xác định:
+`DateTimeFormatter` can be explicitly configured for deterministic output:
 
 ~~~java
 DateTimeFormatter formatter =
@@ -783,209 +785,209 @@ String text = zonedDateTime.format(formatter);
 ZonedDateTime parsed = ZonedDateTime.parse(text, formatter);
 ~~~
 
-Các formatter ISO chuẩn thường phù hợp cho dữ liệu máy và kiểm thử. Nếu dùng mẫu custom, chọn pattern rõ ràng và locale khi có tên tháng/ngày bản địa hóa.
+Standard ISO formatters are usually appropriate for machine data and tests. If using custom patterns, choose explicit patterns and specify a locale when localized month/day names appear.
 
-- Dùng ISO_INSTANT cho Instant.
-- Dùng ISO_LOCAL_DATE cho LocalDate.
-- Dùng ISO_OFFSET_DATE_TIME hoặc ISO_ZONED_DATE_TIME khi cần offset/zone.
-- Không parse một chuỗi ngày giờ địa phương rồi đoán múi giờ từ máy chạy.
-- Nếu chuỗi input không có offset/zone, hợp đồng phải xác định zone nghiệp vụ trước khi biến thành Instant.
-- Khi cần hiển thị cho người dùng, truyền Locale và ZoneId tường minh.
+- Use `ISO_INSTANT` for `Instant`.
+- Use `ISO_LOCAL_DATE` for `LocalDate`.
+- Use `ISO_OFFSET_DATE_TIME` or `ISO_ZONED_DATE_TIME` when offsets/zones are needed.
+- Do not parse a local date-time string and guess the time zone from the running host.
+- If an input string lacks an offset/zone, the contract must specify the business zone before converting to `Instant`.
+- When formatting for end users, pass `Locale` and `ZoneId` explicitly.
 
-Một chuỗi như 2025-01-31T09:00 không mang thông tin múi giờ; không được coi nó tương đương 2025-01-31T09:00Z.
+A string like `2025-01-31T09:00` carries no time-zone information; never treat it as equivalent to `2025-01-31T09:00Z`.
 
-## 23. Các lỗi thường gặp khi kiểm thử ngày giờ
+## 23. Common date-time testing mistakes
 
-### 23.1. Gọi LocalDate.now() hoặc Instant.now() sâu trong service
+### 23.1. Calling LocalDate.now() or Instant.now() deep in a service
 
-Test không điều khiển được thời điểm. Truyền Clock vào service và dùng now(clock) để cố định thời gian.
+Tests cannot control the point in time. Pass `Clock` into the service and use `now(clock)` to fix time.
 
-### 23.2. Chỉ fixed clock nhưng quên zone
+### 23.2. Fixing the clock while forgetting the zone
 
-Cùng Instant có thể thuộc ngày khác nhau ở các vùng khác nhau. Test phải chọn ZoneId nghiệp vụ; không dùng zone mặc định của máy một cách vô tình.
+The same `Instant` can belong to different dates in different zones. Tests must choose the business `ZoneId`; do not rely inadvertently on the host's default zone.
 
-### 23.3. Cộng 24 giờ để lấy đầu ngày kế tiếp
+### 23.3. Adding 24 hours to get the start of the next day
 
-Ngày địa phương có thể dài 23 hoặc 25 giờ. Dùng date.plusDays(1).atStartOfDay(zone) rồi chuyển sang Instant.
+A local day can be 23 or 25 hours long. Use `date.plusDays(1).atStartOfDay(zone)` and convert to `Instant`.
 
-### 23.4. Dùng LocalDateTime như một timestamp tuyệt đối
+### 23.4. Treating LocalDateTime as an absolute timestamp
 
-LocalDateTime không có offset/zone nên không xác định một Instant duy nhất. Phải bổ sung ZoneId và xử lý gap/overlap.
+`LocalDateTime` has no offset/zone and thus does not identify a unique `Instant`. You must supply a `ZoneId` and handle gaps/overlaps.
 
-### 23.5. Coi mọi ngày đều có đúng 24 giờ
+### 23.5. Assuming every day has exactly 24 hours
 
-DST và thay đổi quy tắc vùng có thể làm ngày ngắn/dài hơn; một số chuyển đổi còn không tròn một giờ. Đo Duration giữa hai Instant nếu cần elapsed time.
+DST and regional rule changes can make days shorter or longer; some transitions are not even a whole hour. Measure `Duration` between two `Instant`s when elapsed time is needed.
 
-### 23.6. Dùng ZoneOffset khi cần quy tắc vùng
+### 23.6. Using ZoneOffset when zone rules are needed
 
-Offset cố định không thay đổi theo DST. Dùng ZoneId vùng khi cần giờ dân sự.
+A fixed offset does not change with DST. Use a region `ZoneId` when civil time is needed.
 
-### 23.7. Dùng giờ viết tắt như EST/CST
+### 23.7. Using abbreviations like EST/CST
 
-Tên viết tắt mơ hồ giữa các vùng. Dùng ID rõ như America/New_York hoặc Asia/Ho_Chi_Minh.
+Abbreviations are ambiguous across regions. Use explicit IDs like `America/New_York` or `Asia/Ho_Chi_Minh`.
 
-### 23.8. Bỏ qua gap khi đặt lịch
+### 23.8. Ignoring gaps when scheduling
 
-Một LocalDateTime trong gap không có offset hợp lệ. ZonedDateTime.of tự điều chỉnh về sau theo độ dài gap; nghiệp vụ có thể cần từ chối và hỏi người dùng.
+A `LocalDateTime` in a gap has no valid offset. `ZonedDateTime.of` shifts it forward by the gap duration; the business may need to reject it and prompt the user.
 
-### 23.9. Bỏ qua overlap
+### 23.9. Ignoring overlaps
 
-Một giờ địa phương có thể xảy ra hai lần. Chỉ lưu LocalDateTime làm mất khả năng phân biệt; cần chọn offset hoặc lưu Instant.
+A local time can occur twice. Storing only `LocalDateTime` loses the ability to distinguish them; choose an offset or store `Instant`.
 
-### 23.10. Lấy rules.getOffset(localDateTime) để validate
+### 23.10. Calling rules.getOffset(localDateTime) to validate
 
-Trong gap/overlap, phương thức trả offset phù hợp nhất theo quy tắc chứ không phải danh sách offset hợp lệ. Dùng getValidOffsets và getTransition để phân loại.
+In gaps/overlaps, that method returns the best-guess offset per rules rather than the list of valid offsets. Use `getValidOffsets` and `getTransition` to classify properly.
 
-### 23.11. Dùng Duration khi nghiệp vụ cần ngày lịch
+### 23.11. Using Duration when the business needs calendar days
 
-Duration.ofDays(1) là 24 giờ; Period.ofDays(1) hoặc plusDays(1) biểu diễn một ngày lịch. Chọn theo ý nghĩa nghiệp vụ.
+`Duration.ofDays(1)` is 24 hours; `Period.ofDays(1)` or `plusDays(1)` represents one calendar day. Choose based on business meaning.
 
-### 23.12. Dùng Period khi cần timeout
+### 23.12. Using Period when timeouts are needed
 
-Period là đơn vị lịch. Timeout/elapsed nên dùng Duration hoặc System.nanoTime.
+`Period` is a calendar unit. Timeouts/elapsed durations should use `Duration` or `System.nanoTime`.
 
-### 23.13. Tạo cuối ngày bằng 23:59:59.999
+### 23.13. Constructing end of day as 23:59:59.999
 
-Precision của database/runtime có thể khác. Dùng [start,end) với đầu ngày kế tiếp làm end exclusive.
+Database/runtime precision may differ. Use `[start, end)` with the start of the next day as exclusive end.
 
-### 23.14. Dùng Clock.tick để làm scheduler
+### 23.14. Using Clock.tick as a scheduler
 
-Clock.tick chỉ giới hạn độ phân giải thời gian quan sát; nó không lập lịch, không bảo đảm callback chạy đúng lúc và có thể dùng caching.
+`Clock.tick` only limits observed time resolution; it does not schedule tasks, guarantee timely callbacks, and may cache values.
 
-### 23.15. Coi Clock.fixed sẽ tự tiến sau khi chờ
+### 23.15. Assuming Clock.fixed advances after waiting
 
-Fixed clock luôn trả cùng một instant. Dùng offset clock hoặc clock test có thể điều khiển nếu cần mô phỏng bước tiến.
+A fixed clock always returns the same instant. Use an offset clock or controllable test clock when simulating time progression.
 
-### 23.16. Đổi Clock system bằng cách sửa đồng hồ máy trong test
+### 23.16. Changing the system clock by altering host time in tests
 
-Thao tác này ảnh hưởng môi trường và có thể làm hỏng test khác. Dùng Clock.fixed/offset thay vì sửa system time.
+This affects the environment and can break other tests. Use `Clock.fixed`/`offset` instead of modifying system time.
 
-### 23.17. Dùng Instant.now() để đo thời lượng chính xác
+### 23.17. Using Instant.now() to measure exact durations
 
-Wall clock có thể được điều chỉnh. Dùng System.nanoTime() cho elapsed duration/timeout trong cùng JVM.
+Wall clocks can be adjusted. Use `System.nanoTime()` for elapsed durations/timeouts within the same JVM.
 
-### 23.18. Assert thời gian hiện tại chính xác tới nanosecond
+### 23.18. Asserting current time down to the nanosecond
 
-Đồng hồ hệ thống có precision/accuracy phụ thuộc nền tảng. Không assert một instant hardcoded khi dùng Clock.system; inject fixed clock để test xác định.
+System clocks have platform-dependent precision/accuracy. Do not assert hardcoded instants against `Clock.system`; inject a fixed clock for deterministic tests.
 
-### 23.19. Quên khôi phục default zone/clock state
+### 23.19. Forgetting to restore default zone/clock state
 
-Không đổi default timezone toàn JVM theo từng test hoặc request. Truyền ZoneId tường minh; nếu test buộc phải thay global setting, lưu và khôi phục trong finally và không chạy song song.
+Never mutate the JVM-wide default timezone per test or per request. Pass `ZoneId` explicitly; if a test truly must change global settings, save and restore in `finally` and do not run in parallel.
 
-### 23.20. Cho rằng tzdb không thay đổi
+### 23.20. Assuming tzdb never changes
 
-Luật địa phương có thể thay đổi và JDK cập nhật dữ liệu vùng. Pin JDK cho snapshot test; review thay đổi khi nâng runtime.
+Local laws can change and JDKs update zone data. Pin the JDK for snapshot tests; review changes when upgrading runtimes.
 
-### 23.21. Lưu giờ địa phương mà không lưu zone
+### 23.21. Storing local time without storing the zone
 
-Lịch lặp lại 09:00 mỗi thứ Hai cần LocalTime + ZoneId + quy tắc lặp; một Instant duy nhất không mô tả lịch tương lai. Ngược lại, một giao dịch đã xảy ra cần Instant làm thời điểm chính xác.
+A recurring `09:00` schedule every Monday needs `LocalTime` + `ZoneId` + recurrence rules; a single `Instant` cannot describe future schedules. Conversely, an already-completed transaction needs `Instant` as its exact point in time.
 
-### 23.22. Dùng clock zone không thống nhất trong cùng một policy
+### 23.22. Using inconsistent clock zones within the same policy
 
-Nếu LocalDate.now(clock) lấy ngày theo UTC nhưng ranh giới báo cáo lại theo New York, kết quả có thể lệch ngày. Mỗi policy phải định nghĩa rõ zone và dùng nhất quán.
+If `LocalDate.now(clock)` resolves the date in UTC while report boundaries use New York, results can be off by a day. Every policy must clearly define its zone and use it consistently.
 
-## 24. Checklist thiết kế và kiểm thử
+## 24. Design and testing checklist
 
-- Logic nghiệp vụ có nhận Clock qua constructor hoặc method không?
-- Test có dùng Clock.fixed với instant cụ thể không?
-- ZoneId nghiệp vụ có được truyền tường minh không?
-- Có phân biệt Instant, LocalDateTime và ZonedDateTime không?
-- Có dùng atStartOfDay(zone) cho ranh giới ngày địa phương không?
-- End của truy vấn có exclusive không?
-- Có test chính xác start, end-minus-unit và end không?
-- Có test ngày chuyển DST spring-forward và fall-back không?
-- Nếu nhận giờ người dùng, có policy gap/overlap rõ ràng không?
-- Có dùng getValidOffsets/getTransition khi cần validate local time không?
-- Có phân biệt plusDays với Duration.ofHours(24) không?
-- Có test cuối tháng, năm nhuận và ngày kế tiếp không?
-- Có tránh default timezone của host trong logic nghiệp vụ không?
-- Có dùng System.nanoTime cho elapsed time/timeout thay vì Clock không?
-- Có tránh Thread.sleep để chờ tới một ranh giới thời gian không?
-- Có hiểu tzdb có thể thay đổi theo JDK không?
-- Có lưu Instant cho sự kiện đã xảy ra và ZoneId cho lịch dân sự khi phù hợp không?
-- Nếu dữ liệu database có precision thấp hơn nanosecond, có truy vấn theo end exclusive thay vì trừ một nano không?
+- Does business logic accept `Clock` via constructor or method?
+- Do tests use `Clock.fixed` with concrete instants?
+- Is the business `ZoneId` passed explicitly?
+- Are `Instant`, `LocalDateTime`, and `ZonedDateTime` kept distinct?
+- Is `atStartOfDay(zone)` used for local day boundaries?
+- Is query `end` exclusive?
+- Are `start`, `end`-minus-unit, and `end` explicitly tested?
+- Are DST spring-forward and fall-back transition days tested?
+- If accepting user-entered times, is there a clear gap/overlap policy?
+- Are `getValidOffsets`/`getTransition` used when validating local times?
+- Are `plusDays` and `Duration.ofHours(24)` distinguished?
+- Are month-ends, leap years, and next-day rollovers tested?
+- Is the host's default timezone avoided in business logic?
+- Is `System.nanoTime` used for elapsed time/timeouts instead of `Clock`?
+- Is `Thread.sleep` avoided when waiting for time boundaries?
+- Is awareness accounted for that `tzdb` can change across JDKs?
+- Is `Instant` stored for past events and `ZoneId` for civil schedules where appropriate?
+- If the database has coarser-than-nanosecond precision, do queries use exclusive `end` rather than subtracting one nanosecond?
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-check exercises
 
-**Câu 1.** Clock.fixed(instant, zone) có làm thời gian tăng khi test chạy lâu hơn không?
+**Question 1.** Does `Clock.fixed(instant, zone)` advance time if the test runs longer?
 
-*Đáp án:* Không. Nó luôn trả cùng Instant; zone chỉ quyết định cách chuyển instant sang ngày giờ địa phương.
+*Answer:* No. It always returns the same `Instant`; `zone` only dictates how that instant converts to local date-time.
 
-**Câu 2.** Cùng một Instant nhưng hai Clock.withZone khác nhau có cho Instant khác nhau không?
+**Question 2.** Do two `Clock.withZone` instances sharing the same `Instant` return different `Instant`s?
 
-*Đáp án:* Không. Chúng giữ nguyên thời điểm, chỉ khác zone hiển thị.
+*Answer:* No. They preserve the same point in time and differ only in display zone.
 
-**Câu 3.** Vì sao LocalDate.now(clock) tốt hơn LocalDate.now() trong logic cần kiểm thử?
+**Question 3.** Why is `LocalDate.now(clock)` better than `LocalDate.now()` in testable logic?
 
-*Đáp án:* Caller có thể inject clock cố định và zone xác định, không phụ thuộc thời gian thực hoặc default zone.
+*Answer:* Callers can inject a fixed clock and deterministic zone without depending on real time or the default zone.
 
-**Câu 4.** Ngày New York 10/03/2024 dài bao nhiêu giờ thực?
+**Question 4.** How many actual hours long was March 10, 2024 in New York?
 
-*Đáp án:* 23 giờ vì đồng hồ nhảy từ -05:00 sang -04:00.
+*Answer:* 23 hours, because clocks jumped from `-05:00` to `-04:00`.
 
-**Câu 5.** Ngày New York 03/11/2024 dài bao nhiêu giờ thực?
+**Question 5.** How many actual hours long was November 3, 2024 in New York?
 
-*Đáp án:* 25 giờ vì đồng hồ lùi từ -04:00 về -05:00.
+*Answer:* 25 hours, because clocks fell back from `-04:00` to `-05:00`.
 
-**Câu 6.** Cách lấy end của một ngày theo vùng an toàn là gì?
+**Question 6.** What is the safe way to get the end of a day in a given zone?
 
-*Đáp án:* date.plusDays(1).atStartOfDay(zone).toInstant(), dùng làm end exclusive.
+*Answer:* `date.plusDays(1).atStartOfDay(zone).toInstant()`, used as an exclusive end.
 
-**Câu 7.** Vì sao dùng [start,end) thay cho end 23:59:59.999?
+**Question 7.** Why use `[start, end)` instead of ending at `23:59:59.999`?
 
-*Đáp án:* Không phụ thuộc precision của timestamp và không chồng lấn hai ngày liền kề.
+*Answer:* Independent of timestamp precision and avoids overlapping two adjacent days.
 
-**Câu 8.** DST gap có bao nhiêu offset hợp lệ?
+**Question 8.** How many valid offsets does a DST gap have?
 
-*Đáp án:* Không có offset hợp lệ; local time không tồn tại.
+*Answer:* Zero valid offsets; the local time does not exist.
 
-**Câu 9.** DST overlap có bao nhiêu offset hợp lệ trong trường hợp thông thường?
+**Question 9.** How many valid offsets does a typical DST overlap have?
 
-*Đáp án:* Hai offset; cùng một local time ánh xạ tới hai Instant.
+*Answer:* Two offsets; the same local time maps to two `Instant`s.
 
-**Câu 10.** ZonedDateTime.of xử lý gap thế nào theo mặc định?
+**Question 10.** How does `ZonedDateTime.of` handle a gap by default?
 
-*Đáp án:* Dịch local date-time về phía trước theo độ dài gap.
+*Answer:* Moves the local date-time forward by the gap duration.
 
-**Câu 11.** ZonedDateTime.of xử lý overlap thế nào theo mặc định?
+**Question 11.** How does `ZonedDateTime.of` handle an overlap by default?
 
-*Đáp án:* Chọn offset sớm hơn nếu không có preferred offset; có thể chọn lần sau bằng withLaterOffsetAtOverlap().
+*Answer:* Chooses the earlier offset when no preferred offset is given; the later one can be chosen via `withLaterOffsetAtOverlap()`.
 
-**Câu 12.** Duration.ofDays(1) và Period.ofDays(1) có giống nhau không?
+**Question 12.** Are `Duration.ofDays(1)` and `Period.ofDays(1)` identical?
 
-*Đáp án:* Không. Duration là đúng 24 giờ; Period là một ngày lịch.
+*Answer:* No. `Duration` is exactly 24 hours; `Period` is one calendar day.
 
-**Câu 13.** Khi nào dùng System.nanoTime()?
+**Question 13.** When should `System.nanoTime()` be used?
 
-*Đáp án:* Đo elapsed time, timeout và latency trong cùng JVM; không dùng làm timestamp lịch.
+*Answer:* Measuring elapsed time, timeouts, and latency within the same JVM; never as a calendar timestamp.
 
-**Câu 14.** Clock.tick có phải scheduler không?
+**Question 14.** Is `Clock.tick` a scheduler?
 
-*Đáp án:* Không. Nó truncate thời điểm theo tick duration, không lập lịch tác vụ.
+*Answer:* No. It truncates instants to a tick duration; it does not schedule tasks.
 
-**Câu 15.** Vì sao phải dùng ZoneId vùng thay vì offset cố định cho lịch địa phương?
+**Question 15.** Why use a region `ZoneId` instead of a fixed offset for local schedules?
 
-*Đáp án:* ZoneId chứa quy tắc vùng thay đổi theo thời gian; ZoneOffset chỉ là độ lệch cố định.
+*Answer:* `ZoneId` holds zone rules that change over time; `ZoneOffset` is only a fixed offset.
 
-**Câu 16.** Khi nào nên lưu Instant và khi nào cần lưu ZoneId?
+**Question 16.** When should `Instant` be stored versus `ZoneId`?
 
-*Đáp án:* Instant xác định thời điểm sự kiện đã xảy ra; ZoneId giữ quy tắc vùng cho lịch dân sự hoặc hiển thị theo địa phương.
+*Answer:* `Instant` pins when an event happened; `ZoneId` preserves regional rules for civil schedules or local display.
 
-**Câu 17.** Tại sao test DST snapshot có thể đổi sau khi nâng JDK?
+**Question 17.** Why might a DST snapshot test change after a JDK upgrade?
 
-*Đáp án:* Runtime cập nhật time-zone database theo quy định vùng mới; offset và kết quả chuyển đổi tương lai có thể thay đổi.
+*Answer:* The runtime updates the time-zone database with new regional rules; future offsets and conversion outputs may change.
 
-## 26. Tài liệu chính thức còn được duy trì
+## 26. Actively maintained official documentation
 
-- Oracle Java SE 25 — **Clock**: fixed, offset, tick, system clock và dependency injection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
-- Oracle Java SE 25 — **Instant**: điểm thời gian trên timeline: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html
-- Oracle Java SE 25 — **LocalDate**: ngày lịch và atStartOfDay(ZoneId): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
-- Oracle Java SE 25 — **ZonedDateTime**: quy tắc gap/overlap, cộng ngày và offset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
-- Oracle Java SE 25 — **ZoneRules**: getValidOffsets, transition và kiểm tra offset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
-- Oracle Java SE 25 — **ZoneId**: region IDs và quy tắc time-zone: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html
-- Oracle Java SE 25 — **Duration**: thời lượng trên timeline: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html
-- Oracle Java SE 25 — **Period**: khoảng thời gian theo lịch: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html
-- Oracle Java SE 25 — **DateTimeFormatter**: định dạng và parse ngày giờ: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
-- Oracle Java SE 25 — **Time Zone Database**: dữ liệu múi giờ trong JDK: https://www.oracle.com/latam/java/technologies/tzdata-versions.html
+- Oracle Java SE 25 — **Clock**: fixed, offset, tick, system clock, and dependency injection: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
+- Oracle Java SE 25 — **Instant**: point in time on the timeline: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html
+- Oracle Java SE 25 — **LocalDate**: calendar date and `atStartOfDay(ZoneId)`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
+- Oracle Java SE 25 — **ZonedDateTime**: gap/overlap rules, adding days, and offsets: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
+- Oracle Java SE 25 — **ZoneRules**: `getValidOffsets`, transitions, and offset validation: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
+- Oracle Java SE 25 — **ZoneId**: region IDs and time-zone rules: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html
+- Oracle Java SE 25 — **Duration**: timeline-based duration: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html
+- Oracle Java SE 25 — **Period**: calendar-based duration: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html
+- Oracle Java SE 25 — **DateTimeFormatter**: formatting and parsing date-times: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
+- Oracle Java SE 25 — **Time Zone Database**: time-zone data in the JDK: https://www.oracle.com/latam/java/technologies/tzdata-versions.html
 
-**Kết luận:** Đưa Clock vào logic nghiệp vụ để kiểm thử được thời điểm; dùng Clock.fixed cho test xác định, Clock.offset để mô phỏng thời gian và Clock.tick khi cần độ phân giải thô. Tính ranh giới ngày theo LocalDate + ZoneId + atStartOfDay, dùng khoảng [start,end) trên Instant. Ngày dân sự có thể không dài 24 giờ; gap/overlap cần policy rõ ràng. Phân biệt Period với Duration và dùng System.nanoTime cho elapsed time. Đây là nền tảng để kiểm thử lịch, thời hạn và báo cáo ổn định qua nhiều môi trường.
+**Conclusion:** Pass `Clock` into business logic to make time testable; use `Clock.fixed` for deterministic tests, `Clock.offset` to simulate time, and `Clock.tick` when coarser resolution is needed. Compute day boundaries with `LocalDate` + `ZoneId` + `atStartOfDay`, and use `[start, end)` intervals on `Instant`. Civil days are not always 24 hours; gaps and overlaps need explicit policies. Distinguish `Period` from `Duration` and use `System.nanoTime` for elapsed time. This provides a solid foundation for testing schedules, deadlines, and reports consistently across environments.

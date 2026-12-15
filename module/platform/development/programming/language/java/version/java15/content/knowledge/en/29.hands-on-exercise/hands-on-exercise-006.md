@@ -1,31 +1,31 @@
-# Đo ảnh hưởng của cache tới vòng đời lớp sinh động trong Java
+# Measuring Cache Impact on Dynamically Generated Class Lifecycle in Java
 
-## 1. Bài toán thực hành và kết quả cần quan sát
+## 1. The Practical Problem and What to Observe
 
-Một framework có thể tạo lớp Java **tại thời điểm chạy** để làm proxy, ánh xạ dữ liệu, phát sinh mã bytecode hoặc triển khai một interface. Việc tạo lớp chỉ là nửa đầu của câu chuyện: nếu cache của ứng dụng tiếp tục giữ `Class<?>`, đối tượng proxy hoặc `ClassLoader` bằng **strong reference**, các lớp đó có thể tiếp tục tồn tại dù nghiệp vụ đã xử lý xong. Với ứng dụng tạo nhiều loader và lớp theo phiên bản/plugin/tenant, việc giữ tham chiếu sai có thể khiến metadata lớp trong JVM (ví dụ **Metaspace** trên HotSpot) tăng theo thời gian.
+A framework may generate Java classes **at runtime** for proxies, data mappers, bytecode generation, or interface implementations. Generating classes is only half the story: if an application cache keeps holding `Class<?>`, proxy instances, or a `ClassLoader` via **strong references**, those classes can remain alive long after the business operation has finished. In applications that create many loaders and classes per version, plugin, or tenant, retaining the wrong references can cause JVM class metadata (such as **Metaspace** on HotSpot) to grow over time.
 
-Bài này hướng dẫn **đo tác động của chiến lược cache** lên khả năng giải phóng lớp được tạo động. Chúng ta dùng `java.lang.reflect.Proxy.newProxyInstance(...)`, một API được hỗ trợ trong Java hiện đại, để sinh một lớp proxy thuộc một `ClassLoader` riêng cho từng mẫu thử. Sau đó so sánh ba trường hợp:
+This exercise shows how to **measure the impact of caching strategies** on the reclaimability of dynamically generated classes. We use `java.lang.reflect.Proxy.newProxyInstance(...)`, an API supported in modern Java, to generate a proxy class belonging to a separate `ClassLoader` per test sample. We then compare three cases:
 
-1. **Weak value:** cache giữ `WeakReference<Class<?>>`, không cố giữ lớp/loader sống.
-2. **Strong value:** cache tĩnh giữ `Class<?>` trực tiếp, khiến loader liên quan vẫn reachable.
-3. **Weak key nhưng strong value:** `WeakHashMap<ClassLoader, Class<?>>`; tuy key là weak, value lại tham chiếu tới chính loader qua `Class<?>`, vì vậy cache vẫn có thể giữ loader sống.
+1. **Weak value:** the cache holds `WeakReference<Class<?>>`, avoiding pinning the class or loader alive.
+2. **Strong value:** a static cache holds `Class<?>` directly, keeping the associated loader reachable.
+3. **Weak key with strong value:** `WeakHashMap<ClassLoader, Class<?>>`; although the key is weak, the value references that same loader via `Class<?>`, so the cache can still keep the loader alive.
 
-Mục tiêu là quan sát sự khác nhau giữa **còn tham chiếu mạnh**, **được phép thu gom bởi GC** và **đã có bằng chứng class unloading**, không chỉ so một con số bộ nhớ.
+The goal is to observe the difference between **still strongly referenced**, **eligible for GC collection**, and **confirmed class unloading**, rather than comparing a single memory number.
 
-**Giới hạn quan trọng:** GC không có deadline bảo đảm. `System.gc()` chỉ đề nghị JVM thu gom; việc không thấy lớp bị unload trong một lượt chạy không tự chứng minh memory leak. Cần kết hợp phân tích đồ thị tham chiếu, nhiều lần quan sát, log class unloading và test trên đúng JDK/GC được sử dụng.
+**Important limitation:** GC has no guaranteed deadline. `System.gc()` only suggests collection to the JVM; failing to see classes unload in a single run does not by itself prove a memory leak. Combine reference-graph analysis, repeated observations, class-unloading logs, and tests on the exact JDK and GC in use.
 
-## 2. Phân biệt đối tượng, lớp và ClassLoader
+## 2. Distinguishing Objects, Classes, and ClassLoaders
 
-| Đối tượng/khái niệm | Vai trò trong vòng đời | Điều đáng đo |
+| Object / Concept | Role in Lifecycle | What Is Worth Measuring |
 | --- | --- | --- |
-| `Object` proxy | Instance của lớp được tạo động | Nếu instance còn reachable, lớp của nó cũng phải còn dùng được. |
-| `Class<?>` | Đại diện runtime cho định nghĩa lớp | Có liên kết đến defining `ClassLoader`; giữ `Class<?>` có thể giữ loader sống. |
-| `ClassLoader` | Định nghĩa/khởi tạo tập lớp thông thường | Với lớp thông thường, unload thường gắn với khả năng thu hồi loader định nghĩa. |
-| Cache (`Map`, registry, singleton) | Giữ tham chiếu đến class, loader, instance, `Method`, `Constructor`, `MethodHandle`... | Một entry có thể kéo dài vòng đời của toàn bộ loader và các lớp nó định nghĩa. |
-| GC root | Điểm bắt đầu của đồ thị tham chiếu mạnh: static, stack, thread, JNI... | Nếu vẫn có đường tham chiếu mạnh từ root tới loader thì không thể thu hồi loader đó. |
-| Metaspace (HotSpot) | Khu vực metadata của lớp ngoài Java heap | Có thể tăng khi nhiều lớp/loader tồn tại; không phải một phép đo 1:1 với số lớp. |
+| Proxy `Object` | Instance of the dynamically generated class | While an instance is reachable, its class must remain usable. |
+| `Class<?>` | Runtime representation of the class definition | Linked to its defining `ClassLoader`; holding `Class<?>` can keep the loader alive. |
+| `ClassLoader` | Defines/loads a group of regular classes | For regular classes, unloading is typically tied to reclaiming the defining loader. |
+| Cache (`Map`, registry, singleton) | Holds references to classes, loaders, instances, `Method`, `Constructor`, `MethodHandle`, etc. | A single entry can extend the lifetime of an entire loader and all classes it defined. |
+| GC root | Starting point of strong reference paths: statics, stacks, threads, JNI, etc. | If a strong reference path exists from a root to a loader, that loader cannot be collected. |
+| Metaspace (HotSpot) | Off-heap area storing class metadata | Can grow when many classes/loaders stay alive; not a 1:1 metric with class count. |
 
-Sơ đồ tham chiếu trong ví dụ strong cache:
+Reference graph in the strong-cache example:
 
 ```text
 GC root
@@ -34,73 +34,73 @@ GC root
 DynamicClassCacheLab.STRONG_CACHE (static Map)
   |
   v
-Class<?> của proxy do Java sinh
+Generated proxy Class<?>
   |
   v
-ClassLoader riêng (defining loader)
+Dedicated ClassLoader (defining loader)
   |
   v
-Các lớp/metadata gắn với loader
+Classes/metadata tied to that loader
 ```
 
-Chỉ đặt biến local `loader = null` **không làm mất** đường tham chiếu qua cache. Ngược lại, khi cache không giữ strong reference và không còn thread, instance, handle hoặc registry khác giữ loader, GC **có thể** thu hồi loader và unload các lớp thông thường do nó định nghĩa.
+Merely setting a local variable `loader = null` **does not break** the reference path through the cache. Conversely, when the cache holds no strong reference and no other thread, instance, handle, or registry retains the loader, GC **can** collect the loader and unload the regular classes it defined.
 
-### Lớp tạo động không phải lúc nào cũng là cùng một loại lớp
+### Not All Dynamically Generated Classes Are the Same Kind
 
-- **Lớp proxy thông thường** do `Proxy.newProxyInstance(...)` sinh ra được định nghĩa bởi loader cung cấp cho API. Đây là đối tượng chúng ta đo.
-- **Lớp bình thường** do bytecode generator định nghĩa qua `ClassLoader.defineClass(...)` cũng cần được phân tích theo loader và các tham chiếu tới lớp.
-- **Hidden class** tạo bởi `MethodHandles.Lookup.defineHiddenClass(...)` có quy tắc đặc biệt: mặc định hidden class có thể được unload ngay cả khi defining loader vẫn reachable; khi dùng `Lookup.ClassOption.STRONG`, vòng đời của hidden class gắn chặt với loader hơn. Không được lấy kết quả thí nghiệm proxy thông thường rồi khẳng định giống hệt cho mọi hidden class. Cơ chế hidden class là API hiện hành, được đưa vào JDK 15, không phải một mẹo nội bộ nên bị loại bỏ.
+- **Regular proxy classes** produced by `Proxy.newProxyInstance(...)` are defined by the loader passed to the API. These are the objects we measure here.
+- **Regular classes** defined by bytecode generators via `ClassLoader.defineClass(...)` must likewise be analyzed through their loader and class references.
+- **Hidden classes** created with `MethodHandles.Lookup.defineHiddenClass(...)` follow special rules: by default, a hidden class can be unloaded even while its defining loader remains reachable; with `Lookup.ClassOption.STRONG`, its lifecycle is more tightly coupled to the loader. Do not take results from a regular proxy experiment and claim they apply identically to all hidden classes. Hidden classes are a current API introduced in JDK 15, not an internal trick to avoid.
 
-## 3. Hai khái niệm về “cache yếu” cần tách rõ
+## 3. Separating Two Concepts of a "Weak Cache"
 
-`WeakReference<T>` chỉ giữ **tham chiếu yếu** tới đối tượng `T`; nếu không còn đường tham chiếu mạnh khác, GC có thể xóa tham chiếu yếu. Khi đó `ref.get()` trả `null`; `ReferenceQueue` có thể nhận thông báo về reference được thu hồi. Một weak cache cần chấp nhận **cache miss** và tạo lại giá trị.
+`WeakReference<T>` holds only a **weak reference** to object `T`; if no strong reference path remains, GC may clear the weak reference. `ref.get()` then returns `null`, and a `ReferenceQueue` can receive notification of the cleared reference. A weak cache must tolerate **cache misses** and recompute values.
 
-`WeakHashMap<K,V>` giữ **key yếu** nhưng **value mạnh**. Đây là điểm dễ gây lỗi:
+`WeakHashMap<K,V>` holds **weak keys** but **strong values**. This is a common pitfall:
 
 ```java
 Map<ClassLoader, Class<?>> cache = new WeakHashMap<>();
 cache.put(loader, generatedClass);
 ```
 
-Đoạn trên là minh họa, chưa phải chương trình hoàn chỉnh. Vì `generatedClass.getClassLoader()` trả về `loader`, value giữ đường tham chiếu mạnh ngược tới key. `WeakHashMap` không tự phá vòng tham chiếu đó; JavaDoc chính thức đã cảnh báo value có thể trực tiếp hoặc gián tiếp tham chiếu tới key và ngăn key bị thu hồi.
+This snippet is illustrative, not a complete program. Because `generatedClass.getClassLoader()` returns `loader`, the value retains a strong reference back to the key. `WeakHashMap` does not break that cycle; the official Javadoc warns that values referencing keys directly or indirectly prevent keys from being collected.
 
-Có thể hình dung:
+Visualizing the cycle:
 
 ```text
 GC root -> WeakHashMap -> value (Class<?>) -> ClassLoader (key)
                          \_________________________|
 ```
 
-Weak key chỉ có ích nếu **không có đường tham chiếu mạnh khác** đi đến key. Khi xây cache metadata cho plugin/runtime class, phải kiểm tra cả **key lẫn value**, và cả reference chain đi qua class, loader, method, instance hoặc thread context classloader.
+Weak keys help only when **no other strong path** reaches the key. When caching metadata for plugins or runtime classes, check both **key and value**, as well as chains running through classes, loaders, methods, instances, or thread context class loaders.
 
-## 4. Hợp đồng thí nghiệm: giữ mọi điều kiện khác giống nhau
+## 4. Experiment Contract: Holding All Other Conditions Constant
 
-Ta tạo **24 loader riêng**, mỗi loader tạo **một lớp proxy** triển khai `Runnable` (interface chuẩn, dễ nhìn). Tất cả đều sinh bằng `Proxy.newProxyInstance`; chỉ khác cách lưu cache.
+We create **24 separate loaders**, each defining **one proxy class** implementing `Runnable` (a standard, clear interface). All are generated via `Proxy.newProxyInstance`; only the caching strategy varies.
 
-| Hạng mục | Cấu hình |
+| Item | Configuration |
 | --- | --- |
-| Số mẫu mỗi mode | `24` loader và các lớp proxy tương ứng. |
-| Interface proxy | `Runnable.class`, được Java chuẩn cung cấp. |
-| Loader | Một `ClassLoader` mới có parent là `ClassLoader.getPlatformClassLoader()` cho mỗi mẫu. |
-| Phạm vi cache | Ba static map độc lập trong chương trình. |
-| Bằng chứng reachability | `WeakReference<ClassLoader>` cho từng loader; **chỉ** reference yếu được giữ làm probe. |
-| Quan sát trước clear | Gọi `System.gc()` vài lượt, đếm probe có `get() == null`. |
-| Quan sát sau clear | Xóa strong/weak/trap cache, lặp lại quan sát để thấy thay đổi khi bỏ root. |
-| Bằng chứng class unloading | Chạy thêm với `-Xlog:class+unload=info` trên HotSpot; đối chiếu thời điểm và tên proxy. |
+| Samples per mode | `24` loaders and their corresponding proxy classes. |
+| Proxy interface | `Runnable.class`, provided by standard Java. |
+| Loader | A fresh `ClassLoader` with `ClassLoader.getPlatformClassLoader()` as parent per sample. |
+| Cache scope | Three independent static maps in the program. |
+| Reachability probe | `WeakReference<ClassLoader>` per loader; **only** weak references are kept as probes. |
+| Before-clear observation | Call `System.gc()` several times and count probes where `get() == null`. |
+| After-clear observation | Clear the strong/weak/trap caches and repeat to observe the change once roots are dropped. |
+| Class-unloading evidence | Run with `-Xlog:class+unload=info` on HotSpot and correlate timestamps and proxy names. |
 
-Tất cả các probe `WeakReference<ClassLoader>` được giữ trong `List` để tránh bản thân probe bị GC trước khi quan sát. Chúng **không** giữ loader sống.
+All `WeakReference<ClassLoader>` probes are kept in a `List` so the probes themselves are not GC'd before observation. They **do not** keep the loaders alive.
 
-Từ một lần chạy có thể tính:
+From a single run, you can compute:
 
 \[
-\text{Tỷ lệ loader đã được GC quan sát}=\frac{\text{số WeakReference đã bị xóa}}{\text{số loader tạo ra}}\times100\%.
+\text{Observed loader GC rate}=\frac{\text{cleared WeakReferences}}{\text{created loaders}}\times100\%.
 \]
 
-Đây là phép đo **loader reachability**. Để xác nhận việc **unload lớp**, cần thêm log JVM hoặc bộ đếm class unloading; không nên đổi tên chỉ số này thành “số lớp unload” khi chưa có bằng chứng.
+This measures **loader reachability**. To confirm **class unloading**, add JVM logs or class-unloading counters; do not relabel this metric as "unloaded classes" without direct evidence.
 
-## 5. Mã Java 17+ hoàn chỉnh: ba chiến lược cache
+## 5. Complete Java 17+ Code: Three Caching Strategies
 
-Lưu toàn bộ đoạn sau vào một file tên **`DynamicClassCacheLab.java`**. Đoạn mã chỉ dùng Java SE, không cần framework hoặc thư viện ngoài, không dùng API `Proxy.getProxyClass(...)` đã bị deprecated.
+Save the entire listing below as **`DynamicClassCacheLab.java`**. The code uses only Java SE, requires no frameworks or external libraries, and avoids the deprecated `Proxy.getProxyClass(...)` API.
 
 ```java
 import java.lang.ref.ReferenceQueue;
@@ -224,34 +224,34 @@ public final class DynamicClassCacheLab {
 }
 ```
 
-### Vì sao code được cấu trúc như vậy?
+### Why Is the Code Structured This Way?
 
-1. `makeProxyAndCache` là **method riêng**. Khi nó trả về, biến local `loader`, `proxy`, `generatedClass` ra khỏi phạm vi thực thi; người đo không vô tình giữ loader bởi biến local trong vòng GC.
-2. Mỗi lần tạo **loader mới**, tránh trường hợp cache trong Java trả lại proxy class cho cùng tập interface và cùng loader. Ta muốn đo **24 nhóm lớp/loader**, không đo 24 instance của cùng một lớp.
-3. `Proxy.newProxyInstance` định nghĩa lớp proxy trong `loader` được truyền vào. Điều kiện `generatedClass.getClassLoader() == loader` xác nhận giả định căn bản của bài.
-4. `Runnable.class` được cung cấp từ Java chuẩn, nên custom loader có thể dùng interface qua cơ chế parent delegation. Lambda invocation handler chỉ phục vụ tạo proxy; bài không gọi `run()` nên handler không tạo side effect.
-5. Static map tồn tại xuyên suốt lượt đo. Trước `clear`, chế độ **strong** và **weak-key trap** còn có root tới class/loader; weak-value không cố duy trì root đó.
-6. `ReferenceQueue` chỉ là chứng cứ bổ trợ. Không bắt buộc số enqueued tại một thời điểm bằng số reference đã có `get() == null`, vì việc xếp queue và thời điểm quan sát có thể không đồng bộ hoàn toàn.
-7. `clear()` diễn ra **sau phép đo thứ nhất**. Phép đo thứ hai cho thấy khi bỏ strong reference, JVM có cơ hội thu hồi các loader từng bị cache giữ.
-8. `System.gc()` + `Thread.sleep(50)` chỉ tạo **cơ hội quan sát có giới hạn trong lab**; không sử dụng cách thúc GC này như chính sách quản lý bộ nhớ production.
+1. `makeProxyAndCache` is a **separate method**. Once it returns, the local variables `loader`, `proxy`, and `generatedClass` leave scope so the test does not accidentally pin a loader via stack locals during GC.
+2. Creating a **new loader each time** avoids Java's internal cache returning the same proxy class for the same interface list and loader. We want **24 distinct class/loader groups**, not 24 instances of one class.
+3. `Proxy.newProxyInstance` defines the proxy class inside the supplied `loader`. Checking `generatedClass.getClassLoader() == loader` validates the core assumption.
+4. `Runnable.class` comes from standard Java, so custom loaders resolve the interface through parent delegation. The lambda invocation handler exists solely to construct the proxy; the exercise never calls `run()`, so the handler has no side effects.
+5. Static maps persist across the measurement phase. Before `clear`, **strong** and **weak-key trap** modes retain roots to the classes/loaders; weak-value does not maintain that root.
+6. `ReferenceQueue` is supplementary evidence. The enqueued count at a given instant does not have to match the count with `get() == null`, because enqueuing and observation are not strictly synchronous.
+7. `clear()` runs **after the first measurement**. The second measurement demonstrates that once strong references are dropped, the JVM can reclaim the loaders previously pinned by the cache.
+8. `System.gc()` + `Thread.sleep(50)` creates a **bounded observation opportunity in the lab**; never use explicit GC nudging as a production memory-management strategy.
 
-Các map chỉ được truy cập từ luồng main trong bài. `HashMap` và `WeakHashMap` không có bảo đảm thread safety; nếu đưa cache vào ứng dụng đa luồng cần có chiến lược đồng bộ/cache concurrent phù hợp.
+The maps are accessed only from the main thread here. `HashMap` and `WeakHashMap` provide no thread safety; moving caches to multithreaded applications requires appropriate synchronization or concurrent caching.
 
-## 6. Biên dịch, chạy và giải thích stdout
+## 6. Compiling, Running, and Interpreting Stdout
 
-Biên dịch bằng JDK hỗ trợ `--release 17` (ví dụ JDK 17, 21, 24):
+Compile with a JDK supporting `--release 17` (e.g., JDK 17, 21, 24):
 
 ```bash
 javac --release 17 -encoding UTF-8 DynamicClassCacheLab.java
 ```
 
-Chạy đủ ba trường hợp trên cùng JVM:
+Run all three scenarios in the same JVM:
 
 ```bash
 java DynamicClassCacheLab
 ```
 
-Hoặc kiểm tra một mode trong **JVM riêng** để tránh ảnh hưởng của các lượt thử khác:
+Or run each mode in a **separate JVM** to avoid cross-run interference:
 
 ```bash
 java DynamicClassCacheLab WEAK_VALUE
@@ -259,7 +259,7 @@ java DynamicClassCacheLab STRONG_VALUE
 java DynamicClassCacheLab WEAK_KEY_STRONG_VALUE
 ```
 
-Một lượt thử trên **OpenJDK 24.0.2** với logic thí nghiệm tương ứng đã quan sát được:
+A test run on **OpenJDK 24.0.2** with the corresponding experiment logic observed:
 
 ```text
 WEAK_VALUE: beforeClear=24/24, afterClear=24/24, enqueued=24
@@ -267,23 +267,23 @@ STRONG_VALUE: beforeClear=0/24, afterClear=24/24, enqueued=24
 WEAK_KEY_STRONG_VALUE: beforeClear=0/24, afterClear=24/24, enqueued=24
 ```
 
-Đây là **số liệu minh họa của một lần chạy**, không phải stdout bắt buộc. Những con số có thể khác trên JDK/GC/OS khác, hoặc khi JVM không thực hiện GC tại thời điểm thí nghiệm.
+These are **illustrative numbers from a single run**, not guaranteed stdout. Exact counts can vary across JDKs, GCs, and OSes, or if the JVM chooses not to collect during the experiment window.
 
-Ý nghĩa của từng mode:
+Meaning of each mode:
 
-| Mode | Trước khi clear cache | Sau khi clear cache |
+| Mode | Before Clearing Cache | After Clearing Cache |
 | --- | --- | --- |
-| `WEAK_VALUE` | Có thể thấy nhiều loader được GC vì cache không giữ class mạnh. | Thường không còn khác biệt lớn nếu các loader đã được GC. |
-| `STRONG_VALUE` | Những `Class<?>` giữ trong static map có đường mạnh tới defining loader, vì vậy loader của các entry còn tồn tại. | Khi bỏ entry, GC có thể thu hồi loader nếu không còn root khác. |
-| `WEAK_KEY_STRONG_VALUE` | Weak key **không cứu được** cache vì strong `Class<?>` value tham chiếu ngược về loader key. | `clear()` cắt đường tham chiếu; các loader có thể được GC ở những lượt thu gom sau. |
+| `WEAK_VALUE` | Many loaders can be collected because the cache does not strongly hold classes. | Typically little change if loaders were already collected. |
+| `STRONG_VALUE` | `Class<?>` values in the static map hold strong paths to defining loaders, so entries' loaders remain alive. | Once entries are removed, GC can reclaim loaders if no other roots exist. |
+| `WEAK_KEY_STRONG_VALUE` | Weak keys **fail to save** the cache because strong `Class<?>` values reference back to the loader keys. | `clear()` severs the reference path; loaders become eligible for collection in subsequent cycles. |
 
-**Cách đọc đúng:** `beforeClear=0/24` ở strong cache cho biết tất cả 24 loader **còn reachable** trong phép thử. `afterClear=24/24` cho biết 24 weak references đến loader đã được xóa; muốn kết luận JVM đã unload lớp proxy tương ứng, cần thêm bằng chứng lớp thực sự bị unload.
+**Proper interpretation:** `beforeClear=0/24` in the strong cache shows that all 24 loaders **remained reachable** during the test. `afterClear=24/24` shows that 24 weak references to loaders were cleared; to conclude that the JVM unloaded the corresponding proxy classes, corroborate with actual class-unloading evidence.
 
-Nếu chạy nhiều lần và mode weak chưa thu hồi đủ 24 loader, hãy ghi lại `clearedCount` cùng JDK/GC và điều kiện chạy; không tự đánh dấu code sai chỉ vì `System.gc()` chưa kích hoạt một chu kỳ phù hợp.
+If repeated runs in weak mode fail to collect all 24 loaders, record `clearedCount` along with JDK/GC and run conditions; do not mark the code broken merely because `System.gc()` did not trigger a suitable cycle.
 
-## 7. Xác nhận class unloading bằng log JVM
+## 7. Confirming Class Unloading with JVM Logs
 
-Trên **HotSpot** (bao gồm các bản OpenJDK HotSpot thông dụng), tùy chọn unified logging `-Xlog:class+unload=info` ghi sự kiện unload lớp. Chạy lệnh sau để quan sát riêng mỗi kịch bản:
+On **HotSpot** (including common OpenJDK HotSpot builds), unified logging option `-Xlog:class+unload=info` records class unloading events. Run each scenario individually to observe it:
 
 ```bash
 java -Xlog:class+unload=info DynamicClassCacheLab WEAK_VALUE
@@ -291,140 +291,140 @@ java -Xlog:class+unload=info DynamicClassCacheLab STRONG_VALUE
 java -Xlog:class+unload=info DynamicClassCacheLab WEAK_KEY_STRONG_VALUE
 ```
 
-Khi lớp proxy được unload, log có thể có dạng:
+When a proxy class unloads, log lines look similar to:
 
 ```text
 [0.000s][info][class,unload] unloading class jdk.proxy...$Proxy... ...
 ```
 
-Đây là **dạng minh họa**, không phải một dòng stdout chính xác; timestamp, tên package/module và kiểu log có thể thay đổi theo JDK. Không dựa vào tên lớp proxy nội bộ cố định trong assert.
+This is an **illustrative format**, not exact fixed stdout; timestamps, package/module names, and formatting can vary across JDKs. Never assert on fixed internal proxy class names.
 
-Cách phân tích:
-- Ở `WEAK_VALUE`, sự kiện unload có thể xảy ra **trước** lúc cache bị clear.
-- Ở `STRONG_VALUE` và `WEAK_KEY_STRONG_VALUE`, các proxy class còn được static map giữ sẽ chưa đủ điều kiện unload trước `clear`; sau khi xóa cache, JVM có thể unload chúng.
-- Nếu không thấy dòng unload trong thời gian chạy ngắn, chưa đủ cơ sở kết luận bị leak: GC có thể không thực hiện class unloading trong cửa sổ quan sát; kiểm tra collector, flags và kéo dài thời gian đo một cách có kiểm soát.
+How to analyze:
+- In `WEAK_VALUE`, unload events can appear **before** the cache is cleared.
+- In `STRONG_VALUE` and `WEAK_KEY_STRONG_VALUE`, proxy classes held by the static map are ineligible for unloading before `clear`; once the cache is cleared, the JVM can unload them.
+- Seeing no unload lines during a short run is insufficient to conclude a leak: GC may not have performed class unloading within the observation window; check the collector, flags, and extend the measurement window cleanly.
 
-Có thể kiểm tra JVM có hỗ trợ tag cấu hình đó bằng:
+You can check whether your JVM supports that logging tag with:
 
 ```bash
 java -Xlog:help
 ```
 
-`-Xlog:class+unload=info` là tùy chọn của **JVM HotSpot**, không phải bảo đảm của đặc tả Java SE cho mọi máy ảo. Nếu dùng JVM khác, đọc hướng dẫn class-loading/unloading logging của chính JVM đó.
+`-Xlog:class+unload=info` is a **HotSpot JVM** option, not a Java SE specification guarantee across every virtual machine. On other JVMs, consult that VM's documentation for class-loading/unloading logging.
 
-### Thêm bộ đếm của Java Management API
+### Adding a Java Management API Counter
 
-Nếu cần một chỉ số tổng quát, `ClassLoadingMXBean` cung cấp số lớp đã unload từ khi JVM khởi động:
+For a coarse overall counter, `ClassLoadingMXBean` reports how many classes have unloaded since JVM startup:
 
 ```java
 var classLoading = java.lang.management.ManagementFactory
         .getClassLoadingMXBean();
 long before = classLoading.getUnloadedClassCount();
 
-// Chạy một giai đoạn đo có kiểm soát, rồi lấy lại bộ đếm.
+// Run a controlled measurement phase, then read the counter again.
 
 long after = classLoading.getUnloadedClassCount();
 System.out.println("Unloaded classes delta: " + (after - before));
 ```
 
-Đây là **trích đoạn để tích hợp vào chương trình đo**, chưa phải một file độc lập; cần đặt lời gọi trước/sau đúng giai đoạn thử. Bộ đếm là **toàn JVM**, có thể gồm lớp khác bị unload, không chỉ 24 lớp proxy. Vì vậy không mặc định `delta == 24`; muốn quy nguyên nhân hãy đối chiếu thêm class-unload log, `ClassLoader` identity và môi trường test cô lập.
+This is a **snippet to integrate into a measurement program**, not a standalone file; place the reads immediately before and after the target phase. The counter is **JVM-wide** and may include other unloaded classes besides the 24 proxies. Do not assume `delta == 24`; attribute causes using class-unload logs, `ClassLoader` identity, and an isolated test environment.
 
-## 8. Đo bộ nhớ đúng ngữ cảnh: heap khác Metaspace
+## 8. Measuring Memory in Context: Heap vs. Metaspace
 
-Với HotSpot, các đối tượng `Class<?>`, map và loader có mối liên hệ với heap, còn metadata lớp dùng Metaspace/Compressed Class Space tùy cấu hình. Giữ nhiều loader có thể giữ metadata, nhưng:
+On HotSpot, `Class<?>` objects, maps, and loaders interact with the Java heap, whereas class metadata resides in Metaspace/Compressed Class Space depending on configuration. Retaining many loaders keeps metadata alive, yet:
 
-- **Used Metaspace** không giảm ngay lập tức sau mỗi lần bỏ một tham chiếu.
-- **Committed Metaspace** có thể giảm muộn hơn used, tùy bộ cấp phát và GC. Bộ nhớ chưa trả về OS không tự chứng minh lớp vẫn sống.
-- **Heap usage** có thể giảm dù metadata lớp vẫn được giữ, hoặc ngược lại.
-- **Số lớp unloaded** là dữ liệu tổng của JVM; không trực tiếp quy ra MB tiết kiệm nếu không có phép đo trước/sau và tải ổn định.
+- **Used Metaspace** does not drop instantaneously every time a reference is cleared.
+- **Committed Metaspace** may shrink later than used memory depending on allocator and GC behavior. Memory not yet returned to the OS does not prove classes are still live.
+- **Heap usage** can drop while class metadata remains retained, or vice versa.
+- **Unloaded class count** is a JVM-wide total; it does not translate linearly to MB saved without before/after measurements under steady load.
 
-Trong test hiện đại, nên theo dõi **đồng thời**:
-1. Số loader probe đã clear (`WeakReference<ClassLoader>`).
-2. Sự kiện class unloading từ `-Xlog:class+unload=info`.
-3. `ClassLoadingMXBean.getLoadedClassCount()` và `getUnloadedClassCount()` trước/sau.
-4. Metaspace và heap trong công cụ profiler/JFR/metrics phù hợp với runtime.
-5. Kích thước cache, số key/value còn sống, tốc độ tạo loader và số lớp mới mỗi đơn vị thời gian.
+In modern testing, track **several signals together**:
+1. Cleared loader probe count (`WeakReference<ClassLoader>`).
+2. Class-unloading events from `-Xlog:class+unload=info`.
+3. `ClassLoadingMXBean.getLoadedClassCount()` and `getUnloadedClassCount()` before/after.
+4. Metaspace and heap in a profiler/JFR/metrics tool appropriate for the runtime.
+5. Cache size, live key/value counts, loader creation rate, and new classes per unit time.
 
-Nếu dùng `jcmd`, hãy xác minh các diagnostic command thực sự có trên JVM đó (`jcmd <pid> help`) và chỉ dùng chúng trong môi trường được phép. Một số lệnh/chế độ profiling có chi phí cao hoặc tác động tới GC, vì vậy cần ghi rõ điều kiện đo.
+If using `jcmd`, verify which diagnostic commands exist on that JVM (`jcmd <pid> help`) and use them only in permitted environments. Some commands or profiling modes add significant overhead or perturb GC, so document measurement conditions.
 
-Đừng bật tùy tiện cờ GC hay Metaspace cổ chỉ để “giống bài cũ”: hãy dùng unified logging và management/profiling API còn được hỗ trợ trên JDK đang chạy.
+Do not blindly enable legacy GC or Metaspace flags just to "match old articles": use unified logging and management/profiling APIs supported on the target JDK.
 
-## 9. Thiết kế phép thử công bằng và có thể tái lập
+## 9. Designing Fair and Reproducible Experiments
 
-Để một kết luận “cache gây giữ lớp” đáng tin, cần kiểm soát những biến dễ làm kết quả sai:
+To make a "cache pins classes" conclusion trustworthy, control variables that skew outcomes:
 
-**Số lớp và loader.** Nếu tái dùng một `ClassLoader` cho 24 lần `Proxy.newProxyInstance` với cùng interface, API có thể tái sử dụng cùng proxy class. Khi đó không còn là phép thử 24 lớp/loader độc lập.
+**Class and loader count.** Reusing one `ClassLoader` across 24 `Proxy.newProxyInstance` calls for the same interface may cause the API to reuse the same proxy class. That would no longer test 24 independent class/loader groups.
 
-**GC và thời gian quan sát.** `System.gc()` là lời đề nghị; `-XX:+DisableExplicitGC` hoặc bộ thu gom khác có thể khiến kết quả khác. Chạy nhiều lượt trong JVM riêng, ghi thời gian và tổng hợp phân bố kết quả. Không đặt assertion kiểu “GC bắt buộc thu hồi đủ N trong 100 ms” làm test ổn định của CI.
+**GC and observation timing.** `System.gc()` is advisory; `-XX:+DisableExplicitGC` or a different collector can alter outcomes. Run multiple iterations in separate JVMs, record durations, and summarize distributions. Never write CI assertions requiring "GC must reclaim N objects within 100 ms".
 
-**Vòng đời method local.** Nếu vẫn có `Class<?>`, `Object proxy` hoặc `ClassLoader` trong stack của method đang chạy GC, đối tượng có thể còn reachable. Chuyển phần tạo đối tượng sang method riêng, rồi đo sau khi method đó trả về như ví dụ. JIT tối ưu hóa liveness có thể thay đổi thời điểm thật sự có root.
+**Local variable liveness.** If `Class<?>`, `Object proxy`, or `ClassLoader` remains in a stack frame active during GC, objects may stay reachable. Isolate creation in a helper method and measure after it returns, as shown. JIT liveness optimizations can also shift exact reachability boundaries.
 
-**Thread context classloader.** Framework có thể đặt loader bằng `Thread.currentThread().setContextClassLoader(...)`. Nếu không phục hồi loader trước khi thread về pool, loader của plugin có thể bị pin dù cache chính đã xóa. Đối với hệ thống có context loader, cần lưu và phục hồi giá trị cũ theo đúng hợp đồng luồng.
+**Thread context class loader.** Frameworks sometimes set `Thread.currentThread().setContextClassLoader(...)`. Failing to restore the previous loader before returning a thread to a pool can pin a plugin loader even after clearing the main cache. Always save and restore the prior value according to thread contracts.
 
-**Đăng ký chưa gỡ.** Listeners, schedulers, `ThreadLocal`, MBeans, executors, logger registries, callback và registry toàn cục có thể giữ class/loader/instance. Phép thử một map đơn giản chỉ cô lập một cơ chế giữ tham chiếu, không bao phủ mọi đường leak trong production.
+**Unremoved registrations.** Listeners, schedulers, `ThreadLocal`s, MBeans, executors, logger registries, callbacks, and global registries can retain classes/loaders/instances. Testing a single map isolates one retention path and does not cover every leak path in production.
 
-**Thư viện, JVM và công cụ.** Các implementation của proxy, hệ điều hành, class unloading policy và GC có thể khác giữa JDK/vendor. Khi so sánh, giữ cùng version/artifact, tham số heap/GC, số mẫu, tải và điều kiện môi trường; đổi một biến một lần.
+**Libraries, JVM, and tooling.** Proxy implementations, OSes, class-unloading policies, and GCs vary across JDKs/vendors. When comparing, keep artifact versions, heap/GC flags, sample counts, load, and environment constant; vary one factor at a time.
 
-**Đo sau clear.** Xóa cache chỉ làm đối tượng **có thể thu hồi**, không gọi unload đồng bộ. `WeakReference` không làm cho tài nguyên bên ngoài (file descriptor, thread, socket) tự đóng; tài nguyên phải có lifecycle riêng.
+**Measuring after `clear`.** Clearing a cache merely makes objects **eligible for reclamation**; it does not trigger synchronous unloading. `WeakReference` does not close external resources (file descriptors, threads, sockets); those require explicit lifecycle management.
 
-## 10. Khi nào nên dùng strong cache, weak cache hoặc cache theo vòng đời?
+## 10. Choosing Strong Caches, Weak Caches, or Scoped Caches
 
-Cache mạnh **không tự động là lỗi**. Nếu các lớp được dùng suốt tuổi thọ ứng dụng và tập key hữu hạn, giữ mạnh có thể giảm chi phí sinh lớp và reflection. Rủi ro xuất hiện khi số key/loader tăng không giới hạn hoặc cache sống lâu hơn plugin, tenant, reload cycle hay module mà nó phục vụ.
+Strong caching is **not automatically a bug**. When classes are used throughout the application's lifetime and the key set is bounded, strong caching avoids repeated class generation and reflection overhead. Risk arises when keys/loaders grow unboundedly or the cache outlives the plugin, tenant, reload cycle, or module it serves.
 
-| Nhu cầu | Cách thiết kế hợp lý | Điều cần kiểm chứng |
+| Need | Sound Design | What to Verify |
 | --- | --- | --- |
-| Class metadata gắn với một vòng đời application cố định | Strong cache có giới hạn key, chính sách eviction/cleanup khi cần | Tập lớp bounded, không có loader mới tăng mãi. |
-| Cache theo plugin/hot reload | Cache theo scope plugin; xóa toàn bộ khi unload plugin; gỡ thread/listener/registry | Loader cũ trở thành unreachable sau teardown. |
-| Giá trị có thể tái tạo, không cần giữ lâu | Weak values hoặc cơ chế cache cho phép reclaim, xử lý cache miss | Correctness khi value biến mất và concurrency khi tạo lại. |
-| Cache gắn trực tiếp với `Class<?>` | Cân nhắc `ClassValue<T>` khi phù hợp cho metadata theo class | Không giữ class/loader bởi registry tĩnh khác và không tạo chu kỳ ngoài ý muốn. |
-| Weak keys | Chỉ dùng nếu values **không** giữ key trực tiếp/gián tiếp | Kiểm tra tham chiếu ngược key qua value, method, class và loader. |
-| Cache đa luồng | Bộ nhớ đệm concurrent có eviction, upper bound, lifecycle rõ | Race khi tạo lớp và dọn cache; không giữ class ngoài scope. |
+| Class metadata tied to fixed application lifetime | Strong cache with bounded keys and eviction/cleanup as needed | Class set is bounded; new loaders do not accumulate endlessly. |
+| Per-plugin / hot-reload cache | Plugin-scoped cache; clear entirely on plugin unload; detach threads/listeners/registries | Old loaders become unreachable after teardown. |
+| Recomputable values not needing long retention | Weak values or reclaimable cache handling cache misses | Correctness when values vanish; concurrency during recomputation. |
+| Metadata attached directly to `Class<?>` | Consider `ClassValue<T>` where suitable for per-class metadata | No external static registry pins the class/loader and no unintended cycles exist. |
+| Weak keys | Use only if values do **not** retain keys directly or indirectly | Audit reverse key references via values, methods, classes, and loaders. |
+| Multithreaded caches | Concurrent cache with eviction, upper bounds, and clear lifecycle | Races during class generation and eviction; no out-of-scope retention. |
 
-**WeakReference không phải “giải pháp chống leak” cho mọi cấu trúc.** Nếu nơi khác vẫn giữ `Class<?>` mạnh thì tham chiếu yếu không thay đổi điều gì. Ngược lại, nếu chỉ dùng weak values, giá trị có thể bị GC ngay sau khi tạo, khiến tỉ lệ cache miss cao và tăng chi phí tạo lớp. Cần cân bằng tuổi thọ cache với hiệu năng và yêu cầu nghiệp vụ.
+**`WeakReference` is not a universal "anti-leak fix".** If something else still holds `Class<?>` strongly, a weak reference changes nothing. Conversely, using weak values blindly can cause immediate collection right after creation, driving high cache-miss rates and class-generation churn. Balance cache lifetime against performance and correctness requirements.
 
-### Một quy trình sửa lỗi rò rỉ ClassLoader thực tế
+### A Practical Workflow for Fixing ClassLoader Leaks
 
-1. Xác định loader nào tăng theo mỗi lần reload/plugin activation, và thời điểm đáng lẽ được giải phóng.
-2. Chụp heap dump hoặc reference graph phù hợp, tìm **GC root path** đến loader cũ.
-3. Kiểm tra map tĩnh, `Class<?>`, reflection handle, thread/context loader, registry và executor liên quan.
-4. Thiết lập lifecycle dọn dẹp hoặc sửa cache key/value theo đúng yêu cầu. Không chỉ thêm `System.gc()`.
-5. Dùng load/unload log, loader weak probes, class counts và memory profile để so sánh trước/sau fix.
-6. Thử lại qua nhiều chu kỳ plugin reload với tải đại diện; kết luận dựa trên xu hướng và bằng chứng, không dựa trên một lần GC đơn lẻ.
+1. Identify which loader accumulates per reload or plugin activation, and when it should have been freed.
+2. Capture a heap dump or reference graph and trace **GC root paths** to the old loader.
+3. Inspect static maps, `Class<?>`, reflection handles, thread/context loaders, registries, and executors.
+4. Establish cleanup lifecycles or fix cache keys/values per requirements. Never rely on adding `System.gc()`.
+5. Compare before/after fixes using load/unload logs, loader weak probes, class counts, and memory profiles.
+6. Repeat across multiple plugin reload cycles under representative load; base conclusions on trends and evidence rather than one GC cycle.
 
-## 11. Những sai lầm thường gặp khi diễn giải kết quả
+## 11. Common Misconceptions When Interpreting Results
 
-| Phát biểu sai hoặc thiếu | Phân tích chính xác hơn |
+| Misleading or Incomplete Claim | More Accurate Analysis |
 | --- | --- |
-| “Biến `proxy = null` rồi, lớp phải unload ngay.” | Cache có thể vẫn giữ `Class<?>`; GC cũng không unload đồng bộ. |
-| “Dùng `WeakHashMap` thì key chắc chắn bị GC.” | Strong value có thể tham chiếu lại key qua lớp/loader và giữ key sống. |
-| “WeakReference bị clear nghĩa là đã đo được đúng N lớp unload.” | Chỉ chứng minh referent đã bị GC; cần class-unload log/metrics để xác nhận lớp cụ thể. |
-| “Metaspace chưa giảm nghĩa là class leak.” | Committed memory và allocator behavior không phản ánh 1:1 số lớp còn reachable. |
-| “Không có log class unload sau 1 giây là JVM không unload.” | Thời điểm GC, collector, cấu hình log và điều kiện reachability có thể khiến chưa quan sát được. |
-| “Proxy class giống hidden class.” | Hidden class có quy tắc unload riêng, tùy `ClassOption.STRONG`; thí nghiệm này đo proxy class thông thường. |
-| “Mọi strong cache đều sai.” | Cache có scope và kích thước giới hạn là lựa chọn hợp lý; vấn đề là lifetime không phù hợp và thiếu eviction. |
-| “Gọi `URLClassLoader.close()` thì chắc chắn lớp được unload.” | `close()` giải phóng tài nguyên loader có quản lý, nhưng không xóa mọi strong reference tới loader/class. |
+| "I set `proxy = null`, so the class must unload right away." | A cache may still hold `Class<?>`, and GC does not unload synchronously. |
+| "Using `WeakHashMap` guarantees keys will be GC'd." | Strong values can reference keys via classes/loaders and keep keys alive. |
+| "Cleared `WeakReference` means exactly N classes unloaded." | It proves only that referents were cleared; confirm class unloading via logs/metrics. |
+| "Metaspace hasn't shrunk, so there's a class leak." | Committed memory and allocator behavior do not map 1:1 to live class counts. |
+| "No class-unload log after 1 second means the JVM never unloads." | GC timing, collector choice, log settings, and reachability affect visibility. |
+| "Proxy classes behave identically to hidden classes." | Hidden classes have distinct unloading rules depending on `ClassOption.STRONG`; this lab tests regular proxy classes. |
+| "Every strong cache is wrong." | Bounded, properly scoped caches are sound; the real issue is mismatched lifetime and missing eviction. |
+| "Calling `URLClassLoader.close()` guarantees its classes unload." | `close()` releases loader-managed resources, not external strong references to the loader/classes. |
 
-## 12. Bài tập mở rộng
+## 12. Extended Exercises
 
-1. Giải thích vì sao `STRONG_CACHE.put(id, generatedClass)` có thể giữ `ClassLoader` dù biến `loader` chỉ tồn tại trong một method ngắn.
-2. Dùng chương trình mẫu chạy `WEAK_VALUE`, `STRONG_VALUE`, `WEAK_KEY_STRONG_VALUE` trên **ba JVM riêng** với `-Xlog:class+unload=info`. Đánh dấu thời điểm unload so với `clear()`. Ghi rõ trường hợp không quan sát được.
-3. Thử tăng `total` từ `24` lên `100` trong môi trường test có đủ tài nguyên. Kết quả loader weak refs và Metaspace có thay đổi nhất quán qua nhiều lượt không?
-4. Vì sao weak key của `WeakHashMap<ClassLoader, Class<?>>` không đủ để thu hồi key? Hãy vẽ đồ thị tham chiếu từ static map đến key.
-5. Nếu một framework giữ `MethodHandle` hoặc `Method` thay vì `Class<?>`, tại sao vẫn cần điều tra đường tham chiếu tới declaring class/loader?
-6. Khi reload plugin liên tục, bạn sẽ phân biệt memory leak thật với độ trễ GC và bộ nhớ Metaspace đã commit nhưng chưa trả về OS bằng những bằng chứng nào?
-7. Với hidden class mặc định và hidden class dùng `ClassOption.STRONG`, kỳ vọng về điều kiện unload khác nhau thế nào?
-8. Đề xuất chính sách cache cho ứng dụng có plugin runtime: tạo, dùng, xóa, vô hiệu hóa và đo lại thế nào để loader cũ có thể được thu hồi?
+1. Explain why `STRONG_CACHE.put(id, generatedClass)` can retain `ClassLoader` even though the `loader` local variable existed only inside a short method.
+2. Run `WEAK_VALUE`, `STRONG_VALUE`, and `WEAK_KEY_STRONG_VALUE` in **three separate JVMs** with `-Xlog:class+unload=info`. Compare when unloading occurs relative to `clear()`. Note any unobserved cases.
+3. Try increasing `total` from `24` to `100` in a test environment with sufficient resources. Do loader weak-ref results and Metaspace behave consistently across runs?
+4. Why aren't weak keys in `WeakHashMap<ClassLoader, Class<?>>` sufficient to reclaim keys? Draw the reference graph from the static map to the key.
+5. If a framework caches a `MethodHandle` or `Method` instead of `Class<?>`, why must you still investigate reference paths to the declaring class/loader?
+6. During repeated plugin reloads, what evidence distinguishes a real memory leak from GC delay or committed Metaspace not yet returned to the OS?
+7. How do unloading expectations differ between a default hidden class and one defined with `ClassOption.STRONG`?
+8. Propose a caching policy for an application with runtime plugins: how caches are created, used, invalidated, cleared, and verified so old loaders can be reclaimed.
 
-## 13. Tài liệu chính thức và phiên bản API
+## 13. Official Documentation and API Versions
 
-- [Oracle Java API — `Proxy.newProxyInstance` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Proxy.html): tạo lớp proxy runtime và chọn defining loader.
-- [Oracle Java API — `ClassLoader` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html): quan hệ giữa lớp và defining loader.
-- [Oracle Java API — `WeakReference` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/WeakReference.html): weak reachability và reference clearing.
-- [Oracle Java API — `ReferenceQueue` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/ReferenceQueue.html): quan sát reference đã được GC xếp queue.
-- [Oracle Java API — `WeakHashMap` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/WeakHashMap.html): cảnh báo value giữ key.
+- [Oracle Java API — `Proxy.newProxyInstance` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Proxy.html): creating runtime proxy classes and choosing the defining loader.
+- [Oracle Java API — `ClassLoader` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html): relationship between classes and defining loaders.
+- [Oracle Java API — `WeakReference` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/WeakReference.html): weak reachability and reference clearing.
+- [Oracle Java API — `ReferenceQueue` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/ReferenceQueue.html): observing references enqueued by GC.
+- [Oracle Java API — `WeakHashMap` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/WeakHashMap.html): warning on values retaining keys.
 - [Oracle Java API — `ClassLoadingMXBean` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ClassLoadingMXBean.html): loaded/unloaded class counters.
-- [Oracle Java Tool Specification — `java -Xlog` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): logging class loading/unloading trên HotSpot.
-- [Oracle Java API — `MethodHandles.Lookup.ClassOption` (JDK 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `STRONG` và vòng đời hidden class.
-- [OpenJDK JEP 371 — Hidden Classes (JDK 15)](https://openjdk.org/jeps/371): động cơ và mô hình hidden class.
+- [Oracle Java Tool Specification — `java -Xlog` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): class-loading/unloading logging on HotSpot.
+- [Oracle Java API — `MethodHandles.Lookup.ClassOption` (JDK 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `STRONG` and hidden class lifecycle.
+- [OpenJDK JEP 371 — Hidden Classes (JDK 15)](https://openjdk.org/jeps/371): motivation and hidden class model.
 
-**Điểm cần nhớ:** Khi một cache giữ `Class<?>`, `Method`, instance hoặc loader qua strong reference, nó có thể kéo dài vòng đời của **cả nhóm lớp được sinh động**. Muốn đo đúng, hãy kiểm tra **đường tham chiếu mạnh**, dùng weak probes cho loader, đối chiếu với **class unloading log**, quan sát **trước/sau xóa cache** và chỉ kết luận trong giới hạn của JDK/GC thực tế.
+**Key takeaway:** When a cache holds `Class<?>`, `Method`, instances, or loaders via strong references, it can extend the lifetime of **an entire group of dynamically generated classes**. To measure properly, trace **strong reference paths**, use weak probes for loaders, correlate with **class-unloading logs**, compare **before/after cache clearing**, and draw conclusions only within the limits of the actual JDK and GC.

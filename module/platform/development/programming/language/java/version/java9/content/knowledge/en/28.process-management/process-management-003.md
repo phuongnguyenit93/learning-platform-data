@@ -1,17 +1,17 @@
-# Quan hệ cha, con và cây tiến trình trong Java
+# Parent, Child, and Process Tree Relationships in Java
 
-Java 9 bổ sung Process API để quan sát và điều khiển tiến trình ở cấp hệ điều hành. Trung tâm của API mới là `ProcessHandle`: một đối tượng đại diện cho một process đang chạy, có thể cung cấp PID, thông tin tiến trình, quan hệ với tiến trình cha/con, trạng thái sống, sự kiện kết thúc và các thao tác yêu cầu dừng.
+Java 9 added the Process API to observe and control processes at the operating system level. At the center of the new API is `ProcessHandle`: an object representing a running process that can provide its PID, process information, relationships with parent/child processes, liveness state, exit events, and stop request operations.
 
-Một chương trình Java có thể tạo process bằng `ProcessBuilder`, lấy handle của process đó qua `Process.toHandle()`, rồi quan sát cây tiến trình bằng `parent()`, `children()` và `descendants()`. Những API này hữu ích khi chạy công cụ bên ngoài, quản lý worker process, giám sát tiến trình con hoặc chẩn đoán ứng dụng khởi chạy nhiều process.
+A Java program can create a process with `ProcessBuilder`, get its handle via `Process.toHandle()`, and then observe the process tree using `parent()`, `children()`, and `descendants()`. These APIs are useful when running external tools, managing worker processes, monitoring child processes, or diagnosing applications that launch multiple processes.
 
-## 1. Phân biệt Process và ProcessHandle
+## 1. Distinguishing Process and ProcessHandle
 
-Hai kiểu này liên quan với nhau nhưng phục vụ hai mục đích khác nhau:
+These two types are related but serve two different purposes:
 
-- `Process` đại diện cho một process được chương trình Java khởi chạy. Nó hỗ trợ tương tác với luồng vào/ra của process, chờ kết thúc, lấy exit code và yêu cầu dừng.
-- `ProcessHandle` đại diện cho một process ở cấp hệ điều hành. Nó cung cấp PID, thông tin tiến trình, quan hệ cha/con và các thao tác giám sát hoặc điều khiển.
+- `Process` represents a process launched by the Java program. It supports interacting with the process's input/output streams, waiting for termination, getting the exit code, and requesting termination.
+- `ProcessHandle` represents a process at the operating system level. It provides the PID, process information, parent/child relationships, and monitoring or control operations.
 
-Ví dụ tạo process và lấy handle:
+Example of creating a process and getting its handle:
 
 ~~~java
 Process process = new ProcessBuilder("java", "-version").start();
@@ -21,15 +21,15 @@ System.out.println("pid=" + handle.pid());
 System.out.println("alive=" + handle.isAlive());
 ~~~
 
-`Process.toHandle()` và phần lớn API `ProcessHandle` được bổ sung từ Java 9. Handle giúp quan sát process ngay cả khi nó không được tạo bởi đối tượng `Process` hiện tại, miễn là process đó tồn tại và có thể truy cập theo quyền của hệ điều hành.
+`Process.toHandle()` and most of the `ProcessHandle` API were added in Java 9. A handle helps observe a process even when it was not created by the current `Process` object, provided that the process exists and is accessible under operating system permissions.
 
-Không nên xem PID là định danh vĩnh viễn. Hệ điều hành có thể tái sử dụng PID sau khi process kết thúc. Một handle gắn với process cụ thể; còn việc tra cứu lại bằng PID ở thời điểm khác có thể dẫn tới process khác nếu PID đã được tái sử dụng.
+Do not treat a PID as a permanent identifier. The operating system can reuse a PID after a process exits. A handle is bound to a specific process; looking up again by PID at a different time may lead to a different process if the PID has been reused.
 
-## 2. Lấy ProcessHandle và PID
+## 2. Getting a ProcessHandle and PID
 
-Có một số cách phổ biến để lấy handle:
+There are several common ways to obtain a handle:
 
-### Handle của JVM hiện tại
+### Handle of the Current JVM
 
 ~~~java
 ProcessHandle current = ProcessHandle.current();
@@ -38,9 +38,9 @@ long pid = current.pid();
 boolean alive = current.isAlive();
 ~~~
 
-`current()` trả về handle của tiến trình đang chạy JVM. `pid()` trả về PID do hệ điều hành cấp; kiểu trả về là `long`, không phải `int`.
+`current()` returns the handle of the process running the JVM. `pid()` returns the PID assigned by the operating system; the return type is `long`, not `int`.
 
-### Tra cứu theo PID
+### Lookup by PID
 
 ~~~java
 Optional<ProcessHandle> found = ProcessHandle.of(pid);
@@ -50,30 +50,30 @@ found.ifPresent(handle ->
 );
 ~~~
 
-`of(pid)` trả về Optional. Nếu không tìm thấy process tương ứng hoặc process không thể được truy cập, kết quả có thể là Optional rỗng. Việc tra cứu cũng có thể bị từ chối bởi quyền truy cập hoặc chính sách của hệ điều hành.
+`of(pid)` returns an `Optional`. If the corresponding process is not found or cannot be accessed, the result may be an empty `Optional`. The lookup can also be denied by access permissions or operating system policies.
 
-Không nên chỉ kiểm tra PID rồi giả định process vẫn là process cũ ở lần thao tác sau. Process có thể kết thúc giữa hai lần kiểm tra; đây là một race condition bình thường khi giám sát process.
+Do not merely check a PID and assume the process is still the same process in a subsequent operation. A process can terminate between two checks; this is a normal race condition when monitoring processes.
 
-### Lấy handle từ Process
+### Getting a Handle from Process
 
 ~~~java
 Process process = new ProcessBuilder("some-command").start();
 ProcessHandle handle = process.toHandle();
 ~~~
 
-Đây là cách phù hợp khi chương trình tự tạo process bằng `ProcessBuilder` và muốn dùng thêm API ProcessHandle.
+This is the appropriate approach when the program creates a process itself with `ProcessBuilder` and wants to use additional `ProcessHandle` APIs.
 
-## 3. Quan hệ cha và con
+## 3. Parent and Child Relationships
 
-Một process được tạo bởi process khác thường có quan hệ cha/con ở cấp hệ điều hành. ProcessHandle cung cấp ba phương thức để quan sát quan hệ này:
+A process created by another process usually has a parent/child relationship at the operating system level. `ProcessHandle` provides three methods to observe this relationship:
 
-| Phương thức | Kết quả | Ý nghĩa |
+| Method | Return Value | Meaning |
 |---|---|---|
-| `parent()` | `Optional<ProcessHandle>` | Process cha nếu có thể xác định |
-| `children()` | `Stream<ProcessHandle>` | Các process con trực tiếp |
-| `descendants()` | `Stream<ProcessHandle>` | Tất cả process hậu duệ ở các cấp bên dưới |
+| `parent()` | `Optional<ProcessHandle>` | Parent process if determinable |
+| `children()` | `Stream<ProcessHandle>` | Direct child processes |
+| `descendants()` | `Stream<ProcessHandle>` | All descendant processes at lower levels |
 
-### parent(): tìm process cha
+### parent(): Finding the Parent Process
 
 ~~~java
 ProcessHandle.current().parent().ifPresent(parent -> {
@@ -81,11 +81,11 @@ ProcessHandle.current().parent().ifPresent(parent -> {
 });
 ~~~
 
-Kết quả là Optional vì không phải lúc nào process cha cũng có thể xác định hoặc truy cập. Process cha có thể đã kết thúc, process có thể được khởi chạy bởi một cơ chế hệ điều hành đặc biệt, hoặc quyền truy cập có thể hạn chế thông tin.
+The result is an `Optional` because the parent process cannot always be determined or accessed. The parent process may have already exited, the process may have been launched by a special operating system mechanism, or access permissions may restrict the information.
 
-Không nên giả định `parent()` luôn có giá trị. Luôn xử lý trường hợp Optional rỗng.
+Do not assume `parent()` always has a value. Always handle the empty `Optional` case.
 
-### children(): các process con trực tiếp
+### children(): Direct Child Processes
 
 ~~~java
 ProcessHandle current = ProcessHandle.current();
@@ -95,9 +95,9 @@ current.children().forEach(child ->
 );
 ~~~
 
-`children()` chỉ trả về process con trực tiếp của process hiện tại. Nếu process A tạo B và B tạo C, thì B là child của A; C là descendant của A nhưng không phải child trực tiếp của A.
+`children()` only returns direct child processes of the current process. If process A creates B and B creates C, then B is a child of A; C is a descendant of A but not a direct child of A.
 
-### descendants(): toàn bộ hậu duệ
+### descendants(): All Descendants
 
 ~~~java
 ProcessHandle.current().descendants().forEach(descendant ->
@@ -105,9 +105,9 @@ ProcessHandle.current().descendants().forEach(descendant ->
 );
 ~~~
 
-`descendants()` bao gồm các process con, cháu và những cấp sâu hơn trong cây process. Stream này không bao gồm chính process gốc.
+`descendants()` includes children, grandchildren, and deeper levels in the process tree. This `Stream` does not include the root process itself.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 JVM A
@@ -117,31 +117,31 @@ JVM A
     └── Process D
 ~~~
 
-Với JVM A:
+For JVM A:
 
-- `children()` có B.
-- `descendants()` có B, C, D và E.
+- `children()` contains B.
+- `descendants()` contains B, C, D, and E.
 
-Thứ tự phần tử trong Stream không phải một cam kết về thứ tự duyệt cây. Nếu cần sắp xếp theo PID, thời gian bắt đầu hoặc tiêu chí riêng, hãy thu thập rồi sắp xếp theo tiêu chí đó.
+The order of elements in the `Stream` is not a guarantee of tree traversal order. If you need to sort by PID, start time, or custom criteria, collect and sort by those criteria.
 
-## 4. Snapshot và sự thay đổi của cây tiến trình
+## 4. Snapshots and Process Tree Changes
 
-`children()` và `descendants()` cung cấp snapshot quan hệ process tại thời điểm truy vấn. Đây không phải một subscription liên tục theo dõi mọi thay đổi của cây.
+`children()` and `descendants()` provide a snapshot of process relationships at the time of query. This is not a continuous subscription tracking every change to the tree.
 
-Điều này dẫn tới một số hệ quả:
+This leads to several consequences:
 
-- Process mới được tạo sau khi lấy snapshot có thể không xuất hiện trong Stream đã nhận.
-- Process có thể kết thúc trước khi chương trình xử lý xong handle của nó.
-- Quan hệ cha/con có thể thay đổi khi process kết thúc hoặc hệ điều hành tái gán process mồ côi.
-- Việc lấy danh sách process và hành động lên từng process không phải một giao dịch nguyên tử.
+- New processes created after taking the snapshot may not appear in the received `Stream`.
+- A process may exit before the program finishes handling its handle.
+- Parent/child relationships can change when a process exits or the operating system reassigns orphan processes.
+- Listing processes and acting on each process is not an atomic transaction.
 
-Ví dụ, process có thể còn sống khi lấy danh sách nhưng kết thúc ngay trước khi gọi `info()` hoặc `destroy()`. Vì vậy, mã giám sát phải chấp nhận trạng thái thay đổi và xử lý kết quả/ngoại lệ ở từng thao tác.
+For example, a process may be alive when the list is retrieved yet exit right before `info()` or `destroy()` is called. Therefore, monitoring code must tolerate changing state and handle results/exceptions on each operation.
 
-Không nên giữ một danh sách ProcessHandle trong bộ nhớ rồi giả định danh sách đó luôn phản ánh cây process hiện tại. Khi cần ảnh chụp mới, gọi lại `children()` hoặc `descendants()`.
+Do not keep a list of `ProcessHandle` instances in memory and assume it always reflects the current process tree. When you need a fresh snapshot, call `children()` or `descendants()` again.
 
-## 5. Lấy thông tin bằng ProcessHandle.Info
+## 5. Getting Information with ProcessHandle.Info
 
-`ProcessHandle.info()` trả về đối tượng `ProcessHandle.Info` chứa thông tin có thể truy cập về process:
+`ProcessHandle.info()` returns a `ProcessHandle.Info` object containing accessible information about the process:
 
 ~~~java
 ProcessHandle.Info info = handle.info();
@@ -154,36 +154,36 @@ Optional<Duration> cpu = info.totalCpuDuration();
 Optional<String> user = info.user();
 ~~~
 
-Các trường thông tin chính:
+Main information fields:
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| `command()` | Đường dẫn hoặc tên chương trình thực thi |
-| `commandLine()` | Dòng lệnh đã dùng để khởi chạy process |
-| `arguments()` | Các đối số truyền cho chương trình |
-| `startInstant()` | Thời điểm process bắt đầu |
-| `totalCpuDuration()` | Tổng thời gian CPU đã sử dụng |
-| `user()` | Người dùng sở hữu process |
+| `command()` | Path or name of the executable program |
+| `commandLine()` | Command line used to launch the process |
+| `arguments()` | Arguments passed to the program |
+| `startInstant()` | Time the process started |
+| `totalCpuDuration()` | Total CPU time used |
+| `user()` | User owning the process |
 
-Mỗi giá trị được trả về dưới dạng Optional. Hệ điều hành, quyền truy cập, cách khởi chạy process và khả năng cung cấp thông tin có thể khiến một số trường không có giá trị. Không được gọi `get()` một cách mù quáng.
+Each value is returned as an `Optional`. The operating system, access permissions, how the process was launched, and information availability can cause some fields to have no value. Do not call `get()` blindly.
 
-Ví dụ xử lý an toàn:
+Safe handling example:
 
 ~~~java
 ProcessHandle.Info info = handle.info();
 
-String command = info.command().orElse("<không có thông tin>");
-String user = info.user().orElse("<không xác định>");
+String command = info.command().orElse("<unavailable>");
+String user = info.user().orElse("<unknown>");
 
 System.out.println("command=" + command);
 System.out.println("user=" + user);
 ~~~
 
-Thông tin dòng lệnh và đối số có thể chứa dữ liệu nhạy cảm do ứng dụng truyền vào, chẳng hạn token hoặc mật khẩu. Tránh ghi toàn bộ command line/arguments vào log công khai; chỉ thu thập trường thực sự cần thiết và che dữ liệu bí mật.
+Command-line and argument information can contain sensitive data passed in by the application, such as tokens or passwords. Avoid writing full command lines/arguments to public logs; collect only the fields truly needed and mask sensitive data.
 
-## 6. Liệt kê process nhìn thấy được
+## 6. Listing Visible Processes
 
-`ProcessHandle.allProcesses()` trả về Stream các process mà tiến trình hiện tại có thể nhìn thấy:
+`ProcessHandle.allProcesses()` returns a `Stream` of processes visible to the current process:
 
 ~~~java
 ProcessHandle.allProcesses()
@@ -192,14 +192,14 @@ ProcessHandle.allProcesses()
     );
 ~~~
 
-Đây là cách hữu ích để xây dựng công cụ quan sát process. Tuy nhiên, không nên coi kết quả là danh sách tuyệt đối mọi process trên máy:
+This is a useful way to build process observation tools. However, do not treat the result as an absolute list of every process on the machine:
 
-- Quyền hệ điều hành có thể giới hạn process được nhìn thấy.
-- Process có thể kết thúc trong lúc chương trình đang duyệt.
-- Process mới có thể xuất hiện sau khi snapshot được tạo.
-- Thông tin chi tiết của một số process có thể không truy cập được.
+- Operating system permissions can limit which processes are visible.
+- Processes can exit while the program is traversing.
+- New processes can appear after the snapshot is created.
+- Detailed information for some processes may be inaccessible.
 
-Khi chỉ cần lọc process theo thuộc tính có sẵn:
+When you only need to filter processes by an available property:
 
 ~~~java
 List<ProcessHandle> javaProcesses = ProcessHandle.allProcesses()
@@ -209,13 +209,13 @@ List<ProcessHandle> javaProcesses = ProcessHandle.allProcesses()
     .collect(Collectors.toList());
 ~~~
 
-Đoạn mã này chỉ là bộ lọc theo chuỗi command có thể truy cập được. Tên command có thể khác nhau theo hệ điều hành hoặc cách cài đặt JDK, nên không nên dùng kiểm tra chuỗi đơn giản làm cơ chế nhận dạng bảo mật.
+This snippet is only a filter on accessible command strings. Command names can vary by operating system or JDK installation, so do not use simple string checks as a security identification mechanism.
 
-Với máy có nhiều process, hãy giới hạn thông tin thu thập và tránh giữ các snapshot lớn lâu hơn cần thiết.
+On machines with many processes, limit the collected information and avoid holding large snapshots longer than necessary.
 
-## 7. Theo dõi vòng đời process bằng onExit()
+## 7. Tracking Process Lifecycle with onExit()
 
-`ProcessHandle.onExit()` trả về `CompletableFuture<ProcessHandle>`. Future hoàn tất khi process kết thúc:
+`ProcessHandle.onExit()` returns a `CompletableFuture<ProcessHandle>`. The future completes when the process exits:
 
 ~~~java
 ProcessHandle handle = process.toHandle();
@@ -225,23 +225,23 @@ handle.onExit().thenAccept(exited ->
 );
 ~~~
 
-Cách này hữu ích khi muốn thực hiện callback sau khi process kết thúc mà không phải chặn luồng hiện tại bằng `waitFor()`.
+This approach is useful when you want to execute a callback after the process exits without blocking the current thread with `waitFor()`.
 
-Có thể chờ hoàn tất bằng:
+You can wait for completion using:
 
 ~~~java
 ProcessHandle exited = handle.onExit().get();
 ~~~
 
-Trong ứng dụng thực tế nên đặt timeout nếu không thể chờ vô hạn:
+In production applications, set a timeout if you cannot wait indefinitely:
 
 ~~~java
 handle.onExit().get(10, TimeUnit.SECONDS);
 ~~~
 
-`onExit()` là tín hiệu hoàn tất của process cụ thể. Nếu process cha kết thúc, không có cam kết rằng mọi process con cũng đã kết thúc. Muốn theo dõi từng process con, cần giữ handle và theo dõi từng future tương ứng.
+`onExit()` is the completion signal for a specific process. If a parent process exits, there is no guarantee that all child processes have also exited. To track each child process, keep its handle and monitor its corresponding future.
 
-Với đối tượng `Process`, `waitFor()` vẫn hữu ích khi cần exit code. Có thể kết hợp:
+With a `Process` object, `waitFor()` remains useful when you need the exit code. You can combine them:
 
 ~~~java
 Process process = new ProcessBuilder("some-command").start();
@@ -251,16 +251,16 @@ handle.onExit().get();
 int exitCode = process.exitValue();
 ~~~
 
-## 8. Yêu cầu dừng process
+## 8. Requesting Process Termination
 
-ProcessHandle cung cấp:
+`ProcessHandle` provides:
 
-- `destroy()`: yêu cầu process kết thúc theo cơ chế mà nền tảng hỗ trợ.
-- `destroyForcibly()`: yêu cầu kết thúc cưỡng bức.
-- `supportsNormalTermination()`: cho biết `destroy()` có hỗ trợ kết thúc bình thường trên nền tảng hiện tại hay không.
-- `isAlive()`: kiểm tra process còn sống tại thời điểm gọi.
+- `destroy()`: requests process termination using the mechanism supported by the platform.
+- `destroyForcibly()`: requests forcible termination.
+- `supportsNormalTermination()`: indicates whether `destroy()` supports normal termination on the current platform.
+- `isAlive()`: checks whether the process is alive at the time of calling.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (handle.isAlive()) {
@@ -273,21 +273,21 @@ if (handle.isAlive()) {
 }
 ~~~
 
-Kết quả boolean của `destroy()` hoặc `destroyForcibly()` không có nghĩa process đã chắc chắn kết thúc ngay lập tức. Đây là yêu cầu gửi tới hệ điều hành; cần theo dõi `onExit()` hoặc kiểm tra `isAlive()` để biết trạng thái sau đó.
+A `boolean` result of `true` from `destroy()` or `destroyForcibly()` does not mean the process has definitely terminated immediately. It is a request sent to the operating system; monitor `onExit()` or check `isAlive()` to know the subsequent state.
 
-Không nên dùng `destroyForcibly()` ngay khi có lỗi nhỏ. Ưu tiên gửi yêu cầu kết thúc bình thường, chờ trong một khoảng thời gian hợp lý, sau đó mới cân nhắc kết thúc cưỡng bức theo chính sách của ứng dụng.
+Do not immediately use `destroyForcibly()` on minor errors. Prefer sending a normal termination request, waiting for a reasonable period, and only then considering forcible termination according to the application's policy.
 
-### Dừng một process không đồng nghĩa dừng cả cây
+### Stopping One Process Does Not Mean Stopping the Entire Tree
 
-Gọi `destroy()` trên process cha không tạo ra cam kết portable rằng toàn bộ descendants sẽ kết thúc. Hành vi khi process cha dừng và cách hệ điều hành xử lý process con khác nhau theo nền tảng.
+Calling `destroy()` on a parent process provides no portable guarantee that all descendants will terminate. Behavior when a parent process stops and how the operating system handles child processes vary by platform.
 
-Nếu ứng dụng cần dừng cả cây process do mình quản lý, cần lưu lại các handle của process con, xác định danh sách descendants tại thời điểm dừng, gửi yêu cầu kết thúc cho từng process và chờ từng process hoàn tất. Danh sách này vẫn là snapshot nên có thể bỏ sót process mới được tạo đồng thời; thiết kế ứng dụng nên kiểm soát việc tạo process mới trước khi bắt đầu shutdown.
+If an application needs to stop an entire process tree it manages, it must retain handles of child processes, determine the list of descendants at stop time, send termination requests to each process, and wait for each process to finish. This list is still a snapshot and can miss newly spawned concurrent processes; application design should prevent spawning new processes before starting shutdown.
 
-Khi dừng theo cây, thường cần xử lý process ở tầng sâu trước rồi mới tới process cha để giảm khả năng process cha tạo thêm con trong lúc dọn dẹp. Đây là chiến lược quản lý ứng dụng, không phải bảo đảm thứ tự của Stream descendants.
+When stopping a tree, it is often necessary to handle deeper-level processes before the parent process to reduce the chance of the parent spawning more children during cleanup. This is an application management strategy, not an ordering guarantee of the `descendants` `Stream`.
 
-## 9. Tạo process con bằng ProcessBuilder và quan sát quan hệ
+## 9. Creating a Child Process with ProcessBuilder and Observing Relationships
 
-`ProcessBuilder` vẫn là API chính để khởi chạy chương trình bên ngoài:
+`ProcessBuilder` remains the primary API for launching external programs:
 
 ~~~java
 Process process = new ProcessBuilder(
@@ -297,23 +297,23 @@ Process process = new ProcessBuilder(
 ProcessHandle child = process.toHandle();
 ~~~
 
-Từ handle này có thể:
+From this handle, you can:
 
-- Lấy PID bằng `pid()`.
-- Kiểm tra trạng thái bằng `isAlive()`.
-- Xem process cha bằng `parent()`.
-- Quan sát các process con của nó bằng `children()`.
-- Theo dõi descendants bằng `descendants()`.
-- Lấy thông tin qua `info()`.
-- Đợi kết thúc qua `onExit()`.
+- Get the PID with `pid()`.
+- Check status with `isAlive()`.
+- View the parent process with `parent()`.
+- Observe its child processes with `children()`.
+- Track descendants with `descendants()`.
+- Get information via `info()`.
+- Wait for termination via `onExit()`.
 
-Cần phân biệt process con của JVM với process con do process con đó tạo ra. Ví dụ JVM A tạo process B; nếu B khởi chạy C thì C là descendant của A nhưng parent trực tiếp của C là B.
+Distinguish between direct children of the JVM and children created by those child processes. For example, JVM A creates process B; if B launches C, then C is a descendant of A, while C's direct parent is B.
 
-Nếu chương trình cần quản lý một nhóm process, hãy thiết kế một lớp quản lý vòng đời riêng: lưu handle đã tạo, ghi nhận trạng thái, xử lý timeout và dừng theo chính sách. Không nên dựa hoàn toàn vào việc quét `allProcesses()` để tìm process do ứng dụng tạo, vì các process khác trên máy có thể có cùng tên chương trình.
+If a program needs to manage a group of processes, design a dedicated lifecycle management class: store created handles, record states, handle timeouts, and stop according to policy. Do not rely solely on scanning `allProcesses()` to find processes created by the application, because other processes on the machine may share the same program name.
 
-## 10. Ví dụ Java chạy được: tạo child và kiểm tra cây process
+## 10. Runnable Java Example: Creating a Child and Inspecting the Process Tree
 
-Ví dụ sau tự khởi chạy một bản sao của chính chương trình ở chế độ child. JVM cha kiểm tra parent, children, descendants và đợi child kết thúc bằng `onExit()`.
+The following example launches a copy of itself in child mode. The parent JVM checks `parent`, `children`, `descendants`, and waits for the child to exit using `onExit()`.
 
 ~~~java
 import java.io.File;
@@ -366,14 +366,14 @@ public class ProcessTreeExample {
 }
 ~~~
 
-Lưu trong tệp `ProcessTreeExample.java`, biên dịch và chạy với Java 17 trở lên:
+Save in `ProcessTreeExample.java`, compile, and run with Java 17 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all ProcessTreeExample.java
 java ProcessTreeExample
 ~~~
 
-Kết quả stdout trên hệ thống cho phép quan sát process con:
+Stdout output on a system allowing observation of child processes:
 
 ~~~text
 current alive=true
@@ -385,55 +385,55 @@ child exited=true
 child exit code=0
 ~~~
 
-Giải thích:
+Explanation:
 
-1. JVM hiện tại lấy handle bằng `ProcessHandle.current()`.
-2. `ProcessBuilder` tạo một JVM con chạy cùng class ở chế độ `--child`.
-3. `Process.toHandle()` lấy handle của child process.
-4. `childHandle.parent()` xác nhận process cha của child là JVM hiện tại.
-5. `current.children()` tìm child trực tiếp.
-6. `current.descendants()` cũng chứa child đó vì child là hậu duệ của JVM hiện tại.
-7. `onExit()` hoàn tất khi child kết thúc; sau đó `isAlive()` trả false và `exitValue()` trả mã thoát 0.
+1. The current JVM obtains its handle with `ProcessHandle.current()`.
+2. `ProcessBuilder` creates a child JVM running the same class in `--child` mode.
+3. `Process.toHandle()` gets the handle of the child process.
+4. `childHandle.parent()` confirms the child's parent process is the current JVM.
+5. `current.children()` finds the direct child.
+6. `current.descendants()` also contains that child because the child is a descendant of the current JVM.
+7. `onExit()` completes when the child exits; afterward, `isAlive()` returns `false` and `exitValue()` returns exit code 0.
 
-Trong môi trường bị giới hạn quyền hoặc không cho phép quan sát process, các kết quả kiểm tra quan hệ có thể khác. Chương trình production cần xử lý trường hợp không có thông tin thay vì giả định mọi hệ điều hành đều cung cấp đầy đủ.
+In environments with restricted permissions or where process observation is disallowed, relationship check results may differ. Production programs must handle missing information rather than assuming every operating system provides complete data.
 
-## 11. Race condition và giới hạn cần hiểu
+## 11. Race Conditions and Limitations to Understand
 
-Quản lý process luôn tương tác với trạng thái thay đổi bên ngoài JVM. Một số tình huống thường gặp:
+Process management always interacts with state changing outside the JVM. Common situations include:
 
-- Process kết thúc ngay sau khi `isAlive()` trả true.
-- Process cha kết thúc trước khi gọi `parent()`.
-- Process con mới xuất hiện sau khi gọi `children()`.
-- Process bị quyền hệ điều hành hạn chế nên `info()` chỉ cung cấp một phần dữ liệu.
-- PID được tái sử dụng sau khi process cũ kết thúc.
-- Yêu cầu `destroy()` đã gửi nhưng process vẫn còn chạy trong một khoảng thời gian.
-- Process con tạo ra descendants mới trong lúc ứng dụng đang shutdown.
+- A process exits right after `isAlive()` returns `true`.
+- A parent process exits before `parent()` is called.
+- New child processes appear after `children()` is called.
+- A process is restricted by OS permissions so `info()` only provides partial data.
+- A PID is reused after the old process exits.
+- A `destroy()` request has been sent, yet the process continues running for a period of time.
+- A child process spawns new descendants while the application is shutting down.
 
-Do đó:
+Therefore:
 
-1. Dùng Optional cho dữ liệu có thể không có.
-2. Xử lý `IOException`, `SecurityException`, timeout và trạng thái process thay đổi.
-3. Dùng `onExit()` để chờ hoàn tất thay vì chỉ dựa vào một lần kiểm tra `isAlive()`.
-4. Không giả định snapshot process tree là danh sách live.
-5. Không dùng PID làm khóa định danh lâu dài.
-6. Thiết kế shutdown có giới hạn thời gian và có chính sách xử lý process còn sống.
+1. Use `Optional` for data that may be absent.
+2. Handle `IOException`, `SecurityException`, timeouts, and changing process state.
+3. Use `onExit()` to wait for completion rather than relying on a single `isAlive()` check.
+4. Do not assume a process tree snapshot is a live list.
+5. Do not use a PID as a long-term identifier key.
+6. Design bounded shutdowns with policies for handling processes that remain alive.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-- **Nhầm children với descendants:** children chỉ là con trực tiếp; descendants gồm mọi cấp bên dưới.
-- **Giả định parent luôn có giá trị:** parent trả Optional và có thể rỗng.
-- **Coi descendants là cây live:** đây là snapshot tại thời điểm gọi, không tự cập nhật khi process thay đổi.
-- **Giả định allProcesses nhìn thấy mọi process:** quyền hệ điều hành và khả năng truy cập có thể giới hạn kết quả.
-- **Gọi Optional.get() không kiểm tra:** command, user, parent và các trường Info có thể không có dữ liệu.
-- **Xem PID là định danh vĩnh viễn:** PID có thể được tái sử dụng sau khi process kết thúc.
-- **Cho rằng destroy cha tự dừng mọi process con:** API không bảo đảm hành vi portable đó.
-- **Coi destroy() trả true là process đã dừng:** cần chờ onExit hoặc xác minh trạng thái sau đó.
-- **Đọc toàn bộ command line vào log:** đối số có thể chứa bí mật; chỉ ghi trường cần thiết và che dữ liệu nhạy cảm.
-- **Dùng quét allProcesses để quản lý process của ứng dụng:** hãy giữ handle của process do chính ứng dụng tạo và quản lý vòng đời rõ ràng.
+- **Confusing `children` with `descendants`:** `children` only includes direct children; `descendants` includes all levels below.
+- **Assuming `parent` always has a value:** `parent` returns `Optional` and can be empty.
+- **Treating `descendants` as a live tree:** it is a snapshot at call time and does not automatically update as processes change.
+- **Assuming `allProcesses` sees every process:** OS permissions and accessibility may restrict the results.
+- **Calling `Optional.get()` without checking:** `command`, `user`, `parent`, and `Info` fields may have no data.
+- **Treating PID as a permanent identifier:** PIDs can be reused after a process exits.
+- **Assuming destroying a parent automatically stops all child processes:** the API does not guarantee such portable behavior.
+- **Treating `destroy()` returning `true` as meaning the process has stopped:** wait on `onExit` or verify state afterward.
+- **Logging the entire command line:** arguments can contain secrets; log only needed fields and mask sensitive data.
+- **Using `allProcesses` scans to manage application processes:** retain handles of processes created by the application itself and manage their lifecycle explicitly.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [ProcessHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): PID, parent, children, descendants, allProcesses, Info, onExit và thao tác dừng.
-- [Process — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): quan hệ giữa Process và ProcessHandle, waitFor, exitValue, toHandle và vòng đời process.
-- [ProcessBuilder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): khởi chạy process và cấu hình command/environment/IO.
-- [JEP 102: Process API Updates](https://openjdk.org/jeps/102): thiết kế Process API được bổ sung trong Java 9.
+- [ProcessHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): PID, parent, children, descendants, allProcesses, Info, onExit, and stop operations.
+- [Process — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): relationship between Process and ProcessHandle, waitFor, exitValue, toHandle, and process lifecycle.
+- [ProcessBuilder — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): launching processes and configuring command/environment/IO.
+- [JEP 102: Process API Updates](https://openjdk.org/jeps/102): design of the Process API added in Java 9.

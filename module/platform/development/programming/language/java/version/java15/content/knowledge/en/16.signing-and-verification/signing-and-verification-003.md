@@ -1,48 +1,48 @@
-# initVerify, update, verify trong Java — xác minh chữ ký số EdDSA
+# initVerify, update, verify in Java — Verifying EdDSA Digital Signatures
 
-Để kiểm tra một chữ ký số, Java cung cấp lớp **`java.security.Signature`** thuộc Java Cryptography Architecture (JCA). Ba bước chính là **`initVerify(...) → update(...) → verify(...)`**: thiết lập **khóa công khai** của bên ký, cung cấp chính xác **dữ liệu đã được ký** ở dạng byte và kiểm tra chữ ký được gửi kèm.
+To check a digital signature, Java provides the **`java.security.Signature`** class in the Java Cryptography Architecture (JCA). The three main steps are **`initVerify(...) → update(...) → verify(...)`**: set the signer's **public key**, supply the exact **signed data** as bytes, and check the attached signature.
 
-Trong Java 15, **EdDSA** được bổ sung theo **JEP 339**, gồm các biến thể **Ed25519** và **Ed448**. Cơ chế `Signature` để xác minh đã tồn tại từ trước và **vẫn được sử dụng trong Java hiện đại**; EdDSA là một họ thuật toán mới được đưa vào hệ sinh thái JCA tại mốc Java 15. Bài học tập trung vào quy trình xác minh, trạng thái của `Signature`, điều kiện sử dụng API, ngoại lệ, tương thích khóa/dữ liệu và các lỗi bảo mật thường gặp.
+In Java 15, **EdDSA** was added under **JEP 339**, including the **Ed25519** and **Ed448** variants. The `Signature` verification mechanism existed beforehand and **is still used in modern Java**; EdDSA is a new algorithm family brought into the JCA ecosystem at the Java 15 milestone. This lesson focuses on the verification workflow, `Signature` state, API usage conditions, exceptions, key/data compatibility, and common security mistakes.
 
-## 1. Xác minh chữ ký số đang xác nhận điều gì?
+## 1. What Does Digital Signature Verification Confirm?
 
-Giả sử bên A có một cặp khóa bất đối xứng:
+Suppose party A has an asymmetric key pair:
 
-- **Private key**: bên A giữ bí mật và dùng để ký.
-- **Public key**: bên nhận B sử dụng để xác minh. Khóa này có thể được công bố, nhưng B phải có **căn cứ đáng tin cậy** để xác định đó đúng là public key của A.
+- **Private key**: kept secret by party A and used for signing.
+- **Public key**: used by recipient B to verify. This key can be published, but B must have a **trustworthy basis** to determine it truly belongs to A.
 
-Bên A ký byte của thông điệp `M` và tạo ra chữ ký `S`. Bên B nhận `M`, `S` và public key đã được xác thực, rồi dùng `verify`.
+Party A signs the bytes of message `M` and produces signature `S`. Party B receives `M`, `S`, and the authenticated public key, then calls `verify`.
 
 ```text
-                 BÊN KÝ (A)                           BÊN XÁC MINH (B)
+                 SIGNER (A)                          VERIFIER (B)
 
-    dữ liệu M -----> update(M)           dữ liệu M ------> update(M)
+    data M --------> update(M)           data M ----------> update(M)
     private key ---> initSign(key)       public key ------> initVerify(key)
                        |                                     |
                        v                                     v
-                     sign() -------- chữ ký S -----------> verify(S)
-                                                            |
-                                                     true / false
+                     sign() -------- signature S --------> verify(S)
+                                                             |
+                                                      true / false
 ```
 
-Kết quả `true` cho biết chữ ký khớp với **dữ liệu byte**, thuật toán/tham số và public key đã dùng. Kết quả này **không tự chứng minh danh tính người gửi** nếu public key do kẻ tấn công cung cấp hoặc không được xác thực.
+A `true` result indicates the signature matches the **byte data**, algorithm/parameters, and public key used. This result **does not by itself prove the sender's identity** if the public key was supplied by an attacker or was not authenticated.
 
-Chữ ký số nhằm bảo vệ **tính toàn vẹn** và hỗ trợ **xác thực nguồn gốc** khi public key được tin cậy. Nó **không mã hóa** thông điệp; dữ liệu ký vẫn có thể đọc được nếu không có cơ chế mã hóa riêng.
+Digital signatures aim to protect **integrity** and support **origin authentication** when the public key is trusted. They **do not encrypt** the message; signed data remains readable unless a separate encryption mechanism is used.
 
-## 2. Vai trò chính xác của ba phương thức
+## 2. Exact Roles of the Three Methods
 
-| Phương thức | Vai trò | Cần chú ý |
+| Method | Role | Points to Note |
 | --- | --- | --- |
-| `initVerify(PublicKey key)` | Đưa `Signature` vào trạng thái xác minh bằng public key | Key phải tương thích thuật toán/provider |
-| `initVerify(Certificate cert)` | Sử dụng public key lấy từ chứng chỉ | Chưa thay thế kiểm tra chain/độ tin cậy của chứng chỉ |
-| `update(byte[] message)` | Cung cấp byte dữ liệu đã được ký | Dùng **dữ liệu gốc**, không phải chữ ký |
-| `update(byte[] data, int off, int len)` | Cung cấp một đoạn byte theo offset và length | Có thể gọi nhiều lần theo đúng thứ tự |
-| `update(byte b)` | Cung cấp một byte | Dùng khi cần xử lý từng byte |
-| `update(ByteBuffer data)` | Cung cấp các byte còn lại của buffer | Tiêu thụ từ `position` đến `limit`, vị trí tiến tới limit |
-| `verify(byte[] signature)` | Kiểm tra chữ ký đã cho, trả `boolean` | `false` là kết quả chữ ký không hợp lệ; dữ liệu sai định dạng có thể ném lỗi |
-| `verify(byte[] signature, int offset, int length)` | Kiểm tra một đoạn chứa chữ ký trong byte array | `length` là số byte, không phải chỉ số kết thúc |
+| `initVerify(PublicKey key)` | Puts `Signature` into verification state with the public key | Key must be compatible with the algorithm/provider |
+| `initVerify(Certificate cert)` | Uses the public key extracted from the certificate | Does not replace chain/trust verification of the certificate |
+| `update(byte[] message)` | Supplies the signed data bytes | Pass **original data**, not the signature |
+| `update(byte[] data, int off, int len)` | Supplies a slice of bytes by offset and length | Can be called multiple times in exact order |
+| `update(byte b)` | Supplies a single byte | Used when byte-by-byte processing is needed |
+| `update(ByteBuffer data)` | Supplies the remaining bytes of the buffer | Consumes from `position` to `limit`; position advances to limit |
+| `verify(byte[] signature)` | Checks the given signature, returning `boolean` | `false` means invalid signature; malformed data may throw an error |
+| `verify(byte[] signature, int offset, int length)` | Checks a slice containing the signature inside a byte array | `length` is byte count, not end index |
 
-Mẫu sử dụng đơn giản:
+Simple usage pattern:
 
 ```java
 import java.security.Signature;
@@ -59,20 +59,20 @@ static boolean verifyEd25519(
 }
 ```
 
-Đây là **phương thức minh họa cần đặt trong class**, giả định các biến byte và `PublicKey` đã được truyền vào. Ví dụ chạy hoàn chỉnh có tại mục 6.
+This is an **illustrative method that must be placed inside a class**, assuming the byte arrays and `PublicKey` are passed in. A complete runnable example is in Section 6.
 
-Điểm phân biệt rất quan trọng: **`update(...)` nhận nội dung được ký; `verify(...)` mới nhận bytes của chữ ký**. Nếu đưa chữ ký vào `update`, bạn đang yêu cầu kiểm tra chữ ký đối với *nội dung sai*.
+A crucial distinction: **`update(...)` receives the signed content; `verify(...)` receives the signature bytes**. If you pass the signature into `update`, you are asking to check the signature against the *wrong content*.
 
-## 3. Trạng thái của đối tượng Signature
+## 3. State of a Signature Object
 
-API `Signature` làm việc theo các trạng thái chính:
+The `Signature` API operates around these primary states:
 
 ```text
                          getInstance("Ed25519")
                                   |
                                   v
                             UNINITIALIZED
-                             /          \\
+                             /          \
            initSign(privateKey)        initVerify(publicKey)
                   |                            |
                   v                            v
@@ -83,23 +83,23 @@ API `Signature` làm việc theo các trạng thái chính:
                 sign()                      verify(sig)
                   |                            |
                   v                            v
-           SIGN (được reset)            VERIFY (được reset)
+           SIGN (reset)                 VERIFY (reset)
 ```
 
-`Signature.getInstance("Ed25519")` tạo một đối tượng `Signature` nhưng **chưa thể xác minh ngay**. Trước khi gọi `update`/`verify` cho chức năng xác minh, phải gọi `initVerify` với khóa công khai phù hợp.
+`Signature.getInstance("Ed25519")` creates a `Signature` object, but it **cannot verify yet**. Before calling `update`/`verify` for verification, you must call `initVerify` with an appropriate public key.
 
-Ví dụ thứ tự sai:
+Example of wrong ordering:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
-verifier.update(message); // SignatureException: chưa initVerify
+verifier.update(message); // SignatureException: initVerify not called yet
 ```
 
-Đoạn trên **chỉ minh họa lỗi trạng thái**; `message` được giả định là `byte[]`. Cách sửa là đặt `verifier.initVerify(publicKey)` trước `update`.
+The snippet above **only illustrates a state error**; `message` is assumed to be a `byte[]`. The fix is to place `verifier.initVerify(publicKey)` before `update`.
 
-### Sau khi verify() thì sao?
+### What Happens After `verify()`?
 
-Theo Javadoc, sau lời gọi `verify(...)`, đối tượng `Signature` được **reset về trạng thái sau lần `initVerify(...)` trước đó**. Có thể cấp một thông điệp **mới** bằng `update(...)` rồi xác minh chữ ký khác **với cùng public key**.
+Per Javadoc, after a call to `verify(...)`, the `Signature` object is **reset to the state right after the preceding `initVerify(...)` call**. You can feed a **new** message via `update(...)` and verify another signature **with the same public key**.
 
 ```java
 verifier.initVerify(publicKey);
@@ -110,21 +110,21 @@ verifier.update(secondMessage);
 boolean b = verifier.verify(secondSignature);
 ```
 
-Đây là ví dụ minh họa API, cần có các biến `publicKey`, `firstMessage`, `secondMessage` và chữ ký phù hợp. **Không nối trực tiếp** hai lần `update` của hai thông điệp khác nhau nếu mục tiêu là xác minh từng thông điệp độc lập: phải kết thúc lần đầu bằng `verify` trước khi cập nhật thông điệp tiếp theo.
+This is an API illustration requiring appropriate `publicKey`, `firstMessage`, `secondMessage`, and signature variables. **Do not concatenate** two `update` calls for two separate messages if the goal is to verify each independently: you must end the first pass with `verify` before updating the next message.
 
-Để **đổi khóa** từ A sang B, gọi lại `initVerify(publicKeyB)` trước khi cấp dữ liệu của B. Không dùng một verifier đang gắn khóa A để xác minh chữ ký của B.
+To **switch keys** from A to B, call `initVerify(publicKeyB)` again before supplying B's data. Do not use a verifier currently bound to key A to verify B's signature.
 
-Trong mã chạy đồng thời, đừng chia sẻ một đối tượng `Signature` mutable cho nhiều request/thread mà không bảo vệ trạng thái. Cách dễ hiểu, ít lỗi nhất là **mỗi thao tác/request tạo một instance riêng** hoặc quản lý vòng đời và đồng bộ một cách rõ ràng.
+In concurrent code, do not share one mutable `Signature` object across multiple requests/threads without protecting state. The clearest, least error-prone approach is **creating a separate instance per operation/request** or explicitly managing lifecycle and synchronization.
 
-## 4. update(...) xử lý byte và thứ tự các đoạn
+## 4. `update(...)` Byte Processing and Chunk Order
 
-Chữ ký được tính trên **dãy byte chính xác**. Bạn có thể cung cấp một lần:
+Signatures are computed over an **exact sequence of bytes**. You can supply them all at once:
 
 ```java
 verifier.update(messageBytes);
 ```
 
-Hoặc chia thành nhiều đoạn liên tiếp **không đổi thứ tự, không thêm hoặc bỏ byte**:
+Or split them into consecutive chunks **without changing order, adding, or dropping bytes**:
 
 ```java
 int middle = messageBytes.length / 2;
@@ -132,9 +132,9 @@ verifier.update(messageBytes, 0, middle);
 verifier.update(messageBytes, middle, messageBytes.length - middle);
 ```
 
-Hai cách có cùng ý nghĩa logic khi toàn bộ dãy byte truyền vào là như nhau. Với các API, `off` là **vị trí bắt đầu** trong array và `len` là **số byte cần xử lý**, không phải chỉ số cuối.
+Both ways have the same logical meaning when the overall byte sequence passed in is identical. In these APIs, `off` is the **starting index** in the array and `len` is the **number of bytes to process**, not the ending index.
 
-Trường hợp dữ liệu nằm trong `ByteBuffer`:
+When data is in a `ByteBuffer`:
 
 ```java
 import java.nio.ByteBuffer;
@@ -143,32 +143,32 @@ ByteBuffer buffer = ByteBuffer.wrap(messageBytes);
 verifier.update(buffer);
 ```
 
-`update(ByteBuffer)` xử lý các byte còn lại từ `position()` đến `limit()`. Khi trả về, vị trí buffer được chuyển tới `limit` và limit không đổi. Nếu tái sử dụng buffer cho lần verify khác, phải thiết lập lại vùng dữ liệu cần đọc đúng cách. Tránh gọi `update(buffer)` lần thứ hai khi buffer đã hết dữ liệu rồi tưởng rằng nội dung được cung cấp hai lần.
+`update(ByteBuffer)` processes the remaining bytes from `position()` to `limit()`. Upon return, the buffer position moves to `limit`, and limit remains unchanged. If reusing the buffer for another verification, you must reset the readable range properly. Avoid calling `update(buffer)` a second time after the buffer has no remaining data and assuming the content was supplied twice.
 
-**Lưu ý hiệu năng:** API cho phép gọi `update` theo đoạn, nhưng **không bảo đảm provider EdDSA xử lý với dung lượng nhớ hằng số**. Một số triển khai có thể buffer dữ liệu để đáp ứng quy trình ký/xác minh. Nếu xác minh file rất lớn, cần đo và kiểm soát tài nguyên thực tế của provider.
+**Performance note:** The API allows chunked `update` calls, but **does not guarantee an EdDSA provider runs with constant memory**. Some implementations may buffer data to satisfy the signing/verification algorithm. When verifying very large files, measure and control the provider's actual resource usage.
 
-## 5. Những byte nào phải khớp giữa hai bên?
+## 5. Which Bytes Must Match Between Both Sides?
 
-Nếu bên ký đã ký:
+If the signer signed:
 
 ```java
 byte[] original =
         "invoice=123|currency=VND".getBytes(StandardCharsets.UTF_8);
 ```
 
-thì bên xác minh phải đưa **đúng byte của chuỗi ấy** vào `update`. Cả những thay đổi nhỏ cũng làm thay đổi đầu vào xác minh:
+then the verifier must feed **the exact bytes of that string** into `update`. Even tiny changes alter the verification input:
 
-- Dùng `"invoice=999|currency=VND"` thay vì `"invoice=123|currency=VND"`.
-- Thêm hoặc bỏ dấu cách, tab, `\\n`, `\\r\\n`, hoặc ký tự cuối dòng.
-- Đổi chữ hoa/thường hoặc thứ tự các trường.
-- Mã hóa text khác UTF-8, hoặc dùng `String.getBytes()` không chỉ định charset.
-- Thay đổi Unicode normalization (ví dụ ký chuỗi dạng tổ hợp nhưng verify sau khi chuyển về NFC) mà giao thức không quy định.
-- Parse JSON rồi serialize lại với thứ tự trường hoặc whitespace khác.
-- Thay đổi cách biểu diễn số, ngày giờ, dấu phẩy/dấu chấm hoặc escape sequence.
+- Using `"invoice=999|currency=VND"` instead of `"invoice=123|currency=VND"`.
+- Adding or removing spaces, tabs, `\n`, `\r\n`, or trailing line endings.
+- Changing letter case or field order.
+- Encoding text with something other than UTF-8, or calling `String.getBytes()` without specifying a charset.
+- Changing Unicode normalization (for example, signing a decomposed string and verifying after converting to NFC) when the protocol does not specify it.
+- Parsing JSON and re-serializing with different field order or whitespace.
+- Changing number formatting, date/time formatting, commas/periods, or escape sequences.
 
-**Ký/xác minh không tự chuẩn hóa dữ liệu.** Với giao thức JSON/XML, hai bên cần thống nhất chính xác tập byte nào được ký: **canonical serialization**, định dạng thông điệp định nghĩa trước, hoặc truyền nguyên vẹn bytes gốc. Không tự gọi `.trim()`, `.strip()` hay chuyển đổi line ending trước khi xác minh nếu giao thức không quy định.
+**Signing/verification does not normalize data automatically.** For JSON/XML protocols, both sides must agree on the exact bytes signed: **canonical serialization**, a predefined message format, or transmitting the raw original bytes intact. Never call `.trim()`, `.strip()`, or convert line endings before verification unless the protocol specifies it.
 
-Khi nội dung gốc là text Java, luôn chỉ định charset:
+When the original content is Java text, always specify the charset:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -176,22 +176,22 @@ import java.nio.charset.StandardCharsets;
 byte[] messageBytes = messageText.getBytes(StandardCharsets.UTF_8);
 ```
 
-Một chữ ký ở dạng **Base64** là dữ liệu văn bản đại diện cho các byte chữ ký, không phải chính byte của chữ ký ở dạng raw. Cần giải mã Base64 trước khi đưa vào `verify(...)`.
+A signature in **Base64** form is text representing the signature bytes, not the raw signature bytes themselves. You must Base64-decode it before passing it to `verify(...)`.
 
-## 6. Chương trình Java 17+ hoàn chỉnh, kiểm tra được kết quả
+## 6. Complete Java 17+ Program with Verifiable Results
 
-Chương trình tạo hai cặp khóa Ed25519, dùng private key của chủ sở hữu để ký, rồi kiểm tra:
+The program creates two Ed25519 key pairs, uses the owner's private key to sign, and verifies:
 
-- Thông điệp gốc có thể được cấp bằng **hai lần `update`**.
-- Có thể **reuse** đối tượng sau `verify` với cùng public key.
-- Sửa thông điệp làm verify trả `false`.
-- Dùng public key của người khác làm verify trả `false`.
-- Có thể xác minh chữ ký nằm ở một **đoạn của byte array lớn hơn**.
-- Gọi `update` trước `initVerify` gây `SignatureException`.
-- Base64 encode/decode chữ ký là phép chuyển đổi biểu diễn, không thay đổi byte.
-- Chữ ký Ed25519 theo RFC 8032 có chiều dài **64 byte**.
+- The original message can be fed using **two `update` calls**.
+- The object can be **reused** after `verify` with the same public key.
+- Modifying the message makes `verify` return `false`.
+- Using someone else's public key makes `verify` return `false`.
+- A signature located inside a **slice of a larger byte array** can be verified.
+- Calling `update` before `initVerify` triggers `SignatureException`.
+- Base64 encoding/decoding the signature is a representation conversion that does not alter bytes.
+- An Ed25519 signature per RFC 8032 is **64 bytes** long.
 
-Lưu file **`EdVerifyFlowDemo.java`** dưới mã hóa UTF-8:
+Save the file **`EdVerifyFlowDemo.java`** with UTF-8 encoding:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -219,7 +219,7 @@ public class EdVerifyFlowDemo {
         signer.update(original);
         byte[] signed = signer.sign();
 
-        // Khôi phục public key từ SubjectPublicKeyInfo/X.509.
+        // Restore public key from SubjectPublicKeyInfo/X.509.
         byte[] encoded = owner.getPublic().getEncoded();
         PublicKey publicKey = KeyFactory.getInstance("Ed25519")
                 .generatePublic(new X509EncodedKeySpec(encoded));
@@ -232,21 +232,21 @@ public class EdVerifyFlowDemo {
         verifier.update(original, middle, original.length - middle);
         System.out.println("valid=" + verifier.verify(signed));
 
-        // verify(...) tự reset về trạng thái đã initVerify.
+        // verify(...) resets back to the initVerify state.
         verifier.update(original);
         System.out.println("reused=" + verifier.verify(signed));
 
-        // Thay đổi dữ liệu, giữ nguyên chữ ký và public key.
+        // Change data while keeping the same signature and public key.
         verifier.update("invoice=999|currency=VND"
                 .getBytes(StandardCharsets.UTF_8));
         System.out.println("changedMessage=" + verifier.verify(signed));
 
-        // Đổi sang public key không khớp private key đã ký.
+        // Switch to a public key not matching the signing private key.
         verifier.initVerify(outsider.getPublic());
         verifier.update(original);
         System.out.println("wrongPublicKey=" + verifier.verify(signed));
 
-        // verify một đoạn (slice) trong byte array.
+        // Verify a slice inside a byte array.
         verifier.initVerify(publicKey);
         byte[] framed = new byte[signed.length + 2];
         System.arraycopy(signed, 0, framed, 1, signed.length);
@@ -254,7 +254,7 @@ public class EdVerifyFlowDemo {
         System.out.println("offsetLength=" +
                 verifier.verify(framed, 1, signed.length));
 
-        // Thử thao tác sai trạng thái.
+        // Attempt an invalid-state operation.
         Signature notInitialized = Signature.getInstance("Ed25519");
         try {
             notInitialized.update(original);
@@ -272,14 +272,14 @@ public class EdVerifyFlowDemo {
 }
 ```
 
-Biên dịch và chạy với một JDK 17+ có provider Ed25519 hỗ trợ các engine sử dụng:
+Compile and run with a JDK 17+ that has an Ed25519 provider supporting the engines used:
 
 ```bash
 javac -encoding UTF-8 EdVerifyFlowDemo.java
 java EdVerifyFlowDemo
 ```
 
-**Đầu ra đã đối chiếu bằng JDK 24:**
+**Output verified on JDK 24:**
 
 ```text
 valid=true
@@ -292,15 +292,15 @@ base64RoundTrip=true
 signatureBytes=64
 ```
 
-Trong ví dụ này, key pair được tạo ngẫu nhiên mỗi lần chạy, nhưng các dòng stdout là kết quả logic tương ứng với những tình huống đã nêu. Chương trình **không in private key** hoặc chữ ký thô. Kích thước chữ ký Ed25519 là 64 byte, khác kích thước biểu diễn khóa X.509 hoặc PKCS#8.
+In this example, key pairs are randomly generated on each run, but the stdout lines represent the logical outcomes corresponding to those scenarios. The program **does not print the private key** or raw signature. Ed25519 signature size is 64 bytes, distinct from X.509 or PKCS#8 key representation sizes.
 
-**Giới hạn môi trường:** Nếu JDK/runtime tùy biến không cung cấp `Ed25519` trong `KeyPairGenerator`, `Signature` hoặc `KeyFactory`, chương trình có thể ném `NoSuchAlgorithmException`. Đó là vấn đề về khả năng provider, không làm thay đổi quy tắc của ba phương thức `initVerify/update/verify`. Nếu provider dùng key không thể export, ví dụ HSM, cách dựng lại `PublicKey` từ `getEncoded()` cần được điều chỉnh theo giao thức và khả năng của provider.
+**Environment limits:** If a custom JDK/runtime lacks `Ed25519` in `KeyPairGenerator`, `Signature`, or `KeyFactory`, the program may throw `NoSuchAlgorithmException`. That is a provider capability issue and does not alter the rules of `initVerify/update/verify`. If a provider uses non-exportable keys, such as an HSM, reconstructing `PublicKey` from `getEncoded()` must be adjusted per the provider's protocol and capabilities.
 
-## 7. Có thể lấy public key từ đâu?
+## 7. Where Can the Public Key Come From?
 
-### Từ một đối tượng PublicKey có sẵn
+### From an Existing `PublicKey` Object
 
-Đây là trường hợp đơn giản nhất:
+This is the simplest case:
 
 ```java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -309,11 +309,11 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(signatureBytes);
 ```
 
-Đoạn trên là **mã minh họa trong một phương thức**. `publicKey` phải là đối tượng public key tương thích Ed25519 và phải được liên kết đáng tin với danh tính hoặc thực thể cần xác minh.
+The snippet above is **illustrative code inside a method**. `publicKey` must be an Ed25519-compatible public key object and must be reliably linked to the identity or entity being verified.
 
-### Từ public key được mã hóa dạng X.509 SubjectPublicKeyInfo
+### From an X.509 SubjectPublicKeyInfo Encoded Public Key
 
-Nếu ứng dụng nhận dữ liệu byte của public key theo chuẩn **X.509 SubjectPublicKeyInfo (SPKI)**:
+If the application receives public key bytes in **X.509 SubjectPublicKeyInfo (SPKI)** format:
 
 ```java
 import java.security.KeyFactory;
@@ -324,93 +324,93 @@ PublicKey publicKey = KeyFactory.getInstance("Ed25519")
         .generatePublic(new X509EncodedKeySpec(publicKeyDer));
 ```
 
-Đây là ví dụ cần biến `byte[] publicKeyDer` đã có. **SPKI không phải 32 raw bytes của public key Ed25519**. Không đưa raw key thẳng vào `X509EncodedKeySpec` rồi cho rằng JCA tự hiểu đúng định dạng.
+This example requires an existing `byte[] publicKeyDer`. **SPKI is not the 32 raw bytes of an Ed25519 public key**. Do not pass a raw key directly into `X509EncodedKeySpec` assuming JCA will interpret the format properly.
 
-Nếu public key được vận chuyển bằng Base64, hãy giải mã Base64 thành byte SPKI rồi dùng `KeyFactory`, sau đó mới gọi `initVerify`. Việc parse được public key **không tự chứng minh rằng key đáng tin**.
+If the public key is transported via Base64, Base64-decode it into SPKI bytes, then use `KeyFactory`, and only then call `initVerify`. Successfully parsing a public key **does not prove the key is trusted**.
 
-### Từ Certificate
+### From a Certificate
 
-`Signature` hỗ trợ overload:
+`Signature` supports the overload:
 
 ```java
 verifier.initVerify(certificate);
 ```
 
-Overload nhận một `java.security.cert.Certificate` và dùng public key của chứng chỉ. Đối với **X.509 certificate** có critical KeyUsage extension không cho dùng để ký số, API có thể ném `InvalidKeyException`.
+This overload accepts a `java.security.cert.Certificate` and uses the certificate's public key. For an **X.509 certificate** with a critical `KeyUsage` extension that disallows digital signatures, the API may throw `InvalidKeyException`.
 
-**Rất quan trọng:** `initVerify(certificate)` không tự thực hiện đầy đủ xác minh **certificate chain, trust anchor, thời hạn, thu hồi, hostname hoặc ràng buộc danh tính**. Các kiểm tra PKIX/trust cần được hệ thống chứng chỉ hoặc logic ứng dụng thực hiện riêng tùy giao thức. Chỉ có một đối tượng certificate hoặc một public key không biến nó thành nguồn đáng tin.
+**Very important:** `initVerify(certificate)` does not automatically perform full verification of the **certificate chain, trust anchor, validity period, revocation, hostname, or identity binding**. PKIX/trust checks must be performed separately by the certificate system or application logic depending on the protocol. Merely having a certificate or public key object does not make it a trusted source.
 
-## 8. Ed25519, Ed448 và nhà cung cấp JCA
+## 8. Ed25519, Ed448, and JCA Providers
 
-Trong Java 15, **JEP 339** đưa EdDSA vào JDK, và các tên tiêu chuẩn trong JCA bao gồm **`EdDSA`, `Ed25519`, `Ed448`**.
+In Java 15, **JEP 339** introduced EdDSA into the JDK, and standard JCA names include **`EdDSA`, `Ed25519`, and `Ed448`**.
 
-| Thuật toán | Mục tiêu sử dụng | Lưu ý khi verify |
+| Algorithm | Usage Target | Verification Notes |
 | --- | --- | --- |
-| `Ed25519` | Chữ ký EdDSA theo biến thể edwards25519 | Phải dùng đúng public key/thông điệp/chữ ký Ed25519; chữ ký thô dài 64 byte |
-| `Ed448` | Chữ ký EdDSA theo biến thể edwards448 | Sử dụng key Ed448 tương ứng; chữ ký thô dài 114 byte |
-| `EdDSA` | Tên tổng quát cho họ EdDSA | Phải kiểm soát biến thể thực tế qua key/parameter và provider |
+| `Ed25519` | EdDSA signatures using the edwards25519 variant | Must use matching Ed25519 public key/message/signature; raw signature is 64 bytes |
+| `Ed448` | EdDSA signatures using the edwards448 variant | Uses matching Ed448 key; raw signature is 114 bytes |
+| `EdDSA` | Generic name for the EdDSA family | Must control the actual variant via keys/parameters and provider |
 
-**Không trộn lẫn**:
+**Do not mix:**
 
-- `Ed25519` và `Ed448`: khóa/chữ ký hai biến thể không thay thế trực tiếp cho nhau.
-- `ECDSA`: họ chữ ký khác EdDSA.
-- `X25519` và `X448`: thuật toán thỏa thuận khóa (**key agreement**), không phải chữ ký số.
+- `Ed25519` and `Ed448`: keys/signatures of the two variants are not directly interchangeable.
+- `ECDSA`: a different signature family from EdDSA.
+- `X25519` and `X448`: **key agreement** algorithms, not digital signatures.
 
-Đối với giao thức quy định Ed25519, sử dụng rõ `Signature.getInstance("Ed25519")` thay vì chọn tên tổng quát rồi hy vọng provider dùng đúng mặc định. Những hệ thống sử dụng **Ed25519ctx, Ed25519ph hoặc tham số context/prehash theo một profile khác** phải bảo đảm API/provider hỗ trợ đúng profile và tất cả các bên thống nhất tham số. Không được tự thay bằng cách băm trước thông điệp nếu giao thức không định nghĩa như vậy.
+For protocols specifying Ed25519, explicitly use `Signature.getInstance("Ed25519")` rather than choosing the generic name and hoping the provider uses the right default. Systems using **Ed25519ctx, Ed25519ph, or context/prehash parameters under another profile** must ensure the API/provider supports the exact profile and all parties agree on parameters. Do not substitute by pre-hashing the message yourself unless the protocol defines it that way.
 
-JCA cho phép nhiều **security providers**. Một bản JDK tham chiếu thường có provider **SunEC** hỗ trợ Ed25519/Ed448, nhưng runtime tùy biến, module được cắt gọn hoặc HSM có thể cung cấp các tập dịch vụ khác nhau. Khi có lỗi `NoSuchAlgorithmException`, hãy kiểm tra tên thuật toán, provider được đăng ký và môi trường triển khai.
+JCA allows multiple **security providers**. A reference JDK build typically includes the **SunEC** provider supporting Ed25519/Ed448, though custom runtimes, trimmed modules, or HSMs may provide different service sets. When `NoSuchAlgorithmException` occurs, check the algorithm name, registered providers, and deployment environment.
 
-Có thể xem provider của verifier sau khi khởi tạo với khóa:
+You can inspect the verifier's provider after initialization with a key:
 
 ```java
 String name = verifier.getProvider().getName();
 ```
 
-Đoạn minh họa này cần đối tượng `verifier` đã được tạo/khởi tạo. Không hard-code tên provider trong stdout hay dùng tên provider làm điều kiện để xác nhận chữ ký. **Provider đã được chọn không làm chữ ký trở nên đáng tin nếu public key sai**.
+This snippet requires an already created/initialized `verifier` object. Do not hard-code provider names in stdout or use the provider name as a condition to accept a signature. **The selected provider does not make a signature trustworthy if the public key is wrong.**
 
-## 9. verify() trả false khác gì với ném exception?
+## 9. How Does Returning `false` from `verify()` Differ from Throwing an Exception?
 
-`verify(...)` có hai kiểu kết quả cần phân biệt:
+`verify(...)` has two outcome types to distinguish:
 
-**Trường hợp chạy hợp lệ nhưng chữ ký không khớp:**
+**Valid execution where the signature does not match:**
 
 ```java
 boolean valid = verifier.verify(signatureBytes);
-// valid == false → không xác minh được chữ ký cho key+message hiện tại.
+// valid == false → signature could not be verified for the current key+message.
 ```
 
-Ứng dụng phải **từ chối thông điệp** trong trường hợp này. Không cho phép một bước thao tác quan trọng tiếp tục chỉ vì phương thức không ném exception.
+The application must **reject the message** in this case. Never allow a sensitive operation to proceed simply because the method did not throw an exception.
 
-**Trường hợp API hoặc dữ liệu chữ ký không được xử lý bình thường:**
+**Cases where the API or signature data cannot be processed normally:**
 
-- `NoSuchAlgorithmException`: không tìm được provider/engine theo tên thuật toán khi gọi `Signature.getInstance(...)`.
-- `InvalidKeyException`: `initVerify(...)` nhận khóa không phù hợp hoặc bị provider từ chối.
-- `SignatureException`: gọi sai trạng thái, chữ ký sai kiểu/sai encoding, hoặc provider không thể xử lý thao tác. **Không đảm bảo mọi chữ ký sai dạng đều trả `false`**.
-- `IllegalArgumentException`: offset/length không hợp lệ với overload `verify(byte[], int, int)` hoặc `update(byte[], int, int)`.
-- `NullPointerException` hoặc một số lỗi input khác có thể phát sinh tùy API khi dữ liệu bắt buộc bị thiếu.
-- `ProviderException`: có thể báo lỗi runtime thuộc implementation/provider, ví dụ lỗi token hoặc HSM.
+- `NoSuchAlgorithmException`: no provider/engine found for the algorithm name when calling `Signature.getInstance(...)`.
+- `InvalidKeyException`: `initVerify(...)` received an unsuitable key or one rejected by the provider.
+- `SignatureException`: called in an invalid state, signature has invalid type/encoding, or provider cannot process the operation. **Not every malformed signature is guaranteed to return `false`.**
+- `IllegalArgumentException`: invalid offset/length in `verify(byte[], int, int)` or `update(byte[], int, int)`.
+- `NullPointerException` or other input errors may be raised depending on the API when required data is missing.
+- `ProviderException`: may report runtime implementation/provider failures, such as token or HSM errors.
 
-Khi thiết kế ứng dụng, nên **fail closed**: chỉ chấp nhận nội dung khi quá trình xác minh thành công và kết quả là `true`. Khi có ngoại lệ hay `false`, ứng dụng cần từ chối xử lý dữ liệu cần xác thực, đồng thời ghi log phù hợp (không ghi private key hoặc bí mật).
+When designing applications, **fail closed**: accept content only when verification completes and returns `true`. On either an exception or `false`, reject the data requiring authentication while logging appropriately (never logging private keys or secrets).
 
-| Tình huống | Kết quả/biện pháp |
+| Situation | Outcome / Action |
 | --- | --- |
-| Đúng public key, đúng dữ liệu và đúng chữ ký | Thông thường `true` |
-| Dữ liệu bị sửa nhưng chữ ký giữ nguyên | Thông thường `false` |
-| Public key thuộc bên khác | Thông thường `false` nếu key vẫn là Ed25519 hợp lệ |
-| Chữ ký sai encoding/cấu trúc | Có thể `SignatureException`, không chỉ `false` |
-| `update` trước `initVerify` | `SignatureException` |
-| Key sai loại/không được provider hỗ trợ | `InvalidKeyException` |
-| Runtime không cung cấp `Ed25519` | `NoSuchAlgorithmException` từ `getInstance` |
+| Right public key, right data, right signature | Normally `true` |
+| Data modified while signature kept intact | Normally `false` |
+| Public key belongs to another party | Normally `false` if key is still valid Ed25519 |
+| Malformed encoding/structure in signature | May throw `SignatureException`, not only `false` |
+| `update` before `initVerify` | `SignatureException` |
+| Wrong key type/unsupported by provider | `InvalidKeyException` |
+| Runtime does not provide `Ed25519` | `NoSuchAlgorithmException` from `getInstance` |
 
-## 10. verify(byte[], offset, length) có nghĩa gì?
+## 10. What Does `verify(byte[], offset, length)` Mean?
 
-Overload:
+The overload:
 
 ```java
 boolean valid = verifier.verify(signatureArray, offset, length);
 ```
 
-chỉ lấy phần chữ ký từ **`signatureArray[offset]`** với đúng **`length` byte**. Nó không dùng `length` làm vị trí kết thúc. Ví dụ nếu chữ ký Ed25519 nằm giữa một buffer lớn:
+extracts the signature slice starting at **`signatureArray[offset]`** for exact **`length` bytes**. It does not treat `length` as an ending index. For example, if an Ed25519 signature sits inside a larger buffer:
 
 ```java
 byte[] framed = new byte[signatureBytes.length + 2];
@@ -421,66 +421,66 @@ verifier.update(messageBytes);
 boolean valid = verifier.verify(framed, 1, signatureBytes.length);
 ```
 
-Đây là mã minh họa với các biến đã được chuẩn bị. Kết quả tương ứng `true` nếu đúng public key và message. Nếu truyền `length = framed.length` trong khi offset bằng 1, phạm vi có thể vượt cuối mảng và API ném `IllegalArgumentException`.
+This is illustrative code with prepared variables. The result is `true` if the public key and message match. Passing `length = framed.length` when offset is 1 would exceed the array bounds and throw `IllegalArgumentException`.
 
-Overload này **không thể tự phân tách một giao thức truyền tin**. Ứng dụng vẫn phải kiểm tra cấu trúc frame, kích thước, vị trí và giới hạn dữ liệu trước khi gọi JCA. Một hệ thống cần tránh việc để offset/length từ input tùy ý quyết định các vùng byte không được kiểm tra.
+This overload **cannot parse a wire protocol on its own**. The application must still validate frame structure, sizes, positions, and data bounds before calling JCA. Avoid letting untrusted input specify unchecked offset/length byte regions.
 
-## 11. Những lỗi thiết kế bảo mật dễ bỏ qua
+## 11. Easy-to-Miss Security Design Mistakes
 
-1. **Tin public key từ chính payload cần xác minh.** Nếu kẻ tấn công được thay cả message, signature lẫn public key, chúng có thể tự ký rồi tạo kết quả `true`. Hệ thống phải gắn public key với danh tính đáng tin bằng kênh kiểm soát hoặc quy trình xác thực riêng.
-2. **Cho dữ liệu đi vào quy trình nghiệp vụ trước khi verify.** Với thông điệp cần xác thực, phải hoàn tất xác minh rồi mới thực hiện thay đổi trạng thái nhạy cảm.
-3. **Cho phép algorithm downgrade khi verify thất bại.** Không tự thay từ Ed25519 sang một thuật toán khác chỉ để thử cho tới khi có `true`; giao thức phải xác định thuật toán được phép.
-4. **Không có cơ chế chống phát lại (replay).** Một chữ ký hợp lệ của thông điệp cũ vẫn có thể được phát lại. Nếu nghiệp vụ cần chống replay, đưa message ID/nonce/timestamp/sequence vào **chính dữ liệu được ký** và kiểm tra cửa sổ thời gian/trạng thái đã sử dụng.
-5. **Không ràng buộc ngữ cảnh giao thức.** Nếu cùng một key dùng để ký nhiều loại hành động, thiết kế thông điệp cần định danh mục đích/version/domain được ký, tránh dùng một chữ ký hợp lệ cho một chức năng khác.
-6. **Không bảo đảm cùng bytes giữa hệ thống.** Trước khi ký, thống nhất serialization/encoding; khi verify không vô tình chuẩn hóa, trim hoặc parse/serialize lại theo cách thay bytes.
-7. **Dùng sai API để hiển thị/lưu chữ ký.** Chữ ký là dữ liệu byte, không phải văn bản UTF-8 tùy ý. Dùng `Base64` hoặc hex khi cần vận chuyển dạng text; decode trước verify.
-8. **Dùng lại Signature trên nhiều thread mà không kiểm soát trạng thái.** Đây là đối tượng mutable chứa message/key state; dùng riêng cho thao tác hoặc quản lý đồng bộ rõ ràng.
-9. **Cho rằng verify=true chứng minh certificate chain hợp lệ.** Cần cơ chế tin cậy public key/certificate riêng.
-10. **Log private key hoặc dữ liệu nhạy cảm.** Kết quả xác minh và tên thuật toán/provider có thể hữu ích khi debug; không để lộ khóa bí mật.
+1. **Trusting a public key from the very payload being verified.** If an attacker can replace the message, signature, and public key, they can self-sign and get `true`. The system must bind public keys to trusted identities via a separate control channel or verification workflow.
+2. **Letting data enter business logic before verification.** For messages requiring authentication, complete verification before performing sensitive state changes.
+3. **Allowing algorithm downgrade when verification fails.** Do not switch from Ed25519 to another algorithm just to retry until `true`; the protocol must specify permitted algorithms.
+4. **Lacking replay protection.** A valid signature of an old message can still be replayed. If business logic needs replay protection, include message ID/nonce/timestamp/sequence inside the **signed data itself** and validate time windows/used state.
+5. **Omitting protocol context binding.** If the same key signs multiple action types, message design should identify the signed purpose/version/domain to prevent a valid signature for one function from being reused in another.
+6. **Failing to guarantee identical bytes across systems.** Before signing, agree on serialization/encoding; when verifying, do not inadvertently normalize, trim, or re-parse/serialize in ways that alter bytes.
+7. **Using the wrong API to display/store signatures.** Signatures are byte data, not arbitrary UTF-8 text. Use `Base64` or hex for text transport; decode before verifying.
+8. **Reusing a `Signature` across threads without controlling state.** It is a mutable object holding message/key state; use a separate instance per operation or manage synchronization explicitly.
+9. **Assuming `verify=true` proves a certificate chain is valid.** A separate public key/certificate trust mechanism is required.
+10. **Logging private keys or sensitive data.** Verification results and algorithm/provider names can aid debugging; never expose secret keys.
 
-## 12. Checklist triển khai thực tế
+## 12. Practical Implementation Checklist
 
-- [ ] **Chọn chính xác thuật toán** được giao thức chỉ định: Ed25519 hay Ed448.
-- [ ] Kiểm tra provider/JDK triển khai có hỗ trợ `Signature` và thao tác với key tương ứng.
-- [ ] Có **public key đáng tin**, không chỉ là key do payload không xác thực gửi kèm.
-- [ ] Xác nhận định dạng public key (SPKI, certificate hoặc API của keystore/HSM).
-- [ ] Lấy **đúng byte thông điệp** mà người gửi đã ký, đúng thứ tự, byte encoding và serialization.
-- [ ] Gọi `initVerify(publicKey)` trước mọi `update`.
-- [ ] Cấp thông điệp vào một hoặc nhiều `update`, tránh thiếu/lặp/đổi byte.
-- [ ] Gọi `verify(signatureBytes)`; chỉ tiếp tục khi kết quả đúng `true`.
-- [ ] Xử lý riêng lỗi provider/key/state/format và kết quả verify `false`, nhưng đều **từ chối thông điệp không xác thực**.
-- [ ] Nếu reuse cùng verifier, hiểu việc `verify` reset về trạng thái `initVerify`; **reinit** khi đổi khóa.
-- [ ] Tạo các bài test: thông điệp đúng, bị thay đổi, sai public key, chữ ký lỗi, dữ liệu null/rỗng, boundary offset, thông điệp lớn.
-- [ ] Nếu có yêu cầu chống replay, kiểm tra nonce/timestamp/sequence đã được ký và trạng thái server.
-- [ ] Không log private key, không lưu private key trong source hoặc file cấu hình không an toàn.
+- [ ] **Select the exact algorithm** specified by the protocol: Ed25519 or Ed448.
+- [ ] Verify the deployment provider/JDK supports `Signature` and operations with the corresponding keys.
+- [ ] Obtain a **trusted public key**, not merely a key carried by an unauthenticated payload.
+- [ ] Confirm the public key format (SPKI, certificate, or keystore/HSM API).
+- [ ] Extract the **exact message bytes** the sender signed, preserving order, byte encoding, and serialization.
+- [ ] Call `initVerify(publicKey)` before any `update`.
+- [ ] Feed the message into one or more `update` calls without missing, duplicating, or altering bytes.
+- [ ] Call `verify(signatureBytes)`; proceed only when the result is strictly `true`.
+- [ ] Handle provider/key/state/format exceptions and `false` verification results separately, but **reject unauthenticated messages** in all cases.
+- [ ] If reusing the same verifier, understand that `verify` resets to the `initVerify` state; **reinitialize** when switching keys.
+- [ ] Write tests for: valid message, tampered message, wrong public key, malformed signature, null/empty data, boundary offsets, and large messages.
+- [ ] If replay protection is required, validate the signed nonce/timestamp/sequence and server-side state.
+- [ ] Never log private keys or store private keys in source code or insecure config files.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Cho `Signature verifier = Signature.getInstance("Ed25519");`, rồi gọi ngay `verifier.verify(signatureBytes)`. Có đúng không? Vì sao?
+**Question 1.** Given `Signature verifier = Signature.getInstance("Ed25519");`, you immediately call `verifier.verify(signatureBytes)`. Is that valid? Why?
 
-**Câu 2.** Bên ký gửi `"hello\\n"` (có newline ở cuối), nhưng bên xác minh dùng `"hello"` trong `update`. Dù cùng public key, verify có chắc thành công không?
+**Question 2.** The signer sent `"hello\n"` (with a trailing newline), while the verifier used `"hello"` in `update`. Even with the same public key, will verification succeed?
 
-**Câu 3.** Trước khi verify, bạn gọi `update(firstHalf)` và `update(secondHalf)` của cùng một thông điệp. Điều này có hợp lệ không?
+**Question 3.** Before calling `verify`, you call `update(firstHalf)` and `update(secondHalf)` of the same message. Is this valid?
 
-**Câu 4.** Sau khi gọi `verify(sigA)`, verifier có thể dùng lại với **cùng public key** để verify `sigB` không? Cần làm gì trước?
+**Question 4.** After calling `verify(sigA)`, can the verifier be reused with the **same public key** to verify `sigB`? What must be done first?
 
-**Câu 5.** Một kẻ tấn công gửi một thông điệp, một chữ ký và **public key do họ tự tạo**. Nếu `verify` trả `true`, có nghĩa kẻ đó chắc chắn là người dùng đã đăng ký không?
+**Question 5.** An attacker sends a message, a signature, and a **public key they generated themselves**. If `verify` returns `true`, does that mean the attacker is definitely a registered user?
 
-**Câu 6.** Một chữ ký được đặt trong buffer 70 byte, offset=3, length=64. `verify(buffer, 3, 64)` kiểm tra bao nhiêu byte và bắt đầu từ vị trí nào?
+**Question 6.** A signature is placed in a 70-byte buffer at offset=3, length=64. How many bytes does `verify(buffer, 3, 64)` inspect and from which index?
 
-**Đáp án:**
+**Answers:**
 
-1. Chưa. Đối tượng chưa ở trạng thái VERIFY; cần `initVerify(publicKey)` trước, rồi `update(messageBytes)`, sau đó mới `verify(signatureBytes)`.
-2. Không. Newline cũng là byte được ký; thay đổi message làm chữ ký không khớp.
-3. Có, nếu đúng thứ tự và tổng byte bằng **đúng một thông điệp** được ký.
-4. Có, vì `verify` reset về trạng thái sau `initVerify`. Cần gọi `update(messageB)` để cung cấp dữ liệu mới trước `verify(sigB)`. Nếu thay public key, phải `initVerify` lại.
-5. Không. Cần **xác thực nguồn public key và danh tính** qua cơ chế độc lập; chữ ký hợp lệ chỉ chứng minh người ký tương ứng với public key dùng để xác minh.
-6. Kiểm tra **64 byte bắt đầu từ index 3**. `length` là số byte, không phải index cuối.
+1. Not yet. The object is not in VERIFY state; you need `initVerify(publicKey)` first, then `update(messageBytes)`, and finally `verify(signatureBytes)`.
+2. No. The newline is also a signed byte; changing the message makes the signature mismatch.
+3. Yes, provided the order is right and total bytes match the **exact single message** that was signed.
+4. Yes, because `verify` resets to the state right after `initVerify`. You must call `update(messageB)` to supply the new data before `verify(sigB)`. If changing public keys, you must call `initVerify` again.
+5. No. You must **authenticate the public key origin and identity** via an independent mechanism; a valid signature only proves the signer corresponds to the public key used for verification.
+6. Inspects **64 bytes starting at index 3**. `length` is the number of bytes, not the ending index.
 
-## Tài liệu tham khảo chính thức, còn áp dụng
+## Official, Currently Applicable References
 
-- [Oracle Java SE 26 — Signature API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `initVerify(...)`, các overload `update(...)`, `verify(...)`, trạng thái và ngoại lệ.
-- [Oracle Java SE 26 — Security Developer’s Guide](https://docs.oracle.com/en/java/javase/26/security/): phần Java Cryptography Architecture, chữ ký số và nhà cung cấp JCA.
-- [Oracle Java SE 26 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): tên `Ed25519`, `Ed448`, `EdDSA`.
-- [OpenJDK — JEP 339: Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): bổ sung EdDSA vào Java 15.
-- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): đặc tả Ed25519/Ed448 và định dạng chữ ký.
+- [Oracle Java SE 26 — Signature API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `initVerify(...)`, `update(...)` overloads, `verify(...)`, states, and exceptions.
+- [Oracle Java SE 26 — Security Developer's Guide](https://docs.oracle.com/en/java/javase/26/security/): Java Cryptography Architecture, digital signatures, and JCA providers.
+- [Oracle Java SE 26 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/26/docs/specs/security/standard-names.html): `Ed25519`, `Ed448`, and `EdDSA` names.
+- [OpenJDK — JEP 339: Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): adds EdDSA to Java 15.
+- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): Ed25519/Ed448 specification and signature format.

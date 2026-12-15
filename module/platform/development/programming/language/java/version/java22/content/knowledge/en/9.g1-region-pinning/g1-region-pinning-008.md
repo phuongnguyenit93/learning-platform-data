@@ -1,27 +1,27 @@
-# Thiết kế JNI critical section ngắn và giải phóng tài nguyên đúng thời điểm
+# Designing short JNI critical sections and releasing resources promptly
 
-JNI critical section là khoảng thời gian native code giữ con trỏ tới dữ liệu nằm trong heap Java sau khi gọi `GetPrimitiveArrayCritical` hoặc `GetStringCritical`, và kết thúc khi gọi hàm `Release` tương ứng. Thiết kế đúng cần chuẩn bị mọi thao tác có thể gọi JNI hoặc chờ đợi trước khi lấy con trỏ, chỉ làm một lượng công việc CPU ngắn trong critical section, rồi giải phóng con trỏ ngay sau đó.
+A JNI critical section is the interval during which native code holds a pointer to data located in the Java heap after calling `GetPrimitiveArrayCritical` or `GetStringCritical`, ending when the corresponding `Release` function is called. Proper design requires preparing all operations that might call JNI or wait before acquiring the pointer, doing only a short amount of CPU work inside the critical section, and releasing the pointer immediately afterward.
 
-JDK 22 đưa JEP 423, *Region Pinning for G1*, vào G1 để garbage collection có thể tiếp tục hoạt động trong khi native code đang giữ một số đối tượng. Đây là thay đổi triển khai của G1, không phải API preview hay một API JNI mới. Các hàm JNI critical đã là API chính thức từ JNI 1.2 và vẫn có trong JNI Specification của JDK 27. Tính đến ngày 25/11/2026, JDK 27 là feature release mới nhất và JDK 25 là LTS mới nhất.
+JDK 22 introduced JEP 423, *Region Pinning for G1*, into G1 so that garbage collection can continue operating while native code holds certain objects. This is a G1 implementation change, not a preview API or a new JNI API. The JNI critical functions have been official APIs since JNI 1.2 and remain in the JDK 27 JNI Specification. As of 2026-11-25, JDK 27 is the latest feature release and JDK 25 is the latest LTS.
 
-## 1. Vì sao phải giới hạn thời gian của critical section?
+## 1. Why must the duration of a critical section be limited?
 
-Khi native code cần truy cập phần tử của một primitive array hoặc nội dung của một Java `String`, JNI có thể trả về con trỏ trực tiếp tới dữ liệu hoặc một bản sao do VM tạo ra. Nếu trả về con trỏ trực tiếp, VM phải bảo đảm địa chỉ đó không bị thay đổi trong lúc native code sử dụng. Với garbage collector di chuyển đối tượng, điều này có thể yêu cầu giữ đối tượng hoặc vùng heap chứa đối tượng ở nguyên vị trí.
+When native code needs to access elements of a primitive array or the contents of a Java `String`, JNI may return a direct pointer to the data or a copy created by the VM. If a direct pointer is returned, the VM must ensure that address does not change while native code uses it. With a moving garbage collector, this may require keeping the object or the heap region containing it in place.
 
-Trước khi có G1 region pinning, critical section có thể khiến G1 phải trì hoãn garbage collection để bảo đảm con trỏ native còn hợp lệ. JEP 423 thay đổi cách G1 xử lý: G1 có thể pin vùng chứa đối tượng đang được native code sử dụng và tiếp tục thu gom các vùng khác. Nhờ vậy, một JNI critical section không còn đồng nghĩa với việc phải dừng toàn bộ hoạt động garbage collection của G1.
+Before G1 region pinning, a critical section could force G1 to delay garbage collection to keep the native pointer valid. JEP 423 changes how G1 handles this: G1 can pin the region containing the object currently used by native code and continue collecting other regions. As a result, a JNI critical section no longer means halting all G1 garbage collection activity.
 
-Tuy nhiên, pinning vẫn có chi phí. Nếu một region có đối tượng bị pin, G1 không thể di chuyển đối tượng đó trong lần evacuation tương ứng. Region có thể gặp `Evacuation Failure: Pinned`, tạm thời không dùng được cho allocation và được đưa vào danh sách để thử evacuation lại ở các lần GC sau. Vì vậy, G1 region pinning giảm ảnh hưởng trên toàn heap nhưng không làm cho critical section dài trở nên miễn phí.
+However, pinning still has a cost. If a region has a pinned object, G1 cannot move that object during the corresponding evacuation. The region may hit `Evacuation Failure: Pinned`, become temporarily unavailable for allocation, and be placed on a list to retry evacuation in later GCs. Thus, G1 region pinning reduces heap-wide impact, but does not make long critical sections free.
 
-## 2. Các cặp JNI critical API
+## 2. The JNI critical API pairs
 
-Hai cặp API thường gặp là:
+Two common API pairs are:
 
-| API lấy con trỏ | API giải phóng | Dữ liệu |
+| Acquire pointer API | Release API | Data |
 | --- | --- | --- |
-| `GetPrimitiveArrayCritical` | `ReleasePrimitiveArrayCritical` | Phần tử của primitive array như `byte[]`, `int[]`, `float[]`. |
-| `GetStringCritical` | `ReleaseStringCritical` | Ký tự UTF-16 của Java `String`, kiểu `jchar`. |
+| `GetPrimitiveArrayCritical` | `ReleasePrimitiveArrayCritical` | Elements of primitive arrays such as `byte[]`, `int[]`, `float[]`. |
+| `GetStringCritical` | `ReleaseStringCritical` | UTF-16 characters of a Java `String`, type `jchar`. |
 
-Ví dụ chữ ký của cặp array:
+Example signatures of the array pair:
 
 ```c
 void *GetPrimitiveArrayCritical(
@@ -38,29 +38,29 @@ void ReleasePrimitiveArrayCritical(
 );
 ```
 
-`GetPrimitiveArrayCritical` có thể trả về địa chỉ dữ liệu gốc hoặc một bản sao. Nếu cần biết VM đã tạo bản sao hay chưa, truyền địa chỉ một biến `jboolean` vào `isCopy`; nếu không cần thông tin này, có thể truyền `NULL`. Không được giả định rằng hàm luôn trả về con trỏ trực tiếp.
+`GetPrimitiveArrayCritical` may return the address of the original data or a copy. If you need to know whether the VM created a copy, pass the address of a `jboolean` variable in `isCopy`; if that information is not needed, pass `NULL`. You must not assume the function always returns a direct pointer.
 
-Nếu hàm trả về `NULL`, thao tác lấy con trỏ thất bại. JNI có thể đã đặt một exception như `OutOfMemoryError`; native method nên trả về ngay để exception đang chờ được chuyển về Java. Không gọi hàm `Release` khi chưa lấy được con trỏ.
+If the function returns `NULL`, acquiring the pointer failed. JNI may have set an exception such as `OutOfMemoryError`; the native method should return immediately so the pending exception is delivered back to Java. Do not call `Release` when no pointer was acquired.
 
-`GetStringCritical` trả về `const jchar *`, vì nội dung Java `String` là immutable. Con trỏ này không phải chuỗi C kết thúc bằng ký tự NUL; hãy dùng độ dài lấy trước bằng `GetStringLength` và không gọi `strlen` trên nó.
+`GetStringCritical` returns `const jchar *`, because Java `String` contents are immutable. This pointer is not a NUL-terminated C string; use the length obtained beforehand via `GetStringLength` and do not call `strlen` on it.
 
-## 3. Những quy tắc bắt buộc trong critical section
+## 3. Mandatory rules inside a critical section
 
-JNI Specification yêu cầu native code không chạy quá lâu giữa cặp `Get` và `Release`. Trong khoảng này:
+The JNI Specification requires native code not to run for too long between `Get` and `Release`. During this interval:
 
-- Không gọi các JNI function khác. Hàm `Release` tương ứng là thao tác kết thúc critical section.
-- Không thực hiện system call có thể làm thread hiện tại block và chờ một Java thread khác.
-- Không giữ con trỏ sau khi đã gọi `Release`.
-- Không để con trỏ thoát sang thread khác, callback bất đồng bộ hoặc cấu trúc global để sử dụng sau này.
-- Không thực hiện công việc có thời gian không xác định như I/O, chờ lock, chờ condition variable hoặc chờ network response.
+- Do not call other JNI functions. The corresponding `Release` function is the operation that ends the critical section.
+- Do not make system calls that could cause the current thread to block and wait for another Java thread.
+- Do not retain the pointer after calling `Release`.
+- Do not let the pointer escape to another thread, an asynchronous callback, or a global structure for later use.
+- Do not perform work with unbounded duration such as I/O, lock waits, condition variable waits, or network response waits.
 
-Trong thực tế, hãy giữ phần code giữa hai lời gọi ở mức tối thiểu: một vòng lặp CPU-bound có giới hạn, `memcpy` với kích thước đã biết hoặc một phép tính đơn giản. Nên tránh cả cấp phát bộ nhớ, logging và các thao tác có thể tranh chấp lock trong khoảng này, dù chúng không phải lúc nào cũng là system call bị cấm trực tiếp.
+In practice, keep the code between the two calls minimal: a bounded CPU-bound loop, a `memcpy` with a known size, or a simple calculation. You should also avoid memory allocation, logging, and operations that may contend on locks during this interval, even though they are not always directly forbidden system calls.
 
-Hãy thực hiện trước khi acquire những việc như kiểm tra đầu vào, lấy độ dài array/string, tính kích thước buffer, cấp phát buffer native và tra cứu metadata cần thiết. Nếu cần kiểm tra lỗi hoặc tạo Java exception, hãy làm sau khi release.
+Perform tasks such as input validation, fetching array/string length, computing buffer sizes, allocating native buffers, and looking up required metadata before acquiring. If you need to check errors or create a Java exception, do so after releasing.
 
-## 4. Ví dụ: tính checksum của `byte[]`
+## 4. Example: computing the checksum of a `byte[]`
 
-Giả sử ứng dụng có native method tính tổng không dấu của các byte trong một mảng. Java kiểm tra đầu vào trước khi gọi native code:
+Suppose an application has a native method that computes the unsigned sum of bytes in an array. Java validates the input before calling native code:
 
 ```java
 package demo;
@@ -83,7 +83,7 @@ public final class ImageOps {
 }
 ```
 
-Phần C lấy độ dài trước khi vào critical section, lấy con trỏ, tính toán nhanh rồi release:
+The C side fetches the length before entering the critical section, acquires the pointer, performs a fast calculation, and releases:
 
 ```c
 #include <jni.h>
@@ -92,74 +92,74 @@ JNIEXPORT jlong JNICALL
 Java_demo_ImageOps_checksum0(JNIEnv *env, jclass clazz, jbyteArray data) {
     (void) clazz;
 
-    // Chuẩn bị trước critical section.
+    // Prepare before the critical section.
     const jsize length = (*env)->GetArrayLength(env, data);
 
-    // Bắt đầu critical section.
+    // Begin critical section.
     jbyte *elements = (jbyte *) (*env)->GetPrimitiveArrayCritical(
             env, data, NULL);
 
     if (elements == NULL) {
-        // Có thể đang có OutOfMemoryError; để exception được trả về Java.
+        // OutOfMemoryError may be pending; let the exception return to Java.
         return 0;
     }
 
-    // Chỉ thực hiện công việc CPU-bound, có giới hạn.
+    // Perform only bounded, CPU-bound work.
     jlong sum = 0;
     for (jsize i = 0; i < length; i++) {
         sum += (unsigned char) elements[i];
     }
 
-    // Chỉ đọc dữ liệu nên không cần copy dữ liệu trở lại Java array.
+    // Read-only access, so no need to copy data back to the Java array.
     (*env)->ReleasePrimitiveArrayCritical(
             env, data, elements, JNI_ABORT);
 
-    // Critical section đã kết thúc; từ đây có thể gọi JNI nếu cần.
+    // Critical section has ended; JNI can be called from here if needed.
     return sum;
 }
 ```
 
-Trình tự của ví dụ:
+Sequence of the example:
 
-1. `GetArrayLength` chạy trước khi lấy con trỏ, nên không vi phạm quy tắc cấm gọi JNI khác trong critical section.
-2. `GetPrimitiveArrayCritical` bắt đầu critical section. Nếu kết quả là `NULL`, hàm trả về ngay; không có con trỏ cần release.
-3. Vòng lặp chỉ đọc byte và cộng vào biến native cục bộ. Không có JNI call, cấp phát, I/O hoặc chờ thread khác.
-4. `ReleasePrimitiveArrayCritical` kết thúc critical section. Sau lời gọi này, `elements` không còn được sử dụng.
-5. Hàm trả kết quả về Java.
+1. `GetArrayLength` runs before acquiring the pointer, so it does not violate the rule forbidding other JNI calls inside a critical section.
+2. `GetPrimitiveArrayCritical` starts the critical section. If the result is `NULL`, the function returns immediately; there is no pointer to release.
+3. The loop only reads bytes and adds them to a local native variable. There are no JNI calls, allocations, I/O, or waiting on other threads.
+4. `ReleasePrimitiveArrayCritical` ends the critical section. After this call, `elements` is no longer used.
+5. The function returns the result to Java.
 
-Java `byte` có dấu, nên ví dụ ép từng phần tử sang `unsigned char` trước khi cộng. Nếu muốn checksum theo quy tắc khác, hãy thay phép chuyển đổi tương ứng.
+Java `byte` is signed, so the example casts each element to `unsigned char` before adding. If a checksum with a different rule is desired, change the conversion accordingly.
 
-## 5. Chọn release mode đúng với mục đích truy cập
+## 5. Choosing the right release mode for the access intent
 
-`ReleasePrimitiveArrayCritical` nhận một `mode`. Khi VM trả về bản sao, mode quyết định có copy dữ liệu trở lại Java array hay không và có giải phóng buffer copy hay không. Nếu VM trả về địa chỉ trực tiếp, mode bị bỏ qua.
+`ReleasePrimitiveArrayCritical` takes a `mode`. When the VM returns a copy, `mode` decides whether data is copied back to the Java array and whether the copy buffer is freed. If the VM returned a direct address, `mode` is ignored.
 
-| Mode | Nếu `Get` trả về bản sao | Trường hợp sử dụng |
+| Mode | If `Get` returned a copy | When to use |
 | --- | --- | --- |
-| `0` | Copy nội dung trở lại Java array rồi giải phóng bản sao. | Đã sửa dữ liệu và muốn cập nhật Java array; cũng là lựa chọn đơn giản cho thao tác có thể sửa. |
-| `JNI_ABORT` | Giải phóng bản sao mà không copy thay đổi trở lại. | Chỉ đọc dữ liệu hoặc muốn bỏ các thay đổi trên bản sao. |
-| `JNI_COMMIT` | Copy dữ liệu trở lại nhưng chưa giải phóng bản sao. | Chỉ dùng khi thật sự cần commit nhiều giai đoạn; vẫn phải gọi `Release` lần cuối để giải phóng bản sao. |
+| `0` | Copies contents back to the Java array and frees the copy. | Data was modified and the Java array should be updated; also the simple choice for operations that may modify data. |
+| `JNI_ABORT` | Frees the copy without copying changes back. | Read-only access, or when discarding changes made to the copy. |
+| `JNI_COMMIT` | Copies data back without freeing the copy yet. | Use only when multi-phase committing is genuinely needed; a final `Release` call is still required to free the copy. |
 
-Trong ví dụ checksum, `JNI_ABORT` phù hợp vì code chỉ đọc. Nếu native code sửa các phần tử và muốn Java nhìn thấy thay đổi, dùng mode `0`:
+In the checksum example, `JNI_ABORT` fits because the code only reads. If native code modifies elements and wants Java to see the changes, use mode `0`:
 
 ```c
-// Sau khi sửa elements trong critical section:
+// After modifying elements inside the critical section:
 (*env)->ReleasePrimitiveArrayCritical(env, data, elements, 0);
 ```
 
-Không dùng `JNI_COMMIT` như một lời gọi release cuối cùng nếu VM đã tạo bản sao. Với bản sao, `JNI_COMMIT` chỉ copy nội dung trở lại nhưng giữ buffer; cần một lần gọi `ReleasePrimitiveArrayCritical` nữa với `0` hoặc `JNI_ABORT` để giải phóng buffer. Trong đa số trường hợp, `0` hoặc `JNI_ABORT` rõ ràng và ít lỗi hơn.
+Do not use `JNI_COMMIT` as a final release call if the VM created a copy. With a copy, `JNI_COMMIT` only copies contents back while keeping the buffer; another `ReleasePrimitiveArrayCritical` call with `0` or `JNI_ABORT` is required to free the buffer. In most cases, `0` or `JNI_ABORT` is clearer and less error-prone.
 
-`JNI_ABORT` không phải thao tác rollback cho dữ liệu gốc. Nếu VM trả về con trỏ trực tiếp (`isCopy == JNI_FALSE`), thay đổi native code đã ghi vào Java array; mode bị bỏ qua và không thể hoàn tác các thay đổi đó bằng `JNI_ABORT`. Chỉ dựa vào `JNI_ABORT` để bỏ thay đổi khi biết VM đã trả về bản sao.
+`JNI_ABORT` is not a rollback operation for the original data. If the VM returned a direct pointer (`isCopy == JNI_FALSE`), native code's writes went directly into the Java array; `mode` is ignored and those changes cannot be undone with `JNI_ABORT`. Rely on `JNI_ABORT` to discard changes only when you know the VM returned a copy.
 
-## 6. Thiết kế cleanup cho mọi đường đi
+## 6. Designing cleanup for every path
 
-Một native method có nhiều nhánh xử lý phải bảo đảm mọi đường đi sau khi acquire đều đi qua đúng một lần release. Nếu cần báo lỗi trong lúc xử lý, lưu trạng thái lỗi vào biến native, release trước rồi mới gọi JNI để tạo exception.
+A native method with multiple execution branches must ensure every path after acquiring passes through exactly one release call. If an error needs to be reported during processing, save the error status in a native variable, release first, and only then call JNI to create an exception.
 
-Ví dụ về cấu trúc cleanup trong C:
+Example cleanup structure in C:
 
 ```c
 const jsize length = (*env)->GetArrayLength(env, data);
 
-// Kiểm tra mọi điều kiện có thể báo lỗi trước khi acquire.
+// Check all error-reporting conditions before acquiring.
 if (length > MAX_SUPPORTED_LENGTH) {
     jclass exceptionClass = (*env)->FindClass(
             env, "java/lang/IllegalArgumentException");
@@ -178,15 +178,15 @@ if (elements == NULL) {
 jlong result = 0;
 jboolean failed = JNI_FALSE;
 
-// Critical section: không gọi JNI và không block.
+// Critical section: no JNI calls and no blocking.
 if (!calculate_bounded_value(elements, length, &result)) {
     failed = JNI_TRUE;
 }
 
 (*env)->ReleasePrimitiveArrayCritical(env, data, elements, JNI_ABORT);
-elements = NULL; // Không dùng lại con trỏ sau release.
+elements = NULL; // Do not reuse pointer after release.
 
-// Đã ra khỏi critical section; có thể tạo exception.
+// Outside the critical section; exceptions can now be created.
 if (failed) {
     jclass exceptionClass = (*env)->FindClass(
             env, "java/lang/IllegalArgumentException");
@@ -199,23 +199,23 @@ if (failed) {
 return result;
 ```
 
-`calculate_bounded_value` trong ví dụ chỉ đại diện cho một phép tính native đã được giới hạn thời gian. Nó không được gọi JNI, chờ I/O hoặc giữ con trỏ sau khi trở về. Nếu hàm tính toán có thể thất bại, hãy trả mã trạng thái hoặc ghi lỗi vào biến native rồi thực hiện cleanup trước khi chuyển lỗi thành Java exception.
+`calculate_bounded_value` in the example simply represents a time-bounded native computation. It must not call JNI, wait on I/O, or retain the pointer after returning. If the computation can fail, return a status code or record the error in a native variable and run cleanup before converting the error into a Java exception.
 
-Với C++, có thể dùng một scope guard có destructor gọi đúng hàm `Release` để giảm nguy cơ quên release khi có nhiều nhánh. Destructor chỉ nên thực hiện thao tác release tương ứng; không để exception C++ thoát qua biên JNI. Với C thuần, một cleanup label duy nhất cũng giúp tránh các nhánh `return` bỏ qua release.
+In C++, you can use a scope guard whose destructor calls the matching `Release` function to reduce the risk of forgetting to release when multiple branches exist. The destructor should only perform the corresponding release operation; do not let C++ exceptions escape across the JNI boundary. In plain C, a single cleanup label also helps avoid `return` branches that skip release.
 
-## 7. `GetStringCritical` cũng cần cùng kỷ luật
+## 7. `GetStringCritical` needs the same discipline
 
-Đối với Java `String`, lấy độ dài trước rồi mới lấy con trỏ ký tự:
+For a Java `String`, get the length first and then acquire the character pointer:
 
 ```c
 const jsize length = (*env)->GetStringLength(env, text);
 const jchar *chars = (*env)->GetStringCritical(env, text, NULL);
 
 if (chars == NULL) {
-    return 0; // Giữ nguyên exception nếu VM đã đặt exception.
+    return 0; // Preserve any exception already set by the VM.
 }
 
-// Chỉ đọc tối đa length phần tử jchar; không gọi JNI hoặc block.
+// Read at most length jchar elements; no JNI calls or blocking.
 jlong checksum = 0;
 for (jsize i = 0; i < length; i++) {
     checksum += chars[i];
@@ -225,59 +225,59 @@ for (jsize i = 0; i < length; i++) {
 return checksum;
 ```
 
-`jchar` biểu diễn một UTF-16 code unit, không phải UTF-8 byte và cũng không nhất thiết tương ứng một Unicode code point. Nếu cần xử lý code point, hãy tính toán đúng cặp surrogate sau khi đã lấy dữ liệu. Không dùng `strlen` hoặc giả định có ký tự NUL kết thúc vùng ký tự.
+`jchar` represents a UTF-16 code unit, not a UTF-8 byte and not necessarily one Unicode code point. If you need to process code points, handle surrogate pairs properly after retrieving the data. Do not use `strlen` or assume a NUL terminator ends the character buffer.
 
-Nếu chỉ cần sao chép nội dung chuỗi để xử lý lâu hơn, hãy cân nhắc `GetStringChars`/`ReleaseStringChars` hoặc API sao chép phù hợp. Dù chọn API nào, vẫn phải release theo đúng cặp đã acquire.
+If you only need to copy string contents for longer processing, consider `GetStringChars`/`ReleaseStringChars` or an appropriate copying API. Regardless of which API you choose, always release with the matching pair used to acquire.
 
-## 8. G1 region pinning trong JDK hiện đại
+## 8. G1 region pinning in modern JDKs
 
-JEP 423 được tích hợp trong JDK 22 để G1 có thể tiếp tục garbage collection trong lúc JNI critical section giữ tham chiếu tới Java object. G1 pin vùng chứa đối tượng cần được native code truy cập; các vùng khác vẫn có thể được xử lý trong cùng chu kỳ GC.
+JEP 423 was integrated in JDK 22 so G1 can continue garbage collection while a JNI critical section holds references to Java objects. G1 pins the region containing objects native code needs to access; other regions can still be processed within the same GC cycle.
 
-Điều này không biến pinning thành một cơ chế giữ nguyên toàn bộ heap và cũng không loại bỏ mọi evacuation failure. Trong JDK 27, tài liệu G1 vẫn mô tả trường hợp `Pinned`:
+This does not turn pinning into a mechanism that keeps the entire heap fixed, nor does it eliminate all evacuation failures. In JDK 27, the G1 documentation still describes the `Pinned` case:
 
-- `Pinned`: G1 không thể di chuyển một đối tượng đang được giữ cố định để native code sử dụng, ví dụ qua `GetPrimitiveArrayCritical`.
-- Nếu G1 không thể di chuyển tất cả đối tượng ra khỏi một region, region đó tạm thời không được dùng cho allocation.
-- G1 đưa region gặp evacuation failure thành candidate để thử evacuation trong các lần GC kế tiếp.
-- Nếu GC không thu hồi được đủ bộ nhớ, G1 vẫn có thể phải chạy Full GC; pinning không bảo đảm ứng dụng tránh được Full GC.
+- `Pinned`: G1 could not move an object held fixed for native code use, e.g., via `GetPrimitiveArrayCritical`.
+- If G1 cannot move all objects out of a region, that region is temporarily not used for allocation.
+- G1 makes regions that suffered evacuation failure candidates to retry evacuation in subsequent GCs.
+- If GC cannot reclaim enough memory, G1 may still have to run a Full GC; pinning does not guarantee the application avoids Full GCs.
 
-G1 là garbage collector mặc định trong JDK 27. JEP 423 là thay đổi nội bộ của G1, không có cờ JNI riêng để bật critical section và cũng không thay đổi hợp đồng lập trình JNI. Khi dùng collector khác, không nên suy luận rằng collector đó có hành vi region pinning giống G1.
+G1 is the default garbage collector in JDK 27. JEP 423 is an internal G1 change, has no separate JNI flag to enable critical sections, and does not alter the JNI programming contract. When using another collector, do not infer that it shares G1's region pinning behavior.
 
-## 9. Chẩn đoán và quan sát
+## 9. Diagnostics and observability
 
-Trong môi trường kiểm thử, có thể dùng các tùy chọn hiện đại sau:
+In test environments, the following modern options can be used:
 
 ```bash
 java -Xcheck:jni -Xlog:gc -jar application.jar
 ```
 
-- `-Xcheck:jni` giúp phát hiện nhiều lỗi sử dụng JNI. Nếu native code gọi JNI function khác trong phạm vi `Get/ReleasePrimitiveArrayCritical` hoặc `Get/ReleaseStringCritical`, HotSpot có thể in cảnh báo.
-- `-Xlog:gc` hiển thị thông tin GC. Khi G1 gặp evacuation failure do đối tượng bị pin, log có thể chứa `Evacuation Failure: Pinned`.
-- Đối chiếu thời gian critical section trong native code với GC log và latency của request để xác định native call nào giữ con trỏ quá lâu.
+- `-Xcheck:jni` helps detect many JNI usage errors. If native code calls other JNI functions within the scope of `Get/ReleasePrimitiveArrayCritical` or `Get/ReleaseStringCritical`, HotSpot may print a warning.
+- `-Xlog:gc` displays GC information. When G1 encounters an evacuation failure due to a pinned object, the log may contain `Evacuation Failure: Pinned`.
+- Correlate native critical section durations with GC logs and request latency to identify which native call holds pointers too long.
 
-Không nên chỉ nhìn một dòng `Pinned` rồi kết luận ứng dụng có lỗi JNI. Đây là dấu hiệu G1 đã gặp đối tượng không thể di chuyển trong lần evacuation đó. Hãy tìm native call tương ứng, đo thời gian acquire-to-release và kiểm tra mọi đường đi có release đầy đủ.
+Do not look at a single `Pinned` line and conclude the application has a JNI bug. It is a signal that G1 encountered an immovable object during that evacuation. Locate the corresponding native call, measure acquire-to-release duration, and verify every path releases completely.
 
-## 10. Khi nào không nên dùng critical API?
+## 10. When should you avoid the critical APIs?
 
-Critical API phù hợp khi native code cần truy cập nhanh vào primitive array hoặc string và có thể hoàn tất thao tác trong một khoảng rất ngắn, xác định được. Nếu công việc cần I/O, chờ lock, gọi thư viện có thể block hoặc chạy thuật toán lâu, hãy chọn cách khác:
+The critical APIs are appropriate when native code needs fast access to a primitive array or string and can finish its operation in a very short, bounded interval. If the work needs I/O, lock waits, calling potentially blocking libraries, or running long algorithms, choose another approach:
 
-- Dùng `GetByteArrayRegion`, `GetIntArrayRegion` hoặc hàm `Get<Type>ArrayRegion` tương ứng để sao chép phần dữ liệu cần thiết sang native buffer, sau đó xử lý ngoài critical section.
-- Dùng `Set<Type>ArrayRegion` để ghi một vùng dữ liệu trở lại Java array sau khi xử lý xong trong native memory.
-- Nếu ứng dụng kiểm soát thiết kế bộ nhớ native, cân nhắc `ByteBuffer` direct hoặc Foreign Function & Memory API để quản lý vùng nhớ native theo vòng đời rõ ràng. FFM là API chính thức từ Java 22; đây là lựa chọn kiến trúc khác, không phải cách thay thế trực tiếp để lấy con trỏ vào Java heap array.
+- Use `GetByteArrayRegion`, `GetIntArrayRegion`, or the corresponding `Get<Type>ArrayRegion` function to copy the needed data slice to a native buffer, then process outside any critical section.
+- Use `Set<Type>ArrayRegion` to write a region of data back to a Java array after finishing work in native memory.
+- If the application controls native memory design, consider direct `ByteBuffer`s or the Foreign Function & Memory API to manage native memory with explicit lifetimes. FFM is a standard API since Java 22; it is a different architectural choice, not a drop-in replacement for getting a pointer into a Java heap array.
 
-Không nên chuyển sang `Get<Type>ArrayElements` chỉ để né các giới hạn critical section mà không xem xét vòng đời pointer và chi phí copy/pinning. Cặp `Get`/`Release` thông thường cũng phải được giải phóng đúng cách; hãy chọn API theo yêu cầu truy cập và thời gian xử lý.
+Do not switch to `Get<Type>ArrayElements` merely to dodge critical section constraints without considering pointer lifetimes and copy/pinning costs. Standard `Get`/`Release` pairs must also be released properly; choose an API based on access requirements and processing duration.
 
-## Ghi nhớ
+## Key takeaways
 
-- `GetPrimitiveArrayCritical`/`ReleasePrimitiveArrayCritical` và `GetStringCritical`/`ReleaseStringCritical` là JNI API ổn định từ JNI 1.2, không phải API preview của Java 22.
-- Critical section phải ngắn. Không gọi JNI function khác, không chờ I/O/lock hoặc system call có thể block chờ Java thread.
-- Lấy độ dài, kiểm tra đầu vào, cấp phát buffer và chuẩn bị trạng thái trước khi acquire con trỏ.
-- Kiểm tra `NULL` sau `Get`; mỗi lần acquire thành công phải có đúng một lần release tương ứng trên mọi đường đi.
-- `0` copy thay đổi về Java array và giải phóng bản sao; `JNI_ABORT` bỏ thay đổi trên bản sao; `JNI_COMMIT` copy nhưng chưa giải phóng bản sao.
-- Không dùng pointer sau release và không chuyển pointer sang thread khác.
-- JEP 423 đưa region pinning vào G1 từ JDK 22. JDK 27 vẫn ghi nhận `Evacuation Failure: Pinned`; pinning không làm critical section dài trở nên miễn phí.
-- Dùng `-Xcheck:jni` và `-Xlog:gc` để hỗ trợ chẩn đoán trong kiểm thử và vận hành.
+- `GetPrimitiveArrayCritical`/`ReleasePrimitiveArrayCritical` and `GetStringCritical`/`ReleaseStringCritical` have been stable JNI APIs since JNI 1.2, not Java 22 preview APIs.
+- Critical sections must be short. Do not call other JNI functions, wait on I/O/locks, or make system calls that can block waiting for Java threads.
+- Fetch lengths, validate inputs, allocate buffers, and prepare state before acquiring the pointer.
+- Check for `NULL` after `Get`; every successful acquire must have exactly one matching release across all paths.
+- `0` copies changes back to the Java array and frees the copy; `JNI_ABORT` discards changes on the copy; `JNI_COMMIT` copies back without freeing the copy yet.
+- Do not use the pointer after release and do not pass it to another thread.
+- JEP 423 brought region pinning to G1 in JDK 22. JDK 27 still records `Evacuation Failure: Pinned`; pinning does not make long critical sections free.
+- Use `-Xcheck:jni` and `-Xlog:gc` to assist diagnostics in testing and operations.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423)
 - [Oracle JDK 22 Release Notes — Region Pinning for G1](https://www.oracle.com/java/technologies/javase/22all-relnotes.html)

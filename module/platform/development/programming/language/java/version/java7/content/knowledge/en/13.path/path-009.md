@@ -1,70 +1,70 @@
-# Tương tác với File tại ranh giới thư viện: kết nối Path và java.io.File an toàn
+# Interoperating with File at Library Boundaries: Safely Bridging Path and java.io.File
 
-**Chủ đề:** Java 7 — Path  
-**Bài học:** Tương tác với File tại ranh giới thư viện  
-**Môi trường thực hành:** Java 17+; các nguyên tắc liên quan `java.nio.file.Path`, `java.io.File`, `Files`, `URI` và filesystem providers vẫn áp dụng trong Java hiện đại.
+**Topic:** Java 7 — Path  
+**Lesson:** Interoperating with File at library boundaries  
+**Practice environment:** Java 17+; principles involving `java.nio.file.Path`, `java.io.File`, `Files`, `URI`, and filesystem providers remain applicable in modern Java.
 
-## 1. Vấn đề: mã mới dùng Path, thư viện vẫn nhận File
+## 1. Problem: New Code Uses Path, While Libraries Still Accept File
 
-Trong một ứng dụng Java hiện đại, phần lớn xử lý tệp nên được thiết kế quanh `java.nio.file.Path` và `java.nio.file.Files`: chúng tách việc mô tả vị trí khỏi thao tác I/O, làm việc với provider, và cung cấp các phương thức đọc/ghi, copy, move và xử lý thuộc tính có ngoại lệ rõ ràng.
+In a modern Java application, most file processing should be designed around `java.nio.file.Path` and `java.nio.file.Files`: they separate location description from I/O operations, work with providers, and provide read/write, copy, move, and attribute methods with clear exceptions.
 
-Nhưng nhiều thư viện, kể cả API hiện hành trong JDK, vẫn có chữ ký nhận `java.io.File`:
+Yet many libraries, including current JDK APIs, still have signatures accepting `java.io.File`:
 
-- `javax.imageio.ImageIO.read(File)` và `ImageIO.write(..., File)`.
+- `javax.imageio.ImageIO.read(File)` and `ImageIO.write(..., File)`.
 - `java.util.zip.ZipFile(File)`.
-- `new FileInputStream(File)` hoặc `new FileOutputStream(File)`.
+- `new FileInputStream(File)` or `new FileOutputStream(File)`.
 - `ProcessBuilder.directory(File)`.
-- Các SDK, plugin, thư viện xử lý tài liệu, ảnh và công cụ build có API nhận `File` theo hợp đồng của chúng.
+- SDKs, plugins, document/image processing libraries, and build tools with APIs accepting `File` per their contracts.
 
-**`File` không phải một kiểu đã bị loại bỏ hay không còn dùng được.** Việc “ưu tiên Path” trong code mới không đồng nghĩa với việc phải viết lại mọi API của thư viện bên ngoài.
+**`File` is not a removed or unusable type.** "Preferring `Path`" in new code does not mean rewriting every external library API.
 
-Câu hỏi quan trọng là: **đổi biểu diễn tại ranh giới như thế nào, khi nào phép đổi hợp lệ, và ai chịu trách nhiệm với vòng đời/tính an toàn của tài nguyên?**
+The key questions are: **how to convert representations at the boundary, when the conversion is valid, and who owns the lifecycle and safety of the resource?**
 
-Một thiết kế dễ bảo trì thường có cấu trúc:
+A maintainable design typically looks like:
 
 ```text
-Đầu vào/Domain/Application                Adapter                 Thư viện
-Path, Files, metadata, validation --> path.toFile() --> API nhận File
-                                     <-- file.toPath() <-- API trả File
+Input/Domain/Application                 Adapter                 Library
+Path, Files, metadata, validation --> path.toFile() --> API accepting File
+                                  <-- file.toPath() <-- API returning File
 
-Lưu ý: chỉ đổi được sang File với Path thuộc default filesystem.
+Note: converting to File works only for Paths belonging to the default filesystem.
 ```
 
-Giữ `Path` ở lõi ứng dụng và chuyển sang `File` **tại điểm gọi thư viện**. Không phải cứ thấy `File` trong một phương thức là phải bắt cả ứng dụng chuyển sang `File`.
+Keep `Path` in the application core and convert to `File` **at the library call site**. Seeing `File` in one method does not mean the entire application must switch to `File`.
 
-## 2. Ba kiểu cần phân biệt: File, Path và URI
+## 2. Three Types to Distinguish: File, Path, and URI
 
-| Kiểu | Vai trò | Khả năng chính | Giới hạn |
+| Type | Role | Core capabilities | Limitations |
 | --- | --- | --- | --- |
-| `java.io.File` | Biểu diễn **abstract pathname** của file/thư mục trong default filesystem | Phù hợp với API thư viện nhận `File`; có `toPath()` | Không biểu diễn trực tiếp `Path` của ZIP/provider khác; nhiều API cũ chỉ trả boolean |
-| `java.nio.file.Path` | Biểu diễn đường dẫn thuộc một `FileSystem` cụ thể | `resolve`, `normalize`, `relativize`, `toUri`; dùng với `Files` | Không phải mọi `Path` có thể chuyển thành `File` |
-| `java.net.URI` | Biểu diễn tên tài nguyên theo **scheme và cú pháp URI** | `file:`, `jar:`, `https:`, percent-encoding | Không phải mọi URI là đường dẫn tệp; `https:` không phải file local |
+| `java.io.File` | Represents an **abstract pathname** of a file/directory in the default filesystem | Fits library APIs accepting `File`; has `toPath()` | Cannot directly represent `Path`s of ZIP/other providers; many older APIs only return boolean |
+| `java.nio.file.Path` | Represents a path belonging to a specific `FileSystem` | `resolve`, `normalize`, `relativize`, `toUri`; used with `Files` | Not every `Path` can be converted to `File` |
+| `java.net.URI` | Represents a resource name using **URI scheme and syntax** | `file:`, `jar:`, `https:`, percent-encoding | Not every URI is a file path; `https:` is not a local file |
 
-**Ba đối tượng này chủ yếu mô tả vị trí, không phải một luồng dữ liệu đang mở.** Việc tạo `new File("data.txt")` hoặc `Path.of("data.txt")` không tự tạo file, không mở file descriptor, không bảo đảm tệp tồn tại.
+**These three objects primarily describe a location, not an open data stream.** Creating `new File("data.txt")` or `Path.of("data.txt")` does not create a file, open a file descriptor, or guarantee the file exists.
 
-Một chương trình có thể giữ cả `Path` và `File` trỏ đến **cùng vị trí** mà vẫn chưa có tệp thật. Việc truy cập tệp xảy ra ở `Files.readString`, `FileInputStream`, `ImageIO.read`, `ZipFile` hoặc API I/O thực tế.
+A program can hold both a `Path` and a `File` pointing to the **same location** while no real file exists yet. File access occurs at `Files.readString`, `FileInputStream`, `ImageIO.read`, `ZipFile`, or the actual I/O API.
 
-### 2.1. Cặp chuyển đổi quan trọng
+### 2.1. The key conversion pair
 
 ```java
 Path path = Path.of("documents", "report.txt");
 
-File file = path.toFile(); // Chỉ khi path thuộc default filesystem.
+File file = path.toFile(); // Only when path belongs to the default filesystem.
 Path again = file.toPath();
 ```
 
-Đây là đoạn mã minh họa trong method với import `java.io.File` và `java.nio.file.Path`.
+This is an illustrative snippet inside a method with `java.io.File` and `java.nio.file.Path` imported.
 
-- `Path.toFile()` tạo đối tượng `File` tương ứng với path **khi Path thuộc default filesystem**. Nếu Path thuộc filesystem khác, có thể ném `UnsupportedOperationException`.
-- `File.toPath()` tạo một `Path` thuộc **default filesystem** tương ứng với pathname mà `File` chứa.
-- Hai phép chuyển đổi **không đọc nội dung**, không tự thay encoding và không cấp quyền truy cập file.
-- Chúng cũng không tự chuyển một relative path thành canonical path hay loại bỏ symbolic link.
+- `Path.toFile()` creates a `File` object corresponding to the path **when the Path belongs to the default filesystem**. If the Path belongs to another filesystem, it can throw `UnsupportedOperationException`.
+- `File.toPath()` creates a `Path` belonging to the **default filesystem** corresponding to the pathname held by `File`.
+- Neither conversion **reads contents**, alters encodings, or grants file access permissions.
+- Nor do they convert a relative path to a canonical path or eliminate symbolic links.
 
-**Đừng biến phép đổi kiểu thành phép kiểm tra an toàn:** `path.toFile()` có thể thành công dù tệp không tồn tại, dù tên tệp thuộc vùng cấm của nghiệp vụ, hoặc dù khi mở sau này bạn sẽ gặp `AccessDeniedException`.
+**Do not turn type conversion into a security check:** `path.toFile()` can succeed even if the file does not exist, lies in a forbidden business area, or throws `AccessDeniedException` when opened later.
 
-## 3. Ví dụ đầu tiên: File và Path trỏ cùng một vị trí
+## 3. First Example: File and Path Pointing to the Same Location
 
-Tạo file `FilePathRoundTripDemo.java`:
+Create `FilePathRoundTripDemo.java`:
 
 ```java
 import java.io.File;
@@ -106,14 +106,14 @@ public class FilePathRoundTripDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 -Xlint:all FilePathRoundTripDemo.java
 java FilePathRoundTripDemo
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 relative=true
@@ -125,20 +125,20 @@ escaped-space=true
 escaped-unicode=true
 ```
 
-Giải thích:
+Explanation:
 
-1. `relative` không có root, nên là đường dẫn tương đối.
-2. `relative.toFile().toPath()` vẫn mô tả cùng tên đường dẫn trong default filesystem.
-3. `toAbsolutePath().normalize()` tạo đường dẫn tuyệt đối theo working directory, nhưng **không xác minh** tệp đã tồn tại.
-4. `absolute.toUri()` tạo `file:` URI. `Path.of(fileUri)` và `new File(fileUri)` là các cách chuyển một **file URI phù hợp** trở lại đường dẫn của default filesystem.
-5. `URI.toASCIIString()` dùng percent-encoding cho dấu cách và ký tự không thuộc ASCII; ví dụ kiểm tra `%20` và `%C3%A1` mà không phụ thuộc đường dẫn làm việc cụ thể.
-6. Chương trình **không tạo file trên ổ đĩa**. Mọi kết quả ở đây thuộc về phép chuyển đổi/biểu diễn path.
+1. `relative` has no root, so it is a relative path.
+2. `relative.toFile().toPath()` still describes the same path name in the default filesystem.
+3. `toAbsolutePath().normalize()` produces an absolute path against the working directory, yet **does not verify** that the file exists.
+4. `absolute.toUri()` creates a `file:` URI. `Path.of(fileUri)` and `new File(fileUri)` are ways to convert an **appropriate file URI** back into a default filesystem path.
+5. `URI.toASCIIString()` applies percent-encoding to spaces and non-ASCII characters; the example checks `%20` and `%C3%A1` without depending on a specific working directory path.
+6. The program **creates no files on disk**. All results here belong to path conversions/representations.
 
-**Phân biệt:** `new File(URI)` có các điều kiện đối với URI `file` (ví dụ không chấp nhận một URI `https` thay thế). `new File(String)` lại nhận **tên đường dẫn**, không phải URI string. Đừng dùng `new File(uri.toString())` như phép chuyển đổi `URI → File`.
+**Distinction:** `new File(URI)` imposes preconditions on `file` URIs (e.g., it rejects an `https` URI). `new File(String)` takes a **path name**, not a URI string. Do not use `new File(uri.toString())` as a `URI → File` conversion.
 
-## 4. Chọn nơi đặt adapter khi thư viện bắt buộc nhận File
+## 4. Choosing Where to Place the Adapter When a Library Requires File
 
-Giả sử application của bạn chỉ muốn trao đổi `Path`:
+Suppose your application only wants to pass around `Path`:
 
 ```java
 public void exportReport(Path output, String content)
@@ -147,22 +147,22 @@ public void exportReport(Path output, String content)
 }
 ```
 
-Đây là **snippet**; `thirdPartyExporter` là đối tượng thư viện giả định. Vị trí gọi `toFile()` chính là **boundary adapter**. Nó rõ ràng hơn việc chuyển toàn bộ tham số của các service và domain classes sang `File` chỉ vì một thư viện ở tầng cuối nhận kiểu đó.
+This is a **snippet**; `thirdPartyExporter` is a hypothetical library object. The `toFile()` call site is the **boundary adapter**. It is cleaner than changing all service and domain parameters to `File` just because a bottom-layer library takes that type.
 
-Nên tách:
+Separate responsibilities:
 
-- **Core/application:** dùng `Path` để xác định vị trí, cấu hình, resolve thư mục và quyết định file được phép sử dụng.
-- **Adapter:** chuyển sang `File` khi provider phù hợp, áp dụng policy và gọi thư viện.
-- **Thư viện:** chịu trách nhiệm xử lý nội dung theo hợp đồng của API `write(File,...)`.
-- **Caller/owner:** quyết định thời điểm dọn tệp tạm và đóng các handle đang mở theo contract.
+- **Core/application:** uses `Path` to define locations, configuration, resolve directories, and decide permitted files.
+- **Adapter:** converts to `File` when the provider allows, enforces policy, and invokes the library.
+- **Library:** handles contents per the `write(File,...)` API contract.
+- **Caller/owner:** decides when to clean up temp files and close open handles per contract.
 
-Không lạm dụng việc biến `File` trở lại `Path` rồi lại thành `File` qua nhiều tầng. Nếu có `File` do thư viện trả về, thông thường **chuyển sang `file.toPath()` một lần tại ranh giới trở lại** và tiếp tục dùng `Files`.
+Avoid repeatedly converting `File` back to `Path` and back to `File` across multiple layers. If a library returns a `File`, normally **convert via `file.toPath()` once at the return boundary** and continue using `Files`.
 
-### 4.1. Ví dụ đầy đủ: adapter cho thư viện chỉ nhận File
+### 4.1. Complete example: adapter for a File-only library
 
-Để minh họa không cần thư viện bên ngoài, chương trình tạo một **File-only library giả lập**, sử dụng chữ ký mà nhiều thư viện đang có.
+To demonstrate without external dependencies, the program creates a **simulated File-only library** using a signature common in real libraries.
 
-Tạo `LegacyFileAdapterDemo.java`:
+Create `LegacyFileAdapterDemo.java`:
 
 ```java
 import java.io.File;
@@ -186,7 +186,7 @@ public class LegacyFileAdapterDemo {
         }
     }
 
-    // Application vẫn expose Path, chỉ đổi ở boundary.
+    // Application still exposes Path, converting only at the boundary.
     static void export(Path destination, String content)
             throws IOException {
         Files.createDirectories(destination.getParent());
@@ -234,83 +234,83 @@ content-ok=true
 path-preserved=true
 ```
 
-**Phân tích:** `export(Path, String)` giữ public API hiện đại, tạo thư mục cha bằng `Files` rồi **chỉ tại lời gọi thư viện** mới chuyển `destination.toFile()`. Thư viện tự mở writer và đóng nó trong `try-with-resources`. Caller vẫn có trách nhiệm dọn **đường dẫn tệp tạm** sau khi công việc hoàn tất.
+**Analysis:** `export(Path, String)` keeps a modern public API, creates parent directories via `Files`, and **only at the library call** converts `destination.toFile()`. The library opens and closes its own writer in `try-with-resources`. The caller remains responsible for cleaning up **temporary file paths** after work finishes.
 
-Trong ứng dụng thực:
+In real applications:
 
-- Không tự đổi charset trong adapter nếu thư viện/định dạng đã quy định encoding riêng. Với văn bản mới do bạn thiết kế, UTF-8 là lựa chọn phù hợp.
-- Nếu thư viện ghi async, lời gọi `write(File)` có thể **trả về trước khi việc ghi kết thúc**. Khi đó không được xóa file tạm sớm; cần theo lifecycle thực tế do thư viện công bố.
-- Nếu thư viện có thể tạo thư mục/tệp tự nó, tránh logic trùng lặp không cần thiết. Ví dụ này kiểm soát thư mục để làm rõ bước I/O.
-- Nên kiểm thử cả failure path: disk full, thiếu quyền, thư viện báo lỗi, và việc dọn tài nguyên/tệp được kích hoạt đúng lúc.
+- Do not silently change charset in the adapter if the library/format prescribes its own encoding. For new text you design, UTF-8 is a solid choice.
+- If the library writes asynchronously, `write(File)` may **return before writing completes**. In that case, do not delete the temporary file early; follow the actual lifecycle published by the library.
+- If the library creates directories/files itself, avoid redundant logic. This example controls the directory to make the I/O step explicit.
+- Test failure paths too: disk full, missing permissions, library errors, and ensuring resource/file cleanup runs at the right time.
 
-**Tên `LegacyFileAdapterDemo` chỉ mô tả dạng API nhận `File`**, không kết luận API `File` đã lỗi thời hoặc cần bị thay bằng một phương thức không tồn tại.
+**The name `LegacyFileAdapterDemo` merely describes an API accepting `File`**, without concluding that `File` APIs are deprecated or must be replaced by nonexistent methods.
 
-## 5. File không phải handle: ownership và vòng đời vẫn thuộc thư viện
+## 5. File Is Not a Handle: Ownership and Lifecycle Still Belong to the Library
 
-Một biến `File` chỉ chứa đường dẫn. Nó **không phải** `InputStream`, `ZipFile` hay `FileSystem` đang mở. Nó không triển khai `AutoCloseable` và bạn không cần đặt chính đối tượng `File` vào `try-with-resources`.
+A `File` variable only holds a path. It is **not** an open `InputStream`, `ZipFile`, or `FileSystem`. It does not implement `AutoCloseable`, and you do not put the `File` object itself into `try-with-resources`.
 
-Chỉ những đối tượng **đang giữ tài nguyên thực** mới có vòng đời đóng rõ:
+Only objects **holding real resources** have explicit close lifecycles:
 
-| Loại object | Có giữ handle để close? | Lưu ý |
+| Object type | Holds a handle to close? | Notes |
 | --- | --- | --- |
-| `File` | Không, chỉ là pathname | Không có `close()`; có thể trỏ tới tệp không tồn tại |
-| `Path` | Không, chỉ là pathname trong provider | Không có `close()`; dùng `Files` để làm I/O |
-| `FileInputStream` / `FileOutputStream` | Có | Đóng bằng TWR; có constructor nhận `File` |
-| `BufferedReader` / `BufferedWriter` | Có | Đóng theo scope; wrapper thường đóng nguồn bên dưới |
-| `ZipFile` | Có | Đóng sau khi đọc entry để giải phóng archive handle |
-| `FileSystem` của ZIP provider | Có | `close()` khi không còn dùng `Path`/stream nội bộ |
-| Một object SDK chỉ lưu `File` rồi xử lý về sau | Phụ thuộc contract thư viện | Không xóa nguồn trước khi SDK xử lý xong |
+| `File` | No, only a pathname | No `close()`; may point to a nonexistent file |
+| `Path` | No, only a pathname in a provider | No `close()`; use `Files` for I/O |
+| `FileInputStream` / `FileOutputStream` | Yes | Close with TWR; has constructors accepting `File` |
+| `BufferedReader` / `BufferedWriter` | Yes | Close per scope; wrappers normally close underlying source |
+| `ZipFile` | Yes | Close after reading entries to release archive handle |
+| `FileSystem` from ZIP provider | Yes | `close()` when internal `Path`/streams are no longer used |
+| An SDK object storing `File` for later use | Depends on library contract | Do not delete source before the SDK finishes processing |
 
-Điều này giúp tránh hai lỗi trái ngược:
+This helps avoid two opposite bugs:
 
-- **Rò rỉ resource:** tưởng rằng chỉ cần `Path`/`File` ra khỏi scope thì stream tự được đóng.
-- **Xóa quá sớm:** API thư viện giữ tham chiếu tới `File` để xử lý về sau, nhưng application xóa file ngay khi hàm trả về.
+- **Resource leak:** thinking that once `Path`/`File` goes out of scope, the stream closes automatically.
+- **Premature deletion:** a library API keeps a reference to `File` for deferred processing, yet the application deletes the file as soon as the method returns.
 
-### 5.1. Ví dụ gọi FileInputStream tại một boundary
+### 5.1. Example calling FileInputStream at a boundary
 
 ```java
 try (InputStream input =
         new FileInputStream(path.toFile())) {
     byte[] firstBytes = input.readNBytes(16);
-    // Xử lý firstBytes...
+    // Process firstBytes...
 }
 ```
 
-Đây là **snippet**, giả sử `path` thuộc default filesystem, có import `FileInputStream`/`InputStream` và xử lý `IOException`. `try-with-resources` chịu trách nhiệm đóng **InputStream**, không đóng `File`.
+This is a **snippet**, assuming `path` belongs to the default filesystem, with `FileInputStream`/`InputStream` imported and `IOException` handled. `try-with-resources` closes the **`InputStream`**, not `File`.
 
-Nếu chỉ cần đọc nội dung theo `Path`, thường đơn giản hơn là dùng `Files.newInputStream(path)` hoặc `Files.readString(path, charset)` mà **không chuyển sang File**. Chỉ dùng adapter khi một API thực sự yêu cầu `File`.
+If you only need to read contents from a `Path`, it is usually simpler to use `Files.newInputStream(path)` or `Files.readString(path, charset)` **without converting to File**. Only use an adapter when an API genuinely requires `File`.
 
-## 6. Ranh giới File và Path không thay đổi I/O semantics
+## 6. File and Path Boundaries Do Not Change I/O Semantics
 
-Sau khi đổi `File → Path`, vẫn có những câu hỏi phải quyết định:
+Even after converting `File → Path`, the same decisions remain:
 
-- Tệp có thể không tồn tại không?
-- Khi đọc, có cần decode theo charset cụ thể không?
-- Việc ghi có được tạo file mới, ghi đè hoặc append không?
-- Quyền truy cập, symbolic link, concurrent writers được xử lý thế nào?
-- Có cần báo lỗi I/O cụ thể cho caller không?
-- Đường dẫn có được phép nằm bên ngoài thư mục dự kiến không?
+- Could the file not exist?
+- When reading, must a specific charset be used to decode?
+- Should writing create a new file, overwrite, or append?
+- How are permissions, symbolic links, and concurrent writers handled?
+- Should specific I/O errors be reported to the caller?
+- Is the path permitted to lie outside an expected directory?
 
-Đổi object biểu diễn không giải quyết những câu hỏi này. Ví dụ `Files.readString(path, UTF_8)` có thể ném `NoSuchFileException`, `AccessDeniedException` hoặc các `IOException` khác dù `path.toFile()` đã thành công.
+Switching representation objects does not solve these questions. For example, `Files.readString(path, UTF_8)` can throw `NoSuchFileException`, `AccessDeniedException`, or other `IOException`s even though `path.toFile()` succeeded.
 
-### 6.1. So sánh API File và Files
+### 6.1. Comparing File and Files APIs
 
-| Tình huống | API trên File | API thường ưu tiên trên Path |
+| Scenario | API on File | Usually preferred API on Path |
 | --- | --- | --- |
-| Kiểm tra tồn tại | `file.exists()` | `Files.exists(path)` (đều có giới hạn khi không xác định được trạng thái) |
-| Kiểm tra file thường | `file.isFile()` | `Files.isRegularFile(path)` |
-| Lấy kích thước | `file.length()` (có thể trả 0 khi không tồn tại hoặc có lỗi) | `Files.size(path)`, báo `IOException` |
-| Xóa | `file.delete()` trả boolean | `Files.delete(path)` ném lỗi I/O hoặc `Files.deleteIfExists(path)` trả boolean và vẫn có thể ném I/O |
-| Đổi tên/move | `file.renameTo(dest)` trả boolean với giới hạn theo hệ thống | `Files.move(source, target, options...)` có ngoại lệ rõ hơn |
-| Liệt kê thư mục | `file.listFiles(...)` có thể trả `null` | `Files.list(path)` trả stream cần đóng, báo IOException ở các bước phù hợp |
-| Đọc nội dung tệp UTF-8 | Cần stream/reader thích hợp | `Files.readString(path, UTF_8)` cho file phù hợp dung lượng |
-| Đọc thuộc tính | Các API `File` cơ bản | `Files.readAttributes`, `Files.getLastModifiedTime` |
+| Check existence | `file.exists()` | `Files.exists(path)` (both limited when state is indeterminate) |
+| Check regular file | `file.isFile()` | `Files.isRegularFile(path)` |
+| Get size | `file.length()` (may return 0 when missing or on error) | `Files.size(path)`, throws `IOException` |
+| Delete | `file.delete()` returns boolean | `Files.delete(path)` throws I/O error, or `Files.deleteIfExists(path)` returns boolean and can still throw I/O |
+| Rename/move | `file.renameTo(dest)` returns boolean with OS-dependent limits | `Files.move(source, target, options...)` has clearer exceptions |
+| List directory | `file.listFiles(...)` can return `null` | `Files.list(path)` returns a stream that must be closed, throws `IOException` at appropriate steps |
+| Read UTF-8 text file | Requires appropriate stream/reader | `Files.readString(path, UTF_8)` for appropriately sized files |
+| Read attributes | Basic `File` APIs | `Files.readAttributes`, `Files.getLastModifiedTime` |
 
-Không phải API `Files` nào cũng có semantics hay bảo đảm race-free tuyệt đối. Ví dụ `Files.exists` có thể trả false khi **không thể xác định** trạng thái; dùng nó như thao tác “nếu chưa tồn tại thì tạo” vẫn có nguy cơ TOCTOU. Với thao tác ghi, hãy sử dụng option như `CREATE_NEW` khi cần từ chối đè file có sẵn và dựa vào atomicity được provider bảo đảm.
+Not every `Files` API has identical semantics or race-free guarantees. For example, `Files.exists` can return false when status **cannot be determined**; using it as "create if not exists" still carries TOCTOU risk. For writes, use options such as `CREATE_NEW` when refusing to overwrite existing files, relying on provider-guaranteed atomicity.
 
-### 6.2. Ví dụ runnable: boolean vs IOException
+### 6.2. Runnable example: boolean vs IOException
 
-Tạo `FileApiBehaviorDemo.java`:
+Create `FileApiBehaviorDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -372,28 +372,28 @@ nio-size=3
 after-delete=true
 ```
 
-Kết quả đến từ một thư mục tạm mới tạo, nên đường dẫn `not-yet-created.txt` ban đầu chưa tồn tại. `File.exists()`/`Files.exists` trả false, nhưng chỉ khi `Files.readString` mới xuất hiện ngoại lệ cụ thể của thao tác đọc. Sau khi ghi `"ABC"` với UTF-8, tệp có 3 byte.
+Results come from a newly created temporary directory, so `not-yet-created.txt` initially does not exist. `File.exists()`/`Files.exists` return false, yet only `Files.readString` raises the specific read exception. After writing `"ABC"` in UTF-8, the file is 3 bytes.
 
-**Không suy rộng ví dụ thành quy tắc:** trong production, `exists()==false` không phải bằng chứng tuyệt đối rằng file không có trên mọi filesystem và cũng không phải khóa chống thay đổi đồng thời. Ưu tiên **thực hiện chính thao tác cần thiết và xử lý exception**.
+**Do not generalize this example into a rule:** in production, `exists()==false` is neither absolute proof the file is absent on every filesystem nor a lock against concurrent changes. Prefer **performing the required operation directly and handling exceptions**.
 
-## 7. File trả về từ thư viện: chuyển lại sang Path thế nào?
+## 7. File Returned by a Library: How to Convert Back to Path?
 
-Một API có thể trả `File`:
+An API may return `File`:
 
 ```java
 File outputFile = library.getOutputFile();
 Path outputPath = outputFile.toPath();
 ```
 
-Đây là **snippet**. Với `File` nhận được, `toPath()` luôn là cách hợp lý để bước vào NIO. Nhưng cần kiểm tra hợp đồng:
+This is a **snippet**. For a received `File`, `toPath()` is always the sensible way to enter NIO. Still, check the contract:
 
-- `library.getOutputFile()` có thể trả `null` không? Nếu có, kiểm tra `null` trước khi gọi `toPath()`.
-- Đường dẫn có thể là **relative** không? `file.toPath().isAbsolute()` có thể false.
-- Thư viện đã thực sự ghi xong chưa, hay trả về một vị trí sẽ được sử dụng sau?
-- Ai có trách nhiệm **xóa** tệp hoặc dọn thư mục tạm?
-- File do thư viện cung cấp có được tin cậy để đọc/ghi hay cần kiểm tra root/permission?
+- Can `library.getOutputFile()` return `null`? If so, check `null` before calling `toPath()`.
+- Could the path be **relative**? `file.toPath().isAbsolute()` can be false.
+- Has the library finished writing yet, or did it return a location that will be written later?
+- Who is responsible for **deleting** the file or cleaning up the temp directory?
+- Is the library-supplied file trusted to read/write, or must root/permissions be verified?
 
-Ví dụ normalize theo ứng dụng:
+Application normalization example:
 
 ```java
 Path resolved = outputFile.toPath()
@@ -401,41 +401,41 @@ Path resolved = outputFile.toPath()
         .normalize();
 ```
 
-Nhưng `toAbsolutePath().normalize()` vẫn chỉ là phép biến đổi đường dẫn theo cú pháp. Nó **không** đảm bảo file tồn tại, không tự giải quyết symbolic link và không cấp phép truy cập.
+However, `toAbsolutePath().normalize()` is still a syntactic path transformation. It **does not** ensure the file exists, resolve symbolic links, or grant access permissions.
 
-**Đừng xóa tệp vừa được thư viện cung cấp** chỉ vì ứng dụng đã xong việc riêng của mình; cần biết ownership của thư mục/tệp đó. Nếu bên khác còn giữ handle hoặc đang ghi async, xóa sớm có thể làm hỏng workflow.
+**Do not delete a file just provided by a library** merely because your application finished its own task; know the ownership of that directory/file. If another party holds a handle or is writing asynchronously, deleting early can break the workflow.
 
-## 8. Provider boundary: Path không phải lúc nào cũng chuyển được sang File
+## 8. Provider Boundary: Path Cannot Always Be Converted to File
 
-Đây là giới hạn quan trọng nhất của `Path.toFile()`.
+This is the most important limitation of `Path.toFile()`.
 
-`java.io.File` được thiết kế quanh các pathname của **default filesystem**. Trong khi đó, `Path` là giao diện thuộc một `FileSystem` do provider cung cấp. Ví dụ ZIP/JAR provider cho phép nhìn vào một archive như một filesystem riêng:
+`java.io.File` is designed around pathnames of the **default filesystem**. Meanwhile, `Path` is an interface belonging to a `FileSystem` supplied by a provider. For example, the ZIP/JAR provider treats an archive as its own filesystem:
 
 ```text
 Default filesystem: /tmp/archive.zip
-ZIP filesystem:     /docs/report.txt  (bên trong archive)
+ZIP filesystem:     /docs/report.txt  (inside the archive)
 ```
 
-Cả hai có thể được biểu diễn bằng `Path`, nhưng `/docs/report.txt` ở ZIP filesystem **không phải một file path riêng trên ổ đĩa mặc định**. Vì vậy `zipEntry.toFile()` không thể tạo một `File` mặc định tương đương cho entry đó.
+Both can be represented as `Path`, yet `/docs/report.txt` in the ZIP filesystem **is not a separate file path on the default disk**. Therefore `zipEntry.toFile()` cannot produce an equivalent default `File` for that entry.
 
-**Hợp đồng Java:** `Path.toFile()` chỉ được hỗ trợ nếu path thuộc **default provider**; nếu không, `UnsupportedOperationException` là hành vi cần dự kiến.
+**Java contract:** `Path.toFile()` is supported only if the path belongs to the **default provider**; otherwise, `UnsupportedOperationException` is the expected behavior.
 
-### 8.1. Cách làm đúng khi thư viện chỉ nhận File nhưng dữ liệu nằm trong ZIP
+### 8.1. Proper approach when a library only accepts File yet data lives in a ZIP
 
-Nếu thư viện thật sự chỉ nhận `File` của default filesystem:
+If the library truly only accepts a default-filesystem `File`:
 
-1. Duy trì `Path` trong ZIP filesystem để tìm entry.
-2. Tạo một **tệp tạm** trong default filesystem bằng `Files.createTempFile` hoặc đường dẫn tạm phù hợp.
-3. Copy **nội dung** ZIP entry sang tệp tạm bằng `Files.copy`.
-4. Chuyển `tempPath.toFile()` tại adapter và gọi thư viện.
-5. Giữ tệp tạm tồn tại **cho đến khi thư viện đã sử dụng xong**.
-6. Dọn tệp tạm và đóng ZIP `FileSystem` khi kết thúc ownership.
+1. Keep the `Path` inside the ZIP filesystem to locate the entry.
+2. Create a **temporary file** in the default filesystem using `Files.createTempFile` or an appropriate temp path.
+3. Copy the **contents** of the ZIP entry to the temporary file with `Files.copy`.
+4. Pass `tempPath.toFile()` at the adapter and invoke the library.
+5. Keep the temporary file alive **until the library finishes using it**.
+6. Clean up the temporary file and close the ZIP `FileSystem` when ownership ends.
 
-Đây là **materialization**, không phải “cast đường dẫn”. Một provider có thể có API riêng hỗ trợ làm việc trực tiếp với `Path` hoặc `InputStream`; hãy ưu tiên overload đó nếu thư viện có cung cấp để tránh copy dư thừa.
+This is **materialization**, not a "path cast". A provider or library may offer an overload working directly with `Path` or `InputStream`; prefer that overload when available to avoid unnecessary copies.
 
-### 8.2. Ví dụ runnable: ZIP Path.toFile() bị từ chối
+### 8.2. Runnable example: ZIP Path.toFile() is rejected
 
-Tạo `ZipFileBoundaryDemo.java`:
+Create `ZipFileBoundaryDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -517,23 +517,23 @@ extracted-is-file=true
 content-ok=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `inside` thuộc ZIP provider, không phải default filesystem; `inside.toFile()` thất bại có chủ đích.
-- `Path.of(inside.toUri())` hoạt động trong ví dụ **khi ZIP FileSystem đang mở** và provider tương ứng khả dụng.
-- `Files.copy(inside, extracted)` chuyển **nội dung** của entry sang đường dẫn trên default filesystem. Bây giờ `extracted.toFile()` hợp lệ và có thể đưa cho API thư viện nhận `File`.
-- `FileSystem` ZIP được đóng trong TWR. Các file tạm được dọn ở `finally` sau khi hoàn thành.
-- Cơ chế ZIP filesystem yêu cầu ZIP provider phù hợp trong runtime. JDK đầy đủ phổ biến có provider này; runtime image được tùy biến có thể không có.
+- `inside` belongs to the ZIP provider, not the default filesystem; `inside.toFile()` intentionally fails.
+- `Path.of(inside.toUri())` works in the example **while the ZIP FileSystem is open** and the provider is available.
+- `Files.copy(inside, extracted)` transfers the entry's **content** to a path on the default filesystem. Now `extracted.toFile()` is valid and can be handed to a library API accepting `File`.
+- The ZIP `FileSystem` is closed in TWR. Temporary files are cleaned up in `finally` upon completion.
+- The ZIP filesystem mechanism requires a suitable ZIP provider in the runtime. Common full JDKs include this provider; custom runtime images might omit it.
 
-**An toàn với ZIP không đáng tin:** ví dụ dùng một tên entry cố định do code tạo. Khi trích xuất nhiều entry đến filesystem mặc định, phải chống *Zip Slip* (entry có `..`, đường dẫn tuyệt đối, hoặc mục tiêu thoát khỏi thư mục đích), giới hạn kích thước giải nén, số entry và symlink. `Files.copy` không tự biến mọi đường dẫn extraction do client điều khiển thành an toàn.
+**Safety with untrusted ZIPs:** the example uses a fixed code-created entry name. When extracting arbitrary entries to the default filesystem, guard against *Zip Slip* (entries with `..`, absolute paths, or targets escaping the destination directory), and limit extracted size, entry count, and symlinks. `Files.copy` does not automatically make client-controlled extraction paths safe.
 
-## 9. Một thư viện JDK thật sự còn nhận File: ImageIO
+## 9. A Real JDK Library That Still Accepts File: ImageIO
 
-`javax.imageio.ImageIO` có overload nhận `File` để đọc/ghi ảnh. Đây là ví dụ tự nhiên của **API thư viện hiện hành** mà mã ứng dụng có thể tiếp tục dùng `Path` ở phần còn lại.
+`javax.imageio.ImageIO` has overloads accepting `File` to read/write images. This is a natural example of a **current library API** where application code can continue using `Path` everywhere else.
 
-### 9.1. Ví dụ runnable: Path → File ở ImageIO boundary
+### 9.1. Runnable example: Path → File at the ImageIO boundary
 
-Tạo `ImageIoFileBoundaryDemo.java`:
+Create `ImageIoFileBoundaryDemo.java`:
 
 ```java
 import java.awt.image.BufferedImage;
@@ -589,24 +589,24 @@ image-size=2x3
 path-roundtrip=true
 ```
 
-Ở đây application khởi tạo tệp tạm qua `Files` và giao **chỉ đối tượng File** cho `ImageIO.write/read`. Tệp thực vẫn có thể tiếp tục được quản lý bằng `Path`. Ví dụ chạy trên JDK đầy đủ có module `java.desktop` và ImageIO PNG reader/writer.
+Here the application allocates the temp file via `Files` and hands **only the File object** to `ImageIO.write/read`. The real file can still be managed via `Path`. The example runs on a full JDK with module `java.desktop` and an ImageIO PNG reader/writer.
 
-**Giới hạn cần nhớ:** `ImageIO.read` có thể trả `null` khi không có reader phù hợp cho nội dung; code ứng dụng phải xử lý trường hợp đó. Ví dụ tự tạo file PNG hợp lệ ngay trước khi đọc nên dự kiến nhận một ảnh.
+**Limitation to remember:** `ImageIO.read` can return `null` when no suitable reader exists for the content; application code must handle that case. This example creates a valid PNG file immediately before reading, so it expects an image back.
 
-Nếu API của thư viện có overload nhận `InputStream`/`OutputStream` hay `ImageInputStream`/`ImageOutputStream`, bạn có thể cân nhắc chúng để xử lý dữ liệu **không ở default filesystem** mà không cần materialize toàn bộ thành tệp. Nhưng phải hiểu đúng **ownership, đóng stream và điều kiện seek** theo JavaDoc thư viện.
+If a library API offers overloads accepting `InputStream`/`OutputStream` or `ImageInputStream`/`ImageOutputStream`, you can consider them to process data **outside the default filesystem** without materializing the entire file. However, make sure you understand **ownership, stream closing, and seek requirements** per the library's Javadoc.
 
-## 10. Liệt kê thư mục: FileFilter và Files.list
+## 10. Listing Directories: FileFilter and Files.list
 
-Một thư viện có thể yêu cầu `File` hoặc trả mảng `File[]` từ `listFiles`. Mã mới có thể tiếp tục dùng `Path` và chuyển đổi tại adapter.
+A library may require `File` or return a `File[]` array from `listFiles`. New code can keep using `Path` and convert at the adapter.
 
-Có hai phong cách hay gặp:
+Two common styles:
 
 ```java
 File[] files = dir.toFile().listFiles(
         (parent, name) -> name.endsWith(".txt"));
 ```
 
-và:
+and:
 
 ```java
 try (Stream<Path> entries = Files.list(dir)) {
@@ -614,16 +614,16 @@ try (Stream<Path> entries = Files.list(dir)) {
 }
 ```
 
-Đây là snippets; `dir` thuộc default provider, có các import phù hợp. Khác biệt quan trọng:
+These are snippets; `dir` belongs to the default provider, with appropriate imports. Key differences:
 
-- `File.listFiles` có thể trả **`null`** nếu không phải thư mục hoặc gặp lỗi I/O; đừng dereference mảng không kiểm tra.
-- `Files.list` có thể ném `IOException` khi mở; stream được trả về có tài nguyên filesystem, nên phải **đóng** bằng TWR.
-- Thứ tự liệt kê **không được bảo đảm** trong mọi trường hợp; nếu kết quả cần ổn định, hãy sort rõ ràng.
-- Việc gọi `listFiles` hoặc `Files.list` trong môi trường nhiều thread/process có thể thấy trạng thái thư mục thay đổi. Không xem danh sách như snapshot giao dịch.
+- `File.listFiles` can return **`null`** if not a directory or an I/O error occurs; do not dereference the array unchecked.
+- `Files.list` can throw `IOException` on open; the returned stream holds a filesystem resource, so it must be **closed** via TWR.
+- Listing order is **not guaranteed** in all cases; if stable results are needed, sort explicitly.
+- Calling `listFiles` or `Files.list` in multi-threaded/multi-process environments can observe changing directory state. Do not treat the list as a transactional snapshot.
 
-### 10.1. Ví dụ runnable: hai API cho cùng kết quả
+### 10.1. Runnable example: two APIs producing the same result
 
-Tạo `DirectoryFileAdapterDemo.java`:
+Create `DirectoryFileAdapterDemo.java`:
 
 ```java
 import java.io.File;
@@ -699,17 +699,17 @@ path-names=[a.txt, b.txt]
 same=true
 ```
 
-**Điểm cần hiểu:**
+**Points to understand:**
 
-1. `FileFilter`/`FilenameFilter` là API Java vẫn hoạt động. Không cần “cấm File” chỉ vì code mới ưu tiên `Path`.
-2. `Files.list` tạo một stream phải đóng. Trong ví dụ, `try-with-resources` bảo vệ stream ngay cả khi filter/collect xảy ra lỗi.
-3. So sánh kết quả sau khi sort để không phụ thuộc thứ tự do filesystem trả.
-4. `Files.isRegularFile` trong predicate còn có các lựa chọn liên quan symbolic link. Code production cần xác định có muốn theo link, bỏ link hay từ chối.
-5. `Files.list` không tự xử lý mọi ngoại lệ phát sinh **khi đang lặp stream** dưới dạng checked `IOException`; một số lỗi I/O trong quá trình duyệt được đóng gói thành `UncheckedIOException`. Đừng chỉ chuẩn bị xử lý lỗi lúc mở stream.
+1. `FileFilter`/`FilenameFilter` are still functional Java APIs. Do not "ban File" solely because new code prefers `Path`.
+2. `Files.list` produces a stream that must be closed. In the example, `try-with-resources` protects the stream even if filtering/collecting throws.
+3. Compare results after sorting so you do not depend on filesystem iteration order.
+4. `Files.isRegularFile` in the predicate also accepts options regarding symbolic links. Production code should decide whether to follow links, skip them, or reject them.
+5. `Files.list` does not surface all exceptions occurring **while iterating the stream** as checked `IOException`; some I/O errors during traversal are wrapped in `UncheckedIOException`. Do not prepare error handling only for opening the stream.
 
-## 11. File URI và đường dẫn File: không tự trộn chuỗi
+## 11. File URIs and File Paths: Do Not Mix Strings Manually
 
-`File.toURI()` trả URI mô tả vị trí file, còn `File.toPath()` trả `Path`. Khi đã có một `Path` và muốn có URI, dùng `path.toUri()`.
+`File.toURI()` returns a URI describing the file's location, while `File.toPath()` returns a `Path`. When you already have a `Path` and want a URI, use `path.toUri()`.
 
 ```java
 File file = Path.of(
@@ -719,19 +719,19 @@ URI uri = file.toURI();
 Path fromUri = Path.of(uri);
 ```
 
-Đây là snippet. Không làm:
+This is a snippet. Do not write:
 
 ```java
-// Không nên:
+// Avoid:
 // File wrong = new File(uri.toString());
 // Path wrongPath = Path.of("file:///tmp/annual%20report.txt");
 ```
 
-Overload nhận `String` xử lý chuỗi như pathname theo default provider, **không parse URI theo scheme**. Một tên file thật có dấu `%` không đồng nghĩa với escape sequence `%20` trong URI.
+The `String` overload treats the string as a pathname under the default provider, **not parsing a URI by scheme**. A real filename containing `%` is not the same as a `%20` escape sequence in a URI.
 
-### 11.1. Ví dụ runnable: file URI khác web URI
+### 11.1. Runnable example: file URI vs web URI
 
-Tạo `FileUriBoundaryDemo.java`:
+Create `FileUriBoundaryDemo.java`:
 
 ```java
 import java.io.File;
@@ -779,13 +779,13 @@ file-meaning-preserved=true
 web-uri-rejected
 ```
 
-Một URI `https` cần HTTP client phù hợp nếu muốn tải dữ liệu; `new File(webUri)` và `Path.of(webUri)` không phải cách tải HTTP. Khi một thư viện trả string có dạng URL, đừng vội tạo `File` từ string đó mà chưa biết API định nghĩa string là **tên đường dẫn** hay **URI**.
+An `https` URI needs an appropriate HTTP client to download data; `new File(webUri)` and `Path.of(webUri)` are not ways to fetch HTTP resources. When a library returns a URL-shaped string, do not rush to construct a `File` from that string without knowing whether the API defines it as a **path name** or a **URI**.
 
-## 12. Kiểm soát quyền và path traversal trước khi chuyển cho thư viện
+## 12. Controlling Permissions and Path Traversal Before Passing to a Library
 
-Khi thư viện nhận `File`, nó thường sẽ mở/ghi tệp theo đường dẫn được truyền. Nếu đường dẫn bắt nguồn từ input không đáng tin, việc đổi `Path → File` **không hề lọc được dữ liệu nguy hiểm**.
+When a library receives a `File`, it will typically open/write the file at the passed path. If the path originates from untrusted input, converting `Path → File` **does not filter dangerous data**.
 
-Ví dụ:
+Example:
 
 ```java
 File destination = storageRoot
@@ -793,19 +793,19 @@ File destination = storageRoot
         .toFile();
 ```
 
-Đây là snippet; nếu `userInput` chứa `..`, là absolute path hoặc trỏ qua symlink, code có thể đọc/ghi sai vị trí. Không nên coi `resolve` hoặc `toFile` là bước xác minh an toàn.
+This is a snippet; if `userInput` contains `..`, is an absolute path, or points through a symlink, the code can read/write the wrong location. Never treat `resolve` or `toFile` as a security verification step.
 
-Một lớp kiểm tra **cú pháp** ban đầu nên:
+An initial **syntactic** check layer should:
 
-1. Xác định thư mục gốc tin cậy thành `Path` tuyệt đối và normalize.
-2. Chỉ nhận đường dẫn tương đối theo policy; từ chối absolute path.
-3. `resolve` dưới root và `normalize()`.
-4. Xác nhận kết quả `startsWith(root)` theo **các thành phần Path**, không dùng String prefix.
-5. Với thao tác thật, cần xử lý thêm symbolic links, permissions, race/TOCTOU và quy tắc của filesystem.
+1. Resolve the trusted root directory into an absolute, normalized `Path`.
+2. Accept only relative paths per policy; reject absolute paths.
+3. `resolve` under root and `normalize()`.
+4. Confirm `startsWith(root)` by **Path components**, without using String prefixes.
+5. For real operations, additionally handle symbolic links, permissions, race/TOCTOU, and filesystem rules.
 
-### 12.1. Ví dụ runnable: kiểm tra lexical boundary
+### 12.1. Runnable example: lexical boundary check
 
-Tạo `SafeFileBoundaryDemo.java`:
+Create `SafeFileBoundaryDemo.java`:
 
 ```java
 import java.nio.file.Path;
@@ -879,140 +879,140 @@ traversal-rejected=outside-root
 absolute-rejected=absolute-path
 ```
 
-**Cảnh báo bảo mật:** đây chỉ là **lexical validation**. Nếu `storage/uploads/photos` là symbolic link trỏ ra ngoài root hoặc một tác nhân khác thay đổi thư mục giữa lúc kiểm tra và lúc mở, `normalize + startsWith` không bảo đảm tệp cuối cùng nằm dưới thư mục tin cậy.
+**Security warning:** this is only **lexical validation**. If `storage/uploads/photos` is a symbolic link pointing outside root or another actor alters directories between check time and open time, `normalize + startsWith` does not guarantee the final file lies beneath the trusted directory.
 
-Với hệ thống xử lý upload/tài liệu nhạy cảm:
+For systems handling sensitive uploads/documents:
 
-- Ưu tiên **server-generated filename/opaque ID**, không để client quyết định arbitrary path.
-- Hạn chế quyền file-system cho process và thư mục đích.
-- Xác định chính sách symbolic link, filesystem mounts, Windows junctions/reparse points và alias đường dẫn.
-- Xem xét `SecureDirectoryStream` khi provider hỗ trợ thao tác tương đối dựa trên directory handle, cùng chính sách chống TOCTOU.
-- Dùng `CREATE_NEW`/các option phù hợp nếu không được ghi đè tệp có sẵn, xử lý lỗi khi trạng thái filesystem thay đổi.
-- Với file URI từ bên ngoài, xác minh scheme/authority và chỉ cho phép vị trí theo policy; không tự tin rằng URL-encoding đã ngăn traversal.
+- Prefer **server-generated filenames/opaque IDs**, not letting clients choose arbitrary paths.
+- Restrict filesystem permissions for the process and target directory.
+- Define policies for symbolic links, filesystem mounts, Windows junctions/reparse points, and path aliases.
+- Consider `SecureDirectoryStream` where supported by the provider for directory-handle-relative operations, along with TOCTOU mitigations.
+- Use `CREATE_NEW`/appropriate options if existing files must not be overwritten, handling errors when filesystem state changes.
+- For external file URIs, verify scheme/authority and permit only policy-allowed locations; do not assume URL-encoding prevents traversal.
 
-Nếu thư viện có phương thức cho phép nhận `InputStream` thay vì `File`, đôi khi adapter có thể mở stream dưới quyền kiểm soát của mình. Tuy nhiên, cần xác minh rằng library **không đòi đường dẫn thật** cho random access và ai sẽ đóng stream.
+If a library provides a method accepting `InputStream` instead of `File`, sometimes the adapter can open the stream under its own controls. Still, verify that the library **does not require a real path** for random access and clarify who closes the stream.
 
-## 13. Không cần ép tất cả API sang File
+## 13. No Need to Force Every API to File
 
-Một số cách thiết kế không cần tạo `File`:
+Several design options avoid creating a `File`:
 
-- Nếu thư viện **nhận `Path` trực tiếp**, dùng `Path`, không có lý do tạo File trung gian.
-- Nếu thư viện nhận `InputStream` và dữ liệu có thể đọc streaming, có thể dùng `Files.newInputStream(path)` rồi quản lý close theo contract.
-- Nếu thư viện nhận `ByteBuffer`/`byte[]` và dữ liệu nhỏ, có thể đọc thành byte theo ràng buộc kích thước; tránh nạp file rất lớn tùy tiện.
-- Nếu dữ liệu đến từ ZIP/JAR/cloud/provider không mặc định, ưu tiên overload hỗ trợ `Path` hoặc stream thay vì materialize tệp nếu API có sẵn.
-- Nếu chỉ lưu **định danh** một tài liệu, ứng dụng có thể lưu ID hay URI thay vì luôn truyền một file path cục bộ.
-- Nếu chỉ đọc nội dung văn bản vừa và nhỏ, `Files.readString(path, StandardCharsets.UTF_8)` đơn giản hơn mở `FileInputStream` chỉ để bọc vào reader.
+- If a library **accepts `Path` directly**, use `Path`; there is no reason to create an intermediate `File`.
+- If a library accepts `InputStream` and data can be streamed, use `Files.newInputStream(path)` and manage closing per contract.
+- If a library accepts `ByteBuffer`/`byte[]` and data is small, read bytes under size limits; avoid loading arbitrarily huge files into memory.
+- If data comes from ZIP/JAR/cloud/non-default providers, prefer `Path` or stream overloads instead of materializing a file if available.
+- If only storing an **identifier** for a document, the application can store an ID or URI rather than always passing a local file path.
+- If only reading small-to-medium text contents, `Files.readString(path, StandardCharsets.UTF_8)` is simpler than opening a `FileInputStream` just to wrap it in a reader.
 
-**Khi nào vẫn cần File?** Khi đó là chữ ký hợp đồng thực tế của thư viện và đầu vào là file nằm trên default filesystem. Tại boundary đó, `path.toFile()` là API chuẩn, không phải hack.
+**When is `File` still needed?** When it is the library's actual contract signature and the input resides on the default filesystem. At that boundary, `path.toFile()` is standard API, not a hack.
 
-### 13.1. API accept File so với API accept Path
+### 13.1. APIs accepting File vs APIs accepting Path
 
-Một thư viện có thể giữ overload:
+A library may offer both overloads:
 
 ```java
 void process(File file) throws IOException;
 void process(Path path) throws IOException;
 ```
 
-Đây là **chữ ký minh họa**. Nếu cung cấp cả hai overload, tác giả thư viện nên tài liệu hóa:
+These are **illustrative signatures**. When providing both overloads, library authors should document:
 
-- Overload `Path` có hỗ trợ provider không mặc định hay chỉ gọi `path.toFile()` bên trong?
+- Does the `Path` overload support non-default providers, or does it just call `path.toFile()` internally?
 - Symlink semantics, directory vs regular file, exceptions.
-- Ai tạo/xóa output file, ai đóng stream?
-- Có cần seek/random access hoặc file descriptor trên default filesystem?
-- Có sử dụng đường dẫn **bất đồng bộ** sau khi method trả về?
-- Charset, size limits và định dạng dữ liệu.
+- Who creates/deletes output files, and who closes streams?
+- Does it require seek/random access or a file descriptor on the default filesystem?
+- Will it use the path **asynchronously** after the method returns?
+- Charset, size limits, and data formats.
 
-Chỉ có overload nhận `Path` **không tự bảo đảm** thư viện hoạt động với ZIP filesystem. Nếu nội bộ nó ép `path.toFile()`, giới hạn provider vẫn tồn tại — API cần ghi rõ.
+Merely having a `Path` overload **does not guarantee** the library works with a ZIP filesystem. If it internally calls `path.toFile()`, the provider limitation still exists — APIs should state this clearly.
 
-## 14. Testing tại ranh giới thư viện
+## 14. Testing at the Library Boundary
 
-Test nên tập trung vào **hợp đồng giao tiếp**, không chỉ biết conversion có biên dịch:
+Tests should focus on the **communication contract**, not just whether the conversion compiles:
 
-| Trường hợp | Mục tiêu kiểm chứng |
+| Case | Verification goal |
 | --- | --- |
-| `Path` của default filesystem → `File` → `Path` | Không thay đổi ý nghĩa pathname |
-| Relative Path | Adapter không tự giả định nó đã absolute; xác định working directory |
-| File path có dấu cách và Unicode | Không tự nối URI string/escape sai |
-| File chưa tồn tại | Conversion thành công nhưng I/O báo lỗi thích hợp |
-| File nằm trong ZIP provider | `toFile` bị từ chối; có đường materialize/stream fallback |
-| Library chỉ nhận File | Boundary adapter chuyển đúng nơi, không rò rỉ thư viện vào domain |
-| Library xử lý async | Không xóa file tạm trước khi hoàn thành |
-| Stream/ZipFile/FileSystem | Đóng đúng owner, không rò rỉ handle |
-| File output thuộc root được phép | Validate lexical, đồng thời có chính sách symlink/race |
-| Directory listing | Check null khi `listFiles`; đóng `Files.list` stream; sort khi cần ổn định |
-| File move/delete | Phân biệt boolean failure với `IOException` cụ thể |
-| Tệp lớn hoặc dữ liệu lỗi charset | Không đọc hết tùy tiện; có giới hạn và encoding contract |
+| Default filesystem `Path` → `File` → `Path` | Preserves pathname meaning |
+| Relative Path | Adapter does not assume it is already absolute; clarifies working directory |
+| File path with spaces and Unicode | Does not manually construct URI strings or escape incorrectly |
+| Nonexistent file | Conversion succeeds, while I/O reports appropriate errors |
+| File inside ZIP provider | `toFile` is rejected; materialization/stream fallback works |
+| File-only library | Boundary adapter converts at the right place without leaking library types into domain |
+| Async library processing | Temporary file is not deleted before completion |
+| Stream/ZipFile/FileSystem | Closed by proper owner without handle leaks |
+| Output file under allowed root | Lexical validation plus symlink/race policy |
+| Directory listing | Null check on `listFiles`; close `Files.list` stream; sort when stability is needed |
+| File move/delete | Distinguish boolean failure from specific `IOException` |
+| Large files or bad charset data | Avoid unbounded full reads; enforce size limits and encoding contract |
 
-**Kiểm thử trên OS đích** nếu phải hỗ trợ Windows/macOS/Linux. Cùng một logic path có thể gặp dấu phân tách, case sensitivity, UNC, drive letter, permissions và symbolic link khác nhau. Đừng hard-code `C:\...` vào unit test được thiết kế để chạy cả Linux.
+**Test on target OSes** if supporting Windows/macOS/Linux. The same path logic can encounter differing separators, case sensitivity, UNC, drive letters, permissions, and symbolic links. Never hardcode `C:\...` in unit tests meant to run on Linux too.
 
-### 14.1. Các quy tắc tránh test không ổn định
+### 14.1. Rules to avoid flaky tests
 
-- Dùng `Files.createTempDirectory`/`Files.createTempFile` thay vì thư mục cố định trong repo.
-- Không kiểm tra chính xác toàn bộ đường dẫn tuyệt đối trong stdout, vì working directory và ổ đĩa khác nhau.
-- Dùng `Files.deleteIfExists` trong `finally`, nhưng vẫn cần đảm bảo tất cả stream/provider đã được đóng trước khi xóa.
-- Test encoding qua equality/bytes, đừng phụ thuộc vào terminal có hiển thị đúng chữ có dấu.
-- Với chương trình có tệp tạm và directory listing, sort output trước khi so sánh.
-- Khi kiểm thử symlink, chỉ chạy nếu filesystem/quyền của môi trường hỗ trợ; không suy một kết quả duy nhất cho mọi hệ điều hành.
-- Kiểm tra false/IOException ở tình huống thật, không dùng `File.exists` như giả lập “không có quyền” nếu môi trường không đảm bảo.
+- Use `Files.createTempDirectory`/`Files.createTempFile` instead of fixed directories inside the repo.
+- Do not assert exact full absolute paths in stdout, since working directories and drives vary.
+- Use `Files.deleteIfExists` in `finally`, while ensuring all streams/providers are closed before deleting.
+- Test encoding via equality/bytes rather than relying on whether a terminal renders accented characters properly.
+- For programs using temp files and directory listings, sort output before comparing.
+- When testing symlinks, run only if the environment's filesystem/permissions support them; do not assume one uniform outcome across every OS.
+- Test false/`IOException` on real conditions; do not misuse `File.exists` to simulate "permission denied" when the environment does not enforce it.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Tại sao sai | Cách đúng |
+| Mistake | Why it is wrong | Right approach |
 | --- | --- | --- |
-| “`File` đã lỗi thời nên không thể dùng” | Nhiều thư viện/JDK API hiện hành vẫn nhận `File` | Giữ `Path` trong core, dùng `toFile` ở boundary cần thiết |
-| “Mọi `Path` đều có `toFile()`” | Path của provider khác default có thể không chuyển | Dùng stream/Path API hoặc materialize dữ liệu |
-| “`new File(pathString)` tạo file” | Chỉ tạo abstract pathname | Dùng API I/O để mở/tạo file |
-| “`Path.toFile()` đã kiểm tra file tồn tại” | Không có I/O validation | Gọi thao tác `Files` thích hợp và xử lý exception |
-| “`new File(uri.toString())` tương đương `new File(uri)`” | URI string không phải pathname string | Dùng `new File(fileUri)` theo contract hoặc `Path.of(fileUri)` |
-| “`Path.of(httpsUri)` tải file” | Không phải HTTP client | Dùng client/network API thích hợp |
-| “Tạo adapter ở mọi tầng cho chắc” | Lan truyền File/Path conversion không cần thiết | Tập trung chuyển đổi tại boundary |
-| “`file.exists()` đủ để chống race” | Trạng thái có thể đổi ngay sau check | Chọn thao tác atomic/provider-aware phù hợp và xử lý ngoại lệ |
-| “`file.delete()` sẽ giải thích lỗi xóa” | Trả boolean, ít thông tin lỗi | Dùng `Files.delete` nếu cần lỗi I/O rõ |
-| “`File.length()` luôn là kích thước đáng tin” | Có thể trả 0 khi file không có/lỗi | Dùng `Files.size` và xử lý IOException |
-| “Trả một File nghĩa là hoàn tất ghi async” | Thư viện có thể dùng pathname về sau | Theo lifecycle/contract thư viện |
-| “ZIP entry Path là File local” | ZIP là filesystem provider riêng | Materialize hoặc dùng stream/Path overload |
-| “`normalize().startsWith(root)` đủ bảo mật” | Symlink, junction, TOCTOU, mount points | Tăng cường kiểm soát filesystem và permissions |
-| “`Files.list` là Stream thuần, không cần close” | Stream có directory handle | Dùng TWR |
-| “Chuyển sang File sẽ đổi charset” | Charset thuộc thao tác encode/decode, không thuộc tên path | Chỉ rõ charset tại I/O boundary |
-| “Mọi file trả bởi thư viện đều thuộc quyền xóa của caller” | Ownership có thể thuộc framework/SDK | Theo hợp đồng và cleanup policy |
+| "`File` is obsolete so it cannot be used" | Many current libraries/JDK APIs still take `File` | Keep `Path` in core, use `toFile` at boundaries where needed |
+| "Every `Path` has `toFile()`" | Paths from non-default providers may fail conversion | Use stream/Path APIs or materialize data |
+| "`new File(pathString)` creates a file" | Only constructs an abstract pathname | Use I/O APIs to open/create files |
+| "`Path.toFile()` already checks file existence" | Performs no I/O validation | Call appropriate `Files` operations and handle exceptions |
+| "`new File(uri.toString())` equals `new File(uri)`" | A URI string is not a pathname string | Use `new File(fileUri)` per contract or `Path.of(fileUri)` |
+| "`Path.of(httpsUri)` downloads the file" | Not an HTTP client | Use a proper client/network API |
+| "Put adapters at every layer to be safe" | Spreads unnecessary File/Path conversions | Centralize conversion at the boundary |
+| "`file.exists()` prevents races" | State can change right after checking | Pick atomic/provider-aware operations and handle exceptions |
+| "`file.delete()` explains deletion failures" | Returns boolean with minimal error detail | Use `Files.delete` when clear I/O errors are needed |
+| "`File.length()` is always reliable" | Can return 0 when file is missing/errors occur | Use `Files.size` and handle `IOException` |
+| "Returning a File means async writing is finished" | Library may use the pathname later | Follow library lifecycle/contract |
+| "ZIP entry Path is a local File" | ZIP is a separate filesystem provider | Materialize or use stream/Path overloads |
+| "`normalize().startsWith(root)` is sufficient security" | Symlinks, junctions, TOCTOU, mount points | Strengthen filesystem and permission controls |
+| "`Files.list` is a pure Stream, no close needed" | Stream holds a directory handle | Use TWR |
+| "Converting to File changes charset" | Charset belongs to encode/decode I/O, not path names | Specify charset explicitly at the I/O boundary |
+| "Every file returned by a library can be deleted by caller" | Ownership may belong to framework/SDK | Follow contract and cleanup policy |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Conversion.** Chạy `FilePathRoundTripDemo`. Thử tên có dấu `#` và khoảng trắng, quan sát `toASCIIString()`. Giải thích tại sao `File.toPath` khác với việc parse text URI.
+**Exercise 1 — Conversion.** Run `FilePathRoundTripDemo`. Try a name with `#` and spaces, observing `toASCIIString()`. Explain why `File.toPath` differs from parsing URI text.
 
-**Bài 2 — Adapter thực tế.** Chạy `LegacyFileAdapterDemo`. Hãy tạo interface `ReportExporter` nhận `Path` và một implementation gọi một API chỉ nhận `File`; unit test chứng minh logic ứng dụng không phụ thuộc kiểu `File`.
+**Exercise 2 — Real adapter.** Run `LegacyFileAdapterDemo`. Define a `ReportExporter` interface accepting `Path` and an implementation calling a File-only API; write a unit test proving application logic does not depend on `File`.
 
-**Bài 3 — Files vs File.** Chạy `FileApiBehaviorDemo`. Thử đọc file chưa tồn tại, đổi đường dẫn thành thư mục và xử lý lỗi theo từng thao tác, không dùng `exists` để tự suy ra mọi lý do thất bại.
+**Exercise 3 — Files vs File.** Run `FileApiBehaviorDemo`. Try reading a nonexistent file, change the path to a directory, and handle each operation's failure without using `exists` to guess every failure reason.
 
-**Bài 4 — ZIP provider.** Chạy `ZipFileBoundaryDemo`. Vì sao `inside.toFile()` thất bại? Thử viết một adapter nhận `Path` bất kỳ: nếu thuộc default filesystem thì truyền `toFile` trực tiếp, nếu không thì materialize vào file tạm. Đừng xóa file tạm trước khi thư viện xử lý xong.
+**Exercise 4 — ZIP provider.** Run `ZipFileBoundaryDemo`. Why does `inside.toFile()` fail? Write an adapter accepting any `Path`: if it belongs to the default filesystem pass `toFile` directly, otherwise materialize into a temp file. Do not delete the temp file before the library finishes processing.
 
-**Bài 5 — ImageIO.** Chạy `ImageIoFileBoundaryDemo`. Thay `ImageIO.read(File)` bằng overload stream và xác định ai đóng stream; so sánh chi phí/khả năng hoạt động với ZIP Path.
+**Exercise 5 — ImageIO.** Run `ImageIoFileBoundaryDemo`. Replace `ImageIO.read(File)` with a stream overload and determine who closes the stream; compare cost/capabilities with ZIP Paths.
 
-**Bài 6 — Directory listing.** Chạy `DirectoryFileAdapterDemo`. Thử lọc theo extension không phân biệt chữ hoa/chữ thường nhưng làm rõ locale/filename rules; kiểm tra `listFiles` có thể null và bảo đảm `Files.list` stream được đóng.
+**Exercise 6 — Directory listing.** Run `DirectoryFileAdapterDemo`. Try case-insensitive extension filtering while clarifying locale/filename rules; check that `listFiles` can be null and ensure the `Files.list` stream is closed.
 
-**Bài 7 — Bảo mật đường dẫn.** Chạy `SafeFileBoundaryDemo`. Thử `"../../outside.txt"` và một đường dẫn tuyệt đối. Nêu ba rủi ro mà lexical check chưa giải quyết khi có symlink hoặc directory bị thay đổi đồng thời.
+**Exercise 7 — Path security.** Run `SafeFileBoundaryDemo`. Test `"../../outside.txt"` and an absolute path. List three risks that lexical checks do not solve when symlinks or concurrent directory changes exist.
 
-**Bài 8 — Contract.** Viết JavaDoc cho phương thức `Path export(Path target)` và một adapter `File toLibraryFile(Path input)`. Nêu rõ ownership của file tạm, thời điểm đóng handle, provider được hỗ trợ và có xử lý async hay không.
+**Exercise 8 — Contract.** Write Javadoc for `Path export(Path target)` and an adapter `File toLibraryFile(Path input)`. Specify temporary file ownership, handle closing times, supported providers, and whether async processing occurs.
 
-**Bài 9 — Test đa nền tảng.** Thiết kế kiểm thử không hard-code `/tmp` hay `C:\temp`: tạo temp path, đổi File/Path, ghi/đọc, dùng URI và xác minh byte thay vì dựa vào text hiển thị.
+**Exercise 9 — Cross-platform testing.** Design tests without hardcoding `/tmp` or `C:\temp`: create temp paths, convert File/Path, write/read, use URIs, and verify bytes rather than relying on displayed text.
 
-## 17. Kết luận
+## 17. Conclusion
 
-- **`File` và `Path` đều còn hợp lệ**. `Path` phù hợp làm API nội bộ mới; `File` tiếp tục là input/output của nhiều thư viện hiện hành.
-- **`file.toPath()`** chuyển pathname của File sang `Path` thuộc default filesystem.
-- **`path.toFile()`** chuyển `Path` thuộc default filesystem sang `File`; với ZIP/JAR hoặc provider không mặc định, có thể ném `UnsupportedOperationException`.
-- **Đổi biểu diễn không thực hiện I/O, không đổi charset, không mở/đóng resource và không xác minh quyền truy cập.**
-- Khi thư viện yêu cầu `File` nhưng dữ liệu đến từ provider khác, **dùng overload Path/stream hoặc materialize nội dung ra file local** rồi dọn sau khi thư viện đã dùng xong.
-- **Không nhầm URI với pathname**: `new File(fileUri)`/`Path.of(fileUri)` khác `new File(uri.toString())`, và `https:` không phải đường dẫn file local.
-- **Ownership và security vẫn cần thiết**: đúng scope I/O, đóng stream/provider, không xóa tệp tạm sớm, validate input và kiểm soát symlink/race.
-- Với Java 17+, đây là cách thực tế để **tương tác với thư viện chỉ hỗ trợ File mà không làm mất lợi ích của NIO.2**.
+- **Both `File` and `Path` remain valid**. `Path` suits new internal APIs; `File` continues as input/output for many current libraries.
+- **`file.toPath()`** converts a `File`'s pathname into a `Path` on the default filesystem.
+- **`path.toFile()`** converts a default-filesystem `Path` into a `File`; for ZIP/JAR or non-default providers, it can throw `UnsupportedOperationException`.
+- **Converting representations performs no I/O, changes no charset, opens/closes no resources, and verifies no permissions.**
+- When a library requires `File` while data comes from another provider, **use Path/stream overloads or materialize contents to a local file** and clean up after the library finishes using it.
+- **Do not confuse URIs with pathnames**: `new File(fileUri)`/`Path.of(fileUri)` differs from `new File(uri.toString())`, and `https:` is not a local file path.
+- **Ownership and security are still essential**: keep I/O properly scoped, close streams/providers, do not delete temp files prematurely, validate inputs, and guard against symlinks/races.
+- With Java 17+, this is the practical way to **interoperate with File-only libraries without sacrificing NIO.2 benefits**.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Path — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `toFile()`, `toUri()`, `resolve()` và giới hạn provider.
-- [File — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/File.html): `toPath()`, `toURI()`, constructors, `listFiles`, `delete` và `renameTo`.
+- [Path — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): `toFile()`, `toUri()`, `resolve()`, and provider limitations.
+- [File — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/File.html): `toPath()`, `toURI()`, constructors, `listFiles`, `delete`, and `renameTo`.
 - [Files — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): `readString`, `writeString`, `copy`, `move`, `list`, I/O exceptions.
-- [FileSystems — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystems.html): tạo/mở filesystem và provider.
-- [ImageIO — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/ImageIO.html): các overload `read(File)`/`write(...,File)` hiện hành.
-- [URI — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): scheme, percent-encoding, chuyển URI cho file paths.
+- [FileSystems — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/FileSystems.html): creating/opening filesystems and providers.
+- [ImageIO — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/ImageIO.html): current `read(File)`/`write(...,File)` overloads.
+- [URI — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): schemes, percent-encoding, converting URIs for file paths.

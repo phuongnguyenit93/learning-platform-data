@@ -1,16 +1,16 @@
-# Quản lý tài nguyên bằng try-with-resources khi không cần dùng tên tài nguyên trong thân khối
+# Managing Resources with try-with-resources When Resource Names Are Unneeded in the Block Body
 
-Trong Java 22, tính năng *unnamed variables and patterns* cho phép dùng dấu gạch dưới (`_`) để khai báo một biến không cần tên. Một trường hợp hữu ích là khai báo tài nguyên trong `try-with-resources` khi chương trình chỉ cần hành động mở, khóa hoặc đăng ký tài nguyên, còn tham chiếu đến đối tượng không được sử dụng trong thân khối `try`.
+In Java 22, the *unnamed variables and patterns* feature allows using the underscore (`_`) to declare a variable that does not need a name. A useful case is declaring a resource in `try-with-resources` when the program only needs the action of opening, locking, or registering the resource, while a reference to the object is not used inside the `try` block body.
 
-Ví dụ, khi lấy một `FileLock`, chương trình cần giữ khóa trong lúc ghi dữ liệu và tự động giải phóng khóa khi kết thúc. Nếu không cần gọi phương thức nào trên đối tượng `FileLock`, có thể khai báo `var _ = channel.lock()` thay vì đặt một tên như `lock` rồi để biến đó không được dùng.
+For example, when acquiring a `FileLock`, the program needs to hold the lock while writing data and automatically release the lock when finished. If no methods need to be called on the `FileLock` object, you can declare `var _ = channel.lock()` instead of giving it a name like `lock` and leaving that variable unused.
 
-Cú pháp này là tính năng ngôn ngữ Java đã được hoàn thiện từ JDK 22 theo JEP 456. Khi biên dịch với Java 22 trở lên, không cần bật preview feature.
+This syntax is a Java language feature finalized since JDK 22 under JEP 456. When compiling with Java 22 or later, there is no need to enable preview features.
 
-## 1. Vấn đề khi tài nguyên không cần được tham chiếu
+## 1. The Issue When a Resource Does Not Need to Be Referenced
 
-`try-with-resources` được giới thiệu để quản lý vòng đời của những đối tượng cần được đóng hoặc giải phóng sau khi sử dụng. Tài nguyên phải triển khai `AutoCloseable` (hoặc một kiểu con như `Closeable`).
+`try-with-resources` was introduced to manage the lifecycle of objects that must be closed or released after use. The resource must implement `AutoCloseable` (or a subtype such as `Closeable`).
 
-Ví dụ quen thuộc:
+Familiar example:
 
 ```java
 try (var reader = Files.newBufferedReader(path)) {
@@ -19,11 +19,11 @@ try (var reader = Files.newBufferedReader(path)) {
 }
 ```
 
-Ở đây, biến `reader` cần có tên vì thân khối `try` gọi `reader.readLine()`.
+Here, the `reader` variable needs a name because the `try` block body calls `reader.readLine()`.
 
-Nhưng có trường hợp chương trình chỉ cần tạo tài nguyên để kích hoạt một hành vi, giữ hành vi đó trong suốt phạm vi khối `try`, rồi để `close()` hoàn tất việc dọn dẹp. Một ví dụ là lấy khóa tệp: chương trình cần giữ khóa trong lúc thao tác trên `FileChannel`, nhưng không cần dùng trực tiếp đối tượng `FileLock`.
+However, there are cases where the program only needs to create a resource to trigger a behavior, keep that behavior active for the scope of the `try` block, and let `close()` complete cleanup. One example is acquiring a file lock: the program needs to hold the lock while operating on `FileChannel`, without needing to use the `FileLock` object directly.
 
-Trước Java 22, ta thường đặt một tên cho biến tài nguyên dù không tham chiếu đến nó:
+Before Java 22, we typically named the resource variable even when not referencing it:
 
 ```java
 try (var lock = channel.lock()) {
@@ -31,11 +31,11 @@ try (var lock = channel.lock()) {
 }
 ```
 
-Tên `lock` không được dùng trong thân khối. Điều này vẫn hợp lệ, nhưng không thể hiện rõ rằng việc bỏ qua tham chiếu là có chủ ý.
+The name `lock` is not used in the block body. This is still valid, yet does not clearly indicate that omitting references is intentional.
 
-## 2. Dùng biến không tên trong khai báo tài nguyên
+## 2. Using Unnamed Variables in Resource Declarations
 
-Java 22 cho phép viết dấu gạch dưới (`_`) thay cho tên biến trong khai báo tài nguyên:
+Java 22 allows writing an underscore (`_`) in place of the variable name in a resource declaration:
 
 ```java
 try (var _ = channel.lock()) {
@@ -43,16 +43,16 @@ try (var _ = channel.lock()) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `channel.lock()` vẫn được thực thi và trả về một đối tượng `FileLock`.
-- `var` để trình biên dịch suy luận kiểu của tài nguyên từ biểu thức khởi tạo.
-- `_` cho biết chương trình không cần tên để tham chiếu đến đối tượng tài nguyên.
-- Khi rời khỏi khối `try`, Java vẫn gọi `close()` trên tài nguyên đã khai báo. Với `FileLock`, thao tác này giải phóng khóa.
+- `channel.lock()` is still executed and returns a `FileLock` object.
+- `var` lets the compiler infer the resource's type from the initializer expression.
+- `_` indicates that the program does not need a name to reference the resource object.
+- Upon leaving the `try` block, Java still calls `close()` on the declared resource. For `FileLock`, this operation releases the lock.
 
-Biến không tên không làm mất đối tượng tài nguyên và cũng không bỏ qua việc khởi tạo. Nó chỉ thể hiện rằng mã nguồn không cần truy cập đối tượng thông qua một tên biến.
+An unnamed variable does not discard the resource object and does not skip initialization. It only expresses that the source code does not need to access the object through a variable name.
 
-Có thể dùng kiểu tường minh thay cho `var` nếu muốn:
+An explicit type can be used instead of `var` if desired:
 
 ```java
 try (FileLock _ = channel.lock()) {
@@ -60,11 +60,11 @@ try (FileLock _ = channel.lock()) {
 }
 ```
 
-Cả hai cách đều khai báo một resource variable không tên. Dùng `var` thường gọn hơn khi kiểu trả về đã rõ từ lời gọi phương thức.
+Both forms declare an unnamed resource variable. Using `var` is usually more concise when the return type is already clear from the method call.
 
-## 3. Ví dụ hoàn chỉnh: ghi tệp trong khi giữ khóa
+## 3. Complete Example: Writing a File While Holding a Lock
 
-Giả sử một ứng dụng cần ghi thêm dữ liệu vào tệp log. Ứng dụng mở `FileChannel`, lấy khóa độc quyền của tệp trong lúc ghi, sau đó tự động giải phóng khóa và đóng channel.
+Suppose an application needs to append data to a log file. The application opens a `FileChannel`, acquires an exclusive file lock while writing, then automatically releases the lock and closes the channel.
 
 ```java
 package com.example;
@@ -91,18 +91,18 @@ public class LockedAppender {
 }
 ```
 
-Hai tài nguyên được khai báo trong cùng một câu lệnh `try`:
+Two resources are declared in the same `try` statement:
 
-1. `channel` có tên vì thân khối cần gọi `channel.write(...)`.
-2. `FileLock` được tạo bởi `channel.lock()`. Thân khối chỉ cần khóa được giữ trong thời gian ghi nên khai báo nó bằng `var _`.
+1. `channel` has a name because the block body needs to call `channel.write(...)`.
+2. `FileLock` is created by `channel.lock()`. The block body only needs the lock held during writing, so it is declared with `var _`.
 
-Khi kết thúc khối `try`, Java đóng tài nguyên theo thứ tự ngược với thứ tự khởi tạo: giải phóng `FileLock` trước, sau đó đóng `FileChannel`. Trình tự này phù hợp vì khóa được tạo trên channel và cần được giải phóng trước khi channel đóng.
+When the `try` block ends, Java closes resources in reverse order of initialization: releasing `FileLock` first, then closing `FileChannel`. This order is appropriate because the lock was created on the channel and must be released before the channel closes.
 
-Trong ví dụ, `FileChannel` và `FileLock` đều là tài nguyên có thể quản lý bằng try-with-resources. Phương thức khai báo `throws IOException` vì các thao tác mở, khóa, ghi và đóng có thể phát sinh `IOException`.
+In the example, `FileChannel` and `FileLock` are both resources manageable via try-with-resources. The method declares `throws IOException` because opening, locking, writing, and closing operations can throw `IOException`.
 
-## 4. Nhiều tài nguyên không tên trong cùng một try
+## 4. Multiple Unnamed Resources in the Same try
 
-Java cho phép khai báo nhiều biến không tên trong cùng danh sách tài nguyên. Điều này hữu ích khi nhiều tài nguyên chỉ cần được tạo và tự động đóng, không cần tham chiếu trong thân khối.
+Java allows declaring multiple unnamed variables in the same resource list. This is useful when multiple resources only need to be created and automatically closed, without being referenced in the block body.
 
 ```java
 try (var _ = openFirstResource();
@@ -112,65 +112,65 @@ try (var _ = openFirstResource();
 }
 ```
 
-Điều kiện là kiểu của từng biểu thức khởi tạo phải là kiểu triển khai `AutoCloseable`. Các tài nguyên vẫn được khởi tạo từ trái sang phải và đóng theo thứ tự ngược lại. Nếu khởi tạo một tài nguyên ở phía sau thất bại, những tài nguyên đã khởi tạo thành công trước đó vẫn được đóng.
+The requirement is that the type of each initializer expression must implement `AutoCloseable`. Resources are still initialized from left to right and closed in reverse order. If initializing a later resource fails, resources that were already successfully initialized earlier are still closed.
 
-Mỗi dấu `_` là một khai báo biến không tên riêng biệt. Vì không có tên để tham chiếu, có thể khai báo nhiều biến không tên trong cùng phạm vi mà không gặp xung đột tên.
+Each `_` is a separate unnamed variable declaration. Because there is no name to reference, multiple unnamed variables can be declared in the same scope without name conflicts.
 
-## 5. Vòng đời tài nguyên và xử lý exception vẫn giữ nguyên
+## 5. Resource Lifecycle and Exception Handling Remain Unchanged
 
-Việc dùng `_` chỉ thay đổi cách viết tên biến. Quy tắc quản lý tài nguyên của try-with-resources không thay đổi:
+Using `_` only changes how the variable name is written. The resource management rules of try-with-resources do not change:
 
-- Biểu thức khởi tạo tài nguyên vẫn được đánh giá khi đi vào câu lệnh `try`.
-- Khi thân khối kết thúc bình thường hoặc kết thúc đột ngột do exception hay `return`, Java vẫn gọi `close()` trên các tài nguyên đã khởi tạo thành công.
-- Nhiều tài nguyên được đóng theo thứ tự ngược với thứ tự khai báo.
-- Nếu thân khối ném exception và `close()` cũng ném exception, exception từ thao tác đóng được ghi nhận là *suppressed exception* trên exception chính. Có thể xem chúng bằng `getSuppressed()`.
+- Resource initializer expressions are still evaluated upon entering the `try` statement.
+- When the block body exits normally or completes abruptly due to an exception or `return`, Java still calls `close()` on all resources that were successfully initialized.
+- Multiple resources are closed in reverse order of declaration.
+- If the block body throws an exception and `close()` also throws an exception, the exception from closing is recorded as a *suppressed exception* on the primary exception. You can inspect them via `getSuppressed()`.
 
-Ví dụ dưới đây cho thấy tài nguyên không tên vẫn được đóng khi thân khối ném exception:
+The example below shows that an unnamed resource is still closed when the block body throws an exception:
 
 ```java
 try (var _ = acquireResource()) {
-    doWork(); // Nếu ném exception, tài nguyên vẫn được đóng.
+    doWork(); // If this throws an exception, the resource is still closed.
 }
 ```
 
-Tên biến không ảnh hưởng đến exception mà phương thức `close()` có thể ném. Nếu kiểu tài nguyên khai báo `close()` có checked exception, mã gọi vẫn phải xử lý exception đó bằng `catch` hoặc khai báo `throws` phù hợp.
+The variable name does not affect exceptions that the `close()` method may throw. If the resource type's `close()` declares a checked exception, calling code must still handle that exception with `catch` or declare an appropriate `throws`.
 
-## 6. Giới hạn và cách chọn giữa _ với tên biến
+## 6. Limitations and How to Choose Between `_` and a Variable Name
 
-Biến không tên phù hợp khi chương trình chỉ cần hiệu ứng vòng đời của tài nguyên, chẳng hạn giữ một khóa trong phạm vi khối lệnh hoặc bảo đảm một đối tượng được đóng tự động. Nếu thân khối cần đọc trạng thái, gọi phương thức hoặc truyền tài nguyên sang nơi khác, hãy dùng tên biến bình thường.
+An unnamed variable is suitable when the program only needs the resource's lifecycle effect, such as holding a lock within a block scope or ensuring an object is closed automatically. If the block body needs to read state, call methods, or pass the resource elsewhere, use a normal variable name.
 
-| Nhu cầu | Cách khai báo phù hợp |
+| Need | Appropriate Declaration |
 |---|---|
-| Chỉ cần tài nguyên được đóng tự động | `try (var _ = openResource())` |
-| Cần gọi phương thức trên tài nguyên trong thân khối | `try (var resource = openResource())` |
-| Cần kiểm tra trạng thái khóa | `try (var lock = channel.lock())` |
+| Only need the resource to be closed automatically | `try (var _ = openResource())` |
+| Need to call methods on the resource inside the block body | `try (var resource = openResource())` |
+| Need to check lock status | `try (var lock = channel.lock())` |
 
-Một số giới hạn cần nhớ:
+Some limitations to remember:
 
-- `_` chỉ dùng trong những vị trí Java cho phép khai báo biến không tên. Nó không phải tên biến thông thường và không thể được tham chiếu trong biểu thức.
-- Trong try-with-resources, hãy dùng dạng khai báo như `var _ = expression` hoặc `ResourceType _ = expression`. Không thể dùng `_` như một tham chiếu đến tài nguyên đã khai báo ở nơi khác.
-- Kiểu suy luận hoặc kiểu khai báo của tài nguyên vẫn phải đáp ứng yêu cầu của try-with-resources: triển khai `AutoCloseable`.
-- Cú pháp này cần mức ngôn ngữ Java 22 trở lên. Dự án biên dịch với source/release thấp hơn Java 22 không thể dùng cách khai báo này.
-- Dùng `_` không tự động xử lý checked exception, không bỏ qua lỗi khi khởi tạo và không thay đổi thời điểm gọi `close()`.
+- `_` can only be used in positions where Java allows declaring unnamed variables. It is not an ordinary variable name and cannot be referenced in expressions.
+- In try-with-resources, use a declaration form such as `var _ = expression` or `ResourceType _ = expression`. You cannot use `_` as a reference to a resource declared elsewhere.
+- The inferred or declared type of the resource must still satisfy try-with-resources requirements: implementing `AutoCloseable`.
+- This syntax requires a Java 22 or later language level. Projects compiled with source/release lower than Java 22 cannot use this declaration style.
+- Using `_` does not automatically handle checked exceptions, does not ignore initialization failures, and does not change when `close()` is called.
 
-## 7. Khi nào nên sử dụng?
+## 7. When Should It Be Used?
 
-Nên dùng biến tài nguyên không tên khi tất cả điều kiện sau đều đúng:
+Use an unnamed resource variable when all of the following conditions hold:
 
-1. Tài nguyên cần được khởi tạo để thiết lập một trạng thái hoặc thực hiện một thao tác.
-2. Trạng thái đó cần được duy trì trong phạm vi khối `try`.
-3. Thân khối không cần tham chiếu đến đối tượng tài nguyên.
-4. Việc dọn dẹp có thể được thực hiện qua `close()` của `AutoCloseable`.
+1. The resource needs to be initialized to establish a state or perform an operation.
+2. That state needs to be maintained for the scope of the `try` block.
+3. The block body does not need to reference the resource object.
+4. Cleanup can be performed via `AutoCloseable`'s `close()`.
 
-Các ví dụ thường gặp là giữ khóa tệp trong khi thao tác trên channel, đăng ký một phạm vi tài nguyên có cơ chế tự giải phóng, hoặc quản lý một đối tượng chỉ có ý nghĩa thông qua hành động đóng khi kết thúc phạm vi.
+Common examples include holding a file lock while operating on a channel, registering a resource scope with automatic release, or managing an object whose only purpose is its closing action when leaving scope.
 
-Nếu đối tượng cần được dùng trong thân khối, hãy giữ tên biến để mã nguồn thể hiện rõ mục đích truy cập.
+If the object needs to be used inside the block body, keep a variable name so the source code clearly conveys the access intent.
 
-## Kết luận
+## Conclusion
 
-Biến không tên trong try-with-resources giúp diễn đạt rõ trường hợp tài nguyên cần được tạo và tự động đóng nhưng không cần được tham chiếu trong thân khối. Cú pháp `var _ = expression` giữ nguyên toàn bộ cơ chế khởi tạo, đóng tài nguyên và xử lý exception của try-with-resources. Đây là một cách viết gọn và rõ ý hơn cho những tài nguyên chỉ phục vụ vòng đời hoặc hiệu ứng quản lý phạm vi trong Java 22 trở lên.
+Unnamed variables in try-with-resources clearly express cases where a resource needs to be created and automatically closed without needing to be referenced in the block body. The `var _ = expression` syntax preserves the full initialization, resource-closing, and exception-handling mechanisms of try-with-resources. It is a cleaner and more expressive way to write resources that exist solely for lifecycle or scope management effects in Java 22 and later.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Java Language Specification, Java SE 22 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se22/html/jls-14.html#jls-14.20.3)

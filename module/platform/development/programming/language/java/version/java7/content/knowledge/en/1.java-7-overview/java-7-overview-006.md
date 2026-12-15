@@ -1,65 +1,65 @@
-# Java 7 — Lựa chọn tính năng theo bài toán và kiểm chứng bằng chương trình nhỏ
+# Java 7 — Choosing Features by Problem and Verifying with Small Programs
 
-## Mục tiêu
+## Objectives
 
-Khi gặp một yêu cầu, đừng bắt đầu bằng câu hỏi “Java 7 có những tính năng nào?”. Hãy xác định **vấn đề cần giải quyết**, **điều kiện đúng/sai có thể quan sát** và **cái giá của từng lựa chọn**, rồi chọn đúng tính năng cần thiết. Bài này tập trung vào những khả năng xuất hiện từ Java 7 **vẫn hữu ích trên JDK hiện đại**: `try-with-resources`, NIO.2 (`Path`/`Files`), multi-catch, diamond operator (`<>`), `switch` với `String` và một số tiện ích biểu đạt dữ liệu, xử lý tác vụ CPU.
+When facing a requirement, do not start by asking "What features does Java 7 have?". Identify the **problem to solve**, the **observable pass/fail conditions**, and the **cost of each option**, then select the exact feature needed. This lesson focuses on capabilities introduced in Java 7 that **remain useful on modern JDKs**: `try-with-resources`, NIO.2 (`Path`/`Files`), multi-catch, diamond operator (`<>`), `switch` with `String`, and several utilities for expressing data and processing CPU tasks.
 
-Các chương trình bên dưới chạy với **JDK 17 trở lên**; chúng dùng các cấu trúc và API Java 7 vẫn được hỗ trợ. Không cần cài hoặc vận hành một JDK cũ để học nội dung này.
+The programs below run on **JDK 17 or later**; they use Java 7 constructs and APIs that remain supported. You do not need to install or operate an old JDK to learn this material.
 
-Sau bài học, bạn có thể:
-- Đổi một yêu cầu mơ hồ thành các tiêu chí chọn tính năng: tính đúng, xử lý lỗi, quản lý tài nguyên, khả năng đọc hiểu và chi phí.
-- Viết một chương trình nhỏ có input rõ ràng và output dự kiến để kiểm chứng giả thuyết.
-- Giải thích vì sao chọn một tính năng, khi nào nên tránh nó và cách nhận biết chương trình chỉ “chạy được” nhưng chưa đáp ứng yêu cầu.
+After this lesson, you will be able to:
+- Turn a vague requirement into feature-selection criteria: correctness, error handling, resource management, readability, and cost.
+- Write a small program with clear inputs and expected output to test a hypothesis.
+- Explain why a feature was chosen, when to avoid it, and how to recognize when a program merely "runs" without meeting requirements.
 
-## 1. Chọn theo bài toán, không chọn theo tên tính năng
+## 1. Choose by Problem, Not by Feature Name
 
-| Nhu cầu thực tế | Tính năng phù hợp | Lợi ích cần kiểm chứng | Khi nào cần cân nhắc khác |
+| Actual need | Suitable feature | Benefit to verify | When to consider alternatives |
 | --- | --- | --- | --- |
-| Đọc tệp, kết nối hoặc luồng có vòng đời cần đóng | `try-with-resources` với đối tượng `AutoCloseable` | `close()` được gọi khi rời khối, kể cả lúc phát sinh lỗi | Đừng bọc đối tượng không giữ tài nguyên chỉ để dùng cú pháp mới |
-| Đọc, ghi, tạo, di chuyển hay xử lý đường dẫn trên hệ tệp | NIO.2: `Path`, `Files` | Thao tác rõ đường dẫn, charset, lỗi I/O; chạy được với tệp tạm | Không suy ra thao tác chắc chắn thành công chỉ từ `Files.exists` |
-| Hai kiểu exception thật sự có cùng cách khôi phục | Multi-catch: `catch (A | B e)` | Một nhánh xử lý chung, không lặp code | Nếu cần thông báo/hành động khác nhau thì viết các nhánh `catch` riêng |
-| Khai báo cấu trúc generic lồng nhau | Diamond: `new HashMap<>()` | Giảm lặp kiểu mà vẫn được trình biên dịch kiểm tra | Không dùng raw type hay nghĩ rằng generic được kiểm tra đầy đủ lúc runtime |
-| Phân nhánh theo một tập chuỗi xác định | `switch` với `String` | Thể hiện các lựa chọn hữu hạn, mỗi nhánh có hành vi rõ | Chú ý `null`, chữ hoa/thường; trên JDK mới cũng có cú pháp switch hiện đại hơn |
-| Biểu diễn cờ bit hoặc số dài dễ đọc | Số nhị phân `0b...` và dấu gạch dưới giữa các chữ số | Giá trị không đổi nhưng literal dễ kiểm tra bằng mắt | Không thêm ký hiệu khi nó làm ý nghĩa số kém rõ ràng |
-| Bài toán tính toán CPU có thể chia nhỏ độc lập | `ForkJoinPool` | Có khả năng tận dụng nhiều lõi sau khi đo | Không giả định sẽ nhanh hơn; không mặc định dùng cho I/O chặn hoặc việc quá nhỏ |
+| Reading files, connections, or streams with a closing lifecycle | `try-with-resources` with `AutoCloseable` objects | `close()` is called on block exit, even when errors occur | Do not wrap objects holding no resources just to use the syntax |
+| Reading, writing, creating, moving, or manipulating filesystem paths | NIO.2: `Path`, `Files` | Clear handling of paths, charsets, I/O errors; works with temp files | Do not assume operations will succeed solely from `Files.exists` |
+| Two exception types that genuinely share the same recovery action | Multi-catch: `catch (A | B e)` | One shared handler branch without duplicating code | If different messages or actions are needed, write separate `catch` branches |
+| Declaring nested generic structures | Diamond: `new HashMap<>()` | Reduces type repetition while remaining compiler-checked | Do not use raw types or assume generics are fully checked at runtime |
+| Branching on a fixed set of strings | `switch` with `String` | Expresses finite choices with clear per-branch behavior | Watch out for `null` and case sensitivity; newer JDKs also have modern switch syntax |
+| Expressing bit flags or long numbers readably | Binary literals `0b...` and underscores between digits | Value is unchanged while literals are easy to inspect visually | Do not add separators when they make the number's meaning less clear |
+| Independently divisible CPU computation problems | `ForkJoinPool` | Can leverage multiple cores after measurement | Do not assume faster execution; do not default to it for blocking I/O or tiny tasks |
 
-Ví dụ: “Đọc file UTF-8 và đếm số dòng” dẫn thẳng tới `Path`/`Files` và `try-with-resources`. Diamond hay multi-catch chỉ được thêm nếu **bài toán cụ thể** tạo nhu cầu cho chúng. Việc dùng được một cú pháp không chứng minh rằng nó cần thiết.
+For example: "Read a UTF-8 file and count lines" leads directly to `Path`/`Files` and `try-with-resources`. Diamond or multi-catch are added only if the **specific problem** creates a need for them. Being able to use a syntax does not prove it is necessary.
 
-### Năm câu hỏi trước khi viết code
+### Five Questions Before Writing Code
 
-1. **Đầu vào và kết quả nào là đúng?** Ví dụ: tệp chứa `alpha\nbeta\n` thì phải có 2 dòng.
-2. **Tài nguyên nào phải được giải phóng?** Luồng đọc file phải đóng cả khi đọc lỗi; tệp tạm cần dọn.
-3. **Lỗi nào có ý nghĩa khác nhau?** Không có file, file không đọc được và dữ liệu sai định dạng đôi khi cần thông báo riêng.
-4. **Có cần đo hiệu năng không?** Chỉ tối ưu sau khi xác định quy mô đầu vào và đo đúng nút thắt.
-5. **Có phương án đơn giản hơn không?** Dùng API tiêu chuẩn và cú pháp nhỏ nhất đáp ứng tiêu chí trước khi thêm trừu tượng hóa.
+1. **What inputs and outputs are correct?** For example: a file containing `alpha\nbeta\n` must have 2 lines.
+2. **Which resources must be released?** File reader streams must close even on read errors; temp files must be cleaned up.
+3. **Which errors have different meanings?** Missing files, unreadable files, and malformed data sometimes require distinct messages.
+4. **Is performance measurement needed?** Optimize only after determining input scale and measuring the real bottleneck.
+5. **Is there a simpler option?** Use standard APIs and the minimal syntax that satisfies the criteria before adding abstractions.
 
-## 2. Quy trình kiểm chứng bằng một chương trình nhỏ
+## 2. Verification Process Using a Small Program
 
-Đối với mỗi lựa chọn, thực hiện chu trình sau:
+For each choice, follow this cycle:
 
-1. **Viết giả thuyết** dưới dạng có thể sai: “Nếu dùng `try-with-resources`, luồng đọc sẽ được đóng trước khi xóa tệp.”
-2. **Chọn ca bình thường, ca lỗi và ranh giới**: file có 2 dòng, file trống, file không tồn tại; cấu hình hợp lệ, sai số, vượt ngưỡng.
-3. **Giữ thí nghiệm nhỏ**: một file `.java`, một `main`, dữ liệu tạm do chương trình tạo; không cần database, web service hay thư viện ngoài.
-4. **Ghi trước output kỳ vọng**: phân biệt dữ liệu in ra với lỗi biên dịch, exception và thời gian chạy.
-5. **Biên dịch, chạy, đổi đúng một giả định**, đối chiếu kết quả và lý giải khác biệt.
-6. **Kết luận có điều kiện**: tính năng giải quyết vấn đề nào, có giới hạn nào; không suy rộng từ một ca nhỏ thành cam kết cho production.
+1. **Write a falsifiable hypothesis:** "If I use `try-with-resources`, the reader stream will close before the file is deleted."
+2. **Pick normal, error, and boundary cases:** 2-line file, empty file, nonexistent file; valid config, non-numeric value, out-of-range value.
+3. **Keep the experiment small:** one `.java` file, one `main`, temporary data created by the program; no database, web service, or external libraries.
+4. **Write down expected output beforehand:** distinguish printed output from compile errors, exceptions, and runtime behavior.
+5. **Compile, run, change one assumption at a time**, compare outputs, and explain differences.
+6. **Draw a conditional conclusion:** which problem the feature solves and what limits apply; do not extrapolate from one small case into a production guarantee.
 
-Lệnh chạy cho từng thí nghiệm (ở thư mục chứa file, có `javac` và `java` trong `PATH`):
+Run commands for each experiment (in the directory containing the file, with `javac` and `java` on `PATH`):
 
 ```bash
 javac -encoding UTF-8 FileProbe.java
 java FileProbe
 ```
 
-Thay `FileProbe` bằng tên lớp của thí nghiệm tương ứng. Tên file phải khớp tên `public class`; chạy trên JDK 17+.
+Replace `FileProbe` with the class name of the corresponding experiment. The filename must match the `public class` name; run on JDK 17+.
 
-## 3. Thí nghiệm A — NIO.2 + try-with-resources cho file UTF-8
+## 3. Experiment A — NIO.2 + try-with-resources for UTF-8 Files
 
-**Bài toán:** Đọc tệp văn bản, đếm số dòng, không giữ luồng đọc mở và không để lại tệp tạm sau thí nghiệm.
+**Problem:** Read a text file, count lines, leave no reader stream open, and leave no temporary file behind after the experiment.
 
-**Lựa chọn:** `Files.createTempFile`, `Files.write`, `Files.newBufferedReader` và `try-with-resources`. `Path` đại diện cho đường dẫn; `Files` thực hiện thao tác. Charset được chỉ định rõ để không phụ thuộc encoding mặc định của máy.
+**Choice:** `Files.createTempFile`, `Files.write`, `Files.newBufferedReader`, and `try-with-resources`. `Path` represents the path; `Files` performs operations. The charset is specified explicitly so it does not depend on the machine's default encoding.
 
-Lưu thành `FileProbe.java`:
+Save as `FileProbe.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -88,30 +88,30 @@ public final class FileProbe {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 FileProbe.java
 java FileProbe
 ```
 
-Kết quả:
+Output:
 
 ```text
 lines=2
 ```
 
-**Điều đã kiểm chứng:** `Files` đọc/ghi trên `Path`; `BufferedReader` được đóng khi ra khỏi `try`; sau đó `finally` dọn tệp tạm. Khi thêm một dòng vào chuỗi dữ liệu, kết quả mong đợi là `lines=3`. Nếu thay dữ liệu bằng chuỗi rỗng, kết quả là `lines=0`.
+**What was verified:** `Files` reads/writes via `Path`; `BufferedReader` closes when exiting `try`; then `finally` cleans up the temp file. Adding another line to the data string should yield `lines=3`. Replacing the data with an empty string yields `lines=0`.
 
-**Giới hạn:** `try-with-resources` chỉ tự đóng tài nguyên khai báo trong phần khai báo của `try`; nó không tự xóa tệp đã tạo. Thao tác I/O có thể thất bại vì quyền, dung lượng, đường dẫn hoặc thiết bị. Luôn xử lý `IOException` phù hợp với hợp đồng của ứng dụng. Với file rất lớn, đọc tuần tự như ví dụ hữu ích hơn nạp toàn bộ file chỉ để đếm dòng.
+**Limitations:** `try-with-resources` only closes resources declared in the `try` header; it does not delete created files. I/O operations can fail due to permissions, disk space, paths, or devices. Always handle `IOException` according to the application's contract. For very large files, sequential reading as shown is better than loading the whole file just to count lines.
 
-## 4. Thí nghiệm B — Multi-catch khi chính sách xử lý thật sự giống nhau
+## 4. Experiment B — Multi-Catch When Handling Policies Truly Match
 
-**Bài toán:** Một công cụ kiểm tra nhanh xem file cấu hình có chứa một số cổng trong khoảng `1..65535` hay không. Hợp đồng *riêng của công cụ này* quy định: file mất hoặc giá trị sai đều cho kết quả `false`.
+**Problem:** A quick checker verifies whether a config file contains a port number in the range `1..65535`. This tool's *own contract* states: both missing files and invalid values return `false`.
 
-**Lựa chọn:** Đọc dữ liệu với NIO.2 và gom `IOException` (đọc thất bại) cùng `NumberFormatException` (không phân tích được số) vào **một** multi-catch, bởi cả hai cùng có hành động là trả `false`.
+**Choice:** Read data with NIO.2 and combine `IOException` (read failure) and `NumberFormatException` (unparseable number) in **one** multi-catch, because both share the exact action of returning `false`.
 
-Lưu thành `ErrorPolicyProbe.java`:
+Save as `ErrorPolicyProbe.java`:
 
 ```java
 import java.io.BufferedReader;
@@ -147,14 +147,14 @@ public final class ErrorPolicyProbe {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ErrorPolicyProbe.java
 java ErrorPolicyProbe
 ```
 
-Kết quả:
+Output:
 
 ```text
 true
@@ -162,19 +162,19 @@ false
 false
 ```
 
-Ba dòng lần lượt tương ứng với **dữ liệu hợp lệ**, **dữ liệu không phải số** và **tệp đã bị xóa**. Có thể bổ sung ca `0` và `65536` (đều `false`), hoặc `65535` (`true`) để kiểm tra biên.
+The three lines correspond to **valid data**, **non-numeric data**, and **a deleted file**. You can add boundary cases `0` and `65536` (both `false`), or `65535` (`true`).
 
-**Điểm quyết định:** Multi-catch là phù hợp **chỉ vì** hợp đồng yêu cầu cùng phản ứng. Nếu đây là cấu hình bắt buộc của server, việc gộp “không mở được file” và “giá trị sai” thành `false` có thể che mất nguyên nhân vận hành. Khi cần log, thông điệp hoặc cách khôi phục khác nhau, hãy tách các `catch` và giữ thông tin gốc.
+**Decision point:** Multi-catch is appropriate **only because** the contract requires the identical response. If this were mandatory server configuration, collapsing "cannot open file" and "invalid value" into `false` could hide operational root causes. When different logs, messages, or recovery steps are needed, separate the `catch` blocks and preserve the original details.
 
-Hai loại exception trong cùng multi-catch không được có quan hệ cha–con (ví dụ `IOException` và `FileNotFoundException` không được ghép vì một loại là lớp con của loại kia). Biến exception của multi-catch không thể gán lại.
+Two exception types in the same multi-catch cannot have a parent–child relationship (e.g., `IOException` and `FileNotFoundException` cannot be combined because one is a subclass of the other). A multi-catch exception variable cannot be reassigned.
 
-## 5. Thí nghiệm C — Kiểm tra exception khi chính việc đóng tài nguyên thất bại
+## 5. Experiment C — Checking Exceptions When Closing Itself Fails
 
-**Bài toán:** Nếu công việc phát sinh lỗi và `close()` cũng phát sinh lỗi, ta cần giữ được nguyên nhân chính.
+**Problem:** If the main work throws an error and `close()` also throws an error, we must preserve the primary cause.
 
-**Lựa chọn:** `try-with-resources` lưu lỗi xảy ra khi đóng tài nguyên thành **suppressed exception** trên exception chính, thay vì làm mất dấu lỗi của phần công việc.
+**Choice:** `try-with-resources` records errors thrown while closing resources as **suppressed exceptions** on the primary exception, rather than losing the work error.
 
-Lưu thành `SuppressedProbe.java`:
+Save as `SuppressedProbe.java`:
 
 ```java
 public final class SuppressedProbe {
@@ -196,31 +196,31 @@ public final class SuppressedProbe {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 SuppressedProbe.java
 java SuppressedProbe
 ```
 
-Kết quả:
+Output:
 
 ```text
 primary: work failed
 suppressed: close failed
 ```
 
-**Ý nghĩa:** Phần công việc thất bại trước; `close()` vẫn được gọi; lỗi đóng tài nguyên được lấy qua `getSuppressed()`. Trong ứng dụng thật, khi ghi log exception, cần giữ cả chuỗi nguyên nhân và suppressed exceptions. Nếu khai báo nhiều tài nguyên trong cùng `try`, chúng được đóng theo thứ tự ngược với lúc khai báo.
+**Meaning:** The work failed first; `close()` was still called; the close error is retrieved via `getSuppressed()`. In real applications, when logging exceptions, preserve both the cause chain and suppressed exceptions. If multiple resources are declared in the same `try`, they are closed in reverse order of declaration.
 
-Đừng hiểu `try-with-resources` là cơ chế tự xử lý mọi ngoại lệ. Nó **quản lý việc đóng**; chính sách bắt, ghi log, retry hay trả lỗi cho người gọi vẫn do bài toán quyết định.
+Do not think of `try-with-resources` as handling all exceptions automatically. It **manages closing**; policies for catching, logging, retrying, or propagating errors to callers remain driven by the problem.
 
-## 6. Thí nghiệm D — Diamond operator để giảm lặp kiểu generic
+## 6. Experiment D — Diamond Operator to Reduce Generic Type Repetition
 
-**Bài toán:** Lưu danh sách điểm số theo tên nhóm, đồng thời muốn trình biên dịch giúp phát hiện việc thêm sai kiểu dữ liệu.
+**Problem:** Store lists of scores keyed by group name while having the compiler catch insertions of the wrong data type.
 
-**Lựa chọn:** Giữ kiểu đầy đủ ở biến, rút gọn phần tạo đối tượng bằng `<>`. Diamond operator cho phép trình biên dịch suy luận đối số kiểu từ ngữ cảnh.
+**Choice:** Keep full types on variables and shorten object creation with `<>`. The diamond operator lets the compiler infer type arguments from context.
 
-Lưu thành `DiamondProbe.java`:
+Save as `DiamondProbe.java`:
 
 ```java
 import java.util.ArrayList;
@@ -239,74 +239,74 @@ public final class DiamondProbe {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 DiamondProbe.java
 java DiamondProbe
 ```
 
-Kết quả:
+Output:
 
 ```text
 14
 ```
 
-**Thử phản chứng:** Thêm dòng `values.add("wrong");` rồi biên dịch lại. Trình biên dịch phải báo lỗi kiểu dữ liệu vì `values` là `List<Integer>`. Khôi phục dòng đó để chương trình chạy tiếp. Generic giúp kiểm tra lúc biên dịch; diamond **không** thay đổi thuật toán, cấu trúc dữ liệu hay cơ chế type erasure tại runtime.
+**Falsification test:** Add `values.add("wrong");` and recompile. The compiler must report a type error because `values` is a `List<Integer>`. Revert that line so the program runs again. Generics enable compile-time checks; diamond **does not** alter algorithms, data structures, or runtime type erasure.
 
-Trong dự án thực tế, thường khai báo theo interface (`Map`, `List`) và chọn implementation (`HashMap`, `ArrayList`) theo yêu cầu về thứ tự, tra cứu và đồng thời; ký hiệu `<>` không tự quyết định các đặc tính này.
+In real projects, variables are usually declared by interface (`Map`, `List`), while implementations (`HashMap`, `ArrayList`) are chosen based on ordering, lookup, and concurrency requirements; the `<>` notation does not determine those properties.
 
-## 7. Những lựa chọn khác vẫn có giá trị, nhưng không phải mặc định
+## 7. Other Options That Remain Valuable, Yet Not Defaults
 
-- **`switch` với `String`:** Hữu ích khi một chuỗi chọn một trong ít nhánh rõ ràng (chẳng hạn `"read"`, `"write"`). Trên cú pháp `switch` truyền thống, chú ý `break`/`return` để tránh rơi sang nhánh kế, sự phân biệt hoa–thường và trường hợp giá trị `null` gây `NullPointerException`. Trên JDK hiện đại, xem xét `switch expression` khi nó làm ý nghĩa rõ hơn; đừng ép code mới dùng cấu trúc cũ chỉ vì đang học Java 7.
-- **Literal nhị phân và dấu `_` trong số:** `int mask = 0b0101_0000;` biểu diễn số `80`, và `long budget = 1_000_000L;` giúp đọc một triệu dễ hơn. Dấu `_` chỉ là cách viết literal, không thay đổi giá trị; nó phải đặt ở vị trí hợp lệ giữa các chữ số.
-- **`ForkJoinPool`:** Phù hợp cho một số thuật toán chia để trị có công việc CPU đủ lớn và có thể tách rồi gộp. Hãy đo với dữ liệu đại diện, kiểm tra overhead và khả năng dùng chung tài nguyên; không tự suy luận “chạy song song luôn nhanh hơn”. Với thao tác I/O chặn, chọn mô hình thực thi dựa trên tính chất I/O và JDK đang dùng.
+- **`switch` with `String`:** Useful when a string selects one of a few clear branches (such as `"read"`, `"write"`). In traditional `switch` syntax, pay attention to `break`/`return` to prevent fall-through, case sensitivity, and `null` throwing `NullPointerException`. On modern JDKs, consider a `switch expression` when it makes intent clearer; do not force new code to use old constructs just because you are studying Java 7.
+- **Binary literals and `_` in numbers:** `int mask = 0b0101_0000;` represents `80`, and `long budget = 1_000_000L;` makes one million easier to read. `_` is purely literal notation and does not change the value; it must be placed in valid positions between digits.
+- **`ForkJoinPool`:** Fits certain divide-and-conquer algorithms with substantial CPU work that can be split and merged. Measure with representative data, inspect overhead, and check shared resource contention; never assume "parallel is always faster." For blocking I/O, choose an execution model based on I/O characteristics and the JDK in use.
 
-## 8. Ma trận test tối thiểu cho các thí nghiệm
+## 8. Minimum Test Matrix for the Experiments
 
-| Thí nghiệm | Đầu vào/biến thể | Kỳ vọng | Điều nó chứng minh |
+| Experiment | Input/variant | Expected | What it proves |
 | --- | --- | --- | --- |
-| `FileProbe` | `alpha\nbeta\n` | `lines=2` | Đọc tuần tự và giải phóng reader |
-| `FileProbe` | Chuỗi rỗng | `lines=0` | Điều kiện kết thúc vòng lặp |
-| `FileProbe` | Thêm `gamma\n` | `lines=3` | Kết quả phụ thuộc dữ liệu thật |
-| `ErrorPolicyProbe` | `8080` | `true` | Ca hợp lệ |
-| `ErrorPolicyProbe` | `oops` hoặc mất file | `false` | Chính sách gom lỗi của ví dụ |
-| `ErrorPolicyProbe` | `0`, `65535`, `65536` | `false`, `true`, `false` | Biên của miền giá trị |
-| `SuppressedProbe` | Body và close cùng ném exception | `work failed` chính, `close failed` suppressed | Giữ được ngữ cảnh lỗi |
-| `DiamondProbe` | Thêm `Integer` rồi biên dịch | In `14` | Kiểu generic hợp lệ |
-| `DiamondProbe` | Thêm `String` vào `List<Integer>` | Không biên dịch | Bắt lỗi kiểu trước khi chạy |
+| `FileProbe` | `alpha\nbeta\n` | `lines=2` | Sequential reading and reader release |
+| `FileProbe` | Empty string | `lines=0` | Loop termination condition |
+| `FileProbe` | Add `gamma\n` | `lines=3` | Output depends on actual data |
+| `ErrorPolicyProbe` | `8080` | `true` | Valid case |
+| `ErrorPolicyProbe` | `oops` or missing file | `false` | Example's grouped error policy |
+| `ErrorPolicyProbe` | `0`, `65535`, `65536` | `false`, `true`, `false` | Value range boundaries |
+| `SuppressedProbe` | Both body and close throw exceptions | `work failed` primary, `close failed` suppressed | Error context preserved |
+| `DiamondProbe` | Add `Integer` and compile | Prints `14` | Valid generic type |
+| `DiamondProbe` | Add `String` to `List<Integer>` | Fails to compile | Catches type errors before running |
 
-Khi test được viết theo “đầu vào → kỳ vọng → quan sát”, người học dễ tách **hành vi ngôn ngữ/API** khỏi giả định của mình. Nếu kết quả trái kỳ vọng, kiểm tra lại tiền điều kiện, bản JDK, dữ liệu, hệ điều hành và chính sách xử lý lỗi trước khi kết luận tính năng sai.
+Writing tests in the "input → expected → observed" form helps learners separate **language/API behavior** from personal assumptions. If results differ from expectations, check preconditions, JDK version, data, OS, and error-handling policies before concluding the feature is broken.
 
-## 9. Lỗi lựa chọn thường gặp và cách sửa
+## 9. Common Selection Mistakes and Fixes
 
-1. **Chọn tính năng vì nó mới hoặc ngắn hơn:** Code ngắn chưa chắc rõ; giải thích bằng tiêu chí cụ thể (“đóng tài nguyên kể cả khi lỗi”, “bắt sai kiểu lúc biên dịch”).
-2. **Dùng `Files.exists(path)` làm bảo đảm rồi mới thao tác:** Giữa lúc kiểm tra và đọc/ghi, file có thể thay đổi. Hãy thực hiện thao tác và xử lý lỗi thực tế.
-3. **Bỏ charset khi xử lý văn bản:** Dữ liệu có dấu có thể khác nhau giữa môi trường. Chọn charset theo hợp đồng, ví dụ `StandardCharsets.UTF_8`.
-4. **Gộp mọi lỗi vào một `catch`:** Trước tiên hỏi người gọi có cần phân biệt lỗi thiếu file, lỗi quyền, dữ liệu lỗi và lỗi lập trình không. Không bắt `Exception` tràn lan để biến tất cả thành thành công giả.
-5. **Lầm rằng `try-with-resources` tự xóa file hoặc tự rollback:** Nó gọi `close()` cho tài nguyên phù hợp; xóa file, commit/rollback và xử lý lỗi vẫn phải được thiết kế rõ.
-6. **Lầm rằng `<>` làm collection an toàn hơn về đồng thời:** Generic là kiểm tra kiểu; đồng bộ hóa, thứ tự và hiệu năng thuộc về kiểu collection/thiết kế truy cập.
-7. **Thấy một lần chạy nhanh rồi kết luận tối ưu:** Với xử lý song song phải có dữ liệu đủ lớn, đo nhiều lần, kiểm soát warm-up và so sánh cùng điều kiện.
-8. **Chỉ kiểm tra happy path:** Mọi ví dụ nên có ít nhất một trường hợp sai và một trường hợp biên để phát hiện giả định ẩn.
+1. **Choosing a feature because it is new or shorter:** Shorter code is not necessarily clearer; justify choices with concrete criteria ("closes resources even on error," "catches type mismatches at compile time").
+2. **Using `Files.exists(path)` as a guarantee before operating:** Between checking and reading/writing, the file can change. Perform the operation and handle real errors.
+3. **Omitting charset when handling text:** Accented/non-ASCII data can differ across environments. Pick a charset by contract, e.g., `StandardCharsets.UTF_8`.
+4. **Collapsing all errors into one `catch`:** First ask whether callers need to distinguish missing files, permission errors, bad data, and programming bugs. Never catch `Exception` broadly to turn everything into fake success.
+5. **Mistaking `try-with-resources` for automatic file deletion or transaction rollback:** It calls `close()` on eligible resources; deleting files, committing/rolling back, and handling errors still must be explicitly designed.
+6. **Mistaking `<>` for making collections thread-safe:** Generics are type checking; synchronization, ordering, and performance depend on the collection type and access design.
+7. **Seeing one fast run and claiming optimization:** Parallel processing requires sufficiently large data, repeated measurements, warm-up control, and fair comparisons.
+8. **Testing only the happy path:** Every example should include at least one failure case and one boundary case to expose hidden assumptions.
 
-## 10. Checklist áp dụng vào một yêu cầu thật
+## 10. Checklist for Applying to a Real Requirement
 
-Trước khi đưa giải pháp vào codebase, hãy trả lời được:
+Before introducing a solution into a codebase, ensure you can answer:
 
-- **Yêu cầu:** Đầu vào/đầu ra, ràng buộc dữ liệu, lỗi cần phân biệt và tài nguyên cần đóng là gì?
-- **Lựa chọn:** Tính năng đang xử lý đúng rủi ro nào? Có phương án tiêu chuẩn đơn giản hơn không?
-- **Bằng chứng:** Có chương trình nhỏ chạy trên JDK hiện dùng, lệnh chạy, kết quả mong đợi và ca lỗi/biên không?
-- **Độ tin cậy:** Có xử lý I/O, charset, cleanup, exception và kiểm tra kiểu phù hợp không?
-- **Khả năng mở rộng:** Khi dữ liệu lớn hơn hoặc concurrency tăng, cần đo, kiểm thử hay thay đổi thiết kế gì?
-- **Kết luận:** Tại sao lựa chọn này phù hợp với **bài toán cụ thể**, chứ không chỉ vì nó là tính năng của Java 7?
+- **Requirements:** What are the inputs/outputs, data constraints, errors to distinguish, and resources to close?
+- **Choice:** Which exact risk does the feature address? Is there a simpler standard alternative?
+- **Evidence:** Is there a small runnable program on the current JDK with run commands, expected results, and error/boundary cases?
+- **Reliability:** Are I/O, charset, cleanup, exceptions, and type checks handled properly?
+- **Scalability:** As data grows or concurrency increases, what needs measuring, testing, or redesigning?
+- **Conclusion:** Why does this choice fit the **specific problem**, rather than merely being a Java 7 feature?
 
-**Ví dụ kết luận kỹ thuật tốt:** “Tôi chọn `Path`/`Files` để thao tác file và `try-with-resources` để đóng reader; thử với hai dòng, file trống và lỗi đọc. Giải pháp đáp ứng yêu cầu đọc tuần tự và quản lý tài nguyên. Nếu chuyển sang đọc file cực lớn hoặc format phức tạp, cần đánh giá lại chiến lược xử lý đầu vào.”
+**Example of a solid technical conclusion:** "I chose `Path`/`Files` for file operations and `try-with-resources` to close the reader; tested with two lines, an empty file, and read failures. This meets sequential reading and resource-management requirements. If moving to huge files or complex formats, the input-processing strategy will need re-evaluation."
 
-## Tài liệu chính thức để đối chiếu
+## Official Documentation for Reference
 
-- [Oracle — Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html): xác định các tính năng ngôn ngữ được bổ sung trong Java 7.
-- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng đóng tài nguyên trong JDK hiện đại.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): API thao tác hệ tệp, ngoại lệ và hành vi I/O.
-- [Java SE 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): mô hình thực thi cho tác vụ có thể chia nhỏ.
+- [Oracle — Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html): identifies language features added in Java 7.
+- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): resource-closing contract in modern JDKs.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): filesystem manipulation API, exceptions, and I/O behavior.
+- [Java SE 17 — ForkJoinPool](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): execution model for divisible tasks.
 
-Các kỹ thuật được dùng trong bài vẫn có ý nghĩa trên JDK hiện đại; quyết định áp dụng luôn phụ thuộc vào hành vi cần chứng minh và các giới hạn thực tế của bài toán.
+The techniques used in this lesson remain meaningful on modern JDKs; practical adoption always depends on the behavior that must be demonstrated and the real-world constraints of the problem.

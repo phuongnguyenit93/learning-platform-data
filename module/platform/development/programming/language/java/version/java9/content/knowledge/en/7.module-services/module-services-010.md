@@ -1,18 +1,18 @@
-# Giữ mô-đun triển khai độc lập với mã sử dụng dịch vụ
+# Keeping Implementation Modules Independent from Service-Consuming Code
 
-Java Platform Module System (JPMS) hỗ trợ kiến trúc dịch vụ thông qua hai directive trong `module-info.java`: `uses` và `provides`. Kết hợp với `ServiceLoader`, các directive này cho phép mô-đun ứng dụng phụ thuộc vào một hợp đồng dịch vụ ổn định, trong khi các mô-đun triển khai có thể được thêm, thay thế hoặc gỡ bỏ độc lập.
+The Java Platform Module System (JPMS) supports service architectures through two directives in `module-info.java`: `uses` and `provides`. Combined with `ServiceLoader`, these directives let an application module depend on a stable service contract while implementation modules can be added, replaced, or removed independently.
 
-Ý tưởng cốt lõi là tách ba vai trò:
+The core idea is separating three roles:
 
-- **Service API** định nghĩa interface hoặc abstract class mà các bên cùng hiểu.
-- **Consumer module** sử dụng dịch vụ thông qua Service API và khai báo `uses`.
-- **Provider module** triển khai dịch vụ, phụ thuộc vào Service API và khai báo `provides ... with ...`.
+- **Service API** defines the interface or abstract class understood by all parties.
+- **Consumer module** uses the service through the Service API and declares `uses`.
+- **Provider module** implements the service, depends on the Service API, and declares `provides ... with ...`.
 
-Consumer không cần `requires` mô-đun provider và không import lớp triển khai. Khi chạy, JPMS có thể liên kết provider quan sát được vào module graph thông qua service binding.
+The consumer does not need to `requires` the provider module and does not import implementation classes. At runtime, JPMS can link observable providers into the module graph via service binding.
 
-## 1. Kiến trúc và chiều phụ thuộc
+## 1. Architecture and Dependency Direction
 
-Ví dụ một ứng dụng cần định dạng thông điệp. Hợp đồng `MessageFormatter` nằm trong mô-đun API. Ứng dụng gọi `ServiceLoader` để tìm formatter. Mô-đun triển khai cung cấp `UppercaseFormatter`.
+Suppose an application needs to format messages. The `MessageFormatter` contract resides in an API module. The application calls `ServiceLoader` to locate formatters. An implementation module supplies `UppercaseFormatter`.
 
 ```text
 com.example.app
@@ -24,21 +24,21 @@ com.example.message.api
 com.example.message.provider.upper
 ```
 
-Các quan hệ cần giữ:
+Relationships to preserve:
 
-1. Consumer đọc Service API vì nó gọi các kiểu được định nghĩa trong API.
-2. Provider đọc cùng Service API vì lớp triển khai phải thực hiện hợp đồng.
-3. Consumer khai báo `uses` cho service type.
-4. Provider khai báo `provides` và liệt kê implementation class.
-5. Consumer không khai báo `requires` tới provider; provider cũng không cần biết mô-đun consumer.
+1. The consumer reads the Service API because it invokes types defined in the API.
+2. The provider reads the same Service API because its implementation class must fulfill the contract.
+3. The consumer declares `uses` for the service type.
+4. The provider declares `provides` and lists the implementation class.
+5. The consumer does not declare `requires` on the provider; nor does the provider need to know the consumer module.
 
-Nhờ vậy, có thể thay `com.example.message.provider.upper` bằng một provider khác mà không phải sửa mã nguồn hoặc `module-info.java` của ứng dụng, miễn provider mới thực hiện cùng hợp đồng dịch vụ.
+As a result, `com.example.message.provider.upper` can be replaced with another provider without editing the application's source code or `module-info.java`, as long as the new provider implements the same service contract.
 
-## 2. `uses` và `provides` trong JPMS
+## 2. `uses` and `provides` in JPMS
 
-### `uses` — khai báo nhu cầu dịch vụ
+### `uses` — declaring service consumption
 
-Consumer module khai báo service type mà nó muốn tìm:
+The consumer module declares the service type it wants to look up:
 
 ```java
 module com.example.app {
@@ -47,13 +47,13 @@ module com.example.app {
 }
 ```
 
-`uses` không tạo dependency trực tiếp tới một implementation cụ thể. Nó khai báo một service dependence để module system biết rằng mô-đun này cần các provider của service type đó.
+`uses` does not create a direct dependency on a concrete implementation. It declares a service dependence so the module system knows this module requires providers of that service type.
 
-Với named module, khai báo `uses` là cần thiết khi gọi `ServiceLoader.load(...)` cho service type. Thiếu khai báo này có thể khiến `ServiceLoader` ném `ServiceConfigurationError` vì caller module chưa khai báo sử dụng dịch vụ.
+For a named module, declaring `uses` is required when calling `ServiceLoader.load(...)` for the service type. Omitting this declaration can cause `ServiceLoader` to throw `ServiceConfigurationError` because the caller module has not declared that it uses the service.
 
-### `provides ... with ...` — đăng ký implementation
+### `provides ... with ...` — registering an implementation
 
-Provider module khai báo lớp triển khai:
+The provider module declares the implementation class:
 
 ```java
 module com.example.message.provider.upper {
@@ -63,40 +63,40 @@ module com.example.message.provider.upper {
 }
 ```
 
-`provides` ghi rõ service type và một hoặc nhiều provider class. Provider module phải đọc mô-đun chứa service type. Lớp provider trong ví dụ là lớp `public`, triển khai interface dịch vụ và có public no-argument constructor mặc định.
+`provides` specifies the service type and one or more provider classes. The provider module must read the module containing the service type. The provider class in the example is a `public` class implementing the service interface with a default public no-argument constructor.
 
-Package chứa provider class không cần export cho consumer chỉ để `ServiceLoader` tạo provider. Điều này giúp implementation tiếp tục được đóng gói bên trong provider module.
+The package containing the provider class does not need to be exported to the consumer just so `ServiceLoader` can instantiate the provider. This keeps the implementation encapsulated inside the provider module.
 
-## 3. ServiceLoader tìm provider như thế nào?
+## 3. How Does ServiceLoader Find Providers?
 
-`ServiceLoader` thuộc `java.util` trong `java.base`. Consumer tải các implementation thông qua service type:
+`ServiceLoader` belongs to `java.util` in `java.base`. The consumer loads implementations via the service type:
 
 ```java
 ServiceLoader<MessageFormatter> loader =
         ServiceLoader.load(MessageFormatter.class);
 
 for (MessageFormatter formatter : loader) {
-    // Sử dụng hợp đồng, không cần biết lớp triển khai cụ thể.
+    // Use the contract without needing to know the concrete implementation class.
 }
 ```
 
-Với named module, quá trình hoạt động gồm các bước:
+With named modules, the process consists of these steps:
 
-1. Ứng dụng được khởi chạy và module graph được resolve.
-2. Consumer module khai báo `uses MessageFormatter`.
-3. JPMS tìm các provider module quan sát được có `provides MessageFormatter with ...`.
-4. Service binding đưa provider phù hợp vào module graph khi resolve.
-5. `ServiceLoader` phát hiện và khởi tạo provider khi consumer duyệt kết quả.
+1. The application is launched and the module graph is resolved.
+2. The consumer module declares `uses MessageFormatter`.
+3. JPMS searches observable provider modules that declare `provides MessageFormatter with ...`.
+4. Service binding brings matching providers into the module graph during resolution.
+5. `ServiceLoader` discovers and instantiates providers as the consumer traverses the results.
 
-Việc duyệt `ServiceLoader` có tính lazy: provider được phát hiện và khởi tạo khi kết quả được sử dụng. Có thể có nhiều provider cùng cung cấp một service; consumer nên xử lý từng kết quả thay vì phụ thuộc vào một implementation cụ thể.
+Iterating `ServiceLoader` is lazy: providers are discovered and instantiated when results are consumed. Multiple providers can supply the same service simultaneously; the consumer should handle each result rather than depending on one concrete implementation.
 
-Nếu không có provider phù hợp, vòng lặp không có phần tử. Ứng dụng có thể dùng fallback hoặc thông báo rằng dịch vụ chưa được cấu hình.
+If no matching provider exists, the loop has zero elements. The application can use a fallback or report that the service is not configured.
 
-## 4. Ví dụ hoàn chỉnh với ba mô-đun
+## 4. Complete Example with Three Modules
 
-Ví dụ dưới đây dùng ba mô-đun độc lập. Consumer chỉ biết interface `MessageFormatter`; provider có thể thay thế mà không cần chỉnh mã consumer.
+The example below uses three independent modules. The consumer knows only the `MessageFormatter` interface; the provider can be replaced without editing consumer code.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 src/
@@ -111,7 +111,7 @@ src/
     └── com/example/app/Main.java
 ```
 
-### Mô-đun Service API
+### Service API Module
 
 `src/com.example.message.api/module-info.java`:
 
@@ -121,7 +121,7 @@ module com.example.message.api {
 }
 ```
 
-Package API được export vì cả consumer và provider cần truy cập service type.
+The API package is exported because both the consumer and the provider need access to the service type.
 
 `src/com.example.message.api/com/example/message/api/MessageFormatter.java`:
 
@@ -133,9 +133,9 @@ public interface MessageFormatter {
 }
 ```
 
-Interface là hợp đồng chung. Nó không tham chiếu tới bất kỳ provider class nào.
+The interface is the shared contract. It does not reference any provider class.
 
-### Mô-đun provider
+### Provider Module
 
 `src/com.example.message.provider.upper/module-info.java`:
 
@@ -162,9 +162,9 @@ public final class UppercaseFormatter implements MessageFormatter {
 }
 ```
 
-Provider class không được export từ `module-info.java`. Consumer không cần import hoặc biết tên lớp này.
+The provider class is not exported from `module-info.java`. The consumer does not need to import or know the name of this class.
 
-### Mô-đun consumer
+### Consumer Module
 
 `src/com.example.app/module-info.java`:
 
@@ -175,7 +175,7 @@ module com.example.app {
 }
 ```
 
-Chú ý descriptor không có `requires com.example.message.provider.upper`.
+Notice that the descriptor does not contain `requires com.example.message.provider.upper`.
 
 `src/com.example.app/com/example/app/Main.java`:
 
@@ -199,47 +199,47 @@ public class Main {
 }
 ```
 
-Mã consumer chỉ import `MessageFormatter` và `ServiceLoader`. Nó không chứa tên `UppercaseFormatter` và không gọi constructor của implementation.
+Consumer code imports only `MessageFormatter` and `ServiceLoader`. It contains neither the name `UppercaseFormatter` nor any call to the implementation's constructor.
 
-## 5. Biên dịch và chạy
+## 5. Compiling and Running
 
-Chạy từ thư mục gốc chứa `src/` bằng JDK 9 trở lên. Tạo thư mục output:
+Run from the root directory containing `src/` using JDK 9 or later. Create the output directory:
 
 ```bash
 mkdir -p out
 ```
 
-Biên dịch cả ba mô-đun:
+Compile all three modules:
 
 ```bash
 javac --module-source-path src -d out -m com.example.message.api,com.example.message.provider.upper,com.example.app
 ```
 
-`--module-source-path src` xác định nơi chứa các cây mã nguồn mô-đun; `-m` chọn các mô-đun cần biên dịch. Sau khi biên dịch, `out` chứa ba thư mục mô-đun đã giải nén.
+`--module-source-path src` specifies where the module source trees live; `-m` selects the modules to compile. After compilation, `out` contains three exploded module directories.
 
-Chạy consumer trên module path:
+Run the consumer on the module path:
 
 ```bash
 java --module-path out --module com.example.app/com.example.app.Main
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 UPPER: JAVA MODULES
 ```
 
-Ứng dụng tìm thấy provider và gọi nó qua interface. Không có dependency biên dịch trực tiếp từ `com.example.app` tới `com.example.message.provider.upper`.
+The application finds the provider and invokes it through the interface. There is no direct compile-time dependency from `com.example.app` to `com.example.message.provider.upper`.
 
-### Quan sát service binding
+### Observing Service Binding
 
-Thêm `--show-module-resolution` để xem module graph khi khởi chạy:
+Add `--show-module-resolution` to view the module graph at startup:
 
 ```bash
 java --show-module-resolution --module-path out --module com.example.app/com.example.app.Main
 ```
 
-Trong phần đầu của kết quả sẽ có các dòng tương tự:
+The beginning of the output will include lines similar to:
 
 ```text
 root com.example.app ...
@@ -248,67 +248,67 @@ com.example.app binds com.example.message.provider.upper ...
 com.example.message.provider.upper requires com.example.message.api ...
 ```
 
-Các đường dẫn và những dòng `binds` khác phụ thuộc JDK. Dòng `com.example.app binds com.example.message.provider.upper` cho thấy provider được đưa vào module graph nhờ service binding.
+The paths and other `binds` lines depend on the JDK. The line `com.example.app binds com.example.message.provider.upper` shows that the provider was brought into the module graph via service binding.
 
-### Kiểm tra descriptor của consumer và provider
+### Inspecting Consumer and Provider Descriptors
 
 ```bash
 java --module-path out --describe-module com.example.app
 java --module-path out --describe-module com.example.message.provider.upper
 ```
 
-Descriptor consumer có `requires com.example.message.api` và `uses com.example.message.api.MessageFormatter`. Descriptor provider có `requires com.example.message.api` và `provides ... with ...`. Provider package được hiển thị là package chứa trong mô-đun; nó không có directive `exports`.
+The consumer descriptor has `requires com.example.message.api` and `uses com.example.message.api.MessageFormatter`. The provider descriptor has `requires com.example.message.api` and `provides ... with ...`. The provider package is shown as a package contained in the module; it has no `exports` directive.
 
-## 6. Thay hoặc gỡ provider mà không sửa consumer
+## 6. Replacing or Removing a Provider Without Modifying the Consumer
 
-Có thể thay mô-đun `com.example.message.provider.upper` bằng một provider khác, ví dụ provider định dạng chữ thường. Provider mới:
+You can replace `com.example.message.provider.upper` with another provider, such as a lowercase formatter provider. The new provider:
 
-- Đọc `com.example.message.api`.
-- Cung cấp cùng service type `MessageFormatter` bằng `provides`.
-- Được đặt trên module path lúc chạy.
+- Reads `com.example.message.api`.
+- Supplies the same `MessageFormatter` service type via `provides`.
+- Is placed on the module path at runtime.
 
-Consumer vẫn biên dịch và chạy với cùng `module-info.java` và cùng mã `Main`. Nếu module path chỉ chứa consumer và Service API mà không có provider, ứng dụng vẫn khởi chạy và in:
+The consumer still compiles and runs with the exact same `module-info.java` and `Main` code. If the module path contains only the consumer and the Service API without a provider, the application still starts and prints:
 
 ```text
 No provider found
 ```
 
-Điều này cho thấy provider là thành phần triển khai có thể thay đổi độc lập. Consumer quyết định cách xử lý khi dịch vụ không được cài đặt.
+This demonstrates that a provider is an independently replaceable deployment component. The consumer decides how to handle the case when no service is installed.
 
-## 7. Những lỗi thường gặp
+## 7. Common Errors
 
-| Lỗi hoặc biểu hiện | Nguyên nhân | Cách xử lý |
+| Error or Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `ServiceConfigurationError` báo consumer không khai báo `uses` | Named module gọi `ServiceLoader` nhưng thiếu service dependence | Thêm `uses` đúng service type vào `module-info.java` của consumer |
-| Không tìm thấy provider | Provider module không nằm trên module path hoặc không khai báo `provides` đúng service type | Kiểm tra module path và descriptor bằng `--describe-module` |
-| Provider không biên dịch | Provider module chưa `requires` mô-đun Service API hoặc implementation không thực hiện đúng interface | Thêm dependency API và sửa chữ ký implementation |
-| Consumer không biên dịch khi import service type | Consumer chưa `requires` mô-đun API hoặc package API chưa export | Kiểm tra `requires` và `exports` |
-| Consumer phải import implementation class | Thiết kế đã làm lộ chi tiết provider vào consumer | Chuyển kiểu phụ thuộc sang Service API và dùng `ServiceLoader` |
-| Provider class không thể được tạo | Provider không đáp ứng quy tắc provider class, ví dụ thiếu public no-argument constructor trong kiểu provider class thông thường | Cung cấp constructor phù hợp hoặc dùng provider method theo ServiceLoader API |
-| Provider được tìm thấy nhưng khởi tạo thất bại | Lỗi trong constructor/provider method hoặc dependency lúc chạy | Đọc nguyên nhân gốc của `ServiceConfigurationError` và kiểm tra dependency provider |
+| `ServiceConfigurationError` reporting the consumer does not declare `uses` | A named module calls `ServiceLoader` without a service dependence | Add `uses` with the exact service type to the consumer's `module-info.java` |
+| No provider found | Provider module is not on the module path or does not declare `provides` for the exact service type | Check the module path and descriptor using `--describe-module` |
+| Provider fails to compile | Provider module has not declared `requires` on the Service API module or the implementation does not satisfy the interface | Add the API dependency and fix the implementation signature |
+| Consumer fails to compile when importing the service type | Consumer has not declared `requires` on the API module or the API package is not exported | Check `requires` and `exports` |
+| Consumer has to import the implementation class | The design leaked provider details into the consumer | Switch the dependency type to the Service API and use `ServiceLoader` |
+| Provider class cannot be instantiated | Provider does not meet provider class rules, such as lacking a public no-argument constructor in a regular class provider | Provide an appropriate constructor or use a provider method per the ServiceLoader API |
+| Provider is found, but instantiation fails | Error in the constructor/provider method or runtime dependencies | Read the root cause of `ServiceConfigurationError` and inspect provider dependencies |
 
-## 8. Nguyên tắc thiết kế dịch vụ
+## 8. Service Design Principles
 
-1. **Thiết kế Service API trước.** Đặt interface và kiểu trao đổi dữ liệu trong mô-đun API nhỏ, ổn định; tránh để API tham chiếu ngược tới provider.
-2. **Consumer chỉ phụ thuộc vào hợp đồng.** Dùng `requires` cho mô-đun API và `uses` cho service type; không thêm `requires` tới implementation.
-3. **Provider chỉ phụ thuộc vào hợp đồng.** Provider dùng `requires` tới API và đăng ký bằng `provides`.
-4. **Giữ package triển khai đóng.** Không export package provider nếu consumer không cần truy cập trực tiếp implementation.
-5. **Đưa provider vào module path lúc triển khai.** Service binding chỉ có thể chọn provider mà module system quan sát được và có thể resolve.
-6. **Xử lý trường hợp không có provider.** Dùng fallback, cấu hình bắt buộc hoặc thông báo lỗi phù hợp với yêu cầu nghiệp vụ.
-7. **Không ép thứ tự provider.** Nếu ứng dụng cần chọn một implementation cụ thể, hãy thiết kế thuộc tính/metadata hoặc quy tắc lựa chọn rõ ràng thay vì dựa vào thứ tự phát hiện.
-8. **Giữ hợp đồng tương thích.** Khi thay provider, implementation mới phải tiếp tục đáp ứng service API mà consumer sử dụng.
+1. **Design the Service API first.** Place interfaces and data exchange types in a small, stable API module; avoid having the API reference providers back.
+2. **Consumers depend only on the contract.** Use `requires` for the API module and `uses` for the service type; do not add `requires` to implementations.
+3. **Providers depend only on the contract.** Providers use `requires` on the API and register via `provides`.
+4. **Keep implementation packages closed.** Do not export provider packages if consumers do not need direct access to implementations.
+5. **Place providers on the module path at deployment time.** Service binding can only select providers that are observable and resolvable by the module system.
+6. **Handle missing providers.** Use a fallback, required configuration, or error message matching business requirements.
+7. **Do not force provider ordering.** If the application needs to pick a concrete implementation, design explicit attributes/metadata or selection rules rather than relying on discovery order.
+8. **Keep the contract compatible.** When replacing a provider, the new implementation must continue to satisfy the service API used by the consumer.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- `uses` khai báo consumer cần một service type.
-- `provides ... with ...` đăng ký implementation trong provider module.
-- `ServiceLoader.load(ServiceType.class)` tìm provider qua service contract.
-- Consumer cần đọc Service API nhưng không cần đọc provider module.
-- Provider cần đọc Service API nhưng không cần biết consumer module.
-- JPMS service binding có thể resolve provider quan sát được vào module graph lúc khởi chạy.
-- Provider package có thể giữ kín; consumer chỉ làm việc với interface công khai.
+- `uses` declares that a consumer needs a service type.
+- `provides ... with ...` registers an implementation in a provider module.
+- `ServiceLoader.load(ServiceType.class)` locates providers through the service contract.
+- Consumers must read the Service API, but do not need to read provider modules.
+- Providers must read the Service API, but do not need to know consumer modules.
+- JPMS service binding can resolve observable providers into the module graph at startup.
+- Provider packages can remain unexported; consumers work only with the public interface.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 24 API — `ServiceLoader`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/ServiceLoader.html)
 - [Java Language Specification — Service Dependences, §7.7.4](https://docs.oracle.com/en/java/javase/24/docs/specs/jls/jls-7.html#jls-7.7.4)

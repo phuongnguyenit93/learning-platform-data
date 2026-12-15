@@ -1,32 +1,32 @@
-# Thay đổi mảng tại chỗ và xử lý lỗi trong Java
+# In-Place Array Mutation and Error Handling in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Thay đổi mảng tại chỗ (in-place array mutation)** nghĩa là sửa các phần tử bên trong **chính đối tượng mảng đã tồn tại**, thay vì tạo ra một mảng mới để trả về. Trong Java, mảng là đối tượng, có chiều dài cố định, lưu các phần tử primitive hoặc các tham chiếu object. Việc gán `array[index] = value`, gọi `Arrays.fill`, `Arrays.sort`, `Arrays.setAll` hay `System.arraycopy` vào một mảng đích là những thao tác có thể thay đổi mảng.
+**In-place array mutation** means modifying the elements inside **the existing array object itself**, rather than creating and returning a new array. In Java, an array is an object with a fixed length that stores primitive values or object references. Assigning `array[index] = value`, or calling `Arrays.fill`, `Arrays.sort`, `Arrays.setAll`, or `System.arraycopy` on a target array are operations that can mutate the array.
 
-Bài học tập trung vào **cách sửa mảng an toàn và xử lý lỗi đúng**. Bạn sẽ hiểu:
+This lesson focuses on **safe array mutation and proper error handling**. You will learn to:
 
-1. Phân biệt **thay đổi nội dung**, **thay đổi biến tham chiếu** và **tạo bản sao**; nhận diện alias giữa các biến hoặc thành phần mảng nhiều chiều.
-2. Dùng gán phần tử, `Arrays.fill`, `Arrays.setAll`, `Arrays.parallelSetAll`, `Arrays.sort` và `System.arraycopy` đúng với phạm vi và ý nghĩa của chúng.
-3. Xử lý các ngoại lệ hiện hành: `ArrayIndexOutOfBoundsException`, `IndexOutOfBoundsException`, `ArrayStoreException`, `NullPointerException`, `NegativeArraySizeException`, `IllegalArgumentException` và `ArithmeticException` trong từng tình huống.
-4. Hiểu rằng **một lỗi phát sinh giữa quá trình sửa mảng có thể để lại thay đổi một phần**. Không giả định mọi thao tác in-place có rollback tự động.
-5. Khi cần “hoặc cập nhật hết, hoặc giữ nguyên”, thiết kế theo hướng **kiểm tra trước**, **tính vào bản sao**, rồi **commit** trong điều kiện kiểm soát quyền truy cập.
-6. Biết phạm vi của việc tránh data race: một mảng thông thường không tự có đồng bộ luồng, và “commit bằng copy” **không có nghĩa** được thực thi nguyên tử đối với các luồng khác.
+1. Distinguish **mutating contents**, **reassigning a reference variable**, and **creating a copy**; identify aliasing between variables or components of multidimensional arrays.
+2. Use element assignment, `Arrays.fill`, `Arrays.setAll`, `Arrays.parallelSetAll`, `Arrays.sort`, and `System.arraycopy` appropriately within their scope and semantics.
+3. Handle current exceptions: `ArrayIndexOutOfBoundsException`, `IndexOutOfBoundsException`, `ArrayStoreException`, `NullPointerException`, `NegativeArraySizeException`, `IllegalArgumentException`, and `ArithmeticException` in each scenario.
+4. Understand that **an error occurring midway through mutating an array can leave partial changes behind**. Never assume in-place operations have automatic rollback.
+5. When "either update everything, or keep intact" is required, design around **pre-validation**, **computing into a copy**, and **committing** under controlled access.
+6. Recognize the limits of avoiding data races: an ordinary array has no built-in thread synchronization, and "committing via copy" **does not mean** atomic execution with respect to other threads.
 
-Các API được giới thiệu vẫn áp dụng trong Java hiện đại. Chương trình runnable dùng **Java 17+**; `Objects.checkIndex` và các phương thức kiểm tra phạm vi được bổ sung sau Java 8, hiện vẫn được hỗ trợ. Những ví dụ cơ bản của `Arrays` và `System.arraycopy` có từ trước và vẫn dùng tốt.
+The APIs presented remain applicable in modern Java. Runnable programs use **Java 17+**; `Objects.checkIndex` and range-checking methods were added after Java 8 and remain supported. The basic `Arrays` and `System.arraycopy` examples date back earlier and continue to work well.
 
-## 2. Ba khái niệm không được nhầm
+## 2. Three Concepts Not to Confuse
 
-### 2.1. Thay đổi tại chỗ: đối tượng mảng giữ nguyên
+### 2.1. In-Place Mutation: The Array Object Stays the Same
 
 ```java
 int[] values = {10, 20, 30};
-values[1] = 99; // Cùng đối tượng mảng, nay là [10, 99, 30]
+values[1] = 99; // Same array object, now [10, 99, 30]
 ```
 
-Mảng được tạo một lần, phần tử thứ hai được thay đổi. Không có mảng mới được tạo từ câu lệnh gán.
+The array is created once, and its second element is changed. No new array is created by the assignment statement.
 
-### 2.2. Alias: hai biến cùng trỏ đến một mảng
+### 2.2. Aliasing: Two Variables Pointing to One Array
 
 ```java
 int[] a = {1, 2, 3};
@@ -38,9 +38,9 @@ System.out.println(Arrays.toString(a)); // [88, 2, 3]
 System.out.println(a == b);              // true
 ```
 
-Đây là **đoạn minh họa** trong phương thức đã import `java.util.Arrays`. Cả `a` và `b` trỏ đến cùng đối tượng; thay đổi qua `b` được quan sát qua `a`. Nếu API nhận mảng từ caller rồi sửa trực tiếp, caller cũng thấy thay đổi.
+This is an **illustrative snippet** inside a method that imports `java.util.Arrays`. Both `a` and `b` point to the same object; mutations via `b` are visible through `a`. If an API accepts an array from a caller and mutates it directly, the caller also observes the changes.
 
-### 2.3. Copy và reassign: đối tượng khác, ý nghĩa khác
+### 2.3. Copy and Reassign: Different Objects, Different Meanings
 
 ```java
 int[] a = {1, 2, 3};
@@ -50,24 +50,24 @@ copied[0] = 88;
 System.out.println(Arrays.toString(a));     // [1, 2, 3]
 System.out.println(Arrays.toString(copied)); // [88, 2, 3]
 
-a = new int[]{7, 8}; // Thay biến a trỏ sang đối tượng mảng khác.
+a = new int[]{7, 8}; // Reassigns variable a to point to a different array object.
 ```
 
-`a = ...` **không** thay kích thước của mảng cũ. Nó chỉ cho biến tham chiếu `a` trỏ đến một đối tượng khác. Những alias còn trỏ đến mảng cũ sẽ không “đi theo” `a`.
+`a = ...` **does not** resize the old array. It only points the reference variable `a` to a different object. Any aliases still pointing to the old array do not "follow" `a`.
 
-**Lưu ý về `final`:**
+**Note on `final`:**
 
 ```java
 final int[] data = {1, 2};
-data[0] = 10;           // Hợp lệ, sửa phần tử.
-// data = new int[3];   // Không hợp lệ: không được gán lại biến final.
+data[0] = 10;           // Valid, mutates element.
+// data = new int[3];   // Invalid: cannot reassign a final variable.
 ```
 
-`final` đóng băng **tham chiếu của biến**, không làm các phần tử của mảng trở nên immutable. Một mảng Java thông thường vẫn là đối tượng có thể sửa.
+`final` freezes **the variable's reference**, not making the array's elements immutable. An ordinary Java array remains a mutable object.
 
-## 3. Thay một phần tử: kiểm soát chỉ số và giá trị
+## 3. Modifying One Element: Controlling Index and Value
 
-Chỉ số hợp lệ của một mảng dài `n` là `0` đến `n - 1`. Khi `n == 0` thì **không có chỉ số hợp lệ**.
+Valid indices for an array of length `n` are `0` to `n - 1`. When `n == 0`, there are **no valid indices**.
 
 ```java
 int[] scores = {50, 60, 70};
@@ -77,11 +77,11 @@ scores[2] = 95; // [50, 60, 95]
 // scores[-1] = 0;  // ArrayIndexOutOfBoundsException.
 ```
 
-Java kiểm tra bounds khi truy cập mảng. Không có cơ chế tự “mở rộng” mảng khi gán vào vị trí `length`: đó là lỗi. Nếu cần thêm/xóa phần tử linh hoạt, `ArrayList` hoặc một cấu trúc dữ liệu động thường phù hợp hơn.
+Java checks bounds on array access. There is no automatic "grow" mechanism when assigning at index `length`: that is an error. If flexible element addition/removal is needed, `ArrayList` or a dynamic data structure is usually better suited.
 
-### 3.1. Kiểm tra chỉ số và phạm vi
+### 3.1. Index and Range Checks
 
-Với Java 9+ có các tiện ích `java.util.Objects`:
+Java 9+ provides utilities in `java.util.Objects`:
 
 ```java
 int valid = Objects.checkIndex(2, scores.length);        // 2
@@ -89,31 +89,31 @@ int from = Objects.checkFromToIndex(1, 3, scores.length); // 1
 int start = Objects.checkFromIndexSize(0, 2, scores.length); // 0
 ```
 
-Đây là **đoạn minh họa** với `scores` đã khai báo. Những hàm này trả chỉ số bắt đầu khi hợp lệ và ném `IndexOutOfBoundsException` nếu không hợp lệ. Chúng hữu ích khi muốn **kiểm tra trước khi bắt đầu thay đổi**.
+This is an **illustrative snippet** assuming `scores` is declared. These methods return the starting index when valid and throw `IndexOutOfBoundsException` if invalid. They are useful when you want to **validate before starting any mutation**.
 
-Quy tắc phạm vi **nửa mở**:
+**Half-open** range rules:
 
-- `fromIndex` **bao gồm**.
-- `toIndex` **không bao gồm**.
-- Phạm vi `[fromIndex, toIndex)` có thể rỗng khi hai biên bằng nhau.
-- Phải có `0 <= fromIndex <= toIndex <= array.length`.
-- Với `checkFromIndexSize(from, size, length)`, phải có kích thước không âm và toàn bộ đoạn nằm trong array, tính cả nguy cơ overflow khi cộng chỉ số.
+- `fromIndex` is **inclusive**.
+- `toIndex` is **exclusive**.
+- The range `[fromIndex, toIndex)` may be empty when both bounds are equal.
+- Must satisfy `0 <= fromIndex <= toIndex <= array.length`.
+- For `checkFromIndexSize(from, size, length)`, size must be non-negative and the whole segment must lie within the array, accounting for potential overflow when adding indices.
 
-**Chọn hàm kiểm tra phù hợp với API định gọi.** Với `Arrays.fill(a, from, to, val)`, bạn có thể dùng `Objects.checkFromToIndex` trước khi tiến hành. Với `System.arraycopy`, kiểm tra riêng phạm vi nguồn/đích theo độ dài sao chép trước khi gọi.
+**Pick the check matching the API you intend to call.** With `Arrays.fill(a, from, to, val)`, you can use `Objects.checkFromToIndex` beforehand. With `System.arraycopy`, validate both source and target ranges for the copy length before calling.
 
-### 3.2. Tránh sửa một phần do kiểm tra quá muộn
+### 3.2. Avoiding Partial Mutation Caused by Checking Too Late
 
-Ví dụ không nên:
+Example to avoid:
 
 ```java
 for (int i = 0; i < requestedCount; i++) {
-    scores[i] += 10; // Có thể đã sửa nhiều phần tử trước khi i vượt biên.
+    scores[i] += 10; // May mutate several elements before i goes out of bounds.
 }
 ```
 
-Đây là **anti-pattern minh họa** với `requestedCount` giả định đến từ bên ngoài. Khi `requestedCount > scores.length`, các phần tử đầu bị tăng, rồi mới phát sinh `ArrayIndexOutOfBoundsException`.
+This is an **illustrative anti-pattern** assuming `requestedCount` comes externally. When `requestedCount > scores.length`, earlier elements are incremented before `ArrayIndexOutOfBoundsException` occurs.
 
-Hướng tốt hơn:
+Better approach:
 
 ```java
 Objects.checkFromIndexSize(0, requestedCount, scores.length);
@@ -122,11 +122,11 @@ for (int i = 0; i < requestedCount; i++) {
 }
 ```
 
-Đoạn này **tránh lỗi phạm vi xảy ra sau một số phần tử**, nhưng vẫn **không bảo đảm all-or-nothing nếu `Math.addExact` ném ngoại lệ ở phần tử sau**. Muốn bảo đảm giữ nguyên mảng khi phép biến đổi thất bại, phải dùng thiết kế staging ở mục 9.
+This snippet **prevents bounds errors after mutating some elements**, yet still **does not guarantee all-or-nothing if `Math.addExact` throws on a later element**. To guarantee preserving the array when a transformation fails, use the staging design in section 9.
 
-## 4. `Arrays.fill`: ghi một giá trị vào toàn bộ mảng hoặc một đoạn
+## 4. `Arrays.fill`: Writing One Value to a Whole Array or a Range
 
-Các overload thông dụng:
+Common overloads:
 
 ```java
 Arrays.fill(int[] a, int value);
@@ -135,9 +135,9 @@ Arrays.fill(Object[] a, Object value);
 Arrays.fill(Object[] a, int fromIndex, int toIndex, Object value);
 ```
 
-Đây là **chữ ký rút gọn của các overload**, không phải phương thức có thể khai báo bên ngoài class. `Arrays` còn có overload cho các primitive khác.
+These are **abbreviated overload signatures**, not methods declarable outside a class. `Arrays` also has overloads for other primitives.
 
-Ví dụ:
+Example:
 
 ```java
 int[] codes = {1, 2, 3, 4, 5};
@@ -148,9 +148,9 @@ Arrays.fill(codes, -1);
 // [-1, -1, -1, -1, -1]
 ```
 
-Chỉ các vị trí `1`, `2`, `3` bị thay trong lời gọi đầu tiên. Giá trị tại index `4` không thuộc `[1,4)`. Lời gọi thứ hai ghi đè **mọi vị trí**, bao gồm cả phần tử trước đó.
+Only indices `1`, `2`, `3` are changed in the first call. The value at index `4` is outside `[1,4)`. The second call overwrites **every position**, including previous elements.
 
-**Lưu ý về Object[]:** `Arrays.fill(objects, mutableObject)` gán **cùng một tham chiếu** vào nhiều ô, **không** tạo bản sao độc lập cho mỗi phần tử:
+**Note on `Object[]`:** `Arrays.fill(objects, mutableObject)` assigns **the same reference** into multiple slots; it does **not** create an independent copy per element:
 
 ```java
 StringBuilder[] builders = new StringBuilder[2];
@@ -161,13 +161,13 @@ builders[0].append("!");
 System.out.println(builders[1]); // x!
 ```
 
-Đoạn này cho thấy alias giữa hai ô. Nếu cần mỗi ô giữ một đối tượng độc lập, dùng `Arrays.setAll` với generator tạo mới theo index.
+This snippet demonstrates aliasing across two slots. If each slot needs an independent object, use `Arrays.setAll` with a generator creating a new instance per index.
 
-Các lỗi thường gặp: mảng null → `NullPointerException`; phạm vi đảo ngược → `IllegalArgumentException`; phạm vi ngoài mảng → `ArrayIndexOutOfBoundsException`; gán đối tượng không tương thích với runtime component type của object array → `ArrayStoreException`.
+Common errors: null array → `NullPointerException`; reversed range → `IllegalArgumentException`; out-of-bounds range → `ArrayIndexOutOfBoundsException`; storing an object incompatible with the object array's runtime component type → `ArrayStoreException`.
 
-## 5. `Arrays.setAll` và `parallelSetAll`: tính giá trị theo chỉ số
+## 5. `Arrays.setAll` and `parallelSetAll`: Computing Values by Index
 
-`Arrays.setAll` cho phép đặt mọi phần tử bằng kết quả của một hàm nhận **chỉ số**:
+`Arrays.setAll` sets every element to the result of a function taking the **index**:
 
 ```java
 int[] squares = new int[5];
@@ -175,32 +175,32 @@ Arrays.setAll(squares, i -> i * i);
 // [0, 1, 4, 9, 16]
 ```
 
-Một số overload hiện hành:
+Current overloads:
 
-| Mảng | Kiểu generator |
+| Array | Generator type |
 | --- | --- |
-| `int[]` | `IntUnaryOperator`, đầu vào `index`, đầu ra `int` |
+| `int[]` | `IntUnaryOperator`, input `index`, output `int` |
 | `long[]` | `IntToLongFunction` |
 | `double[]` | `IntToDoubleFunction` |
 | `T[]` | `IntFunction<? extends T>` |
 
-**Tham số `i` là vị trí, không phải giá trị cũ**. Với mã `Arrays.setAll(values, i -> i + 1)`, các ô nhận `1,2,3,...` theo index, chứ không phải mỗi giá trị hiện tại được cộng một.
+**The parameter `i` is the position, not the old value**. With `Arrays.setAll(values, i -> i + 1)`, slots receive `1,2,3,...` by index, rather than incrementing each existing value by one.
 
-### 5.1. Tạo các đối tượng mới độc lập
+### 5.1. Creating New Independent Objects
 
 ```java
 StringBuilder[] builders = new StringBuilder[3];
 Arrays.setAll(builders, i -> new StringBuilder("item-" + i));
 
 builders[0].append("!");
-// Chỉ builders[0] đổi; các ô được cấp phát đối tượng riêng.
+// Only builders[0] changes; each slot was allocated its own object.
 ```
 
-Đây là đoạn minh họa trong method; cần `import java.util.Arrays`. Generator được gọi cho từng vị trí và trả giá trị gán vào vị trí đó.
+This is an illustrative snippet inside a method; requires `import java.util.Arrays`. The generator is called for each position and returns the value to assign there.
 
-### 5.2. Khi generator ném exception
+### 5.2. When the Generator Throws an Exception
 
-Theo tài liệu `Arrays.setAll`: khi generator ném exception, exception được chuyển cho caller và mảng có thể ở **trạng thái chưa xác định về những ô đã được ghi**. Không giả định rollback tự động, và không viết logic kiểm thử phụ thuộc rằng “chắc chắn chỉ có k ô đầu đã đổi”.
+Per the `Arrays.setAll` documentation: when the generator throws an exception, it is propagated to the caller and the array may be left in an **indeterminate state regarding which slots were written**. Do not assume automatic rollback, and do not write test logic relying on "definitely only the first `k` slots changed".
 
 ```java
 int[] data = {9, 9, 9, 9};
@@ -208,22 +208,22 @@ int[] data = {9, 9, 9, 9};
 try {
     Arrays.setAll(data, i -> {
         if (i == 2) {
-            throw new IllegalStateException("Không tạo được giá trị index 2");
+            throw new IllegalStateException("Cannot generate value for index 2");
         }
         return i + 1;
     });
 } catch (IllegalStateException ex) {
-    // Có lỗi. KHÔNG được mặc định dữ liệu vẫn là [9, 9, 9, 9].
+    // Error occurred. DO NOT assume data is still [9, 9, 9, 9].
 }
 ```
 
-Đây là đoạn minh họa có nhánh lỗi cố ý. Nếu nghiệp vụ bắt buộc bảo vệ trạng thái cũ, hãy **tính ra mảng mới rồi commit sau khi toàn bộ phép tính thành công**.
+This is an illustrative snippet with an intentional failure branch. If business rules require protecting old state, **compute into a new array and commit after the entire computation succeeds**.
 
-### 5.3. `parallelSetAll` có nên dùng luôn không?
+### 5.3. Should You Always Use `parallelSetAll`?
 
-`Arrays.parallelSetAll` cũng thay đổi chính mảng, nhưng tính các chỉ số song song. Nó có thể giúp khi mỗi phần tử có phép tính đủ nặng và dữ liệu đủ lớn; với vài chục phần tử hoặc generator đơn giản, overhead có thể khiến chậm hơn.
+`Arrays.parallelSetAll` also mutates the array itself, yet computes indices in parallel. It can help when per-element computation is heavy enough and the dataset is large enough; for a few dozen elements or simple generators, overhead can make it slower.
 
-**Điều kiện an toàn:** generator nên là hàm **không side effect**, chỉ phụ thuộc vào index hoặc dữ liệu đầu vào **ổn định, không bị thay đổi**, không dựa vào thứ tự gọi, không viết vào các ô khác của mảng và không dùng trạng thái dùng chung thiếu đồng bộ.
+**Safety conditions:** the generator should be **side-effect-free**, depend only on the index or **stable, unmodified** input data, not rely on call ordering, not write to other slots of the array, and not use unsynchronized shared state.
 
 ```java
 int[] powers = new int[5];
@@ -231,20 +231,20 @@ Arrays.parallelSetAll(powers, i -> i * i);
 // [0, 1, 4, 9, 16]
 ```
 
-Khi generator của `parallelSetAll` ném lỗi, API không cam kết mảng được khôi phục; exception có thể được chuyển thành unchecked exception từ lời gọi. **Không dùng `parallelSetAll` nếu phải bảo đảm tính nguyên tử hoặc phụ thuộc vào thứ tự cập nhật.**
+When `parallelSetAll`'s generator throws an error, the API does not promise the array is restored; the exception may be propagated as an unchecked exception from the call. **Do not use `parallelSetAll` if atomicity or update ordering must be guaranteed.**
 
-## 6. `System.arraycopy`: sao chép một đoạn vào mảng đích đã có
+## 6. `System.arraycopy`: Copying a Range into an Existing Target Array
 
-Chữ ký:
+Signature:
 
 ```java
 System.arraycopy(Object src, int srcPos,
                  Object dest, int destPos, int length);
 ```
 
-Khi `src` và `dest` là các mảng tương thích, hàm sao chép `length` phần tử từ `src[srcPos ...]` sang `dest[destPos ...]`. **Nó thay đổi mảng đích tại chỗ**, không cấp phát một mảng đích mới.
+When `src` and `dest` are compatible arrays, the method copies `length` elements from `src[srcPos ...]` to `dest[destPos ...]`. **It mutates the destination array in place**, without allocating a new destination array.
 
-Ví dụ:
+Example:
 
 ```java
 int[] source = {10, 20, 30, 40};
@@ -252,10 +252,10 @@ int[] target = {0, 0, 0, 0, 0};
 
 System.arraycopy(source, 1, target, 2, 2);
 // target = [0, 0, 20, 30, 0]
-// source giữ nguyên.
+// source remains unchanged.
 ```
 
-**Ngữ nghĩa vùng chồng lấn:** nếu source và target là **cùng một array**, `arraycopy` thực hiện theo ngữ nghĩa như thể đã chụp dữ liệu nguồn vào một vùng tạm trước khi sao chép, nên kết quả không bị phá bởi việc overwrite ngay trong đoạn cần đọc.
+**Overlapping-region semantics:** if source and target are **the same array**, `arraycopy` behaves as if the source data were first copied into a temporary area before copying to the destination, so results are not corrupted by overwriting within the read region.
 
 ```java
 int[] a = {1, 2, 3, 4, 5};
@@ -263,22 +263,22 @@ System.arraycopy(a, 0, a, 1, 4);
 // [1, 1, 2, 3, 4]
 ```
 
-Kết quả này là bảo đảm của `System.arraycopy`, không phải mẹo phụ thuộc JVM.
+This outcome is guaranteed by `System.arraycopy`, not a JVM-specific trick.
 
-### 6.1. Kiểm tra chỉ số, độ dài và loại mảng
+### 6.1. Checking Indices, Length, and Array Types
 
-Các lỗi cần nhớ:
+Errors to remember:
 
-- `src` hoặc `dest` null → `NullPointerException`.
-- `srcPos < 0`, `destPos < 0`, `length < 0`, hoặc đoạn vượt kích thước → `IndexOutOfBoundsException`.
-- `src`/`dest` không phải mảng; trộn mảng primitive khác kiểu (`int[]` sang `long[]`); trộn mảng primitive với mảng tham chiếu → `ArrayStoreException`.
-- Với reference array mà một phần tử nguồn không thể gán vào runtime component type của đích → `ArrayStoreException`.
+- `src` or `dest` is null → `NullPointerException`.
+- `srcPos < 0`, `destPos < 0`, `length < 0`, or segment exceeds size → `IndexOutOfBoundsException`.
+- `src`/`dest` is not an array; mixing different primitive array types (`int[]` to `long[]`); mixing primitive and reference arrays → `ArrayStoreException`.
+- With reference arrays, when a source element cannot be assigned to the destination's runtime component type → `ArrayStoreException`.
 
-`System.arraycopy` **không thực hiện ép rộng tự động giữa các mảng primitive**. Ví dụ `int[]` không thể copy thẳng sang `long[]` chỉ vì từng `int` có thể mở rộng thành `long`; cần vòng lặp chuyển từng phần tử hoặc API chuyển đổi rõ ràng.
+`System.arraycopy` **does not perform automatic widening between primitive arrays**. For example, `int[]` cannot be copied directly to `long[]` just because an `int` widens to `long`; use an element-by-element loop or an explicit conversion API.
 
-### 6.2. Lỗi có thể xảy ra **sau khi một số ô đã copy**
+### 6.2. Errors Can Occur **After Some Slots Have Been Copied**
 
-Điểm rất quan trọng của hợp đồng `System.arraycopy`: khi cả hai là reference array và phần tử nguồn thứ `k` không tương thích với runtime component type của mảng đích, **các phần tử trước `k` đã được copy**, còn phần tử lỗi và những phần sau chưa thay đổi.
+A crucial detail of the `System.arraycopy` contract: when both are reference arrays and the `k`-th source element is incompatible with the destination array's runtime component type, **the elements before `k` have already been copied**, while the failing element and subsequent slots remain unmodified.
 
 ```java
 Object[] mixed = {"copied", Integer.valueOf(42), "not copied"};
@@ -292,13 +292,13 @@ try {
 }
 ```
 
-Đây là đoạn Java trong một method đã import `java.util.Arrays`. **Mảng đích đã thay đổi một phần** dù lời gọi ném `ArrayStoreException`. Nếu caller yêu cầu all-or-nothing, không thể chỉ `try/catch` rồi cho rằng dữ liệu cũ nguyên vẹn.
+This is Java code inside a method with `import java.util.Arrays`. **The destination array was partially modified** even though the call threw `ArrayStoreException`. If the caller requires all-or-nothing, you cannot just `try/catch` and assume old data is intact.
 
-**Phân biệt:** với lỗi kiểm tra phạm vi hoặc khác kiểu mảng primitive, tài liệu nêu đích **không bị sửa**; nhưng lỗi không tương thích của **một phần tử trong reference-array copy** có thể để lại prefix đã sao chép.
+**Distinction:** for bounds-check errors or differing primitive array types, documentation states the destination **is not modified**; however, incompatibility of **an element during a reference-array copy** can leave a copied prefix behind.
 
-## 7. `Arrays.sort` và `parallelSort` cũng thay đổi chính mảng
+## 7. `Arrays.sort` and `parallelSort` Also Mutate the Array Itself
 
-`Arrays.sort(a)` sắp thứ tự các phần tử **ngay trong mảng a**:
+`Arrays.sort(a)` orders the elements **directly inside array `a`**:
 
 ```java
 int[] values = {7, 2, 9, 1};
@@ -306,15 +306,15 @@ Arrays.sort(values);
 // values = [1, 2, 7, 9]
 ```
 
-Sắp một đoạn:
+Sorting a range:
 
 ```java
 int[] a = {10, 9, 5, 8, 7};
 Arrays.sort(a, 1, 4);
-// [10, 5, 8, 9, 7], chỉ đoạn [1,4) được sắp.
+// [10, 5, 8, 9, 7], only range [1,4) is sorted.
 ```
 
-Đối với object array, có thể dùng comparator:
+For object arrays, a comparator can be used:
 
 ```java
 String[] labels = {"bbb", "a", "cc"};
@@ -323,42 +323,42 @@ Arrays.sort(labels, Comparator.comparingInt(String::length)
 // [a, cc, bbb]
 ```
 
-Đây là đoạn minh họa trong method; cần import `java.util.*`. Comparator cần đúng luật, ổn định trong thời gian sort và tương thích dữ liệu; `Arrays.sort(T[], Comparator)` bảo đảm **stable sort** đối với các phần tử so bằng nhau. Các overload primitive không sử dụng Comparator object.
+This is an illustrative snippet inside a method; requires `import java.util.*`. The comparator must obey its contract, remain stable during the sort, and match the data; `Arrays.sort(T[], Comparator)` guarantees a **stable sort** for elements comparing equal. Primitive overloads do not take a `Comparator` object.
 
-**Xử lý lỗi:**
+**Error handling:**
 
-- Đoạn `fromIndex > toIndex` → `IllegalArgumentException`.
-- Đoạn nằm ngoài bounds → `ArrayIndexOutOfBoundsException`.
-- Natural ordering của object array yêu cầu phần tử có thể so sánh được; dữ liệu trộn kiểu không tương thích có thể ném `ClassCastException`.
-- Comparator vi phạm hợp đồng có thể dẫn đến `IllegalArgumentException` trong một số đường thực thi; đừng trông cậy exception được ném ở mọi dữ liệu sai.
-- Nếu code comparator hoặc API sorting thất bại, không nên suy diễn rằng mảng chắc chắn vẫn nguyên trạng, trừ khi một hợp đồng cụ thể bảo đảm.
+- Range `fromIndex > toIndex` → `IllegalArgumentException`.
+- Out-of-bounds range → `ArrayIndexOutOfBoundsException`.
+- Natural ordering of object arrays requires comparable elements; mixed incompatible types can throw `ClassCastException`.
+- A contract-violating comparator can cause `IllegalArgumentException` on some execution paths; do not rely on an exception being thrown for all bad inputs.
+- If comparator code or sorting API fails, do not assume the array remains completely untouched unless a specific contract guarantees it.
 
-`Arrays.parallelSort` cũng thay đổi chính mảng và có thể dùng tác vụ song song cùng vùng nhớ làm việc. Không mặc định “parallel luôn nhanh”; hiệu năng phụ thuộc số lượng phần tử, loại dữ liệu và chi phí xử lý.
+`Arrays.parallelSort` also mutates the array itself and may use parallel tasks plus temporary workspace. Do not assume "parallel is always fast"; performance depends on element count, data type, and comparison cost.
 
-### 7.1. `Stream.sorted` là thao tác khác
+### 7.1. `Stream.sorted` Is a Different Operation
 
 ```java
 int[] original = {3, 1, 2};
 int[] sortedCopy = Arrays.stream(original).sorted().toArray();
-// original vẫn là [3, 1, 2].
-// sortedCopy là [1, 2, 3].
+// original is still [3, 1, 2].
+// sortedCopy is [1, 2, 3].
 ```
 
-Một pipeline Stream mới tạo kết quả qua `toArray`, không sửa tự động nguồn ban đầu. Nếu mục tiêu là **in-place**, dùng `Arrays.sort(original)` thay vì trông chờ `Stream.sorted()` thay array nguồn.
+A new Stream pipeline produces a result via `toArray`, without mutating the original source. When the goal is **in-place**, use `Arrays.sort(original)` rather than expecting `Stream.sorted()` to change the source array.
 
-## 8. `Arrays.copyOf`, `copyOfRange` và `clone()` không phải cập nhật tại chỗ
+## 8. `Arrays.copyOf`, `copyOfRange`, and `clone()` Are Not In-Place Updates
 
-Các API trả mảng mới:
+APIs that return a new array:
 
-| API | Hành vi | Cảnh báo |
+| API | Behavior | Warning |
 | --- | --- | --- |
-| `a.clone()` | Bản sao mảng mới cùng số phần tử | Shallow nếu phần tử chứa tham chiếu |
-| `Arrays.copyOf(a, n)` | Mảng mới dài `n`, cắt bớt hoặc đệm giá trị mặc định | Không đổi length của mảng cũ |
-| `Arrays.copyOfRange(a, from, to)` | Mảng mới với đoạn `[from,to)` | `to` có thể vượt length và được đệm mặc định |
-| `System.arraycopy(src,...,dest,...)` | Ghi vào mảng dest **đã tồn tại** | Có thể làm thay đổi một phần nếu lỗi phần tử tham chiếu |
-| `Arrays.fill` / `Arrays.sort` / `Arrays.setAll` | Thay đổi mảng được truyền vào | Không tự tạo mảng kết quả độc lập |
+| `a.clone()` | New array copy with same element count | Shallow if elements hold references |
+| `Arrays.copyOf(a, n)` | New array of length `n`, truncated or padded with default values | Does not change old array's `length` |
+| `Arrays.copyOfRange(a, from, to)` | New array with range `[from,to)` | `to` may exceed `length` and be padded with defaults |
+| `System.arraycopy(src,...,dest,...)` | Writes into **existing** `dest` array | May cause partial mutation on reference-element type failure |
+| `Arrays.fill` / `Arrays.sort` / `Arrays.setAll` | Mutates the passed-in array | Does not create an independent result array |
 
-Ví dụ:
+Example:
 
 ```java
 int[] data = {1, 2, 3};
@@ -367,13 +367,13 @@ int[] sub = Arrays.copyOfRange(data, 1, 5);     // [2, 3, 0, 0]
 int[] copy = data.clone();                      // [1, 2, 3]
 ```
 
-**Bẫy `copyOfRange`:** một số người cho rằng `to` lớn hơn length chắc chắn phải lỗi. Với `Arrays.copyOfRange`, `to` có thể vượt độ dài ban đầu và kết quả được **đệm số 0** cho primitive số hoặc `null` cho object. Tuy nhiên `from` vẫn phải hợp lệ, `from <= to`, và độ dài yêu cầu vẫn phải hợp lệ/khả thi.
+**`copyOfRange` trap:** some assume `to` greater than `length` must always fail. With `Arrays.copyOfRange`, `to` can exceed the original length and the result is **padded with zeros** for numeric primitives or `null` for objects. However, `from` must still be valid, `from <= to`, and the requested length must be valid/feasible.
 
-**Phân biệt “array mới” với “deep copy”:** với `T[]`, `copyOf`/`clone` chỉ sao chép tham chiếu của từng phần tử, không clone các object bên trong.
+**Distinguish "new array" from "deep copy":** for `T[]`, `copyOf`/`clone` only copy each element's reference without cloning inner objects.
 
-### 8.1. Nếu phải thay đổi độ dài
+### 8.1. When You Must Change Length
 
-Mảng Java có `length` cố định từ khi khởi tạo. Để có “mảng dài hơn”:
+Java arrays have a fixed `length` from creation. To get a "longer array":
 
 ```java
 int[] old = {1, 2};
@@ -381,13 +381,13 @@ int[] extended = Arrays.copyOf(old, 3); // [1, 2, 0]
 extended[2] = 3;                        // [1, 2, 3]
 ```
 
-Bản thân `old` không dài ra. Nếu một biến khác vẫn trỏ `old`, biến đó thấy mảng cũ. Nếu ứng dụng cần thêm/xóa thường xuyên, dùng collection thay vì lặp lại quá nhiều lần copy mảng.
+`old` itself does not grow. If another variable still points to `old`, it sees the old array. If the application frequently adds/removes elements, use a collection instead of copying arrays repeatedly.
 
-## 9. Bảo đảm khi thất bại: validation, staging và commit
+## 9. Guarantees on Failure: Validation, Staging, and Commit
 
-### 9.1. “Đã catch exception” không đồng nghĩa “đã rollback”
+### 9.1. "Catching an Exception" Does Not Mean "Rolled Back"
 
-Giả sử:
+Suppose:
 
 ```java
 int[] amounts = {1, 2, 3};
@@ -396,69 +396,69 @@ for (int i = 0; i < amounts.length; i++) {
 }
 ```
 
-Với `int`, hai phần tử đầu biến thành 1.000.000.000 và 2.000.000.000, sau đó phần tử 3 gây `ArithmeticException` do overflow. **Mảng có thể đã thay đổi một phần trước khi exception được ném**. Câu lệnh `catch (ArithmeticException ex)` không tự khôi phục các giá trị trước đó.
+With `int`, the first two elements become 1,000,000,000 and 2,000,000,000, and then element 3 triggers `ArithmeticException` due to overflow. **The array may have been partially mutated before the exception is thrown**. `catch (ArithmeticException ex)` does not automatically restore previous values.
 
-**Các mức bảo đảm cần phân biệt:**
+**Guarantee levels to distinguish:**
 
-| Mức | Ý nghĩa |
+| Level | Meaning |
 | --- | --- |
-| Không kiểm soát | Một phần tử có thể đổi trước khi lỗi, caller phải kiểm tra lại trạng thái |
-| Kiểm tra trước | Hạn chế lỗi phạm vi/định dạng nhưng không xử lý được mọi lỗi giữa phép biến đổi |
-| Staging trên bản sao | Nếu phép tính lỗi trước commit, mảng gốc giữ nguyên |
-| Atomic đối với nhiều thread | Những thread khác chỉ quan sát toàn bộ trạng thái cũ **hoặc** mới; đòi hỏi thiết kế đồng bộ/phát hành snapshot riêng, không tự có từ `arraycopy` |
+| Uncontrolled | Some elements may change before error; caller must re-check state |
+| Pre-validation | Prevents bounds/format errors but cannot prevent all mid-transform failures |
+| Staging on a copy | If computation fails before commit, original array remains intact |
+| Atomic across threads | Other threads observe either the entire old state **or** new state; requires dedicated synchronization/snapshot publication, not provided by `arraycopy` |
 
-### 9.2. Thiết kế staging cho một mảng `int[]`
+### 9.2. Staging Design for an `int[]` Array
 
-Một cách hữu ích khi caller sở hữu độc quyền mảng trong lúc cập nhật:
+A useful pattern when the caller has exclusive ownership during the update:
 
 ```java
 static void updateAllOrKeep(int[] array, IntUnaryOperator transform) {
     Objects.requireNonNull(array);
     Objects.requireNonNull(transform);
 
-    int[] staged = array.clone(); // Bản sao làm việc.
+    int[] staged = array.clone(); // Working copy.
 
     for (int i = 0; i < staged.length; i++) {
         staged[i] = transform.applyAsInt(staged[i]);
     }
 
-    // Chỉ commit sau khi TẤT CẢ phần tử tính xong.
+    // Commit only after ALL elements succeed.
     System.arraycopy(staged, 0, array, 0, array.length);
 }
 ```
 
-Đây là đoạn method có thể đưa vào class, cần import `java.util.Objects` và `java.util.function.IntUnaryOperator`. Trong điều kiện mảng gốc không bị tác động đồng thời, nếu `transform` ném exception thì đoạn `arraycopy` **chưa chạy**, nên mảng gốc được giữ nguyên.
+This method snippet can go inside a class and requires `import java.util.Objects` and `import java.util.function.IntUnaryOperator`. Provided the original array is not concurrently modified, if `transform` throws an exception then `arraycopy` **has not run**, so the original array stays intact.
 
-Với mảng `int[]` cùng độ dài đã biết, bước commit không bị lỗi chuyển kiểu phần tử. Nhưng đây vẫn không phải **transaction đa luồng**: một thread đọc mảng đồng thời trong lúc `arraycopy` ghi có thể nhìn thấy trạng thái hỗn hợp. Muốn cung cấp snapshot đồng nhất cho reader, thiết kế theo bất biến + thay thế **tham chiếu snapshot** an toàn (ví dụ qua `volatile` hoặc `AtomicReference`) hoặc khóa phù hợp.
+With `int[]` of identical known length, the commit step cannot fail due to element type conversion. Yet this is still not a **multithreaded transaction**: a thread reading the array concurrently while `arraycopy` writes can observe a mixed state. To give readers a consistent snapshot, design around immutability + safe **snapshot reference** replacement (e.g. via `volatile` or `AtomicReference`) or proper locking.
 
-**Giới hạn khác:** hàm `transform` cần làm việc trên giá trị truyền vào và không tự sửa `array` hay dữ liệu bên ngoài. Nếu `transform` có side effect ngoài mảng gốc, staging không thể rollback những side effect đó.
+**Another limit:** `transform` must operate on the passed value without mutating `array` or external data. If `transform` has side effects outside the original array, staging cannot roll back those side effects.
 
-### 9.3. Hai lựa chọn thay thế
+### 9.3. Two Alternatives
 
-- **Prevalidate toàn bộ dữ liệu:** thích hợp khi có thể chứng minh thao tác còn lại không lỗi sau bước kiểm tra, không tiêu tốn bản sao; vẫn phải hiểu ngoại lệ có thể xảy ra trong code khác.
-- **Trả mảng mới thay vì sửa input:** viết `int[] result = ...` rồi trả `result`; caller chủ động quyết định thay tham chiếu của mình. Đây thường là thiết kế dễ lý luận hơn khi cần giữ input bất biến.
+- **Prevalidate all data:** suitable when you can prove the remaining operation cannot fail after checking, avoiding a copy; still understand exceptions can occur in other code.
+- **Return a new array instead of mutating input:** write `int[] result = ...` and return `result`; the caller decides whether to update its reference. This is often easier to reason about when keeping inputs immutable.
 
-Không nhất thiết mọi phép `a[i] = x` đều cần staging. Chỉ áp dụng khi việc thay đổi một phần thật sự gây lỗi nghiệp vụ và chi phí copy hợp lý.
+Not every `a[i] = x` assignment needs staging. Apply it only when partial mutation causes real business harm and copy cost is reasonable.
 
-## 10. Object array, covariance và `ArrayStoreException`
+## 10. Object Arrays, Covariance, and `ArrayStoreException`
 
-Mảng tham chiếu trong Java có tính **covariance**: có thể gán `String[]` vào một biến `Object[]`:
+Reference arrays in Java are **covariant**: a `String[]` can be assigned to an `Object[]` variable:
 
 ```java
 Object[] objects = new String[2];
 objects[0] = "OK";
 
-// Dòng này biên dịch được nhưng lỗi khi chạy:
+// This line compiles but fails at runtime:
 // objects[1] = Integer.valueOf(42);
 ```
 
-**Vì sao?** Kiểu compile-time của biến là `Object[]`, nhưng đối tượng mảng thật có runtime component type là `String`. Java kiểm tra giá trị gán tại runtime và ném `ArrayStoreException` nếu không hợp lệ.
+**Why?** The variable's compile-time type is `Object[]`, yet the actual array object has runtime component type `String`. Java checks the assigned value at runtime and throws `ArrayStoreException` if invalid.
 
-Điều này khác với `List<String>` và `List<Object>`: generic collections thường không covariant theo cách tương tự. Đừng ép kiểu mảng hoặc dùng `Object[]` để bỏ qua kiểm tra kiểu rồi trông chờ mọi giá trị được lưu an toàn.
+This differs from `List<String>` and `List<Object>`: generic collections are not covariant in the same way. Do not cast array types or use `Object[]` to bypass type checking and expect any value to store safely.
 
-### 10.1. Mảng đa chiều là mảng của mảng
+### 10.1. Multidimensional Arrays Are Arrays of Arrays
 
-`int[][]` là một mảng có phần tử là `int[]`. Java cho phép dạng “răng cưa” (jagged), các hàng có độ dài khác nhau:
+`int[][]` is an array whose elements are `int[]`. Java allows "jagged" forms where rows have different lengths:
 
 ```java
 int[][] grid = {{1, 2, 3}, {4}};
@@ -467,9 +467,9 @@ int[][] grid = {{1, 2, 3}, {4}};
 // grid[1].length == 1
 ```
 
-Khi đọc hoặc sửa, đừng luôn dùng `grid[0].length` làm chiều rộng của mọi hàng. Mỗi row có thể là `null` hoặc độ dài riêng nếu dữ liệu cho phép, nên kiểm tra ở đúng cấp.
+When reading or mutating, do not always assume `grid[0].length` is the width of every row. Each row can be `null` or have its own length if allowed by the data, so validate at the appropriate level.
 
-### 10.2. Shallow copy không bảo vệ các hàng bên trong
+### 10.2. Shallow Copy Does Not Protect Inner Rows
 
 ```java
 int[][] grid = {{1, 2}, {3}};
@@ -479,41 +479,41 @@ outerOnly[0][0] = 99;
 System.out.println(grid[0][0]); // 99
 ```
 
-`grid.clone()` chỉ sao chép mảng ngoài; `outerOnly[0]` và `grid[0]` vẫn trỏ tới **cùng mảng con**.
+`grid.clone()` copies only the outer array; `outerOnly[0]` and `grid[0]` still point to **the same inner subarray**.
 
-Nếu tất cả row đều không null và bạn cần bản sao từng row:
+If all rows are non-null and you need a copy of each row:
 
 ```java
 int[][] deepRows = Arrays.stream(grid)
         .map(row -> row.clone())
         .toArray(int[][]::new);
 deepRows[0][0] = 123;
-// grid[0][0] vẫn là 99.
+// grid[0][0] is still 99.
 ```
 
-Đây là **deep copy ở cấp các mảng `int[]` bên trong**, phù hợp với `int[][]`. Nếu mảng nhiều chiều chứa **object mutable**, cần clone/copy cả object theo chính sách riêng; chỉ `row.clone()` vẫn là shallow ở cấp object.
+This is a **deep copy at the inner `int[]` level**, appropriate for `int[][]`. If a multidimensional array holds **mutable objects**, objects must also be cloned/copied per domain policy; `row.clone()` alone is still shallow at the object level.
 
-## 11. Bảng xử lý ngoại lệ khi sửa mảng
+## 11. Exception Handling Table When Mutating Arrays
 
-| Lỗi | Tình huống điển hình | Thay đổi có thể đã xảy ra? | Cách phòng tránh |
+| Error | Typical scenario | Could mutation already have occurred? | Prevention |
 | --- | --- | --- | --- |
-| `ArrayIndexOutOfBoundsException` | `a[a.length] = 1`, `a[-1]` | Với một gán đơn lẻ bị lỗi thì ô đích không được ghi; nếu đang ở giữa vòng lặp, ô trước có thể đã đổi | Kiểm tra index/range trước vòng lặp |
-| `IndexOutOfBoundsException` | `Objects.checkIndex` hoặc `System.arraycopy` phạm vi không hợp lệ | Phụ thuộc API; `arraycopy` quy định đích không đổi với lỗi phạm vi | Dùng `checkIndex`/`checkFromIndexSize` trước |
-| `NullPointerException` | `a[0]` khi `a == null`, truyền null cho `Arrays.fill` | Có thể nếu lỗi ở giữa chuỗi thao tác khác | `Objects.requireNonNull` và hợp đồng đầu vào rõ |
-| `NegativeArraySizeException` | `new int[-1]` | Không tạo được mảng mới | Xác thực size >= 0 trước khi cấp phát |
-| `ArrayStoreException` | Lưu Integer vào mảng runtime `String[]`, hoặc `arraycopy` phần tử tham chiếu không tương thích | `arraycopy` có thể đã copy prefix hợp lệ | Chọn đúng runtime type; validate hoặc staging |
-| `IllegalArgumentException` | `Arrays.sort/fill(a, from, to)` với `from > to` | Thao tác cụ thể sẽ kiểm tra phạm vi; không áp quy tắc đó cho mọi mã tự viết | Kiểm tra thứ tự biên |
-| `ArithmeticException` | `Math.addExact`/`multiplyExact` bị overflow | Một vòng lặp in-place có thể đã sửa các phần trước | Kiểm tra độ rộng, staging, kiểu lớn hơn |
-| `ClassCastException` | Object array sort theo natural order nhưng phần tử không so sánh được với nhau | Không tự bảo đảm array hoàn toàn chưa đổi | Kiểm tra kiểu và comparator |
-| `UnsupportedOperationException` | Cố `add` trên `Arrays.asList`, không phải do array trực tiếp | Không thể thay đổi kích thước list view | Phân biệt view fixed-size với collection dynamic |
+| `ArrayIndexOutOfBoundsException` | `a[a.length] = 1`, `a[-1]` | For a failing single assignment, target slot is not written; inside a loop, earlier slots may have changed | Validate index/range before the loop |
+| `IndexOutOfBoundsException` | `Objects.checkIndex` or invalid `System.arraycopy` range | API-dependent; `arraycopy` specifies destination unchanged on range errors | Use `checkIndex`/`checkFromIndexSize` beforehand |
+| `NullPointerException` | `a[0]` when `a == null`, passing null to `Arrays.fill` | Possible if error occurs partway through another sequence | `Objects.requireNonNull` and clear input contracts |
+| `NegativeArraySizeException` | `new int[-1]` | New array not created | Validate `size >= 0` before allocating |
+| `ArrayStoreException` | Storing `Integer` into runtime `String[]`, or incompatible reference element in `arraycopy` | `arraycopy` may already have copied valid prefix | Choose exact runtime type; validate or stage |
+| `IllegalArgumentException` | `Arrays.sort/fill(a, from, to)` with `from > to` | Specific operation checks range; rule does not auto-apply to custom code | Validate bound order |
+| `ArithmeticException` | `Math.addExact`/`multiplyExact` overflow | An in-place loop may already have modified earlier elements | Check range/width, stage, use wider type |
+| `ClassCastException` | Object array natural-order sort with mutually incomparable elements | Does not guarantee array is completely untouched | Check types and comparator |
+| `UnsupportedOperationException` | Trying `add` on `Arrays.asList`, not directly from array | Fixed-size list view cannot be resized | Distinguish fixed-size view from dynamic collection |
 
-**Không dùng exception làm điều khiển vòng lặp thông thường.** Ví dụ cứ gán `a[i]` cho đến khi ném `ArrayIndexOutOfBoundsException` là thiết kế khó hiểu và có thể che lỗi. Dùng `for (int i=0; i<a.length; i++)` hoặc kiểm tra trước.
+**Do not use exceptions for normal loop control.** For instance, assigning `a[i]` until `ArrayIndexOutOfBoundsException` is thrown is confusing design and can mask bugs. Use `for (int i=0; i<a.length; i++)` or pre-validate.
 
-**Không bắt `Exception`/`RuntimeException` rộng chỉ để nuốt lỗi rồi tiếp tục dùng một mảng có thể đã hỏng trạng thái.** Hãy ghi rõ nguyên nhân, quy định có được retry/rollback hay không, và giữ bất biến nghiệp vụ nếu thao tác quan trọng.
+**Do not catch broad `Exception`/`RuntimeException` just to swallow errors and continue using an array that may be in a broken state.** Record the cause clearly, define whether retry/rollback applies, and preserve business invariants for critical operations.
 
-## 12. Chương trình Java 17+ đầy đủ và kiểm thử được
+## 12. Complete, Testable Java 17+ Program
 
-Tạo tệp **`InPlaceArrayDemo.java`** với nội dung dưới đây:
+Create the file **`InPlaceArrayDemo.java`** with the following contents:
 
 ```java
 import java.util.*;
@@ -577,7 +577,7 @@ public class InPlaceArrayDemo {
         System.out.println("paddedRange=" +
                 Arrays.toString(Arrays.copyOfRange(values, 1, 5)));
 
-        // Một ArrayStoreException có thể xảy ra SAU khi copy prefix.
+        // An ArrayStoreException can occur AFTER copying a prefix.
         String[] destination = {"start", "stay", "end"};
         Object[] mixed = {
                 "copied", Integer.valueOf(42), "not copied"
@@ -591,7 +591,7 @@ public class InPlaceArrayDemo {
                     Arrays.toString(destination));
         }
 
-        // Kiểu thật của mảng khác với kiểu biến Object[].
+        // Actual runtime array type differs from Object[] variable type.
         Object[] covariant = new String[2];
         covariant[0] = "fine";
         try {
@@ -601,7 +601,7 @@ public class InPlaceArrayDemo {
             System.out.println("covariantStoreCaught=true");
         }
 
-        // Copy mảng ngoài là shallow.
+        // Outer array copy is shallow.
         int[][] grid = {{1, 2}, {3}};
         int[][] shallow = grid.clone();
         shallow[0][0] = 99;
@@ -613,7 +613,7 @@ public class InPlaceArrayDemo {
         deep[0][0] = 123;
         System.out.println("deepCopyKeepsSource=" + grid[0][0]);
 
-        // Staging ngăn phép tính lỗi làm thay đổi một phần mảng gốc.
+        // Staging prevents a failing calculation from partially mutating the original array.
         int[] atomicish = {1, 2, 3};
         try {
             updateAllOrKeep(atomicish,
@@ -627,12 +627,12 @@ public class InPlaceArrayDemo {
         System.out.println("successfulStagedUpdate=" +
                 Arrays.toString(atomicish));
 
-        // Pure generator: mỗi index cho kết quả độc lập.
+        // Pure generator: each index yields an independent result.
         int[] parallel = new int[5];
         Arrays.parallelSetAll(parallel, i -> i * i);
         System.out.println("parallelSetAll=" + Arrays.toString(parallel));
 
-        // Không dựa vào mảng ở trạng thái nào sau lỗi setAll.
+        // Do not rely on the array being in any state after setAll fails.
         int[] uncertain = {9, 9, 9, 9};
         boolean failureCaught = false;
         try {
@@ -648,7 +648,7 @@ public class InPlaceArrayDemo {
         check(failureCaught, "setAll failure");
         System.out.println("setAllFailureCaught=" + failureCaught);
 
-        // View cố định kích thước được backing bởi String[].
+        // Fixed-size view backed by String[].
         String[] names = {"A", "B"};
         List<String> view = Arrays.asList(names);
         view.set(0, "Z");
@@ -660,14 +660,14 @@ public class InPlaceArrayDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac InPlaceArrayDemo.java
 java InPlaceArrayDemo
 ```
 
-**Stdout mong đợi (chính xác):**
+**Expected stdout (exact):**
 
 ```text
 aliasMutatesOriginal=[4, 9, 3]
@@ -691,93 +691,93 @@ asListBackedArray=[Z, B]
 ALL CHECKS PASSED
 ```
 
-### 12.1. Giải thích dữ liệu và thứ tự thay đổi
+### 12.1. Explaining the Data and Mutation Order
 
-1. `alias` trỏ đến cùng mảng với `values`; thay `alias[1]` làm `values` đổi thành `[4,9,3]`.
-2. `copy = values.clone()` tạo mảng khác; `copy[0]=99` không thay đổi `values[0]`.
-3. `Arrays.fill(values,1,3,7)` thay đúng hai ô index 1 và 2.
-4. `arraycopy(values,0,values,1,2)` cho `[4,4,7]` vì mảng nguồn/đích chồng lấn được xử lý an toàn.
-5. `Arrays.sort` thay mảng tại chỗ; `Arrays.setAll(values,i->i*10)` ghi giá trị theo **index**, không nhân đôi số cũ.
-6. `Objects.checkIndex(2,3)` chấp nhận index 2; index 3 bị chặn **trước khi ghi**. `copyOfRange(values,1,5)` tạo mảng mới và đệm hai ô bằng zero.
-7. `System.arraycopy` với `Object[]` chứa `Integer` vào `String[]` bị `ArrayStoreException` sau khi phần tử `"copied"` đã được copy. Đó là chứng cứ một lời gọi thất bại không nhất thiết để đích nguyên trạng.
-8. Biến `Object[]` trỏ đến đối tượng `String[]` không cho phép lưu Integer. Runtime type được kiểm tra khi gán.
-9. `grid.clone()` chỉ copy mảng ngoài, nên sửa row qua shallow copy tác động vào grid. Copy từng row bằng `row.clone()` tách các mảng con.
-10. `Math.multiplyExact(3,1_000_000_000)` vượt `int`. Vì phép tính diễn ra trên `staged`, `atomicish` vẫn là `[1,2,3]`. Lần biến đổi an toàn nhân 10 mới được commit, ra `[10,20,30]`.
-11. `parallelSetAll` dùng hàm chỉ phụ thuộc index nên cho kết quả chính xác bất kể thứ tự các tác vụ. Lỗi từ `setAll` được bắt nhưng **không có assertion về trạng thái mảng uncertain sau thất bại**.
-12. `Arrays.asList(names)` trả List view backed by array: `view.set(0,"Z")` thay `names[0]`. View này có kích thước cố định, khác một `ArrayList` có thể thêm phần tử.
+1. `alias` points to the same array as `values`; modifying `alias[1]` changes `values` to `[4,9,3]`.
+2. `copy = values.clone()` creates a different array; `copy[0]=99` does not modify `values[0]`.
+3. `Arrays.fill(values,1,3,7)` replaces exactly two slots at indices 1 and 2.
+4. `arraycopy(values,0,values,1,2)` produces `[4,4,7]` because overlapping source/target ranges are handled safely.
+5. `Arrays.sort` mutates the array in place; `Arrays.setAll(values,i->i*10)` writes values by **index**, rather than multiplying old numbers.
+6. `Objects.checkIndex(2,3)` accepts index 2; index 3 is blocked **before writing**. `copyOfRange(values,1,5)` creates a new array and pads two slots with zeros.
+7. `System.arraycopy` from an `Object[]` containing `Integer` into `String[]` fails with `ArrayStoreException` after `"copied"` was already copied. That proves a failing call does not necessarily leave the destination intact.
+8. An `Object[]` variable pointing to a `String[]` object rejects storing an `Integer`. Runtime type is checked on assignment.
+9. `grid.clone()` copies only the outer array, so mutating a row via the shallow copy affects `grid`. Cloning each row with `row.clone()` isolates the inner arrays.
+10. `Math.multiplyExact(3,1_000_000_000)` overflows `int`. Because computation ran on `staged`, `atomicish` stays `[1,2,3]`. The safe multiply-by-10 transform commits, producing `[10,20,30]`.
+11. `parallelSetAll` uses a function depending only on index, yielding accurate results regardless of task order. The error from `setAll` is caught, yet **no assertion is made about `uncertain`'s state after failure**.
+12. `Arrays.asList(names)` returns a List view backed by the array: `view.set(0,"Z")` mutates `names[0]`. This view has fixed size, unlike an `ArrayList` that supports adding elements.
 
-### 12.2. Những gì ví dụ cố ý không hứa
+### 12.2. What the Example Deliberately Does Not Promise
 
-- Không hứa rằng `parallelSetAll` nhanh hơn `setAll`.
-- Không hứa mảng được rollback sau exception từ generator.
-- Không hứa staging + `System.arraycopy` là nguyên tử nếu có thread khác đang đọc mảng cùng lúc.
-- Không hứa `Arrays.copyOf` tạo deep copy cho object array.
-- Không in một thông báo lỗi hoặc stack trace JVM cố định: chúng có thể thay đổi theo phiên bản JDK.
+- Does not promise `parallelSetAll` is faster than `setAll`.
+- Does not promise the array is rolled back after a generator exception.
+- Does not promise staging + `System.arraycopy` is atomic if another thread reads the array concurrently.
+- Does not promise `Arrays.copyOf` creates a deep copy for object arrays.
+- Does not print fixed JVM error messages or stack traces: those can vary across JDK versions.
 
-## 13. `Arrays.asList` cũng có tác động “backed by array”
+## 13. `Arrays.asList` Also Has "Backed by Array" Effects
 
-Trong Java, `Arrays.asList(T... a)` trả một List có kích thước cố định **được hỗ trợ trực tiếp bởi mảng tham chiếu đã truyền vào**. Khi gọi `set(index,value)`, mảng nguồn thay đổi và ngược lại:
+In Java, `Arrays.asList(T... a)` returns a fixed-size List **backed directly by the passed reference array**. Calling `set(index,value)` mutates the source array and vice versa:
 
 ```java
 String[] names = {"A", "B"};
 List<String> backed = Arrays.asList(names);
 
-backed.set(1, "C");           // names bây giờ [A, C].
+backed.set(1, "C");           // names is now [A, C].
 names[0] = "Z";               // backed.get(0) == "Z".
 // backed.add("D");           // UnsupportedOperationException.
 ```
 
-Đây là đoạn Java trong method đã import `java.util.*`. Điều này dễ gây lỗi khi caller tưởng `Arrays.asList` “copy thành List độc lập”.
+This is Java code inside a method with `import java.util.*`. This commonly causes bugs when callers think `Arrays.asList` "copies into an independent List".
 
-**Đặc biệt với primitive array:**
+**Especially with primitive arrays:**
 
 ```java
 int[] ints = {1, 2, 3};
 List<int[]> oneElement = Arrays.asList(ints);
-int size = oneElement.size(); // 1, không phải 3.
+int size = oneElement.size(); // 1, not 3.
 ```
 
-Vì `int[]` không phải `Integer[]`, phương thức generic nhìn cả mảng primitive như **một phần tử tham chiếu**. Muốn một List<Integer> thực sự, có thể `Arrays.stream(ints).boxed().toList()`; cách đó tạo list object riêng từ các giá trị và không làm một backing view thay đổi cùng mảng primitive.
+Because `int[]` is not `Integer[]`, the generic varargs method treats the entire primitive array as **a single reference element**. To get a true `List<Integer>`, you can use `Arrays.stream(ints).boxed().toList()`; that creates an independent object list from the values rather than a backing view coupled to the primitive array.
 
-`Stream.toList()` trong Java 17+ trả một list không sửa được. Đừng lẫn nó với `Arrays.asList` fixed-size backed view.
+`Stream.toList()` in Java 17+ returns an unmodifiable list. Do not confuse it with `Arrays.asList`'s fixed-size backed view.
 
-## 14. An toàn luồng và chia sẻ mảng
+## 14. Thread Safety and Sharing Arrays
 
-**Mảng Java không tự đồng bộ các thao tác đọc/ghi theo một hợp đồng thread-safe**. Hai thread cùng thao tác `a[i]++` có thể mất cập nhật vì đó là tổ hợp đọc–cộng–ghi chứ không phải một primitive operation nguyên tử.
+**Java arrays do not automatically synchronize read/write operations under a thread-safe contract**. Two threads concurrently executing `a[i]++` can lose updates because it is a compound read-add-write sequence rather than a single atomic primitive operation.
 
-Với ứng dụng có nhiều thread, cân nhắc:
+In multithreaded applications, consider:
 
-- **Không chia sẻ mảng mutable:** mỗi tác vụ dùng dữ liệu riêng, sau đó kết hợp kết quả dưới quyền sở hữu rõ ràng.
-- **Khóa thích hợp:** đồng bộ mọi đường truy cập mảng dưới cùng lock khi cần trạng thái nhất quán.
-- **AtomicIntegerArray/AtomicLongArray:** hỗ trợ cập nhật nguyên tử cho phần tử primitive tương ứng khi yêu cầu phù hợp; không đồng nghĩa giao dịch nhiều phần tử.
-- **Snapshot bất biến theo phiên bản:** tính mảng mới rồi **công bố tham chiếu snapshot** bằng cơ chế có quan hệ happens-before thích hợp (ví dụ `volatile` reference/`AtomicReference`), các reader dùng cùng snapshot không sửa.
+- **Do not share mutable arrays:** each task works on separate data, then combines results under clear ownership.
+- **Appropriate locking:** synchronize every access path to the array under the same lock when consistent state is required.
+- **`AtomicIntegerArray`/`AtomicLongArray`:** support atomic updates on individual primitive elements when needed; not equivalent to multi-element transactions.
+- **Versioned immutable snapshots:** compute a new array and **publish the snapshot reference** via a mechanism with proper happens-before semantics (e.g., a `volatile` reference/`AtomicReference`), while readers do not mutate the snapshot.
 
-**Lưu ý:** Một biến `volatile int[] array` làm thao tác **đọc/ghi tham chiếu** có ngữ nghĩa volatile, chứ không tự biến mọi `array[index]` thành thao tác volatile. Nếu vẫn mutate cùng object array, các truy cập phần tử không tự được đồng bộ.
+**Note:** A `volatile int[] array` variable gives **reads/writes of the reference** volatile semantics, not turning every `array[index]` into a volatile access. If the same array object is mutated, element accesses are not automatically synchronized.
 
-`Arrays.parallelSetAll` tự phối hợp việc điền giá trị theo từng chỉ số của một lời gọi, nhưng generator vẫn phải thỏa điều kiện không can thiệp và không sử dụng trạng thái mutable dùng chung tùy tiện. Không dùng nó để làm “parallel increment” nhiều thread trên cùng một ô.
+`Arrays.parallelSetAll` coordinates filling values by index within one call, yet the generator must still obey non-interference and avoid arbitrary shared mutable state. Do not use it to perform a multithreaded "parallel increment" on the same slot.
 
-## 15. Checklist kiểm thử sau khi sửa mảng
+## 15. Post-Mutation Testing Checklist
 
-| Tình huống | Kỳ vọng cần khẳng định |
+| Scenario | Expectation to verify |
 | --- | --- |
-| Mảng rỗng | Không truy cập index 0; thao tác trên đoạn rỗng hợp lệ khi API hỗ trợ |
-| Mảng một phần tử | Index 0 hợp lệ, index 1 không hợp lệ |
-| Biên trái/phải | `from` inclusive, `to` exclusive; xử lý `from==to` |
-| Mảng null | Bắt lỗi đầu vào trước khi có side effect khác |
-| Aliasing | Sửa qua alias tác động vào cùng array; bản sao một chiều riêng thì không |
-| `Arrays.fill` | Chỉ đoạn mục tiêu bị thay, phần ngoài đoạn được giữ |
-| `System.arraycopy` có overlap | Kết quả như sao chép qua vùng tạm |
-| `System.arraycopy` sai type phần tử | Có thể copy được prefix trước khi exception |
-| `Arrays.setAll` bị exception | Không dùng trạng thái sau lỗi nếu hợp đồng không định nghĩa; thiết kế lại nếu cần rollback |
-| Staging với phép biến đổi gây overflow | Mảng gốc giữ nguyên vì commit chưa chạy |
-| Mảng hai chiều | Test row có chiều dài khác, shallow và deep copy |
-| Object-array covariance | Runtime type check ném `ArrayStoreException` |
-| Sorting | Dữ liệu đúng thứ tự, phần ngoài đoạn sort không đổi |
-| Nhiều thread | Có chiến lược đồng bộ/ownership rõ, không test dựa trên một lịch chạy may mắn |
+| Empty array | No access to index 0; empty-range operations valid where API supports |
+| Single-element array | Index 0 valid, index 1 invalid |
+| Left/right bounds | `from` inclusive, `to` exclusive; handle `from==to` |
+| Null array | Catch invalid input before any other side effect |
+| Aliasing | Mutation via alias affects the same array; a separate 1D copy does not |
+| `Arrays.fill` | Only target segment changes, outside segment preserved |
+| Overlapping `System.arraycopy` | Result matches copying through a temporary buffer |
+| `System.arraycopy` element type mismatch | May copy a prefix before throwing exception |
+| `Arrays.setAll` throws exception | Do not use post-error state if undefined by contract; redesign if rollback is needed |
+| Staging with overflowing transform | Original array stays intact because commit did not execute |
+| Two-dimensional array | Test rows of different lengths, shallow vs. deep copy |
+| Object-array covariance | Runtime type check throws `ArrayStoreException` |
+| Sorting | Data in proper order, elements outside sorted range unchanged |
+| Multiple threads | Explicit synchronization/ownership strategy, no tests relying on a lucky schedule |
 
-**Dùng `Arrays.equals` cho mảng một chiều** thay vì `array1.equals(array2)`: mảng không override `Object.equals` để so nội dung. Với mảng lồng nhau, cân nhắc `Arrays.deepEquals`; với log/test, `Arrays.deepToString` giúp xem cấu trúc lồng.
+**Use `Arrays.equals` for 1D arrays** instead of `array1.equals(array2)`: arrays do not override `Object.equals` for content comparison. For nested arrays, consider `Arrays.deepEquals`; for logs/tests, `Arrays.deepToString` helps inspect nested structures.
 
-Ví dụ:
+Example:
 
 ```java
 int[] a = {1, 2};
@@ -787,22 +787,22 @@ boolean valuesEqual = Arrays.equals(a, b); // true
 boolean sameObject = a == b;               // false
 ```
 
-Hai phép so trả lời **hai câu hỏi khác nhau**. Khi kiểm tra đã copy độc lập hay chưa, có thể kiểm tra `a != b` và sửa b thử xem a còn nguyên.
+The two comparisons answer **two different questions**. When testing whether a copy is independent, you can assert `a != b` and mutate `b` to verify `a` stays intact.
 
-## 16. Lỗi phổ biến trong chương trình Java thực tế
+## 16. Common Mistakes in Real Java Programs
 
-### Lỗi 1: Dùng `Arrays.copyOf` nhưng tưởng đã đổi mảng cũ
+### Mistake 1: Calling `Arrays.copyOf` and thinking the old array changed
 
 ```java
 int[] old = {1, 2};
-Arrays.copyOf(old, 3); // Mảng mới bị bỏ đi; old vẫn dài 2.
+Arrays.copyOf(old, 3); // New array is discarded; old is still length 2.
 ```
 
-**Sửa:** gán kết quả cho biến thích hợp, hoặc trả kết quả cho caller. Không thể kéo dài tại chỗ mảng Java.
+**Fix:** assign the result to an appropriate variable, or return it to the caller. You cannot grow a Java array in place.
 
-### Lỗi 2: Sửa mảng input khi method hứa “không thay đổi dữ liệu”
+### Mistake 2: Mutating an input array when a method promises "does not modify input"
 
-Nếu public API nhận `int[] input` rồi gọi `Arrays.sort(input)`, caller sẽ thấy dữ liệu bị đảo. Nếu hợp đồng yêu cầu immutable input, hãy sort một bản sao:
+If a public API accepts `int[] input` and calls `Arrays.sort(input)`, the caller sees its data reordered. If the contract requires immutable input, sort a copy:
 
 ```java
 int[] sortedCopy = input.clone();
@@ -810,110 +810,110 @@ Arrays.sort(sortedCopy);
 return sortedCopy;
 ```
 
-Đây là **đoạn thân phương thức minh họa**, không chạy độc lập ở top-level; cần `input` là mảng non-null.
+This is an **illustrative method body**, not runnable top-level standalone code; requires non-null `input`.
 
-### Lỗi 3: Chỉ kiểm tra bounds ở mỗi vòng lặp sau khi đã sửa trước đó
+### Mistake 3: Checking bounds inside each loop iteration after earlier mutations
 
-Có thể khiến lỗi xuất hiện khi trạng thái đã bị thay đổi. **Sửa:** kiểm tra toàn bộ phạm vi trước; nếu vẫn có thể xảy ra lỗi bên trong phép biến đổi, staging.
+This can cause errors after state has already been mutated. **Fix:** validate the entire range upfront; if errors can still arise inside the transformation, use staging.
 
-### Lỗi 4: Giả định `setAll` có rollback
+### Mistake 4: Assuming `setAll` has rollback
 
-API đã nêu có thể để lại trạng thái không xác định khi generator lỗi. **Sửa:** generator pure, validation trước, hoặc xây bản sao rồi commit.
+The API documents that it can leave indeterminate state if the generator fails. **Fix:** pure generator, upfront validation, or build a copy and commit.
 
-### Lỗi 5: Dùng `arraycopy` như một phép ép kiểu
+### Mistake 5: Using `arraycopy` as a type-casting operation
 
-`int[]` sang `long[]` không tự mở rộng; `Object[]` chứa giá trị không tương thích với `String[]` có thể làm copy một phần. **Sửa:** chuyển phần tử có kiểm tra kiểu, và dùng buffer nếu cần bảo đảm trạng thái đích.
+`int[]` to `long[]` does not auto-widen; `Object[]` holding values incompatible with `String[]` can cause a partial copy. **Fix:** convert elements with type checking, and use a buffer when destination state must be protected.
 
-### Lỗi 6: Quên object array lưu tham chiếu
+### Mistake 6: Forgetting object arrays hold references
 
-`Arrays.fill(new StringBuilder[3], shared)` tạo nhiều alias, không tạo ba builder độc lập. **Sửa:** dùng `Arrays.setAll` để cấp phát riêng khi cần.
+`Arrays.fill(new StringBuilder[3], shared)` creates aliases, not three independent builders. **Fix:** use `Arrays.setAll` to allocate separately when needed.
 
-### Lỗi 7: Tưởng clone mảng nhiều chiều là deep copy
+### Mistake 7: Thinking cloning a multidimensional array is a deep copy
 
-`int[][] copy = original.clone()` vẫn dùng chung các row. **Sửa:** clone mỗi row hoặc deep copy object theo ngữ nghĩa miền dữ liệu.
+`int[][] copy = original.clone()` still shares the inner rows. **Fix:** clone each row or deep-copy objects per domain semantics.
 
-### Lỗi 8: Cố đọc phần tử qua iterator/Stream trong khi sửa array nguồn đồng thời
+### Mistake 8: Reading elements via iterator/Stream while concurrently mutating the source array
 
-Đọc trên Stream từ mảng rồi mutate mảng bên ngoài có thể khiến dữ liệu không nhất quán và vi phạm yêu cầu non-interference của các Stream operation. **Sửa:** hoàn tất mutate trước khi tạo pipeline, hoặc xử lý bản sao dữ liệu.
+Reading a Stream over an array while mutating the array externally can cause inconsistent data and violate Stream non-interference rules. **Fix:** finish mutating before creating the pipeline, or process a data copy.
 
-### Lỗi 9: Dùng `parallel()` vì muốn thao tác nhanh hơn nhưng có side effect
+### Mistake 9: Using `parallel()` for speed while keeping side effects
 
-Các generator/lamdba dùng biến đếm mutable chung có thể xảy ra race và cho kết quả không lặp lại. **Sửa:** dùng phép biến đổi độc lập theo index, thiết kế song song đúng và benchmark khi cần.
+Generators/lambdas sharing a mutable counter can race and give non-reproducible results. **Fix:** use index-independent transformations, proper parallel design, and benchmark when needed.
 
-### Lỗi 10: Nuốt mọi exception rồi tiếp tục với mảng có thể bị hỏng
+### Mistake 10: Swallowing all exceptions and continuing with a potentially corrupted array
 
-`catch (Exception ignored) {}` che trạng thái partial mutation. **Sửa:** mô tả rõ trạng thái sau lỗi, rollback theo chính sách hoặc chuyển mảng thất bại thành dữ liệu không được sử dụng.
+`catch (Exception ignored) {}` hides partial-mutation state. **Fix:** define post-error state clearly, roll back per policy, or discard failed arrays.
 
-## 17. Bài tập thực hành và đáp án
+## 17. Practice Exercises and Solutions
 
-**Bài 1.** Mảng `int[] a={4,5,6,7}`. Sau `System.arraycopy(a,0,a,1,3)` thì là gì?
+**Exercise 1.** Given `int[] a={4,5,6,7}`, what is `a` after `System.arraycopy(a,0,a,1,3)`?
 
-**Đáp án:** `[4,4,5,6]`. Nguồn và đích chồng lấn nhưng `arraycopy` bảo đảm ngữ nghĩa sao chép bằng bản tạm.
+**Solution:** `[4,4,5,6]`. Source and destination overlap, yet `arraycopy` guarantees temporary-buffer copy semantics.
 
-**Bài 2.** Mảng `int[] a={1,2,3,4,5}`. `Arrays.fill(a,1,4,0)` sửa những chỉ số nào?
+**Exercise 2.** Given `int[] a={1,2,3,4,5}`, which indices does `Arrays.fill(a,1,4,0)` modify?
 
-**Đáp án:** `1,2,3`. Chỉ số `4` không thuộc phạm vi, vì `toIndex` là exclusive.
+**Solution:** `1,2,3`. Index `4` is outside the range because `toIndex` is exclusive.
 
-**Bài 3.** Vì sao `Object[] a = new String[2]; a[0]=100;` biên dịch được nhưng ném exception khi chạy?
+**Exercise 3.** Why does `Object[] a = new String[2]; a[0]=100;` compile yet throw an exception at runtime?
 
-**Đáp án:** Biến có kiểu Object[] nhưng runtime component type của array là String, nên gán Integer ném `ArrayStoreException`.
+**Solution:** The variable type is `Object[]`, yet the runtime component type of the array is `String`, so assigning an `Integer` throws `ArrayStoreException`.
 
-**Bài 4.** Có `int[][] a={{1},{2,3}}; int[][] b=a.clone(); b[0][0]=8;`. `a[0][0]` là gì?
+**Exercise 4.** Given `int[][] a={{1},{2,3}}; int[][] b=a.clone(); b[0][0]=8;`, what is `a[0][0]`?
 
-**Đáp án:** `8` vì clone mảng ngoài vẫn dùng chung row tham chiếu.
+**Solution:** `8`, because cloning the outer array still shares row references.
 
-**Bài 5.** Với `Arrays.setAll(a, i -> i*10)`, `i` là value cũ hay index?
+**Exercise 5.** With `Arrays.setAll(a, i -> i*10)`, is `i` the old value or the index?
 
-**Đáp án:** Index. `a` được điền `0,10,20,...` theo chỉ số.
+**Solution:** Index. `a` is populated with `0,10,20,...` by index.
 
-**Bài 6.** Nếu đang chạy vòng lặp in-place với `Math.multiplyExact` và phần tử cuối bị overflow, bắt `ArithmeticException` có làm các phần tử trước trở lại giá trị cũ không?
+**Exercise 6.** If an in-place loop runs `Math.multiplyExact` and the last element overflows, does catching `ArithmeticException` revert earlier elements to their old values?
 
-**Đáp án:** Không. Nếu cần “không đổi input khi lỗi”, tính trước vào mảng tạm rồi chỉ commit khi mọi phép tính thành công.
+**Solution:** No. If "do not alter input on error" is required, compute into a temporary array first and commit only when all computations succeed.
 
-**Bài 7.** `Arrays.copyOfRange(new int[]{1,2,3},1,5)` cho gì?
+**Exercise 7.** What does `Arrays.copyOfRange(new int[]{1,2,3},1,5)` produce?
 
-**Đáp án:** `[2,3,0,0]`. `to` được phép vượt độ dài nguồn và phần thiếu được đệm mặc định; đây là tính năng của `copyOfRange`, không phải quy tắc cho mọi API phạm vi.
+**Solution:** `[2,3,0,0]`. `to` is allowed to exceed the source length and missing slots are padded with default values; this is a feature of `copyOfRange`, not a rule for all range APIs.
 
-**Bài 8.** `final int[] a={1}; a[0]=2;` có hợp lệ không?
+**Exercise 8.** Is `final int[] a={1}; a[0]=2;` valid?
 
-**Đáp án:** Có. `final` ngăn gán lại biến `a` nhưng không biến mảng thành immutable.
+**Solution:** Yes. `final` prevents reassigning variable `a` but does not make the array immutable.
 
-**Bài 9.** Có thể coi `System.arraycopy` là một bước commit atomic đối với nhiều thread không?
+**Exercise 9.** Can `System.arraycopy` be considered an atomic commit step for multiple threads?
 
-**Đáp án:** Không. Các phần tử được cập nhật, thread khác có thể quan sát dữ liệu không đồng nhất nếu thiếu đồng bộ. Khi cần snapshot, tạo mảng mới rồi công bố tham chiếu an toàn.
+**Solution:** No. Elements are updated individually, so other threads may observe inconsistent data without synchronization. When snapshots are required, create a new array and publish the reference safely.
 
-**Bài 10.** Muốn sort một mảng input nhưng không đổi input, cách đơn giản là gì?
+**Exercise 10.** What is a simple way to sort an input array without modifying the input?
 
-**Đáp án:**
+**Solution:**
 
 ```java
 int[] result = input.clone();
 Arrays.sort(result);
 ```
 
-Đoạn này cần `input != null` và được đặt trong một method. Nó phù hợp với mảng primitive một chiều; với mảng object/mảng lồng nhau phải xem yêu cầu bảo vệ object bên trong.
+This snippet requires `input != null` and belongs inside a method. It suits one-dimensional primitive arrays; for object/nested arrays, check requirements for protecting inner objects.
 
-## 18. Checklist áp dụng vào production
+## 18. Production Application Checklist
 
-- [ ] Có xác định rõ method **được phép mutate input** hay phải trả bản sao độc lập không?
-- [ ] Đã kiểm tra aliasing qua tham số, field, array-backed list hoặc mảng con chưa?
-- [ ] Đã phân biệt phần tử, runtime type, length cố định và nhu cầu resize chưa?
-- [ ] Với mọi phép ghi theo chỉ số, đã kiểm tra vùng `[from,to)` hoặc `[from,from+length)` trước khi bắt đầu chưa?
-- [ ] Đã hiểu `Arrays.fill`, `Arrays.setAll`, `Arrays.sort` là thao tác in-place; `copyOf/clone` tạo mảng mới?
-- [ ] Với `System.arraycopy`, đã xét overlap, độ dài và khả năng lỗi giữa quá trình copy reference array?
-- [ ] Với generator/lambda, đã tránh side effect, sửa mảng chéo index hoặc đọc trạng thái đang được cập nhật song song?
-- [ ] Nếu lỗi ở giữa phép tính có thể gây thiệt hại, đã chọn validation/staging/commit hay trả kết quả mới?
-- [ ] Đã test empty/singleton, phạm vi sai, null, type mismatch, overflow và partial mutation?
-- [ ] Nếu mảng đa chiều hoặc chứa object mutable, đã xác định mức deep copy cần thiết?
-- [ ] Nếu có nhiều thread, đã chọn owner/lock/atomic array/snapshot publication rõ ràng?
-- [ ] Đã kiểm tra kết quả bằng `Arrays.equals` hoặc `deepEquals` thay vì chỉ dùng `==`?
+- [ ] Clearly defined whether the method **is allowed to mutate input** or must return an independent copy?
+- [ ] Checked for aliasing through parameters, fields, array-backed lists, or subarrays?
+- [ ] Distinguished elements, runtime type, fixed length, and resizing needs?
+- [ ] For all indexed writes, validated `[from,to)` or `[from,from+length)` before starting?
+- [ ] Recognized `Arrays.fill`, `Arrays.setAll`, `Arrays.sort` are in-place; `copyOf/clone` create new arrays?
+- [ ] For `System.arraycopy`, accounted for overlap, length, and mid-copy reference-array failure?
+- [ ] For generators/lambdas, avoided side effects, cross-index mutations, or reading concurrently updated state?
+- [ ] Where mid-operation failure would cause damage, chosen validation/staging/commit or returning a new result?
+- [ ] Tested empty/singleton, invalid ranges, null, type mismatch, overflow, and partial mutation?
+- [ ] If multidimensional or holding mutable objects, determined the required depth of copying?
+- [ ] If multithreaded, chosen explicit ownership/locking/atomic array/snapshot publication?
+- [ ] Verified results with `Arrays.equals` or `deepEquals` instead of only `==`?
 
-## Tài liệu tham khảo chính thức đang áp dụng
+## Applicable Official References
 
 1. [Oracle Java SE 26 — Arrays: fill, setAll, parallelSetAll, sort, parallelSort, copyOf, copyOfRange](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
-2. [Oracle Java SE 26 — System.arraycopy và hợp đồng overlap/partial copy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html)
+2. [Oracle Java SE 26 — System.arraycopy and overlap/partial copy contract](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.html)
 3. [Oracle Java SE 26 — Objects.checkIndex/checkFromToIndex/checkFromIndexSize](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html)
 4. [Oracle Java SE 26 — ArrayStoreException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ArrayStoreException.html)
-5. [Oracle Java SE 26 — AtomicIntegerArray khi cần cập nhật nguyên tử từng phần tử](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html)
+5. [Oracle Java SE 26 — AtomicIntegerArray when per-element atomic updates are needed](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html)
 
-**Ghi nhớ:** Thay đổi mảng tại chỗ có thể hiệu quả, nhưng chỉ an toàn khi hiểu **ai cùng giữ tham chiếu**, **phạm vi nào được phép sửa**, và **mảng còn ở trạng thái gì nếu có lỗi**. Không nhầm “đã bắt exception” với “đã rollback”; không nhầm “copy mảng” với “deep copy”; không nhầm “commit theo từng phần tử” với tính nguyên tử cho nhiều thread.
+**Takeaway:** In-place array mutation can be efficient, yet is only safe when you understand **who shares references**, **which range may be modified**, and **what state the array is left in upon error**. Do not confuse "caught an exception" with "rolled back"; do not confuse "copied an array" with "deep copy"; do not confuse "element-by-element commit" with multithreaded atomicity.

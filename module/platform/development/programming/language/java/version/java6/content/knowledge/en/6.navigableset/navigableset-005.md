@@ -1,133 +1,133 @@
-# descendingSet và descendingIterator trong NavigableSet
+# descendingSet and descendingIterator in NavigableSet
 
-## 1. Hai nhu cầu khác nhau khi đọc theo thứ tự ngược
+## 1. Two Different Needs When Reading in Reverse Order
 
-Giả sử một `NavigableSet<Integer>` đang có thứ tự `[10, 20, 30, 40]`. Ta muốn đọc từ 40 về 10. Có hai nhu cầu:
+Suppose a `NavigableSet<Integer>` currently has the order `[10, 20, 30, 40]`. We want to read from 40 down to 10. There are two needs:
 
-- Chỉ cần một lượt duyệt ngược để in hoặc xử lý từng phần tử.
-- Cần tiếp tục làm việc với một tập theo thứ tự đảo: lấy đầu/cuối, tìm hàng xóm, tạo khoảng hoặc thêm/xóa phần tử.
+- Only need a single reverse pass to print or process each element.
+- Need to continue working with a set in reversed order: getting first/last, finding neighbors, creating ranges, or adding/removing elements.
 
-`descendingIterator()` phục vụ nhu cầu thứ nhất, trả về một `Iterator<E>`. `descendingSet()` phục vụ nhu cầu thứ hai, trả về một `NavigableSet<E>` là **góc nhìn theo thứ tự đảo** của tập hiện tại.
+`descendingIterator()` serves the first need, returning an `Iterator<E>`. `descendingSet()` serves the second need, returning a `NavigableSet<E>` that is a **reverse-order view** of the current set.
 
-| Thuộc tính | descendingSet() | descendingIterator() |
+| Property | descendingSet() | descendingIterator() |
 | --- | --- | --- |
-| Kiểu trả về | `NavigableSet<E>` | `Iterator<E>` |
-| Mục đích | Làm việc với một tập theo thứ tự đảo | Duyệt một lần theo thứ tự đảo |
-| Có `first`, `last`, `lower`, `subSet` | Có | Không |
-| Có trạng thái vị trí đang duyệt | Mỗi iterator tạo từ góc nhìn có trạng thái riêng | Có |
-| Là bản sao dữ liệu độc lập | Không | Không |
-| Có thể làm thay đổi tập gốc | Có, nếu góc nhìn hỗ trợ thao tác đó | `remove()` có thể xóa nếu được hỗ trợ |
+| Return type | `NavigableSet<E>` | `Iterator<E>` |
+| Purpose | Work with a set in reverse order | Traverse once in reverse order |
+| Has `first`, `last`, `lower`, `subSet` | Yes | No |
+| Has traversal position state | Each iterator created from the view has its own state | Yes |
+| Independent data copy | No | No |
+| Can mutate the backing set | Yes, if the view supports those operations | `remove()` can delete if supported |
 
-Hai phương thức đều đang được sử dụng trên Java hiện đại. Các ví dụ trong bài chạy bằng Java 17 trở lên và dùng `TreeSet` làm cách cài đặt cụ thể.
+Both methods are still used in modern Java. The examples in this lesson run on Java 17 or later and use `TreeSet` as the concrete implementation.
 
-## 2. “Ngược” là ngược thứ tự hiện tại
+## 2. "Reverse" Means Reversing the Current Order
 
-### 2.1. Thứ tự không nhất thiết là số tăng dần
+### 2.1. Order is not necessarily ascending numeric
 
-Một `TreeSet` dùng thứ tự tự nhiên hoặc `Comparator` được chỉ định. `descendingSet()` đảo **thứ tự ấy**.
+A `TreeSet` uses natural ordering or a specified `Comparator`. `descendingSet()` reverses **that order**.
 
 ```text
-Tập theo thứ tự tự nhiên:
+Set in natural order:
 [1, 2, 3]
-Góc nhìn đảo:
+Reversed view:
 [3, 2, 1]
 
-Tập vốn dùng Comparator.reverseOrder():
+Set already using Comparator.reverseOrder():
 [3, 2, 1]
-Góc nhìn đảo của tập này:
+Reversed view of this set:
 [1, 2, 3]
 ```
 
-Do đó, không nên hiểu tên `descending` là lời hứa “giá trị số luôn giảm”. Với tên người sắp theo độ dài rồi theo bảng chữ cái, nó đảo toàn bộ quy tắc so sánh đó.
+Therefore, do not interpret the name `descending` as a promise that "numeric values always decrease". For people's names sorted by length and then alphabetically, it reverses that entire comparison rule.
 
-Việc tạo góc nhìn không thay comparator hoặc vị trí phần tử của tập gốc. Tập gốc vẫn có cùng thứ tự khi gọi `iterator()`; chỉ góc nhìn dùng chiều ngược.
+Creating the view does not change the backing set's comparator or element positions. The backing set still has the same order when calling `iterator()`; only the view uses the opposite direction.
 
-### 2.2. Hai cách duyệt tương ứng
+### 2.2. Two corresponding ways to traverse
 
-Với cùng tập s, hai cách sau có cùng thứ tự duyệt khi dữ liệu không thay đổi:
+For the same set s, the following two approaches have the same traversal order when data does not change:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh s là NavigableSet<E>.
+// Illustrative snippet where s is NavigableSet<E>.
 Iterator<E> firstWay = s.descendingIterator();
 Iterator<E> secondWay = s.descendingSet().iterator();
 ```
 
-Mỗi iterator là một đối tượng có trạng thái riêng. Gọi `next()` trên iterator thứ nhất không làm iterator thứ hai tự tiến lên.
+Each iterator is an object with its own state. Calling `next()` on the first iterator does not automatically advance the second iterator.
 
-Muốn duyệt lại từ đầu, tạo iterator mới. Iterator đã đi hết không tự quay về đầu, và `Iterator` không có thao tác `previous()` như `ListIterator`.
+To traverse again from the beginning, create a new iterator. An exhausted iterator does not rewind automatically, and `Iterator` has no `previous()` operation like `ListIterator`.
 
-Hợp đồng góc nhìn đảo và iterator đảo được mô tả trong [NavigableSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html).
+The reverse-view and reverse-iterator contracts are described in the [NavigableSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html).
 
-## 3. descendingSet là góc nhìn liên kết
+## 3. descendingSet Is a Linked View
 
-### 3.1. Một tập dữ liệu, hai hướng quan sát
+### 3.1. One dataset, two observation directions
 
-Xét:
+Consider:
 
 ```java
-// Đoạn minh họa, cần import java.util.* hoặc các kiểu tương ứng.
+// Illustrative snippet, requires importing java.util.* or the corresponding types.
 NavigableSet<Integer> base =
         new TreeSet<>(List.of(10, 20, 30, 40));
 NavigableSet<Integer> descending = base.descendingSet();
 ```
 
-Hai biến không đại diện cho hai kho dữ liệu độc lập:
+The two variables do not represent two independent data stores:
 
 ```text
 base                   descending
 10 -> 20 -> 30 -> 40    40 -> 30 -> 20 -> 10
-         cùng các phần tử, hai thứ tự nhìn
+         same elements, two viewing orders
 ```
 
-Với `TreeSet`, các thay đổi được phản ánh qua cả hai phía:
+With `TreeSet`, changes are reflected across both sides:
 
-| Thao tác | Ảnh hưởng |
+| Operation | Effect |
 | --- | --- |
-| `descending.add(25)` | Tập gốc có thêm 25 đúng vị trí sắp xếp |
-| `base.remove(10)` | Góc nhìn không còn 10 |
-| `base.add(50)` | 50 xuất hiện đầu tiên ở góc nhìn đảo |
-| `descending.clear()` | Xóa toàn bộ phần tử mà góc nhìn này nhìn thấy khỏi tập gốc |
+| `descending.add(25)` | Backing set gets 25 in its sorted position |
+| `base.remove(10)` | View no longer has 10 |
+| `base.add(50)` | 50 appears first in the reverse view |
+| `descending.clear()` | Removes all elements visible through this view from the backing set |
 
-Một tập con đảo có giới hạn thì `clear()` chỉ xóa phần tử thuộc khoảng của tập con, không phải mọi phần tử của tập gốc. Vẫn phải coi đây là thao tác sửa dữ liệu dùng chung.
+For a bounded reverse subset, `clear()` removes only elements within that subset's range, not every element of the backing set. It must still be treated as mutating shared data.
 
-`add` không phải thao tác “chèn ở đầu danh sách”. Phần tử luôn được đặt theo comparator, không theo vị trí mong muốn hoặc thời điểm thêm.
+`add` is not a "insert at front of list" operation. An element is always placed according to the comparator, not by desired position or insertion time.
 
-### 3.2. Góc nhìn đảo hai lần
+### 3.2. Reversing the view twice
 
-`s.descendingSet().descendingSet()` có cùng thứ tự và nội dung quan sát được như s.
+`s.descendingSet().descendingSet()` has the same observable order and contents as s.
 
-Đây là tương đương về hành vi. Không viết chương trình dựa vào giả định hai biểu thức luôn có cùng danh tính đối tượng với toán tử `==`. Điều cần dùng là thứ tự, phần tử và quan hệ liên kết với dữ liệu gốc.
+This is behavioral equivalence. Do not write code relying on the assumption that both expressions always have the same object identity under `==`. What matters is the order, elements, and linked relationship to the original data.
 
-### 3.3. Góc nhìn không phải bản chụp
+### 3.3. A view is not a snapshot
 
-Tạo `descending` hôm nay rồi thêm phần tử vào `base` sau đó sẽ làm nội dung đọc từ góc nhìn thay đổi. Nếu cần giữ kết quả tại một thời điểm, hãy tạo bản sao dưới điều kiện truy cập dữ liệu được kiểm soát.
+Creating `descending` today and adding elements to `base` later will change the contents read from the view. If you need to preserve results at a point in time, make a copy under controlled data access conditions.
 
-Các lựa chọn:
+Options:
 
 ```java
-// Đoạn minh họa: descending có kiểu NavigableSet<Integer>.
+// Illustrative snippet: descending has type NavigableSet<Integer>.
 NavigableSet<Integer> setCopy = new TreeSet<>(descending);
 List<Integer> listCopy = new ArrayList<>(descending);
 ```
 
-Ở lệnh đầu, constructor nhận `SortedSet` được chọn vì `NavigableSet` kế thừa `SortedSet`; bản sao giữ thứ tự/comparator của nguồn. Lệnh thứ hai giữ thứ tự duyệt tại thời điểm sao chép trong một danh sách.
+In the first statement, the constructor taking `SortedSet` is chosen because `NavigableSet` extends `SortedSet`; the copy preserves the source's order/comparator. The second statement preserves the traversal order at copy time in a list.
 
-Nếu nguồn chỉ được khai báo dưới kiểu `Collection`, constructor `TreeSet(Collection)` có hợp đồng dùng thứ tự tự nhiên. Khi muốn nêu rõ comparator và tránh phụ thuộc vào kiểu tĩnh ở vị trí gọi:
+If the source is only declared as type `Collection`, the `TreeSet(Collection)` constructor is contracted to use natural ordering. When you want to state the comparator explicitly and avoid depending on the static type at the call site:
 
 ```java
-// Đoạn minh họa tạo tập độc lập, giữ comparator của nguồn.
+// Illustrative snippet creating an independent set, keeping the source's comparator.
 NavigableSet<Integer> setCopy =
         new TreeSet<>(descending.comparator());
 setCopy.addAll(descending);
 ```
 
-Bản sao cấu trúc là sao chép nông: phần tử là đối tượng có thể thay đổi thì hai cấu trúc vẫn giữ tham chiếu tới cùng đối tượng. Bản sao cũng không mặc nhiên là bất biến.
+A structural copy is a shallow copy: if elements are mutable objects, both structures still hold references to the same objects. Nor is a copy automatically immutable.
 
-## 4. Các thao tác trên góc nhìn phải đọc theo thứ tự mới
+## 4. Operations on the View Must Be Read in the New Order
 
-### 4.1. first và last
+### 4.1. first and last
 
-Với tập gốc tăng `[10, 20, 30, 40]`:
+With ascending backing set `[10, 20, 30, 40]`:
 
 ```text
 base.first()       -> 10
@@ -136,49 +136,49 @@ descending.first() -> 40
 descending.last()  -> 10
 ```
 
-Trên tập rỗng, `first()` và `last()` ném `NoSuchElementException`. Việc có góc nhìn không tạo ra một phần tử đầu/cuối giả.
+On an empty set, `first()` and `last()` throw `NoSuchElementException`. Having a view does not fabricate a dummy first/last element.
 
-### 4.2. Điều hướng cũng đảo chiều
+### 4.2. Navigation also reverses direction
 
-Với các giá trị `[10, 20, 30, 40]`, trên góc nhìn đảo:
+With values `[10, 20, 30, 40]`, on the reverse view:
 
 ```text
 descending.lower(30)  -> 40
 descending.higher(30) -> 20
 ```
 
-Theo comparator đảo, 40 đứng trước 30 còn 20 đứng sau 30. Đừng mang trực giác nhỏ/lớn số học của tập tăng sang áp dụng nguyên xi. Quy tắc nhận bằng của `floor` và `ceiling` vẫn giữ nguyên, nhưng phía tìm kiếm là phía trong thứ tự mới.
+Under the reversed comparator, 40 comes before 30 and 20 comes after 30. Do not carry over the ascending set's numeric smaller/larger intuition unchanged. The equality-acceptance rules of `floor` and `ceiling` remain the same, but the search side is relative to the new order.
 
-### 4.3. Khoảng cũng đi theo comparator đảo
+### 4.3. Ranges also follow the reversed comparator
 
-Giả sử góc nhìn đang có:
+Suppose the view currently has:
 
 ```text
 [50, 40, 30, 25, 20]
 ```
 
-Muốn lấy đoạn từ 40 tới trước 20 theo thứ tự này:
+To get the segment from 40 up to before 20 in this order:
 
 ```java
-// Đoạn minh họa trong ngữ cảnh có biến descending.
+// Illustrative snippet in a context with variable descending.
 NavigableSet<Integer> window =
         descending.subSet(40, true, 20, false);
 ```
 
-Kết quả là `[40, 30, 25]`. Đầu nhận 40, cuối loại 20.
+The result is `[40, 30, 25]`. The start includes 40, and the end excludes 20.
 
-Ngược lại, `descending.subSet(20, true, 40, false)` đưa hai đầu theo thứ tự sai đối với comparator của góc nhìn, nên `TreeSet` ném `IllegalArgumentException`.
+Conversely, `descending.subSet(20, true, 40, false)` passes the two bounds in the wrong order for the view's comparator, so `TreeSet` throws `IllegalArgumentException`.
 
-Tương tự, `headSet` nghĩa là đoạn đứng trước một mốc theo thứ tự đang dùng; `tailSet` nghĩa là đoạn từ mốc về phía sau. Với góc nhìn giảm, “đứng trước” có thể là các số lớn hơn mốc. Hãy viết ra thứ tự quan sát được trước khi chọn hai đầu khoảng.
+Similarly, `headSet` means the segment before a target in the active order; `tailSet` means the segment from the target onward. On a descending view, "before" can be numbers greater than the target. Write out the observed order before choosing the two range bounds.
 
-## 5. descendingIterator: vòng đời một lượt duyệt
+## 5. descendingIterator: Single-Pass Lifecycle
 
-### 5.1. hasNext và next
+### 5.1. hasNext and next
 
-Mẫu duyệt:
+Traversal pattern:
 
 ```java
-// Đoạn minh họa, s là NavigableSet<Integer>.
+// Illustrative snippet, s is NavigableSet<Integer>.
 Iterator<Integer> iterator = s.descendingIterator();
 while (iterator.hasNext()) {
     Integer value = iterator.next();
@@ -186,20 +186,20 @@ while (iterator.hasNext()) {
 }
 ```
 
-- `hasNext()` hỏi còn phần tử để lấy không.
-- `next()` lấy phần tử kế tiếp theo chiều đảo và tiến vị trí.
-- `next()` khi hết dữ liệu ném `NoSuchElementException`.
+- `hasNext()` asks whether any elements remain to be fetched.
+- `next()` fetches the next element in reverse direction and advances the position.
+- `next()` when exhausted throws `NoSuchElementException`.
 
-Tập rỗng vẫn tạo được iterator; `hasNext()` trả `false`. Không cần cố gọi `next()` để kiểm tra rỗng.
+An empty set still produces an iterator; `hasNext()` returns `false`. There is no need to call `next()` to check emptiness.
 
-Iterator là công cụ duyệt một chiều. Nó không tự sắp lại dữ liệu, không lưu toàn bộ kết quả thành một danh sách và không hỗ trợ truy cập theo chỉ số.
+An iterator is a one-way traversal tool. It does not re-sort data on its own, does not store all results into a list, and does not support indexed access.
 
-### 5.2. Xóa đúng phần tử đang duyệt
+### 5.2. Removing the current element during traversal
 
-Iterator của `TreeSet` hỗ trợ `remove()`. Sau một lần `next()`, gọi `remove()` để xóa phần tử vừa trả về:
+`TreeSet`'s iterator supports `remove()`. After a `next()` call, call `remove()` to delete the element just returned:
 
 ```java
-// Đoạn minh họa với TreeSet đang được tham chiếu qua s.
+// Illustrative snippet with a TreeSet referenced via s.
 Iterator<Integer> iterator = s.descendingIterator();
 while (iterator.hasNext()) {
     int value = iterator.next();
@@ -209,34 +209,34 @@ while (iterator.hasNext()) {
 }
 ```
 
-Phép xóa này ảnh hưởng tập gốc và các góc nhìn liên quan. Không thay bằng `s.remove(value)` ngay trong vòng lặp rồi cho rằng iterator sẽ tự điều chỉnh.
+This removal affects the backing set and related views. Do not replace it with `s.remove(value)` directly inside the loop and expect the iterator to adjust automatically.
 
-Với iterator của `TreeSet`, gọi `remove()` trước `next()`, hoặc gọi hai lần cho cùng một kết quả `next()`, gây `IllegalStateException`. Trên một cách cài đặt hoặc lớp bao không cho sửa, thao tác xóa có thể không được hỗ trợ và ném `UnsupportedOperationException`. Tính có thể sửa phải được kiểm tra theo hợp đồng của tập thực tế, không chỉ dựa vào kiểu `NavigableSet`.
+With `TreeSet`'s iterator, calling `remove()` before `next()`, or calling it twice for the same `next()` result, causes `IllegalStateException`. On a non-modifiable implementation or wrapper, removal may be unsupported and throw `UnsupportedOperationException`. Mutability must be checked against the contract of the actual set, not solely from the `NavigableSet` type.
 
-### 5.3. Thay đổi bên ngoài trong lúc duyệt
+### 5.3. External modifications during traversal
 
-Iterator của `TreeSet` là fail-fast: một thay đổi cấu trúc bên ngoài iterator, kể cả qua góc nhìn khác, có thể bị phát hiện bằng `ConcurrentModificationException`.
+`TreeSet`'s iterator is fail-fast: a structural modification outside the iterator, including via another view, can be detected with `ConcurrentModificationException`.
 
-Ví dụ sai về cách phối hợp thao tác:
+Incorrect example of coordinating operations:
 
 ```java
-// Đoạn minh họa lỗi; không dùng làm mẫu xử lý.
+// Faulty illustrative snippet; do not use as a handling pattern.
 Iterator<Integer> iterator = base.descendingIterator();
 while (iterator.hasNext()) {
     int value = iterator.next();
     if (value == 40) {
-        base.add(45); // Thay cấu trúc từ bên ngoài iterator.
+        base.add(45); // Structural modification outside the iterator.
     }
 }
 ```
 
-Fail-fast là cơ chế phát hiện lỗi theo nỗ lực tốt nhất, không phải khóa đồng bộ hoặc lời hứa mọi thay đổi đều ném lỗi ở cùng một thời điểm. Không dùng việc có/không có ngoại lệ này để chứng minh chương trình an toàn nhiều luồng. Xem hợp đồng iterator và đồng bộ trong [TreeSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html).
+Fail-fast is a best-effort bug-detection mechanism, not a synchronization lock or a guarantee that every modification throws at the exact same moment. Do not use the presence or absence of this exception to prove a program is thread-safe. See iterator and synchronization contracts in the [TreeSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html).
 
-Nếu muốn vừa duyệt vừa thay đổi theo nhiều cách, lựa chọn thường là chỉ xóa qua iterator, gom các thay đổi lại để áp dụng sau, hoặc duyệt trên một bản sao phù hợp. Mỗi cách có ý nghĩa khác nhau về dữ liệu được quan sát.
+If you want to traverse and modify in multiple ways, typical options are removing only via the iterator, collecting changes to apply afterward, or traversing an appropriate copy. Each approach has different semantics regarding what data is observed.
 
-## 6. Chương trình hoàn chỉnh
+## 6. Complete Program
 
-Lưu thành **DescendingSetDemo.java**. Hàm `collect` chỉ thu một lượt iterator thành danh sách để thuận tiện in và đối chiếu; bản thân `descendingIterator()` không tạo danh sách này.
+Save as **DescendingSetDemo.java**. The `collect` helper only gathers one iterator pass into a list for convenient printing and comparison; `descendingIterator()` itself does not create this list.
 
 ```java
 import java.util.ArrayList;
@@ -310,14 +310,14 @@ public class DescendingSetDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 DescendingSetDemo.java
 java DescendingSetDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Base: [10, 20, 30, 40]
@@ -341,60 +341,60 @@ Reverse comparator base: [3, 2, 1]
 Reverse of that: [1, 2, 3]
 ```
 
-Các điểm cần đối chiếu:
+Points to verify:
 
-1. Hai iterator ban đầu cho cùng thứ tự ngược.
-2. Thêm qua góc nhìn làm tập gốc có thêm phần tử; sửa tập gốc làm góc nhìn đổi.
-3. Khoảng trên góc nhìn dùng đầu 40 trước đầu 20.
-4. Xóa qua iterator làm cả tập gốc và góc nhìn đổi.
-5. Hai bản sao không nhận phần tử 35 được thêm sau.
-6. Đảo tập đã dùng comparator ngược tạo thứ tự số tăng.
+1. Both initial iterators yield the same reverse order.
+2. Adding through the view adds the element to the backing set; modifying the backing set changes the view.
+3. The range on the view uses start 40 before end 20.
+4. Removing via the iterator updates both the backing set and the view.
+5. Neither copy receives element 35 added afterward.
+6. Reversing a set that already uses a reverse comparator yields ascending numeric order.
 
-## 7. Chi phí và lựa chọn trong ứng dụng
+## 7. Costs and Application Choices
 
-Với `TreeSet`, góc nhìn dùng chung cây dữ liệu, không cần sao chép rồi sắp xếp lại toàn bộ n phần tử. Tạo iterator cũng không có nghĩa vật chất hóa một danh sách đảo n phần tử. Duyệt toàn bộ cây theo iterator có thời gian O(n); các phép tìm kiếm hoặc thêm/xóa trên cây vẫn dựa vào cấu trúc cây cân bằng.
+With `TreeSet`, the view shares the underlying data tree without copying and re-sorting all n elements. Creating an iterator also does not mean materializing a reversed list of n elements. Iterating the entire tree via an iterator takes O(n) time; lookups or insertions/deletions on the tree still rely on the balanced tree structure.
 
-Đừng suy ra mọi cách cài đặt `NavigableSet` có cùng chi phí nội bộ hoặc hai chiều luôn có tốc độ y hệt. Khi hiệu năng hai hướng là quan trọng, đo với cách cài đặt và khối lượng dữ liệu cụ thể.
+Do not assume every `NavigableSet` implementation has the same internal cost or that both directions always have identical speed. When bidirectional performance matters, measure with the specific implementation and data volume.
 
-Bản sao thành `ArrayList` cần O(n) bộ nhớ cho các tham chiếu; bản sao thành tập cần thêm cấu trúc lưu trữ. Góc nhìn liên kết có thể tiết kiệm việc sao chép, nhưng nó cũng giữ liên hệ với tập gốc và quan sát các thay đổi của tập gốc.
+Copying into an `ArrayList` requires O(n) memory for references; copying into a set requires additional storage structure. A linked view saves copying, yet it retains a connection to the backing set and observes changes made to the backing set.
 
-Chọn theo nhu cầu:
+Choose by need:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| In các mã lớn trước một lần | `descendingIterator()` |
-| Lặp bằng for-each theo chiều ngược | `for (E value : s.descendingSet())` |
-| Tìm đầu/cuối hoặc khoảng trong thứ tự ngược | `descendingSet()` |
-| Giữ kết quả xuất báo cáo độc lập với sửa tập sau đó | Tạo bản sao, bảo đảm việc sao chép diễn ra trên dữ liệu ổn định |
-| Chỉ đọc k phần tử lớn nhất hiện có | Iterator đảo và bộ đếm k, khi thứ tự gốc tăng |
-| Lấy và xóa liên tục phần tử ở một đầu | Chọn thao tác lấy/xóa đầu thích hợp; đó là sửa dữ liệu, khác với duyệt |
+| Print larger IDs first once | `descendingIterator()` |
+| Loop with for-each in reverse direction | `for (E value : s.descendingSet())` |
+| Find first/last or a range in reverse order | `descendingSet()` |
+| Keep exported report results independent of later set edits | Create a copy, ensuring copying happens on stable data |
+| Read only the k largest current elements | Reverse iterator with a counter k, when base order is ascending |
+| Repeatedly retrieve and remove elements from one end | Pick the appropriate endpoint poll operation; that mutates data, unlike traversal |
 
-Nếu dữ liệu có thể bị sửa đồng thời, việc sao chép cũng cần cơ chế phối hợp; một constructor sao chép không tự khóa tập nguồn. `TreeSet` không tự an toàn cho truy cập nhiều luồng có sửa dữ liệu.
+If data can be mutated concurrently, copying also requires coordination; a copy constructor does not automatically lock the source set. `TreeSet` is not inherently safe for multi-threaded access with mutations.
 
-Tập chỉ giữ các phần tử duy nhất theo thứ tự so sánh. Nếu cần xếp hạng có nhiều mục cùng điểm, đừng vô tình dùng comparator chỉ theo điểm rồi làm mất các mục khác. Quy tắc duy nhất của tập vẫn giữ nguyên khi nhìn theo chiều đảo.
+The set keeps only unique elements according to comparison order. If you need a ranking with multiple entries sharing the same score, do not accidentally use a score-only comparator and lose the other entries. The set's uniqueness rule still holds when viewed in reverse.
 
-## 8. Lỗi phổ biến
+## 8. Common Mistakes
 
-| Lỗi | Hậu quả hoặc cách sửa |
+| Mistake | Consequence or fix |
 | --- | --- |
-| Coi `descendingSet` là bản sao | Thêm/xóa qua một phía làm phía kia đổi |
-| Coi iterator đảo là `ListIterator` | Không có `previous`, không truy cập chỉ số |
-| Duyệt lại bằng iterator đã dùng hết | Tạo iterator mới cho lượt mới |
-| Gọi `next` mà không biết còn dữ liệu | Dùng `hasNext` trước |
-| Gọi `remove` hai lần sau một `next` | Vi phạm vòng đời của iterator |
-| Sửa `base` trong lúc iterator của góc nhìn đang chạy | Có thể gây lỗi phát hiện sửa đổi đồng thời |
-| Dùng khoảng tăng dần trên góc nhìn giảm | Hai đầu có thể sai thứ tự comparator |
-| Nghĩ `lower` luôn cho số nhỏ hơn | Đọc quan hệ theo comparator của góc nhìn |
-| Dùng `==` để kiểm tra đảo hai lần | Dựa vào hành vi/thứ tự, không phụ thuộc danh tính |
-| Sao chép dưới kiểu nguồn không phù hợp rồi mất comparator | Chọn rõ constructor hoặc truyền comparator |
+| Treating `descendingSet` as a copy | Adding/removing on one side changes the other side |
+| Treating a reverse iterator as a `ListIterator` | No `previous`, no indexed access |
+| Re-traversing with an exhausted iterator | Create a new iterator for a new pass |
+| Calling `next` without knowing if data remains | Use `hasNext` first |
+| Calling `remove` twice after one `next` | Violates the iterator lifecycle |
+| Modifying `base` while a view's iterator is running | May trigger concurrent modification detection |
+| Using ascending bounds on a descending view | The two bounds may violate comparator order |
+| Thinking `lower` always gives a smaller number | Read relations according to the view's comparator |
+| Using `==` to test double reversal | Rely on behavior/order, not object identity |
+| Copying under an unsuitable source type and losing the comparator | Choose the constructor explicitly or pass the comparator |
 
-## 9. Thực hành
+## 9. Practice
 
-1. Với tập tăng `[2, 5, 8]`, tạo góc nhìn đảo và một iterator đảo. Cả hai lượt đọc phải cho `8, 5, 2`.
-2. Thêm 6 qua góc nhìn. Tập gốc phải thành `[2, 5, 6, 8]`; góc nhìn thành `[8, 6, 5, 2]`.
-3. Trên góc nhìn đó, tạo `subSet(8, true, 5, false)`. Kết quả phải là `[8, 6]`. Giải thích vì sao đảo hai đầu không còn hợp lệ.
-4. Dùng iterator đảo xóa các số lớn hơn 5. Tập gốc cuối cùng phải là `[2, 5]`, không cần bắt `ConcurrentModificationException` để hoàn thành thao tác.
-5. Tạo một bản sao có thứ tự đảo trước khi xóa. Sau khi xóa dữ liệu gốc, xác minh bản sao vẫn giữ nội dung cũ và nêu giới hạn “sao chép nông” nếu phần tử là đối tượng mutable.
-6. Tạo hai iterator mới từ cùng tập, lấy một phần tử bằng iterator thứ nhất rồi lấy một phần tử bằng iterator thứ hai. Cả hai phải bắt đầu ở cùng đầu đảo, không chia sẻ vị trí.
+1. With ascending set `[2, 5, 8]`, create a reverse view and a reverse iterator. Both passes must produce `8, 5, 2`.
+2. Add 6 through the view. The backing set must become `[2, 5, 6, 8]`; the view must become `[8, 6, 5, 2]`.
+3. On that view, create `subSet(8, true, 5, false)`. The result must be `[8, 6]`. Explain why swapping the two bounds is no longer valid.
+4. Use a reverse iterator to remove numbers greater than 5. The final backing set must be `[2, 5]`, without needing to catch `ConcurrentModificationException` to finish the operation.
+5. Create a copy in reverse order before deleting. After deleting from the original data, verify the copy retains the old contents and state the "shallow copy" limitation if elements are mutable objects.
+6. Create two fresh iterators from the same set, pull one element with the first iterator, then pull one element with the second iterator. Both must start at the same reversed end without sharing position.
 
-Hãy xác định cần **một góc nhìn của tập** hay **một lượt duyệt**, rồi kiểm tra thứ tự comparator và quyền sửa dữ liệu. Ba yếu tố đó quyết định cách dùng đúng `descendingSet()` và `descendingIterator()`.
+Determine whether you need **a view of the set** or **a single traversal pass**, then verify comparator order and mutation permissions. Those three factors determine the proper use of `descendingSet()` and `descendingIterator()`.

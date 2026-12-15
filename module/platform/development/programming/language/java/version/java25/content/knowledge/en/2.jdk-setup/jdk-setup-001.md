@@ -1,30 +1,30 @@
-# Chọn bản phân phối JDK 25 và bản cập nhật phù hợp với nền tảng triển khai
+# Choosing a JDK 25 Distribution and Patch Update for Your Deployment Platform
 
-**JDK 25** là bản Java **LTS (Long-Term Support)**, phát hành lần đầu tháng 9/2025. Khi đưa Java 25 vào dự án thực tế, chọn đúng *feature version* `25` chỉ là bước đầu. Cần xác định thêm **nhà cung cấp bản phân phối**, **bản vá đang được hỗ trợ**, **hệ điều hành/kiến trúc CPU**, **thư viện C trong Linux**, **giấy phép** và **chu trình cập nhật bảo mật**. Một JDK có thể chạy tốt trên laptop nhưng không phù hợp image Alpine của production hoặc chưa đáp ứng chính sách hỗ trợ doanh nghiệp.
+**JDK 25** is a Java **LTS (Long-Term Support)** release, first released in September 2025. When adopting Java 25 in a real project, picking the right *feature version* `25` is only the first step. You also need to determine the **distribution vendor**, **currently supported patch update**, **operating system/CPU architecture**, **C library on Linux**, **licensing**, and **security update cadence**. A JDK may run fine on a laptop yet be unsuitable for a production Alpine image or fail to meet enterprise support policies.
 
-Bài thuộc chương **Thiết lập JDK 25** của module `JAVA_VERSION_JAVA25`. Mục đích là chọn và xác minh môi trường Java 25 làm nền tảng cho các nội dung vẫn có giá trị trong phát triển Java hiện đại: chương trình nguồn gọn, `import module`, hàm khởi tạo linh hoạt, `ScopedValue`, API dẫn xuất khóa, AOT cache và quan sát bằng JFR. Bài tập trung vào **bản phát hành ổn định, đang được duy trì**; không hướng dẫn sử dụng bản early-access, các cơ chế đã ngừng hỗ trợ hay API preview như yêu cầu bắt buộc của môi trường production.
+This lesson belongs to the **JDK 25 Setup** chapter of the `JAVA_VERSION_JAVA25` module. Its purpose is to select and verify a Java 25 environment as the foundation for topics that remain valuable in modern Java development: compact source files, `import module`, flexible constructor bodies, `ScopedValue`, the Key Derivation Function API, AOT cache, and observability with JFR. The lesson focuses on **stable, actively maintained releases**; it does not prescribe early-access builds, discontinued mechanisms, or preview APIs as mandatory production requirements.
 
-> **Mốc kiểm chứng: 27/11/2026.** Bản cập nhật bảo mật quan trọng của dòng 25 vào ngày **17/11/2026** là **25.0.5.1**. Ví dụ Oracle JDK có build `25.0.5.1+4`; Eclipse Temurin có bản `jdk-25.0.5.1+2`. Số build của từng nhà cung cấp **không nhất thiết giống nhau**. Sau mốc ngày này, hãy kiểm tra lại trang download và security advisory của nhà cung cấp trước khi lựa chọn. Không dùng một số version được ghi trong tài liệu như cam kết nó luôn là phiên bản mới nhất.
+> **Verification snapshot: November 27, 2026.** The critical security update for the 25 release line on **November 17, 2026** is **25.0.5.1**. For example, Oracle JDK has build `25.0.5.1+4`; Eclipse Temurin has `jdk-25.0.5.1+2`. Build numbers across different vendors are **not necessarily identical**. After this date, always re-check your vendor's download page and security advisories before making a selection. Do not treat a version number written in documentation as a guarantee that it will always remain the latest release.
 
-## 1. Phân biệt Java SE, OpenJDK, nhà phân phối và bản vá
+## 1. Distinguishing Java SE, OpenJDK, Distributions, and Patch Updates
 
-**Java SE 25** xác định đặc tả nền tảng Java. **OpenJDK** là dự án nguồn mở triển khai nền tảng đó. Các bản phân phối như **Eclipse Temurin**, **Amazon Corretto**, **Azul Zulu** và các bản của **Oracle** có lịch phát hành, nền tảng nhị phân, điều khoản cấp phép và dịch vụ hỗ trợ khác nhau. Phần lớn ứng dụng Java thuần có thể chuyển giữa các bản phân phối tương thích Java SE nhưng vẫn phải kiểm thử khi thay nhà cung cấp JVM.
+**Java SE 25** defines the Java platform specification. **OpenJDK** is the open-source project implementing that platform. Distributions such as **Eclipse Temurin**, **Amazon Corretto**, **Azul Zulu**, and **Oracle** builds differ in release schedules, supported binary platforms, licensing terms, and support services. Most pure Java applications can move across Java SE-compatible distributions, though you must still test whenever changing JVM vendors.
 
-| Khái niệm | Ví dụ | Ý nghĩa khi triển khai |
+| Concept | Example | Deployment Significance |
 |---|---|---|
-| Feature version | `25` | Ngôn ngữ/API Java 25; **không** biểu thị tình trạng đã vá bảo mật. |
-| Update / patch version | `25.0.5.1` | Mức cập nhật trong nhánh Java 25. Cần đối chiếu security baseline. |
-| Build identifier | `25.0.5.1+4`, `25.0.5.1+2` | Bản build cụ thể; có thể khác nhau giữa Oracle và Temurin. |
-| Distribution / vendor | Eclipse Temurin, Corretto, Zulu, Oracle JDK | Nhà cung cấp artifact, gói cài, container image, lịch hỗ trợ. |
-| Runtime package | JDK, runtime/JRE do vendor cung cấp, runtime từ `jlink` | JDK có `javac` và công cụ chẩn đoán; runtime gọn có thể thiếu công cụ. |
-| Platform tuple | `linux/amd64/glibc`, `linux/arm64/musl`, `windows/x64` | Phải khớp bản nhị phân và môi trường triển khai thực tế. |
-| Release channel | GA + security update, EA, nightly | Production chọn bản **GA ổn định** và đã qua quy trình cập nhật. |
+| Feature version | `25` | Java 25 language/API level; does **not** indicate security patch status. |
+| Update / patch version | `25.0.5.1` | Update level within the Java 25 branch. Must be checked against the security baseline. |
+| Build identifier | `25.0.5.1+4`, `25.0.5.1+2` | Specific build; may differ between Oracle and Temurin. |
+| Distribution / vendor | Eclipse Temurin, Corretto, Zulu, Oracle JDK | Provider of artifacts, installers, container images, and support schedules. |
+| Runtime package | JDK, vendor-provided runtime/JRE, `jlink` runtime | A JDK includes `javac` and diagnostic tools; a slim runtime may omit tools. |
+| Platform tuple | `linux/amd64/glibc`, `linux/arm64/musl`, `windows/x64` | Must match the binary and the actual deployment environment. |
+| Release channel | GA + security update, EA, nightly | Production uses **stable GA** builds that have passed the update process. |
 
-Một bản `openjdk version "25"` được cài từ ngày phát hành đầu tiên **không có mức an toàn tương đương** `25.0.5.1`. Các bản `25-ea` và nightly chỉ nên dùng thử nghiệm tính năng/khả năng tương thích, không thay thế security release cho production.
+An `openjdk version "25"` build installed from initial release day **does not have the same security level as** `25.0.5.1`. `25-ea` and nightly builds should only be used to test features/compatibility, never as a substitute for a production security release.
 
-### 1.1. Cách đọc phiên bản của JDK
+### 1.1. How to Read a JDK Version
 
-Ví dụ kết quả `java --version` có thể chứa:
+Sample `java --version` output may contain:
 
 ```text
 openjdk 25.0.5.1 2026-11-17 LTS
@@ -32,70 +32,70 @@ OpenJDK Runtime Environment Temurin-25.0.5.1+2
 OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2
 ```
 
-Đây là **output minh họa**, không phải kết quả đã chạy trên máy người học. Điều cần kiểm tra là: Java feature bằng 25; update đã đạt baseline cần thiết; vendor đúng bản đã chọn; `javac` ở cùng nhánh phát hành; architecture đúng môi trường. Một chuỗi `java.version` giống nhau không chứng minh hai gói có cùng build hoặc cùng phần vá theo chính sách của vendor.
+This is **illustrative output**, not output run on the learner's machine. What to check: the Java feature version equals 25; the update meets the required baseline; the vendor matches your chosen distribution; `javac` belongs to the same release branch; and the architecture matches the environment. An identical `java.version` string does not prove two packages have the same build or the same patches under vendor policy.
 
-## 2. So sánh bản phân phối còn được hỗ trợ
+## 2. Comparing Supported Distributions
 
-Các lựa chọn sau đều có bản phát hành Java 25 LTS, nhưng khác về chính sách hỗ trợ và nền tảng. Đây là **tiêu chí ra quyết định**, không phải bảng xếp hạng hiệu năng.
+The following options all offer Java 25 LTS releases, but differ in support policies and supported platforms. This serves as **decision criteria**, not a performance ranking.
 
-| Lựa chọn | Khi nào phù hợp | Giấy phép / cập nhật / điểm cần kiểm tra |
+| Option | When It Fits | License / Updates / What to Check |
 |---|---|---|
-| **Eclipse Temurin 25** | Nhóm muốn bản OpenJDK miễn phí, có kiểm thử cộng đồng, cài trên Windows/macOS/Linux và dùng CI/container. | Adoptium cung cấp bản GA được kiểm thử; dòng 25 LTS được lên kế hoạch duy trì ít nhất đến **9/2031** tùy nguồn upstream. Kiểm tra ma trận platform và artifact thực có cho từng OS/CPU. |
-| **Amazon Corretto 25** | Dịch vụ trên AWS hoặc đa nền tảng cần lịch hỗ trợ LTS được công bố rõ. | AWS cung cấp bản phân phối không thu phí; lộ trình **last planned update 7/2032, EOL 10/2032**. Có gói cho Linux, Windows, macOS; bao gồm lựa chọn Linux `glibc` và Alpine `musl` theo support matrix. |
-| **Azul Zulu / Azul Core 25** | Doanh nghiệp cần gói nền tảng chuyên biệt, hỗ trợ thương mại/SLA hoặc lựa chọn nhiều môi trường chạy. | Azul công bố Java 25 là LTS và lịch sản phẩm riêng. Phân biệt các quyền lợi **bản miễn phí** với **hợp đồng hỗ trợ**; kiểm tra platform và gói đã mua. |
-| **Oracle JDK 25** | Dự án đã tiêu chuẩn hóa Oracle JDK, cần thử tương thích hoặc hợp đồng hỗ trợ từ Oracle. | Bản cập nhật Oracle JDK 25 được cấp dưới **Oracle No-Fee Terms and Conditions (NFTC)** đến **9/2028**; các cập nhật sau đó dự kiến chuyển sang giấy phép OTN với hạn chế về sử dụng production không có hợp đồng. Đánh giá license cho **toàn vòng đời vận hành**, không chỉ ngày cài đặt. |
+| **Eclipse Temurin 25** | Teams wanting a free, community-tested OpenJDK distribution for Windows/macOS/Linux and CI/containers. | Adoptium provides tested GA builds; the 25 LTS line is planned to be maintained until at least **September 2031**, depending on upstream sources. Verify the platform matrix and actual artifact availability per OS/CPU. |
+| **Amazon Corretto 25** | Services on AWS or multi-platform workloads needing a clearly published LTS support calendar. | AWS provides a no-cost distribution; roadmap shows **last planned update July 2032, EOL October 2032**. Packages available for Linux, Windows, and macOS, including Linux `glibc` and Alpine `musl` options per the support matrix. |
+| **Azul Zulu / Azul Core 25** | Enterprises needing specialized platform builds, commercial support/SLA, or broad runtime options. | Azul designates Java 25 as LTS with its own product lifecycle. Distinguish **free build** entitlements from **commercial support contracts**; verify target platforms and purchased packages. |
+| **Oracle JDK 25** | Projects standardized on Oracle JDK, needing compatibility testing, or covered by an Oracle support contract. | Oracle JDK 25 updates are licensed under the **Oracle No-Fee Terms and Conditions (NFTC)** until **September 2028**; subsequent updates are expected to move to the OTN license with restrictions on uncontracted production use. Evaluate licensing across the **entire operational lifecycle**, not just installation day. |
 
-**Không thể suy ra** một bản JDK có hỗ trợ thương mại dài hạn chỉ từ chữ “LTS” trên `java -version`. Lịch bảo trì source, thời gian có build miễn phí, quyền nhận bản vá và hỗ trợ có SLA là bốn khái niệm khác nhau. Dự án có vòng đời hơn 5 năm phải lưu chính sách hỗ trợ của vendor như một quyết định kiến trúc.
+**You cannot infer** that a JDK build has long-term commercial support solely from the word “LTS” in `java -version`. Source maintenance timelines, free binary availability, patch entitlement, and SLA-backed support are four distinct concepts. Projects with a lifespan exceeding 5 years must record vendor support policy as an architectural decision.
 
-### 2.1. Quy tắc chọn nhanh
+### 2.1. Quick Selection Rules
 
-- **Dự án phổ thông, triển khai Docker/CI và không có hợp đồng vendor đặc biệt:** cân nhắc **Temurin 25 GA mới nhất đã được phê duyệt**, kiểm tra artifact đúng platform.
-- **Hệ thống tiêu chuẩn hóa Amazon Linux/AWS:** cân nhắc **Corretto 25**, nhất quán giữa runtime và image, theo lịch security update của Amazon.
-- **Tổ chức có SLA hoặc yêu cầu vận hành đặc thù:** đánh giá **Azul** hoặc gói hỗ trợ của vendor tương ứng, kiểm tra giấy phép và cam kết support bằng văn bản.
-- **Đang dùng Oracle JDK:** không mặc định việc “miễn phí hôm nay” có nghĩa miễn phí mọi bản vá đến hết vòng đời; lập phương án license hoặc migration trước mốc **9/2028**.
+- **General-purpose projects, Docker/CI deployments without a special vendor contract:** consider the **latest approved Temurin 25 GA**, verifying the artifact matches the target platform.
+- **Systems standardized on Amazon Linux/AWS:** consider **Corretto 25** for consistency between runtime and images, following Amazon's security update schedule.
+- **Organizations with SLAs or specialized operational requirements:** evaluate **Azul** or the corresponding vendor support offering, and verify written licensing and support commitments.
+- **Currently using Oracle JDK:** do not assume “free today” means free patches through end of life; plan licensing or migration before **September 2028**.
 
-Các lựa chọn khác như Microsoft Build of OpenJDK, BellSoft Liberica, Red Hat Build of OpenJDK cũng có thể phù hợp khi nền tảng yêu cầu; hãy đánh giá theo cùng bộ tiêu chí thay vì mặc định chỉ có bốn nhà cung cấp trên.
+Other options such as Microsoft Build of OpenJDK, BellSoft Liberica, and Red Hat Build of OpenJDK can also fit when required by your platform; evaluate them using the same criteria rather than assuming only the four vendors above exist.
 
-## 3. Kiểm tra nền tảng: OS, CPU, libc và container
+## 3. Checking Platform Details: OS, CPU, libc, and Containers
 
-Điều kiện đầu tiên khi chọn artifact JDK là **khớp chính xác nơi chạy**. Máy build, máy CI và máy production có thể dùng kiến trúc khác nhau.
+The first requirement when selecting a JDK artifact is **matching the exact execution environment**. Build machines, CI runners, and production hosts may use different architectures.
 
-### 3.1. Bảng quyết định nền tảng
+### 3.1. Platform Decision Table
 
-| Môi trường | Artifact cần tìm | Những điều dễ nhầm |
+| Environment | Artifact to Look For | Common Pitfalls |
 |---|---|---|
-| Windows x64 | JDK 25 **Windows x64**, MSI/ZIP vendor phát hành | `PATH` còn trỏ tới bản JDK cũ; PowerShell thấy `java` khác với IDE. |
-| Windows ARM64 | JDK 25 **Windows ARM64** nếu vendor có build được hỗ trợ | Chạy x64 qua emulation không tương đương binary ARM64 gốc; kiểm tra availability thực tế. |
-| macOS Apple Silicon | JDK 25 **macOS aarch64/arm64** | Nhầm với `x64`; Homebrew/Terminal chạy qua Rosetta có thể làm chọn nhầm architecture. |
-| macOS Intel | JDK 25 **macOS x64** | Không dùng artifact macOS ARM64 chỉ vì đều là `.pkg`. |
-| Ubuntu/Debian/RHEL/Amazon Linux | JDK 25 **Linux x64/aarch64 glibc** hoặc package `.deb`/`.rpm` | Kiểm tra phiên bản distro, libc, CPU, phiên bản tối thiểu được vendor hỗ trợ. |
-| Alpine Linux | Bản JDK 25 được build cho **musl libc** | Không lấy bản Linux `glibc` thông thường rồi mặc định chạy trên Alpine. |
-| Kubernetes trên AMD64 + ARM64 | Image JDK đa kiến trúc có manifest phù hợp | Tag tồn tại không đảm bảo đủ image cho mọi architecture/node pool. |
-| Windows container | Image theo Windows Server Core/NanoServer **phù hợp host Windows** | Windows container có thêm ràng buộc tương thích host OS, khác Linux container. |
+| Windows x64 | JDK 25 **Windows x64**, vendor-published MSI/ZIP | `PATH` still points to an older JDK; PowerShell finds a different `java` than the IDE. |
+| Windows ARM64 | JDK 25 **Windows ARM64** if the vendor provides a supported build | Running x64 under emulation is not equivalent to a native ARM64 binary; verify actual availability. |
+| macOS Apple Silicon | JDK 25 **macOS aarch64/arm64** | Confusing with `x64`; Homebrew/Terminal running under Rosetta can select the wrong architecture. |
+| macOS Intel | JDK 25 **macOS x64** | Do not use a macOS ARM64 artifact just because both use `.pkg`. |
+| Ubuntu/Debian/RHEL/Amazon Linux | JDK 25 **Linux x64/aarch64 glibc** or `.deb`/`.rpm` package | Check distro version, libc, CPU, and the minimum version supported by the vendor. |
+| Alpine Linux | JDK 25 build compiled for **musl libc** | Do not take a standard Linux `glibc` build and assume it runs on Alpine. |
+| Kubernetes on AMD64 + ARM64 | Multi-architecture JDK image with the appropriate manifest | An existing tag does not guarantee images exist for every architecture/node pool. |
+| Windows containers | Image based on Windows Server Core/NanoServer **matching the Windows host** | Windows containers have strict host OS compatibility constraints, unlike Linux containers. |
 
-Không “chuyển” gói JDK Linux sang Windows/macOS và không coi `x86_64` với `aarch64` là cùng architecture. Linux `glibc` và `musl` cũng là hai mục tiêu binary riêng: nếu triển khai Alpine, chọn gói hoặc image **được vendor xác nhận cho Alpine**.
+Do not “port” a Linux JDK package to Windows/macOS, and do not treat `x86_64` and `aarch64` as the same architecture. Linux `glibc` and `musl` are also two separate binary targets: if deploying on Alpine, choose a package or image **explicitly verified by the vendor for Alpine**.
 
-### 3.2. Lệnh kiểm tra trên Linux/macOS
+### 3.2. Inspection Commands on Linux/macOS
 
 ```bash
 uname -s
 uname -m
 
-# Trên Linux, xem bản phân phối:
+# On Linux, check the distribution:
 cat /etc/os-release
 
-# Trên hệ glibc, lệnh có thể hiển thị phiên bản glibc;
-# trên Alpine musl, output/cách chạy khác.
+# On glibc systems, this may print the glibc version;
+# on Alpine musl, output and behavior differ.
 ldd --version
 
-# Vị trí JDK sẽ được shell chọn:
+# Location of the JDK selected by the shell:
 command -v java
 command -v javac
 ```
 
-Ví dụ `uname -m` có thể trả `x86_64` hoặc `aarch64` (trên macOS Apple Silicon thường là `arm64`). Kiểm tra thêm kiến trúc của **container image/node** chứ không chỉ máy developer.
+For example, `uname -m` may return `x86_64` or `aarch64` (on macOS Apple Silicon it is typically `arm64`). Also check the architecture of the **container image/node**, not just the developer workstation.
 
-### 3.3. Lệnh kiểm tra trên Windows PowerShell
+### 3.3. Inspection Commands on Windows PowerShell
 
 ```powershell
 $env:PROCESSOR_ARCHITECTURE
@@ -106,90 +106,90 @@ where.exe java
 where.exe javac
 ```
 
-Nếu máy cài nhiều JDK, `JAVA_HOME` và `PATH` phải trỏ đến bản được chọn; chỉ đổi `JAVA_HOME` có thể chưa thay được `java` mà terminal đang tìm thấy. IDE và build tool cũng có cấu hình JDK riêng.
+If multiple JDKs are installed, `JAVA_HOME` and `PATH` must point to the chosen one; changing `JAVA_HOME` alone may not change which `java` the terminal resolves. IDEs and build tools also maintain their own JDK settings.
 
-## 4. Chọn bản vá JDK 25 đúng thời điểm
+## 4. Choosing the Right JDK 25 Patch at the Right Time
 
-Nhánh Java 25 được cập nhật theo lịch **Critical Patch Update (CPU)** định kỳ, thông thường theo quý, và có thể có bản ngoài lịch khi cần xử lý vấn đề bảo mật. Không nên giữ `25.0.0` hoặc `25.0.5` chỉ vì ứng dụng vẫn khởi động được.
+The Java 25 branch is updated on a regular **Critical Patch Update (CPU)** cadence, typically quarterly, plus out-of-band releases when needed to address security issues. Do not stay on `25.0.0` or `25.0.5` simply because the application still starts.
 
-**Tại ngày 27/11/2026**, chuỗi cần lưu ý:
+**As of November 27, 2026**, note the following sequence:
 
-| Thời điểm | Bản Java 25 | Hành động đúng |
+| Date | Java 25 Release | Appropriate Action |
 |---|---|---|
-| 16/09/2025 | JDK 25 GA ban đầu | Mốc phát hành tính năng, **không phải** baseline bảo mật hiện tại. |
-| 20/10/2026 | `25.0.5` | Đã có bản vá tiếp theo vào tháng 11; không xem đây là mức mới nhất cho triển khai mới. |
-| 17/11/2026 | `25.0.5.1` | Bản cập nhật bảo mật cho dòng 25, do các vendor phát hành với số build riêng. |
-| 24/11/2026 | Oracle `25.0.5.1.1` (BPR) | Bản sửa lỗi bổ sung theo release notes Oracle; đánh giá theo nhu cầu lỗi cụ thể và gói tải thực có. |
-| 19/01/2027 (dự kiến) | `25.0.6` | Mốc CPU tiếp theo, **chưa phát hành** tại ngày viết; chuẩn bị lịch cập nhật và kiểm thử. |
+| 2025-09-16 | Initial JDK 25 GA | Feature release milestone, **not** the current security baseline. |
+| 2026-10-20 | `25.0.5` | A follow-up patch was already released in November; do not treat this as the latest for new deployments. |
+| 2026-11-17 | `25.0.5.1` | Security update for the 25 line, released by vendors with their own build numbers. |
+| 2026-11-24 | Oracle `25.0.5.1.1` (BPR) | Supplemental bug-fix release per Oracle release notes; evaluate based on specific bug needs and available downloads. |
+| 2027-01-19 (planned) | `25.0.6` | Next CPU milestone, **not yet released** as of writing; prepare update and testing schedule. |
 
-Bản **BPR** là bản vá lỗi được vendor công bố trong cùng nhánh, không có nghĩa mọi vendor phát hành cùng số version nhỏ đó. Khi kiểm tra compliance/security, dùng **security baseline, CVE/advisory và release notes của bản vendor thực cài**.
+A **BPR** is a vendor-published bug-fix patch within the same branch; not all vendors release that same minor version number. When auditing compliance/security, rely on the **security baseline, CVE/advisories, and release notes of the vendor build actually installed**.
 
-### 4.1. Quy trình nhận bản vá
+### 4.1. Patch Adoption Workflow
 
-1. Theo dõi trang security advisory/release notes chính thức của vendor đang sử dụng.
-2. Chọn **bản GA/security update mới nhất đã được phát hành cho đúng OS/CPU/libc**; không lấy `EA`/nightly thay thế.
-3. Tải từ kênh chính thức và kiểm tra SHA-256/signature hoặc attestations khi được cung cấp.
-4. Cập nhật **JDK build/CI** và **runtime image/VM** trong cùng một nhịp có kiểm thử; ghi nhận nơi nào có thể cần lệch phiên bản tạm thời.
-5. Chạy lại build, unit/integration tests, smoke tests, test TLS/crypto và workload đại diện.
-6. Thử trên staging/canary, kiểm tra logs/JFR/metrics và khả năng rollback.
-7. Phát hành cùng bản ghi vendor, `java.runtime.version`, image digest hoặc package checksum, ngày áp dụng.
+1. Follow the official security advisory/release notes page of the vendor in use.
+2. Select the **latest released GA/security update for the exact OS/CPU/libc**; do not substitute `EA` or nightly builds.
+3. Download from official channels and verify SHA-256/signatures or attestations when provided.
+4. Update **build/CI JDKs** and **runtime images/VMs** together in a tested cadence; document anywhere a temporary version skew is required.
+5. Re-run builds, unit/integration tests, smoke tests, TLS/crypto tests, and representative workloads.
+6. Validate on staging/canary, checking logs/JFR/metrics and rollback readiness.
+7. Release with records of vendor, `java.runtime.version`, image digest or package checksum, and effective date.
 
-Không có một quy tắc “cập nhật định kỳ mỗi sáu tháng” đủ an toàn cho JDK LTS. Với Java 25 nên đặt lịch tối thiểu theo các security update được vendor công bố, đồng thời có quy trình hotfix khi có advisory ngoài lịch.
+No “update every six months” rule is safe enough for an LTS JDK. For Java 25, schedule updates at least in sync with vendor-announced security updates, while maintaining a hotfix process for out-of-band advisories.
 
-## 5. Cài đặt JDK 25 từ kênh chính thức
+## 5. Installing JDK 25 from Official Channels
 
-Nên dùng package manager hoặc installer chính thức có quản lý cập nhật, hoặc artifact archive đã kiểm tra checksum. Không tải JDK không rõ nguồn trên trang tổng hợp, không dùng bản `jdk.java.net` đã lưu trữ từ lần GA đầu cho production hiện tại.
+Use an official package manager or installer with update management, or a checksum-verified archive artifact. Do not download JDKs of unknown provenance from aggregator sites, and do not use archived initial-GA builds from `jdk.java.net` for current production use.
 
-### 5.1. Windows: Eclipse Temurin qua winget
+### 5.1. Windows: Eclipse Temurin via winget
 
-Adoptium công bố package ID:
+Adoptium publishes the package ID:
 
 ```powershell
 winget install --id EclipseAdoptium.Temurin.25.JDK --exact
 ```
 
-Sau khi cài, mở terminal mới, kiểm tra `java --version` và `javac --version`. **Package repository/winget có thể phát hành trễ hơn bản vendor download**: nếu yêu cầu cập nhật khẩn cấp, đối chiếu build thực được cài với security baseline. Với doanh nghiệp, có thể dùng MSI được phân phối qua hệ thống quản trị endpoint và khóa version bằng chính sách nội bộ.
+After installation, open a new terminal and verify `java --version` and `javac --version`. **Package repositories/winget may lag behind direct vendor downloads**: when an urgent update is required, verify the installed build against the security baseline. For enterprises, MSIs can be distributed via endpoint management and version-pinned by internal policy.
 
-### 5.2. Linux: dùng repository đúng nhà cung cấp
+### 5.2. Linux: Use the Vendor's Official Repository
 
-Ví dụ **đã cấu hình Adoptium package repository và khóa GPG theo hướng dẫn chính thức** trên Debian/Ubuntu:
+Example **after configuring the Adoptium package repository and GPG key per official instructions** on Debian/Ubuntu:
 
 ```bash
 sudo apt-get update
 sudo apt-get install temurin-25-jdk
 ```
 
-Không chạy lệnh cài trước khi thêm repository đáng tin cậy tương thích với distro. Trên RHEL/Fedora có thể dùng gói `temurin-25-jdk` qua repository RPM chính thức; với Amazon Corretto hãy dùng repository/package của Amazon tương ứng. Alpine cần repository musl được vendor hỗ trợ, không áp dụng gói `.deb`/`.rpm`.
+Do not run the install command before adding a trusted repository compatible with your distro. On RHEL/Fedora, you can install `temurin-25-jdk` via the official RPM repository; for Amazon Corretto, use Amazon's corresponding repository/package. Alpine requires a vendor-supported musl repository—do not apply `.deb`/`.rpm` packages.
 
-### 5.3. macOS: PKG hoặc archive đúng architecture
+### 5.3. macOS: Architecture-Matched PKG or Archive
 
-Tải installer JDK 25 `.pkg` của Temurin/Corretto/Oracle từ website chính thức, chọn **aarch64** cho Apple Silicon và **x64** cho máy Intel. Kiểm tra signature/checksum được công bố và đọc `java --version` sau cài. Trên macOS, có thể liệt kê các JDK được hệ thống nhận biết bằng:
+Download the JDK 25 `.pkg` installer from Temurin/Corretto/Oracle's official website, selecting **aarch64** for Apple Silicon and **x64** for Intel Macs. Verify published signatures/checksums and check `java --version` after installation. On macOS, list system-recognized JDKs with:
 
 ```bash
 /usr/libexec/java_home -V
 ```
 
-Nếu máy có nhiều bản JDK, chọn đường dẫn phù hợp cho phiên làm việc và cấu hình IDE/build tool. Đừng mặc định bản hệ thống chọn lần đầu chính là bản 25 có mức vá mới nhất.
+If multiple JDKs are installed, select the right path for your shell session and IDE/build tool configuration. Do not assume the first JDK selected by the system is the latest patched Java 25 release.
 
-### 5.4. Kiểm tra checksum
+### 5.4. Verifying Checksums
 
-Ví dụ trước khi cài một file `jdk25.tar.gz` đã tải từ vendor:
+For example, before installing a `jdk25.tar.gz` downloaded from a vendor:
 
 ```bash
 sha256sum jdk25.tar.gz
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\jdk25.zip
 ```
 
-So kết quả với checksum chính thức của **chính artifact/phiên bản đó**; không sao chép checksum của ví dụ hoặc bản build cùng số version từ vendor khác. Với môi trường đòi hỏi supply-chain assurance, kiểm tra chữ ký, SBOM/provenance và chính sách allowlist registry/package.
+Compare the output against the official checksum for **that exact artifact and version**; never copy a checksum from an example or from a build with the same version number from another vendor. For environments requiring supply-chain assurance, verify signatures, SBOM/provenance, and registry/package allowlist policies.
 
-## 6. Kiểm tra Java runtime và compiler sau khi cài
+## 6. Verifying the Java Runtime and Compiler After Installation
 
-Chạy các lệnh trên máy developer, runner CI và môi trường production; lưu lại **giá trị thực**, không chỉ ghi “Java 25” vào tài liệu.
+Run these commands on developer machines, CI runners, and production environments; record the **actual values**, rather than just writing “Java 25” in documentation.
 
 ```bash
 java --version
@@ -197,9 +197,9 @@ javac --version
 java -XshowSettings:properties -version
 ```
 
-Các property quan trọng trong output: `java.version`, `java.runtime.version`, `java.vendor`, `java.home`, `java.vm.name`, `os.name` và `os.arch`. Đặc biệt `java.home` cho biết runtime thực sự đang chạy từ thư mục nào.
+Key properties in the output include: `java.version`, `java.runtime.version`, `java.vendor`, `java.home`, `java.vm.name`, `os.name`, and `os.arch`. In particular, `java.home` shows the directory from which the runtime is actually executing.
 
-Ví dụ chương trình kiểm tra độc lập:
+Example standalone verification program:
 
 ```java
 public class JdkFingerprint {
@@ -219,25 +219,25 @@ public class JdkFingerprint {
 }
 ```
 
-Lưu tệp `JdkFingerprint.java` và thực hiện:
+Save as `JdkFingerprint.java` and run:
 
 ```bash
 javac --release 25 JdkFingerprint.java
 java JdkFingerprint
 ```
 
-Kỳ vọng `runtime.feature=25`. Nếu `javac` không nhận `--release 25`, compiler đang dùng có thể là JDK cũ dù lệnh `java` trỏ tới JDK 25. Nếu `java.vendor` không phải vendor đã chọn, hãy rà soát `PATH`, `JAVA_HOME`, toolchains, Gradle daemon, IDE và container image. **Không** coi bản `java` trên laptop là bằng chứng runtime bên Kubernetes đã được cập nhật.
+Expected output includes `runtime.feature=25`. If `javac` does not accept `--release 25`, the active compiler may be an older JDK even if `java` points to JDK 25. If `java.vendor` does not match the chosen vendor, inspect `PATH`, `JAVA_HOME`, toolchains, the Gradle daemon, the IDE, and container images. **Never** treat the `java` binary on a laptop as proof that the Kubernetes runtime has been updated.
 
-### 6.1. Kiểm tra với Maven và Gradle
+### 6.1. Verifying with Maven and Gradle
 
 ```bash
 ./mvnw --version
 ./gradlew --version
 ```
 
-Các lệnh wrapper xác nhận Java runtime đang **chạy build tool**. Toolchain dùng để compile/test có thể khác runtime của build tool; phải kiểm tra cả hai nếu dự án bật toolchains.
+These wrapper commands confirm the Java runtime **executing the build tool**. The toolchain used to compile/test may differ from the build tool's runtime; inspect both if the project enables toolchains.
 
-Với Maven, cấu hình target API ổn định của Java 25:
+For Maven, configure the stable Java 25 API target:
 
 ```xml
 <properties>
@@ -245,7 +245,7 @@ Với Maven, cấu hình target API ổn định của Java 25:
 </properties>
 ```
 
-Với Gradle Groovy DSL:
+For Gradle Groovy DSL:
 
 ```groovy
 java {
@@ -255,15 +255,15 @@ java {
 }
 ```
 
-Theo Gradle compatibility matrix hiện hành, **Gradle 9.1.0 trở lên** hỗ trợ **chạy Gradle và dùng toolchain Java 25**. Nếu wrapper cũ hơn, nâng wrapper theo hướng dẫn Gradle trước khi chạy build trên JDK 25. Với Maven, đảm bảo Maven Compiler Plugin và các plugin test/code generation tương thích với JDK và `--release 25`; không tự mặc định chỉ đổi `JAVA_HOME` là đủ.
+Per the current Gradle compatibility matrix, **Gradle 9.1.0 and later** support **running Gradle and using Java 25 toolchains**. If the wrapper is older, upgrade it following Gradle's documentation before building on JDK 25. For Maven, verify that the Maven Compiler Plugin and test/code-generation plugins are compatible with JDK 25 and `--release 25`; do not assume changing `JAVA_HOME` alone is sufficient.
 
-**Lưu ý `--release 25`:** Nó kiểm soát ngôn ngữ/API target Java 25 trong compiler; nó không thay thế kiểm thử tích hợp với database driver, JNI/native libraries, instrumentation agent hoặc framework. Nếu dự án vẫn phải chạy trên Java 21, không được build artifact yêu cầu Java 25 rồi triển khai xuống runtime 21.
+**Note on `--release 25`:** It governs the Java 25 language/API target in the compiler; it does not replace integration testing with database drivers, JNI/native libraries, instrumentation agents, or frameworks. If a project still has to run on Java 21, never build artifacts targeting Java 25 and deploy them onto a Java 21 runtime.
 
-## 7. Chọn image JDK 25 cho container và Kubernetes
+## 7. Selecting a JDK 25 Image for Containers and Kubernetes
 
-Container là nơi lỗi chọn distro dễ bị bỏ qua nhất. Một image build có JDK 25 **không đảm bảo** stage runtime dùng cùng major/update/vendor.
+Containers are where distribution selection mistakes are easiest to overlook. Having JDK 25 in a build stage **does not guarantee** the runtime stage uses the same major version, patch update, or vendor.
 
-Adoptium có image chính thức `eclipse-temurin`. Ví dụ build và chạy ứng dụng Maven (giả định repo có Maven wrapper và JAR sinh ra đúng tên):
+Adoptium provides official `eclipse-temurin` images. Example building and running a Maven application (assuming the repo includes the Maven Wrapper and produces the named JAR):
 
 ```dockerfile
 FROM eclipse-temurin:25-jdk AS build
@@ -278,51 +278,51 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-**Điều chỉnh trước khi dùng:** tên JAR ở `target`, quyền thực thi `mvnw`, cấu hình application và user permissions cần khớp dự án. Với ứng dụng cần `jcmd` hoặc `jfr` ở container runtime để chẩn đoán, image JRE tối giản có thể thiếu công cụ; cân nhắc image JDK trong môi trường cần chẩn đoán hoặc cơ chế attach phù hợp. Có thể dùng `jlink` tạo runtime tùy chỉnh khi đã kiểm thử đầy đủ module/crypto/locales.
+**Adjust before use:** the JAR filename under `target`, execute permissions on `mvnw`, application configuration, and user permissions must match your project. For applications that need `jcmd` or `jfr` in the runtime container for diagnostics, a minimal JRE image may lack those tools; consider a JDK image in environments requiring diagnostics or an appropriate attach mechanism. You can use `jlink` to build a custom runtime once modules, crypto, and locales have been thoroughly tested.
 
-### 7.1. Kiểm tra image theo nền tảng thực tế
+### 7.1. Inspecting Images Against the Target Platform
 
 ```bash
 docker buildx imagetools inspect eclipse-temurin:25-jre
 docker run --rm eclipse-temurin:25-jre java --version
 ```
 
-Kiểm tra manifest có architecture cần triển khai (`linux/amd64`, `linux/arm64`) và image base OS có phù hợp. Temurin có image Ubuntu (mặc định), Alpine (`musl`), Red Hat UBI và các biến thể khác; mỗi tag phải được tra trong catalog vendor, không tự ghép tên tag nếu chưa xác minh.
+Verify that the manifest includes the required deployment architectures (`linux/amd64`, `linux/arm64`) and that the base OS is suitable. Temurin publishes Ubuntu (default), Alpine (`musl`), Red Hat UBI, and other variants; look up every tag in the vendor catalog rather than guessing tag names.
 
-Image tag `25-jre` là **nhãn có thể di chuyển** sang bản vá mới. Với deployment cần tái lập, hãy ghi **OCI image digest** (dạng `@sha256:...`) sau khi kiểm tra và phê duyệt; tạo PR định kỳ nâng digest. Không dùng `:latest` để quyết định môi trường production và cũng không ghim digest vô hạn làm bỏ lỡ bản vá.
+An image tag like `25-jre` is a **moving label** that advances to newer patches. For reproducible deployments, record the **OCI image digest** (`@sha256:...`) after testing and approval, and open periodic PRs to advance the digest. Do not rely on `:latest` to define production environments, and do not pin a digest indefinitely at the cost of missing security patches.
 
-### 7.2. Những lựa chọn ảnh hưởng tới runtime
+### 7.2. Decisions Affecting Runtime Behavior
 
-| Quyết định | Khuyến nghị kiểm tra |
+| Decision | Recommended Check |
 |---|---|
-| Ubuntu/UBI hay Alpine | Có thư viện JNI/native, DNS, font, timezone, CA truststore nào phụ thuộc `glibc`/`musl` không? |
-| JDK hay JRE/runtime gọn | Có cần `javac`, `jcmd`, `jfr`, `jlink` tại runtime để vận hành không? |
-| AMD64 hay ARM64 | Có library native và image đa kiến trúc cho cả node pool không? |
-| Image digest | Có cơ chế cập nhật, scan CVE, kiểm tra nguồn gốc artifact và rollback không? |
-| Security policy | Có chạy non-root, root filesystem read-only nếu phù hợp, kiểm soát secret và quyền ghi tệp không? |
-| JVM trong cgroup | Đã đo heap, CPU quota, GC/JFR và startup trong giới hạn pod thực tế chưa? |
+| Ubuntu/UBI vs. Alpine | Do any JNI/native libraries, DNS, fonts, timezones, or CA truststores depend on `glibc` vs. `musl`? |
+| JDK vs. JRE/custom slim runtime | Are `javac`, `jcmd`, `jfr`, or `jlink` needed at runtime for operations? |
+| AMD64 vs. ARM64 | Are native libraries and multi-arch images available for every node pool? |
+| Image digest | Are update workflows, CVE scanning, artifact provenance checks, and rollback in place? |
+| Security policy | Does it run non-root, with a read-only root filesystem where feasible, and controlled secrets and file permissions? |
+| JVM in cgroups | Have heap, CPU quota, GC/JFR, and startup been measured under realistic pod limits? |
 
-Không phải image nhỏ nhất luôn tốt nhất: nếu giảm kích thước làm hỏng native library, TLS truststore, font hoặc khả năng xử lý sự cố, tổng chi phí vận hành có thể tăng.
+The smallest image is not always the best: if shrinking image size breaks native libraries, TLS truststores, fonts, or incident diagnostics, total operational cost rises.
 
-## 8. Pin phiên bản trong CI/CD mà vẫn nhận được bản vá
+## 8. Pinning Versions in CI/CD While Receiving Security Patches
 
-Để build có thể tái hiện, lưu tối thiểu:
+For reproducible builds, record at minimum:
 
 ```text
 Java feature:        25
-JDK distribution:    Eclipse Temurin (ví dụ)
-Approved update:     25.0.5.1 (tại 27/11/2026)
-Runtime OS/CPU:      Linux amd64 hoặc Linux arm64
-Container base:      repo:tag@sha256:digest_đã_phê_duyệt
+JDK distribution:    Eclipse Temurin (example)
+Approved update:     25.0.5.1 (as of 2026-11-27)
+Runtime OS/CPU:      Linux amd64 or Linux arm64
+Container base:      repo:tag@sha256:approved_digest
 Build tool:          Maven/Gradle wrapper version
-Security review:     link release notes + ngày cập nhật
+Security review:     release notes link + update date
 ```
 
-Không cần lưu nguyên `JAVA_HOME` của từng developer vào repo; đó là đường dẫn cục bộ. Thay vào đó, dự án có thể có tệp mô tả JDK feature/vendor, cấu hình toolchain và manifest image/digest.
+Do not store individual developers' local `JAVA_HOME` paths in the repository; those are machine-specific paths. Instead, projects can keep a file specifying the JDK feature/vendor, toolchain settings, and image/digest manifests.
 
-### 8.1. GitHub Actions minh họa
+### 8.1. Illustrative GitHub Actions Workflow
 
-Ví dụ workflow hiện hành với `actions/setup-java@v6`:
+Current workflow example with `actions/setup-java@v6`:
 
 ```yaml
 name: Java 25 verify
@@ -345,136 +345,136 @@ jobs:
       - run: ./mvnw -B -ntp verify
 ```
 
-`java-version: '25'` và `check-latest: true` thích hợp cho **kiểm tra liên tục trên bản vá mới nhất có sẵn của distribution**. Đối với **release build yêu cầu khóa chính xác**, dùng version/build đã phê duyệt và lưu artifact/checksum hoặc sử dụng immutable base image digest. Hai mục tiêu cần khác nhau: CI kiểm tra sớm patch mới, pipeline phát hành có thể tái tạo đúng binary đã duyệt.
+`java-version: '25'` and `check-latest: true` suit **continuous verification against the distribution's latest available patch**. For **release builds requiring exact pinning**, specify the approved version/build and preserve artifact/checksum metadata or use an immutable base image digest. The two goals differ: CI catches new patch regressions early, while release pipelines reproduce the exact approved binary.
 
-Workflow không tự chứng minh production đã nhận bản vá nếu bước deploy vẫn dùng image cũ. Thêm kiểm tra `java --version` trong runtime container và ghi lại metadata image tại thời điểm phát hành.
+A passing workflow does not prove production received the patch if the deploy step still references an older image. Add a `java --version` check inside the runtime container and record image metadata at release time.
 
-## 9. Khi nâng từ JDK cũ lên JDK 25, kiểm thử những gì?
+## 9. What to Test When Upgrading from an Older JDK to JDK 25
 
-Với ứng dụng đang chạy Java 17/21, thay JDK không chỉ là thay đường dẫn. Cần kiểm tra thư viện, plugin, bytecode và tương tác với OS.
+For applications running on Java 17/21, changing the JDK is more than changing a path. You must verify libraries, plugins, bytecode, and OS interactions.
 
-| Hạng mục | Cách xác minh thực tế | Vì sao quan trọng |
+| Area | Practical Verification | Why It Matters |
 |---|---|---|
-| Compiler/bytecode | `javac --release 25`, build + unit tests | Phát hiện plugin compiler hoặc annotation processor chưa hỗ trợ. |
-| Framework và agent | Chạy integration tests với Spring/Quarkus, ORM, bytecode agents được hỗ trợ | Bytecode manipulation/Java agent có thể phụ thuộc phiên bản JVM. |
-| API JDK nội bộ | `jdeps --jdk-internals` trên classes/jars phù hợp | Tránh phụ thuộc API nội bộ có thể bị giới hạn hoặc thay đổi. |
-| TLS, crypto, certificate | Bài test HTTPS/mTLS, truststore, cipher suites | Security defaults/provider/thuật toán có thể tác động tích hợp. |
-| Native/JNI | Chạy trên đúng OS/CPU/libc của production | Dễ gặp lỗi `UnsatisfiedLinkError` hoặc ABI không tương thích. |
-| Timezone, locale, encoding | Test số liệu thời gian, lịch và đa ngôn ngữ | Tzdata/CLDR được cập nhật theo các bản vá JDK. |
-| Startup và hiệu năng | Đo cold-start, throughput, GC pauses, RSS, CPU | JVM flags, GC và AOT cache có thể thay đổi hành vi. |
-| Monitoring/JFR | Thu bản ghi JFR hoặc metrics đại diện | Đảm bảo không mất khả năng quan sát sau nâng cấp. |
-| Container/Kubernetes | Cgroup resource limits, health/readiness, permissions | Thời gian startup, heap, kernel/base image ảnh hưởng trực tiếp. |
-| Rollback | Giữ image/build cũ đã duyệt và DB migration tương thích | Khi rollback không được làm hỏng dữ liệu hoặc lỡ yêu cầu bảo mật. |
+| Compiler/bytecode | `javac --release 25`, build + unit tests | Detects unsupported compiler plugins or annotation processors. |
+| Frameworks and agents | Integration tests with supported Spring/Quarkus, ORMs, bytecode agents | Bytecode manipulation/Java agents can depend on JVM version internals. |
+| Internal JDK APIs | `jdeps --jdk-internals` on appropriate classes/JARs | Avoids relying on internal APIs that may be restricted or changed. |
+| TLS, crypto, certificates | HTTPS/mTLS tests, truststore, cipher suites | Security defaults, providers, and algorithms can affect integrations. |
+| Native/JNI | Run on production-equivalent OS/CPU/libc | Prone to `UnsatisfiedLinkError` or ABI incompatibilities. |
+| Timezone, locale, encoding | Test date/time, calendar, and multilingual formatting | Tzdata/CLDR data updates across JDK patch releases. |
+| Startup and performance | Measure cold-start, throughput, GC pauses, RSS, CPU | JVM flags, GC, and AOT cache can change behavior. |
+| Monitoring/JFR | Capture a JFR recording or representative metrics | Ensures observability is preserved after upgrade. |
+| Container/Kubernetes | Cgroup resource limits, health/readiness probes, permissions | Startup time, heap sizing, and kernel/base image directly affect pods. |
+| Rollback | Retain prior approved image/build and compatible DB migrations | Rollbacks must not corrupt data or violate security requirements. |
 
-Ví dụ kiểm tra phụ thuộc API JDK nội bộ trên mã đã biên dịch:
+Example checking internal JDK API dependencies on compiled classes:
 
 ```bash
 jdeps --jdk-internals --recursive target/classes
 ```
 
-Lệnh này có thể cần classpath của dependencies; với Spring Boot fat JAR chứa nested jars, nên quét classes/JAR theo cấu trúc build thích hợp, không kỳ vọng `jdeps` tự giải mọi nested dependency.
+This command may require the dependency classpath; for Spring Boot fat JARs containing nested JARs, scan classes/JARs according to the build layout rather than expecting `jdeps` to automatically unpack nested dependencies.
 
-### 9.1. Tác động tới các tính năng của Java 25
+### 9.1. Impact on Java 25 Features
 
-Java 25 bao gồm nhiều cải tiến đang hữu ích như **compact source files và instance main methods**, **module import declarations**, **flexible constructor bodies**, **Scoped Values**, **key derivation API**, **AOT cache** và cải tiến quan sát **JDK Flight Recorder**. Khi lựa chọn distribution, cần:
+Java 25 includes useful enhancements such as **compact source files and instance main methods**, **module import declarations**, **flexible constructor bodies**, **Scoped Values**, the **Key Derivation Function API**, **AOT cache**, and **JDK Flight Recorder** observability improvements. When choosing a distribution:
 
-- Dùng **JDK 25 GA đã vá** để phát triển và chạy các API/feature đã hoàn thiện trong Java 25.
-- Kiểm tra các tính năng có yêu cầu **opt-in/preview** riêng theo JEP của đúng phiên bản; không mặc định bật `--enable-preview` trong production chỉ để thử nghiệm.
-- Khi đánh giá AOT cache, huấn luyện và dùng cache trên môi trường/ứng dụng tương thích, đo startup với cùng workload và kiểm soát vòng đời cache.
-- Khi dùng JFR, xác minh quyền ghi recording, overhead và công cụ thu thập trong image runtime đã chọn.
-- Khi dùng crypto/KDF hoặc TLS, kiểm thử provider/FIPS policy nếu hệ thống có yêu cầu pháp lý/chứng nhận đặc thù.
+- Use a **patched JDK 25 GA** to develop and run finalized Java 25 APIs and features.
+- Check features that require separate **opt-in/preview** flags per the exact release's JEPs; do not enable `--enable-preview` in production by default just for experimentation.
+- When evaluating AOT cache, train and consume the cache on matching environments/applications, measure startup on the same workload, and manage the cache lifecycle.
+- When using JFR, verify recording write permissions, overhead, and collection tools in the chosen runtime image.
+- When using crypto/KDF or TLS, test providers and FIPS policies if your system has specific regulatory or compliance requirements.
 
-Không chọn một distribution chỉ vì lời quảng cáo “JDK nhanh hơn” khi chưa đo trên ứng dụng, phần cứng và giới hạn container thật. Sự khác biệt hiệu năng cần số liệu benchmark và thông tin cấu hình.
+Do not pick a distribution based solely on “faster JDK” marketing claims without measuring on your real application, hardware, and container limits. Performance differences require benchmark data and configuration details.
 
-## 10. Ba bài toán chọn JDK 25 thực tế
+## 10. Three Real-World JDK 25 Selection Scenarios
 
-### Tình huống A — Developer Windows, deploy Linux AMD64 trên Kubernetes
+### Scenario A — Windows Developer, Deploying Linux AMD64 on Kubernetes
 
-**Giả định:** nhóm phát triển trên Windows, ứng dụng build Maven, container chạy Ubuntu-based Linux AMD64, không có yêu cầu vendor contract.
+**Assumptions:** Developers work on Windows, Maven builds the app, containers run Ubuntu-based Linux AMD64, and there is no vendor contract requirement.
 
-Lựa chọn khả thi: **Temurin 25** cho developer/CI và image `eclipse-temurin:25-jre` ở runtime. Kiểm tra Windows MSI/winget nhận đúng bản cập nhật; build CI Linux bằng toolchain 25, scan image và kiểm tra `java --version` trong pod. Pin runtime image digest cho mỗi release và cập nhật theo security advisories.
+Viable choice: **Temurin 25** for developers/CI and `eclipse-temurin:25-jre` for runtime. Ensure Windows MSI/winget receives updates; build on Linux CI using toolchain 25, scan images, and verify `java --version` in the pod. Pin the runtime image digest per release and update per security advisories.
 
-**Không được bỏ qua:** cùng vendor nhưng khác CPU/OS và base image, do đó phải chạy integration/smoke tests trên runtime Linux, không chỉ unit tests trên Windows.
+**Do not skip:** same vendor does not mean same OS/CPU or base image, so run integration/smoke tests on the Linux runtime, not just unit tests on Windows.
 
-### Tình huống B — Dịch vụ AWS dùng Amazon Linux/ARM64
+### Scenario B — AWS Service on Amazon Linux/ARM64
 
-**Giả định:** service chạy trên EC2 Graviton hoặc EKS ARM64, có JNI hoặc dependency native.
+**Assumptions:** Service runs on EC2 Graviton or EKS ARM64 and uses JNI or native dependencies.
 
-Lựa chọn khả thi: **Corretto 25** có build/platform hỗ trợ ARM64 phù hợp, hoặc một vendor đã được bộ phận vận hành duyệt. Kiểm tra package/image cho `linux/arm64`, ABI native, lộ trình EOL 10/2032 và cập nhật patch tháng 11/2026. Không lấy image amd64 rồi mặc định chạy native trên ARM64.
+Viable choice: **Corretto 25** with supported ARM64 builds/platforms, or another operations-approved vendor. Verify `linux/arm64` packages/images, native ABIs, the October 2032 EOL roadmap, and the November 2026 patch update. Do not pull an amd64 image and assume it runs natively on ARM64.
 
-**Tiêu chí nghiệm thu:** binary và image đúng platform, integration tests trên ARM64, số version runtime khớp bản duyệt, JFR/metrics hoạt động.
+**Acceptance criteria:** matching platform binaries and images, ARM64 integration tests passing, runtime version matching the approved build, and JFR/metrics operational.
 
-### Tình huống C — Dịch vụ Alpine yêu cầu chạy nhiều năm
+### Scenario C — Multi-Year Alpine Service
 
-**Giả định:** tổ chức muốn image tối giản Alpine và cần hỗ trợ dài hạn.
+**Assumptions:** The organization wants a minimal Alpine image and requires long-term support.
 
-Chỉ chọn bản **JDK 25 musl** đã được vendor phát hành và xác nhận cho bản Alpine mục tiêu, ví dụ image Temurin/Corretto Alpine phù hợp. Kiểm thử JNI, DNS, TLS, locale và hoạt động của monitoring agent. Nếu phụ thuộc native chỉ hỗ trợ glibc, **đổi base image sang Ubuntu/UBI có glibc** thường hợp lý hơn cố chạy binary glibc trên musl.
+Select only a **JDK 25 musl** build released and certified by the vendor for the target Alpine version—such as an appropriate Temurin or Corretto Alpine image. Test JNI, DNS, TLS, locales, and monitoring agents. If native dependencies only support glibc, **switching the base image to glibc-based Ubuntu/UBI** is usually far more sensible than trying to force glibc binaries onto musl.
 
-**Tiêu chí nghiệm thu:** image đúng libc và architecture, runtime thực có bản vá bảo mật, các native libraries hoạt động, không mất khả năng cập nhật trong vòng đời hệ thống.
+**Acceptance criteria:** matching libc and architecture, patched runtime binary, working native libraries, and sustained update availability over the system's lifecycle.
 
-## 11. Ma trận kiểm chứng khi ra quyết định
+## 11. Decision Verification Matrix
 
-Trước khi chọn bản phân phối, hoàn thành checklist này cho **từng platform triển khai**, không chỉ ghi một dòng chung “Java 25”.
+Before finalizing a distribution, complete this checklist for **each deployment platform**, rather than writing a generic “Java 25” entry.
 
-| Mã | Thao tác | Kết quả cần có |
+| Code | Action | Expected Result |
 |---|---|---|
-| JDK-01 | Ghi rõ vendor, license và support roadmap | Có tên distribution, điều khoản sử dụng, mốc bảo trì tương ứng. |
-| JDK-02 | Chọn bản GA/security update mới nhất đã được vendor phát hành | Không dùng EA/nightly hay bản GA gốc chưa vá. |
-| JDK-03 | Đối chiếu security baseline tại ngày phê duyệt | Phù hợp advisory hiện hành; ghi ngày và URL nguồn. |
-| JDK-04 | Kiểm tra OS/CPU/libc | Gói cài/image khớp target `windows/mac/linux`, `amd64/arm64`, `glibc/musl`. |
-| JDK-05 | Kiểm tra checksum/signature | Artifact đến từ nguồn chính thức, fingerprint được ghi nhận. |
-| JDK-06 | Chạy `java --version` và `javac --version` | Java feature=25, patch/vendor/build đúng; compiler và runtime nhất quán. |
-| JDK-07 | Chạy `./mvnw --version` hoặc `./gradlew --version` | Build tool dùng JDK tương thích; Gradle wrapper đủ mới. |
-| JDK-08 | Build + test với `--release 25` hoặc toolchain 25 | Pass trên ứng dụng và dependencies thực. |
-| JDK-09 | Kiểm tra image/digest và architecture trong container | Runtime JDK/JRE đúng, không còn image cũ trong deployment. |
-| JDK-10 | Test TLS, JNI, timezone/locale và integration | Pass trên OS/CPU/libc tương đương production. |
-| JDK-11 | Đo startup, GC/JFR, heap/CPU theo workload | Không có suy giảm chưa được giải thích so với baseline. |
-| JDK-12 | Thiết lập lịch cập nhật và rollback | Có chủ sở hữu theo dõi CPU/security advisory và quy trình phê duyệt. |
+| JDK-01 | Document vendor, license, and support roadmap | Distribution name, usage terms, and maintenance dates recorded. |
+| JDK-02 | Choose the latest vendor-released GA/security update | No EA/nightly or unpatched initial GA builds. |
+| JDK-03 | Cross-check against the security baseline on approval date | Aligns with current advisories; date and source URL recorded. |
+| JDK-04 | Verify OS/CPU/libc | Package/image matches target `windows/mac/linux`, `amd64/arm64`, `glibc/musl`. |
+| JDK-05 | Verify checksum/signature | Artifact comes from official source; fingerprint logged. |
+| JDK-06 | Run `java --version` and `javac --version` | Java feature=25, patch/vendor/build match; compiler and runtime align. |
+| JDK-07 | Run `./mvnw --version` or `./gradlew --version` | Build tool runs on a compatible JDK; Gradle wrapper is recent enough. |
+| JDK-08 | Build + test with `--release 25` or toolchain 25 | Passes against the real application and dependencies. |
+| JDK-09 | Verify container image/digest and architecture | Correct JDK/JRE runtime; no stale image left in deployments. |
+| JDK-10 | Test TLS, JNI, timezone/locale, and integration | Passes on OS/CPU/libc matching production. |
+| JDK-11 | Measure startup, GC/JFR, heap/CPU under workload | No unexplained regression relative to baseline. |
+| JDK-12 | Establish patch cadence and rollback plan | Assigned owner tracking CPU/security advisories and approval workflow. |
 
-### 11.1. Bài tập thực hành
+### 11.1. Hands-On Exercises
 
-**Bài tập 1 — Lập bảng lựa chọn.** Chọn hai distribution khác nhau trong các lựa chọn ở mục 2, ghi hỗ trợ platform, giấy phép, ngày kết thúc cập nhật, build Java 25 đã phát hành tại thời điểm kiểm tra và nơi lấy checksum. Giải thích lựa chọn cho một ứng dụng có vòng đời tối thiểu 5 năm.
+**Exercise 1 — Build a Comparison Table.** Pick two different distributions from Section 2 and record platform support, licensing, update end dates, the latest Java 25 build published at check time, and where checksums are hosted. Justify your choice for an application with at least a 5-year lifespan.
 
-**Bài tập 2 — Tạo fingerprint.** Cài JDK 25 ở máy local hoặc CI, chạy `JdkFingerprint.java`, lưu `java --version`, `javac --version`, `java.home` và `os.arch`. Tạo một trường hợp cố ý trỏ `PATH` sang JDK khác và giải thích vì sao compiler/runtime bị lệch.
+**Exercise 2 — Capture a Fingerprint.** Install JDK 25 locally or in CI, run `JdkFingerprint.java`, and save `java --version`, `javac --version`, `java.home`, and `os.arch`. Intentionally point `PATH` to a different JDK and explain why the compiler and runtime diverge.
 
-**Bài tập 3 — Container đa kiến trúc.** Chọn image JDK 25 chính thức, kiểm tra manifest `linux/amd64` và `linux/arm64`, tạo image chạy ứng dụng, ghi digest sau phê duyệt. So version trong build stage, runtime image và pod. Kiểm tra xem native dependencies có thể chạy trên cả hai kiến trúc không.
+**Exercise 3 — Multi-Architecture Container.** Choose an official JDK 25 image, inspect its `linux/amd64` and `linux/arm64` manifests, build an application image, and record the approved digest. Compare versions across build stage, runtime image, and pod. Check whether native dependencies run on both architectures.
 
-**Bài tập 4 — Kịch bản security update.** Mô phỏng việc xuất hiện một bản CPU mới. Thực hiện proposal đổi package/image/digest, cập nhật CI, chạy test từ JDK-06 đến JDK-11 và ghi kế hoạch rollback. Đừng dùng bản build có cảnh báo bảo mật đã biết chỉ để tiết kiệm thời gian kiểm thử.
+**Exercise 4 — Security Update Drill.** Simulate the release of a new CPU. Propose updating packages/images/digests, update CI, run checks JDK-06 through JDK-11, and document a rollback plan. Never keep a build with known security advisories just to save testing time.
 
-**Bài tập 5 — Quyết định vận hành.** Đối chiếu cùng ứng dụng trên một image glibc và một image Alpine musl. Kiểm tra kích thước image, startup, TLS, JNI và công cụ JFR; chọn nền tảng dựa trên kết quả thay vì chỉ so kích thước file.
+**Exercise 5 — Operational Tradeoff.** Compare the same application on a glibc image and an Alpine musl image. Measure image size, startup, TLS, JNI, and JFR tooling; choose the platform based on test evidence rather than file size alone.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `java --version` chỉ hiển thị `25` là chưa đủ để nghiệm thu bảo mật?
-2. `25.0.5.1` và `25.0.5.1+4` khác nhau ở điểm nào? Vì sao cùng update có thể có build suffix khác giữa các vendor?
-3. Một JDK có nhãn LTS có đảm bảo miễn phí mọi bản vá trong 8 năm không?
-4. Khi nào nên chọn Temurin, Corretto, Azul hoặc Oracle JDK? Yếu tố nào thuộc platform, yếu tố nào thuộc giấy phép/support?
-5. Vì sao một binary Linux glibc không mặc nhiên chạy đúng trên Alpine musl?
-6. Vì sao cần kiểm tra bản JDK của CI và pod, kể cả khi `java --version` trên laptop đã đúng?
-7. Khi GitHub Actions dùng `java-version: '25'`, điều gì khiến một release build không còn hoàn toàn tái lập được nếu artifact runtime không được pin?
-8. Vì sao image `25-jre` có thể không phù hợp với tác vụ cần `jcmd`/`jfr` ngay trong production container?
-9. Khi phát hiện lỗi `UnsatisfiedLinkError` trên ARM64, cần kiểm tra những thành phần nào?
-10. Làm sao xây một quy trình cập nhật CPU và rollback mà không giữ JDK chưa vá quá lâu?
+1. Why is seeing `25` in `java --version` insufficient for security sign-off?
+2. What is the difference between `25.0.5.1` and `25.0.5.1+4`? Why can the same update carry different build suffixes across vendors?
+3. Does an LTS-labeled JDK guarantee free patches for 8 years?
+4. When should you pick Temurin, Corretto, Azul, or Oracle JDK? Which factors relate to platform, and which to licensing/support?
+5. Why does a Linux glibc binary not automatically run properly on Alpine musl?
+6. Why must you check the JDK in CI and pods even when `java --version` on your laptop is already correct?
+7. When GitHub Actions uses `java-version: '25'`, what makes a release build non-reproducible if the runtime artifact is not pinned?
+8. Why might a `25-jre` image be unsuitable when `jcmd`/`jfr` is needed directly inside a production container?
+9. When encountering `UnsatisfiedLinkError` on ARM64, which components must be checked?
+10. How can you design a CPU update and rollback process without keeping unpatched JDKs too long?
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích và chứng minh **vì sao chọn một distribution JDK 25, đúng mức cập nhật và đúng binary cho OS/CPU/libc**, xác minh nó từ build đến runtime, đồng thời có lịch bảo mật và quy trình kiểm thử nâng cấp. Đó là nền tảng đáng tin cậy trước khi khai thác các tính năng Java 25 như `ScopedValue`, API dẫn xuất khóa, AOT cache và JFR trên hệ thống thực.
+**Completion criteria:** You can explain and prove **why a particular JDK 25 distribution, patch level, and OS/CPU/libc binary was chosen**, verify it from build through runtime, and maintain a security update cadence and upgrade test process. That provides a trustworthy baseline before leveraging Java 25 features such as `ScopedValue`, the Key Derivation Function API, AOT cache, and JFR on real systems.
 
-## 12. Tài liệu nguồn cần theo dõi
+## 12. Official Sources to Monitor
 
-Các liên kết dưới đây là **nguồn chính thức** để kiểm tra lại thông tin khi bài viết được sử dụng vào thời điểm khác; không coi snapshot ngày 27/11/2026 là vĩnh viễn.
+The links below are **official references** to re-verify details whenever this guide is used at a later date; do not treat the November 27, 2026 snapshot as permanent.
 
-- [Oracle — JDK 25.0.5.1 Release Notes, security baseline và lịch CPU](https://www.oracle.com/java/technologies/javase/25-0-5-1-relnotes.html)
+- [Oracle — JDK 25.0.5.1 Release Notes, security baseline, and CPU schedule](https://www.oracle.com/java/technologies/javase/25-0-5-1-relnotes.html)
 - [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
-- [Oracle — JDK licensing FAQ và NFTC cho JDK 25](https://www.oracle.com/java/technologies/javase/jdk-faqs.html)
+- [Oracle — JDK licensing FAQ and NFTC for JDK 25](https://www.oracle.com/java/technologies/javase/jdk-faqs.html)
 - [Eclipse Adoptium — Temurin 25 downloads](https://adoptium.net/temurin/releases/?version=25)
 - [Eclipse Adoptium — Support roadmap](https://adoptium.net/support)
 - [Eclipse Adoptium — Supported platforms](https://adoptium.net/supported-platforms/)
-- [Eclipse Adoptium — Installation và package managers](https://adoptium.net/installation)
+- [Eclipse Adoptium — Installation and package managers](https://adoptium.net/installation)
 - [Eclipse Adoptium — Container images](https://adoptium.net/installation/containers)
-- [Amazon — Corretto FAQs, support calendar](https://aws.amazon.com/corretto/faqs/)
+- [Amazon — Corretto FAQs and support calendar](https://aws.amazon.com/corretto/faqs/)
 - [Amazon — Corretto 25 installation](https://docs.aws.amazon.com/corretto/latest/corretto-25-ug/generic-linux-install.html)
 - [Azul — Support lifecycle](https://docs.azul.com/core/support-lifecycle)
 - [Gradle — Java compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html)
 - [GitHub Actions — setup-java](https://github.com/actions/setup-java)
-- [Java releases — lịch cập nhật bảo mật OpenJDK](https://ops.java/releases/)
+- [Java releases — OpenJDK security update calendar](https://ops.java/releases/)
 
-**Nguyên tắc sử dụng tài liệu lâu dài:** Khi cần ra quyết định mới, trước tiên cập nhật bảng ở mục 4 theo release notes và security advisory của nhà cung cấp thực tế; sau đó kiểm tra lại OS/CPU/libc, giấy phép và lịch hỗ trợ. Không tự động coi bản version hoặc một lệnh cài đặt trong bài là lựa chọn mới nhất ở tương lai.
+**Long-term maintenance principle:** Whenever making a fresh decision, first update the table in Section 4 against your actual vendor's release notes and security advisories, then re-verify OS/CPU/libc, licensing, and support schedules. Never assume a version number or installation command in this lesson remains the latest option in the future.

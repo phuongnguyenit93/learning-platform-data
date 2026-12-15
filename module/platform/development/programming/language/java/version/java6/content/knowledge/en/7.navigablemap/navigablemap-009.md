@@ -1,23 +1,23 @@
-# View theo khoảng và cập nhật dữ liệu qua view của NavigableMap
+# Range Views and Data Updates Through NavigableMap Views
 
-## 1. Khung nhìn khoảng giải quyết vấn đề gì?
+## 1. What Problem Do Range Views Solve?
 
-Giả sử một `NavigableMap<Integer, String>` lưu dữ liệu theo mã số. Một tác vụ chỉ cần xử lý các mã từ 20 đến trước 50. Có thể sao chép các ánh xạ phù hợp sang map mới, nhưng khi mục tiêu là thao tác trực tiếp trên dữ liệu nguồn trong phạm vi đó, một **khung nhìn theo khoảng** (range view) diễn đạt yêu cầu rõ hơn.
+Suppose a `NavigableMap<Integer, String>` stores data by numeric ID. A task only needs to process IDs from 20 up to before 50. You could copy the qualifying mappings into a new map, but when the goal is to operate directly on the source data within that span, a **range view** expresses the requirement more clearly.
 
-`subMap`, `headMap` và `tailMap` trả về các khung nhìn dựa trên thứ tự khóa. Chúng duy trì liên hệ với map gốc:
+`subMap`, `headMap`, and `tailMap` return views based on key order. They maintain a live connection to the backing map:
 
-- Thêm hoặc cập nhật qua khung nhìn làm thay đổi map gốc.
-- Thêm hoặc cập nhật qua map gốc được phản ánh trong khung nhìn nếu khóa thuộc phạm vi.
-- Xóa qua khung nhìn xóa ánh xạ tương ứng khỏi map gốc.
-- Giới hạn phạm vi tiếp tục tồn tại dù hiện tại không có phần tử nào trong khoảng.
+- Inserting or updating through the view changes the backing map.
+- Inserting or updating through the backing map is reflected in the view if the key is in range.
+- Removing through the view removes the corresponding mapping from the backing map.
+- The range bounds continue to exist even when no elements currently fall within the span.
 
-Vì vậy, “khung nhìn chỉ có một phần dữ liệu” không có nghĩa “sửa nó không ảnh hưởng dữ liệu nguồn”. Hợp đồng dùng chung dữ liệu vẫn áp dụng trong Java hiện hành; xem [NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
+Therefore, "the view only shows part of the data" does not mean "editing it does not affect the source data". The shared-data contract still applies in modern Java; see [NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
 
-## 2. Chọn phạm vi và quyền bao gồm biên
+## 2. Selecting Ranges and Bound Inclusivity
 
-Với khóa số nguyên theo thứ tự tự nhiên:
+With integer keys in natural order:
 
-| Lời gọi | Khóa được nhìn thấy |
+| Call | Visible keys |
 | --- | --- |
 | `map.subMap(a, true, b, false)` | `a <= key && key < b` |
 | `map.subMap(a, true, b, true)` | `a <= key && key <= b` |
@@ -26,9 +26,9 @@ Với khóa số nguyên theo thứ tự tự nhiên:
 | `map.tailMap(a, true)` | `key >= a` |
 | `map.tailMap(a, false)` | `key > a` |
 
-Cờ `true` cho phép điểm bằng mốc tham gia; `false` loại điểm ấy. Các mốc là **giá trị khóa**, không phải vị trí chỉ số. Mốc cũng không cần có sẵn trong map.
+A `true` flag allows a key equal to the bound to participate; `false` excludes that point. Bounds are **key values**, not index positions. Bounds also do not need to exist in the map beforehand.
 
-Ví dụ:
+Example:
 
 ```java
 // base la NavigableMap<Integer, String>.
@@ -36,37 +36,37 @@ NavigableMap<Integer, String> range =
         base.subMap(20, true, 50, false);
 ```
 
-Khoảng `[20, 50)` cho phép các khóa như 20, 25, 49; không cho phép 19 hoặc 50. Nếu map gốc dùng comparator riêng, mọi quan hệ phải xét theo comparator đó. Xem [TreeMap: các phương thức tạo khung nhìn khoảng](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
+The interval `[20, 50)` allows keys such as 20, 25, and 49; it disallows 19 or 50. If the backing map uses a custom comparator, all relations must be evaluated according to that comparator. See [TreeMap: range-view methods](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
 
-Các overload ngắn dùng quy ước cố định: `subMap(a,b)` là `[a,b)`, `headMap(b)` loại b, `tailMap(a)` gồm a. Dùng overload có cờ khi cần diễn đạt rõ biên và giữ kiểu kết quả `NavigableMap` trong mã gọi.
+The short overloads use fixed conventions: `subMap(a,b)` is `[a,b)`, `headMap(b)` excludes b, and `tailMap(a)` includes a. Use the overloads with flags when you need to express bounds explicitly and preserve the `NavigableMap` result type in caller code.
 
-## 3. Cập nhật qua khung nhìn hoạt động ra sao?
+## 3. How Do Updates Through a View Work?
 
-Giả sử map gốc là:
+Suppose the backing map is:
 
 ```text
 {10=A, 20=B, 30=C, 40=D, 50=E}
 ```
 
-Khung nhìn `[20, 50)` thấy `{20=B, 30=C, 40=D}`.
+The view `[20, 50)` sees `{20=B, 30=C, 40=D}`.
 
-| Thao tác qua range | Hành vi trong ví dụ TreeMap |
+| Operation through range | Behavior in TreeMap example |
 | --- | --- |
-| `put(25, "X")` | Thêm `25=X` vào map gốc |
-| `put(30, "C2")` | Thay giá trị của khóa 30 trong map gốc |
-| `remove(30)` | Xóa ánh xạ khóa 30 khỏi map gốc |
-| `clear()` | Xóa các ánh xạ thuộc khoảng; giữ dữ liệu ngoài khoảng |
-| `get(10)` | Trả null vì khóa 10 nằm ngoài phần đang nhìn thấy |
-| `remove(10)` | Không xóa khóa 10 ở map gốc |
-| `put(50, "BAD")` | Ném `IllegalArgumentException` vì 50 bị loại khỏi khoảng |
+| `put(25, "X")` | Inserts `25=X` into the backing map |
+| `put(30, "C2")` | Replaces the value of key 30 in the backing map |
+| `remove(30)` | Deletes the key 30 mapping from the backing map |
+| `clear()` | Deletes mappings within the range; keeps data outside the range |
+| `get(10)` | Returns null because key 10 is outside the visible portion |
+| `remove(10)` | Does not delete key 10 in the backing map |
+| `put(50, "BAD")` | Throws `IllegalArgumentException` because 50 is excluded from the range |
 
-Cần phân biệt **khóa không nhìn thấy** với **khóa không tồn tại ở map gốc**. Một kết quả null từ khung nhìn không đủ để kết luận dữ liệu nguồn không có khóa đó.
+You must distinguish **an invisible key** from **a key absent in the backing map**. A null result from a view is not enough to conclude the source data lacks that key.
 
-Với map cho phép giá trị null, `get` hoặc `remove` trả null còn cần được diễn giải theo hợp đồng map và ngữ cảnh. Ví dụ trong bài chỉ dùng giá trị String khác null để quan hệ phạm vi dễ theo dõi.
+With maps permitting null values, `get` or `remove` returning null also needs to be interpreted according to the map's contract and context. Examples in this article use only non-null String values so range relationships are easy to follow.
 
-## 4. Chương trình đầy đủ chạy trên Java 17+
+## 4. Complete Program Running on Java 17+
 
-Tệp `NavigableMapRangeUpdates.java`:
+File `NavigableMapRangeUpdates.java`:
 
 ```java
 import java.util.Collections;
@@ -152,14 +152,14 @@ public class NavigableMapRangeUpdates {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 NavigableMapRangeUpdates.java
 java NavigableMapRangeUpdates
 ```
 
-Kết quả:
+Output:
 
 ```text
 initial range={20=B, 30=C, 40=D}
@@ -183,122 +183,122 @@ copy after range clear={20=B2, 25=X, 30=C2, 35=Y, 40=D, 45=Z}
 base after range reuse={10=A, 20=NEW, 50=E}
 ```
 
-## 5. Theo dõi từng đường cập nhật trong chương trình
+## 5. Tracing Each Update Path in the Program
 
-### Thêm qua view, rồi thêm qua nguồn
+### Inserting Through the View, Then Through the Source
 
-`range.put(25, "X")` làm map gốc có thêm 25. Tiếp đó `base.put(35, "Y")` làm khung nhìn thấy 35 vì khóa này nằm trong `[20, 50)`.
+`range.put(25, "X")` adds 25 to the backing map. Next, `base.put(35, "Y")` makes the view see 35 because this key falls within `[20, 50)`.
 
-Không có bước làm mới hay đồng bộ thủ công giữa hai biến. Chúng là hai cách truy cập cùng dữ liệu nền.
+There is no manual refresh or sync step between the two variables. They are two ways to access the same underlying data.
 
-Nếu thêm `base.put(60, "...")`, map gốc có thể nhận giá trị ấy nhưng `range` không thấy 60. Khung nhìn chỉ phản ánh phần dữ liệu đáp ứng giới hạn của nó.
+If you add `base.put(60, "...")`, the backing map can accept that value while `range` does not see 60. The view only reflects data meeting its bounds.
 
-### Cập nhật một khóa đã có
+### Updating an Existing Key
 
-`range.put(30, "C2")` thay giá trị C bằng C2 và trả về giá trị cũ C. Nó không tạo một khóa 30 thứ hai.
+`range.put(30, "C2")` replaces value C with C2 and returns the old value C. It does not create a second key 30.
 
-Trong `TreeMap`, tính trùng khóa được quyết định qua thứ tự so sánh. Comparator phải được thiết kế phù hợp với `equals` để giữ đúng đầy đủ hợp đồng map. Không coi việc khung nhìn giới hạn phạm vi là cơ chế kiểm tra mọi quy tắc nghiệp vụ khác.
+In `TreeMap`, duplicate keys are determined by comparison order. The comparator must be designed consistently with `equals` to maintain the full map contract. Do not treat range bounds on a view as a mechanism that validates all other business rules.
 
-### Xóa theo các khoảng con
+### Deleting by Sub-Ranges
 
-Sau khi tạo đủ dữ liệu, `range.headMap(30, false).clear()` xóa các khóa nhỏ hơn 30 **trong phạm vi range**: 20 và 25. Khóa 10 vẫn còn vì không thuộc range cha.
+After populating all data, `range.headMap(30, false).clear()` deletes keys smaller than 30 **within range's span**: 20 and 25. Key 10 remains because it is outside the parent `range`.
 
-`range.tailMap(40, true).clear()` tiếp tục xóa 40 và 45. Khóa 50 vẫn còn vì bị loại từ đầu ở biên trên của range.
+`range.tailMap(40, true).clear()` next deletes 40 and 45. Key 50 remains because it was excluded from the start at `range`'s upper bound.
 
-Cuối cùng `range.clear()` xóa phần còn lại trong khoảng: 30 và 35. Kết quả map gốc còn `{10=A, 50=E}`.
+Finally, `range.clear()` deletes the remainder in the span: 30 and 35. The backing map ends up with `{10=A, 50=E}`.
 
-### Khung nhìn rỗng vẫn dùng lại được
+### An Empty View Can Still Be Reused
 
-Sau khi đã clear, `range.put(20, "NEW")` hợp lệ vì 20 vẫn thuộc giới hạn `[20, 50)`. Map gốc nhận ánh xạ mới.
+After being cleared, `range.put(20, "NEW")` is valid because 20 still lies within `[20, 50)`. The backing map receives the new mapping.
 
-Phạm vi gắn với **mốc đã khai báo**, không bị thu nhỏ thành khoảng của những khóa hiện đang có. Xóa hết dữ liệu cũng không hủy khung nhìn.
+The span is tied to the **declared bounds**, not shrunk to the span of keys currently present. Clearing all data does not destroy the view either.
 
-## 6. Vì sao có loại entry sửa được và có loại không?
+## 6. Why Are Some Entries Modifiable and Others Not?
 
-Trong vòng lặp trên `range.entrySet()`, ví dụ dùng `entry.setValue("B2")` để thay giá trị của khóa 20. Với `TreeMap` có thể sửa, entry lấy trực tiếp trong quá trình duyệt có liên hệ với map; cập nhật giá trị qua cơ chế này được phản ánh về nguồn.
+In the loop over `range.entrySet()`, the example uses `entry.setValue("B2")` to replace the value of key 20. With a modifiable `TreeMap`, entries obtained directly during iteration are linked to the map; value updates through this mechanism propagate back to the source.
 
-Không được giữ entry ấy rồi dùng tùy ý sau khi map đã bị thay đổi cấu trúc. Hợp đồng entry gắn với quá trình duyệt và khả năng hỗ trợ của map cụ thể; xem [Map.Entry](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.Entry.html).
+Do not retain that entry and use it arbitrarily after the map has undergone structural changes. The entry contract is tied to valid iteration and the specific map's support; see [Map.Entry](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.Entry.html).
 
-Ngược lại:
+Conversely:
 
 ```java
 Map.Entry<Integer, String> snapshotEntry = range.firstEntry();
 ```
 
-Entry của truy vấn điều hướng `firstEntry()` là ảnh chụp ánh xạ tại thời điểm gọi và không hỗ trợ sửa map qua `setValue`. Vì vậy chương trình nhận `UnsupportedOperationException` khi thử làm điều đó. Các entry từ `floorEntry/ceilingEntry/lowerEntry/higherEntry` cũng thuộc nhóm truy vấn ảnh chụp được mô tả trong [NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
+The entry from the navigation query `firstEntry()` is a snapshot of the mapping at the time of the call and does not support modifying the map via `setValue`. Therefore, the program receives `UnsupportedOperationException` when attempting to do so. Entries from `floorEntry/ceilingEntry/lowerEntry/higherEntry` also belong to the snapshot query group described in [NavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/NavigableMap.html).
 
-Khi muốn thay giá trị đã tìm được bằng truy vấn điều hướng, thường có thể lấy khóa rồi gọi `put` hoặc một API cập nhật thích hợp trên map, đồng thời bảo đảm trạng thái không bị thay đổi ngoài kiểm soát giữa các bước.
+When you want to replace a value located by a navigation query, you can usually take the key and call `put` or a suitable update API on the map, while ensuring state is not modified out of control between steps.
 
-## 7. Phạm vi con không được vượt phạm vi cha
+## 7. A Sub-Range Cannot Exceed the Parent Range
 
-Lời gọi:
+The call:
 
 ```java
 range.subMap(10, true, 30, true);
 ```
 
-không có nghĩa “tự lấy giao với khoảng cha rồi trả phần còn lại”. Nó yêu cầu mốc 10 nằm ngoài giới hạn dưới 20 của range, nên ví dụ ném `IllegalArgumentException`.
+does not mean "intersect with the parent range and return what remains". It requests bound 10, which lies outside `range`'s lower limit of 20, so the example throws `IllegalArgumentException`.
 
-Tương tự, `range.put(50, "BAD")` không được bỏ qua âm thầm dù 50 đang có sẵn trong map gốc. Phép cập nhật vẫn phải đi qua quyền truy cập theo khoảng của đối tượng nhận lời gọi.
+Similarly, `range.put(50, "BAD")` is not silently ignored even though 50 already exists in the backing map. The update operation must still pass the range access check of the receiver object.
 
-Khi mốc con bằng một biên bị loại của khoảng cha, phải kiểm tra cả cờ bao gồm biên. Khi dùng comparator đảo, còn phải kiểm tra thứ tự của hai mốc theo comparator. Ví dụ với thứ tự giảm, mốc “đầu” của một `subMap` thường có số lớn hơn mốc “cuối”.
+When a sub-bound equals an excluded bound of the parent range, you must check the inclusivity flag as well. When using a reverse comparator, you must also check the order of the two bounds according to the comparator. For example, under descending order, the "from" bound of a `subMap` usually has a numerically larger value than the "to" bound.
 
-Các yêu cầu về mốc, phạm vi hạn chế và khóa ngoài khoảng được quy định tại [TreeMap.subMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
+Requirements regarding bounds, restricted ranges, and out-of-range keys are specified at [TreeMap.subMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
 
-## 8. View có thể sửa, view chỉ đọc và bản sao
+## 8. Modifiable Views, Read-Only Views, and Copies
 
-Ba lựa chọn này phục vụ ba ý định khác nhau:
+These three options serve three distinct intents:
 
-| Cách tạo | Có dùng chung dữ liệu nguồn? | Có sửa qua đối tượng trả về? |
+| Creation | Shares source data? | Modifiable through returned object? |
 | --- | --- | --- |
-| `base.subMap(...)` trên TreeMap có thể sửa | Có | Có, trong phạm vi |
-| `Collections.unmodifiableNavigableMap(range)` | Có | Không |
-| `new TreeMap<>(range)` | Không về cấu trúc map | Có trên bản sao |
+| `base.subMap(...)` on a modifiable `TreeMap` | Yes | Yes, within range |
+| `Collections.unmodifiableNavigableMap(range)` | Yes | No |
+| `new TreeMap<>(range)` | No at the map structure level | Yes on the copy |
 
-### Chỉ đọc không đồng nghĩa cố định dữ liệu
+### Read-Only Does Not Mean Immutable Data
 
-`readOnly` trong ví dụ từ chối `put`, nhưng vẫn thấy 45 khi `base` thêm 45. Sau `range.clear()`, nó cũng trở thành rỗng.
+`readOnly` in the example rejects `put`, yet still sees 45 when `base` inserts 45. After `range.clear()`, it also becomes empty.
 
-Bộ bao chỉ đọc chặn sửa qua đường truy cập đó; nó không ngăn chủ sở hữu map sửa qua các tham chiếu khác. Xem [Collections.unmodifiableNavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableNavigableMap(java.util.NavigableMap)).
+An unmodifiable wrapper blocks mutation through that access path; it does not prevent the map owner from mutating via other references. See [Collections.unmodifiableNavigableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableNavigableMap(java.util.NavigableMap)).
 
-### Bản sao không giữ liên hệ cập nhật
+### Copies Do Not Retain Update Links
 
-`copy` được tạo trước các lần xóa nên vẫn giữ sáu ánh xạ khi nguồn đã bị clear trong khoảng. Constructor nhận `SortedMap` giữ thứ tự của nguồn.
+`copy` was created before the deletions, so it still holds all six mappings after the source has been cleared in that range. The constructor taking a `SortedMap` preserves the source's ordering.
 
-Bản sao là một map mới; nó không tự giữ giới hạn khoảng của range. Thêm một khóa ngoài khoảng cũ có thể hợp lệ trên copy nếu đáp ứng comparator của nó.
+A copy is a new map; it does not retain the range restrictions of `range`. Adding a key outside the old span may be valid on `copy` if it satisfies its comparator.
 
-Nếu cần cả bản sao độc lập và không cho nơi nhận sửa, có thể bao một `TreeMap` mới trong `unmodifiableNavigableMap`. Bản sao cấu trúc vẫn không phải bản sao sâu của các đối tượng khóa/giá trị có thể thay đổi.
+If you need both an independent copy and to prevent the recipient from modifying it, you can wrap a new `TreeMap` in `unmodifiableNavigableMap`. A structural copy still does not deep-copy mutable key/value objects.
 
-## 9. Các điểm cần kiểm soát trong mã thực tế
+## 9. Things to Control in Real-World Code
 
-### Truyền view là truyền một đường truy cập tới dữ liệu nguồn
+### Passing a View Means Passing an Access Path to Source Data
 
-Nếu một hàm nhận `range` rồi gọi `clear()`, nguồn của nơi gọi cũng bị xóa trong khoảng. Hợp đồng hàm nên nói rõ có sửa dữ liệu không; người gọi cần chọn đúng view hoặc bản sao.
+If a method accepts `range` and calls `clear()`, the caller's source data in that span is also deleted. The method contract should clearly state whether it mutates data; callers must choose between a view and a copy accordingly.
 
-Không dùng phạm vi collection như một ranh giới phân quyền an toàn giữa các thành phần không đáng tin cậy. Nó là công cụ mô hình hóa và giới hạn thao tác collection, không thay thế kiểm tra quyền của ứng dụng.
+Do not use collection range views as a security authorization boundary between untrusted components. They are a modeling and collection-scoping tool, not a replacement for application permission checks.
 
-### Thao tác nhiều bước không tự thành giao dịch
+### Multi-Step Operations Do Not Automatically Become Transactions
 
-Tạo view không làm một chuỗi đọc–kiểm tra–cập nhật trở nên nguyên tử. Tương tự, không coi thao tác cập nhật hàng loạt như `putAll` là một giao dịch có tự động hoàn tác nếu gặp khóa không hợp lệ.
+Creating a view does not make a read–check–update sequence atomic. Likewise, do not treat bulk update operations such as `putAll` as a transaction that automatically rolls back if an invalid key is encountered.
 
-Nếu yêu cầu là “tất cả cập nhật thành công hoặc không thay đổi gì”, cần thiết kế xác thực, cập nhật và phối hợp đồng thời ở cấp phù hợp. Giới hạn biên chỉ là một phần của điều kiện hợp lệ.
+If the requirement is "either all updates succeed or nothing changes", you must design validation, updating, and concurrency coordination at the appropriate level. Range bounds are only one part of validity conditions.
 
-### Duyệt và sửa cấu trúc phải theo đúng hợp đồng
+### Iteration and Structural Mutation Must Follow the Contract
 
-Không thêm hoặc xóa tùy ý qua map gốc trong khi đang for-each trên `range.entrySet()`. Với `TreeMap`, iterator có cơ chế phát hiện sửa cấu trúc nhưng không nên dựa vào nó để đồng bộ.
+Do not add or remove arbitrarily via the backing map while running a for-each loop over `range.entrySet()`. With `TreeMap`, iterators have structural-modification detection, but you should not rely on it for synchronization.
 
-Khi cần xóa trong quá trình duyệt, dùng chính iterator nếu nó hỗ trợ xóa; khi cần xóa cả khoảng, `clear` trên khoảng diễn đạt ý định rõ hơn. Khung nhìn không bổ sung an toàn luồng cho `TreeMap`; xem [quy tắc iterator và đồng bộ TreeMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
+When removal during iteration is needed, use the iterator itself if it supports removal; when clearing an entire range is needed, `clear` on the range expresses the intent more clearly. Views do not add thread safety to `TreeMap`; see [TreeMap iterator and concurrency rules](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html).
 
-## 10. Kiểm thử và thực hành
+## 10. Testing and Practice
 
-Một bộ kiểm thử có ý nghĩa cần đối chiếu **cả view lẫn nguồn**, thay vì chỉ in view:
+A meaningful test suite needs to cross-check **both the view and the source**, rather than only printing the view:
 
-1. Thêm khóa trong khoảng qua view; xác nhận nguồn nhận cùng ánh xạ.
-2. Cập nhật khóa qua nguồn; xác nhận view thấy giá trị mới nếu khóa nằm trong khoảng.
-3. Thử thêm đúng biên bị loại và ngoài biên; xác nhận đúng loại ngoại lệ và dữ liệu nguồn không bị thay đổi bởi lời gọi thất bại đó.
-4. Xóa một khoảng con; xác nhận các khóa ngoài khoảng còn nguyên.
-5. Clear toàn bộ view, sau đó thêm lại một khóa hợp lệ; xác nhận view vẫn giữ giới hạn ban đầu.
-6. So sánh bộ bao chỉ đọc với bản sao: thay đổi nguồn phải xuất hiện trong bộ bao, nhưng không thay đổi cấu trúc của bản sao.
-7. Thử entry từ vòng duyệt và entry từ `firstEntry`; không mặc định mọi `Map.Entry` có cùng quyền sửa.
+1. Insert a key within range through the view; verify the source receives the same mapping.
+2. Update a key through the source; verify the view sees the new value if the key is in range.
+3. Try inserting right on an excluded bound and outside the bounds; verify the exact exception type and that source data was not altered by that failed call.
+4. Clear a sub-range; verify keys outside the range remain intact.
+5. Clear the entire view, then insert a valid key again; verify the view still keeps its original bounds.
+6. Compare a read-only wrapper with a copy: source changes must appear in the wrapper, without altering the structure of the copy.
+7. Test an entry from an iteration loop and an entry from `firstEntry`; do not assume every `Map.Entry` has the same mutability.
 
-Bài tập: đổi biên trên từ `false` sang `true` trong ví dụ, dự đoán ảnh hưởng tới khóa 50 và ca `put excluded upper` trước khi chạy. Sau đó viết một phiên bản chỉ cập nhật các giá trị trong khoảng, không thêm hoặc xóa khóa, và xác nhận toàn bộ khóa ngoài khoảng giữ nguyên giá trị.
+Exercise: change the upper bound flag from `false` to `true` in the example, and predict the effect on key 50 and the `put excluded upper` case before running. Then write a version that only updates values within the range without adding or removing keys, and verify that all keys outside the range retain their values.

@@ -1,115 +1,115 @@
-# Epsilon và phép đo — Giới hạn khi suy rộng phép đo Epsilon sang collector sản xuất (Java 11+)
+# Epsilon and Measurement — Limits When Extrapolating Epsilon Measurements to Production Collectors (Java 11+)
 
-## Mục tiêu
+## Objective
 
-**Epsilon GC** (OpenJDK **JEP 318**, có từ **Java 11**) là một *no-op garbage collector*. Nó cho phép cấp phát objects trong Java heap, nhưng **không thực hiện thu hồi các object không còn reachable**. Khi vùng heap khả dụng bị tiêu thụ hết, JVM không thể dựa vào Epsilon để reclaim memory; chương trình có thể kết thúc vì `OutOfMemoryError`.
+**Epsilon GC** (OpenJDK **JEP 318**, introduced in **Java 11**) is a *no-op garbage collector*. It allows allocating objects on the Java heap, yet **performs no reclamation of unreachable objects**. When available heap space is consumed, the JVM cannot rely on Epsilon to reclaim memory; the program may terminate with `OutOfMemoryError`.
 
-Epsilon vẫn có ích trong **các phép thử có kiểm soát**: đối chứng không có công việc reclaim GC, thử giới hạn cấp phát, phát hiện regression về allocation và quan sát một số nguồn jitter không cần GC cycle. Nhưng **kết quả đo với Epsilon không thể suy rộng trực tiếp** thành tốc độ, P99 latency, CPU hoặc bộ nhớ của **G1, ZGC, Shenandoah, Parallel GC** trong production.
+Epsilon remains useful in **controlled tests**: serving as a control without GC reclamation work, testing allocation limits, detecting allocation regressions, and observing non-GC-cycle sources of jitter. However, **measurements obtained with Epsilon cannot be extrapolated directly** into throughput, P99 latency, CPU, or memory characteristics of **G1, ZGC, Shenandoah, or Parallel GC** in production.
 
-Bài học giải quyết trọng tâm đó, không chỉ giới thiệu cách bật Epsilon. Sau bài, bạn sẽ:
+This lesson focuses on that distinction rather than merely showing how to enable Epsilon. After this lesson, you will:
 
-1. Phân biệt **allocation**, **reclamation**, **retained live set**, **cumulative allocated bytes**, **heap used**, RSS và max heap.
-2. Hiểu Epsilon **loại bỏ GC reclamation**, không loại bỏ mọi chi phí cấp phát, JVM safepoint, JIT hoặc OS.
-3. Biết **phép đo Epsilon hợp lệ để trả lời câu hỏi nào**, và những suy luận nào về collector production là vô căn cứ.
-4. Không gọi `Time(G1) - Time(Epsilon)` là “thời gian GC” khi không có mô hình kiểm soát đầy đủ.
-5. Có chương trình **Java 11 hoàn chỉnh** thử hai workloads: `bounded` và `churn`, trên Epsilon và G1, trong các JVM độc lập.
-6. Giải thích vì sao cả Epsilon và G1 có thể chạy bài nhỏ với **0 collection**, trong khi Epsilon OOM ở bài churn và G1 thu hồi để hoàn thành.
-7. Thiết kế benchmark nghiêm túc với correctness, cùng workload, JIT warmup, forks, samples, confidence intervals, JFR/GC logs và metrics end-to-end.
-8. Đánh giá trade-off production về throughput, P95/P99/P99.9, pause, concurrent work, CPU quota, memory headroom và tính ổn định dài hạn.
-9. Không dùng flags/collector đã lỗi thời, áp dụng đúng **Special Note** chỉ chọn kiến thức hiện còn giá trị.
+1. Distinguish **allocation**, **reclamation**, **retained live set**, **cumulative allocated bytes**, **heap used**, RSS, and max heap.
+2. Understand that Epsilon **eliminates GC reclamation**, not all allocation costs, JVM safepoints, JIT, or OS overhead.
+3. Know **which questions Epsilon measurements validly answer**, and which inferences about production collectors are unfounded.
+4. Avoid calling `Time(G1) - Time(Epsilon)` "GC time" without a fully controlled model.
+5. Have a **complete Java 11 program** testing two workloads: `bounded` and `churn`, on Epsilon and G1 in independent JVMs.
+6. Explain why both Epsilon and G1 can run a small workload with **0 collections**, while Epsilon OOMs on the churn workload and G1 reclaims to finish.
+7. Design rigorous benchmarks with correctness checks, identical workloads, JIT warmup, forks, samples, confidence intervals, JFR/GC logs, and end-to-end metrics.
+8. Evaluate production trade-offs across throughput, P95/P99/P99.9, pauses, concurrent work, CPU quotas, memory headroom, and long-term stability.
+9. Avoid deprecated flags/collectors, properly applying the **Special Note** to use only knowledge that remains valid today.
 
-**Giới hạn áp dụng:** Epsilon là **experimental collector** trên những HotSpot/OpenJDK builds có hỗ trợ, không phải lựa chọn mặc định cho dịch vụ chạy lâu. Mã dùng API và class-file target **Java 11**; bài cũng đề cập collector hiện đại để ngăn suy luận sai khi triển khai production.
+**Scope of application:** Epsilon is an **experimental collector** on supporting HotSpot/OpenJDK builds, not a default choice for long-running services. The code targets **Java 11** APIs and class files; this lesson also references modern collectors to prevent faulty extrapolations during production deployment.
 
 ---
 
-## 1. Mô hình Epsilon: cấp phát mà không reclaim
+## 1. The Epsilon Model: Allocation Without Reclamation
 
-Một chương trình tạo ba objects A/B/C:
+Suppose a program creates three objects A/B/C:
 
 ```text
-Ban đầu:
+Initially:
 [ A ][ B ][ C ][                        free heap                      ]
 
-Sau khi application không giữ reference tới A/B:
+After the application drops references to A/B:
 
-Collector production:
-  A/B có thể được reclaim trong một GC cycle phù hợp.
-  Vùng đó có thể tiếp tục phục vụ những allocations khác.
+Production collector:
+  A/B can be reclaimed in an appropriate GC cycle.
+  That region can continue serving subsequent allocations.
 
 Epsilon:
-  A/B có thể đã unreachable đối với application,
-  nhưng Epsilon không reclaim chúng.
-  [ A ][ B ][ C ][ D ][ E ][ ... ] --> cạn heap --> OutOfMemoryError
+  A/B may already be unreachable to the application,
+  yet Epsilon does not reclaim them.
+  [ A ][ B ][ C ][ D ][ E ][ ... ] --> heap exhausted --> OutOfMemoryError
 ```
 
-Điều quan trọng là phân biệt **đối tượng chết về mặt reachability** với **bộ nhớ đã thật sự được GC tái sử dụng**. Trong Epsilon, một object mất hết references nhưng vẫn làm tổng memory consumed của quá trình tăng lên khi các objects mới liên tục được cấp phát.
+It is essential to distinguish **objects dead by reachability** from **memory actually reused by GC**. Under Epsilon, an object that loses all references still causes total consumed memory of the process to keep rising as new objects are allocated.
 
-### Epsilon không phải “JVM không làm gì”
+### Epsilon Does Not Mean "The JVM Does Nothing"
 
-Epsilon vẫn chạy Java bytecode, JIT compilation, class initialization, allocation fast paths/TLAB nếu runtime sử dụng, JVM safepoints, synchronization và OS scheduling. Một số hoạt động bên trong JVM có thể cần tài nguyên dù không có chu kỳ thu hồi GC.
+Epsilon still runs Java bytecode, JIT compilation, class initialization, allocation fast paths/TLABs when used by the runtime, JVM safepoints, synchronization, and OS scheduling. Internal JVM activities still consume resources even without GC collection cycles.
 
-**Không nên tuyên bố:**
+**Do not claim:**
 
-- Epsilon có “zero latency” hoặc “zero safepoint”.
-- Mọi phép `new` trên Epsilon đều có overhead bằng 0.
-- Heap used của Epsilon biểu diễn chính xác objects còn live.
-- JVM sẽ chạy vô hạn nếu chỉ cần sống một ít objects.
-- Kết quả Epsilon là lower bound toán học cho mọi collector trên mọi workload.
-- Epsilon an toàn mặc định cho HTTP server, queue consumer hoặc service 24/7.
+- Epsilon has "zero latency" or "zero safepoints".
+- Every `new` under Epsilon has zero overhead.
+- Epsilon's heap used accurately represents live objects.
+- The JVM will run forever as long as only a few objects need to stay alive.
+- Epsilon results form a mathematical lower bound for every collector on every workload.
+- Epsilon is safe by default for HTTP servers, queue consumers, or 24/7 services.
 
-### Cách bật còn hợp lệ
+### Valid Way to Enable
 
-Trên HotSpot hỗ trợ tính năng này:
+On HotSpot builds supporting this feature:
 
 ```bash
 java -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -version
 ```
 
-`-XX:+UnlockExperimentalVMOptions` mở nhóm experimental options; `-XX:+UseEpsilonGC` chọn Epsilon. Đây **không phải** cờ thương mại lỗi thời. Nếu runtime không hỗ trợ, hãy xem `java -version`, build/vendor và thông báo flag thực tế, không giả định mọi JVM/Native Image đều dùng đúng các flags đó.
+`-XX:+UnlockExperimentalVMOptions` unlocks experimental options; `-XX:+UseEpsilonGC` selects Epsilon. These are **not** deprecated flags. If a runtime does not support them, inspect `java -version`, build/vendor, and the actual flag message rather than assuming every JVM or Native Image uses identical flags.
 
-Trên **GraalVM Native Image**, `--gc=epsilon` là tùy chọn **build-time Native Image**, không phải cách bật HotSpot Epsilon trong bài này. Không gộp hai toolchains thành một phép đo.
+On **GraalVM Native Image**, `--gc=epsilon` is a **build-time Native Image** option, not the way to enable HotSpot Epsilon covered here. Do not combine the two toolchains into one measurement.
 
-## 2. Epsilon trả lời được những câu hỏi nào?
+## 2. Which Questions Can Epsilon Answer?
 
-| Câu hỏi nghiên cứu | Epsilon có ích | Giới hạn khi suy ra collector production |
+| Research Question | How Epsilon Helps | Limit When Inferring Production Collectors |
 | --- | --- | --- |
-| Workload **ngắn và có hạn mức** có vượt allocation budget không? | Chạy với heap giới hạn, xem nó có hoàn thành | G1/ZGC có footprint/metadata/headroom khác |
-| Có jitter khi **không có reclamation GC** không? | Quan sát một nguồn đối chứng không chứa GC reclamation cycle | Jitter còn do JIT, safepoint, thread scheduling, OS |
-| Refactor có làm tăng tổng allocation đáng kể không? | Budget regression test có thể phát hiện vượt giới hạn | Không phải profiler chính xác số bytes hay live set |
-| Bounded workload có thể chạy không thu hồi memory không? | Kiểm tra tính khả thi dưới Epsilon | Không chứng minh service dài hạn sẽ ổn |
-| Collector production có overhead gì khác khi đo cùng workload? | Đưa ra một **đối chứng** để hình thành giả thuyết | Chênh lệch tổng thời gian không chỉ là GC pause |
-| GC pressure có liên quan đến hiệu năng thực tế? | Gợi ý điều gì nên đo tiếp | Phải đo G1/ZGC/Shenandoah trực tiếp và xem SLA |
-| Kịch bản OOM khi không reclaim sẽ xảy ra thế nào? | Thử failure mode trong test process riêng | Không suy rằng code bị memory leak hoặc G1 cũng OOM |
+| Does a **short, bounded** workload exceed its allocation budget? | Run with a bounded heap and see if it completes | G1/ZGC have different footprint/metadata/headroom |
+| Is there jitter even **without GC reclamation**? | Provides a control run containing no GC reclamation cycles | Jitter also arises from JIT, safepoints, thread scheduling, OS |
+| Did a refactor noticeably raise total allocation? | Budget regression tests can catch threshold breaches | Not an exact byte profiler or live-set measurement |
+| Can a bounded workload run without reclaiming memory? | Verifies feasibility under Epsilon | Does not prove a long-lived service will be stable |
+| What other overhead does a production collector add on the same workload? | Provides a **control** for forming hypotheses | Total time difference is not solely GC pauses |
+| Is GC pressure tied to actual performance? | Suggests what to measure next | Must measure G1/ZGC/Shenandoah directly against SLAs |
+| What happens in an OOM scenario without reclamation? | Tests failure mode in a separate test process | Do not infer the code leaks or that G1 would also OOM |
 
-**Diễn giải:** Epsilon là một đối chứng **negative control** đối với *reclamation*. Nó không phải bản sao nguyên vẹn của G1 sau khi “trừ đi các milliseconds dừng GC”.
+**Interpretation:** Epsilon is a **negative control** for *reclamation*. It is not an exact replica of G1 with "GC stop milliseconds subtracted".
 
-## 3. Phép suy rộng phổ biến nhưng sai
+## 3. A Common but Invalid Extrapolation
 
-Một phép tính trông hấp dẫn:
+An appealing calculation:
 
 ```text
 elapsed_G1 = 110 ms
 elapsed_Epsilon = 100 ms
 
-Kết luận sai:
-    GC overhead của G1 = 10 ms = 9,09%
+Invalid conclusion:
+    G1 GC overhead = 10 ms = 9.09%
 ```
 
-Tại sao kết luận này chưa đủ bằng chứng?
+Why does this conclusion lack sufficient evidence?
 
-**A. Allocation path khác nhau.** Collector có chính sách heap, TLAB, barriers và paths xử lý new object khác; giá của một reference store có thể khác ngay cả khi G1 chưa chạy GC collection nào.
+**A. Allocation paths differ.** Collectors have different heap policies, TLABs, barriers, and new-object paths; the cost of a reference store can differ even before G1 runs a single GC collection.
 
-**B. Bộ nhớ và CPU cache khác.** Epsilon không reclaim, có thể chạm nhiều pages hơn; G1 sử dụng vùng nhớ đã reclaim/compact, thay đổi locality, page faults, memory bandwidth.
+**B. Memory and CPU caches differ.** Because Epsilon does not reclaim, it may touch more pages; G1 reuses reclaimed/compacted regions, changing locality, page faults, and memory bandwidth.
 
-**C. Concurrent work có thể làm app chậm gián tiếp.** ZGC/Shenandoah và G1 concurrent marking workers có thể cạnh tranh CPU, ảnh hưởng request latency dù pause rất ngắn. Đây không phải một đoạn STW time có thể cộng/trừ đơn giản.
+**C. Concurrent work can slow the app indirectly.** ZGC/Shenandoah and G1 concurrent marking workers compete for CPU, affecting request latency even with tiny pauses. This is not an isolated STW chunk you can simply add or subtract.
 
-**D. JIT profile khác.** JIT compilation, deoptimization và inlining xảy ra vào thời điểm không giống nhau; với một run ngắn, startup/jit noise có thể lớn hơn chênh lệch.
+**D. JIT profiles differ.** JIT compilation, deoptimization, and inlining occur at different times; on short runs, startup/JIT noise can exceed the timing difference.
 
-**E. Failure/success khác nhau.** Nếu Epsilon OOM trước khi hoàn thành, elapsed time của phần đã chạy không được đem chia cho số operation thành công của G1 để suy throughput.
+**E. Success vs. failure differs.** If Epsilon OOMs before completion, elapsed time of the aborted portion must not be divided by G1's completed operations to infer throughput.
 
-**F. Giá của đo đạc khác.** Logging, JFR, agent và OS perf sampling có thể ảnh hưởng các runs, nhất là khi số events/threads của collector khác nhau.
+**F. Measurement costs differ.** Logging, JFR, agents, and OS perf sampling affect runs differently, especially when event/thread counts vary across collectors.
 
-Một mô hình định tính hợp lý hơn:
+A sounder qualitative model:
 
 ```text
 Total response time ≈ business logic
@@ -121,28 +121,28 @@ Total response time ≈ business logic
                     + interactions
 ```
 
-Dấu cộng chỉ **liệt kê yếu tố**, không phải một decomposition đo được hoàn toàn độc lập. Vì các yếu tố tương tác, không có hằng số “Epsilon time + 3ms = ZGC time” áp dụng cho mọi ứng dụng.
+The plus signs merely **list factors**, not an independently measurable linear decomposition. Because factors interact, there is no universal constant such as "Epsilon time + 3ms = ZGC time" for every application.
 
-## 4. Các metric không được đánh đồng
+## 4. Metrics That Must Not Be Equated
 
-| Metric | Ý nghĩa và nguồn | Điều **không** thể kết luận từ nó |
+| Metric | Meaning and Source | What **Cannot** Be Concluded from It |
 | --- | --- | --- |
-| **Requested payload bytes** | Từ kích thước arrays theo code và số lần tạo | Chính xác heap allocated bytes bao gồm headers/metadata |
-| **Allocated bytes** | Profiler/JFR sampling/ThreadMXBean phù hợp | Objects còn live ở cuối |
-| **Live set** | Objects reachable ở một điểm/mô hình GC | Heap used của Epsilon |
-| **Heap used** | `MemoryMXBean.getHeapMemoryUsage().getUsed()` | Retained size chính xác hoặc memory leak |
-| **Heap committed** | Bộ nhớ JVM cam kết cho heap | RSS toàn process |
-| **RSS/container memory** | OS/cgroup metrics | Chỉ Java heap `-Xmx` |
-| **GC collection count** | `GarbageCollectorMXBean.getCollectionCount()` | Pause time, CPU consumed hoặc P99 latency |
+| **Requested payload bytes** | Array sizes from code multiplied by creation count | Exact heap allocated bytes including headers/metadata |
+| **Allocated bytes** | Profiler/JFR sampling/appropriate `ThreadMXBean` | Objects still live at the end |
+| **Live set** | Reachable objects at a point / GC model | Epsilon's heap used |
+| **Heap used** | `MemoryMXBean.getHeapMemoryUsage().getUsed()` | Exact retained size or memory leaks |
+| **Heap committed** | Memory the JVM committed for the heap | Total process RSS |
+| **RSS/container memory** | OS/cgroup metrics | Java heap `-Xmx` alone |
+| **GC collection count** | `GarbageCollectorMXBean.getCollectionCount()` | Pause time, CPU consumed, or P99 latency |
 | **GC pause duration** | GC logs/JFR | Concurrent GC worker time |
 | **Concurrent GC duration** | Logs/JFR | Stop-the-world time |
-| **Allocation rate** | Bytes/s từ workload/profiling | Mức memory cần giữ suốt đời application |
-| **Throughput** | Tasks/s hoặc requests/s hoàn thành | Chỉ elapsed time của một loop |
-| **Application P99 latency** | Phân phối requests tại boundary thực | Một lần gọi microbenchmark |
+| **Allocation rate** | Bytes/s from workload/profiling | Memory required to stay alive throughout app lifetime |
+| **Throughput** | Tasks/s or requests/s completed | Elapsed time of a single loop alone |
+| **Application P99 latency** | Request distribution at real boundaries | A single microbenchmark invocation |
 
-### Cumulative allocations khác live set
+### Cumulative Allocations Differ from Live Set
 
-Giả sử chương trình lặp lại:
+Suppose a program loops:
 
 ```java
 for (int i = 0; i < 100_000; i++) {
@@ -151,21 +151,21 @@ for (int i = 0; i < 100_000; i++) {
 }
 ```
 
-Đây là **mã minh họa**, cần định nghĩa `sink` trong class. Tổng payload đã yêu cầu cấp phát khoảng **781 MiB**, nhưng nếu ở mỗi vòng `sink` được thay bằng array mới, phần lớn arrays cũ không còn reachable qua `sink`. G1 có thể reclaim chúng; Epsilon không. Không được nói live set =781 MiB.
+This is an **illustrative snippet** requiring `sink` defined in a class. Total requested payload is about **781 MiB**, yet since `sink` is overwritten by a new array each iteration, most older arrays are no longer reachable via `sink`. G1 can reclaim them; Epsilon cannot. You cannot say live set = 781 MiB.
 
-### Heap used dưới Epsilon không chứng minh leak
+### Heap Used Under Epsilon Does Not Prove a Leak
 
-Vì không reclaim, heap used có thể tiếp tục tăng **ngay cả khi code không giữ references bất thường**. Một memory leak cần bằng chứng về **retained references/liveness**, ví dụ heap dump/object retention analysis hoặc các công cụ phù hợp.
+Because Epsilon does not reclaim, heap used can keep rising **even when the code retains no abnormal references**. A memory leak requires proof of **retained references/liveness**, such as heap dumps/object retention analysis or appropriate tooling.
 
-### GC count không đồng nhất giữa collectors
+### GC Count Is Not Comparable Across Collectors
 
-Epsilon không có reclaim cycles, nên trong thí nghiệm số lần GC được báo **0**. G1 có thể báo 22 cycles khi thực hiện hàng trăm nghìn allocations. Điều đó **không** có nghĩa G1 chậm hơn 22 lần, cũng không nói collector nào có P99 pause thấp hơn trên production.
+Epsilon has no reclamation cycles, so in testing its GC count reads **0**. G1 might report 22 cycles while performing hundreds of thousands of allocations. That **does not** mean G1 is 22x slower, nor does it indicate which collector yields lower P99 pauses in production.
 
-## 5. Compiler optimization khiến bài đo tưởng đúng thành sai
+## 5. Compiler Optimizations That Make Flawed Measurements Look Valid
 
-### Escape analysis và scalar replacement
+### Escape Analysis and Scalar Replacement
 
-Nếu code tạo một object rồi không để kết quả nào thoát khỏi scope, JIT có thể loại một số allocations:
+If code creates an object without letting any result escape its scope, JIT can eliminate allocations:
 
 ```java
 for (int i = 0; i < 100_000; i++) {
@@ -174,66 +174,66 @@ for (int i = 0; i < 100_000; i++) {
 }
 ```
 
-Đây **không phải benchmark hợp lệ**: `ignored` không được quan sát, có thể bị tối ưu. Người viết có thể tin rằng “Epsilon chịu được 100.000 arrays” trong khi chúng chưa bao giờ thực sự được cấp phát như mong đợi.
+This **is not a valid benchmark**: `ignored` is unobserved and can be optimized away. Someone might think "Epsilon handled 100,000 arrays" when none were actually allocated as expected.
 
-Trong chương trình phía dưới, mỗi array được **publish qua static volatile field**. Điều này tạo một đường observable escape và làm allocation không dễ bị loại khỏi vòng đo. **Tuy nhiên**, volatile publication thêm memory-ordering cost; kết quả vẫn không đo riêng chi phí `new byte[]` một cách thuần túy.
+In the runnable program below, each array is **published via a static volatile field**. This creates an observable escape path and prevents allocations from being easily dropped from the measurement loop. **However**, volatile publication adds memory-ordering cost; results still do not isolate raw `new byte[]` cost cleanly.
 
-### JIT warmup
+### JIT Warmup
 
-Một lượt `System.nanoTime()` dễ bị nhiễu bởi:
+A single `System.nanoTime()` run is easily distorted by:
 
 - Interpreter → JIT compilation (C1/C2).
-- Class loading và class initialization.
-- CPU frequency scaling và cache cold-start.
+- Class loading and class initialization.
+- CPU frequency scaling and cold caches.
 - OS thread scheduling/context switching.
-- GC start/stop hoặc allocation buffer refill ở collector thật.
+- GC start/stop or allocation buffer refills in a real collector.
 
-Vì vậy dùng **JMH** hoặc harness tương đương cho microbenchmark, đủ warmup, nhiều measurement iterations và nhiều JVM forks. JMH là **thư viện ngoài Java SE**; chương trình của bài chỉ là test minh họa quản lý bộ nhớ.
+Therefore, use **JMH** or an equivalent harness for microbenchmarks, with adequate warmup, multiple measurement iterations, and multiple JVM forks. JMH is an **external library outside Java SE**; the program in this lesson is strictly a memory-management demonstration test.
 
-## 6. Thí nghiệm gồm hai modes khác mục đích
+## 6. An Experiment with Two Distinct Modes
 
-Chúng ta chủ ý **không trộn** hai loại phép đo:
+We intentionally **do not mix** the two measurement types:
 
-**Bounded (thành công dưới cả hai collectors):**
-- 1.000 arrays × 8 KiB.
-- Cumulative requested array payload ≈ **7 MiB**, chưa kể overhead.
-- Có thêm 16 arrays giữ lại × 256 KiB = **4 MiB**.
-- Với heap 64 MiB trên runtime thử nghiệm, Epsilon và G1 đều hoàn thành.
+**Bounded (succeeds under both collectors):**
+- 1,000 arrays × 8 KiB.
+- Cumulative requested array payload ≈ **7 MiB**, excluding overhead.
+- Plus 16 retained arrays × 256 KiB = **4 MiB**.
+- With a 64 MiB heap on the tested runtime, both Epsilon and G1 complete.
 
-**Churn (dùng để quan sát reclamation):**
-- 100.000 arrays × 8 KiB.
-- Cumulative requested payload ≈ **781 MiB**, lớn hơn nhiều lần heap 64 MiB.
-- Chỉ giữ rất ít arrays từ vòng lặp (reference mới thay reference cũ).
-- Với G1, allocations cũ được reclaim để chương trình hoàn thành.
-- Với Epsilon, quá trình không reclaim và kết thúc vì OOME trong lần thử.
+**Churn (used to observe reclamation):**
+- 100,000 arrays × 8 KiB.
+- Cumulative requested payload ≈ **781 MiB**, many times larger than the 64 MiB heap.
+- Keeps very few arrays from the loop (each new reference replaces the previous one).
+- Under G1, old allocations are reclaimed so the program completes.
+- Under Epsilon, no reclamation occurs and the run terminates with OOME in testing.
 
 ```text
-Heap limit: 64 MiB trong từng JVM process riêng
+Heap limit: 64 MiB in separate JVM processes
 
                bounded          churn
 Epsilon:       PASS             OOME (expected in the tested setup)
 G1:            PASS             PASS (GC reclamation observed)
 
-Chỉ kết luận:
-- Bounded workload có thể hoàn thành trên cả hai.
-- G1 reclaim được temporary objects trong churn.
-- Epsilon không reclaim được nên dễ cạn heap.
-- Không có tỉ lệ tốc độ P99/throughput production được suy ra.
+Valid conclusions only:
+- Bounded workload can complete on both.
+- G1 reclaims temporary objects during churn.
+- Epsilon cannot reclaim, so it exhausts the heap.
+- No production P99 or throughput ratio is inferred.
 ```
 
-**Không** dùng thời gian của một mode để so với mode khác. 1.000 iterations và 100.000 iterations là hai workloads khác nhau; một trường hợp còn **không hoàn thành**.
+**Do not** compare the timing of one mode against the other. 1,000 iterations and 100,000 iterations are different workloads, and one case **did not even complete**.
 
-## 7. Java 11 runnable: EpsilonInferenceDemo.java
+## 7. Runnable Java 11 Program: EpsilonInferenceDemo.java
 
-Chương trình dùng APIs **Java 11 chuẩn**, không cần database, network hay dependency ngoài:
+The program uses **standard Java 11** APIs with no database, network, or external dependencies:
 
-- `GarbageCollectorMXBean` đọc reported collection count.
-- `MemoryMXBean` lấy snapshot heap used.
-- `System.nanoTime()` đo elapsed time chỉ của vòng allocation.
-- `volatile published` làm references của arrays escape.
-- `bounded` hoặc `churn` được chọn qua command-line argument.
+- `GarbageCollectorMXBean` reads reported collection counts.
+- `MemoryMXBean` captures a snapshot of heap used.
+- `System.nanoTime()` measures elapsed time of the allocation loop alone.
+- `volatile published` forces array references to escape.
+- `bounded` or `churn` is selected via command-line argument.
 
-### 7.1. Mã nguồn đầy đủ
+### 7.1. Full Source Code
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -302,39 +302,39 @@ public final class EpsilonInferenceDemo {
 }
 ```
 
-**Một số điểm cần phân biệt:**
+**Key points to distinguish:**
 
-1. `requestedPayloadMiB` tính bằng **phép chia nguyên**; không tính array headers, alignment, metadata, JIT/runtime allocations.
-2. `retainedPayloadMiB=4` là số byte payload của arrays giữ trong List theo source; **không phải live set hoặc RSS đo thực tế**.
-3. `getCollectionCount()` có thể trả `-1` khi không có giá trị được định nghĩa; code bỏ qua, không coi nó là một “GC zero”.
-4. `elapsedMs` không đo request end-to-end, không gồm startup và những query management APIs trước/sau loop.
-5. Heap used sau workload có thể cao hoặc thấp tùy collector đã chạy GC gần lúc nào.
-6. Trong `churn` dưới Epsilon, JVM có thể terminate **trước** khi in bất cứ dòng tổng kết nào.
-7. Code không gọi `System.gc()`, vì yêu cầu GC thủ công sẽ làm nhiễu thử nghiệm; Epsilon dù sao cũng không reclaim.
-8. Kích thước heap trong commands chỉ dùng để thử nghiệm ngắn, không phải cách sizing production.
+1. `requestedPayloadMiB` uses **integer division**; it excludes array headers, alignment, metadata, and JIT/runtime allocations.
+2. `retainedPayloadMiB=4` is the source-calculated payload bytes of arrays kept in the List; **it is not actual measured live set or RSS**.
+3. `getCollectionCount()` may return `-1` when undefined; the code skips negative values rather than treating `-1` as "zero GC".
+4. `elapsedMs` does not measure end-to-end requests, excluding startup and management API queries before/after the loop.
+5. Heap used after the workload may be higher or lower depending on how recently the collector ran GC.
+6. In `churn` under Epsilon, the JVM may terminate **before** printing any summary lines.
+7. The code does not call `System.gc()`, as manual GC requests distort tests and Epsilon does not reclaim anyway.
+8. Heap sizes in the commands are for short experiments only, not production sizing guidance.
 
-### 7.2. Biên dịch
+### 7.2. Compilation
 
-Lưu đúng tên `EpsilonInferenceDemo.java` và chạy:
+Save with the exact filename `EpsilonInferenceDemo.java` and run:
 
 ```bash
 java -version
 javac --release 11 -encoding UTF-8 EpsilonInferenceDemo.java
 ```
 
-**Mã đã biên dịch thành công bằng `javac --release 11` và chạy trên JDK hiện đại.** Nếu muốn cam kết runtime Java 11, CI cần thêm một lượt chạy **trên JDK 11 thật**; compile target 11 trên JDK mới không tự chứng minh điều đó.
+**The code compiled cleanly with `javac --release 11` and ran on a modern JDK.** To certify Java 11 runtime behavior, CI must include a run **on an actual JDK 11**; compiling for target 11 on a newer JDK does not prove that by itself.
 
-## 8. Thực hiện bốn ca test tách biệt
+## 8. Running Four Isolated Test Cases
 
-**An toàn:** tạo bốn JVM processes riêng, mỗi process giới hạn `-Xms64m -Xmx64m`. Không chạy Epsilon churn bên trong process xử lý giao dịch production. Cần HotSpot có Epsilon support; chạy `java -version` trước và kiểm tra flags bằng câu lệnh phần 1.
+**Safety:** spawn four separate JVM processes, each capped at `-Xms64m -Xmx64m`. Never run Epsilon churn inside a production transaction-processing JVM. Requires HotSpot with Epsilon support; run `java -version` first and verify flags as shown in Section 1.
 
-### 8.1. Epsilon bounded
+### 8.1. Epsilon Bounded
 
 ```bash
 java -Xms64m -Xmx64m -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xlog:gc=info EpsilonInferenceDemo bounded
 ```
 
-**Kết quả có thật của một lượt thử** (các timestamp/count/heap/elapsed có thể thay đổi):
+**Actual result of one test run** (timestamps/counts/heap/elapsed can vary):
 
 ```text
 [0.006s][info][gc] Using Epsilon
@@ -348,15 +348,15 @@ heapUsedMiB=14
 elapsedMs=1
 ```
 
-Ý nghĩa: đoạn bounded hoàn thành, bộ đếm collection báo 0. **Không** chứng minh Epsilon sẽ luôn hoàn thành một workload khác với heap 64 MiB.
+Meaning: the bounded run completed with a reported collection count of 0. It **does not** prove Epsilon will always complete arbitrary workloads on a 64 MiB heap.
 
-### 8.2. G1 bounded
+### 8.2. G1 Bounded
 
 ```bash
 java -Xms64m -Xmx64m -XX:+UseG1GC -Xlog:gc=info EpsilonInferenceDemo bounded
 ```
 
-**Một lượt test thật**:
+**One actual test run:**
 
 ```text
 [0.007s][info][gc] Using G1
@@ -370,15 +370,15 @@ heapUsedMiB=14
 elapsedMs=1
 ```
 
-**Điểm rút ra:** cả Epsilon **và G1** đều không báo collection trong lượt bounded. Vì thế “không có GC cycle” không phải một khác biệt đo được trong lần thử này. Hai số `elapsedMs=1` tương tự nhau là quan sát **không đủ thống kê** để kết luận throughput/P99.
+**Key takeaway:** both Epsilon **and G1** reported zero collections in the bounded run. Hence, "zero GC cycles" is not a measurable difference in this trial. Two similar `elapsedMs=1` values are **statistically insufficient** to draw throughput/P99 conclusions.
 
-### 8.3. G1 churn
+### 8.3. G1 Churn
 
 ```bash
 java -Xms64m -Xmx64m -XX:+UseG1GC -Xlog:gc=info EpsilonInferenceDemo churn
 ```
 
-Trong lượt thử, **các dòng do application in** (JVM còn in nhiều GC logs riêng):
+In that run, **lines printed by the application** (the JVM also printed separate GC logs):
 
 ```text
 mode=churn
@@ -391,130 +391,130 @@ heapUsedMiB=15
 elapsedMs=65
 ```
 
-Đây là **một mẫu thực nghiệm**, không phải stdout bất biến. Số collections 22, heap used 15 MiB và elapsed 65 ms sẽ khác trên máy/JDK khác. Điều có thể nói: **G1 hoàn thành** workload đã yêu cầu cumulative payload lớn hơn heap nhiều lần, vì nó có khả năng reclaim arrays đã unreachable.
+This is **one empirical sample**, not invariant stdout. The 22 collections, 15 MiB heap used, and 65 ms elapsed will differ on other machines/JDKs. What can be stated: **G1 completed** a workload requesting a cumulative payload many times larger than the heap because it reclaimed unreachable arrays.
 
-### 8.4. Epsilon churn — kiểm thử thất bại có chủ đích
+### 8.4. Epsilon Churn — Intentional Failure Test
 
 ```bash
 java -Xms64m -Xmx64m -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC -Xlog:gc=info EpsilonInferenceDemo churn
 ```
 
-Trong phiên đã kiểm tra:
+In the tested session:
 
 ```text
 [0.006s][info][gc] Using Epsilon
 Terminating due to java.lang.OutOfMemoryError: Java heap space
 ```
 
-Process kết thúc với **mã thoát khác 0** (lượt thử cụ thể là 3). Không lấy exit code 3 hoặc câu chữ exact của error làm contract chung cho mọi JVM: cách JVM báo failure/exit code có thể thay đổi. **Không so elapsed của quá trình thất bại với G1 churn thành công**.
+The process exited with a **non-zero exit code** (3 in that specific run). Do not treat exit code 3 or exact error wording as a universal contract across all JVMs: failure reporting and exit codes can vary. **Never compare the elapsed time of a failed run against successful G1 churn**.
 
-### 8.5. Đọc ma trận kết quả
+### 8.5. Reading the Result Matrix
 
-| Thí nghiệm | Workload | Epsilon | G1 | Kết luận hợp lệ |
+| Experiment | Workload | Epsilon | G1 | Valid Conclusion |
 | --- | --- | --- | --- | --- |
-| Bounded | 1.000 arrays, payload ~7 MiB | PASS, 0 collection | PASS, 0 collection | Không cần reclaim để hoàn thành fixture |
-| Churn | 100.000 arrays, payload ~781 MiB | OOME trong thử nghiệm | PASS, có collections | G1 reclaim được temporary arrays; Epsilon không |
+| Bounded | 1,000 arrays, ~7 MiB payload | PASS, 0 collections | PASS, 0 collections | No reclamation needed to finish the fixture |
+| Churn | 100,000 arrays, ~781 MiB payload | OOME in test | PASS, collections ran | G1 reclaims temporary arrays; Epsilon does not |
 
-**Không suy ra:** “G1 chậm hơn 22 lần”, “Epsilon có P99 bằng 0”, “G1 heap live set chỉ có 15 MiB”, “Epsilon production sẽ an toàn nếu test được 1 giây”.
+**Do not infer:** "G1 is 22x slower", "Epsilon has P99 equal to 0", "G1 live set is only 15 MiB", or "Epsilon is production-safe if a 1-second test passed".
 
-## 9. Tại sao `heapUsedMiB` dưới Epsilon không đo live set?
+## 9. Why Does `heapUsedMiB` Under Epsilon Not Measure the Live Set?
 
-Giả sử sau vòng churn bạn chỉ giữ:
-- Một array cuối trong `published`.
-- 16 arrays trong `retained`.
-- Các objects cần thiết của JVM/ứng dụng.
+Suppose after the churn loop you retain only:
+- One final array in `published`.
+- 16 arrays in `retained`.
+- Necessary JVM/application objects.
 
-Trong Epsilon, hàng nghìn arrays **trước** không còn reachable qua `published` nhưng **không được reclaim**. Vì vậy snapshot memory used có thể tăng mạnh dù business logic không giữ reference tới tất cả arrays ấy.
+Under Epsilon, thousands of **earlier** arrays are no longer reachable through `published`, yet **were not reclaimed**. Thus, the memory-used snapshot can climb sharply even though business logic holds no references to all those arrays.
 
-Ngược lại, G1 đã reclaim phần lớn arrays tạm, nên `heapUsedMiB` tại thời điểm đọc có thể thấp hơn nhiều. **Độ chênh không đo chính xác lượng memory leak.** Muốn biết live set/retained references, cần công cụ heap analysis phù hợp và xác nhận objects thật sự reachable.
+Conversely, G1 reclaimed most temporary arrays, so `heapUsedMiB` at read time can be much lower. **The difference does not measure a memory leak.** To determine live set/retained references, you need proper heap analysis tools and confirmation of genuinely reachable objects.
 
-Đừng nhầm:
-- **Allocation churn:** nhiều objects tạo rồi chết nhanh.
-- **Retained live set:** đối tượng còn reachable tại thời điểm đo.
-- **Memory leak:** chương trình giữ reference ngoài ý muốn, khiến live set tăng.
-- **GC backlog/headroom:** collector chưa reclaim hoặc không reclaim kịp trong một thời điểm.
-- **Native memory:** direct buffers, thread stacks, metaspace, code cache, JNI — nằm ngoài `-Xmx`.
+Do not confuse:
+- **Allocation churn:** many objects created and dying rapidly.
+- **Retained live set:** objects still reachable at measurement time.
+- **Memory leak:** unintended reference retention causing the live set to grow.
+- **GC backlog/headroom:** collector has not yet reclaimed or cannot keep up at an instant.
+- **Native memory:** direct buffers, thread stacks, metaspace, code cache, JNI — sitting outside `-Xmx`.
 
-Một chương trình có allocation churn cao có thể OOM trên Epsilon nhưng rất ổn trên G1. Một memory leak thật cũng có thể chạy qua bài test 1 giây mà chỉ OOM sau hàng giờ.
+A program with high allocation churn may OOM on Epsilon while running smoothly on G1. Conversely, a genuine memory leak can pass a 1-second test and only OOM after hours.
 
-## 10. Vì sao không thể suy throughput/P99 collector sản xuất từ Epsilon?
+## 10. Why Production Collector Throughput/P99 Cannot Be Extrapolated from Epsilon
 
-### Collector đổi nhiều biến cùng lúc
+### Collectors Change Multiple Variables at Once
 
 - **G1:** generational regions, concurrent marking, evacuation pauses, write barriers/remembered sets.
-- **ZGC hiện đại:** concurrent marking/relocation, barriers và heap headroom; vẫn có các điểm coordination/pause ngắn. Từ **JDK 24**, mode ZGC không-generational đã bị loại bỏ; không dùng cờ `ZGenerational` chuyển tiếp như hướng dẫn hiện hành.
-- **Shenandoah:** concurrent evacuation/forwarding trên những JDK builds hỗ trợ, với resource costs/fallbacks riêng.
-- **Parallel/Serial GC:** hướng tới trade-off throughput/sự đơn giản khác và có STW collections.
-- **Epsilon:** không reclaim, có thể OOM dù live set nhỏ.
+- **Modern ZGC:** concurrent marking/relocation, barriers, and heap headroom; still has brief coordination points/pauses. Since **JDK 24**, non-generational ZGC mode was removed; do not treat the transitional `ZGenerational` flag as current guidance.
+- **Shenandoah:** concurrent evacuation/forwarding on supporting JDK builds, with its own resource costs/fallbacks.
+- **Parallel/Serial GC:** targets different throughput/simplicity trade-offs with STW collections.
+- **Epsilon:** no reclamation; can OOM despite a small live set.
 
-Khi đổi collector, allocation paths, heap layout, JIT/CPU contention và memory footprint thay đổi. Nếu cần quyết định dùng G1 hay ZGC, cách đúng là **đo trực tiếp G1 và ZGC**, không lấy Epsilon rồi thêm một hằng số điều chỉnh.
+Switching collectors alters allocation paths, heap layout, JIT/CPU contention, and memory footprint. To choose between G1 and ZGC, **measure G1 and ZGC directly**, rather than taking Epsilon and adding an adjustment constant.
 
-### Các hiện tượng latency không do GC reclamation
+### Latency Phenomena Not Caused by GC Reclamation
 
-Ngay cả dưới Epsilon, một JVM vẫn có thể gặp:
+Even under Epsilon, a JVM can experience:
 - JIT compilation/deoptimization/class loading.
-- Safepoints vì lý do khác GC.
-- OS scheduler, CPU frequency/thermal throttling.
+- Non-GC safepoints.
+- OS scheduler jitter, CPU frequency/thermal throttling.
 - Lock contention, thread pool queueing, network/file I/O.
 - Page faults, memory bandwidth/cache misses.
 - Agents/profilers/tracing/logging overhead.
-- Dependencies bên ngoài: DB, APIs và message brokers.
+- External dependencies: DBs, APIs, and message brokers.
 
-Vì thế một spike dưới Epsilon có thể giúp tìm **nguồn jitter không cần GC cycle**, nhưng nó không chứng minh mọi spike dưới G1 cũng cùng nguyên nhân.
+Thus, a latency spike under Epsilon can reveal **jitter sources independent of GC cycles**, yet it does not prove every spike under G1 shares the same root cause.
 
-### Concurrent GC duration khác pause
+### Concurrent GC Duration Differs from Pauses
 
-G1/ZGC/Shenandoah có những phases chạy **concurrent với mutators**. Duration 100 ms của concurrent GC không đồng nghĩa application dừng 100 ms. CPU competition có thể làm application chậm hơn mà không hiện thành STW pause tương ứng. Do đó khi đo tail latency cần cả GC logs/JFR, CPU quota và request measurements.
+G1/ZGC/Shenandoah run phases **concurrently with mutators**. A 100 ms concurrent GC phase does not mean the application paused for 100 ms. CPU competition can slow the application without appearing as an equivalent STW pause. Therefore, evaluating tail latency requires GC logs/JFR, CPU quotas, and request-level measurements together.
 
-## 11. Thiết kế benchmark đúng cách
+## 11. Designing Benchmarks Properly
 
-Một benchmark nghiêm túc cần đảm bảo **cùng công việc được hoàn thành thành công**:
+A serious benchmark must ensure **identical work completes successfully**:
 
-1. **Nêu giả thuyết:** ví dụ “giảm allocation rate từ A xuống B làm giảm CPU/GC pause của service”, không chỉ “Epsilon chạy nhanh hơn”.
-2. **Giữ workload bất biến:** payload, concurrency, request mix, data volume, business result, retries và errors.
-3. **Cố định environment:** JDK vendor/build/version, OS, CPU quota, RAM/cgroup limits, network/storage conditions.
-4. **Cố định heap policy trong phép so có ý nghĩa:** `-Xms/-Xmx`, nêu các options riêng của collector, không mặc định heap size như nhau là memory footprint như nhau.
-5. **JIT warmup và nhiều forks:** dùng JMH cho microbenchmarks, hoặc harness đo services có kiểm soát.
-6. **Nhiều measurement iterations:** đủ mẫu để ước lượng phân phối và confidence intervals.
-7. **Ghi lại process success/error rate:** không bỏ failed requests hoặc OOME khỏi kết quả.
-8. **Đo metrics phù hợp:** requests/s, P50/P95/P99/P99.9, GC pause, concurrent CPU, RSS, allocation rate.
-9. **Xem GC log/JFR:** không chỉ dựa vào `GarbageCollectorMXBean.getCollectionCount()`.
-10. **Kiểm tra trade-off:** low pause có thể tiêu tốn thêm CPU hoặc memory headroom, throughput không tự tăng.
-11. **Test sustained load và spike:** không chỉ 1ms benchmark hoặc những phút đầu startup.
-12. **Công bố phạm vi:** kết luận gắn chặt với workload, JDK và hardware đo được.
+1. **State a hypothesis:** e.g., "lowering allocation rate from A to B reduces service CPU/GC pauses", not merely "Epsilon runs faster".
+2. **Hold the workload invariant:** payloads, concurrency, request mix, data volume, business outcomes, retries, and errors.
+3. **Fix the environment:** JDK vendor/build/version, OS, CPU quota, RAM/cgroup limits, network/storage conditions.
+4. **Fix heap policy for meaningful comparisons:** `-Xms/-Xmx`, document collector-specific options, and do not assume equal heap sizes mean equal memory footprints.
+5. **JIT warmup and multiple forks:** use JMH for microbenchmarks, or a controlled service measurement harness.
+6. **Multiple measurement iterations:** enough samples to estimate distributions and confidence intervals.
+7. **Record process success/error rates:** never exclude failed requests or OOMEs from results.
+8. **Measure the right metrics:** requests/s, P50/P95/P99/P99.9, GC pauses, concurrent CPU, RSS, allocation rate.
+9. **Inspect GC logs/JFR:** do not rely solely on `GarbageCollectorMXBean.getCollectionCount()`.
+10. **Check trade-offs:** low pauses may cost extra CPU or memory headroom, and throughput does not automatically rise.
+11. **Test sustained load and spikes:** not just 1 ms benchmarks or the first few startup minutes.
+12. **State the scope:** conclusions are strictly tied to the measured workload, JDK, and hardware.
 
-### So sánh collector trong ba nhóm
+### Comparing Collectors Across Three Groups
 
-| Nhóm | Collector | Mục đích |
+| Group | Collector | Purpose |
 | --- | --- | --- |
-| **Epsilon control** | Epsilon, chỉ bounded workload | Quan sát khi không có reclaim và kiểm tra allocation budget |
-| **Production baseline** | Collector đang dùng như G1 | Đo thực tế trên load sản xuất mô phỏng |
-| **Production candidate** | ZGC/Shenandoah hoặc collector khác được hỗ trợ | Kiểm thử có cải thiện SLO/tài nguyên hay không |
+| **Epsilon control** | Epsilon, bounded workloads only | Observe behavior without reclamation and verify allocation budget |
+| **Production baseline** | Current collector such as G1 | Measure realistically on simulated production load |
+| **Production candidate** | ZGC/Shenandoah or another supported collector | Test whether SLOs or resource efficiency improve |
 
-**Epsilon không thay cho baseline production.** Nếu Epsilon OOM dưới load lâu, điều đó chỉ nói nó không phù hợp workload đó. Đừng “sửa” bằng cách tăng `-Xmx` vô hạn: JVM còn native memory và process/container limits.
+**Epsilon does not replace the production baseline.** If Epsilon OOMs under sustained load, that only means it is unsuitable for that workload. Do not "fix" it by raising `-Xmx` indefinitely: the JVM still faces native memory and process/container limits.
 
-## 12. Đo bằng GC logs, JFR và metrics
+## 12. Measuring with GC Logs, JFR, and Metrics
 
-### GC logs
+### GC Logs
 
-Trên HotSpot Java 11+:
+On HotSpot Java 11+:
 
 ```bash
 java -Xms512m -Xmx512m -XX:+UseG1GC -Xlog:gc=info -jar your-service.jar
 ```
 
-`your-service.jar` là **tên minh họa**, không đi kèm bài. Production nên ghi logs vào file có rotation/retention và quản lý overhead.
+`your-service.jar` is an **illustrative name**, not bundled with this lesson. Production systems should write logs to files with rotation/retention and manage logging overhead.
 
-`-Xlog:gc=info` giúp phân biệt:
-- `Pause Young`/`Pause Remark`: những STW pauses.
-- `Concurrent Mark` hoặc các phases tương ứng: GC work trong khi application có thể tiếp tục.
-- `Full GC`, allocation stalls hoặc fallback: rủi ro long-tail cần quan sát.
+`-Xlog:gc=info` distinguishes:
+- `Pause Young`/`Pause Remark`: STW pauses.
+- `Concurrent Mark` or corresponding phases: GC work occurring while the application can continue running.
+- `Full GC`, allocation stalls, or fallbacks: long-tail risks to monitor.
 
-**Không** cộng một concurrent phase duration như thể nó là thời gian stop-the-world.
+**Do not** sum concurrent phase durations as if they were stop-the-world pause times.
 
 ### JDK Flight Recorder
 
-Nếu service đang chạy, có thể dùng `jcmd`:
+On a running service, `jcmd` can be used:
 
 ```bash
 jcmd -l
@@ -524,102 +524,102 @@ jcmd 12345 JFR.dump name=GcStudy filename=gc-study.jfr
 jcmd 12345 JFR.stop name=GcStudy
 ```
 
-PID là số **minh họa**, hãy dùng đúng JVM. `JFR.dump` xuất bản chụp **không dừng**; `JFR.stop` mới dừng. File JFR có thể chứa thông tin nhạy cảm về class/method/thread/path và custom events; phải phân quyền, lưu trữ và xóa theo retention.
+The PID is an **illustrative number**; use your actual JVM PID. `JFR.dump` exports a snapshot **without stopping**; `JFR.stop` stops the recording. JFR files can contain sensitive class/method/thread/path info and custom events; enforce proper access controls, storage, and retention deletion.
 
-Các phép phân tích:
+Analysis commands:
 
 ```bash
 jfr summary gc-study.jfr
 jfr print --events jdk.GarbageCollection gc-study.jfr
 ```
 
-Cần kiểm tra event types/threshold thực tế vì file không nhất thiết có mọi loại sự kiện. Kết hợp JFR với **metrics của request** để hiểu liệu pauses/tài nguyên JVM có liên hệ với tail latency thực tế.
+Check actual event types/thresholds, as a recording does not necessarily capture every event kind. Correlate JFR with **request metrics** to see whether JVM pauses/resource spikes align with actual tail latency.
 
-### Resource metrics
+### Resource Metrics
 
-Theo dõi:
-- CPU usage tổng và **cgroup CPU throttling**.
-- Heap used/committed/max, native RSS.
-- Allocation rate, live set/reclaim.
-- GC STW pause p99/max và count.
-- Concurrent GC CPU, memory headroom, stalls.
+Monitor:
+- Overall CPU usage and **cgroup CPU throttling**.
+- Heap used/committed/max and native RSS.
+- Allocation rate and live set/reclamation.
+- GC STW pause p99/max and count.
+- Concurrent GC CPU, memory headroom, and stalls.
 - Request throughput, latency distribution, errors/timeouts.
-- Tình trạng DB/network/queue và thread contention.
+- DB/network/queue health and thread contention.
 
-**Không xem `-Xmx` là giới hạn toàn bộ RSS**, vì JVM vẫn có metaspace, stacks, code cache và direct/native memory.
+**Do not treat `-Xmx` as the total RSS limit**, since the JVM also uses metaspace, stacks, code cache, and direct/native memory.
 
-## 13. Điều gì xảy ra khi Epsilon OOME?
+## 13. What Happens When Epsilon OOMEs?
 
-Trong thử nghiệm `churn` với heap 64 MiB, dòng:
+In the `churn` experiment with a 64 MiB heap, the line:
 
 ```text
 Terminating due to java.lang.OutOfMemoryError: Java heap space
 ```
 
-là **failure có chủ đích**, không phải output “đạt” của application. Lệnh Epsilon chạy ở process riêng có memory limit để không ảnh hưởng service khác.
+is an **intentional failure**, not a "passing" application output. Epsilon ran in a separate memory-limited process so other services were unaffected.
 
-**Giải thích đúng:**
-- 781 MiB là **tổng payload yêu cầu cấp phát**, không phải số bytes còn reachable.
-- Epsilon không reclaim nên heap hữu hạn cạn trước khi hoàn tất.
-- G1 đã reclaim được temporary arrays, nên thành công trong test tương ứng.
-- Kết quả không chứng minh code có leak; cũng không bảo đảm code không leak khi chạy production lâu dài.
-- Không có elapsed time thành công của Epsilon churn để so với G1 churn.
-- Exit code, cách hiển thị OOME và vị trí process dừng có thể phụ thuộc JVM/vendor.
+**Correct interpretation:**
+- 781 MiB is **total requested payload allocation**, not reachable bytes.
+- Because Epsilon does not reclaim, the finite heap ran out before finishing.
+- G1 reclaimed temporary arrays and therefore succeeded in the corresponding test.
+- Results do not prove the code leaks, nor do they guarantee the code is leak-free in long production runs.
+- There is no successful elapsed time for Epsilon churn to compare against G1 churn.
+- Exit codes, OOME formatting, and exact stopping points can depend on JVM/vendor.
 
-Một allocation-budget test dùng Epsilon có thể được đặt trong CI với **expected failure** khi vượt ngưỡng. Nhưng cần quy định rõ test data, JDK build, heap, timeout và xử lý subprocess exit code; không đặt test OOME bên trong một worker thread của service thật rồi cố tiếp tục giao dịch.
+An Epsilon allocation-budget test can be configured in CI as an **expected failure** when exceeding limits. Explicitly specify test data, JDK build, heap, timeouts, and subprocess exit handling; never put an OOME test inside a worker thread of a live service and try to keep processing transactions.
 
-## 14. Sai lầm phổ biến
+## 14. Common Misconceptions
 
-| Sai lầm | Vì sao sai | Hướng đúng |
+| Misconception | Why Wrong | Right Approach |
 | --- | --- | --- |
-| “Epsilon nhanh hơn 10% → GC chiếm 10%” | Khác allocator/barriers/JIT/CPU/cache | Dùng A/B control và đo collector thật |
-| “Epsilon không reclaim nên là GC production tốt nhất” | OOME với allocation tích lũy | Dùng Epsilon chủ yếu cho thử nghiệm |
-| “Epsilon OOM nghĩa là leak” | Unreachable objects vẫn chiếm heap | Phân tích live/retained references |
-| “Epsilon heap used chính là live set” | Không reclaim | Dùng heap profiler/retention analysis |
-| “G1 báo 0 GC thì G1 overhead bằng 0” | Barriers/allocator work vẫn tồn tại | Đo nhiều nguồn chi phí |
-| “GC count 22 so với 0 là chậm hơn 22 lần” | Count không phải duration | Đo pause, CPU, throughput |
-| “Xmx 64 MiB bằng RSS 64 MiB” | Ngoài heap còn native memory | Đo RSS/cgroup |
-| “Epsilon latency bằng 0” | Còn safepoints/OS/JIT/I/O | Phân tích nguồn jitter khác |
-| “Một lượt 1ms là benchmark đáng tin” | JIT/scheduler noise | Warmup, forks, repetitions |
-| “Không có GC trong test nhỏ nghĩa production không cần GC” | Steady-state allocation khác | So sustained load |
-| “GC logs không có pause thì code không có latency” | Nhiều nguyên nhân không GC | End-to-end traces/metrics |
-| “So bounded với churn để xếp hạng collector” | Workload khác | Chỉ so cùng công việc hoàn thành |
-| “Epsilon OOM thì throughput bằng 0 và G1 vô hạn” | Không cùng tiêu chí measurement | Báo feasibility/failure riêng |
-| “Native Image `--gc=epsilon` như JVM flag” | Toolchains khác | Kiểm tra runtime/baseline |
-| “Tăng heap vô hạn là cách dùng Epsilon bền vững” | Heap/resource hữu hạn | Bounded workload hoặc GC thật |
-| “Dùng cờ CMS cũ trong JDK hiện đại” | CMS đã legacy/removed | Dùng collector được JDK hỗ trợ |
-| “Chọn ZGC từ chênh lệch với Epsilon” | ZGC có concurrent/heap semantics riêng | Test ZGC trực tiếp |
+| "Epsilon is 10% faster → GC costs 10%" | Allocators/barriers/JIT/CPU/cache differ | Use A/B controls and measure real collectors |
+| "Epsilon doesn't reclaim so it's the best production GC" | OOMEs on cumulative allocation | Use Epsilon mainly for testing |
+| "Epsilon OOM means a leak" | Unreachable objects still occupy heap | Analyze live/retained references |
+| "Epsilon heap used equals live set" | No reclamation occurs | Use heap profilers/retention analysis |
+| "G1 reported 0 GCs so G1 overhead is 0" | Barriers/allocator work still run | Measure multiple cost sources |
+| "GC count 22 vs 0 means 22x slower" | Count is not duration | Measure pauses, CPU, throughput |
+| "Xmx 64 MiB equals RSS 64 MiB" | Native memory sits outside heap | Measure RSS/cgroup |
+| "Epsilon latency is 0" | Safepoints/OS/JIT/I/O remain | Analyze non-GC jitter sources |
+| "One 1ms run is a reliable benchmark" | JIT/scheduler noise | Warmup, forks, repetitions |
+| "No GC in small tests means production needs no GC" | Steady-state allocation differs | Compare sustained load |
+| "No GC log pauses means zero latency" | Many non-GC causes exist | End-to-end traces/metrics |
+| "Compare bounded vs churn to rank collectors" | Different workloads | Compare only identical completed work |
+| "Epsilon OOM means throughput 0 and G1 infinite" | Non-comparable measurement criteria | Report feasibility/failure separately |
+| "Native Image `--gc=epsilon` is a JVM flag" | Different toolchains | Check runtime/baseline |
+| "Raising heap indefinitely makes Epsilon sustainable" | Heap/resources are finite | Bounded workloads or real GC |
+| "Use legacy CMS flags on modern JDKs" | CMS is legacy/removed | Use JDK-supported collectors |
+| "Choose ZGC from its delta over Epsilon" | ZGC has its own concurrent/heap semantics | Test ZGC directly |
 
-## 15. Lộ trình triển khai kết quả nghiên cứu
+## 15. Roadmap for Applying Research Findings
 
-### Nếu muốn giảm allocation
+### If You Want to Reduce Allocation
 
-1. Dùng profiler/JFR để tìm classes/sites phát sinh allocation.
-2. Đo trước/sau refactor trên **cùng collector production**.
-3. Dùng Epsilon bounded như **một đối chứng phụ** khi muốn phát hiện allocation budget regression.
-4. Không khẳng định heap Epsilon phản ánh memory leak.
-5. Đánh giá CPU, code complexity và kết quả nghiệp vụ bên cạnh allocation rate.
+1. Use profilers/JFR to find classes/sites generating allocations.
+2. Measure before/after refactoring on **the same production collector**.
+3. Use bounded Epsilon as **a secondary control** when catching allocation budget regressions.
+4. Never claim Epsilon heap reflects memory leaks.
+5. Weigh CPU, code complexity, and business correctness alongside allocation rate.
 
-### Nếu muốn giảm P99 pause
+### If You Want to Reduce P99 Pauses
 
-1. Thu GC logs/JFR của collector production.
-2. Xác định pauses nào thực sự trùng request latency spikes.
-3. Xem GC trigger, heap occupancy, live set và CPU quotas.
-4. So G1 với ZGC/Shenandoah **nếu JVM hỗ trợ**, trên workload thực tế.
-5. Kiểm tra cả throughput, CPU, RSS, stalls/fallback/OOM.
-6. Epsilon chỉ là control để khám phá jitter ngoài reclamation, không phải dự báo trực tiếp P99.
+1. Collect GC logs/JFR from the production collector.
+2. Identify which pauses actually coincide with request latency spikes.
+3. Inspect GC triggers, heap occupancy, live set, and CPU quotas.
+4. Compare G1 against ZGC/Shenandoah **if supported by the JVM**, under realistic workloads.
+5. Check throughput, CPU, RSS, and stalls/fallbacks/OOMs together.
+6. Epsilon serves only as a control to explore non-reclamation jitter, not as a direct P99 predictor.
 
-### Nếu muốn kiểm tra memory budget
+### If You Want to Check a Memory Budget
 
-1. Xác định tổng allocations dự kiến theo thời gian sống của **bounded job**.
-2. Chạy Epsilon trong subprocess có `-Xmx` chặn chặt.
-3. Xem job hoàn thành không; kiểm tra dữ liệu đầu ra.
-4. Chạy job bằng collector production để xác định footprint/behavior thực.
-5. Theo dõi native RSS/cgroup limit để không bỏ sót memory ngoài heap.
+1. Determine expected total allocations over the lifetime of a **bounded job**.
+2. Run Epsilon in a subprocess with a tightly capped `-Xmx`.
+3. Verify whether the job completes and validate output data.
+4. Run the job with the production collector to confirm actual footprint/behavior.
+5. Monitor native RSS/cgroup limits so off-heap memory is not overlooked.
 
-### Nếu muốn viết báo cáo ra quyết định
+### If Writing a Decision Report
 
-Một báo cáo có thể có các trường:
+A report can include fields such as:
 
 ```text
 JDK: vendor + build + major version
@@ -634,82 +634,82 @@ Epsilon: bounded success/failure ONLY, no production extrapolation
 Conclusion: scope, uncertainty, next validation step
 ```
 
-Đừng công bố “collector A luôn tốt hơn B” mà không ghi workload/resource/version. Với production, collector tốt là lựa chọn **đạt SLO trong ngân sách CPU/RAM/throughput và độ ổn định**, không phải collector thắng một vòng allocation demo.
+Never announce "collector A is always better than B" without documenting workload/resources/versions. In production, the best collector is the one that **meets SLOs within CPU/RAM/throughput budgets and stability requirements**, not the one winning a single allocation demo loop.
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-**Bài 1.** Epsilon có thu hồi objects unreachable không? **Không**; nó không implement GC reclamation.
+**Exercise 1.** Does Epsilon reclaim unreachable objects? **No**; it does not implement GC reclamation.
 
-**Bài 2.** Vì sao Epsilon không thích hợp mặc định cho service chạy dài? **Cumulative allocation sẽ dần cạn heap hữu hạn**.
+**Exercise 2.** Why is Epsilon unsuitable by default for long-lived services? **Cumulative allocation will gradually exhaust the finite heap**.
 
-**Bài 3.** Epsilon OOM có chứng minh memory leak không? **Không**; temporary objects không được reclaim cũng làm heap cạn.
+**Exercise 3.** Does an Epsilon OOM prove a memory leak? **No**; unreclaimed temporary objects also exhaust the heap.
 
-**Bài 4.** Bounded test cả Epsilon và G1 có `GCCountDelta=0`. Có chứng minh G1 overhead bằng 0 không? **Không**; test chưa kích hoạt GC cycle, các overhead khác vẫn có thể tồn tại.
+**Exercise 4.** In a bounded test, both Epsilon and G1 have `GCCountDelta=0`. Does that prove G1 overhead is 0? **No**; the test did not trigger a GC cycle, and other overheads may still exist.
 
-**Bài 5.** `heapUsed_Epsilon=60MiB` có bằng retained live set 60 MiB không? **Không**; còn unreachable objects chưa reclaim.
+**Exercise 5.** Does `heapUsed_Epsilon=60MiB` equal a 60 MiB retained live set? **No**; it also includes unreclaimed unreachable objects.
 
-**Bài 6.** G1 có 22 collections trong test, Epsilon có 0. Collector nào có P99 latency tốt hơn trong production? **Không thể biết từ count**.
+**Exercise 6.** G1 ran 22 collections in a test while Epsilon ran 0. Which collector has better P99 latency in production? **Cannot be determined from count alone**.
 
-**Bài 7.** Chênh lệch `T_G1 - T_Epsilon` có đúng bằng GC pause time? **Không**; còn allocation/barriers/CPU/JIT/cache interactions.
+**Exercise 7.** Is the difference `T_G1 - T_Epsilon` strictly equal to GC pause time? **No**; allocation/barriers/CPU/JIT/cache interactions are also involved.
 
-**Bài 8.** Tại sao cần volatile publication trong fixture? Để arrays escape, tránh bị compiler tối ưu hết allocation; nhưng chính volatile cũng thêm overhead.
+**Exercise 8.** Why is volatile publication needed in the fixture? So arrays escape and avoid having the compiler optimize away allocations; however, `volatile` itself adds overhead.
 
-**Bài 9.** Requested payload 781 MiB có nghĩa live set 781 MiB? **Không**; có thể chỉ giữ array gần nhất và 4 MiB arrays cố ý.
+**Exercise 9.** Does a requested payload of 781 MiB mean a live set of 781 MiB? **No**; it may retain only the latest array plus 4 MiB of intentionally kept arrays.
 
-**Bài 10.** G1 churn thành công, Epsilon churn OOM. Có thể xếp hạng throughput bằng elapsedMs của hai process không? **Không**, một bên chưa hoàn thành.
+**Exercise 10.** G1 churn succeeds while Epsilon churn OOMs. Can throughput be ranked using `elapsedMs` from the two processes? **No**, one side failed to complete.
 
-**Bài 11.** Một test 1ms có đủ để suy ra throughput production không? **Không**; cần benchmark có warmup/forks/repetitions.
+**Exercise 11.** Is a 1 ms test enough to infer production throughput? **No**; you need benchmarks with warmup/forks/repetitions.
 
-**Bài 12.** Epsilon có loại bỏ mọi safepoint/JIT/OS jitter không? **Không**.
+**Exercise 12.** Does Epsilon eliminate all safepoint/JIT/OS jitter? **No**.
 
-**Bài 13.** Trong Java 11 HotSpot có Epsilon support, cần cờ gì? `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`.
+**Exercise 13.** On Java 11 HotSpot with Epsilon support, which flags are needed? `-XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC`.
 
-**Bài 14.** Cờ `--gc=epsilon` là cách bật HotSpot Epsilon? **Không**, đó là tùy chọn của GraalVM Native Image toolchain.
+**Exercise 14.** Is `--gc=epsilon` how you enable HotSpot Epsilon? **No**, that is a GraalVM Native Image toolchain option.
 
-**Bài 15.** Khi mục tiêu P99 API latency, cần đo gì? **Request latency distribution và error rate**, đồng thời GC logs/JFR/CPU/RSS/throughput.
+**Exercise 15.** When targeting API P99 latency, what must be measured? **Request latency distribution and error rate**, alongside GC logs/JFR/CPU/RSS/throughput.
 
-**Bài 16.** G1 count 0 ở test ngắn thì các request dài có GC không? **Có thể**, cần workload/heap pressure khác.
+**Exercise 16.** If G1 count is 0 on a short test, will long requests trigger GC? **Likely**, given different workload and heap pressure.
 
-**Bài 17.** ZGC hiện đại có còn non-generational mode ở JDK 25 không? **Không**, đã bị loại từ JDK 24.
+**Exercise 17.** Does modern ZGC still retain non-generational mode in JDK 25? **No**, it was removed in JDK 24.
 
-**Bài 18.** Có nên chạy intentionally OOM Epsilon churn ở JVM production đang xử lý dữ liệu thật? **Không**, chỉ isolated test process.
+**Exercise 18.** Should you run an intentionally OOMing Epsilon churn test in a production JVM handling live data? **No**, only in an isolated test process.
 
-**Bài 19.** Epsilon có thể là negative control cho dạng overhead nào? **Reclamation GC cycles**; không phải phép tách chính xác mọi overhead của collector khác.
+**Exercise 19.** For what form of overhead can Epsilon serve as a negative control? **GC reclamation cycles**; not an exact isolation of every other collector's overhead.
 
-**Bài 20.** Cách tốt nhất để chọn G1 hay ZGC/Shenandoah cho service thật? **Test trực tiếp các collectors được hỗ trợ trên workload production-like**, cùng resource constraints và SLO, đo nhiều lượt.
+**Exercise 20.** What is the best way to choose between G1 and ZGC/Shenandoah for a real service? **Test supported collectors directly on production-like workloads**, with identical resource constraints and SLOs across multiple runs.
 
-### Checklist cuối bài
+### End-of-Lesson Checklist
 
-1. Hiểu Epsilon là no-op experimental collector còn có ích trong testing?
-2. Không coi Epsilon là production recommendation mặc định?
-3. Phân biệt total allocations, live set, heap used, RSS?
-4. Không kết luận OOM của Epsilon đồng nghĩa leak?
-5. Không dùng GC count làm pause/CPU/throughput?
-6. Có kiểm tra JIT escape analysis và benchmark elimination?
-7. Có cùng workload, correctness và resource limits trước khi so tốc độ?
-8. Đã tách bounded success với churn expected failure?
-9. Có warmup/forks/repetitions/confidence interval?
-10. Có GC logs/JFR và application P99/throughput/CPU/RSS?
-11. Có phân biệt concurrent GC time và STW pause time?
-12. Có xét container memory/native memory, heap headroom?
-13. Có xác minh flags trên đúng JDK/vendor hiện hành?
-14. Có test runtime JDK 11 thật nếu dự án yêu cầu baseline 11?
-15. Có nói rõ **phạm vi**, không suy từ Epsilon thành universal collector ranking?
+1. Understand that Epsilon is an experimental no-op collector still useful in testing?
+2. Avoid treating Epsilon as a default production recommendation?
+3. Distinguish total allocations, live set, heap used, and RSS?
+4. Avoid concluding an Epsilon OOM equals a leak?
+5. Avoid treating GC count as pause/CPU/throughput?
+6. Check for JIT escape analysis and benchmark elimination?
+7. Ensure identical workloads, correctness, and resource limits before comparing speed?
+8. Separate bounded success from churn expected failure?
+9. Include warmup/forks/repetitions/confidence intervals?
+10. Collect GC logs/JFR alongside application P99/throughput/CPU/RSS?
+11. Distinguish concurrent GC time from STW pause time?
+12. Account for container memory/native memory and heap headroom?
+13. Verify flags on the actual current JDK/vendor?
+14. Test on a real JDK 11 runtime if the project requires a Java 11 baseline?
+15. Clearly state **scope**, avoiding turning Epsilon results into universal collector rankings?
 
-## Tài liệu tham khảo
+## References
 
-- [OpenJDK JEP 318 — Epsilon: A No-Op Garbage Collector](https://openjdk.org/jeps/318): động cơ và giới hạn của no-op GC.
-- [Oracle JDK 11 Release Notes — Epsilon](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): Epsilon experimental từ Java 11, allocation nhưng không reclaim.
-- [Oracle Java SE 25 — java command / advanced JVM options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): experimental VM options và flags.
-- [Oracle Java SE 25 — GC Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/index.html): collector production, latency/throughput/footprint.
+- [OpenJDK JEP 318 — Epsilon: A No-Op Garbage Collector](https://openjdk.org/jeps/318): motivation and limits of the no-op GC.
+- [Oracle JDK 11 Release Notes — Epsilon](https://www.oracle.com/java/technologies/javase/11-relnote-issues.html): Epsilon experimental since Java 11, allocates without reclaiming.
+- [Oracle Java SE 25 — java command / advanced JVM options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): experimental VM options and flags.
+- [Oracle Java SE 25 — GC Tuning Guide](https://docs.oracle.com/en/java/javase/25/gctuning/index.html): production collectors, latency/throughput/footprint.
 - [Oracle Java SE 11 — GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): collection count semantics.
 - [Oracle Java SE 11 — MemoryMXBean](https://docs.oracle.com/en/java/javase/11/docs/api/java.management/java/lang/management/MemoryMXBean.html): heap memory usage.
-- [Oracle Java SE 11 — java tool](https://docs.oracle.com/en/java/javase/11/tools/java.html): `-Xlog:gc` và Java 11 runtime flags.
+- [Oracle Java SE 11 — java tool](https://docs.oracle.com/en/java/javase/11/tools/java.html): `-Xlog:gc` and Java 11 runtime flags.
 - [Oracle Java SE 11 — jcmd](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html): JVM diagnostics/JFR.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR trên OpenJDK 11+.
-- [OpenJDK JEP 490 — Remove Non-Generational ZGC](https://openjdk.org/jeps/490): xác định cờ/mode ZGC cũ không còn dùng.
-- [OpenJDK JEP 379 — Shenandoah Production](https://openjdk.org/jeps/379): collector production có concurrent operations.
-- [JMH — OpenJDK Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): thử nghiệm với warmup, forks và measurement iterations.
-- [BellSoft Liberica — JVM Memory Configuration Guide (2025)](https://download.bell-sw.com/documentation/liberica-jdk/jvm-memory-configuration-liberica-jdk.pdf): xác nhận Epsilon còn experimental và nêu lưu ý production, tài liệu theo vendor.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): JFR on OpenJDK 11+.
+- [OpenJDK JEP 490 — Remove Non-Generational ZGC](https://openjdk.org/jeps/490): confirms older ZGC flags/modes are no longer used.
+- [OpenJDK JEP 379 — Shenandoah Production](https://openjdk.org/jeps/379): production collector with concurrent operations.
+- [JMH — OpenJDK Java Microbenchmark Harness](https://openjdk.org/projects/code-tools/jmh/): testing with warmup, forks, and measurement iterations.
+- [BellSoft Liberica — JVM Memory Configuration Guide (2025)](https://download.bell-sw.com/documentation/liberica-jdk/jvm-memory-configuration-liberica-jdk.pdf): confirms Epsilon remains experimental with production caveats, vendor-specific documentation.
 
-**Kết luận:** Epsilon là **phép đối chứng hữu ích nhưng có giới hạn**, không phải một mô hình toán học của G1/ZGC/Shenandoah khi bỏ GC pause. Nó giúp thấy một workload có vượt allocation budget hay có jitter dù không có reclamation. Nhưng **không thể chuyển trực tiếp elapsed time, heap used, GC count của Epsilon thành throughput, live set, pause hoặc P99 production**. Khi lựa chọn collector, phải đo **trực tiếp collector thật** trên cùng workload hoàn thành, JDK/resources được kiểm soát, có dữ liệu thống kê và bằng chứng từ GC logs/JFR.
+**Conclusion:** Epsilon is a **useful yet bounded control**, not a mathematical model of G1/ZGC/Shenandoah minus GC pauses. It reveals whether a workload exceeds an allocation budget or exhibits jitter even without reclamation. However, **you cannot convert Epsilon's elapsed time, heap used, or GC count directly into production throughput, live set, pauses, or P99**. When selecting a collector, measure **the real collector directly** on identical completed workloads with controlled JDK/resources, backed by statistical evidence and GC logs/JFR.
